@@ -1,0 +1,94 @@
+use std::{collections::{HashMap, HashSet}, fmt::Display, sync::atomic::{AtomicUsize, Ordering::Relaxed}};
+
+use crate::llbc::{statements::{FnName, Statement}, types::{Region, Type}, util::Rec, variables::Var};
+
+pub type Loan = Var;
+
+type V = Rec<Value>;
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Value {
+    True,
+    False,
+    Int(isize),
+    Left(V),
+    Right(V),
+    Pair(V, V),
+    Bottom,
+    LoanMut(Loan),
+    BorrowMut(Loan, V),
+    LoanShr(Loan, V),
+    BorrowShr(Loan),
+    BorrowRes(Loan)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
+pub enum EnvVar {
+    Var(Var),
+    Unnamed(usize)
+}
+
+static NEXT_UNNAMED : AtomicUsize = AtomicUsize::new(1);
+
+
+impl EnvVar {
+    pub fn new_unnamed() -> Self {
+        EnvVar::Unnamed(NEXT_UNNAMED.fetch_add(1, Relaxed))
+    }
+}
+
+pub type Env = HashMap<EnvVar, Rec<Value>>;
+
+
+#[derive(Debug)]
+pub struct State {
+    pub env: Env,
+    pub stack: Vec<HashSet<Var>>
+}
+
+pub struct Func {
+    name: FnName,
+    num_tvars: usize,
+    bound_regions: HashSet<Region>,
+    args: Vec<(Var, Rec<Type>)>,
+    locals: Vec<(Var, Rec<Type>)>,
+    ret: (Var, Rec<Type>),
+    body: Rec<Statement>
+}
+
+impl Display for Value {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Value::True => write!(f, "true"),
+            Value::False => write!(f, "false"),
+            Value::Int(n) => write!(f, "{n}"),
+            Value::Left(rec) => write!(f, "Left({rec})"),
+            Value::Right(rec) => write!(f, "Right({rec})"),
+            Value::Pair(rec, rec1) => write!(f, "({rec}, {rec1})"),
+            Value::Bottom => write!(f, "⊥"),
+            Value::LoanMut(var) => write!(f, "loan^m {var:?}"),
+            Value::BorrowMut(var, rec) =>  write!(f, "borrow^m {var} ({rec})"),
+            Value::LoanShr(var, rec) =>  write!(f, "loan^s {var} ({rec})"),
+            Value::BorrowShr(var) => write!(f, "borrow^s {var}"),
+            Value::BorrowRes(var) => write!(f, "borrow^r {var}"),
+        }
+    }
+}
+
+impl Display for EnvVar {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            EnvVar::Var(var) => write!(f, "{var}"),
+            EnvVar::Unnamed(x) => write!(f, "_{x}"),
+        }
+    }
+}
+
+impl Display for State {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "State:\n")?;
+        for (x, v) in &self.env {
+            write!(f, "  {x} ↦ {v}\n")?;
+        }
+        write!(f, "Stack: {:?}", self.stack)
+    }
+}

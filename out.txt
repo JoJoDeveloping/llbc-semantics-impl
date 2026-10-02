@@ -1,0 +1,102 @@
+   Compiling aeneas-unsafe v0.1.0 (/usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe)
+error[E0425]: cannot find value `e` in this scope
+  --> src/llbc/state.rs:90:27
+   |
+90 |             write!(f, "  {e} ↦ {v}\n")?;
+   |                           ^ not found in this scope
+   |
+help: a local variable with a similar name exists
+   |
+90 -             write!(f, "  {e} ↦ {v}\n")?;
+90 +             write!(f, "  {f} ↦ {v}\n")?;
+   |
+
+warning: unused import: `DerefMut`
+ --> src/llbc/util.rs:1:56
+  |
+1 | use std::{fmt::{Debug, Display, Pointer}, ops::{Deref, DerefMut}, rc::Rc};
+  |                                                        ^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `clone`
+ --> src/llbc/interp.rs:1:11
+  |
+1 | use std::{clone, collections::HashMap, ops::Deref};
+  |           ^^^^^
+
+warning: unused import: `variables::Var`
+ --> src/llbc/interp.rs:8:5
+  |
+8 |     variables::Var,
+  |     ^^^^^^^^^^^^^^
+
+warning: unused import: `Pointer`
+ --> src/llbc/util.rs:1:33
+  |
+1 | use std::{fmt::{Debug, Display, Pointer}, ops::{Deref, DerefMut}, rc::Rc};
+  |                                 ^^^^^^^
+
+warning: unused variable: `un_op`
+   --> src/llbc/interp.rs:204:27
+    |
+204 |             AssRVal::UnOp(un_op, rec) => todo!(),
+    |                           ^^^^^ help: if this is intentional, prefix it with an underscore: `_un_op`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `rec`
+   --> src/llbc/interp.rs:204:34
+    |
+204 |             AssRVal::UnOp(un_op, rec) => todo!(),
+    |                                  ^^^ help: if this is intentional, prefix it with an underscore: `_rec`
+
+warning: unused variable: `rec`
+   --> src/llbc/interp.rs:205:28
+    |
+205 |             AssRVal::BinOp(rec, bin_op, rec1) => todo!(),
+    |                            ^^^ help: if this is intentional, prefix it with an underscore: `_rec`
+
+warning: unused variable: `bin_op`
+   --> src/llbc/interp.rs:205:33
+    |
+205 |             AssRVal::BinOp(rec, bin_op, rec1) => todo!(),
+    |                                 ^^^^^^ help: if this is intentional, prefix it with an underscore: `_bin_op`
+
+warning: unused variable: `rec1`
+   --> src/llbc/interp.rs:205:41
+    |
+205 |             AssRVal::BinOp(rec, bin_op, rec1) => todo!(),
+    |                                         ^^^^ help: if this is intentional, prefix it with an underscore: `_rec1`
+
+warning: unused variable: `place`
+   --> src/llbc/interp.rs:430:29
+    |
+430 |             Statement::Call(place, var, recs) => todo!(),
+    |                             ^^^^^ help: if this is intentional, prefix it with an underscore: `_place`
+
+warning: unused variable: `var`
+   --> src/llbc/interp.rs:430:36
+    |
+430 |             Statement::Call(place, var, recs) => todo!(),
+    |                                    ^^^ help: if this is intentional, prefix it with an underscore: `_var`
+
+warning: unused variable: `recs`
+   --> src/llbc/interp.rs:430:41
+    |
+430 |             Statement::Call(place, var, recs) => todo!(),
+    |                                         ^^^^ help: if this is intentional, prefix it with an underscore: `_recs`
+
+warning: variable does not need to be mutable
+  --> src/main.rs:19:9
+   |
+19 |     let mut stmt = Statement::Seq(
+   |         ----^^^^
+   |         |
+   |         help: remove this `mut`
+   |
+   = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+For more information about this error, try `rustc --explain E0425`.
+warning: `aeneas-unsafe` (bin "aeneas-unsafe") generated 13 warnings
+error: could not compile `aeneas-unsafe` (bin "aeneas-unsafe") due to 1 previous error; 13 warnings emitted
