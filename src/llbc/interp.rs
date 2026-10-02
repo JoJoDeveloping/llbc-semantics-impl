@@ -1,8 +1,8 @@
-use std::{assert_matches, clone, collections::HashMap, ops::Deref};
+use std::collections::HashMap;
 
 use crate::llbc::{
     operands::{AssRVal, Operand, Path, Place},
-    reorg::{OmegaHole, Reorg, ValueHole},
+    reorg::{OmegaHole, ValueHole},
     state::{Func, Loan, State, Value},
     statements::{FnName, Statement},
     util::Rec,
@@ -23,26 +23,44 @@ pub enum LoanHaver {
     LoanMut,
     BorrowMut,
     BorrowShrRes,
-    Any
+    Any,
+}
+
+trait PeekMut<T> {
+    fn peek_mut(self, f: impl FnOnce(&mut T)) -> Self;
+}
+
+impl<T> PeekMut<T> for Option<T> {
+    fn peek_mut(mut self, f: impl FnOnce(&mut T)) -> Self {
+        match &mut self {
+            Some(x) => f(x),
+            None => (),
+        }
+        self
+    }
 }
 
 impl Value {
-    fn find_loan(&self, loan: Loan, in_what: LoanHaver) -> Option<Rec<ValueHole>> {
+    fn find_loan_rev(&self, loan: Loan, in_what: LoanHaver) -> Option<Vec<ValueHole>> {
         match self {
-            Value::LoanShr(lid, _) if loan == *lid && in_what == LoanHaver::LoanShr => {
-                Some(Rec::new(ValueHole::Base))
-            }
-            Value::LoanMut(lid) if loan == *lid && in_what == LoanHaver::LoanMut => {
-                Some(Rec::new(ValueHole::Base))
-            }
+            Value::LoanShr(lid, _) if loan == *lid && in_what == LoanHaver::LoanShr => Some(vec![]),
+            Value::LoanMut(lid) if loan == *lid && in_what == LoanHaver::LoanMut => Some(vec![]),
             Value::BorrowMut(lid, _) if loan == *lid && in_what == LoanHaver::BorrowMut => {
-                Some(Rec::new(ValueHole::Base))
+                Some(vec![])
             }
-            Value::BorrowShr(lid) | Value::BorrowRes(lid) if loan == *lid && in_what == LoanHaver::BorrowShrRes => {
-                Some(Rec::new(ValueHole::Base))
+            Value::BorrowShr(lid) | Value::BorrowRes(lid)
+                if loan == *lid && in_what == LoanHaver::BorrowShrRes =>
+            {
+                Some(vec![])
             }
-            Value::BorrowShr(lid) | Value::BorrowRes(lid) | Value::LoanShr(lid, _) | Value::BorrowMut(lid, _) | Value::LoanMut(lid) if loan == *lid && in_what == LoanHaver::Any => {
-                Some(Rec::new(ValueHole::Base))
+            Value::BorrowShr(lid)
+            | Value::BorrowRes(lid)
+            | Value::LoanShr(lid, _)
+            | Value::BorrowMut(lid, _)
+            | Value::LoanMut(lid)
+                if loan == *lid && in_what == LoanHaver::Any =>
+            {
+                Some(vec![])
             }
 
             Value::True
@@ -53,23 +71,23 @@ impl Value {
             | Value::BorrowShr(_)
             | Value::BorrowRes(_) => None,
             Value::Left(v) => v
-                .find_loan(loan, in_what)
-                .map(|x| Rec::new(ValueHole::Left(x))),
+                .find_loan_rev(loan, in_what)
+                .peek_mut(|x| x.push(ValueHole::Left)),
             Value::Right(v) => v
-                .find_loan(loan, in_what)
-                .map(|x| Rec::new(ValueHole::Right(x))),
+                .find_loan_rev(loan, in_what)
+                .peek_mut(|x| x.push(ValueHole::Right)),
             Value::BorrowMut(_, v) => v
-                .find_loan(loan, in_what)
-                .map(|x| Rec::new(ValueHole::BorrowMut(x))),
+                .find_loan_rev(loan, in_what)
+                .peek_mut(|x| x.push(ValueHole::BorrowMut)),
             Value::LoanShr(_, v) => v
-                .find_loan(loan, in_what)
-                .map(|x| Rec::new(ValueHole::LoanShr(x))),
+                .find_loan_rev(loan, in_what)
+                .peek_mut(|x| x.push(ValueHole::LoanShr)),
             Value::Pair(v1, v2) => v1
-                .find_loan(loan, in_what)
-                .map(|x| Rec::new(ValueHole::First(x)))
+                .find_loan_rev(loan, in_what)
+                .peek_mut(|x| x.push(ValueHole::First))
                 .or_else(|| {
-                    v2.find_loan(loan, in_what)
-                        .map(|x| Rec::new(ValueHole::Second(x)))
+                    v2.find_loan_rev(loan, in_what)
+                        .peek_mut(|x| x.push(ValueHole::Second))
                 }),
         }
     }
@@ -78,7 +96,8 @@ impl Value {
 impl State {
     pub fn find_loan(&self, loan: Loan, in_what: LoanHaver) -> Option<OmegaHole> {
         for (&base, v) in self.env.iter() {
-            if let Some(vh) = v.find_loan(loan, in_what) {
+            if let Some(mut vh) = v.find_loan_rev(loan, in_what) {
+                vh.reverse();
                 return Some(OmegaHole { base, vh });
             } else {
                 continue;
@@ -140,9 +159,9 @@ impl Value {
             Value::Bottom | Value::LoanMut(_) | Value::BorrowRes(_) => false,
             Value::True | Value::False | Value::Int(_) | Value::BorrowShr(_) => true,
             Value::Left(v) | Value::Right(v) | Value::BorrowMut(_, v) | Value::LoanShr(_, v) => {
-                v.can_take_mut_bor()
+                v.can_take_imm_bor()
             }
-            Value::Pair(v1, v2) => v1.can_take_mut_bor() && v2.can_take_mut_bor(),
+            Value::Pair(v1, v2) => v1.can_take_imm_bor() && v2.can_take_imm_bor(),
         }
     }
 
@@ -160,15 +179,17 @@ impl State {
         match rv {
             AssRVal::Operand(op) => self.eval_op(op),
             AssRVal::MutBor(place) => {
-                let v = self.read(place, Mode::Mut);
+                let (_, ohole) = self.place_to_omegahole(place, Mode::Mut);
+                let v = ohole.lookup(self);
                 assert!(v.can_take_mut_bor());
                 let new_loan = Loan::new_loan();
-                self.assign(place, Rec::new(Value::LoanMut(new_loan)), Mode::Mut);
+                ohole.update(self, Rec::new(Value::LoanMut(new_loan)));
                 Rec::new(Value::BorrowMut(new_loan, v))
             }
             AssRVal::ShrBor(place) => {
-                let (loano, v) = self.read_loan_aware(place, Mode::Imm);
-                assert!(v.can_take_imm_bor());
+                let (loano, ohole) = self.place_to_omegahole(place, Mode::Imm);
+                let v = ohole.lookup(self);
+                assert!(v.can_take_imm_bor(), "{v:?} can not take imm bor");
                 let (v_new, l_new) = match *v {
                     _ if loano.is_some() => (v, loano.unwrap()),
                     Value::LoanShr(l, _) => (v, l),
@@ -177,11 +198,12 @@ impl State {
                         (Rec::new(Value::LoanShr(l_new, v)), l_new)
                     }
                 };
-                self.assign(place, v_new, Mode::Imm);
+                ohole.update(self, v_new);
                 Rec::new(Value::BorrowShr(l_new))
             }
             AssRVal::ResBor(place) => {
-                let (loano, v) = self.read_loan_aware(place, Mode::Mut);
+                let (loano, ohole) = self.place_to_omegahole(place, Mode::Mut);
+                let v = ohole.lookup(self);
                 assert!(v.can_take_imm_bor());
                 let (v_new, l_new) = match *v {
                     _ if loano.is_some() => (v, loano.unwrap()),
@@ -191,20 +213,21 @@ impl State {
                         (Rec::new(Value::LoanShr(l_new, v)), l_new)
                     }
                 };
-                self.assign(place, v_new, Mode::Mut);
+                ohole.update(self, v_new);
                 Rec::new(Value::BorrowRes(l_new))
             }
-            AssRVal::UnOp(un_op, rec) => todo!(),
-            AssRVal::BinOp(rec, bin_op, rec1) => todo!(),
+            AssRVal::UnOp(_un_op, _rec) => todo!(),
+            AssRVal::BinOp(_rec, _bin_op, _rec1) => todo!(),
         }
     }
 
     fn eval_op(&mut self, op: &Operand) -> Rec<Value> {
         Rec::new(match op {
             Operand::Move(place) => {
-                let v = self.read(place, Mode::Mut);
+                let (_, ohole) = self.place_to_omegahole(place, Mode::Mov);
+                let v = ohole.lookup(self);
                 assert!(v.can_take_mut_bor());
-                self.assign(place, Rec::new(Value::Bottom), Mode::Mov);
+                ohole.update(self, Rec::new(Value::Bottom));
                 return v;
             }
             Operand::Copy(place) => {
@@ -222,141 +245,115 @@ impl State {
         })
     }
 
-    fn read_inner(&self, path: &Path, mut v: Rec<Value>, k: Mode, xloan: Option<Loan>) -> (Option<Loan>, Rec<Value>) {
+    fn path_to_omegahole(
+        &self,
+        base_place: Var,
+        path: &Path,
+        value_at_path: Rec<Value>,
+        k: Mode,
+    ) -> (Option<Loan>, OmegaHole, Rec<Value>) {
         if let Path::Base = path {
-            return (xloan, v);
+            return (
+                None,
+                OmegaHole {
+                    base: EnvVar::Var(base_place),
+                    vh: vec![],
+                },
+                value_at_path,
+            );
         };
+        let (ofield, rpath) = match path {
+            Path::Base => unreachable!(),
+            Path::Deref(rec) => (None, rec),
+            Path::Field(rec, field) => (Some(*field), rec),
+        };
+        let (_, mut ohole, mut val_now) =
+            self.path_to_omegahole(base_place, rpath, value_at_path, k);
+        let xloan;
         if let Mode::Imm = k {
-            while let Value::LoanShr(_, ref vv) = *v {
-                v = vv.clone();
+            while let Value::LoanShr(_, ref v2) = *val_now {
+                val_now = v2.clone();
+                ohole.vh.push(ValueHole::LoanShr);
             }
         }
-        match path {
-            Path::Base => unreachable!(), // handled above
-            Path::Field(path, Field::Fst) => {
-                let sv = match *v {
+        let v = val_now;
+        match ofield {
+            Some(Field::Fst) => {
+                val_now = match *v {
                     Value::Pair(ref v1, _) => v1.clone(),
                     _ => unreachable!(),
                 };
-                self.read_inner(path, sv, k, None)
+                xloan = None;
+                ohole.vh.push(ValueHole::First);
             }
-            Path::Field(path, Field::Snd) => {
-                let sv = match *v {
+            Some(Field::Snd) => {
+                val_now = match *v {
                     Value::Pair(_, ref v2) => v2.clone(),
                     _ => unreachable!(),
                 };
-                self.read_inner(path, sv, k, None)
+                xloan = None;
+                ohole.vh.push(ValueHole::Second);
             }
-            Path::Field(path, Field::Left) => {
-                let sv = match *v {
+            Some(Field::Left) => {
+                val_now = match *v {
                     Value::Left(ref vv) => vv.clone(),
                     _ => unreachable!(),
                 };
-                self.read_inner(path, sv, k, None)
+                xloan = None;
+                ohole.vh.push(ValueHole::Left);
             }
-            Path::Field(path, Field::Right) => {
-                let sv = match *v {
+            Some(Field::Right) => {
+                val_now = match *v {
                     Value::Right(ref vv) => vv.clone(),
                     _ => unreachable!(),
                 };
-                self.read_inner(path, sv, k, None)
+                xloan = None;
+                ohole.vh.push(ValueHole::Right);
             }
-            Path::Deref(path) => {
-                let (ll, sv) = match *v {
-                    Value::BorrowMut(_, ref vv) if matches!(k, Mode::Imm | Mode::Mut) => (None, vv.clone()),
+            None => {
+                match *v {
+                    Value::BorrowMut(_, ref vv) if matches!(k, Mode::Imm | Mode::Mut) => {
+                        val_now = vv.clone();
+                        xloan = None;
+                        ohole.vh.push(ValueHole::BorrowMut);
+                    }
                     Value::BorrowShr(l) if matches!(k, Mode::Imm) => {
                         let loan_hole = self.find_loan(l, LoanHaver::LoanShr).unwrap();
                         let content = loan_hole.lookup(self);
                         match *content {
-                            Value::LoanShr(var, ref rec) if var == l => (Some(var), rec.clone()),
+                            Value::LoanShr(var, ref rec) if var == l => {
+                                ohole = loan_hole;
+                                ohole.vh.push(ValueHole::LoanShr);
+                                xloan = Some(var);
+                                val_now = rec.clone();
+                            }
                             _ => unreachable!(),
                         }
                     }
-                    _ => unreachable!(),
+                    _ => unreachable!("Deref({path:?}) for {v:?}"),
                 };
-                self.read_inner(path, sv, k, ll)
             }
         }
+
+        (xloan, ohole, val_now)
+    }
+
+    pub fn place_to_omegahole(&self, place: &Place, mode: Mode) -> (Option<Loan>, OmegaHole) {
+        let v = self.env.get(&EnvVar::Var(place.var)).unwrap();
+        let (xloan, ohole, _) = self.path_to_omegahole(place.var, &*place.path, v.clone(), mode);
+        (xloan, ohole)
     }
 
     pub fn read_loan_aware(&self, place: &Place, mode: Mode) -> (Option<Loan>, Rec<Value>) {
         let v = self.env.get(&EnvVar::Var(place.var)).unwrap();
-        self.read_inner(&place.path, v.clone(), mode, None)
+        let (xloan, ohole, vv) = self.path_to_omegahole(place.var, &*place.path, v.clone(), mode);
+        let v = ohole.lookup(self);
+        assert_eq!(v, vv);
+        (xloan, vv)
     }
 
     pub fn read(&self, place: &Place, mode: Mode) -> Rec<Value> {
         self.read_loan_aware(place, mode).1
-    }
-
-    /// Returns the modified v_into
-    fn assign_inner(
-        &mut self,
-        path: &Path,
-        v_into: &Rec<Value>,
-        v: Rec<Value>,
-        k: Mode,
-    ) -> Rec<Value> {
-        if let Path::Base = path {
-            return v;
-        };
-        if let Mode::Imm = k
-            && let Value::LoanShr(l, ref v_into_i) = **v_into
-        {
-            let v_res_i = self.assign_inner(path, v_into_i, v, k);
-            return Rec::new(Value::LoanShr(l, v_res_i));
-        };
-
-        Rec::new(match path {
-            Path::Base => unreachable!(), // handled above
-            Path::Field(path, Field::Fst) => match **v_into {
-                Value::Pair(ref v1, ref v2) => {
-                    Value::Pair(self.assign_inner(path, v1, v, k), v2.clone())
-                }
-                _ => unreachable!(),
-            },
-            Path::Field(path, Field::Snd) => match **v_into {
-                Value::Pair(ref v1, ref v2) => {
-                    Value::Pair(v1.clone(), self.assign_inner(path, v2, v, k))
-                }
-                _ => unreachable!(),
-            },
-            Path::Field(path, Field::Left) => match **v_into {
-                Value::Left(ref vv) => Value::Left(self.assign_inner(path, vv, v, k)),
-                _ => unreachable!(),
-            },
-            Path::Field(path, Field::Right) => match **v_into {
-                Value::Right(ref vv) => Value::Right(self.assign_inner(path, vv, v, k)),
-                _ => unreachable!(),
-            },
-            Path::Deref(path) => match **v_into {
-                Value::BorrowShr(loan) if matches!(k, Mode::Imm) => {
-                    let hole = self.find_loan(loan, LoanHaver::LoanShr).unwrap();
-                    let content = hole.lookup(self);
-                    let cv = match *content {
-                        Value::LoanShr(var, ref rec) if var == loan => rec,
-                        _ => unreachable!(),
-                    };
-                    let nv = self.assign_inner(path, cv, v, k);
-                    let content_after = hole.lookup(self);
-                    assert_matches!(*content_after, Value::LoanShr(var, ref _x) if var == loan && *_x == *cv);
-                    hole.update(self, Rec::new(Value::LoanShr(loan, nv)));
-                    Value::BorrowShr(loan)
-                }
-                Value::BorrowMut(loan, ref vv) if matches!(k, Mode::Imm | Mode::Mut) => {
-                    Value::BorrowMut(loan, self.assign_inner(path, vv, v, k))
-                }
-                _ => unreachable!(),
-            },
-        })
-    }
-
-    pub fn assign(&mut self, place: &Place, value: Rec<Value>, mode: Mode) {
-        let v = self.env.get(&EnvVar::Var(place.var)).unwrap().clone();
-        //TODO what if v_new changed here?
-        let new_v = self.assign_inner(&place.path, &v, value, mode);
-        let v_maybe_changed = self.env.get_mut(&EnvVar::Var(place.var)).unwrap();
-        assert_eq!(v, *v_maybe_changed);
-        *v_maybe_changed = new_v;
     }
 }
 
@@ -416,9 +413,10 @@ impl Interp {
             }
             Statement::Assign(place, rv) => {
                 let v = self.state.eval_ass_rval(rv);
-                let vp = self.state.read(place, Mode::Mut);
+                let (_, vphole) = self.state.place_to_omegahole(place, Mode::Mut);
+                let vp = vphole.lookup(&self.state);
                 assert!(!vp.has_outer_loan());
-                self.state.assign(place, v, Mode::Mut);
+                vphole.update(&mut self.state, v);
                 self.state.env.insert(EnvVar::new_unnamed(), vp);
                 ExecResult::Ok
             }
@@ -441,7 +439,7 @@ impl Interp {
             }
             Statement::Break(n) => ExecResult::Break(*n),
             Statement::Continue(n) => ExecResult::Continue(*n),
-            Statement::Call(place, var, recs) => todo!(),
+            Statement::Call(_place, _var, _recs) => todo!(),
             Statement::Reorg(r) => {
                 self.state.reorganize(r);
                 ExecResult::Ok

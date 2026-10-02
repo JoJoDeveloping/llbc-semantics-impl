@@ -1,7 +1,5 @@
 use crate::llbc::{util::Rec, variables::Var};
 
-type RV = Rec<AssRVal>;
-
 pub enum AssRVal {
     Operand(OP),
     MutBor(Place),
@@ -39,6 +37,8 @@ pub enum BinOp {
     Le
 }
 
+
+#[derive(Debug)]
 pub enum Path {
     Base,
     Deref(Rec<Path>),

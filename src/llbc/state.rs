@@ -45,6 +45,7 @@ pub struct State {
     pub stack: Vec<HashSet<Var>>
 }
 
+#[allow(unused)]
 pub struct Func {
     name: FnName,
     num_tvars: usize,
