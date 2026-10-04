@@ -1,4 +1,8 @@
-use std::{fmt::{Debug, Display}, ops::Deref, rc::Rc};
+use std::{
+    fmt::{Debug, Display},
+    ops::Deref,
+    rc::Rc,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 #[repr(transparent)]
@@ -9,7 +13,10 @@ impl<T> Rec<T> {
         Self(Rc::new(t))
     }
 
-    pub fn into_owned(self) -> T where T: Clone {
+    pub fn into_owned(self) -> T
+    where
+        T: Clone,
+    {
         self.0.deref().clone()
     }
 }

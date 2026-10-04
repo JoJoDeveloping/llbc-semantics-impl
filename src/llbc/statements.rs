@@ -1,4 +1,9 @@
-use crate::llbc::{operands::{AssRVal, Operand, Place}, reorg::Reorg, util::Rec, variables::Var};
+use crate::llbc::{
+    operands::{AssRVal, Operand, Place},
+    reorg::Reorg,
+    util::Rec,
+    variables::Var,
+};
 
 pub type FnName = Var;
 
@@ -18,5 +23,5 @@ pub enum Statement {
     Break(u32),
     Continue(u32),
     Call(Place, FnName, Vec<Rec<Operand>>),
-    Reorg(Rec<Reorg>)
+    Reorg(Rec<Reorg>),
 }

@@ -1,9 +1,12 @@
 use std::collections::HashMap;
 
 use crate::llbc::{
-    interp::Interp,
+    interp::{
+        Interp,
+        holes::{OmegaHole, ValueHole},
+    },
     operands::{AssRVal, Field, Operand, Path, Place},
-    reorg::{OmegaHole, Reorg, ValueHole},
+    reorg::Reorg,
     state::{Env, EnvVar, State, Value},
     statements::Statement,
     util::Rec,
@@ -360,5 +363,8 @@ fn example_self_ref_bor() {
 }
 
 fn main() {
-    example_self_ref_bor();
+    // example1();
+    // example_nested_bor_1();
+    example_nested_bor_2();
+    // example_self_ref_bor();
 }

@@ -1,6 +1,15 @@
-use std::{collections::{HashMap, HashSet}, fmt::Display, sync::atomic::{AtomicUsize, Ordering::Relaxed}};
+use std::{
+    collections::{HashMap, HashSet},
+    fmt::Display,
+    sync::atomic::{AtomicUsize, Ordering::Relaxed},
+};
 
-use crate::llbc::{statements::{FnName, Statement}, types::{Region, Type}, util::Rec, variables::Var};
+use crate::llbc::{
+    statements::{FnName, Statement},
+    types::{Region, Type},
+    util::Rec,
+    variables::Var,
+};
 
 pub type Loan = Var;
 
@@ -18,17 +27,16 @@ pub enum Value {
     BorrowMut(Loan, V),
     LoanShr(Loan, V),
     BorrowShr(Loan),
-    BorrowRes(Loan)
+    BorrowRes(Loan),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub enum EnvVar {
     Var(Var),
-    Unnamed(usize)
+    Unnamed(usize),
 }
 
-static NEXT_UNNAMED : AtomicUsize = AtomicUsize::new(1);
-
+static NEXT_UNNAMED: AtomicUsize = AtomicUsize::new(1);
 
 impl EnvVar {
     pub fn new_unnamed() -> Self {
@@ -38,11 +46,10 @@ impl EnvVar {
 
 pub type Env = HashMap<EnvVar, Rec<Value>>;
 
-
 #[derive(Debug)]
 pub struct State {
     pub env: Env,
-    pub stack: Vec<HashSet<Var>>
+    pub stack: Vec<HashSet<Var>>,
 }
 
 #[allow(unused)]
@@ -53,7 +60,7 @@ pub struct Func {
     args: Vec<(Var, Rec<Type>)>,
     locals: Vec<(Var, Rec<Type>)>,
     ret: (Var, Rec<Type>),
-    body: Rec<Statement>
+    body: Rec<Statement>,
 }
 
 impl Display for Value {
@@ -67,8 +74,8 @@ impl Display for Value {
             Value::Pair(rec, rec1) => write!(f, "({rec}, {rec1})"),
             Value::Bottom => write!(f, "⊥"),
             Value::LoanMut(var) => write!(f, "loan^m {var:?}"),
-            Value::BorrowMut(var, rec) =>  write!(f, "borrow^m {var} ({rec})"),
-            Value::LoanShr(var, rec) =>  write!(f, "loan^s {var} ({rec})"),
+            Value::BorrowMut(var, rec) => write!(f, "borrow^m {var} ({rec})"),
+            Value::LoanShr(var, rec) => write!(f, "loan^s {var} ({rec})"),
             Value::BorrowShr(var) => write!(f, "borrow^s {var}"),
             Value::BorrowRes(var) => write!(f, "borrow^r {var}"),
         }

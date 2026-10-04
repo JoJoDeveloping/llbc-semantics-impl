@@ -1,4 +1,8 @@
-use std::{cell::RefCell, collections::HashMap, fmt::{Debug, Display}};
+use std::{
+    cell::RefCell,
+    collections::HashMap,
+    fmt::{Debug, Display},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Var(usize);
@@ -25,7 +29,7 @@ impl Var {
         MAP.with(|m| {
             let mut m = m.borrow_mut();
             if let Some(&idx) = m.get(x) {
-                return Err(Var(idx))
+                return Err(Var(idx));
             };
             BACK_MAP.with(|bm| {
                 let mut bm = bm.borrow_mut();
@@ -70,6 +74,9 @@ impl Display for Var {
 
 impl Debug for Var {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("Var").field(&self.0).field(&self.as_str()).finish()
+        f.debug_tuple("Var")
+            .field(&self.0)
+            .field(&self.as_str())
+            .finish()
     }
 }

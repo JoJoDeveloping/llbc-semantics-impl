@@ -1,0 +1,607 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1.8cm]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{stmaryrd}
+\usepackage{mathpartir}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{array}
+
+% ------------------------------------------------------------------------------
+% Color & Typography Macros (matching the style of the Aeneas / LLBC paper)
+% ------------------------------------------------------------------------------
+\definecolor{kwcolor}{RGB}{0, 51, 153}
+\definecolor{valcolor}{RGB}{128, 0, 128}
+\definecolor{rulenamecolor}{RGB}{60, 60, 60}
+\definecolor{boxbg}{RGB}{245, 245, 245}
+
+\newcommand{\kw}[1]{\textcolor{kwcolor}{\mathsf{#1}}}
+\newcommand{\vkw}[1]{\textcolor{valcolor}{\mathsf{#1}}}
+
+% Types and Projections
+\newcommand{\tbool}{\kw{bool}}
+\newcommand{\tint}{\kw{int}}
+\newcommand{\tmut}{\kw{mut}}
+\newcommand{\fst}{\kw{fst}}
+\newcommand{\snd}{\kw{snd}}
+\newcommand{\pleft}{\kw{left}}
+\newcommand{\pright}{\kw{right}}
+\newcommand{\cLeft}{\mathsf{Left}}
+\newcommand{\cRight}{\mathsf{Right}}
+
+% Operands, Rvalues, Statements
+\newcommand{\opmove}{\kw{move}}
+\newcommand{\opcopy}{\kw{copy}}
+\newcommand{\littrue}{\kw{true}}
+\newcommand{\litfalse}{\kw{false}}
+\newcommand{\rvreserved}{\kw{reserved}}
+\newcommand{\stif}{\kw{if}}
+\newcommand{\stthen}{\kw{then}}
+\newcommand{\stelse}{\kw{else}}
+\newcommand{\stmatch}{\kw{match}}
+\newcommand{\stwith}{\kw{with}}
+\newcommand{\stoutput}{\kw{output}}
+\newcommand{\streturn}{\kw{return}}
+\newcommand{\stpanic}{\kw{panic}}
+\newcommand{\stloop}{\kw{loop}}
+\newcommand{\stbreak}{\kw{break}}
+\newcommand{\stcontinue}{\kw{continue}}
+
+% Loans and Borrows
+\newcommand{\loan}{\vkw{loan}}
+\newcommand{\loanm}{\vkw{loan}^m}
+\newcommand{\loans}{\vkw{loan}^s}
+\newcommand{\loansm}{\vkw{loan}^{s,m}}
+\newcommand{\borrow}{\vkw{borrow}}
+\newcommand{\borrowm}{\vkw{borrow}^m}
+\newcommand{\borrows}{\vkw{borrow}^s}
+\newcommand{\borrowr}{\vkw{borrow}^r}
+\newcommand{\borrowsr}{\vkw{borrow}^{s,r}}
+
+% Capabilities and Option
+\newcommand{\cimm}{\mathsf{imm}}
+\newcommand{\cmut}{\mathsf{mut}}
+\newcommand{\cmov}{\mathsf{mov}}
+\newcommand{\None}{\mathsf{None}}
+\newcommand{\Some}{\mathsf{Some}}
+
+% Judgment Arrows & Framed Headers
+\newcommand{\pstep}[1]{\xRightarrow{#1}}
+\newcommand{\rvstep}{\Downarrow}
+\newcommand{\reorgstep}{\hookrightarrow}
+\newcommand{\stmtstep}{\leadsto}
+
+\newcommand{\jbox}[1]{%
+  \setlength{\fboxsep}{4pt}%
+  \fcolorbox{black!50}{boxbg}{\ensuremath{#1}}%
+}
+
+\renewcommand{\TirNameStyle}[1]{\textsc{\small\textcolor{rulenamecolor}{#1}}}
+
+\begin{document}
+
+% ==============================================================================
+% FIGURE 1: SYNTAX AND SEMANTIC DOMAINS
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\[
+\begin{array}{@{}r@{\quad}r@{\quad}l@{\qquad}l@{}}
+\text{Variables} & x &\in \mathit{Var} & \text{variable identifier} \\
+\text{Unnamed variables} & \_x &\in \mathit{Unnamed} & \text{anonymous (ghost) variable identifier} \\
+\text{Identifiers} & id &::= x \mid \_x & \text{environment binding identifier} \\
+\text{Loans} & \ell &\in \mathit{Loan} & \text{loan identifier} \\[6pt]
+% \text{Regions} & \rho &\in \mathit{Region} & \text{region (or lifetime)} \\[6pt]
+%
+% \text{Types} & \tau &::= \tbool \mid \tint \mid \dots & \text{literal types} \\
+% & &\mid \mathord{\&}^\rho\ \tmut\ \tau & \text{mutable borrow} \\
+% & &\mid \mathord{\&}^\rho\ \tau & \text{immutable (shared) borrow} \\
+% & &\mid \alpha, \beta, \dots & \text{type variables} \\
+% & &\mid \tau_0 + \tau_1 & \text{sum} \\
+% & &\mid (\tau_0, \tau_1) & \text{pair} \\[6pt]
+
+\text{Fields} & f &::= \fst \mid \snd & \text{pair projections} \\
+& &\mid \pleft \mid \pright & \text{sum projections} \\[6pt]
+
+\text{Places} & p &::= x & \text{variable} \\
+& &\mid *p & \text{deref} \\
+& &\mid p.f & \text{field selection} \\[6pt]
+
+\text{Operands} & op &::= \opmove\ p & \text{ownership transfer} \\
+& &\mid \opcopy\ p & \text{scalar copy} \\
+& &\mid \littrue \mid \litfalse \mid n & \text{literal constants} \\
+& &\mid \cLeft\ op \mid \cRight\ op & \text{sum constructor} \\
+& &\mid (op_0, op_1) & \text{pair} \\[6pt]
+
+\text{Assignable rvalues} & rv &::= op & \text{operand} \\
+& &\mid \mathord{\&}\tmut\ p & \text{mutable borrow} \\
+& &\mid \mathord{\&}p & \text{immutable (shared) borrow} \\
+& &\mid \mathord{\&}\rvreserved\ p & \text{reserved mutable borrow} \\[6pt]
+
+\text{Statements} & s &::= \varnothing & \text{empty statement (nil)} \\
+& &\mid s_0;\ s_1 & \text{sequence (cons)} \\
+& &\mid p \coloneqq rv & \text{assignment} \\
+& &\mid \stif\ op\ \stthen\ s_0\ \stelse\ s_1 & \text{conditional} \\
+& &\mid \stmatch\ p\ \stwith\ \mid \cLeft \Rightarrow s_0 \mid \cRight \Rightarrow s_1 & \text{data type case analysis} \\
+& &\mid \stoutput\ p & \text{output value at place} \\
+& &\mid \streturn & \text{function exit} \\
+& &\mid \stpanic & \text{unrecoverable error} \\
+& &\mid \stloop\ s & \text{loop} \\
+& &\mid \stbreak\ i & \text{break to an outer loop} \\
+& &\mid \stcontinue\ i & \text{continue to an outer loop} \\[6pt]
+
+\text{Outcomes} & r &::= () \mid \streturn \mid \stpanic \mid \stbreak\ i \mid \stcontinue\ i & \text{statement evaluation outcome} \\[6pt]
+
+\text{Values} & v &::= \littrue \mid \litfalse \mid n & \text{literal constants} \\
+& &\mid \cLeft\ v \mid \cRight\ v & \text{sum value} \\
+& &\mid (v_0, v_1) & \text{pairs} \\
+& &\mid \bot & \text{bottom (invalid) value} \\
+& &\mid \loanm\ \ell & \text{mutable loan} \\
+& &\mid \borrowm\ \ell\ v & \text{mutable borrow} \\
+& &\mid \loans\ \ell\ v & \text{shared loan} \\
+& &\mid \borrows\ \ell & \text{shared borrow} \\
+& &\mid \borrowr\ \ell & \text{reserved borrow} \\[6pt]
+
+\text{States} & \Omega &::= id \rightharpoonup_{\mathrm{fin}} v & \text{environment state}
+\end{array}
+\]
+\caption{Syntax and semantic domains of LLBC.}
+\label{fig:syntax}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 2: HOLES, PLACE RESOLUTION, AND READ RULES
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+
+\begin{flushleft}
+\textbf{Holes, Lookup $\Omega(h)$, and Update $\Omega[h \leftarrow w]$}
+\end{flushleft}
+\[
+\begin{array}{@{}r@{\quad}r@{\quad}l@{}}
+\text{Value steps} & \delta &::= \fst \mid \snd \mid \pleft \mid \pright \mid \borrowm \mid \loans \\
+\text{Holes} & h &::= id \mid h.\delta
+\end{array}
+\]
+\[
+\begin{array}{@{}r@{\;=\;}l@{\quad}l@{\quad}r@{\;=\;}l@{\quad}l@{}}
+\Omega(id) & v & \text{if } (id \mapsto v) \in \Omega &
+\Omega[id \leftarrow w] & \Omega[id \mapsto w] & \\
+\Omega(h.\fst) & v_0 & \text{if } \Omega(h) = (v_0, v_1) &
+\Omega[h.\fst \leftarrow w] & \Omega[h \leftarrow (w, v_1)] & \text{if } \Omega(h) = (v_0, v_1) \\
+\Omega(h.\snd) & v_1 & \text{if } \Omega(h) = (v_0, v_1) &
+\Omega[h.\snd \leftarrow w] & \Omega[h \leftarrow (v_0, w)] & \text{if } \Omega(h) = (v_0, v_1) \\
+\Omega(h.\pleft) & v & \text{if } \Omega(h) = \cLeft\ v &
+\Omega[h.\pleft \leftarrow w] & \Omega[h \leftarrow \cLeft\ w] & \text{if } \Omega(h) = \cLeft\ v \\
+\Omega(h.\pright) & v & \text{if } \Omega(h) = \cRight\ v &
+\Omega[h.\pright \leftarrow w] & \Omega[h \leftarrow \cRight\ w] & \text{if } \Omega(h) = \cRight\ v \\
+\Omega(h.\borrowm) & v & \text{if } \Omega(h) = \borrowm\ \ell\ v &
+\Omega[h.\borrowm \leftarrow w] & \Omega[h \leftarrow \borrowm\ \ell\ w] & \text{if } \Omega(h) = \borrowm\ \ell\ v \\
+\Omega(h.\loans) & v & \text{if } \Omega(h) = \loans\ \ell\ v &
+\Omega[h.\loans \leftarrow w] & \Omega[h \leftarrow \loans\ \ell\ w] & \text{if } \Omega(h) = \loans\ \ell\ v
+\end{array}
+\]
+
+\vspace{1em}
+\begin{flushleft}
+\textbf{Place-to-Hole Resolution}\quad
+(where $k \in \{\cimm, \cmut, \cmov\}$)\hfill
+\jbox{\Omega \vdash p \pstep{k} h}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[P-Base]{
+  x \in \mathrm{dom}(\Omega)
+}{
+  \Omega \vdash x \pstep{k} x
+}
+
+\inferrule[P-SharedLoan]{
+  \Omega \vdash p \pstep{\cimm} h \\
+  \Omega(h) = \loans\ \ell\ v
+}{
+  \Omega \vdash p \pstep{\cimm} h.\loans
+}
+
+\inferrule[P-ProjPair-Fst]{
+  \Omega \vdash p \pstep{k} h \\
+  \Omega(h) = (v_0, v_1)
+}{
+  \Omega \vdash p.\fst \pstep{k} h.\fst
+}
+
+\inferrule[P-ProjPair-Snd]{
+  \Omega \vdash p \pstep{k} h \\
+  \Omega(h) = (v_0, v_1)
+}{
+  \Omega \vdash p.\snd \pstep{k} h.\snd
+}
+
+\inferrule[P-ProjSum-Left]{
+  \Omega \vdash p \pstep{k} h \\
+  \Omega(h) = \cLeft\ v
+}{
+  \Omega \vdash p.\pleft \pstep{k} h.\pleft
+}
+
+\inferrule[P-ProjSum-Right]{
+  \Omega \vdash p \pstep{k} h \\
+  \Omega(h) = \cRight\ v
+}{
+  \Omega \vdash p.\pright \pstep{k} h.\pright
+}
+
+\inferrule[P-Deref-MutBorrow]{
+  \Omega \vdash p \pstep{\cimm,\cmut} h \\
+  \Omega(h) = \borrowm\ \ell\ v
+}{
+  \Omega \vdash *p \pstep{\cimm,\cmut} h.\borrowm
+}
+
+\inferrule[P-Deref-SharedBorrow]{
+  \Omega \vdash p \pstep{\cimm} h \\
+  \Omega(h) = \borrows\ \ell \\
+  \Omega(h_{\mathrm{loan}}) = \loans\ \ell\ v
+}{
+  \Omega \vdash *p \pstep{\cimm} h_{\mathrm{loan}}
+}
+\end{mathpar}
+
+\vspace{0.5em}
+\begin{flushleft}
+\textbf{Read}\hfill
+\jbox{\vdash \Omega(p) \pstep{k} v}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[Read]{
+  \Omega \vdash p \pstep{k} h \\
+  \Omega(h) = v
+}{
+  \vdash \Omega(p) \pstep{k} v
+}
+\end{mathpar}
+
+\caption{Holes, place resolution, and read rules.}
+\label{fig:places}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 3: COPY, OPERAND, AND RVALUE EVALUATION RULES
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+
+\begin{flushleft}
+\textbf{Copy}\hfill
+\jbox{\vdash \opcopy\ v = v'}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[Copy-Scalar]{
+  v \text{ literal value (boolean, integer)}
+}{
+  \vdash \opcopy\ v = v
+}
+
+\inferrule[Copy-SharedBorrow]{
+}{
+  \vdash \opcopy\ (\borrows\ \ell) = \borrows\ \ell
+}
+
+\inferrule[Copy-SharedLoan]{
+  \vdash \opcopy\ v = v'
+}{
+  \vdash \opcopy\ (\loans\ \ell\ v) = v'
+}
+
+\inferrule[Copy-Sum]{
+  C \in \{\cLeft, \cRight\} \\
+  \vdash \opcopy\ v = v'
+}{
+  \vdash \opcopy\ (C\ v) = C\ v'
+}
+
+\inferrule[Copy-Pair]{
+  \vdash \opcopy\ v_0 = v'_0 \\
+  \vdash \opcopy\ v_1 = v'_1
+}{
+  \vdash \opcopy\ (v_0, v_1) = (v'_0, v'_1)
+}
+\end{mathpar}
+
+\vspace{1em}
+\begin{flushleft}
+\textbf{Operands and Assignable Rvalues}\hfill
+\jbox{\Omega \vdash rv \rvstep (v, \Omega')}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[E-Move]{
+  \Omega \vdash p \pstep{\cmov} h \\
+  \Omega(h) = v \\
+  \bot, \loansm, \borrowr \notin v \\
+  \Omega' = \Omega[h \leftarrow \bot]
+}{
+  \Omega \vdash \opmove\ p \rvstep (v, \Omega')
+}
+
+\inferrule[E-Copy]{
+  \vdash \Omega(p) \pstep{\cimm} v \\
+  \vdash \opcopy\ v = v'
+}{
+  \Omega \vdash \opcopy\ p \rvstep (v', \Omega)
+}
+
+\inferrule[E-Const]{
+  v \text{ literal value (boolean, integer)}
+}{
+  \Omega \vdash v \rvstep (v, \Omega)
+}
+
+\inferrule[E-Sum-Left]{
+  \Omega \vdash op \rvstep (v, \Omega')
+}{
+  \Omega \vdash \cLeft\ op \rvstep (\cLeft\ v, \Omega')
+}
+
+\inferrule[E-Sum-Right]{
+  \Omega \vdash op \rvstep (v, \Omega')
+}{
+  \Omega \vdash \cRight\ op \rvstep (\cRight\ v, \Omega')
+}
+
+\inferrule[E-Pair]{
+  \Omega_0 \vdash op_0 \rvstep (v_0, \Omega_1) \\
+  \Omega_1 \vdash op_1 \rvstep (v_1, \Omega_2)
+}{
+  \Omega_0 \vdash (op_0, op_1) \rvstep ((v_0, v_1), \Omega_2)
+}
+
+\inferrule[E-MutBorrow]{
+  \Omega \vdash p \pstep{\cmut} h \\
+  \Omega(h) = v \\
+  \bot, \loansm, \borrowr \notin v \\
+  \ell \text{ fresh} \\
+  \Omega' = \Omega[h \leftarrow \loanm\ \ell]
+}{
+  \Omega \vdash \mathord{\&}\tmut\ p \rvstep (\borrowm\ \ell\ v, \Omega')
+}
+
+\inferrule[E-SharedBorrow]{
+  \Omega \vdash p \pstep{\cimm} h \\
+  \Omega(h) = v \\
+  \bot, \loanm, \borrowr \notin v \\\\
+  {(v', \ell) = \begin{cases}
+    (v, \ell_0) & \text{if } v = \loans\ \ell_0\ v'' \\
+    (\loans\ \ell_0\ v, \ell_0) & \ell_0 \text{ fresh otherwise}
+  \end{cases}} \\
+  \Omega' = \Omega[h \leftarrow v']
+}{
+  \Omega \vdash \mathord{\&}p \rvstep (\borrows\ \ell, \Omega')
+}
+
+\inferrule[E-ReservedBorrow]{
+  \Omega \vdash p \pstep{\cmut} h \\
+  \Omega(h) = v \\
+  \bot, \loanm, \borrowr \notin v \\\\
+  {(v', \ell) = \begin{cases}
+    (v, \ell_0) & \text{if } v = \loans\ \ell_0\ v'' \\
+    (\loans\ \ell_0\ v, \ell_0) & \ell_0 \text{ fresh otherwise}
+  \end{cases}} \\
+  \Omega' = \Omega[h \leftarrow v']
+}{
+  \Omega \vdash \mathord{\&}\rvreserved\ p \rvstep (\borrowr\ \ell, \Omega')
+}
+\end{mathpar}
+
+\caption{Copy, operand, and assignable rvalue evaluation rules.}
+\label{fig:rvalues}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 4: REORGANIZATION, STATEMENT, AND LOOP EVALUATION RULES
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+
+\begin{flushleft}
+\textbf{Reorganization}\hfill
+\jbox{\Omega \reorgstep \Omega'}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[Reorg-End-MutBorrow]{
+  \text{hole of } \Omega[\loanm\ \ell, \cdot] \text{ not inside a borrowed value} \\
+  \loansm, \borrowr \notin v
+}{
+  \Omega[\loanm\ \ell, \borrowm\ \ell\ v] \reorgstep \Omega[v, \bot]
+}
+
+\inferrule[Reorg-End-SharedReservedBorrow]{
+  \text{hole of } \Omega[\cdot] \text{ is not inside a borrowed value} \\
+  \loans\ \ell\ v' \in \Omega[v] \\
+  v = \borrowsr\ \ell
+}{
+  \Omega[v] \reorgstep \Omega[\bot]
+}
+
+\inferrule[Reorg-End-SharedLoan]{
+  \borrowsr\ \ell \notin \Omega[\loans\ \ell\ v]
+}{
+  \Omega[\loans\ \ell\ v] \reorgstep \Omega[v]
+}
+
+\inferrule[Reorg-Activate-Reserved]{
+  \loansm, \borrowr \notin v \\
+  \text{hole of } \Omega[\cdot, \borrowr\ \ell] \text{ not inside a shared value} \\
+  \ell \notin \Omega[\cdot, \cdot], v
+}{
+  \Omega[\loans\ \ell\ v, \borrowr\ \ell] \reorgstep \Omega[\loanm\ \ell, \borrowm\ \ell\ v]
+}
+
+\inferrule[Reorg-Seq]{
+  \Omega_0 \reorgstep \Omega_1 \\
+  \Omega_1 \reorgstep \Omega_2
+}{
+  \Omega_0 \reorgstep \Omega_2
+}
+
+\inferrule[Reorg-None]{
+}{
+  \Omega \reorgstep \Omega
+}
+\end{mathpar}
+
+\caption{Reorganization rules.}
+\label{fig:reorg}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 5: STATEMENT EVALUATION RULES
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+
+\begin{flushleft}
+\textbf{Statements}\hfill
+\jbox{\Omega \vdash s \stmtstep (r, \Omega')}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[E-Reorg]{
+  \Omega_0 \reorgstep \Omega_1 \\
+  \Omega_1 \vdash s \stmtstep (r, \Omega_2)
+}{
+  \Omega_0 \vdash s \stmtstep (r, \Omega_2)
+}
+
+\inferrule[E-Skip]{
+}{
+  \Omega \vdash \varnothing \stmtstep ((), \Omega)
+}
+
+\inferrule[E-Seq-Unit]{
+  \Omega_0 \vdash s_0 \stmtstep ((), \Omega_1) \\
+  \Omega_1 \vdash s_1 \stmtstep (r, \Omega_2)
+}{
+  \Omega_0 \vdash s_0;\ s_1 \stmtstep (r, \Omega_2)
+}
+
+\inferrule[E-Seq-Propagate]{
+  r \in \{\streturn, \stpanic, \stcontinue\ i, \stbreak\ i\} \\
+  \Omega \vdash s_0 \stmtstep (r, \Omega')
+}{
+  \Omega \vdash s_0;\ s_1 \stmtstep (r, \Omega')
+}
+
+\inferrule[E-IfThenElse-T]{
+  \Omega \vdash op \rvstep (v, \Omega') \\
+  v = \littrue \lor v = \loans\ \ell\ \littrue \\
+  \Omega' \vdash s_0 \stmtstep (r, \Omega'')
+}{
+  \Omega \vdash \stif\ op\ \stthen\ s_0\ \stelse\ s_1 \stmtstep (r, \Omega'')
+}
+
+\inferrule[E-IfThenElse-F]{
+  \Omega \vdash op \rvstep (v, \Omega') \\
+  v = \litfalse \lor v = \loans\ \ell\ \litfalse \\
+  \Omega' \vdash s_1 \stmtstep (r, \Omega'')
+}{
+  \Omega \vdash \stif\ op\ \stthen\ s_0\ \stelse\ s_1 \stmtstep (r, \Omega'')
+}
+
+\inferrule[E-Match]{
+  \vdash \Omega(p) \pstep{\cimm} v \\
+  v = C\ v' \lor v = \loans\ \ell\ (C\ v') \\
+  (C = \cLeft \land s = s_0) \lor (C = \cRight \land s = s_1) \\
+  \Omega \vdash s \stmtstep (r, \Omega')
+}{
+  \Omega \vdash (\stmatch\ p\ \stwith \mid \cLeft \Rightarrow s_0 \mid \cRight \Rightarrow s_1) \stmtstep (r, \Omega')
+}
+
+\inferrule[E-Output]{
+  \vdash \Omega(p) \pstep{\cimm} v \\
+  \vdash \opcopy\ v = v'
+}{
+  \Omega \vdash \stoutput\ p \stmtstep ((), \Omega)
+}
+
+\inferrule[E-Assign]{
+  \Omega \vdash rv \rvstep (v, \Omega') \\
+  \Omega' \vdash p \pstep{\cmut} h \\
+  \Omega'(h) = v_p \\
+  v_p \text{ has no outer } \loansm \\
+  \Omega'' = \Omega'[h \leftarrow v] \\
+  \Omega''' = (\Omega'', \_ \mapsto v_p)
+}{
+  \Omega \vdash p \coloneqq rv \stmtstep ((), \Omega''')
+}
+
+\inferrule[E-Return]{
+}{
+  \Omega \vdash \streturn \stmtstep (\streturn, \Omega)
+}
+
+\inferrule[E-Panic]{
+}{
+  \Omega \vdash \stpanic \stmtstep (\stpanic, \Omega)
+}
+
+\inferrule[E-Break]{
+}{
+  \Omega \vdash \stbreak\ i \stmtstep (\stbreak\ i, \Omega)
+}
+
+\inferrule[E-Continue]{
+}{
+  \Omega \vdash \stcontinue\ i \stmtstep (\stcontinue\ i, \Omega)
+}
+
+\inferrule[E-Loop-Break-Inner]{
+  \Omega \vdash s \stmtstep (\stbreak\ 0, \Omega')
+}{
+  \Omega \vdash \stloop\ s \stmtstep ((), \Omega')
+}
+
+\inferrule[E-Loop-Break-Outer]{
+  \Omega \vdash s \stmtstep (\stbreak\ (i + 1), \Omega')
+}{
+  \Omega \vdash \stloop\ s \stmtstep (\stbreak\ i, \Omega')
+}
+
+\inferrule[E-Loop-Continue-Inner]{
+  \Omega \vdash s \stmtstep (\stcontinue\ 0, \Omega') \\
+  \Omega' \vdash \stloop\ s \stmtstep (r, \Omega'')
+}{
+  \Omega \vdash \stloop\ s \stmtstep (r, \Omega'')
+}
+
+\inferrule[E-Loop-Continue-Outer]{
+  \Omega \vdash s \stmtstep (\stcontinue\ (i + 1), \Omega')
+}{
+  \Omega \vdash \stloop\ s \stmtstep (\stcontinue\ i, \Omega')
+}
+
+\inferrule[E-Loop-Panic]{
+  \Omega \vdash s \stmtstep (\stpanic, \Omega')
+}{
+  \Omega \vdash \stloop\ s \stmtstep (\stpanic, \Omega')
+}
+
+\inferrule[E-Loop-Return]{
+  \Omega \vdash s \stmtstep (\streturn, \Omega')
+}{
+  \Omega \vdash \stloop\ s \stmtstep (\streturn, \Omega')
+}
+\end{mathpar}
+
+\caption{Statement evaluation rules.}
+\label{fig:statements}
+\end{figure}
+
+\end{document}

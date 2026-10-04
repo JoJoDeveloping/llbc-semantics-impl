@@ -6,7 +6,7 @@ pub enum AssRVal {
     ShrBor(Place),
     ResBor(Place),
     UnOp(UnOp, OP),
-    BinOp(OP, BinOp, OP)
+    BinOp(OP, BinOp, OP),
 }
 
 type OP = Rec<Operand>;
@@ -19,13 +19,13 @@ pub enum Operand {
     Left(OP),
     Right(OP),
     UnitV,
-    Pair(OP, OP)
+    Pair(OP, OP),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum UnOp {
     Neg,
-    Not
+    Not,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -34,20 +34,19 @@ pub enum BinOp {
     Sub,
     Mul,
     Eq,
-    Le
+    Le,
 }
-
 
 #[derive(Debug)]
 pub enum Path {
     Base,
     Deref(Rec<Path>),
-    Field(Rec<Path>, Field)
+    Field(Rec<Path>, Field),
 }
 
-pub struct Place{
-    pub path: Rec<Path>, 
-    pub var: Var
+pub struct Place {
+    pub path: Rec<Path>,
+    pub var: Var,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,5 +54,5 @@ pub enum Field {
     Fst,
     Snd,
     Left,
-    Right
+    Right,
 }
