@@ -1,5 +1,3 @@
-use std::ops::Deref;
-
 use crate::llbc::{
     interp::{
         holes::{OmegaHole, ValueHole},

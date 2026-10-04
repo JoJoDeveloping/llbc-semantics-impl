@@ -49,7 +49,8 @@ impl Value {
                 Some(vec![])
             }
 
-            Value::True
+            Value::Unit
+            | Value::True
             | Value::False
             | Value::Int(_)
             | Value::Bottom

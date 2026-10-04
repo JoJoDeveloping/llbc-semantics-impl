@@ -1,8 +1,8 @@
-use std::{assert_matches, ops::Deref};
+use std::assert_matches;
 
 use crate::llbc::{
     interp::{holes::OmegaHole, loans::LoanHaver},
-    state::{EnvVar, State, Value},
+    state::{State, Value},
     util::Rec,
 };
 

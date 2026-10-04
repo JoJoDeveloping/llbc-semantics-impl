@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Deref};
 
 use crate::llbc::{
     interp::places::Mode,
@@ -12,6 +12,7 @@ use super::state::EnvVar;
 
 pub mod holes;
 pub mod loans;
+pub mod operators;
 pub mod places;
 
 pub struct Interp {
@@ -25,6 +26,7 @@ impl Value {
     /// Removes shared loans, copies first-order values, raises an error when called on anything else.
     pub fn copy(&self) -> Rec<Self> {
         Rec::new(match self {
+            Value::Unit => Value::Unit,
             Value::True => Value::True,
             Value::False => Value::False,
             Value::Int(x) => Value::Int(*x),
@@ -40,10 +42,17 @@ impl Value {
         })
     }
 
+    pub fn strip_one_loan(me: Rec<Self>) -> Rec<Self> {
+        match *me {
+            Value::LoanShr(_, ref v) => v.clone(),
+            _ => me,
+        }
+    }
+
     pub fn can_take_mut_bor(&self) -> bool {
         match self {
             Value::Bottom | Value::LoanMut(_) | Value::LoanShr(_, _) | Value::BorrowRes(_) => false,
-            Value::True | Value::False | Value::Int(_) | Value::BorrowShr(_) => true,
+            Value::Unit | Value::True | Value::False | Value::Int(_) | Value::BorrowShr(_) => true,
             Value::Left(v) | Value::Right(v) | Value::BorrowMut(_, v) => v.can_take_mut_bor(),
             Value::Pair(v1, v2) => v1.can_take_mut_bor() && v2.can_take_mut_bor(),
         }
@@ -52,9 +61,12 @@ impl Value {
     pub fn can_end_mut_bor(&self) -> bool {
         match self {
             Value::LoanMut(_) | Value::LoanShr(_, _) | Value::BorrowRes(_) => false,
-            Value::Bottom | Value::True | Value::False | Value::Int(_) | Value::BorrowShr(_) => {
-                true
-            }
+            Value::Unit
+            | Value::Bottom
+            | Value::True
+            | Value::False
+            | Value::Int(_)
+            | Value::BorrowShr(_) => true,
             Value::Left(v) | Value::Right(v) | Value::BorrowMut(_, v) => v.can_take_mut_bor(),
             Value::Pair(v1, v2) => v1.can_take_mut_bor() && v2.can_take_mut_bor(),
         }
@@ -63,7 +75,7 @@ impl Value {
     pub fn can_take_imm_bor(&self) -> bool {
         match self {
             Value::Bottom | Value::LoanMut(_) | Value::BorrowRes(_) => false,
-            Value::True | Value::False | Value::Int(_) | Value::BorrowShr(_) => true,
+            Value::Unit | Value::True | Value::False | Value::Int(_) | Value::BorrowShr(_) => true,
             Value::Left(v) | Value::Right(v) | Value::BorrowMut(_, v) | Value::LoanShr(_, v) => {
                 v.can_take_imm_bor()
             }
@@ -120,8 +132,13 @@ impl State {
                 ohole.update(self, v_new);
                 Rec::new(Value::BorrowRes(l_new))
             }
-            AssRVal::UnOp(_un_op, _rec) => todo!(),
-            AssRVal::BinOp(_rec, _bin_op, _rec1) => todo!(),
+            AssRVal::UnOp(op, sub) => {
+                op.eval(Value::strip_one_loan(Self::eval_op(self, sub)).deref())
+            }
+            AssRVal::BinOp(sub1, op, sub2) => op.eval(
+                Value::strip_one_loan(Self::eval_op(self, sub1)).deref(),
+                Value::strip_one_loan(Self::eval_op(self, sub2)).deref(),
+            ),
         }
     }
 
@@ -144,7 +161,7 @@ impl State {
             Operand::Int(x) => Value::Int(*x),
             Operand::Left(op) => Value::Left(self.eval_op(op)),
             Operand::Right(op) => Value::Right(self.eval_op(op)),
-            Operand::UnitV => todo!(),
+            Operand::UnitV => Value::Unit,
             Operand::Pair(op1, op2) => Value::Pair(self.eval_op(op1), self.eval_op(op2)),
         })
     }
@@ -173,28 +190,18 @@ impl Interp {
             }
             Statement::If(op, s1, s2) => {
                 let v = self.state.eval_op(op);
-                let truthiness = match *v {
+                let truthiness = match *Value::strip_one_loan(v) {
                     Value::True => true,
                     Value::False => false,
-                    Value::LoanShr(_, ref v) => match **v {
-                        Value::True => true,
-                        Value::False => false,
-                        _ => unreachable!(),
-                    },
                     _ => unreachable!(),
                 };
                 self.exec_stmt(if truthiness { s1 } else { s2 })
             }
             Statement::Match(place, s1, s2) => {
                 let v = self.state.read(place, Mode::Imm);
-                let truthiness = match *v {
+                let truthiness = match *Value::strip_one_loan(v) {
                     Value::Left(_) => true,
                     Value::Right(_) => false,
-                    Value::LoanShr(_, ref v) => match **v {
-                        Value::Left(_) => true,
-                        Value::Right(_) => false,
-                        _ => unreachable!(),
-                    },
                     _ => unreachable!(),
                 };
                 self.exec_stmt(if truthiness { s1 } else { s2 })

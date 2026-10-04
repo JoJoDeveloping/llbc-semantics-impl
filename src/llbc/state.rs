@@ -16,6 +16,7 @@ pub type Loan = Var;
 type V = Rec<Value>;
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Value {
+    Unit,
     True,
     False,
     Int(isize),
@@ -28,6 +29,12 @@ pub enum Value {
     LoanShr(Loan, V),
     BorrowShr(Loan),
     BorrowRes(Loan),
+}
+
+impl Value {
+    pub fn of_bool(b: bool) -> Self {
+        if b { Value::True } else { Value::False }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
@@ -66,6 +73,7 @@ pub struct Func {
 impl Display for Value {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Value::Unit => write!(f, "()"),
             Value::True => write!(f, "true"),
             Value::False => write!(f, "false"),
             Value::Int(n) => write!(f, "{n}"),
