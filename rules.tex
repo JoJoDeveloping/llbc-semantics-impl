@@ -70,6 +70,7 @@
 
 % Judgment Arrows & Framed Headers
 \newcommand{\pstep}[1]{\xRightarrow{#1}}
+\newcommand{\pstepin}[1]{\xrightarrow{#1}}
 \newcommand{\rvstep}{\Downarrow}
 \newcommand{\reorgstep}{\hookrightarrow}
 \newcommand{\stmtstep}{\leadsto}
@@ -190,7 +191,7 @@
 \begin{flushleft}
 \textbf{Place-to-Hole Resolution}\quad
 (where $k \in \{\cimm, \cmut, \cmov\}$)\hfill
-\jbox{\Omega \vdash p \pstep{k} h}
+\jbox{\Omega \vdash p \pstep{k} h}\quad\jbox{\Omega \vdash p \pstepin{k} h}
 \end{flushleft}
 
 \begin{mathpar}
@@ -200,50 +201,56 @@
   \Omega \vdash x \pstep{k} x
 }
 
+\inferrule[P-Sub]{
+  \Omega \vdash p \pstep{k} h
+}{
+  \Omega \vdash p \pstepin{k} h
+}
+
 \inferrule[P-SharedLoan]{
   \Omega \vdash p \pstep{\cimm} h \\
   \Omega(h) = \loans\ \ell\ v
 }{
-  \Omega \vdash p \pstep{\cimm} h.\loans
+  \Omega \vdash p \pstepin{\cimm} h.\loans
 }
 
 \inferrule[P-ProjPair-Fst]{
-  \Omega \vdash p \pstep{k} h \\
+  \Omega \vdash p \pstepin{k} h \\
   \Omega(h) = (v_0, v_1)
 }{
   \Omega \vdash p.\fst \pstep{k} h.\fst
 }
 
 \inferrule[P-ProjPair-Snd]{
-  \Omega \vdash p \pstep{k} h \\
+  \Omega \vdash p \pstepin{k} h \\
   \Omega(h) = (v_0, v_1)
 }{
   \Omega \vdash p.\snd \pstep{k} h.\snd
 }
 
 \inferrule[P-ProjSum-Left]{
-  \Omega \vdash p \pstep{k} h \\
+  \Omega \vdash p \pstepin{k} h \\
   \Omega(h) = \cLeft\ v
 }{
   \Omega \vdash p.\pleft \pstep{k} h.\pleft
 }
 
 \inferrule[P-ProjSum-Right]{
-  \Omega \vdash p \pstep{k} h \\
+  \Omega \vdash p \pstepin{k} h \\
   \Omega(h) = \cRight\ v
 }{
   \Omega \vdash p.\pright \pstep{k} h.\pright
 }
 
 \inferrule[P-Deref-MutBorrow]{
-  \Omega \vdash p \pstep{\cimm,\cmut} h \\
+  \Omega \vdash p \pstepin{\cimm,\cmut} h \\
   \Omega(h) = \borrowm\ \ell\ v
 }{
   \Omega \vdash *p \pstep{\cimm,\cmut} h.\borrowm
 }
 
 \inferrule[P-Deref-SharedBorrow]{
-  \Omega \vdash p \pstep{\cimm} h \\
+  \Omega \vdash p \pstepin{\cimm} h \\
   \Omega(h) = \borrows\ \ell \\
   \Omega(h_{\mathrm{loan}}) = \loans\ \ell\ v
 }{
