@@ -8,8 +8,6 @@ use crate::llbc::{
     util::Rec,
 };
 
-use super::state::EnvVar;
-
 pub mod holes;
 pub mod loans;
 pub mod operators;
@@ -77,8 +75,8 @@ impl Value {
             | Value::False
             | Value::Int(_)
             | Value::BorrowShr(_) => true,
-            Value::Left(v) | Value::Right(v) | Value::BorrowMut(_, v) => v.can_take_mut_bor(),
-            Value::Pair(v1, v2) => v1.can_take_mut_bor() && v2.can_take_mut_bor(),
+            Value::Left(v) | Value::Right(v) | Value::BorrowMut(_, v) => v.can_end_mut_bor(),
+            Value::Pair(v1, v2) => v1.can_end_mut_bor() && v2.can_end_mut_bor(),
         }
     }
 
@@ -142,13 +140,10 @@ impl State {
                 ohole.update(self, v_new);
                 Rec::new(Value::BorrowRes(l_new))
             }
-            AssRVal::UnOp(op, sub) => {
-                op.eval(Value::strip_one_loan(Self::eval_op(self, sub)).deref())
+            AssRVal::UnOp(op, sub) => op.eval(Self::eval_op(self, sub).deref()),
+            AssRVal::BinOp(sub1, op, sub2) => {
+                op.eval(Self::eval_op(self, sub1).deref(), Self::eval_op(self, sub2).deref())
             }
-            AssRVal::BinOp(sub1, op, sub2) => op.eval(
-                Value::strip_one_loan(Self::eval_op(self, sub1)).deref(),
-                Value::strip_one_loan(Self::eval_op(self, sub2)).deref(),
-            ),
         }
     }
 
@@ -191,7 +186,8 @@ impl Interp {
             }
             Statement::If(op, s1, s2) => {
                 let v = self.state.eval_op(op);
-                let truthiness = match *Value::strip_one_loan(v) {
+                // v will never be a loan value since eval_op does not return these.
+                let truthiness = match *v {
                     Value::True => true,
                     Value::False => false,
                     _ => unreachable!(),
@@ -218,7 +214,8 @@ impl Interp {
                 let vp = vphole.lookup(&self.state);
                 assert!(!vp.has_outer_loan());
                 vphole.update(&mut self.state, v);
-                self.state.env.insert(EnvVar::new_unnamed(), vp);
+                let fresh = self.state.fresh_unnamed();
+                self.state.env.insert(fresh, vp);
                 ExecResult::Ok
             }
             Statement::Return => ExecResult::Return,

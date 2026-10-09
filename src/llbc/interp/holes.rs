@@ -72,7 +72,7 @@ impl ValueHole {
 
     pub fn inside_borrowed_value(&self) -> bool {
         match self {
-            ValueHole::BorrowMut => true,
+            ValueHole::BorrowMut | ValueHole::LoanShr => true,
             _ => false,
         }
     }

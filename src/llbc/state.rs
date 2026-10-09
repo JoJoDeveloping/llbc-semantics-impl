@@ -1,7 +1,6 @@
 use std::{
     collections::{HashMap, HashSet},
     fmt::Display,
-    sync::atomic::{AtomicUsize, Ordering::Relaxed},
 };
 
 use crate::llbc::{
@@ -37,20 +36,28 @@ pub enum EnvVar {
     Unnamed(usize),
 }
 
-static NEXT_UNNAMED: AtomicUsize = AtomicUsize::new(1);
-
-impl EnvVar {
-    pub fn new_unnamed() -> Self {
-        EnvVar::Unnamed(NEXT_UNNAMED.fetch_add(1, Relaxed))
-    }
-}
-
 pub type Env = HashMap<EnvVar, Rec<Value>>;
 
 #[derive(Debug)]
 pub struct State {
     pub env: Env,
     pub stack: Vec<HashSet<Var>>,
+}
+
+impl State {
+    pub fn fresh_unnamed(&self) -> EnvVar {
+        let next = self
+            .env
+            .keys()
+            .filter_map(|k| match k {
+                EnvVar::Unnamed(i) => Some(*i),
+                EnvVar::Var(_) => None,
+            })
+            .max()
+            .unwrap_or(0)
+            + 1;
+        EnvVar::Unnamed(next)
+    }
 }
 
 #[allow(unused)]

@@ -63,10 +63,12 @@ impl State {
                     _ => unreachable!(),
                 };
                 assert!(inner_val.can_end_mut_bor());
-                assert!(!loan_hole.inside_borrowed_value());
+                assert!(!loan_hole.inside_shared_value());
                 borrow_hole.update(self, Rec::new(Value::Bottom));
-                loan_hole.update(self, inner_val);
+                loan_hole.update(self, inner_val.clone());
                 assert!(self.find_loan(loan, LoanHaver::Any).is_none());
+                borrow_hole.update(self, Rec::new(Value::BorrowMut(loan, inner_val)));
+                loan_hole.update(self, Rec::new(Value::LoanMut(loan)));
             }
             Reorg::Seq(r1, r2) => {
                 self.reorganize(r1);

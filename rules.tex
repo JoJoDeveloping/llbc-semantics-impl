@@ -37,6 +37,7 @@
 \newcommand{\opcopy}{\kw{copy}}
 \newcommand{\littrue}{\kw{true}}
 \newcommand{\litfalse}{\kw{false}}
+\newcommand{\litunit}{()}
 \newcommand{\rvreserved}{\kw{reserved}}
 \newcommand{\stif}{\kw{if}}
 \newcommand{\stthen}{\kw{then}}
@@ -113,11 +114,16 @@
 
 \text{Operands} & op &::= \opmove\ p & \text{ownership transfer} \\
 & &\mid \opcopy\ p & \text{scalar copy} \\
-& &\mid \littrue \mid \litfalse \mid n & \text{literal constants} \\
+& &\mid \littrue \mid \litfalse  \mid \litunit \mid n & \text{literal constants} \\
 & &\mid \cLeft\ op \mid \cRight\ op & \text{sum constructor} \\
 & &\mid (op_0, op_1) & \text{pair} \\[6pt]
 
+\text{Unary operators} & uop &::= - \mid \lnot & \text{arithmetic and boolean negation} \\
+\text{Binary operators} & bop &::= + \mid - \mid \times \mid \le \mid = & \text{integer arithmetic and comparison} \\[6pt]
+
 \text{Assignable rvalues} & rv &::= op & \text{operand} \\
+& &\mid uop\ op & \text{unary operation} \\
+& &\mid op_0\ bop\ op_1 & \text{binary operation} \\
 & &\mid \mathord{\&}\tmut\ p & \text{mutable borrow} \\
 & &\mid \mathord{\&}p & \text{immutable (shared) borrow} \\
 & &\mid \mathord{\&}\rvreserved\ p & \text{reserved mutable borrow} \\[6pt]
@@ -136,7 +142,7 @@
 
 \text{Outcomes} & r &::= () \mid \streturn \mid \stpanic \mid \stbreak\ i \mid \stcontinue\ i & \text{statement evaluation outcome} \\[6pt]
 
-\text{Values} & v &::= \littrue \mid \litfalse \mid n & \text{literal constants} \\
+\text{Values} & v &::= \littrue \mid \litfalse \mid \litunit \mid n & \text{literal constants} \\
 & &\mid \cLeft\ v \mid \cRight\ v & \text{sum value} \\
 & &\mid (v_0, v_1) & \text{pairs} \\
 & &\mid \bot & \text{bottom (invalid) value} \\
@@ -290,7 +296,7 @@
 
 \begin{mathpar}
 \inferrule[Copy-Scalar]{
-  v \text{ literal value (boolean, integer)}
+  v \text{ literal value (boolean, integer, unit)}
 }{
   \vdash \opcopy\ v = v
 }
@@ -345,7 +351,7 @@
 }
 
 \inferrule[E-Const]{
-  v \text{ literal value (boolean, integer)}
+  v \text{ literal value (boolean, integer, unit)}
 }{
   \Omega \vdash v \rvstep (v, \Omega)
 }
@@ -403,6 +409,38 @@
   \Omega' = \Omega[h \leftarrow v']
 }{
   \Omega \vdash \mathord{\&}\rvreserved\ p \rvstep (\borrowr\ \ell, \Omega')
+}
+
+\inferrule[E-UnOp-Neg]{
+  \Omega \vdash op \rvstep (n, \Omega') \\
+  n \in \mathbb{Z}
+}{
+  \Omega \vdash -op \rvstep (-n, \Omega')
+}
+
+\inferrule[E-UnOp-Not]{
+  \Omega \vdash op \rvstep (b, \Omega') \\
+  b \in \{\littrue, \litfalse\}
+}{
+  \Omega \vdash \lnot op \rvstep (\lnot b, \Omega')
+}
+
+\inferrule[E-BinOp-Arith]{
+  \oplus \in \{+, -, \times\} \\
+  \Omega_0 \vdash op_0 \rvstep (n_0, \Omega_1) \\
+  \Omega_1 \vdash op_1 \rvstep (n_1, \Omega_2) \\
+  n_0, n_1 \in \mathbb{Z}
+}{
+  \Omega_0 \vdash op_0 \oplus op_1 \rvstep (n_0 \oplus n_1, \Omega_2)
+}
+
+\inferrule[E-BinOp-Cmp]{
+  \bowtie \mathrel{\in} \{\le, =\} \\
+  \Omega_0 \vdash op_0 \rvstep (n_0, \Omega_1) \\
+  \Omega_1 \vdash op_1 \rvstep (n_1, \Omega_2) \\
+  n_0, n_1 \in \mathbb{Z}
+}{
+  \Omega_0 \vdash op_0 \bowtie op_1 \rvstep (n_0 \bowtie n_1, \Omega_2)
 }
 \end{mathpar}
 
@@ -464,7 +502,7 @@
 }
 \end{mathpar}
 
-\caption{Reorganization rules.}
+\caption{Reorganization rules. In the reference Rust interpreter, reorganizations are represented explicitly as statement-level commands rather than applied non-deterministically via \textsc{E-Reorg}.}
 \label{fig:reorg}
 \end{figure}
 
@@ -507,16 +545,14 @@
 }
 
 \inferrule[E-IfThenElse-T]{
-  \Omega \vdash op \rvstep (v, \Omega') \\
-  v = \littrue \lor v = \loans\ \ell\ \littrue \\
+  \Omega \vdash op \rvstep (\littrue, \Omega') \\
   \Omega' \vdash s_0 \stmtstep (r, \Omega'')
 }{
   \Omega \vdash \stif\ op\ \stthen\ s_0\ \stelse\ s_1 \stmtstep (r, \Omega'')
 }
 
 \inferrule[E-IfThenElse-F]{
-  \Omega \vdash op \rvstep (v, \Omega') \\
-  v = \litfalse \lor v = \loans\ \ell\ \litfalse \\
+  \Omega \vdash op \rvstep (\litfalse, \Omega') \\
   \Omega' \vdash s_1 \stmtstep (r, \Omega'')
 }{
   \Omega \vdash \stif\ op\ \stthen\ s_0\ \stelse\ s_1 \stmtstep (r, \Omega'')
@@ -607,7 +643,7 @@
 }
 \end{mathpar}
 
-\caption{Statement evaluation rules.}
+\caption{Statement evaluation rules. Side-effects are omitted from the formal states, whereas the reference Rust interpreter prints the copied value $v'$ in \textsc{E-Output}; similarly, step-indexing is elided here and modeled via a fuel counter (\texttt{loop\_fuel}) in \textsc{E-Loop-Continue-Inner}.}
 \label{fig:statements}
 \end{figure}
 
