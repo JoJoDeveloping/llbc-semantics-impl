@@ -31,12 +31,6 @@ pub enum Value {
     BorrowRes(Loan),
 }
 
-impl Value {
-    pub fn of_bool(b: bool) -> Self {
-        if b { Value::True } else { Value::False }
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub enum EnvVar {
     Var(Var),
@@ -60,6 +54,7 @@ pub struct State {
 }
 
 #[allow(unused)]
+#[derive(Debug)]
 pub struct Func {
     name: FnName,
     num_tvars: usize,
@@ -68,6 +63,14 @@ pub struct Func {
     locals: Vec<(Var, Rec<Type>)>,
     ret: (Var, Rec<Type>),
     body: Rec<Statement>,
+}
+
+
+
+impl Value {
+    pub fn of_bool(b: bool) -> Self {
+        if b { Value::True } else { Value::False }
+    }
 }
 
 impl Display for Value {

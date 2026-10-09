@@ -1,5 +1,6 @@
 use crate::llbc::{util::Rec, variables::Var};
 
+#[derive(Debug)]
 pub enum AssRVal {
     Operand(OP),
     MutBor(Place),
@@ -10,6 +11,7 @@ pub enum AssRVal {
 }
 
 type OP = Rec<Operand>;
+#[derive(Debug)]
 pub enum Operand {
     Move(Place),
     Copy(Place),
@@ -44,6 +46,7 @@ pub enum Path {
     Field(Rec<Path>, Field),
 }
 
+#[derive(Debug)]
 pub struct Place {
     pub path: Rec<Path>,
     pub var: Var,

@@ -14,11 +14,21 @@ pub mod holes;
 pub mod loans;
 pub mod operators;
 pub mod places;
+pub mod reorg;
 
 pub struct Interp {
     pub funcs: HashMap<FnName, Func>,
     pub state: State,
     pub loop_fuel: u32,
+}
+
+#[derive(Debug)]
+pub enum ExecResult {
+    Ok,
+    Return,
+    Panic,
+    Break(u32),
+    Continue(u32),
 }
 
 impl Value {
@@ -167,15 +177,6 @@ impl State {
     }
 }
 
-#[derive(Debug)]
-pub enum ExecResult {
-    Ok,
-    Return,
-    Panic,
-    Break(u32),
-    Continue(u32),
-}
-
 impl Interp {
     pub fn exec_stmt(&mut self, stmt: &Statement) -> ExecResult {
         match stmt {
@@ -228,7 +229,7 @@ impl Interp {
                     ExecResult::Break(0) => ExecResult::Ok,
                     ExecResult::Break(n) => ExecResult::Break(n - 1),
                     ExecResult::Continue(0) => {
-                        self.loop_fuel.checked_sub(1).unwrap();
+                        self.loop_fuel = self.loop_fuel.checked_sub(1).unwrap();
                         self.exec_stmt(stmt)
                     }
                     ExecResult::Continue(n) => ExecResult::Continue(n - 1),

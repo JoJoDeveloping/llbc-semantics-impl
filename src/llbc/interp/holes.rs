@@ -15,6 +15,13 @@ pub enum ValueHole {
     LoanShr,
 }
 
+#[derive(Debug)]
+pub struct OmegaHole {
+    pub base: EnvVar,
+    pub vh: Vec<ValueHole>,
+}
+
+
 trait MapFirst<T> {
     fn map_first(self, f: impl FnOnce(T) -> T) -> Self;
 }
@@ -78,15 +85,9 @@ impl ValueHole {
     }
 }
 
-pub struct OmegaHole {
-    pub base: EnvVar,
-    pub vh: Vec<ValueHole>,
-}
-
 impl OmegaHole {
     pub fn lookup(&self, state: &State) -> Rec<Value> {
         let mut v = &state.env.get(&self.base).unwrap().clone();
-        // println!("Looking up {:?} in {v:?}", self.vh);
         for vh in &self.vh {
             v = vh.lookup1(&v);
         }

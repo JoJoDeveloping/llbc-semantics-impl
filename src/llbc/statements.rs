@@ -8,6 +8,7 @@ use crate::llbc::{
 pub type FnName = Var;
 
 type S = Rec<Statement>;
+#[derive(Debug)]
 pub enum Statement {
     Skip,
     Seq(S, S),

@@ -2,6 +2,7 @@ use crate::llbc::{util::Rec, variables::Var};
 
 pub type Region = Var;
 
+#[derive(Debug)]
 pub enum Type {
     Bool,
     Int,
