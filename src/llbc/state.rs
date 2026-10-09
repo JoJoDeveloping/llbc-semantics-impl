@@ -113,6 +113,9 @@ impl Display for State {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "State:\n")?;
         for (x, v) in &self.env {
+            if let EnvVar::Unnamed(_) = x && let Value::Bottom = **v {
+                continue;
+            }
             write!(f, "  {x} ↦ {v}\n")?;
         }
         write!(f, "Stack: {:?}", self.stack)

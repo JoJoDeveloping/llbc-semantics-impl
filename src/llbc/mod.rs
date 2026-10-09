@@ -6,3 +6,4 @@ pub mod statements;
 pub mod types;
 pub mod util;
 pub mod variables;
+pub mod ergonomics;
