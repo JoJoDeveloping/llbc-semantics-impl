@@ -1,0 +1,14 @@
+name = "lean-dev"
+version = "0.1.0"
+defaultTargets = ["lean-dev"]
+
+[[lean_lib]]
+name = "LeanDev"
+
+[[lean_exe]]
+name = "lean-dev"
+root = "Main"
+
+[[require]]
+name = "iris"
+git = { url = "https://github.com/leanprover-community/iris-lean.git", subDir = "Iris" }
