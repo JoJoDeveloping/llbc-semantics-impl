@@ -2,7 +2,7 @@
   Holes, Place Resolution, and Read Rules for LLBC, HLPL, and HLPL+
   (Figure 2 of `pdf/rules.pdf` and Figures 13, 22 of arXiv:2404.02680 in explicit-hole style).
 -/
-import LeanDev.LLBC.Syntax
+import LeanDev.LLBC.State
 
 namespace LeanDev.LLBC
 
@@ -80,11 +80,11 @@ def lookup (Ω : State) : Hole → Option Val
     | _ => none
   | .step h .left =>
     match Ω.lookup h with
-    | some (.left v) => some v
+    | some (.left v _) => some v
     | _ => none
   | .step h .right =>
     match Ω.lookup h with
-    | some (.right v) => some v
+    | some (.right v _) => some v
     | _ => none
   | .step h .borrowMut =>
     match Ω.lookup h with
@@ -112,11 +112,11 @@ def update (Ω : State) : Hole → Val → Option State
     | _ => none
   | .step h .left, w =>
     match Ω.lookup h with
-    | some (.left _) => Ω.update h (.left w)
+    | some (.left _ τ₁) => Ω.update h (.left w τ₁)
     | _ => none
   | .step h .right, w =>
     match Ω.lookup h with
-    | some (.right _) => Ω.update h (.right w)
+    | some (.right _ τ₀) => Ω.update h (.right w τ₀)
     | _ => none
   | .step h .borrowMut, w =>
     match Ω.lookup h with
@@ -157,12 +157,12 @@ theorem update_lookup_self {Ω : State} {h : Hole} {v : Val} (hlookup : Ω.looku
       obtain ⟨Ω', hupd, hlook'⟩ := ih hpair (.pair v₀ w)
       exact ⟨Ω', by simp [update, hpair, hupd], by simp [lookup, hlook']⟩
     · split at hlookup <;> try contradiction
-      rename_i v₀ hleft
-      obtain ⟨Ω', hupd, hlook'⟩ := ih hleft (.left w)
+      rename_i v₀ τ₁ hleft
+      obtain ⟨Ω', hupd, hlook'⟩ := ih hleft (.left w τ₁)
       exact ⟨Ω', by simp [update, hleft, hupd], by simp [lookup, hlook']⟩
     · split at hlookup <;> try contradiction
-      rename_i v₀ hright
-      obtain ⟨Ω', hupd, hlook'⟩ := ih hright (.right w)
+      rename_i v₀ τ₀ hright
+      obtain ⟨Ω', hupd, hlook'⟩ := ih hright (.right w τ₀)
       exact ⟨Ω', by simp [update, hright, hupd], by simp [lookup, hlook']⟩
     · split at hlookup <;> try contradiction
       rename_i ℓ v₀ hbor
@@ -191,9 +191,9 @@ mutual
 /-- Mode-indexed place-to-hole resolution `Ω ⊢_m p ⇒^k h`
     (Figure 2 of `pdf/rules.pdf` and Figures 13, 22 of arXiv:2404.02680). -/
 inductive ResolvePlace (m : LangMode) (Ω : State) : Cap → Place → Hole → Prop where
-  /-- `P-Base`: `x ∈ dom(Ω)` implies `Ω ⊢_m x ⇒^k x`. -/
-  | base {k : Cap} {x : Var} (hdom : Ω.inDom x) :
-      ResolvePlace m Ω k (.var x) (.id (.var x))
+  /-- `P-Base`: `x ∈ dom(Ω)` implies `Ω ⊢_m (x : τ) ⇒^k x`. -/
+  | base {k : Cap} {x : Var} {τ : Ty} (hdom : Ω.inDom x) :
+      ResolvePlace m Ω k (.var x τ) (.id (.var x))
 
   /-- `P-ProjPair-Fst`: `Ω ⊢_m p →^k h` and `Ω(h) = (v₀, v₁)` implies `Ω ⊢_m p.fst ⇒^k h.fst`. -/
   | projPairFst {k : Cap} {p : Place} {h : Hole} {v₀ v₁ : Val}
@@ -201,22 +201,24 @@ inductive ResolvePlace (m : LangMode) (Ω : State) : Cap → Place → Hole → 
       (hlook : Ω.lookup h = some (.pair v₀ v₁)) :
       ResolvePlace m Ω k (.proj p .fst) (.step h .fst)
 
-  /-- `P-ProjPair-Snd`: `Ω ⊢_m p →^k h` and `Ω(h) = (v₀, v₁)` implies `Ω ⊢_m p.snd ⇒^k h.snd`. -/
+  /-- `P-ProjPair-Snd`: `Ω ⊢_m p →^k h`, `Ω(h) = (v₀, v₁)`, and `v₀.sizeof = p.ty.fstSize`
+      implies `Ω ⊢_m p.snd ⇒^k h.snd`. -/
   | projPairSnd {k : Cap} {p : Place} {h : Hole} {v₀ v₁ : Val}
       (hp : ResolvePlaceIn m Ω k p h)
-      (hlook : Ω.lookup h = some (.pair v₀ v₁)) :
+      (hlook : Ω.lookup h = some (.pair v₀ v₁))
+      (hfst : v₀.sizeof = p.ty.fstSize := by rfl) :
       ResolvePlace m Ω k (.proj p .snd) (.step h .snd)
 
   /-- `P-ProjSum-Left`: `Ω ⊢_m p →^k h` and `Ω(h) = Left v` implies `Ω ⊢_m p.left ⇒^k h.left`. -/
-  | projSumLeft {k : Cap} {p : Place} {h : Hole} {v : Val}
+  | projSumLeft {k : Cap} {p : Place} {h : Hole} {v : Val} {τ₁ : Ty}
       (hp : ResolvePlaceIn m Ω k p h)
-      (hlook : Ω.lookup h = some (.left v)) :
+      (hlook : Ω.lookup h = some (.left v τ₁)) :
       ResolvePlace m Ω k (.proj p .left) (.step h .left)
 
   /-- `P-ProjSum-Right`: `Ω ⊢_m p →^k h` and `Ω(h) = Right v` implies `Ω ⊢_m p.right ⇒^k h.right`. -/
-  | projSumRight {k : Cap} {p : Place} {h : Hole} {v : Val}
+  | projSumRight {k : Cap} {p : Place} {h : Hole} {v : Val} {τ₀ : Ty}
       (hp : ResolvePlaceIn m Ω k p h)
-      (hlook : Ω.lookup h = some (.right v)) :
+      (hlook : Ω.lookup h = some (.right v τ₀)) :
       ResolvePlace m Ω k (.proj p .right) (.step h .right)
 
   /-- `P-Deref-MutBorrow` (LLBC / HLPL+): for `k ∈ {imm, mut}`, `Ω ⊢_m p →^k h` and
@@ -278,12 +280,6 @@ inductive ResolvePlaceIn (m : LangMode) (Ω : State) : Cap → Place → Hole �
 
   /-- `P-SharedLoan` (LLBC / HLPL+): `Ω ⊢_m p →^imm h` and `Ω(h) = loan^s ℓ v`
       implies `Ω ⊢_m p →^imm h.loan^s`. -/
-  -- FIXME: In `.llbc` mode, both `ResolvePlaceIn.sharedLoan` (`P-SharedLoan`) and
-  -- `Val.stripLoansAndLocs` (`E-Match` in `Syntax.lean`) unwrap arbitrarily many nested `loan^s`
-  -- wrappers, whereas Figure 2 / Figure 5 of `pdf/rules.pdf` and `src/llbc/interp/places.rs` /
-  -- `src/llbc/interp/mod.rs` (`strip_one_loan`) unwrap at most one `loan^s`. For `.llbc`, this
-  -- premise should use `ResolvePlace` (and `E-Match` should strip at most one `loan^s`), or a
-  -- state invariant should establish that directly nested `loan^s` values are unreachable.
   | sharedLoan {p : Place} {h : Hole} {ℓ : Loan} {v : Val}
       (hm : m = .llbc ∨ m = .hlplPlus)
       (hp : ResolvePlaceIn m Ω .imm p h)
@@ -302,10 +298,11 @@ end
 
 /-- Mode-indexed read judgment `⊢_m Ω(p) ⇒^k v` (Figure 2). -/
 inductive ReadPlace (m : LangMode) (Ω : State) (k : Cap) (p : Place) (v : Val) : Prop where
-  /-- `Read`: `Ω ⊢_m p ⇒^k h` and `Ω(h) = v` implies `⊢_m Ω(p) ⇒^k v`. -/
+  /-- `Read`: `Ω ⊢_m p ⇒^k h`, `Ω(h) = v`, and `v.sizeof = p.ty.sizeof` implies `⊢_m Ω(p) ⇒^k v`. -/
   | mk {h : Hole}
       (hres : ResolvePlace m Ω k p h)
-      (hlook : Ω.lookup h = some v) :
+      (hlook : Ω.lookup h = some v)
+      (hsize : v.sizeof = p.ty.sizeof := by rfl) :
       ReadPlace m Ω k p v
 
 end LeanDev.LLBC

@@ -13,41 +13,41 @@ namespace Val
 theorem canMove_hlplPlus_eq_hlpl_of_isHLPL {v : Val} (h : v.isHLPL = Bool.true) :
     v.canMoveHLPLPlus = v.canMoveHLPL := by
   induction v with
-  | lit _ | bot | ptr _ => rfl
-  | left v ih | right v ih =>
+  | lit _ | bot _ | ptr _ => rfl
+  | left v _ ih | right v _ ih =>
     simp [isHLPL] at h
     simpa [canMoveHLPLPlus, canMoveHLPL] using ih h
   | loc _ _ => rfl
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [isHLPL] at h
     simp [canMoveHLPLPlus, canMoveHLPL, ih₀ h.1, ih₁ h.2]
-  | loanMut _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
     simp [isHLPL] at h
 
 theorem hasOuterLoan_false_of_isHLPL {v : Val} (h : v.isHLPL = Bool.true) :
     v.hasOuterLoan = Bool.false := by
   induction v with
-  | lit _ | bot | ptr _ => rfl
-  | left v ih | right v ih | loc _ v ih =>
+  | lit _ | bot _ | ptr _ => rfl
+  | left v _ ih | right v _ ih | loc _ v ih =>
     simp [isHLPL] at h
     simpa [hasOuterLoan] using ih h
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [isHLPL] at h
     simp [hasOuterLoan, ih₀ h.1, ih₁ h.2]
-  | loanMut _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
     simp [isHLPL] at h
 
 theorem hasOuterLoc_eq_containsLoc_of_isHLPL {v : Val} (h : v.isHLPL = Bool.true) :
     v.hasOuterLoc = v.containsLoc := by
   induction v with
-  | lit _ | bot | ptr _ | loc _ _ => rfl
-  | left v ih | right v ih =>
+  | lit _ | bot _ | ptr _ | loc _ _ => rfl
+  | left v _ ih | right v _ ih =>
     simp [isHLPL] at h
     simp [hasOuterLoc, containsLoc, ih h]
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [isHLPL] at h
     simp [hasOuterLoc, containsLoc, ih₀ h.1, ih₁ h.2]
-  | loanMut _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
     simp [isHLPL] at h
 
 theorem canOverwriteInAssign_hlplPlus_eq_hlpl_of_isHLPL {v : Val} (h : v.isHLPL = Bool.true) :
@@ -64,6 +64,14 @@ theorem set_isHLPL {Ω : State} (hΩ : Ω.isHLPL) (id : Ident) {w : Val} (hw : w
   simp only [set_apply] at h
   split at h
   · cases h; exact hw
+  · exact hΩ id' v h
+
+theorem erase_isHLPL {Ω : State} (hΩ : Ω.isHLPL) (id : Ident) :
+    (Ω.erase id).isHLPL := by
+  intro id' v h
+  simp only [erase_apply] at h
+  split at h
+  · cases h
   · exact hΩ id' v h
 
 /-- Looking up a hole in a pure HLPL state returns a pure HLPL value. -/
@@ -169,11 +177,11 @@ theorem ResolvePlace.to_hlplPlus {Ω : State} {k : Cap} {p : Place} {h : Hole}
     (fun k p h _ => ResolvePlace .hlplPlus Ω k p h)
     (fun k p h _ => ResolvePlaceIn .hlplPlus Ω k p h)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ k p h hres
-  · intro k x hdom; exact .base hdom
+  · intro k x τ hdom; exact .base hdom
   · intro k p h v₀ v₁ _ hlook ih; exact .projPairFst ih hlook
-  · intro k p h v₀ v₁ _ hlook ih; exact .projPairSnd ih hlook
-  · intro k p h v _ hlook ih; exact .projSumLeft ih hlook
-  · intro k p h v _ hlook ih; exact .projSumRight ih hlook
+  · intro k p h v₀ v₁ _ hlook hfst ih; exact .projPairSnd ih hlook hfst
+  · intro k p h v τ₁ _ hlook ih; exact .projSumLeft ih hlook
+  · intro k p h v τ₀ _ hlook ih; exact .projSumRight ih hlook
   · intro k p h ℓ v hm; simp at hm
   · intro p h h_loan ℓ v hm; simp at hm
   · intro k p h h_loc ℓ v _ hk _ hlook hloc ih
@@ -191,11 +199,11 @@ theorem ResolvePlace.of_hlplPlus_isHLPL {Ω : State} (hΩ : Ω.isHLPL) {k : Cap}
     (fun k p h _ => ResolvePlace .hlpl Ω k p h)
     (fun k p h _ => ResolvePlaceIn .hlpl Ω k p h)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ k p h hres
-  · intro k x hdom; exact .base hdom
+  · intro k x τ hdom; exact .base hdom
   · intro k p h v₀ v₁ _ hlook ih; exact .projPairFst ih hlook
-  · intro k p h v₀ v₁ _ hlook ih; exact .projPairSnd ih hlook
-  · intro k p h v _ hlook ih; exact .projSumLeft ih hlook
-  · intro k p h v _ hlook ih; exact .projSumRight ih hlook
+  · intro k p h v₀ v₁ _ hlook hfst ih; exact .projPairSnd ih hlook hfst
+  · intro k p h v τ₁ _ hlook ih; exact .projSumLeft ih hlook
+  · intro k p h v τ₀ _ hlook ih; exact .projSumRight ih hlook
   · intro k p h ℓ v _ _ _ hlook _
     have hv := Ω.lookup_isHLPL hΩ hlook
     simp [Val.isHLPL] at hv
@@ -223,10 +231,10 @@ theorem resolvePlace_hlplPlus_iff_hlpl {Ω : State} (hΩ : Ω.isHLPL) {k : Cap} 
 theorem readPlace_hlplPlus_iff_hlpl {Ω : State} (hΩ : Ω.isHLPL) {k : Cap} {p : Place} {v : Val} :
     ReadPlace .hlplPlus Ω k p v ↔ ReadPlace .hlpl Ω k p v := by
   constructor
-  · rintro ⟨hres, hlook⟩
-    exact ⟨hres.of_hlplPlus_isHLPL hΩ, hlook⟩
-  · rintro ⟨hres, hlook⟩
-    exact ⟨hres.to_hlplPlus, hlook⟩
+  · rintro ⟨hres, hlook, hsize⟩
+    exact ⟨hres.of_hlplPlus_isHLPL hΩ, hlook, hsize⟩
+  · rintro ⟨hres, hlook, hsize⟩
+    exact ⟨hres.to_hlplPlus, hlook, hsize⟩
 
 /-! ## Stability of `HLPL` inside `HLPL+` (Section 3.3 & Appendix A of arXiv:2404.02680) -/
 
@@ -237,8 +245,8 @@ theorem pointerLocStep_hlplPlus_iff_hlpl {Ω : State} {v v' : Val} {ℓ : Loan}
     intro ℓ₀ v'' hEq
     subst hEq
     simp [Val.isHLPL] at hv
-  have hnoLoanMut : ∀ ℓ₀, v ≠ .loanMut ℓ₀ := by
-    intro ℓ₀ hEq
+  have hnoLoanMut : ∀ ℓ₀ τ₀, v ≠ .loanMut ℓ₀ τ₀ := by
+    intro ℓ₀ τ₀ hEq
     subst hEq
     simp [Val.isHLPL] at hv
   simp only [PointerLocStep]
@@ -255,18 +263,18 @@ theorem EvalOp.hlplPlus_stable {Ω Ω' : State} {op : Operand} {v : Val}
     (hΩ : Ω.isHLPL) (heval : EvalOp .hlplPlus Ω op v Ω') :
     v.isHLPL = Bool.true ∧ Ω'.isHLPL ∧ EvalOp .hlpl Ω op v Ω' := by
   induction heval with
-  | @move _ _ _ _ v₀ hres hlook hvalid hupd =>
+  | @move _ _ _ _ v₀ hres hlook hvalid hupd hsize =>
     have hv := State.lookup_isHLPL hΩ hlook
     have hΩ' := State.update_isHLPL hΩ rfl hupd
     have hres' := hres.of_hlplPlus_isHLPL hΩ
     have hvalid' : v₀.canMove .hlpl = Bool.true := by
       simpa [Val.canMove, Val.canMove_hlplPlus_eq_hlpl_of_isHLPL hv] using hvalid
-    exact ⟨hv, hΩ', .move hres' hlook hvalid' hupd⟩
+    exact ⟨hv, hΩ', .move hres' hlook hvalid' hupd hsize⟩
   | copy hread hcopy =>
-    rcases hread with ⟨hres, hlook⟩
+    rcases hread with ⟨hres, hlook, hsize⟩
     have hv := State.lookup_isHLPL hΩ hlook
     have hv' := hcopy.isHLPL hv
-    exact ⟨hv', hΩ, .copy ⟨hres.of_hlplPlus_isHLPL hΩ, hlook⟩ hcopy⟩
+    exact ⟨hv', hΩ, .copy ⟨hres.of_hlplPlus_isHLPL hΩ, hlook, hsize⟩ hcopy⟩
   | const l =>
     exact ⟨rfl, hΩ, .const l⟩
   | sumLeft _ ih =>
@@ -284,17 +292,17 @@ theorem EvalOp.to_hlplPlus {Ω Ω' : State} {op : Operand} {v : Val}
     (hΩ : Ω.isHLPL) (heval : EvalOp .hlpl Ω op v Ω') :
      v.isHLPL = Bool.true ∧ Ω'.isHLPL ∧ EvalOp .hlplPlus Ω op v Ω' := by
   induction heval with
-  | @move _ _ _ _ v₀ hres hlook hvalid hupd =>
+  | @move _ _ _ _ v₀ hres hlook hvalid hupd hsize =>
     have hv := State.lookup_isHLPL hΩ hlook
     have hΩ' := State.update_isHLPL hΩ rfl hupd
     have hvalid' : v₀.canMove .hlplPlus = Bool.true := by
       simpa [Val.canMove, Val.canMove_hlplPlus_eq_hlpl_of_isHLPL hv] using hvalid
-    exact ⟨hv, hΩ', .move hres.to_hlplPlus hlook hvalid' hupd⟩
+    exact ⟨hv, hΩ', .move hres.to_hlplPlus hlook hvalid' hupd hsize⟩
   | copy hread hcopy =>
-    rcases hread with ⟨hres, hlook⟩
+    rcases hread with ⟨hres, hlook, hsize⟩
     have hv := State.lookup_isHLPL hΩ hlook
     have hv' := hcopy.isHLPL hv
-    exact ⟨hv', hΩ, .copy ⟨hres.to_hlplPlus, hlook⟩ hcopy⟩
+    exact ⟨hv', hΩ, .copy ⟨hres.to_hlplPlus, hlook, hsize⟩ hcopy⟩
   | const l =>
     exact ⟨rfl, hΩ, .const l⟩
   | sumLeft _ ih =>
@@ -317,7 +325,7 @@ theorem EvalRval.hlplPlus_stable {Ω Ω' : State} {rv : Rval} {v : Val}
     exact ⟨hv, hΩ', .op hop'⟩
   | mutBorrow hm | sharedBorrow hm | reservedBorrow hm =>
     simp at hm
-  | @pointer _ _ _ _ _ v₀ v' ℓ _ hrv hk hres hlook hstep hupd =>
+  | @pointer _ _ _ _ v₀ v' ℓ _ hk hres hlook hstep hupd =>
     have hv := State.lookup_isHLPL hΩ hlook
     have hstep' : PointerLocStep .hlpl Ω v₀ v' ℓ :=
       (pointerLocStep_hlplPlus_iff_hlpl hv).mp hstep
@@ -326,7 +334,7 @@ theorem EvalRval.hlplPlus_stable {Ω Ω' : State} {rv : Rval} {v : Val}
       · exact hv
       · simpa [Val.isHLPL] using hv
     have hΩ' := State.update_isHLPL hΩ hv' hupd
-    exact ⟨rfl, hΩ', .pointer (Or.inl rfl) hrv hk (hres.of_hlplPlus_isHLPL hΩ) hlook hstep' hupd⟩
+    exact ⟨rfl, hΩ', .pointer (Or.inl rfl) hk (hres.of_hlplPlus_isHLPL hΩ) hlook hstep' hupd⟩
   | unOpNeg hop =>
     obtain ⟨_, hΩ', hop'⟩ := hop.hlplPlus_stable hΩ
     exact ⟨rfl, hΩ', .unOpNeg hop'⟩
@@ -363,7 +371,7 @@ theorem EvalRval.to_hlplPlus {Ω Ω' : State} {rv : Rval} {v : Val}
     exact ⟨hv, hΩ', .op hop'⟩
   | mutBorrow hm | sharedBorrow hm | reservedBorrow hm =>
     simp at hm
-  | @pointer _ _ _ _ _ v₀ v' ℓ _ hrv hk hres hlook hstep hupd =>
+  | @pointer _ _ _ _ v₀ v' ℓ _ hk hres hlook hstep hupd =>
     have hv := State.lookup_isHLPL hΩ hlook
     have hstep' : PointerLocStep .hlplPlus Ω v₀ v' ℓ :=
       (pointerLocStep_hlplPlus_iff_hlpl hv).mpr hstep
@@ -372,7 +380,7 @@ theorem EvalRval.to_hlplPlus {Ω Ω' : State} {rv : Rval} {v : Val}
       · exact hv
       · simpa [Val.isHLPL] using hv
     have hΩ' := State.update_isHLPL hΩ hv' hupd
-    exact ⟨rfl, hΩ', .pointer (Or.inr rfl) hrv hk hres.to_hlplPlus hlook hstep' hupd⟩
+    exact ⟨rfl, hΩ', .pointer (Or.inr rfl) hk hres.to_hlplPlus hlook hstep' hupd⟩
   | unOpNeg hop =>
     obtain ⟨_, hΩ', hop'⟩ := hop.to_hlplPlus hΩ
     exact ⟨rfl, hΩ', .unOpNeg hop'⟩
@@ -436,10 +444,10 @@ theorem Reorg.hlplPlus_stable {Ω Ω' : State}
 theorem Val.not_containsBorrowShrRes_of_isHLPL {v : Val} {ℓ : Loan}
     (hv : v.isHLPL = Bool.true) : v.containsBorrowShrRes ℓ = Bool.false := by
   induction v with
-  | lit _ | bot | ptr _ => rfl
-  | loanMut _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
+  | lit _ | bot _ | ptr _ => rfl
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
     simp [Val.isHLPL] at hv
-  | left v ih | right v ih | loc _ v ih =>
+  | left v _ ih | right v _ ih | loc _ v ih =>
     simp only [Val.isHLPL] at hv
     simpa [Val.containsBorrowShrRes] using ih hv
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -472,11 +480,106 @@ theorem Reorg.to_hlplPlus {Ω Ω' : State} (hΩ : Ω.isHLPL) (hreorg : Reorg .hl
   | none Ω₀ =>
     exact ⟨hΩ, .none Ω₀⟩
 
+theorem InitVars.isHLPL {Ω Ω' : State} {xs : List (Var × Ty)}
+    (hΩ : Ω.isHLPL) (hinit : InitVars Ω xs Ω') :
+    Ω'.isHLPL := by
+  induction hinit with
+  | nil => exact hΩ
+  | @cons _ _ x _ _ _ _ ih => exact ih (State.set_isHLPL hΩ (.var x) rfl)
+
+theorem PassArgs.hlplPlus_to_hlpl {Ω Ω' : State} {xs : List (Var × Ty)} {ops : List Operand}
+    (hΩ : Ω.isHLPL) (hargs : PassArgs .hlplPlus Ω xs ops Ω') :
+    Ω'.isHLPL ∧ PassArgs .hlpl Ω xs ops Ω' := by
+  induction hargs with
+  | nil Ω₀ => exact ⟨hΩ, .nil Ω₀⟩
+  | @cons _ _ _ x _ _ _ _ _ hop hfresh _ hsize ih =>
+    obtain ⟨hv, hΩ₁, hop'⟩ := hop.hlplPlus_stable hΩ
+    obtain ⟨hΩ₂, hrest'⟩ := ih (State.set_isHLPL hΩ₁ (.var x) hv)
+    exact ⟨hΩ₂, .cons hop' hfresh hrest' hsize⟩
+
+alias PassArgs.hlplPlus_stable := PassArgs.hlplPlus_to_hlpl
+
+theorem PassArgs.hlpl_to_hlplPlus {Ω Ω' : State} {xs : List (Var × Ty)} {ops : List Operand}
+    (hΩ : Ω.isHLPL) (hargs : PassArgs .hlpl Ω xs ops Ω') :
+    Ω'.isHLPL ∧ PassArgs .hlplPlus Ω xs ops Ω' := by
+  induction hargs with
+  | nil Ω₀ => exact ⟨hΩ, .nil Ω₀⟩
+  | @cons _ _ _ x _ _ _ _ _ hop hfresh _ hsize ih =>
+    obtain ⟨hv, hΩ₁, hop'⟩ := hop.to_hlplPlus hΩ
+    obtain ⟨hΩ₂, hrest'⟩ := ih (State.set_isHLPL hΩ₁ (.var x) hv)
+    exact ⟨hΩ₂, .cons hop' hfresh hrest' hsize⟩
+
+alias PassArgs.to_hlplPlus := PassArgs.hlpl_to_hlplPlus
+
+theorem DropVars.hlplPlus_to_hlpl {Ω Ω' : State} {xs : List (Var × Ty)}
+    (hΩ : Ω.isHLPL) (hdrop : DropVars .hlplPlus Ω xs Ω') :
+    Ω'.isHLPL ∧ DropVars .hlpl Ω xs Ω' := by
+  induction hdrop with
+  | nil Ω₀ => exact ⟨hΩ, .nil Ω₀⟩
+  | @cons _ Ω₁ _ x _ _ _ v_p u hres hlook hoverwrite hupd hfresh _ hsize ih =>
+    have hres' := hres.of_hlplPlus_isHLPL hΩ
+    have hvp := State.lookup_isHLPL hΩ hlook
+    have hoverwrite' : v_p.canOverwriteInAssign .hlpl = Bool.true := by
+      simpa [Val.canOverwriteInAssign_hlplPlus_eq_hlpl_of_isHLPL hvp] using hoverwrite
+    have hΩ₁ := State.update_isHLPL hΩ rfl hupd
+    have hΩ₁' := State.erase_isHLPL (State.set_isHLPL hΩ₁ (.unnamed u) hvp) (.var x)
+    obtain ⟨hΩ₂, hrest'⟩ := ih hΩ₁'
+    exact ⟨hΩ₂, .cons hres' hlook hoverwrite' hupd hfresh hrest' hsize⟩
+
+alias DropVars.hlplPlus_stable := DropVars.hlplPlus_to_hlpl
+
+theorem DropVars.hlpl_to_hlplPlus {Ω Ω' : State} {xs : List (Var × Ty)}
+    (hΩ : Ω.isHLPL) (hdrop : DropVars .hlpl Ω xs Ω') :
+    Ω'.isHLPL ∧ DropVars .hlplPlus Ω xs Ω' := by
+  induction hdrop with
+  | nil Ω₀ => exact ⟨hΩ, .nil Ω₀⟩
+  | @cons _ Ω₁ _ x _ _ _ v_p u hres hlook hoverwrite hupd hfresh _ hsize ih =>
+    have hres' := hres.to_hlplPlus
+    have hvp := State.lookup_isHLPL hΩ hlook
+    have hoverwrite' : v_p.canOverwriteInAssign .hlplPlus = Bool.true := by
+      simpa [Val.canOverwriteInAssign_hlplPlus_eq_hlpl_of_isHLPL hvp] using hoverwrite
+    have hΩ₁ := State.update_isHLPL hΩ rfl hupd
+    have hΩ₁' := State.erase_isHLPL (State.set_isHLPL hΩ₁ (.unnamed u) hvp) (.var x)
+    obtain ⟨hΩ₂, hrest'⟩ := ih hΩ₁'
+    exact ⟨hΩ₂, .cons hres' hlook hoverwrite' hupd hfresh hrest' hsize⟩
+
+alias DropVars.to_hlplPlus := DropVars.hlpl_to_hlplPlus
+
+theorem PopReturn.hlplPlus_to_hlpl {Ω Ω' : State} {retVar : Var} {retTy : Ty} {dest : Place}
+    (hΩ : Ω.isHLPL) (hpop : PopReturn .hlplPlus Ω retVar retTy dest Ω') :
+    Ω'.isHLPL ∧ PopReturn .hlpl Ω retVar retTy dest Ω' := by
+  cases hpop with
+  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
+    obtain ⟨hv, hΩ₁, hmove'⟩ := hmove.hlplPlus_stable hΩ
+    have hΩ₁' := State.erase_isHLPL hΩ₁ (.var retVar)
+    have hres' := hres.of_hlplPlus_isHLPL hΩ₁'
+    have hvp := State.lookup_isHLPL hΩ₁' hlook
+    have hΩ₂ := State.update_isHLPL hΩ₁' hv hupd
+    exact ⟨State.set_isHLPL hΩ₂ _ hvp, .mk hmove' hres' hlook
+      (by simpa [Val.canOverwriteInAssign_hlplPlus_eq_hlpl_of_isHLPL hvp] using hoverwrite) hupd hfresh hsize_p hsize_v⟩
+
+alias PopReturn.hlplPlus_stable := PopReturn.hlplPlus_to_hlpl
+
+theorem PopReturn.hlpl_to_hlplPlus {Ω Ω' : State} {retVar : Var} {retTy : Ty} {dest : Place}
+    (hΩ : Ω.isHLPL) (hpop : PopReturn .hlpl Ω retVar retTy dest Ω') :
+    Ω'.isHLPL ∧ PopReturn .hlplPlus Ω retVar retTy dest Ω' := by
+  cases hpop with
+  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
+    obtain ⟨hv, hΩ₁, hmove'⟩ := hmove.to_hlplPlus hΩ
+    have hΩ₁' := State.erase_isHLPL hΩ₁ (.var retVar)
+    have hres' := hres.to_hlplPlus
+    have hvp := State.lookup_isHLPL hΩ₁' hlook
+    have hΩ₂ := State.update_isHLPL hΩ₁' hv hupd
+    exact ⟨State.set_isHLPL hΩ₂ _ hvp, .mk hmove' hres' hlook
+      (by simpa [Val.canOverwriteInAssign_hlplPlus_eq_hlpl_of_isHLPL hvp] using hoverwrite) hupd hfresh hsize_p hsize_v⟩
+
+alias PopReturn.to_hlplPlus := PopReturn.hlpl_to_hlplPlus
+
 /-- `HLPL` is a stable subset of `HLPL+` (`HLPL-HLPL+-Coincide` in Section 3.3 of arXiv:2404.02680):
     any `HLPL+` evaluation starting from a pure `HLPL` state stays in `HLPL` and is a valid `HLPL` evaluation. -/
-theorem StepEvalStmt.hlplPlus_stable {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
-    (hΩ : Ω.isHLPL) (heval : StepEvalStmt .hlplPlus n Ω s res) :
-    StepEvalStmt .hlpl n Ω s res ∧ (∀ r Ω', res = .done r Ω' → Ω'.isHLPL) := by
+theorem StepEvalStmt.hlplPlus_stable {prog : Prog} {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
+    (hΩ : Ω.isHLPL) (heval : StepEvalStmt .hlplPlus prog n Ω s res) :
+    StepEvalStmt .hlpl prog n Ω s res ∧ (∀ r Ω', res = .done r Ω' → Ω'.isHLPL) := by
   induction heval with
   | zero Ω₀ s =>
     exact ⟨.zero Ω₀ s, by intro _ _ h; cases h⟩
@@ -514,7 +617,7 @@ theorem StepEvalStmt.hlplPlus_stable {n : Nat} {Ω : State} {s : Stmt} {res : St
     have hread' := (readPlace_hlplPlus_iff_hlpl hΩ).mp hread
     refine ⟨.output hread' hcopy, ?_⟩
     intro _ _ h; cases h; exact hΩ
-  | @assign _ _ Ω' Ω'' _ _ _ _ v_p u hrv hres hlook hoverwrite hupd hfresh =>
+  | @assign _ _ Ω' Ω'' _ _ _ _ v_p u hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
     obtain ⟨hv, hΩ', hrv'⟩ := hrv.hlplPlus_stable hΩ
     have hres' := hres.of_hlplPlus_isHLPL hΩ'
     have hvp := State.lookup_isHLPL hΩ' hlook
@@ -522,7 +625,7 @@ theorem StepEvalStmt.hlplPlus_stable {n : Nat} {Ω : State} {s : Stmt} {res : St
       simpa [Val.canOverwriteInAssign_hlplPlus_eq_hlpl_of_isHLPL hvp] using hoverwrite
     have hΩ'' := State.update_isHLPL hΩ' hv hupd
     have hΩ''' := State.set_isHLPL hΩ'' (.unnamed u) hvp
-    refine ⟨.assign hrv' hres' hlook hoverwrite' hupd hfresh, ?_⟩
+    refine ⟨.assign hrv' hres' hlook hoverwrite' hupd hfresh hsize_p hsize_v, ?_⟩
     intro _ _ h; cases h; exact hΩ'''
   | ret n Ω₀ =>
     refine ⟨.ret n Ω₀, ?_⟩
@@ -564,12 +667,34 @@ theorem StepEvalStmt.hlplPlus_stable {n : Nat} {Ω : State} {s : Stmt} {res : St
   | loopDiv _ ih =>
     obtain ⟨heval', _⟩ := ih hΩ
     exact ⟨.loopDiv heval', by intro _ _ h; cases h⟩
+  | callRet hfd hargs hinit _ hdrop hpop ih =>
+    obtain ⟨hΩ₁, hargs'⟩ := hargs.hlplPlus_to_hlpl hΩ
+    have hΩ₂ := hinit.isHLPL hΩ₁
+    obtain ⟨hbody', hdone⟩ := ih hΩ₂
+    have hΩ₃ := hdone .ret _ rfl
+    obtain ⟨hΩ₄, hdrop'⟩ := hdrop.hlplPlus_to_hlpl hΩ₃
+    obtain ⟨hΩ₅, hpop'⟩ := hpop.hlplPlus_to_hlpl hΩ₄
+    refine ⟨.callRet hfd hargs' hinit hbody' hdrop' hpop', ?_⟩
+    intro _ _ h; cases h; exact hΩ₅
+  | callPanic hfd hargs hinit _ ih =>
+    obtain ⟨hΩ₁, hargs'⟩ := hargs.hlplPlus_to_hlpl hΩ
+    have hΩ₂ := hinit.isHLPL hΩ₁
+    obtain ⟨hbody', hdone⟩ := ih hΩ₂
+    refine ⟨.callPanic hfd hargs' hinit hbody', ?_⟩
+    intro _ _ h; cases h; exact hdone .panic _ rfl
+  | callDiv hfd hargs hinit _ ih =>
+    obtain ⟨hΩ₁, hargs'⟩ := hargs.hlplPlus_to_hlpl hΩ
+    have hΩ₂ := hinit.isHLPL hΩ₁
+    obtain ⟨hbody', _⟩ := ih hΩ₂
+    exact ⟨.callDiv hfd hargs' hinit hbody', by intro _ _ h; cases h⟩
+
+alias StepEvalStmt.hlplPlus_to_hlpl := StepEvalStmt.hlplPlus_stable
 
 /-- Any `HLPL` evaluation starting from a pure `HLPL` state is also a valid `HLPL+` evaluation
     and stays in `HLPL`. -/
-theorem StepEvalStmt.to_hlplPlus {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
-    (hΩ : Ω.isHLPL) (heval : StepEvalStmt .hlpl n Ω s res) :
-    StepEvalStmt .hlplPlus n Ω s res ∧ (∀ r Ω', res = .done r Ω' → Ω'.isHLPL) := by
+theorem StepEvalStmt.to_hlplPlus {prog : Prog} {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
+    (hΩ : Ω.isHLPL) (heval : StepEvalStmt .hlpl prog n Ω s res) :
+    StepEvalStmt .hlplPlus prog n Ω s res ∧ (∀ r Ω', res = .done r Ω' → Ω'.isHLPL) := by
   induction heval with
   | zero Ω₀ s =>
     exact ⟨.zero Ω₀ s, by intro _ _ h; cases h⟩
@@ -607,7 +732,7 @@ theorem StepEvalStmt.to_hlplPlus {n : Nat} {Ω : State} {s : Stmt} {res : StepRe
     have hread' := (readPlace_hlplPlus_iff_hlpl hΩ).mpr hread
     refine ⟨.output hread' hcopy, ?_⟩
     intro _ _ h; cases h; exact hΩ
-  | @assign _ _ Ω' Ω'' _ _ _ _ v_p u hrv hres hlook hoverwrite hupd hfresh =>
+  | @assign _ _ Ω' Ω'' _ _ _ _ v_p u hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
     obtain ⟨hv, hΩ', hrv'⟩ := hrv.to_hlplPlus hΩ
     have hres' := hres.to_hlplPlus
     have hvp := State.lookup_isHLPL hΩ' hlook
@@ -615,7 +740,7 @@ theorem StepEvalStmt.to_hlplPlus {n : Nat} {Ω : State} {s : Stmt} {res : StepRe
       simpa [Val.canOverwriteInAssign_hlplPlus_eq_hlpl_of_isHLPL hvp] using hoverwrite
     have hΩ'' := State.update_isHLPL hΩ' hv hupd
     have hΩ''' := State.set_isHLPL hΩ'' (.unnamed u) hvp
-    refine ⟨.assign hrv' hres' hlook hoverwrite' hupd hfresh, ?_⟩
+    refine ⟨.assign hrv' hres' hlook hoverwrite' hupd hfresh hsize_p hsize_v, ?_⟩
     intro _ _ h; cases h; exact hΩ'''
   | ret n Ω₀ =>
     refine ⟨.ret n Ω₀, ?_⟩
@@ -657,20 +782,42 @@ theorem StepEvalStmt.to_hlplPlus {n : Nat} {Ω : State} {s : Stmt} {res : StepRe
   | loopDiv _ ih =>
     obtain ⟨heval', _⟩ := ih hΩ
     exact ⟨.loopDiv heval', by intro _ _ h; cases h⟩
+  | callRet hfd hargs hinit _ hdrop hpop ih =>
+    obtain ⟨hΩ₁, hargs'⟩ := hargs.hlpl_to_hlplPlus hΩ
+    have hΩ₂ := hinit.isHLPL hΩ₁
+    obtain ⟨hbody', hdone⟩ := ih hΩ₂
+    have hΩ₃ := hdone .ret _ rfl
+    obtain ⟨hΩ₄, hdrop'⟩ := hdrop.hlpl_to_hlplPlus hΩ₃
+    obtain ⟨hΩ₅, hpop'⟩ := hpop.hlpl_to_hlplPlus hΩ₄
+    refine ⟨.callRet hfd hargs' hinit hbody' hdrop' hpop', ?_⟩
+    intro _ _ h; cases h; exact hΩ₅
+  | callPanic hfd hargs hinit _ ih =>
+    obtain ⟨hΩ₁, hargs'⟩ := hargs.hlpl_to_hlplPlus hΩ
+    have hΩ₂ := hinit.isHLPL hΩ₁
+    obtain ⟨hbody', hdone⟩ := ih hΩ₂
+    refine ⟨.callPanic hfd hargs' hinit hbody', ?_⟩
+    intro _ _ h; cases h; exact hdone .panic _ rfl
+  | callDiv hfd hargs hinit _ ih =>
+    obtain ⟨hΩ₁, hargs'⟩ := hargs.hlpl_to_hlplPlus hΩ
+    have hΩ₂ := hinit.isHLPL hΩ₁
+    obtain ⟨hbody', _⟩ := ih hΩ₂
+    exact ⟨.callDiv hfd hargs' hinit hbody', by intro _ _ h; cases h⟩
 
-theorem stepEvalStmt_hlplPlus_iff_hlpl {n : Nat} {Ω : State} (hΩ : Ω.isHLPL) {s : Stmt} {res : StepResult} :
-    StepEvalStmt .hlplPlus n Ω s res ↔ StepEvalStmt .hlpl n Ω s res :=
+alias StepEvalStmt.hlpl_to_hlplPlus := StepEvalStmt.to_hlplPlus
+
+theorem stepEvalStmt_hlplPlus_iff_hlpl {prog : Prog} {n : Nat} {Ω : State} (hΩ : Ω.isHLPL) {s : Stmt} {res : StepResult} :
+    StepEvalStmt .hlplPlus prog n Ω s res ↔ StepEvalStmt .hlpl prog n Ω s res :=
   ⟨fun h => (h.hlplPlus_stable hΩ).1, fun h => (h.to_hlplPlus hΩ).1⟩
 
 /-- Consequence of `HLPL` stability: any `HLPL+` forward simulation step from `Ω_l ≤ Ω_r`
     where `Ω_l` is a pure `HLPL` state immediately yields a pure `HLPL` evaluation
     (`Forward Relation for HLPL+ and HLPL` in Section 3.3 of arXiv:2404.02680). -/
 theorem forward_rel_hlplPlus_to_hlpl
-    {Ω_l Ω'_l Ω'_r : State} {n : Nat} {s : Stmt} {r : Outcome}
+    {prog : Prog} {Ω_l Ω'_l Ω'_r : State} {n : Nat} {s : Stmt} {r : Outcome}
     (hHLPL : Ω_l.isHLPL)
-    (heval_l : StepEvalStmt .hlplPlus n Ω_l s (.done r Ω'_l))
+    (heval_l : StepEvalStmt .hlplPlus prog n Ω_l s (.done r Ω'_l))
     (hrel' : StateRel Ω'_l Ω'_r) :
-    StepEvalStmt .hlpl n Ω_l s (.done r Ω'_l) ∧ Ω'_l.isHLPL ∧ StateRel Ω'_l Ω'_r := by
+    StepEvalStmt .hlpl prog n Ω_l s (.done r Ω'_l) ∧ Ω'_l.isHLPL ∧ StateRel Ω'_l Ω'_r := by
   obtain ⟨heval_hlpl, hdone⟩ := heval_l.hlplPlus_stable hHLPL
   exact ⟨heval_hlpl, hdone r Ω'_l rfl, hrel'⟩
 

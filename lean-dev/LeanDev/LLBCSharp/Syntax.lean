@@ -1,0 +1,682 @@
+/-
+  Standalone Syntax and Semantic Domains for LLBC, LLBC+, and LLBC#
+  (Figure 1 of `pdf/rules.pdf` and Figures 8, 9, 10, 35 of arXiv:2404.02680).
+
+  This module defines a standalone copy of the LLBC AST and values extended with
+  symbolic values (`σ : τ`), ignored abstraction placeholders (`_`), and region
+  abstractions (`A_id { vals }`) for symbolic borrow checking (`LLBC#`) and the
+  hybrid simulation language (`LLBC+`).
+-/
+import Std.Data.ExtTreeMap
+import Iris.Std.HeapInstances
+
+namespace LeanDev.LLBCSharp
+
+/-- Language mode selector for the symbolic borrow-checking semantics:
+    - `llbc`: Concrete Low-Level Borrow Calculus (`pdf/rules.pdf`)
+    - `llbcPlus`: Hybrid concrete/symbolic language `LLBC+` used in the simulation proof
+    - `llbcSharp`: Symbolic borrow-checking language `LLBC#` (Section 4 & Appendix C of arXiv:2404.02680) -/
+inductive SymMode where
+  | llbc
+  | llbcPlus
+  | llbcSharp
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Program variable identifier (`x ∈ Var`). -/
+abbrev Var := String
+
+/-- Anonymous (ghost) variable identifier (`_x ∈ Unnamed`). -/
+abbrev Unnamed := Nat
+
+/-- Environment binding identifier (`id ::= x | _x`). -/
+inductive Ident where
+  | var (x : Var)
+  | unnamed (i : Unnamed)
+  deriving DecidableEq, Repr, Inhabited
+
+instance : Ord Ident where
+  compare
+    | .var x, .var y => compare x y
+    | .var _, .unnamed _ => .lt
+    | .unnamed _, .var _ => .gt
+    | .unnamed i, .unnamed j => compare i j
+
+instance : Std.TransOrd Ident where
+  eq_swap {a b} := by
+    cases a <;> cases b
+    · exact String.instTransOrd.eq_swap
+    · rfl
+    · rfl
+    · exact Nat.instTransOrd.eq_swap
+  isLE_trans {a b c} hab hbc := by
+    cases a <;> cases b <;> cases c
+    · exact String.instTransOrd.isLE_trans hab hbc
+    · rfl
+    · contradiction
+    · rfl
+    · contradiction
+    · contradiction
+    · contradiction
+    · exact Nat.instTransOrd.isLE_trans hab hbc
+
+instance : Std.LawfulEqOrd Ident where
+  eq_of_compare {a b} h := by
+    cases a <;> cases b
+    · exact congrArg Ident.var (String.instLawfulEqOrd.eq_of_compare h)
+    · contradiction
+    · contradiction
+    · exact congrArg Ident.unnamed (Nat.instLawfulEqOrd.eq_of_compare h)
+
+/-- Loan identifier (`ℓ ∈ Loan`). -/
+abbrev Loan := Nat
+
+/-- Symbolic value identifier (`σ ∈ SymId`). -/
+abbrev SymId := Nat
+
+/-- Region abstraction identifier (`A_id ∈ AbsId`). -/
+abbrev AbsId := Nat
+
+/-- Region (lifetime) identifier (`ρ ∈ RegionVar`). -/
+abbrev RegionVar := Nat
+
+/-- Pair and sum projections (`f ::= fst | snd | left | right`). -/
+inductive Field where
+  | fst
+  | snd
+  | left
+  | right
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Types (`τ` in Figure 12 of arXiv:2404.02680). -/
+inductive Ty where
+  | bool
+  | int
+  | unit
+  | pair (τ₀ τ₁ : Ty)
+  | sum (τ₀ τ₁ : Ty)
+  | ref (ρ : RegionVar) (τ : Ty)
+  | refMut (ρ : RegionVar) (τ : Ty)
+  deriving DecidableEq, Repr, Inhabited
+
+namespace Ty
+
+/-- Size of a type in low-level `PL` memory cells (`sizeof` in Figure 26 of arXiv:2404.02680). -/
+def sizeof : Ty → Nat
+  | .bool | .int | .unit | .ref _ _ | .refMut _ _ => 1
+  | .pair τ₀ τ₁ => τ₀.sizeof + τ₁.sizeof
+  | .sum τ₀ τ₁ => 1 + max τ₀.sizeof τ₁.sizeof
+
+theorem sizeof_pos (τ : Ty) : 1 ≤ τ.sizeof := by
+  induction τ with
+  | bool | int | unit | ref _ _ | refMut _ _ => simp [sizeof]
+  | pair τ₀ τ₁ ih₀ ih₁ => simp only [sizeof]; omega
+  | sum τ₀ τ₁ _ _ => simp only [sizeof]; omega
+
+/-- Cell offset of the second component of a pair type (`sizeof(τ₀)` for `τ₀ × τ₁`). -/
+def fstSize : Ty → Nat
+  | .pair τ₀ _ => τ₀.sizeof
+  | _ => 1
+
+/-- Pointee type of a reference type. -/
+def derefTy : Ty → Ty
+  | .ref _ τ | .refMut _ τ => τ
+  | τ => τ
+
+/-- Field type of a pair or sum projection. -/
+def projTy : Ty → Field → Ty
+  | .pair τ₀ _, .fst => τ₀
+  | .pair _ τ₁, .snd => τ₁
+  | .sum τ₀ _, .left => τ₀
+  | .sum _ τ₁, .right => τ₁
+  | τ, _ => τ
+
+/-- Whether region `ρ` appears in type `τ` (`ρ ∈ τ` in Figure 41). -/
+def containsRegion (ρ : RegionVar) : Ty → Bool
+  | .bool | .int | .unit => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.containsRegion ρ || τ₁.containsRegion ρ
+  | .ref ρ' τ | .refMut ρ' τ => (ρ == ρ') || τ.containsRegion ρ
+
+/-- Whether `τ` contains any reference type (`&^ρ τ` or `&^ρ mut τ`, Figures 41–43). -/
+def hasBorrows : Ty → Bool
+  | .bool | .int | .unit => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasBorrows || τ₁.hasBorrows
+  | .ref _ _ | .refMut _ _ => Bool.true
+
+end Ty
+
+/-- Places (`p ::= x : τ | *p | p.f`). -/
+inductive Place where
+  | var (x : Var) (τ : Ty := .int)
+  | deref (p : Place)
+  | proj (p : Place) (f : Field)
+  deriving DecidableEq, Repr, Inhabited
+
+namespace Place
+
+/-- Type of a place `p`, derived from the root variable's type and projection path. -/
+def ty : Place → Ty
+  | .var _ τ => τ
+  | .deref p => p.ty.derefTy
+  | .proj p f => p.ty.projTy f
+
+@[simp] theorem ty_var (x : Var) (τ : Ty) : (Place.var x τ).ty = τ := rfl
+@[simp] theorem ty_deref (p : Place) : (Place.deref p).ty = p.ty.derefTy := rfl
+@[simp] theorem ty_proj (p : Place) (f : Field) : (Place.proj p f).ty = p.ty.projTy f := rfl
+
+end Place
+
+/-- Literal constants (`true | false | () | n`). -/
+inductive Lit where
+  | bool (b : Bool)
+  | int (n : Int)
+  | unit
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Operands (`op ::= move p | copy p | true | false | () | n | Left op | Right op | (op₀, op₁)`).
+    `left` and `right` carry the sibling branch type (`τ₁` and `τ₀`, respectively). -/
+inductive Operand where
+  | move (p : Place)
+  | copy (p : Place)
+  | lit (l : Lit)
+  | left (op : Operand) (τ₁ : Ty := .unit)
+  | right (op : Operand) (τ₀ : Ty := .unit)
+  | pair (op₀ op₁ : Operand)
+  deriving DecidableEq, Repr, Inhabited
+
+@[match_pattern] abbrev Operand.true : Operand := .lit (.bool Bool.true)
+@[match_pattern] abbrev Operand.false : Operand := .lit (.bool Bool.false)
+@[match_pattern] abbrev Operand.unit : Operand := .lit .unit
+@[match_pattern] abbrev Operand.int (n : Int) : Operand := .lit (.int n)
+
+/-- Unary operators (`uop ::= - | ¬`). -/
+inductive UnOp where
+  | neg
+  | not
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Binary operators (`bop ::= + | - | × | ≤ | =`). -/
+inductive BinOp where
+  | add
+  | sub
+  | mul
+  | le
+  | eq
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Assignable rvalues (`rv ::= op | uop op | op₀ bop op₁ | &mut p | &p | &reserved p | &raw p`). -/
+inductive Rval where
+  | op (o : Operand)
+  | unop (uop : UnOp) (o : Operand)
+  | binop (bop : BinOp) (o₀ o₁ : Operand)
+  | mutBorrow (p : Place)
+  | sharedBorrow (p : Place)
+  | reservedBorrow (p : Place)
+  | rawPtr (p : Place)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Function identifier (`f ∈ FunName`). -/
+abbrev FunName := String
+
+/-- Statements (`s` in Figure 1 & Figure 12). -/
+inductive Stmt where
+  | skip
+  | seq (s₀ s₁ : Stmt)
+  | assign (p : Place) (rv : Rval)
+  | ite (cond : Operand) (s₀ s₁ : Stmt)
+  | matchSum (p : Place) (s₀ s₁ : Stmt)
+  | output (p : Place)
+  | ret
+  | panic
+  | loop (s : Stmt)
+  | brk (i : Nat)
+  | cont (i : Nat)
+  | call (dest : Place) (fnName : FunName) (args : List Operand)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Top-level function declaration
+    `fn f<regions>(params) (locals) (retVar : retTy) { body }` (Figure 12 of arXiv:2404.02680). -/
+structure FunDecl where
+  name : FunName
+  regions : List RegionVar := []
+  params : List (Var × Ty)
+  locals : List (Var × Ty)
+  retVar : Var
+  retTy : Ty
+  body : Stmt
+  deriving DecidableEq, Repr, Inhabited
+
+/-- A program is a list of function declarations (`Prog`). -/
+abbrev Prog := List FunDecl
+
+/-- Look up a function declaration by name in a program. -/
+def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
+  prog.find? (fun d => d.name == f)
+
+/-- Statement evaluation outcomes (`r ::= () | return | panic | break i | continue i`). -/
+inductive Outcome where
+  | unit
+  | ret
+  | panic
+  | brk (i : Nat)
+  | cont (i : Nat)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- Runtime and symbolic values (`v` in Figure 35 of arXiv:2404.02680):
+    - Concrete LLBC constructs: `lit`, `left`, `right`, `pair`, `bot`, `loanMut`, `borrowMut`,
+      `loanShr`, `borrowShr`, `borrowRes`
+    - Symbolic value: `sym σ τ` (`σ : τ`)
+    - Ignored placeholder in region abstractions: `ignored` (`_`) -/
+inductive Val where
+  | lit (l : Lit)
+  | left (v : Val) (τ₁ : Ty := .unit)
+  | right (v : Val) (τ₀ : Ty := .unit)
+  | pair (v₀ v₁ : Val)
+  | bot (τ : Ty := .int)
+  | loanMut (ℓ : Loan) (τ : Ty := .int)
+  | borrowMut (ℓ : Loan) (v : Val)
+  | loanShr (ℓ : Loan) (v : Val)
+  | borrowShr (ℓ : Loan)
+  | borrowRes (ℓ : Loan)
+  | sym (σ : SymId) (τ : Ty)
+  | ignored
+  deriving DecidableEq, Repr, Inhabited
+
+@[match_pattern] abbrev Val.true : Val := .lit (.bool Bool.true)
+@[match_pattern] abbrev Val.false : Val := .lit (.bool Bool.false)
+@[match_pattern] abbrev Val.unit : Val := .lit .unit
+@[match_pattern] abbrev Val.int (n : Int) : Val := .lit (.int n)
+
+namespace Val
+
+/-- Size of a runtime or symbolic value in low-level `PL` memory cells (`sizeof` in Figure 31 of arXiv:2404.02680). -/
+def sizeof : Val → Nat
+  | .lit _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .ignored => 1
+  | .bot τ | .loanMut _ τ | .sym _ τ => τ.sizeof
+  | .pair v₀ v₁ => v₀.sizeof + v₁.sizeof
+  | .left v τ₁ => 1 + max v.sizeof τ₁.sizeof
+  | .right v τ₀ => 1 + max τ₀.sizeof v.sizeof
+  | .loanShr _ v => v.sizeof
+
+theorem sizeof_pos (v : Val) : 1 ≤ v.sizeof := by
+  induction v with
+  | lit _ | borrowMut _ _ | borrowShr _ | borrowRes _ | ignored => simp [sizeof]
+  | bot τ | loanMut _ τ | sym _ τ => exact τ.sizeof_pos
+  | pair v₀ v₁ ih₀ ih₁ => simp only [sizeof]; omega
+  | left v τ₁ _ | right v τ₀ _ => simp only [sizeof]; omega
+  | loanShr _ v ih => exact ih
+
+/-- Pure concrete LLBC value: contains no symbolic values `sym` and no `ignored` placeholders `_`. -/
+def isConcrete : Val → Bool
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ => Bool.true
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.isConcrete
+  | .pair v₀ v₁ => v₀.isConcrete && v₁.isConcrete
+  | .sym _ _ | .ignored => Bool.false
+
+/-- Environment value: contains no `ignored` placeholder `_` (which only occurs in abstractions). -/
+def isEnvVal : Val → Bool
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ => Bool.true
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.isEnvVal
+  | .pair v₀ v₁ => v₀.isEnvVal && v₁.isEnvVal
+  | .ignored => Bool.false
+
+/-- `⊥, loan^{s,m}, borrow^r ∉ v`: condition for `E-Move` and `E-MutBorrow`. -/
+def canTakeMutBor : Val → Bool
+  | .bot _ | .loanMut _ _ | .loanShr _ _ | .borrowRes _ | .ignored => Bool.false
+  | .lit _ | .borrowShr _ | .sym _ _ => Bool.true
+  | .left v _ | .right v _ | .borrowMut _ v => v.canTakeMutBor
+  | .pair v₀ v₁ => v₀.canTakeMutBor && v₁.canTakeMutBor
+
+/-- Alias for `canTakeMutBor` used in `E-Move`. -/
+abbrev canMove : Val → Bool := canTakeMutBor
+
+/-- `⊥, loan^m, borrow^r ∉ v`: condition for `E-SharedBorrow` and `E-ReservedBorrow`. -/
+def canTakeImmBor : Val → Bool
+  | .bot _ | .loanMut _ _ | .borrowRes _ | .ignored => Bool.false
+  | .lit _ | .borrowShr _ | .sym _ _ => Bool.true
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.canTakeImmBor
+  | .pair v₀ v₁ => v₀.canTakeImmBor && v₁.canTakeImmBor
+
+/-- `loan^{s,m}, borrow^r ∉ v`: condition for `Reorg-End-MutBorrow` and `Reorg-Activate-Reserved`. -/
+def canEndMutBor : Val → Bool
+  | .loanMut _ _ | .loanShr _ _ | .borrowRes _ | .ignored => Bool.false
+  | .lit _ | .bot _ | .borrowShr _ | .sym _ _ => Bool.true
+  | .left v _ | .right v _ | .borrowMut _ v => v.canEndMutBor
+  | .pair v₀ v₁ => v₀.canEndMutBor && v₁.canEndMutBor
+
+/-- Whether `v` has an outer `loan^{s,m}` (a loan not nested under `borrow^m`),
+    used in `E-Assign` and `Le-MoveValue`. -/
+def hasOuterLoan : Val → Bool
+  | .loanMut _ _ | .loanShr _ _ => Bool.true
+  | .left v _ | .right v _ => v.hasOuterLoan
+  | .pair v₀ v₁ => v₀.hasOuterLoan || v₁.hasOuterLoan
+  | .lit _ | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored => Bool.false
+
+/-- Condition for overwriting `v_p` in `E-Assign` (`¬ v_p.hasOuterLoan`). -/
+def canOverwriteInAssign (v : Val) : Bool :=
+  !v.hasOuterLoan
+
+/-- `no borrows, loans ∈ v` (used in `Reorg-End-Abstraction`, `ToAbs-Empty`, `Le-Abs-ClearValue`). -/
+def hasNoLoansOrBorrows : Val → Bool
+  | .lit _ | .bot _ | .sym _ _ | .ignored => Bool.true
+  | .left v _ | .right v _ => v.hasNoLoansOrBorrows
+  | .pair v₀ v₁ => v₀.hasNoLoansOrBorrows && v₁.hasNoLoansOrBorrows
+  | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ => Bool.false
+
+/-- `no borrows ∈ v` (used in `ProjInput-Mut`, Figure 41). -/
+def hasNoBorrows : Val → Bool
+  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored => Bool.true
+  | .left v _ | .right v _ | .loanShr _ v => v.hasNoBorrows
+  | .pair v₀ v₁ => v₀.hasNoBorrows && v₁.hasNoBorrows
+  | .borrowMut _ _ | .borrowShr _ | .borrowRes _ => Bool.false
+
+/-- `no borrows, ⊥ ∈ v` (used in `ToAbs-MutBorrow`, Figure 38). -/
+def hasNoBorrowsOrBot : Val → Bool
+  | .lit _ | .loanMut _ _ | .sym _ _ | .ignored => Bool.true
+  | .left v _ | .right v _ | .loanShr _ v => v.hasNoBorrowsOrBot
+  | .pair v₀ v₁ => v₀.hasNoBorrowsOrBot && v₁.hasNoBorrowsOrBot
+  | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ => Bool.false
+
+/-- `borrow^{s,m,r}, loan^{s,m}, ⊥ ∉ v` (used in `Le-ToSymbolic`, `Le-Reborrow-SharedLoan`,
+    `Le-Reborrow-SharedBorrow`, Figures 8 & 37). -/
+def isPlainVal : Val → Bool
+  | .lit _ | .sym _ _ => Bool.true
+  | .left v _ | .right v _ => v.isPlainVal
+  | .pair v₀ v₁ => v₀.isPlainVal && v₁.isPlainVal
+  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ | .ignored => Bool.false
+
+/-- `no symbolic values, borrows, loans ∈ v` (used in `Le-AnonValue`, Figure 37). -/
+def isAnonClearable : Val → Bool
+  | .lit _ | .bot _ | .ignored => Bool.true
+  | .left v _ | .right v _ => v.isAnonClearable
+  | .pair v₀ v₁ => v₀.isAnonClearable && v₁.isAnonClearable
+  | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ => Bool.false
+
+/-- Whether loan identifier `ℓ` appears anywhere in `v`. -/
+def containsLoan (ℓ : Loan) : Val → Bool
+  | .lit _ | .bot _ | .sym _ _ | .ignored => Bool.false
+  | .loanMut ℓ' _ | .borrowShr ℓ' | .borrowRes ℓ' => ℓ == ℓ'
+  | .borrowMut ℓ' v | .loanShr ℓ' v => (ℓ == ℓ') || v.containsLoan ℓ
+  | .left v _ | .right v _ => v.containsLoan ℓ
+  | .pair v₀ v₁ => v₀.containsLoan ℓ || v₁.containsLoan ℓ
+
+/-- Whether `borrow^s ℓ` or `borrow^r ℓ` appears anywhere in `v`. -/
+def containsBorrowShrRes (ℓ : Loan) : Val → Bool
+  | .borrowShr ℓ' | .borrowRes ℓ' => ℓ == ℓ'
+  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored => Bool.false
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsBorrowShrRes ℓ
+  | .pair v₀ v₁ => v₀.containsBorrowShrRes ℓ || v₁.containsBorrowShrRes ℓ
+
+/-- Whether symbolic value identifier `σ` appears anywhere in `v`. -/
+def containsSym (σ : SymId) : Val → Bool
+  | .sym σ' _ => σ == σ'
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ignored => Bool.false
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsSym σ
+  | .pair v₀ v₁ => v₀.containsSym σ || v₁.containsSym σ
+
+/-- Strip outer `loan^s` wrappers (used in `E-Match`). -/
+def stripLoans : Val → Val
+  | .loanShr _ v => v.stripLoans
+  | v => v
+
+@[simp]
+theorem sizeof_stripLoans (v : Val) :
+    v.stripLoans.sizeof = v.sizeof := by
+  induction v <;> simp_all [stripLoans, sizeof]
+
+/-- Substitute loan identifier `ℓ_new` for `ℓ_old` (`[ℓ_new / ℓ_old] v`). -/
+def substLoan (ℓ_new ℓ_old : Loan) : Val → Val
+  | .lit l => .lit l
+  | .bot τ => .bot τ
+  | .sym σ τ => .sym σ τ
+  | .ignored => .ignored
+  | .left v τ₁ => .left (v.substLoan ℓ_new ℓ_old) τ₁
+  | .right v τ₀ => .right (v.substLoan ℓ_new ℓ_old) τ₀
+  | .pair v₀ v₁ => .pair (v₀.substLoan ℓ_new ℓ_old) (v₁.substLoan ℓ_new ℓ_old)
+  | .loanMut ℓ τ => .loanMut (if ℓ == ℓ_old then ℓ_new else ℓ) τ
+  | .borrowMut ℓ v => .borrowMut (if ℓ == ℓ_old then ℓ_new else ℓ) (v.substLoan ℓ_new ℓ_old)
+  | .loanShr ℓ v => .loanShr (if ℓ == ℓ_old then ℓ_new else ℓ) (v.substLoan ℓ_new ℓ_old)
+  | .borrowShr ℓ => .borrowShr (if ℓ == ℓ_old then ℓ_new else ℓ)
+  | .borrowRes ℓ => .borrowRes (if ℓ == ℓ_old then ℓ_new else ℓ)
+
+@[simp]
+theorem sizeof_substLoan (ℓ_new ℓ_old : Loan) (v : Val) :
+    (v.substLoan ℓ_new ℓ_old).sizeof = v.sizeof := by
+  induction v <;> simp_all [substLoan, sizeof]
+
+/-- Substitute value `w` for symbolic value `σ` (`[w / σ] v`, used in `E-IfThenElse-Symbolic`,
+    `E-Match-Symbolic`, and `Reorg-Symbolic*` in Figure 36). -/
+def substSym (σ : SymId) (w : Val) : Val → Val
+  | .sym σ' τ => if σ' == σ then w else .sym σ' τ
+  | .lit l => .lit l
+  | .bot τ => .bot τ
+  | .ignored => .ignored
+  | .left v τ₁ => .left (substSym σ w v) τ₁
+  | .right v τ₀ => .right (substSym σ w v) τ₀
+  | .pair v₀ v₁ => .pair (substSym σ w v₀) (substSym σ w v₁)
+  | .loanMut ℓ τ => .loanMut ℓ τ
+  | .borrowMut ℓ v => .borrowMut ℓ (substSym σ w v)
+  | .loanShr ℓ v => .loanShr ℓ (substSym σ w v)
+  | .borrowShr ℓ => .borrowShr ℓ
+  | .borrowRes ℓ => .borrowRes ℓ
+
+end Val
+
+/-- A region abstraction `A_id(regions) { vals }` (Figure 35 of arXiv:2404.02680). -/
+structure RegionAbs where
+  absId : AbsId
+  regions : List RegionVar := []
+  canEnd : Bool := Bool.true
+  vals : List Val
+  deriving DecidableEq, Repr, Inhabited
+
+namespace RegionAbs
+
+/-- Whether loan identifier `ℓ` appears in any value of `A`. -/
+def containsLoan (ℓ : Loan) (A : RegionAbs) : Bool :=
+  A.vals.any (fun v => v.containsLoan ℓ)
+
+/-- Whether `borrow^{s,r} ℓ` appears in any value of `A`. -/
+def containsBorrowShrRes (ℓ : Loan) (A : RegionAbs) : Bool :=
+  A.vals.any (fun v => v.containsBorrowShrRes ℓ)
+
+/-- Whether symbolic value `σ` appears in any value of `A`. -/
+def containsSym (σ : SymId) (A : RegionAbs) : Bool :=
+  A.vals.any (fun v => v.containsSym σ)
+
+/-- Whether `A` contains no loans or borrows in any of its values. -/
+def isEmptyOrPlain (A : RegionAbs) : Bool :=
+  A.vals.all Val.hasNoLoansOrBorrows
+
+/-- Substitute loan identifier `ℓ_new` for `ℓ_old` in `A`. -/
+def substLoan (ℓ_new ℓ_old : Loan) (A : RegionAbs) : RegionAbs :=
+  { A with vals := A.vals.map (Val.substLoan ℓ_new ℓ_old) }
+
+/-- Substitute value `w` for symbolic value `σ` in `A`. -/
+def substSym (σ : SymId) (w : Val) (A : RegionAbs) : RegionAbs :=
+  { A with vals := A.vals.map (Val.substSym σ w) }
+
+end RegionAbs
+
+/-- Finite map container from `Ident` to values `V` (instance of `Iris.Std.LawfulFiniteMap`). -/
+abbrev StateF := fun V => Std.ExtTreeMap Ident V compare
+
+/-- Variable/anonymous environment map `id ⇀_fin v`. -/
+abbrev Env := StateF Val
+
+/-- Unified state `Ω = { env : id ⇀_fin v, abs : List RegionAbs }` (Figure 35 of arXiv:2404.02680).
+    When `Ω.abs = []` and all bound values satisfy `Val.isConcrete`, `Ω` is a pure concrete `LLBC` state. -/
+structure State where
+  env : Env
+  abs : List RegionAbs := []
+
+/-- Lookup identifier `id` in the variable environment of state `Ω`. -/
+def State.get? (Ω : State) (id : Ident) : Option Val :=
+  Iris.Std.PartialMap.get? (M := StateF) Ω.env id
+
+instance : CoeFun State (fun _ => Ident → Option Val) where
+  coe := State.get?
+
+namespace State
+
+/-- Extensionality of states: two states are equal iff they agree on all environment identifiers
+    and have the same list of region abstractions. -/
+@[ext]
+theorem ext {Ω₁ Ω₂ : State} (henv : ∀ id, Ω₁ id = Ω₂ id) (habs : Ω₁.abs = Ω₂.abs) : Ω₁ = Ω₂ := by
+  cases Ω₁; cases Ω₂
+  congr
+  exact Iris.Std.LawfulPartialMap.equiv_iff_eq (M := StateF).mp henv
+
+/-- Empty state (empty environment and no region abstractions). -/
+def empty : State :=
+  { env := Iris.Std.PartialMap.empty (M := StateF), abs := [] }
+
+/-- Construct a concrete/environment-only state from `env : Env`. -/
+def ofEnv (env : Env) : State :=
+  { env := env, abs := [] }
+
+/-- Pure concrete LLBC state: no region abstractions (`abs = []`) and all bound values are concrete. -/
+def isConcrete (Ω : State) : Prop :=
+  Ω.abs = [] ∧ ∀ id v, Ω id = some v → v.isConcrete = Bool.true
+
+/-- Update environment binding `Ω[id ↦ w]`. -/
+def set (Ω : State) (id : Ident) (w : Val) : State :=
+  { Ω with env := Iris.Std.PartialMap.insert (M := StateF) Ω.env id w }
+
+/-- Remove environment binding `Ω \ {id}`. -/
+def erase (Ω : State) (id : Ident) : State :=
+  { Ω with env := Iris.Std.PartialMap.delete (M := StateF) Ω.env id }
+
+/-- Append a region abstraction `A` to `Ω.abs`. -/
+def pushAbs (Ω : State) (A : RegionAbs) : State :=
+  { Ω with abs := Ω.abs ++ [A] }
+
+/-- Append a list of region abstractions `As` to `Ω.abs`. -/
+def pushAbsList (Ω : State) (As : List RegionAbs) : State :=
+  { Ω with abs := Ω.abs ++ As }
+
+/-- Look up a region abstraction by `absId` in `Ω.abs`. -/
+def findAbs? (Ω : State) (absId : AbsId) : Option RegionAbs :=
+  Ω.abs.find? (fun A => A.absId == absId)
+
+/-- Remove region abstraction `absId` from `Ω.abs`. -/
+def removeAbs (Ω : State) (absId : AbsId) : State :=
+  { Ω with abs := Ω.abs.filter (fun A => A.absId != absId) }
+
+/-- Replace the value list of region abstraction `absId` with `vals'`. -/
+def updateAbsVals (Ω : State) (absId : AbsId) (vals' : List Val) : State :=
+  { Ω with abs := Ω.abs.map (fun A => if A.absId == absId then { A with vals := vals' } else A) }
+
+/-- Pointwise loan identifier substitution `[ℓ_new / ℓ_old] Ω`. -/
+def substLoan (Ω : State) (ℓ_new ℓ_old : Loan) : State :=
+  { env := Iris.Std.PartialMap.map (M := StateF) (Val.substLoan ℓ_new ℓ_old) Ω.env
+    abs := Ω.abs.map (RegionAbs.substLoan ℓ_new ℓ_old) }
+
+/-- Pointwise symbolic value substitution `[w / σ] Ω`. -/
+def substSym (Ω : State) (σ : SymId) (w : Val) : State :=
+  { env := Iris.Std.PartialMap.map (M := StateF) (Val.substSym σ w) Ω.env
+    abs := Ω.abs.map (RegionAbs.substSym σ w) }
+
+@[simp]
+theorem get?_empty_env (id : Ident) :
+    Iris.Std.PartialMap.get? (M := StateF) (Iris.Std.PartialMap.empty (M := StateF) (V := Val)) id = none :=
+  Iris.Std.LawfulPartialMap.get?_empty (M := StateF) id
+
+@[simp]
+theorem empty_apply (id : Ident) : State.empty id = none :=
+  get?_empty_env id
+
+@[simp]
+theorem empty_abs : State.empty.abs = [] := rfl
+
+@[simp]
+theorem ofEnv_abs (env : Env) : (State.ofEnv env).abs = [] := rfl
+
+@[simp]
+theorem set_abs (Ω : State) (id : Ident) (w : Val) : (Ω.set id w).abs = Ω.abs := rfl
+
+@[simp]
+theorem erase_abs (Ω : State) (id : Ident) : (Ω.erase id).abs = Ω.abs := rfl
+
+@[simp]
+theorem pushAbs_apply (Ω : State) (A : RegionAbs) (id : Ident) : (Ω.pushAbs A) id = Ω id := rfl
+
+@[simp]
+theorem pushAbsList_apply (Ω : State) (As : List RegionAbs) (id : Ident) :
+    (Ω.pushAbsList As) id = Ω id := rfl
+
+@[simp]
+theorem removeAbs_apply (Ω : State) (absId : AbsId) (id : Ident) :
+    (Ω.removeAbs absId) id = Ω id := rfl
+
+@[simp]
+theorem updateAbsVals_apply (Ω : State) (absId : AbsId) (vals' : List Val) (id : Ident) :
+    (Ω.updateAbsVals absId vals') id = Ω id := rfl
+
+@[simp]
+theorem set_apply (Ω : State) (id id' : Ident) (w : Val) :
+    (Ω.set id w) id' = if id' == id then some w else Ω id' := by
+  change Iris.Std.PartialMap.get? (M := StateF) (Iris.Std.PartialMap.insert (M := StateF) Ω.env id w) id' = _
+  rw [Iris.Std.LawfulPartialMap.get?_insert (M := StateF)]
+  by_cases h : id = id'
+  · subst h; simp
+  · have h' : (id' == id) = Bool.false := beq_false_of_ne (Ne.symm h)
+    simp [h, h', State.get?]
+
+@[simp]
+theorem erase_apply (Ω : State) (id id' : Ident) :
+    (Ω.erase id) id' = if id' == id then none else Ω id' := by
+  change Iris.Std.PartialMap.get? (M := StateF) (Iris.Std.PartialMap.delete (M := StateF) Ω.env id) id' = _
+  rw [Iris.Std.LawfulPartialMap.get?_delete (M := StateF)]
+  by_cases h : id = id'
+  · subst h; simp
+  · have h' : (id' == id) = Bool.false := beq_false_of_ne (Ne.symm h)
+    simp [h, h', State.get?]
+
+@[simp]
+theorem substLoan_apply (Ω : State) (ℓ_new ℓ_old : Loan) (id : Ident) :
+    (Ω.substLoan ℓ_new ℓ_old) id = (Ω id).map (Val.substLoan ℓ_new ℓ_old) :=
+  Iris.Std.LawfulPartialMap.get?_map (M := StateF)
+
+@[simp]
+theorem substSym_apply (Ω : State) (σ : SymId) (w : Val) (id : Ident) :
+    (Ω.substSym σ w) id = (Ω id).map (Val.substSym σ w) :=
+  Iris.Std.LawfulPartialMap.get?_map (M := StateF)
+
+/-- Variable `x` is in the domain of `Ω` (`x ∈ dom(Ω)`). -/
+def inDom (Ω : State) (x : Var) : Prop :=
+  (Ω (.var x)).isSome
+
+/-- Loan identifier `ℓ` appears anywhere in `Ω` (in `env` or in `abs`). -/
+def containsLoan (Ω : State) (ℓ : Loan) : Prop :=
+  (∃ id v, Ω id = some v ∧ v.containsLoan ℓ) ∨
+  (∃ A ∈ Ω.abs, A.containsLoan ℓ)
+
+/-- Loan identifier `ℓ` is fresh in `Ω` (`ℓ ∉ Ω`). -/
+def FreshLoan (Ω : State) (ℓ : Loan) : Prop :=
+  ¬ Ω.containsLoan ℓ
+
+/-- Whether `borrow^{s,r} ℓ` appears anywhere in `Ω` (in `env` or in `abs`). -/
+def containsBorrowShrRes (Ω : State) (ℓ : Loan) : Prop :=
+  (∃ id v, Ω id = some v ∧ v.containsBorrowShrRes ℓ) ∨
+  (∃ A ∈ Ω.abs, A.containsBorrowShrRes ℓ)
+
+/-- Whether symbolic value `σ` appears anywhere in `Ω` (in `env` or in `abs`). -/
+def containsSym (Ω : State) (σ : SymId) : Prop :=
+  (∃ id v, Ω id = some v ∧ v.containsSym σ) ∨
+  (∃ A ∈ Ω.abs, A.containsSym σ)
+
+/-- Symbolic value identifier `σ` is fresh in `Ω` (`σ ∉ Ω`). -/
+def FreshSym (Ω : State) (σ : SymId) : Prop :=
+  ¬ Ω.containsSym σ
+
+/-- Whether region abstraction identifier `absId` appears in `Ω.abs`. -/
+def containsAbsId (Ω : State) (absId : AbsId) : Prop :=
+  ∃ A ∈ Ω.abs, A.absId = absId
+
+/-- Region abstraction identifier `absId` is fresh in `Ω` (`absId ∉ Ω`). -/
+def FreshAbsId (Ω : State) (absId : AbsId) : Prop :=
+  ¬ Ω.containsAbsId absId
+
+end State
+
+end LeanDev.LLBCSharp

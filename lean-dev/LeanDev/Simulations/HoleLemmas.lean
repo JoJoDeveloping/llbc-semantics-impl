@@ -404,10 +404,10 @@ theorem Val.not_containsBorrowShrRes_of_not_containsLoan {v : Val} {ℓ : Loan}
     (h : v.containsLoan ℓ = Bool.false) :
     v.containsBorrowShrRes ℓ = Bool.false := by
   induction v with
-  | lit _ | bot | loanMut _ | ptr _ => rfl
+  | lit _ | bot _ | loanMut _ _ | ptr _ => rfl
   | borrowShr ℓ' | borrowRes ℓ' =>
     simpa [Val.containsLoan, Val.containsBorrowShrRes] using h
-  | left v ih | right v ih =>
+  | left v _ ih | right v _ ih =>
     simp [Val.containsLoan] at h
     simpa [Val.containsBorrowShrRes] using ih h
   | borrowMut _ v ih | loanShr _ v ih | loc _ v ih =>
@@ -448,11 +448,11 @@ def lookup (v : Val) : ValHole → Option Val
     | _ => none
   | .step vh .left =>
     match v.lookup vh with
-    | some (.left v₀) => some v₀
+    | some (.left v₀ _) => some v₀
     | _ => none
   | .step vh .right =>
     match v.lookup vh with
-    | some (.right v₀) => some v₀
+    | some (.right v₀ _) => some v₀
     | _ => none
   | .step vh .borrowMut =>
     match v.lookup vh with
@@ -480,11 +480,11 @@ def update (v : Val) : ValHole → Val → Option Val
     | _ => none
   | .step vh .left, w =>
     match v.lookup vh with
-    | some (.left _) => v.update vh (.left w)
+    | some (.left _ τ₁) => v.update vh (.left w τ₁)
     | _ => none
   | .step vh .right, w =>
     match v.lookup vh with
-    | some (.right _) => v.update vh (.right w)
+    | some (.right _ τ₀) => v.update vh (.right w τ₀)
     | _ => none
   | .step vh .borrowMut, w =>
     match v.lookup vh with
@@ -515,12 +515,12 @@ theorem update_lookup_self (v : Val) (vh : ValHole) {u : Val} (hlook : v.lookup 
       obtain ⟨v', hupd, hlook'⟩ := ih hpair (.pair v₀ w)
       exact ⟨v', by simp [update, hpair, hupd], by simp [lookup, hlook']⟩
     · split at hlook <;> try contradiction
-      rename_i v₀ hleft
-      obtain ⟨v', hupd, hlook'⟩ := ih hleft (.left w)
+      rename_i v₀ τ₁ hleft
+      obtain ⟨v', hupd, hlook'⟩ := ih hleft (.left w τ₁)
       exact ⟨v', by simp [update, hleft, hupd], by simp [lookup, hlook']⟩
     · split at hlook <;> try contradiction
-      rename_i v₀ hright
-      obtain ⟨v', hupd, hlook'⟩ := ih hright (.right w)
+      rename_i v₀ τ₀ hright
+      obtain ⟨v', hupd, hlook'⟩ := ih hright (.right w τ₀)
       exact ⟨v', by simp [update, hright, hupd], by simp [lookup, hlook']⟩
     · split at hlook <;> try contradiction
       rename_i ℓ v₀ hbor
@@ -1112,14 +1112,14 @@ theorem substLoan_eq_self_of_not_containsLoan {v : Val} {ℓ_new ℓ_old : Loan}
     (h : v.containsLoan ℓ_old = Bool.false) :
     v.substLoan ℓ_new ℓ_old = v := by
   induction v with
-  | lit _ | bot => rfl
-  | left v ih | right v ih =>
+  | lit _ | bot _ => rfl
+  | left v _ ih | right v _ ih =>
     simp [containsLoan] at h
     simp [substLoan, ih h]
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [containsLoan] at h
     simp [substLoan, ih₀ h.1, ih₁ h.2]
-  | loanMut ℓ | borrowShr ℓ | borrowRes ℓ | ptr ℓ =>
+  | loanMut ℓ _ | borrowShr ℓ | borrowRes ℓ | ptr ℓ =>
     simp [containsLoan] at h
     have hne : (ℓ == ℓ_old) = Bool.false := by
       cases hbeq : (ℓ == ℓ_old)
@@ -1383,9 +1383,9 @@ namespace Val
 theorem containsLoan_eq_or (v : Val) (ℓ : Loan) :
     v.containsLoan ℓ = (v.containsNonPtrLoan ℓ || v.containsPtr ℓ) := by
   induction v with
-  | lit _ | bot | loanMut _ | borrowShr _ | borrowRes _ | ptr _ =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ptr _ =>
     simp [containsLoan, containsNonPtrLoan, containsPtr]
-  | left v ih | right v ih =>
+  | left v _ ih | right v _ ih =>
     simpa [containsLoan, containsNonPtrLoan, containsPtr] using ih
   | borrowMut ℓ' v ih | loanShr ℓ' v ih | loc ℓ' v ih =>
     simp [containsLoan, containsNonPtrLoan, containsPtr, ih, Bool.or_assoc]
@@ -1412,10 +1412,10 @@ theorem not_containsBorrowShrRes_of_not_containsNonPtrLoan {v : Val} {ℓ : Loan
     (h : v.containsNonPtrLoan ℓ = Bool.false) :
     v.containsBorrowShrRes ℓ = Bool.false := by
   induction v with
-  | lit _ | bot | loanMut _ | ptr _ => rfl
+  | lit _ | bot _ | loanMut _ _ | ptr _ => rfl
   | borrowShr _ | borrowRes _ =>
     simpa [containsNonPtrLoan, containsBorrowShrRes] using h
-  | left v ih | right v ih =>
+  | left v _ ih | right v _ ih =>
     simp [containsNonPtrLoan] at h
     simpa [containsBorrowShrRes] using ih h
   | borrowMut _ v ih | loanShr _ v ih | loc _ v ih =>
@@ -1473,10 +1473,10 @@ def IsAtomic (v : Val) : Prop :=
 theorem isAtomic_lit (l : Lit) : (Val.lit l).IsAtomic := by
   intro δ; cases δ <;> rfl
 
-theorem isAtomic_bot : Val.bot.IsAtomic := by
+theorem isAtomic_bot {τ : Ty} : (Val.bot τ).IsAtomic := by
   intro δ; cases δ <;> rfl
 
-theorem isAtomic_loanMut (ℓ : Loan) : (Val.loanMut ℓ).IsAtomic := by
+theorem isAtomic_loanMut (ℓ : Loan) {τ : Ty} : (Val.loanMut ℓ τ).IsAtomic := by
   intro δ; cases δ <;> rfl
 
 theorem isAtomic_borrowShr (ℓ : Loan) : (Val.borrowShr ℓ).IsAtomic := by
@@ -1837,13 +1837,45 @@ theorem update_isHLPL {v v' w : Val} (hv : v.isHLPL = Bool.true)
     · split at hupd <;> try contradiction
       exact ih (by simp [isHLPL, hw]) hupd
 
+theorem update_sizeof_eq {v v' u w : Val} {vh : ValHole}
+    (hlook : v.lookup vh = some u) (hupd : v.update vh w = some v') (hsize : w.sizeof = u.sizeof) :
+    v'.sizeof = v.sizeof := by
+  induction vh generalizing u w v' with
+  | here =>
+    simp [lookup, update] at hlook hupd
+    subst hlook hupd
+    exact hsize
+  | step vh δ ih =>
+    cases δ <;> simp only [lookup] at hlook <;> simp only [update] at hupd
+    · split at hlook <;> try contradiction
+      rename_i v₀ v₁ hmatch; cases hlook; rw [hmatch] at hupd
+      exact ih hmatch hupd (by simp [Val.sizeof, hsize])
+    · split at hlook <;> try contradiction
+      rename_i v₀ v₁ hmatch; cases hlook; rw [hmatch] at hupd
+      exact ih hmatch hupd (by simp [Val.sizeof, hsize])
+    · split at hlook <;> try contradiction
+      rename_i v₀ τ₁ hmatch; cases hlook; rw [hmatch] at hupd
+      exact ih hmatch hupd (by simp [Val.sizeof, hsize])
+    · split at hlook <;> try contradiction
+      rename_i v₀ τ₀ hmatch; cases hlook; rw [hmatch] at hupd
+      exact ih hmatch hupd (by simp [Val.sizeof, hsize])
+    · split at hlook <;> try contradiction
+      rename_i ℓ v₀ hmatch; cases hlook; rw [hmatch] at hupd
+      exact ih hmatch hupd rfl
+    · split at hlook <;> try contradiction
+      rename_i ℓ v₀ hmatch; cases hlook; rw [hmatch] at hupd
+      exact ih hmatch hupd (by simp [Val.sizeof, hsize])
+    · split at hlook <;> try contradiction
+      rename_i ℓ v₀ hmatch; cases hlook; rw [hmatch] at hupd
+      exact ih hmatch hupd (by simp [Val.sizeof, hsize])
+
 theorem hasOuterLoc_eq_containsLoc_of_isHLPL {v : Val} (hv : v.isHLPL = Bool.true) :
     v.hasOuterLoc = v.containsLoc := by
   induction v with
-  | lit _ | bot | ptr _ | loc _ _ => rfl
-  | loanMut _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
+  | lit _ | bot _ | ptr _ | loc _ _ => rfl
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
     simp [isHLPL] at hv
-  | left v ih | right v ih =>
+  | left v _ ih | right v _ ih =>
     simp only [isHLPL] at hv
     simp [hasOuterLoc, containsLoc, ih hv]
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -1903,14 +1935,14 @@ theorem ResolvePlace.llbc_mut_not_insideSharedValue {Ω : State} {p : Place} {h 
     (fun k _ h _ => k ≠ .imm → h.insideSharedValue = Bool.false)
     (fun k _ h _ => k ≠ .imm → h.insideSharedValue = Bool.false)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ .mut p h hres) (by decide)
-  · intro k x _ _; rfl
+  · intro k x τ _ _; rfl
   · intro k p h v₀ v₁ _ _ ih hk
     simp [Hole.insideSharedValue, ValStep.isShared, ih hk]
-  · intro k p h v₀ v₁ _ _ ih hk
+  · intro k p h v₀ v₁ _ _ _ ih hk
     simp [Hole.insideSharedValue, ValStep.isShared, ih hk]
-  · intro k p h v _ _ ih hk
+  · intro k p h v τ₁ _ _ ih hk
     simp [Hole.insideSharedValue, ValStep.isShared, ih hk]
-  · intro k p h v _ _ ih hk
+  · intro k p h v τ₀ _ _ ih hk
     simp [Hole.insideSharedValue, ValStep.isShared, ih hk]
   · intro k p h ℓ v _ _ _ _ ih hk
     simp [Hole.insideSharedValue, ValStep.isShared, ih hk]
@@ -1930,15 +1962,15 @@ theorem ResolvePlace.substLoan {m : LangMode} {Ω : State} {k : Cap} {p : Place}
     (fun k p h _ => ResolvePlace m (Ω.substLoan ℓ_new ℓ_old) k p h)
     (fun k p h _ => ResolvePlaceIn m (Ω.substLoan ℓ_new ℓ_old) k p h)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ k p h hres
-  · intro k x hdom
+  · intro k x τ hdom
     exact .base ((State.inDom_substLoan Ω x ℓ_new ℓ_old).mpr hdom)
   · intro k p h v₀ v₁ _ hlook ih
     exact .projPairFst ih (by rw [State.lookup_substLoan, hlook]; rfl)
-  · intro k p h v₀ v₁ _ hlook ih
-    exact .projPairSnd ih (by rw [State.lookup_substLoan, hlook]; rfl)
-  · intro k p h v _ hlook ih
+  · intro k p h v₀ v₁ _ hlook hfst ih
+    exact .projPairSnd ih (by rw [State.lookup_substLoan, hlook]; rfl) (by simpa using hfst)
+  · intro k p h v τ₁ _ hlook ih
     exact .projSumLeft ih (by rw [State.lookup_substLoan, hlook]; rfl)
-  · intro k p h v _ hlook ih
+  · intro k p h v τ₀ _ hlook ih
     exact .projSumRight ih (by rw [State.lookup_substLoan, hlook]; rfl)
   · intro k p h ℓ v hm hk _ hlook ih
     exact .derefMutBorrow hm hk ih (by rw [State.lookup_substLoan, hlook]; rfl)

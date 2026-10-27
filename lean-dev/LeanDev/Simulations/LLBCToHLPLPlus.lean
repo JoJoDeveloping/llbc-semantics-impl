@@ -7,6 +7,7 @@
   - Composing Stage 1 (`LLBC → HLPL+`), Stage 2 (`HLPL+` preserves `≤`), and Stage 3 (`HLPL+ → HLPL`)
     to obtain the end-to-end forward simulation `LLBC → HLPL`.
 -/
+import LeanDev.LLBC.Compilation
 import LeanDev.Simulations.HoleLemmas
 import LeanDev.Simulations.HLPLPlusStability
 
@@ -19,8 +20,8 @@ namespace Val
 theorem canMove_hlplPlus_eq_llbc_of_isLLBC {v : Val} (h : v.isLLBC = Bool.true) :
     v.canMoveHLPLPlus = v.canTakeMutBor := by
   induction v with
-  | lit _ | bot | loanMut _ | loanShr _ _ | borrowShr _ | borrowRes _ => rfl
-  | left v ih | right v ih | borrowMut _ v ih =>
+  | lit _ | bot _ | loanMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ => rfl
+  | left v _ ih | right v _ ih | borrowMut _ v ih =>
     simp [isLLBC] at h
     simpa [canMoveHLPLPlus, canTakeMutBor] using ih h
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -32,8 +33,8 @@ theorem canMove_hlplPlus_eq_llbc_of_isLLBC {v : Val} (h : v.isLLBC = Bool.true) 
 theorem containsLoc_false_of_isLLBC {v : Val} (h : v.isLLBC = Bool.true) :
     v.containsLoc = Bool.false := by
   induction v with
-  | lit _ | bot | loanMut _ | borrowShr _ | borrowRes _ => rfl
-  | left v ih | right v ih | borrowMut _ v ih | loanShr _ v ih =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ => rfl
+  | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih =>
     simp [isLLBC] at h
     simpa [containsLoc] using ih h
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -45,8 +46,8 @@ theorem containsLoc_false_of_isLLBC {v : Val} (h : v.isLLBC = Bool.true) :
 theorem hasOuterLoc_false_of_isLLBC {v : Val} (h : v.isLLBC = Bool.true) :
     v.hasOuterLoc = Bool.false := by
   induction v with
-  | lit _ | bot | loanMut _ | borrowMut _ _ | borrowShr _ | borrowRes _ => rfl
-  | left v ih | right v ih | loanShr _ v ih =>
+  | lit _ | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ | borrowRes _ => rfl
+  | left v _ ih | right v _ ih | loanShr _ v ih =>
     simp [isLLBC] at h
     simpa [hasOuterLoc] using ih h
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -62,8 +63,8 @@ theorem canOverwriteInAssign_hlplPlus_eq_llbc_of_isLLBC {v : Val} (h : v.isLLBC 
 theorem containsPtr_false_of_isLLBC {v : Val} (h : v.isLLBC = Bool.true) (ℓ : Loan) :
     v.containsPtr ℓ = Bool.false := by
   induction v with
-  | lit _ | bot | loanMut _ | borrowShr _ | borrowRes _ => rfl
-  | left v ih | right v ih | borrowMut _ v ih | loanShr _ v ih =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ => rfl
+  | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih =>
     simp [isLLBC] at h
     simpa [containsPtr] using ih h
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -84,6 +85,14 @@ theorem set_isLLBC {Ω : State} (hΩ : Ω.isLLBC) (id : Ident) {w : Val} (hw : w
   · cases h; exact hw
   · exact hΩ id' v h
 
+theorem erase_isLLBC {Ω : State} (hΩ : Ω.isLLBC) (id : Ident) :
+    (Ω.erase id).isLLBC := by
+  intro id' v h
+  simp only [erase_apply] at h
+  split at h
+  · cases h
+  · exact hΩ id' v h
+
 theorem lookup_isLLBC {Ω : State} (hΩ : Ω.isLLBC) {h : Hole} {v : Val}
     (hlook : Ω.lookup h = some v) : v.isLLBC = Bool.true := by
   induction h generalizing v with
@@ -97,10 +106,10 @@ theorem lookup_isLLBC {Ω : State} (hΩ : Ω.isLLBC) {h : Hole} {v : Val}
       rename_i v₀ v₁ hpair; cases hlook
       have hp := ih hpair; simp [Val.isLLBC] at hp; exact hp.2
     · split at hlook <;> try contradiction
-      rename_i v₀ hleft; cases hlook
+      rename_i v₀ _ hleft; cases hlook
       simpa [Val.isLLBC] using ih hleft
     · split at hlook <;> try contradiction
-      rename_i v₀ hright; cases hlook
+      rename_i v₀ _ hright; cases hlook
       simpa [Val.isLLBC] using ih hright
     · split at hlook <;> try contradiction
       rename_i ℓ v₀ hbor; cases hlook
@@ -158,15 +167,15 @@ end State
     Every value produced by `EvalOp` or `EvalRval` in `HLPL+` (or in `LLBC` from a pure `LLBC` state)
     satisfies `v.hasLoanOrLoc = Bool.false`. -/
 def Val.hasLoanOrLoc : Val → Bool
-  | .loanMut _ | .loanShr _ _ | .loc _ _ => Bool.true
-  | .lit _ | .bot | .borrowShr _ | .borrowRes _ | .ptr _ => Bool.false
-  | .left v | .right v | .borrowMut _ v => v.hasLoanOrLoc
+  | .loanMut _ _ | .loanShr _ _ | .loc _ _ => Bool.true
+  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .ptr _ => Bool.false
+  | .left v _ | .right v _ | .borrowMut _ v => v.hasLoanOrLoc
   | .pair v₀ v₁ => v₀.hasLoanOrLoc || v₁.hasLoanOrLoc
 
 theorem Val.hasLoanOrLoc_false_of_canMoveHLPLPlus {v : Val}
     (h : v.canMoveHLPLPlus = Bool.true) : v.hasLoanOrLoc = Bool.false := by
   induction v <;> simp [Val.canMoveHLPLPlus, Val.hasLoanOrLoc] at h ⊢
-  case left _ ih | right _ ih | borrowMut _ _ ih => exact ih h
+  case left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih h
   case pair _ _ ih₀ ih₁ => exact ⟨ih₀ h.1, ih₁ h.2⟩
 
 theorem Val.hasLoanOrLoc_false_of_isLLBC_canTakeMutBor {v : Val}
@@ -207,11 +216,11 @@ theorem ResolvePlace.llbc_to_hlplPlus {Ω : State} {k : Cap} {p : Place} {h : Ho
     (fun k p h _ => ResolvePlace .hlplPlus Ω k p h)
     (fun k p h _ => ResolvePlaceIn .hlplPlus Ω k p h)
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ k p h hres
-  · intro k x hdom; exact .base hdom
+  · intro k x τ hdom; exact .base hdom
   · intro k p h v₀ v₁ _ hlook ih; exact .projPairFst ih hlook
-  · intro k p h v₀ v₁ _ hlook ih; exact .projPairSnd ih hlook
-  · intro k p h v _ hlook ih; exact .projSumLeft ih hlook
-  · intro k p h v _ hlook ih; exact .projSumRight ih hlook
+  · intro k p h v₀ v₁ _ hlook hfst ih; exact .projPairSnd ih hlook hfst
+  · intro k p h v _ _ hlook ih; exact .projSumLeft ih hlook
+  · intro k p h v _ _ hlook ih; exact .projSumRight ih hlook
   · intro k p h ℓ v _ hk _ hlook ih
     exact .derefMutBorrow (Or.inr rfl) hk ih hlook
   · intro p h h_loan ℓ v _ _ hlook hloan ih
@@ -225,24 +234,24 @@ theorem ResolvePlace.llbc_to_hlplPlus {Ω : State} {k : Cap} {p : Place} {h : Ho
 
 theorem ReadPlace.llbc_to_hlplPlus {Ω : State} {k : Cap} {p : Place} {v : Val}
     (hread : ReadPlace .llbc Ω k p v) : ReadPlace .hlplPlus Ω k p v := by
-  rcases hread with ⟨hres, hlook⟩
-  exact ⟨hres.llbc_to_hlplPlus, hlook⟩
+  rcases hread with ⟨hres, hlook, hsize⟩
+  exact ⟨hres.llbc_to_hlplPlus, hlook, hsize⟩
 
 theorem EvalOp.llbc_to_hlplPlus {Ω Ω' : State} {op : Operand} {v : Val}
     (hΩ : Ω.isLLBC) (heval : EvalOp .llbc Ω op v Ω') :
     v.isLLBC = Bool.true ∧ Ω'.isLLBC ∧ EvalOp .hlplPlus Ω op v Ω' := by
   induction heval with
-  | @move _ _ _ _ v₀ hres hlook hvalid hupd =>
+  | @move _ _ _ _ v₀ hres hlook hvalid hupd hsize =>
     have hv := State.lookup_isLLBC hΩ hlook
     have hΩ' := State.update_isLLBC hΩ rfl hupd
     have hvalid' : v₀.canMove .hlplPlus = Bool.true := by
       simpa [Val.canMove, Val.canMove_hlplPlus_eq_llbc_of_isLLBC hv] using hvalid
-    exact ⟨hv, hΩ', .move hres.llbc_to_hlplPlus hlook hvalid' hupd⟩
+    exact ⟨hv, hΩ', .move hres.llbc_to_hlplPlus hlook hvalid' hupd hsize⟩
   | copy hread hcopy =>
-    rcases hread with ⟨hres, hlook⟩
+    rcases hread with ⟨hres, hlook, hsize⟩
     have hv := State.lookup_isLLBC hΩ hlook
     have hv' := hcopy.isLLBC hv
-    exact ⟨hv', hΩ, .copy ⟨hres.llbc_to_hlplPlus, hlook⟩ hcopy⟩
+    exact ⟨hv', hΩ, .copy ⟨hres.llbc_to_hlplPlus, hlook, hsize⟩ hcopy⟩
   | const l =>
     exact ⟨rfl, hΩ, .const l⟩
   | sumLeft _ ih =>
@@ -259,7 +268,7 @@ theorem EvalOp.llbc_to_hlplPlus {Ω Ω' : State} {op : Operand} {v : Val}
 theorem EvalOp.hasLoanOrLoc_false {Ω Ω' : State} {op : Operand} {v : Val}
     (heval : EvalOp .hlplPlus Ω op v Ω') : v.hasLoanOrLoc = Bool.false := by
   induction heval with
-  | move _ _ hvalid _ => exact Val.hasLoanOrLoc_false_of_canMoveHLPLPlus hvalid
+  | move _ _ hvalid _ _ => exact Val.hasLoanOrLoc_false_of_canMoveHLPLPlus hvalid
   | copy _ hcopy => exact hcopy.hasLoanOrLoc_false
   | const _ => rfl
   | sumLeft _ ih | sumRight _ ih => simpa [Val.hasLoanOrLoc] using ih
@@ -269,12 +278,12 @@ theorem Reorg.llbc_to_hlplPlus {Ω Ω' : State}
     (hΩ : Ω.isLLBC) (hreorg : Reorg .llbc Ω Ω') :
     Ω'.isLLBC ∧ Reorg .hlplPlus Ω Ω' := by
   induction hreorg with
-  | endMutBorrow _ hloan hbor hnotInBor hvalid hupd₁ hupd₂ =>
+  | endMutBorrow _ hloan hbor hnotInBor hvalid hupd₁ hupd₂ hsize =>
     have hbor_llbc := State.lookup_isLLBC hΩ hbor
     simp [Val.isLLBC] at hbor_llbc
     have hΩ₁ := State.update_isLLBC hΩ rfl hupd₁
     have hΩ' := State.update_isLLBC hΩ₁ hbor_llbc hupd₂
-    exact ⟨hΩ', .endMutBorrow (Or.inr rfl) hloan hbor hnotInBor hvalid hupd₁ hupd₂⟩
+    exact ⟨hΩ', .endMutBorrow (Or.inr rfl) hloan hbor hnotInBor hvalid hupd₁ hupd₂ hsize⟩
   | endSharedReservedBorrow _ hlook hv hnotInBor hloan hupd =>
     have hΩ' := State.update_isLLBC hΩ rfl hupd
     exact ⟨hΩ', .endSharedReservedBorrow (Or.inr rfl) hlook hv hnotInBor hloan hupd⟩
@@ -285,12 +294,12 @@ theorem Reorg.llbc_to_hlplPlus {Ω Ω' : State}
     have hnoPtr : LangMode.hlplPlus = .hlplPlus → ¬ State.containsPtr _ ℓ :=
       fun _ => State.not_containsPtr_of_isLLBC hΩ ℓ
     exact ⟨hΩ', .endSharedLoan (Or.inr rfl) hlook hnoBor hnoPtr hupd⟩
-  | activateReserved _ hloan hbor hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ =>
+  | activateReserved _ hloan hbor hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
     have hloan_llbc := State.lookup_isLLBC hΩ hloan
     simp [Val.isLLBC] at hloan_llbc
     have hΩ₃ := State.update_isLLBC hΩ (by simpa [Val.isLLBC] using hloan_llbc) hupd₁
     have hΩ' := State.update_isLLBC hΩ₃ rfl hupd₂
-    exact ⟨hΩ', .activateReserved (Or.inr rfl) hloan hbor hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂⟩
+    exact ⟨hΩ', .activateReserved (Or.inr rfl) hloan hbor hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize⟩
   | endPointer hm | endLoc hm | sharedLoanToLoc hm =>
     simp at hm
   | seq _ _ ih₁ ih₂ =>
@@ -308,12 +317,13 @@ theorem ValStateRel.refl (v : Val) (Ω : State) : ValStateRel v Ω v Ω :=
 /-- Key bridge for `E-MutBorrow`:
     updating hole `h` in `Ω` with `loc ℓ v` (plus `ptr ℓ`) in `HLPL+` refines
     updating `h` with `loan^m ℓ` (plus `borrow^m ℓ v`) in `LLBC` via `Le-MutBorrow-To-Ptr`. -/
-theorem valStateRel_of_mutBorrow {Ω Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {v : Val}
+theorem valStateRel_of_mutBorrow {Ω Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
     (hlook : Ω.lookup h = some v)
     (hnotInShr : h.insideSharedValue = Bool.false)
     (hfresh : Ω.FreshLoan ℓ)
     (hupd_l : Ω.update h (.loc ℓ v) = some Ω_l)
-    (hupd_r : Ω.update h (.loanMut ℓ) = some Ω_r) :
+    (hupd_r : Ω.update h (.loanMut ℓ τ) = some Ω_r)
+    (hsize : v.sizeof = τ.sizeof) :
     ValStateRel (.ptr ℓ) Ω_l (.borrowMut ℓ v) Ω_r := by
   refine ⟨fun u hu_r => (Ω.update_eq_none_iff hlook hupd_l (.unnamed u)).mpr
       ((Ω.update_eq_none_iff hlook hupd_r (.unnamed u)).mp hu_r), fun u _ hu_r => ?_⟩
@@ -324,7 +334,7 @@ theorem valStateRel_of_mutBorrow {Ω Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} 
     rw [heq, hu] at hv₀
     contradiction
   obtain ⟨Ω_clear, hupd_clear, _⟩ := Ω.update_lookup_self hlook .bot
-  have hloan_look : (Ω_r.set (.unnamed u) (.borrowMut ℓ v)).lookup h = some (.loanMut ℓ) := by
+  have hloan_look : (Ω_r.set (.unnamed u) (.borrowMut ℓ v)).lookup h = some (.loanMut ℓ τ) := by
     rw [Ω_r.lookup_set_ne_base _ hne]
     exact Ω.lookup_of_update hupd_r
   have hbor_look : (Ω_r.set (.unnamed u) (.borrowMut ℓ v)).lookup (.id (.unnamed u)) =
@@ -349,7 +359,7 @@ theorem valStateRel_of_mutBorrow {Ω Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} 
       some (Ω_l.set (.unnamed u) (.ptr ℓ)) := by
     rw [Ω_r.update_set_ne_base (.ptr ℓ) (.loc ℓ v) hne, Ω.update_idem hupd_r (.loc ℓ v), hupd_l]
     rfl
-  exact StateRel.mutBorrowToPtr hloan_look hbor_look hnotInShr hclear₁ hclear₂ hfresh_clear hnoLoanVal hupd₁ hupd₂
+  exact StateRel.mutBorrowToPtr hloan_look hbor_look hnotInShr hclear₁ hclear₂ hfresh_clear hnoLoanVal hupd₁ hupd₂ hsize
 
 /-- Key bridge for `E-SharedBorrow` and `E-ReservedBorrow` when reusing an existing `loan^s ℓ`:
     `ptr ℓ` refines `borrow^{s,r} ℓ` via `Le-SharedReserved-To-Ptr`. -/
@@ -412,20 +422,20 @@ theorem EvalRval.hasLoanOrLoc_false {Ω Ω' : State} {rv : Rval} {v : Val}
   cases heval with
   | op hop => exact hop.hasLoanOrLoc_false
   | mutBorrow hm | sharedBorrow hm | reservedBorrow hm => simp at hm
-  | pointer _ _ _ _ _ _ _ | unOpNeg _ | unOpNot _
+  | pointer _ _ _ _ _ _ | unOpNeg _ | unOpNot _
   | binOpAdd _ _ | binOpSub _ _ | binOpMul _ _ | binOpLe _ _ | binOpEq _ _ => rfl
 
 /-- Any LLBC rvalue evaluation from a pure LLBC state `Ω` can be simulated in `HLPL+`
-    producing related `(v_l, Ω_l) ≤ (v_r, Ω_r)`. -/
+    on the compiled rvalue `compileToHLPLRval rv`, producing related `(v_l, Ω_l) ≤ (v_r, Ω_r)`. -/
 theorem EvalRval.llbc_to_hlplPlus_rel {Ω Ω_r : State} {rv : Rval} {v_r : Val}
     (hΩ : Ω.isLLBC) (heval : EvalRval .llbc Ω rv v_r Ω_r) :
     v_r.isLLBC = Bool.true ∧ v_r.hasLoanOrLoc = Bool.false ∧ Ω_r.isLLBC ∧
-      ∃ v_l Ω_l, EvalRval .hlplPlus Ω rv v_l Ω_l ∧ ValStateRel v_l Ω_l v_r Ω_r := by
+      ∃ v_l Ω_l, EvalRval .hlplPlus Ω (compileToHLPLRval rv) v_l Ω_l ∧ ValStateRel v_l Ω_l v_r Ω_r := by
   cases heval with
   | op hop =>
     obtain ⟨hv, hΩ_r, hop'⟩ := hop.llbc_to_hlplPlus hΩ
     exact ⟨hv, hop'.hasLoanOrLoc_false, hΩ_r, v_r, Ω_r, .op hop', ValStateRel.refl v_r Ω_r⟩
-  | @mutBorrow _ p h v ℓ _ hres hlook hvalid hfresh hupd_r =>
+  | @mutBorrow _ p h v ℓ _ _ hres hlook hvalid hfresh hupd_r hsize =>
     have hv := State.lookup_isLLBC hΩ hlook
     have hv_noLoanLoc := Val.hasLoanOrLoc_false_of_isLLBC_canTakeMutBor hv hvalid
     have hΩ_r := State.update_isLLBC hΩ rfl hupd_r
@@ -434,13 +444,13 @@ theorem EvalRval.llbc_to_hlplPlus_rel {Ω Ω_r : State} {rv : Rval} {v_r : Val}
       intro ℓ₀ v'' heq; subst heq; simp [Val.isLLBC] at hv
     have hne_loan : ∀ ℓ₀ v'', v ≠ .loanShr ℓ₀ v'' := by
       intro ℓ₀ v'' heq; subst heq; simp [Val.canTakeMutBor] at hvalid
-    have hne_loanMut : ∀ ℓ₀, v ≠ .loanMut ℓ₀ := by
-      intro ℓ₀ heq; subst heq; simp [Val.canTakeMutBor] at hvalid
+    have hne_loanMut : ∀ ℓ₀ τ₀, v ≠ .loanMut ℓ₀ τ₀ := by
+      intro ℓ₀ τ₀ heq; subst heq; simp [Val.canTakeMutBor] at hvalid
     have hstep : PointerLocStep .hlplPlus Ω v (.loc ℓ v) ℓ :=
       Or.inr ⟨fun ℓ₀ v'' => ⟨hne_loc ℓ₀ v'', hne_loan ℓ₀ v''⟩, hne_loanMut, hfresh, rfl⟩
-    have heval_l : EvalRval .hlplPlus Ω (.mutBorrow p) (.ptr ℓ) Ω_l :=
-      .pointer (Or.inr rfl) rfl (Or.inr rfl) hres.llbc_to_hlplPlus hlook hstep hupd_l
-    have hrel := valStateRel_of_mutBorrow hlook hres.llbc_mut_not_insideSharedValue hfresh hupd_l hupd_r
+    have heval_l : EvalRval .hlplPlus Ω (.rawPtr p) (.ptr ℓ) Ω_l :=
+      .pointer (Or.inr rfl) (Or.inr rfl) hres.llbc_to_hlplPlus hlook hstep hupd_l
+    have hrel := valStateRel_of_mutBorrow hlook hres.llbc_mut_not_insideSharedValue hfresh hupd_l hupd_r hsize
     exact ⟨hv, hv_noLoanLoc, hΩ_r, .ptr ℓ, Ω_l, heval_l, hrel⟩
   | @sharedBorrow _ p h v v' ℓ _ hres hlook hvalid hloan hupd_r =>
     have hv := State.lookup_isLLBC hΩ hlook
@@ -452,20 +462,20 @@ theorem EvalRval.llbc_to_hlplPlus_rel {Ω Ω_r : State} {rv : Rval} {v_r : Val}
       subst Ω_r
       have hstep : PointerLocStep .hlplPlus Ω v' v' ℓ :=
         Or.inl ⟨v'', Or.inr hveq, rfl⟩
-      have heval_l : EvalRval .hlplPlus Ω (.sharedBorrow p) (.ptr ℓ) Ω :=
-        .pointer (Or.inr rfl) rfl (Or.inl rfl) hres.llbc_to_hlplPlus hlook hstep hupd_r
+      have heval_l : EvalRval .hlplPlus Ω (.rawPtr p) (.ptr ℓ) Ω :=
+        .pointer (Or.inr rfl) (Or.inl rfl) hres.llbc_to_hlplPlus hlook hstep hupd_r
       have hrel := valStateRel_of_sharedReserved_reuse (Ω := Ω) (ℓ := ℓ) (Or.inl rfl)
       exact ⟨rfl, rfl, hΩ, .ptr ℓ, Ω, heval_l, hrel⟩
     · have hΩ_r := State.update_isLLBC hΩ (by simpa [Val.isLLBC] using hv) hupd_r
       obtain ⟨Ω_l, hupd_l, _⟩ := Ω.update_lookup_self hlook (.loc ℓ v)
       have hne_loc : ∀ ℓ₀ v'', v ≠ .loc ℓ₀ v'' := by
         intro ℓ₀ v'' heq; subst heq; simp [Val.isLLBC] at hv
-      have hne_loanMut : ∀ ℓ₀, v ≠ .loanMut ℓ₀ := by
-        intro ℓ₀ heq; subst heq; simp [Val.canTakeImmBor] at hvalid
+      have hne_loanMut : ∀ ℓ₀ τ₀, v ≠ .loanMut ℓ₀ τ₀ := by
+        intro ℓ₀ τ₀ heq; subst heq; simp [Val.canTakeImmBor] at hvalid
       have hstep : PointerLocStep .hlplPlus Ω v (.loc ℓ v) ℓ :=
         Or.inr ⟨fun ℓ₀ v'' => ⟨hne_loc ℓ₀ v'', hne_loan ℓ₀ v''⟩, hne_loanMut, hfresh, rfl⟩
-      have heval_l : EvalRval .hlplPlus Ω (.sharedBorrow p) (.ptr ℓ) Ω_l :=
-        .pointer (Or.inr rfl) rfl (Or.inl rfl) hres.llbc_to_hlplPlus hlook hstep hupd_l
+      have heval_l : EvalRval .hlplPlus Ω (.rawPtr p) (.ptr ℓ) Ω_l :=
+        .pointer (Or.inr rfl) (Or.inl rfl) hres.llbc_to_hlplPlus hlook hstep hupd_l
       have hrel := valStateRel_of_sharedReserved_fresh hlook hfresh (Or.inl rfl) hupd_l hupd_r
       exact ⟨rfl, rfl, hΩ_r, .ptr ℓ, Ω_l, heval_l, hrel⟩
   | @reservedBorrow _ p h v v' ℓ _ hres hlook hvalid hloan hupd_r =>
@@ -478,20 +488,20 @@ theorem EvalRval.llbc_to_hlplPlus_rel {Ω Ω_r : State} {rv : Rval} {v_r : Val}
       subst Ω_r
       have hstep : PointerLocStep .hlplPlus Ω v' v' ℓ :=
         Or.inl ⟨v'', Or.inr hveq, rfl⟩
-      have heval_l : EvalRval .hlplPlus Ω (.reservedBorrow p) (.ptr ℓ) Ω :=
-        .pointer (Or.inr rfl) rfl (Or.inr rfl) hres.llbc_to_hlplPlus hlook hstep hupd_r
+      have heval_l : EvalRval .hlplPlus Ω (.rawPtr p) (.ptr ℓ) Ω :=
+        .pointer (Or.inr rfl) (Or.inr rfl) hres.llbc_to_hlplPlus hlook hstep hupd_r
       have hrel := valStateRel_of_sharedReserved_reuse (Ω := Ω) (ℓ := ℓ) (Or.inr rfl)
       exact ⟨rfl, rfl, hΩ, .ptr ℓ, Ω, heval_l, hrel⟩
     · have hΩ_r := State.update_isLLBC hΩ (by simpa [Val.isLLBC] using hv) hupd_r
       obtain ⟨Ω_l, hupd_l, _⟩ := Ω.update_lookup_self hlook (.loc ℓ v)
       have hne_loc : ∀ ℓ₀ v'', v ≠ .loc ℓ₀ v'' := by
         intro ℓ₀ v'' heq; subst heq; simp [Val.isLLBC] at hv
-      have hne_loanMut : ∀ ℓ₀, v ≠ .loanMut ℓ₀ := by
-        intro ℓ₀ heq; subst heq; simp [Val.canTakeImmBor] at hvalid
+      have hne_loanMut : ∀ ℓ₀ τ₀, v ≠ .loanMut ℓ₀ τ₀ := by
+        intro ℓ₀ τ₀ heq; subst heq; simp [Val.canTakeImmBor] at hvalid
       have hstep : PointerLocStep .hlplPlus Ω v (.loc ℓ v) ℓ :=
         Or.inr ⟨fun ℓ₀ v'' => ⟨hne_loc ℓ₀ v'', hne_loan ℓ₀ v''⟩, hne_loanMut, hfresh, rfl⟩
-      have heval_l : EvalRval .hlplPlus Ω (.reservedBorrow p) (.ptr ℓ) Ω_l :=
-        .pointer (Or.inr rfl) rfl (Or.inr rfl) hres.llbc_to_hlplPlus hlook hstep hupd_l
+      have heval_l : EvalRval .hlplPlus Ω (.rawPtr p) (.ptr ℓ) Ω_l :=
+        .pointer (Or.inr rfl) (Or.inr rfl) hres.llbc_to_hlplPlus hlook hstep hupd_l
       have hrel := valStateRel_of_sharedReserved_fresh hlook hfresh (Or.inr rfl) hupd_l hupd_r
       exact ⟨rfl, rfl, hΩ_r, .ptr ℓ, Ω_l, heval_l, hrel⟩
   | pointer hm =>
@@ -535,19 +545,64 @@ def AssignWrite (m : LangMode) (Ω₁ : State) (p : Place) (v : Val) (Ω₃ : St
     v_p.canOverwriteInAssign m = Bool.true ∧
     Ω₁.update h v = some Ω₂ ∧
     Ω₂ (.unnamed u) = none ∧
-    Ω₃ = Ω₂.set (.unnamed u) v_p
+    Ω₃ = Ω₂.set (.unnamed u) v_p ∧
+    v_p.sizeof = p.ty.sizeof ∧
+    v.sizeof = p.ty.sizeof
 
 theorem AssignWrite.llbc_to_hlplPlus {Ω₁ Ω₃ : State} {p : Place} {v : Val}
     (hΩ₁ : Ω₁.isLLBC) (hv : v.isLLBC = Bool.true)
     (hwrite : AssignWrite .llbc Ω₁ p v Ω₃) :
     Ω₃.isLLBC ∧ AssignWrite .hlplPlus Ω₁ p v Ω₃ := by
-  rcases hwrite with ⟨h, v_p, Ω₂, u, hres, hlook, hvalid, hupd, hfresh, rfl⟩
+  rcases hwrite with ⟨h, v_p, Ω₂, u, hres, hlook, hvalid, hupd, hfresh, rfl, hsize_p, hsize_v⟩
   have hv_p := State.lookup_isLLBC hΩ₁ hlook
   have hΩ₂ := State.update_isLLBC hΩ₁ hv hupd
   have hΩ₃ := State.set_isLLBC hΩ₂ (.unnamed u) hv_p
   have hvalid' : v_p.canOverwriteInAssign .hlplPlus = Bool.true := by
     simpa [Val.canOverwriteInAssign_hlplPlus_eq_llbc_of_isLLBC hv_p] using hvalid
-  exact ⟨hΩ₃, h, v_p, Ω₂, u, hres.llbc_to_hlplPlus, hlook, hvalid', hupd, hfresh, rfl⟩
+  exact ⟨hΩ₃, h, v_p, Ω₂, u, hres.llbc_to_hlplPlus, hlook, hvalid', hupd, hfresh, rfl, hsize_p, hsize_v⟩
+
+theorem InitVars.isLLBC {Ω Ω' : State} {xs : List (Var × Ty)}
+    (hΩ : Ω.isLLBC) (hinit : InitVars Ω xs Ω') :
+    Ω'.isLLBC := by
+  induction hinit with
+  | nil => exact hΩ
+  | @cons _ _ x _ _ _ _ ih => exact ih (State.set_isLLBC hΩ (.var x) rfl)
+
+theorem PassArgs.llbc_to_hlplPlus {Ω Ω' : State} {xs : List (Var × Ty)} {ops : List Operand}
+    (hΩ : Ω.isLLBC) (hargs : PassArgs .llbc Ω xs ops Ω') :
+    Ω'.isLLBC ∧ PassArgs .hlplPlus Ω xs ops Ω' := by
+  induction hargs with
+  | nil Ω₀ => exact ⟨hΩ, .nil Ω₀⟩
+  | @cons _ _ _ x _ _ _ _ _ hop hfresh _ hsize ih =>
+    obtain ⟨hv, hΩ₁, hop'⟩ := hop.llbc_to_hlplPlus hΩ
+    obtain ⟨hΩ₂, hrest'⟩ := ih (State.set_isLLBC hΩ₁ (.var x) hv)
+    exact ⟨hΩ₂, .cons hop' hfresh hrest' hsize⟩
+
+theorem DropVars.llbc_to_hlplPlus {Ω Ω' : State} {xs : List (Var × Ty)}
+    (hΩ : Ω.isLLBC) (hdrop : DropVars .llbc Ω xs Ω') :
+    Ω'.isLLBC ∧ DropVars .hlplPlus Ω xs Ω' := by
+  induction hdrop with
+  | nil Ω₀ => exact ⟨hΩ, .nil Ω₀⟩
+  | @cons _ Ω₁ _ x _ _ _ v_p u hres hlook hoverwrite hupd hfresh _ hsize ih =>
+    have hv_p := State.lookup_isLLBC hΩ hlook
+    have hΩ₁ := State.update_isLLBC hΩ rfl hupd
+    have hΩ₁' := State.erase_isLLBC (State.set_isLLBC hΩ₁ (.unnamed u) hv_p) (.var x)
+    have hoverwrite' : v_p.canOverwriteInAssign .hlplPlus = Bool.true := by
+      simpa [Val.canOverwriteInAssign_hlplPlus_eq_llbc_of_isLLBC hv_p] using hoverwrite
+    obtain ⟨hΩ₂, hrest'⟩ := ih hΩ₁'
+    exact ⟨hΩ₂, .cons hres.llbc_to_hlplPlus hlook hoverwrite' hupd hfresh hrest' hsize⟩
+
+theorem PopReturn.llbc_to_hlplPlus {Ω Ω' : State} {retVar : Var} {retTy : Ty} {dest : Place}
+    (hΩ : Ω.isLLBC) (hpop : PopReturn .llbc Ω retVar retTy dest Ω') :
+    Ω'.isLLBC ∧ PopReturn .hlplPlus Ω retVar retTy dest Ω' := by
+  cases hpop with
+  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
+    obtain ⟨hv, hΩ₁, hmove'⟩ := hmove.llbc_to_hlplPlus hΩ
+    have hΩ₁' := State.erase_isLLBC hΩ₁ (.var retVar)
+    have hv_p := State.lookup_isLLBC hΩ₁' hlook
+    have hΩ₂ := State.update_isLLBC hΩ₁' hv hupd
+    exact ⟨State.set_isLLBC hΩ₂ _ hv_p, .mk hmove' hres.llbc_to_hlplPlus hlook
+      (by simpa [Val.canOverwriteInAssign_hlplPlus_eq_llbc_of_isLLBC hv_p] using hoverwrite) hupd hfresh hsize_p hsize_v⟩
 
 /-- Lifting `StateRel` (`≤`) to `StepResult`:
     either both diverge (`.div`), or both terminate with the same outcome `r` and `Ω_l ≤ Ω_r`. -/
@@ -571,24 +626,33 @@ theorem StepResultRel.trans {res₀ res₁ res₂ : StepResult}
     | done hr₂ => exact .done (StateRel.trans hr₁ hr₂)
 
 /-- Statement-level `Eval-LLBC-Preserve-Rel` (Theorem 3.3 of arXiv:2404.02680),
-    parameterized by Stage 2's `AssignWrite` and `StepEvalStmt` preservation under `StateRel`. -/
+    parameterized by Stage 2's `AssignWrite`, `DropVars`, `PopReturn`, and `StepEvalStmt`
+    preservation under `StateRel`. -/
 theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
     (hAssignRel : ∀ {v_l Ω₁_l v_r Ω₁_r p Ω₃_r},
       v_r.hasLoanOrLoc = Bool.false →
       ValStateRel v_l Ω₁_l v_r Ω₁_r →
       AssignWrite .hlplPlus Ω₁_r p v_r Ω₃_r →
       ∃ Ω₃_l, AssignWrite .hlplPlus Ω₁_l p v_l Ω₃_l ∧ StateRel Ω₃_l Ω₃_r)
-    (hStmtRel : ∀ {n Ω_l Ω_r s res_r},
+    (hDropRel : ∀ {Ω_l Ω_r xs Ω'_r},
       StateRel Ω_l Ω_r →
-      StepEvalStmt .hlplPlus n Ω_r s res_r →
-      ∃ res_l, StepEvalStmt .hlplPlus n Ω_l s res_l ∧ StepResultRel res_l res_r)
-    {n : Nat} {Ω : State} {s : Stmt} {res_r : StepResult}
-    (hΩ : Ω.isLLBC) (heval : StepEvalStmt .llbc n Ω s res_r) :
+      DropVars .hlplPlus Ω_r xs Ω'_r →
+      ∃ Ω'_l, DropVars .hlplPlus Ω_l xs Ω'_l ∧ StateRel Ω'_l Ω'_r)
+    (hPopRel : ∀ {Ω_l Ω_r retVar retTy dest Ω'_r},
+      StateRel Ω_l Ω_r →
+      PopReturn .hlplPlus Ω_r retVar retTy dest Ω'_r →
+      ∃ Ω'_l, PopReturn .hlplPlus Ω_l retVar retTy dest Ω'_l ∧ StateRel Ω'_l Ω'_r)
+    (hStmtRel : ∀ {prog n Ω_l Ω_r s res_r},
+      StateRel Ω_l Ω_r →
+      StepEvalStmt .hlplPlus prog n Ω_r s res_r →
+      ∃ res_l, StepEvalStmt .hlplPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r)
+    {prog : Prog} {n : Nat} {Ω : State} {s : Stmt} {res_r : StepResult}
+    (hΩ : Ω.isLLBC) (heval : StepEvalStmt .llbc prog n Ω s res_r) :
     (∀ r Ω'_r, res_r = .done r Ω'_r → Ω'_r.isLLBC) ∧
-      ∃ res_l, StepEvalStmt .hlplPlus n Ω s res_l ∧ StepResultRel res_l res_r := by
+      ∃ res_l, StepEvalStmt .hlplPlus (compileToHLPLProg prog) n Ω (compileToHLPLStmt s) res_l ∧ StepResultRel res_l res_r := by
   induction heval with
   | zero Ω₀ s₀ =>
-    exact ⟨(by intro _ _ h; cases h), .div, .zero Ω₀ s₀, .div⟩
+    exact ⟨(by intro _ _ h; cases h), .div, .zero Ω₀ (compileToHLPLStmt s₀), .div⟩
   | reorg hreorg _ ih =>
     obtain ⟨hΩ₁, hreorg'⟩ := hreorg.llbc_to_hlplPlus hΩ
     obtain ⟨hdone, res_l, hstep_l, hrel⟩ := ih hΩ₁
@@ -623,17 +687,19 @@ theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
     exact ⟨hdone, res_l, .ifFalse hcond' hs_l, hrel⟩
   | matchSum hread hbranch _ ih =>
     obtain ⟨hdone, res_l, hs_l, hrel⟩ := ih hΩ
-    exact ⟨hdone, res_l, .matchSum hread.llbc_to_hlplPlus hbranch hs_l, hrel⟩
+    rcases hbranch with ⟨v', τ₁, hv', rfl⟩ | ⟨v', τ₀, hv', rfl⟩
+    · exact ⟨hdone, res_l, .matchSum hread.llbc_to_hlplPlus (Or.inl ⟨v', τ₁, hv', rfl⟩) hs_l, hrel⟩
+    · exact ⟨hdone, res_l, .matchSum hread.llbc_to_hlplPlus (Or.inr ⟨v', τ₀, hv', rfl⟩) hs_l, hrel⟩
   | output hread hcopy =>
     exact ⟨by intro _ _ h; cases h; exact hΩ, .done .unit _, .output hread.llbc_to_hlplPlus hcopy, .done (StateRel.refl _)⟩
-  | assign hrv hres hlook hoverwrite hupd hfresh =>
+  | assign hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
     obtain ⟨hv_r, hv_r_noLoanLoc, hΩ', v_l, Ω'_l, hrv_l, hrel₁⟩ := hrv.llbc_to_hlplPlus_rel hΩ
     have hwrite_llbc : AssignWrite .llbc _ _ _ _ :=
-      ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl⟩
+      ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
     obtain ⟨hΩ''', hwrite_hlplPlus⟩ := hwrite_llbc.llbc_to_hlplPlus hΩ' hv_r
-    obtain ⟨Ω'''_l, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hvalid_l, hupd_l, hfresh_l, rfl⟩, hrel₃⟩ :=
+    obtain ⟨Ω'''_l, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hvalid_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel₃⟩ :=
       hAssignRel hv_r_noLoanLoc hrel₁ hwrite_hlplPlus
-    refine ⟨by intro _ _ h; cases h; exact hΩ''', _, .assign hrv_l hres_l hlook_l hvalid_l hupd_l hfresh_l, .done hrel₃⟩
+    refine ⟨by intro _ _ h; cases h; exact hΩ''', _, .assign hrv_l hres_l hlook_l hvalid_l hupd_l hfresh_l hsize_p_l hsize_v_l, .done hrel₃⟩
   | ret m Ω₀ =>
     exact ⟨by intro _ _ h; cases h; exact hΩ, .done .ret Ω₀, .ret m Ω₀, .done (StateRel.refl Ω₀)⟩
   | panic m Ω₀ =>
@@ -680,6 +746,73 @@ theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
     cases hrel with
     | div =>
       exact ⟨(by intro _ _ h; cases h), .div, .loopDiv hs_l, .div⟩
+  | callRet hfd hargs hinit _ hdrop hpop ih =>
+    have hfd' := (compileToHLPLProg_findFun? prog _).trans (congrArg (Option.map compileToHLPLFunDecl) hfd)
+    obtain ⟨hΩ₁, hargs'⟩ := hargs.llbc_to_hlplPlus hΩ
+    have hΩ₂ := hinit.isLLBC hΩ₁
+    obtain ⟨hdone, res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂
+    cases hrel₃ with
+    | done hrel₃' =>
+      have hΩ₃ := hdone .ret _ rfl
+      obtain ⟨hΩ₄, hdrop'⟩ := hdrop.llbc_to_hlplPlus hΩ₃
+      obtain ⟨hΩ₅, hpop'⟩ := hpop.llbc_to_hlplPlus hΩ₄
+      obtain ⟨Ω₄_l, hdrop_l, hrel₄⟩ := hDropRel hrel₃' hdrop'
+      obtain ⟨Ω₅_l, hpop_l, hrel₅⟩ := hPopRel hrel₄ hpop'
+      exact ⟨by intro _ _ h; cases h; exact hΩ₅,
+        _, .callRet hfd' hargs' hinit hbody_l hdrop_l hpop_l, .done hrel₅⟩
+  | callPanic hfd hargs hinit _ ih =>
+    have hfd' := (compileToHLPLProg_findFun? prog _).trans (congrArg (Option.map compileToHLPLFunDecl) hfd)
+    obtain ⟨hΩ₁, hargs'⟩ := hargs.llbc_to_hlplPlus hΩ
+    have hΩ₂ := hinit.isLLBC hΩ₁
+    obtain ⟨hdone, res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂
+    cases hrel₃ with
+    | done hrel₃' =>
+      exact ⟨by intro _ _ h; cases h; exact hdone .panic _ rfl,
+        _, .callPanic hfd' hargs' hinit hbody_l, .done hrel₃'⟩
+  | callDiv hfd hargs hinit _ ih =>
+    have hfd' := (compileToHLPLProg_findFun? prog _).trans (congrArg (Option.map compileToHLPLFunDecl) hfd)
+    obtain ⟨hΩ₁, hargs'⟩ := hargs.llbc_to_hlplPlus hΩ
+    have hΩ₂ := hinit.isLLBC hΩ₁
+    obtain ⟨_, res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂
+    cases hrel₃ with
+    | div =>
+      exact ⟨(by intro _ _ h; cases h), .div, .callDiv hfd' hargs' hinit hbody_l, .div⟩
+
+/-- Unified step-indexed forward simulation from `LLBC` to `HLPL` (`stepEvalStmt_llbc_to_hlpl_of_stage2`),
+    covering both terminating (`.done`) and diverging (`.div`) executions of `compileToHLPLStmt s`. -/
+theorem stepEvalStmt_llbc_to_hlpl_of_stage2
+    (hAssignRel : ∀ {v_l Ω₁_l v_r Ω₁_r p Ω₃_r},
+      v_r.hasLoanOrLoc = Bool.false →
+      ValStateRel v_l Ω₁_l v_r Ω₁_r →
+      AssignWrite .hlplPlus Ω₁_r p v_r Ω₃_r →
+      ∃ Ω₃_l, AssignWrite .hlplPlus Ω₁_l p v_l Ω₃_l ∧ StateRel Ω₃_l Ω₃_r)
+    (hDropRel : ∀ {Ω_l Ω_r xs Ω'_r},
+      StateRel Ω_l Ω_r →
+      DropVars .hlplPlus Ω_r xs Ω'_r →
+      ∃ Ω'_l, DropVars .hlplPlus Ω_l xs Ω'_l ∧ StateRel Ω'_l Ω'_r)
+    (hPopRel : ∀ {Ω_l Ω_r retVar retTy dest Ω'_r},
+      StateRel Ω_l Ω_r →
+      PopReturn .hlplPlus Ω_r retVar retTy dest Ω'_r →
+      ∃ Ω'_l, PopReturn .hlplPlus Ω_l retVar retTy dest Ω'_l ∧ StateRel Ω'_l Ω'_r)
+    (hStmtRel : ∀ {prog n Ω_l Ω_r s res_r},
+      StateRel Ω_l Ω_r →
+      StepEvalStmt .hlplPlus prog n Ω_r s res_r →
+      ∃ res_l, StepEvalStmt .hlplPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r)
+    {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {s : Stmt} {res_r : StepResult}
+    (hHLPL : Ω_l.isHLPL) (hLLBC : Ω_r.isLLBC)
+    (hrel : StateRel Ω_l Ω_r)
+    (heval : StepEvalStmt .llbc prog n Ω_r s res_r) :
+    (∀ r Ω'_r, res_r = .done r Ω'_r → Ω'_r.isLLBC) ∧
+      ∃ res_l,
+        (∀ r Ω'_l, res_l = .done r Ω'_l → Ω'_l.isHLPL) ∧
+        StepEvalStmt .hlpl (compileToHLPLProg prog) n Ω_l (compileToHLPLStmt s) res_l ∧
+        StepResultRel res_l res_r := by
+  obtain ⟨hdone_r, res_mid, heval_mid, hrel_mid⟩ :=
+    StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2 hAssignRel hDropRel hPopRel hStmtRel hLLBC heval
+  obtain ⟨res_l, heval_l_plus, hrel_l_mid⟩ := hStmtRel hrel heval_mid
+  have hrel_final := hrel_l_mid.trans hrel_mid
+  obtain ⟨heval_hlpl, hdone_l⟩ := heval_l_plus.hlplPlus_stable hHLPL
+  exact ⟨hdone_r, res_l, hdone_l, heval_hlpl, hrel_final⟩
 
 /-- End-to-end Forward Simulation from `LLBC` to `HLPL` (`Eval-Preserves-HLPL-LLBC-Rel`),
     composing Stage 1 (`LLBC → HLPL+`), Stage 2 (`HLPL+` preserves `StateRel`),
@@ -690,57 +823,60 @@ theorem forward_simulation_llbc_to_hlpl_of_stage2
       ValStateRel v_l Ω₁_l v_r Ω₁_r →
       AssignWrite .hlplPlus Ω₁_r p v_r Ω₃_r →
       ∃ Ω₃_l, AssignWrite .hlplPlus Ω₁_l p v_l Ω₃_l ∧ StateRel Ω₃_l Ω₃_r)
-    (hStmtRel : ∀ {n Ω_l Ω_r s res_r},
+    (hDropRel : ∀ {Ω_l Ω_r xs Ω'_r},
       StateRel Ω_l Ω_r →
-      StepEvalStmt .hlplPlus n Ω_r s res_r →
-      ∃ res_l, StepEvalStmt .hlplPlus n Ω_l s res_l ∧ StepResultRel res_l res_r)
-    {n : Nat} {Ω_l Ω_r Ω'_r : State} {s : Stmt} {r : Outcome}
+      DropVars .hlplPlus Ω_r xs Ω'_r →
+      ∃ Ω'_l, DropVars .hlplPlus Ω_l xs Ω'_l ∧ StateRel Ω'_l Ω'_r)
+    (hPopRel : ∀ {Ω_l Ω_r retVar retTy dest Ω'_r},
+      StateRel Ω_l Ω_r →
+      PopReturn .hlplPlus Ω_r retVar retTy dest Ω'_r →
+      ∃ Ω'_l, PopReturn .hlplPlus Ω_l retVar retTy dest Ω'_l ∧ StateRel Ω'_l Ω'_r)
+    (hStmtRel : ∀ {prog n Ω_l Ω_r s res_r},
+      StateRel Ω_l Ω_r →
+      StepEvalStmt .hlplPlus prog n Ω_r s res_r →
+      ∃ res_l, StepEvalStmt .hlplPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r)
+    {prog : Prog} {n : Nat} {Ω_l Ω_r Ω'_r : State} {s : Stmt} {r : Outcome}
     (hHLPL : Ω_l.isHLPL) (hLLBC : Ω_r.isLLBC)
     (hrel : StateRel Ω_l Ω_r)
-    (heval : StepEvalStmt .llbc n Ω_r s (.done r Ω'_r)) :
+    (heval : StepEvalStmt .llbc prog n Ω_r s (.done r Ω'_r)) :
     ∃ Ω'_l, Ω'_l.isHLPL ∧ Ω'_r.isLLBC ∧
-      StepEvalStmt .hlpl n Ω_l s (.done r Ω'_l) ∧ StateRel Ω'_l Ω'_r := by
-  -- Stage 1: LLBC evaluation on `Ω_r` lifts to HLPL+ evaluation on `Ω_r` producing `Ω_mid ≤ Ω'_r`
-  obtain ⟨hdone_r, res_mid, heval_mid, hrel_mid⟩ :=
-    StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2 hAssignRel hStmtRel hLLBC heval
-  have hΩ'_r : Ω'_r.isLLBC := hdone_r r Ω'_r rfl
-  cases hrel_mid with
-  | @done _ Ω_mid _ hrel_mid_r =>
-    -- Stage 2: HLPL+ evaluation on `Ω_r` simulates on `Ω_l` in HLPL+
-    obtain ⟨res_l, heval_l_plus, hrel_l_mid⟩ := hStmtRel hrel heval_mid
-    cases hrel_l_mid with
-    | @done _ Ω'_l _ hrel_l =>
-      -- Stage 3: HLPL+ evaluation on pure HLPL state `Ω_l` is a valid HLPL evaluation
-      obtain ⟨heval_hlpl, hΩ'_l, hrel_final⟩ :=
-        forward_rel_hlplPlus_to_hlpl hHLPL heval_l_plus (StateRel.trans hrel_l hrel_mid_r)
-      exact ⟨Ω'_l, hΩ'_l, hΩ'_r, heval_hlpl, hrel_final⟩
+      StepEvalStmt .hlpl (compileToHLPLProg prog) n Ω_l (compileToHLPLStmt s) (.done r Ω'_l) ∧ StateRel Ω'_l Ω'_r := by
+  obtain ⟨hdone_r, res_l, hdone_l, heval_hlpl, hrel_final⟩ :=
+    stepEvalStmt_llbc_to_hlpl_of_stage2 hAssignRel hDropRel hPopRel hStmtRel hHLPL hLLBC hrel heval
+  cases hrel_final with
+  | @done _ Ω'_l _ hrel_l =>
+    exact ⟨Ω'_l, hdone_l r Ω'_l rfl, hdone_r r Ω'_r rfl, heval_hlpl, hrel_l⟩
 
 /-- Divergence preservation from `LLBC` to `HLPL`:
-    if `Ω_l ≤ Ω_r` (with `Ω_l` pure `HLPL` and `Ω_r` pure `LLBC`) and `s` diverges from `Ω_r` in `LLBC`,
-    then `s` also diverges from `Ω_l` in `HLPL`. -/
+    if `Ω_l ≤ Ω_r` (with `Ω_l` pure `HLPL` and `Ω_r` pure `LLBC`) and `s` diverges from `Ω_r` in `HLPL`,
+    then `compileToHLPLStmt s` also diverges from `Ω_l` in `HLPL`. -/
 theorem diverges_llbc_to_hlpl_of_stage2
     (hAssignRel : ∀ {v_l Ω₁_l v_r Ω₁_r p Ω₃_r},
       v_r.hasLoanOrLoc = Bool.false →
       ValStateRel v_l Ω₁_l v_r Ω₁_r →
       AssignWrite .hlplPlus Ω₁_r p v_r Ω₃_r →
       ∃ Ω₃_l, AssignWrite .hlplPlus Ω₁_l p v_l Ω₃_l ∧ StateRel Ω₃_l Ω₃_r)
-    (hStmtRel : ∀ {n Ω_l Ω_r s res_r},
+    (hDropRel : ∀ {Ω_l Ω_r xs Ω'_r},
       StateRel Ω_l Ω_r →
-      StepEvalStmt .hlplPlus n Ω_r s res_r →
-      ∃ res_l, StepEvalStmt .hlplPlus n Ω_l s res_l ∧ StepResultRel res_l res_r)
-    {Ω_l Ω_r : State} {s : Stmt}
+      DropVars .hlplPlus Ω_r xs Ω'_r →
+      ∃ Ω'_l, DropVars .hlplPlus Ω_l xs Ω'_l ∧ StateRel Ω'_l Ω'_r)
+    (hPopRel : ∀ {Ω_l Ω_r retVar retTy dest Ω'_r},
+      StateRel Ω_l Ω_r →
+      PopReturn .hlplPlus Ω_r retVar retTy dest Ω'_r →
+      ∃ Ω'_l, PopReturn .hlplPlus Ω_l retVar retTy dest Ω'_l ∧ StateRel Ω'_l Ω'_r)
+    (hStmtRel : ∀ {prog n Ω_l Ω_r s res_r},
+      StateRel Ω_l Ω_r →
+      StepEvalStmt .hlplPlus prog n Ω_r s res_r →
+      ∃ res_l, StepEvalStmt .hlplPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r)
+    {prog : Prog} {Ω_l Ω_r : State} {s : Stmt}
     (hHLPL : Ω_l.isHLPL) (hLLBC : Ω_r.isLLBC)
     (hrel : StateRel Ω_l Ω_r)
-    (hdiv : Diverges .llbc Ω_r s) :
-    Diverges .hlpl Ω_l s := by
+    (hdiv : Diverges .llbc prog Ω_r s) :
+    Diverges .hlpl (compileToHLPLProg prog) Ω_l (compileToHLPLStmt s) := by
   intro n
-  obtain ⟨_, res_mid, heval_mid, hrel_mid⟩ :=
-    StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2 hAssignRel hStmtRel hLLBC (hdiv n)
-  cases hrel_mid with
-  | div =>
-    obtain ⟨res_l, heval_l_plus, hrel_l⟩ := hStmtRel hrel heval_mid
-    cases hrel_l with
-    | div =>
-      exact (stepEvalStmt_hlplPlus_iff_hlpl hHLPL).mp heval_l_plus
+  obtain ⟨_, res_l, _, heval_hlpl, hrel_final⟩ :=
+    stepEvalStmt_llbc_to_hlpl_of_stage2 hAssignRel hDropRel hPopRel hStmtRel hHLPL hLLBC hrel (hdiv n)
+  cases hrel_final with
+  | div => exact heval_hlpl
 
 end LeanDev.LLBC

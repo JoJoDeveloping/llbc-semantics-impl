@@ -92,10 +92,6 @@ impl Value {
         }
     }
 
-    // FIXME: This only checks the top-level constructor and misses outer loans nested inside
-    // `Value::Left`, `Value::Right`, or `Value::Pair` (allowing `Assign` to overwrite a tuple/sum
-    // whose field is currently borrowed). It should recurse through `Left`, `Right`, and `Pair`
-    // while stopping at `BorrowMut`, matching `Val.hasOuterLoan` in `lean-dev/LeanDev/LLBC/Syntax.lean`.
     pub fn has_outer_loan(&self) -> bool {
         match self {
             Value::LoanMut(_) | Value::LoanShr(_, _) => true,
