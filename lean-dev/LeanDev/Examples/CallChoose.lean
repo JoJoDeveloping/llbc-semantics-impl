@@ -90,6 +90,23 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [chooseDecl, callChooseDecl, mainDecl]
 
+theorem chooseDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl chooseDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksChoose
+
+theorem callChooseDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl callChooseDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksOnePlainParam
+
+theorem mainDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl mainDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+
+theorem prog_adequacy : LLBCSharp.ProgAdequate prog :=
+  LLBCSharp.progAdequate_triple chooseDecl_borrowChecks callChooseDecl_borrowChecks mainDecl_borrowChecks
+
+#print axioms prog_adequacy
+
 def example_call_choose : IO Unit := printExample "call_choose" prog
 
 #eval example_call_choose

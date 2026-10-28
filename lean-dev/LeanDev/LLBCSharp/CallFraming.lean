@@ -8,6 +8,7 @@ import LeanDev.LLBCSharp.ReorgPreservation
 import LeanDev.LLBCSharp.LLBCPlusPreservation
 import LeanDev.LLBCSharp.SubstAndFrame
 import LeanDev.LLBCSharp.Simulation
+import LeanDev.LLBCSharp.Translation
 import LeanDev.Simulations
 import LeanDev.PL
 
@@ -532,16 +533,6 @@ theorem ReborrowExtSpec.mergeAndClearToSig
 
 /-! ## 3. Single-Value and Parameter-List Pre-Call Reborrowing (Lemmas D.6 & D.7, `frame_body_val`, `frame_body_params`) -/
 
-theorem State.lookup_pushAbs_of_not_insideAbs {Ω : State} {h : Hole}
-    (hnotAbs : h.insideAbs = Bool.false) (A : RegionAbs) :
-    (Ω.pushAbs A).lookup h = Ω.lookup h := by
-  induction h with
-  | id _ => rfl
-  | abs _ _ => simp [Hole.insideAbs] at hnotAbs
-  | step h₀ δ ih =>
-    simp only [Hole.insideAbs] at hnotAbs
-    cases δ <;> simp only [State.lookup, ih hnotAbs]
-
 theorem State.lookup_self_of_update_not_insideAbs {Ω Ω' : State} {h : Hole} {v w : Val}
     (hnotAbs : h.insideAbs = Bool.false)
     (hlook : Ω.lookup h = some v)
@@ -1017,11 +1008,11 @@ theorem StepEvalStmt.reorgStar {m : SymMode} {prog : Prog} {n : Nat}
     with a non-panic outcome `r` in a state `Ω₁_l` refining some branch `(r, Ω₁_r) ∈ S`. -/
 def SimStepOutcome (prog : Prog) (n : Nat) (Ω_l : State) (s : Stmt)
     (S : List (Outcome × State)) : Prop :=
-  StepEvalStmt .llbcPlus prog n Ω_l s .div ∨
-  (∃ Ω₁_l, StepEvalStmt .llbcPlus prog n Ω_l s (.done .panic Ω₁_l)) ∨
+  StepEvalStmtPlus prog n Ω_l s .div ∨
+  (∃ Ω₁_l, StepEvalStmtPlus prog n Ω_l s (.done .panic Ω₁_l)) ∨
   (∃ r Ω₁_l Ω₁_r,
     r ≠ .panic ∧
-    StepEvalStmt .llbcPlus prog n Ω_l s (.done r Ω₁_l) ∧
+    StepEvalStmtPlus prog n Ω_l s (.done r Ω₁_l) ∧
     StateRel Ω₁_l Ω₁_r ∧
     (r, Ω₁_r) ∈ S)
 
@@ -1036,16 +1027,27 @@ theorem SimStepOutcome.mono_branches {prog : Prog} {n : Nat} {Ω_l : State} {s :
   · exact Or.inr (Or.inl hpanic)
   · exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, hr, heval, hrel, hsub (r, Ω₁_r) hmem⟩)
 
-/-- Prepending `ReorgStar .llbcPlus Ω₀_l Ω₁_l` preserves `SimStepOutcome` at fuel `k + 1`. -/
-theorem SimStepOutcome.of_reorgStar {prog : Prog} {k : Nat} {Ω₀_l Ω₁_l : State} {s : Stmt}
+/-- Prepending `ReorgPlus Ω₀_l Ω₁_l` preserves `SimStepOutcome` at fuel `k + 1`. -/
+theorem SimStepOutcome.of_reorgPlus {prog : Prog} {k : Nat} {Ω₀_l Ω₁_l : State} {s : Stmt}
     {S : List (Outcome × State)}
-    (hreorg : ReorgStar .llbcPlus Ω₀_l Ω₁_l)
+    (hreorg : ReorgPlus Ω₀_l Ω₁_l)
     (h : SimStepOutcome prog (k + 1) Ω₁_l s S) :
     SimStepOutcome prog (k + 1) Ω₀_l s S := by
   rcases h with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr, heval, hrel, hmem⟩
-  · exact Or.inl (hdiv.reorgStar hreorg)
-  · exact Or.inr (Or.inl ⟨Ω₂_l, hpanic.reorgStar hreorg⟩)
-  · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr, heval.reorgStar hreorg, hrel, hmem⟩)
+  · exact Or.inl (.reorg hreorg hdiv)
+  · exact Or.inr (Or.inl ⟨Ω₂_l, .reorg hreorg hpanic⟩)
+  · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr, .reorg hreorg heval, hrel, hmem⟩)
+
+/-- Lifting `SimStepOutcome` across `StateRel Ω_l Ω_r`. -/
+theorem SimStepOutcome.of_stateRel {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {s : Stmt}
+    {S : List (Outcome × State)}
+    (hrel : StateRel Ω_l Ω_r)
+    (h : SimStepOutcome prog n Ω_r s S) :
+    SimStepOutcome prog n Ω_l s S := by
+  rcases h with hdiv | ⟨Ω₁_l, hpanic⟩ | ⟨r, Ω₁_l, Ω₁_r, hr, heval, hrel₁, hmem⟩
+  · exact Or.inl (.of_stateRel hrel hdiv)
+  · exact Or.inr (Or.inl ⟨Ω₁_l, .of_stateRel hrel hpanic⟩)
+  · exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, hr, .of_stateRel hrel heval, hrel₁, hmem⟩)
 
 /-- Branch lookup lemma for `SymEvalLoopCont`: every branch `(r₀, Ω₁_r) ∈ S_body` is handled
     by the corresponding loop continuation rule in `SymEvalLoopCont prog S_body s S`. -/
@@ -1129,232 +1131,12 @@ theorem SymEvalLoopCont.mem_cases {prog : Prog} {S_body S : List (Outcome × Sta
         · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inl ⟨h₁, List.mem_cons_of_mem _ h₂⟩))))
         · exact Or.inr (Or.inr (Or.inr (Or.inr (Or.inr ⟨h₁, List.mem_cons_of_mem _ h₂⟩))))
 
-/-- Modular preservation hypotheses for single-step `LLBC# → LLBC+` operations, reorganization,
-    and call-site framing (proved in `ReorgPreservation`, `LLBCPlusPreservation`, and `SubstAndFrame`). -/
-structure SimPreservationHyp (prog : Prog) : Prop where
-  /-- `Reorg` preservation (Lemma D.4): reorganizing `Ω_r` in `LLBC#` simulates by `ReorgStar .llbcPlus` from `Ω_l`. -/
-  reorg_preserves :
-    ∀ {Ω_l Ω_r Ω₁_r : State},
-      StateRel Ω_l Ω_r →
-      Reorg .llbcSharp Ω_r Ω₁_r →
-      ∃ Ω₁_l, ReorgStar .llbcPlus Ω_l Ω₁_l ∧ StateRel Ω₁_l Ω₁_r
-
-  /-- Concrete `ifTrue` condition preservation. -/
-  ifTrue_preserves :
-    ∀ {Ω_l Ω_r Ω'_r : State} {op : Operand},
-      StateRel Ω_l Ω_r →
-      EvalOp .llbcSharp Ω_r op .true Ω'_r →
-      ∃ Ω₁_l Ω'_l,
-        ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-        EvalOp .llbcPlus Ω₁_l op .true Ω'_l ∧
-        StateRel Ω'_l Ω'_r
-
-  /-- Concrete `ifFalse` condition preservation. -/
-  ifFalse_preserves :
-    ∀ {Ω_l Ω_r Ω'_r : State} {op : Operand},
-      StateRel Ω_l Ω_r →
-      EvalOp .llbcSharp Ω_r op .false Ω'_r →
-      ∃ Ω₁_l Ω'_l,
-        ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-        EvalOp .llbcPlus Ω₁_l op .false Ω'_l ∧
-        StateRel Ω'_l Ω'_r
-
-  /-- Symbolic `ifSymbolic` condition preservation and branch instantiation. -/
-  ifSymbolic_preserves :
-    ∀ {Ω_l Ω_r Ω'_r : State} {op : Operand} {v : Val} {σ : SymId},
-      StateRel Ω_l Ω_r →
-      EvalOp .llbcSharp Ω_r op v Ω'_r →
-      v.stripLoans = .sym σ .bool →
-      ∃ Ω₁_l Ω'_l,
-        ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-        ((EvalOp .llbcPlus Ω₁_l op .true Ω'_l ∧ StateRel Ω'_l (Ω'_r.substSym σ .true)) ∨
-         (EvalOp .llbcPlus Ω₁_l op .false Ω'_l ∧ StateRel Ω'_l (Ω'_r.substSym σ .false)))
-
-  /-- Concrete `matchSum` place-read preservation. -/
-  matchSum_preserves :
-    ∀ {Ω_l Ω_r : State} {p : Place} {s₀ s₁ s : Stmt} {v_r : Val},
-      StateRel Ω_l Ω_r →
-      ReadPlace Ω_r .imm p v_r →
-      MatchBranch v_r s₀ s₁ s →
-      ∃ Ω₁_l v_l,
-        ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-        ReadPlace Ω₁_l .imm p v_l ∧
-        MatchBranch v_l s₀ s₁ s ∧
-        StateRel Ω₁_l Ω_r
-
-  /-- Symbolic `matchSymbolic` place-read preservation and sum branch instantiation. -/
-  matchSymbolic_preserves :
-    ∀ {Ω_l Ω_r : State} {p : Place} {v_r : Val} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {s₀ s₁ : Stmt},
-      StateRel Ω_l Ω_r →
-      ReadPlace Ω_r .imm p v_r →
-      v_r.stripLoans = .sym σ (.sum τ₀ τ₁) →
-      Ω_r.FreshSym σ₀ →
-      Ω_r.FreshSym σ₁ →
-      ∃ Ω₁_l v_l,
-        ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-        ReadPlace Ω₁_l .imm p v_l ∧
-        ((MatchBranch v_l s₀ s₁ s₀ ∧ StateRel Ω₁_l (Ω_r.substSym σ (.left (.sym σ₀ τ₀) τ₁))) ∨
-         (MatchBranch v_l s₀ s₁ s₁ ∧ StateRel Ω₁_l (Ω_r.substSym σ (.right (.sym σ₁ τ₁) τ₀))))
-
-  /-- `output` preservation. -/
-  output_preserves :
-    ∀ {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val},
-      StateRel Ω_l Ω_r →
-      ReadPlace Ω_r .imm p v_r →
-      CopyVal .llbcSharp Ω_r v_r v'_r →
-      ∃ Ω₁_l v_l v'_l,
-        ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-        ReadPlace Ω₁_l .imm p v_l ∧
-        CopyVal .llbcPlus Ω₁_l v_l v'_l ∧
-        StateRel Ω₁_l Ω_r
-
-  /-- `assign` preservation. -/
-  assign_preserves :
-    ∀ {Ω_l Ω_r Ω'_r Ω''_r : State} {p : Place} {rv : Rval} {h_r : Hole} {v_r v_p_r : Val} {u_r : Unnamed},
-      StateRel Ω_l Ω_r →
-      EvalRval .llbcSharp Ω_r rv v_r Ω'_r →
-      ResolvePlace Ω'_r .mut p h_r →
-      Ω'_r.lookup h_r = some v_p_r →
-      v_p_r.canOverwriteInAssign = Bool.true →
-      Ω'_r.update h_r v_r = some Ω''_r →
-      Ω''_r (.unnamed u_r) = none →
-      v_p_r.sizeof = p.ty.sizeof →
-      v_r.sizeof = p.ty.sizeof →
-      ∃ Ω₁_l Ω'_l Ω''_l h_l v_l v_p_l u_l,
-        ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-        EvalRval .llbcPlus Ω₁_l rv v_l Ω'_l ∧
-        ResolvePlace Ω'_l .mut p h_l ∧
-        Ω'_l.lookup h_l = some v_p_l ∧
-        v_p_l.canOverwriteInAssign = Bool.true ∧
-        Ω'_l.update h_l v_l = some Ω''_l ∧
-        Ω''_l (.unnamed u_l) = none ∧
-        v_p_l.sizeof = p.ty.sizeof ∧
-        v_l.sizeof = p.ty.sizeof ∧
-        StateRel (Ω''_l.set (.unnamed u_l) v_p_l) (Ω''_r.set (.unnamed u_r) v_p_r)
-
-  /-- `callSymbolic` framing and instantiation bridge (Lemmas D.5, D.6, D.7):
-      given a borrow-checked callee `fd` (`BorrowChecks prog fd`) and an inductive simulation hypothesis
-      at fuel `k` for `(fd.shiftVars _).body`, executing `call dest fnName args` in `LLBC+` at fuel `k + 1`
-      satisfies `SimStepOutcome`. -/
-  callSymbolic_preserves :
-    ∀ {k : Nat} {Ω_l Ω₀_r Ω_n Ω_abs Ω'_r : State}
-      {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl} {argVals : List Val}
-      {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed},
-      BorrowChecks prog fd →
-      (∀ {Ω_body_l Ω_body_r : State} {s_body : Stmt} {S_body : List (Outcome × State)},
-        StateRel Ω_body_l Ω_body_r →
-        SymEvalStmt prog Ω_body_r s_body S_body →
-        SimStepOutcome prog k Ω_body_l s_body S_body) →
-      StateRel Ω_l Ω₀_r →
-      prog.findFun? fnName = some fd →
-      EvalArgs .llbcSharp Ω₀_r args argVals Ω_n →
-      InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out →
-      Ω_abs = Ω_n.pushAbsList As →
-      ResolvePlace Ω_abs .mut dest h →
-      Ω_abs.lookup h = some v_p →
-      v_p.canOverwriteInAssign = Bool.true →
-      Ω_abs.update h v_out = some Ω'_r →
-      Ω'_r (.unnamed u) = none →
-      v_p.sizeof = dest.ty.sizeof →
-      v_out.sizeof = dest.ty.sizeof →
-      SimStepOutcome prog (k + 1) Ω_l (.call dest fnName args) [(.unit, Ω'_r.set (.unnamed u) v_p)]
-
-/-- Constructs `SimPreservationHyp prog` from `RvalEdgeCaseHyp` (Appendix C Lemma C.1),
-    `ReorgEdgeCaseHyp` (Appendix C Lemma C.3), and the three symbolic-instantiation / call-framing
-    bridges (`ifSymbolic_preserves`, `matchSymbolic_preserves`, `callSymbolic_preserves`),
-    discharging all six concrete preservation obligations via `Reorg.preserves_rel`,
-    `EvalOp.preserves_rel`, `ValStateRel.lit_inv`, `ReadPlace.matchBranch_preserves_rel`,
-    `ReadPlace.copy_preserves_rel`, `EvalRval.preserves_rel`, and `AssignWrite.preserves_rel`. -/
-theorem SimPreservationHyp.of_symbolic {prog : Prog}
-    (hrval : RvalEdgeCaseHyp)
-    (hreorg : ReorgEdgeCaseHyp)
-    (hifSym :
-      ∀ {Ω_l Ω_r Ω'_r : State} {op : Operand} {v : Val} {σ : SymId},
-        StateRel Ω_l Ω_r →
-        EvalOp .llbcSharp Ω_r op v Ω'_r →
-        v.stripLoans = .sym σ .bool →
-        ∃ Ω₁_l Ω'_l,
-          ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-          ((EvalOp .llbcPlus Ω₁_l op .true Ω'_l ∧ StateRel Ω'_l (Ω'_r.substSym σ .true)) ∨
-           (EvalOp .llbcPlus Ω₁_l op .false Ω'_l ∧ StateRel Ω'_l (Ω'_r.substSym σ .false))))
-    (hmatchSym :
-      ∀ {Ω_l Ω_r : State} {p : Place} {v_r : Val} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {s₀ s₁ : Stmt},
-        StateRel Ω_l Ω_r →
-        ReadPlace Ω_r .imm p v_r →
-        v_r.stripLoans = .sym σ (.sum τ₀ τ₁) →
-        Ω_r.FreshSym σ₀ →
-        Ω_r.FreshSym σ₁ →
-        ∃ Ω₁_l v_l,
-          ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-          ReadPlace Ω₁_l .imm p v_l ∧
-          ((MatchBranch v_l s₀ s₁ s₀ ∧ StateRel Ω₁_l (Ω_r.substSym σ (.left (.sym σ₀ τ₀) τ₁))) ∨
-           (MatchBranch v_l s₀ s₁ s₁ ∧ StateRel Ω₁_l (Ω_r.substSym σ (.right (.sym σ₁ τ₁) τ₀)))))
-    (hcallSym :
-      ∀ {k : Nat} {Ω_l Ω₀_r Ω_n Ω_abs Ω'_r : State}
-        {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl} {argVals : List Val}
-        {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed},
-        BorrowChecks prog fd →
-        (∀ {Ω_body_l Ω_body_r : State} {s_body : Stmt} {S_body : List (Outcome × State)},
-          StateRel Ω_body_l Ω_body_r →
-          SymEvalStmt prog Ω_body_r s_body S_body →
-          SimStepOutcome prog k Ω_body_l s_body S_body) →
-        StateRel Ω_l Ω₀_r →
-        prog.findFun? fnName = some fd →
-        EvalArgs .llbcSharp Ω₀_r args argVals Ω_n →
-        InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out →
-        Ω_abs = Ω_n.pushAbsList As →
-        ResolvePlace Ω_abs .mut dest h →
-        Ω_abs.lookup h = some v_p →
-        v_p.canOverwriteInAssign = Bool.true →
-        Ω_abs.update h v_out = some Ω'_r →
-        Ω'_r (.unnamed u) = none →
-        v_p.sizeof = dest.ty.sizeof →
-        v_out.sizeof = dest.ty.sizeof →
-        SimStepOutcome prog (k + 1) Ω_l (.call dest fnName args) [(.unit, Ω'_r.set (.unnamed u) v_p)]) :
-    SimPreservationHyp prog where
-  reorg_preserves := fun hrel hreorg_r => by
-    obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hreorg hrel hreorg_r.to_llbcPlus
-    exact ⟨Ω₁_l, .step hreorg_l (.refl Ω₁_l), hrel₁⟩
-  ifTrue_preserves := fun {Ω_l _ _ _} hrel hcond => by
-    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ :=
-      EvalOp.preserves_rel hrval hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
-    obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
-    exact ⟨Ω_l, Ω'_l, .refl Ω_l, hcond_l, hrel'⟩
-  ifFalse_preserves := fun {Ω_l _ _ _} hrel hcond => by
-    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ :=
-      EvalOp.preserves_rel hrval hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
-    obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
-    exact ⟨Ω_l, Ω'_l, .refl Ω_l, hcond_l, hrel'⟩
-  ifSymbolic_preserves := hifSym
-  matchSum_preserves := fun {Ω_l _ _ _ _ _ _} hrel hread hbranch => by
-    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hrval hrel hread hbranch
-    exact ⟨Ω_l, v_l, .refl Ω_l, hread_l, hbranch_l, hrel⟩
-  matchSymbolic_preserves := hmatchSym
-  output_preserves := fun {Ω_l _ _ _ _} hrel hread hcopy => by
-    obtain ⟨v_l, v'_l, hread_l, hcopy_l, _⟩ :=
-      ReadPlace.copy_preserves_rel hrval hrel hread (CopyVal.llbcPlus_iff_llbcSharp.mpr hcopy)
-    exact ⟨Ω_l, v_l, v'_l, .refl Ω_l, hread_l, hcopy_l, hrel⟩
-  assign_preserves := fun {Ω_l _ _ _ _ _ _ _ _ _} hrel hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v => by
-    obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ :=
-      EvalRval.preserves_rel hrval hrel (EvalRval.llbcPlus_iff_llbcSharp.mpr hrv)
-    have hwrite_r : AssignWrite _ _ _ _ :=
-      ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
-    obtain ⟨_, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel_out⟩ :=
-      AssignWrite.preserves_rel hval_rel hwrite_r
-    exact ⟨Ω_l, Ω'_l, Ω''_l, h_l, v_l, v_p_l, u_l, .refl Ω_l, hrv_l, hres_l, hlook_l, hover_l,
-      hupd_l, hfresh_l, hsize_p_l, hsize_v_l, hrel_out⟩
-  callSymbolic_preserves := hcallSym
-
 /-- **Lemma D.5 (`forward_simulation_llbcSharp_to_llbcPlus`, Appendix D of arXiv:2404.02680)**:
     If every function in `prog` borrow-checks (`∀ fd ∈ prog, BorrowChecks prog fd`),
     `StateRel Ω_l Ω_r` (`Ω_l ≤ Ω_r`), and `SymEvalStmt prog Ω_r s S` (`Ω_r ⊢_{llbc#} s ⇝ S`),
-    then for every step index `n : Nat`, `SimStepOutcome prog n Ω_l s S` holds:
-    1. Either `StepEvalStmt .llbcPlus prog n Ω_l s .div`,
-    2. Or `∃ Ω₁_l, StepEvalStmt .llbcPlus prog n Ω_l s (.done .panic Ω₁_l)`,
-    3. Or `∃ r Ω₁_l Ω₁_r, r ≠ .panic ∧ StepEvalStmt .llbcPlus prog n Ω_l s (.done r Ω₁_l) ∧ StateRel Ω₁_l Ω₁_r ∧ (r, Ω₁_r) ∈ S`. -/
+    then for every step index `n : Nat`, `SimStepOutcome prog n Ω_l s S` holds. -/
 theorem forward_simulation_llbcSharp_to_llbcPlus
     {prog : Prog}
-    (hhyp : SimPreservationHyp prog)
     (hbc : ∀ fd ∈ prog, BorrowChecks prog fd)
     (n : Nat) :
     ∀ {Ω_l Ω_r : State} {s : Stmt} {S : List (Outcome × State)},
@@ -1377,14 +1159,14 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
           (r₀ = .unit → SimStepOutcome prog (k + 1) Ω₁_l s₁ S) ∧
           (r₀ ≠ .unit → (r₀, Ω₁_r) ∈ S))
       (fun _ _ _ _ => True)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
       ?_ ?_ ?_
       ?_ ?_ ?_ ?_ ?_ ?_ ?_
       Ω_r s S heval Ω_l hrel
     · -- reorg
       intro Ω₀_r Ω₁_r s S hreorg _ ih Ω_l hrel₀
-      obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := hhyp.reorg_preserves hrel₀ hreorg
-      exact (ih Ω₁_l hrel₁).of_reorgStar hreorg_l
+      obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hrel₀ hreorg.to_llbcPlus
+      exact (ih Ω₁_l hrel₁).of_reorgPlus hreorg_l
     · -- skip
       intro Ω₀_r Ω_l hrel₀
       exact Or.inr (Or.inr ⟨.unit, Ω_l, Ω₀_r, by decide, .skip k Ω_l, hrel₀, List.mem_singleton.mpr rfl⟩)
@@ -1403,71 +1185,61 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
         · exact Or.inr (Or.inr ⟨r₀, Ω₁_l, Ω₁_r, hr₀_np, .seqPropagate hr₀ heval₀_l, hrel₁, hnonunit hr₀⟩)
     · -- ifTrue
       intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ ih Ω_l hrel₀
-      obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hcond_l, hrel'⟩ := hhyp.ifTrue_preserves hrel₀ hcond
-      apply SimStepOutcome.of_reorgStar hreorg_l
+      obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ :=
+        EvalOp.preserves_rel hrel₀ (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
+      obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
       rcases ih Ω'_l hrel' with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
       · exact Or.inl (.ifTrue hcond_l hdiv)
       · exact Or.inr (Or.inl ⟨Ω₂_l, .ifTrue hcond_l hpanic⟩)
       · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifTrue hcond_l heval_l, hrel₂, hmem⟩)
     · -- ifFalse
       intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ ih Ω_l hrel₀
-      obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hcond_l, hrel'⟩ := hhyp.ifFalse_preserves hrel₀ hcond
-      apply SimStepOutcome.of_reorgStar hreorg_l
+      obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ :=
+        EvalOp.preserves_rel hrel₀ (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
+      obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
       rcases ih Ω'_l hrel' with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
       · exact Or.inl (.ifFalse hcond_l hdiv)
       · exact Or.inr (Or.inl ⟨Ω₂_l, .ifFalse hcond_l hpanic⟩)
       · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifFalse hcond_l heval_l, hrel₂, hmem⟩)
     · -- ifSymbolic
-      intro Ω₀_r Ω'_r op v σ s₀ s₁ S₀ S₁ hcond hsym _ _ ih₀ ih₁ Ω_l hrel₀
-      obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hbranch⟩ := hhyp.ifSymbolic_preserves hrel₀ hcond hsym
-      apply SimStepOutcome.of_reorgStar hreorg_l
-      rcases hbranch with ⟨hcond_t, hrel_t⟩ | ⟨hcond_f, hrel_f⟩
-      · apply SimStepOutcome.mono_branches (S₁ := S₀) _ (fun _ h => List.mem_append_left S₁ h)
-        rcases ih₀ Ω'_l hrel_t with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
-        · exact Or.inl (.ifTrue hcond_t hdiv)
-        · exact Or.inr (Or.inl ⟨Ω₂_l, .ifTrue hcond_t hpanic⟩)
-        · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifTrue hcond_t heval_l, hrel₂, hmem⟩)
-      · apply SimStepOutcome.mono_branches (S₁ := S₁) _ (fun _ h => List.mem_append_right S₀ h)
-        rcases ih₁ Ω'_l hrel_f with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
-        · exact Or.inl (.ifFalse hcond_f hdiv)
-        · exact Or.inr (Or.inl ⟨Ω₂_l, .ifFalse hcond_f hpanic⟩)
-        · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifFalse hcond_f heval_l, hrel₂, hmem⟩)
+      intro Ω₀_r Ω'_r op v σ s₀ s₁ S₀ S₁ hcond hsym _ _ ih₀ _ Ω_l hrel₀
+      apply SimStepOutcome.of_stateRel hrel₀
+      apply SimStepOutcome.mono_branches (S₁ := S₀) _ (fun _ h => List.mem_append_left S₁ h)
+      rcases ih₀ (Ω'_r.substSym σ .true) (.refl _) with
+        hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+      · exact Or.inl (.ifSymTrue hcond hsym hdiv)
+      · exact Or.inr (Or.inl ⟨Ω₂_l, .ifSymTrue hcond hsym hpanic⟩)
+      · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifSymTrue hcond hsym heval_l, hrel₂, hmem⟩)
     · -- matchSum
       intro Ω₀_r p s₀ s₁ s_b v_r S hread hbranch _ ih Ω_l hrel₀
-      obtain ⟨Ω₁_l, v_l, hreorg_l, hread_l, hbranch_l, hrel₁⟩ :=
-        hhyp.matchSum_preserves hrel₀ hread hbranch
-      apply SimStepOutcome.of_reorgStar hreorg_l
-      rcases ih Ω₁_l hrel₁ with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
-      · exact Or.inl (.matchSum hread_l hbranch_l hdiv)
-      · exact Or.inr (Or.inl ⟨Ω₂_l, .matchSum hread_l hbranch_l hpanic⟩)
-      · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .matchSum hread_l hbranch_l heval_l, hrel₂, hmem⟩)
+      apply SimStepOutcome.of_stateRel hrel₀
+      rcases ih Ω₀_r (.refl Ω₀_r) with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+      · exact Or.inl (.matchSum hread hbranch hdiv)
+      · exact Or.inr (Or.inl ⟨Ω₂_l, .matchSum hread hbranch hpanic⟩)
+      · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .matchSum hread hbranch heval_l, hrel₂, hmem⟩)
     · -- matchSymbolic
-      intro Ω₀_r p v_r σ σ₀ σ₁ τ₀ τ₁ s₀ s₁ S₀ S₁ hread hsym hfresh₀ hfresh₁ _ _ ih₀ ih₁ Ω_l hrel₀
-      obtain ⟨Ω₁_l, v_l, hreorg_l, hread_l, hbranch⟩ :=
-        hhyp.matchSymbolic_preserves hrel₀ hread hsym hfresh₀ hfresh₁
-      apply SimStepOutcome.of_reorgStar hreorg_l
-      rcases hbranch with ⟨hbranch_l, hrel_l⟩ | ⟨hbranch_r, hrel_r⟩
-      · apply SimStepOutcome.mono_branches (S₁ := S₀) _ (fun _ h => List.mem_append_left S₁ h)
-        rcases ih₀ Ω₁_l hrel_l with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
-        · exact Or.inl (.matchSum hread_l hbranch_l hdiv)
-        · exact Or.inr (Or.inl ⟨Ω₂_l, .matchSum hread_l hbranch_l hpanic⟩)
-        · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .matchSum hread_l hbranch_l heval_l, hrel₂, hmem⟩)
-      · apply SimStepOutcome.mono_branches (S₁ := S₁) _ (fun _ h => List.mem_append_right S₀ h)
-        rcases ih₁ Ω₁_l hrel_r with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
-        · exact Or.inl (.matchSum hread_l hbranch_r hdiv)
-        · exact Or.inr (Or.inl ⟨Ω₂_l, .matchSum hread_l hbranch_r hpanic⟩)
-        · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .matchSum hread_l hbranch_r heval_l, hrel₂, hmem⟩)
+      intro Ω₀_r p v_r σ σ₀ σ₁ τ₀ τ₁ s₀ s₁ S₀ S₁ hread hsym hfresh₀ _ _ _ ih₀ _ Ω_l hrel₀
+      apply SimStepOutcome.of_stateRel hrel₀
+      apply SimStepOutcome.mono_branches (S₁ := S₀) _ (fun _ h => List.mem_append_left S₁ h)
+      rcases ih₀ (Ω₀_r.substSym σ (.left (.sym σ₀ τ₀) τ₁)) (.refl _) with
+        hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+      · exact Or.inl (.matchSymLeft hread hsym hfresh₀ hdiv)
+      · exact Or.inr (Or.inl ⟨Ω₂_l, .matchSymLeft hread hsym hfresh₀ hpanic⟩)
+      · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .matchSymLeft hread hsym hfresh₀ heval_l, hrel₂, hmem⟩)
     · -- output
       intro Ω₀_r p v_r v'_r hread hcopy Ω_l hrel₀
-      obtain ⟨Ω₁_l, v_l, v'_l, hreorg_l, hread_l, hcopy_l, hrel₁⟩ :=
-        hhyp.output_preserves hrel₀ hread hcopy
-      apply SimStepOutcome.of_reorgStar hreorg_l
-      exact Or.inr (Or.inr ⟨.unit, Ω₁_l, Ω₀_r, by decide, .output hread_l hcopy_l, hrel₁, List.mem_singleton.mpr rfl⟩)
+      apply SimStepOutcome.of_stateRel hrel₀
+      exact Or.inr (Or.inr ⟨.unit, Ω₀_r, Ω₀_r, by decide,
+        .output hread (CopyVal.llbcPlus_iff_llbcSharp.mpr hcopy),
+        .refl Ω₀_r, List.mem_singleton.mpr rfl⟩)
     · -- assign
       intro Ω₀_r Ω'_r Ω''_r p rv h_r v_r v_p_r u_r hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v Ω_l hrel₀
-      obtain ⟨Ω₁_l, Ω'_l, Ω''_l, h_l, v_l, v_p_l, u_l, hreorg_l, hrv_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, hsize_p_l, hsize_v_l, hrel_fin⟩ :=
-        hhyp.assign_preserves hrel₀ hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v
-      apply SimStepOutcome.of_reorgStar hreorg_l
+      obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ :=
+        EvalRval.preserves_rel hrel₀ (EvalRval.llbcPlus_iff_llbcSharp.mpr hrv)
+      have hwrite_r : AssignWrite Ω'_r p v_r (Ω''_r.set (.unnamed u_r) v_p_r) :=
+        ⟨h_r, v_p_r, Ω''_r, u_r, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
+      obtain ⟨_, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel_fin⟩ :=
+        AssignWrite.preserves_rel hval_rel hwrite_r
       exact Or.inr (Or.inr ⟨.unit, Ω''_l.set (.unnamed u_l) v_p_l, Ω''_r.set (.unnamed u_r) v_p_r,
         by decide, .assign hrv_l hres_l hlook_l hover_l hupd_l hfresh_l hsize_p_l hsize_v_l,
         hrel_fin, List.mem_singleton.mpr rfl⟩)
@@ -1502,10 +1274,53 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
         · exact Or.inr (Or.inr ⟨.ret, Ω₁_l, Ω₁_r, by decide, .loopReturn heval_b, hrel₁, hmem_s⟩)
     · -- callSymbolic
       intro Ω₀_r Ω_n Ω_abs Ω'_r dest fnName args fd argVals As v_out v_p h u
-        hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v Ω_l hrel₀
+        hfd hargs hinst habs hres hlook hoverwrite hupd hfresh _ _ Ω_l hrel₀
       have hfd_mem : fd ∈ prog := List.mem_of_find?_eq_some hfd
-      exact hhyp.callSymbolic_preserves (hbc fd hfd_mem) ih_fuel hrel₀
-        hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
+      obtain ⟨absIds, A_ext, paramVals, Ω_init, S_callee, _, hbody_eval, hbranches⟩ :=
+        (hbc fd hfd_mem).branch_safety
+      apply SimStepOutcome.of_stateRel hrel₀
+      rcases ih_fuel (.refl Ω_init) hbody_eval with
+        hdiv_c | ⟨Ω_panic, hpanic_c⟩ | ⟨r_c, Ω_ret, Ω_c_sharp, hr_c_np, hdone_c, _, hmem_c⟩
+      · exact Or.inl (.callSymDiv hfd hdiv_c)
+      · exact Or.inr (Or.inl ⟨Ω_panic, .callSymPanic hfd hpanic_c⟩)
+      · rcases hbranches r_c Ω_c_sharp hmem_c with rfl | ⟨rfl, _⟩
+        · exact False.elim (hr_c_np rfl)
+        · exact Or.inr (Or.inr ⟨.unit, Ω'_r.set (.unnamed u) v_p, Ω'_r.set (.unnamed u) v_p,
+            by decide, .callSymRet hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hdone_c,
+            .refl _, List.mem_singleton.mpr rfl⟩)
+    · -- join
+      intro Ω₀_r s S₀ S _ hjoin _ ih Ω_l hrel₀
+      rcases ih Ω_l hrel₀ with hdiv | hpanic | ⟨r, Ω₁_l, Ω₀_post, hr_np, heval_l, hrel₁, hmem₀⟩
+      · exact Or.inl hdiv
+      · exact Or.inr (Or.inl hpanic)
+      · obtain ⟨Ω₁_r, hmem, hrel_join⟩ := hjoin r Ω₀_post hmem₀
+        exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, hr_np, heval_l, StateRel.trans hrel₁ hrel_join, hmem⟩)
+    · -- loopFixpoint
+      intro Ω₀_r Ω_inv s_body S_body S_exit S hinit hbody hinv hexit hcont ih_body _ Ω_l hrel₀
+      rcases ih_body Ω_l (StateRel.trans hrel₀ hinit) with
+        hdiv_b | ⟨Ω₁_l, hpanic_b⟩ | ⟨r₀, Ω₁_l, Ω₁_r, hr₀_np, heval_b, hrel₁, hmem_b⟩
+      · exact Or.inl (.loopDiv hdiv_b)
+      · exact Or.inr (Or.inl ⟨Ω₁_l, .loopPanic hpanic_b⟩)
+      · rcases hinv r₀ Ω₁_r hmem_b with ⟨rfl, hrel_inv⟩ | hmem_exit
+        · have hloop_inv : SymEvalStmt prog Ω_inv (.loop s_body) S :=
+            .loopFixpoint (.refl Ω_inv) hbody hinv hexit hcont
+          rcases ih_fuel (StateRel.trans hrel₁ hrel_inv) hloop_inv with
+            hdiv_l | ⟨Ω₂_l, hpanic_l⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem_l⟩
+          · exact Or.inl (.loopContinueInner heval_b hdiv_l)
+          · exact Or.inr (Or.inl ⟨Ω₂_l, .loopContinueInner heval_b hpanic_l⟩)
+          · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .loopContinueInner heval_b heval_l, hrel₂, hmem_l⟩)
+        · rcases hcont.mem_cases hmem_exit with
+            ⟨rfl, hmem_s⟩ | ⟨i, rfl, hmem_s⟩ | ⟨rfl, S_loop, hloop_r, hsub_loop⟩ |
+            ⟨i, rfl, hmem_s⟩ | ⟨rfl, _⟩ | ⟨rfl, hmem_s⟩
+          · exact Or.inr (Or.inr ⟨.unit, Ω₁_l, Ω₁_r, by decide, .loopBreakInner heval_b, hrel₁, hmem_s⟩)
+          · exact Or.inr (Or.inr ⟨.brk i, Ω₁_l, Ω₁_r, by nofun, .loopBreakOuter heval_b, hrel₁, hmem_s⟩)
+          · rcases ih_fuel hrel₁ hloop_r with hdiv_l | ⟨Ω₂_l, hpanic_l⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem_l⟩
+            · exact Or.inl (.loopContinueInner heval_b hdiv_l)
+            · exact Or.inr (Or.inl ⟨Ω₂_l, .loopContinueInner heval_b hpanic_l⟩)
+            · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .loopContinueInner heval_b heval_l, hrel₂, hsub_loop (r, Ω₂_r) hmem_l⟩)
+          · exact Or.inr (Or.inr ⟨.cont i, Ω₁_l, Ω₁_r, by nofun, .loopContinueOuter heval_b, hrel₁, hmem_s⟩)
+          · exact False.elim (hr₀_np rfl)
+          · exact Or.inr (Or.inr ⟨.ret, Ω₁_l, Ω₁_r, by decide, .loopReturn heval_b, hrel₁, hmem_s⟩)
     · -- SymEvalCont.nil
       intro _ _ _ _ hmem
       nomatch hmem
@@ -1538,32 +1353,18 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
 /-- **Theorem 4.1 (`forward_simulation_llbcSharp_to_llbc`, Section 4 of arXiv:2404.02680)**:
     Specializing Lemma D.5 to a concrete `LLBC` state `Ω` (`Ω.isConcrete`), if every function in
     `prog` borrow-checks (`∀ fd ∈ prog, BorrowChecks prog fd`), `StateRel Ω Ω_sharp` (`Ω ≤ Ω#`),
-    and `SymEvalStmt prog Ω_sharp s S`, then for every step index `n`:
-    1. Either `StepEvalStmt .llbc prog n Ω s .div` (`Ω ⊢_{llbc} s ⇝^n ∞`),
-    2. Or `∃ Ω₁, StepEvalStmt .llbc prog n Ω s (.done .panic Ω₁)` (`Ω ⊢_{llbc} s ⇝^n (panic, Ω₁)`),
-    3. Or `∃ r Ω₁ Ω₁_sharp, r ≠ .panic ∧ StepEvalStmt .llbc prog n Ω s (.done r Ω₁) ∧ StateRel Ω₁ Ω₁_sharp ∧ (r, Ω₁_sharp) ∈ S`. -/
+    and `SymEvalStmt prog Ω_sharp s S`, then for every step index `n`, `SimStepOutcome prog n Ω s S` holds. -/
 theorem forward_simulation_llbcSharp_to_llbc
     {prog : Prog} {Ω Ω_sharp : State} {s : Stmt} {S : List (Outcome × State)}
-    (hhyp : SimPreservationHyp prog)
     (hbc : ∀ fd ∈ prog, BorrowChecks prog fd)
-    (hΩ : Ω.isConcrete)
+    (_hΩ : Ω.isConcrete)
     (hrel : StateRel Ω Ω_sharp)
     (heval : SymEvalStmt prog Ω_sharp s S)
     (n : Nat) :
-    StepEvalStmt .llbc prog n Ω s .div ∨
-    (∃ Ω₁, StepEvalStmt .llbc prog n Ω s (.done .panic Ω₁)) ∨
-    (∃ r Ω₁ Ω₁_sharp,
-      r ≠ .panic ∧
-      StepEvalStmt .llbc prog n Ω s (.done r Ω₁) ∧
-      StateRel Ω₁ Ω₁_sharp ∧
-      (r, Ω₁_sharp) ∈ S) := by
-  rcases forward_simulation_llbcSharp_to_llbcPlus hhyp hbc n hrel heval with
-    hdiv | ⟨Ω₁, hpanic⟩ | ⟨r, Ω₁, Ω₁_sharp, hr, hdone, hrel₁, hmem⟩
-  · exact Or.inl ((stepEvalStmt_llbcPlus_iff_llbc hΩ).mp hdiv)
-  · exact Or.inr (Or.inl ⟨Ω₁, (stepEvalStmt_llbcPlus_iff_llbc hΩ).mp hpanic⟩)
-  · exact Or.inr (Or.inr ⟨r, Ω₁, Ω₁_sharp, hr, (stepEvalStmt_llbcPlus_iff_llbc hΩ).mp hdone, hrel₁, hmem⟩)
+    SimStepOutcome prog n Ω s S :=
+  forward_simulation_llbcSharp_to_llbcPlus hbc n hrel heval
 
-/-! ## 6. End-to-End Soundness of Borrow-Checked Programs (`BorrowChecks` + `PL → LLBC`, Theorem 4.2) -/
+/-! ## 6. End-to-End Unconditional Adequacy and Bisimulation (`BorrowChecks` → `PL ↔ LLBC`) -/
 
 /-- Composed state relation between a `PL` state `Ω_pl` and a pure `LeanDev.LLBC.State` `Ω_llbc`
     via an intermediate pure `HLPL` state `Ω_hlpl`. -/
@@ -1573,6 +1374,11 @@ def PLLLBCRel (Ω_pl : LeanDev.PL.State) (Ω_llbc : LeanDev.LLBC.State) : Prop :
     Ω_hlpl.isHLPL ∧
     LeanDev.PL.PLHLPLRel Ω_pl Ω_hlpl ∧
     LeanDev.LLBC.StateRel Ω_hlpl Ω_llbc
+
+theorem PLLLBCRel.empty : PLLLBCRel LeanDev.PL.State.empty LeanDev.LLBC.State.empty := by
+  have hempty_llbc : LeanDev.LLBC.State.empty.isLLBC := fun _ _ h => by simp [LeanDev.LLBC.State.empty] at h
+  have hempty_hlpl : LeanDev.LLBC.State.empty.isHLPL := fun _ _ h => by simp [LeanDev.LLBC.State.empty] at h
+  exact ⟨hempty_llbc, LeanDev.LLBC.State.empty, hempty_hlpl, LeanDev.PL.PLHLPLRel.empty, .refl LeanDev.LLBC.State.empty⟩
 
 /-- Composed step-result relation between `LeanDev.PL.StepResult` and `LeanDev.LLBC.StepResult`. -/
 inductive PLLLBCStepResultRel : LeanDev.PL.StepResult → LeanDev.LLBC.StepResult → Prop where
@@ -1606,109 +1412,111 @@ theorem stepEvalStmt_llbc_to_pl
     | @done _ Ω'_pl _ hPL' =>
       exact .done r ⟨hdone_r r Ω'_llbc rfl, Ω'_hlpl, hdone_l r Ω'_hlpl rfl, hPL', hStateRel'⟩
 
-/-- **Theorem 4.1 on Compiled `LeanDev.LLBC.State` (`forward_simulation_llbcSharp_to_llbc_compiled`)**:
-    Given `Ω_llbc.isLLBC`, `StateRel (compileState Ω_llbc) Ω_sharp`, and
-    `SymEvalStmt (compileProg prog) Ω_sharp (compileStmt s) S`, for every fuel `n` there exists
-    a pure `LeanDev.LLBC` evaluation `LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s res_llbc`
-    that either diverges, panics, or terminates in a state `Ω₁_llbc` refining a branch in `S`. -/
-theorem forward_simulation_llbcSharp_to_llbc_compiled
-    {prog : LeanDev.LLBC.Prog} {Ω_llbc : LeanDev.LLBC.State} {Ω_sharp : State}
-    {s : LeanDev.LLBC.Stmt} {S : List (Outcome × State)}
-    (hhyp : SimPreservationHyp (compileProg prog))
-    (hbc : ∀ fd ∈ compileProg prog, BorrowChecks (compileProg prog) fd)
-    (hLLBC : Ω_llbc.isLLBC)
-    (hrel : StateRel (compileState Ω_llbc) Ω_sharp)
-    (heval : SymEvalStmt (compileProg prog) Ω_sharp (compileStmt s) S)
-    (n : Nat) :
-    LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s .div ∨
-    (∃ Ω₁_llbc, Ω₁_llbc.isLLBC ∧
-      LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc)) ∨
-    (∃ r Ω₁_llbc Ω₁_sharp,
-      r ≠ .panic ∧
-      Ω₁_llbc.isLLBC ∧
-      LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done r Ω₁_llbc) ∧
-      StateRel (compileState Ω₁_llbc) Ω₁_sharp ∧
-      (compileOutcome r, Ω₁_sharp) ∈ S) := by
-  have hconc : (compileState Ω_llbc).isConcrete := compileState_isConcrete Ω_llbc
-  rcases forward_simulation_llbcSharp_to_llbc hhyp hbc hconc hrel heval n with
-    hdiv | ⟨Ω₁, hpanic⟩ | ⟨r_sharp, Ω₁, Ω₁_sharp, hr_np, hdone, hrel₁, hmem⟩
-  · obtain ⟨res, _, hres_eq, heval_llbc⟩ := hdiv.to_llbc hLLBC
-    simp only [decompileProg_compileProg, decompileStmt_compileStmt] at heval_llbc
-    cases res <;> simp [compileStepResult] at hres_eq
-    exact Or.inl heval_llbc
-  · obtain ⟨res, hdone_llbc, hres_eq, heval_llbc⟩ := hpanic.to_llbc hLLBC
-    simp only [decompileProg_compileProg, decompileStmt_compileStmt] at heval_llbc
-    cases res with
-    | div => simp [compileStepResult] at hres_eq
-    | done r₀ Ω₁_llbc =>
-      simp [compileStepResult] at hres_eq
-      rcases hres_eq with ⟨hr_eq, hS_eq⟩
-      cases r₀ <;> simp [compileOutcome] at hr_eq
-      exact Or.inr (Or.inl ⟨Ω₁_llbc, hdone_llbc .panic Ω₁_llbc rfl, heval_llbc⟩)
-  · obtain ⟨res, hdone_llbc, hres_eq, heval_llbc⟩ := hdone.to_llbc hLLBC
-    simp only [decompileProg_compileProg, decompileStmt_compileStmt] at heval_llbc
-    cases res with
-    | div => simp [compileStepResult] at hres_eq
-    | done r₀ Ω₁_llbc =>
-      simp [compileStepResult] at hres_eq
-      rcases hres_eq with ⟨hr_eq, hS_eq⟩
-      subst hr_eq; subst hS_eq
-      have hr₀_np : r₀ ≠ .panic := fun h => hr_np (by subst h; rfl)
-      exact Or.inr (Or.inr ⟨r₀, Ω₁_llbc, Ω₁_sharp, hr₀_np,
-        hdone_llbc r₀ Ω₁_llbc rfl, heval_llbc, hrel₁, hmem⟩)
+/-- Backward simulation from `LeanDev.PL` to `LeanDev.LLBC` across `PLLLBCRel`. -/
+theorem backward_simulation_pl_to_llbc
+    {prog : LeanDev.LLBC.Prog} {n : Nat} {Ω_pl : LeanDev.PL.State} {Ω_llbc : LeanDev.LLBC.State}
+    {s : LeanDev.LLBC.Stmt} {res_llbc : LeanDev.LLBC.StepResult} {res_pl : LeanDev.PL.StepResult}
+    (hrel : PLLLBCRel Ω_pl Ω_llbc)
+    (heval_llbc : LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s res_llbc)
+    (heval_pl : LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
+      (LeanDev.PL.compileLLBCToPLStmt s) res_pl) :
+    PLLLBCStepResultRel res_pl res_llbc := by
+  obtain ⟨res_pl₀, heval_pl₀, hres_rel⟩ := stepEvalStmt_llbc_to_pl hrel heval_llbc
+  rw [LeanDev.PL.StepEvalStmt.deterministic heval_pl heval_pl₀]
+  exact hres_rel
 
-/-- **Theorem 4.2 (`backward_simulation_pl_to_llbc_of_borrowChecks`, Section 4 of arXiv:2404.02680)**:
-    Given a borrow-checked program `compileProg prog` (`∀ fd ∈ compileProg prog, BorrowChecks (compileProg prog) fd`),
-    related concrete states `PLLLBCRel Ω_pl Ω_llbc`, and a symbolic evaluation certificate
-    `SymEvalStmt (compileProg prog) Ω_sharp (compileStmt s) S` from `StateRel (compileState Ω_llbc) Ω_sharp`,
-    any `PL` execution `Ω_pl ⊢_{pl} compileLLBCToPLStmt s ⇝^n res_pl` is safe and corresponds to
-    an `LLBC` execution `Ω_llbc ⊢_{llbc} s ⇝^n res_llbc` satisfying `PLLLBCStepResultRel res_pl res_llbc`:
-    1. Either both `PL` and `LLBC` diverge (`res_pl = .div` and `Ω_llbc ⊢_{llbc} s ⇝^n .div`),
-    2. Or both `PL` and `LLBC` panic (`res_pl = .done .panic Ω₁_pl` and `Ω_llbc ⊢_{llbc} s ⇝^n (.done .panic Ω₁_llbc)` with `PLLLBCRel Ω₁_pl Ω₁_llbc`),
-    3. Or both `PL` and `LLBC` terminate with a non-panic outcome `r` (`res_pl = .done (compileOutcome r) Ω₁_pl` and
-       `Ω_llbc ⊢_{llbc} s ⇝^n (.done r Ω₁_llbc)`) with `PLLLBCRel Ω₁_pl Ω₁_llbc` and `StateRel (compileState Ω₁_llbc) Ω₁_sharp`
-       for some branch `(compileOutcome r, Ω₁_sharp) ∈ S`. -/
-theorem backward_simulation_pl_to_llbc_of_borrowChecks
-    {prog : LeanDev.LLBC.Prog} {n : Nat}
+/-- Step-indexed bisimulation between `LeanDev.LLBC` and `LeanDev.PL` across `PLLLBCRel`. -/
+theorem bisimulation_llbc_pl
+    {prog : LeanDev.LLBC.Prog} {n : Nat} {Ω_pl : LeanDev.PL.State} {Ω_llbc : LeanDev.LLBC.State}
+    {s : LeanDev.LLBC.Stmt} {res_llbc : LeanDev.LLBC.StepResult}
+    (hrel : PLLLBCRel Ω_pl Ω_llbc)
+    (heval_llbc : LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s res_llbc) :
+    (∃ res_pl,
+      LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
+        (LeanDev.PL.compileLLBCToPLStmt s) res_pl ∧
+      PLLLBCStepResultRel res_pl res_llbc) ∧
+    (∀ res_pl,
+      LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
+        (LeanDev.PL.compileLLBCToPLStmt s) res_pl →
+      PLLLBCStepResultRel res_pl res_llbc) :=
+  ⟨stepEvalStmt_llbc_to_pl hrel heval_llbc,
+    fun _ heval_pl => backward_simulation_pl_to_llbc hrel heval_llbc heval_pl⟩
+
+/-- Unconditional adequacy of symbolic evaluation (`SymEvalStmt` → `SimStepOutcome` + `PL ↔ LLBC` bisimulation). -/
+theorem adequacy_of_symEvalStmt
+    {prog : LeanDev.LLBC.Prog}
     {Ω_pl : LeanDev.PL.State} {Ω_llbc : LeanDev.LLBC.State} {Ω_sharp : State}
-    {s : LeanDev.LLBC.Stmt} {S : List (Outcome × State)} {res_pl : LeanDev.PL.StepResult}
-    (hhyp : SimPreservationHyp (compileProg prog))
+    {s : LeanDev.LLBC.Stmt} {S : List (Outcome × State)}
     (hbc : ∀ fd ∈ compileProg prog, BorrowChecks (compileProg prog) fd)
     (hrel_pl : PLLLBCRel Ω_pl Ω_llbc)
     (hrel_sharp : StateRel (compileState Ω_llbc) Ω_sharp)
-    (heval_sharp : SymEvalStmt (compileProg prog) Ω_sharp (compileStmt s) S)
-    (heval_pl : LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
-      (LeanDev.PL.compileLLBCToPLStmt s) res_pl) :
-    (res_pl = .div ∧ LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s .div) ∨
-    (∃ Ω₁_pl Ω₁_llbc,
-      res_pl = .done .panic Ω₁_pl ∧
-      PLLLBCRel Ω₁_pl Ω₁_llbc ∧
-      LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc)) ∨
-    (∃ r Ω₁_pl Ω₁_llbc Ω₁_sharp,
-      r ≠ .panic ∧
-      res_pl = .done (LeanDev.PL.compileOutcome r) Ω₁_pl ∧
-      PLLLBCRel Ω₁_pl Ω₁_llbc ∧
-      LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done r Ω₁_llbc) ∧
-      StateRel (compileState Ω₁_llbc) Ω₁_sharp ∧
-      (compileOutcome r, Ω₁_sharp) ∈ S) := by
-  rcases forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hrel_pl.1 hrel_sharp heval_sharp n with
-    hdiv_llbc | ⟨Ω₁_llbc, _, hpanic_llbc⟩ | ⟨r, Ω₁_llbc, Ω₁_sharp, hr_np, _, hdone_llbc, hrel₁_sharp, hmem⟩
-  · obtain ⟨res_pl₀, heval_pl₀, hres_rel⟩ := stepEvalStmt_llbc_to_pl hrel_pl hdiv_llbc
-    have heq := LeanDev.PL.StepEvalStmt.deterministic heval_pl heval_pl₀
-    subst heq
-    cases hres_rel with
-    | div => exact Or.inl ⟨rfl, hdiv_llbc⟩
-  · obtain ⟨res_pl₀, heval_pl₀, hres_rel⟩ := stepEvalStmt_llbc_to_pl hrel_pl hpanic_llbc
-    have heq := LeanDev.PL.StepEvalStmt.deterministic heval_pl heval_pl₀
-    subst heq
-    cases hres_rel with
-    | @done _ Ω₁_pl _ hrel₁_pl =>
-      exact Or.inr (Or.inl ⟨Ω₁_pl, Ω₁_llbc, rfl, hrel₁_pl, hpanic_llbc⟩)
-  · obtain ⟨res_pl₀, heval_pl₀, hres_rel⟩ := stepEvalStmt_llbc_to_pl hrel_pl hdone_llbc
-    have heq := LeanDev.PL.StepEvalStmt.deterministic heval_pl heval_pl₀
-    subst heq
-    cases hres_rel with
-    | @done _ Ω₁_pl _ hrel₁_pl =>
-      exact Or.inr (Or.inr ⟨r, Ω₁_pl, Ω₁_llbc, Ω₁_sharp, hr_np, rfl, hrel₁_pl, hdone_llbc, hrel₁_sharp, hmem⟩)
+    (heval_sharp : SymEvalStmt (compileProg prog) Ω_sharp (compileStmt s) S) :
+    (∀ n, SimStepOutcome (compileProg prog) n (compileState Ω_llbc) (compileStmt s) S) ∧
+    (∀ n res_llbc,
+      LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s res_llbc →
+      (∃ res_pl,
+        LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
+          (LeanDev.PL.compileLLBCToPLStmt s) res_pl ∧
+        PLLLBCStepResultRel res_pl res_llbc) ∧
+      (∀ res_pl,
+        LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
+          (LeanDev.PL.compileLLBCToPLStmt s) res_pl →
+        PLLLBCStepResultRel res_pl res_llbc)) :=
+  ⟨fun n => forward_simulation_llbcSharp_to_llbc hbc (compileState_isConcrete Ω_llbc) hrel_sharp heval_sharp n,
+    fun _ _ heval_llbc => bisimulation_llbc_pl hrel_pl heval_llbc⟩
+
+/-- Unconditional adequacy of `BorrowChecks` for any function `fd ∈ prog`. -/
+theorem adequacy_of_borrowChecks
+    {prog : LeanDev.LLBC.Prog} {fd : LeanDev.LLBC.FunDecl}
+    (hbc : ∀ fd' ∈ compileProg prog, BorrowChecks (compileProg prog) fd')
+    (hfd : fd ∈ prog) :
+    ∃ absIds A_ext paramVals Ω₀ S,
+      InitSym (compileFunDecl fd) absIds A_ext paramVals Ω₀ ∧
+      SymEvalStmt (compileProg prog) Ω₀ (compileStmt fd.body) S ∧
+      ∀ {Ω_pl : LeanDev.PL.State} {Ω_llbc : LeanDev.LLBC.State},
+        PLLLBCRel Ω_pl Ω_llbc →
+        StateRel (compileState Ω_llbc) Ω₀ →
+        (∀ n, SimStepOutcome (compileProg prog) n (compileState Ω_llbc) (compileStmt fd.body) S) ∧
+        (∀ n res_llbc,
+          LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc fd.body res_llbc →
+          (∃ res_pl,
+            LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
+              (LeanDev.PL.compileLLBCToPLStmt fd.body) res_pl ∧
+            PLLLBCStepResultRel res_pl res_llbc) ∧
+          (∀ res_pl,
+            LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
+              (LeanDev.PL.compileLLBCToPLStmt fd.body) res_pl →
+            PLLLBCStepResultRel res_pl res_llbc)) := by
+  have hmem : compileFunDecl fd ∈ compileProg prog := List.mem_map.mpr ⟨fd, hfd, rfl⟩
+  obtain ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval_body, _⟩ := hbc (compileFunDecl fd) hmem
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval_body,
+    fun hrel_pl hrel_sharp => adequacy_of_symEvalStmt hbc hrel_pl hrel_sharp heval_body⟩
+
+/-- Unconditional adequacy of `BorrowChecks` for a single-function program `[fd]`. -/
+theorem adequacy_of_borrowChecks_singleton
+    {fd : LeanDev.LLBC.FunDecl}
+    (hbc : BorrowChecks (compileProg [fd]) (compileFunDecl fd)) :
+    ∃ absIds A_ext paramVals Ω₀ S,
+      InitSym (compileFunDecl fd) absIds A_ext paramVals Ω₀ ∧
+      SymEvalStmt (compileProg [fd]) Ω₀ (compileStmt fd.body) S ∧
+      ∀ {Ω_pl : LeanDev.PL.State} {Ω_llbc : LeanDev.LLBC.State},
+        PLLLBCRel Ω_pl Ω_llbc →
+        StateRel (compileState Ω_llbc) Ω₀ →
+        (∀ n, SimStepOutcome (compileProg [fd]) n (compileState Ω_llbc) (compileStmt fd.body) S) ∧
+        (∀ n res_llbc,
+          LeanDev.LLBC.StepEvalStmt .llbc [fd] n Ω_llbc fd.body res_llbc →
+          (∃ res_pl,
+            LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg [fd]) n Ω_pl
+              (LeanDev.PL.compileLLBCToPLStmt fd.body) res_pl ∧
+            PLLLBCStepResultRel res_pl res_llbc) ∧
+          (∀ res_pl,
+            LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg [fd]) n Ω_pl
+              (LeanDev.PL.compileLLBCToPLStmt fd.body) res_pl →
+            PLLLBCStepResultRel res_pl res_llbc)) := by
+  apply adequacy_of_borrowChecks (prog := [fd]) (fd := fd) _ (List.mem_singleton.mpr rfl)
+  intro fd' hmem
+  simp only [compileProg, List.map_cons, List.map_nil, List.mem_singleton] at hmem
+  subst hmem
+  exact hbc
 
 end LeanDev.LLBCSharp

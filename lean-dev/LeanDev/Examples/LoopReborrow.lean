@@ -46,6 +46,15 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [mainDecl]
 
+theorem mainDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl mainDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+
+theorem prog_adequacy : LLBCSharp.ProgAdequate prog :=
+  LLBCSharp.progAdequate_singleton mainDecl_borrowChecks
+
+#print axioms prog_adequacy
+
 def example_loop_reborrow : IO Unit := printExample "loop_reborrow" prog
 
 #eval example_loop_reborrow

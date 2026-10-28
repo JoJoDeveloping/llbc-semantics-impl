@@ -53,4 +53,43 @@ def runAllExamples : IO Unit := do
   example_branch_join
   example_loop_reborrow
 
+#eval runAllExamples
+
+/-- Combined adequacy theorem across all 16 example programs. -/
+theorem all_examples_adequate :
+    LLBCSharp.ProgAdequate Example1.prog ∧
+    LLBCSharp.ProgAdequate ExampleNestedBor1.prog ∧
+    LLBCSharp.ProgAdequate ExampleNestedBor2.prog ∧
+    LLBCSharp.ProgAdequate ExampleSelfRefBor.prog ∧
+    LLBCSharp.ProgAdequate RefIncr.prog ∧
+    LLBCSharp.ProgAdequate Choose.prog ∧
+    LLBCSharp.ProgAdequate CallChoose.prog ∧
+    LLBCSharp.ProgAdequate NestedMutBor.prog ∧
+    LLBCSharp.ProgAdequate SharedBorrows.prog ∧
+    LLBCSharp.ProgAdequate SharedBorrowMutate.prog ∧
+    LLBCSharp.ProgAdequate OptionMatch.prog ∧
+    LLBCSharp.ProgAdequate Swap.prog ∧
+    LLBCSharp.ProgAdequate PreciseReborrowShr.prog ∧
+    LLBCSharp.ProgAdequate PreciseReborrowMut.prog ∧
+    LLBCSharp.ProgAdequate BranchJoin.prog ∧
+    LLBCSharp.ProgAdequate LoopReborrow.prog :=
+  ⟨Example1.prog_adequacy,
+   ExampleNestedBor1.prog_adequacy,
+   ExampleNestedBor2.prog_adequacy,
+   ExampleSelfRefBor.prog_adequacy,
+   RefIncr.prog_adequacy,
+   Choose.prog_adequacy,
+   CallChoose.prog_adequacy,
+   NestedMutBor.prog_adequacy,
+   SharedBorrows.prog_adequacy,
+   SharedBorrowMutate.prog_adequacy,
+   OptionMatch.prog_adequacy,
+   Swap.prog_adequacy,
+   PreciseReborrowShr.prog_adequacy,
+   PreciseReborrowMut.prog_adequacy,
+   BranchJoin.prog_adequacy,
+   LoopReborrow.prog_adequacy⟩
+
+#print axioms all_examples_adequate
+
 end LeanDev.LLBC

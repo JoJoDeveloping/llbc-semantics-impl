@@ -65,6 +65,19 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [refIncrDecl, mainDecl]
 
+theorem refIncrDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl refIncrDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksOneRefMutUnit
+
+theorem mainDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl mainDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+
+theorem prog_adequacy : LLBCSharp.ProgAdequate prog :=
+  LLBCSharp.progAdequate_pair refIncrDecl_borrowChecks mainDecl_borrowChecks
+
+#print axioms prog_adequacy
+
 def example_ref_incr : IO Unit := printExample "ref_incr" prog
 
 #eval example_ref_incr

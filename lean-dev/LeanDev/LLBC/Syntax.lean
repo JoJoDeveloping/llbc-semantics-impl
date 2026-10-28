@@ -77,10 +77,7 @@ def sizeof : Ty → Nat
   | .sum τ₀ τ₁ => 1 + max τ₀.sizeof τ₁.sizeof
 
 theorem sizeof_pos (τ : Ty) : 1 ≤ τ.sizeof := by
-  induction τ with
-  | bool | int | unit | ref _ _ | refMut _ _ => simp [sizeof]
-  | pair τ₀ τ₁ ih₀ ih₁ => simp only [sizeof]; omega
-  | sum τ₀ τ₁ _ _ => simp only [sizeof]; omega
+  induction τ <;> simp [sizeof] <;> omega
 
 /-- Cell offset of the second component of a pair type (`sizeof(τ₀)` for `τ₀ × τ₁`). -/
 def fstSize : Ty → Nat
@@ -251,16 +248,12 @@ def Place.renameVars (ren : Var → Var) : Place → Place
 @[simp]
 theorem Place.ty_renameVars (ren : Var → Var) (p : Place) :
     (p.renameVars ren).ty = p.ty := by
-  induction p with
-  | var _ _ => rfl
-  | deref _ ih | proj _ _ ih => simp [Place.renameVars, Place.ty, ih]
+  induction p <;> simp_all [Place.renameVars, Place.ty]
 
 @[simp]
 theorem Place.renameVars_id (p : Place) :
     p.renameVars (fun x => x) = p := by
-  induction p with
-  | var _ _ => rfl
-  | deref _ ih | proj _ _ ih => simp [Place.renameVars, ih]
+  induction p <;> simp_all [Place.renameVars]
 
 /-- Rename program variables in an `Operand`. -/
 def Operand.renameVars (ren : Var → Var) : Operand → Operand
@@ -274,10 +267,7 @@ def Operand.renameVars (ren : Var → Var) : Operand → Operand
 @[simp]
 theorem Operand.renameVars_id (op : Operand) :
     op.renameVars (fun x => x) = op := by
-  induction op with
-  | move _ | copy _ | lit _ => simp [Operand.renameVars]
-  | left _ _ ih | right _ _ ih => simp [Operand.renameVars, ih]
-  | pair _ _ ih₀ ih₁ => simp [Operand.renameVars, ih₀, ih₁]
+  induction op <;> simp_all [Operand.renameVars]
 
 /-- Rename program variables in an `Rval`. -/
 def Rval.renameVars (ren : Var → Var) : Rval → Rval
@@ -313,17 +303,9 @@ def Stmt.renameVars (ren : Var → Var) : Stmt → Stmt
 @[simp]
 theorem Stmt.renameVars_id (s : Stmt) :
     s.renameVars (fun x => x) = s := by
-  induction s with
-  | skip | ret | panic | brk _ | cont _ => rfl
-  | assign _ _ | output _ => simp [Stmt.renameVars]
-  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
-    simp [Stmt.renameVars, ih₀, ih₁]
-  | loop _ ih => simp [Stmt.renameVars, ih]
-  | call _ _ args =>
-    simp only [Stmt.renameVars, Place.renameVars_id, call.injEq, true_and]
-    induction args with
-    | nil => rfl
-    | cons a as ih => simp [ih]
+  induction s <;> simp_all [Stmt.renameVars]
+  rename_i args
+  induction args <;> simp_all
 
 /-- Rename all declared variables (`params`, `locals`, `retVar`) and body occurrences in `fd`. -/
 def FunDecl.renameVars (ren : Var → Var) (fd : FunDecl) : FunDecl :=
@@ -416,12 +398,7 @@ def sizeof : Val → Nat
   | .loanShr _ v | .loc _ v => v.sizeof
 
 theorem sizeof_pos (v : Val) : 1 ≤ v.sizeof := by
-  induction v with
-  | lit _ | borrowMut _ _ | borrowShr _ | borrowRes _ | ptr _ => simp [sizeof]
-  | bot τ | loanMut _ τ => exact τ.sizeof_pos
-  | pair v₀ v₁ ih₀ ih₁ => simp only [sizeof]; omega
-  | left v τ₁ _ | right v τ₀ _ => simp only [sizeof]; omega
-  | loanShr _ v ih | loc _ v ih => exact ih
+  induction v <;> simp [sizeof, Ty.sizeof_pos] <;> omega
 
 /-- Pure LLBC value: contains no `loc` or `ptr`. -/
 def isLLBC : Val → Bool

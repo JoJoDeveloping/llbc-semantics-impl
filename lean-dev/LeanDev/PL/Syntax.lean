@@ -30,18 +30,9 @@ namespace Addr
 def shift (a : Addr) (k : Nat) : Addr :=
   { a with offset := a.offset + k }
 
-@[simp]
-theorem shift_blockId (a : Addr) (k : Nat) :
-    (a.shift k).blockId = a.blockId := rfl
-
-@[simp]
-theorem shift_offset (a : Addr) (k : Nat) :
-    (a.shift k).offset = a.offset + k := rfl
-
-@[simp]
-theorem shift_zero (a : Addr) :
-    a.shift 0 = a := by
-  cases a; simp [shift]
+@[simp] theorem shift_blockId (a : Addr) (k : Nat) : (a.shift k).blockId = a.blockId := rfl
+@[simp] theorem shift_offset (a : Addr) (k : Nat) : (a.shift k).offset = a.offset + k := rfl
+@[simp] theorem shift_zero (a : Addr) : a.shift 0 = a := by cases a; simp [shift]
 
 theorem shift_shift (a : Addr) (k₁ k₂ : Nat) :
     (a.shift k₁).shift k₂ = a.shift (k₁ + k₂) := by
@@ -49,81 +40,33 @@ theorem shift_shift (a : Addr) (k₁ k₂ : Nat) :
 
 end Addr
 
-/-- Types in `PL` (`τ` in Figure 26 of arXiv:2404.02680). -/
-inductive Ty where
-  | bool
-  | int
-  | unit
-  | pair (τ₀ τ₁ : Ty)
-  | sum (τ₀ τ₁ : Ty)
-  | ptr (τ : Ty)
-  deriving DecidableEq, Repr, Inhabited
-
-namespace Ty
-
-/-- Size of a `PL` type in low-level memory cells (`sizeof` in Figure 26 of arXiv:2404.02680).
-    Scalar literals (including `()`) and pointers occupy 1 cell;
-    pairs occupy `sizeof(τ₀) + sizeof(τ₁)` cells; sums occupy `1 + max (sizeof τ₀) (sizeof τ₁)` cells. -/
-def sizeof : Ty → Nat
-  | .bool | .int | .unit | .ptr _ => 1
-  | .pair τ₀ τ₁ => τ₀.sizeof + τ₁.sizeof
-  | .sum τ₀ τ₁ => 1 + max τ₀.sizeof τ₁.sizeof
-
-theorem sizeof_pos (τ : Ty) : 1 ≤ τ.sizeof := by
-  induction τ with
-  | bool | int | unit | ptr _ => simp [sizeof]
-  | pair τ₀ τ₁ ih₀ ih₁ => simp only [sizeof]; omega
-  | sum τ₀ τ₁ _ _ => simp only [sizeof]; omega
-
-/-- Pointee type of a pointer type. -/
-def derefTy : Ty → Ty
-  | .ptr τ => τ
-  | τ => τ
-
-end Ty
-
-/-- Places in `PL` (`p ::= x : τ | *p | (p + offset) : τ`). -/
+/-- Places in `PL` (`p ::= x | *p | p + offset`). -/
 inductive Place where
-  | var (x : Var) (τ : Ty := .int)
+  | var (x : Var)
   | deref (p : Place)
-  | proj (p : Place) (offset : Offset) (τ : Ty := .int)
+  | proj (p : Place) (offset : Offset)
   deriving DecidableEq, Repr, Inhabited
 
-namespace Place
-
-/-- Type of a place `p`, derived from the root variable's type and projection path. -/
-def ty : Place → Ty
-  | .var _ τ => τ
-  | .deref p => p.ty.derefTy
-  | .proj _ _ τ => τ
-
-@[simp] theorem ty_var (x : Var) (τ : Ty) : (Place.var x τ).ty = τ := rfl
-@[simp] theorem ty_deref (p : Place) : (Place.deref p).ty = p.ty.derefTy := rfl
-@[simp] theorem ty_proj (p : Place) (off : Offset) (τ : Ty) : (Place.proj p off τ).ty = τ := rfl
-
-end Place
-
-/-- Literal constants (`true | false | () | n`). -/
+/-- Literal constants (`() | n`). Booleans are represented as integers (`0` for `false`, `1` for `true`). -/
 inductive Lit where
-  | bool (b : Bool)
   | int (n : Int)
   | unit
   deriving DecidableEq, Repr, Inhabited
 
-/-- Operands (`op ::= move p | copy p | true | false | () | n | Left op | Right op | (op₀, op₁)`).
-    `left` and `right` carry the sibling branch type (`τ₁` and `τ₀`, respectively) so that the
-    resulting sum value can be padded with `.bot` cells to `1 + max (sizeof τ₀) (sizeof τ₁)`. -/
+/-- Operands (`op ::= copy p [sz] | true | false | () | n | Left op [sz₁] | Right op [sz₀] | (op₀, op₁)`).
+    `copy` carries the slice size `sz` to read.
+    `left` and `right` carry the sibling branch payload size (`sz₁` and `sz₀`, respectively) so that the
+    resulting sum value can be padded with `.bot` cells to `1 + max payload_sz sibling_sz`. -/
 inductive Operand where
-  | move (p : Place)
-  | copy (p : Place)
+  | copy (p : Place) (sz : Nat := 1)
   | lit (l : Lit)
-  | left (op : Operand) (τ₁ : Ty := .unit)
-  | right (op : Operand) (τ₀ : Ty := .unit)
+  | left (op : Operand) (sz₁ : Nat := 1)
+  | right (op : Operand) (sz₀ : Nat := 1)
   | pair (op₀ op₁ : Operand)
   deriving DecidableEq, Repr, Inhabited
 
-@[match_pattern] abbrev Operand.true : Operand := .lit (.bool Bool.true)
-@[match_pattern] abbrev Operand.false : Operand := .lit (.bool Bool.false)
+@[match_pattern] abbrev Operand.true : Operand := .lit (.int 1)
+@[match_pattern] abbrev Operand.false : Operand := .lit (.int 0)
 @[match_pattern] abbrev Operand.unit : Operand := .lit .unit
 @[match_pattern] abbrev Operand.int (n : Int) : Operand := .lit (.int n)
 
@@ -159,7 +102,6 @@ inductive Stmt where
   | seq (s₀ s₁ : Stmt)
   | assign (p : Place) (rv : Rval)
   | ite (cond : Operand) (s₀ s₁ : Stmt)
-  | matchSum (p : Place) (s₀ s₁ : Stmt)
   | output (p : Place)
   | ret
   | panic
@@ -172,10 +114,10 @@ inductive Stmt where
 /-- Top-level function declaration in `PL`. -/
 structure FunDecl where
   name : FunName
-  params : List (Var × Ty)
-  locals : List (Var × Ty)
+  params : List Var
+  locals : List (Var × Nat)
   retVar : Var
-  retTy : Ty
+  retSz : Nat := 1
   body : Stmt
   deriving DecidableEq, Repr, Inhabited
 
@@ -194,65 +136,40 @@ def shiftVar (k : Nat) (x : Var) : Var :=
   | 0 => x
   | k + 1 => String.ofList (List.replicate (k + 1) '$' ++ x.toList)
 
-@[simp]
-theorem shiftVar_zero (x : Var) : shiftVar 0 x = x := rfl
+@[simp] theorem shiftVar_zero (x : Var) : shiftVar 0 x = x := rfl
 
-@[simp]
-theorem shiftVar_toList (k : Nat) (x : Var) :
+@[simp] theorem shiftVar_toList (k : Nat) (x : Var) :
     (shiftVar k x).toList = List.replicate k '$' ++ x.toList := by
   cases k <;> simp [shiftVar]
 
-@[simp]
-theorem shiftVar_length (k : Nat) (x : Var) :
+@[simp] theorem shiftVar_length (k : Nat) (x : Var) :
     (shiftVar k x).toList.length = k + x.toList.length := by
   rw [shiftVar_toList, List.length_append, List.length_replicate]
 
 theorem shiftVar_inj (k : Nat) {x y : Var} :
     shiftVar k x = shiftVar k y ↔ x = y := by
-  constructor
-  · intro h
-    have hlist : (shiftVar k x).toList = (shiftVar k y).toList := congrArg String.toList h
-    rw [shiftVar_toList, shiftVar_toList, List.append_cancel_left_eq] at hlist
-    exact String.ext_iff.mpr hlist
-  · intro h; subst h; rfl
+  refine ⟨fun h => String.ext_iff.mpr ?_, fun h => h ▸ rfl⟩
+  simpa using congrArg String.toList h
 
 /-- Rename program variables in a `PL.Place`. -/
 def Place.renameVars (ren : Var → Var) : Place → Place
-  | .var x τ => .var (ren x) τ
+  | .var x => .var (ren x)
   | .deref p => .deref (p.renameVars ren)
-  | .proj p off τ => .proj (p.renameVars ren) off τ
+  | .proj p off => .proj (p.renameVars ren) off
 
-@[simp]
-theorem Place.ty_renameVars (ren : Var → Var) (p : Place) :
-    (p.renameVars ren).ty = p.ty := by
-  induction p with
-  | var _ _ => rfl
-  | deref _ ih => simp [Place.renameVars, Place.ty, ih]
-  | proj _ _ _ => rfl
-
-@[simp]
-theorem Place.renameVars_id (p : Place) :
-    p.renameVars (fun x => x) = p := by
-  induction p with
-  | var _ _ => rfl
-  | deref _ ih | proj _ _ _ ih => simp [Place.renameVars, ih]
+@[simp] theorem Place.renameVars_id (p : Place) : p.renameVars (fun x => x) = p := by
+  induction p <;> simp_all [Place.renameVars]
 
 /-- Rename program variables in a `PL.Operand`. -/
 def Operand.renameVars (ren : Var → Var) : Operand → Operand
-  | .move p => .move (p.renameVars ren)
-  | .copy p => .copy (p.renameVars ren)
+  | .copy p sz => .copy (p.renameVars ren) sz
   | .lit l => .lit l
-  | .left op τ₁ => .left (op.renameVars ren) τ₁
-  | .right op τ₀ => .right (op.renameVars ren) τ₀
+  | .left op sz₁ => .left (op.renameVars ren) sz₁
+  | .right op sz₀ => .right (op.renameVars ren) sz₀
   | .pair op₀ op₁ => .pair (op₀.renameVars ren) (op₁.renameVars ren)
 
-@[simp]
-theorem Operand.renameVars_id (op : Operand) :
-    op.renameVars (fun x => x) = op := by
-  induction op with
-  | move _ | copy _ | lit _ => simp [Operand.renameVars]
-  | left _ _ ih | right _ _ ih => simp [Operand.renameVars, ih]
-  | pair _ _ ih₀ ih₁ => simp [Operand.renameVars, ih₀, ih₁]
+@[simp] theorem Operand.renameVars_id (op : Operand) : op.renameVars (fun x => x) = op := by
+  induction op <;> simp_all [Operand.renameVars]
 
 /-- Rename program variables in a `PL.Rval`. -/
 def Rval.renameVars (ren : Var → Var) : Rval → Rval
@@ -261,9 +178,7 @@ def Rval.renameVars (ren : Var → Var) : Rval → Rval
   | .binop bop o₀ o₁ => .binop bop (o₀.renameVars ren) (o₁.renameVars ren)
   | .rawPtr p => .rawPtr (p.renameVars ren)
 
-@[simp]
-theorem Rval.renameVars_id (rv : Rval) :
-    rv.renameVars (fun x => x) = rv := by
+@[simp] theorem Rval.renameVars_id (rv : Rval) : rv.renameVars (fun x => x) = rv := by
   cases rv <;> simp [Rval.renameVars]
 
 /-- Rename program variables in a `PL.Stmt`. -/
@@ -272,7 +187,6 @@ def Stmt.renameVars (ren : Var → Var) : Stmt → Stmt
   | .seq s₀ s₁ => .seq (s₀.renameVars ren) (s₁.renameVars ren)
   | .assign p rv => .assign (p.renameVars ren) (rv.renameVars ren)
   | .ite cond s₀ s₁ => .ite (cond.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
-  | .matchSum p s₀ s₁ => .matchSum (p.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
   | .output p => .output (p.renameVars ren)
   | .ret => .ret
   | .panic => .panic
@@ -282,34 +196,21 @@ def Stmt.renameVars (ren : Var → Var) : Stmt → Stmt
   | .call dest fnName args =>
     .call (dest.renameVars ren) fnName (args.map (Operand.renameVars ren))
 
-@[simp]
-theorem Stmt.renameVars_id (s : Stmt) :
-    s.renameVars (fun x => x) = s := by
+@[simp] theorem Stmt.renameVars_id (s : Stmt) : s.renameVars (fun x => x) = s := by
   induction s with
-  | skip | ret | panic | brk _ | cont _ => rfl
-  | assign _ _ | output _ => simp [Stmt.renameVars]
-  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
-    simp [Stmt.renameVars, ih₀, ih₁]
-  | loop _ ih => simp [Stmt.renameVars, ih]
-  | call _ _ args =>
-    simp only [Stmt.renameVars, Place.renameVars_id, call.injEq, true_and]
-    induction args with
-    | nil => rfl
-    | cons a as ih => simp [ih]
+  | call _ _ args => simp only [Stmt.renameVars, Place.renameVars_id, call.injEq, true_and]; induction args <;> simp_all
+  | _ => simp_all [Stmt.renameVars]
 
 /-- Rename all declared variables (`params`, `locals`, `retVar`) and body occurrences in `fd`. -/
 def FunDecl.renameVars (ren : Var → Var) (fd : FunDecl) : FunDecl :=
   { fd with
-    params := fd.params.map (fun (x, τ) => (ren x, τ))
-    locals := fd.locals.map (fun (x, τ) => (ren x, τ))
+    params := fd.params.map ren
+    locals := fd.locals.map (fun (x, sz) => (ren x, sz))
     retVar := ren fd.retVar
     body := fd.body.renameVars ren }
 
-@[simp]
-theorem FunDecl.renameVars_id (fd : FunDecl) :
-    fd.renameVars (fun x => x) = fd := by
-  cases fd
-  simp [FunDecl.renameVars]
+@[simp] theorem FunDecl.renameVars_id (fd : FunDecl) : fd.renameVars (fun x => x) = fd := by
+  cases fd; simp [FunDecl.renameVars]
 
 /-- Shift all variables in `fd` by `k` (identity when `k = 0`). -/
 def FunDecl.shiftVars (k : Nat) (fd : FunDecl) : FunDecl :=
@@ -317,26 +218,21 @@ def FunDecl.shiftVars (k : Nat) (fd : FunDecl) : FunDecl :=
   | 0 => fd
   | k + 1 => fd.renameVars (shiftVar (k + 1))
 
-@[simp]
-theorem FunDecl.shiftVars_zero (fd : FunDecl) : fd.shiftVars 0 = fd := rfl
+@[simp] theorem FunDecl.shiftVars_zero (fd : FunDecl) : fd.shiftVars 0 = fd := rfl
 
 theorem FunDecl.shiftVars_eq_renameVars (k : Nat) (fd : FunDecl) :
     fd.shiftVars k = fd.renameVars (shiftVar k) := by
-  cases k with
-  | zero => exact (FunDecl.renameVars_id fd).symm
-  | succ k => rfl
+  cases k with | zero => exact (FunDecl.renameVars_id fd).symm | succ _ => rfl
 
-@[simp] theorem FunDecl.shiftVars_name (k : Nat) (fd : FunDecl) : (fd.shiftVars k).name = fd.name := by
-  cases k <;> rfl
-@[simp] theorem FunDecl.shiftVars_retTy (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retTy = fd.retTy := by
-  cases k <;> rfl
+@[simp] theorem FunDecl.shiftVars_name (k : Nat) (fd : FunDecl) : (fd.shiftVars k).name = fd.name := by cases k <;> rfl
+@[simp] theorem FunDecl.shiftVars_retSz (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retSz = fd.retSz := by cases k <;> rfl
 theorem FunDecl.shiftVars_retVar (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retVar = shiftVar k fd.retVar := by
   rw [FunDecl.shiftVars_eq_renameVars]; rfl
 theorem FunDecl.shiftVars_params (k : Nat) (fd : FunDecl) :
-    (fd.shiftVars k).params = fd.params.map (fun (x, τ) => (shiftVar k x, τ)) := by
+    (fd.shiftVars k).params = fd.params.map (shiftVar k) := by
   rw [FunDecl.shiftVars_eq_renameVars]; rfl
 theorem FunDecl.shiftVars_locals (k : Nat) (fd : FunDecl) :
-    (fd.shiftVars k).locals = fd.locals.map (fun (x, τ) => (shiftVar k x, τ)) := by
+    (fd.shiftVars k).locals = fd.locals.map (fun (x, sz) => (shiftVar k x, sz)) := by
   rw [FunDecl.shiftVars_eq_renameVars]; rfl
 theorem FunDecl.shiftVars_body (k : Nat) (fd : FunDecl) :
     (fd.shiftVars k).body = fd.body.renameVars (shiftVar k) := by
@@ -354,17 +250,16 @@ inductive Outcome where
 /-! ## `PL` Cells, Flat Cell Arrays (`PLVal := List Cell`), Slices, and Refinement (`≤`) -/
 
 /-- Atomic memory cell in `PL` (`cell ∈ Cell`, Figure 25 of arXiv:2404.02680):
-    either a literal constant, a sum tag (`false` = `Left`/`0`, `true` = `Right`/`1`),
+    either a literal constant (including boolean sum tags `Cell.false` for `Left`/`0` and `Cell.true` for `Right`/`1`),
     a concrete pointer address `ptr addr`, or uninitialized/poison `bot` (`⊥`). -/
 inductive Cell where
   | lit (l : Lit)
-  | tag (isRight : Bool)
   | ptr (addr : Addr)
   | bot
   deriving DecidableEq, Repr, Inhabited
 
-@[match_pattern] abbrev Cell.true : Cell := .lit (.bool Bool.true)
-@[match_pattern] abbrev Cell.false : Cell := .lit (.bool Bool.false)
+@[match_pattern] abbrev Cell.true : Cell := .lit (.int 1)
+@[match_pattern] abbrev Cell.false : Cell := .lit (.int 0)
 @[match_pattern] abbrev Cell.unit : Cell := .lit .unit
 @[match_pattern] abbrev Cell.int (n : Int) : Cell := .lit (.int n)
 
@@ -372,8 +267,8 @@ inductive Cell where
 abbrev PLVal := List Cell
 abbrev Val := PLVal
 
-@[match_pattern] abbrev PLVal.true : PLVal := [.lit (.bool Bool.true)]
-@[match_pattern] abbrev PLVal.false : PLVal := [.lit (.bool Bool.false)]
+@[match_pattern] abbrev PLVal.true : PLVal := [.lit (.int 1)]
+@[match_pattern] abbrev PLVal.false : PLVal := [.lit (.int 0)]
 @[match_pattern] abbrev PLVal.unit : PLVal := [.lit .unit]
 @[match_pattern] abbrev PLVal.int (n : Int) : PLVal := [.lit (.int n)]
 
@@ -393,19 +288,13 @@ inductive le : Cell → Cell → Prop where
 attribute [refl] le.refl
 
 theorem le.trans {c₁ c₂ c₃ : Cell} (h₁ : c₁.le c₂) (h₂ : c₂.le c₃) : c₁.le c₃ := by
-  cases h₂ with
-  | bot => exact .bot c₁
-  | refl => exact h₁
+  cases h₂ with | bot => exact .bot c₁ | refl => exact h₁
 
 theorem le_eq_of_ne_bot {c₁ c₂ : Cell} (hle : c₁.le c₂) (hne : c₂ ≠ .bot) : c₁ = c₂ := by
-  cases hle with
-  | bot => exact False.elim (hne rfl)
-  | refl => rfl
+  cases hle with | bot => exact absurd rfl hne | refl => rfl
 
 theorem le_eq_of_noBot {c₁ c₂ : Cell} (hle : c₁.le c₂) (hno : c₂.noBot = Bool.true) : c₁ = c₂ := by
-  cases hle with
-  | bot => simp [noBot] at hno
-  | refl => rfl
+  cases hle <;> simp_all [noBot]
 
 end Cell
 
@@ -424,18 +313,13 @@ def le (v₁ v₂ : PLVal) : Prop :=
 theorem le.refl (v : PLVal) : PLVal.le v v := by
   induction v with
   | nil => exact .nil
-  | cons c cs ih => exact .cons (Cell.le.refl c) ih
+  | cons c _ ih => exact .cons (.refl c) ih
 
 theorem le.trans {v₁ v₂ v₃ : PLVal} (h₁ : PLVal.le v₁ v₂) (h₂ : PLVal.le v₂ v₃) :
     PLVal.le v₁ v₃ := by
   induction h₁ generalizing v₃ with
-  | nil =>
-    cases h₂
-    exact .nil
-  | cons hc hcs ih =>
-    cases h₂ with
-    | cons hc₂ hcs₂ =>
-      exact .cons (hc.trans hc₂) (ih hcs₂)
+  | nil => cases h₂; exact .nil
+  | cons hc _ ih => cases h₂ with | cons hc₂ hcs₂ => exact .cons (hc.trans hc₂) (ih hcs₂)
 
 theorem le.length_eq {v₁ v₂ : PLVal} (h : PLVal.le v₁ v₂) : v₁.length = v₂.length :=
   List.Forall₂.length_eq h
@@ -449,34 +333,27 @@ theorem le.append {a₁ a₂ b₁ b₂ : PLVal}
 
 theorem le_replicate_bot {v : PLVal} {n : Nat} (hlen : v.length = n) :
     PLVal.le v (List.replicate n .bot) := by
-  subst hlen
-  induction v with
+  subst hlen; induction v with
   | nil => exact .nil
-  | cons c cs ih => exact .cons (.bot c) ih
+  | cons c _ ih => exact .cons (.bot c) ih
 
 theorem le_eq_of_noBot {v₁ v₂ : PLVal} (hle : PLVal.le v₁ v₂) (hno : noBot v₂ = Bool.true) :
     v₁ = v₂ := by
   induction hle with
   | nil => rfl
-  | cons hc hcs ih =>
+  | cons hc _ ih =>
     simp only [noBot, List.all_cons, Bool.and_eq_true] at hno
     rw [Cell.le_eq_of_noBot hc hno.1, ih hno.2]
 
 theorem le_singleton_of_ne_bot {v : PLVal} {c : Cell}
     (hle : PLVal.le v [c]) (hne : c ≠ .bot) :
     v = [c] := by
-  cases hle with
-  | cons hc hnil =>
-    cases hnil
-    rw [Cell.le_eq_of_ne_bot hc hne]
+  cases hle with | cons hc hnil => cases hnil; rw [Cell.le_eq_of_ne_bot hc hne]
 
 theorem le_cons_of_ne_bot {v w : PLVal} {c : Cell}
     (hle : PLVal.le v (c :: w)) (hne : c ≠ .bot) :
     ∃ v', v = c :: v' ∧ PLVal.le v' w := by
-  cases hle with
-  | cons hc hrest =>
-    rw [Cell.le_eq_of_ne_bot hc hne]
-    exact ⟨_, rfl, hrest⟩
+  cases hle with | cons hc hrest => exact ⟨_, by rw [Cell.le_eq_of_ne_bot hc hne], hrest⟩
 
 /-! ### Flat Array Slice Operations (`takeExact`, `getSlice`, `replacePrefix`, `setSlice`) -/
 
@@ -520,44 +397,40 @@ def setSlice (xs : List Cell) (off : Nat) (w : List Cell) : Option PLVal :=
     | x :: xs => (setSlice xs off w).map (x :: ·)
 termination_by structural off
 
-@[simp]
-theorem getSlice_zero (xs : List Cell) (sz : Nat) :
-    getSlice xs 0 sz = takeExact xs sz := rfl
-
-@[simp]
-theorem getSlice_cons_succ (c : Cell) (xs : List Cell) (off sz : Nat) :
+@[simp] theorem getSlice_zero (xs : List Cell) (sz : Nat) : getSlice xs 0 sz = takeExact xs sz := rfl
+@[simp] theorem getSlice_cons_succ (c : Cell) (xs : List Cell) (off sz : Nat) :
     getSlice (c :: xs) (off + 1) sz = getSlice xs off sz := rfl
-
-@[simp]
-theorem setSlice_zero (xs w : List Cell) :
-    setSlice xs 0 w = replacePrefix xs w := rfl
-
-@[simp]
-theorem setSlice_cons_succ (c : Cell) (xs : List Cell) (off : Nat) (w : List Cell) :
+@[simp] theorem setSlice_zero (xs w : List Cell) : setSlice xs 0 w = replacePrefix xs w := rfl
+@[simp] theorem setSlice_cons_succ (c : Cell) (xs : List Cell) (off : Nat) (w : List Cell) :
     setSlice (c :: xs) (off + 1) w = (setSlice xs off w).map (c :: ·) := rfl
 
 theorem takeExact_length {xs v : List Cell} {sz : Nat}
     (h : takeExact xs sz = some v) : v.length = sz := by
   induction sz generalizing xs v with
-  | zero =>
-    cases h
-    rfl
+  | zero => cases h; rfl
   | succ sz ih =>
     cases xs with
     | nil => cases h
-    | cons x xs =>
-      simp only [takeExact, Option.map_eq_some_iff] at h
-      obtain ⟨v', h', rfl⟩ := h
-      simp [ih h']
+    | cons _ xs => obtain ⟨_, h', rfl⟩ := Option.map_eq_some_iff.mp h; simp [ih h']
 
 theorem getSlice_length {xs v : List Cell} {off sz : Nat}
     (h : getSlice xs off sz = some v) : v.length = sz := by
   induction off generalizing xs with
   | zero => exact takeExact_length h
-  | succ off ih =>
-    cases xs with
-    | nil => cases h
-    | cons _ xs => exact ih h
+  | succ off ih => cases xs with | nil => cases h | cons _ xs => exact ih h
+
+theorem getSlice_one_of_cons {xs : List Cell} {off sz : Nat} {c : Cell} {rest : List Cell}
+    (h : getSlice xs off sz = some (c :: rest)) :
+    getSlice xs off 1 = some [c] := by
+  induction off generalizing xs with
+  | zero =>
+    cases sz with
+    | zero => cases h
+    | succ sz =>
+      cases xs with
+      | nil => cases h
+      | cons _ _ => obtain ⟨_, _, ⟨⟩⟩ := Option.map_eq_some_iff.mp h; rfl
+  | succ off ih => cases xs with | nil => cases h | cons _ xs => exact ih h
 
 theorem takeExact_le_length {xs v : List Cell} {sz : Nat}
     (h : takeExact xs sz = some v) : sz ≤ xs.length := by
@@ -566,29 +439,20 @@ theorem takeExact_le_length {xs v : List Cell} {sz : Nat}
   | succ sz ih =>
     cases xs with
     | nil => cases h
-    | cons x xs =>
-      simp only [takeExact, Option.map_eq_some_iff] at h
-      obtain ⟨v', h', rfl⟩ := h
-      exact Nat.succ_le_succ (ih h')
+    | cons _ xs => obtain ⟨_, h', rfl⟩ := Option.map_eq_some_iff.mp h; exact Nat.succ_le_succ (ih h')
 
 theorem getSlice_bounds {xs v : List Cell} {off sz : Nat}
     (h : getSlice xs off sz = some v) : off + sz ≤ xs.length := by
   induction off generalizing xs with
-  | zero =>
-    simpa using takeExact_le_length h
+  | zero => simpa using takeExact_le_length h
   | succ off ih =>
     cases xs with
     | nil => cases h
-    | cons _ xs =>
-      have hle := ih h
-      simp only [List.length_cons]
-      omega
+    | cons _ xs => have := ih h; simp; omega
 
 theorem takeExact_self (v : List Cell) :
     takeExact v v.length = some v := by
-  induction v with
-  | nil => rfl
-  | cons x xs ih => simp [takeExact, ih]
+  induction v <;> simp_all [takeExact]
 
 @[simp]
 theorem getSlice_zero_self (v : List Cell) :
@@ -597,56 +461,26 @@ theorem getSlice_zero_self (v : List Cell) :
 
 theorem takeExact_append_left {a b : List Cell} {sz : Nat} (h : sz ≤ a.length) :
     takeExact (a ++ b) sz = takeExact a sz := by
-  induction a generalizing sz with
-  | nil =>
-    have h0 : sz = 0 := Nat.eq_zero_of_le_zero h
-    subst h0
-    rfl
-  | cons x xs ih =>
-    cases sz with
-    | zero => rfl
-    | succ sz =>
-      simp only [List.length_cons] at h
-      simp [takeExact, ih (Nat.le_of_succ_le_succ h)]
+  induction a generalizing sz <;> cases sz <;> simp_all [takeExact]
 
 theorem getSlice_append_left {a b : List Cell} {off sz : Nat} (h : off + sz ≤ a.length) :
     getSlice (a ++ b) off sz = getSlice a off sz := by
   induction a generalizing off with
   | nil =>
-    have hoff : off = 0 := by simp at h; omega
-    have hsz : sz = 0 := by simp at h; omega
-    subst hoff; subst hsz
+    obtain ⟨rfl, rfl⟩ : off = 0 ∧ sz = 0 := by simpa using h
     rfl
-  | cons x xs ih =>
+  | cons _ _ ih =>
     cases off with
-    | zero =>
-      simp only [Nat.zero_add] at h
-      exact takeExact_append_left h
-    | succ off =>
-      simp only [List.length_cons] at h
-      exact ih (by omega)
+    | zero => exact takeExact_append_left (by simpa using h)
+    | succ off => exact ih (by simp at h; omega)
 
 theorem getSlice_append_right (a b : List Cell) (off sz : Nat) :
     getSlice (a ++ b) (a.length + off) sz = getSlice b off sz := by
-  induction a with
-  | nil => simp
-  | cons x xs ih =>
-    rw [List.cons_append, List.length_cons, Nat.succ_add]
-    exact ih
+  induction a <;> simp_all [Nat.succ_add]
 
 theorem replacePrefix_self (v w : List Cell) (hlen : w.length = v.length) :
     replacePrefix v w = some w := by
-  induction v generalizing w with
-  | nil =>
-    cases w with
-    | nil => rfl
-    | cons _ _ => cases hlen
-  | cons x xs ih =>
-    cases w with
-    | nil => cases hlen
-    | cons c ws =>
-      simp only [List.length_cons, Nat.succ.injEq] at hlen
-      simp [replacePrefix, ih ws hlen]
+  induction v generalizing w <;> cases w <;> simp_all [replacePrefix]
 
 theorem setSlice_zero_self (v w : List Cell) (hlen : w.length = v.length) :
     setSlice v 0 w = some w :=
@@ -655,16 +489,11 @@ theorem setSlice_zero_self (v w : List Cell) (hlen : w.length = v.length) :
 theorem replacePrefix_length {xs w xs' : List Cell}
     (h : replacePrefix xs w = some xs') : xs'.length = xs.length := by
   induction w generalizing xs xs' with
-  | nil =>
-    cases h
-    rfl
-  | cons c ws ih =>
+  | nil => cases h; rfl
+  | cons _ _ ih =>
     cases xs with
     | nil => cases h
-    | cons x xs =>
-      simp only [replacePrefix, Option.map_eq_some_iff] at h
-      obtain ⟨xs'', h', rfl⟩ := h
-      simp [ih h']
+    | cons _ xs => obtain ⟨_, h', rfl⟩ := Option.map_eq_some_iff.mp h; simp [ih h']
 
 theorem setSlice_length {xs w xs' : List Cell} {off : Nat}
     (h : setSlice xs off w = some xs') : xs'.length = xs.length := by
@@ -673,75 +502,54 @@ theorem setSlice_length {xs w xs' : List Cell} {off : Nat}
   | succ off ih =>
     cases xs with
     | nil => cases h
-    | cons x xs =>
-      simp only [setSlice, Option.map_eq_some_iff] at h
-      obtain ⟨xs'', h', rfl⟩ := h
-      simp [ih h']
+    | cons _ xs => obtain ⟨_, h', rfl⟩ := Option.map_eq_some_iff.mp h; simp [ih h']
 
 theorem replacePrefix_append_left {a b w : List Cell} (h : w.length ≤ a.length) :
     replacePrefix (a ++ b) w = (replacePrefix a w).map (· ++ b) := by
   induction a generalizing w with
-  | nil =>
+  | nil => cases w with | nil => rfl | cons _ _ => simp at h
+  | cons _ _ ih =>
     cases w with
     | nil => rfl
-    | cons _ _ => simp at h
-  | cons x xs ih =>
-    cases w with
-    | nil => rfl
-    | cons c ws =>
-      simp only [List.length_cons] at h
-      simp only [ List.cons_append, replacePrefix, ih (Nat.le_of_succ_le_succ h), Option.map_map]
+    | cons _ _ =>
+      simp only [List.cons_append, replacePrefix, ih (Nat.le_of_succ_le_succ h), Option.map_map]
       rfl
 
 theorem setSlice_append_left {a b w : List Cell} {off : Nat} (h : off + w.length ≤ a.length) :
     setSlice (a ++ b) off w = (setSlice a off w).map (· ++ b) := by
   induction a generalizing off with
   | nil =>
-    have hoff : off = 0 := by simp at h; omega
-    subst hoff
-    cases w with
-    | nil => rfl
-    | cons _ _ => simp at h
-  | cons x xs ih =>
+    obtain rfl : off = 0 := by simp at h; omega
+    cases w with | nil => rfl | cons _ _ => simp at h
+  | cons _ _ ih =>
     cases off with
-    | zero =>
-      simp only [Nat.zero_add] at h
-      exact replacePrefix_append_left h
+    | zero => exact replacePrefix_append_left (by simpa using h)
     | succ off =>
-      simp only [List.length_cons] at h
-      simp only [List.cons_append, setSlice, ih (off := off) (by omega), Option.map_map]
+      simp only [List.cons_append, setSlice, ih (off := off) (by simp at h; omega), Option.map_map]
       rfl
 
 theorem setSlice_append_right (a b : List Cell) (off : Nat) (w : List Cell) :
     setSlice (a ++ b) (a.length + off) w = (setSlice b off w).map (a ++ ·) := by
   induction a with
-  | nil =>
-    simp only [List.nil_append, List.length_nil, Nat.zero_add]
-    cases setSlice b off w <;> rfl
-  | cons x xs ih =>
+  | nil => simp only [List.nil_append, List.length_nil, Nat.zero_add]; cases setSlice b off w <;> rfl
+  | cons _ _ ih =>
     rw [List.cons_append, List.length_cons, Nat.succ_add]
-    simp only [setSlice, ih, Option.map_map]
-    rfl
+    simp only [setSlice, ih, Option.map_map]; rfl
 
 theorem replacePrefix_isSome_of_takeExact {xs u w : List Cell} {sz : Nat}
     (htake : takeExact xs sz = some u) (hw : w.length = sz) :
     ∃ xs', replacePrefix xs w = some xs' ∧ takeExact xs' sz = some w := by
   induction sz generalizing xs u w with
-  | zero =>
-    cases w with
-    | nil => exact ⟨xs, rfl, rfl⟩
-    | cons _ _ => cases hw
+  | zero => cases w with | nil => exact ⟨xs, rfl, rfl⟩ | cons _ _ => cases hw
   | succ sz ih =>
     cases xs with
     | nil => cases htake
-    | cons x xs =>
+    | cons _ xs =>
       cases w with
       | nil => cases hw
       | cons c ws =>
-        simp only [takeExact, Option.map_eq_some_iff] at htake
-        obtain ⟨u', htake', rfl⟩ := htake
-        simp only [List.length_cons, Nat.succ.injEq] at hw
-        obtain ⟨xs', hrep, htake''⟩ := ih htake' hw
+        obtain ⟨_, htake', rfl⟩ := Option.map_eq_some_iff.mp htake
+        obtain ⟨xs', hrep, htake''⟩ := ih htake' (Nat.succ.inj hw)
         exact ⟨c :: xs', by simp [replacePrefix, hrep], by simp [takeExact, htake'']⟩
 
 theorem setSlice_isSome_of_getSlice {xs u w : List Cell} {off sz : Nat}
@@ -764,28 +572,24 @@ theorem setSlice_isSome_of_bounds {xs w : List Cell} {off : Nat}
     simp only [Nat.zero_add] at h
     induction w generalizing xs with
     | nil => exact ⟨xs, rfl⟩
-    | cons c ws ihw =>
+    | cons c _ ihw =>
       cases xs with
       | nil => simp at h
-      | cons x xs =>
-        simp only [List.length_cons] at h
+      | cons _ xs =>
         obtain ⟨xs', hrep⟩ := ihw (xs := xs) (Nat.le_of_succ_le_succ h)
-        exact ⟨c :: xs', by simp [setSlice, replacePrefix] at hrep ⊢; exact hrep⟩
+        exact ⟨c :: xs', by simpa [setSlice, replacePrefix] using hrep⟩
   | succ off ih =>
     cases xs with
     | nil => simp at h
     | cons x xs =>
-      simp only [List.length_cons] at h
-      obtain ⟨xs', hset⟩ := ih (xs := xs) (by omega)
+      obtain ⟨xs', hset⟩ := ih (xs := xs) (by simp at h; omega)
       exact ⟨x :: xs', by simp [setSlice, hset]⟩
 
 theorem le_takeExact {xs₁ xs₂ u₂ : PLVal} {sz : Nat}
     (hle : PLVal.le xs₁ xs₂) (htake : takeExact xs₂ sz = some u₂) :
     ∃ u₁, takeExact xs₁ sz = some u₁ ∧ PLVal.le u₁ u₂ := by
   induction sz generalizing xs₁ xs₂ u₂ with
-  | zero =>
-    cases htake
-    exact ⟨[], rfl, .nil⟩
+  | zero => cases htake; exact ⟨[], rfl, .nil⟩
   | succ sz ih =>
     cases hle with
     | nil => cases htake
@@ -800,23 +604,18 @@ theorem le_getSlice {xs₁ xs₂ u₂ : PLVal} {off sz : Nat}
     ∃ u₁, getSlice xs₁ off sz = some u₁ ∧ PLVal.le u₁ u₂ := by
   induction off generalizing xs₁ xs₂ with
   | zero => exact le_takeExact hle hget
-  | succ off ih =>
-    cases hle with
-    | nil => cases hget
-    | cons _ hcs => exact ih hcs hget
+  | succ off ih => cases hle with | nil => cases hget | cons _ hcs => exact ih hcs hget
 
 theorem le_replacePrefix {xs₁ xs₂ w₁ w₂ xs₂' : PLVal}
     (hxs : PLVal.le xs₁ xs₂) (hw : PLVal.le w₁ w₂)
     (hrep : replacePrefix xs₂ w₂ = some xs₂') :
     ∃ xs₁', replacePrefix xs₁ w₁ = some xs₁' ∧ PLVal.le xs₁' xs₂' := by
   induction hw generalizing xs₁ xs₂ xs₂' with
-  | nil =>
-    cases hrep
-    exact ⟨xs₁, rfl, hxs⟩
-  | cons hc hws ih =>
+  | nil => cases hrep; exact ⟨xs₁, rfl, hxs⟩
+  | cons hc _ ih =>
     cases hxs with
     | nil => cases hrep
-    | cons hcx hcxs =>
+    | cons _ hcxs =>
       simp only [replacePrefix, Option.map_eq_some_iff] at hrep
       obtain ⟨xs₂'', hrep', rfl⟩ := hrep
       obtain ⟨xs₁'', hrep₁, hle'⟩ := ih hcxs hrep'
@@ -903,12 +702,10 @@ theorem ext {Ω₁ Ω₂ : State}
   · exact (Iris.Std.LawfulPartialMap.equiv_iff_eq (M := EnvF)).mp henv
   · exact (Iris.Std.LawfulPartialMap.equiv_iff_eq (M := MemF)).mp hmem
 
-@[simp]
-theorem getEnv?_empty (x : Var) : State.empty.getEnv? x = none :=
+@[simp] theorem getEnv?_empty (x : Var) : State.empty.getEnv? x = none :=
   Iris.Std.LawfulPartialMap.get?_empty (M := EnvF) x
 
-@[simp]
-theorem getMem?_empty (bi : BlockId) : State.empty.getMem? bi = none :=
+@[simp] theorem getMem?_empty (bi : BlockId) : State.empty.getMem? bi = none :=
   Iris.Std.LawfulPartialMap.get?_empty (M := MemF) bi
 
 @[simp]
@@ -918,11 +715,9 @@ theorem getEnv?_setEnv (Ω : State) (x x' : Var) (bi : BlockId) :
   rw [Iris.Std.LawfulPartialMap.get?_insert (M := EnvF)]
   by_cases h : x = x'
   · subst h; simp
-  · have h' : (x' == x) = Bool.false := beq_false_of_ne (Ne.symm h)
-    simp [h, h', State.getEnv?]
+  · simp [h, beq_false_of_ne (Ne.symm h), State.getEnv?]
 
-@[simp]
-theorem getMem?_setEnv (Ω : State) (x : Var) (bi bi' : BlockId) :
+@[simp] theorem getMem?_setEnv (Ω : State) (x : Var) (bi bi' : BlockId) :
     (Ω.setEnv x bi).getMem? bi' = Ω.getMem? bi' := rfl
 
 @[simp]
@@ -932,11 +727,9 @@ theorem getMem?_setMem (Ω : State) (bi bi' : BlockId) (v : PLVal) :
   rw [Iris.Std.LawfulPartialMap.get?_insert (M := MemF)]
   by_cases h : bi = bi'
   · subst h; simp
-  · have h' : (bi' == bi) = Bool.false := beq_false_of_ne (Ne.symm h)
-    simp [h, h', State.getMem?]
+  · simp [h, beq_false_of_ne (Ne.symm h), State.getMem?]
 
-@[simp]
-theorem getEnv?_setMem (Ω : State) (bi : BlockId) (v : PLVal) (x : Var) :
+@[simp] theorem getEnv?_setMem (Ω : State) (bi : BlockId) (v : PLVal) (x : Var) :
     (Ω.setMem bi v).getEnv? x = Ω.getEnv? x := rfl
 
 @[simp]
@@ -946,11 +739,9 @@ theorem getEnv?_eraseEnv (Ω : State) (x x' : Var) :
   rw [Iris.Std.LawfulPartialMap.get?_delete (M := EnvF)]
   by_cases h : x = x'
   · subst h; simp
-  · have h' : (x' == x) = Bool.false := beq_false_of_ne (Ne.symm h)
-    simp [h, h', State.getEnv?]
+  · simp [h, beq_false_of_ne (Ne.symm h), State.getEnv?]
 
-@[simp]
-theorem getMem?_eraseEnv (Ω : State) (x : Var) (bi : BlockId) :
+@[simp] theorem getMem?_eraseEnv (Ω : State) (x : Var) (bi : BlockId) :
     (Ω.eraseEnv x).getMem? bi = Ω.getMem? bi := rfl
 
 @[simp]
@@ -960,22 +751,16 @@ theorem getMem?_eraseMem (Ω : State) (bi bi' : BlockId) :
   rw [Iris.Std.LawfulPartialMap.get?_delete (M := MemF)]
   by_cases h : bi = bi'
   · subst h; simp
-  · have h' : (bi' == bi) = Bool.false := beq_false_of_ne (Ne.symm h)
-    simp [h, h', State.getMem?]
+  · simp [h, beq_false_of_ne (Ne.symm h), State.getMem?]
 
-@[simp]
-theorem getEnv?_eraseMem (Ω : State) (bi : BlockId) (x : Var) :
+@[simp] theorem getEnv?_eraseMem (Ω : State) (bi : BlockId) (x : Var) :
     (Ω.eraseMem bi).getEnv? x = Ω.getEnv? x := rfl
 
-@[simp]
-theorem getEnv?_deallocVar (Ω : State) (x x' : Var) (bi : BlockId) :
-    (Ω.deallocVar x bi).getEnv? x' = if x' == x then none else Ω.getEnv? x' := by
-  simp [deallocVar]
+@[simp] theorem getEnv?_deallocVar (Ω : State) (x x' : Var) (bi : BlockId) :
+    (Ω.deallocVar x bi).getEnv? x' = if x' == x then none else Ω.getEnv? x' := by simp [deallocVar]
 
-@[simp]
-theorem getMem?_deallocVar (Ω : State) (x : Var) (bi bi' : BlockId) :
-    (Ω.deallocVar x bi).getMem? bi' = if bi' == bi then none else Ω.getMem? bi' := by
-  simp [deallocVar]
+@[simp] theorem getMem?_deallocVar (Ω : State) (x : Var) (bi bi' : BlockId) :
+    (Ω.deallocVar x bi).getMem? bi' = if bi' == bi then none else Ω.getMem? bi' := by simp [deallocVar]
 
 /-- Read a slice of `sz` cells at concrete address `addr = (bi, offset)` in `Ω.mem`. -/
 def readSlice (Ω : State) (addr : Addr) (sz : Nat) : Option PLVal :=
@@ -1024,25 +809,19 @@ theorem getMem?_freshBlock (Ω : State) :
   cases h : Ω.getMem? Ω.freshBlock with
   | none => rfl
   | some v =>
-    have hmem : (Ω.freshBlock, v) ∈ Iris.Std.FiniteMap.toList (M := MemF) Ω.mem :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := MemF) (m := Ω.mem) (k := Ω.freshBlock) (v := v)).mpr h
-    have hlt : Ω.freshBlock < Ω.freshBlock := block_lt_listMaxBlock hmem
-    exact False.elim (Nat.lt_irrefl _ hlt)
+    have hmem := (Iris.Std.LawfulFiniteMap.toList_get (M := MemF) (m := Ω.mem) (k := Ω.freshBlock) (v := v)).mpr h
+    exact False.elim (Nat.lt_irrefl _ (block_lt_listMaxBlock hmem))
 
 /-- Deterministically allocate a fresh block for variable `x` initialized to cell array `v`. -/
 def allocVar (Ω : State) (x : Var) (v : PLVal) : State :=
   let bi := Ω.freshBlock
   (Ω.setEnv x bi).setMem bi v
 
-@[simp]
-theorem getEnv?_allocVar (Ω : State) (x x' : Var) (v : PLVal) :
-    (Ω.allocVar x v).getEnv? x' = if x' == x then some Ω.freshBlock else Ω.getEnv? x' := by
-  simp [allocVar]
+@[simp] theorem getEnv?_allocVar (Ω : State) (x x' : Var) (v : PLVal) :
+    (Ω.allocVar x v).getEnv? x' = if x' == x then some Ω.freshBlock else Ω.getEnv? x' := by simp [allocVar]
 
-@[simp]
-theorem getMem?_allocVar (Ω : State) (x : Var) (v : PLVal) (bi' : BlockId) :
-    (Ω.allocVar x v).getMem? bi' = if bi' == Ω.freshBlock then some v else Ω.getMem? bi' := by
-  simp [allocVar]
+@[simp] theorem getMem?_allocVar (Ω : State) (x : Var) (v : PLVal) (bi' : BlockId) :
+    (Ω.allocVar x v).getMem? bi' = if bi' == Ω.freshBlock then some v else Ω.getMem? bi' := by simp [allocVar]
 
 /-! ### Canonical Fresh Variable Shift (`State.freshVarShift`) -/
 
@@ -1054,51 +833,37 @@ def freshVarShift (Ω : State) : Nat :=
 private theorem foldr_varLen_le_iff (xs : List (Var × BlockId)) (k : Nat) :
     xs.foldr (fun p acc => max (p.1.toList.length + 1) acc) 0 ≤ k ↔
       ∀ p ∈ xs, p.1.toList.length + 1 ≤ k := by
-  induction xs with
-  | nil => simp
-  | cons hd tl ih =>
-    simp only [List.foldr_cons, Nat.max_le, ih, List.mem_cons, forall_eq_or_imp]
+  induction xs <;> simp_all [Nat.max_le]
 
 theorem freshVarShift_le_iff (Ω : State) (k : Nat) :
     Ω.freshVarShift ≤ k ↔ ∀ x : Var, (Ω.getEnv? x).isSome → x.toList.length + 1 ≤ k := by
   simp only [freshVarShift, foldr_varLen_le_iff]
-  constructor
-  · intro h x hx
-    obtain ⟨bi, hbi⟩ := Option.isSome_iff_exists.mp hx
-    have hmem : (x, bi) ∈ Iris.Std.FiniteMap.toList (M := EnvF) Ω.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := EnvF) (m := Ω.env) (k := x) (v := bi)).mpr hbi
-    exact h (x, bi) hmem
-  · intro h ⟨x, bi⟩ hmem
-    have hbi : Ω.getEnv? x = some bi :=
+  refine ⟨fun h x hx => ?_, fun h ⟨x, bi⟩ hmem => ?_⟩
+  · obtain ⟨bi, hbi⟩ := Option.isSome_iff_exists.mp hx
+    exact h (x, bi) ((Iris.Std.LawfulFiniteMap.toList_get (M := EnvF) (m := Ω.env) (k := x) (v := bi)).mpr hbi)
+  · have hbi : Ω.getEnv? x = some bi :=
       (Iris.Std.LawfulFiniteMap.toList_get (M := EnvF) (m := Ω.env) (k := x) (v := bi)).mp hmem
     exact h x (by simp [hbi])
 
 theorem freshVarShift_eq_of_var_dom_iff {Ω₁ Ω₂ : State}
     (hdom : ∀ x : Var, (Ω₁.getEnv? x).isSome ↔ (Ω₂.getEnv? x).isSome) :
     Ω₁.freshVarShift = Ω₂.freshVarShift := by
-  apply Nat.le_antisymm
-  · rw [freshVarShift_le_iff]
-    intro x hx
-    exact (freshVarShift_le_iff Ω₂ Ω₂.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mp hx)
-  · rw [freshVarShift_le_iff]
-    intro x hx
-    exact (freshVarShift_le_iff Ω₁ Ω₁.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mpr hx)
+  apply Nat.le_antisymm <;> rw [freshVarShift_le_iff] <;> intro x hx
+  · exact (freshVarShift_le_iff Ω₂ Ω₂.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mp hx)
+  · exact (freshVarShift_le_iff Ω₁ Ω₁.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mpr hx)
 
 @[simp]
 theorem freshVarShift_empty : State.empty.freshVarShift = 0 := by
-  rw [← Nat.le_zero, freshVarShift_le_iff]
-  intro x hx
-  simp at hx
+  rw [← Nat.le_zero, freshVarShift_le_iff]; simp
 
 theorem freshVarShift_fresh (Ω : State) (x : Var) :
     Ω.getEnv? (shiftVar Ω.freshVarShift x) = none := by
   cases h : Ω.getEnv? (shiftVar Ω.freshVarShift x) with
   | none => rfl
-  | some bi =>
+  | some _ =>
     have hle := (freshVarShift_le_iff Ω Ω.freshVarShift).mp (Nat.le_refl _)
       (shiftVar Ω.freshVarShift x) (by simp [h])
-    rw [shiftVar_length] at hle
-    omega
+    rw [shiftVar_length] at hle; omega
 
 /-- Refinement relation `Ω₁ ≤ Ω₂` on `PL` states (Figure 34 of arXiv:2404.02680). -/
 structure le (Ω₁ Ω₂ : State) : Prop where
@@ -1128,17 +893,10 @@ theorem le.trans {Ω₁ Ω₂ Ω₃ : State} (h₁₂ : Ω₁.le Ω₂) (h₂₃
 theorem le.deallocVar {Ω₁ Ω₂ : State} (h : Ω₁.le Ω₂) (x : Var) (bi : BlockId) :
     (Ω₁.deallocVar x bi).le (Ω₂.deallocVar x bi) where
   env_eq x' := by simp [h.env_eq x']
-  mem_dom bi' := by
-    simp only [getMem?_deallocVar]
-    split
-    · rfl
-    · exact h.mem_dom bi'
+  mem_dom bi' := by simp only [getMem?_deallocVar]; split <;> first | rfl | exact h.mem_dom bi'
   mem_le bi' v₂ h₂ := by
     simp only [getMem?_deallocVar] at h₂ ⊢
-    by_cases hbi : bi' == bi
-    · simp [hbi] at h₂
-    · simp only [hbi, Bool.false_eq_true, ↓reduceIte] at h₂ ⊢
-      exact h.mem_le bi' v₂ h₂
+    by_cases hbi : bi' == bi <;> simp_all [h.mem_le]
 
 theorem le_readSlice {Ω₁ Ω₂ : State} {addr : Addr} {sz : Nat} {v₂ : PLVal}
     (hle : Ω₁.le Ω₂) (hread : Ω₂.readSlice addr sz = some v₂) :
@@ -1168,20 +926,15 @@ theorem le_writeSlice {Ω₁ Ω₂ Ω₂' : State} {addr : Addr} {w₁ w₂ : PL
       subst hwrite
       obtain ⟨cells₁, hmem₁, hcells⟩ := hle.mem_le addr.blockId cells₂ hmem₂
       obtain ⟨cells₁', hset₁, hcells'⟩ := PLVal.le_setSlice hcells hw hset₂
-      refine ⟨Ω₁.setMem addr.blockId cells₁', ?_, ?_⟩
-      · simp [hmem₁, hset₁]
-      · refine ⟨fun x => by simp [hle.env_eq x], fun bi => ?_, fun bi v₂ hget₂ => ?_⟩
-        · simp only [getMem?_setMem]
-          split
-          · rfl
-          · exact hle.mem_dom bi
-        · simp only [getMem?_setMem] at hget₂ ⊢
-          by_cases hbi : bi == addr.blockId
-          · simp only [hbi, ↓reduceIte, Option.some.injEq] at hget₂ ⊢
-            subst hget₂
-            exact ⟨cells₁', rfl, hcells'⟩
-          · simp only [hbi, Bool.false_eq_true, ↓reduceIte] at hget₂ ⊢
-            exact hle.mem_le bi v₂ hget₂
+      refine ⟨Ω₁.setMem addr.blockId cells₁', by simp [hmem₁, hset₁],
+        fun x => by simp [hle.env_eq x], fun bi => ?_, fun bi v₂ hget₂ => ?_⟩
+      · simp only [getMem?_setMem]; split <;> first | rfl | exact hle.mem_dom bi
+      · simp only [getMem?_setMem] at hget₂ ⊢
+        by_cases hbi : bi == addr.blockId
+        · simp only [hbi, ↓reduceIte, Option.some.injEq] at hget₂ ⊢
+          exact hget₂ ▸ ⟨cells₁', rfl, hcells'⟩
+        · simp only [hbi, Bool.false_eq_true, ↓reduceIte] at hget₂ ⊢
+          exact hle.mem_le bi v₂ hget₂
 
 end State
 

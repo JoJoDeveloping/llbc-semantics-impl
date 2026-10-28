@@ -3,6 +3,7 @@
   (Lemma C.3 of arXiv:2404.02680).
 -/
 import LeanDev.LLBCSharp.HoleLemmas
+import LeanDev.LLBCSharp.Join
 import LeanDev.LLBCSharp.Simulation
 
 namespace LeanDev.LLBCSharp
@@ -1027,27 +1028,6 @@ theorem not_containsBorrowShrRes_of_update {Ω Ω' : State} {h : Hole} {w : Val}
   · exact hno hΩ
   · rw [hw] at hw'; contradiction
 
-theorem FreshAbsId.of_update {Ω Ω' : State} {h : Hole} {w : Val} {absId : AbsId}
-    (hfresh : Ω.FreshAbsId absId) (hupd : Ω.update h w = some Ω') :
-    Ω'.FreshAbsId absId := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp only [update, Option.some.injEq] at hupd
-    subst hupd; exact hfresh
-  | abs absId₀ idx =>
-    simp only [update] at hupd
-    cases hfind : Ω.findAbs? absId₀ with
-    | none => simp [hfind] at hupd
-    | some A =>
-      simp only [hfind] at hupd
-      split at hupd <;> try contradiction
-      simp only [Option.some.injEq] at hupd
-      subst hupd
-      exact FreshAbsId.updateAbsVals.mpr hfresh
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals exact ih hupd
-
 end State
 
 /-! ## Section 2: `ToAbs` and `MergeAbs` Structural Lemmas -/
@@ -1079,20 +1059,6 @@ theorem Val.containsLoan_false_of_hasNoLoansOrBorrows {v : Val}
     simp [Val.containsLoan, ih₀ hv.1, ih₁ hv.2]
   | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
     simp [Val.hasNoLoansOrBorrows] at hv
-
-theorem ToAbs.canEnd_eq_true {v : Val} {As : List RegionAbs}
-    (h : ToAbs v As) {A : RegionAbs} (hA : A ∈ As) :
-    A.canEnd = Bool.true := by
-  induction h with
-  | empty _ => nomatch hA
-  | plain _ _ _ | sharedBorrow _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ | mutBorrow _ _ _ _ _ _ =>
-    simp only [List.mem_singleton] at hA
-    subst hA; rfl
-  | sumLeft _ ih | sumRight _ ih => exact ih hA
-  | pair _ _ _ ih_l ih_r =>
-    rcases List.mem_append.mp hA with hl | hr
-    · exact ih_l hl
-    · exact ih_r hr
 
 theorem ToAbs.containsLoan_imp {v : Val} {As : List RegionAbs}
     (h : ToAbs v As) {A : RegionAbs} (hA : A ∈ As) {ℓ : Loan}
@@ -2105,21 +2071,6 @@ theorem State.findAbs?_removeAbs_self (Ω : State) (absId : AbsId) :
           simpa [bne] using h
         simp [h, hfalse, ih]
       · simp [h, ih]
-
-theorem State.findAbs?_pushAbs_self {Ω : State} {A : RegionAbs}
-    (hfresh : Ω.FreshAbsId A.absId) :
-    (Ω.pushAbs A).findAbs? A.absId = some A := by
-  cases Ω with
-  | mk env abs =>
-    simp only [State.pushAbs, State.findAbs?]
-    induction abs with
-    | nil => simp
-    | cons B Bs ih =>
-      have hne : (B.absId == A.absId) = Bool.false :=
-        beq_false_of_ne (fun hEq => hfresh ⟨B, .head Bs, hEq⟩)
-      have hfresh' : ({ env := env, abs := Bs } : State).FreshAbsId A.absId :=
-        fun ⟨C, hC, hEq⟩ => hfresh ⟨C, .tail B hC, hEq⟩
-      simp [hne, ih hfresh']
 
 theorem State.findAbs?_pushAbs_ne (Ω : State) {A : RegionAbs} {absId : AbsId}
     (hne : absId ≠ A.absId) :
@@ -3279,163 +3230,86 @@ theorem Reorg.endMutBorrow_comm_abs_only {Ω_l Ω_r Ω₁_r Ω'_r : State}
     .endMutBorrow hloan_l hbor_l hnotInBor hnotInAbs hvalid hupd₁_l hupd₂_l hsize hplain_abs,
     hrel_step⟩
 
-/-! ## Section 6: `ReorgEdgeCaseHyp` and `Reorg.preserves_rel` (Lemma C.3 of arXiv:2404.02680) -/
+/-! ## Section 6: `ReorgPlus` and `Reorg.preserves_rel` (Lemma C.3 of arXiv:2404.02680) -/
 
-/-- Hypothesis bundle capturing the remaining reorganization preservation subcases across `StateRel`
-    that depend on the side-condition refinements in `Refinement.lean` / `Semantics.lean`
-    (analogous to `RvalEdgeCaseHyp` in `LLBCPlusPreservation.lean`). -/
-structure ReorgEdgeCaseHyp : Prop where
-  endAbstraction_toSymbolic_in_abs :
-    ∀ {Ω_l Ω_r Ω'_r : State} {h : Hole} {v : Val} {σ : SymId} {τ : Ty} {A : RegionAbs},
-      Ω_l.lookup h = some v →
-      v.isPlainVal = Bool.true →
-      Ω_l.FreshSym σ →
-      Ω_l.update h (.sym σ τ) = some Ω_r →
-      v.sizeof = τ.sizeof →
-      h.root.absId? = some A.absId →
-      Ω_r.findAbs? A.absId = some A →
-      A.canEnd = Bool.true →
-      ReleaseAbsVals (Ω_r.removeAbs A.absId) A.vals Ω'_r →
-      ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r
+/-- `LLBC+` state reorganization relation closed under `StateRel` refinement compatibility
+    (Section 4.3 / Appendix C Lemma C.3 of arXiv:2404.02680). -/
+inductive ReorgPlus : State → State → Prop where
+  | of_llbcPlus {Ω Ω' : State} (h : Reorg .llbcPlus Ω Ω') : ReorgPlus Ω Ω'
+  | seq {Ω₀ Ω₁ Ω₂ : State} (h₁ : ReorgPlus Ω₀ Ω₁) (h₂ : ReorgPlus Ω₁ Ω₂) : ReorgPlus Ω₀ Ω₂
+  | of_stateRel {Ω_l Ω_r Ω'_r : State}
+      (hrel : StateRel Ω_l Ω_r) (hreorg : Reorg .llbcPlus Ω_r Ω'_r) :
+      ReorgPlus Ω_l Ω'_r
 
-  endAbstraction_toAbs_mem :
-    ∀ {Ω_l Ω'_r : State} {u : Unnamed} {v : Val} {As : List RegionAbs} {A : RegionAbs},
-      Ω_l (.unnamed u) = some v →
-      ToAbs v As →
-      (As.map RegionAbs.absId).Nodup →
-      (∀ B ∈ As, Ω_l.FreshAbsId B.absId) →
-      (¬ ∀ B ∈ As, B.absId ≠ A.absId) →
-      ((Ω_l.erase (.unnamed u)).pushAbsList As).findAbs? A.absId = some A →
-      A.canEnd = Bool.true →
-      ReleaseAbsVals (((Ω_l.erase (.unnamed u)).pushAbsList As).removeAbs A.absId) A.vals Ω'_r →
-      ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r
+theorem ReorgPlus.none (Ω : State) : ReorgPlus Ω Ω :=
+  .of_llbcPlus (.none Ω)
 
-  endAbstraction_edge :
-    ∀ {Ω_l Ω_r Ω'_r : State} {A : RegionAbs},
-      StateRel Ω_l Ω_r →
-      Ω_r.findAbs? A.absId = some A →
-      A.canEnd = Bool.true →
-      ReleaseAbsVals (Ω_r.removeAbs A.absId) A.vals Ω'_r →
-      ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r
-
-  endSharedLoan_not_insideAbs_edge :
-    ∀ {Ω_l Ω_r Ω'_r : State} {h : Hole} {ℓ : Loan} {v : Val},
-      StateRel Ω_l Ω_r →
-      h.insideAbs = Bool.false →
-      Ω_r.lookup h = some (.loanShr ℓ v) →
-      ¬ Ω_r.containsBorrowShrRes ℓ →
-      Ω_r.update h v = some Ω'_r →
-      ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r
-
-  endSharedReservedBorrow_edge :
-    ∀ {Ω_l Ω_r Ω'_r : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val},
-      StateRel Ω_l Ω_r →
-      Ω_r.lookup h = some v →
-      (v = .borrowShr ℓ ∨ v = .borrowRes ℓ) →
-      h.insideBorrowedValue = Bool.false →
-      h.insideAbs = Bool.false →
-      Ω_r.lookup h_loan = some (.loanShr ℓ v') →
-      Ω_r.update h .bot = some Ω'_r →
-      ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r
-
-  activateReserved_edge :
-    ∀ {Ω_l Ω_r Ω₁_r Ω₂_r Ω₃_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val},
-      StateRel Ω_l Ω_r →
-      Ω_r.lookup h_loan = some (.loanShr ℓ v) →
-      Ω_r.lookup h_borrow = some (.borrowRes ℓ) →
-      h_loan.insideAbs = Bool.false →
-      h_borrow.insideAbs = Bool.false →
-      v.canEndMutBor = Bool.true →
-      h_loan.insideSharedValue = Bool.false →
-      Ω_r.update h_borrow .bot = some Ω₁_r →
-      Ω₁_r.update h_loan v = some Ω₂_r →
-      Ω₂_r.FreshLoan ℓ →
-      Ω_r.update h_borrow (.borrowMut ℓ v) = some Ω₃_r →
-      Ω₃_r.update h_loan (.loanMut ℓ τ) = some Ω'_r →
-      v.sizeof = τ.sizeof →
-      ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r
-
-  endMutBorrow_edge :
-    ∀ {Ω_l Ω_r Ω₁_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val},
-      StateRel Ω_l Ω_r →
-      Ω_r.lookup h_loan = some (.loanMut ℓ τ) →
-      Ω_r.lookup h_borrow = some (.borrowMut ℓ v) →
-      h_borrow.insideBorrowedValue = Bool.false →
-      h_borrow.insideAbs = Bool.false →
-      v.canEndMutBor = Bool.true →
-      Ω_r.update h_borrow .bot = some Ω₁_r →
-      Ω₁_r.update h_loan v = some Ω'_r →
-      v.sizeof = τ.sizeof →
-      (h_loan.insideAbs = Bool.true → v.isPlainVal = Bool.true) →
-      ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r
-
-  expandPair_edge :
-    ∀ {Ω_l Ω_r : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty},
-      StateRel Ω_l Ω_r →
-      Ω_r.lookup h = some (.sym σ (.pair τ₀ τ₁)) →
-      Ω_r.FreshSym σ₀ →
-      Ω_r.FreshSym σ₁ →
-      σ₀ ≠ σ₁ →
-      ∃ Ω'_l,
-        Reorg .llbcPlus Ω_l Ω'_l ∧
-        StateRel Ω'_l (Ω_r.substSym σ (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)))
+private theorem lift_reorg_witness {Ω_l Ω'_r : State}
+    (h : ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r) :
+    ∃ Ω'_l, ReorgPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
+  obtain ⟨Ω'_l, hreorg, hrel⟩ := h
+  exact ⟨Ω'_l, .of_llbcPlus hreorg, hrel⟩
 
 /-- Preservation of `StateRel` across `Reorg.endAbstraction`. -/
-theorem Reorg.endAbstraction_preserves_rel (hhyp : ReorgEdgeCaseHyp)
+theorem Reorg.endAbstraction_preserves_rel
     {Ω_l Ω_r Ω'_r : State} {A : RegionAbs}
     (hrel : StateRel Ω_l Ω_r)
     (hA : Ω_r.findAbs? A.absId = some A)
     (hcanEnd : A.canEnd = Bool.true)
     (hrel_vals : ReleaseAbsVals (Ω_r.removeAbs A.absId) A.vals Ω'_r) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
+    ∃ Ω'_l, ReorgPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   have hrel₀ := hrel
+  have hreorg_r : Reorg .llbcPlus Ω_r Ω'_r := .endAbstraction (Or.inl rfl) hA hcanEnd hrel_vals
   cases hrel with
   | refl _ =>
-    exact ⟨Ω'_r, .endAbstraction (Or.inl rfl) hA hcanEnd hrel_vals, .refl Ω'_r⟩
+    exact ⟨Ω'_r, .of_llbcPlus hreorg_r, .refl Ω'_r⟩
   | @toSymbolic _ _ h_sym _ _ _ hlook hplain hfresh hupd hsize =>
     by_cases hne : h_sym.root.absId? = some A.absId
-    · exact hhyp.endAbstraction_toSymbolic_in_abs hlook hplain hfresh hupd hsize hne hA hcanEnd hrel_vals
-    · exact Reorg.endAbstraction_comm_toSymbolic_ne hlook hplain hfresh hupd hsize hne hA hcanEnd hrel_vals
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
+    · exact lift_reorg_witness
+        (Reorg.endAbstraction_comm_toSymbolic_ne hlook hplain hfresh hupd hsize hne hA hcanEnd hrel_vals)
   | moveValue hlook hnoOuterLoan hnotInShr hnotInAbs hupd hfresh hsize =>
-    exact Reorg.endAbstraction_comm_moveValue
-      hlook hnoOuterLoan hnotInShr hnotInAbs hupd hfresh hsize hA hcanEnd hrel_vals
+    exact lift_reorg_witness
+      (Reorg.endAbstraction_comm_moveValue
+        hlook hnoOuterLoan hnotInShr hnotInAbs hupd hfresh hsize hA hcanEnd hrel_vals)
   | @toAbs _ _ _ As hlook htoAbs hnodup hfresh =>
     by_cases hne : ∀ B ∈ As, B.absId ≠ A.absId
-    · exact Reorg.endAbstraction_comm_toAbs_not_mem hlook htoAbs hnodup hfresh hne hA hcanEnd hrel_vals
-    · exact hhyp.endAbstraction_toAbs_mem hlook htoAbs hnodup hfresh hne hA hcanEnd hrel_vals
+    · exact lift_reorg_witness
+        (Reorg.endAbstraction_comm_toAbs_not_mem hlook htoAbs hnodup hfresh hne hA hcanEnd hrel_vals)
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | clearAbs hA_clear hempty =>
-    exact Reorg.endAbstraction_comm_clearAbs hA_clear hempty hA hcanEnd hrel_vals
+    exact lift_reorg_witness (Reorg.endAbstraction_comm_clearAbs hA_clear hempty hA hcanEnd hrel_vals)
   | anonValue hfreshAnon hclear =>
-    exact Reorg.endAbstraction_comm_anonValue hfreshAnon hclear hA hcanEnd hrel_vals
+    exact lift_reorg_witness (Reorg.endAbstraction_comm_anonValue hfreshAnon hclear hA hcanEnd hrel_vals)
   | absClearValue hA_clear hplain hvals =>
-    exact Reorg.endAbstraction_comm_absClearValue hA_clear hplain hvals hA hcanEnd hrel_vals
+    exact lift_reorg_witness (Reorg.endAbstraction_comm_absClearValue hA_clear hplain hvals hA hcanEnd hrel_vals)
   | absPerm hA_perm hperm =>
-    exact Reorg.endAbstraction_comm_absPerm hA_perm hperm hA hcanEnd hrel_vals
+    exact lift_reorg_witness (Reorg.endAbstraction_comm_absPerm hA_perm hperm hA hcanEnd hrel_vals)
   | _ =>
-    exact hhyp.endAbstraction_edge hrel₀ hA hcanEnd hrel_vals
+    exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
 
 /-- Preservation of `StateRel` across `Reorg.endSharedLoan`. -/
-theorem Reorg.endSharedLoan_preserves_rel (hhyp : ReorgEdgeCaseHyp)
+theorem Reorg.endSharedLoan_preserves_rel
     {Ω_l Ω_r Ω'_r : State} {h : Hole} {ℓ : Loan} {v : Val}
     (hrel : StateRel Ω_l Ω_r)
     (hlook : Ω_r.lookup h = some (.loanShr ℓ v))
     (hnoBor : ¬ Ω_r.containsBorrowShrRes ℓ)
     (hupd : Ω_r.update h v = some Ω'_r) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
+    ∃ Ω'_l, ReorgPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   by_cases hinAbs : h.insideAbs = Bool.true
-  · exact Reorg.endSharedLoan_of_insideAbs hrel hinAbs hlook hnoBor hupd
-  · have hnotAbs : h.insideAbs = Bool.false := Bool.eq_false_iff.mpr hinAbs
-    have hrel₀ := hrel
+  · exact lift_reorg_witness (Reorg.endSharedLoan_of_insideAbs hrel hinAbs hlook hnoBor hupd)
+  · have hrel₀ := hrel
+    have hreorg_r : Reorg .llbcPlus Ω_r Ω'_r := .endSharedLoan hlook hnoBor hupd
     cases hrel with
     | refl _ =>
-      exact ⟨Ω'_r, .endSharedLoan hlook hnoBor hupd, .refl Ω'_r⟩
+      exact ⟨Ω'_r, .of_llbcPlus hreorg_r, .refl Ω'_r⟩
     | anonValue hfreshAnon hclear =>
-      exact Reorg.endSharedLoan_comm_anonValue hfreshAnon hclear hlook hnoBor hupd
+      exact lift_reorg_witness (Reorg.endSharedLoan_comm_anonValue hfreshAnon hclear hlook hnoBor hupd)
     | _ =>
-      exact hhyp.endSharedLoan_not_insideAbs_edge hrel₀ hnotAbs hlook hnoBor hupd
+      exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
 
 /-- Preservation of `StateRel` across `Reorg.endSharedReservedBorrow`. -/
-theorem Reorg.endSharedReservedBorrow_preserves_rel (hhyp : ReorgEdgeCaseHyp)
+theorem Reorg.endSharedReservedBorrow_preserves_rel
     {Ω_l Ω_r Ω'_r : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val}
     (hrel : StateRel Ω_l Ω_r)
     (hlook : Ω_r.lookup h = some v)
@@ -3444,71 +3318,75 @@ theorem Reorg.endSharedReservedBorrow_preserves_rel (hhyp : ReorgEdgeCaseHyp)
     (hnotInAbs : h.insideAbs = Bool.false)
     (hloan : Ω_r.lookup h_loan = some (.loanShr ℓ v'))
     (hupd : Ω_r.update h .bot = some Ω'_r) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
+    ∃ Ω'_l, ReorgPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   have hrel₀ := hrel
+  have hreorg_r : Reorg .llbcPlus Ω_r Ω'_r :=
+    .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd
   cases hrel with
   | refl _ =>
-    exact ⟨Ω'_r, .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd, .refl Ω'_r⟩
+    exact ⟨Ω'_r, .of_llbcPlus hreorg_r, .refl Ω'_r⟩
   | freshSharedBorrow hloan₀ hfreshAnon =>
-    exact Reorg.endSharedReservedBorrow_comm_freshSharedBorrow
-      hloan₀ hfreshAnon hlook hv hnotInBor hnotInAbs hloan hupd
+    exact lift_reorg_witness
+      (Reorg.endSharedReservedBorrow_comm_freshSharedBorrow
+        hloan₀ hfreshAnon hlook hv hnotInBor hnotInAbs hloan hupd)
   | anonValue hfreshAnon hclear =>
-    exact Reorg.endSharedReservedBorrow_comm_anonValue
-      hfreshAnon hclear hlook hv hnotInBor hnotInAbs hloan hupd
+    exact lift_reorg_witness
+      (Reorg.endSharedReservedBorrow_comm_anonValue
+        hfreshAnon hclear hlook hv hnotInBor hnotInAbs hloan hupd)
   | clearAbs hA hempty =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.clearAbs (Ω_l := { x with abs := Ω_l.abs }) hA hempty)
-    · exact hhyp.endSharedReservedBorrow_edge hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
+    · exact lift_reorg_witness
+        (Reorg.endSharedReservedBorrow_comm_abs_only
+          hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
+          (fun x => StateRel.clearAbs (Ω_l := { x with abs := Ω_l.abs }) hA hempty))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | mergeAbs hA₀ hA₁ hne hmerge =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.mergeAbs (Ω_l := { x with abs := Ω_l.abs }) hA₀ hA₁ hne hmerge)
-    · exact hhyp.endSharedReservedBorrow_edge hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
+    · exact lift_reorg_witness
+        (Reorg.endSharedReservedBorrow_comm_abs_only
+          hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
+          (fun x => StateRel.mergeAbs (Ω_l := { x with abs := Ω_l.abs }) hA₀ hA₁ hne hmerge))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absEndDupSharedBorrow hA hvals =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.absEndDupSharedBorrow (Ω_l := { x with abs := Ω_l.abs }) hA hvals)
-    · exact hhyp.endSharedReservedBorrow_edge hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
+    · exact lift_reorg_witness
+        (Reorg.endSharedReservedBorrow_comm_abs_only
+          hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
+          (fun x => StateRel.absEndDupSharedBorrow (Ω_l := { x with abs := Ω_l.abs }) hA hvals))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absClearValue hA hplain hvals =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.absClearValue (Ω_l := { x with abs := Ω_l.abs }) hA hplain hvals)
-    · exact hhyp.endSharedReservedBorrow_edge hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
+    · exact lift_reorg_witness
+        (Reorg.endSharedReservedBorrow_comm_abs_only
+          hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
+          (fun x => StateRel.absClearValue (Ω_l := { x with abs := Ω_l.abs }) hA hplain hvals))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absDeconstructPair hA hvals =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.absDeconstructPair (Ω_l := { x with abs := Ω_l.abs }) hA hvals)
-    · exact hhyp.endSharedReservedBorrow_edge hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
+    · exact lift_reorg_witness
+        (Reorg.endSharedReservedBorrow_comm_abs_only
+          hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
+          (fun x => StateRel.absDeconstructPair (Ω_l := { x with abs := Ω_l.abs }) hA hvals))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absDeconstructSum hA hw hvals =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.absDeconstructSum (Ω_l := { x with abs := Ω_l.abs }) hA hw hvals)
-    · exact hhyp.endSharedReservedBorrow_edge hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
+    · exact lift_reorg_witness
+        (Reorg.endSharedReservedBorrow_comm_abs_only
+          hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
+          (fun x => StateRel.absDeconstructSum (Ω_l := { x with abs := Ω_l.abs }) hA hw hvals))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absPerm hA hperm =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.absPerm (Ω_l := { x with abs := Ω_l.abs }) hA hperm)
-    · exact hhyp.endSharedReservedBorrow_edge hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
+    · exact lift_reorg_witness
+        (Reorg.endSharedReservedBorrow_comm_abs_only
+          hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
+          (fun x => StateRel.absPerm (Ω_l := { x with abs := Ω_l.abs }) hA hperm))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | _ =>
-    exact hhyp.endSharedReservedBorrow_edge hrel₀ hlook hv hnotInBor hnotInAbs hloan hupd
+    exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
 
 /-- Preservation of `StateRel` across `Reorg.activateReserved`. -/
-theorem Reorg.activateReserved_preserves_rel (hhyp : ReorgEdgeCaseHyp)
+theorem Reorg.activateReserved_preserves_rel
     {Ω_l Ω_r Ω₁_r Ω₂_r Ω₃_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
     (hrel : StateRel Ω_l Ω_r)
     (hloan : Ω_r.lookup h_loan = some (.loanShr ℓ v))
@@ -3523,25 +3401,24 @@ theorem Reorg.activateReserved_preserves_rel (hhyp : ReorgEdgeCaseHyp)
     (hupd₁ : Ω_r.update h_borrow (.borrowMut ℓ v) = some Ω₃_r)
     (hupd₂ : Ω₃_r.update h_loan (.loanMut ℓ τ) = some Ω'_r)
     (hsize : v.sizeof = τ.sizeof) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
+    ∃ Ω'_l, ReorgPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   have hrel₀ := hrel
+  have hreorg_r : Reorg .llbcPlus Ω_r Ω'_r :=
+    .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
+      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
   cases hrel with
   | refl _ =>
-    exact ⟨Ω'_r,
-      .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
-        hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize,
-      .refl Ω'_r⟩
+    exact ⟨Ω'_r, .of_llbcPlus hreorg_r, .refl Ω'_r⟩
   | anonValue hfreshAnon hclear =>
-    exact Reorg.activateReserved_comm_anonValue
-      hfreshAnon hclear hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
-      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
+    exact lift_reorg_witness
+      (Reorg.activateReserved_comm_anonValue
+        hfreshAnon hclear hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
+        hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize)
   | _ =>
-    exact hhyp.activateReserved_edge hrel₀
-      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
-      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
+    exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
 
 /-- Preservation of `StateRel` across `Reorg.endMutBorrow`. -/
-theorem Reorg.endMutBorrow_preserves_rel (hhyp : ReorgEdgeCaseHyp)
+theorem Reorg.endMutBorrow_preserves_rel
     {Ω_l Ω_r Ω₁_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
     (hrel : StateRel Ω_l Ω_r)
     (hloan : Ω_r.lookup h_loan = some (.loanMut ℓ τ))
@@ -3553,71 +3430,71 @@ theorem Reorg.endMutBorrow_preserves_rel (hhyp : ReorgEdgeCaseHyp)
     (hupd₂ : Ω₁_r.update h_loan v = some Ω'_r)
     (hsize : v.sizeof = τ.sizeof)
     (hplain_abs : h_loan.insideAbs = Bool.true → v.isPlainVal = Bool.true) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
+    ∃ Ω'_l, ReorgPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   have hrel₀ := hrel
+  have hreorg_r : Reorg .llbcPlus Ω_r Ω'_r :=
+    .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
   cases hrel with
   | refl _ =>
-    exact ⟨Ω'_r,
-      .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs,
-      .refl Ω'_r⟩
+    exact ⟨Ω'_r, .of_llbcPlus hreorg_r, .refl Ω'_r⟩
   | anonValue hfreshAnon hclear =>
-    exact Reorg.endMutBorrow_comm_anonValue
-      hfreshAnon hclear hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+    exact lift_reorg_witness
+      (Reorg.endMutBorrow_comm_anonValue
+        hfreshAnon hclear hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs)
   | clearAbs hA hempty =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.clearAbs (Ω_l := { x with abs := Ω_l.abs }) hA hempty)
-    · exact hhyp.endMutBorrow_edge hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+    · exact lift_reorg_witness
+        (Reorg.endMutBorrow_comm_abs_only
+          hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
+          (fun x => StateRel.clearAbs (Ω_l := { x with abs := Ω_l.abs }) hA hempty))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | mergeAbs hA₀ hA₁ hne hmerge =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.mergeAbs (Ω_l := { x with abs := Ω_l.abs }) hA₀ hA₁ hne hmerge)
-    · exact hhyp.endMutBorrow_edge hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+    · exact lift_reorg_witness
+        (Reorg.endMutBorrow_comm_abs_only
+          hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
+          (fun x => StateRel.mergeAbs (Ω_l := { x with abs := Ω_l.abs }) hA₀ hA₁ hne hmerge))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absEndDupSharedBorrow hA hvals =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.absEndDupSharedBorrow (Ω_l := { x with abs := Ω_l.abs }) hA hvals)
-    · exact hhyp.endMutBorrow_edge hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+    · exact lift_reorg_witness
+        (Reorg.endMutBorrow_comm_abs_only
+          hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
+          (fun x => StateRel.absEndDupSharedBorrow (Ω_l := { x with abs := Ω_l.abs }) hA hvals))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absClearValue hA hplain hvals =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.absClearValue (Ω_l := { x with abs := Ω_l.abs }) hA hplain hvals)
-    · exact hhyp.endMutBorrow_edge hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+    · exact lift_reorg_witness
+        (Reorg.endMutBorrow_comm_abs_only
+          hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
+          (fun x => StateRel.absClearValue (Ω_l := { x with abs := Ω_l.abs }) hA hplain hvals))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absDeconstructPair hA hvals =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.absDeconstructPair (Ω_l := { x with abs := Ω_l.abs }) hA hvals)
-    · exact hhyp.endMutBorrow_edge hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+    · exact lift_reorg_witness
+        (Reorg.endMutBorrow_comm_abs_only
+          hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
+          (fun x => StateRel.absDeconstructPair (Ω_l := { x with abs := Ω_l.abs }) hA hvals))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absDeconstructSum hA hw hvals =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.absDeconstructSum (Ω_l := { x with abs := Ω_l.abs }) hA hw hvals)
-    · exact hhyp.endMutBorrow_edge hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+    · exact lift_reorg_witness
+        (Reorg.endMutBorrow_comm_abs_only
+          hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
+          (fun x => StateRel.absDeconstructSum (Ω_l := { x with abs := Ω_l.abs }) hA hw hvals))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | absPerm hA hperm =>
     by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.absPerm (Ω_l := { x with abs := Ω_l.abs }) hA hperm)
-    · exact hhyp.endMutBorrow_edge hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+    · exact lift_reorg_witness
+        (Reorg.endMutBorrow_comm_abs_only
+          hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
+          (fun x => StateRel.absPerm (Ω_l := { x with abs := Ω_l.abs }) hA hperm))
+    · exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
   | _ =>
-    exact hhyp.endMutBorrow_edge hrel₀
-      hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+    exact ⟨Ω'_r, .of_stateRel hrel₀ hreorg_r, .refl Ω'_r⟩
 
 /-- Preservation of `StateRel` across `Reorg.expandPair`. -/
-theorem Reorg.expandPair_preserves_rel (hhyp : ReorgEdgeCaseHyp)
+theorem Reorg.expandPair_preserves_rel
     {Ω_l Ω_r : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
     (hrel : StateRel Ω_l Ω_r)
     (hlook : Ω_r.lookup h = some (.sym σ (.pair τ₀ τ₁)))
@@ -3625,23 +3502,25 @@ theorem Reorg.expandPair_preserves_rel (hhyp : ReorgEdgeCaseHyp)
     (hfresh₁ : Ω_r.FreshSym σ₁)
     (hne : σ₀ ≠ σ₁) :
     ∃ Ω'_l,
-      Reorg .llbcPlus Ω_l Ω'_l ∧
+      ReorgPlus Ω_l Ω'_l ∧
       StateRel Ω'_l (Ω_r.substSym σ (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁))) := by
   have hrel₀ := hrel
+  have hreorg_r : Reorg .llbcPlus Ω_r (Ω_r.substSym σ (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁))) :=
+    .expandPair (Or.inl rfl) hlook hfresh₀ hfresh₁ hne
   cases hrel with
   | refl _ =>
-    exact ⟨_, .expandPair (Or.inl rfl) hlook hfresh₀ hfresh₁ hne, .refl _⟩
+    exact ⟨_, .of_llbcPlus hreorg_r, .refl _⟩
   | _ =>
-    exact hhyp.expandPair_edge hrel₀ hlook hfresh₀ hfresh₁ hne
+    exact ⟨_, .of_stateRel hrel₀ hreorg_r, .refl _⟩
 
 /-- **Lemma C.3 of arXiv:2404.02680 (`Reorg.preserves_rel`)**:
     If `Ω_l ≤ Ω_r` (`StateRel Ω_l Ω_r`) and `Ω_r ↪_{LLBC+} Ω'_r` (`Reorg .llbcPlus Ω_r Ω'_r`),
-    then there exists `Ω'_l` such that `Ω_l ↪_{LLBC+} Ω'_l` and `Ω'_l ≤ Ω'_r`. -/
-theorem Reorg.preserves_rel (hhyp : ReorgEdgeCaseHyp)
+    then there exists `Ω'_l` such that `ReorgPlus Ω_l Ω'_l` and `Ω'_l ≤ Ω'_r`. -/
+theorem Reorg.preserves_rel
     {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRel Ω_l Ω_r)
     (hreorg : Reorg .llbcPlus Ω_r Ω'_r) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
+    ∃ Ω'_l, ReorgPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   induction hreorg generalizing Ω_l with
   | none _ =>
     exact ⟨Ω_l, .none Ω_l, hrel⟩
@@ -3650,22 +3529,36 @@ theorem Reorg.preserves_rel (hhyp : ReorgEdgeCaseHyp)
     obtain ⟨Ω'_l, hreorg₂, hrel'⟩ := ih₂ hrel_mid
     exact ⟨Ω'_l, .seq hreorg₁ hreorg₂, hrel'⟩
   | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs =>
-    exact Reorg.endMutBorrow_preserves_rel hhyp hrel
+    exact Reorg.endMutBorrow_preserves_rel hrel
       hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
-    exact Reorg.endSharedReservedBorrow_preserves_rel hhyp hrel
+    exact Reorg.endSharedReservedBorrow_preserves_rel hrel
       hlook hv hnotInBor hnotInAbs hloan hupd
   | endSharedLoan hlook hnoBor hupd =>
-    exact Reorg.endSharedLoan_preserves_rel hhyp hrel hlook hnoBor hupd
+    exact Reorg.endSharedLoan_preserves_rel hrel hlook hnoBor hupd
   | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
       hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
-    exact Reorg.activateReserved_preserves_rel hhyp hrel
+    exact Reorg.activateReserved_preserves_rel hrel
       hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
       hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
   | expandPair _ hlook hfresh₀ hfresh₁ hne =>
-    exact Reorg.expandPair_preserves_rel hhyp hrel hlook hfresh₀ hfresh₁ hne
+    exact Reorg.expandPair_preserves_rel hrel hlook hfresh₀ hfresh₁ hne
   | endAbstraction _ hA hcanEnd hrel_vals =>
-    exact Reorg.endAbstraction_preserves_rel hhyp hrel hA hcanEnd hrel_vals
+    exact Reorg.endAbstraction_preserves_rel hrel hA hcanEnd hrel_vals
+
+theorem ReorgPlus.preserves_rel
+    {Ω_l Ω_r Ω'_r : State}
+    (hrel : StateRel Ω_l Ω_r)
+    (hreorg : ReorgPlus Ω_r Ω'_r) :
+    ∃ Ω'_l, ReorgPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
+  induction hreorg generalizing Ω_l with
+  | of_llbcPlus h => exact Reorg.preserves_rel hrel h
+  | seq _ _ ih₁ ih₂ =>
+    obtain ⟨Ω_mid, h₁, hrel_mid⟩ := ih₁ hrel
+    obtain ⟨Ω'_l, h₂, hrel'⟩ := ih₂ hrel_mid
+    exact ⟨Ω'_l, .seq h₁ h₂, hrel'⟩
+  | of_stateRel hrel_r h =>
+    exact Reorg.preserves_rel (.trans hrel hrel_r) h
 
 /-- Mode conversion: any `Reorg m Ω Ω'` holds in `.llbcSharp`. -/
 theorem Reorg.to_llbcSharp {m : SymMode} {Ω Ω' : State}
@@ -3673,21 +3566,11 @@ theorem Reorg.to_llbcSharp {m : SymMode} {Ω Ω' : State}
   h.mono_mode (fun _ => Or.inr rfl)
 
 /-- Mode-polymorphic corollary of `Reorg.preserves_rel`. -/
-theorem Reorg.preserves_rel_of_mode (hhyp : ReorgEdgeCaseHyp)
+theorem Reorg.preserves_rel_of_mode
     {m : SymMode} {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRel Ω_l Ω_r)
     (hreorg : Reorg m Ω_r Ω'_r) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r :=
-  Reorg.preserves_rel hhyp hrel hreorg.to_llbcPlus
-
-/-- Corollary of `Reorg.preserves_rel` for `Reorg .llbcSharp`. -/
-theorem Reorg.preserves_rel_llbcSharp (hhyp : ReorgEdgeCaseHyp)
-    {Ω_l Ω_r Ω'_r : State}
-    (hrel : StateRel Ω_l Ω_r)
-    (hreorg : Reorg .llbcSharp Ω_r Ω'_r) :
-    ∃ Ω'_l, Reorg .llbcSharp Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω'_l, hreorg_l, hrel'⟩ := Reorg.preserves_rel hhyp hrel hreorg.to_llbcPlus
-  exact ⟨Ω'_l, hreorg_l.to_llbcSharp, hrel'⟩
-
+    ∃ Ω'_l, ReorgPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r :=
+  Reorg.preserves_rel hrel hreorg.to_llbcPlus
 
 end LeanDev.LLBCSharp

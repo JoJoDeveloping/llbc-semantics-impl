@@ -181,47 +181,17 @@ namespace Val
 
 /-- Every well-formed LLBC value is a pure LLBC value (no `loc` or `ptr`). -/
 theorem wf_imp_isLLBC {v : Val} (h : v.wf = Bool.true) : v.isLLBC = Bool.true := by
-  induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ => rfl
-  | loc _ _ | ptr _ => simp [wf] at h
-  | left v _ ih | right v _ ih =>
-    simp [wf] at h
-    simpa [isLLBC] using ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [wf] at h
-    simp [isLLBC, ih₀ h.1, ih₁ h.2]
-  | borrowMut _ v ih =>
-    simp [wf] at h
-    simpa [isLLBC] using ih h.2
-  | loanShr _ v ih =>
-    simp [wf] at h
-    simpa [isLLBC] using ih h.2
+  induction v <;> simp_all [wf, isLLBC]
 
 /-- A value that can be shared-borrowed (`canTakeImmBor`) contains no `⊥`. -/
 theorem canTakeImmBor_imp_noBot {v : Val} (h : v.canTakeImmBor = Bool.true) :
     v.noBot = Bool.true := by
-  induction v with
-  | lit _ | borrowShr _ | ptr _ => rfl
-  | bot _ | loanMut _ _ | borrowRes _ => simp [canTakeImmBor] at h
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih | loc _ v ih =>
-    simp [canTakeImmBor] at h
-    simpa [noBot] using ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [canTakeImmBor] at h
-    simp [noBot, ih₀ h.1, ih₁ h.2]
+  induction v <;> simp_all [canTakeImmBor, noBot]
 
 /-- A value that can be mutably borrowed (`canTakeMutBor`) can also be shared-borrowed (`canTakeImmBor`). -/
 theorem canTakeMutBor_imp_canTakeImmBor {v : Val} (h : v.canTakeMutBor = Bool.true) :
     v.canTakeImmBor = Bool.true := by
-  induction v with
-  | lit _ | borrowShr _ | ptr _ => rfl
-  | bot _ | loanMut _ _ | loanShr _ _ | borrowRes _ => simp [canTakeMutBor] at h
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loc _ v ih =>
-    simp [canTakeMutBor] at h
-    simpa [canTakeImmBor] using ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [canTakeMutBor] at h
-    simp [canTakeImmBor, ih₀ h.1, ih₁ h.2]
+  induction v <;> simp_all [canTakeMutBor, canTakeImmBor]
 
 /-- A value that can be mutably borrowed (`canTakeMutBor`) contains no `⊥`. -/
 theorem canTakeMutBor_imp_noBot {v : Val} (h : v.canTakeMutBor = Bool.true) :
@@ -242,43 +212,20 @@ theorem canEndMutBor_imp_not_isLoanShr {v : Val} (h : v.canEndMutBor = Bool.true
 theorem canTakeMutBor_of_canEndMutBor_noBot {v : Val}
     (hend : v.canEndMutBor = Bool.true) (hno : v.noBot = Bool.true) :
     v.canTakeMutBor = Bool.true := by
-  induction v with
-  | lit _ | borrowShr _ | ptr _ => rfl
-  | bot _ => simp [noBot] at hno
-  | loanMut _ _ | loanShr _ _ | borrowRes _ => simp [canEndMutBor] at hend
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loc _ v ih =>
-    simp [canEndMutBor] at hend
-    simp [noBot] at hno
-    simpa [canTakeMutBor] using ih hend hno
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [canEndMutBor] at hend
-    simp [noBot] at hno
-    simp [canTakeMutBor, ih₀ hend.1 hno.1, ih₁ hend.2 hno.2]
+  induction v <;> simp_all [canEndMutBor, noBot, canTakeMutBor]
 
 /-- A value that can be mutably borrowed (`canTakeMutBor`) also satisfies `canEndMutBor`. -/
 theorem canEndMutBor_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) :
     v.canEndMutBor = Bool.true := by
-  induction v with
-  | lit _ | borrowShr _ | ptr _ => rfl
-  | bot _ | loanMut _ _ | loanShr _ _ | borrowRes _ => simp [canTakeMutBor] at h
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loc _ v ih =>
-    simp [canTakeMutBor] at h
-    simpa [canEndMutBor] using ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [canTakeMutBor] at h
-    simp [canEndMutBor, ih₀ h.1, ih₁ h.2]
+  induction v <;> simp_all [canTakeMutBor, canEndMutBor]
 
 /-- On a well-formed LLBC value (`v.wf = true`), `stripLoansAndLocs` strips at most one outer `loan^s`
     (since `v` has no `loc` and no directly nested `loan^s`). -/
 theorem stripLoansAndLocs_of_wf {v : Val} (hwf : v.wf = Bool.true) :
     v.stripLoansAndLocs = match v with | .loanShr _ w => w | _ => v := by
-  cases v with
-  | loc _ _ => simp [Val.wf] at hwf
-  | loanShr ℓ w =>
-    simp [Val.wf] at hwf
-    rcases hwf with ⟨⟨hnot_ls, _⟩, hw_wf⟩
-    cases w <;> simp [Val.isLoanShr, Val.wf, Val.stripLoansAndLocs] at hnot_ls hw_wf ⊢
-  | _ => rfl
+  cases v <;> try rfl
+  · rename_i w; cases w <;> simp [Val.isLoanShr, Val.wf, Val.stripLoansAndLocs] at hwf ⊢
+  · simp [Val.wf] at hwf
 
 /-!
 ================================================================================
@@ -290,39 +237,15 @@ theorem stripLoansAndLocs_of_wf {v : Val} (hwf : v.wf = Bool.true) :
 
 theorem countLoanMut_eq_zero_of_canEndMutBor {v : Val} (h : v.canEndMutBor = Bool.true) (ℓ : Loan) :
     v.countLoanMut ℓ = 0 := by
-  induction v with
-  | lit _ | bot _ | borrowShr _ | ptr _ => rfl
-  | loanMut _ _ | loanShr _ _ | borrowRes _ => simp [canEndMutBor] at h
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loc _ v ih =>
-    simp [canEndMutBor] at h
-    simpa [countLoanMut] using ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [canEndMutBor] at h
-    simp [countLoanMut, ih₀ h.1, ih₁ h.2]
+  induction v <;> simp_all [canEndMutBor, countLoanMut]
 
 theorem countLoanShr_eq_zero_of_canEndMutBor {v : Val} (h : v.canEndMutBor = Bool.true) (ℓ : Loan) :
     v.countLoanShr ℓ = 0 := by
-  induction v with
-  | lit _ | bot _ | borrowShr _ | ptr _ => rfl
-  | loanMut _ _ | loanShr _ _ | borrowRes _ => simp [canEndMutBor] at h
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loc _ v ih =>
-    simp [canEndMutBor] at h
-    simpa [countLoanShr] using ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [canEndMutBor] at h
-    simp [countLoanShr, ih₀ h.1, ih₁ h.2]
+  induction v <;> simp_all [canEndMutBor, countLoanShr]
 
 theorem countLoanMut_eq_zero_of_canTakeImmBor {v : Val} (h : v.canTakeImmBor = Bool.true) (ℓ : Loan) :
     v.countLoanMut ℓ = 0 := by
-  induction v with
-  | lit _ | borrowShr _ | ptr _ => rfl
-  | bot _ | loanMut _ _ | borrowRes _ => simp [canTakeImmBor] at h
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih | loc _ v ih =>
-    simp [canTakeImmBor] at h
-    simpa [countLoanMut] using ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [canTakeImmBor] at h
-    simp [countLoanMut, ih₀ h.1, ih₁ h.2]
+  induction v <;> simp_all [canTakeImmBor, countLoanMut]
 
 theorem countLoanMut_eq_zero_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) (ℓ : Loan) :
     v.countLoanMut ℓ = 0 :=
@@ -334,42 +257,13 @@ theorem countLoanShr_eq_zero_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = B
 
 theorem containsBorrowShrRes_iff_countBorrowShrRes_pos (v : Val) (ℓ : Loan) :
     v.containsBorrowShrRes ℓ = Bool.true ↔ v.countBorrowShrRes ℓ > 0 := by
-  induction v with
-  | lit _ | bot _ | loanMut _ _ | ptr _ =>
-    simp [containsBorrowShrRes, countBorrowShrRes]
-  | borrowShr ℓ' | borrowRes ℓ' =>
-    simp [containsBorrowShrRes, countBorrowShrRes]
-    by_cases h : ℓ = ℓ' <;> simp [h]
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih | loc _ v ih =>
-    simpa [containsBorrowShrRes, countBorrowShrRes] using ih
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [containsBorrowShrRes, countBorrowShrRes, Bool.or_eq_true, ih₀, ih₁]
-    omega
+  induction v <;> simp_all [containsBorrowShrRes, countBorrowShrRes] <;> grind
 
 theorem counts_eq_zero_of_containsLoan_false {v : Val} {ℓ : Loan}
     (h : v.containsLoan ℓ = Bool.false) :
     v.countLoanMut ℓ = 0 ∧ v.countBorrowMut ℓ = 0 ∧
     v.countLoanShr ℓ = 0 ∧ v.countBorrowShrRes ℓ = 0 := by
-  induction v with
-  | lit _ | bot _ =>
-    simp [countLoanMut, countBorrowMut, countLoanShr, countBorrowShrRes]
-  | loanMut ℓ' _ | borrowShr ℓ' | borrowRes ℓ' | ptr ℓ' =>
-    simp [containsLoan] at h
-    simp [countLoanMut, countBorrowMut, countLoanShr, countBorrowShrRes, h]
-  | left v _ ih | right v _ ih =>
-    simp [containsLoan] at h
-    simpa [countLoanMut, countBorrowMut, countLoanShr, countBorrowShrRes] using ih h
-  | borrowMut ℓ' v ih | loanShr ℓ' v ih | loc ℓ' v ih =>
-    simp [containsLoan] at h
-    obtain ⟨hne, hv⟩ := h
-    obtain ⟨h₁, h₂, h₃, h₄⟩ := ih hv
-    simp [countLoanMut, countBorrowMut, countLoanShr, countBorrowShrRes, hne, h₁, h₂, h₃, h₄]
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [containsLoan] at h
-    obtain ⟨h₀, h₁⟩ := h
-    obtain ⟨a₀, b₀, c₀, d₀⟩ := ih₀ h₀
-    obtain ⟨a₁, b₁, c₁, d₁⟩ := ih₁ h₁
-    simp [countLoanMut, countBorrowMut, countLoanShr, countBorrowShrRes, a₀, b₀, c₀, d₀, a₁, b₁, c₁, d₁]
+  induction v <;> simp_all [containsLoan, countLoanMut, countBorrowMut, countLoanShr, countBorrowShrRes]
 
 end Val
 
@@ -381,42 +275,10 @@ theorem CopyVal.wf_and_counts {v v' : Val} (hcopy : CopyVal v v') (hwf : v.wf = 
     v'.wf = Bool.true ∧ v'.canTakeMutBor = Bool.true ∧
     ∀ ℓ, v'.countLoanMut ℓ = 0 ∧ v'.countBorrowMut ℓ = 0 ∧
          v'.countLoanShr ℓ = 0 ∧ v'.countBorrowShrRes ℓ ≤ v.countBorrowShrRes ℓ := by
-  induction hcopy with
-  | scalar l =>
-    refine ⟨rfl, rfl, fun ℓ => ⟨rfl, rfl, rfl, Nat.le_refl _⟩⟩
-  | sharedBorrow ℓ₀ =>
-    refine ⟨rfl, rfl, fun ℓ => ⟨rfl, rfl, rfl, Nat.le_refl _⟩⟩
-  | ptr ℓ₀ =>
-    simp [Val.wf] at hwf
-  | sharedLoan _ ih =>
-    simp [Val.wf] at hwf
-    obtain ⟨hwf', hmut', hcnt⟩ := ih hwf.2
-    refine ⟨hwf', hmut', fun ℓ => ?_⟩
-    obtain ⟨c₁, c₂, c₃, c₄⟩ := hcnt ℓ
-    exact ⟨c₁, c₂, c₃, by simpa [Val.countBorrowShrRes] using c₄⟩
-  | loc _ _ =>
-    simp [Val.wf] at hwf
-  | sumLeft _ ih =>
-    simp [Val.wf] at hwf
-    obtain ⟨hwf', hmut', hcnt⟩ := ih hwf
-    refine ⟨by simpa [Val.wf] using hwf', by simpa [Val.canTakeMutBor] using hmut', fun ℓ => ?_⟩
-    simpa [Val.countLoanMut, Val.countBorrowMut, Val.countLoanShr, Val.countBorrowShrRes] using hcnt ℓ
-  | sumRight _ ih =>
-    simp [Val.wf] at hwf
-    obtain ⟨hwf', hmut', hcnt⟩ := ih hwf
-    refine ⟨by simpa [Val.wf] using hwf', by simpa [Val.canTakeMutBor] using hmut', fun ℓ => ?_⟩
-    simpa [Val.countLoanMut, Val.countBorrowMut, Val.countLoanShr, Val.countBorrowShrRes] using hcnt ℓ
-  | pair _ _ ih₀ ih₁ =>
-    simp [Val.wf] at hwf
-    obtain ⟨hwf₀, hmut₀, hcnt₀⟩ := ih₀ hwf.1
-    obtain ⟨hwf₁, hmut₁, hcnt₁⟩ := ih₁ hwf.2
-    refine ⟨by simp [Val.wf, hwf₀, hwf₁], by simp [Val.canTakeMutBor, hmut₀, hmut₁], fun ℓ => ?_⟩
-    obtain ⟨a₀, b₀, c₀, d₀⟩ := hcnt₀ ℓ
-    obtain ⟨a₁, b₁, c₁, d₁⟩ := hcnt₁ ℓ
-    refine ⟨by simp [Val.countLoanMut, a₀, a₁], by simp [Val.countBorrowMut, b₀, b₁],
-            by simp [Val.countLoanShr, c₀, c₁], ?_⟩
-    simp only [Val.countBorrowShrRes]
-    omega
+  induction hcopy <;>
+    simp_all [Val.wf, Val.canTakeMutBor, Val.countLoanMut, Val.countBorrowMut,
+      Val.countLoanShr, Val.countBorrowShrRes]
+  intro ℓ; grind
 
 /-! ### 3.3 Additive Value Metrics (`AdditiveMetric`) -/
 
@@ -434,53 +296,17 @@ structure AdditiveMetric (f : Val → Nat) : Prop where
   loc_add : ∀ ℓ v w, f (.loc ℓ w) + f v = f (.loc ℓ v) + f w
   loc_le : ∀ ℓ v, f v ≤ f (.loc ℓ v)
 
-theorem AdditiveMetric.countLoanMut (ℓ : Loan) : AdditiveMetric (Val.countLoanMut ℓ) where
-  bot _ := rfl
-  pair _ _ := rfl
-  left _ _ := rfl
-  right _ _ := rfl
-  borrowMut_add _ _ _ := by simp [Val.countLoanMut]; omega
-  borrowMut_le _ _ := by simp [Val.countLoanMut]
-  loanShr_add _ _ _ := by simp [Val.countLoanMut]; omega
-  loanShr_le _ _ := by simp [Val.countLoanMut]
-  loc_add _ _ _ := by simp [Val.countLoanMut]; omega
-  loc_le _ _ := by simp [Val.countLoanMut]
+theorem AdditiveMetric.countLoanMut (ℓ : Loan) : AdditiveMetric (Val.countLoanMut ℓ) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;> simp [Val.countLoanMut] <;> omega
 
-theorem AdditiveMetric.countBorrowMut (ℓ : Loan) : AdditiveMetric (Val.countBorrowMut ℓ) where
-  bot _ := rfl
-  pair _ _ := rfl
-  left _ _ := rfl
-  right _ _ := rfl
-  borrowMut_add _ _ _ := by simp [Val.countBorrowMut]; omega
-  borrowMut_le _ _ := by simp [Val.countBorrowMut]
-  loanShr_add _ _ _ := by simp [Val.countBorrowMut]; omega
-  loanShr_le _ _ := by simp [Val.countBorrowMut]
-  loc_add _ _ _ := by simp [Val.countBorrowMut]; omega
-  loc_le _ _ := by simp [Val.countBorrowMut]
+theorem AdditiveMetric.countBorrowMut (ℓ : Loan) : AdditiveMetric (Val.countBorrowMut ℓ) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;> simp [Val.countBorrowMut] <;> omega
 
-theorem AdditiveMetric.countLoanShr (ℓ : Loan) : AdditiveMetric (Val.countLoanShr ℓ) where
-  bot _ := rfl
-  pair _ _ := rfl
-  left _ _ := rfl
-  right _ _ := rfl
-  borrowMut_add _ _ _ := by simp [Val.countLoanShr]; omega
-  borrowMut_le _ _ := by simp [Val.countLoanShr]
-  loanShr_add _ _ _ := by simp [Val.countLoanShr]; omega
-  loanShr_le _ _ := by simp [Val.countLoanShr]
-  loc_add _ _ _ := by simp [Val.countLoanShr]; omega
-  loc_le _ _ := by simp [Val.countLoanShr]
+theorem AdditiveMetric.countLoanShr (ℓ : Loan) : AdditiveMetric (Val.countLoanShr ℓ) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;> simp [Val.countLoanShr] <;> omega
 
-theorem AdditiveMetric.countBorrowShrRes (ℓ : Loan) : AdditiveMetric (Val.countBorrowShrRes ℓ) where
-  bot _ := rfl
-  pair _ _ := rfl
-  left _ _ := rfl
-  right _ _ := rfl
-  borrowMut_add _ _ _ := by simp [Val.countBorrowShrRes]; omega
-  borrowMut_le _ _ := by simp [Val.countBorrowShrRes]
-  loanShr_add _ _ _ := by simp [Val.countBorrowShrRes]; omega
-  loanShr_le _ _ := by simp [Val.countBorrowShrRes]
-  loc_add _ _ _ := by simp [Val.countBorrowShrRes]; omega
-  loc_le _ _ := by simp [Val.countBorrowShrRes]
+theorem AdditiveMetric.countBorrowShrRes (ℓ : Loan) : AdditiveMetric (Val.countBorrowShrRes ℓ) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩ <;> intros <;> simp [Val.countBorrowShrRes] <;> omega
 
 /-!
 ================================================================================
@@ -502,30 +328,22 @@ private theorem Hole.lookup_eq_of_isPrefixOf {Ω₁ Ω₂ : State} {h₀ h₂ : 
     (hpref : h₀.IsPrefixOf h₂) (heq : Ω₁.lookup h₀ = Ω₂.lookup h₀) :
     Ω₁.lookup h₂ = Ω₂.lookup h₂ := by
   induction h₂ with
-  | id j =>
-    simp [Hole.IsPrefixOf] at hpref
-    subst hpref; exact heq
+  | id j => simp_all [Hole.IsPrefixOf]
   | step h₂ δ ih =>
-    simp [Hole.IsPrefixOf] at hpref
     rcases hpref with rfl | hpref
     · exact heq
-    · have ih' := ih hpref
-      cases δ <;> simp [State.lookup, ih']
+    · cases δ <;> simp [State.lookup, ih hpref]
 
 private theorem Hole.exists_step_isPrefixOf {h₁ h₂ : Hole}
     (hpref : h₁.IsPrefixOf h₂) (hne : h₁ ≠ h₂) :
     ∃ δ, (h₁.step δ).IsPrefixOf h₂ := by
   induction h₂ with
-  | id j =>
-    simp [Hole.IsPrefixOf] at hpref
-    exact False.elim (hne hpref)
+  | id j => simp_all [Hole.IsPrefixOf]
   | step h₂ δ ih =>
-    simp [Hole.IsPrefixOf] at hpref
     rcases hpref with rfl | hpref
-    · exact False.elim (hne rfl)
+    · contradiction
     · by_cases heq : h₁ = h₂
-      · subst heq
-        exact ⟨δ, Or.inl rfl⟩
+      · exact ⟨δ, Or.inl (heq ▸ rfl)⟩
       · obtain ⟨δ₀, h₀⟩ := ih hpref heq
         exact ⟨δ₀, Or.inr h₀⟩
 
@@ -549,72 +367,36 @@ private theorem lookup_canEndMutBor_of_isPrefixOf {Ω : State} {h₀ h : Hole} {
     (hend₀ : v₀.canEndMutBor = Bool.true) (hlook : Ω.lookup h = some v) :
     v.canEndMutBor = Bool.true := by
   induction h generalizing v with
-  | id j =>
-    simp [Hole.IsPrefixOf] at hpref
-    subst hpref
-    rw [hlook₀] at hlook
-    cases hlook
-    exact hend₀
+  | id j => simp_all [Hole.IsPrefixOf]
   | step h' δ ih =>
-    simp [Hole.IsPrefixOf] at hpref
     rcases hpref with rfl | hpref
-    · rw [hlook₀] at hlook
-      cases hlook
-      exact hend₀
+    · simp_all
     · cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-      · rename_i u₀ u₁ hpair
-        cases hlook
-        have hp := ih hpref hpair
-        simp [Val.canEndMutBor] at hp
-        exact hp.1
-      · rename_i u₀ u₁ hpair
-        cases hlook
-        have hp := ih hpref hpair
-        simp [Val.canEndMutBor] at hp
-        exact hp.2
-      · rename_i u₀ hleft
-        cases hlook
-        have hl := ih hpref hleft
-        simpa [Val.canEndMutBor] using hl
-      · rename_i u₀ hright
-        cases hlook
-        have hr := ih hpref hright
-        simpa [Val.canEndMutBor] using hr
-      · rename_i ℓ u₀ hbor
-        cases hlook
-        have hb := ih hpref hbor
-        simpa [Val.canEndMutBor] using hb
-      · rename_i ℓ u₀ hloan
-        have hl := ih hpref hloan
-        simp [Val.canEndMutBor] at hl
-      · rename_i ℓ u₀ hloc
-        cases hlook
-        have hl := ih hpref hloc
-        simpa [Val.canEndMutBor] using hl
+      all_goals try cases hlook
+      all_goals have := ih hpref ‹_›; simp_all [Val.canEndMutBor]
 
 private theorem lookup_of_update {Ω Ω' : State} {h : Hole} {w : Val} (hupd : Ω.update h w = some Ω') :
     Ω'.lookup h = some w := by
   induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd
-    subst hupd
-    simp [lookup, set]
+  | id i => simp [update] at hupd; subst hupd; simp [lookup]
   | step h δ ih =>
-    cases δ <;> simp only [update] at hupd
-    all_goals
-      split at hupd <;> try contradiction
-      have hlook' := ih hupd
-      simp [lookup, hlook']
+    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
+    all_goals simp [lookup, ih hupd]
+
+private theorem apply_of_update_ne_base {Ω Ω' : State} {h : Hole} {w : Val} {id : Ident}
+    (hupd : Ω.update h w = some Ω') (hne : id ≠ h.base) :
+    Ω' id = Ω id := by
+  induction h generalizing w Ω' with
+  | id i => simp [update] at hupd; subst hupd; exact set_ne Ω w hne
+  | step h δ ih =>
+    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
+    all_goals exact ih hupd hne
 
 private theorem lookup_set_ne_base (Ω : State) {h : Hole} {id : Ident} (v₀ : Val) (hne : h.base ≠ id) :
     (Ω.set id v₀).lookup h = Ω.lookup h := by
   induction h with
-  | id i =>
-    simp [Hole.base] at hne
-    simp [lookup, set_ne _ _ hne]
-  | step h δ ih =>
-    have hne' : h.base ≠ id := hne
-    cases δ <;> simp [lookup, ih hne']
+  | id i => simp_all [Hole.base, lookup]
+  | step h δ ih => cases δ <;> simp [lookup, ih hne]
 
 private theorem lookup_of_update_disjoint {Ω Ω' : State} {h₁ h₂ : Hole} {w : Val}
     (hupd : Ω.update h₁ w = some Ω')
@@ -623,22 +405,13 @@ private theorem lookup_of_update_disjoint {Ω Ω' : State} {h₁ h₂ : Hole} {w
   rcases hdisj with ⟨hnot₁, hnot₂⟩
   induction h₁ generalizing w Ω' with
   | id i =>
-    simp [State.update] at hupd
-    subst hupd
-    have hne : h₂.base ≠ i := by
-      intro heq
-      apply hnot₁
-      rw [← heq]
-      exact Hole.id_base_isPrefixOf h₂
-    exact lookup_set_ne_base Ω w hne
+    simp [State.update] at hupd; subst hupd
+    exact lookup_set_ne_base Ω w (fun heq => hnot₁ (heq ▸ Hole.id_base_isPrefixOf h₂))
   | step h₁ δ₁ ih =>
     have hnot₂' : ¬ h₂.IsPrefixOf h₁ := fun h => hnot₂ (Or.inr h)
     by_cases hpref : h₁.IsPrefixOf h₂
-    · have hne : h₁ ≠ h₂ := by
-        intro heq; subst heq; exact hnot₂' (Hole.isPrefixOf_refl _)
-      obtain ⟨δ₂, hstep₂⟩ := Hole.exists_step_isPrefixOf hpref hne
-      have hne_δ : δ₁ ≠ δ₂ := by
-        intro heq; subst heq; exact hnot₁ hstep₂
+    · obtain ⟨δ₂, hstep₂⟩ := Hole.exists_step_isPrefixOf hpref (by rintro rfl; exact hnot₂' (Hole.isPrefixOf_refl _))
+      have hne_δ : δ₁ ≠ δ₂ := by rintro rfl; exact hnot₁ hstep₂
       have hstep_eq : Ω'.lookup (h₁.step δ₂) = Ω.lookup (h₁.step δ₂) := by
         cases δ₁ <;> simp only [State.update] at hupd <;> split at hupd <;> try contradiction
         all_goals
@@ -655,52 +428,36 @@ theorem disjoint_borrowMut_loanMut {Ω : State} {h_bor h_loan : Hole} {ℓ ℓ' 
     (hloan : Ω.lookup h_loan = some (.loanMut ℓ' τ'))
     (hvalid : v.canEndMutBor = Bool.true) :
     h_bor.Disjoint h_loan := by
-  have hne : h_bor ≠ h_loan := by
-    intro heq; subst heq; rw [hbor] at hloan; cases hloan
-  constructor
-  · intro hpref
-    obtain ⟨δ, hstep⟩ := Hole.exists_step_isPrefixOf hpref hne
-    cases δ with
-    | borrowMut =>
-      have hlook_step : Ω.lookup (h_bor.step .borrowMut) = some v := by
-        simp [lookup, hbor]
-      have hbad := lookup_canEndMutBor_of_isPrefixOf hstep hlook_step hvalid hloan
-      simp [Val.canEndMutBor] at hbad
-    | _ =>
-      have hbad := lookup_none_of_isPrefixOf (Ω := Ω) hstep (by simp [lookup, hbor])
-      rw [hloan] at hbad; cases hbad
-  · intro hpref
-    obtain ⟨δ, hstep⟩ := Hole.exists_step_isPrefixOf hpref hne.symm
-    have hnone : Ω.lookup (h_loan.step δ) = none := by
-      cases δ <;> simp [lookup, hloan]
-    have hbad := lookup_none_of_isPrefixOf hstep hnone
-    rw [hbor] at hbad; cases hbad
+  have hne : h_bor ≠ h_loan := by rintro rfl; simp_all
+  refine ⟨fun hpref => ?_, fun hpref => ?_⟩
+  · obtain ⟨δ, hstep⟩ := Hole.exists_step_isPrefixOf hpref hne
+    by_cases hδ : δ = .borrowMut
+    · subst hδ
+      have := lookup_canEndMutBor_of_isPrefixOf hstep (by simp [lookup, hbor]) hvalid hloan
+      simp [Val.canEndMutBor] at this
+    · have := lookup_none_of_isPrefixOf (Ω := Ω) hstep (by cases δ <;> simp_all [lookup])
+      simp_all
+  · obtain ⟨δ, hstep⟩ := Hole.exists_step_isPrefixOf hpref hne.symm
+    have := lookup_none_of_isPrefixOf (Ω := Ω) hstep (by cases δ <;> simp [lookup, hloan])
+    simp_all
 
 theorem disjoint_borrowRes_loanShr {Ω : State} {h_bor h_loan : Hole} {ℓ ℓ' : Loan} {v : Val}
     (hbor : Ω.lookup h_bor = some (.borrowRes ℓ))
     (hloan : Ω.lookup h_loan = some (.loanShr ℓ' v))
     (hvalid : v.canEndMutBor = Bool.true) :
     h_bor.Disjoint h_loan := by
-  have hne : h_bor ≠ h_loan := by
-    intro heq; subst heq; rw [hbor] at hloan; cases hloan
-  constructor
-  · intro hpref
-    obtain ⟨δ, hstep⟩ := Hole.exists_step_isPrefixOf hpref hne
-    have hnone : Ω.lookup (h_bor.step δ) = none := by
-      cases δ <;> simp [lookup, hbor]
-    have hbad := lookup_none_of_isPrefixOf hstep hnone
-    rw [hloan] at hbad; cases hbad
-  · intro hpref
-    obtain ⟨δ, hstep⟩ := Hole.exists_step_isPrefixOf hpref hne.symm
-    cases δ with
-    | loanShr =>
-      have hlook_step : Ω.lookup (h_loan.step .loanShr) = some v := by
-        simp [lookup, hloan]
-      have hbad := lookup_canEndMutBor_of_isPrefixOf hstep hlook_step hvalid hbor
-      simp [Val.canEndMutBor] at hbad
-    | _ =>
-      have hbad := lookup_none_of_isPrefixOf (Ω := Ω) hstep (by simp [lookup, hloan])
-      rw [hbor] at hbad; cases hbad
+  have hne : h_bor ≠ h_loan := by rintro rfl; simp_all
+  refine ⟨fun hpref => ?_, fun hpref => ?_⟩
+  · obtain ⟨δ, hstep⟩ := Hole.exists_step_isPrefixOf hpref hne
+    have := lookup_none_of_isPrefixOf (Ω := Ω) hstep (by cases δ <;> simp [lookup, hbor])
+    simp_all
+  · obtain ⟨δ, hstep⟩ := Hole.exists_step_isPrefixOf hpref hne.symm
+    by_cases hδ : δ = .loanShr
+    · subst hδ
+      have := lookup_canEndMutBor_of_isPrefixOf hstep (by simp [lookup, hloan]) hvalid hbor
+      simp [Val.canEndMutBor] at this
+    · have := lookup_none_of_isPrefixOf (Ω := Ω) hstep (by cases δ <;> simp_all [lookup])
+      simp_all
 
 /-!
 ================================================================================
@@ -731,14 +488,7 @@ theorem valAt_set_ne (Ω : State) (f : Val → Nat) {id id' : Ident} (w : Val) (
 
 theorem not_hasPos_iff (Ω : State) (f : Val → Nat) :
     ¬ Ω.HasPos f ↔ ∀ id, Ω.valAt f id = 0 := by
-  constructor
-  · intro h id
-    by_cases hne : Ω.valAt f id = 0
-    · exact hne
-    · exact False.elim (h ⟨id, Nat.pos_of_ne_zero hne⟩)
-  · rintro h ⟨id, hid⟩
-    rw [h id] at hid
-    omega
+  simp [HasPos]
 
 /-! ### 5.2 Single-Hole Lookup and Update Conservation Laws -/
 
@@ -746,43 +496,15 @@ theorem lookup_le_valAt_base {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω : State} {h : Hole} {v : Val} (hlook : Ω.lookup h = some v) :
     f v ≤ Ω.valAt f h.base := by
   induction h generalizing v with
-  | id i =>
-    simp [lookup] at hlook
-    simp [Hole.base, valAt, hlook]
+  | id i => simp_all [lookup, Hole.base, valAt]
   | step h δ ih =>
     cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-    · rename_i v₀ v₁ hpair
+    all_goals
       cases hlook
-      have hle := ih hpair
-      rw [hf.pair] at hle
-      simpa [Hole.base] using Nat.le_trans (Nat.le_add_right _ _) hle
-    · rename_i v₀ v₁ hpair
-      cases hlook
-      have hle := ih hpair
-      rw [hf.pair] at hle
-      simpa [Hole.base] using Nat.le_trans (Nat.le_add_left _ _) hle
-    · rename_i v₀ hleft
-      cases hlook
-      have hle := ih hleft
-      rw [hf.left] at hle
-      simpa [Hole.base] using hle
-    · rename_i v₀ hright
-      cases hlook
-      have hle := ih hright
-      rw [hf.right] at hle
-      simpa [Hole.base] using hle
-    · rename_i ℓ v₀ hbor
-      cases hlook
-      have hle := ih hbor
-      simpa [Hole.base] using Nat.le_trans (hf.borrowMut_le ℓ v) hle
-    · rename_i ℓ v₀ hloan
-      cases hlook
-      have hle := ih hloan
-      simpa [Hole.base] using Nat.le_trans (hf.loanShr_le ℓ v) hle
-    · rename_i ℓ v₀ hloc
-      cases hlook
-      have hle := ih hloc
-      simpa [Hole.base] using Nat.le_trans (hf.loc_le ℓ v) hle
+      have hle := ih ‹_›
+      simp only [Hole.base, hf.pair, hf.left, hf.right] at hle ⊢
+      first | omega | exact Nat.le_trans (hf.borrowMut_le _ _) hle |
+        exact Nat.le_trans (hf.loanShr_le _ _) hle | exact Nat.le_trans (hf.loc_le _ _) hle
 
 theorem lookup_pos_imp_hasPos {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω : State} {h : Hole} {v : Val} (hlook : Ω.lookup h = some v) (hpos : f v > 0) :
@@ -797,81 +519,18 @@ theorem update_valAt {f : Val → Nat} (hf : AdditiveMetric f)
     (∀ id, id ≠ h.base → Ω'.valAt f id = Ω.valAt f id) := by
   induction h generalizing v w Ω' with
   | id i =>
-    simp [lookup] at hlook
-    simp [update] at hupd
-    subst hupd
-    refine ⟨?_, fun id hne => valAt_set_ne Ω f w hne⟩
-    simp [Hole.base, valAt, set, hlook]
-    omega
+    simp [lookup] at hlook; simp [update] at hupd; subst hupd
+    exact ⟨by simp [Hole.base, valAt, hlook]; omega, fun id hne => valAt_set_ne Ω f w hne⟩
   | step h δ ih =>
-    cases δ <;> simp only [lookup] at hlook <;> simp only [update] at hupd
-    · split at hlook <;> try contradiction
-      rename_i v₀ v₁ hpair
+    cases δ <;> simp only [lookup] at hlook <;> simp only [update] at hupd <;>
+      split at hlook <;> try contradiction
+    all_goals
+      rename_i hprev
       cases hlook
-      simp only [hpair] at hupd
-      obtain ⟨heq, hne⟩ := ih hpair hupd
-      refine ⟨?_, hne⟩
-      have hp₁ := hf.pair v v₁
-      have hp₂ := hf.pair w v₁
-      simp only [Hole.base] at heq ⊢
-      omega
-    · split at hlook <;> try contradiction
-      rename_i v₀ v₁ hpair
-      cases hlook
-      simp only [hpair] at hupd
-      obtain ⟨heq, hne⟩ := ih hpair hupd
-      refine ⟨?_, hne⟩
-      have hp₁ := hf.pair v₀ v
-      have hp₂ := hf.pair v₀ w
-      simp only [Hole.base] at heq ⊢
-      omega
-    · split at hlook <;> try contradiction
-      rename_i v₀ τ₁ hleft
-      cases hlook
-      simp only [hleft] at hupd
-      obtain ⟨heq, hne⟩ := ih hleft hupd
-      refine ⟨?_, hne⟩
-      have hl₁ := hf.left v τ₁
-      have hl₂ := hf.left w τ₁
-      simp only [Hole.base] at heq ⊢
-      omega
-    · split at hlook <;> try contradiction
-      rename_i v₀ τ₀ hright
-      cases hlook
-      simp only [hright] at hupd
-      obtain ⟨heq, hne⟩ := ih hright hupd
-      refine ⟨?_, hne⟩
-      have hr₁ := hf.right v τ₀
-      have hr₂ := hf.right w τ₀
-      simp only [Hole.base] at heq ⊢
-      omega
-    · split at hlook <;> try contradiction
-      rename_i ℓ v₀ hbor
-      cases hlook
-      simp only [hbor] at hupd
-      obtain ⟨heq, hne⟩ := ih hbor hupd
-      refine ⟨?_, hne⟩
-      have hb := hf.borrowMut_add ℓ v w
-      simp only [Hole.base] at heq ⊢
-      omega
-    · split at hlook <;> try contradiction
-      rename_i ℓ v₀ hloan
-      cases hlook
-      simp only [hloan] at hupd
-      obtain ⟨heq, hne⟩ := ih hloan hupd
-      refine ⟨?_, hne⟩
-      have hl := hf.loanShr_add ℓ v w
-      simp only [Hole.base] at heq ⊢
-      omega
-    · split at hlook <;> try contradiction
-      rename_i ℓ v₀ hloc
-      cases hlook
-      simp only [hloc] at hupd
-      obtain ⟨heq, hne⟩ := ih hloc hupd
-      refine ⟨?_, hne⟩
-      have hl := hf.loc_add ℓ v w
-      simp only [Hole.base] at heq ⊢
-      omega
+      simp only [hprev] at hupd
+      obtain ⟨heq, hne⟩ := ih hprev hupd
+      simp only [Hole.base, hf.pair, hf.left, hf.right] at heq ⊢
+      exact ⟨by grind [hf.borrowMut_add, hf.loanShr_add, hf.loc_add], hne⟩
 
 theorem update_hasPos_of_le {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω Ω' : State} {h : Hole} {v w : Val}
@@ -881,9 +540,8 @@ theorem update_hasPos_of_le {f : Val → Nat} (hf : AdditiveMetric f)
   obtain ⟨heq, hne⟩ := update_valAt hf hlook hupd
   obtain ⟨id, hid⟩ := hpos
   by_cases hid_eq : id = h.base
-  · subst hid_eq
-    exact ⟨h.base, by omega⟩
-  · exact ⟨id, by rw [hne id hid_eq]; exact hid⟩
+  · exact ⟨h.base, by grind⟩
+  · exact ⟨id, by grind⟩
 
 theorem update_hasPos_of_pos {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω Ω' : State} {h : Hole} {v w : Val}
@@ -902,12 +560,10 @@ theorem update_hasPos_inv {f : Val → Nat} (hf : AdditiveMetric f)
   obtain ⟨heq, hne⟩ := update_valAt hf hlook hupd
   obtain ⟨id, hid⟩ := hpos'
   by_cases hid_eq : id = h.base
-  · subst hid_eq
-    by_cases hw : f w > 0
+  · by_cases hw : f w > 0
     · exact Or.inr hw
-    · exact Or.inl ⟨h.base, by omega⟩
-  · rw [hne id hid_eq] at hid
-    exact Or.inl ⟨id, hid⟩
+    · exact Or.inl ⟨h.base, by grind⟩
+  · exact Or.inl ⟨id, by grind⟩
 
 theorem update_hasPos_inv_of_le {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω Ω' : State} {h : Hole} {v w : Val}
@@ -917,10 +573,8 @@ theorem update_hasPos_inv_of_le {f : Val → Nat} (hf : AdditiveMetric f)
   obtain ⟨heq, hne⟩ := update_valAt hf hlook hupd
   obtain ⟨id, hid⟩ := hpos'
   by_cases hid_eq : id = h.base
-  · subst hid_eq
-    exact ⟨h.base, by omega⟩
-  · rw [hne id hid_eq] at hid
-    exact ⟨id, hid⟩
+  · exact ⟨h.base, by grind⟩
+  · exact ⟨id, by grind⟩
 
 theorem atMostOne_mono {Ω Ω' : State} {f : Val → Nat}
     (h : Ω.AtMostOne f) (hle : ∀ id, Ω'.valAt f id ≤ Ω.valAt f id) :
@@ -934,11 +588,7 @@ theorem update_atMostOne_of_le {f : Val → Nat} (hf : AdditiveMetric f)
     (hle : f w ≤ f v) (hamo : Ω.AtMostOne f) :
     Ω'.AtMostOne f := by
   obtain ⟨heq, hne⟩ := update_valAt hf hlook hupd
-  apply atMostOne_mono hamo
-  intro id
-  by_cases hid : id = h.base
-  · subst hid; omega
-  · rw [hne id hid]; exact Nat.le_refl _
+  exact atMostOne_mono hamo (fun id => by by_cases id = h.base <;> grind)
 
 theorem update_atMostOne_of_not_hasPos {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω Ω' : State} {h : Hole} {v w : Val}
@@ -947,28 +597,10 @@ theorem update_atMostOne_of_not_hasPos {f : Val → Nat} (hf : AdditiveMetric f)
     Ω'.AtMostOne f := by
   obtain ⟨heq, hne⟩ := update_valAt hf hlook hupd
   have hzero := (not_hasPos_iff Ω f).mp hno
-  have hv_zero : f v = 0 := by
-    have hle := lookup_le_valAt_base hf hlook
-    rw [hzero h.base] at hle
-    omega
-  have hbase : Ω'.valAt f h.base = f w := by
-    have := hzero h.base
-    omega
-  refine ⟨fun id => ?_, fun id₁ id₂ h₁ h₂ => ?_⟩
-  · by_cases hid : id = h.base
-    · subst hid; omega
-    · rw [hne id hid, hzero id]; omega
-  · have eq₁ : id₁ = h.base := by
-      by_cases hne₁ : id₁ = h.base
-      · exact hne₁
-      · rw [hne id₁ hne₁, hzero id₁] at h₁
-        omega
-    have eq₂ : id₂ = h.base := by
-      by_cases hne₂ : id₂ = h.base
-      · exact hne₂
-      · rw [hne id₂ hne₂, hzero id₂] at h₂
-        omega
-    exact eq₁.trans eq₂.symm
+  have := lookup_le_valAt_base hf hlook
+  have := hzero h.base
+  refine ⟨fun id => by by_cases id = h.base <;> grind,
+          fun id₁ id₂ h₁ h₂ => by by_cases id₁ = h.base <;> by_cases id₂ = h.base <;> grind⟩
 
 theorem update_zero_of_atMostOne {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω Ω' : State} {h : Hole} {v w : Val}
@@ -976,18 +608,12 @@ theorem update_zero_of_atMostOne {f : Val → Nat} (hf : AdditiveMetric f)
     (hamo : Ω.AtMostOne f) (hv : f v ≥ 1) (hw : f w = 0) :
     f v = 1 ∧ ¬ Ω'.HasPos f := by
   obtain ⟨heq, hne⟩ := update_valAt hf hlook hupd
-  have hle := lookup_le_valAt_base hf hlook
-  have hle1 := hamo.1 h.base
-  have hv1 : f v = 1 := by omega
-  refine ⟨hv1, (not_hasPos_iff Ω' f).mpr (fun id => ?_)⟩
+  have := lookup_le_valAt_base hf hlook
+  have := hamo.1 h.base
+  refine ⟨by omega, (not_hasPos_iff Ω' f).mpr (fun id => ?_)⟩
   by_cases hid : id = h.base
-  · subst hid; omega
-  · rw [hne id hid]
-    by_cases hpos : Ω.valAt f id = 0
-    · exact hpos
-    · have hgt : Ω.valAt f id > 0 := Nat.pos_of_ne_zero hpos
-      have hgt_base : Ω.valAt f h.base > 0 := by omega
-      exact False.elim (hid (hamo.2 id h.base hgt hgt_base))
+  · grind
+  · have := hamo.2 id h.base; grind
 
 theorem update_move_split {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω Ω' : State} {h : Hole} {v w : Val}
@@ -995,10 +621,9 @@ theorem update_move_split {f : Val → Nat} (hf : AdditiveMetric f)
     (hamo : Ω.AtMostOne f) (hw : f w = 0) :
     Ω'.AtMostOne f ∧ f v ≤ 1 ∧ (f v > 0 → ¬ Ω'.HasPos f) := by
   have hamo' := update_atMostOne_of_le hf hlook hupd (by omega) hamo
-  have hle := lookup_le_valAt_base hf hlook
-  have hle1 := hamo.1 h.base
-  refine ⟨hamo', by omega, fun hpos => ?_⟩
-  exact (update_zero_of_atMostOne hf hlook hupd hamo hpos hw).2
+  have := lookup_le_valAt_base hf hlook
+  have := hamo.1 h.base
+  exact ⟨hamo', by omega, fun hpos => (update_zero_of_atMostOne hf hlook hupd hamo hpos hw).2⟩
 
 /-! ### 5.3 Two-Identifier and Two-Hole Transfer Laws -/
 
@@ -1009,93 +634,28 @@ theorem transfer_hasPos_and_atMostOne {Ω₀ Ω₁ : State} {f : Val → Nat} (i
     (Ω₁.HasPos f ↔ Ω₀.HasPos f) ∧ (Ω₀.AtMostOne f → Ω₁.AtMostOne f) := by
   have hpos_pair : (Ω₁.valAt f i₁ > 0 ∨ Ω₁.valAt f i₂ > 0) ↔
                   (Ω₀.valAt f i₁ > 0 ∨ Ω₀.valAt f i₂ > 0) := by
-    by_cases heq : i₁ = i₂
-    · subst heq
-      simp only [↓reduceIte, Nat.add_zero, or_self] at hsum ⊢
-      omega
-    · simp only [heq, ↓reduceIte] at hsum
-      omega
-  constructor
-  · constructor
-    · rintro ⟨id, hid⟩
-      by_cases h₁ : id = i₁
-      · subst id
-        rcases hpos_pair.mp (Or.inl hid) with h | h
-        · exact ⟨i₁, h⟩
-        · exact ⟨i₂, h⟩
-      · by_cases h₂ : id = i₂
-        · subst id
-          rcases hpos_pair.mp (Or.inr hid) with h | h
-          · exact ⟨i₁, h⟩
-          · exact ⟨i₂, h⟩
-        · rw [hother id h₁ h₂] at hid
-          exact ⟨id, hid⟩
-    · rintro ⟨id, hid⟩
-      by_cases h₁ : id = i₁
-      · subst id
-        rcases hpos_pair.mpr (Or.inl hid) with h | h
-        · exact ⟨i₁, h⟩
-        · exact ⟨i₂, h⟩
-      · by_cases h₂ : id = i₂
-        · subst id
-          rcases hpos_pair.mpr (Or.inr hid) with h | h
-          · exact ⟨i₁, h⟩
-          · exact ⟨i₂, h⟩
-        · rw [← hother id h₁ h₂] at hid
-          exact ⟨id, hid⟩
-  · intro hamo
-    have hpair_le1 : Ω₀.valAt f i₁ + (if i₁ = i₂ then 0 else Ω₀.valAt f i₂) ≤ 1 := by
-      by_cases heq : i₁ = i₂
-      · subst heq
-        simpa using hamo.1 i₁
-      · simp only [heq, ↓reduceIte]
-        have hle₁ := hamo.1 i₁
-        have hle₂ := hamo.1 i₂
-        by_cases hp₁ : Ω₀.valAt f i₁ > 0
-        · by_cases hp₂ : Ω₀.valAt f i₂ > 0
-          · exact False.elim (heq (hamo.2 i₁ i₂ hp₁ hp₂))
-          · omega
-        · omega
-    have hpair1_le1 : Ω₁.valAt f i₁ + (if i₁ = i₂ then 0 else Ω₁.valAt f i₂) ≤ 1 := by
-      omega
-    refine ⟨fun id => ?_, fun a b ha hb => ?_⟩
-    · by_cases h₁ : id = i₁
-      · subst id; omega
-      · by_cases h₂ : id = i₂
-        · subst id
-          simp only [Ne.symm h₁, ↓reduceIte] at hpair1_le1
-          omega
-        · rw [hother id h₁ h₂]
-          exact hamo.1 id
-    · have h_in_or_old : ∀ x, Ω₁.valAt f x > 0 →
-          ((x = i₁ ∨ x = i₂) ∧ (Ω₀.valAt f i₁ > 0 ∨ Ω₀.valAt f i₂ > 0)) ∨
-          (x ≠ i₁ ∧ x ≠ i₂ ∧ Ω₀.valAt f x > 0) := by
-        intro x hx
-        by_cases hx₁ : x = i₁
-        · subst x
-          exact Or.inl ⟨Or.inl rfl, hpos_pair.mp (Or.inl hx)⟩
-        · by_cases hx₂ : x = i₂
-          · subst x
-            exact Or.inl ⟨Or.inr rfl, hpos_pair.mp (Or.inr hx)⟩
-          · rw [hother x hx₁ hx₂] at hx
-            exact Or.inr ⟨hx₁, hx₂, hx⟩
-      rcases h_in_or_old a ha with ⟨ha_in, hp_a⟩ | ⟨ha₁, ha₂, ha₀⟩ <;>
-      rcases h_in_or_old b hb with ⟨hb_in, hp_b⟩ | ⟨hb₁, hb₂, hb₀⟩
-      · by_cases heq : i₁ = i₂
-        · rcases ha_in with rfl | rfl <;> rcases hb_in with rfl | rfl <;> first | rfl | exact heq | exact heq.symm
-        · simp only [heq, ↓reduceIte] at hpair1_le1
-          rcases ha_in with rfl | rfl <;> rcases hb_in with rfl | rfl
-          · rfl
-          · omega
-          · omega
-          · rfl
-      · rcases hp_a with hp₀ | hp₀
-        · exact False.elim (hb₁ (hamo.2 b i₁ hb₀ hp₀))
-        · exact False.elim (hb₂ (hamo.2 b i₂ hb₀ hp₀))
-      · rcases hp_b with hp₀ | hp₀
-        · exact False.elim (ha₁ (hamo.2 a i₁ ha₀ hp₀))
-        · exact False.elim (ha₂ (hamo.2 a i₂ ha₀ hp₀))
-      · exact hamo.2 a b ha₀ hb₀
+    by_cases i₁ = i₂ <;> grind
+  refine ⟨⟨?_, ?_⟩, fun ⟨hamo₁, hamo₂⟩ => ?_⟩
+  · rintro ⟨id, hid⟩
+    by_cases h₁ : id = i₁
+    · rcases hpos_pair.mp (Or.inl (h₁ ▸ hid)) with h | h <;> exact ⟨_, h⟩
+    · by_cases h₂ : id = i₂
+      · rcases hpos_pair.mp (Or.inr (h₂ ▸ hid)) with h | h <;> exact ⟨_, h⟩
+      · exact ⟨id, by grind⟩
+  · rintro ⟨id, hid⟩
+    by_cases h₁ : id = i₁
+    · rcases hpos_pair.mpr (Or.inl (h₁ ▸ hid)) with h | h <;> exact ⟨_, h⟩
+    · by_cases h₂ : id = i₂
+      · rcases hpos_pair.mpr (Or.inr (h₂ ▸ hid)) with h | h <;> exact ⟨_, h⟩
+      · exact ⟨id, by grind⟩
+  · have : Ω₁.valAt f i₁ + (if i₁ = i₂ then 0 else Ω₁.valAt f i₂) ≤ 1 := by
+      have := hamo₁ i₁; have := hamo₁ i₂; have := hamo₂ i₁ i₂; by_cases i₁ = i₂ <;> grind
+    refine ⟨fun id => by have := hamo₁ id; by_cases id = i₁ <;> by_cases id = i₂ <;> grind,
+            fun a b ha hb => by
+              have := hamo₂ a b; have := hamo₂ a i₁; have := hamo₂ a i₂
+              have := hamo₂ b i₁; have := hamo₂ b i₂
+              by_cases a = i₁ <;> by_cases a = i₂ <;> by_cases b = i₁ <;> by_cases b = i₂ <;>
+                by_cases i₁ = i₂ <;> grind⟩
 
 theorem two_update_valAt {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω Ω₁ Ω' : State} {h₁ h₂ : Hole} {v₁ w₁ v₂ w₂ : Val}
@@ -1106,14 +666,7 @@ theorem two_update_valAt {f : Val → Nat} (hf : AdditiveMetric f)
       (Ω.valAt f h₁.base + (if h₁.base = h₂.base then 0 else Ω.valAt f h₂.base)) + (f w₁ + f w₂) := by
   obtain ⟨heq₁, hne₁⟩ := update_valAt hf hlook₁ hupd₁
   obtain ⟨heq₂, hne₂⟩ := update_valAt hf hlook₂ hupd₂
-  refine ⟨fun id hid₁ hid₂ => by rw [hne₂ id hid₂, hne₁ id hid₁], ?_⟩
-  by_cases hbase : h₁.base = h₂.base
-  · simp only [hbase, ↓reduceIte, Nat.add_zero] at heq₁ ⊢
-    omega
-  · have h₁_eq := hne₂ h₁.base hbase
-    have h₂_eq := hne₁ h₂.base (Ne.symm hbase)
-    simp only [hbase, ↓reduceIte]
-    omega
+  exact ⟨fun id hid₁ hid₂ => by grind, by by_cases h₁.base = h₂.base <;> grind⟩
 
 theorem two_update_transfer {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω Ω₁ Ω' : State} {h₁ h₂ : Hole} {v₁ w₁ v₂ w₂ : Val}
@@ -1179,37 +732,8 @@ theorem lookup_wf {Ω : State} (hΩ : Ω.wfVals) {h : Hole} {v : Val}
   | id i => exact hΩ i v hlook
   | step h δ ih =>
     cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-    · rename_i v₀ v₁ hpair
-      cases hlook
-      have hp := ih hpair
-      simp [Val.wf] at hp
-      exact hp.1
-    · rename_i v₀ v₁ hpair
-      cases hlook
-      have hp := ih hpair
-      simp [Val.wf] at hp
-      exact hp.2
-    · rename_i v₀ hleft
-      cases hlook
-      have hl := ih hleft
-      simpa [Val.wf] using hl
-    · rename_i v₀ hright
-      cases hlook
-      have hr := ih hright
-      simpa [Val.wf] using hr
-    · rename_i ℓ v₀ hbor
-      cases hlook
-      have hb := ih hbor
-      simp [Val.wf] at hb
-      exact hb.2
-    · rename_i ℓ v₀ hloan
-      cases hlook
-      have hl := ih hloan
-      simp [Val.wf] at hl
-      exact hl.2
-    · rename_i ℓ v₀ hloc
-      have hl := ih hloc
-      simp [Val.wf] at hl
+    all_goals try cases hlook
+    all_goals have := ih ‹_›; simp_all [Val.wf]
 
 theorem lookup_noBot_of_insideBorrowedValue {Ω : State} (hΩ : Ω.wfVals) {h : Hole} {v : Val}
     (hlook : Ω.lookup h = some v) (hbor : h.insideBorrowedValue = Bool.true) :
@@ -1219,41 +743,10 @@ theorem lookup_noBot_of_insideBorrowedValue {Ω : State} (hΩ : Ω.wfVals) {h : 
   | step h δ ih =>
     simp [Hole.insideBorrowedValue] at hbor
     cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-    · rename_i v₀ v₁ hpair
-      cases hlook
-      simp [ValStep.isBorrowed] at hbor
-      have hp := ih hpair hbor
-      simp [Val.noBot] at hp
-      exact hp.1
-    · rename_i v₀ v₁ hpair
-      cases hlook
-      simp [ValStep.isBorrowed] at hbor
-      have hp := ih hpair hbor
-      simp [Val.noBot] at hp
-      exact hp.2
-    · rename_i v₀ hleft
-      cases hlook
-      simp [ValStep.isBorrowed] at hbor
-      have hl := ih hleft hbor
-      simpa [Val.noBot] using hl
-    · rename_i v₀ hright
-      cases hlook
-      simp [ValStep.isBorrowed] at hbor
-      have hr := ih hright hbor
-      simpa [Val.noBot] using hr
-    · rename_i ℓ v₀ hbm
-      cases hlook
-      have hwf := lookup_wf hΩ hbm
-      simp [Val.wf] at hwf
-      exact hwf.1
-    · rename_i ℓ v₀ hls
-      cases hlook
-      have hwf := lookup_wf hΩ hls
-      simp [Val.wf] at hwf
-      exact Val.canTakeImmBor_imp_noBot hwf.1.2
-    · rename_i ℓ v₀ hloc
-      have hwf := lookup_wf hΩ hloc
-      simp [Val.wf] at hwf
+    all_goals try cases hlook
+    all_goals
+      have hwf := lookup_wf hΩ ‹_›
+      simp_all [ValStep.isBorrowed, Val.noBot, Val.wf, Val.canTakeImmBor_imp_noBot]
 
 theorem lookup_canTakeImmBor_of_insideSharedValue {Ω : State} (hΩ : Ω.wfVals) {h : Hole} {v : Val}
     (hlook : Ω.lookup h = some v) (hshr : h.insideSharedValue = Bool.true) :
@@ -1263,41 +756,10 @@ theorem lookup_canTakeImmBor_of_insideSharedValue {Ω : State} (hΩ : Ω.wfVals)
   | step h δ ih =>
     simp [Hole.insideSharedValue] at hshr
     cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-    · rename_i v₀ v₁ hpair
-      cases hlook
-      simp [ValStep.isShared] at hshr
-      have hp := ih hpair hshr
-      simp [Val.canTakeImmBor] at hp
-      exact hp.1
-    · rename_i v₀ v₁ hpair
-      cases hlook
-      simp [ValStep.isShared] at hshr
-      have hp := ih hpair hshr
-      simp [Val.canTakeImmBor] at hp
-      exact hp.2
-    · rename_i v₀ hleft
-      cases hlook
-      simp [ValStep.isShared] at hshr
-      have hl := ih hleft hshr
-      simpa [Val.canTakeImmBor] using hl
-    · rename_i v₀ hright
-      cases hlook
-      simp [ValStep.isShared] at hshr
-      have hr := ih hright hshr
-      simpa [Val.canTakeImmBor] using hr
-    · rename_i ℓ v₀ hbm
-      cases hlook
-      simp [ValStep.isShared] at hshr
-      have hb := ih hbm hshr
-      simpa [Val.canTakeImmBor] using hb
-    · rename_i ℓ v₀ hls
-      cases hlook
-      have hwf := lookup_wf hΩ hls
-      simp [Val.wf] at hwf
-      exact hwf.1.2
-    · rename_i ℓ v₀ hloc
-      have hwf := lookup_wf hΩ hloc
-      simp [Val.wf] at hwf
+    all_goals try cases hlook
+    all_goals
+      have hwf := lookup_wf hΩ ‹_›
+      simp_all [ValStep.isShared, Val.canTakeImmBor, Val.wf]
 
 theorem not_insideSharedValue_of_lookup_loanMut {Ω : State} (hΩ : Ω.wfVals) {h : Hole} {ℓ : Loan} {τ : Ty}
     (hlook : Ω.lookup h = some (.loanMut ℓ τ)) :
@@ -1335,125 +797,58 @@ theorem update_wfVals {Ω Ω' : State} (hΩ : Ω.wfVals) {h : Hole} {w : Val}
     (hnest : ∀ h₀, h = .step h₀ .loanShr → w.isLoanShr = Bool.false) :
     Ω'.wfVals := by
   induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd
-    subst hupd
-    exact wfVals_set hΩ i hw
+  | id i => simp [update] at hupd; subst hupd; exact wfVals_set hΩ i hw
   | step h δ ih =>
     cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
     · rename_i v₀ v₁ hpair
       have hp_wf := lookup_wf hΩ hpair
-      simp [Val.wf] at hp_wf
-      apply ih hupd (by simp [Val.wf, hw, hp_wf.2])
-      · intro hb
-        have hb' : (h.step .fst).insideBorrowedValue = Bool.true := by
-          simp [Hole.insideBorrowedValue, hb]
-        have hp_nb := lookup_noBot_of_insideBorrowedValue hΩ hpair hb
-        simp [Val.noBot] at hp_nb
-        simp [Val.noBot, hbor hb', hp_nb.2]
-      · intro hs
-        have hs' : (h.step .fst).insideSharedValue = Bool.true := by
-          simp [Hole.insideSharedValue, hs]
-        have hp_imm := lookup_canTakeImmBor_of_insideSharedValue hΩ hpair hs
-        simp [Val.canTakeImmBor] at hp_imm
-        simp [Val.canTakeImmBor, hshr hs', hp_imm.2]
-      · intro _ _; rfl
+      apply ih hupd (by simp_all [Val.wf])
+        (fun hb => by have := lookup_noBot_of_insideBorrowedValue hΩ hpair hb; simp_all [Hole.insideBorrowedValue, ValStep.isBorrowed, Val.noBot])
+        (fun hs => by have := lookup_canTakeImmBor_of_insideSharedValue hΩ hpair hs; simp_all [Hole.insideSharedValue, ValStep.isShared, Val.canTakeImmBor])
+        (fun _ _ => rfl)
     · rename_i v₀ v₁ hpair
       have hp_wf := lookup_wf hΩ hpair
-      simp [Val.wf] at hp_wf
-      apply ih hupd (by simp [Val.wf, hp_wf.1, hw])
-      · intro hb
-        have hb' : (h.step .snd).insideBorrowedValue = Bool.true := by
-          simp [Hole.insideBorrowedValue, hb]
-        have hp_nb := lookup_noBot_of_insideBorrowedValue hΩ hpair hb
-        simp [Val.noBot] at hp_nb
-        simp [Val.noBot, hp_nb.1, hbor hb']
-      · intro hs
-        have hs' : (h.step .snd).insideSharedValue = Bool.true := by
-          simp [Hole.insideSharedValue, hs]
-        have hp_imm := lookup_canTakeImmBor_of_insideSharedValue hΩ hpair hs
-        simp [Val.canTakeImmBor] at hp_imm
-        simp [Val.canTakeImmBor, hp_imm.1, hshr hs']
-      · intro _ _; rfl
-    · rename_i v₀ hleft
-      apply ih hupd (by simpa [Val.wf] using hw)
-      · intro hb
-        have hb' : (h.step .left).insideBorrowedValue = Bool.true := by
-          simp [Hole.insideBorrowedValue, hb]
-        simpa [Val.noBot] using hbor hb'
-      · intro hs
-        have hs' : (h.step .left).insideSharedValue = Bool.true := by
-          simp [Hole.insideSharedValue, hs]
-        simpa [Val.canTakeImmBor] using hshr hs'
-      · intro _ _; rfl
-    · rename_i v₀ hright
-      apply ih hupd (by simpa [Val.wf] using hw)
-      · intro hb
-        have hb' : (h.step .right).insideBorrowedValue = Bool.true := by
-          simp [Hole.insideBorrowedValue, hb]
-        simpa [Val.noBot] using hbor hb'
-      · intro hs
-        have hs' : (h.step .right).insideSharedValue = Bool.true := by
-          simp [Hole.insideSharedValue, hs]
-        simpa [Val.canTakeImmBor] using hshr hs'
-      · intro _ _; rfl
-    · rename_i ℓ v₀ hbm
-      have hb' : (h.step .borrowMut).insideBorrowedValue = Bool.true := by
-        simp [Hole.insideBorrowedValue, ValStep.isBorrowed]
-      have hnb := hbor hb'
-      apply ih hupd (by simp [Val.wf, hnb, hw])
-      · intro _; simpa [Val.noBot] using hnb
-      · intro hs
-        have hs' : (h.step .borrowMut).insideSharedValue = Bool.true := by
-          simp [Hole.insideSharedValue, hs]
-        simpa [Val.canTakeImmBor] using hshr hs'
-      · intro _ _; rfl
+      apply ih hupd (by simp_all [Val.wf])
+        (fun hb => by have := lookup_noBot_of_insideBorrowedValue hΩ hpair hb; simp_all [Hole.insideBorrowedValue, ValStep.isBorrowed, Val.noBot])
+        (fun hs => by have := lookup_canTakeImmBor_of_insideSharedValue hΩ hpair hs; simp_all [Hole.insideSharedValue, ValStep.isShared, Val.canTakeImmBor])
+        (fun _ _ => rfl)
+    · apply ih hupd (by simpa [Val.wf] using hw)
+        (fun hb => by simp_all [Hole.insideBorrowedValue, ValStep.isBorrowed, Val.noBot])
+        (fun hs => by simp_all [Hole.insideSharedValue, ValStep.isShared, Val.canTakeImmBor])
+        (fun _ _ => rfl)
+    · apply ih hupd (by simpa [Val.wf] using hw)
+        (fun hb => by simp_all [Hole.insideBorrowedValue, ValStep.isBorrowed, Val.noBot])
+        (fun hs => by simp_all [Hole.insideSharedValue, ValStep.isShared, Val.canTakeImmBor])
+        (fun _ _ => rfl)
+    · have hnb := hbor (by simp [Hole.insideBorrowedValue, ValStep.isBorrowed])
+      apply ih hupd (by simp [Val.wf, hnb, hw]) (fun _ => hnb)
+        (fun hs => by simp_all [Hole.insideSharedValue, ValStep.isShared, Val.canTakeImmBor])
+        (fun _ _ => rfl)
     · rename_i ℓ v₀ hls
-      have hs' : (h.step .loanShr).insideSharedValue = Bool.true := by
-        simp [Hole.insideSharedValue, ValStep.isShared]
-      have himm := hshr hs'
-      have hnot_ls := hnest h rfl
-      apply ih hupd (by simp [Val.wf, hnot_ls, himm, hw])
-      · intro _; simpa [Val.noBot] using Val.canTakeImmBor_imp_noBot himm
-      · intro _; simpa [Val.canTakeImmBor] using himm
-      · intro h₀ heq
-        subst heq
-        simp [lookup] at hls
-        split at hls <;> try contradiction
-        rename_i ℓ₀ v₀' hls₀
-        cases hls
-        have hwf₀ := lookup_wf hΩ hls₀
-        simp [Val.wf, Val.isLoanShr] at hwf₀
-    · rename_i ℓ v₀ hloc
-      have hwf := lookup_wf hΩ hloc
-      simp [Val.wf] at hwf
+      have himm := hshr (by simp [Hole.insideSharedValue, ValStep.isShared])
+      apply ih hupd (by simp [Val.wf, hnest h rfl, himm, hw])
+        (fun _ => Val.canTakeImmBor_imp_noBot himm) (fun _ => himm)
+      rintro h₀ rfl; simp [lookup] at hls; split at hls <;> try contradiction
+      cases hls; have hwf₀ := lookup_wf hΩ ‹_›; simp [Val.wf, Val.isLoanShr] at hwf₀
+    · have hwf := lookup_wf hΩ ‹_›; simp [Val.wf] at hwf
 
 theorem update_wfVals_of_not_insideBorrowedValue {Ω Ω' : State} (hΩ : Ω.wfVals) {h : Hole} {w : Val}
     (hupd : Ω.update h w = some Ω') (hw : w.wf = Bool.true)
     (hnot : h.insideBorrowedValue = Bool.false) :
     Ω'.wfVals := by
-  apply update_wfVals hΩ hupd hw
-  · intro hb; rw [hnot] at hb; cases hb
-  · intro hs
-    have hb := Hole.insideSharedValue_imp_insideBorrowedValue hs
-    rw [hnot] at hb; cases hb
-  · intro h₀ heq
-    have hs : h.insideSharedValue = Bool.true := by
-      subst heq; simp [Hole.insideSharedValue, ValStep.isShared]
-    have hb := Hole.insideSharedValue_imp_insideBorrowedValue hs
-    rw [hnot] at hb; cases hb
+  have hnot_s : h.insideSharedValue = Bool.false := by
+    cases hs : h.insideSharedValue
+    · rfl
+    · have := Hole.insideSharedValue_imp_insideBorrowedValue hs; simp_all
+  exact update_wfVals hΩ hupd hw (by simp [hnot]) (by simp [hnot_s])
+    (by rintro h₀ rfl; simp [Hole.insideSharedValue, ValStep.isShared] at hnot_s)
 
 theorem update_wfVals_of_not_insideSharedValue {Ω Ω' : State} (hΩ : Ω.wfVals) {h : Hole} {w : Val}
     (hupd : Ω.update h w = some Ω') (hw : w.wf = Bool.true) (hnb : w.noBot = Bool.true)
     (hnot : h.insideSharedValue = Bool.false) :
-    Ω'.wfVals := by
-  apply update_wfVals hΩ hupd hw
-  · intro _; exact hnb
-  · intro hs; rw [hnot] at hs; cases hs
-  · intro h₀ heq
-    have hs : h.insideSharedValue = Bool.true := by
-      subst heq; simp [Hole.insideSharedValue, ValStep.isShared]
-    rw [hnot] at hs; cases hs
+    Ω'.wfVals :=
+  update_wfVals hΩ hupd hw (fun _ => hnb) (by simp [hnot])
+    (by rintro h₀ rfl; simp [Hole.insideSharedValue, ValStep.isShared] at hnot)
 
 theorem update_wfVals_of_canTakeImmBor {Ω Ω' : State} (hΩ : Ω.wfVals) {h : Hole} {w : Val}
     (hupd : Ω.update h w = some Ω') (hw : w.wf = Bool.true) (himm : w.canTakeImmBor = Bool.true)
@@ -1473,75 +868,29 @@ theorem resolvePlace_mov_not_insideBorrowedValue {Ω : State} {p : Place} {h : H
     (hres : ResolvePlace .llbc Ω .mov p h) :
     h.insideBorrowedValue = Bool.false := by
   induction p generalizing h with
-  | var x _ =>
-    cases hres
-    rfl
-  | deref p _ =>
-    cases hres with
-    | derefMutBorrow _ hk => rcases hk with hk | hk <;> cases hk
-    | derefPtrLocVal hm => rcases hm with hm | hm <;> cases hm
-    | derefPtrLoc hm => rcases hm with hm | hm <;> cases hm
+  | var => cases hres; rfl
+  | deref => cases hres <;> simp_all
   | proj p f ih =>
-    cases hres with
-    | projPairFst hp _ =>
-      cases hp with
-      | sub hp' => simpa [Hole.insideBorrowedValue, ValStep.isBorrowed] using ih hp'
-    | projPairSnd hp _ =>
-      cases hp with
-      | sub hp' => simpa [Hole.insideBorrowedValue, ValStep.isBorrowed] using ih hp'
-    | projSumLeft hp _ =>
-      cases hp with
-      | sub hp' => simpa [Hole.insideBorrowedValue, ValStep.isBorrowed] using ih hp'
-    | projSumRight hp _ =>
-      cases hp with
-      | sub hp' => simpa [Hole.insideBorrowedValue, ValStep.isBorrowed] using ih hp'
+    cases hres <;> (cases ‹ResolvePlaceIn _ _ _ _ _›; simpa [Hole.insideBorrowedValue, ValStep.isBorrowed] using ih ‹_›)
 
 /-- Resolving a place with `.mut` capability in LLBC never yields a hole inside a shared loan. -/
 theorem resolvePlace_mut_not_insideSharedValue {Ω : State} {p : Place} {h : Hole}
     (hres : ResolvePlace .llbc Ω .mut p h) :
     h.insideSharedValue = Bool.false := by
   induction p generalizing h with
-  | var x _ =>
-    cases hres
-    rfl
+  | var => cases hres; rfl
   | deref p ih =>
-    cases hres with
-    | derefMutBorrow _ _ hp _ =>
-      cases hp with
-      | sub hp' => simpa [Hole.insideSharedValue, ValStep.isShared] using ih hp'
-    | derefPtrLocVal hm => rcases hm with hm | hm <;> cases hm
-    | derefPtrLoc hm => rcases hm with hm | hm <;> cases hm
+    cases hres <;> simp_all
+    cases ‹ResolvePlaceIn _ _ _ _ _›; simpa [Hole.insideSharedValue, ValStep.isShared] using ih ‹_›
   | proj p f ih =>
-    cases hres with
-    | projPairFst hp _ =>
-      cases hp with
-      | sub hp' => simpa [Hole.insideSharedValue, ValStep.isShared] using ih hp'
-    | projPairSnd hp _ =>
-      cases hp with
-      | sub hp' => simpa [Hole.insideSharedValue, ValStep.isShared] using ih hp'
-    | projSumLeft hp _ =>
-      cases hp with
-      | sub hp' => simpa [Hole.insideSharedValue, ValStep.isShared] using ih hp'
-    | projSumRight hp _ =>
-      cases hp with
-      | sub hp' => simpa [Hole.insideSharedValue, ValStep.isShared] using ih hp'
+    cases hres <;> (cases ‹ResolvePlaceIn _ _ _ _ _›; simpa [Hole.insideSharedValue, ValStep.isShared] using ih ‹_›)
 
 /-- If `ResolvePlace .llbc` returns a hole ending in `.loanShr`, that hole must itself hold a `loan^s`. -/
 theorem resolvePlace_step_loanShr_imp {Ω : State} {k : Cap} {p : Place} {h : Hole}
     (hres : ResolvePlace .llbc Ω k p h) :
     ∀ h₀, h = .step h₀ .loanShr → ∃ ℓ v, Ω.lookup h = some (.loanShr ℓ v) := by
-  intro h₀ heq
-  cases hres with
-  | base => cases heq
-  | projPairFst => cases heq
-  | projPairSnd => cases heq
-  | projSumLeft => cases heq
-  | projSumRight => cases heq
-  | derefMutBorrow => cases heq
-  | derefSharedBorrow _ _ _ hloan => exact ⟨_, _, hloan⟩
-  | derefPtrLocVal hm => rcases hm with hm | hm <;> cases hm
-  | derefPtrLoc hm => rcases hm with hm | hm <;> cases hm
-  | derefPtrSharedLoan hm => cases hm
+  rintro h₀ rfl
+  cases hres <;> simp_all
 
 /-- In a state with well-formed values (`Ω.wfVals`), `ResolvePlace .llbc` never returns a hole
     whose last step is `.loanShr` (because shared loans cannot be directly nested). -/
@@ -1617,85 +966,49 @@ theorem exists_hole_of_countLoanMut_pos {Ω : State} {h : Hole} {v : Val} {ℓ :
     (hlook : Ω.lookup h = some v) (hpos : v.countLoanMut ℓ > 0) (hisLLBC : v.isLLBC = Bool.true) :
     ∃ h' τ, Ω.lookup h' = some (.loanMut ℓ τ) := by
   induction v generalizing h with
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | ptr _ =>
-    simp [Val.countLoanMut] at hpos
-  | loc _ _ =>
-    simp [Val.isLLBC] at hisLLBC
+  | lit _ | bot _ | borrowShr _ | borrowRes _ | ptr _ | loc _ _ =>
+    simp [Val.countLoanMut, Val.isLLBC] at hpos hisLLBC
   | loanMut ℓ' τ =>
-    by_cases heq : ℓ = ℓ'
-    · subst heq; exact ⟨h, τ, hlook⟩
-    · simp [Val.countLoanMut, heq] at hpos
-  | left v _ ih =>
-    simp [Val.countLoanMut] at hpos
-    simp [Val.isLLBC] at hisLLBC
-    exact ih (h := h.step .left) (by simp [lookup, hlook]) hpos hisLLBC
-  | right v _ ih =>
-    simp [Val.countLoanMut] at hpos
-    simp [Val.isLLBC] at hisLLBC
-    exact ih (h := h.step .right) (by simp [lookup, hlook]) hpos hisLLBC
-  | borrowMut ℓ' v ih =>
-    simp [Val.countLoanMut] at hpos
-    simp [Val.isLLBC] at hisLLBC
-    exact ih (h := h.step .borrowMut) (by simp [lookup, hlook]) hpos hisLLBC
-  | loanShr ℓ' v ih =>
-    simp [Val.countLoanMut] at hpos
-    simp [Val.isLLBC] at hisLLBC
-    exact ih (h := h.step .loanShr) (by simp [lookup, hlook]) hpos hisLLBC
+    by_cases heq : ℓ = ℓ' <;> simp_all [Val.countLoanMut]
+    exact ⟨h, τ, hlook⟩
+  | left v _ ih => exact ih (h := h.step .left) (by simp [lookup, hlook]) hpos hisLLBC
+  | right v _ ih => exact ih (h := h.step .right) (by simp [lookup, hlook]) hpos hisLLBC
+  | borrowMut ℓ' v ih => exact ih (h := h.step .borrowMut) (by simp [lookup, hlook]) hpos hisLLBC
+  | loanShr ℓ' v ih => exact ih (h := h.step .loanShr) (by simp [lookup, hlook]) hpos hisLLBC
   | pair v₀ v₁ ih₀ ih₁ =>
-    simp [Val.countLoanMut] at hpos
-    simp [Val.isLLBC] at hisLLBC
+    simp [Val.countLoanMut, Val.isLLBC] at hpos hisLLBC
     by_cases h₀ : v₀.countLoanMut ℓ > 0
     · exact ih₀ (h := h.step .fst) (by simp [lookup, hlook]) h₀ hisLLBC.1
-    · have h₁ : v₁.countLoanMut ℓ > 0 := by omega
-      exact ih₁ (h := h.step .snd) (by simp [lookup, hlook]) h₁ hisLLBC.2
+    · exact ih₁ (h := h.step .snd) (by simp [lookup, hlook]) (by omega) hisLLBC.2
 
 /-- If `v.countLoanShr ℓ > 0` for a pure LLBC value `v` at hole `h`, there is a sub-hole holding `loan^s ℓ w`. -/
 theorem exists_hole_of_countLoanShr_pos {Ω : State} {h : Hole} {v : Val} {ℓ : Loan}
     (hlook : Ω.lookup h = some v) (hpos : v.countLoanShr ℓ > 0) (hisLLBC : v.isLLBC = Bool.true) :
     ∃ h' w, Ω.lookup h' = some (.loanShr ℓ w) := by
   induction v generalizing h with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ptr _ =>
-    simp [Val.countLoanShr] at hpos
-  | loc _ _ =>
-    simp [Val.isLLBC] at hisLLBC
-  | left v _ ih =>
-    simp [Val.countLoanShr] at hpos
-    simp [Val.isLLBC] at hisLLBC
-    exact ih (h := h.step .left) (by simp [lookup, hlook]) hpos hisLLBC
-  | right v _ ih =>
-    simp [Val.countLoanShr] at hpos
-    simp [Val.isLLBC] at hisLLBC
-    exact ih (h := h.step .right) (by simp [lookup, hlook]) hpos hisLLBC
-  | borrowMut ℓ' v ih =>
-    simp [Val.countLoanShr] at hpos
-    simp [Val.isLLBC] at hisLLBC
-    exact ih (h := h.step .borrowMut) (by simp [lookup, hlook]) hpos hisLLBC
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ptr _ | loc _ _ =>
+    simp [Val.countLoanShr, Val.isLLBC] at hpos hisLLBC
+  | left v _ ih => exact ih (h := h.step .left) (by simp [lookup, hlook]) hpos hisLLBC
+  | right v _ ih => exact ih (h := h.step .right) (by simp [lookup, hlook]) hpos hisLLBC
+  | borrowMut ℓ' v ih => exact ih (h := h.step .borrowMut) (by simp [lookup, hlook]) hpos hisLLBC
   | loanShr ℓ' v ih =>
-    simp [Val.isLLBC] at hisLLBC
     by_cases heq : ℓ = ℓ'
-    · subst heq
-      exact ⟨h, v, hlook⟩
+    · subst heq; exact ⟨h, v, hlook⟩
     · simp [Val.countLoanShr, heq] at hpos
       exact ih (h := h.step .loanShr) (by simp [lookup, hlook]) hpos hisLLBC
   | pair v₀ v₁ ih₀ ih₁ =>
-    simp [Val.countLoanShr] at hpos
-    simp [Val.isLLBC] at hisLLBC
+    simp [Val.countLoanShr, Val.isLLBC] at hpos hisLLBC
     by_cases h₀ : v₀.countLoanShr ℓ > 0
     · exact ih₀ (h := h.step .fst) (by simp [lookup, hlook]) h₀ hisLLBC.1
-    · have h₁ : v₁.countLoanShr ℓ > 0 := by omega
-      exact ih₁ (h := h.step .snd) (by simp [lookup, hlook]) h₁ hisLLBC.2
+    · exact ih₁ (h := h.step .snd) (by simp [lookup, hlook]) (by omega) hisLLBC.2
 
 /-! ### 7.2 Empty State Validity and Sanity Properties of `State.WF` -/
 
 /-- The empty state is well-formed. -/
-theorem WF.empty : State.empty.WF where
-  wfVals := wfVals_empty
-  borrowMut_has_loanMut _ h := False.elim (not_hasPos_empty _ h)
-  borrowShrRes_has_loanShr _ h := False.elim (not_hasPos_empty _ h)
-  loanMut_disjoint_loanShr _ h := not_hasPos_empty _ h.1
-  unique_loanMut _ := atMostOne_empty _
-  unique_borrowMut _ := atMostOne_empty _
-  unique_loanShr _ := atMostOne_empty _
+theorem WF.empty : State.empty.WF :=
+  ⟨wfVals_empty, fun _ h => (not_hasPos_empty _ h).elim,
+   fun _ h => (not_hasPos_empty _ h).elim, fun _ h => not_hasPos_empty _ h.1,
+   fun _ => atMostOne_empty _, fun _ => atMostOne_empty _, fun _ => atMostOne_empty _⟩
 
 /-- Every well-formed state is a pure LLBC state. -/
 theorem WF.isLLBC {Ω : State} (hΩ : Ω.WF) : Ω.isLLBC :=
@@ -1717,37 +1030,28 @@ theorem WF.no_nested_loanShr {Ω : State} (hΩ : Ω.WF) (h : Hole) (ℓ₁ ℓ�
 theorem WF.borrowMut_hole_has_loanMut_hole {Ω : State} (hΩ : Ω.WF) {h : Hole} {ℓ : Loan} {v : Val}
     (hlook : Ω.lookup h = some (.borrowMut ℓ v)) :
     ∃ h_loan τ, Ω.lookup h_loan = some (.loanMut ℓ τ) := by
-  have hpos_bm : Ω.HasPos (Val.countBorrowMut ℓ) :=
-    lookup_pos_imp_hasPos (AdditiveMetric.countBorrowMut ℓ) hlook (by simp [Val.countBorrowMut]; omega)
-  obtain ⟨id, hid⟩ := hΩ.borrowMut_has_loanMut ℓ hpos_bm
-  simp only [valAt] at hid
-  split at hid <;> try omega
-  rename_i w heq
-  exact exists_hole_of_countLoanMut_pos (h := .id id) heq hid (hΩ.isLLBC id w heq)
+  obtain ⟨id, hid⟩ := hΩ.borrowMut_has_loanMut ℓ
+    (lookup_pos_imp_hasPos (AdditiveMetric.countBorrowMut ℓ) hlook (by simp [Val.countBorrowMut]; omega))
+  simp only [valAt] at hid; split at hid <;> try omega
+  exact exists_hole_of_countLoanMut_pos (h := .id id) ‹_› hid (hΩ.isLLBC id _ ‹_›)
 
 /-- Every hole holding `borrow^s ℓ` in a well-formed state has a corresponding hole holding `loan^s ℓ v`. -/
 theorem WF.borrowShr_hole_has_loanShr_hole {Ω : State} (hΩ : Ω.WF) {h : Hole} {ℓ : Loan}
     (hlook : Ω.lookup h = some (.borrowShr ℓ)) :
     ∃ h_loan v, Ω.lookup h_loan = some (.loanShr ℓ v) := by
-  have hpos_bs : Ω.HasPos (Val.countBorrowShrRes ℓ) :=
-    lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook (by simp [Val.countBorrowShrRes])
-  obtain ⟨id, hid⟩ := hΩ.borrowShrRes_has_loanShr ℓ hpos_bs
-  simp only [valAt] at hid
-  split at hid <;> try omega
-  rename_i w heq
-  exact exists_hole_of_countLoanShr_pos (h := .id id) heq hid (hΩ.isLLBC id w heq)
+  obtain ⟨id, hid⟩ := hΩ.borrowShrRes_has_loanShr ℓ
+    (lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook (by simp [Val.countBorrowShrRes]))
+  simp only [valAt] at hid; split at hid <;> try omega
+  exact exists_hole_of_countLoanShr_pos (h := .id id) ‹_› hid (hΩ.isLLBC id _ ‹_›)
 
 /-- Every hole holding `borrow^r ℓ` in a well-formed state has a corresponding hole holding `loan^s ℓ v`. -/
 theorem WF.borrowRes_hole_has_loanShr_hole {Ω : State} (hΩ : Ω.WF) {h : Hole} {ℓ : Loan}
     (hlook : Ω.lookup h = some (.borrowRes ℓ)) :
     ∃ h_loan v, Ω.lookup h_loan = some (.loanShr ℓ v) := by
-  have hpos_br : Ω.HasPos (Val.countBorrowShrRes ℓ) :=
-    lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook (by simp [Val.countBorrowShrRes])
-  obtain ⟨id, hid⟩ := hΩ.borrowShrRes_has_loanShr ℓ hpos_br
-  simp only [valAt] at hid
-  split at hid <;> try omega
-  rename_i w heq
-  exact exists_hole_of_countLoanShr_pos (h := .id id) heq hid (hΩ.isLLBC id w heq)
+  obtain ⟨id, hid⟩ := hΩ.borrowShrRes_has_loanShr ℓ
+    (lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook (by simp [Val.countBorrowShrRes]))
+  simp only [valAt] at hid; split at hid <;> try omega
+  exact exists_hole_of_countLoanShr_pos (h := .id id) ‹_› hid (hΩ.isLLBC id _ ‹_›)
 
 /-- In `.llbc` mode on a valid state `Ω.WF`, `ResolvePlaceIn` unwraps at most one `loan^s`
     beyond `ResolvePlace` (because directly nested shared loans are impossible). -/
@@ -1762,12 +1066,7 @@ theorem WF.resolvePlaceIn_unwraps_at_most_one_loanShr {Ω : State} (hΩ : Ω.WF)
     cases hp with
     | sub hp₀ => exact Or.inr ⟨_, _, _, rfl, rfl, hp₀, hlook⟩
     | sharedLoan _ _ hlook₀ =>
-      simp [State.lookup] at hlook
-      split at hlook <;> try contradiction
-      rename_i ℓ₀ v₀ heq₀
-      rw [hlook₀] at heq₀
-      cases heq₀
-      cases hlook
+      simp [State.lookup, hlook₀] at hlook; subst hlook
       exact False.elim (hΩ.no_nested_loanShr _ _ _ _ hlook₀)
     | loc hm => rcases hm with hm | hm <;> cases hm
   | loc hm => rcases hm with hm | hm <;> cases hm
@@ -1788,67 +1087,53 @@ theorem ReadPlace.val_wf {Ω : State} {k : Cap} {p : Place} {v : Val}
 /-! ### 8.1 Value-State Pair Helpers (`ValStateWF`) -/
 
 /-- Any literal value forms a valid value-state pair with any valid state `Ω`. -/
-theorem ValStateWF.of_lit {Ω : State} (hΩ : Ω.WF) (l : Lit) : ValStateWF (.lit l) Ω where
-  state_wf := hΩ
-  val_wf := rfl
-  val_noBot := rfl
-  val_no_loanMut _ := rfl
-  val_no_loanShr _ := rfl
-  val_borrowMut_has_loanMut _ h := by simp [Val.countBorrowMut] at h
-  val_borrowShrRes_has_loanShr _ h := by simp [Val.countBorrowShrRes] at h
-  val_unique_borrowMut _ := ⟨by simp [Val.countBorrowMut], fun h => by simp [Val.countBorrowMut] at h⟩
+theorem ValStateWF.of_lit {Ω : State} (hΩ : Ω.WF) (l : Lit) : ValStateWF (.lit l) Ω :=
+  ⟨hΩ, rfl, rfl, fun _ => rfl, fun _ => rfl,
+   fun _ h => by simp [Val.countBorrowMut] at h,
+   fun _ h => by simp [Val.countBorrowShrRes] at h,
+   fun _ => ⟨by simp [Val.countBorrowMut], fun h => by simp [Val.countBorrowMut] at h⟩⟩
 
 /-- Binding a valid value `v` to a fresh identifier `id` in `Ω` yields a valid state `Ω.set id v`. -/
 theorem ValStateWF.set_fresh_wf {v : Val} {Ω : State} (hv : ValStateWF v Ω)
     {id : Ident} (hfresh : Ω id = none) :
     (Ω.set id v).WF := by
-  have hvalAt_eq : ∀ (f : Val → Nat), (Ω.set id v).valAt f id = f v := by
-    intro f; simp [State.valAt, State.set]
-  have hvalAt_ne : ∀ (f : Val → Nat) id', id' ≠ id → (Ω.set id v).valAt f id' = Ω.valAt f id' := by
-    intro f id' hne; simp [State.valAt, State.set, hne]
-  have hvalAt_zero : ∀ (f : Val → Nat), Ω.valAt f id = 0 := by
-    intro f; simp [State.valAt, hfresh]
-  have hhasPos_iff : ∀ (f : Val → Nat), (Ω.set id v).HasPos f ↔ Ω.HasPos f ∨ f v > 0 := by
-    intro f
+  have hvalAt_eq (f : Val → Nat) : (Ω.set id v).valAt f id = f v := State.valAt_set_self Ω f id v
+  have hvalAt_ne (f : Val → Nat) {id'} (hne : id' ≠ id) : (Ω.set id v).valAt f id' = Ω.valAt f id' :=
+    State.valAt_set_ne Ω f v hne
+  have hvalAt_zero (f : Val → Nat) : Ω.valAt f id = 0 := by simp [State.valAt, hfresh]
+  have hhasPos_iff (f : Val → Nat) : (Ω.set id v).HasPos f ↔ Ω.HasPos f ∨ f v > 0 := by
     constructor
     · rintro ⟨id', hid'⟩
       by_cases heq : id' = id
-      · subst heq; rw [hvalAt_eq] at hid'; exact Or.inr hid'
-      · rw [hvalAt_ne f id' heq] at hid'; exact Or.inl ⟨id', hid'⟩
+      · exact Or.inr (by simpa [heq, hvalAt_eq] using hid')
+      · exact Or.inl ⟨id', by simpa [hvalAt_ne f heq] using hid'⟩
     · rintro (⟨id', hid'⟩ | hpos)
       · by_cases heq : id' = id
-        · subst heq; rw [hvalAt_zero] at hid'; omega
-        · exact ⟨id', by rw [hvalAt_ne f id' heq]; exact hid'⟩
-      · exact ⟨id, by rw [hvalAt_eq]; exact hpos⟩
-  have hamo_of_zero : ∀ (f : Val → Nat), f v = 0 → Ω.AtMostOne f → (Ω.set id v).AtMostOne f := by
-    intro f hfv hamo
-    apply State.atMostOne_mono hamo
-    intro id'
-    by_cases heq : id' = id
-    · subst heq; rw [hvalAt_eq, hfv]; omega
-    · rw [hvalAt_ne f id' heq]; exact Nat.le_refl _
+        · simp [heq, hvalAt_zero] at hid'
+        · exact ⟨id', by simpa [hvalAt_ne f heq] using hid'⟩
+      · exact ⟨id, by simpa [hvalAt_eq] using hpos⟩
+  have hamo_of_zero (f : Val → Nat) (hfv : f v = 0) (hamo : Ω.AtMostOne f) :
+      (Ω.set id v).AtMostOne f :=
+    State.atMostOne_mono hamo (fun id' => by
+      by_cases heq : id' = id
+      · simp [heq, hvalAt_eq, hfv]
+      · simp [hvalAt_ne f heq])
   refine {
     wfVals := State.wfVals_set hv.state_wf.wfVals id hv.val_wf
     borrowMut_has_loanMut := fun ℓ hpos => by
       rw [hhasPos_iff, hv.val_no_loanMut ℓ]
-      rcases (hhasPos_iff _).mp hpos with hpos_Ω | hpos_v
-      · exact Or.inl (hv.state_wf.borrowMut_has_loanMut ℓ hpos_Ω)
-      · exact Or.inl (hv.val_borrowMut_has_loanMut ℓ hpos_v)
+      rcases (hhasPos_iff _).mp hpos with h | h
+      · exact Or.inl (hv.state_wf.borrowMut_has_loanMut ℓ h)
+      · exact Or.inl (hv.val_borrowMut_has_loanMut ℓ h)
     borrowShrRes_has_loanShr := fun ℓ hpos => by
       rw [hhasPos_iff, hv.val_no_loanShr ℓ]
-      rcases (hhasPos_iff _).mp hpos with hpos_Ω | hpos_v
-      · exact Or.inl (hv.state_wf.borrowShrRes_has_loanShr ℓ hpos_Ω)
-      · exact Or.inl (hv.val_borrowShrRes_has_loanShr ℓ hpos_v)
+      rcases (hhasPos_iff _).mp hpos with h | h
+      · exact Or.inl (hv.state_wf.borrowShrRes_has_loanShr ℓ h)
+      · exact Or.inl (hv.val_borrowShrRes_has_loanShr ℓ h)
     loanMut_disjoint_loanShr := fun ℓ ⟨h₁, h₂⟩ => by
-      have h₁' : Ω.HasPos (Val.countLoanMut ℓ) := by
-        rcases (hhasPos_iff _).mp h₁ with h | h
-        · exact h
-        · rw [hv.val_no_loanMut ℓ] at h; omega
-      have h₂' : Ω.HasPos (Val.countLoanShr ℓ) := by
-        rcases (hhasPos_iff _).mp h₂ with h | h
-        · exact h
-        · rw [hv.val_no_loanShr ℓ] at h; omega
-      exact hv.state_wf.loanMut_disjoint_loanShr ℓ ⟨h₁', h₂'⟩
+      rw [hhasPos_iff, hv.val_no_loanMut ℓ] at h₁
+      rw [hhasPos_iff, hv.val_no_loanShr ℓ] at h₂
+      exact hv.state_wf.loanMut_disjoint_loanShr ℓ ⟨by grind, by grind⟩
     unique_loanMut := fun ℓ =>
       hamo_of_zero _ (hv.val_no_loanMut ℓ) (hv.state_wf.unique_loanMut ℓ)
     unique_borrowMut := fun ℓ => by
@@ -1856,24 +1141,56 @@ theorem ValStateWF.set_fresh_wf {v : Val} {Ω : State} (hv : ValStateWF v Ω)
       have hamo := hv.state_wf.unique_borrowMut ℓ
       refine ⟨fun id' => ?_, fun id₁ id₂ h₁ h₂ => ?_⟩
       · by_cases heq : id' = id
-        · subst heq; rw [hvalAt_eq]; exact hv_le1
-        · rw [hvalAt_ne _ id' heq]; exact hamo.1 id'
+        · simpa [heq, hvalAt_eq] using hv_le1
+        · simpa [hvalAt_ne _ heq] using hamo.1 id'
       · by_cases h₁_eq : id₁ = id <;> by_cases h₂_eq : id₂ = id
         · exact h₁_eq.trans h₂_eq.symm
-        · subst h₁_eq
-          rw [hvalAt_eq] at h₁
-          rw [hvalAt_ne _ id₂ h₂_eq] at h₂
-          exact False.elim (hv_disj h₁ ⟨id₂, h₂⟩)
-        · subst h₂_eq
-          rw [hvalAt_eq] at h₂
-          rw [hvalAt_ne _ id₁ h₁_eq] at h₁
-          exact False.elim (hv_disj h₂ ⟨id₁, h₁⟩)
-        · rw [hvalAt_ne _ id₁ h₁_eq] at h₁
-          rw [hvalAt_ne _ id₂ h₂_eq] at h₂
-          exact hamo.2 id₁ id₂ h₁ h₂
+        · exact False.elim (hv_disj (by simpa [h₁_eq, hvalAt_eq] using h₁)
+            ⟨id₂, by simpa [hvalAt_ne _ h₂_eq] using h₂⟩)
+        · exact False.elim (hv_disj (by simpa [h₂_eq, hvalAt_eq] using h₂)
+            ⟨id₁, by simpa [hvalAt_ne _ h₁_eq] using h₁⟩)
+        · exact hamo.2 id₁ id₂ (by simpa [hvalAt_ne _ h₁_eq] using h₁)
+            (by simpa [hvalAt_ne _ h₂_eq] using h₂)
     unique_loanShr := fun ℓ =>
       hamo_of_zero _ (hv.val_no_loanShr ℓ) (hv.state_wf.unique_loanShr ℓ)
   }
+
+private theorem State.WF.of_update_le {Ω Ω' : State} {h : Hole} {v w : Val}
+    (hΩ : Ω.WF) (hwfVals' : Ω'.wfVals)
+    (hlook : Ω.lookup h = some v) (hupd : Ω.update h w = some Ω')
+    (hlm : ∀ ℓ, w.countLoanMut ℓ = v.countLoanMut ℓ)
+    (hbm : ∀ ℓ, w.countBorrowMut ℓ ≤ v.countBorrowMut ℓ)
+    (hls : ∀ ℓ, w.countLoanShr ℓ = v.countLoanShr ℓ)
+    (hbs : ∀ ℓ, w.countBorrowShrRes ℓ ≤ v.countBorrowShrRes ℓ) :
+    Ω'.WF ∧
+    (∀ ℓ, Ω'.HasPos (Val.countLoanMut ℓ) ↔ Ω.HasPos (Val.countLoanMut ℓ)) ∧
+    (∀ ℓ, Ω'.HasPos (Val.countLoanShr ℓ) ↔ Ω.HasPos (Val.countLoanShr ℓ)) := by
+  have hlm_eq (ℓ : Loan) : Ω'.HasPos (Val.countLoanMut ℓ) ↔ Ω.HasPos (Val.countLoanMut ℓ) :=
+    ⟨State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ) hlook hupd (by have := hlm ℓ; omega),
+     State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ) hlook hupd (by have := hlm ℓ; omega)⟩
+  have hls_eq (ℓ : Loan) : Ω'.HasPos (Val.countLoanShr ℓ) ↔ Ω.HasPos (Val.countLoanShr ℓ) :=
+    ⟨State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ) hlook hupd (by have := hls ℓ; omega),
+     State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ) hlook hupd (by have := hls ℓ; omega)⟩
+  refine ⟨{
+    wfVals := hwfVals'
+    borrowMut_has_loanMut := fun ℓ hpos' =>
+      (hlm_eq ℓ).mpr (hΩ.borrowMut_has_loanMut ℓ
+        (State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ) hlook hupd (hbm ℓ) hpos'))
+    borrowShrRes_has_loanShr := fun ℓ hpos' =>
+      (hls_eq ℓ).mpr (hΩ.borrowShrRes_has_loanShr ℓ
+        (State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowShrRes ℓ) hlook hupd (hbs ℓ) hpos'))
+    loanMut_disjoint_loanShr := fun ℓ ⟨h₁, h₂⟩ =>
+      hΩ.loanMut_disjoint_loanShr ℓ ⟨(hlm_eq ℓ).mp h₁, (hls_eq ℓ).mp h₂⟩
+    unique_loanMut := fun ℓ =>
+      State.update_atMostOne_of_le (AdditiveMetric.countLoanMut ℓ) hlook hupd
+        (by have := hlm ℓ; omega) (hΩ.unique_loanMut ℓ)
+    unique_borrowMut := fun ℓ =>
+      State.update_atMostOne_of_le (AdditiveMetric.countBorrowMut ℓ) hlook hupd
+        (hbm ℓ) (hΩ.unique_borrowMut ℓ)
+    unique_loanShr := fun ℓ =>
+      State.update_atMostOne_of_le (AdditiveMetric.countLoanShr ℓ) hlook hupd
+        (by have := hls ℓ; omega) (hΩ.unique_loanShr ℓ)
+  }, hlm_eq, hls_eq⟩
 
 /-! ### 8.2 Operand Evaluation (`EvalOp.preserves_wf`) -/
 
@@ -1887,118 +1204,64 @@ theorem EvalOp.preserves_wf {Ω Ω' : State} {op : Operand} {v : Val}
     (∀ ℓ, ¬ Ω.HasPos (Val.countBorrowMut ℓ) → v.countBorrowMut ℓ = 0 ∧ ¬ Ω'.HasPos (Val.countBorrowMut ℓ)) := by
   induction heval with
   | @move Ω Ω' p h v hres hlook hvalid hupd _ =>
-    have hnot_bor := resolvePlace_mov_not_insideBorrowedValue hres
-    have hwf_v := hΩ.lookup_wf hlook
-    have hwfVals' := State.update_wfVals_of_not_insideBorrowedValue hΩ.wfVals hupd rfl hnot_bor
-    have hlm_eq : ∀ ℓ, Ω'.HasPos (Val.countLoanMut ℓ) ↔ Ω.HasPos (Val.countLoanMut ℓ) := by
-      intro ℓ
-      have hz := Val.countLoanMut_eq_zero_of_canTakeMutBor hvalid ℓ
-      constructor
-      · exact State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ) hlook hupd (by simp [Val.countLoanMut, hz])
-      · exact State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ) hlook hupd (by simp [Val.countLoanMut, hz])
-    have hls_eq : ∀ ℓ, Ω'.HasPos (Val.countLoanShr ℓ) ↔ Ω.HasPos (Val.countLoanShr ℓ) := by
-      intro ℓ
-      have hz := Val.countLoanShr_eq_zero_of_canTakeMutBor hvalid ℓ
-      constructor
-      · exact State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ) hlook hupd (by simp [Val.countLoanShr, hz])
-      · exact State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ) hlook hupd (by simp [Val.countLoanShr, hz])
-    have hΩ' : Ω'.WF := {
-      wfVals := hwfVals'
-      borrowMut_has_loanMut := fun ℓ hpos' => by
-        have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ) hlook hupd
-          (by simp [Val.countBorrowMut]) hpos'
-        exact (hlm_eq ℓ).mpr (hΩ.borrowMut_has_loanMut ℓ hpos)
-      borrowShrRes_has_loanShr := fun ℓ hpos' => by
-        have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowShrRes ℓ) hlook hupd
-          (by simp [Val.countBorrowShrRes]) hpos'
-        exact (hls_eq ℓ).mpr (hΩ.borrowShrRes_has_loanShr ℓ hpos)
-      loanMut_disjoint_loanShr := fun ℓ ⟨h₁, h₂⟩ =>
-        hΩ.loanMut_disjoint_loanShr ℓ ⟨(hlm_eq ℓ).mp h₁, (hls_eq ℓ).mp h₂⟩
-      unique_loanMut := fun ℓ =>
-        State.update_atMostOne_of_le (AdditiveMetric.countLoanMut ℓ) hlook hupd
-          (by simp [Val.countLoanMut]) (hΩ.unique_loanMut ℓ)
-      unique_borrowMut := fun ℓ =>
-        State.update_atMostOne_of_le (AdditiveMetric.countBorrowMut ℓ) hlook hupd
-          (by simp [Val.countBorrowMut]) (hΩ.unique_borrowMut ℓ)
-      unique_loanShr := fun ℓ =>
-        State.update_atMostOne_of_le (AdditiveMetric.countLoanShr ℓ) hlook hupd
-          (by simp [Val.countLoanShr]) (hΩ.unique_loanShr ℓ)
-    }
+    have hwfVals' := State.update_wfVals_of_not_insideBorrowedValue hΩ.wfVals hupd rfl
+      (resolvePlace_mov_not_insideBorrowedValue hres)
+    obtain ⟨hΩ', hlm_eq, hls_eq⟩ := hΩ.of_update_le hwfVals' hlook hupd
+      (fun ℓ => (Val.countLoanMut_eq_zero_of_canTakeMutBor hvalid ℓ).symm)
+      (fun _ => Nat.zero_le _)
+      (fun ℓ => (Val.countLoanShr_eq_zero_of_canTakeMutBor hvalid ℓ).symm)
+      (fun _ => Nat.zero_le _)
     have hv_wf : ValStateWF v Ω' := {
       state_wf := hΩ'
-      val_wf := hwf_v
+      val_wf := hΩ.lookup_wf hlook
       val_noBot := Val.canTakeMutBor_imp_noBot hvalid
       val_no_loanMut := Val.countLoanMut_eq_zero_of_canTakeMutBor hvalid
       val_no_loanShr := Val.countLoanShr_eq_zero_of_canTakeMutBor hvalid
-      val_borrowMut_has_loanMut := fun ℓ hpos_v => by
-        have hpos_Ω := State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowMut ℓ) hlook hpos_v
-        exact (hlm_eq ℓ).mpr (hΩ.borrowMut_has_loanMut ℓ hpos_Ω)
-      val_borrowShrRes_has_loanShr := fun ℓ hpos_v => by
-        have hpos_Ω := State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook hpos_v
-        exact (hls_eq ℓ).mpr (hΩ.borrowShrRes_has_loanShr ℓ hpos_Ω)
-      val_unique_borrowMut := fun ℓ => by
-        have hsplit := State.update_move_split (AdditiveMetric.countBorrowMut ℓ) hlook hupd
-          (hΩ.unique_borrowMut ℓ) rfl
-        exact ⟨hsplit.2.1, hsplit.2.2⟩
+      val_borrowMut_has_loanMut := fun ℓ hpos_v =>
+        (hlm_eq ℓ).mpr (hΩ.borrowMut_has_loanMut ℓ
+          (State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowMut ℓ) hlook hpos_v))
+      val_borrowShrRes_has_loanShr := fun ℓ hpos_v =>
+        (hls_eq ℓ).mpr (hΩ.borrowShrRes_has_loanShr ℓ
+          (State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook hpos_v))
+      val_unique_borrowMut := fun ℓ =>
+        (State.update_move_split (AdditiveMetric.countBorrowMut ℓ) hlook hupd
+          (hΩ.unique_borrowMut ℓ) rfl).2
     }
     refine ⟨hv_wf, hvalid, fun ℓ => (hlm_eq ℓ).mpr, fun ℓ => (hls_eq ℓ).mpr, fun ℓ hno => ?_⟩
     have hv_zero : v.countBorrowMut ℓ = 0 := by
       by_cases hpos : v.countBorrowMut ℓ = 0
       · exact hpos
       · exact False.elim (hno (State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowMut ℓ) hlook (Nat.pos_of_ne_zero hpos)))
-    refine ⟨hv_zero, fun hpos' => hno ?_⟩
-    exact State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ) hlook hupd (by simp [Val.countBorrowMut]) hpos'
+    exact ⟨hv_zero, fun hpos' => hno
+      (State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ) hlook hupd (Nat.zero_le _) hpos')⟩
   | @copy Ω p v v' hread hcopy =>
-    cases hread with
-    | mk hres hlook =>
-      have hwf_v := hΩ.lookup_wf hlook
-      obtain ⟨hwf_v', hmut_v', hcnt⟩ := hcopy.wf_and_counts hwf_v
-      have hv_wf : ValStateWF v' Ω := {
-        state_wf := hΩ
-        val_wf := hwf_v'
-        val_noBot := Val.canTakeMutBor_imp_noBot hmut_v'
-        val_no_loanMut := fun ℓ => (hcnt ℓ).1
-        val_no_loanShr := fun ℓ => (hcnt ℓ).2.2.1
-        val_borrowMut_has_loanMut := fun ℓ hpos => by
-          rw [(hcnt ℓ).2.1] at hpos; omega
-        val_borrowShrRes_has_loanShr := fun ℓ hpos' => by
-          have hle := (hcnt ℓ).2.2.2
-          have hpos_v : v.countBorrowShrRes ℓ > 0 := by omega
-          have hpos_Ω := State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook hpos_v
-          exact hΩ.borrowShrRes_has_loanShr ℓ hpos_Ω
-        val_unique_borrowMut := fun ℓ => by
-          rw [(hcnt ℓ).2.1]
-          exact ⟨by omega, fun h => by omega⟩
-      }
-      exact ⟨hv_wf, hmut_v', fun _ h => h, fun _ h => h, fun ℓ hno => ⟨(hcnt ℓ).2.1, hno⟩⟩
+    rcases hread with ⟨_, hlook⟩
+    obtain ⟨hwf_v', hmut_v', hcnt⟩ := hcopy.wf_and_counts (hΩ.lookup_wf hlook)
+    refine ⟨{
+      state_wf := hΩ
+      val_wf := hwf_v'
+      val_noBot := Val.canTakeMutBor_imp_noBot hmut_v'
+      val_no_loanMut := fun ℓ => (hcnt ℓ).1
+      val_no_loanShr := fun ℓ => (hcnt ℓ).2.2.1
+      val_borrowMut_has_loanMut := fun ℓ hpos => by rw [(hcnt ℓ).2.1] at hpos; omega
+      val_borrowShrRes_has_loanShr := fun ℓ hpos' => by
+        have := (hcnt ℓ).2.2.2
+        exact hΩ.borrowShrRes_has_loanShr ℓ
+          (State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook (by omega))
+      val_unique_borrowMut := fun ℓ => by rw [(hcnt ℓ).2.1]; exact ⟨by omega, fun h => by omega⟩
+    }, hmut_v', fun _ h => h, fun _ h => h, fun ℓ hno => ⟨(hcnt ℓ).2.1, hno⟩⟩
   | const l =>
     exact ⟨ValStateWF.of_lit hΩ l, rfl, fun _ h => h, fun _ h => h, fun _ hno => ⟨rfl, hno⟩⟩
-  | sumLeft _ ih =>
-    obtain ⟨hv, hmut, hlm, hls, hbm⟩ := ih hΩ
-    refine ⟨{
-      state_wf := hv.state_wf
-      val_wf := by simpa [Val.wf] using hv.val_wf
-      val_noBot := by simpa [Val.noBot] using hv.val_noBot
-      val_no_loanMut := fun ℓ => by simpa [Val.countLoanMut] using hv.val_no_loanMut ℓ
-      val_no_loanShr := fun ℓ => by simpa [Val.countLoanShr] using hv.val_no_loanShr ℓ
-      val_borrowMut_has_loanMut := fun ℓ hpos => hv.val_borrowMut_has_loanMut ℓ (by simpa [Val.countBorrowMut] using hpos)
-      val_borrowShrRes_has_loanShr := fun ℓ hpos => hv.val_borrowShrRes_has_loanShr ℓ (by simpa [Val.countBorrowShrRes] using hpos)
-      val_unique_borrowMut := fun ℓ => by simpa [Val.countBorrowMut] using hv.val_unique_borrowMut ℓ
-    }, by simpa [Val.canTakeMutBor] using hmut, hlm, hls, fun ℓ hno => ?_⟩
-    simpa [Val.countBorrowMut] using hbm ℓ hno
-  | sumRight _ ih =>
-    obtain ⟨hv, hmut, hlm, hls, hbm⟩ := ih hΩ
-    refine ⟨{
-      state_wf := hv.state_wf
-      val_wf := by simpa [Val.wf] using hv.val_wf
-      val_noBot := by simpa [Val.noBot] using hv.val_noBot
-      val_no_loanMut := fun ℓ => by simpa [Val.countLoanMut] using hv.val_no_loanMut ℓ
-      val_no_loanShr := fun ℓ => by simpa [Val.countLoanShr] using hv.val_no_loanShr ℓ
-      val_borrowMut_has_loanMut := fun ℓ hpos => hv.val_borrowMut_has_loanMut ℓ (by simpa [Val.countBorrowMut] using hpos)
-      val_borrowShrRes_has_loanShr := fun ℓ hpos => hv.val_borrowShrRes_has_loanShr ℓ (by simpa [Val.countBorrowShrRes] using hpos)
-      val_unique_borrowMut := fun ℓ => by simpa [Val.countBorrowMut] using hv.val_unique_borrowMut ℓ
-    }, by simpa [Val.canTakeMutBor] using hmut, hlm, hls, fun ℓ hno => ?_⟩
-    simpa [Val.countBorrowMut] using hbm ℓ hno
+  | sumLeft _ ih | sumRight _ ih =>
+    obtain ⟨⟨h₁, h₂, h₃, h₄, h₅, h₆, h₇, h₈⟩, hmut, hlm, hls, hbm⟩ := ih hΩ
+    exact ⟨⟨h₁, by simpa [Val.wf] using h₂, by simpa [Val.noBot] using h₃,
+      fun ℓ => by simpa [Val.countLoanMut] using h₄ ℓ,
+      fun ℓ => by simpa [Val.countLoanShr] using h₅ ℓ,
+      fun ℓ hpos => h₆ ℓ (by simpa [Val.countBorrowMut] using hpos),
+      fun ℓ hpos => h₇ ℓ (by simpa [Val.countBorrowShrRes] using hpos),
+      fun ℓ => by simpa [Val.countBorrowMut] using h₈ ℓ⟩,
+      by simpa [Val.canTakeMutBor] using hmut, hlm, hls,
+      fun ℓ hno => by simpa [Val.countBorrowMut] using hbm ℓ hno⟩
   | @pair Ω₀ Ω₁ Ω₂ op₀ op₁ v₀ v₁ heval₀ heval₁ ih₀ ih₁ =>
     obtain ⟨hv₀, hmut₀, hlm₀, hls₀, hbm₀⟩ := ih₀ hΩ
     obtain ⟨hv₁, hmut₁, hlm₁, hls₁, hbm₁⟩ := ih₁ hv₀.state_wf
@@ -2025,8 +1288,7 @@ theorem EvalOp.preserves_wf {Ω Ω' : State} {op : Operand} {v : Val}
         by_cases hp₀ : v₀.countBorrowMut ℓ > 0
         · obtain ⟨hz₁, hno_Ω₂⟩ := hbm₁ ℓ (hno₁ hp₀)
           exact ⟨by omega, fun _ => hno_Ω₂⟩
-        · have hz₀ : v₀.countBorrowMut ℓ = 0 := by omega
-          exact ⟨by omega, fun hpos => hno₂ (by omega)⟩
+        · exact ⟨by omega, fun hpos => hno₂ (by omega)⟩
     }, by simp [Val.canTakeMutBor, hmut₀, hmut₁],
        fun ℓ h => hlm₁ ℓ (hlm₀ ℓ h),
        fun ℓ h => hls₁ ℓ (hls₀ ℓ h),
@@ -2050,70 +1312,32 @@ theorem SharedLoanStep.preserves_wf {Ω Ω' : State} {k : Cap} {p : Place} {h : 
   have hwf_v₀ := hΩ.lookup_wf hlook
   have hnot_step_ls := resolvePlace_not_step_loanShr_of_wfVals hΩ.wfVals hres
   rcases hloan with ⟨v'', rfl, rfl⟩ | ⟨hnot_ls, hfresh, rfl⟩
-  · have hls_self : Ω'.HasPos (Val.countLoanShr ℓ) :=
-      State.update_hasPos_of_pos (AdditiveMetric.countLoanShr ℓ) hlook hupd
-        (by simp [Val.countLoanShr]; omega)
-    refine ⟨{
-      wfVals := State.update_wfVals_of_canTakeImmBor hΩ.wfVals hupd hwf_v₀ hvalid
-        (fun h₀ heq => False.elim (hnot_step_ls h₀ heq))
-      borrowMut_has_loanMut := fun ℓ' hpos' => by
-        have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd
-          (Nat.le_refl _) hpos'
-        exact State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd
-          (Nat.le_refl _) (hΩ.borrowMut_has_loanMut ℓ' hpos)
-      borrowShrRes_has_loanShr := fun ℓ' hpos' => by
-        have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowShrRes ℓ') hlook hupd
-          (Nat.le_refl _) hpos'
-        exact State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd
-          (Nat.le_refl _) (hΩ.borrowShrRes_has_loanShr ℓ' hpos)
-      loanMut_disjoint_loanShr := fun ℓ' ⟨h₁, h₂⟩ =>
-        hΩ.loanMut_disjoint_loanShr ℓ'
-          ⟨State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (Nat.le_refl _) h₁,
-           State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (Nat.le_refl _) h₂⟩
-      unique_loanMut := fun ℓ' =>
-        State.update_atMostOne_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd
-          (Nat.le_refl _) (hΩ.unique_loanMut ℓ')
-      unique_borrowMut := fun ℓ' =>
-        State.update_atMostOne_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd
-          (Nat.le_refl _) (hΩ.unique_borrowMut ℓ')
-      unique_loanShr := fun ℓ' =>
-        State.update_atMostOne_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd
-          (Nat.le_refl _) (hΩ.unique_loanShr ℓ')
-    }, hls_self⟩
+  · have hwfVals' := State.update_wfVals_of_canTakeImmBor hΩ.wfVals hupd hwf_v₀ hvalid
+      (fun h₀ heq => False.elim (hnot_step_ls h₀ heq))
+    exact ⟨(hΩ.of_update_le hwfVals' hlook hupd (fun _ => rfl) (fun _ => Nat.le_refl _)
+      (fun _ => rfl) (fun _ => Nat.le_refl _)).1,
+      State.update_hasPos_of_pos (AdditiveMetric.countLoanShr ℓ) hlook hupd (by simp [Val.countLoanShr]; omega)⟩
   · have hnot_isLoanShr : v₀.isLoanShr = Bool.false := by
       cases hv₀ : v₀ <;> simp [Val.isLoanShr]
-      rename_i ℓ₀ w₀
-      exact False.elim (hnot_ls ℓ₀ w₀ hv₀)
-    have hwf_v' : (Val.loanShr ℓ v₀).wf = Bool.true := by
-      simp [Val.wf, hnot_isLoanShr, hvalid, hwf_v₀]
-    have himm_v' : (Val.loanShr ℓ v₀).canTakeImmBor = Bool.true := by
-      simpa [Val.canTakeImmBor] using hvalid
-    obtain ⟨hfr_lm, hfr_bm, hfr_ls, hfr_bs⟩ := State.freshLoan_not_hasPos hfresh
+      exact False.elim (hnot_ls _ _ hv₀)
+    have hwf_v' : (Val.loanShr ℓ v₀).wf = Bool.true := by simp [Val.wf, hnot_isLoanShr, hvalid, hwf_v₀]
+    have himm_v' : (Val.loanShr ℓ v₀).canTakeImmBor = Bool.true := by simpa [Val.canTakeImmBor] using hvalid
+    obtain ⟨hfr_lm, _, hfr_ls, _⟩ := State.freshLoan_not_hasPos hfresh
     obtain ⟨_, _, hv₀_ls, _⟩ := State.freshLoan_lookup_counts_zero hfresh hlook
     have hls_self : Ω'.HasPos (Val.countLoanShr ℓ) :=
-      State.update_hasPos_of_pos (AdditiveMetric.countLoanShr ℓ) hlook hupd
-        (by simp [Val.countLoanShr]; omega)
-    have hls_other : ∀ ℓ', ℓ' ≠ ℓ → (Ω'.HasPos (Val.countLoanShr ℓ') ↔ Ω.HasPos (Val.countLoanShr ℓ')) := by
-      intro ℓ' hne
-      constructor
-      · exact State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd
-          (by simp [Val.countLoanShr, hne])
-      · exact State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd
-          (by simp [Val.countLoanShr, hne])
-    have hlm_eq : ∀ ℓ', Ω'.HasPos (Val.countLoanMut ℓ') ↔ Ω.HasPos (Val.countLoanMut ℓ') := by
-      intro ℓ'
-      constructor
-      · exact State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd
-          (by simp [Val.countLoanMut])
-      · exact State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd
-          (by simp [Val.countLoanMut])
+      State.update_hasPos_of_pos (AdditiveMetric.countLoanShr ℓ) hlook hupd (by simp [Val.countLoanShr]; omega)
+    have hls_other (ℓ' : Loan) (hne : ℓ' ≠ ℓ) : Ω'.HasPos (Val.countLoanShr ℓ') ↔ Ω.HasPos (Val.countLoanShr ℓ') :=
+      ⟨State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hne]),
+       State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hne])⟩
+    have hlm_eq (ℓ' : Loan) : Ω'.HasPos (Val.countLoanMut ℓ') ↔ Ω.HasPos (Val.countLoanMut ℓ') :=
+      ⟨State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut]),
+       State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut])⟩
     refine ⟨{
       wfVals := State.update_wfVals_of_canTakeImmBor hΩ.wfVals hupd hwf_v' himm_v'
         (fun h₀ heq => False.elim (hnot_step_ls h₀ heq))
-      borrowMut_has_loanMut := fun ℓ' hpos' => by
-        have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd
-          (by simp [Val.countBorrowMut]) hpos'
-        exact (hlm_eq ℓ').mpr (hΩ.borrowMut_has_loanMut ℓ' hpos)
+      borrowMut_has_loanMut := fun ℓ' hpos' =>
+        (hlm_eq ℓ').mpr (hΩ.borrowMut_has_loanMut ℓ'
+          (State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd (by simp [Val.countBorrowMut]) hpos'))
       borrowShrRes_has_loanShr := fun ℓ' hpos' => by
         have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowShrRes ℓ') hlook hupd
           (by simp [Val.countBorrowShrRes]) hpos'
@@ -2147,39 +1371,32 @@ theorem EvalRval.preserves_wf {Ω Ω' : State} {rv : Rval} {v : Val}
   cases heval with
   | op heval => exact (heval.preserves_wf hΩ).1
   | @mutBorrow _ _ h v₀ ℓ τ _ hres hlook hvalid hfresh hupd _ =>
-    have hnot_shr := resolvePlace_mut_not_insideSharedValue hres
     have hwf_v₀ := hΩ.lookup_wf hlook
     have hnb_v₀ := Val.canTakeMutBor_imp_noBot hvalid
-    have hwfVals' := State.update_wfVals_of_not_insideSharedValue hΩ.wfVals hupd rfl rfl hnot_shr
-    obtain ⟨hfr_lm, hfr_bm, hfr_ls, hfr_bs⟩ := State.freshLoan_not_hasPos hfresh
-    obtain ⟨hv₀_lm, hv₀_bm, hv₀_ls, hv₀_bs⟩ := State.freshLoan_lookup_counts_zero hfresh hlook
+    have hwfVals' := State.update_wfVals_of_not_insideSharedValue hΩ.wfVals hupd rfl rfl
+      (resolvePlace_mut_not_insideSharedValue hres)
+    obtain ⟨hfr_lm, hfr_bm, hfr_ls, _⟩ := State.freshLoan_not_hasPos hfresh
+    obtain ⟨_, hv₀_bm, _, _⟩ := State.freshLoan_lookup_counts_zero hfresh hlook
     have hlm_self : Ω'.HasPos (Val.countLoanMut ℓ) :=
       State.update_hasPos_of_pos (AdditiveMetric.countLoanMut ℓ) hlook hupd (by simp [Val.countLoanMut])
-    have hlm_other : ∀ ℓ', ℓ' ≠ ℓ → (Ω'.HasPos (Val.countLoanMut ℓ') ↔ Ω.HasPos (Val.countLoanMut ℓ')) := by
-      intro ℓ' hne
+    have hlm_other (ℓ' : Loan) (hne : ℓ' ≠ ℓ) : Ω'.HasPos (Val.countLoanMut ℓ') ↔ Ω.HasPos (Val.countLoanMut ℓ') := by
       have hz := Val.countLoanMut_eq_zero_of_canTakeMutBor hvalid ℓ'
-      have hwz : (Val.loanMut ℓ τ).countLoanMut ℓ' = 0 := by simp [Val.countLoanMut, hne]
-      constructor
-      · exact State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by omega)
-      · exact State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by omega)
-    have hls_eq : ∀ ℓ', Ω'.HasPos (Val.countLoanShr ℓ') ↔ Ω.HasPos (Val.countLoanShr ℓ') := by
-      intro ℓ'
+      exact ⟨State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut, hne, hz]),
+             State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut, hne, hz])⟩
+    have hls_eq (ℓ' : Loan) : Ω'.HasPos (Val.countLoanShr ℓ') ↔ Ω.HasPos (Val.countLoanShr ℓ') := by
       have hz := Val.countLoanShr_eq_zero_of_canTakeMutBor hvalid ℓ'
-      constructor
-      · exact State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hz])
-      · exact State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hz])
+      exact ⟨State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hz]),
+             State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hz])⟩
     have hΩ' : Ω'.WF := {
       wfVals := hwfVals'
       borrowMut_has_loanMut := fun ℓ' hpos' => by
         by_cases heq : ℓ' = ℓ
         · subst heq; exact hlm_self
-        · have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd
-            (by simp [Val.countBorrowMut]) hpos'
-          exact (hlm_other ℓ' heq).mpr (hΩ.borrowMut_has_loanMut ℓ' hpos)
-      borrowShrRes_has_loanShr := fun ℓ' hpos' => by
-        have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowShrRes ℓ') hlook hupd
-          (by simp [Val.countBorrowShrRes]) hpos'
-        exact (hls_eq ℓ').mpr (hΩ.borrowShrRes_has_loanShr ℓ' hpos)
+        · exact (hlm_other ℓ' heq).mpr (hΩ.borrowMut_has_loanMut ℓ'
+            (State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd (by simp [Val.countBorrowMut]) hpos'))
+      borrowShrRes_has_loanShr := fun ℓ' hpos' =>
+        (hls_eq ℓ').mpr (hΩ.borrowShrRes_has_loanShr ℓ'
+          (State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowShrRes ℓ') hlook hupd (by simp [Val.countBorrowShrRes]) hpos'))
       loanMut_disjoint_loanShr := fun ℓ' ⟨h₁, h₂⟩ => by
         have h₂_old := (hls_eq ℓ').mp h₂
         by_cases heq : ℓ' = ℓ
@@ -2209,74 +1426,37 @@ theorem EvalRval.preserves_wf {Ω Ω' : State} {rv : Rval} {v : Val}
         by_cases heq : ℓ' = ℓ
         · subst heq; exact hlm_self
         · simp [Val.countBorrowMut, heq] at hpos
-          have hpos_Ω := State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowMut ℓ') hlook hpos
-          exact (hlm_other ℓ' heq).mpr (hΩ.borrowMut_has_loanMut ℓ' hpos_Ω)
+          exact (hlm_other ℓ' heq).mpr (hΩ.borrowMut_has_loanMut ℓ'
+            (State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowMut ℓ') hlook hpos))
       val_borrowShrRes_has_loanShr := fun ℓ' hpos => by
         simp [Val.countBorrowShrRes] at hpos
-        have hpos_Ω := State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ') hlook hpos
-        exact (hls_eq ℓ').mpr (hΩ.borrowShrRes_has_loanShr ℓ' hpos_Ω)
+        exact (hls_eq ℓ').mpr (hΩ.borrowShrRes_has_loanShr ℓ'
+          (State.lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ') hlook hpos))
       val_unique_borrowMut := fun ℓ' => by
         by_cases heq : ℓ' = ℓ
         · subst heq
-          simp [Val.countBorrowMut, hv₀_bm]
-          intro hpos'
-          exact hfr_bm (State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd
-            (by simp [Val.countBorrowMut]) hpos')
+          refine ⟨by simp [Val.countBorrowMut, hv₀_bm], fun _ hpos' => hfr_bm ?_⟩
+          exact State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd
+            (by simp [Val.countBorrowMut]) hpos'
         · simp [Val.countBorrowMut, heq]
-          have hsplit := State.update_move_split (AdditiveMetric.countBorrowMut ℓ') hlook hupd
-            (hΩ.unique_borrowMut ℓ') rfl
-          exact ⟨hsplit.2.1, hsplit.2.2⟩
+          exact (State.update_move_split (AdditiveMetric.countBorrowMut ℓ') hlook hupd
+            (hΩ.unique_borrowMut ℓ') rfl).2
     }
-  | @sharedBorrow _ _ h v₀ v' ℓ _ hres hlook hvalid hloan hupd =>
-    obtain ⟨hΩ', hls_self⟩ := hloan.preserves_wf hΩ hres hlook hvalid hupd
-    refine {
-      state_wf := hΩ'
-      val_wf := rfl
-      val_noBot := rfl
-      val_no_loanMut := fun _ => rfl
-      val_no_loanShr := fun _ => rfl
-      val_borrowMut_has_loanMut := fun _ h => by simp [Val.countBorrowMut] at h
-      val_borrowShrRes_has_loanShr := fun ℓ' hpos => by
-        by_cases heq : ℓ' = ℓ
-        · subst heq; exact hls_self
-        · simp [Val.countBorrowShrRes, heq] at hpos
-      val_unique_borrowMut := fun _ => ⟨by simp [Val.countBorrowMut], fun h => by simp [Val.countBorrowMut] at h⟩
-    }
+  | @sharedBorrow _ _ h v₀ v' ℓ _ hres hlook hvalid hloan hupd
   | @reservedBorrow _ _ h v₀ v' ℓ _ hres hlook hvalid hloan hupd =>
     obtain ⟨hΩ', hls_self⟩ := hloan.preserves_wf hΩ hres hlook hvalid hupd
-    refine {
-      state_wf := hΩ'
-      val_wf := rfl
-      val_noBot := rfl
-      val_no_loanMut := fun _ => rfl
-      val_no_loanShr := fun _ => rfl
-      val_borrowMut_has_loanMut := fun _ h => by simp [Val.countBorrowMut] at h
-      val_borrowShrRes_has_loanShr := fun ℓ' hpos => by
+    refine ⟨hΩ', rfl, rfl, fun _ => rfl, fun _ => rfl,
+      fun _ h => by simp [Val.countBorrowMut] at h,
+      fun ℓ' hpos => by
         by_cases heq : ℓ' = ℓ
-        · subst heq; exact hls_self
-        · simp [Val.countBorrowShrRes, heq] at hpos
-      val_unique_borrowMut := fun _ => ⟨by simp [Val.countBorrowMut], fun h => by simp [Val.countBorrowMut] at h⟩
-    }
+        · exact heq ▸ hls_self
+        · simp [Val.countBorrowShrRes, heq] at hpos,
+      fun _ => ⟨by simp [Val.countBorrowMut], fun h => by simp [Val.countBorrowMut] at h⟩⟩
   | pointer hm => rcases hm with hm | hm <;> cases hm
-  | unOpNeg heval =>
+  | unOpNeg heval | unOpNot heval =>
     exact ValStateWF.of_lit (heval.preserves_wf hΩ).1.state_wf _
-  | unOpNot heval =>
-    exact ValStateWF.of_lit (heval.preserves_wf hΩ).1.state_wf _
-  | binOpAdd heval₀ heval₁ =>
-    have h₁ := (heval₀.preserves_wf hΩ).1.state_wf
-    exact ValStateWF.of_lit (heval₁.preserves_wf h₁).1.state_wf _
-  | binOpSub heval₀ heval₁ =>
-    have h₁ := (heval₀.preserves_wf hΩ).1.state_wf
-    exact ValStateWF.of_lit (heval₁.preserves_wf h₁).1.state_wf _
-  | binOpMul heval₀ heval₁ =>
-    have h₁ := (heval₀.preserves_wf hΩ).1.state_wf
-    exact ValStateWF.of_lit (heval₁.preserves_wf h₁).1.state_wf _
-  | binOpLe heval₀ heval₁ =>
-    have h₁ := (heval₀.preserves_wf hΩ).1.state_wf
-    exact ValStateWF.of_lit (heval₁.preserves_wf h₁).1.state_wf _
-  | binOpEq heval₀ heval₁ =>
-    have h₁ := (heval₀.preserves_wf hΩ).1.state_wf
-    exact ValStateWF.of_lit (heval₁.preserves_wf h₁).1.state_wf _
+  | binOpAdd h₀ h₁ | binOpSub h₀ h₁ | binOpMul h₀ h₁ | binOpLe h₀ h₁ | binOpEq h₀ h₁ =>
+    exact ValStateWF.of_lit (h₁.preserves_wf (h₀.preserves_wf hΩ).1.state_wf).1.state_wf _
 
 /-! ### 8.4 State Reorganization (`Reorg.preserves_wf`) -/
 
@@ -2297,9 +1477,7 @@ theorem Reorg.preserves_wf {Ω Ω' : State}
     have hwfVals' := State.update_wfVals_of_not_insideSharedValue hwf₁ hupd₂ hbm_wf.2 hbm_wf.1 hnot_shr
     obtain ⟨hbm_eq1, hno_bm₁⟩ := State.update_zero_of_atMostOne (AdditiveMetric.countBorrowMut ℓ)
       hbor hupd₁ (hΩ.unique_borrowMut ℓ) (by simp [Val.countBorrowMut]) rfl
-    have hv_bm_self : v.countBorrowMut ℓ = 0 := by
-      simp [Val.countBorrowMut] at hbm_eq1
-      omega
+    have hv_bm_self : v.countBorrowMut ℓ = 0 := by simp [Val.countBorrowMut] at hbm_eq1; omega
     have hno_bm_self : ¬ Ω'.HasPos (Val.countBorrowMut ℓ) := fun hpos =>
       hno_bm₁ (State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ) hloan₁ hupd₂
         (by simp [Val.countBorrowMut, hv_bm_self]) hpos)
@@ -2316,23 +1494,16 @@ theorem Reorg.preserves_wf {Ω Ω' : State}
     have hamo_lm_self : Ω'.AtMostOne (Val.countLoanMut ℓ) :=
       State.update_atMostOne_of_le (AdditiveMetric.countLoanMut ℓ) hloan₁ hupd₂
         (by simp [Val.countLoanMut, hv_lm_self]) hamo_lm₁
-    have hbm_other : ∀ ℓ', ℓ' ≠ ℓ →
-        (Ω'.HasPos (Val.countBorrowMut ℓ') ↔ Ω.HasPos (Val.countBorrowMut ℓ')) ∧
-        (Ω.AtMostOne (Val.countBorrowMut ℓ') → Ω'.AtMostOne (Val.countBorrowMut ℓ')) := fun ℓ' hne =>
+    have hbm_other (ℓ' : Loan) (hne : ℓ' ≠ ℓ) :=
       State.two_update_transfer (AdditiveMetric.countBorrowMut ℓ') hbor hupd₁ hloan₁ hupd₂
         (by simp [Val.countBorrowMut, hne])
-    have hlm_other : ∀ ℓ', ℓ' ≠ ℓ →
-        (Ω'.HasPos (Val.countLoanMut ℓ') ↔ Ω.HasPos (Val.countLoanMut ℓ')) ∧
-        (Ω.AtMostOne (Val.countLoanMut ℓ') → Ω'.AtMostOne (Val.countLoanMut ℓ')) := fun ℓ' hne =>
+    have hlm_other (ℓ' : Loan) (hne : ℓ' ≠ ℓ) :=
       State.two_update_transfer (AdditiveMetric.countLoanMut ℓ') hbor hupd₁ hloan₁ hupd₂
         (by simp [Val.countLoanMut, hne, Val.countLoanMut_eq_zero_of_canEndMutBor hvalid ℓ'])
-    have hls_all : ∀ ℓ',
-        (Ω'.HasPos (Val.countLoanShr ℓ') ↔ Ω.HasPos (Val.countLoanShr ℓ')) ∧
-        (Ω.AtMostOne (Val.countLoanShr ℓ') → Ω'.AtMostOne (Val.countLoanShr ℓ')) := fun ℓ' =>
+    have hls_all (ℓ' : Loan) :=
       State.two_update_transfer (AdditiveMetric.countLoanShr ℓ') hbor hupd₁ hloan₁ hupd₂
         (by simp [Val.countLoanShr, Val.countLoanShr_eq_zero_of_canEndMutBor hvalid ℓ'])
-    have hbs_all : ∀ ℓ',
-        Ω'.HasPos (Val.countBorrowShrRes ℓ') ↔ Ω.HasPos (Val.countBorrowShrRes ℓ') := fun ℓ' =>
+    have hbs_all (ℓ' : Loan) :=
       (State.two_update_transfer (AdditiveMetric.countBorrowShrRes ℓ') hbor hupd₁ hloan₁ hupd₂
         (by simp [Val.countBorrowShrRes])).1
     refine {
@@ -2349,49 +1520,21 @@ theorem Reorg.preserves_wf {Ω Ω' : State}
         · exact hΩ.loanMut_disjoint_loanShr ℓ' ⟨(hlm_other ℓ' heq).1.mp h₁, (hls_all ℓ').1.mp h₂⟩
       unique_loanMut := fun ℓ' => by
         by_cases heq : ℓ' = ℓ
-        · subst heq; exact hamo_lm_self
+        · exact heq ▸ hamo_lm_self
         · exact (hlm_other ℓ' heq).2 (hΩ.unique_loanMut ℓ')
       unique_borrowMut := fun ℓ' => by
         by_cases heq : ℓ' = ℓ
-        · subst heq; exact hamo_bm_self
+        · exact heq ▸ hamo_bm_self
         · exact (hbm_other ℓ' heq).2 (hΩ.unique_borrowMut ℓ')
       unique_loanShr := fun ℓ' => (hls_all ℓ').2 (hΩ.unique_loanShr ℓ')
     }
   | endSharedReservedBorrow hm hlook hv hnotInBor hloan hupd =>
-    rename_i Ω Ω' h h_loan ℓ v v'
     have hwfVals' := State.update_wfVals_of_not_insideBorrowedValue hΩ.wfVals hupd rfl hnotInBor
-    have hlm_eq : ∀ ℓ', Ω'.HasPos (Val.countLoanMut ℓ') ↔ Ω.HasPos (Val.countLoanMut ℓ') := by
-      intro ℓ'
-      rcases hv with rfl | rfl <;> exact ⟨
-        State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut]),
-        State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut])⟩
-    have hls_eq : ∀ ℓ', Ω'.HasPos (Val.countLoanShr ℓ') ↔ Ω.HasPos (Val.countLoanShr ℓ') := by
-      intro ℓ'
-      rcases hv with rfl | rfl <;> exact ⟨
-        State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr]),
-        State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr])⟩
-    refine {
-      wfVals := hwfVals'
-      borrowMut_has_loanMut := fun ℓ' hpos' => by
-        have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd
-          (by simp [Val.countBorrowMut]) hpos'
-        exact (hlm_eq ℓ').mpr (hΩ.borrowMut_has_loanMut ℓ' hpos)
-      borrowShrRes_has_loanShr := fun ℓ' hpos' => by
-        have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowShrRes ℓ') hlook hupd
-          (by simp [Val.countBorrowShrRes]) hpos'
-        exact (hls_eq ℓ').mpr (hΩ.borrowShrRes_has_loanShr ℓ' hpos)
-      loanMut_disjoint_loanShr := fun ℓ' ⟨h₁, h₂⟩ =>
-        hΩ.loanMut_disjoint_loanShr ℓ' ⟨(hlm_eq ℓ').mp h₁, (hls_eq ℓ').mp h₂⟩
-      unique_loanMut := fun ℓ' =>
-        State.update_atMostOne_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd
-          (by simp [Val.countLoanMut]) (hΩ.unique_loanMut ℓ')
-      unique_borrowMut := fun ℓ' =>
-        State.update_atMostOne_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd
-          (by simp [Val.countBorrowMut]) (hΩ.unique_borrowMut ℓ')
-      unique_loanShr := fun ℓ' =>
-        State.update_atMostOne_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd
-          (by simp [Val.countLoanShr]) (hΩ.unique_loanShr ℓ')
-    }
+    exact (hΩ.of_update_le hwfVals' hlook hupd
+      (fun _ => by rcases hv with rfl | rfl <;> rfl)
+      (fun _ => Nat.zero_le _)
+      (fun _ => by rcases hv with rfl | rfl <;> rfl)
+      (fun _ => Nat.zero_le _)).1
   | endSharedLoan hm hlook hnoBor hnoPtr hupd =>
     rename_i Ω Ω' h ℓ v
     have hls_wf := hΩ.lookup_wf hlook
@@ -2400,29 +1543,26 @@ theorem Reorg.preserves_wf {Ω Ω' : State}
       (fun _ _ => hls_wf.1.1)
     have hno_bs : ¬ Ω.HasPos (Val.countBorrowShrRes ℓ) :=
       fun hpos => hnoBor ((State.containsBorrowShrRes_iff_hasPos Ω ℓ).mpr hpos)
-    have hlm_eq : ∀ ℓ', Ω'.HasPos (Val.countLoanMut ℓ') ↔ Ω.HasPos (Val.countLoanMut ℓ') := fun ℓ' => ⟨
-      State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut]),
-      State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut])⟩
-    have hls_other : ∀ ℓ', ℓ' ≠ ℓ → (Ω'.HasPos (Val.countLoanShr ℓ') ↔ Ω.HasPos (Val.countLoanShr ℓ')) := fun ℓ' hne => ⟨
-      State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hne]),
-      State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hne])⟩
+    have hlm_eq (ℓ' : Loan) : Ω'.HasPos (Val.countLoanMut ℓ') ↔ Ω.HasPos (Val.countLoanMut ℓ') :=
+      ⟨State.update_hasPos_inv_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut]),
+       State.update_hasPos_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd (by simp [Val.countLoanMut])⟩
+    have hls_other (ℓ' : Loan) (hne : ℓ' ≠ ℓ) : Ω'.HasPos (Val.countLoanShr ℓ') ↔ Ω.HasPos (Val.countLoanShr ℓ') :=
+      ⟨State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hne]),
+       State.update_hasPos_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr, hne])⟩
     refine {
       wfVals := hwfVals'
-      borrowMut_has_loanMut := fun ℓ' hpos' => by
-        have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd
-          (by simp [Val.countBorrowMut]) hpos'
-        exact (hlm_eq ℓ').mpr (hΩ.borrowMut_has_loanMut ℓ' hpos)
+      borrowMut_has_loanMut := fun ℓ' hpos' =>
+        (hlm_eq ℓ').mpr (hΩ.borrowMut_has_loanMut ℓ'
+          (State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowMut ℓ') hlook hupd (by simp [Val.countBorrowMut]) hpos'))
       borrowShrRes_has_loanShr := fun ℓ' hpos' => by
         have hpos := State.update_hasPos_inv_of_le (AdditiveMetric.countBorrowShrRes ℓ') hlook hupd
           (by simp [Val.countBorrowShrRes]) hpos'
         by_cases heq : ℓ' = ℓ
         · subst heq; exact False.elim (hno_bs hpos)
         · exact (hls_other ℓ' heq).mpr (hΩ.borrowShrRes_has_loanShr ℓ' hpos)
-      loanMut_disjoint_loanShr := fun ℓ' ⟨h₁, h₂⟩ => by
-        have h₁_old := (hlm_eq ℓ').mp h₁
-        have h₂_old := State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd
-          (by simp [Val.countLoanShr]) h₂
-        exact hΩ.loanMut_disjoint_loanShr ℓ' ⟨h₁_old, h₂_old⟩
+      loanMut_disjoint_loanShr := fun ℓ' ⟨h₁, h₂⟩ =>
+        hΩ.loanMut_disjoint_loanShr ℓ' ⟨(hlm_eq ℓ').mp h₁,
+          State.update_hasPos_inv_of_le (AdditiveMetric.countLoanShr ℓ') hlook hupd (by simp [Val.countLoanShr]) h₂⟩
       unique_loanMut := fun ℓ' =>
         State.update_atMostOne_of_le (AdditiveMetric.countLoanMut ℓ') hlook hupd
           (by simp [Val.countLoanMut]) (hΩ.unique_loanMut ℓ')
@@ -2443,13 +1583,12 @@ theorem Reorg.preserves_wf {Ω Ω' : State}
     have hls_wf := hΩ.lookup_wf hloan
     simp [Val.wf] at hls_wf
     have hv_nb := Val.canTakeImmBor_imp_noBot hls_wf.1.2
-    have hbor_not_shr := State.not_insideSharedValue_of_lookup_borrowRes hΩ.wfVals hbor
     have hwf₃ := State.update_wfVals_of_not_insideSharedValue hΩ.wfVals hupd₁
-      (by simp [Val.wf, hv_nb, hls_wf.2]) (by simpa [Val.noBot] using hv_nb) hbor_not_shr
+      (by simp [Val.wf, hv_nb, hls_wf.2]) (by simpa [Val.noBot] using hv_nb)
+      (State.not_insideSharedValue_of_lookup_borrowRes hΩ.wfVals hbor)
     have hwfVals' := State.update_wfVals_of_not_insideSharedValue hwf₃ hupd₂ rfl rfl hnotInShr
     obtain ⟨hfr_lm, hfr_bm, hfr_ls, hfr_bs⟩ := State.freshLoan_not_hasPos hnoLoan
-    have hlook₂ := State.lookup_of_update hclear₂
-    obtain ⟨hv_lm, hv_bm, hv_ls, hv_bs⟩ := State.freshLoan_lookup_counts_zero hnoLoan hlook₂
+    obtain ⟨hv_lm, hv_bm, _, _⟩ := State.freshLoan_lookup_counts_zero hnoLoan (State.lookup_of_update hclear₂)
     have hno_lm_Ω : ¬ Ω.HasPos (Val.countLoanMut ℓ) := fun hpos =>
       hfr_lm ((State.two_update_transfer (AdditiveMetric.countLoanMut ℓ) hbor hclear₁ hloan₁ hclear₂
         (by simp [Val.countLoanMut, hv_lm])).1.mpr hpos)
@@ -2464,51 +1603,40 @@ theorem Reorg.preserves_wf {Ω Ω' : State}
     have hamo_lm_self : Ω'.AtMostOne (Val.countLoanMut ℓ) :=
       State.update_atMostOne_of_not_hasPos (AdditiveMetric.countLoanMut ℓ) hloan₃ hupd₂
         hno_lm₃ (by simp [Val.countLoanMut])
-    have hamo_bm₃ : Ω₃.AtMostOne (Val.countBorrowMut ℓ) :=
-      State.update_atMostOne_of_not_hasPos (AdditiveMetric.countBorrowMut ℓ) hbor hupd₁
-        hno_bm_Ω (by simp [Val.countBorrowMut, hv_bm])
     have hamo_bm_self : Ω'.AtMostOne (Val.countBorrowMut ℓ) :=
       State.update_atMostOne_of_le (AdditiveMetric.countBorrowMut ℓ) hloan₃ hupd₂
-        (by simp [Val.countBorrowMut]) hamo_bm₃
+        (by simp [Val.countBorrowMut])
+        (State.update_atMostOne_of_not_hasPos (AdditiveMetric.countBorrowMut ℓ) hbor hupd₁
+          hno_bm_Ω (by simp [Val.countBorrowMut, hv_bm]))
     have hno_ls_self : ¬ Ω'.HasPos (Val.countLoanShr ℓ) := fun hpos =>
       hfr_ls ((State.two_update_parallel_transfer (AdditiveMetric.countLoanShr ℓ)
         hbor hclear₁ hloan₁ hclear₂ hupd₁ hloan₃ hupd₂ (by simp [Val.countLoanShr])).1.mp hpos)
-    have hamo_ls₁ : Ω₁.AtMostOne (Val.countLoanShr ℓ) :=
-      State.update_atMostOne_of_le (AdditiveMetric.countLoanShr ℓ) hbor hclear₁
-        (by simp [Val.countLoanShr]) (hΩ.unique_loanShr ℓ)
-    have hamo_ls₂ : Ω₂.AtMostOne (Val.countLoanShr ℓ) :=
-      State.update_atMostOne_of_le (AdditiveMetric.countLoanShr ℓ) hloan₁ hclear₂
-        (by simp [Val.countLoanShr]) hamo_ls₁
     have hamo_ls_self : Ω'.AtMostOne (Val.countLoanShr ℓ) :=
       (State.two_update_parallel_transfer (AdditiveMetric.countLoanShr ℓ)
-        hbor hclear₁ hloan₁ hclear₂ hupd₁ hloan₃ hupd₂ (by simp [Val.countLoanShr])).2 hamo_ls₂
+        hbor hclear₁ hloan₁ hclear₂ hupd₁ hloan₃ hupd₂ (by simp [Val.countLoanShr])).2
+        (State.update_atMostOne_of_le (AdditiveMetric.countLoanShr ℓ) hloan₁ hclear₂ (by simp [Val.countLoanShr])
+          (State.update_atMostOne_of_le (AdditiveMetric.countLoanShr ℓ) hbor hclear₁ (by simp [Val.countLoanShr])
+            (hΩ.unique_loanShr ℓ)))
     have hno_bs_self : ¬ Ω'.HasPos (Val.countBorrowShrRes ℓ) := fun hpos =>
       hfr_bs ((State.two_update_parallel_transfer (AdditiveMetric.countBorrowShrRes ℓ)
         hbor hclear₁ hloan₁ hclear₂ hupd₁ hloan₃ hupd₂ (by simp [Val.countBorrowShrRes])).1.mp hpos)
-    have hbm_other : ∀ ℓ', ℓ' ≠ ℓ →
-        (Ω'.HasPos (Val.countBorrowMut ℓ') ↔ Ω.HasPos (Val.countBorrowMut ℓ')) ∧
-        (Ω.AtMostOne (Val.countBorrowMut ℓ') → Ω'.AtMostOne (Val.countBorrowMut ℓ')) := fun ℓ' hne =>
+    have hbm_other (ℓ' : Loan) (hne : ℓ' ≠ ℓ) :=
       State.two_update_transfer (AdditiveMetric.countBorrowMut ℓ') hbor hupd₁ hloan₃ hupd₂
         (by simp [Val.countBorrowMut, hne])
-    have hlm_other : ∀ ℓ', ℓ' ≠ ℓ →
-        (Ω'.HasPos (Val.countLoanMut ℓ') ↔ Ω.HasPos (Val.countLoanMut ℓ')) ∧
-        (Ω.AtMostOne (Val.countLoanMut ℓ') → Ω'.AtMostOne (Val.countLoanMut ℓ')) := fun ℓ' hne =>
+    have hlm_other (ℓ' : Loan) (hne : ℓ' ≠ ℓ) :=
       State.two_update_transfer (AdditiveMetric.countLoanMut ℓ') hbor hupd₁ hloan₃ hupd₂
         (by simp [Val.countLoanMut, hne])
-    have hls_other : ∀ ℓ', ℓ' ≠ ℓ →
-        (Ω'.HasPos (Val.countLoanShr ℓ') ↔ Ω.HasPos (Val.countLoanShr ℓ')) ∧
-        (Ω.AtMostOne (Val.countLoanShr ℓ') → Ω'.AtMostOne (Val.countLoanShr ℓ')) := fun ℓ' hne =>
+    have hls_other (ℓ' : Loan) (hne : ℓ' ≠ ℓ) :=
       State.two_update_transfer (AdditiveMetric.countLoanShr ℓ') hbor hupd₁ hloan₃ hupd₂
         (by simp [Val.countLoanShr, hne])
-    have hbs_other : ∀ ℓ', ℓ' ≠ ℓ →
-        (Ω'.HasPos (Val.countBorrowShrRes ℓ') ↔ Ω.HasPos (Val.countBorrowShrRes ℓ')) := fun ℓ' hne =>
+    have hbs_other (ℓ' : Loan) (hne : ℓ' ≠ ℓ) :=
       (State.two_update_transfer (AdditiveMetric.countBorrowShrRes ℓ') hbor hupd₁ hloan₃ hupd₂
         (by simp [Val.countBorrowShrRes, hne])).1
     refine {
       wfVals := hwfVals'
       borrowMut_has_loanMut := fun ℓ' hpos' => by
         by_cases heq : ℓ' = ℓ
-        · subst heq; exact hlm_self
+        · exact heq ▸ hlm_self
         · exact (hlm_other ℓ' heq).1.mpr (hΩ.borrowMut_has_loanMut ℓ' ((hbm_other ℓ' heq).1.mp hpos'))
       borrowShrRes_has_loanShr := fun ℓ' hpos' => by
         by_cases heq : ℓ' = ℓ
@@ -2520,117 +1648,80 @@ theorem Reorg.preserves_wf {Ω Ω' : State}
         · exact hΩ.loanMut_disjoint_loanShr ℓ' ⟨(hlm_other ℓ' heq).1.mp h₁, (hls_other ℓ' heq).1.mp h₂⟩
       unique_loanMut := fun ℓ' => by
         by_cases heq : ℓ' = ℓ
-        · subst heq; exact hamo_lm_self
+        · exact heq ▸ hamo_lm_self
         · exact (hlm_other ℓ' heq).2 (hΩ.unique_loanMut ℓ')
       unique_borrowMut := fun ℓ' => by
         by_cases heq : ℓ' = ℓ
-        · subst heq; exact hamo_bm_self
+        · exact heq ▸ hamo_bm_self
         · exact (hbm_other ℓ' heq).2 (hΩ.unique_borrowMut ℓ')
       unique_loanShr := fun ℓ' => by
         by_cases heq : ℓ' = ℓ
-        · subst heq; exact hamo_ls_self
+        · exact heq ▸ hamo_ls_self
         · exact (hls_other ℓ' heq).2 (hΩ.unique_loanShr ℓ')
     }
-  | endPointer hm => rcases hm with hm | hm <;> cases hm
-  | endLoc hm => rcases hm with hm | hm <;> cases hm
+  | endPointer hm | endLoc hm => rcases hm with hm | hm <;> cases hm
   | sharedLoanToLoc hm => cases hm
   | seq _ _ ih₁ ih₂ => exact ih₂ (ih₁ hΩ)
   | none _ => exact hΩ
 
 /-! ### 8.5 Statement Evaluation (`StepEvalStmt.preserves_wf`, `StepEvalStmt.wf_of_empty`) -/
 
+private theorem State.WF.of_valAt_eq_of_bot {Ω Ω' : State} (hΩ : Ω.WF) (hwf : Ω'.wfVals) (τ : Ty)
+    (heq : ∀ (f : Val → Nat), f (.bot τ) = 0 → Ω'.valAt f = Ω.valAt f) : Ω'.WF := by
+  have hlm (ℓ : Loan) := heq (Val.countLoanMut ℓ) rfl
+  have hbm (ℓ : Loan) := heq (Val.countBorrowMut ℓ) rfl
+  have hls (ℓ : Loan) := heq (Val.countLoanShr ℓ) rfl
+  have hbs (ℓ : Loan) := heq (Val.countBorrowShrRes ℓ) rfl
+  exact {
+    wfVals := hwf
+    borrowMut_has_loanMut := fun ℓ => by simp only [State.HasPos, hbm, hlm]; exact hΩ.borrowMut_has_loanMut ℓ
+    borrowShrRes_has_loanShr := fun ℓ => by simp only [State.HasPos, hbs, hls]; exact hΩ.borrowShrRes_has_loanShr ℓ
+    loanMut_disjoint_loanShr := fun ℓ => by simp only [State.HasPos, hlm, hls]; exact hΩ.loanMut_disjoint_loanShr ℓ
+    unique_loanMut := fun ℓ => by simp only [State.AtMostOne, hlm]; exact hΩ.unique_loanMut ℓ
+    unique_borrowMut := fun ℓ => by simp only [State.AtMostOne, hbm]; exact hΩ.unique_borrowMut ℓ
+    unique_loanShr := fun ℓ => by simp only [State.AtMostOne, hls]; exact hΩ.unique_loanShr ℓ
+  }
+
 /-- Setting a fresh identifier `id` to `.bot τ` in a valid state `Ω` preserves `State.WF`. -/
 theorem State.WF.set_fresh_bot {Ω : State} (hΩ : Ω.WF) {id : Ident} {τ : Ty} (hfresh : Ω id = none) :
-    (Ω.set id (.bot τ)).WF := by
-  have hvalAt : ∀ (f : Val → Nat), f (.bot τ) = 0 → (Ω.set id (.bot τ)).valAt f = Ω.valAt f := by
-    intro f hbot
-    funext id'
-    by_cases heq : id' = id
+    (Ω.set id (.bot τ)).WF :=
+  hΩ.of_valAt_eq_of_bot (State.wfVals_set hΩ.wfVals id rfl) τ fun f hbot => by
+    funext id'; by_cases heq : id' = id
     · subst heq; simp [State.valAt, State.set, hfresh, hbot]
-    · simp [State.valAt, State.set, heq]
-  have hlm : ∀ ℓ, (Ω.set id (.bot τ)).valAt (Val.countLoanMut ℓ) = Ω.valAt (Val.countLoanMut ℓ) :=
-    fun ℓ => hvalAt _ rfl
-  have hbm : ∀ ℓ, (Ω.set id (.bot τ)).valAt (Val.countBorrowMut ℓ) = Ω.valAt (Val.countBorrowMut ℓ) :=
-    fun ℓ => hvalAt _ rfl
-  have hls : ∀ ℓ, (Ω.set id (.bot τ)).valAt (Val.countLoanShr ℓ) = Ω.valAt (Val.countLoanShr ℓ) :=
-    fun ℓ => hvalAt _ rfl
-  have hbs : ∀ ℓ, (Ω.set id (.bot τ)).valAt (Val.countBorrowShrRes ℓ) = Ω.valAt (Val.countBorrowShrRes ℓ) :=
-    fun ℓ => hvalAt _ rfl
-  exact {
-    wfVals := State.wfVals_set hΩ.wfVals id rfl
-    borrowMut_has_loanMut := fun ℓ => by
-      simp only [State.HasPos, hbm ℓ, hlm ℓ]; exact hΩ.borrowMut_has_loanMut ℓ
-    borrowShrRes_has_loanShr := fun ℓ => by
-      simp only [State.HasPos, hbs ℓ, hls ℓ]; exact hΩ.borrowShrRes_has_loanShr ℓ
-    loanMut_disjoint_loanShr := fun ℓ => by
-      simp only [State.HasPos, hlm ℓ, hls ℓ]; exact hΩ.loanMut_disjoint_loanShr ℓ
-    unique_loanMut := fun ℓ => by
-      simp only [State.AtMostOne, hlm ℓ]; exact hΩ.unique_loanMut ℓ
-    unique_borrowMut := fun ℓ => by
-      simp only [State.AtMostOne, hbm ℓ]; exact hΩ.unique_borrowMut ℓ
-    unique_loanShr := fun ℓ => by
-      simp only [State.AtMostOne, hls ℓ]; exact hΩ.unique_loanShr ℓ
-  }
+    · simp [State.valAt, State.set_ne _ _ heq]
 
 /-- Erasing an identifier `id` bound to `.bot τ` preserves `valAt f` for any counter `f` with `f (.bot τ) = 0`. -/
 theorem State.valAt_erase_of_bot {Ω : State} {id : Ident} {τ : Ty} (hbot : Ω id = some (.bot τ))
     {f : Val → Nat} (hf : f (.bot τ) = 0) :
     (Ω.erase id).valAt f = Ω.valAt f := by
-  funext id'
-  by_cases heq : id' = id
+  funext id'; by_cases heq : id' = id
   · subst heq; simp [State.valAt, State.erase, hbot, hf]
   · simp [State.valAt, State.erase, heq]
 
 /-- Erasing an identifier `id` bound to `.bot τ` in a valid state `Ω` preserves `State.WF`. -/
 theorem State.WF.erase_of_bot {Ω : State} (hΩ : Ω.WF) {id : Ident} {τ : Ty} (hbot : Ω id = some (.bot τ)) :
-    (Ω.erase id).WF := by
-  have hlm : ∀ ℓ, (Ω.erase id).valAt (Val.countLoanMut ℓ) = Ω.valAt (Val.countLoanMut ℓ) :=
-    fun _ => State.valAt_erase_of_bot hbot rfl
-  have hbm : ∀ ℓ, (Ω.erase id).valAt (Val.countBorrowMut ℓ) = Ω.valAt (Val.countBorrowMut ℓ) :=
-    fun _ => State.valAt_erase_of_bot hbot rfl
-  have hls : ∀ ℓ, (Ω.erase id).valAt (Val.countLoanShr ℓ) = Ω.valAt (Val.countLoanShr ℓ) :=
-    fun _ => State.valAt_erase_of_bot hbot rfl
-  have hbs : ∀ ℓ, (Ω.erase id).valAt (Val.countBorrowShrRes ℓ) = Ω.valAt (Val.countBorrowShrRes ℓ) :=
-    fun _ => State.valAt_erase_of_bot hbot rfl
-  exact {
-    wfVals := State.wfVals_erase hΩ.wfVals id
-    borrowMut_has_loanMut := fun ℓ => by
-      simp only [State.HasPos, hbm ℓ, hlm ℓ]; exact hΩ.borrowMut_has_loanMut ℓ
-    borrowShrRes_has_loanShr := fun ℓ => by
-      simp only [State.HasPos, hbs ℓ, hls ℓ]; exact hΩ.borrowShrRes_has_loanShr ℓ
-    loanMut_disjoint_loanShr := fun ℓ => by
-      simp only [State.HasPos, hlm ℓ, hls ℓ]; exact hΩ.loanMut_disjoint_loanShr ℓ
-    unique_loanMut := fun ℓ => by
-      simp only [State.AtMostOne, hlm ℓ]; exact hΩ.unique_loanMut ℓ
-    unique_borrowMut := fun ℓ => by
-      simp only [State.AtMostOne, hbm ℓ]; exact hΩ.unique_borrowMut ℓ
-    unique_loanShr := fun ℓ => by
-      simp only [State.AtMostOne, hls ℓ]; exact hΩ.unique_loanShr ℓ
-  }
+    (Ω.erase id).WF :=
+  hΩ.of_valAt_eq_of_bot (State.wfVals_erase hΩ.wfVals id) τ fun _ => State.valAt_erase_of_bot hbot
 
 /-- Erasing an identifier `id` bound to `.bot τ` in `Ω` preserves `ValStateWF v Ω`. -/
 theorem ValStateWF.erase_of_bot {v : Val} {Ω : State} (hv : ValStateWF v Ω)
     {id : Ident} {τ : Ty} (hbot : Ω id = some (.bot τ)) :
-    ValStateWF v (Ω.erase id) := by
-  have hlm : ∀ ℓ, (Ω.erase id).valAt (Val.countLoanMut ℓ) = Ω.valAt (Val.countLoanMut ℓ) :=
-    fun _ => State.valAt_erase_of_bot hbot rfl
-  have hbm : ∀ ℓ, (Ω.erase id).valAt (Val.countBorrowMut ℓ) = Ω.valAt (Val.countBorrowMut ℓ) :=
-    fun _ => State.valAt_erase_of_bot hbot rfl
-  have hls : ∀ ℓ, (Ω.erase id).valAt (Val.countLoanShr ℓ) = Ω.valAt (Val.countLoanShr ℓ) :=
-    fun _ => State.valAt_erase_of_bot hbot rfl
-  exact {
-    state_wf := hv.state_wf.erase_of_bot hbot
-    val_wf := hv.val_wf
-    val_noBot := hv.val_noBot
-    val_no_loanMut := hv.val_no_loanMut
-    val_no_loanShr := hv.val_no_loanShr
-    val_borrowMut_has_loanMut := fun ℓ => by
-      simp only [State.HasPos, hlm ℓ]; exact hv.val_borrowMut_has_loanMut ℓ
-    val_borrowShrRes_has_loanShr := fun ℓ => by
-      simp only [State.HasPos, hls ℓ]; exact hv.val_borrowShrRes_has_loanShr ℓ
-    val_unique_borrowMut := fun ℓ => by
-      simp only [State.HasPos, hbm ℓ]; exact hv.val_unique_borrowMut ℓ
-  }
+    ValStateWF v (Ω.erase id) := {
+  state_wf := hv.state_wf.erase_of_bot hbot
+  val_wf := hv.val_wf
+  val_noBot := hv.val_noBot
+  val_no_loanMut := hv.val_no_loanMut
+  val_no_loanShr := hv.val_no_loanShr
+  val_borrowMut_has_loanMut := fun ℓ => by
+    simp only [State.HasPos, State.valAt_erase_of_bot hbot (f := Val.countLoanMut ℓ) rfl]
+    exact hv.val_borrowMut_has_loanMut ℓ
+  val_borrowShrRes_has_loanShr := fun ℓ => by
+    simp only [State.HasPos, State.valAt_erase_of_bot hbot (f := Val.countLoanShr ℓ) rfl]
+    exact hv.val_borrowShrRes_has_loanShr ℓ
+  val_unique_borrowMut := fun ℓ => by
+    simp only [State.HasPos, State.valAt_erase_of_bot hbot (f := Val.countBorrowMut ℓ) rfl]
+    exact hv.val_unique_borrowMut ℓ
+}
 
 /-- Shared helper for preserving `State.WF` across an assignment write `Ω₁[h ← v] = Ω₂`
     followed by saving the overwritten value `v_p` in a fresh anonymous variable `_u`. -/
@@ -2642,48 +1733,26 @@ theorem assign_write_wf_of_wfVals {Ω₁ Ω₂ : State} {h : Hole} {v v_p : Val}
     (hupd : Ω₁.update h v = some Ω₂)
     (hfresh : Ω₂ (.unnamed u) = none) :
     (Ω₂.set (.unnamed u) v_p).WF := by
-  have hvp_wf := hΩ₁.lookup_wf hlook
-  have hwfVals_final := State.wfVals_set hwf₂ (.unnamed u) hvp_wf
   have hu_ne_base : Ident.unnamed u ≠ h.base := by
     intro heq
-    have hnone : Ω₂.lookup (.id h.base) = none := by
-      simpa [State.lookup, ← heq] using hfresh
-    have hbad := State.lookup_none_of_isPrefixOf (Hole.id_base_isPrefixOf h) hnone
-    rw [State.lookup_of_update hupd] at hbad
-    cases hbad
+    have hbad := State.lookup_none_of_isPrefixOf (Hole.id_base_isPrefixOf h)
+      (by simpa [State.lookup, ← heq] using hfresh)
+    rw [State.lookup_of_update hupd] at hbad; cases hbad
   have hfresh₁ : Ω₁ (.unnamed u) = none := by
-    have h_eq : ∀ {h₀ : Hole} {w₀ : Val} {Ω' : State},
-        Ω₁.update h₀ w₀ = some Ω' → Ident.unnamed u ≠ h₀.base → Ω' (.unnamed u) = Ω₁ (.unnamed u) := by
-      intro h₀
-      induction h₀ with
-      | id i =>
-        intro w₀ Ω' hupd₀ hne
-        simp [State.update] at hupd₀
-        subst hupd₀
-        exact State.set_ne Ω₁ w₀ hne
-      | step h₀ δ ih =>
-        intro w₀ Ω' hupd₀ hne
-        cases δ <;> simp only [State.update] at hupd₀ <;> split at hupd₀ <;> try contradiction
-        all_goals exact ih hupd₀ hne
-    rw [← h_eq hupd hu_ne_base]
-    exact hfresh
+    rwa [← State.apply_of_update_ne_base hupd hu_ne_base]
   have hΩ₁_ext := hset_wf hfresh₁
-  have htransfer : ∀ {f : Val → Nat}, AdditiveMetric f →
+  have htransfer {f : Val → Nat} (hf : AdditiveMetric f) :
       ((Ω₂.set (.unnamed u) v_p).HasPos f ↔ (Ω₁.set (.unnamed u) v).HasPos f) ∧
       ((Ω₁.set (.unnamed u) v).AtMostOne f → (Ω₂.set (.unnamed u) v_p).AtMostOne f) := by
-    intro f hf
     obtain ⟨heq_base, hne_base⟩ := State.update_valAt hf hlook hupd
     apply State.transfer_hasPos_and_atMostOne h.base (.unnamed u)
     · intro id hid₁ hid₂
       rw [State.valAt_set_ne _ _ _ hid₂, State.valAt_set_ne _ _ _ hid₂, hne_base id hid₁]
-    · simp only [Ne.symm hu_ne_base, ↓reduceIte]
-      have h₁ := State.valAt_set_ne Ω₂ f v_p (Ne.symm hu_ne_base)
-      have h₂ := State.valAt_set_self Ω₂ f (.unnamed u) v_p
-      have h₃ := State.valAt_set_ne Ω₁ f v (Ne.symm hu_ne_base)
-      have h₄ := State.valAt_set_self Ω₁ f (.unnamed u) v
+    · simp only [Ne.symm hu_ne_base, ↓reduceIte,
+        State.valAt_set_ne _ _ _ (Ne.symm hu_ne_base), State.valAt_set_self]
       omega
   exact {
-    wfVals := hwfVals_final
+    wfVals := State.wfVals_set hwf₂ (.unnamed u) (hΩ₁.lookup_wf hlook)
     borrowMut_has_loanMut := fun ℓ hpos =>
       (htransfer (AdditiveMetric.countLoanMut ℓ)).1.mpr
         (hΩ₁_ext.borrowMut_has_loanMut ℓ ((htransfer (AdditiveMetric.countBorrowMut ℓ)).1.mp hpos))
@@ -2726,8 +1795,7 @@ theorem PassArgs.preserves_wf {Ω Ω' : State} {xs : List (Var × Ty)} {ops : Li
     Ω'.WF := by
   induction hargs with
   | nil => exact hΩ
-  | cons hop hfresh _ _ ih =>
-    exact ih ((hop.preserves_wf hΩ).1.set_fresh_wf hfresh)
+  | cons hop hfresh _ _ ih => exact ih ((hop.preserves_wf hΩ).1.set_fresh_wf hfresh)
 
 theorem DropVars.preserves_wf {Ω Ω' : State} {xs : List (Var × Ty)}
     (hdrop : DropVars .llbc Ω xs Ω') (hΩ : Ω.WF) :
@@ -2739,25 +1807,17 @@ theorem DropVars.preserves_wf {Ω Ω' : State} {xs : List (Var × Ty)}
     have hwf₁ := State.update_wfVals_of_not_insideBorrowedValue hΩ.wfVals hupd rfl hnot_bor
     have hwf_set := assign_write_wf_of_wfVals hΩ hwf₁ (hΩ.set_fresh_bot (τ := τ)) hlook hupd hfresh
     have hbot : (Ω₁.set (.unnamed u) v_p) (.var x) = some (.bot τ) := by
-      cases hres
-      simp [State.update] at hupd
-      subst hupd
-      simp [State.set]
+      cases hres; simp [State.update] at hupd; subst hupd; simp [State.set]
     exact ih (hwf_set.erase_of_bot hbot)
 
 theorem PopReturn.preserves_wf {Ω Ω' : State} {retVar : Var} {retTy : Ty} {dest : Place}
     (hpop : PopReturn .llbc Ω retVar retTy dest Ω') (hΩ : Ω.WF) :
     Ω'.WF := by
-  cases hpop with
-  | mk hmove hres hlook _ hupd hfresh _ _ =>
-    have hv := (hmove.preserves_wf hΩ).1
-    refine (hv.erase_of_bot (τ := retTy) ?_).assign_write_wf hres hlook hupd hfresh
-    cases hmove with
-    | move hres_mov _ _ hupd_mov _ =>
-      cases hres_mov
-      simp [State.update] at hupd_mov
-      subst hupd_mov
-      simp [State.set]
+  rcases hpop with ⟨hmove, hres, hlook, _, hupd, hfresh, _, _⟩
+  refine ((hmove.preserves_wf hΩ).1.erase_of_bot (τ := retTy) ?_).assign_write_wf hres hlook hupd hfresh
+  cases hmove with
+  | move hres_mov _ _ hupd_mov _ =>
+    cases hres_mov; simp [State.update] at hupd_mov; subst hupd_mov; simp [State.set]
 
 /-- Statement evaluation `prog, Ω ⊢_llbc s ⇝^n .done r Ω'` preserves state validity `State.WF`. -/
 theorem StepEvalStmt.preserves_wf {prog : Prog} {n : Nat} {Ω Ω' : State} {s : Stmt} {r : Outcome}
@@ -2765,41 +1825,22 @@ theorem StepEvalStmt.preserves_wf {prog : Prog} {n : Nat} {Ω Ω' : State} {s : 
     Ω'.WF := by
   generalize hres_eq : StepResult.done r Ω' = res at heval
   induction heval generalizing r Ω' with
-  | zero => cases hres_eq
+  | zero | seqDiv | loopDiv | callDiv => cases hres_eq
+  | skip | output | ret | panic | brk | cont => cases hres_eq; exact hΩ
   | reorg hreorg _ ih => exact ih (hreorg.preserves_wf hΩ) hres_eq
-  | skip => cases hres_eq; exact hΩ
-  | seqUnit _ _ ih₀ ih₁ => exact ih₁ (ih₀ hΩ rfl) hres_eq
-  | seqPropagate _ _ ih₀ => cases hres_eq; exact ih₀ hΩ rfl
-  | seqDiv => cases hres_eq
-  | ifTrue hcond _ ih => exact ih (hcond.preserves_wf hΩ).1.state_wf hres_eq
-  | ifFalse hcond _ ih => exact ih (hcond.preserves_wf hΩ).1.state_wf hres_eq
+  | seqUnit _ _ ih₀ ih₁ | loopContinueInner _ _ ih₀ ih₁ => exact ih₁ (ih₀ hΩ rfl) hres_eq
+  | seqPropagate _ _ ih | loopBreakInner _ ih | loopBreakOuter _ ih
+  | loopContinueOuter _ ih | loopPanic _ ih | loopReturn _ ih => cases hres_eq; exact ih hΩ rfl
+  | ifTrue hcond _ ih | ifFalse hcond _ ih => exact ih (hcond.preserves_wf hΩ).1.state_wf hres_eq
   | matchSum _ _ _ ih => exact ih hΩ hres_eq
-  | output => cases hres_eq; exact hΩ
   | assign hrv hres hlook _ hupd hfresh _ _ =>
-    cases hres_eq
-    exact (hrv.preserves_wf hΩ).assign_write_wf hres hlook hupd hfresh
-  | ret => cases hres_eq; exact hΩ
-  | panic => cases hres_eq; exact hΩ
-  | brk => cases hres_eq; exact hΩ
-  | cont => cases hres_eq; exact hΩ
-  | loopBreakInner _ ih => cases hres_eq; exact ih hΩ rfl
-  | loopBreakOuter _ ih => cases hres_eq; exact ih hΩ rfl
-  | loopContinueInner _ _ ih₁ ih₂ => exact ih₂ (ih₁ hΩ rfl) hres_eq
-  | loopContinueOuter _ ih => cases hres_eq; exact ih hΩ rfl
-  | loopPanic _ ih => cases hres_eq; exact ih hΩ rfl
-  | loopReturn _ ih => cases hres_eq; exact ih hΩ rfl
-  | loopDiv => cases hres_eq
+    cases hres_eq; exact (hrv.preserves_wf hΩ).assign_write_wf hres hlook hupd hfresh
   | callRet _ hargs hinit _ hdrop hpop ih =>
     cases hres_eq
-    have hΩ₁ := hargs.preserves_wf hΩ
-    have hΩ₂ := hinit.preserves_wf hΩ₁
-    have hΩ₃ := ih hΩ₂ rfl
-    have hΩ₄ := hdrop.preserves_wf hΩ₃
-    exact hpop.preserves_wf hΩ₄
+    exact hpop.preserves_wf (hdrop.preserves_wf (ih (hinit.preserves_wf (hargs.preserves_wf hΩ)) rfl))
   | callPanic _ hargs hinit _ ih =>
     cases hres_eq
     exact ih (hinit.preserves_wf (hargs.preserves_wf hΩ)) rfl
-  | callDiv => cases hres_eq
 
 /-- Any terminating LLBC statement evaluation starting from `State.empty` produces a valid (`State.WF`) state. -/
 theorem StepEvalStmt.wf_of_empty {prog : Prog} {n : Nat} {Ω' : State} {s : Stmt} {r : Outcome}

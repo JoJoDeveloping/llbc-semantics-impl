@@ -73,44 +73,16 @@ theorem CopyVal.sizeof_eq {v v' : Val} (h : CopyVal v v') : v'.sizeof = v.sizeof
   induction h <;> simp_all [Val.sizeof]
 
 theorem CopyVal.iff_copy {v v' : Val} : CopyVal v v' ↔ v.copy = some v' := by
-  constructor
-  · intro h
-    induction h with
-    | scalar l => rfl
-    | sharedBorrow ℓ => rfl
-    | ptr ℓ => rfl
-    | sharedLoan _ ih => exact ih
-    | loc _ ih => exact ih
-    | sumLeft _ ih => simp [Val.copy, ih]
-    | sumRight _ ih => simp [Val.copy, ih]
-    | pair _ _ ih₀ ih₁ => simp [Val.copy, ih₀, ih₁]
-  · induction v generalizing v' with
-    | lit l =>
-      intro h; simp [Val.copy] at h; subst h; exact .scalar l
-    | borrowShr ℓ =>
-      intro h; simp [Val.copy] at h; subst h; exact .sharedBorrow ℓ
-    | ptr ℓ =>
-      intro h; simp [Val.copy] at h; subst h; exact .ptr ℓ
-    | loanShr ℓ v ih =>
-      intro h; simp [Val.copy] at h; exact .sharedLoan (ih h)
-    | loc ℓ v ih =>
-      intro h; simp [Val.copy] at h; exact .loc (ih h)
-    | left v τ₁ ih =>
-      intro h; simp [Val.copy] at h
-      obtain ⟨w, hw, rfl⟩ := h
-      exact .sumLeft (ih hw)
-    | right v τ₀ ih =>
-      intro h; simp [Val.copy] at h
-      obtain ⟨w, hw, rfl⟩ := h
-      exact .sumRight (ih hw)
-    | pair v₀ v₁ ih₀ ih₁ =>
-      intro h; simp [Val.copy] at h
-      split at h <;> try contradiction
-      rename_i w₀ w₁ hw₀ hw₁
-      cases h
-      exact .pair (ih₀ hw₀) (ih₁ hw₁)
-    | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ =>
-      intro h; simp [Val.copy] at h
+  refine ⟨fun h => by induction h <;> simp_all [Val.copy], ?_⟩
+  induction v generalizing v' <;> simp [Val.copy]
+  · rintro rfl; exact .scalar _
+  · rintro w hw rfl; exact .sumLeft (by solve_by_elim)
+  · rintro w hw rfl; exact .sumRight (by solve_by_elim)
+  · intro h; split at h <;> simp at h; subst h; exact .pair (by solve_by_elim) (by solve_by_elim)
+  · intro h; exact .sharedLoan (by solve_by_elim)
+  · rintro rfl; exact .sharedBorrow _
+  · intro h; exact .loc (by solve_by_elim)
+  · rintro rfl; exact .ptr _
 
 /-- Mode-indexed operand evaluation `Ω ⊢_m op ⇓ (v, Ω')`
     (Figure 3 of `pdf/rules.pdf` and Figures 21, 22 of arXiv:2404.02680). -/
@@ -589,89 +561,32 @@ theorem StepEvalStmt.mono_done {m : LangMode} {prog : Prog} {n : Nat} {Ω Ω' : 
     (h : StepEvalStmt m prog n Ω s (.done r Ω')) {k : Nat} (hle : n ≤ k) :
     StepEvalStmt m prog k Ω s (.done r Ω') := by
   generalize hres : StepResult.done r Ω' = res at h
-  induction h generalizing k r Ω' with
-  | zero => cases hres
-  | @reorg n₀ Ω₀ Ω₁ s res hreorg heval ih =>
+  induction h generalizing k r Ω' <;> cases hres <;>
     obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .reorg hreorg (ih (by omega) hres)
-  | skip _ Ω₀ =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .skip k' Ω₀
-  | seqUnit heval₀ heval₁ ih₀ ih₁ =>
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .seqUnit (ih₀ (by omega) rfl) (ih₁ (by omega) hres)
-  | seqPropagate hr heval₀ ih₀ =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .seqPropagate hr (ih₀ (by omega) rfl)
-  | seqDiv => cases hres
-  | ifTrue hcond heval ih =>
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .ifTrue hcond (ih (by omega) hres)
-  | ifFalse hcond heval ih =>
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .ifFalse hcond (ih (by omega) hres)
-  | matchSum hread hbranch heval ih =>
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .matchSum hread hbranch (ih (by omega) hres)
-  | output hread hcopy =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .output hread hcopy
-  | assign hrv hres' hlook hoverwrite hupd hfresh hsize_p hsize_v =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
+  case reorg hreorg _ ih => exact .reorg hreorg (ih (by omega) rfl)
+  case skip => exact .skip _ _
+  case seqUnit _ ih₀ _ ih₁ => exact .seqUnit (ih₀ (by omega) rfl) (ih₁ (by omega) rfl)
+  case seqPropagate hr _ ih₀ => exact .seqPropagate hr (ih₀ (by omega) rfl)
+  case ifTrue hcond _ ih => exact .ifTrue hcond (ih (by omega) rfl)
+  case ifFalse hcond _ ih => exact .ifFalse hcond (ih (by omega) rfl)
+  case matchSum hread hbranch _ ih => exact .matchSum hread hbranch (ih (by omega) rfl)
+  case output hread hcopy => exact .output hread hcopy
+  case assign hrv hres' hlook hoverwrite hupd hfresh hsize_p hsize_v =>
     exact .assign hrv hres' hlook hoverwrite hupd hfresh hsize_p hsize_v
-  | ret _ Ω₀ =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .ret k' Ω₀
-  | panic _ Ω₀ =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .panic k' Ω₀
-  | brk _ Ω₀ i =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .brk k' Ω₀ i
-  | cont _ Ω₀ i =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .cont k' Ω₀ i
-  | loopBreakInner heval ih =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .loopBreakInner (ih (by omega) rfl)
-  | loopBreakOuter heval ih =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .loopBreakOuter (ih (by omega) rfl)
-  | loopContinueInner heval₁ heval₂ ih₁ ih₂ =>
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .loopContinueInner (ih₁ (by omega) rfl) (ih₂ (by omega) hres)
-  | loopContinueOuter heval ih =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .loopContinueOuter (ih (by omega) rfl)
-  | loopPanic heval ih =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .loopPanic (ih (by omega) rfl)
-  | loopReturn heval ih =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .loopReturn (ih (by omega) rfl)
-  | loopDiv => cases hres
-  | callRet hfd hargs hinit hbody hdrop hpop ih =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
+  case ret => exact .ret _ _
+  case panic => exact .panic _ _
+  case brk i => exact .brk _ _ i
+  case cont i => exact .cont _ _ i
+  case loopBreakInner ih => exact .loopBreakInner (ih (by omega) rfl)
+  case loopBreakOuter ih => exact .loopBreakOuter (ih (by omega) rfl)
+  case loopContinueInner _ ih₁ _ ih₂ => exact .loopContinueInner (ih₁ (by omega) rfl) (ih₂ (by omega) rfl)
+  case loopContinueOuter ih => exact .loopContinueOuter (ih (by omega) rfl)
+  case loopPanic ih => exact .loopPanic (ih (by omega) rfl)
+  case loopReturn ih => exact .loopReturn (ih (by omega) rfl)
+  case callRet hfd hargs hinit _ hdrop hpop ih =>
     exact .callRet hfd hargs hinit (ih (by omega) rfl) hdrop hpop
-  | callPanic hfd hargs hinit hbody ih =>
-    cases hres
-    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
+  case callPanic hfd hargs hinit _ ih =>
     exact .callPanic hfd hargs hinit (ih (by omega) rfl)
-  | callDiv => cases hres
 
 /-! ## The `≤` Refinement Relation on `HLPL+` States (Figures 15 & 24 of arXiv:2404.02680) -/
 
@@ -787,18 +702,6 @@ inductive StmtRel : Stmt → Stmt → Prop where
       StmtRel (.call dest fnName args) (.call dest fnName args)
 
 theorem StmtRel.refl (s : Stmt) : StmtRel s s := by
-  induction s with
-  | skip => exact .skip
-  | seq _ _ ih₀ ih₁ => exact .seq ih₀ ih₁
-  | assign p rv => exact .assign (.refl rv)
-  | ite _ _ _ ih₀ ih₁ => exact .ite ih₀ ih₁
-  | matchSum _ _ _ ih₀ ih₁ => exact .matchSum ih₀ ih₁
-  | output p => exact .output p
-  | ret => exact .ret
-  | panic => exact .panic
-  | loop _ ih => exact .loop ih
-  | brk i => exact .brk i
-  | cont i => exact .cont i
-  | call dest fnName args => exact .call dest fnName args
+  induction s <;> constructor <;> first | assumption | exact .refl _
 
 end LeanDev.LLBC

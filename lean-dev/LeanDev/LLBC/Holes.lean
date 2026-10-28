@@ -143,39 +143,14 @@ theorem set_ne (Ω : State) {id id' : Ident} (w : Val) (hne : id' ≠ id) :
 theorem update_lookup_self {Ω : State} {h : Hole} {v : Val} (hlookup : Ω.lookup h = some v) (w : Val) :
     ∃ Ω', Ω.update h w = some Ω' ∧ Ω'.lookup h = some w := by
   induction h generalizing v w with
-  | id i =>
-    refine ⟨Ω.set i w, rfl, ?_⟩
-    simp [lookup, set]
+  | id i => exact ⟨Ω.set i w, rfl, by simp [lookup, set]⟩
   | step h δ ih =>
-    cases δ <;> simp only [lookup] at hlookup
-    · split at hlookup <;> try contradiction
-      rename_i v₀ v₁ hpair
-      obtain ⟨Ω', hupd, hlook'⟩ := ih hpair (.pair w v₁)
-      exact ⟨Ω', by simp [update, hpair, hupd], by simp [lookup, hlook']⟩
-    · split at hlookup <;> try contradiction
-      rename_i v₀ v₁ hpair
-      obtain ⟨Ω', hupd, hlook'⟩ := ih hpair (.pair v₀ w)
-      exact ⟨Ω', by simp [update, hpair, hupd], by simp [lookup, hlook']⟩
-    · split at hlookup <;> try contradiction
-      rename_i v₀ τ₁ hleft
-      obtain ⟨Ω', hupd, hlook'⟩ := ih hleft (.left w τ₁)
-      exact ⟨Ω', by simp [update, hleft, hupd], by simp [lookup, hlook']⟩
-    · split at hlookup <;> try contradiction
-      rename_i v₀ τ₀ hright
-      obtain ⟨Ω', hupd, hlook'⟩ := ih hright (.right w τ₀)
-      exact ⟨Ω', by simp [update, hright, hupd], by simp [lookup, hlook']⟩
-    · split at hlookup <;> try contradiction
-      rename_i ℓ v₀ hbor
-      obtain ⟨Ω', hupd, hlook'⟩ := ih hbor (.borrowMut ℓ w)
-      exact ⟨Ω', by simp [update, hbor, hupd], by simp [lookup, hlook']⟩
-    · split at hlookup <;> try contradiction
-      rename_i ℓ v₀ hloan
-      obtain ⟨Ω', hupd, hlook'⟩ := ih hloan (.loanShr ℓ w)
-      exact ⟨Ω', by simp [update, hloan, hupd], by simp [lookup, hlook']⟩
-    · split at hlookup <;> try contradiction
-      rename_i ℓ v₀ hloc
-      obtain ⟨Ω', hupd, hlook'⟩ := ih hloc (.loc ℓ w)
-      exact ⟨Ω', by simp [update, hloc, hupd], by simp [lookup, hlook']⟩
+    cases δ <;> simp only [lookup] at hlookup <;> split at hlookup <;> try contradiction
+    all_goals
+      rename_i hprev
+      simp only [update, hprev]
+      obtain ⟨Ω', hupd, hlook'⟩ := ih hprev _
+      exact ⟨Ω', hupd, by simp [lookup, hlook']⟩
 
 end State
 

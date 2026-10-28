@@ -18,7 +18,7 @@ fn main() {
     assert!(*px2 == 0);
     assert!(y == 1);
     assert!(*px2 == 0);
-    print(*px1);
+    print(y);
     print(*px2);
 }
 ```
@@ -55,7 +55,7 @@ def mainDecl : FunDecl := {
     assert_ C3.copied,
     C4.assign_to (PX2.deref.copied.eq (i 0)),
     assert_ C4.copied,
-    print PX1.deref,
+    print Y,
     print PX2.deref,
     RET.assign_to u,
     ret
@@ -63,6 +63,15 @@ def mainDecl : FunDecl := {
 }
 
 def prog : Prog := [mainDecl]
+
+theorem mainDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl mainDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+
+theorem prog_adequacy : LLBCSharp.ProgAdequate prog :=
+  LLBCSharp.progAdequate_singleton mainDecl_borrowChecks
+
+#print axioms prog_adequacy
 
 def example_precise_reborrow_mut : IO Unit := printExample "precise_reborrow_mut" prog
 

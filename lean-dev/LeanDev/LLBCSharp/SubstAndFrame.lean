@@ -2197,7 +2197,7 @@ theorem SymEvalStmt.applySubst {sub : IdSubst} (hinj : sub.Injective)
       SymEvalLoopCont prog (S_body.map (fun (r, Ω') => (r, Ω'.applySubst sub)))
         (s.renameVars sub.var)
         (S.map (fun (r, Ω') => (r, Ω'.applySubst sub))))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_
     Ω s S heval
@@ -2289,6 +2289,34 @@ theorem SymEvalStmt.applySubst {sub : IdSubst} (hinj : sub.Injective)
       (by simpa using hoverwrite) (State.update_applySubst hinj hupd) hfresh'
       (by simpa [Place.ty_renameVars] using hsize_p)
       (by simpa [Place.ty_renameVars] using hsize_v)
+  · -- join
+    intro Ω s S₀ S _ hjoin hback ih
+    refine SymEvalStmt.join ih ?_ ?_
+    · intro r Ω₀' hmem₀
+      obtain ⟨⟨r', Ω₀⟩, hmem₀_orig, hEq⟩ := List.mem_map.mp hmem₀
+      cases hEq
+      obtain ⟨Ω₁, hmem₁, hrel⟩ := hjoin r Ω₀ hmem₀_orig
+      exact ⟨Ω₁.applySubst sub, List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω'.applySubst sub)) hmem₁,
+        hrel.applySubst hinj⟩
+    · intro r Ω₁' hmem₁
+      obtain ⟨⟨r', Ω₁⟩, hmem₁_orig, hEq⟩ := List.mem_map.mp hmem₁
+      cases hEq
+      obtain ⟨Ω₀, hmem₀, hrel⟩ := hback r Ω₁ hmem₁_orig
+      exact ⟨Ω₀.applySubst sub, List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω'.applySubst sub)) hmem₀,
+        hrel.applySubst hinj⟩
+  · -- loopFixpoint
+    intro Ω₀ Ω_inv s S_body S_exit S hinit _ hinv hexit _ ih_body ih_cont
+    refine SymEvalStmt.loopFixpoint (hinit.applySubst hinj) ih_body ?_ ?_ ih_cont
+    · intro r Ω' hmem
+      obtain ⟨⟨r', Ω_b⟩, hmem_b, hEq⟩ := List.mem_map.mp hmem
+      cases hEq
+      rcases hinv r Ω_b hmem_b with ⟨rfl, hrel⟩ | hex
+      · exact Or.inl ⟨rfl, hrel.applySubst hinj⟩
+      · exact Or.inr (List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω'.applySubst sub)) hex)
+    · intro r Ω' hmem
+      obtain ⟨⟨r', Ω_e⟩, hmem_e, hEq⟩ := List.mem_map.mp hmem
+      cases hEq
+      exact List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω'.applySubst sub)) (hexit r Ω_e hmem_e)
   · -- SymEvalCont.nil
     intro s₁
     exact SymEvalCont.nil (s₁.renameVars sub.var)
@@ -5290,7 +5318,7 @@ theorem SymEvalStmt.var_none_iff {prog : Prog} {Ω : State} {s : Stmt} {S : List
     (fun S_body s S _ =>
       ∀ {r : Outcome} {Ω' : State}, (r, Ω') ∈ S →
         ∃ r₀ Ω₀, (r₀, Ω₀) ∈ S_body ∧ (∀ x : Var, Ω' (.var x) = none ↔ Ω₀ (.var x) = none))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_
     Ω s S heval
@@ -5369,6 +5397,14 @@ theorem SymEvalStmt.var_none_iff {prog : Prog} {Ω : State} {s : Stmt} {S : List
     have hupd_dom := State.update_eq_none_iff hlook hupd (.var x)
     rw [habs, State.pushAbsList_apply] at hupd_dom
     exact hupd_dom.trans (hargs.var_none_iff x)
+  · -- join
+    intro Ω s S₀ S _ _ hback ih r Ω' hmem x
+    obtain ⟨Ω₀, hmem₀, hrel⟩ := hback r Ω' hmem
+    exact (hrel.var_eq_none_iff x).symm.trans (ih hmem₀ x)
+  · -- loopFixpoint
+    intro Ω₀ Ω_inv s S_body S_exit S hinit _ _ hexit _ ih_body ih_cont r Ω' hmem x
+    obtain ⟨r₀, Ω₁, hmem_e, hdom₁⟩ := ih_cont hmem
+    exact (hdom₁ x).trans ((ih_body (hexit r₀ Ω₁ hmem_e) x).trans (hinit.var_eq_none_iff x).symm)
   · -- SymEvalCont.nil
     intro s₁ r Ω' hmem; simp at hmem
   · -- SymEvalCont.consUnit
@@ -5456,7 +5492,7 @@ theorem SymEvalStmt.frame_applySubst_of_avoids {sub : IdSubst} {prog : Prog} {Ω
       (∀ {r : Outcome} {Ω' : State}, (r, Ω') ∈ S_body → ∀ x : Var, Ω' (.var x) = none ↔ Ω_l (.var x) = none) →
       SymEvalLoopCont prog (S_body.map (fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub)))) s
         (S.map (fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub)))))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_
     Ω s S heval hdom
@@ -5599,6 +5635,47 @@ theorem SymEvalStmt.frame_applySubst_of_avoids {sub : IdSubst} {prog : Prog} {Ω
       (State.lookup_union_right hdisj_abs hlook_sub) (by simpa using hoverwrite)
       (State.update_union_right hdisj_abs hlook_sub hupd_sub) hfresh_u
       (by simpa using hsize_p) (by simpa using hsize_v)
+  · -- join
+    intro Ω s S₀ S heval₀ hjoin hback ih hdom₀
+    refine SymEvalStmt.join (ih hdom₀) ?_ ?_
+    · intro r Ω₀' hmem₀
+      obtain ⟨⟨r', Ω₀⟩, hmem₀_orig, hEq⟩ := List.mem_map.mp hmem₀
+      cases hEq
+      obtain ⟨Ω₁, hmem₁, hrel⟩ := hjoin r Ω₀ hmem₀_orig
+      have hdom_b : ∀ x : Var, Ω₀ (.var x) = none ↔ Ω_l (.var x) = none :=
+        fun x => (heval₀.var_none_iff hmem₀_orig x).trans (hdom₀ x)
+      exact ⟨Ω_f.union (Ω₁.applySubst sub),
+        List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub))) hmem₁,
+        hrel.frame_applySubst_of_avoids havoid hdom_b⟩
+    · intro r Ω₁' hmem₁
+      obtain ⟨⟨r', Ω₁⟩, hmem₁_orig, hEq⟩ := List.mem_map.mp hmem₁
+      cases hEq
+      obtain ⟨Ω₀, hmem₀, hrel⟩ := hback r Ω₁ hmem₁_orig
+      have hdom_b : ∀ x : Var, Ω₀ (.var x) = none ↔ Ω_l (.var x) = none :=
+        fun x => (heval₀.var_none_iff hmem₀ x).trans (hdom₀ x)
+      exact ⟨Ω_f.union (Ω₀.applySubst sub),
+        List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub))) hmem₀,
+        hrel.frame_applySubst_of_avoids havoid hdom_b⟩
+  · -- loopFixpoint
+    intro Ω₀ Ω_inv s S_body S_exit S hinit hbody hinv hexit _ ih_body ih_cont hdom₀
+    have hdom_inv : ∀ x : Var, Ω_inv (.var x) = none ↔ Ω_l (.var x) = none :=
+      fun x => (hinit.var_eq_none_iff x).symm.trans (hdom₀ x)
+    refine SymEvalStmt.loopFixpoint
+      (hinit.frame_applySubst_of_avoids havoid hdom₀)
+      (ih_body hdom_inv) ?_ ?_
+      (ih_cont (fun hmem x => (hbody.var_none_iff (hexit _ _ hmem) x).trans (hdom_inv x)))
+    · intro r Ω' hmem
+      obtain ⟨⟨r', Ω_b⟩, hmem_b, hEq⟩ := List.mem_map.mp hmem
+      cases hEq
+      rcases hinv r Ω_b hmem_b with ⟨rfl, hrel⟩ | hex
+      · have hdom_b : ∀ x : Var, Ω_b (.var x) = none ↔ Ω_l (.var x) = none :=
+          fun x => (hbody.var_none_iff hmem_b x).trans (hdom_inv x)
+        exact Or.inl ⟨rfl, hrel.frame_applySubst_of_avoids havoid hdom_b⟩
+      · exact Or.inr (List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub))) hex)
+    · intro r Ω' hmem
+      obtain ⟨⟨r', Ω_e⟩, hmem_e, hEq⟩ := List.mem_map.mp hmem
+      cases hEq
+      exact List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub))) (hexit r Ω_e hmem_e)
   · -- SymEvalCont.nil
     intro s₁ _
     exact SymEvalCont.nil s₁

@@ -85,6 +85,19 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [fDecl, mainDecl]
 
+theorem fDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl fDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksOneRefMutUnit
+
+theorem mainDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl mainDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+
+theorem prog_adequacy : LLBCSharp.ProgAdequate prog :=
+  LLBCSharp.progAdequate_pair fDecl_borrowChecks mainDecl_borrowChecks
+
+#print axioms prog_adequacy
+
 def example_option_match : IO Unit := printExample "option_match" prog
 
 #eval example_option_match

@@ -50,61 +50,29 @@ theorem compileToHLPLRval_renameVars (ren : Var → Var) (rv : Rval) :
 @[simp]
 theorem compileToHLPLStmt_renameVars (ren : Var → Var) (s : Stmt) :
     compileToHLPLStmt (s.renameVars ren) = (compileToHLPLStmt s).renameVars ren := by
-  induction s with
-  | skip | ret | panic | brk _ | cont _ | output _ | call _ _ _ => rfl
-  | assign _ _ => simp [compileToHLPLStmt, Stmt.renameVars]
-  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
-    simp [compileToHLPLStmt, Stmt.renameVars, ih₀, ih₁]
-  | loop _ ih => simp [compileToHLPLStmt, Stmt.renameVars, ih]
+  induction s <;> simp_all [compileToHLPLStmt, Stmt.renameVars]
 
 @[simp]
 theorem compileToHLPLFunDecl_renameVars (ren : Var → Var) (d : FunDecl) :
     compileToHLPLFunDecl (d.renameVars ren) = (compileToHLPLFunDecl d).renameVars ren := by
-  cases d
-  simp [compileToHLPLFunDecl, FunDecl.renameVars]
+  cases d; simp [compileToHLPLFunDecl, FunDecl.renameVars]
 
 @[simp]
 theorem compileToHLPLFunDecl_shiftVars (k : Nat) (d : FunDecl) :
     compileToHLPLFunDecl (d.shiftVars k) = (compileToHLPLFunDecl d).shiftVars k := by
-  cases k with
-  | zero => rfl
-  | succ k => exact compileToHLPLFunDecl_renameVars (shiftVar (k + 1)) d
+  cases k <;> simp [FunDecl.shiftVars]
 
 @[simp]
 theorem compileToHLPLProg_findFun? (prog : Prog) (f : FunName) :
     (compileToHLPLProg prog).findFun? f = (prog.findFun? f).map compileToHLPLFunDecl := by
-  induction prog with
-  | nil => rfl
-  | cons d ds ih =>
-    simp only [compileToHLPLProg, Prog.findFun?, List.map_cons, List.find?_cons]
-    have hname : (compileToHLPLFunDecl d).name = d.name := rfl
-    rw [hname]
-    cases d.name == f
-    · exact ih
-    · rfl
+  simp [compileToHLPLProg, Prog.findFun?, List.find?_map, Function.comp_def, compileToHLPLFunDecl]
 
 /-! ## Syntactic Refinement Lemmas (`compileToHLPL* ≤ id`) -/
 
 theorem RvalRel.compileToHLPLRval (rv : Rval) : RvalRel (LLBC.compileToHLPLRval rv) rv := by
-  cases rv with
-  | op _ | unop _ _ | binop _ _ _ | rawPtr _ => exact .refl _
-  | mutBorrow p => exact .mutBorrowToRawPtr p
-  | sharedBorrow p => exact .sharedBorrowToRawPtr p
-  | reservedBorrow p => exact .reservedBorrowToRawPtr p
+  cases rv <;> constructor
 
 theorem StmtRel.compileToHLPLStmt (s : Stmt) : StmtRel (LLBC.compileToHLPLStmt s) s := by
-  induction s with
-  | skip => exact .skip
-  | seq _ _ ih₀ ih₁ => exact .seq ih₀ ih₁
-  | assign _ rv => exact .assign (RvalRel.compileToHLPLRval rv)
-  | ite _ _ _ ih₀ ih₁ => exact .ite ih₀ ih₁
-  | matchSum _ _ _ ih₀ ih₁ => exact .matchSum ih₀ ih₁
-  | output p => exact .output p
-  | ret => exact .ret
-  | panic => exact .panic
-  | loop _ ih => exact .loop ih
-  | brk i => exact .brk i
-  | cont i => exact .cont i
-  | call dest fnName args => exact .call dest fnName args
+  induction s <;> constructor <;> first | assumption | apply RvalRel.compileToHLPLRval
 
 end LeanDev.LLBC

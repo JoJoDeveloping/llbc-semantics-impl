@@ -1046,6 +1046,30 @@ inductive SymEvalStmt (prog : Prog) : State → Stmt → List (Outcome × State)
       SymEvalStmt prog Ω₀ (.call dest fnName args)
         [(.unit, Ω'.set (.unnamed u) v_p)]
 
+  /-- `E-Join` (Figure 11 of arXiv:2404.02680):
+      post-states in `S₀` may be joined/weakened into `S` whenever every branch `(r, Ω₀) ∈ S₀`
+      refines some branch `(r, Ω₁) ∈ S` (`StateRel Ω₀ Ω₁`, e.g. via Theorem 5.1 `join_collapse_le`)
+      and every branch in `S` is refined by a branch in `S₀`. -/
+  | join {Ω : State} {s : Stmt} {S₀ S : List (Outcome × State)}
+      (heval : SymEvalStmt prog Ω s S₀)
+      (hjoin : ∀ r Ω₀, (r, Ω₀) ∈ S₀ → ∃ Ω₁, (r, Ω₁) ∈ S ∧ StateRel Ω₀ Ω₁)
+      (hback : ∀ r Ω₁, (r, Ω₁) ∈ S → ∃ Ω₀, (r, Ω₀) ∈ S₀ ∧ StateRel Ω₀ Ω₁) :
+      SymEvalStmt prog Ω s S
+
+  /-- `E-Loop` fixed-point rule (Figure 11 of arXiv:2404.02680):
+      evaluate `loop s` from `Ω₀` using a loop invariant `Ω_inv` (`StateRel Ω₀ Ω_inv`)
+      where the loop body evaluates `Ω_inv ⊢_{llbc#} s ⇝ S_body` and every branch `(r, Ω') ∈ S_body`
+      either re-enters the loop refining the invariant (`r = .cont 0 ∧ StateRel Ω' Ω_inv`)
+      or exits via `S_exit` (`SymEvalLoopCont prog S_exit s S`). -/
+  | loopFixpoint {Ω₀ Ω_inv : State} {s : Stmt} {S_body S_exit S : List (Outcome × State)}
+      (hinit : StateRel Ω₀ Ω_inv)
+      (hbody : SymEvalStmt prog Ω_inv s S_body)
+      (hinv : ∀ r Ω', (r, Ω') ∈ S_body →
+        (r = .cont 0 ∧ StateRel Ω' Ω_inv) ∨ (r, Ω') ∈ S_exit)
+      (hexit : ∀ r Ω', (r, Ω') ∈ S_exit → (r, Ω') ∈ S_body)
+      (hcont : SymEvalLoopCont prog S_exit s S) :
+      SymEvalStmt prog Ω₀ (.loop s) S
+
 /-- Continuation helper for sequential composition `s₀; s₁` over a list of outcome branches. -/
 inductive SymEvalCont (prog : Prog) : List (Outcome × State) → Stmt → List (Outcome × State) → Prop where
   | nil (s₁ : Stmt) :

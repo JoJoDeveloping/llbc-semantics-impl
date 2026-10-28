@@ -7,29 +7,6 @@ import LeanDev.PL.Syntax
 
 namespace LeanDev.PL
 
-/-- Compile an `LLBC` type to a `PL` type. -/
-def compileTy : LLBC.Ty → PL.Ty
-  | .bool => .bool
-  | .int => .int
-  | .unit => .unit
-  | .pair τ₀ τ₁ => .pair (compileTy τ₀) (compileTy τ₁)
-  | .sum τ₀ τ₁ => .sum (compileTy τ₀) (compileTy τ₁)
-  | .ref _ τ => .ptr (compileTy τ)
-  | .refMut _ τ => .ptr (compileTy τ)
-
-@[simp]
-theorem compileTy_sizeof (τ : LLBC.Ty) :
-    (compileTy τ).sizeof = τ.sizeof := by
-  induction τ with
-  | bool | int | unit | ref _ _ | refMut _ _ => rfl
-  | pair τ₀ τ₁ ih₀ ih₁ => simp [compileTy, PL.Ty.sizeof, LLBC.Ty.sizeof, ih₀, ih₁]
-  | sum τ₀ τ₁ ih₀ ih₁ => simp [compileTy, PL.Ty.sizeof, LLBC.Ty.sizeof, ih₀, ih₁]
-
-@[simp]
-theorem compileTy_derefTy (τ : LLBC.Ty) :
-    (compileTy τ).derefTy = compileTy τ.derefTy := by
-  cases τ <;> rfl
-
 /-- Static cell offset of an `LLBC` field projection `f` within a value of type `τ`. -/
 def compileFieldOffset (τ : LLBC.Ty) : LLBC.Field → Offset
   | .fst => 0
@@ -39,36 +16,22 @@ def compileFieldOffset (τ : LLBC.Ty) : LLBC.Field → Offset
 
 /-- Compile an `LLBC` place to a `PL` place. -/
 def compilePlace : LLBC.Place → PL.Place
-  | .var x τ => .var x (compileTy τ)
+  | .var x _ => .var x
   | .deref p => .deref (compilePlace p)
-  | .proj p f => .proj (compilePlace p) (compileFieldOffset p.ty f) (compileTy (p.ty.projTy f))
-
-@[simp]
-theorem compilePlace_ty (p : LLBC.Place) :
-    (compilePlace p).ty = compileTy p.ty := by
-  induction p with
-  | var x τ => rfl
-  | deref p ih => simp [compilePlace, LLBC.Place.ty, ih]
-  | proj p f _ => rfl
-
-@[simp]
-theorem compilePlace_sizeof (p : LLBC.Place) :
-    (compilePlace p).ty.sizeof = p.ty.sizeof := by
-  simp [compilePlace_ty]
+  | .proj p f => .proj (compilePlace p) (compileFieldOffset p.ty f)
 
 /-- Compile an `LLBC` literal constant to a `PL` literal constant. -/
 def compileLit : LLBC.Lit → PL.Lit
-  | .bool b => .bool b
+  | .bool b => .int (if b then 1 else 0)
   | .int n => .int n
   | .unit => .unit
 
 /-- Compile an `LLBC` operand to a `PL` operand. -/
 def compileOperand : LLBC.Operand → PL.Operand
-  | .move p => .move (compilePlace p)
-  | .copy p => .copy (compilePlace p)
+  | .move p | .copy p => .copy (compilePlace p) p.ty.sizeof
   | .lit l => .lit (compileLit l)
-  | .left op τ₁ => .left (compileOperand op) (compileTy τ₁)
-  | .right op τ₀ => .right (compileOperand op) (compileTy τ₀)
+  | .left op τ₁ => .left (compileOperand op) τ₁.sizeof
+  | .right op τ₀ => .right (compileOperand op) τ₀.sizeof
   | .pair op₀ op₁ => .pair (compileOperand op₀) (compileOperand op₁)
 
 /-- Compile an `LLBC` unary operator to a `PL` unary operator. -/
@@ -95,8 +58,8 @@ def compileRval : LLBC.Rval → PL.Rval
   | .rawPtr p => .rawPtr (compilePlace p)
 
 /-- Compile a typed variable declaration `(x, τ)` from `LLBC` to `PL`. -/
-def compileVarDecl (xt : Var × LLBC.Ty) : Var × PL.Ty :=
-  (xt.1, compileTy xt.2)
+def compileVarDecl (xt : Var × LLBC.Ty) : Var × Nat :=
+  (xt.1, xt.2.sizeof)
 
 /-- Compile an `HLPL` statement to a `PL` statement. -/
 def compileStmt : LLBC.Stmt → PL.Stmt
@@ -104,7 +67,7 @@ def compileStmt : LLBC.Stmt → PL.Stmt
   | .seq s₀ s₁ => .seq (compileStmt s₀) (compileStmt s₁)
   | .assign p rv => .assign (compilePlace p) (compileRval rv)
   | .ite cond s₀ s₁ => .ite (compileOperand cond) (compileStmt s₀) (compileStmt s₁)
-  | .matchSum p s₀ s₁ => .matchSum (compilePlace p) (compileStmt s₀) (compileStmt s₁)
+  | .matchSum p s₀ s₁ => .ite (.copy (compilePlace p) 1) (compileStmt s₁) (compileStmt s₀)
   | .output p => .output (compilePlace p)
   | .ret => .ret
   | .panic => .panic
@@ -117,10 +80,10 @@ def compileStmt : LLBC.Stmt → PL.Stmt
 /-- Compile an `HLPL` function declaration to a `PL` function declaration. -/
 def compileFunDecl (d : LLBC.FunDecl) : PL.FunDecl where
   name := d.name
-  params := d.params.map compileVarDecl
+  params := d.params.map Prod.fst
   locals := d.locals.map compileVarDecl
   retVar := d.retVar
-  retTy := compileTy d.retTy
+  retSz := d.retTy.sizeof
   body := compileStmt d.body
 
 /-- Compile an `HLPL` program to a `PL` program. -/
@@ -130,18 +93,12 @@ def compileProg (prog : LLBC.Prog) : PL.Prog :=
 @[simp]
 theorem compilePlace_renameVars (ren : Var → Var) (p : LLBC.Place) :
     compilePlace (p.renameVars ren) = (compilePlace p).renameVars ren := by
-  induction p with
-  | var _ _ => rfl
-  | deref _ ih => simp [compilePlace, LLBC.Place.renameVars, PL.Place.renameVars, ih]
-  | proj p f ih => simp [compilePlace, LLBC.Place.renameVars, PL.Place.renameVars, ih]
+  induction p <;> simp [compilePlace, LLBC.Place.renameVars, PL.Place.renameVars, *]
 
 @[simp]
 theorem compileOperand_renameVars (ren : Var → Var) (op : LLBC.Operand) :
     compileOperand (op.renameVars ren) = (compileOperand op).renameVars ren := by
-  induction op with
-  | move _ | copy _ | lit _ => simp [compileOperand, LLBC.Operand.renameVars, PL.Operand.renameVars]
-  | left _ _ ih | right _ _ ih => simp [compileOperand, LLBC.Operand.renameVars, PL.Operand.renameVars, ih]
-  | pair _ _ ih₀ ih₁ => simp [compileOperand, LLBC.Operand.renameVars, PL.Operand.renameVars, ih₀, ih₁]
+  induction op <;> simp [compileOperand, LLBC.Operand.renameVars, PL.Operand.renameVars, *]
 
 @[simp]
 theorem compileRval_renameVars (ren : Var → Var) (rv : LLBC.Rval) :
@@ -151,14 +108,8 @@ theorem compileRval_renameVars (ren : Var → Var) (rv : LLBC.Rval) :
 @[simp]
 theorem compileStmt_renameVars (ren : Var → Var) (s : LLBC.Stmt) :
     compileStmt (s.renameVars ren) = (compileStmt s).renameVars ren := by
-  induction s with
-  | skip | ret | panic | brk _ | cont _ => rfl
-  | assign _ _ | output _ => simp [compileStmt, LLBC.Stmt.renameVars, PL.Stmt.renameVars]
-  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
-    simp [compileStmt, LLBC.Stmt.renameVars, PL.Stmt.renameVars, ih₀, ih₁]
-  | loop _ ih => simp [compileStmt, LLBC.Stmt.renameVars, PL.Stmt.renameVars, ih]
-  | call _ _ args =>
-    simp [compileStmt, LLBC.Stmt.renameVars, PL.Stmt.renameVars, List.map_map, Function.comp_def]
+  induction s <;>
+    simp [compileStmt, LLBC.Stmt.renameVars, PL.Stmt.renameVars, PL.Operand.renameVars, List.map_map, Function.comp_def, *]
 
 @[simp]
 theorem compileFunDecl_renameVars (ren : Var → Var) (d : LLBC.FunDecl) :
@@ -174,9 +125,7 @@ theorem shiftVar_eq_llbc (k : Nat) (x : Var) :
 @[simp]
 theorem compileFunDecl_shiftVars (k : Nat) (d : LLBC.FunDecl) :
     compileFunDecl (d.shiftVars k) = (compileFunDecl d).shiftVars k := by
-  cases k with
-  | zero => rfl
-  | succ k => exact compileFunDecl_renameVars (LLBC.shiftVar (k + 1)) d
+  cases k <;> first | rfl | exact compileFunDecl_renameVars _ d
 
 @[simp]
 theorem compileProg_findFun? (prog : LLBC.Prog) (f : FunName) :
@@ -184,12 +133,8 @@ theorem compileProg_findFun? (prog : LLBC.Prog) (f : FunName) :
   induction prog with
   | nil => rfl
   | cons d ds ih =>
-    simp only [compileProg, Prog.findFun?, LLBC.Prog.findFun?, List.map_cons, List.find?_cons]
-    have hname : (compileFunDecl d).name = d.name := rfl
-    rw [hname]
-    cases d.name == f
-    · exact ih
-    · rfl
+    simp only [compileProg, Prog.findFun?, LLBC.Prog.findFun?, List.map_cons, List.find?_cons, compileFunDecl]
+    cases d.name == f <;> first | exact ih | rfl
 
 /-! ## End-to-End Composed Compilation (`LLBC → HLPL → PL`) -/
 
