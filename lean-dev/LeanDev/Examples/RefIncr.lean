@@ -66,14 +66,14 @@ def mainDecl : FunDecl := {
 def prog : Prog := [refIncrDecl, mainDecl]
 
 theorem refIncrDecl_borrowChecks :
-    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl refIncrDecl) :=
+    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic refIncrDecl) :=
   LLBCSharp.borrowChecks_of_checkBorrowChecksOneRefMutUnit
 
 theorem mainDecl_borrowChecks :
-    LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) (LLBCSharp.compileFunDecl mainDecl) :=
+    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
   LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
 
-theorem prog_adequacy : LLBCSharp.ProgAdequate prog :=
+theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_pair refIncrDecl_borrowChecks mainDecl_borrowChecks
 
 #print axioms prog_adequacy

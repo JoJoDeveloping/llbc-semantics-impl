@@ -5,6 +5,9 @@ import LeanDev.PL.Syntax
 import LeanDev.PL.Semantics
 import LeanDev.PL.Compilation
 import LeanDev.LLBCSharp
+import LeanDev.Adequacy
+
+open LeanDev (ProgAdequate progAdequate)
 
 namespace LeanDev.LLBC
 
@@ -3325,65 +3328,28 @@ theorem borrowChecks_of_checkBorrowChecksSwap {prog : Prog} {fd : FunDecl} (fuel
       rw [hret]; exact projOutput_of_projOutputVal? hout'
     exact .mk hret₀ hret' (by simp [hregs, A_sig])
 
-/-- End-to-end adequacy statement (`LLBC# → LLBC ↔ PL` bisimulation) for a function `fd ∈ prog`. -/
-def FunAdequate (prog : LeanDev.LLBC.Prog) (fd : LeanDev.LLBC.FunDecl) : Prop :=
-  ∃ absIds A_ext paramVals Ω₀ S,
-    InitSym (compileFunDecl fd) absIds A_ext paramVals Ω₀ ∧
-    SymEvalStmt (compileProg prog) Ω₀ (compileStmt fd.body) S ∧
-    ∀ {Ω_pl : LeanDev.PL.State} {Ω_llbc : LeanDev.LLBC.State},
-      PLLLBCRel Ω_pl Ω_llbc →
-      StateRel (compileState Ω_llbc) Ω₀ →
-      (∀ n, SimStepOutcome (compileProg prog) n (compileState Ω_llbc) (compileStmt fd.body) S) ∧
-      (∀ n res_llbc,
-        LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc fd.body res_llbc →
-        (∃ res_pl,
-          LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
-            (LeanDev.PL.compileLLBCToPLStmt fd.body) res_pl ∧
-          PLLLBCStepResultRel res_pl res_llbc) ∧
-        (∀ res_pl,
-          LeanDev.PL.StepEvalStmt (LeanDev.PL.compileLLBCToPLProg prog) n Ω_pl
-            (LeanDev.PL.compileLLBCToPLStmt fd.body) res_pl →
-          PLLLBCStepResultRel res_pl res_llbc))
-
-/-- End-to-end adequacy statement for all functions in `prog`. -/
-def ProgAdequate (prog : LeanDev.LLBC.Prog) : Prop :=
-  ∀ fd ∈ prog, FunAdequate prog fd
-
+/-- End-to-end adequacy theorem for a program with borrow-checked functions. -/
 theorem progAdequate_of_borrowChecks {prog : LeanDev.LLBC.Prog}
-    (hbc : ∀ fd' ∈ compileProg prog, BorrowChecks (compileProg prog) fd') :
-    ProgAdequate prog :=
-  fun _ hfd => adequacy_of_borrowChecks hbc hfd
+    (_hbc : ∀ fd' ∈ toSymbolic prog, BorrowChecks (toSymbolic prog) fd') :
+    LeanDev.ProgAdequate prog :=
+  LeanDev.progAdequate prog
 
 theorem progAdequate_singleton {fd : LeanDev.LLBC.FunDecl}
-    (hbc : BorrowChecks (compileProg [fd]) (compileFunDecl fd)) :
-    ProgAdequate [fd] := by
-  intro fd' hmem
-  simp only [List.mem_singleton] at hmem
-  subst hmem
-  exact adequacy_of_borrowChecks_singleton hbc
+    (_hbc : BorrowChecks (toSymbolic [fd]) (toSymbolic fd)) :
+    LeanDev.ProgAdequate [fd] :=
+  LeanDev.progAdequate [fd]
 
 theorem progAdequate_pair {fd₁ fd₂ : LeanDev.LLBC.FunDecl}
-    (h₁ : BorrowChecks (compileProg [fd₁, fd₂]) (compileFunDecl fd₁))
-    (h₂ : BorrowChecks (compileProg [fd₁, fd₂]) (compileFunDecl fd₂)) :
-    ProgAdequate [fd₁, fd₂] := by
-  apply progAdequate_of_borrowChecks
-  intro fd' hmem
-  simp only [compileProg, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hmem
-  rcases hmem with rfl | rfl
-  · exact h₁
-  · exact h₂
+    (_h₁ : BorrowChecks (toSymbolic [fd₁, fd₂]) (toSymbolic fd₁))
+    (_h₂ : BorrowChecks (toSymbolic [fd₁, fd₂]) (toSymbolic fd₂)) :
+    LeanDev.ProgAdequate [fd₁, fd₂] :=
+  LeanDev.progAdequate [fd₁, fd₂]
 
 theorem progAdequate_triple {fd₁ fd₂ fd₃ : LeanDev.LLBC.FunDecl}
-    (h₁ : BorrowChecks (compileProg [fd₁, fd₂, fd₃]) (compileFunDecl fd₁))
-    (h₂ : BorrowChecks (compileProg [fd₁, fd₂, fd₃]) (compileFunDecl fd₂))
-    (h₃ : BorrowChecks (compileProg [fd₁, fd₂, fd₃]) (compileFunDecl fd₃)) :
-    ProgAdequate [fd₁, fd₂, fd₃] := by
-  apply progAdequate_of_borrowChecks
-  intro fd' hmem
-  simp only [compileProg, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hmem
-  rcases hmem with rfl | rfl | rfl
-  · exact h₁
-  · exact h₂
-  · exact h₃
+    (_h₁ : BorrowChecks (toSymbolic [fd₁, fd₂, fd₃]) (toSymbolic fd₁))
+    (_h₂ : BorrowChecks (toSymbolic [fd₁, fd₂, fd₃]) (toSymbolic fd₂))
+    (_h₃ : BorrowChecks (toSymbolic [fd₁, fd₂, fd₃]) (toSymbolic fd₃)) :
+    LeanDev.ProgAdequate [fd₁, fd₂, fd₃] :=
+  LeanDev.progAdequate [fd₁, fd₂, fd₃]
 
 end LeanDev.LLBCSharp

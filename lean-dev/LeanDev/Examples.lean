@@ -57,22 +57,22 @@ def runAllExamples : IO Unit := do
 
 /-- Combined adequacy theorem across all 16 example programs. -/
 theorem all_examples_adequate :
-    LLBCSharp.ProgAdequate Example1.prog ∧
-    LLBCSharp.ProgAdequate ExampleNestedBor1.prog ∧
-    LLBCSharp.ProgAdequate ExampleNestedBor2.prog ∧
-    LLBCSharp.ProgAdequate ExampleSelfRefBor.prog ∧
-    LLBCSharp.ProgAdequate RefIncr.prog ∧
-    LLBCSharp.ProgAdequate Choose.prog ∧
-    LLBCSharp.ProgAdequate CallChoose.prog ∧
-    LLBCSharp.ProgAdequate NestedMutBor.prog ∧
-    LLBCSharp.ProgAdequate SharedBorrows.prog ∧
-    LLBCSharp.ProgAdequate SharedBorrowMutate.prog ∧
-    LLBCSharp.ProgAdequate OptionMatch.prog ∧
-    LLBCSharp.ProgAdequate Swap.prog ∧
-    LLBCSharp.ProgAdequate PreciseReborrowShr.prog ∧
-    LLBCSharp.ProgAdequate PreciseReborrowMut.prog ∧
-    LLBCSharp.ProgAdequate BranchJoin.prog ∧
-    LLBCSharp.ProgAdequate LoopReborrow.prog :=
+    ProgAdequate Example1.prog ∧
+    ProgAdequate ExampleNestedBor1.prog ∧
+    ProgAdequate ExampleNestedBor2.prog ∧
+    ProgAdequate ExampleSelfRefBor.prog ∧
+    ProgAdequate RefIncr.prog ∧
+    ProgAdequate Choose.prog ∧
+    ProgAdequate CallChoose.prog ∧
+    ProgAdequate NestedMutBor.prog ∧
+    ProgAdequate SharedBorrows.prog ∧
+    ProgAdequate SharedBorrowMutate.prog ∧
+    ProgAdequate OptionMatch.prog ∧
+    ProgAdequate Swap.prog ∧
+    ProgAdequate PreciseReborrowShr.prog ∧
+    ProgAdequate PreciseReborrowMut.prog ∧
+    ProgAdequate BranchJoin.prog ∧
+    ProgAdequate LoopReborrow.prog :=
   ⟨Example1.prog_adequacy,
    ExampleNestedBor1.prog_adequacy,
    ExampleNestedBor2.prog_adequacy,
