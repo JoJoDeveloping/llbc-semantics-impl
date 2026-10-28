@@ -919,7 +919,9 @@ def containsLoan (Ω : State) (ℓ : Loan) : Prop :=
   (∃ id v, Ω id = some v ∧ v.containsLoan ℓ) ∨
   (∃ A ∈ Ω.abs, A.containsLoan ℓ)
 
-/-- Loan identifier `ℓ` is fresh in `Ω` (`ℓ ∉ Ω`). -/
+/-- Loan/borrow identifier `ℓ` is fresh in state `Ω` (`ℓ ∉ Ω`):
+    `ℓ` appears neither as a loan (`loanMut`, `loanShr`), nor as a borrow (`borrowMut`, `borrowShr`, `borrowRes`),
+    neither in the environment (`env`) nor in any region abstraction (`abs`) (`¬ Ω.containsLoan ℓ`). -/
 def FreshLoan (Ω : State) (ℓ : Loan) : Prop :=
   ¬ Ω.containsLoan ℓ
 

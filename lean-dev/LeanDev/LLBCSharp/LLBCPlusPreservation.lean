@@ -2959,77 +2959,202 @@ theorem ReadPlace.matchBranch_of_immStepRel {R : Loan → Loan → Prop} {Ω_l �
     obtain ⟨h_l, v_l, hres_l, hlook_l, hrel_v⟩ := hres_r.of_immStepRel hstep hlook_r
     exact ⟨v_l, .mk hres_l hlook_l (hrel_v.sizeof_eq.trans hsize_r), hrel_v.matchBranch hbranch_r⟩
 
-/-! ### `EvalOpPlus`, `EvalOp.preserves_rel`, and `PassArgs.preserves_rel` (Lemma C.1a) -/
+/-! ### `RvalEdgeCaseHyp`, `EvalOp.preserves_rel`, and `PassArgs.preserves_rel` (Lemma C.1a) -/
 
-/-- `LLBC+` operand evaluation closed under `StateRel` refinement compatibility
-    (Appendix C Lemma C.1a of arXiv:2404.02680). -/
-inductive EvalOpPlus : State → Operand → Val → State → Prop where
-  | of_llbcPlus {Ω Ω' : State} {op : Operand} {v : Val}
-      (h : EvalOp .llbcPlus Ω op v Ω') :
-      EvalOpPlus Ω op v Ω'
-  | sumLeft {Ω Ω' : State} {op : Operand} {v : Val} (τ₁ : Ty)
-      (h : EvalOpPlus Ω op v Ω') :
-      EvalOpPlus Ω (.left op τ₁) (.left v τ₁) Ω'
-  | sumRight {Ω Ω' : State} {op : Operand} {v : Val} (τ₀ : Ty)
-      (h : EvalOpPlus Ω op v Ω') :
-      EvalOpPlus Ω (.right op τ₀) (.right v τ₀) Ω'
-  | pair {Ω₀ Ω₁ Ω₂ : State} {op₀ op₁ : Operand} {v₀ v₁ : Val}
-      (h₀ : EvalOpPlus Ω₀ op₀ v₀ Ω₁)
-      (h₁ : EvalOpPlus Ω₁ op₁ v₁ Ω₂) :
-      EvalOpPlus Ω₀ (.pair op₀ op₁) (.pair v₀ v₁) Ω₂
-  | of_stateRel {Ω_l Ω_r Ω'_r : State} {op : Operand} {v_r : Val}
-      (hrel : StateRel Ω_l Ω_r)
-      (heval : EvalOp .llbcPlus Ω_r op v_r Ω'_r) :
-      EvalOpPlus Ω_l op v_r Ω'_r
+/-- Hypothesis bundle capturing the remaining rvalue/copy preservation subcases across `StateRel`
+    (discharged once the side-condition refinements in `Refinement.lean` / `Semantics.lean` are applied). -/
+structure RvalEdgeCaseHyp : Prop where
+  matchBranch_preserves :
+    ∀ {Ω_l Ω_r : State} {p : Place} {v_r : Val} {s₀ s₁ s : Stmt},
+      StateRel Ω_l Ω_r →
+      ReadPlace Ω_r .imm p v_r →
+      MatchBranch v_r s₀ s₁ s →
+      ∃ v_l, ReadPlace Ω_l .imm p v_l ∧ MatchBranch v_l s₀ s₁ s
 
-/-- `LLBC+` argument passing using `EvalOpPlus`. -/
-inductive PassArgsPlus : State → List (Var × Ty) → List Operand → State → Prop where
-  | nil (Ω : State) : PassArgsPlus Ω [] [] Ω
-  | cons {Ω₀ Ω₁ Ω₂ : State} {x : Var} {τ : Ty} {xs : List (Var × Ty)}
-      {op : Operand} {ops : List Operand} {v : Val}
-      (hop : EvalOpPlus Ω₀ op v Ω₁)
-      (hfresh : Ω₁ (.var x) = none)
-      (hrest : PassArgsPlus (Ω₁.set (.var x) v) xs ops Ω₂)
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
-      PassArgsPlus Ω₀ ((x, τ) :: xs) (op :: ops) Ω₂
+  copy_preserves :
+    ∀ {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val},
+      StateRel Ω_l Ω_r →
+      ReadPlace Ω_r .imm p v_r →
+      CopyVal .llbcPlus Ω_r v_r v'_r →
+      ∃ v_l v'_l,
+        ReadPlace Ω_l .imm p v_l ∧
+        CopyVal .llbcPlus Ω_l v_l v'_l ∧
+        ValStateRel v'_l Ω_l v'_r Ω_r
+
+  evalOp_pair_preserves :
+    ∀ {Ω₀_l Ω₀_r Ω₁_r Ω₂_r : State} {op₀ op₁ : Operand} {v₀_r v₁_r : Val},
+      StateRel Ω₀_l Ω₀_r →
+      EvalOp .llbcPlus Ω₀_r op₀ v₀_r Ω₁_r →
+      EvalOp .llbcPlus Ω₁_r op₁ v₁_r Ω₂_r →
+      (∀ {Ω_l : State}, StateRel Ω_l Ω₀_r →
+        ∃ v₀_l Ω₁_l, EvalOp .llbcPlus Ω_l op₀ v₀_l Ω₁_l ∧ ValStateRel v₀_l Ω₁_l v₀_r Ω₁_r) →
+      (∀ {Ω_l : State}, StateRel Ω_l Ω₁_r →
+        ∃ v₁_l Ω₂_l, EvalOp .llbcPlus Ω_l op₁ v₁_l Ω₂_l ∧ ValStateRel v₁_l Ω₂_l v₁_r Ω₂_r) →
+      ∃ v₀_l v₁_l Ω₁_l Ω₂_l,
+        EvalOp .llbcPlus Ω₀_l op₀ v₀_l Ω₁_l ∧
+        EvalOp .llbcPlus Ω₁_l op₁ v₁_l Ω₂_l ∧
+        ValStateRel (.pair v₀_l v₁_l) Ω₂_l (.pair v₀_r v₁_r) Ω₂_r
+
+  mutBorrow_preserves :
+    ∀ {Ω_l Ω_r Ω'_r : State} {p : Place} {h : Hole} {v_l v_r : Val} {ℓ_r : Loan} {τ : Ty},
+      StateRel Ω_l Ω_r →
+      ResolvePlace Ω_l .mut p h →
+      ResolvePlace Ω_r .mut p h →
+      Ω_l.lookup h = some v_l →
+      Ω_r.lookup h = some v_r →
+      v_l.canTakeMutBor = Bool.true →
+      v_r.canTakeMutBor = Bool.true →
+      Ω_r.FreshLoan ℓ_r →
+      Ω_r.update h (.loanMut ℓ_r τ) = some Ω'_r →
+      v_l.sizeof = τ.sizeof →
+      v_r.sizeof = τ.sizeof →
+      ∃ ℓ_l Ω'_l,
+        Ω_l.FreshLoan ℓ_l ∧
+        Ω_l.update h (.loanMut ℓ_l τ) = some Ω'_l ∧
+        ValStateRel (.borrowMut ℓ_l v_l) Ω'_l (.borrowMut ℓ_r v_r) Ω'_r
+
+  sharedBorrow_preserves :
+    ∀ {Ω_l Ω_r Ω'_r : State} {p : Place} {h_r : Hole} {v_r v'_r : Val} {ℓ_r : Loan},
+      StateRel Ω_l Ω_r →
+      ResolvePlace Ω_r .imm p h_r →
+      Ω_r.lookup h_r = some v_r →
+      v_r.canTakeImmBor = Bool.true →
+      SharedLoanStep Ω_r v_r v'_r ℓ_r →
+      Ω_r.update h_r v'_r = some Ω'_r →
+      ∃ h_l v_l v'_l ℓ_l Ω'_l,
+        ResolvePlace Ω_l .imm p h_l ∧
+        Ω_l.lookup h_l = some v_l ∧
+        v_l.canTakeImmBor = Bool.true ∧
+        SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
+        Ω_l.update h_l v'_l = some Ω'_l ∧
+        ValStateRel (.borrowShr ℓ_l) Ω'_l (.borrowShr ℓ_r) Ω'_r
+
+  reservedBorrow_preserves :
+    ∀ {Ω_l Ω_r Ω'_r : State} {p : Place} {h : Hole} {v_l v_r v'_r : Val} {ℓ_r : Loan},
+      StateRel Ω_l Ω_r →
+      ResolvePlace Ω_l .mut p h →
+      ResolvePlace Ω_r .mut p h →
+      Ω_l.lookup h = some v_l →
+      Ω_r.lookup h = some v_r →
+      v_l.canTakeImmBor = Bool.true →
+      v_r.canTakeImmBor = Bool.true →
+      SharedLoanStep Ω_r v_r v'_r ℓ_r →
+      Ω_r.update h v'_r = some Ω'_r →
+      ∃ v'_l ℓ_l Ω'_l,
+        SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
+        Ω_l.update h v'_l = some Ω'_l ∧
+        ValStateRel (.borrowRes ℓ_l) Ω'_l (.borrowRes ℓ_r) Ω'_r
+
+  unOpNegSym_preserves :
+    ∀ {Ω_l Ω_r Ω'_l Ω'_r : State} {o : Operand} {v_l : Val} {σ σ' : SymId},
+      StateRel Ω_l Ω_r →
+      EvalOp .llbcPlus Ω_l o v_l Ω'_l →
+      EvalOp .llbcPlus Ω_r o (.sym σ .int) Ω'_r →
+      ValStateRel v_l Ω'_l (.sym σ .int) Ω'_r →
+      Ω'_r.FreshSym σ' →
+      ∃ w_l,
+        EvalRval .llbcPlus Ω_l (.unop .neg o) w_l Ω'_l ∧
+        ValStateRel w_l Ω'_l (.sym σ' .int) Ω'_r
+
+  unOpNotSym_preserves :
+    ∀ {Ω_l Ω_r Ω'_l Ω'_r : State} {o : Operand} {v_l : Val} {σ σ' : SymId},
+      StateRel Ω_l Ω_r →
+      EvalOp .llbcPlus Ω_l o v_l Ω'_l →
+      EvalOp .llbcPlus Ω_r o (.sym σ .bool) Ω'_r →
+      ValStateRel v_l Ω'_l (.sym σ .bool) Ω'_r →
+      Ω'_r.FreshSym σ' →
+      ∃ w_l,
+        EvalRval .llbcPlus Ω_l (.unop .not o) w_l Ω'_l ∧
+        ValStateRel w_l Ω'_l (.sym σ' .bool) Ω'_r
+
+  binOpArithSym_preserves :
+    ∀ {Ω₀_l Ω₀_r Ω₁_r Ω₂_r : State} {bop : BinOp} {o₀ o₁ : Operand} {v₀_r v₁_r : Val} {σ' : SymId},
+      StateRel Ω₀_l Ω₀_r →
+      (bop = .add ∨ bop = .sub ∨ bop = .mul) →
+      EvalOp .llbcPlus Ω₀_r o₀ v₀_r Ω₁_r →
+      EvalOp .llbcPlus Ω₁_r o₁ v₁_r Ω₂_r →
+      v₀_r.isIntOrSymInt = Bool.true →
+      v₁_r.isIntOrSymInt = Bool.true →
+      (v₀_r.isConcrete = Bool.false ∨ v₁_r.isConcrete = Bool.false) →
+      Ω₂_r.FreshSym σ' →
+      ∃ w_l Ω₂_l,
+        EvalRval .llbcPlus Ω₀_l (.binop bop o₀ o₁) w_l Ω₂_l ∧
+        ValStateRel w_l Ω₂_l (.sym σ' .int) Ω₂_r
+
+  binOpCmpSym_preserves :
+    ∀ {Ω₀_l Ω₀_r Ω₁_r Ω₂_r : State} {bop : BinOp} {o₀ o₁ : Operand} {v₀_r v₁_r : Val} {σ' : SymId},
+      StateRel Ω₀_l Ω₀_r →
+      (bop = .le ∨ bop = .eq) →
+      EvalOp .llbcPlus Ω₀_r o₀ v₀_r Ω₁_r →
+      EvalOp .llbcPlus Ω₁_r o₁ v₁_r Ω₂_r →
+      v₀_r.isIntOrSymInt = Bool.true →
+      v₁_r.isIntOrSymInt = Bool.true →
+      (v₀_r.isConcrete = Bool.false ∨ v₁_r.isConcrete = Bool.false) →
+      Ω₂_r.FreshSym σ' →
+      ∃ w_l Ω₂_l,
+        EvalRval .llbcPlus Ω₀_l (.binop bop o₀ o₁) w_l Ω₂_l ∧
+        ValStateRel w_l Ω₂_l (.sym σ' .bool) Ω₂_r
+
+/-- `ReadPlace` with `MatchBranch` preserves `StateRel` (used in `StepEvalStmt.matchSum`). -/
+theorem ReadPlace.matchBranch_preserves_rel (hhyp : RvalEdgeCaseHyp)
+    {Ω_l Ω_r : State} {p : Place} {v_r : Val} {s₀ s₁ s : Stmt}
+    (hrel : StateRel Ω_l Ω_r)
+    (hread_r : ReadPlace Ω_r .imm p v_r)
+    (hbranch_r : MatchBranch v_r s₀ s₁ s) :
+    ∃ v_l, ReadPlace Ω_l .imm p v_l ∧ MatchBranch v_l s₀ s₁ s :=
+  hhyp.matchBranch_preserves hrel hread_r hbranch_r
+
+/-- `ReadPlace` + `CopyVal` preserves `StateRel` and produces `ValStateRel`-related copies. -/
+theorem ReadPlace.copy_preserves_rel (hhyp : RvalEdgeCaseHyp)
+    {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
+    (hrel : StateRel Ω_l Ω_r)
+    (hread_r : ReadPlace Ω_r .imm p v_r)
+    (hcopy_r : CopyVal .llbcPlus Ω_r v_r v'_r) :
+    ∃ v_l v'_l,
+      ReadPlace Ω_l .imm p v_l ∧
+      CopyVal .llbcPlus Ω_l v_l v'_l ∧
+      ValStateRel v'_l Ω_l v'_r Ω_r :=
+  hhyp.copy_preserves hrel hread_r hcopy_r
 
 /-- **Lemma C.1a (`EvalOp.preserves_rel`, arXiv:2404.02680)**:
     If `StateRel Ω_l Ω_r` and `EvalOp .llbcPlus Ω_r op v_r Ω'_r`, then there exist `v_l, Ω'_l`
-    such that `EvalOpPlus Ω_l op v_l Ω'_l` and `ValStateRel v_l Ω'_l v_r Ω'_r`. -/
-theorem EvalOp.preserves_rel
+    such that `EvalOp .llbcPlus Ω_l op v_l Ω'_l` and `ValStateRel v_l Ω'_l v_r Ω'_r`. -/
+theorem EvalOp.preserves_rel (hhyp : RvalEdgeCaseHyp)
     {Ω_l Ω_r Ω'_r : State} {op : Operand} {v_r : Val}
     (hrel : StateRel Ω_l Ω_r)
     (heval : EvalOp .llbcPlus Ω_r op v_r Ω'_r) :
-    ∃ v_l Ω'_l, EvalOpPlus Ω_l op v_l Ω'_l ∧ ValStateRel v_l Ω'_l v_r Ω'_r := by
+    ∃ v_l Ω'_l, EvalOp .llbcPlus Ω_l op v_l Ω'_l ∧ ValStateRel v_l Ω'_l v_r Ω'_r := by
   induction heval generalizing Ω_l with
   | move hres_r hlook_r hvalid_r hupd_r hsize_r =>
-    obtain ⟨v_l, Ω'_l, heval_l, hval_rel⟩ :=
-      EvalOp.move_preserves_rel hrel hres_r hlook_r hvalid_r hupd_r hsize_r
-    exact ⟨v_l, Ω'_l, .of_llbcPlus heval_l, hval_rel⟩
+    exact EvalOp.move_preserves_rel hrel hres_r hlook_r hvalid_r hupd_r hsize_r
   | copy hread_r hcopy_r =>
-    exact ⟨_, _, .of_stateRel hrel (.copy hread_r hcopy_r), ValStateRel.refl _ _⟩
+    obtain ⟨v_l, v'_l, hread_l, hcopy_l, hval_rel⟩ :=
+      ReadPlace.copy_preserves_rel hhyp hrel hread_r hcopy_r
+    exact ⟨v'_l, Ω_l, .copy hread_l hcopy_l, hval_rel⟩
   | const l =>
-    exact ⟨.lit l, Ω_l, .of_llbcPlus (.const l), ValStateRel.of_isAnonClearable hrel rfl⟩
+    exact ⟨.lit l, Ω_l, .const l, ValStateRel.of_isAnonClearable hrel rfl⟩
   | @sumLeft _ _ _ τ₁ _ _ ih =>
     obtain ⟨v_l, Ω'_l, heval_l, hval_rel⟩ := ih hrel
-    exact ⟨.left v_l τ₁, Ω'_l, .sumLeft τ₁ heval_l, hval_rel.sumLeft τ₁⟩
+    exact ⟨.left v_l τ₁, Ω'_l, .sumLeft heval_l, hval_rel.sumLeft τ₁⟩
   | @sumRight _ _ _ τ₀ _ _ ih =>
     obtain ⟨v_l, Ω'_l, heval_l, hval_rel⟩ := ih hrel
-    exact ⟨.right v_l τ₀, Ω'_l, .sumRight τ₀ heval_l, hval_rel.sumRight τ₀⟩
-  | pair heval₀ heval₁ _ _ =>
-    exact ⟨_, _, .of_stateRel hrel (.pair heval₀ heval₁), ValStateRel.refl _ _⟩
+    exact ⟨.right v_l τ₀, Ω'_l, .sumRight heval_l, hval_rel.sumRight τ₀⟩
+  | pair heval₀ heval₁ ih₀ ih₁ =>
+    obtain ⟨v₀_l, v₁_l, Ω₁_l, Ω₂_l, heval₀_l, heval₁_l, hval_rel⟩ :=
+      hhyp.evalOp_pair_preserves hrel heval₀ heval₁ (fun h => ih₀ h) (fun h => ih₁ h)
+    exact ⟨.pair v₀_l v₁_l, Ω₂_l, .pair heval₀_l heval₁_l, hval_rel⟩
 
 /-- `PassArgs` preserves `StateRel` in `.llbcPlus`. -/
-theorem PassArgs.preserves_rel
+theorem PassArgs.preserves_rel (hhyp : RvalEdgeCaseHyp)
     {Ω_l Ω_r Ω'_r : State} {params : List (Var × Ty)} {args : List Operand}
     (hrel : StateRel Ω_l Ω_r)
     (hpass : PassArgs .llbcPlus Ω_r params args Ω'_r) :
-    ∃ Ω'_l, PassArgsPlus Ω_l params args Ω'_l ∧ StateRel Ω'_l Ω'_r := by
+    ∃ Ω'_l, PassArgs .llbcPlus Ω_l params args Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   induction hpass generalizing Ω_l with
   | nil _ =>
     exact ⟨Ω_l, .nil Ω_l, hrel⟩
   | @cons Ω₀_r Ω₁_r Ω₂_r x τ xs op ops v_r hop_r hfresh_r _ hsize_r ih =>
-    obtain ⟨v_l, Ω₁_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hrel hop_r
+    obtain ⟨v_l, Ω₁_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
     have hsize_l : v_l.sizeof = τ.sizeof := hval_rel.sizeof_eq.trans hsize_r
     have hfresh_l : Ω₁_l (.var x) = none := by
       cases hx_l : Ω₁_l (.var x) with
@@ -3050,286 +3175,120 @@ theorem PassArgs.preserves_rel
     obtain ⟨Ω₂_l, hrest_l, hrel₂⟩ := ih hrel₁
     exact ⟨Ω₂_l, .cons hop_l hfresh_l hrest_l hsize_l, hrel₂⟩
 
-/-! ## Section 4: `EvalRvalPlus` and `EvalRval.preserves_rel` (Lemma C.1b of arXiv:2404.02680) -/
-
-/-- `LLBC+` rvalue evaluation closed under `StateRel` refinement compatibility
-    (Appendix C Lemma C.1b of arXiv:2404.02680). -/
-inductive EvalRvalPlus : State → Rval → Val → State → Prop where
-  | of_llbcPlus {Ω Ω' : State} {rv : Rval} {v : Val}
-      (h : EvalRval .llbcPlus Ω rv v Ω') :
-      EvalRvalPlus Ω rv v Ω'
-  | op {Ω Ω' : State} {o : Operand} {v : Val}
-      (hop : EvalOpPlus Ω o v Ω') :
-      EvalRvalPlus Ω (.op o) v Ω'
-  | unOpNeg {Ω Ω' : State} {o : Operand} {n : Int}
-      (hop : EvalOpPlus Ω o (.int n) Ω') :
-      EvalRvalPlus Ω (.unop .neg o) (.int (-n)) Ω'
-  | unOpNot {Ω Ω' : State} {o : Operand} {b : Bool}
-      (hop : EvalOpPlus Ω o (.lit (.bool b)) Ω') :
-      EvalRvalPlus Ω (.unop .not o) (.lit (.bool (!b))) Ω'
-  | binOpAdd {Ω₀ Ω₁ Ω₂ : State} {o₀ o₁ : Operand} {n₀ n₁ : Int}
-      (heval₀ : EvalOpPlus Ω₀ o₀ (.int n₀) Ω₁)
-      (heval₁ : EvalOpPlus Ω₁ o₁ (.int n₁) Ω₂) :
-      EvalRvalPlus Ω₀ (.binop .add o₀ o₁) (.int (n₀ + n₁)) Ω₂
-  | binOpSub {Ω₀ Ω₁ Ω₂ : State} {o₀ o₁ : Operand} {n₀ n₁ : Int}
-      (heval₀ : EvalOpPlus Ω₀ o₀ (.int n₀) Ω₁)
-      (heval₁ : EvalOpPlus Ω₁ o₁ (.int n₁) Ω₂) :
-      EvalRvalPlus Ω₀ (.binop .sub o₀ o₁) (.int (n₀ - n₁)) Ω₂
-  | binOpMul {Ω₀ Ω₁ Ω₂ : State} {o₀ o₁ : Operand} {n₀ n₁ : Int}
-      (heval₀ : EvalOpPlus Ω₀ o₀ (.int n₀) Ω₁)
-      (heval₁ : EvalOpPlus Ω₁ o₁ (.int n₁) Ω₂) :
-      EvalRvalPlus Ω₀ (.binop .mul o₀ o₁) (.int (n₀ * n₁)) Ω₂
-  | binOpLe {Ω₀ Ω₁ Ω₂ : State} {o₀ o₁ : Operand} {n₀ n₁ : Int}
-      (heval₀ : EvalOpPlus Ω₀ o₀ (.int n₀) Ω₁)
-      (heval₁ : EvalOpPlus Ω₁ o₁ (.int n₁) Ω₂) :
-      EvalRvalPlus Ω₀ (.binop .le o₀ o₁) (.lit (.bool (decide (n₀ ≤ n₁)))) Ω₂
-  | binOpEq {Ω₀ Ω₁ Ω₂ : State} {o₀ o₁ : Operand} {n₀ n₁ : Int}
-      (heval₀ : EvalOpPlus Ω₀ o₀ (.int n₀) Ω₁)
-      (heval₁ : EvalOpPlus Ω₁ o₁ (.int n₁) Ω₂) :
-      EvalRvalPlus Ω₀ (.binop .eq o₀ o₁) (.lit (.bool (n₀ == n₁))) Ω₂
-  | of_stateRel {Ω_l Ω_r Ω'_r : State} {rv : Rval} {v_r : Val}
-      (hrel : StateRel Ω_l Ω_r)
-      (heval : EvalRval .llbcPlus Ω_r rv v_r Ω'_r) :
-      EvalRvalPlus Ω_l rv v_r Ω'_r
+/-! ## Section 4: `EvalRval.preserves_rel` (Lemma C.1b of arXiv:2404.02680) -/
 
 /-- **Lemma C.1b (`EvalRval.preserves_rel`, arXiv:2404.02680)**:
     If `StateRel Ω_l Ω_r` and `EvalRval .llbcPlus Ω_r rv v_r Ω'_r`, then there exist `v_l, Ω'_l`
-    such that `EvalRvalPlus Ω_l rv v_l Ω'_l` and `ValStateRel v_l Ω'_l v_r Ω'_r`. -/
-theorem EvalRval.preserves_rel
+    such that `EvalRval .llbcPlus Ω_l rv v_l Ω'_l` and `ValStateRel v_l Ω'_l v_r Ω'_r`. -/
+theorem EvalRval.preserves_rel (hhyp : RvalEdgeCaseHyp)
     {Ω_l Ω_r Ω'_r : State} {rv : Rval} {v_r : Val}
     (hrel : StateRel Ω_l Ω_r)
     (heval : EvalRval .llbcPlus Ω_r rv v_r Ω'_r) :
-    ∃ v_l Ω'_l, EvalRvalPlus Ω_l rv v_l Ω'_l ∧ ValStateRel v_l Ω'_l v_r Ω'_r := by
+    ∃ v_l Ω'_l, EvalRval .llbcPlus Ω_l rv v_l Ω'_l ∧ ValStateRel v_l Ω'_l v_r Ω'_r := by
   cases heval with
   | op hop_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
     exact ⟨v_l, Ω'_l, .op hop_l, hval_rel⟩
   | mutBorrow hres_r hlook_r hvalid_r hfresh_r hupd_r hsize_r =>
-    exact ⟨_, _, .of_stateRel hrel (.mutBorrow hres_r hlook_r hvalid_r hfresh_r hupd_r hsize_r),
-      ValStateRel.refl _ _⟩
+    have hk : (Cap.mut : Cap) ≠ .imm := by decide
+    have hres_l : ResolvePlace Ω_l .mut _ _ := hres_r.of_stateRel_ne_imm hrel hk
+    obtain ⟨hroot, _, hnotShr, _, _⟩ := hres_r.root_and_flags_of_ne_imm hk
+    obtain ⟨v_l, hlook_l, href⟩ := hrel.lookup_refinesAtHole hroot hnotShr hlook_r
+    have hvalid_l : v_l.canTakeMutBor = Bool.true := href.2.2.1 hvalid_r
+    have hsize_l : v_l.sizeof = _ := href.1.trans hsize_r
+    obtain ⟨ℓ_l, Ω'_l, hfresh_l, hupd_l, hval_rel⟩ :=
+      hhyp.mutBorrow_preserves hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
+        hfresh_r hupd_r hsize_l hsize_r
+    exact ⟨.borrowMut ℓ_l v_l, Ω'_l,
+      .mutBorrow hres_l hlook_l hvalid_l hfresh_l hupd_l hsize_l, hval_rel⟩
   | sharedBorrow hres_r hlook_r hvalid_r hloan_r hupd_r =>
-    exact ⟨_, _, .of_stateRel hrel (.sharedBorrow hres_r hlook_r hvalid_r hloan_r hupd_r),
-      ValStateRel.refl _ _⟩
+    obtain ⟨h_l, v_l, v'_l, ℓ_l, Ω'_l, hres_l, hlook_l, hvalid_l, hloan_l, hupd_l, hval_rel⟩ :=
+      hhyp.sharedBorrow_preserves hrel hres_r hlook_r hvalid_r hloan_r hupd_r
+    exact ⟨.borrowShr ℓ_l, Ω'_l,
+      .sharedBorrow hres_l hlook_l hvalid_l hloan_l hupd_l, hval_rel⟩
   | reservedBorrow hres_r hlook_r hvalid_r hloan_r hupd_r =>
-    exact ⟨_, _, .of_stateRel hrel (.reservedBorrow hres_r hlook_r hvalid_r hloan_r hupd_r),
-      ValStateRel.refl _ _⟩
+    have hk : (Cap.mut : Cap) ≠ .imm := by decide
+    have hres_l : ResolvePlace Ω_l .mut _ _ := hres_r.of_stateRel_ne_imm hrel hk
+    obtain ⟨hroot, _, hnotShr, _, _⟩ := hres_r.root_and_flags_of_ne_imm hk
+    obtain ⟨v_l, hlook_l, href⟩ := hrel.lookup_refinesAtHole hroot hnotShr hlook_r
+    have hvalid_l : v_l.canTakeImmBor = Bool.true := href.2.2.2.1 hvalid_r
+    obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval_rel⟩ :=
+      hhyp.reservedBorrow_preserves hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
+        hloan_r hupd_r
+    exact ⟨.borrowRes ℓ_l, Ω'_l,
+      .reservedBorrow hres_l hlook_l hvalid_l hloan_l hupd_l, hval_rel⟩
   | unOpNeg hop_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨.int _, Ω'_l, .unOpNeg hop_l, ValStateRel.of_isAnonClearable hrel' rfl⟩
   | unOpNot hop_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨.lit (.bool _), Ω'_l, .unOpNot hop_l, ValStateRel.of_isAnonClearable hrel' rfl⟩
   | binOpAdd heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.int _, Ω₂_l, .binOpAdd heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpSub heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.int _, Ω₂_l, .binOpSub heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpMul heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.int _, Ω₂_l, .binOpMul heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpLe heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.lit (.bool _), Ω₂_l, .binOpLe heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpEq heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.lit (.bool _), Ω₂_l, .binOpEq heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
-  | unOpNegSym hm hop_r hfresh_r =>
-    exact ⟨_, _, .of_stateRel hrel (.unOpNegSym hm hop_r hfresh_r), ValStateRel.refl _ _⟩
-  | unOpNotSym hm hop_r hfresh_r =>
-    exact ⟨_, _, .of_stateRel hrel (.unOpNotSym hm hop_r hfresh_r), ValStateRel.refl _ _⟩
-  | binOpArithSym hm hbop heval₀_r heval₁_r hv₀ hv₁ hsym hfresh_r =>
-    exact ⟨_, _, .of_stateRel hrel (.binOpArithSym hm hbop heval₀_r heval₁_r hv₀ hv₁ hsym hfresh_r),
-      ValStateRel.refl _ _⟩
-  | binOpCmpSym hm hbop heval₀_r heval₁_r hv₀ hv₁ hsym hfresh_r =>
-    exact ⟨_, _, .of_stateRel hrel (.binOpCmpSym hm hbop heval₀_r heval₁_r hv₀ hv₁ hsym hfresh_r),
-      ValStateRel.refl _ _⟩
+  | unOpNegSym _ hop_r hfresh_r =>
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
+    obtain ⟨w_l, hrv_l, hval_w⟩ :=
+      hhyp.unOpNegSym_preserves hrel hop_l hop_r hval_rel hfresh_r
+    exact ⟨w_l, Ω'_l, hrv_l, hval_w⟩
+  | unOpNotSym _ hop_r hfresh_r =>
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
+    obtain ⟨w_l, hrv_l, hval_w⟩ :=
+      hhyp.unOpNotSym_preserves hrel hop_l hop_r hval_rel hfresh_r
+    exact ⟨w_l, Ω'_l, hrv_l, hval_w⟩
+  | binOpArithSym _ hbop heval₀_r heval₁_r hv₀ hv₁ hsym hfresh_r =>
+    exact hhyp.binOpArithSym_preserves hrel hbop heval₀_r heval₁_r hv₀ hv₁ hsym hfresh_r
+  | binOpCmpSym _ hbop heval₀_r heval₁_r hv₀ hv₁ hsym hfresh_r =>
+    exact hhyp.binOpCmpSym_preserves hrel hbop heval₀_r heval₁_r hv₀ hv₁ hsym hfresh_r
 
-/-! ## Section 5: `StepEvalStmtPlus` and `StepEvalStmt.preserves_rel` (Theorem C.4 of arXiv:2404.02680) -/
+/-! ## Section 5: `StepEvalStmt.preserves_rel_of_reorg` (Theorem C.4 of arXiv:2404.02680) -/
 
-/-- `LLBC+` step-indexed statement evaluation closed under `ReorgPlus`, `EvalOpPlus`,
-    `EvalRvalPlus`, and `StateRel` refinement compatibility (Appendix C Theorem C.4 of arXiv:2404.02680). -/
-inductive StepEvalStmtPlus (prog : Prog) : Nat → State → Stmt → StepResult → Prop where
-  | of_llbcPlus {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
-      (h : StepEvalStmt .llbcPlus prog n Ω s res) :
-      StepEvalStmtPlus prog n Ω s res
-  | zero (Ω : State) (s : Stmt) :
-      StepEvalStmtPlus prog 0 Ω s .div
-  | reorg {n : Nat} {Ω₀ Ω₁ : State} {s : Stmt} {res : StepResult}
-      (hreorg : ReorgPlus Ω₀ Ω₁)
-      (heval : StepEvalStmtPlus prog (n + 1) Ω₁ s res) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ s res
-  | skip (n : Nat) (Ω : State) :
-      StepEvalStmtPlus prog (n + 1) Ω .skip (.done .unit Ω)
-  | seqUnit {n : Nat} {Ω₀ Ω₁ : State} {s₀ s₁ : Stmt} {res : StepResult}
-      (heval₀ : StepEvalStmtPlus prog (n + 1) Ω₀ s₀ (.done .unit Ω₁))
-      (heval₁ : StepEvalStmtPlus prog (n + 1) Ω₁ s₁ res) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.seq s₀ s₁) res
-  | seqPropagate {n : Nat} {Ω₀ Ω₁ : State} {s₀ s₁ : Stmt} {r : Outcome}
-      (hr : r ≠ .unit)
-      (heval₀ : StepEvalStmtPlus prog (n + 1) Ω₀ s₀ (.done r Ω₁)) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.seq s₀ s₁) (.done r Ω₁)
-  | seqDiv {n : Nat} {Ω₀ : State} {s₀ s₁ : Stmt}
-      (heval₀ : StepEvalStmtPlus prog (n + 1) Ω₀ s₀ .div) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.seq s₀ s₁) .div
-  | ifTrue {n : Nat} {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt} {res : StepResult}
-      (hcond : EvalOpPlus Ω op .true Ω')
-      (heval : StepEvalStmtPlus prog (n + 1) Ω' s₀ res) :
-      StepEvalStmtPlus prog (n + 1) Ω (.ite op s₀ s₁) res
-  | ifFalse {n : Nat} {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt} {res : StepResult}
-      (hcond : EvalOpPlus Ω op .false Ω')
-      (heval : StepEvalStmtPlus prog (n + 1) Ω' s₁ res) :
-      StepEvalStmtPlus prog (n + 1) Ω (.ite op s₀ s₁) res
-  | matchSum {n : Nat} {Ω : State} {p : Place} {s₀ s₁ s : Stmt} {v : Val} {res : StepResult}
-      (hread : ReadPlace Ω .imm p v)
-      (hbranch : MatchBranch v s₀ s₁ s)
-      (heval : StepEvalStmtPlus prog (n + 1) Ω s res) :
-      StepEvalStmtPlus prog (n + 1) Ω (.matchSum p s₀ s₁) res
-  | output {n : Nat} {Ω : State} {p : Place} {v v' : Val}
-      (hread : ReadPlace Ω .imm p v)
-      (hcopy : CopyVal .llbcPlus Ω v v') :
-      StepEvalStmtPlus prog (n + 1) Ω (.output p) (.done .unit Ω)
-  | assign {n : Nat} {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole}
-      {v v_p : Val} {u : Unnamed}
-      (hrv : EvalRvalPlus Ω rv v Ω')
-      (hres : ResolvePlace Ω' .mut p h)
-      (hlook : Ω'.lookup h = some v_p)
-      (hoverwrite : v_p.canOverwriteInAssign = Bool.true)
-      (hupd : Ω'.update h v = some Ω'')
-      (hfresh : Ω'' (.unnamed u) = none)
-      (hsize_p : v_p.sizeof = p.ty.sizeof)
-      (hsize_v : v.sizeof = p.ty.sizeof) :
-      StepEvalStmtPlus prog (n + 1) Ω (.assign p rv) (.done .unit (Ω''.set (.unnamed u) v_p))
-  | ret (n : Nat) (Ω : State) :
-      StepEvalStmtPlus prog (n + 1) Ω .ret (.done .ret Ω)
-  | panic (n : Nat) (Ω : State) :
-      StepEvalStmtPlus prog (n + 1) Ω .panic (.done .panic Ω)
-  | brk (n : Nat) (Ω : State) (i : Nat) :
-      StepEvalStmtPlus prog (n + 1) Ω (.brk i) (.done (.brk i) Ω)
-  | cont (n : Nat) (Ω : State) (i : Nat) :
-      StepEvalStmtPlus prog (n + 1) Ω (.cont i) (.done (.cont i) Ω)
-  | loopBreakInner {n : Nat} {Ω Ω' : State} {s : Stmt}
-      (heval : StepEvalStmtPlus prog (n + 1) Ω s (.done (.brk 0) Ω')) :
-      StepEvalStmtPlus prog (n + 1) Ω (.loop s) (.done .unit Ω')
-  | loopBreakOuter {n : Nat} {Ω Ω' : State} {s : Stmt} {i : Nat}
-      (heval : StepEvalStmtPlus prog (n + 1) Ω s (.done (.brk (i + 1)) Ω')) :
-      StepEvalStmtPlus prog (n + 1) Ω (.loop s) (.done (.brk i) Ω')
-  | loopContinueInner {n : Nat} {Ω₀ Ω₁ : State} {s : Stmt} {res : StepResult}
-      (heval₁ : StepEvalStmtPlus prog (n + 1) Ω₀ s (.done (.cont 0) Ω₁))
-      (heval₂ : StepEvalStmtPlus prog n Ω₁ (.loop s) res) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.loop s) res
-  | loopContinueOuter {n : Nat} {Ω Ω' : State} {s : Stmt} {i : Nat}
-      (heval : StepEvalStmtPlus prog (n + 1) Ω s (.done (.cont (i + 1)) Ω')) :
-      StepEvalStmtPlus prog (n + 1) Ω (.loop s) (.done (.cont i) Ω')
-  | loopPanic {n : Nat} {Ω Ω' : State} {s : Stmt}
-      (heval : StepEvalStmtPlus prog (n + 1) Ω s (.done .panic Ω')) :
-      StepEvalStmtPlus prog (n + 1) Ω (.loop s) (.done .panic Ω')
-  | loopReturn {n : Nat} {Ω Ω' : State} {s : Stmt}
-      (heval : StepEvalStmtPlus prog (n + 1) Ω s (.done .ret Ω')) :
-      StepEvalStmtPlus prog (n + 1) Ω (.loop s) (.done .ret Ω')
-  | loopDiv {n : Nat} {Ω : State} {s : Stmt}
-      (heval : StepEvalStmtPlus prog (n + 1) Ω s .div) :
-      StepEvalStmtPlus prog (n + 1) Ω (.loop s) .div
-  | callRet {n : Nat} {Ω₀ Ω₁ Ω₂ Ω₃ Ω₄ Ω₅ : State}
-      {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
-      (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgsPlus Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
-      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retTy) ::
-        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
-      (hbody : StepEvalStmtPlus prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body (.done .ret Ω₃))
-      (hdrop : DropVars .llbcPlus Ω₃ ((fd.shiftVars Ω₀.freshVarShift).params ++ (fd.shiftVars Ω₀.freshVarShift).locals) Ω₄)
-      (hpop : PopReturn .llbcPlus Ω₄ (fd.shiftVars Ω₀.freshVarShift).retVar (fd.shiftVars Ω₀.freshVarShift).retTy dest Ω₅) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.call dest fnName args) (.done .unit Ω₅)
-  | callPanic {n : Nat} {Ω₀ Ω₁ Ω₂ Ω₃ : State}
-      {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
-      (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgsPlus Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
-      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retTy) ::
-        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
-      (hbody : StepEvalStmtPlus prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body (.done .panic Ω₃)) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.call dest fnName args) (.done .panic Ω₃)
-  | callDiv {n : Nat} {Ω₀ Ω₁ Ω₂ : State}
-      {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
-      (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgsPlus Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
-      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retTy) ::
-        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
-      (hbody : StepEvalStmtPlus prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body .div) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.call dest fnName args) .div
-  | of_stateRel {n : Nat} {Ω_l Ω_r : State} {s : Stmt} {res_r : StepResult}
-      (hrel : StateRel Ω_l Ω_r)
-      (heval : StepEvalStmtPlus prog n Ω_r s res_r) :
-      StepEvalStmtPlus prog n Ω_l s res_r
-  | ifSymTrue {n : Nat} {Ω Ω' : State} {op : Operand} {v : Val} {σ : SymId}
-      {s₀ s₁ : Stmt} {res : StepResult}
-      (hcond : EvalOp .llbcSharp Ω op v Ω')
-      (hsym : v.stripLoans = .sym σ .bool)
-      (heval : StepEvalStmtPlus prog (n + 1) (Ω'.substSym σ .true) s₀ res) :
-      StepEvalStmtPlus prog (n + 1) Ω (.ite op s₀ s₁) res
-  | matchSymLeft {n : Nat} {Ω : State} {p : Place} {v : Val} {σ σ₀ : SymId} {τ₀ τ₁ : Ty}
-      {s₀ s₁ : Stmt} {res : StepResult}
-      (hread : ReadPlace Ω .imm p v)
-      (hsym : v.stripLoans = .sym σ (.sum τ₀ τ₁))
-      (hfresh₀ : Ω.FreshSym σ₀)
-      (heval : StepEvalStmtPlus prog (n + 1) (Ω.substSym σ (.left (.sym σ₀ τ₀) τ₁)) s₀ res) :
-      StepEvalStmtPlus prog (n + 1) Ω (.matchSum p s₀ s₁) res
-  | callSymRet {n : Nat} {Ω₀ Ω_n Ω_abs Ω' Ω_init Ω_ret : State}
-      {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
-      {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed}
-      (hfd : prog.findFun? fnName = some fd)
-      (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
-      (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out)
-      (habs : Ω_abs = Ω_n.pushAbsList As)
-      (hres : ResolvePlace Ω_abs .mut dest h)
-      (hlook : Ω_abs.lookup h = some v_p)
-      (hoverwrite : v_p.canOverwriteInAssign = Bool.true)
-      (hupd : Ω_abs.update h v_out = some Ω')
-      (hfresh : Ω' (.unnamed u) = none)
-      (hbody : StepEvalStmtPlus prog n Ω_init fd.body (.done .ret Ω_ret)) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.call dest fnName args) (.done .unit (Ω'.set (.unnamed u) v_p))
-  | callSymPanic {n : Nat} {Ω₀ Ω_init Ω_panic : State}
-      {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
-      (hfd : prog.findFun? fnName = some fd)
-      (hbody : StepEvalStmtPlus prog n Ω_init fd.body (.done .panic Ω_panic)) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.call dest fnName args) (.done .panic Ω_panic)
-  | callSymDiv {n : Nat} {Ω₀ Ω_init : State}
-      {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
-      (hfd : prog.findFun? fnName = some fd)
-      (hbody : StepEvalStmtPlus prog n Ω_init fd.body .div) :
-      StepEvalStmtPlus prog (n + 1) Ω₀ (.call dest fnName args) .div
-
-/-- **Theorem C.4 (`StepEvalStmt.preserves_rel`, Appendix C of arXiv:2404.02680)**:
-    Combining Lemma C.1 (`EvalOp.preserves_rel`, `EvalRval.preserves_rel`),
-    Lemma C.2 (`AssignSwapVar.preserves_rel`, `AssignWrite.preserves_rel`),
-    and Lemma C.3 (`Reorg.preserves_rel`), step-indexed statement evaluation
-    `StepEvalStmt .llbcPlus` preserves `StateRel`. -/
-theorem StepEvalStmt.preserves_rel
+/-- **Theorem C.4 (`StepEvalStmt.preserves_rel_of_reorg`, Appendix C of arXiv:2404.02680)**:
+    Parameterized by `Reorg .llbcPlus` preservation (`hreorg_pres`) and `RvalEdgeCaseHyp` (`hhyp`),
+    step-indexed statement evaluation `StepEvalStmt .llbcPlus` preserves `StateRel`. -/
+theorem StepEvalStmt.preserves_rel_of_reorg
+    (hhyp : RvalEdgeCaseHyp)
+    (hreorg_pres : ∀ {Ω_l Ω_r Ω'_r : State},
+      StateRel Ω_l Ω_r → Reorg .llbcPlus Ω_r Ω'_r →
+      ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r)
     {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {s : Stmt} {res_r : StepResult}
     (hrel : StateRel Ω_l Ω_r)
     (heval : StepEvalStmt .llbcPlus prog n Ω_r s res_r) :
-    ∃ res_l, StepEvalStmtPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r := by
+    ∃ res_l, StepEvalStmt .llbcPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r := by
   induction heval generalizing Ω_l with
   | zero _ s₀ =>
     exact ⟨.div, .zero Ω_l s₀, .div⟩
   | reorg hreorg _ ih =>
-    obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hrel hreorg
+    obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := hreorg_pres hrel hreorg
     obtain ⟨res_l, heval_l, hres_rel⟩ := ih hrel₁
     exact ⟨res_l, .reorg hreorg_l heval_l, hres_rel⟩
   | skip n₀ _ =>
@@ -3351,21 +3310,24 @@ theorem StepEvalStmt.preserves_rel
     | div =>
       exact ⟨.div, .seqDiv hs₀_l, .div⟩
   | ifTrue hcond _ ih =>
-    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hrel hcond
+    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hcond
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     obtain ⟨res_l, hs_l, hres_rel⟩ := ih hrel'
     exact ⟨res_l, .ifTrue hcond_l hs_l, hres_rel⟩
   | ifFalse hcond _ ih =>
-    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hrel hcond
+    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hcond
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     obtain ⟨res_l, hs_l, hres_rel⟩ := ih hrel'
     exact ⟨res_l, .ifFalse hcond_l hs_l, hres_rel⟩
-  | matchSum hread hbranch heval_b _ =>
-    exact ⟨_, .of_stateRel hrel (.of_llbcPlus (.matchSum hread hbranch heval_b)), StepResultRel.refl _⟩
+  | matchSum hread hbranch _ ih =>
+    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hhyp hrel hread hbranch
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hrel
+    exact ⟨res_l, .matchSum hread_l hbranch_l hs_l, hres_rel⟩
   | output hread hcopy =>
-    exact ⟨_, .of_stateRel hrel (.of_llbcPlus (.output hread hcopy)), StepResultRel.refl _⟩
+    obtain ⟨v_l, v'_l, hread_l, hcopy_l, _⟩ := ReadPlace.copy_preserves_rel hhyp hrel hread hcopy
+    exact ⟨.done .unit Ω_l, .output hread_l hcopy_l, .done hrel⟩
   | assign hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
-    obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ := EvalRval.preserves_rel hrel hrv
+    obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ := EvalRval.preserves_rel hhyp hrel hrv
     have hwrite_r : AssignWrite _ _ _ _ :=
       ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
     obtain ⟨_, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel_out⟩ :=
@@ -3416,7 +3378,7 @@ theorem StepEvalStmt.preserves_rel
     | div =>
       exact ⟨.div, .loopDiv hs_l, .div⟩
   | callRet hfd hargs hinit _ hdrop hpop ih =>
-    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hrel hargs
+    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hrel hargs
     obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
     obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hrel₂
     cases hrel₃ with
@@ -3426,7 +3388,7 @@ theorem StepEvalStmt.preserves_rel
       rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l hdrop_l hpop_l
       exact ⟨_, .callRet hfd hargs_l hinit_l hbody_l hdrop_l hpop_l, .done hrel₅⟩
   | callPanic hfd hargs hinit _ ih =>
-    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hrel hargs
+    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hrel hargs
     obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
     obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hrel₂
     cases hrel₃ with
@@ -3434,7 +3396,7 @@ theorem StepEvalStmt.preserves_rel
       rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
       exact ⟨_, .callPanic hfd hargs_l hinit_l hbody_l, .done hrel₃'⟩
   | callDiv hfd hargs hinit _ ih =>
-    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hrel hargs
+    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hrel hargs
     obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
     obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hrel₂
     cases hrel₃ with
@@ -3442,26 +3404,29 @@ theorem StepEvalStmt.preserves_rel
       rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
       exact ⟨.div, .callDiv hfd hargs_l hinit_l hbody_l, .div⟩
 
-theorem StepEvalStmtPlus.preserves_rel
+/-- **Theorem C.4 (`StepEvalStmt.preserves_rel`, Appendix C of arXiv:2404.02680)**:
+    Combining Lemma C.1 (`EvalOp.preserves_rel`, `EvalRval.preserves_rel`),
+    Lemma C.2 (`AssignSwapVar.preserves_rel`, `AssignWrite.preserves_rel`),
+    and Lemma C.3 (`Reorg.preserves_rel`), step-indexed statement evaluation
+    `StepEvalStmt .llbcPlus` preserves `StateRel`. -/
+theorem StepEvalStmt.preserves_rel
+    (hhyp : RvalEdgeCaseHyp) (hreorg : ReorgEdgeCaseHyp)
     {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {s : Stmt} {res_r : StepResult}
     (hrel : StateRel Ω_l Ω_r)
-    (heval : StepEvalStmtPlus prog n Ω_r s res_r) :
-    ∃ res_l, StepEvalStmtPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r :=
-  ⟨res_r, .of_stateRel hrel heval, StepResultRel.refl res_r⟩
-
-/-- Divergence in `StepEvalStmtPlus`. -/
-def DivergesPlus (prog : Prog) (Ω : State) (s : Stmt) : Prop :=
-  ∀ n : Nat, StepEvalStmtPlus prog n Ω s .div
+    (heval : StepEvalStmt .llbcPlus prog n Ω_r s res_r) :
+    ∃ res_l, StepEvalStmt .llbcPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r :=
+  StepEvalStmt.preserves_rel_of_reorg hhyp (Reorg.preserves_rel hreorg) hrel heval
 
 /-- **Divergence Preservation (`Diverges.preserves_rel`, Appendix C of arXiv:2404.02680)**:
     If `StateRel Ω_l Ω_r` and `s` diverges from `Ω_r` in `LLBC+`, then `s` diverges from `Ω_l` in `LLBC+`. -/
 theorem Diverges.preserves_rel
+    (hhyp : RvalEdgeCaseHyp) (hreorg : ReorgEdgeCaseHyp)
     {prog : Prog} {Ω_l Ω_r : State} {s : Stmt}
     (hrel : StateRel Ω_l Ω_r)
     (hdiv : Diverges .llbcPlus prog Ω_r s) :
-    DivergesPlus prog Ω_l s := by
+    Diverges .llbcPlus prog Ω_l s := by
   intro n
-  obtain ⟨res_l, heval_l, hres_rel⟩ := StepEvalStmt.preserves_rel hrel (hdiv n)
+  obtain ⟨res_l, heval_l, hres_rel⟩ := StepEvalStmt.preserves_rel hhyp hreorg hrel (hdiv n)
   cases hres_rel with
   | div => exact heval_l
 

@@ -11,6 +11,7 @@
   completely independent of symbolic borrow checking (`LLBC#`).
 -/
 import LeanDev.LLBC
+import LeanDev.LLBCSharp
 import LeanDev.Simulations
 import LeanDev.PL
 
@@ -129,7 +130,57 @@ theorem diverges_llbc_to_pl
   cases hres_rel with
   | div => exact heval_pl
 
-/-! ## 3. Statement, Function, and Program Adequacy (`PL ↔ LLBC` Bisimulation) -/
+/-- **Theorem 4.2 (`backward_simulation_pl_to_llbc_of_borrowChecks`, Section 4 of arXiv:2404.02680)**:
+    Given a borrow-checked program `LLBCSharp.toSymbolicProg prog`, related concrete states
+    `PLLLBCRel Ω_pl Ω_llbc`, and a symbolic evaluation certificate
+    `LLBCSharp.SymEvalStmt (LLBCSharp.toSymbolicProg prog) Ω_sharp (LLBCSharp.toSymbolicStmt s) S`
+    from `LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω_llbc) Ω_sharp`,
+    any `PL` execution `Ω_pl ⊢_{pl} compileLLBCToPLStmt s ⇝^n res_pl` is safe and corresponds to
+    an `LLBC` execution `Ω_llbc ⊢_{llbc} s ⇝^n res_llbc` satisfying `PLLLBCStepResultRel res_pl res_llbc`. -/
+theorem backward_simulation_pl_to_llbc_of_borrowChecks
+    {prog : LLBC.Prog} {n : Nat}
+    {Ω_pl : PL.State} {Ω_llbc : LLBC.State} {Ω_sharp : LLBCSharp.State}
+    {s : LLBC.Stmt} {S : List (LLBCSharp.Outcome × LLBCSharp.State)} {res_pl : PL.StepResult}
+    (hhyp : LLBCSharp.SimPreservationHyp (LLBCSharp.toSymbolicProg prog))
+    (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, LLBCSharp.BorrowChecks (LLBCSharp.toSymbolicProg prog) fd)
+    (hrel_pl : PLLLBCRel Ω_pl Ω_llbc)
+    (hrel_sharp : LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω_llbc) Ω_sharp)
+    (heval_sharp : LLBCSharp.SymEvalStmt (LLBCSharp.toSymbolicProg prog) Ω_sharp (LLBCSharp.toSymbolicStmt s) S)
+    (heval_pl : PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
+      (PL.compileLLBCToPLStmt s) res_pl) :
+    (res_pl = .div ∧ LLBC.StepEvalStmt .llbc prog n Ω_llbc s .div) ∨
+    (∃ Ω₁_pl Ω₁_llbc,
+      res_pl = .done .panic Ω₁_pl ∧
+      PLLLBCRel Ω₁_pl Ω₁_llbc ∧
+      LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc)) ∨
+    (∃ r Ω₁_pl Ω₁_llbc Ω₁_sharp,
+      r ≠ .panic ∧
+      res_pl = .done (PL.compileOutcome r) Ω₁_pl ∧
+      PLLLBCRel Ω₁_pl Ω₁_llbc ∧
+      LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done r Ω₁_llbc) ∧
+      LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω₁_llbc) Ω₁_sharp ∧
+      (LLBCSharp.toSymbolicOutcome r, Ω₁_sharp) ∈ S) := by
+  rcases LLBCSharp.forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hrel_pl.1 hrel_sharp heval_sharp n with
+    hdiv_llbc | ⟨Ω₁_llbc, _, hpanic_llbc⟩ | ⟨r, Ω₁_llbc, Ω₁_sharp, hr_np, _, hdone_llbc, hrel₁_sharp, hmem⟩
+  · obtain ⟨res_pl₀, heval_pl₀, hres_rel⟩ := stepEvalStmt_llbc_to_pl hrel_pl hdiv_llbc
+    have heq := PL.StepEvalStmt.deterministic heval_pl heval_pl₀
+    subst heq
+    cases hres_rel with
+    | div => exact Or.inl ⟨rfl, hdiv_llbc⟩
+  · obtain ⟨res_pl₀, heval_pl₀, hres_rel⟩ := stepEvalStmt_llbc_to_pl hrel_pl hpanic_llbc
+    have heq := PL.StepEvalStmt.deterministic heval_pl heval_pl₀
+    subst heq
+    cases hres_rel with
+    | @done _ Ω₁_pl _ hrel₁_pl =>
+      exact Or.inr (Or.inl ⟨Ω₁_pl, Ω₁_llbc, rfl, hrel₁_pl, hpanic_llbc⟩)
+  · obtain ⟨res_pl₀, heval_pl₀, hres_rel⟩ := stepEvalStmt_llbc_to_pl hrel_pl hdone_llbc
+    have heq := PL.StepEvalStmt.deterministic heval_pl heval_pl₀
+    subst heq
+    cases hres_rel with
+    | @done _ Ω₁_pl _ hrel₁_pl =>
+      exact Or.inr (Or.inr ⟨r, Ω₁_pl, Ω₁_llbc, Ω₁_sharp, hr_np, rfl, hrel₁_pl, hdone_llbc, hrel₁_sharp, hmem⟩)
+
+/-! ## 3. Statement, Function, and Program Adequacy & Safety (Theorems 4.1 & 4.2) -/
 
 /-- Statement adequacy: for any related initial states `Ω_pl` and `Ω_llbc`,
     every `LLBC` execution of `s` in `prog` bisimulates with `PL` execution of
@@ -152,9 +203,63 @@ def StmtAdequate (prog : LLBC.Prog) (s : LLBC.Stmt) : Prop :=
 def FunAdequate (prog : LLBC.Prog) (fd : LLBC.FunDecl) : Prop :=
   StmtAdequate prog fd.body
 
-/-- Program adequacy: every function declaration in `prog` is adequate (`PL ↔ LLBC` bisimulation). -/
+/-- **Function-level semantic safety (`FunSafe`)** (Theorems 4.1 & 4.2 of arXiv:2404.02680):
+    A function `fd ∈ prog` is semantically safe if for its initial symbolic input state `Ω₀`
+    (`LLBCSharp.InitSym`), every well-typed concrete input state (`PLLLBCRel Ω_pl Ω_llbc` and
+    `LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω_llbc) Ω₀`, under
+    `LLBCSharp.SimPreservationHyp (LLBCSharp.toSymbolicProg prog)`):
+    - **LLBC Safety & Output Signature Refinement (Theorem 4.1)**: for every fuel bound `n`,
+      concrete `LLBC` evaluation of `fd.body` from `Ω_llbc` either diverges (`.div`), panics (`.done .panic _`),
+      or terminates normally with `.ret` (`LLBC.StepEvalStmt .llbc prog n Ω_llbc fd.body (.done .ret Ω₁_llbc)`)
+      in a concrete `LLBC` state `Ω₁_llbc` that refines a target `FinalSym` output state `Ω₁`;
+    - **PL Backward Simulation & Safety (Theorem 4.2)**: for every fuel bound `n` and `PL` result `res_pl`,
+      if `PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl (PL.compileLLBCToPLStmt fd.body) res_pl`,
+      then either both `PL` and `LLBC` diverge, both panic in `PLLLBCRel`-related states, or both
+      return `.ret` in `PLLLBCRel`-related states `Ω₁_pl` and `Ω₁_llbc` where `Ω₁_llbc` refines a
+      target `FinalSym` output state `Ω₁`. -/
+def FunSafe (prog : LLBC.Prog) (fd : LLBC.FunDecl) : Prop :=
+  let fd_sym := LLBCSharp.toSymbolicFunDecl fd
+  let prog_sym := LLBCSharp.toSymbolicProg prog
+  ∃ (absIds : List LLBCSharp.AbsId) (A_ext : LLBCSharp.RegionVar → List LLBCSharp.Val)
+    (paramVals : List LLBCSharp.Val) (Ω₀ : LLBCSharp.State),
+    LLBCSharp.InitSym fd_sym absIds A_ext paramVals Ω₀ ∧
+    (∀ (_hhyp : LLBCSharp.SimPreservationHyp prog_sym)
+       {Ω_pl : PL.State} {Ω_llbc : LLBC.State},
+      PLLLBCRel Ω_pl Ω_llbc →
+      LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω_llbc) Ω₀ →
+      (∀ n : Nat,
+        LLBC.StepEvalStmt .llbc prog n Ω_llbc fd.body .div ∨
+        (∃ Ω₁_llbc, Ω₁_llbc.isLLBC ∧
+          LLBC.StepEvalStmt .llbc prog n Ω_llbc fd.body (.done .panic Ω₁_llbc)) ∨
+        (∃ Ω₁_llbc Ω₁_sharp Ω₁,
+          Ω₁_llbc.isLLBC ∧
+          LLBC.StepEvalStmt .llbc prog n Ω_llbc fd.body (.done .ret Ω₁_llbc) ∧
+          LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω₁_llbc) Ω₁_sharp ∧
+          LLBCSharp.StateRel Ω₁_sharp Ω₁ ∧
+          LLBCSharp.FinalSym fd_sym absIds A_ext Ω₀ Ω₁_sharp Ω₁)) ∧
+      (∀ (n : Nat) (res_pl : PL.StepResult),
+        PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl (PL.compileLLBCToPLStmt fd.body) res_pl →
+        (res_pl = .div ∧ LLBC.StepEvalStmt .llbc prog n Ω_llbc fd.body .div) ∨
+        (∃ Ω₁_pl Ω₁_llbc,
+          res_pl = .done .panic Ω₁_pl ∧
+          PLLLBCRel Ω₁_pl Ω₁_llbc ∧
+          LLBC.StepEvalStmt .llbc prog n Ω_llbc fd.body (.done .panic Ω₁_llbc)) ∨
+        (∃ Ω₁_pl Ω₁_llbc Ω₁_sharp Ω₁,
+          res_pl = .done (PL.compileOutcome .ret) Ω₁_pl ∧
+          PLLLBCRel Ω₁_pl Ω₁_llbc ∧
+          LLBC.StepEvalStmt .llbc prog n Ω_llbc fd.body (.done .ret Ω₁_llbc) ∧
+          LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω₁_llbc) Ω₁_sharp ∧
+          LLBCSharp.StateRel Ω₁_sharp Ω₁ ∧
+          LLBCSharp.FinalSym fd_sym absIds A_ext Ω₀ Ω₁_sharp Ω₁)))
+
+/-- Program safety: every function declaration in `prog` is semantically safe. -/
+def ProgSafe (prog : LLBC.Prog) : Prop :=
+  ∀ fd ∈ prog, FunSafe prog fd
+
+/-- Program adequacy: every function in `prog` is both semantically safe (`ProgSafe`)
+    and bisimulates with `PL` (`FunAdequate`). -/
 def ProgAdequate (prog : LLBC.Prog) : Prop :=
-  ∀ fd ∈ prog, FunAdequate prog fd
+  ProgSafe prog ∧ ∀ fd ∈ prog, FunAdequate prog fd
 
 /-- Every `LLBC` statement is adequate with respect to `PL`. -/
 theorem stmtAdequate (prog : LLBC.Prog) (s : LLBC.Stmt) : StmtAdequate prog s :=
@@ -164,8 +269,70 @@ theorem stmtAdequate (prog : LLBC.Prog) (s : LLBC.Stmt) : StmtAdequate prog s :=
 theorem funAdequate (prog : LLBC.Prog) (fd : LLBC.FunDecl) : FunAdequate prog fd :=
   stmtAdequate prog fd.body
 
-/-- Main Adequacy Theorem: every `LLBC` program bisimulates with its compiled `PL` program. -/
-theorem progAdequate (prog : LLBC.Prog) : ProgAdequate prog :=
+/-- Every `LLBC` program bisimulates with its compiled `PL` program. -/
+theorem progBisimulation (prog : LLBC.Prog) : ∀ fd ∈ prog, FunAdequate prog fd :=
   fun fd _ => funAdequate prog fd
+
+/-- A borrow-checked function `fd ∈ prog` is semantically safe (`FunSafe`). -/
+theorem funSafe_of_borrowChecks
+    {prog : LLBC.Prog} {fd : LLBC.FunDecl}
+    (hbc : ∀ fd' ∈ LLBCSharp.toSymbolicProg prog, LLBCSharp.BorrowChecks (LLBCSharp.toSymbolicProg prog) fd')
+    (hfd : fd ∈ prog) :
+    FunSafe prog fd := by
+  have hmem : LLBCSharp.toSymbolicFunDecl fd ∈ LLBCSharp.toSymbolicProg prog :=
+    List.mem_map.mpr ⟨fd, hfd, rfl⟩
+  obtain ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval_body, hbranches⟩ :=
+    hbc (LLBCSharp.toSymbolicFunDecl fd) hmem
+  refine ⟨absIds, A_ext, paramVals, Ω₀, hinit,
+    fun hhyp {Ω_pl Ω_llbc} hrel_pl hrel_sharp => ⟨?_, ?_⟩⟩
+  · intro n
+    rcases LLBCSharp.forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hrel_pl.1 hrel_sharp heval_body n with
+      hdiv | ⟨Ω₁, hLLBC₁, hpanic⟩ | ⟨r, Ω₁, Ω₁_sharp, hr_np, hLLBC₁, hdone, hrel₁, hmem_S⟩
+    · exact Or.inl hdiv
+    · exact Or.inr (Or.inl ⟨Ω₁, hLLBC₁, hpanic⟩)
+    · rcases hbranches (LLBCSharp.toSymbolicOutcome r, Ω₁_sharp) hmem_S with
+        ⟨_, heq⟩ | ⟨Ω', Ω₁_tgt, heq, hfinal, hrel_tgt⟩
+      · injection heq with hr_panic _
+        cases r <;> simp [LLBCSharp.toSymbolicOutcome] at hr_panic
+        contradiction
+      · injection heq with hr_ret hΩ'
+        subst hΩ'
+        cases r <;> simp [LLBCSharp.toSymbolicOutcome] at hr_ret
+        exact Or.inr (Or.inr ⟨Ω₁, Ω₁_sharp, Ω₁_tgt, hLLBC₁, hdone, hrel₁, hrel_tgt, hfinal⟩)
+  · intro n res_pl heval_pl
+    rcases backward_simulation_pl_to_llbc_of_borrowChecks hhyp hbc hrel_pl hrel_sharp heval_body heval_pl with
+      hdiv | ⟨Ω₁_pl, Ω₁_llbc, hrfl, hrel₁, hpanic⟩ | ⟨r, Ω₁_pl, Ω₁_llbc, Ω₁_sharp, hr_np, hrfl, hrel₁, hdone, hrel₁_sharp, hmem_S⟩
+    · exact Or.inl hdiv
+    · exact Or.inr (Or.inl ⟨Ω₁_pl, Ω₁_llbc, hrfl, hrel₁, hpanic⟩)
+    · rcases hbranches (LLBCSharp.toSymbolicOutcome r, Ω₁_sharp) hmem_S with
+        ⟨_, heq⟩ | ⟨Ω', Ω₁_tgt, heq, hfinal, hrel_tgt⟩
+      · injection heq with hr_panic _
+        cases r <;> simp [LLBCSharp.toSymbolicOutcome] at hr_panic
+        contradiction
+      · injection heq with hr_ret hΩ'
+        subst hΩ'
+        cases r <;> simp [LLBCSharp.toSymbolicOutcome] at hr_ret
+        subst hrfl
+        exact Or.inr (Or.inr ⟨Ω₁_pl, Ω₁_llbc, Ω₁_sharp, Ω₁_tgt, rfl, hrel₁, hdone, hrel₁_sharp, hrel_tgt, hfinal⟩)
+
+/-- A program whose functions all borrow-check is semantically safe (`ProgSafe`). -/
+theorem progSafe_of_borrowChecks
+    {prog : LLBC.Prog}
+    (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, LLBCSharp.BorrowChecks (LLBCSharp.toSymbolicProg prog) fd) :
+    ProgSafe prog :=
+  fun _ hfd => funSafe_of_borrowChecks hbc hfd
+
+/-- **Main Adequacy & Safety Theorem (`progAdequate_of_borrowChecks`)**:
+    every borrow-checked `LLBC` program is both semantically safe (`ProgSafe`)
+    and bisimulates with its compiled `PL` program (`ProgAdequate`). -/
+theorem progAdequate_of_borrowChecks
+    {prog : LLBC.Prog}
+    (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, LLBCSharp.BorrowChecks (LLBCSharp.toSymbolicProg prog) fd) :
+    ProgAdequate prog :=
+  ⟨progSafe_of_borrowChecks hbc, progBisimulation prog⟩
+
+/-- Backward compatibility alias for unconditional bisimulation adequacy. -/
+theorem progAdequate (prog : LLBC.Prog) : ∀ fd ∈ prog, FunAdequate prog fd :=
+  progBisimulation prog
 
 end LeanDev

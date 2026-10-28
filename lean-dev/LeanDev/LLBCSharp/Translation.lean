@@ -2061,7 +2061,10 @@ theorem toSymbolicState_stateRel_refl (Ω : LeanDev.LLBC.State) :
 
 /-! ## Typeclasses for Overloaded `toSymbolic` and `ofSymbolic` Conversions -/
 
-/-- Typeclass for converting `LeanDev.LLBC` entities to their symbolic `LeanDev.LLBCSharp` counterpart. -/
+/-- Typeclass for converting `LeanDev.LLBC` entities to their symbolic `LeanDev.LLBCSharp` counterpart.
+    `toSymbolic` provides an ergonomic overloaded alias across all syntax and state types, specializing
+    to `toSymbolicProg` for `LLBC.Prog`, `toSymbolicFunDecl` for `LLBC.FunDecl`, `toSymbolicStmt` for
+    `LLBC.Stmt`, and `toSymbolicState` for `LLBC.State`. -/
 class ToSymbolic (α : Type) (β : outParam Type) where
   toSymbolic : α → β
 

@@ -105,7 +105,9 @@ def inDom (Ω : State) (x : Var) : Prop :=
 def containsLoan (Ω : State) (ℓ : Loan) : Prop :=
   ∃ id v, Ω id = some v ∧ v.containsLoan ℓ
 
-/-- Identifier `ℓ` is fresh in `Ω` (`ℓ ∉ Ω`). -/
+/-- Loan/borrow identifier `ℓ` is fresh in state `Ω` (`ℓ ∉ Ω`):
+    `ℓ` appears neither as a loan (`loanMut`, `loanShr`), nor as a borrow (`borrowMut`, `borrowShr`, `borrowRes`),
+    nor in any location or pointer in `Ω` (`¬ Ω.containsLoan ℓ`). -/
 def FreshLoan (Ω : State) (ℓ : Loan) : Prop :=
   ¬ Ω.containsLoan ℓ
 

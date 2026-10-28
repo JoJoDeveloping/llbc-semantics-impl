@@ -508,7 +508,13 @@ inductive StepEvalStmt (m : SymMode) (prog : Prog) : Nat → State → Stmt → 
       (hcopy : CopyVal m Ω v v') :
       StepEvalStmt m prog (n + 1) Ω (.output p) (.done .unit Ω)
 
-  /-- `E-Step-Assign`. -/
+  /-- `E-Step-Assign` (Figures 7 & 16 of arXiv:2404.02680):
+      evaluates rvalue `rv` to `(v, Ω')`, resolves place `p` to hole `h` in `Ω'`, overwrites `h` with `v`,
+      and saves the overwritten value `v_p` in fresh anonymous variable `_u`.
+      In concrete `LLBC` (`m = .llbc`), operands have already had their loans/borrows cleared by `EvalRval`
+      and `v_p.canOverwriteInAssign` requires `v_p` to have no active loans (`v_p.canTakeMutBor = true`).
+      In `LLBC+` and symbolic evaluation, moving `v_p` to `_u` allows ending any outstanding loans/borrows
+      via subsequent reorganizations before `_u` is dropped. -/
   | assign {n : Nat} {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed}
       (hrv : EvalRval m Ω rv v Ω')
       (hres : ResolvePlace Ω' .mut p h)
@@ -524,7 +530,7 @@ inductive StepEvalStmt (m : SymMode) (prog : Prog) : Nat → State → Stmt → 
   | ret (n : Nat) (Ω : State) :
       StepEvalStmt m prog (n + 1) Ω .ret (.done .ret Ω)
 
-  /-- `E-Step-Panic`. -/
+  /-- `E-Step-Panic`: explicit panic / abort statement `panic` (Figures 2 & 7 of arXiv:2404.02680). -/
   | panic (n : Nat) (Ω : State) :
       StepEvalStmt m prog (n + 1) Ω .panic (.done .panic Ω)
 
