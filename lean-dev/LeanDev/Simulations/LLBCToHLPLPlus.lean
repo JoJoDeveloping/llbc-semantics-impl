@@ -759,7 +759,13 @@ theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
       obtain ⟨Ω₄_l, hdrop_l, hrel₄⟩ := hDropRel hrel₃' hdrop'
       obtain ⟨Ω₅_l, hpop_l, hrel₅⟩ := hPopRel hrel₄ hpop'
       exact ⟨by intro _ _ h; cases h; exact hΩ₅,
-        _, .callRet hfd' hargs' hinit hbody_l hdrop_l hpop_l, .done hrel₅⟩
+        _, .callRet hfd'
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hargs')
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hinit)
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hbody_l)
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hdrop_l)
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hpop_l),
+        .done hrel₅⟩
   | callPanic hfd hargs hinit _ ih =>
     have hfd' := (compileToHLPLProg_findFun? prog _).trans (congrArg (Option.map compileToHLPLFunDecl) hfd)
     obtain ⟨hΩ₁, hargs'⟩ := hargs.llbc_to_hlplPlus hΩ
@@ -768,7 +774,11 @@ theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
     cases hrel₃ with
     | done hrel₃' =>
       exact ⟨by intro _ _ h; cases h; exact hdone .panic _ rfl,
-        _, .callPanic hfd' hargs' hinit hbody_l, .done hrel₃'⟩
+        _, .callPanic hfd'
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hargs')
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hinit)
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hbody_l),
+        .done hrel₃'⟩
   | callDiv hfd hargs hinit _ ih =>
     have hfd' := (compileToHLPLProg_findFun? prog _).trans (congrArg (Option.map compileToHLPLFunDecl) hfd)
     obtain ⟨hΩ₁, hargs'⟩ := hargs.llbc_to_hlplPlus hΩ
@@ -776,7 +786,12 @@ theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
     obtain ⟨_, res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂
     cases hrel₃ with
     | div =>
-      exact ⟨(by intro _ _ h; cases h), .div, .callDiv hfd' hargs' hinit hbody_l, .div⟩
+      exact ⟨(by intro _ _ h; cases h), .div,
+        .callDiv hfd'
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hargs')
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hinit)
+          (by rw [← compileToHLPLFunDecl_shiftVars]; exact hbody_l),
+        .div⟩
 
 /-- Unified step-indexed forward simulation from `LLBC` to `HLPL` (`stepEvalStmt_llbc_to_hlpl_of_stage2`),
     covering both terminating (`.done`) and diverging (`.div`) executions of `compileToHLPLStmt s`. -/

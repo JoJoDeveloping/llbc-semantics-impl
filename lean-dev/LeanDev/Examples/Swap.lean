@@ -1,0 +1,94 @@
+import LeanDev.Examples.Utils
+
+namespace LeanDev.LLBC.Swap
+open LeanDev.LLBC Ergonomics
+
+/-!
+## Example: Multiple Lifetime Regions (`swap`)
+Corresponds to §4.1 p.21–22 in `2206.07185.pdf` (Aeneas ICFP 2022).
+
+```rust
+fn swap<'a, 'b>(z: (&'a mut i32, &'b mut i32)) -> (&'b mut i32, &'a mut i32) {
+    (z.1, z.0)
+}
+
+fn main() {
+    let mut x = 0;
+    let mut y = 1;
+    let px = &mut x;
+    let py = &mut y;
+    let z = (px, py);
+    let r = swap(z);
+    *r.0 = 2;
+    *r.1 = 3;
+    assert!(y == 2);
+    assert!(x == 3);
+    print(x);
+    print(y);
+}
+```
+-/
+
+def PairRefMut01 : Ty := .pair (.refMut 0 .int) (.refMut 1 .int)
+def PairRefMut10 : Ty := .pair (.refMut 1 .int) (.refMut 0 .int)
+
+def Z_SWAP : TypedVar := Var.of "z" PairRefMut01
+def RET_SWAP : TypedVar := Var.of "ret" PairRefMut10
+
+def swapDecl : FunDecl := {
+  name := "swap"
+  regions := [0, 1]
+  params := [Z_SWAP.decl]
+  locals := []
+  retVar := RET_SWAP
+  retTy := PairRefMut10
+  body := seq [
+    RET_SWAP.assign_to (p (Z_SWAP.field Snd).moved (Z_SWAP.field Fst).moved),
+    ret
+  ]
+}
+
+def X : TypedVar := Var.of "x" .int
+def Y : TypedVar := Var.of "y" .int
+def PX : TypedVar := Var.of "px" (.refMut 0 .int)
+def PY : TypedVar := Var.of "py" (.refMut 1 .int)
+def Z_MAIN : TypedVar := Var.of "z" PairRefMut01
+def R_MAIN : TypedVar := Var.of "r" PairRefMut10
+def C1 : TypedVar := Var.of "c1" .bool
+def C2 : TypedVar := Var.of "c2" .bool
+def RET_MAIN : TypedVar := Var.of "ret" .unit
+
+def mainDecl : FunDecl := {
+  name := "main"
+  regions := [0, 1]
+  params := []
+  locals := [X.decl, Y.decl, PX.decl, PY.decl, Z_MAIN.decl, R_MAIN.decl, C1.decl, C2.decl]
+  retVar := RET_MAIN
+  retTy := .unit
+  body := seq [
+    X.assign_to (i 0),
+    Y.assign_to (i 1),
+    PX.assign_to (X.borrowed Mut),
+    PY.assign_to (Y.borrowed Mut),
+    Z_MAIN.assign_to (p PX.moved PY.moved),
+    call R_MAIN "swap" [Z_MAIN.moved],
+    (R_MAIN.field Fst).deref.assign_to (i 2),
+    (R_MAIN.field Snd).deref.assign_to (i 3),
+    C1.assign_to (Y.copied.eq (i 2)),
+    assert_ C1.copied,
+    C2.assign_to (X.copied.eq (i 3)),
+    assert_ C2.copied,
+    print X,
+    print Y,
+    RET_MAIN.assign_to u,
+    ret
+  ]
+}
+
+def prog : Prog := [swapDecl, mainDecl]
+
+def example_swap : IO Unit := printExample "swap" prog
+
+#eval example_swap
+
+end LeanDev.LLBC.Swap

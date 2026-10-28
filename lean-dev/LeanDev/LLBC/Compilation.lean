@@ -43,6 +43,34 @@ def compileToHLPLProg (prog : Prog) : Prog :=
   prog.map compileToHLPLFunDecl
 
 @[simp]
+theorem compileToHLPLRval_renameVars (ren : Var → Var) (rv : Rval) :
+    compileToHLPLRval (rv.renameVars ren) = (compileToHLPLRval rv).renameVars ren := by
+  cases rv <;> rfl
+
+@[simp]
+theorem compileToHLPLStmt_renameVars (ren : Var → Var) (s : Stmt) :
+    compileToHLPLStmt (s.renameVars ren) = (compileToHLPLStmt s).renameVars ren := by
+  induction s with
+  | skip | ret | panic | brk _ | cont _ | output _ | call _ _ _ => rfl
+  | assign _ _ => simp [compileToHLPLStmt, Stmt.renameVars]
+  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
+    simp [compileToHLPLStmt, Stmt.renameVars, ih₀, ih₁]
+  | loop _ ih => simp [compileToHLPLStmt, Stmt.renameVars, ih]
+
+@[simp]
+theorem compileToHLPLFunDecl_renameVars (ren : Var → Var) (d : FunDecl) :
+    compileToHLPLFunDecl (d.renameVars ren) = (compileToHLPLFunDecl d).renameVars ren := by
+  cases d
+  simp [compileToHLPLFunDecl, FunDecl.renameVars]
+
+@[simp]
+theorem compileToHLPLFunDecl_shiftVars (k : Nat) (d : FunDecl) :
+    compileToHLPLFunDecl (d.shiftVars k) = (compileToHLPLFunDecl d).shiftVars k := by
+  cases k with
+  | zero => rfl
+  | succ k => exact compileToHLPLFunDecl_renameVars (shiftVar (k + 1)) d
+
+@[simp]
 theorem compileToHLPLProg_findFun? (prog : Prog) (f : FunName) :
     (compileToHLPLProg prog).findFun? f = (prog.findFun? f).map compileToHLPLFunDecl := by
   induction prog with

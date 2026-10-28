@@ -195,4 +195,65 @@ theorem diverges_llbcSharp_to_pl_empty
   exact diverges_llbc_to_pl PL.PLHLPLRel.empty hempty_hlpl hempty_llbc
     (.refl LLBC.State.empty) hdiv_llbc
 
+/-! ## End-to-End Symbolic Borrow-Checking Soundness (`BorrowChecks` → `LLBC# → LLBC ↔ PL`, Theorems 4.1 & 4.2) -/
+
+/-- **Theorem 4.1 (`forward_simulation_llbcSharp_to_llbc`, Section 4 of arXiv:2404.02680)**:
+    For any borrow-checked program (`∀ fd ∈ LLBCSharp.compileProg prog, LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) fd`),
+    if `Ω_llbc.isLLBC`, `LLBCSharp.StateRel (LLBCSharp.compileState Ω_llbc) Ω_sharp`, and
+    `LLBCSharp.SymEvalStmt (LLBCSharp.compileProg prog) Ω_sharp (LLBCSharp.compileStmt s) S`,
+    then for every step index `n`, `Ω_llbc ⊢_{llbc} s` either diverges, panics, or terminates
+    in a state `Ω₁_llbc` refining a branch `(compileOutcome r, Ω₁_sharp) ∈ S`. -/
+theorem forward_simulation_llbcSharp_to_llbc
+    {prog : LLBC.Prog} {Ω_llbc : LLBC.State} {Ω_sharp : LLBCSharp.State}
+    {s : LLBC.Stmt} {S : List (LLBCSharp.Outcome × LLBCSharp.State)}
+    (hhyp : LLBCSharp.SimPreservationHyp (LLBCSharp.compileProg prog))
+    (hbc : ∀ fd ∈ LLBCSharp.compileProg prog, LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) fd)
+    (hLLBC : Ω_llbc.isLLBC)
+    (hrel : LLBCSharp.StateRel (LLBCSharp.compileState Ω_llbc) Ω_sharp)
+    (heval : LLBCSharp.SymEvalStmt (LLBCSharp.compileProg prog) Ω_sharp (LLBCSharp.compileStmt s) S)
+    (n : Nat) :
+    LLBC.StepEvalStmt .llbc prog n Ω_llbc s .div ∨
+    (∃ Ω₁_llbc, Ω₁_llbc.isLLBC ∧
+      LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc)) ∨
+    (∃ r Ω₁_llbc Ω₁_sharp,
+      r ≠ .panic ∧
+      Ω₁_llbc.isLLBC ∧
+      LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done r Ω₁_llbc) ∧
+      LLBCSharp.StateRel (LLBCSharp.compileState Ω₁_llbc) Ω₁_sharp ∧
+      (LLBCSharp.compileOutcome r, Ω₁_sharp) ∈ S) :=
+  LLBCSharp.forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hLLBC hrel heval n
+
+/-- **Theorem 4.2 (`backward_simulation_pl_to_llbc_of_borrowChecks`, Section 4 of arXiv:2404.02680)**:
+    For any borrow-checked program (`∀ fd ∈ LLBCSharp.compileProg prog, LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) fd`),
+    related concrete states `PLLLBCRel Ω_pl Ω_llbc`, and a symbolic evaluation certificate
+    `LLBCSharp.SymEvalStmt (LLBCSharp.compileProg prog) Ω_sharp (LLBCSharp.compileStmt s) S`
+    with `LLBCSharp.StateRel (LLBCSharp.compileState Ω_llbc) Ω_sharp`,
+    every `PL` execution `Ω_pl ⊢_{pl} compileLLBCToPLStmt s ⇝^n res_pl` is safe and refines
+    both `LLBC` and `LLBC#`. -/
+theorem backward_simulation_pl_to_llbc_of_borrowChecks
+    {prog : LLBC.Prog} {n : Nat}
+    {Ω_pl : PL.State} {Ω_llbc : LLBC.State} {Ω_sharp : LLBCSharp.State}
+    {s : LLBC.Stmt} {S : List (LLBCSharp.Outcome × LLBCSharp.State)} {res_pl : PL.StepResult}
+    (hhyp : LLBCSharp.SimPreservationHyp (LLBCSharp.compileProg prog))
+    (hbc : ∀ fd ∈ LLBCSharp.compileProg prog, LLBCSharp.BorrowChecks (LLBCSharp.compileProg prog) fd)
+    (hrel_pl : PLLLBCRel Ω_pl Ω_llbc)
+    (hrel_sharp : LLBCSharp.StateRel (LLBCSharp.compileState Ω_llbc) Ω_sharp)
+    (heval_sharp : LLBCSharp.SymEvalStmt (LLBCSharp.compileProg prog) Ω_sharp (LLBCSharp.compileStmt s) S)
+    (heval_pl : PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
+      (PL.compileLLBCToPLStmt s) res_pl) :
+    (res_pl = .div ∧ LLBC.StepEvalStmt .llbc prog n Ω_llbc s .div) ∨
+    (∃ Ω₁_pl Ω₁_llbc,
+      res_pl = .done .panic Ω₁_pl ∧
+      PLLLBCRel Ω₁_pl Ω₁_llbc ∧
+      LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc)) ∨
+    (∃ r Ω₁_pl Ω₁_llbc Ω₁_sharp,
+      r ≠ .panic ∧
+      res_pl = .done (PL.compileOutcome r) Ω₁_pl ∧
+      PLLLBCRel Ω₁_pl Ω₁_llbc ∧
+      LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done r Ω₁_llbc) ∧
+      LLBCSharp.StateRel (LLBCSharp.compileState Ω₁_llbc) Ω₁_sharp ∧
+      (LLBCSharp.compileOutcome r, Ω₁_sharp) ∈ S) :=
+  LLBCSharp.backward_simulation_pl_to_llbc_of_borrowChecks
+    hhyp hbc hrel_pl hrel_sharp heval_sharp heval_pl
+
 end LeanDev

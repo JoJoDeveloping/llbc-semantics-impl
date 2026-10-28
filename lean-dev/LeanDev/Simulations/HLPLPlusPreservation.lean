@@ -208,6 +208,13 @@ theorem StateRel.inDom_of_inDom {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
   simp only [State.inDom, Option.isSome_iff_ne_none, ne_eq, hrel.var_eq_none_iff x] at hdom ⊢
   exact hdom
 
+/-- `StateRel` preserves `State.freshVarShift` since `Ω_l` and `Ω_r` have the same bound program variables. -/
+theorem StateRel.freshVarShift_eq {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r) :
+    Ω_l.freshVarShift = Ω_r.freshVarShift := by
+  apply State.freshVarShift_eq_of_var_dom_iff
+  intro x
+  simp only [Option.isSome_iff_ne_none, ne_eq, hrel.var_eq_none_iff x]
+
 private theorem Val.containsNonPtrLoan_false_of_containsLoan_false {v : Val} {ℓ : Loan}
     (h : v.containsLoan ℓ = Bool.false) :
     v.containsNonPtrLoan ℓ = Bool.false := by
@@ -8927,6 +8934,7 @@ theorem StepEvalStmt.preserves_rel {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {
     | done hrel₃' =>
       obtain ⟨Ω₄_l, hdrop_l, hrel₄⟩ := hdrop.preserves_rel hrel₃'
       obtain ⟨Ω₅_l, hpop_l, hrel₅⟩ := hpop.preserves_rel hrel₄
+      rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l hdrop_l hpop_l
       exact ⟨_, .callRet hfd hargs_l hinit_l hbody_l hdrop_l hpop_l, .done hrel₅⟩
   | callPanic hfd hargs hinit _ ih =>
     obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := hargs.preserves_rel hrel
@@ -8934,6 +8942,7 @@ theorem StepEvalStmt.preserves_rel {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {
     obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hrel₂
     cases hrel₃ with
     | done hrel₃' =>
+      rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
       exact ⟨_, .callPanic hfd hargs_l hinit_l hbody_l, .done hrel₃'⟩
   | callDiv hfd hargs hinit _ ih =>
     obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := hargs.preserves_rel hrel
@@ -8941,6 +8950,7 @@ theorem StepEvalStmt.preserves_rel {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {
     obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hrel₂
     cases hrel₃ with
     | div =>
+      rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
       exact ⟨.div, .callDiv hfd hargs_l hinit_l hbody_l, .div⟩
 
 /-- Statement-level `Eval-LLBC-Preserve-Rel` (Theorem 3.3 of arXiv:2404.02680):

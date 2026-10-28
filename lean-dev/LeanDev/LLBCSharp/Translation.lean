@@ -438,6 +438,168 @@ theorem compileFunDecl_decompileFunDecl (fd : LeanDev.LLBCSharp.FunDecl) :
   cases fd
   simp [compileFunDecl, decompileFunDecl, List.map_map, Function.comp_def]
 
+@[simp]
+theorem compilePlace_renameVars (ren : Var → Var) (p : LeanDev.LLBC.Place) :
+    compilePlace (p.renameVars ren) = (compilePlace p).renameVars ren := by
+  induction p with
+  | var _ _ => rfl
+  | deref _ ih => simp [LeanDev.LLBC.Place.renameVars, Place.renameVars, compilePlace, ih]
+  | proj _ _ ih => simp [LeanDev.LLBC.Place.renameVars, Place.renameVars, compilePlace, ih]
+
+@[simp]
+theorem decompilePlace_renameVars (ren : Var → Var) (p : LeanDev.LLBCSharp.Place) :
+    decompilePlace (p.renameVars ren) = (decompilePlace p).renameVars ren := by
+  induction p with
+  | var _ _ => rfl
+  | deref _ ih => simp [LeanDev.LLBC.Place.renameVars, Place.renameVars, decompilePlace, ih]
+  | proj _ _ ih => simp [LeanDev.LLBC.Place.renameVars, Place.renameVars, decompilePlace, ih]
+
+@[simp]
+theorem compileOperand_renameVars (ren : Var → Var) (op : LeanDev.LLBC.Operand) :
+    compileOperand (op.renameVars ren) = (compileOperand op).renameVars ren := by
+  induction op with
+  | move _ | copy _ | lit _ =>
+    simp [LeanDev.LLBC.Operand.renameVars, Operand.renameVars, compileOperand]
+  | left _ _ ih | right _ _ ih =>
+    simp [LeanDev.LLBC.Operand.renameVars, Operand.renameVars, compileOperand, ih]
+  | pair _ _ ih₀ ih₁ =>
+    simp [LeanDev.LLBC.Operand.renameVars, Operand.renameVars, compileOperand, ih₀, ih₁]
+
+@[simp]
+theorem decompileOperand_renameVars (ren : Var → Var) (op : LeanDev.LLBCSharp.Operand) :
+    decompileOperand (op.renameVars ren) = (decompileOperand op).renameVars ren := by
+  induction op with
+  | move _ | copy _ | lit _ =>
+    simp [LeanDev.LLBC.Operand.renameVars, Operand.renameVars, decompileOperand]
+  | left _ _ ih | right _ _ ih =>
+    simp [LeanDev.LLBC.Operand.renameVars, Operand.renameVars, decompileOperand, ih]
+  | pair _ _ ih₀ ih₁ =>
+    simp [LeanDev.LLBC.Operand.renameVars, Operand.renameVars, decompileOperand, ih₀, ih₁]
+
+@[simp]
+theorem compileRval_renameVars (ren : Var → Var) (rv : LeanDev.LLBC.Rval) :
+    compileRval (rv.renameVars ren) = (compileRval rv).renameVars ren := by
+  cases rv <;> simp [LeanDev.LLBC.Rval.renameVars, Rval.renameVars, compileRval]
+
+@[simp]
+theorem decompileRval_renameVars (ren : Var → Var) (rv : LeanDev.LLBCSharp.Rval) :
+    decompileRval (rv.renameVars ren) = (decompileRval rv).renameVars ren := by
+  cases rv <;> simp [LeanDev.LLBC.Rval.renameVars, Rval.renameVars, decompileRval]
+
+@[simp]
+theorem compileStmt_renameVars (ren : Var → Var) (s : LeanDev.LLBC.Stmt) :
+    compileStmt (s.renameVars ren) = (compileStmt s).renameVars ren := by
+  induction s with
+  | skip | ret | panic | brk _ | cont _ => rfl
+  | assign _ _ | output _ =>
+    simp [LeanDev.LLBC.Stmt.renameVars, Stmt.renameVars, compileStmt]
+  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
+    simp [LeanDev.LLBC.Stmt.renameVars, Stmt.renameVars, compileStmt, ih₀, ih₁]
+  | loop _ ih =>
+    simp [LeanDev.LLBC.Stmt.renameVars, Stmt.renameVars, compileStmt, ih]
+  | call _ _ args =>
+    simp only [LeanDev.LLBC.Stmt.renameVars, Stmt.renameVars, compileStmt,
+      compilePlace_renameVars, List.map_map, Stmt.call.injEq, true_and]
+    congr 1
+    funext op
+    exact compileOperand_renameVars ren op
+
+@[simp]
+theorem decompileStmt_renameVars (ren : Var → Var) (s : LeanDev.LLBCSharp.Stmt) :
+    decompileStmt (s.renameVars ren) = (decompileStmt s).renameVars ren := by
+  induction s with
+  | skip | ret | panic | brk _ | cont _ => rfl
+  | assign _ _ | output _ =>
+    simp [LeanDev.LLBC.Stmt.renameVars, Stmt.renameVars, decompileStmt]
+  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
+    simp [LeanDev.LLBC.Stmt.renameVars, Stmt.renameVars, decompileStmt, ih₀, ih₁]
+  | loop _ ih =>
+    simp [LeanDev.LLBC.Stmt.renameVars, Stmt.renameVars, decompileStmt, ih]
+  | call _ _ args =>
+    simp only [LeanDev.LLBC.Stmt.renameVars, Stmt.renameVars, decompileStmt,
+      decompilePlace_renameVars, List.map_map, LeanDev.LLBC.Stmt.call.injEq, true_and]
+    congr 1
+    funext op
+    exact decompileOperand_renameVars ren op
+
+@[simp]
+theorem compileFunDecl_renameVars (ren : Var → Var) (fd : LeanDev.LLBC.FunDecl) :
+    compileFunDecl (fd.renameVars ren) = (compileFunDecl fd).renameVars ren := by
+  cases fd
+  simp [compileFunDecl, LeanDev.LLBC.FunDecl.renameVars, FunDecl.renameVars,
+    compileVarTy, List.map_map, Function.comp_def]
+
+@[simp]
+theorem decompileFunDecl_renameVars (ren : Var → Var) (fd : LeanDev.LLBCSharp.FunDecl) :
+    decompileFunDecl (fd.renameVars ren) = (decompileFunDecl fd).renameVars ren := by
+  cases fd
+  simp [decompileFunDecl, LeanDev.LLBC.FunDecl.renameVars, FunDecl.renameVars,
+    decompileVarTy, List.map_map, Function.comp_def]
+
+@[simp]
+theorem compileFunDecl_shiftVars (k : Nat) (fd : LeanDev.LLBC.FunDecl) :
+    compileFunDecl (fd.shiftVars k) = (compileFunDecl fd).shiftVars k := by
+  cases k with
+  | zero => rfl
+  | succ k => exact compileFunDecl_renameVars (shiftVar (k + 1)) fd
+
+@[simp]
+theorem decompileFunDecl_shiftVars (k : Nat) (fd : LeanDev.LLBCSharp.FunDecl) :
+    decompileFunDecl (fd.shiftVars k) = (decompileFunDecl fd).shiftVars k := by
+  cases k with
+  | zero => rfl
+  | succ k => exact decompileFunDecl_renameVars (shiftVar (k + 1)) fd
+
+@[simp]
+theorem decompileFunDecl_shiftVars_params (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).params.map decompileVarTy = ((decompileFunDecl fd).shiftVars k).params := by
+  rw [← decompileFunDecl_shiftVars]; rfl
+
+@[simp]
+theorem decompileFunDecl_shiftVars_locals (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).locals.map decompileVarTy = ((decompileFunDecl fd).shiftVars k).locals := by
+  rw [← decompileFunDecl_shiftVars]; rfl
+
+@[simp]
+theorem decompileFunDecl_shiftVars_retVar (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).retVar = ((decompileFunDecl fd).shiftVars k).retVar := by
+  rw [← decompileFunDecl_shiftVars]; rfl
+
+@[simp]
+theorem decompileFunDecl_shiftVars_retTy (k : Nat) (fd : FunDecl) :
+    decompileTy (fd.shiftVars k).retTy = ((decompileFunDecl fd).shiftVars k).retTy := by
+  rw [← decompileFunDecl_shiftVars]; rfl
+
+@[simp]
+theorem decompileFunDecl_shiftVars_body (k : Nat) (fd : FunDecl) :
+    decompileStmt (fd.shiftVars k).body = ((decompileFunDecl fd).shiftVars k).body := by
+  rw [← decompileFunDecl_shiftVars]; rfl
+
+@[simp]
+theorem compileFunDecl_shiftVars_params (k : Nat) (fd : LeanDev.LLBC.FunDecl) :
+    (fd.shiftVars k).params.map compileVarTy = ((compileFunDecl fd).shiftVars k).params := by
+  rw [← compileFunDecl_shiftVars]; rfl
+
+@[simp]
+theorem compileFunDecl_shiftVars_locals (k : Nat) (fd : LeanDev.LLBC.FunDecl) :
+    (fd.shiftVars k).locals.map compileVarTy = ((compileFunDecl fd).shiftVars k).locals := by
+  rw [← compileFunDecl_shiftVars]; rfl
+
+@[simp]
+theorem compileFunDecl_shiftVars_retVar (k : Nat) (fd : LeanDev.LLBC.FunDecl) :
+    (fd.shiftVars k).retVar = ((compileFunDecl fd).shiftVars k).retVar := by
+  rw [← compileFunDecl_shiftVars]; rfl
+
+@[simp]
+theorem compileFunDecl_shiftVars_retTy (k : Nat) (fd : LeanDev.LLBC.FunDecl) :
+    compileTy (fd.shiftVars k).retTy = ((compileFunDecl fd).shiftVars k).retTy := by
+  rw [← compileFunDecl_shiftVars]; rfl
+
+@[simp]
+theorem compileFunDecl_shiftVars_body (k : Nat) (fd : LeanDev.LLBC.FunDecl) :
+    compileStmt (fd.shiftVars k).body = ((compileFunDecl fd).shiftVars k).body := by
+  rw [← compileFunDecl_shiftVars]; rfl
+
 /-- Compile an `LLBC` program (`List FunDecl`) to an `LLBC#` program (for borrow checking). -/
 def compileProg (prog : LeanDev.LLBC.Prog) : LeanDev.LLBCSharp.Prog :=
   prog.map compileFunDecl
@@ -566,7 +728,7 @@ def untranslateVal : LeanDev.LLBCSharp.Val → Option LeanDev.LLBC.Val
   | .loanShr ℓ v => (untranslateVal v).map (.loanShr ℓ)
   | .borrowShr ℓ => some (.borrowShr ℓ)
   | .borrowRes ℓ => some (.borrowRes ℓ)
-  | .sym _ _ | .ignored => none
+  | .sym _ _ | .ignored _ => none
 
 /-- Total compilation of an `LLBC` value to `LLBCSharp.Val` (coincides with `translateVal` on `isLLBC` values). -/
 def compileVal : LeanDev.LLBC.Val → LeanDev.LLBCSharp.Val
@@ -595,14 +757,14 @@ def decompileVal : LeanDev.LLBCSharp.Val → LeanDev.LLBC.Val
   | .borrowShr ℓ => .borrowShr ℓ
   | .borrowRes ℓ => .borrowRes ℓ
   | .sym _ τ => .bot (decompileTy τ)
-  | .ignored => .bot
+  | .ignored τ => .bot (decompileTy τ)
 
 @[simp]
 theorem decompileVal_sizeof (v : LeanDev.LLBCSharp.Val) :
     (decompileVal v).sizeof = v.sizeof := by
   induction v with
-  | lit _ | borrowMut _ _ | borrowShr _ | borrowRes _ | ignored => rfl
-  | bot _ | loanMut _ _ | sym _ _ => simp [decompileVal, Val.sizeof, LeanDev.LLBC.Val.sizeof]
+  | lit _ | borrowMut _ _ | borrowShr _ | borrowRes _ => rfl
+  | bot _ | loanMut _ _ | sym _ _ | ignored _ => simp [decompileVal, Val.sizeof, LeanDev.LLBC.Val.sizeof]
   | left _ _ ih | right _ _ ih => simp [decompileVal, Val.sizeof, LeanDev.LLBC.Val.sizeof, ih]
   | pair _ _ ih₀ ih₁ => simp [decompileVal, Val.sizeof, LeanDev.LLBC.Val.sizeof, ih₀, ih₁]
   | loanShr _ _ ih => simpa [decompileVal, Val.sizeof, LeanDev.LLBC.Val.sizeof] using ih
@@ -636,7 +798,7 @@ theorem compileVal_isConcrete (v : LeanDev.LLBC.Val) :
 theorem decompileVal_isLLBC (v : LeanDev.LLBCSharp.Val) :
     (decompileVal v).isLLBC = Bool.true := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored => rfl
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ => rfl
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [decompileVal, LeanDev.LLBC.Val.isLLBC] using ih
   | pair _ _ ih₀ ih₁ =>
@@ -667,7 +829,7 @@ theorem compileVal_decompileVal_of_isConcrete {v : LeanDev.LLBCSharp.Val} (hv : 
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isConcrete] at hv
     simp [compileVal, decompileVal, ih₀ hv.1, ih₁ hv.2]
-  | sym _ _ | ignored =>
+  | sym _ _ | ignored _ =>
     simp [Val.isConcrete] at hv
 
 theorem translateVal_eq_some_of_isLLBC {v : LeanDev.LLBC.Val} (hv : v.isLLBC = Bool.true) :
@@ -693,7 +855,7 @@ theorem untranslateVal_eq_some_of_isConcrete {v : LeanDev.LLBCSharp.Val} (hv : v
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isConcrete] at hv
     simp [untranslateVal, decompileVal, ih₀ hv.1, ih₁ hv.2]
-  | sym _ _ | ignored =>
+  | sym _ _ | ignored _ =>
     simp [Val.isConcrete] at hv
 
 theorem untranslateVal_translateVal {v : LeanDev.LLBC.Val} {w : LeanDev.LLBCSharp.Val}
@@ -733,7 +895,7 @@ theorem translateVal_untranslateVal {v : LeanDev.LLBCSharp.Val} {w : LeanDev.LLB
     rename_i w₀ w₁ hw₀ hw₁
     cases h
     simp [translateVal, ih₀ hw₀, ih₁ hw₁]
-  | sym _ _ | ignored =>
+  | sym _ _ | ignored _ =>
     simp [untranslateVal] at h
 
 /-! ### Preservation of Value Predicates Across `compileVal` and `decompileVal` -/
@@ -1132,6 +1294,32 @@ theorem decompileState_erase (Ω : LeanDev.LLBCSharp.State) (id : LeanDev.LLBCSh
 theorem compileState_inDom (Ω : LeanDev.LLBC.State) (x : Var) :
     (compileState Ω).inDom x ↔ Ω.inDom x := by
   simp [State.inDom, LeanDev.LLBC.State.inDom, decompileIdent]
+
+@[simp]
+theorem compileState_freshVarShift (Ω : LeanDev.LLBC.State) :
+    (compileState Ω).freshVarShift = Ω.freshVarShift := by
+  apply Nat.le_antisymm
+  · rw [State.freshVarShift_le_iff]
+    intro x hx
+    simp only [compileState_apply, decompileIdent, Option.isSome_map] at hx
+    exact (LeanDev.LLBC.State.freshVarShift_le_iff Ω Ω.freshVarShift).mp (Nat.le_refl _) x hx
+  · rw [LeanDev.LLBC.State.freshVarShift_le_iff]
+    intro x hx
+    apply (State.freshVarShift_le_iff (compileState Ω) (compileState Ω).freshVarShift).mp (Nat.le_refl _) x
+    simpa [compileState_apply, decompileIdent] using hx
+
+@[simp]
+theorem decompileState_freshVarShift (Ω : LeanDev.LLBCSharp.State) :
+    (decompileState Ω).freshVarShift = Ω.freshVarShift := by
+  apply Nat.le_antisymm
+  · rw [LeanDev.LLBC.State.freshVarShift_le_iff]
+    intro x hx
+    simp only [decompileState_apply, compileIdent, Option.isSome_map] at hx
+    exact (State.freshVarShift_le_iff Ω Ω.freshVarShift).mp (Nat.le_refl _) x hx
+  · rw [State.freshVarShift_le_iff]
+    intro x hx
+    apply (LeanDev.LLBC.State.freshVarShift_le_iff (decompileState Ω) (decompileState Ω).freshVarShift).mp (Nat.le_refl _) x
+    simpa [decompileState_apply, compileIdent] using hx
 
 theorem compileState_containsLoan_iff_of_isLLBC {Ω : LeanDev.LLBC.State} (hΩ : Ω.isLLBC) (ℓ : Loan) :
     (compileState Ω).containsLoan ℓ ↔ Ω.containsLoan ℓ := by
@@ -1960,7 +2148,7 @@ theorem Reorg.to_llbc {Ω : LeanDev.LLBC.State} {Ω_s' : State}
     ∃ Ω', Ω'.isLLBC ∧ Ω_s' = compileState Ω' ∧ LeanDev.LLBC.Reorg .llbc Ω Ω' := by
   generalize hS : compileState Ω = S at hreorg
   induction hreorg generalizing Ω with
-  | @endMutBorrow _ S₁ S' h_loan h_bor ℓ τ v hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize =>
+  | @endMutBorrow _ S₁ S' h_loan h_bor ℓ τ v hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs =>
     subst hS
     have hloanNotAbs : h_loan.insideAbs = Bool.false :=
       State.lookup_insideAbs_false_of_abs_nil rfl hloan
@@ -2078,8 +2266,7 @@ theorem Reorg.to_llbc {Ω : LeanDev.LLBC.State} {Ω_s' : State}
     exact ⟨Ω', hΩ', rfl,
       .activateReserved (Or.inl rfl) hloan_llbc hbor_llbc hvalid_llbc hnotInShr_llbc
         hclear₁_llbc hclear₂_llbc hnoLoan_llbc hupd₁_llbc hupd₂_llbc hsize_llbc⟩
-  | expandPair hm | expandSumLeft hm | expandSumRight hm | expandBoolTrue hm
-  | expandBoolFalse hm | expandMutBorrow hm | expandSharedBorrow hm | endAbstraction hm =>
+  | expandPair hm | endAbstraction hm =>
     simp at hm
   | seq _ _ ih₁ ih₂ =>
     subst hS
@@ -2114,7 +2301,8 @@ theorem Reorg.of_llbc {Ω Ω' : LeanDev.LLBC.State}
     have hΩ' := update_isLLBC_aux hΩ₁ hv_isLLBC hupd₂
     have hsize' : (compileVal v).sizeof = (compileTy τ).sizeof := by
       simpa [compileVal_sizeof_of_isLLBC hv_isLLBC] using hsize
-    exact ⟨hΩ', .endMutBorrow hloan' hbor' hnotInBor' hborNotAbs hvalid' hupd₁' hupd₂' hsize'⟩
+    exact ⟨hΩ', .endMutBorrow hloan' hbor' hnotInBor' hborNotAbs hvalid' hupd₁' hupd₂' hsize'
+      (by rw [hloanNotAbs]; intro h; contradiction)⟩
   | @endSharedReservedBorrow Ω₀ Ω' h h_loan ℓ v v' _ hlook hv hnotInBor hloan hupd =>
     obtain ⟨h', hnotInAbs, hdec, hlook'⟩ := lookup_translateHole_of_isLLBC hΩ hlook
     obtain ⟨h_loan', _, _, hloan'⟩ := lookup_translateHole_of_isLLBC hΩ hloan
@@ -2595,8 +2783,11 @@ theorem StepEvalStmt.to_llbc {prog : Prog} {n : Nat} {Ω : LeanDev.LLBC.State} {
       cases r₀ <;> simp [compileOutcome] at hr
       have hΩ₃ := hdone_body .ret Ω₃ rfl
       obtain ⟨Ω₄, hΩ₄, rfl, hdrop_llbc⟩ := hdrop.to_llbc hΩ₃
-      rw [List.map_append] at hdrop_llbc
       obtain ⟨Ω₅, hΩ₅, rfl, hpop_llbc⟩ := hpop.to_llbc hΩ₄
+      simp only [compileState_freshVarShift, List.map_append, List.map_cons,
+        decompileVarTy, decompileFunDecl_shiftVars_params, decompileFunDecl_shiftVars_locals,
+        decompileFunDecl_shiftVars_retVar, decompileFunDecl_shiftVars_retTy,
+        decompileFunDecl_shiftVars_body] at hargs_llbc hinit_llbc hbody_llbc hdrop_llbc hpop_llbc
       exact ⟨.done .unit Ω₅, (by intro _ _ h; cases h; exact hΩ₅), rfl,
         .callRet hfd_llbc hargs_llbc hinit_llbc hbody_llbc hdrop_llbc hpop_llbc⟩
   | callPanic hfd hargs hinit _ ih =>
@@ -2612,6 +2803,10 @@ theorem StepEvalStmt.to_llbc {prog : Prog} {n : Nat} {Ω : LeanDev.LLBC.State} {
       rcases hres_eq with ⟨hr, rfl⟩
       cases r₀ <;> simp [compileOutcome] at hr
       have hΩ₃ := hdone_body .panic Ω₃ rfl
+      simp only [compileState_freshVarShift, List.map_cons,
+        decompileVarTy, decompileFunDecl_shiftVars_params, decompileFunDecl_shiftVars_locals,
+        decompileFunDecl_shiftVars_retVar, decompileFunDecl_shiftVars_retTy,
+        decompileFunDecl_shiftVars_body] at hargs_llbc hinit_llbc hbody_llbc
       exact ⟨.done .panic Ω₃, (by intro _ _ h; cases h; exact hΩ₃), rfl,
         .callPanic hfd_llbc hargs_llbc hinit_llbc hbody_llbc⟩
   | callDiv hfd hargs hinit _ ih =>
@@ -2621,6 +2816,10 @@ theorem StepEvalStmt.to_llbc {prog : Prog} {n : Nat} {Ω : LeanDev.LLBC.State} {
     obtain ⟨Ω₂, hΩ₂, rfl, hinit_llbc⟩ := hinit.to_llbc hΩ₁
     obtain ⟨res_body, _, hres_eq, hbody_llbc⟩ := ih hΩ₂ rfl
     cases res_body <;> simp [compileStepResult] at hres_eq
+    simp only [compileState_freshVarShift, List.map_cons,
+      decompileVarTy, decompileFunDecl_shiftVars_params, decompileFunDecl_shiftVars_locals,
+      decompileFunDecl_shiftVars_retVar, decompileFunDecl_shiftVars_retTy,
+      decompileFunDecl_shiftVars_body] at hargs_llbc hinit_llbc hbody_llbc
     exact ⟨.div, (by intro _ _ h; cases h), rfl,
       .callDiv hfd_llbc hargs_llbc hinit_llbc hbody_llbc⟩
 
@@ -2734,8 +2933,11 @@ theorem StepEvalStmt.of_llbc {prog : LeanDev.LLBC.Prog} {n : Nat} {Ω : LeanDev.
     obtain ⟨hdone_body, hbody'⟩ := ih hΩ₂
     have hΩ₃ := hdone_body .ret _ rfl
     obtain ⟨hΩ₄, hdrop'⟩ := DropVars.of_llbc hΩ₃ hdrop
-    rw [List.map_append] at hdrop'
     obtain ⟨hΩ₅, hpop'⟩ := PopReturn.of_llbc hΩ₄ hpop
+    simp only [← compileState_freshVarShift, List.map_append, List.map_cons,
+      compileVarTy, compileFunDecl_shiftVars_params, compileFunDecl_shiftVars_locals,
+      compileFunDecl_shiftVars_retVar, compileFunDecl_shiftVars_retTy,
+      compileFunDecl_shiftVars_body] at hargs' hinit' hbody' hdrop' hpop'
     exact ⟨(by intro _ _ h; cases h; exact hΩ₅), .callRet hfd' hargs' hinit' hbody' hdrop' hpop'⟩
   | callPanic hfd hargs hinit _ ih =>
     have hfd' := (compileProg_findFun? prog _).trans (congrArg (Option.map compileFunDecl) hfd)
@@ -2743,12 +2945,20 @@ theorem StepEvalStmt.of_llbc {prog : LeanDev.LLBC.Prog} {n : Nat} {Ω : LeanDev.
     obtain ⟨hΩ₂, hinit'⟩ := InitVars.of_llbc hΩ₁ hinit
     obtain ⟨hdone_body, hbody'⟩ := ih hΩ₂
     have hΩ₃ := hdone_body .panic _ rfl
+    simp only [← compileState_freshVarShift, List.map_cons,
+      compileVarTy, compileFunDecl_shiftVars_params, compileFunDecl_shiftVars_locals,
+      compileFunDecl_shiftVars_retVar, compileFunDecl_shiftVars_retTy,
+      compileFunDecl_shiftVars_body] at hargs' hinit' hbody'
     exact ⟨(by intro _ _ h; cases h; exact hΩ₃), .callPanic hfd' hargs' hinit' hbody'⟩
   | callDiv hfd hargs hinit _ ih =>
     have hfd' := (compileProg_findFun? prog _).trans (congrArg (Option.map compileFunDecl) hfd)
     obtain ⟨hΩ₁, hargs'⟩ := PassArgs.of_llbc hΩ hargs
     obtain ⟨hΩ₂, hinit'⟩ := InitVars.of_llbc hΩ₁ hinit
     obtain ⟨_, hbody'⟩ := ih hΩ₂
+    simp only [← compileState_freshVarShift, List.map_cons,
+      compileVarTy, compileFunDecl_shiftVars_params, compileFunDecl_shiftVars_locals,
+      compileFunDecl_shiftVars_retVar, compileFunDecl_shiftVars_retTy,
+      compileFunDecl_shiftVars_body] at hargs' hinit' hbody'
     exact ⟨(by intro _ _ h; cases h), .callDiv hfd' hargs' hinit' hbody'⟩
 
 /-- Full equivalence of terminating step-indexed evaluations between `LeanDev.LLBC` and `LeanDev.LLBCSharp`. -/

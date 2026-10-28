@@ -252,6 +252,181 @@ abbrev Prog := List FunDecl
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
 
+/-! ## Call-Site Variable Renaming (`shiftVar`, `renameVars`, `shiftVars`) -/
+
+/-- Shift a program variable name `x` by prepending `k` copies of `'$'`. -/
+def shiftVar (k : Nat) (x : Var) : Var :=
+  match k with
+  | 0 => x
+  | k + 1 => String.ofList (List.replicate (k + 1) '$' ++ x.toList)
+
+@[simp]
+theorem shiftVar_zero (x : Var) : shiftVar 0 x = x := rfl
+
+@[simp]
+theorem shiftVar_toList (k : Nat) (x : Var) :
+    (shiftVar k x).toList = List.replicate k '$' ++ x.toList := by
+  cases k <;> simp [shiftVar]
+
+@[simp]
+theorem shiftVar_length (k : Nat) (x : Var) :
+    (shiftVar k x).toList.length = k + x.toList.length := by
+  rw [shiftVar_toList, List.length_append, List.length_replicate]
+
+theorem shiftVar_inj (k : Nat) {x y : Var} :
+    shiftVar k x = shiftVar k y ↔ x = y := by
+  constructor
+  · intro h
+    have hlist : (shiftVar k x).toList = (shiftVar k y).toList := congrArg String.toList h
+    rw [shiftVar_toList, shiftVar_toList, List.append_cancel_left_eq] at hlist
+    exact String.ext_iff.mpr hlist
+  · intro h; subst h; rfl
+
+/-- Rename program variables in a `Place`. -/
+def Place.renameVars (ren : Var → Var) : Place → Place
+  | .var x τ => .var (ren x) τ
+  | .deref p => .deref (p.renameVars ren)
+  | .proj p f => .proj (p.renameVars ren) f
+
+@[simp]
+theorem Place.ty_renameVars (ren : Var → Var) (p : Place) :
+    (p.renameVars ren).ty = p.ty := by
+  induction p with
+  | var _ _ => rfl
+  | deref _ ih | proj _ _ ih => simp [Place.renameVars, Place.ty, ih]
+
+@[simp]
+theorem Place.renameVars_id (p : Place) :
+    p.renameVars (fun x => x) = p := by
+  induction p with
+  | var _ _ => rfl
+  | deref _ ih | proj _ _ ih => simp [Place.renameVars, ih]
+
+/-- Rename program variables in an `Operand`. -/
+def Operand.renameVars (ren : Var → Var) : Operand → Operand
+  | .move p => .move (p.renameVars ren)
+  | .copy p => .copy (p.renameVars ren)
+  | .lit l => .lit l
+  | .left op τ₁ => .left (op.renameVars ren) τ₁
+  | .right op τ₀ => .right (op.renameVars ren) τ₀
+  | .pair op₀ op₁ => .pair (op₀.renameVars ren) (op₁.renameVars ren)
+
+@[simp]
+theorem Operand.renameVars_id (op : Operand) :
+    op.renameVars (fun x => x) = op := by
+  induction op with
+  | move _ | copy _ | lit _ => simp [Operand.renameVars]
+  | left _ _ ih | right _ _ ih => simp [Operand.renameVars, ih]
+  | pair _ _ ih₀ ih₁ => simp [Operand.renameVars, ih₀, ih₁]
+
+/-- Rename program variables in an `Rval`. -/
+def Rval.renameVars (ren : Var → Var) : Rval → Rval
+  | .op o => .op (o.renameVars ren)
+  | .unop uop o => .unop uop (o.renameVars ren)
+  | .binop bop o₀ o₁ => .binop bop (o₀.renameVars ren) (o₁.renameVars ren)
+  | .mutBorrow p => .mutBorrow (p.renameVars ren)
+  | .sharedBorrow p => .sharedBorrow (p.renameVars ren)
+  | .reservedBorrow p => .reservedBorrow (p.renameVars ren)
+  | .rawPtr p => .rawPtr (p.renameVars ren)
+
+@[simp]
+theorem Rval.renameVars_id (rv : Rval) :
+    rv.renameVars (fun x => x) = rv := by
+  cases rv <;> simp [Rval.renameVars]
+
+/-- Rename program variables in a `Stmt`. -/
+def Stmt.renameVars (ren : Var → Var) : Stmt → Stmt
+  | .skip => .skip
+  | .seq s₀ s₁ => .seq (s₀.renameVars ren) (s₁.renameVars ren)
+  | .assign p rv => .assign (p.renameVars ren) (rv.renameVars ren)
+  | .ite cond s₀ s₁ => .ite (cond.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
+  | .matchSum p s₀ s₁ => .matchSum (p.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
+  | .output p => .output (p.renameVars ren)
+  | .ret => .ret
+  | .panic => .panic
+  | .loop s => .loop (s.renameVars ren)
+  | .brk i => .brk i
+  | .cont i => .cont i
+  | .call dest fnName args =>
+    .call (dest.renameVars ren) fnName (args.map (Operand.renameVars ren))
+
+@[simp]
+theorem Stmt.renameVars_id (s : Stmt) :
+    s.renameVars (fun x => x) = s := by
+  induction s with
+  | skip | ret | panic | brk _ | cont _ => rfl
+  | assign _ _ | output _ => simp [Stmt.renameVars]
+  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
+    simp [Stmt.renameVars, ih₀, ih₁]
+  | loop _ ih => simp [Stmt.renameVars, ih]
+  | call _ _ args =>
+    simp only [Stmt.renameVars, Place.renameVars_id, call.injEq, true_and]
+    induction args with
+    | nil => rfl
+    | cons a as ih => simp [ih]
+
+/-- Rename all declared variables (`params`, `locals`, `retVar`) and body occurrences in `fd`. -/
+def FunDecl.renameVars (ren : Var → Var) (fd : FunDecl) : FunDecl :=
+  { fd with
+    params := fd.params.map (fun (x, τ) => (ren x, τ))
+    locals := fd.locals.map (fun (x, τ) => (ren x, τ))
+    retVar := ren fd.retVar
+    body := fd.body.renameVars ren }
+
+@[simp]
+theorem FunDecl.renameVars_id (fd : FunDecl) :
+    fd.renameVars (fun x => x) = fd := by
+  cases fd
+  simp [FunDecl.renameVars]
+
+/-- Shift all variables in `fd` by `k` (identity when `k = 0`). -/
+def FunDecl.shiftVars (k : Nat) (fd : FunDecl) : FunDecl :=
+  match k with
+  | 0 => fd
+  | k + 1 => fd.renameVars (shiftVar (k + 1))
+
+@[simp]
+theorem FunDecl.shiftVars_zero (fd : FunDecl) : fd.shiftVars 0 = fd := rfl
+
+theorem FunDecl.shiftVars_eq_renameVars (k : Nat) (fd : FunDecl) :
+    fd.shiftVars k = fd.renameVars (shiftVar k) := by
+  cases k with
+  | zero => exact (FunDecl.renameVars_id fd).symm
+  | succ k => rfl
+
+@[simp] theorem FunDecl.shiftVars_name (k : Nat) (fd : FunDecl) : (fd.shiftVars k).name = fd.name := by
+  cases k <;> rfl
+@[simp] theorem FunDecl.shiftVars_regions (k : Nat) (fd : FunDecl) : (fd.shiftVars k).regions = fd.regions := by
+  cases k <;> rfl
+@[simp] theorem FunDecl.shiftVars_retTy (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retTy = fd.retTy := by
+  cases k <;> rfl
+@[simp] theorem FunDecl.shiftVars_retVar (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retVar = shiftVar k fd.retVar := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+@[simp] theorem FunDecl.shiftVars_params (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).params = fd.params.map (fun (x, τ) => (shiftVar k x, τ)) := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+@[simp] theorem FunDecl.shiftVars_locals (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).locals = fd.locals.map (fun (x, τ) => (shiftVar k x, τ)) := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+@[simp] theorem FunDecl.shiftVars_body (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).body = fd.body.renameVars (shiftVar k) := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+
+@[simp]
+theorem FunDecl.shiftVars_params_length (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).params.length = fd.params.length := by
+  simp [FunDecl.shiftVars_params]
+
+@[simp]
+theorem FunDecl.shiftVars_params_snd (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).params.map Prod.snd = fd.params.map Prod.snd := by
+  simp [FunDecl.shiftVars_params, List.map_map]
+
+@[simp]
+theorem FunDecl.shiftVars_locals_snd (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).locals.map Prod.snd = fd.locals.map Prod.snd := by
+  simp [FunDecl.shiftVars_locals, List.map_map]
+
 /-- Statement evaluation outcomes (`r ::= () | return | panic | break i | continue i`). -/
 inductive Outcome where
   | unit
@@ -278,7 +453,7 @@ inductive Val where
   | borrowShr (ℓ : Loan)
   | borrowRes (ℓ : Loan)
   | sym (σ : SymId) (τ : Ty)
-  | ignored
+  | ignored (τ : Ty := .int)
   deriving DecidableEq, Repr, Inhabited
 
 @[match_pattern] abbrev Val.true : Val := .lit (.bool Bool.true)
@@ -290,8 +465,8 @@ namespace Val
 
 /-- Size of a runtime or symbolic value in low-level `PL` memory cells (`sizeof` in Figure 31 of arXiv:2404.02680). -/
 def sizeof : Val → Nat
-  | .lit _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .ignored => 1
-  | .bot τ | .loanMut _ τ | .sym _ τ => τ.sizeof
+  | .lit _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ => 1
+  | .bot τ | .loanMut _ τ | .sym _ τ | .ignored τ => τ.sizeof
   | .pair v₀ v₁ => v₀.sizeof + v₁.sizeof
   | .left v τ₁ => 1 + max v.sizeof τ₁.sizeof
   | .right v τ₀ => 1 + max τ₀.sizeof v.sizeof
@@ -299,8 +474,8 @@ def sizeof : Val → Nat
 
 theorem sizeof_pos (v : Val) : 1 ≤ v.sizeof := by
   induction v with
-  | lit _ | borrowMut _ _ | borrowShr _ | borrowRes _ | ignored => simp [sizeof]
-  | bot τ | loanMut _ τ | sym _ τ => exact τ.sizeof_pos
+  | lit _ | borrowMut _ _ | borrowShr _ | borrowRes _ => simp [sizeof]
+  | bot τ | loanMut _ τ | sym _ τ | ignored τ => exact τ.sizeof_pos
   | pair v₀ v₁ ih₀ ih₁ => simp only [sizeof]; omega
   | left v τ₁ _ | right v τ₀ _ => simp only [sizeof]; omega
   | loanShr _ v ih => exact ih
@@ -310,18 +485,18 @@ def isConcrete : Val → Bool
   | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.isConcrete
   | .pair v₀ v₁ => v₀.isConcrete && v₁.isConcrete
-  | .sym _ _ | .ignored => Bool.false
+  | .sym _ _ | .ignored _ => Bool.false
 
 /-- Environment value: contains no `ignored` placeholder `_` (which only occurs in abstractions). -/
 def isEnvVal : Val → Bool
   | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.isEnvVal
   | .pair v₀ v₁ => v₀.isEnvVal && v₁.isEnvVal
-  | .ignored => Bool.false
+  | .ignored _ => Bool.false
 
 /-- `⊥, loan^{s,m}, borrow^r ∉ v`: condition for `E-Move` and `E-MutBorrow`. -/
 def canTakeMutBor : Val → Bool
-  | .bot _ | .loanMut _ _ | .loanShr _ _ | .borrowRes _ | .ignored => Bool.false
+  | .bot _ | .loanMut _ _ | .loanShr _ _ | .borrowRes _ | .ignored _ => Bool.false
   | .lit _ | .borrowShr _ | .sym _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v => v.canTakeMutBor
   | .pair v₀ v₁ => v₀.canTakeMutBor && v₁.canTakeMutBor
@@ -331,14 +506,14 @@ abbrev canMove : Val → Bool := canTakeMutBor
 
 /-- `⊥, loan^m, borrow^r ∉ v`: condition for `E-SharedBorrow` and `E-ReservedBorrow`. -/
 def canTakeImmBor : Val → Bool
-  | .bot _ | .loanMut _ _ | .borrowRes _ | .ignored => Bool.false
+  | .bot _ | .loanMut _ _ | .borrowRes _ | .ignored _ => Bool.false
   | .lit _ | .borrowShr _ | .sym _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.canTakeImmBor
   | .pair v₀ v₁ => v₀.canTakeImmBor && v₁.canTakeImmBor
 
 /-- `loan^{s,m}, borrow^r ∉ v`: condition for `Reorg-End-MutBorrow` and `Reorg-Activate-Reserved`. -/
 def canEndMutBor : Val → Bool
-  | .loanMut _ _ | .loanShr _ _ | .borrowRes _ | .ignored => Bool.false
+  | .loanMut _ _ | .loanShr _ _ | .borrowRes _ | .ignored _ => Bool.false
   | .lit _ | .bot _ | .borrowShr _ | .sym _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v => v.canEndMutBor
   | .pair v₀ v₁ => v₀.canEndMutBor && v₁.canEndMutBor
@@ -349,7 +524,7 @@ def hasOuterLoan : Val → Bool
   | .loanMut _ _ | .loanShr _ _ => Bool.true
   | .left v _ | .right v _ => v.hasOuterLoan
   | .pair v₀ v₁ => v₀.hasOuterLoan || v₁.hasOuterLoan
-  | .lit _ | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored => Bool.false
+  | .lit _ | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => Bool.false
 
 /-- Condition for overwriting `v_p` in `E-Assign` (`¬ v_p.hasOuterLoan`). -/
 def canOverwriteInAssign (v : Val) : Bool :=
@@ -357,21 +532,21 @@ def canOverwriteInAssign (v : Val) : Bool :=
 
 /-- `no borrows, loans ∈ v` (used in `Reorg-End-Abstraction`, `ToAbs-Empty`, `Le-Abs-ClearValue`). -/
 def hasNoLoansOrBorrows : Val → Bool
-  | .lit _ | .bot _ | .sym _ _ | .ignored => Bool.true
+  | .lit _ | .bot _ | .sym _ _ | .ignored _ => Bool.true
   | .left v _ | .right v _ => v.hasNoLoansOrBorrows
   | .pair v₀ v₁ => v₀.hasNoLoansOrBorrows && v₁.hasNoLoansOrBorrows
   | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ => Bool.false
 
 /-- `no borrows ∈ v` (used in `ProjInput-Mut`, Figure 41). -/
 def hasNoBorrows : Val → Bool
-  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored => Bool.true
+  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => Bool.true
   | .left v _ | .right v _ | .loanShr _ v => v.hasNoBorrows
   | .pair v₀ v₁ => v₀.hasNoBorrows && v₁.hasNoBorrows
   | .borrowMut _ _ | .borrowShr _ | .borrowRes _ => Bool.false
 
 /-- `no borrows, ⊥ ∈ v` (used in `ToAbs-MutBorrow`, Figure 38). -/
 def hasNoBorrowsOrBot : Val → Bool
-  | .lit _ | .loanMut _ _ | .sym _ _ | .ignored => Bool.true
+  | .lit _ | .loanMut _ _ | .sym _ _ | .ignored _ => Bool.true
   | .left v _ | .right v _ | .loanShr _ v => v.hasNoBorrowsOrBot
   | .pair v₀ v₁ => v₀.hasNoBorrowsOrBot && v₁.hasNoBorrowsOrBot
   | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ => Bool.false
@@ -382,18 +557,88 @@ def isPlainVal : Val → Bool
   | .lit _ | .sym _ _ => Bool.true
   | .left v _ | .right v _ => v.isPlainVal
   | .pair v₀ v₁ => v₀.isPlainVal && v₁.isPlainVal
-  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ | .ignored => Bool.false
+  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ | .ignored _ => Bool.false
+
+/-- Canonical runtime/symbolic type of a value `v`. -/
+def ty : Val → Ty
+  | .lit (.int _) => .int
+  | .lit (.bool _) => .bool
+  | .lit .unit => .unit
+  | .left v τ₁ => .sum v.ty τ₁
+  | .right v τ₀ => .sum τ₀ v.ty
+  | .pair v₀ v₁ => .pair v₀.ty v₁.ty
+  | .bot τ | .loanMut _ τ | .sym _ τ | .ignored τ => τ
+  | .borrowMut _ v => .refMut 0 v.ty
+  | .loanShr _ v => v.ty
+  | .borrowShr _ | .borrowRes _ => .ref 0 .unit
+
+@[simp]
+theorem sizeof_ty (v : Val) : v.ty.sizeof = v.sizeof := by
+  induction v with
+  | lit l => cases l <;> rfl
+  | left v τ₁ ih => simp [ty, Ty.sizeof, sizeof, ih]
+  | right v τ₀ ih => simp [ty, Ty.sizeof, sizeof, ih]
+  | pair v₀ v₁ ih₀ ih₁ => simp [ty, Ty.sizeof, sizeof, ih₀, ih₁]
+  | bot _ | loanMut _ _ | sym _ _ | ignored _ | borrowMut _ _ | borrowShr _ | borrowRes _ => rfl
+  | loanShr _ _ ih => exact ih
+
+/-- Whether `v` is a plain value (`borrow^{s,m,r}, loan^{s,m}, ⊥ ∉ v`) of type `τ` (`v : τ` in
+    `Le-ToSymbolic`, `Le-Reborrow-SharedLoan`, `Le-Reborrow-SharedBorrow`, Figures 8 & 37). -/
+def hasPlainTy : Val → Ty → Bool
+  | .lit (.int _), .int => Bool.true
+  | .lit (.bool _), .bool => Bool.true
+  | .lit .unit, .unit => Bool.true
+  | .left v τ₁', .sum τ₀ τ₁ => (τ₁' == τ₁) && v.hasPlainTy τ₀
+  | .right v τ₀', .sum τ₀ τ₁ => (τ₀' == τ₀) && v.hasPlainTy τ₁
+  | .pair v₀ v₁, .pair τ₀ τ₁ => v₀.hasPlainTy τ₀ && v₁.hasPlainTy τ₁
+  | .sym _ τ', τ => τ' == τ
+  | _, _ => Bool.false
+
+theorem hasPlainTy_iff {v : Val} {τ : Ty} :
+    v.hasPlainTy τ = Bool.true ↔ v.isPlainVal = Bool.true ∧ v.ty = τ := by
+  induction v generalizing τ with
+  | lit l =>
+    cases l <;> cases τ <;> simp [hasPlainTy, isPlainVal, ty]
+  | left v τ₁' ih =>
+    cases τ <;> simp [hasPlainTy, isPlainVal, ty, ih]
+    exact ⟨fun ⟨h₁, h₂, h₃⟩ => ⟨h₂, h₃, h₁⟩, fun ⟨h₁, h₂, h₃⟩ => ⟨h₃, h₁, h₂⟩⟩
+  | right v τ₀' ih =>
+    cases τ <;> simp [hasPlainTy, isPlainVal, ty, ih]
+    exact ⟨fun ⟨h₁, h₂, h₃⟩ => ⟨h₂, h₁, h₃⟩, fun ⟨h₁, h₂, h₃⟩ => ⟨h₂, h₁, h₃⟩⟩
+  | pair v₀ v₁ ih₀ ih₁ =>
+    cases τ <;> simp [hasPlainTy, isPlainVal, ty, ih₀, ih₁]
+    exact ⟨fun ⟨⟨h₁, h₂⟩, h₃, h₄⟩ => ⟨⟨h₁, h₃⟩, h₂, h₄⟩, fun ⟨⟨h₁, h₂⟩, h₃, h₄⟩ => ⟨⟨h₁, h₃⟩, h₂, h₄⟩⟩
+  | sym σ' τ' =>
+    simp [hasPlainTy, isPlainVal, ty]
+  | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+    simp [hasPlainTy, isPlainVal]
+
+theorem isPlainVal_of_hasPlainTy {v : Val} {τ : Ty} (h : v.hasPlainTy τ = Bool.true) :
+    v.isPlainVal = Bool.true :=
+  (hasPlainTy_iff.mp h).1
+
+theorem ty_eq_of_hasPlainTy {v : Val} {τ : Ty} (h : v.hasPlainTy τ = Bool.true) :
+    v.ty = τ :=
+  (hasPlainTy_iff.mp h).2
+
+theorem sizeof_eq_of_hasPlainTy {v : Val} {τ : Ty} (h : v.hasPlainTy τ = Bool.true) :
+    v.sizeof = τ.sizeof := by
+  rw [← ty_eq_of_hasPlainTy h, sizeof_ty]
+
+theorem hasPlainTy_ty_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
+    v.hasPlainTy v.ty = Bool.true :=
+  hasPlainTy_iff.mpr ⟨h, rfl⟩
 
 /-- `no symbolic values, borrows, loans ∈ v` (used in `Le-AnonValue`, Figure 37). -/
 def isAnonClearable : Val → Bool
-  | .lit _ | .bot _ | .ignored => Bool.true
+  | .lit _ | .bot _ | .ignored _ => Bool.true
   | .left v _ | .right v _ => v.isAnonClearable
   | .pair v₀ v₁ => v₀.isAnonClearable && v₁.isAnonClearable
   | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ => Bool.false
 
 /-- Whether loan identifier `ℓ` appears anywhere in `v`. -/
 def containsLoan (ℓ : Loan) : Val → Bool
-  | .lit _ | .bot _ | .sym _ _ | .ignored => Bool.false
+  | .lit _ | .bot _ | .sym _ _ | .ignored _ => Bool.false
   | .loanMut ℓ' _ | .borrowShr ℓ' | .borrowRes ℓ' => ℓ == ℓ'
   | .borrowMut ℓ' v | .loanShr ℓ' v => (ℓ == ℓ') || v.containsLoan ℓ
   | .left v _ | .right v _ => v.containsLoan ℓ
@@ -402,14 +647,14 @@ def containsLoan (ℓ : Loan) : Val → Bool
 /-- Whether `borrow^s ℓ` or `borrow^r ℓ` appears anywhere in `v`. -/
 def containsBorrowShrRes (ℓ : Loan) : Val → Bool
   | .borrowShr ℓ' | .borrowRes ℓ' => ℓ == ℓ'
-  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored => Bool.false
+  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => Bool.false
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsBorrowShrRes ℓ
   | .pair v₀ v₁ => v₀.containsBorrowShrRes ℓ || v₁.containsBorrowShrRes ℓ
 
 /-- Whether symbolic value identifier `σ` appears anywhere in `v`. -/
 def containsSym (σ : SymId) : Val → Bool
   | .sym σ' _ => σ == σ'
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ignored => Bool.false
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ignored _ => Bool.false
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsSym σ
   | .pair v₀ v₁ => v₀.containsSym σ || v₁.containsSym σ
 
@@ -428,7 +673,7 @@ def substLoan (ℓ_new ℓ_old : Loan) : Val → Val
   | .lit l => .lit l
   | .bot τ => .bot τ
   | .sym σ τ => .sym σ τ
-  | .ignored => .ignored
+  | .ignored τ => .ignored τ
   | .left v τ₁ => .left (v.substLoan ℓ_new ℓ_old) τ₁
   | .right v τ₀ => .right (v.substLoan ℓ_new ℓ_old) τ₀
   | .pair v₀ v₁ => .pair (v₀.substLoan ℓ_new ℓ_old) (v₁.substLoan ℓ_new ℓ_old)
@@ -443,13 +688,23 @@ theorem sizeof_substLoan (ℓ_new ℓ_old : Loan) (v : Val) :
     (v.substLoan ℓ_new ℓ_old).sizeof = v.sizeof := by
   induction v <;> simp_all [substLoan, sizeof]
 
+@[simp]
+theorem ty_substLoan (ℓ_new ℓ_old : Loan) (v : Val) :
+    (v.substLoan ℓ_new ℓ_old).ty = v.ty := by
+  induction v <;> simp_all [substLoan, ty]
+
+@[simp]
+theorem hasPlainTy_substLoan (ℓ_new ℓ_old : Loan) (v : Val) (τ : Ty) :
+    (v.substLoan ℓ_new ℓ_old).hasPlainTy τ = v.hasPlainTy τ := by
+  induction v generalizing τ <;> cases τ <;> simp_all [substLoan, hasPlainTy]
+
 /-- Substitute value `w` for symbolic value `σ` (`[w / σ] v`, used in `E-IfThenElse-Symbolic`,
     `E-Match-Symbolic`, and `Reorg-Symbolic*` in Figure 36). -/
 def substSym (σ : SymId) (w : Val) : Val → Val
-  | .sym σ' τ => if σ' == σ then w else .sym σ' τ
+  | .sym σ' τ => if (σ' == σ) && (w.sizeof == τ.sizeof) then w else .sym σ' τ
   | .lit l => .lit l
   | .bot τ => .bot τ
-  | .ignored => .ignored
+  | .ignored τ => .ignored τ
   | .left v τ₁ => .left (substSym σ w v) τ₁
   | .right v τ₀ => .right (substSym σ w v) τ₀
   | .pair v₀ v₁ => .pair (substSym σ w v₀) (substSym σ w v₁)
@@ -458,6 +713,19 @@ def substSym (σ : SymId) (w : Val) : Val → Val
   | .loanShr ℓ v => .loanShr ℓ (substSym σ w v)
   | .borrowShr ℓ => .borrowShr ℓ
   | .borrowRes ℓ => .borrowRes ℓ
+
+@[simp]
+theorem sizeof_substSym (σ : SymId) (w v : Val) :
+    (Val.substSym σ w v).sizeof = v.sizeof := by
+  induction v with
+  | sym σ' τ =>
+    simp only [substSym]
+    split
+    · rename_i h
+      simp only [Bool.and_eq_true, beq_iff_eq] at h
+      exact h.2
+    · rfl
+  | _ => simp_all [substSym, sizeof]
 
 end Val
 
@@ -676,6 +944,114 @@ def containsAbsId (Ω : State) (absId : AbsId) : Prop :=
 /-- Region abstraction identifier `absId` is fresh in `Ω` (`absId ∉ Ω`). -/
 def FreshAbsId (Ω : State) (absId : AbsId) : Prop :=
   ¬ Ω.containsAbsId absId
+
+/-- Whether any borrow (`borrow^m`, `borrow^s`, or `borrow^r`) appears anywhere in `Ω` (in `env` or in `abs`). -/
+def containsAnyBorrow (Ω : State) : Prop :=
+  (∃ id v, Ω id = some v ∧ v.hasNoBorrows = Bool.false) ∨
+  (∃ A ∈ Ω.abs, ∃ v ∈ A.vals, v.hasNoBorrows = Bool.false)
+
+/-- Upper bound contribution of an identifier `id` for variable shifting:
+    `x.toList.length + 1` for `.var x`, and `0` for `.unnamed _`. -/
+def _root_.LeanDev.LLBCSharp.Ident.varShiftBound : Ident → Nat
+  | .var x => x.toList.length + 1
+  | .unnamed _ => 0
+
+/-- Canonical shift amount `k` such that `shiftVar k x` is fresh in `Ω` for every variable `x`
+    whenever `Ω` has at least one bound program variable, and `0` when `Ω` has no bound program variables. -/
+def freshVarShift (Ω : State) : Nat :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun p acc => max p.1.varShiftBound acc) 0
+
+private theorem foldr_varShiftBound_le_iff (xs : List (Ident × Val)) (k : Nat) :
+    xs.foldr (fun p acc => max p.1.varShiftBound acc) 0 ≤ k ↔
+      ∀ p ∈ xs, p.1.varShiftBound ≤ k := by
+  induction xs with
+  | nil => simp
+  | cons hd tl ih =>
+    simp only [List.foldr_cons, Nat.max_le, ih, List.mem_cons, forall_eq_or_imp]
+
+theorem freshVarShift_le_iff (Ω : State) (k : Nat) :
+    Ω.freshVarShift ≤ k ↔ ∀ x : Var, (Ω (.var x)).isSome → x.toList.length + 1 ≤ k := by
+  simp only [freshVarShift, foldr_varShiftBound_le_iff]
+  constructor
+  · intro h x hx
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hx
+    have hmem : (Ident.var x, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := .var x) (v := v)).mpr hv
+    exact h (Ident.var x, v) hmem
+  · intro h ⟨id, v⟩ hmem
+    have hv : Ω id = some v :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mp hmem
+    cases id with
+    | unnamed _ => exact Nat.zero_le k
+    | var x =>
+      exact h x (by simp [hv])
+
+theorem freshVarShift_eq_of_var_dom_iff {Ω₁ Ω₂ : State}
+    (hdom : ∀ x : Var, (Ω₁ (.var x)).isSome ↔ (Ω₂ (.var x)).isSome) :
+    Ω₁.freshVarShift = Ω₂.freshVarShift := by
+  apply Nat.le_antisymm
+  · rw [freshVarShift_le_iff]
+    intro x hx
+    exact (freshVarShift_le_iff Ω₂ Ω₂.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mp hx)
+  · rw [freshVarShift_le_iff]
+    intro x hx
+    exact (freshVarShift_le_iff Ω₁ Ω₁.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mpr hx)
+
+@[simp]
+theorem freshVarShift_empty : State.empty.freshVarShift = 0 := by
+  rw [← Nat.le_zero, freshVarShift_le_iff]
+  intro x hx
+  simp at hx
+
+@[simp]
+theorem freshVarShift_set_unnamed (Ω : State) (u : Unnamed) (v : Val) :
+    (Ω.set (.unnamed u) v).freshVarShift = Ω.freshVarShift := by
+  apply freshVarShift_eq_of_var_dom_iff
+  intro x
+  simp
+
+@[simp]
+theorem freshVarShift_erase_unnamed (Ω : State) (u : Unnamed) :
+    (Ω.erase (.unnamed u)).freshVarShift = Ω.freshVarShift := by
+  apply freshVarShift_eq_of_var_dom_iff
+  intro x
+  simp
+
+@[simp]
+theorem freshVarShift_pushAbs (Ω : State) (A : RegionAbs) :
+    (Ω.pushAbs A).freshVarShift = Ω.freshVarShift := rfl
+
+@[simp]
+theorem freshVarShift_pushAbsList (Ω : State) (As : List RegionAbs) :
+    (Ω.pushAbsList As).freshVarShift = Ω.freshVarShift := rfl
+
+@[simp]
+theorem freshVarShift_removeAbs (Ω : State) (absId : AbsId) :
+    (Ω.removeAbs absId).freshVarShift = Ω.freshVarShift := rfl
+
+@[simp]
+theorem freshVarShift_substLoan (Ω : State) (ℓ_new ℓ_old : Loan) :
+    (Ω.substLoan ℓ_new ℓ_old).freshVarShift = Ω.freshVarShift := by
+  apply freshVarShift_eq_of_var_dom_iff
+  intro x
+  simp
+
+@[simp]
+theorem freshVarShift_substSym (Ω : State) (σ : SymId) (w : Val) :
+    (Ω.substSym σ w).freshVarShift = Ω.freshVarShift := by
+  apply freshVarShift_eq_of_var_dom_iff
+  intro x
+  simp
+
+theorem freshVarShift_fresh (Ω : State) (x : Var) :
+    Ω (.var (shiftVar Ω.freshVarShift x)) = none := by
+  cases h : Ω (.var (shiftVar Ω.freshVarShift x)) with
+  | none => rfl
+  | some v =>
+    have hle := (freshVarShift_le_iff Ω Ω.freshVarShift).mp (Nat.le_refl _)
+      (shiftVar Ω.freshVarShift x) (by simp [h])
+    rw [shiftVar_length] at hle
+    omega
 
 end State
 

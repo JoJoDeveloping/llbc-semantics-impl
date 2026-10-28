@@ -193,7 +193,7 @@ inductive Stmt where
   | call (dest : Place) (fnName : FunName) (args : List Operand)
   deriving DecidableEq, Repr, Inhabited
 
-/-- Top-level function declaration
+/--Top-level function declaration
     `fn f<regions>(params) (locals) (retVar : retTy) { body }` (Figure 12 of arXiv:2404.02680). -/
 structure FunDecl where
   name : FunName
@@ -211,6 +211,166 @@ abbrev Prog := List FunDecl
 /-- Look up a function declaration by name in a program. -/
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
+
+/-! ## Call-Site Variable Renaming (`shiftVar`, `renameVars`, `shiftVars`) -/
+
+/-- Shift a program variable name `x` by prepending `k` copies of `'$'`. -/
+def shiftVar (k : Nat) (x : Var) : Var :=
+  match k with
+  | 0 => x
+  | k + 1 => String.ofList (List.replicate (k + 1) '$' ++ x.toList)
+
+@[simp]
+theorem shiftVar_zero (x : Var) : shiftVar 0 x = x := rfl
+
+@[simp]
+theorem shiftVar_toList (k : Nat) (x : Var) :
+    (shiftVar k x).toList = List.replicate k '$' ++ x.toList := by
+  cases k <;> simp [shiftVar]
+
+@[simp]
+theorem shiftVar_length (k : Nat) (x : Var) :
+    (shiftVar k x).toList.length = k + x.toList.length := by
+  rw [shiftVar_toList, List.length_append, List.length_replicate]
+
+theorem shiftVar_inj (k : Nat) {x y : Var} :
+    shiftVar k x = shiftVar k y ↔ x = y := by
+  constructor
+  · intro h
+    have hlist : (shiftVar k x).toList = (shiftVar k y).toList := congrArg String.toList h
+    rw [shiftVar_toList, shiftVar_toList, List.append_cancel_left_eq] at hlist
+    exact String.ext_iff.mpr hlist
+  · intro h; subst h; rfl
+
+/-- Rename program variables in a `Place`. -/
+def Place.renameVars (ren : Var → Var) : Place → Place
+  | .var x τ => .var (ren x) τ
+  | .deref p => .deref (p.renameVars ren)
+  | .proj p f => .proj (p.renameVars ren) f
+
+@[simp]
+theorem Place.ty_renameVars (ren : Var → Var) (p : Place) :
+    (p.renameVars ren).ty = p.ty := by
+  induction p with
+  | var _ _ => rfl
+  | deref _ ih | proj _ _ ih => simp [Place.renameVars, Place.ty, ih]
+
+@[simp]
+theorem Place.renameVars_id (p : Place) :
+    p.renameVars (fun x => x) = p := by
+  induction p with
+  | var _ _ => rfl
+  | deref _ ih | proj _ _ ih => simp [Place.renameVars, ih]
+
+/-- Rename program variables in an `Operand`. -/
+def Operand.renameVars (ren : Var → Var) : Operand → Operand
+  | .move p => .move (p.renameVars ren)
+  | .copy p => .copy (p.renameVars ren)
+  | .lit l => .lit l
+  | .left op τ₁ => .left (op.renameVars ren) τ₁
+  | .right op τ₀ => .right (op.renameVars ren) τ₀
+  | .pair op₀ op₁ => .pair (op₀.renameVars ren) (op₁.renameVars ren)
+
+@[simp]
+theorem Operand.renameVars_id (op : Operand) :
+    op.renameVars (fun x => x) = op := by
+  induction op with
+  | move _ | copy _ | lit _ => simp [Operand.renameVars]
+  | left _ _ ih | right _ _ ih => simp [Operand.renameVars, ih]
+  | pair _ _ ih₀ ih₁ => simp [Operand.renameVars, ih₀, ih₁]
+
+/-- Rename program variables in an `Rval`. -/
+def Rval.renameVars (ren : Var → Var) : Rval → Rval
+  | .op o => .op (o.renameVars ren)
+  | .unop uop o => .unop uop (o.renameVars ren)
+  | .binop bop o₀ o₁ => .binop bop (o₀.renameVars ren) (o₁.renameVars ren)
+  | .mutBorrow p => .mutBorrow (p.renameVars ren)
+  | .sharedBorrow p => .sharedBorrow (p.renameVars ren)
+  | .reservedBorrow p => .reservedBorrow (p.renameVars ren)
+  | .rawPtr p => .rawPtr (p.renameVars ren)
+
+@[simp]
+theorem Rval.renameVars_id (rv : Rval) :
+    rv.renameVars (fun x => x) = rv := by
+  cases rv <;> simp [Rval.renameVars]
+
+/-- Rename program variables in a `Stmt`. -/
+def Stmt.renameVars (ren : Var → Var) : Stmt → Stmt
+  | .skip => .skip
+  | .seq s₀ s₁ => .seq (s₀.renameVars ren) (s₁.renameVars ren)
+  | .assign p rv => .assign (p.renameVars ren) (rv.renameVars ren)
+  | .ite cond s₀ s₁ => .ite (cond.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
+  | .matchSum p s₀ s₁ => .matchSum (p.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
+  | .output p => .output (p.renameVars ren)
+  | .ret => .ret
+  | .panic => .panic
+  | .loop s => .loop (s.renameVars ren)
+  | .brk i => .brk i
+  | .cont i => .cont i
+  | .call dest fnName args =>
+    .call (dest.renameVars ren) fnName (args.map (Operand.renameVars ren))
+
+@[simp]
+theorem Stmt.renameVars_id (s : Stmt) :
+    s.renameVars (fun x => x) = s := by
+  induction s with
+  | skip | ret | panic | brk _ | cont _ => rfl
+  | assign _ _ | output _ => simp [Stmt.renameVars]
+  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
+    simp [Stmt.renameVars, ih₀, ih₁]
+  | loop _ ih => simp [Stmt.renameVars, ih]
+  | call _ _ args =>
+    simp only [Stmt.renameVars, Place.renameVars_id, call.injEq, true_and]
+    induction args with
+    | nil => rfl
+    | cons a as ih => simp [ih]
+
+/-- Rename all declared variables (`params`, `locals`, `retVar`) and body occurrences in `fd`. -/
+def FunDecl.renameVars (ren : Var → Var) (fd : FunDecl) : FunDecl :=
+  { fd with
+    params := fd.params.map (fun (x, τ) => (ren x, τ))
+    locals := fd.locals.map (fun (x, τ) => (ren x, τ))
+    retVar := ren fd.retVar
+    body := fd.body.renameVars ren }
+
+@[simp]
+theorem FunDecl.renameVars_id (fd : FunDecl) :
+    fd.renameVars (fun x => x) = fd := by
+  cases fd
+  simp [FunDecl.renameVars]
+
+/-- Shift all variables in `fd` by `k` (identity when `k = 0`). -/
+def FunDecl.shiftVars (k : Nat) (fd : FunDecl) : FunDecl :=
+  match k with
+  | 0 => fd
+  | k + 1 => fd.renameVars (shiftVar (k + 1))
+
+@[simp]
+theorem FunDecl.shiftVars_zero (fd : FunDecl) : fd.shiftVars 0 = fd := rfl
+
+theorem FunDecl.shiftVars_eq_renameVars (k : Nat) (fd : FunDecl) :
+    fd.shiftVars k = fd.renameVars (shiftVar k) := by
+  cases k with
+  | zero => exact (FunDecl.renameVars_id fd).symm
+  | succ k => rfl
+
+@[simp] theorem FunDecl.shiftVars_name (k : Nat) (fd : FunDecl) : (fd.shiftVars k).name = fd.name := by
+  cases k <;> rfl
+@[simp] theorem FunDecl.shiftVars_regions (k : Nat) (fd : FunDecl) : (fd.shiftVars k).regions = fd.regions := by
+  cases k <;> rfl
+@[simp] theorem FunDecl.shiftVars_retTy (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retTy = fd.retTy := by
+  cases k <;> rfl
+theorem FunDecl.shiftVars_retVar (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retVar = shiftVar k fd.retVar := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+theorem FunDecl.shiftVars_params (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).params = fd.params.map (fun (x, τ) => (shiftVar k x, τ)) := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+theorem FunDecl.shiftVars_locals (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).locals = fd.locals.map (fun (x, τ) => (shiftVar k x, τ)) := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+theorem FunDecl.shiftVars_body (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).body = fd.body.renameVars (shiftVar k) := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
 
 /-- Statement evaluation outcomes (`r ::= () | return | panic | break i | continue i`). -/
 inductive Outcome where

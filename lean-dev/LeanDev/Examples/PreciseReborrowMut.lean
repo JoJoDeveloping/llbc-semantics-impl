@@ -1,0 +1,71 @@
+import LeanDev.Examples.Utils
+
+namespace LeanDev.LLBC.PreciseReborrowMut
+open LeanDev.LLBC Ergonomics
+
+/-!
+## Example: Precise Mutable Reborrow
+Corresponds to §6 p.37 in `2206.07185.pdf` (Aeneas ICFP 2022).
+
+```rust
+fn main() {
+    let mut x = 0;
+    let mut px1 = &mut x;
+    let px2 = &mut (*px1);
+    let mut y = 1;
+    px1 = &mut y;
+    assert!(*px1 == 1);
+    assert!(*px2 == 0);
+    assert!(y == 1);
+    assert!(*px2 == 0);
+    print(*px1);
+    print(*px2);
+}
+```
+-/
+
+def X : TypedVar := Var.of "x" .int
+def PX1 : TypedVar := Var.of "px1" (.refMut 0 .int)
+def PX2 : TypedVar := Var.of "px2" (.refMut 0 .int)
+def Y : TypedVar := Var.of "y" .int
+def C1 : TypedVar := Var.of "c1" .bool
+def C2 : TypedVar := Var.of "c2" .bool
+def C3 : TypedVar := Var.of "c3" .bool
+def C4 : TypedVar := Var.of "c4" .bool
+def RET : TypedVar := Var.of "ret" .unit
+
+def mainDecl : FunDecl := {
+  name := "main"
+  regions := [0]
+  params := []
+  locals := [X.decl, PX1.decl, PX2.decl, Y.decl, C1.decl, C2.decl, C3.decl, C4.decl]
+  retVar := RET
+  retTy := .unit
+  body := seq [
+    X.assign_to (i 0),
+    PX1.assign_to (X.borrowed Mut),
+    PX2.assign_to (PX1.deref.borrowed Mut),
+    Y.assign_to (i 1),
+    PX1.assign_to (Y.borrowed Mut),
+    C1.assign_to (PX1.deref.copied.eq (i 1)),
+    assert_ C1.copied,
+    C2.assign_to (PX2.deref.copied.eq (i 0)),
+    assert_ C2.copied,
+    C3.assign_to (Y.copied.eq (i 1)),
+    assert_ C3.copied,
+    C4.assign_to (PX2.deref.copied.eq (i 0)),
+    assert_ C4.copied,
+    print PX1.deref,
+    print PX2.deref,
+    RET.assign_to u,
+    ret
+  ]
+}
+
+def prog : Prog := [mainDecl]
+
+def example_precise_reborrow_mut : IO Unit := printExample "precise_reborrow_mut" prog
+
+#eval example_precise_reborrow_mut
+
+end LeanDev.LLBC.PreciseReborrowMut

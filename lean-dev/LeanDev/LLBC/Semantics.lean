@@ -543,37 +543,40 @@ inductive StepEvalStmt (m : LangMode) (prog : Prog) : Nat → State → Stmt →
       StepEvalStmt m prog (n + 1) Ω (.loop s) .div
 
   /-- `E-Step-Call` (return case, Figure 7 & Figure 16):
-      look up `fd` in `prog`, evaluate arguments, push frame (`InitVars`),
-      evaluate callee `fd.body` at step index `n`, pop frame (`DropVars`),
-      and assign return value to `dest` (`PopReturn`). -/
+      look up `fd` in `prog`, α-rename `fd`'s variables by `Ω₀.freshVarShift`,
+      evaluate arguments, push frame (`InitVars`), evaluate callee body at step index `n`,
+      pop frame (`DropVars`), and assign return value to `dest` (`PopReturn`). -/
   | callRet {n : Nat} {Ω₀ Ω₁ Ω₂ Ω₃ Ω₄ Ω₅ : State}
       {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgs m Ω₀ fd.params args Ω₁)
-      (hinit : InitVars Ω₁ ((fd.retVar, fd.retTy) :: fd.locals) Ω₂)
-      (hbody : StepEvalStmt m prog n Ω₂ fd.body (.done .ret Ω₃))
-      (hdrop : DropVars m Ω₃ (fd.params ++ fd.locals) Ω₄)
-      (hpop : PopReturn m Ω₄ fd.retVar fd.retTy dest Ω₅) :
+      (hargs : PassArgs m Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
+      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retTy) ::
+        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
+      (hbody : StepEvalStmt m prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body (.done .ret Ω₃))
+      (hdrop : DropVars m Ω₃ ((fd.shiftVars Ω₀.freshVarShift).params ++ (fd.shiftVars Ω₀.freshVarShift).locals) Ω₄)
+      (hpop : PopReturn m Ω₄ (fd.shiftVars Ω₀.freshVarShift).retVar (fd.shiftVars Ω₀.freshVarShift).retTy dest Ω₅) :
       StepEvalStmt m prog (n + 1) Ω₀ (.call dest fnName args) (.done .unit Ω₅)
 
   /-- `E-Step-Call` (panic case, Figure 7 & Figure 16):
-      callee `fd.body` panics at step index `n`. -/
+      callee body (with variables α-renamed by `Ω₀.freshVarShift`) panics at step index `n`. -/
   | callPanic {n : Nat} {Ω₀ Ω₁ Ω₂ Ω₃ : State}
       {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgs m Ω₀ fd.params args Ω₁)
-      (hinit : InitVars Ω₁ ((fd.retVar, fd.retTy) :: fd.locals) Ω₂)
-      (hbody : StepEvalStmt m prog n Ω₂ fd.body (.done .panic Ω₃)) :
+      (hargs : PassArgs m Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
+      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retTy) ::
+        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
+      (hbody : StepEvalStmt m prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body (.done .panic Ω₃)) :
       StepEvalStmt m prog (n + 1) Ω₀ (.call dest fnName args) (.done .panic Ω₃)
 
   /-- `E-Step-Call` (divergence case, Figure 7):
-      callee `fd.body` runs out of fuel at step index `n`. -/
+      callee body (with variables α-renamed by `Ω₀.freshVarShift`) runs out of fuel at step index `n`. -/
   | callDiv {n : Nat} {Ω₀ Ω₁ Ω₂ : State}
       {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgs m Ω₀ fd.params args Ω₁)
-      (hinit : InitVars Ω₁ ((fd.retVar, fd.retTy) :: fd.locals) Ω₂)
-      (hbody : StepEvalStmt m prog n Ω₂ fd.body .div) :
+      (hargs : PassArgs m Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
+      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retTy) ::
+        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
+      (hbody : StepEvalStmt m prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body .div) :
       StepEvalStmt m prog (n + 1) Ω₀ (.call dest fnName args) .div
 
 /-- A statement diverges from `Ω` in mode `m` under program `prog` (`prog, Ω ⊢_m s ⇝ ∞`)

@@ -1,0 +1,65 @@
+import LeanDev.Examples.Utils
+
+namespace LeanDev.LLBC.BranchJoin
+open LeanDev.LLBC Ergonomics
+
+/-!
+## Example: Branching Join
+Corresponds to §5.1 p.23 in `2404.02680.pdf` (Sound Borrow-Checking 2024).
+
+```rust
+fn main() {
+    let b = true;
+    let mut x = 0;
+    let mut y = 1;
+    let px = &mut x;
+    let py = &mut y;
+    let p = if b { px } else { py };
+    *p = 2;
+    assert!(0 <= x);
+    print(x);
+}
+```
+-/
+
+def B : TypedVar := Var.of "b" .bool
+def X : TypedVar := Var.of "x" .int
+def Y : TypedVar := Var.of "y" .int
+def PX : TypedVar := Var.of "px" (.refMut 0 .int)
+def PY : TypedVar := Var.of "py" (.refMut 0 .int)
+def P : TypedVar := Var.of "p" (.refMut 0 .int)
+def COND : TypedVar := Var.of "cond" .bool
+def RET : TypedVar := Var.of "ret" .unit
+
+def mainDecl : FunDecl := {
+  name := "main"
+  regions := [0]
+  params := []
+  locals := [B.decl, X.decl, Y.decl, PX.decl, PY.decl, P.decl, COND.decl]
+  retVar := RET
+  retTy := .unit
+  body := seq [
+    B.assign_to (b true),
+    X.assign_to (i 0),
+    Y.assign_to (i 1),
+    PX.assign_to (X.borrowed Mut),
+    PY.assign_to (Y.borrowed Mut),
+    ifthen B.copied
+      (P.assign_to PX.moved)
+      (P.assign_to PY.moved),
+    P.deref.assign_to (i 2),
+    COND.assign_to ((i 0).le X.copied),
+    assert_ COND.copied,
+    print X,
+    RET.assign_to u,
+    ret
+  ]
+}
+
+def prog : Prog := [mainDecl]
+
+def example_branch_join : IO Unit := printExample "branch_join" prog
+
+#eval example_branch_join
+
+end LeanDev.LLBC.BranchJoin

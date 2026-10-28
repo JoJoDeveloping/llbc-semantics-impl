@@ -131,6 +131,70 @@ def containsLocId (Ω : State) (ℓ : Loan) : Prop :=
 def containsNonPtrLoan (Ω : State) (ℓ : Loan) : Prop :=
   ∃ id v, Ω id = some v ∧ v.containsNonPtrLoan ℓ
 
+/-! ## Canonical Fresh Variable Shift (`State.freshVarShift`) -/
+
+/-- Upper bound contribution of an environment identifier to variable shifting (`x.length + 1` for `.var x`). -/
+def _root_.LeanDev.LLBC.Ident.varShiftBound : Ident → Nat
+  | .var x => x.toList.length + 1
+  | .unnamed _ => 0
+
+/-- Canonical variable shift `k` such that for every bound program variable `x` in `Ω`,
+    `x.toList.length + 1 ≤ k` (`0` when no program variables are bound). -/
+def freshVarShift (Ω : State) : Nat :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω).foldr (fun p acc => max p.1.varShiftBound acc) 0
+
+private theorem foldr_varShiftBound_le_iff (xs : List (Ident × Val)) (k : Nat) :
+    xs.foldr (fun p acc => max p.1.varShiftBound acc) 0 ≤ k ↔
+      ∀ p ∈ xs, p.1.varShiftBound ≤ k := by
+  induction xs with
+  | nil => simp
+  | cons hd tl ih =>
+    simp only [List.foldr_cons, Nat.max_le, ih, List.mem_cons, forall_eq_or_imp]
+
+theorem freshVarShift_le_iff (Ω : State) (k : Nat) :
+    Ω.freshVarShift ≤ k ↔ ∀ x : Var, (Ω (.var x)).isSome → x.toList.length + 1 ≤ k := by
+  simp only [freshVarShift, foldr_varShiftBound_le_iff]
+  constructor
+  · intro h x hx
+    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hx
+    have hmem : (Ident.var x, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω) (k := .var x) (v := v)).mpr hv
+    exact h (Ident.var x, v) hmem
+  · intro h ⟨id, v⟩ hmem
+    have hv : Ω id = some v :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω) (k := id) (v := v)).mp hmem
+    cases id with
+    | unnamed _ => exact Nat.zero_le k
+    | var x =>
+      exact h x (by simp [hv])
+
+theorem freshVarShift_eq_of_var_dom_iff {Ω₁ Ω₂ : State}
+    (hdom : ∀ x : Var, (Ω₁ (.var x)).isSome ↔ (Ω₂ (.var x)).isSome) :
+    Ω₁.freshVarShift = Ω₂.freshVarShift := by
+  apply Nat.le_antisymm
+  · rw [freshVarShift_le_iff]
+    intro x hx
+    exact (freshVarShift_le_iff Ω₂ Ω₂.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mp hx)
+  · rw [freshVarShift_le_iff]
+    intro x hx
+    exact (freshVarShift_le_iff Ω₁ Ω₁.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mpr hx)
+
+@[simp]
+theorem freshVarShift_empty : State.empty.freshVarShift = 0 := by
+  rw [← Nat.le_zero, freshVarShift_le_iff]
+  intro x hx
+  simp at hx
+
+theorem freshVarShift_fresh (Ω : State) (x : Var) :
+    Ω (.var (shiftVar Ω.freshVarShift x)) = none := by
+  cases h : Ω (.var (shiftVar Ω.freshVarShift x)) with
+  | none => rfl
+  | some v =>
+    have hle := (freshVarShift_le_iff Ω Ω.freshVarShift).mp (Nat.le_refl _)
+      (shiftVar Ω.freshVarShift x) (by simp [h])
+    rw [shiftVar_length] at hle
+    omega
+
 end State
 
 end LeanDev.LLBC

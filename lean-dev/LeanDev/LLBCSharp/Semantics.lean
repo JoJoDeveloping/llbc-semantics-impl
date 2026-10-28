@@ -66,7 +66,7 @@ def Val.copy : Val → Option Val
     match v₀.copy, v₁.copy with
     | some v'₀, some v'₁ => some (.pair v'₀ v'₁)
     | _, _ => none
-  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ | .sym _ _ | .ignored => none
+  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ | .sym _ _ | .ignored _ => none
 
 theorem CopyVal.sizeof_eq {m : SymMode} {Ω : State} {v v' : Val}
     (h : CopyVal m Ω v v') : v'.sizeof = v.sizeof := by
@@ -109,7 +109,7 @@ theorem CopyVal.llbc_iff_copy {Ω : State} {v v' : Val} :
       rename_i w₀ w₁ hw₀ hw₁
       cases h
       exact .pair (ih₀ hw₀) (ih₁ hw₁)
-    | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ | sym _ _ | ignored =>
+    | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ | sym _ _ | ignored _ =>
       intro h; simp [Val.copy] at h
 
 /-- Mode-indexed operand evaluation `Ω ⊢_m op ⇓ (v, Ω')` (Figure 3 of `pdf/rules.pdf`). -/
@@ -296,7 +296,8 @@ inductive ReleaseAbsVals : State → List Val → State → Prop where
   | mutBorrow {Ω Ω' : State} {ℓ : Loan} {v' : Val} {vs : List Val} {u : Unnamed} {σ : SymId} {τ : Ty}
       (hfreshAnon : Ω (.unnamed u) = none)
       (hfreshSym : Ω.FreshSym σ)
-      (hrest : ReleaseAbsVals (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))) vs Ω') :
+      (hrest : ReleaseAbsVals (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))) vs Ω')
+      (hsize : v'.sizeof = τ.sizeof := by rfl) :
       ReleaseAbsVals Ω (.borrowMut ℓ v' :: vs) Ω'
 
 /-- Mode-indexed state reorganization `Ω ↪_m Ω'`
@@ -313,7 +314,8 @@ inductive Reorg (m : SymMode) : State → State → Prop where
       (hvalid : v.canEndMutBor = Bool.true)
       (hupd₁ : Ω.update h_borrow .bot = some Ω₁)
       (hupd₂ : Ω₁.update h_loan v = some Ω')
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hplain_abs : h_loan.insideAbs = Bool.true → v.isPlainVal = Bool.true := by decide) :
       Reorg m Ω Ω'
 
   /-- `LLBC#-Reorg-End-SharedReservedBorrow` (Figure 36):
@@ -364,55 +366,6 @@ inductive Reorg (m : SymMode) : State → State → Prop where
       (hfresh₁ : Ω.FreshSym σ₁)
       (hne : σ₀ ≠ σ₁) :
       Reorg m Ω (Ω.substSym σ (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)))
-
-  /-- `Reorg-SymbolicSum-Left`:
-      `Ω[σ : τ₀ + τ₁] ↪ Ω[Left (σ₀ : τ₀)]` for fresh `σ₀`. -/
-  | expandSumLeft {Ω : State} {h : Hole} {σ σ₀ : SymId} {τ₀ τ₁ : Ty}
-      (hm : m = .llbcPlus ∨ m = .llbcSharp)
-      (hlook : Ω.lookup h = some (.sym σ (.sum τ₀ τ₁)))
-      (hfresh₀ : Ω.FreshSym σ₀) :
-      Reorg m Ω (Ω.substSym σ (.left (.sym σ₀ τ₀) τ₁))
-
-  /-- `Reorg-SymbolicSum-Right`:
-      `Ω[σ : τ₀ + τ₁] ↪ Ω[Right (σ₁ : τ₁)]` for fresh `σ₁`. -/
-  | expandSumRight {Ω : State} {h : Hole} {σ σ₁ : SymId} {τ₀ τ₁ : Ty}
-      (hm : m = .llbcPlus ∨ m = .llbcSharp)
-      (hlook : Ω.lookup h = some (.sym σ (.sum τ₀ τ₁)))
-      (hfresh₁ : Ω.FreshSym σ₁) :
-      Reorg m Ω (Ω.substSym σ (.right (.sym σ₁ τ₁) τ₀))
-
-  /-- `Reorg-SymbolicBool-True`:
-      `Ω[σ : bool] ↪ Ω[true / σ]`. -/
-  | expandBoolTrue {Ω : State} {h : Hole} {σ : SymId}
-      (hm : m = .llbcPlus ∨ m = .llbcSharp)
-      (hlook : Ω.lookup h = some (.sym σ .bool)) :
-      Reorg m Ω (Ω.substSym σ .true)
-
-  /-- `Reorg-SymbolicBool-False`:
-      `Ω[σ : bool] ↪ Ω[false / σ]`. -/
-  | expandBoolFalse {Ω : State} {h : Hole} {σ : SymId}
-      (hm : m = .llbcPlus ∨ m = .llbcSharp)
-      (hlook : Ω.lookup h = some (.sym σ .bool)) :
-      Reorg m Ω (Ω.substSym σ .false)
-
-  /-- `Reorg-SymbolicMutBorrow`:
-      expand `σ : &^ρ mut τ` at `h` into `borrow^m ℓ (σ' : τ)` for fresh `ℓ, σ'`. -/
-  | expandMutBorrow {Ω Ω' : State} {h : Hole} {σ σ' : SymId} {ρ : RegionVar} {τ : Ty} {ℓ : Loan}
-      (hm : m = .llbcPlus ∨ m = .llbcSharp)
-      (hlook : Ω.lookup h = some (.sym σ (.refMut ρ τ)))
-      (hfreshLoan : Ω.FreshLoan ℓ)
-      (hfreshSym : Ω.FreshSym σ')
-      (hupd : Ω.update h (.borrowMut ℓ (.sym σ' τ)) = some Ω') :
-      Reorg m Ω Ω'
-
-  /-- `Reorg-SymbolicSharedBorrow`:
-      expand `σ : &^ρ τ` at `h` into `borrow^s ℓ` for fresh `ℓ`. -/
-  | expandSharedBorrow {Ω Ω' : State} {h : Hole} {σ : SymId} {ρ : RegionVar} {τ : Ty} {ℓ : Loan}
-      (hm : m = .llbcPlus ∨ m = .llbcSharp)
-      (hlook : Ω.lookup h = some (.sym σ (.ref ρ τ)))
-      (hfreshLoan : Ω.FreshLoan ℓ)
-      (hupd : Ω.update h (.borrowShr ℓ) = some Ω') :
-      Reorg m Ω Ω'
 
   /-- `Reorg-End-Abstraction` (Figure 36):
       `Ω, A { \vec{v}, \vec{borrow^s ℓ}, \vec{borrow^m ℓ' (v' : τ)} }
@@ -623,29 +576,32 @@ inductive StepEvalStmt (m : SymMode) (prog : Prog) : Nat → State → Stmt → 
   | callRet {n : Nat} {Ω₀ Ω₁ Ω₂ Ω₃ Ω₄ Ω₅ : State}
       {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgs m Ω₀ fd.params args Ω₁)
-      (hinit : InitVars Ω₁ ((fd.retVar, fd.retTy) :: fd.locals) Ω₂)
-      (hbody : StepEvalStmt m prog n Ω₂ fd.body (.done .ret Ω₃))
-      (hdrop : DropVars m Ω₃ (fd.params ++ fd.locals) Ω₄)
-      (hpop : PopReturn m Ω₄ fd.retVar fd.retTy dest Ω₅) :
+      (hargs : PassArgs m Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
+      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retTy) ::
+        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
+      (hbody : StepEvalStmt m prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body (.done .ret Ω₃))
+      (hdrop : DropVars m Ω₃ ((fd.shiftVars Ω₀.freshVarShift).params ++ (fd.shiftVars Ω₀.freshVarShift).locals) Ω₄)
+      (hpop : PopReturn m Ω₄ (fd.shiftVars Ω₀.freshVarShift).retVar (fd.shiftVars Ω₀.freshVarShift).retTy dest Ω₅) :
       StepEvalStmt m prog (n + 1) Ω₀ (.call dest fnName args) (.done .unit Ω₅)
 
   /-- `E-Step-Call` (panic case). -/
   | callPanic {n : Nat} {Ω₀ Ω₁ Ω₂ Ω₃ : State}
       {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgs m Ω₀ fd.params args Ω₁)
-      (hinit : InitVars Ω₁ ((fd.retVar, fd.retTy) :: fd.locals) Ω₂)
-      (hbody : StepEvalStmt m prog n Ω₂ fd.body (.done .panic Ω₃)) :
+      (hargs : PassArgs m Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
+      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retTy) ::
+        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
+      (hbody : StepEvalStmt m prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body (.done .panic Ω₃)) :
       StepEvalStmt m prog (n + 1) Ω₀ (.call dest fnName args) (.done .panic Ω₃)
 
   /-- `E-Step-Call` (divergence case). -/
   | callDiv {n : Nat} {Ω₀ Ω₁ Ω₂ : State}
       {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgs m Ω₀ fd.params args Ω₁)
-      (hinit : InitVars Ω₁ ((fd.retVar, fd.retTy) :: fd.locals) Ω₂)
-      (hbody : StepEvalStmt m prog n Ω₂ fd.body .div) :
+      (hargs : PassArgs m Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
+      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retTy) ::
+        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
+      (hbody : StepEvalStmt m prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body .div) :
       StepEvalStmt m prog (n + 1) Ω₀ (.call dest fnName args) .div
 
 /-- A statement diverges from `Ω` in mode `m` (`Ω ⊢_m s ⇝ ∞`) if it runs out of fuel for every step index `n`. -/
@@ -777,7 +733,7 @@ inductive ProjInput (ρ : RegionVar) : Val → Ty → Val → Prop where
   /-- `ProjInput-Ignore`: `ρ ∉ τ` implies `proj_input ρ (v : τ) = _`. -/
   | ignore {v : Val} {τ : Ty}
       (hnoReg : τ.containsRegion ρ = Bool.false) :
-      ProjInput ρ v τ .ignored
+      ProjInput ρ v τ (.ignored τ)
 
   /-- `ProjInput-Pair`: `proj_input ρ (v₀, v₁) = (v'₀, v'₁)`. -/
   | pair {v₀ v₁ v'₀ v'₁ : Val} {τ₀ τ₁ : Ty}
@@ -793,7 +749,7 @@ inductive ProjInput (ρ : RegionVar) : Val → Ty → Val → Prop where
   /-- `ProjInput-Mut`: `no borrows ∈ v` implies `proj_input ρ (borrow^m ℓ v : &^ρ mut τ) = borrow^m ℓ _`. -/
   | mut {ℓ : Loan} {v : Val} {τ : Ty}
       (hnoBor : v.hasNoBorrows = Bool.true) :
-      ProjInput ρ (.borrowMut ℓ v) (.refMut ρ τ) (.borrowMut ℓ .ignored)
+      ProjInput ρ (.borrowMut ℓ v) (.refMut ρ τ) (.borrowMut ℓ (.ignored τ))
 
 /-- Project input borrows across a list of `(v_i, τ_i)` pairs for region `ρ`. -/
 inductive ProjInputs (ρ : RegionVar) : List Val → List Ty → List Val → Prop where
@@ -803,6 +759,54 @@ inductive ProjInputs (ρ : RegionVar) : List Val → List Ty → List Val → Pr
       (hhead : ProjInput ρ v τ v')
       (htail : ProjInputs ρ vs τs vs') :
       ProjInputs ρ (v :: vs) (τ :: τs) (v' :: vs')
+
+/-- Flatten a `ProjInput` result value into the list of active borrow values it contributes
+    to a region abstraction (dropping `.ignored` and flattening `.pair`). -/
+def Val.flattenProjInput : Val → List Val
+  | .ignored _ => []
+  | .pair v₀ v₁ => v₀.flattenProjInput ++ v₁.flattenProjInput
+  | v => [v]
+
+/-- Typing invariant on a call-site argument value `v` with respect to parameter type `τ`
+    and signature regions `regions` in state `Ω` (Figures 41–44 & Lemma D.6 of arXiv:2404.02680). -/
+inductive WellTypedArg (Ω : State) (regions : List RegionVar) : Val → Ty → Prop where
+  /-- Plain value argument for a borrow-free type `τ`. -/
+  | symbolic {v : Val} {τ : Ty}
+      (hnoBor : τ.hasBorrows = Bool.false)
+      (hplain : v.isPlainVal = Bool.true)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
+      WellTypedArg Ω regions v τ
+
+  /-- Pair argument `(v₀, v₁)` for `(τ₀, τ₁)`. -/
+  | pair {v₀ v₁ : Val} {τ₀ τ₁ : Ty}
+      (h₀ : WellTypedArg Ω regions v₀ τ₀)
+      (h₁ : WellTypedArg Ω regions v₁ τ₁) :
+      WellTypedArg Ω regions (.pair v₀ v₁) (.pair τ₀ τ₁)
+
+  /-- Shared borrow argument `borrow^s ℓ` for `&^ρ τ`, backed by a plain shared loan in `Ω`. -/
+  | shared {ℓ : Loan} {ρ : RegionVar} {τ : Ty} {h_loan : Hole} {v_shr : Val}
+      (hmem : ρ ∈ regions)
+      (hnoBor : τ.hasBorrows = Bool.false)
+      (hloan : Ω.lookup h_loan = some (.loanShr ℓ v_shr))
+      (hplain : v_shr.isPlainVal = Bool.true)
+      (hsize : v_shr.sizeof = τ.sizeof := by rfl) :
+      WellTypedArg Ω regions (.borrowShr ℓ) (.ref ρ τ)
+
+  /-- Mutable borrow argument `borrow^m ℓ v₀` for `&^ρ mut τ` with plain inner value `v₀`. -/
+  | mut {ℓ : Loan} {v₀ : Val} {ρ : RegionVar} {τ : Ty}
+      (hmem : ρ ∈ regions)
+      (hnoBor : τ.hasBorrows = Bool.false)
+      (hplain : v₀.isPlainVal = Bool.true)
+      (hsize : v₀.sizeof = τ.sizeof := by rfl) :
+      WellTypedArg Ω regions (.borrowMut ℓ v₀) (.refMut ρ τ)
+
+theorem WellTypedArg.sizeof_eq {Ω : State} {regions : List RegionVar} {v : Val} {τ : Ty}
+    (h : WellTypedArg Ω regions v τ) : v.sizeof = τ.sizeof := by
+  induction h with
+  | symbolic _ _ hsize => exact hsize
+  | pair _ _ ih₀ ih₁ => simp [Val.sizeof, Ty.sizeof, ih₀, ih₁]
+  | shared => rfl
+  | «mut» => rfl
 
 /-- Generate output value and region-abstraction loans for a return/input type `τ`
     (`proj_output \vec{ρ} τ = (v, A(ρ))`, Figure 42). -/
@@ -875,7 +879,7 @@ inductive InitExtern (Ω : State) : Ty → (RegionVar → List Val) → Prop whe
   | mut {ρ : RegionVar} {τ : Ty} {ℓ : Loan}
       (hnoBor : τ.hasBorrows = Bool.false)
       (hfreshLoan : Ω.FreshLoan ℓ) :
-      InitExtern Ω (.refMut ρ τ) (fun ρ' => if ρ' == ρ then [.borrowMut ℓ .ignored] else [])
+      InitExtern Ω (.refMut ρ τ) (fun ρ' => if ρ' == ρ then [.borrowMut ℓ (.ignored τ)] else [])
 
 /-- Generate external borrow abstractions across a list of parameter types (`\vec{τ_i}`, Figure 44),
     ensuring pairwise disjoint loan IDs across parameters. -/
@@ -895,13 +899,17 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
       (hlen : absIds.length = regions.length)
       (hnodupAbs : absIds.Nodup)
       (hfreshAbs : ∀ id ∈ absIds, Ω.FreshAbsId id)
+      (htyped : List.Forall₂ (WellTypedArg Ω regions) argVals paramTys)
       (hin : ∀ ρ ∈ regions, ProjInputs ρ argVals paramTys (A_in ρ))
       (hout : ProjOutput Ω retTy v_out A_out)
       (hshrValid : ∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
         ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr)) :
       InstSig Ω regions paramTys argVals retTy
         ((absIds.zip regions).map (fun (id, ρ) =>
-          { absId := id, regions := [ρ], canEnd := Bool.true, vals := A_in ρ ++ A_out ρ }))
+          { absId := id
+            regions := [ρ]
+            canEnd := Bool.true
+            vals := (A_in ρ).flatMap Val.flattenProjInput ++ A_out ρ }))
         v_out
 
 /-- Evaluate call argument operands left-to-right into values (`Ω₀ ⊢ \vec{op} ⇓ (\vec{v}, Ω_n)`). -/
@@ -1013,36 +1021,11 @@ inductive SymEvalStmt (prog : Prog) : State → Stmt → List (Outcome × State)
   | cont (Ω : State) (i : Nat) :
       SymEvalStmt prog Ω (.cont i) [(.cont i, Ω)]
 
-  /-- `E-Loop-Break-Inner`. -/
-  | loopBreakInner {Ω Ω' : State} {s : Stmt}
-      (heval : SymEvalStmt prog Ω s [(.brk 0, Ω')]) :
-      SymEvalStmt prog Ω (.loop s) [(.unit, Ω')]
-
-  /-- `E-Loop-Break-Outer`. -/
-  | loopBreakOuter {Ω Ω' : State} {s : Stmt} {i : Nat}
-      (heval : SymEvalStmt prog Ω s [(.brk (i + 1), Ω')]) :
-      SymEvalStmt prog Ω (.loop s) [(.brk i, Ω')]
-
-  /-- `E-Loop-Continue-Inner`. -/
-  | loopContinueInner {Ω Ω' : State} {s : Stmt} {S : List (Outcome × State)}
-      (heval₁ : SymEvalStmt prog Ω s [(.cont 0, Ω')])
-      (heval₂ : SymEvalStmt prog Ω' (.loop s) S) :
+  /-- `E-Loop` (multi-branch symbolic loop evaluation via `SymEvalLoopCont`). -/
+  | loop {Ω : State} {s : Stmt} {S_body S : List (Outcome × State)}
+      (hbody : SymEvalStmt prog Ω s S_body)
+      (hcont : SymEvalLoopCont prog S_body s S) :
       SymEvalStmt prog Ω (.loop s) S
-
-  /-- `E-Loop-Continue-Outer`. -/
-  | loopContinueOuter {Ω Ω' : State} {s : Stmt} {i : Nat}
-      (heval : SymEvalStmt prog Ω s [(.cont (i + 1), Ω')]) :
-      SymEvalStmt prog Ω (.loop s) [(.cont i, Ω')]
-
-  /-- `E-Loop-Panic`. -/
-  | loopPanic {Ω Ω' : State} {s : Stmt}
-      (heval : SymEvalStmt prog Ω s [(.panic, Ω')]) :
-      SymEvalStmt prog Ω (.loop s) [(.panic, Ω')]
-
-  /-- `E-Loop-Return`. -/
-  | loopReturn {Ω Ω' : State} {s : Stmt}
-      (heval : SymEvalStmt prog Ω s [(.ret, Ω')]) :
-      SymEvalStmt prog Ω (.loop s) [(.ret, Ω')]
 
   /-- `E-Call-Symbolic` (Figure 9 & Figure 36, `LLBC#` only):
       modularly evaluates `dest := fnName(args)` using `fd`'s signature via `InstSig`. -/
@@ -1075,6 +1058,30 @@ inductive SymEvalCont (prog : Prog) : List (Outcome × State) → Stmt → List 
       (hr : r ≠ .unit)
       (hrest : SymEvalCont prog rest s₁ S_rest) :
       SymEvalCont prog ((r, Ω) :: rest) s₁ ((r, Ω) :: S_rest)
+
+/-- Continuation helper for `loop s` over a list of body outcome branches. -/
+inductive SymEvalLoopCont (prog : Prog) : List (Outcome × State) → Stmt → List (Outcome × State) → Prop where
+  | nil (s : Stmt) :
+      SymEvalLoopCont prog [] s []
+  | consBreakInner {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      (hrest : SymEvalLoopCont prog rest s S_rest) :
+      SymEvalLoopCont prog ((.brk 0, Ω) :: rest) s ((.unit, Ω) :: S_rest)
+  | consBreakOuter {i : Nat} {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      (hrest : SymEvalLoopCont prog rest s S_rest) :
+      SymEvalLoopCont prog ((.brk (i + 1), Ω) :: rest) s ((.brk i, Ω) :: S_rest)
+  | consContinueInner {Ω : State} {rest S_loop S_rest : List (Outcome × State)} {s : Stmt}
+      (hloop : SymEvalStmt prog Ω (.loop s) S_loop)
+      (hrest : SymEvalLoopCont prog rest s S_rest) :
+      SymEvalLoopCont prog ((.cont 0, Ω) :: rest) s (S_loop ++ S_rest)
+  | consContinueOuter {i : Nat} {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      (hrest : SymEvalLoopCont prog rest s S_rest) :
+      SymEvalLoopCont prog ((.cont (i + 1), Ω) :: rest) s ((.cont i, Ω) :: S_rest)
+  | consPanic {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      (hrest : SymEvalLoopCont prog rest s S_rest) :
+      SymEvalLoopCont prog ((.panic, Ω) :: rest) s ((.panic, Ω) :: S_rest)
+  | consReturn {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      (hrest : SymEvalLoopCont prog rest s S_rest) :
+      SymEvalLoopCont prog ((.ret, Ω) :: rest) s ((.ret, Ω) :: S_rest)
 
 end
 
@@ -1117,35 +1124,38 @@ inductive InitSym (fd : FunDecl) :
       InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in)
 
 /-- `Final` judgment for function borrow-checking (Figure 44 of arXiv:2404.02680):
-    constructs the target post-state `Ω₁` for `fd` using `ProjOutput` on `fd.retTy`
-    and sharing the exact same external borrows `A_ext`, region abstraction IDs `absIds`,
-    and non-endable flag (`canEnd = false`) from `InitSym`. -/
-inductive FinalSym (fd : FunDecl) (absIds : List AbsId) (A_ext : RegionVar → List Val) (Ω₀ : State) :
+    constructs the target post-state `Ω₁` for a returning branch `Ω'` of `fd` using `ProjOutput`
+    on `fd.retTy` with symbolic values and loans fresh in both `Ω₀` and `Ω'`, and sharing the exact
+    same external borrows `A_ext`, region abstraction IDs `absIds`, and non-endable flag (`canEnd = false`)
+    from `InitSym`. -/
+inductive FinalSym (fd : FunDecl) (absIds : List AbsId) (A_ext : RegionVar → List Val) (Ω₀ Ω' : State) :
     State → Prop where
   | mk {v_out : Val} {A_out_ret : RegionVar → List Val} {A_sig : List RegionAbs}
-      (hret : ProjOutput Ω₀ fd.retTy v_out A_out_ret)
+      (hret₀ : ProjOutput Ω₀ fd.retTy v_out A_out_ret)
+      (hret' : ProjOutput Ω' fd.retTy v_out A_out_ret)
       (hA_sig : A_sig = (absIds.zip fd.regions).map (fun (id, ρ) =>
         { absId := id, regions := [ρ], canEnd := Bool.false, vals := A_out_ret ρ ++ A_ext ρ })) :
-      FinalSym fd absIds A_ext Ω₀ (fd.finalSymState v_out A_sig)
+      FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
 
-/-- Initial and final symbolic states `(Ω₀#, Ω₁#)` for borrow-checking a function `fd`
-    (`Init` and `Final` in Figures 10 & 44 of arXiv:2404.02680). -/
-inductive FunBorrowSpec (fd : FunDecl) : State → State → Prop where
-  | mk {absIds : List AbsId} {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ Ω₁ : State}
+/-- Initial, branch post-state, and target final symbolic states `(Ω₀#, Ω#, Ω₁#)` for borrow-checking
+    a returning branch of function `fd` (`Init` and `Final` in Figures 10 & 44 of arXiv:2404.02680). -/
+inductive FunBorrowSpec (fd : FunDecl) : State → State → State → Prop where
+  | mk {absIds : List AbsId} {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ Ω' Ω₁ : State}
       (hinit : InitSym fd absIds A_ext paramVals Ω₀)
-      (hfinal : FinalSym fd absIds A_ext Ω₀ Ω₁) :
-      FunBorrowSpec fd Ω₀ Ω₁
+      (hfinal : FinalSym fd absIds A_ext Ω₀ Ω' Ω₁) :
+      FunBorrowSpec fd Ω₀ Ω' Ω₁
 
-/-- Top-level function borrow-checking predicate (`borrow_checks` in Figure 10 of arXiv:2404.02680):
+/-- Top-level function borrow-checking predicate (`borrow_checks` in Figures 10 & 44 of arXiv:2404.02680):
     `fd` borrow-checks in program `prog` if from its initial symbolic state `Ω₀#`,
     symbolic execution `Ω₀# ⊢_{llbc#} fd.body ⇝ S#` succeeds and every branch `(r, Ω#) ∈ S#`
-    either panics (`r = .panic`) or returns (`r = .ret`) in a state refining `Ω₁#` (`Ω# ≤ Ω₁#`). -/
+    either panics (`r = .panic`) or returns (`r = .ret`) in a state refining a target final state `Ω₁#`
+    whose output projection is fresh with respect to both `Ω₀#` and `Ω#`. -/
 def BorrowChecks (prog : Prog) (fd : FunDecl) : Prop :=
-  ∃ Ω₀ Ω₁ S,
-    FunBorrowSpec fd Ω₀ Ω₁ ∧
+  ∃ absIds A_ext paramVals Ω₀ S,
+    InitSym fd absIds A_ext paramVals Ω₀ ∧
     SymEvalStmt prog Ω₀ fd.body S ∧
     ∀ res ∈ S,
       (∃ Ω', res = (.panic, Ω')) ∨
-      (∃ Ω', res = (.ret, Ω') ∧ StateRel Ω' Ω₁)
+      (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧ StateRel Ω' Ω₁)
 
 end LeanDev.LLBCSharp

@@ -186,6 +186,162 @@ abbrev Prog := List FunDecl
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
 
+/-! ## Call-Site Variable Renaming (`shiftVar`, `renameVars`, `shiftVars`) -/
+
+/-- Shift a program variable name `x` by prepending `k` copies of `'$'`. -/
+def shiftVar (k : Nat) (x : Var) : Var :=
+  match k with
+  | 0 => x
+  | k + 1 => String.ofList (List.replicate (k + 1) '$' ++ x.toList)
+
+@[simp]
+theorem shiftVar_zero (x : Var) : shiftVar 0 x = x := rfl
+
+@[simp]
+theorem shiftVar_toList (k : Nat) (x : Var) :
+    (shiftVar k x).toList = List.replicate k '$' ++ x.toList := by
+  cases k <;> simp [shiftVar]
+
+@[simp]
+theorem shiftVar_length (k : Nat) (x : Var) :
+    (shiftVar k x).toList.length = k + x.toList.length := by
+  rw [shiftVar_toList, List.length_append, List.length_replicate]
+
+theorem shiftVar_inj (k : Nat) {x y : Var} :
+    shiftVar k x = shiftVar k y ↔ x = y := by
+  constructor
+  · intro h
+    have hlist : (shiftVar k x).toList = (shiftVar k y).toList := congrArg String.toList h
+    rw [shiftVar_toList, shiftVar_toList, List.append_cancel_left_eq] at hlist
+    exact String.ext_iff.mpr hlist
+  · intro h; subst h; rfl
+
+/-- Rename program variables in a `PL.Place`. -/
+def Place.renameVars (ren : Var → Var) : Place → Place
+  | .var x τ => .var (ren x) τ
+  | .deref p => .deref (p.renameVars ren)
+  | .proj p off τ => .proj (p.renameVars ren) off τ
+
+@[simp]
+theorem Place.ty_renameVars (ren : Var → Var) (p : Place) :
+    (p.renameVars ren).ty = p.ty := by
+  induction p with
+  | var _ _ => rfl
+  | deref _ ih => simp [Place.renameVars, Place.ty, ih]
+  | proj _ _ _ => rfl
+
+@[simp]
+theorem Place.renameVars_id (p : Place) :
+    p.renameVars (fun x => x) = p := by
+  induction p with
+  | var _ _ => rfl
+  | deref _ ih | proj _ _ _ ih => simp [Place.renameVars, ih]
+
+/-- Rename program variables in a `PL.Operand`. -/
+def Operand.renameVars (ren : Var → Var) : Operand → Operand
+  | .move p => .move (p.renameVars ren)
+  | .copy p => .copy (p.renameVars ren)
+  | .lit l => .lit l
+  | .left op τ₁ => .left (op.renameVars ren) τ₁
+  | .right op τ₀ => .right (op.renameVars ren) τ₀
+  | .pair op₀ op₁ => .pair (op₀.renameVars ren) (op₁.renameVars ren)
+
+@[simp]
+theorem Operand.renameVars_id (op : Operand) :
+    op.renameVars (fun x => x) = op := by
+  induction op with
+  | move _ | copy _ | lit _ => simp [Operand.renameVars]
+  | left _ _ ih | right _ _ ih => simp [Operand.renameVars, ih]
+  | pair _ _ ih₀ ih₁ => simp [Operand.renameVars, ih₀, ih₁]
+
+/-- Rename program variables in a `PL.Rval`. -/
+def Rval.renameVars (ren : Var → Var) : Rval → Rval
+  | .op o => .op (o.renameVars ren)
+  | .unop uop o => .unop uop (o.renameVars ren)
+  | .binop bop o₀ o₁ => .binop bop (o₀.renameVars ren) (o₁.renameVars ren)
+  | .rawPtr p => .rawPtr (p.renameVars ren)
+
+@[simp]
+theorem Rval.renameVars_id (rv : Rval) :
+    rv.renameVars (fun x => x) = rv := by
+  cases rv <;> simp [Rval.renameVars]
+
+/-- Rename program variables in a `PL.Stmt`. -/
+def Stmt.renameVars (ren : Var → Var) : Stmt → Stmt
+  | .skip => .skip
+  | .seq s₀ s₁ => .seq (s₀.renameVars ren) (s₁.renameVars ren)
+  | .assign p rv => .assign (p.renameVars ren) (rv.renameVars ren)
+  | .ite cond s₀ s₁ => .ite (cond.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
+  | .matchSum p s₀ s₁ => .matchSum (p.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
+  | .output p => .output (p.renameVars ren)
+  | .ret => .ret
+  | .panic => .panic
+  | .loop s => .loop (s.renameVars ren)
+  | .brk i => .brk i
+  | .cont i => .cont i
+  | .call dest fnName args =>
+    .call (dest.renameVars ren) fnName (args.map (Operand.renameVars ren))
+
+@[simp]
+theorem Stmt.renameVars_id (s : Stmt) :
+    s.renameVars (fun x => x) = s := by
+  induction s with
+  | skip | ret | panic | brk _ | cont _ => rfl
+  | assign _ _ | output _ => simp [Stmt.renameVars]
+  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
+    simp [Stmt.renameVars, ih₀, ih₁]
+  | loop _ ih => simp [Stmt.renameVars, ih]
+  | call _ _ args =>
+    simp only [Stmt.renameVars, Place.renameVars_id, call.injEq, true_and]
+    induction args with
+    | nil => rfl
+    | cons a as ih => simp [ih]
+
+/-- Rename all declared variables (`params`, `locals`, `retVar`) and body occurrences in `fd`. -/
+def FunDecl.renameVars (ren : Var → Var) (fd : FunDecl) : FunDecl :=
+  { fd with
+    params := fd.params.map (fun (x, τ) => (ren x, τ))
+    locals := fd.locals.map (fun (x, τ) => (ren x, τ))
+    retVar := ren fd.retVar
+    body := fd.body.renameVars ren }
+
+@[simp]
+theorem FunDecl.renameVars_id (fd : FunDecl) :
+    fd.renameVars (fun x => x) = fd := by
+  cases fd
+  simp [FunDecl.renameVars]
+
+/-- Shift all variables in `fd` by `k` (identity when `k = 0`). -/
+def FunDecl.shiftVars (k : Nat) (fd : FunDecl) : FunDecl :=
+  match k with
+  | 0 => fd
+  | k + 1 => fd.renameVars (shiftVar (k + 1))
+
+@[simp]
+theorem FunDecl.shiftVars_zero (fd : FunDecl) : fd.shiftVars 0 = fd := rfl
+
+theorem FunDecl.shiftVars_eq_renameVars (k : Nat) (fd : FunDecl) :
+    fd.shiftVars k = fd.renameVars (shiftVar k) := by
+  cases k with
+  | zero => exact (FunDecl.renameVars_id fd).symm
+  | succ k => rfl
+
+@[simp] theorem FunDecl.shiftVars_name (k : Nat) (fd : FunDecl) : (fd.shiftVars k).name = fd.name := by
+  cases k <;> rfl
+@[simp] theorem FunDecl.shiftVars_retTy (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retTy = fd.retTy := by
+  cases k <;> rfl
+theorem FunDecl.shiftVars_retVar (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retVar = shiftVar k fd.retVar := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+theorem FunDecl.shiftVars_params (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).params = fd.params.map (fun (x, τ) => (shiftVar k x, τ)) := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+theorem FunDecl.shiftVars_locals (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).locals = fd.locals.map (fun (x, τ) => (shiftVar k x, τ)) := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+theorem FunDecl.shiftVars_body (k : Nat) (fd : FunDecl) :
+    (fd.shiftVars k).body = fd.body.renameVars (shiftVar k) := by
+  rw [FunDecl.shiftVars_eq_renameVars]; rfl
+
 /-- Statement evaluation outcomes (`r ::= () | return | panic | break i | continue i`). -/
 inductive Outcome where
   | unit
@@ -888,12 +1044,72 @@ theorem getMem?_allocVar (Ω : State) (x : Var) (v : PLVal) (bi' : BlockId) :
     (Ω.allocVar x v).getMem? bi' = if bi' == Ω.freshBlock then some v else Ω.getMem? bi' := by
   simp [allocVar]
 
+/-! ### Canonical Fresh Variable Shift (`State.freshVarShift`) -/
+
+/-- Canonical variable shift `k` such that for every bound program variable `x` in `Ω.env`,
+    `x.toList.length + 1 ≤ k` (`0` when `Ω.env` is empty). -/
+def freshVarShift (Ω : State) : Nat :=
+  (Iris.Std.FiniteMap.toList (M := EnvF) Ω.env).foldr (fun p acc => max (p.1.toList.length + 1) acc) 0
+
+private theorem foldr_varLen_le_iff (xs : List (Var × BlockId)) (k : Nat) :
+    xs.foldr (fun p acc => max (p.1.toList.length + 1) acc) 0 ≤ k ↔
+      ∀ p ∈ xs, p.1.toList.length + 1 ≤ k := by
+  induction xs with
+  | nil => simp
+  | cons hd tl ih =>
+    simp only [List.foldr_cons, Nat.max_le, ih, List.mem_cons, forall_eq_or_imp]
+
+theorem freshVarShift_le_iff (Ω : State) (k : Nat) :
+    Ω.freshVarShift ≤ k ↔ ∀ x : Var, (Ω.getEnv? x).isSome → x.toList.length + 1 ≤ k := by
+  simp only [freshVarShift, foldr_varLen_le_iff]
+  constructor
+  · intro h x hx
+    obtain ⟨bi, hbi⟩ := Option.isSome_iff_exists.mp hx
+    have hmem : (x, bi) ∈ Iris.Std.FiniteMap.toList (M := EnvF) Ω.env :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := EnvF) (m := Ω.env) (k := x) (v := bi)).mpr hbi
+    exact h (x, bi) hmem
+  · intro h ⟨x, bi⟩ hmem
+    have hbi : Ω.getEnv? x = some bi :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := EnvF) (m := Ω.env) (k := x) (v := bi)).mp hmem
+    exact h x (by simp [hbi])
+
+theorem freshVarShift_eq_of_var_dom_iff {Ω₁ Ω₂ : State}
+    (hdom : ∀ x : Var, (Ω₁.getEnv? x).isSome ↔ (Ω₂.getEnv? x).isSome) :
+    Ω₁.freshVarShift = Ω₂.freshVarShift := by
+  apply Nat.le_antisymm
+  · rw [freshVarShift_le_iff]
+    intro x hx
+    exact (freshVarShift_le_iff Ω₂ Ω₂.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mp hx)
+  · rw [freshVarShift_le_iff]
+    intro x hx
+    exact (freshVarShift_le_iff Ω₁ Ω₁.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mpr hx)
+
+@[simp]
+theorem freshVarShift_empty : State.empty.freshVarShift = 0 := by
+  rw [← Nat.le_zero, freshVarShift_le_iff]
+  intro x hx
+  simp at hx
+
+theorem freshVarShift_fresh (Ω : State) (x : Var) :
+    Ω.getEnv? (shiftVar Ω.freshVarShift x) = none := by
+  cases h : Ω.getEnv? (shiftVar Ω.freshVarShift x) with
+  | none => rfl
+  | some bi =>
+    have hle := (freshVarShift_le_iff Ω Ω.freshVarShift).mp (Nat.le_refl _)
+      (shiftVar Ω.freshVarShift x) (by simp [h])
+    rw [shiftVar_length] at hle
+    omega
+
 /-- Refinement relation `Ω₁ ≤ Ω₂` on `PL` states (Figure 34 of arXiv:2404.02680). -/
 structure le (Ω₁ Ω₂ : State) : Prop where
   env_eq : ∀ x : Var, Ω₁.getEnv? x = Ω₂.getEnv? x
   mem_dom : ∀ bi : BlockId, (Ω₁.getMem? bi).isSome ↔ (Ω₂.getMem? bi).isSome
   mem_le : ∀ bi : BlockId, ∀ v₂ : PLVal,
     Ω₂.getMem? bi = some v₂ → ∃ v₁, Ω₁.getMem? bi = some v₁ ∧ PLVal.le v₁ v₂
+
+theorem le.freshVarShift_eq {Ω₁ Ω₂ : State} (hle : Ω₁.le Ω₂) :
+    Ω₁.freshVarShift = Ω₂.freshVarShift :=
+  freshVarShift_eq_of_var_dom_iff (fun x => by rw [hle.env_eq x])
 
 @[refl]
 theorem le.refl (Ω : State) : Ω.le Ω where

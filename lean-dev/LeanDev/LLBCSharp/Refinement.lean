@@ -46,6 +46,12 @@ inductive ToAbs : Val → List RegionAbs → Prop where
       (hplain : v.hasNoLoansOrBorrows = Bool.true) :
       ToAbs v []
 
+  /-- `ToAbs-Plain`: a plain value `v` (`no borrows, loans, ⊥ ∈ v`) can be placed into a singleton
+      region abstraction `A { v }` (used when ending a mutable loan inside a region abstraction). -/
+  | plain (absId : AbsId) (regions : List RegionVar) {v : Val}
+      (hplain : v.isPlainVal = Bool.true) :
+      ToAbs v [{ absId := absId, regions := regions, vals := [v] }]
+
   /-- `ToAbs-Sum` (`Left` case): `⊢ v' ≺_{to-abs} As` implies `⊢ Left v' ≺_{to-abs} As`. -/
   | sumLeft {v' : Val} {τ₁ : Ty} {As : List RegionAbs}
       (hinner : ToAbs v' As) :
@@ -79,19 +85,22 @@ inductive ToAbs : Val → List RegionAbs → Prop where
   /-- `ToAbs-MutBorrow`: `no borrows, ⊥ ∈ v` and `⊢ v ≺_{to-abs} As` with `absId` distinct from `As`
       implies `⊢ borrow^m ℓ v ≺_{to-abs} A { borrow^m ℓ _, (∪ As) }`. -/
   | mutBorrow {ℓ : Loan} {v : Val} {As : List RegionAbs} (absId : AbsId) (regions : List RegionVar)
+      {τ : Ty}
       (hnoBorBot : v.hasNoBorrowsOrBot = Bool.true)
       (hinner : ToAbs v As)
-      (hnotMem : absId ∉ As.map RegionAbs.absId) :
+      (hnotMem : absId ∉ As.map RegionAbs.absId)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
       ToAbs (.borrowMut ℓ v)
         [{ absId := absId
            regions := regions
-           vals := .borrowMut ℓ .ignored :: As.flatMap RegionAbs.vals }]
+           vals := .borrowMut ℓ (.ignored τ) :: As.flatMap RegionAbs.vals }]
 
 /-- Every `ToAbs` derivation produces region abstractions with pairwise distinct `absId`s. -/
 theorem ToAbs.nodup_absId {v : Val} {As : List RegionAbs} (h : ToAbs v As) :
     (As.map RegionAbs.absId).Nodup := by
   induction h with
   | empty => simp
+  | plain => simp
   | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ hdisj ih_l ih_r =>
     rw [List.map_append, List.nodup_append]
@@ -117,9 +126,9 @@ inductive MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop where
 
   /-- `MergeAbs-Mut`: `⊢ A₀' ⋈ A₁' = A` implies
       `⊢ (A₀' ∪ {loan^m ℓ}) ⋈ (A₁' ∪ {borrow^m ℓ _}) = A`. -/
-  | mutCancel {A₀ A₁ A : RegionAbs} {ℓ : Loan} {τ : Ty} {pre₀ suf₀ pre₁ suf₁ : List Val}
+  | mutCancel {A₀ A₁ A : RegionAbs} {ℓ : Loan} {τ τ' : Ty} {pre₀ suf₀ pre₁ suf₁ : List Val}
       (hvals₀ : A₀.vals = pre₀ ++ [.loanMut ℓ τ] ++ suf₀)
-      (hvals₁ : A₁.vals = pre₁ ++ [.borrowMut ℓ .ignored] ++ suf₁)
+      (hvals₁ : A₁.vals = pre₁ ++ [.borrowMut ℓ (.ignored τ')] ++ suf₁)
       (hmerge : MergeAbs { A₀ with vals := pre₀ ++ suf₀ } { A₁ with vals := pre₁ ++ suf₁ } A) :
       MergeAbs A₀ A₁ A
 
@@ -152,19 +161,21 @@ inductive StateRel : State → State → Prop where
       (hlook : Ω_l.lookup h = some v)
       (hplain : v.isPlainVal = Bool.true)
       (hfresh : Ω_l.FreshSym σ)
-      (hupd : Ω_l.update h (.sym σ τ) = some Ω_r) :
+      (hupd : Ω_l.update h (.sym σ τ) = some Ω_r)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
       StateRel Ω_l Ω_r
 
   /-- `Le-MoveValue` (Figure 37):
       `Ω[v] ≤ Ω[⊥], _u ↦ v` when `v` has no outer loans and `h` is not inside a shared loan
       or a region abstraction. -/
-  | moveValue {Ω_l Ω₁ : State} {h : Hole} {v : Val} {u : Unnamed}
+  | moveValue {Ω_l Ω₁ : State} {h : Hole} {v : Val} {u : Unnamed} {τ : Ty}
       (hlook : Ω_l.lookup h = some v)
       (hnoOuterLoan : v.hasOuterLoan = Bool.false)
       (hnotInShr : h.insideSharedValue = Bool.false)
       (hnotInAbs : h.insideAbs = Bool.false)
-      (hupd : Ω_l.update h .bot = some Ω₁)
-      (hfresh : Ω₁ (.unnamed u) = none) :
+      (hupd : Ω_l.update h (.bot τ) = some Ω₁)
+      (hfresh : Ω₁ (.unnamed u) = none)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
       StateRel Ω_l (Ω₁.set (.unnamed u) v)
 
   /-- `Le-ToAbs` (Figure 37):
@@ -199,7 +210,8 @@ inductive StateRel : State → State → Prop where
       (hlook : Ω_l.lookup h = some v)
       (hfreshLoan : Ω_l.FreshLoan ℓ)
       (hupd : Ω_l.update h (.loanMut ℓ τ) = some Ω₁)
-      (hfreshAnon : Ω₁ (.unnamed u) = none) :
+      (hfreshAnon : Ω₁ (.unnamed u) = none)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
       StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ v))
 
   /-- `Le-Fresh-SharedLoan` (Figure 37):
@@ -216,7 +228,8 @@ inductive StateRel : State → State → Prop where
       (hlook : Ω_l.lookup h = some (.borrowMut ℓ₀ v))
       (hfreshLoan : Ω_l.FreshLoan ℓ₁)
       (hupd : Ω_l.update h (.borrowMut ℓ₁ v) = some Ω₁)
-      (hfreshAnon : Ω₁ (.unnamed u) = none) :
+      (hfreshAnon : Ω₁ (.unnamed u) = none)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
       StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)))
 
   /-- `Le-Fresh-SharedBorrow` (Figure 37):
@@ -236,7 +249,8 @@ inductive StateRel : State → State → Prop where
       (hfreshLoan : Ω_l.FreshLoan ℓ₁)
       (hfreshSym : Ω_l.FreshSym σ)
       (hfreshAbs : Ω_l.FreshAbsId absId)
-      (hupd : Ω_l.update h_loan (.loanShr ℓ₁ (.sym σ τ)) = some Ω₁) :
+      (hupd : Ω_l.update h_loan (.loanShr ℓ₁ (.sym σ τ)) = some Ω₁)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
       StateRel Ω_l
         ((Ω₁.substLoan ℓ₁ ℓ₀).pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v] })
@@ -253,7 +267,8 @@ inductive StateRel : State → State → Prop where
       (hfreshSym : Ω_l.FreshSym σ)
       (hfreshAbs : Ω_l.FreshAbsId absId)
       (hupdLoan : Ω_l.update h_loan (.loanShr ℓ₁ (.sym σ τ)) = some Ω₁)
-      (hupdBors : Ω₁.updateAll hs_bor (.borrowShr ℓ₁) = some Ω₂) :
+      (hupdBors : Ω₁.updateAll hs_bor (.borrowShr ℓ₁) = some Ω₂)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
       StateRel Ω_l
         (Ω₂.pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v] })
@@ -285,7 +300,8 @@ inductive StateRel : State → State → Prop where
       (hfreshLoan : Ω_l.FreshLoan ℓ₁)
       (hfreshSym : Ω_l.FreshSym σ)
       (hfreshAbs : Ω_l.FreshAbsId absId)
-      (hupd : Ω_l.update h_bor (.borrowShr ℓ₁) = some Ω₁) :
+      (hupd : Ω_l.update h_bor (.borrowShr ℓ₁) = some Ω₁)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
       StateRel Ω_l
         (Ω₁.pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ (.sym σ τ)] })
@@ -301,7 +317,8 @@ inductive StateRel : State → State → Prop where
       (hfreshLoan : Ω_l.FreshLoan ℓ₁)
       (hfreshSym : Ω_l.FreshSym σ)
       (hfreshAbs : Ω_l.FreshAbsId absId)
-      (hupd : Ω_l.updateAll hs_bor (.borrowShr ℓ₁) = some Ω₁) :
+      (hupd : Ω_l.updateAll hs_bor (.borrowShr ℓ₁) = some Ω₁)
+      (hsize : v.sizeof = τ.sizeof := by rfl) :
       StateRel Ω_l
         (Ω₁.pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ (.sym σ τ)] })
@@ -343,14 +360,15 @@ inductive StateRel : State → State → Prop where
       StateRel Ω_l (Ω_l.updateAbsVals A.absId vals')
 
 /-- Extended relation `(v_l, Ω_l) ≤ (v_r, Ω_r)` on value-state pairs (Lemma C.1 of arXiv:2404.02680):
-    relates `(Ω_l, _u ↦ v_l) ≤ (Ω_r, _u ↦ v_r)` for any fresh anonymous binding `_u`. -/
+    relates `(Ω_l, x ↦ v_l) ≤ (Ω_r, x ↦ v_r)` for any fresh variable binding `x`
+    (and consequently `(Ω_l, _u ↦ v_l) ≤ (Ω_r, _u ↦ v_r)` for fresh anonymous bindings `_u`). -/
 def ValStateRel (v_l : Val) (Ω_l : State) (v_r : Val) (Ω_r : State) : Prop :=
-  ∀ u : Unnamed, Ω_l (.unnamed u) = none → Ω_r (.unnamed u) = none →
-    StateRel (Ω_l.set (.unnamed u) v_l) (Ω_r.set (.unnamed u) v_r)
+  ∀ x : Var, Ω_l (.var x) = none → Ω_r (.var x) = none →
+    StateRel (Ω_l.set (.var x) v_l) (Ω_r.set (.var x) v_r)
 
 theorem ValStateRel.refl (v : Val) (Ω : State) : ValStateRel v Ω v Ω := by
-  intro u _ _
-  exact StateRel.refl (Ω.set (.unnamed u) v)
+  intro x _ _
+  exact StateRel.refl (Ω.set (.var x) v)
 
 /-! ## Derived Rules for `≤` (Figure 40 of arXiv:2404.02680) -/
 
@@ -381,14 +399,15 @@ theorem StateRel.le_reborrow_mutBorrow_abs {Ω_l Ω₁ : State} {h : Hole} {ℓ�
     (hfreshLoan : Ω_l.FreshLoan ℓ₁)
     (hupd : Ω_l.update h (.borrowMut ℓ₁ v) = some Ω₁)
     (hfreshAnon : Ω₁ (.unnamed u) = none)
-    (hfreshAbs : Ω₁.FreshAbsId absId) :
+    (hfreshAbs : Ω₁.FreshAbsId absId)
+    (hsize : v.sizeof = τ.sizeof := by rfl) :
     StateRel Ω_l
-      (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ₀ .ignored, .loanMut ℓ₁ τ] }) := by
+      (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }) := by
   have hstep₁ : StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ))) :=
-    StateRel.reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon
+    StateRel.reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize
   have htoAbs : ToAbs (.borrowMut ℓ₀ (.loanMut ℓ₁ τ))
-      [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ .ignored, .loanMut ℓ₁ τ] }] :=
-    ToAbs.mutBorrow absId regions rfl (ToAbs.mutLoan (absId + 1) regions ℓ₁ τ) (by simp)
+      [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }] :=
+    ToAbs.mutBorrow absId regions rfl (ToAbs.mutLoan (absId + 1) regions ℓ₁ τ) (by simp) rfl
   have hstep₂ :=
     StateRel.toAbs (Ω_l := Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)))
       (u := u) (State.set_self Ω₁ (.unnamed u) _) htoAbs htoAbs.nodup_absId
@@ -407,12 +426,12 @@ theorem StateRel.le_reborrow_mutLoan_abs {Ω_l Ω₁ : State} {h : Hole} {ℓ₀
     (hfreshAnon : Ω₁ (.unnamed u) = none)
     (hfreshAbs : Ω₁.FreshAbsId absId) :
     StateRel Ω_l
-      (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ₁ .ignored, .loanMut ℓ₀ τ] }) := by
+      (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ₁ (.ignored τ), .loanMut ℓ₀ τ] }) := by
   have hstep₁ : StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ₁ (.loanMut ℓ₀ τ))) :=
-    StateRel.freshMutLoan hlook hfreshLoan hupd hfreshAnon
+    StateRel.freshMutLoan hlook hfreshLoan hupd hfreshAnon rfl
   have htoAbs : ToAbs (.borrowMut ℓ₁ (.loanMut ℓ₀ τ))
-      [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₁ .ignored, .loanMut ℓ₀ τ] }] :=
-    ToAbs.mutBorrow absId regions rfl (ToAbs.mutLoan (absId + 1) regions ℓ₀ τ) (by simp)
+      [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₁ (.ignored τ), .loanMut ℓ₀ τ] }] :=
+    ToAbs.mutBorrow absId regions rfl (ToAbs.mutLoan (absId + 1) regions ℓ₀ τ) (by simp) rfl
   have hstep₂ :=
     StateRel.toAbs (Ω_l := Ω₁.set (.unnamed u) (.borrowMut ℓ₁ (.loanMut ℓ₀ τ)))
       (u := u) (State.set_self Ω₁ (.unnamed u) _) htoAbs htoAbs.nodup_absId
@@ -431,14 +450,15 @@ theorem StateRel.le_fresh_mutLoan_abs {Ω_l Ω₁ : State} {h : Hole} {v : Val} 
     (hfreshLoan : Ω_l.FreshLoan ℓ)
     (hupd : Ω_l.update h (.loanMut ℓ τ) = some Ω₁)
     (hfreshAnon : Ω₁ (.unnamed u) = none)
-    (hfreshAbs : Ω₁.FreshAbsId absId) :
+    (hfreshAbs : Ω₁.FreshAbsId absId)
+    (hsize : v.sizeof = τ.sizeof := by rfl) :
     StateRel Ω_l
-      (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ .ignored] }) := by
+      (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ (.ignored τ)] }) := by
   have hstep₁ : StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ v)) :=
-    StateRel.freshMutLoan hlook hfreshLoan hupd hfreshAnon
+    StateRel.freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize
   have htoAbs : ToAbs (.borrowMut ℓ v)
-      [{ absId := absId, regions := regions, vals := [.borrowMut ℓ .ignored] }] :=
-    ToAbs.mutBorrow absId regions hnoBorBot (ToAbs.empty hnoLoansBorrows) (by simp)
+      [{ absId := absId, regions := regions, vals := [.borrowMut ℓ (.ignored τ)] }] :=
+    ToAbs.mutBorrow absId regions hnoBorBot (ToAbs.empty hnoLoansBorrows) (by simp) hsize
   have hstep₂ :=
     StateRel.toAbs (Ω_l := Ω₁.set (.unnamed u) (.borrowMut ℓ v))
       (u := u) (State.set_self Ω₁ (.unnamed u) _) htoAbs htoAbs.nodup_absId
@@ -550,5 +570,22 @@ theorem StateRel.absEndDupSharedBorrow_nonAdj {Ω_l : State} {A : RegionAbs} {�
     StateRel.absEndDupSharedBorrow (A := A_adj) hA_adj rfl
   rw [State.updateAbsVals_updateAbsVals, ← List.append_assoc] at hstep₂
   exact StateRel.trans hstep₁ hstep₂
+
+/-- Two states `Ω₁` and `Ω₂` have disjoint domains and disjoint region abstraction identifiers. -/
+def State.Disjoint (Ω₁ Ω₂ : State) : Prop :=
+  (∀ id : Ident, Ω₁ id = none ∨ Ω₂ id = none) ∧
+  (∀ absId : AbsId, Ω₁.FreshAbsId absId ∨ Ω₂.FreshAbsId absId)
+
+/-- Disjoint union of two states `Ω₁ ∪ Ω₂` (bindings in `Ω₂` are added to `Ω₁`, and `abs` lists are appended). -/
+def State.union (Ω₁ Ω₂ : State) : State :=
+  let Ω_env := (Iris.Std.FiniteMap.toList (M := StateF) Ω₂.env).foldr (fun (id, v) acc => acc.set id v) Ω₁
+  { env := Ω_env.env, abs := Ω₁.abs ++ Ω₂.abs }
+
+/-- Frame condition `Framable Ω_f Ω` (`framable Ω_f Ω` in Figure 43 of arXiv:2404.02680):
+    1. `borrow^{s,m,r} ∉ Ω_f` (`¬ Ω_f.containsAnyBorrow`);
+    2. `∀ ℓ ∈ Ω_f, ℓ ∉ Ω` (`∀ ℓ : Loan, Ω_f.containsLoan ℓ → Ω.FreshLoan ℓ`). -/
+def Framable (Ω_f Ω : State) : Prop :=
+  ¬ Ω_f.containsAnyBorrow ∧
+  ∀ ℓ : Loan, Ω_f.containsLoan ℓ → Ω.FreshLoan ℓ
 
 end LeanDev.LLBCSharp

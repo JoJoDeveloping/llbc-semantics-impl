@@ -205,8 +205,8 @@ theorem Reorg.mono_mode {m₁ m₂ : SymMode} {Ω Ω' : State}
     (hreorg : Reorg m₁ Ω Ω') :
     Reorg m₂ Ω Ω' := by
   induction hreorg with
-  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize =>
-    exact .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize
+  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs =>
+    exact .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
     exact .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd
   | endSharedLoan hlook hnoBor hupd =>
@@ -215,18 +215,6 @@ theorem Reorg.mono_mode {m₁ m₂ : SymMode} {Ω Ω' : State}
     exact .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
   | expandPair hm₁ hlook hfresh₀ hfresh₁ hne =>
     exact .expandPair (hm hm₁) hlook hfresh₀ hfresh₁ hne
-  | expandSumLeft hm₁ hlook hfresh₀ =>
-    exact .expandSumLeft (hm hm₁) hlook hfresh₀
-  | expandSumRight hm₁ hlook hfresh₁ =>
-    exact .expandSumRight (hm hm₁) hlook hfresh₁
-  | expandBoolTrue hm₁ hlook =>
-    exact .expandBoolTrue (hm hm₁) hlook
-  | expandBoolFalse hm₁ hlook =>
-    exact .expandBoolFalse (hm hm₁) hlook
-  | expandMutBorrow hm₁ hlook hfreshLoan hfreshSym hupd =>
-    exact .expandMutBorrow (hm hm₁) hlook hfreshLoan hfreshSym hupd
-  | expandSharedBorrow hm₁ hlook hfreshLoan hupd =>
-    exact .expandSharedBorrow (hm hm₁) hlook hfreshLoan hupd
   | endAbstraction hm₁ hA hcanEnd hrel =>
     exact .endAbstraction (hm hm₁) hA hcanEnd hrel
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
@@ -464,12 +452,12 @@ theorem Reorg.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State}
     (hΩ : Ω.isConcrete) (hreorg : Reorg m Ω Ω') :
     Ω'.isConcrete ∧ Reorg .llbc Ω Ω' := by
   induction hreorg with
-  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize =>
+  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs =>
     have hv := (hΩ.lookup hbor).2
     simp [Val.isConcrete] at hv
     have hΩ₁ := hΩ.update rfl hupd₁
     have hΩ' := hΩ₁.update hv hupd₂
-    exact ⟨hΩ', .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize⟩
+    exact ⟨hΩ', .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs⟩
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
     have hΩ' := hΩ.update rfl hupd
     exact ⟨hΩ', .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd⟩
@@ -484,13 +472,7 @@ theorem Reorg.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State}
     have hΩ₃ := hΩ.update (by simpa [Val.isConcrete] using hv) hupd₁
     have hΩ' := hΩ₃.update rfl hupd₂
     exact ⟨hΩ', .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize⟩
-  | expandPair _ hlook _ _ _
-  | expandSumLeft _ hlook _
-  | expandSumRight _ hlook _
-  | expandBoolTrue _ hlook
-  | expandBoolFalse _ hlook
-  | expandMutBorrow _ hlook _ _ _
-  | expandSharedBorrow _ hlook _ _ =>
+  | expandPair _ hlook _ _ _ =>
     have hv := (hΩ.lookup hlook).2
     simp [Val.isConcrete] at hv
   | endAbstraction _ hA _ _ =>
@@ -692,7 +674,7 @@ theorem Val.substSym_of_not_containsSym {v : Val} {σ : SymId}
     (hnot : v.containsSym σ = Bool.false) (w : Val) :
     Val.substSym σ w v = v := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored => rfl
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ => rfl
   | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih =>
     simp [Val.containsSym] at hnot
     simp [Val.substSym, ih hnot]
@@ -715,7 +697,7 @@ theorem Val.containsSym_false_of_isConcrete {v : Val}
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isConcrete] at hv
     simp [Val.containsSym, ih₀ hv.1, ih₁ hv.2]
-  | sym _ _ | ignored =>
+  | sym _ _ | ignored _ =>
     simp [Val.isConcrete] at hv
 
 theorem State.FreshSym.of_isConcrete {Ω : State}
@@ -776,7 +758,7 @@ theorem State.substSym_of_freshSym {Ω : State} {σ : SymId}
 /-- If `σ` is fresh in `Ω` and we replace the value `v` at environment identifier `id` with `.sym σ τ`
     (as in `StateRel.toSymbolic`), substituting `v` for `σ` recovers `Ω` identically. -/
 theorem State.substSym_set_sym_of_freshSym {Ω : State} {id : Ident} {v : Val} {σ : SymId} {τ : Ty}
-    (hfresh : Ω.FreshSym σ) (hlook : Ω id = some v) :
+    (hfresh : Ω.FreshSym σ) (hlook : Ω id = some v) (hsize : v.sizeof = τ.sizeof := by rfl) :
     ((Ω.set id (.sym σ τ)).substSym σ v) = Ω := by
   apply State.ext
   · intro id'
@@ -784,7 +766,7 @@ theorem State.substSym_set_sym_of_freshSym {Ω : State} {id : Ident} {v : Val} {
     by_cases h : id' == id
     · have hEq : id' = id := eq_of_beq h
       subst hEq
-      simp [Val.substSym, hlook]
+      simp [Val.substSym, hlook, hsize]
     · have hfalse : (id' == id) = Bool.false := Bool.eq_false_iff.mpr h
       rw [hfalse]
       cases hget : Ω id' with
@@ -803,30 +785,6 @@ theorem State.substSym_set_sym_of_freshSym {Ω : State} {id : Ident} {v : Val} {
       · exfalso; exact hfresh (Or.inr ⟨A, hA, htrue⟩)
       · exact hfalse
     exact RegionAbs.substSym_of_not_containsSym hnot v
-
-/-- Symbolic boolean expansion in `LLBC+` (`Reorg.expandBoolTrue`) inverts `StateRel.toSymbolic`
-    when a concrete `true` binding was abstracted to `.sym σ .bool`. -/
-theorem Reorg.expandBoolTrue_recover {Ω : State} {id : Ident} {σ : SymId}
-    (hfresh : Ω.FreshSym σ) (hlook : Ω id = some .true) :
-    StateRel Ω (Ω.set id (.sym σ .bool)) ∧
-      Reorg .llbcPlus (Ω.set id (.sym σ .bool)) Ω := by
-  refine ⟨StateRel.toSymbolic (h := .id id) hlook rfl hfresh rfl, ?_⟩
-  have hreorg : Reorg .llbcPlus (Ω.set id (.sym σ .bool))
-      ((Ω.set id (.sym σ .bool)).substSym σ .true) :=
-    Reorg.expandBoolTrue (h := .id id) (Or.inl rfl) (by simp [State.lookup])
-  rwa [State.substSym_set_sym_of_freshSym hfresh hlook] at hreorg
-
-/-- Symbolic boolean expansion in `LLBC+` (`Reorg.expandBoolFalse`) inverts `StateRel.toSymbolic`
-    when a concrete `false` binding was abstracted to `.sym σ .bool`. -/
-theorem Reorg.expandBoolFalse_recover {Ω : State} {id : Ident} {σ : SymId}
-    (hfresh : Ω.FreshSym σ) (hlook : Ω id = some .false) :
-    StateRel Ω (Ω.set id (.sym σ .bool)) ∧
-      Reorg .llbcPlus (Ω.set id (.sym σ .bool)) Ω := by
-  refine ⟨StateRel.toSymbolic (h := .id id) hlook rfl hfresh rfl, ?_⟩
-  have hreorg : Reorg .llbcPlus (Ω.set id (.sym σ .bool))
-      ((Ω.set id (.sym σ .bool)).substSym σ .false) :=
-    Reorg.expandBoolFalse (h := .id id) (Or.inl rfl) (by simp [State.lookup])
-  rwa [State.substSym_set_sym_of_freshSym hfresh hlook] at hreorg
 
 /-! ### Simulation Between `SymEvalStmt` (`LLBC#`) and `StepEvalStmt` (`LLBC+` / `LLBC`) -/
 
@@ -903,25 +861,30 @@ theorem StepEvalStmt.to_symEvalStmt {prog : Prog} {m : SymMode} {n : Nat}
   | loopBreakInner _ ih =>
     cases hres
     simp [Stmt.isCallFree] at hfree
-    exact .loopBreakInner (ih hfree rfl)
+    exact .loop (ih hfree rfl) (.consBreakInner (.nil _))
   | loopBreakOuter _ ih =>
     cases hres
     simp [Stmt.isCallFree] at hfree
-    exact .loopBreakOuter (ih hfree rfl)
+    exact .loop (ih hfree rfl) (.consBreakOuter (.nil _))
   | loopContinueInner _ _ ih₁ ih₂ =>
-    exact .loopContinueInner (ih₁ hfree rfl) (ih₂ hfree hres)
+    have hsym₁ := ih₁ hfree rfl
+    have hsym₂ := ih₂ hfree hres
+    have hcont : SymEvalLoopCont prog [(.cont 0, _)] _ ([(r, Ω')] ++ []) :=
+      .consContinueInner hsym₂ (.nil _)
+    simp only [List.append_nil] at hcont
+    exact .loop hsym₁ hcont
   | loopContinueOuter _ ih =>
     cases hres
     simp [Stmt.isCallFree] at hfree
-    exact .loopContinueOuter (ih hfree rfl)
+    exact .loop (ih hfree rfl) (.consContinueOuter (.nil _))
   | loopPanic _ ih =>
     cases hres
     simp [Stmt.isCallFree] at hfree
-    exact .loopPanic (ih hfree rfl)
+    exact .loop (ih hfree rfl) (.consPanic (.nil _))
   | loopReturn _ ih =>
     cases hres
     simp [Stmt.isCallFree] at hfree
-    exact .loopReturn (ih hfree rfl)
+    exact .loop (ih hfree rfl) (.consReturn (.nil _))
   | loopDiv =>
     cases hres
   | callRet | callPanic | callDiv =>
@@ -952,8 +915,15 @@ theorem SymEvalStmt.to_stepEvalStmt_of_isConcrete {prog : Prog} {Ω : State} {s 
           ∃ r Ω' n, S = [(r, Ω')] ∧ Ω'.isConcrete ∧
             ((r₀ = .unit ∧ StepEvalStmt .llbc prog (n + 1) Ω₁ s₁ (.done r Ω')) ∨
              (r₀ ≠ .unit ∧ r = r₀ ∧ Ω' = Ω₁)))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    (fun S_body s S _ =>
+      (Stmt.loop s).isCallFree = Bool.true →
+        ∀ r₀ Ω₁, S_body = [(r₀, Ω₁)] → Ω₁.isConcrete →
+          ∃ r Ω' n, S = [(r, Ω')] ∧ Ω'.isConcrete ∧
+            ∀ Ω₀ n₀, StepEvalStmt .llbc prog (n₀ + 1) Ω₀ s (.done r₀ Ω₁) →
+              StepEvalStmt .llbc prog (n₀ + n + 1) Ω₀ (.loop s) (.done r Ω'))
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_
     Ω s S heval hfree hΩ
   · -- reorg
     intro Ω₀ Ω₁ s S hreorg _ ih hfree hΩ₀
@@ -1037,71 +1007,13 @@ theorem SymEvalStmt.to_stepEvalStmt_of_isConcrete {prog : Prog} {Ω : State} {s 
   · -- cont
     intro Ω₀ i _ hΩ₀
     exact ⟨.cont i, Ω₀, 0, rfl, hΩ₀, .cont 0 Ω₀ i, .cont 0 Ω₀ i⟩
-  · -- loopBreakInner
-    intro Ω₀ Ω' s _ ih hfree hΩ₀
-    simp [Stmt.isCallFree] at hfree
-    obtain ⟨r, Ω₁, n, hS, hΩ₁, hs_llbc, _⟩ := ih hfree hΩ₀
-    injection hS with hhead _
-    injection hhead with hr hΩ_eq
-    subst hr; subst hΩ_eq
-    have hloop : StepEvalStmt .llbc prog (n + 1) Ω₀ (.loop s) (.done .unit Ω') :=
-      .loopBreakInner hs_llbc
-    exact ⟨.unit, Ω', n, rfl, hΩ₁, hloop, hloop.of_llbc_mode⟩
-  · -- loopBreakOuter
-    intro Ω₀ Ω' s i _ ih hfree hΩ₀
-    simp [Stmt.isCallFree] at hfree
-    obtain ⟨r, Ω₁, n, hS, hΩ₁, hs_llbc, _⟩ := ih hfree hΩ₀
-    injection hS with hhead _
-    injection hhead with hr hΩ_eq
-    subst hr; subst hΩ_eq
-    have hloop : StepEvalStmt .llbc prog (n + 1) Ω₀ (.loop s) (.done (.brk i) Ω') :=
-      .loopBreakOuter hs_llbc
-    exact ⟨.brk i, Ω', n, rfl, hΩ₁, hloop, hloop.of_llbc_mode⟩
-  · -- loopContinueInner
-    intro Ω₀ Ω₁ s S _ _ ih₁ ih₂ hfree hΩ₀
+  · -- loop
+    intro Ω₀ s S_body S _ _ ih_body ih_cont hfree hΩ₀
     have hfree_body : s.isCallFree = Bool.true := by simpa [Stmt.isCallFree] using hfree
-    obtain ⟨r₁, Ω₁', n₁, hS₁, hΩ₁', hs₁_llbc, _⟩ := ih₁ hfree_body hΩ₀
-    injection hS₁ with hhead _
-    injection hhead with hr₁ hΩ₁_eq
-    subst hr₁; subst hΩ₁_eq
-    obtain ⟨r, Ω', n₂, hS, hΩ', hs₂_llbc, _⟩ := ih₂ hfree hΩ₁'
-    have hs₁' : StepEvalStmt .llbc prog (n₁ + n₂ + 1 + 1) Ω₀ s (.done (.cont 0) Ω₁) :=
-      hs₁_llbc.mono_done (by omega)
-    have hs₂' : StepEvalStmt .llbc prog (n₁ + n₂ + 1) Ω₁ (.loop s) (.done r Ω') :=
-      hs₂_llbc.mono_done (by omega)
-    have hloop : StepEvalStmt .llbc prog (n₁ + n₂ + 1 + 1) Ω₀ (.loop s) (.done r Ω') :=
-      .loopContinueInner hs₁' hs₂'
-    exact ⟨r, Ω', n₁ + n₂ + 1, hS, hΩ', hloop, hloop.of_llbc_mode⟩
-  · -- loopContinueOuter
-    intro Ω₀ Ω' s i _ ih hfree hΩ₀
-    simp [Stmt.isCallFree] at hfree
-    obtain ⟨r, Ω₁, n, hS, hΩ₁, hs_llbc, _⟩ := ih hfree hΩ₀
-    injection hS with hhead _
-    injection hhead with hr hΩ_eq
-    subst hr; subst hΩ_eq
-    have hloop : StepEvalStmt .llbc prog (n + 1) Ω₀ (.loop s) (.done (.cont i) Ω') :=
-      .loopContinueOuter hs_llbc
-    exact ⟨.cont i, Ω', n, rfl, hΩ₁, hloop, hloop.of_llbc_mode⟩
-  · -- loopPanic
-    intro Ω₀ Ω' s _ ih hfree hΩ₀
-    simp [Stmt.isCallFree] at hfree
-    obtain ⟨r, Ω₁, n, hS, hΩ₁, hs_llbc, _⟩ := ih hfree hΩ₀
-    injection hS with hhead _
-    injection hhead with hr hΩ_eq
-    subst hr; subst hΩ_eq
-    have hloop : StepEvalStmt .llbc prog (n + 1) Ω₀ (.loop s) (.done .panic Ω') :=
-      .loopPanic hs_llbc
-    exact ⟨.panic, Ω', n, rfl, hΩ₁, hloop, hloop.of_llbc_mode⟩
-  · -- loopReturn
-    intro Ω₀ Ω' s _ ih hfree hΩ₀
-    simp [Stmt.isCallFree] at hfree
-    obtain ⟨r, Ω₁, n, hS, hΩ₁, hs_llbc, _⟩ := ih hfree hΩ₀
-    injection hS with hhead _
-    injection hhead with hr hΩ_eq
-    subst hr; subst hΩ_eq
-    have hloop : StepEvalStmt .llbc prog (n + 1) Ω₀ (.loop s) (.done .ret Ω') :=
-      .loopReturn hs_llbc
-    exact ⟨.ret, Ω', n, rfl, hΩ₁, hloop, hloop.of_llbc_mode⟩
+    obtain ⟨r₀, Ω₁, n₀, hS_body, hΩ₁, hs_body, _⟩ := ih_body hfree_body hΩ₀
+    obtain ⟨r, Ω', n₁, hS, hΩ', hmk⟩ := ih_cont hfree r₀ Ω₁ hS_body hΩ₁
+    have hloop := hmk Ω₀ n₀ hs_body
+    exact ⟨r, Ω', n₀ + n₁, hS, hΩ', hloop, hloop.of_llbc_mode⟩
   · -- callSymbolic (impossible when call-free)
     intros
     simp [Stmt.isCallFree] at *
@@ -1124,25 +1036,78 @@ theorem SymEvalStmt.to_stepEvalStmt_of_isConcrete {prog : Prog} {Ω : State} {s 
     subst hr₀; subst hΩ₁_eq; subst hrest_nil
     cases hrest
     exact ⟨r₀, Ω₁, 0, rfl, hΩ₁', Or.inr ⟨hr, rfl, rfl⟩⟩
+  · -- SymEvalLoopCont.nil
+    intro s _ r₀ Ω₁ hS_body
+    cases hS_body
+  · -- SymEvalLoopCont.consBreakInner
+    intro Ω₁ rest S_rest s hrest _ _ r₀ Ω₁' hS_body hΩ₁'
+    injection hS_body with hhead hrest_nil
+    injection hhead with hr₀ hΩ₁_eq
+    subst hr₀; subst hΩ₁_eq; subst hrest_nil
+    cases hrest
+    exact ⟨.unit, Ω₁, 0, rfl, hΩ₁', fun _ _ hs₀ => .loopBreakInner hs₀⟩
+  · -- SymEvalLoopCont.consBreakOuter
+    intro i Ω₁ rest S_rest s hrest _ _ r₀ Ω₁' hS_body hΩ₁'
+    injection hS_body with hhead hrest_nil
+    injection hhead with hr₀ hΩ₁_eq
+    subst hr₀; subst hΩ₁_eq; subst hrest_nil
+    cases hrest
+    exact ⟨.brk i, Ω₁, 0, rfl, hΩ₁', fun _ _ hs₀ => .loopBreakOuter hs₀⟩
+  · -- SymEvalLoopCont.consContinueInner
+    intro Ω₁ rest S_loop S_rest s _ hrest ih_loop _ hfree r₀ Ω₁' hS_body hΩ₁'
+    injection hS_body with hhead hrest_nil
+    injection hhead with hr₀ hΩ₁_eq
+    subst hr₀; subst hΩ₁_eq; subst hrest_nil
+    obtain ⟨r, Ω', n, hS_loop, hΩ', hs_loop, _⟩ := ih_loop hfree hΩ₁'
+    cases hrest
+    rw [List.append_nil]
+    refine ⟨r, Ω', n + 1, hS_loop, hΩ', fun Ω₀ n₀ hs₀ => ?_⟩
+    have hs₀' : StepEvalStmt .llbc prog (n₀ + (n + 1) + 1) Ω₀ s (.done (.cont 0) Ω₁) :=
+      hs₀.mono_done (by omega)
+    have hs_loop' : StepEvalStmt .llbc prog (n₀ + (n + 1)) Ω₁ (.loop s) (.done r Ω') :=
+      hs_loop.mono_done (by omega)
+    exact .loopContinueInner hs₀' hs_loop'
+  · -- SymEvalLoopCont.consContinueOuter
+    intro i Ω₁ rest S_rest s hrest _ _ r₀ Ω₁' hS_body hΩ₁'
+    injection hS_body with hhead hrest_nil
+    injection hhead with hr₀ hΩ₁_eq
+    subst hr₀; subst hΩ₁_eq; subst hrest_nil
+    cases hrest
+    exact ⟨.cont i, Ω₁, 0, rfl, hΩ₁', fun _ _ hs₀ => .loopContinueOuter hs₀⟩
+  · -- SymEvalLoopCont.consPanic
+    intro Ω₁ rest S_rest s hrest _ _ r₀ Ω₁' hS_body hΩ₁'
+    injection hS_body with hhead hrest_nil
+    injection hhead with hr₀ hΩ₁_eq
+    subst hr₀; subst hΩ₁_eq; subst hrest_nil
+    cases hrest
+    exact ⟨.panic, Ω₁, 0, rfl, hΩ₁', fun _ _ hs₀ => .loopPanic hs₀⟩
+  · -- SymEvalLoopCont.consReturn
+    intro Ω₁ rest S_rest s hrest _ _ r₀ Ω₁' hS_body hΩ₁'
+    injection hS_body with hhead hrest_nil
+    injection hhead with hr₀ hΩ₁_eq
+    subst hr₀; subst hΩ₁_eq; subst hrest_nil
+    cases hrest
+    exact ⟨.ret, Ω₁, 0, rfl, hΩ₁', fun _ _ hs₀ => .loopReturn hs₀⟩
 
 /-- Every branch `(r, Ω')` produced by a borrow-checked function `fd` (`BorrowChecks prog fd`)
-    either panics (`r = .panic`) or returns (`r = .ret`) in a state refining the target symbolic
-    state `Ω₁` (`StateRel Ω' Ω₁`). -/
+    either panics (`r = .panic`) or returns (`r = .ret`) in a state refining a target symbolic
+    state `Ω₁` satisfying `FunBorrowSpec fd Ω₀ Ω' Ω₁` (`StateRel Ω' Ω₁`). -/
 theorem BorrowChecks.branch_safety {prog : Prog} {fd : FunDecl}
     (hbc : BorrowChecks prog fd) :
-    ∃ Ω₀ Ω₁ S,
-      FunBorrowSpec fd Ω₀ Ω₁ ∧
+    ∃ absIds A_ext paramVals Ω₀ S,
+      InitSym fd absIds A_ext paramVals Ω₀ ∧
       SymEvalStmt prog Ω₀ fd.body S ∧
-      ∀ r Ω', (r, Ω') ∈ S → r = .panic ∨ (r = .ret ∧ StateRel Ω' Ω₁) := by
-  obtain ⟨Ω₀, Ω₁, S, hspec, heval, hbranches⟩ := hbc
-  refine ⟨Ω₀, Ω₁, S, hspec, heval, ?_⟩
+      ∀ r Ω', (r, Ω') ∈ S →
+        r = .panic ∨ (r = .ret ∧ ∃ Ω₁, FunBorrowSpec fd Ω₀ Ω' Ω₁ ∧ StateRel Ω' Ω₁) := by
+  obtain ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval, hbranches⟩ := hbc
+  refine ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval, ?_⟩
   intro r Ω' hmem
-  rcases hbranches (r, Ω') hmem with ⟨Ω'', hEq⟩ | ⟨Ω'', hEq, hrel⟩
+  rcases hbranches (r, Ω') hmem with ⟨Ω'', hEq⟩ | ⟨Ω'', Ω₁, hEq, hspec, hrel⟩
   · injection hEq with hr _
     exact Or.inl hr
   · injection hEq with hr hΩ
     subst hΩ
-    exact Or.inr ⟨hr, hrel⟩
+    exact Or.inr ⟨hr, Ω₁, ⟨hinit, hspec⟩, hrel⟩
 
 /-! ### Forward Simulation of `CopyVal`, `EvalOp`, and `EvalRval` Across `StateRel.absPerm` -/
 

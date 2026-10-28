@@ -175,6 +175,28 @@ theorem PLHLPLRel.empty : PLHLPLRel PL.State.empty LLBC.State.empty := by
       fun _ _ h => by simp at h⟩
   · refine ⟨fun _ => by simp, fun _ => by simp, fun _ _ _ h => by contradiction⟩
 
+/-- `PLHLPLRel Ω_pl Ω_hlpl` implies that `Ω_pl` and `Ω_hlpl` have the exact same bound program variables. -/
+theorem PLHLPLRel.dom_iff {Ω_pl : PL.State} {Ω_hlpl : LLBC.State}
+    (hrel : PLHLPLRel Ω_pl Ω_hlpl) (x : Var) :
+    (Ω_pl.getEnv? x).isSome ↔ (Ω_hlpl (.var x)).isSome := by
+  obtain ⟨blockof, _, hcompat, hconc⟩ := hrel
+  rw [hconc.env_eq x]
+  exact hcompat.dom_iff x
+
+/-- `PLHLPLRel Ω_pl Ω_hlpl` implies `Ω_pl.freshVarShift = Ω_hlpl.freshVarShift`. -/
+theorem PLHLPLRel.freshVarShift_eq {Ω_pl : PL.State} {Ω_hlpl : LLBC.State}
+    (hrel : PLHLPLRel Ω_pl Ω_hlpl) :
+    Ω_pl.freshVarShift = Ω_hlpl.freshVarShift := by
+  apply Nat.le_antisymm
+  · rw [PL.State.freshVarShift_le_iff]
+    intro x hx
+    exact (LLBC.State.freshVarShift_le_iff Ω_hlpl Ω_hlpl.freshVarShift).mp (Nat.le_refl _) x
+      ((hrel.dom_iff x).mp hx)
+  · rw [LLBC.State.freshVarShift_le_iff]
+    intro x hx
+    exact (PL.State.freshVarShift_le_iff Ω_pl Ω_pl.freshVarShift).mp (Nat.le_refl _) x
+      ((hrel.dom_iff x).mpr hx)
+
 /-- `State.le` on `PL` states composes on the left with `StateConcretizesLe`. -/
 theorem StateConcretizesLe.of_le {blockof : Var → Option BlockId} {addrof : LLBC.Loan → Option Addr}
     {Ω₁ Ω₂ : PL.State} {Ω_hlpl : LLBC.State}
@@ -2080,8 +2102,11 @@ theorem stepEvalStmt_hlpl_to_pl
     cases hrel' with
     | div =>
       exact ⟨.div, .loopDiv hs_pl, .div⟩
-  | callRet hfd hargs hinit _ hdrop hpop ih =>
+  | @callRet _ Ω₀ _ _ _ _ _ dest fnName args fd hfd hargs hinit _ hdrop hpop ih =>
     have hfd_pl := (compileProg_findFun? prog _).trans (congrArg (Option.map compileFunDecl) hfd)
+    have hshift : compileFunDecl (fd.shiftVars Ω₀.freshVarShift) =
+        (compileFunDecl fd).shiftVars Ω_pl.freshVarShift := by
+      rw [compileFunDecl_shiftVars, hrel.freshVarShift_eq]
     obtain ⟨Ω₁_pl, hargs_pl, hrel₁⟩ := passArgs_preserves_pl_hlpl_rel hrel hargs
     obtain ⟨Ω₂_pl, hinit_pl, hrel₂⟩ := initVars_preserves_pl_hlpl_rel hrel₁ hinit
     obtain ⟨res_body_pl, hbody_pl, hrel₃⟩ := ih hrel₂
@@ -2090,22 +2115,50 @@ theorem stepEvalStmt_hlpl_to_pl
       obtain ⟨Ω₄_pl, hdrop_pl, hrel₄⟩ := dropVars_preserves_pl_hlpl_rel hrel₃' hdrop
       rw [List.map_append] at hdrop_pl
       obtain ⟨Ω₅_pl, hpop_pl, hrel₅⟩ := popReturn_preserves_pl_hlpl_rel hrel₄ hpop
+      change PL.PassArgs Ω_pl (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).params _ _ at hargs_pl
+      change PL.InitVars Ω₁_pl (((compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).retVar,
+        (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).retTy) ::
+        (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).locals) _ at hinit_pl
+      change PL.StepEvalStmt _ _ Ω₂_pl (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).body _ at hbody_pl
+      change PL.DropVars _ ((compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).params ++
+        (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).locals) _ at hdrop_pl
+      change PL.PopReturn _ (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).retVar
+        (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).retTy _ _ at hpop_pl
+      rw [hshift] at hargs_pl hinit_pl hbody_pl hdrop_pl hpop_pl
       exact ⟨.done .unit Ω₅_pl, .callRet hfd_pl hargs_pl hinit_pl hbody_pl hdrop_pl hpop_pl, .done .unit hrel₅⟩
-  | callPanic hfd hargs hinit _ ih =>
+  | @callPanic _ Ω₀ _ _ _ dest fnName args fd hfd hargs hinit _ ih =>
     have hfd_pl := (compileProg_findFun? prog _).trans (congrArg (Option.map compileFunDecl) hfd)
+    have hshift : compileFunDecl (fd.shiftVars Ω₀.freshVarShift) =
+        (compileFunDecl fd).shiftVars Ω_pl.freshVarShift := by
+      rw [compileFunDecl_shiftVars, hrel.freshVarShift_eq]
     obtain ⟨Ω₁_pl, hargs_pl, hrel₁⟩ := passArgs_preserves_pl_hlpl_rel hrel hargs
     obtain ⟨Ω₂_pl, hinit_pl, hrel₂⟩ := initVars_preserves_pl_hlpl_rel hrel₁ hinit
     obtain ⟨res_body_pl, hbody_pl, hrel₃⟩ := ih hrel₂
     cases hrel₃ with
     | done _ hrel₃' =>
+      change PL.PassArgs Ω_pl (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).params _ _ at hargs_pl
+      change PL.InitVars Ω₁_pl (((compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).retVar,
+        (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).retTy) ::
+        (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).locals) _ at hinit_pl
+      change PL.StepEvalStmt _ _ Ω₂_pl (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).body _ at hbody_pl
+      rw [hshift] at hargs_pl hinit_pl hbody_pl
       exact ⟨_, .callPanic hfd_pl hargs_pl hinit_pl hbody_pl, .done .panic hrel₃'⟩
-  | callDiv hfd hargs hinit _ ih =>
+  | @callDiv _ Ω₀ _ _ dest fnName args fd hfd hargs hinit _ ih =>
     have hfd_pl := (compileProg_findFun? prog _).trans (congrArg (Option.map compileFunDecl) hfd)
+    have hshift : compileFunDecl (fd.shiftVars Ω₀.freshVarShift) =
+        (compileFunDecl fd).shiftVars Ω_pl.freshVarShift := by
+      rw [compileFunDecl_shiftVars, hrel.freshVarShift_eq]
     obtain ⟨Ω₁_pl, hargs_pl, hrel₁⟩ := passArgs_preserves_pl_hlpl_rel hrel hargs
     obtain ⟨Ω₂_pl, hinit_pl, hrel₂⟩ := initVars_preserves_pl_hlpl_rel hrel₁ hinit
     obtain ⟨res_body_pl, hbody_pl, hrel₃⟩ := ih hrel₂
     cases hrel₃ with
     | div =>
+      change PL.PassArgs Ω_pl (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).params _ _ at hargs_pl
+      change PL.InitVars Ω₁_pl (((compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).retVar,
+        (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).retTy) ::
+        (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).locals) _ at hinit_pl
+      change PL.StepEvalStmt _ _ Ω₂_pl (compileFunDecl (fd.shiftVars Ω₀.freshVarShift)).body _ at hbody_pl
+      rw [hshift] at hargs_pl hinit_pl hbody_pl
       exact ⟨.div, .callDiv hfd_pl hargs_pl hinit_pl hbody_pl, .div⟩
 
 /-- **Theorem B.2 (`Forward Simulation From HLPL to PL`)**:
