@@ -135,7 +135,7 @@ theorem CopyVal.mono_mode {m₁ m₂ : SymMode} {Ω : State} {v v' : Val}
   | sharedLoan _ ih => exact .sharedLoan ih
   | sumLeft _ ih => exact .sumLeft ih
   | sumRight _ ih => exact .sumRight ih
-  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
+  | pair _ _ hdisj ih₀ ih₁ => exact .pair ih₀ ih₁ hdisj
   | sym hm₁ hfresh => exact .sym (hm hm₁) hfresh
 
 theorem CopyVal.of_llbc_mode {m : SymMode} {Ω : State} {v v' : Val}
@@ -157,7 +157,7 @@ theorem EvalOp.mono_mode {m₁ m₂ : SymMode} {Ω Ω' : State} {op : Operand} {
   | const l => exact .const l
   | sumLeft _ ih => exact .sumLeft ih
   | sumRight _ ih => exact .sumRight ih
-  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
+  | pair _ _ hdisj ih₀ ih₁ => exact .pair ih₀ ih₁ hdisj
 
 theorem EvalOp.of_llbc_mode {m : SymMode} {Ω Ω' : State} {op : Operand} {v : Val}
     (heval : EvalOp .llbc Ω op v Ω') :
@@ -175,7 +175,7 @@ theorem EvalRval.mono_mode {m₁ m₂ : SymMode} {Ω Ω' : State} {rv : Rval} {v
   cases heval with
   | op hop => exact .op (hop.mono_mode hm)
   | mutBorrow hres hlook hvalid hfresh hupd hsize => exact .mutBorrow hres hlook hvalid hfresh hupd hsize
-  | sharedBorrow hres hlook hvalid hloan hupd => exact .sharedBorrow hres hlook hvalid hloan hupd
+  | sharedBorrow hres hlook hvalid hloan hupd huniq => exact .sharedBorrow hres hlook hvalid hloan hupd huniq
   | reservedBorrow hres hlook hvalid hloan hupd => exact .reservedBorrow hres hlook hvalid hloan hupd
   | unOpNeg hop => exact .unOpNeg (hop.mono_mode hm)
   | unOpNot hop => exact .unOpNot (hop.mono_mode hm)
@@ -205,18 +205,18 @@ theorem Reorg.mono_mode {m₁ m₂ : SymMode} {Ω Ω' : State}
     (hreorg : Reorg m₁ Ω Ω') :
     Reorg m₂ Ω Ω' := by
   induction hreorg with
-  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs =>
-    exact .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs
+  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq =>
+    exact .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
     exact .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd
-  | endSharedLoan hlook hnoBor hupd =>
-    exact .endSharedLoan hlook hnoBor hupd
+  | endSharedLoan hlook hnoBor hupd hfres_abs huniq =>
+    exact .endSharedLoan hlook hnoBor hupd hfres_abs huniq
   | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
     exact .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
-  | expandPair hm₁ hlook hfresh₀ hfresh₁ hne =>
-    exact .expandPair (hm hm₁) hlook hfresh₀ hfresh₁ hne
-  | endAbstraction hm₁ hA hcanEnd hrel =>
-    exact .endAbstraction (hm hm₁) hA hcanEnd hrel
+  | expandPair hm₁ hlook hfresh₀ hfresh₁ hne hupd huniq =>
+    exact .expandPair (hm hm₁) hlook hfresh₀ hfresh₁ hne hupd huniq
+  | endAbstraction hm₁ hA hrel huniq =>
+    exact .endAbstraction (hm hm₁) hA hrel huniq
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
   | none Ω => exact .none Ω
 
@@ -326,11 +326,11 @@ theorem CopyVal.to_llbc_of_isConcrete {m : SymMode} {Ω : State} {v v' : Val}
     simp [Val.isConcrete] at hv
     obtain ⟨hv', hc⟩ := ih hv
     exact ⟨hv', .sumRight hc⟩
-  | pair _ _ ih₀ ih₁ =>
+  | pair _ _ hdisj ih₀ ih₁ =>
     simp [Val.isConcrete] at hv
     obtain ⟨hv₀', hc₀⟩ := ih₀ hv.1
     obtain ⟨hv₁', hc₁⟩ := ih₁ hv.2
-    exact ⟨by simp [Val.isConcrete, hv₀', hv₁'], .pair hc₀ hc₁⟩
+    exact ⟨by simp [Val.isConcrete, hv₀', hv₁'], .pair hc₀ hc₁ hdisj⟩
   | sym _ _ =>
     simp [Val.isConcrete] at hv
 
@@ -359,10 +359,10 @@ theorem EvalOp.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {op : Operan
   | sumRight _ ih =>
     obtain ⟨hv, hΩ', hop⟩ := ih hΩ
     exact ⟨hv, hΩ', .sumRight hop⟩
-  | pair _ _ ih₀ ih₁ =>
+  | pair _ _ hdisj ih₀ ih₁ =>
     obtain ⟨hv₀, hΩ₁, hop₀⟩ := ih₀ hΩ
     obtain ⟨hv₁, hΩ₂, hop₁⟩ := ih₁ hΩ₁
-    exact ⟨by simp [Val.isConcrete, hv₀, hv₁], hΩ₂, .pair hop₀ hop₁⟩
+    exact ⟨by simp [Val.isConcrete, hv₀, hv₁], hΩ₂, .pair hop₀ hop₁ hdisj⟩
 
 theorem EvalOp.llbcPlus_iff_llbc {Ω Ω' : State} {op : Operand} {v : Val}
     (hΩ : Ω.isConcrete) :
@@ -380,7 +380,7 @@ theorem EvalRval.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {rv : Rval
     have hv₀ := (hΩ.lookup hlook).2
     have hΩ' := hΩ.update rfl hupd
     exact ⟨hv₀, hΩ', .mutBorrow hres hlook hvalid hfresh hupd hsize⟩
-  | sharedBorrow hres hlook hvalid hloan hupd =>
+  | sharedBorrow hres hlook hvalid hloan hupd huniq =>
     rename_i p h v₀ v' ℓ
     have hv₀ := (hΩ.lookup hlook).2
     have hv' : v'.isConcrete = Bool.true := by
@@ -388,7 +388,7 @@ theorem EvalRval.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {rv : Rval
       · exact hv₀
       · exact hv₀
     have hΩ' := hΩ.update hv' hupd
-    exact ⟨rfl, hΩ', .sharedBorrow hres hlook hvalid hloan hupd⟩
+    exact ⟨rfl, hΩ', .sharedBorrow hres hlook hvalid hloan hupd huniq⟩
   | reservedBorrow hres hlook hvalid hloan hupd =>
     rename_i p h v₀ v' ℓ
     have hv₀ := (hΩ.lookup hlook).2
@@ -452,27 +452,27 @@ theorem Reorg.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State}
     (hΩ : Ω.isConcrete) (hreorg : Reorg m Ω Ω') :
     Ω'.isConcrete ∧ Reorg .llbc Ω Ω' := by
   induction hreorg with
-  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs =>
+  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq =>
     have hv := (hΩ.lookup hbor).2
     simp [Val.isConcrete] at hv
     have hΩ₁ := hΩ.update rfl hupd₁
     have hΩ' := hΩ₁.update hv hupd₂
-    exact ⟨hΩ', .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs⟩
+    exact ⟨hΩ', .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq⟩
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
     have hΩ' := hΩ.update rfl hupd
     exact ⟨hΩ', .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd⟩
-  | endSharedLoan hlook hnoBor hupd =>
+  | endSharedLoan hlook hnoBor hupd hfres_abs huniq =>
     have hv := (hΩ.lookup hlook).2
     simp [Val.isConcrete] at hv
     have hΩ' := hΩ.update hv hupd
-    exact ⟨hΩ', .endSharedLoan hlook hnoBor hupd⟩
+    exact ⟨hΩ', .endSharedLoan hlook hnoBor hupd hfres_abs huniq⟩
   | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
     have hv := (hΩ.lookup hloan).2
     simp [Val.isConcrete] at hv
     have hΩ₃ := hΩ.update (by simpa [Val.isConcrete] using hv) hupd₁
     have hΩ' := hΩ₃.update rfl hupd₂
     exact ⟨hΩ', .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize⟩
-  | expandPair _ hlook _ _ _ =>
+  | expandPair _ hlook _ _ _ _ _ =>
     have hv := (hΩ.lookup hlook).2
     simp [Val.isConcrete] at hv
   | endAbstraction _ hA _ _ =>
@@ -686,7 +686,7 @@ theorem RegionAbs.substSym_of_not_containsSym {A : RegionAbs} {σ : SymId}
     (hnot : A.containsSym σ = Bool.false) (w : Val) :
     A.substSym σ w = A := by
   cases A with
-  | mk absId regions canEnd vals =>
+  | mk absId regions vals =>
     simp only [RegionAbs.containsSym] at hnot
     simp only [RegionAbs.substSym, mk.injEq, true_and]
     induction vals with
@@ -954,7 +954,7 @@ theorem CopyVal.of_perm_absVals {m : SymMode} {Ω : State} {A : RegionAbs} {vals
   | sharedLoan _ ih => exact .sharedLoan ih
   | sumLeft _ ih => exact .sumLeft ih
   | sumRight _ ih => exact .sumRight ih
-  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
+  | pair _ _ hdisj ih₀ ih₁ => exact .pair ih₀ ih₁ hdisj
   | sym hm hfresh => exact .sym hm (hfresh.of_perm_absVals hA hperm)
 
 theorem State.update_updateAbsVals_of_not_insideAbs {Ω Ω₁ : State} {h : Hole} {w : Val}
@@ -991,7 +991,8 @@ theorem State.update_updateAbsVals_of_not_insideAbs {Ω Ω₁ : State} {h : Hole
 theorem EvalOp.of_perm_absVals {m : SymMode} {Ω Ω₁ : State} {A : RegionAbs} {vals' : List Val}
     {op : Operand} {v : Val}
     (hA : Ω.findAbs? A.absId = some A) (hperm : A.vals.Perm vals')
-    (heval : EvalOp m Ω op v Ω₁) :
+    (heval : EvalOp m Ω op v Ω₁)
+    (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
     Ω₁.abs = Ω.abs ∧
       EvalOp m (Ω.updateAbsVals A.absId vals') op v (Ω₁.updateAbsVals A.absId vals') ∧
       StateRel Ω₁ (Ω₁.updateAbsVals A.absId vals') := by
@@ -1000,29 +1001,31 @@ theorem EvalOp.of_perm_absVals {m : SymMode} {Ω Ω₁ : State} {A : RegionAbs} 
     rename_i Ω₀ Ω₁' p h v₀
     have hnotAbs : h.insideAbs = Bool.false := hres.insideAbs_false_of_ne_imm (by decide)
     have habs : Ω₁'.abs = Ω₀.abs := State.update_abs_eq_of_not_insideAbs hnotAbs hupd
-    obtain ⟨h', hres', _, _, _, hnotAbs_eq, hprop⟩ := hres.of_perm_absVals hA hperm
+    obtain ⟨h', hres', _, _, _, _, hnotAbs_eq, hprop⟩ := hres.of_perm_absVals hA hperm
     have hlook' := (hprop v₀ hlook).1
     rw [hnotAbs_eq hnotAbs] at hres' hlook'
     have hupd' := State.update_updateAbsVals_of_not_insideAbs hnotAbs hupd A.absId vals'
     have hA₁ : Ω₁'.findAbs? A.absId = some A := by simp only [State.findAbs?, habs]; exact hA
-    exact ⟨habs, .move hres' hlook' hvalid hupd' hsize, StateRel.absPerm hA₁ hperm⟩
+    have huniq₁ : Ω₁'.UniqueAbsAt A.absId := by simp only [State.UniqueAbsAt, habs]; exact huniq
+    exact ⟨habs, .move hres' hlook' hvalid hupd' hsize, StateRel.absPerm hA₁ hperm huniq₁⟩
   | copy hread hcopy =>
     exact ⟨rfl, .copy (hread.of_perm_absVals hA hperm) (hcopy.of_perm_absVals hA hperm),
-      StateRel.absPerm hA hperm⟩
+      StateRel.absPerm hA hperm huniq⟩
   | const l =>
-    exact ⟨rfl, .const l, StateRel.absPerm hA hperm⟩
+    exact ⟨rfl, .const l, StateRel.absPerm hA hperm huniq⟩
   | sumLeft _ ih =>
-    obtain ⟨habs, heval', hrel⟩ := ih hA hperm
+    obtain ⟨habs, heval', hrel⟩ := ih hA hperm huniq
     exact ⟨habs, .sumLeft heval', hrel⟩
   | sumRight _ ih =>
-    obtain ⟨habs, heval', hrel⟩ := ih hA hperm
+    obtain ⟨habs, heval', hrel⟩ := ih hA hperm huniq
     exact ⟨habs, .sumRight heval', hrel⟩
-  | pair _ _ ih₀ ih₁ =>
+  | pair _ _ hdisj ih₀ ih₁ =>
     rename_i Ω₀ Ω_mid Ω₂ op₀ op₁ v₀ v₁ _ _
-    obtain ⟨habs₀, heval₀', _⟩ := ih₀ hA hperm
+    obtain ⟨habs₀, heval₀', _⟩ := ih₀ hA hperm huniq
     have hA₁ : Ω_mid.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₀]; exact hA
-    obtain ⟨habs₁, heval₁', hrel₁⟩ := ih₁ hA₁ hperm
-    exact ⟨habs₁.trans habs₀, .pair heval₀' heval₁', hrel₁⟩
+    have huniq_mid : Ω_mid.UniqueAbsAt A.absId := by simp only [State.UniqueAbsAt, habs₀]; exact huniq
+    obtain ⟨habs₁, heval₁', hrel₁⟩ := ih₁ hA₁ hperm huniq_mid
+    exact ⟨habs₁.trans habs₀, .pair heval₀' heval₁' hdisj, hrel₁⟩
 
 theorem SharedLoanStep.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List Val}
     (hA : Ω.findAbs? A.absId = some A) (hperm : A.vals.Perm vals')
@@ -1036,7 +1039,8 @@ theorem SharedLoanStep.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : Lis
 theorem EvalRval.of_perm_absVals {m : SymMode} {Ω Ω₁ : State} {A : RegionAbs} {vals' : List Val}
     {rv : Rval} {v : Val}
     (hA : Ω.findAbs? A.absId = some A) (hperm : A.vals.Perm vals')
-    (heval : EvalRval m Ω rv v Ω₁) :
+    (heval : EvalRval m Ω rv v Ω₁)
+    (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
     ∃ (A₁ : RegionAbs) (vals₁' : List Val),
       Ω₁.findAbs? A.absId = some A₁ ∧
       A₁.vals.Perm vals₁' ∧
@@ -1044,106 +1048,118 @@ theorem EvalRval.of_perm_absVals {m : SymMode} {Ω Ω₁ : State} {A : RegionAbs
       StateRel Ω₁ (Ω₁.updateAbsVals A.absId vals₁') := by
   cases heval with
   | op hop =>
-    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm
+    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm huniq
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs]; exact hA
     exact ⟨A, vals', hA₁, hperm, .op hop', hrel⟩
   | mutBorrow hres hlook hvalid hfresh hupd hsize =>
-    obtain ⟨h', hres', _, _, _, _, hprop⟩ := hres.of_perm_absVals hA hperm
+    obtain ⟨h', hres', _, _, _, _, _, hprop⟩ := hres.of_perm_absVals hA hperm
     obtain ⟨hlook', hupd'⟩ := hprop _ hlook
     obtain ⟨A₁, vals₁', hA₁, hperm₁, hupd₁⟩ := hupd' (.loanMut _ _) Ω₁ hupd
     have hId : A₁.absId = A.absId := by
       simp only [State.findAbs?] at hA₁
       exact eq_of_beq (List.find?_some (p := fun (B : RegionAbs) => B.absId == A.absId) hA₁)
+    have huniq₁ : Ω₁.UniqueAbsAt A₁.absId := hId ▸ (huniq.of_update hupd)
     refine ⟨A₁, vals₁', hA₁, hperm₁,
       .mutBorrow hres' hlook' hvalid (hfresh.of_perm_absVals hA hperm) hupd₁ hsize, ?_⟩
     rw [← hId]
-    exact StateRel.absPerm (hId ▸ hA₁) hperm₁
-  | sharedBorrow hres hlook hvalid hloan hupd =>
-    obtain ⟨h', hres', _, _, _, _, hprop⟩ := hres.of_perm_absVals hA hperm
+    exact StateRel.absPerm (hId ▸ hA₁) hperm₁ huniq₁
+  | sharedBorrow hres hlook hvalid hloan hupd huniq_h =>
+    obtain ⟨h', hres', habsId, _, _, _, _, hprop⟩ := hres.of_perm_absVals hA hperm
     obtain ⟨hlook', hupd'⟩ := hprop _ hlook
     obtain ⟨A₁, vals₁', hA₁, hperm₁, hupd₁⟩ := hupd' _ Ω₁ hupd
     have hId : A₁.absId = A.absId := by
       simp only [State.findAbs?] at hA₁
       exact eq_of_beq (List.find?_some (p := fun (B : RegionAbs) => B.absId == A.absId) hA₁)
+    have huniq_h' : h'.UniqueAbsIn (Ω.updateAbsVals A.absId vals') :=
+      (Hole.uniqueAbsIn_updateAbsVals h' Ω A.absId vals').mpr (huniq_h.of_absId?_eq habsId)
+    have huniq₁ : Ω₁.UniqueAbsAt A₁.absId := hId ▸ (huniq.of_update hupd)
     refine ⟨A₁, vals₁', hA₁, hperm₁,
-      .sharedBorrow hres' hlook' hvalid (hloan.of_perm_absVals hA hperm) hupd₁, ?_⟩
+      .sharedBorrow hres' hlook' hvalid (hloan.of_perm_absVals hA hperm) hupd₁ huniq_h', ?_⟩
     rw [← hId]
-    exact StateRel.absPerm (hId ▸ hA₁) hperm₁
+    exact StateRel.absPerm (hId ▸ hA₁) hperm₁ huniq₁
   | reservedBorrow hres hlook hvalid hloan hupd =>
-    obtain ⟨h', hres', _, _, _, _, hprop⟩ := hres.of_perm_absVals hA hperm
+    obtain ⟨h', hres', _, _, _, _, _, hprop⟩ := hres.of_perm_absVals hA hperm
     obtain ⟨hlook', hupd'⟩ := hprop _ hlook
     obtain ⟨A₁, vals₁', hA₁, hperm₁, hupd₁⟩ := hupd' _ Ω₁ hupd
     have hId : A₁.absId = A.absId := by
       simp only [State.findAbs?] at hA₁
       exact eq_of_beq (List.find?_some (p := fun (B : RegionAbs) => B.absId == A.absId) hA₁)
+    have huniq₁ : Ω₁.UniqueAbsAt A₁.absId := hId ▸ (huniq.of_update hupd)
     refine ⟨A₁, vals₁', hA₁, hperm₁,
       .reservedBorrow hres' hlook' hvalid (hloan.of_perm_absVals hA hperm) hupd₁, ?_⟩
     rw [← hId]
-    exact StateRel.absPerm (hId ▸ hA₁) hperm₁
+    exact StateRel.absPerm (hId ▸ hA₁) hperm₁ huniq₁
   | unOpNeg hop =>
-    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm
+    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm huniq
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs]; exact hA
     exact ⟨A, vals', hA₁, hperm, .unOpNeg hop', hrel⟩
   | unOpNot hop =>
-    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm
+    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm huniq
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs]; exact hA
     exact ⟨A, vals', hA₁, hperm, .unOpNot hop', hrel⟩
   | binOpAdd hop₀ hop₁ =>
     rename_i Ω_mid _ _ _ _
-    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm
+    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm huniq
     have hA_mid : Ω_mid.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₀]; exact hA
-    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm
+    have huniq_mid : Ω_mid.UniqueAbsAt A.absId := by simp only [State.UniqueAbsAt, habs₀]; exact huniq
+    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm huniq_mid
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₁, habs₀]; exact hA
     exact ⟨A, vals', hA₁, hperm, .binOpAdd hop₀' hop₁', hrel₁⟩
   | binOpSub hop₀ hop₁ =>
     rename_i Ω_mid _ _ _ _
-    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm
+    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm huniq
     have hA_mid : Ω_mid.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₀]; exact hA
-    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm
+    have huniq_mid : Ω_mid.UniqueAbsAt A.absId := by simp only [State.UniqueAbsAt, habs₀]; exact huniq
+    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm huniq_mid
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₁, habs₀]; exact hA
     exact ⟨A, vals', hA₁, hperm, .binOpSub hop₀' hop₁', hrel₁⟩
   | binOpMul hop₀ hop₁ =>
     rename_i Ω_mid _ _ _ _
-    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm
+    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm huniq
     have hA_mid : Ω_mid.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₀]; exact hA
-    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm
+    have huniq_mid : Ω_mid.UniqueAbsAt A.absId := by simp only [State.UniqueAbsAt, habs₀]; exact huniq
+    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm huniq_mid
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₁, habs₀]; exact hA
     exact ⟨A, vals', hA₁, hperm, .binOpMul hop₀' hop₁', hrel₁⟩
   | binOpLe hop₀ hop₁ =>
     rename_i Ω_mid _ _ _ _
-    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm
+    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm huniq
     have hA_mid : Ω_mid.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₀]; exact hA
-    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm
+    have huniq_mid : Ω_mid.UniqueAbsAt A.absId := by simp only [State.UniqueAbsAt, habs₀]; exact huniq
+    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm huniq_mid
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₁, habs₀]; exact hA
     exact ⟨A, vals', hA₁, hperm, .binOpLe hop₀' hop₁', hrel₁⟩
   | binOpEq hop₀ hop₁ =>
     rename_i Ω_mid _ _ _ _
-    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm
+    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm huniq
     have hA_mid : Ω_mid.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₀]; exact hA
-    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm
+    have huniq_mid : Ω_mid.UniqueAbsAt A.absId := by simp only [State.UniqueAbsAt, habs₀]; exact huniq
+    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm huniq_mid
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₁, habs₀]; exact hA
     exact ⟨A, vals', hA₁, hperm, .binOpEq hop₀' hop₁', hrel₁⟩
   | unOpNegSym hm hop hfresh =>
-    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm
+    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm huniq
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs]; exact hA
     exact ⟨A, vals', hA₁, hperm, .unOpNegSym hm hop' (hfresh.of_perm_absVals hA₁ hperm), hrel⟩
   | unOpNotSym hm hop hfresh =>
-    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm
+    obtain ⟨habs, hop', hrel⟩ := hop.of_perm_absVals hA hperm huniq
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs]; exact hA
     exact ⟨A, vals', hA₁, hperm, .unOpNotSym hm hop' (hfresh.of_perm_absVals hA₁ hperm), hrel⟩
   | binOpArithSym hm hbop hop₀ hop₁ hv₀ hv₁ hsym hfresh =>
     rename_i Ω_mid _ _ _ _ _ _
-    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm
+    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm huniq
     have hA_mid : Ω_mid.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₀]; exact hA
-    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm
+    have huniq_mid : Ω_mid.UniqueAbsAt A.absId := by simp only [State.UniqueAbsAt, habs₀]; exact huniq
+    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm huniq_mid
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₁, habs₀]; exact hA
     exact ⟨A, vals', hA₁, hperm,
       .binOpArithSym hm hbop hop₀' hop₁' hv₀ hv₁ hsym (hfresh.of_perm_absVals hA₁ hperm), hrel₁⟩
   | binOpCmpSym hm hbop hop₀ hop₁ hv₀ hv₁ hsym hfresh =>
     rename_i Ω_mid _ _ _ _ _ _
-    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm
+    obtain ⟨habs₀, hop₀', _⟩ := hop₀.of_perm_absVals hA hperm huniq
     have hA_mid : Ω_mid.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₀]; exact hA
-    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm
+    have huniq_mid : Ω_mid.UniqueAbsAt A.absId := by simp only [State.UniqueAbsAt, habs₀]; exact huniq
+    obtain ⟨habs₁, hop₁', hrel₁⟩ := hop₁.of_perm_absVals hA_mid hperm huniq_mid
     have hA₁ : Ω₁.findAbs? A.absId = some A := by simp only [State.findAbs?, habs₁, habs₀]; exact hA
     exact ⟨A, vals', hA₁, hperm,
       .binOpCmpSym hm hbop hop₀' hop₁' hv₀ hv₁ hsym (hfresh.of_perm_absVals hA₁ hperm), hrel₁⟩

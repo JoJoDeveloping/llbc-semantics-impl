@@ -66,6 +66,42 @@ def IsPrefixOf (h₁ : Hole) : Hole → Prop
 def Disjoint (h₁ h₂ : Hole) : Prop :=
   ¬ h₁.IsPrefixOf h₂ ∧ ¬ h₂.IsPrefixOf h₁
 
+/-- Optional region abstraction identifier at the root of `h` (`some absId` if `h` is rooted in
+    `Ω.abs`, `none` if `h` is rooted in `Ω.env`). -/
+def absId? : Hole → Option AbsId
+  | .id _ => none
+  | .abs absId _ => some absId
+  | .step h _ => h.absId?
+
+/-- Local abstraction-ID uniqueness for hole `h` in state `Ω`:
+    if `h` is rooted at `.abs absId _`, then `Ω.UniqueAbsAt absId` holds; otherwise `True`. -/
+def UniqueAbsIn (h : Hole) (Ω : State) : Prop :=
+  match h.absId? with
+  | some a => Ω.UniqueAbsAt a
+  | none => True
+
+instance instDecidableUniqueAbsIn (h : Hole) (Ω : State) : Decidable (h.UniqueAbsIn Ω) := by
+  unfold UniqueAbsIn
+  cases h.absId? <;> infer_instance
+
+theorem absId?_eq_none_of_insideAbs_false {h : Hole} (hnotAbs : h.insideAbs = Bool.false) :
+    h.absId? = none := by
+  induction h with
+  | id _ => rfl
+  | abs _ _ => simp [insideAbs] at hnotAbs
+  | step h _ ih => exact ih hnotAbs
+
+theorem uniqueAbsIn_of_insideAbs_false {h : Hole} {Ω : State}
+    (hnotAbs : h.insideAbs = Bool.false) : h.UniqueAbsIn Ω := by
+  simp [UniqueAbsIn, absId?_eq_none_of_insideAbs_false hnotAbs]
+
+theorem uniqueAbsIn_of_abs_nil {h : Hole} {Ω : State} (hnil : Ω.abs = []) :
+    h.UniqueAbsIn Ω := by
+  unfold UniqueAbsIn
+  cases h.absId? with
+  | none => trivial
+  | some a => exact State.uniqueAbsAt_of_abs_nil hnil a
+
 end Hole
 
 namespace State
@@ -390,6 +426,7 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
     (hA : Ω.findAbs? A.absId = some A) (hperm : A.vals.Perm vals')
     {h : Hole} {v : Val} (hlook : Ω.lookup h = some v) :
     ∃ h' : Hole,
+      h'.absId? = h.absId? ∧
       h'.insideAbs = h.insideAbs ∧
       h'.insideBorrowedValue = h.insideBorrowedValue ∧
       h'.insideSharedValue = h.insideSharedValue ∧
@@ -403,7 +440,7 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
             some (Ω₁.updateAbsVals A.absId vals₁') := by
   induction h generalizing v with
   | id i =>
-    refine ⟨.id i, rfl, rfl, rfl, fun _ => rfl, hlook, ?_⟩
+    refine ⟨.id i, rfl, rfl, rfl, rfl, fun _ => rfl, hlook, ?_⟩
     intro w Ω₁ hupd
     simp only [update, Option.some.injEq] at hupd
     subst hupd
@@ -420,7 +457,7 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
         injection hfind₂ with hA_eq
         subst hA_eq
         obtain ⟨idx', hidx', hset⟩ := perm_exists_index_of_getElem? hperm hlook
-        refine ⟨.abs A.absId idx', rfl, rfl, rfl, (by intro h; simp [Hole.insideAbs] at h), ?_, ?_⟩
+        refine ⟨.abs A.absId idx', rfl, rfl, rfl, rfl, (by intro h; simp [Hole.insideAbs] at h), ?_, ?_⟩
         · simp [lookup, findAbs?_updateAbsVals_self hA, hidx']
         · intro w Ω₁ hupd
           have hlen : idx < A.vals.length := (List.getElem?_eq_some_iff.mp hlook).1
@@ -430,7 +467,7 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
           refine ⟨{ A with vals := A.vals.set idx w }, vals'.set idx' w,
             findAbs?_updateAbsVals_self hA (A.vals.set idx w), hset w, ?_⟩
           simp [update, findAbs?_updateAbsVals_self hA, hlen', updateAbsVals_updateAbsVals]
-      · refine ⟨.abs absId₂ idx, rfl, rfl, rfl, (by intro h; simp [Hole.insideAbs] at h), ?_, ?_⟩
+      · refine ⟨.abs absId₂ idx, rfl, rfl, rfl, rfl, (by intro h; simp [Hole.insideAbs] at h), ?_, ?_⟩
         · simp [lookup, findAbs?_updateAbsVals_ne Ω hEq vals', hfind₂, hlook]
         · intro w Ω₁ hupd
           have hlen : idx < A₂.vals.length := (List.getElem?_eq_some_iff.mp hlook).1
@@ -446,8 +483,8 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
     · split at hlook <;> try contradiction
       rename_i v₀ v₁ hpair
       cases hlook
-      obtain ⟨h₀', hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hpair
-      refine ⟨.step h₀' .fst, hinsAbs,
+      obtain ⟨h₀', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hpair
+      refine ⟨.step h₀' .fst, habsId, hinsAbs,
         by simp [Hole.insideBorrowedValue, hinsBor],
         by simp [Hole.insideSharedValue, hinsShr],
         fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h],
@@ -458,8 +495,8 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
     · split at hlook <;> try contradiction
       rename_i v₀ v₁ hpair
       cases hlook
-      obtain ⟨h₀', hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hpair
-      refine ⟨.step h₀' .snd, hinsAbs,
+      obtain ⟨h₀', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hpair
+      refine ⟨.step h₀' .snd, habsId, hinsAbs,
         by simp [Hole.insideBorrowedValue, hinsBor],
         by simp [Hole.insideSharedValue, hinsShr],
         fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h],
@@ -470,8 +507,8 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
     · split at hlook <;> try contradiction
       rename_i v₀ τ₁ hleft
       cases hlook
-      obtain ⟨h₀', hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hleft
-      refine ⟨.step h₀' .left, hinsAbs,
+      obtain ⟨h₀', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hleft
+      refine ⟨.step h₀' .left, habsId, hinsAbs,
         by simp [Hole.insideBorrowedValue, hinsBor],
         by simp [Hole.insideSharedValue, hinsShr],
         fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h],
@@ -482,8 +519,8 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
     · split at hlook <;> try contradiction
       rename_i v₀ τ₀ hright
       cases hlook
-      obtain ⟨h₀', hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hright
-      refine ⟨.step h₀' .right, hinsAbs,
+      obtain ⟨h₀', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hright
+      refine ⟨.step h₀' .right, habsId, hinsAbs,
         by simp [Hole.insideBorrowedValue, hinsBor],
         by simp [Hole.insideSharedValue, hinsShr],
         fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h],
@@ -494,8 +531,8 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
     · split at hlook <;> try contradiction
       rename_i ℓ v₀ hbor
       cases hlook
-      obtain ⟨h₀', hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hbor
-      refine ⟨.step h₀' .borrowMut, hinsAbs,
+      obtain ⟨h₀', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hbor
+      refine ⟨.step h₀' .borrowMut, habsId, hinsAbs,
         by simp [Hole.insideBorrowedValue, hinsBor],
         by simp [Hole.insideSharedValue, hinsShr],
         fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h],
@@ -506,8 +543,8 @@ theorem lookup_update_of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List
     · split at hlook <;> try contradiction
       rename_i ℓ v₀ hloan
       cases hlook
-      obtain ⟨h₀', hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hloan
-      refine ⟨.step h₀' .loanShr, hinsAbs,
+      obtain ⟨h₀', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hlook₀', hupd₀⟩ := ih hloan
+      refine ⟨.step h₀' .loanShr, habsId, hinsAbs,
         by simp [Hole.insideBorrowedValue, hinsBor],
         by simp [Hole.insideSharedValue, hinsShr],
         fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h],
@@ -627,6 +664,7 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     {k : Cap} {p : Place} {h : Hole} (hres : ResolvePlace Ω k p h) :
     ∃ h' : Hole,
       ResolvePlace (Ω.updateAbsVals A.absId vals') k p h' ∧
+      h'.absId? = h.absId? ∧
       h'.insideAbs = h.insideAbs ∧
       h'.insideBorrowedValue = h.insideBorrowedValue ∧
       h'.insideSharedValue = h.insideSharedValue ∧
@@ -644,6 +682,7 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     (fun k p h _ =>
       ∃ h' : Hole,
         ResolvePlace Ω' k p h' ∧
+        h'.absId? = h.absId? ∧
         h'.insideAbs = h.insideAbs ∧
         h'.insideBorrowedValue = h.insideBorrowedValue ∧
         h'.insideSharedValue = h.insideSharedValue ∧
@@ -658,6 +697,7 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     (fun k p h _ =>
       ∃ h' : Hole,
         ResolvePlaceIn Ω' k p h' ∧
+        h'.absId? = h.absId? ∧
         h'.insideAbs = h.insideAbs ∧
         h'.insideBorrowedValue = h.insideBorrowedValue ∧
         h'.insideSharedValue = h.insideSharedValue ∧
@@ -672,7 +712,7 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ k p h hres
   · -- base
     intro k x τ hdom
-    refine ⟨.id (.var x), .base hdom, rfl, rfl, rfl, fun _ => rfl, ?_⟩
+    refine ⟨.id (.var x), .base hdom, rfl, rfl, rfl, rfl, fun _ => rfl, ?_⟩
     intro v hlook
     refine ⟨hlook, ?_⟩
     intro w Ω₁ hupd
@@ -681,9 +721,9 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     exact ⟨A, vals', hA, hperm, rfl⟩
   · -- projPairFst
     intro k p h₀ v₀ v₁ _ hlook ih
-    obtain ⟨h₀', hp', hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
+    obtain ⟨h₀', hp', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
     obtain ⟨hlook₀', hupd₀⟩ := hprop (.pair v₀ v₁) hlook
-    refine ⟨.step h₀' .fst, .projPairFst hp' hlook₀', hinsAbs,
+    refine ⟨.step h₀' .fst, .projPairFst hp' hlook₀', habsId, hinsAbs,
       by simp [Hole.insideBorrowedValue, hinsBor],
       by simp [Hole.insideSharedValue, hinsShr],
       fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h], ?_⟩
@@ -696,9 +736,9 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     exact hupd₀ (.pair w v₁) Ω₁ hupd
   · -- projPairSnd
     intro k p h₀ v₀ v₁ _ hlook hfst ih
-    obtain ⟨h₀', hp', hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
+    obtain ⟨h₀', hp', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
     obtain ⟨hlook₀', hupd₀⟩ := hprop (.pair v₀ v₁) hlook
-    refine ⟨.step h₀' .snd, .projPairSnd hp' hlook₀' hfst, hinsAbs,
+    refine ⟨.step h₀' .snd, .projPairSnd hp' hlook₀' hfst, habsId, hinsAbs,
       by simp [Hole.insideBorrowedValue, hinsBor],
       by simp [Hole.insideSharedValue, hinsShr],
       fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h], ?_⟩
@@ -711,9 +751,9 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     exact hupd₀ (.pair v₀ w) Ω₁ hupd
   · -- projSumLeft
     intro k p h₀ v₀ τ₁ _ hlook ih
-    obtain ⟨h₀', hp', hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
+    obtain ⟨h₀', hp', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
     obtain ⟨hlook₀', hupd₀⟩ := hprop (.left v₀ τ₁) hlook
-    refine ⟨.step h₀' .left, .projSumLeft hp' hlook₀', hinsAbs,
+    refine ⟨.step h₀' .left, .projSumLeft hp' hlook₀', habsId, hinsAbs,
       by simp [Hole.insideBorrowedValue, hinsBor],
       by simp [Hole.insideSharedValue, hinsShr],
       fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h], ?_⟩
@@ -726,9 +766,9 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     exact hupd₀ (.left w τ₁) Ω₁ hupd
   · -- projSumRight
     intro k p h₀ v₀ τ₀ _ hlook ih
-    obtain ⟨h₀', hp', hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
+    obtain ⟨h₀', hp', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
     obtain ⟨hlook₀', hupd₀⟩ := hprop (.right v₀ τ₀) hlook
-    refine ⟨.step h₀' .right, .projSumRight hp' hlook₀', hinsAbs,
+    refine ⟨.step h₀' .right, .projSumRight hp' hlook₀', habsId, hinsAbs,
       by simp [Hole.insideBorrowedValue, hinsBor],
       by simp [Hole.insideSharedValue, hinsShr],
       fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h], ?_⟩
@@ -741,9 +781,9 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     exact hupd₀ (.right w τ₀) Ω₁ hupd
   · -- derefMutBorrow
     intro k p h₀ ℓ v₀ hk _ hlook ih
-    obtain ⟨h₀', hp', hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
+    obtain ⟨h₀', hp', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
     obtain ⟨hlook₀', hupd₀⟩ := hprop (.borrowMut ℓ v₀) hlook
-    refine ⟨.step h₀' .borrowMut, .derefMutBorrow hk hp' hlook₀', hinsAbs,
+    refine ⟨.step h₀' .borrowMut, .derefMutBorrow hk hp' hlook₀', habsId, hinsAbs,
       by simp [Hole.insideBorrowedValue, hinsBor],
       by simp [Hole.insideSharedValue, hinsShr],
       fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h], ?_⟩
@@ -756,11 +796,11 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     exact hupd₀ (.borrowMut ℓ w) Ω₁ hupd
   · -- derefSharedBorrow
     intro p h₀ h_loan ℓ v₀ _ hlook hloan ih
-    obtain ⟨h₀', hp', _, _, _, _, hprop⟩ := ih
+    obtain ⟨h₀', hp', _, _, _, _, _, hprop⟩ := ih
     obtain ⟨hlook₀', _⟩ := hprop (.borrowShr ℓ) hlook
-    obtain ⟨h_loan', hinsAbs, hinsBor, hinsShr, hnotAbs, hloan', hupd_loan⟩ :=
+    obtain ⟨h_loan', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hloan', hupd_loan⟩ :=
       State.lookup_update_of_perm_absVals hA hperm hloan
-    refine ⟨h_loan', .derefSharedBorrow hp' hlook₀' hloan', hinsAbs, hinsBor, hinsShr, hnotAbs, ?_⟩
+    refine ⟨h_loan', .derefSharedBorrow hp' hlook₀' hloan', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, ?_⟩
     intro v hv
     rw [hloan] at hv
     injection hv with hv_eq
@@ -768,13 +808,13 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     exact ⟨hloan', hupd_loan⟩
   · -- sub
     intro k p h₀ _ ih
-    obtain ⟨h₀', hp', hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
-    exact ⟨h₀', .sub hp', hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩
+    obtain ⟨h₀', hp', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
+    exact ⟨h₀', .sub hp', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩
   · -- sharedLoan
     intro p h₀ ℓ v₀ _ hlook ih
-    obtain ⟨h₀', hp', hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
+    obtain ⟨h₀', hp', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ := ih
     obtain ⟨hlook₀', hupd₀⟩ := hprop (.loanShr ℓ v₀) hlook
-    refine ⟨.step h₀' .loanShr, .sharedLoan hp' hlook₀', hinsAbs,
+    refine ⟨.step h₀' .loanShr, .sharedLoan hp' hlook₀', habsId, hinsAbs,
       by simp [Hole.insideBorrowedValue, hinsBor],
       by simp [Hole.insideSharedValue, hinsShr],
       fun h => by simp [Hole.insideAbs] at h; rw [hnotAbs h], ?_⟩
@@ -794,7 +834,253 @@ theorem ReadPlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List Val
     ReadPlace (Ω.updateAbsVals A.absId vals') k p v := by
   cases hread with
   | mk hres hlook hsize =>
-    obtain ⟨h', hres', _, _, _, _, hprop⟩ := hres.of_perm_absVals hA hperm
+    obtain ⟨h', hres', _, _, _, _, _, hprop⟩ := hres.of_perm_absVals hA hperm
     exact .mk hres' (hprop v hlook).1 hsize
+
+@[simp]
+theorem State.uniqueAbsAt_set (Ω : State) (id : Ident) (w : Val) (a : AbsId) :
+    (Ω.set id w).UniqueAbsAt a ↔ Ω.UniqueAbsAt a := Iff.rfl
+
+@[simp]
+theorem State.uniqueAbsAt_erase (Ω : State) (id : Ident) (a : AbsId) :
+    (Ω.erase id).UniqueAbsAt a ↔ Ω.UniqueAbsAt a := Iff.rfl
+
+@[simp]
+theorem State.uniqueAbsAt_updateAbsVals (Ω : State) (absId : AbsId) (vals' : List Val) (a : AbsId) :
+    (Ω.updateAbsVals absId vals').UniqueAbsAt a ↔ Ω.UniqueAbsAt a := by
+  simp only [State.UniqueAbsAt, State.updateAbsVals]
+  have hEq : (Ω.abs.map (fun A => if A.absId == absId then { A with vals := vals' } else A)).countP
+      (fun B => B.absId == a) = Ω.abs.countP (fun B => B.absId == a) := by
+    rw [List.countP_map]
+    congr 1
+    funext A
+    simp only [Function.comp_def]
+    by_cases h : A.absId == absId <;> simp [h]
+  rw [hEq]
+
+private theorem countP_filter_le {α : Type _} (p q : α → Bool) (xs : List α) :
+    (xs.filter q).countP p ≤ xs.countP p := by
+  induction xs with
+  | nil => simp
+  | cons hd tl ih =>
+    cases hq : q hd <;> cases hp : p hd <;> simp [hq, hp] <;> omega
+
+theorem State.UniqueAbsAt.removeAbs {Ω : State} {a : AbsId}
+    (huniq : Ω.UniqueAbsAt a) (absId : AbsId) :
+    (Ω.removeAbs absId).UniqueAbsAt a := by
+  simp only [State.UniqueAbsAt, State.removeAbs] at huniq ⊢
+  exact Nat.le_trans (countP_filter_le _ _ _) huniq
+
+theorem State.UniqueAbsAt.of_update {Ω Ω' : State} {h : Hole} {w : Val} {a : AbsId}
+    (huniq : Ω.UniqueAbsAt a) (hupd : Ω.update h w = some Ω') :
+    Ω'.UniqueAbsAt a := by
+  induction h generalizing Ω w Ω' with
+  | id i =>
+    simp only [State.update, Option.some.injEq] at hupd
+    subst hupd; exact huniq
+  | abs absId idx =>
+    simp only [State.update] at hupd
+    cases hfind : Ω.findAbs? absId with
+    | none => simp [hfind] at hupd
+    | some A =>
+      simp only [hfind] at hupd
+      split at hupd <;> simp only [Option.some.injEq, reduceCtorEq] at hupd
+      subst hupd
+      exact (State.uniqueAbsAt_updateAbsVals Ω absId _ a).mpr huniq
+  | step h δ ih =>
+    cases δ <;> simp only [State.update] at hupd
+    all_goals
+      split at hupd <;> try contradiction
+      exact ih huniq hupd
+
+theorem Hole.UniqueAbsIn.of_update {Ω Ω' : State} {h h' : Hole} {w : Val}
+    (huniq : h'.UniqueAbsIn Ω) (hupd : Ω.update h w = some Ω') :
+    h'.UniqueAbsIn Ω' := by
+  unfold Hole.UniqueAbsIn at huniq ⊢
+  cases habs : h'.absId? with
+  | none => trivial
+  | some a =>
+    rw [habs] at huniq
+    exact huniq.of_update hupd
+
+@[simp]
+theorem Hole.uniqueAbsIn_set (h : Hole) (Ω : State) (id : Ident) (w : Val) :
+    h.UniqueAbsIn (Ω.set id w) ↔ h.UniqueAbsIn Ω := by
+  unfold Hole.UniqueAbsIn
+  cases h.absId? <;> simp
+
+@[simp]
+theorem Hole.uniqueAbsIn_erase (h : Hole) (Ω : State) (id : Ident) :
+    h.UniqueAbsIn (Ω.erase id) ↔ h.UniqueAbsIn Ω := by
+  unfold Hole.UniqueAbsIn
+  cases h.absId? <;> simp
+
+@[simp]
+theorem Hole.uniqueAbsIn_updateAbsVals (h : Hole) (Ω : State) (absId : AbsId) (vals' : List Val) :
+    h.UniqueAbsIn (Ω.updateAbsVals absId vals') ↔ h.UniqueAbsIn Ω := by
+  unfold Hole.UniqueAbsIn
+  cases h.absId? <;> simp
+
+@[simp]
+theorem Hole.uniqueAbsIn_step (h : Hole) (δ : ValStep) (Ω : State) :
+    (Hole.step h δ).UniqueAbsIn Ω ↔ h.UniqueAbsIn Ω := Iff.rfl
+
+theorem Hole.UniqueAbsIn.of_absId?_eq {h h' : Hole} {Ω : State}
+    (heq : h'.absId? = h.absId?) (huniq : h.UniqueAbsIn Ω) :
+    h'.UniqueAbsIn Ω := by
+  unfold Hole.UniqueAbsIn at huniq ⊢
+  rw [heq]
+  exact huniq
+
+theorem Hole.UniqueAbsIn.removeAbs {h : Hole} {Ω : State}
+    (huniq : h.UniqueAbsIn Ω) (absId : AbsId) :
+    h.UniqueAbsIn (Ω.removeAbs absId) := by
+  unfold Hole.UniqueAbsIn at huniq ⊢
+  cases habs : h.absId? with
+  | none => trivial
+  | some a =>
+    rw [habs] at huniq
+    exact huniq.removeAbs absId
+
+theorem State.UniqueAbsAt.pushAbs_of_ne {Ω : State} {A : RegionAbs} {a : AbsId}
+    (huniq : Ω.UniqueAbsAt a) (hne : A.absId ≠ a) :
+    (Ω.pushAbs A).UniqueAbsAt a := by
+  simp only [State.UniqueAbsAt, State.pushAbs, List.countP_append, List.countP_cons,
+    List.countP_nil, beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte, Nat.add_zero]
+  exact huniq
+
+theorem State.UniqueAbsAt.pushAbs_of_freshAbsId {Ω : State} {A : RegionAbs}
+    (hfresh : Ω.FreshAbsId A.absId) :
+    (Ω.pushAbs A).UniqueAbsAt A.absId := by
+  simp only [State.UniqueAbsAt, State.pushAbs, List.countP_append, List.countP_cons,
+    List.countP_nil, beq_self_eq_true, ↓reduceIte]
+  have hzero : Ω.abs.countP (fun B => B.absId == A.absId) = 0 := by
+    rw [List.countP_eq_zero]
+    intro B hB
+    simp only [beq_iff_eq]
+    intro hEq
+    exact hfresh ⟨B, hB, hEq⟩
+  omega
+
+theorem Hole.findAbs?_isSome_of_lookup_absId? {Ω : State} {h : Hole} {v : Val} {a : AbsId}
+    (hlook : Ω.lookup h = some v) (habs : h.absId? = some a) :
+    (Ω.findAbs? a).isSome = Bool.true := by
+  induction h generalizing v with
+  | id _ => simp [Hole.absId?] at habs
+  | abs absId idx =>
+    simp only [Hole.absId?, Option.some.injEq] at habs
+    subst habs
+    simp only [State.lookup] at hlook
+    cases hfind : Ω.findAbs? absId with
+    | none => simp [hfind] at hlook
+    | some _ => rfl
+  | step h₀ δ ih =>
+    cases δ <;> simp only [State.lookup] at hlook <;>
+      (split at hlook <;> try contradiction) <;>
+      exact ih ‹_› habs
+
+theorem Hole.UniqueAbsIn.pushAbs_of_lookup_freshAbsId {h : Hole} {Ω : State} {v : Val} {A : RegionAbs}
+    (huniq : h.UniqueAbsIn Ω) (hlook : Ω.lookup h = some v) (hfresh : Ω.FreshAbsId A.absId) :
+    h.UniqueAbsIn (Ω.pushAbs A) := by
+  unfold Hole.UniqueAbsIn at huniq ⊢
+  cases habs : h.absId? with
+  | none => trivial
+  | some a =>
+    rw [habs] at huniq
+    have hsome := Hole.findAbs?_isSome_of_lookup_absId? hlook habs
+    cases hfind : Ω.findAbs? a with
+    | none => simp [hfind] at hsome
+    | some B =>
+      have hBId : B.absId = a := eq_of_beq (List.find?_some (p := fun (C : RegionAbs) => C.absId == a) hfind)
+      have hne : A.absId ≠ a := fun hEq => hfresh ⟨B, List.mem_of_find?_eq_some hfind, hBId.trans hEq.symm⟩
+      exact huniq.pushAbs_of_ne hne
+
+/-- Updating any hole `h` (in `env` or `abs`) with the value it already holds leaves `Ω` unchanged
+    whenever `h.UniqueAbsIn Ω` holds. -/
+theorem State.update_self_of_lookup_uniqueAbsIn {Ω : State} {h : Hole} {v : Val}
+    (huniq : h.UniqueAbsIn Ω) (hlook : Ω.lookup h = some v) :
+    Ω.update h v = some Ω := by
+  induction h generalizing v with
+  | id i =>
+    simp only [State.lookup] at hlook
+    simp only [State.update, Option.some.injEq]
+    apply State.ext
+    · intro id'
+      simp only [State.set_apply]
+      by_cases hEq : id' == i
+      · rw [eq_of_beq hEq]; simp [hlook]
+      · simp [hEq]
+    · rfl
+  | abs absId idx =>
+    simp only [Hole.UniqueAbsIn, Hole.absId?, State.UniqueAbsAt] at huniq
+    simp only [State.lookup, State.update] at hlook ⊢
+    cases hfind : Ω.findAbs? absId with
+    | none => simp [hfind] at hlook
+    | some A =>
+      simp only [hfind] at hlook ⊢
+      have hlt : idx < A.vals.length := by
+        obtain ⟨h, _⟩ := List.getElem?_eq_some_iff.mp hlook
+        exact h
+      have hset : A.vals.set idx v = A.vals := by
+        obtain ⟨_, hv⟩ := List.getElem?_eq_some_iff.mp hlook
+        subst hv
+        exact List.set_getElem_self hlt
+      simp only [hlt, ↓reduceIte, hset, Option.some.injEq]
+      apply State.ext
+      · intro id'; rfl
+      · simp only [State.updateAbsVals]
+        have hfind' : Ω.abs.find? (fun B => B.absId == absId) = some A := hfind
+        have hmemA : A ∈ Ω.abs := List.mem_of_find?_eq_some hfind'
+        have hIdA : (A.absId == absId) = Bool.true :=
+          List.find?_some (p := fun (B : RegionAbs) => B.absId == absId) hfind'
+        have honlyA : ∀ B ∈ Ω.abs, (B.absId == absId) = Bool.true → B = A := by
+          clear hlook hlt hset hfind hfind'
+          revert hmemA huniq
+          generalize Ω.abs = xs
+          intro huniq hmemA
+          induction xs with
+          | nil => intro _ h; nomatch h
+          | cons hd tl ih =>
+            rcases List.mem_cons.mp hmemA with rfl | hmem_tl
+            · simp [hIdA] at huniq
+              intro B hB hBId
+              rcases List.mem_cons.mp hB with rfl | hB_tl
+              · rfl
+              · exact False.elim (huniq B hB_tl (eq_of_beq hBId))
+            · by_cases hhd : (hd.absId == absId) = Bool.true
+              · simp [hhd] at huniq
+                exact False.elim (huniq A hmem_tl (eq_of_beq hIdA))
+              · simp only [Bool.not_eq_true] at hhd
+                simp [hhd] at huniq
+                intro B hB hBId
+                rcases List.mem_cons.mp hB with rfl | hB_tl
+                · rw [hhd] at hBId; cases hBId
+                · exact ih huniq hmem_tl B hB_tl hBId
+        calc
+          Ω.abs.map (fun B => if B.absId == absId then { B with vals := A.vals } else B)
+            = Ω.abs.map id := by
+              apply List.map_congr_left
+              intro B hB
+              by_cases hBId : (B.absId == absId) = Bool.true
+              · have hBA := honlyA B hB hBId
+                simp [hBA]
+              · simp only [Bool.not_eq_true] at hBId
+                simp [hBId]
+          _ = Ω.abs := List.map_id Ω.abs
+  | step h δ ih =>
+    have huniq₀ : h.UniqueAbsIn Ω := huniq
+    cases δ <;> simp only [State.lookup] at hlook <;> simp only [State.update]
+    · split at hlook <;> try contradiction
+      rename_i hpair; cases hlook; exact ih huniq₀ hpair
+    · split at hlook <;> try contradiction
+      rename_i hpair; cases hlook; exact ih huniq₀ hpair
+    · split at hlook <;> try contradiction
+      rename_i hleft; cases hlook; exact ih huniq₀ hleft
+    · split at hlook <;> try contradiction
+      rename_i hright; cases hlook; exact ih huniq₀ hright
+    · split at hlook <;> try contradiction
+      rename_i hbor; cases hlook; exact ih huniq₀ hbor
+    · split at hlook <;> try contradiction
+      rename_i hloan; cases hlook; exact ih huniq₀ hloan
 
 end LeanDev.LLBCSharp

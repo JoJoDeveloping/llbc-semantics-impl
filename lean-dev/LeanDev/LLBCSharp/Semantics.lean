@@ -42,10 +42,13 @@ inductive CopyVal (m : SymMode) (Ω : State) : Val → Val → Prop where
       (hcopy : CopyVal m Ω v v') :
       CopyVal m Ω (.right v τ₀) (.right v' τ₀)
 
-  /-- `Copy-Pair`: `⊢ copy v₀ = v'₀` and `⊢ copy v₁ = v'₁` implies `⊢ copy (v₀, v₁) = (v'₀, v'₁)`. -/
+  /-- `Copy-Pair`: `⊢ copy v₀ = v'₀` and `⊢ copy v₁ = v'₁` implies `⊢ copy (v₀, v₁) = (v'₀, v'₁)`,
+      where fresh symbolic values allocated in `v'₀` and `v'₁` are disjoint. -/
   | pair {v₀ v'₀ v₁ v'₁ : Val}
       (hcopy₀ : CopyVal m Ω v₀ v'₀)
-      (hcopy₁ : CopyVal m Ω v₁ v'₁) :
+      (hcopy₁ : CopyVal m Ω v₁ v'₁)
+      (hdisj : ∀ σ : SymId, v'₀.containsSym σ = Bool.true → v'₁.containsSym σ = Bool.false := by
+        intro σ hv₀; simp [Val.containsSym] at hv₀) :
       CopyVal m Ω (.pair v₀ v₁) (.pair v'₀ v'₁)
 
   /-- `Copy-Symbolic` (`LLBC+` / `LLBC#`, Figure 36):
@@ -68,13 +71,33 @@ def Val.copy : Val → Option Val
     | _, _ => none
   | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ | .sym _ _ | .ignored _ => none
 
+theorem Val.copy_containsSym_false {v v' : Val} :
+    v.copy = some v' → ∀ σ : SymId, v'.containsSym σ = Bool.false := by
+  induction v generalizing v' with
+  | lit _ | borrowShr _ =>
+    intro h _; simp [Val.copy] at h; subst h; rfl
+  | loanShr _ _ ih =>
+    intro h σ; simp [Val.copy] at h; exact ih h σ
+  | left _ _ ih | right _ _ ih =>
+    intro h σ; simp [Val.copy] at h
+    obtain ⟨w, hw, rfl⟩ := h
+    exact ih hw σ
+  | pair v₀ v₁ ih₀ ih₁ =>
+    intro h σ; simp [Val.copy] at h
+    split at h <;> try contradiction
+    rename_i w₀ w₁ hw₀ hw₁
+    cases h
+    simp [Val.containsSym, ih₀ hw₀ σ, ih₁ hw₁ σ]
+  | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ | sym _ _ | ignored _ =>
+    intro h; simp [Val.copy] at h
+
 theorem CopyVal.sizeof_eq {m : SymMode} {Ω : State} {v v' : Val}
     (h : CopyVal m Ω v v') : v'.sizeof = v.sizeof := by
   induction h with
   | scalar _ | sharedBorrow _ | sym _ _ => rfl
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih => simp [Val.sizeof, ih]
-  | pair _ _ ih₀ ih₁ => simp [Val.sizeof, ih₀, ih₁]
+  | pair _ _ _ ih₀ ih₁ => simp [Val.sizeof, ih₀, ih₁]
 
 theorem CopyVal.llbc_iff_copy {Ω : State} {v v' : Val} :
     CopyVal .llbc Ω v v' ↔ v.copy = some v' := by
@@ -86,7 +109,7 @@ theorem CopyVal.llbc_iff_copy {Ω : State} {v v' : Val} :
     | sharedLoan _ ih => exact ih
     | sumLeft _ ih => simp [Val.copy, ih]
     | sumRight _ ih => simp [Val.copy, ih]
-    | pair _ _ ih₀ ih₁ => simp [Val.copy, ih₀, ih₁]
+    | pair _ _ _ ih₀ ih₁ => simp [Val.copy, ih₀, ih₁]
     | sym hm => simp at hm
   · induction v generalizing v' with
     | lit l =>
@@ -108,7 +131,7 @@ theorem CopyVal.llbc_iff_copy {Ω : State} {v v' : Val} :
       split at h <;> try contradiction
       rename_i w₀ w₁ hw₀ hw₁
       cases h
-      exact .pair (ih₀ hw₀) (ih₁ hw₁)
+      exact .pair (ih₀ hw₀) (ih₁ hw₁) (fun σ _ => Val.copy_containsSym_false hw₁ σ)
     | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ | sym _ _ | ignored _ =>
       intro h; simp [Val.copy] at h
 
@@ -143,10 +166,15 @@ inductive EvalOp (m : SymMode) : State → Operand → Val → State → Prop wh
       (heval : EvalOp m Ω op v Ω') :
       EvalOp m Ω (.right op τ₀) (.right v τ₀) Ω'
 
-  /-- `E-Pair`: `(op₀, op₁)` operand evaluated left-to-right. -/
+  /-- `E-Pair`: `(op₀, op₁)` operand evaluated left-to-right, where fresh symbolic values
+      allocated during `op₁` avoid any symbolic values already moved onto the stack in `v₀`. -/
   | pair {Ω₀ Ω₁ Ω₂ : State} {op₀ op₁ : Operand} {v₀ v₁ : Val}
       (heval₀ : EvalOp m Ω₀ op₀ v₀ Ω₁)
-      (heval₁ : EvalOp m Ω₁ op₁ v₁ Ω₂) :
+      (heval₁ : EvalOp m Ω₁ op₁ v₁ Ω₂)
+      (hdisj : ∀ σ : SymId, v₀.containsSym σ = Bool.true →
+        (∀ id w, Ω₁ id = some w → w.containsSym σ = Bool.false) →
+        v₁.containsSym σ = Bool.false := by
+          intro σ hv₀ _; simp [Val.containsSym] at hv₀) :
       EvalOp m Ω₀ (.pair op₀ op₁) (.pair v₀ v₁) Ω₂
 
 /-- Helper for `E-SharedBorrow` and `E-ReservedBorrow`:
@@ -184,7 +212,8 @@ inductive EvalRval (m : SymMode) : State → Rval → Val → State → Prop whe
       (hlook : Ω.lookup h = some v)
       (hvalid : v.canTakeImmBor = Bool.true)
       (hloan : SharedLoanStep Ω v v' ℓ)
-      (hupd : Ω.update h v' = some Ω') :
+      (hupd : Ω.update h v' = some Ω')
+      (huniq : h.UniqueAbsIn Ω := by first | trivial | decide) :
       EvalRval m Ω (.sharedBorrow p) (.borrowShr ℓ) Ω'
 
   /-- `E-ReservedBorrow`: `&reserved p`. -/
@@ -297,7 +326,9 @@ inductive ReleaseAbsVals : State → List Val → State → Prop where
       (hfreshAnon : Ω (.unnamed u) = none)
       (hfreshSym : Ω.FreshSym σ)
       (hrest : ReleaseAbsVals (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))) vs Ω')
-      (hsize : v'.sizeof = τ.sizeof := by rfl) :
+      (hsize : v'.sizeof = τ.sizeof := by rfl)
+      (hty : v'.ty = τ := by first | rfl | assumption)
+      (hv' : v'.hasNoLoansOrBorrows = Bool.true := by rfl) :
       ReleaseAbsVals Ω (.borrowMut ℓ v' :: vs) Ω'
 
 /-- Mode-indexed state reorganization `Ω ↪_m Ω'`
@@ -315,7 +346,8 @@ inductive Reorg (m : SymMode) : State → State → Prop where
       (hupd₁ : Ω.update h_borrow .bot = some Ω₁)
       (hupd₂ : Ω₁.update h_loan v = some Ω')
       (hsize : v.sizeof = τ.sizeof := by rfl)
-      (hplain_abs : h_loan.insideAbs = Bool.true → v.isPlainVal = Bool.true := by decide) :
+      (hplain_abs : h_loan.insideAbs = Bool.true → v.hasPlainTy τ = Bool.true := by decide)
+      (huniq : h_loan.UniqueAbsIn Ω := by first | trivial | decide) :
       Reorg m Ω Ω'
 
   /-- `LLBC#-Reorg-End-SharedReservedBorrow` (Figure 36):
@@ -337,7 +369,9 @@ inductive Reorg (m : SymMode) : State → State → Prop where
   | endSharedLoan {Ω Ω' : State} {h : Hole} {ℓ : Loan} {v : Val}
       (hlook : Ω.lookup h = some (.loanShr ℓ v))
       (hnoBor : ¬ Ω.containsBorrowShrRes ℓ)
-      (hupd : Ω.update h v = some Ω') :
+      (hupd : Ω.update h v = some Ω')
+      (hfres_abs : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ := by intro h; cases h)
+      (huniq : h.UniqueAbsIn Ω := by first | trivial | decide) :
       Reorg m Ω Ω'
 
   /-- `Reorg-Activate-Reserved` (Figure 4):
@@ -359,23 +393,25 @@ inductive Reorg (m : SymMode) : State → State → Prop where
 
   /-- `Reorg-SymbolicPair` (Figure 36):
       `Ω[σ : (τ₀, τ₁)] ↪ Ω[(σ₀ : τ₀, σ₁ : τ₁)]` for fresh `σ₀, σ₁`. -/
-  | expandPair {Ω : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
+  | expandPair {Ω Ω' : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
       (hlook : Ω.lookup h = some (.sym σ (.pair τ₀ τ₁)))
       (hfresh₀ : Ω.FreshSym σ₀)
       (hfresh₁ : Ω.FreshSym σ₁)
-      (hne : σ₀ ≠ σ₁) :
-      Reorg m Ω (Ω.substSym σ (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)))
+      (hne : σ₀ ≠ σ₁)
+      (hupd : Ω.update h (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)) = some Ω')
+      (huniq : h.UniqueAbsIn Ω := by first | trivial | decide) :
+      Reorg m Ω Ω'
 
   /-- `Reorg-End-Abstraction` (Figure 36):
       `Ω, A { \vec{v}, \vec{borrow^s ℓ}, \vec{borrow^m ℓ' (v' : τ)} }
         ↪ Ω, \vec{_ ↦ borrow^s ℓ}, \vec{_ ↦ borrow^m ℓ' (σ : τ)}`
-      when `A.canEnd = true`, `no borrows, loans ∈ \vec{v}`, and `\vec{σ}` are fresh. -/
+      when `no borrows, loans ∈ \vec{v}`, and `\vec{σ}` are fresh. -/
   | endAbstraction {Ω Ω' : State} {A : RegionAbs}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
       (hA : Ω.findAbs? A.absId = some A)
-      (hcanEnd : A.canEnd = Bool.true)
-      (hrel : ReleaseAbsVals (Ω.removeAbs A.absId) A.vals Ω') :
+      (hrel : ReleaseAbsVals (Ω.removeAbs A.absId) A.vals Ω')
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
       Reorg m Ω Ω'
 
   /-- `Reorg-Seq`: transitive composition of reorganizations. -/
@@ -780,7 +816,8 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) : Val → Ty → 
   | symbolic {v : Val} {τ : Ty}
       (hnoBor : τ.hasBorrows = Bool.false)
       (hplain : v.isPlainVal = Bool.true)
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hty : v.ty = τ := by first | rfl | assumption) :
       WellTypedArg Ω regions v τ
 
   /-- Pair argument `(v₀, v₁)` for `(τ₀, τ₁)`. -/
@@ -795,7 +832,8 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) : Val → Ty → 
       (hnoBor : τ.hasBorrows = Bool.false)
       (hloan : Ω.lookup h_loan = some (.loanShr ℓ v_shr))
       (hplain : v_shr.isPlainVal = Bool.true)
-      (hsize : v_shr.sizeof = τ.sizeof := by rfl) :
+      (hsize : v_shr.sizeof = τ.sizeof := by rfl)
+      (hty : v_shr.ty = τ := by first | rfl | assumption) :
       WellTypedArg Ω regions (.borrowShr ℓ) (.ref ρ τ)
 
   /-- Mutable borrow argument `borrow^m ℓ v₀` for `&^ρ mut τ` with plain inner value `v₀`. -/
@@ -803,13 +841,14 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) : Val → Ty → 
       (hmem : ρ ∈ regions)
       (hnoBor : τ.hasBorrows = Bool.false)
       (hplain : v₀.isPlainVal = Bool.true)
-      (hsize : v₀.sizeof = τ.sizeof := by rfl) :
+      (hsize : v₀.sizeof = τ.sizeof := by rfl)
+      (hty : v₀.ty = τ := by first | rfl | assumption) :
       WellTypedArg Ω regions (.borrowMut ℓ v₀) (.refMut ρ τ)
 
 theorem WellTypedArg.sizeof_eq {Ω : State} {regions : List RegionVar} {v : Val} {τ : Ty}
     (h : WellTypedArg Ω regions v τ) : v.sizeof = τ.sizeof := by
   induction h with
-  | symbolic _ _ hsize => exact hsize
+  | symbolic _ _ hsize _ => exact hsize
   | pair _ _ ih₀ ih₁ => simp [Val.sizeof, Ty.sizeof, ih₀, ih₁]
   | shared => rfl
   | «mut» => rfl
@@ -914,7 +953,6 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
         ((absIds.zip regions).map (fun (id, ρ) =>
           { absId := id
             regions := [ρ]
-            canEnd := Bool.true
             vals := (A_in ρ).flatMap Val.flattenProjInput ++ A_out ρ }))
         v_out
 
@@ -1135,10 +1173,41 @@ def FunDecl.finalSymState (fd : FunDecl) (v_out : Val) (A_sig : List RegionAbs) 
   (((State.empty.bindBotVars fd.params).bindBotVars
     fd.locals).set (.var fd.retVar) v_out).pushAbsList A_sig
 
+@[simp]
+theorem State.abs_bindBotVars (Ω : State) (vars : List (Var × Ty)) :
+    (Ω.bindBotVars vars).abs = Ω.abs := by
+  induction vars generalizing Ω with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨x, τ⟩
+    simp only [bindBotVars]
+    exact ih (Ω.set (.var x) (.bot τ))
+
+@[simp]
+theorem State.abs_bindVars (Ω : State) (vars : List (Var × Val)) :
+    (Ω.bindVars vars).abs = Ω.abs := by
+  induction vars generalizing Ω with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨x, v⟩
+    simp only [bindVars]
+    exact ih (Ω.set (.var x) v)
+
+@[simp]
+theorem FunDecl.initSymState_abs (fd : FunDecl) (paramVals : List Val) (A_in : List RegionAbs) :
+    (fd.initSymState paramVals A_in).abs = A_in := by
+  simp [initSymState, State.pushAbsList, State.set, State.empty]
+
+theorem State.FreshAbsId.of_abs_nil {Ω : State} (h : Ω.abs = []) (absId : AbsId) :
+    Ω.FreshAbsId absId := by
+  intro ⟨A, hA, _⟩
+  rw [h] at hA
+  exact List.not_mem_nil hA
+
 /-- `Init` judgment for function borrow-checking (Figure 44 of arXiv:2404.02680):
     constructs the initial symbolic state `Ω₀` for `fd` from `InitExternList` (`A_ext`)
-    and `ProjOutputList` (`paramVals`, `A_out_params`), with non-endable (`canEnd = false`)
-    signature region abstractions `A_in`. -/
+    and `ProjOutputList` (`paramVals`, `A_out_params`), with initial signature
+    region abstractions `A_in`. -/
 inductive InitSym (fd : FunDecl) :
     List AbsId → (RegionVar → List Val) → List Val → State → Prop where
   | mk {absIds : List AbsId} {A_ext A_out_params : RegionVar → List Val}
@@ -1150,21 +1219,55 @@ inductive InitSym (fd : FunDecl) :
       (hdisjExtParams : ∀ ℓ, AbsMap.containsLoan A_ext ℓ →
         (paramVals.any (fun v => v.containsLoan ℓ)) = Bool.false ∧ ¬ AbsMap.containsLoan A_out_params ℓ)
       (hA_in : A_in = (absIds.zip fd.regions).map (fun (id, ρ) =>
-        { absId := id, regions := [ρ], canEnd := Bool.false, vals := A_ext ρ ++ A_out_params ρ })) :
+        { absId := id, regions := [ρ], vals := A_ext ρ ++ A_out_params ρ }))
+      (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
+      (hnodupRegions : fd.regions.Nodup := by decide) :
       InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in)
+
+/-- Inversion lemma: empty `InitExternList` yields empty external borrow map. -/
+theorem InitExternList.eq_of_nil {Ω : State} {A_ext : RegionVar → List Val}
+    (h : InitExternList Ω [] A_ext) : A_ext = fun _ => [] := by
+  cases h; rfl
+
+/-- Inversion lemma: empty `ProjOutputList` yields empty value list and empty region map. -/
+theorem ProjOutputList.eq_of_nil {Ω : State} {vs : List Val} {A_out : RegionVar → List Val}
+    (h : ProjOutputList Ω [] vs A_out) : vs = [] ∧ A_out = fun _ => [] := by
+  cases h; exact ⟨rfl, rfl⟩
+
+/-- Inversion lemma: `InitSym` on a parameterless function `fd` (`fd.params = []`) uniquely
+    forces `paramVals = []`, `A_ext = fun _ => []`, and `Ω₀` to have empty region abstractions. -/
+theorem InitSym.eq_of_params_nil {fd : FunDecl} {absIds : List AbsId}
+    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    (hparams : fd.params = [])
+    (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
+    absIds.length = fd.regions.length ∧
+    absIds.Nodup ∧
+    A_ext = (fun _ => []) ∧
+    paramVals = [] ∧
+    Ω₀ = fd.initSymState [] ((absIds.zip fd.regions).map (fun (id, ρ) =>
+      { absId := id, regions := [ρ], vals := [] })) := by
+  cases hinit with
+  | mk hlenAbs hnodupAbs hext hproj hdisj hA_in _ _ =>
+    have hparams_nil : fd.params.map Prod.snd = [] := by simp [hparams]
+    rw [hparams_nil] at hext hproj
+    have hext_eq := InitExternList.eq_of_nil hext
+    have ⟨hvs_eq, hout_eq⟩ := ProjOutputList.eq_of_nil hproj
+    subst hext_eq hvs_eq hout_eq
+    refine ⟨hlenAbs, hnodupAbs, rfl, rfl, ?_⟩
+    subst hA_in
+    simp
 
 /-- `Final` judgment for function borrow-checking (Figure 44 of arXiv:2404.02680):
     constructs the target post-state `Ω₁` for a returning branch `Ω'` of `fd` using `ProjOutput`
     on `fd.retTy` with symbolic values and loans fresh in both `Ω₀` and `Ω'`, and sharing the exact
-    same external borrows `A_ext`, region abstraction IDs `absIds`, and non-endable flag (`canEnd = false`)
-    from `InitSym`. -/
+    same external borrows `A_ext` and region abstraction IDs `absIds` from `InitSym`. -/
 inductive FinalSym (fd : FunDecl) (absIds : List AbsId) (A_ext : RegionVar → List Val) (Ω₀ Ω' : State) :
     State → Prop where
   | mk {v_out : Val} {A_out_ret : RegionVar → List Val} {A_sig : List RegionAbs}
       (hret₀ : ProjOutput Ω₀ fd.retTy v_out A_out_ret)
       (hret' : ProjOutput Ω' fd.retTy v_out A_out_ret)
       (hA_sig : A_sig = (absIds.zip fd.regions).map (fun (id, ρ) =>
-        { absId := id, regions := [ρ], canEnd := Bool.false, vals := A_out_ret ρ ++ A_ext ρ })) :
+        { absId := id, regions := [ρ], vals := A_out_ret ρ ++ A_ext ρ })) :
       FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
 
 /-- Initial, branch post-state, and target final symbolic states `(Ω₀#, Ω#, Ω₁#)` for borrow-checking

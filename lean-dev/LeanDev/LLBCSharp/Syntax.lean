@@ -504,6 +504,13 @@ def canTakeMutBor : Val → Bool
 /-- Alias for `canTakeMutBor` used in `E-Move`. -/
 abbrev canMove : Val → Bool := canTakeMutBor
 
+/-- `⊥, loan^{s,m}, ignored ∉ v`: condition for rvalue/stack values (`AssignWrite` / `AssignSwapVar`). -/
+def canBeRval : Val → Bool
+  | .bot _ | .loanMut _ _ | .loanShr _ _ | .ignored _ => Bool.false
+  | .lit _ | .borrowShr _ | .borrowRes _ | .sym _ _ => Bool.true
+  | .left v _ | .right v _ | .borrowMut _ v => v.canBeRval
+  | .pair v₀ v₁ => v₀.canBeRval && v₁.canBeRval
+
 /-- `⊥, loan^m, borrow^r ∉ v`: condition for `E-SharedBorrow` and `E-ReservedBorrow`. -/
 def canTakeImmBor : Val → Bool
   | .bot _ | .loanMut _ _ | .borrowRes _ | .ignored _ => Bool.false
@@ -544,12 +551,12 @@ def hasNoBorrows : Val → Bool
   | .pair v₀ v₁ => v₀.hasNoBorrows && v₁.hasNoBorrows
   | .borrowMut _ _ | .borrowShr _ | .borrowRes _ => Bool.false
 
-/-- `no borrows, ⊥ ∈ v` (used in `ToAbs-MutBorrow`, Figure 38). -/
+/-- `no borrows, ⊥, ignored ∈ v` (used in `ToAbs-MutBorrow`, Figure 38). -/
 def hasNoBorrowsOrBot : Val → Bool
-  | .lit _ | .loanMut _ _ | .sym _ _ | .ignored _ => Bool.true
+  | .lit _ | .loanMut _ _ | .sym _ _ => Bool.true
   | .left v _ | .right v _ | .loanShr _ v => v.hasNoBorrowsOrBot
   | .pair v₀ v₁ => v₀.hasNoBorrowsOrBot && v₁.hasNoBorrowsOrBot
-  | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ => Bool.false
+  | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .ignored _ => Bool.false
 
 /-- `borrow^{s,m,r}, loan^{s,m}, ⊥ ∉ v` (used in `Le-ToSymbolic`, `Le-Reborrow-SharedLoan`,
     `Le-Reborrow-SharedBorrow`, Figures 8 & 37). -/
@@ -651,12 +658,178 @@ def containsBorrowShrRes (ℓ : Loan) : Val → Bool
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsBorrowShrRes ℓ
   | .pair v₀ v₁ => v₀.containsBorrowShrRes ℓ || v₁.containsBorrowShrRes ℓ
 
+/-- Whether `loan^s ℓ _` appears anywhere in `v`. -/
+def containsLoanShr (ℓ : Loan) : Val → Bool
+  | .loanShr ℓ' v => (ℓ == ℓ') || v.containsLoanShr ℓ
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => Bool.false
+  | .left v _ | .right v _ | .borrowMut _ v => v.containsLoanShr ℓ
+  | .pair v₀ v₁ => v₀.containsLoanShr ℓ || v₁.containsLoanShr ℓ
+
+theorem containsLoan_of_containsLoanShr {v : Val} {ℓ : Loan}
+    (h : v.containsLoanShr ℓ = Bool.true) : v.containsLoan ℓ = Bool.true := by
+  induction v with
+  | loanShr ℓ' v ih =>
+    simp only [containsLoanShr, Bool.or_eq_true] at h
+    simp only [containsLoan, Bool.or_eq_true]
+    exact h.imp id ih
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+    simp [containsLoanShr] at h
+  | left _ _ ih | right _ _ ih =>
+    exact ih h
+  | borrowMut ℓ' v ih =>
+    simp only [containsLoan, Bool.or_eq_true]
+    exact Or.inr (ih h)
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [containsLoanShr, Bool.or_eq_true] at h
+    simp only [containsLoan, Bool.or_eq_true]
+    exact h.imp ih₀ ih₁
+
+/-- Whether `loan^m ℓ _` appears anywhere in `v`. -/
+def containsLoanMut (ℓ : Loan) : Val → Bool
+  | .loanMut ℓ' _ => ℓ == ℓ'
+  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => Bool.false
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsLoanMut ℓ
+  | .pair v₀ v₁ => v₀.containsLoanMut ℓ || v₁.containsLoanMut ℓ
+
+theorem containsLoan_of_containsLoanMut {v : Val} {ℓ : Loan}
+    (h : v.containsLoanMut ℓ = Bool.true) : v.containsLoan ℓ = Bool.true := by
+  induction v with
+  | loanMut ℓ' _ => exact h
+  | lit _ | bot _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+    simp [containsLoanMut] at h
+  | left _ _ ih | right _ _ ih => exact ih h
+  | borrowMut ℓ' v ih | loanShr ℓ' v ih =>
+    simp only [containsLoan, Bool.or_eq_true]
+    exact Or.inr (ih h)
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [containsLoanMut, Bool.or_eq_true] at h
+    simp only [containsLoan, Bool.or_eq_true]
+    exact h.imp ih₀ ih₁
+
+/-- Whether `borrow^m ℓ _` appears anywhere in `v`. -/
+def containsBorrowMut (ℓ : Loan) : Val → Bool
+  | .borrowMut ℓ' v => (ℓ == ℓ') || v.containsBorrowMut ℓ
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => Bool.false
+  | .left v _ | .right v _ | .loanShr _ v => v.containsBorrowMut ℓ
+  | .pair v₀ v₁ => v₀.containsBorrowMut ℓ || v₁.containsBorrowMut ℓ
+
+theorem containsLoan_of_containsBorrowMut {v : Val} {ℓ : Loan}
+    (h : v.containsBorrowMut ℓ = Bool.true) : v.containsLoan ℓ = Bool.true := by
+  induction v with
+  | borrowMut ℓ' v ih =>
+    simp only [containsBorrowMut, Bool.or_eq_true] at h
+    simp only [containsLoan, Bool.or_eq_true]
+    exact h.imp id ih
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+    simp [containsBorrowMut] at h
+  | left _ _ ih | right _ _ ih => exact ih h
+  | loanShr ℓ' v ih =>
+    simp only [containsLoan, Bool.or_eq_true]
+    exact Or.inr (ih h)
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [containsBorrowMut, Bool.or_eq_true] at h
+    simp only [containsLoan, Bool.or_eq_true]
+    exact h.imp ih₀ ih₁
+
+/-- Number of occurrences of `borrow^m ℓ _` anywhere in `v`. -/
+def countBorrowMut (ℓ : Loan) : Val → Nat
+  | .borrowMut ℓ' v => (if ℓ == ℓ' then 1 else 0) + v.countBorrowMut ℓ
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => 0
+  | .left v _ | .right v _ | .loanShr _ v => v.countBorrowMut ℓ
+  | .pair v₀ v₁ => v₀.countBorrowMut ℓ + v₁.countBorrowMut ℓ
+
+theorem containsBorrowMut_iff_countBorrowMut_pos {v : Val} {ℓ : Loan} :
+    v.containsBorrowMut ℓ = Bool.true ↔ 1 ≤ v.countBorrowMut ℓ := by
+  induction v with
+  | borrowMut ℓ' v ih =>
+    simp only [containsBorrowMut, countBorrowMut, Bool.or_eq_true]
+    by_cases hEq : (ℓ == ℓ') = Bool.true
+    · simp [hEq]
+    · simp only [Bool.not_eq_true] at hEq
+      simp [hEq, ih]
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+    simp [containsBorrowMut, countBorrowMut]
+  | left _ _ ih | right _ _ ih | loanShr _ _ ih =>
+    exact ih
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [containsBorrowMut, countBorrowMut, Bool.or_eq_true, ih₀, ih₁]
+    omega
+
+theorem countBorrowMut_eq_zero_of_containsBorrowMut_false {v : Val} {ℓ : Loan}
+    (h : v.containsBorrowMut ℓ = Bool.false) : v.countBorrowMut ℓ = 0 := by
+  apply Classical.byContradiction
+  intro hne
+  have hpos : 1 ≤ v.countBorrowMut ℓ := Nat.pos_of_ne_zero hne
+  have htr := containsBorrowMut_iff_countBorrowMut_pos.mpr hpos
+  rw [h] at htr
+  cases htr
+
+/-- All shared loan identifiers (`loan^s ℓ _`) occurring anywhere in `v`. -/
+def allLoansShr : Val → List Loan
+  | .loanShr ℓ v => ℓ :: v.allLoansShr
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => []
+  | .left v _ | .right v _ | .borrowMut _ v => v.allLoansShr
+  | .pair v₀ v₁ => v₀.allLoansShr ++ v₁.allLoansShr
+
+theorem allLoansShr_eq_nil_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
+    v.allLoansShr = [] := by
+  induction v <;> simp_all [isPlainVal, allLoansShr]
+
+theorem mem_allLoansShr_iff {v : Val} {ℓ : Loan} :
+    ℓ ∈ v.allLoansShr ↔ v.containsLoanShr ℓ = Bool.true := by
+  induction v with
+  | loanShr ℓ' v ih =>
+    simp only [allLoansShr, containsLoanShr, List.mem_cons, Bool.or_eq_true, beq_iff_eq, ih]
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+    simp [allLoansShr, containsLoanShr]
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    exact ih
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [allLoansShr, containsLoanShr, List.mem_append, Bool.or_eq_true, ih₀, ih₁]
+
 /-- Whether symbolic value identifier `σ` appears anywhere in `v`. -/
 def containsSym (σ : SymId) : Val → Bool
   | .sym σ' _ => σ == σ'
   | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ignored _ => Bool.false
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsSym σ
   | .pair v₀ v₁ => v₀.containsSym σ || v₁.containsSym σ
+
+theorem containsSym_eq_false_of_isConcrete {v : Val} (hv : v.isConcrete = Bool.true) (σ : SymId) :
+    v.containsSym σ = Bool.false := by
+  induction v <;> simp_all [isConcrete, containsSym]
+
+/-- All symbolic value identifiers occurring anywhere in `v`. -/
+def allSyms : Val → List SymId
+  | .sym σ _ => [σ]
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ignored _ => []
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.allSyms
+  | .pair v₀ v₁ => v₀.allSyms ++ v₁.allSyms
+
+theorem mem_allSyms_of_containsSym {v : Val} {σ : SymId}
+    (h : v.containsSym σ = Bool.true) : σ ∈ v.allSyms := by
+  induction v with
+  | sym σ' _ =>
+    simp only [containsSym, beq_iff_eq] at h
+    subst h; simp [allSyms]
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+    simp [containsSym] at h
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
+    exact ih h
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [containsSym, Bool.or_eq_true] at h
+    simp only [allSyms, List.mem_append]
+    exact h.imp ih₀ ih₁
+
+/-- Whether `v₀` and `v₁` share no symbolic value identifiers. -/
+def disjointSym (v₀ v₁ : Val) : Bool :=
+  v₀.allSyms.all fun σ => !v₁.containsSym σ
+
+theorem containsSym_false_of_disjointSym {v₀ v₁ : Val} {σ : SymId}
+    (hdisj : v₀.disjointSym v₁ = Bool.true)
+    (hv₀ : v₀.containsSym σ = Bool.true) :
+    v₁.containsSym σ = Bool.false := by
+  simp only [disjointSym, List.all_eq_true, Bool.not_eq_true'] at hdisj
+  exact hdisj σ (mem_allSyms_of_containsSym hv₀)
 
 /-- Strip outer `loan^s` wrappers (used in `E-Match`). -/
 def stripLoans : Val → Val
@@ -733,7 +906,6 @@ end Val
 structure RegionAbs where
   absId : AbsId
   regions : List RegionVar := []
-  canEnd : Bool := Bool.true
   vals : List Val
   deriving DecidableEq, Repr, Inhabited
 
@@ -746,6 +918,54 @@ def containsLoan (ℓ : Loan) (A : RegionAbs) : Bool :=
 /-- Whether `borrow^{s,r} ℓ` appears in any value of `A`. -/
 def containsBorrowShrRes (ℓ : Loan) (A : RegionAbs) : Bool :=
   A.vals.any (fun v => v.containsBorrowShrRes ℓ)
+
+/-- Whether `loan^s ℓ _` appears in any value of `A`. -/
+def containsLoanShr (ℓ : Loan) (A : RegionAbs) : Bool :=
+  A.vals.any (fun v => v.containsLoanShr ℓ)
+
+theorem containsLoan_of_containsLoanShr {ℓ : Loan} {A : RegionAbs}
+    (h : A.containsLoanShr ℓ = Bool.true) : A.containsLoan ℓ = Bool.true := by
+  simp only [containsLoanShr, List.any_eq_true] at h
+  obtain ⟨v, hv, hls⟩ := h
+  simp only [containsLoan, List.any_eq_true]
+  exact ⟨v, hv, Val.containsLoan_of_containsLoanShr hls⟩
+
+/-- Whether `loan^m ℓ _` appears in any value of `A`. -/
+def containsLoanMut (ℓ : Loan) (A : RegionAbs) : Bool :=
+  A.vals.any (fun v => v.containsLoanMut ℓ)
+
+theorem containsLoan_of_containsLoanMut {ℓ : Loan} {A : RegionAbs}
+    (h : A.containsLoanMut ℓ = Bool.true) : A.containsLoan ℓ = Bool.true := by
+  simp only [containsLoanMut, List.any_eq_true] at h
+  obtain ⟨v, hv, hlm⟩ := h
+  simp only [containsLoan, List.any_eq_true]
+  exact ⟨v, hv, Val.containsLoan_of_containsLoanMut hlm⟩
+
+/-- Whether `borrow^m ℓ _` appears in any value of `A`. -/
+def containsBorrowMut (ℓ : Loan) (A : RegionAbs) : Bool :=
+  A.vals.any (fun v => v.containsBorrowMut ℓ)
+
+theorem containsLoan_of_containsBorrowMut {ℓ : Loan} {A : RegionAbs}
+    (h : A.containsBorrowMut ℓ = Bool.true) : A.containsLoan ℓ = Bool.true := by
+  simp only [containsBorrowMut, List.any_eq_true] at h
+  obtain ⟨v, hv, hbm⟩ := h
+  simp only [containsLoan, List.any_eq_true]
+  exact ⟨v, hv, Val.containsLoan_of_containsBorrowMut hbm⟩
+
+/-- Number of occurrences of `borrow^m ℓ _` across all values of `A`. -/
+def countBorrowMut (ℓ : Loan) (A : RegionAbs) : Nat :=
+  (A.vals.map (Val.countBorrowMut ℓ)).sum
+
+theorem containsBorrowMut_iff_countBorrowMut_pos {ℓ : Loan} {A : RegionAbs} :
+    A.containsBorrowMut ℓ = Bool.true ↔ 1 ≤ A.countBorrowMut ℓ := by
+  rcases A with ⟨absId, regions, vals⟩
+  simp only [containsBorrowMut, countBorrowMut]
+  induction vals with
+  | nil => simp
+  | cons v vs ih =>
+    simp only [List.any_cons, List.map_cons, List.sum_cons, Bool.or_eq_true,
+      Val.containsBorrowMut_iff_countBorrowMut_pos, ih]
+    omega
 
 /-- Whether symbolic value `σ` appears in any value of `A`. -/
 def containsSym (σ : SymId) (A : RegionAbs) : Bool :=
@@ -930,6 +1150,21 @@ def containsBorrowShrRes (Ω : State) (ℓ : Loan) : Prop :=
   (∃ id v, Ω id = some v ∧ v.containsBorrowShrRes ℓ) ∨
   (∃ A ∈ Ω.abs, A.containsBorrowShrRes ℓ)
 
+/-- Whether `loan^s ℓ _` appears anywhere in `Ω` (in `env` or in `abs`). -/
+def containsLoanShr (Ω : State) (ℓ : Loan) : Prop :=
+  (∃ id v, Ω id = some v ∧ v.containsLoanShr ℓ) ∨
+  (∃ A ∈ Ω.abs, A.containsLoanShr ℓ)
+
+theorem containsLoan_of_containsLoanShr {Ω : State} {ℓ : Loan}
+    (h : Ω.containsLoanShr ℓ) : Ω.containsLoan ℓ := by
+  rcases h with ⟨id, v, hid, hv⟩ | ⟨A, hA, hAls⟩
+  · exact Or.inl ⟨id, v, hid, Val.containsLoan_of_containsLoanShr hv⟩
+  · exact Or.inr ⟨A, hA, RegionAbs.containsLoan_of_containsLoanShr hAls⟩
+
+theorem not_containsLoanShr_of_freshLoan {Ω : State} {ℓ : Loan}
+    (hfresh : Ω.FreshLoan ℓ) : ¬ Ω.containsLoanShr ℓ :=
+  fun h => hfresh (containsLoan_of_containsLoanShr h)
+
 /-- Whether symbolic value `σ` appears anywhere in `Ω` (in `env` or in `abs`). -/
 def containsSym (Ω : State) (σ : SymId) : Prop :=
   (∃ id v, Ω id = some v ∧ v.containsSym σ) ∨
@@ -946,6 +1181,75 @@ def containsAbsId (Ω : State) (absId : AbsId) : Prop :=
 /-- Region abstraction identifier `absId` is fresh in `Ω` (`absId ∉ Ω`). -/
 def FreshAbsId (Ω : State) (absId : AbsId) : Prop :=
   ¬ Ω.containsAbsId absId
+
+/-- At most one region abstraction in `Ω.abs` has identifier `absId`. -/
+def UniqueAbsAt (Ω : State) (absId : AbsId) : Prop :=
+  Ω.abs.countP (fun B => B.absId == absId) ≤ 1
+
+instance instDecidableUniqueAbsAt (Ω : State) (absId : AbsId) : Decidable (Ω.UniqueAbsAt absId) :=
+  inferInstanceAs (Decidable (Ω.abs.countP (fun B => B.absId == absId) ≤ 1))
+
+theorem uniqueAbsAt_of_abs_nil {Ω : State} (h : Ω.abs = []) (absId : AbsId) :
+    Ω.UniqueAbsAt absId := by
+  simp [UniqueAbsAt, h]
+
+theorem uniqueAbsAt_of_freshAbsId {Ω : State} {absId : AbsId} (h : Ω.FreshAbsId absId) :
+    Ω.UniqueAbsAt absId := by
+  simp only [UniqueAbsAt]
+  have hzero : Ω.abs.countP (fun B => B.absId == absId) = 0 := by
+    rw [List.countP_eq_zero]
+    intro B hB
+    simp only [beq_iff_eq]
+    intro hEq
+    exact h ⟨B, hB, hEq⟩
+  omega
+
+/-- Whether `loan^m ℓ _` appears anywhere in `Ω` (in `env` or in `abs`). -/
+def containsLoanMut (Ω : State) (ℓ : Loan) : Prop :=
+  (∃ id v, Ω id = some v ∧ v.containsLoanMut ℓ) ∨
+  (∃ A ∈ Ω.abs, A.containsLoanMut ℓ)
+
+theorem containsLoan_of_containsLoanMut {Ω : State} {ℓ : Loan}
+    (h : Ω.containsLoanMut ℓ) : Ω.containsLoan ℓ := by
+  rcases h with ⟨id, v, hid, hv⟩ | ⟨A, hA, hAlm⟩
+  · exact Or.inl ⟨id, v, hid, Val.containsLoan_of_containsLoanMut hv⟩
+  · exact Or.inr ⟨A, hA, RegionAbs.containsLoan_of_containsLoanMut hAlm⟩
+
+/-- Whether `borrow^m ℓ _` appears anywhere in `Ω` (in `env` or in `abs`). -/
+def containsBorrowMut (Ω : State) (ℓ : Loan) : Prop :=
+  (∃ id v, Ω id = some v ∧ v.containsBorrowMut ℓ) ∨
+  (∃ A ∈ Ω.abs, A.containsBorrowMut ℓ)
+
+theorem containsLoan_of_containsBorrowMut {Ω : State} {ℓ : Loan}
+    (h : Ω.containsBorrowMut ℓ) : Ω.containsLoan ℓ := by
+  rcases h with ⟨id, v, hid, hv⟩ | ⟨A, hA, hAbm⟩
+  · exact Or.inl ⟨id, v, hid, Val.containsLoan_of_containsBorrowMut hv⟩
+  · exact Or.inr ⟨A, hA, RegionAbs.containsLoan_of_containsBorrowMut hAbm⟩
+
+/-- Total number of `borrow^m ℓ _` occurrences across all region abstractions in `Ω.abs`. -/
+def absCountBorrowMut (Ω : State) (ℓ : Loan) : Nat :=
+  (Ω.abs.map (RegionAbs.countBorrowMut ℓ)).sum
+
+/-- At most one `borrow^m ℓ _` occurs anywhere in `Ω` (across `Ω.env` and `Ω.abs`). -/
+def AtMostOneBorrowMut (Ω : State) (ℓ : Loan) : Prop :=
+  (∀ id v, Ω id = some v → v.countBorrowMut ℓ ≤ 1) ∧
+  (∀ id₁ id₂ v₁ v₂, id₁ ≠ id₂ → Ω id₁ = some v₁ → Ω id₂ = some v₂ →
+    v₁.containsBorrowMut ℓ = Bool.true → v₂.containsBorrowMut ℓ = Bool.false) ∧
+  Ω.absCountBorrowMut ℓ ≤ 1 ∧
+  ¬ ((∃ id v, Ω id = some v ∧ v.containsBorrowMut ℓ = Bool.true) ∧ 1 ≤ Ω.absCountBorrowMut ℓ)
+
+/-- Loan `ℓ` is owned by `Ω` as either a well-formed mutable loan (with at most one mutable borrow
+    and no shared loans/borrows) or a shared loan (with no mutable loans/borrows). -/
+def ValidSubstLoan (Ω : State) (ℓ : Loan) : Prop :=
+  (Ω.containsLoanMut ℓ ∧ Ω.AtMostOneBorrowMut ℓ ∧
+    ¬ Ω.containsLoanShr ℓ ∧ ¬ Ω.containsBorrowShrRes ℓ) ∨
+  (Ω.containsLoanShr ℓ ∧ ¬ Ω.containsLoanMut ℓ ∧ ¬ Ω.containsBorrowMut ℓ)
+
+theorem containsLoan_of_validSubstLoan {Ω : State} {ℓ : Loan}
+    (h : Ω.ValidSubstLoan ℓ) : Ω.containsLoan ℓ := by
+  rcases h with ⟨hlm, _⟩ | ⟨hls, _⟩
+  · exact containsLoan_of_containsLoanMut hlm
+  · exact containsLoan_of_containsLoanShr hls
 
 /-- Whether any borrow (`borrow^m`, `borrow^s`, or `borrow^r`) appears anywhere in `Ω` (in `env` or in `abs`). -/
 def containsAnyBorrow (Ω : State) : Prop :=

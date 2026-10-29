@@ -49,7 +49,38 @@ theorem mainDecl_borrowChecks :
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_singleton mainDecl_borrowChecks
 
+def initPLState : PL.State :=
+  ((PL.State.empty.allocVar X.name (List.replicate X.ty.sizeof .bot)).allocVar PX.name (List.replicate PX.ty.sizeof .bot)).allocVar RET.name (List.replicate RET.ty.sizeof .bot)
+
+theorem main_wellTyped : WellTypedInput mainDecl mainDecl.initState :=
+  WellTypedInput.initState rfl
+
+theorem main_init_rel : PLLLBCRel initPLState mainDecl.initState := by
+  refine ⟨mainDecl.initState_isLLBC, mainDecl.initState, mainDecl.initState_isHLPL, ?_, .refl _⟩
+  have h₁ := (PL.allocVar_preserves_pl_hlpl_rel (x := X.name) (τ := X.ty) PL.PLHLPLRel.empty (by simp)).2
+  have h₂ := (PL.allocVar_preserves_pl_hlpl_rel (x := PX.name) (τ := PX.ty) h₁ (by simp [X, PX, Var.of])).2
+  have h₃ := (PL.allocVar_preserves_pl_hlpl_rel (x := RET.name) (τ := RET.ty) h₂ (by simp [X, PX, RET, Var.of])).2
+  exact h₃
+
+/-- Concrete `LLBC` execution of `mainDecl` from `mainDecl.initState` is safe. -/
+theorem main_llbc_safe : LLBCSafe prog mainDecl.initState mainDecl.body :=
+  ((prog_adequacy mainDecl List.mem_cons_self) (by sorry) main_wellTyped).1
+
+/-- Concrete `LLBC` and compiled `PL` executions of `mainDecl` are bisimilar. -/
+theorem main_bisimilar : LLBCPLBisimilar prog mainDecl.initState initPLState mainDecl.body :=
+  ((prog_adequacy mainDecl List.mem_cons_self) (by sorry) main_wellTyped).2 main_init_rel
+
+/-- Compiled `PL` execution of `mainDecl` from `initPLState` is safe (never gets stuck). -/
+theorem main_pl_safe :
+    PLSafe (PL.compileLLBCToPLProg prog) initPLState (PL.compileLLBCToPLStmt mainDecl.body) :=
+  Safe.of_forwardSim main_bisimilar.1 main_llbc_safe
+
 #print axioms prog_adequacy
+#print axioms main_wellTyped
+#print axioms main_init_rel
+#print axioms main_llbc_safe
+#print axioms main_bisimilar
+#print axioms main_pl_safe
 
 def example1 : IO Unit := printExample "example1" prog
 

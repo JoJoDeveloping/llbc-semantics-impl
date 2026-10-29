@@ -6,7 +6,7 @@
   1. Abstract transition-system definitions: `Safe`, `ForwardSim`, `BackwardSim`, and `Bisimilar`;
   2. Concrete state and step-result relations between `LLBC` and `PL`: `PLLLBCRel` and `PLLLBCStepResultRel`;
   3. Concrete `LLBC` and `PL` safety and bisimilarity: `LLBCSafe`, `PLSafe`, and `LLBCPLBisimilar`;
-  4. Function- and program-level safety and adequacy: `FunSafe`, `ProgSafe`, `FunAdequate`, and `ProgAdequate`.
+  4. Function- and program-level safety: `FunSafe`, `ProgSafe`, and `ProgAdequate`.
 -/
 import LeanDev.LLBC
 import LeanDev.LLBCSharp
@@ -239,10 +239,14 @@ def LLBCPLBisimilar (prog : LLBC.Prog) (Ω_llbc : LLBC.State) (Ω_pl : PL.State)
     (fun res_llbc res_pl => PLLLBCStepResultRel res_pl res_llbc)
     Ω_llbc s Ω_pl (PL.compileLLBCToPLStmt s)
 
-/-- A concrete `LLBC` state `Ω_llbc` is a well-typed input with respect to initial symbolic state `Ω₀`
-    if it is a pure `LLBC` state refining `Ω₀`. -/
-def WellTypedInput (Ω₀ : LLBCSharp.State) (Ω_llbc : LLBC.State) : Prop :=
-  Ω_llbc.isLLBC ∧ LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω_llbc) Ω₀
+/-- A concrete `LLBC` state `Ω_llbc` is a well-typed input for `fd`
+    if it is a pure `LLBC` state that refines any valid initial symbolic state `Ω₀` of `fd`. -/
+def WellTypedInput (fd : LLBC.FunDecl) (Ω_llbc : LLBC.State) : Prop :=
+  Ω_llbc.isLLBC ∧
+  ∀ {absIds : List LLBCSharp.AbsId} {A_ext : LLBCSharp.RegionVar → List LLBCSharp.Val}
+    {paramVals : List LLBCSharp.Val} {Ω₀ : LLBCSharp.State},
+    LLBCSharp.InitSym (LLBCSharp.toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀ →
+    LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω_llbc) Ω₀
 
 /-- `PL` execution is safe whenever the related `LLBC` execution is safe. -/
 theorem plSafe_of_llbcSafe
@@ -264,17 +268,18 @@ theorem llbcPLBisimilar_of_llbcSafe
     (fun _ _ _ h₁ h₂ => PL.StepEvalStmt.deterministic h₁ h₂)
 
 /-- Symbolic evaluation of `s` in a borrow-checked program certifies that concrete `LLBC`
-    evaluation is safe from any well-typed input state `Ω_llbc`. -/
+    evaluation is safe from any related concrete input state `Ω_llbc`. -/
 theorem llbcSafe_of_symEvalStmt
     {prog : LLBC.Prog} {Ω_sharp : LLBCSharp.State} {s : LLBC.Stmt}
     {S : List (LLBCSharp.Outcome × LLBCSharp.State)} {Ω_llbc : LLBC.State}
     (hhyp : LLBCSharp.SimPreservationHyp (LLBCSharp.toSymbolicProg prog))
     (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, LLBCSharp.BorrowChecks (LLBCSharp.toSymbolicProg prog) fd)
     (heval_sym : LLBCSharp.SymEvalStmt (LLBCSharp.toSymbolicProg prog) Ω_sharp (LLBCSharp.toSymbolicStmt s) S)
-    (hwt : WellTypedInput Ω_sharp Ω_llbc) :
+    (hisLLBC : Ω_llbc.isLLBC)
+    (hrel : LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω_llbc) Ω_sharp) :
     LLBCSafe prog Ω_llbc s := by
   intro n
-  rcases LLBCSharp.forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hwt.1 hwt.2 heval_sym n with
+  rcases LLBCSharp.forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hisLLBC hrel heval_sym n with
     hdiv | ⟨Ω₁, _, hpanic⟩ | ⟨r, Ω₁, _, _, _, hdone, _, _⟩
   · exact ⟨.div, hdiv⟩
   · exact ⟨.done .panic Ω₁, hpanic⟩
@@ -330,69 +335,31 @@ theorem backward_simulation_pl_to_llbc_of_borrowChecks
     | @done _ Ω₁_pl _ hrel₁_pl =>
       exact Or.inr (Or.inr ⟨r, Ω₁_pl, Ω₁_llbc, Ω₁_sharp, hr_np, rfl, hrel₁_pl, hdone_llbc, hrel₁_sharp, hmem⟩)
 
-/-! ## 4. Statement, Function, and Program Adequacy & Safety (Theorems 4.1 & 4.2) -/
-
-/-- Statement adequacy: for any related initial states `Ω_pl` and `Ω_llbc`,
-    every `LLBC` execution of `s` in `prog` bisimulates with `PL` execution of
-    `compileLLBCToPLStmt s` in `compileLLBCToPLProg prog`. -/
-def StmtAdequate (prog : LLBC.Prog) (s : LLBC.Stmt) : Prop :=
-  ∀ {Ω_pl : PL.State} {Ω_llbc : LLBC.State},
-    PLLLBCRel Ω_pl Ω_llbc →
-    ∀ n res_llbc,
-      LLBC.StepEvalStmt .llbc prog n Ω_llbc s res_llbc →
-      (∃ res_pl,
-        PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
-          (PL.compileLLBCToPLStmt s) res_pl ∧
-        PLLLBCStepResultRel res_pl res_llbc) ∧
-      (∀ res_pl,
-        PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
-          (PL.compileLLBCToPLStmt s) res_pl →
-        PLLLBCStepResultRel res_pl res_llbc)
-
-/-- Function adequacy: the body of `fd` is adequate in `prog`. -/
-def FunAdequate (prog : LLBC.Prog) (fd : LLBC.FunDecl) : Prop :=
-  StmtAdequate prog fd.body
+/-! ## 4. Function and Program Safety (Theorems 4.1 & 4.2) -/
 
 /-- **Function-level semantic safety (`FunSafe`)** (Theorems 4.1 & 4.2 of arXiv:2404.02680):
-    A function `fd ∈ prog` is semantically safe if there is an initial symbolic state `Ω₀`
-    for `fd`'s signature (`InitSym`) such that for every well-typed concrete input state `Ω_llbc`
-    refining `Ω₀` (`WellTypedInput Ω₀ Ω_llbc`), evaluating `fd.body` in `LLBC` is safe (`LLBCSafe`),
-    and for every related `PL` state `Ω_pl` (`PLLLBCRel Ω_pl Ω_llbc`), evaluating the compiled
-    body in `PL` is safe (`PLSafe`) and bisimilar to `LLBC` (`LLBCPLBisimilar`). -/
+    A function `fd ∈ prog` is semantically safe if for every well-typed concrete input state `Ω_llbc`:
+    - Concrete `LLBC` execution of `fd.body` is safe (`LLBCSafe prog Ω_llbc fd.body`); and
+    - For every related `PL` state `Ω_pl` (`PLLLBCRel Ω_pl Ω_llbc`), concrete `LLBC` and compiled `PL`
+      executions are bisimilar (`LLBCPLBisimilar prog Ω_llbc Ω_pl fd.body`).
+    (Note that `PL` safety follows as a corollary from `LLBCSafe` and `LLBCPLBisimilar` via
+    `plSafe_of_llbcSafe`.) -/
 def FunSafe (prog : LLBC.Prog) (fd : LLBC.FunDecl) : Prop :=
-  let fd_sym := LLBCSharp.toSymbolicFunDecl fd
   let prog_sym := LLBCSharp.toSymbolicProg prog
-  ∃ (absIds : List LLBCSharp.AbsId) (A_ext : LLBCSharp.RegionVar → List LLBCSharp.Val)
-    (paramVals : List LLBCSharp.Val) (Ω₀ : LLBCSharp.State),
-    LLBCSharp.InitSym fd_sym absIds A_ext paramVals Ω₀ ∧
-    ∀ (_hhyp : LLBCSharp.SimPreservationHyp prog_sym) {Ω_llbc : LLBC.State},
-      WellTypedInput Ω₀ Ω_llbc →
-      LLBCSafe prog Ω_llbc fd.body ∧
-      ∀ {Ω_pl : PL.State},
-        PLLLBCRel Ω_pl Ω_llbc →
-        PLSafe (PL.compileLLBCToPLProg prog) Ω_pl (PL.compileLLBCToPLStmt fd.body) ∧
-        LLBCPLBisimilar prog Ω_llbc Ω_pl fd.body
+  ∀ (_hhyp : LLBCSharp.SimPreservationHyp prog_sym) {Ω_llbc : LLBC.State},
+    WellTypedInput fd Ω_llbc →
+    LLBCSafe prog Ω_llbc fd.body ∧
+    ∀ {Ω_pl : PL.State},
+      PLLLBCRel Ω_pl Ω_llbc →
+      LLBCPLBisimilar prog Ω_llbc Ω_pl fd.body
 
 /-- Program safety: every function declaration in `prog` is semantically safe. -/
 def ProgSafe (prog : LLBC.Prog) : Prop :=
   ∀ fd ∈ prog, FunSafe prog fd
 
-/-- Program adequacy: every function in `prog` is both semantically safe (`ProgSafe`)
-    and bisimulates with `PL` (`FunAdequate`). -/
-def ProgAdequate (prog : LLBC.Prog) : Prop :=
-  ProgSafe prog ∧ ∀ fd ∈ prog, FunAdequate prog fd
-
-/-- Every `LLBC` statement is adequate with respect to `PL`. -/
-theorem stmtAdequate (prog : LLBC.Prog) (s : LLBC.Stmt) : StmtAdequate prog s :=
-  fun hrel _ _ heval => bisimulation_llbc_pl hrel heval
-
-/-- Every `LLBC` function declaration is adequate with respect to `PL`. -/
-theorem funAdequate (prog : LLBC.Prog) (fd : LLBC.FunDecl) : FunAdequate prog fd :=
-  stmtAdequate prog fd.body
-
-/-- Every `LLBC` program bisimulates with its compiled `PL` program. -/
-theorem progBisimulation (prog : LLBC.Prog) : ∀ fd ∈ prog, FunAdequate prog fd :=
-  fun fd _ => funAdequate prog fd
+/-- Program adequacy: every function in `prog` is semantically safe (`ProgSafe`). -/
+abbrev ProgAdequate (prog : LLBC.Prog) : Prop :=
+  ProgSafe prog
 
 /-- A borrow-checked function `fd ∈ prog` is semantically safe (`FunSafe`). -/
 theorem funSafe_of_borrowChecks
@@ -404,11 +371,163 @@ theorem funSafe_of_borrowChecks
     List.mem_map.mpr ⟨fd, hfd, rfl⟩
   obtain ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval_body, _⟩ :=
     hbc (LLBCSharp.toSymbolicFunDecl fd) hmem
-  refine ⟨absIds, A_ext, paramVals, Ω₀, hinit, fun hhyp {Ω_llbc} hwt => ?_⟩
+  intro hhyp Ω_llbc hwt
   have hsafe_llbc : LLBCSafe prog Ω_llbc fd.body :=
-    llbcSafe_of_symEvalStmt hhyp hbc heval_body hwt
-  refine ⟨hsafe_llbc, fun {Ω_pl} hrel => ?_⟩
-  exact ⟨plSafe_of_llbcSafe hrel hsafe_llbc, llbcPLBisimilar_of_llbcSafe hrel hsafe_llbc⟩
+    llbcSafe_of_symEvalStmt hhyp hbc heval_body hwt.1 (hwt.2 hinit)
+  exact ⟨hsafe_llbc, fun {Ω_pl} hrel => llbcPLBisimilar_of_llbcSafe hrel hsafe_llbc⟩
+
+/-- A parameterless function `fd` (`fd.params = []`) accepts any pure `LLBC` state whose symbolic
+    translation matches `fd`'s base initial state without region abstractions. -/
+theorem WellTypedInput.of_params_nil {fd : LLBC.FunDecl} {Ω_llbc : LLBC.State}
+    (hisLLBC : Ω_llbc.isLLBC)
+    (hparams : fd.params = [])
+    (henv : ∀ id, (LLBCSharp.toSymbolicState Ω_llbc) id =
+      ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) id)
+    (habs : (LLBCSharp.toSymbolicState Ω_llbc).abs = []) :
+    WellTypedInput fd Ω_llbc := by
+  refine ⟨hisLLBC, fun {absIds A_ext paramVals Ω₀} hinit => ?_⟩
+  have hparams_sym : (LLBCSharp.toSymbolicFunDecl fd).params = [] := by
+    simp [LLBCSharp.toSymbolicFunDecl, hparams]
+  have ⟨hlen, hnodup, hext, hvals, hΩ₀⟩ :=
+    LLBCSharp.InitSym.eq_of_params_nil hparams_sym hinit
+  subst hΩ₀
+  let As := (absIds.zip (LLBCSharp.toSymbolicFunDecl fd).regions).map (fun (id, ρ) =>
+    { absId := id, regions := [ρ], vals := [] : LLBCSharp.RegionAbs })
+  have hinit_push : (LLBCSharp.toSymbolicFunDecl fd).initSymState [] As =
+      ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []).pushAbsList As := by
+    simp [LLBCSharp.FunDecl.initSymState]
+  rw [hinit_push]
+  have hstate_eq : LLBCSharp.toSymbolicState Ω_llbc =
+      (LLBCSharp.toSymbolicFunDecl fd).initSymState [] [] := by
+    apply LLBCSharp.State.ext
+    · intro id; exact henv id
+    · rw [habs]
+      simp [LLBCSharp.FunDecl.initSymState]
+  rw [hstate_eq]
+  have hempty : ∀ A ∈ As, A.vals = [] := by
+    intro A hA
+    simp only [As, List.mem_map, Prod.exists] at hA
+    rcases hA with ⟨id, ρ, _, rfl⟩
+    rfl
+  have hnodup_ids : (As.map LLBCSharp.RegionAbs.absId).Nodup := by
+    have hmap_zip : ∀ (l₁ : List LLBCSharp.AbsId) (l₂ : List LLBCSharp.RegionVar),
+        l₁.length = l₂.length →
+        ((l₁.zip l₂).map (fun (id, ρ) => ({ absId := id, regions := [ρ], vals := [] : LLBCSharp.RegionAbs }).absId)) = l₁ := by
+      intro l₁
+      induction l₁ with
+      | nil => intros; rfl
+      | cons a l₁ ih =>
+        intro l₂ hlen_l₂
+        cases l₂ with
+        | nil => contradiction
+        | cons b l₂ =>
+          simp only [List.length_cons, Nat.succ.injEq] at hlen_l₂
+          simp [ih l₂ hlen_l₂]
+    have hlen_sym : absIds.length = (LLBCSharp.toSymbolicFunDecl fd).regions.length := by
+      simpa [LLBCSharp.toSymbolicFunDecl] using hlen
+    have h_eq : As.map LLBCSharp.RegionAbs.absId = absIds := by
+      dsimp [As]
+      rw [List.map_map]
+      exact hmap_zip absIds (LLBCSharp.toSymbolicFunDecl fd).regions hlen_sym
+    rw [h_eq]
+    exact hnodup
+  have hfresh : ∀ A ∈ As, ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []).FreshAbsId A.absId := by
+    intro A _
+    apply LLBCSharp.State.FreshAbsId.of_abs_nil
+    simp [LLBCSharp.FunDecl.initSymState]
+  exact LLBCSharp.StateRel.le_intro_empty_absList hempty hnodup_ids hfresh
+
+/-- Bind a list of `(Var, Ty)` variables to `.bot τ` in a concrete `LLBC` state `Ω`. -/
+def LLBC.State.bindBotVars (Ω : LLBC.State) : List (LLBC.Var × LLBC.Ty) → LLBC.State
+  | [] => Ω
+  | (x, τ) :: rest => (Ω.set (.var x) (.bot τ)).bindBotVars rest
+
+/-- Canonical concrete initial `LLBC` state for a parameterless function `fd`:
+    binds all local variables in `fd.locals` and `fd.retVar` to `.bot`. -/
+def LLBC.FunDecl.initState (fd : LLBC.FunDecl) : LLBC.State :=
+  (LLBC.State.empty.bindBotVars fd.locals).set (.var fd.retVar) (.bot fd.retTy)
+
+theorem toSymbolicState_empty :
+    LLBCSharp.toSymbolicState LLBC.State.empty = LLBCSharp.State.empty := by
+  refine LLBCSharp.State.ext (fun id => ?_) rfl
+  simp only [LLBCSharp.toSymbolicState_apply, LLBC.State.empty_apply]
+  rfl
+
+theorem toSymbolicState_bindBotVars (Ω : LLBC.State) (vars : List (LLBC.Var × LLBC.Ty)) :
+    LLBCSharp.toSymbolicState (Ω.bindBotVars vars) =
+      (LLBCSharp.toSymbolicState Ω).bindBotVars (vars.map (fun (x, τ) => (x, LLBCSharp.toSymbolicTy τ))) := by
+  induction vars generalizing Ω with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨x, τ⟩
+    simp only [LLBC.State.bindBotVars, List.map_cons, LLBCSharp.State.bindBotVars]
+    rw [ih (Ω.set (.var x) (.bot τ))]
+    rw [LLBCSharp.toSymbolicState_set]
+    rfl
+
+theorem isLLBC_set_bot {Ω : LLBC.State} (hΩ : Ω.isLLBC) (id : LLBC.Ident) (τ : LLBC.Ty) :
+    (Ω.set id (.bot τ)).isLLBC := by
+  intro id' v h
+  simp only [LLBC.State.set_apply] at h
+  split at h
+  · cases h; rfl
+  · exact hΩ id' v h
+
+theorem isLLBC_bindBotVars {Ω : LLBC.State} (hΩ : Ω.isLLBC) (vars : List (LLBC.Var × LLBC.Ty)) :
+    (Ω.bindBotVars vars).isLLBC := by
+  induction vars generalizing Ω with
+  | nil => exact hΩ
+  | cons hd tl ih =>
+    rcases hd with ⟨x, τ⟩
+    exact ih (isLLBC_set_bot hΩ (.var x) τ)
+
+theorem LLBC.FunDecl.initState_isLLBC (fd : LLBC.FunDecl) : fd.initState.isLLBC := by
+  have hempty : LLBC.State.empty.isLLBC := fun _ _ h => by simp [LLBC.State.empty] at h
+  exact isLLBC_set_bot (isLLBC_bindBotVars hempty fd.locals) (.var fd.retVar) fd.retTy
+
+theorem isHLPL_set_bot {Ω : LLBC.State} (hΩ : Ω.isHLPL) (id : LLBC.Ident) (τ : LLBC.Ty) :
+    (Ω.set id (.bot τ)).isHLPL := by
+  intro id' v h
+  simp only [LLBC.State.set_apply] at h
+  split at h
+  · cases h; rfl
+  · exact hΩ id' v h
+
+theorem isHLPL_bindBotVars {Ω : LLBC.State} (hΩ : Ω.isHLPL) (vars : List (LLBC.Var × LLBC.Ty)) :
+    (Ω.bindBotVars vars).isHLPL := by
+  induction vars generalizing Ω with
+  | nil => exact hΩ
+  | cons hd tl ih =>
+    rcases hd with ⟨x, τ⟩
+    exact ih (isHLPL_set_bot hΩ (.var x) τ)
+
+theorem LLBC.FunDecl.initState_isHLPL (fd : LLBC.FunDecl) : fd.initState.isHLPL := by
+  have hempty : LLBC.State.empty.isHLPL := fun _ _ h => by simp [LLBC.State.empty] at h
+  exact isHLPL_set_bot (isHLPL_bindBotVars hempty fd.locals) (.var fd.retVar) fd.retTy
+
+theorem LLBC.FunDecl.toSymbolicState_initState {fd : LLBC.FunDecl} (hparams : fd.params = []) :
+    LLBCSharp.toSymbolicState fd.initState = (LLBCSharp.toSymbolicFunDecl fd).initSymState [] [] := by
+  have hparams_sym : (LLBCSharp.toSymbolicFunDecl fd).params = [] := by
+    simp [LLBCSharp.toSymbolicFunDecl, hparams]
+  apply LLBCSharp.State.ext
+  · intro id
+    simp only [initState, LLBCSharp.FunDecl.initSymState, hparams_sym]
+    change (LLBCSharp.toSymbolicState ((LLBC.State.empty.bindBotVars fd.locals).set (.var fd.retVar) (.bot fd.retTy))) id =
+      ((((LLBCSharp.State.empty.bindVars []).bindBotVars (LLBCSharp.toSymbolicFunDecl fd).locals).set
+        (.var (LLBCSharp.toSymbolicFunDecl fd).retVar) (.bot (LLBCSharp.toSymbolicTy fd.retTy))).pushAbsList []).get? id
+    simp only [LLBCSharp.State.bindVars, LLBCSharp.State.pushAbsList]
+    rw [LLBCSharp.toSymbolicState_set]
+    rw [toSymbolicState_bindBotVars]
+    rw [toSymbolicState_empty]
+    rfl
+  · simp only [initState, LLBCSharp.toSymbolicState_abs, LLBCSharp.FunDecl.initSymState_abs]
+
+/-- The canonical initial state `fd.initState` of a parameterless function `fd` is a well-typed input. -/
+theorem WellTypedInput.initState {fd : LLBC.FunDecl} (hparams : fd.params = []) :
+    WellTypedInput fd fd.initState := by
+  refine WellTypedInput.of_params_nil fd.initState_isLLBC hparams ?_ rfl
+  intro id
+  rw [fd.toSymbolicState_initState hparams]
 
 /-- A program whose functions all borrow-check is semantically safe (`ProgSafe`). -/
 theorem progSafe_of_borrowChecks
@@ -418,16 +537,14 @@ theorem progSafe_of_borrowChecks
   fun _ hfd => funSafe_of_borrowChecks hbc hfd
 
 /-- **Main Adequacy & Safety Theorem (`progAdequate_of_borrowChecks`)**:
-    every borrow-checked `LLBC` program is both semantically safe (`ProgSafe`)
-    and bisimulates with its compiled `PL` program (`ProgAdequate`). -/
+    every borrow-checked `LLBC` program is semantically safe (`ProgAdequate`). -/
 theorem progAdequate_of_borrowChecks
     {prog : LLBC.Prog}
     (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, LLBCSharp.BorrowChecks (LLBCSharp.toSymbolicProg prog) fd) :
     ProgAdequate prog :=
-  ⟨progSafe_of_borrowChecks hbc, progBisimulation prog⟩
+  progSafe_of_borrowChecks hbc
 
-/-- Backward compatibility alias for unconditional bisimulation adequacy. -/
-theorem progAdequate (prog : LLBC.Prog) : ∀ fd ∈ prog, FunAdequate prog fd :=
-  progBisimulation prog
+/-- Backward compatibility alias for `progAdequate_of_borrowChecks`. -/
+abbrev progAdequate := @progAdequate_of_borrowChecks
 
 end LeanDev

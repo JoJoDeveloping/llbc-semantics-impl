@@ -1273,7 +1273,7 @@ theorem CopyVal.to_llbc {Ω : State} {v v' : Val}
   | sharedLoan _ ih => exact ⟨ih.1, ih.2.1, .sharedLoan ih.2.2⟩
   | sumLeft _ ih => exact ⟨ih.1, ih.2.1, .sumLeft ih.2.2⟩
   | sumRight _ ih => exact ⟨ih.1, ih.2.1, .sumRight ih.2.2⟩
-  | pair _ _ ih₀ ih₁ =>
+  | pair _ _ _ ih₀ ih₁ =>
     exact ⟨by simp [Val.isConcrete, ih₀.1, ih₁.1], by simp [Val.isConcrete, ih₀.2.1, ih₁.2.1],
       .pair ih₀.2.2 ih₁.2.2⟩
   | sym hm => simp at hm
@@ -1289,8 +1289,13 @@ theorem CopyVal.of_llbc {Ω : State} {v v' : LeanDev.LLBC.Val}
   | sumLeft _ ih => exact ⟨(ih hv).1, .sumLeft (ih hv).2⟩
   | sumRight _ ih => exact ⟨(ih hv).1, .sumRight (ih hv).2⟩
   | pair _ _ ih₀ ih₁ =>
+    rename_i v₀ v'₀ v₁ v'₁ _ _
     simp [LeanDev.LLBC.Val.isLLBC] at hv
-    exact ⟨by simp [LeanDev.LLBC.Val.isLLBC, (ih₀ hv.1).1, (ih₁ hv.2).1], .pair (ih₀ hv.1).2 (ih₁ hv.2).2⟩
+    refine ⟨by simp [LeanDev.LLBC.Val.isLLBC, (ih₀ hv.1).1, (ih₁ hv.2).1],
+      .pair (ih₀ hv.1).2 (ih₁ hv.2).2 ?_⟩
+    intro σ hcon
+    rw [Val.containsSym_eq_false_of_isConcrete (toSymbolicVal_isConcrete v'₀) σ] at hcon
+    contradiction
 
 theorem CopyVal.iff_llbc {Ω : State} {v v' : LeanDev.LLBC.Val}
     (hv : v.isLLBC = Bool.true) (hv' : v'.isLLBC = Bool.true) :
@@ -1329,7 +1334,7 @@ private theorem EvalOp.to_llbc_ofSymbolic {Ω : LeanDev.LLBC.State} {Ω_s' : Sta
     subst hS
     obtain ⟨hconc, Ω', hΩ', rfl, heval'⟩ := ih hΩ rfl
     exact ⟨hconc, Ω', hΩ', rfl, .sumRight heval'⟩
-  | pair _ _ ih₀ ih₁ =>
+  | pair _ _ _ ih₀ ih₁ =>
     subst hS
     obtain ⟨hconc₀, Ω₁, hΩ₁, rfl, heval₀⟩ := ih₀ hΩ rfl
     obtain ⟨hconc₁, Ω₂, hΩ₂, rfl, heval₁⟩ := ih₁ hΩ₁ rfl
@@ -1364,9 +1369,13 @@ theorem EvalOp.of_llbc {Ω Ω' : LeanDev.LLBC.State} {op : LeanDev.LLBC.Operand}
   | sumLeft _ ih => obtain ⟨hv, hΩ', heval'⟩ := ih hΩ; exact ⟨hv, hΩ', .sumLeft heval'⟩
   | sumRight _ ih => obtain ⟨hv, hΩ', heval'⟩ := ih hΩ; exact ⟨hv, hΩ', .sumRight heval'⟩
   | pair _ _ ih₀ ih₁ =>
+    rename_i v₀ v₁ _ _
     obtain ⟨hv₀, hΩ₁, heval₀⟩ := ih₀ hΩ
     obtain ⟨hv₁, hΩ₂, heval₁⟩ := ih₁ hΩ₁
-    exact ⟨by simp [LeanDev.LLBC.Val.isLLBC, hv₀, hv₁], hΩ₂, .pair heval₀ heval₁⟩
+    refine ⟨by simp [LeanDev.LLBC.Val.isLLBC, hv₀, hv₁], hΩ₂, .pair heval₀ heval₁ ?_⟩
+    intro σ hcon _
+    rw [Val.containsSym_eq_false_of_isConcrete (toSymbolicVal_isConcrete v₀) σ] at hcon
+    contradiction
 
 theorem sharedLoanStep_toSymbolic_iff {Ω : LeanDev.LLBC.State} (hΩ : Ω.isLLBC)
     {v : LeanDev.LLBC.Val} (hv : v.isLLBC = Bool.true) {v_s' : Val} {ℓ : Loan} :
@@ -1467,7 +1476,8 @@ theorem EvalRval.of_llbc {Ω Ω' : LeanDev.LLBC.State} {rv : LeanDev.LLBC.Rval} 
     obtain ⟨hΩ', hupd'⟩ := update_toSymbolic hΩ hnotAbs hv' hupd
     exact ⟨rfl, hΩ', .sharedBorrow hres' (lookup_toSymbolic hnotAbs hlook)
       (by simpa [toSymbolicVal_canTakeImmBor_of_isLLBC hv₀] using hvalid)
-      ((sharedLoanStep_toSymbolic_iff hΩ hv₀).mpr ⟨_, hv', rfl, hloan⟩) hupd'⟩
+      ((sharedLoanStep_toSymbolic_iff hΩ hv₀).mpr ⟨_, hv', rfl, hloan⟩) hupd'
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)⟩
   | reservedBorrow _ hres hlook hvalid hloan hupd =>
     have hv₀ := lookup_isLLBC_aux hΩ hlook
     have hv' : ‹LeanDev.LLBC.Val›.isLLBC = Bool.true := by rcases hloan with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> exact hv₀
@@ -1569,7 +1579,8 @@ theorem Reorg.of_llbc {Ω Ω' : LeanDev.LLBC.State}
     exact ⟨hΩ', .endMutBorrow hloan' hbor'
       (by rwa [← ofSymbolicHole_insideBorrowedValue_of_not_insideAbs hborNotAbs]) hborNotAbs
       (by simpa [toSymbolicVal_canEndMutBor_of_isLLBC hv] using hvalid) hupd₁' hupd₂'
-      (by simpa [toSymbolicVal_sizeof_of_isLLBC hv] using hsize) (by simp [hloanNotAbs])⟩
+      (by simpa [toSymbolicVal_sizeof_of_isLLBC hv] using hsize) (by simp [hloanNotAbs])
+      (Hole.uniqueAbsIn_of_insideAbs_false hloanNotAbs)⟩
   | @endSharedReservedBorrow Ω₀ Ω' h h_loan ℓ v v' _ hlook hv hnotInBor hloan hupd =>
     obtain ⟨h', hnotInAbs, hdec, hlook'⟩ := lookup_toSymbolicHole?_of_isLLBC hΩ hlook; subst hdec
     obtain ⟨h_loan', _, _, hloan'⟩ := lookup_toSymbolicHole?_of_isLLBC hΩ hloan
@@ -1580,7 +1591,8 @@ theorem Reorg.of_llbc {Ω Ω' : LeanDev.LLBC.State}
     obtain ⟨h', hnotInAbs, hdec, hlook'⟩ := lookup_toSymbolicHole?_of_isLLBC hΩ hlook; subst hdec
     have hv := lookup_isLLBC_aux hΩ hlook; change v.isLLBC = Bool.true at hv
     obtain ⟨hΩ', hupd'⟩ := update_toSymbolic hΩ hnotInAbs hv hupd
-    exact ⟨hΩ', .endSharedLoan hlook' (mt (toSymbolicState_containsBorrowShrRes_iff_of_isLLBC hΩ ℓ).mp hnoBor) hupd'⟩
+    exact ⟨hΩ', .endSharedLoan hlook' (mt (toSymbolicState_containsBorrowShrRes_iff_of_isLLBC hΩ ℓ).mp hnoBor) hupd'
+      (by simp [hnotInAbs]) (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)⟩
   | @activateReserved Ω₀ Ω₁ Ω₂ Ω₃ Ω' h_loan h_bor ℓ τ v _ hloan hbor hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
     obtain ⟨h_loan', hloanNotAbs, hdec_loan, hloan'⟩ := lookup_toSymbolicHole?_of_isLLBC hΩ hloan; subst hdec_loan
     obtain ⟨h_bor', hborNotAbs, hdec_bor, hbor'⟩ := lookup_toSymbolicHole?_of_isLLBC hΩ hbor; subst hdec_bor
