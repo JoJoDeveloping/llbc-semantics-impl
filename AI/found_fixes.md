@@ -220,6 +220,37 @@ This document tracks all mathematical gaps, rule edge cases, and formalization d
 
 ---
 
+## 17. Symbol Linearity Invariant (`State.UniqueSym`) for Hybrid Intermediate States in `Reorg.preserves_rel`
+
+- **Paper Reference**: Appendix C.2, Lemma C.3 (`Reorg` preservation across `≤`, p. 69 of `pdf/2404.02680.pdf`).
+- **Issue Found**:
+  - While `Ω_l.isConcrete` cannot be assumed in `Reorg.preserves_rel` because `StateRel.trans` inducts over hybrid intermediate states `Ω_mid` containing symbols and region abstractions, completely arbitrary ill-formed states `Ω_l` with *duplicate* occurrences of the same symbolic value `σ` break `expandPair` commutation across `SharedReborrowVal.sym`:
+    Suppose `Ω_l = { x ↦ σ_7 : (int, int), y ↦ loan^s 0 (σ_7 : (int, int)), z ↦ borrow^s 0 }` (`countSym 7 Ω_l = 2`). Applying `reborrowSharedLoan` on `y` via `SharedReborrowVal.sym` produces `Ω_r = { x ↦ σ_7, y ↦ loan^s 1 σ_8, z ↦ borrow^s 1, A { borrow^s 1, loan^s 0 σ_7 } }`, and `Reorg.expandPair` on `y.loanShr` produces `Ω'_r` with `y ↦ loan^s 1 (σ_9, σ_10)`. On `Ω_l`, expanding `y.loanShr` prevents re-coarsening `A`'s copy back to `σ_7` (since `x` still holds `σ_7`, violating `FreshSym 7`), while not expanding `y.loanShr` leaves `σ_7` in `y` unable to refine `(σ_9, σ_10)`.
+- **Fix (Implemented in `ReorgPreservation.lean`)**:
+  - Thread `State.UniqueSym Ω_l` (every `σ : SymId` occurs at most once across `Ω_l.env` and `Ω_l.abs`) through `Reorg.preserves_rel`. Unlike `isConcrete`, `State.UniqueSym` holds trivially on concrete states (`Ω.isConcrete → Ω.UniqueSym`) **and** is preserved by all 20 `StateRel` constructors (`StateRel Ω_a Ω_b → Ω_a.UniqueSym → Ω_b.UniqueSym`) as well as `Reorg`, so `StateRel.trans` inducts cleanly across arbitrary reachable hybrid intermediate states `Ω_mid`.
+
+---
+
+## 18. Count-Based Cancellation Premise in `StateRel.mergeAbs` (`hnoDupMut`) to Avoid Global `UniqueLoanMut`
+
+- **Paper Reference**: Figure 39 (`MergeAbs`, p. 63) & Appendix C.2, Lemma C.3 (`Reorg.endMutBorrow` across `StateRel.mergeAbs`, p. 68 of `pdf/2404.02680.pdf`).
+- **Issue Found**:
+  - In Fix #12, `StateRel.mergeAbs`'s `hnoDupMut` premise triggered on `A₀.containsLoanMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false`. If a bogus `A₀` contained *two* copies of `loan^m ℓ` and `MergeAbs.mutCancel` cancelled only one of them (leaving `A.containsLoanMut ℓ = Bool.true`), `hnoDupMut` did not fire. Then `Reorg.endMutBorrow` on the surviving `loan^m ℓ ∈ A` in `Ω_r` could not commute unless `Ω_l` satisfied a global `UniqueLoanMut` invariant (which `Ω_l.isConcrete` does not by itself imply).
+- **Fix (Scheduled for Phase 3 in `Refinement.lean`)**:
+  - Strengthen `hnoDupMut`'s trigger in `StateRel.mergeAbs` (and `Collapse.mergeAbs`) to `A.countLoanMut ℓ < A₀.countLoanMut ℓ + A₁.countLoanMut ℓ → ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false`. Whenever `h_loan` is inside `A` (`A.containsLoan ℓ = true`), contrapositive gives `A.countLoanMut ℓ = A₀.countLoanMut ℓ + A₁.countLoanMut ℓ` (no `mutCancel` ever cancelled `ℓ`), eliminating any need for `UniqueLoanMut` on `Ω_l`.
+
+---
+
+## 19. Removing the `Ω₁ = Ω₂` Shortcut in `StateRel.reborrowSharedLoan` (`hnoMut`)
+
+- **Paper Reference**: Figure 37 (`Le-Reborrow-SharedLoan`, p. 62) & Appendix C.1, Lemma C.1 (`EvalRval.sharedBorrow` / `reservedBorrow` across `StateRel.reborrowSharedLoan`, p. 66 of `pdf/2404.02680.pdf`).
+- **Issue Found**:
+  - In Fix #12.3, `StateRel.reborrowSharedLoan` included `hnoMut : Ω₁ = Ω₂ ∨ (¬ Ω₂.containsBorrowShrRes ℓ₀ → Ω₂.FreshLoan ℓ₀)` so that 0-borrow calls (`reborrowSharedLoanZero` / `JoinVal.sharedLoans`) would discharge `hnoMut` via `Or.inl rfl`. However, on a bogus state `Ω_l = { x ↦ loan^s 0 42, y ↦ loan^m 0 .int, z ↦ borrow^m 0 99 }`, `Ω₁ = Ω₂` holds initially, and then evaluating `&reserved x` (`EvalRval.reservedBorrow`) produces `borrow^r 1` on `Ω_r` and `borrow^r 0` on `Ω_l`. Relating the post-borrow states requires `RewriteBorrowShrRes` to rewrite `borrow^r 0 ↦ borrow^r 1` (`Ω'₁ ≠ Ω'₂`), where `Or.inr` fails because `y ↦ loan^m 0` violates `FreshLoan 0`.
+- **Fix (Scheduled for Phase 3 in `Refinement.lean`, `HoleLemmas.lean`, `Join.lean`)**:
+  - Replace `hnoMut` in `StateRel.reborrowSharedLoan` with `(hnoMut : ¬ Ω₁.containsLoanMut ℓ₀ ∧ ¬ Ω₁.containsBorrowMut ℓ₀)` (which together with `hnoLoanShr : ¬ Ω₁.containsLoanShr ℓ₀` unconditionally implies `¬ Ω₂.containsBorrowShrRes ℓ₀ → Ω₂.FreshLoan ℓ₀`), and add the matching decidable side condition to `StateRel.reborrowSharedLoanZero` and `JoinVal.sharedLoans` (`0` external callers in `Examples/`), eliminating any need for a `NoMixedLoans` hypothesis on `Ω_l`.
+
+---
+
 ## Summary of Active Execution Plan
 
 1. **Phase 1 — Base Rule Fixes in Main Workspace**:

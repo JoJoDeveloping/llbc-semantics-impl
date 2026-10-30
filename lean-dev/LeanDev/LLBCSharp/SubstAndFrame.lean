@@ -246,7 +246,7 @@ theorem Val.flattenProjInput_applySubst (sub : IdSubst) (v : Val) :
     (v.applySubst sub).flattenProjInput = (v.flattenProjInput).map (Val.applySubst sub) := by
   induction v <;> simp [Val.applySubst, Val.flattenProjInput, *]
 
-private theorem beq_apply_of_injective {α : Type} [DecidableEq α] {f : α → α}
+theorem beq_apply_of_injective {α : Type} [DecidableEq α] {f : α → α}
     (hf : Function.Injective f) (a b : α) :
     (f a == f b) = (a == b) := by
   by_cases h : a = b
@@ -290,17 +290,17 @@ theorem Val.containsBorrowShrRes_applySubst {sub : IdSubst} (hloan : Function.In
     (v.applySubst sub).containsBorrowShrRes (sub.loan ℓ) = v.containsBorrowShrRes ℓ := by
   induction v <;> simp [Val.applySubst, Val.containsBorrowShrRes, beq_apply_of_injective hloan, *]
 
-private theorem Val.containsLoanShr_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
+theorem Val.containsLoanShr_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
     (v : Val) (ℓ : Loan) :
     (v.applySubst sub).containsLoanShr (sub.loan ℓ) = v.containsLoanShr ℓ := by
   induction v <;> simp [Val.applySubst, Val.containsLoanShr, beq_apply_of_injective hloan, *]
 
-private theorem Val.containsLoanMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
+theorem Val.containsLoanMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
     (v : Val) (ℓ : Loan) :
     (v.applySubst sub).containsLoanMut (sub.loan ℓ) = v.containsLoanMut ℓ := by
   induction v <;> simp [Val.applySubst, Val.containsLoanMut, beq_apply_of_injective hloan, *]
 
-private theorem Val.containsLoanMut_of_applySubst {sub : IdSubst} {v : Val} {ℓ' : Loan}
+theorem Val.containsLoanMut_of_applySubst {sub : IdSubst} {v : Val} {ℓ' : Loan}
     (h : (v.applySubst sub).containsLoanMut ℓ' = Bool.true) :
     ∃ ℓ, sub.loan ℓ = ℓ' ∧ v.containsLoanMut ℓ = Bool.true := by
   induction v with
@@ -320,12 +320,12 @@ private theorem Val.containsLoanMut_of_applySubst {sub : IdSubst} {v : Val} {ℓ
     · obtain ⟨ℓ, rfl, hℓ⟩ := ih₁ h₁
       exact ⟨ℓ, rfl, by simp [Val.containsLoanMut, hℓ]⟩
 
-private theorem Val.containsBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
+theorem Val.containsBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
     (v : Val) (ℓ : Loan) :
     (v.applySubst sub).containsBorrowMut (sub.loan ℓ) = v.containsBorrowMut ℓ := by
   induction v <;> simp [Val.applySubst, Val.containsBorrowMut, beq_apply_of_injective hloan, *]
 
-private theorem Val.countBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
+theorem Val.countBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
     (v : Val) (ℓ : Loan) :
     (v.applySubst sub).countBorrowMut (sub.loan ℓ) = v.countBorrowMut ℓ := by
   induction v <;> simp [Val.applySubst, Val.countBorrowMut, beq_apply_of_injective hloan, *]
@@ -465,19 +465,19 @@ theorem RegionAbs.containsBorrowShrRes_applySubst {sub : IdSubst} (hloan : Funct
   simp [RegionAbs.containsBorrowShrRes, RegionAbs.applySubst, List.any_map, Function.comp_def,
     Val.containsBorrowShrRes_applySubst hloan]
 
-private theorem RegionAbs.containsLoanShr_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
+theorem RegionAbs.containsLoanShr_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
     (A : RegionAbs) (ℓ : Loan) :
     (A.applySubst sub).containsLoanShr (sub.loan ℓ) = A.containsLoanShr ℓ := by
   simp [RegionAbs.containsLoanShr, RegionAbs.applySubst, List.any_map, Function.comp_def,
     Val.containsLoanShr_applySubst hloan]
 
-private theorem RegionAbs.containsLoanMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
+theorem RegionAbs.containsLoanMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
     (A : RegionAbs) (ℓ : Loan) :
     (A.applySubst sub).containsLoanMut (sub.loan ℓ) = A.containsLoanMut ℓ := by
   simp [RegionAbs.containsLoanMut, RegionAbs.applySubst, List.any_map, Function.comp_def,
     Val.containsLoanMut_applySubst hloan]
 
-private theorem RegionAbs.containsLoanMut_of_applySubst {sub : IdSubst} {A : RegionAbs} {ℓ' : Loan}
+theorem RegionAbs.containsLoanMut_of_applySubst {sub : IdSubst} {A : RegionAbs} {ℓ' : Loan}
     (h : (A.applySubst sub).containsLoanMut ℓ' = Bool.true) :
     ∃ ℓ, sub.loan ℓ = ℓ' ∧ A.containsLoanMut ℓ = Bool.true := by
   simp only [RegionAbs.containsLoanMut, RegionAbs.applySubst, List.any_map, List.any_eq_true,
@@ -486,13 +486,13 @@ private theorem RegionAbs.containsLoanMut_of_applySubst {sub : IdSubst} {A : Reg
   obtain ⟨ℓ, rfl, hℓ⟩ := Val.containsLoanMut_of_applySubst hcon
   exact ⟨ℓ, rfl, by simp [RegionAbs.containsLoanMut, List.any_eq_true]; exact ⟨v, hv, hℓ⟩⟩
 
-private theorem RegionAbs.containsBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
+theorem RegionAbs.containsBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
     (A : RegionAbs) (ℓ : Loan) :
     (A.applySubst sub).containsBorrowMut (sub.loan ℓ) = A.containsBorrowMut ℓ := by
   simp [RegionAbs.containsBorrowMut, RegionAbs.applySubst, List.any_map, Function.comp_def,
     Val.containsBorrowMut_applySubst hloan]
 
-private theorem RegionAbs.countBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
+theorem RegionAbs.countBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
     (A : RegionAbs) (ℓ : Loan) :
     (A.applySubst sub).countBorrowMut (sub.loan ℓ) = A.countBorrowMut ℓ := by
   simp [RegionAbs.countBorrowMut, RegionAbs.applySubst, List.map_map, Function.comp_def,
@@ -1007,7 +1007,7 @@ theorem State.not_containsBorrowShrRes_applySubst {sub : IdSubst} (hinj : sub.In
   intro hcon
   exact hno ((Ω.containsBorrowShrRes_applySubst_iff hinj ℓ).mp hcon)
 
-private theorem State.containsLoanShr_applySubst_iff {sub : IdSubst} (hinj : sub.Injective)
+theorem State.containsLoanShr_applySubst_iff {sub : IdSubst} (hinj : sub.Injective)
     (Ω : State) (ℓ : Loan) :
     (Ω.applySubst sub).containsLoanShr (sub.loan ℓ) ↔ Ω.containsLoanShr ℓ := by
   constructor
@@ -1028,13 +1028,13 @@ private theorem State.containsLoanShr_applySubst_iff {sub : IdSubst} (hinj : sub
         exact ⟨A, hA, rfl⟩
       · rwa [RegionAbs.containsLoanShr_applySubst hinj.loan]
 
-private theorem State.not_containsLoanShr_applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem State.not_containsLoanShr_applySubst {sub : IdSubst} (hinj : sub.Injective)
     {Ω : State} {ℓ : Loan} (hno : ¬ Ω.containsLoanShr ℓ) :
     ¬ (Ω.applySubst sub).containsLoanShr (sub.loan ℓ) := by
   intro hcon
   exact hno ((Ω.containsLoanShr_applySubst_iff hinj ℓ).mp hcon)
 
-private theorem State.uniqueAbsAt_applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem State.uniqueAbsAt_applySubst {sub : IdSubst} (hinj : sub.Injective)
     (Ω : State) (absId : AbsId) :
     (Ω.applySubst sub).UniqueAbsAt (sub.absId absId) ↔ Ω.UniqueAbsAt absId := by
   simp only [State.UniqueAbsAt, State.applySubst_abs, List.countP_map]
@@ -1044,7 +1044,7 @@ private theorem State.uniqueAbsAt_applySubst {sub : IdSubst} (hinj : sub.Injecti
     simp [RegionAbs.applySubst_absId, beq_apply_of_injective hinj.absId]
   rw [hfn]
 
-private theorem Hole.uniqueAbsIn_applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem Hole.uniqueAbsIn_applySubst {sub : IdSubst} (hinj : sub.Injective)
     (h : Hole) (Ω : State) :
     (h.applySubst sub).UniqueAbsIn (Ω.applySubst sub) ↔ h.UniqueAbsIn Ω := by
   unfold Hole.UniqueAbsIn
@@ -1053,7 +1053,7 @@ private theorem Hole.uniqueAbsIn_applySubst {sub : IdSubst} (hinj : sub.Injectiv
   | none => exact Iff.rfl
   | some a => exact State.uniqueAbsAt_applySubst hinj Ω a
 
-private theorem State.containsLoanMut_applySubst_iff {sub : IdSubst} (hinj : sub.Injective)
+theorem State.containsLoanMut_applySubst_iff {sub : IdSubst} (hinj : sub.Injective)
     (Ω : State) (ℓ : Loan) :
     (Ω.applySubst sub).containsLoanMut (sub.loan ℓ) ↔ Ω.containsLoanMut ℓ := by
   constructor
@@ -1074,13 +1074,13 @@ private theorem State.containsLoanMut_applySubst_iff {sub : IdSubst} (hinj : sub
         exact ⟨A, hA, rfl⟩
       · rwa [RegionAbs.containsLoanMut_applySubst hinj.loan]
 
-private theorem State.not_containsLoanMut_applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem State.not_containsLoanMut_applySubst {sub : IdSubst} (hinj : sub.Injective)
     {Ω : State} {ℓ : Loan} (hno : ¬ Ω.containsLoanMut ℓ) :
     ¬ (Ω.applySubst sub).containsLoanMut (sub.loan ℓ) := by
   intro hcon
   exact hno ((Ω.containsLoanMut_applySubst_iff hinj ℓ).mp hcon)
 
-private theorem State.containsBorrowMut_applySubst_iff {sub : IdSubst} (hinj : sub.Injective)
+theorem State.containsBorrowMut_applySubst_iff {sub : IdSubst} (hinj : sub.Injective)
     (Ω : State) (ℓ : Loan) :
     (Ω.applySubst sub).containsBorrowMut (sub.loan ℓ) ↔ Ω.containsBorrowMut ℓ := by
   constructor
@@ -1101,19 +1101,19 @@ private theorem State.containsBorrowMut_applySubst_iff {sub : IdSubst} (hinj : s
         exact ⟨A, hA, rfl⟩
       · rwa [RegionAbs.containsBorrowMut_applySubst hinj.loan]
 
-private theorem State.not_containsBorrowMut_applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem State.not_containsBorrowMut_applySubst {sub : IdSubst} (hinj : sub.Injective)
     {Ω : State} {ℓ : Loan} (hno : ¬ Ω.containsBorrowMut ℓ) :
     ¬ (Ω.applySubst sub).containsBorrowMut (sub.loan ℓ) := by
   intro hcon
   exact hno ((Ω.containsBorrowMut_applySubst_iff hinj ℓ).mp hcon)
 
-private theorem State.absCountBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
+theorem State.absCountBorrowMut_applySubst {sub : IdSubst} (hloan : Function.Injective sub.loan)
     (Ω : State) (ℓ : Loan) :
     (Ω.applySubst sub).absCountBorrowMut (sub.loan ℓ) = Ω.absCountBorrowMut ℓ := by
   simp [State.absCountBorrowMut, State.applySubst_abs, List.map_map, Function.comp_def,
     RegionAbs.countBorrowMut_applySubst hloan]
 
-private theorem State.AtMostOneBorrowMut.applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem State.AtMostOneBorrowMut.applySubst {sub : IdSubst} (hinj : sub.Injective)
     {Ω : State} {ℓ : Loan} (h : Ω.AtMostOneBorrowMut ℓ) :
     (Ω.applySubst sub).AtMostOneBorrowMut (sub.loan ℓ) := by
   refine ⟨?_, ?_, ?_, ?_⟩
@@ -1134,7 +1134,7 @@ private theorem State.AtMostOneBorrowMut.applySubst {sub : IdSubst} (hinj : sub.
     rw [State.absCountBorrowMut_applySubst hinj.loan] at hcnt
     exact h.2.2.2 ⟨⟨id, v, hid, hb⟩, hcnt⟩
 
-private theorem State.ValidSubstLoan.applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem State.ValidSubstLoan.applySubst {sub : IdSubst} (hinj : sub.Injective)
     {Ω : State} {ℓ : Loan} (h : Ω.ValidSubstLoan ℓ) :
     (Ω.applySubst sub).ValidSubstLoan (sub.loan ℓ) := by
   rcases h with ⟨hlm, hamo, hnls, hnbr⟩ | ⟨hls, hnlm, hnbm⟩
@@ -1146,7 +1146,7 @@ private theorem State.ValidSubstLoan.applySubst {sub : IdSubst} (hinj : sub.Inje
       State.not_containsLoanMut_applySubst hinj hnlm,
       State.not_containsBorrowMut_applySubst hinj hnbm⟩
 
-private theorem nodup_map_of_injective {α β : Type _} {f : α → β}
+theorem nodup_map_of_injective {α β : Type _} {f : α → β}
     (hf : Function.Injective f) {l : List α} (h : l.Nodup) :
     (l.map f).Nodup := by
   induction l with
@@ -1159,7 +1159,7 @@ private theorem nodup_map_of_injective {α β : Type _} {f : α → β}
     obtain ⟨a', ha', heq⟩ := List.mem_map.mp hmem
     exact hnot (hf heq ▸ ha')
 
-private theorem SharedReborrowVal.applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem SharedReborrowVal.applySubst {sub : IdSubst} (hinj : sub.Injective)
     {Ω : State} {v v_k v_f : Val} (h : SharedReborrowVal Ω v v_k v_f) :
     SharedReborrowVal (Ω.applySubst sub) (v.applySubst sub) (v_k.applySubst sub) (v_f.applySubst sub) := by
   induction h with
@@ -1180,7 +1180,7 @@ private theorem SharedReborrowVal.applySubst {sub : IdSubst} (hinj : sub.Injecti
   | loanShr_keep _ ih => exact .loanShr_keep ih
   | loanShr_fresh _ ih => exact .loanShr_fresh ih
 
-private theorem RewriteBorrowShr.applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem RewriteBorrowShr.applySubst {sub : IdSubst} (hinj : sub.Injective)
     {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : State} (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₀ Ω₁) :
     RewriteBorrowShr (sub.loan ℓ₀) (sub.loan ℓ₁) (Ω₀.applySubst sub) (Ω₁.applySubst sub) := by
   induction hrew with
@@ -1191,7 +1191,7 @@ private theorem RewriteBorrowShr.applySubst {sub : IdSubst} (hinj : sub.Injectiv
     exact .step ih hlook' (State.update_applySubst hinj hupd)
       ((Hole.uniqueAbsIn_applySubst hinj h Ω_b).mpr huniq)
 
-private theorem RewriteBorrowShrRes.applySubst {sub : IdSubst} (hinj : sub.Injective)
+theorem RewriteBorrowShrRes.applySubst {sub : IdSubst} (hinj : sub.Injective)
     {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : State} (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₀ Ω₁) :
     RewriteBorrowShrRes (sub.loan ℓ₀) (sub.loan ℓ₁) (Ω₀.applySubst sub) (Ω₁.applySubst sub) := by
   induction hrew with
@@ -2506,7 +2506,7 @@ theorem InitExternList.applySubst {sub : IdSubst} (hinj : sub.Injective)
     have hc := InitExternList.cons (hhead.applySubst hinj) ih_tail (hdisj.applySubst hinj hhead)
     simpa [List.map_append] using hc
 
-private theorem flatMap_flattenProjInput_applySubst (sub : IdSubst) (vs : List Val) :
+theorem flatMap_flattenProjInput_applySubst (sub : IdSubst) (vs : List Val) :
     (vs.map (Val.applySubst sub)).flatMap Val.flattenProjInput =
       (vs.flatMap Val.flattenProjInput).map (Val.applySubst sub) := by
   induction vs with
@@ -2514,7 +2514,7 @@ private theorem flatMap_flattenProjInput_applySubst (sub : IdSubst) (vs : List V
   | cons v tl ih =>
     simp [List.flatMap_cons, Val.flattenProjInput_applySubst, List.map_append, ih]
 
-private theorem zip_map_abs_applySubst (sub : IdSubst) (absIds : List AbsId) (regions : List RegionVar)
+theorem zip_map_abs_applySubst (sub : IdSubst) (absIds : List AbsId) (regions : List RegionVar)
     (f : RegionVar → List Val) :
     (((absIds.map sub.absId).zip regions).map (fun (a, ρ) =>
       { absId := a, regions := [ρ], vals := (f ρ).map (Val.applySubst sub) : RegionAbs })) =
@@ -2528,7 +2528,7 @@ private theorem zip_map_abs_applySubst (sub : IdSubst) (absIds : List AbsId) (re
     | cons ρ ρs =>
       simp [RegionAbs.applySubst, ih ρs]
 
-private theorem containsBorrowShrRes_image_loan (sub : IdSubst) (v : Val) {ℓ' : Loan}
+theorem containsBorrowShrRes_image_loan (sub : IdSubst) (v : Val) {ℓ' : Loan}
     (hbor' : (v.applySubst sub).containsBorrowShrRes ℓ' = Bool.true) :
     ∃ ℓ, sub.loan ℓ = ℓ' := by
   induction v with
@@ -2803,7 +2803,7 @@ theorem State.bindBotVars_applySubst {sub : IdSubst} (hinj : sub.Injective)
     simp only [State.bindBotVars, List.map_cons, ih, State.applySubst_set hinj,
       Val.applySubst, IdSubst.applyIdent_var]
 
-private theorem zip_map_fst_map (ren : Var → Var) (sv : Val → Val)
+theorem zip_map_fst_map (ren : Var → Var) (sv : Val → Val)
     (params : List (Var × Ty)) (vals : List Val) :
     (((params.map (fun (x, τ) => (ren x, τ))).map Prod.fst).zip (vals.map sv)) =
       ((params.map Prod.fst).zip vals).map (fun (x, v) => (ren x, sv v)) := by
@@ -3197,7 +3197,7 @@ theorem State.Disjoint.symm {Ω₁ Ω₂ : State} (h : Ω₁.Disjoint Ω₂) : �
 theorem State.union_abs (Ω₁ Ω₂ : State) :
     (Ω₁.union Ω₂).abs = Ω₁.abs ++ Ω₂.abs := rfl
 
-private theorem foldr_set_apply_of_not_mem (xs : List (Ident × Val)) (Ω₁ : State) (i : Ident)
+theorem foldr_set_apply_of_not_mem (xs : List (Ident × Val)) (Ω₁ : State) (i : Ident)
     (hnot : ∀ v, (i, v) ∉ xs) :
     (xs.foldr (fun (id, v) acc => acc.set id v) Ω₁) i = Ω₁ i := by
   induction xs with
@@ -3211,7 +3211,7 @@ private theorem foldr_set_apply_of_not_mem (xs : List (Ident × Val)) (Ω₁ : S
     rw [beq_false_of_ne hne]
     exact ih (fun v hv => hnot v (.tail (k, w) hv))
 
-private theorem foldr_set_apply_of_mem (xs : List (Ident × Val)) (Ω₁ : State) (i : Ident) (v : Val)
+theorem foldr_set_apply_of_mem (xs : List (Ident × Val)) (Ω₁ : State) (i : Ident) (v : Val)
     (hmem : (i, v) ∈ xs)
     (huniq : ∀ w₁ w₂, (i, w₁) ∈ xs → (i, w₂) ∈ xs → w₁ = w₂) :
     (xs.foldr (fun (id, v) acc => acc.set id v) Ω₁) i = some v := by
@@ -3395,7 +3395,7 @@ theorem State.findAbs?_union_left {Ω₁ Ω₂ : State} {absId : AbsId} {A : Reg
     (Ω₁.union Ω₂).findAbs? absId = some A := by
   simp [hfind₁]
 
-private theorem list_map_eq_self {α : Type} {f : α → α} {xs : List α}
+theorem list_map_eq_self {α : Type} {f : α → α} {xs : List α}
     (h : ∀ x ∈ xs, f x = x) : xs.map f = xs := by
   induction xs with
   | nil => rfl
@@ -4020,7 +4020,7 @@ def State.maxLoan (Ω : State) : Nat :=
     ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun kv acc => max kv.2.maxLoan acc) 0)
     (Ω.abs.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxLoan acc') 0) acc) 0)
 
-private theorem foldr_val_maxLoan_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
+theorem foldr_val_maxLoan_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
     v.maxLoan ≤ vs.foldr (fun v acc => max v.maxLoan acc) 0 := by
   induction vs with
   | nil => nomatch hv
@@ -4029,7 +4029,7 @@ private theorem foldr_val_maxLoan_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
     · exact Nat.le_max_left _ _
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-private theorem foldr_abs_maxLoan_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
+theorem foldr_abs_maxLoan_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
     (hA : A ∈ As) (hv : v ∈ A.vals) :
     v.maxLoan ≤ As.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxLoan acc') 0) acc) 0 := by
   induction As with
@@ -4039,7 +4039,7 @@ private theorem foldr_abs_maxLoan_le {As : List RegionAbs} {A : RegionAbs} {v : 
     · exact Nat.le_trans (foldr_val_maxLoan_le hv) (Nat.le_max_left _ _)
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-private theorem foldr_env_maxLoan_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
+theorem foldr_env_maxLoan_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
     (hmem : (id, v) ∈ xs) :
     v.maxLoan ≤ xs.foldr (fun kv acc => max kv.2.maxLoan acc) 0 := by
   induction xs with
@@ -4074,7 +4074,7 @@ def State.maxSym (Ω : State) : Nat :=
     ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun kv acc => max kv.2.maxSym acc) 0)
     (Ω.abs.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxSym acc') 0) acc) 0)
 
-private theorem foldr_val_maxSym_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
+theorem foldr_val_maxSym_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
     v.maxSym ≤ vs.foldr (fun v acc => max v.maxSym acc) 0 := by
   induction vs with
   | nil => nomatch hv
@@ -4083,7 +4083,7 @@ private theorem foldr_val_maxSym_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
     · exact Nat.le_max_left _ _
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-private theorem foldr_abs_maxSym_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
+theorem foldr_abs_maxSym_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
     (hA : A ∈ As) (hv : v ∈ A.vals) :
     v.maxSym ≤ As.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxSym acc') 0) acc) 0 := by
   induction As with
@@ -4093,7 +4093,7 @@ private theorem foldr_abs_maxSym_le {As : List RegionAbs} {A : RegionAbs} {v : V
     · exact Nat.le_trans (foldr_val_maxSym_le hv) (Nat.le_max_left _ _)
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-private theorem foldr_env_maxSym_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
+theorem foldr_env_maxSym_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
     (hmem : (id, v) ∈ xs) :
     v.maxSym ≤ xs.foldr (fun kv acc => max kv.2.maxSym acc) 0 := by
   induction xs with
@@ -4126,7 +4126,7 @@ theorem State.freshSym_of_maxSym_lt {Ω : State} {σ : SymId}
 def State.maxAbsId (Ω : State) : Nat :=
   Ω.abs.foldr (fun A acc => max A.absId acc) 0
 
-private theorem foldr_abs_maxAbsId_le {As : List RegionAbs} {A : RegionAbs}
+theorem foldr_abs_maxAbsId_le {As : List RegionAbs} {A : RegionAbs}
     (hA : A ∈ As) :
     A.absId ≤ As.foldr (fun A acc => max A.absId acc) 0 := by
   induction As with
@@ -4205,15 +4205,15 @@ def IdSubst.avoiding (Ω_l Ω_r Ω_f : State) : IdSubst where
     (max Ω_l.maxUnnamed (max Ω_r.maxUnnamed Ω_f.maxUnnamed) + 1)
   var := id
 
-private theorem lt_max3_succ_of_le_first {x a b c : Nat} (h : x ≤ a) :
+theorem lt_max3_succ_of_le_first {x a b c : Nat} (h : x ≤ a) :
     x < max a (max b c) + 1 :=
   Nat.lt_succ_of_le (Nat.le_trans h (Nat.le_max_left a (max b c)))
 
-private theorem lt_max3_succ_of_le_second {x a b c : Nat} (h : x ≤ b) :
+theorem lt_max3_succ_of_le_second {x a b c : Nat} (h : x ≤ b) :
     x < max a (max b c) + 1 :=
   Nat.lt_succ_of_le (Nat.le_trans h (Nat.le_trans (Nat.le_max_left b c) (Nat.le_max_right a (max b c))))
 
-private theorem lt_of_max3_succ_le_third {x a b c : Nat} (h : max a (max b c) + 1 ≤ x) :
+theorem lt_of_max3_succ_le_third {x a b c : Nat} (h : max a (max b c) + 1 ≤ x) :
     c < x :=
   Nat.lt_of_lt_of_le
     (Nat.lt_succ_of_le (Nat.le_trans (Nat.le_max_right b c) (Nat.le_max_right a (max b c))))
@@ -4485,7 +4485,7 @@ theorem SubstAvoidsFrame.disjoint {sub : IdSubst} {Ω_l Ω_f Ω₁ : State}
       obtain ⟨A, hA, rfl⟩ := hA'
       exact hex ⟨A, hA, hEq⟩
 
-private theorem State.not_containsLoanShr_union {Ω₁ Ω₂ : State} {ℓ : Loan}
+theorem State.not_containsLoanShr_union {Ω₁ Ω₂ : State} {ℓ : Loan}
     (h₁ : ¬ Ω₁.containsLoanShr ℓ) (h₂ : ¬ Ω₂.containsLoanShr ℓ) :
     ¬ (Ω₁.union Ω₂).containsLoanShr ℓ := by
   rintro (⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩)
@@ -4503,7 +4503,7 @@ private theorem State.not_containsLoanShr_union {Ω₁ Ω₂ : State} {ℓ : Loa
     · exact h₁ (Or.inr ⟨A, hA₁, hcon⟩)
     · exact h₂ (Or.inr ⟨A, hA₂, hcon⟩)
 
-private theorem State.not_containsLoanMut_union {Ω₁ Ω₂ : State} {ℓ : Loan}
+theorem State.not_containsLoanMut_union {Ω₁ Ω₂ : State} {ℓ : Loan}
     (h₁ : ¬ Ω₁.containsLoanMut ℓ) (h₂ : ¬ Ω₂.containsLoanMut ℓ) :
     ¬ (Ω₁.union Ω₂).containsLoanMut ℓ := by
   rintro (⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩)
@@ -4521,7 +4521,7 @@ private theorem State.not_containsLoanMut_union {Ω₁ Ω₂ : State} {ℓ : Loa
     · exact h₁ (Or.inr ⟨A, hA₁, hcon⟩)
     · exact h₂ (Or.inr ⟨A, hA₂, hcon⟩)
 
-private theorem State.not_containsBorrowMut_union {Ω₁ Ω₂ : State} {ℓ : Loan}
+theorem State.not_containsBorrowMut_union {Ω₁ Ω₂ : State} {ℓ : Loan}
     (h₁ : ¬ Ω₁.containsBorrowMut ℓ) (h₂ : ¬ Ω₂.containsBorrowMut ℓ) :
     ¬ (Ω₁.union Ω₂).containsBorrowMut ℓ := by
   rintro (⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩)
@@ -4539,27 +4539,27 @@ private theorem State.not_containsBorrowMut_union {Ω₁ Ω₂ : State} {ℓ : L
     · exact h₁ (Or.inr ⟨A, hA₁, hcon⟩)
     · exact h₂ (Or.inr ⟨A, hA₂, hcon⟩)
 
-private theorem State.not_containsLoanMut_of_freshLoan {Ω : State} {ℓ : Loan}
+theorem State.not_containsLoanMut_of_freshLoan {Ω : State} {ℓ : Loan}
     (hfresh : Ω.FreshLoan ℓ) : ¬ Ω.containsLoanMut ℓ :=
   fun h => hfresh (State.containsLoan_of_containsLoanMut h)
 
-private theorem State.not_containsBorrowMut_of_freshLoan {Ω : State} {ℓ : Loan}
+theorem State.not_containsBorrowMut_of_freshLoan {Ω : State} {ℓ : Loan}
     (hfresh : Ω.FreshLoan ℓ) : ¬ Ω.containsBorrowMut ℓ :=
   fun h => hfresh (State.containsLoan_of_containsBorrowMut h)
 
-private theorem State.containsLoanShr_union_right {Ω₁ Ω₂ : State} {ℓ : Loan}
+theorem State.containsLoanShr_union_right {Ω₁ Ω₂ : State} {ℓ : Loan}
     (h : Ω₂.containsLoanShr ℓ) : (Ω₁.union Ω₂).containsLoanShr ℓ := by
   rcases h with ⟨id, v, hid, hv⟩ | ⟨A, hA, hAls⟩
   · exact Or.inl ⟨id, v, State.union_apply_of_right_some hid, hv⟩
   · exact Or.inr ⟨A, List.mem_append_right _ hA, hAls⟩
 
-private theorem State.containsLoanMut_union_right {Ω₁ Ω₂ : State} {ℓ : Loan}
+theorem State.containsLoanMut_union_right {Ω₁ Ω₂ : State} {ℓ : Loan}
     (h : Ω₂.containsLoanMut ℓ) : (Ω₁.union Ω₂).containsLoanMut ℓ := by
   rcases h with ⟨id, v, hid, hv⟩ | ⟨A, hA, hAlm⟩
   · exact Or.inl ⟨id, v, State.union_apply_of_right_some hid, hv⟩
   · exact Or.inr ⟨A, List.mem_append_right _ hA, hAlm⟩
 
-private theorem Val.containsLoan_of_containsBorrowShrRes {v : Val} {ℓ : Loan}
+theorem Val.containsLoan_of_containsBorrowShrRes {v : Val} {ℓ : Loan}
     (h : v.containsBorrowShrRes ℓ = Bool.true) : v.containsLoan ℓ = Bool.true := by
   induction v with
   | lit _ | bot | sym _ _ | ignored _ | loanMut _ _ => simp [Val.containsBorrowShrRes] at h
@@ -4576,20 +4576,20 @@ private theorem Val.containsLoan_of_containsBorrowShrRes {v : Val} {ℓ : Loan}
     simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at h
     rcases h with h₀ | h₁ <;> simp [Val.containsLoan, *]
 
-private theorem RegionAbs.containsLoan_of_containsBorrowShrRes {A : RegionAbs} {ℓ : Loan}
+theorem RegionAbs.containsLoan_of_containsBorrowShrRes {A : RegionAbs} {ℓ : Loan}
     (h : A.containsBorrowShrRes ℓ = Bool.true) : A.containsLoan ℓ = Bool.true := by
   simp only [RegionAbs.containsBorrowShrRes, List.any_eq_true] at h
   obtain ⟨v, hv, hb⟩ := h
   simp only [RegionAbs.containsLoan, List.any_eq_true]
   exact ⟨v, hv, Val.containsLoan_of_containsBorrowShrRes hb⟩
 
-private theorem State.not_containsBorrowShrRes_of_freshLoan {Ω : State} {ℓ : Loan}
+theorem State.not_containsBorrowShrRes_of_freshLoan {Ω : State} {ℓ : Loan}
     (hfresh : Ω.FreshLoan ℓ) : ¬ Ω.containsBorrowShrRes ℓ := by
   rintro (⟨id, v, hid, hv⟩ | ⟨A, hA, hAb⟩)
   · exact hfresh (Or.inl ⟨id, v, hid, Val.containsLoan_of_containsBorrowShrRes hv⟩)
   · exact hfresh (Or.inr ⟨A, hA, RegionAbs.containsLoan_of_containsBorrowShrRes hAb⟩)
 
-private theorem State.absCountBorrowMut_eq_zero_of_freshLoan {Ω : State} {ℓ : Loan}
+theorem State.absCountBorrowMut_eq_zero_of_freshLoan {Ω : State} {ℓ : Loan}
     (hfresh : Ω.FreshLoan ℓ) : Ω.absCountBorrowMut ℓ = 0 := by
   simp only [State.absCountBorrowMut]
   have hall : ∀ A ∈ Ω.abs, A.countBorrowMut ℓ = 0 := by
@@ -4607,7 +4607,7 @@ private theorem State.absCountBorrowMut_eq_zero_of_freshLoan {Ω : State} {ℓ :
   | cons A As ih =>
     simp [hL A (List.mem_cons_self ..), ih (fun B hB => hL B (List.mem_cons_of_mem _ hB))]
 
-private theorem State.AtMostOneBorrowMut.union_of_freshLoan {Ω₁ Ω₂ : State} {ℓ : Loan}
+theorem State.AtMostOneBorrowMut.union_of_freshLoan {Ω₁ Ω₂ : State} {ℓ : Loan}
     (hfresh : Ω₁.FreshLoan ℓ) (hamo : Ω₂.AtMostOneBorrowMut ℓ) :
     (Ω₁.union Ω₂).AtMostOneBorrowMut ℓ := by
   have habs : (Ω₁.union Ω₂).absCountBorrowMut ℓ = Ω₂.absCountBorrowMut ℓ := by
@@ -4662,7 +4662,7 @@ private theorem State.AtMostOneBorrowMut.union_of_freshLoan {Ω₁ Ω₂ : State
       subst hlook
       exact hamo.2.2.2 ⟨⟨id, v₂, hget₂, hb⟩, hcnt⟩
 
-private theorem State.ValidSubstLoan.union_of_freshLoan {Ω₁ Ω₂ : State} {ℓ : Loan}
+theorem State.ValidSubstLoan.union_of_freshLoan {Ω₁ Ω₂ : State} {ℓ : Loan}
     (hfresh : Ω₁.FreshLoan ℓ) (hval : Ω₂.ValidSubstLoan ℓ) :
     (Ω₁.union Ω₂).ValidSubstLoan ℓ := by
   rcases hval with ⟨hlm, hamo, hnls, hnbr⟩ | ⟨hls, hnlm, hnbm⟩
@@ -4674,7 +4674,7 @@ private theorem State.ValidSubstLoan.union_of_freshLoan {Ω₁ Ω₂ : State} {�
       State.not_containsLoanMut_union (State.not_containsLoanMut_of_freshLoan hfresh) hnlm,
       State.not_containsBorrowMut_union (State.not_containsBorrowMut_of_freshLoan hfresh) hnbm⟩
 
-private theorem State.uniqueAbsAt_union_right {Ω₁ Ω₂ : State} {absId : AbsId}
+theorem State.uniqueAbsAt_union_right {Ω₁ Ω₂ : State} {absId : AbsId}
     (hfresh : Ω₁.FreshAbsId absId) :
     (Ω₁.union Ω₂).UniqueAbsAt absId ↔ Ω₂.UniqueAbsAt absId := by
   simp only [State.UniqueAbsAt, State.union_abs, List.countP_append]
@@ -4686,7 +4686,7 @@ private theorem State.uniqueAbsAt_union_right {Ω₁ Ω₂ : State} {absId : Abs
     exact hfresh ⟨B, hB, hEq⟩
   omega
 
-private theorem State.containsAbsId_of_lookup_absId? {Ω : State} {h : Hole} {v : Val} {a : AbsId}
+theorem State.containsAbsId_of_lookup_absId? {Ω : State} {h : Hole} {v : Val} {a : AbsId}
     (hlook : Ω.lookup h = some v) (ha : h.absId? = some a) :
     Ω.containsAbsId a := by
   induction h generalizing v with
@@ -4716,7 +4716,7 @@ private theorem State.containsAbsId_of_lookup_absId? {Ω : State} {h : Hole} {v 
     · split at hlook <;> try contradiction
       rename_i ℓ u₀ hp; exact ih hp ha
 
-private theorem Hole.uniqueAbsIn_union_right {Ω₁ Ω₂ : State} (hdisj : Ω₁.Disjoint Ω₂)
+theorem Hole.uniqueAbsIn_union_right {Ω₁ Ω₂ : State} (hdisj : Ω₁.Disjoint Ω₂)
     {h : Hole} {v : Val} (hlook : Ω₂.lookup h = some v) :
     h.UniqueAbsIn (Ω₁.union Ω₂) ↔ h.UniqueAbsIn Ω₂ := by
   unfold Hole.UniqueAbsIn
@@ -4727,7 +4727,7 @@ private theorem Hole.uniqueAbsIn_union_right {Ω₁ Ω₂ : State} (hdisj : Ω�
     · exact State.uniqueAbsAt_union_right hf
     · exact False.elim (h₂ (State.containsAbsId_of_lookup_absId? hlook ha))
 
-private theorem Hole.uniqueAbsIn_frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f Ω_a : State}
+theorem Hole.uniqueAbsIn_frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f Ω_a : State}
     (havoid : SubstAvoidsFrame sub Ω_l Ω_f) {h : Hole} (huniq : h.UniqueAbsIn Ω_a) :
     (h.applySubst sub).UniqueAbsIn (Ω_f.union (Ω_a.applySubst sub)) := by
   unfold Hole.UniqueAbsIn at huniq ⊢
@@ -4740,7 +4740,7 @@ private theorem Hole.uniqueAbsIn_frame_applySubst_of_avoids {sub : IdSubst} {Ω_
     rw [State.uniqueAbsAt_union_right (havoid.freshAbsId a)]
     exact (State.uniqueAbsAt_applySubst havoid.inj Ω_a a).mpr huniq
 
-private theorem SharedReborrowVal.frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f : State}
+theorem SharedReborrowVal.frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f : State}
     (havoid : SubstAvoidsFrame sub Ω_l Ω_f)
     {Ω_a : State} {v v_k v_f : Val} (h : SharedReborrowVal Ω_a v v_k v_f) :
     SharedReborrowVal (Ω_f.union (Ω_a.applySubst sub))
@@ -4766,7 +4766,7 @@ private theorem SharedReborrowVal.frame_applySubst_of_avoids {sub : IdSubst} {Ω
   | loanShr_keep _ ih => exact .loanShr_keep ih
   | loanShr_fresh _ ih => exact .loanShr_fresh ih
 
-private theorem RewriteBorrowShr.frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f : State}
+theorem RewriteBorrowShr.frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f : State}
     (havoid : SubstAvoidsFrame sub Ω_l Ω_f)
     {ℓ₀ ℓ₁ : Loan} {Ω_a Ω_b : State}
     (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω_a Ω_b)
@@ -4788,7 +4788,7 @@ private theorem RewriteBorrowShr.frame_applySubst_of_avoids {sub : IdSubst} {Ω_
       (State.update_union_right hdisj hlook_sub hupd_sub)
       (Hole.uniqueAbsIn_frame_applySubst_of_avoids havoid huniq)
 
-private theorem RewriteBorrowShrRes.frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f : State}
+theorem RewriteBorrowShrRes.frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f : State}
     (havoid : SubstAvoidsFrame sub Ω_l Ω_f)
     {ℓ₀ ℓ₁ : Loan} {Ω_a Ω_b : State}
     (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω_a Ω_b)

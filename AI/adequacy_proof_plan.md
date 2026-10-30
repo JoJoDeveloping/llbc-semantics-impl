@@ -7,34 +7,21 @@
 
 ---
 
-## Live Status Snapshot (Updated 2026-10-29 23:11)
+## Live Status Snapshot (Updated 2026-10-30 02:06)
 
-- **Phase 1 (Base Rule Fixes #1–#7)**: **Done** (verified across full build).
-- **Phase 2a (Initial Parallel Edge-Case Proofs & Audit)**: **Done** — uncovered and resolved Fixes #8–#16 (`AI/found_fixes.md`) while proving:
-  - **3 / 5** fields of `RvalEdgeCaseHyp` (`matchBranch_preserves`, `copy_preserves`, `mutBorrow_preserves`) with `0 sorry`s (draft archived to adapt to `SharedReborrowVal` / `splitSharedLoan`).
-  - **2 / 8** fields of `ReorgEdgeCaseHyp` (`expandPair_edge`, `endAbstraction_toSymbolic_in_abs`) + 9 commutation helpers with `0 sorry`s.
-  - **1 / 3** fields of `SimPreservationHyp` (`ifSymbolic_preserves` + `UnsharedSymUnique`) with `0 sorry`s.
-- **Phase 2b — Step 1 (Atomic Rebuild for Fixes #8–#16)**: **100% Complete (166 / 166 targets built cleanly under `lake build`, `0 sorry`s in core library, all 16 example `BorrowChecks` proofs verified under the strengthened rules!)**:
-  - [x] `LeanDev/LLBCSharp/Syntax.lean` — built (`0 sorry`s)
-  - [x] `LeanDev/LLBCSharp/Holes.lean` — built (`0 sorry`s)
-  - [x] `LeanDev/LLBCSharp/Refinement.lean` — built (`0 sorry`s)
-  - [x] `LeanDev/LLBCSharp/Semantics.lean` — built (`0 sorry`s)
-  - [x] `LeanDev/LLBCSharp/Simulation.lean` — built (`0 sorry`s)
-  - [x] `LeanDev/LLBCSharp/HoleLemmas.lean` — built (`0 sorry`s)
-  - [x] `LeanDev/LLBCSharp/Translation.lean` — built (`0 sorry`s)
-  - [x] `LeanDev/LLBCSharp/Join.lean` — built (`0 sorry`s)
-  - [x] `LeanDev/LLBCSharp/SubstAndFrame.lean` (`7,120` lines) — built (`0 sorry`s)
-  - [x] `LeanDev/LLBCSharp/LLBCPlusPreservation.lean` (`5,629` lines) — built (`0 sorry`s; includes full `StateRel.swapVarHole` across all 20 `StateRel` constructors)
-  - [x] `LeanDev/LLBCSharp/ReorgPreservation.lean` (`5,765` lines) — built (`0 sorry`s; includes `endAbstraction_toSymbolic_in_abs_holds` and commutation helpers)
-  - [x] `LeanDev/LLBCSharp/CallFraming.lean` (`2,972` lines) — built (`0 sorry`s; includes `ifSymbolic_preserves`, `UnsharedSymUnique.of_stateRel`, `ReborrowExtSpec.mergeAndClearToSig`, and `StateRel.frame_*`)
-  - [x] `LeanDev/Adequacy.lean` — built (`0 sorry`s)
-  - [x] `LeanDev/Examples/Utils.lean` + all 16 example modules + `LeanDev/Examples.lean` — built (`166 / 166` jobs succeeded!)
-- **Phase 2b — Step 2 (Parallel Completion of Remaining Phase 2 Proofs)**: **Ready to launch across all 3 idle subagents**:
-  - `RvalEdgeCaseHyp`: restore & adapt `matchBranch_preserves`, `copy_preserves`, `mutBorrow_preserves`, and prove `sharedBorrow_preserves` & `reservedBorrow_preserves`.
-  - `ReorgEdgeCaseHyp`: prove remaining 7 fields (`endAbstraction_toAbs_mem`, `endAbstraction_edge`, `endSharedLoan_not_insideAbs_edge`, `endSharedReservedBorrow_edge`, `activateReserved_edge`, `endMutBorrow_edge`, `expandPair_edge`) without assuming `Ω_l.isConcrete`.
-  - `SimPreservationHyp`: prove `SymCoarsen` factorization + `matchSymbolic_preserves` and `callSymbolic_preserves`.
-- **Phase 3 (Delete Hypothesis Bundles)**: **Pending**
-- **Phase 4 (Instantiate Adequacy Across All 16 Examples)**: **Pending**
+- **Foundation (Fixes #1–#17 & Core Rebuild)**: **100% Complete (`166 / 166` targets built cleanly under `lake build`, `0 sorry`s in core library, all 16 example `BorrowChecks` proofs verified)**.
+- **All Active Subagents Running on `Gemini Pro Next` (`Model: "pro"`)**: `9aba417a` (Stage 1), `09136530` (Stage 2), `c73f93b0` (Stage 3).
+- **Stage 1 (`RvalEdgeCaseHyp` in `LLBCPlusPreservation.lean`, `14,736` lines, `+22` lines — Subagent A3 on `Gemini Pro Next`)**: **5 of 6 theorems proved & standalone-`lean` verified (`0 sorry`s through line `14,714`)**:
+  - Done: `evalOp_pair_preserves`, `matchBranch_preserves`, `copy_preserves`, `mutBorrow_preserves`, and `reservedBorrow_preserves` (`reservedBorrow_preserves_holds`).
+  - In progress: Subagent A3 (`9aba417a`) has added the signature of `sharedBorrow_preserves_holds` and is proving `Val.ImmValRel.canTakeImmBor` and the `.imm`-resolved `SharedLoanStep` lifting helpers across `StateRel`.
+- **Stage 2 (`ReorgEdgeCaseHyp` in `ReorgPreservation.lean`, `11,197` lines, `+146` lines — Subagent B2 on `Gemini Pro Next`)**: **2 of 8 theorems complete (`Reorg.activateReserved_edge_holds` + `Reorg.endAbstraction_toSymbolic_in_abs` standalone-`lean` verified)**:
+  - Done: `UniqueSym` & `substLoan` toolkit, `MoveValueRel`/`FreshMutLoanRel`/`BorrowMutTagRel` pullbacks, `endAbstraction_toSymbolic_in_abs`, and `Reorg.activateReserved_edge_holds`.
+  - In progress: Subagent B2 (`09136530`) killed its child `flash` helpers as instructed, scaffolded the 22-constructor step proofs for `endSharedLoan_not_insideAbs_edge_step`, `expandPair_edge_step`, and `endMutBorrow_edge_step` (`+146` lines), verified the `abs_only` cases for `endSharedLoan_not_insideAbs`, and is now filling in the `insideAbs = true` and single-hole cases.
+- **Stage 3 (`SimPreservationHyp` in `CallFraming.lean`, `9,447` lines — Subagent C2 on `Gemini Pro Next`)**: **2 of 3 theorems + ALL `ExtBorrowInv` forward preservation (`ExtBorrowInv.of_symEvalStmt`) standalone-`lean` verified (`0 sorry`s through line `9,447`)**:
+  - Done: `ifSymbolic_preserves`, `matchSymbolic_preserves`, `EvalArgs.to_passArgs_bindVars`, `ExtBorrowInv.of_update_preserve`, `ExtBorrowInv.of_stateRel`, `ExtBorrowInv.of_reorg`, `ExtBorrowInv.of_evalRval`, and `ExtBorrowInv.of_symEvalStmt`.
+  - In progress: Subagent C2 (`c73f93b0`) has drafted `CallFrameSubst`, `frame_applySubst_of_callFrame`, `callSymbolic_preserves`, and `simPreservationHyp_of_edges` in `/tmp/CallFramingSorry.lean`, aligned the theorem signatures against `lean`, and is filling in the inductive `ExtBorrowInv` threading and `callSymbolic_preserves` body.
+- **Pre-Cleanup & Hypothesis Deletion (Fixes #18–#19 + deleting all 3 `Hyp` structures)**: **Pending** (runs immediately once Stages 1–3 finish).
+- **Stage 4 (Instantiate Adequacy Across All 16 Examples)**: **Pending**.
 
 ---
 
@@ -42,7 +29,7 @@
 - [x] **Blocker 2 (`canEnd`)**: Removed `canEnd : Bool` from `RegionAbs` and all downstream definitions and proofs.
 - [x] **Blocker 3 (`InitSym`)**: Internalized `InitSym` into `WellTypedInput` with parameterless inversion helpers (`WellTypedInput.initState`).
 - [x] **Blocker 1 — Chunk 1 (Concreteness & Symbolic Operators)**: Threaded `(hΩ_l : Ω_l.isConcrete)` through `LLBCPlusPreservation.lean` and `CallFraming.lean`; proved and removed `unOpNegSym_preserves`, `unOpNotSym_preserves`, `binOpArithSym_preserves`, and `binOpCmpSym_preserves` from `RvalEdgeCaseHyp`.
-- [x] **Fixes #1–#16 (`AI/found_fixes.md`)**: Implemented across `Syntax`, `Holes`, `Refinement`, `Semantics`, `Simulation`, `HoleLemmas`, `Translation`, and `Join` (`0 sorry`s).
+- [x] **Fixes #1–#17 (`AI/found_fixes.md`)**: Implemented Fixes #1–#16 across `Syntax`, `Holes`, `Refinement`, `Semantics`, `Simulation`, `HoleLemmas`, `Translation`, and `Join` (`0 sorry`s), plus Fix #17 (`State.UniqueSym`) in `ReorgPreservation.lean`.
 
 ---
 
@@ -51,16 +38,13 @@
 ### Stage 1: Eliminate `RvalEdgeCaseHyp` in `LLBCPlusPreservation.lean` (Appendix C, Lemma C.1)
 
 - [x] **`evalOp_pair_preserves`**: Proved via fresh variable bindings `y₀, y₁` and `StateRel.double_swap` (Fix #1).
-- [x] **`matchBranch_preserves`** *(proved pre-rebuild; adapting to `splitSharedLoan` & `SharedReborrowVal`)*:
-  - Establish `State.ImmStepRel R Ω_l Ω_r` for every single-step `StateRel` constructor and apply `ReadPlace.matchBranch_of_immStepRel`.
-- [x] **`copy_preserves`** *(proved pre-rebuild; adapting to `splitSharedLoan` & `SharedReborrowVal`)*:
-  - Combine `ResolvePlace.of_immStepRel` with `CopyVal` lifting along `Val.ImmValRel R` (using concreteness of `Ω_l` when `CopyVal.sym` copies a symbolic value in `Ω_r`).
-- [x] **`mutBorrow_preserves`** *(proved pre-rebuild; adapting to `splitSharedLoan` & `SharedReborrowVal`)*:
-  - Allocate a fresh loan `ℓ_l` in `Ω_l`, update `h` with `.loanMut ℓ_l τ`, and establish `ValStateRel (.borrowMut ℓ_l v_l) Ω'_l (.borrowMut ℓ_r v_r) Ω'_r` by induction on `StateRel Ω_l Ω_r`.
-- [ ] **`sharedBorrow_preserves`**:
+- [x] **`matchBranch_preserves`**: **Proved & standalone-`lean` verified (`0 sorry`s)** — established `State.ImmStepRel` across all 20 single-step `StateRel` constructors (including `splitSharedLoan` and `SharedReborrowVal`) and proved `matchBranch_preserves_holds`.
+- [x] **`copy_preserves`**: **Proved & standalone-`lean` verified (`0 sorry`s)** — combined `ResolvePlace.of_immStepRel` with `CopyVal.exists_of_immValRel_fresh` and `StateRel.substLoan` loan-ID alignment across all 20 `StateRel` constructors (`copy_preserves_holds`).
+- [x] **`mutBorrow_preserves`**: **Proved & standalone-`lean` verified (`0 sorry`s)** — factored through `StateRel.swapVarHole` with pure-literal dummy value `τ.dummyVal` followed by `StateRel.wrap_var_borrowMutHole` and `StateRel.substLoan` across all 20 `StateRel` constructors (`mutBorrow_preserves_holds`).
+- [x] **Shared/reserved borrow invariant infrastructure ("Part 4A")**: **Proved & standalone-`lean` verified (`0 sorry`s)** — `State.AllUniqueAbs`, `State.AnyValTree`, `StateRel.preserves_noMixedLoans` across all 22 constructors, and `StateRel.reborrowSharedLoan_freshLoan_of_noMixedLoans`.
+- [ ] **`sharedBorrow_preserves` ("Part 4B")**:
   - Lift `ResolvePlace .imm p h_r` and `SharedLoanStep` across each single-step `StateRel` constructor (using `StateRel.freshSharedLoan`, `StateRel.splitSharedLoan`, and `StateRel.freshSharedBorrow` where needed).
-- [ ] **`reservedBorrow_preserves`**:
-  - Lift `.mut`-resolved hole `h` and `SharedLoanStep` across `StateRel Ω_l Ω_r` and establish `ValStateRel (.borrowRes ℓ_l) Ω'_l (.borrowRes ℓ_r) Ω'_r`.
+- [x] **`reservedBorrow_preserves` ("Part 4B")**: **Proved & standalone-`lean` verified (`0 sorry`s)** — `reservedBorrow_aux` and `reservedBorrow_preserves_holds` (`lines 12529–14713`) verified across all 22 `StateRel` constructors.
 - [ ] **Cleanup**:
   - Delete `structure RvalEdgeCaseHyp` from `LLBCPlusPreservation.lean` and remove `(hhyp : RvalEdgeCaseHyp)` / `(hrval : RvalEdgeCaseHyp)` from `LLBCPlusPreservation.lean` and `CallFraming.lean`.
 
@@ -70,19 +54,18 @@
 
 *(Note: Does **not** assume `Ω_l.isConcrete`, as `StateRel.trans` inducts over hybrid intermediate states `Ω_mid`.)*
 
-- [x] **`expandPair_edge`** *(proved pre-rebuild; adapting to updated constructors)*:
+- [x] **Shared pullback & loan-substitution infrastructure ("Block 1" & "Subsection 7")**: **Proved & standalone-`lean` verified (`0 sorry`s)** — `State.UniqueSym`, `StateRel.substLoan` commutativity, `MoveValueRel.step_pullback`, and `FreshMutLoanRel.step_pullback`.
+- [ ] **`expandPair_edge`** *(Batch 1 / "Milestone B-1")*:
   - Induct on `StateRel Ω_l Ω_r` using single-hole `Ω_r.update h (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)) = some Ω'_r`.
-- [x] **`endAbstraction_toSymbolic_in_abs`** *(proved pre-rebuild; adapting to updated constructors)*:
-  - Commute `ReleaseAbsVals` across `.toSymbolic` inside `A` (`ReleaseAbsValsMin.pullback_update`).
-- [ ] **`endAbstraction_toAbs_mem` & `endAbstraction_edge`**:
+- [x] **`endAbstraction_toSymbolic_in_abs`**: **Proved & verified** — commutes `ReleaseAbsVals` across `.toSymbolic` inside `A` (`ReleaseAbsValsMin.pullback_update`).
+- [ ] **`endAbstraction_toAbs_mem` & `endAbstraction_edge`** *(Batch 2 / "Milestone B-2")*:
   - Handle `A ∈ As` created by `StateRel.toAbs` by decomposing the source anonymous value `v` on `Ω_l`, and induct over `StateRel` for remaining constructors (`trans`, `mergeAbs`, `reborrowSharedLoan`, `reborrowSharedBorrow`, `splitSharedLoan`, `substLoan`, and disjoint single-hole updates).
-- [ ] **`endSharedLoan_not_insideAbs_edge` & `endSharedLoan_insideAbs_edge`**:
+- [ ] **`endSharedLoan_not_insideAbs_edge`** *(Batch 1 / "Milestone B-1")* & **`endSharedLoan_insideAbs_edge`** *(Batch 2 / "Milestone B-2")*:
   - Induct on `StateRel Ω_l Ω_r`; handle cancellation when `ℓ` was created by `freshSharedLoan` / `reborrowSharedLoan` / `splitSharedLoan` (`Reorg.none` on `Ω_l`) and commute disjoint steps otherwise.
-- [ ] **`endSharedReservedBorrow_edge`**:
+- [ ] **`endSharedReservedBorrow_edge`** *(Batch 2 / "Milestone B-2")*:
   - Induct on `StateRel Ω_l Ω_r`; handle `reborrowSharedLoan`, `reborrowSharedBorrow`, `splitSharedLoan`, abstraction steps (`absEndDupSharedBorrow` backed by `loan^s ℓ`), and single-hole steps.
-- [ ] **`activateReserved_edge`**:
-  - Induct on `StateRel Ω_l Ω_r`; since `h_loan` and `h_borrow` are outside abstractions (`insideAbs = false`) and `Ω₂_r.FreshLoan ℓ` ensures no other borrows/loans of `ℓ` exist, `ℓ` commutes cleanly across every `StateRel` constructor.
-- [ ] **`endMutBorrow_edge`**:
+- [x] **`activateReserved_edge`** *(Batch 1 / "Milestone B-1")*: **Proved & standalone-`lean` verified (`0 sorry`s)** — `activateReserved_edge_step` and `Reorg.activateReserved_edge_holds` verified across all 22 `StateRel` constructors (`lines 5000–11051`).
+- [ ] **`endMutBorrow_edge`** *(Batch 1 / "Milestone B-1")*:
   - Induct on `StateRel Ω_l Ω_r`; handle cancellation with `freshMutLoan` and `reborrowMutBorrow`, and handle `h_loan.insideAbs = true` (`v.hasPlainTy τ = true`).
 - [ ] **Cleanup**:
   - Delete `structure ReorgEdgeCaseHyp` and remove `(hhyp : ReorgEdgeCaseHyp)` / `(hreorg : ReorgEdgeCaseHyp)` from `ReorgPreservation.lean`, `LLBCPlusPreservation.lean`, and `CallFraming.lean`.
@@ -91,13 +74,13 @@
 
 ### Stage 3: Eliminate `SimPreservationHyp` in `CallFraming.lean` & `Adequacy.lean` (Appendix D, Lemmas D.5–D.7)
 
-- [x] **`ifSymbolic_preserves`** *(proved pre-rebuild; adapting to updated constructors)*:
-  - Evaluate `op` on concrete `Ω_l` via `EvalOp.preserves_rel`, end any outer shared loans on `v_l` via `ReorgStar`, invert `v_l` to `.lit (.bool b)` using `Ω_l.isConcrete`, and apply `StateRel.of_substSym_bool` via `UnsharedSymUnique`.
-- [ ] **`matchSymbolic_preserves` (via `SymCoarsen` Factorization)**:
-  - Factor `StateRel Ω_l Ω_r` from concrete (`isSymFree`) `Ω_l` into `StateRel Ω_l Ω_mid` (`Ω_mid.isSymFree`) followed by `SymCoarsen Ω_mid Ω_r` (replacing pairwise disjoint plain subtrees by pairwise distinct fresh symbols).
-  - Derive `GlobalSymUnique Ω_r` directly from `SymCoarsen Ω_mid Ω_r`, invert the symbol-free sum subtree in `Ω_mid` to `.left` or `.right`, refine the coarsening by `.sym σ₀ τ₀` / `.sym σ₁ τ₁`, and pull back `MatchBranch` across `Ω_l ≤ Ω_mid` via `matchBranch_preserves`.
+- [x] **`ifSymbolic_preserves`**: **Proved & standalone-`lean` verified (`0 sorry`s)** — evaluates `op` on concrete `Ω_l` via `EvalOp.preserves_rel`, inverts `v_l` to `.lit (.bool b)` using `Ω_l.isConcrete`, and applies `StateRel.of_substSym_bool` via `UnsharedSymUnique`.
+- [x] **`matchSymbolic_preserves` (via `StateCoarsen` Factorization)**: **Proved & standalone-`lean` verified (`0 sorry`s)** — factors `StateRel Ω_l Ω_r` from concrete `Ω_l` into `StateRel Ω_l Ω_mid` (`Ω_mid` symbol-free) followed by `StateCoarsen Ω_mid Ω_r`, derives `GlobalSymUnique Ω_r`, inverts the symbol-free sum subtree in `Ω_mid` to `.left`/`.right`, reconstructs `StateRel Ω_mid (Ω_r.substSym ...)` via `StateRel.of_stateCoarsen`, and pulls back `MatchBranch` across `Ω_l ≤ Ω_mid`.
 - [ ] **`callSymbolic_preserves`**:
-  - Frame caller state `Ω_l` with callee symbolic input state using `frame_body_params`, invoke the induction hypothesis at fuel `k` on `(fd.shiftVars _).body` via `BorrowChecks prog fd`, instantiate symbolic values via `SymEvalStmt.frame_applySubst_of_avoids`, and merge callee abstractions into `InstSig` abstractions `As` via `ReborrowExtSpec.mergeAndClearToSig`.
+  - [x] **Sub-step 1 ("Chunk 1")**: **Proved & standalone-`lean` verified** — `CopyVal.lift_stateCoarsen`, `EvalArgs.to_passArgs_bindVars`, `InitVars.of_bindBotVars` (concrete argument/local-variable bridging).
+  - [x] **Sub-step 2a ("Chunk 2A")**: **Proved & standalone-`lean` verified** — `Val.closedUnder`, `State.ClosedFor`, `ExtBorrowInv`, and hole-update closure `ExtBorrowInv.of_update_preserve` (tracking external borrows in `As_reb`).
+  - [x] **Sub-step 2b ("Chunk 2B")**: **Proved & standalone-`lean` verified (`0 sorry`s)** — Forward preservation of `ExtBorrowInv` across `StateRel` (`of_stateRel`), `Reorg` (`of_reorg`), `EvalOp` (`of_evalOp_closed`), `EvalRval` (`of_evalRval`), and `SymEvalStmt` (`of_symEvalStmt`, `lines 6689–9122`).
+  - [ ] **Sub-step 2c & 3 ("Chunk 2C & Chunk 3")**: `CallFrameSubst` substitution framing under `ExtBorrowInv` + assemble `callSymbolic_preserves` and `simPreservationHyp_of_edges`.
 - [ ] **Cleanup**:
   - Delete `structure SimPreservationHyp` from `CallFraming.lean`, make `forward_simulation_llbcSharp_to_llbcPlus` and `ProgAdequate` completely unconditional, and update `Adequacy.lean` and `Examples/Utils.lean`.
 
