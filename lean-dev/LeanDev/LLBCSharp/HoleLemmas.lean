@@ -1545,40 +1545,44 @@ theorem Val.containsSym_false_of_maxSym_lt {v : Val} {σ₀ : SymId}
     simp only [Val.maxSym, Nat.max_lt] at h
     simp [Val.containsSym, ih₀ h.1, ih₁ h.2]
 
-private def listValMaxSym : List Val → Nat
-  | [] => 0
-  | v :: vs => max v.maxSym (listValMaxSym vs)
+theorem Val.le_maxSym_of_containsSym {v : Val} {σ : SymId}
+    (h : v.containsSym σ = Bool.true) :
+    σ ≤ v.maxSym := by
+  cases hle : Nat.decLe σ v.maxSym with
+  | isTrue hle' => exact hle'
+  | isFalse hgt =>
+    have hlt : v.maxSym < σ := Nat.lt_of_not_le hgt
+    rw [Val.containsSym_false_of_maxSym_lt hlt] at h
+    contradiction
 
-private theorem maxSym_le_listValMaxSym {vs : List Val} {v : Val} (hmem : v ∈ vs) :
-    v.maxSym ≤ listValMaxSym vs := by
+/-- Maximum symbolic ID occurring anywhere in `Ω` (or `0` if none). -/
+def State.maxSym (Ω : State) : Nat :=
+  max
+    ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun kv acc => max kv.2.maxSym acc) 0)
+    (Ω.abs.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxSym acc') 0) acc) 0)
+
+theorem foldr_val_maxSym_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
+    v.maxSym ≤ vs.foldr (fun v acc => max v.maxSym acc) 0 := by
   induction vs with
-  | nil => nomatch hmem
+  | nil => nomatch hv
   | cons hd tl ih =>
-    rcases List.mem_cons.mp hmem with rfl | htl
+    rcases List.mem_cons.mp hv with rfl | htl
     · exact Nat.le_max_left _ _
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-private def listAbsMaxSym : List RegionAbs → Nat
-  | [] => 0
-  | A :: As => max (listValMaxSym A.vals) (listAbsMaxSym As)
-
-private theorem maxSym_le_listAbsMaxSym {As : List RegionAbs} {A : RegionAbs} {v : Val}
+theorem foldr_abs_maxSym_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
     (hA : A ∈ As) (hv : v ∈ A.vals) :
-    v.maxSym ≤ listAbsMaxSym As := by
+    v.maxSym ≤ As.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxSym acc') 0) acc) 0 := by
   induction As with
   | nil => nomatch hA
   | cons hd tl ih =>
     rcases List.mem_cons.mp hA with rfl | htl
-    · exact Nat.le_trans (maxSym_le_listValMaxSym hv) (Nat.le_max_left _ _)
+    · exact Nat.le_trans (foldr_val_maxSym_le hv) (Nat.le_max_left _ _)
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-private def listEnvMaxSym : List (Ident × Val) → Nat
-  | [] => 0
-  | (_, v) :: xs => max v.maxSym (listEnvMaxSym xs)
-
-private theorem maxSym_le_listEnvMaxSym {xs : List (Ident × Val)} {id : Ident} {v : Val}
+theorem foldr_env_maxSym_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
     (hmem : (id, v) ∈ xs) :
-    v.maxSym ≤ listEnvMaxSym xs := by
+    v.maxSym ≤ xs.foldr (fun kv acc => max kv.2.maxSym acc) 0 := by
   induction xs with
   | nil => nomatch hmem
   | cons hd tl ih =>
@@ -1586,25 +1590,29 @@ private theorem maxSym_le_listEnvMaxSym {xs : List (Ident × Val)} {id : Ident} 
     · exact Nat.le_max_left _ _
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-/-- For any `bound : Nat`, there exists a symbolic ID `σ > bound` that is fresh in `Ω`. -/
-theorem State.exists_fresh_sym_gt (Ω : State) (bound : Nat) :
-    ∃ σ : SymId, bound < σ ∧ Ω.FreshSym σ := by
-  let xs := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
-  let σ : SymId := max bound (max (listEnvMaxSym xs) (listAbsMaxSym Ω.abs)) + 1
-  refine ⟨σ, by omega, ?_⟩
-  rintro (⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩)
-  · have hmem : (id, v) ∈ xs :=
+theorem State.le_maxSym_of_containsSym {Ω : State} {σ : SymId}
+    (h : Ω.containsSym σ) :
+    σ ≤ Ω.maxSym := by
+  rcases h with ⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩
+  · have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
       (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hlook
-    have hle := maxSym_le_listEnvMaxSym hmem
-    have hlt : v.maxSym < σ := by omega
-    rw [Val.containsSym_false_of_maxSym_lt hlt] at hcon
-    contradiction
+    exact Nat.le_trans (Val.le_maxSym_of_containsSym hcon)
+      (Nat.le_trans (foldr_env_maxSym_le hmem) (Nat.le_max_left _ _))
   · simp only [RegionAbs.containsSym, List.any_eq_true] at hcon
     obtain ⟨v, hv, hcon_v⟩ := hcon
-    have hle := maxSym_le_listAbsMaxSym hA hv
-    have hlt : v.maxSym < σ := by omega
-    rw [Val.containsSym_false_of_maxSym_lt hlt] at hcon_v
-    contradiction
+    exact Nat.le_trans (Val.le_maxSym_of_containsSym hcon_v)
+      (Nat.le_trans (foldr_abs_maxSym_le hA hv) (Nat.le_max_right _ _))
+
+theorem State.freshSym_of_maxSym_lt {Ω : State} {σ : SymId}
+    (h : Ω.maxSym < σ) :
+    Ω.FreshSym σ := by
+  intro hcon
+  exact Nat.not_lt_of_ge (State.le_maxSym_of_containsSym hcon) h
+
+/-- For any `bound : Nat`, there exists a symbolic ID `σ > bound` that is fresh in `Ω`. -/
+theorem State.exists_fresh_sym_gt (Ω : State) (bound : Nat) :
+    ∃ σ : SymId, bound < σ ∧ Ω.FreshSym σ :=
+  ⟨max bound Ω.maxSym + 1, by omega, State.freshSym_of_maxSym_lt (by omega)⟩
 
 private def listAbsMaxId : List RegionAbs → Nat
   | [] => 0

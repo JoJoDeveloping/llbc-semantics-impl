@@ -1237,10 +1237,11 @@ theorem StepEvalStmt.preserves_rel
     (hhyp : RvalEdgeCaseHyp) (hreorg : ReorgEdgeCaseHyp)
     {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {s : Stmt} {res_r : StepResult}
     (hΩ_l : Ω_l.isConcrete)
+    (hΩ_wf : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (heval : StepEvalStmt .llbcPlus prog n Ω_r s res_r) :
     ∃ res_l, StepEvalStmt .llbcPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r :=
-  StepEvalStmt.preserves_rel_of_reorg hhyp (Reorg.preserves_rel hreorg) hΩ_l hrel heval
+  StepEvalStmt.preserves_rel_of_reorg hhyp (Reorg.preserves_rel hreorg) hΩ_l hΩ_wf hrel heval
 
 /-- **Divergence Preservation (`Diverges.preserves_rel`, Appendix C of arXiv:2404.02680)**:
     If `StateRel Ω_l Ω_r` and `s` diverges from `Ω_r` in `LLBC+`, then `s` diverges from `Ω_l` in `LLBC+`. -/
@@ -1248,11 +1249,12 @@ theorem Diverges.preserves_rel
     (hhyp : RvalEdgeCaseHyp) (hreorg : ReorgEdgeCaseHyp)
     {prog : Prog} {Ω_l Ω_r : State} {s : Stmt}
     (hΩ_l : Ω_l.isConcrete)
+    (hΩ_wf : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hdiv : Diverges .llbcPlus prog Ω_r s) :
     Diverges .llbcPlus prog Ω_l s := by
   intro n
-  obtain ⟨res_l, heval_l, hres_rel⟩ := StepEvalStmt.preserves_rel hhyp hreorg hΩ_l hrel (hdiv n)
+  obtain ⟨res_l, heval_l, hres_rel⟩ := StepEvalStmt.preserves_rel hhyp hreorg hΩ_l hΩ_wf hrel (hdiv n)
   cases hres_rel with
   | div => exact heval_l
 
@@ -1344,6 +1346,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
   /-- `Reorg` preservation (Lemma D.4): reorganizing `Ω_r` in `LLBC#` simulates by `ReorgStar .llbcPlus` from `Ω_l`. -/
   reorg_preserves :
     ∀ {Ω_l Ω_r Ω₁_r : State},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       Reorg .llbcSharp Ω_r Ω₁_r →
       ∃ Ω₁_l, ReorgStar .llbcPlus Ω_l Ω₁_l ∧ StateRel Ω₁_l Ω₁_r
@@ -1351,6 +1354,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
   /-- Concrete `ifTrue` condition preservation. -/
   ifTrue_preserves :
     ∀ {Ω_l Ω_r Ω'_r : State} {op : Operand},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       EvalOp .llbcSharp Ω_r op .true Ω'_r →
       ∃ Ω₁_l Ω'_l,
@@ -1361,6 +1365,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
   /-- Concrete `ifFalse` condition preservation. -/
   ifFalse_preserves :
     ∀ {Ω_l Ω_r Ω'_r : State} {op : Operand},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       EvalOp .llbcSharp Ω_r op .false Ω'_r →
       ∃ Ω₁_l Ω'_l,
@@ -1372,6 +1377,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
   ifSymbolic_preserves :
     ∀ {Ω_l Ω_r Ω'_r : State} {op : Operand} {v : Val} {σ : SymId},
       Ω_l.isConcrete →
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       EvalOp .llbcSharp Ω_r op v Ω'_r →
       v.stripLoans = .sym σ .bool →
@@ -1383,6 +1389,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
   /-- Concrete `matchSum` place-read preservation. -/
   matchSum_preserves :
     ∀ {Ω_l Ω_r : State} {p : Place} {s₀ s₁ s : Stmt} {v_r : Val},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       ReadPlace Ω_r .imm p v_r →
       MatchBranch v_r s₀ s₁ s →
@@ -1396,6 +1403,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
   matchSymbolic_preserves :
     ∀ {Ω_l Ω_r : State} {p : Place} {v_r : Val} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {s₀ s₁ : Stmt},
       Ω_l.isConcrete →
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       ReadPlace Ω_r .imm p v_r →
       v_r.stripLoans = .sym σ (.sum τ₀ τ₁) →
@@ -1410,6 +1418,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
   /-- `output` preservation. -/
   output_preserves :
     ∀ {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       ReadPlace Ω_r .imm p v_r →
       CopyVal .llbcSharp Ω_r v_r v'_r →
@@ -1423,6 +1432,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
   assign_preserves :
     ∀ {Ω_l Ω_r Ω'_r Ω''_r : State} {p : Place} {rv : Rval} {h_r : Hole} {v_r v_p_r : Val} {u_r : Unnamed},
       Ω_l.isConcrete →
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       EvalRval .llbcSharp Ω_r rv v_r Ω'_r →
       ResolvePlace Ω'_r .mut p h_r →
@@ -1455,10 +1465,12 @@ structure SimPreservationHyp (prog : Prog) : Prop where
       BorrowChecks prog fd →
       (∀ {Ω_body_l Ω_body_r : State} {s_body : Stmt} {S_body : List (Outcome × State)},
         Ω_body_l.isConcrete →
+        Ω_body_l.WF →
         StateRel Ω_body_l Ω_body_r →
         SymEvalStmt prog Ω_body_r s_body S_body →
         SimStepOutcome prog k Ω_body_l s_body S_body) →
       Ω_l.isConcrete →
+      Ω_l.WF →
       StateRel Ω_l Ω₀_r →
       prog.findFun? fnName = some fd →
       EvalArgs .llbcSharp Ω₀_r args argVals Ω_n →
@@ -1485,6 +1497,7 @@ theorem SimPreservationHyp.of_symbolic {prog : Prog}
     (hifSym :
       ∀ {Ω_l Ω_r Ω'_r : State} {op : Operand} {v : Val} {σ : SymId},
         Ω_l.isConcrete →
+        Ω_l.WF →
         StateRel Ω_l Ω_r →
         EvalOp .llbcSharp Ω_r op v Ω'_r →
         v.stripLoans = .sym σ .bool →
@@ -1495,6 +1508,7 @@ theorem SimPreservationHyp.of_symbolic {prog : Prog}
     (hmatchSym :
       ∀ {Ω_l Ω_r : State} {p : Place} {v_r : Val} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {s₀ s₁ : Stmt},
         Ω_l.isConcrete →
+        Ω_l.WF →
         StateRel Ω_l Ω_r →
         ReadPlace Ω_r .imm p v_r →
         v_r.stripLoans = .sym σ (.sum τ₀ τ₁) →
@@ -1512,10 +1526,12 @@ theorem SimPreservationHyp.of_symbolic {prog : Prog}
         BorrowChecks prog fd →
         (∀ {Ω_body_l Ω_body_r : State} {s_body : Stmt} {S_body : List (Outcome × State)},
           Ω_body_l.isConcrete →
+          Ω_body_l.WF →
           StateRel Ω_body_l Ω_body_r →
           SymEvalStmt prog Ω_body_r s_body S_body →
           SimStepOutcome prog k Ω_body_l s_body S_body) →
         Ω_l.isConcrete →
+        Ω_l.WF →
         StateRel Ω_l Ω₀_r →
         prog.findFun? fnName = some fd →
         EvalArgs .llbcSharp Ω₀_r args argVals Ω_n →
@@ -1530,31 +1546,31 @@ theorem SimPreservationHyp.of_symbolic {prog : Prog}
         v_out.sizeof = dest.ty.sizeof →
         SimStepOutcome prog (k + 1) Ω_l (.call dest fnName args) [(.unit, Ω'_r.set (.unnamed u) v_p)]) :
     SimPreservationHyp prog where
-  reorg_preserves := fun hrel hreorg_r => by
-    obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hreorg hrel hreorg_r.to_llbcPlus
+  reorg_preserves := fun {Ω_l Ω_r _} hΩ_wf hrel hreorg_r => by
+    obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hreorg hΩ_wf hrel hreorg_r.to_llbcPlus
     exact ⟨Ω₁_l, .step hreorg_l (.refl Ω₁_l), hrel₁⟩
-  ifTrue_preserves := fun {Ω_l _ _ _} hrel hcond => by
+  ifTrue_preserves := fun {Ω_l _ _ _} hΩ_wf hrel hcond => by
     obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ :=
-      EvalOp.preserves_rel hrval hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
+      EvalOp.preserves_rel hrval hΩ_wf hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨Ω_l, Ω'_l, .refl Ω_l, hcond_l, hrel'⟩
-  ifFalse_preserves := fun {Ω_l _ _ _} hrel hcond => by
+  ifFalse_preserves := fun {Ω_l _ _ _} hΩ_wf hrel hcond => by
     obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ :=
-      EvalOp.preserves_rel hrval hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
+      EvalOp.preserves_rel hrval hΩ_wf hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨Ω_l, Ω'_l, .refl Ω_l, hcond_l, hrel'⟩
   ifSymbolic_preserves := hifSym
-  matchSum_preserves := fun {Ω_l _ _ _ _ _ _} hrel hread hbranch => by
-    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hrval hrel hread hbranch
+  matchSum_preserves := fun {Ω_l _ _ _ _ _ _} hΩ_wf hrel hread hbranch => by
+    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hrval hΩ_wf hrel hread hbranch
     exact ⟨Ω_l, v_l, .refl Ω_l, hread_l, hbranch_l, hrel⟩
   matchSymbolic_preserves := hmatchSym
-  output_preserves := fun {Ω_l _ _ _ _} hrel hread hcopy => by
+  output_preserves := fun {Ω_l _ _ _ _} hΩ_wf hrel hread hcopy => by
     obtain ⟨v_l, v'_l, hread_l, hcopy_l, _⟩ :=
-      ReadPlace.copy_preserves_rel hrval hrel hread (CopyVal.llbcPlus_iff_llbcSharp.mpr hcopy)
+      ReadPlace.copy_preserves_rel hrval hΩ_wf hrel hread (CopyVal.llbcPlus_iff_llbcSharp.mpr hcopy)
     exact ⟨Ω_l, v_l, v'_l, .refl Ω_l, hread_l, hcopy_l, hrel⟩
-  assign_preserves := fun {Ω_l _ _ _ _ _ _ _ _ _} hΩ_l hrel hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v => by
+  assign_preserves := fun {Ω_l _ _ _ _ _ _ _ _ _} hΩ_l hΩ_wf hrel hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v => by
     obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ :=
-      EvalRval.preserves_rel hrval hΩ_l hrel (EvalRval.llbcPlus_iff_llbcSharp.mpr hrv)
+      EvalRval.preserves_rel hrval hΩ_l hΩ_wf hrel (EvalRval.llbcPlus_iff_llbcSharp.mpr hrv)
     have hwrite_r : AssignWrite _ _ _ _ :=
       ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
     obtain ⟨_, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel_out⟩ :=
@@ -2651,6 +2667,7 @@ private theorem EvalOp.eq_sym_and_freshSym_of_stripLoans_sym {m : SymMode} {Ω �
 private theorem ifSymbolic_preserves (hrval : RvalEdgeCaseHyp)
     {Ω_l Ω_r Ω'_r : State} {op : Operand} {v : Val} {σ : SymId}
     (hΩ_l : Ω_l.isConcrete)
+    (hΩ_wf : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (heval : EvalOp .llbcSharp Ω_r op v Ω'_r)
     (hsym : v.stripLoans = .sym σ .bool) :
@@ -2662,7 +2679,7 @@ private theorem ifSymbolic_preserves (hrval : RvalEdgeCaseHyp)
     UnsharedSymUnique.of_stateRel hrel (UnsharedSymUnique.of_isConcrete hΩ_l)
   obtain ⟨rfl, hfresh'_r⟩ := heval.eq_sym_and_freshSym_of_stripLoans_sym hu_r hsym
   obtain ⟨v_l, Ω'_l, heval_l, hval_rel⟩ :=
-    EvalOp.preserves_rel hrval hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr heval)
+    EvalOp.preserves_rel hrval hΩ_wf hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr heval)
   have hv_conc : v_l.isConcrete = Bool.true :=
     (EvalOp.to_llbc_of_isConcrete hΩ_l heval_l).1
   obtain ⟨b, rfl, hrel'⟩ := ValStateRel.bool_inv_of_sym_bool_of_isConcrete hval_rel hv_conc
@@ -2677,56 +2694,11 @@ private theorem ifSymbolic_preserves (hrval : RvalEdgeCaseHyp)
 
 /-! ### 5B. Proof of `matchSymbolic_preserves` -/
 
-private def State.AllUniqueAbs (Ω : State) : Prop :=
-  ∀ a : AbsId, Ω.UniqueAbsAt a
-
-private theorem State.AllUniqueAbs.uniqueAbsIn {Ω : State} (hu : Ω.AllUniqueAbs) (h : Hole) :
-    h.UniqueAbsIn Ω := by
-  unfold Hole.UniqueAbsIn
-  cases h.absId? with
-  | none => trivial
-  | some a => exact hu a
-
-private theorem State.AllUniqueAbs.of_isConcrete {Ω : State} (hΩ : Ω.isConcrete) :
-    Ω.AllUniqueAbs :=
-  fun a => State.uniqueAbsAt_of_abs_nil hΩ.1 a
-
-private theorem State.AllUniqueAbs.pushAbs {Ω : State} {A : RegionAbs}
-    (hu : Ω.AllUniqueAbs) (hfresh : Ω.FreshAbsId A.absId) :
-    (Ω.pushAbs A).AllUniqueAbs := by
-  intro a
-  by_cases hEq : A.absId = a
-  · subst hEq; exact State.UniqueAbsAt.pushAbs_of_freshAbsId hfresh
-  · exact (hu a).pushAbs_of_ne hEq
-
-private theorem State.AllUniqueAbs.pushAbsList {Ω : State} {As : List RegionAbs}
-    (hu : Ω.AllUniqueAbs)
-    (hnodup : (As.map RegionAbs.absId).Nodup)
-    (hfresh : ∀ A ∈ As, Ω.FreshAbsId A.absId) :
-    (Ω.pushAbsList As).AllUniqueAbs := by
-  induction As generalizing Ω with
-  | nil =>
-    have heq : Ω.pushAbsList [] = Ω := by cases Ω; simp [State.pushAbsList]
-    rwa [heq]
-  | cons A tl ih =>
-    rcases List.nodup_cons.mp hnodup with ⟨hnotMem, hnodup_tl⟩
-    have hu₁ : (Ω.pushAbs A).AllUniqueAbs :=
-      hu.pushAbs (hfresh A List.mem_cons_self)
-    have hfresh_tl : ∀ B ∈ tl, (Ω.pushAbs A).FreshAbsId B.absId := by
-      intro B hB ⟨C, hC, hEq⟩
-      simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hC
-      rcases hC with hC_old | rfl
-      · exact hfresh B (List.mem_cons_of_mem _ hB) ⟨C, hC_old, hEq⟩
-      · exact hnotMem (hEq ▸ List.mem_map_of_mem hB)
-    have hpush_eq : Ω.pushAbsList (A :: tl) = (Ω.pushAbs A).pushAbsList tl := by
-      cases Ω; simp [State.pushAbsList, State.pushAbs, List.append_assoc]
-    rw [hpush_eq]
-    exact ih hu₁ hnodup_tl hfresh_tl
-
 private theorem State.AllUniqueAbs.of_update {Ω Ω' : State} {h : Hole} {w : Val}
     (hu : Ω.AllUniqueAbs) (hupd : Ω.update h w = some Ω') :
-    Ω'.AllUniqueAbs :=
-  fun a => (hu a).of_update hupd
+    Ω'.AllUniqueAbs := by
+  unfold State.AllUniqueAbs at hu ⊢
+  rwa [State.abs_map_absId_update hupd]
 
 private theorem RewriteBorrowShr.preserves_allUniqueAbs {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
     (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂) (hu : Ω₁.AllUniqueAbs) :
@@ -2835,74 +2807,14 @@ private theorem State.freshAbsId_of_update {Ω Ω' : State} {h : Hole} {w : Val}
 
 private theorem State.AllUniqueAbs.of_stateRel {Ω_l Ω_r : State}
     (hrel : StateRel Ω_l Ω_r) (hu : Ω_l.AllUniqueAbs) :
-    Ω_r.AllUniqueAbs := by
-  induction hrel with
-  | refl => exact hu
-  | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ hu)
-  | toSymbolic _ _ _ hupd _ _ _ => exact hu.of_update hupd
-  | moveValue _ _ _ _ hupd _ _ =>
-    intro a; exact (hu.of_update hupd a)
-  | @toAbs Ω_a u _ _ _ _ hnodup hfresh =>
-    have hu_er : (Ω_a.erase (.unnamed u)).AllUniqueAbs :=
-      fun a => (State.uniqueAbsAt_erase Ω_a (.unnamed u) a).mpr (hu a)
-    exact hu_er.pushAbsList hnodup (fun A hA => hfresh A hA)
-  | @mergeAbs Ω_a A₀ A₁ _ _ _ _ _ _ _ hfreshAbs _ _ =>
-    have hu₁ : ((Ω_a.removeAbs A₀.absId).removeAbs A₁.absId).AllUniqueAbs :=
-      fun a => ((hu a).removeAbs A₀.absId).removeAbs A₁.absId
-    exact hu₁.pushAbs hfreshAbs
-  | clearAbs _ _ _ =>
-    exact fun a => (hu a).removeAbs _
-  | freshMutLoan _ _ hupd _ _ _ _ =>
-    intro a; exact hu.of_update hupd a
-  | freshSharedLoan _ _ hupd _ _ => exact hu.of_update hupd
-  | reborrowMutBorrow _ _ hupd _ _ _ =>
-    intro a; exact hu.of_update hupd a
-  | freshSharedBorrow _ _ => exact hu
-  | reborrowSharedLoan _ _ _ hfreshAbs hupd _ hrew _ _ _ _ =>
-    have hu₁ := hrew.preserves_allUniqueAbs (hu.of_update hupd)
-    have hf₂ := (hrew.freshAbsId_iff _).mpr (State.freshAbsId_of_update hfreshAbs hupd)
-    exact hu₁.pushAbs hf₂
-  | absEndSharedLoan _ _ _ hupd _ _ => exact hu.of_update hupd
-  | absEndDupSharedBorrow _ _ _ _ =>
-    exact fun a => (State.uniqueAbsAt_updateAbsVals _ _ _ a).mpr (hu a)
-  | reborrowSharedBorrow _ _ _ hfreshAbs hupd hrew _ _ _ =>
-    have hu₁ := hrew.preserves_allUniqueAbs (hu.of_update hupd)
-    have hf₂ := (hrew.freshAbsId_iff _).mpr (State.freshAbsId_of_update hfreshAbs hupd)
-    exact hu₁.pushAbs hf₂
-  | splitSharedLoan _ _ _ hupd _ _ hrew _ =>
-    exact hrew.preserves_allUniqueAbs (hu.of_update hupd)
-  | absClearValue _ _ _ _ =>
-    exact fun a => (State.uniqueAbsAt_updateAbsVals _ _ _ a).mpr (hu a)
-  | absDeconstructPair _ _ _ _ _ =>
-    exact fun a => (State.uniqueAbsAt_updateAbsVals _ _ _ a).mpr (hu a)
-  | absDeconstructSum _ _ _ _ _ =>
-    exact fun a => (State.uniqueAbsAt_updateAbsVals _ _ _ a).mpr (hu a)
-  | anonValue _ _ => exact hu
-  | absPerm _ _ _ =>
-    exact fun a => (State.uniqueAbsAt_updateAbsVals _ _ _ a).mpr (hu a)
-  | @substLoan Ω_a ℓ_new ℓ_old _ _ =>
-    intro a
-    simp only [State.UniqueAbsAt, State.substLoan, List.countP_map]
-    have hfn : ((fun B : RegionAbs => B.absId == a) ∘ RegionAbs.substLoan ℓ_new ℓ_old) =
-        (fun B : RegionAbs => B.absId == a) := rfl
-    rw [hfn]
-    exact hu a
+    Ω_r.AllUniqueAbs :=
+  hrel.preserves_allUniqueAbs hu
 
 private def RegionAbs.totalSymCount (σ : SymId) (A : RegionAbs) : Nat :=
   (A.vals.map (Val.totalSymCount σ)).sum
 
 private def State.absTotalSymCount (Ω : State) (σ : SymId) : Nat :=
   (Ω.abs.map (RegionAbs.totalSymCount σ)).sum
-
-private theorem list_sum_eq_zero_iff {xs : List Nat} :
-    xs.sum = 0 ↔ ∀ x ∈ xs, x = 0 := by
-  induction xs with
-  | nil => simp
-  | cons hd tl ih =>
-    simp only [List.sum_cons, List.mem_cons, forall_eq_or_imp]
-    constructor
-    · intro h; exact ⟨by omega, ih.mp (by omega)⟩
-    · rintro ⟨rfl, htl⟩; simp [ih.mpr htl]
 
 private theorem RegionAbs.containsSym_eq_false_iff_totalSymCount_eq_zero (σ : SymId) (A : RegionAbs) :
     A.containsSym σ = Bool.false ↔ A.totalSymCount σ = 0 := by
@@ -5153,8 +5065,9 @@ private theorem StateRel.of_stateCoarsen_env {Ω_mid Ω' : State}
         | some v_m =>
           obtain ⟨v', h'k, hvc⟩ := hc.get_of_left hmid_k
           have hΩk : Ω k = some v_m := hΩk_mid.trans hmid_k
-          have hu_Ω : Ω.AllUniqueAbs := fun a => by
-            simpa [State.UniqueAbsAt, habs] using hu_mid a
+          have hu_Ω : Ω.AllUniqueAbs := by
+            unfold State.AllUniqueAbs at hu_mid ⊢
+            rwa [habs]
           have hr₁ : StateRel Ω (Ω.set k v') :=
             StateRel.of_valCoarsen_at_hole hvc (h := .id k) hu_Ω hΩk rfl
               (fun σ => by
@@ -5232,17 +5145,8 @@ private theorem State.allUniqueAbs_of_map_absId_eq {Ω₁ Ω₂ : State}
     (hu₂ : Ω₂.AllUniqueAbs)
     (heq : Ω₁.abs.map RegionAbs.absId = Ω₂.abs.map RegionAbs.absId) :
     Ω₁.AllUniqueAbs := by
-  intro a
-  have hcnt : ∀ (xs : List RegionAbs),
-      xs.countP (fun B => B.absId == a) = (xs.map RegionAbs.absId).countP (fun b => b == a) := by
-    intro xs
-    induction xs with
-    | nil => rfl
-    | cons _ _ ih => simp [List.countP_cons, ih]
-  have h₂ := hu₂ a
-  simp only [State.UniqueAbsAt] at h₂ ⊢
-  rw [hcnt Ω₁.abs, heq, ← hcnt Ω₂.abs]
-  exact h₂
+  unfold State.AllUniqueAbs at hu₂ ⊢
+  rwa [heq]
 
 private theorem forall₂_valCoarsen_left_sum_zero {vs_m vs' : List Val}
     (h : List.Forall₂ ValCoarsen vs_m vs') (σ : SymId) :
@@ -5291,7 +5195,7 @@ private theorem StateRel.of_stateCoarsen_abs_vals
     have hu_before : Ω_before.AllUniqueAbs := by
       refine State.allUniqueAbs_of_map_absId_eq hu' ?_
       simp [Ω_before, A_before, List.map_append, hmap_rest]
-    have huniq_abs : Ω_before.UniqueAbsAt absId := hu_before absId
+    have huniq_abs : Ω_before.UniqueAbsAt absId := hu_before.uniqueAbsAt absId
     simp only [State.UniqueAbsAt, Ω_before, A_before, List.countP_append, List.countP_cons,
       beq_self_eq_true, ↓reduceIte] at huniq_abs
     have hpre_z : pre'.countP (fun B => B.absId == absId) = 0 := by omega
@@ -5566,6 +5470,7 @@ private theorem StateCoarsen.stateRel_substSym_at_hole
 private theorem matchSymbolic_preserves (hrval : RvalEdgeCaseHyp)
     {Ω_l Ω_r : State} {p : Place} {v_r : Val} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {s₀ s₁ : Stmt}
     (hΩ_l : Ω_l.isConcrete)
+    (hΩ_wf : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hread : ReadPlace Ω_r .imm p v_r)
     (hsym : v_r.stripLoans = .sym σ (.sum τ₀ τ₁))
@@ -5598,7 +5503,7 @@ private theorem matchSymbolic_preserves (hrval : RvalEdgeCaseHyp)
     · rw [hstrip_eq] at hlook_sym_mid
       have hbranch_mid : MatchBranch v_mid s₀ s₁ s₀ := Or.inl ⟨u₀, τ₁, hstrip_eq, rfl⟩
       obtain ⟨v_l, hread_l, hbranch_l⟩ :=
-        ReadPlace.matchBranch_preserves_rel hrval hrel_mid hread_mid hbranch_mid
+        ReadPlace.matchBranch_preserves_rel hrval hΩ_wf hrel_mid hread_mid hbranch_mid
       have hrel_subst : StateRel Ω_mid (Ω_r.substSym σ (.left (.sym σ₀ τ₀) τ₁)) :=
         hc_mid.stateRel_substSym_at_hole hu_mid hu_r hg_r hlook_sym_mid hlook_sym_r hfresh₀
           (.left τ₁ (.toSym hu₀_plain hu₀_sf hu₀_size hu₀_ty))
@@ -5609,7 +5514,7 @@ private theorem matchSymbolic_preserves (hrval : RvalEdgeCaseHyp)
     · rw [hstrip_eq] at hlook_sym_mid
       have hbranch_mid : MatchBranch v_mid s₀ s₁ s₁ := Or.inr ⟨u₁, τ₀, hstrip_eq, rfl⟩
       obtain ⟨v_l, hread_l, hbranch_l⟩ :=
-        ReadPlace.matchBranch_preserves_rel hrval hrel_mid hread_mid hbranch_mid
+        ReadPlace.matchBranch_preserves_rel hrval hΩ_wf hrel_mid hread_mid hbranch_mid
       have hrel_subst : StateRel Ω_mid (Ω_r.substSym σ (.right (.sym σ₁ τ₁) τ₀)) :=
         hc_mid.stateRel_substSym_at_hole hu_mid hu_r hg_r hlook_sym_mid hlook_sym_r hfresh₁
           (.right τ₀ (.toSym hu₁_plain hu₁_sf hu₁_size hu₁_ty))
@@ -5993,18 +5898,6 @@ private def ExtBorrowInv (ℓ : Loan) (Ω : State) : Prop :=
   ¬ Ω.containsLoanShr ℓ ∧
   ∃ S : Loan → Prop, ¬ S ℓ ∧ Ω.ClosedFor S
 
-private theorem Val.containsLoan_eq_false_of_hasNoLoansOrBorrows {v : Val}
-    (h : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) :
-    v.containsLoan ℓ = Bool.false := by
-  induction v with
-  | lit _ | bot _ | sym _ _ | ignored _ => rfl
-  | left v _ ih | right v _ ih => exact ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.hasNoLoansOrBorrows, Bool.and_eq_true] at h
-    simp [Val.containsLoan, ih₀ h.1, ih₁ h.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
-    simp [Val.hasNoLoansOrBorrows] at h
-
 private theorem Val.closedUnder_of_hasNoLoansOrBorrows {v : Val} {S : Loan → Prop}
     (h : v.hasNoLoansOrBorrows = Bool.true) :
     v.closedUnder S := by
@@ -6016,13 +5909,6 @@ private theorem Val.closedUnder_of_hasNoLoansOrBorrows {v : Val} {S : Loan → P
     exact ⟨ih₀ h.1, ih₁ h.2⟩
   | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
     simp [Val.hasNoLoansOrBorrows] at h
-
-private theorem Val.containsBorrowMut_eq_false_of_containsLoan_false {v : Val} {ℓ : Loan}
-    (h : v.containsLoan ℓ = Bool.false) :
-    v.containsBorrowMut ℓ = Bool.false := by
-  cases hb : v.containsBorrowMut ℓ
-  · rfl
-  · rw [Val.containsLoan_of_containsBorrowMut hb] at h; cases h
 
 private theorem Val.containsBorrowShrRes_eq_false_of_containsLoan_false {v : Val} {ℓ : Loan}
     (h : v.containsLoan ℓ = Bool.false) :
@@ -10675,6 +10561,7 @@ private theorem concrete_args_preserves
     {Ω_l Ω₀_r Ω_n : State} {args : List Operand} {argVals : List Val}
     {params : List (Var × Ty)}
     (hΩ_l : Ω_l.isConcrete)
+    (hΩ_wf : Ω_l.WF)
     (hrel₀ : StateRel Ω_l Ω₀_r)
     (hargs : EvalArgs .llbcSharp Ω₀_r args argVals Ω_n)
     (hsize : List.Forall₂ (fun v τ => v.sizeof = τ.sizeof) argVals (params.map Prod.snd))
@@ -10695,7 +10582,7 @@ private theorem concrete_args_preserves
     intro x hx
     exact (hc₀.none_iff (.var x)).mpr (hfresh x hx)
   have hpass_mid := EvalArgs.to_passArgs_bindVars hargs_mid hsf hsize_m hfresh_mid hnodup
-  obtain ⟨Ω_n_l, hpass_l, hrel_n⟩ := PassArgs.preserves_rel hrval_pres hrel_mid hpass_mid
+  obtain ⟨Ω_n_l, hpass_l, hrel_n⟩ := PassArgs.preserves_rel hrval_pres hΩ_wf hrel_mid hpass_mid
   exact ⟨Ω_n_l, vs_m, Ω_n_mid, hpass_l, hvcs, hrel_n, hc_n⟩
 
 
@@ -11573,9 +11460,10 @@ theorem callSymbolic_preserves
     {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed}
     (hbc_fd : BorrowChecks prog fd)
     (ih_fuel : ∀ {Ω_body_l Ω_body_r : State} {s_body : Stmt} {S_body : List (Outcome × State)},
-      Ω_body_l.isConcrete → StateRel Ω_body_l Ω_body_r → SymEvalStmt prog Ω_body_r s_body S_body →
+      Ω_body_l.isConcrete → Ω_body_l.WF → StateRel Ω_body_l Ω_body_r → SymEvalStmt prog Ω_body_r s_body S_body →
       SimStepOutcome prog k Ω_body_l s_body S_body)
     (hΩ_l : Ω_l.isConcrete)
+    (hΩ_wf : Ω_l.WF)
     (hrel₀ : StateRel Ω_l Ω₀_r)
     (hfd : prog.findFun? fnName = some fd)
     (hargs : EvalArgs .llbcSharp Ω₀_r args argVals Ω_n)
@@ -11615,22 +11503,24 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
     (n : Nat) :
     ∀ {Ω_l Ω_r : State} {s : Stmt} {S : List (Outcome × State)},
       Ω_l.isConcrete →
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       SymEvalStmt prog Ω_r s S →
       SimStepOutcome prog n Ω_l s S := by
   induction n with
   | zero =>
-    intro Ω_l _ s _ hΩ_l _ _
+    intro Ω_l _ s _ _ _ _ _
     exact Or.inl (.zero Ω_l s)
   | succ k ih_fuel =>
-    intro Ω_l Ω_r s S hΩ_l hrel heval
+    intro Ω_l Ω_r s S hΩ_l hΩ_wf hrel heval
     refine @SymEvalStmt.rec prog
       (fun Ω_r s S _ =>
-        ∀ (Ω_l : State), Ω_l.isConcrete → StateRel Ω_l Ω_r → SimStepOutcome prog (k + 1) Ω_l s S)
+        ∀ (Ω_l : State), Ω_l.isConcrete → Ω_l.WF → StateRel Ω_l Ω_r → SimStepOutcome prog (k + 1) Ω_l s S)
       (fun S₀ s₁ S _ =>
         ∀ (r₀ : Outcome) (Ω₁_l Ω₁_r : State),
           (r₀, Ω₁_r) ∈ S₀ →
           Ω₁_l.isConcrete →
+          Ω₁_l.WF →
           StateRel Ω₁_l Ω₁_r →
           (r₀ = .unit → SimStepOutcome prog (k + 1) Ω₁_l s₁ S) ∧
           (r₀ ≠ .unit → (r₀, Ω₁_r) ∈ S))
@@ -11638,22 +11528,24 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
       ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
       ?_ ?_ ?_
       ?_ ?_ ?_ ?_ ?_ ?_ ?_
-      Ω_r s S heval Ω_l hΩ_l hrel
+      Ω_r s S heval Ω_l hΩ_l hΩ_wf hrel
     · -- reorg
-      intro Ω₀_r Ω₁_r s S hreorg _ ih Ω_l hΩ_l hrel₀
-      obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := hhyp.reorg_preserves hrel₀ hreorg
+      intro Ω₀_r Ω₁_r s S hreorg _ ih Ω_l hΩ_l hΩ_wf hrel₀
+      obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := hhyp.reorg_preserves hΩ_wf hrel₀ hreorg
       have hΩ₁_l := hreorg_l.isConcrete hΩ_l
-      exact (ih Ω₁_l hΩ₁_l hrel₁).of_reorgStar hreorg_l
+      have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
+      exact (ih Ω₁_l hΩ₁_l hΩ₁_wf hrel₁).of_reorgStar hreorg_l
     · -- skip
-      intro Ω₀_r Ω_l hΩ_l hrel₀
+      intro Ω₀_r Ω_l hΩ_l _ hrel₀
       exact Or.inr (Or.inr ⟨.unit, Ω_l, Ω₀_r, by decide, .skip k Ω_l, hrel₀, List.mem_singleton.mpr rfl⟩)
     · -- seq
-      intro Ω₀_r s₀ s₁ S₀ S _ _ ih₀ ih_cont Ω_l hΩ_l hrel₀
-      rcases ih₀ Ω_l hΩ_l hrel₀ with hdiv₀ | ⟨Ω₁_l, hpanic₀⟩ | ⟨r₀, Ω₁_l, Ω₁_r, hr₀_np, heval₀_l, hrel₁, hmem₀⟩
+      intro Ω₀_r s₀ s₁ S₀ S _ _ ih₀ ih_cont Ω_l hΩ_l hΩ_wf hrel₀
+      rcases ih₀ Ω_l hΩ_l hΩ_wf hrel₀ with hdiv₀ | ⟨Ω₁_l, hpanic₀⟩ | ⟨r₀, Ω₁_l, Ω₁_r, hr₀_np, heval₀_l, hrel₁, hmem₀⟩
       · exact Or.inl (.seqDiv hdiv₀)
       · exact Or.inr (Or.inl ⟨Ω₁_l, .seqPropagate (by decide) hpanic₀⟩)
       · have hΩ₁_l : Ω₁_l.isConcrete := (StepEvalStmt.to_llbc_of_isConcrete hΩ_l heval₀_l).1 _ _ rfl
-        obtain ⟨hunit, hnonunit⟩ := ih_cont r₀ Ω₁_l Ω₁_r hmem₀ hΩ₁_l hrel₁
+        have hΩ₁_wf : Ω₁_l.WF := heval₀_l.preserves_wf hΩ_wf
+        obtain ⟨hunit, hnonunit⟩ := ih_cont r₀ Ω₁_l Ω₁_r hmem₀ hΩ₁_l hΩ₁_wf hrel₁
         by_cases hr₀ : r₀ = .unit
         · subst hr₀
           rcases hunit rfl with hdiv₁ | ⟨Ω₂_l, hpanic₁⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval₁_l, hrel₂, hmem⟩
@@ -11662,99 +11554,108 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
           · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .seqUnit heval₀_l heval₁_l, hrel₂, hmem⟩)
         · exact Or.inr (Or.inr ⟨r₀, Ω₁_l, Ω₁_r, hr₀_np, .seqPropagate hr₀ heval₀_l, hrel₁, hnonunit hr₀⟩)
     · -- ifTrue
-      intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ ih Ω_l hΩ_l hrel₀
-      obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hcond_l, hrel'⟩ := hhyp.ifTrue_preserves hrel₀ hcond
+      intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ ih Ω_l hΩ_l hΩ_wf hrel₀
+      obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hcond_l, hrel'⟩ := hhyp.ifTrue_preserves hΩ_wf hrel₀ hcond
       have hΩ₁_l := hreorg_l.isConcrete hΩ_l
+      have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
       have hΩ'_l := (EvalOp.to_llbc_of_isConcrete hΩ₁_l hcond_l).2.1
+      have hΩ'_wf := (hcond_l.preserves_wf hΩ₁_wf).1
       apply SimStepOutcome.of_reorgStar hreorg_l
-      rcases ih Ω'_l hΩ'_l hrel' with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+      rcases ih Ω'_l hΩ'_l hΩ'_wf hrel' with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
       · exact Or.inl (.ifTrue hcond_l hdiv)
       · exact Or.inr (Or.inl ⟨Ω₂_l, .ifTrue hcond_l hpanic⟩)
       · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifTrue hcond_l heval_l, hrel₂, hmem⟩)
     · -- ifFalse
-      intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ ih Ω_l hΩ_l hrel₀
-      obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hcond_l, hrel'⟩ := hhyp.ifFalse_preserves hrel₀ hcond
+      intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ ih Ω_l hΩ_l hΩ_wf hrel₀
+      obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hcond_l, hrel'⟩ := hhyp.ifFalse_preserves hΩ_wf hrel₀ hcond
       have hΩ₁_l := hreorg_l.isConcrete hΩ_l
+      have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
       have hΩ'_l := (EvalOp.to_llbc_of_isConcrete hΩ₁_l hcond_l).2.1
+      have hΩ'_wf := (hcond_l.preserves_wf hΩ₁_wf).1
       apply SimStepOutcome.of_reorgStar hreorg_l
-      rcases ih Ω'_l hΩ'_l hrel' with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+      rcases ih Ω'_l hΩ'_l hΩ'_wf hrel' with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
       · exact Or.inl (.ifFalse hcond_l hdiv)
       · exact Or.inr (Or.inl ⟨Ω₂_l, .ifFalse hcond_l hpanic⟩)
       · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifFalse hcond_l heval_l, hrel₂, hmem⟩)
     · -- ifSymbolic
-      intro Ω₀_r Ω'_r op v σ s₀ s₁ S₀ S₁ hcond hsym _ _ ih₀ ih₁ Ω_l hΩ_l hrel₀
-      obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hbranch⟩ := hhyp.ifSymbolic_preserves hΩ_l hrel₀ hcond hsym
+      intro Ω₀_r Ω'_r op v σ s₀ s₁ S₀ S₁ hcond hsym _ _ ih₀ ih₁ Ω_l hΩ_l hΩ_wf hrel₀
+      obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hbranch⟩ := hhyp.ifSymbolic_preserves hΩ_l hΩ_wf hrel₀ hcond hsym
       have hΩ₁_l := hreorg_l.isConcrete hΩ_l
+      have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
       apply SimStepOutcome.of_reorgStar hreorg_l
       rcases hbranch with ⟨hcond_t, hrel_t⟩ | ⟨hcond_f, hrel_f⟩
       · have hΩ'_l := (EvalOp.to_llbc_of_isConcrete hΩ₁_l hcond_t).2.1
+        have hΩ'_wf := (hcond_t.preserves_wf hΩ₁_wf).1
         apply SimStepOutcome.mono_branches (S₁ := S₀) _ (fun _ h => List.mem_append_left S₁ h)
-        rcases ih₀ Ω'_l hΩ'_l hrel_t with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+        rcases ih₀ Ω'_l hΩ'_l hΩ'_wf hrel_t with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
         · exact Or.inl (.ifTrue hcond_t hdiv)
         · exact Or.inr (Or.inl ⟨Ω₂_l, .ifTrue hcond_t hpanic⟩)
         · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifTrue hcond_t heval_l, hrel₂, hmem⟩)
       · have hΩ'_l := (EvalOp.to_llbc_of_isConcrete hΩ₁_l hcond_f).2.1
+        have hΩ'_wf := (hcond_f.preserves_wf hΩ₁_wf).1
         apply SimStepOutcome.mono_branches (S₁ := S₁) _ (fun _ h => List.mem_append_right S₀ h)
-        rcases ih₁ Ω'_l hΩ'_l hrel_f with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+        rcases ih₁ Ω'_l hΩ'_l hΩ'_wf hrel_f with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
         · exact Or.inl (.ifFalse hcond_f hdiv)
         · exact Or.inr (Or.inl ⟨Ω₂_l, .ifFalse hcond_f hpanic⟩)
         · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifFalse hcond_f heval_l, hrel₂, hmem⟩)
     · -- matchSum
-      intro Ω₀_r p s₀ s₁ s_b v_r S hread hbranch _ ih Ω_l hΩ_l hrel₀
+      intro Ω₀_r p s₀ s₁ s_b v_r S hread hbranch _ ih Ω_l hΩ_l hΩ_wf hrel₀
       obtain ⟨Ω₁_l, v_l, hreorg_l, hread_l, hbranch_l, hrel₁⟩ :=
-        hhyp.matchSum_preserves hrel₀ hread hbranch
+        hhyp.matchSum_preserves hΩ_wf hrel₀ hread hbranch
       have hΩ₁_l := hreorg_l.isConcrete hΩ_l
+      have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
       apply SimStepOutcome.of_reorgStar hreorg_l
-      rcases ih Ω₁_l hΩ₁_l hrel₁ with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+      rcases ih Ω₁_l hΩ₁_l hΩ₁_wf hrel₁ with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
       · exact Or.inl (.matchSum hread_l hbranch_l hdiv)
       · exact Or.inr (Or.inl ⟨Ω₂_l, .matchSum hread_l hbranch_l hpanic⟩)
       · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .matchSum hread_l hbranch_l heval_l, hrel₂, hmem⟩)
     · -- matchSymbolic
-      intro Ω₀_r p v_r σ σ₀ σ₁ τ₀ τ₁ s₀ s₁ S₀ S₁ hread hsym hfresh₀ hfresh₁ _ _ ih₀ ih₁ Ω_l hΩ_l hrel₀
+      intro Ω₀_r p v_r σ σ₀ σ₁ τ₀ τ₁ s₀ s₁ S₀ S₁ hread hsym hfresh₀ hfresh₁ _ _ ih₀ ih₁ Ω_l hΩ_l hΩ_wf hrel₀
       obtain ⟨Ω₁_l, v_l, hreorg_l, hread_l, hbranch⟩ :=
-        hhyp.matchSymbolic_preserves hΩ_l hrel₀ hread hsym hfresh₀ hfresh₁
+        hhyp.matchSymbolic_preserves hΩ_l hΩ_wf hrel₀ hread hsym hfresh₀ hfresh₁
       have hΩ₁_l := hreorg_l.isConcrete hΩ_l
+      have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
       apply SimStepOutcome.of_reorgStar hreorg_l
       rcases hbranch with ⟨hbranch_l, hrel_l⟩ | ⟨hbranch_r, hrel_r⟩
       · apply SimStepOutcome.mono_branches (S₁ := S₀) _ (fun _ h => List.mem_append_left S₁ h)
-        rcases ih₀ Ω₁_l hΩ₁_l hrel_l with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+        rcases ih₀ Ω₁_l hΩ₁_l hΩ₁_wf hrel_l with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
         · exact Or.inl (.matchSum hread_l hbranch_l hdiv)
         · exact Or.inr (Or.inl ⟨Ω₂_l, .matchSum hread_l hbranch_l hpanic⟩)
         · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .matchSum hread_l hbranch_l heval_l, hrel₂, hmem⟩)
       · apply SimStepOutcome.mono_branches (S₁ := S₁) _ (fun _ h => List.mem_append_right S₀ h)
-        rcases ih₁ Ω₁_l hΩ₁_l hrel_r with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
+        rcases ih₁ Ω₁_l hΩ₁_l hΩ₁_wf hrel_r with hdiv | ⟨Ω₂_l, hpanic⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem⟩
         · exact Or.inl (.matchSum hread_l hbranch_r hdiv)
         · exact Or.inr (Or.inl ⟨Ω₂_l, .matchSum hread_l hbranch_r hpanic⟩)
         · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .matchSum hread_l hbranch_r heval_l, hrel₂, hmem⟩)
     · -- output
-      intro Ω₀_r p v_r v'_r hread hcopy Ω_l hΩ_l hrel₀
+      intro Ω₀_r p v_r v'_r hread hcopy Ω_l _ hΩ_wf hrel₀
       obtain ⟨Ω₁_l, v_l, v'_l, hreorg_l, hread_l, hcopy_l, hrel₁⟩ :=
-        hhyp.output_preserves hrel₀ hread hcopy
+        hhyp.output_preserves hΩ_wf hrel₀ hread hcopy
       apply SimStepOutcome.of_reorgStar hreorg_l
       exact Or.inr (Or.inr ⟨.unit, Ω₁_l, Ω₀_r, by decide, .output hread_l hcopy_l, hrel₁, List.mem_singleton.mpr rfl⟩)
     · -- assign
-      intro Ω₀_r Ω'_r Ω''_r p rv h_r v_r v_p_r u_r hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v Ω_l hΩ_l hrel₀
+      intro Ω₀_r Ω'_r Ω''_r p rv h_r v_r v_p_r u_r hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v Ω_l hΩ_l hΩ_wf hrel₀
       obtain ⟨Ω₁_l, Ω'_l, Ω''_l, h_l, v_l, v_p_l, u_l, hreorg_l, hrv_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, hsize_p_l, hsize_v_l, hrel_fin⟩ :=
-        hhyp.assign_preserves hΩ_l hrel₀ hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v
+        hhyp.assign_preserves hΩ_l hΩ_wf hrel₀ hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v
       apply SimStepOutcome.of_reorgStar hreorg_l
       exact Or.inr (Or.inr ⟨.unit, Ω''_l.set (.unnamed u_l) v_p_l, Ω''_r.set (.unnamed u_r) v_p_r,
         by decide, .assign hrv_l hres_l hlook_l hover_l hupd_l hfresh_l hsize_p_l hsize_v_l,
         hrel_fin, List.mem_singleton.mpr rfl⟩)
     · -- ret
-      intro Ω₀_r Ω_l hΩ_l hrel₀
+      intro Ω₀_r Ω_l _ _ hrel₀
       exact Or.inr (Or.inr ⟨.ret, Ω_l, Ω₀_r, by decide, .ret k Ω_l, hrel₀, List.mem_singleton.mpr rfl⟩)
     · -- panic
-      intro _ Ω_l _ _
+      intro _ Ω_l _ _ _
       exact Or.inr (Or.inl ⟨Ω_l, .panic k Ω_l⟩)
     · -- brk
-      intro Ω₀_r i Ω_l hΩ_l hrel₀
+      intro Ω₀_r i Ω_l _ _ hrel₀
       exact Or.inr (Or.inr ⟨.brk i, Ω_l, Ω₀_r, by nofun, .brk k Ω_l i, hrel₀, List.mem_singleton.mpr rfl⟩)
     · -- cont
-      intro Ω₀_r i Ω_l hΩ_l hrel₀
+      intro Ω₀_r i Ω_l _ _ hrel₀
       exact Or.inr (Or.inr ⟨.cont i, Ω_l, Ω₀_r, by nofun, .cont k Ω_l i, hrel₀, List.mem_singleton.mpr rfl⟩)
     · -- loop
-      intro Ω₀_r s_body S_body S _ hcont ih_body _ Ω_l hΩ_l hrel₀
-      rcases ih_body Ω_l hΩ_l hrel₀ with hdiv_b | ⟨Ω₁_l, hpanic_b⟩ | ⟨r₀, Ω₁_l, Ω₁_r, hr₀_np, heval_b, hrel₁, hmem_b⟩
+      intro Ω₀_r s_body S_body S _ hcont ih_body _ Ω_l hΩ_l hΩ_wf hrel₀
+      rcases ih_body Ω_l hΩ_l hΩ_wf hrel₀ with hdiv_b | ⟨Ω₁_l, hpanic_b⟩ | ⟨r₀, Ω₁_l, Ω₁_r, hr₀_np, heval_b, hrel₁, hmem_b⟩
       · exact Or.inl (.loopDiv hdiv_b)
       · exact Or.inr (Or.inl ⟨Ω₁_l, .loopPanic hpanic_b⟩)
       · rcases hcont.mem_cases hmem_b with
@@ -11763,7 +11664,8 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
         · exact Or.inr (Or.inr ⟨.unit, Ω₁_l, Ω₁_r, by decide, .loopBreakInner heval_b, hrel₁, hmem_s⟩)
         · exact Or.inr (Or.inr ⟨.brk i, Ω₁_l, Ω₁_r, by nofun, .loopBreakOuter heval_b, hrel₁, hmem_s⟩)
         · have hΩ₁_l : Ω₁_l.isConcrete := (StepEvalStmt.to_llbc_of_isConcrete hΩ_l heval_b).1 _ _ rfl
-          rcases ih_fuel hΩ₁_l hrel₁ hloop_r with hdiv_l | ⟨Ω₂_l, hpanic_l⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem_l⟩
+          have hΩ₁_wf : Ω₁_l.WF := heval_b.preserves_wf hΩ_wf
+          rcases ih_fuel hΩ₁_l hΩ₁_wf hrel₁ hloop_r with hdiv_l | ⟨Ω₂_l, hpanic_l⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem_l⟩
           · exact Or.inl (.loopContinueInner heval_b hdiv_l)
           · exact Or.inr (Or.inl ⟨Ω₂_l, .loopContinueInner heval_b hpanic_l⟩)
           · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .loopContinueInner heval_b heval_l, hrel₂, hsub_loop (r, Ω₂_r) hmem_l⟩)
@@ -11772,20 +11674,20 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
         · exact Or.inr (Or.inr ⟨.ret, Ω₁_l, Ω₁_r, by decide, .loopReturn heval_b, hrel₁, hmem_s⟩)
     · -- callSymbolic
       intro Ω₀_r Ω_n Ω_abs Ω'_r dest fnName args fd argVals As v_out v_p h u
-        hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v Ω_l hΩ_l hrel₀
+        hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v Ω_l hΩ_l hΩ_wf hrel₀
       have hfd_mem : fd ∈ prog := List.mem_of_find?_eq_some hfd
-      exact hhyp.callSymbolic_preserves (hbc fd hfd_mem) (fun hΩ_b => ih_fuel hΩ_b) hΩ_l hrel₀
+      exact hhyp.callSymbolic_preserves (hbc fd hfd_mem) (fun hΩ_b hΩ_b_wf => ih_fuel hΩ_b hΩ_b_wf) hΩ_l hΩ_wf hrel₀
         hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
     · -- join
-      intro Ω₀_r s S₀ S _ hjoin _ ih Ω_l hΩ_l hrel₀
-      rcases ih Ω_l hΩ_l hrel₀ with hdiv | hpanic | ⟨r, Ω₁_l, Ω₀_post, hr_np, heval_l, hrel₁, hmem₀⟩
+      intro Ω₀_r s S₀ S _ hjoin _ ih Ω_l hΩ_l hΩ_wf hrel₀
+      rcases ih Ω_l hΩ_l hΩ_wf hrel₀ with hdiv | hpanic | ⟨r, Ω₁_l, Ω₀_post, hr_np, heval_l, hrel₁, hmem₀⟩
       · exact Or.inl hdiv
       · exact Or.inr (Or.inl hpanic)
       · obtain ⟨Ω₁_r, hmem, hrel_join⟩ := hjoin r Ω₀_post hmem₀
         exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, hr_np, heval_l, StateRel.trans hrel₁ hrel_join, hmem⟩)
     · -- loopFixpoint
-      intro Ω₀_r Ω_inv s_body S_body S_exit S hinit hbody hinv hexit hcont ih_body _ Ω_l hΩ_l hrel₀
-      rcases ih_body Ω_l hΩ_l (StateRel.trans hrel₀ hinit) with
+      intro Ω₀_r Ω_inv s_body S_body S_exit S hinit hbody hinv hexit hcont ih_body _ Ω_l hΩ_l hΩ_wf hrel₀
+      rcases ih_body Ω_l hΩ_l hΩ_wf (StateRel.trans hrel₀ hinit) with
         hdiv_b | ⟨Ω₁_l, hpanic_b⟩ | ⟨r₀, Ω₁_l, Ω₁_r, hr₀_np, heval_b, hrel₁, hmem_b⟩
       · exact Or.inl (.loopDiv hdiv_b)
       · exact Or.inr (Or.inl ⟨Ω₁_l, .loopPanic hpanic_b⟩)
@@ -11793,7 +11695,8 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
         · have hloop_inv : SymEvalStmt prog Ω_inv (.loop s_body) S :=
             .loopFixpoint (.refl Ω_inv) hbody hinv hexit hcont
           have hΩ₁_l : Ω₁_l.isConcrete := (StepEvalStmt.to_llbc_of_isConcrete hΩ_l heval_b).1 _ _ rfl
-          rcases ih_fuel hΩ₁_l (StateRel.trans hrel₁ hrel_inv) hloop_inv with
+          have hΩ₁_wf : Ω₁_l.WF := heval_b.preserves_wf hΩ_wf
+          rcases ih_fuel hΩ₁_l hΩ₁_wf (StateRel.trans hrel₁ hrel_inv) hloop_inv with
             hdiv_l | ⟨Ω₂_l, hpanic_l⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem_l⟩
           · exact Or.inl (.loopContinueInner heval_b hdiv_l)
           · exact Or.inr (Or.inl ⟨Ω₂_l, .loopContinueInner heval_b hpanic_l⟩)
@@ -11804,7 +11707,8 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
           · exact Or.inr (Or.inr ⟨.unit, Ω₁_l, Ω₁_r, by decide, .loopBreakInner heval_b, hrel₁, hmem_s⟩)
           · exact Or.inr (Or.inr ⟨.brk i, Ω₁_l, Ω₁_r, by nofun, .loopBreakOuter heval_b, hrel₁, hmem_s⟩)
           · have hΩ₁_l : Ω₁_l.isConcrete := (StepEvalStmt.to_llbc_of_isConcrete hΩ_l heval_b).1 _ _ rfl
-            rcases ih_fuel hΩ₁_l hrel₁ hloop_r with hdiv_l | ⟨Ω₂_l, hpanic_l⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem_l⟩
+            have hΩ₁_wf : Ω₁_l.WF := heval_b.preserves_wf hΩ_wf
+            rcases ih_fuel hΩ₁_l hΩ₁_wf hrel₁ hloop_r with hdiv_l | ⟨Ω₂_l, hpanic_l⟩ | ⟨r, Ω₂_l, Ω₂_r, hr_np, heval_l, hrel₂, hmem_l⟩
             · exact Or.inl (.loopContinueInner heval_b hdiv_l)
             · exact Or.inr (Or.inl ⟨Ω₂_l, .loopContinueInner heval_b hpanic_l⟩)
             · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .loopContinueInner heval_b heval_l, hrel₂, hsub_loop (r, Ω₂_r) hmem_l⟩)
@@ -11815,20 +11719,20 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
       intro _ _ _ _ hmem
       nomatch hmem
     · -- SymEvalCont.consUnit
-      intro Ω₀_r rest S₁ S_rest s₁ _ _ ih₁ ih_rest r₀ Ω₁_l Ω₁_r hmem hΩ₁_l hrel₁
+      intro Ω₀_r rest S₁ S_rest s₁ _ _ ih₁ ih_rest r₀ Ω₁_l Ω₁_r hmem hΩ₁_l hΩ₁_wf hrel₁
       rcases List.mem_cons.mp hmem with hhd | htl
       · cases hhd
-        refine ⟨fun _ => (ih₁ Ω₁_l hΩ₁_l hrel₁).mono_branches (fun _ h => List.mem_append_left S_rest h),
+        refine ⟨fun _ => (ih₁ Ω₁_l hΩ₁_l hΩ₁_wf hrel₁).mono_branches (fun _ h => List.mem_append_left S_rest h),
                 fun hne => False.elim (hne rfl)⟩
-      · obtain ⟨hunit, hnonunit⟩ := ih_rest r₀ Ω₁_l Ω₁_r htl hΩ₁_l hrel₁
+      · obtain ⟨hunit, hnonunit⟩ := ih_rest r₀ Ω₁_l Ω₁_r htl hΩ₁_l hΩ₁_wf hrel₁
         refine ⟨fun hr₀ => (hunit hr₀).mono_branches (fun _ h => List.mem_append_right S₁ h),
                 fun hr₀ => List.mem_append_right S₁ (hnonunit hr₀)⟩
     · -- SymEvalCont.consNonUnit
-      intro r_hd Ω₀_r rest S_rest s₁ hr_hd _ ih_rest r₀ Ω₁_l Ω₁_r hmem hΩ₁_l hrel₁
+      intro r_hd Ω₀_r rest S_rest s₁ hr_hd _ ih_rest r₀ Ω₁_l Ω₁_r hmem hΩ₁_l hΩ₁_wf hrel₁
       rcases List.mem_cons.mp hmem with hhd | htl
       · cases hhd
         exact ⟨fun heq => False.elim (hr_hd heq), fun _ => List.mem_cons_self⟩
-      · obtain ⟨hunit, hnonunit⟩ := ih_rest r₀ Ω₁_l Ω₁_r htl hΩ₁_l hrel₁
+      · obtain ⟨hunit, hnonunit⟩ := ih_rest r₀ Ω₁_l Ω₁_r htl hΩ₁_l hΩ₁_wf hrel₁
         refine ⟨fun hr₀ => (hunit hr₀).mono_branches (fun _ h => List.mem_cons_of_mem _ h),
                 fun hr₀ => List.mem_cons_of_mem _ (hnonunit hr₀)⟩
     · -- SymEvalLoopCont cases (trivial since Motive 3 is True)
@@ -11852,6 +11756,7 @@ theorem forward_simulation_llbcSharp_to_llbc
     (hhyp : SimPreservationHyp prog)
     (hbc : ∀ fd ∈ prog, BorrowChecks prog fd)
     (hΩ : Ω.isConcrete)
+    (hΩ_wf : Ω.WF)
     (hrel : StateRel Ω Ω_sharp)
     (heval : SymEvalStmt prog Ω_sharp s S)
     (n : Nat) :
@@ -11862,7 +11767,7 @@ theorem forward_simulation_llbcSharp_to_llbc
       StepEvalStmt .llbc prog n Ω s (.done r Ω₁) ∧
       StateRel Ω₁ Ω₁_sharp ∧
       (r, Ω₁_sharp) ∈ S) := by
-  rcases forward_simulation_llbcSharp_to_llbcPlus hhyp hbc n hΩ hrel heval with
+  rcases forward_simulation_llbcSharp_to_llbcPlus hhyp hbc n hΩ hΩ_wf hrel heval with
     hdiv | ⟨Ω₁, hpanic⟩ | ⟨r, Ω₁, Ω₁_sharp, hr, hdone, hrel₁, hmem⟩
   · exact Or.inl ((stepEvalStmt_llbcPlus_iff_llbc hΩ).mp hdiv)
   · exact Or.inr (Or.inl ⟨Ω₁, (stepEvalStmt_llbcPlus_iff_llbc hΩ).mp hpanic⟩)
@@ -11881,6 +11786,7 @@ theorem forward_simulation_llbcSharp_to_llbc_compiled
     (hhyp : SimPreservationHyp (toSymbolicProg prog))
     (hbc : ∀ fd ∈ toSymbolicProg prog, BorrowChecks (toSymbolicProg prog) fd)
     (hLLBC : Ω_llbc.isLLBC)
+    (hWF : (toSymbolicState Ω_llbc).WF)
     (hrel : StateRel (toSymbolicState Ω_llbc) Ω_sharp)
     (heval : SymEvalStmt (toSymbolicProg prog) Ω_sharp (toSymbolicStmt s) S)
     (n : Nat) :
@@ -11894,7 +11800,7 @@ theorem forward_simulation_llbcSharp_to_llbc_compiled
       StateRel (toSymbolicState Ω₁_llbc) Ω₁_sharp ∧
       (toSymbolicOutcome r, Ω₁_sharp) ∈ S) := by
   have hconc : (toSymbolicState Ω_llbc).isConcrete := toSymbolicState_isConcrete Ω_llbc
-  rcases forward_simulation_llbcSharp_to_llbc hhyp hbc hconc hrel heval n with
+  rcases forward_simulation_llbcSharp_to_llbc hhyp hbc hconc hWF hrel heval n with
     hdiv | ⟨Ω₁, hpanic⟩ | ⟨r_sharp, Ω₁, Ω₁_sharp, hr_np, hdone, hrel₁, hmem⟩
   · obtain ⟨res, _, hres_eq, heval_llbc⟩ := hdiv.to_llbc hLLBC
     simp only [ofSymbolicProg_toSymbolicProg, ofSymbolicStmt_toSymbolicStmt] at heval_llbc

@@ -13,6 +13,7 @@
 -/
 import LeanDev.LLBCSharp.HoleLemmas
 import LeanDev.LLBCSharp.Simulation
+import LeanDev.LLBCSharp.Utils
 
 namespace LeanDev.LLBCSharp
 
@@ -3395,13 +3396,6 @@ theorem State.findAbs?_union_left {Ω₁ Ω₂ : State} {absId : AbsId} {A : Reg
     (Ω₁.union Ω₂).findAbs? absId = some A := by
   simp [hfind₁]
 
-theorem list_map_eq_self {α : Type} {f : α → α} {xs : List α}
-    (h : ∀ x ∈ xs, f x = x) : xs.map f = xs := by
-  induction xs with
-  | nil => rfl
-  | cons hd tl ih =>
-    simp [h hd (.head tl), ih (fun x hx => h x (.tail hd hx))]
-
 theorem State.updateAbsVals_of_freshAbsId {Ω : State} {absId : AbsId}
     (hfresh : Ω.FreshAbsId absId) (vals' : List Val) :
     Ω.updateAbsVals absId vals' = Ω := by
@@ -4004,16 +3998,6 @@ theorem Val.le_maxLoan_of_containsLoan {v : Val} {ℓ : Loan}
     rw [Val.containsLoan_false_of_maxLoan_lt hlt] at h
     contradiction
 
-theorem Val.le_maxSym_of_containsSym {v : Val} {σ : SymId}
-    (h : v.containsSym σ = Bool.true) :
-    σ ≤ v.maxSym := by
-  cases hle : Nat.decLe σ v.maxSym with
-  | isTrue hle' => exact hle'
-  | isFalse hgt =>
-    have hlt : v.maxSym < σ := Nat.lt_of_not_le hgt
-    rw [Val.containsSym_false_of_maxSym_lt hlt] at h
-    contradiction
-
 /-- Maximum loan identifier occurring anywhere in `Ω` (or `0` if none). -/
 def State.maxLoan (Ω : State) : Nat :=
   max
@@ -4067,60 +4051,6 @@ theorem State.freshLoan_of_maxLoan_lt {Ω : State} {ℓ : Loan}
     Ω.FreshLoan ℓ := by
   intro hcon
   exact Nat.not_lt_of_ge (State.le_maxLoan_of_containsLoan hcon) h
-
-/-- Maximum symbolic ID occurring anywhere in `Ω` (or `0` if none). -/
-def State.maxSym (Ω : State) : Nat :=
-  max
-    ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun kv acc => max kv.2.maxSym acc) 0)
-    (Ω.abs.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxSym acc') 0) acc) 0)
-
-theorem foldr_val_maxSym_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
-    v.maxSym ≤ vs.foldr (fun v acc => max v.maxSym acc) 0 := by
-  induction vs with
-  | nil => nomatch hv
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hv with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem foldr_abs_maxSym_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
-    (hA : A ∈ As) (hv : v ∈ A.vals) :
-    v.maxSym ≤ As.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxSym acc') 0) acc) 0 := by
-  induction As with
-  | nil => nomatch hA
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hA with rfl | htl
-    · exact Nat.le_trans (foldr_val_maxSym_le hv) (Nat.le_max_left _ _)
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem foldr_env_maxSym_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
-    (hmem : (id, v) ∈ xs) :
-    v.maxSym ≤ xs.foldr (fun kv acc => max kv.2.maxSym acc) 0 := by
-  induction xs with
-  | nil => nomatch hmem
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hmem with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem State.le_maxSym_of_containsSym {Ω : State} {σ : SymId}
-    (h : Ω.containsSym σ) :
-    σ ≤ Ω.maxSym := by
-  rcases h with ⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩
-  · have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hlook
-    exact Nat.le_trans (Val.le_maxSym_of_containsSym hcon)
-      (Nat.le_trans (foldr_env_maxSym_le hmem) (Nat.le_max_left _ _))
-  · simp only [RegionAbs.containsSym, List.any_eq_true] at hcon
-    obtain ⟨v, hv, hcon_v⟩ := hcon
-    exact Nat.le_trans (Val.le_maxSym_of_containsSym hcon_v)
-      (Nat.le_trans (foldr_abs_maxSym_le hA hv) (Nat.le_max_right _ _))
-
-theorem State.freshSym_of_maxSym_lt {Ω : State} {σ : SymId}
-    (h : Ω.maxSym < σ) :
-    Ω.FreshSym σ := by
-  intro hcon
-  exact Nat.not_lt_of_ge (State.le_maxSym_of_containsSym hcon) h
 
 /-- Maximum region abstraction ID occurring in `Ω.abs` (or `0` if none). -/
 def State.maxAbsId (Ω : State) : Nat :=

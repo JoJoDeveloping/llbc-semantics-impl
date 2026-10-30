@@ -5,6 +5,8 @@ import LeanDev.LLBCSharp.Semantics
 import LeanDev.LLBCSharp.Translation
 import LeanDev.LLBCSharp.Simulation
 import LeanDev.LLBCSharp.HoleLemmas
+import LeanDev.LLBCSharp.Utils
+import LeanDev.LLBCSharp.StateWF
 import LeanDev.LLBCSharp.ReorgPreservation
 import LeanDev.LLBCSharp.LLBCPlusPreservation
 import LeanDev.LLBCSharp.SubstAndFrame

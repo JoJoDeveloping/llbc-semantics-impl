@@ -14,6 +14,7 @@
 -/
 import LeanDev.LLBCSharp.HoleLemmas
 import LeanDev.LLBCSharp.Simulation
+import LeanDev.LLBCSharp.StateWF
 
 namespace LeanDev.LLBCSharp
 
@@ -65,34 +66,6 @@ private theorem Val.update_prepend (v : Val) (δ₀ : ValStep) (vh : ValHole) (w
       cases δ₀ <;> cases v <;> simp only [Val.lookup, Option.bind] <;>
       (try rfl) <;>
       (split <;> simp [ih])
-
-private theorem Val.containsLoan_of_lookup {v u : Val} {vh : ValHole} {ℓ : Loan}
-    (hlook : v.lookup vh = some u) (hcon : u.containsLoan ℓ = Bool.true) :
-    v.containsLoan ℓ = Bool.true := by
-  induction vh generalizing u with
-  | here =>
-    simp [Val.lookup] at hlook
-    subst hlook; exact hcon
-  | step vh δ ih =>
-    cases δ <;> simp only [Val.lookup] at hlook
-    · split at hlook <;> try contradiction
-      rename_i v₀ v₁ hpair; cases hlook
-      exact ih hpair (by simp [Val.containsLoan, hcon])
-    · split at hlook <;> try contradiction
-      rename_i v₀ v₁ hpair; cases hlook
-      exact ih hpair (by simp [Val.containsLoan, hcon])
-    · split at hlook <;> try contradiction
-      rename_i v₀ τ₁ hleft; cases hlook
-      exact ih hleft hcon
-    · split at hlook <;> try contradiction
-      rename_i v₀ τ₀ hright; cases hlook
-      exact ih hright hcon
-    · split at hlook <;> try contradiction
-      rename_i ℓ₀ v₀ hbor; cases hlook
-      exact ih hbor (by simp [Val.containsLoan, hcon])
-    · split at hlook <;> try contradiction
-      rename_i ℓ₀ v₀ hloan; cases hlook
-      exact ih hloan (by simp [Val.containsLoan, hcon])
 
 private theorem Val.containsBorrowShrRes_of_lookup {v u : Val} {vh : ValHole} {ℓ : Loan}
     (hlook : v.lookup vh = some u) (hcon : u.containsBorrowShrRes ℓ = Bool.true) :
@@ -2637,116 +2610,6 @@ private theorem State.swapVarHole_cases_of_root_var {Ω : State} {x y : Var} {h_
         refine ⟨vh_p, v_x, v_y, v_p, v_y', hp_eq, rfl, rfl, hlook_p, hval_upd, ?_⟩
         simp [hp_some, hupd_some]
 
-private def Val.treeSum (f : Val → Nat) : Val → Nat
-  | .lit l => f (.lit l)
-  | .bot τ => f (.bot τ)
-  | .loanMut ℓ τ => f (.loanMut ℓ τ)
-  | .borrowShr ℓ => f (.borrowShr ℓ)
-  | .borrowRes ℓ => f (.borrowRes ℓ)
-  | .sym σ τ => f (.sym σ τ)
-  | .ignored τ => f (.ignored τ)
-  | .left u _ | .right u _ => u.treeSum f
-  | .borrowMut ℓ u => f (.borrowMut ℓ .unit) + u.treeSum f
-  | .loanShr ℓ u => f (.loanShr ℓ .unit) + u.treeSum f
-  | .pair u₀ u₁ => u₀.treeSum f + u₁.treeSum f
-
-private theorem Val.treeSum_update_add (f : Val → Nat) {v v' v_p v_x : Val} {vh : ValHole}
-    (hlook : v.lookup vh = some v_p)
-    (hupd : v.update vh v_x = some v') :
-    v'.treeSum f + v_p.treeSum f = v.treeSum f + v_x.treeSum f := by
-  induction vh generalizing v_p v_x v' with
-  | here =>
-    simp [Val.lookup, Val.update] at hlook hupd
-    subst hlook hupd
-    omega
-  | step vh δ ih =>
-    cases δ <;> simp only [Val.lookup] at hlook <;> simp only [Val.update] at hupd
-    · split at hlook <;> try contradiction
-      rename_i v₀ v₁ hmatch
-      injection hlook with hEq; subst hEq
-      rw [hmatch] at hupd
-      have h := ih hmatch hupd
-      simp only [Val.treeSum] at h ⊢
-      omega
-    · split at hlook <;> try contradiction
-      rename_i v₀ v₁ hmatch
-      injection hlook with hEq; subst hEq
-      rw [hmatch] at hupd
-      have h := ih hmatch hupd
-      simp only [Val.treeSum] at h ⊢
-      omega
-    · split at hlook <;> try contradiction
-      rename_i v₀ τ₁ hmatch
-      injection hlook with hEq; subst hEq
-      rw [hmatch] at hupd
-      simpa [Val.treeSum] using ih hmatch hupd
-    · split at hlook <;> try contradiction
-      rename_i v₀ τ₀ hmatch
-      injection hlook with hEq; subst hEq
-      rw [hmatch] at hupd
-      simpa [Val.treeSum] using ih hmatch hupd
-    · split at hlook <;> try contradiction
-      rename_i ℓ' v₀ hmatch
-      injection hlook with hEq; subst hEq
-      rw [hmatch] at hupd
-      have h := ih hmatch hupd
-      simp only [Val.treeSum] at h ⊢
-      omega
-    · split at hlook <;> try contradiction
-      rename_i ℓ' v₀ hmatch
-      injection hlook with hEq; subst hEq
-      rw [hmatch] at hupd
-      have h := ih hmatch hupd
-      simp only [Val.treeSum] at h ⊢
-      omega
-
-private theorem Val.treeSum_borMut_eq (ℓ : Loan) (u : Val) :
-    u.treeSum (fun | .borrowMut ℓ' _ => if ℓ == ℓ' then 1 else 0 | _ => 0) = u.countBorrowMut ℓ := by
-  induction u <;> simp_all [Val.treeSum, Val.countBorrowMut]
-
-private theorem Val.containsLoanMut_iff_treeSum_pos (ℓ : Loan) (u : Val) :
-    u.containsLoanMut ℓ = Bool.true ↔
-      1 ≤ u.treeSum (fun | .loanMut ℓ' _ => if ℓ == ℓ' then 1 else 0 | _ => 0) := by
-  induction u with
-  | loanMut ℓ' _ =>
-    by_cases h : (ℓ == ℓ') = Bool.true <;> simp_all [Val.containsLoanMut, Val.treeSum]
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
-    simp [Val.containsLoanMut, Val.treeSum]
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
-    simpa [Val.containsLoanMut, Val.treeSum] using ih
-  | pair _ _ ih₀ ih₁ =>
-    simp only [Val.containsLoanMut, Val.treeSum, Bool.or_eq_true, ih₀, ih₁]
-    omega
-
-private theorem Val.containsLoanShr_iff_treeSum_pos (ℓ : Loan) (u : Val) :
-    u.containsLoanShr ℓ = Bool.true ↔
-      1 ≤ u.treeSum (fun | .loanShr ℓ' _ => if ℓ == ℓ' then 1 else 0 | _ => 0) := by
-  induction u with
-  | loanShr ℓ' _ ih =>
-    simp only [Val.containsLoanShr, Val.treeSum, Bool.or_eq_true, ih]
-    by_cases h : (ℓ == ℓ') = Bool.true <;> simp_all <;> omega
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
-    simp [Val.containsLoanShr, Val.treeSum]
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
-    simpa [Val.containsLoanShr, Val.treeSum] using ih
-  | pair _ _ ih₀ ih₁ =>
-    simp only [Val.containsLoanShr, Val.treeSum, Bool.or_eq_true, ih₀, ih₁]
-    omega
-
-private theorem Val.containsBorrowShrRes_iff_treeSum_pos (ℓ : Loan) (u : Val) :
-    u.containsBorrowShrRes ℓ = Bool.true ↔
-      1 ≤ u.treeSum (fun | .borrowShr ℓ' | .borrowRes ℓ' => if ℓ == ℓ' then 1 else 0 | _ => 0) := by
-  induction u with
-  | borrowShr ℓ' | borrowRes ℓ' =>
-    by_cases h : (ℓ == ℓ') = Bool.true <;> simp_all [Val.containsBorrowShrRes, Val.treeSum]
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
-    simp [Val.containsBorrowShrRes, Val.treeSum]
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
-    simpa [Val.containsBorrowShrRes, Val.treeSum] using ih
-  | pair _ _ ih₀ ih₁ =>
-    simp only [Val.containsBorrowShrRes, Val.treeSum, Bool.or_eq_true, ih₀, ih₁]
-    omega
-
 private theorem State.exists_env_swapVarHole_iff {Ω : State} {x y : Var} {h_p : Hole}
     (P : Val → Bool) (f : Val → Nat)
     (hPf : ∀ u, P u = Bool.true ↔ 1 ≤ u.treeSum f)
@@ -2820,7 +2683,7 @@ private theorem State.containsBorrowMut_swapVarHole_iff {Ω : State} {x y : Var}
     (Ω.swapVarHole x h_p).containsBorrowMut ℓ ↔ Ω.containsBorrowMut ℓ :=
   or_congr_left (State.exists_env_swapVarHole_iff
     (fun u => u.containsBorrowMut ℓ)
-    (fun | .borrowMut ℓ' _ => if ℓ == ℓ' then 1 else 0 | _ => 0)
+    (fBorMut ℓ)
     (fun u => by rw [Val.containsBorrowMut_iff_countBorrowMut_pos, Val.treeSum_borMut_eq])
     hne_xy hroot_p)
 
@@ -2830,7 +2693,7 @@ private theorem State.AtMostOneBorrowMut.swapVarHole {Ω : State} {x y : Var} {h
     (Ω.swapVarHole x h_p).AtMostOneBorrowMut ℓ := by
   have henv_iff := State.exists_env_swapVarHole_iff (Ω := Ω)
     (fun u => u.containsBorrowMut ℓ)
-    (fun | .borrowMut ℓ' _ => if ℓ == ℓ' then 1 else 0 | _ => 0)
+    (fBorMut ℓ)
     (fun u => by rw [Val.containsBorrowMut_iff_countBorrowMut_pos, Val.treeSum_borMut_eq])
     hne_xy hroot_p
   rcases State.swapVarHole_cases_of_root_var (x := x) hroot_p with heq |
@@ -2841,7 +2704,7 @@ private theorem State.AtMostOneBorrowMut.swapVarHole {Ω : State} {x y : Var} {h
     have hsum : v_y'.countBorrowMut ℓ + v_p.countBorrowMut ℓ =
         v_y.countBorrowMut ℓ + v_x.countBorrowMut ℓ := by
       have hs := Val.treeSum_update_add
-        (fun | .borrowMut ℓ' _ => if ℓ == ℓ' then 1 else 0 | _ => 0) hlook_p hupd_p
+        (fBorMut ℓ) hlook_p hupd_p
       simpa only [Val.treeSum_borMut_eq] using hs
     have hxy_le : v_y.countBorrowMut ℓ + v_x.countBorrowMut ℓ ≤ 1 := by
       have hcy := hcnt (.var y) v_y hy
@@ -4486,23 +4349,6 @@ theorem ValStateRel.of_set_fresh_var {v_l v_r : Val} {Ω_l Ω_r : State} {x₀ :
 
 /-! ### Framing and Unframing a Fresh Variable Across `EvalOp` (Option 1 for `E-Pair`) -/
 
-private theorem CopyVal.canTakeMutBor_true {m : SymMode} {Ω : State} {v v' : Val}
-    (hcopy : CopyVal m Ω v v') : v'.canTakeMutBor = Bool.true := by
-  induction hcopy with
-  | scalar _ | sharedBorrow _ | sym _ _ => rfl
-  | sharedLoan _ ih => exact ih
-  | sumLeft _ ih | sumRight _ ih => exact ih
-  | pair _ _ _ ih₀ ih₁ => simp [Val.canTakeMutBor, ih₀, ih₁]
-
-private theorem EvalOp.canTakeMutBor_true {m : SymMode} {Ω₀ : State} {op : Operand} {v : Val} {Ω₁ : State}
-    (heval : EvalOp m Ω₀ op v Ω₁) : v.canTakeMutBor = Bool.true := by
-  induction heval with
-  | move _ _ hvalid _ _ => exact hvalid
-  | copy _ hcopy => exact hcopy.canTakeMutBor_true
-  | const _ => rfl
-  | sumLeft _ ih | sumRight _ ih => exact ih
-  | pair _ _ _ ih₀ ih₁ => simp [Val.canTakeMutBor, ih₀, ih₁]
-
 private theorem State.canTakeMutBor_of_lookup_root_id {Ω : State} {h : Hole} {id : Ident} {v₀ u : Val}
     (hroot : h.root = .id id)
     (hid : Ω id = some v₀)
@@ -5129,6 +4975,7 @@ private theorem EvalOp.of_set_fresh_var {m : SymMode} {Ω₀ Ω₁' : State} {y�
 structure RvalEdgeCaseHyp : Prop where
   matchBranch_preserves :
     ∀ {Ω_l Ω_r : State} {p : Place} {v_r : Val} {s₀ s₁ s : Stmt},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       ReadPlace Ω_r .imm p v_r →
       MatchBranch v_r s₀ s₁ s →
@@ -5136,6 +4983,7 @@ structure RvalEdgeCaseHyp : Prop where
 
   copy_preserves :
     ∀ {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       ReadPlace Ω_r .imm p v_r →
       CopyVal .llbcPlus Ω_r v_r v'_r →
@@ -5146,6 +4994,7 @@ structure RvalEdgeCaseHyp : Prop where
 
   mutBorrow_preserves :
     ∀ {Ω_l Ω_r Ω'_r : State} {p : Place} {h : Hole} {v_l v_r : Val} {ℓ_r : Loan} {τ : Ty},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       ResolvePlace Ω_l .mut p h →
       ResolvePlace Ω_r .mut p h →
@@ -5164,6 +5013,7 @@ structure RvalEdgeCaseHyp : Prop where
 
   sharedBorrow_preserves :
     ∀ {Ω_l Ω_r Ω'_r : State} {p : Place} {h_r : Hole} {v_r v'_r : Val} {ℓ_r : Loan},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       ResolvePlace Ω_r .imm p h_r →
       Ω_r.lookup h_r = some v_r →
@@ -5180,6 +5030,7 @@ structure RvalEdgeCaseHyp : Prop where
 
   reservedBorrow_preserves :
     ∀ {Ω_l Ω_r Ω'_r : State} {p : Place} {h : Hole} {v_l v_r v'_r : Val} {ℓ_r : Loan},
+      Ω_l.WF →
       StateRel Ω_l Ω_r →
       ResolvePlace Ω_l .mut p h →
       ResolvePlace Ω_r .mut p h →
@@ -5197,15 +5048,17 @@ structure RvalEdgeCaseHyp : Prop where
 /-- `ReadPlace` with `MatchBranch` preserves `StateRel` (used in `StepEvalStmt.matchSum`). -/
 theorem ReadPlace.matchBranch_preserves_rel (hhyp : RvalEdgeCaseHyp)
     {Ω_l Ω_r : State} {p : Place} {v_r : Val} {s₀ s₁ s : Stmt}
+    (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hread_r : ReadPlace Ω_r .imm p v_r)
     (hbranch_r : MatchBranch v_r s₀ s₁ s) :
     ∃ v_l, ReadPlace Ω_l .imm p v_l ∧ MatchBranch v_l s₀ s₁ s :=
-  hhyp.matchBranch_preserves hrel hread_r hbranch_r
+  hhyp.matchBranch_preserves hΩ_l hrel hread_r hbranch_r
 
 /-- `ReadPlace` + `CopyVal` preserves `StateRel` and produces `ValStateRel`-related copies. -/
 theorem ReadPlace.copy_preserves_rel (hhyp : RvalEdgeCaseHyp)
     {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
+    (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hread_r : ReadPlace Ω_r .imm p v_r)
     (hcopy_r : CopyVal .llbcPlus Ω_r v_r v'_r) :
@@ -5213,13 +5066,14 @@ theorem ReadPlace.copy_preserves_rel (hhyp : RvalEdgeCaseHyp)
       ReadPlace Ω_l .imm p v_l ∧
       CopyVal .llbcPlus Ω_l v_l v'_l ∧
       ValStateRel v'_l Ω_l v'_r Ω_r :=
-  hhyp.copy_preserves hrel hread_r hcopy_r
+  hhyp.copy_preserves hΩ_l hrel hread_r hcopy_r
 
 /-- **Lemma C.1a (`EvalOp.preserves_rel`, arXiv:2404.02680)**:
     If `StateRel Ω_l Ω_r` and `EvalOp .llbcPlus Ω_r op v_r Ω'_r`, then there exist `v_l, Ω'_l`
     such that `EvalOp .llbcPlus Ω_l op v_l Ω'_l` and `ValStateRel v_l Ω'_l v_r Ω'_r`. -/
 theorem EvalOp.preserves_rel (hhyp : RvalEdgeCaseHyp)
     {Ω_l Ω_r Ω'_r : State} {op : Operand} {v_r : Val}
+    (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (heval : EvalOp .llbcPlus Ω_r op v_r Ω'_r) :
     ∃ v_l Ω'_l, EvalOp .llbcPlus Ω_l op v_l Ω'_l ∧ ValStateRel v_l Ω'_l v_r Ω'_r := by
@@ -5232,7 +5086,7 @@ theorem EvalOp.preserves_rel (hhyp : RvalEdgeCaseHyp)
     cases heval with
     | copy hread_r hcopy_r =>
       obtain ⟨v_l, v'_l, hread_l, hcopy_l, hval_rel⟩ :=
-        ReadPlace.copy_preserves_rel hhyp hrel hread_r hcopy_r
+        ReadPlace.copy_preserves_rel hhyp hΩ_l hrel hread_r hcopy_r
       exact ⟨v'_l, Ω_l, .copy hread_l hcopy_l, hval_rel⟩
   | lit l =>
     cases heval with
@@ -5241,17 +5095,17 @@ theorem EvalOp.preserves_rel (hhyp : RvalEdgeCaseHyp)
   | left op₀ τ₁ ih =>
     cases heval with
     | sumLeft heval₀ =>
-      obtain ⟨v_l, Ω'_l, heval_l, hval_rel⟩ := ih hrel heval₀
+      obtain ⟨v_l, Ω'_l, heval_l, hval_rel⟩ := ih hΩ_l hrel heval₀
       exact ⟨.left v_l τ₁, Ω'_l, .sumLeft heval_l, hval_rel.sumLeft τ₁⟩
   | right op₀ τ₀ ih =>
     cases heval with
     | sumRight heval₀ =>
-      obtain ⟨v_l, Ω'_l, heval_l, hval_rel⟩ := ih hrel heval₀
+      obtain ⟨v_l, Ω'_l, heval_l, hval_rel⟩ := ih hΩ_l hrel heval₀
       exact ⟨.right v_l τ₀, Ω'_l, .sumRight heval_l, hval_rel.sumRight τ₀⟩
   | pair op₀ op₁ ih₀ ih₁ =>
     cases heval with
     | @pair _ Ω₁_r Ω₂_r _ _ v₀_r v₁_r heval₀_r heval₁_r hdisj_r =>
-      obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := ih₀ hrel heval₀_r
+      obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := ih₀ hΩ_l hrel heval₀_r
       let k₀ := max Ω₁_l.freshVarShift (max Ω₁_r.freshVarShift (op₁.maxVarLen + 1))
       let y₀ := shiftVar k₀ "_tmp"
       have hy₀_l : Ω₁_l (.var y₀) = none :=
@@ -5276,7 +5130,8 @@ theorem EvalOp.preserves_rel (hhyp : RvalEdgeCaseHyp)
           rw [hv₁] at hbad
           cases hbad
       have heval₁_r_set := heval₁_r.set_of_eq_none hy₀_r havoid_r
-      obtain ⟨v₁_l, Ω₂_l', heval₁_l_set, hval₁⟩ := ih₁ (hval₀ y₀ hy₀_l hy₀_r) heval₁_r_set
+      obtain ⟨v₁_l, Ω₂_l', heval₁_l_set, hval₁⟩ :=
+        ih₁ ((heval₀_l.preserves_wf hΩ_l).2 (.var y₀) hy₀_l) (hval₀ y₀ hy₀_l hy₀_r) heval₁_r_set
       obtain ⟨Ω₂_l, rfl, hy₀_2_l, heval₁_l, hdisj_l⟩ :=
         EvalOp.of_set_fresh_var heval₁_l_set hy₀_l heval₀_l.canTakeMutBor_true hop₁_y₀
       have hy₀_2_r : Ω'_r (.var y₀) = none :=
@@ -5317,6 +5172,7 @@ theorem EvalOp.preserves_rel (hhyp : RvalEdgeCaseHyp)
 /-- `PassArgs` preserves `StateRel` in `.llbcPlus`. -/
 theorem PassArgs.preserves_rel (hhyp : RvalEdgeCaseHyp)
     {Ω_l Ω_r Ω'_r : State} {params : List (Var × Ty)} {args : List Operand}
+    (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hpass : PassArgs .llbcPlus Ω_r params args Ω'_r) :
     ∃ Ω'_l, PassArgs .llbcPlus Ω_l params args Ω'_l ∧ StateRel Ω'_l Ω'_r := by
@@ -5324,7 +5180,7 @@ theorem PassArgs.preserves_rel (hhyp : RvalEdgeCaseHyp)
   | nil _ =>
     exact ⟨Ω_l, .nil Ω_l, hrel⟩
   | @cons Ω₀_r Ω₁_r Ω₂_r x τ xs op ops v_r hop_r hfresh_r _ hsize_r ih =>
-    obtain ⟨v_l, Ω₁_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
+    obtain ⟨v_l, Ω₁_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_l hrel hop_r
     have hsize_l : v_l.sizeof = τ.sizeof := hval_rel.sizeof_eq.trans hsize_r
     have hfresh_l : Ω₁_l (.var x) = none := by
       cases hx_l : Ω₁_l (.var x) with
@@ -5342,7 +5198,7 @@ theorem PassArgs.preserves_rel (hhyp : RvalEdgeCaseHyp)
         cases hsome_r
     have hrel₁ : StateRel (Ω₁_l.set (.var x) v_l) (Ω₁_r.set (.var x) v_r) :=
       hval_rel x hfresh_l hfresh_r
-    obtain ⟨Ω₂_l, hrest_l, hrel₂⟩ := ih hrel₁
+    obtain ⟨Ω₂_l, hrest_l, hrel₂⟩ := ih ((hop_l.preserves_wf hΩ_l).2 (.var x) hfresh_l) hrel₁
     exact ⟨Ω₂_l, .cons hop_l hfresh_l hrest_l hsize_l, hrel₂⟩
 
 /-! ## Section 4: `EvalRval.preserves_rel` (Lemma C.1b of arXiv:2404.02680) -/
@@ -5353,12 +5209,13 @@ theorem PassArgs.preserves_rel (hhyp : RvalEdgeCaseHyp)
 theorem EvalRval.preserves_rel (hhyp : RvalEdgeCaseHyp)
     {Ω_l Ω_r Ω'_r : State} {rv : Rval} {v_r : Val}
     (hΩ_l : Ω_l.isConcrete)
+    (hΩ_wf : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (heval : EvalRval .llbcPlus Ω_r rv v_r Ω'_r) :
     ∃ v_l Ω'_l, EvalRval .llbcPlus Ω_l rv v_l Ω'_l ∧ ValStateRel v_l Ω'_l v_r Ω'_r := by
   cases heval with
   | op hop_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
     exact ⟨v_l, Ω'_l, .op hop_l, hval_rel⟩
   | mutBorrow hres_r hlook_r hvalid_r hfresh_r hupd_r hsize_r =>
     have hk : (Cap.mut : Cap) ≠ .imm := by decide
@@ -5368,15 +5225,15 @@ theorem EvalRval.preserves_rel (hhyp : RvalEdgeCaseHyp)
     have hvalid_l : v_l.canTakeMutBor = Bool.true := href.2.2.1 hvalid_r
     have hsize_l : v_l.sizeof = _ := href.1.trans hsize_r
     obtain ⟨ℓ_l, Ω'_l, hfresh_l, hupd_l, hval_rel⟩ :=
-      hhyp.mutBorrow_preserves hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
+      hhyp.mutBorrow_preserves hΩ_wf hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
         hfresh_r hupd_r hsize_l hsize_r
     exact ⟨.borrowMut ℓ_l v_l, Ω'_l,
       .mutBorrow hres_l hlook_l hvalid_l hfresh_l hupd_l hsize_l, hval_rel⟩
   | sharedBorrow hres_r hlook_r hvalid_r hloan_r hupd_r _ =>
     obtain ⟨h_l, v_l, v'_l, ℓ_l, Ω'_l, hres_l, hlook_l, hvalid_l, hloan_l, hupd_l, hval_rel⟩ :=
-      hhyp.sharedBorrow_preserves hrel hres_r hlook_r hvalid_r hloan_r hupd_r
+      hhyp.sharedBorrow_preserves hΩ_wf hrel hres_r hlook_r hvalid_r hloan_r hupd_r
     exact ⟨.borrowShr ℓ_l, Ω'_l,
-      .sharedBorrow hres_l hlook_l hvalid_l hloan_l hupd_l (Hole.uniqueAbsIn_of_abs_nil hΩ_l.1), hval_rel⟩
+      .sharedBorrow hres_l hlook_l hvalid_l hloan_l hupd_l (hΩ_wf.allUniqueAbs.uniqueAbsIn h_l), hval_rel⟩
   | reservedBorrow hres_r hlook_r hvalid_r hloan_r hupd_r =>
     have hk : (Cap.mut : Cap) ≠ .imm := by decide
     have hres_l : ResolvePlace Ω_l .mut _ _ := hres_r.of_stateRel_ne_imm hrel hk
@@ -5384,73 +5241,73 @@ theorem EvalRval.preserves_rel (hhyp : RvalEdgeCaseHyp)
     obtain ⟨v_l, hlook_l, href⟩ := hrel.lookup_refinesAtHole hroot hnotShr hlook_r
     have hvalid_l : v_l.canTakeImmBor = Bool.true := href.2.2.2.1 hvalid_r
     obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval_rel⟩ :=
-      hhyp.reservedBorrow_preserves hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
+      hhyp.reservedBorrow_preserves hΩ_wf hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
         hloan_r hupd_r
     exact ⟨.borrowRes ℓ_l, Ω'_l,
       .reservedBorrow hres_l hlook_l hvalid_l hloan_l hupd_l, hval_rel⟩
   | unOpNeg hop_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨.int _, Ω'_l, .unOpNeg hop_l, ValStateRel.of_isAnonClearable hrel' rfl⟩
   | unOpNot hop_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨.lit (.bool _), Ω'_l, .unOpNot hop_l, ValStateRel.of_isAnonClearable hrel' rfl⟩
   | binOpAdd heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.int _, Ω₂_l, .binOpAdd heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpSub heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.int _, Ω₂_l, .binOpSub heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpMul heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.int _, Ω₂_l, .binOpMul heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpLe heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.lit (.bool _), Ω₂_l, .binOpLe heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpEq heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.lit (.bool _), Ω₂_l, .binOpEq heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | unOpNegSym _ hop_r hfresh_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
     have ⟨hv_conc, _, _⟩ := hop_l.to_llbc_of_isConcrete hΩ_l
     obtain ⟨n, rfl, hrel'⟩ := ValStateRel.int_inv_of_sym_int_of_isConcrete hval_rel hv_conc
     refine ⟨.int (-n), Ω'_l, .unOpNeg hop_l, ?_⟩
     exact ValStateRel.toSymbolic hrel' rfl hfresh_r rfl rfl rfl
   | unOpNotSym _ hop_r hfresh_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
     have ⟨hv_conc, _, _⟩ := hop_l.to_llbc_of_isConcrete hΩ_l
     obtain ⟨b, rfl, hrel'⟩ := ValStateRel.bool_inv_of_sym_bool_of_isConcrete hval_rel hv_conc
     refine ⟨.lit (.bool (!b)), Ω'_l, .unOpNot hop_l, ?_⟩
     exact ValStateRel.toSymbolic hrel' rfl hfresh_r rfl rfl rfl
   | binOpArithSym _ hbop heval₀_r heval₁_r hv₀ hv₁ _ hfresh_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
     have ⟨hv₀_conc, hΩ₁_conc, _⟩ := heval₀_l.to_llbc_of_isConcrete hΩ_l
     obtain ⟨n₀, rfl, hrel₁⟩ := ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete hval₀ hv₀ hv₀_conc
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     have ⟨hv₁_conc, _, _⟩ := heval₁_l.to_llbc_of_isConcrete hΩ₁_conc
     obtain ⟨n₁, rfl, hrel₂⟩ := ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete hval₁ hv₁ hv₁_conc
     exact test_binop_arith_concrete hbop heval₀_l heval₁_l hrel₂ hfresh_r
   | binOpCmpSym _ hbop heval₀_r heval₁_r hv₀ hv₁ _ hfresh_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
     have ⟨hv₀_conc, hΩ₁_conc, _⟩ := heval₀_l.to_llbc_of_isConcrete hΩ_l
     obtain ⟨n₀, rfl, hrel₁⟩ := ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete hval₀ hv₀ hv₀_conc
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     have ⟨hv₁_conc, _, _⟩ := heval₁_l.to_llbc_of_isConcrete hΩ₁_conc
     obtain ⟨n₁, rfl, hrel₂⟩ := ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete hval₁ hv₁ hv₁_conc
     exact test_binop_cmp_concrete hbop heval₀_l heval₁_l hrel₂ hfresh_r
@@ -5480,6 +5337,12 @@ theorem ReorgStar.isConcrete {m : SymMode} {Ω Ω' : State}
   | refl _ => exact hΩ
   | step hhead _ ih => exact ih (hhead.to_llbc_of_isConcrete hΩ).1
 
+theorem ReorgStar.preserves_wf {m : SymMode} {Ω Ω' : State}
+    (hΩ : Ω.WF) (h : ReorgStar m Ω Ω') : Ω'.WF := by
+  induction h with
+  | refl _ => exact hΩ
+  | step hhead _ ih => exact ih (hhead.preserves_wf hΩ)
+
 /-! ## Section 5: `StepEvalStmt.preserves_rel_of_reorg` (Theorem C.4 of arXiv:2404.02680) -/
 
 /-- **Theorem C.4 (`StepEvalStmt.preserves_rel_of_reorg`, Appendix C of arXiv:2404.02680)**:
@@ -5488,10 +5351,12 @@ theorem ReorgStar.isConcrete {m : SymMode} {Ω Ω' : State}
 theorem StepEvalStmt.preserves_rel_of_reorg
     (hhyp : RvalEdgeCaseHyp)
     (hreorg_pres : ∀ {Ω_l Ω_r Ω'_r : State},
+      Ω_l.WF →
       StateRel Ω_l Ω_r → Reorg .llbcPlus Ω_r Ω'_r →
       ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r)
     {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {s : Stmt} {res_r : StepResult}
     (hΩ_l : Ω_l.isConcrete)
+    (hΩ_wf : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (heval : StepEvalStmt .llbcPlus prog n Ω_r s res_r) :
     ∃ res_l, StepEvalStmt .llbcPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r := by
@@ -5499,50 +5364,54 @@ theorem StepEvalStmt.preserves_rel_of_reorg
   | zero _ s₀ =>
     exact ⟨.div, .zero Ω_l s₀, .div⟩
   | reorg hreorg _ ih =>
-    obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := hreorg_pres hrel hreorg
+    obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := hreorg_pres hΩ_wf hrel hreorg
     have hΩ₁_l := (hreorg_l.to_llbc_of_isConcrete hΩ_l).1
-    obtain ⟨res_l, heval_l, hres_rel⟩ := ih hΩ₁_l hrel₁
+    have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
+    obtain ⟨res_l, heval_l, hres_rel⟩ := ih hΩ₁_l hΩ₁_wf hrel₁
     exact ⟨res_l, .reorg hreorg_l heval_l, hres_rel⟩
   | skip n₀ _ =>
     exact ⟨.done .unit Ω_l, .skip n₀ Ω_l, .done hrel⟩
   | seqUnit _ _ ih₀ ih₁ =>
-    obtain ⟨res₀_l, hs₀_l, hrel₀⟩ := ih₀ hΩ_l hrel
+    obtain ⟨res₀_l, hs₀_l, hrel₀⟩ := ih₀ hΩ_l hΩ_wf hrel
     cases hrel₀ with
     | done hrel₁ =>
       have hΩ₁_l := (StepEvalStmt.to_llbc_of_isConcrete hΩ_l hs₀_l).1 _ _ rfl
-      obtain ⟨res₁_l, hs₁_l, hrel₁'⟩ := ih₁ hΩ₁_l hrel₁
+      have hΩ₁_wf := hs₀_l.preserves_wf hΩ_wf
+      obtain ⟨res₁_l, hs₁_l, hrel₁'⟩ := ih₁ hΩ₁_l hΩ₁_wf hrel₁
       exact ⟨res₁_l, .seqUnit hs₀_l hs₁_l, hrel₁'⟩
   | seqPropagate hr _ ih₀ =>
-    obtain ⟨res₀_l, hs₀_l, hrel₀⟩ := ih₀ hΩ_l hrel
+    obtain ⟨res₀_l, hs₀_l, hrel₀⟩ := ih₀ hΩ_l hΩ_wf hrel
     cases hrel₀ with
     | done hrel₁ =>
       exact ⟨_, .seqPropagate hr hs₀_l, .done hrel₁⟩
   | seqDiv _ ih₀ =>
-    obtain ⟨res₀_l, hs₀_l, hrel₀⟩ := ih₀ hΩ_l hrel
+    obtain ⟨res₀_l, hs₀_l, hrel₀⟩ := ih₀ hΩ_l hΩ_wf hrel
     cases hrel₀ with
     | div =>
       exact ⟨.div, .seqDiv hs₀_l, .div⟩
   | ifTrue hcond _ ih =>
-    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hcond
+    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hcond
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     have hΩ'_l := (hcond_l.to_llbc_of_isConcrete hΩ_l).2.1
-    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ'_l hrel'
+    have hΩ'_wf := (hcond_l.preserves_wf hΩ_wf).1
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ'_l hΩ'_wf hrel'
     exact ⟨res_l, .ifTrue hcond_l hs_l, hres_rel⟩
   | ifFalse hcond _ ih =>
-    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hrel hcond
+    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hcond
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     have hΩ'_l := (hcond_l.to_llbc_of_isConcrete hΩ_l).2.1
-    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ'_l hrel'
+    have hΩ'_wf := (hcond_l.preserves_wf hΩ_wf).1
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ'_l hΩ'_wf hrel'
     exact ⟨res_l, .ifFalse hcond_l hs_l, hres_rel⟩
   | matchSum hread hbranch _ ih =>
-    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hhyp hrel hread hbranch
-    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hrel
+    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hhyp hΩ_wf hrel hread hbranch
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hΩ_wf hrel
     exact ⟨res_l, .matchSum hread_l hbranch_l hs_l, hres_rel⟩
   | output hread hcopy =>
-    obtain ⟨v_l, v'_l, hread_l, hcopy_l, _⟩ := ReadPlace.copy_preserves_rel hhyp hrel hread hcopy
+    obtain ⟨v_l, v'_l, hread_l, hcopy_l, _⟩ := ReadPlace.copy_preserves_rel hhyp hΩ_wf hrel hread hcopy
     exact ⟨.done .unit Ω_l, .output hread_l hcopy_l, .done hrel⟩
   | assign hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
-    obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ := EvalRval.preserves_rel hhyp hΩ_l hrel hrv
+    obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ := EvalRval.preserves_rel hhyp hΩ_l hΩ_wf hrel hrv
     have hwrite_r : AssignWrite _ _ _ _ :=
       ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
     obtain ⟨_, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel_out⟩ :=
@@ -5557,48 +5426,51 @@ theorem StepEvalStmt.preserves_rel_of_reorg
   | cont n₀ _ i =>
     exact ⟨.done (.cont i) Ω_l, .cont n₀ Ω_l i, .done hrel⟩
   | loopBreakInner _ ih =>
-    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hrel
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hΩ_wf hrel
     cases hres_rel with
     | done hrel' =>
       exact ⟨_, .loopBreakInner hs_l, .done hrel'⟩
   | loopBreakOuter _ ih =>
-    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hrel
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hΩ_wf hrel
     cases hres_rel with
     | done hrel' =>
       exact ⟨_, .loopBreakOuter hs_l, .done hrel'⟩
   | loopContinueInner _ _ ih₁ ih₂ =>
-    obtain ⟨res₁_l, hs₁_l, hrel₁⟩ := ih₁ hΩ_l hrel
+    obtain ⟨res₁_l, hs₁_l, hrel₁⟩ := ih₁ hΩ_l hΩ_wf hrel
     cases hrel₁ with
     | done hrel₁' =>
       have hΩ₁_l := (StepEvalStmt.to_llbc_of_isConcrete hΩ_l hs₁_l).1 _ _ rfl
-      obtain ⟨res₂_l, hs₂_l, hrel₂⟩ := ih₂ hΩ₁_l hrel₁'
+      have hΩ₁_wf := hs₁_l.preserves_wf hΩ_wf
+      obtain ⟨res₂_l, hs₂_l, hrel₂⟩ := ih₂ hΩ₁_l hΩ₁_wf hrel₁'
       exact ⟨res₂_l, .loopContinueInner hs₁_l hs₂_l, hrel₂⟩
   | loopContinueOuter _ ih =>
-    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hrel
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hΩ_wf hrel
     cases hres_rel with
     | done hrel' =>
       exact ⟨_, .loopContinueOuter hs_l, .done hrel'⟩
   | loopPanic _ ih =>
-    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hrel
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hΩ_wf hrel
     cases hres_rel with
     | done hrel' =>
       exact ⟨_, .loopPanic hs_l, .done hrel'⟩
   | loopReturn _ ih =>
-    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hrel
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hΩ_wf hrel
     cases hres_rel with
     | done hrel' =>
       exact ⟨_, .loopReturn hs_l, .done hrel'⟩
   | loopDiv _ ih =>
-    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hrel
+    obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hΩ_wf hrel
     cases hres_rel with
     | div =>
       exact ⟨.div, .loopDiv hs_l, .div⟩
   | callRet hfd hargs hinit _ hdrop hpop ih =>
-    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hrel hargs
+    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hΩ_wf hrel hargs
     have hΩ₁_l := (hargs_l.to_llbc_of_isConcrete hΩ_l).1
+    have hΩ₁_wf := hargs_l.preserves_wf hΩ_wf
     obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
     have hΩ₂_l := hinit_l.isConcrete hΩ₁_l
-    obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂_l hrel₂
+    have hΩ₂_wf := hinit_l.preserves_wf hΩ₁_wf
+    obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂_l hΩ₂_wf hrel₂
     cases hrel₃ with
     | done hrel₃' =>
       obtain ⟨Ω₄_l, hdrop_l, hrel₄⟩ := hdrop.preserves_rel hrel₃'
@@ -5606,21 +5478,25 @@ theorem StepEvalStmt.preserves_rel_of_reorg
       rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l hdrop_l hpop_l
       exact ⟨_, .callRet hfd hargs_l hinit_l hbody_l hdrop_l hpop_l, .done hrel₅⟩
   | callPanic hfd hargs hinit _ ih =>
-    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hrel hargs
+    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hΩ_wf hrel hargs
     have hΩ₁_l := (hargs_l.to_llbc_of_isConcrete hΩ_l).1
+    have hΩ₁_wf := hargs_l.preserves_wf hΩ_wf
     obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
     have hΩ₂_l := hinit_l.isConcrete hΩ₁_l
-    obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂_l hrel₂
+    have hΩ₂_wf := hinit_l.preserves_wf hΩ₁_wf
+    obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂_l hΩ₂_wf hrel₂
     cases hrel₃ with
     | done hrel₃' =>
       rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
       exact ⟨_, .callPanic hfd hargs_l hinit_l hbody_l, .done hrel₃'⟩
   | callDiv hfd hargs hinit _ ih =>
-    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hrel hargs
+    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hΩ_wf hrel hargs
     have hΩ₁_l := (hargs_l.to_llbc_of_isConcrete hΩ_l).1
+    have hΩ₁_wf := hargs_l.preserves_wf hΩ_wf
     obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
     have hΩ₂_l := hinit_l.isConcrete hΩ₁_l
-    obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂_l hrel₂
+    have hΩ₂_wf := hinit_l.preserves_wf hΩ₁_wf
+    obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hΩ₂_l hΩ₂_wf hrel₂
     cases hrel₃ with
     | div =>
       rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
@@ -5654,20 +5530,6 @@ private theorem Val.containsBorrowShrRes_false_of_hasNoLoansOrBorrows_priv {v : 
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.hasNoLoansOrBorrows] at hv
     simp [Val.containsBorrowShrRes, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
-    simp [Val.hasNoLoansOrBorrows] at hv
-
-private theorem Val.containsLoan_false_of_hasNoLoansOrBorrows_priv {v : Val}
-    (hv : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) :
-    v.containsLoan ℓ = Bool.false := by
-  induction v with
-  | lit _ | bot _ | sym _ _ | ignored _ => rfl
-  | left v _ ih | right v _ ih =>
-    simp [Val.hasNoLoansOrBorrows] at hv
-    exact ih hv
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [Val.hasNoLoansOrBorrows] at hv
-    simp [Val.containsLoan, ih₀ hv.1, ih₁ hv.2]
   | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
     simp [Val.hasNoLoansOrBorrows] at hv
 
@@ -5731,61 +5593,6 @@ private theorem State.containsSym_of_lookup_any {Ω : State} {h : Hole} {u : Val
       rename_i hmatch; cases hlook
       exact ih hmatch (by simp [Val.containsSym, hcon])
 
-private theorem MergeAbs.vals_subset_priv {A₀ A₁ A : RegionAbs}
-    (h : MergeAbs A₀ A₁ A) {w : Val} (hw : w ∈ A.vals) :
-    w ∈ A₀.vals ∨ w ∈ A₁.vals := by
-  induction h with
-  | union A₀ A₁ _ =>
-    exact List.mem_append.mp hw
-  | @mutCancel A₀ A₁ A ℓ τ τ' pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ _ ih =>
-    rcases ih hw with h₀ | h₁
-    · left; rw [hvals₀]
-      rcases List.mem_append.mp h₀ with hpre | hsuf
-      · exact List.mem_append_left _ (List.mem_append_left _ hpre)
-      · exact List.mem_append_right _ hsuf
-    · right; rw [hvals₁]
-      rcases List.mem_append.mp h₁ with hpre | hsuf
-      · exact List.mem_append_left _ (List.mem_append_left _ hpre)
-      · exact List.mem_append_right _ hsuf
-  | @sharedCancel A₀ A₁ A ℓ v pre₁ suf₁ _ hvals₁ _ ih =>
-    rcases ih hw with h₀ | h₁
-    · exact Or.inl h₀
-    · right; rw [hvals₁]
-      rcases List.mem_append.mp h₁ with hpre | hsuf
-      · exact List.mem_append_left _ (List.mem_append_left _ hpre)
-      · exact List.mem_append_right _ hsuf
-
-private theorem State.findAbs?_removeAbs_self_priv (Ω : State) (absId : AbsId) :
-    (Ω.removeAbs absId).findAbs? absId = none := by
-  cases Ω with
-  | mk env abs =>
-    simp only [State.removeAbs, State.findAbs?]
-    induction abs with
-    | nil => rfl
-    | cons B Bs ih =>
-      simp only [List.filter_cons]
-      by_cases h : (B.absId != absId) = Bool.true
-      · have hne : B.absId ≠ absId := bne_iff_ne.mp h
-        have hfalse : (B.absId == absId) = Bool.false := beq_false_of_ne hne
-        simp [h, hfalse, ih]
-      · simp [h, ih]
-
-private theorem State.findAbs?_removeAbs_ne_priv (Ω : State) {absId₁ absId₂ : AbsId}
-    (hne : absId₁ ≠ absId₂) :
-    (Ω.removeAbs absId₂).findAbs? absId₁ = Ω.findAbs? absId₁ := by
-  cases Ω with
-  | mk env abs =>
-    simp only [State.removeAbs, State.findAbs?]
-    induction abs with
-    | nil => rfl
-    | cons B Bs ih =>
-      simp only [List.filter_cons, List.find?_cons]
-      by_cases h₁ : (B.absId == absId₁) = Bool.true
-      · have heq : B.absId = absId₁ := eq_of_beq h₁
-        have h₂ : (B.absId != absId₂) = Bool.true := bne_iff_ne.mpr (heq ▸ hne)
-        simp [h₁, h₂]
-      · by_cases h₂ : (B.absId != absId₂) = Bool.true <;> simp [h₁, h₂, ih]
-
 private theorem State.findAbs?_substLoan_priv (Ω : State) (ℓ₁ ℓ₀ : Loan) (absId : AbsId) :
     (Ω.substLoan ℓ₁ ℓ₀).findAbs? absId = (Ω.findAbs? absId).map (RegionAbs.substLoan ℓ₁ ℓ₀) := by
   cases Ω with
@@ -5825,25 +5632,6 @@ private theorem Val.ImmValRel.refl_of_borrowShr {R : Loan → Loan → Prop} {v 
 
 private theorem Val.ImmValRel.refl_eq (v : Val) : Val.ImmValRel Eq v v :=
   Val.ImmValRel.refl_of_borrowShr (fun _ _ => rfl)
-
-private theorem Val.containsBorrowShrRes_imp_containsLoan {v : Val} {ℓ : Loan}
-    (h : v.containsBorrowShrRes ℓ = Bool.true) :
-    v.containsLoan ℓ = Bool.true := by
-  induction v with
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
-    simp [Val.containsBorrowShrRes] at h
-  | borrowShr ℓ' | borrowRes ℓ' =>
-    simpa [Val.containsBorrowShrRes, Val.containsLoan] using h
-  | left v _ ih | right v _ ih =>
-    exact ih (by simpa [Val.containsBorrowShrRes] using h)
-  | borrowMut ℓ' v ih | loanShr ℓ' v ih =>
-    have hv := ih (by simpa [Val.containsBorrowShrRes] using h)
-    simp [Val.containsLoan, hv]
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at h
-    rcases h with h₀ | h₁
-    · simp [Val.containsLoan, ih₀ h₀]
-    · simp [Val.containsLoan, ih₁ h₁]
 
 private theorem State.FreshLoan.ne_of_containsBorrowShrRes {Ω : State} {ℓ ℓ' : Loan}
     (hfresh : Ω.FreshLoan ℓ) (hcon : Ω.containsBorrowShrRes ℓ') :
@@ -6376,7 +6164,7 @@ private theorem ToAbs.exists_lookup_loanShr {v : Val} {As : List RegionAbs}
     simp only [List.mem_singleton] at hA; subst hA
     simp only [List.mem_singleton] at hu₀; subst hu₀
     have hcon := Val.containsLoan_of_lookup hsub (by simp [Val.containsLoan] : (Val.loanShr ℓ w).containsLoan ℓ = Bool.true)
-    rw [Val.containsLoan_false_of_hasNoLoansOrBorrows_priv (Val.hasNoLoansOrBorrows_of_isPlainVal_priv hplain) ℓ] at hcon
+    rw [Val.containsLoan_false_of_hasNoLoansOrBorrows (Val.hasNoLoansOrBorrows_of_isPlainVal_priv hplain) ℓ] at hcon
     cases hcon
   | sumLeft _ ih =>
     obtain ⟨vh', hvh'⟩ := ih hA hu₀ hsub
@@ -6463,9 +6251,9 @@ private theorem State.findAbs?_removeAbs_imp {Ω : State} {remId absId : AbsId} 
     Ω.findAbs? absId = some A := by
   by_cases heq : absId = remId
   · subst heq
-    rw [State.findAbs?_removeAbs_self_priv] at hfind
+    rw [State.findAbs?_removeAbs_self] at hfind
     cases hfind
-  · rwa [State.findAbs?_removeAbs_ne_priv Ω heq] at hfind
+  · rwa [State.findAbs?_removeAbs_ne Ω heq] at hfind
 
 private theorem Val.ImmValRel.substLoan (Ω_l : State) (ℓ_new ℓ_old : Loan) {v : Val}
     (hR : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true → Ω_l.containsBorrowShrRes ℓ ∧ ℓ ≠ ℓ_new) :
@@ -6747,7 +6535,7 @@ private theorem immStepRel_mergeAbs {Ω_l : State} {A₀ A₁ A : RegionAbs}
   · have hroot : Ω_l.lookup (.id id) = some v₀ := hid
     exact ⟨(Hole.id id).append vh, by rw [State.lookup_append hroot vh, hsub]⟩
   · rcases State.findAbs?_pushAbs_eq_or_old hfind with rfl | hfind_old
-    · rcases MergeAbs.vals_subset_priv hmerge (List.mem_of_getElem? hget) with hmem₀ | hmem₁
+    · rcases MergeAbs.vals_subset hmerge (List.mem_of_getElem? hget) with hmem₀ | hmem₁
       · exact State.exists_lookup_of_mem_abs hA₀ hmem₀ hsub
       · exact State.exists_lookup_of_mem_abs hA₁ hmem₁ hsub
     · have hfind_l := State.findAbs?_removeAbs_imp (State.findAbs?_removeAbs_imp hfind_old)
@@ -7660,59 +7448,6 @@ private theorem List.le_of_foldr_max_le {α : Type} (f : α → Nat) {xs : List 
     · exact h.1
     · exact ih h.2 htl
 
-private def Val.maxSymBound : Val → Nat
-  | .sym σ _ => σ + 1
-  | .pair v₀ v₁ => max v₀.maxSymBound v₁.maxSymBound
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.maxSymBound
-  | _ => 0
-
-private theorem Val.containsSym_false_of_maxSymBound_le {v : Val} {σ : SymId}
-    (h : v.maxSymBound ≤ σ) : v.containsSym σ = Bool.false := by
-  induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ => rfl
-  | sym σ' _ =>
-    simp only [Val.maxSymBound] at h
-    simp only [Val.containsSym, beq_eq_false_iff_ne]
-    intro heq; subst heq
-    exact Nat.not_lt_of_ge h (Nat.lt_succ_self _)
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
-    exact ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.maxSymBound, Nat.max_le] at h
-    simp [Val.containsSym, ih₀ h.1, ih₁ h.2]
-
-private def RegionAbs.maxSymBound (A : RegionAbs) : Nat :=
-  A.vals.foldr (fun v acc => max v.maxSymBound acc) 0
-
-private theorem RegionAbs.containsSym_false_of_maxSymBound_le {A : RegionAbs} {σ : SymId}
-    (h : A.maxSymBound ≤ σ) : A.containsSym σ = Bool.false := by
-  cases hc : A.containsSym σ
-  · rfl
-  · obtain ⟨v, hv, hcon⟩ := List.any_eq_true.mp hc
-    rw [Val.containsSym_false_of_maxSymBound_le (List.le_of_foldr_max_le Val.maxSymBound h hv)] at hcon
-    cases hcon
-
-private def State.maxSymBound (Ω : State) : Nat :=
-  max
-    ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun p acc => max p.2.maxSymBound acc) 0)
-    (Ω.abs.foldr (fun A acc => max A.maxSymBound acc) 0)
-
-private theorem State.freshSym_of_maxSymBound_le {Ω : State} {σ : SymId}
-    (h : Ω.maxSymBound ≤ σ) : Ω.FreshSym σ := by
-  simp only [State.maxSymBound, Nat.max_le] at h
-  rcases h with ⟨henv, habs⟩
-  rintro (⟨id, v, hget, hcon⟩ | ⟨A, hmem, hcon⟩)
-  · have hmem_env : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hget
-    have hv_le : v.maxSymBound ≤ σ :=
-      List.le_of_foldr_max_le (fun p : Ident × Val => p.2.maxSymBound) henv hmem_env
-    rw [Val.containsSym_false_of_maxSymBound_le hv_le] at hcon
-    cases hcon
-  · have hA_le : A.maxSymBound ≤ σ :=
-      List.le_of_foldr_max_le RegionAbs.maxSymBound habs hmem
-    rw [RegionAbs.containsSym_false_of_maxSymBound_le hA_le] at hcon
-    cases hcon
-
 private def Val.maxLoanBound : Val → Nat
   | .loanMut ℓ _ | .borrowShr ℓ | .borrowRes ℓ => ℓ + 1
   | .borrowMut ℓ v | .loanShr ℓ v => max (ℓ + 1) v.maxLoanBound
@@ -8287,7 +8022,7 @@ private def Val.copyPlainFrom : Val → Nat → Val × Nat
   | v, s => (v, s)
 
 private theorem Val.copyPlainFrom_spec {R : Loan → Loan → Prop} {Ω_l : State} {u : Val}
-    (hplain : u.isPlainVal = Bool.true) {s : Nat} (hs : Ω_l.maxSymBound ≤ s) :
+    (hplain : u.isPlainVal = Bool.true) {s : Nat} (hs : Ω_l.maxSym < s) :
     s ≤ (u.copyPlainFrom s).2 ∧
     (∀ σ, (u.copyPlainFrom s).1.containsSym σ = Bool.true → s ≤ σ ∧ σ < (u.copyPlainFrom s).2) ∧
     CopyVal .llbcPlus Ω_l u (u.copyPlainFrom s).1 ∧
@@ -8300,7 +8035,7 @@ private theorem Val.copyPlainFrom_spec {R : Loan → Loan → Prop} {Ω_l : Stat
     refine ⟨Nat.le_refl s, ?_, .scalar l, rfl, rfl, rfl, .lit l⟩
     intro σ hc; simp [Val.copyPlainFrom, Val.containsSym] at hc
   | sym σ₀ τ =>
-    refine ⟨by simp [Val.copyPlainFrom], ?_, .sym (Or.inl rfl) (State.freshSym_of_maxSymBound_le hs),
+    refine ⟨by simp [Val.copyPlainFrom], ?_, .sym (Or.inl rfl) (State.freshSym_of_maxSym_lt hs),
       rfl, rfl, rfl, .sym s τ⟩
     intro σ hc
     simp only [Val.copyPlainFrom, Val.containsSym, beq_iff_eq] at hc
@@ -8326,7 +8061,7 @@ private theorem Val.copyPlainFrom_spec {R : Loan → Loan → Prop} {Ω_l : Stat
     simp only [Val.isPlainVal, Bool.and_eq_true] at hplain
     obtain ⟨hle₀, hbounds₀, hcopy₀, hp₀, hsz₀, hty₀, hloan₀⟩ := ih₀ hplain.1 hs
     obtain ⟨hle₁, hbounds₁, hcopy₁, hp₁, hsz₁, hty₁, hloan₁⟩ :=
-      ih₁ hplain.2 (Nat.le_trans hs hle₀)
+      ih₁ hplain.2 (Nat.lt_of_lt_of_le hs hle₀)
     have hdisj : ∀ σ, (v₀.copyPlainFrom s).1.containsSym σ = Bool.true →
         (v₁.copyPlainFrom (v₀.copyPlainFrom s).2).1.containsSym σ = Bool.false := by
       intro σ hc₀
@@ -8354,7 +8089,7 @@ private theorem Val.ImmValRel.lift_copyVal {R : Loan → Loan → Prop} {Ω_l Ω
     {v_l v_r v'_r : Val}
     (hrel_v : Val.ImmValRel R v_l v_r)
     (hcopy_r : CopyVal .llbcPlus Ω_r v_r v'_r)
-    {s : Nat} (hs : Ω_l.maxSymBound ≤ s) :
+    {s : Nat} (hs : Ω_l.maxSym < s) :
     ∃ v'_l v'_mid : Val, ∃ next : Nat,
       s ≤ next ∧
       (∀ σ, v'_l.containsSym σ = Bool.true → s ≤ σ ∧ σ < next) ∧
@@ -8410,7 +8145,7 @@ private theorem Val.ImmValRel.lift_copyVal {R : Loan → Loan → Prop} {Ω_l Ω
     | pair hcopy₀_r hcopy₁_r hdisj_r =>
       obtain ⟨u₀_l, u₀_mid, mid, hle₀, hbounds₀, hcopy₀_l, hloan₀, hsym₀⟩ := ih₀ hcopy₀_r hs
       obtain ⟨u₁_l, u₁_mid, next, hle₁, hbounds₁, hcopy₁_l, hloan₁, hsym₁⟩ :=
-        ih₁ hcopy₁_r (Nat.le_trans hs hle₀)
+        ih₁ hcopy₁_r (Nat.lt_of_lt_of_le hs hle₀)
       have hdisj_l : ∀ σ, u₀_l.containsSym σ = Bool.true → u₁_l.containsSym σ = Bool.false := by
         intro σ hc₀
         cases hc₁ : u₁_l.containsSym σ
@@ -8444,11 +8179,6 @@ private theorem ValSymRel.freshSym_of_containsSym {Ω_base : State} {u w : Val}
     simp only [Val.containsSym, Bool.or_eq_true] at hc
     exact hc.elim ih₀ ih₁
 
-private theorem Val.not_containsSym_of_ge_maxSymBound {v : Val} {σ : SymId}
-    (hge : v.maxSymBound ≤ σ) (hc : v.containsSym σ = Bool.true) : False := by
-  rw [Val.containsSym_false_of_maxSymBound_le hge] at hc
-  cases hc
-
 private theorem finish_copy_step {R : Loan → Loan → Prop} {Ω_l Ω_r : State}
     {p : Place} {v_r v'_r : Val}
     (hstep : State.ImmStepRel R Ω_l Ω_r)
@@ -8458,7 +8188,7 @@ private theorem finish_copy_step {R : Loan → Loan → Prop} {Ω_l Ω_r : State
       Ω_l (.var x) = none →
       Ω_r (.var x) = none →
       ValCopyLoanRel R v'_l v'_mid →
-      (∀ σ, v'_l.containsSym σ = Bool.true → Ω_r.maxSymBound ≤ σ) →
+      (∀ σ, v'_l.containsSym σ = Bool.true → Ω_r.maxSym < σ) →
       StateRel (Ω_l.set (.var x) v'_l) (Ω_r.set (.var x) v'_mid)) :
     ∃ v_l v'_l,
       ReadPlace Ω_l .imm p v_l ∧
@@ -8469,9 +8199,9 @@ private theorem finish_copy_step {R : Loan → Loan → Prop} {Ω_l Ω_r : State
     obtain ⟨h_l, v_l, hres_l, hlook_l, hrel_v⟩ := hres_r.of_immStepRel hstep hlook_r
     have hread_l : ReadPlace Ω_l .imm p v_l :=
       .mk hres_l hlook_l (hrel_v.sizeof_eq.trans hsize_r)
-    let s := max Ω_l.maxSymBound (max Ω_r.maxSymBound v'_r.maxSymBound)
+    let s := max Ω_l.maxSym (max Ω_r.maxSym v'_r.maxSym) + 1
     obtain ⟨v'_l, v'_mid, _, _, hbounds, hcopy_l, hloan, hsym⟩ :=
-      hrel_v.lift_copyVal hcopy_r (s := s) (Nat.le_max_left _ _)
+      hrel_v.lift_copyVal hcopy_r (s := s) (Nat.lt_succ_of_le (Nat.le_max_left _ _))
     let k₀ := max Ω_l.freshVarShift Ω_r.freshVarShift
     let x₀ := shiftVar k₀ "_copy"
     have hx₀_l : Ω_l (.var x₀) = none :=
@@ -8481,9 +8211,9 @@ private theorem finish_copy_step {R : Loan → Loan → Prop} {Ω_l Ω_r : State
     have hrel₁ : StateRel (Ω_l.set (.var x₀) v'_l) (Ω_r.set (.var x₀) v'_mid) := by
       refine hphase1 hx₀_l hx₀_r hloan (fun σ hc => ?_)
       have hb := (hbounds σ hc).1
-      have hs_r : Ω_r.maxSymBound ≤ s :=
-        Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _)
-      exact Nat.le_trans hs_r hb
+      have hs_r : Ω_r.maxSym < s :=
+        Nat.lt_succ_of_le (Nat.le_trans (Nat.le_max_left _ _) (Nat.le_max_right _ _))
+      exact Nat.lt_of_lt_of_le hs_r hb
     have hfresh_phase2 : ∀ σ, v'_r.containsSym σ = Bool.true →
         (Ω_r.set (.var x₀) v'_mid).FreshSym σ := by
       intro σ hc_r
@@ -8493,9 +8223,9 @@ private theorem finish_copy_step {R : Loan → Loan → Prop} {Ω_l Ω_r : State
         cases hc_l : v'_l.containsSym σ
         · rfl
         · have hb := (hbounds σ hc_l).1
-          have hs_v : v'_r.maxSymBound ≤ s :=
-            Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_right _ _)
-          exact False.elim (Val.not_containsSym_of_ge_maxSymBound (Nat.le_trans hs_v hb) hc_r)
+          have hs_v : v'_r.maxSym < s :=
+            Nat.lt_succ_of_le (Nat.le_trans (Nat.le_max_right _ _) (Nat.le_max_right _ _))
+          exact False.elim (Nat.not_lt_of_ge (Val.le_maxSym_of_containsSym hc_r) (Nat.lt_of_lt_of_le hs_v hb))
       exact State.FreshSym.set_of_false hfresh_r (.var x₀) hmid_no
     have hrel₂ : StateRel (Ω_r.set (.var x₀) v'_mid) (Ω_r.set (.var x₀) v'_r) :=
       hsym.stateRel_of_update (h := .id (.var x₀)) rfl
@@ -8533,7 +8263,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
       · rfl
       · have hcon_r : Ω_r.containsSym σ₀ :=
           State.containsSym_of_lookup_any (State.lookup_of_update hupd) (by simp [Val.containsSym])
-        exact False.elim (State.freshSym_of_maxSymBound_le (hmax_r σ₀ hc) hcon_r)
+        exact False.elim (State.freshSym_of_maxSym_lt (hmax_r σ₀ hc) hcon_r)
     exact StateRel.toSymbolic
       (by rw [State.lookup_set_ne_root Ω_l v'_l hne, hlook])
       hplain
@@ -8659,7 +8389,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
               (by simpa [Val.containsSym] using hσ)
           have hcon_r := State.containsSym_pushAbs_of_containsSym
             (A := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }) hcon₁
-          exact False.elim (State.freshSym_of_maxSymBound_le (hmax_r σ hc) hcon_r)
+          exact False.elim (State.freshSym_of_maxSym_lt (hmax_r σ hc) hcon_r)
       refine StateRel.reborrowSharedLoan
         (by rw [State.lookup_set_ne_root Ω_l v'_l hne, hlook])
         hpart'
@@ -8703,7 +8433,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
             State.containsSym_of_lookup_any hlook_sym₂ (by simp [Val.containsSym])
           have hcon_r := State.containsSym_pushAbs_of_containsSym
             (A := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }) hcon₂
-          exact False.elim (State.freshSym_of_maxSymBound_le (hmax_r σ hc) hcon_r)
+          exact False.elim (State.freshSym_of_maxSym_lt (hmax_r σ hc) hcon_r)
       have hrew₁ := hrew.set_ne_root hx₁ v'_l
       have hrew₂ := hloan.rewriteBorrowShrRes
         (h := .id (.var x))
@@ -8780,7 +8510,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
       · let A_new : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }
         have hcon_r : (Ω_r.pushAbs A_new).containsSym σ :=
           Or.inr ⟨A_new, by simp [State.pushAbs], by simp [A_new, RegionAbs.containsSym, Val.containsSym, hσ]⟩
-        exact False.elim (State.freshSym_of_maxSymBound_le (hmax_r σ hc) hcon_r)
+        exact False.elim (State.freshSym_of_maxSym_lt (hmax_r σ hc) hcon_r)
     have hrew₁ := hrew.set_ne_root hx₁ v'_l
     have hrew₂ := hloan.rewriteBorrowShr
       (h := .id (.var x))
@@ -10015,11 +9745,9 @@ private theorem State.ValidSubstLoan.wrapBorrowMutHole_ne
   have hbeq : (ℓ_old == ℓ) = Bool.false := beq_false_of_ne hne_loan
   have hne_id : Ident.var x_p ≠ .var y := fun heq => hne_yp (Ident.var.inj heq).symm
   have hcnt_xp : v_xp'.countBorrowMut ℓ_old = v_xp.countBorrowMut ℓ_old := by
-    have hs := Val.treeSum_update_add
-      (fun | .borrowMut ℓ'' _ => if ℓ_old == ℓ'' then 1 else 0 | _ => 0) hd_sub hv_upd
-    simp only [Val.treeSum_borMut_eq] at hs
+    have hs := Val.treeSum_update_add (fBorMut ℓ_old) hd_sub hv_upd
+    simp only [Val.treeSum_borMut_eq, Val.treeSum, fBorMut] at hs
     rw [Val.countBorrowMut_zero_of_isPureLit hpure ℓ_old] at hs
-    simp only [Val.countBorrowMut] at hs
     omega
   have hbm_xp : v_xp'.containsBorrowMut ℓ_old = v_xp.containsBorrowMut ℓ_old := by
     apply Bool.eq_iff_iff.mpr
@@ -10059,7 +9787,7 @@ private theorem State.ValidSubstLoan.wrapBorrowMutHole_ne
         · by_cases hix : id' = .var x_p
           · subst hix
             rw [hxp] at hid'; injection hid' with hEq; subst hEq
-            let f : Val → Nat := fun | .loanMut ℓ'' _ => if ℓ_old == ℓ'' then 1 else 0 | _ => 0
+            let f : Val → Nat := fLoanMut ℓ_old
             have hsum := Val.treeSum_update_add f hd_sub hv_upd
             have hd_zero : d.treeSum f = 0 := by
               cases hd_m : d.containsLoanMut ℓ_old
@@ -10070,7 +9798,7 @@ private theorem State.ValidSubstLoan.wrapBorrowMutHole_ne
               · rw [Val.containsLoanMut_false_of_isPureLit hpure ℓ_old] at hd_m; cases hd_m
             have hpos := (Val.containsLoanMut_iff_treeSum_pos ℓ_old v_xp).mp hu
             have hpos' : 1 ≤ v_xp'.treeSum f := by
-              simp only [f, Val.treeSum, hbeq] at hsum hd_zero hpos ⊢
+              simp only [f, Val.treeSum, fLoanMut, hbeq, Bool.false_eq_true, ↓reduceIte] at hsum hd_zero hpos ⊢
               omega
             exact Or.inl ⟨.var x_p, v_xp',
               by rw [State.set_ne _ _ hne_id, State.set_self],
@@ -10107,7 +9835,7 @@ private theorem State.ValidSubstLoan.wrapBorrowMutHole_ne
       · by_cases hix : id' = .var x_p
         · subst hix
           rw [hxp] at hid'; injection hid' with hEq; subst hEq
-          let f : Val → Nat := fun | .loanShr ℓ'' _ => if ℓ_old == ℓ'' then 1 else 0 | _ => 0
+          let f : Val → Nat := fLoanShr ℓ_old
           have hsum := Val.treeSum_update_add f hd_sub hv_upd
           have hd_zero : d.treeSum f = 0 := by
             cases hd_s : d.containsLoanShr ℓ_old
@@ -10118,7 +9846,7 @@ private theorem State.ValidSubstLoan.wrapBorrowMutHole_ne
             · rw [Val.containsLoanShr_false_of_isPureLit hpure ℓ_old] at hd_s; cases hd_s
           have hpos := (Val.containsLoanShr_iff_treeSum_pos ℓ_old v_xp).mp hu
           have hpos' : 1 ≤ v_xp'.treeSum f := by
-            simp only [f, Val.treeSum] at hsum hd_zero hpos ⊢
+            simp only [f, Val.treeSum, fLoanShr] at hsum hd_zero hpos ⊢
             omega
           exact Or.inl ⟨.var x_p, v_xp',
             by rw [State.set_ne _ _ hne_id, State.set_self],
@@ -10796,1223 +10524,6 @@ theorem mutBorrow_preserves_holds
   have hy'_r : Ω'_r (.var y) = none := by
     rw [State.update_apply_ne_root hupd_r hne_hy, hy_r]
   exact ⟨ℓ_l, Ω'_l, hfresh_l, hupd_l, ValStateRel.of_set_fresh_var hy'_l hy'_r hrel_wrap⟩
-
-/-! ### Part 4A: Milestone A-2 Shared Invariants (`AllUniqueAbs`, `NoMixedLoans`) and Loan Helpers -/
-
-private def State.AllUniqueAbs (Ω : State) : Prop :=
-  (Ω.abs.map RegionAbs.absId).Nodup
-
-private theorem State.AllUniqueAbs.of_abs_nil {Ω : State} (h : Ω.abs = []) : Ω.AllUniqueAbs := by
-  simp [State.AllUniqueAbs, h]
-
-private theorem State.AllUniqueAbs.of_isConcrete {Ω : State} (h : Ω.isConcrete) : Ω.AllUniqueAbs :=
-  State.AllUniqueAbs.of_abs_nil h.1
-
-private theorem State.AllUniqueAbs.uniqueAbsAt {Ω : State} (h : Ω.AllUniqueAbs) (a : AbsId) :
-    Ω.UniqueAbsAt a := by
-  unfold State.UniqueAbsAt
-  unfold State.AllUniqueAbs at h
-  generalize Ω.abs = As at h ⊢
-  induction As with
-  | nil => simp
-  | cons B Bs ih =>
-    simp only [List.map_cons, List.nodup_cons, List.mem_map] at h
-    rcases h with ⟨hnot, hBs⟩
-    simp only [List.countP_cons]
-    by_cases hEq : (B.absId == a) = Bool.true
-    · have ha : B.absId = a := eq_of_beq hEq
-      have hzero : Bs.countP (fun C => C.absId == a) = 0 := by
-        rw [List.countP_eq_zero]
-        intro C hC
-        simp only [beq_iff_eq]
-        intro hCa
-        exact hnot ⟨C, hC, hCa.trans ha.symm⟩
-      simp [hEq, hzero]
-    · simp only [Bool.not_eq_true] at hEq
-      simpa [hEq] using ih hBs
-
-private theorem State.AllUniqueAbs.uniqueAbsIn {Ω : State} (h : Ω.AllUniqueAbs) (h₀ : Hole) :
-    h₀.UniqueAbsIn Ω := by
-  unfold Hole.UniqueAbsIn
-  cases h₀.absId? with
-  | none => trivial
-  | some a => exact h.uniqueAbsAt a
-
-private theorem State.abs_map_absId_updateAbsVals (Ω : State) (absId : AbsId) (vals' : List Val) :
-    (Ω.updateAbsVals absId vals').abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
-  simp only [State.updateAbsVals]
-  generalize Ω.abs = As
-  induction As with
-  | nil => rfl
-  | cons B Bs ih =>
-    cases hB : B.absId == absId <;>
-      simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, ih]
-
-private theorem State.abs_map_absId_update {Ω Ω' : State} {h : Hole} {w : Val}
-    (hupd : Ω.update h w = some Ω') :
-    Ω'.abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp only [State.update, Option.some.injEq] at hupd
-    subst hupd
-    rfl
-  | abs absId idx =>
-    simp only [State.update] at hupd
-    split at hupd <;> try contradiction
-    split at hupd <;> try contradiction
-    simp only [Option.some.injEq] at hupd
-    subst hupd
-    exact State.abs_map_absId_updateAbsVals Ω absId _
-  | step h δ ih =>
-    cases δ <;> simp only [State.update] at hupd <;> split at hupd <;> try contradiction
-    all_goals exact ih hupd
-
-private theorem RewriteBorrowShr.abs_map_absId_eq {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂) :
-    Ω₂.abs.map RegionAbs.absId = Ω₁.abs.map RegionAbs.absId := by
-  induction hrew with
-  | refl => rfl
-  | step _ _ hupd _ ih => exact (State.abs_map_absId_update hupd).trans ih
-
-private theorem RewriteBorrowShrRes.abs_map_absId_eq {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₁ Ω₂) :
-    Ω₂.abs.map RegionAbs.absId = Ω₁.abs.map RegionAbs.absId := by
-  induction hrew with
-  | refl => rfl
-  | stepShr _ _ hupd _ ih => exact (State.abs_map_absId_update hupd).trans ih
-  | stepRes _ _ hupd _ ih => exact (State.abs_map_absId_update hupd).trans ih
-
-private theorem State.AllUniqueAbs.pushAbsList {Ω : State} {As : List RegionAbs}
-    (h : Ω.AllUniqueAbs)
-    (hnodup : (As.map RegionAbs.absId).Nodup)
-    (hfresh : ∀ A ∈ As, Ω.FreshAbsId A.absId) :
-    (Ω.pushAbsList As).AllUniqueAbs := by
-  unfold State.AllUniqueAbs at h ⊢
-  simp only [State.pushAbsList, List.map_append, List.nodup_append]
-  refine ⟨h, hnodup, ?_⟩
-  intro a ha b hb hEq
-  subst hEq
-  obtain ⟨B, hB, rfl⟩ := List.mem_map.mp ha
-  obtain ⟨A, hA, hA_eq⟩ := List.mem_map.mp hb
-  exact hfresh A hA ⟨B, hB, hA_eq.symm⟩
-
-private theorem State.AllUniqueAbs.pushAbs {Ω : State} {A : RegionAbs}
-    (h : Ω.AllUniqueAbs) (hfresh : Ω.FreshAbsId A.absId) :
-    (Ω.pushAbs A).AllUniqueAbs :=
-  h.pushAbsList (As := [A]) (by simp) (by intro B hB; simp at hB; subst hB; exact hfresh)
-
-private theorem State.AllUniqueAbs.removeAbs {Ω : State} (h : Ω.AllUniqueAbs) (a : AbsId) :
-    (Ω.removeAbs a).AllUniqueAbs := by
-  unfold State.AllUniqueAbs at h ⊢
-  simp only [State.removeAbs]
-  generalize Ω.abs = As at h ⊢
-  induction As with
-  | nil => simp
-  | cons B Bs ih =>
-    simp only [List.map_cons, List.nodup_cons, List.mem_map] at h
-    rcases h with ⟨hnot, hBs⟩
-    simp only [List.filter_cons]
-    cases hne : B.absId != a
-    · simp only [Bool.false_eq_true, ↓reduceIte]
-      exact ih hBs
-    · simp only [↓reduceIte, List.map_cons, List.nodup_cons, List.mem_map]
-      refine ⟨?_, ih hBs⟩
-      rintro ⟨C, hC, hCB⟩
-      exact hnot ⟨C, (List.mem_filter.mp hC).1, hCB⟩
-
-private theorem State.FreshAbsId.of_abs_map_eq {Ω₁ Ω₂ : State} {a : AbsId}
-    (heq : Ω₂.abs.map RegionAbs.absId = Ω₁.abs.map RegionAbs.absId)
-    (hf : Ω₁.FreshAbsId a) : Ω₂.FreshAbsId a := by
-  rintro ⟨B, hB, rfl⟩
-  have hmem : B.absId ∈ Ω₂.abs.map RegionAbs.absId := List.mem_map.mpr ⟨B, hB, rfl⟩
-  rw [heq] at hmem
-  obtain ⟨C, hC, hEq⟩ := List.mem_map.mp hmem
-  exact hf ⟨C, hC, hEq⟩
-
-private theorem StateRel.preserves_allUniqueAbs {Ω_l Ω_r : State}
-    (hrel : StateRel Ω_l Ω_r) (h : Ω_l.AllUniqueAbs) :
-    Ω_r.AllUniqueAbs := by
-  induction hrel with
-  | refl => exact h
-  | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ h)
-  | toSymbolic _ _ _ hupd _ _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_update hupd]
-  | moveValue _ _ _ _ hupd _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; simpa [State.set] using (State.abs_map_absId_update hupd).symm ▸ h
-  | @toAbs Ω₀ u _ _ _ _ hnodup hfresh =>
-    exact (show (Ω₀.erase (.unnamed u)).AllUniqueAbs from h).pushAbsList hnodup (fun A hA => hfresh A hA)
-  | mergeAbs _ _ _ _ _ _ hfreshAbs _ _ =>
-    exact ((h.removeAbs _).removeAbs _).pushAbs hfreshAbs
-  | clearAbs _ _ _ =>
-    exact h.removeAbs _
-  | freshMutLoan _ _ hupd _ _ _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; simpa [State.set] using (State.abs_map_absId_update hupd).symm ▸ h
-  | freshSharedLoan _ _ hupd _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_update hupd]
-  | reborrowMutBorrow _ _ hupd _ _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; simpa [State.set] using (State.abs_map_absId_update hupd).symm ▸ h
-  | freshSharedBorrow _ _ =>
-    exact h
-  | @reborrowSharedLoan _ _ Ω₂ _ _ _ _ _ _ _ _ _ _ _ hfreshAbs hupd _ hrew _ _ _ _ =>
-    have heq : _ = _ := (hrew.abs_map_absId_eq).trans (State.abs_map_absId_update hupd)
-    have h₂ : Ω₂.AllUniqueAbs := by unfold State.AllUniqueAbs at h ⊢; rwa [heq]
-    exact h₂.pushAbs (State.FreshAbsId.of_abs_map_eq heq hfreshAbs)
-  | absEndSharedLoan _ _ _ hupd _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_update hupd]
-  | absEndDupSharedBorrow _ _ _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
-  | @reborrowSharedBorrow _ _ Ω₂ _ _ _ _ _ _ _ _ _ _ _ hfreshAbs hupd hrew _ _ _ =>
-    have heq : _ = _ := (hrew.abs_map_absId_eq).trans (State.abs_map_absId_update hupd)
-    have h₂ : Ω₂.AllUniqueAbs := by unfold State.AllUniqueAbs at h ⊢; rwa [heq]
-    exact h₂.pushAbs (State.FreshAbsId.of_abs_map_eq heq hfreshAbs)
-  | splitSharedLoan _ _ _ hupd _ _ hrew _ =>
-    have heq : _ = _ := (hrew.abs_map_absId_eq).trans (State.abs_map_absId_update hupd)
-    unfold State.AllUniqueAbs at h ⊢; rwa [heq]
-  | absClearValue _ _ _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
-  | absDeconstructPair _ _ _ _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
-  | absDeconstructSum _ _ _ _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
-  | anonValue _ _ =>
-    exact h
-  | absPerm _ _ _ =>
-    unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
-  | @substLoan Ω₀ ℓ_new ℓ_old _ _ =>
-    unfold State.AllUniqueAbs at h ⊢
-    have heq : (Ω₀.substLoan ℓ_new ℓ_old).abs.map RegionAbs.absId = Ω₀.abs.map RegionAbs.absId := by
-      simp only [State.substLoan, List.map_map]
-      congr 1
-    rwa [heq]
-
-/-! #### `State.NoMixedLoans` Preservation Across `StateRel` -/
-
-private def State.AnyValTree (f : Val → Nat) (Ω : State) : Prop :=
-  (∃ id u, Ω id = some u ∧ 1 ≤ u.treeSum f) ∨
-  (∃ A ∈ Ω.abs, ∃ u ∈ A.vals, 1 ≤ u.treeSum f)
-
-private def fLoanShr (ℓ : Loan) : Val → Nat
-  | .loanShr ℓ' _ => if ℓ == ℓ' then 1 else 0
-  | _ => 0
-
-private def fLoanMut (ℓ : Loan) : Val → Nat
-  | .loanMut ℓ' _ => if ℓ == ℓ' then 1 else 0
-  | _ => 0
-
-private def fBorMut (ℓ : Loan) : Val → Nat
-  | .borrowMut ℓ' _ => if ℓ == ℓ' then 1 else 0
-  | _ => 0
-
-private theorem State.containsLoanShr_iff_anyValTree (Ω : State) (ℓ : Loan) :
-    Ω.containsLoanShr ℓ ↔ Ω.AnyValTree (fLoanShr ℓ) := by
-  simp only [State.containsLoanShr, State.AnyValTree, RegionAbs.containsLoanShr, List.any_eq_true]
-  constructor
-  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
-    · exact Or.inl ⟨id, u, hid, (Val.containsLoanShr_iff_treeSum_pos ℓ u).mp hu⟩
-    · exact Or.inr ⟨A, hA, u, hu, (Val.containsLoanShr_iff_treeSum_pos ℓ u).mp hc⟩
-  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
-    · exact Or.inl ⟨id, u, hid, (Val.containsLoanShr_iff_treeSum_pos ℓ u).mpr hu⟩
-    · exact Or.inr ⟨A, hA, u, hu, (Val.containsLoanShr_iff_treeSum_pos ℓ u).mpr hc⟩
-
-private theorem State.containsLoanMut_iff_anyValTree (Ω : State) (ℓ : Loan) :
-    Ω.containsLoanMut ℓ ↔ Ω.AnyValTree (fLoanMut ℓ) := by
-  simp only [State.containsLoanMut, State.AnyValTree, RegionAbs.containsLoanMut, List.any_eq_true]
-  constructor
-  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
-    · exact Or.inl ⟨id, u, hid, (Val.containsLoanMut_iff_treeSum_pos ℓ u).mp hu⟩
-    · exact Or.inr ⟨A, hA, u, hu, (Val.containsLoanMut_iff_treeSum_pos ℓ u).mp hc⟩
-  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
-    · exact Or.inl ⟨id, u, hid, (Val.containsLoanMut_iff_treeSum_pos ℓ u).mpr hu⟩
-    · exact Or.inr ⟨A, hA, u, hu, (Val.containsLoanMut_iff_treeSum_pos ℓ u).mpr hc⟩
-
-private theorem State.containsBorrowMut_iff_anyValTree (Ω : State) (ℓ : Loan) :
-    Ω.containsBorrowMut ℓ ↔ Ω.AnyValTree (fBorMut ℓ) := by
-  simp only [State.containsBorrowMut, State.AnyValTree, RegionAbs.containsBorrowMut, List.any_eq_true]
-  constructor
-  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
-    · rw [Val.containsBorrowMut_iff_countBorrowMut_pos, ← Val.treeSum_borMut_eq] at hu
-      exact Or.inl ⟨id, u, hid, hu⟩
-    · rw [Val.containsBorrowMut_iff_countBorrowMut_pos, ← Val.treeSum_borMut_eq] at hc
-      exact Or.inr ⟨A, hA, u, hu, hc⟩
-  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
-    · refine Or.inl ⟨id, u, hid, ?_⟩
-      rw [Val.containsBorrowMut_iff_countBorrowMut_pos, ← Val.treeSum_borMut_eq]; exact hu
-    · refine Or.inr ⟨A, hA, u, hu, ?_⟩
-      rw [Val.containsBorrowMut_iff_countBorrowMut_pos, ← Val.treeSum_borMut_eq]; exact hc
-
-private theorem State.AnyValTree.of_lookup {f : Val → Nat} {Ω : State} {h : Hole} {u : Val}
-    (hlook : Ω.lookup h = some u) (hpos : 1 ≤ u.treeSum f) :
-    Ω.AnyValTree f := by
-  induction h generalizing u with
-  | id i => exact Or.inl ⟨i, u, hlook, hpos⟩
-  | abs absId idx =>
-    simp only [State.lookup] at hlook
-    cases hf : Ω.findAbs? absId with
-    | none => simp [hf] at hlook
-    | some A =>
-      simp only [hf] at hlook
-      exact Or.inr ⟨A, List.mem_of_find?_eq_some hf, u, List.mem_of_getElem? hlook, hpos⟩
-  | step h δ ih =>
-    cases δ <;> simp only [State.lookup] at hlook <;> split at hlook <;> try contradiction
-    all_goals
-      rename_i hm; cases hlook
-      exact ih hm (by simp only [Val.treeSum]; omega)
-
-private theorem State.AnyValTree.of_update {f : Val → Nat} {Ω Ω' : State} {h : Hole} {w : Val}
-    (hupd : Ω.update h w = some Ω')
-    (hany : Ω'.AnyValTree f) :
-    Ω.AnyValTree f ∨ 1 ≤ w.treeSum f := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp only [State.update, Option.some.injEq] at hupd
-    subst hupd
-    rcases hany with ⟨id', u, hid', hpos⟩ | hA
-    · by_cases heq : id' = i
-      · subst heq; rw [State.set_self] at hid'; cases hid'; exact Or.inr hpos
-      · rw [State.set_ne _ _ heq] at hid'; exact Or.inl (Or.inl ⟨id', u, hid', hpos⟩)
-    · exact Or.inl (Or.inr hA)
-  | abs absId idx =>
-    simp only [State.update] at hupd
-    cases hfind : Ω.findAbs? absId with
-    | none => simp [hfind] at hupd
-    | some A₀ =>
-      simp only [hfind] at hupd
-      split at hupd <;> try contradiction
-      simp only [Option.some.injEq] at hupd
-      subst hupd
-      rcases hany with hE | ⟨B', hB', u, hu, hpos⟩
-      · exact Or.inl (Or.inl hE)
-      · simp only [State.updateAbsVals, List.mem_map] at hB'
-        obtain ⟨B, hB, rfl⟩ := hB'
-        by_cases hEq : B.absId == absId
-        · simp only [hEq, ↓reduceIte] at hu
-          rcases List.mem_or_eq_of_mem_set hu with hmem₀ | rfl
-          · exact Or.inl (Or.inr ⟨A₀, List.mem_of_find?_eq_some hfind, u, hmem₀, hpos⟩)
-          · exact Or.inr hpos
-        · simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hu
-          exact Or.inl (Or.inr ⟨B, hB, u, hu, hpos⟩)
-  | step h δ ih =>
-    cases δ <;> simp only [State.update] at hupd <;> split at hupd <;> try contradiction
-    · rename_i v₀ v₁ hpair
-      rcases ih hupd hany with hΩ | hpos
-      · exact Or.inl hΩ
-      · simp only [Val.treeSum] at hpos
-        rcases (show 1 ≤ w.treeSum f ∨ 1 ≤ v₁.treeSum f by omega) with hw | hv₁
-        · exact Or.inr hw
-        · exact Or.inl (State.AnyValTree.of_lookup hpair (by simp only [Val.treeSum]; omega))
-    · rename_i v₀ v₁ hpair
-      rcases ih hupd hany with hΩ | hpos
-      · exact Or.inl hΩ
-      · simp only [Val.treeSum] at hpos
-        rcases (show 1 ≤ v₀.treeSum f ∨ 1 ≤ w.treeSum f by omega) with hv₀ | hw
-        · exact Or.inl (State.AnyValTree.of_lookup hpair (by simp only [Val.treeSum]; omega))
-        · exact Or.inr hw
-    · rename_i v₀ τ₁ hleft
-      rcases ih hupd hany with hΩ | hpos
-      · exact Or.inl hΩ
-      · exact Or.inr (by simpa [Val.treeSum] using hpos)
-    · rename_i v₀ τ₀ hright
-      rcases ih hupd hany with hΩ | hpos
-      · exact Or.inl hΩ
-      · exact Or.inr (by simpa [Val.treeSum] using hpos)
-    · rename_i ℓ' v₀ hbor
-      rcases ih hupd hany with hΩ | hpos
-      · exact Or.inl hΩ
-      · simp only [Val.treeSum] at hpos
-        rcases (show 1 ≤ f (.borrowMut ℓ' .unit) ∨ 1 ≤ w.treeSum f by omega) with hb | hw
-        · exact Or.inl (State.AnyValTree.of_lookup hbor (by simp only [Val.treeSum]; omega))
-        · exact Or.inr hw
-    · rename_i ℓ' v₀ hloan
-      rcases ih hupd hany with hΩ | hpos
-      · exact Or.inl hΩ
-      · simp only [Val.treeSum] at hpos
-        rcases (show 1 ≤ f (.loanShr ℓ' .unit) ∨ 1 ≤ w.treeSum f by omega) with hl | hw
-        · exact Or.inl (State.AnyValTree.of_lookup hloan (by simp only [Val.treeSum]; omega))
-        · exact Or.inr hw
-
-private theorem RewriteBorrowShr.anyValTree_imp {f : Val → Nat} {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hf : ∀ ℓ, f (.borrowShr ℓ) = 0)
-    (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂)
-    (hany : Ω₂.AnyValTree f) : Ω₁.AnyValTree f := by
-  induction hrew with
-  | refl => exact hany
-  | step _ _ hupd _ ih =>
-    rcases State.AnyValTree.of_update hupd hany with h₁ | hpos
-    · exact ih h₁
-    · simp [Val.treeSum, hf] at hpos
-
-private theorem RewriteBorrowShrRes.anyValTree_imp {f : Val → Nat} {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hf_s : ∀ ℓ, f (.borrowShr ℓ) = 0)
-    (hf_r : ∀ ℓ, f (.borrowRes ℓ) = 0)
-    (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₁ Ω₂)
-    (hany : Ω₂.AnyValTree f) : Ω₁.AnyValTree f := by
-  induction hrew with
-  | refl => exact hany
-  | stepShr _ _ hupd _ ih =>
-    rcases State.AnyValTree.of_update hupd hany with h₁ | hpos
-    · exact ih h₁
-    · simp [Val.treeSum, hf_s] at hpos
-  | stepRes _ _ hupd _ ih =>
-    rcases State.AnyValTree.of_update hupd hany with h₁ | hpos
-    · exact ih h₁
-    · simp [Val.treeSum, hf_r] at hpos
-
-private theorem ToAbs.treeSum_pos_imp {f : Val → Nat} {v : Val} {As : List RegionAbs}
-    (hign : ∀ τ, f (.ignored τ) = 0)
-    (hto : ToAbs v As) {A : RegionAbs} {u : Val}
-    (hA : A ∈ As) (hu : u ∈ A.vals) (hpos : 1 ≤ u.treeSum f) :
-    1 ≤ v.treeSum f := by
-  induction hto generalizing A u with
-  | empty _ => nomatch hA
-  | plain _ _ _ =>
-    simp only [List.mem_singleton] at hA; subst hA
-    simp only [List.mem_singleton] at hu; subst hu; exact hpos
-  | sumLeft _ ih | sumRight _ ih =>
-    simpa [Val.treeSum] using ih hA hu hpos
-  | pair _ _ _ ihl ihr =>
-    rcases List.mem_append.mp hA with hl | hr
-    · have := ihl hl hu hpos; simp only [Val.treeSum]; omega
-    · have := ihr hr hu hpos; simp only [Val.treeSum]; omega
-  | sharedBorrow _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
-    simp only [List.mem_singleton] at hA; subst hA
-    simp only [List.mem_singleton] at hu; subst hu; exact hpos
-  | mutBorrow _ _ _ _ _ _ _ ih =>
-    simp only [List.mem_singleton] at hA; subst hA
-    simp only [List.mem_cons, List.mem_flatMap] at hu
-    rcases hu with rfl | ⟨A_in, hA_in, hu_in⟩
-    · simp only [Val.treeSum, hign] at hpos ⊢; omega
-    · have := ih hA_in hu_in hpos; simp only [Val.treeSum]; omega
-
-private theorem SharedReborrowVal.treeSum_pos_imp {f : Val → Nat} {Ω : State} {v v_k v_f : Val}
-    (hsym : ∀ σ τ, f (.sym σ τ) = 0)
-    (hpart : SharedReborrowVal Ω v v_k v_f)
-    (hpos : 1 ≤ v_k.treeSum f ∨ 1 ≤ v_f.treeSum f) :
-    1 ≤ v.treeSum f := by
-  induction hpart with
-  | lit _ | borrowShr _ => rcases hpos with h | h <;> exact h
-  | sym _ _ _ _ =>
-    rcases hpos with hk | hf
-    · exact hk
-    · simp [Val.treeSum, hsym] at hf
-  | left _ _ ih | right _ _ ih =>
-    simp only [Val.treeSum] at hpos ⊢; exact ih hpos
-  | @pair v₀ vk₀ vf₀ v₁ vk₁ vf₁ _ _ _ ih₁ ih₂ =>
-    simp only [Val.treeSum] at hpos ⊢
-    rcases (show (1 ≤ vk₀.treeSum f ∨ 1 ≤ vf₀.treeSum f) ∨ (1 ≤ vk₁.treeSum f ∨ 1 ≤ vf₁.treeSum f) by omega) with h₁ | h₂
-    · have := ih₁ h₁; omega
-    · have := ih₂ h₂; omega
-  | @loanShr_keep ℓ' w wk wf _ ih =>
-    simp only [Val.treeSum] at hpos ⊢
-    rcases hpos with hk | hf
-    · rcases (show 1 ≤ f (.loanShr ℓ' .unit) ∨ 1 ≤ wk.treeSum f by omega) with h₀ | h₁
-      · omega
-      · have := ih (Or.inl h₁); omega
-    · have := ih (Or.inr hf); omega
-  | @loanShr_fresh ℓ' w wk wf _ ih =>
-    simp only [Val.treeSum] at hpos ⊢
-    rcases hpos with hk | hf
-    · have := ih (Or.inl hk); omega
-    · rcases (show 1 ≤ f (.loanShr ℓ' .unit) ∨ 1 ≤ wf.treeSum f by omega) with h₀ | h₁
-      · omega
-      · have := ih (Or.inr h₁); omega
-
-private theorem Val.treeSum_zero_of_hasNoLoansOrBorrows {f : Val → Nat}
-    (h0 : (∀ l, f (.lit l) = 0) ∧ (∀ τ, f (.bot τ) = 0) ∧
-      (∀ σ τ, f (.sym σ τ) = 0) ∧ (∀ τ, f (.ignored τ) = 0))
-    {v : Val} (hv : v.hasNoLoansOrBorrows = Bool.true) :
-    v.treeSum f = 0 := by
-  induction v with
-  | lit l => exact h0.1 l
-  | bot τ => exact h0.2.1 τ
-  | sym σ τ => exact h0.2.2.1 σ τ
-  | ignored τ => exact h0.2.2.2 τ
-  | left v _ ih | right v _ ih =>
-    simp [Val.hasNoLoansOrBorrows] at hv; simpa [Val.treeSum] using ih hv
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [Val.hasNoLoansOrBorrows] at hv; simp [Val.treeSum, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
-    simp [Val.hasNoLoansOrBorrows] at hv
-
-private theorem State.AnyValTree.of_updateAbsVals {f : Val → Nat} {Ω : State} {A : RegionAbs} {vals' : List Val}
-    (hA : Ω.findAbs? A.absId = some A)
-    (hsub : ∀ u ∈ vals', 1 ≤ u.treeSum f → ∃ w ∈ A.vals, 1 ≤ w.treeSum f)
-    (hany : (Ω.updateAbsVals A.absId vals').AnyValTree f) :
-    Ω.AnyValTree f := by
-  rcases hany with hE | ⟨B', hB', u, hu, hpos⟩
-  · exact Or.inl hE
-  · simp only [State.updateAbsVals, List.mem_map] at hB'
-    obtain ⟨B, hB, rfl⟩ := hB'
-    by_cases hEq : B.absId == A.absId
-    · simp only [hEq, ↓reduceIte] at hu
-      obtain ⟨w, hw, hw_pos⟩ := hsub u hu hpos
-      exact Or.inr ⟨A, List.mem_of_find?_eq_some hA, w, hw, hw_pos⟩
-    · simp only [hEq, Bool.false_eq_true, ↓reduceIte] at hu
-      exact Or.inr ⟨B, hB, u, hu, hpos⟩
-
-private def State.NoMixedLoans (Ω : State) : Prop :=
-  ∀ ℓ : Loan, Ω.containsLoanShr ℓ → ¬ Ω.containsLoanMut ℓ ∧ ¬ Ω.containsBorrowMut ℓ
-
-private theorem Val.containsLoan_eq_four_or (v : Val) (ℓ : Loan) :
-    v.containsLoan ℓ =
-      (v.containsLoanShr ℓ || v.containsBorrowShrRes ℓ || v.containsLoanMut ℓ || v.containsBorrowMut ℓ) := by
-  induction v with
-  | lit _ | bot _ | sym _ _ | ignored _ | loanMut _ _ | borrowShr _ | borrowRes _ =>
-    simp [Val.containsLoan, Val.containsLoanShr, Val.containsBorrowShrRes,
-      Val.containsLoanMut, Val.containsBorrowMut]
-  | left _ _ ih | right _ _ ih =>
-    simpa [Val.containsLoan, Val.containsLoanShr, Val.containsBorrowShrRes,
-      Val.containsLoanMut, Val.containsBorrowMut] using ih
-  | borrowMut ℓ' v ih =>
-    simp only [Val.containsLoan, Val.containsLoanShr, Val.containsBorrowShrRes,
-      Val.containsLoanMut, Val.containsBorrowMut, ih]
-    cases (ℓ == ℓ') <;> cases v.containsLoanShr ℓ <;> cases v.containsBorrowShrRes ℓ <;>
-      cases v.containsLoanMut ℓ <;> cases v.containsBorrowMut ℓ <;> rfl
-  | loanShr ℓ' v ih =>
-    simp only [Val.containsLoan, Val.containsLoanShr, Val.containsBorrowShrRes,
-      Val.containsLoanMut, Val.containsBorrowMut, ih]
-    cases (ℓ == ℓ') <;> cases v.containsLoanShr ℓ <;> cases v.containsBorrowShrRes ℓ <;>
-      cases v.containsLoanMut ℓ <;> cases v.containsBorrowMut ℓ <;> rfl
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.containsLoan, Val.containsLoanShr, Val.containsBorrowShrRes,
-      Val.containsLoanMut, Val.containsBorrowMut, ih₀, ih₁]
-    cases v₀.containsLoanShr ℓ <;> cases v₀.containsBorrowShrRes ℓ <;>
-      cases v₀.containsLoanMut ℓ <;> cases v₀.containsBorrowMut ℓ <;>
-      cases v₁.containsLoanShr ℓ <;> cases v₁.containsBorrowShrRes ℓ <;>
-      cases v₁.containsLoanMut ℓ <;> cases v₁.containsBorrowMut ℓ <;> rfl
-
-private theorem Val.containsLoan_iff_four {v : Val} {ℓ : Loan} :
-    v.containsLoan ℓ = Bool.true ↔
-      v.containsLoanShr ℓ = Bool.true ∨
-      v.containsBorrowShrRes ℓ = Bool.true ∨
-      v.containsLoanMut ℓ = Bool.true ∨
-      v.containsBorrowMut ℓ = Bool.true := by
-  rw [Val.containsLoan_eq_four_or]
-  simp only [Bool.or_eq_true, or_assoc]
-
-private theorem State.containsLoan_iff_four (Ω : State) (ℓ : Loan) :
-    Ω.containsLoan ℓ ↔
-      Ω.containsLoanShr ℓ ∨ Ω.containsBorrowShrRes ℓ ∨ Ω.containsLoanMut ℓ ∨ Ω.containsBorrowMut ℓ := by
-  constructor
-  · rintro (⟨id, u, hid, hc⟩ | ⟨A, hA, hc⟩)
-    · rcases Val.containsLoan_iff_four.mp hc with h1 | h2 | h3 | h4
-      · exact Or.inl (Or.inl ⟨id, u, hid, h1⟩)
-      · exact Or.inr (Or.inl (Or.inl ⟨id, u, hid, h2⟩))
-      · exact Or.inr (Or.inr (Or.inl (Or.inl ⟨id, u, hid, h3⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨id, u, hid, h4⟩)))
-    · simp only [RegionAbs.containsLoan, List.any_eq_true] at hc
-      obtain ⟨u, hu, hc⟩ := hc
-      rcases Val.containsLoan_iff_four.mp hc with h1 | h2 | h3 | h4
-      · exact Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h1⟩⟩)
-      · exact Or.inr (Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h2⟩⟩))
-      · exact Or.inr (Or.inr (Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h3⟩⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h4⟩⟩)))
-  · rintro (h1 | h2 | h3 | h4)
-    · exact State.containsLoan_of_containsLoanShr h1
-    · rcases h2 with ⟨id, u, hid, hc⟩ | ⟨A, hA, hc⟩
-      · exact Or.inl ⟨id, u, hid, Val.containsBorrowShrRes_imp_containsLoan hc⟩
-      · simp only [RegionAbs.containsBorrowShrRes, List.any_eq_true] at hc
-        obtain ⟨u, hu, hc⟩ := hc
-        exact Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, Val.containsBorrowShrRes_imp_containsLoan hc⟩⟩
-    · exact State.containsLoan_of_containsLoanMut h3
-    · exact State.containsLoan_of_containsBorrowMut h4
-
-private theorem Val.substLoan_containsLoanShr_imp {v : Val} {ℓ_new ℓ_old ℓ : Loan}
-    (hc : (v.substLoan ℓ_new ℓ_old).containsLoanShr ℓ = Bool.true) :
-    (ℓ = ℓ_new ∧ v.containsLoanShr ℓ_old = Bool.true) ∨ (ℓ ≠ ℓ_old ∧ v.containsLoanShr ℓ = Bool.true) := by
-  induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
-    simp [Val.substLoan, Val.containsLoanShr] at hc
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
-    simpa [Val.substLoan, Val.containsLoanShr] using ih hc
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.substLoan, Val.containsLoanShr, Bool.or_eq_true] at hc
-    rcases hc with h₀ | h₁
-    · rcases ih₀ h₀ with ⟨rfl, h⟩ | ⟨hne, h⟩
-      · exact Or.inl ⟨rfl, by simp [Val.containsLoanShr, h]⟩
-      · exact Or.inr ⟨hne, by simp [Val.containsLoanShr, h]⟩
-    · rcases ih₁ h₁ with ⟨rfl, h⟩ | ⟨hne, h⟩
-      · exact Or.inl ⟨rfl, by simp [Val.containsLoanShr, h]⟩
-      · exact Or.inr ⟨hne, by simp [Val.containsLoanShr, h]⟩
-  | loanShr ℓ' v ih =>
-    simp only [Val.substLoan, Val.containsLoanShr, Bool.or_eq_true] at hc
-    rcases hc with hhead | htail
-    · by_cases heq : ℓ' = ℓ_old
-      · subst heq; simp only [beq_self_eq_true, ↓reduceIte, beq_iff_eq] at hhead
-        exact Or.inl ⟨hhead, by simp [Val.containsLoanShr]⟩
-      · have hfalse : (ℓ' == ℓ_old) = Bool.false := beq_false_of_ne heq
-        simp only [hfalse, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hhead
-        subst hhead
-        exact Or.inr ⟨heq, by simp [Val.containsLoanShr]⟩
-    · rcases ih htail with ⟨rfl, h⟩ | ⟨hne, h⟩
-      · exact Or.inl ⟨rfl, by simp [Val.containsLoanShr, h]⟩
-      · exact Or.inr ⟨hne, by simp [Val.containsLoanShr, h]⟩
-
-private theorem Val.substLoan_containsLoanMut_imp {v : Val} {ℓ_new ℓ_old ℓ : Loan}
-    (hc : (v.substLoan ℓ_new ℓ_old).containsLoanMut ℓ = Bool.true) :
-    (ℓ = ℓ_new ∧ v.containsLoanMut ℓ_old = Bool.true) ∨ (ℓ ≠ ℓ_old ∧ v.containsLoanMut ℓ = Bool.true) := by
-  induction v with
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
-    simp [Val.substLoan, Val.containsLoanMut] at hc
-  | loanMut ℓ' _ =>
-    simp only [Val.substLoan, Val.containsLoanMut] at hc
-    by_cases heq : ℓ' = ℓ_old
-    · subst heq; simp only [beq_self_eq_true, ↓reduceIte, beq_iff_eq] at hc
-      exact Or.inl ⟨hc, by simp [Val.containsLoanMut]⟩
-    · have hfalse : (ℓ' == ℓ_old) = Bool.false := beq_false_of_ne heq
-      simp only [hfalse, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hc
-      subst hc; exact Or.inr ⟨heq, by simp [Val.containsLoanMut]⟩
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
-    simpa [Val.substLoan, Val.containsLoanMut] using ih hc
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.substLoan, Val.containsLoanMut, Bool.or_eq_true] at hc
-    rcases hc with h₀ | h₁
-    · rcases ih₀ h₀ with ⟨rfl, h⟩ | ⟨hne, h⟩
-      · exact Or.inl ⟨rfl, by simp [Val.containsLoanMut, h]⟩
-      · exact Or.inr ⟨hne, by simp [Val.containsLoanMut, h]⟩
-    · rcases ih₁ h₁ with ⟨rfl, h⟩ | ⟨hne, h⟩
-      · exact Or.inl ⟨rfl, by simp [Val.containsLoanMut, h]⟩
-      · exact Or.inr ⟨hne, by simp [Val.containsLoanMut, h]⟩
-
-private theorem Val.substLoan_containsBorrowMut_imp {v : Val} {ℓ_new ℓ_old ℓ : Loan}
-    (hc : (v.substLoan ℓ_new ℓ_old).containsBorrowMut ℓ = Bool.true) :
-    (ℓ = ℓ_new ∧ v.containsBorrowMut ℓ_old = Bool.true) ∨ (ℓ ≠ ℓ_old ∧ v.containsBorrowMut ℓ = Bool.true) := by
-  induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
-    simp [Val.substLoan, Val.containsBorrowMut] at hc
-  | left _ _ ih | right _ _ ih | loanShr _ _ ih =>
-    simpa [Val.substLoan, Val.containsBorrowMut] using ih hc
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.substLoan, Val.containsBorrowMut, Bool.or_eq_true] at hc
-    rcases hc with h₀ | h₁
-    · rcases ih₀ h₀ with ⟨rfl, h⟩ | ⟨hne, h⟩
-      · exact Or.inl ⟨rfl, by simp [Val.containsBorrowMut, h]⟩
-      · exact Or.inr ⟨hne, by simp [Val.containsBorrowMut, h]⟩
-    · rcases ih₁ h₁ with ⟨rfl, h⟩ | ⟨hne, h⟩
-      · exact Or.inl ⟨rfl, by simp [Val.containsBorrowMut, h]⟩
-      · exact Or.inr ⟨hne, by simp [Val.containsBorrowMut, h]⟩
-  | borrowMut ℓ' v ih =>
-    simp only [Val.substLoan, Val.containsBorrowMut, Bool.or_eq_true] at hc
-    rcases hc with hhead | htail
-    · by_cases heq : ℓ' = ℓ_old
-      · subst heq; simp only [beq_self_eq_true, ↓reduceIte, beq_iff_eq] at hhead
-        exact Or.inl ⟨hhead, by simp [Val.containsBorrowMut]⟩
-      · have hfalse : (ℓ' == ℓ_old) = Bool.false := beq_false_of_ne heq
-        simp only [hfalse, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hhead
-        subst hhead; exact Or.inr ⟨heq, by simp [Val.containsBorrowMut]⟩
-    · rcases ih htail with ⟨rfl, h⟩ | ⟨hne, h⟩
-      · exact Or.inl ⟨rfl, by simp [Val.containsBorrowMut, h]⟩
-      · exact Or.inr ⟨hne, by simp [Val.containsBorrowMut, h]⟩
-
-private theorem State.substLoan_containsLoanShr_imp {Ω : State} {ℓ_new ℓ_old ℓ : Loan}
-    (hc : (Ω.substLoan ℓ_new ℓ_old).containsLoanShr ℓ) :
-    (ℓ = ℓ_new ∧ Ω.containsLoanShr ℓ_old) ∨ (ℓ ≠ ℓ_old ∧ Ω.containsLoanShr ℓ) := by
-  rcases hc with ⟨id, u, hid, hu⟩ | ⟨A', hA', hu⟩
-  · simp only [State.substLoan_apply, Option.map_eq_some_iff] at hid
-    obtain ⟨v, hv, rfl⟩ := hid
-    rcases Val.substLoan_containsLoanShr_imp hu with ⟨rfl, h⟩ | ⟨hne, h⟩
-    · exact Or.inl ⟨rfl, Or.inl ⟨id, v, hv, h⟩⟩
-    · exact Or.inr ⟨hne, Or.inl ⟨id, v, hv, h⟩⟩
-  · simp only [State.substLoan, List.mem_map] at hA'
-    obtain ⟨A, hA, rfl⟩ := hA'
-    simp only [RegionAbs.substLoan, RegionAbs.containsLoanShr, List.any_map, List.any_eq_true] at hu
-    obtain ⟨v, hv, hu⟩ := hu
-    rcases Val.substLoan_containsLoanShr_imp hu with ⟨rfl, h⟩ | ⟨hne, h⟩
-    · exact Or.inl ⟨rfl, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
-    · exact Or.inr ⟨hne, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
-
-private theorem State.substLoan_containsLoanMut_imp {Ω : State} {ℓ_new ℓ_old ℓ : Loan}
-    (hc : (Ω.substLoan ℓ_new ℓ_old).containsLoanMut ℓ) :
-    (ℓ = ℓ_new ∧ Ω.containsLoanMut ℓ_old) ∨ (ℓ ≠ ℓ_old ∧ Ω.containsLoanMut ℓ) := by
-  rcases hc with ⟨id, u, hid, hu⟩ | ⟨A', hA', hu⟩
-  · simp only [State.substLoan_apply, Option.map_eq_some_iff] at hid
-    obtain ⟨v, hv, rfl⟩ := hid
-    rcases Val.substLoan_containsLoanMut_imp hu with ⟨rfl, h⟩ | ⟨hne, h⟩
-    · exact Or.inl ⟨rfl, Or.inl ⟨id, v, hv, h⟩⟩
-    · exact Or.inr ⟨hne, Or.inl ⟨id, v, hv, h⟩⟩
-  · simp only [State.substLoan, List.mem_map] at hA'
-    obtain ⟨A, hA, rfl⟩ := hA'
-    simp only [RegionAbs.substLoan, RegionAbs.containsLoanMut, List.any_map, List.any_eq_true] at hu
-    obtain ⟨v, hv, hu⟩ := hu
-    rcases Val.substLoan_containsLoanMut_imp hu with ⟨rfl, h⟩ | ⟨hne, h⟩
-    · exact Or.inl ⟨rfl, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
-    · exact Or.inr ⟨hne, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
-
-private theorem State.substLoan_containsBorrowMut_imp {Ω : State} {ℓ_new ℓ_old ℓ : Loan}
-    (hc : (Ω.substLoan ℓ_new ℓ_old).containsBorrowMut ℓ) :
-    (ℓ = ℓ_new ∧ Ω.containsBorrowMut ℓ_old) ∨ (ℓ ≠ ℓ_old ∧ Ω.containsBorrowMut ℓ) := by
-  rcases hc with ⟨id, u, hid, hu⟩ | ⟨A', hA', hu⟩
-  · simp only [State.substLoan_apply, Option.map_eq_some_iff] at hid
-    obtain ⟨v, hv, rfl⟩ := hid
-    rcases Val.substLoan_containsBorrowMut_imp hu with ⟨rfl, h⟩ | ⟨hne, h⟩
-    · exact Or.inl ⟨rfl, Or.inl ⟨id, v, hv, h⟩⟩
-    · exact Or.inr ⟨hne, Or.inl ⟨id, v, hv, h⟩⟩
-  · simp only [State.substLoan, List.mem_map] at hA'
-    obtain ⟨A, hA, rfl⟩ := hA'
-    simp only [RegionAbs.substLoan, RegionAbs.containsBorrowMut, List.any_map, List.any_eq_true] at hu
-    obtain ⟨v, hv, hu⟩ := hu
-    rcases Val.substLoan_containsBorrowMut_imp hu with ⟨rfl, h⟩ | ⟨hne, h⟩
-    · exact Or.inl ⟨rfl, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
-    · exact Or.inr ⟨hne, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
-
-private theorem State.anyValTree_subset_of_step {f : Val → Nat} {Ω_l Ω_r : State}
-    (h0 : (∀ l, f (.lit l) = 0) ∧ (∀ τ, f (.bot τ) = 0) ∧
-      (∀ σ τ, f (.sym σ τ) = 0) ∧ (∀ τ, f (.ignored τ) = 0) ∧
-      (∀ ℓ, f (.borrowShr ℓ) = 0) ∧ (∀ ℓ, f (.borrowRes ℓ) = 0))
-    (hsub : Ω_r.AnyValTree f)
-    (hcase :
-      (∃ h w, Ω_l.update h w = some Ω_r ∧ w.treeSum f = 0) ∨
-      (∃ h v u τ Ω₁, Ω_l.lookup h = some v ∧ Ω_l.update h (.bot τ) = some Ω₁ ∧ Ω_r = Ω₁.set (.unnamed u) v) ∨
-      (∃ u v As, Ω_l (.unnamed u) = some v ∧ ToAbs v As ∧ Ω_r = (Ω_l.erase (.unnamed u)).pushAbsList As) ∨
-      (∃ A₀ A₁ A, Ω_l.findAbs? A₀.absId = some A₀ ∧ Ω_l.findAbs? A₁.absId = some A₁ ∧
-        MergeAbs A₀ A₁ A ∧ Ω_r = ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A) ∨
-      (∃ A : RegionAbs, Ω_r = Ω_l.removeAbs A.absId)) :
-    Ω_l.AnyValTree f := by
-  rcases hcase with ⟨h, w, hupd, hw0⟩ | ⟨h, v, u, τ, Ω₁, hlook, hupd, rfl⟩ |
-    ⟨u, v, As, hlook, hto, rfl⟩ | ⟨A₀, A₁, A, hA₀, hA₁, hmerge, rfl⟩ | ⟨A, rfl⟩
-  · rcases State.AnyValTree.of_update hupd hsub with hΩ | hpos
-    · exact hΩ
-    · omega
-  · rcases hsub with ⟨id', w, hid', hpos⟩ | hA
-    · by_cases heq : id' = .unnamed u
-      · subst heq; rw [State.set_self] at hid'; cases hid'
-        exact State.AnyValTree.of_lookup hlook hpos
-      · rw [State.set_ne _ _ heq] at hid'
-        rcases State.AnyValTree.of_update hupd (Or.inl ⟨id', w, hid', hpos⟩) with hΩ | hbot
-        · exact hΩ
-        · simp [Val.treeSum, h0.2.1] at hbot
-    · rcases State.AnyValTree.of_update hupd (Or.inr hA) with hΩ | hbot
-      · exact hΩ
-      · simp [Val.treeSum, h0.2.1] at hbot
-  · rcases hsub with ⟨id', w, hid', hpos⟩ | ⟨B, hB, w, hw, hpos⟩
-    · change (Ω_l.erase (.unnamed u)) id' = some w at hid'
-      rw [State.erase_apply] at hid'
-      split at hid'
-      · contradiction
-      · exact Or.inl ⟨id', w, hid', hpos⟩
-    · simp only [State.pushAbsList, List.mem_append] at hB
-      rcases hB with hold | hnew
-      · exact Or.inr ⟨B, hold, w, hw, hpos⟩
-      · exact Or.inl ⟨.unnamed u, v, hlook, hto.treeSum_pos_imp h0.2.2.2.1 hnew hw hpos⟩
-  · rcases hsub with ⟨id', w, hid', hpos⟩ | ⟨B, hB, w, hw, hpos⟩
-    · exact Or.inl ⟨id', w, hid', hpos⟩
-    · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
-      rcases hB with hold | rfl
-      · simp only [State.removeAbs, List.mem_filter] at hold
-        exact Or.inr ⟨B, hold.1.1, w, hw, hpos⟩
-      · rcases MergeAbs.vals_subset_priv hmerge hw with h₀ | h₁
-        · exact Or.inr ⟨A₀, List.mem_of_find?_eq_some hA₀, w, h₀, hpos⟩
-        · exact Or.inr ⟨A₁, List.mem_of_find?_eq_some hA₁, w, h₁, hpos⟩
-  · rcases hsub with ⟨id', w, hid', hpos⟩ | ⟨B, hB, w, hw, hpos⟩
-    · exact Or.inl ⟨id', w, hid', hpos⟩
-    · simp only [State.removeAbs, List.mem_filter] at hB
-      exact Or.inr ⟨B, hB.1, w, hw, hpos⟩
-
-private theorem StateRel.preserves_noMixedLoans {Ω_l Ω_r : State}
-    (hrel : StateRel Ω_l Ω_r) (hno : Ω_l.NoMixedLoans) :
-    Ω_r.NoMixedLoans := by
-  have hf_shr : ∀ ℓ, (∀ l, fLoanShr ℓ (.lit l) = 0) ∧ (∀ τ, fLoanShr ℓ (.bot τ) = 0) ∧
-      (∀ σ τ, fLoanShr ℓ (.sym σ τ) = 0) ∧ (∀ τ, fLoanShr ℓ (.ignored τ) = 0) ∧
-      (∀ ℓ', fLoanShr ℓ (.borrowShr ℓ') = 0) ∧ (∀ ℓ', fLoanShr ℓ (.borrowRes ℓ') = 0) :=
-    fun _ => ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
-  have hf_lm : ∀ ℓ, (∀ l, fLoanMut ℓ (.lit l) = 0) ∧ (∀ τ, fLoanMut ℓ (.bot τ) = 0) ∧
-      (∀ σ τ, fLoanMut ℓ (.sym σ τ) = 0) ∧ (∀ τ, fLoanMut ℓ (.ignored τ) = 0) ∧
-      (∀ ℓ', fLoanMut ℓ (.borrowShr ℓ') = 0) ∧ (∀ ℓ', fLoanMut ℓ (.borrowRes ℓ') = 0) :=
-    fun _ => ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
-  have hf_bm : ∀ ℓ, (∀ l, fBorMut ℓ (.lit l) = 0) ∧ (∀ τ, fBorMut ℓ (.bot τ) = 0) ∧
-      (∀ σ τ, fBorMut ℓ (.sym σ τ) = 0) ∧ (∀ τ, fBorMut ℓ (.ignored τ) = 0) ∧
-      (∀ ℓ', fBorMut ℓ (.borrowShr ℓ') = 0) ∧ (∀ ℓ', fBorMut ℓ (.borrowRes ℓ') = 0) :=
-    fun _ => ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl, fun _ => rfl⟩
-  induction hrel with
-  | refl => exact hno
-  | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ hno)
-  | @toSymbolic Ω₀ _ _ _ _ _ _ _ _ hupd _ _ _ =>
-    intro ℓ hshr
-    have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
-      (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
-        (Or.inl ⟨_, _, hupd, rfl⟩))
-    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-    exact ⟨fun h => hlm ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_lm ℓ) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inl ⟨_, _, hupd, rfl⟩))),
-      fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inl ⟨_, _, hupd, rfl⟩)))⟩
-  | @moveValue Ω₀ Ω₁ _ _ _ _ hlook _ _ _ hupd _ _ =>
-    intro ℓ hshr
-    have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
-      (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
-        (Or.inr (Or.inl ⟨_, _, _, _, _, hlook, hupd, rfl⟩)))
-    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-    exact ⟨fun h => hlm ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_lm ℓ) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inr (Or.inl ⟨_, _, _, _, _, hlook, hupd, rfl⟩)))),
-      fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inr (Or.inl ⟨_, _, _, _, _, hlook, hupd, rfl⟩))))⟩
-  | @toAbs Ω₀ _ _ _ hlook hto _ _ =>
-    intro ℓ hshr
-    have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
-      (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
-        (Or.inr (Or.inr (Or.inl ⟨_, _, _, hlook, hto, rfl⟩))))
-    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-    exact ⟨fun h => hlm ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_lm ℓ) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inr (Or.inr (Or.inl ⟨_, _, _, hlook, hto, rfl⟩))))),
-      fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inr (Or.inr (Or.inl ⟨_, _, _, hlook, hto, rfl⟩)))))⟩
-  | @mergeAbs Ω₀ _ _ _ hA₀ hA₁ _ hmerge _ _ _ _ _ =>
-    intro ℓ hshr
-    have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
-      (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
-        (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, hA₀, hA₁, hmerge, rfl⟩)))))
-    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-    exact ⟨fun h => hlm ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_lm ℓ) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, hA₀, hA₁, hmerge, rfl⟩)))))),
-      fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, hA₀, hA₁, hmerge, rfl⟩))))))⟩
-  | @clearAbs Ω₀ A _ _ _ =>
-    intro ℓ hshr
-    have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
-      (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
-        (Or.inr (Or.inr (Or.inr (Or.inr ⟨A, rfl⟩)))))
-    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-    exact ⟨fun h => hlm ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_lm ℓ) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inr (Or.inr (Or.inr (Or.inr ⟨A, rfl⟩)))))),
-      fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
-        (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
-          (Or.inr (Or.inr (Or.inr (Or.inr ⟨A, rfl⟩))))))⟩
-  | @freshMutLoan Ω₀ Ω₁ h v ℓ₀ τ u hlook hfreshLoan hupd _ _ _ _ =>
-    intro ℓ hshr
-    have hshr_l : Ω₀.containsLoanShr ℓ := by
-      rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
-      rcases hshr with ⟨id', w, hid', hpos⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'
-          simp only [Val.treeSum, fLoanShr, Nat.zero_add] at hpos
-          exact State.AnyValTree.of_lookup hlook hpos
-        · rw [State.set_ne _ _ heq] at hid'
-          rcases State.AnyValTree.of_update hupd (Or.inl ⟨id', w, hid', hpos⟩) with hΩ | hm
-          · exact hΩ
-          · simp [Val.treeSum, fLoanShr] at hm
-      · rcases State.AnyValTree.of_update hupd (Or.inr hA) with hΩ | hm
-        · exact hΩ
-        · simp [Val.treeSum, fLoanShr] at hm
-    have hne : ℓ ≠ ℓ₀ := fun heq => hfreshLoan (heq ▸ State.containsLoan_of_containsLoanShr hshr_l)
-    have hbeq : (ℓ == ℓ₀) = Bool.false := beq_false_of_ne hne
-    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-    refine ⟨fun h => hlm ?_, fun h => hbm ?_⟩
-    · rw [State.containsLoanMut_iff_anyValTree] at h ⊢
-      rcases h with ⟨id', w, hid', hpos⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'
-          simp only [Val.treeSum, fLoanMut, Nat.zero_add] at hpos
-          exact State.AnyValTree.of_lookup hlook hpos
-        · rw [State.set_ne _ _ heq] at hid'
-          rcases State.AnyValTree.of_update hupd (Or.inl ⟨id', w, hid', hpos⟩) with hΩ | hm
-          · exact hΩ
-          · simp [Val.treeSum, fLoanMut, hbeq] at hm
-      · rcases State.AnyValTree.of_update hupd (Or.inr hA) with hΩ | hm
-        · exact hΩ
-        · simp [Val.treeSum, fLoanMut, hbeq] at hm
-    · rw [State.containsBorrowMut_iff_anyValTree] at h ⊢
-      rcases h with ⟨id', w, hid', hpos⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'
-          simp only [Val.treeSum, fBorMut, hbeq, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hpos
-          exact State.AnyValTree.of_lookup hlook hpos
-        · rw [State.set_ne _ _ heq] at hid'
-          rcases State.AnyValTree.of_update hupd (Or.inl ⟨id', w, hid', hpos⟩) with hΩ | hm
-          · exact hΩ
-          · simp [Val.treeSum, fBorMut] at hm
-      · rcases State.AnyValTree.of_update hupd (Or.inr hA) with hΩ | hm
-        · exact hΩ
-        · simp [Val.treeSum, fBorMut] at hm
-  | @freshSharedLoan Ω₀ Ω₁ h v ℓ₀ hlook hfreshLoan hupd _ _ =>
-    intro ℓ hshr
-    have hlm_imp : Ω₁.containsLoanMut ℓ → Ω₀.containsLoanMut ℓ := by
-      intro h; rw [State.containsLoanMut_iff_anyValTree] at h ⊢
-      rcases State.AnyValTree.of_update hupd h with hΩ | hv
-      · exact hΩ
-      · simp only [Val.treeSum, fLoanMut, Nat.zero_add] at hv
-        exact State.AnyValTree.of_lookup hlook hv
-    have hbm_imp : Ω₁.containsBorrowMut ℓ → Ω₀.containsBorrowMut ℓ := by
-      intro h; rw [State.containsBorrowMut_iff_anyValTree] at h ⊢
-      rcases State.AnyValTree.of_update hupd h with hΩ | hv
-      · exact hΩ
-      · simp only [Val.treeSum, fBorMut, Nat.zero_add] at hv
-        exact State.AnyValTree.of_lookup hlook hv
-    by_cases heq : ℓ = ℓ₀
-    · subst heq
-      exact ⟨fun h => hfreshLoan (State.containsLoan_of_containsLoanMut (hlm_imp h)),
-        fun h => hfreshLoan (State.containsLoan_of_containsBorrowMut (hbm_imp h))⟩
-    · have hbeq : (ℓ == ℓ₀) = Bool.false := beq_false_of_ne heq
-      have hshr_l : Ω₀.containsLoanShr ℓ := by
-        rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
-        rcases State.AnyValTree.of_update hupd hshr with hΩ | hv
-        · exact hΩ
-        · simp only [Val.treeSum, fLoanShr, hbeq, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hv
-          exact State.AnyValTree.of_lookup hlook hv
-      exact ⟨fun h => (hno ℓ hshr_l).1 (hlm_imp h), fun h => (hno ℓ hshr_l).2 (hbm_imp h)⟩
-  | @reborrowMutBorrow Ω₀ Ω₁ h ℓ₀ ℓ₁ v τ u hlook hfreshLoan hupd _ _ _ =>
-    intro ℓ hshr
-    have hshr_l : Ω₀.containsLoanShr ℓ := by
-      rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
-      rcases hshr with ⟨id', w, hid', hpos⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'
-          simp [Val.treeSum, fLoanShr] at hpos
-        · rw [State.set_ne _ _ heq] at hid'
-          rcases State.AnyValTree.of_update hupd (Or.inl ⟨id', w, hid', hpos⟩) with hΩ | hv
-          · exact hΩ
-          · simp only [Val.treeSum, fLoanShr, Nat.zero_add] at hv
-            exact State.AnyValTree.of_lookup hlook (by simp [Val.treeSum, fLoanShr]; exact hv)
-      · rcases State.AnyValTree.of_update hupd (Or.inr hA) with hΩ | hv
-        · exact hΩ
-        · simp only [Val.treeSum, fLoanShr, Nat.zero_add] at hv
-          exact State.AnyValTree.of_lookup hlook (by simp [Val.treeSum, fLoanShr]; exact hv)
-    have hne : ℓ ≠ ℓ₁ := fun heq => hfreshLoan (heq ▸ State.containsLoan_of_containsLoanShr hshr_l)
-    have hbeq : (ℓ == ℓ₁) = Bool.false := beq_false_of_ne hne
-    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-    refine ⟨fun h => hlm ?_, fun h => hbm ?_⟩
-    · rw [State.containsLoanMut_iff_anyValTree] at h ⊢
-      rcases h with ⟨id', w, hid', hpos⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'
-          simp [Val.treeSum, fLoanMut, hbeq] at hpos
-        · rw [State.set_ne _ _ heq] at hid'
-          rcases State.AnyValTree.of_update hupd (Or.inl ⟨id', w, hid', hpos⟩) with hΩ | hv
-          · exact hΩ
-          · simp only [Val.treeSum, fLoanMut, Nat.zero_add] at hv
-            exact State.AnyValTree.of_lookup hlook (by simp [Val.treeSum, fLoanMut]; exact hv)
-      · rcases State.AnyValTree.of_update hupd (Or.inr hA) with hΩ | hv
-        · exact hΩ
-        · simp only [Val.treeSum, fLoanMut, Nat.zero_add] at hv
-          exact State.AnyValTree.of_lookup hlook (by simp [Val.treeSum, fLoanMut]; exact hv)
-    · rw [State.containsBorrowMut_iff_anyValTree] at h ⊢
-      rcases h with ⟨id', w, hid', hpos⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'
-          simp only [Val.treeSum, fBorMut, Nat.add_zero] at hpos
-          exact State.AnyValTree.of_lookup hlook (by simp only [Val.treeSum, fBorMut]; omega)
-        · rw [State.set_ne _ _ heq] at hid'
-          rcases State.AnyValTree.of_update hupd (Or.inl ⟨id', w, hid', hpos⟩) with hΩ | hv
-          · exact hΩ
-          · simp only [Val.treeSum, fBorMut, hbeq, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hv
-            exact State.AnyValTree.of_lookup hlook (by simp only [Val.treeSum, fBorMut]; omega)
-      · rcases State.AnyValTree.of_update hupd (Or.inr hA) with hΩ | hv
-        · exact hΩ
-        · simp only [Val.treeSum, fBorMut, hbeq, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hv
-          exact State.AnyValTree.of_lookup hlook (by simp only [Val.treeSum, fBorMut]; omega)
-  | @freshSharedBorrow Ω₀ _ ℓ₀ _ u _ hfreshAnon =>
-    intro ℓ hshr
-    have hshr_l : Ω₀.containsLoanShr ℓ := by
-      rcases hshr with ⟨id', w, hid', hc⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'; simp [Val.containsLoanShr] at hc
-        · rw [State.set_ne _ _ heq] at hid'; exact Or.inl ⟨id', w, hid', hc⟩
-      · exact Or.inr hA
-    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-    refine ⟨fun h => hlm ?_, fun h => hbm ?_⟩
-    · rcases h with ⟨id', w, hid', hc⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'; simp [Val.containsLoanMut] at hc
-        · rw [State.set_ne _ _ heq] at hid'; exact Or.inl ⟨id', w, hid', hc⟩
-      · exact Or.inr hA
-    · rcases h with ⟨id', w, hid', hc⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'; simp [Val.containsBorrowMut] at hc
-        · rw [State.set_ne _ _ heq] at hid'; exact Or.inl ⟨id', w, hid', hc⟩
-      · exact Or.inr hA
-  | @reborrowSharedLoan Ω₀ Ω₁ Ω₂ h_loan ℓ₀ ℓ₁ v v_keep v_fresh absId regions hlook hpart hfreshLoan _ hupd _ hrew _ _ _ _ =>
-    intro ℓ hshr
-    have hpull_mut : ∀ f, (∀ σ τ, f (.sym σ τ) = 0) →
-        (∀ ℓ', f (.borrowShr ℓ') = 0) → (∀ ℓ', f (.borrowRes ℓ') = 0) →
-        (∀ ℓ', f (.loanShr ℓ' .unit) = 0) →
-        (Ω₂.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }).AnyValTree f →
-        Ω₀.AnyValTree f := by
-      intro f hsym hbs hbr hls hany
-      have h₂ : Ω₂.AnyValTree f ∨ 1 ≤ v_keep.treeSum f := by
-        rcases hany with hE | ⟨B, hB, w, hw, hpos⟩
-        · exact Or.inl (Or.inl hE)
-        · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
-          rcases hB with hold | rfl
-          · exact Or.inl (Or.inr ⟨B, hold, w, hw, hpos⟩)
-          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
-            rcases hw with rfl | rfl
-            · simp [Val.treeSum, hbs] at hpos
-            · simp only [Val.treeSum, hls, Nat.zero_add] at hpos; exact Or.inr hpos
-      rcases h₂ with h₂' | hvk
-      · rcases State.AnyValTree.of_update hupd (hrew.anyValTree_imp hbs hbr h₂') with hΩ | hvf
-        · exact hΩ
-        · simp only [Val.treeSum, hls, Nat.zero_add] at hvf
-          exact State.AnyValTree.of_lookup hlook (by
-            simp only [Val.treeSum, hls, Nat.zero_add]
-            exact hpart.treeSum_pos_imp hsym (Or.inr hvf))
-      · exact State.AnyValTree.of_lookup hlook (by
-          simp only [Val.treeSum, hls, Nat.zero_add]
-          exact hpart.treeSum_pos_imp hsym (Or.inl hvk))
-    have hlm_imp : (Ω₂.pushAbs _).containsLoanMut ℓ → Ω₀.containsLoanMut ℓ := fun h =>
-      (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
-        (hpull_mut (fLoanMut ℓ) (fun _ _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)
-          ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))
-    have hbm_imp : (Ω₂.pushAbs _).containsBorrowMut ℓ → Ω₀.containsBorrowMut ℓ := fun h =>
-      (State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
-        (hpull_mut (fBorMut ℓ) (fun _ _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)
-          ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h))
-    by_cases heq : ℓ = ℓ₁
-    · subst heq
-      exact ⟨fun h => hfreshLoan (State.containsLoan_of_containsLoanMut (hlm_imp h)),
-        fun h => hfreshLoan (State.containsLoan_of_containsBorrowMut (hbm_imp h))⟩
-    · have hbeq₁ : (ℓ == ℓ₁) = Bool.false := beq_false_of_ne heq
-      have hshr_l : Ω₀.containsLoanShr ℓ := by
-        rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
-        rcases hshr with hE | ⟨B, hB, w, hw, hpos⟩
-        · rcases State.AnyValTree.of_update hupd
-            (hrew.anyValTree_imp (fun _ => rfl) (fun _ => rfl) (Or.inl hE)) with hΩ | hvf
-          · exact hΩ
-          · simp only [Val.treeSum, fLoanShr, hbeq₁, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hvf
-            exact State.AnyValTree.of_lookup hlook (by
-              have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inr hvf)
-              simp only [Val.treeSum]; omega)
-        · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
-          rcases hB with hold | rfl
-          · rcases State.AnyValTree.of_update hupd
-              (hrew.anyValTree_imp (fun _ => rfl) (fun _ => rfl) (Or.inr ⟨B, hold, w, hw, hpos⟩)) with hΩ | hvf
-            · exact hΩ
-            · simp only [Val.treeSum, fLoanShr, hbeq₁, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hvf
-              exact State.AnyValTree.of_lookup hlook (by
-                have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inr hvf)
-                simp only [Val.treeSum]; omega)
-          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
-            rcases hw with rfl | rfl
-            · simp [Val.treeSum, fLoanShr] at hpos
-            · simp only [Val.treeSum] at hpos
-              rcases (show 1 ≤ fLoanShr ℓ (.loanShr ℓ₀ .unit) ∨ 1 ≤ v_keep.treeSum (fLoanShr ℓ) by omega) with h₀ | hvk
-              · exact State.AnyValTree.of_lookup hlook (by simp only [Val.treeSum]; omega)
-              · exact State.AnyValTree.of_lookup hlook (by
-                  have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inl hvk)
-                  simp only [Val.treeSum]; omega)
-      exact ⟨fun h => (hno ℓ hshr_l).1 (hlm_imp h), fun h => (hno ℓ hshr_l).2 (hbm_imp h)⟩
-  | @absEndSharedLoan Ω₀ Ω₁ h ℓ₀ v _ hlook _ hupd _ _ =>
-    intro ℓ hshr
-    have hp : ∀ f, Ω₁.AnyValTree f → Ω₀.AnyValTree f := by
-      intro f hany
-      rcases State.AnyValTree.of_update hupd hany with hΩ | hv
-      · exact hΩ
-      · exact State.AnyValTree.of_lookup hlook (by simp only [Val.treeSum]; omega)
-    have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
-    exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
-      fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @absEndDupSharedBorrow Ω₀ A ℓ₀ pre suf hA hvals _ _ =>
-    intro ℓ hshr
-    have hp : ∀ f, (∀ ℓ', f (.borrowShr ℓ') = 0) →
-        (Ω₀.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf)).AnyValTree f → Ω₀.AnyValTree f := by
-      intro f hbs
-      refine State.AnyValTree.of_updateAbsVals hA ?_
-      intro u hu hpos
-      rw [hvals]
-      rcases List.mem_append.mp hu with hps | hs
-      · rcases List.mem_append.mp hps with hp' | hb
-        · exact ⟨u, List.mem_append_left _ (List.mem_append_left _ hp'), hpos⟩
-        · simp only [List.mem_singleton] at hb; subst hb; simp [Val.treeSum, hbs] at hpos
-      · exact ⟨u, List.mem_append_right _ hs, hpos⟩
-    have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ (fun _ => rfl) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
-    exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ (fun _ => rfl) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
-      fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ (fun _ => rfl) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @reborrowSharedBorrow Ω₀ Ω₁ Ω₂ h_loan ℓ₀ ℓ₁ v v_keep v_fresh absId regions hlook hpart hfreshLoan _ hupd hrew _ _ _ =>
-    intro ℓ hshr
-    have hpull_mut : ∀ f, (∀ σ τ, f (.sym σ τ) = 0) →
-        (∀ ℓ', f (.borrowShr ℓ') = 0) → (∀ ℓ', f (.loanShr ℓ' .unit) = 0) →
-        (Ω₂.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }).AnyValTree f →
-        Ω₀.AnyValTree f := by
-      intro f hsym hbs hls hany
-      have h₂ : Ω₂.AnyValTree f ∨ 1 ≤ v_fresh.treeSum f := by
-        rcases hany with hE | ⟨B, hB, w, hw, hpos⟩
-        · exact Or.inl (Or.inl hE)
-        · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
-          rcases hB with hold | rfl
-          · exact Or.inl (Or.inr ⟨B, hold, w, hw, hpos⟩)
-          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
-            rcases hw with rfl | rfl
-            · simp [Val.treeSum, hbs] at hpos
-            · simp only [Val.treeSum, hls, Nat.zero_add] at hpos; exact Or.inr hpos
-      rcases h₂ with h₂' | hvf
-      · rcases State.AnyValTree.of_update hupd (hrew.anyValTree_imp hbs h₂') with hΩ | hvk
-        · exact hΩ
-        · simp only [Val.treeSum, hls, Nat.zero_add] at hvk
-          exact State.AnyValTree.of_lookup hlook (by
-            simp only [Val.treeSum, hls, Nat.zero_add]
-            exact hpart.treeSum_pos_imp hsym (Or.inl hvk))
-      · exact State.AnyValTree.of_lookup hlook (by
-          simp only [Val.treeSum, hls, Nat.zero_add]
-          exact hpart.treeSum_pos_imp hsym (Or.inr hvf))
-    have hlm_imp : (Ω₂.pushAbs _).containsLoanMut ℓ → Ω₀.containsLoanMut ℓ := fun h =>
-      (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
-        (hpull_mut (fLoanMut ℓ) (fun _ _ => rfl) (fun _ => rfl) (fun _ => rfl)
-          ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))
-    have hbm_imp : (Ω₂.pushAbs _).containsBorrowMut ℓ → Ω₀.containsBorrowMut ℓ := fun h =>
-      (State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
-        (hpull_mut (fBorMut ℓ) (fun _ _ => rfl) (fun _ => rfl) (fun _ => rfl)
-          ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h))
-    by_cases heq : ℓ = ℓ₁
-    · subst heq
-      exact ⟨fun h => hfreshLoan (State.containsLoan_of_containsLoanMut (hlm_imp h)),
-        fun h => hfreshLoan (State.containsLoan_of_containsBorrowMut (hbm_imp h))⟩
-    · have hbeq₁ : (ℓ == ℓ₁) = Bool.false := beq_false_of_ne heq
-      have hshr_l : Ω₀.containsLoanShr ℓ := by
-        rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
-        rcases hshr with hE | ⟨B, hB, w, hw, hpos⟩
-        · rcases State.AnyValTree.of_update hupd (hrew.anyValTree_imp (fun _ => rfl) (Or.inl hE)) with hΩ | hvk
-          · exact hΩ
-          · simp only [Val.treeSum] at hvk
-            rcases (show 1 ≤ fLoanShr ℓ (.loanShr ℓ₀ .unit) ∨ 1 ≤ v_keep.treeSum (fLoanShr ℓ) by omega) with h₀ | hvk'
-            · exact State.AnyValTree.of_lookup hlook (by simp only [Val.treeSum]; omega)
-            · exact State.AnyValTree.of_lookup hlook (by
-                have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inl hvk')
-                simp only [Val.treeSum]; omega)
-        · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
-          rcases hB with hold | rfl
-          · rcases State.AnyValTree.of_update hupd
-              (hrew.anyValTree_imp (fun _ => rfl) (Or.inr ⟨B, hold, w, hw, hpos⟩)) with hΩ | hvk
-            · exact hΩ
-            · simp only [Val.treeSum] at hvk
-              rcases (show 1 ≤ fLoanShr ℓ (.loanShr ℓ₀ .unit) ∨ 1 ≤ v_keep.treeSum (fLoanShr ℓ) by omega) with h₀ | hvk'
-              · exact State.AnyValTree.of_lookup hlook (by simp only [Val.treeSum]; omega)
-              · exact State.AnyValTree.of_lookup hlook (by
-                  have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inl hvk')
-                  simp only [Val.treeSum]; omega)
-          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
-            rcases hw with rfl | rfl
-            · simp [Val.treeSum, fLoanShr] at hpos
-            · simp only [Val.treeSum, fLoanShr, hbeq₁, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hpos
-              exact State.AnyValTree.of_lookup hlook (by
-                have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inr hpos)
-                simp only [Val.treeSum]; omega)
-      exact ⟨fun h => (hno ℓ hshr_l).1 (hlm_imp h), fun h => (hno ℓ hshr_l).2 (hbm_imp h)⟩
-  | @splitSharedLoan Ω₀ Ω₁ Ω₂ h_loan ℓ₀ ℓ₁ v _ hlook hfreshLoan hupd _ _ hrew _ =>
-    intro ℓ hshr
-    have hlm_imp : Ω₂.containsLoanMut ℓ → Ω₀.containsLoanMut ℓ := by
-      intro h; rw [State.containsLoanMut_iff_anyValTree] at h ⊢
-      rcases State.AnyValTree.of_update hupd (hrew.anyValTree_imp (fun _ => rfl) h) with hΩ | hv
-      · exact hΩ
-      · simp only [Val.treeSum, fLoanMut, Nat.zero_add] at hv
-        exact State.AnyValTree.of_lookup hlook (by simpa [Val.treeSum, fLoanMut] using hv)
-    have hbm_imp : Ω₂.containsBorrowMut ℓ → Ω₀.containsBorrowMut ℓ := by
-      intro h; rw [State.containsBorrowMut_iff_anyValTree] at h ⊢
-      rcases State.AnyValTree.of_update hupd (hrew.anyValTree_imp (fun _ => rfl) h) with hΩ | hv
-      · exact hΩ
-      · simp only [Val.treeSum, fBorMut, Nat.zero_add] at hv
-        exact State.AnyValTree.of_lookup hlook (by simpa [Val.treeSum, fBorMut] using hv)
-    by_cases heq : ℓ = ℓ₁
-    · subst heq
-      exact ⟨fun h => hfreshLoan (State.containsLoan_of_containsLoanMut (hlm_imp h)),
-        fun h => hfreshLoan (State.containsLoan_of_containsBorrowMut (hbm_imp h))⟩
-    · have hbeq₁ : (ℓ == ℓ₁) = Bool.false := beq_false_of_ne heq
-      have hshr_l : Ω₀.containsLoanShr ℓ := by
-        rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
-        rcases State.AnyValTree.of_update hupd (hrew.anyValTree_imp (fun _ => rfl) hshr) with hΩ | hv
-        · exact hΩ
-        · simp only [Val.treeSum, fLoanShr, hbeq₁, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hv
-          exact State.AnyValTree.of_lookup hlook (by simp only [Val.treeSum, fLoanShr]; omega)
-      exact ⟨fun h => (hno ℓ hshr_l).1 (hlm_imp h), fun h => (hno ℓ hshr_l).2 (hbm_imp h)⟩
-  | @absClearValue Ω₀ A v pre suf hA _ hvals _ =>
-    intro ℓ hshr
-    have hp : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ suf)).AnyValTree f → Ω₀.AnyValTree f := fun _ =>
-      State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
-        rw [hvals]
-        rcases List.mem_append.mp hu with hp' | hs
-        · exact ⟨u, List.mem_append_left _ (List.mem_append_left _ hp'), hpos⟩
-        · exact ⟨u, List.mem_append_right _ hs, hpos⟩
-    have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
-    exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
-      fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @absDeconstructPair Ω₀ A v₀ v₁ pre suf hA hvals _ _ _ =>
-    intro ℓ hshr
-    have hp : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ [v₀, v₁] ++ suf)).AnyValTree f → Ω₀.AnyValTree f := fun _ =>
-      State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
-        rw [hvals]
-        rcases List.mem_append.mp hu with hps | hs
-        · rcases List.mem_append.mp hps with hp' | hpair
-          · exact ⟨u, List.mem_append_left _ (List.mem_append_left _ hp'), hpos⟩
-          · simp only [List.mem_cons, List.not_mem_nil, or_false] at hpair
-            rcases hpair with rfl | rfl
-            · exact ⟨.pair u v₁, List.mem_append_left _ (List.mem_append_right _ (by simp)), by simp only [Val.treeSum]; omega⟩
-            · exact ⟨.pair v₀ u, List.mem_append_left _ (List.mem_append_right _ (by simp)), by simp only [Val.treeSum]; omega⟩
-        · exact ⟨u, List.mem_append_right _ hs, hpos⟩
-    have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
-    exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
-      fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @absDeconstructSum Ω₀ A w v τ pre suf hA hw hvals _ _ =>
-    intro ℓ hshr
-    have hp : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ [v] ++ suf)).AnyValTree f → Ω₀.AnyValTree f := fun _ =>
-      State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
-        rw [hvals]
-        rcases List.mem_append.mp hu with hps | hs
-        · rcases List.mem_append.mp hps with hp' | hv'
-          · exact ⟨u, List.mem_append_left _ (List.mem_append_left _ hp'), hpos⟩
-          · simp only [List.mem_singleton] at hv'; subst hv'
-            refine ⟨w, List.mem_append_left _ (List.mem_append_right _ (by simp)), ?_⟩
-            rcases hw with rfl | rfl <;> simpa [Val.treeSum] using hpos
-        · exact ⟨u, List.mem_append_right _ hs, hpos⟩
-    have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
-    exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
-      fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @anonValue Ω₀ u v _ hclear =>
-    intro ℓ hshr
-    have hshr_l : Ω₀.containsLoanShr ℓ := by
-      rcases hshr with ⟨id', w, hid', hc⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'
-          rw [Val.containsLoanShr_false_of_isAnonClearable hclear ℓ] at hc; cases hc
-        · rw [State.set_ne _ _ heq] at hid'; exact Or.inl ⟨id', w, hid', hc⟩
-      · exact Or.inr hA
-    obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-    refine ⟨fun h => hlm ?_, fun h => hbm ?_⟩
-    · rcases h with ⟨id', w, hid', hc⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'
-          have h0 := Val.containsLoan_false_of_isAnonClearable hclear ℓ
-          rw [Val.containsLoan_of_containsLoanMut hc] at h0; cases h0
-        · rw [State.set_ne _ _ heq] at hid'; exact Or.inl ⟨id', w, hid', hc⟩
-      · exact Or.inr hA
-    · rcases h with ⟨id', w, hid', hc⟩ | hA
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [State.set_self] at hid'; cases hid'
-          have h0 := Val.containsLoan_false_of_isAnonClearable hclear ℓ
-          rw [Val.containsLoan_of_containsBorrowMut hc] at h0; cases h0
-        · rw [State.set_ne _ _ heq] at hid'; exact Or.inl ⟨id', w, hid', hc⟩
-      · exact Or.inr hA
-  | @absPerm Ω₀ A vals' hA hperm _ =>
-    intro ℓ hshr
-    have hp : ∀ f, (Ω₀.updateAbsVals A.absId vals').AnyValTree f → Ω₀.AnyValTree f := fun _ =>
-      State.AnyValTree.of_updateAbsVals hA fun u hu hpos => ⟨u, hperm.symm.subset hu, hpos⟩
-    have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
-    exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
-      fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @substLoan Ω₀ ℓ_new ℓ_old hfresh _ =>
-    intro ℓ hshr
-    rcases State.substLoan_containsLoanShr_imp hshr with ⟨rfl, hshr_old⟩ | ⟨hne, hshr_l⟩
-    · obtain ⟨hlm_old, hbm_old⟩ := hno ℓ_old hshr_old
-      refine ⟨fun h => ?_, fun h => ?_⟩
-      · rcases State.substLoan_containsLoanMut_imp h with ⟨_, hm⟩ | ⟨_, hm⟩
-        · exact hlm_old hm
-        · exact hfresh (State.containsLoan_of_containsLoanMut hm)
-      · rcases State.substLoan_containsBorrowMut_imp h with ⟨_, hm⟩ | ⟨_, hm⟩
-        · exact hbm_old hm
-        · exact hfresh (State.containsLoan_of_containsBorrowMut hm)
-    · obtain ⟨hlm, hbm⟩ := hno ℓ hshr_l
-      have hne_new : ℓ ≠ ℓ_new := fun heq => hfresh (heq ▸ State.containsLoan_of_containsLoanShr hshr_l)
-      refine ⟨fun h => ?_, fun h => ?_⟩
-      · rcases State.substLoan_containsLoanMut_imp h with ⟨heq, _⟩ | ⟨_, hm⟩
-        · exact hne_new heq
-        · exact hlm hm
-      · rcases State.substLoan_containsBorrowMut_imp h with ⟨heq, _⟩ | ⟨_, hm⟩
-        · exact hne_new heq
-        · exact hbm hm
 
 private theorem StateRel.reborrowSharedLoan_freshLoan_of_noMixedLoans
     {Ω_l Ω₁ Ω₂ : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
@@ -14746,7 +13257,6 @@ theorem borrowEdge_preserves_holds
     (himm_l : v_l.canTakeImmBor = Bool.true)
     (hres_r : ResolvePlace Ω_r .mut p h)
     (hlook_r : Ω_r.lookup h = some v_r)
-    (hsz_r : v_r.sizeof = p.ty.sizeof)
     (himm_r : v_r.canTakeImmBor = Bool.true)
     (hloan_r : SharedLoanStep Ω_r v_r v'_r ℓ_r)
     (hupd_r : Ω_r.update h v'_r = some Ω'_r) :
@@ -14756,21 +13266,19 @@ theorem borrowEdge_preserves_holds
       ValStateRel ((mkBor isShr ℓ_l)) Ω'_l ((mkBor isShr ℓ_r)) Ω'_r := by
   have _ := himm_l
   have _ := hres_r
-  have _ := hsz_r
   obtain ⟨hroot, hnotAbs, hnotShr, _⟩ := ResolvePlace.root_and_flags_of_ne_imm hres_l (by decide)
   exact borrowEdge_aux isShr hrel hroot hnotAbs hnotShr hnoMixed hlook_l hlook_r himm_r hloan_r hupd_r
 
 theorem reservedBorrow_preserves_holds
     {Ω_l Ω_r Ω'_r : State} {p : Place} {h : Hole}
     {v_l v_r v'_r : Val} {ℓ_r : Loan}
-    (hnoMixed : Ω_l.NoMixedLoans)
+    (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hres_l : ResolvePlace Ω_l .mut p h)
-    (hlook_l : Ω_l.lookup h = some v_l)
-    (himm_l : v_l.canTakeImmBor = Bool.true)
     (hres_r : ResolvePlace Ω_r .mut p h)
+    (hlook_l : Ω_l.lookup h = some v_l)
     (hlook_r : Ω_r.lookup h = some v_r)
-    (hsz_r : v_r.sizeof = p.ty.sizeof)
+    (himm_l : v_l.canTakeImmBor = Bool.true)
     (himm_r : v_r.canTakeImmBor = Bool.true)
     (hloan_r : SharedLoanStep Ω_r v_r v'_r ℓ_r)
     (hupd_r : Ω_r.update h v'_r = some Ω'_r) :
@@ -14778,7 +13286,7 @@ theorem reservedBorrow_preserves_holds
       SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
       Ω_l.update h v'_l = some Ω'_l ∧
       ValStateRel (.borrowRes ℓ_l) Ω'_l (.borrowRes ℓ_r) Ω'_r := by
-  exact borrowEdge_preserves_holds false hnoMixed hrel hres_l hlook_l himm_l hres_r hlook_r hsz_r himm_r hloan_r hupd_r
+  exact borrowEdge_preserves_holds false hΩ_l.noMixedLoans hrel hres_l hlook_l himm_l hres_r hlook_r himm_r hloan_r hupd_r
 
 
 
@@ -14805,7 +13313,6 @@ private theorem finish_sharedBorrow_step {R : Loan → Loan → Prop} {Ω_l Ω_r
     (hstep : State.ImmStepRel R Ω_l Ω_r)
     (hres_r : ResolvePlace Ω_r .imm p h_r)
     (hlook_r : Ω_r.lookup h_r = some v_r)
-    (hsz_r : v_r.sizeof = p.ty.sizeof)
     (himm_r : v_r.canTakeImmBor = Bool.true)
     (hloan_r : SharedLoanStep Ω_r v_r v'_r ℓ_r)
     (hupd_r : Ω_r.update h_r v'_r = some Ω'_r)
@@ -14821,19 +13328,17 @@ private theorem finish_sharedBorrow_step {R : Loan → Loan → Prop} {Ω_l Ω_r
     ∃ h_l v_l v'_l ℓ_l Ω'_l,
       ResolvePlace Ω_l .imm p h_l ∧
       Ω_l.lookup h_l = some v_l ∧
-      v_l.sizeof = p.ty.sizeof ∧
       v_l.canTakeImmBor = Bool.true ∧
       SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
       Ω_l.update h_l v'_l = some Ω'_l ∧
       ValStateRel (.borrowShr ℓ_l) Ω'_l (.borrowShr ℓ_r) Ω'_r := by
   obtain ⟨h_l, v_l, hres_l, hlook_l, hrel_v⟩ := hres_r.of_immStepRel hstep hlook_r
   have himm_l : v_l.canTakeImmBor = Bool.true := Val.ImmValRel.canTakeImmBor_of_right_true hrel_v himm_r
-  have hsz_l : v_l.sizeof = p.ty.sizeof := hrel_v.sizeof_eq.trans hsz_r
   by_cases hloan_l_case : ∃ ℓ_l' w_l, v_l = .loanShr ℓ_l' w_l
   · rcases hloan_l_case with ⟨ℓ_l', w_l, rfl⟩
     have hloan_l : SharedLoanStep Ω_l (.loanShr ℓ_l' w_l) (.loanShr ℓ_l' w_l) ℓ_l' := Or.inl ⟨w_l, rfl, rfl⟩
     obtain ⟨Ω'_l, hupd_l, _⟩ := State.update_lookup_self hlook_l (.loanShr ℓ_l' w_l)
-    refine ⟨h_l, .loanShr ℓ_l' w_l, .loanShr ℓ_l' w_l, ℓ_l', Ω'_l, hres_l, hlook_l, hsz_l, himm_l, hloan_l, hupd_l, ?_⟩
+    refine ⟨h_l, .loanShr ℓ_l' w_l, .loanShr ℓ_l' w_l, ℓ_l', Ω'_l, hres_l, hlook_l, himm_l, hloan_l, hupd_l, ?_⟩
     intro x hx_l hx_r
     have hnone_l : Ω_l (.var x) = none := (State.update_eq_none_iff hlook_l hupd_l _).mp hx_l
     have hnone_r : Ω_r (.var x) = none := (State.update_eq_none_iff hlook_r hupd_r _).mp hx_r
@@ -14843,7 +13348,7 @@ private theorem finish_sharedBorrow_step {R : Loan → Loan → Prop} {Ω_l Ω_r
     have hfresh_l : Ω_l.FreshLoan ℓ_l := State.freshLoan_of_maxLoanBound_le (Nat.le_max_left _ _)
     have hloan_l : SharedLoanStep Ω_l v_l (.loanShr ℓ_l v_l) ℓ_l := Or.inr ⟨hnot, hfresh_l, rfl⟩
     obtain ⟨Ω'_l, hupd_l, _⟩ := State.update_lookup_self hlook_l (.loanShr ℓ_l v_l)
-    refine ⟨h_l, v_l, .loanShr ℓ_l v_l, ℓ_l, Ω'_l, hres_l, hlook_l, hsz_l, himm_l, hloan_l, hupd_l, ?_⟩
+    refine ⟨h_l, v_l, .loanShr ℓ_l v_l, ℓ_l, Ω'_l, hres_l, hlook_l, himm_l, hloan_l, hupd_l, ?_⟩
     intro x hx_l hx_r
     have hnone_l : Ω_l (.var x) = none := (State.update_eq_none_iff hlook_l hupd_l _).mp hx_l
     have hnone_r : Ω_r (.var x) = none := (State.update_eq_none_iff hlook_r hupd_r _).mp hx_r
@@ -14925,18 +13430,16 @@ private theorem ResolvePlace.imm_of_mut {Ω : State} {p : Place} {h : Hole}
 theorem sharedBorrow_preserves_holds
     {Ω_l Ω_r Ω'_r : State} {p : Place} {h_r : Hole}
     {v_r v'_r : Val} {ℓ_r : Loan}
-    (hnoMixed : Ω_l.NoMixedLoans)
+    (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hres_r : ResolvePlace Ω_r .imm p h_r)
     (hlook_r : Ω_r.lookup h_r = some v_r)
-    (hsz_r : v_r.sizeof = p.ty.sizeof)
     (himm_r : v_r.canTakeImmBor = Bool.true)
     (hloan_r : SharedLoanStep Ω_r v_r v'_r ℓ_r)
     (hupd_r : Ω_r.update h_r v'_r = some Ω'_r) :
     ∃ h_l v_l v'_l ℓ_l Ω'_l,
       ResolvePlace Ω_l .imm p h_l ∧
       Ω_l.lookup h_l = some v_l ∧
-      v_l.sizeof = p.ty.sizeof ∧
       v_l.canTakeImmBor = Bool.true ∧
       SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
       Ω_l.update h_l v'_l = some Ω'_l ∧
@@ -14949,14 +13452,26 @@ theorem sharedBorrow_preserves_holds
     obtain ⟨v_l, hlook_l, hrel_v⟩ := StateRel.lookup_refinesAtHole hrel hroot hnotShr hlook_r
     have himm_l : v_l.canTakeImmBor = Bool.true := hrel_v.2.2.2.1 himm_r
     obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval⟩ :=
-      borrowEdge_preserves_holds true hnoMixed hrel hres_l_mut hlook_l himm_l h_mut hlook_r hsz_r himm_r hloan_r hupd_r
+      borrowEdge_preserves_holds true hΩ_l.noMixedLoans hrel hres_l_mut hlook_l himm_l h_mut hlook_r himm_r hloan_r hupd_r
     exact ⟨h_r, v_l, v'_l, ℓ_l, Ω'_l, ResolvePlace.imm_of_mut hres_l_mut, hlook_l,
-      hrel_v.1.trans hsz_r, himm_l, hloan_l, hupd_l, hval⟩
+      himm_l, hloan_l, hupd_l, hval⟩
   · rcases ResolvePlace.imm_cases_of_not_mut hres_r h_mut with
       hin | ⟨p', h_bor, ℓ_bor, w_r, rfl, hp_bor, hlook_bor, hlook_loan⟩
     · -- Subcase 2a: h_r.insideSharedValue = true
       sorry
     · -- Subcase 2b: p = .deref p' via .derefSharedBorrow
       sorry
+
+theorem rvalEdgeCaseHyp_holds : RvalEdgeCaseHyp where
+  matchBranch_preserves := fun _ hrel hread hbranch =>
+    matchBranch_preserves_holds hrel hread hbranch
+  copy_preserves := fun _ hrel hread hcopy =>
+    copy_preserves_holds hrel hread hcopy
+  mutBorrow_preserves := fun _ hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r hfresh_r hupd_r hsz_l hsz_r =>
+    mutBorrow_preserves_holds hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r hfresh_r hupd_r hsz_l hsz_r
+  sharedBorrow_preserves := fun hΩ_l hrel hres_r hlook_r himm_r hloan_r hupd_r =>
+    sharedBorrow_preserves_holds hΩ_l hrel hres_r hlook_r himm_r hloan_r hupd_r
+  reservedBorrow_preserves := fun hΩ_l hrel hres_l hres_r hlook_l hlook_r himm_l himm_r hloan_r hupd_r =>
+    reservedBorrow_preserves_holds hΩ_l hrel hres_l hres_r hlook_l hlook_r himm_l himm_r hloan_r hupd_r
 
 end LeanDev.LLBCSharp

@@ -243,6 +243,7 @@ def LLBCPLBisimilar (prog : LLBC.Prog) (Ω_llbc : LLBC.State) (Ω_pl : PL.State)
     if it is a pure `LLBC` state that refines any valid initial symbolic state `Ω₀` of `fd`. -/
 def WellTypedInput (fd : LLBC.FunDecl) (Ω_llbc : LLBC.State) : Prop :=
   Ω_llbc.isLLBC ∧
+  (LLBCSharp.toSymbolicState Ω_llbc).WF ∧
   ∀ {absIds : List LLBCSharp.AbsId} {A_ext : LLBCSharp.RegionVar → List LLBCSharp.Val}
     {paramVals : List LLBCSharp.Val} {Ω₀ : LLBCSharp.State},
     LLBCSharp.InitSym (LLBCSharp.toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀ →
@@ -276,10 +277,11 @@ theorem llbcSafe_of_symEvalStmt
     (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, LLBCSharp.BorrowChecks (LLBCSharp.toSymbolicProg prog) fd)
     (heval_sym : LLBCSharp.SymEvalStmt (LLBCSharp.toSymbolicProg prog) Ω_sharp (LLBCSharp.toSymbolicStmt s) S)
     (hisLLBC : Ω_llbc.isLLBC)
+    (hWF : (LLBCSharp.toSymbolicState Ω_llbc).WF)
     (hrel : LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω_llbc) Ω_sharp) :
     LLBCSafe prog Ω_llbc s := by
   intro n
-  rcases LLBCSharp.forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hisLLBC hrel heval_sym n with
+  rcases LLBCSharp.forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hisLLBC hWF hrel heval_sym n with
     hdiv | ⟨Ω₁, _, hpanic⟩ | ⟨r, Ω₁, _, _, _, hdone, _, _⟩
   · exact ⟨.div, hdiv⟩
   · exact ⟨.done .panic Ω₁, hpanic⟩
@@ -299,6 +301,7 @@ theorem backward_simulation_pl_to_llbc_of_borrowChecks
     (hhyp : LLBCSharp.SimPreservationHyp (LLBCSharp.toSymbolicProg prog))
     (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, LLBCSharp.BorrowChecks (LLBCSharp.toSymbolicProg prog) fd)
     (hrel_pl : PLLLBCRel Ω_pl Ω_llbc)
+    (hWF : (LLBCSharp.toSymbolicState Ω_llbc).WF)
     (hrel_sharp : LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω_llbc) Ω_sharp)
     (heval_sharp : LLBCSharp.SymEvalStmt (LLBCSharp.toSymbolicProg prog) Ω_sharp (LLBCSharp.toSymbolicStmt s) S)
     (heval_pl : PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
@@ -315,7 +318,7 @@ theorem backward_simulation_pl_to_llbc_of_borrowChecks
       LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done r Ω₁_llbc) ∧
       LLBCSharp.StateRel (LLBCSharp.toSymbolicState Ω₁_llbc) Ω₁_sharp ∧
       (LLBCSharp.toSymbolicOutcome r, Ω₁_sharp) ∈ S) := by
-  rcases LLBCSharp.forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hrel_pl.1 hrel_sharp heval_sharp n with
+  rcases LLBCSharp.forward_simulation_llbcSharp_to_llbc_compiled hhyp hbc hrel_pl.1 hWF hrel_sharp heval_sharp n with
     hdiv_llbc | ⟨Ω₁_llbc, _, hpanic_llbc⟩ | ⟨r, Ω₁_llbc, Ω₁_sharp, hr_np, _, hdone_llbc, hrel₁_sharp, hmem⟩
   · obtain ⟨res_pl₀, heval_pl₀, hres_rel⟩ := stepEvalStmt_llbc_to_pl hrel_pl hdiv_llbc
     have heq := PL.StepEvalStmt.deterministic heval_pl heval_pl₀
@@ -373,8 +376,16 @@ theorem funSafe_of_borrowChecks
     hbc (LLBCSharp.toSymbolicFunDecl fd) hmem
   intro hhyp Ω_llbc hwt
   have hsafe_llbc : LLBCSafe prog Ω_llbc fd.body :=
-    llbcSafe_of_symEvalStmt hhyp hbc heval_body hwt.1 (hwt.2 hinit)
+    llbcSafe_of_symEvalStmt hhyp hbc heval_body hwt.1 hwt.2.1 (hwt.2.2 hinit)
   exact ⟨hsafe_llbc, fun {Ω_pl} hrel => llbcPLBisimilar_of_llbcSafe hrel hsafe_llbc⟩
+
+theorem wf_bindBotVars {Ω : LLBCSharp.State} (hΩ : Ω.WF) (vars : List (LLBCSharp.Var × LLBCSharp.Ty)) :
+    (Ω.bindBotVars vars).WF := by
+  induction vars generalizing Ω with
+  | nil => exact hΩ
+  | cons hd tl ih =>
+    rcases hd with ⟨x, τ⟩
+    exact ih (hΩ.set_bot (.var x) τ)
 
 /-- A parameterless function `fd` (`fd.params = []`) accepts any pure `LLBC` state whose symbolic
     translation matches `fd`'s base initial state without region abstractions. -/
@@ -385,9 +396,21 @@ theorem WellTypedInput.of_params_nil {fd : LLBC.FunDecl} {Ω_llbc : LLBC.State}
       ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) id)
     (habs : (LLBCSharp.toSymbolicState Ω_llbc).abs = []) :
     WellTypedInput fd Ω_llbc := by
-  refine ⟨hisLLBC, fun {absIds A_ext paramVals Ω₀} hinit => ?_⟩
+  have hstate_eq₀ : LLBCSharp.toSymbolicState Ω_llbc =
+      (LLBCSharp.toSymbolicFunDecl fd).initSymState [] [] := by
+    apply LLBCSharp.State.ext
+    · intro id; exact henv id
+    · rw [habs]
+      simp [LLBCSharp.FunDecl.initSymState]
   have hparams_sym : (LLBCSharp.toSymbolicFunDecl fd).params = [] := by
     simp [LLBCSharp.toSymbolicFunDecl, hparams]
+  have hWF : (LLBCSharp.toSymbolicState Ω_llbc).WF := by
+    rw [hstate_eq₀]
+    simp only [LLBCSharp.FunDecl.initSymState, hparams_sym, List.zip_nil_left,
+      LLBCSharp.State.bindVars, LLBCSharp.State.pushAbsList, List.append_nil]
+    exact (wf_bindBotVars LLBCSharp.State.WF.empty (LLBCSharp.toSymbolicFunDecl fd).locals).set_bot
+      (.var (LLBCSharp.toSymbolicFunDecl fd).retVar) (LLBCSharp.toSymbolicFunDecl fd).retTy
+  refine ⟨hisLLBC, hWF, fun {absIds A_ext paramVals Ω₀} hinit => ?_⟩
   have ⟨hlen, hnodup, hext, hvals, hΩ₀⟩ :=
     LLBCSharp.InitSym.eq_of_params_nil hparams_sym hinit
   subst hΩ₀
