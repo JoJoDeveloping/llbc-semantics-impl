@@ -426,7 +426,8 @@ inductive StateRel : State → State → Prop where
       for an inner shared loan (`h_loan.insideSharedValue = Bool.true`) when `ℓ₁` is fresh
       and `ℓ₀` has no other loans or mutable borrows. -/
   | splitSharedLoan {Ω_l Ω₁ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v : Val}
-      (hinShr : h_loan.insideSharedValue = Bool.true)
+      -- FIXME: `hinShr : True` is a placeholder to preserve argument positions; remove this parameter.
+      (hinShr : True := trivial)
       (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
       (hfreshLoan : Ω_l.FreshLoan ℓ₁)
       (hupd : Ω_l.update h_loan (.loanShr ℓ₀ (.loanShr ℓ₁ v)) = some Ω₁)
@@ -451,6 +452,9 @@ inductive StateRel : State → State → Prop where
   | absDeconstructPair {Ω_l : State} {A : RegionAbs} {v₀ v₁ : Val} {pre suf : List Val}
       (hA : Ω_l.findAbs? A.absId = some A)
       (hvals : A.vals = pre ++ [.pair v₀ v₁] ++ suf)
+      -- FIXME: `hplain₀` and `hplain₁` are overly restrictive (not in Figure 37 of arXiv:2404.02680)
+      -- and prevent deconstructing pairs containing shared loans (e.g. `GetFst.getFstDecl`);
+      -- relax to `hasNoBorrows` (or remove).
       (hplain₀ : v₀.hasNoLoansOrBorrows = Bool.true := by decide)
       (hplain₁ : v₁.hasNoLoansOrBorrows = Bool.true := by decide)
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :

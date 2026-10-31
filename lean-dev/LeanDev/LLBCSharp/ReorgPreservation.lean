@@ -8004,7 +8004,7 @@ theorem activateReserved_preserves_freshLoan {ℓ ℓ' : Loan} {Ω Ω' : State}
 
 theorem activateReserved_comm_splitSharedLoan
     {Ω_l Ω₁ Ω_r Ω'_r : State} {h_s : Hole} {ℓ₀ ℓ₁ : Loan} {v_s : Val}
-    (hinShr : h_s.insideSharedValue = Bool.true)
+    (hinShr : True)
     (hlook_s : Ω_l.lookup h_s = some (.loanShr ℓ₀ v_s))
     (hfresh₁ : Ω_l.FreshLoan ℓ₁)
     (hupd_s : Ω_l.update h_s (.loanShr ℓ₀ (.loanShr ℓ₁ v_s)) = some Ω₁)
@@ -8050,13 +8050,21 @@ theorem activateReserved_comm_splitSharedLoan
     · intro hp
       obtain ⟨vh, heq⟩ := Hole.isPrefixOf_iff_append.mp hp
       rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
-      · simp [Hole.append] at heq; subst heq; rw [hnotInShr] at hinShr; cases hinShr
+      · simp only [Hole.append] at heq; subst heq
+        have hw₁ := hw₁_r; simp [State.lookup, hloan] at hw₁; subst hw₁; simp [Val.canEndMutBor] at hvalid
       · rw [heq, State.lookup_append hloan, Val.lookup_prepend] at hw₀_r
         cases δ <;> simp [Val.lookup] at hw₀_r
         have hc := Val.canEndMutBor_of_lookup hvalid hw₀_r; simp [Val.canEndMutBor] at hc
     · intro hp
       obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp
-      rw [Hole.insideSharedValue_append, hinShr, Bool.or_true] at hnotInShr; cases hnotInShr
+      rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+      · have hw₁ := hw₁_r; simp only [Hole.append] at hloan
+        simp [State.lookup, hloan] at hw₁; subst hw₁; simp [Val.canEndMutBor] at hvalid
+      · have hl := hloan
+        rw [State.lookup_append hw₀_r, Val.lookup_prepend] at hl
+        cases δ <;> simp [Val.lookup] at hl
+        rw [Hole.append_prepend, Hole.insideSharedValue_append, Hole.insideSharedValue, ValStep.isShared] at hnotInShr
+        simp at hnotInShr
   have hdisj_loan_step : h_loan.Disjoint (.step h_s .loanShr) := by
     refine ⟨?_, ?_⟩
     · intro hp
@@ -8091,13 +8099,19 @@ theorem activateReserved_comm_splitSharedLoan
     · intro hp
       obtain ⟨vh, heq⟩ := Hole.isPrefixOf_iff_append.mp hp
       rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
-      · simp [Hole.append] at heq; subst heq; rw [h'_notInShr] at hinShr; cases hinShr
+      · simp only [Hole.append] at heq; subst heq; rw [h'_loan_look] at hlook_s; cases hlook_s; exact hne₀ rfl
       · rw [heq, State.lookup_append h'_loan_look, Val.lookup_prepend] at hlook_s
         cases δ <;> simp [Val.lookup] at hlook_s
         have hc := Val.canEndMutBor_of_lookup h'_valid hlook_s; simp [Val.canEndMutBor] at hc
     · intro hp
       obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp
-      rw [Hole.insideSharedValue_append, hinShr, Bool.or_true] at h'_notInShr; cases h'_notInShr
+      rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+      · simp only [Hole.append] at h'_loan_look; rw [h'_loan_look] at hlook_s; cases hlook_s; exact hne₀ rfl
+      · have hl := h'_loan_look
+        rw [State.lookup_append hlook_s, Val.lookup_prepend] at hl
+        cases δ <;> simp [Val.lookup] at hl
+        rw [Hole.append_prepend, Hole.insideSharedValue_append, Hole.insideSharedValue, ValStep.isShared] at h'_notInShr
+        simp at h'_notInShr
   obtain ⟨w_3l, hw_3l⟩ := State.exists_loanShr_after_update hlook_s h'_bor_look h'_upd₁ (hno_br ℓ₀)
   have hw_final : Ω'_l.lookup h_s = some (.loanShr ℓ₀ w_3l) := by
     rw [State.lookup_of_update_disjoint hdisj_l_hs h'_upd₂, hw_3l]

@@ -1463,40 +1463,44 @@ theorem Val.containsLoan_false_of_maxLoan_lt {v : Val} {ℓ₀ : Loan}
     have hne : (ℓ₀ == ℓ) = Bool.false := beq_false_of_ne (Nat.ne_of_gt h.1)
     simp [Val.containsLoan, hne, ih h.2]
 
-private def listValMaxLoan : List Val → Nat
-  | [] => 0
-  | v :: vs => max v.maxLoan (listValMaxLoan vs)
+theorem Val.le_maxLoan_of_containsLoan {v : Val} {ℓ : Loan}
+    (h : v.containsLoan ℓ = Bool.true) :
+    ℓ ≤ v.maxLoan := by
+  cases hle : Nat.decLe ℓ v.maxLoan with
+  | isTrue hle' => exact hle'
+  | isFalse hgt =>
+    have hlt : v.maxLoan < ℓ := Nat.lt_of_not_le hgt
+    rw [Val.containsLoan_false_of_maxLoan_lt hlt] at h
+    contradiction
 
-private theorem maxLoan_le_listValMaxLoan {vs : List Val} {v : Val} (hmem : v ∈ vs) :
-    v.maxLoan ≤ listValMaxLoan vs := by
+/-- Maximum loan identifier occurring anywhere in `Ω` (or `0` if none). -/
+def State.maxLoan (Ω : State) : Nat :=
+  max
+    ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun kv acc => max kv.2.maxLoan acc) 0)
+    (Ω.abs.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxLoan acc') 0) acc) 0)
+
+theorem foldr_val_maxLoan_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
+    v.maxLoan ≤ vs.foldr (fun v acc => max v.maxLoan acc) 0 := by
   induction vs with
-  | nil => nomatch hmem
+  | nil => nomatch hv
   | cons hd tl ih =>
-    rcases List.mem_cons.mp hmem with rfl | htl
+    rcases List.mem_cons.mp hv with rfl | htl
     · exact Nat.le_max_left _ _
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-private def listAbsMaxLoan : List RegionAbs → Nat
-  | [] => 0
-  | A :: As => max (listValMaxLoan A.vals) (listAbsMaxLoan As)
-
-private theorem maxLoan_le_listAbsMaxLoan {As : List RegionAbs} {A : RegionAbs} {v : Val}
+theorem foldr_abs_maxLoan_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
     (hA : A ∈ As) (hv : v ∈ A.vals) :
-    v.maxLoan ≤ listAbsMaxLoan As := by
+    v.maxLoan ≤ As.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxLoan acc') 0) acc) 0 := by
   induction As with
   | nil => nomatch hA
   | cons hd tl ih =>
     rcases List.mem_cons.mp hA with rfl | htl
-    · exact Nat.le_trans (maxLoan_le_listValMaxLoan hv) (Nat.le_max_left _ _)
+    · exact Nat.le_trans (foldr_val_maxLoan_le hv) (Nat.le_max_left _ _)
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-private def listEnvMaxLoan : List (Ident × Val) → Nat
-  | [] => 0
-  | (_, v) :: xs => max v.maxLoan (listEnvMaxLoan xs)
-
-private theorem maxLoan_le_listEnvMaxLoan {xs : List (Ident × Val)} {id : Ident} {v : Val}
+theorem foldr_env_maxLoan_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
     (hmem : (id, v) ∈ xs) :
-    v.maxLoan ≤ listEnvMaxLoan xs := by
+    v.maxLoan ≤ xs.foldr (fun kv acc => max kv.2.maxLoan acc) 0 := by
   induction xs with
   | nil => nomatch hmem
   | cons hd tl ih =>
@@ -1504,25 +1508,29 @@ private theorem maxLoan_le_listEnvMaxLoan {xs : List (Ident × Val)} {id : Ident
     · exact Nat.le_max_left _ _
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
-/-- For any `bound : Nat`, there exists a loan `ℓ > bound` that is fresh in `Ω` (both `env` and `abs`). -/
-theorem State.exists_fresh_loan_gt (Ω : State) (bound : Nat) :
-    ∃ ℓ : Loan, bound < ℓ ∧ Ω.FreshLoan ℓ := by
-  let xs := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
-  let ℓ : Loan := max bound (max (listEnvMaxLoan xs) (listAbsMaxLoan Ω.abs)) + 1
-  refine ⟨ℓ, by omega, ?_⟩
-  rintro (⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩)
-  · have hmem : (id, v) ∈ xs :=
+theorem State.le_maxLoan_of_containsLoan {Ω : State} {ℓ : Loan}
+    (h : Ω.containsLoan ℓ) :
+    ℓ ≤ Ω.maxLoan := by
+  rcases h with ⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩
+  · have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
       (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hlook
-    have hle := maxLoan_le_listEnvMaxLoan hmem
-    have hlt : v.maxLoan < ℓ := by omega
-    rw [Val.containsLoan_false_of_maxLoan_lt hlt] at hcon
-    contradiction
+    exact Nat.le_trans (Val.le_maxLoan_of_containsLoan hcon)
+      (Nat.le_trans (foldr_env_maxLoan_le hmem) (Nat.le_max_left _ _))
   · simp only [RegionAbs.containsLoan, List.any_eq_true] at hcon
     obtain ⟨v, hv, hcon_v⟩ := hcon
-    have hle := maxLoan_le_listAbsMaxLoan hA hv
-    have hlt : v.maxLoan < ℓ := by omega
-    rw [Val.containsLoan_false_of_maxLoan_lt hlt] at hcon_v
-    contradiction
+    exact Nat.le_trans (Val.le_maxLoan_of_containsLoan hcon_v)
+      (Nat.le_trans (foldr_abs_maxLoan_le hA hv) (Nat.le_max_right _ _))
+
+theorem State.freshLoan_of_maxLoan_lt {Ω : State} {ℓ : Loan}
+    (h : Ω.maxLoan < ℓ) :
+    Ω.FreshLoan ℓ := by
+  intro hcon
+  exact Nat.not_lt_of_ge (State.le_maxLoan_of_containsLoan hcon) h
+
+/-- For any `bound : Nat`, there exists a loan `ℓ > bound` that is fresh in `Ω` (both `env` and `abs`). -/
+theorem State.exists_fresh_loan_gt (Ω : State) (bound : Nat) :
+    ∃ ℓ : Loan, bound < ℓ ∧ Ω.FreshLoan ℓ :=
+  ⟨max bound Ω.maxLoan + 1, by omega, State.freshLoan_of_maxLoan_lt (by omega)⟩
 
 /-- Maximum symbolic value ID occurring anywhere in a value `v` (or `0` if none). -/
 def Val.maxSym : Val → Nat
@@ -1614,12 +1622,13 @@ theorem State.exists_fresh_sym_gt (Ω : State) (bound : Nat) :
     ∃ σ : SymId, bound < σ ∧ Ω.FreshSym σ :=
   ⟨max bound Ω.maxSym + 1, by omega, State.freshSym_of_maxSym_lt (by omega)⟩
 
-private def listAbsMaxId : List RegionAbs → Nat
-  | [] => 0
-  | A :: As => max A.absId (listAbsMaxId As)
+/-- Maximum region abstraction ID occurring in `Ω.abs` (or `0` if none). -/
+def State.maxAbsId (Ω : State) : Nat :=
+  Ω.abs.foldr (fun A acc => max A.absId acc) 0
 
-private theorem absId_le_listAbsMaxId {As : List RegionAbs} {A : RegionAbs} (hA : A ∈ As) :
-    A.absId ≤ listAbsMaxId As := by
+theorem foldr_abs_maxAbsId_le {As : List RegionAbs} {A : RegionAbs}
+    (hA : A ∈ As) :
+    A.absId ≤ As.foldr (fun A acc => max A.absId acc) 0 := by
   induction As with
   | nil => nomatch hA
   | cons hd tl ih =>
@@ -1627,14 +1636,22 @@ private theorem absId_le_listAbsMaxId {As : List RegionAbs} {A : RegionAbs} (hA 
     · exact Nat.le_max_left _ _
     · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
 
+theorem State.le_maxAbsId_of_containsAbsId {Ω : State} {absId : AbsId}
+    (h : Ω.containsAbsId absId) :
+    absId ≤ Ω.maxAbsId := by
+  obtain ⟨A, hA, rfl⟩ := h
+  exact foldr_abs_maxAbsId_le hA
+
+theorem State.freshAbsId_of_maxAbsId_lt {Ω : State} {absId : AbsId}
+    (h : Ω.maxAbsId < absId) :
+    Ω.FreshAbsId absId := by
+  intro hcon
+  exact Nat.not_lt_of_ge (State.le_maxAbsId_of_containsAbsId hcon) h
+
 /-- For any `bound : Nat`, there exists a region abstraction ID `absId > bound` that is fresh in `Ω`. -/
 theorem State.exists_fresh_absId_gt (Ω : State) (bound : Nat) :
-    ∃ absId : AbsId, bound < absId ∧ Ω.FreshAbsId absId := by
-  refine ⟨max bound (listAbsMaxId Ω.abs) + 1, by omega, ?_⟩
-  rintro ⟨A, hA, hEq⟩
-  have hle := Nat.le_trans (absId_le_listAbsMaxId hA) (Nat.le_max_right bound (listAbsMaxId Ω.abs))
-  rw [hEq] at hle
-  exact Nat.not_succ_le_self _ hle
+    ∃ absId : AbsId, bound < absId ∧ Ω.FreshAbsId absId :=
+  ⟨max bound Ω.maxAbsId + 1, by omega, State.freshAbsId_of_maxAbsId_lt (by omega)⟩
 
 private def listMaxUnnamed : List (Ident × Val) → Nat
   | [] => 0
@@ -1658,19 +1675,35 @@ private theorem le_listMaxUnnamed {xs : List (Ident × Val)} {u : Unnamed} {v : 
       · nomatch hhd
       · exact ih htl
 
-/-- For any `bound : Nat`, there exists a fresh anonymous variable `u > bound` with `Ω (.unnamed u) = none`. -/
-theorem State.exists_fresh_unnamed_gt (Ω : State) (bound : Nat) :
-    ∃ u : Unnamed, bound < u ∧ Ω (.unnamed u) = none := by
-  let xs := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
-  refine ⟨max bound (listMaxUnnamed xs) + 1, by omega, ?_⟩
-  cases h : Ω (.unnamed (max bound (listMaxUnnamed xs) + 1)) with
+/-- Maximum anonymous variable index occurring in `Ω.env` (or `0` if none). -/
+def State.maxUnnamed (Ω : State) : Nat :=
+  listMaxUnnamed (Iris.Std.FiniteMap.toList (M := StateF) Ω.env)
+
+theorem State.unnamed_eq_none_of_maxUnnamed_lt {Ω : State} {u : Unnamed}
+    (h : Ω.maxUnnamed < u) :
+    Ω (.unnamed u) = none := by
+  cases hget : Ω (.unnamed u) with
   | none => rfl
   | some v =>
-    have hmem : (Ident.unnamed (max bound (listMaxUnnamed xs) + 1), v) ∈ xs :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env)
-        (k := .unnamed (max bound (listMaxUnnamed xs) + 1)) (v := v)).mpr h
-    have hle := Nat.le_trans (le_listMaxUnnamed hmem) (Nat.le_max_right bound (listMaxUnnamed xs))
-    exact False.elim (Nat.not_succ_le_self _ hle)
+    have hmem : (Ident.unnamed u, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := .unnamed u) (v := v)).mpr hget
+    have hle : u ≤ Ω.maxUnnamed := le_listMaxUnnamed hmem
+    exact False.elim (Nat.not_lt_of_ge hle h)
+
+theorem State.le_maxUnnamed_of_isSome {Ω : State} {u : Unnamed}
+    (h : (Ω (.unnamed u)).isSome = Bool.true) :
+    u ≤ Ω.maxUnnamed := by
+  cases hle : Nat.decLe u Ω.maxUnnamed with
+  | isTrue hle' => exact hle'
+  | isFalse hgt =>
+    have hlt : Ω.maxUnnamed < u := Nat.lt_of_not_le hgt
+    rw [Ω.unnamed_eq_none_of_maxUnnamed_lt hlt] at h
+    contradiction
+
+/-- For any `bound : Nat`, there exists a fresh anonymous variable `u > bound` with `Ω (.unnamed u) = none`. -/
+theorem State.exists_fresh_unnamed_gt (Ω : State) (bound : Nat) :
+    ∃ u : Unnamed, bound < u ∧ Ω (.unnamed u) = none :=
+  ⟨max bound Ω.maxUnnamed + 1, by omega, Ω.unnamed_eq_none_of_maxUnnamed_lt (by omega)⟩
 
 /-- There always exists a fresh anonymous variable `u : Unnamed` with `Ω (.unnamed u) = none`. -/
 theorem State.exists_fresh_unnamed (Ω : State) :
@@ -1680,26 +1713,10 @@ theorem State.exists_fresh_unnamed (Ω : State) :
 
 /-- Given two states `Ω₁` and `Ω₂`, there exists a fresh `u : Unnamed` unbound in both. -/
 theorem State.exists_common_fresh_unnamed (Ω₁ Ω₂ : State) :
-    ∃ u : Unnamed, Ω₁ (.unnamed u) = none ∧ Ω₂ (.unnamed u) = none := by
-  let xs₁ := Iris.Std.FiniteMap.toList (M := StateF) Ω₁.env
-  let xs₂ := Iris.Std.FiniteMap.toList (M := StateF) Ω₂.env
-  refine ⟨max (listMaxUnnamed xs₁) (listMaxUnnamed xs₂) + 1, ?_, ?_⟩
-  · cases h₁ : Ω₁ (.unnamed (max (listMaxUnnamed xs₁) (listMaxUnnamed xs₂) + 1)) with
-    | none => rfl
-    | some v =>
-      have hmem : (Ident.unnamed (max (listMaxUnnamed xs₁) (listMaxUnnamed xs₂) + 1), v) ∈ xs₁ :=
-        (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω₁.env)
-          (k := .unnamed (max (listMaxUnnamed xs₁) (listMaxUnnamed xs₂) + 1)) (v := v)).mpr h₁
-      have hle := Nat.le_trans (le_listMaxUnnamed hmem) (Nat.le_max_left (listMaxUnnamed xs₁) (listMaxUnnamed xs₂))
-      exact False.elim (Nat.not_succ_le_self _ hle)
-  · cases h₂ : Ω₂ (.unnamed (max (listMaxUnnamed xs₁) (listMaxUnnamed xs₂) + 1)) with
-    | none => rfl
-    | some v =>
-      have hmem : (Ident.unnamed (max (listMaxUnnamed xs₁) (listMaxUnnamed xs₂) + 1), v) ∈ xs₂ :=
-        (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω₂.env)
-          (k := .unnamed (max (listMaxUnnamed xs₁) (listMaxUnnamed xs₂) + 1)) (v := v)).mpr h₂
-      have hle := Nat.le_trans (le_listMaxUnnamed hmem) (Nat.le_max_right (listMaxUnnamed xs₁) (listMaxUnnamed xs₂))
-      exact False.elim (Nat.not_succ_le_self _ hle)
+    ∃ u : Unnamed, Ω₁ (.unnamed u) = none ∧ Ω₂ (.unnamed u) = none :=
+  ⟨max Ω₁.maxUnnamed Ω₂.maxUnnamed + 1,
+    Ω₁.unnamed_eq_none_of_maxUnnamed_lt (by omega),
+    Ω₂.unnamed_eq_none_of_maxUnnamed_lt (by omega)⟩
 
 /-! ## `StateRel` Variable Domain Invariants -/
 
@@ -2567,20 +2584,6 @@ theorem RewriteBorrowShrRes.renameVarToUnnamed {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω�
     have hupd' := State.update_renameVarToUnnamed (x := x) hnone₁ hroot hupd
     exact .stepRes ih hlook' hupd' ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_a).mpr huniq)
 
-/-- Maximum anonymous variable index occurring in `Ω.env` (or `0` if none). -/
-def State.maxUnnamed (Ω : State) : Nat :=
-  listMaxUnnamed (Iris.Std.FiniteMap.toList (M := StateF) Ω.env)
-
-theorem State.unnamed_eq_none_of_maxUnnamed_lt {Ω : State} {u : Unnamed}
-    (h : Ω.maxUnnamed < u) :
-    Ω (.unnamed u) = none := by
-  cases hget : Ω (.unnamed u) with
-  | none => rfl
-  | some v =>
-    have hmem : (Ident.unnamed u, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := .unnamed u) (v := v)).mpr hget
-    have hle : u ≤ Ω.maxUnnamed := le_listMaxUnnamed hmem
-    exact False.elim (Nat.not_lt_of_ge hle h)
 
 /-- Any `StateRel Ω_a Ω_b` derivation remains valid under `State.renameVarToUnnamed x u`
     for all sufficiently large anonymous variable indices `u > bound`. -/
@@ -2793,7 +2796,7 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
     have hupd' := State.update_renameVarToUnnamed (x := x) hnone hroot hupd
     have hnone₁ : Ω₁ (.unnamed u) = none :=
       (State.update_eq_none_iff hlook hupd (.unnamed u)).mpr hnone
-    refine StateRel.splitSharedLoan (by simp [hinShr]) hlook' hfreshLoan.renameVarToUnnamed
+    refine StateRel.splitSharedLoan trivial hlook' hfreshLoan.renameVarToUnnamed
       hupd' hnoInner ?_ (hrew.renameVarToUnnamed x hnone₁)
       ((Hole.uniqueAbsIn_renameVarToUnnamed x u h_loan Ω_l).mpr huniq)
     intro Ω_c' hupd_c'

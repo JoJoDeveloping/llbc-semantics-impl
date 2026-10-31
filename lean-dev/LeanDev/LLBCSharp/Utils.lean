@@ -574,6 +574,15 @@ def fBorShrRes (ℓ : Loan) : Val → Nat
   | .borrowShr ℓ' | .borrowRes ℓ' => if ℓ == ℓ' then 1 else 0
   | _ => 0
 
+def fLoanAny (ℓ : Loan) : Val → Nat
+  | .loanShr ℓ' _ | .loanMut ℓ' _ | .borrowShr ℓ' | .borrowRes ℓ' | .borrowMut ℓ' _ =>
+    if ℓ == ℓ' then 1 else 0
+  | _ => 0
+
+def fSym (σ : SymId) : Val → Nat
+  | .sym σ' _ => if σ == σ' then 1 else 0
+  | _ => 0
+
 theorem Val.treeSum_borMut_eq (ℓ : Loan) (u : Val) :
     u.treeSum (fBorMut ℓ) = u.countBorrowMut ℓ := by
   induction u <;> simp_all [Val.treeSum, fBorMut, Val.countBorrowMut]
@@ -621,9 +630,88 @@ theorem Val.containsBorrowShrRes_iff_treeSum_pos (ℓ : Loan) (u : Val) :
     simp only [Val.containsBorrowShrRes, Val.treeSum, Bool.or_eq_true, ih₀, ih₁]
     omega
 
+theorem Val.containsLoan_iff_treeSum_fLoanAny (v : Val) (ℓ : Loan) :
+    v.containsLoan ℓ = Bool.true ↔ 1 ≤ v.treeSum (fLoanAny ℓ) := by
+  induction v with
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.containsLoan, Bool.or_eq_true, Val.treeSum, ih₀, ih₁]
+    omega
+  | left v₀ _ ih =>
+    simpa [Val.containsLoan, Val.treeSum, fLoanAny] using ih
+  | right v₀ _ ih =>
+    simpa [Val.containsLoan, Val.treeSum, fLoanAny] using ih
+  | borrowMut ℓ' v₀ ih =>
+    simp only [Val.containsLoan, Bool.or_eq_true, Val.treeSum, fLoanAny, ih]
+    cases h : (ℓ == ℓ')
+    · simp
+    · simp only [↓reduceIte, true_or, true_iff]; omega
+  | loanShr ℓ' v₀ ih =>
+    simp only [Val.containsLoan, Bool.or_eq_true, Val.treeSum, fLoanAny, ih]
+    cases h : (ℓ == ℓ')
+    · simp
+    · simp only [↓reduceIte, true_or, true_iff]; omega
+  | borrowShr ℓ' =>
+    simp only [Val.containsLoan, Val.treeSum, fLoanAny]
+    cases (ℓ == ℓ') <;> simp
+  | borrowRes ℓ' =>
+    simp only [Val.containsLoan, Val.treeSum, fLoanAny]
+    cases (ℓ == ℓ') <;> simp
+  | loanMut ℓ' _ =>
+    simp only [Val.containsLoan, Val.treeSum, fLoanAny]
+    cases (ℓ == ℓ') <;> simp
+  | lit _ | bot | sym _ _ | ignored _ =>
+    simp [Val.containsLoan, Val.treeSum, fLoanAny]
+
+theorem Val.containsSym_iff_treeSum_fSym (v : Val) (σ : SymId) :
+    v.containsSym σ = Bool.true ↔ 1 ≤ v.treeSum (fSym σ) := by
+  induction v with
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.containsSym, Bool.or_eq_true, Val.treeSum, ih₀, ih₁]
+    omega
+  | left v₀ _ ih | right v₀ _ ih | borrowMut _ v₀ ih | loanShr _ v₀ ih =>
+    simpa [Val.containsSym, Val.treeSum, fSym] using ih
+  | sym σ' _ =>
+    simp only [Val.containsSym, Val.treeSum, fSym]
+    cases (σ == σ') <;> simp
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+    simp [Val.containsSym, Val.treeSum, fSym]
+
 def State.AnyValTree (f : Val → Nat) (Ω : State) : Prop :=
   (∃ id u, Ω id = some u ∧ 1 ≤ u.treeSum f) ∨
   (∃ A ∈ Ω.abs, ∃ u ∈ A.vals, 1 ≤ u.treeSum f)
+
+theorem State.containsBorrowShrRes_iff_anyValTree (Ω : State) (ℓ : Loan) :
+    Ω.containsBorrowShrRes ℓ ↔ Ω.AnyValTree (fBorShrRes ℓ) := by
+  simp only [State.containsBorrowShrRes, State.AnyValTree, RegionAbs.containsBorrowShrRes, List.any_eq_true]
+  constructor
+  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
+    · exact Or.inl ⟨id, u, hid, (Val.containsBorrowShrRes_iff_treeSum_pos ℓ u).mp hu⟩
+    · exact Or.inr ⟨A, hA, u, hu, (Val.containsBorrowShrRes_iff_treeSum_pos ℓ u).mp hc⟩
+  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
+    · exact Or.inl ⟨id, u, hid, (Val.containsBorrowShrRes_iff_treeSum_pos ℓ u).mpr hu⟩
+    · exact Or.inr ⟨A, hA, u, hu, (Val.containsBorrowShrRes_iff_treeSum_pos ℓ u).mpr hc⟩
+
+theorem State.containsLoan_iff_anyValTree (Ω : State) (ℓ : Loan) :
+    Ω.containsLoan ℓ ↔ Ω.AnyValTree (fLoanAny ℓ) := by
+  simp only [State.containsLoan, State.AnyValTree, RegionAbs.containsLoan, List.any_eq_true]
+  constructor
+  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
+    · exact Or.inl ⟨id, u, hid, (Val.containsLoan_iff_treeSum_fLoanAny u ℓ).mp hu⟩
+    · exact Or.inr ⟨A, hA, u, hu, (Val.containsLoan_iff_treeSum_fLoanAny u ℓ).mp hc⟩
+  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
+    · exact Or.inl ⟨id, u, hid, (Val.containsLoan_iff_treeSum_fLoanAny u ℓ).mpr hu⟩
+    · exact Or.inr ⟨A, hA, u, hu, (Val.containsLoan_iff_treeSum_fLoanAny u ℓ).mpr hc⟩
+
+theorem State.containsSym_iff_anyValTree (Ω : State) (σ : SymId) :
+    Ω.containsSym σ ↔ Ω.AnyValTree (fSym σ) := by
+  simp only [State.containsSym, State.AnyValTree, RegionAbs.containsSym, List.any_eq_true]
+  constructor
+  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
+    · exact Or.inl ⟨id, u, hid, (Val.containsSym_iff_treeSum_fSym u σ).mp hu⟩
+    · exact Or.inr ⟨A, hA, u, hu, (Val.containsSym_iff_treeSum_fSym u σ).mp hc⟩
+  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
+    · exact Or.inl ⟨id, u, hid, (Val.containsSym_iff_treeSum_fSym u σ).mpr hu⟩
+    · exact Or.inr ⟨A, hA, u, hu, (Val.containsSym_iff_treeSum_fSym u σ).mpr hc⟩
 
 theorem State.containsLoanShr_iff_anyValTree (Ω : State) (ℓ : Loan) :
     Ω.containsLoanShr ℓ ↔ Ω.AnyValTree (fLoanShr ℓ) := by

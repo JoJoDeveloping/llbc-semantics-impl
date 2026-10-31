@@ -1531,7 +1531,7 @@ theorem StateRel.applySubst {sub : IdSubst} (hinj : sub.Injective)
       exact ⟨State.not_containsLoanShr_applySubst hinj h₁,
         State.not_containsLoanMut_applySubst hinj h₂,
         State.not_containsBorrowMut_applySubst hinj h₃⟩
-    exact StateRel.splitSharedLoan (by simpa using hinShr) hlook'
+    exact StateRel.splitSharedLoan trivial hlook'
       (hfreshLoan.applySubst hinj) hupd' hnoInner' hnoOuter' (hrew.applySubst hinj)
       ((Hole.uniqueAbsIn_applySubst hinj h_loan Ω_l).mpr huniq)
   | @absClearValue Ω_l A v pre suf hA hplain hvals huniq =>
@@ -3988,105 +3988,6 @@ theorem State.hasAbsIdB_eq_false_iff (Ω : State) (absId : AbsId) :
 def State.hasUnnamedB (Ω : State) (u : Unnamed) : Bool :=
   (Ω (.unnamed u)).isSome
 
-theorem Val.le_maxLoan_of_containsLoan {v : Val} {ℓ : Loan}
-    (h : v.containsLoan ℓ = Bool.true) :
-    ℓ ≤ v.maxLoan := by
-  cases hle : Nat.decLe ℓ v.maxLoan with
-  | isTrue hle' => exact hle'
-  | isFalse hgt =>
-    have hlt : v.maxLoan < ℓ := Nat.lt_of_not_le hgt
-    rw [Val.containsLoan_false_of_maxLoan_lt hlt] at h
-    contradiction
-
-/-- Maximum loan identifier occurring anywhere in `Ω` (or `0` if none). -/
-def State.maxLoan (Ω : State) : Nat :=
-  max
-    ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun kv acc => max kv.2.maxLoan acc) 0)
-    (Ω.abs.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxLoan acc') 0) acc) 0)
-
-theorem foldr_val_maxLoan_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
-    v.maxLoan ≤ vs.foldr (fun v acc => max v.maxLoan acc) 0 := by
-  induction vs with
-  | nil => nomatch hv
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hv with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem foldr_abs_maxLoan_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
-    (hA : A ∈ As) (hv : v ∈ A.vals) :
-    v.maxLoan ≤ As.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxLoan acc') 0) acc) 0 := by
-  induction As with
-  | nil => nomatch hA
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hA with rfl | htl
-    · exact Nat.le_trans (foldr_val_maxLoan_le hv) (Nat.le_max_left _ _)
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem foldr_env_maxLoan_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
-    (hmem : (id, v) ∈ xs) :
-    v.maxLoan ≤ xs.foldr (fun kv acc => max kv.2.maxLoan acc) 0 := by
-  induction xs with
-  | nil => nomatch hmem
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hmem with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem State.le_maxLoan_of_containsLoan {Ω : State} {ℓ : Loan}
-    (h : Ω.containsLoan ℓ) :
-    ℓ ≤ Ω.maxLoan := by
-  rcases h with ⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩
-  · have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hlook
-    exact Nat.le_trans (Val.le_maxLoan_of_containsLoan hcon)
-      (Nat.le_trans (foldr_env_maxLoan_le hmem) (Nat.le_max_left _ _))
-  · simp only [RegionAbs.containsLoan, List.any_eq_true] at hcon
-    obtain ⟨v, hv, hcon_v⟩ := hcon
-    exact Nat.le_trans (Val.le_maxLoan_of_containsLoan hcon_v)
-      (Nat.le_trans (foldr_abs_maxLoan_le hA hv) (Nat.le_max_right _ _))
-
-theorem State.freshLoan_of_maxLoan_lt {Ω : State} {ℓ : Loan}
-    (h : Ω.maxLoan < ℓ) :
-    Ω.FreshLoan ℓ := by
-  intro hcon
-  exact Nat.not_lt_of_ge (State.le_maxLoan_of_containsLoan hcon) h
-
-/-- Maximum region abstraction ID occurring in `Ω.abs` (or `0` if none). -/
-def State.maxAbsId (Ω : State) : Nat :=
-  Ω.abs.foldr (fun A acc => max A.absId acc) 0
-
-theorem foldr_abs_maxAbsId_le {As : List RegionAbs} {A : RegionAbs}
-    (hA : A ∈ As) :
-    A.absId ≤ As.foldr (fun A acc => max A.absId acc) 0 := by
-  induction As with
-  | nil => nomatch hA
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hA with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem State.le_maxAbsId_of_containsAbsId {Ω : State} {absId : AbsId}
-    (h : Ω.containsAbsId absId) :
-    absId ≤ Ω.maxAbsId := by
-  obtain ⟨A, hA, rfl⟩ := h
-  exact foldr_abs_maxAbsId_le hA
-
-theorem State.freshAbsId_of_maxAbsId_lt {Ω : State} {absId : AbsId}
-    (h : Ω.maxAbsId < absId) :
-    Ω.FreshAbsId absId := by
-  intro hcon
-  exact Nat.not_lt_of_ge (State.le_maxAbsId_of_containsAbsId hcon) h
-
-theorem State.le_maxUnnamed_of_isSome {Ω : State} {u : Unnamed}
-    (h : (Ω (.unnamed u)).isSome = Bool.true) :
-    u ≤ Ω.maxUnnamed := by
-  cases hle : Nat.decLe u Ω.maxUnnamed with
-  | isTrue hle' => exact hle'
-  | isFalse hgt =>
-    have hlt : Ω.maxUnnamed < u := Nat.lt_of_not_le hgt
-    rw [Ω.unnamed_eq_none_of_maxUnnamed_lt hlt] at h
-    contradiction
 
 /-- Generic injective shift that fixes `x` when `keep x = true` and shifts `x` by `+ B` otherwise. -/
 def shiftDisjoint (keep : Nat → Bool) (B : Nat) (x : Nat) : Nat :=
@@ -5131,7 +5032,7 @@ theorem StateRel.frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f : State}
         State.not_containsBorrowMut_union
           (State.not_containsBorrowMut_of_freshLoan (havoid.freshLoan ℓ₀))
           (State.not_containsBorrowMut_applySubst hinj h₃)⟩
-    exact StateRel.splitSharedLoan (by simp [hinShr]) hlook_u hfreshLoan_u hupd_u
+    exact StateRel.splitSharedLoan trivial hlook_u hfreshLoan_u hupd_u
       hnoInner_u hnoOuter_u hrew_u (Hole.uniqueAbsIn_frame_applySubst_of_avoids havoid huniq)
   | @absClearValue Ω_a A v pre suf hA hplain hvals huniq =>
     have hA_sub : (Ω_a.applySubst sub).findAbs? (sub.absId A.absId) = some (A.applySubst sub) := by
