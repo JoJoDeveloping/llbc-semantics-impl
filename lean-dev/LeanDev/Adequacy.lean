@@ -3,7 +3,7 @@
 
   This module defines and proves the adequacy of the `LLBC` semantics with respect to the
   low-level pointer language `PL`, decomposed into modular, reusable components:
-  1. Abstract transition-system definitions: `Safe`, `ForwardSim`, `BackwardSim`, and `Bisimilar`;
+  1. Abstract transition-system definitions: `Safe`, `Simulation`, and `Bisimilar`;
   2. Concrete state and step-result relations between `LLBC` and `PL`: `PLLLBCRel` and `PLLLBCStepResultRel`;
   3. Concrete `LLBC` and `PL` safety and bisimilarity: `LLBCSafe`, `PLSafe`, and `LLBCPLBisimilar`;
   4. Function- and program-level safety: `FunSafe`, `ProgSafe`, and `ProgAdequate`.
@@ -25,23 +25,14 @@ def Safe {State Stmt Result : Type}
     (Ω : State) (s : Stmt) : Prop :=
   ∀ n : Nat, ∃ res : Result, step n Ω s res
 
-/-- Step-indexed forward simulation from `(step₁, Ω₁, s₁)` to `(step₂, Ω₂, s₂)`:
+/-- Step-indexed simulation from `(step₁, Ω₁, s₁)` to `(step₂, Ω₂, s₂)`:
     every execution in `step₁` is matched by an execution in `step₂` with a related result. -/
-def ForwardSim {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
+def Simulation {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
     (step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop)
     (step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop)
     (resRel : Result₁ → Result₂ → Prop)
     (Ω₁ : State₁) (s₁ : Stmt₁) (Ω₂ : State₂) (s₂ : Stmt₂) : Prop :=
   ∀ n res₁, step₁ n Ω₁ s₁ res₁ → ∃ res₂, step₂ n Ω₂ s₂ res₂ ∧ resRel res₁ res₂
-
-/-- Step-indexed backward simulation from `(step₂, Ω₂, s₂)` to `(step₁, Ω₁, s₁)`:
-    every execution in `step₂` is matched by an execution in `step₁` with a related result. -/
-def BackwardSim {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
-    (step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop)
-    (step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop)
-    (resRel : Result₁ → Result₂ → Prop)
-    (Ω₁ : State₁) (s₁ : Stmt₁) (Ω₂ : State₂) (s₂ : Stmt₂) : Prop :=
-  ∀ n res₂, step₂ n Ω₂ s₂ res₂ → ∃ res₁, step₁ n Ω₁ s₁ res₁ ∧ resRel res₁ res₂
 
 /-- Two configurations `(Ω₁, s₁)` and `(Ω₂, s₂)` are **bisimilar** across transition systems
     `step₁` and `step₂` if each simulates the other in both directions. -/
@@ -50,54 +41,60 @@ def Bisimilar {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
     (step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop)
     (resRel : Result₁ → Result₂ → Prop)
     (Ω₁ : State₁) (s₁ : Stmt₁) (Ω₂ : State₂) (s₂ : Stmt₂) : Prop :=
-  ForwardSim step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂ ∧
-  BackwardSim step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂
+  Simulation step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂ ∧
+  Simulation step₂ step₁ (fun r₂ r₁ => resRel r₁ r₂) Ω₂ s₂ Ω₁ s₁
 
-/-- Safety is preserved by forward simulation: if `(Ω₁, s₁)` is safe in `step₁` and forward-simulates
+/-- Safety is preserved by simulation: if `(Ω₁, s₁)` is safe in `step₁` and simulates
     to `(Ω₂, s₂)` in `step₂`, then `(Ω₂, s₂)` is also safe in `step₂`. -/
-theorem Safe.of_forwardSim {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
+theorem Safe.of_simulation {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
     {step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop}
     {step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop}
     {resRel : Result₁ → Result₂ → Prop}
     {Ω₁ : State₁} {s₁ : Stmt₁} {Ω₂ : State₂} {s₂ : Stmt₂}
-    (hfwd : ForwardSim step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂)
+    (hsim : Simulation step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂)
     (hsafe : Safe step₁ Ω₁ s₁) :
     Safe step₂ Ω₂ s₂ := by
   intro n
   obtain ⟨res₁, hstep₁⟩ := hsafe n
-  obtain ⟨res₂, hstep₂, _⟩ := hfwd n res₁ hstep₁
+  obtain ⟨res₂, hstep₂, _⟩ := hsim n res₁ hstep₁
   exact ⟨res₂, hstep₂⟩
 
-/-- Forward-to-backward simulation lemma (CompCert / Section 4):
-    if `(Ω₁, s₁)` is safe in `step₁`, forward-simulates to `(Ω₂, s₂)` in `step₂`, and `step₂` is
-    deterministic, then `(step₂, Ω₂, s₂)` backward-simulates to `(step₁, Ω₁, s₁)`. -/
-theorem BackwardSim.of_forwardSim_of_safe_of_det {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
+/-- Backward simulation from forward simulation (CompCert / Section 4):
+    if `(Ω₁, s₁)` is safe in `step₁`, simulates to `(Ω₂, s₂)` in `step₂`, and `step₂` is
+    deterministic, then `(step₂, Ω₂, s₂)` simulates back to `(step₁, Ω₁, s₁)`. -/
+theorem Simulation.symm_of_safe_of_det {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
     {step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop}
     {step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop}
     {resRel : Result₁ → Result₂ → Prop}
     {Ω₁ : State₁} {s₁ : Stmt₁} {Ω₂ : State₂} {s₂ : Stmt₂}
-    (hfwd : ForwardSim step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂)
+    (hsim : Simulation step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂)
     (hsafe : Safe step₁ Ω₁ s₁)
     (hdet₂ : ∀ n r₁ r₂, step₂ n Ω₂ s₂ r₁ → step₂ n Ω₂ s₂ r₂ → r₁ = r₂) :
-    BackwardSim step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂ := by
+    Simulation step₂ step₁ (fun r₂ r₁ => resRel r₁ r₂) Ω₂ s₂ Ω₁ s₁ := by
   intro n res₂ hstep₂
   obtain ⟨res₁, hstep₁⟩ := hsafe n
-  obtain ⟨res₂', hstep₂', hrel⟩ := hfwd n res₁ hstep₁
+  obtain ⟨res₂', hstep₂', hrel⟩ := hsim n res₁ hstep₁
   have heq := hdet₂ n res₂ res₂' hstep₂ hstep₂'
   subst heq
   exact ⟨res₁, hstep₁, hrel⟩
 
-/-- Bisimilarity follows from forward simulation, source safety, and target determinism. -/
-theorem Bisimilar.of_forwardSim_of_safe_of_det {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
+/-- Bisimilarity follows from simulation, source safety, and target determinism. -/
+theorem Bisimilar.of_simulation_of_safe_of_det {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
     {step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop}
     {step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop}
     {resRel : Result₁ → Result₂ → Prop}
     {Ω₁ : State₁} {s₁ : Stmt₁} {Ω₂ : State₂} {s₂ : Stmt₂}
-    (hfwd : ForwardSim step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂)
+    (hsim : Simulation step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂)
     (hsafe : Safe step₁ Ω₁ s₁)
     (hdet₂ : ∀ n r₁ r₂, step₂ n Ω₂ s₂ r₁ → step₂ n Ω₂ s₂ r₂ → r₁ = r₂) :
     Bisimilar step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂ :=
-  ⟨hfwd, BackwardSim.of_forwardSim_of_safe_of_det hfwd hsafe hdet₂⟩
+  ⟨hsim, Simulation.symm_of_safe_of_det hsim hsafe hdet₂⟩
+
+/-- Backward compatibility alias for `Safe.of_simulation`. -/
+abbrev Safe.of_forwardSim := @Safe.of_simulation
+
+/-- Backward compatibility alias for `Bisimilar.of_simulation_of_safe_of_det`. -/
+abbrev Bisimilar.of_forwardSim_of_safe_of_det := @Bisimilar.of_simulation_of_safe_of_det
 
 /-! ## 2. Composed `PL ↔ LLBC` State and Step-Result Relations -/
 
@@ -150,16 +147,19 @@ theorem stepEvalStmt_llbc_to_pl
     | @done _ Ω'_pl _ hPL' =>
       exact .done r ⟨hdone_r r Ω'_llbc rfl, Ω'_hlpl, hdone_l r Ω'_hlpl rfl, hPL', hStateRel'⟩
 
-/-- Statement evaluation in `LLBC` forward-simulates to `PL` as an instance of `ForwardSim`. -/
-theorem forwardSim_llbc_to_pl
+/-- Statement evaluation in `LLBC` simulates to `PL` as an instance of `Simulation`. -/
+theorem simulation_llbc_to_pl
     {prog : LLBC.Prog} {Ω_pl : PL.State} {Ω_llbc : LLBC.State} {s : LLBC.Stmt}
     (hrel : PLLLBCRel Ω_pl Ω_llbc) :
-    ForwardSim
+    Simulation
       (LLBC.StepEvalStmt .llbc prog)
       (PL.StepEvalStmt (PL.compileLLBCToPLProg prog))
       (fun res_llbc res_pl => PLLLBCStepResultRel res_pl res_llbc)
       Ω_llbc s Ω_pl (PL.compileLLBCToPLStmt s) :=
   fun _ _ heval => stepEvalStmt_llbc_to_pl hrel heval
+
+/-- Backward compatibility alias for `simulation_llbc_to_pl`. -/
+abbrev forwardSim_llbc_to_pl := @simulation_llbc_to_pl
 
 /-- Step-indexed backward simulation from `PL` to `LLBC` across `PLLLBCRel`:
     whenever `s` evaluates in `LLBC` to `res_llbc`, any `PL` evaluation of the compiled
@@ -255,7 +255,7 @@ theorem plSafe_of_llbcSafe
     (hrel : PLLLBCRel Ω_pl Ω_llbc)
     (hsafe : LLBCSafe prog Ω_llbc s) :
     PLSafe (PL.compileLLBCToPLProg prog) Ω_pl (PL.compileLLBCToPLStmt s) :=
-  Safe.of_forwardSim (forwardSim_llbc_to_pl hrel) hsafe
+  Safe.of_simulation (simulation_llbc_to_pl hrel) hsafe
 
 /-- `LLBC` and `PL` executions are bisimilar whenever the `LLBC` execution is safe. -/
 theorem llbcPLBisimilar_of_llbcSafe
@@ -263,8 +263,8 @@ theorem llbcPLBisimilar_of_llbcSafe
     (hrel : PLLLBCRel Ω_pl Ω_llbc)
     (hsafe : LLBCSafe prog Ω_llbc s) :
     LLBCPLBisimilar prog Ω_llbc Ω_pl s :=
-  Bisimilar.of_forwardSim_of_safe_of_det
-    (forwardSim_llbc_to_pl hrel)
+  Bisimilar.of_simulation_of_safe_of_det
+    (simulation_llbc_to_pl hrel)
     hsafe
     (fun _ _ _ h₁ h₂ => PL.StepEvalStmt.deterministic h₁ h₂)
 
@@ -379,13 +379,35 @@ theorem funSafe_of_borrowChecks
     llbcSafe_of_symEvalStmt hhyp hbc heval_body hwt.1 hwt.2.1 (hwt.2.2 hinit)
   exact ⟨hsafe_llbc, fun {Ω_pl} hrel => llbcPLBisimilar_of_llbcSafe hrel hsafe_llbc⟩
 
-theorem wf_bindBotVars {Ω : LLBCSharp.State} (hΩ : Ω.WF) (vars : List (LLBCSharp.Var × LLBCSharp.Ty)) :
+theorem bindBotVars_get_eq {Ω : LLBCSharp.State}
+    {vars : List (LLBCSharp.Var × LLBCSharp.Ty)} {id : LLBCSharp.Ident} {w : LLBCSharp.Val}
+    (h : (Ω.bindBotVars vars) id = some w) :
+    (∃ τ, w = .bot τ) ∨ Ω id = some w := by
+  induction vars generalizing Ω with
+  | nil => exact Or.inr h
+  | cons hd tl ih =>
+    rcases hd with ⟨x, τ⟩
+    rcases ih h with hbot | hget
+    · exact Or.inl hbot
+    · by_cases heq : id = .var x
+      · subst heq; rw [LLBCSharp.State.set_self] at hget; cases hget; exact Or.inl ⟨τ, rfl⟩
+      · rw [LLBCSharp.State.set_ne _ _ heq] at hget; exact Or.inr hget
+
+theorem wf_bindBotVars {Ω : LLBCSharp.State} (hΩ : Ω.WF)
+    (vars : List (LLBCSharp.Var × LLBCSharp.Ty))
+    (hnoLoans : ∀ x τ w, (x, τ) ∈ vars → Ω (.var x) = some w →
+      ∀ ℓ, w.containsLoanShr ℓ = Bool.false ∧ w.containsLoanMut ℓ = Bool.false) :
     (Ω.bindBotVars vars).WF := by
   induction vars generalizing Ω with
   | nil => exact hΩ
   | cons hd tl ih =>
     rcases hd with ⟨x, τ⟩
-    exact ih (hΩ.set_bot (.var x) τ)
+    refine ih (hΩ.set_bot (.var x) τ (fun w hw => hnoLoans x τ w List.mem_cons_self hw)) ?_
+    intro x' τ' w hmem hw ℓ
+    by_cases heq : (.var x' : LLBCSharp.Ident) = .var x
+    · rw [heq, LLBCSharp.State.set_self] at hw; cases hw; exact ⟨rfl, rfl⟩
+    · rw [LLBCSharp.State.set_ne _ _ heq] at hw
+      exact hnoLoans x' τ' w (List.mem_cons_of_mem _ hmem) hw ℓ
 
 /-- A parameterless function `fd` (`fd.params = []`) accepts any pure `LLBC` state whose symbolic
     translation matches `fd`'s base initial state without region abstractions. -/
@@ -408,8 +430,13 @@ theorem WellTypedInput.of_params_nil {fd : LLBC.FunDecl} {Ω_llbc : LLBC.State}
     rw [hstate_eq₀]
     simp only [LLBCSharp.FunDecl.initSymState, hparams_sym, List.zip_nil_left,
       LLBCSharp.State.bindVars, LLBCSharp.State.pushAbsList, List.append_nil]
-    exact (wf_bindBotVars LLBCSharp.State.WF.empty (LLBCSharp.toSymbolicFunDecl fd).locals).set_bot
-      (.var (LLBCSharp.toSymbolicFunDecl fd).retVar) (LLBCSharp.toSymbolicFunDecl fd).retTy
+    refine (wf_bindBotVars LLBCSharp.State.WF.empty (LLBCSharp.toSymbolicFunDecl fd).locals
+      (fun _ _ _ _ hw => by rw [LLBCSharp.State.empty_apply] at hw; cases hw)).set_bot
+      (.var (LLBCSharp.toSymbolicFunDecl fd).retVar) (LLBCSharp.toSymbolicFunDecl fd).retTy ?_
+    intro w hw ℓ
+    rcases bindBotVars_get_eq hw with ⟨_, rfl⟩ | hemp
+    · exact ⟨rfl, rfl⟩
+    · rw [LLBCSharp.State.empty_apply] at hemp; cases hemp
   refine ⟨hisLLBC, hWF, fun {absIds A_ext paramVals Ω₀} hinit => ?_⟩
   have ⟨hlen, hnodup, hext, hvals, hΩ₀⟩ :=
     LLBCSharp.InitSym.eq_of_params_nil hparams_sym hinit

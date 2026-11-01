@@ -566,6 +566,64 @@ def isPlainVal : Val → Bool
   | .pair v₀ v₁ => v₀.isPlainVal && v₁.isPlainVal
   | .bot _ | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ | .ignored _ => Bool.false
 
+theorem isEnvVal_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
+    v.isEnvVal = Bool.true := by
+  induction v <;> simp_all [isPlainVal, isEnvVal]
+
+/-- Whether `v` is either an `.ignored τ` placeholder or a plain value (`v.isPlainVal`),
+    used in `ReleaseAbsVals.mutBorrow` (`Reorg-End-Abstraction`, Figure 36). -/
+def isPlainOrIgnored : Val → Bool
+  | .ignored _ => Bool.true
+  | v => v.isPlainVal
+
+theorem hasNoLoansOrBorrows_of_isPlainOrIgnored {v : Val}
+    (h : v.isPlainOrIgnored = Bool.true) : v.hasNoLoansOrBorrows = Bool.true := by
+  have hp : ∀ u : Val, u.isPlainVal = Bool.true → u.hasNoLoansOrBorrows = Bool.true := by
+    intro u hu; induction u <;> simp_all [isPlainVal, hasNoLoansOrBorrows]
+  cases v with
+  | ignored _ => rfl
+  | _ => exact hp _ h
+
+theorem isPlainVal_of_isPlainOrIgnored_of_isEnvVal {v : Val}
+    (h : v.isPlainOrIgnored = Bool.true) (henv : v.isEnvVal = Bool.true) :
+    v.isPlainVal = Bool.true := by
+  cases v with
+  | ignored _ => simp [isEnvVal] at henv
+  | _ => exact h
+
+/-- Extract the outermost shared loan identifier, if `v` is a `.loanShr`. -/
+def outerLoanShr? : Val → Option Loan
+  | .loanShr ℓ _ => some ℓ
+  | _ => none
+
+/-- Whether `v` contains no directly stacked shared loans `loan^s ℓ₁ (loan^s ℓ₂ w)`.
+    Nested loans separated by constructors (e.g. `loan^s ℓ₁ (pair (loan^s ℓ₂ w) …)`) are permitted. -/
+def noStackedLoanShr : Val → Bool
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => Bool.true
+  | .left v _ | .right v _ | .borrowMut _ v => v.noStackedLoanShr
+  | .pair v₀ v₁ => v₀.noStackedLoanShr && v₁.noStackedLoanShr
+  | .loanShr _ v => v.outerLoanShr?.isNone && v.noStackedLoanShr
+
+theorem outerLoanShr?_eq_none_iff {v : Val} :
+    v.outerLoanShr? = none ↔ ∀ ℓ w, v ≠ .loanShr ℓ w := by
+  cases v <;> simp [outerLoanShr?]
+
+theorem outerLoanShr?_isNone_iff {v : Val} :
+    v.outerLoanShr?.isNone = Bool.true ↔ ∀ ℓ w, v ≠ .loanShr ℓ w := by
+  cases v <;> simp [outerLoanShr?]
+
+theorem outerLoanShr?_isNone_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
+    v.outerLoanShr?.isNone = Bool.true := by
+  cases v <;> simp_all [isPlainVal, outerLoanShr?]
+
+theorem noStackedLoanShr_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
+    v.noStackedLoanShr = Bool.true := by
+  induction v <;> simp_all [isPlainVal, noStackedLoanShr]
+
+theorem noStackedLoanShr_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) :
+    v.noStackedLoanShr = Bool.true := by
+  induction v <;> simp_all [canTakeMutBor, noStackedLoanShr]
+
 /-- Canonical runtime/symbolic type of a value `v`. -/
 def ty : Val → Ty
   | .lit (.int _) => .int
@@ -865,6 +923,22 @@ theorem sizeof_substLoan (ℓ_new ℓ_old : Loan) (v : Val) :
 theorem ty_substLoan (ℓ_new ℓ_old : Loan) (v : Val) :
     (v.substLoan ℓ_new ℓ_old).ty = v.ty := by
   induction v <;> simp_all [substLoan, ty]
+
+theorem outerLoanShr?_isNone_substLoan (ℓ_new ℓ_old : Loan) (v : Val) :
+    (v.substLoan ℓ_new ℓ_old).outerLoanShr?.isNone = v.outerLoanShr?.isNone := by
+  cases v <;> simp [substLoan, outerLoanShr?]
+
+@[simp]
+theorem noStackedLoanShr_substLoan (ℓ_new ℓ_old : Loan) (v : Val) :
+    (v.substLoan ℓ_new ℓ_old).noStackedLoanShr = v.noStackedLoanShr := by
+  induction v with
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ => rfl
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    simp [substLoan, noStackedLoanShr, ih]
+  | pair _ _ ih₀ ih₁ =>
+    simp [substLoan, noStackedLoanShr, ih₀, ih₁]
+  | loanShr _ _ ih =>
+    simp [substLoan, noStackedLoanShr, outerLoanShr?_isNone_substLoan, ih]
 
 @[simp]
 theorem hasPlainTy_substLoan (ℓ_new ℓ_old : Loan) (v : Val) (τ : Ty) :

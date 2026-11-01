@@ -120,8 +120,8 @@ This document tracks all mathematical gaps, rule edge cases, and formalization d
   - **No derivation in Figure 37 can relate `Σ_l ≤ Σ_r`!** In `Σ_l`, `y` contains nested `loan^s 0 (loan^s 2 (), ())`, whereas in `Σ_r`, `y` contains `loan^s 0 ((), ())` (without `loan^s 2`) and `loan^s 2` lives inside `A₀`'s `loan^s 1 (loan^s 2 σ₀, σ₁)` while `z ↦ borrow^s 2` is live outside `A₀`. (Also note that Figure 40's `Le-DeconstructSharedLoans` is itself not derivable from Figure 37 because `Le-Reborrow-SharedLoan` leaves `borrow^s ℓ_tmp` inside the merged abstraction, blocking `Le-Abs-End-SharedLoan`.)
   - Furthermore, if `let w = &(y.0)` was taken *before* `id_shr(move py)` (`y ↦ loan^s 0 (loan^s 9 (), ()), w ↦ borrow^s 9`), then `let u = &((*x).0)` reuses `borrow^s 9` in concrete `LLBC` (`u ↦ borrow^s 9`) while allocating a fresh `loan^s 2` inside `A₀` in symbolic `LLBC+` (`u ↦ borrow^s 2`), splitting `w` and `u` across `9` and `2`.
 - **Fix (Implemented)**:
-  1. Generalized `StateRel.reborrowSharedLoan` and `StateRel.reborrowSharedBorrow` via `SharedReborrowVal Ω_l v v_keep v_fresh` (with uniqueness of `v.allLoansShr`), allowing inner `loan^s ℓ' _` wrappers of `v` to be partitioned between `v_keep` and `v_fresh` while coarsening plain subtrees of `v_fresh` into fresh distinct symbolic values.
-  2. Added inner shared-loan splitting (`StateRel.splitSharedLoan` for holes with `insideSharedValue = true`) so that when `&((*x).0)` allocates a fresh `loan^s ℓ_new` on a stripped side while concrete execution reuses an inner `loan^s ℓ'`, `ℓ'` splits cleanly into `loan^s ℓ' (loan^s ℓ_mid w)` before partitioning `ℓ'` to `v_keep` and `ℓ_mid` to `v_fresh`.
+  1. Generalized `StateRel.reborrowSharedLoan` and `StateRel.reborrowSharedBorrow` via `SharedReborrowVal Ω_l v v_keep v_fresh splits` (`Refinement.lean:218-252`), allowing inner `loan^s ℓ' _` wrappers of `v` to be partitioned between `v_keep` and `v_fresh` while coarsening plain subtrees of `v_fresh` into fresh distinct symbolic values.
+  2. Rather than using an ad-hoc standalone `StateRel.splitSharedLoan` (which created stacked shared loans `loan^s ℓ₀ (loan^s ℓ₁ v)` that broke `sharedBorrow_absEndSharedLoan`, see `AI/stacked_loanshr_corner.md`), inner shared-loan splitting is fused directly into `SharedReborrowVal` (`loanShr_split_keep` and `loanShr_split_fresh`), paired with chained borrow rewrites `RewriteBorrowShrList splits` in `StateRel.reborrowSharedBorrow` and `StateRel.reborrowSharedLoan`. In addition, `StateRel.freshSharedLoan` enforces `hnotLoanShr : ∀ ℓ₀ w, v ≠ .loanShr ℓ₀ w` and `hnotStepShr : ∀ h', h ≠ .step h' .loanShr`, maintaining `State.NoStackedLoanShr` across `StateRel`.
 
 ---
 
@@ -174,14 +174,16 @@ This document tracks all mathematical gaps, rule edge cases, and formalization d
 
 - **Paper Reference**: Figures 36, 37, & 38 (pp. 61–62 of `pdf/2404.02680.pdf`).
 - **Issues Found**:
-  1. **`ReleaseAbsVals.mutBorrow`**: replaces `v'` in `.borrowMut ℓ v'` with fresh `.sym σ τ` when ending `A`; if `v'` contained loans or borrows, ending `A` would silently destroy them (`v'` in well-formed abstractions is always `.ignored τ`, which has no loans or borrows).
+  1. **`ReleaseAbsVals.mutBorrow`**: replaces `v'` in `.borrowMut ℓ v'` with fresh `.sym σ τ` when ending `A`; if `v'` contained loans or borrows, ending `A` would silently destroy them. Furthermore, releasing `.bot` would produce an empty abstraction representation under `ToAbs`, breaking simulation.
   2. **`Le-Abs-End-DupSharedBorrow`**: deduplicating `[borrow^s ℓ, borrow^s ℓ] ↦ [borrow^s ℓ]` without `loan^s ℓ ∈ Ω_l` allows `Reorg.endAbstraction` to leave one `borrow^s ℓ` in `Ω'_r` while `Ω'_l` has two `borrow^s ℓ`s and `Reorg.endSharedReservedBorrow` cannot drop the extra copy without `loan^s ℓ ∈ Ω_l`.
-  3. **`Le-Abs-DeconstructPair` & `Le-Abs-DeconstructSum`**: deconstructing `(borrow^s 5, borrow^s 6)` in `A` enables `Reorg.endAbstraction` in `Ω_r` whereas `ReleaseAbsVals` has no `.pair`/sum rule in `Ω_l` unless the components satisfy `hasNoLoansOrBorrows = true`.
+  3. **`Le-Abs-DeconstructPair` & `Le-Abs-DeconstructSum`**: deconstructing pairs/sums in `A` requires `v.hasNoBorrows = Bool.true` (matching Figure 37 of the paper `no borrows ∈ v`).
   4. **`Reorg.endMutBorrow` inside an abstraction (`h_loan.insideAbs = true`)**: checking only `v.isPlainVal = true` and `v.sizeof = τ.sizeof` allows ending `.borrowMut 5 (.int 42)` into `.loanMut 5 .bool` inside `A` (`sizeof = 1` for both `.int` and `.bool`!), after which `endAbstraction` releases `.sym σ .bool` (`if` steps symbolically) while concrete execution puts `.int 42` (`if` gets stuck!).
   5. **`Val.hasNoBorrowsOrBot` on `.ignored τ`**: `Val.hasNoBorrowsOrBot` previously returned `true` on `.ignored τ`, allowing `ToAbs.mutBorrow` + `ToAbs.empty` on `.borrowMut ℓ (.ignored τ)` in an anonymous variable `_u`, which `Reorg.endAbstraction` would turn into `.borrowMut ℓ (.sym σ τ)` even though `.ignored τ` cannot refine `.sym σ τ` (`isPlainVal (.ignored τ) = false`).
 - **Fix (Implemented)**:
   - Set `Val.hasNoBorrowsOrBot (.ignored _) = Bool.false` (`Syntax.lean`).
-  - Added `v'.hasNoLoansOrBorrows = true` to `ReleaseAbsVals.mutBorrow` (`Semantics.lean`), `∃ h_loan v_loan, Ω_l.lookup h_loan = some (.loanShr ℓ v_loan)` to `StateRel.absEndDupSharedBorrow`, `hasNoLoansOrBorrows = true` to `absDeconstructPair` / `absDeconstructSum`, and strengthened `hplain_abs` in `Reorg.endMutBorrow` (`Semantics.lean`) to `h_loan.insideAbs = Bool.true → v.hasPlainTy τ = Bool.true`.
+  - Tightened `ReleaseAbsVals.mutBorrow` (`Semantics.lean:331`) to `(hv' : v'.isPlainOrIgnored = Bool.true)` (which permits `.sym σ τ`, concrete plain values, and `.ignored τ`, but forbids `.bot` and loans/borrows; see `AI/handoff_toabsfix.md`).
+  - Added `(henv : v.isEnvVal = Bool.true)` to `ToAbs.sharedLoan` (`Refinement.lean:82`) and `ToAbs.plain` (`Refinement.lean:51-53`) for plain values inside abstractions.
+  - Added `∃ h_loan v_loan, Ω_l.lookup h_loan = some (.loanShr ℓ v_loan)` to `StateRel.absEndDupSharedBorrow` (`Refinement.lean:494`), required `hasNoBorrows = Bool.true` on `absDeconstructPair` / `absDeconstructSum` (`Refinement.lean:537-548`), and strengthened `hplain_abs` in `Reorg.endMutBorrow` (`Semantics.lean:349`) to `h_loan.insideAbs = Bool.true → v.hasPlainTy τ = Bool.true`.
 
 ---
 
@@ -214,55 +216,43 @@ This document tracks all mathematical gaps, rule edge cases, and formalization d
   - Direct induction on `StateRel Ω_l Ω_r` with fixed intermediate state `Ω_mid` in `StateRel.trans` cannot propagate `matchSymbolic` when `σ` sits inside a shared loan! Counterexample:
     `Ω_0 = { y ↦ loan^s 0 (Left 42), x ↦ borrow^s 0 } ≤[toSymbolic] Ω_1 = { y ↦ loan^s 0 σ_mid, x ↦ borrow^s 0 } ≤[reborrowSharedBorrow] Ω_2 = { y ↦ loan^s 0 σ_mid, x ↦ borrow^s 1, A_0 { borrow^s 0, loan^s 1 σ } }`.
     After `match (*x)` substitutes `σ ↦ Left σ_0`, `Ω_0 ≤ Ω'_2` holds, whereas `Ω_1 ≤ Ω'_2` is **false** (`match (*x)` steps in `LLBC+` on `Ω'_2` while getting stuck on `Ω_1`!).
-- **Fix (Design Ready for `CallFraming.lean`)**:
-  - Because `SharedReborrowVal` has no verbatim `.sym ↦ (.sym, .sym)` constructor (plain subtrees containing `.sym` are only coarsened via `SharedReborrowVal.sym`), every `StateRel Ω_l Ω_r` starting from a symbol-free (`isSymFree`) state `Ω_l` (implied by `Ω_l.isConcrete`) factors into `StateRel Ω_l Ω_mid` with **`Ω_mid.isSymFree`** followed by `SymCoarsen Ω_mid Ω_r` (replacing pairwise disjoint plain subtrees in `Ω_mid` by pairwise distinct fresh symbols).
-  - This yields both `GlobalSymUnique Ω_r` and `matchSymbolic_preserves` (since the plain sum subtree in `Ω_mid` is symbol-free, it must be `.left` or `.right`, refining `SymCoarsen` directly and pulling `MatchBranch` back across `Ω_l ≤ Ω_mid`).
+- **Fix (Implemented in `CallFraming.lean`)**:
+  - Because `SharedReborrowVal` has no verbatim `.sym ↦ (.sym, .sym)` constructor (plain subtrees containing `.sym` are only coarsened via `SharedReborrowVal.sym`), every `StateRel Ω_l Ω_r` starting from a symbol-free (`isSymFree`) state `Ω_l` (implied by `Ω_l.isConcrete`) factors into `StateRel Ω_l Ω_mid` with **`Ω_mid.isSymFree`** followed by `SymCoarsen Ω_mid Ω_r` (`CallFraming.lean:1300-1590`, replacing pairwise disjoint plain subtrees in `Ω_mid` by pairwise distinct fresh symbols).
+  - This yields both `GlobalSymUnique Ω_r` and `matchSymbolic_preserves` / `ifSymbolic_preserves` / `callSymbolic_preserves` with 0 `sorry`s (since the plain sum/boolean subtree in `Ω_mid` is symbol-free, it must be `.left`/`.right` or `.true`/`.false`, refining `SymCoarsen` directly and pulling branches back across `Ω_l ≤ Ω_mid`).
 
 ---
 
-## 17. Symbol Linearity Invariant (`State.UniqueSym`) for Hybrid Intermediate States in `Reorg.preserves_rel`
+## 17. Unified 8-Field State Well-Formedness Bundle (`State.WF` in `StateWF.lean`)
 
-- **Paper Reference**: Appendix C.2, Lemma C.3 (`Reorg` preservation across `≤`, p. 69 of `pdf/2404.02680.pdf`).
+- **Paper Reference**: Section 4 & Appendix C, p. 66 of `pdf/2404.02680.pdf`.
 - **Issue Found**:
-  - While `Ω_l.isConcrete` cannot be assumed in `Reorg.preserves_rel` because `StateRel.trans` inducts over hybrid intermediate states `Ω_mid` containing symbols and region abstractions, completely arbitrary ill-formed states `Ω_l` with *duplicate* occurrences of the same symbolic value `σ` break `expandPair` commutation across `SharedReborrowVal.sym`:
-    Suppose `Ω_l = { x ↦ σ_7 : (int, int), y ↦ loan^s 0 (σ_7 : (int, int)), z ↦ borrow^s 0 }` (`countSym 7 Ω_l = 2`). Applying `reborrowSharedLoan` on `y` via `SharedReborrowVal.sym` produces `Ω_r = { x ↦ σ_7, y ↦ loan^s 1 σ_8, z ↦ borrow^s 1, A { borrow^s 1, loan^s 0 σ_7 } }`, and `Reorg.expandPair` on `y.loanShr` produces `Ω'_r` with `y ↦ loan^s 1 (σ_9, σ_10)`. On `Ω_l`, expanding `y.loanShr` prevents re-coarsening `A`'s copy back to `σ_7` (since `x` still holds `σ_7`, violating `FreshSym 7`), while not expanding `y.loanShr` leaves `σ_7` in `y` unable to refine `(σ_9, σ_10)`.
-- **Fix (Implemented in `ReorgPreservation.lean`)**:
-  - Thread `State.UniqueSym Ω_l` (every `σ : SymId` occurs at most once across `Ω_l.env` and `Ω_l.abs`) through `Reorg.preserves_rel`. Unlike `isConcrete`, `State.UniqueSym` holds trivially on concrete states (`Ω.isConcrete → Ω.UniqueSym`) **and** is preserved by all 20 `StateRel` constructors (`StateRel Ω_a Ω_b → Ω_a.UniqueSym → Ω_b.UniqueSym`) as well as `Reorg`, so `StateRel.trans` inducts cleanly across arbitrary reachable hybrid intermediate states `Ω_mid`.
+  - The paper defines well-formedness only informally and assumes that states in `Ω_l ≤ Ω_r` satisfy structural invariants (e.g. uniqueness of mutable loans/borrows, no mixed loans, every borrow backed by a loan). However, in `LLBC+` and `LLBC#`, intermediate states in a `StateRel.trans` chain are not necessarily operationally reachable from an initial state, so operational preservation alone does not establish well-formedness on `Ω_r` or intermediate states `Ω_mid`!
+  - As demonstrated in `AI/borrow_shr_has_loan_counterexample.md` and `AI/stacked_loanshr_corner.md`, missing structural invariants break `Reorg.endAbstraction` across `StateRel.reborrowSharedBorrow` / `reborrowSharedLoan` and `EvalRval.sharedBorrow` across `absEndSharedLoan`.
+- **Fix (Implemented in `StateWF.lean`)**:
+  - Defined an explicit 8-predicate bundle `State.WF Ω` (`StateWF.lean:162-171`):
+    1. `allUniqueAbs : Ω.AllUniqueAbs` — pairwise distinct `absId`s in `Ω.abs`.
+    2. `noMixedLoans : Ω.NoMixedLoans` — no `loan^m` or `borrow^r` inside `loan^s`, and no `loan^{s,m}` inside `borrow^m`.
+    3. `uniqueSym : Ω.UniqueSym` — every symbolic value `σ` occurs at most once across `Ω`.
+    4. `uniqueLoanMut : Ω.UniqueLoanMut` — every `loan^m ℓ` occurs at most once across `Ω`.
+    5. `uniqueBorrowMut : Ω.UniqueBorrowMut` — every `borrow^m ℓ` occurs at most once across `Ω`.
+    6. `borrowShrResHasLoan : Ω.BorrowShrResHasLoan` — every `borrow^s ℓ` / `borrow^r ℓ` has a matching `loan^s ℓ v` in `Ω`.
+    7. `borrowMutHasLoan : Ω.BorrowMutHasLoan` — every `borrow^m ℓ v` has a matching `loan^m ℓ τ` in `Ω`.
+    8. `noStackedLoanShr : Ω.NoStackedLoanShr` — no shared loan is directly nested inside another shared loan (`loan^s _ (loan^s _ _)`).
+  - Proved **forward propagation along `StateRel`**: `StateRel.preserves_wf : Ω_l.WF → StateRel Ω_l Ω_r → Ω_r.WF` (`StateWF.lean`), ensuring `Ω_l.WF` automatically propagates to all intermediate and right-hand states in any `StateRel.trans` chain. This cleanly superseded the earlier ad-hoc proposed changes #18 and #19.
 
 ---
 
-## 18. Count-Based Cancellation Premise in `StateRel.mergeAbs` (`hnoDupMut`) to Avoid Global `UniqueLoanMut`
+## Current Proof & Mechanization Status
 
-- **Paper Reference**: Figure 39 (`MergeAbs`, p. 63) & Appendix C.2, Lemma C.3 (`Reorg.endMutBorrow` across `StateRel.mergeAbs`, p. 68 of `pdf/2404.02680.pdf`).
-- **Issue Found**:
-  - In Fix #12, `StateRel.mergeAbs`'s `hnoDupMut` premise triggered on `A₀.containsLoanMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false`. If a bogus `A₀` contained *two* copies of `loan^m ℓ` and `MergeAbs.mutCancel` cancelled only one of them (leaving `A.containsLoanMut ℓ = Bool.true`), `hnoDupMut` did not fire. Then `Reorg.endMutBorrow` on the surviving `loan^m ℓ ∈ A` in `Ω_r` could not commute unless `Ω_l` satisfied a global `UniqueLoanMut` invariant (which `Ω_l.isConcrete` does not by itself imply).
-- **Fix (Scheduled for Phase 3 in `Refinement.lean`)**:
-  - Strengthen `hnoDupMut`'s trigger in `StateRel.mergeAbs` (and `Collapse.mergeAbs`) to `A.countLoanMut ℓ < A₀.countLoanMut ℓ + A₁.countLoanMut ℓ → ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false`. Whenever `h_loan` is inside `A` (`A.containsLoan ℓ = true`), contrapositive gives `A.countLoanMut ℓ = A₀.countLoanMut ℓ + A₁.countLoanMut ℓ` (no `mutCancel` ever cancelled `ℓ`), eliminating any need for `UniqueLoanMut` on `Ω_l`.
-
----
-
-## 19. Removing the `Ω₁ = Ω₂` Shortcut in `StateRel.reborrowSharedLoan` (`hnoMut`)
-
-- **Paper Reference**: Figure 37 (`Le-Reborrow-SharedLoan`, p. 62) & Appendix C.1, Lemma C.1 (`EvalRval.sharedBorrow` / `reservedBorrow` across `StateRel.reborrowSharedLoan`, p. 66 of `pdf/2404.02680.pdf`).
-- **Issue Found**:
-  - In Fix #12.3, `StateRel.reborrowSharedLoan` included `hnoMut : Ω₁ = Ω₂ ∨ (¬ Ω₂.containsBorrowShrRes ℓ₀ → Ω₂.FreshLoan ℓ₀)` so that 0-borrow calls (`reborrowSharedLoanZero` / `JoinVal.sharedLoans`) would discharge `hnoMut` via `Or.inl rfl`. However, on a bogus state `Ω_l = { x ↦ loan^s 0 42, y ↦ loan^m 0 .int, z ↦ borrow^m 0 99 }`, `Ω₁ = Ω₂` holds initially, and then evaluating `&reserved x` (`EvalRval.reservedBorrow`) produces `borrow^r 1` on `Ω_r` and `borrow^r 0` on `Ω_l`. Relating the post-borrow states requires `RewriteBorrowShrRes` to rewrite `borrow^r 0 ↦ borrow^r 1` (`Ω'₁ ≠ Ω'₂`), where `Or.inr` fails because `y ↦ loan^m 0` violates `FreshLoan 0`.
-- **Fix (Scheduled for Phase 3 in `Refinement.lean`, `HoleLemmas.lean`, `Join.lean`)**:
-  - Replace `hnoMut` in `StateRel.reborrowSharedLoan` with `(hnoMut : ¬ Ω₁.containsLoanMut ℓ₀ ∧ ¬ Ω₁.containsBorrowMut ℓ₀)` (which together with `hnoLoanShr : ¬ Ω₁.containsLoanShr ℓ₀` unconditionally implies `¬ Ω₂.containsBorrowShrRes ℓ₀ → Ω₂.FreshLoan ℓ₀`), and add the matching decidable side condition to `StateRel.reborrowSharedLoanZero` and `JoinVal.sharedLoans` (`0` external callers in `Examples/`), eliminating any need for a `NoMixedLoans` hypothesis on `Ω_l`.
-
----
-
-## Summary of Active Execution Plan
-
-1. **Phase 1 — Base Rule Fixes in Main Workspace**:
-   - Apply Fix #3 (`CopyVal.pair` sibling disjointness in `Semantics.lean` & `Examples/Utils.lean`).
-   - Apply Fix #4 (multi-hole `RewriteBorrowShr` / `RewriteBorrowShrRes` + `loan^s ℓ₁ v` factoring in `Refinement.lean`, with derived `σ` wrappers for `Join.lean` & `CallFraming.lean`, and update `StateRel` inductions in `HoleLemmas.lean`, `SubstAndFrame.lean`, `LLBCPlusPreservation.lean`).
-   - Apply Fix #5 (single-hole `Ω.update h` in `Reorg.expandPair` in `Semantics.lean`, `Simulation.lean`, `SubstAndFrame.lean`, `ReorgPreservation.lean`, `Examples/Utils.lean`).
-   - Verify clean `lake build` (`166/166` targets).
-2. **Phase 2 — Parallel Proof Completion (3 Disjoint Subagents)**:
-   - **Subagent A (`LLBCPlusPreservation.lean`)**: Prove all 5 fields of `RvalEdgeCaseHyp` (`matchBranch_preserves`, `copy_preserves`, `mutBorrow_preserves`, `sharedBorrow_preserves`, `reservedBorrow_preserves`).
-   - **Subagent B (`ReorgPreservation.lean`)**: Prove all 8 fields of `ReorgEdgeCaseHyp` (Lemma C.3, including single-hole `expandPair_edge` without `isConcrete`).
-   - **Subagent C (`CallFraming.lean` / `SubstAndFrame.lean`)**: Prove `ifSymbolic_preserves`, `matchSymbolic_preserves`, and `callSymbolic_preserves` (Lemmas D.5–D.7).
-3. **Phase 3 — Merge & Delete Hypothesis Bundles**:
-   - Merge Subagents A, B, C and delete `RvalEdgeCaseHyp`, `ReorgEdgeCaseHyp`, and `SimPreservationHyp` across `LLBCPlusPreservation.lean`, `ReorgPreservation.lean`, `CallFraming.lean`, `Adequacy.lean`, and `Examples/Utils.lean`.
-4. **Phase 4 — End-to-End Verification on All 16 Examples**:
-   - Instantiate `prog_adequacy` across all 16 files in `LeanDev/Examples/` (`Example1`, `NestedBor1`, `NestedBor2`, `SelfRefBor`, `RefIncr`, `Choose`, `CallChoose`, `NestedMutBor`, `SharedBorrows`, `SharedBorrowMutate`, `OptionMatch`, `Swap`, `PreciseReborrowShr`, `PreciseReborrowMut`, `BranchJoin`, `LoopReborrow`) with **zero `sorry`s** and only `[propext, Classical.choice, Quot.sound]`.
+1. **Fully Mechanized with 0 `sorry`s and 0 User `axiom`s**:
+   - `StateWF.lean` (6,371 lines): 100% proved, 0 `sorry`s.
+   - `ReorgPreservation.lean` (9,970 lines) + all `ReorgEdge_*` modules (16,076 lines across `ReorgEdge_EndAbstraction.lean` via `StateRelM`, `ReorgEdge_EndMutBorrow.lean`, `ReorgEdge_EndSharedLoan.lean`, `ReorgEdge_EndShrResBorrow.lean`, `ReorgEdge_ExpandPair.lean`): 100% proved, 0 `sorry`s.
+   - `Instantiations.lean` (`reorgEdgeCaseHyp_holds`): 100% proved, 0 `sorry`s.
+   - `SubstAndFrame.lean` (7,006 lines) & `CallFraming.lean` (15,184 lines, Lemmas D.1–D.7, Theorem 4.1 `forward_simulation_llbcSharp_to_llbc`): 100% proved, 0 `sorry`s.
+   - `Join.lean` (2,016 lines, Lemmas E.1–E.4, Theorem 5.1 `join_collapse_le`): 100% proved, 0 `sorry`s.
+   - `Adequacy.lean` (600 lines): 100% proved, 0 `sorry`s.
+2. **Remaining Open Subgoals**:
+   - Exactly **4 `sorry` occurrences** remain in the entire 111,164-line codebase, all inside `LLBCPlusPreservation.lean`:
+     - Lines 18784–18786: 3 subcases in `sharedBorrow_reborrowSharedBorrow` (nested lookups within `v_fresh`).
+     - Line 18844: 1 subcase in `sharedBorrow_reborrowSharedLoan` (nested lookups within `v_keep`).
+   - All other 18 `StateRel` constructors in `sharedBorrow_preserves_holds`, as well as `matchBranch_preserves_holds`, `copy_preserves_holds`, `mutBorrow_preserves_holds`, and `reservedBorrow_preserves_holds`, are 100% proved with 0 `sorry`s.

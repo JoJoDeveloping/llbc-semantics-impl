@@ -11,6 +11,7 @@
   - Theorem 5.1 (`join_collapse_le`)
 -/
 import LeanDev.LLBCSharp.HoleLemmas
+import LeanDev.LLBCSharp.Utils
 
 namespace LeanDev.LLBCSharp
 
@@ -84,22 +85,6 @@ theorem lookup_pushAbs_of_lookup {Ω : State} {h : Hole} {u : Val}
     cases δ <;> simp only [lookup] at hlook ⊢ <;> split at hlook <;> try contradiction
     all_goals rename_i hmatch; rw [ih hmatch]; exact hlook
 
-theorem updateAbsVals_pushAbs_self {Ω : State} (A : RegionAbs) (vals' : List Val)
-    (hfresh : Ω.FreshAbsId A.absId) :
-    (Ω.pushAbs A).updateAbsVals A.absId vals' = Ω.pushAbs { A with vals := vals' } := by
-  cases Ω with
-  | mk env abs =>
-    simp only [pushAbs, updateAbsVals, List.map_append, List.map_cons, List.map_nil,
-      beq_self_eq_true, ↓reduceIte, mk.injEq, true_and, List.append_cancel_right_eq]
-    induction abs with
-    | nil => rfl
-    | cons B Bs ih =>
-      have hne : (B.absId == A.absId) = Bool.false :=
-        beq_false_of_ne (fun hEq => hfresh ⟨B, List.mem_cons_self, hEq⟩)
-      have hfresh' : (State.mk env Bs).FreshAbsId A.absId :=
-        fun ⟨C, hC, hEq⟩ => hfresh ⟨C, List.mem_cons_of_mem B hC, hEq⟩
-      simp only [List.map_cons, hne, Bool.false_eq_true, ↓reduceIte, ih hfresh']
-
 theorem FreshAbsId.pushAbs {Ω : State} {absId : AbsId} {A : RegionAbs}
     (hfresh : Ω.FreshAbsId absId) (hne : A.absId ≠ absId) :
     (Ω.pushAbs A).FreshAbsId absId := by
@@ -109,7 +94,7 @@ theorem FreshAbsId.pushAbs {Ω : State} {absId : AbsId} {A : RegionAbs}
   · exact hfresh ⟨B, hB, hEq⟩
   · exact hne hEq
 
-theorem FreshAbsId.of_update {Ω Ω' : State} {h : Hole} {w : Val} {absId : AbsId}
+private theorem FreshAbsId.of_update {Ω Ω' : State} {h : Hole} {w : Val} {absId : AbsId}
     (hnotAbs : h.insideAbs = Bool.false) (hupd : Ω.update h w = some Ω')
     (hfresh : Ω.FreshAbsId absId) :
     Ω'.FreshAbsId absId := by
@@ -136,7 +121,7 @@ theorem lookup_pushAbsList_of_not_insideAbs {Ω : State} {h : Hole}
   | cons A As ih =>
     rw [pushAbsList_cons, ih, lookup_pushAbs_of_not_insideAbs hnotAbs]
 
-theorem update_pushAbs_of_not_insideAbs {Ω Ω' : State} {h : Hole} {w : Val}
+private theorem update_pushAbs_of_not_insideAbs {Ω Ω' : State} {h : Hole} {w : Val}
     (hnotAbs : h.insideAbs = Bool.false) (hupd : Ω.update h w = some Ω') (A : RegionAbs) :
     (Ω.pushAbs A).update h w = some (Ω'.pushAbs A) := by
   induction h generalizing w Ω' with
@@ -195,7 +180,7 @@ theorem ToAbs.map_shiftAbsId {v : Val} {As : List RegionAbs} (h : ToAbs v As) (k
     have hId : B_l.absId = B_r.absId := Nat.add_right_cancel hEq.symm
     exact hdisj B_l.absId (List.mem_map_of_mem hB_l) (hId ▸ List.mem_map_of_mem hB_r)
   | sharedBorrow absId regions ℓ => exact .sharedBorrow (absId + k) regions ℓ
-  | sharedLoan absId regions ℓ v => exact .sharedLoan (absId + k) regions ℓ v
+  | sharedLoan absId regions ℓ v henv => exact .sharedLoan (absId + k) regions ℓ v henv
   | mutLoan absId regions ℓ τ => exact .mutLoan (absId + k) regions ℓ τ
   | @mutBorrow ℓ v As absId regions τ hnoBorBot _ hnotMem hsize hty ih =>
     simp only [List.map_cons, List.map_nil]
@@ -965,7 +950,8 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
       (hfreshLoan_r : Ω_r.FreshLoan ℓ')
       (hupd_r_init : Ω_r.update h (.loanShr ℓ' v₁) = some Ω_r₀)
       (hinner : JoinVal Ω_l Ω_r₀ h (.loanShr ℓ v₀) (.loanShr ℓ' v₁) v₂ As)
-      (hnotLoanShr : ∀ ℓ₀ w, v₁ ≠ .loanShr ℓ₀ w := by rintro _ _ ⟨⟩) :
+      (hnotLoanShr : ∀ ℓ₀ w, v₁ ≠ .loanShr ℓ₀ w := by rintro _ _ ⟨⟩)
+      (hnotStepShr : ∀ h', h ≠ .step h' .loanShr := by rintro _ ⟨⟩) :
       JoinVal Ω_l Ω_r h (.loanShr ℓ v₀) v₁ v₂ As
 
   /-- `Join-Other-SharedLoan` (Figure 45):
@@ -978,7 +964,8 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
       (hfreshLoan_l : Ω_l.FreshLoan ℓ')
       (hupd_l_init : Ω_l.update h (.loanShr ℓ' v₀) = some Ω_l₀)
       (hinner : JoinVal Ω_l₀ Ω_r h (.loanShr ℓ' v₀) (.loanShr ℓ v₁) v₂ As)
-      (hnotLoanShr : ∀ ℓ₀ w, v₀ ≠ .loanShr ℓ₀ w := by rintro _ _ ⟨⟩) :
+      (hnotLoanShr : ∀ ℓ₀ w, v₀ ≠ .loanShr ℓ₀ w := by rintro _ _ ⟨⟩)
+      (hnotStepShr : ∀ h', h ≠ .step h' .loanShr := by rintro _ ⟨⟩) :
       JoinVal Ω_l Ω_r h v₀ (.loanShr ℓ v₁) v₂ As
 
   /-- `Join-Tuple` (Figure 45):
@@ -1514,17 +1501,17 @@ theorem JoinVal.preserves_rel {Ω_l Ω_r Ω'_l Ω'_r : State} {h : Hole}
              (StateRel.le_intro_empty_abs (State.FreshAbsId.pushAbs (State.FreshAbsId.of_update hnotAbs hupd_l hfreshAbs₁_l) hneAbs)),
            StateRel.trans hstep_r₁ hstep_r₂⟩
 
-  | @sharedLoanLeft Ω_l Ω_r Ω_r₀ h ℓ ℓ' v₀ v₁ v₂ As _ _ hfreshLoan_r hupd_r_init _ hnotLoanShr ih =>
+  | @sharedLoanLeft Ω_l Ω_r Ω_r₀ h ℓ ℓ' v₀ v₁ v₂ As _ _ hfreshLoan_r hupd_r_init _ hnotLoanShr hnotStepShr ih =>
     have hupd_r₀ : Ω_r₀.update h v₂ = some Ω'_r := by rwa [State.update_idem hupd_r_init]
     obtain ⟨ih_l, ih_r⟩ := ih hnotAbs hlook_l (State.lookup_of_update hupd_r_init) hupd_l hupd_r₀
     exact ⟨ih_l, StateRel.trans (StateRel.freshSharedLoan hlook_r hfreshLoan_r hupd_r_init hnotLoanShr
-      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)) ih_r⟩
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs) hnotStepShr) ih_r⟩
 
-  | @sharedLoanRight Ω_l Ω_r Ω_l₀ h ℓ ℓ' v₀ v₁ v₂ As _ _ hfreshLoan_l hupd_l_init _ hnotLoanShr ih =>
+  | @sharedLoanRight Ω_l Ω_r Ω_l₀ h ℓ ℓ' v₀ v₁ v₂ As _ _ hfreshLoan_l hupd_l_init _ hnotLoanShr hnotStepShr ih =>
     have hupd_l₀ : Ω_l₀.update h v₂ = some Ω'_l := by rwa [State.update_idem hupd_l_init]
     obtain ⟨ih_l, ih_r⟩ := ih hnotAbs (State.lookup_of_update hupd_l_init) hlook_r hupd_l₀ hupd_r
     exact ⟨StateRel.trans (StateRel.freshSharedLoan hlook_l hfreshLoan_l hupd_l_init hnotLoanShr
-      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)) ih_l, ih_r⟩
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs) hnotStepShr) ih_l, ih_r⟩
 
   | @pair Ω_l Ω_r Ω'_l₀ Ω'_r₀ h v₀ v₁ v₂ w₀ w₁ w₂ As₀ As₁
       _ hupd_l₀ hupd_r₀ _ ih_fst ih_snd =>
@@ -1676,11 +1663,10 @@ inductive MergeMarkedAbs : MarkedRegionAbs → MarkedRegionAbs → MarkedRegionA
   /-- `MergeMarkedAbs-Mut`: cancels `{ mark := mark, val := loan^m ℓ }` in `A₀` with
       `{ mark := mark, val := borrow^m ℓ _ }` in `A₁` carrying the same marker `mark`. -/
   | mutCancel {A₀ A₁ A : MarkedRegionAbs} (mark : Option JoinSide)
-      {ℓ : Loan} {τ τ' : Ty} {pre₀ suf₀ pre₁ suf₁ : List MarkedVal}
+      {ℓ : Loan} {τ : Ty} {pre₀ suf₀ pre₁ suf₁ : List MarkedVal}
       (hvals₀ : A₀.vals = pre₀ ++ [{ mark := mark, val := .loanMut ℓ τ }] ++ suf₀)
-      (hvals₁ : A₁.vals = pre₁ ++ [{ mark := mark, val := .borrowMut ℓ (.ignored τ') }] ++ suf₁)
-      (hmerge : MergeMarkedAbs { A₀ with vals := pre₀ ++ suf₀ } { A₁ with vals := pre₁ ++ suf₁ } A)
-      (hsize : τ'.sizeof = τ.sizeof := by rfl) :
+      (hvals₁ : A₁.vals = pre₁ ++ [{ mark := mark, val := .borrowMut ℓ (.ignored τ) }] ++ suf₁)
+      (hmerge : MergeMarkedAbs { A₀ with vals := pre₀ ++ suf₀ } { A₁ with vals := pre₁ ++ suf₁ } A) :
       MergeMarkedAbs A₀ A₁ A
 
   /-- `MergeMarkedAbs-Shared`: cancels `{ mark := mark, val := borrow^s ℓ }` in `A₁` against
@@ -1729,7 +1715,7 @@ theorem MergeMarkedAbs.projMarked {A₀ A₁ A₂ : MarkedRegionAbs}
   | union A₀ A₁ absId =>
     simpa [MarkedRegionAbs.projMarked, List.filterMap_append] using
       MergeAbs.union (A₀.projMarked m) (A₁.projMarked m) absId
-  | @mutCancel A₀ A₁ A mark ℓ τ τ' pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ hsize ih =>
+  | @mutCancel A₀ A₁ A mark ℓ τ pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ ih =>
     cases hkeep : m.keepsMark mark with
     | false =>
       rwa [MarkedRegionAbs.projMarked_eq_of_keepsMark_false hvals₀ hkeep,
@@ -1739,7 +1725,6 @@ theorem MergeMarkedAbs.projMarked {A₀ A₁ A₂ : MarkedRegionAbs}
         (MarkedRegionAbs.projMarked_vals_of_keepsMark_true hvals₀ hkeep)
         (MarkedRegionAbs.projMarked_vals_of_keepsMark_true hvals₁ hkeep)
         (by simpa [MarkedRegionAbs.projMarked, List.filterMap_append] using ih)
-        hsize
   | @sharedCancel A₀ A₁ A mark ℓ v pre₁ suf₁ hloan hvals₁ _ ih =>
     cases hkeep : m.keepsMark mark with
     | false =>

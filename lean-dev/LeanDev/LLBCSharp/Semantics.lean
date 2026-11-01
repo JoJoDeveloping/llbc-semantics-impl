@@ -328,7 +328,7 @@ inductive ReleaseAbsVals : State → List Val → State → Prop where
       (hrest : ReleaseAbsVals (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))) vs Ω')
       (hsize : v'.sizeof = τ.sizeof := by rfl)
       (hty : v'.ty = τ := by first | rfl | assumption)
-      (hv' : v'.hasNoLoansOrBorrows = Bool.true := by rfl) :
+      (hv' : v'.isPlainOrIgnored = Bool.true := by rfl) :
       ReleaseAbsVals Ω (.borrowMut ℓ v' :: vs) Ω'
 
 /-- Mode-indexed state reorganization `Ω ↪_m Ω'`
@@ -739,6 +739,15 @@ theorem StepEvalStmt.mono_done {m : SymMode} {prog : Prog} {n : Nat} {Ω Ω' : S
     exact .callPanic hfd hargs hinit (ih (by omega) rfl)
   | callDiv => cases hres
 
+/-- Non-diverging step-indexed evaluations in mode `m` (all results `res ≠ .div`, covering
+    outcomes `.unit`, `.ret`, `.panic`, `.brk i`, and `.cont i`) are upwards monotone in `n`. -/
+theorem StepEvalStmt.mono_of_ne_div {m : SymMode} {prog : Prog} {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
+    (h : StepEvalStmt m prog n Ω s res) (hne : res ≠ .div) {k : Nat} (hle : n ≤ k) :
+    StepEvalStmt m prog k Ω s res := by
+  cases res with
+  | div => exact False.elim (hne rfl)
+  | done r Ω' => exact h.mono_done hle
+
 /-! ## Signature Projections, Symbolic Multi-Path Evaluation, and `BorrowChecks` (`LLBC#`, Figures 9, 10, 36, 41–44) -/
 
 /-- Whether loan identifier `ℓ` appears in any value of `A ρ` for any region `ρ`. -/
@@ -937,6 +946,44 @@ inductive InitExternList (Ω : State) : List Ty → (RegionVar → List Val) →
       (hdisj : DisjAbsLoan A_head A_tail) :
       InitExternList Ω (τ :: τs) (fun ρ => A_head ρ ++ A_tail ρ)
 
+/-- In any `ProjOutput` derivation, the loans appearing in `A_out` are identical to those in `v_out`. -/
+theorem ProjOutput.containsLoan_abs_iff {Ω : State} {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val}
+    (hproj : ProjOutput Ω τ v_out A_out) (ℓ : Loan) :
+    AbsMap.containsLoan A_out ℓ ↔ v_out.containsLoan ℓ = Bool.true := by
+  induction hproj with
+  | symbolic _ _ =>
+    simp [AbsMap.containsLoan, Val.containsLoan]
+  | pair _ _ _ ih₀ ih₁ =>
+    simp only [Val.containsLoan, Bool.or_eq_true, ← ih₀, ← ih₁]
+    constructor
+    · rintro ⟨ρ, w, hw, hcon⟩
+      rcases List.mem_append.mp hw with hw₀ | hw₁
+      · exact Or.inl ⟨ρ, w, hw₀, hcon⟩
+      · exact Or.inr ⟨ρ, w, hw₁, hcon⟩
+    · rintro (⟨ρ, w, hw₀, hcon⟩ | ⟨ρ, w, hw₁, hcon⟩)
+      · exact ⟨ρ, w, List.mem_append_left _ hw₀, hcon⟩
+      · exact ⟨ρ, w, List.mem_append_right _ hw₁, hcon⟩
+  | @shared ρ τ σ ℓ₀ _ _ _ =>
+    simp only [AbsMap.containsLoan, Val.containsLoan]
+    constructor
+    · rintro ⟨ρ', w, hw, hcon⟩
+      by_cases hρ : ρ' == ρ
+      · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
+        subst hw; simpa [Val.containsLoan] using hcon
+      · simp [hρ] at hw
+    · intro hcon
+      exact ⟨ρ, .loanShr ℓ₀ (.sym σ τ), by simp, by simpa [Val.containsLoan] using hcon⟩
+  | @«mut» ρ τ σ ℓ₀ _ _ _ =>
+    simp only [AbsMap.containsLoan, Val.containsLoan]
+    constructor
+    · rintro ⟨ρ', w, hw, hcon⟩
+      by_cases hρ : ρ' == ρ
+      · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
+        subst hw; simpa [Val.containsLoan] using hcon
+      · simp [hρ] at hw
+    · intro hcon
+      exact ⟨ρ, .loanMut ℓ₀ τ, by simp, by simpa [Val.containsLoan] using hcon⟩
+
 /-- Instantiate a function signature at a modular call site (`inst_sig(Ω, \vec{ρ}, \vec{v}, τ_ret)`, Figure 44). -/
 inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
     (argVals : List Val) (retTy : Ty) : List RegionAbs → Val → Prop where
@@ -948,7 +995,10 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
       (hin : ∀ ρ ∈ regions, ProjInputs ρ argVals paramTys (A_in ρ))
       (hout : ProjOutput Ω retTy v_out A_out)
       (hshrValid : ∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
-        ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr)) :
+        ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr))
+      (hdisjOut : ∀ v ∈ argVals, ∀ ℓ,
+        v_out.containsLoan ℓ = Bool.true → v.containsLoan ℓ = Bool.false := by
+        intro v _ ℓ hv; simp [Val.containsLoan] at hv) :
       InstSig Ω regions paramTys argVals retTy
         ((absIds.zip regions).map (fun (id, ρ) =>
           { absId := id

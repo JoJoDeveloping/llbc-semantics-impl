@@ -64,11 +64,9 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [getFstDecl, mainDecl]
 
--- FIXME: Once `hplain₀`/`hplain₁` on `StateRel.absDeconstructPair` in `Refinement.lean` are relaxed,
--- replace `by sorry` with `LLBCSharp.borrowChecks_of_checkBorrowChecksOneRefShr`.
 theorem getFstDecl_borrowChecks :
-    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic getFstDecl) := by
-  sorry
+    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic getFstDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksOneRefShr
 
 theorem mainDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
@@ -77,6 +75,10 @@ theorem mainDecl_borrowChecks :
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_pair getFstDecl_borrowChecks mainDecl_borrowChecks
 
+#print axioms prog_adequacy
+
 def example_get_fst : IO Unit := printExample "get_fst" prog
+
+#eval example_get_fst
 
 end LeanDev.LLBC.GetFst

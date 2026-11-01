@@ -74,8 +74,12 @@ inductive ToAbs : Val → List RegionAbs → Prop where
   | sharedBorrow (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) :
       ToAbs (.borrowShr ℓ) [{ absId := absId, regions := regions, vals := [.borrowShr ℓ] }]
 
-  /-- `ToAbs-SharedLoan`: `⊢ loan^s ℓ v ≺_{to-abs} A { loan^s ℓ v }`. -/
-  | sharedLoan (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (v : Val) :
+  /-- `ToAbs-SharedLoan`: `⊢ loan^s ℓ v ≺_{to-abs} A { loan^s ℓ v }`.
+      FIXME: `henv : v.isEnvVal = Bool.true` temporarily enforces locally that environment values
+      contain no `.ignored` placeholders (Figure 35, p. 60); this ought to be in `State.WF`
+      and will be moved there at a later time. -/
+  | sharedLoan (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (v : Val)
+      (henv : v.isEnvVal = Bool.true := by rfl) :
       ToAbs (.loanShr ℓ v) [{ absId := absId, regions := regions, vals := [.loanShr ℓ v] }]
 
   /-- `ToAbs-MutLoan`: `⊢ loan^m ℓ ≺_{to-abs} A { loan^m ℓ }`. -/
@@ -126,11 +130,10 @@ inductive MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop where
 
   /-- `MergeAbs-Mut`: `⊢ A₀' ⋈ A₁' = A` implies
       `⊢ (A₀' ∪ {loan^m ℓ}) ⋈ (A₁' ∪ {borrow^m ℓ _}) = A`. -/
-  | mutCancel {A₀ A₁ A : RegionAbs} {ℓ : Loan} {τ τ' : Ty} {pre₀ suf₀ pre₁ suf₁ : List Val}
+  | mutCancel {A₀ A₁ A : RegionAbs} {ℓ : Loan} {τ : Ty} {pre₀ suf₀ pre₁ suf₁ : List Val}
       (hvals₀ : A₀.vals = pre₀ ++ [.loanMut ℓ τ] ++ suf₀)
-      (hvals₁ : A₁.vals = pre₁ ++ [.borrowMut ℓ (.ignored τ')] ++ suf₁)
-      (hmerge : MergeAbs { A₀ with vals := pre₀ ++ suf₀ } { A₁ with vals := pre₁ ++ suf₁ } A)
-      (hsize : τ'.sizeof = τ.sizeof := by rfl) :
+      (hvals₁ : A₁.vals = pre₁ ++ [.borrowMut ℓ (.ignored τ)] ++ suf₁)
+      (hmerge : MergeAbs { A₀ with vals := pre₀ ++ suf₀ } { A₁ with vals := pre₁ ++ suf₁ } A) :
       MergeAbs A₀ A₁ A
 
   /-- `MergeAbs-Shared`: `⊢ (A₀ ∪ {loan^s ℓ v}) ⋈ A₁' = A` implies
@@ -188,47 +191,69 @@ theorem RewriteBorrowShrRes.trans {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ Ω₂ : St
   | stepShr _ hlook hupd huniq ih => exact .stepShr ih hlook hupd huniq
   | stepRes _ hlook hupd huniq ih => exact .stepRes ih hlook hupd huniq
 
+/-- Chained shared-borrow rewrites for inner loan splits `[(ℓ_old, ℓ_new), ...]`. -/
+inductive RewriteBorrowShrList : List (Loan × Loan) → State → State → Prop where
+  | nil (Ω : State) :
+      RewriteBorrowShrList [] Ω Ω
+  | cons {ℓ₀ ℓ₁ : Loan} {splits : List (Loan × Loan)} {Ω₀ Ω₁ Ω₂ : State}
+      (hstep : RewriteBorrowShr ℓ₀ ℓ₁ Ω₀ Ω₁)
+      (hrest : RewriteBorrowShrList splits Ω₁ Ω₂) :
+      RewriteBorrowShrList ((ℓ₀, ℓ₁) :: splits) Ω₀ Ω₂
+
+theorem RewriteBorrowShrList.append {s₁ s₂ : List (Loan × Loan)} {Ω₀ Ω₁ Ω₂ : State}
+    (h₁ : RewriteBorrowShrList s₁ Ω₀ Ω₁) (h₂ : RewriteBorrowShrList s₂ Ω₁ Ω₂) :
+    RewriteBorrowShrList (s₁ ++ s₂) Ω₀ Ω₂ := by
+  induction h₁ with
+  | nil _ => exact h₂
+  | cons hstep _ ih => exact .cons hstep (ih h₂)
+
 /-! ## Shared Reborrow Value Partitioning & Symbolic Coarsening (`SharedReborrowVal`) -/
 
 /-- Relates a value `v` inside a shared loan in `Ω` to `(v_keep, v_fresh)` in
     `Le-Reborrow-SharedLoan` and `Le-Reborrow-SharedBorrow`:
     - inner `loan^s ℓ' _` wrappers of `v` are partitioned between `v_keep` (kept on `ℓ₀`) and
-      `v_fresh` (placed on fresh `ℓ₁`), and
+      `v_fresh` (placed on fresh `ℓ₁`), or split into `(ℓ_a, ℓ_r)` recorded in `splits`, and
     - plain subtrees of `v` may be coarsened into fresh distinct symbolic values (`Ω.FreshSym`)
       inside `v_fresh` without duplicating existing symbolic value identifiers. -/
-inductive SharedReborrowVal (Ω : State) : Val → Val → Val → Prop where
+inductive SharedReborrowVal (Ω : State) : Val → Val → Val → List (Loan × Loan) → Prop where
   | lit (l : Lit) :
-      SharedReborrowVal Ω (.lit l) (.lit l) (.lit l)
+      SharedReborrowVal Ω (.lit l) (.lit l) (.lit l) []
   | borrowShr (ℓ : Loan) :
-      SharedReborrowVal Ω (.borrowShr ℓ) (.borrowShr ℓ) (.borrowShr ℓ)
+      SharedReborrowVal Ω (.borrowShr ℓ) (.borrowShr ℓ) (.borrowShr ℓ) []
   | sym {v : Val} {σ : SymId} {τ : Ty}
       (hplain : v.isPlainVal = Bool.true)
       (hfresh : Ω.FreshSym σ)
       (hsize : v.sizeof = τ.sizeof := by rfl)
       (hty : v.ty = τ := by first | rfl | assumption) :
-      SharedReborrowVal Ω v v (.sym σ τ)
-  | left {v v_k v_f : Val} (τ : Ty)
-      (hinner : SharedReborrowVal Ω v v_k v_f) :
-      SharedReborrowVal Ω (.left v τ) (.left v_k τ) (.left v_f τ)
-  | right {v v_k v_f : Val} (τ : Ty)
-      (hinner : SharedReborrowVal Ω v v_k v_f) :
-      SharedReborrowVal Ω (.right v τ) (.right v_k τ) (.right v_f τ)
-  | pair {a a_k a_f b b_k b_f : Val}
-      (ha : SharedReborrowVal Ω a a_k a_f)
-      (hb : SharedReborrowVal Ω b b_k b_f)
+      SharedReborrowVal Ω v v (.sym σ τ) []
+  | left {v v_k v_f : Val} (τ : Ty) {splits : List (Loan × Loan)}
+      (hinner : SharedReborrowVal Ω v v_k v_f splits) :
+      SharedReborrowVal Ω (.left v τ) (.left v_k τ) (.left v_f τ) splits
+  | right {v v_k v_f : Val} (τ : Ty) {splits : List (Loan × Loan)}
+      (hinner : SharedReborrowVal Ω v v_k v_f splits) :
+      SharedReborrowVal Ω (.right v τ) (.right v_k τ) (.right v_f τ) splits
+  | pair {a a_k a_f b b_k b_f : Val} {splits_a splits_b : List (Loan × Loan)}
+      (ha : SharedReborrowVal Ω a a_k a_f splits_a)
+      (hb : SharedReborrowVal Ω b b_k b_f splits_b)
       (hdisj : ∀ σ : SymId, a_f.containsSym σ = Bool.false ∨ b_f.containsSym σ = Bool.false) :
-      SharedReborrowVal Ω (.pair a b) (.pair a_k b_k) (.pair a_f b_f)
-  | loanShr_keep {ℓ : Loan} {v v_k v_f : Val}
-      (hinner : SharedReborrowVal Ω v v_k v_f) :
-      SharedReborrowVal Ω (.loanShr ℓ v) (.loanShr ℓ v_k) v_f
-  | loanShr_fresh {ℓ : Loan} {v v_k v_f : Val}
-      (hinner : SharedReborrowVal Ω v v_k v_f) :
-      SharedReborrowVal Ω (.loanShr ℓ v) v_k (.loanShr ℓ v_f)
+      SharedReborrowVal Ω (.pair a b) (.pair a_k b_k) (.pair a_f b_f) (splits_a ++ splits_b)
+  | loanShr_keep {ℓ : Loan} {v v_k v_f : Val} {splits : List (Loan × Loan)}
+      (hinner : SharedReborrowVal Ω v v_k v_f splits) :
+      SharedReborrowVal Ω (.loanShr ℓ v) (.loanShr ℓ v_k) v_f splits
+  | loanShr_fresh {ℓ : Loan} {v v_k v_f : Val} {splits : List (Loan × Loan)}
+      (hinner : SharedReborrowVal Ω v v_k v_f splits) :
+      SharedReborrowVal Ω (.loanShr ℓ v) v_k (.loanShr ℓ v_f) splits
+  | loanShr_split_keep {ℓ_a ℓ_r : Loan} {v v_k v_f : Val} {splits : List (Loan × Loan)}
+      (hinner : SharedReborrowVal Ω v v_k v_f splits) :
+      SharedReborrowVal Ω (.loanShr ℓ_a v) (.loanShr ℓ_a v_k) (.loanShr ℓ_r v_f) ((ℓ_a, ℓ_r) :: splits)
+  | loanShr_split_fresh {ℓ_a ℓ_r : Loan} {v v_k v_f : Val} {splits : List (Loan × Loan)}
+      (hinner : SharedReborrowVal Ω v v_k v_f splits) :
+      SharedReborrowVal Ω (.loanShr ℓ_a v) (.loanShr ℓ_r v_k) (.loanShr ℓ_a v_f) ((ℓ_a, ℓ_r) :: splits)
 
 theorem SharedReborrowVal.mono_freshSym {Ω₁ Ω₂ : State}
     (hfresh : ∀ σ : SymId, Ω₁.FreshSym σ → Ω₂.FreshSym σ)
-    {v v_k v_f : Val} (h : SharedReborrowVal Ω₁ v v_k v_f) :
-    SharedReborrowVal Ω₂ v v_k v_f := by
+    {v v_k v_f : Val} {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω₁ v v_k v_f splits) :
+    SharedReborrowVal Ω₂ v v_k v_f splits := by
   induction h with
   | lit l => exact .lit l
   | borrowShr ℓ => exact .borrowShr ℓ
@@ -238,6 +263,69 @@ theorem SharedReborrowVal.mono_freshSym {Ω₁ Ω₂ : State}
   | pair _ _ hdisj ih₁ ih₂ => exact .pair ih₁ ih₂ hdisj
   | loanShr_keep _ ih => exact .loanShr_keep ih
   | loanShr_fresh _ ih => exact .loanShr_fresh ih
+  | loanShr_split_keep _ ih => exact .loanShr_split_keep ih
+  | loanShr_split_fresh _ ih => exact .loanShr_split_fresh ih
+
+theorem SharedReborrowVal.outerLoanShr?_isNone_of_isNone {Ω : State} {v v_k v_f : Val}
+    {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits)
+    (hns : v.noStackedLoanShr = Bool.true) :
+    (v.outerLoanShr?.isNone = Bool.true → v_k.outerLoanShr?.isNone = Bool.true ∧ v_f.outerLoanShr?.isNone = Bool.true) ∧
+    v_k.noStackedLoanShr = Bool.true ∧ v_f.noStackedLoanShr = Bool.true := by
+  induction h with
+  | lit _ | borrowShr _ =>
+    exact ⟨fun _ => ⟨rfl, rfl⟩, rfl, rfl⟩
+  | sym hplain _ _ _ =>
+    exact ⟨fun _ => ⟨Val.outerLoanShr?_isNone_of_isPlainVal hplain, rfl⟩,
+      Val.noStackedLoanShr_of_isPlainVal hplain, rfl⟩
+  | left τ _ ih =>
+    simp only [Val.noStackedLoanShr] at hns
+    obtain ⟨_, h_k, h_f⟩ := ih hns
+    exact ⟨fun _ => ⟨rfl, rfl⟩, h_k, h_f⟩
+  | right τ _ ih =>
+    simp only [Val.noStackedLoanShr] at hns
+    obtain ⟨_, h_k, h_f⟩ := ih hns
+    exact ⟨fun _ => ⟨rfl, rfl⟩, h_k, h_f⟩
+  | pair _ _ _ ih₁ ih₂ =>
+    simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hns
+    obtain ⟨_, h₁_k, h₁_f⟩ := ih₁ hns.1
+    obtain ⟨_, h₂_k, h₂_f⟩ := ih₂ hns.2
+    exact ⟨fun _ => ⟨rfl, rfl⟩, by simp [Val.noStackedLoanShr, h₁_k, h₂_k], by simp [Val.noStackedLoanShr, h₁_f, h₂_f]⟩
+  | loanShr_keep _ ih =>
+    simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hns
+    obtain ⟨h_step, h_k, h_f⟩ := ih hns.2
+    have h_none := h_step hns.1
+    refine ⟨fun h => by contradiction, ?_, h_f⟩
+    show _ && _ = true; rw [h_none.1, h_k]; rfl
+  | loanShr_fresh _ ih =>
+    simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hns
+    obtain ⟨h_step, h_k, h_f⟩ := ih hns.2
+    have h_none := h_step hns.1
+    refine ⟨fun h => by contradiction, h_k, ?_⟩
+    show _ && _ = true; rw [h_none.2, h_f]; rfl
+  | loanShr_split_keep _ ih =>
+    simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hns
+    obtain ⟨h_step, h_k, h_f⟩ := ih hns.2
+    have h_none := h_step hns.1
+    refine ⟨fun h => by contradiction, ?_, ?_⟩
+    · show _ && _ = true; rw [h_none.1, h_k]; rfl
+    · show _ && _ = true; rw [h_none.2, h_f]; rfl
+  | loanShr_split_fresh _ ih =>
+    simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hns
+    obtain ⟨h_step, h_k, h_f⟩ := ih hns.2
+    have h_none := h_step hns.1
+    refine ⟨fun h => by contradiction, ?_, ?_⟩
+    · show _ && _ = true; rw [h_none.1, h_k]; rfl
+    · show _ && _ = true; rw [h_none.2, h_f]; rfl
+
+theorem SharedReborrowVal.noStackedLoanShr_keep {Ω : State} {v v_k v_f : Val}
+    {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits)
+    (hns : v.noStackedLoanShr = Bool.true) : v_k.noStackedLoanShr = Bool.true :=
+  (h.outerLoanShr?_isNone_of_isNone hns).2.1
+
+theorem SharedReborrowVal.noStackedLoanShr_fresh {Ω : State} {v v_k v_f : Val}
+    {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits)
+    (hns : v.noStackedLoanShr = Bool.true) : v_f.noStackedLoanShr = Bool.true :=
+  (h.outerLoanShr?_isNone_of_isNone hns).2.2
 
 /-! ## The `≤` Refinement Relation on `LLBC+` States (Figures 8 & 37 of arXiv:2404.02680) -/
 
@@ -337,7 +425,8 @@ inductive StateRel : State → State → Prop where
       (hfreshLoan : Ω_l.FreshLoan ℓ)
       (hupd : Ω_l.update h (.loanShr ℓ v) = some Ω_r)
       (hnotLoanShr : ∀ ℓ₀ w, v ≠ .loanShr ℓ₀ w := by rintro _ _ ⟨⟩)
-      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnotStepShr : ∀ h', h ≠ .step h' .loanShr := by rintro _ ⟨⟩) :
       StateRel Ω_l Ω_r
 
   /-- `Le-Reborrow-MutBorrow` (Figure 37):
@@ -360,12 +449,13 @@ inductive StateRel : State → State → Prop where
 
   /-- `Le-Reborrow-SharedLoan` (Figure 37):
       `Ω[loan^s ℓ₀ v, \vec{borrow^{s,r} ℓ₀}] ≤ Ω[loan^s ℓ₁ v_fresh, \vec{borrow^{s,r} ℓ₁}], A { borrow^s ℓ₁, loan^s ℓ₀ v_keep }`
-      under `SharedReborrowVal Ω_l v v_keep v_fresh` when no other `loan^s ℓ₀ _` remains outside `h_loan`
+      under `SharedReborrowVal Ω_l v v_keep v_fresh splits` when no other `loan^s ℓ₀ _` remains outside `h_loan`
       and `A, ℓ₁` are fresh. -/
-  | reborrowSharedLoan {Ω_l Ω₁ Ω₂ : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
+  | reborrowSharedLoan {Ω_l Ω₁ Ω₂ Ω₃ : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
+      {splits : List (Loan × Loan)}
       {absId : AbsId} {regions : List RegionVar}
       (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
-      (hpart : SharedReborrowVal Ω_l v v_keep v_fresh)
+      (hpart : SharedReborrowVal Ω_l v v_keep v_fresh splits)
       (hfreshLoan : Ω_l.FreshLoan ℓ₁)
       (hfreshAbs : Ω_l.FreshAbsId absId)
       (hupd : Ω_l.update h_loan (.loanShr ℓ₁ v_fresh) = some Ω₁)
@@ -376,9 +466,13 @@ inductive StateRel : State → State → Prop where
       (huniqInner : ∀ Ω_c, Ω_l.update h_loan (.lit .unit) = some Ω_c →
         ∀ ℓ' ∈ v.allLoansShr, ¬ Ω_c.containsLoanShr ℓ' ∧ ¬ Ω_c.containsLoanMut ℓ' ∧ ¬ Ω_c.containsBorrowMut ℓ' :=
         by intro _ _ _ h; cases h)
-      (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2 := by rintro _ ⟨⟩)
+      (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
+      (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃ := by first | exact .nil _ | assumption) :
       StateRel Ω_l
-        (Ω₂.pushAbs
+        (Ω₃.pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] })
 
   /-- `Le-Abs-End-SharedLoan` (Figure 37):
@@ -403,40 +497,28 @@ inductive StateRel : State → State → Prop where
 
   /-- `Le-Reborrow-SharedBorrow` (Figure 37):
       `Ω[loan^s ℓ₀ v, \vec{borrow^s ℓ₀}] ≤ Ω[loan^s ℓ₀ v_keep, \vec{borrow^s ℓ₁}], A { borrow^s ℓ₀, loan^s ℓ₁ v_fresh }`
-      under `SharedReborrowVal Ω_l v v_keep v_fresh` when `ℓ₁, A` are fresh. -/
-  | reborrowSharedBorrow {Ω_l Ω₁ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
+      under `SharedReborrowVal Ω_l v v_keep v_fresh splits` when `ℓ₁, A` are fresh. -/
+  | reborrowSharedBorrow {Ω_l Ω₁ Ω₂ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
+      {splits : List (Loan × Loan)}
       {absId : AbsId} {regions : List RegionVar}
       (hloan : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
-      (hpart : SharedReborrowVal Ω_l v v_keep v_fresh)
+      (hpart : SharedReborrowVal Ω_l v v_keep v_fresh splits)
       (hfreshLoan : Ω_l.FreshLoan ℓ₁)
       (hfreshAbs : Ω_l.FreshAbsId absId)
       (hupd : Ω_l.update h_loan (.loanShr ℓ₀ v_keep) = some Ω₁)
-      (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω_r)
+      (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂)
       (hnodupInner : v.allLoansShr.Nodup := by decide)
       (huniqInner : ∀ Ω_c, Ω_l.update h_loan (.lit .unit) = some Ω_c →
         ∀ ℓ' ∈ v.allLoansShr, ¬ Ω_c.containsLoanShr ℓ' ∧ ¬ Ω_c.containsLoanMut ℓ' ∧ ¬ Ω_c.containsBorrowMut ℓ' :=
         by intro _ _ _ h; cases h)
-      (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2 := by rintro _ ⟨⟩)
+      (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
+      (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r := by first | exact .nil _ | assumption) :
       StateRel Ω_l
         (Ω_r.pushAbs
           { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] })
-
-  /-- `Le-Split-SharedLoan`:
-      `Ω[loan^s ℓ₀ v, \vec{borrow^s ℓ₀}] ≤ Ω[loan^s ℓ₀ (loan^s ℓ₁ v), \vec{borrow^s ℓ₁}]`
-      for an inner shared loan (`h_loan.insideSharedValue = Bool.true`) when `ℓ₁` is fresh
-      and `ℓ₀` has no other loans or mutable borrows. -/
-  | splitSharedLoan {Ω_l Ω₁ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v : Val}
-      -- FIXME: `hinShr : True` is a placeholder to preserve argument positions; remove this parameter.
-      (hinShr : True := trivial)
-      (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
-      (hfreshLoan : Ω_l.FreshLoan ℓ₁)
-      (hupd : Ω_l.update h_loan (.loanShr ℓ₀ (.loanShr ℓ₁ v)) = some Ω₁)
-      (hnoInner : v.containsLoanShr ℓ₀ = Bool.false ∧ v.containsLoanMut ℓ₀ = Bool.false ∧ v.containsBorrowMut ℓ₀ = Bool.false)
-      (hnoOuter : ∀ Ω_c, Ω_l.update h_loan (.lit .unit) = some Ω_c →
-        ¬ Ω_c.containsLoanShr ℓ₀ ∧ ¬ Ω_c.containsLoanMut ℓ₀ ∧ ¬ Ω_c.containsBorrowMut ℓ₀)
-      (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω_r)
-      (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide) :
-      StateRel Ω_l Ω_r
 
   /-- `Le-Abs-ClearValue` (Figure 37):
       `(Ω, A ∪ { v }) ≤ (Ω, A)` when `no borrows, loans ∈ v`. -/
@@ -448,25 +530,22 @@ inductive StateRel : State → State → Prop where
       StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf))
 
   /-- `Le-Abs-DeconstructPair` (Figure 37):
-      `(Ω, A ∪ { (v₀, v₁) }) ≤ (Ω, A ∪ { v₀, v₁ })` when `no borrows, loans ∈ v₀, v₁`. -/
+      `(Ω, A ∪ { (v₀, v₁) }) ≤ (Ω, A ∪ { v₀, v₁ })` when `no borrows ∈ v₀, v₁`. -/
   | absDeconstructPair {Ω_l : State} {A : RegionAbs} {v₀ v₁ : Val} {pre suf : List Val}
       (hA : Ω_l.findAbs? A.absId = some A)
       (hvals : A.vals = pre ++ [.pair v₀ v₁] ++ suf)
-      -- FIXME: `hplain₀` and `hplain₁` are overly restrictive (not in Figure 37 of arXiv:2404.02680)
-      -- and prevent deconstructing pairs containing shared loans (e.g. `GetFst.getFstDecl`);
-      -- relax to `hasNoBorrows` (or remove).
-      (hplain₀ : v₀.hasNoLoansOrBorrows = Bool.true := by decide)
-      (hplain₁ : v₁.hasNoLoansOrBorrows = Bool.true := by decide)
+      (hplain₀ : v₀.hasNoBorrows = Bool.true := by decide)
+      (hplain₁ : v₁.hasNoBorrows = Bool.true := by decide)
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [v₀, v₁] ++ suf))
 
   /-- `Le-Abs-DeconstructSum` (Figure 37):
-      `(Ω, A ∪ { C v }) ≤ (Ω, A ∪ { v })` for `C ∈ {Left, Right}` when `no borrows, loans ∈ v`. -/
+      `(Ω, A ∪ { C v }) ≤ (Ω, A ∪ { v })` for `C ∈ {Left, Right}` when `no borrows ∈ v`. -/
   | absDeconstructSum {Ω_l : State} {A : RegionAbs} {w v : Val} {τ : Ty} {pre suf : List Val}
       (hA : Ω_l.findAbs? A.absId = some A)
       (hw : w = .left v τ ∨ w = .right v τ)
       (hvals : A.vals = pre ++ [w] ++ suf)
-      (hplain : v.hasNoLoansOrBorrows = Bool.true := by decide)
+      (hplain : v.hasNoBorrows = Bool.true := by decide)
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [v] ++ suf))
 

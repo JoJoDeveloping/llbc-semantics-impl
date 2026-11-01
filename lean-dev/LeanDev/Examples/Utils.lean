@@ -1225,7 +1225,7 @@ def releaseAbsVals? (Ω : State) : List Val → Option State
     | .borrowMut ℓ v' =>
       let u := Ω.nextUnnamed
       let σ := Ω.nextSym
-      if v'.hasNoLoansOrBorrows && (Ω (.unnamed u)).isNone && !Ω.hasSym σ then
+      if v'.isPlainOrIgnored && (Ω (.unnamed u)).isNone && !Ω.hasSym σ then
         releaseAbsVals? (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ v'.ty))) vs
       else none
     | _ => none
@@ -1797,7 +1797,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       | some (.pair v₀ v₁) =>
         let pre := A.vals.take idx
         let suf := A.vals.drop (idx + 1)
-        if A.absId == absId && v₀.hasNoLoansOrBorrows && v₁.hasNoLoansOrBorrows &&
+        if A.absId == absId && v₀.hasNoBorrows && v₁.hasNoBorrows &&
            A.vals == pre ++ [.pair v₀ v₁] ++ suf && decide (Ω.UniqueAbsAt absId) then
           some (Ω.updateAbsVals absId (pre ++ [v₀, v₁] ++ suf))
         else none
@@ -2553,6 +2553,39 @@ theorem projOutput_of_projOutputVal? {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan
       injection h with hEq; subst hEq
       exact .symbolic hcond.1 (State.freshSym_of_hasSym_false hcond.2)
 
+/-- Enumerate all loan IDs (`loan^m`, `loan^s`, `borrow^m`, `borrow^s`, `borrow^r`) in `v`. -/
+def Val.allLoans : Val → List Loan
+  | .loanMut ℓ _ | .borrowShr ℓ | .borrowRes ℓ => [ℓ]
+  | .borrowMut ℓ v | .loanShr ℓ v => ℓ :: v.allLoans
+  | .left v _ | .right v _ => v.allLoans
+  | .pair v₀ v₁ => v₀.allLoans ++ v₁.allLoans
+  | .lit _ | .bot _ | .sym _ _ | .ignored _ => []
+
+theorem Val.mem_allLoans_iff {v : Val} {ℓ : Loan} :
+    ℓ ∈ v.allLoans ↔ v.containsLoan ℓ = Bool.true := by
+  induction v with
+  | loanMut ℓ' _ | borrowShr ℓ' | borrowRes ℓ' =>
+    simp only [Val.allLoans, Val.containsLoan, List.mem_singleton, beq_iff_eq]
+  | borrowMut ℓ' v ih | loanShr ℓ' v ih =>
+    simp only [Val.allLoans, Val.containsLoan, List.mem_cons, Bool.or_eq_true, beq_iff_eq, ih]
+  | left v _ ih | right v _ ih =>
+    exact ih
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.allLoans, Val.containsLoan, List.mem_append, Bool.or_eq_true, ih₀, ih₁]
+  | lit _ | bot _ | sym _ _ | ignored _ =>
+    simp [Val.allLoans, Val.containsLoan]
+
+/-- Computable check that no loan ID in `v₁` appears in `v₂`. -/
+def Val.disjointLoans (v₁ v₂ : Val) : Bool :=
+  v₁.allLoans.all (fun ℓ => !v₂.containsLoan ℓ)
+
+theorem Val.containsLoan_false_of_disjointLoans {v₁ v₂ : Val}
+    (h : v₁.disjointLoans v₂ = Bool.true) {ℓ : Loan}
+    (h₁ : v₁.containsLoan ℓ = Bool.true) :
+    v₂.containsLoan ℓ = Bool.false := by
+  simp only [Val.disjointLoans, List.all_eq_true, Bool.not_eq_true'] at h
+  exact h ℓ (Val.mem_allLoans_iff.mpr h₁)
+
 /-- Computable modular call step `SymEvalStmt.callSymbolic`. -/
 def stepCall? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName) (args : List Operand) : Option State :=
   match prog.findFun? fnName with
@@ -2562,13 +2595,14 @@ def stepCall? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName) (a
       let paramTys := fd.params.map Prod.snd
       let absIds := List.range' Ω_n.nextAbsId fd.regions.length
       let σ₀ := Ω_n.nextSym
-      let ℓ₀ := Ω_n.nextLoan
+      let ℓ₀ := argVals.foldr (fun v acc => max v.nextLoanBound acc) Ω_n.nextLoan
       match projOutputVal? Ω_n σ₀ ℓ₀ fd.retTy with
       | some v_out =>
         if absIds.all (fun id => !Ω_n.hasAbsId id) &&
            wellTypedArgs? Ω_n fd.regions argVals paramTys &&
            fd.regions.all (fun ρ => (projInputs? ρ argVals paramTys).isSome) &&
-           argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) then
+           argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
+           argVals.all (fun v => v_out.disjointLoans v) then
           let A_in := projInputsMap argVals paramTys
           let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
           let As := (absIds.zip fd.regions).map (fun (id, ρ) =>
@@ -2606,7 +2640,7 @@ theorem symEvalStmt_call_of_stepCall? {prog : Prog} {Ω₀ Ω_post : State}
   split at h <;> try contradiction
   rename_i hcond₁
   simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at hcond₁
-  rcases hcond₁ with ⟨⟨⟨hfreshAbs, htyped⟩, hinSome⟩, hshrOk⟩
+  rcases hcond₁ with ⟨⟨⟨⟨hfreshAbs, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩
   split at h <;> try contradiction
   rename_i h_hole hres
   split at h <;> try contradiction
@@ -2619,7 +2653,7 @@ theorem symEvalStmt_call_of_stepCall? {prog : Prog} {Ω₀ Ω_post : State}
   let paramTys := fd.params.map Prod.snd
   let absIds := List.range' Ω_n.nextAbsId fd.regions.length
   let σ₀ := Ω_n.nextSym
-  let ℓ₀ := Ω_n.nextLoan
+  let ℓ₀ := argVals.foldr (fun v acc => max v.nextLoanBound acc) Ω_n.nextLoan
   let A_in := projInputsMap argVals paramTys
   let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
   let As : List RegionAbs := (absIds.zip fd.regions).map (fun (id, ρ) =>
@@ -2633,6 +2667,7 @@ theorem symEvalStmt_call_of_stepCall? {prog : Prog} {Ω₀ Ω_post : State}
       (fun ρ hρ => ?_)
       (projOutput_of_projOutputVal? hout)
       (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
+      (fun v hv _ hout_l => Val.containsLoan_false_of_disjointLoans (hdisjOut v hv) hout_l)
     · obtain ⟨vs', hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
       change ProjInputs ρ argVals (fd.params.map Prod.snd) ((projInputs? ρ argVals (fd.params.map Prod.snd)).getD [])
       rw [hvs']

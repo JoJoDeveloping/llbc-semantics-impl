@@ -17,6 +17,7 @@ import LeanDev.Examples.BranchJoin
 import LeanDev.Examples.LoopReborrow
 import LeanDev.Examples.GetFst
 import LeanDev.Examples.IdShr
+import LeanDev.Examples.SharedReborrowSplit
 
 namespace LeanDev.LLBC
 

@@ -594,6 +594,15 @@ theorem StepEvalStmt.mono_done {m : LangMode} {prog : Prog} {n : Nat} {Ω Ω' : 
   case callPanic hfd hargs hinit _ ih =>
     exact .callPanic hfd hargs hinit (ih (by omega) rfl)
 
+/-- Non-diverging step-indexed evaluations in mode `m` (all results `res ≠ .div`, covering
+    outcomes `.unit`, `.ret`, `.panic`, `.brk i`, and `.cont i`) are upwards monotone in `n`. -/
+theorem StepEvalStmt.mono_of_ne_div {m : LangMode} {prog : Prog} {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
+    (h : StepEvalStmt m prog n Ω s res) (hne : res ≠ .div) {k : Nat} (hle : n ≤ k) :
+    StepEvalStmt m prog k Ω s res := by
+  cases res with
+  | div => exact False.elim (hne rfl)
+  | done r Ω' => exact h.mono_done hle
+
 /-! ## The `≤` Refinement Relation on `HLPL+` States (Figures 15 & 24 of arXiv:2404.02680) -/
 
 /-- The refinement relation `Ω_l ≤ Ω_r` (`StateRel Ω_l Ω_r`) between `HLPL+` states

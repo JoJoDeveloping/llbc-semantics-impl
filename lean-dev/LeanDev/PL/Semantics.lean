@@ -537,6 +537,15 @@ theorem StepEvalStmt.mono_done {prog : Prog} {n : Nat} {Ω Ω' : State} {s : Stm
   case callPanic hfd hargs hinit _ ih =>
     exact .callPanic hfd hargs hinit (ih (by omega) rfl)
 
+/-- Non-diverging step-indexed evaluations in `PL` (all results `res ≠ .div`, covering
+    outcomes `.unit`, `.ret`, `.panic`, `.brk i`, and `.cont i`) are upwards monotone in `n`. -/
+theorem StepEvalStmt.mono_of_ne_div {prog : Prog} {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
+    (h : StepEvalStmt prog n Ω s res) (hne : res ≠ .div) {k : Nat} (hle : n ≤ k) :
+    StepEvalStmt prog k Ω s res := by
+  cases res with
+  | div => exact False.elim (hne rfl)
+  | done r Ω' => exact h.mono_done hle
+
 private theorem call_frame_det {prog : Prog} {Ω₀ Ω₁ Ω₂ Ω₁' Ω₂' : State}
     {fnName : FunName} {args : List Operand} {fd fd' : FunDecl}
     (hfd₁ : prog.findFun? fnName = some fd)

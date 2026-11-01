@@ -637,6 +637,17 @@ inductive ReadPlace (Ω : State) (k : Cap) (p : Place) (v : Val) : Prop where
       (hsize : v.sizeof = p.ty.sizeof := by rfl) :
       ReadPlace Ω k p v
 
+/-- `ResolvePlace` can never resolve to `.step h₀ .loanShr` when the value at that hole is not a `.loanShr`. -/
+theorem ResolvePlace.ne_step_loanShr_of_not_loanShr {Ω : State} {k : Cap} {p : Place} {h₀ : Hole}
+    (hres : ResolvePlace Ω k p (.step h₀ .loanShr)) {u : Val}
+    (hlook : Ω.lookup (.step h₀ .loanShr) = some u)
+    (hnot : ∀ ℓ w, u ≠ .loanShr ℓ w) : False := by
+  cases hres with
+  | derefSharedBorrow _ _ hloan =>
+    rw [hloan] at hlook
+    cases hlook
+    exact hnot _ _ rfl
+
 /-- Any place resolved with capability `k ≠ .imm` (i.e. `.mut` or `.mov`) never jumps into a
     region abstraction (`h.insideAbs = false`), because only `P-Deref-SharedBorrow` (`k = .imm`)
     can target a hole outside the starting variable's tree. -/

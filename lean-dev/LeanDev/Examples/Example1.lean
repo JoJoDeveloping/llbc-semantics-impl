@@ -64,16 +64,16 @@ theorem main_init_rel : PLLLBCRel initPLState mainDecl.initState := by
 
 /-- Concrete `LLBC` execution of `mainDecl` from `mainDecl.initState` is safe. -/
 theorem main_llbc_safe : LLBCSafe prog mainDecl.initState mainDecl.body :=
-  ((prog_adequacy mainDecl List.mem_cons_self) (by sorry) main_wellTyped).1
+  ((prog_adequacy mainDecl List.mem_cons_self) LLBCSharp.simPreservationHyp_holds main_wellTyped).1
 
 /-- Concrete `LLBC` and compiled `PL` executions of `mainDecl` are bisimilar. -/
 theorem main_bisimilar : LLBCPLBisimilar prog mainDecl.initState initPLState mainDecl.body :=
-  ((prog_adequacy mainDecl List.mem_cons_self) (by sorry) main_wellTyped).2 main_init_rel
+  ((prog_adequacy mainDecl List.mem_cons_self) LLBCSharp.simPreservationHyp_holds main_wellTyped).2 main_init_rel
 
 /-- Compiled `PL` execution of `mainDecl` from `initPLState` is safe (never gets stuck). -/
 theorem main_pl_safe :
     PLSafe (PL.compileLLBCToPLProg prog) initPLState (PL.compileLLBCToPLStmt mainDecl.body) :=
-  Safe.of_forwardSim main_bisimilar.1 main_llbc_safe
+  Safe.of_simulation main_bisimilar.1 main_llbc_safe
 
 #print axioms prog_adequacy
 #print axioms main_wellTyped
