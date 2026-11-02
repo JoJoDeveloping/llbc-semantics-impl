@@ -5,6 +5,7 @@ import LeanDev.PL.Syntax
 import LeanDev.PL.Semantics
 import LeanDev.PL.Compilation
 import LeanDev.LLBCSharp
+import LeanDev.Translation
 import LeanDev.Adequacy
 
 open LeanDev (ProgAdequate)

@@ -10,6 +10,7 @@
 -/
 import LeanDev.LLBC
 import LeanDev.LLBCSharp
+import LeanDev.Translation
 import LeanDev.Simulations
 import LeanDev.PL
 
