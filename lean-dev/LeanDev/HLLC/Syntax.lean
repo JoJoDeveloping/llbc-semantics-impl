@@ -52,6 +52,48 @@ instance : Inhabited Expr where
 instance : Inhabited Val where
   default := .lit .unit
 
+mutual
+  def Expr.beq : Expr → Expr → Bool
+    | .val v₁, .val v₂ => v₁.beq v₂
+    | .var x₁, .var x₂ => x₁ == x₂
+    | .unop op₁ e₁, .unop op₂ e₂ => op₁ == op₂ && e₁.beq e₂
+    | .binop op₁ e₁₀ e₁₁, .binop op₂ e₂₀ e₂₁ => op₁ == op₂ && e₁₀.beq e₂₀ && e₁₁.beq e₂₁
+    | .pair e₁₀ e₁₁, .pair e₂₀ e₂₁ => e₁₀.beq e₂₀ && e₁₁.beq e₂₁
+    | .fst e₁, .fst e₂ => e₁.beq e₂
+    | .snd e₁, .snd e₂ => e₁.beq e₂
+    | .inl e₁, .inl e₂ => e₁.beq e₂
+    | .inr e₁, .inr e₂ => e₁.beq e₂
+    | .matchSum e₁ x₁₀ e₁₀ x₁₁ e₁₁, .matchSum e₂ x₂₀ e₂₀ x₂₁ e₂₁ =>
+        e₁.beq e₂ && x₁₀ == x₂₀ && e₁₀.beq e₂₀ && x₁₁ == x₂₁ && e₁₁.beq e₂₁
+    | .ite c₁ t₁ e₁, .ite c₂ t₂ e₂ => c₁.beq c₂ && t₁.beq t₂ && e₁.beq e₂
+    | .letIn x₁ e₁₁ e₁₂, .letIn x₂ e₂₁ e₂₂ => x₁ == x₂ && e₁₁.beq e₂₁ && e₁₂.beq e₂₂
+    | .lam x₁ b₁, .lam x₂ b₂ => x₁ == x₂ && b₁.beq b₂
+    | .app f₁ a₁, .app f₂ a₂ => f₁.beq f₂ && a₁.beq a₂
+    | .call f₁ as₁, .call f₂ as₂ => f₁ == f₂ && Expr.beqList as₁ as₂
+    | .loop i₁ x₁ b₁, .loop i₂ x₂ b₂ => i₁.beq i₂ && x₁ == x₂ && b₁.beq b₂
+    | .panic, .panic => true
+    | _, _ => false
+
+  def Expr.beqList : List Expr → List Expr → Bool
+    | [], [] => true
+    | e₁ :: es₁, e₂ :: es₂ => e₁.beq e₂ && Expr.beqList es₁ es₂
+    | _, _ => false
+
+  def Val.beq : Val → Val → Bool
+    | .lit l₁, .lit l₂ => l₁ == l₂
+    | .pair v₁₀ v₁₁, .pair v₂₀ v₂₁ => v₁₀.beq v₂₀ && v₁₁.beq v₂₁
+    | .inl v₁, .inl v₂ => v₁.beq v₂
+    | .inr v₁, .inr v₂ => v₁.beq v₂
+    | .lam x₁ b₁, .lam x₂ b₂ => x₁ == x₂ && b₁.beq b₂
+    | _, _ => false
+end
+
+instance : BEq Expr where
+  beq := Expr.beq
+
+instance : BEq Val where
+  beq := Val.beq
+
 /-! ## Convenient Value and Expression Helpers -/
 
 @[match_pattern] abbrev Val.bool (b : Bool) : Val := .lit (.bool b)
@@ -111,6 +153,32 @@ end
 /-- Substitute multiple variable bindings sequentially from left to right. -/
 def Expr.substMany (e : Expr) (bs : List (Var × Val)) : Expr :=
   bs.foldl (fun acc (x, v) => acc.subst x v) e
+
+mutual
+  /-- Syntactic free-variable containment check in an HLLC expression. -/
+  def Expr.hasVar (x : Var) : Expr → Bool
+    | .val _ => false
+    | .var y => y == x
+    | .unop _ e => e.hasVar x
+    | .binop _ e₀ e₁ => e₀.hasVar x || e₁.hasVar x
+    | .pair e₀ e₁ => e₀.hasVar x || e₁.hasVar x
+    | .fst e => e.hasVar x
+    | .snd e => e.hasVar x
+    | .inl e => e.hasVar x
+    | .inr e => e.hasVar x
+    | .matchSum e x₀ e₀ x₁ e₁ => e.hasVar x || (x₀ != x && e₀.hasVar x) || (x₁ != x && e₁.hasVar x)
+    | .ite ec et ee => ec.hasVar x || et.hasVar x || ee.hasVar x
+    | .letIn y e₁ e₂ => e₁.hasVar x || (y != x && e₂.hasVar x)
+    | .lam y body => y != x && body.hasVar x
+    | .app ef ea => ef.hasVar x || ea.hasVar x
+    | .call _ args => Expr.hasVarList x args
+    | .loop e_init x_acc e_body => e_init.hasVar x || (x_acc != x && e_body.hasVar x)
+    | .panic => false
+
+  def Expr.hasVarList (x : Var) : List Expr → Bool
+    | [] => false
+    | e :: es => e.hasVar x || Expr.hasVarList x es
+end
 
 /-! ## Function Declarations and Programs -/
 

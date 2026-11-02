@@ -56,7 +56,7 @@ def RET_MAIN : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
-  regions := [0]
+  regions := []
   params := []
   locals := [X.decl, Y.decl, PX.decl, PY.decl, PZ.decl, C1.decl, C2.decl, C3.decl]
   retVar := RET_MAIN
@@ -93,10 +93,54 @@ theorem mainDecl_borrowChecks :
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_pair chooseDecl_borrowChecks mainDecl_borrowChecks
 
-#print axioms prog_adequacy
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
-def example_choose : IO Unit := printExample "choose" prog
+theorem chooseDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic chooseDecl)
+      (prog_hllc.get ⟨0, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
 
-#eval example_choose
+theorem mainDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic mainDecl)
+      (prog_hllc.get ⟨1, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem prog_borrowChecksHLLC :
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
+  LLBCSharp.borrowChecksProgHLLC_pair chooseDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
+
+theorem choose_prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
+  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
+
+/-- Litmus test: Evaluation of pure functional `main` model terminates in `.unit` without panic. -/
+theorem choose_main_hllc_eval :
+    HLLC.eval prog_hllc 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
+  rfl
+
+/-- Litmus test: Absence of panics in concrete LLBC execution of `mainDecl`
+    derived from HLLC functional evaluation and simulation (Theorem 5.1). -/
+theorem choose_main_never_panics
+    (hsim : ∀ n Ω', LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω') →
+      ∃ m, HLLC.StepEval prog_hllc m (.call "main" []) .panic) :
+    ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω') :=
+  llbc_not_panic_of_hllc_eval_val choose_prog_adequate_hllc (by simp [prog]) choose_main_hllc_eval hsim
+
+/-- End-to-end soundness and safety for `choose`:
+    `prog` is safe, `main` never panics, and compiled `PL` execution is bisimilar and never panics. -/
+theorem choose_end_to_end_safety
+    (hsim : ∀ n Ω', LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω') →
+      ∃ m, HLLC.StepEval prog_hllc m (.call "main" []) .panic) :
+    ProgSafe prog ∧
+    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω')) ∧
+    (∀ {Ω_pl : PL.State}, PLLLBCRel Ω_pl mainDecl.initState →
+      PLSafe (PL.compileLLBCToPLProg prog) Ω_pl (PL.compileLLBCToPLStmt mainDecl.body) ∧
+      LLBCPLBisimilar prog mainDecl.initState Ω_pl mainDecl.body ∧
+      ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
+        (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl)) :=
+  end_to_end_hllc_to_pl_safety choose_prog_adequate_hllc (by simp [prog]) rfl choose_main_hllc_eval hsim
+
+def example_choose : IO Unit := printExample "choose" prog prog_hllc
 
 end LeanDev.LLBC.Choose

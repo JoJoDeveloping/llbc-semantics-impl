@@ -49,6 +49,19 @@ theorem mainDecl_borrowChecks :
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_singleton mainDecl_borrowChecks
 
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+
+theorem mainDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic mainDecl)
+      (prog_hllc.head (by decide)) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem prog_borrowChecksHLLC :
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
+  LLBCSharp.borrowChecksProgHLLC_singleton mainDecl_borrowChecksHLLC
+
 def initPLState : PL.State :=
   ((PL.State.empty.allocVar X.name (List.replicate X.ty.sizeof .bot)).allocVar PX.name (List.replicate PX.ty.sizeof .bot)).allocVar RET.name (List.replicate RET.ty.sizeof .bot)
 
@@ -75,15 +88,6 @@ theorem main_pl_safe :
     PLSafe (PL.compileLLBCToPLProg prog) initPLState (PL.compileLLBCToPLStmt mainDecl.body) :=
   Safe.of_simulation main_bisimilar.1 main_llbc_safe
 
-#print axioms prog_adequacy
-#print axioms main_wellTyped
-#print axioms main_init_rel
-#print axioms main_llbc_safe
-#print axioms main_bisimilar
-#print axioms main_pl_safe
-
-def example1 : IO Unit := printExample "example1" prog
-
-#eval example1
+def example1 : IO Unit := printExample "example1" prog prog_hllc
 
 end LeanDev.LLBC.Example1

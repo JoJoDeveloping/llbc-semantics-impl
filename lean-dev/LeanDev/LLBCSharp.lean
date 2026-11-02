@@ -51,3 +51,5 @@ import LeanDev.LLBCSharp.CallFraming.IfSymbolic
 import LeanDev.LLBCSharp.CallFraming.MatchSymbolic
 import LeanDev.LLBCSharp.CallFraming.CallSymbolic
 import LeanDev.LLBCSharp.CallFraming.ForwardSimulation
+import LeanDev.LLBCSharp.SimulationHLLCCont
+import LeanDev.LLBCSharp.SimulationHLLC

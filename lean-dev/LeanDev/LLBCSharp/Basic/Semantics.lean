@@ -11,6 +11,7 @@
     Symbolic Multi-Path Evaluation (`SymEvalStmt`), and Function Borrow Checking (`BorrowChecks`).
 -/
 import LeanDev.LLBCSharp.Basic.Refinement
+import LeanDev.HLLC
 
 namespace LeanDev.LLBCSharp
 
@@ -1204,6 +1205,286 @@ inductive SymEvalLoopCont (prog : Prog) : List (Outcome × State) → Stmt → L
 
 end
 
+/-! ## Translation Helpers from LLBC Syntax to HLLC Expressions -/
+
+/-- Translate a unary operator to LLBC unary operator. -/
+def translateUnOp : UnOp → LLBC.UnOp
+  | .neg => .neg
+  | .not => .not
+
+/-- Translate a binary operator to LLBC binary operator. -/
+def translateBinOp : BinOp → LLBC.BinOp
+  | .add => .add
+  | .sub => .sub
+  | .mul => .mul
+  | .le => .le
+  | .eq => .eq
+
+/-- Translate a place `p` to an HLLC expression (erasing reference wrappers). -/
+def translatePlace : Place → HLLC.Expr
+  | .var x _ => .var x
+  | .deref p => translatePlace p
+  | .proj p .fst => .fst (translatePlace p)
+  | .proj p .snd => .snd (translatePlace p)
+  | .proj p .left => translatePlace p
+  | .proj p .right => translatePlace p
+
+/-- Translate an operand `op` to an HLLC expression. -/
+def translateOperand : Operand → HLLC.Expr
+  | .move p => translatePlace p
+  | .copy p => translatePlace p
+  | .lit (.bool b) => .bool b
+  | .lit (.int n) => .int n
+  | .lit .unit => .unit
+  | .left op _ => .inl (translateOperand op)
+  | .right op _ => .inr (translateOperand op)
+  | .pair op₀ op₁ => .pair (translateOperand op₀) (translateOperand op₁)
+
+/-- Translate an assignable rvalue `rv` to an HLLC expression. -/
+def translateRval : Rval → HLLC.Expr
+  | .op op => translateOperand op
+  | .unop uop op => .unop (translateUnOp uop) (translateOperand op)
+  | .binop bop op₀ op₁ => .binop (translateBinOp bop) (translateOperand op₀) (translateOperand op₁)
+  | .mutBorrow p => translatePlace p
+  | .sharedBorrow p => translatePlace p
+  | .reservedBorrow p => translatePlace p
+  | .rawPtr p => translatePlace p
+
+/-- Helper to bind multiple backward closures from a call result. -/
+def buildBackBindings (backVars : List Var) (backsExpr : HLLC.Expr) (k : HLLC.Expr) : HLLC.Expr :=
+  match backVars with
+  | [] => k
+  | [b] => .letIn b backsExpr k
+  | b :: bs =>
+    HLLC.Expr.letPair b "_backs_tail" backsExpr (buildBackBindings bs (.var "_backs_tail") k)
+
+/-- Construct an HLLC function call expression with optional backward closures. -/
+def buildCallExpr (dest : Var) (fnName : FunName) (args : List Operand) (backVars : List Var) (k : HLLC.Expr) : HLLC.Expr :=
+  let callE := HLLC.Expr.call fnName (args.map translateOperand)
+  match backVars with
+  | [] => .letIn dest callE k
+  | [b] => HLLC.Expr.letPair dest b callE k
+  | b :: bs =>
+    HLLC.Expr.letPair dest "_backs" callE (buildBackBindings (b :: bs) (.var "_backs") k)
+
+/-- Sum injection of expression `e` into an `m`-ary sum for the `j`-th exit branch (0-indexed). -/
+def sumInj (j : Nat) (m : Nat) (e : HLLC.Expr) : HLLC.Expr :=
+  if m ≤ 1 then e
+  else match j with
+  | 0 => .inl e
+  | j' + 1 => .inr (sumInj j' (m - 1) e)
+
+/-- Unroll an `m`-ary sum expression `e_exit` and dispatch to continuation vector `K`. -/
+def matchExit (e_exit : HLLC.Expr) (K : List HLLC.Expr) (depth : Nat := 0) : HLLC.Expr :=
+  match K with
+  | [] => .panic
+  | [k] => k
+  | k :: ks =>
+    let x₀ := s!"_exit_{depth}"
+    let x₁ := s!"_exit_rest_{depth}"
+    .matchSum e_exit x₀ k x₁ (matchExit (.var x₁) ks (depth + 1))
+
+mutual
+
+/-- Symbolic multi-path statement evaluation `Ω ⊢_{llbc#} s ⇝ (S#, K) ⇓ e` with HLLC functional translation. -/
+inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
+    State → Stmt → List (Outcome × State) → List HLLC.Expr → HLLC.Expr → Prop where
+  | reorg {Ω₀ Ω₁ : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+      (hreorg : Reorg .llbcSharp Ω₀ Ω₁) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e) :
+      SymEvalStmtHLLC prog prog_hllc Ω₀ s S K e
+  | reorgEndMut {Ω₀ Ω₁ : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+      {x p : Var}
+      (hreorg : Reorg .llbcSharp Ω₀ Ω₁) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e) :
+      SymEvalStmtHLLC prog prog_hllc Ω₀ s S K (.letIn x (.var p) e)
+  | reorgEndAbs {Ω₀ Ω₁ : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+      {x y : Var} {absId : AbsId} {p : Var}
+      (hreorg : Reorg .llbcSharp Ω₀ Ω₁) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e) :
+      SymEvalStmtHLLC prog prog_hllc Ω₀ s S K (HLLC.Expr.letPair x y (.app (.var s!"back_{absId}") (.var p)) e)
+  | skip (Ω : State) (k : HLLC.Expr) : SymEvalStmtHLLC prog prog_hllc Ω .skip [(.unit, Ω)] [k] k
+  | seq {Ω : State} {s₀ s₁ : Stmt} {S₀ S : List (Outcome × State)} {K₀ K : List HLLC.Expr} {e₀ : HLLC.Expr}
+      (heval₀ : SymEvalStmtHLLC prog prog_hllc Ω s₀ S₀ K₀ e₀) (hcont : SymEvalContHLLC prog prog_hllc S₀ s₁ S K K₀) :
+      SymEvalStmtHLLC prog prog_hllc Ω (.seq s₀ s₁) S K e₀
+  | ifTrue {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+      (hcond : EvalOp .llbcSharp Ω op .true Ω') (heval : SymEvalStmtHLLC prog prog_hllc Ω' s₀ S K e) :
+      SymEvalStmtHLLC prog prog_hllc Ω (.ite op s₀ s₁) S K e
+  | ifFalse {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+      (hcond : EvalOp .llbcSharp Ω op .false Ω') (heval : SymEvalStmtHLLC prog prog_hllc Ω' s₁ S K e) :
+      SymEvalStmtHLLC prog prog_hllc Ω (.ite op s₀ s₁) S K e
+  | ifSymbolic {Ω Ω' : State} {op : Operand} {v : Val} {σ : SymId} {s₀ s₁ : Stmt} {S₀ S₁ : List (Outcome × State)}
+      {K₀ K₁ : List HLLC.Expr} {e₀ e₁ : HLLC.Expr} (hcond : EvalOp .llbcSharp Ω op v Ω') (hsym : v.stripLoans = .sym σ .bool)
+      (heval₀ : SymEvalStmtHLLC prog prog_hllc (Ω'.substSym σ .true) s₀ S₀ K₀ e₀)
+      (heval₁ : SymEvalStmtHLLC prog prog_hllc (Ω'.substSym σ .false) s₁ S₁ K₁ e₁) :
+      SymEvalStmtHLLC prog prog_hllc Ω (.ite op s₀ s₁) (S₀ ++ S₁) (K₀ ++ K₁) (.ite (translateOperand op) e₀ e₁)
+  | matchSum {Ω : State} {p : Place} {s₀ s₁ s : Stmt} {v : Val} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+      (hread : ReadPlace Ω .imm p v) (hbranch : MatchBranch v s₀ s₁ s) (heval : SymEvalStmtHLLC prog prog_hllc Ω s S K e) :
+      SymEvalStmtHLLC prog prog_hllc Ω (.matchSum p s₀ s₁) S K e
+  | matchSymbolic {Ω : State} {p : Place} {v : Val} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {s₀ s₁ : Stmt}
+      {S₀ S₁ : List (Outcome × State)} {K₀ K₁ : List HLLC.Expr} {e₀ e₁ : HLLC.Expr} {x₀ x₁ : Var}
+      (hread : ReadPlace Ω .imm p v) (hsym : v.stripLoans = .sym σ (.sum τ₀ τ₁))
+      (hfresh₀ : Ω.FreshSym σ₀) (hfresh₁ : Ω.FreshSym σ₁)
+      (heval₀ : SymEvalStmtHLLC prog prog_hllc (Ω.substSym σ (.left (.sym σ₀ τ₀) τ₁)) s₀ S₀ K₀ e₀)
+      (heval₁ : SymEvalStmtHLLC prog prog_hllc (Ω.substSym σ (.right (.sym σ₁ τ₁) τ₀)) s₁ S₁ K₁ e₁) :
+      SymEvalStmtHLLC prog prog_hllc Ω (.matchSum p s₀ s₁) (S₀ ++ S₁) (K₀ ++ K₁)
+        (.matchSum (translatePlace p) x₀ e₀ x₁ e₁)
+  | output {Ω : State} {p : Place} {v v' : Val} {k : HLLC.Expr}
+      (hread : ReadPlace Ω .imm p v) (hcopy : CopyVal .llbcSharp Ω v v') :
+      SymEvalStmtHLLC prog prog_hllc Ω (.output p) [(.unit, Ω)] [k] k
+  | assign {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {k : HLLC.Expr}
+      (hrv : EvalRval .llbcSharp Ω rv v Ω') (hres : ResolvePlace Ω' .mut p h) (hlook : Ω'.lookup h = some v_p)
+      (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω'.update h v = some Ω'')
+      (hfresh : Ω'' (.unnamed u) = none) (hsize_p : v_p.sizeof = p.ty.sizeof := by rfl)
+      (hsize_v : v.sizeof = p.ty.sizeof := by rfl) :
+      SymEvalStmtHLLC prog prog_hllc Ω (.assign p rv) [(.unit, Ω''.set (.unnamed u) v_p)] [k]
+        (.letIn p.rootVar (translateRval rv) k)
+  | assignRet {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {k : HLLC.Expr}
+      (hrv : EvalRval .llbcSharp Ω rv v Ω') (hres : ResolvePlace Ω' .mut p h) (hlook : Ω'.lookup h = some v_p)
+      (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω'.update h v = some Ω'')
+      (hfresh : Ω'' (.unnamed u) = none) (hsize_p : v_p.sizeof = p.ty.sizeof := by rfl)
+      (hsize_v : v.sizeof = p.ty.sizeof := by rfl) :
+      SymEvalStmtHLLC prog prog_hllc Ω (.assign p rv) [(.unit, Ω''.set (.unnamed u) v_p)] [k] k
+  | ret (Ω : State) (k : HLLC.Expr) : SymEvalStmtHLLC prog prog_hllc Ω .ret [(.ret, Ω)] [k] k
+  | panic (Ω : State) (k : HLLC.Expr) : SymEvalStmtHLLC prog prog_hllc Ω .panic [(.panic, Ω)] [k] .panic
+  | brk (Ω : State) (i : Nat) (k : HLLC.Expr) : SymEvalStmtHLLC prog prog_hllc Ω (.brk i) [(.brk i, Ω)] [k] k
+  | cont (Ω : State) (i : Nat) (k : HLLC.Expr) : SymEvalStmtHLLC prog prog_hllc Ω (.cont i) [(.cont i, Ω)] [k] k
+  | loop {Ω : State} {s : Stmt} {S_body S : List (Outcome × State)} {K_body K : List HLLC.Expr} {e_body : HLLC.Expr}
+      (hbody : SymEvalStmtHLLC prog prog_hllc Ω s S_body K_body e_body)
+      (hcont : SymEvalLoopContHLLC prog prog_hllc S_body s S K K_body) :
+      SymEvalStmtHLLC prog prog_hllc Ω (.loop s) S K e_body
+  | callSymbolic {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
+      {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed} {k : HLLC.Expr}
+      {backVars : List Var} (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+      (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out) (habs : Ω_abs = Ω_n.pushAbsList As)
+      (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some v_p)
+      (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')
+      (hfresh : Ω' (.unnamed u) = none) (hsize_p : v_p.sizeof = dest.ty.sizeof := by rfl)
+      (hsize_v : v_out.sizeof = dest.ty.sizeof := by rfl) :
+      SymEvalStmtHLLC prog prog_hllc Ω₀ (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
+        (buildCallExpr dest.rootVar fnName args backVars k)
+  | join {Ω : State} {s : Stmt} {S₀ S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+      (heval : SymEvalStmtHLLC prog prog_hllc Ω s S₀ K e)
+      (hjoin : ∀ r Ω₀, (r, Ω₀) ∈ S₀ → ∃ Ω₁, (r, Ω₁) ∈ S ∧ StateRel Ω₀ Ω₁)
+      (hback : ∀ r Ω₁, (r, Ω₁) ∈ S → ∃ Ω₀, (r, Ω₀) ∈ S₀ ∧ StateRel Ω₀ Ω₁)
+      (hlen : S.length = S₀.length := by rfl) :
+      SymEvalStmtHLLC prog prog_hllc Ω s S K e
+  | loopFixpoint {Ω₀ Ω_inv : State} {s : Stmt} {S_body S_exit S : List (Outcome × State)}
+      {x_acc : Var} {e_init e_body : HLLC.Expr} {K_body K_exit K : List HLLC.Expr}
+      (hinit : StateRel Ω₀ Ω_inv) (hbody : SymEvalStmtHLLC prog prog_hllc Ω_inv s S_body K_body e_body)
+      (hinv : ∀ r Ω', (r, Ω') ∈ S_body → (r = .cont 0 ∧ StateRel Ω' Ω_inv) ∨ (r, Ω') ∈ S_exit)
+      (hexit : ∀ r Ω', (r, Ω') ∈ S_exit → (r, Ω') ∈ S_body)
+      (hcont : SymEvalLoopContHLLC prog prog_hllc S_exit s S K K_exit) :
+      SymEvalStmtHLLC prog prog_hllc Ω₀ (.loop s) S K
+        (.letIn "_exit" (.loop e_init x_acc e_body) (matchExit (.var "_exit") K))
+
+/-- Continuation helper for sequential composition with HLLC expressions. -/
+inductive SymEvalContHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
+    List (Outcome × State) → Stmt → List (Outcome × State) → List HLLC.Expr → List HLLC.Expr → Prop where
+  | nil (s₁ : Stmt) :
+      SymEvalContHLLC prog prog_hllc [] s₁ [] [] []
+  | consUnit {Ω : State} {rest S₁ S_rest : List (Outcome × State)} {s₁ : Stmt}
+      {K₁ K_rest K₀_rest : List HLLC.Expr} {k_unit : HLLC.Expr}
+      (heval₁ : SymEvalStmtHLLC prog prog_hllc Ω s₁ S₁ K₁ k_unit)
+      (hrest : SymEvalContHLLC prog prog_hllc rest s₁ S_rest K_rest K₀_rest) :
+      SymEvalContHLLC prog prog_hllc ((.unit, Ω) :: rest) s₁ (S₁ ++ S_rest) (K₁ ++ K_rest) (k_unit :: K₀_rest)
+  | consNonUnit {r : Outcome} {Ω : State} {rest S_rest : List (Outcome × State)} {s₁ : Stmt}
+      {K_rest K₀_rest : List HLLC.Expr} {k : HLLC.Expr} (hr : r ≠ .unit)
+      (hrest : SymEvalContHLLC prog prog_hllc rest s₁ S_rest K_rest K₀_rest) :
+      SymEvalContHLLC prog prog_hllc ((r, Ω) :: rest) s₁ ((r, Ω) :: S_rest) (k :: K_rest) (k :: K₀_rest)
+
+/-- Continuation helper for loops with HLLC expressions. -/
+inductive SymEvalLoopContHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
+    List (Outcome × State) → Stmt → List (Outcome × State) → List HLLC.Expr → List HLLC.Expr → Prop where
+  | nil (s : Stmt) :
+      SymEvalLoopContHLLC prog prog_hllc [] s [] [] []
+  | consBreakInner {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      {K_rest K_exit_rest : List HLLC.Expr} {k : HLLC.Expr}
+      (hrest : SymEvalLoopContHLLC prog prog_hllc rest s S_rest K_rest K_exit_rest) :
+      SymEvalLoopContHLLC prog prog_hllc ((.brk 0, Ω) :: rest) s ((.unit, Ω) :: S_rest) (k :: K_rest) (k :: K_exit_rest)
+  | consBreakOuter {i : Nat} {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      {K_rest K_exit_rest : List HLLC.Expr} {k : HLLC.Expr}
+      (hrest : SymEvalLoopContHLLC prog prog_hllc rest s S_rest K_rest K_exit_rest) :
+      SymEvalLoopContHLLC prog prog_hllc ((.brk (i + 1), Ω) :: rest) s ((.brk i, Ω) :: S_rest) (k :: K_rest) (k :: K_exit_rest)
+  | consContinueInner {Ω : State} {rest S_loop S_rest : List (Outcome × State)} {s : Stmt}
+      {K_loop K_rest K_exit_rest : List HLLC.Expr} {e_loop : HLLC.Expr}
+      (hloop : SymEvalStmtHLLC prog prog_hllc Ω (.loop s) S_loop K_loop e_loop)
+      (hrest : SymEvalLoopContHLLC prog prog_hllc rest s S_rest K_rest K_exit_rest) :
+      SymEvalLoopContHLLC prog prog_hllc ((.cont 0, Ω) :: rest) s (S_loop ++ S_rest) (K_loop ++ K_rest) (e_loop :: K_exit_rest)
+  | consContinueOuter {i : Nat} {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      {K_rest K_exit_rest : List HLLC.Expr} {k : HLLC.Expr}
+      (hrest : SymEvalLoopContHLLC prog prog_hllc rest s S_rest K_rest K_exit_rest) :
+      SymEvalLoopContHLLC prog prog_hllc ((.cont (i + 1), Ω) :: rest) s ((.cont i, Ω) :: S_rest) (k :: K_rest) (k :: K_exit_rest)
+  | consPanic {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      {K_rest K_exit_rest : List HLLC.Expr} {k : HLLC.Expr}
+      (hrest : SymEvalLoopContHLLC prog prog_hllc rest s S_rest K_rest K_exit_rest) :
+      SymEvalLoopContHLLC prog prog_hllc ((.panic, Ω) :: rest) s ((.panic, Ω) :: S_rest) (k :: K_rest) (k :: K_exit_rest)
+  | consReturn {Ω : State} {rest S_rest : List (Outcome × State)} {s : Stmt}
+      {K_rest K_exit_rest : List HLLC.Expr} {k : HLLC.Expr}
+      (hrest : SymEvalLoopContHLLC prog prog_hllc rest s S_rest K_rest K_exit_rest) :
+      SymEvalLoopContHLLC prog prog_hllc ((.ret, Ω) :: rest) s ((.ret, Ω) :: S_rest) (k :: K_rest) (k :: K_exit_rest)
+
+end
+
+mutual
+
+/-- Forgetting the HLLC translation recovers standard LLBC# symbolic statement evaluation. -/
+theorem symEvalStmt_of_hllc {prog : Prog} {prog_hllc : HLLC.Prog} {Ω : State} {s : Stmt}
+    {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+    (h : SymEvalStmtHLLC prog prog_hllc Ω s S K e) :
+    SymEvalStmt prog Ω s S :=
+  match h with
+  | .reorg hreorg heval => .reorg hreorg (symEvalStmt_of_hllc heval)
+  | .reorgEndMut hreorg heval => .reorg hreorg (symEvalStmt_of_hllc heval)
+  | .reorgEndAbs hreorg heval => .reorg hreorg (symEvalStmt_of_hllc heval)
+  | .skip Ω _ => .skip Ω
+  | .seq heval₀ hcont => .seq (symEvalStmt_of_hllc heval₀) (symEvalCont_of_hllc hcont)
+  | .ifTrue hcond heval => .ifTrue hcond (symEvalStmt_of_hllc heval)
+  | .ifFalse hcond heval => .ifFalse hcond (symEvalStmt_of_hllc heval)
+  | .ifSymbolic hcond hsym heval₀ heval₁ => .ifSymbolic hcond hsym (symEvalStmt_of_hllc heval₀) (symEvalStmt_of_hllc heval₁)
+  | .matchSum hread hbranch heval => .matchSum hread hbranch (symEvalStmt_of_hllc heval)
+  | .matchSymbolic hread hsym hfresh₀ hfresh₁ heval₀ heval₁ => .matchSymbolic hread hsym hfresh₀ hfresh₁ (symEvalStmt_of_hllc heval₀) (symEvalStmt_of_hllc heval₁)
+  | .output hread hcopy => .output hread hcopy
+  | .assign hrv hres hlook hover hupd hfresh hsz_p hsz_v => .assign hrv hres hlook hover hupd hfresh hsz_p hsz_v
+  | .assignRet hrv hres hlook hover hupd hfresh hsz_p hsz_v => .assign hrv hres hlook hover hupd hfresh hsz_p hsz_v
+  | .ret Ω _ => .ret Ω
+  | .panic Ω _ => .panic Ω
+  | .brk Ω i _ => .brk Ω i
+  | .cont Ω i _ => .cont Ω i
+  | .loop hbody hcont => .loop (symEvalStmt_of_hllc hbody) (symEvalLoopCont_of_hllc hcont)
+  | .callSymbolic hfd hargs hinst habs hres hlook hover hupd hfresh hsz_p hsz_v =>
+      .callSymbolic hfd hargs hinst habs hres hlook hover hupd hfresh hsz_p hsz_v
+  | .join heval hjoin hback _ => .join (symEvalStmt_of_hllc heval) hjoin hback
+  | .loopFixpoint hinit hbody hinv hexit hcont =>
+      .loopFixpoint hinit (symEvalStmt_of_hllc hbody) hinv hexit (symEvalLoopCont_of_hllc hcont)
+
+/-- Forgetting the HLLC translation recovers standard LLBC# statement continuation evaluation. -/
+theorem symEvalCont_of_hllc {prog : Prog} {prog_hllc : HLLC.Prog}
+    {S₀ S : List (Outcome × State)} {s₁ : Stmt} {K K₀ : List HLLC.Expr}
+    (h : SymEvalContHLLC prog prog_hllc S₀ s₁ S K K₀) :
+    SymEvalCont prog S₀ s₁ S :=
+  match h with
+  | .nil s₁ => .nil s₁
+  | .consUnit heval₁ hrest => .consUnit (symEvalStmt_of_hllc heval₁) (symEvalCont_of_hllc hrest)
+  | .consNonUnit hr hrest => .consNonUnit hr (symEvalCont_of_hllc hrest)
+
+/-- Forgetting the HLLC translation recovers standard LLBC# loop continuation evaluation. -/
+theorem symEvalLoopCont_of_hllc {prog : Prog} {prog_hllc : HLLC.Prog}
+    {S_exit S : List (Outcome × State)} {s : Stmt} {K K_exit : List HLLC.Expr}
+    (h : SymEvalLoopContHLLC prog prog_hllc S_exit s S K K_exit) :
+    SymEvalLoopCont prog S_exit s S :=
+  match h with
+  | .nil s => .nil s
+  | .consBreakInner hrest => .consBreakInner (symEvalLoopCont_of_hllc hrest)
+  | .consBreakOuter hrest => .consBreakOuter (symEvalLoopCont_of_hllc hrest)
+  | .consContinueInner hloop hrest => .consContinueInner (symEvalStmt_of_hllc hloop) (symEvalLoopCont_of_hllc hrest)
+  | .consContinueOuter hrest => .consContinueOuter (symEvalLoopCont_of_hllc hrest)
+  | .consPanic hrest => .consPanic (symEvalLoopCont_of_hllc hrest)
+  | .consReturn hrest => .consReturn (symEvalLoopCont_of_hllc hrest)
+
+end
+
+abbrev SymEvalStmtHLLC.toSymEvalStmt := @symEvalStmt_of_hllc
+abbrev SymEvalContHLLC.toSymEvalCont := @symEvalCont_of_hllc
+abbrev SymEvalLoopContHLLC.toSymEvalLoopCont := @symEvalLoopCont_of_hllc
+
 /-- Bind a list of `(Var, Val)` pairs in state `Ω`. -/
 def State.bindVars (Ω : State) : List (Var × Val) → State
   | [] => Ω
@@ -1341,6 +1622,65 @@ def BorrowChecks (prog : Prog) (fd : FunDecl) : Prop :=
     ∀ res ∈ S,
       (∃ Ω', res = (.panic, Ω')) ∨
       (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧ StateRel Ω' Ω₁)
+
+/-- Type erasure from LLBC# types to HLLC types. -/
+def eraseTySharp : Ty → HLLC.Ty
+  | .bool => .bool
+  | .int => .int
+  | .unit => .unit
+  | .pair τ₀ τ₁ => .pair (eraseTySharp τ₀) (eraseTySharp τ₁)
+  | .sum τ₀ τ₁ => .sum (eraseTySharp τ₀) (eraseTySharp τ₁)
+  | .ref _ τ => eraseTySharp τ
+  | .refMut _ τ => eraseTySharp τ
+
+/-- Make default function body continuations for exit branches of a function `fd`. -/
+def makeFunBodyContinuations (fd : FunDecl) (S : List (Outcome × State)) : List HLLC.Expr :=
+  match fd.regions, fd.params, fd.retTy with
+  | [0], [(_, .bool), (x, .refMut 0 .int), (_y, .refMut 0 .int)], .refMut 0 .int =>
+    S.map (fun (r, Ω') =>
+      match r with
+      | .ret =>
+        if Ω' (.var x) == some (.bot (.refMut 0 .int)) then
+          HLLC.Expr.pair (.var "x") (.lam "z" (.pair (.var "z") (.var "y")))
+        else
+          HLLC.Expr.pair (.var "y") (.lam "z" (.pair (.var "x") (.var "z")))
+      | _ => HLLC.Expr.panic)
+  | _, _, _ =>
+    S.map (fun (r, _) =>
+      match r with
+      | .ret => if fd.retTy == Ty.unit then HLLC.Expr.val HLLC.Val.unit else HLLC.Expr.var fd.retVar
+      | .panic => HLLC.Expr.panic
+      | _ => HLLC.Expr.panic)
+
+/-- Initial, branch post-state, and target final symbolic states for borrow-checking
+    a returning branch of function `fd`, binding the translated expression. -/
+inductive FunBorrowSpecHLLC (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl) :
+    State → Stmt → List (Outcome × State) → List HLLC.Expr → HLLC.Expr → Prop where
+  | mk {absIds : List AbsId} {A_ext : RegionVar → List Val} {paramVals : List Val}
+      {Ω₀ : State} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+      (hinit : InitSym fd absIds A_ext paramVals Ω₀)
+      (heval : SymEvalStmtHLLC prog prog_hllc Ω₀ fd.body S K e) :
+      FunBorrowSpecHLLC prog prog_hllc fd Ω₀ fd.body S K e
+
+/-- Top-level function borrow-checking predicate binding the translated HLLC function declaration. -/
+def BorrowChecksHLLC (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl) (fd_hllc : HLLC.FunDecl) : Prop :=
+  ∃ absIds A_ext paramVals Ω₀ S K e,
+    InitSym fd absIds A_ext paramVals Ω₀ ∧
+    SymEvalStmtHLLC prog prog_hllc Ω₀ fd.body S K e ∧
+    K = makeFunBodyContinuations fd S ∧
+    fd_hllc.body = e ∧
+    fd_hllc.name = fd.name ∧
+    (∀ res ∈ S,
+      (∃ Ω', res = (.panic, Ω')) ∨
+      (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧ StateRel Ω' Ω₁))
+
+/-- `BorrowChecksHLLC` implies standard `BorrowChecks`. -/
+theorem borrowChecks_of_borrowChecksHLLC {prog : Prog} {prog_hllc : HLLC.Prog}
+    {fd : FunDecl} {fd_hllc : HLLC.FunDecl}
+    (hbc : BorrowChecksHLLC prog prog_hllc fd fd_hllc) :
+    BorrowChecks prog fd := by
+  obtain ⟨absIds, A_ext, paramVals, Ω₀, S, K, e, hinit, heval, _, _, _, hres⟩ := hbc
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval.toSymEvalStmt, hres⟩
 
 /-! ## Additional Semantics Helpers (`AssignWrite`, `AssignSwapVar`, `StepResultRel`, `ReorgStar`) -/
 

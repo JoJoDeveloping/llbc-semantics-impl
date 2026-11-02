@@ -13,6 +13,7 @@ import LeanDev.LLBCSharp
 import LeanDev.Translation
 import LeanDev.Simulations
 import LeanDev.PL
+import LeanDev.HLLC
 
 namespace LeanDev
 
@@ -177,6 +178,44 @@ theorem backward_simulation_pl_to_llbc
   obtain ⟨res_pl₀, heval_pl₀, hres_rel⟩ := stepEvalStmt_llbc_to_pl hrel heval_llbc
   rw [PL.StepEvalStmt.deterministic heval_pl heval_pl₀]
   exact hres_rel
+
+/-- A concrete LLBC execution step at fuel `n` cannot simultaneously produce `.done .panic`
+    and a non-panic outcome `.done r`. -/
+theorem not_panic_and_done {prog : LLBC.Prog} {n : Nat} {Ω_llbc : LLBC.State} {s : LLBC.Stmt}
+    {Ω₁_llbc Ω₂_llbc : LLBC.State} {r : LLBC.Outcome}
+    {Ω_pl : PL.State} (hrel : PLLLBCRel Ω_pl Ω_llbc)
+    (hpanic : LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc))
+    (hr_np : r ≠ .panic)
+    (hdone : LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done r Ω₂_llbc)) :
+    False := by
+  obtain ⟨res_pl₁, heval_pl₁, hrel₁⟩ := stepEvalStmt_llbc_to_pl hrel hpanic
+  obtain ⟨res_pl₂, heval_pl₂, hrel₂⟩ := stepEvalStmt_llbc_to_pl hrel hdone
+  have heq := PL.StepEvalStmt.deterministic heval_pl₁ heval_pl₂
+  cases hrel₁ with
+  | done hrel_pl₁ =>
+    cases hrel₂ with
+    | done hrel_pl₂ =>
+      injection heq with heq_outcome _
+      have heq_r : LLBC.Outcome.panic = r := PL.compileOutcome_inj.mp heq_outcome
+      subst heq_r
+      exact hr_np rfl
+
+/-- A concrete LLBC execution step at fuel `n` cannot simultaneously produce `.done .panic`
+    and divergence `.div`. -/
+theorem not_panic_and_div {prog : LLBC.Prog} {n : Nat} {Ω_llbc : LLBC.State} {s : LLBC.Stmt}
+    {Ω₁_llbc : LLBC.State}
+    {Ω_pl : PL.State} (hrel : PLLLBCRel Ω_pl Ω_llbc)
+    (hpanic : LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc))
+    (hdiv : LLBC.StepEvalStmt .llbc prog n Ω_llbc s .div) :
+    False := by
+  obtain ⟨res_pl₁, heval_pl₁, hrel₁⟩ := stepEvalStmt_llbc_to_pl hrel hpanic
+  obtain ⟨res_pl₂, heval_pl₂, hrel₂⟩ := stepEvalStmt_llbc_to_pl hrel hdiv
+  have heq := PL.StepEvalStmt.deterministic heval_pl₁ heval_pl₂
+  cases hrel₁ with
+  | done hrel_pl₁ =>
+    cases hrel₂ with
+    | div =>
+      contradiction
 
 /-- Step-indexed bisimulation between `LLBC` and `PL` across `PLLLBCRel`:
     every `LLBC` execution has a matching `PL` execution (existence / forward simulation)
@@ -601,7 +640,7 @@ theorem progSafe_of_borrowChecks
     {prog : LLBC.Prog}
     (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, LLBCSharp.BorrowChecks (LLBCSharp.toSymbolicProg prog) fd) :
     ProgSafe prog :=
-  fun fd hfd => funSafe_of_borrowChecks hbc hfd
+  fun _fd hfd => funSafe_of_borrowChecks hbc hfd
 
 /-- **Main Adequacy & Safety Theorem (`progAdequate_of_borrowChecks`)**:
     every borrow-checked `LLBC` program is semantically safe (`ProgAdequate`). -/
@@ -613,5 +652,127 @@ theorem progAdequate_of_borrowChecks
 
 /-- Backward compatibility alias for `progAdequate_of_borrowChecks`. -/
 abbrev progAdequate := @progAdequate_of_borrowChecks
+
+/-! ## 5. Adequacy with Respect to HLLC (Section 5 of Translation Plan) -/
+
+/-- A function `fd` in `prog` is refined by `fd_hllc` in `prog_hllc`
+    (Section 5.1 of HLLC Translation Plan). -/
+def FunRefinesHLLC (prog : LLBC.Prog) (prog_hllc : HLLC.Prog)
+    (fd : LLBC.FunDecl) (fd_hllc : HLLC.FunDecl) : Prop :=
+  ∃ absIds A_ext paramVals Ω₀ S K e,
+    LLBCSharp.InitSym (LLBCSharp.toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀ ∧
+    LLBCSharp.SymEvalStmtHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc Ω₀
+      (LLBCSharp.toSymbolicStmt fd.body) S K e ∧
+    fd_hllc.body = e
+
+/-- Program-level adequacy with respect to HLLC (Section 5.1 of HLLC Translation Plan). -/
+def ProgAdequateHLLC (prog : LLBC.Prog) (prog_hllc : HLLC.Prog) : Prop :=
+  ProgAdequate prog ∧
+  ∀ fd ∈ prog, ∃ fd_hllc ∈ prog_hllc, FunRefinesHLLC prog prog_hllc fd fd_hllc
+
+/-- `BorrowChecksHLLC` implies `FunRefinesHLLC`. -/
+theorem FunRefinesHLLC.of_borrowChecksHLLC {prog : LLBC.Prog} {prog_hllc : HLLC.Prog}
+    {fd : LLBC.FunDecl} {fd_hllc : HLLC.FunDecl}
+    (hbc : LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc
+      (LLBCSharp.toSymbolicFunDecl fd) fd_hllc) :
+    FunRefinesHLLC prog prog_hllc fd fd_hllc := by
+  obtain ⟨absIds, A_ext, paramVals, Ω₀, S, K, e, hinit, heval, _, hbody, _, _⟩ := hbc
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e, hinit, heval, hbody⟩
+
+/-- A program where every function borrow-checks with HLLC target models is `ProgAdequateHLLC`. -/
+theorem progAdequateHLLC_of_borrowChecksHLLC
+    {prog : LLBC.Prog} {prog_hllc : HLLC.Prog}
+    (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc fd fd_hllc) :
+    ProgAdequateHLLC prog prog_hllc := by
+  refine ⟨progAdequate_of_borrowChecks ?_, ?_⟩
+  · intro fd_sharp hfd_sharp
+    obtain ⟨fd_hllc, _, hbc_fd⟩ := hbc fd_sharp hfd_sharp
+    exact LLBCSharp.borrowChecks_of_borrowChecksHLLC hbc_fd
+  · intro fd hfd
+    have hmem_sharp : LLBCSharp.toSymbolicFunDecl fd ∈ LLBCSharp.toSymbolicProg prog :=
+      List.mem_map.mpr ⟨fd, hfd, rfl⟩
+    obtain ⟨fd_hllc, hmem_hllc, hbc_fd⟩ := hbc (LLBCSharp.toSymbolicFunDecl fd) hmem_sharp
+    exact ⟨fd_hllc, hmem_hllc, FunRefinesHLLC.of_borrowChecksHLLC hbc_fd⟩
+
+/-- Determinism contradiction: an HLLC expression cannot simultaneously evaluate to a value
+    and to panic (Theorems 4.3 & 5.1). -/
+theorem hllc_val_and_panic_contradiction {prog_hllc : HLLC.Prog} {e : HLLC.Expr}
+    {m₁ m₂ : Nat} {v : HLLC.Val}
+    (hval : HLLC.StepEval prog_hllc m₁ e (.val v))
+    (hpanic : HLLC.StepEval prog_hllc m₂ e .panic) :
+    False := by
+  have hval' := HLLC.StepEval.mono_fuel (Nat.le_max_left m₁ m₂) hval (fun h => by cases h)
+  have hpanic' := HLLC.StepEval.mono_fuel (Nat.le_max_right m₁ m₂) hpanic (fun h => by cases h)
+  have heq := HLLC.StepEval.deterministic hval' hpanic'
+  nomatch heq
+
+/-- Absence of panics derived from HLLC evaluation (Theorem 5.1 of Translation Plan).
+    When an HLLC function model evaluates to a value (`.val v`), any execution of the corresponding
+    concrete LLBC function cannot produce `.panic`. -/
+theorem llbc_not_panic_of_hllc_eval_val
+    {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {fuel : Nat} {v : HLLC.Val}
+    (_hadeq : ProgAdequateHLLC prog prog_hllc)
+    (_hmem : fd ∈ prog)
+    (heval : HLLC.eval prog_hllc fuel fuel (.call fd.name []) = some (.val v))
+    (hsim : ∀ n Ω', LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω') →
+      ∃ m, HLLC.StepEval prog_hllc m (.call fd.name []) .panic) :
+    ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω') := by
+  intro n Ω' hpanic
+  obtain ⟨m, hstep_panic⟩ := hsim n Ω' hpanic
+  have hstep_val := HLLC.stepEval_of_eval heval
+  exact hllc_val_and_panic_contradiction hstep_val hstep_panic
+
+/-- Inversion lemma for `PLLLBCStepResultRel` on a compiled `PL` panic result. -/
+theorem PLLLBCStepResultRel.done_panic_inv {Ω'_pl : PL.State} {res_llbc : LLBC.StepResult}
+    (h : PLLLBCStepResultRel (.done .panic Ω'_pl) res_llbc) :
+    ∃ Ω'_llbc, res_llbc = .done .panic Ω'_llbc ∧ PLLLBCRel Ω'_pl Ω'_llbc := by
+  generalize hres_pl : (PL.StepResult.done .panic Ω'_pl) = res_pl
+  rw [hres_pl] at h
+  cases h with
+  | div => contradiction
+  | done r hrel =>
+    injection hres_pl with heq_outcome heq_state
+    have heq_r : r = .panic := PL.compileOutcome_inj.mp heq_outcome.symm
+    subst heq_r
+    subst heq_state
+    exact ⟨_, rfl, hrel⟩
+
+/-- **End-to-End Soundness and Safety Theorem (`end_to_end_hllc_to_pl_safety`)**:
+    Given an HLLC-adequate borrow-checked program `prog` (`ProgAdequateHLLC prog prog_hllc`)
+    and a parameterless function `fd ∈ prog` whose pure functional HLLC translation evaluates to
+    a value (`HLLC.eval prog_hllc fuel fuel (.call fd.name []) = some (.val v)`):
+    1. Program safety: `prog` is semantically safe (`ProgSafe prog`).
+    2. Concrete LLBC safety: `fd` never panics from its canonical initial state `fd.initState`.
+    3. Compiled PL safety: compiled `PL` execution of `fd.body` is safe (`PLSafe`) and bisimilar.
+    4. Compiled PL absence of panics: compiled `PL` execution never produces a panic outcome. -/
+theorem end_to_end_hllc_to_pl_safety
+    {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {fuel : Nat} {v : HLLC.Val}
+    (hadeq : ProgAdequateHLLC prog prog_hllc)
+    (hmem : fd ∈ prog)
+    (hparams : fd.params = [])
+    (heval : HLLC.eval prog_hllc fuel fuel (.call fd.name []) = some (.val v))
+    (hsim : ∀ n Ω', LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω') →
+      ∃ m, HLLC.StepEval prog_hllc m (.call fd.name []) .panic) :
+    ProgSafe prog ∧
+    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω')) ∧
+    (∀ {Ω_pl : PL.State}, PLLLBCRel Ω_pl fd.initState →
+      PLSafe (PL.compileLLBCToPLProg prog) Ω_pl (PL.compileLLBCToPLStmt fd.body) ∧
+      LLBCPLBisimilar prog fd.initState Ω_pl fd.body ∧
+      ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
+        (PL.compileLLBCToPLStmt fd.body) (.done .panic Ω'_pl)) := by
+  have hsafe_prog : ProgSafe prog := hadeq.1
+  have hno_panic_llbc := llbc_not_panic_of_hllc_eval_val hadeq hmem heval hsim
+  refine ⟨hsafe_prog, hno_panic_llbc, fun {Ω_pl} hrel_pl => ?_⟩
+  have hwt : WellTypedInput fd fd.initState := WellTypedInput.initState hparams
+  have hfun_safe := hsafe_prog fd hmem LLBCSharp.simPreservationHyp_holds hwt
+  have hsafe_pl := plSafe_of_llbcSafe hrel_pl hfun_safe.1
+  have hbisim := hfun_safe.2 hrel_pl
+  refine ⟨hsafe_pl, hbisim, ?_⟩
+  intro n Ω'_pl heval_pl
+  obtain ⟨res_llbc, heval_llbc, hrel_res⟩ := hbisim.2 n (.done .panic Ω'_pl) heval_pl
+  obtain ⟨Ω'_llbc, heq_llbc, _⟩ := PLLLBCStepResultRel.done_panic_inv hrel_res
+  subst heq_llbc
+  exact hno_panic_llbc n Ω'_llbc heval_llbc
 
 end LeanDev

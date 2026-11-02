@@ -72,10 +72,24 @@ theorem mainDecl_borrowChecks :
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_pair idShrDecl_borrowChecks mainDecl_borrowChecks
 
-#print axioms prog_adequacy
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
-def example_id_shr : IO Unit := printExample "id_shr" prog
+theorem idShrDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic idShrDecl)
+      (prog_hllc.get ⟨0, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
 
-#eval example_id_shr
+theorem mainDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic mainDecl)
+      (prog_hllc.get ⟨1, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem prog_borrowChecksHLLC :
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
+  LLBCSharp.borrowChecksProgHLLC_pair idShrDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
+
+def example_id_shr : IO Unit := printExample "id_shr" prog prog_hllc
 
 end LeanDev.LLBC.IdShr

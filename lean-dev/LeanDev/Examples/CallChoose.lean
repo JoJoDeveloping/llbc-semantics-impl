@@ -105,10 +105,29 @@ theorem mainDecl_borrowChecks :
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_triple chooseDecl_borrowChecks callChooseDecl_borrowChecks mainDecl_borrowChecks
 
-#print axioms prog_adequacy
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
-def example_call_choose : IO Unit := printExample "call_choose" prog
+theorem chooseDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic chooseDecl)
+      (prog_hllc.get ⟨0, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
 
-#eval example_call_choose
+theorem callChooseDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic callChooseDecl)
+      (prog_hllc.get ⟨1, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem mainDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic mainDecl)
+      (prog_hllc.get ⟨2, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem prog_borrowChecksHLLC :
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
+  LLBCSharp.borrowChecksProgHLLC_triple chooseDecl_borrowChecksHLLC callChooseDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
+
+def example_call_choose : IO Unit := printExample "call_choose" prog prog_hllc
 
 end LeanDev.LLBC.CallChoose
