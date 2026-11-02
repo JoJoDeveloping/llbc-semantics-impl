@@ -507,95 +507,20 @@ private theorem EvalOp.of_set_fresh_var {m : SymMode} {Ω₀ Ω₁' : State} {y�
       have hvb_false : v_b.containsSym σ = Bool.false := havoid_b σ hv₀_sym hno_mid
       simp [Val.containsSym, hva_false, hvb_false]
 
-/-! ### `RvalEdgeCaseHyp`, `EvalOp.preserves_rel`, and `PassArgs.preserves_rel` (Lemma C.1a) -/
-
-/-- Hypothesis bundle capturing the remaining rvalue/copy preservation subcases across `StateRel`
-    (discharged once the side-condition refinements in `Refinement.lean` / `Semantics.lean` are applied). -/
-structure RvalEdgeCaseHyp : Prop where
-  matchBranch_preserves :
-    ∀ {Ω_l Ω_r : State} {p : Place} {v_r : Val} {s₀ s₁ s : Stmt},
-      Ω_l.WF →
-      StateRel Ω_l Ω_r →
-      ReadPlace Ω_r .imm p v_r →
-      MatchBranch v_r s₀ s₁ s →
-      ∃ v_l, ReadPlace Ω_l .imm p v_l ∧ MatchBranch v_l s₀ s₁ s
-
-  copy_preserves :
-    ∀ {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val},
-      Ω_l.WF →
-      StateRel Ω_l Ω_r →
-      ReadPlace Ω_r .imm p v_r →
-      CopyVal .llbcPlus Ω_r v_r v'_r →
-      ∃ v_l v'_l,
-        ReadPlace Ω_l .imm p v_l ∧
-        CopyVal .llbcPlus Ω_l v_l v'_l ∧
-        ValStateRel v'_l Ω_l v'_r Ω_r
-
-  mutBorrow_preserves :
-    ∀ {Ω_l Ω_r Ω'_r : State} {p : Place} {h : Hole} {v_l v_r : Val} {ℓ_r : Loan} {τ : Ty},
-      Ω_l.WF →
-      StateRel Ω_l Ω_r →
-      ResolvePlace Ω_l .mut p h →
-      ResolvePlace Ω_r .mut p h →
-      Ω_l.lookup h = some v_l →
-      Ω_r.lookup h = some v_r →
-      v_l.canTakeMutBor = Bool.true →
-      v_r.canTakeMutBor = Bool.true →
-      Ω_r.FreshLoan ℓ_r →
-      Ω_r.update h (.loanMut ℓ_r τ) = some Ω'_r →
-      v_l.sizeof = τ.sizeof →
-      v_r.sizeof = τ.sizeof →
-      ∃ ℓ_l Ω'_l,
-        Ω_l.FreshLoan ℓ_l ∧
-        Ω_l.update h (.loanMut ℓ_l τ) = some Ω'_l ∧
-        ValStateRel (.borrowMut ℓ_l v_l) Ω'_l (.borrowMut ℓ_r v_r) Ω'_r
-
-  sharedBorrow_preserves :
-    ∀ {Ω_l Ω_r Ω'_r : State} {p : Place} {h_r : Hole} {v_r v'_r : Val} {ℓ_r : Loan},
-      Ω_l.WF →
-      StateRel Ω_l Ω_r →
-      ResolvePlace Ω_r .imm p h_r →
-      Ω_r.lookup h_r = some v_r →
-      v_r.canTakeImmBor = Bool.true →
-      SharedLoanStep Ω_r v_r v'_r ℓ_r →
-      Ω_r.update h_r v'_r = some Ω'_r →
-      ∃ h_l v_l v'_l ℓ_l Ω'_l,
-        ResolvePlace Ω_l .imm p h_l ∧
-        Ω_l.lookup h_l = some v_l ∧
-        v_l.canTakeImmBor = Bool.true ∧
-        SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
-        Ω_l.update h_l v'_l = some Ω'_l ∧
-        ValStateRel (.borrowShr ℓ_l) Ω'_l (.borrowShr ℓ_r) Ω'_r
-
-  reservedBorrow_preserves :
-    ∀ {Ω_l Ω_r Ω'_r : State} {p : Place} {h : Hole} {v_l v_r v'_r : Val} {ℓ_r : Loan},
-      Ω_l.WF →
-      StateRel Ω_l Ω_r →
-      ResolvePlace Ω_l .mut p h →
-      ResolvePlace Ω_r .mut p h →
-      Ω_l.lookup h = some v_l →
-      Ω_r.lookup h = some v_r →
-      v_l.canTakeImmBor = Bool.true →
-      v_r.canTakeImmBor = Bool.true →
-      SharedLoanStep Ω_r v_r v'_r ℓ_r →
-      Ω_r.update h v'_r = some Ω'_r →
-      ∃ v'_l ℓ_l Ω'_l,
-        SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
-        Ω_l.update h v'_l = some Ω'_l ∧
-        ValStateRel (.borrowRes ℓ_l) Ω'_l (.borrowRes ℓ_r) Ω'_r
+/-! ### `EvalOp.preserves_rel` and `PassArgs.preserves_rel` (Lemma C.1a) -/
 
 /-- `ReadPlace` with `MatchBranch` preserves `StateRel` (used in `StepEvalStmt.matchSum`). -/
-theorem ReadPlace.matchBranch_preserves_rel (hhyp : RvalEdgeCaseHyp)
+theorem ReadPlace.matchBranch_preserves_rel
     {Ω_l Ω_r : State} {p : Place} {v_r : Val} {s₀ s₁ s : Stmt}
-    (hΩ_l : Ω_l.WF)
+    (_hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hread_r : ReadPlace Ω_r .imm p v_r)
     (hbranch_r : MatchBranch v_r s₀ s₁ s) :
     ∃ v_l, ReadPlace Ω_l .imm p v_l ∧ MatchBranch v_l s₀ s₁ s :=
-  hhyp.matchBranch_preserves hΩ_l hrel hread_r hbranch_r
+  matchBranch_preserves_holds hrel hread_r hbranch_r
 
 /-- `ReadPlace` + `CopyVal` preserves `StateRel` and produces `ValStateRel`-related copies. -/
-theorem ReadPlace.copy_preserves_rel (hhyp : RvalEdgeCaseHyp)
+theorem ReadPlace.copy_preserves_rel
     {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
@@ -605,12 +530,12 @@ theorem ReadPlace.copy_preserves_rel (hhyp : RvalEdgeCaseHyp)
       ReadPlace Ω_l .imm p v_l ∧
       CopyVal .llbcPlus Ω_l v_l v'_l ∧
       ValStateRel v'_l Ω_l v'_r Ω_r :=
-  hhyp.copy_preserves hΩ_l hrel hread_r hcopy_r
+  copy_preserves_holds hΩ_l hrel hread_r hcopy_r
 
 /-- **Lemma C.1a (`EvalOp.preserves_rel`, arXiv:2404.02680)**:
     If `StateRel Ω_l Ω_r` and `EvalOp .llbcPlus Ω_r op v_r Ω'_r`, then there exist `v_l, Ω'_l`
     such that `EvalOp .llbcPlus Ω_l op v_l Ω'_l` and `ValStateRel v_l Ω'_l v_r Ω'_r`. -/
-theorem EvalOp.preserves_rel (hhyp : RvalEdgeCaseHyp)
+theorem EvalOp.preserves_rel
     {Ω_l Ω_r Ω'_r : State} {op : Operand} {v_r : Val}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
@@ -625,7 +550,7 @@ theorem EvalOp.preserves_rel (hhyp : RvalEdgeCaseHyp)
     cases heval with
     | copy hread_r hcopy_r =>
       obtain ⟨v_l, v'_l, hread_l, hcopy_l, hval_rel⟩ :=
-        ReadPlace.copy_preserves_rel hhyp hΩ_l hrel hread_r hcopy_r
+        ReadPlace.copy_preserves_rel hΩ_l hrel hread_r hcopy_r
       exact ⟨v'_l, Ω_l, .copy hread_l hcopy_l, hval_rel⟩
   | lit l =>
     cases heval with
@@ -709,7 +634,7 @@ theorem EvalOp.preserves_rel (hhyp : RvalEdgeCaseHyp)
         ValStateRel.of_set_fresh_var hx₀_l hx₀_r hrel_pair_x₀⟩
 
 /-- `PassArgs` preserves `StateRel` in `.llbcPlus`. -/
-theorem PassArgs.preserves_rel (hhyp : RvalEdgeCaseHyp)
+theorem PassArgs.preserves_rel
     {Ω_l Ω_r Ω'_r : State} {params : List (Var × Ty)} {args : List Operand}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
@@ -719,7 +644,7 @@ theorem PassArgs.preserves_rel (hhyp : RvalEdgeCaseHyp)
   | nil _ =>
     exact ⟨Ω_l, .nil Ω_l, hrel⟩
   | @cons Ω₀_r Ω₁_r Ω₂_r x τ xs op ops v_r hop_r hfresh_r _ hsize_r hdisj ih =>
-    obtain ⟨v_l, Ω₁_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_l hrel hop_r
+    obtain ⟨v_l, Ω₁_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hΩ_l hrel hop_r
     have hsize_l : v_l.sizeof = τ.sizeof := hval_rel.sizeof_eq.trans hsize_r
     have hfresh_l : Ω₁_l (.var x) = none := by
       cases hx_l : Ω₁_l (.var x) with
@@ -745,7 +670,7 @@ theorem PassArgs.preserves_rel (hhyp : RvalEdgeCaseHyp)
 /-- **Lemma C.1b (`EvalRval.preserves_rel`, arXiv:2404.02680)**:
     If `StateRel Ω_l Ω_r` and `EvalRval .llbcPlus Ω_r rv v_r Ω'_r`, then there exist `v_l, Ω'_l`
     such that `EvalRval .llbcPlus Ω_l rv v_l Ω'_l` and `ValStateRel v_l Ω'_l v_r Ω'_r`. -/
-theorem EvalRval.preserves_rel (hhyp : RvalEdgeCaseHyp)
+theorem EvalRval.preserves_rel
     {Ω_l Ω_r Ω'_r : State} {rv : Rval} {v_r : Val}
     (hΩ_l : Ω_l.isConcrete)
     (hΩ_wf : Ω_l.WF)
@@ -754,7 +679,7 @@ theorem EvalRval.preserves_rel (hhyp : RvalEdgeCaseHyp)
     ∃ v_l Ω'_l, EvalRval .llbcPlus Ω_l rv v_l Ω'_l ∧ ValStateRel v_l Ω'_l v_r Ω'_r := by
   cases heval with
   | op hop_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hΩ_wf hrel hop_r
     exact ⟨v_l, Ω'_l, .op hop_l, hval_rel⟩
   | mutBorrow hres_r hlook_r hvalid_r hfresh_r hupd_r hsize_r =>
     have hk : (Cap.mut : Cap) ≠ .imm := by decide
@@ -764,13 +689,13 @@ theorem EvalRval.preserves_rel (hhyp : RvalEdgeCaseHyp)
     have hvalid_l : v_l.canTakeMutBor = Bool.true := href.2.2.1 hvalid_r
     have hsize_l : v_l.sizeof = _ := href.1.trans hsize_r
     obtain ⟨ℓ_l, Ω'_l, hfresh_l, hupd_l, hval_rel⟩ :=
-      hhyp.mutBorrow_preserves hΩ_wf hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
+      mutBorrow_preserves_holds hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
         hfresh_r hupd_r hsize_l hsize_r
     exact ⟨.borrowMut ℓ_l v_l, Ω'_l,
       .mutBorrow hres_l hlook_l hvalid_l hfresh_l hupd_l hsize_l, hval_rel⟩
   | sharedBorrow hres_r hlook_r hvalid_r hloan_r hupd_r _ =>
     obtain ⟨h_l, v_l, v'_l, ℓ_l, Ω'_l, hres_l, hlook_l, hvalid_l, hloan_l, hupd_l, hval_rel⟩ :=
-      hhyp.sharedBorrow_preserves hΩ_wf hrel hres_r hlook_r hvalid_r hloan_r hupd_r
+      sharedBorrow_preserves_holds hΩ_wf hrel hres_r hlook_r hvalid_r hloan_r hupd_r
     exact ⟨.borrowShr ℓ_l, Ω'_l,
       .sharedBorrow hres_l hlook_l hvalid_l hloan_l hupd_l (hΩ_wf.allUniqueAbs.uniqueAbsIn h_l), hval_rel⟩
   | reservedBorrow hres_r hlook_r hvalid_r hloan_r hupd_r =>
@@ -780,73 +705,73 @@ theorem EvalRval.preserves_rel (hhyp : RvalEdgeCaseHyp)
     obtain ⟨v_l, hlook_l, href⟩ := hrel.lookup_refinesAtHole hroot hnotShr hlook_r
     have hvalid_l : v_l.canTakeImmBor = Bool.true := href.2.2.2.1 hvalid_r
     obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval_rel⟩ :=
-      hhyp.reservedBorrow_preserves hΩ_wf hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
+      reservedBorrow_preserves_holds hΩ_wf hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r
         hloan_r hupd_r
     exact ⟨.borrowRes ℓ_l, Ω'_l,
       .reservedBorrow hres_l hlook_l hvalid_l hloan_l hupd_l, hval_rel⟩
   | unOpNeg hop_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hΩ_wf hrel hop_r
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨.int _, Ω'_l, .unOpNeg hop_l, ValStateRel.of_isAnonClearable hrel' rfl⟩
   | unOpNot hop_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hΩ_wf hrel hop_r
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨.lit (.bool _), Ω'_l, .unOpNot hop_l, ValStateRel.of_isAnonClearable hrel' rfl⟩
   | binOpAdd heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.int _, Ω₂_l, .binOpAdd heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpSub heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.int _, Ω₂_l, .binOpSub heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpMul heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.int _, Ω₂_l, .binOpMul heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpLe heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.lit (.bool _), Ω₂_l, .binOpLe heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | binOpEq heval₀_r heval₁_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hΩ_wf hrel heval₀_r
     obtain ⟨rfl, hrel₁⟩ := hval₀.lit_inv
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     obtain ⟨rfl, hrel₂⟩ := hval₁.lit_inv
     exact ⟨.lit (.bool _), Ω₂_l, .binOpEq heval₀_l heval₁_l, ValStateRel.of_isAnonClearable hrel₂ rfl⟩
   | unOpNegSym _ hop_r hfresh_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hΩ_wf hrel hop_r
     have ⟨hv_conc, _, _⟩ := hop_l.to_llbc_of_isConcrete hΩ_l
     obtain ⟨n, rfl, hrel'⟩ := ValStateRel.int_inv_of_sym_int_of_isConcrete hval_rel hv_conc
     refine ⟨.int (-n), Ω'_l, .unOpNeg hop_l, ?_⟩
     exact ValStateRel.toSymbolic hrel' rfl hfresh_r rfl rfl rfl
   | unOpNotSym _ hop_r hfresh_r =>
-    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hop_r
+    obtain ⟨v_l, Ω'_l, hop_l, hval_rel⟩ := EvalOp.preserves_rel hΩ_wf hrel hop_r
     have ⟨hv_conc, _, _⟩ := hop_l.to_llbc_of_isConcrete hΩ_l
     obtain ⟨b, rfl, hrel'⟩ := ValStateRel.bool_inv_of_sym_bool_of_isConcrete hval_rel hv_conc
     refine ⟨.lit (.bool (!b)), Ω'_l, .unOpNot hop_l, ?_⟩
     exact ValStateRel.toSymbolic hrel' rfl hfresh_r rfl rfl rfl
   | binOpArithSym _ hbop heval₀_r heval₁_r hv₀ hv₁ _ hfresh_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hΩ_wf hrel heval₀_r
     have ⟨hv₀_conc, hΩ₁_conc, _⟩ := heval₀_l.to_llbc_of_isConcrete hΩ_l
     obtain ⟨n₀, rfl, hrel₁⟩ := ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete hval₀ hv₀ hv₀_conc
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     have ⟨hv₁_conc, _, _⟩ := heval₁_l.to_llbc_of_isConcrete hΩ₁_conc
     obtain ⟨n₁, rfl, hrel₂⟩ := ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete hval₁ hv₁ hv₁_conc
     exact test_binop_arith_concrete hbop heval₀_l heval₁_l hrel₂ hfresh_r
   | binOpCmpSym _ hbop heval₀_r heval₁_r hv₀ hv₁ _ hfresh_r =>
-    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel heval₀_r
+    obtain ⟨v₀_l, Ω₁_l, heval₀_l, hval₀⟩ := EvalOp.preserves_rel hΩ_wf hrel heval₀_r
     have ⟨hv₀_conc, hΩ₁_conc, _⟩ := heval₀_l.to_llbc_of_isConcrete hΩ_l
     obtain ⟨n₀, rfl, hrel₁⟩ := ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete hval₀ hv₀ hv₀_conc
-    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel hhyp (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
+    obtain ⟨v₁_l, Ω₂_l, heval₁_l, hval₁⟩ := EvalOp.preserves_rel (heval₀_l.preserves_wf hΩ_wf).1 hrel₁ heval₁_r
     have ⟨hv₁_conc, _, _⟩ := heval₁_l.to_llbc_of_isConcrete hΩ₁_conc
     obtain ⟨n₁, rfl, hrel₂⟩ := ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete hval₁ hv₁ hv₁_conc
     exact test_binop_cmp_concrete hbop heval₀_l heval₁_l hrel₂ hfresh_r
@@ -860,10 +785,9 @@ theorem ReorgStar.preserves_wf {m : SymMode} {Ω Ω' : State}
 /-! ## Section 5: `StepEvalStmt.preserves_rel_of_reorg` (Theorem C.4 of arXiv:2404.02680) -/
 
 /-- **Theorem C.4 (`StepEvalStmt.preserves_rel_of_reorg`, Appendix C of arXiv:2404.02680)**:
-    Parameterized by `Reorg .llbcPlus` preservation (`hreorg_pres`) and `RvalEdgeCaseHyp` (`hhyp`),
+    Parameterized by `Reorg .llbcPlus` preservation (`hreorg_pres`),
     step-indexed statement evaluation `StepEvalStmt .llbcPlus` preserves `StateRel`. -/
 theorem StepEvalStmt.preserves_rel_of_reorg
-    (hhyp : RvalEdgeCaseHyp)
     (hreorg_pres : ∀ {Ω_l Ω_r Ω'_r : State},
       Ω_l.WF →
       StateRel Ω_l Ω_r → Reorg .llbcPlus Ω_r Ω'_r →
@@ -904,28 +828,28 @@ theorem StepEvalStmt.preserves_rel_of_reorg
     | div =>
       exact ⟨.div, .seqDiv hs₀_l, .div⟩
   | ifTrue hcond _ ih =>
-    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hcond
+    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hΩ_wf hrel hcond
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     have hΩ'_l := (hcond_l.to_llbc_of_isConcrete hΩ_l).2.1
     have hΩ'_wf := (hcond_l.preserves_wf hΩ_wf).1
     obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ'_l hΩ'_wf hrel'
     exact ⟨res_l, .ifTrue hcond_l hs_l, hres_rel⟩
   | ifFalse hcond _ ih =>
-    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hhyp hΩ_wf hrel hcond
+    obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ := EvalOp.preserves_rel hΩ_wf hrel hcond
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     have hΩ'_l := (hcond_l.to_llbc_of_isConcrete hΩ_l).2.1
     have hΩ'_wf := (hcond_l.preserves_wf hΩ_wf).1
     obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ'_l hΩ'_wf hrel'
     exact ⟨res_l, .ifFalse hcond_l hs_l, hres_rel⟩
   | matchSum hread hbranch _ ih =>
-    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hhyp hΩ_wf hrel hread hbranch
+    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hΩ_wf hrel hread hbranch
     obtain ⟨res_l, hs_l, hres_rel⟩ := ih hΩ_l hΩ_wf hrel
     exact ⟨res_l, .matchSum hread_l hbranch_l hs_l, hres_rel⟩
   | output hread hcopy =>
-    obtain ⟨v_l, v'_l, hread_l, hcopy_l, _⟩ := ReadPlace.copy_preserves_rel hhyp hΩ_wf hrel hread hcopy
+    obtain ⟨v_l, v'_l, hread_l, hcopy_l, _⟩ := ReadPlace.copy_preserves_rel hΩ_wf hrel hread hcopy
     exact ⟨.done .unit Ω_l, .output hread_l hcopy_l, .done hrel⟩
   | assign hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
-    obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ := EvalRval.preserves_rel hhyp hΩ_l hΩ_wf hrel hrv
+    obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ := EvalRval.preserves_rel hΩ_l hΩ_wf hrel hrv
     have hwrite_r : AssignWrite _ _ _ _ :=
       ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
     obtain ⟨_, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel_out⟩ :=
@@ -978,7 +902,7 @@ theorem StepEvalStmt.preserves_rel_of_reorg
     | div =>
       exact ⟨.div, .loopDiv hs_l, .div⟩
   | callRet hfd hargs hinit _ hdrop hpop ih =>
-    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hΩ_wf hrel hargs
+    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hΩ_wf hrel hargs
     have hΩ₁_l := (hargs_l.to_llbc_of_isConcrete hΩ_l).1
     have hΩ₁_wf := hargs_l.preserves_wf hΩ_wf
     obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
@@ -992,7 +916,7 @@ theorem StepEvalStmt.preserves_rel_of_reorg
       rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l hdrop_l hpop_l
       exact ⟨_, .callRet hfd hargs_l hinit_l hbody_l hdrop_l hpop_l, .done hrel₅⟩
   | callPanic hfd hargs hinit _ ih =>
-    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hΩ_wf hrel hargs
+    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hΩ_wf hrel hargs
     have hΩ₁_l := (hargs_l.to_llbc_of_isConcrete hΩ_l).1
     have hΩ₁_wf := hargs_l.preserves_wf hΩ_wf
     obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
@@ -1004,7 +928,7 @@ theorem StepEvalStmt.preserves_rel_of_reorg
       rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
       exact ⟨_, .callPanic hfd hargs_l hinit_l hbody_l, .done hrel₃'⟩
   | callDiv hfd hargs hinit _ ih =>
-    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hhyp hΩ_wf hrel hargs
+    obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := PassArgs.preserves_rel hΩ_wf hrel hargs
     have hΩ₁_l := (hargs_l.to_llbc_of_isConcrete hΩ_l).1
     have hΩ₁_wf := hargs_l.preserves_wf hΩ_wf
     obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
@@ -1015,17 +939,5 @@ theorem StepEvalStmt.preserves_rel_of_reorg
     | div =>
       rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
       exact ⟨.div, .callDiv hfd hargs_l hinit_l hbody_l, .div⟩
-
-theorem rvalEdgeCaseHyp_holds : RvalEdgeCaseHyp where
-  matchBranch_preserves := fun _ hrel hread hbranch =>
-    matchBranch_preserves_holds hrel hread hbranch
-  copy_preserves := fun hΩ_l hrel hread hcopy =>
-    copy_preserves_holds hΩ_l hrel hread hcopy
-  mutBorrow_preserves := fun _ hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r hfresh_r hupd_r hsz_l hsz_r =>
-    mutBorrow_preserves_holds hrel hres_l hres_r hlook_l hlook_r hvalid_l hvalid_r hfresh_r hupd_r hsz_l hsz_r
-  sharedBorrow_preserves := fun hΩ_l hrel hres_r hlook_r himm_r hloan_r hupd_r =>
-    sharedBorrow_preserves_holds hΩ_l hrel hres_r hlook_r himm_r hloan_r hupd_r
-  reservedBorrow_preserves := fun hΩ_l hrel hres_l hres_r hlook_l hlook_r himm_l himm_r hloan_r hupd_r =>
-    reservedBorrow_preserves_holds hΩ_l hrel hres_l hres_r hlook_l hlook_r himm_l himm_r hloan_r hupd_r
 
 end LeanDev.LLBCSharp

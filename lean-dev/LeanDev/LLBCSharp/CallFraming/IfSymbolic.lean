@@ -1347,7 +1347,7 @@ theorem EvalOp.eq_sym_and_freshSym_of_stripLoans_sym {m : SymMode} {Ω Ω' : Sta
       omega
     · simpa [State.idTotalSymCount, hne_id id hx] using hother id hx
 
-theorem ifSymbolic_preserves (hrval : RvalEdgeCaseHyp)
+theorem ifSymbolic_preserves
     {Ω_l Ω_r Ω'_r : State} {op : Operand} {v : Val} {σ : SymId}
     (hΩ_l : Ω_l.isConcrete)
     (hΩ_wf : Ω_l.WF)
@@ -1362,7 +1362,7 @@ theorem ifSymbolic_preserves (hrval : RvalEdgeCaseHyp)
     UnsharedSymUnique.of_stateRel hrel (UnsharedSymUnique.of_isConcrete hΩ_l)
   obtain ⟨rfl, hfresh'_r⟩ := heval.eq_sym_and_freshSym_of_stripLoans_sym hu_r hsym
   obtain ⟨v_l, Ω'_l, heval_l, hval_rel⟩ :=
-    EvalOp.preserves_rel hrval hΩ_wf hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr heval)
+    EvalOp.preserves_rel hΩ_wf hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr heval)
   have hv_conc : v_l.isConcrete = Bool.true :=
     (EvalOp.to_llbc_of_isConcrete hΩ_l heval_l).1
   obtain ⟨b, rfl, hrel'⟩ := ValStateRel.bool_inv_of_sym_bool_of_isConcrete hval_rel hv_conc

@@ -2196,7 +2196,7 @@ theorem sharedBorrow_reborrowSharedBorrow_outside_priv
   have huniq_r : h_r.UniqueAbsIn (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }) :=
     (hrel.preserves_wf hΩ_l).allUniqueAbs.uniqueAbsIn h_r
   obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval⟩ :=
-    borrowEdge_reborrowSharedBorrow_pos_priv true hpos hnotNew huniq_l huniq_r
+    shrResBorrow_reborrowSharedBorrow_pos_priv true hpos hnotNew huniq_l huniq_r
       hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq
       hfreshSplits hneSplits hnodupSplits hrewSplits hlook_l hlook_r hloan_r hupd_r
   exact ⟨h_r, v_l, v'_l, ℓ_l, Ω'_l, hres_l, hlook_l, himm_l, hloan_l, hupd_l, hval⟩
@@ -2245,7 +2245,7 @@ theorem sharedBorrow_reborrowSharedLoan_outside_priv
   have huniq_r : h_r.UniqueAbsIn (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }) :=
     (hrel.preserves_wf hΩ_l).allUniqueAbs.uniqueAbsIn h_r
   obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval⟩ :=
-    borrowEdge_reborrowSharedLoan_pos_priv true hpos hnotNew huniq_l huniq_r hΩ_l.noMixedLoans
+    shrResBorrow_reborrowSharedLoan_pos_priv true hpos hnotNew huniq_l huniq_r hΩ_l.noMixedLoans
       hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnodupInner huniqInner huniq
       hfreshSplits hneSplits hnodupSplits hrewSplits hlook_l hlook_r hloan_r hupd_r
   exact ⟨h_r, v_l, v'_l, ℓ_l, Ω'_l, hres_l, hlook_l, himm_l, hloan_l, hupd_l, hval⟩

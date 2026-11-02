@@ -234,15 +234,12 @@ structure SimPreservationHyp (prog : Prog) : Prop where
       v_out.sizeof = dest.ty.sizeof →
       SimStepOutcome prog (k + 1) Ω_l (.call dest fnName args) [(.unit, Ω'_r.set (.unnamed u) v_p)]
 
-/-- Constructs `SimPreservationHyp prog` from `RvalEdgeCaseHyp` (Appendix C Lemma C.1),
-    `ReorgEdgeCaseHyp` (Appendix C Lemma C.3), and the three symbolic-instantiation / call-framing
+/-- Constructs `SimPreservationHyp prog` from the three symbolic-instantiation / call-framing
     bridges (`ifSymbolic_preserves`, `matchSymbolic_preserves`, `callSymbolic_preserves`),
     discharging all six concrete preservation obligations via `Reorg.preserves_rel`,
     `EvalOp.preserves_rel`, `ValStateRel.lit_inv`, `ReadPlace.matchBranch_preserves_rel`,
     `ReadPlace.copy_preserves_rel`, `EvalRval.preserves_rel`, and `AssignWrite.preserves_rel`. -/
 theorem SimPreservationHyp.of_symbolic {prog : Prog}
-    (hrval : RvalEdgeCaseHyp)
-    (hreorg : ReorgEdgeCaseHyp)
     (hifSym :
       ∀ {Ω_l Ω_r Ω'_r : State} {op : Operand} {v : Val} {σ : SymId},
         Ω_l.isConcrete →
@@ -296,30 +293,30 @@ theorem SimPreservationHyp.of_symbolic {prog : Prog}
         SimStepOutcome prog (k + 1) Ω_l (.call dest fnName args) [(.unit, Ω'_r.set (.unnamed u) v_p)]) :
     SimPreservationHyp prog where
   reorg_preserves := fun {Ω_l Ω_r _} hΩ_wf hrel hreorg_r => by
-    obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hreorg hΩ_wf hrel hreorg_r.to_llbcPlus
+    obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hΩ_wf hrel hreorg_r.to_llbcPlus
     exact ⟨Ω₁_l, .step hreorg_l (.refl Ω₁_l), hrel₁⟩
   ifTrue_preserves := fun {Ω_l _ _ _} hΩ_wf hrel hcond => by
     obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ :=
-      EvalOp.preserves_rel hrval hΩ_wf hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
+      EvalOp.preserves_rel hΩ_wf hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨Ω_l, Ω'_l, .refl Ω_l, hcond_l, hrel'⟩
   ifFalse_preserves := fun {Ω_l _ _ _} hΩ_wf hrel hcond => by
     obtain ⟨v_l, Ω'_l, hcond_l, hval_rel⟩ :=
-      EvalOp.preserves_rel hrval hΩ_wf hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
+      EvalOp.preserves_rel hΩ_wf hrel (EvalOp.llbcPlus_iff_llbcSharp.mpr hcond)
     obtain ⟨rfl, hrel'⟩ := hval_rel.lit_inv
     exact ⟨Ω_l, Ω'_l, .refl Ω_l, hcond_l, hrel'⟩
   ifSymbolic_preserves := hifSym
   matchSum_preserves := fun {Ω_l _ _ _ _ _ _} hΩ_wf hrel hread hbranch => by
-    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hrval hΩ_wf hrel hread hbranch
+    obtain ⟨v_l, hread_l, hbranch_l⟩ := ReadPlace.matchBranch_preserves_rel hΩ_wf hrel hread hbranch
     exact ⟨Ω_l, v_l, .refl Ω_l, hread_l, hbranch_l, hrel⟩
   matchSymbolic_preserves := hmatchSym
   output_preserves := fun {Ω_l _ _ _ _} hΩ_wf hrel hread hcopy => by
     obtain ⟨v_l, v'_l, hread_l, hcopy_l, _⟩ :=
-      ReadPlace.copy_preserves_rel hrval hΩ_wf hrel hread (CopyVal.llbcPlus_iff_llbcSharp.mpr hcopy)
+      ReadPlace.copy_preserves_rel hΩ_wf hrel hread (CopyVal.llbcPlus_iff_llbcSharp.mpr hcopy)
     exact ⟨Ω_l, v_l, v'_l, .refl Ω_l, hread_l, hcopy_l, hrel⟩
   assign_preserves := fun {Ω_l _ _ _ _ _ _ _ _ _} hΩ_l hΩ_wf hrel hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v => by
     obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ :=
-      EvalRval.preserves_rel hrval hΩ_l hΩ_wf hrel (EvalRval.llbcPlus_iff_llbcSharp.mpr hrv)
+      EvalRval.preserves_rel hΩ_l hΩ_wf hrel (EvalRval.llbcPlus_iff_llbcSharp.mpr hrv)
     have hwrite_r : AssignWrite _ _ _ _ :=
       ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
     obtain ⟨_, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel_out⟩ :=
@@ -328,18 +325,9 @@ theorem SimPreservationHyp.of_symbolic {prog : Prog}
       hupd_l, hfresh_l, hsize_p_l, hsize_v_l, hrel_out⟩
   callSymbolic_preserves := hcallSym
 
-theorem simPreservationHyp_of_edges {prog : Prog}
-    (hreorg_pres : ReorgEdgeCaseHyp)
-    (hrval_pres : RvalEdgeCaseHyp) :
-    SimPreservationHyp prog :=
-  SimPreservationHyp.of_symbolic hrval_pres hreorg_pres
-    (ifSymbolic_preserves hrval_pres)
-    (matchSymbolic_preserves hrval_pres)
-    (callSymbolic_preserves hreorg_pres hrval_pres)
-
 /-- Complete instantiation of `SimPreservationHyp prog` for any symbolic program `prog`. -/
 theorem simPreservationHyp_holds {prog : Prog} : SimPreservationHyp prog :=
-  simPreservationHyp_of_edges reorgEdgeCaseHyp_holds rvalEdgeCaseHyp_holds
+  SimPreservationHyp.of_symbolic ifSymbolic_preserves matchSymbolic_preserves callSymbolic_preserves
 
 /-- **Lemma D.5 (`forward_simulation_llbcSharp_to_llbcPlus`, Appendix D of arXiv:2404.02680)**:
     If every function in `prog` borrow-checks (`∀ fd ∈ prog, BorrowChecks prog fd`),

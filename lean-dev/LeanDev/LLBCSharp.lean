@@ -26,10 +26,10 @@ import LeanDev.LLBCSharp.Reorg.EndMutBorrow
 import LeanDev.LLBCSharp.Reorg.EndAbstraction.Reborrow
 import LeanDev.LLBCSharp.Reorg.EndAbstraction.StripLoans
 import LeanDev.LLBCSharp.Reorg.EndAbstraction.StripAbs
-import LeanDev.LLBCSharp.Reorg.EndAbstraction.Edge
+import LeanDev.LLBCSharp.Reorg.EndAbstraction.Preservation
 import LeanDev.LLBCSharp.Reorg.ExpandPair.Reborrow
 import LeanDev.LLBCSharp.Reorg.ExpandPair.Helpers
-import LeanDev.LLBCSharp.Reorg.ExpandPair.Edge
+import LeanDev.LLBCSharp.Reorg.ExpandPair.Preservation
 import LeanDev.LLBCSharp.Reorg.Preservation
 import LeanDev.LLBCSharp.LLBCPlus.RenameAnon
 import LeanDev.LLBCSharp.LLBCPlus.ResolveAndAssign

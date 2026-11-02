@@ -44,19 +44,17 @@ theorem SimStepOutcome.of_reorgStar {prog : Prog} {k : Nat} {Ω₀_l Ω₁_l : S
     and Lemma C.3 (`Reorg.preserves_rel`), step-indexed statement evaluation
     `StepEvalStmt .llbcPlus` preserves `StateRel`. -/
 theorem StepEvalStmt.preserves_rel
-    (hhyp : RvalEdgeCaseHyp) (hreorg : ReorgEdgeCaseHyp)
     {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {s : Stmt} {res_r : StepResult}
     (hΩ_l : Ω_l.isConcrete)
     (hΩ_wf : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (heval : StepEvalStmt .llbcPlus prog n Ω_r s res_r) :
     ∃ res_l, StepEvalStmt .llbcPlus prog n Ω_l s res_l ∧ StepResultRel res_l res_r :=
-  StepEvalStmt.preserves_rel_of_reorg hhyp (Reorg.preserves_rel hreorg) hΩ_l hΩ_wf hrel heval
+  StepEvalStmt.preserves_rel_of_reorg Reorg.preserves_rel hΩ_l hΩ_wf hrel heval
 
 /-- **Divergence Preservation (`Diverges.preserves_rel`, Appendix C of arXiv:2404.02680)**:
     If `StateRel Ω_l Ω_r` and `s` diverges from `Ω_r` in `LLBC+`, then `s` diverges from `Ω_l` in `LLBC+`. -/
 theorem Diverges.preserves_rel
-    (hhyp : RvalEdgeCaseHyp) (hreorg : ReorgEdgeCaseHyp)
     {prog : Prog} {Ω_l Ω_r : State} {s : Stmt}
     (hΩ_l : Ω_l.isConcrete)
     (hΩ_wf : Ω_l.WF)
@@ -64,7 +62,7 @@ theorem Diverges.preserves_rel
     (hdiv : Diverges .llbcPlus prog Ω_r s) :
     Diverges .llbcPlus prog Ω_l s := by
   intro n
-  obtain ⟨res_l, heval_l, hres_rel⟩ := StepEvalStmt.preserves_rel hhyp hreorg hΩ_l hΩ_wf hrel (hdiv n)
+  obtain ⟨res_l, heval_l, hres_rel⟩ := StepEvalStmt.preserves_rel hΩ_l hΩ_wf hrel (hdiv n)
   cases hres_rel with
   | div => exact heval_l
 
@@ -94,7 +92,6 @@ private theorem List.forall₂_valCoarsen_isSymFree {vs_m vs_a : List Val}
     | tail _ h_tl => exact ih h_tl
 
 private theorem concrete_args_preserves
-    (hrval_pres : RvalEdgeCaseHyp)
     {Ω_l Ω₀_r Ω_n : State} {args : List Operand} {argVals : List Val}
     {params : List (Var × Ty)}
     (hΩ_l : Ω_l.isConcrete)
@@ -119,7 +116,7 @@ private theorem concrete_args_preserves
     intro x hx
     exact (hc₀.none_iff (.var x)).mpr (hfresh x hx)
   have hpass_mid := EvalArgs.to_passArgs_bindVars hargs_mid hsf hsize_m hfresh_mid hnodup
-  obtain ⟨Ω_n_l, hpass_l, hrel_n⟩ := PassArgs.preserves_rel hrval_pres hΩ_wf hrel_mid hpass_mid
+  obtain ⟨Ω_n_l, hpass_l, hrel_n⟩ := PassArgs.preserves_rel hΩ_wf hrel_mid hpass_mid
   exact ⟨Ω_n_l, vs_m, Ω_n_mid, hpass_l, hvcs, hrel_n, hc_n⟩
 
 def IdSubst.callFrame (B : Nat) : IdSubst where
@@ -1720,7 +1717,6 @@ private theorem FunDecl.shiftVars_var_fresh {Ω_l : State} (fd : FunDecl) (x : V
     exact State.freshVarShift_fresh Ω_l _
 
 private theorem callSymbolic_phase1
-    (hrval_pres : RvalEdgeCaseHyp)
     {Ω_l Ω₀_r Ω_n : State} {args : List Operand} {fd : FunDecl} {argVals : List Val}
     {As : List RegionAbs} {v_out : Val}
     (hΩ_l : Ω_l.isConcrete)
@@ -1760,7 +1756,7 @@ private theorem callSymbolic_phase1
   have hnodup_params : (fd'.params.map Prod.fst).Nodup :=
     (List.nodup_append.mp hnodup_rest).1
   obtain ⟨Ω₁_l, vs_m, Ω_n_mid, hpass_l, hvcs, hrel₁, hc_n⟩ :=
-    concrete_args_preserves hrval_pres hΩ_l hΩ_wf hrel₀ hargs hsize_args
+    concrete_args_preserves hΩ_l hΩ_wf hrel₀ hargs hsize_args
       (fun x hx => hfresh₀ x (List.mem_cons_of_mem _ (List.mem_append_left _ hx))) hnodup_params
   have hfresh_mid : ∀ x ∈ fd'.retVar :: (fd'.params.map Prod.fst ++ fd'.locals.map Prod.fst),
       Ω_n_mid (.var x) = none := fun x hx =>
@@ -4037,8 +4033,6 @@ private theorem callSymbolic_ret_branch
 
 theorem callSymbolic_preserves
     {prog : Prog}
-    (_hreorg_pres : ReorgEdgeCaseHyp)
-    (hrval_pres : RvalEdgeCaseHyp)
     {k : Nat} {Ω_l Ω₀_r Ω_n Ω_abs Ω'_r : State}
     {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl} {argVals : List Val}
     {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed}
@@ -4068,7 +4062,7 @@ theorem callSymbolic_preserves
   have hnodupVars : (fd'.retVar :: (fd'.params.map Prod.fst ++ fd'.locals.map Prod.fst)).Nodup := by
     cases hinit with | mk _ _ _ _ _ _ hv _ => exact hv
   obtain ⟨Ω₁_l, Ω₂_l, vs_m, Ω_n_mid, hpass_l, hinit_l, hΩ₂_l, hΩ₂_wf, hvcs, hsf_m, hc_n, hrel₂, hvars_mn⟩ :=
-    callSymbolic_phase1 hrval_pres hΩ_l hΩ_wf hrel₀ hargs hinst hnodupVars
+    callSymbolic_phase1 hΩ_l hΩ_wf hrel₀ hargs hinst hnodupVars
   have hu_l : Ω_l.AllUniqueAbs := State.AllUniqueAbs.of_isConcrete hΩ_l
   obtain ⟨hu_n, hg_n⟩ := hargs.preserves_unique_and_symUnique
     (State.AllUniqueAbs.of_stateRel hrel₀ hu_l)

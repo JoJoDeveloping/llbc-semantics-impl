@@ -3312,7 +3312,7 @@ private theorem endMutBorrow_comm_toSymbolic_m
       hvalid, hupd₁_l, hupd₂_l, hsize, hplain_abs, huniq_loan_l⟩,
       StateRelM.toSymbolic hlook'_sym hplain_sym hfresh'_l hd₂ hsize_sym hty_sym ((huniq_sym.of_update hupd₁_l).of_update hupd₂_l)⟩
 
-theorem endMutBorrow_edge_step_m_eq {m : Nat} {Ω_l Ω_r Ω'_r : State}
+theorem endMutBorrow_step_m_eq {m : Nat} {Ω_l Ω_r Ω'_r : State}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRelM m Ω_l Ω_r)
     (hstep : IsZeroOrOneEndMutBorrow Ω_r Ω'_r) :
@@ -3874,24 +3874,24 @@ theorem endMutBorrow_edge_step_m_eq {m : Nat} {Ω_l Ω_r Ω'_r : State}
   | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v_sb v_keep v_fresh splits absId regions hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact endMutBorrow_comm_reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits hstep
 
-theorem endMutBorrow_edge_step_m {m : Nat} {Ω_l Ω_r Ω'_r : State}
+theorem endMutBorrow_step_m {m : Nat} {Ω_l Ω_r Ω'_r : State}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRelM m Ω_l Ω_r)
     (hstep : IsZeroOrOneEndMutBorrow Ω_r Ω'_r) :
     ∃ m' Ω'_l, m' ≤ m ∧ IsZeroOrOneEndMutBorrow Ω_l Ω'_l ∧ StateRelM m' Ω'_l Ω'_r := by
-  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endMutBorrow_edge_step_m_eq hΩ_l hrel hstep
+  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endMutBorrow_step_m_eq hΩ_l hrel hstep
   exact ⟨m, Ω'_l, Nat.le_refl m, hs_l, hrel'⟩
 
-theorem endMutBorrow_edge_step {Ω_l Ω_r Ω'_r : State}
+theorem endMutBorrow_step {Ω_l Ω_r Ω'_r : State}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hstep : IsZeroOrOneEndMutBorrow Ω_r Ω'_r) :
     ∃ Ω'_l, IsZeroOrOneEndMutBorrow Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   obtain ⟨m, hrel_m⟩ := hrel.to_stateRelM
-  obtain ⟨Ω'_l, hs_l, hrel'_m⟩ := endMutBorrow_edge_step_m_eq hΩ_l hrel_m hstep
+  obtain ⟨Ω'_l, hs_l, hrel'_m⟩ := endMutBorrow_step_m_eq hΩ_l hrel_m hstep
   exact ⟨Ω'_l, hs_l, hrel'_m.to_stateRel⟩
 
-theorem Reorg.endMutBorrow_edge_holds_m
+theorem Reorg.endMutBorrow_r2l_m
     {m : Nat} {Ω_l Ω_r Ω₁_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRelM m Ω_l Ω_r)
@@ -3909,10 +3909,10 @@ theorem Reorg.endMutBorrow_edge_holds_m
   have hstep : IsZeroOrOneEndMutBorrow Ω_r Ω'_r :=
     Or.inr ⟨Ω₁_r, h_loan, h_borrow, ℓ, τ, v,
       hloan, hbor, hnotInBor, hnotInAbs, hvalid, hupd₁, hupd₂, hsize, hplain_abs, huniq_loan⟩
-  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := endMutBorrow_edge_step_m_eq hΩ_l hrel hstep
+  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := endMutBorrow_step_m_eq hΩ_l hrel hstep
   exact ⟨m, Ω'_l, Nat.le_refl m, hstep_l.toReorg, hrel'⟩
 
-theorem Reorg.endMutBorrow_edge_holds
+theorem Reorg.endMutBorrow_r2l
     {Ω_l Ω_r Ω₁_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
@@ -3930,7 +3930,7 @@ theorem Reorg.endMutBorrow_edge_holds
   have hstep : IsZeroOrOneEndMutBorrow Ω_r Ω'_r :=
     Or.inr ⟨Ω₁_r, h_loan, h_borrow, ℓ, τ, v,
       hloan, hbor, hnotInBor, hnotInAbs, hvalid, hupd₁, hupd₂, hsize, hplain_abs, huniq_loan⟩
-  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := endMutBorrow_edge_step hΩ_l hrel hstep
+  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := endMutBorrow_step hΩ_l hrel hstep
   exact ⟨Ω'_l, hstep_l.toReorg, hrel'⟩
 
 end LeanDev.LLBCSharp

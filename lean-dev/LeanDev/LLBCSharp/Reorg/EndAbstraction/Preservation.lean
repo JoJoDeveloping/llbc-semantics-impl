@@ -1353,7 +1353,7 @@ theorem endAbsWithLoans_comm_mergeAbs_ne {Ω_l Ω'_r : State} {A₀ A₁ A_m : R
         exact List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hB_mem, bne_iff_ne.mpr hB0⟩,
           bne_iff_ne.mpr hB1⟩
 
-/-! ## Step E: Main Induction and `Reorg.endAbstraction_edge_holds` -/
+/-! ## Step E: Main Induction and `Reorg.endAbstraction_r2l` -/
 
 private theorem State.containsBorrowShrRes_of_lookup_val' {Ω : State} {h : Hole} {v : Val}
     {ℓ : Loan} (hlook : Ω.lookup h = some v) (hcon : v.containsBorrowShrRes ℓ = Bool.true) :
@@ -1596,7 +1596,7 @@ theorem endAbsOrLoanSeq_comm_stateRelM (m : Nat) :
     obtain ⟨Y, hp, hr⟩ := PostEndAbsSeq.comm_stateRelM hΩ hrel (.shrLoanNotAbs h)
     exact ⟨Y, hp.toEndAbsOrLoanSeq, m₀, Nat.le_refl _, hr⟩
 
-theorem Reorg.endAbstraction_edge_holds
+theorem Reorg.endAbstraction_r2l
     {Ω_l Ω_r Ω'_r : State} {A : RegionAbs}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)

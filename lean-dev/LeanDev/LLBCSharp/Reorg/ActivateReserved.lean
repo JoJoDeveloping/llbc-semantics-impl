@@ -2,7 +2,7 @@ import LeanDev.LLBCSharp.Reorg.Pullback
 
 namespace LeanDev.LLBCSharp
 
-/-! ### 8. `Reorg.activateReserved` Edge Helpers and `activateReserved_edge_holds` -/
+/-! ### 8. `Reorg.activateReserved` Helpers and `activateReserved_r2l` -/
 
 def IsActivateReservedStepOn (ℓ : Loan) (Ω Ω' : State) : Prop :=
   ∃ Ω₁ Ω₂ Ω₃ h_loan h_borrow τ v,
@@ -1987,7 +1987,7 @@ theorem activateReserved_comm_absEndSharedLoan
       hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
     StateRel.absEndSharedLoan hinAbs hlook'_a hnoBor'_l hupd'_a hfresh'₀ huniq_a⟩
 
-theorem activateReserved_edge_step {Ω_l Ω_r Ω'_r : State}
+theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRel Ω_l Ω_r)
     (hstep : IsActivateReservedStep Ω_r Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
@@ -2289,9 +2289,8 @@ theorem activateReserved_edge_step {Ω_l Ω_r Ω'_r : State}
   | substLoan hfresh hvalid =>
     exact activateReserved_comm_substLoan hfresh hvalid hstep
 
-/-- Unconditional preservation of `StateRel` across `Reorg.activateReserved`
-    (discharging `ReorgEdgeCaseHyp.activateReserved_edge`). -/
-theorem Reorg.activateReserved_edge_holds
+/-- Preservation of `StateRel` across `Reorg.activateReserved`. -/
+theorem Reorg.activateReserved_r2l
     {Ω_l Ω_r Ω₁_r Ω₂_r Ω₃_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
     (hrel : StateRel Ω_l Ω_r)
     (hloan : Ω_r.lookup h_loan = some (.loanShr ℓ v))
@@ -2307,7 +2306,7 @@ theorem Reorg.activateReserved_edge_holds
     (hupd₂ : Ω₃_r.update h_loan (.loanMut ℓ τ) = some Ω'_r)
     (hsize : v.sizeof = τ.sizeof) :
     ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := activateReserved_edge_step hrel
+  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := activateReserved_step hrel
     ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, ℓ, τ, v,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
       hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩

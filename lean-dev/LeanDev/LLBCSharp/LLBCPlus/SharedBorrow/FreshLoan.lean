@@ -1142,7 +1142,7 @@ theorem sharedBorrow_reduce_to_loanShr
     obtain ⟨v_l, hlook_l, hrel_v⟩ := StateRel.lookup_refinesAtHole hrel hroot hnotShr hlook_r
     have himm_l : v_l.canTakeImmBor = Bool.true := hrel_v.2.2.2.1 himm_r
     obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval⟩ :=
-      borrowEdge_preserves_holds true hΩ_l.noMixedLoans hrel hres_l_mut hlook_l himm_l h_mut hlook_r himm_r hloan_r hupd_r
+      shrResBorrow_preserves_holds true hΩ_l.noMixedLoans hrel hres_l_mut hlook_l himm_l h_mut hlook_r himm_r hloan_r hupd_r
     exact ⟨h_r, v_l, v'_l, ℓ_l, Ω'_l, ResolvePlace.imm_of_mut hres_l_mut, hlook_l,
       himm_l, hloan_l, hupd_l, hval⟩
   · rcases ResolvePlace.decompose_not_mut_imm hres_r h_mut with
@@ -1232,7 +1232,7 @@ theorem sharedBorrow_reduce_to_loanShr_rel
     obtain ⟨v_l, hlook_l, hrel_v⟩ := StateRel.lookup_refinesAtHole hrel hroot hnotShr hlook_r
     have himm_l : v_l.canTakeImmBor = Bool.true := hrel_v.2.2.2.1 himm_r
     obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval⟩ :=
-      borrowEdge_preserves_holds true hΩ_l.noMixedLoans hrel hres_l_mut hlook_l himm_l h_mut hlook_r himm_r hloan_r hupd_r
+      shrResBorrow_preserves_holds true hΩ_l.noMixedLoans hrel hres_l_mut hlook_l himm_l h_mut hlook_r himm_r hloan_r hupd_r
     exact ⟨h_r, v_l, v'_l, ℓ_l, Ω'_l, ResolvePlace.imm_of_mut hres_l_mut, hlook_l,
       himm_l, hloan_l, hupd_l, hval⟩
   · rcases ResolvePlace.decompose_not_mut_imm_rel hres_r h_mut with
@@ -1952,7 +1952,7 @@ theorem sharedBorrow_preserves_base_priv
       have himm_l : v_l.canTakeImmBor = Bool.true := by
         rw [← hveq, Val.canTakeImmBor_substLoan] at himm_r; exact himm_r
       obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval⟩ :=
-        borrowEdge_substLoan true
+        shrResBorrow_substLoan true
           (hΩ_l.allUniqueAbs.uniqueAbsIn h_r)
           (hΩ_r.allUniqueAbs.uniqueAbsIn h_r)
           hΩ_l.noMixedLoans hfresh hvalid hlook_l hlook_r hloan_r hupd_r

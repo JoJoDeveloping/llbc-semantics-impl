@@ -89,12 +89,12 @@ LeanDev/
     │   ├── ExpandPair/
     │   │   ├── Helpers.lean                    (~1,550 lines)
     │   │   ├── Reborrow.lean                   (~1,480 lines)
-    │   │   └── Edge.lean                       (~760 lines)
+    │   │   └── Preservation.lean               (~760 lines)
     │   ├── EndAbstraction/
     │   │   ├── StripLoans.lean                 (~2,340 lines)
     │   │   ├── Reborrow.lean                   (~1,930 lines)
     │   │   ├── StripAbs.lean                   (~3,050 lines)
-    │   │   └── Edge.lean                       (~1,620 lines)
+    │   │   └── Preservation.lean               (~1,620 lines)
     │   └── Preservation.lean                   (~410 lines)
     │
     ├── LLBCPlus/                               # Layer 5: LLBC+ Expression & Statement Preservation — Lemma C.1 & Thm C.4 (~20.5k lines)
@@ -355,14 +355,14 @@ LeanDev/
 - **Source**: `ReorgEdge_EndShrResBorrow.lean:421–2298`
 - **Key Lemmas**:
   - Commutation of `Reorg.endSharedReservedBorrow` across `SharedReborrowVal`, `RewriteBorrowShr*`, `ToAbs`, and `MergeAbs`.
-  - `Reorg.endSharedReservedBorrow_edge_holds`.
+  - `Reorg.endSharedReservedBorrow_r2l`.
 
 #### 4.4 `LLBCSharp/Reorg/ActivateReserved.lean` (~2,780 lines)
 - **Imports**: `LeanDev.LLBCSharp.Reorg.Pullback`
 - **Source**: `ReorgPreservation.lean:6256–7078`, `ReorgPreservation.lean:7341–9299`
 - **Key Lemmas**:
   - Single-loan counting uniqueness for reserved borrows (`countLoanShr = 1`, `countBorrowShrRes = 1`) and impossibility of reserved borrow activation inside `SharedReborrowVal` splits.
-  - `Reorg.activateReserved_edge_holds`.
+  - `Reorg.activateReserved_r2l`.
 
 #### 4.5 `LLBCSharp/Reorg/EndSharedLoan.lean` (~4,190 lines)
 - **Imports**: `LeanDev.LLBCSharp.Reorg.Pullback`, `LeanDev.LLBCSharp.Reorg.EndShrResBorrow`
@@ -371,14 +371,14 @@ LeanDev/
   - `IsEndSharedLoanStepOn`, `IsRawEndSharedLoanStepOn`.
 - **Key Lemmas**:
   - Commutation of `Reorg.endSharedLoan` (when `¬ h.insideAbs`) across all 20 `StateRel` constructors, including `reborrowSharedBorrow` and `reborrowSharedLoan` loan-removal/unsplit cases.
-  - `Reorg.endSharedLoan_not_insideAbs_edge_holds`.
+  - `Reorg.endSharedLoan_not_insideAbs_r2l`.
 
 #### 4.6 `LLBCSharp/Reorg/EndMutBorrow.lean` (~3,830 lines)
 - **Imports**: `LeanDev.LLBCSharp.Reorg.Pullback`, `LeanDev.LLBCSharp.Reorg.EndShrResBorrow`
 - **Source**: `ReorgEdge_EndMutBorrow.lean:1–3832`
 - **Key Lemmas**:
   - Commutation of `Reorg.endMutBorrow` across `ToAbs`, `MergeAbs`, `substLoan`, `SharedReborrowVal`, and `StateRelM`.
-  - `Reorg.endMutBorrow_edge_holds`.
+  - `Reorg.endMutBorrow_r2l`.
 
 #### 4.7 `LLBCSharp/Reorg/ExpandPair/Helpers.lean` (~1,550 lines)
 - **Imports**: `LeanDev.LLBCSharp.Reorg.Pullback`
@@ -392,11 +392,11 @@ LeanDev/
 - **Key Lemmas**:
   - `Reorg.expandPair` commutation across `RewriteBorrowShr*`, `SharedReborrowVal`, `reborrowSharedBorrow`, and `reborrowSharedLoan`.
 
-#### 4.9 `LLBCSharp/Reorg/ExpandPair/Edge.lean` (~760 lines)
+#### 4.9 `LLBCSharp/Reorg/ExpandPair/Preservation.lean` (~760 lines)
 - **Imports**: `LeanDev.LLBCSharp.Reorg.ExpandPair.Helpers`, `LeanDev.LLBCSharp.Reorg.ExpandPair.Reborrow`
 - **Source**: `ReorgEdge_ExpandPair.lean:1–757`
 - **Key Lemmas**:
-  - `Reorg.expandPair_edge_holds`.
+  - `Reorg.expandPair_r2l`.
 
 #### 4.10 `LLBCSharp/Reorg/EndAbstraction/StripLoans.lean` (~2,340 lines)
 - **Imports**: `LeanDev.LLBCSharp.Reorg.Pullback`, `LeanDev.LLBCSharp.Reorg.EndShrResBorrow`
@@ -422,17 +422,17 @@ LeanDev/
 - **Key Lemmas**:
   - `endAbsWithLoans_comm_toAbs_mem` and `IsEndAbsWithLoans` commutation across unchanged/rewritten abstractions.
 
-#### 4.13 `LLBCSharp/Reorg/EndAbstraction/Edge.lean` (~1,620 lines)
+#### 4.13 `LLBCSharp/Reorg/EndAbstraction/Preservation.lean` (~1,620 lines)
 - **Imports**: `LeanDev.LLBCSharp.Reorg.EndAbstraction.StripAbs`
 - **Source**: `ReorgEdge_EndAbstraction.lean:3059–4671`
 - **Definitions**:
   - `MergeAbsStep`.
 - **Key Lemmas**:
   - Commutation of `stripAbs` with `updateAbsVals`, `substLoan`, `RewriteBorrowShr*`, `reborrowSharedBorrow`/`reborrowSharedLoan` (`a ≠ absId`), and `mergeAbs`.
-  - `Reorg.endAbstraction_edge_holds`.
+  - `Reorg.endAbstraction_r2l`.
 
 #### 4.14 `LLBCSharp/Reorg/Preservation.lean` (~410 lines — **Unconditional Lemma C.3**)
-- **Imports**: `LeanDev.LLBCSharp.Reorg.ActivateReserved`, `LeanDev.LLBCSharp.Reorg.EndShrResBorrow`, `LeanDev.LLBCSharp.Reorg.EndSharedLoan`, `LeanDev.LLBCSharp.Reorg.EndMutBorrow`, `LeanDev.LLBCSharp.Reorg.ExpandPair.Edge`, `LeanDev.LLBCSharp.Reorg.EndAbstraction.Edge`
+- **Imports**: `LeanDev.LLBCSharp.Reorg.ActivateReserved`, `LeanDev.LLBCSharp.Reorg.EndShrResBorrow`, `LeanDev.LLBCSharp.Reorg.EndSharedLoan`, `LeanDev.LLBCSharp.Reorg.EndMutBorrow`, `LeanDev.LLBCSharp.Reorg.ExpandPair.Preservation`, `LeanDev.LLBCSharp.Reorg.EndAbstraction.Preservation`
 - **Source**: `ReorgPreservation.lean:3082–3490` (with `ReorgEdgeCaseHyp` removed)
 - **Key Theorems**:
   - Unconditional `Reorg.preserves_rel` (Appendix C, Lemma C.3): if $\Omega_1 \le \Omega_2$, $\text{WF}(\Omega_1)$, and $\Omega_1 \vdash_{\text{llbc}^+} \Omega_1'$, then $\exists \Omega_2', (\Omega_2 \vdash_{\text{llbc}^+}^* \Omega_2') \land \Omega_1' \le \Omega_2'$.
@@ -491,7 +491,7 @@ LeanDev/
 - **Definitions**:
   - `mkBor` (`.borrowShr` vs. `.borrowShrRes`).
 - **Key Lemmas**:
-  - Shared fresh-loan wrapping combinators (`borrowEdge_preserves_holds`) and `reservedBorrow_preserves_holds` (creating a reserved borrow at a non-shared hole `ResolvePlace Ω .mut p h`).
+  - Shared fresh-loan wrapping combinators (`shrResBorrow_preserves_holds`) and `reservedBorrow_preserves_holds` (creating a reserved borrow at a non-shared hole `ResolvePlace Ω .mut p h`).
 
 #### 5.7 `LLBCSharp/LLBCPlus/SharedBorrow/FreshLoan.lean` (~2,800 lines)
 - **Imports**: `LeanDev.LLBCSharp.LLBCPlus.ReservedBorrow`, `LeanDev.LLBCSharp.Reborrow.LoanInsideStep`

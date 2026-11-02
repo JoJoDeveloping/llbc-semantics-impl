@@ -2776,7 +2776,7 @@ theorem StateCoarsen.stateRel_substSym_at_hole
       (fun σ' hne => by rw [hw_cnt_ne σ' hne]; omega)
   exact StateRel.of_stateCoarsen hc_subst hu_mid hg_subst
 
-theorem matchSymbolic_preserves (hrval : RvalEdgeCaseHyp)
+theorem matchSymbolic_preserves
     {Ω_l Ω_r : State} {p : Place} {v_r : Val} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {s₀ s₁ : Stmt}
     (hΩ_l : Ω_l.isConcrete)
     (hΩ_wf : Ω_l.WF)
@@ -2812,7 +2812,7 @@ theorem matchSymbolic_preserves (hrval : RvalEdgeCaseHyp)
     · rw [hstrip_eq] at hlook_sym_mid
       have hbranch_mid : MatchBranch v_mid s₀ s₁ s₀ := Or.inl ⟨u₀, τ₁, hstrip_eq, rfl⟩
       obtain ⟨v_l, hread_l, hbranch_l⟩ :=
-        ReadPlace.matchBranch_preserves_rel hrval hΩ_wf hrel_mid hread_mid hbranch_mid
+        ReadPlace.matchBranch_preserves_rel hΩ_wf hrel_mid hread_mid hbranch_mid
       have hrel_subst : StateRel Ω_mid (Ω_r.substSym σ (.left (.sym σ₀ τ₀) τ₁)) :=
         hc_mid.stateRel_substSym_at_hole hu_mid hu_r hg_r hlook_sym_mid hlook_sym_r hfresh₀
           (.left τ₁ (.toSym hu₀_plain hu₀_sf hu₀_size hu₀_ty))
@@ -2823,7 +2823,7 @@ theorem matchSymbolic_preserves (hrval : RvalEdgeCaseHyp)
     · rw [hstrip_eq] at hlook_sym_mid
       have hbranch_mid : MatchBranch v_mid s₀ s₁ s₁ := Or.inr ⟨u₁, τ₀, hstrip_eq, rfl⟩
       obtain ⟨v_l, hread_l, hbranch_l⟩ :=
-        ReadPlace.matchBranch_preserves_rel hrval hΩ_wf hrel_mid hread_mid hbranch_mid
+        ReadPlace.matchBranch_preserves_rel hΩ_wf hrel_mid hread_mid hbranch_mid
       have hrel_subst : StateRel Ω_mid (Ω_r.substSym σ (.right (.sym σ₁ τ₁) τ₀)) :=
         hc_mid.stateRel_substSym_at_hole hu_mid hu_r hg_r hlook_sym_mid hlook_sym_r hfresh₁
           (.right τ₀ (.toSym hu₁_plain hu₁_sf hu₁_size hu₁_ty))

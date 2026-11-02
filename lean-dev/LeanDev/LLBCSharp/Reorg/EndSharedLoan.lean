@@ -4060,7 +4060,7 @@ theorem endSharedLoan_not_insideAbs_comm_freshSharedLoan_m
           exact ⟨Ω_mid, Or.inr ⟨h_s, ℓ_s, v_s, hnotAbs_s, hlook_l, hnoBor_l, hupd_s_l⟩,
             StateRelM.freshSharedLoan hlook_m hfreshLoan_mid hc₂ hnotLoanShr (huniq.of_update hupd_s_l) hnotStepShr⟩
 
-theorem endSharedLoan_not_insideAbs_edge_step_m_eq {m : Nat} {Ω_l Ω_r Ω'_r : State}
+theorem endSharedLoan_not_insideAbs_step_m_eq {m : Nat} {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRelM m Ω_l Ω_r)
     (hstep : IsZeroOrOneEndSharedLoanNotAbs Ω_r Ω'_r) :
     ∃ Ω'_l, IsZeroOrOneEndSharedLoanNotAbs Ω_l Ω'_l ∧ StateRelM m Ω'_l Ω'_r := by
@@ -4160,22 +4160,22 @@ theorem endSharedLoan_not_insideAbs_edge_step_m_eq {m : Nat} {Ω_l Ω_r Ω'_r : 
   | substLoan hfresh hvalid =>
     exact endSharedLoan_not_insideAbs_comm_substLoan_m hfresh hvalid hstep
 
-theorem endSharedLoan_not_insideAbs_edge_step_m {m : Nat} {Ω_l Ω_r Ω'_r : State}
+theorem endSharedLoan_not_insideAbs_step_m {m : Nat} {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRelM m Ω_l Ω_r)
     (hstep : IsZeroOrOneEndSharedLoanNotAbs Ω_r Ω'_r) :
     ∃ m' Ω'_l, m' ≤ m ∧ IsZeroOrOneEndSharedLoanNotAbs Ω_l Ω'_l ∧ StateRelM m' Ω'_l Ω'_r := by
-  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedLoan_not_insideAbs_edge_step_m_eq hrel hstep
+  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedLoan_not_insideAbs_step_m_eq hrel hstep
   exact ⟨m, Ω'_l, Nat.le_refl m, hs_l, hrel'⟩
 
-theorem endSharedLoan_not_insideAbs_edge_step {Ω_l Ω_r Ω'_r : State}
+theorem endSharedLoan_not_insideAbs_step {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRel Ω_l Ω_r)
     (hstep : IsZeroOrOneEndSharedLoanNotAbs Ω_r Ω'_r) :
     ∃ Ω'_l, IsZeroOrOneEndSharedLoanNotAbs Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   obtain ⟨m, hrel_m⟩ := hrel.to_stateRelM
-  obtain ⟨Ω'_l, hs_l, hrel'_m⟩ := endSharedLoan_not_insideAbs_edge_step_m_eq hrel_m hstep
+  obtain ⟨Ω'_l, hs_l, hrel'_m⟩ := endSharedLoan_not_insideAbs_step_m_eq hrel_m hstep
   exact ⟨Ω'_l, hs_l, hrel'_m.to_stateRel⟩
 
-theorem Reorg.endSharedLoan_not_insideAbs_edge_holds_m
+theorem Reorg.endSharedLoan_not_insideAbs_r2l_m
     {m : Nat} {Ω_l Ω_r Ω'_r : State} {h : Hole} {ℓ : Loan} {v : Val}
     (hrel : StateRelM m Ω_l Ω_r)
     (hnotAbs : h.insideAbs = Bool.false)
@@ -4183,13 +4183,12 @@ theorem Reorg.endSharedLoan_not_insideAbs_edge_holds_m
     (hnoBor : ¬ Ω_r.containsBorrowShrRes ℓ)
     (hupd : Ω_r.update h v = some Ω'_r) :
     ∃ m' Ω'_l, m' ≤ m ∧ Reorg .llbcPlus Ω_l Ω'_l ∧ StateRelM m' Ω'_l Ω'_r := by
-  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := endSharedLoan_not_insideAbs_edge_step_m_eq hrel
+  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := endSharedLoan_not_insideAbs_step_m_eq hrel
     (Or.inr ⟨h, ℓ, v, hnotAbs, hlook, hnoBor, hupd⟩)
   exact ⟨m, Ω'_l, Nat.le_refl m, hstep_l.toReorg, hrel'⟩
 
-/-- Unconditional preservation of `StateRel` across `Reorg.endSharedLoan` (outside abstractions)
-    (discharging `ReorgEdgeCaseHyp.endSharedLoan_not_insideAbs_edge`). -/
-theorem Reorg.endSharedLoan_not_insideAbs_edge_holds
+/-- Preservation of `StateRel` across `Reorg.endSharedLoan` (outside abstractions). -/
+theorem Reorg.endSharedLoan_not_insideAbs_r2l
     {Ω_l Ω_r Ω'_r : State} {h : Hole} {ℓ : Loan} {v : Val}
     (hrel : StateRel Ω_l Ω_r)
     (hnotAbs : h.insideAbs = Bool.false)
@@ -4197,7 +4196,7 @@ theorem Reorg.endSharedLoan_not_insideAbs_edge_holds
     (hnoBor : ¬ Ω_r.containsBorrowShrRes ℓ)
     (hupd : Ω_r.update h v = some Ω'_r) :
     ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := endSharedLoan_not_insideAbs_edge_step hrel
+  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := endSharedLoan_not_insideAbs_step hrel
     (Or.inr ⟨h, ℓ, v, hnotAbs, hlook, hnoBor, hupd⟩)
   exact ⟨Ω'_l, hstep_l.toReorg, hrel'⟩
 

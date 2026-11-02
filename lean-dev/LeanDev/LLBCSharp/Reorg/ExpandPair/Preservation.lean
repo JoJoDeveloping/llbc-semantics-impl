@@ -612,7 +612,7 @@ theorem expandPair_comm_absEndSharedLoan
         Or.inr ⟨h, σ, σ₀, σ₁, τ₀, τ₁, hlook_l, hfresh₀_l, hfresh₁_l, hne, hupd_l, huniq_l⟩,
         StateRel.absEndSharedLoan hinAbs hlook'_a hnoBor' hc₂ hfreshLoan' huniq'_a⟩
 
-theorem expandPair_edge_step {Ω_l Ω_r Ω'_r : State}
+theorem expandPair_step {Ω_l Ω_r Ω'_r : State}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hstep : IsZeroOrOneExpandPair Ω_r Ω'_r) :
@@ -735,7 +735,7 @@ theorem expandPair_edge_step {Ω_l Ω_r Ω'_r : State}
   | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v_sb v_keep v_fresh splits absId regions hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact expandPair_comm_reborrowSharedBorrow hΩ_l hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits hstep
 
-theorem Reorg.expandPair_edge_holds
+theorem Reorg.expandPair_r2l
     {Ω_l Ω_r Ω'_r : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
@@ -748,7 +748,7 @@ theorem Reorg.expandPair_edge_holds
     ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   have hstep : IsZeroOrOneExpandPair Ω_r Ω'_r :=
     Or.inr ⟨h, σ, σ₀, σ₁, τ₀, τ₁, hlook, hfresh₀, hfresh₁, hne, hupd, huniq⟩
-  obtain ⟨Ω'_l, hs_l, hrel'⟩ := expandPair_edge_step hΩ_l hrel hstep
+  obtain ⟨Ω'_l, hs_l, hrel'⟩ := expandPair_step hΩ_l hrel hstep
   exact ⟨Ω'_l, hs_l.toReorg, hrel'⟩
 
 end LeanDev.LLBCSharp

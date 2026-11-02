@@ -1396,7 +1396,7 @@ theorem State.reborrowSharedLoan_freshLoan_of_noMixedLoans
         simp only [Val.treeSum, fBorMut, Nat.zero_add]
         exact hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inr hvf))
 
-theorem endSharedReservedBorrow_edge_step_m_eq {m : Nat} {Ω_l Ω_r Ω'_r : State}
+theorem endSharedReservedBorrow_step_m_eq {m : Nat} {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRelM m Ω_l Ω_r)
     (hnoMixed : Ω_l.NoMixedLoans)
     (hstep : IsZeroOrOneEndSharedReservedBorrow Ω_r Ω'_r) :
@@ -1827,24 +1827,24 @@ theorem endSharedReservedBorrow_edge_step_m_eq {m : Nat} {Ω_l Ω_r Ω'_r : Stat
       · exact hmain ℓ_b (Or.inl rfl) hveq_b
       · exact hmain ℓ_b (Or.inr rfl) hveq_b
 
-theorem endSharedReservedBorrow_edge_step_m {m : Nat} {Ω_l Ω_r Ω'_r : State}
+theorem endSharedReservedBorrow_step_m {m : Nat} {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRelM m Ω_l Ω_r)
     (hnoMixed : Ω_l.NoMixedLoans)
     (hstep : IsZeroOrOneEndSharedReservedBorrow Ω_r Ω'_r) :
     ∃ m' Ω'_l, m' ≤ m ∧ IsZeroOrOneEndSharedReservedBorrow Ω_l Ω'_l ∧ StateRelM m' Ω'_l Ω'_r := by
-  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedReservedBorrow_edge_step_m_eq hrel hnoMixed hstep
+  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedReservedBorrow_step_m_eq hrel hnoMixed hstep
   exact ⟨m, Ω'_l, Nat.le_refl m, hs_l, hrel'⟩
 
-theorem endSharedReservedBorrow_edge_step {Ω_l Ω_r Ω'_r : State}
+theorem endSharedReservedBorrow_step {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRel Ω_l Ω_r)
     (hnoMixed : Ω_l.NoMixedLoans)
     (hstep : IsZeroOrOneEndSharedReservedBorrow Ω_r Ω'_r) :
     ∃ Ω'_l, IsZeroOrOneEndSharedReservedBorrow Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   obtain ⟨m, hrel_m⟩ := hrel.to_stateRelM
-  obtain ⟨Ω'_l, hs_l, hrel'_m⟩ := endSharedReservedBorrow_edge_step_m_eq hrel_m hnoMixed hstep
+  obtain ⟨Ω'_l, hs_l, hrel'_m⟩ := endSharedReservedBorrow_step_m_eq hrel_m hnoMixed hstep
   exact ⟨Ω'_l, hs_l, hrel'_m.to_stateRel⟩
 
-theorem Reorg.endSharedReservedBorrow_edge_holds_m :
+theorem Reorg.endSharedReservedBorrow_r2l_m :
     ∀ {m : Nat} {Ω_l Ω_r Ω'_r : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val},
       Ω_l.WF →
       StateRelM m Ω_l Ω_r →
@@ -1856,12 +1856,12 @@ theorem Reorg.endSharedReservedBorrow_edge_holds_m :
       Ω_r.update h .bot = some Ω'_r →
       ∃ m' Ω'_l, m' ≤ m ∧ Reorg .llbcPlus Ω_l Ω'_l ∧ StateRelM m' Ω'_l Ω'_r := by
   intro m Ω_l Ω_r Ω'_r h h_loan ℓ v v' hwf hrel hlook hv hnotInBor hnotInAbs hloan hupd
-  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedReservedBorrow_edge_step_m_eq hrel hwf.noMixedLoans
+  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedReservedBorrow_step_m_eq hrel hwf.noMixedLoans
     (Or.inr ⟨h, h_loan, ℓ, v, v', hlook, hv, hnotInBor, hnotInAbs, hloan, hupd⟩)
   exact ⟨m, Ω'_l, Nat.le_refl m, hs_l.toReorg, hrel'⟩
 
-/-- Discharging `ReorgEdgeCaseHyp.endSharedReservedBorrow_edge`. -/
-theorem Reorg.endSharedReservedBorrow_edge_holds :
+/-- Preservation of `StateRel` across `Reorg.endSharedReservedBorrow`. -/
+theorem Reorg.endSharedReservedBorrow_r2l :
     ∀ {Ω_l Ω_r Ω'_r : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val},
       Ω_l.WF →
       StateRel Ω_l Ω_r →
@@ -1873,7 +1873,7 @@ theorem Reorg.endSharedReservedBorrow_edge_holds :
       Ω_r.update h .bot = some Ω'_r →
       ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   intro Ω_l Ω_r Ω'_r h h_loan ℓ v v' hwf hrel hlook hv hnotInBor hnotInAbs hloan hupd
-  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedReservedBorrow_edge_step hrel hwf.noMixedLoans
+  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedReservedBorrow_step hrel hwf.noMixedLoans
     (Or.inr ⟨h, h_loan, ℓ, v, v', hlook, hv, hnotInBor, hnotInAbs, hloan, hupd⟩)
   exact ⟨Ω'_l, hs_l.toReorg, hrel'⟩
 

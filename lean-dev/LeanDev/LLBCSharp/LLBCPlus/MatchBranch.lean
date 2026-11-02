@@ -647,7 +647,7 @@ theorem ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete
   | loanShr _ _ | borrowShr _ | borrowRes _ | ignored _ =>
     simp [Val.isIntOrSymInt] at hv_r
 
-/-! ## Section 6: Discharging `RvalEdgeCaseHyp` (Milestone A-1: `matchBranch_preserves`, `copy_preserves`, `mutBorrow_preserves`) -/
+/-! ## Section 6: Preservation of `StateRel` across `matchBranch`, `copy`, and `mutBorrow` -/
 
 /-! ### Part 1: Single-Step `State.ImmStepRel` Infrastructure and `matchBranch_preserves_holds` -/
 
@@ -2585,7 +2585,7 @@ theorem immStepRel_substLoan {Ω_l : State} {ℓ_new ℓ_old : Loan}
       exact ⟨h_loan_r, w_l, hloan_l, Val.ImmValRel.substLoan Ω_l ℓ_new ℓ_old fun ℓ'' hc =>
         hΩ_R hloan_l ℓ'' (by simpa [Val.containsBorrowShrRes] using hc)⟩
 
-/-- Discharge of `RvalEdgeCaseHyp.matchBranch_preserves` across all 20 `StateRel` constructors. -/
+/-- Preservation of `StateRel` across `matchBranch` across all 20 `StateRel` constructors. -/
 theorem matchBranch_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r : Val} {s₀ s₁ s : Stmt}
     (hrel : StateRel Ω_l Ω_r)
     (hread_r : ReadPlace Ω_r .imm p v_r)

@@ -2,7 +2,7 @@ import LeanDev.LLBCSharp.Reorg.Base
 
 namespace LeanDev.LLBCSharp
 
-/-! ## Section 7: Discharging `ReorgEdgeCaseHyp` (Fields 1–2 & Base-Independent Helpers) -/
+/-! ## Section 7: Reorganization Pullback and Base-Independent Helpers -/
 
 /-! ### 1. `StateRel.toSymbolic_of_freshOutsideHole` -/
 

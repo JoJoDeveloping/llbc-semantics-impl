@@ -1064,7 +1064,7 @@ theorem finish_copy_step {R : Loan → Loan → Prop} {Ω_l Ω_r : State}
     exact ⟨v_l, v'_l, hread_l, hcopy_l,
       ValStateRel.of_set_fresh_var hx₀_l hx₀_r (StateRel.trans hrel₁ hrel₂)⟩
 
-/-- Discharge of `RvalEdgeCaseHyp.copy_preserves` across all 20 `StateRel` constructors. -/
+/-- Preservation of `StateRel` across `copy` across all 20 `StateRel` constructors. -/
 theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)

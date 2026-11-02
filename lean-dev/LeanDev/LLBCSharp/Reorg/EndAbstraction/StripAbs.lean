@@ -1963,13 +1963,13 @@ theorem PostEndAbsSeq.comm_stateRelM {m : Nat} {Ω_l Ω_r Ω'_r : State}
     obtain ⟨Ω'_l, hs₂, hrel'⟩ := ih₂ hΩ_mid hrel_mid
     exact ⟨Ω'_l, .trans hs₁ hs₂, hrel'⟩
   | shrResBor hs =>
-    obtain ⟨Ω'_l, hs', hrel'⟩ := endSharedReservedBorrow_edge_step_m_eq hrel hΩ_l.noMixedLoans hs
+    obtain ⟨Ω'_l, hs', hrel'⟩ := endSharedReservedBorrow_step_m_eq hrel hΩ_l.noMixedLoans hs
     exact ⟨Ω'_l, .shrResBor hs', hrel'⟩
   | mutBor hs =>
-    obtain ⟨Ω'_l, hs', hrel'⟩ := endMutBorrow_edge_step_m_eq hΩ_l hrel hs
+    obtain ⟨Ω'_l, hs', hrel'⟩ := endMutBorrow_step_m_eq hΩ_l hrel hs
     exact ⟨Ω'_l, .mutBor hs', hrel'⟩
   | shrLoanNotAbs hs =>
-    obtain ⟨Ω'_l, hs', hrel'⟩ := endSharedLoan_not_insideAbs_edge_step_m_eq hrel hs
+    obtain ⟨Ω'_l, hs', hrel'⟩ := endSharedLoan_not_insideAbs_step_m_eq hrel hs
     exact ⟨Ω'_l, .shrLoanNotAbs hs', hrel'⟩
 
 /-- At most one `IsEndAbsWithLoans` step followed by `PostEndAbsSeq`. -/
