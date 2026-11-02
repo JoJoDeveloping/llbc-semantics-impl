@@ -91,43 +91,6 @@ def compileProg (prog : LLBC.Prog) : PL.Prog :=
   prog.map compileFunDecl
 
 @[simp]
-theorem compilePlace_renameVars (ren : Var → Var) (p : LLBC.Place) :
-    compilePlace (p.renameVars ren) = (compilePlace p).renameVars ren := by
-  induction p <;> simp [compilePlace, LLBC.Place.renameVars, PL.Place.renameVars, *]
-
-@[simp]
-theorem compileOperand_renameVars (ren : Var → Var) (op : LLBC.Operand) :
-    compileOperand (op.renameVars ren) = (compileOperand op).renameVars ren := by
-  induction op <;> simp [compileOperand, LLBC.Operand.renameVars, PL.Operand.renameVars, *]
-
-@[simp]
-theorem compileRval_renameVars (ren : Var → Var) (rv : LLBC.Rval) :
-    compileRval (rv.renameVars ren) = (compileRval rv).renameVars ren := by
-  cases rv <;> simp [compileRval, LLBC.Rval.renameVars, PL.Rval.renameVars]
-
-@[simp]
-theorem compileStmt_renameVars (ren : Var → Var) (s : LLBC.Stmt) :
-    compileStmt (s.renameVars ren) = (compileStmt s).renameVars ren := by
-  induction s <;>
-    simp [compileStmt, LLBC.Stmt.renameVars, PL.Stmt.renameVars, PL.Operand.renameVars, List.map_map, Function.comp_def, *]
-
-@[simp]
-theorem compileFunDecl_renameVars (ren : Var → Var) (d : LLBC.FunDecl) :
-    compileFunDecl (d.renameVars ren) = (compileFunDecl d).renameVars ren := by
-  cases d
-  simp [compileFunDecl, LLBC.FunDecl.renameVars, PL.FunDecl.renameVars, compileVarDecl,
-    List.map_map, Function.comp_def]
-
-@[simp]
-theorem shiftVar_eq_llbc (k : Nat) (x : Var) :
-    PL.shiftVar k x = LLBC.shiftVar k x := rfl
-
-@[simp]
-theorem compileFunDecl_shiftVars (k : Nat) (d : LLBC.FunDecl) :
-    compileFunDecl (d.shiftVars k) = (compileFunDecl d).shiftVars k := by
-  cases k <;> first | rfl | exact compileFunDecl_renameVars _ d
-
-@[simp]
 theorem compileProg_findFun? (prog : LLBC.Prog) (f : FunName) :
     (compileProg prog).findFun? f = (prog.findFun? f).map compileFunDecl := by
   induction prog with

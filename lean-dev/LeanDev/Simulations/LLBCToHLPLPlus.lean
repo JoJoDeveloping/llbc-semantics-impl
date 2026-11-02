@@ -440,7 +440,7 @@ theorem PassArgs.llbc_to_hlplPlus {Ω Ω' : State} {xs : List (Var × Ty)} {ops 
   | nil Ω₀ => exact ⟨hΩ, .nil Ω₀⟩
   | @cons _ _ _ x _ _ _ _ _ hop hfresh _ hsize ih =>
     obtain ⟨hv, hΩ₁, hop'⟩ := hop.llbc_to_hlplPlus hΩ
-    obtain ⟨hΩ₂, hrest'⟩ := ih (State.set_isLLBC hΩ₁ (.var x) hv)
+    obtain ⟨hΩ₂, hrest'⟩ := ih (State.set_isLLBC hΩ₁ (.calleeVar x) hv)
     exact ⟨hΩ₂, .cons hop' hfresh hrest' hsize⟩
 
 theorem DropVars.llbc_to_hlplPlus {Ω Ω' : State} {xs : List (Var × Ty)}
@@ -463,7 +463,7 @@ theorem PopReturn.llbc_to_hlplPlus {Ω Ω' : State} {retVar : Var} {retTy : Ty} 
   cases hpop with
   | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
     obtain ⟨hv, hΩ₁, hmove'⟩ := hmove.llbc_to_hlplPlus hΩ
-    have hΩ₁' := State.erase_isLLBC hΩ₁ (.var retVar)
+    have hΩ₁' := (State.erase_isLLBC hΩ₁ (.var retVar)).popFrame
     have hv_p := State.lookup_isLLBC hΩ₁' hlook
     have hΩ₂ := State.update_isLLBC hΩ₁' hv hupd
     exact ⟨State.set_isLLBC hΩ₂ _ hv_p, .mk hmove' hres.llbc_to_hlplPlus hlook
@@ -614,39 +614,28 @@ theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
   | callRet hfd hargs hinit _ hdrop hpop ih =>
     have hfd' := (compileToHLPLProg_findFun? prog _).trans (congrArg (Option.map compileToHLPLFunDecl) hfd)
     obtain ⟨hΩ₁, hargs'⟩ := hargs.llbc_to_hlplPlus hΩ
-    obtain ⟨hdone, res₃_l, hbody_l, hrel₃⟩ := ih (hinit.isLLBC hΩ₁)
+    obtain ⟨hdone, res₃_l, hbody_l, hrel₃⟩ := ih (hinit.isLLBC hΩ₁.pushFrame)
     cases hrel₃ with
     | done hrel₃' =>
       obtain ⟨hΩ₄, hdrop'⟩ := hdrop.llbc_to_hlplPlus (hdone .ret _ rfl)
       obtain ⟨hΩ₅, hpop'⟩ := hpop.llbc_to_hlplPlus hΩ₄
       obtain ⟨Ω₄_l, hdrop_l, hrel₄⟩ := hDropRel hrel₃' hdrop'
       obtain ⟨Ω₅_l, hpop_l, hrel₅⟩ := hPopRel hrel₄ hpop'
-      exact ⟨by intro _ _ h; cases h; exact hΩ₅, _, .callRet hfd'
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hargs')
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hinit)
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hbody_l)
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hdrop_l)
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hpop_l), .done hrel₅⟩
+      exact ⟨by intro _ _ h; cases h; exact hΩ₅, _, .callRet hfd' hargs' hinit hbody_l hdrop_l hpop_l, .done hrel₅⟩
   | callPanic hfd hargs hinit _ ih =>
     have hfd' := (compileToHLPLProg_findFun? prog _).trans (congrArg (Option.map compileToHLPLFunDecl) hfd)
     obtain ⟨hΩ₁, hargs'⟩ := hargs.llbc_to_hlplPlus hΩ
-    obtain ⟨hdone, res₃_l, hbody_l, hrel₃⟩ := ih (hinit.isLLBC hΩ₁)
+    obtain ⟨hdone, res₃_l, hbody_l, hrel₃⟩ := ih (hinit.isLLBC hΩ₁.pushFrame)
     cases hrel₃ with
     | done hrel₃' =>
-      exact ⟨by intro _ _ h; cases h; exact hdone .panic _ rfl, _, .callPanic hfd'
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hargs')
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hinit)
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hbody_l), .done hrel₃'⟩
+      exact ⟨by intro _ _ h; cases h; exact hdone .panic _ rfl, _, .callPanic hfd' hargs' hinit hbody_l, .done hrel₃'⟩
   | callDiv hfd hargs hinit _ ih =>
     have hfd' := (compileToHLPLProg_findFun? prog _).trans (congrArg (Option.map compileToHLPLFunDecl) hfd)
     obtain ⟨hΩ₁, hargs'⟩ := hargs.llbc_to_hlplPlus hΩ
-    obtain ⟨_, res₃_l, hbody_l, hrel₃⟩ := ih (hinit.isLLBC hΩ₁)
+    obtain ⟨_, res₃_l, hbody_l, hrel₃⟩ := ih (hinit.isLLBC hΩ₁.pushFrame)
     cases hrel₃ with
     | div =>
-      exact ⟨(by intro _ _ h; cases h), .div, .callDiv hfd'
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hargs')
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hinit)
-        (by rw [← compileToHLPLFunDecl_shiftVars]; exact hbody_l), .div⟩
+      exact ⟨(by intro _ _ h; cases h), .div, .callDiv hfd' hargs' hinit hbody_l, .div⟩
 
 /-- Unified step-indexed forward simulation from `LLBC` to `HLPL` (`stepEvalStmt_llbc_to_hlpl_of_stage2`),
     covering both terminating (`.done`) and diverging (`.div`) executions of `compileToHLPLStmt s`. -/

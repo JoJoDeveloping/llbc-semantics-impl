@@ -1265,8 +1265,8 @@ theorem ToAbs.applySubst {sub : IdSubst} (hinj : sub.Injective)
     exact hdisj A_l.absId (List.mem_map_of_mem hA_l) (hEqId ▸ List.mem_map_of_mem hA_r)
   | sharedBorrow absId regions ℓ =>
     exact ToAbs.sharedBorrow (sub.absId absId) regions (sub.loan ℓ)
-  | sharedLoan absId regions ℓ v₀ henv =>
-    exact ToAbs.sharedLoan (sub.absId absId) regions (sub.loan ℓ) (v₀.applySubst sub) (by simpa using henv)
+  | sharedLoan absId regions ℓ v₀ =>
+    exact ToAbs.sharedLoan (sub.absId absId) regions (sub.loan ℓ) (v₀.applySubst sub)
   | mutLoan absId regions ℓ τ =>
     exact ToAbs.mutLoan (sub.absId absId) regions (sub.loan ℓ) τ
   | @mutBorrow ℓ v₀ As₀ absId regions τ hnoBorBot _ hnotMem hsize hty ih =>
@@ -1999,12 +1999,17 @@ theorem PassArgs.applySubst {sub : IdSubst} (hinj : sub.Injective)
   induction hpass with
   | nil Ω =>
     exact PassArgs.nil (Ω.applySubst sub)
-  | @cons Ω₀ Ω₁ Ω₂ x τ xs op ops v hop hfresh _ hsize ih =>
+  | @cons Ω₀ Ω₁ Ω₂ x τ xs op ops v hop hfresh _ hsize hdisj ih =>
     have hfresh' : (Ω₁.applySubst sub) (.var (sub.var x)) = none := by
       have happ := Ω₁.applySubst_apply hinj (.var x)
       simpa [hfresh] using happ
     rw [State.applySubst_set hinj] at ih
-    exact PassArgs.cons (hop.applySubst hinj) hfresh' ih (by simpa using hsize)
+    have hdisj' : ∀ op' ∈ ops.map (Operand.renameVars sub.var), op'.mentionsVar (sub.var x) = Bool.false := by
+      intro op' hop'
+      obtain ⟨op₀, hop₀, rfl⟩ := List.mem_map.mp hop'
+      rw [Operand.mentionsVar_renameVars_of_injective hinj.var]
+      exact hdisj op₀ hop₀
+    exact PassArgs.cons (hop.applySubst hinj) hfresh' ih (by simpa using hsize) hdisj'
 
 theorem PassArgs.applySubst_idVar {sub : IdSubst} (hinj : sub.Injective)
     (hvar : sub.var = id) {m : SymMode} {Ω Ω' : State} {xs : List (Var × Ty)} {ops : List Operand}
@@ -6760,7 +6765,7 @@ theorem PassArgs.frame_applySubst_of_noVar {sub : IdSubst} {m : SymMode} {Ω_l �
   induction hpass with
   | nil Ω =>
     exact PassArgs.nil (Ω_f.union (Ω.applySubst sub))
-  | @cons Ω₀ Ω₁ Ω₂ x τ xs op ops v hop hfresh _ hsize ih =>
+  | @cons Ω₀ Ω₁ Ω₂ x τ xs op ops v hop hfresh _ hsize hdisj ih =>
     have hop_u := hop.frame_applySubst_of_avoids (havoid.of_noVar hnoVar Ω₀) (fun _ => Iff.rfl)
     have hfresh_sub : (Ω₁.applySubst sub) (.var x) = none := by
       have happ := Ω₁.applySubst_apply hinj (.var x)
@@ -6771,7 +6776,7 @@ theorem PassArgs.frame_applySubst_of_noVar {sub : IdSubst} {m : SymMode} {Ω_l �
         Ω_f.union ((Ω₁.set (.var x) v).applySubst sub) := by
       rw [State.applySubst_set hinj, IdSubst.applyIdent_var, hvar, id_eq, State.union_set_right]
     rw [← hset] at ih
-    exact PassArgs.cons hop_u hfresh_u ih (by simpa using hsize)
+    exact PassArgs.cons hop_u hfresh_u ih (by simpa using hsize) hdisj
 
 theorem DropVars.frame_applySubst_of_noVar {sub : IdSubst} {m : SymMode} {Ω_l Ω_f Ω Ω' : State}
     {xs : List (Var × Ty)}

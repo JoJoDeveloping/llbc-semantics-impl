@@ -3065,17 +3065,14 @@ private theorem ToAbs.update_loanMut {v_u : Val} {As : List RegionAbs}
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hget; subst hget
       obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ') hlook; cases hEq
     | succ _ => simp at hget
-  | sharedLoan absId regions ℓ' v₀ henv =>
+  | sharedLoan absId regions ℓ' v₀ =>
     simp only [List.mem_singleton] at hB; subst hB
     cases idx with
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hget; subst hget
       have hne_here : vh ≠ .here := by intro hc; subst hc; cases hlook
       obtain ⟨v'₀, rfl⟩ := Val.update_loanShr_is_loanShr ℓ' v₀ vh v_r hupd hne_here
-      have henv' : v'₀.isEnvVal = Bool.true :=
-        Val.isEnvVal_update (v := .loanShr ℓ' v₀) (v' := .loanShr ℓ' v'₀) henv
-          (Val.isEnvVal_of_isPlainVal (Val.isPlainVal_of_hasPlainTy hplain_vr)) hupd
-      exact ⟨vh, .loanShr ℓ' v'₀, hlook, hupd, by simp; exact .sharedLoan absId regions ℓ' v'₀ henv'⟩
+      exact ⟨vh, .loanShr ℓ' v'₀, hlook, hupd, by simp; exact .sharedLoan absId regions ℓ' v'₀⟩
     | succ _ => simp at hget
   | mutLoan absId regions ℓ' τ' =>
     simp only [List.mem_singleton] at hB; subst hB

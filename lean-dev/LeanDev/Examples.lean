@@ -15,6 +15,7 @@ import LeanDev.Examples.PreciseReborrowShr
 import LeanDev.Examples.PreciseReborrowMut
 import LeanDev.Examples.BranchJoin
 import LeanDev.Examples.LoopReborrow
+import LeanDev.Examples.NestedLoop
 import LeanDev.Examples.GetFst
 import LeanDev.Examples.IdShr
 import LeanDev.Examples.SharedReborrowSplit
@@ -37,6 +38,7 @@ def example_precise_reborrow_shr : IO Unit := PreciseReborrowShr.example_precise
 def example_precise_reborrow_mut : IO Unit := PreciseReborrowMut.example_precise_reborrow_mut
 def example_branch_join : IO Unit := BranchJoin.example_branch_join
 def example_loop_reborrow : IO Unit := LoopReborrow.example_loop_reborrow
+def example_nested_loop : IO Unit := NestedLoop.example_nested_loop
 def example_get_fst : IO Unit := GetFst.example_get_fst
 def example_id_shr : IO Unit := IdShr.example_id_shr
 
@@ -57,12 +59,13 @@ def runAllExamples : IO Unit := do
   example_precise_reborrow_mut
   example_branch_join
   example_loop_reborrow
+  example_nested_loop
   example_get_fst
   example_id_shr
 
 #eval runAllExamples
 
-/-- Combined adequacy theorem across all 18 example programs. -/
+/-- Combined adequacy theorem across all 19 example programs. -/
 theorem all_examples_adequate :
     ProgAdequate Example1.prog ∧
     ProgAdequate ExampleNestedBor1.prog ∧
@@ -80,6 +83,7 @@ theorem all_examples_adequate :
     ProgAdequate PreciseReborrowMut.prog ∧
     ProgAdequate BranchJoin.prog ∧
     ProgAdequate LoopReborrow.prog ∧
+    ProgAdequate NestedLoop.prog ∧
     ProgAdequate GetFst.prog ∧
     ProgAdequate IdShr.prog :=
   ⟨Example1.prog_adequacy,
@@ -98,6 +102,7 @@ theorem all_examples_adequate :
    PreciseReborrowMut.prog_adequacy,
    BranchJoin.prog_adequacy,
    LoopReborrow.prog_adequacy,
+   NestedLoop.prog_adequacy,
    GetFst.prog_adequacy,
    IdShr.prog_adequacy⟩
 

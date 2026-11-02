@@ -21,27 +21,201 @@ abbrev Var := String
 /-- Anonymous (ghost) variable identifier (`_x ∈ Unnamed`). -/
 abbrev Unnamed := Nat
 
-/-- Environment binding identifier (`id ::= x | _x`). -/
+/-- Scoped program variable identifier `(frame, name)` where `frame = 0` is the active frame,
+    `frame = -1` is the callee staging frame during `PassArgs`, and `frame > 0` are caller frames. -/
+structure ScopedVar where
+  frame : Int
+  name : Var
+  deriving DecidableEq, Repr, Inhabited
+
+namespace ScopedVar
+
+def shiftFrame (δ : Int) (v : ScopedVar) : ScopedVar :=
+  ⟨v.frame + δ, v.name⟩
+
+@[simp] theorem shiftFrame_zero (v : ScopedVar) : v.shiftFrame 0 = v := by
+  cases v; simp [shiftFrame]
+
+@[simp] theorem shiftFrame_shiftFrame (δ₁ δ₂ : Int) (v : ScopedVar) :
+    (v.shiftFrame δ₁).shiftFrame δ₂ = v.shiftFrame (δ₁ + δ₂) := by
+  cases v; simp [shiftFrame, Int.add_assoc]
+
+@[simp] theorem shiftFrame_neg_cancel (δ : Int) (v : ScopedVar) :
+    (v.shiftFrame δ).shiftFrame (-δ) = v := by
+  rw [shiftFrame_shiftFrame, Int.add_right_neg, shiftFrame_zero]
+
+@[simp] theorem shiftFrame_neg_cancel_left (δ : Int) (v : ScopedVar) :
+    (v.shiftFrame (-δ)).shiftFrame δ = v := by
+  rw [shiftFrame_shiftFrame, Int.add_left_neg, shiftFrame_zero]
+
+theorem shiftFrame_inj (δ : Int) {v₁ v₂ : ScopedVar} :
+    v₁.shiftFrame δ = v₂.shiftFrame δ ↔ v₁ = v₂ := by
+  cases v₁; cases v₂; simp [shiftFrame]
+
+instance : Ord ScopedVar where
+  compare a b :=
+    match compare a.frame b.frame with
+    | .lt => .lt
+    | .gt => .gt
+    | .eq => compare a.name b.name
+
+theorem compare_def (a b : ScopedVar) :
+    compare a b = match compare a.frame b.frame with
+      | .lt => .lt
+      | .gt => .gt
+      | .eq => compare a.name b.name := rfl
+
+instance instLawfulEqOrdScopedVar : Std.LawfulEqOrd ScopedVar where
+  compare_self {a} := by
+    rw [compare_def]
+    simp
+  eq_of_compare {a b} h := by
+    rw [compare_def] at h
+    split at h <;> try contradiction
+    rename_i hf
+    have hf_eq := Int.instLawfulEqOrd.eq_of_compare hf
+    have hn_eq := String.instLawfulEqOrd.eq_of_compare h
+    cases a; cases b; subst hf_eq; subst hn_eq; rfl
+
+instance instTransOrdScopedVar : Std.TransOrd ScopedVar where
+  eq_swap {a b} := by
+    rw [compare_def, compare_def]
+    have hf := Int.instTransOrd.eq_swap (a := a.frame) (b := b.frame)
+    have hn := String.instTransOrd.eq_swap (a := a.name) (b := b.name)
+    split <;> split <;> try simp_all
+  isLE_trans {a b c} hab hbc := by
+    rcases a with ⟨af, an⟩
+    rcases b with ⟨bf, bn⟩
+    rcases c with ⟨cf, cn⟩
+    rw [compare_def] at hab hbc ⊢
+    have hf_le := Int.instTransOrd.isLE_trans (a := af) (b := bf) (c := cf)
+    cases h₁ : compare af bf <;> simp [h₁] at hab <;>
+    cases h₂ : compare bf cf <;> simp [h₂] at hbc
+    · -- h₁ : lt, h₂ : lt
+      have h_trans : (compare af cf).isLE = true := hf_le (by simp [h₁]) (by simp [h₂])
+      cases h₃ : compare af cf <;> simp [h₃] at h_trans ⊢
+      have hf₃ := Int.instLawfulEqOrd.eq_of_compare h₃
+      have h_swap := Int.instTransOrd.eq_swap (a := cf) (b := bf)
+      subst hf₃
+      rw [h₁] at h_swap; rw [h₂] at h_swap; contradiction
+    · -- h₁ : lt, h₂ : eq
+      have hf₂ := Int.instLawfulEqOrd.eq_of_compare h₂
+      subst hf₂
+      rw [h₁]; simp
+    · -- h₁ : eq, h₂ : lt
+      have hf₁ := Int.instLawfulEqOrd.eq_of_compare h₁
+      subst hf₁
+      rw [h₂]; simp
+    · -- h₁ : eq, h₂ : eq
+      have hf₁ := Int.instLawfulEqOrd.eq_of_compare h₁
+      have hf₂ := Int.instLawfulEqOrd.eq_of_compare h₂
+      subst hf₁; subst hf₂
+      rw [Int.instLawfulEqOrd.compare_self]; simp
+      exact String.instTransOrd.isLE_trans hab hbc
+
+end ScopedVar
+
+/-- Environment binding identifier (`id ::= (frame, x) | _x`). -/
 inductive Ident where
-  | var (x : Var)
+  | scoped (x : ScopedVar)
   | unnamed (i : Unnamed)
   deriving DecidableEq, Repr, Inhabited, Ord
 
 instance : Std.TransOrd Ident where
   eq_swap {a b} := by
     cases a <;> cases b <;> simp [compare, instOrdIdent.ord]
-    · exact String.instTransOrd.eq_swap
+    · exact ScopedVar.instTransOrdScopedVar.eq_swap
     · exact Nat.instTransOrd.eq_swap
   isLE_trans {a b c} hab hbc := by
     cases a <;> cases b <;> cases c <;> simp [compare, instOrdIdent.ord] at *
-    · exact String.instTransOrd.isLE_trans hab hbc
+    · exact ScopedVar.instTransOrdScopedVar.isLE_trans hab hbc
     · exact Nat.instTransOrd.isLE_trans hab hbc
 
 instance : Std.LawfulEqOrd Ident where
+  compare_self {a} := by
+    cases a <;> simp [compare, instOrdIdent.ord]
+    · exact ScopedVar.instLawfulEqOrdScopedVar.compare_self
+    · exact Nat.instLawfulEqOrd.compare_self
   eq_of_compare {a b} h := by
     cases a <;> cases b <;> simp [compare, instOrdIdent.ord] at *
-    · exact String.instLawfulEqOrd.eq_of_compare h
+    · exact ScopedVar.instLawfulEqOrdScopedVar.eq_of_compare h
     · exact Nat.instLawfulEqOrd.eq_of_compare h
+
+namespace Ident
+
+/-- Active frame program variable (`frame = 0`). -/
+abbrev var (x : Var) : Ident := .scoped ⟨0, x⟩
+
+/-- Callee staging frame variable (`frame = -1`). -/
+abbrev calleeVar (x : Var) : Ident := .scoped ⟨-1, x⟩
+
+/-- Shift frame index of a scoped identifier by `δ` (identity on anonymous variables). -/
+def shiftFrame (δ : Int) : Ident → Ident
+  | .scoped v => .scoped (v.shiftFrame δ)
+  | .unnamed i => .unnamed i
+
+@[simp] theorem shiftFrame_zero (id : Ident) : id.shiftFrame 0 = id := by
+  cases id <;> simp [shiftFrame]
+
+@[simp] theorem shiftFrame_shiftFrame (δ₁ δ₂ : Int) (id : Ident) :
+    (id.shiftFrame δ₁).shiftFrame δ₂ = id.shiftFrame (δ₁ + δ₂) := by
+  cases id <;> simp [shiftFrame, ScopedVar.shiftFrame_shiftFrame]
+
+@[simp] theorem shiftFrame_neg_cancel (δ : Int) (id : Ident) :
+    (id.shiftFrame δ).shiftFrame (-δ) = id := by
+  cases id <;> simp [shiftFrame, Int.add_right_neg]
+
+@[simp] theorem shiftFrame_neg_cancel_left (δ : Int) (id : Ident) :
+    (id.shiftFrame (-δ)).shiftFrame δ = id := by
+  cases id <;> simp [shiftFrame, Int.add_left_neg]
+
+@[simp] theorem shiftFrame_add_neg (δ : Int) (id : Ident) :
+    id.shiftFrame (δ + -δ) = id := by
+  rw [Int.add_right_neg, shiftFrame_zero]
+
+@[simp] theorem shiftFrame_neg_add (δ : Int) (id : Ident) :
+    id.shiftFrame (-δ + δ) = id := by
+  rw [Int.add_left_neg, shiftFrame_zero]
+
+theorem shiftFrame_inj (δ : Int) {id₁ id₂ : Ident} :
+    id₁.shiftFrame δ = id₂.shiftFrame δ ↔ id₁ = id₂ := by
+  cases id₁ <;> cases id₂ <;> simp [shiftFrame, ScopedVar.shiftFrame_inj]
+
+@[simp] theorem shiftFrame_unnamed (δ : Int) (i : Unnamed) :
+    (Ident.unnamed i).shiftFrame δ = Ident.unnamed i := rfl
+
+@[simp] theorem shiftFrame_scoped (δ : Int) (v : ScopedVar) :
+    (Ident.scoped v).shiftFrame δ = Ident.scoped (v.shiftFrame δ) := rfl
+
+@[simp] theorem shiftFrame_calleeVar (x : Var) :
+    (Ident.calleeVar x).shiftFrame 1 = Ident.var x := by
+  simp [shiftFrame, ScopedVar.shiftFrame]
+
+@[simp] theorem shiftFrame_var_neg_one (x : Var) :
+    (Ident.var x).shiftFrame (-1) = Ident.calleeVar x := by
+  simp [shiftFrame, ScopedVar.shiftFrame]
+
+@[simp] theorem var_inj (x y : Var) :
+    Ident.var x = Ident.var y ↔ x = y := by
+  simp [Ident.var]
+
+@[simp] theorem calleeVar_inj (x y : Var) :
+    Ident.calleeVar x = Ident.calleeVar y ↔ x = y := by
+  simp [Ident.calleeVar]
+
+theorem var_ne_calleeVar (x y : Var) :
+    Ident.var x ≠ Ident.calleeVar y := by
+  intro h; cases h
+
+theorem var_ne_unnamed (x : Var) (i : Unnamed) :
+    Ident.var x ≠ Ident.unnamed i := by
+  intro h; cases h
+
+theorem calleeVar_ne_unnamed (x : Var) (i : Unnamed) :
+    Ident.calleeVar x ≠ Ident.unnamed i := by
+  intro h; cases h
+
+end Ident
 
 /-- Loan / location identifier (`ℓ ∈ Loan`). -/
 abbrev Loan := Nat
@@ -208,151 +382,6 @@ abbrev Prog := List FunDecl
 /-- Look up a function declaration by name in a program. -/
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
-
-/-! ## Call-Site Variable Renaming (`shiftVar`, `renameVars`, `shiftVars`) -/
-
-/-- Shift a program variable name `x` by prepending `k` copies of `'$'`. -/
-def shiftVar (k : Nat) (x : Var) : Var :=
-  match k with
-  | 0 => x
-  | k + 1 => String.ofList (List.replicate (k + 1) '$' ++ x.toList)
-
-@[simp]
-theorem shiftVar_zero (x : Var) : shiftVar 0 x = x := rfl
-
-@[simp]
-theorem shiftVar_toList (k : Nat) (x : Var) :
-    (shiftVar k x).toList = List.replicate k '$' ++ x.toList := by
-  cases k <;> simp [shiftVar]
-
-@[simp]
-theorem shiftVar_length (k : Nat) (x : Var) :
-    (shiftVar k x).toList.length = k + x.toList.length := by
-  rw [shiftVar_toList, List.length_append, List.length_replicate]
-
-theorem shiftVar_inj (k : Nat) {x y : Var} :
-    shiftVar k x = shiftVar k y ↔ x = y := by
-  constructor
-  · intro h
-    have hlist : (shiftVar k x).toList = (shiftVar k y).toList := congrArg String.toList h
-    rw [shiftVar_toList, shiftVar_toList, List.append_cancel_left_eq] at hlist
-    exact String.ext_iff.mpr hlist
-  · intro h; subst h; rfl
-
-/-- Rename program variables in a `Place`. -/
-def Place.renameVars (ren : Var → Var) : Place → Place
-  | .var x τ => .var (ren x) τ
-  | .deref p => .deref (p.renameVars ren)
-  | .proj p f => .proj (p.renameVars ren) f
-
-@[simp]
-theorem Place.ty_renameVars (ren : Var → Var) (p : Place) :
-    (p.renameVars ren).ty = p.ty := by
-  induction p <;> simp_all [Place.renameVars, Place.ty]
-
-@[simp]
-theorem Place.renameVars_id (p : Place) :
-    p.renameVars (fun x => x) = p := by
-  induction p <;> simp_all [Place.renameVars]
-
-/-- Rename program variables in an `Operand`. -/
-def Operand.renameVars (ren : Var → Var) : Operand → Operand
-  | .move p => .move (p.renameVars ren)
-  | .copy p => .copy (p.renameVars ren)
-  | .lit l => .lit l
-  | .left op τ₁ => .left (op.renameVars ren) τ₁
-  | .right op τ₀ => .right (op.renameVars ren) τ₀
-  | .pair op₀ op₁ => .pair (op₀.renameVars ren) (op₁.renameVars ren)
-
-@[simp]
-theorem Operand.renameVars_id (op : Operand) :
-    op.renameVars (fun x => x) = op := by
-  induction op <;> simp_all [Operand.renameVars]
-
-/-- Rename program variables in an `Rval`. -/
-def Rval.renameVars (ren : Var → Var) : Rval → Rval
-  | .op o => .op (o.renameVars ren)
-  | .unop uop o => .unop uop (o.renameVars ren)
-  | .binop bop o₀ o₁ => .binop bop (o₀.renameVars ren) (o₁.renameVars ren)
-  | .mutBorrow p => .mutBorrow (p.renameVars ren)
-  | .sharedBorrow p => .sharedBorrow (p.renameVars ren)
-  | .reservedBorrow p => .reservedBorrow (p.renameVars ren)
-  | .rawPtr p => .rawPtr (p.renameVars ren)
-
-@[simp]
-theorem Rval.renameVars_id (rv : Rval) :
-    rv.renameVars (fun x => x) = rv := by
-  cases rv <;> simp [Rval.renameVars]
-
-/-- Rename program variables in a `Stmt`. -/
-def Stmt.renameVars (ren : Var → Var) : Stmt → Stmt
-  | .skip => .skip
-  | .seq s₀ s₁ => .seq (s₀.renameVars ren) (s₁.renameVars ren)
-  | .assign p rv => .assign (p.renameVars ren) (rv.renameVars ren)
-  | .ite cond s₀ s₁ => .ite (cond.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
-  | .matchSum p s₀ s₁ => .matchSum (p.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
-  | .output p => .output (p.renameVars ren)
-  | .ret => .ret
-  | .panic => .panic
-  | .loop s => .loop (s.renameVars ren)
-  | .brk i => .brk i
-  | .cont i => .cont i
-  | .call dest fnName args =>
-    .call (dest.renameVars ren) fnName (args.map (Operand.renameVars ren))
-
-@[simp]
-theorem Stmt.renameVars_id (s : Stmt) :
-    s.renameVars (fun x => x) = s := by
-  induction s <;> simp_all [Stmt.renameVars]
-  rename_i args
-  induction args <;> simp_all
-
-/-- Rename all declared variables (`params`, `locals`, `retVar`) and body occurrences in `fd`. -/
-def FunDecl.renameVars (ren : Var → Var) (fd : FunDecl) : FunDecl :=
-  { fd with
-    params := fd.params.map (fun (x, τ) => (ren x, τ))
-    locals := fd.locals.map (fun (x, τ) => (ren x, τ))
-    retVar := ren fd.retVar
-    body := fd.body.renameVars ren }
-
-@[simp]
-theorem FunDecl.renameVars_id (fd : FunDecl) :
-    fd.renameVars (fun x => x) = fd := by
-  cases fd
-  simp [FunDecl.renameVars]
-
-/-- Shift all variables in `fd` by `k` (identity when `k = 0`). -/
-def FunDecl.shiftVars (k : Nat) (fd : FunDecl) : FunDecl :=
-  match k with
-  | 0 => fd
-  | k + 1 => fd.renameVars (shiftVar (k + 1))
-
-@[simp]
-theorem FunDecl.shiftVars_zero (fd : FunDecl) : fd.shiftVars 0 = fd := rfl
-
-theorem FunDecl.shiftVars_eq_renameVars (k : Nat) (fd : FunDecl) :
-    fd.shiftVars k = fd.renameVars (shiftVar k) := by
-  cases k with
-  | zero => exact (FunDecl.renameVars_id fd).symm
-  | succ k => rfl
-
-@[simp] theorem FunDecl.shiftVars_name (k : Nat) (fd : FunDecl) : (fd.shiftVars k).name = fd.name := by
-  cases k <;> rfl
-@[simp] theorem FunDecl.shiftVars_regions (k : Nat) (fd : FunDecl) : (fd.shiftVars k).regions = fd.regions := by
-  cases k <;> rfl
-@[simp] theorem FunDecl.shiftVars_retTy (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retTy = fd.retTy := by
-  cases k <;> rfl
-theorem FunDecl.shiftVars_retVar (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retVar = shiftVar k fd.retVar := by
-  rw [FunDecl.shiftVars_eq_renameVars]; rfl
-theorem FunDecl.shiftVars_params (k : Nat) (fd : FunDecl) :
-    (fd.shiftVars k).params = fd.params.map (fun (x, τ) => (shiftVar k x, τ)) := by
-  rw [FunDecl.shiftVars_eq_renameVars]; rfl
-theorem FunDecl.shiftVars_locals (k : Nat) (fd : FunDecl) :
-    (fd.shiftVars k).locals = fd.locals.map (fun (x, τ) => (shiftVar k x, τ)) := by
-  rw [FunDecl.shiftVars_eq_renameVars]; rfl
-theorem FunDecl.shiftVars_body (k : Nat) (fd : FunDecl) :
-    (fd.shiftVars k).body = fd.body.renameVars (shiftVar k) := by
-  rw [FunDecl.shiftVars_eq_renameVars]; rfl
 
 /-- Statement evaluation outcomes (`r ::= () | return | panic | break i | continue i`). -/
 inductive Outcome where

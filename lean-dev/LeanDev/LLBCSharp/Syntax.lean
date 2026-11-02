@@ -163,6 +163,16 @@ def ty : Place → Ty
 @[simp] theorem ty_deref (p : Place) : (Place.deref p).ty = p.ty.derefTy := rfl
 @[simp] theorem ty_proj (p : Place) (f : Field) : (Place.proj p f).ty = p.ty.projTy f := rfl
 
+/-- Root variable of a place `p`. -/
+def rootVar : Place → Var
+  | .var x _ => x
+  | .deref p => p.rootVar
+  | .proj p _ => p.rootVar
+
+@[simp] theorem rootVar_var (x : Var) (τ : Ty) : (Place.var x τ).rootVar = x := rfl
+@[simp] theorem rootVar_deref (p : Place) : (Place.deref p).rootVar = p.rootVar := rfl
+@[simp] theorem rootVar_proj (p : Place) (f : Field) : (Place.proj p f).rootVar = p.rootVar := rfl
+
 end Place
 
 /-- Literal constants (`true | false | () | n`). -/
@@ -318,6 +328,32 @@ theorem Operand.renameVars_id (op : Operand) :
   | move _ | copy _ | lit _ => simp [Operand.renameVars]
   | left _ _ ih | right _ _ ih => simp [Operand.renameVars, ih]
   | pair _ _ ih₀ ih₁ => simp [Operand.renameVars, ih₀, ih₁]
+
+/-- Whether an operand mentions variable `x`. -/
+def Operand.mentionsVar (x : Var) : Operand → Bool
+  | .move p | .copy p => p.rootVar == x
+  | .lit _ => Bool.false
+  | .left o _ | .right o _ => o.mentionsVar x
+  | .pair o₀ o₁ => o₀.mentionsVar x || o₁.mentionsVar x
+
+@[simp]
+theorem Place.rootVar_renameVars (ren : Var → Var) (p : Place) :
+    (p.renameVars ren).rootVar = ren p.rootVar := by
+  induction p <;> simp [Place.renameVars, Place.rootVar, *]
+
+theorem Operand.mentionsVar_renameVars_of_injective {f : Var → Var} (hinj : Function.Injective f)
+    (x : Var) (op : Operand) :
+    (op.renameVars f).mentionsVar (f x) = op.mentionsVar x := by
+  induction op with
+  | move p | copy p =>
+    simp only [renameVars, mentionsVar, Place.rootVar_renameVars]
+    by_cases h : p.rootVar = x
+    · subst h; simp
+    · have hne : f p.rootVar ≠ f x := fun h' => h (hinj h')
+      simp [beq_false_of_ne h, beq_false_of_ne hne]
+  | lit _ => rfl
+  | left o _ ih | right o _ ih => simp [renameVars, mentionsVar, ih]
+  | pair o₀ o₁ ih₀ ih₁ => simp [renameVars, mentionsVar, ih₀, ih₁]
 
 /-- Rename program variables in an `Rval`. -/
 def Rval.renameVars (ren : Var → Var) : Rval → Rval
@@ -696,10 +732,10 @@ theorem hasPlainTy_ty_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
 
 /-- `no symbolic values, borrows, loans ∈ v` (used in `Le-AnonValue`, Figure 37). -/
 def isAnonClearable : Val → Bool
-  | .lit _ | .bot _ | .ignored _ => Bool.true
+  | .lit _ | .bot _ => Bool.true
   | .left v _ | .right v _ => v.isAnonClearable
   | .pair v₀ v₁ => v₀.isAnonClearable && v₁.isAnonClearable
-  | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ => Bool.false
+  | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => Bool.false
 
 /-- Whether loan identifier `ℓ` appears anywhere in `v`. -/
 def containsLoan (ℓ : Loan) : Val → Bool

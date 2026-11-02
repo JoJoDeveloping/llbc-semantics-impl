@@ -305,7 +305,7 @@ private theorem PassArgs.transfer_hlpl {m₁ m₂ : LangMode}
   | nil Ω₀ => exact ⟨hΩ, .nil Ω₀⟩
   | @cons _ _ _ x _ _ _ _ _ hop hfresh _ hsize ih =>
     obtain ⟨hv, hΩ₁, hop'⟩ := hop.transfer_hlpl hm₁ hm₂ hΩ
-    obtain ⟨hΩ₂, hrest'⟩ := ih (State.set_isHLPL hΩ₁ (.var x) hv)
+    obtain ⟨hΩ₂, hrest'⟩ := ih (State.set_isHLPL hΩ₁ (.calleeVar x) hv)
     exact ⟨hΩ₂, .cons hop' hfresh hrest' hsize⟩
 
 theorem PassArgs.hlplPlus_to_hlpl {Ω Ω' : State} {xs : List (Var × Ty)} {ops : List Operand}
@@ -360,7 +360,7 @@ private theorem PopReturn.transfer_hlpl {m₁ m₂ : LangMode}
   cases hpop with
   | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
     obtain ⟨hv, hΩ₁, hmove'⟩ := hmove.transfer_hlpl hm₁ hm₂ hΩ
-    have hΩ₁' := State.erase_isHLPL hΩ₁ (.var retVar)
+    have hΩ₁' := (State.erase_isHLPL hΩ₁ (.var retVar)).popFrame
     have hvp := State.lookup_isHLPL hΩ₁' hlook
     exact ⟨State.set_isHLPL (State.update_isHLPL hΩ₁' hv hupd) _ hvp,
       .mk hmove' (hres.transfer_hlpl hm₁ hm₂ hΩ₁') hlook
@@ -456,17 +456,17 @@ private theorem StepEvalStmt.transfer_hlpl {m₁ m₂ : LangMode}
     exact ⟨.loopDiv heval', by intro _ _ h; cases h⟩
   | callRet hfd hargs hinit _ hdrop hpop ih =>
     obtain ⟨hΩ₁, hargs'⟩ := hargs.transfer_hlpl hm₁ hm₂ hΩ
-    obtain ⟨hbody', hdone⟩ := ih (hinit.isHLPL hΩ₁)
+    obtain ⟨hbody', hdone⟩ := ih (hinit.isHLPL hΩ₁.pushFrame)
     obtain ⟨hΩ₄, hdrop'⟩ := hdrop.transfer_hlpl hm₁ hm₂ (hdone .ret _ rfl)
     obtain ⟨hΩ₅, hpop'⟩ := hpop.transfer_hlpl hm₁ hm₂ hΩ₄
     exact ⟨.callRet hfd hargs' hinit hbody' hdrop' hpop', by intro _ _ h; cases h; exact hΩ₅⟩
   | callPanic hfd hargs hinit _ ih =>
     obtain ⟨hΩ₁, hargs'⟩ := hargs.transfer_hlpl hm₁ hm₂ hΩ
-    obtain ⟨hbody', hdone⟩ := ih (hinit.isHLPL hΩ₁)
+    obtain ⟨hbody', hdone⟩ := ih (hinit.isHLPL hΩ₁.pushFrame)
     exact ⟨.callPanic hfd hargs' hinit hbody', by intro _ _ h; cases h; exact hdone .panic _ rfl⟩
   | callDiv hfd hargs hinit _ ih =>
     obtain ⟨hΩ₁, hargs'⟩ := hargs.transfer_hlpl hm₁ hm₂ hΩ
-    obtain ⟨hbody', _⟩ := ih (hinit.isHLPL hΩ₁)
+    obtain ⟨hbody', _⟩ := ih (hinit.isHLPL hΩ₁.pushFrame)
     exact ⟨.callDiv hfd hargs' hinit hbody', by intro _ _ h; cases h⟩
 
 /-- `HLPL` is a stable subset of `HLPL+` (`HLPL-HLPL+-Coincide` in Section 3.3 of arXiv:2404.02680):

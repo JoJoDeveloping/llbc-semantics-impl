@@ -98,7 +98,7 @@ theorem State.exists_fresh_loan_gt (Ω : State) (bound : Nat) :
 private def listMaxUnnamed : List (Ident × Val) → Nat
   | [] => 0
   | (.unnamed u, _) :: xs => max u (listMaxUnnamed xs)
-  | (.var _, _) :: xs => listMaxUnnamed xs
+  | (.scoped _, _) :: xs => listMaxUnnamed xs
 
 private theorem le_listMaxUnnamed {xs : List (Ident × Val)} {u : Unnamed} {v : Val}
     (hmem : (Ident.unnamed u, v) ∈ xs) :
@@ -112,7 +112,7 @@ private theorem le_listMaxUnnamed {xs : List (Ident × Val)} {u : Unnamed} {v : 
       rcases List.mem_cons.mp hmem with hhd | htl
       · cases hhd; exact Nat.le_max_left _ _
       · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-    | var x' =>
+    | «scoped» x' =>
       rcases List.mem_cons.mp hmem with hhd | htl
       · nomatch hhd
       · exact ih htl
@@ -191,12 +191,116 @@ theorem StateRel.inDom_of_inDom {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
   simp only [State.inDom, Option.isSome_iff_ne_none, ne_eq, hrel.var_eq_none_iff x] at hdom ⊢
   exact hdom
 
-/-- `StateRel` preserves `State.freshVarShift` since `Ω_l` and `Ω_r` have the same bound program variables. -/
-theorem StateRel.freshVarShift_eq {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r) :
-    Ω_l.freshVarShift = Ω_r.freshVarShift := by
-  apply State.freshVarShift_eq_of_var_dom_iff
-  intro x
-  simp only [Option.isSome_iff_ne_none, ne_eq, hrel.var_eq_none_iff x]
+/-- `StateRel` is invariant under stack frame shifts `State.shiftFrame δ`. -/
+theorem StateRel.shiftFrame (δ : Int) {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r) :
+    StateRel (Ω_l.shiftFrame δ) (Ω_r.shiftFrame δ) := by
+  induction hrel with
+  | refl Ω => exact .refl _
+  | trans _ _ ih₁ ih₂ => exact .trans ih₁ ih₂
+  | @sharedReservedToPtr Ω_l Ω_r h ℓ v hlook hv hupd =>
+    have hlook' : (Ω_r.shiftFrame δ).lookup (h.shiftFrame δ) = some v := by
+      rw [State.lookup_shiftFrame, hlook]
+    have hupd' : (Ω_r.shiftFrame δ).update (h.shiftFrame δ) (.ptr ℓ) = some (Ω_l.shiftFrame δ) := by
+      rw [State.update_shiftFrame, hupd]; rfl
+    exact .sharedReservedToPtr hlook' hv hupd'
+  | @mutBorrowToPtr Ω_l Ω_r Ω₁ Ω₂ Ω₃ h_loan h_borrow ℓ τ v hloan hbor hnotInShr
+      hclear₁ hclear₂ hnoLoanCtx hnoLoanVal hupd₁ hupd₂ hsize =>
+    have hloan' : (Ω_r.shiftFrame δ).lookup (h_loan.shiftFrame δ) = some (.loanMut ℓ τ) := by
+      rw [State.lookup_shiftFrame, hloan]
+    have hbor' : (Ω_r.shiftFrame δ).lookup (h_borrow.shiftFrame δ) = some (.borrowMut ℓ v) := by
+      rw [State.lookup_shiftFrame, hbor]
+    have hshr' : (h_loan.shiftFrame δ).insideSharedValue = Bool.false := by
+      rw [Hole.insideSharedValue_shiftFrame, hnotInShr]
+    have hc₁' : (Ω_r.shiftFrame δ).update (h_borrow.shiftFrame δ) .bot = some (Ω₁.shiftFrame δ) := by
+      rw [State.update_shiftFrame, hclear₁]; rfl
+    have hc₂' : (Ω₁.shiftFrame δ).update (h_loan.shiftFrame δ) .bot = some (Ω₂.shiftFrame δ) := by
+      rw [State.update_shiftFrame, hclear₂]; rfl
+    have hctx' : (Ω₂.shiftFrame δ).FreshLoan ℓ := (State.shiftFrame_freshLoan δ Ω₂ ℓ).mpr hnoLoanCtx
+    have hu₁' : (Ω_r.shiftFrame δ).update (h_borrow.shiftFrame δ) (.ptr ℓ) = some (Ω₃.shiftFrame δ) := by
+      rw [State.update_shiftFrame, hupd₁]; rfl
+    have hu₂' : (Ω₃.shiftFrame δ).update (h_loan.shiftFrame δ) (.loc ℓ v) = some (Ω_l.shiftFrame δ) := by
+      rw [State.update_shiftFrame, hupd₂]; rfl
+    exact .mutBorrowToPtr hloan' hbor' hshr' hc₁' hc₂' hctx' hnoLoanVal hu₁' hu₂' hsize
+  | @removeAnon Ω_r u v hlook hv hnoLoc =>
+    have hlook' : (Ω_r.shiftFrame δ) (.unnamed u) = some v := by
+      have : (Ω_r.shiftFrame δ) (.unnamed u) = Ω_r ((Ident.unnamed u).shiftFrame (-δ)) := State.shiftFrame_apply δ Ω_r (.unnamed u)
+      rw [this, Ident.shiftFrame_unnamed, hlook]
+    have herase' : (Ω_r.erase (.unnamed u)).shiftFrame δ = (Ω_r.shiftFrame δ).erase (.unnamed u) := by
+      rw [State.shiftFrame_erase, Ident.shiftFrame_unnamed]
+    rw [herase']
+    exact .removeAnon hlook' hv hnoLoc
+  | @mergeLocs Ω_r Ω₁ Ω_clear h ℓ ℓ' v hlook hupd hclear hnoLoan hnoLoan' =>
+    have hlook' : (Ω_r.shiftFrame δ).lookup (h.shiftFrame δ) = some (.loc ℓ (.loc ℓ' v)) := by
+      rw [State.lookup_shiftFrame, hlook]
+    have hupd' : (Ω_r.shiftFrame δ).update (h.shiftFrame δ) (.loc ℓ v) = some (Ω₁.shiftFrame δ) := by
+      rw [State.update_shiftFrame, hupd]; rfl
+    have hclear' : (Ω_r.shiftFrame δ).update (h.shiftFrame δ) v = some (Ω_clear.shiftFrame δ) := by
+      rw [State.update_shiftFrame, hclear]; rfl
+    have hno' : ¬ (Ω_clear.shiftFrame δ).containsNonPtrLoan ℓ := by
+      rw [State.shiftFrame_containsNonPtrLoan]; exact hnoLoan
+    have hno'' : ¬ (Ω_clear.shiftFrame δ).containsNonPtrLoan ℓ' := by
+      rw [State.shiftFrame_containsNonPtrLoan]; exact hnoLoan'
+    have hsub' : (Ω₁.substLoan ℓ ℓ').shiftFrame δ = (Ω₁.shiftFrame δ).substLoan ℓ ℓ' :=
+      State.shiftFrame_substLoan δ ℓ ℓ' Ω₁
+    rw [hsub']
+    exact .mergeLocs hlook' hupd' hclear' hno' hno''
+  | @sharedLoanToLoc Ω_l Ω_r h ℓ v hlook hupd hnoBor =>
+    have hlook' : (Ω_r.shiftFrame δ).lookup (h.shiftFrame δ) = some (.loanShr ℓ v) := by
+      rw [State.lookup_shiftFrame, hlook]
+    have hupd' : (Ω_r.shiftFrame δ).update (h.shiftFrame δ) (.loc ℓ v) = some (Ω_l.shiftFrame δ) := by
+      rw [State.update_shiftFrame, hupd]; rfl
+    have hno' : ¬ (Ω_l.shiftFrame δ).containsBorrowShrRes ℓ := by
+      rw [State.shiftFrame_containsBorrowShrRes]; exact hnoBor
+    exact .sharedLoanToLoc hlook' hupd' hno'
+  | @subst Ω_r ℓ_new ℓ_old hfresh =>
+    have hfresh' : (Ω_r.shiftFrame δ).FreshLoan ℓ_new :=
+      (State.shiftFrame_freshLoan δ Ω_r ℓ_new).mpr hfresh
+    have hsub' : (Ω_r.substLoan ℓ_new ℓ_old).shiftFrame δ = (Ω_r.shiftFrame δ).substLoan ℓ_new ℓ_old :=
+      State.shiftFrame_substLoan δ ℓ_new ℓ_old Ω_r
+    rw [hsub']
+    exact .subst hfresh'
+
+theorem StateRel.pushFrame {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r) :
+    StateRel Ω_l.pushFrame Ω_r.pushFrame :=
+  hrel.shiftFrame 1
+
+theorem StateRel.popFrame {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r) :
+    StateRel Ω_l.popFrame Ω_r.popFrame :=
+  hrel.shiftFrame (-1)
+
+/-- `ValStateRel` is invariant under stack frame shifts `State.shiftFrame δ`. -/
+theorem ValStateRel.shiftFrame (δ : Int) {v_l v_r : Val} {Ω_l Ω_r : State}
+    (hrel : ValStateRel v_l Ω_l v_r Ω_r) :
+    ValStateRel v_l (Ω_l.shiftFrame δ) v_r (Ω_r.shiftFrame δ) := by
+  refine ⟨fun u hu => ?_, fun u hu_l hu_r => ?_⟩
+  · have hu' : (Ω_r.shiftFrame δ) (.unnamed u) = Ω_r ((Ident.unnamed u).shiftFrame (-δ)) :=
+      State.shiftFrame_apply δ Ω_r (.unnamed u)
+    rw [hu', Ident.shiftFrame_unnamed] at hu
+    have hu_l := hrel.1 u hu
+    have hu_l' : (Ω_l.shiftFrame δ) (.unnamed u) = Ω_l ((Ident.unnamed u).shiftFrame (-δ)) :=
+      State.shiftFrame_apply δ Ω_l (.unnamed u)
+    rw [hu_l', Ident.shiftFrame_unnamed]
+    exact hu_l
+  · have hu_r' : (Ω_r.shiftFrame δ) (.unnamed u) = Ω_r ((Ident.unnamed u).shiftFrame (-δ)) :=
+      State.shiftFrame_apply δ Ω_r (.unnamed u)
+    rw [hu_r', Ident.shiftFrame_unnamed] at hu_r
+    have hu_l' : (Ω_l.shiftFrame δ) (.unnamed u) = Ω_l ((Ident.unnamed u).shiftFrame (-δ)) :=
+      State.shiftFrame_apply δ Ω_l (.unnamed u)
+    rw [hu_l', Ident.shiftFrame_unnamed] at hu_l
+    have hrel_u := (hrel.2 u hu_l hu_r).shiftFrame δ
+    rw [State.shiftFrame_set, Ident.shiftFrame_unnamed] at hrel_u
+    rw [State.shiftFrame_set, Ident.shiftFrame_unnamed] at hrel_u
+    exact hrel_u
+
+theorem ValStateRel.pushFrame {v_l v_r : Val} {Ω_l Ω_r : State}
+    (hrel : ValStateRel v_l Ω_l v_r Ω_r) :
+    ValStateRel v_l Ω_l.pushFrame v_r Ω_r.pushFrame :=
+  hrel.shiftFrame 1
+
+theorem ValStateRel.popFrame {v_l v_r : Val} {Ω_l Ω_r : State}
+    (hrel : ValStateRel v_l Ω_l v_r Ω_r) :
+    ValStateRel v_l Ω_l.popFrame v_r Ω_r.popFrame :=
+  hrel.shiftFrame (-1)
 
 private theorem Val.containsNonPtrLoan_false_of_containsLoan_false {v : Val} {ℓ : Loan}
     (h : v.containsLoan ℓ = Bool.false) : v.containsNonPtrLoan ℓ = Bool.false :=
@@ -7918,6 +8022,35 @@ theorem ValStateRel.set_var_of_fresh {v_l : Val} {Ω₁_l : State} {v_r : Val} {
   rwa [State.erase_set_eq_of_eq_none hu_set_l (.bot τ),
        State.erase_set_eq_of_eq_none hu_set_r (.bot τ)] at herase
 
+theorem ValStateRel.calleeVar_eq_none_iff {v_l : Val} {Ω_l : State} {v_r : Val} {Ω_r : State}
+    (hrel : ValStateRel v_l Ω_l v_r Ω_r) (x : Var) :
+    Ω_l (.calleeVar x) = none ↔ Ω_r (.calleeVar x) = none := by
+  have h := (hrel.shiftFrame 1).var_eq_none_iff x
+  have h1 : (Ω_l.shiftFrame 1) (.var x) = Ω_l (.calleeVar x) := by
+    rw [State.shiftFrame_apply, Ident.shiftFrame_var_neg_one]
+  have h2 : (Ω_r.shiftFrame 1) (.var x) = Ω_r (.calleeVar x) := by
+    rw [State.shiftFrame_apply, Ident.shiftFrame_var_neg_one]
+  rwa [h1, h2] at h
+
+theorem ValStateRel.set_calleeVar_of_fresh {v_l : Val} {Ω₁_l : State} {v_r : Val} {Ω₁_r : State}
+    {x : Var} {τ : Ty}
+    (hnoLoan : v_r.hasLoanOrLoc = Bool.false)
+    (hval_rel : ValStateRel v_l Ω₁_l v_r Ω₁_r)
+    (hfresh_r : Ω₁_r (.calleeVar x) = none)
+    (hsize_r : v_r.sizeof = τ.sizeof) :
+    StateRel (Ω₁_l.set (.calleeVar x) v_l) (Ω₁_r.set (.calleeVar x) v_r) := by
+  have hfresh_r' : (Ω₁_r.shiftFrame 1) (.var x) = none := by
+    rw [State.shiftFrame_apply, Ident.shiftFrame_var_neg_one, hfresh_r]
+  have hrel := (hval_rel.shiftFrame 1).set_var_of_fresh hnoLoan hfresh_r' hsize_r
+  have hrel' := hrel.shiftFrame (-1)
+  have hl : ((Ω₁_l.shiftFrame 1).set (.var x) v_l).shiftFrame (-1) = Ω₁_l.set (.calleeVar x) v_l := by
+    rw [State.shiftFrame_set, State.shiftFrame_shiftFrame, Ident.shiftFrame_var_neg_one]
+    simp
+  have hr : ((Ω₁_r.shiftFrame 1).set (.var x) v_r).shiftFrame (-1) = Ω₁_r.set (.calleeVar x) v_r := by
+    rw [State.shiftFrame_set, State.shiftFrame_shiftFrame, Ident.shiftFrame_var_neg_one]
+    simp
+  rwa [hl, hr] at hrel'
+
 theorem PassArgs.preserves_rel {Ω_l Ω_r Ω'_r : State} {xs : List (Var × Ty)} {ops : List Operand}
     (hrel : StateRel Ω_l Ω_r)
     (hargs : PassArgs .hlplPlus Ω_r xs ops Ω'_r) :
@@ -7927,9 +8060,9 @@ theorem PassArgs.preserves_rel {Ω_l Ω_r Ω'_r : State} {xs : List (Var × Ty)}
     exact ⟨Ω_l, .nil Ω_l, hrel⟩
   | @cons _ Ω₁_r _ x τ _ _ _ _ hop hfresh hrest hsize ih =>
     obtain ⟨v_l, Ω₁_l, hop_l, hval_rel, _⟩ := hop.preserves_rel hrel
-    have hfresh_l : Ω₁_l (.var x) = none := (hval_rel.var_eq_none_iff x).mpr hfresh
+    have hfresh_l : Ω₁_l (.calleeVar x) = none := (hval_rel.calleeVar_eq_none_iff x).mpr hfresh
     have hsize_l : v_l.sizeof = τ.sizeof := hval_rel.sizeof_eq.trans hsize
-    have hrel₁ := ValStateRel.set_var_of_fresh hop.hasLoanOrLoc_false hval_rel hfresh hsize
+    have hrel₁ := ValStateRel.set_calleeVar_of_fresh hop.hasLoanOrLoc_false hval_rel hfresh hsize
     obtain ⟨Ω₃_l, hrest_l, hrel₃⟩ := ih hrel₁
     exact ⟨Ω₃_l, .cons hop_l hfresh_l hrest_l hsize_l, hrel₃⟩
 
@@ -7971,8 +8104,8 @@ theorem PopReturn.preserves_rel {Ω_l Ω_r Ω'_r : State} {retVar : Var} {retTy 
         simp only [State.update, Option.some.injEq] at hupd_mov
         subst hupd_mov
         exact State.set_self _ _ _
-    have hval_rel_erase := hval_rel.erase_var_of_bot hret_bot
-    have hwrite_r : AssignWrite .hlplPlus (Ω₁_r.erase (.var retVar)) dest _ _ :=
+    have hval_rel_erase := (hval_rel.erase_var_of_bot hret_bot).popFrame
+    have hwrite_r : AssignWrite .hlplPlus (Ω₁_r.erase (.var retVar)).popFrame dest _ _ :=
       ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
     obtain ⟨_, ⟨h_l, v_p_l, Ω₂_l, u_l, hres_l, hlook_l, hvalid_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel₃⟩ :=
       AssignWrite.preserves_rel hmove.hasLoanOrLoc_false hval_rel_erase hwrite_r
@@ -8043,23 +8176,20 @@ theorem StepEvalStmt.preserves_rel {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {
     exact ⟨.div, .loopDiv hs_l, .div⟩
   | callRet hfd hargs hinit _ hdrop hpop ih =>
     obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := hargs.preserves_rel hrel
-    obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
+    obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁.pushFrame
     obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hrel₂; cases hrel₃ with | done hrel₃' =>
     obtain ⟨Ω₄_l, hdrop_l, hrel₄⟩ := hdrop.preserves_rel hrel₃'
     obtain ⟨Ω₅_l, hpop_l, hrel₅⟩ := hpop.preserves_rel hrel₄
-    rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l hdrop_l hpop_l
     exact ⟨_, .callRet hfd hargs_l hinit_l hbody_l hdrop_l hpop_l, .done hrel₅⟩
   | callPanic hfd hargs hinit _ ih =>
     obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := hargs.preserves_rel hrel
-    obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
+    obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁.pushFrame
     obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hrel₂; cases hrel₃ with | done hrel₃' =>
-    rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
     exact ⟨_, .callPanic hfd hargs_l hinit_l hbody_l, .done hrel₃'⟩
   | callDiv hfd hargs hinit _ ih =>
     obtain ⟨Ω₁_l, hargs_l, hrel₁⟩ := hargs.preserves_rel hrel
-    obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁
+    obtain ⟨Ω₂_l, hinit_l, hrel₂⟩ := hinit.preserves_rel hrel₁.pushFrame
     obtain ⟨res₃_l, hbody_l, hrel₃⟩ := ih hrel₂; cases hrel₃
-    rw [← hrel.freshVarShift_eq] at hargs_l hinit_l hbody_l
     exact ⟨.div, .callDiv hfd hargs_l hinit_l hbody_l, .div⟩
 
 /-- Statement-level `Eval-LLBC-Preserve-Rel` (Theorem 3.3 of arXiv:2404.02680):

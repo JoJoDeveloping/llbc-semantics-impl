@@ -8,7 +8,6 @@ import LeanDev.LLBCSharp.ReorgPreservation
 import LeanDev.LLBCSharp.LLBCPlusPreservation
 import LeanDev.LLBCSharp.SubstAndFrame
 import LeanDev.LLBCSharp.Simulation
-import LeanDev.LLBCSharp.Translation
 
 namespace LeanDev.LLBCSharp
 
@@ -1952,7 +1951,7 @@ private theorem ToAbs.containsSym_false_of_val {v : Val} {As : List RegionAbs}
   | sharedBorrow _ _ _ | mutLoan _ _ _ _ =>
     intro A hA; simp at hA; subst hA
     simp [RegionAbs.containsSym, Val.containsSym]
-  | sharedLoan _ _ _ _ _ =>
+  | sharedLoan _ _ _ _ =>
     intro A hA; simp at hA; subst hA
     simpa [RegionAbs.containsSym, Val.containsSym] using hv
   | mutBorrow _ _ _ _ _ _ _ ih =>
@@ -3218,7 +3217,7 @@ private theorem ToAbs.totalSymCount_le {v : Val} {As : List RegionAbs}
     omega
   | sharedBorrow _ _ _ | mutLoan _ _ _ _ =>
     simp [RegionAbs.countSym, Val.countSym]
-  | sharedLoan _ _ _ _ _ =>
+  | sharedLoan _ _ _ _ =>
     simp [RegionAbs.countSym, Val.countSym]
   | mutBorrow _ _ _ _ _ _ _ ih =>
     simp only [List.map_cons, List.map_nil, List.sum_cons, List.sum_nil, Nat.add_zero,
@@ -3754,14 +3753,6 @@ private theorem ValCoarsen.isPlainVal_eq {v_m v_a : Val} (hc : ValCoarsen v_m v_
   | lit _ | bot _ | ignored _ | loanMut _ _ | borrowShr _ | borrowRes _ => rfl
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => simp [Val.isPlainVal, ih]
   | pair _ _ iha ihb => simp [Val.isPlainVal, iha, ihb]
-
-private theorem ValCoarsen.isEnvVal_eq {v_m v_a : Val} (hc : ValCoarsen v_m v_a) :
-    v_m.isEnvVal = v_a.isEnvVal := by
-  induction hc with
-  | toSym hplain _ _ _ => exact Val.isEnvVal_of_isPlainVal hplain
-  | lit _ | bot _ | ignored _ | loanMut _ _ | borrowShr _ | borrowRes _ => rfl
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => simp [Val.isEnvVal, ih]
-  | pair _ _ iha ihb => simp [Val.isEnvVal, iha, ihb]
 
 private theorem Val.plain_props {v : Val} (h : v.isPlainVal = Bool.true) :
     v.hasOuterLoan = Bool.false ∧
@@ -4445,11 +4436,11 @@ private theorem ToAbs.lift_valCoarsen {v_m v_a : Val} {As_a : List RegionAbs}
       exact ⟨[{ absId := absId, regions := regions, vals := [.borrowShr ℓ] }],
         .sharedBorrow absId regions ℓ,
         .cons ⟨rfl, rfl, .cons (.borrowShr ℓ) .nil⟩ .nil⟩
-  | sharedLoan absId regions ℓ _ henv =>
+  | sharedLoan absId regions ℓ _ =>
     cases hvc with
     | loanShr _ hvc₀ =>
       exact ⟨[{ absId := absId, regions := regions, vals := [.loanShr ℓ _] }],
-        .sharedLoan absId regions ℓ _ (hvc₀.isEnvVal_eq.trans henv),
+        .sharedLoan absId regions ℓ _,
         .cons ⟨rfl, rfl, .cons (.loanShr ℓ hvc₀) .nil⟩ .nil⟩
   | mutLoan absId regions ℓ τ =>
     cases hvc with
@@ -5819,6 +5810,70 @@ private theorem EvalArgs.set_var_of_none {Ω₀ Ω_n : State} {ops : List Operan
       (hhead.set_var_of_none (hsf _ List.mem_cons_self) hnone v)
       (ih (fun w hw => hsf w (List.mem_cons_of_mem _ hw)) hnone₁)
 
+private theorem ResolvePlace.inDom_rootVar {Ω : State} {k : Cap} {p : Place} {h : Hole}
+    (hp : ResolvePlace Ω k p h) : Ω.inDom p.rootVar := by
+  refine @ResolvePlace.rec Ω
+    (fun _ p _ _ => Ω.inDom p.rootVar)
+    (fun _ p _ _ => Ω.inDom p.rootVar)
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ hp
+  · intro k x τ hdom; exact hdom
+  · intro k p h v₀ v₁ hp hlook ih; exact ih
+  · intro k p h v₀ v₁ hp hlook hfst ih; exact ih
+  · intro k p h v τ₁ hp hlook ih; exact ih
+  · intro k p h v τ₀ hp hlook ih; exact ih
+  · intro k p h ℓ v hk hp hlook ih; exact ih
+  · intro p h h_loan ℓ v hp hlook hloan ih; exact ih
+  · intro k p h hp ih; exact ih
+  · intro p h ℓ v hp hlook ih; exact ih
+
+private theorem ResolvePlace.rootVar_ne_of_var_none {Ω : State} {k : Cap} {p : Place} {h : Hole}
+    (hp : ResolvePlace Ω k p h) {x : Var} (hnone : Ω (.var x) = none) :
+    p.rootVar ≠ x := by
+  intro heq
+  have hdom := hp.inDom_rootVar
+  simp only [State.inDom, heq, hnone] at hdom
+  cases hdom
+
+private theorem ReadPlace.rootVar_ne_of_var_none {Ω : State} {k : Cap} {p : Place} {v : Val}
+    (hread : ReadPlace Ω k p v) {x : Var} (hnone : Ω (.var x) = none) :
+    p.rootVar ≠ x := by
+  cases hread with
+  | mk hres _ _ => exact hres.rootVar_ne_of_var_none hnone
+
+private theorem EvalOp.mentionsVar_false_of_var_none {m : SymMode} {Ω Ω' : State} {op : Operand} {v : Val}
+    (heval : EvalOp m Ω op v Ω') :
+    ∀ {x : Var} (hnone : Ω (.var x) = none), op.mentionsVar x = Bool.false := by
+  induction heval with
+  | move hres _ _ _ _ =>
+    intro x hnone
+    simp only [Operand.mentionsVar]
+    exact beq_false_of_ne (hres.rootVar_ne_of_var_none hnone)
+  | copy hread _ =>
+    intro x hnone
+    simp only [Operand.mentionsVar]
+    exact beq_false_of_ne (hread.rootVar_ne_of_var_none hnone)
+  | const _ => intro _ _; rfl
+  | sumLeft _ ih | sumRight _ ih =>
+    intro x hnone
+    simp only [Operand.mentionsVar]
+    exact ih hnone
+  | pair hop₀ _ _ ih₀ ih₁ =>
+    intro x hnone
+    simp only [Operand.mentionsVar, Bool.or_eq_false_iff]
+    exact ⟨ih₀ hnone, ih₁ ((hop₀.var_none_iff x).mpr hnone)⟩
+
+private theorem EvalArgs.mentionsVar_false_of_var_none {m : SymMode} {Ω Ω_n : State}
+    {ops : List Operand} {vs : List Val}
+    (hargs : EvalArgs m Ω ops vs Ω_n) {x : Var} (hnone : Ω (.var x) = none) :
+    ∀ op' ∈ ops, op'.mentionsVar x = Bool.false := by
+  induction hargs with
+  | nil _ => intro op' hop'; cases hop'
+  | @cons _ Ω₁ _ op ops' _ _ hhead htail ih =>
+    intro op' hop'
+    rcases List.mem_cons.mp hop' with rfl | hop'
+    · exact hhead.mentionsVar_false_of_var_none hnone
+    · exact ih ((hhead.var_none_iff x).mpr hnone) op' hop'
+
 private theorem EvalArgs.to_passArgs_bindVars {Ω₀ Ω_n : State}
     {params : List (Var × Ty)} {args : List Operand} {vs : List Val}
     (hargs : EvalArgs .llbc Ω₀ args vs Ω_n)
@@ -5851,7 +5906,7 @@ private theorem EvalArgs.to_passArgs_bindVars {Ω₀ Ω_n : State}
           exact (hop.var_none_iff y).mpr (hfresh y (List.mem_cons_of_mem _ hy))
         have hpass_tl := ih htail_set (fun w hw => hsf w (List.mem_cons_of_mem _ hw))
           hsize_tl hfresh' hnodup.2
-        exact .cons hop.of_llbc_mode hnone₁ hpass_tl hsize_hd
+        exact .cons hop.of_llbc_mode hnone₁ hpass_tl hsize_hd (htail.mentionsVar_false_of_var_none hnone₁)
 
 private theorem State.bindVars_var_none_of_not_mem {Ω : State} {binds : List (Var × Val)} {y : Var}
     (hnotMem : y ∉ binds.map Prod.fst) (hnone : Ω (.var y) = none) :
@@ -6859,7 +6914,7 @@ private theorem ToAbs.ext_props {v : Val} {As : List RegionAbs} (hto : ToAbs v A
     · intro ℓ' hcon
       exact ⟨{ absId := absId, regions := regions, vals := [.borrowShr ℓ₀] },
         List.mem_singleton_self _, by simp [RegionAbs.containsBorrowShrRes, hcon]⟩
-  | sharedLoan absId regions ℓ₀ v₀ _ =>
+  | sharedLoan absId regions ℓ₀ v₀ =>
     refine ⟨?_, ?_, ?_, ?_, ?_⟩
     · intro A hA w hw ℓ' hcon; simp at hA; subst hA; simp at hw; subst hw; exact hcon
     · intro A hA w hw ℓ' hcon; simp at hA; subst hA; simp at hw; subst hw; exact hcon
@@ -15126,59 +15181,5 @@ theorem forward_simulation_llbcSharp_to_llbc
   · exact Or.inl ((stepEvalStmt_llbcPlus_iff_llbc hΩ).mp hdiv)
   · exact Or.inr (Or.inl ⟨Ω₁, (stepEvalStmt_llbcPlus_iff_llbc hΩ).mp hpanic⟩)
   · exact Or.inr (Or.inr ⟨r, Ω₁, Ω₁_sharp, hr, (stepEvalStmt_llbcPlus_iff_llbc hΩ).mp hdone, hrel₁, hmem⟩)
-
-/-! ## 6. Forward Simulation on Compiled `LLBC` Programs (Theorem 4.1) -/
-
-/-- **Theorem 4.1 on Compiled `LeanDev.LLBC.State` (`forward_simulation_llbcSharp_to_llbc_compiled`)**:
-    Given `Ω_llbc.isLLBC`, `StateRel (toSymbolicState Ω_llbc) Ω_sharp`, and
-    `SymEvalStmt (toSymbolicProg prog) Ω_sharp (toSymbolicStmt s) S`, for every fuel `n` there exists
-    a pure `LeanDev.LLBC` evaluation `LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s res_llbc`
-    that either diverges, panics, or terminates in a state `Ω₁_llbc` refining a branch in `S`. -/
-theorem forward_simulation_llbcSharp_to_llbc_compiled
-    {prog : LeanDev.LLBC.Prog} {Ω_llbc : LeanDev.LLBC.State} {Ω_sharp : State}
-    {s : LeanDev.LLBC.Stmt} {S : List (Outcome × State)}
-    (hhyp : SimPreservationHyp (toSymbolicProg prog))
-    (hbc : ∀ fd ∈ toSymbolicProg prog, BorrowChecks (toSymbolicProg prog) fd)
-    (hLLBC : Ω_llbc.isLLBC)
-    (hWF : (toSymbolicState Ω_llbc).WF)
-    (hrel : StateRel (toSymbolicState Ω_llbc) Ω_sharp)
-    (heval : SymEvalStmt (toSymbolicProg prog) Ω_sharp (toSymbolicStmt s) S)
-    (n : Nat) :
-    LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s .div ∨
-    (∃ Ω₁_llbc, Ω₁_llbc.isLLBC ∧
-      LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc)) ∨
-    (∃ r Ω₁_llbc Ω₁_sharp,
-      r ≠ .panic ∧
-      Ω₁_llbc.isLLBC ∧
-      LeanDev.LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done r Ω₁_llbc) ∧
-      StateRel (toSymbolicState Ω₁_llbc) Ω₁_sharp ∧
-      (toSymbolicOutcome r, Ω₁_sharp) ∈ S) := by
-  have hconc : (toSymbolicState Ω_llbc).isConcrete := toSymbolicState_isConcrete Ω_llbc
-  rcases forward_simulation_llbcSharp_to_llbc hhyp hbc hconc hWF hrel heval n with
-    hdiv | ⟨Ω₁, hpanic⟩ | ⟨r_sharp, Ω₁, Ω₁_sharp, hr_np, hdone, hrel₁, hmem⟩
-  · obtain ⟨res, _, hres_eq, heval_llbc⟩ := hdiv.to_llbc hLLBC
-    simp only [ofSymbolicProg_toSymbolicProg, ofSymbolicStmt_toSymbolicStmt] at heval_llbc
-    cases res <;> simp [toSymbolicStepResult] at hres_eq
-    exact Or.inl heval_llbc
-  · obtain ⟨res, hdone_llbc, hres_eq, heval_llbc⟩ := hpanic.to_llbc hLLBC
-    simp only [ofSymbolicProg_toSymbolicProg, ofSymbolicStmt_toSymbolicStmt] at heval_llbc
-    cases res with
-    | div => simp [toSymbolicStepResult] at hres_eq
-    | done r₀ Ω₁_llbc =>
-      simp [toSymbolicStepResult] at hres_eq
-      rcases hres_eq with ⟨hr_eq, hS_eq⟩
-      cases r₀ <;> simp [toSymbolicOutcome] at hr_eq
-      exact Or.inr (Or.inl ⟨Ω₁_llbc, hdone_llbc .panic Ω₁_llbc rfl, heval_llbc⟩)
-  · obtain ⟨res, hdone_llbc, hres_eq, heval_llbc⟩ := hdone.to_llbc hLLBC
-    simp only [ofSymbolicProg_toSymbolicProg, ofSymbolicStmt_toSymbolicStmt] at heval_llbc
-    cases res with
-    | div => simp [toSymbolicStepResult] at hres_eq
-    | done r₀ Ω₁_llbc =>
-      simp [toSymbolicStepResult] at hres_eq
-      rcases hres_eq with ⟨hr_eq, hS_eq⟩
-      subst hr_eq; subst hS_eq
-      have hr₀_np : r₀ ≠ .panic := fun h => hr_np (by subst h; rfl)
-      exact Or.inr (Or.inr ⟨r₀, Ω₁_llbc, Ω₁_sharp, hr₀_np,
-        hdone_llbc r₀ Ω₁_llbc rfl, heval_llbc, hrel₁, hmem⟩)
 
 end LeanDev.LLBCSharp

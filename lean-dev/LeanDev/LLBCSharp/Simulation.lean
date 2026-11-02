@@ -247,8 +247,8 @@ theorem PassArgs.mono_mode {m₁ m₂ : SymMode} {Ω Ω' : State} {xs : List (Va
     PassArgs m₂ Ω xs ops Ω' := by
   induction hargs with
   | nil Ω => exact .nil Ω
-  | cons hop hfresh _ hsize ih =>
-    exact .cons (hop.mono_mode hm) hfresh ih hsize
+  | cons hop hfresh _ hsize hdisj ih =>
+    exact .cons (hop.mono_mode hm) hfresh ih hsize hdisj
 
 theorem DropVars.mono_mode {m₁ m₂ : SymMode} {Ω Ω' : State} {xs : List (Var × Ty)}
     (hdrop : DropVars m₁ Ω xs Ω') :
@@ -502,10 +502,10 @@ theorem PassArgs.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {xs : List
     Ω'.isConcrete ∧ PassArgs .llbc Ω xs ops Ω' := by
   induction hargs with
   | nil Ω => exact ⟨hΩ, .nil Ω⟩
-  | @cons Ω₀ Ω₁ Ω₂ x τ xs op ops v hop hfresh _ hsize ih =>
+  | @cons Ω₀ Ω₁ Ω₂ x τ xs op ops v hop hfresh _ hsize hdisj ih =>
     obtain ⟨hv, hΩ₁, hop'⟩ := hop.to_llbc_of_isConcrete hΩ
     obtain ⟨hΩ₂, hrest'⟩ := ih (hΩ₁.set (.var x) hv)
-    exact ⟨hΩ₂, .cons hop' hfresh hrest' hsize⟩
+    exact ⟨hΩ₂, .cons hop' hfresh hrest' hsize hdisj⟩
 
 theorem DropVars.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {xs : List (Var × Ty)}
     (hΩ : Ω.isConcrete) (hdrop : DropVars m Ω xs Ω') :

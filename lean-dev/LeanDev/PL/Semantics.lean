@@ -297,8 +297,8 @@ inductive PassArgs : State → List Var → List Operand → State → Prop wher
       PassArgs Ω [] [] Ω
   | cons {Ω₀ Ω₁ Ω₂ : State} {x : Var} {xs : List Var} {op : Operand} {ops : List Operand} {v : PLVal}
       (hop : EvalOp Ω₀ op v Ω₁)
-      (hfresh : Ω₁.getEnv? x = none)
-      (hrest : PassArgs (Ω₁.allocVar x v) xs ops Ω₂) :
+      (hfresh : Ω₁.getCalleeEnv? x = none)
+      (hrest : PassArgs (Ω₁.allocCalleeVar x v) xs ops Ω₂) :
       PassArgs Ω₀ (x :: xs) (op :: ops) Ω₂
 
 theorem PassArgs.deterministic {Ω Ω₁ Ω₂ : State} {xs : List Var} {ops : List Operand}
@@ -340,8 +340,8 @@ inductive PopReturn : State → Var → Nat → Place → State → Prop where
   | mk {Ω₀ Ω₁ Ω₂ : State} {retVar : Var} {retSz : Nat} {dest : Place} {bi_ret : BlockId} {addr : Addr} {v_ret : PLVal}
       (hcopy : EvalOp Ω₀ (.copy (.var retVar) retSz) v_ret Ω₁)
       (henv : Ω₁.getEnv? retVar = some bi_ret)
-      (hres : ResolveAddr (Ω₁.deallocVar retVar bi_ret) dest addr)
-      (hwrite : (Ω₁.deallocVar retVar bi_ret).writeSlice addr v_ret = some Ω₂) :
+      (hres : ResolveAddr (Ω₁.deallocVar retVar bi_ret).popFrame dest addr)
+      (hwrite : (Ω₁.deallocVar retVar bi_ret).popFrame.writeSlice addr v_ret = some Ω₂) :
       PopReturn Ω₀ retVar retSz dest Ω₂
 
 theorem PopReturn.deterministic {Ω Ω₁ Ω₂ : State} {retVar : Var} {retSz : Nat} {dest : Place}
@@ -466,38 +466,35 @@ inductive StepEvalStmt (prog : Prog) : Nat → State → Stmt → StepResult →
       (heval : StepEvalStmt prog (n + 1) Ω s .div) :
       StepEvalStmt prog (n + 1) Ω (.loop s) .div
 
-  /-- `PL-E-Call` (return case): look up `fd` in `prog`, α-rename `fd`'s variables by `Ω₀.freshVarShift`,
-      evaluate arguments, push frame (`InitVars`), evaluate callee body at step index `n`,
+  /-- `PL-E-Call` (return case): look up `fd` in `prog`, evaluate arguments into staging frame,
+      push frame (`InitVars`), evaluate callee body at step index `n`,
       drop frame locals/params (`DropVars`), and pop return value to `dest` (`PopReturn`). -/
   | callRet {n : Nat} {Ω₀ Ω₁ Ω₂ Ω₃ Ω₄ Ω₅ : State}
       {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgs Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
-      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retSz) ::
-        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
-      (hbody : StepEvalStmt prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body (.done .ret Ω₃))
-      (hdrop : DropVars Ω₃ ((fd.shiftVars Ω₀.freshVarShift).params ++ (fd.shiftVars Ω₀.freshVarShift).locals.map Prod.fst) Ω₄)
-      (hpop : PopReturn Ω₄ (fd.shiftVars Ω₀.freshVarShift).retVar (fd.shiftVars Ω₀.freshVarShift).retSz dest Ω₅) :
+      (hargs : PassArgs Ω₀ fd.params args Ω₁)
+      (hinit : InitVars Ω₁.pushFrame (((fd.retVar, fd.retSz) :: fd.locals)) Ω₂)
+      (hbody : StepEvalStmt prog n Ω₂ fd.body (.done .ret Ω₃))
+      (hdrop : DropVars Ω₃ (fd.params ++ fd.locals.map Prod.fst) Ω₄)
+      (hpop : PopReturn Ω₄ fd.retVar fd.retSz dest Ω₅) :
       StepEvalStmt prog (n + 1) Ω₀ (.call dest fnName args) (.done .unit Ω₅)
 
-  /-- `PL-E-Call` (panic case): callee body (with variables α-renamed by `Ω₀.freshVarShift`) panics at step index `n`. -/
+  /-- `PL-E-Call` (panic case): callee body panics at step index `n`. -/
   | callPanic {n : Nat} {Ω₀ Ω₁ Ω₂ Ω₃ : State}
       {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgs Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
-      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retSz) ::
-        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
-      (hbody : StepEvalStmt prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body (.done .panic Ω₃)) :
+      (hargs : PassArgs Ω₀ fd.params args Ω₁)
+      (hinit : InitVars Ω₁.pushFrame (((fd.retVar, fd.retSz) :: fd.locals)) Ω₂)
+      (hbody : StepEvalStmt prog n Ω₂ fd.body (.done .panic Ω₃)) :
       StepEvalStmt prog (n + 1) Ω₀ (.call dest fnName args) (.done .panic Ω₃)
 
-  /-- `PL-E-Call` (divergence case): callee body (with variables α-renamed by `Ω₀.freshVarShift`) runs out of fuel at step index `n`. -/
+  /-- `PL-E-Call` (divergence case): callee body runs out of fuel at step index `n`. -/
   | callDiv {n : Nat} {Ω₀ Ω₁ Ω₂ : State}
       {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : PassArgs Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
-      (hinit : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retSz) ::
-        (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
-      (hbody : StepEvalStmt prog n Ω₂ (fd.shiftVars Ω₀.freshVarShift).body .div) :
+      (hargs : PassArgs Ω₀ fd.params args Ω₁)
+      (hinit : InitVars Ω₁.pushFrame (((fd.retVar, fd.retSz) :: fd.locals)) Ω₂)
+      (hbody : StepEvalStmt prog n Ω₂ fd.body .div) :
       StepEvalStmt prog (n + 1) Ω₀ (.call dest fnName args) .div
 
 /-- A statement diverges from `Ω` in `PL` under `prog` (`prog, Ω ⊢_pl s ⇝ ∞`)
@@ -550,12 +547,10 @@ private theorem call_frame_det {prog : Prog} {Ω₀ Ω₁ Ω₂ Ω₁' Ω₂' : 
     {fnName : FunName} {args : List Operand} {fd fd' : FunDecl}
     (hfd₁ : prog.findFun? fnName = some fd)
     (hfd₂ : prog.findFun? fnName = some fd')
-    (hargs₁ : PassArgs Ω₀ (fd.shiftVars Ω₀.freshVarShift).params args Ω₁)
-    (hargs₂ : PassArgs Ω₀ (fd'.shiftVars Ω₀.freshVarShift).params args Ω₁')
-    (hinit₁ : InitVars Ω₁ (((fd.shiftVars Ω₀.freshVarShift).retVar, (fd.shiftVars Ω₀.freshVarShift).retSz) ::
-      (fd.shiftVars Ω₀.freshVarShift).locals) Ω₂)
-    (hinit₂ : InitVars Ω₁' (((fd'.shiftVars Ω₀.freshVarShift).retVar, (fd'.shiftVars Ω₀.freshVarShift).retSz) ::
-      (fd'.shiftVars Ω₀.freshVarShift).locals) Ω₂') :
+    (hargs₁ : PassArgs Ω₀ fd.params args Ω₁)
+    (hargs₂ : PassArgs Ω₀ fd'.params args Ω₁')
+    (hinit₁ : InitVars Ω₁.pushFrame (((fd.retVar, fd.retSz) :: fd.locals)) Ω₂)
+    (hinit₂ : InitVars Ω₁'.pushFrame (((fd'.retVar, fd'.retSz) :: fd'.locals)) Ω₂') :
     fd = fd' ∧ Ω₁ = Ω₁' ∧ Ω₂ = Ω₂' := by
   cases Option.some.inj (hfd₁.symm.trans hfd₂)
   cases PassArgs.deterministic hargs₁ hargs₂

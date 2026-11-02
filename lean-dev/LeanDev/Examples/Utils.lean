@@ -13,9 +13,12 @@ namespace LeanDev.LLBC
 
 /-! ## Pretty-Printing (`ToString`) Matching Rust's `Display` -/
 
+instance : ToString ScopedVar where
+  toString sv := if sv.frame == 0 then sv.name else s!"{sv.name}@{sv.frame}"
+
 instance : ToString Ident where
   toString
-    | .var x => x
+    | .scoped sv => toString sv
     | .unnamed i => s!"_{i}"
 
 def Val.toStr : Val → String
@@ -2934,6 +2937,101 @@ theorem symEvalCont_of_evalContAuto? {prog : Prog} {eval : State → Stmt → Op
       injection h with hEq; subst hEq
       exact .consNonUnit hr_ne (ih hrest)
 
+/-- Continuation evaluator for `loop s` over exit outcome branches (`r ≠ .cont 0`). -/
+def evalLoopContAuto? : List (Outcome × State) → Option (List (Outcome × State))
+  | [] => some []
+  | (.brk 0, Ω) :: rest =>
+    match evalLoopContAuto? rest with
+    | some S_rest => some ((.unit, Ω) :: S_rest)
+    | none => none
+  | (.brk (i + 1), Ω) :: rest =>
+    match evalLoopContAuto? rest with
+    | some S_rest => some ((.brk i, Ω) :: S_rest)
+    | none => none
+  | (.cont (i + 1), Ω) :: rest =>
+    match evalLoopContAuto? rest with
+    | some S_rest => some ((.cont i, Ω) :: S_rest)
+    | none => none
+  | (.panic, Ω) :: rest =>
+    match evalLoopContAuto? rest with
+    | some S_rest => some ((.panic, Ω) :: S_rest)
+    | none => none
+  | (.ret, Ω) :: rest =>
+    match evalLoopContAuto? rest with
+    | some S_rest => some ((.ret, Ω) :: S_rest)
+    | none => none
+  | _ :: _ => none
+
+theorem symEvalLoopCont_of_evalLoopContAuto? {prog : Prog} {S_exit S : List (Outcome × State)} {s : Stmt}
+    (h : evalLoopContAuto? S_exit = some S) :
+    SymEvalLoopCont prog S_exit s S := by
+  induction S_exit generalizing S with
+  | nil =>
+    simp only [evalLoopContAuto?, Option.some.injEq] at h
+    subst h; exact .nil s
+  | cons hd rest ih =>
+    rcases hd with ⟨r, Ω⟩
+    cases r with
+    | brk i =>
+      cases i with
+      | zero =>
+        simp only [evalLoopContAuto?] at h
+        split at h <;> try contradiction
+        rename_i S_rest hrest
+        injection h with hEq; subst hEq
+        exact .consBreakInner (ih hrest)
+      | succ i =>
+        simp only [evalLoopContAuto?] at h
+        split at h <;> try contradiction
+        rename_i S_rest hrest
+        injection h with hEq; subst hEq
+        exact .consBreakOuter (ih hrest)
+    | cont i =>
+      cases i with
+      | zero =>
+        simp [evalLoopContAuto?] at h
+      | succ i =>
+        simp only [evalLoopContAuto?] at h
+        split at h <;> try contradiction
+        rename_i S_rest hrest
+        injection h with hEq; subst hEq
+        exact .consContinueOuter (ih hrest)
+    | panic =>
+      simp only [evalLoopContAuto?] at h
+      split at h <;> try contradiction
+      rename_i S_rest hrest
+      injection h with hEq; subst hEq
+      exact .consPanic (ih hrest)
+    | ret =>
+      simp only [evalLoopContAuto?] at h
+      split at h <;> try contradiction
+      rename_i S_rest hrest
+      injection h with hEq; subst hEq
+      exact .consReturn (ih hrest)
+    | unit =>
+      simp [evalLoopContAuto?] at h
+
+/-- Select loop invariant abstraction and steps for a mutable borrow variable `p`. -/
+def pickLoopInvariant (fixedAbs : List AbsId) (Ω : State) (p : Var) (ℓ_cur : Loan) (v₀ : Val) :
+    AbsId × Loan × List StateRelStep :=
+  let τ := v₀.ty
+  match Ω.abs.find? (fun A => !fixedAbs.contains A.absId) with
+  | some A =>
+    if v₀ == .sym 0 τ then
+      (A.absId, ℓ_cur, [])
+    else
+      let ℓ := Ω.nextLoan
+      let a := Ω.nextAbsId
+      (a, ℓ, [.eraseAllAnons,
+              .reborrowMutBorAbs (.id (.var p)) ℓ a,
+              .toSym (.step (.id (.var p)) .borrowMut) 0 τ])
+  | none =>
+    let ℓ := Ω.nextLoan
+    let a := Ω.nextAbsId
+    (a, ℓ, [.eraseAllAnons,
+            .reborrowMutBorAbs (.id (.var p)) ℓ a,
+            .toSym (.step (.id (.var p)) .borrowMut) 0 τ])
+
 /-- Multi-path symbolic statement evaluator with automatic loan/abstraction reorganization. -/
 def evalStmtAuto? (fixedAbs : List AbsId) : Nat → Prog → State → Stmt → Option (List (Outcome × State))
   | 0, _, _, _ => none
@@ -3037,29 +3135,50 @@ def evalStmtAuto? (fixedAbs : List AbsId) : Nat → Prog → State → Stmt → 
     | .loop body =>
       match (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (id, v) =>
         match id, v with
-        | .var p, .borrowMut _ v₀ => some (p, v₀.ty)
+        | .var p, .borrowMut ℓ_cur v₀ => some (p, ℓ_cur, v₀)
         | _, _ => none) with
-      | some (p, τ) =>
-        let ℓ_inv := Ω.nextLoan
-        let abs_inv := Ω.nextAbsId
-        let abs_tmp := abs_inv + 1
-        let steps_init : List StateRelStep :=
-          [.eraseAllAnons,
-           .reborrowMutBorAbs (.id (.var p)) ℓ_inv abs_inv,
-           .toSym (.step (.id (.var p)) .borrowMut) 0 τ]
+      | some (p, ℓ_cur, v₀) =>
+        let τ := v₀.ty
+        let invInfo := pickLoopInvariant fixedAbs Ω p ℓ_cur v₀
+        let abs_inv := invInfo.1
+        let ℓ_inv := invInfo.2.1
+        let steps_init := invInfo.2.2
         match runStateRelSteps? Ω steps_init with
         | some Ω_inv =>
           match evalStmtAuto? fixedAbs fuel prog Ω_inv body with
-          | some [(.cont 0, Ω_body)] =>
-            let steps_inv : List StateRelStep :=
-              [.anonMutBorMutLoanToAbs 0 abs_tmp,
-               .eraseAllAnons,
-               .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_inv τ,
-               .reborrowMutBorAbs (.id (.var p)) ℓ_inv abs_tmp,
-               .mergeMutCancel abs_inv abs_tmp abs_inv (ℓ_inv + 1) τ,
-               .toSym (.step (.id (.var p)) .borrowMut) 0 τ]
-            if checkStateRelToTarget Ω_body steps_inv Ω_inv then some [] else none
-          | _ => none
+          | some S_body =>
+            let abs_tmp := Ω_inv.nextAbsId
+            let cont_branches := S_body.filter (fun (r, _) => r == Outcome.cont 0)
+            let exit_branches := S_body.filter (fun (r, _) => r != Outcome.cont 0)
+            let checkContBranch : Outcome × State → Bool := fun (_, Ω_body) =>
+              let u_mut := ((Iris.Std.FiniteMap.toList (M := StateF) Ω_body.env).findSome? (fun (id, v) =>
+                match id, v with
+                | Ident.unnamed u, .borrowMut _ (.loanMut _ _) => some u
+                | _, _ => none)).getD 0
+              let ℓ_step := match Ω_body (.var p) with
+                | some (.borrowMut ℓ' _) => ℓ'
+                | _ => ℓ_inv + 1
+              let clearSteps : List StateRelStep :=
+                (Iris.Std.FiniteMap.toList (M := StateF) Ω_inv.env).filterMap (fun (id, v) =>
+                  match id, v with
+                  | .var x, .bot τ_x =>
+                    if x != p && Ω_body (.var x) != some (.bot τ_x) then
+                      some (StateRelStep.clearVar x τ_x)
+                    else none
+                  | _, _ => none)
+              let steps_inv : List StateRelStep :=
+                [.anonMutBorMutLoanToAbs u_mut abs_tmp] ++
+                clearSteps ++
+                [.eraseAllAnons,
+                 .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_inv τ,
+                 .reborrowMutBorAbs (.id (.var p)) ℓ_inv abs_tmp,
+                 .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_step τ,
+                 .toSym (.step (.id (.var p)) .borrowMut) 0 τ]
+              checkStateRelToTarget Ω_body steps_inv Ω_inv
+            if cont_branches.all checkContBranch then
+              evalLoopContAuto? exit_branches
+            else none
+          | none => none
         | none => none
       | none => none
 
@@ -3181,24 +3300,32 @@ theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog 
     | loop body =>
       simp only [evalStmtAuto?] at h
       split at h <;> try contradiction
-      rename_i p τ _
+      rename_i p ℓ_cur v₀ _
       split at h <;> try contradiction
       rename_i Ω_inv hinit
       split at h <;> try contradiction
-      rename_i Ω_body hbody
+      rename_i S_body hbody
       split at h <;> try contradiction
-      rename_i hinv
-      injection h with hEq; subst hEq
-      exact .loopFixpoint (S_exit := [])
+      rename_i hcont_ok
+      refine .loopFixpoint (S_exit := S_body.filter (fun (r, _) => r != Outcome.cont 0))
         (stateRel_of_runStateRelSteps? hinit)
         (ih hbody)
         (by
           intro r Ω' hmem
-          simp only [List.mem_singleton, Prod.mk.injEq] at hmem
-          rcases hmem with ⟨rfl, rfl⟩
-          exact Or.inl ⟨rfl, stateRel_of_checkStateRelToTarget hinv⟩)
-        (by intro _ _ hmem; simp at hmem)
-        (.nil body)
+          by_cases hr : (r == Outcome.cont 0)
+          · have hr_eq : r = Outcome.cont 0 := eq_of_beq hr
+            subst hr_eq
+            have hmem_cont : (Outcome.cont 0, Ω') ∈ S_body.filter (fun (r, _) => r == Outcome.cont 0) :=
+              List.mem_filter.mpr ⟨hmem, by simp⟩
+            have hrel := List.all_eq_true.mp hcont_ok (Outcome.cont 0, Ω') hmem_cont
+            exact Or.inl ⟨rfl, stateRel_of_checkStateRelToTarget hrel⟩
+          · have hr_bne : (r != Outcome.cont 0) = Bool.true := by
+              simp only [bne, hr, Bool.not_false]
+            exact Or.inr (List.mem_filter.mpr ⟨hmem, hr_bne⟩))
+        (by
+          intro r Ω' hmem
+          exact (List.mem_filter.mp hmem).1)
+        (symEvalLoopCont_of_evalLoopContAuto? h)
 
 /-! ## High-Level `InitSym`, `FinalSym`, and `BorrowChecks` Verifiers -/
 

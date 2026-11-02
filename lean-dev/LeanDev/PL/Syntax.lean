@@ -4,6 +4,7 @@
 -/
 import Std.Data.ExtTreeMap
 import Iris.Std.HeapInstances
+import LeanDev.LLBC.Syntax
 
 namespace LeanDev.PL
 
@@ -11,6 +12,9 @@ namespace LeanDev.PL
 
 /-- Program variable identifier (`x ∈ Var`). -/
 abbrev Var := String
+
+/-- Scoped program variable identifier `(frame, name)`. -/
+abbrev ScopedVar := LeanDev.LLBC.ScopedVar
 
 /-- Memory block identifier (`bi ∈ BlockId`). -/
 abbrev BlockId := Nat
@@ -127,116 +131,6 @@ abbrev Prog := List FunDecl
 /-- Look up a function declaration by name in a `PL` program. -/
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
-
-/-! ## Call-Site Variable Renaming (`shiftVar`, `renameVars`, `shiftVars`) -/
-
-/-- Shift a program variable name `x` by prepending `k` copies of `'$'`. -/
-def shiftVar (k : Nat) (x : Var) : Var :=
-  match k with
-  | 0 => x
-  | k + 1 => String.ofList (List.replicate (k + 1) '$' ++ x.toList)
-
-@[simp] theorem shiftVar_zero (x : Var) : shiftVar 0 x = x := rfl
-
-@[simp] theorem shiftVar_toList (k : Nat) (x : Var) :
-    (shiftVar k x).toList = List.replicate k '$' ++ x.toList := by
-  cases k <;> simp [shiftVar]
-
-@[simp] theorem shiftVar_length (k : Nat) (x : Var) :
-    (shiftVar k x).toList.length = k + x.toList.length := by
-  rw [shiftVar_toList, List.length_append, List.length_replicate]
-
-theorem shiftVar_inj (k : Nat) {x y : Var} :
-    shiftVar k x = shiftVar k y ↔ x = y := by
-  refine ⟨fun h => String.ext_iff.mpr ?_, fun h => h ▸ rfl⟩
-  simpa using congrArg String.toList h
-
-/-- Rename program variables in a `PL.Place`. -/
-def Place.renameVars (ren : Var → Var) : Place → Place
-  | .var x => .var (ren x)
-  | .deref p => .deref (p.renameVars ren)
-  | .proj p off => .proj (p.renameVars ren) off
-
-@[simp] theorem Place.renameVars_id (p : Place) : p.renameVars (fun x => x) = p := by
-  induction p <;> simp_all [Place.renameVars]
-
-/-- Rename program variables in a `PL.Operand`. -/
-def Operand.renameVars (ren : Var → Var) : Operand → Operand
-  | .copy p sz => .copy (p.renameVars ren) sz
-  | .lit l => .lit l
-  | .left op sz₁ => .left (op.renameVars ren) sz₁
-  | .right op sz₀ => .right (op.renameVars ren) sz₀
-  | .pair op₀ op₁ => .pair (op₀.renameVars ren) (op₁.renameVars ren)
-
-@[simp] theorem Operand.renameVars_id (op : Operand) : op.renameVars (fun x => x) = op := by
-  induction op <;> simp_all [Operand.renameVars]
-
-/-- Rename program variables in a `PL.Rval`. -/
-def Rval.renameVars (ren : Var → Var) : Rval → Rval
-  | .op o => .op (o.renameVars ren)
-  | .unop uop o => .unop uop (o.renameVars ren)
-  | .binop bop o₀ o₁ => .binop bop (o₀.renameVars ren) (o₁.renameVars ren)
-  | .rawPtr p => .rawPtr (p.renameVars ren)
-
-@[simp] theorem Rval.renameVars_id (rv : Rval) : rv.renameVars (fun x => x) = rv := by
-  cases rv <;> simp [Rval.renameVars]
-
-/-- Rename program variables in a `PL.Stmt`. -/
-def Stmt.renameVars (ren : Var → Var) : Stmt → Stmt
-  | .skip => .skip
-  | .seq s₀ s₁ => .seq (s₀.renameVars ren) (s₁.renameVars ren)
-  | .assign p rv => .assign (p.renameVars ren) (rv.renameVars ren)
-  | .ite cond s₀ s₁ => .ite (cond.renameVars ren) (s₀.renameVars ren) (s₁.renameVars ren)
-  | .output p => .output (p.renameVars ren)
-  | .ret => .ret
-  | .panic => .panic
-  | .loop s => .loop (s.renameVars ren)
-  | .brk i => .brk i
-  | .cont i => .cont i
-  | .call dest fnName args =>
-    .call (dest.renameVars ren) fnName (args.map (Operand.renameVars ren))
-
-@[simp] theorem Stmt.renameVars_id (s : Stmt) : s.renameVars (fun x => x) = s := by
-  induction s with
-  | call _ _ args => simp only [Stmt.renameVars, Place.renameVars_id, call.injEq, true_and]; induction args <;> simp_all
-  | _ => simp_all [Stmt.renameVars]
-
-/-- Rename all declared variables (`params`, `locals`, `retVar`) and body occurrences in `fd`. -/
-def FunDecl.renameVars (ren : Var → Var) (fd : FunDecl) : FunDecl :=
-  { fd with
-    params := fd.params.map ren
-    locals := fd.locals.map (fun (x, sz) => (ren x, sz))
-    retVar := ren fd.retVar
-    body := fd.body.renameVars ren }
-
-@[simp] theorem FunDecl.renameVars_id (fd : FunDecl) : fd.renameVars (fun x => x) = fd := by
-  cases fd; simp [FunDecl.renameVars]
-
-/-- Shift all variables in `fd` by `k` (identity when `k = 0`). -/
-def FunDecl.shiftVars (k : Nat) (fd : FunDecl) : FunDecl :=
-  match k with
-  | 0 => fd
-  | k + 1 => fd.renameVars (shiftVar (k + 1))
-
-@[simp] theorem FunDecl.shiftVars_zero (fd : FunDecl) : fd.shiftVars 0 = fd := rfl
-
-theorem FunDecl.shiftVars_eq_renameVars (k : Nat) (fd : FunDecl) :
-    fd.shiftVars k = fd.renameVars (shiftVar k) := by
-  cases k with | zero => exact (FunDecl.renameVars_id fd).symm | succ _ => rfl
-
-@[simp] theorem FunDecl.shiftVars_name (k : Nat) (fd : FunDecl) : (fd.shiftVars k).name = fd.name := by cases k <;> rfl
-@[simp] theorem FunDecl.shiftVars_retSz (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retSz = fd.retSz := by cases k <;> rfl
-theorem FunDecl.shiftVars_retVar (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retVar = shiftVar k fd.retVar := by
-  rw [FunDecl.shiftVars_eq_renameVars]; rfl
-theorem FunDecl.shiftVars_params (k : Nat) (fd : FunDecl) :
-    (fd.shiftVars k).params = fd.params.map (shiftVar k) := by
-  rw [FunDecl.shiftVars_eq_renameVars]; rfl
-theorem FunDecl.shiftVars_locals (k : Nat) (fd : FunDecl) :
-    (fd.shiftVars k).locals = fd.locals.map (fun (x, sz) => (shiftVar k x, sz)) := by
-  rw [FunDecl.shiftVars_eq_renameVars]; rfl
-theorem FunDecl.shiftVars_body (k : Nat) (fd : FunDecl) :
-    (fd.shiftVars k).body = fd.body.renameVars (shiftVar k) := by
-  rw [FunDecl.shiftVars_eq_renameVars]; rfl
 
 /-- Statement evaluation outcomes (`r ::= () | return | panic | break i | continue i`). -/
 inductive Outcome where
@@ -640,13 +534,13 @@ end PLVal
 
 /-! ## `PL` Memory State (`env` and `mem`) -/
 
-/-- Finite map container from `Var` to `V`. -/
-abbrev EnvF := fun V => Std.ExtTreeMap Var V compare
+/-- Finite map container from `ScopedVar` to `V`. -/
+abbrev EnvF := fun V => Std.ExtTreeMap ScopedVar V compare
 
 /-- Finite map container from `BlockId` to `V`. -/
 abbrev MemF := fun V => Std.ExtTreeMap BlockId V compare
 
-/-- Environment mapping variables to block identifiers (`env : Var ⇀_fin BlockId`). -/
+/-- Environment mapping scoped variables to block identifiers (`env : ScopedVar ⇀_fin BlockId`). -/
 abbrev Env := EnvF BlockId
 
 /-- Memory mapping block identifiers to flat cell arrays (`mem : BlockId ⇀_fin List Cell`). -/
@@ -664,13 +558,33 @@ def empty : State where
   env := Iris.Std.PartialMap.empty (M := EnvF)
   mem := Iris.Std.PartialMap.empty (M := MemF)
 
-/-- Look up the block identifier of variable `x` in `Ω.env`. -/
-def getEnv? (Ω : State) (x : Var) : Option BlockId :=
-  Iris.Std.PartialMap.get? (M := EnvF) Ω.env x
+/-- Look up the block identifier of scoped variable `sv` in `Ω.env`. -/
+def getScopedEnv? (Ω : State) (sv : ScopedVar) : Option BlockId :=
+  Iris.Std.PartialMap.get? (M := EnvF) Ω.env sv
 
-/-- Bind variable `x` to block identifier `bi` in `Ω.env`. -/
+/-- Bind scoped variable `sv` to block identifier `bi` in `Ω.env`. -/
+def setScopedEnv (Ω : State) (sv : ScopedVar) (bi : BlockId) : State :=
+  { Ω with env := Iris.Std.PartialMap.insert (M := EnvF) Ω.env sv bi }
+
+/-- Remove scoped variable `sv` from `Ω.env`. -/
+def eraseScopedEnv (Ω : State) (sv : ScopedVar) : State :=
+  { Ω with env := Iris.Std.PartialMap.delete (M := EnvF) Ω.env sv }
+
+/-- Look up the block identifier of variable `x` in active frame 0 (`Ω.env`). -/
+def getEnv? (Ω : State) (x : Var) : Option BlockId :=
+  Ω.getScopedEnv? ⟨0, x⟩
+
+/-- Bind variable `x` in active frame 0 to block identifier `bi` in `Ω.env`. -/
 def setEnv (Ω : State) (x : Var) (bi : BlockId) : State :=
-  { Ω with env := Iris.Std.PartialMap.insert (M := EnvF) Ω.env x bi }
+  Ω.setScopedEnv ⟨0, x⟩ bi
+
+/-- Remove variable `x` in active frame 0 from `Ω.env`. -/
+def eraseEnv (Ω : State) (x : Var) : State :=
+  Ω.eraseScopedEnv ⟨0, x⟩
+
+/-- Look up the block identifier of callee variable `x` (staging frame `-1`) in `Ω.env`. -/
+def getCalleeEnv? (Ω : State) (x : Var) : Option BlockId :=
+  Ω.getScopedEnv? ⟨-1, x⟩
 
 /-- Look up the flat cell array stored at block `bi` in `Ω.mem`. -/
 def getMem? (Ω : State) (bi : BlockId) : Option PLVal :=
@@ -680,21 +594,17 @@ def getMem? (Ω : State) (bi : BlockId) : Option PLVal :=
 def setMem (Ω : State) (bi : BlockId) (v : PLVal) : State :=
   { Ω with mem := Iris.Std.PartialMap.insert (M := MemF) Ω.mem bi v }
 
-/-- Remove variable `x` from `Ω.env`. -/
-def eraseEnv (Ω : State) (x : Var) : State :=
-  { Ω with env := Iris.Std.PartialMap.delete (M := EnvF) Ω.env x }
-
 /-- Remove block `bi` from `Ω.mem`. -/
 def eraseMem (Ω : State) (bi : BlockId) : State :=
   { Ω with mem := Iris.Std.PartialMap.delete (M := MemF) Ω.mem bi }
 
-/-- Deallocate variable `x` and its block `bi` (`PL-E-PopStack`, Figure 30). -/
+/-- Deallocate variable `x` in active frame 0 and its block `bi` (`PL-E-PopStack`, Figure 30). -/
 def deallocVar (Ω : State) (x : Var) (bi : BlockId) : State :=
   (Ω.eraseEnv x).eraseMem bi
 
 @[ext]
 theorem ext {Ω₁ Ω₂ : State}
-    (henv : ∀ x, Ω₁.getEnv? x = Ω₂.getEnv? x)
+    (henv : ∀ sv, Ω₁.getScopedEnv? sv = Ω₂.getScopedEnv? sv)
     (hmem : ∀ bi, Ω₁.getMem? bi = Ω₂.getMem? bi) :
     Ω₁ = Ω₂ := by
   cases Ω₁; cases Ω₂
@@ -702,20 +612,29 @@ theorem ext {Ω₁ Ω₂ : State}
   · exact (Iris.Std.LawfulPartialMap.equiv_iff_eq (M := EnvF)).mp henv
   · exact (Iris.Std.LawfulPartialMap.equiv_iff_eq (M := MemF)).mp hmem
 
+@[simp] theorem getScopedEnv?_empty (sv : ScopedVar) : State.empty.getScopedEnv? sv = none :=
+  Iris.Std.LawfulPartialMap.get?_empty (M := EnvF) sv
+
 @[simp] theorem getEnv?_empty (x : Var) : State.empty.getEnv? x = none :=
-  Iris.Std.LawfulPartialMap.get?_empty (M := EnvF) x
+  getScopedEnv?_empty ⟨0, x⟩
+
+@[simp] theorem getCalleeEnv?_empty (x : Var) : State.empty.getCalleeEnv? x = none :=
+  getScopedEnv?_empty ⟨-1, x⟩
 
 @[simp] theorem getMem?_empty (bi : BlockId) : State.empty.getMem? bi = none :=
   Iris.Std.LawfulPartialMap.get?_empty (M := MemF) bi
 
 @[simp]
-theorem getEnv?_setEnv (Ω : State) (x x' : Var) (bi : BlockId) :
-    (Ω.setEnv x bi).getEnv? x' = if x' == x then some bi else Ω.getEnv? x' := by
-  change Iris.Std.PartialMap.get? (M := EnvF) (Iris.Std.PartialMap.insert (M := EnvF) Ω.env x bi) x' = _
+theorem getScopedEnv?_setScopedEnv (Ω : State) (sv sv' : ScopedVar) (bi : BlockId) :
+    (Ω.setScopedEnv sv bi).getScopedEnv? sv' = if sv' == sv then some bi else Ω.getScopedEnv? sv' := by
+  change Iris.Std.PartialMap.get? (M := EnvF) (Iris.Std.PartialMap.insert (M := EnvF) Ω.env sv bi) sv' = _
   rw [Iris.Std.LawfulPartialMap.get?_insert (M := EnvF)]
-  by_cases h : x = x'
+  by_cases h : sv = sv'
   · subst h; simp
-  · simp [h, beq_false_of_ne (Ne.symm h), State.getEnv?]
+  · simp [h, beq_false_of_ne (Ne.symm h), State.getScopedEnv?]
+
+@[simp] theorem getMem?_setScopedEnv (Ω : State) (sv : ScopedVar) (bi bi' : BlockId) :
+    (Ω.setScopedEnv sv bi).getMem? bi' = Ω.getMem? bi' := rfl
 
 @[simp] theorem getMem?_setEnv (Ω : State) (x : Var) (bi bi' : BlockId) :
     (Ω.setEnv x bi).getMem? bi' = Ω.getMem? bi' := rfl
@@ -729,17 +648,26 @@ theorem getMem?_setMem (Ω : State) (bi bi' : BlockId) (v : PLVal) :
   · subst h; simp
   · simp [h, beq_false_of_ne (Ne.symm h), State.getMem?]
 
+@[simp] theorem getScopedEnv?_setMem (Ω : State) (bi : BlockId) (v : PLVal) (sv : ScopedVar) :
+    (Ω.setMem bi v).getScopedEnv? sv = Ω.getScopedEnv? sv := rfl
+
 @[simp] theorem getEnv?_setMem (Ω : State) (bi : BlockId) (v : PLVal) (x : Var) :
     (Ω.setMem bi v).getEnv? x = Ω.getEnv? x := rfl
 
+@[simp] theorem getCalleeEnv?_setMem (Ω : State) (bi : BlockId) (v : PLVal) (x : Var) :
+    (Ω.setMem bi v).getCalleeEnv? x = Ω.getCalleeEnv? x := rfl
+
 @[simp]
-theorem getEnv?_eraseEnv (Ω : State) (x x' : Var) :
-    (Ω.eraseEnv x).getEnv? x' = if x' == x then none else Ω.getEnv? x' := by
-  change Iris.Std.PartialMap.get? (M := EnvF) (Iris.Std.PartialMap.delete (M := EnvF) Ω.env x) x' = _
+theorem getScopedEnv?_eraseScopedEnv (Ω : State) (sv sv' : ScopedVar) :
+    (Ω.eraseScopedEnv sv).getScopedEnv? sv' = if sv' == sv then none else Ω.getScopedEnv? sv' := by
+  change Iris.Std.PartialMap.get? (M := EnvF) (Iris.Std.PartialMap.delete (M := EnvF) Ω.env sv) sv' = _
   rw [Iris.Std.LawfulPartialMap.get?_delete (M := EnvF)]
-  by_cases h : x = x'
+  by_cases h : sv = sv'
   · subst h; simp
-  · simp [h, beq_false_of_ne (Ne.symm h), State.getEnv?]
+  · simp [h, beq_false_of_ne (Ne.symm h), State.getScopedEnv?]
+
+@[simp] theorem getMem?_eraseScopedEnv (Ω : State) (sv : ScopedVar) (bi : BlockId) :
+    (Ω.eraseScopedEnv sv).getMem? bi = Ω.getMem? bi := rfl
 
 @[simp] theorem getMem?_eraseEnv (Ω : State) (x : Var) (bi : BlockId) :
     (Ω.eraseEnv x).getMem? bi = Ω.getMem? bi := rfl
@@ -753,8 +681,32 @@ theorem getMem?_eraseMem (Ω : State) (bi bi' : BlockId) :
   · subst h; simp
   · simp [h, beq_false_of_ne (Ne.symm h), State.getMem?]
 
+@[simp] theorem getScopedEnv?_eraseMem (Ω : State) (bi : BlockId) (sv : ScopedVar) :
+    (Ω.eraseMem bi).getScopedEnv? sv = Ω.getScopedEnv? sv := rfl
+
 @[simp] theorem getEnv?_eraseMem (Ω : State) (bi : BlockId) (x : Var) :
     (Ω.eraseMem bi).getEnv? x = Ω.getEnv? x := rfl
+
+@[simp] theorem getCalleeEnv?_eraseMem (Ω : State) (bi : BlockId) (x : Var) :
+    (Ω.eraseMem bi).getCalleeEnv? x = Ω.getCalleeEnv? x := rfl
+
+@[simp]
+theorem getEnv?_setEnv (Ω : State) (x x' : Var) (bi : BlockId) :
+    (Ω.setEnv x bi).getEnv? x' = if x' == x then some bi else Ω.getEnv? x' := by
+  simp only [getEnv?, setEnv, getScopedEnv?_setScopedEnv]
+  by_cases h : x' = x
+  · subst h; simp
+  · have hne : (⟨0, x'⟩ : ScopedVar) ≠ ⟨0, x⟩ := fun h_eq => h (by injection h_eq)
+    simp [h, beq_false_of_ne hne]
+
+@[simp]
+theorem getEnv?_eraseEnv (Ω : State) (x x' : Var) :
+    (Ω.eraseEnv x).getEnv? x' = if x' == x then none else Ω.getEnv? x' := by
+  simp only [getEnv?, eraseEnv, getScopedEnv?_eraseScopedEnv]
+  by_cases h : x' = x
+  · subst h; simp
+  · have hne : (⟨0, x'⟩ : ScopedVar) ≠ ⟨0, x⟩ := fun h_eq => h (by injection h_eq)
+    simp [h, beq_false_of_ne hne]
 
 @[simp] theorem getEnv?_deallocVar (Ω : State) (x x' : Var) (bi : BlockId) :
     (Ω.deallocVar x bi).getEnv? x' = if x' == x then none else Ω.getEnv? x' := by simp [deallocVar]
@@ -812,69 +764,149 @@ theorem getMem?_freshBlock (Ω : State) :
     have hmem := (Iris.Std.LawfulFiniteMap.toList_get (M := MemF) (m := Ω.mem) (k := Ω.freshBlock) (v := v)).mpr h
     exact False.elim (Nat.lt_irrefl _ (block_lt_listMaxBlock hmem))
 
+/-- Deterministically allocate a fresh block for scoped variable `sv`. -/
+def allocScopedVar (Ω : State) (sv : ScopedVar) (v : PLVal) : State :=
+  let bi := Ω.freshBlock
+  (Ω.setScopedEnv sv bi).setMem bi v
+
 /-- Deterministically allocate a fresh block for variable `x` initialized to cell array `v`. -/
 def allocVar (Ω : State) (x : Var) (v : PLVal) : State :=
-  let bi := Ω.freshBlock
-  (Ω.setEnv x bi).setMem bi v
+  Ω.allocScopedVar ⟨0, x⟩ v
+
+/-- Deterministically allocate a fresh block for callee variable `x` (staging frame `-1`). -/
+def allocCalleeVar (Ω : State) (x : Var) (v : PLVal) : State :=
+  Ω.allocScopedVar ⟨-1, x⟩ v
+
+@[simp] theorem getScopedEnv?_allocScopedVar (Ω : State) (sv sv' : ScopedVar) (v : PLVal) :
+    (Ω.allocScopedVar sv v).getScopedEnv? sv' = if sv' == sv then some Ω.freshBlock else Ω.getScopedEnv? sv' := by
+  simp [allocScopedVar]
+
+@[simp] theorem getMem?_allocScopedVar (Ω : State) (sv : ScopedVar) (v : PLVal) (bi' : BlockId) :
+    (Ω.allocScopedVar sv v).getMem? bi' = if bi' == Ω.freshBlock then some v else Ω.getMem? bi' := by
+  simp [allocScopedVar]
 
 @[simp] theorem getEnv?_allocVar (Ω : State) (x x' : Var) (v : PLVal) :
-    (Ω.allocVar x v).getEnv? x' = if x' == x then some Ω.freshBlock else Ω.getEnv? x' := by simp [allocVar]
+    (Ω.allocVar x v).getEnv? x' = if x' == x then some Ω.freshBlock else Ω.getEnv? x' := by
+  simp only [allocVar, getEnv?, getScopedEnv?_allocScopedVar]
+  by_cases h : x' = x
+  · subst h; simp
+  · have hne : (⟨0, x'⟩ : ScopedVar) ≠ ⟨0, x⟩ := fun h_eq => h (by injection h_eq)
+    simp [h, beq_false_of_ne hne]
 
 @[simp] theorem getMem?_allocVar (Ω : State) (x : Var) (v : PLVal) (bi' : BlockId) :
-    (Ω.allocVar x v).getMem? bi' = if bi' == Ω.freshBlock then some v else Ω.getMem? bi' := by simp [allocVar]
+    (Ω.allocVar x v).getMem? bi' = if bi' == Ω.freshBlock then some v else Ω.getMem? bi' := by
+  simp [allocVar]
 
-/-! ### Canonical Fresh Variable Shift (`State.freshVarShift`) -/
+@[simp] theorem getCalleeEnv?_allocCalleeVar (Ω : State) (x x' : Var) (v : PLVal) :
+    (Ω.allocCalleeVar x v).getCalleeEnv? x' = if x' == x then some Ω.freshBlock else Ω.getCalleeEnv? x' := by
+  simp only [allocCalleeVar, getCalleeEnv?, getScopedEnv?_allocScopedVar]
+  by_cases h : x' = x
+  · subst h; simp
+  · have hne : (⟨-1, x'⟩ : ScopedVar) ≠ ⟨-1, x⟩ := fun h_eq => h (by injection h_eq)
+    simp [h, beq_false_of_ne hne]
 
-/-- Canonical variable shift `k` such that for every bound program variable `x` in `Ω.env`,
-    `x.toList.length + 1 ≤ k` (`0` when `Ω.env` is empty). -/
-def freshVarShift (Ω : State) : Nat :=
-  (Iris.Std.FiniteMap.toList (M := EnvF) Ω.env).foldr (fun p acc => max (p.1.toList.length + 1) acc) 0
+@[simp] theorem getMem?_allocCalleeVar (Ω : State) (x : Var) (v : PLVal) (bi' : BlockId) :
+    (Ω.allocCalleeVar x v).getMem? bi' = if bi' == Ω.freshBlock then some v else Ω.getMem? bi' := by
+  simp [allocCalleeVar]
 
-private theorem foldr_varLen_le_iff (xs : List (Var × BlockId)) (k : Nat) :
-    xs.foldr (fun p acc => max (p.1.toList.length + 1) acc) 0 ≤ k ↔
-      ∀ p ∈ xs, p.1.toList.length + 1 ≤ k := by
-  induction xs <;> simp_all [Nat.max_le]
+@[simp] theorem getEnv?_allocCalleeVar (Ω : State) (x x' : Var) (v : PLVal) :
+    (Ω.allocCalleeVar x v).getEnv? x' = Ω.getEnv? x' := by
+  simp only [allocCalleeVar, getEnv?, getScopedEnv?_allocScopedVar]
+  have hne : (⟨0, x'⟩ : ScopedVar) ≠ ⟨-1, x⟩ := fun h_eq => by injection h_eq with h_eq'; contradiction
+  simp [beq_false_of_ne hne]
 
-theorem freshVarShift_le_iff (Ω : State) (k : Nat) :
-    Ω.freshVarShift ≤ k ↔ ∀ x : Var, (Ω.getEnv? x).isSome → x.toList.length + 1 ≤ k := by
-  simp only [freshVarShift, foldr_varLen_le_iff]
-  refine ⟨fun h x hx => ?_, fun h ⟨x, bi⟩ hmem => ?_⟩
-  · obtain ⟨bi, hbi⟩ := Option.isSome_iff_exists.mp hx
-    exact h (x, bi) ((Iris.Std.LawfulFiniteMap.toList_get (M := EnvF) (m := Ω.env) (k := x) (v := bi)).mpr hbi)
-  · have hbi : Ω.getEnv? x = some bi :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := EnvF) (m := Ω.env) (k := x) (v := bi)).mp hmem
-    exact h x (by simp [hbi])
+@[simp] theorem getCalleeEnv?_allocVar (Ω : State) (x x' : Var) (v : PLVal) :
+    (Ω.allocVar x v).getCalleeEnv? x' = Ω.getCalleeEnv? x' := by
+  simp only [allocVar, getCalleeEnv?, getScopedEnv?_allocScopedVar]
+  have hne : (⟨-1, x'⟩ : ScopedVar) ≠ ⟨0, x⟩ := fun h_eq => by injection h_eq with h_eq'; contradiction
+  simp [beq_false_of_ne hne]
 
-theorem freshVarShift_eq_of_var_dom_iff {Ω₁ Ω₂ : State}
-    (hdom : ∀ x : Var, (Ω₁.getEnv? x).isSome ↔ (Ω₂.getEnv? x).isSome) :
-    Ω₁.freshVarShift = Ω₂.freshVarShift := by
-  apply Nat.le_antisymm <;> rw [freshVarShift_le_iff] <;> intro x hx
-  · exact (freshVarShift_le_iff Ω₂ Ω₂.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mp hx)
-  · exact (freshVarShift_le_iff Ω₁ Ω₁.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mpr hx)
+/-! ### Stack Frame Shifting (`State.shiftFrame`, `pushFrame`, `popFrame`) -/
+
+/-- Shift all scoped variable frame indices in `Ω` by `δ`. -/
+def shiftFrame (δ : Int) (Ω : State) : State :=
+  { Ω with env := Iris.Std.FiniteMap.kmap (M := EnvF) (M' := EnvF) (LLBC.ScopedVar.shiftFrame δ) Ω.env }
+
+/-- Push a new stack frame (`frame ↦ frame + 1`, so staging frame `-1` becomes active frame `0`). -/
+abbrev pushFrame (Ω : State) : State := Ω.shiftFrame 1
+
+/-- Pop the active stack frame (`frame ↦ frame - 1`, restoring caller frame `1 ↦ 0`). -/
+abbrev popFrame (Ω : State) : State := Ω.shiftFrame (-1)
+
+@[simp] theorem getMem?_shiftFrame (δ : Int) (Ω : State) (bi : BlockId) :
+    (Ω.shiftFrame δ).getMem? bi = Ω.getMem? bi := rfl
+
+@[simp] theorem getMem?_pushFrame (Ω : State) (bi : BlockId) :
+    Ω.pushFrame.getMem? bi = Ω.getMem? bi := rfl
+
+@[simp] theorem getMem?_popFrame (Ω : State) (bi : BlockId) :
+    Ω.popFrame.getMem? bi = Ω.getMem? bi := rfl
+
+@[simp] theorem freshBlock_shiftFrame (δ : Int) (Ω : State) :
+    (Ω.shiftFrame δ).freshBlock = Ω.freshBlock := rfl
+
+@[simp] theorem freshBlock_pushFrame (Ω : State) :
+    Ω.pushFrame.freshBlock = Ω.freshBlock := rfl
+
+@[simp] theorem freshBlock_popFrame (Ω : State) :
+    Ω.popFrame.freshBlock = Ω.freshBlock := rfl
+
+theorem shiftFrame_eq_some_iff (δ : Int) (Ω : State) (sv : ScopedVar) (bi : BlockId) :
+    (Ω.shiftFrame δ).getScopedEnv? sv = some bi ↔ Ω.getScopedEnv? (LLBC.ScopedVar.shiftFrame (-δ) sv) = some bi := by
+  change Iris.Std.PartialMap.get? (M := EnvF) (Iris.Std.FiniteMap.kmap (M := EnvF) (M' := EnvF) (LLBC.ScopedVar.shiftFrame δ) Ω.env) sv = some bi ↔
+    Iris.Std.PartialMap.get? (M := EnvF) Ω.env (LLBC.ScopedVar.shiftFrame (-δ) sv) = some bi
+  rw [← Iris.Std.LawfulFiniteMap.toList_get (M := EnvF),
+      ← Iris.Std.LawfulFiniteMap.toList_get (M := EnvF)]
+  have hperm := Iris.Std.LawfulFiniteMap.toList_kmap (M := EnvF) (M' := EnvF)
+    (f := LLBC.ScopedVar.shiftFrame δ) (fun _ _ h => (LLBC.ScopedVar.shiftFrame_inj δ).mp h) (m := Ω.env)
+  rw [hperm.mem_iff, List.mem_map]
+  constructor
+  · rintro ⟨⟨k, w⟩, hmem, heq⟩
+    simp only [Prod.mk.injEq] at heq
+    rcases heq with ⟨ heq_k, rfl ⟩
+    have : k = LLBC.ScopedVar.shiftFrame (-δ) sv := by
+      rw [← heq_k, LLBC.ScopedVar.shiftFrame_neg_cancel]
+    subst this
+    exact hmem
+  · intro hmem
+    refine ⟨(LLBC.ScopedVar.shiftFrame (-δ) sv, bi), hmem, ?_⟩
+    ext
+    · exact LLBC.ScopedVar.shiftFrame_neg_cancel_left δ sv
+    · rfl
 
 @[simp]
-theorem freshVarShift_empty : State.empty.freshVarShift = 0 := by
-  rw [← Nat.le_zero, freshVarShift_le_iff]; simp
+theorem shiftFrame_apply (δ : Int) (Ω : State) (sv : ScopedVar) :
+    (Ω.shiftFrame δ).getScopedEnv? sv = Ω.getScopedEnv? (LLBC.ScopedVar.shiftFrame (-δ) sv) := by
+  cases h : Ω.getScopedEnv? (LLBC.ScopedVar.shiftFrame (-δ) sv) with
+  | none =>
+    cases h' : (Ω.shiftFrame δ).getScopedEnv? sv with
+    | none => rfl
+    | some bi =>
+      have := (shiftFrame_eq_some_iff δ Ω sv bi).mp h'
+      rw [h] at this; contradiction
+  | some bi =>
+    exact (shiftFrame_eq_some_iff δ Ω sv bi).mpr h
 
-theorem freshVarShift_fresh (Ω : State) (x : Var) :
-    Ω.getEnv? (shiftVar Ω.freshVarShift x) = none := by
-  cases h : Ω.getEnv? (shiftVar Ω.freshVarShift x) with
-  | none => rfl
-  | some _ =>
-    have hle := (freshVarShift_le_iff Ω Ω.freshVarShift).mp (Nat.le_refl _)
-      (shiftVar Ω.freshVarShift x) (by simp [h])
-    rw [shiftVar_length] at hle; omega
+@[simp] theorem getEnv?_pushFrame (Ω : State) (x : Var) :
+    Ω.pushFrame.getEnv? x = Ω.getCalleeEnv? x := by
+  change (Ω.shiftFrame 1).getScopedEnv? ⟨0, x⟩ = Ω.getScopedEnv? ⟨-1, x⟩
+  rw [shiftFrame_apply]
+  rfl
 
 /-- Refinement relation `Ω₁ ≤ Ω₂` on `PL` states (Figure 34 of arXiv:2404.02680). -/
 structure le (Ω₁ Ω₂ : State) : Prop where
-  env_eq : ∀ x : Var, Ω₁.getEnv? x = Ω₂.getEnv? x
+  env_eq : ∀ sv : ScopedVar, Ω₁.getScopedEnv? sv = Ω₂.getScopedEnv? sv
   mem_dom : ∀ bi : BlockId, (Ω₁.getMem? bi).isSome ↔ (Ω₂.getMem? bi).isSome
   mem_le : ∀ bi : BlockId, ∀ v₂ : PLVal,
     Ω₂.getMem? bi = some v₂ → ∃ v₁, Ω₁.getMem? bi = some v₁ ∧ PLVal.le v₁ v₂
 
-theorem le.freshVarShift_eq {Ω₁ Ω₂ : State} (hle : Ω₁.le Ω₂) :
-    Ω₁.freshVarShift = Ω₂.freshVarShift :=
-  freshVarShift_eq_of_var_dom_iff (fun x => by rw [hle.env_eq x])
+theorem le.getEnv?_eq {Ω₁ Ω₂ : State} (hle : Ω₁.le Ω₂) (x : Var) :
+    Ω₁.getEnv? x = Ω₂.getEnv? x :=
+  hle.env_eq ⟨0, x⟩
+
+theorem le.getCalleeEnv?_eq {Ω₁ Ω₂ : State} (hle : Ω₁.le Ω₂) (x : Var) :
+    Ω₁.getCalleeEnv? x = Ω₂.getCalleeEnv? x :=
+  hle.env_eq ⟨-1, x⟩
 
 @[refl]
 theorem le.refl (Ω : State) : Ω.le Ω where
@@ -883,7 +915,7 @@ theorem le.refl (Ω : State) : Ω.le Ω where
   mem_le _ v₂ h := ⟨v₂, h, PLVal.le.refl v₂⟩
 
 theorem le.trans {Ω₁ Ω₂ Ω₃ : State} (h₁₂ : Ω₁.le Ω₂) (h₂₃ : Ω₂.le Ω₃) : Ω₁.le Ω₃ where
-  env_eq x := (h₁₂.env_eq x).trans (h₂₃.env_eq x)
+  env_eq sv := (h₁₂.env_eq sv).trans (h₂₃.env_eq sv)
   mem_dom bi := (h₁₂.mem_dom bi).trans (h₂₃.mem_dom bi)
   mem_le bi v₃ h₃ := by
     obtain ⟨v₂, h₂, hle₂₃⟩ := h₂₃.mem_le bi v₃ h₃
@@ -892,7 +924,12 @@ theorem le.trans {Ω₁ Ω₂ Ω₃ : State} (h₁₂ : Ω₁.le Ω₂) (h₂₃
 
 theorem le.deallocVar {Ω₁ Ω₂ : State} (h : Ω₁.le Ω₂) (x : Var) (bi : BlockId) :
     (Ω₁.deallocVar x bi).le (Ω₂.deallocVar x bi) where
-  env_eq x' := by simp [h.env_eq x']
+  env_eq sv := by
+    change (Ω₁.eraseScopedEnv ⟨0, x⟩).getScopedEnv? sv = (Ω₂.eraseScopedEnv ⟨0, x⟩).getScopedEnv? sv
+    rw [getScopedEnv?_eraseScopedEnv, getScopedEnv?_eraseScopedEnv]
+    by_cases hsv : sv == ⟨0, x⟩
+    · simp [hsv]
+    · simp [hsv, h.env_eq sv]
   mem_dom bi' := by simp only [getMem?_deallocVar]; split <;> first | rfl | exact h.mem_dom bi'
   mem_le bi' v₂ h₂ := by
     simp only [getMem?_deallocVar] at h₂ ⊢
@@ -927,7 +964,7 @@ theorem le_writeSlice {Ω₁ Ω₂ Ω₂' : State} {addr : Addr} {w₁ w₂ : PL
       obtain ⟨cells₁, hmem₁, hcells⟩ := hle.mem_le addr.blockId cells₂ hmem₂
       obtain ⟨cells₁', hset₁, hcells'⟩ := PLVal.le_setSlice hcells hw hset₂
       refine ⟨Ω₁.setMem addr.blockId cells₁', by simp [hmem₁, hset₁],
-        fun x => by simp [hle.env_eq x], fun bi => ?_, fun bi v₂ hget₂ => ?_⟩
+        fun sv => by simp [hle.env_eq sv], fun bi => ?_, fun bi v₂ hget₂ => ?_⟩
       · simp only [getMem?_setMem]; split <;> first | rfl | exact hle.mem_dom bi
       · simp only [getMem?_setMem] at hget₂ ⊢
         by_cases hbi : bi == addr.blockId

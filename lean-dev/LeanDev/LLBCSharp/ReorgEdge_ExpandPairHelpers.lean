@@ -795,7 +795,7 @@ theorem ToAbs.exists_lookup_sym {v : Val} {As : List RegionAbs}
     simp only [List.mem_singleton] at hu₀; subst hu₀
     obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ') hsub
     cases hEq
-  | sharedLoan _ _ ℓ' v' _ =>
+  | sharedLoan _ _ ℓ' v' =>
     simp only [List.mem_singleton] at hA; subst hA
     simp only [List.mem_singleton] at hu₀; subst hu₀
     exact ⟨vh, hsub⟩
@@ -1063,7 +1063,7 @@ theorem ToAbs.update_val {v : Val} {As : List RegionAbs}
     | zero =>
       simp only [List.getElem?_cons_zero, Option.some.injEq] at hu; subst hu
       exact False.elim (not_lookup_sym_of_borrowShr hlook)
-  | sharedLoan absId regions ℓ' v_s henv =>
+  | sharedLoan absId regions ℓ' v_s =>
     simp only [List.mem_singleton] at hB; subst hB
     cases idx with
     | succ _ => simp at hu
@@ -1080,7 +1080,7 @@ theorem ToAbs.update_val {v : Val} {As : List RegionAbs}
         · rw [Val.lookup_prepend]; exact hlook
         · rw [Val.update_prepend]; simp [hvs_upd]
         · simp only [List.map_singleton, beq_self_eq_true, ↓reduceIte, List.set_cons_zero]
-          exact ToAbs.sharedLoan absId regions ℓ' v'_s (Val.isEnvVal_update henv rfl hvs_upd)
+          exact ToAbs.sharedLoan absId regions ℓ' v'_s
   | mutLoan absId regions ℓ' τ' =>
     simp only [List.mem_singleton] at hB; subst hB
     cases idx with

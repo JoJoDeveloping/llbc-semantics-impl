@@ -127,52 +127,200 @@ def containsLocId (Ω : State) (ℓ : Loan) : Prop :=
 def containsNonPtrLoan (Ω : State) (ℓ : Loan) : Prop :=
   ∃ id v, Ω id = some v ∧ v.containsNonPtrLoan ℓ
 
-/-! ## Canonical Fresh Variable Shift (`State.freshVarShift`) -/
+/-! ## Stack Frame Shifting (`State.shiftFrame`, `pushFrame`, `popFrame`) -/
 
-/-- Upper bound contribution of an environment identifier to variable shifting (`x.length + 1` for `.var x`). -/
-def _root_.LeanDev.LLBC.Ident.varShiftBound : Ident → Nat
-  | .var x => x.toList.length + 1
-  | .unnamed _ => 0
+/-- A state is single-frame if all bindings with `frame ≠ 0` are `none`. -/
+def isSingleFrame (Ω : State) : Prop :=
+  ∀ f x, f ≠ 0 → Ω (.scoped ⟨f, x⟩) = none
 
-/-- Canonical variable shift `k` such that for every bound program variable `x` in `Ω`,
-    `x.toList.length + 1 ≤ k` (`0` when no program variables are bound). -/
-def freshVarShift (Ω : State) : Nat :=
-  (Iris.Std.FiniteMap.toList (M := StateF) Ω).foldr (fun p acc => max p.1.varShiftBound acc) 0
+/-- Shift all scoped variable frame indices in `Ω` by `δ`. -/
+def shiftFrame (δ : Int) (Ω : State) : State :=
+  Iris.Std.FiniteMap.kmap (M := StateF) (M' := StateF) (Ident.shiftFrame δ) Ω
 
-private theorem foldr_varShiftBound_le_iff (xs : List (Ident × Val)) (k : Nat) :
-    xs.foldr (fun p acc => max p.1.varShiftBound acc) 0 ≤ k ↔
-      ∀ p ∈ xs, p.1.varShiftBound ≤ k := by
-  induction xs with
-  | nil => simp
-  | cons hd tl ih =>
-    simp only [List.foldr_cons, Nat.max_le, ih, List.mem_cons, forall_eq_or_imp]
+/-- Push a new stack frame (`frame ↦ frame + 1`, so staging frame `-1` becomes active frame `0`). -/
+abbrev pushFrame (Ω : State) : State := Ω.shiftFrame 1
 
-theorem freshVarShift_le_iff (Ω : State) (k : Nat) :
-    Ω.freshVarShift ≤ k ↔ ∀ x : Var, (Ω (.var x)).isSome → x.toList.length + 1 ≤ k := by
-  simp only [freshVarShift, foldr_varShiftBound_le_iff, Prod.forall, Option.isSome_iff_exists, forall_exists_index]
-  refine ⟨fun h x v hv => h (.var x) v ((Iris.Std.LawfulFiniteMap.toList_get (M := StateF)).mpr hv), fun h id v hv => ?_⟩
-  cases id with
-  | unnamed _ => exact Nat.zero_le k
-  | var x => exact h x v ((Iris.Std.LawfulFiniteMap.toList_get (M := StateF)).mp hv)
+/-- Pop the active stack frame (`frame ↦ frame - 1`, so caller frame `1` becomes active frame `0`). -/
+abbrev popFrame (Ω : State) : State := Ω.shiftFrame (-1)
 
-theorem freshVarShift_eq_of_var_dom_iff {Ω₁ Ω₂ : State}
-    (hdom : ∀ x : Var, (Ω₁ (.var x)).isSome ↔ (Ω₂ (.var x)).isSome) :
-    Ω₁.freshVarShift = Ω₂.freshVarShift := by
-  apply Nat.le_antisymm <;> rw [freshVarShift_le_iff] <;> intro x hx
-  · exact (freshVarShift_le_iff Ω₂ _).mp (Nat.le_refl _) x ((hdom x).mp hx)
-  · exact (freshVarShift_le_iff Ω₁ _).mp (Nat.le_refl _) x ((hdom x).mpr hx)
+theorem shiftFrame_eq_some_iff (δ : Int) (Ω : State) (id : Ident) (v : Val) :
+    (Ω.shiftFrame δ) id = some v ↔ Ω (id.shiftFrame (-δ)) = some v := by
+  change Iris.Std.PartialMap.get? (M := StateF) (Ω.shiftFrame δ) id = some v ↔
+    Iris.Std.PartialMap.get? (M := StateF) Ω (id.shiftFrame (-δ)) = some v
+  rw [← Iris.Std.LawfulFiniteMap.toList_get (M := StateF),
+      ← Iris.Std.LawfulFiniteMap.toList_get (M := StateF)]
+  have hperm := Iris.Std.LawfulFiniteMap.toList_kmap (M := StateF) (M' := StateF)
+    (f := Ident.shiftFrame δ) (fun _ _ h => (Ident.shiftFrame_inj δ).mp h) (m := Ω)
+  dsimp [shiftFrame]
+  rw [hperm.mem_iff, List.mem_map]
+  constructor
+  · rintro ⟨⟨k, w⟩, hmem, heq⟩
+    simp only [Prod.mk.injEq] at heq
+    rcases heq with ⟨ heq_k, rfl ⟩
+    have : k = id.shiftFrame (-δ) := by
+      rw [← heq_k, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_add_neg]
+    subst this
+    exact hmem
+  · intro hmem
+    refine ⟨(id.shiftFrame (-δ), v), hmem, ?_⟩
+    simp
 
 @[simp]
-theorem freshVarShift_empty : State.empty.freshVarShift = 0 := by
-  rw [← Nat.le_zero, freshVarShift_le_iff]; simp
-
-theorem freshVarShift_fresh (Ω : State) (x : Var) :
-    Ω (.var (shiftVar Ω.freshVarShift x)) = none := by
-  cases h : Ω (.var (shiftVar Ω.freshVarShift x)) with
-  | none => rfl
+theorem shiftFrame_apply (δ : Int) (Ω : State) (id : Ident) :
+    (Ω.shiftFrame δ) id = Ω (id.shiftFrame (-δ)) := by
+  cases h : Ω (id.shiftFrame (-δ)) with
+  | none =>
+    cases h' : (Ω.shiftFrame δ) id with
+    | none => rfl
+    | some v =>
+      have := (shiftFrame_eq_some_iff δ Ω id v).mp h'
+      rw [h] at this; contradiction
   | some v =>
-    have := (freshVarShift_le_iff Ω _).mp (Nat.le_refl _) (shiftVar Ω.freshVarShift x) (by simp [h])
-    simp only [shiftVar_length] at this; omega
+    exact (shiftFrame_eq_some_iff δ Ω id v).mpr h
+
+@[simp]
+theorem shiftFrame_zero (Ω : State) : Ω.shiftFrame 0 = Ω := by
+  ext id; simp
+
+@[simp]
+theorem shiftFrame_shiftFrame (δ₁ δ₂ : Int) (Ω : State) :
+    (Ω.shiftFrame δ₁).shiftFrame δ₂ = Ω.shiftFrame (δ₁ + δ₂) := by
+  ext id; simp [Int.add_comm, Int.neg_add]
+
+@[simp]
+theorem popFrame_pushFrame (Ω : State) : Ω.pushFrame.popFrame = Ω := by
+  ext id; simp
+
+@[simp]
+theorem pushFrame_popFrame (Ω : State) : Ω.popFrame.pushFrame = Ω := by
+  ext id; simp
+
+theorem shiftFrame_set (δ : Int) (Ω : State) (id : Ident) (v : Val) :
+    (Ω.set id v).shiftFrame δ = (Ω.shiftFrame δ).set (id.shiftFrame δ) v := by
+  ext id'
+  simp only [shiftFrame_apply, set_apply]
+  by_cases h : id' = id.shiftFrame δ
+  · subst h
+    simp [Ident.shiftFrame_shiftFrame]
+  · have hne : id'.shiftFrame (-δ) ≠ id := by
+      intro h_eq
+      apply h
+      rw [← h_eq, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_neg_add]
+    have h1 : (id'.shiftFrame (-δ) == id) = false := by simp [hne]
+    have h2 : (id' == id.shiftFrame δ) = false := by simp [h]
+    rw [h1, h2]
+
+theorem shiftFrame_erase (δ : Int) (Ω : State) (id : Ident) :
+    (Ω.erase id).shiftFrame δ = (Ω.shiftFrame δ).erase (id.shiftFrame δ) := by
+  ext id'
+  simp only [shiftFrame_apply, erase_apply]
+  by_cases h : id' = id.shiftFrame δ
+  · subst h
+    simp [Ident.shiftFrame_shiftFrame]
+  · have hne : id'.shiftFrame (-δ) ≠ id := by
+      intro h_eq
+      apply h
+      rw [← h_eq, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_neg_add]
+    have h1 : (id'.shiftFrame (-δ) == id) = false := by simp [hne]
+    have h2 : (id' == id.shiftFrame δ) = false := by simp [h]
+    rw [h1, h2]
+
+theorem shiftFrame_substLoan (δ : Int) (ℓ_new ℓ_old : Loan) (Ω : State) :
+    (Ω.substLoan ℓ_new ℓ_old).shiftFrame δ = (Ω.shiftFrame δ).substLoan ℓ_new ℓ_old := by
+  ext id; simp
+
+@[simp]
+theorem shiftFrame_isLLBC (δ : Int) (Ω : State) :
+    (Ω.shiftFrame δ).isLLBC ↔ Ω.isLLBC := by
+  constructor
+  · intro h id v hv
+    have := h (id.shiftFrame δ) v
+    simp only [shiftFrame_apply, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_add_neg] at this
+    exact this hv
+  · intro h id v hv
+    simp only [shiftFrame_apply] at hv
+    exact h (id.shiftFrame (-δ)) v hv
+
+@[simp]
+theorem shiftFrame_isHLPL (δ : Int) (Ω : State) :
+    (Ω.shiftFrame δ).isHLPL ↔ Ω.isHLPL := by
+  constructor
+  · intro h id v hv
+    have := h (id.shiftFrame δ) v
+    simp only [shiftFrame_apply, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_add_neg] at this
+    exact this hv
+  · intro h id v hv
+    simp only [shiftFrame_apply] at hv
+    exact h (id.shiftFrame (-δ)) v hv
+
+theorem isLLBC.shiftFrame {Ω : State} (δ : Int) (h : Ω.isLLBC) : (Ω.shiftFrame δ).isLLBC :=
+  (shiftFrame_isLLBC δ Ω).mpr h
+theorem isLLBC.pushFrame {Ω : State} (h : Ω.isLLBC) : Ω.pushFrame.isLLBC := h.shiftFrame 1
+theorem isLLBC.popFrame {Ω : State} (h : Ω.isLLBC) : Ω.popFrame.isLLBC := h.shiftFrame (-1)
+theorem isHLPL.shiftFrame {Ω : State} (δ : Int) (h : Ω.isHLPL) : (Ω.shiftFrame δ).isHLPL :=
+  (shiftFrame_isHLPL δ Ω).mpr h
+theorem isHLPL.pushFrame {Ω : State} (h : Ω.isHLPL) : Ω.pushFrame.isHLPL := h.shiftFrame 1
+theorem isHLPL.popFrame {Ω : State} (h : Ω.isHLPL) : Ω.popFrame.isHLPL := h.shiftFrame (-1)
+
+@[simp]
+theorem shiftFrame_containsLoan (δ : Int) (Ω : State) (ℓ : Loan) :
+    (Ω.shiftFrame δ).containsLoan ℓ ↔ Ω.containsLoan ℓ := by
+  constructor
+  · rintro ⟨id, v, hv, hloan⟩
+    simp only [shiftFrame_apply] at hv
+    exact ⟨id.shiftFrame (-δ), v, hv, hloan⟩
+  · rintro ⟨id, v, hv, hloan⟩
+    refine ⟨id.shiftFrame δ, v, ?_, hloan⟩
+    simp only [shiftFrame_apply, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_add_neg, hv]
+
+@[simp]
+theorem shiftFrame_freshLoan (δ : Int) (Ω : State) (ℓ : Loan) :
+    (Ω.shiftFrame δ).FreshLoan ℓ ↔ Ω.FreshLoan ℓ := by
+  simp [FreshLoan]
+
+@[simp]
+theorem shiftFrame_containsBorrowShrRes (δ : Int) (Ω : State) (ℓ : Loan) :
+    (Ω.shiftFrame δ).containsBorrowShrRes ℓ ↔ Ω.containsBorrowShrRes ℓ := by
+  constructor
+  · rintro ⟨id, v, hv, hloan⟩
+    simp only [shiftFrame_apply] at hv
+    exact ⟨id.shiftFrame (-δ), v, hv, hloan⟩
+  · rintro ⟨id, v, hv, hloan⟩
+    refine ⟨id.shiftFrame δ, v, ?_, hloan⟩
+    simp only [shiftFrame_apply, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_add_neg, hv]
+
+@[simp]
+theorem shiftFrame_containsPtr (δ : Int) (Ω : State) (ℓ : Loan) :
+    (Ω.shiftFrame δ).containsPtr ℓ ↔ Ω.containsPtr ℓ := by
+  constructor
+  · rintro ⟨id, v, hv, hloan⟩
+    simp only [shiftFrame_apply] at hv
+    exact ⟨id.shiftFrame (-δ), v, hv, hloan⟩
+  · rintro ⟨id, v, hv, hloan⟩
+    refine ⟨id.shiftFrame δ, v, ?_, hloan⟩
+    simp only [shiftFrame_apply, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_add_neg, hv]
+
+@[simp]
+theorem shiftFrame_containsLocId (δ : Int) (Ω : State) (ℓ : Loan) :
+    (Ω.shiftFrame δ).containsLocId ℓ ↔ Ω.containsLocId ℓ := by
+  constructor
+  · rintro ⟨id, v, hv, hloan⟩
+    simp only [shiftFrame_apply] at hv
+    exact ⟨id.shiftFrame (-δ), v, hv, hloan⟩
+  · rintro ⟨id, v, hv, hloan⟩
+    refine ⟨id.shiftFrame δ, v, ?_, hloan⟩
+    simp only [shiftFrame_apply, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_add_neg, hv]
+
+@[simp]
+theorem shiftFrame_containsNonPtrLoan (δ : Int) (Ω : State) (ℓ : Loan) :
+    (Ω.shiftFrame δ).containsNonPtrLoan ℓ ↔ Ω.containsNonPtrLoan ℓ := by
+  constructor
+  · rintro ⟨id, v, hv, hloan⟩
+    simp only [shiftFrame_apply] at hv
+    exact ⟨id.shiftFrame (-δ), v, hv, hloan⟩
+  · rintro ⟨id, v, hv, hloan⟩
+    refine ⟨id.shiftFrame δ, v, ?_, hloan⟩
+    simp only [shiftFrame_apply, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_add_neg, hv]
 
 end State
 

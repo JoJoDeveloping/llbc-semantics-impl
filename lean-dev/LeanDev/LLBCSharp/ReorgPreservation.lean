@@ -914,7 +914,7 @@ theorem ToAbs.containsLoan_imp {v : Val} {As : List RegionAbs}
     v.containsLoan ℓ = Bool.true := by
   induction h generalizing A with
   | empty _ => nomatch hA
-  | plain _ _ _ | sharedBorrow _ _ _ | sharedLoan _ _ _ _ _ | mutLoan _ _ _ _ =>
+  | plain _ _ _ | sharedBorrow _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
     simp only [List.mem_singleton] at hA
     subst hA
     simpa [RegionAbs.containsLoan] using hcon
@@ -943,7 +943,7 @@ theorem ToAbs.containsSym_imp {v : Val} {As : List RegionAbs}
     v.containsSym σ = Bool.true := by
   induction h generalizing A with
   | empty _ => nomatch hA
-  | plain _ _ _ | sharedBorrow _ _ _ | sharedLoan _ _ _ _ _ | mutLoan _ _ _ _ =>
+  | plain _ _ _ | sharedBorrow _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
     simp only [List.mem_singleton] at hA
     subst hA
     simpa [RegionAbs.containsSym] using hcon
@@ -971,7 +971,7 @@ theorem ToAbs.containsBorrowShrRes_iff {v : Val} {As : List RegionAbs}
   induction h with
   | empty hplain =>
     simp [Val.containsBorrowShrRes_false_of_hasNoLoansOrBorrows hplain ℓ]
-  | plain _ _ _ | sharedBorrow _ _ _ | sharedLoan _ _ _ _ _ | mutLoan _ _ _ _ =>
+  | plain _ _ _ | sharedBorrow _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
     simp [RegionAbs.containsBorrowShrRes, Val.containsBorrowShrRes]
   | sumLeft _ ih | sumRight _ ih =>
     simpa [Val.containsBorrowShrRes] using ih
@@ -3863,7 +3863,7 @@ theorem ToAbs.noLoans_and_vals_plain_of_noBorBot {w : Val} {As_inner : List Regi
     · exact hr₂ x hx
   | sharedBorrow =>
     simp [Val.hasNoBorrowsOrBot] at hnoBorBot
-  | sharedLoan _ _ ℓ y _ =>
+  | sharedLoan _ _ ℓ y =>
     exact False.elim (hnoShr ℓ y (by simp))
   | mutLoan _ _ ℓ τ' =>
     exact False.elim (hnoMut ℓ τ' (by simp))
@@ -3937,7 +3937,7 @@ theorem ToAbs.extract_mem {v : Val} {As : List RegionAbs} {A : RegionAbs}
     simp only [Val.update, Option.some.injEq] at hv'
     subst hv'
     exact .empty rfl
-  | sharedLoan _ _ ℓ y _ =>
+  | sharedLoan _ _ ℓ y =>
     simp only [List.mem_singleton] at hmem
     subst hmem
     exact False.elim (hnoShr ℓ y (by simp))
@@ -6773,7 +6773,7 @@ theorem ToAbs.exists_containsLoan {v : Val} {As : List RegionAbs} {ℓ : Loan}
     · obtain ⟨A, hA, hc⟩ := ihr hr; exact ⟨A, List.mem_append_right _ hA, hc⟩
   | sharedBorrow a r ℓ' =>
     exact ⟨_, List.mem_singleton.mpr rfl, by simp [RegionAbs.containsLoan, hcon]⟩
-  | sharedLoan a r ℓ' w _ =>
+  | sharedLoan a r ℓ' w =>
     exact ⟨_, List.mem_singleton.mpr rfl, by simp [RegionAbs.containsLoan, hcon]⟩
   | mutLoan a r ℓ' τ' =>
     exact ⟨_, List.mem_singleton.mpr rfl, by simp [RegionAbs.containsLoan, hcon]⟩

@@ -63,6 +63,58 @@ def IsPrefixOf (h₁ : Hole) : Hole → Prop
 def Disjoint (h₁ h₂ : Hole) : Prop :=
   ¬ h₁.IsPrefixOf h₂ ∧ ¬ h₂.IsPrefixOf h₁
 
+/-- Shift the root identifier of a hole by `δ`. -/
+def shiftFrame (δ : Int) : Hole → Hole
+  | .id i => .id (i.shiftFrame δ)
+  | .step h s => .step (h.shiftFrame δ) s
+
+@[simp] theorem shiftFrame_zero (h : Hole) : h.shiftFrame 0 = h := by
+  induction h with
+  | id i => simp [shiftFrame]
+  | step h s ih => simp [shiftFrame, ih]
+
+@[simp] theorem shiftFrame_shiftFrame (δ₁ δ₂ : Int) (h : Hole) :
+    (h.shiftFrame δ₁).shiftFrame δ₂ = h.shiftFrame (δ₁ + δ₂) := by
+  induction h with
+  | id i => simp [shiftFrame, Ident.shiftFrame_shiftFrame]
+  | step h s ih => simp [shiftFrame, ih]
+
+@[simp] theorem shiftFrame_neg_cancel (δ : Int) (h : Hole) :
+    (h.shiftFrame δ).shiftFrame (-δ) = h := by
+  induction h with
+  | id i => simp [shiftFrame]
+  | step h s ih => simp [shiftFrame, ih]
+
+@[simp] theorem shiftFrame_neg_cancel_left (δ : Int) (h : Hole) :
+    (h.shiftFrame (-δ)).shiftFrame δ = h := by
+  induction h with
+  | id i => simp [shiftFrame]
+  | step h s ih => simp [shiftFrame, ih]
+
+@[simp] theorem shiftFrame_add_neg (δ : Int) (h : Hole) :
+    h.shiftFrame (δ + -δ) = h := by
+  induction h with
+  | id i => simp [shiftFrame]
+  | step h s ih => simp [shiftFrame, ih]
+
+@[simp] theorem shiftFrame_neg_add (δ : Int) (h : Hole) :
+    h.shiftFrame (-δ + δ) = h := by
+  induction h with
+  | id i => simp [shiftFrame]
+  | step h s ih => simp [shiftFrame, ih]
+
+@[simp] theorem insideBorrowedValue_shiftFrame (δ : Int) (h : Hole) :
+    (h.shiftFrame δ).insideBorrowedValue = h.insideBorrowedValue := by
+  induction h with
+  | id i => rfl
+  | step h s ih => simp [shiftFrame, insideBorrowedValue, ih]
+
+@[simp] theorem insideSharedValue_shiftFrame (δ : Int) (h : Hole) :
+    (h.shiftFrame δ).insideSharedValue = h.insideSharedValue := by
+  induction h with
+  | id i => rfl
+  | step h s ih => simp [shiftFrame, insideSharedValue, ih]
+
 end Hole
 
 namespace State
@@ -151,6 +203,23 @@ theorem update_lookup_self {Ω : State} {h : Hole} {v : Val} (hlookup : Ω.looku
       simp only [update, hprev]
       obtain ⟨Ω', hupd, hlook'⟩ := ih hprev _
       exact ⟨Ω', hupd, by simp [lookup, hlook']⟩
+
+@[simp]
+theorem lookup_shiftFrame (δ : Int) (Ω : State) (h : Hole) :
+    (Ω.shiftFrame δ).lookup (h.shiftFrame δ) = Ω.lookup h := by
+  induction h with
+  | id i => simp [lookup, Hole.shiftFrame, Ident.shiftFrame_shiftFrame, Ident.shiftFrame_add_neg]
+  | step h s ih =>
+    cases s <;> simp [lookup, Hole.shiftFrame, ih]
+
+@[simp]
+theorem update_shiftFrame (δ : Int) (Ω : State) (h : Hole) (w : Val) :
+    (Ω.shiftFrame δ).update (h.shiftFrame δ) w = (Ω.update h w).map (State.shiftFrame δ) := by
+  induction h generalizing Ω w with
+  | id i =>
+    simp [update, Hole.shiftFrame, shiftFrame_set]
+  | step h s ih =>
+    cases s <;> simp only [update, Hole.shiftFrame, lookup_shiftFrame, ih] <;> split <;> simp
 
 end State
 

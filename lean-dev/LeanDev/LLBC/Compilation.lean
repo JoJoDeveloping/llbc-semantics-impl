@@ -43,26 +43,6 @@ def compileToHLPLProg (prog : Prog) : Prog :=
   prog.map compileToHLPLFunDecl
 
 @[simp]
-theorem compileToHLPLRval_renameVars (ren : Var → Var) (rv : Rval) :
-    compileToHLPLRval (rv.renameVars ren) = (compileToHLPLRval rv).renameVars ren := by
-  cases rv <;> rfl
-
-@[simp]
-theorem compileToHLPLStmt_renameVars (ren : Var → Var) (s : Stmt) :
-    compileToHLPLStmt (s.renameVars ren) = (compileToHLPLStmt s).renameVars ren := by
-  induction s <;> simp_all [compileToHLPLStmt, Stmt.renameVars]
-
-@[simp]
-theorem compileToHLPLFunDecl_renameVars (ren : Var → Var) (d : FunDecl) :
-    compileToHLPLFunDecl (d.renameVars ren) = (compileToHLPLFunDecl d).renameVars ren := by
-  cases d; simp [compileToHLPLFunDecl, FunDecl.renameVars]
-
-@[simp]
-theorem compileToHLPLFunDecl_shiftVars (k : Nat) (d : FunDecl) :
-    compileToHLPLFunDecl (d.shiftVars k) = (compileToHLPLFunDecl d).shiftVars k := by
-  cases k <;> simp [FunDecl.shiftVars]
-
-@[simp]
 theorem compileToHLPLProg_findFun? (prog : Prog) (f : FunName) :
     (compileToHLPLProg prog).findFun? f = (prog.findFun? f).map compileToHLPLFunDecl := by
   simp [compileToHLPLProg, Prog.findFun?, List.find?_map, Function.comp_def, compileToHLPLFunDecl]

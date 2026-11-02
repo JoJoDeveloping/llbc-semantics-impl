@@ -335,7 +335,7 @@ theorem ToAbs.exists_lookup_loanShr {v : Val} {As : List RegionAbs}
     simp only [List.mem_singleton] at hu₀; subst hu₀
     obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ') hsub
     cases hEq
-  | sharedLoan _ _ _ _ _ =>
+  | sharedLoan _ _ _ _ =>
     simp only [List.mem_singleton] at hA; subst hA
     simp only [List.mem_singleton] at hu₀; subst hu₀
     exact ⟨vh, hsub⟩

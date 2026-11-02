@@ -449,7 +449,8 @@ inductive PassArgs (m : SymMode) : State → List (Var × Ty) → List Operand �
       (hop : EvalOp m Ω₀ op v Ω₁)
       (hfresh : Ω₁ (.var x) = none)
       (hrest : PassArgs m (Ω₁.set (.var x) v) xs ops Ω₂)
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hdisj : ∀ op' ∈ ops, op'.mentionsVar x = Bool.false := by decide) :
       PassArgs m Ω₀ ((x, τ) :: xs) (op :: ops) Ω₂
 
 /-- Drop callee local and parameter variables via `x_i := ⊥` and erase them from the frame (`E-PopStack`). -/

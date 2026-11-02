@@ -180,7 +180,7 @@ theorem ToAbs.map_shiftAbsId {v : Val} {As : List RegionAbs} (h : ToAbs v As) (k
     have hId : B_l.absId = B_r.absId := Nat.add_right_cancel hEq.symm
     exact hdisj B_l.absId (List.mem_map_of_mem hB_l) (hId ▸ List.mem_map_of_mem hB_r)
   | sharedBorrow absId regions ℓ => exact .sharedBorrow (absId + k) regions ℓ
-  | sharedLoan absId regions ℓ v henv => exact .sharedLoan (absId + k) regions ℓ v henv
+  | sharedLoan absId regions ℓ v => exact .sharedLoan (absId + k) regions ℓ v
   | mutLoan absId regions ℓ τ => exact .mutLoan (absId + k) regions ℓ τ
   | @mutBorrow ℓ v As absId regions τ hnoBorBot _ hnotMem hsize hty ih =>
     simp only [List.map_cons, List.map_nil]

@@ -74,12 +74,8 @@ inductive ToAbs : Val → List RegionAbs → Prop where
   | sharedBorrow (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) :
       ToAbs (.borrowShr ℓ) [{ absId := absId, regions := regions, vals := [.borrowShr ℓ] }]
 
-  /-- `ToAbs-SharedLoan`: `⊢ loan^s ℓ v ≺_{to-abs} A { loan^s ℓ v }`.
-      FIXME: `henv : v.isEnvVal = Bool.true` temporarily enforces locally that environment values
-      contain no `.ignored` placeholders (Figure 35, p. 60); this ought to be in `State.WF`
-      and will be moved there at a later time. -/
-  | sharedLoan (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (v : Val)
-      (henv : v.isEnvVal = Bool.true := by rfl) :
+  /-- `ToAbs-SharedLoan`: `⊢ loan^s ℓ v ≺_{to-abs} A { loan^s ℓ v }`. -/
+  | sharedLoan (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (v : Val) :
       ToAbs (.loanShr ℓ v) [{ absId := absId, regions := regions, vals := [.loanShr ℓ v] }]
 
   /-- `ToAbs-MutLoan`: `⊢ loan^m ℓ ≺_{to-abs} A { loan^m ℓ }`. -/

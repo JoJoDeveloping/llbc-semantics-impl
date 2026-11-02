@@ -2942,56 +2942,56 @@ theorem Val.containsLoan_false_of_isAnonClearable {v : Val}
     (hv : v.isAnonClearable = Bool.true) (ℓ : Loan) :
     v.containsLoan ℓ = Bool.false := by
   induction v with
-  | lit _ | bot _ | ignored _ => rfl
+  | lit _ | bot _ => rfl
   | left v _ ih | right v _ ih =>
     simp [Val.isAnonClearable] at hv
     exact ih hv
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.containsLoan, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem Val.containsSym_false_of_isAnonClearable {v : Val}
     (hv : v.isAnonClearable = Bool.true) (σ : SymId) :
     v.containsSym σ = Bool.false := by
   induction v with
-  | lit _ | bot _ | ignored _ => rfl
+  | lit _ | bot _ => rfl
   | left v _ ih | right v _ ih =>
     simp [Val.isAnonClearable] at hv
     exact ih hv
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.containsSym, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem Val.containsBorrowShrRes_false_of_isAnonClearable {v : Val}
     (hv : v.isAnonClearable = Bool.true) (ℓ : Loan) :
     v.containsBorrowShrRes ℓ = Bool.false := by
   induction v with
-  | lit _ | bot _ | ignored _ => rfl
+  | lit _ | bot _ => rfl
   | left v _ ih | right v _ ih =>
     simp [Val.isAnonClearable] at hv
     exact ih hv
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.containsBorrowShrRes, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem Val.substLoan_eq_self_of_isAnonClearable {v : Val}
     (hv : v.isAnonClearable = Bool.true) (ℓ₁ ℓ₀ : Loan) :
     v.substLoan ℓ₁ ℓ₀ = v := by
   induction v with
-  | lit _ | bot _ | ignored _ => rfl
+  | lit _ | bot _ => rfl
   | left v _ ih | right v _ ih =>
     simp [Val.isAnonClearable] at hv
     simp [Val.substLoan, ih hv]
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.substLoan, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem State.FreshLoan.set_of_isAnonClearable {Ω : State} {ℓ : Loan}
@@ -3034,14 +3034,14 @@ theorem Val.containsLoanShr_false_of_isAnonClearable {v : Val}
     (hv : v.isAnonClearable = Bool.true) (ℓ : Loan) :
     v.containsLoanShr ℓ = Bool.false := by
   induction v with
-  | lit _ | bot _ | ignored _ => rfl
+  | lit _ | bot _ => rfl
   | left v _ ih | right v _ ih =>
     simp [Val.isAnonClearable] at hv
     exact ih hv
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.containsLoanShr, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem State.not_containsLoanShr_set_of_isAnonClearable {Ω : State} {ℓ : Loan}

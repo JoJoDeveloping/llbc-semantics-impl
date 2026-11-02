@@ -2116,7 +2116,7 @@ private theorem ToAbs.flatMap_allLoansShr {w : Val} {As : List RegionAbs}
   | sumLeft _ ih | sumRight _ ih => simpa [Val.allLoansShr] using ih
   | pair _ _ _ ih_l ih_r => simp [Val.allLoansShr, List.flatMap_append, ih_l, ih_r]
   | sharedBorrow _ _ _ | mutLoan _ _ _ _ => simp [Val.allLoansShr]
-  | sharedLoan _ _ _ _ _ => simp [Val.allLoansShr]
+  | sharedLoan _ _ _ _ => simp [Val.allLoansShr]
   | mutBorrow _ _ _ _ _ _ _ ih => simpa [Val.allLoansShr] using ih
 
 private theorem ToAbs.containsBorrowShrRes_mem {w : Val} {As : List RegionAbs} {ℓ : Loan}
@@ -2134,7 +2134,7 @@ private theorem ToAbs.containsBorrowShrRes_mem {w : Val} {As : List RegionAbs} {
       exact ⟨B, List.mem_append_right _ hB, y, hy, hyc⟩
   | sharedBorrow absId regions ℓ_b =>
     exact ⟨_, .head [], .borrowShr ℓ_b, .head [], hc⟩
-  | sharedLoan absId regions ℓ_s y _ =>
+  | sharedLoan absId regions ℓ_s y =>
     exact ⟨_, .head [], .loanShr ℓ_s y, .head [], hc⟩
   | mutLoan _ _ _ _ => simp [Val.containsBorrowShrRes] at hc
   | mutBorrow _ _ hnoBorBot _ _ _ _ _ =>
@@ -2159,7 +2159,7 @@ private theorem ToAbs.containsLoanMut_mem {w : Val} {As : List RegionAbs} {ℓ :
     · obtain ⟨B, hB, y, hy, hyc⟩ := ih_r h_r
       exact ⟨B, List.mem_append_right _ hB, y, hy, hyc⟩
   | sharedBorrow _ _ _ => simp [Val.containsLoanMut] at hc
-  | sharedLoan _ _ ℓ_s y _ => exact ⟨_, .head [], .loanShr ℓ_s y, .head [], hc⟩
+  | sharedLoan _ _ ℓ_s y => exact ⟨_, .head [], .loanShr ℓ_s y, .head [], hc⟩
   | mutLoan _ _ ℓ_m τ => exact ⟨_, .head [], .loanMut ℓ_m τ, .head [], hc⟩
   | mutBorrow _ _ _ _ _ _ _ ih =>
     obtain ⟨B, hB, y, hy, hyc⟩ := ih hc
@@ -2281,7 +2281,7 @@ private theorem ToAbs.hasNoBorrows_of_hasNoBorrowsOrBot {w : Val} {As : List Reg
     · exact ih_r hno.2 B hB_r
   | sharedBorrow _ _ _ | mutBorrow _ _ _ _ _ _ _ _ =>
     simp [Val.hasNoBorrowsOrBot] at hno
-  | sharedLoan _ _ _ _ _ =>
+  | sharedLoan _ _ _ _ =>
     intro B hB y hy
     rcases List.mem_singleton.mp hB with rfl
     rcases List.mem_singleton.mp hy with rfl
@@ -2311,7 +2311,8 @@ private theorem ToAbs.locate_mem {v : Val} {As : List RegionAbs} {A : RegionAbs}
     {Ω_base Ω'_r : State}
     (hto : ToAbs v As)
     (hmemA : A ∈ As)
-    (hrel : ReleaseAbsVals Ω_base (A.vals.map Val.stripLoansShr) Ω'_r) :
+    (hrel : ReleaseAbsVals Ω_base (A.vals.map Val.stripLoansShr) Ω'_r)
+    (henv : v.isEnvVal = Bool.true) :
     ∃ (vh : ValHole) (u₀ : Val),
       v.lookup vh = some u₀ ∧
       u₀.allLoansShr = A.vals.flatMap Val.allLoansShr ∧
@@ -2336,7 +2337,7 @@ private theorem ToAbs.locate_mem {v : Val} {As : List RegionAbs} {A : RegionAbs}
     rw [hst _ hp] at hrel ⊢
     exact Or.inr ⟨_, rfl, hrel, by simpa using ToAbs.plain absId regions hp⟩
   | sumLeft _ ih =>
-    obtain ⟨vh₀, u₀, hl₀, hall₀, hkont⟩ := ih hmemA
+    obtain ⟨vh₀, u₀, hl₀, hall₀, hkont⟩ := ih hmemA henv
     refine ⟨Hole.ValHole.prepend .left vh₀, u₀,
       by rw [Val.lookup_prepend]; simpa [Val.lookup] using hl₀, hall₀, fun v₁ hv₁ => ?_⟩
     rw [Val.update_prepend] at hv₁
@@ -2345,7 +2346,7 @@ private theorem ToAbs.locate_mem {v : Val} {As : List RegionAbs} {A : RegionAbs}
     · exact Or.inl ⟨hEq, .sumLeft hto'⟩
     · exact Or.inr ⟨A₁, hId, hrel₁, .sumLeft hto₁⟩
   | sumRight _ ih =>
-    obtain ⟨vh₀, u₀, hl₀, hall₀, hkont⟩ := ih hmemA
+    obtain ⟨vh₀, u₀, hl₀, hall₀, hkont⟩ := ih hmemA henv
     refine ⟨Hole.ValHole.prepend .right vh₀, u₀,
       by rw [Val.lookup_prepend]; simpa [Val.lookup] using hl₀, hall₀, fun v₁ hv₁ => ?_⟩
     rw [Val.update_prepend] at hv₁
@@ -2354,8 +2355,9 @@ private theorem ToAbs.locate_mem {v : Val} {As : List RegionAbs} {A : RegionAbs}
     · exact Or.inl ⟨hEq, .sumRight hto'⟩
     · exact Or.inr ⟨A₁, hId, hrel₁, .sumRight hto₁⟩
   | @pair v_l v_r As_l As_r hl hr hdisj ih_l ih_r =>
+    simp only [Val.isEnvVal, Bool.and_eq_true] at henv
     rcases List.mem_append.mp hmemA with hm_l | hm_r
-    · obtain ⟨vh₀, u₀, hl₀, hall₀, hkont⟩ := ih_l hm_l
+    · obtain ⟨vh₀, u₀, hl₀, hall₀, hkont⟩ := ih_l hm_l henv.1
       have hne_r : ∀ B ∈ As_r, B.absId ≠ A.absId := fun B hB hEq =>
         hdisj A.absId (List.mem_map_of_mem hm_l) (hEq ▸ List.mem_map_of_mem hB)
       have hfilt_r : As_r.filter (fun B => B.absId != A.absId) = As_r :=
@@ -2375,7 +2377,7 @@ private theorem ToAbs.locate_mem {v : Val} {As : List RegionAbs} {A : RegionAbs}
           List.map_congr_left (fun B hB => by simp [beq_false_of_ne (hne_r B hB)]) |>.trans (List.map_id _)
         rw [List.map_append, hmap_r]
         exact .pair hto₁ hr (fun id hid => hdisj id (absId_mem_of_replaceAt hId hm_l hid))
-    · obtain ⟨vh₀, u₀, hl₀, hall₀, hkont⟩ := ih_r hm_r
+    · obtain ⟨vh₀, u₀, hl₀, hall₀, hkont⟩ := ih_r hm_r henv.2
       have hne_l : ∀ B ∈ As_l, B.absId ≠ A.absId := fun B hB hEq =>
         hdisj B.absId (List.mem_map_of_mem hB) (hEq ▸ List.mem_map_of_mem hm_r)
       have hfilt_l : As_l.filter (fun B => B.absId != A.absId) = As_l :=
@@ -2448,7 +2450,7 @@ private theorem ToAbs.locate_mem {v : Val} {As : List RegionAbs} {A : RegionAbs}
           ToAbs.mutBorrow absId regions hw_nbb (.empty hw_nlb) (by simp)
             (by simpa using hsize) (by simpa using hty)
         exact Or.inr ⟨A₁, rfl, hrel₁, by simpa using hto₁⟩
-  | sharedLoan absId regions ℓ w henv =>
+  | sharedLoan absId regions ℓ w =>
     rcases List.mem_singleton.mp hmemA with rfl
     refine ⟨.here, .loanShr ℓ w, rfl, by simp [Val.allLoansShr], fun v₁ hv₁ => ?_⟩
     simp only [Val.update, Val.stripLoansShr, Option.some.injEq] at hv₁; subst hv₁
@@ -2530,6 +2532,7 @@ theorem endAbsWithLoans_comm_toAbs_mem
     (hnodup : (As.map RegionAbs.absId).Nodup)
     (hfresh : ∀ B ∈ As, Ω_l.FreshAbsId B.absId)
     (hnot_ne : ¬ ∀ B ∈ As, B.absId ≠ a)
+    (henv : v.isEnvVal = Bool.true)
     (hstep : IsEndAbsWithLoans a ((Ω_l.erase (.unnamed u)).pushAbsList As) Ω'_r) :
     ∃ Ω'_l, AtMostOneEndAbsSeq Ω_l Ω'_l ∧ StateRelM 0 Ω'_l Ω'_r := by
   have hex : ∃ B ∈ As, B.absId = a :=
@@ -2552,7 +2555,7 @@ theorem endAbsWithLoans_comm_toAbs_mem
     have hrem_eq : ((Ω_l.erase (.unnamed u)).pushAbsList As).removeAbs A.absId = Ω_base :=
       State.removeAbs_pushAbsList_eq hfreshA
     rw [hrem_eq] at hrel_vals hfresh_loans
-    obtain ⟨vh, u₀, hl_vh, hall_u₀, hkont⟩ := htoAbs.locate_mem hmemA hrel_vals
+    obtain ⟨vh, u₀, hl_vh, hall_u₀, hkont⟩ := htoAbs.locate_mem hmemA hrel_vals henv
     have hnoBor_u₀ : ∀ ℓ' ∈ u₀.allLoansShr, ¬ Ω_l.containsBorrowShrRes ℓ' := by
       intro ℓ' hℓ'
       obtain ⟨hf_base, hf_strip⟩ := hfresh_loans ℓ' (hall_u₀ ▸ hℓ')
@@ -2853,7 +2856,7 @@ private theorem ToAbs.containsLoan_false_of_forall_mem {v : Val} {As : List Regi
     simp [Val.containsLoan, ih_l (fun B hB => hall B (List.mem_append_left _ hB)),
       ih_r (fun B hB => hall B (List.mem_append_right _ hB))]
   | sharedBorrow _ _ ℓ_b => exact hall _ (.head []) (.borrowShr ℓ_b) (.head [])
-  | sharedLoan _ _ ℓ_s w _ => exact hall _ (.head []) (.loanShr ℓ_s w) (.head [])
+  | sharedLoan _ _ ℓ_s w => exact hall _ (.head []) (.loanShr ℓ_s w) (.head [])
   | mutLoan _ _ ℓ_m τ => exact hall _ (.head []) (.loanMut ℓ_m τ) (.head [])
   | mutBorrow absId regions _ _ _ _ _ ih =>
     have hhd := hall _ (.head []) _ (List.Mem.head _)
@@ -4483,7 +4486,7 @@ theorem endAbsWithLoans_comm_stateRelM_zero {m : Nat} {Ω_l Ω_r : State}
   | @toAbs _ _ _ As hlook htoAbs hnodup hfresh =>
     by_cases hne : ∀ B ∈ As, B.absId ≠ a
     · exact endAbsWithLoans_comm_toAbs_not_mem hlook htoAbs hnodup hfresh hne hstep
-    · exact endAbsWithLoans_comm_toAbs_mem hlook htoAbs hnodup hfresh hne hstep
+    · exact endAbsWithLoans_comm_toAbs_mem hlook htoAbs hnodup hfresh hne (hΩ_l.envIsEnvVal _ _ hlook) hstep
   | mergeAbs => exact absurd hm (by decide)
   | clearAbs hA hempty huniq => exact endAbsWithLoans_comm_clearAbs hA hempty huniq hstep
   | freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs =>

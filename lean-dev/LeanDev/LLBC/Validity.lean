@@ -148,6 +148,68 @@ structure WF (Ω : State) : Prop where
   unique_borrowMut : ∀ ℓ, Ω.AtMostOne (Val.countBorrowMut ℓ)
   unique_loanShr : ∀ ℓ, Ω.AtMostOne (Val.countLoanShr ℓ)
 
+theorem valAt_shiftFrame (δ : Int) (Ω : State) (f : Val → Nat) (id : Ident) :
+    (Ω.shiftFrame δ).valAt f id = Ω.valAt f (id.shiftFrame (-δ)) := by
+  simp [valAt, shiftFrame_apply]
+
+theorem HasPos.shiftFrame (δ : Int) {Ω : State} {f : Val → Nat} (h : Ω.HasPos f) :
+    (Ω.shiftFrame δ).HasPos f := by
+  obtain ⟨id, hid⟩ := h
+  refine ⟨id.shiftFrame δ, ?_⟩
+  rw [valAt_shiftFrame]
+  simp [Ident.shiftFrame_shiftFrame, hid]
+
+theorem HasPos.of_shiftFrame (δ : Int) {Ω : State} {f : Val → Nat} (h : (Ω.shiftFrame δ).HasPos f) :
+    Ω.HasPos f := by
+  obtain ⟨id, hid⟩ := h
+  rw [valAt_shiftFrame] at hid
+  exact ⟨id.shiftFrame (-δ), hid⟩
+
+@[simp]
+theorem hasPos_shiftFrame_iff (δ : Int) (Ω : State) (f : Val → Nat) :
+    (Ω.shiftFrame δ).HasPos f ↔ Ω.HasPos f :=
+  ⟨HasPos.of_shiftFrame δ, HasPos.shiftFrame δ⟩
+
+theorem AtMostOne.shiftFrame (δ : Int) {Ω : State} {f : Val → Nat} (h : Ω.AtMostOne f) :
+    (Ω.shiftFrame δ).AtMostOne f := by
+  constructor
+  · intro id; rw [valAt_shiftFrame]; exact h.1 _
+  · intro id₁ id₂ h₁ h₂
+    rw [valAt_shiftFrame] at h₁ h₂
+    have := h.2 _ _ h₁ h₂
+    exact (Ident.shiftFrame_inj (-δ)).mp this
+
+theorem wfVals.shiftFrame (δ : Int) {Ω : State} (h : Ω.wfVals) :
+    (Ω.shiftFrame δ).wfVals := by
+  intro id v hv
+  simp only [shiftFrame_apply] at hv
+  exact h (id.shiftFrame (-δ)) v hv
+
+theorem WF.shiftFrame (δ : Int) {Ω : State} (h : Ω.WF) :
+    (Ω.shiftFrame δ).WF := by
+  refine ⟨h.wfVals.shiftFrame δ, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro ℓ hpos
+    rw [hasPos_shiftFrame_iff] at hpos ⊢
+    exact h.borrowMut_has_loanMut ℓ hpos
+  · intro ℓ hpos
+    rw [hasPos_shiftFrame_iff] at hpos ⊢
+    exact h.borrowShrRes_has_loanShr ℓ hpos
+  · intro ℓ
+    rw [hasPos_shiftFrame_iff, hasPos_shiftFrame_iff]
+    exact h.loanMut_disjoint_loanShr ℓ
+  · intro ℓ
+    exact h.unique_loanMut ℓ |>.shiftFrame δ
+  · intro ℓ
+    exact h.unique_borrowMut ℓ |>.shiftFrame δ
+  · intro ℓ
+    exact h.unique_loanShr ℓ |>.shiftFrame δ
+
+abbrev WF.pushFrame {Ω : State} (h : Ω.WF) : Ω.pushFrame.WF :=
+  h.shiftFrame 1
+
+abbrev WF.popFrame {Ω : State} (h : Ω.WF) : Ω.popFrame.WF :=
+  h.shiftFrame (-1)
+
 end State
 
 /-! ### 1.4 Value-State Pair Validity (`ValStateWF`) -/
@@ -170,6 +232,25 @@ structure ValStateWF (v : Val) (Ω : State) : Prop where
   val_borrowMut_has_loanMut : ∀ ℓ, v.countBorrowMut ℓ > 0 → Ω.HasPos (Val.countLoanMut ℓ)
   val_borrowShrRes_has_loanShr : ∀ ℓ, v.countBorrowShrRes ℓ > 0 → Ω.HasPos (Val.countLoanShr ℓ)
   val_unique_borrowMut : ∀ ℓ, v.countBorrowMut ℓ ≤ 1 ∧ (v.countBorrowMut ℓ > 0 → ¬ Ω.HasPos (Val.countBorrowMut ℓ))
+
+theorem ValStateWF.shiftFrame (δ : Int) {v : Val} {Ω : State} (hv : ValStateWF v Ω) :
+    ValStateWF v (Ω.shiftFrame δ) where
+  state_wf := hv.state_wf.shiftFrame δ
+  val_wf := hv.val_wf
+  val_noBot := hv.val_noBot
+  val_no_loanMut := hv.val_no_loanMut
+  val_no_loanShr := hv.val_no_loanShr
+  val_borrowMut_has_loanMut := fun ℓ h =>
+    (State.hasPos_shiftFrame_iff δ Ω _).mpr (hv.val_borrowMut_has_loanMut ℓ h)
+  val_borrowShrRes_has_loanShr := fun ℓ h =>
+    (State.hasPos_shiftFrame_iff δ Ω _).mpr (hv.val_borrowShrRes_has_loanShr ℓ h)
+  val_unique_borrowMut := fun ℓ =>
+    ⟨(hv.val_unique_borrowMut ℓ).1,
+     fun h hpos => (hv.val_unique_borrowMut ℓ).2 h ((State.hasPos_shiftFrame_iff δ Ω _).mp hpos)⟩
+
+abbrev ValStateWF.popFrame {v : Val} {Ω : State} (hv : ValStateWF v Ω) :
+    ValStateWF v Ω.popFrame :=
+  hv.shiftFrame (-1)
 
 /-!
 ================================================================================
@@ -1814,7 +1895,7 @@ theorem PopReturn.preserves_wf {Ω Ω' : State} {retVar : Var} {retTy : Ty} {des
     (hpop : PopReturn .llbc Ω retVar retTy dest Ω') (hΩ : Ω.WF) :
     Ω'.WF := by
   rcases hpop with ⟨hmove, hres, hlook, _, hupd, hfresh, _, _⟩
-  refine ((hmove.preserves_wf hΩ).1.erase_of_bot (τ := retTy) ?_).assign_write_wf hres hlook hupd hfresh
+  refine (((hmove.preserves_wf hΩ).1.erase_of_bot (τ := retTy) ?_).popFrame).assign_write_wf hres hlook hupd hfresh
   cases hmove with
   | move hres_mov _ _ hupd_mov _ =>
     cases hres_mov; simp [State.update] at hupd_mov; subst hupd_mov; simp [State.set]
@@ -1837,10 +1918,10 @@ theorem StepEvalStmt.preserves_wf {prog : Prog} {n : Nat} {Ω Ω' : State} {s : 
     cases hres_eq; exact (hrv.preserves_wf hΩ).assign_write_wf hres hlook hupd hfresh
   | callRet _ hargs hinit _ hdrop hpop ih =>
     cases hres_eq
-    exact hpop.preserves_wf (hdrop.preserves_wf (ih (hinit.preserves_wf (hargs.preserves_wf hΩ)) rfl))
+    exact hpop.preserves_wf (hdrop.preserves_wf (ih (hinit.preserves_wf (hargs.preserves_wf hΩ).pushFrame) rfl))
   | callPanic _ hargs hinit _ ih =>
     cases hres_eq
-    exact ih (hinit.preserves_wf (hargs.preserves_wf hΩ)) rfl
+    exact ih (hinit.preserves_wf (hargs.preserves_wf hΩ).pushFrame) rfl
 
 /-- Any terminating LLBC statement evaluation starting from `State.empty` produces a valid (`State.WF`) state. -/
 theorem StepEvalStmt.wf_of_empty {prog : Prog} {n : Nat} {Ω' : State} {s : Stmt} {r : Outcome}

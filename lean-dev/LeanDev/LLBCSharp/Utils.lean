@@ -898,7 +898,7 @@ theorem ToAbs.treeSum_pos_imp {f : Val → Nat} {v : Val} {As : List RegionAbs}
     rcases List.mem_append.mp hA with hl | hr
     · have := ihl hl hu hpos; simp only [Val.treeSum]; omega
     · have := ihr hr hu hpos; simp only [Val.treeSum]; omega
-  | sharedBorrow _ _ _ | sharedLoan _ _ _ _ _ | mutLoan _ _ _ _ =>
+  | sharedBorrow _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
     simp only [List.mem_singleton] at hA; subst hA
     simp only [List.mem_singleton] at hu; subst hu; exact hpos
   | mutBorrow _ _ _ _ _ _ _ ih =>
@@ -1667,7 +1667,7 @@ theorem toAbs_absSumCnt_le {cnt : Val → Nat} (hadd : ValStepAdditive cnt)
   | pair _ _ _ ih_l ih_r =>
     rw [absSumCnt_append, hadd.pair_add]; omega
   | sharedBorrow _ _ ℓ => simp [absSumCnt, listSumCnt, hadd.borrowShr_zero]
-  | sharedLoan _ _ ℓ w _ => simp [absSumCnt, listSumCnt, hadd.loanShr_eq]
+  | sharedLoan _ _ ℓ w => simp [absSumCnt, listSumCnt, hadd.loanShr_eq]
   | mutLoan _ _ ℓ τ => simp [absSumCnt, listSumCnt]
   | @mutBorrow ℓ w As_in absId regions τ _ _ _ _ _ ih =>
     have hfl := hflat As_in
