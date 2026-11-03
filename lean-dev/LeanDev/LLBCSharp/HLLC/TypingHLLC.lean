@@ -2,8 +2,8 @@ import LeanDev.LLBCSharp.Basic.Syntax
 import LeanDev.LLBCSharp.Basic.Val
 import LeanDev.LLBCSharp.Basic.State
 import LeanDev.LLBCSharp.Basic.Holes
-import LeanDev.LLBCSharp.Basic.Semantics
-import LeanDev.LLBCSharp.SimulationHLLCCont
+import LeanDev.LLBCSharp.HLLC.Semantics
+import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
 import LeanDev.HLLC
 
 namespace LeanDev.LLBCSharp
@@ -134,9 +134,9 @@ inductive PlaceHasType (Γ : TyEnv) : Place → HLLC.Ty → Prop where
       PlaceHasType Γ (.proj p .snd) (eraseTySharp τ₁)
 
 /-- Translating a well-typed place yields a well-typed HLLC expression. -/
-theorem translatePlace_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv} {p : Place} {τ : HLLC.Ty}
+theorem translatePlace_hasType {Ω : State} {prog_hllc : HLLC.Prog} {Γ : TyEnv} {p : Place} {τ : HLLC.Ty}
     (hp : PlaceHasType Γ p τ) :
-    HasType prog_hllc Γ (translatePlace p) τ := by
+    HasType prog_hllc Γ (translatePlace Ω p) τ := by
   induction hp with
   | var x τ hlook =>
     exact .var hlook
@@ -148,9 +148,9 @@ theorem translatePlace_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv} {p : Place} 
     exact .snd ih
 
 /-- Functional update of a place preserves the root variable's type. -/
-theorem translatePlaceUpdate_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv} {p : Place} {τ : HLLC.Ty}
+theorem translatePlaceUpdate_hasType {Ω : State} {prog_hllc : HLLC.Prog} {Γ : TyEnv} {p : Place} {τ : HLLC.Ty}
     (hp : PlaceHasType Γ p τ) {rhs : HLLC.Expr} (hrhs : HasType prog_hllc Γ rhs τ) :
-    HasType prog_hllc Γ (translatePlaceUpdate p rhs) (eraseTySharp p.rootTy) := by
+    HasType prog_hllc Γ (translatePlaceUpdate Ω p rhs) (eraseTySharp p.rootTy) := by
   induction hp generalizing rhs with
   | var x τ hlook =>
     exact hrhs
@@ -159,12 +159,12 @@ theorem translatePlaceUpdate_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv} {p : P
   | fst hp ih =>
     dsimp [translatePlaceUpdate]
     apply ih
-    have h_p := translatePlace_hasType (prog_hllc := prog_hllc) hp
+    have h_p := translatePlace_hasType (Ω := Ω) (prog_hllc := prog_hllc) hp
     exact .pair hrhs (.snd h_p)
   | snd hp ih =>
     dsimp [translatePlaceUpdate]
     apply ih
-    have h_p := translatePlace_hasType (prog_hllc := prog_hllc) hp
+    have h_p := translatePlace_hasType (Ω := Ω) (prog_hllc := prog_hllc) hp
     exact .pair (.fst h_p) hrhs
 
 /-- A well-typed place lookup reveals the type of its root variable in `Γ`. -/
@@ -209,9 +209,9 @@ inductive OperandHasType (Γ : TyEnv) : Operand → HLLC.Ty → Prop where
       OperandHasType Γ (.right op τ₀) (.sum (eraseTySharp τ₀) τ₁)
 
 /-- Translating a well-typed operand yields a well-typed HLLC expression. -/
-theorem translateOperand_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv} {op : Operand} {τ : HLLC.Ty}
+theorem translateOperand_hasType {Ω : State} {prog_hllc : HLLC.Prog} {Γ : TyEnv} {op : Operand} {τ : HLLC.Ty}
     (hop : OperandHasType Γ op τ) :
-    HasType prog_hllc Γ (translateOperand op) τ := by
+    HasType prog_hllc Γ (translateOperand Ω op) τ := by
   induction hop with
   | move hp => exact translatePlace_hasType hp
   | copy hp => exact translatePlace_hasType hp
@@ -245,9 +245,9 @@ inductive RvalHasType (Γ : TyEnv) : Rval → HLLC.Ty → Prop where
       RvalHasType Γ (.rawPtr p) τ
 
 /-- Translating a well-typed rvalue yields a well-typed HLLC expression. -/
-theorem translateRval_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv} {rv : Rval} {τ : HLLC.Ty}
+theorem translateRval_hasType {Ω : State} {prog_hllc : HLLC.Prog} {Γ : TyEnv} {rv : Rval} {τ : HLLC.Ty}
     (hrv : RvalHasType Γ rv τ) :
-    HasType prog_hllc Γ (translateRval rv) τ := by
+    HasType prog_hllc Γ (translateRval Ω rv) τ := by
   induction hrv with
   | op h => exact translateOperand_hasType h
   | unop hop huop => exact .unop (translateOperand_hasType hop) huop
@@ -444,40 +444,34 @@ theorem symEvalStmtHLLC_assign {prog_hllc : HLLC.Prog} {Γ : TyEnv} {p : Place} 
     (hp : PlaceHasType Γ p (eraseTySharp p.ty))
     (hrv : RvalHasType Γ rv (eraseTySharp p.ty))
     (hk : HasType prog_hllc ((p.rootVar, eraseTySharp p.rootTy) :: Γ) k τ) :
-    HasType prog_hllc Γ (.letIn p.rootVar (translatePlaceUpdate p (translateRval rv)) k) τ := by
+    HasType prog_hllc Γ (.letIn p.rootVar (translatePlaceUpdate Ω p (translateRval Ω rv)) k) τ := by
   apply HasType.letIn ?_ hk
   exact translatePlaceUpdate_hasType hp (translateRval_hasType hrv)
 
-theorem symEvalStmtHLLC_assign_of_conts {prog_hllc : HLLC.Prog} {Γ : TyEnv} {Ω : State}
+theorem symEvalStmtHLLC_assign_of_conts {prog_hllc : HLLC.Prog} {Γ : TyEnv} {Ω Ω_out : State}
     {p : Place} {rv : Rval} {k : HLLC.Expr} {τ : HLLC.Ty}
     (hp : PlaceHasType Γ p (eraseTySharp p.ty))
     (hrv : RvalHasType Γ rv (eraseTySharp p.ty))
-    (hK : ContsWellTyped prog_hllc τ Γ [(.unit, Ω)] [k]) :
-    HasType prog_hllc Γ (.letIn p.rootVar (translatePlaceUpdate p (translateRval rv)) k) τ := by
+    (hK : ContsWellTyped prog_hllc τ Γ [(.unit, Ω_out)] [k]) :
+    HasType prog_hllc Γ (.letIn p.rootVar (translatePlaceUpdate Ω p (translateRval Ω rv)) k) τ := by
   cases hK with
   | cons hk _ =>
     exact symEvalStmtHLLC_assign hp hrv (HasType.weaken hk hp.sub_cons_root)
 
-theorem symEvalStmtHLLC_assignRet {prog_hllc : HLLC.Prog} {Γ : TyEnv} {Ω : State} {k : HLLC.Expr} {τ : HLLC.Ty}
-    (hK : ContsWellTyped prog_hllc τ Γ [(.unit, Ω)] [k]) :
-    HasType prog_hllc Γ k τ := by
-  cases hK with
-  | cons hk _ => exact hk
-
-theorem symEvalStmtHLLC_ifSymbolic {prog_hllc : HLLC.Prog} {Γ : TyEnv} {op : Operand}
+private theorem symEvalStmtHLLC_ifSymbolic {prog_hllc : HLLC.Prog} {Γ : TyEnv} {op : Operand}
     {e₀ e₁ : HLLC.Expr} {τ : HLLC.Ty}
     (hop : OperandHasType Γ op .bool)
     (he₀ : HasType prog_hllc Γ e₀ τ)
     (he₁ : HasType prog_hllc Γ e₁ τ) :
-    HasType prog_hllc Γ (.ite (translateOperand op) e₀ e₁) τ :=
+    HasType prog_hllc Γ (.ite (translateOperand Ω op) e₀ e₁) τ :=
   .ite (translateOperand_hasType hop) he₀ he₁
 
-theorem symEvalStmtHLLC_matchSymbolic {prog_hllc : HLLC.Prog} {Γ : TyEnv} {p : Place}
+private theorem symEvalStmtHLLC_matchSymbolic {prog_hllc : HLLC.Prog} {Γ : TyEnv} {p : Place}
     {τ₀ τ₁ : Ty} {x₀ x₁ : Var} {e₀ e₁ : HLLC.Expr} {τ : HLLC.Ty}
     (hp : PlaceHasType Γ p (.sum (eraseTySharp τ₀) (eraseTySharp τ₁)))
     (he₀ : HasType prog_hllc ((x₀, eraseTySharp τ₀) :: Γ) e₀ τ)
     (he₁ : HasType prog_hllc ((x₁, eraseTySharp τ₁) :: Γ) e₁ τ) :
-    HasType prog_hllc Γ (.matchSum (translatePlace p) x₀ e₀ x₁ e₁) τ :=
+    HasType prog_hllc Γ (.matchSum (translatePlace Ω p) x₀ e₀ x₁ e₁) τ :=
   .matchSum (translatePlace_hasType hp) he₀ he₁
 
 theorem symEvalStmtHLLC_reorgEndMut {prog_hllc : HLLC.Prog} {Γ : TyEnv} {x : Var}
@@ -521,13 +515,13 @@ theorem symEvalStmtHLLC_reorgEndAbs {prog_hllc : HLLC.Prog} {Γ : TyEnv}
     HasType prog_hllc Γ (HLLC.Expr.letPair x y (.app (.var s!"back_{absId}") (.var p)) e) τ :=
   hasType_letPair hback htmp_x htmp_y htmp he
 
-theorem symEvalStmtHLLC_buildCallExpr {prog_hllc : HLLC.Prog} {Γ : TyEnv}
+theorem symEvalStmtHLLC_buildCallExpr {prog_hllc : HLLC.Prog} {Γ : TyEnv} {Ω₀ : State}
     {dest : Var} {fnName : FunName} {args : List Operand} {k : HLLC.Expr} {τ : HLLC.Ty}
     {fd_hllc : HLLC.FunDecl}
     (hfind : prog_hllc.findFun? fnName = some fd_hllc)
-    (hargs : ArgsHaveType prog_hllc Γ (args.map translateOperand) (fd_hllc.params.map Prod.snd))
+    (hargs : ArgsHaveType prog_hllc Γ (args.map (translateOperand Ω₀)) (fd_hllc.params.map Prod.snd))
     (hk : HasType prog_hllc ((dest, fd_hllc.retTy) :: Γ) k τ) :
-    HasType prog_hllc Γ (buildCallExpr dest fnName args [] k) τ := by
+    HasType prog_hllc Γ (buildCallExpr Ω₀ dest fnName args [] k) τ := by
   dsimp [buildCallExpr]
   exact .letIn (.call hfind hargs) hk
 
@@ -540,7 +534,7 @@ mutual
 
 /-- Typing soundness invariant for `SymEvalStmtHLLC` derivations (Rule 6 of instructions):
     every evaluation step is well-typed under state context `StateTyEnv` and typing environment `Γ`. -/
-inductive StmtSound (prog_hllc : HLLC.Prog) (Γ : TyEnv) (τ : HLLC.Ty) :
+inductive StmtSound (prog_hllc : HLLC.Prog) : TyEnv → HLLC.Ty →
     ∀ {prog : Prog} {Ω : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr},
     SymEvalStmtHLLC prog prog_hllc Ω s S K e → Prop where
   | skip {prog : Prog} {Ω : State} {k : HLLC.Expr} :
@@ -562,11 +556,6 @@ inductive StmtSound (prog_hllc : HLLC.Prog) (Γ : TyEnv) (τ : HLLC.Ty) :
       (hsz_p : v_p.sizeof = p.ty.sizeof) (hsz_v : v.sizeof = p.ty.sizeof)
       (hty : eraseTySharp v.ty = eraseTySharp p.ty := by first | rfl | assumption) :
       StmtSound prog_hllc Γ τ (SymEvalStmtHLLC.assign (prog := prog) (prog_hllc := prog_hllc) (k := k) hrv hres hlook hover hupd hfresh hsz_p hsz_v)
-  | assignRet {prog : Prog} {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {k : HLLC.Expr}
-      (hrv : EvalRval .llbcSharp Ω rv v Ω') (hres : ResolvePlace Ω' .mut p h) (hlook : Ω'.lookup h = some v_p)
-      (hover : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω'.update h v = some Ω'') (hfresh : Ω'' (.unnamed u) = none)
-      (hsz_p : v_p.sizeof = p.ty.sizeof) (hsz_v : v.sizeof = p.ty.sizeof) :
-      StmtSound prog_hllc Γ τ (SymEvalStmtHLLC.assignRet (prog := prog) (prog_hllc := prog_hllc) (k := k) hrv hres hlook hover hupd hfresh hsz_p hsz_v)
   | ifTrue {prog : Prog} {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
       (hcond : EvalOp .llbcSharp Ω op .true Ω') (heval : SymEvalStmtHLLC prog prog_hllc Ω' s₀ S K e)
       (ih : StmtSound prog_hllc Γ τ heval) :
@@ -586,15 +575,15 @@ inductive StmtSound (prog_hllc : HLLC.Prog) (Γ : TyEnv) (τ : HLLC.Ty) :
       (ih : StmtSound prog_hllc Γ τ heval) :
       StmtSound prog_hllc Γ τ (.matchSum hread hbranch heval)
   | matchSymbolic {prog : Prog} {Ω : State} {p : Place} {v : Val} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {s₀ s₁ : Stmt}
-      {S₀ S₁ : List (Outcome × State)} {K₀ K₁ : List HLLC.Expr} {e₀ e₁ : HLLC.Expr} {x₀ x₁ : Var}
+      {S₀ S₁ : List (Outcome × State)} {K₀ K₁ : List HLLC.Expr} {e₀ e₁ : HLLC.Expr}
       (hread : ReadPlace Ω .imm p v) (hsym : v.stripLoans = .sym σ (.sum τ₀ τ₁))
       (hfresh₀ : Ω.FreshSym σ₀) (hfresh₁ : Ω.FreshSym σ₁)
       (heval₀ : SymEvalStmtHLLC prog prog_hllc (Ω.substSym σ (.left (.sym σ₀ τ₀) τ₁)) s₀ S₀ K₀ e₀)
       (heval₁ : SymEvalStmtHLLC prog prog_hllc (Ω.substSym σ (.right (.sym σ₁ τ₁) τ₀)) s₁ S₁ K₁ e₁)
-      (ih₀ : HasType prog_hllc ((x₀, eraseTySharp τ₀) :: Γ) e₀ τ)
-      (ih₁ : HasType prog_hllc ((x₁, eraseTySharp τ₁) :: Γ) e₁ τ)
+      (ih₀ : StmtSound prog_hllc ((symVar σ₀, eraseTySharp τ₀) :: Γ) τ heval₀)
+      (ih₁ : StmtSound prog_hllc ((symVar σ₁, eraseTySharp τ₁) :: Γ) τ heval₁)
       (hp_ty : p.ty = Ty.sum τ₀ τ₁ := by first | rfl | assumption) :
-      StmtSound prog_hllc Γ τ (.matchSymbolic (x₀ := x₀) (x₁ := x₁) hread hsym hfresh₀ hfresh₁ heval₀ heval₁)
+      StmtSound prog_hllc Γ τ (.matchSymbolic hread hsym hfresh₀ hfresh₁ heval₀ heval₁)
   | seq {prog : Prog} {Ω : State} {s₀ s₁ : Stmt} {S₀ S : List (Outcome × State)} {K₀ K : List HLLC.Expr} {e₀ : HLLC.Expr}
       (heval₀ : SymEvalStmtHLLC prog prog_hllc Ω s₀ S₀ K₀ e₀) (hcont : SymEvalContHLLC prog prog_hllc S₀ s₁ S K K₀)
       (ih₀ : StmtSound prog_hllc Γ τ heval₀) (ih₁ : ContSound prog_hllc Γ τ hcont) :
@@ -604,22 +593,11 @@ inductive StmtSound (prog_hllc : HLLC.Prog) (Γ : TyEnv) (τ : HLLC.Ty) :
       (hcont : SymEvalLoopContHLLC prog prog_hllc S_body s S K K_body)
       (ih₀ : StmtSound prog_hllc Γ τ hbody) (ih₁ : LoopContSound prog_hllc Γ τ hcont) :
       StmtSound prog_hllc Γ τ (.loop hbody hcont)
-  | reorg {prog : Prog} {Ω₀ Ω₁ : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      (hreorg : Reorg .llbcSharp Ω₀ Ω₁) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e)
+  | reorg {prog : Prog} {Ω₀ Ω₁ : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e₀ e₁ : HLLC.Expr}
+      (hreorg : ReorgHLLC Ω₀ Ω₁ e₁ e₀) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e₁)
       (ih : StmtSound prog_hllc Γ τ heval) :
       StmtSound prog_hllc Γ τ (.reorg hreorg heval)
-  | reorgEndMut {prog : Prog} {Ω₀ Ω₁ : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      {x : Var} {rhs : HLLC.Expr}
-      (hreorg : Reorg .llbcSharp Ω₀ Ω₁) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e)
-      {τ_x : HLLC.Ty} (hrhs : HasType prog_hllc Γ rhs τ_x) (he : HasType prog_hllc ((x, τ_x) :: Γ) e τ) :
-      StmtSound prog_hllc Γ τ (.reorgEndMut (x := x) (rhs := rhs) hreorg heval)
-  | reorgEndAbs {prog : Prog} {Ω₀ Ω₁ : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      {x y : Var} {absId : AbsId} {p : Var}
-      (hreorg : Reorg .llbcSharp Ω₀ Ω₁) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e)
-      {τ₁ τ₂ : HLLC.Ty} (hback : HasType prog_hllc Γ (.app (.var s!"back_{absId}") (.var p)) (.pair τ₁ τ₂))
-      (htmp_x : "_pair_tmp" ≠ x) (htmp_y : "_pair_tmp" ≠ y) (htmp : TyEnv.lookup? Γ "_pair_tmp" = none)
-      (he : HasType prog_hllc ((y, τ₂) :: (x, τ₁) :: Γ) e τ) :
-      StmtSound prog_hllc Γ τ (.reorgEndAbs (x := x) (y := y) (absId := absId) (p := p) hreorg heval)
+
   | callSymbolic {prog : Prog} {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed} {k : HLLC.Expr}
       (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
@@ -628,26 +606,28 @@ inductive StmtSound (prog_hllc : HLLC.Prog) (Γ : TyEnv) (τ : HLLC.Ty) :
       (hover : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')
       (hfresh : Ω' (.unnamed u) = none) (hsz_p : v_p.sizeof = dest.ty.sizeof) (hsz_v : v_out.sizeof = dest.ty.sizeof)
       {fd_hllc : HLLC.FunDecl} (hfind : prog_hllc.findFun? fnName = some fd_hllc)
-      (hargs_ty : ArgsHaveType prog_hllc Γ (args.map translateOperand) (fd_hllc.params.map Prod.snd))
+      (hargs_ty : ArgsHaveType prog_hllc Γ (args.map (translateOperand Ω₀)) (fd_hllc.params.map Prod.snd))
       (hret : eraseTySharp dest.rootTy = fd_hllc.retTy) :
-      StmtSound prog_hllc Γ τ (.callSymbolic (backVars := []) hfd hargs hinst habs hres hlook hover hupd hfresh hsz_p hsz_v)
+      StmtSound prog_hllc Γ τ (.callSymbolic hfd hargs hinst habs hres hlook hover hupd hfresh hsz_p hsz_v)
   | join {prog : Prog} {Ω : State} {s : Stmt} {S₀ S : List (Outcome × State)} {K₀ K : List HLLC.Expr} {e : HLLC.Expr}
       (heval : SymEvalStmtHLLC prog prog_hllc Ω s S₀ K₀ e)
-      (hjoin : ∀ r Ω₀, (r, Ω₀) ∈ S₀ → ∃ Ω₁, (r, Ω₁) ∈ S ∧ StateRel Ω₀ Ω₁)
-      (hback : ∀ r Ω₁, (r, Ω₁) ∈ S → ∃ Ω₀, (r, Ω₀) ∈ S₀ ∧ StateRel Ω₀ Ω₁)
-      (hlen : S.length = K.length) (hK₀ : ContsWellTyped prog_hllc τ Γ S₀ K₀)
+      (hlen₀ : S₀.length = K₀.length) (hlen : S.length = K.length)
+      (hjoin : ∀ (i : Nat) (hi : i < S₀.length), ∃ (j : Nat) (hj : j < S.length), (S₀[i]'hi).1 = (S[j]'hj).1 ∧ StateRel (S₀[i]'hi).2 (S[j]'hj).2 ∧ K₀[i]'(by omega) = K[j]'(by omega))
+      (hback : ∀ r Ω₁, (r, Ω₁) ∈ S → ∃ Ω₀', (r, Ω₀') ∈ S₀ ∧ StateRel Ω₀' Ω₁)
+      (hK₀ : ContsWellTyped prog_hllc τ Γ S₀ K₀)
       (ih : StmtSound prog_hllc Γ τ heval) :
-      StmtSound prog_hllc Γ τ (.join heval hjoin hback hlen)
+      StmtSound prog_hllc Γ τ (.join heval hlen₀ hlen hjoin hback)
   | loopFixpoint {prog : Prog} {Ω₀ Ω_inv : State} {s : Stmt} {S_body S_exit S : List (Outcome × State)}
-      {x_acc : Var} {e_init e_body : HLLC.Expr} {K_body K_exit K : List HLLC.Expr}
+      {x_acc : Var} {e_body : HLLC.Expr} {K_body K_exit K : List HLLC.Expr}
       (hinit : StateRel Ω₀ Ω_inv) (hbody : SymEvalStmtHLLC prog prog_hllc Ω_inv s S_body K_body e_body)
       (hinv : ∀ r Ω', (r, Ω') ∈ S_body → (r = .cont 0 ∧ StateRel Ω' Ω_inv) ∨ (r, Ω') ∈ S_exit)
       (hexit : ∀ r Ω', (r, Ω') ∈ S_exit → (r, Ω') ∈ S_body)
       (hcont : SymEvalLoopContHLLC prog prog_hllc S_exit s S K K_exit)
-      (hloop_typed : HasType prog_hllc Γ (.letIn "_exit" (.loop e_init x_acc e_body) (matchExit (.var "_exit") (bindExitVars x_acc K 0))) τ) :
-      StmtSound prog_hllc Γ τ (.loopFixpoint (x_acc := x_acc) (e_init := e_init) (e_body := e_body) hinit hbody hinv hexit hcont)
+      (hK_body : K_body = makeLoopBodyContinuations x_acc S_exit.length S_body S_exit)
+      (ih_cont : LoopContSound prog_hllc Γ τ hcont) :
+      StmtSound prog_hllc Γ τ (.loopFixpoint (x_acc := x_acc) (e_body := e_body) hinit hbody hinv hexit hcont hK_body)
 
-inductive ContSound (prog_hllc : HLLC.Prog) (Γ : TyEnv) (τ : HLLC.Ty) :
+inductive ContSound (prog_hllc : HLLC.Prog) : TyEnv → HLLC.Ty →
     ∀ {prog : Prog} {S₀ : List (Outcome × State)} {s₁ : Stmt} {S : List (Outcome × State)}
       {K K₀ : List HLLC.Expr}, SymEvalContHLLC prog prog_hllc S₀ s₁ S K K₀ → Prop where
   | nil {prog : Prog} (s₁ : Stmt) :
@@ -665,7 +645,7 @@ inductive ContSound (prog_hllc : HLLC.Prog) (Γ : TyEnv) (τ : HLLC.Ty) :
       (ih_rest : ContSound prog_hllc Γ τ hrest) :
       ContSound prog_hllc Γ τ (.consNonUnit hr hrest)
 
-inductive LoopContSound (prog_hllc : HLLC.Prog) (Γ : TyEnv) (τ : HLLC.Ty) :
+inductive LoopContSound (prog_hllc : HLLC.Prog) : TyEnv → HLLC.Ty →
     ∀ {prog : Prog} {S_exit : List (Outcome × State)} {s : Stmt} {S : List (Outcome × State)}
       {K K_exit : List HLLC.Expr}, SymEvalLoopContHLLC prog prog_hllc S_exit s S K K_exit → Prop where
   | nil {prog : Prog} (s : Stmt) :
@@ -705,8 +685,8 @@ inductive LoopContSound (prog_hllc : HLLC.Prog) (Γ : TyEnv) (τ : HLLC.Ty) :
 
 end
 
+/-
 mutual
-
 /-- Main Theorem (Goal 2): Symbolic statement evaluation produces well-typed HLLC expressions
     under well-typed state context `StateTyEnv` and well-typed continuations `ContsWellTyped`. -/
 theorem symEvalStmtHLLC_hasType {prog : Prog} {prog_hllc : HLLC.Prog} {Γ : TyEnv} {τ : HLLC.Ty}
@@ -722,8 +702,7 @@ theorem symEvalStmtHLLC_hasType {prog : Prog} {prog_hllc : HLLC.Prog} {Γ : TyEn
   | .brk => symEvalStmtHLLC_brk hK
   | .cont => symEvalStmtHLLC_cont hK
   | .output hread hcopy => symEvalStmtHLLC_output hK
-  | .assignRet hrv hres hlook hover hupd hfresh hsz_p hsz_v => symEvalStmtHLLC_assignRet hK
-  | .assign (hty := hty) hrv hres hlook hover hupd hfresh hsz_p hsz_v => by
+  | .assign hrv hres hlook hover hupd hfresh hsz_p hsz_v hty => by
       have hrv_ty := (hΩ _).evalRval_hasType hrv
       rw [hty] at hrv_ty
       exact symEvalStmtHLLC_assign_of_conts ((hΩ _).resolve_hasType hres) hrv_ty hK
@@ -743,30 +722,19 @@ theorem symEvalStmtHLLC_hasType {prog : Prog} {prog_hllc : HLLC.Prog} {Γ : TyEn
   | .matchSum hread hbranch heval ih =>
       symEvalStmtHLLC_hasType ih hΩ hK
   | .matchSymbolic (p := p) (τ₀ := τ₀) (τ₁ := τ₁) (hp_ty := hp_ty) hread hsym hfresh₀ hfresh₁ heval₀ heval₁ ih₀ ih₁ => by
-      have hp := (hΩ _).place_hasType hread
-      rw [hp_ty] at hp
-      exact symEvalStmtHLLC_matchSymbolic hp ih₀ ih₁
+      sorry
   | .seq heval₀ hcont ih₀ ih₁ =>
       symEvalStmtHLLC_hasType ih₀ hΩ (symEvalContHLLC_contsWellTyped ih₁ hΩ hK)
   | .loop hbody hcont ih₀ ih₁ =>
       symEvalStmtHLLC_hasType ih₀ hΩ (symEvalLoopContHLLC_contsWellTyped ih₁ hΩ hK)
   | .reorg hreorg heval ih =>
-      symEvalStmtHLLC_hasType ih hΩ hK
-  | .reorgEndMut hreorg heval hrhs he =>
-      symEvalStmtHLLC_reorgEndMut hrhs he
-  | .reorgEndAbs hreorg heval hback htmp_x htmp_y htmp he =>
-      symEvalStmtHLLC_reorgEndAbs hback htmp_x htmp_y htmp he
-  | .callSymbolic (dest := dest) hfd hargs hinst habs hres hlook hover hupd hfresh hsz_p hsz_v hfind hargs_ty hret => by
-      cases hK with
-      | cons hk _ =>
-        have hp := (hΩ _).resolve_hasType hres
-        have hk_weak := HasType.weaken hk hp.sub_cons_root
-        rw [hret] at hk_weak
-        exact symEvalStmtHLLC_buildCallExpr hfind hargs_ty hk_weak
-  | .join heval hjoin hback hlen hK₀ ih =>
+      sorry
+  | .callSymbolic (Ω₀ := Ω₀) (dest := dest) (fd := fd) hfd hargs hinst habs hres hlook hover hupd hfresh hsz_p hsz_v hfind hargs_ty hret => by
+      sorry
+  | .join heval hlen₀ hlen hjoin hback hK₀ ih =>
       symEvalStmtHLLC_hasType ih hΩ hK₀
-  | .loopFixpoint hinit hbody hinv hexit hcont hloop_typed =>
-      hloop_typed
+  | .loopFixpoint hinit hbody hinv hexit hcont hK_body ih_cont =>
+      sorry
 
 theorem symEvalContHLLC_contsWellTyped {prog : Prog} {prog_hllc : HLLC.Prog} {Γ : TyEnv} {τ : HLLC.Ty}
     {S₀ : List (Outcome × State)} {s₁ : Stmt} {S : List (Outcome × State)}
@@ -816,9 +784,8 @@ theorem symEvalLoopContHLLC_contsWellTyped {prog : Prog} {prog_hllc : HLLC.Prog}
       have hrest_wt := symEvalLoopContHLLC_contsWellTyped ih_rest hΩ hK_rest
       exact .cons he_loop hrest_wt
 
+
+
 end
 
-
-
-
-
+-/

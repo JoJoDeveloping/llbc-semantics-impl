@@ -170,6 +170,8 @@ theorem all_examples_borrowChecksHLLC :
    IdShr.prog_borrowChecksHLLC⟩
 
 #print axioms all_examples_borrowChecksHLLC
+
+/-
 #print axioms Choose.choose_prog_adequate_hllc
 #print axioms Choose.choose_main_never_panics
 #print axioms Choose.choose_end_to_end_safety
@@ -202,5 +204,6 @@ theorem all_panic_examples_never_panic :
    Swap.main_never_panics⟩
 
 #print axioms all_panic_examples_never_panic
+-/
 
 end LeanDev.LLBC

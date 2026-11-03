@@ -2,7 +2,7 @@
   Equivalence between `SymEvalStmt` (LLBC# multi-path symbolic evaluation)
   and `SymEvalStmtHLLC` (symbolic evaluation with HLLC extraction).
 -/
-import LeanDev.LLBCSharp.Basic.Semantics
+import LeanDev.LLBCSharp.HLLC.Semantics
 import LeanDev.HLLC
 
 namespace LeanDev.LLBCSharp

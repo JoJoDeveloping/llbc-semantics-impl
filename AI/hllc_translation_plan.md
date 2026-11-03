@@ -79,13 +79,7 @@ theorem type_safety {prog : Prog} (hprog : ProgWellTyped prog)
     ∃ res : Result,
       StepEval prog n e res ∧
       ResultHasType prog res τ
-```
 
-### Remaining Metatheory Lemmas (`Semantics.lean`)
-
-The remaining metatheory properties connecting computable `eval` and inductive `StepEval`:
-
-```lean
 /-- Fuel monotonicity for terminating evaluations. -/
 theorem StepEval.mono_fuel {prog : Prog} {n n' : Nat} {e : Expr} {res : Result}
     (hle : n ≤ n') (heval : StepEval prog n e res) (hne : res ≠ .div) :
@@ -141,27 +135,27 @@ During `LLBC#` symbolic execution:
 
 ### 3.1 Extended Judgments
 
-We extend the inductive judgments in [`LLBCSharp/Semantics.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Semantics.lean#L1020-L1205):
+We define HLLC-extended symbolic execution judgments in [`LLBCSharp/HLLC/Semantics.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/HLLC/Semantics.lean) (connected to the original `LLBC#` judgments in [`LLBCSharp/HLLC/EquivHLLC.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/HLLC/EquivHLLC.lean)):
 
-1. **`SymEvalStmt`**:
+1. **`SymEvalStmtHLLC`**:
    ```lean
-   inductive SymEvalStmt (prog : Prog) (prog_hllc : HLLC.Prog) :
+   inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
        State → Stmt → List (Outcome × State) → List HLLC.Expr → HLLC.Expr → Prop
    ```
    $\Omega \vdash_{\text{llbc\#}} s \leadsto (S, K) \Downarrow e$:
    Under program `prog` and functional environment `prog_hllc`, statement $s$ evaluated from state $\Omega$ produces branches $S = [(o_1, \Omega_1), \dots, (o_k, \Omega_k)]$. Given continuation vector $K = [k_1, \dots, k_k]$ (where $k_i$ is executed in $\Omega_i$), the statement elaborates into the composite expression $e$.
 
-2. **`SymEvalCont`**:
+2. **`SymEvalContHLLC`**:
    ```lean
-   inductive SymEvalCont (prog : Prog) (prog_hllc : HLLC.Prog) :
+   inductive SymEvalContHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
        List (Outcome × State) → Stmt → List (Outcome × State) → List HLLC.Expr → List HLLC.Expr → Prop
    ```
    $S_0 \vdash_{\text{cont}} s_1 \leadsto S \Downarrow (K, K_0)$:
    Given branch list $S_0$ and next statement $s_1$, threads $s_1$ through all `.unit` outcomes of $S_0$ and propagates non-unit outcomes to form $S$. Given outer continuations $K$ for $S$, constructs the continuation vector $K_0$ for $S_0$.
 
-3. **`SymEvalLoopCont`**:
+3. **`SymEvalLoopContHLLC`**:
    ```lean
-   inductive SymEvalLoopCont (prog : Prog) (prog_hllc : HLLC.Prog) :
+   inductive SymEvalLoopContHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
        List (Outcome × State) → Stmt → List (Outcome × State) → List HLLC.Expr → List HLLC.Expr → Prop
    ```
    $S_{\text{exit}} \vdash_{\text{loop}} s \leadsto S \Downarrow (K, K_{\text{exit}})$:
@@ -400,23 +394,24 @@ The translated HLLC declarations are:
 - [x] Prove `StepEval.deterministic` and `StepEvalArgs.deterministic` in `LeanDev/HLLC/Determinism.lean`.
 - [x] Define `ResultHasType` and `ArgsResultHasType` and prove unified big-step `type_safety` in `LeanDev/HLLC/Typing.lean`.
 - [x] Prove `StepEval.mono_fuel` in `LeanDev/HLLC/Semantics.lean`.
-- [x] Prove `stepEval_of_eval` and `eval_iff_stepEval`.
+- [x] Prove `stepEval_of_eval` and `eval_iff_stepEval` in `LeanDev/HLLC/Semantics.lean`.
 
-### Phase 2: Continuation-Passing `SymEvalStmt` in `LLBCSharp`
-- [x] Extend `SymEvalStmt`, `SymEvalCont`, and `SymEvalLoopCont` in `LLBCSharp/Semantics.lean` with continuation vectors `K` and target expression `e : HLLC.Expr`.
-- [x] Extend `InitSym`, `FinalSym`, and `BorrowChecks` to bind the translated `HLLC.FunDecl`.
-- [ ] Update `LeanDev/Examples/Utils.lean` automation (`evalStmtAuto?`, `evalLoopContAuto?`) to compute the elaborated `HLLC.Expr` alongside branch lists.
+### Phase 2: Continuation-Passing `SymEvalStmtHLLC` in `LLBCSharp/HLLC/` & `Examples/Utils/`
+- [x] Define `ReorgHLLC`, `SymEvalStmtHLLC`, `SymEvalContHLLC`, `SymEvalLoopContHLLC`, and `BorrowChecksHLLC` in `LeanDev/LLBCSharp/HLLC/Semantics.lean`.
+- [ ] Prove equivalence with `LLBC#` in `LeanDev/LLBCSharp/HLLC/EquivHLLC.lean`.
+- [x] Update `LeanDev/Examples/Utils/TranslateHLLC.lean` automation (`evalStmtAutoHLLC?`, `evalContAutoHLLC?`, `evalLoopContAutoHLLC?`, `translateFunDecl?`, `translateProg?`) to compute the elaborated `HLLC.Expr` / `HLLC.Prog` alongside branch lists and prove `BorrowChecksHLLC`.
 
-### Phase 3: Semantic Refinement Proof
-- [x] Define `StateHLLCRel` in `LLBCSharp`.
-- [ ] Prove preservation of `StateHLLCRel` across `Reorg`, `Assign`, `IfSymbolic`, `MatchSymbolic`, and `CallSymbolic`.
-- [ ] Prove `forward_simulation_llbcSharp_to_hllc`.
+### Phase 3: Semantic Refinement Proof (`LeanDev/LLBCSharp/HLLC/`)
+- [x] Define `StateHLLCRel` and state simulation theorems in `LeanDev/LLBCSharp/HLLC/SimulationHLLC*.lean`.
+- [ ] Prove preservation of `StateHLLCRel` across `Reorg`, `Assign`, `IfSymbolic`, `MatchSymbolic`, `LoopFixpoint`, and `CallSymbolic` in `SimulationHLLCHelpers.lean` and `SimulationHLLCCont.lean`.
+- [ ] Prove `forward_simulation_llbcSharp_to_hllc` and `forward_simulation_fun_hllc` in `SimulationHLLC.lean` (and HLLC well-typedness in `TypingHLLC.lean`).
 
-### Phase 4: Adequacy Integration
-- [x] Add `FunRefinesHLLC`, `ProgAdequateHLLC`, and `llbc_not_panic_of_hllc_eval_val` to `LeanDev/Adequacy.lean`.
-- [ ] Formally state and verify the end-to-end theorem.
+### Phase 4: Adequacy Integration (`LeanDev/Adequacy.lean`)
+- [ ] Add `FunRefinesHLLC`, `ProgAdequateHLLC`, `llbc_not_panic_of_hllc_eval_val`, and `pl_not_panic_of_hllc_eval_val` to `LeanDev/Adequacy.lean`.
+- [ ] Formally verify the HLLC adequacy and panic-freedom theorems in `LeanDev/Adequacy.lean` (removing `sorry`).
 
-### Phase 5: Examples & Litmus Test Verification
-- [x] Update all 19 examples in `LeanDev/Examples/` to generate their certified `HLLC` models.
-- [x] Complete the litmus test in `LeanDev/Examples/Choose.lean`, verifying that `main` never panics via `choose_main_never_panics`.
-- [ ] Verify `lake build` compiles cleanly with standard axioms.
+### Phase 5: Examples & Litmus Test Verification (`LeanDev/Examples/`)
+- [x] Split `LeanDev/Examples/Utils.lean` into modular files under `LeanDev/Examples/Utils/` (`FormatLLBC`, `FormatPL`, `FormatHLLC`, `Ergonomics`, `ReorgAndStateRel`, `EvalStmt`, `BorrowCheck`, `TranslateHLLC`).
+- [x] Update all 19 examples in `LeanDev/Examples/` to generate their certified `HLLC` models (`all_examples_borrowChecksHLLC` proved with standard axioms).
+- [ ] Wire up the litmus test in `LeanDev/Examples/Choose.lean` and `LeanDev/Examples.lean` (`choose_main_never_panics`, `all_panic_examples_never_panic`).
+- [ ] Verify `lake build` compiles cleanly with standard axioms only (no `sorryAx`).

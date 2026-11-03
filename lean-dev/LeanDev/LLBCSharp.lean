@@ -51,7 +51,9 @@ import LeanDev.LLBCSharp.CallFraming.IfSymbolic
 import LeanDev.LLBCSharp.CallFraming.MatchSymbolic
 import LeanDev.LLBCSharp.CallFraming.CallSymbolic
 import LeanDev.LLBCSharp.CallFraming.ForwardSimulation
-import LeanDev.LLBCSharp.SimulationHLLCCont
-import LeanDev.LLBCSharp.SimulationHLLC
-import LeanDev.LLBCSharp.EquivHLLC
-import LeanDev.LLBCSharp.TypingHLLC
+import LeanDev.LLBCSharp.HLLC.Semantics
+import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
+import LeanDev.LLBCSharp.HLLC.SimulationHLLCHelpers
+import LeanDev.LLBCSharp.HLLC.SimulationHLLC
+import LeanDev.LLBCSharp.HLLC.EquivHLLC
+import LeanDev.LLBCSharp.HLLC.TypingHLLC

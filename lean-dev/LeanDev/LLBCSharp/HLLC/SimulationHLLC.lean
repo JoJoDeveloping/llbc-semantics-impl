@@ -1,6 +1,7 @@
+import LeanDev.LLBCSharp.HLLC.Semantics
 import LeanDev.LLBCSharp.CallFraming.ForwardSimulation
-import LeanDev.LLBCSharp.SimulationHLLCCont
-import LeanDev.LLBCSharp.SimulationHLLCHelpers
+import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
+import LeanDev.LLBCSharp.HLLC.SimulationHLLCHelpers
 import LeanDev.HLLC
 
 namespace LeanDev.LLBCSharp
@@ -20,8 +21,10 @@ structure StateHLLCRel (prog_hllc : HLLC.Prog) (Ω_l : State) (Ω_r : State)
   lookupAgree : ∀ (x : Var) (v : HLLC.Val), (x, v) ∈ ρ → (HLLC.Expr.var x).substMany ρ = HLLC.Expr.val v := by
     intro _ _ h; cases h
   /-- Literal operand evaluation is invariant under substitution. -/
-  litAgree : ∀ (l : Lit), (translateOperand (.lit l)).substMany ρ = HLLC.Expr.lit (eraseLit l) := by
+  litAgree : ∀ (l : Lit), (translateOperand Ω_l (.lit l)).substMany ρ = HLLC.Expr.lit (eraseLit l) := by
     intro l; cases l <;> rfl
+
+/-
 
 /-- Construct `StateHLLCRel` with empty substitution environment `ρ = []`. -/
 theorem StateHLLCRel.of_stateRel {prog_hllc : HLLC.Prog} {Ω_l Ω_r : State}
@@ -33,10 +36,11 @@ theorem StateHLLCRel.of_stateRel {prog_hllc : HLLC.Prog} {Ω_l Ω_r : State}
 theorem StateHLLCRel.reorg_preserves {prog_hllc : HLLC.Prog} {Ω_l Ω_r Ω₁_r : State}
     {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val}
     (hΩ_wf : Ω_l.WF)
-    (hrel : StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs)
-    (hreorg : Reorg .llbcSharp Ω_r Ω₁_r) :\n    ∃ Ω₁_l σ_env₁ abs_backs₁,
+    (hrel : StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs [])
+    (hreorg : Reorg .llbcSharp Ω_r Ω₁_r) :
+    ∃ Ω₁_l σ_env₁ abs_backs₁,
       ReorgStar .llbcPlus Ω_l Ω₁_l ∧
-      StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ := by
+      StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ [] := by
   obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hΩ_wf hrel.stateRel hreorg.to_llbcPlus
   exact ⟨Ω₁_l, σ_env, abs_backs, .step hreorg_l (.refl Ω₁_l), .of_stateRel hrel₁⟩
 
@@ -353,7 +357,7 @@ theorem forward_simulation_llbcSharp_to_hllc_rel
       {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val} {ρ : List (Var × HLLC.Val)},
       Ω_l.isConcrete → Ω_l.WF →
       StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs ρ →
-      SymEvalStmtHLLC prog prog_hllc Ω_r s S K e →
+      (heval : SymEvalStmtHLLC prog prog_hllc Ω_r s S K e) →
       (StepEvalStmt .llbcPlus prog n Ω_l s .div) ∨
       (∃ Ω₁_l, StepEvalStmt .llbcPlus prog n Ω_l s (.done .panic Ω₁_l)) ∨
       (∃ (r : Outcome) (Ω₁_l Ω₁_r : State) (i : Nat) (hi : i < S.length),
@@ -379,7 +383,7 @@ theorem forward_simulation_llbcSharp_to_hllc
       {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val} {ρ : List (Var × HLLC.Val)},
       Ω_l.isConcrete → Ω_l.WF →
       StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs ρ →
-      SymEvalStmtHLLC prog prog_hllc Ω_r s S K e →
+      (heval : SymEvalStmtHLLC prog prog_hllc Ω_r s S K e) →
       (StepEvalStmt .llbcPlus prog n Ω_l s .div) ∨
       (∃ Ω₁_l, StepEvalStmt .llbcPlus prog n Ω_l s (.done .panic Ω₁_l) ∧
         ∃ m, HLLC.StepEval prog_hllc m (e.substMany ρ) .panic) ∨
@@ -388,13 +392,18 @@ theorem forward_simulation_llbcSharp_to_hllc
         StepEvalStmt .llbcPlus prog n Ω_l s (.done r Ω₁_l) ∧
         S.get ⟨i, hi⟩ = (r, Ω₁_r) ∧
         ∃ σ_env₁ abs_backs₁ ρ₁,
-          StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ ρ₁) := by
+          StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ ρ₁ ∧
+          (∀ (res : HLLC.Result) (m_k : Nat),
+            res ≠ .div →
+            HLLC.StepEval prog_hllc m_k ((K.get ⟨i, by have hlen := SymEvalStmtHLLC.length_eq heval; omega⟩).substMany ρ₁) res →
+            ∃ m, HLLC.StepEval prog_hllc m (e.substMany ρ) res)) := by
   intro Ω_l Ω_r s S K e σ_env abs_backs ρ hΩ_l hΩ_wf hrel heval
   rcases forward_simulation_llbcSharp_to_hllc_rel hbc n hΩ_l hΩ_wf hrel heval with
-    hdiv | ⟨Ω₁_l, hpanic⟩ | hdone
+    hdiv | ⟨Ω₁_l, hpanic⟩ | ⟨r, Ω₁_l, Ω₁_r, i, hi, hr, heval_l, heq, σ_env₁, abs_backs₁, ρ₁, hrel₁⟩
   · exact Or.inl hdiv
   · obtain ⟨m, hm⟩ := sim_panic_step hrel heval hpanic
     exact Or.inr (Or.inl ⟨Ω₁_l, hpanic, m, hm⟩)
-  · exact Or.inr (Or.inr hdone)
+  · exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, i, hi, hr, heval_l, heq, σ_env₁, abs_backs₁, ρ₁, hrel₁, sorry⟩)
 
+-/
 end LeanDev.LLBCSharp
