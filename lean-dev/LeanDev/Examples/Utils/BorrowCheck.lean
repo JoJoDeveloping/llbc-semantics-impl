@@ -108,22 +108,22 @@ theorem InitSym.of_one_plain_param {fd : FunDecl} {x : Var} {τ : Ty}
   exact .mk rfl hnodup h₁ h₂ (by intro ℓ ⟨_, _, hw, _⟩; simp at hw) rfl hnodupVars hnodup
 
 /-- Computable `BorrowChecks` checker for a function `fd` with a single borrow-free parameter `(x, τ)`
-    and borrow-free return type (optionally joining `if` branches via `joinBranches`). -/
-def checkBorrowChecksOnePlainParamCore (joinBranches : Bool) (prog : Prog) (fd : FunDecl) (fuel : Nat) : Bool :=
+    and borrow-free return type (e.g. `call_choose`, `dup_shared_borrow`). -/
+def checkBorrowChecksOnePlainParam (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Bool :=
   match fd.params with
   | [(_, τ)] =>
     !τ.hasBorrows && decide fd.regions.Nodup &&
     decide ((fd.retVar :: ((fd.params.map Prod.fst) ++ (fd.locals.map Prod.fst))).Nodup) &&
     let Ω₀ := fd.initStateOnePlainParam τ
-    match evalStmtAutoCore? joinBranches fd.regions fuel prog Ω₀ fd.body with
+    match evalStmtAuto? fd.regions fuel prog Ω₀ fd.body with
     | some S => S.all (checkBranchNoExtBorrow fd Ω₀)
     | none => Bool.false
   | _ => Bool.false
 
-theorem borrowChecks_of_checkBorrowChecksOnePlainParamCore {joinBranches : Bool} {prog : Prog} {fd : FunDecl}
-    (fuel : Nat) (h : checkBorrowChecksOnePlainParamCore joinBranches prog fd fuel = Bool.true) :
+theorem borrowChecks_of_checkBorrowChecksOnePlainParam {prog : Prog} {fd : FunDecl} (fuel : Nat := 200)
+    (h : checkBorrowChecksOnePlainParam prog fd fuel = Bool.true := by decide) :
     BorrowChecks prog fd := by
-  simp only [checkBorrowChecksOnePlainParamCore] at h
+  simp only [checkBorrowChecksOnePlainParam] at h
   split at h <;> try contradiction
   rename_i x τ hparams
   simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
@@ -133,24 +133,8 @@ theorem borrowChecks_of_checkBorrowChecksOnePlainParamCore {joinBranches : Bool}
   simp only [List.all_eq_true] at hbody
   exact ⟨fd.regions, fun _ => [], [.sym 0 τ], fd.initStateOnePlainParam τ, S,
     InitSym.of_one_plain_param hparams hnodup hnoBor hnodupVars,
-    symEvalStmt_of_evalStmtAutoCore? heval,
+    symEvalStmt_of_evalStmtAuto? heval,
     fun res hres => branch_ok_of_checkBranchNoExtBorrow (hbody res hres)⟩
-
-abbrev checkBorrowChecksOnePlainParam (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Bool :=
-  checkBorrowChecksOnePlainParamCore Bool.false prog fd fuel
-
-abbrev checkBorrowChecksOnePlainParamJoin (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Bool :=
-  checkBorrowChecksOnePlainParamCore Bool.true prog fd fuel
-
-theorem borrowChecks_of_checkBorrowChecksOnePlainParam {prog : Prog} {fd : FunDecl} (fuel : Nat := 200)
-    (h : checkBorrowChecksOnePlainParam prog fd fuel = Bool.true := by decide) :
-    BorrowChecks prog fd :=
-  borrowChecks_of_checkBorrowChecksOnePlainParamCore fuel h
-
-theorem borrowChecks_of_checkBorrowChecksOnePlainParamJoin {prog : Prog} {fd : FunDecl} (fuel : Nat := 200)
-    (h : checkBorrowChecksOnePlainParamJoin prog fd fuel = Bool.true := by decide) :
-    BorrowChecks prog fd :=
-  borrowChecks_of_checkBorrowChecksOnePlainParamCore fuel h
 
 
 

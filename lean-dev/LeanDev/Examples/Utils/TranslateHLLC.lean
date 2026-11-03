@@ -555,10 +555,10 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
         | none => match K with | [k] => some ([(.ret, Ω)], k) | _ => none
       | none => match K with | [k] => some ([(.ret, Ω)], k) | _ => none
     | .seq s₀ s₁ =>
-      match evalStmtAuto? fixedAbs fuel prog Ω s₀ with
+      match evalStmtUnjoined? fixedAbs fuel prog Ω s₀ with
       | some S₀ =>
         match evalContAutoHLLC? (evalStmtAutoHLLC? fixedAbs fuel prog prog_hllc)
-                                (evalStmtAuto? fixedAbs fuel prog) S₀ s₁ K with
+                                (evalStmtUnjoined? fixedAbs fuel prog) S₀ s₁ K with
         | some (S, K₀) => match evalStmtAutoHLLC? fixedAbs fuel prog prog_hllc Ω s₀ K₀ with
           | some (S₀', e₀) => if decide (branchListBeq S₀' S₀) then some (S, e₀) else none
           | none => none
@@ -607,7 +607,7 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
         | .lit (.bool Bool.true) => evalStmtAutoHLLC? fixedAbs fuel prog prog_hllc Ω' s₀ K
         | .lit (.bool Bool.false) => evalStmtAutoHLLC? fixedAbs fuel prog prog_hllc Ω' s₁ K
         | _ => match v.stripLoans with
-          | .sym σ .bool => match evalStmtAuto? fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀ with
+          | .sym σ .bool => match evalStmtUnjoined? fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀ with
             | some S₀ =>
               let K₀ := K.take S₀.length; let K₁ := K.drop S₀.length
               match evalStmtAutoHLLC? fixedAbs fuel prog prog_hllc (Ω'.substSymFast σ .true) s₀ K₀,
@@ -633,7 +633,7 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
         | .sym σ (.sum τ₀ τ₁) =>
           let σ₀ := Ω.nextSym; let σ₁ := Ω.nextSym + 1
           if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ then
-            match evalStmtAuto? fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ with
+            match evalStmtUnjoined? fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ with
             | some S₀ =>
               let K₀ := K.take S₀.length; let K₁ := K.drop S₀.length
               match evalStmtAutoHLLC? fixedAbs fuel prog prog_hllc (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ K₀,
@@ -666,7 +666,7 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
         let τ := v₀.ty; let invInfo := pickLoopInvariant fixedAbs Ω p ℓ_cur v₀
         let abs_inv := invInfo.1; let ℓ_inv := invInfo.2.1; let steps_init := invInfo.2.2
         match runStateRelSteps? Ω steps_init with
-        | some Ω_inv => match evalStmtAuto? fixedAbs fuel prog Ω_inv body with
+        | some Ω_inv => match evalStmtUnjoined? fixedAbs fuel prog Ω_inv body with
           | some S_body =>
             let abs_tmp := Ω_inv.nextAbsId
             let cont_branches := S_body.filter (fun (r, _) => r == Outcome.cont 0)
@@ -860,7 +860,7 @@ theorem symEvalStmtHLLC_seq_case {fixedAbs : List AbsId} {fuel : Nat}
   split at h <;> try contradiction
   rename_i S₀ hs₀
   generalize heval_cont : evalContAutoHLLC? (evalStmtAutoHLLC? fixedAbs fuel prog prog_hllc)
-                            (evalStmtAuto? fixedAbs fuel prog) S₀ s₁ K = res_cont at h
+                            (evalStmtUnjoined? fixedAbs fuel prog) S₀ s₁ K = res_cont at h
   cases res_cont with
   | none => contradiction
   | some r_cont =>
@@ -1006,7 +1006,7 @@ theorem symEvalStmtHLLC_of_evalStmtAutoHLLC? {fixedAbs : List AbsId} {fuel : Nat
 def translateFunDeclBody? (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl)
     (absIds : List AbsId) (Ω₀ : State) (fuel : Nat := 200) :
     Option (List (Outcome × State) × List HLLC.Expr × HLLC.Expr) :=
-  match evalStmtAuto? absIds fuel prog Ω₀ fd.body with
+  match evalStmtUnjoined? absIds fuel prog Ω₀ fd.body with
   | some S =>
     let K := makeFunBodyContinuations fd S
     match evalStmtAutoHLLC? absIds fuel prog prog_hllc Ω₀ fd.body K with

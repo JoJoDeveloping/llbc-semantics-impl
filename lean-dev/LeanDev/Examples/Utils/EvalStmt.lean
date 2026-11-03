@@ -972,21 +972,8 @@ theorem symEvalStmt_of_joinSingletonUnitBranches? {prog : Prog} {Ω : State} {s 
         exact ⟨Ω₀, by simp, hrel₀⟩
   · injection hj with hEq; subst hEq; exact heval
 
-private def combineBranches? (joinBranches : Bool) (S₀ S₁ : List (Outcome × State)) :
-    Option (List (Outcome × State)) :=
-  if joinBranches then joinSingletonUnitBranches? S₀ S₁ else some (S₀ ++ S₁)
-
-private theorem symEvalStmt_of_combineBranches? {joinBranches : Bool} {prog : Prog} {Ω : State}
-    {s : Stmt} {S₀ S₁ S : List (Outcome × State)}
-    (heval : SymEvalStmt prog Ω s (S₀ ++ S₁))
-    (hc : combineBranches? joinBranches S₀ S₁ = some S) :
-    SymEvalStmt prog Ω s S := by
-  cases joinBranches with
-  | false => injection hc with hEq; subst hEq; exact heval
-  | true => exact symEvalStmt_of_joinSingletonUnitBranches? heval hc
-
-/-- Core multi-path symbolic statement evaluator (optionally joining singleton `.unit` branches
-    via `joinAndCollapse?` when `joinBranches = true`). -/
+/-- Symbolic statement evaluator parameterized by `joinBranches` (`true` for borrow-checking via `evalStmtAuto?`,
+    `false` only for `TranslateHLLC`'s untrusted continuation-count lookahead `evalStmtUnjoined?`). -/
 def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId) :
     Nat → Prog → State → Stmt → Option (List (Outcome × State))
   | 0, _, _, _ => none
@@ -1048,7 +1035,8 @@ def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId) :
           | .sym σ .bool =>
             match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀,
                   evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ with
-            | some S₀, some S₁ => combineBranches? joinBranches S₀ S₁
+            | some S₀, some S₁ =>
+              if joinBranches then joinSingletonUnitBranches? S₀ S₁ else some (S₀ ++ S₁)
             | _, _ => none
           | _ => none
       | none =>
@@ -1070,7 +1058,8 @@ def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId) :
           if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ then
             match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀,
                   evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ with
-            | some S₀, some S₁ => combineBranches? joinBranches S₀ S₁
+            | some S₀, some S₁ =>
+              if joinBranches then joinSingletonUnitBranches? S₀ S₁ else some (S₀ ++ S₁)
             | _, _ => none
           else none
         | _ =>
@@ -1137,31 +1126,35 @@ def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId) :
         | none => none
       | none => none
 
-abbrev evalStmtAuto? := evalStmtAutoCore? Bool.false
-abbrev evalStmtJoinAuto? := evalStmtAutoCore? Bool.true
+/-- Multi-path symbolic statement evaluator with automatic reorganization and branch joining. -/
+abbrev evalStmtAuto? := evalStmtAutoCore? Bool.true
 
-theorem symEvalStmt_of_evalStmtAutoCore? {joinBranches : Bool} {fixedAbs : List AbsId} {fuel : Nat}
-    {prog : Prog} {Ω : State} {s : Stmt} {S : List (Outcome × State)}
-    (h : evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s = some S) :
+/-- Unjoined lookahead oracle used only by `TranslateHLLC` continuation synthesis
+    (since `SymEvalStmtHLLC` duplicates continuations across branches rather than emitting joinpoints). -/
+abbrev evalStmtUnjoined? := evalStmtAutoCore? Bool.false
+
+theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog : Prog} {Ω : State} {s : Stmt}
+    {S : List (Outcome × State)}
+    (h : evalStmtAuto? fixedAbs fuel prog Ω s = some S := by decide) :
     SymEvalStmt prog Ω s S := by
   induction fuel generalizing Ω s S with
-  | zero => simp [evalStmtAutoCore?] at h
+  | zero => simp [evalStmtAuto?, evalStmtAutoCore?] at h
   | succ fuel ih =>
     cases s with
     | skip =>
-      simp only [evalStmtAutoCore?, Option.some.injEq] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?, Option.some.injEq] at h
       subst h; exact .skip Ω
     | panic =>
-      simp only [evalStmtAutoCore?, Option.some.injEq] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?, Option.some.injEq] at h
       subst h; exact .panic Ω
     | brk i =>
-      simp only [evalStmtAutoCore?, Option.some.injEq] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?, Option.some.injEq] at h
       subst h; exact .brk Ω i
     | cont i =>
-      simp only [evalStmtAutoCore?, Option.some.injEq] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?, Option.some.injEq] at h
       subst h; exact .cont Ω i
     | ret =>
-      simp only [evalStmtAutoCore?] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
       split at h
       · rename_i step _
         split at h
@@ -1170,12 +1163,12 @@ theorem symEvalStmt_of_evalStmtAutoCore? {joinBranches : Bool} {fixedAbs : List 
         · injection h with hEq; subst hEq; exact .ret Ω
       · injection h with hEq; subst hEq; exact .ret Ω
     | seq s₀ s₁ =>
-      simp only [evalStmtAutoCore?] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
       split at h <;> try contradiction
       rename_i S₀ hs₀
       exact .seq (ih hs₀) (symEvalCont_of_evalContAuto? (fun _ _ _ h' => ih h') h)
     | assign p rv =>
-      simp only [evalStmtAutoCore?] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
       split at h
       · rename_i Ω' hstep
         injection h with hEq; subst hEq
@@ -1185,7 +1178,7 @@ theorem symEvalStmt_of_evalStmtAutoCore? {joinBranches : Bool} {fixedAbs : List 
         rename_i Ω₁ hreorg
         exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
     | output p =>
-      simp only [evalStmtAutoCore?] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
       split at h
       · rename_i Ω' hstep
         injection h with hEq; subst hEq
@@ -1195,7 +1188,7 @@ theorem symEvalStmt_of_evalStmtAutoCore? {joinBranches : Bool} {fixedAbs : List 
         rename_i Ω₁ hreorg
         exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
     | call dest fnName args =>
-      simp only [evalStmtAutoCore?] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
       split at h
       · rename_i Ω' hstep
         injection h with hEq; subst hEq
@@ -1205,7 +1198,7 @@ theorem symEvalStmt_of_evalStmtAutoCore? {joinBranches : Bool} {fixedAbs : List 
         rename_i Ω₁ hreorg
         exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
     | ite cond s₀ s₁ =>
-      simp only [evalStmtAutoCore?] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?, ↓reduceIte] at h
       split at h
       · rename_i v Ω' hcond
         split at h
@@ -1218,13 +1211,13 @@ theorem symEvalStmt_of_evalStmtAutoCore? {joinBranches : Bool} {fixedAbs : List 
           have hs₀' := ih hs₀
           have hs₁' := ih hs₁
           rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
-          exact symEvalStmt_of_combineBranches? (.ifSymbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁') h
+          exact symEvalStmt_of_joinSingletonUnitBranches? (.ifSymbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁') h
       · split at h <;> try contradiction
         split at h <;> try contradiction
         rename_i Ω₁ hreorg
         exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
     | matchSum p s₀ s₁ =>
-      simp only [evalStmtAutoCore?] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?, ↓reduceIte] at h
       split at h
       · rename_i v hrd
         split at h <;> try contradiction
@@ -1241,7 +1234,7 @@ theorem symEvalStmt_of_evalStmtAutoCore? {joinBranches : Bool} {fixedAbs : List 
           have hs₀' := ih hs₀
           have hs₁' := ih hs₁
           rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
-          exact symEvalStmt_of_combineBranches?
+          exact symEvalStmt_of_joinSingletonUnitBranches?
             (.matchSymbolic (readPlace_of_readPlace? hrd) hstrip
               (State.freshSym_of_hasSym_false hfresh.1)
               (State.freshSym_of_hasSym_false hfresh.2)
@@ -1255,7 +1248,7 @@ theorem symEvalStmt_of_evalStmtAutoCore? {joinBranches : Bool} {fixedAbs : List 
         rename_i Ω₁ hreorg
         exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
     | loop body =>
-      simp only [evalStmtAutoCore?] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
       split at h <;> try contradiction
       rename_i p ℓ_cur v₀ _
       split at h <;> try contradiction
@@ -1283,17 +1276,5 @@ theorem symEvalStmt_of_evalStmtAutoCore? {joinBranches : Bool} {fixedAbs : List 
           intro r Ω' hmem
           exact (List.mem_filter.mp hmem).1)
         (symEvalLoopCont_of_evalLoopContAuto? h)
-
-theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog : Prog} {Ω : State} {s : Stmt}
-    {S : List (Outcome × State)}
-    (h : evalStmtAuto? fixedAbs fuel prog Ω s = some S := by decide) :
-    SymEvalStmt prog Ω s S :=
-  symEvalStmt_of_evalStmtAutoCore? h
-
-theorem symEvalStmt_of_evalStmtJoinAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog : Prog} {Ω : State} {s : Stmt}
-    {S : List (Outcome × State)}
-    (h : evalStmtJoinAuto? fixedAbs fuel prog Ω s = some S := by decide) :
-    SymEvalStmt prog Ω s S :=
-  symEvalStmt_of_evalStmtAutoCore? h
 
 end LeanDev.LLBCSharp

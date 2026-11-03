@@ -72,14 +72,22 @@ All theorems in `LeanDev/HLLC/` (`StepEval.deterministic`, `type_safety`, `StepE
 
 Every symbolic entity in an `LLBC#` state $\Omega$ maps deterministically to an HLLC variable or expression:
 
-### 2.1 Canonical Variable Naming
+### 2.1 Canonical Variable Naming & Prefix Disambiguation
 
-| `LLBC#` Entity | HLLC Variable Name | Helper | Introduced / Updated By |
+`HLLC.Var` remains `String` (`abbrev Var := String`), with pairwise-disjoint string prefixes separating each semantic namespace and indexed temporaries preventing nested binder capture:
+
+| `LLBC#` / Compiler Entity | HLLC Variable Name (`String`) | Helper | Introduced / Updated By |
 | :--- | :--- | :--- | :--- |
-| Program variable `.var x` | `x` | ` x` | `InitSym`, `assign`, `callSymbolic`, `endMutBorrow` |
+| Program variable `.var x` | `s!"v_{x}"` | `progVar x` | `InitSym`, `assign`, `callSymbolic`, `endMutBorrow` |
 | Anonymous variable `.unnamed u` | `s!"_unnamed_{u}"` | `anonVar u` | `assign`, `callSymbolic`, `ReleaseAbsVals`, `StateRel` (`moveValue`, `freshMutLoan`) |
 | Symbolic value `.sym σ τ` | `s!"_sym_{σ}"` | `symVar σ` | `InitSym`, `expandInt`/`Bool`/`Pair`, `callSymbolic`, `ReleaseAbsVals`, `StateRel.toSymbolic` |
-| Region abstraction $A \in \Omega.\text{abs}$ | `s!"back_{A.absId}"` | `backVar A.absId` | `InitSym`, `callSymbolic` (`InstSig`), `StateRel` (`toAbs`, `mergeAbs`), `endMutBorrow` (into $A$) |
+| Region abstraction $A \in \Omega.\text{abs}$ | `s!"_back_{A.absId}"` | `backVar A.absId` | `InitSym`, `callSymbolic` (`InstSig`), `StateRel` (`toAbs`, `mergeAbs`), `endMutBorrow` (into $A$) |
+| Compiler-synthesized local binder | `s!"_tmp_{idx}"` | `tmpVar idx` | `letPair` / `letTuple`, `buildBackBindings`, `ToAbs` / `MergeAbs` lambda params, `loop` accumulator, `matchSum` |
+
+**Key Disjointness & Non-Capture Invariants**:
+1. **Cross-Namespace Disjointness**: Because `v_`, `_unnamed_`, `_sym_`, `_back_`, and `_tmp_` have pairwise-distinct two-character prefixes (`"v_"`, `"_u"`, `"_s"`, `"_b"`, `"_t"`), variables from different categories are unconditionally non-equal (`progVar x ≠ symVar σ`, `progVar x ≠ backVar a`, `symVar σ ≠ backVar a`, etc.) for all `x : String`.
+2. **Environment-Binder Disjointness**: The semantic environment `ρ : HLLC.Env` in `EnvState` **only** binds `progVar`, `anonVar`, `symVar`, and `backVar` — never `tmpVar`. Consequently, `Expr.substMany _ ρ` pushes cleanly past all synthesized `let`, `lam`, `loop`, and `matchSum` binders (`tmpVar idx`) without capture or shadowing.
+3. **Nested Temporary Hygiene**: Allocating local temporaries from a monotonically increasing index `idx : Nat` (`_tmp_0`, `_tmp_1`, ...) within each synthesized construct (`letTuple`, `buildBackBindings`, `ToAbs`/`MergeAbs` closures) reduces non-shadowing to `i ≠ j` (discharged by `omega`).
 
 ### 2.2 Value and Hole Translation
 - **Value Translation (`translateVal : Val → HLLC.Expr`)**:
@@ -90,7 +98,7 @@ Every symbolic entity in an `LLBC#` state $\Omega$ maps deterministically to an 
   - `.borrowMut ℓ v` / `.borrowShr ℓ` / `.loanShr ℓ v`: value-transparent; `.borrowMut ℓ v` and `.loanShr ℓ v` translate to `translateVal v` (for shared borrows `.borrowShr ℓ`, looked up at the unique `.loanShr ℓ v` in $\Omega$).
   - `.loanMut _ _` / `.bot _` / `.ignored _` $\mapsto$ `.unit` (placeholders; never read before being overwritten).
 - **Hole Reading & Updating (`holeToExpr Ω h`, `holeUpdateExpr Ω h rhs`)**:
-  - `.id (.var x)` reads/updates `x`; `.id (.unnamed u)` reads/updates `anonVar u`.
+  - `.id (.var x)` reads/updates `progVar x`; `.id (.unnamed u)` reads/updates `anonVar u`.
   - `.step h .borrowMut` and `.step h .loanShr` are transparent.
   - `.step h .fst` and `.step h .snd` project/rebuild pairs.
   - If looking up `h` in $\Omega$ yields `.borrowMut _ (.sym σ _)` or `.sym σ _`, `holeToExpr Ω h` can directly read `.var (symVar σ)`.
@@ -260,7 +268,7 @@ All invariants connecting `Σ.Ω` and `Σ.ρ` are properties of a **single** `Σ
 1. **Operational WF**: `Σ.Ω.WF`.
 2. **Program & Anonymous Variable Sync**:
    - For every `.var x` in `Σ.Ω.env` with value $v$ containing no `.loanMut` or `.bot`:
-     `Σ.ρ.lookup x = evalVal Σ.Ω Σ.ρ v`.
+     `Σ.ρ.lookup (progVar x) = evalVal Σ.Ω Σ.ρ v`.
    - For every `.unnamed u` in `Σ.Ω.env` with value $v$ containing no `.loanMut` or `.bot`:
      `Σ.ρ.lookup (anonVar u) = evalVal Σ.Ω Σ.ρ v`.
 3. **Symbolic Value Sync**:

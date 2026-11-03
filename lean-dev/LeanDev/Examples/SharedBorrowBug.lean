@@ -126,7 +126,7 @@ theorem freezeDecl_borrowChecks :
 
 theorem dupSharedBorrowDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic dupSharedBorrowDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksOnePlainParamJoin
+  LLBCSharp.borrowChecks_of_checkBorrowChecksOnePlainParam
 
 theorem mainDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
