@@ -862,6 +862,7 @@ inductive StateRelStep where
   | moveVarToAnon (x : Var) (τ : Ty) (u : Unnamed)
   | anonMutBorToAbs (u : Unnamed) (absId : AbsId) (regions : List RegionVar := [])
   | anonMutBorMutLoanToAbs (u : Unnamed) (absId : AbsId) (regions : List RegionVar := [])
+  | anonMutBorShrLoanToAbs (u : Unnamed) (absId : AbsId) (regions : List RegionVar := [])
   | anonShrBorToAbs (u : Unnamed) (absId : AbsId) (regions : List RegionVar := [])
   | reborrowMutBorAbs (h : Hole) (ℓ_new : Loan) (absId : AbsId) (regions : List RegionVar := [])
   | reborrowMutLoanAbs (h : Hole) (ℓ_new : Loan) (absId : AbsId) (regions : List RegionVar := [])
@@ -910,6 +911,14 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       if !Ω.hasAbsId absId then
         some ((Ω.erase (.unnamed u)).pushAbsList
           [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }])
+      else none
+    | _ => none
+  | .anonMutBorShrLoanToAbs u absId regions =>
+    match Ω (.unnamed u) with
+    | some (.borrowMut ℓ₀ (.loanShr ℓ₁ v)) =>
+      if v.hasNoBorrowsOrBot && !Ω.hasAbsId absId then
+        some ((Ω.erase (.unnamed u)).pushAbsList
+          [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanShr ℓ₁ v] }])
       else none
     | _ => none
   | .anonShrBorToAbs u absId regions =>
@@ -1112,6 +1121,20 @@ theorem stateRel_of_runStateRelStep? {Ω Ω' : State} {step : StateRelStep}
     have htoAbs : ToAbs (.borrowMut ℓ₀ (.loanMut ℓ₁ τ))
         [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }] :=
       .mutBorrow absId regions rfl (.mutLoan (absId + 1) [] ℓ₁ τ) (by simp) rfl
+    exact .toAbs hlook htoAbs htoAbs.nodup_absId
+      (by intro A hA; simp at hA; subst hA; exact State.freshAbsId_of_hasAbsId_false hfreshAbs)
+  | anonMutBorShrLoanToAbs u absId regions =>
+    simp only [runStateRelStep?] at h
+    split at h <;> try contradiction
+    rename_i ℓ₀ ℓ₁ v hlook
+    split at h <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
+    rcases hcond with ⟨hnoBorBot, hfreshAbs⟩
+    injection h with hEq; subst hEq
+    have htoAbs : ToAbs (.borrowMut ℓ₀ (.loanShr ℓ₁ v))
+        [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanShr ℓ₁ v] }] :=
+      .mutBorrow (v := .loanShr ℓ₁ v) absId regions hnoBorBot (.sharedLoan (absId + 1) [] ℓ₁ v) (by simp) v.sizeof_ty.symm rfl
     exact .toAbs hlook htoAbs htoAbs.nodup_absId
       (by intro A hA; simp at hA; subst hA; exact State.freshAbsId_of_hasAbsId_false hfreshAbs)
   | anonShrBorToAbs u absId regions =>

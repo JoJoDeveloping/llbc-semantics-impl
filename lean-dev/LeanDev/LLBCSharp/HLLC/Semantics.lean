@@ -165,6 +165,11 @@ def applyReorgEndMut (_ : State) (h_loan h_borrow : Hole) (k : HLLC.Expr) : HLLC
       | none => k
     | none => k
 
+def applyReorgEndShrLoan (_ : State) (h : Hole) (k : HLLC.Expr) : HLLC.Expr :=
+  match h.root with
+  | .abs absId _ => .letIn s!"_back_arg_{absId}" (.val .unit) k
+  | _ => k
+
 def applyReorgEndAbs (Ω : State) (A : RegionAbs) (k : HLLC.Expr) : HLLC.Expr :=
   let loanVars := A.vals.filterMap (fun v =>
     match v with
@@ -213,7 +218,7 @@ inductive ReorgHLLC : State → State → HLLC.Expr → HLLC.Expr → Prop where
       (hupd : Ω.update h v = some Ω')
       (hfres_abs : h.insideAbs = Bool.true → Ω'.FreshLoan ℓ := by intro h; cases h)
       (huniq : h.UniqueAbsIn Ω := by first | trivial | decide) :
-      ReorgHLLC Ω Ω' k k
+      ReorgHLLC Ω Ω' k (applyReorgEndShrLoan Ω h k)
 
   | activateReserved {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val} {k : HLLC.Expr}
       (hloan : Ω.lookup h_loan = some (.loanShr ℓ v))
@@ -277,7 +282,7 @@ theorem Reorg.exists_hllc {Ω₀ Ω₁ : State} (h : Reorg .llbcSharp Ω₀ Ω�
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
     exact ⟨k, .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd⟩
   | endSharedLoan hlook hnoBor hupd hfres_abs huniq =>
-    exact ⟨k, .endSharedLoan hlook hnoBor hupd hfres_abs huniq⟩
+    exact ⟨_, .endSharedLoan hlook hnoBor hupd hfres_abs huniq⟩
   | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
     exact ⟨k, .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize⟩
   | expandPair hm hlook hfresh₀ hfresh₁ hne hupd huniq =>
@@ -540,6 +545,11 @@ def makeFunBodyContinuations (fd : FunDecl) (S : List (Outcome × State)) : List
     S.map (fun (r, _) =>
       match r with
       | .ret => HLLC.Expr.pair (HLLC.Expr.val HLLC.Val.unit) (.lam "_" (.var x))
+      | _ => HLLC.Expr.panic)
+  | [0], [(x, .refMut 0 _)], .ref 0 _ =>
+    S.map (fun (r, _) =>
+      match r with
+      | .ret => HLLC.Expr.pair (.var fd.retVar) (.lam "_" (.var x))
       | _ => HLLC.Expr.panic)
   | [0, 1], [(_, .pair (.refMut 0 .int) (.refMut 1 .int))], .pair (.refMut 1 .int) (.refMut 0 .int) =>
     S.map (fun (r, _) =>

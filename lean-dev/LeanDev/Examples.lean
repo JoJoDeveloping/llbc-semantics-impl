@@ -19,6 +19,7 @@ import LeanDev.Examples.NestedLoop
 import LeanDev.Examples.GetFst
 import LeanDev.Examples.IdShr
 import LeanDev.Examples.SharedReborrowSplit
+import LeanDev.Examples.SharedBorrowBug
 
 namespace LeanDev.LLBC
 
@@ -41,6 +42,7 @@ def example_loop_reborrow : IO Unit := LoopReborrow.example_loop_reborrow
 def example_nested_loop : IO Unit := NestedLoop.example_nested_loop
 def example_get_fst : IO Unit := GetFst.example_get_fst
 def example_id_shr : IO Unit := IdShr.example_id_shr
+def example_shared_borrow_bug : IO Unit := SharedBorrowBug.example_shared_borrow_bug
 
 def runAllExamples : IO Unit := do
   example1
@@ -62,10 +64,11 @@ def runAllExamples : IO Unit := do
   example_nested_loop
   example_get_fst
   example_id_shr
+  example_shared_borrow_bug
 
 #eval runAllExamples
 
-/-- Combined adequacy theorem across all 19 example programs. -/
+/-- Combined adequacy theorem across all 20 example programs. -/
 theorem all_examples_adequate :
     ProgAdequate Example1.prog ∧
     ProgAdequate ExampleNestedBor1.prog ∧
@@ -85,7 +88,8 @@ theorem all_examples_adequate :
     ProgAdequate LoopReborrow.prog ∧
     ProgAdequate NestedLoop.prog ∧
     ProgAdequate GetFst.prog ∧
-    ProgAdequate IdShr.prog :=
+    ProgAdequate IdShr.prog ∧
+    ProgAdequate SharedBorrowBug.prog :=
   ⟨Example1.prog_adequacy,
    ExampleNestedBor1.prog_adequacy,
    ExampleNestedBor2.prog_adequacy,
@@ -104,11 +108,12 @@ theorem all_examples_adequate :
    LoopReborrow.prog_adequacy,
    NestedLoop.prog_adequacy,
    GetFst.prog_adequacy,
-   IdShr.prog_adequacy⟩
+   IdShr.prog_adequacy,
+   SharedBorrowBug.prog_adequacy⟩
 
 #print axioms all_examples_adequate
 
-/-- Combined HLLC soundness theorem across all 19 example programs:
+/-- Combined HLLC soundness theorem across all 20 example programs:
 for every function in every example, there exists a translated HLLC function that satisfies `BorrowChecksHLLC`. -/
 theorem all_examples_borrowChecksHLLC :
     (∀ fd ∈ LLBCSharp.toSymbolic Example1.prog, ∃ fd_hllc ∈ Example1.prog_hllc,
@@ -148,7 +153,9 @@ theorem all_examples_borrowChecksHLLC :
     (∀ fd ∈ LLBCSharp.toSymbolic GetFst.prog, ∃ fd_hllc ∈ GetFst.prog_hllc,
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic GetFst.prog) GetFst.prog_hllc fd fd_hllc) ∧
     (∀ fd ∈ LLBCSharp.toSymbolic IdShr.prog, ∃ fd_hllc ∈ IdShr.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic IdShr.prog) IdShr.prog_hllc fd fd_hllc) :=
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic IdShr.prog) IdShr.prog_hllc fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowBug.prog, ∃ fd_hllc ∈ SharedBorrowBug.prog_hllc,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowBug.prog) SharedBorrowBug.prog_hllc fd fd_hllc) :=
   ⟨Example1.prog_borrowChecksHLLC,
    ExampleNestedBor1.prog_borrowChecksHLLC,
    ExampleNestedBor2.prog_borrowChecksHLLC,
@@ -167,7 +174,8 @@ theorem all_examples_borrowChecksHLLC :
    LoopReborrow.prog_borrowChecksHLLC,
    NestedLoop.prog_borrowChecksHLLC,
    GetFst.prog_borrowChecksHLLC,
-   IdShr.prog_borrowChecksHLLC⟩
+   IdShr.prog_borrowChecksHLLC,
+   SharedBorrowBug.prog_borrowChecksHLLC⟩
 
 #print axioms all_examples_borrowChecksHLLC
 

@@ -39,7 +39,7 @@ theorem reorgHLLC_of_reorgEndShrBorHole? {Ω Ω' : State} {h h_loan : Hole} {k :
 
 theorem reorgHLLC_of_reorgEndShrLoanHole? {Ω Ω' : State} {h_loan : Hole} {k : HLLC.Expr}
     (hr : reorgEndShrLoanHole? Ω h_loan = some Ω' := by decide) :
-    ReorgHLLC Ω Ω' k k := by
+    ReorgHLLC Ω Ω' k (applyReorgEndShrLoan Ω h_loan k) := by
   simp only [reorgEndShrLoanHole?] at hr
   split at hr <;> try contradiction
   rename_i ℓ v hloan
@@ -86,6 +86,10 @@ def applyReorgStepHLLC (Ω : State) (step : ReorgStep) (k : HLLC.Expr) : HLLC.Ex
     match Ω.findMutLoanHole? ℓ, Ω.findMutBorrowHole? ℓ with
     | some h_loan, some h_bor => applyReorgEndMut Ω h_loan h_bor k
     | _, _ => k
+  | .endShrLoan ℓ =>
+    match Ω.findSharedLoanHole? ℓ with
+    | some h_loan => applyReorgEndShrLoan Ω h_loan k
+    | none => k
   | .endAbs absId =>
     match Ω.findAbs? absId with
     | some A => applyReorgEndAbs Ω A k
@@ -111,6 +115,8 @@ theorem reorgHLLC_of_runReorgStep? {Ω Ω' : State} {step : ReorgStep} {k : HLLC
   | endShrLoan ℓ =>
     simp only [runReorgStep?, applyReorgStepHLLC] at h ⊢
     split at h <;> try contradiction
+    rename_i h_loan h_loan_eq
+    rw [h_loan_eq]
     exact reorgHLLC_of_reorgEndShrLoanHole? h
   | endAbs absId =>
     simp only [runReorgStep?, reorgEndAbs?, applyReorgStepHLLC] at h ⊢
@@ -1291,6 +1297,101 @@ theorem borrowChecksHLLC_of_translateFunDeclOneRefMutUnit? {prog : Prog} {prog_h
 
 
 
+/-- Synthesize the translated HLLC function declaration for `fn f<'0>(x: &'0 mut τ) -> &'0 τ_ret` (e.g. `freeze`). -/
+def synthesizeFunDeclOneRefMutShrHLLC? (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl) (fuel : Nat := 200) :
+    Option (HLLC.FunDecl × List (Outcome × State) × List HLLC.Expr) :=
+  match fd.regions, fd.params, fd.retTy with
+  | [0], [(x, .refMut 0 τ)], .ref 0 τ_ret =>
+    if !τ.hasBorrows &&
+       decide ((fd.retVar :: ((fd.params.map Prod.fst) ++ (fd.locals.map Prod.fst))).Nodup) then
+      let Ω₀ := fd.initStateOneRefMut τ
+      match translateFunDeclBody? prog prog_hllc fd [0] Ω₀ fuel with
+      | some (S, K, e) =>
+        if S.all (checkBranchOneRefMutShr fd x τ τ_ret Ω₀) then
+          some ({ name := fd.name, params := [(x, translateTy τ)],
+                  retTy := .pair (translateTy τ_ret) (.fn .unit (translateTy τ)), body := e }, S, K)
+        else none
+      | none => none
+    else none
+  | _, _, _ => none
+
+theorem borrowChecksHLLC_of_synthesizeFunDeclOneRefMutShrHLLC? {prog : Prog} {prog_hllc : HLLC.Prog}
+    {fd : FunDecl} {fd_hllc : HLLC.FunDecl} {S : List (Outcome × State)} {K : List HLLC.Expr} {fuel : Nat}
+    (h : synthesizeFunDeclOneRefMutShrHLLC? prog prog_hllc fd fuel = some (fd_hllc, S, K)) :
+    BorrowChecksHLLC prog prog_hllc fd fd_hllc := by
+  simp only [synthesizeFunDeclOneRefMutShrHLLC?] at h
+  split at h <;> try contradiction
+  rename_i x τ τ_ret hregs hparams hret
+  split at h <;> try contradiction
+  rename_i hcond
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
+  rcases hcond with ⟨hnoBor, hnodupVars⟩
+  generalize htrans : translateFunDeclBody? prog prog_hllc fd [0] (fd.initStateOneRefMut τ) fuel = res at h
+  cases res with
+  | none => contradiction
+  | some r_trans =>
+    rcases r_trans with ⟨S', K', e'⟩
+    dsimp only at h
+    split at h <;> try contradiction
+    rename_i hbranches
+    simp only [List.all_eq_true] at hbranches
+    injection h with hEq
+    injection hEq with hfd_res h_rest
+    injection h_rest with hS_res hK_res
+    subst hfd_res; subst hS_res; subst hK_res
+    refine ⟨[0], extOneRefMut τ, [.borrowMut 1 (.sym 0 τ)], fd.initStateOneRefMut τ, S', K', e',
+      InitSym.of_one_refMut hregs hparams hnoBor hnodupVars,
+      symEvalStmtHLLC_of_translateFunDeclBody? htrans,
+      continuations_of_translateFunDeclBody? htrans, rfl, rfl, ?_⟩
+    intro res hres
+    have hbr := hbranches res hres
+    rcases res with ⟨r, Ω'⟩
+    cases r with
+    | unit | brk _ | cont _ => simp [checkBranchOneRefMutShr] at hbr
+    | panic => exact Or.inl ⟨Ω', rfl⟩
+    | ret =>
+      simp only [checkBranchOneRefMutShr, Bool.and_eq_true, Bool.not_eq_true'] at hbr
+      rcases hbr with ⟨⟨⟨⟨⟨hnoBorRet, hfreshSym₀⟩, hfreshSym'⟩, hfreshLoan₀⟩, hfreshLoan'⟩, hrel⟩
+      let σ_ret := max (fd.initStateOneRefMut τ).nextSym Ω'.nextSym
+      let ℓ_ret := max (fd.initStateOneRefMut τ).nextLoan Ω'.nextLoan
+      let Ω₁ := fd.finalSymState (.borrowShr ℓ_ret) (absFinalOneRefMutShr τ τ_ret σ_ret ℓ_ret)
+      refine Or.inr ⟨Ω', Ω₁, rfl, ?_, stateRel_of_checkStateRelToTarget hrel⟩
+      have hret₀ : ProjOutput (fd.initStateOneRefMut τ) fd.retTy (.borrowShr ℓ_ret)
+          (fun ρ => if ρ == 0 then [.loanShr ℓ_ret (.sym σ_ret τ_ret)] else []) := by
+        rw [hret]
+        exact .shared hnoBorRet (State.freshSym_of_hasSym_false hfreshSym₀)
+          (State.freshLoan_of_hasLoan_false hfreshLoan₀)
+      have hret' : ProjOutput Ω' fd.retTy (.borrowShr ℓ_ret)
+          (fun ρ => if ρ == 0 then [.loanShr ℓ_ret (.sym σ_ret τ_ret)] else []) := by
+        rw [hret]
+        exact .shared hnoBorRet (State.freshSym_of_hasSym_false hfreshSym')
+          (State.freshLoan_of_hasLoan_false hfreshLoan')
+      exact .mk hret₀ hret' (by simp [hregs, absFinalOneRefMutShr])
+
+/-- Synthesize the translated HLLC function declaration for `fn f<'0>(x: &'0 mut τ) -> &'0 τ_ret`. -/
+def translateFunDeclOneRefMutShr? (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl) (fuel : Nat := 200) :
+    Option HLLC.FunDecl :=
+  match synthesizeFunDeclOneRefMutShrHLLC? prog prog_hllc fd fuel with
+  | some (fd_hllc, _, _) => some fd_hllc
+  | none => none
+
+theorem borrowChecksHLLC_of_translateFunDeclOneRefMutShr? {prog : Prog} {prog_hllc : HLLC.Prog}
+    {fd : FunDecl} {fd_hllc : HLLC.FunDecl} (fuel : Nat := 200)
+    (h : translateFunDeclOneRefMutShr? prog prog_hllc fd fuel = some fd_hllc := by rfl) :
+    BorrowChecksHLLC prog prog_hllc fd fd_hllc := by
+  simp only [translateFunDeclOneRefMutShr?] at h
+  generalize hsynth : synthesizeFunDeclOneRefMutShrHLLC? prog prog_hllc fd fuel = res at h
+  cases res with
+  | none => contradiction
+  | some r_synth =>
+    rcases r_synth with ⟨fd_hllc', S, K⟩
+    dsimp only at h
+    injection h with h_fd
+    subst h_fd
+    exact borrowChecksHLLC_of_synthesizeFunDeclOneRefMutShrHLLC? hsynth
+
+
+
 /-- Synthesize the translated HLLC function declaration for `choose<'0>(b: bool, x: &'0 mut int, y: &'0 mut int) -> &'0 mut int`. -/
 def synthesizeFunDeclChooseHLLC? (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl) (fuel : Nat := 200) :
     Option (HLLC.FunDecl × List (Outcome × State) × List HLLC.Expr) :=
@@ -1631,6 +1732,9 @@ def translateFunDecl? (prog : Prog) (prog_hllc : HLLC.Prog := []) (fd : FunDecl)
   match translateFunDeclOneRefMutUnit? prog prog_hllc fd fuel with
   | some fd_hllc => some fd_hllc
   | none =>
+  match translateFunDeclOneRefMutShr? prog prog_hllc fd fuel with
+  | some fd_hllc => some fd_hllc
+  | none =>
   match translateFunDeclOneRefShr? prog prog_hllc fd fuel with
   | some fd_hllc => some fd_hllc
   | none =>
@@ -1666,6 +1770,13 @@ theorem borrowChecksHLLC_of_translateFunDecl? {prog : Prog} {prog_hllc : HLLC.Pr
         injection h with hEq; subst hEq
         exact borrowChecksHLLC_of_translateFunDeclOneRefMutUnit? fuel h₃
       | none =>
+        dsimp only at h
+        generalize h₃' : translateFunDeclOneRefMutShr? prog prog_hllc fd fuel = r₃' at h
+        cases r₃' with
+        | some fd' =>
+          injection h with hEq; subst hEq
+          exact borrowChecksHLLC_of_translateFunDeclOneRefMutShr? fuel h₃'
+        | none =>
         dsimp only at h
         generalize h₄ : translateFunDeclOneRefShr? prog prog_hllc fd fuel = r₄ at h
         cases r₄ with

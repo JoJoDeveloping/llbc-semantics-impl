@@ -12,6 +12,7 @@ import LeanDev.Examples.Utils.FormatPL
 import LeanDev.Examples.Utils.FormatHLLC
 import LeanDev.Examples.Utils.Ergonomics
 import LeanDev.Examples.Utils.ReorgAndStateRel
+import LeanDev.Examples.Utils.JoinCollapse
 import LeanDev.Examples.Utils.EvalStmt
 import LeanDev.Examples.Utils.BorrowCheck
 import LeanDev.Examples.Utils.TranslateHLLC

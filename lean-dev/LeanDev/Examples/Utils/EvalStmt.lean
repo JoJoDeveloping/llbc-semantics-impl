@@ -1,4 +1,4 @@
-import LeanDev.Examples.Utils.ReorgAndStateRel
+import LeanDev.Examples.Utils.JoinCollapse
 
 namespace LeanDev.LLBCSharp
 
@@ -583,6 +583,14 @@ def Val.firstLoan? : Val → Option Loan
   | .pair v₀ v₁ => v₀.firstLoan?.orElse (fun _ => v₁.firstLoan?)
   | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => none
 
+/-- Find the first loan (`loan^m` or `loan^s`) occurring in `v` that is not in `skip`. -/
+def Val.firstLoanExcept? (skip : List Loan) : Val → Option Loan
+  | .loanMut ℓ _ => if skip.contains ℓ then none else some ℓ
+  | .loanShr ℓ v => if skip.contains ℓ then v.firstLoanExcept? skip else some ℓ
+  | .left v _ | .right v _ | .borrowMut _ v => v.firstLoanExcept? skip
+  | .pair v₀ v₁ => (v₀.firstLoanExcept? skip).orElse (fun _ => v₁.firstLoanExcept? skip)
+  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => none
+
 /-- If `h` is nested inside a mutable borrow (`h.insideBorrowedValue == true`),
     return the loan ID of the outermost enclosing `borrow^m` along `h`. -/
 def enclosingMutBorrowLoan? (Ω : State) : Hole → Option Loan
@@ -780,12 +788,13 @@ def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) : Stmt → Option Reo
     | none =>
       ((args.findSome? (findExpandPairHoleForOp? Ω)).orElse (fun _ => findExpandPairHoleForPlace? Ω .mut dest)).map .expandPair
   | .ret =>
-    match (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.firstLoan?) with
+    let retLoans := match Ω (.var "ret") with | some v_ret => v_ret.allLoans | none => []
+    match (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.firstLoanExcept? retLoans) with
     | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
     | none =>
       match Ω.abs.find? (fun A => !fixedAbs.contains A.absId) with
       | some A =>
-        match A.vals.findSome? Val.firstLoan? with
+        match A.vals.findSome? (Val.firstLoanExcept? retLoans) with
         | some ℓ' => stepToEndLoan? fixedAbs Ω 10 ℓ'
         | none => some (.endAbs A.absId)
       | none => none
@@ -1222,6 +1231,263 @@ theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog 
           exact (List.mem_filter.mp hmem).1)
         (symEvalLoopCont_of_evalLoopContAuto? h)
 
+/-! ## Join-Enabled Multi-Statement Evaluator (`evalStmtJoinAuto?`) -/
 
+/-- Join two singleton `.unit` branch outcomes `[(.unit, Ω₀)]` and `[(.unit, Ω₁)]`
+    via `joinAndCollapse?` (Theorem 5.1), failing (`none`) if join or collapse fails. -/
+def joinSingletonUnitBranches? (S₀ S₁ : List (Outcome × State)) : Option (List (Outcome × State)) :=
+  match S₀, S₁ with
+  | [(.unit, Ω₀)], [(.unit, Ω₁)] =>
+    match joinAndCollapse? Ω₀ Ω₁ with
+    | some Ω_joined => some [(.unit, Ω_joined)]
+    | none => none
+  | _, _ => some (S₀ ++ S₁)
+
+theorem symEvalStmt_of_joinSingletonUnitBranches? {prog : Prog} {Ω : State} {s : Stmt}
+    {S₀ S₁ S : List (Outcome × State)}
+    (heval : SymEvalStmt prog Ω s (S₀ ++ S₁))
+    (hj : joinSingletonUnitBranches? S₀ S₁ = some S) :
+    SymEvalStmt prog Ω s S := by
+  unfold joinSingletonUnitBranches? at hj
+  split at hj
+  · rename_i Ω₀ Ω₁
+    cases hjc : joinAndCollapse? Ω₀ Ω₁ with
+    | none => rw [hjc] at hj; contradiction
+    | some Ω_joined =>
+      rw [hjc] at hj
+      injection hj with hEq; subst hEq
+      have ⟨hrel₀, hrel₁⟩ := stateRel_of_joinAndCollapse? hjc
+      refine .join heval ?_ ?_
+      · intro r Ω_b hmem
+        simp only [List.singleton_append, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hmem
+        rcases hmem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        · exact ⟨Ω_joined, by simp, hrel₀⟩
+        · exact ⟨Ω_joined, by simp, hrel₁⟩
+      · intro r Ω_t hmem
+        simp only [List.mem_singleton, Prod.mk.injEq] at hmem
+        rcases hmem with ⟨rfl, rfl⟩
+        exact ⟨Ω₀, by simp, hrel₀⟩
+  · injection hj with hEq; subst hEq; exact heval
+
+/-- Multi-path symbolic statement evaluator that joins & collapses singleton `.unit` branches
+    at symbolic `if` statements via `joinAndCollapse?` (`JoinState` + `CollapseStar` + `SymEvalStmt.join`). -/
+def evalStmtJoinAuto? (fixedAbs : List AbsId) : Nat → Prog → State → Stmt → Option (List (Outcome × State))
+  | 0, _, _, _ => none
+  | fuel + 1, prog, Ω, s =>
+    match s with
+    | .skip => some [(.unit, Ω)]
+    | .panic => some [(.panic, Ω)]
+    | .brk i => some [(.brk i, Ω)]
+    | .cont i => some [(.cont i, Ω)]
+    | .ret =>
+      match pickReorgForStmt? fixedAbs Ω .ret with
+      | some step =>
+        match runReorgStep? Ω step with
+        | some Ω₁ => evalStmtJoinAuto? fixedAbs fuel prog Ω₁ .ret
+        | none => some [(.ret, Ω)]
+      | none => some [(.ret, Ω)]
+    | .seq s₀ s₁ =>
+      match evalStmtJoinAuto? fixedAbs fuel prog Ω s₀ with
+      | some S₀ => evalContAuto? (evalStmtJoinAuto? fixedAbs fuel prog) S₀ s₁
+      | none => none
+    | .assign p rv =>
+      match stepAssign? Ω p rv with
+      | some Ω' => some [(.unit, Ω')]
+      | none =>
+        match pickReorgForStmt? fixedAbs Ω (.assign p rv) with
+        | some step =>
+          match runReorgStep? Ω step with
+          | some Ω₁ => evalStmtJoinAuto? fixedAbs fuel prog Ω₁ (.assign p rv)
+          | none => none
+        | none => none
+    | .output p =>
+      match stepOutput? Ω p with
+      | some Ω' => some [(.unit, Ω')]
+      | none =>
+        match pickReorgForStmt? fixedAbs Ω (.output p) with
+        | some step =>
+          match runReorgStep? Ω step with
+          | some Ω₁ => evalStmtJoinAuto? fixedAbs fuel prog Ω₁ (.output p)
+          | none => none
+        | none => none
+    | .call dest fnName args =>
+      match stepCall? prog Ω dest fnName args with
+      | some Ω' => some [(.unit, Ω')]
+      | none =>
+        match pickReorgForStmt? fixedAbs Ω (.call dest fnName args) with
+        | some step =>
+          match runReorgStep? Ω step with
+          | some Ω₁ => evalStmtJoinAuto? fixedAbs fuel prog Ω₁ (.call dest fnName args)
+          | none => none
+        | none => none
+    | .ite cond s₀ s₁ =>
+      match evalOp? Ω Ω.nextSym cond with
+      | some (v, Ω') =>
+        match v with
+        | .lit (.bool Bool.true) => evalStmtJoinAuto? fixedAbs fuel prog Ω' s₀
+        | .lit (.bool Bool.false) => evalStmtJoinAuto? fixedAbs fuel prog Ω' s₁
+        | _ =>
+          match v.stripLoans with
+          | .sym σ .bool =>
+            match evalStmtJoinAuto? fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀,
+                  evalStmtJoinAuto? fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ with
+            | some S₀, some S₁ => joinSingletonUnitBranches? S₀ S₁
+            | _, _ => none
+          | _ => none
+      | none =>
+        match pickReorgForStmt? fixedAbs Ω (.ite cond s₀ s₁) with
+        | some step =>
+          match runReorgStep? Ω step with
+          | some Ω₁ => evalStmtJoinAuto? fixedAbs fuel prog Ω₁ (.ite cond s₀ s₁)
+          | none => none
+        | none => none
+    | .matchSum p s₀ s₁ =>
+      match readPlace? Ω .imm p with
+      | some v =>
+        match v.stripLoans with
+        | .left _ _ => evalStmtJoinAuto? fixedAbs fuel prog Ω s₀
+        | .right _ _ => evalStmtJoinAuto? fixedAbs fuel prog Ω s₁
+        | .sym σ (.sum τ₀ τ₁) =>
+          let σ₀ := Ω.nextSym
+          let σ₁ := Ω.nextSym + 1
+          if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ then
+            match evalStmtJoinAuto? fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀,
+                  evalStmtJoinAuto? fixedAbs fuel prog (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ with
+            | some S₀, some S₁ => joinSingletonUnitBranches? S₀ S₁
+            | _, _ => none
+          else none
+        | _ =>
+          match pickReorgForStmt? fixedAbs Ω (.matchSum p s₀ s₁) with
+          | some step =>
+            match runReorgStep? Ω step with
+            | some Ω₁ => evalStmtJoinAuto? fixedAbs fuel prog Ω₁ (.matchSum p s₀ s₁)
+            | none => none
+          | none => none
+      | none =>
+        match pickReorgForStmt? fixedAbs Ω (.matchSum p s₀ s₁) with
+        | some step =>
+          match runReorgStep? Ω step with
+          | some Ω₁ => evalStmtJoinAuto? fixedAbs fuel prog Ω₁ (.matchSum p s₀ s₁)
+          | none => none
+        | none => none
+    | .loop body => evalStmtAuto? fixedAbs (fuel + 1) prog Ω (.loop body)
+
+theorem symEvalStmt_of_evalStmtJoinAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog : Prog} {Ω : State} {s : Stmt}
+    {S : List (Outcome × State)}
+    (h : evalStmtJoinAuto? fixedAbs fuel prog Ω s = some S := by decide) :
+    SymEvalStmt prog Ω s S := by
+  induction fuel generalizing Ω s S with
+  | zero => simp [evalStmtJoinAuto?] at h
+  | succ fuel ih =>
+    cases s with
+    | skip =>
+      simp only [evalStmtJoinAuto?, Option.some.injEq] at h
+      subst h; exact .skip Ω
+    | panic =>
+      simp only [evalStmtJoinAuto?, Option.some.injEq] at h
+      subst h; exact .panic Ω
+    | brk i =>
+      simp only [evalStmtJoinAuto?, Option.some.injEq] at h
+      subst h; exact .brk Ω i
+    | cont i =>
+      simp only [evalStmtJoinAuto?, Option.some.injEq] at h
+      subst h; exact .cont Ω i
+    | ret =>
+      simp only [evalStmtJoinAuto?] at h
+      split at h
+      · rename_i step _
+        split at h
+        · rename_i Ω₁ hstep
+          exact .reorg (reorg_of_runReorgStep? hstep) (ih h)
+        · injection h with hEq; subst hEq; exact .ret Ω
+      · injection h with hEq; subst hEq; exact .ret Ω
+    | seq s₀ s₁ =>
+      simp only [evalStmtJoinAuto?] at h
+      split at h <;> try contradiction
+      rename_i S₀ hs₀
+      exact .seq (ih hs₀) (symEvalCont_of_evalContAuto? (fun _ _ _ h' => ih h') h)
+    | assign p rv =>
+      simp only [evalStmtJoinAuto?] at h
+      split at h
+      · rename_i Ω' hstep
+        injection h with hEq; subst hEq
+        exact symEvalStmt_assign_of_stepAssign? hstep
+      · split at h <;> try contradiction
+        split at h <;> try contradiction
+        rename_i Ω₁ hreorg
+        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
+    | output p =>
+      simp only [evalStmtJoinAuto?] at h
+      split at h
+      · rename_i Ω' hstep
+        injection h with hEq; subst hEq
+        exact symEvalStmt_output_of_stepOutput? hstep
+      · split at h <;> try contradiction
+        split at h <;> try contradiction
+        rename_i Ω₁ hreorg
+        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
+    | call dest fnName args =>
+      simp only [evalStmtJoinAuto?] at h
+      split at h
+      · rename_i Ω' hstep
+        injection h with hEq; subst hEq
+        exact symEvalStmt_call_of_stepCall? hstep
+      · split at h <;> try contradiction
+        split at h <;> try contradiction
+        rename_i Ω₁ hreorg
+        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
+    | ite cond s₀ s₁ =>
+      simp only [evalStmtJoinAuto?] at h
+      split at h
+      · rename_i v Ω' hcond
+        split at h
+        · exact .ifTrue (evalOp_of_evalOp? hcond) (ih h)
+        · exact .ifFalse (evalOp_of_evalOp? hcond) (ih h)
+        · split at h <;> try contradiction
+          rename_i σ hstrip
+          split at h <;> try contradiction
+          rename_i S₀ S₁ hs₀ hs₁
+          have hs₀' := ih hs₀
+          have hs₁' := ih hs₁
+          rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
+          exact symEvalStmt_of_joinSingletonUnitBranches? (.ifSymbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁') h
+      · split at h <;> try contradiction
+        split at h <;> try contradiction
+        rename_i Ω₁ hreorg
+        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
+    | matchSum p s₀ s₁ =>
+      simp only [evalStmtJoinAuto?] at h
+      split at h
+      · rename_i v hrd
+        split at h <;> try contradiction
+        · rename_i v' τ₁ hstrip
+          exact .matchSum (readPlace_of_readPlace? hrd) (Or.inl ⟨v', τ₁, hstrip, rfl⟩) (ih h)
+        · rename_i v' τ₀ hstrip
+          exact .matchSum (readPlace_of_readPlace? hrd) (Or.inr ⟨v', τ₀, hstrip, rfl⟩) (ih h)
+        · rename_i σ τ₀ τ₁ hstrip
+          split at h <;> try contradiction
+          rename_i hfresh
+          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfresh
+          split at h <;> try contradiction
+          rename_i S₀ S₁ hs₀ hs₁
+          have hs₀' := ih hs₀
+          have hs₁' := ih hs₁
+          rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
+          exact symEvalStmt_of_joinSingletonUnitBranches?
+            (.matchSymbolic (readPlace_of_readPlace? hrd) hstrip
+              (State.freshSym_of_hasSym_false hfresh.1)
+              (State.freshSym_of_hasSym_false hfresh.2)
+              hs₀' hs₁') h
+        · split at h <;> try contradiction
+          split at h <;> try contradiction
+          rename_i Ω₁ hreorg
+          exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
+      · split at h <;> try contradiction
+        split at h <;> try contradiction
+        rename_i Ω₁ hreorg
+        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
+    | loop body =>
+      simp only [evalStmtJoinAuto?] at h
+      exact symEvalStmt_of_evalStmtAuto? h
 
 end LeanDev.LLBCSharp

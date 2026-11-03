@@ -7,6 +7,7 @@ This document provides:
 4. The proposed rule fixes for Figure 48 and Figure 39 of the paper.
 5. An explanation of how the rules handle both the 1-argument `freeze(px)` and 2-argument `freeze(px, ry)` variants, along with their mapping to the OCaml implementation.
 6. The formal soundness proof showing that the new rules preserve Lemma E.3, Lemma E.4, and Theorem 5.1 (`Join-Collapse-Le`).
+7. A detailed comparison of why Aeneas's OCaml implementation needed same-marker shared borrow deduplication inside binary abstraction merge (`MergeMarkedAbs`), why the Lean formalization only needs the rules in `Collapse`, and what definitions and proofs would have been required to add it to `MergeMarkedAbs`.
 
 ---
 
@@ -266,3 +267,56 @@ Let $\Omega = \Omega_0, A \cup \{ \fbox{\text{loan}^s\,\ell\,v} \}$ and $\Omega'
 
 All cases satisfy Lemma E.4. Therefore, by Lemma E.2, Lemma E.3, and Lemma E.4, **Theorem 5.1 (`Join-Collapse-Le`)** holds:
 $$\Omega_0 \le \Omega_2 \quad\text{and}\quad \Omega_1 \le \Omega_2 \quad\text{where}\quad \Omega_0, \Omega_1 \vdash \text{join}_\Omega\;\Omega_0\;\Omega_1 \leadsto \Omega_j \searrow^* \Omega_2.$$
+
+---
+
+## 7. Why `Collapse` Alone Suffices in Lean vs. Binary Abstraction Merge (`MergeMarkedAbs`) in OCaml
+
+In §4.1, we noted two places where same-marker shared borrows ($\fbox{\text{borrow}^s\,\ell}, \fbox{\text{borrow}^s\,\ell}$ or $\dashbox{\text{borrow}^s\,\ell}, \dashbox{\text{borrow}^s\,\ell}$) can be deduplicated:
+1. Inside a single abstraction during state collapse (`Collapse-Same-SharedBorrow` in `Collapse`), or
+2. Across two abstractions during binary abstraction merge (`MergeAbs-Dup-SharedBorrow` in `MergeMarkedAbs`).
+
+In the Lean formalization (`LeanDev/LLBCSharp/Join/Collapse.lean`), **adding the rules only to `Collapse` (and leaving `MergeMarkedAbs` / `MergeAbs` untouched) is completely sufficient**, whereas Aeneas's OCaml implementation (`InterpAbs.ml`) **had** to perform same-marker deduplication inside binary abstraction merge. Below we explain why the two settings differ and what extra machinery adding it to `MergeMarkedAbs` in Lean would have entailed.
+
+### 7.1 Why OCaml Needed Deduplication Inside Binary Abstraction Merge (`InterpAbs.ml`)
+
+In Aeneas's OCaml implementation, region abstractions enforce a **set-keyed uniqueness invariant** on marked borrows:
+- Each abstraction's borrows are indexed as a `MarkedBorrowId.Set` keyed by `(proj_marker, borrow_id)`. Two shared borrows with the *same* marker `pm` and borrow ID `bid` cannot coexist as distinct elements of a well-formed OCaml abstraction.
+- Operational phase ordering: `merge_abstractions` (`InterpAbs.ml`, corresponding to `MergeMarkedAbs`) runs **eagerly** to build the merged abstraction *before* post-merge state collapse (`InterpReduceCollapse.ml`, corresponding to `Collapse`) is invoked.
+- Prior to the fix, `InterpAbs.ml:927–946` computed `common_bids = MarkedBorrowId.Set.inter bids0 bids1` and immediately raised `[%internal_error] span` (line 941) whenever `A₀` and `A₁` shared any `(pm, bid)` pair that had not already been cancelled against a loan. Because `merge_abstractions` crashed before producing a merged abstraction, a post-merge `Collapse` pass in `InterpReduceCollapse.ml` was never reached.
+- Consequently, OCaml had to resolve same-marker shared borrow collisions *during* binary merge (`merge_ashared_borrows` in `InterpAbs.ml`) to preserve the `MarkedBorrowId.Set` representation invariant of the newly constructed abstraction.
+
+### 7.2 Why Lean Does Not Need It in `MergeMarkedAbs` (`Collapse` Alone Suffices)
+
+In the Lean formalization (`LeanDev/LLBCSharp/Join/MarkedState.lean` and `Collapse.lean`), region abstractions use a **list (multiset) representation** rather than a key-unique set:
+- A `MarkedRegionAbs` stores `vals : List MarkedVal` (and an unmarked `RegionAbs` stores `vals : List Val`), treated up to permutation via `StateRel.absPerm`. There is no invariant forbidding duplicate `{ mark := some side, val := .borrowShr ℓ }` entries in `vals`.
+- **Two-step decomposition in `CollapseStar`**: Whenever two marked abstractions `A₀` and `A₁` both contain `{ mark := some side, val := .borrowShr ℓ }`, `Collapse.mergeAbs` (using `MergeMarkedAbs.union` after any loan-borrow cancellations via `mutCancel` / `sharedCancel`) freely concatenates their remaining values into a single abstraction `A` whose `vals` temporarily contains *two* copies of `{ mark := some side, val := .borrowShr ℓ }`. Immediately afterwards, a `Collapse.sameSharedBorrow` step deduplicates those two copies inside `A`!
+- Thus, every binary merge using `MergeAbs-Dup-SharedBorrow` is derivable in `CollapseStar` as `Collapse.mergeAbs` followed by `Collapse.sameSharedBorrow`, while `Collapse.sameSharedBorrow` is strictly more general (it also deduplicates two same-marked shared borrows that already reside in the same abstraction).
+- **Clean separation of soundness concerns**: Under this decomposition, `MergeMarkedAbs` continues to project directly to unmarked `MergeAbs` (Lemma E.3, `MergeMarkedAbs.projMarked`) with zero changes to Figure 39, while `Collapse.sameSharedBorrow` reduces in Lemma E.4 (`Collapse.preserves_rel`) directly to the **already-proven** single-abstraction rule `StateRel.absEndDupSharedBorrow` (`Basic/Refinement.lean`, Figure 37) on `m = side` and `StateRel.refl` on `m = side.other`.
+
+### 7.3 What Proofs Would Have Been Required to Add It to `MergeMarkedAbs` in Lean
+
+Had we added a `dupSharedBorrow` constructor to `MergeMarkedAbs`, the soundness architecture of `LLBCSharp` would have required cascading changes across both the refinement judgment and ~10 metatheory files:
+
+1. **Modifying Unmarked `MergeAbs` (Figure 39, `Basic/Refinement.lean`)**:
+   Lemma E.3 (`MergeMarkedAbs.projMarked`) proves:
+   $$\text{MergeMarkedAbs } A_0\;A_1\;A_2 \implies \forall m \in \{\text{left}, \text{right}\},\; \text{MergeAbs } (A_0.\text{projMarked } m)\;(A_1.\text{projMarked } m)\;(A_2.\text{projMarked } m).$$
+   When `mark = some side` and `m = side`, projecting `(A₀ ∪ { (borrow^s ℓ)^side }) ⋈ (A₁ ∪ { (borrow^s ℓ)^side }) = A` yields two unmarked `borrow^s ℓ` values in `(A₀.projMarked side)` and `(A₁.projMarked side)` merging into one `borrow^s ℓ` in `(A.projMarked side)`. Because `MergeAbs` previously only had `union`, `mutCancel`, and `sharedCancel`, proving Lemma E.3 would have **forced adding a new primitive constructor `MergeAbs.dupSharedBorrow` to unmarked `MergeAbs`**.
+
+2. **Threading an Ambient Backing-Loan Side Condition into `StateRel.mergeAbs`, `StateRelM.mergeAbs`, and `Collapse.mergeAbs`**:
+   In `LLBCSharp`, deduplicating two `borrow^s ℓ` entries is **only sound when a backing shared loan `loan^s ℓ v` exists in the ambient state `Ω`** (the exact side condition `∃ h_loan v_loan, Ω_l.lookup h_loan = some (.loanShr ℓ v_loan)` on `StateRel.absEndDupSharedBorrow` in `Basic/Refinement.lean:490`; without a live `loan^s ℓ`, ending an abstraction could drop the last witness of an unaccounted borrow and violate simulation invariants).
+   However, `MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop` is a pure 3-place relation on abstractions with **no access to the ambient `State` `Ω`**. Therefore, just as `StateRel.mergeAbs` already carries ambient state side conditions `hnoDupShr` and `hnoDupMut` (`Basic/Refinement.lean:386–393`), we would have had to add a *third* ambient side condition `hdupBorLoan` to:
+   - `StateRel.mergeAbs` (`Basic/Refinement.lean`),
+   - `StateRelM.mergeAbs` (the measured mirror of `StateRel` used for well-founded induction in simulation proofs), and
+   - `Collapse.mergeAbs` (`Join/Collapse.lean`, requiring the backing loan in `(Ω.projMarked m)` whenever `MergeMarkedAbs` deduplicates `borrow^s ℓ` on side `m`),
+   and update every existing call site of `StateRel.mergeAbs` and `Collapse.mergeAbs` to discharge `hdupBorLoan`.
+
+3. **Extending Every Induction Over `MergeAbs` Across `LeanDev/LLBCSharp`**:
+   Because `StateRel.mergeAbs` is a primitive constructor of `StateRel` (rather than a derived lemma), every theorem that inducts on `StateRel` (or `MergeAbs` directly) must prove simulation, framing, substitution, and well-formedness for every constructor of `MergeAbs`. Adding `MergeAbs.dupSharedBorrow` would have required new proof cases in:
+   - **Lemma E.3 (`Join/Collapse.lean`)**: `MergeMarkedAbs.projMarked` — case-splitting on `m.keepsMark mark` (`true` maps to `MergeAbs.dupSharedBorrow`; `false` erases both marked borrows so the IH applies directly).
+   - **Well-formedness preservation (`StateWF/Refinement.lean`)**: proving `StateRel` preserves `StateWF` — showing that collapsing one copy of `borrow^s ℓ` across `A₀` and `A₁` preserves loan/borrow disjointness, `ValidSharedBorrows`, and borrow-loan accounting via the new `hdupBorLoan` premise.
+   - **Reorganization simulation (`Reorg/EndShrResBorrow.lean`, `Reorg/EndSharedLoan.lean`, `Reorg/EndMutBorrow.lean`)**: commuting `Reorg.endBorrowShr`, `Reorg.endBorrowRes`, `Reorg.endSharedLoan`, `Reorg.endBorrowMut`, and `Reorg.endAbstraction` past `StateRel.mergeAbs` when `hmerge` uses `MergeAbs.dupSharedBorrow` (in particular, showing `containsBorrowShrRes ℓ` is invariant because one copy of `borrow^s ℓ` remains in `A`, and showing `endAbstraction` on `A` simulates ending `A₀` and `A₁` using the backing `loan^s ℓ ∈ Ω`).
+   - **Symbolic substitution & framing (`SubstAndFrame/SubstPreservation.lean`, `SubstAndFrame/Frame.lean`, `SubstAndFrame/ExtBorrowInv.lean`)**: proving that `.substSym` preserves `MergeAbs.dupSharedBorrow` (`Val.substSym` fixes `.borrowShr ℓ`), that framing extra environment/abstraction resources preserves `hdupBorLoan`, and that external borrow invariants are preserved.
+   - **Relational & call-framing lemmas (`LLBCPlus/SharedBorrow/Reborrow.lean`, `LLBCPlus/MatchBranch.lean`, `CallFraming/IfSymbolic.lean`, `Examples/Utils/ReorgAndStateRel.lean`)**: discharging the extra `MergeAbs` constructor and `hdupBorLoan` premise across concrete-to-symbolic refinement and automation helpers.
+
+   All of those ~10 inductive cases would duplicate the exact metatheoretic reasoning already encapsulated once in `StateRel.absEndDupSharedBorrow`. Keeping `MergeMarkedAbs` restricted to `union`, `mutCancel`, and `sharedCancel` and placing `sameSharedBorrow` in `Collapse` avoids every one of those redundant proofs while remaining 100% expressive.

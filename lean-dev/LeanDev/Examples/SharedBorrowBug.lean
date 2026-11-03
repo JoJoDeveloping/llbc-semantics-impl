@@ -1,0 +1,179 @@
+import LeanDev.Examples.Utils
+
+namespace LeanDev.LLBC.SharedBorrowBug
+open LeanDev.LLBC Ergonomics
+
+/-!
+## Example: `shared_borrow_bug` (Duplicate Shared Borrow Join & Collapse)
+Corresponds to the 1-argument `freeze` example in `AI/SHARED_BORROW_BUG.md`.
+
+```rust
+fn freeze<'a>(x: &'a mut i32) -> &'a i32 {
+    let px = &*x;
+    px
+}
+
+fn dup_shared_borrow(b: bool) -> i32 {
+    let mut x = 0;
+    let y = 1;
+    let ry = &y;
+    let (s1, s2) = if b {
+        (ry, ry)
+    } else {
+        let px = &mut x;
+        let q = freeze(px);
+        (q, q)
+    };
+    *s1 + *s2
+}
+
+fn main() {
+    let res1 = dup_shared_borrow(true);
+    let res2 = dup_shared_borrow(false);
+    assert!(res1 == 2);
+    assert!(res2 == 0);
+    print(res1);
+}
+```
+-/
+
+def X_FREEZE : TypedVar := Var.of "x" (.refMut 0 .int)
+def PX_FREEZE : TypedVar := Var.of "px" (.ref 0 .int)
+def RET_FREEZE : TypedVar := Var.of "ret" (.ref 0 .int)
+
+def freezeDecl : FunDecl := {
+  name := "freeze"
+  regions := [0]
+  params := [X_FREEZE.decl]
+  locals := [PX_FREEZE.decl]
+  retVar := RET_FREEZE
+  retTy := .ref 0 .int
+  body := seq [
+    PX_FREEZE.assign_to (X_FREEZE.deref.borrowed Shr),
+    RET_FREEZE.assign_to PX_FREEZE.moved,
+    ret
+  ]
+}
+
+def B : TypedVar := Var.of "b" .bool
+def X : TypedVar := Var.of "x" .int
+def Y : TypedVar := Var.of "y" .int
+def RY : TypedVar := Var.of "ry" (.ref 0 .int)
+def PX : TypedVar := Var.of "px" (.refMut 0 .int)
+def Q : TypedVar := Var.of "q" (.ref 0 .int)
+def S1 : TypedVar := Var.of "s1" (.ref 0 .int)
+def S2 : TypedVar := Var.of "s2" (.ref 0 .int)
+def RET_DUP : TypedVar := Var.of "ret" .int
+
+def dupSharedBorrowDecl : FunDecl := {
+  name := "dup_shared_borrow"
+  regions := []
+  params := [B.decl]
+  locals := [X.decl, Y.decl, RY.decl, PX.decl, Q.decl, S1.decl, S2.decl]
+  retVar := RET_DUP
+  retTy := .int
+  body := seq [
+    X.assign_to (i 0),
+    Y.assign_to (i 1),
+    RY.assign_to (Y.borrowed Shr),
+    ifthen B.copied
+      (seq [
+        S1.assign_to RY.copied,
+        S2.assign_to RY.copied
+      ])
+      (seq [
+        PX.assign_to (X.borrowed Mut),
+        call Q "freeze" [PX.moved],
+        S1.assign_to Q.copied,
+        S2.assign_to Q.moved
+      ]),
+    RET_DUP.assign_to (S1.deref.copied.add S2.deref.copied),
+    ret
+  ]
+}
+
+def RES1 : TypedVar := Var.of "res1" .int
+def RES2 : TypedVar := Var.of "res2" .int
+def COND1 : TypedVar := Var.of "cond1" .bool
+def COND2 : TypedVar := Var.of "cond2" .bool
+def RET_MAIN : TypedVar := Var.of "ret" .unit
+
+def mainDecl : FunDecl := {
+  name := "main"
+  regions := []
+  params := []
+  locals := [RES1.decl, RES2.decl, COND1.decl, COND2.decl]
+  retVar := RET_MAIN
+  retTy := .unit
+  body := seq [
+    call RES1 "dup_shared_borrow" [b true],
+    call RES2 "dup_shared_borrow" [b false],
+    COND1.assign_to (RES1.copied.eq (i 2)),
+    assert_ COND1.copied,
+    COND2.assign_to (RES2.copied.eq (i 0)),
+    assert_ COND2.copied,
+    print RES1,
+    RET_MAIN.assign_to u,
+    ret
+  ]
+}
+
+def prog : Prog := [freezeDecl, dupSharedBorrowDecl, mainDecl]
+
+theorem freezeDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic freezeDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksOneRefMutShr
+
+theorem dupSharedBorrowDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic dupSharedBorrowDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksOnePlainParamJoin
+
+theorem mainDecl_borrowChecks :
+    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
+  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+
+theorem prog_adequacy : ProgAdequate prog :=
+  LLBCSharp.progAdequate_triple freezeDecl_borrowChecks dupSharedBorrowDecl_borrowChecks mainDecl_borrowChecks
+
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+
+theorem freezeDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic freezeDecl)
+      (prog_hllc.get ⟨0, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem dupSharedBorrowDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic dupSharedBorrowDecl)
+      (prog_hllc.get ⟨1, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem mainDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic mainDecl)
+      (prog_hllc.get ⟨2, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem prog_borrowChecksHLLC :
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
+  LLBCSharp.borrowChecksProgHLLC_triple freezeDecl_borrowChecksHLLC dupSharedBorrowDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
+
+/-
+theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
+  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
+-/
+
+theorem main_hllc_eval :
+    HLLC.eval prog_hllc 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
+  rfl
+
+/-
+theorem main_never_panics :
+    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
+      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+  pl_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
+-/
+
+def example_shared_borrow_bug : IO Unit := printExample "shared_borrow_bug" prog prog_hllc
+
+end LeanDev.LLBC.SharedBorrowBug
