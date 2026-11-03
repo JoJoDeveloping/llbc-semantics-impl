@@ -408,10 +408,10 @@ inductive CollapseStep where
   | mergeShrCancel (absId₀ absId₁ : AbsId) (mark : Option JoinSide) (ℓ : Loan) (v : Val)
   | dupMutBorrow (absId : AbsId) (i j : Nat) (ℓ : Loan) (τ : Ty) (leftFirst : Bool)
   | dupMutLoan (absId : AbsId) (i j : Nat) (ℓ : Loan) (τ : Ty) (leftFirst : Bool)
-  | dupSharedBorrow (absId : AbsId) (i j : Nat) (ℓ : Loan) (leftFirst : Bool)
+  | dupSharedBorrow (absId : AbsId) (m₀ m₁ : Option JoinSide) (i j : Nat) (ℓ : Loan)
+      (loan_l? : Option (Hole × Val)) (loan_r? : Option (Hole × Val))
   | dupSharedLoanSame (absId : AbsId) (i j : Nat) (ℓ : Loan) (v : Val) (leftFirst : Bool)
   | dupSharedLoanSym (absId : AbsId) (i j : Nat) (ℓ : Loan) (v₀ v₁ : Val) (σ : SymId) (τ : Ty) (leftFirst : Bool)
-  | sameSharedBorrow (absId : AbsId) (side : JoinSide) (i j : Nat) (ℓ : Loan) (h_loan : Hole) (v_loan : Val)
   | unmarkedSharedLoan (absId : AbsId) (side : JoinSide) (i : Nat) (ℓ : Loan)
       (h_loan_l h_loan_r : Hole) (v_l v_r : Val)
   | elimSharedLoan (absId : AbsId) (side : JoinSide) (i : Nat) (ℓ : Loan) (v : Val)
@@ -426,6 +426,15 @@ def slicePairMarkedVals (mvs : List MarkedVal) (i j : Nat) :
 def mkMarkedPair (leftFirst : Bool) (u₀ u₁ : Val) : MarkedVal × MarkedVal :=
   if leftFirst then (MarkedVal.left u₀, MarkedVal.right u₁)
   else (MarkedVal.right u₁, MarkedVal.left u₀)
+
+/-- Check optional backing shared-loan witness on projection `s` when `s.keepsMark m₀ && s.keepsMark m₁`. -/
+def checkDupShrLoan (Ω : MarkedState) (s : JoinSide) (m₀ m₁ : Option JoinSide) (ℓ : Loan)
+    (loan? : Option (Hole × Val)) : Bool :=
+  if s.keepsMark m₀ && s.keepsMark m₁ then
+    match loan? with
+    | some (h_loan, v_loan) => (Ω.projMarked s).lookup h_loan == some (.loanShr ℓ v_loan)
+    | none => Bool.false
+  else Bool.true
 
 /-- Verify and execute a single `CollapseStep`. -/
 def runCollapseStep? (Ω : MarkedState) : CollapseStep → Option MarkedState
@@ -509,14 +518,18 @@ def runCollapseStep? (Ω : MarkedState) : CollapseStep → Option MarkedState
         some (Ω.updateAbsVals absId (pre ++ [MarkedVal.unmarked (.loanMut ℓ τ)] ++ mid ++ suf))
       else none
     | none => none
-  | .dupSharedBorrow absId i j ℓ leftFirst =>
+  | .dupSharedBorrow absId m₀ m₁ i j ℓ loan_l? loan_r? =>
     match Ω.findAbs? absId with
     | some A =>
       let (pre, mid, suf) := slicePairMarkedVals A.vals i j
-      let pair := mkMarkedPair leftFirst (.borrowShr ℓ) (.borrowShr ℓ)
-      if A.absId == absId && A.vals == pre ++ [pair.1] ++ mid ++ [pair.2] ++ suf &&
+      let mv₀ : MarkedVal := { mark := m₀, val := .borrowShr ℓ }
+      let mv₁ : MarkedVal := { mark := m₁, val := .borrowShr ℓ }
+      let mv_joined : MarkedVal := { mark := joinMark m₀ m₁, val := .borrowShr ℓ }
+      if A.absId == absId && A.vals == pre ++ [mv₀] ++ mid ++ [mv₁] ++ suf &&
+         checkDupShrLoan Ω .left m₀ m₁ ℓ loan_l? &&
+         checkDupShrLoan Ω .right m₀ m₁ ℓ loan_r? &&
          decide (Ω.UniqueAbsAt absId) then
-        some (Ω.updateAbsVals absId (pre ++ [MarkedVal.unmarked (.borrowShr ℓ)] ++ mid ++ suf))
+        some (Ω.updateAbsVals absId (pre ++ [mv_joined] ++ mid ++ suf))
       else none
     | none => none
   | .dupSharedLoanSame absId i j ℓ v leftFirst =>
@@ -541,17 +554,6 @@ def runCollapseStep? (Ω : MarkedState) : CollapseStep → Option MarkedState
          decide (v₀.ty = τ) && decide (v₁.ty = τ) &&
          decide (Ω.UniqueAbsAt absId) then
         some (Ω.updateAbsVals absId (pre ++ [MarkedVal.unmarked (.loanShr ℓ (.sym σ τ))] ++ mid ++ suf))
-      else none
-    | none => none
-  | .sameSharedBorrow absId side i j ℓ h_loan v_loan =>
-    match Ω.findAbs? absId with
-    | some A =>
-      let (pre, mid, suf) := slicePairMarkedVals A.vals i j
-      let mv : MarkedVal := { mark := some side, val := .borrowShr ℓ }
-      if A.absId == absId && A.vals == pre ++ [mv] ++ mid ++ [mv] ++ suf &&
-         (Ω.projMarked side).lookup h_loan == some (.loanShr ℓ v_loan) &&
-         decide (Ω.UniqueAbsAt absId) then
-        some (Ω.updateAbsVals absId (pre ++ [mv] ++ mid ++ suf))
       else none
     | none => none
   | .unmarkedSharedLoan absId side i ℓ h_loan_l h_loan_r v_l v_r =>
@@ -590,6 +592,18 @@ private theorem marks_of_leftFirst (leftFirst : Bool) (u₀ u₁ : Val) :
   cases leftFirst
   · exact Or.inr ⟨rfl, rfl⟩
   · exact Or.inl ⟨rfl, rfl⟩
+
+private theorem loan_of_checkDupShrLoan {Ω : MarkedState} {s : JoinSide} {m₀ m₁ : Option JoinSide}
+    {ℓ : Loan} {loan? : Option (Hole × Val)}
+    (hchk : checkDupShrLoan Ω s m₀ m₁ ℓ loan? = Bool.true)
+    (h₀ : s.keepsMark m₀ = Bool.true) (h₁ : s.keepsMark m₁ = Bool.true) :
+    ∃ h_loan v_loan, (Ω.projMarked s).lookup h_loan = some (.loanShr ℓ v_loan) := by
+  simp only [checkDupShrLoan, h₀, h₁, Bool.and_self, ↓reduceIte] at hchk
+  cases loan? with
+  | none => contradiction
+  | some p =>
+    simp only [beq_iff_eq] at hchk
+    exact ⟨p.1, p.2, hchk⟩
 
 theorem collapse_of_runCollapseStep? {Ω Ω' : MarkedState} {step : CollapseStep}
     (h : runCollapseStep? Ω step = some Ω') :
@@ -773,17 +787,21 @@ theorem collapse_of_runCollapseStep? {Ω Ω' : MarkedState} {step : CollapseStep
     subst hId
     injection h with hEq; subst hEq
     exact .dupMutLoan hA (marks_of_leftFirst leftFirst _ _) hvals huniq
-  | dupSharedBorrow absId i j ℓ leftFirst =>
+  | dupSharedBorrow absId m₀ m₁ i j ℓ loan_l? loan_r? =>
     simp only [runCollapseStep?] at h
     split at h <;> try contradiction
     rename_i A hA
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨hId, hvals⟩, huniq⟩
+    rcases hcond with ⟨⟨⟨⟨hId, hvals⟩, hloan_l⟩, hloan_r⟩, huniq⟩
     subst hId
     injection h with hEq; subst hEq
-    exact .dupSharedBorrow hA (marks_of_leftFirst leftFirst _ _) hvals huniq
+    refine .dupSharedBorrow m₀ m₁ hA hvals ?_ huniq
+    intro s hs₀ hs₁
+    cases s with
+    | left => exact loan_of_checkDupShrLoan hloan_l hs₀ hs₁
+    | right => exact loan_of_checkDupShrLoan hloan_r hs₀ hs₁
   | dupSharedLoanSame absId i j ℓ v leftFirst =>
     simp only [runCollapseStep?] at h
     split at h <;> try contradiction
@@ -809,17 +827,6 @@ theorem collapse_of_runCollapseStep? {Ω Ω' : MarkedState} {step : CollapseStep
       (State.freshSym_of_hasSym_false hfs_l)
       (State.freshSym_of_hasSym_false hfs_r)
       hsz₀ hsz₁ hty₀ hty₁ huniq
-  | sameSharedBorrow absId side i j ℓ h_loan v_loan =>
-    simp only [runCollapseStep?] at h
-    split at h <;> try contradiction
-    rename_i A hA
-    split at h <;> try contradiction
-    rename_i hcond
-    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨hId, hvals⟩, hloan⟩, huniq⟩
-    subst hId
-    injection h with hEq; subst hEq
-    exact .sameSharedBorrow side hA hvals hloan huniq
   | unmarkedSharedLoan absId side i ℓ h_loan_l h_loan_r v_l v_r =>
     simp only [runCollapseStep?] at h
     split at h <;> try contradiction
@@ -880,9 +887,18 @@ def pickCollapseStep? (Ω : MarkedState) : Option CollapseStep :=
   match unionStep? with
   | some s => some s
   | none =>
-  -- 4. Opposite-mark deduplication inside an abstraction
+  -- 4. Intra-abstraction deduplication (including unified `Collapse.dupSharedBorrow`, Fix 1)
   let σ_next := max (Ω.projMarked .left).nextSym (Ω.projMarked .right).nextSym
-  let dupOppStep? := Ω.abs.findSome? fun A =>
+  let findLoanSide? (s : JoinSide) (m₀ m₁ : Option JoinSide) (ℓ : Loan) : Option (Option (Hole × Val)) :=
+    if s.keepsMark m₀ && s.keepsMark m₁ then
+      match (Ω.projMarked s).findSharedLoanHole? ℓ with
+      | some h_loan =>
+        match (Ω.projMarked s).lookup h_loan with
+        | some (.loanShr _ v_loan) => some (some (h_loan, v_loan))
+        | _ => none
+      | none => none
+    else some none
+  let dupStep? := Ω.abs.findSome? fun A =>
     let indexed := (List.range A.vals.length).zip A.vals
     indexed.findSome? fun (i, mv₀) =>
       indexed.findSome? fun (j, mv₁) =>
@@ -899,10 +915,13 @@ def pickCollapseStep? (Ω : MarkedState) : Option CollapseStep :=
             if ℓ == ℓ' then check (.dupMutLoan A.absId i j ℓ τ Bool.true) else none
           | some .right, some .left, .loanMut ℓ τ, .loanMut ℓ' _ =>
             if ℓ == ℓ' then check (.dupMutLoan A.absId i j ℓ τ Bool.false) else none
-          | some .left, some .right, .borrowShr ℓ, .borrowShr ℓ' =>
-            if ℓ == ℓ' then check (.dupSharedBorrow A.absId i j ℓ Bool.true) else none
-          | some .right, some .left, .borrowShr ℓ, .borrowShr ℓ' =>
-            if ℓ == ℓ' then check (.dupSharedBorrow A.absId i j ℓ Bool.false) else none
+          | m₀, m₁, .borrowShr ℓ, .borrowShr ℓ' =>
+            if ℓ == ℓ' then
+              match findLoanSide? .left m₀ m₁ ℓ, findLoanSide? .right m₀ m₁ ℓ with
+              | some loan_l?, some loan_r? =>
+                check (.dupSharedBorrow A.absId m₀ m₁ i j ℓ loan_l? loan_r?)
+              | _, _ => none
+            else none
           | some .left, some .right, .loanShr ℓ v₀, .loanShr ℓ' v₁ =>
             if ℓ == ℓ' then
               if v₀ == v₁ then check (.dupSharedLoanSame A.absId i j ℓ v₀ Bool.true)
@@ -914,32 +933,10 @@ def pickCollapseStep? (Ω : MarkedState) : Option CollapseStep :=
               else check (.dupSharedLoanSym A.absId i j ℓ v₀ v₁ σ_next v₀.ty Bool.false)
             else none
           | _, _, _, _ => none
-  match dupOppStep? with
+  match dupStep? with
   | some s => some s
   | none =>
-  -- 5. Same-side shared-borrow deduplication (`Collapse.sameSharedBorrow`, Fix 1)
-  let sameShrStep? := Ω.abs.findSome? fun A =>
-    let indexed := (List.range A.vals.length).zip A.vals
-    indexed.findSome? fun (i, mv₀) =>
-      indexed.findSome? fun (j, mv₁) =>
-        if !(i < j) then none
-        else match mv₀.mark, mv₁.mark, mv₀.val, mv₁.val with
-        | some side, some side', .borrowShr ℓ, .borrowShr ℓ' =>
-          if side == side' && ℓ == ℓ' then
-            match (Ω.projMarked side).findSharedLoanHole? ℓ with
-            | some h_loan =>
-              match (Ω.projMarked side).lookup h_loan with
-              | some (.loanShr _ v_loan) =>
-                let s := CollapseStep.sameSharedBorrow A.absId side i j ℓ h_loan v_loan
-                if (runCollapseStep? Ω s).isSome then some s else none
-              | _ => none
-            | none => none
-          else none
-        | _, _, _, _ => none
-  match sameShrStep? with
-  | some s => some s
-  | none =>
-  -- 6. Unmarking shared borrow against outer live shared loan (`Collapse.unmarkedSharedLoan`, Fix 2)
+  -- 5. Unmarking shared borrow against outer live shared loan (`Collapse.unmarkedSharedLoan`, Fix 2)
   let unmarkShrStep? := Ω.abs.findSome? fun A =>
     let indexed := (List.range A.vals.length).zip A.vals
     indexed.findSome? fun (i, mv) =>
@@ -957,7 +954,7 @@ def pickCollapseStep? (Ω : MarkedState) : Option CollapseStep :=
   match unmarkShrStep? with
   | some s => some s
   | none =>
-  -- 7. Eliminating dead marked shared loan (`Collapse.elimSharedLoan`, Fix 3)
+  -- 6. Eliminating dead marked shared loan (`Collapse.elimSharedLoan`, Fix 3)
   Ω.abs.findSome? fun A =>
     let indexed := (List.range A.vals.length).zip A.vals
     indexed.findSome? fun (i, mv) =>

@@ -959,6 +959,16 @@ def JoinSide.keepsMark (m : JoinSide) : Option JoinSide → Bool
   | none => Bool.true
   | some m' => m' == m
 
+/-- Join two optional branch markers (`m₀ ⊔ m₁`, matching `join_pm` in Aeneas's
+    `abs_simplify_duplicated_borrows`): `m₀ ⊔ m₁ = m₀` if `m₀ = m₁`, and `none` (unmarked) if `m₀ ≠ m₁`. -/
+def joinMark (m₀ m₁ : Option JoinSide) : Option JoinSide :=
+  if m₀ == m₁ then m₀ else none
+
+@[simp]
+theorem JoinSide.keepsMark_joinMark (s : JoinSide) (m₀ m₁ : Option JoinSide) :
+    s.keepsMark (joinMark m₀ m₁) = (s.keepsMark m₀ || s.keepsMark m₁) := by
+  rcases m₀ with _ | (_ | _) <;> rcases m₁ with _ | (_ | _) <;> cases s <;> rfl
+
 private theorem MarkedVal.projMarked_eq_if_keepsMark (m : JoinSide) (mark : Option JoinSide) (v : Val) :
     (MarkedVal.mk mark v).projMarked m = if m.keepsMark mark then some v else none := by
   cases mark <;> rfl
@@ -1049,19 +1059,23 @@ inductive Collapse : MarkedState → MarkedState → Prop where
         (Ω.updateAbsVals A.absId
           (pre ++ [MarkedVal.unmarked (.loanMut ℓ τ)] ++ mid ++ suf))
 
-  /-- `Collapse-DupSharedBorrow` (Figure 48):
-      `A (borrow^s ℓ)^l (borrow^s ℓ)^r ⇝ A (borrow^s ℓ)`. -/
-  | dupSharedBorrow {Ω : MarkedState} {A : MarkedRegionAbs} {ℓ : Loan}
-      {mv₀ mv₁ : MarkedVal} {pre mid suf : List MarkedVal}
+  /-- `Collapse-DupSharedBorrow` (Figure 48, unified shared-borrow deduplication, Fix 1):
+      `A ({ mark := m₀, val := borrow^s ℓ }) ({ mark := m₁, val := borrow^s ℓ }) ⇝
+       A ({ mark := joinMark m₀ m₁, val := borrow^s ℓ })`
+      when every projection `s` retaining both borrows (`s.keepsMark m₀ && s.keepsMark m₁`)
+      contains a backing shared loan `loan^s ℓ _`. -/
+  | dupSharedBorrow {Ω : MarkedState} {A : MarkedRegionAbs} (m₀ m₁ : Option JoinSide) {ℓ : Loan}
+      {pre mid suf : List MarkedVal}
       (hA : Ω.findAbs? A.absId = some A)
-      (hmarks :
-        (mv₀ = MarkedVal.left (.borrowShr ℓ) ∧ mv₁ = MarkedVal.right (.borrowShr ℓ)) ∨
-        (mv₀ = MarkedVal.right (.borrowShr ℓ) ∧ mv₁ = MarkedVal.left (.borrowShr ℓ)))
-      (hvals : A.vals = pre ++ [mv₀] ++ mid ++ [mv₁] ++ suf)
+      (hvals : A.vals = pre ++ [{ mark := m₀, val := .borrowShr ℓ }] ++ mid ++
+        [{ mark := m₁, val := .borrowShr ℓ }] ++ suf)
+      (hloan : ∀ s : JoinSide, s.keepsMark m₀ = Bool.true → s.keepsMark m₁ = Bool.true →
+        ∃ h_loan v_loan, (Ω.projMarked s).lookup h_loan = some (.loanShr ℓ v_loan) := by
+          intro s h₀ h₁; cases s <;> simp [JoinSide.keepsMark] at h₀ h₁)
       (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
       Collapse Ω
         (Ω.updateAbsVals A.absId
-          (pre ++ [MarkedVal.unmarked (.borrowShr ℓ)] ++ mid ++ suf))
+          (pre ++ [{ mark := joinMark m₀ m₁, val := .borrowShr ℓ }] ++ mid ++ suf))
 
   /-- `Collapse-DupSharedLoan-Same`:
       `A (loan^s ℓ v)^l (loan^s ℓ v)^r ⇝ A (loan^s ℓ v)` when both branches have the same shared value `v`. -/
@@ -1128,20 +1142,6 @@ inductive Collapse : MarkedState → MarkedState → Prop where
       (hempty : A.vals = [])
       (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
       Collapse Ω (Ω.removeAbs A.absId)
-
-  /-- `Collapse-Same-SharedBorrow` (missing rule in Figure 48, Fix 1):
-      `A ({ mark := some side, val := borrow^s ℓ }) ({ mark := some side, val := borrow^s ℓ }) ⇝
-       A ({ mark := some side, val := borrow^s ℓ })` when `loan^s ℓ _ ∈ proj_marked side Ω`. -/
-  | sameSharedBorrow {Ω : MarkedState} {A : MarkedRegionAbs} (side : JoinSide) {ℓ : Loan}
-      {h_loan : Hole} {v_loan : Val} {pre mid suf : List MarkedVal}
-      (hA : Ω.findAbs? A.absId = some A)
-      (hvals : A.vals = pre ++ [{ mark := some side, val := .borrowShr ℓ }] ++ mid ++
-        [{ mark := some side, val := .borrowShr ℓ }] ++ suf)
-      (hloan : (Ω.projMarked side).lookup h_loan = some (.loanShr ℓ v_loan))
-      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
-      Collapse Ω
-        (Ω.updateAbsVals A.absId
-          (pre ++ [{ mark := some side, val := .borrowShr ℓ }] ++ mid ++ suf))
 
   /-- `Collapse-Unmarked-SharedLoan` (missing rule in Figure 48, Fix 2):
       `A ({ mark := some side, val := borrow^s ℓ }) ⇝ A (borrow^s ℓ)`
@@ -1535,8 +1535,70 @@ theorem Collapse.preserves_rel {Ω Ω' : MarkedState} (hcol : Collapse Ω Ω') (
     StateRel (Ω.projMarked m) (Ω'.projMarked m) := by
   cases hcol with
   | dupMutBorrow hA hmarks hvals huniq | dupMutLoan hA hmarks hvals huniq
-  | dupSharedBorrow hA hmarks hvals huniq | dupSharedLoanSame hA hmarks hvals huniq =>
+  | dupSharedLoanSame hA hmarks hvals huniq =>
     exact collapse_dup_preserves_rel hA hmarks hvals huniq m
+  | @dupSharedBorrow A m₀ m₁ ℓ pre mid suf hA hvals hloan huniq =>
+    rw [MarkedState.projMarked_updateAbsVals]
+    have hfind_m : (Ω.projMarked m).findAbs? (A.projMarked m).absId = some (A.projMarked m) := by
+      simp [MarkedState.findAbs?_projMarked, hA]
+    have huniq_m : (Ω.projMarked m).UniqueAbsAt A.absId :=
+      (MarkedState.uniqueAbsAt_projMarked m Ω A.absId).mpr huniq
+    let pre_s := pre.filterMap (MarkedVal.projMarked m)
+    let mid_s := mid.filterMap (MarkedVal.projMarked m)
+    let suf_s := suf.filterMap (MarkedVal.projMarked m)
+    cases hk₀ : m.keepsMark m₀ <;> cases hk₁ : m.keepsMark m₁
+    · have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
+          (A.projMarked m).vals := by
+        simp [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark,
+          hk₀, hk₁, List.filterMap_append, List.append_assoc]
+      rw [hrhs, ← MarkedRegionAbs.projMarked_absId m A,
+          updateAbsVals_self_of_uniqueAbsAt hfind_m huniq_m]
+      exact StateRel.refl _
+    · have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
+          pre_s ++ (.borrowShr ℓ :: (mid_s ++ suf_s)) := by
+        simp [MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁, pre_s, mid_s, suf_s,
+          List.filterMap_append, List.append_assoc]
+      have hlhs : (A.projMarked m).vals = pre_s ++ (mid_s ++ (.borrowShr ℓ :: suf_s)) := by
+        simp [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark,
+          hk₀, hk₁, pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc]
+      rw [hrhs]
+      refine StateRel.absPerm hfind_m ?_ huniq_m
+      rw [hlhs]
+      exact perm_mid_singleton (.borrowShr ℓ) pre_s mid_s suf_s
+    · have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
+          (A.projMarked m).vals := by
+        simp [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark,
+          hk₀, hk₁, List.filterMap_append, List.append_assoc]
+      rw [hrhs, ← MarkedRegionAbs.projMarked_absId m A,
+          updateAbsVals_self_of_uniqueAbsAt hfind_m huniq_m]
+      exact StateRel.refl _
+    · obtain ⟨h_loan, v_loan, hlook⟩ := hloan m hk₀ hk₁
+      have hvals_m : (A.projMarked m).vals = pre_s ++ (.borrowShr ℓ :: mid_s) ++ (.borrowShr ℓ :: suf_s) := by
+        simp [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark,
+          hk₀, hk₁, pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc]
+      have hperm : (A.projMarked m).vals.Perm (pre_s ++ [.borrowShr ℓ, .borrowShr ℓ] ++ (mid_s ++ suf_s)) := by
+        rw [hvals_m]
+        exact perm_dup_adj (.borrowShr ℓ) pre_s mid_s suf_s
+      have hstep₁ : StateRel (Ω.projMarked m)
+          ((Ω.projMarked m).updateAbsVals A.absId (pre_s ++ [.borrowShr ℓ, .borrowShr ℓ] ++ (mid_s ++ suf_s))) :=
+        StateRel.absPerm hfind_m hperm huniq_m
+      obtain ⟨h_loan', _, _, _, _, _, hloan', _⟩ :=
+        StateRel.lookup_update_of_absPerm hfind_m hperm hlook huniq_m
+      let A_mid : RegionAbs := { A.projMarked m with vals := pre_s ++ [.borrowShr ℓ, .borrowShr ℓ] ++ (mid_s ++ suf_s) }
+      have hfind_mid : ((Ω.projMarked m).updateAbsVals A.absId A_mid.vals).findAbs? A_mid.absId = some A_mid :=
+        findAbs?_updateAbsVals_self hfind_m A_mid.vals
+      have hstep₂ := StateRel.absEndDupSharedBorrow
+        (Ω_l := (Ω.projMarked m).updateAbsVals A.absId A_mid.vals)
+        (A := A_mid) (ℓ := ℓ) (pre := pre_s) (suf := mid_s ++ suf_s)
+        hfind_mid rfl ⟨h_loan', v_loan, hloan'⟩
+        (uniqueAbsAt_updateAbsVals huniq_m A_mid.vals)
+      simp only [MarkedRegionAbs.projMarked_absId, A_mid, updateAbsVals_idem] at hstep₂
+      have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
+          pre_s ++ [.borrowShr ℓ] ++ (mid_s ++ suf_s) := by
+        simp [MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁, pre_s, mid_s, suf_s,
+          List.filterMap_append, List.append_assoc]
+      rw [hrhs]
+      exact StateRel.trans hstep₁ hstep₂
   | @dupSharedLoanSym A ℓ v₀ v₁ σ τ mv₀ mv₁ pre mid suf hA hmarks hvals hplain₀ hplain₁ hfresh_l hfresh_r hsize₀ hsize₁ hty₀ hty₁ huniq =>
     rw [MarkedState.projMarked_updateAbsVals]
     have hfind_m : (Ω.projMarked m).findAbs? (A.projMarked m).absId = some (A.projMarked m) := by
@@ -1601,49 +1663,6 @@ theorem Collapse.preserves_rel {Ω Ω' : MarkedState} (hcol : Collapse Ω Ω') (
       simp [MarkedState.findAbs?_projMarked, hA]
     exact StateRel.clearAbs hA' (by simp [MarkedRegionAbs.projMarked, hempty])
       ((MarkedState.uniqueAbsAt_projMarked m Ω A.absId).mpr huniq)
-  | @sameSharedBorrow A side ℓ h_loan v_loan pre mid suf hA hvals hloan huniq =>
-    rw [MarkedState.projMarked_updateAbsVals]
-    have hfind_m : (Ω.projMarked m).findAbs? (A.projMarked m).absId = some (A.projMarked m) := by
-      simp [MarkedState.findAbs?_projMarked, hA]
-    have huniq_m : (Ω.projMarked m).UniqueAbsAt A.absId :=
-      (MarkedState.uniqueAbsAt_projMarked m Ω A.absId).mpr huniq
-    by_cases hm : m = side
-    · subst hm
-      let pre_s := pre.filterMap (MarkedVal.projMarked m)
-      let mid_s := mid.filterMap (MarkedVal.projMarked m)
-      let suf_s := suf.filterMap (MarkedVal.projMarked m)
-      have hvals_m : (A.projMarked m).vals = pre_s ++ (.borrowShr ℓ :: mid_s) ++ (.borrowShr ℓ :: suf_s) := by
-        simp [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked, pre_s, mid_s, suf_s,
-          List.filterMap_append, List.append_assoc]
-      have hperm : (A.projMarked m).vals.Perm (pre_s ++ [.borrowShr ℓ, .borrowShr ℓ] ++ (mid_s ++ suf_s)) := by
-        rw [hvals_m]
-        exact perm_dup_adj (.borrowShr ℓ) pre_s mid_s suf_s
-      have hstep₁ : StateRel (Ω.projMarked m)
-          ((Ω.projMarked m).updateAbsVals A.absId (pre_s ++ [.borrowShr ℓ, .borrowShr ℓ] ++ (mid_s ++ suf_s))) :=
-        StateRel.absPerm hfind_m hperm huniq_m
-      obtain ⟨h_loan', _, _, _, _, _, hloan', _⟩ :=
-        StateRel.lookup_update_of_absPerm hfind_m hperm hloan huniq_m
-      let A_mid : RegionAbs := { A.projMarked m with vals := pre_s ++ [.borrowShr ℓ, .borrowShr ℓ] ++ (mid_s ++ suf_s) }
-      have hfind_mid : ((Ω.projMarked m).updateAbsVals A.absId A_mid.vals).findAbs? A_mid.absId = some A_mid :=
-        findAbs?_updateAbsVals_self hfind_m A_mid.vals
-      have hstep₂ := StateRel.absEndDupSharedBorrow
-        (Ω_l := (Ω.projMarked m).updateAbsVals A.absId A_mid.vals)
-        (A := A_mid) (ℓ := ℓ) (pre := pre_s) (suf := mid_s ++ suf_s)
-        hfind_mid rfl ⟨h_loan', v_loan, hloan'⟩
-        (uniqueAbsAt_updateAbsVals huniq_m A_mid.vals)
-      simp only [MarkedRegionAbs.projMarked_absId, A_mid, updateAbsVals_idem] at hstep₂
-      have hrhs : (pre ++ [({ mark := some m, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
-          pre_s ++ [.borrowShr ℓ] ++ (mid_s ++ suf_s) := by
-        simp [MarkedVal.projMarked, pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc]
-      rw [hrhs]
-      exact StateRel.trans hstep₁ hstep₂
-    · have hne : (side == m) = Bool.false := beq_false_of_ne (Ne.symm hm)
-      have hrhs : (pre ++ [({ mark := some side, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
-          (A.projMarked m).vals := by
-        simp [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked, hne, List.filterMap_append, List.append_assoc]
-      rw [hrhs, ← MarkedRegionAbs.projMarked_absId m A,
-          updateAbsVals_self_of_uniqueAbsAt hfind_m huniq_m]
-      exact StateRel.refl _
   | @unmarkedSharedLoan A side ℓ h_loan_l h_loan_r v_l v_r pre suf hA hvals hloan_l hloan_r hnodupAbs =>
     rw [MarkedState.projMarked_updateAbsVals]
     have hnodup_m : ((Ω.projMarked m).abs.map RegionAbs.absId).Nodup := by
