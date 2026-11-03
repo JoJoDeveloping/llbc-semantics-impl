@@ -635,6 +635,67 @@ theorem WellTypedInput.initState {fd : LLBC.FunDecl} (hparams : fd.params = []) 
   intro id
   rw [fd.toSymbolicState_initState hparams]
 
+/-- Bind a list of `(Var, Nat)` variables to `.bot` blocks in a concrete `PL` state `Ω`. -/
+def PL.State.bindBotVars (Ω : PL.State) : List (PL.Var × Nat) → PL.State
+  | [] => Ω
+  | (x, sz) :: rest => (Ω.allocVar x (List.replicate sz .bot)).bindBotVars rest
+
+/-- Canonical concrete initial `PL` state for a `PL.FunDecl`:
+    allocates all local variables in `fd.locals` and `fd.retVar` initialized to `.bot`. -/
+def PL.FunDecl.initState (fd : PL.FunDecl) : PL.State :=
+  (PL.State.empty.bindBotVars fd.locals).allocVar fd.retVar (List.replicate fd.retSz .bot)
+
+/-- Canonical concrete initial `PL` state for a compiled `LLBC.FunDecl`. -/
+abbrev LLBC.FunDecl.initPLState (fd : LLBC.FunDecl) : PL.State :=
+  (PL.compileLLBCToPLFunDecl fd).initState
+
+theorem bindBotVars_none_of_not_mem {Ω : LLBC.State} {vars : List (LLBC.Var × LLBC.Ty)} {x : LLBC.Var}
+    (hΩ : Ω (.var x) = none) (hnot : x ∉ vars.map Prod.fst) :
+    (Ω.bindBotVars vars) (.var x) = none := by
+  induction vars generalizing Ω with
+  | nil => exact hΩ
+  | cons hd tl ih =>
+    rcases hd with ⟨y, τ⟩
+    simp only [List.map_cons, List.mem_cons, not_or] at hnot
+    apply ih
+    · have hne : (.var x : LLBC.Ident) ≠ .var y := by
+        intro h; injection h with h; injection h with _ h; exact hnot.1 h
+      rw [LLBC.State.set_ne _ _ hne]
+      exact hΩ
+    · exact hnot.2
+
+theorem plHLPLRel_bindBotVars {Ω_pl : PL.State} {Ω_hlpl : LLBC.State} {vars : List (LLBC.Var × LLBC.Ty)}
+    (hrel : PL.PLHLPLRel Ω_pl Ω_hlpl)
+    (hnodup : (vars.map Prod.fst).Nodup)
+    (hfresh : ∀ x ∈ vars.map Prod.fst, Ω_hlpl (.var x) = none) :
+    PL.PLHLPLRel (Ω_pl.bindBotVars (vars.map PL.compileVarDecl)) (Ω_hlpl.bindBotVars vars) := by
+  induction vars generalizing Ω_pl Ω_hlpl with
+  | nil => exact hrel
+  | cons hd tl ih =>
+    rcases hd with ⟨x, τ⟩
+    simp only [List.map_cons, List.nodup_cons] at hnodup
+    have hx_fresh : Ω_hlpl (.var x) = none := hfresh x (by simp)
+    have hrel' := (PL.allocVar_preserves_pl_hlpl_rel (τ := τ) hrel hx_fresh).2
+    apply ih hrel' hnodup.2
+    intro y hy
+    have hne : (.var y : LLBC.Ident) ≠ .var x := by
+      intro h; injection h with h; injection h with _ h; subst h; exact hnodup.1 hy
+    rw [LLBC.State.set_ne _ _ hne]
+    exact hfresh y (by simp [hy])
+
+/-- The canonical initial `PL` state `fd.initPLState` and `LLBC` state `fd.initState` are related by `PLLLBCRel`. -/
+theorem PLLLBCRel.initPLState {fd : LLBC.FunDecl}
+    (hnodup : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide) :
+    PLLLBCRel fd.initPLState fd.initState := by
+  simp only [List.nodup_cons] at hnodup
+  have hrel_locals : PL.PLHLPLRel (PL.State.empty.bindBotVars (fd.locals.map PL.compileVarDecl)) (LLBC.State.empty.bindBotVars fd.locals) :=
+    plHLPLRel_bindBotVars PL.PLHLPLRel.empty hnodup.2 (fun _ _ => rfl)
+  have hret_fresh : (LLBC.State.empty.bindBotVars fd.locals) (.var fd.retVar) = none :=
+    bindBotVars_none_of_not_mem rfl hnodup.1
+  have hrel_init : PL.PLHLPLRel fd.initPLState fd.initState :=
+    (PL.allocVar_preserves_pl_hlpl_rel (τ := fd.retTy) hrel_locals hret_fresh).2
+  exact ⟨fd.initState_isLLBC, fd.initState, fd.initState_isHLPL, hrel_init, .refl fd.initState⟩
+
 /-- A program whose functions all borrow-check is semantically safe (`ProgSafe`). -/
 theorem progSafe_of_borrowChecks
     {prog : LLBC.Prog}
@@ -772,5 +833,20 @@ theorem end_to_end_hllc_to_pl_safety
   obtain ⟨Ω'_llbc, heq_llbc, _⟩ := PLLLBCStepResultRel.done_panic_inv hrel_res
   subst heq_llbc
   exact hno_panic_llbc n Ω'_llbc heval_llbc
+
+/-- **Compiled PL Absence of Panics (`pl_not_panic_of_hllc_eval_val`)**:
+    When the pure functional HLLC translation of a parameterless function `fd ∈ prog` evaluates
+    to a value (`.val v`), any execution of the compiled `PL` function body from its canonical
+    initial `PL` state `fd.initPLState` cannot produce `.panic`. -/
+theorem pl_not_panic_of_hllc_eval_val
+    {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {fuel : Nat} {v : HLLC.Val}
+    (hadeq : ProgAdequateHLLC prog prog_hllc)
+    (hmem : fd ∈ prog)
+    (heval : HLLC.eval prog_hllc fuel fuel (.call fd.name []) = some (.val v))
+    (hparams : fd.params = [] := by rfl)
+    (hnodup : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide) :
+    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n fd.initPLState
+      (PL.compileLLBCToPLStmt fd.body) (.done .panic Ω'_pl) :=
+  (end_to_end_hllc_to_pl_safety hadeq hmem hparams heval).2.2 (PLLLBCRel.initPLState hnodup) |>.2.2
 
 end LeanDev

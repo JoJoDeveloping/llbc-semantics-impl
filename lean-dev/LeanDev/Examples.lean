@@ -174,20 +174,20 @@ theorem all_examples_borrowChecksHLLC :
 #print axioms Choose.choose_main_never_panics
 #print axioms Choose.choose_end_to_end_safety
 
-/-- Combined absence-of-panic theorem across all 12 panic examples. -/
+/-- Combined absence-of-panic theorem across all 12 panic examples stated on the compiled `PL` level. -/
 theorem all_panic_examples_never_panic :
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc Choose.prog n Choose.mainDecl.initState Choose.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc BranchJoin.prog n BranchJoin.mainDecl.initState BranchJoin.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc CallChoose.prog n CallChoose.mainDecl.initState CallChoose.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc GetFst.prog n GetFst.mainDecl.initState GetFst.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc NestedLoop.prog n NestedLoop.mainDecl.initState NestedLoop.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc NestedMutBor.prog n NestedMutBor.mainDecl.initState NestedMutBor.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc OptionMatch.prog n OptionMatch.mainDecl.initState OptionMatch.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc PreciseReborrowMut.prog n PreciseReborrowMut.mainDecl.initState PreciseReborrowMut.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc PreciseReborrowShr.prog n PreciseReborrowShr.mainDecl.initState PreciseReborrowShr.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc RefIncr.prog n RefIncr.mainDecl.initState RefIncr.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc SharedBorrowMutate.prog n SharedBorrowMutate.mainDecl.initState SharedBorrowMutate.mainDecl.body (.done .panic Ω')) ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc Swap.prog n Swap.mainDecl.initState Swap.mainDecl.body (.done .panic Ω')) :=
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg Choose.prog) n Choose.mainDecl.initPLState (PL.compileLLBCToPLStmt Choose.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg BranchJoin.prog) n BranchJoin.mainDecl.initPLState (PL.compileLLBCToPLStmt BranchJoin.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg CallChoose.prog) n CallChoose.mainDecl.initPLState (PL.compileLLBCToPLStmt CallChoose.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg GetFst.prog) n GetFst.mainDecl.initPLState (PL.compileLLBCToPLStmt GetFst.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg NestedLoop.prog) n NestedLoop.mainDecl.initPLState (PL.compileLLBCToPLStmt NestedLoop.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg NestedMutBor.prog) n NestedMutBor.mainDecl.initPLState (PL.compileLLBCToPLStmt NestedMutBor.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg OptionMatch.prog) n OptionMatch.mainDecl.initPLState (PL.compileLLBCToPLStmt OptionMatch.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg PreciseReborrowMut.prog) n PreciseReborrowMut.mainDecl.initPLState (PL.compileLLBCToPLStmt PreciseReborrowMut.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg PreciseReborrowShr.prog) n PreciseReborrowShr.mainDecl.initPLState (PL.compileLLBCToPLStmt PreciseReborrowShr.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg RefIncr.prog) n RefIncr.mainDecl.initPLState (PL.compileLLBCToPLStmt RefIncr.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg SharedBorrowMutate.prog) n SharedBorrowMutate.mainDecl.initPLState (PL.compileLLBCToPLStmt SharedBorrowMutate.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg Swap.prog) n Swap.mainDecl.initPLState (PL.compileLLBCToPLStmt Swap.mainDecl.body) (.done .panic Ω'_pl)) :=
   ⟨Choose.choose_main_never_panics,
    BranchJoin.main_never_panics,
    CallChoose.main_never_panics,

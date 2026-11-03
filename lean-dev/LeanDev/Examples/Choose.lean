@@ -119,11 +119,12 @@ theorem choose_main_hllc_eval :
     HLLC.eval prog_hllc 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
   rfl
 
-/-- Litmus test: Absence of panics in concrete LLBC execution of `mainDecl`
-    derived from HLLC functional evaluation and simulation (Theorem 5.1). -/
+/-- Litmus test: Absence of panics in compiled PL execution of `mainDecl`
+    derived from HLLC functional evaluation and simulation. -/
 theorem choose_main_never_panics :
-    ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω') :=
-  llbc_not_panic_of_hllc_eval_val choose_prog_adequate_hllc (by simp [prog]) choose_main_hllc_eval
+    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
+      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+  pl_not_panic_of_hllc_eval_val choose_prog_adequate_hllc (by simp [prog]) choose_main_hllc_eval
 
 abbrev main_never_panics := choose_main_never_panics
 

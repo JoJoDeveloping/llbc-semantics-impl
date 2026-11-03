@@ -122,8 +122,9 @@ theorem main_hllc_eval :
   rfl
 
 theorem main_never_panics :
-    ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω') :=
-  llbc_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
+    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
+      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+  pl_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
 
 def example_option_match : IO Unit := printExample "option_match" prog prog_hllc
 
