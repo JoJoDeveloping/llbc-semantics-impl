@@ -336,17 +336,41 @@ theorem Val.lookup_loanShr_of_allBorrowShrResHaveLoan {Ω : State} {v : Val}
     · exact ih₀ h.1 hb₀
     · exact ih₁ h.2 hb₁
 
+/-- Number of fresh symbolic values consumed by `projOutputVal?` on type `τ`. -/
+def Ty.projSymCount : Ty → Nat
+  | .pair τ₀ τ₁ =>
+    if (.pair τ₀ τ₁ : Ty).hasBorrows then τ₀.projSymCount + τ₁.projSymCount else 1
+  | _ => 1
+
+/-- Number of fresh loans consumed by `projOutputVal?` and `initExternAbs` on type `τ`. -/
+def Ty.projLoanCount : Ty → Nat
+  | .pair τ₀ τ₁ =>
+    if (.pair τ₀ τ₁ : Ty).hasBorrows then τ₀.projLoanCount + τ₁.projLoanCount else 0
+  | .ref _ _ | .refMut _ _ => 1
+  | _ => 0
+
 /-- Region abstraction loan map produced by `projOutputVal?`. -/
 def projOutputAbs (σ₀ : SymId) (ℓ₀ : Loan) : Ty → RegionVar → List Val
+  | .pair τ₀ τ₁, ρ' =>
+    if (.pair τ₀ τ₁ : Ty).hasBorrows then
+      projOutputAbs σ₀ ℓ₀ τ₀ ρ' ++
+      projOutputAbs (σ₀ + τ₀.projSymCount) (ℓ₀ + τ₀.projLoanCount) τ₁ ρ'
+    else []
   | .ref ρ τ₀, ρ' => if ρ' == ρ then [.loanShr ℓ₀ (.sym σ₀ τ₀)] else []
   | .refMut ρ τ₀, ρ' => if ρ' == ρ then [.loanMut ℓ₀ τ₀] else []
-  | .pair (.refMut ρ₀ τ₀) (.refMut ρ₁ τ₁), ρ' =>
-    (if ρ' == ρ₀ then [.loanMut ℓ₀ τ₀] else []) ++
-    (if ρ' == ρ₁ then [.loanMut (ℓ₀ + 1) τ₁] else [])
   | _, _ => []
 
-/-- Computable `ProjOutput` value generator. -/
+/-- Computable `ProjOutput` value generator for arbitrary `Ty`. -/
 def projOutputVal? (Ω : State) (σ₀ : SymId) (ℓ₀ : Loan) : Ty → Option Val
+  | .pair τ₀ τ₁ =>
+    if (.pair τ₀ τ₁ : Ty).hasBorrows then
+      match projOutputVal? Ω σ₀ ℓ₀ τ₀,
+            projOutputVal? Ω (σ₀ + τ₀.projSymCount) (ℓ₀ + τ₀.projLoanCount) τ₁ with
+      | some v₀, some v₁ => some (.pair v₀ v₁)
+      | _, _ => none
+    else if !Ω.hasSym σ₀ then
+      some (.sym σ₀ (.pair τ₀ τ₁))
+    else none
   | .ref _ τ₀ =>
     if !τ₀.hasBorrows && !Ω.hasSym σ₀ && !Ω.hasLoan ℓ₀ then
       some (.borrowShr ℓ₀)
@@ -355,101 +379,363 @@ def projOutputVal? (Ω : State) (σ₀ : SymId) (ℓ₀ : Loan) : Ty → Option 
     if !τ₀.hasBorrows && !Ω.hasSym σ₀ && !Ω.hasLoan ℓ₀ then
       some (.borrowMut ℓ₀ (.sym σ₀ τ₀))
     else none
-  | .pair (.refMut _ τ₀) (.refMut _ τ₁) =>
-    if !τ₀.hasBorrows && !τ₁.hasBorrows &&
-       !Ω.hasSym σ₀ && !Ω.hasSym (σ₀ + 1) &&
-       !Ω.hasLoan ℓ₀ && !Ω.hasLoan (ℓ₀ + 1) then
-      some (.pair (.borrowMut ℓ₀ (.sym σ₀ τ₀)) (.borrowMut (ℓ₀ + 1) (.sym (σ₀ + 1) τ₁)))
-    else none
   | τ =>
     if !τ.hasBorrows && !Ω.hasSym σ₀ then
       some (.sym σ₀ τ)
     else none
 
-theorem projOutput_of_projOutputVal? {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan} {τ : Ty} {v_out : Val}
+private theorem not_bool_of_imp_bounds {b : Bool} {P : Prop} {x lo hi : Nat}
+    (h_imp : b = Bool.true ∨ P → lo ≤ x ∧ x < hi) (h_lt : x < lo) :
+    b = Bool.false ∧ ¬ P := by
+  refine ⟨Bool.eq_false_iff.mpr fun hb => ?_, fun hp => ?_⟩
+  · exact False.elim (Nat.lt_irrefl x (Nat.lt_of_lt_of_le h_lt (h_imp (Or.inl hb)).1))
+  · exact False.elim (Nat.lt_irrefl x (Nat.lt_of_lt_of_le h_lt (h_imp (Or.inr hp)).1))
+
+private theorem bounds_left {x a n₀ n₁ : Nat} (h : a ≤ x ∧ x < a + n₀) :
+    a ≤ x ∧ x < a + (n₀ + n₁) :=
+  ⟨h.1, Nat.lt_of_lt_of_le h.2 (Nat.add_assoc a n₀ n₁ ▸ Nat.le_add_right (a + n₀) n₁)⟩
+
+private theorem bounds_right {x a n₀ n₁ : Nat} (h : a + n₀ ≤ x ∧ x < a + n₀ + n₁) :
+    a ≤ x ∧ x < a + (n₀ + n₁) :=
+  ⟨Nat.le_trans (Nat.le_add_right a n₀) h.1, Nat.add_assoc a n₀ n₁ ▸ h.2⟩
+
+theorem projOutputVal?_spec {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan} {τ : Ty} {v_out : Val}
     (h : projOutputVal? Ω σ₀ ℓ₀ τ = some v_out) :
-    ProjOutput Ω τ v_out (projOutputAbs σ₀ ℓ₀ τ) := by
-  cases τ with
+    ProjOutput Ω τ v_out (projOutputAbs σ₀ ℓ₀ τ) ∧
+    (∀ σ, (v_out.containsSym σ = Bool.true ∨ AbsMap.containsSym (projOutputAbs σ₀ ℓ₀ τ) σ) →
+      σ₀ ≤ σ ∧ σ < σ₀ + τ.projSymCount) ∧
+    (∀ ℓ, (v_out.containsLoan ℓ = Bool.true ∨ AbsMap.containsLoan (projOutputAbs σ₀ ℓ₀ τ) ℓ) →
+      ℓ₀ ≤ ℓ ∧ ℓ < ℓ₀ + τ.projLoanCount) := by
+  induction τ generalizing σ₀ ℓ₀ v_out with
   | bool | int | unit | sum _ _ =>
     simp only [projOutputVal?, Bool.and_eq_true, Bool.not_eq_true'] at h
     split at h <;> try contradiction
     rename_i hcond
     injection h with hEq; subst hEq
-    exact .symbolic hcond.1 (State.freshSym_of_hasSym_false hcond.2)
-  | ref ρ τ₀ =>
+    refine ⟨.symbolic hcond.1 (State.freshSym_of_hasSym_false hcond.2), ?_, ?_⟩
+    · rintro σ (h₁ | ⟨ρ, w, hw, _⟩)
+      · simp only [Val.containsSym, beq_iff_eq] at h₁
+        subst h₁; simp [Ty.projSymCount]
+      · simp [projOutputAbs] at hw
+    · rintro ℓ (h₁ | ⟨ρ, w, hw, _⟩)
+      · simp [Val.containsLoan] at h₁
+      · simp [projOutputAbs] at hw
+  | ref ρ τ₀ _ =>
     simp only [projOutputVal?, Bool.and_eq_true, Bool.not_eq_true'] at h
     split at h <;> try contradiction
     rename_i hcond
     injection h with hEq; subst hEq
-    exact .shared hcond.1.1 (State.freshSym_of_hasSym_false hcond.1.2)
-      (State.freshLoan_of_hasLoan_false hcond.2)
-  | refMut ρ τ₀ =>
+    refine ⟨.shared hcond.1.1 (State.freshSym_of_hasSym_false hcond.1.2)
+      (State.freshLoan_of_hasLoan_false hcond.2), ?_, ?_⟩
+    · rintro σ (h₁ | ⟨ρ', w, hw, h₂⟩)
+      · simp [Val.containsSym] at h₁
+      · simp only [projOutputAbs] at hw
+        by_cases hρ : ρ' == ρ
+        · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
+          subst hw
+          simp only [Val.containsSym, beq_iff_eq] at h₂
+          subst h₂; simp [Ty.projSymCount]
+        · simp [hρ] at hw
+    · rintro ℓ (h₁ | ⟨ρ', w, hw, h₂⟩)
+      · simp only [Val.containsLoan, beq_iff_eq] at h₁
+        subst h₁; simp [Ty.projLoanCount]
+      · simp only [projOutputAbs] at hw
+        by_cases hρ : ρ' == ρ
+        · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
+          subst hw
+          simp only [Val.containsLoan, Bool.or_false, beq_iff_eq] at h₂
+          subst h₂; simp [Ty.projLoanCount]
+        · simp [hρ] at hw
+  | refMut ρ τ₀ _ =>
     simp only [projOutputVal?, Bool.and_eq_true, Bool.not_eq_true'] at h
     split at h <;> try contradiction
     rename_i hcond
     injection h with hEq; subst hEq
-    exact .mut hcond.1.1 (State.freshSym_of_hasSym_false hcond.1.2)
-      (State.freshLoan_of_hasLoan_false hcond.2)
-  | pair τ₀ τ₁ =>
-    cases τ₀ with
-    | refMut ρ₀ τ₀' =>
-      cases τ₁ with
-      | refMut ρ₁ τ₁' =>
-        simp only [projOutputVal?, Bool.and_eq_true, Bool.not_eq_true'] at h
-        split at h <;> try contradiction
-        rename_i hcond
-        rcases hcond with ⟨⟨⟨⟨⟨hno₀, hno₁⟩, hsym₀⟩, hsym₁⟩, hloan₀⟩, hloan₁⟩
-        injection h with hEq; subst hEq
-        refine .pair
-          (.mut hno₀ (State.freshSym_of_hasSym_false hsym₀) (State.freshLoan_of_hasLoan_false hloan₀))
-          (.mut hno₁ (State.freshSym_of_hasSym_false hsym₁) (State.freshLoan_of_hasLoan_false hloan₁))
-          ⟨?_, ?_⟩
-        · intro σ hσ
-          have hEqσ : σ = σ₀ := by
-            rcases hσ with h₁ | ⟨ρ, w, hw, h₂⟩
-            · simp only [Val.containsSym, beq_iff_eq] at h₁
-              exact h₁
-            · by_cases hρ : ρ == ρ₀
-              · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
-                subst hw; simp [Val.containsSym] at h₂
-              · simp [hρ] at hw
-          rw [hEqσ]
-          refine ⟨by simp [Val.containsSym, beq_false_of_ne (Nat.ne_of_lt (Nat.lt_succ_self σ₀))], ?_⟩
-          rintro ⟨ρ, w, hw, h₂⟩
-          by_cases hρ : ρ == ρ₁
-          · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
-            subst hw; simp [Val.containsSym] at h₂
-          · simp [hρ] at hw
-        · intro ℓ hℓ
-          have hEqℓ : ℓ = ℓ₀ := by
-            rcases hℓ with h₁ | ⟨ρ, w, hw, h₂⟩
-            · simp only [Val.containsLoan, Bool.or_false, beq_iff_eq] at h₁
-              exact h₁
-            · by_cases hρ : ρ == ρ₀
-              · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
-                subst hw; simp [Val.containsLoan] at h₂; exact h₂
-              · simp [hρ] at hw
-          rw [hEqℓ]
-          refine ⟨by simp [Val.containsLoan, beq_false_of_ne (Nat.ne_of_lt (Nat.lt_succ_self ℓ₀))], ?_⟩
-          rintro ⟨ρ, w, hw, h₂⟩
-          by_cases hρ : ρ == ρ₁
-          · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
-            subst hw
-            simp only [Val.containsLoan, beq_iff_eq] at h₂
-            exact Nat.ne_of_lt (Nat.lt_succ_self ℓ₀) h₂
-          · simp [hρ] at hw
-      | _ =>
-        simp only [projOutputVal?, Bool.and_eq_true, Bool.not_eq_true'] at h
-        split at h <;> try contradiction
-        rename_i hcond
-        injection h with hEq; subst hEq
-        exact .symbolic hcond.1 (State.freshSym_of_hasSym_false hcond.2)
-    | _ =>
-      simp only [projOutputVal?, Bool.and_eq_true, Bool.not_eq_true'] at h
+    refine ⟨.mut hcond.1.1 (State.freshSym_of_hasSym_false hcond.1.2)
+      (State.freshLoan_of_hasLoan_false hcond.2), ?_, ?_⟩
+    · rintro σ (h₁ | ⟨ρ', w, hw, h₂⟩)
+      · simp only [Val.containsSym, beq_iff_eq] at h₁
+        subst h₁; simp [Ty.projSymCount]
+      · simp only [projOutputAbs] at hw
+        by_cases hρ : ρ' == ρ
+        · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
+          subst hw; simp [Val.containsSym] at h₂
+        · simp [hρ] at hw
+    · rintro ℓ (h₁ | ⟨ρ', w, hw, h₂⟩)
+      · simp only [Val.containsLoan, Bool.or_false, beq_iff_eq] at h₁
+        subst h₁; simp [Ty.projLoanCount]
+      · simp only [projOutputAbs] at hw
+        by_cases hρ : ρ' == ρ
+        · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
+          subst hw
+          simp only [Val.containsLoan, beq_iff_eq] at h₂
+          subst h₂; simp [Ty.projLoanCount]
+        · simp [hρ] at hw
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    unfold projOutputVal? at h
+    split at h
+    · rename_i hbor
       split at h <;> try contradiction
-      rename_i hcond
+      rename_i v₀ v₁ h₀ h₁
       injection h with hEq; subst hEq
-      exact .symbolic hcond.1 (State.freshSym_of_hasSym_false hcond.2)
+      obtain ⟨hp₀, hsym₀, hloan₀⟩ := ih₀ h₀
+      obtain ⟨hp₁, hsym₁, hloan₁⟩ := ih₁ h₁
+      have h_abs : projOutputAbs σ₀ ℓ₀ (.pair τ₀ τ₁) =
+          fun ρ => projOutputAbs σ₀ ℓ₀ τ₀ ρ ++
+            projOutputAbs (σ₀ + τ₀.projSymCount) (ℓ₀ + τ₀.projLoanCount) τ₁ ρ := by
+        funext ρ; simp [projOutputAbs, hbor]
+      rw [h_abs]
+      refine ⟨.pair hp₀ hp₁ ⟨?_, ?_⟩, ?_, ?_⟩
+      · intro σ hσ
+        exact not_bool_of_imp_bounds (hsym₁ σ) (hsym₀ σ hσ).2
+      · intro ℓ hℓ
+        exact not_bool_of_imp_bounds (hloan₁ ℓ) (hloan₀ ℓ hℓ).2
+      · intro σ hσ
+        simp only [Ty.projSymCount, hbor, ↓reduceIte]
+        rcases hσ with h_v | ⟨ρ, w, hw, hw_s⟩
+        · simp only [Val.containsSym, Bool.or_eq_true] at h_v
+          rcases h_v with hv₀ | hv₁
+          · exact bounds_left (hsym₀ σ (Or.inl hv₀))
+          · exact bounds_right (hsym₁ σ (Or.inl hv₁))
+        · rcases List.mem_append.mp hw with hw₀ | hw₁
+          · exact bounds_left (hsym₀ σ (Or.inr ⟨ρ, w, hw₀, hw_s⟩))
+          · exact bounds_right (hsym₁ σ (Or.inr ⟨ρ, w, hw₁, hw_s⟩))
+      · intro ℓ hℓ
+        simp only [Ty.projLoanCount, hbor, ↓reduceIte]
+        rcases hℓ with h_v | ⟨ρ, w, hw, hw_l⟩
+        · simp only [Val.containsLoan, Bool.or_eq_true] at h_v
+          rcases h_v with hv₀ | hv₁
+          · exact bounds_left (hloan₀ ℓ (Or.inl hv₀))
+          · exact bounds_right (hloan₁ ℓ (Or.inl hv₁))
+        · rcases List.mem_append.mp hw with hw₀ | hw₁
+          · exact bounds_left (hloan₀ ℓ (Or.inr ⟨ρ, w, hw₀, hw_l⟩))
+          · exact bounds_right (hloan₁ ℓ (Or.inr ⟨ρ, w, hw₁, hw_l⟩))
+    · rename_i hnoBor
+      have hnoBor' : (Ty.pair τ₀ τ₁).hasBorrows = Bool.false :=
+        Bool.eq_false_iff.mpr hnoBor
+      split at h <;> try contradiction
+      rename_i hsym
+      simp only [Bool.not_eq_true'] at hsym
+      injection h with hEq; subst hEq
+      have h_abs : projOutputAbs σ₀ ℓ₀ (.pair τ₀ τ₁) = fun _ => [] := by
+        funext ρ; simp [projOutputAbs, hnoBor']
+      rw [h_abs]
+      refine ⟨.symbolic hnoBor' (State.freshSym_of_hasSym_false hsym), ?_, ?_⟩
+      · rintro σ (h₁ | ⟨ρ, w, hw, _⟩)
+        · simp only [Val.containsSym, beq_iff_eq] at h₁
+          subst h₁; simp [Ty.projSymCount, hnoBor']
+        · simp at hw
+      · rintro ℓ (h₁ | ⟨ρ, w, hw, _⟩)
+        · simp [Val.containsLoan] at h₁
+        · simp at hw
+
+theorem projOutput_of_projOutputVal? {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan} {τ : Ty} {v_out : Val}
+    (h : projOutputVal? Ω σ₀ ℓ₀ τ = some v_out) :
+    ProjOutput Ω τ v_out (projOutputAbs σ₀ ℓ₀ τ) :=
+  (projOutputVal?_spec h).1
+
+/-- Total number of symbolic values consumed by `projOutputListVal?` across `τs`. -/
+def projSymCountList : List Ty → Nat
+  | [] => 0
+  | τ :: τs => τ.projSymCount + projSymCountList τs
+
+/-- Total number of loans consumed by `projOutputListVal?` and `initExternListAbs` across `τs`. -/
+def projLoanCountList : List Ty → Nat
+  | [] => 0
+  | τ :: τs => τ.projLoanCount + projLoanCountList τs
+
+/-- Region abstraction loan map produced by `projOutputListVal?`. -/
+def projOutputListAbs (σ₀ : SymId) (ℓ₀ : Loan) : List Ty → RegionVar → List Val
+  | [], _ => []
+  | τ :: τs, ρ =>
+    projOutputAbs σ₀ ℓ₀ τ ρ ++
+    projOutputListAbs (σ₀ + τ.projSymCount) (ℓ₀ + τ.projLoanCount) τs ρ
+
+/-- Computable `ProjOutputList` value generator across a list of parameter types. -/
+def projOutputListVal? (Ω : State) (σ₀ : SymId) (ℓ₀ : Loan) : List Ty → Option (List Val)
+  | [] => some []
+  | τ :: τs =>
+    match projOutputVal? Ω σ₀ ℓ₀ τ,
+          projOutputListVal? Ω (σ₀ + τ.projSymCount) (ℓ₀ + τ.projLoanCount) τs with
+    | some v, some vs => some (v :: vs)
+    | _, _ => none
+
+theorem projOutputListVal?_spec {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan} {τs : List Ty} {vs : List Val}
+    (h : projOutputListVal? Ω σ₀ ℓ₀ τs = some vs) :
+    ProjOutputList Ω τs vs (projOutputListAbs σ₀ ℓ₀ τs) ∧
+    (∀ σ, ((vs.any (fun v => v.containsSym σ)) = Bool.true ∨ AbsMap.containsSym (projOutputListAbs σ₀ ℓ₀ τs) σ) →
+      σ₀ ≤ σ ∧ σ < σ₀ + projSymCountList τs) ∧
+    (∀ ℓ, ((vs.any (fun v => v.containsLoan ℓ)) = Bool.true ∨ AbsMap.containsLoan (projOutputListAbs σ₀ ℓ₀ τs) ℓ) →
+      ℓ₀ ≤ ℓ ∧ ℓ < ℓ₀ + projLoanCountList τs) := by
+  induction τs generalizing σ₀ ℓ₀ vs with
+  | nil =>
+    simp only [projOutputListVal?, Option.some.injEq] at h
+    subst h
+    refine ⟨.nil, ?_, ?_⟩
+    · rintro σ (h₁ | ⟨ρ, w, hw, _⟩)
+      · simp at h₁
+      · simp [projOutputListAbs] at hw
+    · rintro ℓ (h₁ | ⟨ρ, w, hw, _⟩)
+      · simp at h₁
+      · simp [projOutputListAbs] at hw
+  | cons τ τs ih =>
+    simp only [projOutputListVal?] at h
+    split at h <;> try contradiction
+    rename_i v vs_tl hv hvs
+    injection h with hEq; subst hEq
+    obtain ⟨hp_hd, hsym_hd, hloan_hd⟩ := projOutputVal?_spec hv
+    obtain ⟨hp_tl, hsym_tl, hloan_tl⟩ := ih hvs
+    refine ⟨.cons hp_hd hp_tl ⟨?_, ?_⟩, ?_, ?_⟩
+    · intro σ hσ
+      exact not_bool_of_imp_bounds (hsym_tl σ) (hsym_hd σ hσ).2
+    · intro ℓ hℓ
+      exact not_bool_of_imp_bounds (hloan_tl ℓ) (hloan_hd ℓ hℓ).2
+    · intro σ hσ
+      simp only [projSymCountList]
+      rcases hσ with h_v | ⟨ρ, w, hw, hw_s⟩
+      · simp only [List.any_cons, Bool.or_eq_true] at h_v
+        rcases h_v with hv₀ | hv₁
+        · exact bounds_left (hsym_hd σ (Or.inl hv₀))
+        · exact bounds_right (hsym_tl σ (Or.inl hv₁))
+      · rcases List.mem_append.mp hw with hw₀ | hw₁
+        · exact bounds_left (hsym_hd σ (Or.inr ⟨ρ, w, hw₀, hw_s⟩))
+        · exact bounds_right (hsym_tl σ (Or.inr ⟨ρ, w, hw₁, hw_s⟩))
+    · intro ℓ hℓ
+      simp only [projLoanCountList]
+      rcases hℓ with h_v | ⟨ρ, w, hw, hw_l⟩
+      · simp only [List.any_cons, Bool.or_eq_true] at h_v
+        rcases h_v with hv₀ | hv₁
+        · exact bounds_left (hloan_hd ℓ (Or.inl hv₀))
+        · exact bounds_right (hloan_tl ℓ (Or.inl hv₁))
+      · rcases List.mem_append.mp hw with hw₀ | hw₁
+        · exact bounds_left (hloan_hd ℓ (Or.inr ⟨ρ, w, hw₀, hw_l⟩))
+        · exact bounds_right (hloan_tl ℓ (Or.inr ⟨ρ, w, hw₁, hw_l⟩))
+
+theorem projOutputList_of_projOutputListVal? {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan} {τs : List Ty} {vs : List Val}
+    (h : projOutputListVal? Ω σ₀ ℓ₀ τs = some vs) :
+    ProjOutputList Ω τs vs (projOutputListAbs σ₀ ℓ₀ τs) :=
+  (projOutputListVal?_spec h).1
+
+/-- Region abstraction external-borrow map for `InitExtern` starting at loan ID `ℓ₀`. -/
+def initExternAbs (ℓ₀ : Loan) : Ty → RegionVar → List Val
+  | .pair τ₀ τ₁, ρ' =>
+    if (.pair τ₀ τ₁ : Ty).hasBorrows then
+      initExternAbs ℓ₀ τ₀ ρ' ++ initExternAbs (ℓ₀ + τ₀.projLoanCount) τ₁ ρ'
+    else []
+  | .ref ρ _, ρ' => if ρ' == ρ then [.borrowShr ℓ₀] else []
+  | .refMut ρ τ₀, ρ' => if ρ' == ρ then [.borrowMut ℓ₀ (.ignored τ₀)] else []
+  | _, _ => []
+
+/-- Computable check for `InitExtern Ω τ (initExternAbs ℓ₀ τ)`. -/
+def initExternCheck (Ω : State) (ℓ₀ : Loan) : Ty → Bool
+  | .pair τ₀ τ₁ =>
+    if (.pair τ₀ τ₁ : Ty).hasBorrows then
+      initExternCheck Ω ℓ₀ τ₀ && initExternCheck Ω (ℓ₀ + τ₀.projLoanCount) τ₁
+    else Bool.true
+  | .ref _ τ₀ | .refMut _ τ₀ => !τ₀.hasBorrows && !Ω.hasLoan ℓ₀
+  | τ => !τ.hasBorrows
+
+theorem initExternCheck_spec {Ω : State} {ℓ₀ : Loan} {τ : Ty}
+    (h : initExternCheck Ω ℓ₀ τ = Bool.true) :
+    InitExtern Ω τ (initExternAbs ℓ₀ τ) ∧
+    (∀ ℓ, AbsMap.containsLoan (initExternAbs ℓ₀ τ) ℓ → ℓ₀ ≤ ℓ ∧ ℓ < ℓ₀ + τ.projLoanCount) := by
+  induction τ generalizing ℓ₀ with
+  | bool | int | unit | sum _ _ =>
+    simp only [initExternCheck, Bool.not_eq_true'] at h
+    refine ⟨.symbolic h, ?_⟩
+    rintro ℓ ⟨ρ, w, hw, _⟩; simp [initExternAbs] at hw
+  | ref ρ τ₀ _ =>
+    simp only [initExternCheck, Bool.and_eq_true, Bool.not_eq_true'] at h
+    refine ⟨.shared h.1 (State.freshLoan_of_hasLoan_false h.2), ?_⟩
+    rintro ℓ ⟨ρ', w, hw, hℓ⟩
+    simp only [initExternAbs] at hw
+    by_cases hρ : ρ' == ρ
+    · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
+      subst hw
+      simp only [Val.containsLoan, beq_iff_eq] at hℓ
+      subst hℓ; simp [Ty.projLoanCount]
+    · simp [hρ] at hw
+  | refMut ρ τ₀ _ =>
+    simp only [initExternCheck, Bool.and_eq_true, Bool.not_eq_true'] at h
+    refine ⟨.mut h.1 (State.freshLoan_of_hasLoan_false h.2), ?_⟩
+    rintro ℓ ⟨ρ', w, hw, hℓ⟩
+    simp only [initExternAbs] at hw
+    by_cases hρ : ρ' == ρ
+    · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
+      subst hw
+      simp only [Val.containsLoan, Bool.or_false, beq_iff_eq] at hℓ
+      subst hℓ; simp [Ty.projLoanCount]
+    · simp [hρ] at hw
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    unfold initExternCheck at h
+    split at h
+    · rename_i hbor
+      simp only [Bool.and_eq_true] at h
+      obtain ⟨he₀, hloan₀⟩ := ih₀ h.1
+      obtain ⟨he₁, hloan₁⟩ := ih₁ h.2
+      have h_abs : initExternAbs ℓ₀ (.pair τ₀ τ₁) =
+          fun ρ => initExternAbs ℓ₀ τ₀ ρ ++ initExternAbs (ℓ₀ + τ₀.projLoanCount) τ₁ ρ := by
+        funext ρ; simp [initExternAbs, hbor]
+      rw [h_abs]
+      refine ⟨.pair he₀ he₁ ?_, ?_⟩
+      · intro ℓ hℓ₀ hℓ₁
+        exact Nat.lt_irrefl ℓ (Nat.lt_of_lt_of_le (hloan₀ ℓ hℓ₀).2 (hloan₁ ℓ hℓ₁).1)
+      · rintro ℓ ⟨ρ, w, hw, hw_l⟩
+        simp only [Ty.projLoanCount, hbor, ↓reduceIte]
+        rcases List.mem_append.mp hw with hw₀ | hw₁
+        · exact bounds_left (hloan₀ ℓ ⟨ρ, w, hw₀, hw_l⟩)
+        · exact bounds_right (hloan₁ ℓ ⟨ρ, w, hw₁, hw_l⟩)
+    · rename_i hnoBor
+      have hnoBor' : (Ty.pair τ₀ τ₁).hasBorrows = Bool.false :=
+        Bool.eq_false_iff.mpr hnoBor
+      have h_abs : initExternAbs ℓ₀ (.pair τ₀ τ₁) = fun _ => [] := by
+        funext ρ; simp [initExternAbs, hnoBor']
+      rw [h_abs]
+      refine ⟨.symbolic hnoBor', ?_⟩
+      rintro ℓ ⟨ρ, w, hw, _⟩; simp at hw
+
+theorem initExtern_of_initExternCheck {Ω : State} {ℓ₀ : Loan} {τ : Ty}
+    (h : initExternCheck Ω ℓ₀ τ = Bool.true) :
+    InitExtern Ω τ (initExternAbs ℓ₀ τ) :=
+  (initExternCheck_spec h).1
+
+/-- Region abstraction external-borrow map across parameter types `τs` starting at loan ID `ℓ₀`. -/
+def initExternListAbs (ℓ₀ : Loan) : List Ty → RegionVar → List Val
+  | [], _ => []
+  | τ :: τs, ρ =>
+    initExternAbs ℓ₀ τ ρ ++ initExternListAbs (ℓ₀ + τ.projLoanCount) τs ρ
+
+/-- Computable check for `InitExternList Ω τs (initExternListAbs ℓ₀ τs)`. -/
+def initExternListCheck (Ω : State) (ℓ₀ : Loan) : List Ty → Bool
+  | [] => Bool.true
+  | τ :: τs =>
+    initExternCheck Ω ℓ₀ τ && initExternListCheck Ω (ℓ₀ + τ.projLoanCount) τs
+
+theorem initExternListCheck_spec {Ω : State} {ℓ₀ : Loan} {τs : List Ty}
+    (h : initExternListCheck Ω ℓ₀ τs = Bool.true) :
+    InitExternList Ω τs (initExternListAbs ℓ₀ τs) ∧
+    (∀ ℓ, AbsMap.containsLoan (initExternListAbs ℓ₀ τs) ℓ → ℓ₀ ≤ ℓ ∧ ℓ < ℓ₀ + projLoanCountList τs) := by
+  induction τs generalizing ℓ₀ with
+  | nil =>
+    refine ⟨.nil, ?_⟩
+    rintro ℓ ⟨ρ, w, hw, _⟩; simp [initExternListAbs] at hw
+  | cons τ τs ih =>
+    simp only [initExternListCheck, Bool.and_eq_true] at h
+    obtain ⟨he_hd, hloan_hd⟩ := initExternCheck_spec h.1
+    obtain ⟨he_tl, hloan_tl⟩ := ih h.2
+    refine ⟨.cons he_hd he_tl ?_, ?_⟩
+    · intro ℓ hℓ₀ hℓ₁
+      exact Nat.lt_irrefl ℓ (Nat.lt_of_lt_of_le (hloan_hd ℓ hℓ₀).2 (hloan_tl ℓ hℓ₁).1)
+    · rintro ℓ ⟨ρ, w, hw, hw_l⟩
+      simp only [projLoanCountList]
+      rcases List.mem_append.mp hw with hw₀ | hw₁
+      · exact bounds_left (hloan_hd ℓ ⟨ρ, w, hw₀, hw_l⟩)
+      · exact bounds_right (hloan_tl ℓ ⟨ρ, w, hw₁, hw_l⟩)
+
+theorem initExternList_of_initExternListCheck {Ω : State} {ℓ₀ : Loan} {τs : List Ty}
+    (h : initExternListCheck Ω ℓ₀ τs = Bool.true) :
+    InitExternList Ω τs (initExternListAbs ℓ₀ τs) :=
+  (initExternListCheck_spec h).1
 
 /-- Enumerate all loan IDs (`loan^m`, `loan^s`, `borrow^m`, `borrow^s`, `borrow^r`) in `v`. -/
 def Val.allLoans : Val → List Loan
@@ -612,8 +898,15 @@ def State.findAnyMutBorrowHole? (Ω : State) (ℓ : Loan) : Option Hole :=
     | some (.borrowMut ℓ' _) => ℓ' == ℓ && !h.insideAbs
     | _ => Bool.false
 
-/-- Find any non-abstraction `borrow^s ℓ` hole in `Ω` (even if nested inside a `borrow^m`). -/
+/-- Find any non-abstraction `borrow^s ℓ` or `borrow^r ℓ` hole in `Ω` (even if nested inside a `borrow^m`). -/
 def State.findAnyShrBorrowHole? (Ω : State) (ℓ : Loan) : Option Hole :=
+  Ω.allHoles.find? fun h =>
+    match Ω.lookup h with
+    | some (.borrowShr ℓ') | some (.borrowRes ℓ') => ℓ' == ℓ && !h.insideAbs
+    | _ => Bool.false
+
+/-- Find any non-abstraction `borrow^s ℓ` (strictly shared) hole in `Ω`. -/
+def State.findStrictShrBorrowHole? (Ω : State) (ℓ : Loan) : Option Hole :=
   Ω.allHoles.find? fun h =>
     match Ω.lookup h with
     | some (.borrowShr ℓ') => ℓ' == ℓ && !h.insideAbs
@@ -662,6 +955,75 @@ def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State) : Nat → Loan → Optio
           | none =>
             if !Ω.hasBorrowShrRes ℓ then some (.endShrLoan ℓ) else none
       | none => none
+
+/-- Heuristic to find the next `ReorgStep` needed to activate reserved borrow `borrow^r ℓ` in `Ω`. -/
+def stepToActivateReserved? (fixedAbs : List AbsId) (Ω : State) (fuel : Nat) (ℓ : Loan) : Option ReorgStep :=
+  match Ω.findResBorrowHole? ℓ with
+  | some h_res =>
+    match enclosingMutBorrowLoan? Ω h_res with
+    | some ℓ_outer => stepToEndLoan? fixedAbs Ω fuel ℓ_outer
+    | none =>
+      match Ω.findSharedLoanHole? ℓ with
+      | some h_loan =>
+        match Ω.lookup h_loan with
+        | some (.loanShr _ v) =>
+          match v.firstLoan? with
+          | some ℓ_inner => stepToEndLoan? fixedAbs Ω fuel ℓ_inner
+          | none =>
+            match Ω.findStrictShrBorrowHole? ℓ with
+            | some h_shr =>
+              match enclosingMutBorrowLoan? Ω h_shr with
+              | some ℓ_outer => stepToEndLoan? fixedAbs Ω fuel ℓ_outer
+              | none => some (.endShrBor ℓ)
+            | none =>
+              match Ω.abs.find? (fun A => !fixedAbs.contains A.absId && A.containsBorrowShrRes ℓ) with
+              | some A =>
+                match A.vals.findSome? Val.firstLoan? with
+                | some ℓ' => stepToEndLoan? fixedAbs Ω fuel ℓ'
+                | none => some (.endAbs A.absId)
+              | none => some (.activateReserved ℓ)
+        | _ => none
+      | none => none
+  | none => none
+
+/-- Find a reserved borrow `borrow^r ℓ` along place `p` (e.g. when dereferencing `p` or passing `p` as `&mut`). -/
+def findResBorrowForPlace? (Ω : State) (k : Cap) : Place → Option Loan
+  | .var x _ =>
+    match Ω (.var x) with
+    | some (.borrowRes ℓ) => some ℓ
+    | _ => none
+  | .proj q _ => findResBorrowForPlace? Ω k q
+  | .deref q =>
+    match findResBorrowForPlace? Ω k q with
+    | some ℓ => some ℓ
+    | none =>
+      match resolvePlace? Ω k q with
+      | some h₀ =>
+        let h := match Ω.lookup h₀ with | some v₀ => stripSharedLoans Ω k h₀ v₀ | none => h₀
+        match Ω.lookup h with
+        | some (.borrowRes ℓ) => some ℓ
+        | _ => none
+      | none => none
+
+def findResBorrowForOp? (Ω : State) : Operand → Option Loan
+  | .move p => findResBorrowForPlace? Ω .mov p
+  | .copy p => findResBorrowForPlace? Ω .imm p
+  | .lit _ => none
+  | .left op _ | .right op _ => findResBorrowForOp? Ω op
+  | .pair op₀ op₁ => (findResBorrowForOp? Ω op₀).orElse (fun _ => findResBorrowForOp? Ω op₁)
+
+def findResBorrowForRval? (Ω : State) : Rval → Option Loan
+  | .op o | .unop _ o => findResBorrowForOp? Ω o
+  | .binop _ o₀ o₁ => (findResBorrowForOp? Ω o₀).orElse (fun _ => findResBorrowForOp? Ω o₁)
+  | .mutBorrow p | .reservedBorrow p => findResBorrowForPlace? Ω .mut p
+  | .sharedBorrow p | .rawPtr p => findResBorrowForPlace? Ω .imm p
+
+/-- Find the first reserved borrow `borrow^r ℓ` inside a value `v`. -/
+def Val.firstResBorrow? : Val → Option Loan
+  | .borrowRes ℓ => some ℓ
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.firstResBorrow?
+  | .pair v₀ v₁ => v₀.firstResBorrow?.orElse (fun _ => v₁.firstResBorrow?)
+  | _ => none
 
 /-- Trace a place `p` under capability `k` to find either its target hole or a blocking loan `ℓ`. -/
 def tracePlaceBlocking? (Ω : State) (k : Cap) : Place → Option (Hole ⊕ Loan)
@@ -767,37 +1129,64 @@ def findExpandPairHoleForRval? (Ω : State) : Rval → Option Hole
   | .mutBorrow p | .reservedBorrow p => findExpandPairHoleForPlace? Ω .mut p
   | .sharedBorrow p | .rawPtr p => findExpandPairHoleForPlace? Ω .imm p
 
-/-- Heuristic selecting the next `ReorgStep` when statement `s` is blocked by a loan or symbolic pair in `Ω`. -/
-def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) : Stmt → Option ReorgStep
+/-- Heuristic selecting the next `ReorgStep` when statement `s` is blocked by a loan, reserved borrow, or symbolic pair in `Ω`. -/
+def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var := "ret") : Option ReorgStep :=
+  match s with
   | .assign p rv =>
     match (findBlockingLoanForRval? Ω rv).orElse (fun _ => findBlockingLoanForPlace? Ω .mut p) with
     | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
     | none =>
-      ((findExpandPairHoleForRval? Ω rv).orElse (fun _ => findExpandPairHoleForPlace? Ω .mut p)).map .expandPair
+      match ((findExpandPairHoleForRval? Ω rv).orElse (fun _ => findExpandPairHoleForPlace? Ω .mut p)).map .expandPair with
+      | some step => some step
+      | none =>
+        match (findResBorrowForRval? Ω rv).orElse (fun _ => findResBorrowForPlace? Ω .mut p) with
+        | some ℓ => stepToActivateReserved? fixedAbs Ω 10 ℓ
+        | none => none
   | .output p | .matchSum p _ _ =>
     match findBlockingLoanForPlace? Ω .imm p with
     | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
-    | none => (findExpandPairHoleForPlace? Ω .imm p).map .expandPair
+    | none =>
+      match (findExpandPairHoleForPlace? Ω .imm p).map .expandPair with
+      | some step => some step
+      | none =>
+        match findResBorrowForPlace? Ω .imm p with
+        | some ℓ => stepToActivateReserved? fixedAbs Ω 10 ℓ
+        | none => none
   | .ite cond _ _ =>
     match findBlockingLoanForOp? Ω cond with
     | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
-    | none => (findExpandPairHoleForOp? Ω cond).map .expandPair
+    | none =>
+      match (findExpandPairHoleForOp? Ω cond).map .expandPair with
+      | some step => some step
+      | none =>
+        match findResBorrowForOp? Ω cond with
+        | some ℓ => stepToActivateReserved? fixedAbs Ω 10 ℓ
+        | none => none
   | .call dest _ args =>
     match (args.findSome? (findBlockingLoanForOp? Ω)).orElse (fun _ => findBlockingLoanForPlace? Ω .mut dest) with
     | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
     | none =>
-      ((args.findSome? (findExpandPairHoleForOp? Ω)).orElse (fun _ => findExpandPairHoleForPlace? Ω .mut dest)).map .expandPair
+      match ((args.findSome? (findExpandPairHoleForOp? Ω)).orElse (fun _ => findExpandPairHoleForPlace? Ω .mut dest)).map .expandPair with
+      | some step => some step
+      | none =>
+        match (args.findSome? (findResBorrowForOp? Ω)).orElse (fun _ => findResBorrowForPlace? Ω .mut dest) with
+        | some ℓ => stepToActivateReserved? fixedAbs Ω 10 ℓ
+        | none => none
   | .ret =>
-    let retLoans := match Ω (.var "ret") with | some v_ret => v_ret.allLoans | none => []
-    match (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.firstLoanExcept? retLoans) with
-    | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
+    let v_ret? := Ω (.var retVar)
+    match v_ret?.bind Val.firstResBorrow? with
+    | some ℓ_res => stepToActivateReserved? fixedAbs Ω 10 ℓ_res
     | none =>
-      match Ω.abs.find? (fun A => !fixedAbs.contains A.absId) with
-      | some A =>
-        match A.vals.findSome? (Val.firstLoanExcept? retLoans) with
-        | some ℓ' => stepToEndLoan? fixedAbs Ω 10 ℓ'
-        | none => some (.endAbs A.absId)
-      | none => none
+      let retLoans := match v_ret? with | some v_ret => v_ret.allLoans | none => []
+      match (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.firstLoanExcept? retLoans) with
+      | some ℓ => stepToEndLoan? fixedAbs Ω 10 ℓ
+      | none =>
+        match Ω.abs.find? (fun A => !fixedAbs.contains A.absId) with
+        | some A =>
+          match A.vals.findSome? (Val.firstLoanExcept? retLoans) with
+          | some ℓ' => stepToEndLoan? fixedAbs Ω 10 ℓ'
+          | none => some (.endAbs A.absId)
+        | none => none
   | _ => none
 
 /-- Continuation evaluator for `SymEvalCont`. -/
@@ -936,206 +1325,406 @@ def pickLoopInvariant (fixedAbs : List AbsId) (Ω : State) (p : Var) (ℓ_cur : 
             .reborrowMutBorAbs (.id (.var p)) ℓ a,
             .toSym (.step (.id (.var p)) .borrowMut) 0 τ])
 
-/-- Join two singleton `.unit` branch outcomes `[(.unit, Ω₀)]` and `[(.unit, Ω₁)]`
-    via `joinAndCollapse?` (Theorem 5.1), failing (`none`) if join or collapse fails. -/
-def joinSingletonUnitBranches? (S₀ S₁ : List (Outcome × State)) : Option (List (Outcome × State)) :=
-  match S₀, S₁ with
-  | [(.unit, Ω₀)], [(.unit, Ω₁)] =>
+/-- Fold `joinAndCollapse?` across a non-empty list of states `Ω₀ :: rest`,
+    returning `some Ω_joined` if every pairwise join succeeds. -/
+def joinStateList? (Ω₀ : State) : List State → Option State
+  | [] => some Ω₀
+  | Ω₁ :: rest =>
     match joinAndCollapse? Ω₀ Ω₁ with
-    | some Ω_joined => some [(.unit, Ω_joined)]
+    | some Ω₀₁ => joinStateList? Ω₀₁ rest
     | none => none
-  | _, _ => some (S₀ ++ S₁)
 
-theorem symEvalStmt_of_joinSingletonUnitBranches? {prog : Prog} {Ω : State} {s : Stmt}
-    {S₀ S₁ S : List (Outcome × State)}
-    (heval : SymEvalStmt prog Ω s (S₀ ++ S₁))
-    (hj : joinSingletonUnitBranches? S₀ S₁ = some S) :
-    SymEvalStmt prog Ω s S := by
-  unfold joinSingletonUnitBranches? at hj
-  split at hj
-  · rename_i Ω₀ Ω₁
-    cases hjc : joinAndCollapse? Ω₀ Ω₁ with
-    | none => rw [hjc] at hj; contradiction
-    | some Ω_joined =>
-      rw [hjc] at hj
-      injection hj with hEq; subst hEq
-      have ⟨hrel₀, hrel₁⟩ := stateRel_of_joinAndCollapse? hjc
-      refine .join heval ?_ ?_
-      · intro r Ω_b hmem
-        simp only [List.singleton_append, List.mem_cons, List.not_mem_nil, or_false, Prod.mk.injEq] at hmem
-        rcases hmem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
-        · exact ⟨Ω_joined, by simp, hrel₀⟩
-        · exact ⟨Ω_joined, by simp, hrel₁⟩
-      · intro r Ω_t hmem
-        simp only [List.mem_singleton, Prod.mk.injEq] at hmem
-        rcases hmem with ⟨rfl, rfl⟩
-        exact ⟨Ω₀, by simp, hrel₀⟩
-  · injection hj with hEq; subst hEq; exact heval
+theorem stateRel_of_joinStateList? {Ω₀ : State} {rest : List State} {Ω_joined : State}
+    (h : joinStateList? Ω₀ rest = some Ω_joined) :
+    StateRel Ω₀ Ω_joined ∧ ∀ Ω' ∈ rest, StateRel Ω' Ω_joined := by
+  induction rest generalizing Ω₀ with
+  | nil =>
+    simp only [joinStateList?, Option.some.injEq] at h
+    subst h
+    exact ⟨StateRel.refl Ω₀, by intro _ hmem; cases hmem⟩
+  | cons Ω₁ tl ih =>
+    simp only [joinStateList?] at h
+    split at h <;> try contradiction
+    rename_i Ω₀₁ hjc
+    have ⟨hrel₀, hrel₁⟩ := stateRel_of_joinAndCollapse? hjc
+    have ⟨hrel₀₁, hrel_tl⟩ := ih h
+    refine ⟨StateRel.trans hrel₀ hrel₀₁, ?_⟩
+    intro Ω' hmem
+    rcases List.mem_cons.mp hmem with rfl | htl
+    · exact StateRel.trans hrel₁ hrel₀₁
+    · exact hrel_tl Ω' htl
+
+/-- Extract all `.unit`-outcome states from `S`. -/
+def unitStates (S : List (Outcome × State)) : List State :=
+  (S.filter (fun p => p.1 == Outcome.unit)).map Prod.snd
+
+/-- Extract all non-`.unit`-outcome branches from `S`. -/
+def nonUnitBranches (S : List (Outcome × State)) : List (Outcome × State) :=
+  S.filter (fun p => p.1 != Outcome.unit)
+
+private theorem mem_unitStates {S : List (Outcome × State)} {Ω : State}
+    (h : (Outcome.unit, Ω) ∈ S) : Ω ∈ unitStates S := by
+  unfold unitStates
+  exact List.mem_map_of_mem (List.mem_filter.mpr ⟨h, by simp⟩)
+
+private theorem of_mem_unitStates {S : List (Outcome × State)} {Ω : State}
+    (h : Ω ∈ unitStates S) : (Outcome.unit, Ω) ∈ S := by
+  unfold unitStates at h
+  obtain ⟨⟨r, Ω'⟩, hmem_f, rfl⟩ := List.mem_map.mp h
+  obtain ⟨hmem, hr⟩ := List.mem_filter.mp hmem_f
+  simp only [beq_iff_eq] at hr
+  subst hr
+  exact hmem
+
+private theorem mem_nonUnitBranches {S : List (Outcome × State)} {r : Outcome} {Ω : State}
+    (h : (r, Ω) ∈ S) (hne : r ≠ Outcome.unit) : (r, Ω) ∈ nonUnitBranches S := by
+  unfold nonUnitBranches
+  exact List.mem_filter.mpr ⟨h, bne_iff_ne.mpr hne⟩
+
+private theorem of_mem_nonUnitBranches {S : List (Outcome × State)} {r : Outcome} {Ω : State}
+    (h : (r, Ω) ∈ nonUnitBranches S) : (r, Ω) ∈ S :=
+  (List.mem_filter.mp h).1
+
+/-- Fold `joinAndCollapse?` over all `.unit` outcomes in `S₀`, keeping non-`.unit` branches
+    (such as `.panic`) untouched and falling back to `S₀` if joining does not apply. -/
+def joinUnitOutcomes (S₀ : List (Outcome × State)) : List (Outcome × State) :=
+  match unitStates S₀ with
+  | Ω₀ :: Ω₁ :: rest =>
+    match joinStateList? Ω₀ (Ω₁ :: rest) with
+    | some Ω_joined => (.unit, Ω_joined) :: nonUnitBranches S₀
+    | none => S₀
+  | _ => S₀
+
+theorem symEvalStmt_of_joinUnitOutcomes {prog : Prog} {Ω : State} {s : Stmt}
+    {S₀ : List (Outcome × State)}
+    (heval : SymEvalStmt prog Ω s S₀) :
+    SymEvalStmt prog Ω s (joinUnitOutcomes S₀) := by
+  unfold joinUnitOutcomes
+  cases hu : unitStates S₀ with
+  | nil => exact heval
+  | cons Ω₀ tl =>
+    cases tl with
+    | nil => exact heval
+    | cons Ω₁ rest =>
+      dsimp only
+      cases hj : joinStateList? Ω₀ (Ω₁ :: rest) with
+      | none => exact heval
+      | some Ω_joined =>
+        dsimp only
+        have ⟨hrel₀, hrel_rest⟩ := stateRel_of_joinStateList? hj
+        refine .join heval ?_ ?_
+        · intro r Ω_b hmem
+          by_cases hr : r = Outcome.unit
+          · subst hr
+            have hmem_u : Ω_b ∈ Ω₀ :: Ω₁ :: rest := hu ▸ mem_unitStates hmem
+            rcases List.mem_cons.mp hmem_u with rfl | htl
+            · exact ⟨Ω_joined, List.mem_cons_self, hrel₀⟩
+            · exact ⟨Ω_joined, List.mem_cons_self, hrel_rest Ω_b htl⟩
+          · exact ⟨Ω_b, List.mem_cons_of_mem _ (mem_nonUnitBranches hmem hr), StateRel.refl Ω_b⟩
+        · intro r Ω_t hmem
+          rcases List.mem_cons.mp hmem with hhead | htl
+          · rcases Prod.mk.inj hhead with ⟨rfl, rfl⟩
+            have hmem₀ : Ω₀ ∈ unitStates S₀ := by rw [hu]; exact List.mem_cons_self
+            exact ⟨Ω₀, of_mem_unitStates hmem₀, hrel₀⟩
+          · exact ⟨Ω_t, of_mem_nonUnitBranches htl, StateRel.refl Ω_t⟩
+
+/-- Whether any branch in `S` exits early or jumps to a loop (`brk`, `cont`, `ret`). -/
+def hasEarlyExitOrJump (S : List (Outcome × State)) : Bool :=
+  S.any (fun (r, _) => match r with | .brk _ | .cont _ | .ret => Bool.true | _ => Bool.false)
+
+/-- Join `.unit` outcomes across `S₀ ++ S₁` when no branch in `S₀ ++ S₁` produces `brk`, `cont`, or `ret`
+    (matching Aeneas `InterpStatements.ml`). -/
+def joinBranchesIfNoExit (S₀ S₁ : List (Outcome × State)) : List (Outcome × State) :=
+  if hasEarlyExitOrJump (S₀ ++ S₁) then S₀ ++ S₁ else joinUnitOutcomes (S₀ ++ S₁)
+
+theorem symEvalStmt_of_joinBranchesIfNoExit {prog : Prog} {Ω : State} {s : Stmt}
+    {S₀ S₁ : List (Outcome × State)}
+    (heval : SymEvalStmt prog Ω s (S₀ ++ S₁)) :
+    SymEvalStmt prog Ω s (joinBranchesIfNoExit S₀ S₁) := by
+  unfold joinBranchesIfNoExit
+  split
+  · exact heval
+  · exact symEvalStmt_of_joinUnitOutcomes heval
+
+/-- Clear or move-to-abs any variable in `Ω₀` that is `.bot τ` in `Ω_target`, and erase plain anons. -/
+def clearVarsToTargetBot (Ω_target Ω₀ : State) : State :=
+  let (Ω₁, _) :=
+    (Iris.Std.FiniteMap.toList (M := StateF) Ω_target.env).foldl (fun (Ω, acc) (id, v_t) =>
+      match id with
+      | .var x =>
+        match v_t, Ω (.var x) with
+        | .bot τ, some v =>
+          if v == .bot τ then (Ω, acc)
+          else if v.hasNoLoansOrBorrows then
+            emitStep Ω acc (.clearVar x τ)
+          else
+            let u := Ω.nextUnnamed
+            let (Ω', acc') := emitStep Ω acc (.moveVarToAnon x τ u)
+            emitStep Ω' acc' (.anonToAbs u [])
+        | _, _ => (Ω, acc)
+      | .unnamed _ => (Ω, acc)) (Ω₀, [])
+  (runStateRelStep? Ω₁ .eraseAllAnons).getD Ω₁
+
+/-- Synthesize the fast-path loop continuation steps when `Ω` has a single primary
+    mutable-borrow loop variable. -/
+def fastLoopContSteps (fixedAbs : List AbsId) (Ω Ω_inv Ω_body : State) : List StateRelStep :=
+  match (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (id, v) =>
+    match id, v with
+    | .var p, .borrowMut ℓ_cur v₀ => some (p, ℓ_cur, v₀)
+    | _, _ => none) with
+  | some (p, ℓ_cur, v₀) =>
+    let τ := v₀.ty
+    let invInfo := pickLoopInvariant fixedAbs Ω p ℓ_cur v₀
+    let abs_inv := invInfo.1
+    let ℓ_inv := invInfo.2.1
+    let abs_tmp := Ω_inv.nextAbsId
+    let u_mut := ((Iris.Std.FiniteMap.toList (M := StateF) Ω_body.env).findSome? (fun (id, v) =>
+      match id, v with
+      | Ident.unnamed u, .borrowMut _ (.loanMut _ _) => some u
+      | _, _ => none)).getD 0
+    let ℓ_step := match Ω_body (.var p) with
+      | some (.borrowMut ℓ' _) => ℓ'
+      | _ => ℓ_inv + 1
+    let clearSteps : List StateRelStep :=
+      (Iris.Std.FiniteMap.toList (M := StateF) Ω_inv.env).filterMap (fun (id, v) =>
+        match id, v with
+        | .var x, .bot τ_x =>
+          if x != p && Ω_body (.var x) != some (.bot τ_x) then
+            some (StateRelStep.clearVar x τ_x)
+          else none
+        | _, _ => none)
+    [.anonMutBorMutLoanToAbs u_mut abs_tmp] ++
+    clearSteps ++
+    [.eraseAllAnons,
+     .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_inv τ,
+     .reborrowMutBorAbs (.id (.var p)) ℓ_inv abs_tmp,
+     .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_step τ,
+     .toSym (.step (.id (.var p)) .borrowMut) 0 τ]
+  | none => []
+
+/-- Synthesize `StateRelStep`s showing that a loop `continue 0` branch `Ω_body` refines `Ω_inv`. -/
+def solveLoopContSteps (Ω_inv Ω_body : State) (fastSteps : List StateRelStep := []) :
+    List StateRelStep :=
+  if !fastSteps.isEmpty && checkStateRelToTarget Ω_body fastSteps Ω_inv then
+    fastSteps
+  else
+    solveStateRelSteps Ω_body Ω_inv
+
+/-- Synthesize a loop invariant `(Ω_inv, steps_init)` for `.loop body` starting from `Ω₀`. -/
+def synthesizeLoopInvariant?
+    (fixedAbs : List AbsId)
+    (evalBody : State → Option (List (Outcome × State)))
+    (Ω₀ : State)
+    (iterFuel : Nat := 4) : Option (State × List StateRelStep) :=
+  let fastTry? : Option (State × List StateRelStep) :=
+    match (Iris.Std.FiniteMap.toList (M := StateF) Ω₀.env).findSome? (fun (id, v) =>
+      match id, v with
+      | .var p, .borrowMut ℓ_cur v₀ => some (p, ℓ_cur, v₀)
+      | _, _ => none) with
+    | some (p, ℓ_cur, v₀) =>
+      let τ := v₀.ty
+      let invInfo := pickLoopInvariant fixedAbs Ω₀ p ℓ_cur v₀
+      let abs_inv := invInfo.1
+      let ℓ_inv := invInfo.2.1
+      let steps_init := invInfo.2.2
+      match runStateRelSteps? Ω₀ steps_init with
+      | some Ω_inv =>
+        match evalBody Ω_inv with
+        | some S_body =>
+          let abs_tmp := Ω_inv.nextAbsId
+          let cont_branches := S_body.filter (fun (r, _) => r == Outcome.cont 0)
+          let checkCont : Outcome × State → Bool := fun (_, Ω_body) =>
+            let u_mut := ((Iris.Std.FiniteMap.toList (M := StateF) Ω_body.env).findSome? (fun (id, v) =>
+              match id, v with
+              | Ident.unnamed u, .borrowMut _ (.loanMut _ _) => some u
+              | _, _ => none)).getD 0
+            let ℓ_step := match Ω_body (.var p) with
+              | some (.borrowMut ℓ' _) => ℓ'
+              | _ => ℓ_inv + 1
+            let clearSteps : List StateRelStep :=
+              (Iris.Std.FiniteMap.toList (M := StateF) Ω_inv.env).filterMap (fun (id, v) =>
+                match id, v with
+                | .var x, .bot τ_x =>
+                  if x != p && Ω_body (.var x) != some (.bot τ_x) then
+                    some (StateRelStep.clearVar x τ_x)
+                  else none
+                | _, _ => none)
+            let fastSteps : List StateRelStep :=
+              [.anonMutBorMutLoanToAbs u_mut abs_tmp] ++
+              clearSteps ++
+              [.eraseAllAnons,
+               .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_inv τ,
+               .reborrowMutBorAbs (.id (.var p)) ℓ_inv abs_tmp,
+               .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_step τ,
+               .toSym (.step (.id (.var p)) .borrowMut) 0 τ]
+            checkStateRelToTarget Ω_body (solveLoopContSteps Ω_inv Ω_body fastSteps) Ω_inv
+          if cont_branches.all checkCont then some (Ω_inv, steps_init) else none
+        | none => none
+      | none => none
+    | none => none
+  fastTry?.orElse fun _ =>
+  let Ω_start := (runStateRelStep? Ω₀ .eraseAllAnons).getD Ω₀
+  let rec widen (k : Nat) (Ω_cand : State) : Option (State × List StateRelStep) :=
+    match evalBody Ω_cand with
+    | none => none
+    | some S_body =>
+      let contStates := (S_body.filter (fun (r, _) => r == Outcome.cont 0)).map Prod.snd
+      if contStates.all (fun Ω_b => checkStateRelToTarget Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand) then
+        let steps_init := solveStateRelSteps Ω₀ Ω_cand
+        if checkStateRelToTarget Ω₀ steps_init Ω_cand then
+          some (Ω_cand, steps_init)
+        else none
+      else match k with
+      | 0 => none
+      | k' + 1 =>
+        let clearedCont := contStates.map (clearVarsToTargetBot Ω_cand)
+        match joinStateList? Ω_cand clearedCont with
+        | some Ω_next => widen k' Ω_next
+        | none => none
+  widen iterFuel Ω_start
 
 /-- Symbolic statement evaluator parameterized by `joinBranches` (`true` for borrow-checking via `evalStmtAuto?`,
     `false` only for `TranslateHLLC`'s untrusted continuation-count lookahead `evalStmtUnjoined?`). -/
-def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId) :
-    Nat → Prog → State → Stmt → Option (List (Outcome × State))
-  | 0, _, _, _ => none
-  | fuel + 1, prog, Ω, s =>
+def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId)
+    (fuel : Nat) (prog : Prog) (Ω : State) (s : Stmt) (retVar : Var := "ret") :
+    Option (List (Outcome × State)) :=
+  match fuel with
+  | 0 => none
+  | fuel + 1 =>
     match s with
     | .skip => some [(.unit, Ω)]
     | .panic => some [(.panic, Ω)]
     | .brk i => some [(.brk i, Ω)]
     | .cont i => some [(.cont i, Ω)]
     | .ret =>
-      match pickReorgForStmt? fixedAbs Ω .ret with
+      match pickReorgForStmt? fixedAbs Ω .ret retVar with
       | some step =>
         match runReorgStep? Ω step with
-        | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ .ret
+        | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ .ret retVar
         | none => some [(.ret, Ω)]
       | none => some [(.ret, Ω)]
     | .seq s₀ s₁ =>
-      match evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s₀ with
-      | some S₀ => evalContAuto? (evalStmtAutoCore? joinBranches fixedAbs fuel prog) S₀ s₁
+      match evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s₀ retVar with
+      | some S₀ => evalContAuto? (fun Ω' s' => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s' retVar) S₀ s₁
       | none => none
     | .assign p rv =>
       match stepAssign? Ω p rv with
       | some Ω' => some [(.unit, Ω')]
       | none =>
-        match pickReorgForStmt? fixedAbs Ω (.assign p rv) with
+        match pickReorgForStmt? fixedAbs Ω (.assign p rv) retVar with
         | some step =>
           match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.assign p rv)
+          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.assign p rv) retVar
           | none => none
         | none => none
     | .output p =>
       match stepOutput? Ω p with
       | some Ω' => some [(.unit, Ω')]
       | none =>
-        match pickReorgForStmt? fixedAbs Ω (.output p) with
+        match pickReorgForStmt? fixedAbs Ω (.output p) retVar with
         | some step =>
           match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.output p)
+          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.output p) retVar
           | none => none
         | none => none
     | .call dest fnName args =>
       match stepCall? prog Ω dest fnName args with
       | some Ω' => some [(.unit, Ω')]
       | none =>
-        match pickReorgForStmt? fixedAbs Ω (.call dest fnName args) with
+        match pickReorgForStmt? fixedAbs Ω (.call dest fnName args) retVar with
         | some step =>
           match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.call dest fnName args)
+          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.call dest fnName args) retVar
           | none => none
         | none => none
     | .ite cond s₀ s₁ =>
       match evalOp? Ω Ω.nextSym cond with
       | some (v, Ω') =>
         match v with
-        | .lit (.bool Bool.true) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₀
-        | .lit (.bool Bool.false) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₁
+        | .lit (.bool Bool.true) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₀ retVar
+        | .lit (.bool Bool.false) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₁ retVar
         | _ =>
           match v.stripLoans with
           | .sym σ .bool =>
-            match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀,
-                  evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ with
+            match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀ retVar,
+                  evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ retVar with
             | some S₀, some S₁ =>
-              if joinBranches then joinSingletonUnitBranches? S₀ S₁ else some (S₀ ++ S₁)
+              some (if joinBranches then joinBranchesIfNoExit S₀ S₁ else S₀ ++ S₁)
             | _, _ => none
           | _ => none
       | none =>
-        match pickReorgForStmt? fixedAbs Ω (.ite cond s₀ s₁) with
+        match pickReorgForStmt? fixedAbs Ω (.ite cond s₀ s₁) retVar with
         | some step =>
           match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.ite cond s₀ s₁)
+          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.ite cond s₀ s₁) retVar
           | none => none
         | none => none
     | .matchSum p s₀ s₁ =>
       match readPlace? Ω .imm p with
       | some v =>
         match v.stripLoans with
-        | .left _ _ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s₀
-        | .right _ _ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s₁
+        | .left _ _ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s₀ retVar
+        | .right _ _ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s₁ retVar
         | .sym σ (.sum τ₀ τ₁) =>
           let σ₀ := Ω.nextSym
           let σ₁ := Ω.nextSym + 1
           if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ then
-            match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀,
-                  evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ with
+            match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar,
+                  evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar with
             | some S₀, some S₁ =>
-              if joinBranches then joinSingletonUnitBranches? S₀ S₁ else some (S₀ ++ S₁)
+              some (if joinBranches then joinBranchesIfNoExit S₀ S₁ else S₀ ++ S₁)
             | _, _ => none
           else none
         | _ =>
-          match pickReorgForStmt? fixedAbs Ω (.matchSum p s₀ s₁) with
+          match pickReorgForStmt? fixedAbs Ω (.matchSum p s₀ s₁) retVar with
           | some step =>
             match runReorgStep? Ω step with
-            | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.matchSum p s₀ s₁)
+            | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.matchSum p s₀ s₁) retVar
             | none => none
           | none => none
       | none =>
-        match pickReorgForStmt? fixedAbs Ω (.matchSum p s₀ s₁) with
+        match pickReorgForStmt? fixedAbs Ω (.matchSum p s₀ s₁) retVar with
         | some step =>
           match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.matchSum p s₀ s₁)
+          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.matchSum p s₀ s₁) retVar
           | none => none
         | none => none
     | .loop body =>
-      match (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (id, v) =>
-        match id, v with
-        | .var p, .borrowMut ℓ_cur v₀ => some (p, ℓ_cur, v₀)
-        | _, _ => none) with
-      | some (p, ℓ_cur, v₀) =>
-        let τ := v₀.ty
-        let invInfo := pickLoopInvariant fixedAbs Ω p ℓ_cur v₀
-        let abs_inv := invInfo.1
-        let ℓ_inv := invInfo.2.1
-        let steps_init := invInfo.2.2
-        match runStateRelSteps? Ω steps_init with
-        | some Ω_inv =>
-          match evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω_inv body with
+      match synthesizeLoopInvariant? fixedAbs
+              (fun Ω_c => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω_c body retVar) Ω with
+      | some (Ω_inv, steps_init) =>
+        if checkStateRelToTarget Ω steps_init Ω_inv then
+          match evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω_inv body retVar with
           | some S_body =>
-            let abs_tmp := Ω_inv.nextAbsId
             let cont_branches := S_body.filter (fun (r, _) => r == Outcome.cont 0)
             let exit_branches := S_body.filter (fun (r, _) => r != Outcome.cont 0)
             let checkContBranch : Outcome × State → Bool := fun (_, Ω_body) =>
-              let u_mut := ((Iris.Std.FiniteMap.toList (M := StateF) Ω_body.env).findSome? (fun (id, v) =>
-                match id, v with
-                | Ident.unnamed u, .borrowMut _ (.loanMut _ _) => some u
-                | _, _ => none)).getD 0
-              let ℓ_step := match Ω_body (.var p) with
-                | some (.borrowMut ℓ' _) => ℓ'
-                | _ => ℓ_inv + 1
-              let clearSteps : List StateRelStep :=
-                (Iris.Std.FiniteMap.toList (M := StateF) Ω_inv.env).filterMap (fun (id, v) =>
-                  match id, v with
-                  | .var x, .bot τ_x =>
-                    if x != p && Ω_body (.var x) != some (.bot τ_x) then
-                      some (StateRelStep.clearVar x τ_x)
-                    else none
-                  | _, _ => none)
-              let steps_inv : List StateRelStep :=
-                [.anonMutBorMutLoanToAbs u_mut abs_tmp] ++
-                clearSteps ++
-                [.eraseAllAnons,
-                 .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_inv τ,
-                 .reborrowMutBorAbs (.id (.var p)) ℓ_inv abs_tmp,
-                 .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_step τ,
-                 .toSym (.step (.id (.var p)) .borrowMut) 0 τ]
-              checkStateRelToTarget Ω_body steps_inv Ω_inv
+              checkStateRelToTarget Ω_body
+                (solveLoopContSteps Ω_inv Ω_body (fastLoopContSteps fixedAbs Ω Ω_inv Ω_body)) Ω_inv
             if cont_branches.all checkContBranch then
-              evalLoopContAuto? exit_branches
+              match evalLoopContAuto? exit_branches with
+              | some S_exit =>
+                some (if joinBranches then joinUnitOutcomes S_exit else S_exit)
+              | none => none
             else none
           | none => none
-        | none => none
+        else none
       | none => none
 
 /-- Multi-path symbolic statement evaluator with automatic reorganization and branch joining. -/
-abbrev evalStmtAuto? := evalStmtAutoCore? Bool.true
+abbrev evalStmtAuto? (fixedAbs : List AbsId) (fuel : Nat) (prog : Prog) (Ω : State) (s : Stmt)
+    (retVar : Var := "ret") : Option (List (Outcome × State)) :=
+  evalStmtAutoCore? Bool.true fixedAbs fuel prog Ω s retVar
 
 /-- Unjoined lookahead oracle used only by `TranslateHLLC` continuation synthesis
     (since `SymEvalStmtHLLC` duplicates continuations across branches rather than emitting joinpoints). -/
-abbrev evalStmtUnjoined? := evalStmtAutoCore? Bool.false
+abbrev evalStmtUnjoined? (fixedAbs : List AbsId) (fuel : Nat) (prog : Prog) (Ω : State) (s : Stmt)
+    (retVar : Var := "ret") : Option (List (Outcome × State)) :=
+  evalStmtAutoCore? Bool.false fixedAbs fuel prog Ω s retVar
 
 theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog : Prog} {Ω : State} {s : Stmt}
-    {S : List (Outcome × State)}
-    (h : evalStmtAuto? fixedAbs fuel prog Ω s = some S := by decide) :
+    {retVar : Var} {S : List (Outcome × State)}
+    (h : evalStmtAuto? fixedAbs fuel prog Ω s retVar = some S := by decide) :
     SymEvalStmt prog Ω s S := by
   induction fuel generalizing Ω s S with
   | zero => simp [evalStmtAuto?, evalStmtAutoCore?] at h
@@ -1208,10 +1797,11 @@ theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog 
           rename_i σ hstrip
           split at h <;> try contradiction
           rename_i S₀ S₁ hs₀ hs₁
+          injection h with hEq; subst hEq
           have hs₀' := ih hs₀
           have hs₁' := ih hs₁
           rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
-          exact symEvalStmt_of_joinSingletonUnitBranches? (.ifSymbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁') h
+          exact symEvalStmt_of_joinBranchesIfNoExit (.ifSymbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁')
       · split at h <;> try contradiction
         split at h <;> try contradiction
         rename_i Ω₁ hreorg
@@ -1231,14 +1821,15 @@ theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog 
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfresh
           split at h <;> try contradiction
           rename_i S₀ S₁ hs₀ hs₁
+          injection h with hEq; subst hEq
           have hs₀' := ih hs₀
           have hs₁' := ih hs₁
           rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
-          exact symEvalStmt_of_joinSingletonUnitBranches?
+          exact symEvalStmt_of_joinBranchesIfNoExit
             (.matchSymbolic (readPlace_of_readPlace? hrd) hstrip
               (State.freshSym_of_hasSym_false hfresh.1)
               (State.freshSym_of_hasSym_false hfresh.2)
-              hs₀' hs₁') h
+              hs₀' hs₁')
         · split at h <;> try contradiction
           split at h <;> try contradiction
           rename_i Ω₁ hreorg
@@ -1248,33 +1839,38 @@ theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog 
         rename_i Ω₁ hreorg
         exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
     | loop body =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
+      simp only [evalStmtAuto?, evalStmtAutoCore?, ↓reduceIte] at h
       split at h <;> try contradiction
-      rename_i p ℓ_cur v₀ _
+      rename_i Ω_inv steps_init _
       split at h <;> try contradiction
-      rename_i Ω_inv hinit
+      rename_i hinit
       split at h <;> try contradiction
       rename_i S_body hbody
       split at h <;> try contradiction
       rename_i hcont_ok
-      refine .loopFixpoint (S_exit := S_body.filter (fun (r, _) => r != Outcome.cont 0))
-        (stateRel_of_runStateRelSteps? hinit)
-        (ih hbody)
-        (by
-          intro r Ω' hmem
-          by_cases hr : (r == Outcome.cont 0)
-          · have hr_eq : r = Outcome.cont 0 := eq_of_beq hr
-            subst hr_eq
-            have hmem_cont : (Outcome.cont 0, Ω') ∈ S_body.filter (fun (r, _) => r == Outcome.cont 0) :=
-              List.mem_filter.mpr ⟨hmem, by simp⟩
-            have hrel := List.all_eq_true.mp hcont_ok (Outcome.cont 0, Ω') hmem_cont
-            exact Or.inl ⟨rfl, stateRel_of_checkStateRelToTarget hrel⟩
-          · have hr_bne : (r != Outcome.cont 0) = Bool.true := by
-              simp only [bne, hr, Bool.not_false]
-            exact Or.inr (List.mem_filter.mpr ⟨hmem, hr_bne⟩))
-        (by
-          intro r Ω' hmem
-          exact (List.mem_filter.mp hmem).1)
-        (symEvalLoopCont_of_evalLoopContAuto? h)
+      split at h <;> try contradiction
+      rename_i S_exit hloopCont
+      injection h with hEq; subst hEq
+      have hloop : SymEvalStmt prog Ω (.loop body) S_exit :=
+        .loopFixpoint (S_exit := S_body.filter (fun (r, _) => r != Outcome.cont 0))
+          (stateRel_of_checkStateRelToTarget hinit)
+          (ih hbody)
+          (by
+            intro r Ω' hmem
+            by_cases hr : (r == Outcome.cont 0)
+            · have hr_eq : r = Outcome.cont 0 := eq_of_beq hr
+              subst hr_eq
+              have hmem_cont : (Outcome.cont 0, Ω') ∈ S_body.filter (fun (r, _) => r == Outcome.cont 0) :=
+                List.mem_filter.mpr ⟨hmem, by simp⟩
+              have hrel := List.all_eq_true.mp hcont_ok (Outcome.cont 0, Ω') hmem_cont
+              exact Or.inl ⟨rfl, stateRel_of_checkStateRelToTarget hrel⟩
+            · have hr_bne : (r != Outcome.cont 0) = Bool.true := by
+                simp only [bne, hr, Bool.not_false]
+              exact Or.inr (List.mem_filter.mpr ⟨hmem, hr_bne⟩))
+          (by
+            intro r Ω' hmem
+            exact (List.mem_filter.mp hmem).1)
+          (symEvalLoopCont_of_evalLoopContAuto? hloopCont)
+      exact symEvalStmt_of_joinUnitOutcomes hloop
 
 end LeanDev.LLBCSharp

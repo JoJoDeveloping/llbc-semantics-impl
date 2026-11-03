@@ -1,4 +1,4 @@
-import LeanDev.LLBCSharp.HLLC.Semantics
+import LeanDev.LLBCSharp.HLLC.Basic.Semantics
 import LeanDev.LLBCSharp.CallFraming.ForwardSimulation
 import LeanDev.HLLC
 

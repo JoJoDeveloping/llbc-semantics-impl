@@ -2,7 +2,7 @@ import LeanDev.LLBCSharp.Basic.Syntax
 import LeanDev.LLBCSharp.Basic.Val
 import LeanDev.LLBCSharp.Basic.State
 import LeanDev.LLBCSharp.Basic.Holes
-import LeanDev.LLBCSharp.HLLC.Semantics
+import LeanDev.LLBCSharp.HLLC.Basic.Semantics
 import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
 import LeanDev.HLLC
 
