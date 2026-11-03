@@ -1229,6 +1229,15 @@ def translatePlace : Place → HLLC.Expr
   | .proj p .left => translatePlace p
   | .proj p .right => translatePlace p
 
+/-- Build the updated expression for the root variable of `p` when assigning `v` to `p`. -/
+def translatePlaceUpdate : Place → HLLC.Expr → HLLC.Expr
+  | .var _ _, v => v
+  | .deref p, v => translatePlaceUpdate p v
+  | .proj p .fst, v => translatePlaceUpdate p (.pair v (.snd (translatePlace p)))
+  | .proj p .snd, v => translatePlaceUpdate p (.pair (.fst (translatePlace p)) v)
+  | .proj p .left, v => translatePlaceUpdate p (.inl v)
+  | .proj p .right, v => translatePlaceUpdate p (.inr v)
+
 /-- Translate an operand `op` to an HLLC expression. -/
 def translateOperand : Operand → HLLC.Expr
   | .move p => translatePlace p
@@ -1284,6 +1293,13 @@ def matchExit (e_exit : HLLC.Expr) (K : List HLLC.Expr) (depth : Nat := 0) : HLL
     let x₁ := s!"_exit_rest_{depth}"
     .matchSum e_exit x₀ k x₁ (matchExit (.var x₁) ks (depth + 1))
 
+/-- Wrap post-loop continuations so each branch binds the accumulator variable `x_acc` to its exit payload. -/
+def bindExitVars (x_acc : Var) : List HLLC.Expr → Nat → List HLLC.Expr
+  | [], _ => []
+  | [k], 0 => [.letIn x_acc (.var "_exit") k]
+  | [k], d + 1 => [.letIn x_acc (.var s!"_exit_rest_{d}") k]
+  | k :: ks, d => (.letIn x_acc (.var s!"_exit_{d}") k) :: bindExitVars x_acc ks (d + 1)
+
 mutual
 
 /-- Symbolic multi-path statement evaluation `Ω ⊢_{llbc#} s ⇝ (S#, K) ⇓ e` with HLLC functional translation. -/
@@ -1293,9 +1309,9 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       (hreorg : Reorg .llbcSharp Ω₀ Ω₁) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e) :
       SymEvalStmtHLLC prog prog_hllc Ω₀ s S K e
   | reorgEndMut {Ω₀ Ω₁ : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      {x p : Var}
+      {x : Var} {rhs : HLLC.Expr}
       (hreorg : Reorg .llbcSharp Ω₀ Ω₁) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e) :
-      SymEvalStmtHLLC prog prog_hllc Ω₀ s S K (.letIn x (.var p) e)
+      SymEvalStmtHLLC prog prog_hllc Ω₀ s S K (.letIn x rhs e)
   | reorgEndAbs {Ω₀ Ω₁ : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
       {x y : Var} {absId : AbsId} {p : Var}
       (hreorg : Reorg .llbcSharp Ω₀ Ω₁) (heval : SymEvalStmtHLLC prog prog_hllc Ω₁ s S K e) :
@@ -1335,7 +1351,7 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       (hfresh : Ω'' (.unnamed u) = none) (hsize_p : v_p.sizeof = p.ty.sizeof := by rfl)
       (hsize_v : v.sizeof = p.ty.sizeof := by rfl) :
       SymEvalStmtHLLC prog prog_hllc Ω (.assign p rv) [(.unit, Ω''.set (.unnamed u) v_p)] [k]
-        (.letIn p.rootVar (translateRval rv) k)
+        (.letIn p.rootVar (translatePlaceUpdate p (translateRval rv)) k)
   | assignRet {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {k : HLLC.Expr}
       (hrv : EvalRval .llbcSharp Ω rv v Ω') (hres : ResolvePlace Ω' .mut p h) (hlook : Ω'.lookup h = some v_p)
       (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω'.update h v = some Ω'')
@@ -1373,7 +1389,7 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       (hexit : ∀ r Ω', (r, Ω') ∈ S_exit → (r, Ω') ∈ S_body)
       (hcont : SymEvalLoopContHLLC prog prog_hllc S_exit s S K K_exit) :
       SymEvalStmtHLLC prog prog_hllc Ω₀ (.loop s) S K
-        (.letIn "_exit" (.loop e_init x_acc e_body) (matchExit (.var "_exit") K))
+        (.letIn "_exit" (.loop e_init x_acc e_body) (matchExit (.var "_exit") (bindExitVars x_acc K 0)))
 
 /-- Continuation helper for sequential composition with HLLC expressions. -/
 inductive SymEvalContHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
@@ -1644,6 +1660,18 @@ def makeFunBodyContinuations (fd : FunDecl) (S : List (Outcome × State)) : List
           HLLC.Expr.pair (.var "x") (.lam "z" (.pair (.var "z") (.var "y")))
         else
           HLLC.Expr.pair (.var "y") (.lam "z" (.pair (.var "x") (.var "z")))
+      | _ => HLLC.Expr.panic)
+  | [0], [(x, .refMut 0 _)], .unit =>
+    S.map (fun (r, _) =>
+      match r with
+      | .ret => HLLC.Expr.pair (HLLC.Expr.val HLLC.Val.unit) (.lam "_" (.var x))
+      | _ => HLLC.Expr.panic)
+  | [0, 1], [(_, .pair (.refMut 0 .int) (.refMut 1 .int))], .pair (.refMut 1 .int) (.refMut 0 .int) =>
+    S.map (fun (r, _) =>
+      match r with
+      | .ret =>
+        HLLC.Expr.pair (.var fd.retVar)
+          (.pair (.lam "v" (.var "v")) (.lam "v" (.var "v")))
       | _ => HLLC.Expr.panic)
   | _, _, _ =>
     S.map (fun (r, _) =>

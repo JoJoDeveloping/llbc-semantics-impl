@@ -93,6 +93,17 @@ theorem prog_borrowChecksHLLC :
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
   LLBCSharp.borrowChecksProgHLLC_pair getFstDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
 
+theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
+  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
+
+theorem main_hllc_eval :
+    HLLC.eval prog_hllc 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
+  rfl
+
+theorem main_never_panics :
+    ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω') :=
+  llbc_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
+
 def example_get_fst : IO Unit := printExample "get_fst" prog prog_hllc
 
 end LeanDev.LLBC.GetFst

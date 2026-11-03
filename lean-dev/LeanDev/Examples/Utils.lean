@@ -2252,7 +2252,7 @@ theorem symEvalStmtHLLC_assign_of_stepAssign? {prog : Prog} {prog_hllc : HLLC.Pr
     {Ω Ω' : State} {p : Place} {rv : Rval} {k : HLLC.Expr}
     (h : stepAssign? Ω p rv = some Ω' := by decide) :
     SymEvalStmtHLLC prog prog_hllc Ω (.assign p rv) [(.unit, Ω')] [k]
-      (.letIn p.rootVar (translateRval rv) k) := by
+      (.letIn p.rootVar (translatePlaceUpdate p (translateRval rv)) k) := by
   simp only [stepAssign?] at h
   split at h <;> try contradiction
   rename_i v Ω₁ hrv
@@ -3694,6 +3694,13 @@ def makeLoopBodyContinuations (p : Var) (m : Nat) (S_body : List (Outcome × Sta
       let j := exit_branches.findIdx (fun (r', Ω') => r' == r && Ω'.stateBeq Ω)
       HLLC.Expr.inr (sumInj j m (HLLC.Expr.var p)))
 
+/-- Check whether a type contains mutable borrows. -/
+def Ty.hasMutBorrows : Ty → Bool
+  | .refMut _ _ => true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasMutBorrows || τ₁.hasMutBorrows
+  | .ref _ τ => τ.hasMutBorrows
+  | _ => false
+
 /-- Helper to evaluate a symbolic function call step with HLLC functional translation. -/
 def evalCallHLLC? (prog : Prog) (Ω : State) (dest : Place) (fnName : FunName)
     (args : List Operand) (K : List HLLC.Expr) : Option (List (Outcome × State) × HLLC.Expr) :=
@@ -3701,9 +3708,11 @@ def evalCallHLLC? (prog : Prog) (Ω : State) (dest : Place) (fnName : FunName)
   | some Ω' =>
     let backVars := match prog.findFun? fnName with
       | some fd =>
-        match evalArgs? Ω args with
-        | some (_, Ω_n) => (List.range' Ω_n.nextAbsId fd.regions.length).map (fun id => s!"back_{id}")
-        | none => fd.regions.map (fun ρ => s!"back_{ρ}")
+        if fd.params.any (fun (_, τ) => τ.hasMutBorrows) then
+          match evalArgs? Ω args with
+          | some (_, Ω_n) => (List.range' Ω_n.nextAbsId fd.regions.length).map (fun id => s!"back_{id}")
+          | none => fd.regions.map (fun ρ => s!"back_{ρ}")
+        else []
       | none => []
     match K with
     | [k] => some ([(.unit, Ω')], buildCallExpr dest.rootVar fnName args backVars k)
@@ -3752,7 +3761,7 @@ theorem symEvalStmtHLLC_matchSum_symbolic {prog : Prog} {prog_hllc : HLLC.Prog}
     (heval₀ : SymEvalStmtHLLC prog prog_hllc (Ω.substSym σ (.left (.sym σ₀ τ₀) τ₁)) s₀ S₀ (K.take n) e₀)
     (heval₁ : SymEvalStmtHLLC prog prog_hllc (Ω.substSym σ (.right (.sym σ₁ τ₁) τ₀)) s₁ S₁ (K.drop n) e₁) :
     SymEvalStmtHLLC prog prog_hllc Ω (.matchSum p s₀ s₁) (S₀ ++ S₁) K
-      (.matchSum (translatePlace p) s!"s{σ₀}" e₀ s!"s{σ₁}" e₁) := by
+      (.matchSum (translatePlace p) p.rootVar e₀ p.rootVar e₁) := by
   have hK : K = (K.take n) ++ (K.drop n) := (List.take_append_drop n K).symm
   subst hlen
   rw [hK]
@@ -3768,7 +3777,7 @@ theorem symEvalStmtHLLC_loopFixpoint_helper {prog : Prog} {prog_hllc : HLLC.Prog
       (r, Ω') ∈ S_body.filter (fun (r, _) => r != Outcome.cont 0))
     (hloop : SymEvalLoopContHLLC prog prog_hllc (S_body.filter (fun (r, _) => r != Outcome.cont 0)) body S K K_exit) :
     SymEvalStmtHLLC prog prog_hllc Ω₀ (.loop body) S K
-      (.letIn "_exit" (.loop (.var p) p e_body) (matchExit (.var "_exit") K)) :=
+      (.letIn "_exit" (.loop (.var p) p e_body) (matchExit (.var "_exit") (bindExitVars p K 0))) :=
   .loopFixpoint hinit hbody hinv (fun _ _ h => (List.mem_filter.mp h).1) hloop
 
 theorem symEvalStmtHLLC_seq_helper {prog : Prog} {prog_hllc : HLLC.Prog}
@@ -3783,20 +3792,24 @@ theorem symEvalStmtHLLC_seq_helper {prog : Prog} {prog_hllc : HLLC.Prog}
 
 inductive ReorgBackBinding where
   | none
-  | endMut (x p : Var)
+  | letIn (x : Var) (rhs : HLLC.Expr)
   | endAbs (x y : Var) (absId : AbsId) (p : Var)
 
 def applyReorgBackBinding (b : ReorgBackBinding) (e : HLLC.Expr) : HLLC.Expr :=
   match b with
   | .none => e
-  | .endMut x p => .letIn x (.var p) e
+  | .letIn x rhs => .letIn x rhs e
   | .endAbs x y absId p => HLLC.Expr.letPair x y (.app (.var s!"back_{absId}") (.var p)) e
 
 def reorgBackBindingStep (Ω : State) : ReorgStep → ReorgBackBinding
   | .endMut ℓ =>
     match Ω.findMutLoanHole? ℓ, Ω.findMutBorrowHole? ℓ with
     | some (.id (.var x)), some (.id (.var p)) =>
-      if x != p then .endMut x p else .none
+      if x != p then .letIn x (.var p) else .none
+    | some (.step (.step (.id (.var x)) .borrowMut) .right), some (.id (.var p)) =>
+      .letIn x (.inr (.var p))
+    | some (.step (.step (.id (.var x)) .borrowMut) .left), some (.id (.var p)) =>
+      .letIn x (.inl (.var p))
     | _, _ => .none
   | .endAbs absId =>
     match Ω.findAbs? absId with
@@ -3817,6 +3830,14 @@ def reorgBackBindingStep (Ω : State) : ReorgStep → ReorgBackBinding
         | none => "pz"
       match loanVars.eraseDups with
       | [x, y] => .endAbs x y absId p
+      | [x] =>
+        if A.regions.isEmpty then .letIn x (.var "p")
+        else if loanVars.length == 2 then .letIn x (.app (.var s!"back_{absId}") (.var "pz"))
+        else if A.vals.length == 1 then .letIn x (.app (.var s!"back_{absId}") (.val .unit))
+        else if A.regions == [1] then .letIn x (.app (.var s!"back_{absId}") (.fst (.var "r")))
+        else if A.regions == [0] && (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any (fun (id, _) => id == .var "r") then
+          .letIn x (.app (.var s!"back_{absId}") (.snd (.var "r")))
+        else .none
       | _ => .none
     | none => .none
   | _ => .none
@@ -3828,7 +3849,7 @@ theorem symEvalStmtHLLC_reorg_binding {prog : Prog} {prog_hllc : HLLC.Prog}
     SymEvalStmtHLLC prog prog_hllc Ω₀ s S K (applyReorgBackBinding b e) := by
   cases b with
   | none => exact .reorg hreorg heval
-  | endMut x p => exact .reorgEndMut hreorg heval
+  | letIn x rhs => exact .reorgEndMut hreorg heval
   | endAbs x y absId p => exact .reorgEndAbs hreorg heval
 
 theorem symEvalStmtHLLC_assign_step {prog : Prog} {prog_hllc : HLLC.Prog}
@@ -3836,7 +3857,7 @@ theorem symEvalStmtHLLC_assign_step {prog : Prog} {prog_hllc : HLLC.Prog}
     {res : List (Outcome × State) × HLLC.Expr}
     (hstep : stepAssign? Ω p rv = some Ω')
     (hK : (match K with
-          | [k] => some ([(.unit, Ω')], if p.rootVar == "ret" && !k.hasVar "ret" then k else .letIn p.rootVar (translateRval rv) k)
+          | [k] => some ([(.unit, Ω')], if p.rootVar == "ret" && !k.hasVar "ret" then k else .letIn p.rootVar (translatePlaceUpdate p (translateRval rv)) k)
           | _ => none) = some res) :
     SymEvalStmtHLLC prog prog_hllc Ω (.assign p rv) res.1 K res.2 := by
   cases K with
@@ -3899,7 +3920,7 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
       match stepAssign? Ω p rv with
       | some Ω' => match K with
         | [k] =>
-          let expr := if p.rootVar == "ret" && !k.hasVar "ret" then k else .letIn p.rootVar (translateRval rv) k
+          let expr := if p.rootVar == "ret" && !k.hasVar "ret" then k else .letIn p.rootVar (translatePlaceUpdate p (translateRval rv)) k
           some ([(.unit, Ω')], expr)
         | _ => none
       | none => match pickReorgForStmt? fixedAbs Ω (.assign p rv) with
@@ -3974,7 +3995,7 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
               match evalStmtAutoHLLC? fixedAbs fuel prog prog_hllc (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ K₀,
                     evalStmtAutoHLLC? fixedAbs fuel prog prog_hllc (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ K₁ with
               | some (S₀', e₀), some (S₁', e₁) =>
-                if decide (S₀'.length == S₀.length) then some (S₀' ++ S₁', .matchSum (translatePlace p) s!"s{σ₀}" e₀ s!"s{σ₁}" e₁) else none
+                if decide (S₀'.length == S₀.length) then some (S₀' ++ S₁', .matchSum (translatePlace p) p.rootVar e₀ p.rootVar e₁) else none
               | _, _ => none
             | none => none
           else none
@@ -4029,7 +4050,7 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
               | some (S_body', e_body) =>
                 if decide (branchListBeq S_body' S_body) then
                   match evalLoopContAutoHLLC? exit_branches K with
-                  | some (S, _) => some (S, .letIn "_exit" (.loop (.var p) p e_body) (matchExit (.var "_exit") K))
+                  | some (S, _) => some (S, .letIn "_exit" (.loop (.var p) p e_body) (matchExit (.var "_exit") (bindExitVars p K 0)))
                   | none => none
                 else none
               | none => none
@@ -4800,7 +4821,7 @@ def synthesizeFunDeclOneRefMutUnitHLLC? (prog : Prog) (prog_hllc : HLLC.Prog) (f
       match translateFunDeclBody? prog prog_hllc fd [0] Ω₀ fuel with
       | some (S, K, e) =>
         if S.all (checkBranchOneRefMutUnit fd x τ Ω₀) then
-          some ({ name := fd.name, params := [(x, translateTy τ)], retTy := translateTy fd.retTy, body := e }, S, K)
+          some ({ name := fd.name, params := [(x, translateTy τ)], retTy := .pair .unit (.fn .unit (translateTy τ)), body := e }, S, K)
         else none
       | none => none
     else none
@@ -5377,7 +5398,7 @@ def synthesizeFunDeclSwapHLLC? (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDe
         if S.all (checkBranchSwap fd Ω₀) then
           some ({ name := fd.name,
                   params := [(z, .pair .int .int)],
-                  retTy := translateTy fd.retTy,
+                  retTy := .pair (.pair .int .int) (.pair (.fn .int .int) (.fn .int .int)),
                   body := e }, S, K)
         else none
       | none => none

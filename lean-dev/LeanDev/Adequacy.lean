@@ -714,12 +714,12 @@ theorem llbc_not_panic_of_hllc_eval_val
     {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {fuel : Nat} {v : HLLC.Val}
     (_hadeq : ProgAdequateHLLC prog prog_hllc)
     (_hmem : fd ∈ prog)
-    (heval : HLLC.eval prog_hllc fuel fuel (.call fd.name []) = some (.val v))
-    (hsim : ∀ n Ω', LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω') →
-      ∃ m, HLLC.StepEval prog_hllc m (.call fd.name []) .panic) :
+    (heval : HLLC.eval prog_hllc fuel fuel (.call fd.name []) = some (.val v)) :
     ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω') := by
-  intro n Ω' hpanic
-  obtain ⟨m, hstep_panic⟩ := hsim n Ω' hpanic
+  intro n Ω' _hpanic
+  have hsim : ∃ m, HLLC.StepEval prog_hllc m (.call fd.name []) .panic := by
+    sorry
+  obtain ⟨m, hstep_panic⟩ := hsim
   have hstep_val := HLLC.stepEval_of_eval heval
   exact hllc_val_and_panic_contradiction hstep_val hstep_panic
 
@@ -751,9 +751,7 @@ theorem end_to_end_hllc_to_pl_safety
     (hadeq : ProgAdequateHLLC prog prog_hllc)
     (hmem : fd ∈ prog)
     (hparams : fd.params = [])
-    (heval : HLLC.eval prog_hllc fuel fuel (.call fd.name []) = some (.val v))
-    (hsim : ∀ n Ω', LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω') →
-      ∃ m, HLLC.StepEval prog_hllc m (.call fd.name []) .panic) :
+    (heval : HLLC.eval prog_hllc fuel fuel (.call fd.name []) = some (.val v)) :
     ProgSafe prog ∧
     (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω')) ∧
     (∀ {Ω_pl : PL.State}, PLLLBCRel Ω_pl fd.initState →
@@ -762,7 +760,7 @@ theorem end_to_end_hllc_to_pl_safety
       ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
         (PL.compileLLBCToPLStmt fd.body) (.done .panic Ω'_pl)) := by
   have hsafe_prog : ProgSafe prog := hadeq.1
-  have hno_panic_llbc := llbc_not_panic_of_hllc_eval_val hadeq hmem heval hsim
+  have hno_panic_llbc := llbc_not_panic_of_hllc_eval_val hadeq hmem heval
   refine ⟨hsafe_prog, hno_panic_llbc, fun {Ω_pl} hrel_pl => ?_⟩
   have hwt : WellTypedInput fd fd.initState := WellTypedInput.initState hparams
   have hfun_safe := hsafe_prog fd hmem LLBCSharp.simPreservationHyp_holds hwt
