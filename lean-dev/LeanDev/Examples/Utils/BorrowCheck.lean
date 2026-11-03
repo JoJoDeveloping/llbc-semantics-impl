@@ -108,62 +108,49 @@ theorem InitSym.of_one_plain_param {fd : FunDecl} {x : Var} {τ : Ty}
   exact .mk rfl hnodup h₁ h₂ (by intro ℓ ⟨_, _, hw, _⟩; simp at hw) rfl hnodupVars hnodup
 
 /-- Computable `BorrowChecks` checker for a function `fd` with a single borrow-free parameter `(x, τ)`
-    and borrow-free return type (e.g. `call_choose`). -/
-def checkBorrowChecksOnePlainParam (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Bool :=
+    and borrow-free return type (optionally joining `if` branches via `joinBranches`). -/
+def checkBorrowChecksOnePlainParamCore (joinBranches : Bool) (prog : Prog) (fd : FunDecl) (fuel : Nat) : Bool :=
   match fd.params with
   | [(_, τ)] =>
     !τ.hasBorrows && decide fd.regions.Nodup &&
     decide ((fd.retVar :: ((fd.params.map Prod.fst) ++ (fd.locals.map Prod.fst))).Nodup) &&
     let Ω₀ := fd.initStateOnePlainParam τ
-    match evalStmtAuto? fd.regions fuel prog Ω₀ fd.body with
+    match evalStmtAutoCore? joinBranches fd.regions fuel prog Ω₀ fd.body with
     | some S => S.all (checkBranchNoExtBorrow fd Ω₀)
     | none => Bool.false
   | _ => Bool.false
+
+theorem borrowChecks_of_checkBorrowChecksOnePlainParamCore {joinBranches : Bool} {prog : Prog} {fd : FunDecl}
+    (fuel : Nat) (h : checkBorrowChecksOnePlainParamCore joinBranches prog fd fuel = Bool.true) :
+    BorrowChecks prog fd := by
+  simp only [checkBorrowChecksOnePlainParamCore] at h
+  split at h <;> try contradiction
+  rename_i x τ hparams
+  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+  rcases h with ⟨⟨⟨hnoBor, hnodup⟩, hnodupVars⟩, hbody⟩
+  split at hbody <;> try contradiction
+  rename_i S heval
+  simp only [List.all_eq_true] at hbody
+  exact ⟨fd.regions, fun _ => [], [.sym 0 τ], fd.initStateOnePlainParam τ, S,
+    InitSym.of_one_plain_param hparams hnodup hnoBor hnodupVars,
+    symEvalStmt_of_evalStmtAutoCore? heval,
+    fun res hres => branch_ok_of_checkBranchNoExtBorrow (hbody res hres)⟩
+
+abbrev checkBorrowChecksOnePlainParam (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Bool :=
+  checkBorrowChecksOnePlainParamCore Bool.false prog fd fuel
+
+abbrev checkBorrowChecksOnePlainParamJoin (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Bool :=
+  checkBorrowChecksOnePlainParamCore Bool.true prog fd fuel
 
 theorem borrowChecks_of_checkBorrowChecksOnePlainParam {prog : Prog} {fd : FunDecl} (fuel : Nat := 200)
     (h : checkBorrowChecksOnePlainParam prog fd fuel = Bool.true := by decide) :
-    BorrowChecks prog fd := by
-  simp only [checkBorrowChecksOnePlainParam] at h
-  split at h <;> try contradiction
-  rename_i x τ hparams
-  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
-  rcases h with ⟨⟨⟨hnoBor, hnodup⟩, hnodupVars⟩, hbody⟩
-  split at hbody <;> try contradiction
-  rename_i S heval
-  simp only [List.all_eq_true] at hbody
-  exact ⟨fd.regions, fun _ => [], [.sym 0 τ], fd.initStateOnePlainParam τ, S,
-    InitSym.of_one_plain_param hparams hnodup hnoBor hnodupVars,
-    symEvalStmt_of_evalStmtAuto? heval,
-    fun res hres => branch_ok_of_checkBranchNoExtBorrow (hbody res hres)⟩
-
-/-- Computable `BorrowChecks` checker for a function `fd` with a single borrow-free parameter `(x, τ)`
-    and borrow-free return type using branch joining & state collapse (`evalStmtJoinAuto?`). -/
-def checkBorrowChecksOnePlainParamJoin (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Bool :=
-  match fd.params with
-  | [(_, τ)] =>
-    !τ.hasBorrows && decide fd.regions.Nodup &&
-    decide ((fd.retVar :: ((fd.params.map Prod.fst) ++ (fd.locals.map Prod.fst))).Nodup) &&
-    let Ω₀ := fd.initStateOnePlainParam τ
-    match evalStmtJoinAuto? fd.regions fuel prog Ω₀ fd.body with
-    | some S => S.all (checkBranchNoExtBorrow fd Ω₀)
-    | none => Bool.false
-  | _ => Bool.false
+    BorrowChecks prog fd :=
+  borrowChecks_of_checkBorrowChecksOnePlainParamCore fuel h
 
 theorem borrowChecks_of_checkBorrowChecksOnePlainParamJoin {prog : Prog} {fd : FunDecl} (fuel : Nat := 200)
     (h : checkBorrowChecksOnePlainParamJoin prog fd fuel = Bool.true := by decide) :
-    BorrowChecks prog fd := by
-  simp only [checkBorrowChecksOnePlainParamJoin] at h
-  split at h <;> try contradiction
-  rename_i x τ hparams
-  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
-  rcases h with ⟨⟨⟨hnoBor, hnodup⟩, hnodupVars⟩, hbody⟩
-  split at hbody <;> try contradiction
-  rename_i S heval
-  simp only [List.all_eq_true] at hbody
-  exact ⟨fd.regions, fun _ => [], [.sym 0 τ], fd.initStateOnePlainParam τ, S,
-    InitSym.of_one_plain_param hparams hnodup hnoBor hnodupVars,
-    symEvalStmt_of_evalStmtJoinAuto? heval,
-    fun res hres => branch_ok_of_checkBranchNoExtBorrow (hbody res hres)⟩
+    BorrowChecks prog fd :=
+  borrowChecks_of_checkBorrowChecksOnePlainParamCore fuel h
 
 
 
@@ -318,6 +305,35 @@ def checkBranchOneRefMutShr (fd : FunDecl) (x : Var) (τ τ_ret : Ty) (Ω₀ : S
     checkStateRelToTarget Ω' steps Ω₁
   | _ => Bool.false
 
+theorem branch_ok_of_checkBranchOneRefMutShr {fd : FunDecl} {x : Var} {τ τ_ret : Ty} {res : Outcome × State}
+    (hregs : fd.regions = [0]) (hret : fd.retTy = .ref 0 τ_ret)
+    (hbr : checkBranchOneRefMutShr fd x τ τ_ret (fd.initStateOneRefMut τ) res = Bool.true) :
+    (∃ Ω', res = (.panic, Ω')) ∨
+    (∃ Ω' Ω₁, res = (.ret, Ω') ∧
+      FinalSym fd [0] (extOneRefMut τ) (fd.initStateOneRefMut τ) Ω' Ω₁ ∧ StateRel Ω' Ω₁) := by
+  rcases res with ⟨r, Ω'⟩
+  cases r with
+  | unit | brk _ | cont _ => simp [checkBranchOneRefMutShr] at hbr
+  | panic => exact Or.inl ⟨Ω', rfl⟩
+  | ret =>
+    simp only [checkBranchOneRefMutShr, Bool.and_eq_true, Bool.not_eq_true'] at hbr
+    rcases hbr with ⟨⟨⟨⟨⟨hnoBorRet, hfreshSym₀⟩, hfreshSym'⟩, hfreshLoan₀⟩, hfreshLoan'⟩, hrel⟩
+    let σ_ret := max (fd.initStateOneRefMut τ).nextSym Ω'.nextSym
+    let ℓ_ret := max (fd.initStateOneRefMut τ).nextLoan Ω'.nextLoan
+    let Ω₁ := fd.finalSymState (.borrowShr ℓ_ret) (absFinalOneRefMutShr τ τ_ret σ_ret ℓ_ret)
+    refine Or.inr ⟨Ω', Ω₁, rfl, ?_, stateRel_of_checkStateRelToTarget hrel⟩
+    have hret₀ : ProjOutput (fd.initStateOneRefMut τ) fd.retTy (.borrowShr ℓ_ret)
+        (fun ρ => if ρ == 0 then [.loanShr ℓ_ret (.sym σ_ret τ_ret)] else []) := by
+      rw [hret]
+      exact .shared hnoBorRet (State.freshSym_of_hasSym_false hfreshSym₀)
+        (State.freshLoan_of_hasLoan_false hfreshLoan₀)
+    have hret' : ProjOutput Ω' fd.retTy (.borrowShr ℓ_ret)
+        (fun ρ => if ρ == 0 then [.loanShr ℓ_ret (.sym σ_ret τ_ret)] else []) := by
+      rw [hret]
+      exact .shared hnoBorRet (State.freshSym_of_hasSym_false hfreshSym')
+        (State.freshLoan_of_hasLoan_false hfreshLoan')
+    exact .mk hret₀ hret' (by simp [hregs, absFinalOneRefMutShr])
+
 /-- Computable `BorrowChecks` checker for `fn f<'0>(x: &'0 mut τ) -> &'0 τ_ret` (e.g. `freeze`). -/
 def checkBorrowChecksOneRefMutShr (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Bool :=
   match fd.regions, fd.params, fd.retTy with
@@ -341,33 +357,10 @@ theorem borrowChecks_of_checkBorrowChecksOneRefMutShr {prog : Prog} {fd : FunDec
   split at hbody <;> try contradiction
   rename_i S heval
   simp only [List.all_eq_true] at hbody
-  refine ⟨[0], extOneRefMut τ, [.borrowMut 1 (.sym 0 τ)], fd.initStateOneRefMut τ, S,
+  exact ⟨[0], extOneRefMut τ, [.borrowMut 1 (.sym 0 τ)], fd.initStateOneRefMut τ, S,
     InitSym.of_one_refMut hregs hparams hnoBor hnodupVars,
     symEvalStmt_of_evalStmtAuto? heval,
-    fun res hres => ?_⟩
-  have hbr := hbody res hres
-  rcases res with ⟨r, Ω'⟩
-  cases r with
-  | unit | brk _ | cont _ => simp [checkBranchOneRefMutShr] at hbr
-  | panic => exact Or.inl ⟨Ω', rfl⟩
-  | ret =>
-    simp only [checkBranchOneRefMutShr, Bool.and_eq_true, Bool.not_eq_true'] at hbr
-    rcases hbr with ⟨⟨⟨⟨⟨hnoBorRet, hfreshSym₀⟩, hfreshSym'⟩, hfreshLoan₀⟩, hfreshLoan'⟩, hrel⟩
-    let σ_ret := max (fd.initStateOneRefMut τ).nextSym Ω'.nextSym
-    let ℓ_ret := max (fd.initStateOneRefMut τ).nextLoan Ω'.nextLoan
-    let Ω₁ := fd.finalSymState (.borrowShr ℓ_ret) (absFinalOneRefMutShr τ τ_ret σ_ret ℓ_ret)
-    refine Or.inr ⟨Ω', Ω₁, rfl, ?_, stateRel_of_checkStateRelToTarget hrel⟩
-    have hret₀ : ProjOutput (fd.initStateOneRefMut τ) fd.retTy (.borrowShr ℓ_ret)
-        (fun ρ => if ρ == 0 then [.loanShr ℓ_ret (.sym σ_ret τ_ret)] else []) := by
-      rw [hret]
-      exact .shared hnoBorRet (State.freshSym_of_hasSym_false hfreshSym₀)
-        (State.freshLoan_of_hasLoan_false hfreshLoan₀)
-    have hret' : ProjOutput Ω' fd.retTy (.borrowShr ℓ_ret)
-        (fun ρ => if ρ == 0 then [.loanShr ℓ_ret (.sym σ_ret τ_ret)] else []) := by
-      rw [hret]
-      exact .shared hnoBorRet (State.freshSym_of_hasSym_false hfreshSym')
-        (State.freshLoan_of_hasLoan_false hfreshLoan')
-    exact .mk hret₀ hret' (by simp [hregs, absFinalOneRefMutShr])
+    fun res hres => branch_ok_of_checkBranchOneRefMutShr hregs hret (hbody res hres)⟩
 
 
 

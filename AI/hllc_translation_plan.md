@@ -2,7 +2,7 @@
 
 **Target Codebase**: `lean-dev/LeanDev/` (`HLLC/`, `LLBCSharp/`, `LLBC/`, `Adequacy.lean`, `Examples/`)  
 **Foundational Literature**: Aeneas functional translation ([arXiv:2206.07185](https://arxiv.org/abs/2206.07185)) and symbolic execution / borrow checking for `LLBC#` ([arXiv:2404.02680](https://arxiv.org/abs/2404.02680), `rules.pdf`).  
-**Status**: Architecture & Implementation Specification  
+**Status**: Architecture & Implementation Specification (Revamped Unified `EnvState` Design)
 
 ---
 
@@ -17,8 +17,8 @@ flowchart TD
     Rust["Rust Source Program"] --> LLBC["LLBC (Operational Call-Stack Semantics)"]
     LLBC --> PL["PL (Low-Level Pointer Language)"]
     LLBC --> LLBCPlus["LLBC+ (Single-Frame Reorganization System)"]
-    LLBCPlus --> LLBCSharp["LLBC# (Symbolic Execution & Borrow Checking)"]
-    LLBCSharp -->|Constructs & Refines| HLLC["HLLC (Pure Functional Language)"]
+    LLBCPlus --> LLBCSharp["LLBC# (HLLC-Aware Symbolic Execution & Borrow Checking)"]
+    LLBCSharp -->|Synthesizes & Refines| HLLC["HLLC (Pure Functional Language)"]
     
     subgraph Verification["Program Verification Flow"]
         HLLC_Thm["Theorems on HLLC Model (e.g. choose, assertions)"]
@@ -27,391 +27,432 @@ flowchart TD
     end
 ```
 
-### Core Design Decisions
+### Core Architectural Principles
 
 1. **Substitution Semantics (Iris Style)**:
    - `HLLC.Expr` has an explicit value constructor `Expr.val (v : Val)`.
    - Closed values `Val` contain `.lam x body` without needing closure environments or mutable stores.
-   - Closed-value substitution `Expr.subst x v e` replaces free variable occurrences and is an identity on `.val w`.
-2. **Sum-Based Accumulator Loops (Option B)**:
-   - Loop syntax: `Expr.loop e_init x_acc e_body`.
-   - Fuel-indexed evaluation evaluates `e_init` to `v_init`, then evaluates `e_body.subst x_acc v_init`:
-     - If the body returns `.val (.inl v_next)`, the loop continues with accumulator `v_next` (`loop (.val v_next) x_acc e_body`).
-     - If the body returns `.val (.inr v_out)`, the loop terminates and yields `.val v_out`.
-3. **Per-Branch Continuation-Passing Symbolic Execution (Approach 1)**:
-   - In `LLBC#`, symbolic execution produces a branch list $S : \text{List (Outcome} \times \text{State)}$.
-   - Rather than maintaining an explicit, global loop-nesting depth $d$, symbolic execution pairs $S$ with a per-branch continuation vector $K : \text{List HLLC.Expr}$ of matching length ($|K| = |S|$).
-   - Each element $k_i \in K$ specifies what HLLC expression to run when the statement completes along branch $(o_i, \Omega_i)$.
-   - Multi-level `break n` and `continue n` are handled purely by routing and peeling sum injections (`inj_{j, m}` and `matchExit_m`) through loop continuations.
+   - Closed-value substitution `Expr.subst x v e` (and `Expr.substMany e ρ`) replaces free variable occurrences and is an identity on `.val w`.
+2. **Active-Loan Arity of Region Abstractions**:
+   - Every region abstraction $A \in \Omega.\text{abs}$ is represented in HLLC by a backward closure variable `back_{A.absId}`.
+   - The signature of `back_{A.absId}` at any state $\Omega$ is determined **solely by the active `.loanMut`s and `.borrowMut`s currently in $A.\text{vals}$**:
+     - **Inputs**: one argument per active `.loanMut` currently in $A.\text{vals}$.
+     - **Outputs**: one output per active `.borrowMut` currently in $A.\text{vals}$.
+     - **Plain values in $A.\text{vals}$** (from `ToAbs.plain` or left behind after a `.loanMut` is ended): contribute $0$ inputs and $0$ outputs.
+   - When `Reorg.endMutBorrow` ends a borrow into the $i$-th active `.loanMut` of $A$, it **partially applies `back_{A.absId}` at input $i$**, reducing its arity by $1$.
+   - When `Reorg.endAbstraction` ends $A$ (which by `ReleaseAbsVals` only occurs when $A$ has $0$ active `.loanMut`s left), `back_{A.absId}` is a $0$-argument thunk $\lambda () \Rightarrow \dots$, and `endAbstraction` binds the released symbolic values `_sym_{σ_i}` to `back_{A.absId} ()`.
+3. **HLLC-Aware `StateRel` (`ToAbs` and `MergeAbs`)**:
+   - Backward closures are synthesized compositionally by `StateRel`:
+     - `InitSym` initializes each function-entry region abstraction to the identity closure $\lambda \vec{z} \Rightarrow \vec{z}$.
+     - `ToAbs` creates base closures ($\lambda () \Rightarrow e_u$ for loan-free borrows, $\lambda z \Rightarrow z$ for reborrows).
+     - `MergeAbs` composes closures (`union` = parallel product; `mutCancel` = sequential composition plugging $A_1$'s $j$-th borrow output into $A_0$'s $i$-th loan input).
+   - This single `StateRel` continuation transformer handles **branch joins (`SymEvalStmt.join`)**, **loop invariants (`SymEvalStmt.loopFixpoint`)**, and **function returns (`BorrowChecks`)**, completely eliminating ad-hoc return-continuation heuristics (`makeFunBodyContinuations`).
+4. **Bundled State (`EnvState`) for Modular Transitive Proofs**:
+   - Because `StateRel` is transitive (`StateRel.trans`) and does not require its LHS state $\Omega_l$ to be concrete, the semantic proof bundles $(\Omega : \text{State}, \rho : \text{HLLC.Env})$ into a single structure `EnvState`.
+   - All connecting invariants between $\Omega$ and $\rho$ live in a modular single-state well-formedness predicate `Σ.WF` (`EnvState.WF`).
+   - Semantic refinement (`StateRelEnv Σ_l Σ_r`) and reorganization (`ReorgEnv m Σ Σ'`) remain binary relations on `EnvState`, preserving the exact 2-state commutation structure of the existing 50k-line `LLBC#` proof.
 
 ---
 
-## 1. The HLLC Language (`LeanDev/HLLC/`)
+## 1. The HLLC Language (`LeanDev/HLLC/`) — Completed & Verified
 
 The foundational definitions and core metatheory for HLLC are authored in `LeanDev/HLLC/`:
 - [`Syntax.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/HLLC/Syntax.lean): Types `Ty`, Iris-style mutually inductive `Expr` and `Val`, capture-avoiding substitution `Expr.subst`, `Expr.substMany`, function declarations `FunDecl`, and programs `Prog`.
 - [`Semantics.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/HLLC/Semantics.lean): Primitive unary/binary operations, mutually inductive big-step relations `StepEval` and `StepEvalArgs` (where `appVal`, `callVal`, and `loopContinue` decrement fuel $n + 1 \to n$), computable fuel-indexed evaluator `eval`, and termination query `eval?`.
 - [`Typing.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/HLLC/Typing.lean):
   - Typing contexts `TyEnv`, expression typing `HasType`, value typing `ValHasType`, argument typing `ArgsHaveType`, function well-typedness `FunWellTyped`, program well-typedness `ProgWellTyped`, and type erasure `eraseTy : LLBC.Ty → HLLC.Ty`.
-  - Context congruence (`HasType.congr_ctx`), substitution lemmas (`HasType.subst`, `HasType.substMany`), canonical forms, operator soundness (`UnOpHasType.eval_sound`, `BinOpHasType.eval_sound`).
-  - Inductive evaluation result typing `ResultHasType prog res τ` and argument list result typing `ArgsResultHasType prog res τs`.
-  - Invariant metric `Expr.numNodes` giving weight 1 to `.var` and `.val`, satisfying $(e.\text{subst } x \; v).\text{numNodes} = e.\text{numNodes}$.
   - Unified big-step type safety theorem (`type_safety`, `args_type_safety`) proved by well-founded lexicographic induction on $(n, e.\text{numNodes})$.
-- [`Determinism.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/HLLC/Determinism.lean): Determinism theorems (`StepEval.deterministic` and `StepEvalArgs.deterministic`) proved by mutual induction over big-step derivations.
-- [`HLLC.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/HLLC.lean): Umbrella re-export for the `LeanDev.HLLC` library.
+- [`Determinism.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/HLLC/Determinism.lean): Determinism theorems (`StepEval.deterministic` and `StepEvalArgs.deterministic`).
 
-### Completed & Verified Metatheory
-
-The following core metatheory theorems have been fully proved and verified with standard Lean axioms (no `sorry`, verified with `lake env leanchecker LeanDev.HLLC`):
-
-```lean
-/-- StepEval is deterministic for equal fuel bounds. -/
-theorem StepEval.deterministic {prog : Prog} {n : Nat} {e : Expr} {r₁ r₂ : Result}
-    (h₁ : StepEval prog n e r₁) (h₂ : StepEval prog n e r₂) : r₁ = r₂
-
-/-- StepEvalArgs is deterministic for equal fuel bounds. -/
-theorem StepEvalArgs.deterministic {prog : Prog} {n : Nat} {args : List Expr} {r₁ r₂ : Result ⊕ List Val}
-    (h₁ : StepEvalArgs prog n args r₁) (h₂ : StepEvalArgs prog n args r₂) : r₁ = r₂
-
-/-- Unified big-step type safety (progress + preservation) via ResultHasType. -/
-theorem type_safety {prog : Prog} (hprog : ProgWellTyped prog)
-    (n : Nat) {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) :
-    ∃ res : Result,
-      StepEval prog n e res ∧
-      ResultHasType prog res τ
-
-/-- Fuel monotonicity for terminating evaluations. -/
-theorem StepEval.mono_fuel {prog : Prog} {n n' : Nat} {e : Expr} {res : Result}
-    (hle : n ≤ n') (heval : StepEval prog n e res) (hne : res ≠ .div) :
-    StepEval prog n' e res
-
-/-- Soundness of computable evaluation with respect to inductive StepEval. -/
-theorem stepEval_of_eval {prog : Prog} {n : Nat} {e : Expr} :
-    StepEval prog n e (eval prog n e)
-
-/-- Equivalence between eval and StepEval. -/
-theorem eval_iff_stepEval {prog : Prog} {n : Nat} {e : Expr} {res : Result} :
-    eval prog n e = res ↔ StepEval prog n e res
-```
+All theorems in `LeanDev/HLLC/` (`StepEval.deterministic`, `type_safety`, `StepEval.mono_fuel`, `stepEval_of_eval`, `eval_iff_stepEval`) are fully proved without `sorry`.
 
 ---
 
-## 2. Translating Types, Values, Borrows, and Function Signatures
+## 2. The Core Correspondence (`LLBC#` $\leftrightarrow$ `HLLC`)
 
-### 2.1 Type Erasure & Backward Function Signatures
+Every symbolic entity in an `LLBC#` state $\Omega$ maps deterministically to an HLLC variable or expression:
 
-In pure functional translations (following Aeneas §2 & §4):
-- References carry no runtime representation; they are erased to the types of their referents:
-  $$\text{eraseTy}(\& \tau) = \text{eraseTy}(\tau), \qquad \text{eraseTy}(\& \text{mut } \tau) = \text{eraseTy}(\tau)$$
-- Function signatures that take mutable borrows are translated into functions that return **both** the forward return value and **backward functions** (or closures) that take the updated values of borrowed data and propagate them back to their callers:
-  - If a function has no lifetime regions or borrows (e.g. `fn add(x: i32, y: i32) -> i32`), its HLLC signature is:
-    $$\text{add} : \text{int} \to \text{int} \to \text{int}$$
-  - If a function takes mutable borrows and re-borrows them into its return value with region $\rho$ (such as `choose<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) -> &'a mut i32`), the backward function for region $\rho$ takes the updated return value and produces a pair of updated inputs:
-    $$\text{choose} : \text{bool} \to \text{int} \to \text{int} \to \big(\text{int} \times (\text{int} \to \text{int} \times \text{int})\big)$$
-  - If a mutable borrow is not tied to the return value and ends when the function returns (e.g. `fn inc(x: &mut i32)`), the backward update is returned immediately:
-    $$\text{inc} : \text{int} \to \text{unit} \times \text{int}$$
+### 2.1 Canonical Variable Naming
 
-### 2.2 Symbolic State and Reorganization Translation
-
-During `LLBC#` symbolic execution:
-1. **Reading & Copying**:
-   - Reading `p` where $p \mapsto \text{borrow}^m(\ell, v)$ extracts the current value $v$.
-   - Reading `p` where $p \mapsto \text{loan}^s(\ell, v)$ or $\text{borrow}^s(\ell)$ extracts $v$ (erasing the shared borrow).
-2. **Assignments & In-Place Mutations**:
-   - `*p = e` updates the value inside `borrow^m(\ell, _)` to $v_{\text{new}}$ in $\Omega^\#$, and in HLLC corresponds to binding the new value via `let p_new = e in ...`.
-3. **Ending Mutable Borrows (`Reorg.endMutBorrow`)**:
-   - When a mutable borrow $\text{borrow}^m(\ell, v)$ ends, `Reorg` writes $v$ back into the corresponding loan slot $\text{loan}^m(\ell, \tau)$.
-   - In HLLC, no extra computation is needed: the symbolic binding of $v$ now directly flows into the consumer of the loan.
-4. **Ending Region Abstractions (`Reorg.endAbstraction`)**:
-   - An abstraction $A_j$ introduced by a function call or loop invariant contains input borrows and output loans.
-   - Associated with $A_j$ is a backward closure `back_A_j : HLLC.Expr`.
-   - When $A_j$ ends, HLLC generates a call to `back_A_j` passing the values currently held in $A_j$'s output loans:
-     $$\texttt{let } (\vec{x}_{\text{restored}}) = \text{back\_A\_j}(\vec{v}_{\text{output}}) \texttt{ in } \dots$$
-     restoring the original borrowed variables.
-
----
-
-## 3. Continuation-Passing Symbolic Execution (`S` and `K`, Approach 1)
-
-### 3.1 Extended Judgments
-
-We define HLLC-extended symbolic execution judgments in [`LLBCSharp/HLLC/Semantics.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/HLLC/Semantics.lean) (connected to the original `LLBC#` judgments in [`LLBCSharp/HLLC/EquivHLLC.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/HLLC/EquivHLLC.lean)):
-
-1. **`SymEvalStmtHLLC`**:
-   ```lean
-   inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
-       State → Stmt → List (Outcome × State) → List HLLC.Expr → HLLC.Expr → Prop
-   ```
-   $\Omega \vdash_{\text{llbc\#}} s \leadsto (S, K) \Downarrow e$:
-   Under program `prog` and functional environment `prog_hllc`, statement $s$ evaluated from state $\Omega$ produces branches $S = [(o_1, \Omega_1), \dots, (o_k, \Omega_k)]$. Given continuation vector $K = [k_1, \dots, k_k]$ (where $k_i$ is executed in $\Omega_i$), the statement elaborates into the composite expression $e$.
-
-2. **`SymEvalContHLLC`**:
-   ```lean
-   inductive SymEvalContHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
-       List (Outcome × State) → Stmt → List (Outcome × State) → List HLLC.Expr → List HLLC.Expr → Prop
-   ```
-   $S_0 \vdash_{\text{cont}} s_1 \leadsto S \Downarrow (K, K_0)$:
-   Given branch list $S_0$ and next statement $s_1$, threads $s_1$ through all `.unit` outcomes of $S_0$ and propagates non-unit outcomes to form $S$. Given outer continuations $K$ for $S$, constructs the continuation vector $K_0$ for $S_0$.
-
-3. **`SymEvalLoopContHLLC`**:
-   ```lean
-   inductive SymEvalLoopContHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
-       List (Outcome × State) → Stmt → List (Outcome × State) → List HLLC.Expr → List HLLC.Expr → Prop
-   ```
-   $S_{\text{exit}} \vdash_{\text{loop}} s \leadsto S \Downarrow (K, K_{\text{exit}})$:
-   Transforms loop body exit branches $S_{\text{exit}}$ into post-loop branches $S$ by shifting `.brk` and `.cont` counters. Given continuations $K$ for $S$, constructs the exit continuation vector $K_{\text{exit}}$.
-
----
-
-### 3.2 Rule Specifications
-
-#### Leaf Statements
-- **`E-Skip`**:
-  $$\frac{}{\Omega \vdash \texttt{skip} \leadsto ([(.unit, \Omega)], [k]) \Downarrow k}$$
-- **`E-Return`**:
-  $$\frac{}{\Omega \vdash \texttt{ret} \leadsto ([(.ret, \Omega)], [k]) \Downarrow k}$$
-- **`E-Panic`**:
-  $$\frac{}{\Omega \vdash \texttt{panic} \leadsto ([(.panic, \Omega)], [k]) \Downarrow \text{Expr.panic}}$$
-- **`E-Break`**:
-  $$\frac{}{\Omega \vdash \texttt{break } i \leadsto ([(.brk \; i, \Omega)], [k]) \Downarrow k}$$
-- **`E-Continue`**:
-  $$\frac{}{\Omega \vdash \texttt{continue } i \leadsto ([(.cont \; i, \Omega)], [k]) \Downarrow k}$$
-- **`E-Assign`**:
-  $$\frac{\dots}{\Omega \vdash p := rv \leadsto ([(.unit, \Omega')], [k]) \Downarrow \texttt{let } x_v = e_{rv} \texttt{ in } k}$$
-
-#### Sequential Composition (`seq` & `SymEvalCont`)
-- **`E-Seq`**:
-  $$\frac{\Omega \vdash s_0 \leadsto (S_0, K_0) \Downarrow e_0 \qquad S_0 \vdash_{\text{cont}} s_1 \leadsto S \Downarrow (K, K_0)}{\Omega \vdash s_0; s_1 \leadsto (S, K) \Downarrow e_0}$$
-- **`SymEvalCont.nil`**:
-  $$\frac{}{[] \vdash_{\text{cont}} s_1 \leadsto [] \Downarrow ([], [])}$$
-- **`SymEvalCont.consUnit`**:
-  $$\frac{\Omega \vdash s_1 \leadsto (S_1, K_1) \Downarrow k_{\text{unit}} \qquad \text{rest} \vdash_{\text{cont}} s_1 \leadsto S_{\text{rest}} \Downarrow (K_{\text{rest}}, K_{0,\text{rest}})}{((.unit, \Omega) :: \text{rest}) \vdash_{\text{cont}} s_1 \leadsto (S_1 ++ S_{\text{rest}}) \Downarrow (K_1 ++ K_{\text{rest}}, k_{\text{unit}} :: K_{0,\text{rest}})}$$
-- **`SymEvalCont.consNonUnit`** ($r \ne .unit$):
-  $$\frac{\text{rest} \vdash_{\text{cont}} s_1 \leadsto S_{\text{rest}} \Downarrow (K_{\text{rest}}, K_{0,\text{rest}})}{((r, \Omega) :: \text{rest}) \vdash_{\text{cont}} s_1 \leadsto ((r, \Omega) :: S_{\text{rest}}) \Downarrow (k :: K_{\text{rest}}, k :: K_{0,\text{rest}})}$$
-
-#### Conditionals & Matches
-- **`E-IfSymbolic`**:
-  $$\frac{\Omega'[\text{true}/\sigma] \vdash s_0 \leadsto (S_0, K_0) \Downarrow e_0 \qquad \Omega'[\text{false}/\sigma] \vdash s_1 \leadsto (S_1, K_1) \Downarrow e_1}{\Omega \vdash \texttt{if } \sigma \texttt{ then } s_0 \texttt{ else } s_1 \leadsto (S_0 ++ S_1, K_0 ++ K_1) \Downarrow \texttt{ite } (\text{Expr.var } \sigma) \; e_0 \; e_1}$$
-- **`E-MatchSymbolic`**:
-  $$\frac{\Omega[\text{Left } \sigma_0/\sigma] \vdash s_0 \leadsto (S_0, K_0) \Downarrow e_0 \qquad \Omega[\text{Right } \sigma_1/\sigma] \vdash s_1 \leadsto (S_1, K_1) \Downarrow e_1}{\Omega \vdash \texttt{match } \sigma \leadsto (S_0 ++ S_1, K_0 ++ K_1) \Downarrow \texttt{match } (\text{Expr.var } \sigma) \texttt{ with } \text{Left } \sigma_0 \Rightarrow e_0 \mid \text{Right } \sigma_1 \Rightarrow e_1}$$
-
-#### Function Calls (`callSymbolic`)
-- Evaluates arguments $\vec{op} \Downarrow \vec{v}_{\text{arg}}$, instantiates signature via `InstSig`, and generates:
-  $$\texttt{let } (v_{\text{ret}}, \vec{back}) = \text{Expr.call } \text{fnName} \; (\vec{e}_{\text{args}}) \texttt{ in } k$$
-  where each backward function in $\vec{back}$ is attached to its corresponding newly introduced `RegionAbs` in $\Omega_{\text{abs}}$.
-
-#### Loops (`loopFixpoint` & `SymEvalLoopCont`)
-- Let $\Omega_{\text{inv}}$ have live loop accumulator variables $\vec{x}_{\text{acc}}$ initialized to $\vec{e}_{\text{init}}$ in $\Omega_0$.
-- Loop body produces $S_{\text{body}}$, partitioned into:
-  - Continue branches: $(.cont \; 0, \Omega'_c)$ with accumulator update $\vec{e}_{c}$.
-  - Exit branches: $S_{\text{exit}} = [(o_1, \Omega_1), \dots, (o_m, \Omega_m)]$ with exit values $\vec{e}_j$.
-- Body continuation vector $K_{\text{body}}$ assigns:
-  - For each continue branch: $\texttt{inl } \vec{e}_c$.
-  - For each $j$-th exit branch: $\texttt{inr } (\text{inj}_{j, m}(\vec{e}_j))$.
-- Loop body elaborates into $e_{\text{body}}$.
-- The outer loop expression is:
-  $$\texttt{let } x_{\text{exit}} = \text{Expr.loop } \vec{e}_{\text{init}} \; \vec{x}_{\text{acc}} \; e_{\text{body}} \texttt{ in } \text{matchExit}_m(x_{\text{exit}}, K)$$
-  where $\text{matchExit}_m$ unrolls the right-nested sum and plugs in the post-loop continuations $K = [k_1, \dots, k_m]$.
-
----
-
-### 3.3 Complete Worked Trace: `NestedLoop.lean`
-
-Consider the example [`lean-dev/LeanDev/Examples/NestedLoop.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/NestedLoop.lean):
-```rust
-fn main() {
-    let mut x = 0;
-    let mut p = &mut x;
-    loop {
-        loop {
-            p = &mut (*p);
-            if *p == 0 { *p = *p + 1; continue 0; }
-            else if *p == 1 { *p = *p + 1; continue 1; }
-            else if *p == 2 { *p = *p + 1; break 0; }
-            else { break 1; }
-        }
-        *p = *p + 1;
-        continue 0;
-    }
-    assert!(x == 4);
-}
-```
-
-The symbolic execution and continuation vectors proceed as follows:
-
-| Stage | Branch List ($S$) | Continuation Vector ($K$) | Synthesized HLLC Expression |
+| `LLBC#` Entity | HLLC Variable Name | Helper | Introduced / Updated By |
 | :--- | :--- | :--- | :--- |
-| **Top Exit** | $[(.ret, \Omega_{\text{ret}}), (.panic, \Omega_{\text{panic}})]$ | $[\texttt{val .unit}, \texttt{panic}]$ | Function termination |
-| **Post-Outer** | $[(.unit, \Omega_{b4})]$ | $[k_{\text{post}}]$ | $\texttt{let } x_{\text{final}} = p_{\text{outer}} \texttt{ in ite } (x_{\text{final}} == 4) \; (\texttt{val .unit}) \; \texttt{panic}$ |
-| **Outer Exit** | $[(.brk \; 0, \Omega_{b4})]$ | $[k_{\text{post}}]$ | 1 exit branch from outer loop |
-| **Outer Body** | $[(.cont \; 0, \Omega_{b2}), (.cont \; 0, \Omega'_{b3}), (.brk \; 0, \Omega_{b4})]$ | $[\texttt{inl } p_{\text{cont1}}, \texttt{inl } p'_3, \texttt{inr } p_{\text{brk1}}]$ | Body of outer loop with accumulator $p_{\text{outer}}$ |
-| **Post-Inner** | $[(.cont \; 0, \Omega_{b2}), (.unit, \Omega_{b3}), (.brk \; 0, \Omega_{b4})]$ | $[\texttt{inl } p_{\text{cont1}}, (\texttt{let } p'_3 = p_{\text{brk0}} + 1 \texttt{ in inl } p'_3), \texttt{inr } p_{\text{brk1}}]$ | $K_{\text{inner}}$ produced by `SymEvalCont` over $s_{\text{after}}$ |
-| **Inner Exit** | $[(.cont \; 1, \Omega_{b2}), (.brk \; 0, \Omega_{b3}), (.brk \; 1, \Omega_{b4})]$ | Same 3 continuations ($K_{\text{inner}}$) | 3 exit branches from inner loop ($m = 3$) |
-| **Inner Body** | $[(.cont \; 0, \Omega_{b1}), (.cont \; 1, \Omega_{b2}), (.brk \; 0, \Omega_{b3}), (.brk \; 1, \Omega_{b4})]$ | $[\texttt{inl } p_1, \texttt{inr } (\texttt{inl } p_2), \texttt{inr } (\texttt{inr } (\texttt{inl } p_3)), \texttt{inr } (\texttt{inr } (\texttt{inr } p_4))]$ | Body of inner loop with accumulator $p_{\text{inner}}$ |
+| Program variable `.var x` | `x` | ` x` | `InitSym`, `assign`, `callSymbolic`, `endMutBorrow` |
+| Anonymous variable `.unnamed u` | `s!"_unnamed_{u}"` | `anonVar u` | `assign`, `callSymbolic`, `ReleaseAbsVals`, `StateRel` (`moveValue`, `freshMutLoan`) |
+| Symbolic value `.sym σ τ` | `s!"_sym_{σ}"` | `symVar σ` | `InitSym`, `expandInt`/`Bool`/`Pair`, `callSymbolic`, `ReleaseAbsVals`, `StateRel.toSymbolic` |
+| Region abstraction $A \in \Omega.\text{abs}$ | `s!"back_{A.absId}"` | `backVar A.absId` | `InitSym`, `callSymbolic` (`InstSig`), `StateRel` (`toAbs`, `mergeAbs`), `endMutBorrow` (into $A$) |
 
-The synthesized pure functional HLLC program evaluates cleanly with `eval`:
-- Outer 1: inner steps $0 \to 1 \to 2$, exits with `p_cont1 = 2`, outer continues at $2$.
-- Outer 2: inner steps $2 \to 3$, exits with `p_brk0 = 3`, runs $p = 3 + 1 = 4$, outer continues at $4$.
-- Outer 3: inner takes `else`, exits with `p_brk1 = 4`, outer exits with $4$.
-- Post-loop: asserts $4 == 4 \to$ returns `val .unit` without panicking.
+### 2.2 Value and Hole Translation
+- **Value Translation (`translateVal : Val → HLLC.Expr`)**:
+  - `.lit l` $\mapsto$ `.lit l`
+  - `.pair v₀ v₁` $\mapsto$ `.pair (translateVal v₀) (translateVal v₁)`
+  - `.left v _` / `.right v _` $\mapsto$ `.inl (translateVal v)` / `.inr (translateVal v)`
+  - `.sym σ _` $\mapsto$ `.var (symVar σ)`
+  - `.borrowMut ℓ v` / `.borrowShr ℓ` / `.loanShr ℓ v`: value-transparent; `.borrowMut ℓ v` and `.loanShr ℓ v` translate to `translateVal v` (for shared borrows `.borrowShr ℓ`, looked up at the unique `.loanShr ℓ v` in $\Omega$).
+  - `.loanMut _ _` / `.bot _` / `.ignored _` $\mapsto$ `.unit` (placeholders; never read before being overwritten).
+- **Hole Reading & Updating (`holeToExpr Ω h`, `holeUpdateExpr Ω h rhs`)**:
+  - `.id (.var x)` reads/updates `x`; `.id (.unnamed u)` reads/updates `anonVar u`.
+  - `.step h .borrowMut` and `.step h .loanShr` are transparent.
+  - `.step h .fst` and `.step h .snd` project/rebuild pairs.
+  - If looking up `h` in $\Omega$ yields `.borrowMut _ (.sym σ _)` or `.sym σ _`, `holeToExpr Ω h` can directly read `.var (symVar σ)`.
+
+### 2.3 Active-Loan Arity of Region Abstractions
+For any region abstraction $A \in \Omega.\text{abs}$:
+- Let $A.\text{loansMut} : \text{List Loan}$ be the list of active `.loanMut ℓ τ` in $A.\text{vals}$ (in list order), with count $q = A.\text{numLoansMut}$.
+- Let $A.\text{borrowsMut} : \text{List Loan}$ be the list of active `.borrowMut ℓ _` in $A.\text{vals}$ (in list order), with count $p = A.\text{numBorrowsMut}$.
+- The closure `back_{A.absId}` in HLLC always has arity:
+  $$\text{back}_{A.\text{absId}} : (\tau_{\text{in}, 1} \times \dots \times \tau_{\text{in}, q}) \to (\tau_{\text{out}, 1} \times \dots \times \tau_{\text{out}, p})$$
+  (where a $0$-tuple is `.unit`, a $1$-tuple is the single value, and a $k$-tuple for $k \ge 2$ is right-nested pairs).
+- Crucially, **plain values in $A.\text{vals}$ contribute $0$ inputs and $0$ outputs**.
 
 ---
 
-## 4. Semantic Refinement & Simulation Proof (`LLBC(#)` $\leftrightarrow$ `HLLC`)
+## 3. Exact Additions to `LLBC#` Definitions
 
-### 4.1 The Relational Invariant: `StateHLLCRel`
+In continuation-passing style, operational/refinement steps move **forward** ($\Omega \mapsto \Omega'$) while HLLC continuations wrap **backward** ($k' \mapsto k$).
 
-To connect concrete `LLBC+` states $\Omega_l$ with symbolic `LLBC#` states $\Omega_r$ and HLLC evaluation, we define:
+### 3.1 `ToAbs` and `MergeAbs` ([`Basic/Refinement.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Refinement.lean))
+
+#### `ToAbs` Closure Synthesis
+Given an expression $e_u$ representing `.unnamed u` in $\Omega_l$ where $\Omega_l(\texttt{.unnamed } u) = \text{some } v$, a derivation `htoAbs : ToAbs v As` wraps continuation $k_r$ with `let`-bindings for `back_{A.absId}` ($A \in As$):
+- **`empty`**: $k_l = k_r$.
+- **`plain absId regions hplain`**: $0$ loans, $0$ borrows $\implies$ `let back_{absId} = λ _ => () in k_r`.
+- **`sharedBorrow` / `sharedLoan`**: $0$ mutable loans, $0$ mutable borrows $\implies$ `let back_{absId} = λ _ => () in k_r`.
+- **`mutLoan absId regions ℓ τ`**: $1$ mutable loan, $0$ mutable borrows $\implies$ `let back_{absId} = λ z => () in k_r` (and when nested inside `mutBorrow`, exposes input `z`).
+- **`mutBorrow absId regions hnoBorBot hinner ...`** ($\text{borrow}^m \; \ell \; v \mapsto [A]$ where $A.\text{vals} = \text{borrow}^m \; \ell \; \_ :: As.\text{flatMap vals}$):
+  - **Case 1 ($v$ has $0$ active `.loanMut`s, e.g. `hinner` is `empty` or `plain`)**:
+    $A$ has $0$ inputs and $1$ output ($\ell$, whose current value in $\Omega_l$ is $e_u$):
+    ```lean
+    let back_{absId} = (λ _ => e_u) in k_r
+    ```
+  - **Case 2 ($v$ has active `.loanMut`s, e.g. $v = \text{loan}^m \; \ell_1 \; \tau$ via `ToAbs.mutLoan`)**:
+    $A$ has $1$ input ($z_{\ell_1}$) and $1$ output ($\ell$):
+    ```lean
+    let back_{absId} = (λ z => z) in k_r
+    ```
+    (More generally, if $v$ is a pair/sum containing a mix of plain values in $e_u$ and `.loanMut`s in $As$, `back_{absId}` takes the tuple of `.loanMut` inputs and reconstructs $v$ by plugging those inputs into the `.loanMut` positions of $e_u$.)
+- **`pair hl hr hdisj`**:
+  Binds `let (u_l, u_r) = e_u` and composes the bindings of `hl` (with `u_l`) and `hr` (with `u_r`).
+- **`sumLeft` / `sumRight`**: unwrap `e_u` and recurse on `hinner`.
+
+#### `MergeAbs` Closure Composition
+Given `hmerge : MergeAbs A₀ A₁ A`, wraps $k_r$ with `let back_{A.absId} = ...` synthesized from `back_{A₀.absId}` and `back_{A₁.absId}`:
+- **`union A₀ A₁ absId`**:
+  Splits the $(q_0 + q_1)$ loan inputs into $(\text{in}_0, \text{in}_1)$, calls both closures, and combines their $(p_0 + p_1)$ borrow outputs:
+  ```lean
+  let back_{absId} = λ (in₀, in₁) =>
+    let out₀ = back_{A₀.absId}(in₀) in
+    let out₁ = back_{A₁.absId}(in₁) in
+    (out₀, out₁)
+  in k_r
+  ```
+- **`mutCancel`** (cancels `.loanMut ℓ τ` at active loan index $i$ of $A_0$ with `.borrowMut ℓ _` at active borrow index $j$ of $A_1$, on top of `hmerge : MergeAbs A₀' A₁' A`):
+  Calls `back_{A₁.absId}` on $A_1$'s loan inputs $\text{in}_1$, extracts its $j$-th borrow output $y_\ell$, inserts $y_\ell$ at position $i$ of $A_0$'s remaining loan inputs $\text{in}_{0,\text{rem}}$, calls `back_{A₀.absId}`, and returns the remaining borrow outputs:
+  ```lean
+  let back_{A.absId} = λ (in₀_rem, in₁) =>
+    let (out₁_rem, y_ℓ) = back_{A₁.absId}(in₁) in
+    let out₀ = back_{A₀.absId}(insert_at i y_ℓ in₀_rem) in
+    (out₀, out₁_rem)
+  in k_r
+  ```
+- **`sharedCancel`**:
+  Shared loans/borrows do not affect mutable loan/borrow positions; uses the closure synthesized by the inner `hmerge`.
+
+### 3.2 `StateRel` Continuation Transformer ([`Basic/Refinement.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Refinement.lean))
+Given `hrel : StateRel Ω_l Ω_r` and continuation $k_r$ for $\Omega_r$, produces continuation $k_l$ for $\Omega_l$:
+- **`refl Ω`**: $k_l = k_r$.
+- **`trans h₁ h₂`**: transforms $k_r$ along $h_2$ to $k_{\text{mid}}$, then along $h_1$ to $k_l$.
+- **`toSymbolic`** ($\Omega_l[h \mapsto v] \le \Omega_r[h \mapsto \sigma : \tau]$):
+  `let _sym_{σ} = holeToExpr Ω_l h in k_r`.
+- **`moveValue`** ($\Omega_l[h \mapsto v] \le \Omega_1[h \mapsto \bot], \_u \mapsto v$):
+  `let _unnamed_{u} = holeToExpr Ω_l h in k_r`.
+- **`freshMutLoan`** ($\Omega_l[h \mapsto v] \le \Omega_1[h \mapsto \text{loan}^m \; \ell], \_u \mapsto \text{borrow}^m \; \ell \; v$):
+  `let _unnamed_{u} = holeToExpr Ω_l h in k_r`.
+- **`toAbs`**: applies `ToAbs` closure synthesis from `.var (anonVar u)` to $k_r$.
+- **`mergeAbs`**: applies `MergeAbs` closure synthesis from `back_{A₀.absId}` and `back_{A₁.absId}` to $k_r$.
+- **`absPerm`**: permutes the active `.loanMut` inputs and `.borrowMut` outputs of `back_{A.absId}` according to `hperm`.
+- **All other constructors** (`reborrowMutBorrow`, `clearAbs`, `freshSharedLoan`, `freshSharedBorrow`, `reborrowSharedLoan`, `absEndSharedLoan`, `absEndDupSharedBorrow`, `reborrowSharedBorrow`, `absClearValue`, `absDeconstructPair`, `absDeconstructSum`, `anonValue`, `substLoan`):
+  $k_l = k_r$.
+
+### 3.3 `Reorg` Continuation Transformer ([`Basic/Semantics.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Semantics.lean))
+Given `hreorg : Reorg m Ω Ω'` and post-reorg continuation $k'$, produces pre-reorg continuation $k$:
+- **`endMutBorrow`** (ending `.borrowMut ℓ v` at $h_{\text{borrow}}$ into `.loanMut ℓ τ` at $h_{\text{loan}}$):
+  Let $e_{\text{bor}} = \text{holeToExpr } \Omega \; h_{\text{borrow}}$.
+  - **Case 1 ($h_{\text{loan}}$ is in $\Omega.\text{env}$, with root `.var x` or `.unnamed u`)**:
+    Unconditionally updates the root variable (no `.unnamed` suppression!):
+    ```lean
+    let (root, e_upd) = holeUpdateExpr Ω h_loan e_bor
+    let root = e_upd in k'
+    ```
+  - **Case 2 ($h_{\text{loan}}$ is inside abstraction $A \in \Omega.\text{abs}$ at active `.loanMut` index $i$)**:
+    Partially applies `back_{A.absId}` at input $i$ to $e_{\text{bor}}$:
+    ```lean
+    let back_{A.absId} = (λ rest => back_{A.absId}(insert_at i e_bor rest)) in k'
+    ```
+- **`endAbstraction`** (ending $A \in \Omega.\text{abs}$ via `ReleaseAbsVals`):
+  By `ReleaseAbsVals`, $A$ has $0$ active `.loanMut`s left, and each `.borrowMut ℓ_i _` in $A.\text{vals}$ is released into `.unnamed u_i ↦ .borrowMut ℓ_i (.sym σ_i τ_i)`.
+  Binds the released symbolic variables to the output of `back_{A.absId} ()`:
+  ```lean
+  let (_sym_{σ₁}, ..., _sym_{σ_p}) = back_{A.absId} () in k'
+  ```
+  (Subsequent `endMutBorrow` steps then naturally propagate `_sym_{σ_i}` from `.unnamed u_i` into their loan targets.)
+- **`expandPair`** (expanding `.sym σ (τ₀, τ₁)` at $h$ into `(.sym σ₀ τ₀, .sym σ₁ τ₁)`):
+  ```lean
+  let (_sym_{σ₀}, _sym_{σ₁}) = holeToExpr Ω h in k'
+  ```
+- **`endSharedReservedBorrow` / `endSharedLoan` / `activateReserved` / `none`**: $k = k'$.
+- **`seq h₁ h₂`**: transforms $k_2 \mapsto k_1 \mapsto k_0$.
+
+### 3.4 `SymEvalStmt`, `InitSym`, `FinalSym`, and `BorrowChecks`
+- **`assign`** ($p := rv$, saving overwritten value $v_p$ at $p$ into `.unnamed u`):
+  1. If $v_p \ne \text{.bot } \_$, emit `let _unnamed_{u} = translatePlace Ω p`.
+  2. If `EvalRval` introduced a fresh symbolic result `.sym σ' τ'` (e.g. for `unop`/`binop`), bind `let _sym_{σ'} = translateRval Ω rv`.
+  3. Emit `let p.var = translatePlaceUpdate Ω p e_rv in k`.
+- **`callSymbolic`** ($p := f(\vec{op})$, saving overwritten $v_{\text{dest}}$ at $p$ into `.unnamed u_{\text{dest}}$, and instantiating `InstSig` with return value $v_{\text{out}}$ and abstractions $A_{\text{sig}} = [A_1, \dots, A_k]$):
+  1. If $v_{\text{dest}} \ne \text{.bot } \_$, emit `let _unnamed_{u_dest} = translatePlace Ω p`.
+  2. Emit `let (v_ret_tmp, (back_{A₁.absId}, ..., back_{A_k.absId})) = call f (args.map (translateOperand Ω))`.
+  3. Bind any `.sym σ _` inside $v_{\text{out}}$ from `v_ret_tmp`, and emit `let p.var = translatePlaceUpdate Ω p v_ret_tmp in k`.
+- **`join`** ($S_0 \leadsto S$ where each branch $(r_i, \Omega_{0, i}) \in S_0$ refines $(r_i, \Omega_j) \in S$ via `hrel_i : StateRel Ω_{0, i} Ω_j`):
+  Uses `hrel_i` to transform post-join continuation $K[j]$ into pre-join continuation $K_0[i]$.
+- **`loopFixpoint`** (entry $\Omega_0 \le \Omega_{\text{inv}}$, body evaluation from $\Omega_{\text{inv}}$ to $S_{\text{body}}$):
+  Let $\vec{v}_{\text{inv}}$ be the tuple of live program variables and `back_{A.absId}` closures of $\Omega_{\text{inv}}$.
+  - For each `.cont 0` branch $(.cont \; 0, \Omega'_c)$, uses `StateRel Ω'_c Ω_inv` to transform `.inl v_inv` into the branch continuation $K_{\text{body}}[c]$.
+  - For each $j$-th exit branch $(o_j, \Omega'_j)$, passes `.inr (sumInj j m (exit_tuple_j))` (and unpacks the exit tuple in the post-loop `matchExit` continuations $K$).
+  - At loop entry $\Omega_0$, uses `StateRel Ω₀ Ω_inv` to transform `let _exit = loop v_inv v_inv e_body in matchExit _exit K` into the pre-loop expression.
+- **`InitSym` & `FinalSym` in `BorrowChecks`**:
+  - **`InitSym`**: In $\Omega_0$, binds each `.sym σ _` in `paramVals[i]` from parameter `x_i`, and for each initial signature abstraction $A_{\text{id}} \in A_{\text{in}}$ (where $A_{\text{id}}.\text{vals} = A_{\text{ext}} \; \rho ++ A_{\text{out\_params}} \; \rho$ has $k$ borrows and $k$ matching loans), binds the identity closure:
+    ```lean
+    let back_{id} = (λ z => z)
+    ```
+  - **`FinalSym` & `BorrowChecks`**: Target state $\Omega_1$ has return variable `fd.retVar` and output abstractions $A_{\text{sig}} = [A_1, \dots, A_k]$.
+    The canonical target continuation at $\Omega_1$ is:
+    ```lean
+    k_final(Ω₁) := (fd.retVar, (back_{A₁.absId}, ..., back_{A_k.absId}))
+    ```
+    (or simply `fd.retVar` when $A_{\text{sig}}$ has no mutable borrows/loans).
+    Each returning branch $(.ret, \Omega')$ transforms `k_final(Ω₁)` via `StateRel Ω' Ω₁` to obtain its branch continuation $K_i$.
+
+---
+
+## 4. Bundled State (`EnvState`), Modular Invariants, and Simulation Proof
+
+Because `StateRel` has `StateRel.trans` and relates arbitrary symbolic `LLBC#` states (not just concrete `LLBC+` states on the left), we bundle $\Omega : \text{State}$ and the HLLC runtime environment $\rho : \text{HLLC.Env}$ into a single structure `EnvState`.
+
+### 4.1 `EnvState` and Single-State Well-Formedness (`EnvState.WF`)
+
 ```lean
-def StateHLLCRel (prog_hllc : HLLC.Prog) (Ω_l : State) (Ω_r : State)
-    (σ_env : SymId → HLLC.Val) (abs_backs : AbsId → HLLC.Val) : Prop
+abbrev HLLC.Env := List (Var × HLLC.Val)
+
+structure EnvState where
+  Ω : State
+  ρ : HLLC.Env
 ```
-This judgment asserts:
-1. $\Omega_l \le \Omega_r$ (`StateRel Ω_l Ω_r`).
-2. For every active symbolic variable $\sigma \in \Omega_r$, `σ_env σ` is the type-erased value of the concrete value residing at the corresponding location in $\Omega_l$.
-3. For every region abstraction $A \in \Omega_r.\text{abs}$, `abs_backs A.absId` is a valid backward function: when applied to the concrete values that fill $A$'s output loans upon `Reorg.endAbstraction`, it evaluates to the tuple of values that restore $A$'s input borrows in $\Omega_l$.
 
-### 4.2 Forward Simulation Theorem
+Given $\rho$, any loan-free, non-bottom value $v : \text{Val}$ in $\Omega$ has a deterministic HLLC valuation `evalVal Ω ρ v : Option HLLC.Val`:
+- `.lit l` $\mapsto$ `some (.lit l)`
+- `.pair v₀ v₁` $\mapsto$ `Option.map2 .pair (evalVal Ω ρ v₀) (evalVal Ω ρ v₁)`
+- `.left v _` / `.right v _` $\mapsto$ `Option.map .inl (evalVal Ω ρ v)` / `Option.map .inr (evalVal Ω ρ v)`
+- `.sym σ _` $\mapsto$ `ρ.lookup (symVar σ)`
+- `.borrowMut _ v` / `.loanShr _ v` $\mapsto$ `evalVal Ω ρ v`
+- `.borrowShr ℓ` $\mapsto$ looks up `.loanShr ℓ v_shr` in $\Omega$ and evaluates `evalVal Ω ρ v_shr`
+
+#### Modular Single-State Invariant `Σ.WF` (`EnvState.WF prog_hllc Σ`)
+All invariants connecting `Σ.Ω` and `Σ.ρ` are properties of a **single** `Σ : EnvState`:
+1. **Operational WF**: `Σ.Ω.WF`.
+2. **Program & Anonymous Variable Sync**:
+   - For every `.var x` in `Σ.Ω.env` with value $v$ containing no `.loanMut` or `.bot`:
+     `Σ.ρ.lookup x = evalVal Σ.Ω Σ.ρ v`.
+   - For every `.unnamed u` in `Σ.Ω.env` with value $v$ containing no `.loanMut` or `.bot`:
+     `Σ.ρ.lookup (anonVar u) = evalVal Σ.Ω Σ.ρ v`.
+3. **Symbolic Value Sync**:
+   - Every `.sym σ τ` occurring in `Σ.Ω` has `Σ.ρ.lookup (symVar σ) = some v_σ` with `ValHasType prog_hllc v_σ (eraseTy τ)`.
+4. **Region Abstraction Closure Sync**:
+   - Every $A \in \Sigma.\Omega.\text{abs}$ has `Σ.ρ.lookup (backVar A.absId) = some v_clos`, where $v_{\text{clos}}$ is a closed total closure mapping any tuple of $A.\text{numLoansMut}$ values (of types matching $A$'s active `.loanMut`s) to a tuple of $A.\text{numBorrowsMut}$ values (of types matching $A$'s active `.borrowMut`s).
+
+> **Concrete State Specialization**:
+> When `Σ.Ω.isConcrete` (no `.sym` and `Σ.Ω.abs = []`), `evalVal Σ.Ω Σ.ρ v` is independent of `Σ.ρ` and equals `eraseVal Σ.Ω v`. Thus `Σ.WF` on a concrete state directly states that `Σ.ρ` maps every loan-free variable $x$ to `eraseVal Σ.Ω (Σ.Ω (.var x))`.
+
+---
+
+### 4.2 Binary Relations on `EnvState`: `StateRelEnv` and `ReorgEnv`
+
+#### `StateRelEnv prog_hllc Σ_l Σ_r` ($\Sigma_l \le \Sigma_r$)
+A transitive binary relation on `EnvState` whose first projection is `StateRel Σ_l.Ω Σ_r.Ω`:
+- **`refl Σ`**: `StateRelEnv prog_hllc Σ Σ`.
+- **`trans`**: `StateRelEnv prog_hllc Σ₀ Σ₁ → StateRelEnv prog_hllc Σ₁ Σ₂ → StateRelEnv prog_hllc Σ₀ Σ₂`.
+- **`toSymbolic`** ($\Sigma_l.\Omega[h \mapsto v] \le \Sigma_r.\Omega[h \mapsto \sigma : \tau]$):
+  `Σ_r.ρ` agrees with `Σ_l.ρ` on `Σ_l.Ω`, and `Σ_r.ρ.lookup (symVar σ) = evalVal Σ_l.Ω Σ_l.ρ v`.
+- **`moveValue` / `freshMutLoan`** ($h \mapsto v$ into `.unnamed u`):
+  `Σ_r.ρ` agrees with `Σ_l.ρ` on `Σ_l.Ω`, and `Σ_r.ρ.lookup (anonVar u) = evalVal Σ_l.Ω Σ_l.ρ v`.
+- **`toAbs`** (`.unnamed u ↦ v` into $As$ via `ToAbs v As`):
+  For each $A \in As$, `Σ_r.ρ.lookup (backVar A.absId)` has the input/output semantics of `ToAbs` relative to `evalVal Σ_l.Ω Σ_l.ρ`:
+  - Loan-free `mutBorrow` (`.borrowMut ℓ w` with $0$ active `.loanMut`s): evaluating the closure on `.unit` yields `evalVal Σ_l.Ω Σ_l.ρ w`.
+  - Reborrow `mutBorrow` (`.borrowMut ℓ (.loanMut ℓ₁ τ)`): evaluating the closure on any $z$ yields $z$.
+- **`mergeAbs`** ($A_0, A_1 \mapsto A$ via `MergeAbs A₀ A₁ A`):
+  `Σ_r.ρ.lookup (backVar A.absId)` is extensionally equivalent to the composition (`union` or `mutCancel`) of `Σ_l.ρ.lookup (backVar A₀.absId)` and `Σ_l.ρ.lookup (backVar A₁.absId)`.
+- **All other constructors**: `Σ_r.ρ` agrees with `Σ_l.ρ`.
+
+#### `ReorgEnv prog_hllc m Σ Σ'` ($\Sigma \hookrightarrow_m \Sigma'$)
+A binary transition relation on `EnvState` whose first projection is `Reorg m Σ.Ω Σ'.Ω` and whose environment update `Σ.ρ ↦ Σ'.ρ` is **uniquely determined** by $(\Sigma, \text{hreorg})$:
+- **`expandPair`**: sets `_sym_{σ₀} ↦ v₀` and `_sym_{σ₁} ↦ v₁` where `Σ.ρ.lookup (symVar σ) = some (.pair v₀ v₁)`.
+- **`endMutBorrow` into `Σ.Ω.env`**: updates the root variable (`x` or `_unnamed_u`) in `Σ'.ρ` with the updated value of $h_{\text{loan}}$ under `evalVal Σ.Ω Σ.ρ`.
+- **`endMutBorrow` into $A \in \Sigma.\Omega.\text{abs}$ (at active loan index $i$)**: updates `back_{A.absId}` in `Σ'.ρ` to the closure partially applied at index $i$ to `evalVal Σ.Ω Σ.ρ v`.
+- **`endAbstraction A`**: evaluates `Σ.ρ.lookup (backVar A.absId)` on `.unit` (unique by `StepEval.deterministic`!) to $(u_1, \dots, u_p)$ and binds `_sym_{σ_i} ↦ u_i` in `Σ'.ρ`.
+- **`seq`**: relational composition `ReorgEnv prog_hllc m Σ₀ Σ₁ → ReorgEnv prog_hllc m Σ₁ Σ₂ → ReorgEnv prog_hllc m Σ₀ Σ₂`.
+
+---
+
+### 4.3 Orthogonal Proof Architecture: Bridge Lemmas vs. Commutation Lemmas
+
+Bundling `EnvState` splits the simulation proof into two independent layers:
+
+#### Layer A: Single-State Bridge Lemmas (Syntax $\to$ `EnvState` + `StepEval`)
+These lemmas involve only a single transition $\Sigma \mapsto \Sigma'$ and show that the `let`-bindings emitted by `StateRel`, `Reorg`, and `StepEvalStmt` step in HLLC (`StepEval`) according to `StateRelEnv`, `ReorgEnv`, and `StepEnv`:
 
 ```lean
-/-- Main Refinement Theorem: Symbolic execution refines concrete LLBC+ into HLLC. -/
+/-- Horizontal Bridge: Evaluating StateRel let-bindings steps Σ₁ to Σ₂ with StateRelEnv Σ₁ Σ₂. -/
+theorem StateRel.eval_hllc
+    {prog_hllc : HLLC.Prog} {Σ₁ : EnvState} {Ω₂ : State} {k₂ k₁ : HLLC.Expr}
+    (hΣ₁ : Σ₁.WF prog_hllc)
+    (hrel : StateRel Σ₁.Ω Ω₂ k₂ k₁) :
+    ∃ Σ₂, Σ₂.Ω = Ω₂ ∧ Σ₂.WF prog_hllc ∧ StateRelEnv prog_hllc Σ₁ Σ₂ ∧
+      ∀ n v, HLLC.StepEval prog_hllc n (k₂.substMany Σ₂.ρ) (.val v) →
+        ∃ m, HLLC.StepEval prog_hllc m (k₁.substMany Σ₁.ρ) (.val v)
+
+/-- Vertical Bridge: Evaluating Reorg let-bindings steps Σ to Σ' with ReorgEnv Σ Σ'. -/
+theorem Reorg.eval_hllc
+    {prog_hllc : HLLC.Prog} {Σ : EnvState} {Ω' : State} {k' k : HLLC.Expr}
+    (hΣ : Σ.WF prog_hllc)
+    (hreorg : Reorg .llbcSharp Σ.Ω Ω' k' k) :
+    ∃ Σ', Σ'.Ω = Ω' ∧ Σ'.WF prog_hllc ∧ ReorgEnv prog_hllc .llbcSharp Σ Σ' ∧
+      ∀ n v, HLLC.StepEval prog_hllc n (k'.substMany Σ'.ρ) (.val v) →
+        ∃ m, HLLC.StepEval prog_hllc m (k.substMany Σ.ρ) (.val v)
+```
+
+#### Layer B: Two-State Commutation Lemmas on `EnvState`
+The commutation theorems over `Reorg/`, `LLBCPlus/`, and `CallFraming/` have the **exact same 2-state structure** as the existing `LLBC#` proof, with `EnvState` in place of `State`:
+
+```lean
+theorem ReorgEnv.preserves_rel
+    {prog_hllc : HLLC.Prog} {Σ_l Σ_r Σ'_r : EnvState}
+    (hΣ_l : Σ_l.WF prog_hllc)
+    (hrel : StateRelEnv prog_hllc Σ_l Σ_r)
+    (hreorg : ReorgEnv prog_hllc .llbcPlus Σ_r Σ'_r) :
+    ∃ Σ'_l, ReorgEnv prog_hllc .llbcPlus Σ_l Σ'_l ∧ StateRelEnv prog_hllc Σ'_l Σ'_r
+```
+
+**Why `StateRelEnv.trans` works seamlessly**:
+```text
+Σ₀  ──── h₁ ────>  Σ₁  ──── h₂ ────>  Σ₂
+│                  │                  │
+│ ReorgEnv         │ ReorgEnv         │ ReorgEnv
+▼                  ▼                  ▼
+Σ'₀ ─── h'₁ ───>  Σ'₁ ─── h'₂ ───>  Σ'₂
+```
+In the `trans h₁ h₂` case (`Σ₀ ≤ Σ₁ ≤ Σ₂`):
+1. IH on `h₂` and `Σ₂ ↪ Σ'₂` yields `Σ'₁` with `Σ₁ ↪ Σ'₁` and `h'₂ : Σ'₁ ≤ Σ'₂`.
+2. IH on `h₁` and `Σ₁ ↪ Σ'₁` yields `Σ'₀` with `Σ₀ ↪ Σ'₀` and `h'₁ : Σ'₀ ≤ Σ'₁`.
+3. `StateRelEnv.trans h'₁ h'₂` yields `Σ'₀ ≤ Σ'₂`.
+
+**Why the Base Commutation Squares Hold**:
+- **`endMutBorrow` into $A$ across `toAbs` ([`ToAbs.update_loanMut`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Reorg/EndMutBorrow.lean#L3114-L3220))**:
+  On $\Sigma_r$, partially applying `back_A = λ z => z` to $v_r$ produces a $0$-argument closure returning $v_r$. On $\Sigma_l$, `endMutBorrow` updates `.unnamed u` from `.borrowMut ℓ_mb (.loanMut ℓ τ)` to `.borrowMut ℓ_mb v_r`, and `toAbs` (via `ToAbs.plain`) produces a $0$-argument closure returning `evalVal v_r`. Their input/output behavior is identical.
+- **`endAbstraction` across `toAbs` ([`EndAbstraction/StripAbs.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Reorg/EndAbstraction/StripAbs.lean))**:
+  On $\Sigma_r$, `endAbstraction` calls `back_A ()` (which by `StateRelEnv.toAbs` evaluates to `evalVal Σ_l.Ω Σ_l.ρ w`) and binds `_sym_σ` to that value. On $\Sigma_l$, `toSymbolic` binds `_sym_σ` directly to `evalVal Σ_l.Ω Σ_l.ρ w`.
+- **`endAbstraction` across `mergeAbs` ([`EndAbstraction/Preservation.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Reorg/EndAbstraction/Preservation.lean#L1553-L1557))**:
+  When $A_m$ (merged from $A_0$ and $A_1$) is ended on $\Sigma_r$, `back_{A_m} ()` evaluates `back_{A_1} ()` to get `(out₁_rem, y_ℓ)`, plugs $y_\ell$ into `back_{A_0}`, and returns `(out₀, out₁_rem)`. On $\Sigma_l$, `endAbsWithLoans_comm_mergeAbs_same_ty` executes (1) `endAbstraction A₁` (evaluating `back_{A_1} ()`), (2) `endMutBorrow` for each canceled loan $\ell$ (partially applying `back_{A_0}` to $y_\ell$), and (3) `endAbstraction A₀` (evaluating `back_{A_0} ()`). By `StepEval.deterministic`, both paths bind the released `_sym_{σ_i}` variables to the exact same values!
+
+---
+
+## 5. Top-Level Simulation, Adequacy, and `Choose.lean` Trace
+
+### 5.1 Forward Simulation Theorem (`ForwardSimulation.lean`)
+
+```lean
 theorem forward_simulation_llbcSharp_to_hllc
     {prog : Prog} {prog_hllc : HLLC.Prog}
-    (hbc : ∀ fd ∈ prog, BorrowChecks prog fd)
+    (hbc : ∀ fd ∈ prog, ∃ fd_hllc ∈ prog_hllc, BorrowChecks prog prog_hllc fd fd_hllc)
     (n : Nat) :
-    ∀ {Ω_l Ω_r : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val},
-      Ω_l.isConcrete → Ω_l.WF →
-      StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs →
-      SymEvalStmt prog prog_hllc Ω_r s S K e →
-      -- 1. Divergence
-      (StepEvalStmt .llbcPlus prog n Ω_l s .div) ∨
-      -- 2. Panic in LLBC matches panic in HLLC
-      (∃ Ω₁_l, StepEvalStmt .llbcPlus prog n Ω_l s (.done .panic Ω₁_l) ∧
-        ∃ m, HLLC.StepEval prog_hllc m e .panic) ∨
-      -- 3. Non-panic termination in LLBC matches the corresponding branch continuation in HLLC
-      (∃ r Ω₁_l Ω₁_r (i : Nat) (hi : i < S.length),
+    ∀ {Σ_l Σ_r : EnvState} {s : Stmt} {S : List (Outcome × State)}
+      {K : List HLLC.Expr} {e : HLLC.Expr},
+      Σ_l.Ω.isConcrete → Σ_l.WF prog_hllc → Σ_r.WF prog_hllc →
+      StateRelEnv prog_hllc Σ_l Σ_r →
+      SymEvalStmt prog prog_hllc Σ_r.Ω s S K e →
+      -- 1. Divergence in LLBC+
+      (StepEvalStmt .llbcPlus prog n Σ_l.Ω s .div) ∨
+      -- 2. Panic in LLBC+ implies panic (or divergence for insufficient fuel) in HLLC
+      (∃ Ω'_l, StepEvalStmt .llbcPlus prog n Σ_l.Ω s (.done .panic Ω'_l) ∧
+        ∀ m v, ¬ HLLC.StepEval prog_hllc m (e.substMany Σ_r.ρ) (.val v)) ∨
+      -- 3. Non-panic termination in LLBC+ matches the branch continuation in HLLC
+      (∃ r Σ'_l Σ'_r (i : Nat) (hi : i < S.length),
         r ≠ .panic ∧
-        StepEvalStmt .llbcPlus prog n Ω_l s (.done r Ω₁_l) ∧
-        S.get ⟨i, hi⟩ = (r, Ω₁_r) ∧
-        ∃ σ_env₁ abs_backs₁,
-          StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ ∧
-          ∃ m v, HLLC.StepEval prog_hllc m e (.val v) ∧
-            ∃ m_k, HLLC.StepEval prog_hllc m_k (K.get ⟨i, hi⟩) (.val v))
+        StepEvalStmt .llbcPlus prog n Σ_l.Ω s (.done r Σ'_l.Ω) ∧
+        S[i] = (r, Σ'_r.Ω) ∧
+        Σ'_l.Ω.isConcrete ∧ Σ'_l.WF prog_hllc ∧ Σ'_r.WF prog_hllc ∧
+        StateRelEnv prog_hllc Σ'_l Σ'_r ∧
+        ∀ m_k v, HLLC.StepEval prog_hllc m_k (K[i].substMany Σ'_r.ρ) (.val v) →
+          ∃ m, HLLC.StepEval prog_hllc m (e.substMany Σ_r.ρ) (.val v))
 ```
 
-### 4.3 Semantic Consequence: Soundness of HLLC Reasoning
+### 5.2 Complete Trace of `choose` Under the Unified Pipeline
 
-By determinism of HLLC (`HLLC.StepEval.deterministic`):
-$$\text{If } e \Downarrow_{\text{HLLC}} \texttt{.val } v \implies \text{No concrete execution of } s \text{ can ever evaluate to } \texttt{.panic}$$
-
-Thus, **proving that an assertion holds in HLLC guarantees that the assertion never fails in LLBC (or compiled PL)**!
-
----
-
-## 5. Adequacy Extension (`LeanDev/Adequacy.lean`) & The `Choose.lean` Litmus Test
-
-### 5.1 Adequacy Theorem Extension
-
-We extend [`LeanDev/Adequacy.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Adequacy.lean) with:
-
-```lean
-/-- A function fd in prog is refined by fd_hllc in prog_hllc. -/
-def FunRefinesHLLC (prog : LLBC.Prog) (prog_hllc : HLLC.Prog)
-    (fd : LLBC.FunDecl) (fd_hllc : HLLC.FunDecl) : Prop :=
-  ∃ absIds A_ext paramVals Ω₀ S K e,
-    LLBCSharp.InitSym (LLBCSharp.toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀ ∧
-    LLBCSharp.SymEvalStmt (LLBCSharp.toSymbolicProg prog) prog_hllc Ω₀
-      (LLBCSharp.toSymbolicStmt fd.body) S K e ∧
-    fd_hllc.body = e
-
-/-- Program-level adequacy with respect to HLLC. -/
-def ProgAdequateHLLC (prog : LLBC.Prog) (prog_hllc : HLLC.Prog) : Prop :=
-  ProgAdequate prog ∧
-  ∀ fd ∈ prog, ∃ fd_hllc ∈ prog_hllc, FunRefinesHLLC prog prog_hllc fd fd_hllc
-
-/-- Absence of panics derived from HLLC evaluation. -/
-theorem llbc_not_panic_of_hllc_eval_val
-    {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {fuel : Nat} {v : HLLC.Val}
-    (hadeq : ProgAdequateHLLC prog prog_hllc)
-    (hmem : fd ∈ prog)
-    (heval : HLLC.eval prog_hllc fuel (.call fd.name []) = .val v) :
-    ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω')
-```
-
-### 5.2 The `Choose.lean` Litmus Test
-
-In [`lean-dev/LeanDev/Examples/Choose.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/Examples/Choose.lean):
-```rust
-fn choose<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) -> &'a mut i32 {
-    if b { x } else { y }
-}
-fn main() {
-    let mut x = 0; let mut y = 0;
-    let px = &mut x; let py = &mut y;
-    let pz = choose(true, px, py);
-    *pz = *pz + 1;
-    assert!(*pz == 1);
-    assert!(x == 1);
-    assert!(y == 0);
-}
-```
-
-The translated HLLC declarations are:
-1. `chooseDecl_hllc`:
-   $$\texttt{fun } (b, x, y) \Rightarrow \texttt{ite } b \; (x, \lambda z \Rightarrow (z, y)) \; (y, \lambda z \Rightarrow (x, z))$$
-2. `mainDecl_hllc`:
-   ```lean
-   let x = 0 in
-   let y = 0 in
-   let (pz, back) = choose true x y in
-   let pz = pz + 1 in
-   assert (pz == 1);
-   let (x, y) = back pz in
-   assert (x == 1);
-   assert (y == 0);
-   val .unit
-   ```
-
-3. **Litmus Test Proof**:
-   ```lean
-   theorem choose_prog_adequate_hllc : ProgAdequateHLLC prog choose_prog_hllc := ...
-
-   theorem choose_main_hllc_eval :
-       HLLC.eval choose_prog_hllc 100 (.call "main" []) = .val .unit := by
-     decide
-
-   theorem choose_main_never_panics :
-       ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω') :=
-     llbc_not_panic_of_hllc_eval_val choose_prog_adequate_hllc (by simp [prog]) choose_main_hllc_eval
-   ```
+Consider `choose<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) -> &'a mut i32`:
+1. **`InitSym` ($\Omega_0$)**:
+   - Parameters: `b ↦ .sym 0 .bool`, `x ↦ .borrowMut 0 (.sym 1 .int)`, `y ↦ .borrowMut 1 (.sym 2 .int)`.
+   - Initial signature abstraction $A_0 \in \Omega_0.\text{abs}$:
+     `vals = [.borrowMut 0 _, .borrowMut 1 _, .loanMut 0 .int, .loanMut 1 .int]` ($2$ borrows, $2$ loans).
+   - `InitSym` emits:
+     ```lean
+     let _sym_0 = b in
+     let _sym_1 = x in
+     let _sym_2 = y in
+     let back_0 = (λ (z_0, z_1) => (z_0, z_1)) in
+     <body_expr>
+     ```
+2. **`then` Branch (`ret := move x; return`)**:
+   - `ret := move x` sets `ret = x`.
+   - `Reorg.endMutBorrow` ends `y` (`.borrowMut 1 (.sym 2 .int)`) into $A_0$'s second active `.loanMut` (`.loanMut 1 .int`, index $1$), emitting partial application of `back_0` at index $1$:
+     ```lean
+     let back_0 = (λ z_0 => back_0 (z_0, y))
+     ```
+     Now $A_0$ has $1$ active `.loanMut` (`.loanMut 0 .int`) and $2$ active `.borrowMut`s.
+   - At `BorrowChecks` (`StateRel Ω' Ω₁`):
+     - `reborrowMutBorrow` + `toAbs` reborrows `ret` ($\ell = 0 \to \ell_{\text{ret}} = 2$), creating $A_1$ (`[.borrowMut 0 _, .loanMut 2 .int]`) with `let back_1 = (λ z_2 => z_2)`.
+     - `toSymbolic` coarsens `ret` to `.sym 3 .int`, emitting `let _sym_3 = ret`.
+     - `mergeAbs` (`MergeAbs.mutCancel` canceling `.loanMut 0` in $A_0$ with `.borrowMut 0` in $A_1$ into $A_0'$) emits:
+       ```lean
+       let back_0 = (λ z_2 => let y_0 = back_1 z_2 in back_0 y_0)
+       ```
+     - `k_final(Ω₁)` returns `(ret, back_0)`, which β-reduces to `(x, λ z_2 => (z_2, y))`!
+3. **`else` Branch (`ret := move y; return`)**:
+   - Symmetrically ends `x` into $A_0$'s first active `.loanMut` (index $0$), reborrows `ret`, and returns `(ret, back_0)`, which β-reduces to `(y, λ z_2 => (x, z_2))`!
 
 ---
 
 ## 6. Phased Implementation Roadmap
 
-### Phase 1: HLLC Metatheory (`LeanDev/HLLC/`)
-- [x] Prove `StepEval.deterministic` and `StepEvalArgs.deterministic` in `LeanDev/HLLC/Determinism.lean`.
-- [x] Define `ResultHasType` and `ArgsResultHasType` and prove unified big-step `type_safety` in `LeanDev/HLLC/Typing.lean`.
-- [x] Prove `StepEval.mono_fuel` in `LeanDev/HLLC/Semantics.lean`.
-- [x] Prove `stepEval_of_eval` and `eval_iff_stepEval` in `LeanDev/HLLC/Semantics.lean`.
+### Phase 1: HLLC Language & Metatheory (`LeanDev/HLLC/`)
+- [x] Define HLLC syntax, substitution, big-step semantics, and computable evaluator (`LeanDev/HLLC/Syntax.lean`, `LeanDev/HLLC/Semantics.lean`).
+- [x] Prove `StepEval.deterministic` and `StepEvalArgs.deterministic` (`LeanDev/HLLC/Determinism.lean`).
+- [x] Prove unified big-step `type_safety`, `StepEval.mono_fuel`, `stepEval_of_eval`, and `eval_iff_stepEval` (`LeanDev/HLLC/Typing.lean`, `LeanDev/HLLC/Semantics.lean`).
 
-### Phase 2: Continuation-Passing `SymEvalStmtHLLC` in `LLBCSharp/HLLC/` & `Examples/Utils/`
-- [x] Define `ReorgHLLC`, `SymEvalStmtHLLC`, `SymEvalContHLLC`, `SymEvalLoopContHLLC`, and `BorrowChecksHLLC` in `LeanDev/LLBCSharp/HLLC/Semantics.lean`.
-- [ ] Prove equivalence with `LLBC#` in `LeanDev/LLBCSharp/HLLC/EquivHLLC.lean`.
-- [x] Update `LeanDev/Examples/Utils/TranslateHLLC.lean` automation (`evalStmtAutoHLLC?`, `evalContAutoHLLC?`, `evalLoopContAutoHLLC?`, `translateFunDecl?`, `translateProg?`) to compute the elaborated `HLLC.Expr` / `HLLC.Prog` alongside branch lists and prove `BorrowChecksHLLC`.
+### Phase 2: HLLC-Aware `StateRel`, `Reorg`, `SymEvalStmt`, and `BorrowChecks` (`LeanDev/LLBCSharp/`)
+- [ ] Implement `ToAbs` and `MergeAbs` closure synthesis and `StateRel` continuation transformation (`StateRelHLLC` / `StateRel` in `LeanDev/LLBCSharp/HLLC/Semantics.lean`).
+- [ ] Update `Reorg` HLLC translation (`expandPair`, unconditional `endMutBorrow` with partial application on abstraction loans, `endAbstraction` binding `_sym_{σ_i}` from `ReleaseAbsVals`).
+- [ ] Update `SymEvalStmt` (`assign` and `callSymbolic` binding `_unnamed_u` for overwritten values; `join` and `loopFixpoint` using `StateRel` continuation transformation; multi-variable loop accumulators).
+- [ ] Update `BorrowChecks` (`InitSym` binding identity `back_{id}` closures and `FinalSym` using `StateRel Ω' Ω₁` on `k_final(Ω₁)`, removing `makeFunBodyContinuations`).
+- [ ] Update `LeanDev/Examples/Utils/TranslateHLLC.lean` and regenerate HLLC models for all examples in `LeanDev/Examples/`, verifying `eval` produces expected results on all tests (including `example1`, `precise_reborrow_mut`, `choose`, `nested_loop`).
 
-### Phase 3: Semantic Refinement Proof (`LeanDev/LLBCSharp/HLLC/`)
-- [x] Define `StateHLLCRel` and state simulation theorems in `LeanDev/LLBCSharp/HLLC/SimulationHLLC*.lean`.
-- [ ] Prove preservation of `StateHLLCRel` across `Reorg`, `Assign`, `IfSymbolic`, `MatchSymbolic`, `LoopFixpoint`, and `CallSymbolic` in `SimulationHLLCHelpers.lean` and `SimulationHLLCCont.lean`.
-- [ ] Prove `forward_simulation_llbcSharp_to_hllc` and `forward_simulation_fun_hllc` in `SimulationHLLC.lean` (and HLLC well-typedness in `TypingHLLC.lean`).
+### Phase 3: Bundled `EnvState` & Single-State Bridge Lemmas (`LeanDev/LLBCSharp/HLLC/`)
+- [ ] Define `EnvState`, `evalVal`, `EnvState.WF`, `StateRelEnv`, `ReorgEnv`, and `StepEnv`.
+- [ ] Prove single-state bridge lemmas: `StateRel.eval_hllc`, `Reorg.eval_hllc`, and `StepEvalStmt.eval_hllc`.
+- [ ] Prove `StateRelEnv.preserves_wf`, `ReorgEnv.preserves_wf`, and concrete state specialization (`EnvState.WF.of_isConcrete`).
 
-### Phase 4: Adequacy Integration (`LeanDev/Adequacy.lean`)
-- [ ] Add `FunRefinesHLLC`, `ProgAdequateHLLC`, `llbc_not_panic_of_hllc_eval_val`, and `pl_not_panic_of_hllc_eval_val` to `LeanDev/Adequacy.lean`.
-- [ ] Formally verify the HLLC adequacy and panic-freedom theorems in `LeanDev/Adequacy.lean` (removing `sorry`).
+### Phase 4: Two-State Commutation & Forward Simulation (`LeanDev/LLBCSharp/`)
+- [ ] Lift `Reorg.preserves_rel` (`EndMutBorrow`, `ExpandPair`, `EndAbstraction`) to `ReorgEnv.preserves_rel` on `EnvState`.
+- [ ] Lift `LLBCPlus` statement preservation (`CopyVal`, `MoveVal`, `EvalOp`, `EvalRval`, `Assign`) to `EnvState`.
+- [ ] Lift `CallSymbolic` (`InstSig` closure instantiation) and `ForwardSimulation` to prove `forward_simulation_llbcSharp_to_hllc`.
 
-### Phase 5: Examples & Litmus Test Verification (`LeanDev/Examples/`)
-- [x] Split `LeanDev/Examples/Utils.lean` into modular files under `LeanDev/Examples/Utils/` (`FormatLLBC`, `FormatPL`, `FormatHLLC`, `Ergonomics`, `ReorgAndStateRel`, `EvalStmt`, `BorrowCheck`, `TranslateHLLC`).
-- [x] Update all 19 examples in `LeanDev/Examples/` to generate their certified `HLLC` models (`all_examples_borrowChecksHLLC` proved with standard axioms).
-- [ ] Wire up the litmus test in `LeanDev/Examples/Choose.lean` and `LeanDev/Examples.lean` (`choose_main_never_panics`, `all_panic_examples_never_panic`).
-- [ ] Verify `lake build` compiles cleanly with standard axioms only (no `sorryAx`).
+### Phase 5: Adequacy & End-to-End Litmus Verification (`LeanDev/Adequacy.lean` & `LeanDev/Examples/`)
+- [ ] Prove `llbc_not_panic_of_hllc_eval_val` and `pl_not_panic_of_hllc_eval_val` in `LeanDev/Adequacy.lean`.
+- [ ] Uncomment and verify the end-to-end panic-freedom theorems across `LeanDev/Examples/Choose.lean` and all example files in `LeanDev/Examples/`.
+- [ ] Verify full `lake build` with standard Lean axioms only (no `sorryAx`).
