@@ -751,6 +751,18 @@ def ProgAdequateHLLC (prog : LLBC.Prog) (prog_hllc : HLLC.Prog) : Prop :=
   ProgAdequate prog ∧
   ∀ fd ∈ prog, ∃ fd_hllc ∈ prog_hllc, FunRefinesHLLC prog prog_hllc fd fd_hllc
 
+/-- Determinism contradiction: an HLLC expression cannot simultaneously evaluate to a value
+    and to panic (Theorems 4.3 & 5.1). -/
+theorem hllc_val_and_panic_contradiction {prog_hllc : HLLC.Prog} {e : HLLC.Expr}
+    {m₁ m₂ : Nat} {v : HLLC.Val}
+    (hval : HLLC.StepEval prog_hllc m₁ e (.val v))
+    (hpanic : HLLC.StepEval prog_hllc m₂ e .panic) :
+    False := by
+    have hval := hval.mono_fuel (n' := max m₁ m₂) (by omega) (by grind)
+    have hpanic := hpanic.mono_fuel (n' := max m₁ m₂) (by omega) (by grind)
+    cases hval.deterministic hpanic
+
+
 /-
 
 /-- `BorrowChecksHLLC` implies `FunRefinesHLLC`. -/
@@ -779,14 +791,6 @@ theorem progAdequateHLLC_of_borrowChecksHLLC
     (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc,
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc fd fd_hllc) :
     ProgAdequateHLLC prog prog_hllc := sorry
-
-/-- Determinism contradiction: an HLLC expression cannot simultaneously evaluate to a value
-    and to panic (Theorems 4.3 & 5.1). -/
-theorem hllc_val_and_panic_contradiction {prog_hllc : HLLC.Prog} {e : HLLC.Expr}
-    {m₁ m₂ : Nat} {v : HLLC.Val}
-    (hval : HLLC.StepEval prog_hllc m₁ e (.val v))
-    (hpanic : HLLC.StepEval prog_hllc m₂ e .panic) :
-    False := sorry
 
 /-- Absence of panics derived from HLLC evaluation (Theorem 5.1 of Translation Plan).
     When an HLLC function model evaluates to a value (`.val v`), any execution of the corresponding
