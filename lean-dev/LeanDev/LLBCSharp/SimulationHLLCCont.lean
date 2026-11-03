@@ -14,8 +14,8 @@ theorem SymEvalStmtHLLC.length_eq {prog : Prog} {prog_hllc : HLLC.Prog} {Ω : St
     (h : SymEvalStmtHLLC prog prog_hllc Ω s S K e) :
     S.length = K.length := match h with
   | .reorg _ heval => SymEvalStmtHLLC.length_eq heval
-  | .reorgEndMut _ heval => SymEvalStmtHLLC.length_eq heval
-  | .reorgEndAbs _ heval => SymEvalStmtHLLC.length_eq heval
+  
+  
   | .skip _ _ => rfl
   | .seq _ hcont => (SymEvalContHLLC.length_eq hcont).2
   | .ifTrue _ heval => SymEvalStmtHLLC.length_eq heval
@@ -29,17 +29,15 @@ theorem SymEvalStmtHLLC.length_eq {prog : Prog} {prog_hllc : HLLC.Prog} {Ω : St
       rw [SymEvalStmtHLLC.length_eq heval₀, SymEvalStmtHLLC.length_eq heval₁]
   | .output _ _ => rfl
   | .assign _ _ _ _ _ _ _ _ => rfl
-  | .assignRet _ _ _ _ _ _ _ _ => rfl
+  
   | .ret _ _ => rfl
   | .panic _ _ => rfl
   | .brk _ _ _ => rfl
   | .cont _ _ _ => rfl
   | .loop _ hcont => (SymEvalLoopContHLLC.length_eq hcont).2
   | .callSymbolic _ _ _ _ _ _ _ _ _ _ _ => rfl
-  | .join heval _ _ hlen => by
-      rw [hlen]
-      exact SymEvalStmtHLLC.length_eq heval
-  | .loopFixpoint _ _ _ _ hcont => (SymEvalLoopContHLLC.length_eq hcont).2
+  | .join _ _ hlen _ _ => hlen
+  | .loopFixpoint _ _ _ _ hcont _ => (SymEvalLoopContHLLC.length_eq hcont).2
 
 /-- Sequential continuation evaluation preserves lengths: `|S₀| = |K_cont|` and `|S| = |K|`. -/
 theorem SymEvalContHLLC.length_eq {prog : Prog} {prog_hllc : HLLC.Prog}

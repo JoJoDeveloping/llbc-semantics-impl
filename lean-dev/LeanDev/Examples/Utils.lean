@@ -3761,7 +3761,7 @@ theorem symEvalStmtHLLC_matchSum_symbolic {prog : Prog} {prog_hllc : HLLC.Prog}
     (heval₀ : SymEvalStmtHLLC prog prog_hllc (Ω.substSym σ (.left (.sym σ₀ τ₀) τ₁)) s₀ S₀ (K.take n) e₀)
     (heval₁ : SymEvalStmtHLLC prog prog_hllc (Ω.substSym σ (.right (.sym σ₁ τ₁) τ₀)) s₁ S₁ (K.drop n) e₁) :
     SymEvalStmtHLLC prog prog_hllc Ω (.matchSum p s₀ s₁) (S₀ ++ S₁) K
-      (.matchSum (translatePlace p) p.rootVar e₀ p.rootVar e₁) := by
+      (.matchSum (translatePlace Ω p) (symVar σ₀) e₀ (symVar σ₁) e₁) := by
   have hK : K = (K.take n) ++ (K.drop n) := (List.take_append_drop n K).symm
   subst hlen
   rw [hK]

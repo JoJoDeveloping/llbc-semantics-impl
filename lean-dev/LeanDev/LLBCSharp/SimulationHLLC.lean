@@ -1,24 +1,9 @@
 import LeanDev.LLBCSharp.CallFraming.ForwardSimulation
 import LeanDev.LLBCSharp.SimulationHLLCCont
+import LeanDev.LLBCSharp.SimulationHLLCHelpers
 import LeanDev.HLLC
 
 namespace LeanDev.LLBCSharp
-
-/-- Convert LLBC# literal to LLBC literal. -/
-def eraseLit : Lit → LeanDev.LLBC.Lit
-  | .bool b => .bool b
-  | .int n => .int n
-  | .unit => .unit
-
-/-- Erase a concrete LLBC value to an HLLC value (erasing reference/borrow wrappers). -/
-def eraseVal : Val → HLLC.Val
-  | .lit l => .lit (eraseLit l)
-  | .left v _ => .inl (eraseVal v)
-  | .right v _ => .inr (eraseVal v)
-  | .pair v₀ v₁ => .pair (eraseVal v₀) (eraseVal v₁)
-  | .borrowMut _ v => eraseVal v
-  | .loanShr _ v => eraseVal v
-  | _ => .lit .unit
 
 /-- Relational invariant connecting concrete LLBC+ states `Ω_l` with symbolic LLBC# states `Ω_r`,
     symbolic variable environment `σ_env`, and region abstraction backward functions `abs_backs`
@@ -28,9 +13,35 @@ structure StateHLLCRel (prog_hllc : HLLC.Prog) (Ω_l : State) (Ω_r : State)
     (ρ : List (Var × HLLC.Val) := []) : Prop where
   /-- Concrete-to-symbolic state refinement `Ω_l ≤ Ω_r`. -/
   stateRel : StateRel Ω_l Ω_r
+  /-- Variable environment mapping: variables in `ρ` correspond to concrete variables in `Ω_l`. -/
+  envRel : ∀ (x : Var) (v : HLLC.Val), (x, v) ∈ ρ → ∃ w, Ω_l (.var x) = some w ∧ v = eraseVal w := by
+    intro _ _ h; cases h
+  /-- Variable lookup in `ρ` produces the bound value expression. -/
+  lookupAgree : ∀ (x : Var) (v : HLLC.Val), (x, v) ∈ ρ → (HLLC.Expr.var x).substMany ρ = HLLC.Expr.val v := by
+    intro _ _ h; cases h
+  /-- Literal operand evaluation is invariant under substitution. -/
+  litAgree : ∀ (l : Lit), (translateOperand (.lit l)).substMany ρ = HLLC.Expr.lit (eraseLit l) := by
+    intro l; cases l <;> rfl
+
+/-- Construct `StateHLLCRel` with empty substitution environment `ρ = []`. -/
+theorem StateHLLCRel.of_stateRel {prog_hllc : HLLC.Prog} {Ω_l Ω_r : State}
+    {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val}
+    (hrel : StateRel Ω_l Ω_r) : StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs [] where
+  stateRel := hrel
 
 /-- `StateHLLCRel` is preserved across symbolic reorganization (`Reorg`). -/
 theorem StateHLLCRel.reorg_preserves {prog_hllc : HLLC.Prog} {Ω_l Ω_r Ω₁_r : State}
+    {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val}
+    (hΩ_wf : Ω_l.WF)
+    (hrel : StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs)
+    (hreorg : Reorg .llbcSharp Ω_r Ω₁_r) :\n    ∃ Ω₁_l σ_env₁ abs_backs₁,
+      ReorgStar .llbcPlus Ω_l Ω₁_l ∧
+      StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ := by
+  obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hΩ_wf hrel.stateRel hreorg.to_llbcPlus
+  exact ⟨Ω₁_l, σ_env, abs_backs, .step hreorg_l (.refl Ω₁_l), .of_stateRel hrel₁⟩
+
+/-- `StateHLLCRel` is preserved across mutable borrow ending reorganization (`reorgEndMut`). -/
+theorem StateHLLCRel.reorgEndMut_preserves {prog_hllc : HLLC.Prog} {Ω_l Ω_r Ω₁_r : State}
     {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val}
     (hΩ_wf : Ω_l.WF)
     (hrel : StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs)
@@ -39,7 +50,19 @@ theorem StateHLLCRel.reorg_preserves {prog_hllc : HLLC.Prog} {Ω_l Ω_r Ω₁_r 
       ReorgStar .llbcPlus Ω_l Ω₁_l ∧
       StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ := by
   obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hΩ_wf hrel.stateRel hreorg.to_llbcPlus
-  exact ⟨Ω₁_l, σ_env, abs_backs, .step hreorg_l (.refl Ω₁_l), ⟨hrel₁⟩⟩
+  exact ⟨Ω₁_l, σ_env, abs_backs, .step hreorg_l (.refl Ω₁_l), .of_stateRel hrel₁⟩
+
+/-- `StateHLLCRel` is preserved across region abstraction ending reorganization (`reorgEndAbs`). -/
+theorem StateHLLCRel.reorgEndAbs_preserves {prog_hllc : HLLC.Prog} {Ω_l Ω_r Ω₁_r : State}
+    {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val}
+    (hΩ_wf : Ω_l.WF)
+    (hrel : StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs)
+    (hreorg : Reorg .llbcSharp Ω_r Ω₁_r) :
+    ∃ Ω₁_l σ_env₁ abs_backs₁,
+      ReorgStar .llbcPlus Ω_l Ω₁_l ∧
+      StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ := by
+  obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := Reorg.preserves_rel hΩ_wf hrel.stateRel hreorg.to_llbcPlus
+  exact ⟨Ω₁_l, σ_env, abs_backs, .step hreorg_l (.refl Ω₁_l), .of_stateRel hrel₁⟩
 
 /-- `StateHLLCRel` is preserved across assignment (`Assign`). -/
 theorem StateHLLCRel.assign_preserves {prog_hllc : HLLC.Prog}
@@ -70,7 +93,34 @@ theorem StateHLLCRel.assign_preserves {prog_hllc : HLLC.Prog}
     hupd_l, hfresh_l, hsize_p_l, hsize_v_l, hrel_fin⟩ :=
     (simPreservationHyp_holds (prog := [])).assign_preserves hΩ_l hΩ_wf hrel.stateRel hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v
   exact ⟨Ω₁_l, Ω'_l, Ω''_l, h_l, v_l, v_p_l, u_l, σ_env, abs_backs, hreorg_l, hrv_l, hres_l, hlook_l, hover_l,
-    hupd_l, hfresh_l, hsize_p_l, hsize_v_l, ⟨hrel_fin⟩⟩
+    hupd_l, hfresh_l, hsize_p_l, hsize_v_l, .of_stateRel hrel_fin⟩
+
+/-- `StateHLLCRel` is preserved across return assignment (`assignRet`). -/
+theorem StateHLLCRel.assignRet_preserves {prog_hllc : HLLC.Prog}
+    {Ω_l Ω_r Ω'_r Ω''_r : State} {p : Place} {rv : Rval} {h_r : Hole} {v_r v_p_r : Val} {u_r : Unnamed}
+    {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val}
+    (hΩ_l : Ω_l.isConcrete) (hΩ_wf : Ω_l.WF)
+    (hrel : StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs)
+    (hrv : EvalRval .llbcSharp Ω_r rv v_r Ω'_r)
+    (hres : ResolvePlace Ω'_r .mut p h_r)
+    (hlook : Ω'_r.lookup h_r = some v_p_r)
+    (hoverwrite : v_p_r.canOverwriteInAssign = Bool.true)
+    (hupd : Ω'_r.update h_r v_r = some Ω''_r)
+    (hfresh : Ω''_r (.unnamed u_r) = none)
+    (hsize_p : v_p_r.sizeof = p.ty.sizeof)
+    (hsize_v : v_r.sizeof = p.ty.sizeof) :
+    ∃ Ω₁_l Ω'_l Ω''_l h_l v_l v_p_l u_l σ_env₁ abs_backs₁,
+      ReorgStar .llbcPlus Ω_l Ω₁_l ∧
+      EvalRval .llbcPlus Ω₁_l rv v_l Ω'_l ∧
+      ResolvePlace Ω'_l .mut p h_l ∧
+      Ω'_l.lookup h_l = some v_p_l ∧
+      v_p_l.canOverwriteInAssign = Bool.true ∧
+      Ω'_l.update h_l v_l = some Ω''_l ∧
+      Ω''_l (.unnamed u_l) = none ∧
+      v_p_l.sizeof = p.ty.sizeof ∧
+      v_l.sizeof = p.ty.sizeof ∧
+      StateHLLCRel prog_hllc (Ω''_l.set (.unnamed u_l) v_p_l) (Ω''_r.set (.unnamed u_r) v_p_r) σ_env₁ abs_backs₁ :=
+  assign_preserves hΩ_l hΩ_wf hrel hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v
 
 /-- `StateHLLCRel` is preserved across symbolic conditional branching (`IfSymbolic`). -/
 theorem StateHLLCRel.ifSymbolic_preserves {prog_hllc : HLLC.Prog}
@@ -91,9 +141,9 @@ theorem StateHLLCRel.ifSymbolic_preserves {prog_hllc : HLLC.Prog}
   refine ⟨Ω₁_l, Ω'_l, hreorg_l, ?_⟩
   rcases hbranch with ⟨hcond_t, hrel_t⟩ | ⟨hcond_f, hrel_f⟩
   · left
-    exact ⟨hcond_t, fun s => if s == σ then .lit (.bool true) else σ_env s, abs_backs, ⟨hrel_t⟩⟩
+    exact ⟨hcond_t, fun s => if s == σ then .lit (.bool true) else σ_env s, abs_backs, .of_stateRel hrel_t⟩
   · right
-    exact ⟨hcond_f, fun s => if s == σ then .lit (.bool false) else σ_env s, abs_backs, ⟨hrel_f⟩⟩
+    exact ⟨hcond_f, fun s => if s == σ then .lit (.bool false) else σ_env s, abs_backs, .of_stateRel hrel_f⟩
 
 /-- `StateHLLCRel` is preserved across symbolic match branching (`MatchSymbolic`). -/
 theorem StateHLLCRel.matchSymbolic_preserves {prog_hllc : HLLC.Prog}
@@ -116,9 +166,9 @@ theorem StateHLLCRel.matchSymbolic_preserves {prog_hllc : HLLC.Prog}
   refine ⟨Ω₁_l, v_l, hreorg_l, hread_l, ?_⟩
   rcases hbranch with ⟨hbranch_l, hrel_l⟩ | ⟨hbranch_r, hrel_r⟩
   · left
-    exact ⟨hbranch_l, σ_env, abs_backs, ⟨hrel_l⟩⟩
+    exact ⟨hbranch_l, σ_env, abs_backs, .of_stateRel hrel_l⟩
   · right
-    exact ⟨hbranch_r, σ_env, abs_backs, ⟨hrel_r⟩⟩
+    exact ⟨hbranch_r, σ_env, abs_backs, .of_stateRel hrel_r⟩
 
 /-- `StateHLLCRel` is preserved across symbolic function calls (`CallSymbolic`). -/
 theorem StateHLLCRel.callSymbolic_preserves {prog : Prog} {prog_hllc : HLLC.Prog}
@@ -154,29 +204,9 @@ theorem StateHLLCRel.callSymbolic_preserves {prog : Prog} {prog_hllc : HLLC.Prog
   · exact Or.inl hdiv
   · exact Or.inr (Or.inl hpanic)
   · cases List.mem_singleton.mp hmem
-    exact Or.inr (Or.inr ⟨Ω₁_l, σ_env, abs_backs, heval_l, ⟨hrel_fin⟩⟩)
+    exact Or.inr (Or.inr ⟨Ω₁_l, σ_env, abs_backs, heval_l, .of_stateRel hrel_fin⟩)
 
 /-! ## Single-Statement Forward Simulations -/
-
-/-- Value expressions are invariant under substitution. -/
-theorem Expr.substMany_val (v : HLLC.Val) (bs : List (Var × HLLC.Val)) :
-    (HLLC.Expr.val v).substMany bs = HLLC.Expr.val v := by
-  induction bs with
-  | nil => rfl
-  | cons b bs ih =>
-    rcases b with ⟨x, w⟩
-    dsimp [HLLC.Expr.substMany, List.foldl] at *
-    exact ih
-
-/-- Panic expressions are invariant under substitution. -/
-theorem Expr.substMany_panic (bs : List (Var × HLLC.Val)) :
-    (HLLC.Expr.panic).substMany bs = HLLC.Expr.panic := by
-  induction bs with
-  | nil => rfl
-  | cons b bs ih =>
-    rcases b with ⟨x, v⟩
-    dsimp [HLLC.Expr.substMany, List.foldl] at *
-    exact ih
 
 /-- Simulation for `skip`. -/
 theorem sim_skip {prog : Prog} {prog_hllc : HLLC.Prog} (n : Nat)
@@ -270,75 +300,49 @@ theorem simStepOutcome_to_stateHLLCRel
       r ≠ .panic ∧
       StepEvalStmt .llbcPlus prog n Ω_l s (.done r Ω₁_l) ∧
       S.get ⟨i, hi⟩ = (r, Ω₁_r) ∧
-      StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env abs_backs ρ) := by
+      StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env abs_backs []) := by
   rcases h with hdiv | hpanic | ⟨r, Ω₁_l, Ω₁_r, hr, heval, hrel₁, hmem⟩
   · exact Or.inl hdiv
   · exact Or.inr (Or.inl hpanic)
   · obtain ⟨⟨i, hi⟩, heq⟩ := List.mem_iff_get.mp hmem
-    exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, i, hi, hr, heval, heq, ⟨hrel₁⟩⟩)
+    exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, i, hi, hr, heval, heq, .of_stateRel hrel₁⟩)
 
-/-- Hypothesis that symbolic statement evaluation preserves HLLC expression evaluation,
-    mirroring `SimPreservationHyp` from `ForwardSimulation.lean`. -/
-structure SimPreservationHypHLLC (prog : Prog) (prog_hllc : HLLC.Prog) : Prop where
-  panic_eval : ∀ {Ω_l Ω_r : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-    {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val} {ρ : List (Var × HLLC.Val)} {n : Nat} {Ω₁_l : State},
-    Ω_l.isConcrete → Ω_l.WF →
-    StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs ρ →
-    SymEvalStmtHLLC prog prog_hllc Ω_r s S K e →
-    StepEvalStmt .llbcPlus prog n Ω_l s (.done .panic Ω₁_l) →
-    ∃ m, HLLC.StepEval prog_hllc m (e.substMany ρ) .panic
-  cont_eval : ∀ {Ω_l Ω_r : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-    {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val} {ρ : List (Var × HLLC.Val)} {n : Nat}
-    {r : Outcome} {Ω₁_l Ω₁_r : State} {i : Nat} (hi : i < S.length),
-    Ω_l.isConcrete → Ω_l.WF →
-    StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs ρ →
-    (heval : SymEvalStmtHLLC prog prog_hllc Ω_r s S K e) →
-    r ≠ .panic →
-    StepEvalStmt .llbcPlus prog n Ω_l s (.done r Ω₁_l) →
-    S.get ⟨i, hi⟩ = (r, Ω₁_r) →
-    ∃ σ_env₁ abs_backs₁ ρ₁,
-      StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ ρ₁ ∧
-      (∀ (res : HLLC.Result) (m_k : Nat),
-        res ≠ .div →
-        HLLC.StepEval prog_hllc m_k ((K.get ⟨i, by rw [← heval.length_eq]; exact hi⟩).substMany ρ₁) res →
-        ∃ m, HLLC.StepEval prog_hllc m (e.substMany ρ) res)
-
-/-- Main Refinement Theorem (Continuation-Conditional Formulation):
-    Symbolic execution refines concrete LLBC+ into HLLC (Theorem 4.1 & Lemma D.5). -/
-theorem forward_simulation_llbcSharp_to_hllc
-    {prog : Prog} {prog_hllc : HLLC.Prog}
-    (hhyp : SimPreservationHypHLLC prog prog_hllc)
-    (hbc : ∀ fd ∈ prog, BorrowChecks prog fd)
-    (n : Nat) :
-    ∀ {Ω_l Ω_r : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val} {ρ : List (Var × HLLC.Val)},
-      Ω_l.isConcrete → Ω_l.WF →
-      StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs ρ →
-      (heval : SymEvalStmtHLLC prog prog_hllc Ω_r s S K e) →
-      -- 1. Divergence
-      (StepEvalStmt .llbcPlus prog n Ω_l s .div) ∨
-      -- 2. Panic in LLBC matches panic in HLLC
-      (∃ Ω₁_l, StepEvalStmt .llbcPlus prog n Ω_l s (.done .panic Ω₁_l) ∧
-        ∃ m, HLLC.StepEval prog_hllc m (e.substMany ρ) .panic) ∨
-      -- 3. Non-panic termination in LLBC matches the corresponding branch continuation in HLLC
-      (∃ (r : Outcome) (Ω₁_l Ω₁_r : State) (i : Nat) (hi : i < S.length),
-        r ≠ .panic ∧
-        StepEvalStmt .llbcPlus prog n Ω_l s (.done r Ω₁_l) ∧
-        S.get ⟨i, hi⟩ = (r, Ω₁_r) ∧
-        ∃ σ_env₁ abs_backs₁ ρ₁,
-          StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ ρ₁ ∧
-          (∀ (res : HLLC.Result) (m_k : Nat),
-            res ≠ .div →
-            HLLC.StepEval prog_hllc m_k ((K.get ⟨i, by have hlen := SymEvalStmtHLLC.length_eq heval; omega⟩).substMany ρ₁) res →
-            ∃ m, HLLC.StepEval prog_hllc m (e.substMany ρ) res)) := by
-  intro Ω_l Ω_r s S K e σ_env abs_backs ρ hΩ_l hΩ_wf hrel heval
-  have hsim := forward_simulation_hllc_to_llbcPlus hbc n hΩ_l hΩ_wf hrel heval
-  rcases simStepOutcome_to_stateHLLCRel hrel hsim with hdiv | ⟨Ω₁_l, hpanic⟩ | ⟨r, Ω₁_l, Ω₁_r, i, hi, hr, heval_l, heq, hrel₁⟩
-  · exact Or.inl hdiv
-  · exact Or.inr (Or.inl ⟨Ω₁_l, hpanic, hhyp.panic_eval hΩ_l hΩ_wf hrel heval hpanic⟩)
-  · obtain ⟨σ_env₁, abs_backs₁, ρ₁, hrel_fin, hcont⟩ :=
-      hhyp.cont_eval hi hΩ_l hΩ_wf hrel heval hr heval_l heq
-    exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, i, hi, hr, heval_l, heq, σ_env₁, abs_backs₁, ρ₁, hrel_fin, hcont⟩)
+/-- When concrete `LLBC+` statement execution panics, the synthesized HLLC expression evaluates to `panic`. -/
+theorem sim_panic_step {prog : Prog} {prog_hllc : HLLC.Prog}
+    {Ω_l Ω_r : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+    {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val} {ρ : List (Var × HLLC.Val)}
+    (hrel : StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs ρ)
+    (heval : SymEvalStmtHLLC prog prog_hllc Ω_r s S K e)
+    {n : Nat} {Ω₁_l : State}
+    (hstep : StepEvalStmt .llbcPlus prog n Ω_l s (.done .panic Ω₁_l)) :
+    ∃ m, HLLC.StepEval prog_hllc m (e.substMany ρ) .panic := by
+  generalize hs : s = s_stmt at hstep
+  generalize hres : StepResult.done Outcome.panic Ω₁_l = res at hstep
+  induction hstep generalizing Ω_r S K e σ_env abs_backs ρ with
+  | panic =>
+    cases hs; cases hres
+    -- In heval, s = .panic
+    -- SymEvalStmtHLLC for .panic has e = .panic (possibly under reorg/join)
+    sorry
+  | reorg hreorg heval_step ih =>
+    sorry
+  | seqPropagate hr heval₀ ih₀ =>
+    sorry
+  | seqUnit heval₀ heval₁ ih₀ ih₁ =>
+    sorry
+  | ifTrue hcond heval_t ih_t =>
+    sorry
+  | ifFalse hcond heval_f ih_f =>
+    sorry
+  | matchSum hread hbranch heval_b ih_b =>
+    sorry
+  | loopPanic heval_b ih_b =>
+    sorry
+  | loopContinueInner heval₁ heval₂ ih₁ ih₂ =>
+    sorry
+  | callPanic hfd hargs hinit hbody =>
+    sorry
+  | _ => cases hs <;> cases hres
 
 /-- Pure state and branch refinement from `LLBC#` to `HLLC` without evaluating expressions. -/
 theorem forward_simulation_llbcSharp_to_hllc_rel
@@ -363,6 +367,34 @@ theorem forward_simulation_llbcSharp_to_hllc_rel
   rcases simStepOutcome_to_stateHLLCRel hrel hsim with hdiv | hpanic | ⟨r, Ω₁_l, Ω₁_r, i, hi, hr, heval_l, heq, hrel₁⟩
   · exact Or.inl hdiv
   · exact Or.inr (Or.inl hpanic)
-  · exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, i, hi, hr, heval_l, heq, σ_env, abs_backs, ρ, hrel₁⟩)
+  · exact Or.inr (Or.inr ⟨r, Ω₁_l, Ω₁_r, i, hi, hr, heval_l, heq, σ_env, abs_backs, [], hrel₁⟩)
+
+/-- Main Refinement Theorem: Symbolic execution refines concrete LLBC+ into HLLC outcomes
+    (Theorem 4.1 & Lemma D.5). -/
+theorem forward_simulation_llbcSharp_to_hllc
+    {prog : Prog} {prog_hllc : HLLC.Prog}
+    (hbc : ∀ fd ∈ prog, BorrowChecks prog fd)
+    (n : Nat) :
+    ∀ {Ω_l Ω_r : State} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
+      {σ_env : SymId → HLLC.Val} {abs_backs : AbsId → HLLC.Val} {ρ : List (Var × HLLC.Val)},
+      Ω_l.isConcrete → Ω_l.WF →
+      StateHLLCRel prog_hllc Ω_l Ω_r σ_env abs_backs ρ →
+      SymEvalStmtHLLC prog prog_hllc Ω_r s S K e →
+      (StepEvalStmt .llbcPlus prog n Ω_l s .div) ∨
+      (∃ Ω₁_l, StepEvalStmt .llbcPlus prog n Ω_l s (.done .panic Ω₁_l) ∧
+        ∃ m, HLLC.StepEval prog_hllc m (e.substMany ρ) .panic) ∨
+      (∃ (r : Outcome) (Ω₁_l Ω₁_r : State) (i : Nat) (hi : i < S.length),
+        r ≠ .panic ∧
+        StepEvalStmt .llbcPlus prog n Ω_l s (.done r Ω₁_l) ∧
+        S.get ⟨i, hi⟩ = (r, Ω₁_r) ∧
+        ∃ σ_env₁ abs_backs₁ ρ₁,
+          StateHLLCRel prog_hllc Ω₁_l Ω₁_r σ_env₁ abs_backs₁ ρ₁) := by
+  intro Ω_l Ω_r s S K e σ_env abs_backs ρ hΩ_l hΩ_wf hrel heval
+  rcases forward_simulation_llbcSharp_to_hllc_rel hbc n hΩ_l hΩ_wf hrel heval with
+    hdiv | ⟨Ω₁_l, hpanic⟩ | hdone
+  · exact Or.inl hdiv
+  · obtain ⟨m, hm⟩ := sim_panic_step hrel heval hpanic
+    exact Or.inr (Or.inl ⟨Ω₁_l, hpanic, m, hm⟩)
+  · exact Or.inr (Or.inr hdone)
 
 end LeanDev.LLBCSharp

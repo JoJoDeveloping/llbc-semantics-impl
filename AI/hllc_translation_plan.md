@@ -405,18 +405,18 @@ The translated HLLC declarations are:
 ### Phase 2: Continuation-Passing `SymEvalStmt` in `LLBCSharp`
 - [x] Extend `SymEvalStmt`, `SymEvalCont`, and `SymEvalLoopCont` in `LLBCSharp/Semantics.lean` with continuation vectors `K` and target expression `e : HLLC.Expr`.
 - [x] Extend `InitSym`, `FinalSym`, and `BorrowChecks` to bind the translated `HLLC.FunDecl`.
-- [x] Update `LeanDev/Examples/Utils.lean` automation (`evalStmtAuto?`, `evalLoopContAuto?`) to compute the elaborated `HLLC.Expr` alongside branch lists.
+- [ ] Update `LeanDev/Examples/Utils.lean` automation (`evalStmtAuto?`, `evalLoopContAuto?`) to compute the elaborated `HLLC.Expr` alongside branch lists.
 
 ### Phase 3: Semantic Refinement Proof
 - [x] Define `StateHLLCRel` in `LLBCSharp`.
-- [x] Prove preservation of `StateHLLCRel` across `Reorg`, `Assign`, `IfSymbolic`, `MatchSymbolic`, and `CallSymbolic`.
-- [x] Prove `forward_simulation_llbcSharp_to_hllc`.
+- [ ] Prove preservation of `StateHLLCRel` across `Reorg`, `Assign`, `IfSymbolic`, `MatchSymbolic`, and `CallSymbolic`.
+- [ ] Prove `forward_simulation_llbcSharp_to_hllc`.
 
 ### Phase 4: Adequacy Integration
 - [x] Add `FunRefinesHLLC`, `ProgAdequateHLLC`, and `llbc_not_panic_of_hllc_eval_val` to `LeanDev/Adequacy.lean`.
-- [x] Formally state and verify the end-to-end theorem.
+- [ ] Formally state and verify the end-to-end theorem.
 
 ### Phase 5: Examples & Litmus Test Verification
 - [x] Update all 19 examples in `LeanDev/Examples/` to generate their certified `HLLC` models.
 - [x] Complete the litmus test in `LeanDev/Examples/Choose.lean`, verifying that `main` never panics via `choose_main_never_panics`.
-- [x] Verify `lake build` compiles cleanly with standard axioms.
+- [ ] Verify `lake build` compiles cleanly with standard axioms.
