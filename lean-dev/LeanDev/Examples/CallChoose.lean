@@ -92,15 +92,15 @@ def prog : Prog := [chooseDecl, callChooseDecl, mainDecl]
 
 theorem chooseDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic chooseDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksChoose
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem callChooseDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic callChooseDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksOnePlainParam
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem mainDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_triple chooseDecl_borrowChecks callChooseDecl_borrowChecks mainDecl_borrowChecks

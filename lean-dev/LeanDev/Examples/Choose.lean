@@ -84,11 +84,11 @@ def prog : Prog := [chooseDecl, mainDecl]
 
 theorem chooseDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic chooseDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksChoose
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem mainDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_pair chooseDecl_borrowChecks mainDecl_borrowChecks
@@ -145,5 +145,6 @@ theorem choose_end_to_end_safety :
 -/
 
 def example_choose : IO Unit := printExample "choose" prog prog_hllc
+
 
 end LeanDev.LLBC.Choose

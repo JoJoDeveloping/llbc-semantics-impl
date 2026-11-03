@@ -63,11 +63,11 @@ def prog : Prog := [idShrDecl, mainDecl]
 
 theorem idShrDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic idShrDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksOneRefShr
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem mainDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_pair idShrDecl_borrowChecks mainDecl_borrowChecks

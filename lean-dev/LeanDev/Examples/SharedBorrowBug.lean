@@ -122,15 +122,15 @@ def prog : Prog := [freezeDecl, dupSharedBorrowDecl, mainDecl]
 
 theorem freezeDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic freezeDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksOneRefMutShr
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem dupSharedBorrowDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic dupSharedBorrowDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksOnePlainParam
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem mainDecl_borrowChecks :
     LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecksNoParams
+  LLBCSharp.borrowChecks_of_checkBorrowChecks
 
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_triple freezeDecl_borrowChecks dupSharedBorrowDecl_borrowChecks mainDecl_borrowChecks

@@ -1,4 +1,5 @@
 import LeanDev.Examples.Utils.BorrowCheck
+import LeanDev.LLBCSharp.HLLC.Basic.Semantics
 import LeanDev.LLBCSharp
 
 namespace LeanDev.LLBCSharp

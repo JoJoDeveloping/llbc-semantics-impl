@@ -1870,31 +1870,31 @@ def alignValAtHoleSteps (Ω_target : State) :
     alignValAtHoleSteps Ω_target fuel Ω acc (.step base .loanShr) v w
   | _, Ω, acc, _, _, _ => (Ω, acc)
 
+/-- Try running `step` on `Ω`, returning `some (step, Ω')` if it succeeds. -/
+def tryStep? (Ω : State) (step : StateRelStep) : Option (StateRelStep × State) :=
+  (runStateRelStep? Ω step).map (fun Ω' => (step, Ω'))
+
 /-- Find one simplification or merge step for region abstractions in `Ω` relative to `Ω_target`. -/
-def pickOneAbsRelStep? (Ω Ω_target : State) : Option StateRelStep :=
+def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :=
   let deconstructStep? := Ω.abs.findSome? fun (A : RegionAbs) =>
     (List.range A.vals.length).findSome? fun idx =>
       match (A.vals[idx]? : Option Val) with
       | some (.pair v₀ v₁) =>
         if v₀.hasNoBorrows && v₁.hasNoBorrows then
-          let s := StateRelStep.absDeconstructPair A.absId idx
-          if (runStateRelStep? Ω s).isSome then some s else none
+          tryStep? Ω (.absDeconstructPair A.absId idx)
         else none
       | some (.left v _) | some (.right v _) =>
         if v.hasNoBorrows then
-          let s := StateRelStep.absDeconstructSum A.absId idx
-          if (runStateRelStep? Ω s).isSome then some s else none
+          tryStep? Ω (.absDeconstructSum A.absId idx)
         else none
       | some (.loanShr ℓ _) =>
         if !Ω.hasBorrowShrRes ℓ && !Ω_target.hasLoanShr ℓ then
-          let s := StateRelStep.absEndSharedLoan (.abs A.absId idx)
-          if (runStateRelStep? Ω s).isSome then some s else none
+          tryStep? Ω (.absEndSharedLoan (.abs A.absId idx))
         else none
       | some v =>
         if v.hasNoLoansOrBorrows &&
            !(Ω_target.abs.any (fun B => B.vals.contains v)) then
-          let s := StateRelStep.absClearValue A.absId idx
-          if (runStateRelStep? Ω s).isSome then some s else none
+          tryStep? Ω (.absClearValue A.absId idx)
         else none
       | none => none
   deconstructStep?.orElse fun _ =>
@@ -1903,8 +1903,7 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option StateRelStep :=
       match Ω.lookup h with
       | some (.loanShr ℓ _) =>
         if !Ω.hasBorrowShrRes ℓ && !Ω_target.hasLoanShr ℓ then
-          let s := StateRelStep.absEndSharedLoan h
-          if (runStateRelStep? Ω s).isSome then some s else none
+          tryStep? Ω (.absEndSharedLoan h)
         else none
       | _ => none
     else none
@@ -1918,27 +1917,20 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option StateRelStep :=
           | .loanMut ℓ τ =>
             if A₁.vals.contains (.borrowMut ℓ (.ignored τ)) then
               let newId := if A₀.regions.isEmpty && !A₁.regions.isEmpty then A₁.absId else A₀.absId
-              let s := StateRelStep.mergeMutCancel A₀.absId A₁.absId newId ℓ τ
-              if (runStateRelStep? Ω s).isSome then some s
-              else
-                let s' := StateRelStep.mergeMutCancel A₀.absId A₁.absId Ω.nextAbsId ℓ τ
-                if (runStateRelStep? Ω s').isSome then some s' else none
+              (tryStep? Ω (.mergeMutCancel A₀.absId A₁.absId newId ℓ τ)).orElse fun _ =>
+                tryStep? Ω (.mergeMutCancel A₀.absId A₁.absId Ω.nextAbsId ℓ τ)
             else none
           | .loanShr ℓ _ =>
             if A₁.vals.contains (.borrowShr ℓ) then
               let newId := if A₀.regions.isEmpty && !A₁.regions.isEmpty then A₁.absId else A₀.absId
-              let s := StateRelStep.mergeShrCancel A₀.absId A₁.absId newId ℓ
-              if (runStateRelStep? Ω s).isSome then some s
-              else
-                let s' := StateRelStep.mergeShrCancel A₀.absId A₁.absId Ω.nextAbsId ℓ
-                if (runStateRelStep? Ω s').isSome then some s' else none
+              (tryStep? Ω (.mergeShrCancel A₀.absId A₁.absId newId ℓ)).orElse fun _ =>
+                tryStep? Ω (.mergeShrCancel A₀.absId A₁.absId Ω.nextAbsId ℓ)
             else none
           | _ => none
   cancelStep?.orElse fun _ =>
   let clearEmptyStep? := Ω.abs.findSome? fun A =>
     if A.vals.isEmpty && !(Ω_target.abs.any (fun B => B.absId == A.absId && B.vals.isEmpty)) then
-      let s := StateRelStep.clearAbs A.absId
-      if (runStateRelStep? Ω s).isSome then some s else none
+      tryStep? Ω (.clearAbs A.absId)
     else none
   clearEmptyStep?.orElse fun _ =>
   let unionSameRegionStep? := Ω.abs.findSome? fun A₀ =>
@@ -1952,19 +1944,21 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option StateRelStep :=
           (A₀.regions.isEmpty && A₁.regions.isEmpty && B.regions.isEmpty && A₀.absId == B.absId)
         match sameTarget with
         | some B =>
-          let s := StateRelStep.mergeUnion A₀.absId A₁.absId B.absId
-          if (runStateRelStep? Ω s).isSome then some s
-          else
-            let s' := StateRelStep.mergeUnion A₀.absId A₁.absId Ω.nextAbsId
-            if (runStateRelStep? Ω s').isSome then some s' else none
+          (tryStep? Ω (.mergeUnion A₀.absId A₁.absId B.absId)).orElse fun _ =>
+            tryStep? Ω (.mergeUnion A₀.absId A₁.absId Ω.nextAbsId)
         | none => none
   unionSameRegionStep?.orElse fun _ =>
   let permStep? := Ω.abs.findSome? fun A =>
     match Ω_target.findAbs? A.absId with
     | some B =>
-      if A.vals != B.vals && decide (A.vals.Perm B.vals) then
-        let s := StateRelStep.absPerm A.absId B.vals
-        if (runStateRelStep? Ω s).isSome then some s else none
+      if A.vals != B.vals then
+        match (List.range A.vals.length).find? (fun k => A.vals.drop k ++ A.vals.take k == B.vals) with
+        | some k =>
+          tryStep? Ω (.absCommAppend A.absId k)
+        | none =>
+          if A.vals.length == B.vals.length && (A.vals.diff B.vals).isEmpty && (B.vals.diff A.vals).isEmpty then
+            tryStep? Ω (.absPerm A.absId B.vals)
+          else none
       else none
     | none => none
   permStep?
@@ -1973,74 +1967,105 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option StateRelStep :=
 def simplifyAbsSteps (Ω_target : State) : Nat → State → List StateRelStep → State × List StateRelStep
   | 0, Ω, acc => (Ω, acc)
   | f + 1, Ω, acc =>
-    if Ω.stateBeq Ω_target then (Ω, acc)
+    if Ω.abs == Ω_target.abs then (Ω, acc)
     else
       match pickOneAbsRelStep? Ω Ω_target with
-      | some step =>
-        let (Ω', acc') := emitStep Ω acc step
-        if Ω'.stateBeq Ω then (Ω, acc) else simplifyAbsSteps Ω_target f Ω' acc'
+      | some (step, Ω') => simplifyAbsSteps Ω_target f Ω' (acc ++ [step])
       | none => (Ω, acc)
 
 /-- Automatically synthesize a sequence of `StateRelStep`s transforming `Ω₀` into `Ω_target`. -/
-def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 40) : List StateRelStep :=
-  -- Stage 1: clear or move variables that are `.bot τ` in `Ω_target`
-  let (Ω₁, acc₁) :=
-    (Iris.Std.FiniteMap.toList (M := StateF) Ω_target.env).foldl (fun (Ω, acc) (id, v_t) =>
-      match id with
-      | .var x =>
-        match v_t, Ω (.var x) with
-        | .bot τ, some v =>
-          if v == .bot τ then (Ω, acc)
-          else if v.hasNoLoansOrBorrows then
-            emitStep Ω acc (.clearVar x τ)
-          else
-            let u := Ω.nextUnnamed
-            let (Ω', acc') := emitStep Ω acc (.moveVarToAnon x τ u)
-            emitStep Ω' acc' (.anonToAbs u [])
-        | _, _ => (Ω, acc)
-      | .unnamed _ => (Ω, acc)) (Ω₀, [])
-  -- Stage 2: erase or convert all remaining `.unnamed` bindings in `Ω₁`
-  let (Ω₂, acc₂) :=
-    Ω₁.allUnnamed.foldl (fun (Ω, acc) u =>
-      match Ω (.unnamed u) with
-      | some v =>
-        if v.hasNoLoansOrBorrows then emitStep Ω acc (.eraseAnon u)
-        else emitStep Ω acc (.anonToAbs u [])
-      | none => (Ω, acc)) (Ω₁, acc₁)
-  -- Stage 3: first abstraction simplification & cancellation pass (frees loop/param loans)
-  let (Ω₃, acc₃) := simplifyAbsSteps Ω_target fuel Ω₂ acc₂
-  -- Stage 4: align live (non-.bot) variables in `Ω_target` (e.g. `ret` or loop variables)
-  let (Ω₄, acc₄) :=
-    (Iris.Std.FiniteMap.toList (M := StateF) Ω_target.env).foldl (fun (Ω, acc) (id, v_t) =>
-      match id with
-      | .var x =>
-        match v_t, Ω (.var x) with
-        | .bot _, _ => (Ω, acc)
-        | _, some v => alignValAtHoleSteps Ω_target 10 Ω acc (.id (.var x)) v v_t
-        | _, none => (Ω, acc)
-      | .unnamed _ => (Ω, acc)) (Ω₃, acc₃)
-  -- Stage 5: second abstraction simplification, cancellation & permutation pass
-  let (Ω₅, acc₅) := simplifyAbsSteps Ω_target fuel Ω₄ acc₄
-  -- Stage 6: align regionless loop abstraction IDs and abstraction list order with `Ω_target.abs`
-  let (Ω₆, acc₆) :=
-    Ω_target.abs.foldl (fun (Ω, acc) B =>
-      match Ω.findAbs? B.absId with
-      | some _ => (Ω, acc)
-      | none =>
-        match Ω.abs.find? (fun A => A.regions == B.regions && !(Ω_target.abs.any (fun B' => B'.absId == A.absId)) && decide (A.vals.Perm B.vals)) with
-        | some A =>
-          let (Ω', acc') := emitStep Ω acc (.pushEmptyAbs B.absId [])
-          emitStep Ω' acc' (.mergeUnion A.absId B.absId B.absId)
-        | none => (Ω, acc)) (Ω₅, acc₅)
-  let (Ω₇, acc₇) :=
-    if Ω₆.abs.map RegionAbs.absId != Ω_target.abs.map RegionAbs.absId then
+def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 12) : List StateRelStep :=
+  let targetVars := Iris.Std.FiniteMap.toList (M := StateF) Ω_target.env
+  let plainBotVars : List (Var × Ty) :=
+    targetVars.filterMap fun (id, v_t) =>
+      match id, v_t with
+      | .var x, .bot τ =>
+        match Ω₀ (.var x) with
+        | some v => if v != .bot τ && v.hasNoLoansOrBorrows then some (x, τ) else none
+        | none => none
+      | _, _ => none
+  let borrowBotVars : List (Var × Ty) :=
+    targetVars.filterMap fun (id, v_t) =>
+      match id, v_t with
+      | .var x, .bot τ =>
+        match Ω₀ (.var x) with
+        | some v => if v != .bot τ && !v.hasNoLoansOrBorrows then some (x, τ) else none
+        | none => none
+      | _, _ => none
+  let borrowAnons : List Unnamed :=
+    Ω₀.allUnnamed.filter fun u =>
+      match Ω₀ (.unnamed u) with
+      | some v => !v.hasNoLoansOrBorrows
+      | none => Bool.false
+  let liveTargetVars : List (Var × Val) :=
+    targetVars.filterMap fun (id, v_t) =>
+      match id, v_t with
+      | .var _, .bot _ => none
+      | .var x, _ => some (x, v_t)
+      | .unnamed _, _ => none
+  -- Fast path for borrow-free states (e.g. `main` or functions with plain parameters & return):
+  if borrowBotVars.isEmpty && borrowAnons.isEmpty && Ω₀.abs == Ω_target.abs &&
+     liveTargetVars.all (fun (x, v_t) =>
+       match v_t, Ω₀ (.var x) with
+       | .sym _ _, some v => v.isPlainVal
+       | _, some v => v == v_t
+       | _, none => Bool.false) then
+    let symSteps := liveTargetVars.filterMap fun (x, v_t) =>
+      match v_t, Ω₀ (.var x) with
+      | .sym σ_t τ, some v => if v == .sym σ_t τ then none else some (StateRelStep.toSym (.id (.var x)) σ_t τ)
+      | _, _ => none
+    (if Ω₀.allUnnamed.isEmpty then [] else [StateRelStep.eraseAllAnons]) ++
+    (if plainBotVars.isEmpty then [] else [StateRelStep.clearVars plainBotVars]) ++
+    symSteps
+  else
+    -- Stage 1: convert borrow-carrying anons and `.bot`-target borrow variables into abstractions
+    let (Ω₁, acc₁) :=
+      borrowAnons.foldl (fun (Ω, acc) u =>
+        emitStep Ω acc (.anonToAbs u [])) (Ω₀, [])
+    let (Ω₂, acc₂) :=
+      borrowBotVars.foldl (fun (Ω, acc) (x, τ) =>
+        let u := Ω.nextUnnamed
+        let (Ω', acc') := emitStep Ω acc (.moveVarToAnon x τ u)
+        emitStep Ω' acc' (.anonToAbs u [])) (Ω₁, acc₁)
+    -- Stage 2: batch-erase remaining plain anons and batch-clear plain `.bot`-target variables
+    let (Ω₂', acc₂') :=
+      if Ω₂.allUnnamed.isEmpty then (Ω₂, acc₂)
+      else emitStep Ω₂ acc₂ .eraseAllAnons
+    let (Ω₂'', acc₂'') :=
+      if plainBotVars.isEmpty then (Ω₂', acc₂')
+      else emitStep Ω₂' acc₂' (.clearVars plainBotVars)
+    -- Stage 3: first abstraction simplification & cancellation pass (frees loop/param loans)
+    let (Ω₃, acc₃) := simplifyAbsSteps Ω_target fuel Ω₂'' acc₂''
+    -- Stage 4: align live (non-.bot) variables in `Ω_target` (e.g. `ret` or loop variables)
+    let (Ω₄, acc₄) :=
+      liveTargetVars.foldl (fun (Ω, acc) (x, v_t) =>
+        match Ω (.var x) with
+        | some v => alignValAtHoleSteps Ω_target 6 Ω acc (.id (.var x)) v v_t
+        | none => (Ω, acc)) (Ω₃, acc₃)
+    -- Stage 5: second abstraction simplification, cancellation & permutation pass
+    let (Ω₅, acc₅) := simplifyAbsSteps Ω_target fuel Ω₄ acc₄
+    if Ω₅.abs == Ω_target.abs then acc₅ else
+    -- Stage 6: align regionless loop abstraction IDs and abstraction list order with `Ω_target.abs`
+    let (Ω₆, acc₆) :=
       Ω_target.abs.foldl (fun (Ω, acc) B =>
-        let tmpId := Ω.nextAbsId
-        let (Ω', acc') := emitStep Ω acc (.pushEmptyAbs tmpId [])
-        emitStep Ω' acc' (.mergeUnion B.absId tmpId B.absId)) (Ω₆, acc₆)
-    else (Ω₆, acc₆)
-  let (_, acc₈) := simplifyAbsSteps Ω_target 10 Ω₇ acc₇
-  acc₈
+        match Ω.findAbs? B.absId with
+        | some _ => (Ω, acc)
+        | none =>
+          match Ω.abs.find? (fun A => A.regions == B.regions && !(Ω_target.abs.any (fun B' => B'.absId == A.absId)) &&
+                  A.vals.length == B.vals.length && (A.vals.diff B.vals).isEmpty && (B.vals.diff A.vals).isEmpty) with
+          | some A =>
+            let (Ω', acc') := emitStep Ω acc (.pushEmptyAbs B.absId [])
+            emitStep Ω' acc' (.mergeUnion A.absId B.absId B.absId)
+          | none => (Ω, acc)) (Ω₅, acc₅)
+    let (Ω₇, acc₇) :=
+      if Ω₆.abs.map RegionAbs.absId != Ω_target.abs.map RegionAbs.absId then
+        Ω_target.abs.foldl (fun (Ω, acc) B =>
+          let tmpId := Ω.nextAbsId
+          let (Ω', acc') := emitStep Ω acc (.pushEmptyAbs tmpId [])
+          emitStep Ω' acc' (.mergeUnion B.absId tmpId B.absId)) (Ω₆, acc₆)
+      else (Ω₆, acc₆)
+    let (_, acc₈) := simplifyAbsSteps Ω_target 6 Ω₇ acc₇
+    acc₈
 
 
 
