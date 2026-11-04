@@ -499,6 +499,12 @@ inductive StepEvalStmt (m : SymMode) (prog : Prog) : Nat → State → Stmt → 
       (heval : StepEvalStmt m prog (n + 1) Ω₁ s res) :
       StepEvalStmt m prog (n + 1) Ω₀ s res
 
+  /-- `E-Step-PostReorg`: reorganize state after statement evaluation. -/
+  | postReorg {n : Nat} {Ω₀ Ω₁ Ω₂ : State} {s : Stmt} {r : Outcome}
+      (heval : StepEvalStmt m prog (n + 1) Ω₀ s (.done r Ω₁))
+      (hreorg : Reorg m Ω₁ Ω₂) :
+      StepEvalStmt m prog (n + 1) Ω₀ s (.done r Ω₂)
+
   /-- `E-Step-Skip`: empty statement `∅`. -/
   | skip (n : Nat) (Ω : State) :
       StepEvalStmt m prog (n + 1) Ω .skip (.done .unit Ω)
@@ -661,6 +667,10 @@ theorem StepEvalStmt.mono_done {m : SymMode} {prog : Prog} {n : Nat} {Ω Ω' : S
   | @reorg n₀ Ω₀ Ω₁ s res hreorg heval ih =>
     obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
     exact .reorg hreorg (ih (by omega) hres)
+  | postReorg heval hreorg ih =>
+    cases hres
+    obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
+    exact .postReorg (ih (by omega) rfl) hreorg
   | skip _ Ω₀ =>
     cases hres
     obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
@@ -1164,6 +1174,13 @@ inductive SymEvalStmt (prog : Prog) : State → Stmt → List (Outcome × State)
       (hexit : ∀ r Ω', (r, Ω') ∈ S_exit → (r, Ω') ∈ S_body)
       (hcont : SymEvalLoopCont prog S_exit s S) :
       SymEvalStmt prog Ω₀ (.loop s) S
+
+  /-- `E-PostReorg`: reorganize post-states after symbolic statement evaluation. -/
+  | postReorg {Ω : State} {s : Stmt} {S₀ S : List (Outcome × State)}
+      (heval : SymEvalStmt prog Ω s S₀)
+      (hreorg : ∀ r Ω₀, (r, Ω₀) ∈ S₀ → ∃ Ω₁, (r, Ω₁) ∈ S ∧ Reorg .llbcSharp Ω₀ Ω₁)
+      (hback : ∀ r Ω₁, (r, Ω₁) ∈ S → ∃ Ω₀, (r, Ω₀) ∈ S₀ ∧ Reorg .llbcSharp Ω₀ Ω₁) :
+      SymEvalStmt prog Ω s S
 
 /-- Continuation helper for sequential composition `s₀; s₁` over a list of outcome branches. -/
 inductive SymEvalCont (prog : Prog) : List (Outcome × State) → Stmt → List (Outcome × State) → Prop where
@@ -1789,5 +1806,22 @@ theorem StepEvalStmt.reorgStar {m : SymMode} {prog : Prog} {n : Nat}
   | step hhead _ ih => exact .reorg hhead (ih heval)
 
 alias ReorgStar.prepend_stepEvalStmt := StepEvalStmt.reorgStar
+
+theorem ReorgStar.trans {m : SymMode} {Ω₀ Ω₁ Ω₂ : State}
+    (h₁ : ReorgStar m Ω₀ Ω₁) (h₂ : ReorgStar m Ω₁ Ω₂) :
+    ReorgStar m Ω₀ Ω₂ := by
+  induction h₁ with
+  | refl _ => exact h₂
+  | step hhead _ ih => exact .step hhead (ih h₂)
+
+/-- Appending `ReorgStar m Ω₁ Ω₂` to `StepEvalStmt m prog (n + 1) Ω₀ s (.done r Ω₁)`. -/
+theorem StepEvalStmt.postReorgStar {m : SymMode} {prog : Prog} {n : Nat}
+    {Ω₀ Ω₁ Ω₂ : State} {s : Stmt} {r : Outcome}
+    (heval : StepEvalStmt m prog (n + 1) Ω₀ s (.done r Ω₁))
+    (hreorg : ReorgStar m Ω₁ Ω₂) :
+    StepEvalStmt m prog (n + 1) Ω₀ s (.done r Ω₂) := by
+  induction hreorg generalizing Ω₀ with
+  | refl _ => exact heval
+  | step hhead _ ih => exact ih (.postReorg heval hhead)
 
 end LeanDev.LLBCSharp

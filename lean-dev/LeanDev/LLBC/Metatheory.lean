@@ -24,6 +24,13 @@ theorem StepEvalStmt.of_le {m : LangMode} {prog : Prog} {n : Nat} {Ω : State} {
       rcases ih (show k' + 1 ≤ _ by omega) with h' | h_div
       · exact Or.inl (.reorg hreorg h')
       · exact Or.inr (.reorg hreorg h_div)
+  | postReorg heval hreorg ih =>
+    rcases Nat.eq_zero_or_pos k with rfl | hpos
+    · exact Or.inr (.zero _ _)
+    · obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
+      rcases ih (show k' + 1 ≤ _ by omega) with h' | h_div
+      · exact Or.inl (.postReorg h' hreorg)
+      · exact Or.inr h_div
   | skip _ Ω =>
     rcases Nat.eq_zero_or_pos k with rfl | hpos
     · exact Or.inr (.zero _ _)

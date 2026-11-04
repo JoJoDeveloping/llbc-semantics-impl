@@ -8124,6 +8124,10 @@ theorem StepEvalStmt.preserves_rel {prog : Prog} {n : Nat} {Ω_l Ω_r : State} {
     obtain ⟨Ω₁_l, hreorg_l, hrel₁⟩ := hreorg.preserves_rel hrel
     obtain ⟨res_l, heval_l, hres_rel⟩ := ih hrel₁
     exact ⟨res_l, .reorg hreorg_l heval_l, hres_rel⟩
+  | postReorg _ hreorg ih =>
+    obtain ⟨res_l, heval_l, hres_rel⟩ := ih hrel; cases hres_rel with | done hrel₁ =>
+    obtain ⟨Ω₂_l, hreorg_l, hrel₂⟩ := hreorg.preserves_rel hrel₁
+    exact ⟨.done _ Ω₂_l, .postReorg heval_l hreorg_l, .done hrel₂⟩
   | skip n₀ _ =>
     exact ⟨.done .unit Ω_l, .skip n₀ Ω_l, .done hrel⟩
   | seqUnit _ _ ih₀ ih₁ =>
@@ -8201,6 +8205,7 @@ theorem StepEvalStmt.llbc_to_hlplPlus_rel
     (∀ r Ω'_r, res_r = .done r Ω'_r → Ω'_r.isLLBC) ∧
       ∃ res_l, StepEvalStmt .hlplPlus (compileToHLPLProg prog) n Ω (compileToHLPLStmt s) res_l ∧ StepResultRel res_l res_r :=
   StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
+    (fun hrel hreorg => hreorg.preserves_rel hrel)
     AssignWrite.preserves_rel DropVars.preserves_rel PopReturn.preserves_rel
     StepEvalStmt.preserves_rel hΩ heval
 
@@ -8217,6 +8222,7 @@ theorem stepEvalStmt_llbc_to_hlpl
         StepEvalStmt .hlpl (compileToHLPLProg prog) n Ω_l (compileToHLPLStmt s) res_l ∧
         StepResultRel res_l res_r :=
   stepEvalStmt_llbc_to_hlpl_of_stage2
+    (fun hrel hreorg => hreorg.preserves_rel hrel)
     AssignWrite.preserves_rel DropVars.preserves_rel PopReturn.preserves_rel
     StepEvalStmt.preserves_rel hHLPL hLLBC hrel heval
 
@@ -8233,6 +8239,7 @@ theorem forward_simulation_llbc_to_hlpl
     ∃ Ω'_l, Ω'_l.isHLPL ∧ Ω'_r.isLLBC ∧
       StepEvalStmt .hlpl (compileToHLPLProg prog) n Ω_l (compileToHLPLStmt s) (.done r Ω'_l) ∧ StateRel Ω'_l Ω'_r :=
   forward_simulation_llbc_to_hlpl_of_stage2
+    (fun hrel hreorg => hreorg.preserves_rel hrel)
     AssignWrite.preserves_rel DropVars.preserves_rel PopReturn.preserves_rel
     StepEvalStmt.preserves_rel hHLPL hLLBC hrel heval
 
@@ -8246,6 +8253,7 @@ theorem diverges_llbc_to_hlpl
     (hdiv : Diverges .llbc prog Ω_r s) :
     Diverges .hlpl (compileToHLPLProg prog) Ω_l (compileToHLPLStmt s) :=
   diverges_llbc_to_hlpl_of_stage2
+    (fun hrel hreorg => hreorg.preserves_rel hrel)
     AssignWrite.preserves_rel DropVars.preserves_rel PopReturn.preserves_rel
     StepEvalStmt.preserves_rel hHLPL hLLBC hrel hdiv
 

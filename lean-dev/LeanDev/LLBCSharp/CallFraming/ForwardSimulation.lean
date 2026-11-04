@@ -365,7 +365,7 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
           (r₀ = .unit → SimStepOutcome prog (k + 1) Ω₁_l s₁ S) ∧
           (r₀ ≠ .unit → (r₀, Ω₁_r) ∈ S))
       (fun _ _ _ _ => True)
-      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
       ?_ ?_ ?_
       ?_ ?_ ?_ ?_ ?_ ?_ ?_
       Ω_r s S heval Ω_l hΩ_l hΩ_wf hrel
@@ -555,6 +555,15 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
           · exact Or.inr (Or.inr ⟨.cont i, Ω₁_l, Ω₁_r, by nofun, .loopContinueOuter heval_b, hrel₁, hmem_s⟩)
           · exact False.elim (hr₀_np rfl)
           · exact Or.inr (Or.inr ⟨.ret, Ω₁_l, Ω₁_r, by decide, .loopReturn heval_b, hrel₁, hmem_s⟩)
+    · -- postReorg
+      intro Ω₀_r s S₀ S _ hreorg _ ih Ω_l hΩ_l hΩ_wf hrel₀
+      rcases ih Ω_l hΩ_l hΩ_wf hrel₀ with hdiv | hpanic | ⟨r, Ω₁_l, Ω₀_post, hr_np, heval_l, hrel₁, hmem₀⟩
+      · exact Or.inl hdiv
+      · exact Or.inr (Or.inl hpanic)
+      · obtain ⟨Ω₁_r, hmem, hreorg_r⟩ := hreorg r Ω₀_post hmem₀
+        have hΩ₁_wf : Ω₁_l.WF := heval_l.preserves_wf hΩ_wf
+        obtain ⟨Ω₂_l, hreorg_l, hrel₂⟩ := hhyp.reorg_preserves hΩ₁_wf hrel₁ hreorg_r
+        exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₁_r, hr_np, heval_l.postReorgStar hreorg_l, hrel₂, hmem⟩)
     · -- SymEvalCont.nil
       intro _ _ _ _ hmem
       nomatch hmem

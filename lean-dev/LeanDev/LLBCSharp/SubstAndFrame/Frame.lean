@@ -820,7 +820,7 @@ theorem SymEvalStmt.var_none_iff {prog : Prog} {Ω : State} {s : Stmt} {S : List
     (fun S_body s S _ =>
       ∀ {r : Outcome} {Ω' : State}, (r, Ω') ∈ S →
         ∃ r₀ Ω₀, (r₀, Ω₀) ∈ S_body ∧ (∀ x : Var, Ω' (.var x) = none ↔ Ω₀ (.var x) = none))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_
     Ω s S heval
@@ -907,6 +907,10 @@ theorem SymEvalStmt.var_none_iff {prog : Prog} {Ω : State} {s : Stmt} {S : List
     intro Ω₀ Ω_inv s S_body S_exit S hinit _ _ hexit _ ih_body ih_cont r Ω' hmem x
     obtain ⟨r₀, Ω₁, hmem_e, hdom₁⟩ := ih_cont hmem
     exact (hdom₁ x).trans ((ih_body (hexit r₀ Ω₁ hmem_e) x).trans (hinit.var_eq_none_iff x).symm)
+  · -- postReorg
+    intro Ω s S₀ S _ _ hback ih r Ω' hmem x
+    obtain ⟨Ω₀, hmem₀, hreorg⟩ := hback r Ω' hmem
+    exact (hreorg.var_none_iff x).trans (ih hmem₀ x)
   · -- SymEvalCont.nil
     intro s₁ r Ω' hmem; simp at hmem
   · -- SymEvalCont.consUnit
@@ -2245,7 +2249,7 @@ theorem SymEvalStmt.frame_applySubst_of_callFrame {sub : IdSubst} {prog : Prog} 
       (∀ {r : Outcome} {Ω' : State}, (r, Ω') ∈ S_body → ∀ ℓ, ¬ Ω_f.FreshLoan (sub.loan ℓ) → ExtBorrowInv ℓ Ω') →
       SymEvalLoopCont prog (S_body.map (fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub)))) s
         (S.map (fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub)))))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_
     Ω s S heval hdom hinv
@@ -2432,6 +2436,27 @@ theorem SymEvalStmt.frame_applySubst_of_callFrame {sub : IdSubst} {prog : Prog} 
       obtain ⟨⟨r', Ω_e⟩, hmem_e, hEq⟩ := List.mem_map.mp hmem
       cases hEq
       exact List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub))) (hexit r Ω_e hmem_e)
+  · -- postReorg
+    intro Ω s S₀ S heval₀ hreorg hback ih hdom₀ hinv₀
+    refine SymEvalStmt.postReorg (ih hdom₀ hinv₀) ?_ ?_
+    · intro r Ω₀' hmem₀
+      obtain ⟨⟨r', Ω₀⟩, hmem₀_orig, hEq⟩ := List.mem_map.mp hmem₀
+      cases hEq
+      obtain ⟨Ω₁, hmem₁, hrg⟩ := hreorg r Ω₀ hmem₀_orig
+      have hdom_b : ∀ x : Var, Ω₀ (.var x) = none ↔ Ω_l (.var x) = none :=
+        fun x => (heval₀.var_none_iff hmem₀_orig x).trans (hdom₀ x)
+      exact ⟨Ω_f.union (Ω₁.applySubst sub),
+        List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub))) hmem₁,
+        hrg.frame_applySubst_of_callFrame havoid hdom_b (fun ℓ hnot => ExtBorrowInv.of_symEvalStmt heval₀ (hinv₀ ℓ hnot) hmem₀_orig)⟩
+    · intro r Ω₁' hmem₁
+      obtain ⟨⟨r', Ω₁⟩, hmem₁_orig, hEq⟩ := List.mem_map.mp hmem₁
+      cases hEq
+      obtain ⟨Ω₀, hmem₀, hrg⟩ := hback r Ω₁ hmem₁_orig
+      have hdom_b : ∀ x : Var, Ω₀ (.var x) = none ↔ Ω_l (.var x) = none :=
+        fun x => (heval₀.var_none_iff hmem₀ x).trans (hdom₀ x)
+      exact ⟨Ω_f.union (Ω₀.applySubst sub),
+        List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω_f.union (Ω'.applySubst sub))) hmem₀,
+        hrg.frame_applySubst_of_callFrame havoid hdom_b (fun ℓ hnot => ExtBorrowInv.of_symEvalStmt heval₀ (hinv₀ ℓ hnot) hmem₀)⟩
   · -- SymEvalCont.nil
     intro s₁ _ _
     exact SymEvalCont.nil s₁
@@ -3067,6 +3092,9 @@ theorem StepEvalStmt.frame_applySubst_of_noVar {sub : IdSubst} {m : SymMode} {pr
   | @reorg _ Ω₀ _ _ _ hreorg _ ih =>
     exact StepEvalStmt.reorg
       (hreorg.frame_applySubst_of_avoids (havoid.of_noVar hnoVar Ω₀) (fun _ => Iff.rfl)) ih
+  | @postReorg _ _ Ω₁ _ _ _ _ hreorg ih =>
+    exact StepEvalStmt.postReorg ih
+      (hreorg.frame_applySubst_of_avoids (havoid.of_noVar hnoVar Ω₁) (fun _ => Iff.rfl))
   | skip n Ω =>
     exact StepEvalStmt.skip n (Ω_f.union (Ω.applySubst sub))
   | seqUnit _ _ ih₀ ih₁ =>

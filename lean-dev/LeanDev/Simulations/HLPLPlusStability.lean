@@ -393,6 +393,10 @@ private theorem StepEvalStmt.transfer_hlpl {m₁ m₂ : LangMode}
     obtain ⟨hΩ₁, hreorg'⟩ := hreorg.transfer_hlpl hm₂ hΩ
     obtain ⟨heval', hdone⟩ := ih hΩ₁
     exact ⟨.reorg hreorg' heval', hdone⟩
+  | postReorg _ hreorg ih =>
+    obtain ⟨heval', hdone⟩ := ih hΩ
+    obtain ⟨hΩ₂, hreorg'⟩ := hreorg.transfer_hlpl hm₂ (hdone _ _ rfl)
+    exact ⟨.postReorg heval' hreorg', by intro _ _ h; cases h; exact hΩ₂⟩
   | skip n Ω₀ => exact ⟨.skip n Ω₀, by intro _ _ h; cases h; exact hΩ⟩
   | seqUnit _ _ ih₀ ih₁ =>
     obtain ⟨heval₀', hdone₀⟩ := ih₀ hΩ

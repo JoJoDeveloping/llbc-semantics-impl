@@ -1663,6 +1663,9 @@ theorem stepEvalStmt_hlpl_to_pl
   induction heval generalizing Ω_pl with
   | zero _ _ => exact ⟨.div, .zero Ω_pl _, .div⟩
   | reorg hreorg _ ih => exact ih (reorg_preserves_pl_hlpl_rel hrel hreorg)
+  | postReorg _ hreorg ih =>
+    obtain ⟨_, hs_pl, hrel₀⟩ := ih hrel; cases hrel₀ with | done _ hrel₁ =>
+    exact ⟨_, hs_pl, .done _ (reorg_preserves_pl_hlpl_rel hrel₁ hreorg)⟩
   | skip k _ => exact ⟨.done .unit Ω_pl, .skip k Ω_pl, .done .unit hrel⟩
   | seqUnit _ _ ih₀ ih₁ =>
     obtain ⟨_, hs₀_pl, hrel₀⟩ := ih₀ hrel; cases hrel₀ with | done _ hrel₁ =>

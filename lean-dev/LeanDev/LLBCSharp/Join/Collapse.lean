@@ -273,12 +273,10 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
       JoinVal Ω_l Ω_r h (.right v₀ τ₀) (.right v₁ τ₀) (.right v₂ τ₀) As
 
   /-- `Join-Same-MutBorrow` (Figure 47):
-      `borrow^r, loan^{s,m}, ⊥ ∉ v₀, v₁` and `v₀ ⊔ v₁ ⇝ (v₂, As)` at `h.step .borrowMut` implies
+      `v₀ ⊔ v₁ ⇝ (v₂, As)` at `h.step .borrowMut` implies
       `(borrow^m ℓ v₀) ⊔ (borrow^m ℓ v₁) ⇝ (borrow^m ℓ v₂, As)`. -/
   | sameMutBorrow {Ω_l Ω_r : State} {h : Hole} (ℓ : Loan) {v₀ v₁ v₂ : Val}
       {As : List MarkedRegionAbs}
-      (hcan₀ : v₀.canTakeMutBor = Bool.true)
-      (hcan₁ : v₁.canTakeMutBor = Bool.true)
       (hinner : JoinVal Ω_l Ω_r (h.step .borrowMut) v₀ v₁ v₂ As) :
       JoinVal Ω_l Ω_r h (.borrowMut ℓ v₀) (.borrowMut ℓ v₁) (.borrowMut ℓ v₂) As
 
@@ -822,7 +820,7 @@ theorem JoinVal.preserves_rel {Ω_l Ω_r Ω'_l Ω'_r : State} {h : Hole}
     exact ih hnotAbs (by simp [State.lookup, hlook_l]) (by simp [State.lookup, hlook_r])
       (by simpa [State.update, hlook_l] using hupd_l) (by simpa [State.update, hlook_r] using hupd_r)
 
-  | sameMutBorrow h _ _ _ ih =>
+  | sameMutBorrow h _ ih =>
     exact ih hnotAbs (by simp [State.lookup, hlook_l]) (by simp [State.lookup, hlook_r])
       (by simpa [State.update, hlook_l] using hupd_l) (by simpa [State.update, hlook_r] using hupd_r)
 

@@ -1256,6 +1256,10 @@ theorem llbc_stepEvalStmt_nonneg_none {prog : LeanDev.LLBC.Prog} {n : Nat}
   | reorg hreorg _ ih =>
     intro r Ω' hres hr f hf x hnone
     exact ih hres hr hf (llbc_reorg_scoped_none hreorg hnone)
+  | postReorg _ hreorg ih =>
+    intro r Ω' hres hr f hf x hnone
+    cases hres
+    exact llbc_reorg_scoped_none hreorg (ih rfl hr hf hnone)
   | skip =>
     intro r Ω' hres _ f hf x hnone
     cases hres

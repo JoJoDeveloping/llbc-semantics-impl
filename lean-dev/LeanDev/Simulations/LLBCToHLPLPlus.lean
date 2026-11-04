@@ -494,6 +494,10 @@ theorem StepResultRel.trans {res₀ res₁ res₂ : StepResult}
     parameterized by Stage 2's `AssignWrite`, `DropVars`, `PopReturn`, and `StepEvalStmt`
     preservation under `StateRel`. -/
 theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
+    (hReorgRel : ∀ {Ω_l Ω_r Ω'_r},
+      StateRel Ω_l Ω_r →
+      Reorg .hlplPlus Ω_r Ω'_r →
+      ∃ Ω'_l, Reorg .hlplPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r)
     (hAssignRel : ∀ {v_l Ω₁_l v_r Ω₁_r p Ω₃_r},
       v_r.hasLoanOrLoc = Bool.false →
       ValStateRel v_l Ω₁_l v_r Ω₁_r →
@@ -522,6 +526,13 @@ theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
     obtain ⟨hΩ₁, hreorg'⟩ := hreorg.llbc_to_hlplPlus hΩ
     obtain ⟨hdone, res_l, hstep_l, hrel⟩ := ih hΩ₁
     exact ⟨hdone, res_l, .reorg hreorg' hstep_l, hrel⟩
+  | postReorg _ hreorg ih =>
+    obtain ⟨hdone, res_l, hstep_l, hrel⟩ := ih hΩ
+    cases hrel with
+    | done hrel₁ =>
+      obtain ⟨hΩ₂, hreorg'⟩ := hreorg.llbc_to_hlplPlus (hdone _ _ rfl)
+      obtain ⟨Ω₂_l, hreorg_l, hrel₂⟩ := hReorgRel hrel₁ hreorg'
+      exact ⟨by intro _ _ h; cases h; exact hΩ₂, .done _ Ω₂_l, .postReorg hstep_l hreorg_l, .done hrel₂⟩
   | skip m Ω₀ =>
     exact ⟨(by intro _ _ h; cases h; exact hΩ), .done .unit Ω₀, .skip m Ω₀, .done (StateRel.refl Ω₀)⟩
   | seqUnit _ _ ih₀ ih₁ =>
@@ -640,6 +651,10 @@ theorem StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2
 /-- Unified step-indexed forward simulation from `LLBC` to `HLPL` (`stepEvalStmt_llbc_to_hlpl_of_stage2`),
     covering both terminating (`.done`) and diverging (`.div`) executions of `compileToHLPLStmt s`. -/
 theorem stepEvalStmt_llbc_to_hlpl_of_stage2
+    (hReorgRel : ∀ {Ω_l Ω_r Ω'_r},
+      StateRel Ω_l Ω_r →
+      Reorg .hlplPlus Ω_r Ω'_r →
+      ∃ Ω'_l, Reorg .hlplPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r)
     (hAssignRel : ∀ {v_l Ω₁_l v_r Ω₁_r p Ω₃_r},
       v_r.hasLoanOrLoc = Bool.false →
       ValStateRel v_l Ω₁_l v_r Ω₁_r →
@@ -667,7 +682,7 @@ theorem stepEvalStmt_llbc_to_hlpl_of_stage2
         StepEvalStmt .hlpl (compileToHLPLProg prog) n Ω_l (compileToHLPLStmt s) res_l ∧
         StepResultRel res_l res_r := by
   obtain ⟨hdone_r, res_mid, heval_mid, hrel_mid⟩ :=
-    StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2 hAssignRel hDropRel hPopRel hStmtRel hLLBC heval
+    StepEvalStmt.llbc_to_hlplPlus_rel_of_stage2 hReorgRel hAssignRel hDropRel hPopRel hStmtRel hLLBC heval
   obtain ⟨res_l, heval_l_plus, hrel_l_mid⟩ := hStmtRel hrel heval_mid
   have hrel_final := hrel_l_mid.trans hrel_mid
   obtain ⟨heval_hlpl, hdone_l⟩ := heval_l_plus.hlplPlus_stable hHLPL
@@ -677,6 +692,10 @@ theorem stepEvalStmt_llbc_to_hlpl_of_stage2
     composing Stage 1 (`LLBC → HLPL+`), Stage 2 (`HLPL+` preserves `StateRel`),
     and Stage 3 (`HLPL+ → HLPL` stability). -/
 theorem forward_simulation_llbc_to_hlpl_of_stage2
+    (hReorgRel : ∀ {Ω_l Ω_r Ω'_r},
+      StateRel Ω_l Ω_r →
+      Reorg .hlplPlus Ω_r Ω'_r →
+      ∃ Ω'_l, Reorg .hlplPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r)
     (hAssignRel : ∀ {v_l Ω₁_l v_r Ω₁_r p Ω₃_r},
       v_r.hasLoanOrLoc = Bool.false →
       ValStateRel v_l Ω₁_l v_r Ω₁_r →
@@ -701,7 +720,7 @@ theorem forward_simulation_llbc_to_hlpl_of_stage2
     ∃ Ω'_l, Ω'_l.isHLPL ∧ Ω'_r.isLLBC ∧
       StepEvalStmt .hlpl (compileToHLPLProg prog) n Ω_l (compileToHLPLStmt s) (.done r Ω'_l) ∧ StateRel Ω'_l Ω'_r := by
   obtain ⟨hdone_r, res_l, hdone_l, heval_hlpl, hrel_final⟩ :=
-    stepEvalStmt_llbc_to_hlpl_of_stage2 hAssignRel hDropRel hPopRel hStmtRel hHLPL hLLBC hrel heval
+    stepEvalStmt_llbc_to_hlpl_of_stage2 hReorgRel hAssignRel hDropRel hPopRel hStmtRel hHLPL hLLBC hrel heval
   cases hrel_final with
   | @done _ Ω'_l _ hrel_l =>
     exact ⟨Ω'_l, hdone_l r Ω'_l rfl, hdone_r r Ω'_r rfl, heval_hlpl, hrel_l⟩
@@ -710,6 +729,10 @@ theorem forward_simulation_llbc_to_hlpl_of_stage2
     if `Ω_l ≤ Ω_r` (with `Ω_l` pure `HLPL` and `Ω_r` pure `LLBC`) and `s` diverges from `Ω_r` in `HLPL`,
     then `compileToHLPLStmt s` also diverges from `Ω_l` in `HLPL`. -/
 theorem diverges_llbc_to_hlpl_of_stage2
+    (hReorgRel : ∀ {Ω_l Ω_r Ω'_r},
+      StateRel Ω_l Ω_r →
+      Reorg .hlplPlus Ω_r Ω'_r →
+      ∃ Ω'_l, Reorg .hlplPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r)
     (hAssignRel : ∀ {v_l Ω₁_l v_r Ω₁_r p Ω₃_r},
       v_r.hasLoanOrLoc = Bool.false →
       ValStateRel v_l Ω₁_l v_r Ω₁_r →
@@ -734,7 +757,7 @@ theorem diverges_llbc_to_hlpl_of_stage2
     Diverges .hlpl (compileToHLPLProg prog) Ω_l (compileToHLPLStmt s) := by
   intro n
   obtain ⟨_, res_l, _, heval_hlpl, hrel_final⟩ :=
-    stepEvalStmt_llbc_to_hlpl_of_stage2 hAssignRel hDropRel hPopRel hStmtRel hHLPL hLLBC hrel (hdiv n)
+    stepEvalStmt_llbc_to_hlpl_of_stage2 hReorgRel hAssignRel hDropRel hPopRel hStmtRel hHLPL hLLBC hrel (hdiv n)
   cases hrel_final with
   | div => exact heval_hlpl
 

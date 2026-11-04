@@ -5,6 +5,19 @@ namespace LeanDev.LLBCSharp
 
 /-! ## Computable Symbolic Execution, Reorganization, and `BorrowChecks` Verification Helpers -/
 
+/-- Force evaluation of `n : Nat` to a kernel literal before passing it to `k` during `whnf`
+    reduction, preventing large `State` terms inside `State.nextLoan`, `State.nextSym`,
+    `State.nextUnnamed`, or `State.nextAbsId` from being captured as unevaluated thunks inside
+    constructor arguments. -/
+def withNat {α : Type} (n : Nat) (k : Nat → α) : α :=
+  match n with
+  | 0 => k 0
+  | m + 1 => k (m + 1)
+
+@[simp] theorem withNat_eq {α : Type} (n : Nat) (k : Nat → α) :
+    withNat n k = k n := by
+  cases n <;> rfl
+
 /-- Auxiliary helper for `copyVal?` threading a monotonically increasing fresh `SymId` counter. -/
 def copyValAux? (Ω : State) (σ' : SymId) : Val → Option (Val × SymId)
   | .lit l => some (.lit l, σ')
@@ -813,7 +826,9 @@ theorem reorg_of_reorgExpandPair? {Ω Ω' : State} {h : Hole}
 /-- High-level reorganization step descriptor (automatically locates holes by loan ID). -/
 inductive ReorgStep where
   | endMut (ℓ : Loan)
+  | endMutHole (h_loan h_bor : Hole)
   | endShrBor (ℓ : Loan)
+  | endShrBorHole (h_bor h_loan : Hole)
   | endShrLoan (ℓ : Loan)
   | activateReserved (ℓ : Loan)
   | endAbs (absId : AbsId)
@@ -826,10 +841,12 @@ def runReorgStep? (Ω : State) : ReorgStep → Option State
     match Ω.findMutLoanHole? ℓ, Ω.findMutBorrowHole? ℓ with
     | some h_loan, some h_bor => reorgEndMutHole? Ω h_loan h_bor
     | _, _ => none
+  | .endMutHole h_loan h_bor => reorgEndMutHole? Ω h_loan h_bor
   | .endShrBor ℓ =>
     match Ω.findShrResBorrowHole? ℓ, Ω.findSharedLoanHole? ℓ with
     | some h_bor, some h_loan => reorgEndShrBorHole? Ω h_bor h_loan
     | _, _ => none
+  | .endShrBorHole h_bor h_loan => reorgEndShrBorHole? Ω h_bor h_loan
   | .endShrLoan ℓ =>
     match Ω.findSharedLoanHole? ℓ with
     | some h_loan => reorgEndShrLoanHole? Ω h_loan
@@ -848,9 +865,13 @@ theorem reorg_of_runReorgStep? {Ω Ω' : State} {step : ReorgStep}
     simp only [runReorgStep?] at h
     split at h <;> try contradiction
     exact reorg_of_reorgEndMutHole? h
+  | endMutHole h_loan h_bor =>
+    exact reorg_of_reorgEndMutHole? h
   | endShrBor ℓ =>
     simp only [runReorgStep?] at h
     split at h <;> try contradiction
+    exact reorg_of_reorgEndShrBorHole? h
+  | endShrBorHole h_bor h_loan =>
     exact reorg_of_reorgEndShrBorHole? h
   | endShrLoan ℓ =>
     simp only [runReorgStep?] at h
@@ -1184,7 +1205,11 @@ inductive StateRelStep where
 /-- Execute a single `StateRelStep`. -/
 def runStateRelStep? (Ω : State) : StateRelStep → Option State
   | .eraseAnon u => eraseAnonStep? Ω u
-  | .eraseAllAnons => eraseAnons? Ω Ω.allUnnamed
+  | .eraseAllAnons =>
+    eraseAnons? Ω ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).filterMap fun (id, v) =>
+      match id with
+      | .unnamed u => if v.hasNoLoansOrBorrows then some u else none
+      | .var _ => none)
   | .clearVar x τ => clearVarStep? Ω x τ
   | .clearVars vars => clearVars? Ω vars
   | .toSym h σ τ =>
@@ -1212,7 +1237,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
   | .anonToAbs u regions =>
     match Ω (.unnamed u) with
     | some v =>
-      match toAbsAuto? Ω.nextAbsId regions v with
+      withNat Ω.nextAbsId fun nextId =>
+      match toAbsAuto? nextId regions v with
       | some (As, _) =>
         if As.all (fun A => !Ω.hasAbsId A.absId) then
           some ((Ω.erase (.unnamed u)).pushAbsList As)
@@ -1478,7 +1504,7 @@ theorem stateRel_of_runStateRelStep? {Ω Ω' : State} {step : StateRelStep}
     exact .moveValue hlook hnoLoan hnotBor hnotAbs hupd
       (Option.isNone_iff_eq_none.mp hfresh) hsz
   | anonToAbs u regions =>
-    simp only [runStateRelStep?] at h
+    simp only [runStateRelStep?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i v hlook
     split at h <;> try contradiction
@@ -1834,20 +1860,46 @@ def emitStep (Ω : State) (acc : List StateRelStep) (step : StateRelStep) :
   | some Ω' => (Ω', acc ++ [step])
   | none => (Ω, acc)
 
-/-- Recursively emit `.toSym`, `.reborrowMutBorAbs`, or `.substLoan` steps to align `v` at `base` with `v_t`. -/
+/-- Recursively emit `.toSym`, `.reborrowMutBorAbs`, `.reborrowMutLoanAbs`, `.freshMutLoanAbs`,
+    or `.substLoan` steps to align `v` at `base` with `v_t`. -/
 def alignValAtHoleSteps (Ω_target : State) :
     Nat → State → List StateRelStep → Hole → Val → Val → State × List StateRelStep
   | 0, Ω, acc, _, _, _ => (Ω, acc)
   | _ + 1, Ω, acc, base, v, .sym σ_t τ =>
     if v == .sym σ_t τ then (Ω, acc)
     else if v.isPlainVal then
-      emitStep Ω acc (.toSym base σ_t τ)
+      if !Ω.hasSym σ_t then
+        emitStep Ω acc (.toSym base σ_t τ)
+      else
+        withNat (max Ω.nextSym Ω_target.nextSym) fun σ_fresh =>
+        emitStep Ω acc (.toSym base σ_fresh τ)
     else (Ω, acc)
+  | _ + 1, Ω, acc, base, v, .loanMut ℓ_t τ_t =>
+    match v with
+    | .loanMut ℓ _ =>
+      if ℓ == ℓ_t then (Ω, acc)
+      else if !Ω.hasLoan ℓ_t && Ω.validSubstLoanBool ℓ &&
+              (Ω.abs.any (fun B => B.vals.contains (.borrowMut ℓ (.ignored τ_t))) ==
+               Ω_target.abs.any (fun B => B.vals.contains (.borrowMut ℓ_t (.ignored τ_t)))) then
+        emitStep Ω acc (.substLoan ℓ_t ℓ)
+      else
+        withNat Ω.nextAbsId fun nextId =>
+        emitStep Ω acc (.reborrowMutLoanAbs base ℓ_t nextId [])
+    | _ =>
+      if v.hasNoLoansOrBorrows && v.hasNoBorrowsOrBot then
+        withNat Ω.nextAbsId fun nextId =>
+        emitStep Ω acc (.freshMutLoanAbs base ℓ_t nextId [])
+      else (Ω, acc)
   | fuel + 1, Ω, acc, base, .borrowMut ℓ v, .borrowMut ℓ_t v_t =>
     let (Ω₁, acc₁) := alignValAtHoleSteps Ω_target fuel Ω acc (.step base .borrowMut) v v_t
     if ℓ == ℓ_t then (Ω₁, acc₁)
+    else if !Ω_target.hasLoan ℓ && !Ω₁.hasLoan ℓ_t && Ω₁.validSubstLoanBool ℓ &&
+            (Ω₁.abs.any (fun B => B.vals.contains (.loanMut ℓ v_t.ty)) ==
+             Ω_target.abs.any (fun B => B.vals.contains (.loanMut ℓ_t v_t.ty))) then
+      emitStep Ω₁ acc₁ (.substLoan ℓ_t ℓ)
     else
-      emitStep Ω₁ acc₁ (.reborrowMutBorAbs base ℓ_t Ω₁.nextAbsId [])
+      withNat Ω₁.nextAbsId fun nextId =>
+      emitStep Ω₁ acc₁ (.reborrowMutBorAbs base ℓ_t nextId [])
   | fuel + 1, Ω, acc, _, .borrowShr ℓ_sub, .borrowShr ℓ_t =>
     let (Ω₁, acc₁) :=
       match Ω.findSharedLoanHole? ℓ_sub, Ω_target.findSharedLoanHole? ℓ_t with
@@ -1866,8 +1918,10 @@ def alignValAtHoleSteps (Ω_target : State) :
     alignValAtHoleSteps Ω_target fuel Ω acc (.step base .left) v w
   | fuel + 1, Ω, acc, base, .right v _, .right w _ =>
     alignValAtHoleSteps Ω_target fuel Ω acc (.step base .right) v w
-  | fuel + 1, Ω, acc, base, .loanShr _ v, .loanShr _ w =>
-    alignValAtHoleSteps Ω_target fuel Ω acc (.step base .loanShr) v w
+  | fuel + 1, Ω, acc, base, .loanShr ℓ v, .loanShr ℓ_t w =>
+    let (Ω₁, acc₁) := alignValAtHoleSteps Ω_target fuel Ω acc (.step base .loanShr) v w
+    if ℓ == ℓ_t then (Ω₁, acc₁)
+    else emitStep Ω₁ acc₁ (.substLoan ℓ_t ℓ)
   | _, Ω, acc, _, _, _ => (Ω, acc)
 
 /-- Try running `step` on `Ω`, returning `some (step, Ω')` if it succeeds. -/
@@ -1888,7 +1942,7 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :
           tryStep? Ω (.absDeconstructSum A.absId idx)
         else none
       | some (.loanShr ℓ _) =>
-        if !Ω.hasBorrowShrRes ℓ && !Ω_target.hasLoanShr ℓ then
+        if !Ω.hasBorrowShrRes ℓ && (!Ω_target.hasLoanShr ℓ || Ω_target.hasBorrowShrRes ℓ) then
           tryStep? Ω (.absEndSharedLoan (.abs A.absId idx))
         else none
       | some v =>
@@ -1902,12 +1956,33 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :
     if h.insideAbs then
       match Ω.lookup h with
       | some (.loanShr ℓ _) =>
-        if !Ω.hasBorrowShrRes ℓ && !Ω_target.hasLoanShr ℓ then
+        if !Ω.hasBorrowShrRes ℓ && (!Ω_target.hasLoanShr ℓ || Ω_target.hasBorrowShrRes ℓ) then
           tryStep? Ω (.absEndSharedLoan h)
         else none
       | _ => none
     else none
   nestedEndShrLoanStep?.orElse fun _ =>
+  let dedupShrBorStep? := Ω.abs.findSome? fun A =>
+    A.vals.findSome? fun v =>
+      match v with
+      | .borrowShr ℓ =>
+        let cnt := A.vals.count (.borrowShr ℓ)
+        let targetCnt := match Ω_target.abs.find? (fun B => B.regions == A.regions) with
+          | some B => B.vals.count (.borrowShr ℓ)
+          | none => 1
+        if cnt > 1 && cnt > targetCnt then
+          match Ω.findSharedLoanHole? ℓ with
+          | some h_loan =>
+            match (List.range A.vals.length).findSome? (fun idx =>
+              tryStep? Ω (.absEndDupSharedBorrow A.absId idx h_loan)) with
+            | some res => some res
+            | none =>
+              let rest := (A.vals.erase (.borrowShr ℓ)).erase (.borrowShr ℓ)
+              tryStep? Ω (.absPerm A.absId (.borrowShr ℓ :: .borrowShr ℓ :: rest))
+          | none => none
+        else none
+      | _ => none
+  dedupShrBorStep?.orElse fun _ =>
   let cancelStep? := Ω.abs.findSome? fun A₀ =>
     Ω.abs.findSome? fun A₁ =>
       if A₀.absId == A₁.absId then none
@@ -1918,13 +1993,15 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :
             if A₁.vals.contains (.borrowMut ℓ (.ignored τ)) then
               let newId := if A₀.regions.isEmpty && !A₁.regions.isEmpty then A₁.absId else A₀.absId
               (tryStep? Ω (.mergeMutCancel A₀.absId A₁.absId newId ℓ τ)).orElse fun _ =>
-                tryStep? Ω (.mergeMutCancel A₀.absId A₁.absId Ω.nextAbsId ℓ τ)
+                withNat Ω.nextAbsId fun nextId =>
+                tryStep? Ω (.mergeMutCancel A₀.absId A₁.absId nextId ℓ τ)
             else none
           | .loanShr ℓ _ =>
             if A₁.vals.contains (.borrowShr ℓ) then
               let newId := if A₀.regions.isEmpty && !A₁.regions.isEmpty then A₁.absId else A₀.absId
               (tryStep? Ω (.mergeShrCancel A₀.absId A₁.absId newId ℓ)).orElse fun _ =>
-                tryStep? Ω (.mergeShrCancel A₀.absId A₁.absId Ω.nextAbsId ℓ)
+                withNat Ω.nextAbsId fun nextId =>
+                tryStep? Ω (.mergeShrCancel A₀.absId A₁.absId nextId ℓ)
             else none
           | _ => none
   cancelStep?.orElse fun _ =>
@@ -1941,13 +2018,27 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :
           (!A₀.regions.isEmpty && A₀.regions == B.regions && A₁.regions.isEmpty &&
            A₁.vals.all (fun v => B.vals.contains v)) ||
           (!A₀.regions.isEmpty && A₀.regions == B.regions && A₁.regions == B.regions) ||
-          (A₀.regions.isEmpty && A₁.regions.isEmpty && B.regions.isEmpty && A₀.absId == B.absId)
+          (A₀.regions.isEmpty && A₁.regions.isEmpty && B.regions.isEmpty &&
+           (A₀.absId == B.absId ||
+            (A₀.vals.all (fun v => B.vals.contains v) && A₁.vals.all (fun v => B.vals.contains v))))
         match sameTarget with
         | some B =>
           (tryStep? Ω (.mergeUnion A₀.absId A₁.absId B.absId)).orElse fun _ =>
-            tryStep? Ω (.mergeUnion A₀.absId A₁.absId Ω.nextAbsId)
+            (tryStep? Ω (.mergeUnion A₀.absId A₁.absId A₀.absId)).orElse fun _ =>
+              withNat Ω.nextAbsId fun nextId =>
+              tryStep? Ω (.mergeUnion A₀.absId A₁.absId nextId)
         | none => none
   unionSameRegionStep?.orElse fun _ =>
+  let renameIdStep? := Ω.abs.findSome? fun A =>
+    if (Ω_target.findAbs? A.absId).isSome then none
+    else
+      match Ω_target.abs.find? (fun B =>
+        !(Ω.findAbs? B.absId).isSome && A.regions == B.regions &&
+        A.vals.length == B.vals.length && (A.vals.diff B.vals).isEmpty && (B.vals.diff A.vals).isEmpty) with
+      | some B =>
+        tryStep? Ω (.pushEmptyAbs B.absId B.regions)
+      | none => none
+  renameIdStep?.orElse fun _ =>
   let permStep? := Ω.abs.findSome? fun A =>
     match Ω_target.findAbs? A.absId with
     | some B =>
@@ -2024,7 +2115,7 @@ def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 12) : List State
         emitStep Ω acc (.anonToAbs u [])) (Ω₀, [])
     let (Ω₂, acc₂) :=
       borrowBotVars.foldl (fun (Ω, acc) (x, τ) =>
-        let u := Ω.nextUnnamed
+        withNat Ω.nextUnnamed fun u =>
         let (Ω', acc') := emitStep Ω acc (.moveVarToAnon x τ u)
         emitStep Ω' acc' (.anonToAbs u [])) (Ω₁, acc₁)
     -- Stage 2: batch-erase remaining plain anons and batch-clear plain `.bot`-target variables
@@ -2036,12 +2127,13 @@ def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 12) : List State
       else emitStep Ω₂' acc₂' (.clearVars plainBotVars)
     -- Stage 3: first abstraction simplification & cancellation pass (frees loop/param loans)
     let (Ω₃, acc₃) := simplifyAbsSteps Ω_target fuel Ω₂'' acc₂''
-    -- Stage 4: align live (non-.bot) variables in `Ω_target` (e.g. `ret` or loop variables)
-    let (Ω₄, acc₄) :=
+    -- Stage 4: align live (non-.bot) variables in `Ω_target` (two passes to resolve symbol cycles)
+    let alignLive (s : State × List StateRelStep) : State × List StateRelStep :=
       liveTargetVars.foldl (fun (Ω, acc) (x, v_t) =>
         match Ω (.var x) with
         | some v => alignValAtHoleSteps Ω_target 6 Ω acc (.id (.var x)) v v_t
-        | none => (Ω, acc)) (Ω₃, acc₃)
+        | none => (Ω, acc)) s
+    let (Ω₄, acc₄) := alignLive (alignLive (Ω₃, acc₃))
     -- Stage 5: second abstraction simplification, cancellation & permutation pass
     let (Ω₅, acc₅) := simplifyAbsSteps Ω_target fuel Ω₄ acc₄
     if Ω₅.abs == Ω_target.abs then acc₅ else
@@ -2060,7 +2152,7 @@ def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 12) : List State
     let (Ω₇, acc₇) :=
       if Ω₆.abs.map RegionAbs.absId != Ω_target.abs.map RegionAbs.absId then
         Ω_target.abs.foldl (fun (Ω, acc) B =>
-          let tmpId := Ω.nextAbsId
+          withNat Ω.nextAbsId fun tmpId =>
           let (Ω', acc') := emitStep Ω acc (.pushEmptyAbs tmpId [])
           emitStep Ω' acc' (.mergeUnion B.absId tmpId B.absId)) (Ω₆, acc₆)
       else (Ω₆, acc₆)

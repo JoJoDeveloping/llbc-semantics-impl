@@ -18,74 +18,129 @@ namespace LeanDev.LLBCSharp
 /-! ## Disambiguated Variable Naming Prefixes -/
 
 /-- HLLC variable name for an LLBC# program variable `x`. -/
-def progVar (x : Var) : Var := s!"v_{x}"
+def progVar (x : Var) : Var := "v_" ++ x
 
 /-- HLLC variable name for an LLBC# unnamed return slot `_i`. -/
-def anonVar (u : Unnamed) : Var := s!"_unnamed_{u}"
+def anonVar (u : Unnamed) : Var := "_unnamed_" ++ String.ofList (List.replicate u '_')
 
 /-- HLLC variable name for a symbolic value `σ`. -/
-def symVar (σ : SymId) : Var := s!"_sym_{σ}"
+def symVar (σ : SymId) : Var := "_sym_" ++ String.ofList (List.replicate σ '_')
 
 /-- HLLC variable name for the backward function closure of region abstraction `a`. -/
-def backVar (a : AbsId) : Var := s!"_back_{a}"
+def backVar (a : AbsId) : Var := "_back_" ++ String.ofList (List.replicate a '_')
 
 /-- HLLC variable name for a locally-scoped temporary variable at index `idx`. -/
-def tmpVar (idx : Nat) : Var := s!"_tmp_{idx}"
+def tmpVar (idx : Nat) : Var := "_tmp_" ++ String.ofList (List.replicate idx '_')
 
 /-- Map an LLBC# `Ident` to its disambiguated HLLC variable name. -/
 def identToHLLC : Ident → Var
   | .var x => progVar x
   | .unnamed u => anonVar u
 
+theorem progVar_inj {x y : Var} : progVar x = progVar y ↔ x = y := by
+  constructor
+  · intro h
+    have h0 := congrArg (fun s => s.toList.drop 2) h
+    simp [progVar] at h0
+    exact String.ext_iff.mpr h0
+  · intro h; subst h; rfl
+
+theorem anonVar_inj {u₁ u₂ : Unnamed} : anonVar u₁ = anonVar u₂ ↔ u₁ = u₂ := by
+  constructor
+  · intro h
+    have h0 := congrArg (fun s => s.toList.length) h
+    simp [anonVar] at h0
+    omega
+  · intro h; subst h; rfl
+
+theorem symVar_inj {σ₁ σ₂ : SymId} : symVar σ₁ = symVar σ₂ ↔ σ₁ = σ₂ := by
+  constructor
+  · intro h
+    have h0 := congrArg (fun s => s.toList.length) h
+    simp [symVar] at h0
+    omega
+  · intro h; subst h; rfl
+
+theorem backVar_inj {a₁ a₂ : AbsId} : backVar a₁ = backVar a₂ ↔ a₁ = a₂ := by
+  constructor
+  · intro h
+    have h0 := congrArg (fun s => s.toList.length) h
+    simp [backVar] at h0
+    omega
+  · intro h; subst h; rfl
+
+theorem tmpVar_inj {i₁ i₂ : Nat} : tmpVar i₁ = tmpVar i₂ ↔ i₁ = i₂ := by
+  constructor
+  · intro h
+    have h0 := congrArg (fun s => s.toList.length) h
+    simp [tmpVar] at h0
+    omega
+  · intro h; subst h; rfl
+
 theorem progVar_ne_anonVar (x : Var) (u : Unnamed) : progVar x ≠ anonVar u := by
   intro h
   have h0 := congrArg (fun s => s.toList.head?) h
-  simp [progVar, anonVar, toString] at h0
+  simp [progVar, anonVar] at h0
 
 theorem progVar_ne_symVar (x : Var) (σ : SymId) : progVar x ≠ symVar σ := by
   intro h
   have h0 := congrArg (fun s => s.toList.head?) h
-  simp [progVar, symVar, toString] at h0
+  simp [progVar, symVar] at h0
 
 theorem progVar_ne_backVar (x : Var) (a : AbsId) : progVar x ≠ backVar a := by
   intro h
   have h0 := congrArg (fun s => s.toList.head?) h
-  simp [progVar, backVar, toString] at h0
+  simp [progVar, backVar] at h0
 
 theorem progVar_ne_tmpVar (x : Var) (idx : Nat) : progVar x ≠ tmpVar idx := by
   intro h
   have h0 := congrArg (fun s => s.toList.head?) h
-  simp [progVar, tmpVar, toString] at h0
+  simp [progVar, tmpVar] at h0
 
 theorem anonVar_ne_symVar (u : Unnamed) (σ : SymId) : anonVar u ≠ symVar σ := by
   intro h
   have h0 := congrArg (fun s => s.toList.drop 1 |>.head?) h
-  simp [anonVar, symVar, toString] at h0
+  simp [anonVar, symVar] at h0
 
 theorem anonVar_ne_backVar (u : Unnamed) (a : AbsId) : anonVar u ≠ backVar a := by
   intro h
   have h0 := congrArg (fun s => s.toList.drop 1 |>.head?) h
-  simp [anonVar, backVar, toString] at h0
+  simp [anonVar, backVar] at h0
 
 theorem anonVar_ne_tmpVar (u : Unnamed) (idx : Nat) : anonVar u ≠ tmpVar idx := by
   intro h
   have h0 := congrArg (fun s => s.toList.drop 1 |>.head?) h
-  simp [anonVar, tmpVar, toString] at h0
+  simp [anonVar, tmpVar] at h0
 
 theorem symVar_ne_backVar (σ : SymId) (a : AbsId) : symVar σ ≠ backVar a := by
   intro h
   have h0 := congrArg (fun s => s.toList.drop 1 |>.head?) h
-  simp [symVar, backVar, toString] at h0
+  simp [symVar, backVar] at h0
 
 theorem symVar_ne_tmpVar (σ : SymId) (idx : Nat) : symVar σ ≠ tmpVar idx := by
   intro h
   have h0 := congrArg (fun s => s.toList.drop 1 |>.head?) h
-  simp [symVar, tmpVar, toString] at h0
+  simp [symVar, tmpVar] at h0
 
 theorem backVar_ne_tmpVar (a : AbsId) (idx : Nat) : backVar a ≠ tmpVar idx := by
   intro h
   have h0 := congrArg (fun s => s.toList.drop 1 |>.head?) h
-  simp [backVar, tmpVar, toString] at h0
+  simp [backVar, tmpVar] at h0
+
+theorem identToHLLC_inj {id₁ id₂ : Ident} : identToHLLC id₁ = identToHLLC id₂ ↔ id₁ = id₂ := by
+  cases id₁ with
+  | var x =>
+    cases id₂ with
+    | var y => simp [identToHLLC, progVar_inj]
+    | unnamed u =>
+      simp only [identToHLLC]
+      exact ⟨fun h => False.elim (progVar_ne_anonVar x u h), fun h => by cases h⟩
+  | unnamed u =>
+    cases id₂ with
+    | var y =>
+      simp only [identToHLLC]
+      exact ⟨fun h => False.elim (progVar_ne_anonVar y u h.symm), fun h => by cases h⟩
+    | unnamed v => simp [identToHLLC, anonVar_inj]
 
 theorem identToHLLC_ne_symVar (id : Ident) (σ : SymId) : identToHLLC id ≠ symVar σ := by
   cases id with
@@ -269,7 +324,219 @@ theorem noTmpVars_set {ρ : HLLCEnv} (h : ρ.NoTmpVars) {x : Var} (hx : ∀ idx,
   have hne : tmpVar idx ≠ x := Ne.symm (hx idx)
   simp [hne, h idx]
 
+/-- Ensure symbolic value `σ` is bound in `ρ` (defaulting to `.lit .unit` if unbound). -/
+def ensureSym (ρ : HLLCEnv) (σ : SymId) : HLLCEnv :=
+  match ρ.lookup? (symVar σ) with
+  | some _ => ρ
+  | none => ρ.set (symVar σ) (.lit .unit)
+
+/-- Ensure every symbolic value in `σs` is bound in `ρ`. -/
+def ensureSyms (ρ : HLLCEnv) (σs : List SymId) : HLLCEnv :=
+  σs.foldl ensureSym ρ
+
+/-- Ensure region abstraction `a` has a `.lam` closure bound at `backVar a` in `ρ`. -/
+def ensureAbs (ρ : HLLCEnv) (a : AbsId) : HLLCEnv :=
+  match ρ.lookup? (backVar a) with
+  | some (.lam _ _) => ρ
+  | _ => ρ.set (backVar a) (.lam (tmpVar 0) (.val (.lit .unit)))
+
+/-- Ensure every region abstraction in `As` has a `.lam` closure bound in `ρ`. -/
+def ensureAbsList (ρ : HLLCEnv) (As : List RegionAbs) : HLLCEnv :=
+  As.foldl (fun acc A => acc.ensureAbs A.absId) ρ
+
+theorem lookup?_ensureSym_self (ρ : HLLCEnv) (σ : SymId) :
+    ∃ v, (ρ.ensureSym σ).lookup? (symVar σ) = some v := by
+  unfold ensureSym
+  cases h : ρ.lookup? (symVar σ) with
+  | some v => exact ⟨v, h⟩
+  | none => exact ⟨.lit .unit, by simp⟩
+
+theorem lookup?_ensureSym_of_some {ρ : HLLCEnv} {x : Var} {v : HLLC.Val}
+    (h : ρ.lookup? x = some v) (σ : SymId) :
+    (ρ.ensureSym σ).lookup? x = some v := by
+  unfold ensureSym
+  cases hs : ρ.lookup? (symVar σ) with
+  | some _ => exact h
+  | none =>
+    have hne : x ≠ symVar σ := fun heq => by subst heq; rw [h] at hs; cases hs
+    simp [hne, h]
+
+theorem lookup?_ensureSyms_of_some {ρ : HLLCEnv} {x : Var} {v : HLLC.Val}
+    (h : ρ.lookup? x = some v) (σs : List SymId) :
+    (ρ.ensureSyms σs).lookup? x = some v := by
+  induction σs generalizing ρ with
+  | nil => exact h
+  | cons σ rest ih =>
+    exact ih (lookup?_ensureSym_of_some h σ)
+
+theorem lookup?_ensureSyms_of_mem (ρ : HLLCEnv) {σ : SymId} {σs : List SymId}
+    (h : σ ∈ σs) :
+    ∃ v, (ρ.ensureSyms σs).lookup? (symVar σ) = some v := by
+  induction σs generalizing ρ with
+  | nil => cases h
+  | cons σ₀ rest ih =>
+    rcases List.mem_cons.mp h with rfl | hmem
+    · obtain ⟨v, hv⟩ := lookup?_ensureSym_self ρ σ
+      exact ⟨v, lookup?_ensureSyms_of_some hv rest⟩
+    · exact ih (ρ.ensureSym σ₀) hmem
+
+theorem noTmpVars_ensureSym {ρ : HLLCEnv} (h : ρ.NoTmpVars) (σ : SymId) :
+    (ρ.ensureSym σ).NoTmpVars := by
+  unfold ensureSym
+  cases ρ.lookup? (symVar σ) with
+  | some _ => exact h
+  | none => exact noTmpVars_set h (symVar_ne_tmpVar σ) (.lit .unit)
+
+theorem noTmpVars_ensureSyms {ρ : HLLCEnv} (h : ρ.NoTmpVars) (σs : List SymId) :
+    (ρ.ensureSyms σs).NoTmpVars := by
+  induction σs generalizing ρ with
+  | nil => exact h
+  | cons σ rest ih => exact ih (noTmpVars_ensureSym h σ)
+
+theorem lookup?_ensureAbs_self (ρ : HLLCEnv) (a : AbsId) :
+    ∃ x body, (ρ.ensureAbs a).lookup? (backVar a) = some (.lam x body) := by
+  unfold ensureAbs
+  cases h : ρ.lookup? (backVar a) with
+  | none => exact ⟨tmpVar 0, .val (.lit .unit), by simp⟩
+  | some v =>
+    cases v with
+    | lam x body => exact ⟨x, body, h⟩
+    | lit _ | pair _ _ | inl _ | inr _ =>
+      exact ⟨tmpVar 0, .val (.lit .unit), by simp⟩
+
+theorem lookup?_ensureAbs_lam_of_lam {ρ : HLLCEnv} {b : AbsId} {x : Var} {body : HLLC.Expr}
+    (h : ρ.lookup? (backVar b) = some (.lam x body)) (a : AbsId) :
+    ∃ x' body', (ρ.ensureAbs a).lookup? (backVar b) = some (.lam x' body') := by
+  by_cases hab : b = a
+  · subst hab; exact lookup?_ensureAbs_self ρ b
+  · unfold ensureAbs
+    have hne : backVar b ≠ backVar a := fun heq => hab (backVar_inj.mp heq)
+    cases h_look : ρ.lookup? (backVar a) with
+    | none => exact ⟨x, body, by simp [hne, h]⟩
+    | some v =>
+      cases v <;> exact ⟨x, body, by simp [hne, h]⟩
+
+theorem lookup?_ensureAbsList_lam_of_lam {ρ : HLLCEnv} {b : AbsId} {x : Var} {body : HLLC.Expr}
+    (h : ρ.lookup? (backVar b) = some (.lam x body)) (As : List RegionAbs) :
+    ∃ x' body', (ρ.ensureAbsList As).lookup? (backVar b) = some (.lam x' body') := by
+  induction As generalizing ρ x body with
+  | nil => exact ⟨x, body, h⟩
+  | cons A rest ih =>
+    obtain ⟨x', body', h'⟩ := lookup?_ensureAbs_lam_of_lam h A.absId
+    exact ih h'
+
+theorem lookup?_ensureAbsList_of_mem (ρ : HLLCEnv) {A : RegionAbs} {As : List RegionAbs}
+    (h : A ∈ As) :
+    ∃ x body, (ρ.ensureAbsList As).lookup? (backVar A.absId) = some (.lam x body) := by
+  induction As generalizing ρ with
+  | nil => cases h
+  | cons A₀ rest ih =>
+    rcases List.mem_cons.mp h with rfl | hmem
+    · obtain ⟨x, body, h₀⟩ := lookup?_ensureAbs_self ρ A.absId
+      exact lookup?_ensureAbsList_lam_of_lam h₀ rest
+    · exact ih (ρ.ensureAbs A₀.absId) hmem
+
+theorem lookup?_ensureAbs_symVar (ρ : HLLCEnv) (a : AbsId) (σ : SymId) :
+    (ρ.ensureAbs a).lookup? (symVar σ) = ρ.lookup? (symVar σ) := by
+  unfold ensureAbs
+  have hne : symVar σ ≠ backVar a := symVar_ne_backVar σ a
+  cases h : ρ.lookup? (backVar a) with
+  | none => simp [hne]
+  | some v => cases v <;> simp [hne]
+
+theorem lookup?_ensureAbsList_symVar (ρ : HLLCEnv) (As : List RegionAbs) (σ : SymId) :
+    (ρ.ensureAbsList As).lookup? (symVar σ) = ρ.lookup? (symVar σ) := by
+  induction As generalizing ρ with
+  | nil => rfl
+  | cons A rest ih =>
+    change ((ρ.ensureAbs A.absId).ensureAbsList rest).lookup? (symVar σ) = _
+    rw [ih, lookup?_ensureAbs_symVar]
+
+theorem noTmpVars_ensureAbs {ρ : HLLCEnv} (h : ρ.NoTmpVars) (a : AbsId) :
+    (ρ.ensureAbs a).NoTmpVars := by
+  unfold ensureAbs
+  cases h_look : ρ.lookup? (backVar a) with
+  | none => exact noTmpVars_set h (backVar_ne_tmpVar a) (.lam (tmpVar 0) (.val (.lit .unit)))
+  | some v =>
+    cases v with
+    | lam _ _ => exact h
+    | _ => exact noTmpVars_set h (backVar_ne_tmpVar a) (.lam (tmpVar 0) (.val (.lit .unit)))
+
+theorem noTmpVars_ensureAbsList {ρ : HLLCEnv} (h : ρ.NoTmpVars) (As : List RegionAbs) :
+    (ρ.ensureAbsList As).NoTmpVars := by
+  induction As generalizing ρ with
+  | nil => exact h
+  | cons A rest ih => exact ih (noTmpVars_ensureAbs h A.absId)
+
 end HLLCEnv
+
+/-! ## Enumeration of Symbolic Values in Values and States (`allSyms`) -/
+
+theorem Val.containsSym_iff_mem_allSyms {v : Val} {σ : SymId} :
+    v.containsSym σ = Bool.true ↔ σ ∈ v.allSyms := by
+  induction v with
+  | sym σ' _ =>
+    simp only [Val.containsSym, Val.allSyms, List.mem_singleton, beq_iff_eq]
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp [Val.containsSym, Val.allSyms, ih₀, ih₁]
+  | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih =>
+    simpa [Val.containsSym, Val.allSyms] using ih
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+    simp [Val.containsSym, Val.allSyms]
+
+/-- All symbolic value IDs occurring inside a `RegionAbs`. -/
+def RegionAbs.allSyms (A : RegionAbs) : List SymId :=
+  A.vals.flatMap Val.allSyms
+
+theorem RegionAbs.containsSym_iff_mem_allSyms {A : RegionAbs} {σ : SymId} :
+    A.containsSym σ = Bool.true ↔ σ ∈ A.allSyms := by
+  simp [RegionAbs.containsSym, RegionAbs.allSyms, Val.containsSym_iff_mem_allSyms]
+
+/-- All symbolic value IDs occurring anywhere in `Ω` (in `Ω.env` or `Ω.abs`). -/
+def State.allSyms (Ω : State) : List SymId :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).flatMap (fun p => p.2.allSyms) ++
+  Ω.abs.flatMap RegionAbs.allSyms
+
+theorem State.containsSym_iff_mem_allSyms {Ω : State} {σ : SymId} :
+    Ω.containsSym σ ↔ σ ∈ Ω.allSyms := by
+  simp only [State.containsSym, State.allSyms, List.mem_append, List.mem_flatMap,
+    Val.containsSym_iff_mem_allSyms, RegionAbs.containsSym_iff_mem_allSyms]
+  constructor
+  · rintro (⟨id, v, hid, hmem⟩ | ⟨A, hA, hmem⟩)
+    · left
+      refine ⟨(id, v), ?_, hmem⟩
+      exact (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hid
+    · right
+      exact ⟨A, hA, hmem⟩
+  · rintro (⟨⟨id, v⟩, hpair, hmem⟩ | ⟨A, hA, hmem⟩)
+    · left
+      refine ⟨id, v, ?_, hmem⟩
+      exact (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mp hpair
+    · right
+      exact ⟨A, hA, hmem⟩
+
+/-- Synchronize `ρ` with `Ω` by ensuring all symbolic values and region abstractions in `Ω` are bound in `ρ`. -/
+def HLLCEnv.syncToState (ρ : HLLCEnv) (Ω : State) : HLLCEnv :=
+  (ρ.ensureSyms Ω.allSyms).ensureAbsList Ω.abs
+
+theorem HLLCEnv.noTmpVars_syncToState {ρ : HLLCEnv} (h : ρ.NoTmpVars) (Ω : State) :
+    (ρ.syncToState Ω).NoTmpVars :=
+  HLLCEnv.noTmpVars_ensureAbsList (HLLCEnv.noTmpVars_ensureSyms h Ω.allSyms) Ω.abs
+
+theorem HLLCEnv.sym_bound_syncToState (ρ : HLLCEnv) (Ω : State) {σ : SymId}
+    (hnot : ¬Ω.FreshSym σ) :
+    ∃ v, (ρ.syncToState Ω).lookup? (symVar σ) = some v := by
+  have hcon : Ω.containsSym σ := Classical.not_not.mp hnot
+  have hmem : σ ∈ Ω.allSyms := State.containsSym_iff_mem_allSyms.mp hcon
+  unfold syncToState
+  rw [lookup?_ensureAbsList_symVar]
+  exact lookup?_ensureSyms_of_mem ρ hmem
+
+theorem HLLCEnv.abs_bound_syncToState (ρ : HLLCEnv) (Ω : State) {A : RegionAbs}
+    (hA : A ∈ Ω.abs) :
+    ∃ x body, (ρ.syncToState Ω).lookup? (backVar A.absId) = some (.lam x body) := by
+  unfold syncToState
+  exact lookup?_ensureAbsList_of_mem (ρ.ensureSyms Ω.allSyms) hA
 
 /-! ## Value Interpretation (`evalVal`) -/
 
@@ -410,14 +677,55 @@ def updateWithHLLC (S : EnvState) (h : Hole) (w : Val) : Option EnvState := do
     | none => S.ρ
   some { Ω := Ω', ρ := ρ' }
 
+/-- Transition `S` to target LLBC# state `Ω'` while synchronizing `ρ_mid` with `Ω'`. -/
+def stepTo (S : EnvState) (Ω' : State) (ρ_mid : HLLCEnv := S.ρ) : EnvState :=
+  { Ω := Ω', ρ := ρ_mid.syncToState Ω' }
+
+@[simp]
+theorem Ω_stepTo (S : EnvState) (Ω' : State) (ρ_mid : HLLCEnv) :
+    (S.stepTo Ω' ρ_mid).Ω = Ω' := rfl
+
 /-- Bundled well-formedness invariant connecting `S.Ω` and `S.ρ`. -/
-structure WF (S : EnvState) : Prop where
+structure RhoWF (S : EnvState) : Prop where
   /-- Every symbolic value `σ` occurring in `S.Ω` is bound in `S.ρ`. -/
   sym_bound : ∀ σ, ¬S.Ω.FreshSym σ → ∃ v, S.ρ.lookup? (symVar σ) = some v
   /-- Every region abstraction `A ∈ S.Ω.abs` has a backward closure bound at `backVar A.absId`. -/
   abs_bound : ∀ A ∈ S.Ω.abs, ∃ x body, S.ρ.lookup? (backVar A.absId) = some (.lam x body)
   /-- `S.ρ` never binds any `tmpVar`. -/
   no_tmp : S.ρ.NoTmpVars
+
+theorem rhoWF_empty : empty.RhoWF where
+  sym_bound σ hnot := by
+    exfalso
+    apply hnot
+    rintro (⟨id, v, hid, _⟩ | ⟨A, hA, _⟩)
+    · simp [empty] at hid
+    · cases hA
+  abs_bound A hA := by cases hA
+  no_tmp := HLLCEnv.noTmpVars_empty
+
+theorem rhoWF_stepTo (S : EnvState) (Ω' : State) {ρ_mid : HLLCEnv}
+    (hno_tmp : ρ_mid.NoTmpVars) :
+    (S.stepTo Ω' ρ_mid).RhoWF where
+  sym_bound _ hnot := HLLCEnv.sym_bound_syncToState ρ_mid Ω' hnot
+  abs_bound _ hA := HLLCEnv.abs_bound_syncToState ρ_mid Ω' hA
+  no_tmp := HLLCEnv.noTmpVars_syncToState hno_tmp Ω'
+
+theorem rhoWF_stepTo_self (S : EnvState) (Ω' : State) (hwf : S.RhoWF) :
+    (S.stepTo Ω' S.ρ).RhoWF :=
+  S.rhoWF_stepTo Ω' hwf.no_tmp
+
+@[simp]
+theorem coe_stepTo (S : EnvState) (Ω' : State) (ρ_mid : HLLCEnv) (id : Ident) :
+    (S.stepTo Ω' ρ_mid) id = Ω' id := rfl
+
+@[simp]
+theorem findAbs?_stepTo (S : EnvState) (Ω' : State) (ρ_mid : HLLCEnv) (absId : AbsId) :
+    (S.stepTo Ω' ρ_mid).findAbs? absId = Ω'.findAbs? absId := rfl
+
+@[simp]
+theorem isConcrete_stepTo (S : EnvState) (Ω' : State) (ρ_mid : HLLCEnv) :
+    (S.stepTo Ω' ρ_mid).isConcrete ↔ Ω'.isConcrete := Iff.rfl
 
 @[simp]
 theorem coe_mk (Ω : State) (ρ : HLLCEnv) (id : Ident) :

@@ -12,13 +12,15 @@ theorem SymEvalStmt.seq_singleton {prog : Prog} {Ω₀ Ω₁ : State} {s₀ s₁
 
 /-- Computable single-step assignment `Ω ⊢_{llbc#} p := rv ⇝ [(.unit, Ω')]`. -/
 def stepAssign? (Ω : State) (p : Place) (rv : Rval) : Option State :=
-  match evalRval? Ω Ω.nextLoan Ω.nextSym rv with
+  withNat Ω.nextLoan fun ℓ =>
+  withNat Ω.nextSym fun σ =>
+  match evalRval? Ω ℓ σ rv with
   | some (v, Ω') =>
     match resolvePlace? Ω' .mut p with
     | some h =>
       match Ω'.lookup h, Ω'.update h v with
       | some v_p, some Ω'' =>
-        let u := Ω''.nextUnnamed
+        withNat Ω''.nextUnnamed fun u =>
         if v_p.canOverwriteInAssign && (Ω'' (.unnamed u)).isNone &&
            decide (v_p.sizeof = p.ty.sizeof) && decide (v.sizeof = p.ty.sizeof) then
           some (Ω''.set (.unnamed u) v_p)
@@ -30,7 +32,7 @@ def stepAssign? (Ω : State) (p : Place) (rv : Rval) : Option State :=
 theorem symEvalStmt_assign_of_stepAssign? {prog : Prog} {Ω Ω' : State} {p : Place} {rv : Rval}
     (h : stepAssign? Ω p rv = some Ω' := by decide) :
     SymEvalStmt prog Ω (.assign p rv) [(.unit, Ω')] := by
-  simp only [stepAssign?] at h
+  simp only [stepAssign?, withNat_eq] at h
   split at h <;> try contradiction
   rename_i v Ω₁ hrv
   split at h <;> try contradiction
@@ -1362,6 +1364,181 @@ def unitStates (S : List (Outcome × State)) : List State :=
 def nonUnitBranches (S : List (Outcome × State)) : List (Outcome × State) :=
   S.filter (fun p => p.1 != Outcome.unit)
 
+/-- Find the loan ID `ℓ` of the first borrow (`borrow^m ℓ _`, `borrow^s ℓ`, `borrow^r ℓ`) in `v`. -/
+def Val.firstBorrowLoan? : Val → Option Loan
+  | .borrowMut ℓ _ | .borrowShr ℓ | .borrowRes ℓ => some ℓ
+  | .left v _ | .right v _ | .loanShr _ v => v.firstBorrowLoan?
+  | .pair v₀ v₁ => v₀.firstBorrowLoan?.orElse (fun _ => v₁.firstBorrowLoan?)
+  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => none
+
+/-- Find the first loan (`loan^m` or `loan^s`) occurring strictly inside a `.borrowMut _ w` subvalue of `v`. -/
+def Val.firstLoanInsideBorrowMut? : Val → Option Loan
+  | .borrowMut _ w => w.firstLoan?
+  | .left v _ | .right v _ | .loanShr _ v => v.firstLoanInsideBorrowMut?
+  | .pair v₀ v₁ => v₀.firstLoanInsideBorrowMut?.orElse (fun _ => v₁.firstLoanInsideBorrowMut?)
+  | _ => none
+
+/-- Find the first orphaned shared loan (`loan^s ℓ _`) in `v` that has no remaining `borrow^s`/`borrow^r` in `Ω`
+    and is not in `keepLoans`. -/
+def Val.firstOrphanShrLoan? (Ω : State) (keepLoans : List Loan) : Val → Option Loan
+  | .loanShr ℓ w =>
+    if !keepLoans.contains ℓ && !Ω.hasBorrowShrRes ℓ then some ℓ
+    else w.firstOrphanShrLoan? Ω keepLoans
+  | .left v _ | .right v _ | .borrowMut _ v => v.firstOrphanShrLoan? Ω keepLoans
+  | .pair v₀ v₁ => (v₀.firstOrphanShrLoan? Ω keepLoans).orElse (fun _ => v₁.firstOrphanShrLoan? Ω keepLoans)
+  | _ => none
+
+/-- All named variables `.var x` bound to `.bot _` in `Ω`. -/
+def State.botVars (Ω : State) : List Var :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).filterMap fun (id, v) =>
+    match id, v with
+    | .var x, .bot _ => some x
+    | _, _ => none
+
+/-- All loans (`loan^m` or `loan^s`) occurring in named variables `.var x` of `Ω`. -/
+def State.allLoansInNamedVars (Ω : State) : List Loan :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).flatMap fun (id, v) =>
+    match id with
+    | .var _ => v.allLoans
+    | .unnamed _ => []
+
+/-- All holes `(h, w)` in `v` (starting from `base`) that are not inside a borrowed value (`!h.insideBorrowedValue`). -/
+def Val.nonBorrowedHoles (base : Hole) : Val → List (Hole × Val)
+  | .pair v₀ v₁ =>
+    (base, .pair v₀ v₁) ::
+      (v₀.nonBorrowedHoles (.step base .fst) ++ v₁.nonBorrowedHoles (.step base .snd))
+  | .left v τ => (base, .left v τ) :: v.nonBorrowedHoles (.step base .left)
+  | .right v τ => (base, .right v τ) :: v.nonBorrowedHoles (.step base .right)
+  | v => [(base, v)]
+
+/-- Find a shared or reserved borrow `.borrowShr ℓ` or `.borrowRes ℓ` at a non-borrowed hole in
+    an anonymous `.unnamed u` variable of `Ω`, together with the hole of `.loanShr ℓ`. -/
+def findAnonShrResBorrow? (Ω : State) : Option (Hole × Hole) :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? fun (id, v) =>
+    match id with
+    | .unnamed u =>
+      (v.nonBorrowedHoles (.id (.unnamed u))).findSome? fun (h_bor, w) =>
+        match w with
+        | .borrowShr ℓ | .borrowRes ℓ =>
+          match Ω.findSharedLoanHole? ℓ with
+          | some h_loan => some (h_bor, h_loan)
+          | none => none
+        | _ => none
+    | .var _ => none
+
+/-- Select a post-statement `ReorgStep` to clean up dead borrows (`botVars`),
+    anonymous shared/reserved borrows, or orphaned shared loans in `Ω`. -/
+def pickPostReorgStep? (fixedAbs : List AbsId) (botVars : List Var) (keepLoans : List Loan) (Ω : State) :
+    Option ReorgStep :=
+  let envList := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
+  let botBorrowLoan? := botVars.findSome? fun x =>
+    match Ω (.var x) with
+    | some v => v.firstBorrowLoan?.orElse (fun _ => v.firstLoan?)
+    | none => none
+  match botBorrowLoan?.bind (stepToEndLoan? fixedAbs Ω 10) with
+  | some step => some step
+  | none =>
+    match (findAnonShrResBorrow? Ω).map (fun (h_bor, h_loan) => .endShrBorHole h_bor h_loan) with
+    | some step => some step
+    | none =>
+      let orphanShr? := envList.findSome? fun (id, v) =>
+        match id with
+        | .var _ => v.firstOrphanShrLoan? Ω keepLoans
+        | .unnamed _ => none
+      orphanShr?.bind (stepToEndLoan? fixedAbs Ω 10)
+
+/-- Iteratively apply `pickStep?` via `runReorgStep?` up to `fuel` steps, returning the final state. -/
+def runPostReorgLoop (pickStep? : State → Option ReorgStep) : Nat → State → State
+  | 0, Ω => Ω
+  | fuel + 1, Ω =>
+    match pickStep? Ω with
+    | some step =>
+      match runReorgStep? Ω step with
+      | some Ω₁ => runPostReorgLoop pickStep? fuel Ω₁
+      | none => Ω
+    | none => Ω
+
+theorem reorg_runPostReorgLoop (pickStep? : State → Option ReorgStep) (fuel : Nat) (Ω : State) :
+    Reorg .llbcSharp Ω (runPostReorgLoop pickStep? fuel Ω) := by
+  induction fuel generalizing Ω with
+  | zero => exact .none Ω
+  | succ fuel ih =>
+    simp only [runPostReorgLoop]
+    split
+    · split
+      · rename_i step _ Ω₁ hstep
+        exact .seq (reorg_of_runReorgStep? hstep) (ih Ω₁)
+      · exact .none Ω
+    · exact .none Ω
+
+/-- Apply a total reorganization function `f : Outcome → State → State` to every branch in `S₀`. -/
+def postReorgOutcomes (f : Outcome → State → State) (S₀ : List (Outcome × State)) :
+    List (Outcome × State) :=
+  S₀.map (fun (r, Ω₀) => (r, f r Ω₀))
+
+theorem symEvalStmt_of_postReorgOutcomes {prog : Prog} {Ω : State} {s : Stmt}
+    {S₀ : List (Outcome × State)} {f : Outcome → State → State}
+    (heval : SymEvalStmt prog Ω s S₀)
+    (hf : ∀ r Ω₀, Reorg .llbcSharp Ω₀ (f r Ω₀)) :
+    SymEvalStmt prog Ω s (postReorgOutcomes f S₀) := by
+  refine .postReorg heval ?_ ?_
+  · intro r Ω₀ hmem
+    exact ⟨f r Ω₀, List.mem_map_of_mem hmem, hf r Ω₀⟩
+  · intro r Ω₁ hmem
+    obtain ⟨⟨r', Ω₀⟩, hmem₀, hEq⟩ := List.mem_map.mp hmem
+    rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
+    exact ⟨Ω₀, hmem₀, hf _ Ω₀⟩
+
+/-- Post-reorganize `.unit` branch outcomes prior to joining by ending borrows in variables that are `.bot`
+    on another branch, dead shared/reserved borrows in `.unnamed`, and orphaned shared loans. -/
+def postReorgForJoin (fixedAbs : List AbsId) (S₀ : List (Outcome × State)) : List (Outcome × State) :=
+  let uStates := unitStates S₀
+  let botVars := uStates.flatMap State.botVars
+  let firstLoans := match uStates with | Ω₀ :: _ => Ω₀.allLoansInNamedVars | [] => []
+  let commonLoans := firstLoans.filter (fun ℓ => uStates.all (fun Ω_u => Ω_u.hasLoan ℓ && !Ω_u.hasBorrowShrRes ℓ))
+  postReorgOutcomes
+    (fun r Ω =>
+      if r == Outcome.unit then
+        runPostReorgLoop (pickPostReorgStep? fixedAbs botVars commonLoans) 10 Ω
+      else Ω)
+    S₀
+
+theorem symEvalStmt_of_postReorgForJoin {prog : Prog} {fixedAbs : List AbsId}
+    {Ω : State} {s : Stmt} {S₀ : List (Outcome × State)}
+    (heval : SymEvalStmt prog Ω s S₀) :
+    SymEvalStmt prog Ω s (postReorgForJoin fixedAbs S₀) := by
+  unfold postReorgForJoin
+  apply symEvalStmt_of_postReorgOutcomes heval
+  intro r Ω₀
+  split
+  · exact reorg_runPostReorgLoop _ 10 Ω₀
+  · exact .none Ω₀
+
+/-- Post-reorganize `.cont 0` loop-body outcomes prior to loop-invariant checking/widening by ending
+    borrows in variables that were `.bot` at loop entry `Ω₀`, dead shared/reserved borrows in `.unnamed`,
+    and orphaned shared loans. -/
+def postReorgForLoopBody (fixedAbs : List AbsId) (Ω₀ : State) (S_body : List (Outcome × State)) :
+    List (Outcome × State) :=
+  let botVars := Ω₀.botVars
+  let keepLoans := Ω₀.allLoansInNamedVars.filter (fun ℓ => !Ω₀.hasBorrowShrRes ℓ)
+  postReorgOutcomes
+    (fun r Ω =>
+      if r == Outcome.cont 0 then
+        runPostReorgLoop (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω
+      else Ω)
+    S_body
+
+theorem symEvalStmt_of_postReorgForLoopBody {prog : Prog} {fixedAbs : List AbsId}
+    {Ω₀ Ω_inv : State} {body : Stmt} {S_body : List (Outcome × State)}
+    (heval : SymEvalStmt prog Ω_inv body S_body) :
+    SymEvalStmt prog Ω_inv body (postReorgForLoopBody fixedAbs Ω₀ S_body) := by
+  unfold postReorgForLoopBody
+  apply symEvalStmt_of_postReorgOutcomes heval
+  intro r Ω_b
+  split
+  · exact reorg_runPostReorgLoop _ 10 Ω_b
+  · exact .none Ω_b
+
 private theorem mem_unitStates {S : List (Outcome × State)} {Ω : State}
     (h : (Outcome.unit, Ω) ∈ S) : Ω ∈ unitStates S := by
   unfold unitStates
@@ -1385,32 +1562,34 @@ private theorem of_mem_nonUnitBranches {S : List (Outcome × State)} {r : Outcom
     (h : (r, Ω) ∈ nonUnitBranches S) : (r, Ω) ∈ S :=
   (List.mem_filter.mp h).1
 
-/-- Fold `joinAndCollapse?` over all `.unit` outcomes in `S₀`, keeping non-`.unit` branches
-    (such as `.panic`) untouched and falling back to `S₀` if joining does not apply. -/
-def joinUnitOutcomes (S₀ : List (Outcome × State)) : List (Outcome × State) :=
+/-- Try joining all `.unit` outcomes in `S₀` without post-reorganization, returning `some S_joined`
+    if there are at least 2 `.unit` branches and `joinStateList?` succeeds. -/
+def joinUnitOutcomesRaw? (S₀ : List (Outcome × State)) : Option (List (Outcome × State)) :=
   match unitStates S₀ with
   | Ω₀ :: Ω₁ :: rest =>
     match joinStateList? Ω₀ (Ω₁ :: rest) with
-    | some Ω_joined => (.unit, Ω_joined) :: nonUnitBranches S₀
-    | none => S₀
-  | _ => S₀
+    | some Ω_joined => some ((.unit, Ω_joined) :: nonUnitBranches S₀)
+    | none => none
+  | _ => none
 
-theorem symEvalStmt_of_joinUnitOutcomes {prog : Prog} {Ω : State} {s : Stmt}
-    {S₀ : List (Outcome × State)}
-    (heval : SymEvalStmt prog Ω s S₀) :
-    SymEvalStmt prog Ω s (joinUnitOutcomes S₀) := by
-  unfold joinUnitOutcomes
+theorem symEvalStmt_of_joinUnitOutcomesRaw? {prog : Prog} {Ω : State} {s : Stmt}
+    {S₀ S : List (Outcome × State)}
+    (heval : SymEvalStmt prog Ω s S₀)
+    (h : joinUnitOutcomesRaw? S₀ = some S) :
+    SymEvalStmt prog Ω s S := by
+  unfold joinUnitOutcomesRaw? at h
   cases hu : unitStates S₀ with
-  | nil => exact heval
+  | nil => simp [hu] at h
   | cons Ω₀ tl =>
     cases tl with
-    | nil => exact heval
+    | nil => simp [hu] at h
     | cons Ω₁ rest =>
-      dsimp only
+      simp only [hu] at h
       cases hj : joinStateList? Ω₀ (Ω₁ :: rest) with
-      | none => exact heval
+      | none => simp [hj] at h
       | some Ω_joined =>
-        dsimp only
+        simp only [hj, Option.some.injEq] at h
+        subst h
         have ⟨hrel₀, hrel_rest⟩ := stateRel_of_joinStateList? hj
         refine .join heval ?_ ?_
         · intro r Ω_b hmem
@@ -1428,27 +1607,57 @@ theorem symEvalStmt_of_joinUnitOutcomes {prog : Prog} {Ω : State} {s : Stmt}
             exact ⟨Ω₀, of_mem_unitStates hmem₀, hrel₀⟩
           · exact ⟨Ω_t, of_mem_nonUnitBranches htl, StateRel.refl Ω_t⟩
 
+/-- Post-reorganize `.unit` outcomes via `postReorgForJoin` (`SymEvalStmt.postReorg`) and fold
+    `joinAndCollapse?` over them (`SymEvalStmt.join`), falling back to raw join or `S₀` if needed. -/
+def joinUnitOutcomes (fixedAbs : List AbsId := []) (S₀ : List (Outcome × State)) : List (Outcome × State) :=
+  match S₀ with
+  | [] | [_] => S₀
+  | _ :: _ :: _ =>
+    match joinUnitOutcomesRaw? (postReorgForJoin fixedAbs S₀) with
+    | some S_joined => S_joined
+    | none =>
+      match joinUnitOutcomesRaw? S₀ with
+      | some S_joined_raw => S_joined_raw
+      | none => S₀
+
+theorem symEvalStmt_of_joinUnitOutcomes {prog : Prog} {fixedAbs : List AbsId} {Ω : State} {s : Stmt}
+    {S₀ : List (Outcome × State)}
+    (heval : SymEvalStmt prog Ω s S₀) :
+    SymEvalStmt prog Ω s (joinUnitOutcomes fixedAbs S₀) := by
+  unfold joinUnitOutcomes
+  split
+  · exact heval
+  · exact heval
+  · split
+    · rename_i S_joined hj
+      exact symEvalStmt_of_joinUnitOutcomesRaw? (symEvalStmt_of_postReorgForJoin heval) hj
+    · split
+      · rename_i S_joined_raw hj_raw
+        exact symEvalStmt_of_joinUnitOutcomesRaw? heval hj_raw
+      · exact heval
+
 /-- Whether any branch in `S` exits early or jumps to a loop (`brk`, `cont`, `ret`). -/
 def hasEarlyExitOrJump (S : List (Outcome × State)) : Bool :=
   S.any (fun (r, _) => match r with | .brk _ | .cont _ | .ret => Bool.true | _ => Bool.false)
 
 /-- Join `.unit` outcomes across `S₀ ++ S₁` when no branch in `S₀ ++ S₁` produces `brk`, `cont`, or `ret`
     (matching Aeneas `InterpStatements.ml`). -/
-def joinBranchesIfNoExit (S₀ S₁ : List (Outcome × State)) : List (Outcome × State) :=
-  if hasEarlyExitOrJump (S₀ ++ S₁) then S₀ ++ S₁ else joinUnitOutcomes (S₀ ++ S₁)
+def joinBranchesIfNoExit (fixedAbs : List AbsId := []) (S₀ S₁ : List (Outcome × State)) : List (Outcome × State) :=
+  if hasEarlyExitOrJump (S₀ ++ S₁) then S₀ ++ S₁ else joinUnitOutcomes fixedAbs (S₀ ++ S₁)
 
-theorem symEvalStmt_of_joinBranchesIfNoExit {prog : Prog} {Ω : State} {s : Stmt}
+theorem symEvalStmt_of_joinBranchesIfNoExit {prog : Prog} {fixedAbs : List AbsId} {Ω : State} {s : Stmt}
     {S₀ S₁ : List (Outcome × State)}
     (heval : SymEvalStmt prog Ω s (S₀ ++ S₁)) :
-    SymEvalStmt prog Ω s (joinBranchesIfNoExit S₀ S₁) := by
+    SymEvalStmt prog Ω s (joinBranchesIfNoExit fixedAbs S₀ S₁) := by
   unfold joinBranchesIfNoExit
   split
   · exact heval
   · exact symEvalStmt_of_joinUnitOutcomes heval
 
-/-- Clear or move-to-abs any variable in `Ω₀` that is `.bot τ` in `Ω_target`, and erase plain anons. -/
-def clearVarsToTargetBot (Ω_target Ω₀ : State) : State :=
-  let (Ω₁, _) :=
+/-- Synthesize `StateRelStep`s that clear or move-to-abs any variable in `Ω₀` that is `.bot τ` in `Ω_target`,
+    erase plain `.unnamed` bindings, and simplify any resulting region abstractions. -/
+def clearVarsToTargetBotSteps (Ω_target Ω₀ : State) : List StateRelStep :=
+  let (Ω₁, acc₁) :=
     (Iris.Std.FiniteMap.toList (M := StateF) Ω_target.env).foldl (fun (Ω, acc) (id, v_t) =>
       match id with
       | .var x =>
@@ -1458,12 +1667,46 @@ def clearVarsToTargetBot (Ω_target Ω₀ : State) : State :=
           else if v.hasNoLoansOrBorrows then
             emitStep Ω acc (.clearVar x τ)
           else
-            let u := Ω.nextUnnamed
+            withNat Ω.nextUnnamed fun u =>
             let (Ω', acc') := emitStep Ω acc (.moveVarToAnon x τ u)
             emitStep Ω' acc' (.anonToAbs u [])
         | _, _ => (Ω, acc)
       | .unnamed _ => (Ω, acc)) (Ω₀, [])
-  (runStateRelStep? Ω₁ .eraseAllAnons).getD Ω₁
+  let (Ω₂, acc₂) := emitStep Ω₁ acc₁ .eraseAllAnons
+  let (_, acc₃) := simplifyAbsSteps Ω_target 6 Ω₂ acc₂
+  acc₃
+
+/-- Clear or move-to-abs any variable in `Ω₀` that is `.bot τ` in `Ω_target`, and erase plain anons. -/
+def clearVarsToTargetBot (Ω_target Ω₀ : State) : State :=
+  (runStateRelSteps? Ω₀ (clearVarsToTargetBotSteps Ω_target Ω₀)).getD Ω₀
+
+/-- Check whether `StateRel Ω Ω_target` holds either directly via `steps` or via `clearVarsToTargetBotSteps`
+    followed by `joinAndCollapse? Ω_cleared Ω_target` and `solveStateRelSteps Ω_joined Ω_target`. -/
+def checkStateRelWithJoin (Ω : State) (steps : List StateRelStep) (Ω_target : State) : Bool :=
+  if checkStateRelToTarget Ω steps Ω_target then Bool.true
+  else
+    match runStateRelSteps? Ω (clearVarsToTargetBotSteps Ω_target Ω) with
+    | some Ω_cleared =>
+      match joinAndCollapse? Ω_cleared Ω_target with
+      | some Ω_joined =>
+        checkStateRelToTarget Ω_joined (solveStateRelSteps Ω_joined Ω_target) Ω_target
+      | none => Bool.false
+    | none => Bool.false
+
+theorem stateRel_of_checkStateRelWithJoin {Ω : State} {steps : List StateRelStep} {Ω_target : State}
+    (h : checkStateRelWithJoin Ω steps Ω_target = Bool.true) :
+    StateRel Ω Ω_target := by
+  unfold checkStateRelWithJoin at h
+  split at h
+  · rename_i hdirect
+    exact stateRel_of_checkStateRelToTarget hdirect
+  · split at h <;> try contradiction
+    rename_i Ω_cleared hclear
+    split at h <;> try contradiction
+    rename_i Ω_joined hjoin
+    exact StateRel.trans (stateRel_of_runStateRelSteps? hclear)
+      (StateRel.trans (stateRel_of_joinAndCollapse? hjoin).1
+        (stateRel_of_checkStateRelToTarget h))
 
 /-- Synthesize the fast-path loop continuation steps when `Ω` has a single primary
     mutable-borrow loop variable. -/
@@ -1471,17 +1714,17 @@ def fastLoopContSteps (fixedAbs : List AbsId) (Ω Ω_inv Ω_body : State) : List
   match (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (id, v) =>
     match id, v with
     | .var p, .borrowMut ℓ_cur v₀ => some (p, ℓ_cur, v₀)
-    | _, _ => none) with
-  | some (p, ℓ_cur, v₀) =>
+    | _, _ => none),
+    (Iris.Std.FiniteMap.toList (M := StateF) Ω_body.env).findSome? (fun (id, v) =>
+      match id, v with
+      | Ident.unnamed u, .borrowMut _ (.loanMut _ _) => some u
+      | _, _ => none) with
+  | some (p, ℓ_cur, v₀), some u_mut =>
     let τ := v₀.ty
     let invInfo := pickLoopInvariant fixedAbs Ω p ℓ_cur v₀
     let abs_inv := invInfo.1
     let ℓ_inv := invInfo.2.1
     let abs_tmp := Ω_inv.nextAbsId
-    let u_mut := ((Iris.Std.FiniteMap.toList (M := StateF) Ω_body.env).findSome? (fun (id, v) =>
-      match id, v with
-      | Ident.unnamed u, .borrowMut _ (.loanMut _ _) => some u
-      | _, _ => none)).getD 0
     let ℓ_step := match Ω_body (.var p) with
       | some (.borrowMut ℓ' _) => ℓ'
       | _ => ℓ_inv + 1
@@ -1500,7 +1743,7 @@ def fastLoopContSteps (fixedAbs : List AbsId) (Ω Ω_inv Ω_body : State) : List
      .reborrowMutBorAbs (.id (.var p)) ℓ_inv abs_tmp,
      .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_step τ,
      .toSym (.step (.id (.var p)) .borrowMut) 0 τ]
-  | none => []
+  | _, _ => []
 
 /-- Synthesize `StateRelStep`s showing that a loop `continue 0` branch `Ω_body` refines `Ω_inv`. -/
 def solveLoopContSteps (Ω_inv Ω_body : State) (fastSteps : List StateRelStep := []) :
@@ -1510,54 +1753,82 @@ def solveLoopContSteps (Ω_inv Ω_body : State) (fastSteps : List StateRelStep :
   else
     solveStateRelSteps Ω_body Ω_inv
 
+/-- Widen two values `v₀` (from `Ω_cand`) and `v₁` (from a loop `continue` state) by generalizing
+    differing plain sub-values into fresh symbolic values `.sym σ τ` while preserving identical
+    loans and borrows (such as outer `.loanMut ℓ τ` or `.borrowMut ℓ _`). -/
+def widenValPlain : Val → Val → Nat → Val × Nat
+  | v₀, v₁, nextSym =>
+    if v₀ == v₁ then (v₀, nextSym)
+    else if v₀.isPlainVal && v₁.isPlainVal && v₀.ty == v₁.ty then
+      match v₀ with
+      | .sym _ _ => (v₀, nextSym)
+      | _ =>
+        withNat nextSym fun σ =>
+        (.sym σ v₀.ty, σ + 1)
+    else
+      match v₀, v₁ with
+      | .borrowMut ℓ₀ w₀, .borrowMut ℓ₁ w₁ =>
+        if ℓ₀ == ℓ₁ then
+          let (w', nextSym') := widenValPlain w₀ w₁ nextSym
+          (.borrowMut ℓ₀ w', nextSym')
+        else (v₀, nextSym)
+      | .loanShr ℓ₀ w₀, .loanShr ℓ₁ w₁ =>
+        if ℓ₀ == ℓ₁ then
+          let (w', nextSym') := widenValPlain w₀ w₁ nextSym
+          (.loanShr ℓ₀ w', nextSym')
+        else (v₀, nextSym)
+      | .pair a₀ b₀, .pair a₁ b₁ =>
+        let (a', ns₁) := widenValPlain a₀ a₁ nextSym
+        let (b', ns₂) := widenValPlain b₀ b₁ ns₁
+        (.pair a' b', ns₂)
+      | .left w₀ τ₀, .left w₁ τ₁ =>
+        if τ₀ == τ₁ then
+          let (w', ns') := widenValPlain w₀ w₁ nextSym
+          (.left w' τ₀, ns')
+        else (v₀, nextSym)
+      | .right w₀ τ₀, .right w₁ τ₁ =>
+        if τ₀ == τ₁ then
+          let (w', ns') := widenValPlain w₀ w₁ nextSym
+          (.right w' τ₀, ns')
+        else (v₀, nextSym)
+      | _, _ => (v₀, nextSym)
+
+/-- Widen `Ω_cand` against a list of `continue` states by generalizing differing plain sub-values
+    into fresh symbolic values while keeping existing loans and region abstractions intact. -/
+def widenStatePlainList (Ω_cand : State) (conts : List State) : State × Bool :=
+  conts.foldl (fun (Ω_acc, changed) Ω_b =>
+    withNat (max Ω_acc.nextSym Ω_b.nextSym) fun ns₀ =>
+    let (Ω_acc', _, ch) :=
+      (Iris.Std.FiniteMap.toList (M := StateF) Ω_acc.env).foldl (fun (Ω, ns, ch) (id, v₀) =>
+        match id, Ω_b id with
+        | .var x, some v₁ =>
+          let (v', ns') := widenValPlain v₀ v₁ ns
+          if v' == v₀ then (Ω, ns, ch) else (Ω.set (.var x) v', ns', Bool.true)
+        | _, _ => (Ω, ns, ch)) (Ω_acc, ns₀, changed)
+    (Ω_acc', ch)) (Ω_cand, Bool.false)
+
 /-- Synthesize a loop invariant `(Ω_inv, steps_init)` for `.loop body` starting from `Ω₀`. -/
 def synthesizeLoopInvariant?
     (fixedAbs : List AbsId)
     (evalBody : State → Option (List (Outcome × State)))
     (Ω₀ : State)
-    (iterFuel : Nat := 4) : Option (State × List StateRelStep) :=
+    (iterFuel : Nat := 1) : Option (State × List StateRelStep) :=
   let fastTry? : Option (State × List StateRelStep) :=
     match (Iris.Std.FiniteMap.toList (M := StateF) Ω₀.env).findSome? (fun (id, v) =>
       match id, v with
       | .var p, .borrowMut ℓ_cur v₀ => some (p, ℓ_cur, v₀)
       | _, _ => none) with
     | some (p, ℓ_cur, v₀) =>
-      let τ := v₀.ty
       let invInfo := pickLoopInvariant fixedAbs Ω₀ p ℓ_cur v₀
-      let abs_inv := invInfo.1
-      let ℓ_inv := invInfo.2.1
       let steps_init := invInfo.2.2
       match runStateRelSteps? Ω₀ steps_init with
       | some Ω_inv =>
         match evalBody Ω_inv with
         | some S_body =>
-          let abs_tmp := Ω_inv.nextAbsId
           let cont_branches := S_body.filter (fun (r, _) => r == Outcome.cont 0)
           let checkCont : Outcome × State → Bool := fun (_, Ω_body) =>
-            let u_mut := ((Iris.Std.FiniteMap.toList (M := StateF) Ω_body.env).findSome? (fun (id, v) =>
-              match id, v with
-              | Ident.unnamed u, .borrowMut _ (.loanMut _ _) => some u
-              | _, _ => none)).getD 0
-            let ℓ_step := match Ω_body (.var p) with
-              | some (.borrowMut ℓ' _) => ℓ'
-              | _ => ℓ_inv + 1
-            let clearSteps : List StateRelStep :=
-              (Iris.Std.FiniteMap.toList (M := StateF) Ω_inv.env).filterMap (fun (id, v) =>
-                match id, v with
-                | .var x, .bot τ_x =>
-                  if x != p && Ω_body (.var x) != some (.bot τ_x) then
-                    some (StateRelStep.clearVar x τ_x)
-                  else none
-                | _, _ => none)
-            let fastSteps : List StateRelStep :=
-              [.anonMutBorMutLoanToAbs u_mut abs_tmp] ++
-              clearSteps ++
-              [.eraseAllAnons,
-               .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_inv τ,
-               .reborrowMutBorAbs (.id (.var p)) ℓ_inv abs_tmp,
-               .mergeMutCancel abs_inv abs_tmp abs_inv ℓ_step τ,
-               .toSym (.step (.id (.var p)) .borrowMut) 0 τ]
-            checkStateRelToTarget Ω_body (solveLoopContSteps Ω_inv Ω_body fastSteps) Ω_inv
+            let fastSteps := fastLoopContSteps fixedAbs Ω₀ Ω_inv Ω_body
+            !fastSteps.isEmpty && checkStateRelToTarget Ω_body fastSteps Ω_inv
           if cont_branches.all checkCont then some (Ω_inv, steps_init) else none
         | none => none
       | none => none
@@ -1565,22 +1836,37 @@ def synthesizeLoopInvariant?
   fastTry?.orElse fun _ =>
   let Ω_start := (runStateRelStep? Ω₀ .eraseAllAnons).getD Ω₀
   let rec widen (k : Nat) (Ω_cand : State) : Option (State × List StateRelStep) :=
-    match evalBody Ω_cand with
-    | none => none
-    | some S_body =>
-      let contStates := (S_body.filter (fun (r, _) => r == Outcome.cont 0)).map Prod.snd
-      if contStates.all (fun Ω_b => checkStateRelToTarget Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand) then
-        let steps_init := solveStateRelSteps Ω₀ Ω_cand
-        if checkStateRelToTarget Ω₀ steps_init Ω_cand then
-          some (Ω_cand, steps_init)
-        else none
-      else match k with
-      | 0 => none
-      | k' + 1 =>
-        let clearedCont := contStates.map (clearVarsToTargetBot Ω_cand)
-        match joinStateList? Ω_cand clearedCont with
-        | some Ω_next => widen k' Ω_next
-        | none => none
+    match k with
+    | 0 => some (Ω_cand, solveStateRelSteps Ω₀ Ω_cand)
+    | k' + 1 =>
+      match evalBody Ω_cand with
+      | none => none
+      | some S_body =>
+        let contStates := (S_body.filter (fun (r, _) => r == Outcome.cont 0)).map Prod.snd
+        let okNow :=
+          if k == iterFuel then
+            contStates.all (fun Ω_b => checkStateRelToTarget Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand)
+          else
+            contStates.all (fun Ω_b => checkStateRelWithJoin Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand)
+        if okNow then
+          some (Ω_cand, solveStateRelSteps Ω₀ Ω_cand)
+        else
+          let clearedCont := contStates.map (clearVarsToTargetBot Ω_cand)
+          let (Ω_plain, changed) := widenStatePlainList Ω_cand clearedCont
+          let tryPlain? :=
+            if changed && contStates.all (fun Ω_b => checkStateRelToTarget Ω_b (solveStateRelSteps Ω_b Ω_plain) Ω_plain) then
+              match evalBody Ω_plain with
+              | some S_plain =>
+                let contPlain := (S_plain.filter (fun (r, _) => r == Outcome.cont 0)).map Prod.snd
+                if contPlain.all (fun Ω_b => checkStateRelToTarget Ω_b (solveStateRelSteps Ω_b Ω_plain) Ω_plain) then
+                  some (Ω_plain, solveStateRelSteps Ω₀ Ω_plain)
+                else none
+              | none => none
+            else none
+          tryPlain?.orElse fun _ =>
+            match joinStateList? Ω_plain clearedCont with
+            | some Ω_next => widen k' Ω_next
+            | none => none
   widen iterFuel Ω_start
 
 /-- Symbolic statement evaluator parameterized by `joinBranches` (`true` for borrow-checking via `evalStmtAuto?`,
@@ -1649,7 +1935,7 @@ def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId)
             match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀ retVar,
                   evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ retVar with
             | some S₀, some S₁ =>
-              some (if joinBranches then joinBranchesIfNoExit S₀ S₁ else S₀ ++ S₁)
+              some (if joinBranches then joinBranchesIfNoExit fixedAbs S₀ S₁ else S₀ ++ S₁)
             | _, _ => none
           | _ => none
       | none =>
@@ -1672,7 +1958,7 @@ def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId)
             match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar,
                   evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar with
             | some S₀, some S₁ =>
-              some (if joinBranches then joinBranchesIfNoExit S₀ S₁ else S₀ ++ S₁)
+              some (if joinBranches then joinBranchesIfNoExit fixedAbs S₀ S₁ else S₀ ++ S₁)
             | _, _ => none
           else none
         | _ =>
@@ -1691,20 +1977,21 @@ def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId)
         | none => none
     | .loop body =>
       match synthesizeLoopInvariant? fixedAbs
-              (fun Ω_c => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω_c body retVar) Ω with
+              (fun Ω_c => (evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω_c body retVar).map (postReorgForLoopBody fixedAbs Ω)) Ω with
       | some (Ω_inv, steps_init) =>
-        if checkStateRelToTarget Ω steps_init Ω_inv then
+        if checkStateRelWithJoin Ω steps_init Ω_inv then
           match evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω_inv body retVar with
-          | some S_body =>
+          | some S_body_raw =>
+            let S_body := postReorgForLoopBody fixedAbs Ω S_body_raw
             let cont_branches := S_body.filter (fun (r, _) => r == Outcome.cont 0)
             let exit_branches := S_body.filter (fun (r, _) => r != Outcome.cont 0)
             let checkContBranch : Outcome × State → Bool := fun (_, Ω_body) =>
-              checkStateRelToTarget Ω_body
+              checkStateRelWithJoin Ω_body
                 (solveLoopContSteps Ω_inv Ω_body (fastLoopContSteps fixedAbs Ω Ω_inv Ω_body)) Ω_inv
             if cont_branches.all checkContBranch then
               match evalLoopContAuto? exit_branches with
               | some S_exit =>
-                some (if joinBranches then joinUnitOutcomes S_exit else S_exit)
+                some (if joinBranches then joinUnitOutcomes fixedAbs S_exit else S_exit)
               | none => none
             else none
           | none => none
@@ -1845,16 +2132,17 @@ theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog 
       split at h <;> try contradiction
       rename_i hinit
       split at h <;> try contradiction
-      rename_i S_body hbody
+      rename_i S_body_raw hbody
       split at h <;> try contradiction
       rename_i hcont_ok
       split at h <;> try contradiction
       rename_i S_exit hloopCont
       injection h with hEq; subst hEq
+      let S_body := postReorgForLoopBody fixedAbs Ω S_body_raw
       have hloop : SymEvalStmt prog Ω (.loop body) S_exit :=
         .loopFixpoint (S_exit := S_body.filter (fun (r, _) => r != Outcome.cont 0))
-          (stateRel_of_checkStateRelToTarget hinit)
-          (ih hbody)
+          (stateRel_of_checkStateRelWithJoin hinit)
+          (symEvalStmt_of_postReorgForLoopBody (ih hbody))
           (by
             intro r Ω' hmem
             by_cases hr : (r == Outcome.cont 0)
@@ -1863,7 +2151,7 @@ theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog 
               have hmem_cont : (Outcome.cont 0, Ω') ∈ S_body.filter (fun (r, _) => r == Outcome.cont 0) :=
                 List.mem_filter.mpr ⟨hmem, by simp⟩
               have hrel := List.all_eq_true.mp hcont_ok (Outcome.cont 0, Ω') hmem_cont
-              exact Or.inl ⟨rfl, stateRel_of_checkStateRelToTarget hrel⟩
+              exact Or.inl ⟨rfl, stateRel_of_checkStateRelWithJoin hrel⟩
             · have hr_bne : (r != Outcome.cont 0) = Bool.true := by
                 simp only [bne, hr, Bool.not_false]
               exact Or.inr (List.mem_filter.mpr ⟨hmem, hr_bne⟩))

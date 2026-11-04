@@ -2411,6 +2411,11 @@ theorem StepEvalStmt.preserves_wf_aux {m : SymMode} {prog : Prog} {n : Nat} {Ω 
     intro r Ω' hres hΩ₀
     have hΩ₁ := Reorg.preserves_wf hΩ₀ hreorg
     exact ih hres hΩ₁
+  | postReorg _ hreorg ih =>
+    intro r Ω' hres hΩ₀
+    injection hres with _ hΩ'eq
+    subst hΩ'eq
+    exact Reorg.preserves_wf (ih rfl hΩ₀) hreorg
   | skip _ _ =>
     intro r Ω' hres hΩ
     injection hres with _ hΩ'eq

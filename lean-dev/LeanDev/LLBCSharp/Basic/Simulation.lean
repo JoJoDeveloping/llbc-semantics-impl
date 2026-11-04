@@ -273,6 +273,7 @@ theorem StepEvalStmt.mono_mode {m₁ m₂ : SymMode} {prog : Prog} {n : Nat} {Ω
   induction heval with
   | zero Ω s => exact .zero Ω s
   | reorg hreorg _ ih => exact .reorg (hreorg.mono_mode hm) ih
+  | postReorg _ hreorg ih => exact .postReorg ih (hreorg.mono_mode hm)
   | skip n Ω => exact .skip n Ω
   | seqUnit _ _ ih₀ ih₁ => exact .seqUnit ih₀ ih₁
   | seqPropagate hr _ ih₀ => exact .seqPropagate hr ih₀
@@ -547,6 +548,10 @@ theorem StepEvalStmt.to_llbc_of_isConcrete {m : SymMode} {prog : Prog} {n : Nat}
     obtain ⟨hΩ₁, hreorg'⟩ := hreorg.to_llbc_of_isConcrete hΩ
     obtain ⟨hdone, heval'⟩ := ih hΩ₁
     exact ⟨hdone, .reorg hreorg' heval'⟩
+  | postReorg _ hreorg ih =>
+    obtain ⟨hdone, heval'⟩ := ih hΩ
+    obtain ⟨hΩ₂, hreorg'⟩ := hreorg.to_llbc_of_isConcrete (hdone _ _ rfl)
+    exact ⟨(by intro _ _ h; cases h; exact hΩ₂), .postReorg heval' hreorg'⟩
   | skip n Ω =>
     exact ⟨(by intro _ _ h; cases h; exact hΩ), .skip n Ω⟩
   | seqUnit _ _ ih₀ ih₁ =>
@@ -788,6 +793,15 @@ theorem StepEvalStmt.to_symEvalStmt {prog : Prog} {m : SymMode} {n : Nat}
   | zero => cases hres
   | reorg hreorg _ ih =>
     exact .reorg (hreorg.mono_mode (fun _ => Or.inr rfl)) (ih hfree hres)
+  | postReorg _ hreorg ih =>
+    cases hres
+    exact .postReorg (ih hfree rfl)
+      (fun _ _ hmem => by
+        cases List.mem_singleton.mp hmem
+        exact ⟨_, List.mem_singleton.mpr rfl, hreorg.mono_mode (fun _ => Or.inr rfl)⟩)
+      (fun _ _ hmem => by
+        cases List.mem_singleton.mp hmem
+        exact ⟨_, List.mem_singleton.mpr rfl, hreorg.mono_mode (fun _ => Or.inr rfl)⟩)
   | skip _ Ω₀ =>
     cases hres
     exact .skip Ω₀

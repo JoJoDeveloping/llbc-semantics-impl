@@ -910,6 +910,8 @@ theorem StepEvalStmt.applySubst {sub : IdSubst} (hinj : sub.Injective)
     exact StepEvalStmt.zero (Ω.applySubst sub) s
   | reorg hreorg _ ih =>
     exact StepEvalStmt.reorg (hreorg.applySubst hinj) ih
+  | postReorg _ hreorg ih =>
+    exact StepEvalStmt.postReorg ih (hreorg.applySubst hinj)
   | skip n Ω =>
     exact StepEvalStmt.skip n (Ω.applySubst sub)
   | seqUnit _ _ ih₀ ih₁ =>
@@ -1448,7 +1450,7 @@ theorem SymEvalStmt.applySubst {sub : IdSubst} (hinj : sub.Injective)
       SymEvalLoopCont prog (S_body.map (fun (r, Ω') => (r, Ω'.applySubst sub)))
         (s.renameVars sub.var)
         (S.map (fun (r, Ω') => (r, Ω'.applySubst sub))))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_
     Ω s S heval
@@ -1568,6 +1570,21 @@ theorem SymEvalStmt.applySubst {sub : IdSubst} (hinj : sub.Injective)
       obtain ⟨⟨r', Ω_e⟩, hmem_e, hEq⟩ := List.mem_map.mp hmem
       cases hEq
       exact List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω'.applySubst sub)) (hexit r Ω_e hmem_e)
+  · -- postReorg
+    intro Ω s S₀ S _ hreorg hback ih
+    refine SymEvalStmt.postReorg ih ?_ ?_
+    · intro r Ω₀' hmem₀
+      obtain ⟨⟨r', Ω₀⟩, hmem₀_orig, hEq⟩ := List.mem_map.mp hmem₀
+      cases hEq
+      obtain ⟨Ω₁, hmem₁, hrg⟩ := hreorg r Ω₀ hmem₀_orig
+      exact ⟨Ω₁.applySubst sub, List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω'.applySubst sub)) hmem₁,
+        hrg.applySubst hinj⟩
+    · intro r Ω₁' hmem₁
+      obtain ⟨⟨r', Ω₁⟩, hmem₁_orig, hEq⟩ := List.mem_map.mp hmem₁
+      cases hEq
+      obtain ⟨Ω₀, hmem₀, hrg⟩ := hback r Ω₁ hmem₁_orig
+      exact ⟨Ω₀.applySubst sub, List.mem_map_of_mem (f := fun (r, Ω') => (r, Ω'.applySubst sub)) hmem₀,
+        hrg.applySubst hinj⟩
   · -- SymEvalCont.nil
     intro s₁
     exact SymEvalCont.nil (s₁.renameVars sub.var)

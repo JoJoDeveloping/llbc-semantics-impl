@@ -1,5 +1,4 @@
 import LeanDev.LLBCSharp.HLLC.Basic.Semantics
-import LeanDev.LLBCSharp.CallFraming.ForwardSimulation
 import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
 import LeanDev.HLLC
 
@@ -21,15 +20,21 @@ def eraseVal : Val → HLLC.Val
   | .loanShr _ v => eraseVal v
   | _ => .lit .unit
 
--- /-- Value expressions are invariant under substitution. -/
--- theorem Expr.substMany_val (v : HLLC.Val) (bs : List (Var × HLLC.Val)) :
---     (HLLC.Expr.val v).substMany bs = HLLC.Expr.val v := sorry
+/-- Value expressions are invariant under substitution. -/
+theorem Expr.substMany_val (v : HLLC.Val) (bs : List (Var × HLLC.Val)) :
+    (HLLC.Expr.val v).substMany bs = HLLC.Expr.val v := by
+  induction bs with
+  | nil => rfl
+  | cons _ _ ih => exact ih
 
--- /-- Panic expressions are invariant under substitution. -/
--- theorem Expr.substMany_panic (bs : List (Var × HLLC.Val)) :
---     (HLLC.Expr.panic).substMany bs = HLLC.Expr.panic := sorry
+/-- Panic expressions are invariant under substitution. -/
+theorem Expr.substMany_panic (bs : List (Var × HLLC.Val)) :
+    (HLLC.Expr.panic).substMany bs = HLLC.Expr.panic := by
+  induction bs with
+  | nil => rfl
+  | cons _ _ ih => exact ih
 
--- /-- Substitution on empty list is identity. -/
--- theorem Expr.substMany_nil (e : HLLC.Expr) : e.substMany [] = e := sorry
+/-- Substitution on empty list is identity. -/
+theorem Expr.substMany_nil (e : HLLC.Expr) : e.substMany [] = e := rfl
 
 end LeanDev.LLBCSharp

@@ -3272,7 +3272,7 @@ theorem ExtBorrowInv.of_symEvalStmt {prog : Prog} {ℓ : Loan}
     (fun S_body s S_out _ =>
       ∀ {r : Outcome} {Ω' : State}, (r, Ω') ∈ S_out →
         ∃ r₀ Ω₀, (r₀, Ω₀) ∈ S_body ∧ (ExtBorrowInv ℓ Ω₀ → ExtBorrowInv ℓ Ω'))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
     ?_ ?_ ?_
     ?_ ?_ ?_ ?_ ?_ ?_ ?_
     Ω s S_out heval) hinv
@@ -3446,6 +3446,10 @@ theorem ExtBorrowInv.of_symEvalStmt {prog : Prog} {ℓ : Loan}
     intro Ω₀ Ω_inv s S_body S_exit S_out hinit _ _ hexit _ ih_body ih_cont hinv₀ r Ω' hmem
     obtain ⟨r₀, Ω₁, hmem_e, hstep⟩ := ih_cont hmem
     exact hstep (ih_body (hinv₀.of_stateRel hinit) (hexit r₀ Ω₁ hmem_e))
+  · -- postReorg
+    intro Ω₀ s S₀ S_out _ _ hback ih hinv₀ r Ω' hmem
+    obtain ⟨Ω_m, hmem₀, hreorg⟩ := hback r Ω' hmem
+    exact (ih hinv₀ hmem₀).of_reorg hreorg
   · -- SymEvalCont.nil
     intro s₁ r Ω' hmem; simp at hmem
   · -- SymEvalCont.consUnit

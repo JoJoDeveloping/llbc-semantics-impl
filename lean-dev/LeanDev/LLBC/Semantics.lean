@@ -404,6 +404,12 @@ inductive StepEvalStmt (m : LangMode) (prog : Prog) : Nat → State → Stmt →
       (heval : StepEvalStmt m prog (n + 1) Ω₁ s res) :
       StepEvalStmt m prog (n + 1) Ω₀ s res
 
+  /-- `E-Step-PostReorg`: reorganize state after statement evaluation. -/
+  | postReorg {n : Nat} {Ω₀ Ω₁ Ω₂ : State} {s : Stmt} {r : Outcome}
+      (heval : StepEvalStmt m prog (n + 1) Ω₀ s (.done r Ω₁))
+      (hreorg : Reorg m Ω₁ Ω₂) :
+      StepEvalStmt m prog (n + 1) Ω₀ s (.done r Ω₂)
+
   /-- `E-Step-Skip`: empty statement `∅`. -/
   | skip (n : Nat) (Ω : State) :
       StepEvalStmt m prog (n + 1) Ω .skip (.done .unit Ω)
@@ -566,6 +572,7 @@ theorem StepEvalStmt.mono_done {m : LangMode} {prog : Prog} {n : Nat} {Ω Ω' : 
   induction h generalizing k r Ω' <;> cases hres <;>
     obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
   case reorg hreorg _ ih => exact .reorg hreorg (ih (by omega) rfl)
+  case postReorg _ hreorg ih => exact .postReorg (ih (by omega) rfl) hreorg
   case skip => exact .skip _ _
   case seqUnit _ ih₀ _ ih₁ => exact .seqUnit (ih₀ (by omega) rfl) (ih₁ (by omega) rfl)
   case seqPropagate hr _ ih₀ => exact .seqPropagate hr (ih₀ (by omega) rfl)

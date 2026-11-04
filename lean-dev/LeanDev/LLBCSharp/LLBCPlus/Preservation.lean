@@ -807,6 +807,13 @@ theorem StepEvalStmt.preserves_rel_of_reorg
     have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
     obtain ⟨res_l, heval_l, hres_rel⟩ := ih hΩ₁_l hΩ₁_wf hrel₁
     exact ⟨res_l, .reorg hreorg_l heval_l, hres_rel⟩
+  | postReorg _ hreorg ih =>
+    obtain ⟨res_l, heval_l, hres_rel⟩ := ih hΩ_l hΩ_wf hrel
+    cases hres_rel with
+    | done hrel₁ =>
+      have hΩ₁_wf := heval_l.preserves_wf hΩ_wf
+      obtain ⟨Ω₂_l, hreorg_l, hrel₂⟩ := hreorg_pres hΩ₁_wf hrel₁ hreorg
+      exact ⟨.done _ Ω₂_l, .postReorg heval_l hreorg_l, .done hrel₂⟩
   | skip n₀ _ =>
     exact ⟨.done .unit Ω_l, .skip n₀ Ω_l, .done hrel⟩
   | seqUnit _ _ ih₀ ih₁ =>

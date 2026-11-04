@@ -1159,6 +1159,14 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
     obtain ⟨Ω₁, hrel₁, hreorg_l⟩ := Reorg.to_llbc_stack hrel hreorg
     obtain ⟨res, hsim, heval_l⟩ := ih hrel₁ hcaller_callee hs
     exact ⟨res, hsim, .reorg hreorg_l heval_l⟩
+  | postReorg _ hreorg ih =>
+    obtain ⟨res, hsim, heval_l⟩ := ih hrel hcaller_callee hs
+    cases hsim with
+    | panic hΩ' =>
+      exact ⟨.done .panic _, .panic hΩ', heval_l⟩
+    | done hr_np hrel₁ =>
+      obtain ⟨Ω₂, hrel₂, hreorg_l⟩ := Reorg.to_llbc_stack hrel₁ hreorg
+      exact ⟨.done _ Ω₂, .done hr_np hrel₂, .postReorg heval_l hreorg_l⟩
   | skip step_n _ =>
     cases s₀ <;> simp [Stmt.renameVars] at hs
     exact ⟨.done .unit Ω, .done (by decide) hrel, .skip step_n Ω⟩

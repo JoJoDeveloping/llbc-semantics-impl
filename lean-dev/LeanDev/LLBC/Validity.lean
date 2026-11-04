@@ -1909,6 +1909,7 @@ theorem StepEvalStmt.preserves_wf {prog : Prog} {n : Nat} {Ω Ω' : State} {s : 
   | zero | seqDiv | loopDiv | callDiv => cases hres_eq
   | skip | output | ret | panic | brk | cont => cases hres_eq; exact hΩ
   | reorg hreorg _ ih => exact ih (hreorg.preserves_wf hΩ) hres_eq
+  | postReorg _ hreorg ih => cases hres_eq; exact hreorg.preserves_wf (ih hΩ rfl)
   | seqUnit _ _ ih₀ ih₁ | loopContinueInner _ _ ih₀ ih₁ => exact ih₁ (ih₀ hΩ rfl) hres_eq
   | seqPropagate _ _ ih | loopBreakInner _ ih | loopBreakOuter _ ih
   | loopContinueOuter _ ih | loopPanic _ ih | loopReturn _ ih => cases hres_eq; exact ih hΩ rfl

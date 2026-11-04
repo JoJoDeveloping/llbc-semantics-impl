@@ -81,7 +81,8 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
   (if v₀ == v₁ && v₀.isPlainVal then some (v₀, []) else none) <|>
   (match v₀ with
    | .bot τ₀ =>
-     match toAbsAuto? (max Ω_l.nextAbsId Ω_r.nextAbsId) [] v₁ with
+     withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun nextId =>
+     match toAbsAuto? nextId [] v₁ with
      | some (As, _) =>
        if !h.insideBorrowedValue && !v₁.hasOuterLoan &&
           As.all (fun A => !Ω_l.hasAbsId A.absId) &&
@@ -93,7 +94,8 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
    | _ => none) <|>
   (match v₁ with
    | .bot τ₁ =>
-     match toAbsAuto? (max Ω_l.nextAbsId Ω_r.nextAbsId) [] v₀ with
+     withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun nextId =>
+     match toAbsAuto? nextId [] v₀ with
      | some (As, _) =>
        if !h.insideBorrowedValue && !v₀.hasOuterLoan &&
           As.all (fun A => !Ω_l.hasAbsId A.absId) &&
@@ -109,10 +111,10 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
      | some h_loan₀, some h_loan₁ =>
        match Ω_l.lookup h_loan₀, Ω_r.lookup h_loan₁ with
        | some (.loanShr ℓ₀' w₀), some (.loanShr ℓ₁' w₁) =>
-         let ℓ₂ := max Ω_l.nextLoan Ω_r.nextLoan
-         let σ₀ := Ω_l.nextSym
-         let σ₁ := Ω_r.nextSym
-         let absId₀ := max Ω_l.nextAbsId Ω_r.nextAbsId
+         withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ₂ =>
+         withNat Ω_l.nextSym fun σ₀ =>
+         withNat Ω_r.nextSym fun σ₁ =>
+         withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun absId₀ =>
          let absId₁ := absId₀ + 1
          let τ₀ := w₀.ty
          let τ₁ := w₁.ty
@@ -132,8 +134,8 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
        | _, _ => none
      | _, _ => none
    | .loanMut ℓ₀ τ₀, .loanMut ℓ₁ τ₁ =>
-     let ℓ₂ := max Ω_l.nextLoan Ω_r.nextLoan
-     let absId := max Ω_l.nextAbsId Ω_r.nextAbsId
+     withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ₂ =>
+     withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun absId =>
      if τ₀ == τ₁ && !h.insideSharedValue &&
         !Ω_l.hasLoan ℓ₂ && !Ω_r.hasLoan ℓ₂ &&
         !Ω_l.hasAbsId absId && !Ω_r.hasAbsId absId then
@@ -144,9 +146,9 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
                      MarkedVal.right (.loanMut ℓ₁ τ₀)] }])
      else none
    | .loanShr ℓ₀ w₀, .loanShr ℓ₁ w₁ =>
-     let ℓ₂ := max Ω_l.nextLoan Ω_r.nextLoan
-     let σ := max Ω_l.nextSym Ω_r.nextSym
-     let absId := max Ω_l.nextAbsId Ω_r.nextAbsId
+     withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ₂ =>
+     withNat (max Ω_l.nextSym Ω_r.nextSym) fun σ =>
+     withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun absId =>
      let τ := w₀.ty
      match Ω_l.update h (.loanShr ℓ₂ w₀), Ω_r.update h (.loanShr ℓ₂ w₁) with
      | some Ω'_l, some Ω'_r =>
@@ -169,8 +171,8 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
    | .loanMut ℓ₀ τ =>
      match toAbsAuto? 0 [] v₁ with
      | some (As, _) =>
-       let ℓ₁ := max Ω_l.nextLoan Ω_r.nextLoan
-       let absId₀ := max Ω_l.nextAbsId Ω_r.nextAbsId
+       withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ₁ =>
+       withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun absId₀ =>
        let absId₁ := absId₀ + 1
        if v₁.hasNoBorrowsOrBot && !h.insideSharedValue &&
           !Ω_l.hasLoan ℓ₁ && !Ω_r.hasLoan ℓ₁ &&
@@ -190,8 +192,8 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
    | .loanMut ℓ₀ τ =>
      match toAbsAuto? 0 [] v₀ with
      | some (As, _) =>
-       let ℓ₁ := max Ω_l.nextLoan Ω_r.nextLoan
-       let absId₀ := max Ω_l.nextAbsId Ω_r.nextAbsId
+       withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ₁ =>
+       withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun absId₀ =>
        let absId₁ := absId₀ + 1
        if v₀.hasNoBorrowsOrBot && !h.insideSharedValue &&
           !Ω_l.hasLoan ℓ₁ && !Ω_r.hasLoan ℓ₁ &&
@@ -207,7 +209,7 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
        else none
      | none => none
    | _ => none) <|>
-  (let σ := max Ω_l.nextSym Ω_r.nextSym
+  (withNat (max Ω_l.nextSym Ω_r.nextSym) fun σ =>
    let τ := v₀.ty
    if v₀.isPlainVal && v₁.isPlainVal &&
       !Ω_l.hasSym σ && !Ω_r.hasSym σ &&
@@ -221,6 +223,7 @@ private theorem joinVal_of_joinValLeaf? {Ω_l Ω_r : State} {h : Hole} {v₀ v�
     (hj : joinValLeaf? Ω_l Ω_r h v₀ v₁ = some (v₂, As)) :
     JoinVal Ω_l Ω_r h v₀ v₁ v₂ As := by
   unfold joinValLeaf? at hj
+  simp only [withNat_eq] at hj
   rcases eq_of_orElse hj with hbr | hj
   · split at hbr <;> try contradiction
     rename_i hc; simp only [Bool.and_eq_true, beq_iff_eq] at hc
@@ -254,7 +257,6 @@ private theorem joinVal_of_joinValLeaf? {Ω_l Ω_r : State} {h : Hole} {v₀ v�
     · split at hbr <;> try contradiction
       split at hbr <;> try contradiction
       rename_i ℓ₀' w₀ ℓ₁' w₁ hlook₀ hlook₁
-      dsimp only at hbr
       split at hbr <;> try contradiction
       rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hc
       rcases hc with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hp₀⟩, hp₁⟩, hfl_l⟩, hfl_r⟩, hfs₀⟩, hfs₁⟩, hfa₀_l⟩, hfa₀_r⟩, hfa₁_l⟩, hfa₁_r⟩, hsz₀⟩, hsz₁⟩, hu₀⟩, hu₁⟩
@@ -265,16 +267,14 @@ private theorem joinVal_of_joinValLeaf? {Ω_l Ω_r : State} {h : Hole} {v₀ v�
         (State.freshAbsId_of_hasAbsId_false hfa₀_l) (State.freshAbsId_of_hasAbsId_false hfa₀_r)
         (State.freshAbsId_of_hasAbsId_false hfa₁_l) (State.freshAbsId_of_hasAbsId_false hfa₁_r)
         (Nat.ne_of_lt (Nat.lt_succ_self _)) hsz₀ hsz₁ rfl rfl hu₀ hu₁
-    · dsimp only at hbr
-      split at hbr <;> try contradiction
+    · split at hbr <;> try contradiction
       rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hc
       rcases hc with ⟨⟨⟨⟨⟨rfl, hnotShr⟩, hfl_l⟩, hfl_r⟩, hfa_l⟩, hfa_r⟩
       injection hbr with hEq; rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
       exact .mutLoans h _ _ _ _ _ []
         (State.freshLoan_of_hasLoan_false hfl_l) (State.freshLoan_of_hasLoan_false hfl_r)
         (State.freshAbsId_of_hasAbsId_false hfa_l) (State.freshAbsId_of_hasAbsId_false hfa_r) hnotShr
-    · dsimp only at hbr
-      split at hbr <;> try contradiction
+    · split at hbr <;> try contradiction
       rename_i Ω'_l Ω'_r hupd_l hupd_r
       split at hbr <;> try contradiction
       rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
@@ -293,7 +293,6 @@ private theorem joinVal_of_joinValLeaf? {Ω_l Ω_r : State} {h : Hole} {v₀ v�
   · split at hbr <;> try contradiction
     split at hbr <;> try contradiction
     rename_i As_inner _ hto
-    dsimp only at hbr
     split at hbr <;> try contradiction
     rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
     rcases hc with ⟨⟨⟨⟨⟨⟨⟨⟨⟨hnoBorBot, hnotShr⟩, hfl_l⟩, hfl_r⟩, hfa₀_l⟩, hfa₀_r⟩, hfa₁_l⟩, hfa₁_r⟩, hsz⟩, hty⟩
@@ -307,7 +306,6 @@ private theorem joinVal_of_joinValLeaf? {Ω_l Ω_r : State} {h : Hole} {v₀ v�
   · split at hbr <;> try contradiction
     split at hbr <;> try contradiction
     rename_i As_inner _ hto
-    dsimp only at hbr
     split at hbr <;> try contradiction
     rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
     rcases hc with ⟨⟨⟨⟨⟨⟨⟨⟨⟨hnoBorBot, hnotShr⟩, hfl_l⟩, hfl_r⟩, hfa₀_l⟩, hfa₀_r⟩, hfa₁_l⟩, hfa₁_r⟩, hsz⟩, hty⟩
@@ -317,8 +315,7 @@ private theorem joinVal_of_joinValLeaf? {Ω_l Ω_r : State} {h : Hole} {v₀ v�
       (State.freshAbsId_of_hasAbsId_false hfa₀_l) (State.freshAbsId_of_hasAbsId_false hfa₀_r)
       (State.freshAbsId_of_hasAbsId_false hfa₁_l) (State.freshAbsId_of_hasAbsId_false hfa₁_r)
       (Nat.ne_of_lt (Nat.lt_succ_self _)) hsz hty hnotShr
-  · dsimp only at hj
-    split at hj <;> try contradiction
+  · split at hj <;> try contradiction
     rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
     rcases hc with ⟨⟨⟨⟨⟨⟨hp₀, hp₁⟩, hfs_l⟩, hfs_r⟩, hsz₀⟩, hsz₁⟩, hty₁⟩
     injection hj with hEq; rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
@@ -335,7 +332,7 @@ def joinValAuto? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) (fuel : Nat :=
     joinValLeaf? Ω_l Ω_r h v₀ v₁ <|>
     (match v₀, v₁ with
      | .borrowMut ℓ₀ w₀, .borrowMut ℓ₁ w₁ =>
-       if ℓ₀ == ℓ₁ && w₀.canTakeMutBor && w₁.canTakeMutBor then
+       if ℓ₀ == ℓ₁ then
          match joinValAuto? Ω_l Ω_r (h.step .borrowMut) w₀ w₁ fuel' with
          | some (w₂, As) => some (.borrowMut ℓ₀ w₂, As)
          | none => none
@@ -346,28 +343,18 @@ def joinValAuto? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) (fuel : Nat :=
            | some Ω'_l₀, some Ω'_r₀ =>
              let Ω'_l := Ω'_l₀.pushAbsList (As.map (MarkedRegionAbs.projMarked .left))
              let Ω'_r := Ω'_r₀.pushAbsList (As.map (MarkedRegionAbs.projMarked .right))
-             let ℓ₂ := max Ω'_l.nextLoan Ω'_r.nextLoan
-             let ℓ₃ := ℓ₂ + 1
-             let ℓ₄ := ℓ₂ + 2
-             let absId₀ := max Ω'_l.nextAbsId Ω'_r.nextAbsId
-             let absId₁ := absId₀ + 1
+             withNat (max Ω'_l.nextLoan Ω'_r.nextLoan) fun ℓ₂ =>
+             withNat (max Ω'_l.nextAbsId Ω'_r.nextAbsId) fun absId =>
              let τ := w₂.ty
-             if !Ω'_l.hasLoan ℓ₂ && !Ω'_r.hasLoan ℓ₃ &&
-                !Ω'_l.hasLoan ℓ₄ && !Ω'_r.hasLoan ℓ₄ &&
-                !Ω'_l.hasAbsId absId₀ && !Ω'_r.hasAbsId absId₀ &&
-                !Ω'_l.hasAbsId absId₁ && !Ω'_r.hasAbsId absId₁ &&
+             if !Ω'_l.hasLoan ℓ₂ && !Ω'_r.hasLoan ℓ₂ &&
+                !Ω'_l.hasAbsId absId && !Ω'_r.hasAbsId absId &&
                 decide (w₂.sizeof = τ.sizeof) then
-               some (.borrowMut ℓ₄ w₂,
+               some (.borrowMut ℓ₂ w₂,
                  As ++
-                 [{ absId := absId₀, regions := [],
+                 [{ absId := absId, regions := [],
                     vals := [MarkedVal.left (.borrowMut ℓ₀ (.ignored τ)),
                              MarkedVal.right (.borrowMut ℓ₁ (.ignored τ)),
-                             MarkedVal.left (.loanMut ℓ₂ τ),
-                             MarkedVal.right (.loanMut ℓ₃ τ)] },
-                  { absId := absId₁, regions := [],
-                    vals := [MarkedVal.left (.borrowMut ℓ₂ (.ignored τ)),
-                             MarkedVal.right (.borrowMut ℓ₃ (.ignored τ)),
-                             MarkedVal.unmarked (.loanMut ℓ₄ τ)] }])
+                             MarkedVal.unmarked (.loanMut ℓ₂ τ)] }])
              else none
            | _, _ => none
          | none => none
@@ -405,7 +392,7 @@ def joinValAuto? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) (fuel : Nat :=
      | _, _ => none) <|>
     (match v₀ with
      | .loanShr ℓ₀ w₀ =>
-       let ℓ' := Ω_r.nextLoan
+       withNat Ω_r.nextLoan fun ℓ' =>
        if !v₁.isLoanShr && !h.isStepLoanShr &&
           w₀.canTakeImmBor && v₁.canTakeImmBor && !Ω_r.hasLoan ℓ' then
          match Ω_r.update h (.loanShr ℓ' v₁) with
@@ -415,7 +402,7 @@ def joinValAuto? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) (fuel : Nat :=
      | _ => none) <|>
     (match v₁ with
      | .loanShr ℓ₁ w₁ =>
-       let ℓ' := Ω_l.nextLoan
+       withNat Ω_l.nextLoan fun ℓ' =>
        if !v₀.isLoanShr && !h.isStepLoanShr &&
           v₀.canTakeImmBor && w₁.canTakeImmBor && !Ω_l.hasLoan ℓ' then
          match Ω_l.update h (.loanShr ℓ' v₀) with
@@ -432,17 +419,17 @@ theorem joinVal_of_joinValAuto? {Ω_l Ω_r : State} {h : Hole} {v₀ v₁ v₂ :
   | zero => exact joinVal_of_joinValLeaf? hj
   | succ fuel' ih =>
     unfold joinValAuto? at hj
+    simp only [withNat_eq] at hj
     rcases eq_of_orElse hj with hbr | hj
     · exact joinVal_of_joinValLeaf? hbr
     rcases eq_of_orElse hj with hbr | hj
     · split at hbr <;> try contradiction
       · split at hbr
-        · rename_i hc; simp only [Bool.and_eq_true, beq_iff_eq] at hc
-          rcases hc with ⟨⟨rfl, hcan₀⟩, hcan₁⟩
+        · rename_i hc; simp only [beq_iff_eq] at hc; subst hc
           split at hbr <;> try contradiction
           rename_i w₂ As' hinner
           injection hbr with hEq; rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
-          exact .sameMutBorrow _ hcan₀ hcan₁ (ih hinner)
+          exact .sameMutBorrow _ (ih hinner)
         · split at hbr <;> try contradiction
           rename_i hcan; simp only [Bool.and_eq_true] at hcan
           rcases hcan with ⟨hcan₀, hcan₁⟩
@@ -450,24 +437,17 @@ theorem joinVal_of_joinValAuto? {Ω_l Ω_r : State} {h : Hole} {v₀ v₁ v₂ :
           rename_i w₂ As' hinner
           split at hbr <;> try contradiction
           rename_i Ω'_l₀ Ω'_r₀ hupd_l₀ hupd_r₀
-          dsimp only at hbr
           split at hbr <;> try contradiction
           rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
-          rcases hc with ⟨⟨⟨⟨⟨⟨⟨⟨hfl₂, hfl₃⟩, hfl₄_l⟩, hfl₄_r⟩, hfa₀_l⟩, hfa₀_r⟩, hfa₁_l⟩, hfa₁_r⟩, hsz⟩
+          rcases hc with ⟨⟨⟨⟨hfl₂_l, hfl₂_r⟩, hfa_l⟩, hfa_r⟩, hsz⟩
           injection hbr with hEq; rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
-          exact .mutBorrowsPrecise _ _ _ _ _ _ [] [] hcan₀ hcan₁ (ih hinner) hupd_l₀ hupd_r₀
-            (State.freshLoan_of_hasLoan_false hfl₂) (State.freshLoan_of_hasLoan_false hfl₃)
-            (State.freshLoan_of_hasLoan_false hfl₄_l) (State.freshLoan_of_hasLoan_false hfl₄_r)
-            (Nat.ne_of_lt (Nat.lt_trans (Nat.lt_succ_self _) (Nat.lt_succ_self _)))
-            (Nat.ne_of_lt (Nat.lt_succ_self _))
-            (State.freshAbsId_of_hasAbsId_false hfa₀_l) (State.freshAbsId_of_hasAbsId_false hfa₀_r)
-            (State.freshAbsId_of_hasAbsId_false hfa₁_l) (State.freshAbsId_of_hasAbsId_false hfa₁_r)
-            (Nat.ne_of_lt (Nat.lt_succ_self _)) hsz
+          exact .mutBorrows _ _ _ [] hcan₀ hcan₁ (ih hinner) hupd_l₀ hupd_r₀
+            (State.freshLoan_of_hasLoan_false hfl₂_l) (State.freshLoan_of_hasLoan_false hfl₂_r)
+            (State.freshAbsId_of_hasAbsId_false hfa_l) (State.freshAbsId_of_hasAbsId_false hfa_r) hsz
       · split at hbr <;> try contradiction
         rename_i v₂a As₀ hfst
         split at hbr <;> try contradiction
         rename_i Ω'_l₀ Ω'_r₀ hupd_l₀ hupd_r₀
-        dsimp only at hbr
         split at hbr <;> try contradiction
         rename_i v₂b As₁ hsnd
         injection hbr with hEq; rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
@@ -493,7 +473,6 @@ theorem joinVal_of_joinValAuto? {Ω_l Ω_r : State} {h : Hole} {v₀ v₁ v₂ :
         exact .sameSharedLoan _ hcan₀ hcan₁ (ih hinner)
     rcases eq_of_orElse hj with hbr | hj
     · split at hbr <;> try contradiction
-      dsimp only at hbr
       split at hbr <;> try contradiction
       rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
       rcases hc with ⟨⟨⟨⟨hnotShr, hnotStep⟩, hcan₀⟩, hcan₁⟩, hfl⟩
@@ -503,7 +482,6 @@ theorem joinVal_of_joinValAuto? {Ω_l Ω_r : State} {h : Hole} {v₀ v₁ v₂ :
         (Val.not_loanShr_of_isLoanShr_false hnotShr)
         (Hole.not_stepLoanShr_of_isStepLoanShr_false hnotStep)
     · split at hj <;> try contradiction
-      dsimp only at hj
       split at hj <;> try contradiction
       rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
       rcases hc with ⟨⟨⟨⟨hnotShr, hnotStep⟩, hcan₀⟩, hcan₁⟩, hfl⟩
@@ -596,7 +574,8 @@ def joinStateAuto? (Ω_l Ω_r : State) : Option MarkedState :=
       if A_l == A_r then MarkedRegionAbs.unmarked A_l
       else if A_r.vals.isEmpty then MarkedRegionAbs.markLeft A_l
       else MarkedRegionAbs.markRight A_r
-    let ids := (Iris.Std.FiniteMap.toList (M := StateF) Ω_l'.env).map Prod.fst
+    let ids := ((Iris.Std.FiniteMap.toList (M := StateF) Ω_l'.env).filter
+      (fun (id, v_l) => !(v_l.hasNoLoansOrBorrows && Ω_r' id == some v_l))).map Prod.fst
     joinEnvList? ids initMarked Ω_l' Ω_r'
   | _, _ => none
 
@@ -704,7 +683,6 @@ private def collapseMergeUnion? (Ω : MarkedState) : Option MarkedState :=
       else none
 
 private def collapseDup? (Ω : MarkedState) : Option MarkedState :=
-  let σ_next := max (Ω.projMarked .left).nextSym (Ω.projMarked .right).nextSym
   Ω.abs.findSome? fun A =>
     if !(Ω.findAbs? A.absId == some A && decide (Ω.UniqueAbsAt A.absId)) then none
     else
@@ -731,6 +709,7 @@ private def collapseDup? (Ω : MarkedState) : Option MarkedState :=
               if u₀ == u₁ then
                 some (Ω.updateAbsVals A.absId (pre ++ [MarkedVal.unmarked (.loanShr ℓ u₀)] ++ mid ++ suf))
               else
+                withNat (max (Ω.projMarked .left).nextSym (Ω.projMarked .right).nextSym) fun σ_next =>
                 let v_l := if mv₀.mark == some .left then u₀ else u₁
                 let v_r := if mv₀.mark == some .left then u₁ else u₀
                 let τ := v_l.ty
@@ -773,10 +752,10 @@ private def collapseElimShr? (Ω : MarkedState) : Option MarkedState :=
 def collapseStepAuto? (Ω : MarkedState) : Option MarkedState :=
   collapseClearEmpty? Ω <|>
   collapseMergeCancel? Ω <|>
-  collapseMergeUnion? Ω <|>
+  collapseElimShr? Ω <|>
   collapseDup? Ω <|>
   collapseUnmarkShr? Ω <|>
-  collapseElimShr? Ω
+  collapseMergeUnion? Ω
 
 theorem collapse_of_collapseStepAuto? {Ω Ω' : MarkedState}
     (h : collapseStepAuto? Ω = some Ω') :
@@ -860,19 +839,28 @@ theorem collapse_of_collapseStepAuto? {Ω Ω' : MarkedState}
           (fun w hw => by simp only [MarkedRegionAbs.projMarked, List.filterMap_append, List.mem_append] at hw ⊢; exact Or.inl hw)
           h₁ h₂)
   rcases eq_of_orElse h with hbr | h
-  -- 3. MergeAbs (union)
-  · unfold collapseMergeUnion? at hbr
-    refine of_findSome? hbr fun A₀ _ hbr => of_findSome? hbr fun A₁ _ hbr => ?_
+  -- 3. ElimSharedLoan
+  · unfold collapseElimShr? at hbr
+    refine of_findSome? hbr fun A _ hbr => ?_
+    split at hbr; · contradiction
+    rename_i h_hdr
+    simp only [Bool.not_eq_true', Bool.eq_false_iff, Classical.not_not, Bool.and_eq_true,
+      beq_iff_eq, decide_eq_true_eq] at h_hdr
+    rcases h_hdr with ⟨hA, huniq⟩
+    refine of_findSome? hbr fun ⟨pre, mv, suf⟩ hsp hbr => ?_
     dsimp only at hbr
+    have hvals := eq_of_mem_listSplits hsp
     split at hbr <;> try contradiction
-    rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hc
-    rcases hc with ⟨⟨⟨⟨⟨⟨⟨_, _⟩, hA₀⟩, hA₁⟩, hne⟩, huniq₀⟩, huniq₁⟩, hfresh⟩
+    rename_i side ℓ v hm hv_eq
+    split at hbr <;> try contradiction
+    rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
     injection hbr with hEq; subst hEq
-    refine .mergeAbs hA₀ hA₁ hne (.union A₀ A₁ A₀.absId) huniq₀ huniq₁ hfresh
-      (fun m _ h₁ h₂ => False.elim (any_false_contra
-        (fun w hw => by simp only [MarkedRegionAbs.projMarked, List.filterMap_append, List.mem_append] at hw ⊢; exact Or.inr hw) h₁ h₂))
-      (fun m _ h₁ h₂ => False.elim (any_false_contra
-        (fun w hw => by simp only [MarkedRegionAbs.projMarked, List.filterMap_append, List.mem_append] at hw ⊢; exact Or.inl hw) h₁ h₂))
+    have hmv_eq : mv = { mark := some side, val := .loanShr ℓ v } := by
+      cases mv; dsimp at hm hv_eq ⊢; subst hm hv_eq; rfl
+    rw [hmv_eq] at hvals
+    exact .elimSharedLoan side hA hvals hc.1.1
+      (State.not_containsBorrowShrRes_of_hasBorrowShrRes_false hc.1.2)
+      (State.freshLoan_of_hasLoan_false hc.2) huniq
   rcases eq_of_orElse h with hbr | h
   -- 4. Dup rules
   · unfold collapseDup? at hbr
@@ -939,6 +927,7 @@ theorem collapse_of_collapseStepAuto? {Ω Ω' : MarkedState}
         exact .dupSharedLoanSame hA hmarks hvals huniq
       · rcases mv₀ with ⟨m₀, w₀⟩; rcases mv₁ with ⟨m₁, w₁⟩
         dsimp at hv₀ hv₁; subst hv₀ hv₁
+        simp only [withNat_eq] at hbr
         simp only [oppositeMarks, Bool.or_eq_true, Bool.and_eq_true, beq_iff_eq] at hop
         rcases hop with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
         · simp only [beq_self_eq_true, ↓reduceIte] at hbr
@@ -981,37 +970,27 @@ theorem collapse_of_collapseStepAuto? {Ω Ω' : MarkedState}
     obtain ⟨h_l, v_l, hloan_l⟩ := exists_loanShr_of_hasLiveShrLoan hc.1
     obtain ⟨h_r, v_r, hloan_r⟩ := exists_loanShr_of_hasLiveShrLoan hc.2
     exact .unmarkedSharedLoan side hA hvals hloan_l hloan_r huniq
-  -- 6. ElimSharedLoan
-  · unfold collapseElimShr? at h
-    refine of_findSome? h fun A _ h => ?_
-    split at h; · contradiction
-    rename_i h_hdr
-    simp only [Bool.not_eq_true', Bool.eq_false_iff, Classical.not_not, Bool.and_eq_true,
-      beq_iff_eq, decide_eq_true_eq] at h_hdr
-    rcases h_hdr with ⟨hA, huniq⟩
-    refine of_findSome? h fun ⟨pre, mv, suf⟩ hsp h => ?_
+  -- 6. MergeAbs (union)
+  · unfold collapseMergeUnion? at h
+    refine of_findSome? h fun A₀ _ h => of_findSome? h fun A₁ _ h => ?_
     dsimp only at h
-    have hvals := eq_of_mem_listSplits hsp
     split at h <;> try contradiction
-    rename_i side ℓ v hm hv_eq
-    split at h <;> try contradiction
-    rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true'] at hc
+    rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hc
+    rcases hc with ⟨⟨⟨⟨⟨⟨⟨_, _⟩, hA₀⟩, hA₁⟩, hne⟩, huniq₀⟩, huniq₁⟩, hfresh⟩
     injection h with hEq; subst hEq
-    have hmv_eq : mv = { mark := some side, val := .loanShr ℓ v } := by
-      cases mv; dsimp at hm hv_eq ⊢; subst hm hv_eq; rfl
-    rw [hmv_eq] at hvals
-    exact .elimSharedLoan side hA hvals hc.1.1
-      (State.not_containsBorrowShrRes_of_hasBorrowShrRes_false hc.1.2)
-      (State.freshLoan_of_hasLoan_false hc.2) huniq
+    refine .mergeAbs hA₀ hA₁ hne (.union A₀ A₁ A₀.absId) huniq₀ huniq₁ hfresh
+      (fun m _ h₁ h₂ => False.elim (any_false_contra
+        (fun w hw => by simp only [MarkedRegionAbs.projMarked, List.filterMap_append, List.mem_append] at hw ⊢; exact Or.inr hw) h₁ h₂))
+      (fun m _ h₁ h₂ => False.elim (any_false_contra
+        (fun w hw => by simp only [MarkedRegionAbs.projMarked, List.filterMap_append, List.mem_append] at hw ⊢; exact Or.inl hw) h₁ h₂))
 
 /-- Multi-step computable collapse `CollapseStar Ω Ω'`. -/
 def collapseStarAuto? : Nat → MarkedState → Option MarkedState
   | 0, Ω => some Ω
   | fuel + 1, Ω =>
-    if Ω.hasNoMarks then some Ω
-    else match collapseStepAuto? Ω with
-      | some Ω₁ => collapseStarAuto? fuel Ω₁
-      | none => some Ω
+    match collapseStepAuto? Ω with
+    | some Ω₁ => collapseStarAuto? fuel Ω₁
+    | none => some Ω
 
 theorem collapseStar_of_collapseStarAuto? {fuel : Nat} {Ω Ω' : MarkedState}
     (h : collapseStarAuto? fuel Ω = some Ω') :
@@ -1021,11 +1000,9 @@ theorem collapseStar_of_collapseStarAuto? {fuel : Nat} {Ω Ω' : MarkedState}
   | succ fuel ih =>
     simp only [collapseStarAuto?] at h
     split at h
+    · rename_i Ω₁ hstep
+      exact .step (collapse_of_collapseStepAuto? hstep) (ih h)
     · injection h with hEq; subst hEq; exact .refl Ω
-    · split at h
-      · rename_i Ω₁ hstep
-        exact .step (collapse_of_collapseStepAuto? hstep) (ih h)
-      · injection h with hEq; subst hEq; exact .refl Ω
 
 /-- Convert remaining anonymous `.unnamed` variables (containing borrows or loans) in `Ω` into
     region abstractions via `.anonToAbs`. -/
@@ -1064,13 +1041,13 @@ private theorem stateRel_of_renameAbsId? {Ω Ω' : State} {oldId newId : AbsId}
   exact StateRel.trans (StateRel.le_intro_empty_abs (State.freshAbsId_of_hasAbsId_false hf))
     (stateRel_of_runStateRelStep? h)
 
-/-- Rename any region abstractions in `Ω_r` that are not identical to an abstraction in `Ω_l.abs`
+/-- Rename any region abstractions in `Ω_r` that are regionless or not identical to an abstraction in `Ω_l.abs`
     (so they move to the end of `Ω_r.abs` with a fresh `AbsId` after any left-only empty abstractions). -/
 private def renameRightOnlyAbs? (Ω_l : State) : List RegionAbs → State → Option State
   | [], Ω_r => some Ω_r
   | A :: rest, Ω_r =>
-    if !Ω_l.abs.contains A then
-      let newId := max Ω_l.nextAbsId Ω_r.nextAbsId
+    if A.regions.isEmpty || !Ω_l.abs.contains A then
+      withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun newId =>
       match renameAbsId? Ω_r A.absId newId with
       | some Ω_r₁ => renameRightOnlyAbs? Ω_l rest Ω_r₁
       | none => renameRightOnlyAbs? Ω_l rest Ω_r
@@ -1083,7 +1060,7 @@ private theorem stateRel_of_renameRightOnlyAbs? {Ω_l : State} {As : List Region
   induction As generalizing Ω_r with
   | nil => injection h with hEq; subst hEq; exact .refl Ω_r
   | cons A rest ih =>
-    simp only [renameRightOnlyAbs?] at h
+    simp only [renameRightOnlyAbs?, withNat_eq] at h
     split at h
     · split at h
       · rename_i Ω_r₁ hren
@@ -1094,21 +1071,25 @@ private theorem stateRel_of_renameRightOnlyAbs? {Ω_l : State} {As : List Region
 /-- Normalize two states `Ω₀` and `Ω₁` prior to joining by:
     1. Erasing plain `.unnamed` bindings on both sides;
     2. Converting any remaining `.unnamed` bindings in `Ω₀` into region abstractions;
-    3. Introducing empty abstractions on `Ω₁` for any left-only abstractions in `Ω₀`;
-    4. Renaming any pre-existing right-only region abstractions in `Ω₁` to fresh `AbsId`s at the end of `Ω₁.abs`;
-    5. Converting any remaining `.unnamed` bindings in `Ω₁` into region abstractions. -/
+    3. Renaming any regionless or left-only region abstractions in `Ω₀` to fresh `AbsId`s not in `Ω₁`;
+    4. Introducing empty abstractions on `Ω₁` for any regionless or left-only abstractions in `Ω₀`;
+    5. Renaming any pre-existing regionless or right-only region abstractions in `Ω₁` to fresh `AbsId`s at the end of `Ω₁.abs`;
+    6. Converting any remaining `.unnamed` bindings in `Ω₁` into region abstractions. -/
 def prepareStatesForJoin? (Ω₀ Ω₁ : State) : Option (State × State) :=
   match runStateRelStep? Ω₀ .eraseAllAnons, runStateRelStep? Ω₁ .eraseAllAnons with
   | some Ω₀_a, some Ω₁_a =>
     match normalizeAnonsToAbsList? Ω₀_a.allUnnamed Ω₀_a with
     | some Ω₀_b =>
-      let leftOnly := Ω₀_b.abs.filter (fun A => !Ω₁_a.abs.contains A)
-      match pushEmptyAbsList? leftOnly Ω₁_a with
-      | some Ω₁_b =>
-        match renameRightOnlyAbs? Ω₀_b Ω₁_a.abs Ω₁_b with
-        | some Ω₁_c =>
-          match normalizeAnonsToAbsList? Ω₁_c.allUnnamed Ω₁_c with
-          | some Ω₁_d => some (Ω₀_b, Ω₁_d)
+      match renameRightOnlyAbs? Ω₁_a Ω₀_b.abs Ω₀_b with
+      | some Ω₀_c =>
+        let leftOnly := Ω₀_c.abs.filter (fun A => A.regions.isEmpty || !Ω₁_a.abs.contains A)
+        match pushEmptyAbsList? leftOnly Ω₁_a with
+        | some Ω₁_b =>
+          match renameRightOnlyAbs? Ω₀_c Ω₁_a.abs Ω₁_b with
+          | some Ω₁_c =>
+            match normalizeAnonsToAbsList? Ω₁_c.allUnnamed Ω₁_c with
+            | some Ω₁_d => some (Ω₀_c, Ω₁_d)
+            | none => none
           | none => none
         | none => none
       | none => none
@@ -1124,13 +1105,17 @@ theorem stateRel_of_prepareStatesForJoin? {Ω₀ Ω₁ Ω₀' Ω₁' : State}
   split at h <;> try contradiction
   rename_i Ω₀_b hnorm₀
   split at h <;> try contradiction
+  rename_i Ω₀_c hren₀
+  split at h <;> try contradiction
   rename_i Ω₁_b hpush₁
   split at h <;> try contradiction
   rename_i Ω₁_c hren₁
   split at h <;> try contradiction
   rename_i Ω₁_d hnorm₁
   injection h with hEq; rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
-  exact ⟨StateRel.trans (stateRel_of_runStateRelStep? herase₀) (stateRel_of_normalizeAnonsToAbsList? hnorm₀),
+  exact ⟨StateRel.trans (stateRel_of_runStateRelStep? herase₀)
+           (StateRel.trans (stateRel_of_normalizeAnonsToAbsList? hnorm₀)
+             (stateRel_of_renameRightOnlyAbs? hren₀)),
          StateRel.trans (stateRel_of_runStateRelStep? herase₁)
            (StateRel.trans (stateRel_of_pushEmptyAbsList? hpush₁)
              (StateRel.trans (stateRel_of_renameRightOnlyAbs? hren₁)
