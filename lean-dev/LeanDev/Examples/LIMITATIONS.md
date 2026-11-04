@@ -107,6 +107,8 @@ fn option_mut_ref(b: bool) {
     - `StateRel.toSymbolic` (and `JoinVal.symbolic`) requires `v.isPlainVal = true` (no borrows or loans),
     - `JoinVal` only has homogeneous `Join-Inl` (`.left ⊔ .left`) and `Join-Inr` (`.right ⊔ .right`), and
     - Replacing `opt` with `.bot` makes a subsequent `match opt` stuck.
+- **Comparison with OCaml Aeneas (Shelved)**:
+  - Because functional translation ([`LeanDev/LLBCSharp/HLLC/Semantics.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/HLLC/Semantics.lean)) requires collapsing branches into a **single** symbolic state at joins and loop headers, supporting 2.1 requires allowing symbolic values of borrow-containing sum types (`σ : (&'a mut T) + unit`) together with **symbolic loan/borrow projectors** (`AProjLoans` / `AProjBorrows`, as in Aeneas's [`InterpMatchCtxs.ml`](file:///usr/local/google/home/jhostert/internship/aeneas/aeneas/src/interp/InterpMatchCtxs.ml) and [`InterpProjectors.ml`](file:///usr/local/google/home/jhostert/internship/aeneas/aeneas/src/interp/InterpProjectors.ml)) and reducing those projectors during symbolic sum expansion.
 
 ### 2.2 One-Sided Dead Nested Borrow at a Branch Join or Loop End — **Resolved (`SymEvalStmt.postReorg` Added to Theory & Checker)**
 ```rust
@@ -146,6 +148,8 @@ fn join_nested_mut<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) {
     hplain_abs : h_loan.insideAbs = Bool.true → v.hasPlainTy τ = Bool.true
     ```
   - Because `h_loan` is inside `A` (`h_loan.insideAbs = true`) and `v = .borrowMut ℓ_ext _` has type `.refMut 0 .int` (`hasPlainTy = false`), `Reorg.endMutBorrow` is blocked by `hplain_abs` (and `ℓ_ext` is an external caller loan that cannot be ended inside the callee).
+- **Comparison with OCaml Aeneas**:
+  - Aeneas supports *ending* a mutable borrow of a non-plain type whose loan is inside an abstraction by projecting the given-back value via [`apply_proj_borrows`](file:///usr/local/google/home/jhostert/internship/aeneas/aeneas/src/interp/InterpProjectors.ml#L102-L253) into `AEndedMutLoan { child; given_back; ... }` ([`give_back_value`](file:///usr/local/google/home/jhostert/internship/aeneas/aeneas/src/interp/InterpBorrows.ml#L494-L513)). However, *joining* two distinct outer mutable borrows of a nested-borrow type (`&mut (&'a mut T)` with `bid0 ≠ bid1`) at a control-flow join is not supported in Aeneas either ([`match_mut_borrows`](file:///usr/local/google/home/jhostert/internship/aeneas/aeneas/src/interp/InterpMatchCtxs.ml#L1081-L1082)).
 
 ---
 

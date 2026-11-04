@@ -620,14 +620,14 @@ theorem List.getElem?_append_pair_ne {α : Type} (pre suf : List α) (w v₀ v�
     (hne₀ : idx ≠ pre.length) (hne₁ : idx ≠ pre.length + 1) :
     (pre ++ [v₀, v₁] ++ suf)[idx]? = (pre ++ [w] ++ suf)[if idx < pre.length then idx else idx - 1]? := by
   by_cases hlt : idx < pre.length
-  · rw [if_pos hlt]
+  · rw [ite_eq_left hlt]
     have hlen₁ : idx < (pre ++ [v₀, v₁]).length := by
       simp only [List.length_append, List.length_cons, List.length_nil]; omega
     have hlen₂ : idx < (pre ++ [w]).length := by
       simp only [List.length_append, List.length_cons, List.length_nil]; omega
     rw [List.getElem?_append_left hlen₁, List.getElem?_append_left hlen₂]
     rw [List.getElem?_append_left hlt, List.getElem?_append_left hlt]
-  · rw [if_neg hlt]
+  · rw [ite_eq_right hlt]
     have hle₁ : (pre ++ [v₀, v₁]).length ≤ idx := by
       simp only [List.length_append, List.length_cons, List.length_nil]; omega
     have hle₂ : (pre ++ [w]).length ≤ idx - 1 := by
@@ -645,11 +645,11 @@ theorem List.set_append_pair_ne {α : Type} (pre suf : List α) (w v₀ v₁ u :
       (pre ++ [v₀, v₁] ++ suf).set idx u = pre' ++ [v₀, v₁] ++ suf' := by
   dsimp only
   by_cases hlt : idx < pre.length
-  · rw [if_pos hlt]
+  · rw [ite_eq_left hlt]
     refine ⟨pre.set idx u, suf, ?_, ?_⟩
     · rw [List.append_assoc pre [w] suf, List.set_append_left idx u (s := pre) hlt, ← List.append_assoc]
     · rw [List.append_assoc pre [v₀, v₁] suf, List.set_append_left idx u (s := pre) hlt, ← List.append_assoc]
-  · rw [if_neg hlt]
+  · rw [ite_eq_right hlt]
     refine ⟨pre, suf.set (idx - pre.length - 2) u, ?_, ?_⟩
     · have hle : (pre ++ [w]).length ≤ idx - 1 := by
         simp only [List.length_append, List.length_cons, List.length_nil]; omega
@@ -724,14 +724,14 @@ theorem List.getElem?_append_singleton_ne {α : Type} (pre suf : List α) (b : �
     (pre ++ [b, b] ++ suf)[idx_l]? = (pre ++ [b] ++ suf)[idx]? := by
   dsimp only
   by_cases hlt : idx < pre.length
-  · rw [if_pos hlt]
+  · rw [ite_eq_left hlt]
     have hlen₁ : idx < (pre ++ [b, b]).length := by
       simp only [List.length_append, List.length_cons, List.length_nil]; omega
     have hlen₂ : idx < (pre ++ [b]).length := by
       simp only [List.length_append, List.length_singleton]; omega
     rw [List.getElem?_append_left hlen₁, List.getElem?_append_left hlen₂]
     rw [List.getElem?_append_left hlt, List.getElem?_append_left hlt]
-  · rw [if_neg hlt]
+  · rw [ite_eq_right hlt]
     have hgt : pre.length < idx := by omega
     have hle₁ : (pre ++ [b, b]).length ≤ idx + 1 := by
       simp only [List.length_append, List.length_cons, List.length_nil]; omega
@@ -750,11 +750,11 @@ theorem List.set_append_singleton_ne {α : Type} (pre suf : List α) (b u : α) 
       (pre ++ [b] ++ suf).set idx u = pre' ++ [b] ++ suf' := by
   dsimp only
   by_cases hlt : idx < pre.length
-  · rw [if_pos hlt]
+  · rw [ite_eq_left hlt]
     refine ⟨pre.set idx u, suf, ?_, ?_⟩
     · rw [List.append_assoc pre [b, b] suf, List.set_append_left idx u (s := pre) hlt, ← List.append_assoc]
     · rw [List.append_assoc pre [b] suf, List.set_append_left idx u (s := pre) hlt, ← List.append_assoc]
-  · rw [if_neg hlt]
+  · rw [ite_eq_right hlt]
     have hgt : pre.length < idx := by omega
     have hsub₁ : idx + 1 - (pre.length + 2) = idx - pre.length - 1 := by omega
     have hsub₂ : idx - (pre.length + 1) = idx - pre.length - 1 := by omega

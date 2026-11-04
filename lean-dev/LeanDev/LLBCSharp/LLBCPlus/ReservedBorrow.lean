@@ -686,7 +686,7 @@ theorem shrResBorrow_freshSharedLoan
           have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
           exact StateRel.freshSharedLoan
             (by rw [State.lookup_set_ne_root _ _ hne, hlook])
-            (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [Val.containsLoan, hne_0r]))
+            (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [hne_0r]))
             (by rw [State.update_set_ne_root _ _ _ hne, hupd]; rfl)
             hnotLoanShr ((Hole.uniqueAbsIn_set _ _ _ _).mpr huniq) hnotStepShr
         | _ => simp [Val.outerLoanShr?] at houter
@@ -715,7 +715,7 @@ theorem shrResBorrow_freshSharedLoan
           (by rw [State.lookup_set_ne_root _ _ hne_w, hlook_w])
           (State.FreshLoan.set_of_false
             (State.freshLoan_of_update_loanShr_ne hfreshLoan hlook_l hne_0ℓ hupd_ℓ_l)
-            (.var x) (by simp [Val.containsLoan, hne_0ℓ]))
+            (.var x) (by simp [hne_0ℓ]))
           (by rw [State.update_set_ne_root _ _ _ hne_w, hupd_w_step]; rfl)
           hnotLoanShr ((Hole.uniqueAbsIn_set _ _ _ _).mpr huniq_w)
           (Hole.append_prepend_ne_step_loanShr hnotStepShr h)
@@ -738,7 +738,7 @@ theorem shrResBorrow_freshSharedLoan
       have hne := State.root_ne_id_of_lookup_of_eq_none hlook_a_h₀ hx_a
       exact StateRel.freshSharedLoan
         (by rw [State.lookup_set_ne_root _ _ hne, hlook_a_h₀])
-        (State.FreshLoan.set_of_false hfl_a (.var x) (by simp [Val.containsLoan, hne_0ℓ]))
+        (State.FreshLoan.set_of_false hfl_a (.var x) (by simp [hne_0ℓ]))
         (by rw [State.update_set_ne_root _ _ _ hne, h₁]; rfl)
         hnotLoanShr ((Hole.uniqueAbsIn_set _ _ _ _).mpr (huniq.of_update hupd_a)) hnotStepShr
 
@@ -787,7 +787,7 @@ theorem shrResBorrow_reborrowMutBorrow
       rw [State.set_set_comm Ω₁ _ _ (hne_uv x)]
       exact StateRel.reborrowMutBorrow
         (by rw [State.lookup_set_ne_root _ _ hne, hlook])
-        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [Val.containsLoan, hne_1r]))
+        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [hne_1r]))
         (by rw [State.update_set_ne_root _ _ _ hne, hupd]; rfl)
         (by rw [State.set_ne _ _ (hne_uv x), hfreshAnon])
         hsize ((Hole.uniqueAbsIn_set _ _ _ _).mpr huniq)
@@ -822,7 +822,7 @@ theorem shrResBorrow_reborrowMutBorrow
         (by rw [State.lookup_set_ne_root _ _ hne_w, hlook_w])
         (State.FreshLoan.set_of_false
           (State.freshLoan_of_update_loanShr_ne hfreshLoan hlook_l hne_1ℓ hupd_ℓ_l)
-          (.var x) (by simp [Val.containsLoan, hne_1ℓ]))
+          (.var x) (by simp [hne_1ℓ]))
         (by rw [State.update_set_ne_root _ _ _ hne_w, hupd_w_step]; rfl)
         (by rw [State.set_ne _ _ (hne_uv x), hfreshAnon_w])
         hsize ((Hole.uniqueAbsIn_set _ _ _ _).mpr huniq_w)
@@ -858,7 +858,7 @@ theorem shrResBorrow_reborrowMutBorrow
         rw [State.set_set_comm Ω₁ _ _ (hne_uv x)]
         exact StateRel.reborrowMutBorrow
           (by rw [State.lookup_set_ne_root _ _ hne, hlook])
-          (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [Val.containsLoan, hne_1r]))
+          (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [hne_1r]))
           (by rw [State.update_set_ne_root _ _ _ hne, hupd]; rfl)
           (by rw [State.set_ne _ _ (hne_uv x), hfreshAnon])
           hsize ((Hole.uniqueAbsIn_set _ _ _ _).mpr huniq)
@@ -898,7 +898,7 @@ theorem shrResBorrow_reborrowMutBorrow
           (by rw [State.lookup_set_ne_root _ _ hne_h₀, hlook'_h₀])
           (State.FreshLoan.set_of_false
             (State.freshLoan_of_update_loanShr_ne hfreshLoan hlook_l hne_1ℓ hupd_ℓ_l)
-            (.var x) (by simp [Val.containsLoan, hne_1ℓ]))
+            (.var x) (by simp [hne_1ℓ]))
           (by rw [State.update_set_ne_root _ _ _ hne_h₀, hupd₁_eq]; rfl)
           (by rw [State.set_ne _ _ (hne_uv x), hfreshAnon_ℓ])
           hu'_sz ((Hole.uniqueAbsIn_set _ _ _ _).mpr (huniq.of_update hupd_ℓ_l))
@@ -930,7 +930,7 @@ theorem shrResBorrow_reborrowMutBorrow
       rw [State.set_set_comm Ω₁_b _ _ (hne_uv x)]
       exact StateRel.reborrowMutBorrow
         (by rw [State.lookup_set_ne_root _ _ hne, hlook_a_h₀])
-        (State.FreshLoan.set_of_false hfl_a (.var x) (by simp [Val.containsLoan, hne_1ℓ]))
+        (State.FreshLoan.set_of_false hfl_a (.var x) (by simp [hne_1ℓ]))
         (by rw [State.update_set_ne_root _ _ _ hne, h₁]; rfl)
         (by rw [State.set_ne _ _ (hne_uv x), hfreshAnon_b])
         hsize ((Hole.uniqueAbsIn_set _ _ _ _).mpr (huniq.of_update hupd_a))
@@ -1260,9 +1260,9 @@ theorem shrResBorrow_substLoan
             State.not_containsLoanMut_set_of_false hnlm (.var x) (by cases isShr <;> rfl),
             State.not_containsBorrowMut_set_of_false hnbm (.var x) (by cases isShr <;> rfl)⟩
         · exact State.ValidSubstLoan.set_of_copyVal hx_l (by cases isShr <;> rfl) (by cases isShr <;> rfl) (by cases isShr <;> rfl)
-            (fun _ => by simp [Val.containsBorrowShrRes, Ne.symm heq_old]) hvalid
+            (fun _ => by simp [Ne.symm heq_old]) hvalid
       have hstep := StateRel.substLoan (ℓ_new := ℓ_new) (ℓ_old := ℓ_old)
-        (State.FreshLoan.set_of_false hfresh (.var x) (by simp [Val.containsLoan, hne_ln.symm]))
+        (State.FreshLoan.set_of_false hfresh (.var x) (by simp [hne_ln.symm]))
         hvalid_set
       rw [State.substLoan_set_comm] at hstep
       simpa [Val.substLoan] using hstep
@@ -1289,11 +1289,11 @@ theorem shrResBorrow_substLoan
       State.validSubstLoan_of_update_loanShr_ne huniq_l hlook_l hne_old hupd_ℓ_l hvalid
     have hvalid_set : (Ω'_l.set (.var x) ((mkBor isShr ℓ))).ValidSubstLoan ℓ_old :=
       State.ValidSubstLoan.set_of_copyVal hx'_l (by cases isShr <;> rfl) (by cases isShr <;> rfl) (by cases isShr <;> rfl)
-        (fun _ => by simp [Val.containsBorrowShrRes, hne_old]) hvalid'
+        (fun _ => by simp [hne_old]) hvalid'
     have hfresh' : Ω'_l.FreshLoan ℓ_new :=
       State.freshLoan_of_update_loanShr_ne hfresh hlook_l hne_new hupd_ℓ_l
     have hstep := StateRel.substLoan (ℓ_new := ℓ_new) (ℓ_old := ℓ_old)
-      (State.FreshLoan.set_of_false hfresh' (.var x) (by simp [Val.containsLoan, hne_new]))
+      (State.FreshLoan.set_of_false hfresh' (.var x) (by simp [hne_new]))
       hvalid_set
     rw [State.substLoan_set_comm] at hstep
     simpa [Val.substLoan, hbeq] using hstep
@@ -1388,7 +1388,7 @@ theorem shrResBorrow_reborrowSharedBorrow_pos_priv
       refine StateRel.reborrowSharedBorrow (regions := regions)
         (by rw [State.lookup_set_ne_root _ _ hne, hlook])
         (hpart.set_of_not_containsSym_fresh (.var x) fun _ _ => by cases isShr <;> rfl)
-        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [Val.containsLoan, hne_1r]))
+        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [hne_1r]))
         hfreshAbs
         (by rw [State.update_set_ne_root _ _ _ hne, hupd]; rfl)
         (hrew.set_ne_root hx₁ ((mkBor isShr ℓ_r)))
@@ -1488,7 +1488,7 @@ theorem shrResBorrow_reborrowSharedBorrow_pos_priv
       ((hpart.of_update_loanShr hlook_l hupd_ℓ_l).set_of_not_containsSym_fresh (.var x) fun _ _ => by cases isShr <;> rfl)
       (State.FreshLoan.set_of_false
         (State.freshLoan_of_update_loanShr_ne hfreshLoan hlook_l hne_1ℓ hupd_ℓ_l)
-        (.var x) (by simp [Val.containsLoan, hne_1ℓ]))
+        (.var x) (by simp [hne_1ℓ]))
       ((hfreshAbs.of_update_priv hupd_ℓ_l).set (.var x) ((mkBor isShr ℓ)))
       (by rw [State.update_set_ne_root _ _ _ hne_w, hupd_w_step]; rfl)
       (hrew_w.set_ne_root hx₁_w ((mkBor isShr ℓ)))
@@ -1567,7 +1567,7 @@ theorem shrResBorrow_reborrowSharedBorrow
       refine StateRel.reborrowSharedBorrow (regions := regions)
         (by rw [State.lookup_set_ne_root _ _ hne, hlook])
         (hpart.set_of_not_containsSym_fresh (.var x) fun _ _ => by cases isShr <;> rfl)
-        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [Val.containsLoan, hne_10]))
+        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [hne_10]))
         hfreshAbs
         (by rw [State.update_set_ne_root _ _ _ hne, hupd]; rfl)
         (hrew.set_ne_root hx₁ ((mkBor isShr ℓ_r)))
@@ -1688,7 +1688,7 @@ theorem shrResBorrow_reborrowSharedLoan_pos_priv
       rw [State.set_pushAbs_comm]
       refine StateRel.reborrowSharedLoan (regions := regions)
         hlook_set hpart_set
-        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [Val.containsLoan, hne_1r]))
+        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [hne_1r]))
         (hfreshAbs.set (.var x) ((mkBor isShr ℓ_r)))
         hupd_set hnoLS_set hrew_set
         (Or.inr (StateRel.reborrowSharedLoan_freshLoan_of_noMixedLoans hnoMixed_set
@@ -1806,7 +1806,7 @@ theorem shrResBorrow_reborrowSharedLoan_pos_priv
       hlook_set hpart_set
       (State.FreshLoan.set_of_false
         (State.freshLoan_of_update_loanShr_ne hfreshLoan hlook_l hne_1ℓ hupd_ℓ_l)
-        (.var x) (by simp [Val.containsLoan, hne_1ℓ]))
+        (.var x) (by simp [hne_1ℓ]))
       ((hfreshAbs.of_update_priv hupd_ℓ_l).set (.var x) ((mkBor isShr ℓ)))
       hupd_set hnoLS_set hrew_set
       (Or.inr (StateRel.reborrowSharedLoan_freshLoan_of_noMixedLoans hnoMixed_set
@@ -1904,7 +1904,7 @@ theorem shrResBorrow_reborrowSharedLoan
       rw [State.set_pushAbs_comm]
       refine StateRel.reborrowSharedLoan (regions := regions)
         hlook_set hpart_set
-        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [Val.containsLoan, hne_r0]))
+        (State.FreshLoan.set_of_false hfreshLoan (.var x) (by simp [hne_r0]))
         (hfreshAbs.set (.var x) ((mkBor isShr ℓ₀)))
         hupd_set hnoLS_set hrew_full
         (Or.inr (StateRel.reborrowSharedLoan_freshLoan_of_noMixedLoans hnoMixed_set
@@ -2228,7 +2228,7 @@ theorem shrResBorrow_aux
             rw [State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs,
                 State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs, hlook_l]
           exact State.freshLoan_of_update_loanShr_ne hfl_rem hlook_rem hne_ℓ hupd_rem
-      exact ⟨State.FreshLoan.set_of_false hfl_rem_a (.var x) (by simp [Val.containsLoan, hne_ℓ]), hA_no⟩
+      exact ⟨State.FreshLoan.set_of_false hfl_rem_a (.var x) (by simp [hne_ℓ]), hA_no⟩
   | @clearAbs Ω_l A hA hempty huniq =>
     have hlook_eq : (Ω_l.removeAbs A.absId).lookup h = Ω_l.lookup h :=
       State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs
@@ -2272,7 +2272,7 @@ theorem shrResBorrow_aux
     rw [State.set_set_comm Ω₁_b _ _ (hne_uv u₀ x)]
     exact StateRel.freshMutLoan
       (by rw [State.lookup_set_ne_root _ _ hne, hlook_a_h₀])
-      (State.FreshLoan.set_of_false hfl_a (.var x) (by simp [Val.containsLoan, hne_0ℓ]))
+      (State.FreshLoan.set_of_false hfl_a (.var x) (by simp [hne_0ℓ]))
       (by rw [State.update_set_ne_root _ _ _ hne, h₁]; rfl)
       (by rw [State.set_ne _ _ (hne_uv u₀ x), hfreshAnon_b])
       hsize hnotInShr hnotInAbs
@@ -2343,9 +2343,9 @@ theorem shrResBorrow_aux
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook_a_h₀ hx_a
     exact StateRel.absEndSharedLoan hinAbs
       (by rw [State.lookup_set_ne_root _ _ hne, hlook_a_h₀])
-      (State.not_containsBorrowShrRes_set_of_false hnoBor_a (.var x) (by simp [Val.containsBorrowShrRes, hne_0ℓ]))
+      (State.not_containsBorrowShrRes_set_of_false hnoBor_a (.var x) (by simp [hne_0ℓ]))
       (by rw [State.update_set_ne_root _ _ _ hne, h₁]; rfl)
-      (State.FreshLoan.set_of_false hfl_b (.var x) (by simp [Val.containsLoan, hne_0ℓ]))
+      (State.FreshLoan.set_of_false hfl_b (.var x) (by simp [hne_0ℓ]))
       ((Hole.uniqueAbsIn_set _ _ _ _).mpr (huniq.of_update hupd_a))
   | @absEndDupSharedBorrow Ω_l A ℓ₀ pre suf hA hvals hloan_ex huniq =>
     have hlook_eq : (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf)).lookup h = Ω_l.lookup h :=

@@ -28,7 +28,7 @@ theorem finish_sharedBorrow_step {R : Loan → Loan → Prop} {Ω_l Ω_r Ω'_r :
     (hres_r : ResolvePlace Ω_r .imm p h_r)
     (hlook_r : Ω_r.lookup h_r = some v_r)
     (himm_r : v_r.canTakeImmBor = Bool.true)
-    (hloan_r : SharedLoanStep Ω_r v_r v'_r ℓ_r)
+    (_hloan_r : SharedLoanStep Ω_r v_r v'_r ℓ_r)
     (hupd_r : Ω_r.update h_r v'_r = some Ω'_r)
     (hphase1 : ∀ {x : Var} {ℓ_l : Loan} {v'_l : Val} {Ω'_l : State} {h_l : Hole} {v_l : Val},
       Ω_l.lookup h_l = some v_l →

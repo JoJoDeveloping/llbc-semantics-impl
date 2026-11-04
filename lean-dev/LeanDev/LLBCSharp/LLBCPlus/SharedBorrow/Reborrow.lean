@@ -1585,13 +1585,13 @@ derivable when `ℓ_r` has no other borrower (`absEndSharedLoan` on `ℓ_r`, the
 theorem sharedBorrow_absEndSharedLoan_stacked_priv
     {Ω_l Ω_r : State} {p : Place} {h₀ : Hole} {ℓ ℓ_r : Loan} {w₀ : Val}
     (hΩ_l : Ω_l.WF)
-    (hinAbs : h₀.insideAbs = Bool.true)
+    (_hinAbs : h₀.insideAbs = Bool.true)
     (hlook₀ : Ω_l.lookup h₀ = some (.loanShr ℓ (.loanShr ℓ_r w₀)))
-    (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ)
-    (hupd : Ω_l.update h₀ (.loanShr ℓ_r w₀) = some Ω_r)
-    (hfreshLoan : Ω_r.FreshLoan ℓ)
-    (huniq : h₀.UniqueAbsIn Ω_l)
-    (hres_l : ResolvePlace Ω_l .imm p h₀) :
+    (_hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ)
+    (_hupd : Ω_l.update h₀ (.loanShr ℓ_r w₀) = some Ω_r)
+    (_hfreshLoan : Ω_r.FreshLoan ℓ)
+    (_huniq : h₀.UniqueAbsIn Ω_l)
+    (_hres_l : ResolvePlace Ω_l .imm p h₀) :
     ValStateRel (.borrowShr ℓ) Ω_l (.borrowShr ℓ_r) Ω_r := by
   exact False.elim (hΩ_l.noStackedLoanShr.not_lookup_stacked hlook₀)
 
@@ -2174,7 +2174,7 @@ theorem sharedBorrow_reborrowSharedBorrow_outside_priv
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r)
     (hlook_r : (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }).lookup h_r
       = some v_r)
-    (himm_r : v_r.canTakeImmBor = Bool.true)
+    (_himm_r : v_r.canTakeImmBor = Bool.true)
     (hloan_r : SharedLoanStep
       (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }) v_r v'_r ℓ_r)
     (hupd_r : (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }).update h_r v'_r
@@ -2223,7 +2223,7 @@ theorem sharedBorrow_reborrowSharedLoan_outside_priv
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃)
     (hlook_r : (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }).lookup h_r
       = some v_r)
-    (himm_r : v_r.canTakeImmBor = Bool.true)
+    (_himm_r : v_r.canTakeImmBor = Bool.true)
     (hloan_r : SharedLoanStep
       (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }) v_r v'_r ℓ_r)
     (hupd_r : (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }).update h_r v'_r
