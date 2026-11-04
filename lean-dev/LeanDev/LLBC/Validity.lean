@@ -1930,32 +1930,4 @@ theorem StepEvalStmt.wf_of_empty {prog : Prog} {n : Nat} {Ω' : State} {s : Stmt
     Ω'.WF :=
   heval.preserves_wf State.WF.empty
 
-/-!
-================================================================================
-## Key Theorems Summary
-================================================================================
--/
-
--- 1. Empty state validity
-#check @State.WF.empty
-
--- 2. Sanity properties of valid states (`State.WF`)
-#check @State.WF.isLLBC
-#check @State.WF.lookup_wf
-#check @State.WF.no_nested_loanShr
-#check @State.WF.borrowMut_hole_has_loanMut_hole
-#check @State.WF.borrowShr_hole_has_loanShr_hole
-#check @State.WF.borrowRes_hole_has_loanShr_hole
-#check @State.WF.resolvePlaceIn_unwraps_at_most_one_loanShr
-#check @ReadPlace.val_wf
-
--- 3. Preservation of validity across all LLBC steps
-#check @CopyVal.wf_and_counts
-#check @EvalOp.preserves_wf
-#check @SharedLoanStep.preserves_wf
-#check @EvalRval.preserves_wf
-#check @Reorg.preserves_wf
-#check @StepEvalStmt.preserves_wf
-#check @StepEvalStmt.wf_of_empty
-
 end LeanDev.LLBC

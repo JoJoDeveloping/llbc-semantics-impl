@@ -135,7 +135,7 @@ theorem StepEvalStmtEnv.preserves_wf {m : SymMode} {prog : Prog} {n : Nat} {S S'
   | assign hrv hres_p hlook hoverwrite hupd hfresh hsize_p hsize_v =>
     cases hres
     have hno' := hrv.ρ_eq ▸ hS.no_tmp
-    exact ⟨EnvState.rhoWF_stepTo _ _ (HLLCEnv.noTmpVars_applyAssignWriteEnv hno'),
+    exact ⟨EnvState.rhoWF_stepTo _ _ (HLLCEnv.noTmpVars_applyAssignWriteEnv (HLLCEnv.noTmpVars_bindRvalSymsEnv hno')),
       StepEvalStmt.preserves_wf hS.wf_Ω
         (.assign (prog := prog) (n := 0) hrv.toEvalRval hres_p hlook hoverwrite hupd hfresh hsize_p hsize_v)⟩
   | ret | panic | brk | cont => cases hres; exact hS

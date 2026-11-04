@@ -1,122 +1,18 @@
 /-
   HLLC-Instrumented Operational Semantics and Symbolic Evaluation for LLBC, LLBC+, and LLBC#
   with Bundled HLLC Environments (`EnvState`) and Continuation Transformers:
-  - Bundled Operand & Rvalue Evaluation (`CopyValEnv`, `EvalOpEnv`, `EvalRvalEnv`, `CopyValHLLC`, `EvalOpHLLC`, `EvalRvalHLLC`)
-  - State Reorganization (`ReleaseAbsValsHLLC`, `ReleaseAbsValsEnv`, `ReorgHLLCM`, `ReorgHLLC`, `ReorgEnv`, `ReorgStarEnv`)
+  - Bundled Operand & Rvalue Evaluation (`CopyValEnv`, `EvalOpEnv`, `EvalRvalEnv`, `EvalArgsEnv`)
+  - State Reorganization (`ReleaseAbsValsHLLC`, `ReorgHLLCM`, `ReorgHLLC`, `ReorgEnv`, `ReorgStarEnv`)
   - Fuel-Indexed Big-Step Operational Semantics (`StepEvalStmtEnv`, `DivergesEnv`)
-  - Function Call Signature Instantiation (`InstSigHLLC`, `InstSigEnv`)
-  - Multi-Path Symbolic Evaluation (`SymEvalStmtHLLC`, `SymEvalStmtEnv`)
-  - Function Borrow Checking (`InitSymHLLC`, `FinalSymHLLC`, `BorrowChecksHLLC`, `InitSymEnv`, `FinalSymEnv`, `BorrowChecksEnv`)
+  - Multi-Path Symbolic Evaluation (`SymEvalStmtHLLC`)
+  - Function Borrow Checking (`BorrowChecksHLLC`)
 -/
+import LeanDev.LLBCSharp.Basic.Semantics
 import LeanDev.LLBCSharp.HLLC.Basic.Refinement
 
 namespace LeanDev.LLBCSharp
 
-/-! ## HLLC Place Resolution and State Equality Helpers -/
-
-/-- Enumerate all sub-holes rooted at `base` within a value `v`. -/
-def Val.allSubHolesHLLC (base : Hole) : Val → List Hole
-  | .pair v₀ v₁ => base :: v₀.allSubHolesHLLC (.step base .fst) ++ v₁.allSubHolesHLLC (.step base .snd)
-  | .left v _ => base :: v.allSubHolesHLLC (.step base .left)
-  | .right v _ => base :: v.allSubHolesHLLC (.step base .right)
-  | .borrowMut _ v => base :: v.allSubHolesHLLC (.step base .borrowMut)
-  | .loanShr _ v => base :: v.allSubHolesHLLC (.step base .loanShr)
-  | _ => [base]
-
-/-- Enumerate all holes in state `Ω` (both environment and region abstractions). -/
-def State.allHolesHLLC (Ω : State) : List Hole :=
-  let envHoles := (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).flatMap fun (id, v) =>
-    v.allSubHolesHLLC (.id id)
-  let absHoles := Ω.abs.flatMap fun A =>
-    A.vals.zipIdx.flatMap fun (v, idx) =>
-      v.allSubHolesHLLC (.abs A.absId idx)
-  envHoles ++ absHoles
-
-/-- Find the hole of `loan^s ℓ` in `Ω`. -/
-def State.findSharedLoanHoleHLLC? (Ω : State) (ℓ : Loan) : Option Hole :=
-  Ω.allHolesHLLC.find? fun h =>
-    match Ω.lookup h with
-    | some (.loanShr ℓ' _) => ℓ' == ℓ
-    | _ => Bool.false
-
-/-- Advance hole `h` past any outer `loan^s` wrappers when `k = .imm`. -/
-def stripSharedLoansHLLC (Ω : State) (k : Cap) (h : Hole) : Val → Hole
-  | .loanShr _ v =>
-    if k == .imm then stripSharedLoansHLLC Ω k (.step h .loanShr) v else h
-  | _ => h
-
-/-- Computable place resolution `Ω ⊢ p ⇒^k h` for HLLC translation. -/
-def resolvePlaceHLLC? (Ω : State) (k : Cap) : Place → Option Hole
-  | .var x _ =>
-    if (Ω (.var x)).isSome then some (.id (.var x)) else none
-  | .proj p f =>
-    match resolvePlaceHLLC? Ω k p with
-    | none => none
-    | some h₀ =>
-      let h := match Ω.lookup h₀ with | some v₀ => stripSharedLoansHLLC Ω k h₀ v₀ | none => h₀
-      match f, Ω.lookup h with
-      | .fst, some (.pair _ _) => some (.step h .fst)
-      | .snd, some (.pair v₀ _) =>
-        if v₀.sizeof == p.ty.fstSize then some (.step h .snd) else none
-      | .left, some (.left _ _) => some (.step h .left)
-      | .right, some (.right _ _) => some (.step h .right)
-      | _, _ => none
-  | .deref p =>
-    match resolvePlaceHLLC? Ω k p with
-    | none => none
-    | some h₀ =>
-      let h := match Ω.lookup h₀ with | some v₀ => stripSharedLoansHLLC Ω k h₀ v₀ | none => h₀
-      match Ω.lookup h with
-      | some (.borrowMut _ _) =>
-        if k == .imm || k == .mut then some (.step h .borrowMut) else none
-      | some (.borrowShr ℓ) =>
-        if k == .imm then
-          match Ω.findSharedLoanHoleHLLC? ℓ with
-          | some h_loan =>
-            match Ω.lookup h_loan with
-            | some (.loanShr ℓ' _) => if ℓ' == ℓ then some h_loan else none
-            | _ => none
-          | none => none
-        else none
-      | _ => none
-
-/-- Computable place read `⊢ Ω(p) ⇒^k v` for HLLC translation. -/
-def readPlaceHLLC? (Ω : State) (k : Cap) (p : Place) : Option Val :=
-  match resolvePlaceHLLC? Ω k p with
-  | some h =>
-    match Ω.lookup h with
-    | some v => if decide (v.sizeof = p.ty.sizeof) then some v else none
-    | none => none
-  | none => none
-
-/-- Decidable state equality check for HLLC loop continuation construction. -/
-def State.stateBeqHLLC (Ω₁ Ω₂ : State) : Bool :=
-  (Iris.Std.FiniteMap.toList (M := StateF) Ω₁.env).all (fun p => Ω₂ p.1 == some p.2) &&
-  (Iris.Std.FiniteMap.toList (M := StateF) Ω₂.env).all (fun p => Ω₁ p.1 == some p.2) &&
-  (Ω₁.abs == Ω₂.abs)
-
-theorem State.eq_of_stateBeqHLLC {Ω₁ Ω₂ : State} (h : Ω₁.stateBeqHLLC Ω₂ = Bool.true := by decide) :
-    Ω₁ = Ω₂ := by
-  simp only [State.stateBeqHLLC, Bool.and_eq_true, List.all_eq_true, beq_iff_eq] at h
-  obtain ⟨⟨h₁₂, h₂₁⟩, habs⟩ := h
-  apply State.ext _ habs
-  intro id
-  cases h₁ : Ω₁ id with
-  | some v =>
-    have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω₁.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω₁.env) (k := id) (v := v)).mpr h₁
-    exact (h₁₂ (id, v) hmem).symm
-  | none =>
-    cases h₂ : Ω₂ id with
-    | none => rfl
-    | some w =>
-      have hmem : (id, w) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω₂.env :=
-        (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω₂.env) (k := id) (v := w)).mpr h₂
-      have hcontra := h₂₁ (id, w) hmem
-      rw [h₁] at hcontra
-      cases hcontra
-
-/-! ## Bundled `EnvState` / `HLLC` Copy, Operand, and Rvalue Evaluation Rules -/
+/-! ## Bundled `EnvState` Copy, Operand, and Rvalue Evaluation Rules -/
 
 /-- Mode-indexed copy judgment on `EnvState` (`S ⊢_m copy v = v'`). -/
 inductive CopyValEnv (m : SymMode) (S : EnvState) : Val → Val → Prop where
@@ -144,10 +40,6 @@ inductive CopyValEnv (m : SymMode) (S : EnvState) : Val → Val → Prop where
       (hfresh : S.FreshSym σ') :
       CopyValEnv m S (.sym σ τ) (.sym σ' τ)
 
-/-- `State`-indexed specialization of `CopyValEnv`. -/
-abbrev CopyValHLLC (m : SymMode) (Ω : State) (v v' : Val) : Prop :=
-  CopyValEnv m { Ω := Ω, ρ := HLLCEnv.empty } v v'
-
 theorem CopyValEnv.of_Ω_eq {m : SymMode} {S₁ S₂ : EnvState} {v v' : Val}
     (hΩ : S₁.Ω = S₂.Ω) (h : CopyValEnv m S₁ v v') : CopyValEnv m S₂ v v' := by
   induction h with
@@ -162,39 +54,6 @@ theorem CopyValEnv.of_Ω_eq {m : SymMode} {S₁ S₂ : EnvState} {v v' : Val}
     unfold EnvState.FreshSym at hfresh ⊢
     rwa [← hΩ]
 
-/-- Computable version of concrete `CopyValEnv` (`.llbc`). -/
-def Val.copyHLLC : Val → Option Val
-  | .lit l => some (.lit l)
-  | .borrowShr ℓ => some (.borrowShr ℓ)
-  | .loanShr _ v => v.copyHLLC
-  | .left v τ₁ => v.copyHLLC.map (fun v' => .left v' τ₁)
-  | .right v τ₀ => v.copyHLLC.map (fun v' => .right v' τ₀)
-  | .pair v₀ v₁ =>
-    match v₀.copyHLLC, v₁.copyHLLC with
-    | some v'₀, some v'₁ => some (.pair v'₀ v'₁)
-    | _, _ => none
-  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ | .sym _ _ | .ignored _ => none
-
-theorem Val.copyHLLC_containsSym_false {v v' : Val} :
-    v.copyHLLC = some v' → ∀ σ : SymId, v'.containsSym σ = Bool.false := by
-  induction v generalizing v' with
-  | lit _ | borrowShr _ =>
-    intro h _; simp [Val.copyHLLC] at h; subst h; rfl
-  | loanShr _ _ ih =>
-    intro h σ; simp [Val.copyHLLC] at h; exact ih h σ
-  | left _ _ ih | right _ _ ih =>
-    intro h σ; simp [Val.copyHLLC] at h
-    obtain ⟨w, hw, rfl⟩ := h
-    exact ih hw σ
-  | pair v₀ v₁ ih₀ ih₁ =>
-    intro h σ; simp [Val.copyHLLC] at h
-    split at h <;> try contradiction
-    rename_i w₀ w₁ hw₀ hw₁
-    cases h
-    simp [Val.containsSym, ih₀ hw₀ σ, ih₁ hw₁ σ]
-  | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ | sym _ _ | ignored _ =>
-    intro h; simp [Val.copyHLLC] at h
-
 theorem CopyValEnv.sizeof_eq {m : SymMode} {S : EnvState} {v v' : Val}
     (h : CopyValEnv m S v v') : v'.sizeof = v.sizeof := by
   induction h with
@@ -202,42 +61,6 @@ theorem CopyValEnv.sizeof_eq {m : SymMode} {S : EnvState} {v v' : Val}
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih => simp [Val.sizeof, ih]
   | pair _ _ _ ih₀ ih₁ => simp [Val.sizeof, ih₀, ih₁]
-
-theorem CopyValEnv.llbc_iff_copyHLLC {S : EnvState} {v v' : Val} :
-    CopyValEnv .llbc S v v' ↔ v.copyHLLC = some v' := by
-  constructor
-  · intro h
-    induction h with
-    | scalar l => rfl
-    | sharedBorrow ℓ => rfl
-    | sharedLoan _ ih => exact ih
-    | sumLeft _ ih => simp [Val.copyHLLC, ih]
-    | sumRight _ ih => simp [Val.copyHLLC, ih]
-    | pair _ _ _ ih₀ ih₁ => simp [Val.copyHLLC, ih₀, ih₁]
-    | sym hm => simp at hm
-  · induction v generalizing v' with
-    | lit l =>
-      intro h; simp [Val.copyHLLC] at h; subst h; exact .scalar l
-    | borrowShr ℓ =>
-      intro h; simp [Val.copyHLLC] at h; subst h; exact .sharedBorrow ℓ
-    | loanShr ℓ v ih =>
-      intro h; simp [Val.copyHLLC] at h; exact .sharedLoan (ih h)
-    | left v τ₁ ih =>
-      intro h; simp [Val.copyHLLC] at h
-      obtain ⟨w, hw, rfl⟩ := h
-      exact .sumLeft (ih hw)
-    | right v τ₀ ih =>
-      intro h; simp [Val.copyHLLC] at h
-      obtain ⟨w, hw, rfl⟩ := h
-      exact .sumRight (ih hw)
-    | pair v₀ v₁ ih₀ ih₁ =>
-      intro h; simp [Val.copyHLLC] at h
-      split at h <;> try contradiction
-      rename_i w₀ w₁ hw₀ hw₁
-      cases h
-      exact .pair (ih₀ hw₀) (ih₁ hw₁) (fun σ _ => Val.copyHLLC_containsSym_false hw₁ σ)
-    | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ | sym _ _ | ignored _ =>
-      intro h; simp [Val.copyHLLC] at h
 
 /-- Mode-indexed operand evaluation on `EnvState` (`S ⊢_m op ⇓ (v, S')`). -/
 inductive EvalOpEnv (m : SymMode) : EnvState → Operand → Val → EnvState → Prop where
@@ -279,22 +102,10 @@ theorem EvalOpEnv.ρ_eq {m : SymMode} {S S' : EnvState} {op : Operand} {v : Val}
   | sumRight _ ih => exact ih
   | pair _ _ _ ih₀ ih₁ => exact ih₁.trans ih₀
 
-/-- `State`-indexed specialization of `EvalOpEnv`. -/
-abbrev EvalOpHLLC (m : SymMode) (Ω : State) (op : Operand) (v : Val) (Ω' : State) : Prop :=
-  EvalOpEnv m { Ω := Ω, ρ := HLLCEnv.empty } op v { Ω := Ω', ρ := HLLCEnv.empty }
-
 /-- Helper for `E-SharedBorrow` and `E-ReservedBorrow` on `EnvState`. -/
 def SharedLoanStepEnv (S : EnvState) (v : Val) (v' : Val) (ℓ : Loan) : Prop :=
   (∃ v'', v = .loanShr ℓ v'' ∧ v' = v) ∨
   ((∀ ℓ₀ v'', v ≠ .loanShr ℓ₀ v'') ∧ S.FreshLoan ℓ ∧ v' = .loanShr ℓ v)
-
-abbrev SharedLoanStepHLLC (Ω : State) (v : Val) (v' : Val) (ℓ : Loan) : Prop :=
-  SharedLoanStepEnv { Ω := Ω, ρ := HLLCEnv.empty } v v' ℓ
-
-/-- Whether `v` is an integer literal or an integer symbolic value (`n` or `σ : int`). -/
-def Val.isIntOrSymIntHLLC : Val → Bool
-  | .lit (.int _) | .sym _ .int => Bool.true
-  | _ => Bool.false
 
 /-- Mode-indexed assignable rvalue evaluation on `EnvState` (`S ⊢_m rv ⇓ (v, S')`). -/
 inductive EvalRvalEnv (m : SymMode) : EnvState → Rval → Val → EnvState → Prop where
@@ -365,8 +176,8 @@ inductive EvalRvalEnv (m : SymMode) : EnvState → Rval → Val → EnvState →
       (hbop : bop = .add ∨ bop = .sub ∨ bop = .mul)
       (heval₀ : EvalOpEnv m S₀ o₀ v₀ S₁)
       (heval₁ : EvalOpEnv m S₁ o₁ v₁ S₂)
-      (hv₀ : v₀.isIntOrSymIntHLLC = Bool.true)
-      (hv₁ : v₁.isIntOrSymIntHLLC = Bool.true)
+      (hv₀ : v₀.isIntOrSymInt = Bool.true)
+      (hv₁ : v₁.isIntOrSymInt = Bool.true)
       (hsym : v₀.isConcrete = Bool.false ∨ v₁.isConcrete = Bool.false)
       (hfresh : S₂.FreshSym σ') :
       EvalRvalEnv m S₀ (.binop bop o₀ o₁) (.sym σ' .int) S₂
@@ -375,8 +186,8 @@ inductive EvalRvalEnv (m : SymMode) : EnvState → Rval → Val → EnvState →
       (hbop : bop = .le ∨ bop = .eq)
       (heval₀ : EvalOpEnv m S₀ o₀ v₀ S₁)
       (heval₁ : EvalOpEnv m S₁ o₁ v₁ S₂)
-      (hv₀ : v₀.isIntOrSymIntHLLC = Bool.true)
-      (hv₁ : v₁.isIntOrSymIntHLLC = Bool.true)
+      (hv₀ : v₀.isIntOrSymInt = Bool.true)
+      (hv₁ : v₁.isIntOrSymInt = Bool.true)
       (hsym : v₀.isConcrete = Bool.false ∨ v₁.isConcrete = Bool.false)
       (hfresh : S₂.FreshSym σ') :
       EvalRvalEnv m S₀ (.binop bop o₀ o₁) (.sym σ' .bool) S₂
@@ -391,379 +202,33 @@ theorem EvalRvalEnv.ρ_eq {m : SymMode} {S S' : EnvState} {rv : Rval} {v : Val}
   | binOpArithSym _ _ h₀ h₁ _ _ _ _ | binOpCmpSym _ _ h₀ h₁ _ _ _ _ =>
     exact h₁.ρ_eq.trans h₀.ρ_eq
 
-/-- `State`-indexed specialization of `EvalRvalEnv`. -/
-abbrev EvalRvalHLLC (m : SymMode) (Ω : State) (rv : Rval) (v : Val) (Ω' : State) : Prop :=
-  EvalRvalEnv m { Ω := Ω, ρ := HLLCEnv.empty } rv v { Ω := Ω', ρ := HLLCEnv.empty }
-
 /-- Helper for `Reorg-End-Abstraction` in HLLC / `EnvState`:
     releases all borrows in an ended region abstraction `A` into fresh anonymous variables
-    (with fresh symbolic values inside mutable borrows) and drops plain values. -/
-inductive ReleaseAbsValsHLLC : State → List Val → State → Type where
+    (with fresh symbolic values inside mutable borrows) and drops plain values,
+    recording the list `pairs` of `(u, σ)` pairs released for each `.borrowMut`. -/
+inductive ReleaseAbsValsHLLC : State → List Val → State → List (Unnamed × SymId) → Prop where
   | nil (Ω : State) :
-      ReleaseAbsValsHLLC Ω [] Ω
-  | plain {Ω Ω' : State} {v : Val} {vs : List Val}
+      ReleaseAbsValsHLLC Ω [] Ω []
+  | plain {Ω Ω' : State} {v : Val} {vs : List Val} {pairs : List (Unnamed × SymId)}
       (hplain : v.hasNoLoansOrBorrows = Bool.true)
-      (hrest : ReleaseAbsValsHLLC Ω vs Ω') :
-      ReleaseAbsValsHLLC Ω (v :: vs) Ω'
-  | sharedBorrow {Ω Ω' : State} {ℓ : Loan} {vs : List Val} {u : Unnamed}
+      (hrest : ReleaseAbsValsHLLC Ω vs Ω' pairs) :
+      ReleaseAbsValsHLLC Ω (v :: vs) Ω' pairs
+  | sharedBorrow {Ω Ω' : State} {ℓ : Loan} {vs : List Val} {u : Unnamed} {pairs : List (Unnamed × SymId)}
       (hfresh : Ω (.unnamed u) = none)
-      (hrest : ReleaseAbsValsHLLC (Ω.set (.unnamed u) (.borrowShr ℓ)) vs Ω') :
-      ReleaseAbsValsHLLC Ω (.borrowShr ℓ :: vs) Ω'
+      (hrest : ReleaseAbsValsHLLC (Ω.set (.unnamed u) (.borrowShr ℓ)) vs Ω' pairs) :
+      ReleaseAbsValsHLLC Ω (.borrowShr ℓ :: vs) Ω' pairs
   | mutBorrow {Ω Ω' : State} {ℓ : Loan} {v' : Val} {vs : List Val} {u : Unnamed} {σ : SymId} {τ : Ty}
+      {pairs : List (Unnamed × SymId)}
       (hfreshAnon : Ω (.unnamed u) = none)
       (hfreshSym : Ω.FreshSym σ)
-      (hrest : ReleaseAbsValsHLLC (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))) vs Ω')
+      (hrest : ReleaseAbsValsHLLC (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))) vs Ω' pairs)
       (hsize : v'.sizeof = τ.sizeof := by rfl)
       (hty : v'.ty = τ := by first | rfl | assumption)
       (hv' : v'.isPlainOrIgnored = Bool.true := by rfl) :
-      ReleaseAbsValsHLLC Ω (.borrowMut ℓ v' :: vs) Ω'
-
-/-- Releasing region abstraction values lifted to `EnvState`. -/
-abbrev ReleaseAbsValsEnv (S : EnvState) (vs : List Val) (S' : EnvState) : Type :=
-  ReleaseAbsValsHLLC S.Ω vs S'.Ω
+      ReleaseAbsValsHLLC Ω (.borrowMut ℓ v' :: vs) Ω' ((u, σ) :: pairs)
 
 /-- Branch selection for `match p { Left => s₀, Right => s₁ }`. -/
-def MatchBranchEnv (v : Val) (s₀ s₁ s : Stmt) : Prop :=
-  (∃ v' τ₁, v.stripLoans = .left v' τ₁ ∧ s = s₀) ∨
-  (∃ v' τ₀, v.stripLoans = .right v' τ₀ ∧ s = s₁)
-
-abbrev MatchBranchHLLC := MatchBranchEnv
-
-/-! ## HLLC / `EnvState` Signature Projections and Function Initialization (`InstSigHLLC`, `InitSymHLLC`, `FinalSymHLLC`) -/
-
-/-- Whether loan identifier `ℓ` appears in any value of `A ρ` for any region `ρ`. -/
-def AbsMapHLLC.containsLoan (A : RegionVar → List Val) (ℓ : Loan) : Prop :=
-  ∃ ρ, ∃ w ∈ A ρ, w.containsLoan ℓ = Bool.true
-
-/-- Whether symbolic value `σ` appears in any value of `A ρ` for any region `ρ`. -/
-def AbsMapHLLC.containsSym (A : RegionVar → List Val) (σ : SymId) : Prop :=
-  ∃ ρ, ∃ w ∈ A ρ, w.containsSym σ = Bool.true
-
-/-- Disjointness of generated symbolic value IDs and loan IDs between two `ProjOutputHLLC` derivations. -/
-def DisjProjOutputHLLC (v₀ : Val) (A₀ : RegionVar → List Val)
-    (v₁ : Val) (A₁ : RegionVar → List Val) : Prop :=
-  (∀ σ, (v₀.containsSym σ = Bool.true ∨ AbsMapHLLC.containsSym A₀ σ) →
-    v₁.containsSym σ = Bool.false ∧ ¬ AbsMapHLLC.containsSym A₁ σ) ∧
-  (∀ ℓ, (v₀.containsLoan ℓ = Bool.true ∨ AbsMapHLLC.containsLoan A₀ ℓ) →
-    v₁.containsLoan ℓ = Bool.false ∧ ¬ AbsMapHLLC.containsLoan A₁ ℓ)
-
-/-- Disjointness of generated symbolic value IDs and loan IDs between a head `ProjOutputHLLC`
-    and a tail `ProjOutputListHLLC`. -/
-def DisjProjOutputListHLLC (v₀ : Val) (A₀ : RegionVar → List Val)
-    (vs₁ : List Val) (A₁ : RegionVar → List Val) : Prop :=
-  (∀ σ, (v₀.containsSym σ = Bool.true ∨ AbsMapHLLC.containsSym A₀ σ) →
-    (vs₁.any (fun v => v.containsSym σ)) = Bool.false ∧ ¬ AbsMapHLLC.containsSym A₁ σ) ∧
-  (∀ ℓ, (v₀.containsLoan ℓ = Bool.true ∨ AbsMapHLLC.containsLoan A₀ ℓ) →
-    (vs₁.any (fun v => v.containsLoan ℓ)) = Bool.false ∧ ¬ AbsMapHLLC.containsLoan A₁ ℓ)
-
-/-- Disjointness of generated loan IDs between two region-abstraction maps `A₀` and `A₁`. -/
-def DisjAbsLoanHLLC (A₀ A₁ : RegionVar → List Val) : Prop :=
-  ∀ ℓ, AbsMapHLLC.containsLoan A₀ ℓ → ¬ AbsMapHLLC.containsLoan A₁ ℓ
-
-/-- Project input borrows for region `ρ` (`proj_input ρ (v : τ) = v'`, Figure 41). -/
-inductive ProjInputHLLC (ρ : RegionVar) : Val → Ty → Val → Prop where
-  | ignore {v : Val} {τ : Ty}
-      (hnoReg : τ.containsRegion ρ = Bool.false) :
-      ProjInputHLLC ρ v τ (.ignored τ)
-  | pair {v₀ v₁ v'₀ v'₁ : Val} {τ₀ τ₁ : Ty}
-      (h₀ : ProjInputHLLC ρ v₀ τ₀ v'₀)
-      (h₁ : ProjInputHLLC ρ v₁ τ₁ v'₁) :
-      ProjInputHLLC ρ (.pair v₀ v₁) (.pair τ₀ τ₁) (.pair v'₀ v'₁)
-  | shared {ℓ : Loan} {τ : Ty}
-      (hnoBor : τ.hasBorrows = Bool.false) :
-      ProjInputHLLC ρ (.borrowShr ℓ) (.ref ρ τ) (.borrowShr ℓ)
-  | mut {ℓ : Loan} {v : Val} {τ : Ty}
-      (hnoBor : v.hasNoBorrows = Bool.true) :
-      ProjInputHLLC ρ (.borrowMut ℓ v) (.refMut ρ τ) (.borrowMut ℓ (.ignored τ))
-
-/-- Project input borrows across a list of `(v_i, τ_i)` pairs for region `ρ`. -/
-inductive ProjInputsHLLC (ρ : RegionVar) : List Val → List Ty → List Val → Prop where
-  | nil :
-      ProjInputsHLLC ρ [] [] []
-  | cons {v v' : Val} {vs vs' : List Val} {τ : Ty} {τs : List Ty}
-      (hhead : ProjInputHLLC ρ v τ v')
-      (htail : ProjInputsHLLC ρ vs τs vs') :
-      ProjInputsHLLC ρ (v :: vs) (τ :: τs) (v' :: vs')
-
-/-- Flatten a `ProjInputHLLC` result value into the list of active borrow values it contributes
-    to a region abstraction (dropping `.ignored` and flattening `.pair`). -/
-def Val.flattenProjInputHLLC : Val → List Val
-  | .ignored _ => []
-  | .pair v₀ v₁ => v₀.flattenProjInputHLLC ++ v₁.flattenProjInputHLLC
-  | v => [v]
-
-/-- Typing invariant on a call-site argument value `v` with respect to parameter type `τ`
-    and signature regions `regions` in state `Ω`. -/
-inductive WellTypedArgHLLC (Ω : State) (regions : List RegionVar) : Val → Ty → Prop where
-  | symbolic {v : Val} {τ : Ty}
-      (hnoBor : τ.hasBorrows = Bool.false)
-      (hplain : v.isPlainVal = Bool.true)
-      (hsize : v.sizeof = τ.sizeof := by rfl)
-      (hty : v.ty = τ := by first | rfl | assumption) :
-      WellTypedArgHLLC Ω regions v τ
-  | pair {v₀ v₁ : Val} {τ₀ τ₁ : Ty}
-      (h₀ : WellTypedArgHLLC Ω regions v₀ τ₀)
-      (h₁ : WellTypedArgHLLC Ω regions v₁ τ₁) :
-      WellTypedArgHLLC Ω regions (.pair v₀ v₁) (.pair τ₀ τ₁)
-  | shared {ℓ : Loan} {ρ : RegionVar} {τ : Ty} {h_loan : Hole} {v_shr : Val}
-      (hmem : ρ ∈ regions)
-      (hnoBor : τ.hasBorrows = Bool.false)
-      (hloan : Ω.lookup h_loan = some (.loanShr ℓ v_shr))
-      (hplain : v_shr.isPlainVal = Bool.true)
-      (hsize : v_shr.sizeof = τ.sizeof := by rfl)
-      (hty : v_shr.ty = τ := by first | rfl | assumption) :
-      WellTypedArgHLLC Ω regions (.borrowShr ℓ) (.ref ρ τ)
-  | mut {ℓ : Loan} {v₀ : Val} {ρ : RegionVar} {τ : Ty}
-      (hmem : ρ ∈ regions)
-      (hnoBor : τ.hasBorrows = Bool.false)
-      (hplain : v₀.isPlainVal = Bool.true)
-      (hsize : v₀.sizeof = τ.sizeof := by rfl)
-      (hty : v₀.ty = τ := by first | rfl | assumption) :
-      WellTypedArgHLLC Ω regions (.borrowMut ℓ v₀) (.refMut ρ τ)
-
-theorem WellTypedArgHLLC.sizeof_eq {Ω : State} {regions : List RegionVar} {v : Val} {τ : Ty}
-    (h : WellTypedArgHLLC Ω regions v τ) : v.sizeof = τ.sizeof := by
-  induction h with
-  | symbolic _ _ hsize _ => exact hsize
-  | pair _ _ ih₀ ih₁ => simp [Val.sizeof, Ty.sizeof, ih₀, ih₁]
-  | shared => rfl
-  | «mut» => rfl
-
-abbrev WellTypedArgEnv (S : EnvState) (regions : List RegionVar) (v : Val) (τ : Ty) : Prop :=
-  WellTypedArgHLLC S.Ω regions v τ
-
-/-- Generate output value and region-abstraction loans for a return/input type `τ`. -/
-inductive ProjOutputHLLC (Ω : State) : Ty → Val → (RegionVar → List Val) → Prop where
-  | symbolic {τ : Ty} {σ : SymId}
-      (hnoBor : τ.hasBorrows = Bool.false)
-      (hfresh : Ω.FreshSym σ) :
-      ProjOutputHLLC Ω τ (.sym σ τ) (fun _ => [])
-  | pair {τ₀ τ₁ : Ty} {v₀ v₁ : Val} {A₀ A₁ : RegionVar → List Val}
-      (h₀ : ProjOutputHLLC Ω τ₀ v₀ A₀)
-      (h₁ : ProjOutputHLLC Ω τ₁ v₁ A₁)
-      (hdisj : DisjProjOutputHLLC v₀ A₀ v₁ A₁) :
-      ProjOutputHLLC Ω (.pair τ₀ τ₁) (.pair v₀ v₁) (fun ρ => A₀ ρ ++ A₁ ρ)
-  | shared {ρ : RegionVar} {τ : Ty} {σ : SymId} {ℓ : Loan}
-      (hnoBor : τ.hasBorrows = Bool.false)
-      (hfreshSym : Ω.FreshSym σ)
-      (hfreshLoan : Ω.FreshLoan ℓ) :
-      ProjOutputHLLC Ω (.ref ρ τ) (.borrowShr ℓ)
-        (fun ρ' => if ρ' == ρ then [.loanShr ℓ (.sym σ τ)] else [])
-  | mut {ρ : RegionVar} {τ : Ty} {σ : SymId} {ℓ : Loan}
-      (hnoBor : τ.hasBorrows = Bool.false)
-      (hfreshSym : Ω.FreshSym σ)
-      (hfreshLoan : Ω.FreshLoan ℓ) :
-      ProjOutputHLLC Ω (.refMut ρ τ) (.borrowMut ℓ (.sym σ τ))
-        (fun ρ' => if ρ' == ρ then [.loanMut ℓ τ] else [])
-
-abbrev ProjOutputEnv (S : EnvState) := ProjOutputHLLC S.Ω
-
-/-- Generate symbolic parameter values and input abstractions across a list of parameter types. -/
-inductive ProjOutputListHLLC (Ω : State) : List Ty → List Val → (RegionVar → List Val) → Prop where
-  | nil :
-      ProjOutputListHLLC Ω [] [] (fun _ => [])
-  | cons {τ : Ty} {τs : List Ty} {v : Val} {vs : List Val} {A_head A_tail : RegionVar → List Val}
-      (hhead : ProjOutputHLLC Ω τ v A_head)
-      (htail : ProjOutputListHLLC Ω τs vs A_tail)
-      (hdisj : DisjProjOutputListHLLC v A_head vs A_tail) :
-      ProjOutputListHLLC Ω (τ :: τs) (v :: vs) (fun ρ => A_head ρ ++ A_tail ρ)
-
-abbrev ProjOutputListEnv (S : EnvState) := ProjOutputListHLLC S.Ω
-
-/-- Generate external borrows for function state initialization. -/
-inductive InitExternHLLC (Ω : State) : Ty → (RegionVar → List Val) → Prop where
-  | symbolic {τ : Ty}
-      (hnoBor : τ.hasBorrows = Bool.false) :
-      InitExternHLLC Ω τ (fun _ => [])
-  | pair {τ₀ τ₁ : Ty} {A₀ A₁ : RegionVar → List Val}
-      (h₀ : InitExternHLLC Ω τ₀ A₀)
-      (h₁ : InitExternHLLC Ω τ₁ A₁)
-      (hdisj : DisjAbsLoanHLLC A₀ A₁) :
-      InitExternHLLC Ω (.pair τ₀ τ₁) (fun ρ => A₀ ρ ++ A₁ ρ)
-  | shared {ρ : RegionVar} {τ : Ty} {ℓ : Loan}
-      (hnoBor : τ.hasBorrows = Bool.false)
-      (hfreshLoan : Ω.FreshLoan ℓ) :
-      InitExternHLLC Ω (.ref ρ τ) (fun ρ' => if ρ' == ρ then [.borrowShr ℓ] else [])
-  | mut {ρ : RegionVar} {τ : Ty} {ℓ : Loan}
-      (hnoBor : τ.hasBorrows = Bool.false)
-      (hfreshLoan : Ω.FreshLoan ℓ) :
-      InitExternHLLC Ω (.refMut ρ τ) (fun ρ' => if ρ' == ρ then [.borrowMut ℓ (.ignored τ)] else [])
-
-abbrev InitExternEnv (S : EnvState) := InitExternHLLC S.Ω
-
-/-- Generate external borrow abstractions across a list of parameter types. -/
-inductive InitExternListHLLC (Ω : State) : List Ty → (RegionVar → List Val) → Prop where
-  | nil :
-      InitExternListHLLC Ω [] (fun _ => [])
-  | cons {τ : Ty} {τs : List Ty} {A_head A_tail : RegionVar → List Val}
-      (hhead : InitExternHLLC Ω τ A_head)
-      (htail : InitExternListHLLC Ω τs A_tail)
-      (hdisj : DisjAbsLoanHLLC A_head A_tail) :
-      InitExternListHLLC Ω (τ :: τs) (fun ρ => A_head ρ ++ A_tail ρ)
-
-abbrev InitExternListEnv (S : EnvState) := InitExternListHLLC S.Ω
-
-theorem ProjOutputHLLC.containsLoan_abs_iff {Ω : State} {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val}
-    (hproj : ProjOutputHLLC Ω τ v_out A_out) (ℓ : Loan) :
-    AbsMapHLLC.containsLoan A_out ℓ ↔ v_out.containsLoan ℓ = Bool.true := by
-  induction hproj with
-  | symbolic _ _ =>
-    simp [AbsMapHLLC.containsLoan, Val.containsLoan]
-  | pair _ _ _ ih₀ ih₁ =>
-    simp only [Val.containsLoan, Bool.or_eq_true, ← ih₀, ← ih₁]
-    constructor
-    · rintro ⟨ρ, w, hw, hcon⟩
-      rcases List.mem_append.mp hw with hw₀ | hw₁
-      · exact Or.inl ⟨ρ, w, hw₀, hcon⟩
-      · exact Or.inr ⟨ρ, w, hw₁, hcon⟩
-    · rintro (⟨ρ, w, hw₀, hcon⟩ | ⟨ρ, w, hw₁, hcon⟩)
-      · exact ⟨ρ, w, List.mem_append_left _ hw₀, hcon⟩
-      · exact ⟨ρ, w, List.mem_append_right _ hw₁, hcon⟩
-  | @shared ρ τ σ ℓ₀ _ _ _ =>
-    simp only [AbsMapHLLC.containsLoan, Val.containsLoan]
-    constructor
-    · rintro ⟨ρ', w, hw, hcon⟩
-      by_cases hρ : ρ' == ρ
-      · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
-        subst hw; simpa [Val.containsLoan] using hcon
-      · simp [hρ] at hw
-    · intro hcon
-      exact ⟨ρ, .loanShr ℓ₀ (.sym σ τ), by simp, by simpa [Val.containsLoan] using hcon⟩
-  | @«mut» ρ τ σ ℓ₀ _ _ _ =>
-    simp only [AbsMapHLLC.containsLoan, Val.containsLoan]
-    constructor
-    · rintro ⟨ρ', w, hw, hcon⟩
-      by_cases hρ : ρ' == ρ
-      · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
-        subst hw; simpa [Val.containsLoan] using hcon
-      · simp [hρ] at hw
-    · intro hcon
-      exact ⟨ρ, .loanMut ℓ₀ τ, by simp, by simpa [Val.containsLoan] using hcon⟩
-
-/-- Instantiate a function signature at a modular call site (`inst_sig(Ω, \vec{ρ}, \vec{v}, τ_ret)`). -/
-inductive InstSigHLLC (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
-    (argVals : List Val) (retTy : Ty) : List RegionAbs → Val → Prop where
-  | mk {A_in A_out : RegionVar → List Val} {absIds : List AbsId} {v_out : Val}
-      (hlen : absIds.length = regions.length)
-      (hnodupAbs : absIds.Nodup)
-      (hfreshAbs : ∀ id ∈ absIds, Ω.FreshAbsId id)
-      (htyped : List.Forall₂ (WellTypedArgHLLC Ω regions) argVals paramTys)
-      (hin : ∀ ρ ∈ regions, ProjInputsHLLC ρ argVals paramTys (A_in ρ))
-      (hout : ProjOutputHLLC Ω retTy v_out A_out)
-      (hshrValid : ∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
-        ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr))
-      (hdisjOut : ∀ v ∈ argVals, ∀ ℓ,
-        v_out.containsLoan ℓ = Bool.true → v.containsLoan ℓ = Bool.false := by
-        intro v _ ℓ hv; simp [Val.containsLoan] at hv) :
-      InstSigHLLC Ω regions paramTys argVals retTy
-        ((absIds.zip regions).map (fun (id, ρ) =>
-          { absId := id
-            regions := [ρ]
-            vals := (A_in ρ).flatMap Val.flattenProjInputHLLC ++ A_out ρ }))
-        v_out
-
-abbrev InstSigEnv (S : EnvState) := InstSigHLLC S.Ω
-
-/-- Bind a list of `(Var, Val)` pairs in state `Ω`. -/
-def State.bindVarsHLLC (Ω : State) : List (Var × Val) → State
-  | [] => Ω
-  | (x, v) :: rest => (Ω.set (.var x) v).bindVarsHLLC rest
-
-/-- Bind a list of `(Var, Ty)` variables to `.bot τ` in state `Ω`. -/
-def State.bindBotVarsHLLC (Ω : State) : List (Var × Ty) → State
-  | [] => Ω
-  | (x, τ) :: rest => (Ω.set (.var x) (.bot τ)).bindBotVarsHLLC rest
-
-/-- Construct the initial symbolic state `Ω₀#` for borrow-checking `fd`. -/
-def FunDecl.initSymStateHLLC (fd : FunDecl) (paramVals : List Val) (A_in : List RegionAbs) : State :=
-  (((State.empty.bindVarsHLLC ((fd.params.map Prod.fst).zip paramVals)).bindBotVarsHLLC
-    fd.locals).set (.var fd.retVar) (.bot fd.retTy)).pushAbsList A_in
-
-/-- Construct the target final symbolic state `Ω₁#` for borrow-checking `fd`. -/
-def FunDecl.finalSymStateHLLC (fd : FunDecl) (v_out : Val) (A_sig : List RegionAbs) : State :=
-  (((State.empty.bindBotVarsHLLC fd.params).bindBotVarsHLLC
-    fd.locals).set (.var fd.retVar) v_out).pushAbsList A_sig
-
-@[simp]
-theorem State.abs_bindBotVarsHLLC (Ω : State) (vars : List (Var × Ty)) :
-    (Ω.bindBotVarsHLLC vars).abs = Ω.abs := by
-  induction vars generalizing Ω with
-  | nil => rfl
-  | cons hd tl ih =>
-    rcases hd with ⟨x, τ⟩
-    simp only [bindBotVarsHLLC]
-    exact ih (Ω.set (.var x) (.bot τ))
-
-@[simp]
-theorem State.abs_bindVarsHLLC (Ω : State) (vars : List (Var × Val)) :
-    (Ω.bindVarsHLLC vars).abs = Ω.abs := by
-  induction vars generalizing Ω with
-  | nil => rfl
-  | cons hd tl ih =>
-    rcases hd with ⟨x, v⟩
-    simp only [bindVarsHLLC]
-    exact ih (Ω.set (.var x) v)
-
-@[simp]
-theorem FunDecl.initSymStateHLLC_abs (fd : FunDecl) (paramVals : List Val) (A_in : List RegionAbs) :
-    (fd.initSymStateHLLC paramVals A_in).abs = A_in := by
-  simp [initSymStateHLLC, State.pushAbsList, State.set, State.empty]
-
-/-- `Init` judgment for HLLC function borrow-checking. -/
-inductive InitSymHLLC (fd : FunDecl) :
-    List AbsId → (RegionVar → List Val) → List Val → State → Prop where
-  | mk {absIds : List AbsId} {A_ext A_out_params : RegionVar → List Val}
-      {paramVals : List Val} {A_in : List RegionAbs}
-      (hlenAbs : absIds.length = fd.regions.length)
-      (hnodupAbs : absIds.Nodup)
-      (hext : InitExternListHLLC State.empty (fd.params.map Prod.snd) A_ext)
-      (hparams : ProjOutputListHLLC State.empty (fd.params.map Prod.snd) paramVals A_out_params)
-      (hdisjExtParams : ∀ ℓ, AbsMapHLLC.containsLoan A_ext ℓ →
-        (paramVals.any (fun v => v.containsLoan ℓ)) = Bool.false ∧ ¬ AbsMapHLLC.containsLoan A_out_params ℓ)
-      (hA_in : A_in = (absIds.zip fd.regions).map (fun (id, ρ) =>
-        { absId := id, regions := [ρ], vals := A_ext ρ ++ A_out_params ρ }))
-      (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
-      (hnodupRegions : fd.regions.Nodup := by decide) :
-      InitSymHLLC fd absIds A_ext paramVals (fd.initSymStateHLLC paramVals A_in)
-
-theorem InitExternListHLLC.eq_of_nil {Ω : State} {A_ext : RegionVar → List Val}
-    (h : InitExternListHLLC Ω [] A_ext) : A_ext = fun _ => [] := by
-  cases h; rfl
-
-theorem ProjOutputListHLLC.eq_of_nil {Ω : State} {vs : List Val} {A_out : RegionVar → List Val}
-    (h : ProjOutputListHLLC Ω [] vs A_out) : vs = [] ∧ A_out = fun _ => [] := by
-  cases h; exact ⟨rfl, rfl⟩
-
-theorem InitSymHLLC.eq_of_params_nil {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
-    (hparams : fd.params = [])
-    (hinit : InitSymHLLC fd absIds A_ext paramVals Ω₀) :
-    absIds.length = fd.regions.length ∧
-    absIds.Nodup ∧
-    A_ext = (fun _ => []) ∧
-    paramVals = [] ∧
-    Ω₀ = fd.initSymStateHLLC [] ((absIds.zip fd.regions).map (fun (id, ρ) =>
-      { absId := id, regions := [ρ], vals := [] })) := by
-  cases hinit with
-  | mk hlenAbs hnodupAbs hext hproj hdisj hA_in _ _ =>
-    have hparams_nil : fd.params.map Prod.snd = [] := by simp [hparams]
-    rw [hparams_nil] at hext hproj
-    have hext_eq := InitExternListHLLC.eq_of_nil hext
-    have ⟨hvs_eq, hout_eq⟩ := ProjOutputListHLLC.eq_of_nil hproj
-    subst hext_eq hvs_eq hout_eq
-    refine ⟨hlenAbs, hnodupAbs, rfl, rfl, ?_⟩
-    subst hA_in
-    simp
-
-/-- `Final` judgment for HLLC function borrow-checking. -/
-inductive FinalSymHLLC (fd : FunDecl) (absIds : List AbsId) (A_ext : RegionVar → List Val) (Ω₀ Ω' : State) :
-    State → Prop where
-  | mk {v_out : Val} {A_out_ret : RegionVar → List Val} {A_sig : List RegionAbs}
-      (hret₀ : ProjOutputHLLC Ω₀ fd.retTy v_out A_out_ret)
-      (hret' : ProjOutputHLLC Ω' fd.retTy v_out A_out_ret)
-      (hA_sig : A_sig = (absIds.zip fd.regions).map (fun (id, ρ) =>
-        { absId := id, regions := [ρ], vals := A_out_ret ρ ++ A_ext ρ })) :
-      FinalSymHLLC fd absIds A_ext Ω₀ Ω' (fd.finalSymStateHLLC v_out A_sig)
+abbrev MatchBranchEnv := MatchBranch
 
 /-- Argument list evaluation on bundled `EnvState`s. -/
 inductive EvalArgsEnv (m : SymMode) : EnvState → List Operand → List Val → EnvState → Prop where
@@ -779,10 +244,6 @@ theorem EvalArgsEnv.ρ_eq {m : SymMode} {S S' : EnvState} {args : List Operand} 
   induction h with
   | nil _ => rfl
   | cons hhead _ ih => exact ih.trans hhead.ρ_eq
-
-/-- `State`-indexed specialization of `EvalArgsEnv`. -/
-abbrev EvalArgsHLLC (m : SymMode) (Ω : State) (args : List Operand) (vs : List Val) (Ω' : State) : Prop :=
-  EvalArgsEnv m { Ω := Ω, ρ := HLLCEnv.empty } args vs { Ω := Ω', ρ := HLLCEnv.empty }
 
 /-! ## HLLC Translation Helpers from LLBC Syntax to HLLC Expressions -/
 
@@ -812,13 +273,13 @@ def translatePlace (Ω : State) : Place → HLLC.Expr
   | .proj p .fst => .fst (translatePlace Ω p)
   | .proj p .snd => .snd (translatePlace Ω p)
   | .proj p .left =>
-    match readPlaceHLLC? Ω .imm (.proj p .left) with
+    match readPlace? Ω .imm (.proj p .left) with
     | some v => match v.stripLoans with
                 | .sym σ _ => .var (symVar σ)
                 | _ => .matchSum (translatePlace Ω p) (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic
     | none => .matchSum (translatePlace Ω p) (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic
   | .proj p .right =>
-    match readPlaceHLLC? Ω .imm (.proj p .right) with
+    match readPlace? Ω .imm (.proj p .right) with
     | some v => match v.stripLoans with
                 | .sym σ _ => .var (symVar σ)
                 | _ => .matchSum (translatePlace Ω p) (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0))
@@ -903,42 +364,27 @@ def exitScrutVar : Nat → Var
   | 0 => tmpVar 99
   | d + 1 => tmpVar (100 + 2 * d + 1)
 
-/-- Wrap loop-exit continuations so each branch unpacks the accumulator variables `accVars`
+/-- Wrap loop-exit continuations so each branch unpacks its exit accumulator variables
     from its exit payload. -/
-def bindExitVars (accVars : List Var) : List HLLC.Expr → Nat → List HLLC.Expr
-  | [], _ => []
-  | [k], d => [letTuple accVars (.var (exitScrutVar d)) k 1]
-  | k :: ks, d =>
-    (letTuple accVars (.var (tmpVar (100 + 2 * d))) k 1) :: bindExitVars accVars ks (d + 1)
+def bindExitVars : List (List Var) → List HLLC.Expr → Nat → List HLLC.Expr
+  | _, [], _ => []
+  | exitVarsList, [k], d =>
+    [letTuple (exitVarsList.headD []) (.var (exitScrutVar d)) k 1]
+  | exitVarsList, k :: ks, d =>
+    (letTuple (exitVarsList.headD []) (.var (tmpVar (100 + 2 * d))) k 1) ::
+      bindExitVars (exitVarsList.tailD []) ks (d + 1)
 
 /-- Construct the HLLC loop expression for accumulator variables `accVars`,
+    exit accumulator variable lists `exitVarsList`,
     translated body `e_body`, and loop-exit continuations `K_exit`. -/
-def buildLoopExpr (accVars : List Var) (e_body : HLLC.Expr) (K_exit : List HLLC.Expr) : HLLC.Expr :=
+def buildLoopExpr (accVars : List Var) (exitVarsList : List (List Var))
+    (e_body : HLLC.Expr) (K_exit : List HLLC.Expr) : HLLC.Expr :=
   .letIn (tmpVar 99)
     (.loop (accTupleExpr accVars) (tmpVar 0)
       (letTuple accVars (.var (tmpVar 0)) e_body 1))
-    (matchExit (.var (tmpVar 99)) (bindExitVars accVars K_exit 0) 0)
-
-/-- Type erasure from LLBC# types to HLLC types. -/
-def eraseTySharp : Ty → HLLC.Ty
-  | .bool => .bool
-  | .int => .int
-  | .unit => .unit
-  | .pair τ₀ τ₁ => .pair (eraseTySharp τ₀) (eraseTySharp τ₁)
-  | .sum τ₀ τ₁ => .sum (eraseTySharp τ₀) (eraseTySharp τ₁)
-  | .ref _ τ => eraseTySharp τ
-  | .refMut _ τ => eraseTySharp τ
+    (matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0)
 
 /-! ## Reorganization Continuation Transformers (`ReorgHLLCM`, `ReorgHLLC`) -/
-
-/-- Extract the list of `(u, σ)` pairs released for each `.borrowMut` element by a `ReleaseAbsVals` derivation. -/
-def ReleaseAbsValsHLLC.mutBorrowPairs :
-    {Ω Ω' : State} → {vs : List Val} → ReleaseAbsValsHLLC Ω vs Ω' → List (Unnamed × SymId)
-  | _, _, _, .nil _ => []
-  | _, _, _, .plain _ hrest => hrest.mutBorrowPairs
-  | _, _, _, .sharedBorrow _ hrest => hrest.mutBorrowPairs
-  | _, _, _, @ReleaseAbsValsHLLC.mutBorrow _ _ _ _ _ u σ _ _ _ hrest _ _ _ =>
-    (u, σ) :: hrest.mutBorrowPairs
 
 /-- Continuation transformer for `Reorg.endMutBorrow`:
 - If `h_loan` is in `Ω.env` (`h_loan.insideAbs = false`), unconditionally updates the root variable
@@ -951,25 +397,32 @@ def applyReorgEndMut (Ω : State) (h_loan h_borrow : Hole) (k : HLLC.Expr) : HLL
   | some e_v =>
     match h_loan.root with
     | .abs absId _ =>
-      match Ω.findAbs? absId, Ω.lookup h_loan with
-      | some A, some (.loanMut ℓ _) =>
-        let m := A.numLoansMut
-        let i := (A.indexOfLoanMut? ℓ).getD 0
-        let remVars := (List.range (m - 1)).map (fun j => tmpVar (1 + j))
-        let fullArgs : List HLLC.Expr := (List.range m).map (fun j =>
-          if j < i then .var (remVars.getD j (tmpVar 0))
-          else if j == i then e_v
-          else .var (remVars.getD (j - 1) (tmpVar 0)))
-        let newClosure := HLLC.Expr.lam (tmpVar 0)
-          (letTuple remVars (.var (tmpVar 0))
-            (.app (.var (backVar absId)) (mkTupleExpr fullArgs))
-            (1 + m))
-        .letIn (backVar absId) newClosure k
-      | _, _ => k
+      match Ω.findAbs? absId, Ω.lookup h_loan, Ω.lookup h_borrow with
+      | some A, some (.loanMut ℓ τ), some (.borrowMut _ v) =>
+        match Ω.update h_borrow .bot with
+        | some Ω₁ =>
+          match Ω₁.update h_loan v with
+          | some Ω' =>
+            match Ω'.findAbs? absId with
+            | some A' =>
+              let m' := A'.numLoansMut
+              let remVars := (List.range m').map (fun j => tmpVar (1 + j))
+              let remTable := (A'.loansMutTyped.zip remVars).map (fun (q, x) => (q, HLLC.Expr.var x))
+              let fullTable := ((ℓ, eraseTySharp τ), e_v) :: remTable
+              let fullArgs : List HLLC.Expr := A.loansMutTyped.map (lookupLoanExpr fullTable)
+              let newClosure := HLLC.Expr.lam (tmpVar 0)
+                (letTuple remVars (.var (tmpVar 0))
+                  (.app (.var (backVar absId)) (mkTupleExpr fullArgs))
+                  (1 + m'))
+              .letIn (backVar absId) newClosure k
+            | none => k
+          | none => k
+        | none => k
+      | _, _, _ => k
     | _ =>
       match holeUpdateExprHLLC h_loan e_v with
       | some (x_root, e_upd) =>
-        if e_upd != .var x_root then .letIn x_root e_upd k else k
+        .letIn x_root e_upd k
       | none => k
 
 /-- Continuation transformer for `Reorg.endSharedLoan` (no-op on HLLC continuations). -/
@@ -984,9 +437,7 @@ def applyReorgExpandPair (Ω : State) (h : Hole) (σ₀ σ₁ : SymId) (k : HLLC
 /-- Continuation transformer for `Reorg.endAbstraction`:
 evaluates `backVar A.absId ()` and binds the released symbolic variables `symVar σ_j`
 and anonymous aliases `anonVar u_j`. -/
-def applyReorgEndAbs (A : RegionAbs) {Ω Ω' : State}
-    (hrel : ReleaseAbsValsHLLC (Ω.removeAbs A.absId) A.vals Ω') (k : HLLC.Expr) : HLLC.Expr :=
-  let pairs := hrel.mutBorrowPairs
+def applyReorgEndAbs (A : RegionAbs) (pairs : List (Unnamed × SymId)) (k : HLLC.Expr) : HLLC.Expr :=
   let symVars := pairs.map (fun (_, σ) => symVar σ)
   let aliasBindings := pairs.foldr (fun (u, σ) acc =>
     HLLC.Expr.letIn (anonVar u) (.var (symVar σ)) acc) k
@@ -1050,12 +501,12 @@ inductive ReorgHLLCM (m : SymMode) : State → State → HLLC.Expr → HLLC.Expr
       (huniq : h.UniqueAbsIn Ω := by first | trivial | decide) :
       ReorgHLLCM m Ω Ω' k (applyReorgExpandPair Ω h σ₀ σ₁ k)
 
-  | endAbstraction {Ω Ω' : State} {A : RegionAbs} {k : HLLC.Expr}
+  | endAbstraction {Ω Ω' : State} {A : RegionAbs} {pairs : List (Unnamed × SymId)} {k : HLLC.Expr}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
       (hA : Ω.findAbs? A.absId = some A)
-      (hrel : ReleaseAbsValsHLLC (Ω.removeAbs A.absId) A.vals Ω')
+      (hrel : ReleaseAbsValsHLLC (Ω.removeAbs A.absId) A.vals Ω' pairs)
       (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
-      ReorgHLLCM m Ω Ω' k (applyReorgEndAbs A hrel k)
+      ReorgHLLCM m Ω Ω' k (applyReorgEndAbs A pairs k)
 
   | seq {Ω₀ Ω₁ Ω₂ : State} {k e₁ e₂ : HLLC.Expr}
       (h₁ : ReorgHLLCM m Ω₀ Ω₁ e₁ e₂)
@@ -1072,29 +523,16 @@ abbrev ReorgHLLC : State → State → HLLC.Expr → HLLC.Expr → Prop :=
 
 /-! ## Statement Evaluation with HLLC Continuation Transformers (`SymEvalStmtHLLC`) -/
 
-/-- Recursively bind any `.sym σ _` inside a value `v` to projections of HLLC expression `e` around `k`. -/
-def bindValSyms : Val → HLLC.Expr → HLLC.Expr → HLLC.Expr
-  | .sym σ _, e, k => .letIn (symVar σ) e k
-  | .pair v₀ v₁, e, k =>
-    bindValSyms v₀ (.fst e) (bindValSyms v₁ (.snd e) k)
-  | .left v _, e, k =>
-    bindValSyms v (.matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic) k
-  | .right v _, e, k =>
-    bindValSyms v (.matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0))) k
-  | .borrowMut _ v, e, k => bindValSyms v e k
-  | .loanShr _ v, e, k => bindValSyms v e k
-  | _, _, k => k
-
 /-- Continuation transformer for `SymEvalStmtHLLC.assign` (`p := rv`, overwriting `v_p` into `.unnamed u`):
 1. If `v_p` is not `.bot`, saves `translatePlace Ω p` into `anonVar u`.
-2. Binds any fresh `.sym σ _` in `v` (from symbolic `unop`/`binop`) to `translateRval Ω rv`.
+2. Binds any fresh `.sym σ _` in `v` (from symbolic `copy`, `unop`, or `binop`) to `translateRval Ω rv`.
 3. Updates `progVar p.rootVar` with `translatePlaceUpdate Ω p (translateRval Ω rv)`. -/
 def applyAssignHLLC (Ω : State) (p : Place) (rv : Rval) (v v_p : Val) (u : Unnamed) (k : HLLC.Expr) : HLLC.Expr :=
   let e_rv := translateRval Ω rv
   let k_upd := HLLC.Expr.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p e_rv) k
   let k_sym :=
     match rv with
-    | .unop _ _ | .binop _ _ _ => bindValSyms v e_rv k_upd
+    | .op _ | .unop _ _ | .binop _ _ _ => bindValSyms v e_rv k_upd
     | _ => k_upd
   if v_p.isBot then k_sym
   else .letIn (anonVar u) (translatePlace Ω p) k_sym
@@ -1110,7 +548,7 @@ def applyCallSymbolicHLLC (Ω : State) (dest : Place) (fnName : FunName) (args :
     if fd.params.any (fun (_, τ) => τ.hasMutBorrows) then
       As.map (fun A => backVar A.absId)
     else []
-  let k_upd := bindValSyms v_out (.var retTmp)
+  let k_upd := bindValSyms (v_out.expandShrLoans As) (.var retTmp)
     (.letIn (progVar dest.rootVar) (translatePlaceUpdate Ω dest (.var retTmp)) k)
   let k_call := buildCallExpr Ω retTmp fnName args backVars k_upd
   if v_p.isBot then k_call
@@ -1129,19 +567,19 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       (heval₀ : SymEvalStmtHLLC prog prog_hllc Ω s₀ S₀ K₀ e₀) (hcont : SymEvalContHLLC prog prog_hllc S₀ s₁ S K K₀) :
       SymEvalStmtHLLC prog prog_hllc Ω (.seq s₀ s₁) S K e₀
   | ifTrue {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      (hcond : EvalOpHLLC .llbcSharp Ω op .true Ω') (heval : SymEvalStmtHLLC prog prog_hllc Ω' s₀ S K e) :
+      (hcond : EvalOp .llbcSharp Ω op .true Ω') (heval : SymEvalStmtHLLC prog prog_hllc Ω' s₀ S K e) :
       SymEvalStmtHLLC prog prog_hllc Ω (.ite op s₀ s₁) S K e
   | ifFalse {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      (hcond : EvalOpHLLC .llbcSharp Ω op .false Ω') (heval : SymEvalStmtHLLC prog prog_hllc Ω' s₁ S K e) :
+      (hcond : EvalOp .llbcSharp Ω op .false Ω') (heval : SymEvalStmtHLLC prog prog_hllc Ω' s₁ S K e) :
       SymEvalStmtHLLC prog prog_hllc Ω (.ite op s₀ s₁) S K e
   | ifSymbolic {Ω Ω' : State} {op : Operand} {v : Val} {σ : SymId} {s₀ s₁ : Stmt} {S₀ S₁ : List (Outcome × State)}
-      {K₀ K₁ : List HLLC.Expr} {e₀ e₁ : HLLC.Expr} (hcond : EvalOpHLLC .llbcSharp Ω op v Ω') (hsym : v.stripLoans = .sym σ .bool)
+      {K₀ K₁ : List HLLC.Expr} {e₀ e₁ : HLLC.Expr} (hcond : EvalOp .llbcSharp Ω op v Ω') (hsym : v.stripLoans = .sym σ .bool)
       (heval₀ : SymEvalStmtHLLC prog prog_hllc (Ω'.substSym σ .true) s₀ S₀ K₀ e₀)
       (heval₁ : SymEvalStmtHLLC prog prog_hllc (Ω'.substSym σ .false) s₁ S₁ K₁ e₁) :
       SymEvalStmtHLLC prog prog_hllc Ω (.ite op s₀ s₁) (S₀ ++ S₁) (K₀ ++ K₁)
         (.ite (translateOperand Ω op) e₀ e₁)
   | matchSum {Ω : State} {p : Place} {s₀ s₁ s : Stmt} {v : Val} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      (hread : ReadPlace Ω .imm p v) (hbranch : MatchBranchHLLC v s₀ s₁ s) (heval : SymEvalStmtHLLC prog prog_hllc Ω s S K e) :
+      (hread : ReadPlace Ω .imm p v) (hbranch : MatchBranch v s₀ s₁ s) (heval : SymEvalStmtHLLC prog prog_hllc Ω s S K e) :
       SymEvalStmtHLLC prog prog_hllc Ω (.matchSum p s₀ s₁) S K e
   | matchSymbolic {Ω : State} {p : Place} {v : Val} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {s₀ s₁ : Stmt}
       {S₀ S₁ : List (Outcome × State)} {K₀ K₁ : List HLLC.Expr} {e₀ e₁ : HLLC.Expr}
@@ -1152,10 +590,10 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       SymEvalStmtHLLC prog prog_hllc Ω (.matchSum p s₀ s₁) (S₀ ++ S₁) (K₀ ++ K₁)
         (.matchSum (translatePlace Ω p) (symVar σ₀) e₀ (symVar σ₁) e₁)
   | output {Ω : State} {p : Place} {v v' : Val} {k : HLLC.Expr}
-      (hread : ReadPlace Ω .imm p v) (hcopy : CopyValHLLC .llbcSharp Ω v v') :
+      (hread : ReadPlace Ω .imm p v) (hcopy : CopyVal .llbcSharp Ω v v') :
       SymEvalStmtHLLC prog prog_hllc Ω (.output p) [(.unit, Ω)] [k] k
   | assign {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {k : HLLC.Expr}
-      (hrv : EvalRvalHLLC .llbcSharp Ω rv v Ω') (hres : ResolvePlace Ω' .mut p h) (hlook : Ω'.lookup h = some v_p)
+      (hrv : EvalRval .llbcSharp Ω rv v Ω') (hres : ResolvePlace Ω' .mut p h) (hlook : Ω'.lookup h = some v_p)
       (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω'.update h v = some Ω'')
       (hfresh : Ω'' (.unnamed u) = none) (hsize_p : v_p.sizeof = p.ty.sizeof := by rfl)
       (hsize_v : v.sizeof = p.ty.sizeof := by rfl) :
@@ -1171,8 +609,8 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       SymEvalStmtHLLC prog prog_hllc Ω (.loop s) S K e_body
   | callSymbolic {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed} {k : HLLC.Expr}
-      (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgsHLLC .llbcSharp Ω₀ args argVals Ω_n)
-      (hinst : InstSigHLLC Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out) (habs : Ω_abs = Ω_n.pushAbsList As)
+      (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+      (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out) (habs : Ω_abs = Ω_n.pushAbsList As)
       (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some v_p)
       (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')
       (hfresh : Ω' (.unnamed u) = none) (hsize_p : v_p.sizeof = dest.ty.sizeof := by rfl)
@@ -1188,16 +626,17 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       (hback : ∀ r Ω₁, (r, Ω₁) ∈ S → ∃ Ω₀' k₁ k₀, (r, Ω₀') ∈ S₀ ∧ StateRelHLLC Ω₀' Ω₁ k₁ k₀) :
       SymEvalStmtHLLC prog prog_hllc Ω s S K e
   | loopFixpoint {Ω₀ Ω_inv : State} {s : Stmt} {S_body S_exit S : List (Outcome × State)}
-      {K_body K_exit K : List HLLC.Expr} {e_body e_loop : HLLC.Expr} {accVars : List Var}
-      (hinit : StateRelHLLC Ω₀ Ω_inv (buildLoopExpr accVars e_body K_exit) e_loop)
+      {K_body K_exit K : List HLLC.Expr} {e_body e_loop : HLLC.Expr}
+      (hinit : StateRelHLLC Ω₀ Ω_inv
+        (buildLoopExpr Ω_inv.loopAccVars (S_exit.map (fun p => p.2.loopAccVars)) e_body K_exit) e_loop)
       (hbody : SymEvalStmtHLLC prog prog_hllc Ω_inv s S_body K_body e_body)
       (hlen_body : S_body.length = K_body.length)
       (hinv : ∀ (i : Nat) (hi : i < S_body.length),
         ((S_body[i]'hi).1 = .cont 0 ∧
-          StateRelHLLC (S_body[i]'hi).2 Ω_inv (.inl (accTupleExpr accVars)) (K_body[i]'(by omega))) ∨
+          StateRelHLLC (S_body[i]'hi).2 Ω_inv (.inl (accTupleExpr Ω_inv.loopAccVars)) (K_body[i]'(by omega))) ∨
         (∃ (j : Nat) (hj : j < S_exit.length),
           S_body[i]'hi = S_exit[j]'hj ∧
-          K_body[i]'(by omega) = .inr (sumInj j S_exit.length (accTupleExpr accVars))))
+          K_body[i]'(by omega) = .inr (sumInj j S_exit.length (accTupleExpr (S_exit[j]'hj).2.loopAccVars))))
       (hexit : ∀ r Ω', (r, Ω') ∈ S_exit → (r, Ω') ∈ S_body)
       (hcont : SymEvalLoopContHLLC prog prog_hllc S_exit s S K K_exit) :
       SymEvalStmtHLLC prog prog_hllc Ω₀ (.loop s) S K e_loop
@@ -1334,16 +773,17 @@ theorem SymEvalLoopContHLLC.length_eq {prog : Prog} {prog_hllc : HLLC.Prog}
 end
 
 
-/-! ## Function Borrow Checking with HLLC Translation (`InitSymHLLC`, `FinalSymHLLC`, `BorrowChecksHLLC`) -/
+/-! ## Function Borrow Checking with HLLC Translation (`BorrowChecksHLLC`) -/
 
 /-- Wrap a translated function body `e_body` with the initial bindings induced by `InitSym`:
 1. Binds each `.sym σ _` inside `paramVals[i]` from parameter `progVar x_i`.
 2. Binds each initial signature abstraction `absId ∈ absIds` to the identity closure `λ z => z`. -/
-def initSymWrapHLLC (fd : FunDecl) (absIds : List AbsId) (paramVals : List Val) (e_body : HLLC.Expr) : HLLC.Expr :=
+def initSymWrapHLLC (fd : FunDecl) (absIds : List AbsId) (paramVals : List Val)
+    (As : List RegionAbs) (e_body : HLLC.Expr) : HLLC.Expr :=
   let withAbs := absIds.foldr (fun absId acc =>
     HLLC.Expr.letIn (backVar absId) (.val (.lam (tmpVar 0) (.var (tmpVar 0)))) acc) e_body
   ((fd.params.map Prod.fst).zip paramVals).foldr (fun (x, v_param) acc =>
-    bindValSyms v_param (.var (progVar x)) acc) withAbs
+    bindValSyms (v_param.expandShrLoans As) (.var (progVar x)) acc) withAbs
 
 /-- Canonical target return expression `finalContHLLC fd absIds` at the final symbolic state `Ω₁`:
 returns `(progVar fd.retVar, (backVar id_1, ..., backVar id_k))` (or `progVar fd.retVar` when
@@ -1383,16 +823,6 @@ def eraseReturnTy (fd : FunDecl) : HLLC.Ty :=
     | _ => .pair retValTy (mkTupleTy backTys)
   else retValTy
 
-/-- Initial, branch post-state, and target final symbolic states for borrow-checking
-    a returning branch of function `fd`, binding the translated expression. -/
-inductive FunBorrowSpecHLLC (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl) :
-    State → Stmt → List (Outcome × State) → List HLLC.Expr → HLLC.Expr → Prop where
-  | mk {absIds : List AbsId} {A_ext : RegionVar → List Val} {paramVals : List Val}
-      {Ω₀ : State} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      (hinit : InitSymHLLC fd absIds A_ext paramVals Ω₀)
-      (heval : SymEvalStmtHLLC prog prog_hllc Ω₀ fd.body S K e) :
-      FunBorrowSpecHLLC prog prog_hllc fd Ω₀ fd.body S K e
-
 /-- Top-level function borrow-checking predicate binding the translated HLLC function declaration:
 evaluates `fd.body` from `Ω₀` to `(S, K, e_body)`, wraps `e_body` with `initSymWrapHLLC`,
 sets `fd_hllc.params` and `fd_hllc.retTy` via `eraseTySharp` / `eraseReturnTy`,
@@ -1400,19 +830,18 @@ and requires every returning branch `(S[i], K[i]) = ((.ret, Ω'), k_i)` to refin
 `StateRelHLLC Ω' Ω₁ (finalContHLLC fd absIds) k_i`. -/
 def BorrowChecksHLLC (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl) (fd_hllc : HLLC.FunDecl) : Prop :=
   ∃ absIds A_ext paramVals Ω₀ S K e_body,
-    InitSymHLLC fd absIds A_ext paramVals Ω₀ ∧
+    InitSym fd absIds A_ext paramVals Ω₀ ∧
     SymEvalStmtHLLC prog prog_hllc Ω₀ fd.body S K e_body ∧
     ∃ (hlen : S.length = K.length),
-      fd_hllc.body = initSymWrapHLLC fd absIds paramVals e_body ∧
+      fd_hllc.body = initSymWrapHLLC fd absIds paramVals Ω₀.abs e_body ∧
       fd_hllc.name = fd.name ∧
       fd_hllc.params = fd.params.map (fun (x, τ) => (progVar x, eraseTySharp τ)) ∧
       fd_hllc.retTy = eraseReturnTy fd ∧
       (∀ (i : Nat) (hi : i < S.length),
-        (∃ Ω', S[i]'hi = (.panic, Ω')) ∨
+        (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = .panic) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
-          FinalSymHLLC fd absIds A_ext Ω₀ Ω' Ω₁ ∧
+          FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧
           StateRelHLLC Ω' Ω₁ (finalContHLLC fd absIds) (K[i]'(by omega))))
-
 
 
 /-! ## Bundled `EnvState` Operational and Symbolic Judgments -/
@@ -1433,7 +862,7 @@ def applyReorgEndMutEnv (Ω Ω' : State) (h_loan : Hole) (ℓ : Loan) (v : Val) 
       let e_v : HLLC.Expr :=
         match evalVal Ω ρ v with
         | some hv => .val hv
-        | none => (translateValHLLC v).substMany ρ
+        | none => (translateValHLLC Ω v).substMany ρ
       let fullArgs : List HLLC.Expr := (List.range m).map (fun j =>
         if j < i then .var (remVars.getD j (tmpVar 0))
         else if j == i then e_v
@@ -1541,6 +970,31 @@ def evalClosureExpr : Nat → HLLC.Expr → Option HLLC.Val
     | _ => none
   | _ + 1, .var _ | _ + 1, .call _ _ | _ + 1, .loop _ _ _ | _ + 1, .panic => none
 
+/-- Evaluate a pure HLLC expression (such as a translated operand or rvalue) under `ρ`. -/
+def evalPureExprEnv (ρ : HLLCEnv) (e : HLLC.Expr) : Option HLLC.Val :=
+  let e_closed := e.substMany ρ
+  evalClosureExpr (closureFuelExpr e_closed) e_closed
+
+/-- Bind any symbolic values in `v` produced by evaluating operand `op` in `S` into `ρ`. -/
+def bindOpSymsEnv (S : EnvState) (op : Operand) (v : Val) (ρ : HLLCEnv) : HLLCEnv :=
+  bindValSymsOptEnv v (evalPureExprEnv S.ρ (translateOperand S.Ω op)) ρ
+
+theorem HLLCEnv.noTmpVars_bindOpSymsEnv {S : EnvState} {op : Operand} {v : Val} {ρ : HLLCEnv}
+    (h : ρ.NoTmpVars) : (bindOpSymsEnv S op v ρ).NoTmpVars :=
+  HLLCEnv.noTmpVars_bindValSymsOptEnv v _ h
+
+/-- Bind any symbolic values in `v` produced by evaluating rvalue `rv` in `S` into `ρ`. -/
+def bindRvalSymsEnv (S : EnvState) (rv : Rval) (v : Val) (ρ : HLLCEnv) : HLLCEnv :=
+  match rv with
+  | .op _ | .unop _ _ | .binop _ _ _ =>
+    bindValSymsOptEnv v (evalPureExprEnv S.ρ (translateRval S.Ω rv)) ρ
+  | _ => ρ
+
+theorem HLLCEnv.noTmpVars_bindRvalSymsEnv {S : EnvState} {rv : Rval} {v : Val} {ρ : HLLCEnv}
+    (h : ρ.NoTmpVars) : (bindRvalSymsEnv S rv v ρ).NoTmpVars := by
+  unfold bindRvalSymsEnv
+  split <;> first | exact HLLCEnv.noTmpVars_bindValSymsOptEnv v _ h | exact h
+
 /-- Unpack a right-nested tuple value `v_tup` (matching `letTuple` in `applyReorgEndAbs`)
 and bind each `(u, σ)` in `pairs` to its corresponding component in `ρ`. -/
 def bindReleaseTupleEnv (ρ : HLLCEnv) : List (Unnamed × SymId) → HLLC.Val → HLLCEnv
@@ -1636,12 +1090,12 @@ inductive ReorgEnv (m : SymMode) : EnvState → EnvState → Prop where
           (match S.ρ.lookup? (symVar σ) with
            | some (.pair hv₀ hv₁) => (S.ρ.set (symVar σ₀) hv₀).set (symVar σ₁) hv₁
            | _ => S.ρ))
-  | endAbstraction {S : EnvState} {Ω' : State} {A : RegionAbs}
+  | endAbstraction {S : EnvState} {Ω' : State} {A : RegionAbs} {pairs : List (Unnamed × SymId)}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
       (hA : S.findAbs? A.absId = some A)
-      (hrel : ReleaseAbsValsHLLC (S.Ω.removeAbs A.absId) A.vals Ω')
+      (hrel : ReleaseAbsValsHLLC (S.Ω.removeAbs A.absId) A.vals Ω' pairs)
       (huniq : S.UniqueAbsAt A.absId := by first | trivial | decide) :
-      ReorgEnv m S (S.stepTo Ω' (applyReleaseAbsValsEnv A.absId S.ρ hrel.mutBorrowPairs))
+      ReorgEnv m S (S.stepTo Ω' (applyReleaseAbsValsEnv A.absId S.ρ pairs))
   | seq {S₀ S₁ S₂ : EnvState}
       (h₁ : ReorgEnv m S₀ S₁)
       (h₂ : ReorgEnv m S₁ S₂) :
@@ -1671,9 +1125,9 @@ theorem ReorgEnv.preserves_noTmpVars {m : SymMode} {S S' : EnvState}
           (HLLCEnv.noTmpVars_set hno (symVar_ne_tmpVar σ₀) hv₀)
           (symVar_ne_tmpVar σ₁) hv₁
       | _ => exact hno
-  | endAbstraction _ _ hrel _ =>
+  | @endAbstraction _ _ _ pairs _ _ _ _ =>
     exact HLLCEnv.noTmpVars_syncToState
-      (HLLCEnv.noTmpVars_applyReleaseAbsValsEnv hno hrel.mutBorrowPairs) _
+      (HLLCEnv.noTmpVars_applyReleaseAbsValsEnv hno pairs) _
   | seq _ _ ih₁ ih₂ => exact ih₂ (ih₁ hno)
   | none => exact hno
 
@@ -1699,9 +1153,9 @@ theorem ReorgEnv.preserves_rhoWF {m : SymMode} {S S' : EnvState}
           (HLLCEnv.noTmpVars_set hwf.no_tmp (symVar_ne_tmpVar σ₀) hv₀)
           (symVar_ne_tmpVar σ₁) hv₁
       | _ => exact hwf.no_tmp
-  | endAbstraction _ _ hrel _ =>
+  | @endAbstraction _ _ _ pairs _ _ _ _ =>
     exact EnvState.rhoWF_stepTo _ _
-      (HLLCEnv.noTmpVars_applyReleaseAbsValsEnv hwf.no_tmp hrel.mutBorrowPairs)
+      (HLLCEnv.noTmpVars_applyReleaseAbsValsEnv hwf.no_tmp pairs)
   | seq _ _ ih₁ ih₂ => exact ih₂ (ih₁ hwf)
   | none => exact hwf
 
@@ -1772,9 +1226,9 @@ inductive PassArgsEnv (m : SymMode) : EnvState → List (Var × Ty) → List Ope
       (hfresh : S₁ (.var x) = none)
       (hrest : PassArgsEnv m
         (S₁.stepTo (S₁.Ω.set (.var x) v)
-          (match evalVal S₁.Ω S₁.ρ v with
-           | some hv => S₁.ρ.set (progVar x) hv
-           | none => S₁.ρ))
+          (match evalVal S₁.Ω (bindOpSymsEnv S₀ op v S₁.ρ) v with
+           | some hv => (bindOpSymsEnv S₀ op v S₁.ρ).set (progVar x) hv
+           | none => bindOpSymsEnv S₀ op v S₁.ρ))
         xs ops S₂)
       (hsize : v.sizeof = τ.sizeof := by rfl)
       (hdisj : ∀ op' ∈ ops, op'.mentionsVar x = Bool.false := by decide) :
@@ -1784,25 +1238,27 @@ theorem PassArgsEnv.preserves_noTmpVars {m : SymMode} {S₀ S₂ : EnvState} {pa
     (h : PassArgsEnv m S₀ params args S₂) (hno : S₀.ρ.NoTmpVars) : S₂.ρ.NoTmpVars := by
   induction h with
   | nil _ => exact hno
-  | @cons S₀ S₁ _ x _ _ _ _ v hop _ _ _ _ ih =>
+  | @cons S₀ S₁ _ x _ _ op _ v hop _ _ _ _ ih =>
     have hno₁ : S₁.ρ.NoTmpVars := hop.ρ_eq ▸ hno
+    have hno_sym : (bindOpSymsEnv S₀ op v S₁.ρ).NoTmpVars := HLLCEnv.noTmpVars_bindOpSymsEnv hno₁
     apply ih
     apply HLLCEnv.noTmpVars_syncToState _ (S₁.Ω.set (.var x) v)
-    cases evalVal S₁.Ω S₁.ρ v with
-    | none => exact hno₁
-    | some hv => exact HLLCEnv.noTmpVars_set hno₁ (progVar_ne_tmpVar x) hv
+    cases evalVal S₁.Ω (bindOpSymsEnv S₀ op v S₁.ρ) v with
+    | none => exact hno_sym
+    | some hv => exact HLLCEnv.noTmpVars_set hno_sym (progVar_ne_tmpVar x) hv
 
 theorem PassArgsEnv.preserves_rhoWF {m : SymMode} {S₀ S₂ : EnvState} {params : List (Var × Ty)} {args : List Operand}
     (h : PassArgsEnv m S₀ params args S₂) (hwf : S₀.RhoWF) : S₂.RhoWF := by
   induction h with
   | nil _ => exact hwf
-  | @cons S₀ S₁ _ x _ _ _ _ v hop _ _ _ _ ih =>
+  | @cons S₀ S₁ _ x _ _ op _ v hop _ _ _ _ ih =>
     have hno₁ : S₁.ρ.NoTmpVars := hop.ρ_eq ▸ hwf.no_tmp
+    have hno_sym : (bindOpSymsEnv S₀ op v S₁.ρ).NoTmpVars := HLLCEnv.noTmpVars_bindOpSymsEnv hno₁
     apply ih
     apply EnvState.rhoWF_stepTo
-    cases evalVal S₁.Ω S₁.ρ v with
-    | none => exact hno₁
-    | some hv => exact HLLCEnv.noTmpVars_set hno₁ (progVar_ne_tmpVar x) hv
+    cases evalVal S₁.Ω (bindOpSymsEnv S₀ op v S₁.ρ) v with
+    | none => exact hno_sym
+    | some hv => exact HLLCEnv.noTmpVars_set hno_sym (progVar_ne_tmpVar x) hv
 
 /-- Dropping local variables on bundled `EnvState`s (`E-PopStack`). -/
 inductive DropVarsEnv (m : SymMode) : EnvState → List (Var × Ty) → EnvState → Prop where
@@ -1958,7 +1414,8 @@ inductive StepEvalStmtEnv (m : SymMode) (prog : Prog) : Nat → EnvState → Stm
       (hsize_p : v_p.sizeof = p.ty.sizeof := by rfl)
       (hsize_v : v.sizeof = p.ty.sizeof := by rfl) :
       StepEvalStmtEnv m prog (n + 1) S (.assign p rv)
-        (.done .unit (S'.stepTo (Ω''.set (.unnamed u) v_p) (applyAssignWriteEnv S'.Ω Ω'' p v_p u S'.ρ)))
+        (.done .unit (S'.stepTo (Ω''.set (.unnamed u) v_p)
+          (applyAssignWriteEnv S'.Ω Ω'' p v_p u (bindRvalSymsEnv S rv v S'.ρ))))
   | ret (n : Nat) (S : EnvState) :
       StepEvalStmtEnv m prog (n + 1) S .ret (.done .ret S)
   | panic (n : Nat) (S : EnvState) :
@@ -2044,7 +1501,8 @@ theorem StepEvalStmtEnv.preserves_noTmpVars {m : SymMode} {prog : Prog} {n : Nat
   | assign hrv _ _ _ _ _ _ _ =>
     cases hres
     have hno' := hrv.ρ_eq ▸ hno
-    exact HLLCEnv.noTmpVars_syncToState (HLLCEnv.noTmpVars_applyAssignWriteEnv hno') _
+    exact HLLCEnv.noTmpVars_syncToState
+      (HLLCEnv.noTmpVars_applyAssignWriteEnv (HLLCEnv.noTmpVars_bindRvalSymsEnv hno')) _
   | ret | panic | brk | cont => cases hres; exact hno
   | loopBreakInner _ ih | loopBreakOuter _ ih | loopContinueOuter _ ih | loopPanic _ ih | loopReturn _ ih =>
     cases hres; exact ih hno rfl

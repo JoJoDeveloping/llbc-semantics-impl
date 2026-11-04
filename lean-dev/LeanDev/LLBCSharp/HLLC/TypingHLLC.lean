@@ -196,12 +196,12 @@ inductive PlaceHasType (Ω : State) (Γ : TyEnv) : Place → HLLC.Ty → Prop wh
       PlaceHasType Ω Γ (.proj p .snd) (eraseTySharp τ₁)
   | left {p : Place} {τ₀ τ₁ : Ty}
       (hp : PlaceHasType Ω Γ p (.sum (eraseTySharp τ₀) (eraseTySharp τ₁)))
-      (hsym : ∀ v σ τ_s, readPlaceHLLC? Ω .imm (.proj p .left) = some v →
+      (hsym : ∀ v σ τ_s, readPlace? Ω .imm (.proj p .left) = some v →
         v.stripLoans = .sym σ τ_s → TyEnv.lookup? Γ (symVar σ) = some (eraseTySharp τ₀)) :
       PlaceHasType Ω Γ (.proj p .left) (eraseTySharp τ₀)
   | right {p : Place} {τ₀ τ₁ : Ty}
       (hp : PlaceHasType Ω Γ p (.sum (eraseTySharp τ₀) (eraseTySharp τ₁)))
-      (hsym : ∀ v σ τ_s, readPlaceHLLC? Ω .imm (.proj p .right) = some v →
+      (hsym : ∀ v σ τ_s, readPlace? Ω .imm (.proj p .right) = some v →
         v.stripLoans = .sym σ τ_s → TyEnv.lookup? Γ (symVar σ) = some (eraseTySharp τ₁)) :
       PlaceHasType Ω Γ (.proj p .right) (eraseTySharp τ₁)
 
@@ -220,7 +220,7 @@ theorem translatePlace_hasType {Ω : State} {prog_hllc : HLLC.Prog} {Γ : TyEnv}
     exact .snd ih
   | left _ hsym ih =>
     dsimp [translatePlace]
-    cases hread : readPlaceHLLC? Ω .imm (.proj _ .left) with
+    cases hread : readPlace? Ω .imm (.proj _ .left) with
     | none =>
       exact .matchSum ih (.var (TyEnv.lookup?_cons_self _ _ _)) .panic
     | some v =>
@@ -232,7 +232,7 @@ theorem translatePlace_hasType {Ω : State} {prog_hllc : HLLC.Prog} {Γ : TyEnv}
         exact .matchSum ih (.var (TyEnv.lookup?_cons_self _ _ _)) .panic
   | right _ hsym ih =>
     dsimp [translatePlace]
-    cases hread : readPlaceHLLC? Ω .imm (.proj _ .right) with
+    cases hread : readPlace? Ω .imm (.proj _ .right) with
     | none =>
       exact .matchSum ih .panic (.var (TyEnv.lookup?_cons_self _ _ _))
     | some v =>
@@ -534,8 +534,8 @@ theorem holeUpdateExprHLLC_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv} {h : Hol
 def StateTyEnv (_prog_hllc : HLLC.Prog) (Ω : State) (Γ : TyEnv) : Prop :=
   (∀ {p : Place} {v : Val}, ReadPlace Ω .imm p v → PlaceHasType Ω Γ p (eraseTySharp p.ty)) ∧
   (∀ {p : Place} {h : Hole}, ResolvePlace Ω .mut p h → PlaceHasType Ω Γ p (eraseTySharp p.ty)) ∧
-  (∀ {op : Operand} {v : Val} {Ω' : State}, EvalOpHLLC .llbcSharp Ω op v Ω' → OperandHasType Ω Γ op (eraseTySharp v.ty)) ∧
-  (∀ {rv : Rval} {v : Val} {Ω' : State}, EvalRvalHLLC .llbcSharp Ω rv v Ω' → RvalHasType Ω Γ rv (eraseTySharp v.ty))
+  (∀ {op : Operand} {v : Val} {Ω' : State}, EvalOp .llbcSharp Ω op v Ω' → OperandHasType Ω Γ op (eraseTySharp v.ty)) ∧
+  (∀ {rv : Rval} {v : Val} {Ω' : State}, EvalRval .llbcSharp Ω rv v Ω' → RvalHasType Ω Γ rv (eraseTySharp v.ty))
 
 theorem StateTyEnv.place_hasType {prog_hllc : HLLC.Prog} {Ω : State} {Γ : TyEnv}
     (hΩ : StateTyEnv prog_hllc Ω Γ) {p : Place} {v : Val} (hread : ReadPlace Ω .imm p v) :
@@ -549,13 +549,13 @@ theorem StateTyEnv.resolve_hasType {prog_hllc : HLLC.Prog} {Ω : State} {Γ : Ty
 
 theorem StateTyEnv.evalOp_hasType {prog_hllc : HLLC.Prog} {Ω : State} {Γ : TyEnv}
     (hΩ : StateTyEnv prog_hllc Ω Γ) {op : Operand} {v : Val} {Ω' : State}
-    (heval : EvalOpHLLC .llbcSharp Ω op v Ω') :
+    (heval : EvalOp .llbcSharp Ω op v Ω') :
     OperandHasType Ω Γ op (eraseTySharp v.ty) :=
   hΩ.2.2.1 heval
 
 theorem StateTyEnv.evalRval_hasType {prog_hllc : HLLC.Prog} {Ω : State} {Γ : TyEnv}
     (hΩ : StateTyEnv prog_hllc Ω Γ) {rv : Rval} {v : Val} {Ω' : State}
-    (heval : EvalRvalHLLC .llbcSharp Ω rv v Ω') :
+    (heval : EvalRval .llbcSharp Ω rv v Ω') :
     RvalHasType Ω Γ rv (eraseTySharp v.ty) :=
   hΩ.2.2.2 heval
 
@@ -660,19 +660,78 @@ def Val.symEnv : Val → TyEnv
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.symEnv
   | _ => []
 
-theorem lookup?_symEnv_append_of_ne_symVar (v : Val) (Γ : TyEnv) {x : Var}
-    (hne : ∀ σ, x ≠ symVar σ) :
+theorem mem_symEnv_is_symVar {v : Val} {x : Var} {τ_s : HLLC.Ty}
+    (hmem : (x, τ_s) ∈ v.symEnv) : ∃ σ, x = symVar σ := by
+  induction v with
+  | sym σ τ =>
+    simp only [Val.symEnv, List.mem_singleton, Prod.mk.injEq] at hmem
+    exact ⟨σ, hmem.1⟩
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.symEnv, List.mem_append] at hmem
+    rcases hmem with h₁ | h₀
+    · exact ih₁ h₁
+    · exact ih₀ h₀
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
+    exact ih hmem
+  | _ => cases hmem
+
+theorem lookup?_symEnv_append_of_not_mem (v : Val) (Γ : TyEnv) {x : Var}
+    (hnot : ∀ τ_s, (x, τ_s) ∉ v.symEnv) :
     TyEnv.lookup? (v.symEnv ++ Γ) x = TyEnv.lookup? Γ x := by
   induction v generalizing Γ with
   | sym σ τ =>
     simp only [Val.symEnv, List.cons_append]
-    exact HLLC.TyEnv.lookup?_cons_ne (Ne.symm (hne σ))
+    have hne : symVar σ ≠ x := by
+      rintro rfl
+      exact hnot (eraseTySharp τ) (List.mem_singleton.mpr rfl)
+    exact HLLC.TyEnv.lookup?_cons_ne hne
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.symEnv, List.append_assoc]
-    rw [ih₁, ih₀]
+    rw [ih₁ _ (fun τ_s h => hnot τ_s (List.mem_append_left _ h)),
+        ih₀ _ (fun τ_s h => hnot τ_s (List.mem_append_right _ h))]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
-    exact ih Γ
+    exact ih Γ hnot
   | _ => rfl
+
+theorem lookup?_symEnv_append_of_ne_symVar (v : Val) (Γ : TyEnv) {x : Var}
+    (hne : ∀ σ, x ≠ symVar σ) :
+    TyEnv.lookup? (v.symEnv ++ Γ) x = TyEnv.lookup? Γ x :=
+  lookup?_symEnv_append_of_not_mem v Γ (fun _ hmem => by
+    obtain ⟨σ, rfl⟩ := mem_symEnv_is_symVar hmem
+    exact hne σ rfl)
+
+theorem hasType_bindValSyms {prog_hllc : HLLC.Prog} {Γ : TyEnv} {v : Val}
+    {e k : HLLC.Expr} {τ : HLLC.Ty}
+    (he : ∀ Γ', (∀ x, (∀ τ_s, (x, τ_s) ∉ v.symEnv) → TyEnv.lookup? Γ' x = TyEnv.lookup? Γ x) →
+      HasType prog_hllc Γ' e (eraseTySharp v.ty))
+    (hk : HasType prog_hllc (v.symEnv ++ Γ) k τ) :
+    HasType prog_hllc Γ (bindValSyms v e k) τ := by
+  induction v generalizing Γ e k with
+  | sym σ τ_s =>
+    exact .letIn (he Γ (fun _ _ => rfl)) hk
+  | pair v₀ v₁ ih₀ ih₁ =>
+    dsimp [bindValSyms, Val.ty, eraseTySharp] at he ⊢
+    simp only [Val.symEnv, List.append_assoc] at hk
+    have hk₁ : HasType prog_hllc (v₀.symEnv ++ Γ) (bindValSyms v₁ (.snd e) k) τ := by
+      refine ih₁ (fun Γ' hΓ' => .snd (he Γ' (fun x hx => ?_))) hk
+      rw [hΓ' x (fun τ_s h => hx τ_s (List.mem_append_left _ h))]
+      exact lookup?_symEnv_append_of_not_mem v₀ Γ (fun τ_s h => hx τ_s (List.mem_append_right _ h))
+    refine ih₀ (fun Γ' hΓ' => .fst (he Γ' (fun x hx => ?_))) hk₁
+    exact hΓ' x (fun τ_s h => hx τ_s (List.mem_append_right _ h))
+  | left v τ₁ ih =>
+    dsimp [bindValSyms, Val.ty, eraseTySharp] at he ⊢
+    refine ih (fun Γ' hΓ' => ?_) hk
+    exact .matchSum (he Γ' hΓ') (.var (TyEnv.lookup?_cons_self _ _ _)) .panic
+  | right v τ₀ ih =>
+    dsimp [bindValSyms, Val.ty, eraseTySharp] at he ⊢
+    refine ih (fun Γ' hΓ' => ?_) hk
+    exact .matchSum (he Γ' hΓ') .panic (.var (TyEnv.lookup?_cons_self _ _ _))
+  | borrowMut ℓ v ih =>
+    exact ih he hk
+  | loanShr ℓ v ih =>
+    exact ih he hk
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+    exact hk
 
 theorem hasType_bindValSyms_of_noSym {prog_hllc : HLLC.Prog} {Γ : TyEnv} {v : Val}
     {e k : HLLC.Expr} {τ : HLLC.Ty}
@@ -680,38 +739,11 @@ theorem hasType_bindValSyms_of_noSym {prog_hllc : HLLC.Prog} {Γ : TyEnv} {v : V
     (he : HasType prog_hllc Γ e (eraseTySharp v.ty))
     (hk : HasType prog_hllc (v.symEnv ++ Γ) k τ) :
     HasType prog_hllc Γ (bindValSyms v e k) τ := by
-  induction v generalizing Γ e k with
-  | sym σ τ_s =>
-    exact .letIn he hk
-  | pair v₀ v₁ ih₀ ih₁ =>
-    dsimp [bindValSyms, Val.ty, eraseTySharp] at he ⊢
-    simp only [Val.symEnv, List.append_assoc] at hk
-    have he_snd : HasType prog_hllc (v₀.symEnv ++ Γ) (.snd e) (eraseTySharp v₁.ty) := by
-      apply HasType.congr_noSymVars (.snd hno) (.snd he)
-      intro x hx
-      exact (lookup?_symEnv_append_of_ne_symVar v₀ Γ hx).symm
-    have hk₁ := ih₁ (.snd hno) he_snd hk
-    exact ih₀ (.fst hno) (.fst he) hk₁
-  | left v τ₁ ih =>
-    dsimp [bindValSyms, Val.ty, eraseTySharp] at he ⊢
-    have hno_m : ExprNoSymVars (.matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic) :=
-      .matchSum hno (.var (fun σ => (symVar_ne_tmpVar σ 0).symm)) .panic
-    have he_m : HasType prog_hllc Γ (.matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic) (eraseTySharp v.ty) :=
-      .matchSum he (.var (TyEnv.lookup?_cons_self _ _ _)) .panic
-    exact ih hno_m he_m hk
-  | right v τ₀ ih =>
-    dsimp [bindValSyms, Val.ty, eraseTySharp] at he ⊢
-    have hno_m : ExprNoSymVars (.matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0))) :=
-      .matchSum hno .panic (.var (fun σ => (symVar_ne_tmpVar σ 0).symm))
-    have he_m : HasType prog_hllc Γ (.matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0))) (eraseTySharp v.ty) :=
-      .matchSum he .panic (.var (TyEnv.lookup?_cons_self _ _ _))
-    exact ih hno_m he_m hk
-  | borrowMut ℓ v ih =>
-    exact ih hno he hk
-  | loanShr ℓ v ih =>
-    exact ih hno he hk
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
-    exact hk
+  refine hasType_bindValSyms (fun Γ' hΓ' => ?_) hk
+  refine HasType.congr_noSymVars hno he (fun x hx => ?_)
+  exact (hΓ' x (fun _ hmem => by
+    obtain ⟨σ, rfl⟩ := mem_symEnv_is_symVar hmem
+    exact hx σ rfl)).symm
 
 /-- Return type of an HLLC function with direct return type `retValTy` and backward closure types `backTys`. -/
 def callRetTy (retValTy : HLLC.Ty) (backTys : List HLLC.Ty) : HLLC.Ty :=
@@ -752,10 +784,10 @@ theorem hasType_buildCallExpr {prog_hllc : HLLC.Prog} {Γ : TyEnv} {Ω : State}
 def assignBaseEnv (p : Place) (v_p : Val) (u : Unnamed) (Γ : TyEnv) : TyEnv :=
   if v_p.isBot then Γ else (anonVar u, eraseTySharp p.ty) :: Γ
 
-/-- Symbolic environment extension for `applyAssignHLLC` (binding `v.symEnv` on `unop`/`binop`). -/
+/-- Symbolic environment extension for `applyAssignHLLC` (binding `v.symEnv` on `op`/`unop`/`binop`). -/
 def assignSymEnv (rv : Rval) (v : Val) (Γ : TyEnv) : TyEnv :=
   match rv with
-  | .unop _ _ | .binop _ _ _ => v.symEnv ++ Γ
+  | .op _ | .unop _ _ | .binop _ _ _ => v.symEnv ++ Γ
   | _ => Γ
 
 /-- Post-state typing environment produced by `applyAssignHLLC Ω p rv v v_p u k` for `k`. -/
@@ -782,12 +814,6 @@ theorem lookup?_assignSymEnv_progVar (rv : Rval) (v : Val) (Γ : TyEnv) (x : Var
     | exact lookup?_symEnv_append_of_ne_symVar v Γ (progVar_ne_symVar x)
     | rfl
 
-theorem EvalRvalHLLC.unop_or_binop_val_shape {m : SymMode} {Ω Ω' : State} {rv : Rval} {v : Val}
-    (h : EvalRvalHLLC m Ω rv v Ω')
-    (hrv : (∃ uop op, rv = .unop uop op) ∨ (∃ bop op₀ op₁, rv = .binop bop op₀ op₁)) :
-    (∃ l, v = .lit l) ∨ (∃ σ τ, v = .sym σ τ) := by
-  cases h <;> simp_all
-
 theorem lookup?_symEnv_append_congr (env : TyEnv) {Γ₁ Γ₂ : TyEnv} {σ : SymId}
     (h : TyEnv.lookup? Γ₁ (symVar σ) = TyEnv.lookup? Γ₂ (symVar σ)) :
     TyEnv.lookup? (env ++ Γ₁) (symVar σ) = TyEnv.lookup? (env ++ Γ₂) (symVar σ) := by
@@ -802,9 +828,12 @@ theorem lookup?_symEnv_append_congr (env : TyEnv) {Γ₁ Γ₂ : TyEnv} {σ : Sy
 
 theorem hasType_applyAssignHLLC {prog_hllc : HLLC.Prog} {Ω Ω' : State} {Γ : TyEnv}
     {p : Place} {rv : Rval} {v v_p : Val} {u : Unnamed} {k : HLLC.Expr} {τ : HLLC.Ty}
-    (hrv_eval : EvalRvalHLLC .llbcSharp Ω rv v Ω')
+    (_hrv_eval : EvalRval .llbcSharp Ω rv v Ω')
     (hp : PlaceHasType Ω Γ p (eraseTySharp p.ty))
-    (hrv : RvalHasType Ω Γ rv (eraseTySharp v.ty))
+    (hrv : ∀ Γ',
+      (∀ x, TyEnv.lookup? Γ (progVar x) = TyEnv.lookup? Γ' (progVar x)) →
+      (∀ σ, (∀ τ_s, (symVar σ, τ_s) ∉ v.symEnv) → TyEnv.lookup? Γ (symVar σ) = TyEnv.lookup? Γ' (symVar σ)) →
+      RvalHasType Ω Γ' rv (eraseTySharp v.ty))
     (hty : eraseTySharp v.ty = eraseTySharp p.ty)
     (hp_sym : PlaceHasType Ω (assignSymEnv rv v Γ) p (eraseTySharp p.ty))
     (hrv_sym : RvalHasType Ω (assignSymEnv rv v Γ) rv (eraseTySharp v.ty))
@@ -817,8 +846,6 @@ theorem hasType_applyAssignHLLC {prog_hllc : HLLC.Prog} {Ω Ω' : State} {Γ : T
     fun x => (lookup?_assignBaseEnv_progVar p v_p u Γ x).symm
   have hsym₁ : ∀ σ, TyEnv.lookup? Γ (symVar σ) = TyEnv.lookup? Γ₁ (symVar σ) :=
     fun σ => (lookup?_assignBaseEnv_symVar p v_p u Γ σ).symm
-  have hp₁ : PlaceHasType Ω Γ₁ p (eraseTySharp p.ty) := hp.congr_prog_sym hprog₁ hsym₁
-  have hrv₁ : RvalHasType Ω Γ₁ rv (eraseTySharp v.ty) := hrv.congr_prog_sym hprog₁ hsym₁
   have hprog₂ : ∀ x, TyEnv.lookup? (assignSymEnv rv v Γ) (progVar x) = TyEnv.lookup? Γ₂ (progVar x) := by
     intro x
     rw [lookup?_assignSymEnv_progVar, lookup?_assignSymEnv_progVar]
@@ -832,20 +859,24 @@ theorem hasType_applyAssignHLLC {prog_hllc : HLLC.Prog} {Ω Ω' : State} {Γ : T
   have hrv₂ : RvalHasType Ω Γ₂ rv (eraseTySharp p.ty) := hty ▸ (hrv_sym.congr_prog_sym hprog₂ hsym₂)
   have hk_upd : HasType prog_hllc Γ₂ (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (translateRval Ω rv)) k) τ :=
     .letIn (translatePlaceUpdate_hasType hp₂ (translateRval_hasType hrv₂)) hk
+  have hrv_Γ' : ∀ Γ', (∀ x, (∀ τ_s, (x, τ_s) ∉ v.symEnv) → TyEnv.lookup? Γ' x = TyEnv.lookup? Γ₁ x) →
+      HasType prog_hllc Γ' (translateRval Ω rv) (eraseTySharp v.ty) := by
+    intro Γ' hΓ'
+    refine translateRval_hasType (hrv Γ' (fun x => ?_) (fun σ hnot => ?_))
+    · have hnot : ∀ τ_s, (progVar x, τ_s) ∉ v.symEnv := by
+        intro _ hmem
+        obtain ⟨σ, h⟩ := mem_symEnv_is_symVar hmem
+        exact progVar_ne_symVar x σ h
+      exact (hprog₁ x).trans (hΓ' (progVar x) hnot).symm
+    · exact (hsym₁ σ).trans (hΓ' (symVar σ) hnot).symm
   let k_mid : HLLC.Expr :=
     match rv with
-    | .unop _ _ | .binop _ _ _ => bindValSyms v (translateRval Ω rv) (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (translateRval Ω rv)) k)
+    | .op _ | .unop _ _ | .binop _ _ _ => bindValSyms v (translateRval Ω rv) (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (translateRval Ω rv)) k)
     | _ => .letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (translateRval Ω rv)) k
   have hk_sym : HasType prog_hllc Γ₁ k_mid τ := by
     cases rv with
-    | unop uop op =>
-      rcases hrv_eval.unop_or_binop_val_shape (Or.inl ⟨uop, op, rfl⟩) with ⟨l, rfl⟩ | ⟨σ, τ_s, rfl⟩
-      · exact hk_upd
-      · exact .letIn (translateRval_hasType hrv₁) hk_upd
-    | binop bop op₀ op₁ =>
-      rcases hrv_eval.unop_or_binop_val_shape (Or.inr ⟨bop, op₀, op₁, rfl⟩) with ⟨l, rfl⟩ | ⟨σ, τ_s, rfl⟩
-      · exact hk_upd
-      · exact .letIn (translateRval_hasType hrv₁) hk_upd
+    | op _ | unop _ _ | binop _ _ _ =>
+      exact hasType_bindValSyms hrv_Γ' hk_upd
     | _ => exact hk_upd
   dsimp only
   cases hbot : v_p.isBot
@@ -1040,7 +1071,7 @@ theorem hasType_congr_translateOperand {prog_hllc : HLLC.Prog} {Ω : State} {Γ�
       | left =>
         intro τ_p hp
         dsimp [translatePlace] at hp ⊢
-        cases hread : readPlaceHLLC? Ω .imm (.proj p .left) with
+        cases hread : readPlace? Ω .imm (.proj p .left) with
         | none =>
           rw [hread] at hp
           cases hp with
@@ -1072,7 +1103,7 @@ theorem hasType_congr_translateOperand {prog_hllc : HLLC.Prog} {Ω : State} {Γ�
       | right =>
         intro τ_p hp
         dsimp [translatePlace] at hp ⊢
-        cases hread : readPlaceHLLC? Ω .imm (.proj p .right) with
+        cases hread : readPlace? Ω .imm (.proj p .right) with
         | none =>
           rw [hread] at hp
           cases hp with
@@ -1375,15 +1406,15 @@ inductive StateRelWellTyped (prog_hllc : HLLC.Prog) :
       (he : HasType prog_hllc Γ (holeOrValToExprHLLC Ω_l h v) τ_v) :
       StateRelWellTyped prog_hllc Γ ((anonVar u, τ_v) :: Γ)
         (.moveValue hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfresh hsize (k_r := k_r))
-  | toAbs {Γ₀ Γ₁ : TyEnv} {Ω_l : State} {u : Unnamed} {v : Val} {As : List RegionAbs} {k_r : HLLC.Expr}
-      (hlook : Ω_l (.unnamed u) = some v) (htoAbs : ToAbsHLLC v As)
+  | toAbs {Γ₀ Γ₁ : TyEnv} {Ω_l : State} {u : Unnamed} {v : Val} {As : List RegionAbs} {k_r k_l : HLLC.Expr}
+      (hlook : Ω_l (.unnamed u) = some v) (htoAbs : ToAbsHLLC (.var (anonVar u)) v As k_r 0 k_l)
       (hnodup : (As.map RegionAbs.absId).Nodup) (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId)
       (hcont : ∀ τ, HasType prog_hllc Γ₁ k_r τ →
-        HasType prog_hllc Γ₀ (synthesizeToAbsCont (.var (anonVar u)) htoAbs k_r 0) τ) :
-      StateRelWellTyped prog_hllc Γ₀ Γ₁ (.toAbs hlook htoAbs hnodup hfresh (k_r := k_r))
-  | mergeAbs {Γ₀ Γ₁ : TyEnv} {Ω_l : State} {A₀ A₁ A : RegionAbs} {k_r : HLLC.Expr}
+        HasType prog_hllc Γ₀ k_l τ) :
+      StateRelWellTyped prog_hllc Γ₀ Γ₁ (.toAbs hlook htoAbs hnodup hfresh)
+  | mergeAbs {Γ₀ Γ₁ : TyEnv} {Ω_l : State} {A₀ A₁ A : RegionAbs} {k_r k_l : HLLC.Expr}
       (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
-      (hne : A₀.absId ≠ A₁.absId) (hmerge : MergeAbsHLLC A₀ A₁ A)
+      (hne : A₀.absId ≠ A₁.absId) (hmerge : MergeAbsHLLC A₀ A₁ A k_r k_l)
       (huniq₀ : Ω_l.UniqueAbsAt A₀.absId) (huniq₁ : Ω_l.UniqueAbsAt A₁.absId)
       (hfreshAbs : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshAbsId A.absId)
       (hnoDupShr : ∀ ℓ : Loan,
@@ -1393,9 +1424,9 @@ inductive StateRelWellTyped (prog_hllc : HLLC.Prog) :
         A₀.containsLoanMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false →
           ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false)
       (hcont : ∀ τ, HasType prog_hllc Γ₁ k_r τ →
-        HasType prog_hllc Γ₀ (synthesizeMergeAbsCont A₀ A₁ A k_r) τ) :
+        HasType prog_hllc Γ₀ k_l τ) :
       StateRelWellTyped prog_hllc Γ₀ Γ₁
-        (.mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut (k_r := k_r))
+        (.mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut)
   | clearAbs {Γ : TyEnv} {Ω_l : State} {A : RegionAbs} {k_r : HLLC.Expr}
       (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = []) (huniq : Ω_l.UniqueAbsAt A.absId) :
       StateRelWellTyped prog_hllc Γ Γ (.clearAbs hA hempty huniq (k_r := k_r))
@@ -1424,17 +1455,19 @@ inductive StateRelWellTyped (prog_hllc : HLLC.Prog) :
       StateRelWellTyped prog_hllc Γ ((anonVar u, τ_v) :: Γ)
         (.reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq (k_r := k_r))
   | freshSharedBorrow {Γ : TyEnv} {Ω_l : State} {h : Hole} {ℓ : Loan} {v : Val} {u : Unnamed} {k_r : HLLC.Expr}
-      (hlook : Ω_l.lookup h = some (.loanShr ℓ v)) (hfreshAnon : Ω_l (.unnamed u) = none) :
-      StateRelWellTyped prog_hllc Γ ((anonVar u, .unit) :: Γ)
+      (hlook : Ω_l.lookup h = some (.loanShr ℓ v)) (hfreshAnon : Ω_l (.unnamed u) = none)
+      {τ_v : HLLC.Ty}
+      (he : HasType prog_hllc Γ (holeOrValToExprHLLC Ω_l h v) τ_v) :
+      StateRelWellTyped prog_hllc Γ ((anonVar u, τ_v) :: Γ)
         (.freshSharedBorrow hlook hfreshAnon (k_r := k_r))
   | reborrowSharedLoan {Γ : TyEnv} {Ω_l Ω₁ Ω₂ Ω₃ : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
       {splits : List (Loan × Loan)} {absId : AbsId} {regions : List RegionVar} {k_r : HLLC.Expr}
       (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
-      (hpart : SharedReborrowValHLLC Ω_l v v_keep v_fresh splits)
+      (hpart : SharedReborrowVal Ω_l v v_keep v_fresh splits)
       (hfreshLoan : Ω_l.FreshLoan ℓ₁) (hfreshAbs : Ω_l.FreshAbsId absId)
       (hupd : Ω_l.update h_loan (.loanShr ℓ₁ v_fresh) = some Ω₁)
       (hnoLoanShr : ¬ Ω₁.containsLoanShr ℓ₀)
-      (hrew : RewriteBorrowShrResHLLC ℓ₀ ℓ₁ Ω₁ Ω₂)
+      (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₁ Ω₂)
       (hnoMut : Ω₁ = Ω₂ ∨ (¬ Ω₂.containsBorrowShrRes ℓ₀ → Ω₂.FreshLoan ℓ₀))
       (hnodupInner : v.allLoansShr.Nodup)
       (huniqInner : ∀ Ω_c, Ω_l.update h_loan (.lit .unit) = some Ω_c →
@@ -1443,9 +1476,12 @@ inductive StateRelWellTyped (prog_hllc : HLLC.Prog) :
       (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2)
       (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁)
       (hnodupSplits : (splits.map Prod.snd).Nodup)
-      (hrewSplits : RewriteBorrowShrListHLLC splits Ω₂ Ω₃)
-      {τ_in : HLLC.Ty} :
-      StateRelWellTyped prog_hllc Γ ((backVar absId, .fn τ_in .unit) :: Γ)
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃)
+      {τ_in : HLLC.Ty}
+      (hbind : ∀ {k : HLLC.Expr} {τ : HLLC.Ty},
+        HasType prog_hllc (v_fresh.symEnv ++ Γ) k τ →
+        HasType prog_hllc Γ (bindValSyms v_fresh (holeOrValToExprHLLC Ω_l h_loan v) k) τ) :
+      StateRelWellTyped prog_hllc Γ ((backVar absId, .fn τ_in .unit) :: (v_fresh.symEnv ++ Γ))
         (.reborrowSharedLoan (regions := regions) hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew
           hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits (k_r := k_r))
   | absEndSharedLoan {Γ : TyEnv} {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {v : Val} {k_r : HLLC.Expr}
@@ -1463,10 +1499,10 @@ inductive StateRelWellTyped (prog_hllc : HLLC.Prog) :
   | reborrowSharedBorrow {Γ : TyEnv} {Ω_l Ω₁ Ω₂ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
       {splits : List (Loan × Loan)} {absId : AbsId} {regions : List RegionVar} {k_r : HLLC.Expr}
       (hloan : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
-      (hpart : SharedReborrowValHLLC Ω_l v v_keep v_fresh splits)
+      (hpart : SharedReborrowVal Ω_l v v_keep v_fresh splits)
       (hfreshLoan : Ω_l.FreshLoan ℓ₁) (hfreshAbs : Ω_l.FreshAbsId absId)
       (hupd : Ω_l.update h_loan (.loanShr ℓ₀ v_keep) = some Ω₁)
-      (hrew : RewriteBorrowShrHLLC ℓ₀ ℓ₁ Ω₁ Ω₂)
+      (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂)
       (hnodupInner : v.allLoansShr.Nodup)
       (huniqInner : ∀ Ω_c, Ω_l.update h_loan (.lit .unit) = some Ω_c →
         ∀ ℓ' ∈ v.allLoansShr, ¬ Ω_c.containsLoanShr ℓ' ∧ ¬ Ω_c.containsLoanMut ℓ' ∧ ¬ Ω_c.containsBorrowMut ℓ')
@@ -1474,9 +1510,12 @@ inductive StateRelWellTyped (prog_hllc : HLLC.Prog) :
       (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2)
       (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁)
       (hnodupSplits : (splits.map Prod.snd).Nodup)
-      (hrewSplits : RewriteBorrowShrListHLLC splits Ω₂ Ω_r)
-      {τ_in : HLLC.Ty} :
-      StateRelWellTyped prog_hllc Γ ((backVar absId, .fn τ_in .unit) :: Γ)
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r)
+      {τ_in : HLLC.Ty}
+      (hbind : ∀ {k : HLLC.Expr} {τ : HLLC.Ty},
+        HasType prog_hllc (v_fresh.symEnv ++ Γ) k τ →
+        HasType prog_hllc Γ (bindValSyms v_fresh (holeOrValToExprHLLC Ω_l h_loan v) k) τ) :
+      StateRelWellTyped prog_hllc Γ ((backVar absId, .fn τ_in .unit) :: (v_fresh.symEnv ++ Γ))
         (.reborrowSharedBorrow (regions := regions) hloan hpart hfreshLoan hfreshAbs hupd hrew
           hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits (k_r := k_r))
   | absClearValue {Γ : TyEnv} {Ω_l : State} {A : RegionAbs} {v : Val} {pre suf : List Val} {k_r : HLLC.Expr}
@@ -1496,7 +1535,7 @@ inductive StateRelWellTyped (prog_hllc : HLLC.Prog) :
   | anonValue {Γ : TyEnv} {Ω_l : State} {u : Unnamed} {v : Val} {k_r : HLLC.Expr}
       (hfreshAnon : Ω_l (.unnamed u) = none) (hclear : v.isAnonClearable = Bool.true)
       {τ_v : HLLC.Ty}
-      (he : HasType prog_hllc Γ (translateValHLLC v) τ_v) :
+      (he : HasType prog_hllc Γ (translateValHLLC Ω_l v) τ_v) :
       StateRelWellTyped prog_hllc Γ ((anonVar u, τ_v) :: Γ)
         (.anonValue hfreshAnon hclear (k_r := k_r))
   | absPerm {Γ : TyEnv} {Ω_l : State} {A : RegionAbs} {vals' : List Val} {k_r : HLLC.Expr}
@@ -1525,11 +1564,13 @@ theorem stateRelHLLC_hasType {prog_hllc : HLLC.Prog} {Γ₀ Γ₁ : TyEnv}
   | freshMutLoan _ _ _ _ _ _ _ he => exact .letIn he hk₁
   | freshSharedLoan => exact hk₁
   | reborrowMutBorrow _ _ _ _ _ _ he => exact .letIn he hk₁
-  | freshSharedBorrow => exact .letIn (.val .litUnit) hk₁
-  | reborrowSharedLoan => exact .letIn (.val (.lam (.val .litUnit))) hk₁
+  | freshSharedBorrow _ _ he => exact .letIn he hk₁
+  | reborrowSharedLoan _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hbind =>
+    exact hbind (.letIn (.val (.lam (.val .litUnit))) hk₁)
   | absEndSharedLoan => exact hk₁
   | absEndDupSharedBorrow => exact hk₁
-  | reborrowSharedBorrow => exact .letIn (.val (.lam (.val .litUnit))) hk₁
+  | reborrowSharedBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ hbind =>
+    exact hbind (.letIn (.val (.lam (.val .litUnit))) hk₁)
   | absClearValue => exact hk₁
   | absDeconstructPair => exact hk₁
   | absDeconstructSum => exact hk₁
@@ -1604,7 +1645,7 @@ theorem hasType_applyReorgExpandPair {prog_hllc : HLLC.Prog} {Ω : State} {Γ : 
     HasType prog_hllc Γ (applyReorgExpandPair Ω h σ₀ σ₁ k) τ := by
   unfold applyReorgExpandPair holeToExprStateHLLC
   rw [hlook]
-  dsimp only [Option.getD]
+  dsimp only [Option.map, Val.stripLoans, Option.getD]
   have hne₀ : symVar σ₀ ≠ symVar σ := by
     intro heq
     have hσ : σ₀ = σ := symVar_inj.mp heq
@@ -1622,22 +1663,28 @@ theorem hasType_applyReorgExpandPair {prog_hllc : HLLC.Prog} {Ω : State} {Γ : 
     .snd (.var hsym_in_₀)
   exact .letIn he_fst (.letIn he_snd hk)
 
-/-- Extract the list of erased pointee types for each `.borrowMut` element released by a `ReleaseAbsValsHLLC` derivation. -/
-def ReleaseAbsValsHLLC.mutBorrowTys :
-    {Ω Ω' : State} → {vs : List Val} → ReleaseAbsValsHLLC Ω vs Ω' → List HLLC.Ty
-  | _, _, _, .nil _ => []
-  | _, _, _, .plain _ hrest => hrest.mutBorrowTys
-  | _, _, _, .sharedBorrow _ hrest => hrest.mutBorrowTys
-  | _, _, _, @ReleaseAbsValsHLLC.mutBorrow _ _ _ _ _ _ _ τ _ _ hrest _ _ _ =>
-    eraseTySharp τ :: hrest.mutBorrowTys
+/-- Extract the list of erased pointee types for each `.borrowMut` element in `vs`. -/
+def mutBorrowTysOfVals : List Val → List HLLC.Ty
+  | [] => []
+  | .borrowMut _ v :: rest => eraseTySharp v.ty :: mutBorrowTysOfVals rest
+  | _ :: rest => mutBorrowTysOfVals rest
 
-theorem ReleaseAbsValsHLLC.length_mutBorrowPairs_eq_mutBorrowTys {Ω Ω' : State} {vs : List Val}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω') :
-    hrel.mutBorrowPairs.length = hrel.mutBorrowTys.length := by
+theorem mutBorrowTysOfVals_cons_plain {v : Val} {rest : List Val}
+    (hplain : v.hasNoLoansOrBorrows = Bool.true) :
+    mutBorrowTysOfVals (v :: rest) = mutBorrowTysOfVals rest := by
+  cases v <;> simp_all [mutBorrowTysOfVals, Val.hasNoLoansOrBorrows]
+
+theorem ReleaseAbsValsHLLC.length_pairs_eq_mutBorrowTysOfVals {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId)}
+    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs) :
+    pairs.length = (mutBorrowTysOfVals vs).length := by
   induction hrel with
   | nil => rfl
-  | plain _ _ ih | sharedBorrow _ _ ih => exact ih
-  | mutBorrow _ _ _ _ _ _ ih => simp [ReleaseAbsValsHLLC.mutBorrowPairs, ReleaseAbsValsHLLC.mutBorrowTys, ih]
+  | plain hplain _ ih =>
+    rw [mutBorrowTysOfVals_cons_plain hplain]
+    exact ih
+  | sharedBorrow _ _ ih => exact ih
+  | mutBorrow _ _ _ _ _ _ ih => simp [mutBorrowTysOfVals, ih]
 
 theorem State.FreshSym.of_set {Ω : State} {id : Ident} {w : Val} {σ : SymId}
     (hf : (Ω.set id w).FreshSym σ) (hnone : Ω id = none) :
@@ -1651,9 +1698,10 @@ theorem State.FreshSym.of_set {Ω : State} {id : Ident} {w : Val} {σ : SymId}
     · exfalso; exact hf (Or.inl ⟨id, w, State.set_self Ω id w, ht⟩)
     · exact hf'
 
-theorem ReleaseAbsValsHLLC.freshSym_of_mem_mutBorrowPairs {Ω Ω' : State} {vs : List Val}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω') {p : Unnamed × SymId}
-    (hp : p ∈ hrel.mutBorrowPairs) :
+theorem ReleaseAbsValsHLLC.freshSym_of_mem_pairs {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId)}
+    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs) {p : Unnamed × SymId}
+    (hp : p ∈ pairs) :
     Ω.FreshSym p.2 := by
   induction hrel with
   | nil => cases hp
@@ -1665,17 +1713,18 @@ theorem ReleaseAbsValsHLLC.freshSym_of_mem_mutBorrowPairs {Ω Ω' : State} {vs :
     · exact hfreshSym
     · exact (State.FreshSym.of_set (ih hmem) hfreshAnon).1
 
-theorem ReleaseAbsValsHLLC.nodup_mutBorrowPairs_sym {Ω Ω' : State} {vs : List Val}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω') :
-    (hrel.mutBorrowPairs.map Prod.snd).Nodup := by
+theorem ReleaseAbsValsHLLC.nodup_pairs_sym {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId)}
+    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs) :
+    (pairs.map Prod.snd).Nodup := by
   induction hrel with
-  | nil => simp [ReleaseAbsValsHLLC.mutBorrowPairs]
-  | plain _ _ ih | sharedBorrow _ _ ih => simpa [ReleaseAbsValsHLLC.mutBorrowPairs] using ih
-  | @mutBorrow Ω₀ _ ℓ _ _ u σ τ hfreshAnon _ hrest _ _ _ ih =>
-    simp only [ReleaseAbsValsHLLC.mutBorrowPairs, List.map_cons, List.nodup_cons, List.mem_map]
+  | nil => simp
+  | plain _ _ ih | sharedBorrow _ _ ih => exact ih
+  | @mutBorrow Ω₀ _ ℓ _ _ u σ τ _ hfreshAnon _ hrest _ _ _ ih =>
+    simp only [List.map_cons, List.nodup_cons, List.mem_map]
     refine ⟨?_, ih⟩
     rintro ⟨⟨u', σ'⟩, hmem, rfl⟩
-    have hf := hrest.freshSym_of_mem_mutBorrowPairs hmem
+    have hf := hrest.freshSym_of_mem_pairs hmem
     have hcon := (State.FreshSym.of_set hf hfreshAnon).2
     simp [Val.containsSym] at hcon
 
@@ -1685,12 +1734,11 @@ def endAbsAliasEnv : List (Unnamed × SymId) → List HLLC.Ty → TyEnv → TyEn
   | (u, _) :: rest, τ :: τs, Γ => endAbsAliasEnv rest τs ((anonVar u, τ) :: Γ)
   | _, _, Γ => Γ
 
-/-- Post-environment produced by `applyReorgEndAbs A hrel k` for `k`. -/
-def endAbsEnv {Ω Ω' : State} (A : RegionAbs)
-    (hrel : ReleaseAbsValsHLLC (Ω.removeAbs A.absId) A.vals Ω') (Γ : TyEnv) : TyEnv :=
-  let symVars := hrel.mutBorrowPairs.map (fun (_, σ) => symVar σ)
-  let τs := hrel.mutBorrowTys
-  endAbsAliasEnv hrel.mutBorrowPairs τs (letTupleEnv symVars τs 1 Γ)
+/-- Post-environment produced by `applyReorgEndAbs A pairs k` for `k`. -/
+def endAbsEnv (A : RegionAbs) (pairs : List (Unnamed × SymId)) (Γ : TyEnv) : TyEnv :=
+  let symVars := pairs.map (fun (_, σ) => symVar σ)
+  let τs := mutBorrowTysOfVals A.vals
+  endAbsAliasEnv pairs τs (letTupleEnv symVars τs 1 Γ)
 
 theorem hasType_endAbsAliasBindings {prog_hllc : HLLC.Prog}
     (pairs : List (Unnamed × SymId)) (τs : List HLLC.Ty) (Γ : TyEnv) {k : HLLC.Expr} {τ_k : HLLC.Ty}
@@ -1748,17 +1796,17 @@ theorem mem_zip_map_symVar {pairs : List (Unnamed × SymId)} {τs : List HLLC.Ty
         exact Or.inr (ih hrest)
 
 theorem hasType_applyReorgEndAbs {prog_hllc : HLLC.Prog} {Ω Ω' : State} {Γ : TyEnv}
-    {A : RegionAbs} (hrel : ReleaseAbsValsHLLC (Ω.removeAbs A.absId) A.vals Ω')
+    {A : RegionAbs} {pairs : List (Unnamed × SymId)}
+    (hrel : ReleaseAbsValsHLLC (Ω.removeAbs A.absId) A.vals Ω' pairs)
     {k : HLLC.Expr} {τ_k : HLLC.Ty}
-    (hback : TyEnv.lookup? Γ (backVar A.absId) = some (.fn .unit (mkTupleTy hrel.mutBorrowTys)))
-    (hk : HasType prog_hllc (endAbsEnv A hrel Γ) k τ_k) :
-    HasType prog_hllc Γ (applyReorgEndAbs A hrel k) τ_k := by
+    (hback : TyEnv.lookup? Γ (backVar A.absId) = some (.fn .unit (mkTupleTy (mutBorrowTysOfVals A.vals))))
+    (hk : HasType prog_hllc (endAbsEnv A pairs Γ) k τ_k) :
+    HasType prog_hllc Γ (applyReorgEndAbs A pairs k) τ_k := by
   unfold endAbsEnv at hk
   unfold applyReorgEndAbs
-  let pairs := hrel.mutBorrowPairs
   let symVars := pairs.map (fun (_, σ) => symVar σ)
-  let τs := hrel.mutBorrowTys
-  have hlen_pairs : pairs.length = τs.length := hrel.length_mutBorrowPairs_eq_mutBorrowTys
+  let τs := mutBorrowTysOfVals A.vals
+  have hlen_pairs : pairs.length = τs.length := hrel.length_pairs_eq_mutBorrowTysOfVals
   have hlen_syms : symVars.length = τs.length := by simp [symVars, hlen_pairs]
   have hcall : HasType prog_hllc Γ (.app (.var (backVar A.absId)) (.val (.lit .unit))) (mkTupleTy τs) :=
     .app (.var hback) (.val .litUnit)
@@ -1771,7 +1819,7 @@ theorem hasType_applyReorgEndAbs {prog_hllc : HLLC.Prog} {Ω Ω' : State} {Γ : 
   apply hasType_endAbsAliasBindings pairs τs (letTupleEnv symVars τs 1 Γ) hlen_pairs ?_ hk
   intro u σ τ hmem
   exact lookup?_letTupleEnv_mem 1 Γ hlen_syms
-    (nodup_map_symVar_of_nodup_snd hrel.nodup_mutBorrowPairs_sym)
+    (nodup_map_symVar_of_nodup_snd hrel.nodup_pairs_sym)
     (fun x hx j => by
       simp only [symVars, List.mem_map] at hx
       rcases hx with ⟨⟨_, σ'⟩, _, rfl⟩
@@ -1847,13 +1895,13 @@ inductive ReorgWellTyped (prog_hllc : HLLC.Prog) {m : SymMode} :
       (hsym : TyEnv.lookup? Γ (symVar σ) = some (.pair (eraseTySharp τ₀) (eraseTySharp τ₁))) :
       ReorgWellTyped prog_hllc Γ ((symVar σ₁, eraseTySharp τ₁) :: (symVar σ₀, eraseTySharp τ₀) :: Γ)
         (.expandPair hm hlook hfresh₀ hfresh₁ hne hupd huniq (k := k))
-  | endAbstraction {Γ : TyEnv} {Ω Ω' : State} {A : RegionAbs} {k : HLLC.Expr}
+  | endAbstraction {Γ : TyEnv} {Ω Ω' : State} {A : RegionAbs} {pairs : List (Unnamed × SymId)} {k : HLLC.Expr}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
       (hA : Ω.findAbs? A.absId = some A)
-      (hrel : ReleaseAbsValsHLLC (Ω.removeAbs A.absId) A.vals Ω')
+      (hrel : ReleaseAbsValsHLLC (Ω.removeAbs A.absId) A.vals Ω' pairs)
       (huniq : Ω.UniqueAbsAt A.absId)
-      (hback : TyEnv.lookup? Γ (backVar A.absId) = some (.fn .unit (mkTupleTy hrel.mutBorrowTys))) :
-      ReorgWellTyped prog_hllc Γ (endAbsEnv A hrel Γ)
+      (hback : TyEnv.lookup? Γ (backVar A.absId) = some (.fn .unit (mkTupleTy (mutBorrowTysOfVals A.vals)))) :
+      ReorgWellTyped prog_hllc Γ (endAbsEnv A pairs Γ)
         (.endAbstraction hm hA hrel huniq (k := k))
   | seq {Γ₀ Γ₁ Γ₂ : TyEnv} {Ω₀ Ω₁ Ω₂ : State} {k e₁ e₂ : HLLC.Expr}
       {h₁ : ReorgHLLCM m Ω₀ Ω₁ e₁ e₂} {h₂ : ReorgHLLCM m Ω₁ Ω₂ k e₁}
@@ -2054,19 +2102,19 @@ inductive StmtSound (prog : Prog) (prog_hllc : HLLC.Prog) :
       StmtSound prog prog_hllc Γ Γs (.seq heval₀ hcont)
   | ifTrue {Γ : TyEnv} {Γs : List TyEnv} {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt}
       {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      (hcond : EvalOpHLLC .llbcSharp Ω op .true Ω')
+      (hcond : EvalOp .llbcSharp Ω op .true Ω')
       {heval : SymEvalStmtHLLC prog prog_hllc Ω' s₀ S K e}
       (hs : StmtSound prog prog_hllc Γ Γs heval) :
       StmtSound prog prog_hllc Γ Γs (.ifTrue hcond heval)
   | ifFalse {Γ : TyEnv} {Γs : List TyEnv} {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt}
       {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      (hcond : EvalOpHLLC .llbcSharp Ω op .false Ω')
+      (hcond : EvalOp .llbcSharp Ω op .false Ω')
       {heval : SymEvalStmtHLLC prog prog_hllc Ω' s₁ S K e}
       (hs : StmtSound prog prog_hllc Γ Γs heval) :
       StmtSound prog prog_hllc Γ Γs (.ifFalse hcond heval)
   | ifSymbolic {Γ : TyEnv} {Γs₀ Γs₁ : List TyEnv} {Ω Ω' : State} {op : Operand} {v : Val} {σ : SymId}
       {s₀ s₁ : Stmt} {S₀ S₁ : List (Outcome × State)} {K₀ K₁ : List HLLC.Expr} {e₀ e₁ : HLLC.Expr}
-      (hcond : EvalOpHLLC .llbcSharp Ω op v Ω')
+      (hcond : EvalOp .llbcSharp Ω op v Ω')
       (hsym : v.stripLoans = .sym σ .bool)
       {heval₀ : SymEvalStmtHLLC prog prog_hllc (Ω'.substSym σ .true) s₀ S₀ K₀ e₀}
       {heval₁ : SymEvalStmtHLLC prog prog_hllc (Ω'.substSym σ .false) s₁ S₁ K₁ e₁}
@@ -2076,7 +2124,7 @@ inductive StmtSound (prog : Prog) (prog_hllc : HLLC.Prog) :
       StmtSound prog prog_hllc Γ (Γs₀ ++ Γs₁) (.ifSymbolic hcond hsym heval₀ heval₁)
   | matchSum {Γ : TyEnv} {Γs : List TyEnv} {Ω : State} {p : Place} {s₀ s₁ s : Stmt} {v : Val}
       {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-      (hread : ReadPlace Ω .imm p v) (hbranch : MatchBranchHLLC v s₀ s₁ s)
+      (hread : ReadPlace Ω .imm p v) (hbranch : MatchBranch v s₀ s₁ s)
       {heval : SymEvalStmtHLLC prog prog_hllc Ω s S K e}
       (hs : StmtSound prog prog_hllc Γ Γs heval) :
       StmtSound prog prog_hllc Γ Γs (.matchSum hread hbranch heval)
@@ -2092,16 +2140,19 @@ inductive StmtSound (prog : Prog) (prog_hllc : HLLC.Prog) :
       (hs₁ : StmtSound prog prog_hllc ((symVar σ₁, eraseTySharp τ₁) :: Γ) Γs₁ heval₁) :
       StmtSound prog prog_hllc Γ (Γs₀ ++ Γs₁) (.matchSymbolic hread hsym hfresh₀ hfresh₁ heval₀ heval₁)
   | output (Γ : TyEnv) {Ω : State} {p : Place} {v v' : Val} (k : HLLC.Expr)
-      (hread : ReadPlace Ω .imm p v) (hcopy : CopyValHLLC .llbcSharp Ω v v') :
+      (hread : ReadPlace Ω .imm p v) (hcopy : CopyVal .llbcSharp Ω v v') :
       StmtSound prog prog_hllc Γ [Γ] (.output hread hcopy (k := k))
   | assign {Γ : TyEnv} {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {k : HLLC.Expr}
-      (hrv : EvalRvalHLLC .llbcSharp Ω rv v Ω')
+      (hrv : EvalRval .llbcSharp Ω rv v Ω')
       (hres : ResolvePlace Ω' .mut p h) (hlook : Ω'.lookup h = some v_p)
       (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω'.update h v = some Ω'')
       (hfresh : Ω'' (.unnamed u) = none) (hsize_p : v_p.sizeof = p.ty.sizeof)
       (hsize_v : v.sizeof = p.ty.sizeof)
       (hp_ty : PlaceHasType Ω Γ p (eraseTySharp p.ty))
-      (hrv_ty : RvalHasType Ω Γ rv (eraseTySharp v.ty))
+      (hrv_ty : ∀ Γ',
+        (∀ x, TyEnv.lookup? Γ (progVar x) = TyEnv.lookup? Γ' (progVar x)) →
+        (∀ σ, (∀ τ_s, (symVar σ, τ_s) ∉ v.symEnv) → TyEnv.lookup? Γ (symVar σ) = TyEnv.lookup? Γ' (symVar σ)) →
+        RvalHasType Ω Γ' rv (eraseTySharp v.ty))
       (hty_eq : eraseTySharp v.ty = eraseTySharp p.ty)
       (hp_sym : PlaceHasType Ω (assignSymEnv rv v Γ) p (eraseTySharp p.ty))
       (hrv_sym : RvalHasType Ω (assignSymEnv rv v Γ) rv (eraseTySharp v.ty)) :
@@ -2126,8 +2177,8 @@ inductive StmtSound (prog : Prog) (prog_hllc : HLLC.Prog) :
       {args : List Operand} {fd : FunDecl} {argVals : List Val} {As : List RegionAbs}
       {v_out v_p : Val} {h : Hole} {u : Unnamed} {k : HLLC.Expr}
       (hfd : prog.findFun? fnName = some fd)
-      (hargs : EvalArgsHLLC .llbcSharp Ω₀ args argVals Ω_n)
-      (hinst : InstSigHLLC Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out)
+      (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+      (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out)
       (habs : Ω_abs = Ω_n.pushAbsList As)
       (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some v_p)
       (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')
@@ -2684,7 +2735,7 @@ theorem borrowChecksHLLC_funWellTyped {prog : Prog} {prog_hllc : HLLC.Prog}
     {absIds : List AbsId} {A_ext : RegionVar → List Val} {paramVals : List Val}
     {Ω₀ : State} {S : List (Outcome × State)} {K : List HLLC.Expr} {e_body : HLLC.Expr}
     {absDomTys : List HLLC.Ty} {Γs : List TyEnv}
-    (_hinit : InitSymHLLC fd absIds A_ext paramVals Ω₀)
+    (_hinit : InitSym fd absIds A_ext paramVals Ω₀)
     (heval : SymEvalStmtHLLC prog prog_hllc Ω₀ fd.body S K e_body)
     (_hlen : S.length = K.length)
     (hbody_eq : fd_hllc.body = initSymWrapHLLC fd absIds paramVals e_body)

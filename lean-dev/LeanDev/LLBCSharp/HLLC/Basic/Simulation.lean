@@ -605,7 +605,7 @@ theorem EvalOpEnv.of_perm_absVals {m : SymMode} {S S₁ : EnvState} {A : RegionA
     (huniq : S.UniqueAbsAt A.absId := by first | trivial | decide) :
     S₁.Ω.abs = S.Ω.abs ∧
       EvalOpEnv m (S.updateAbsVals A.absId vals') op v (S₁.updateAbsVals A.absId vals') ∧
-      StateRelEnv S₁ (S₁.updateAbsVals A.absId vals') := by
+      StateRelEnv S₁ (S₁.permAbsVals A vals') := by
   have hρ := heval.ρ_eq
   obtain ⟨habs, heval', _hrel'⟩ := EvalOp.of_perm_absVals hA hperm heval.toEvalOp huniq
   have hA₁ : S₁.findAbs? A.absId = some A := by
@@ -651,7 +651,7 @@ theorem EvalRvalEnv.of_perm_absVals {m : SymMode} {S S₁ : EnvState} {A : Regio
       S₁.findAbs? A.absId = some A₁ ∧
       A₁.vals.Perm vals₁' ∧
       EvalRvalEnv m (S.updateAbsVals A.absId vals') rv v (S₁.updateAbsVals A.absId vals₁') ∧
-      StateRelEnv S₁ (S₁.updateAbsVals A.absId vals₁') := by
+      StateRelEnv S₁ (S₁.permAbsVals A₁ vals₁') := by
   have hρ := heval.ρ_eq
   obtain ⟨A₁, vals₁', hA₁, hperm₁, heval', _hrel'⟩ := EvalRval.of_perm_absVals hA hperm heval.toEvalRval huniq
   have hId : A₁.absId = A.absId := by
@@ -659,7 +659,7 @@ theorem EvalRvalEnv.of_perm_absVals {m : SymMode} {S S₁ : EnvState} {A : Regio
     exact eq_of_beq (List.find?_some (p := fun (B : RegionAbs) => B.absId == A.absId) hA₁)
   have huniq₁ : S₁.UniqueAbsAt A₁.absId := hId ▸ (EvalRval.preserves_uniqueAbsAt huniq heval.toEvalRval)
   refine ⟨A₁, vals₁', hA₁, hperm₁, ?_,
-    hId ▸ StateRelEnv.absPerm (hId ▸ hA₁) hperm₁ huniq₁⟩
+    StateRelEnv.absPerm (hId ▸ hA₁) hperm₁ huniq₁⟩
   cases S; cases S₁; simp only at hρ; subst hρ
   exact heval'.toEvalRvalEnv _
 

@@ -90,18 +90,19 @@ Every symbolic entity in an `LLBC#` state $\Omega$ maps deterministically to an 
 3. **Nested Temporary Hygiene**: Allocating local temporaries from a monotonically increasing index `idx : Nat` (`_tmp_0`, `_tmp_1`, ...) within each synthesized construct (`letTuple`, `buildBackBindings`, `ToAbs`/`MergeAbs` closures) reduces non-shadowing to `i ≠ j` (discharged by `omega`).
 
 ### 2.2 Value and Hole Translation
-- **Value Translation (`translateVal : Val → HLLC.Expr`)**:
+- **Value Translation (`translateValHLLC : State → Val → HLLC.Expr`)**:
   - `.lit l` $\mapsto$ `.lit l`
-  - `.pair v₀ v₁` $\mapsto$ `.pair (translateVal v₀) (translateVal v₁)`
-  - `.left v _` / `.right v _` $\mapsto$ `.inl (translateVal v)` / `.inr (translateVal v)`
+  - `.pair v₀ v₁` $\mapsto$ `.pair (translateValHLLC Ω v₀) (translateValHLLC Ω v₁)`
+  - `.left v _` / `.right v _` $\mapsto$ `.inl (translateValHLLC Ω v)` / `.inr (translateValHLLC Ω v)`
   - `.sym σ _` $\mapsto$ `.var (symVar σ)`
-  - `.borrowMut ℓ v` / `.borrowShr ℓ` / `.loanShr ℓ v`: value-transparent; `.borrowMut ℓ v` and `.loanShr ℓ v` translate to `translateVal v` (for shared borrows `.borrowShr ℓ`, looked up at the unique `.loanShr ℓ v` in $\Omega$).
+  - `.borrowMut ℓ v` / `.loanShr ℓ v`: value-transparent; translate to `translateValHLLC Ω v`.
+  - `.borrowShr ℓ`: chased through $\Omega$ via `Ω.findLoanShrVal? ℓ` to the unique `.loanShr ℓ v_shr` in $\Omega$ and translated via `translateValHLLC Ω v_shr` (using fuel-bounded `translateValHLLCFuel` for structural termination).
   - `.loanMut _ _` / `.bot _` / `.ignored _` $\mapsto$ `.unit` (placeholders; never read before being overwritten).
-- **Hole Reading & Updating (`holeToExpr Ω h`, `holeUpdateExpr Ω h rhs`)**:
+- **Hole Reading & Updating (`holeToExprStateHLLC Ω h`, `holeUpdateExprHLLC Ω h rhs`)**:
   - `.id (.var x)` reads/updates `progVar x`; `.id (.unnamed u)` reads/updates `anonVar u`.
   - `.step h .borrowMut` and `.step h .loanShr` are transparent.
   - `.step h .fst` and `.step h .snd` project/rebuild pairs.
-  - If looking up `h` in $\Omega$ yields `.borrowMut _ (.sym σ _)` or `.sym σ _`, `holeToExpr Ω h` can directly read `.var (symVar σ)`.
+  - Looking up `h` in $\Omega$ strips outer shared loans (`(Ω.lookup h).map Val.stripLoans`): if the stripped value is `.borrowMut _ (.sym σ _)` or `.sym σ _`, `holeToExprStateHLLC Ω h` directly reads `.var (symVar σ)`.
 
 ### 2.3 Active-Loan Arity of Region Abstractions
 For any region abstraction $A \in \Omega.\text{abs}$:
@@ -114,14 +115,18 @@ For any region abstraction $A \in \Omega.\text{abs}$:
 
 ---
 
-## 3. Exact Additions to `LLBC#` Definitions
+## 3. Exact Additions to `LLBC#` Definitions (`LeanDev/LLBCSharp/HLLC/Basic/`)
 
 In continuation-passing style, operational/refinement steps move **forward** ($\Omega \mapsto \Omega'$) while HLLC continuations wrap **backward** ($k' \mapsto k$).
 
-### 3.1 `ToAbs` and `MergeAbs` ([`Basic/Refinement.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Refinement.lean))
+> **Design Rule (`Prop` Relations with Output Indices & Zero Duplication)**:
+> - Every HLLC-enriched judgment (`ToAbsHLLC`, `ToAbsEnv`, `MergeAbsHLLC`, `MergeAbsEnv`, `ReleaseAbsValsHLLC`, `StateRelHLLC`, `StateRelEnv`, `ReorgHLLCM`, `ReorgEnv`, `SymEvalStmtHLLC`, `StepEvalStmtEnv`) is a `: Prop` inductive relation carrying its synthesized output (`k_out`, `ρ_out`, `pairs`, `e`, `Σ'`) as an explicit index. None are `Type`-valued.
+> - Judgments that do not synthesize or transform HLLC continuations or environments (`RewriteBorrowShr*`, `SharedReborrowVal`, `Framable`, `ProjInput*`, `ProjOutput*`, `InitExtern*`, `InstSig`, `InitSym`, `FinalSym`, `CopyVal`, `EvalOp`, `EvalRval`, `EvalArgs`, `MatchBranch`, `readPlace?`, `resolvePlace?`) are reused **directly** from `LeanDev.LLBCSharp.Basic.{Refinement,Semantics}` without any `*HLLC` duplication.
 
-#### `ToAbs` Closure Synthesis
-Given an expression $e_u$ representing `.unnamed u` in $\Omega_l$ where $\Omega_l(\texttt{.unnamed } u) = \text{some } v$, a derivation `htoAbs : ToAbs v As` wraps continuation $k_r$ with `let`-bindings for `back_{A.absId}` ($A \in As$):
+### 3.1 `ToAbsHLLC` and `MergeAbsHLLC` ([`HLLC/Basic/Refinement.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/HLLC/Basic/Refinement.lean))
+
+#### `ToAbsHLLC v As e_u k_in k_out : Prop` Closure Synthesis
+Given an expression $e_u$ representing `.unnamed u` in $\Omega_l$ where $\Omega_l(\texttt{.unnamed } u) = \text{some } v$, a derivation `htoAbs : ToAbsHLLC v As e_u k_r k_l` wraps continuation $k_r$ into $k_l$ with `let`-bindings for `back_{A.absId}` ($A \in As$):
 - **`empty`**: $k_l = k_r$.
 - **`plain absId regions hplain`**: $0$ loans, $0$ borrows $\implies$ `let back_{absId} = λ _ => () in k_r`.
 - **`sharedBorrow` / `sharedLoan`**: $0$ mutable loans, $0$ mutable borrows $\implies$ `let back_{absId} = λ _ => () in k_r`.
@@ -132,7 +137,7 @@ Given an expression $e_u$ representing `.unnamed u` in $\Omega_l$ where $\Omega_
     ```lean
     let back_{absId} = (λ _ => e_u) in k_r
     ```
-  - **Case 2 ($v$ has active `.loanMut`s, e.g. $v = \text{loan}^m \; \ell_1 \; \tau$ via `ToAbs.mutLoan`)**:
+  - **Case 2 ($v$ has active `.loanMut`s, e.g. $v = \text{loan}^m \; \ell_1 \; \tau$ via `ToAbsHLLC.mutLoan`)**:
     $A$ has $1$ input ($z_{\ell_1}$) and $1$ output ($\ell$):
     ```lean
     let back_{absId} = (λ z => z) in k_r
@@ -142,8 +147,8 @@ Given an expression $e_u$ representing `.unnamed u` in $\Omega_l$ where $\Omega_
   Binds `let (u_l, u_r) = e_u` and composes the bindings of `hl` (with `u_l`) and `hr` (with `u_r`).
 - **`sumLeft` / `sumRight`**: unwrap `e_u` and recurse on `hinner`.
 
-#### `MergeAbs` Closure Composition
-Given `hmerge : MergeAbs A₀ A₁ A`, wraps $k_r$ with `let back_{A.absId} = ...` synthesized from `back_{A₀.absId}` and `back_{A₁.absId}`:
+#### `MergeAbsHLLC A₀ A₁ A k_in k_out : Prop` Closure Composition
+Given `hmerge : MergeAbsHLLC A₀ A₁ A k_r k_l`, wraps $k_r$ into $k_l$ with `let back_{A.absId} = ...` synthesized from `back_{A₀.absId}` and `back_{A₁.absId}`:
 - **`union A₀ A₁ absId`**:
   Splits the $(q_0 + q_1)$ loan inputs into $(\text{in}_0, \text{in}_1)$, calls both closures, and combines their $(p_0 + p_1)$ borrow outputs:
   ```lean
@@ -153,7 +158,7 @@ Given `hmerge : MergeAbs A₀ A₁ A`, wraps $k_r$ with `let back_{A.absId} = ..
     (out₀, out₁)
   in k_r
   ```
-- **`mutCancel`** (cancels `.loanMut ℓ τ` at active loan index $i$ of $A_0$ with `.borrowMut ℓ _` at active borrow index $j$ of $A_1$, on top of `hmerge : MergeAbs A₀' A₁' A`):
+- **`mutCancel`** (cancels `.loanMut ℓ τ` at active loan index $i$ of $A_0$ with `.borrowMut ℓ _` at active borrow index $j$ of $A_1$, on top of `hmerge : MergeAbsHLLC A₀' A₁' A k_r k_mid`):
   Calls `back_{A₁.absId}` on $A_1$'s loan inputs $\text{in}_1$, extracts its $j$-th borrow output $y_\ell$, inserts $y_\ell$ at position $i$ of $A_0$'s remaining loan inputs $\text{in}_{0,\text{rem}}$, calls `back_{A₀.absId}`, and returns the remaining borrow outputs:
   ```lean
   let back_{A.absId} = λ (in₀_rem, in₁) =>
@@ -165,30 +170,34 @@ Given `hmerge : MergeAbs A₀ A₁ A`, wraps $k_r$ with `let back_{A.absId} = ..
 - **`sharedCancel`**:
   Shared loans/borrows do not affect mutable loan/borrow positions; uses the closure synthesized by the inner `hmerge`.
 
-### 3.2 `StateRel` Continuation Transformer ([`Basic/Refinement.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Refinement.lean))
-Given `hrel : StateRel Ω_l Ω_r` and continuation $k_r$ for $\Omega_r$, produces continuation $k_l$ for $\Omega_l$:
+### 3.2 `StateRelHLLC` Continuation Transformer ([`HLLC/Basic/Refinement.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/HLLC/Basic/Refinement.lean))
+Given `hrel : StateRelHLLC Ω_l Ω_r k_r k_l` and continuation $k_r$ for $\Omega_r$, produces continuation $k_l$ for $\Omega_l$:
 - **`refl Ω`**: $k_l = k_r$.
 - **`trans h₁ h₂`**: transforms $k_r$ along $h_2$ to $k_{\text{mid}}$, then along $h_1$ to $k_l$.
 - **`toSymbolic`** ($\Omega_l[h \mapsto v] \le \Omega_r[h \mapsto \sigma : \tau]$):
-  `let _sym_{σ} = holeToExpr Ω_l h in k_r`.
+  `let _sym_{σ} = holeToExprStateHLLC Ω_l h in k_r`.
 - **`moveValue`** ($\Omega_l[h \mapsto v] \le \Omega_1[h \mapsto \bot], \_u \mapsto v$):
-  `let _unnamed_{u} = holeToExpr Ω_l h in k_r`.
+  `let _unnamed_{u} = holeToExprStateHLLC Ω_l h in k_r`.
 - **`freshMutLoan`** ($\Omega_l[h \mapsto v] \le \Omega_1[h \mapsto \text{loan}^m \; \ell], \_u \mapsto \text{borrow}^m \; \ell \; v$):
-  `let _unnamed_{u} = holeToExpr Ω_l h in k_r`.
-- **`toAbs`**: applies `ToAbs` closure synthesis from `.var (anonVar u)` to $k_r$.
-- **`mergeAbs`**: applies `MergeAbs` closure synthesis from `back_{A₀.absId}` and `back_{A₁.absId}` to $k_r$.
+  `let _unnamed_{u} = holeToExprStateHLLC Ω_l h in k_r`.
+- **`freshSharedBorrow`** ($\Omega_l[h \mapsto \text{loan}^s \; \ell \; w] \le \Omega_1, \_u \mapsto \text{borrow}^s \; \ell$):
+  `let _unnamed_{u} = holeToExprStateHLLC Ω_l h in k_r` (matching the chased shared-borrow valuation `evalVal Ω_1 ρ (.borrowShr ℓ) = evalVal Ω_l ρ w`).
+- **`reborrowSharedLoan` / `reborrowSharedBorrow`** (replacing `.loanShr ℓ v` or `.borrowShr ℓ` at $h$ by $v'$ via `SharedReborrowVal`):
+  `bindValSyms v' (holeToExprHLLC Ω_l h) k_r`, binding any fresh `.sym σ _` introduced by `SharedReborrowVal.sym`.
+- **`toAbs`**: applies `ToAbsHLLC` closure synthesis from `.var (anonVar u)` to $k_r$.
+- **`mergeAbs`**: applies `MergeAbsHLLC` closure synthesis from `back_{A₀.absId}` and `back_{A₁.absId}` to $k_r$.
 - **`absPerm`**: permutes the active `.loanMut` inputs and `.borrowMut` outputs of `back_{A.absId}` according to `hperm`.
-- **All other constructors** (`reborrowMutBorrow`, `clearAbs`, `freshSharedLoan`, `freshSharedBorrow`, `reborrowSharedLoan`, `absEndSharedLoan`, `absEndDupSharedBorrow`, `reborrowSharedBorrow`, `absClearValue`, `absDeconstructPair`, `absDeconstructSum`, `anonValue`, `substLoan`):
+- **All other constructors** (`reborrowMutBorrow`, `clearAbs`, `freshSharedLoan`, `absEndSharedLoan`, `absEndDupSharedBorrow`, `absClearValue`, `absDeconstructPair`, `absDeconstructSum`, `anonValue`, `substLoan`):
   $k_l = k_r$.
 
-### 3.3 `Reorg` Continuation Transformer ([`Basic/Semantics.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/Basic/Semantics.lean))
-Given `hreorg : Reorg m Ω Ω'` and post-reorg continuation $k'$, produces pre-reorg continuation $k$:
+### 3.3 `ReorgHLLCM` Continuation Transformer ([`HLLC/Basic/Semantics.lean`](file:///usr/local/google/home/jhostert/internship/aeneas/dev/aeneas-unsafe/lean-dev/LeanDev/LLBCSharp/HLLC/Basic/Semantics.lean))
+Given `hreorg : ReorgHLLCM m Ω Ω' k' k` and post-reorg continuation $k'$, produces pre-reorg continuation $k$:
 - **`endMutBorrow`** (ending `.borrowMut ℓ v` at $h_{\text{borrow}}$ into `.loanMut ℓ τ` at $h_{\text{loan}}$):
-  Let $e_{\text{bor}} = \text{holeToExpr } \Omega \; h_{\text{borrow}}$.
+  Let $e_{\text{bor}} = \text{holeToExprStateHLLC } \Omega \; h_{\text{borrow}}$.
   - **Case 1 ($h_{\text{loan}}$ is in $\Omega.\text{env}$, with root `.var x` or `.unnamed u`)**:
     Unconditionally updates the root variable (no `.unnamed` suppression!):
     ```lean
-    let (root, e_upd) = holeUpdateExpr Ω h_loan e_bor
+    let (root, e_upd) = holeUpdateExprHLLC Ω h_loan e_bor
     let root = e_upd in k'
     ```
   - **Case 2 ($h_{\text{loan}}$ is inside abstraction $A \in \Omega.\text{abs}$ at active `.loanMut` index $i$)**:
@@ -196,48 +205,46 @@ Given `hreorg : Reorg m Ω Ω'` and post-reorg continuation $k'$, produces pre-r
     ```lean
     let back_{A.absId} = (λ rest => back_{A.absId}(insert_at i e_bor rest)) in k'
     ```
-- **`endAbstraction`** (ending $A \in \Omega.\text{abs}$ via `ReleaseAbsVals`):
-  By `ReleaseAbsVals`, $A$ has $0$ active `.loanMut`s left, and each `.borrowMut ℓ_i _` in $A.\text{vals}$ is released into `.unnamed u_i ↦ .borrowMut ℓ_i (.sym σ_i τ_i)`.
-  Binds the released symbolic variables to the output of `back_{A.absId} ()`:
+- **`endAbstraction`** (ending $A \in \Omega.\text{abs}$ via `ReleaseAbsValsHLLC Ω A.vals Ω' pairs`):
+  By `ReleaseAbsValsHLLC`, $A$ has $0$ active `.loanMut`s left, and each `.borrowMut ℓ_i _` in $A.\text{vals}$ is released into `.unnamed u_i ↦ .borrowMut ℓ_i (.sym σ_i τ_i)` with `(u_i, σ_i) ∈ pairs`.
+  Binds both the released symbolic variables `_sym_{σ_i}` and the anonymous variables `_unnamed_{u_i}` to the output of `back_{A.absId} ()`:
   ```lean
-  let (_sym_{σ₁}, ..., _sym_{σ_p}) = back_{A.absId} () in k'
+  let (_sym_{σ₁}, ..., _sym_{σ_p}) = back_{A.absId} () in
+  let _unnamed_{u₁} = _sym_{σ₁} in ... in k'
   ```
-  (Subsequent `endMutBorrow` steps then naturally propagate `_sym_{σ_i}` from `.unnamed u_i` into their loan targets.)
 - **`expandPair`** (expanding `.sym σ (τ₀, τ₁)` at $h$ into `(.sym σ₀ τ₀, .sym σ₁ τ₁)`):
   ```lean
-  let (_sym_{σ₀}, _sym_{σ₁}) = holeToExpr Ω h in k'
+  let _sym_{σ₀} = fst (_sym_{σ}) in
+  let _sym_{σ₁} = snd (_sym_{σ}) in k'
   ```
 - **`endSharedReservedBorrow` / `endSharedLoan` / `activateReserved` / `none`**: $k = k'$.
 - **`seq h₁ h₂`**: transforms $k_2 \mapsto k_1 \mapsto k_0$.
 
-### 3.4 `SymEvalStmt`, `InitSym`, `FinalSym`, and `BorrowChecks`
+### 3.4 `SymEvalStmtHLLC`, `InitSym`, `FinalSym`, and `BorrowChecksHLLC`
 - **`assign`** ($p := rv$, saving overwritten value $v_p$ at $p$ into `.unnamed u`):
   1. If $v_p \ne \text{.bot } \_$, emit `let _unnamed_{u} = translatePlace Ω p`.
-  2. If `EvalRval` introduced a fresh symbolic result `.sym σ' τ'` (e.g. for `unop`/`binop`), bind `let _sym_{σ'} = translateRval Ω rv`.
+  2. For `.op`, `.unop`, and `.binop`, wrap with `bindValSyms v (translateRval Ω rv) ...` to bind any fresh symbolic values introduced by `CopyVal.sym` or symbolic `EvalUnop`/`EvalBinop`.
   3. Emit `let p.var = translatePlaceUpdate Ω p e_rv in k`.
 - **`callSymbolic`** ($p := f(\vec{op})$, saving overwritten $v_{\text{dest}}$ at $p$ into `.unnamed u_{\text{dest}}$, and instantiating `InstSig` with return value $v_{\text{out}}$ and abstractions $A_{\text{sig}} = [A_1, \dots, A_k]$):
   1. If $v_{\text{dest}} \ne \text{.bot } \_$, emit `let _unnamed_{u_dest} = translatePlace Ω p`.
   2. Emit `let (v_ret_tmp, (back_{A₁.absId}, ..., back_{A_k.absId})) = call f (args.map (translateOperand Ω))`.
   3. Bind any `.sym σ _` inside $v_{\text{out}}$ from `v_ret_tmp`, and emit `let p.var = translatePlaceUpdate Ω p v_ret_tmp in k`.
-- **`join`** ($S_0 \leadsto S$ where each branch $(r_i, \Omega_{0, i}) \in S_0$ refines $(r_i, \Omega_j) \in S$ via `hrel_i : StateRel Ω_{0, i} Ω_j`):
+- **`join`** ($S_0 \leadsto S$ where each branch $(r_i, \Omega_{0, i}) \in S_0$ refines $(r_i, \Omega_j) \in S$ via `hrel_i : StateRelHLLC Ω_{0, i} Ω_j K[j] K₀[i]`):
   Uses `hrel_i` to transform post-join continuation $K[j]$ into pre-join continuation $K_0[i]$.
 - **`loopFixpoint`** (entry $\Omega_0 \le \Omega_{\text{inv}}$, body evaluation from $\Omega_{\text{inv}}$ to $S_{\text{body}}$):
   Let $\vec{v}_{\text{inv}}$ be the tuple of live program variables and `back_{A.absId}` closures of $\Omega_{\text{inv}}$.
-  - For each `.cont 0` branch $(.cont \; 0, \Omega'_c)$, uses `StateRel Ω'_c Ω_inv` to transform `.inl v_inv` into the branch continuation $K_{\text{body}}[c]$.
+  - For each `.cont 0` branch $(.cont \; 0, \Omega'_c)$, uses `StateRelHLLC Ω'_c Ω_inv (.inl v_inv) K_body[c]` to transform `.inl v_inv` into the branch continuation $K_{\text{body}}[c]$.
   - For each $j$-th exit branch $(o_j, \Omega'_j)$, passes `.inr (sumInj j m (exit_tuple_j))` (and unpacks the exit tuple in the post-loop `matchExit` continuations $K$).
-  - At loop entry $\Omega_0$, uses `StateRel Ω₀ Ω_inv` to transform `let _exit = loop v_inv v_inv e_body in matchExit _exit K` into the pre-loop expression.
-- **`InitSym` & `FinalSym` in `BorrowChecks`**:
-  - **`InitSym`**: In $\Omega_0$, binds each `.sym σ _` in `paramVals[i]` from parameter `x_i`, and for each initial signature abstraction $A_{\text{id}} \in A_{\text{in}}$ (where $A_{\text{id}}.\text{vals} = A_{\text{ext}} \; \rho ++ A_{\text{out\_params}} \; \rho$ has $k$ borrows and $k$ matching loans), binds the identity closure:
+  - At loop entry $\Omega_0$, uses `StateRelHLLC Ω₀ Ω_inv` to transform `let _exit = loop v_inv v_inv e_body in matchExit _exit K` into the pre-loop expression.
+- **`InitSym` & `FinalSym` in `BorrowChecksHLLC`**:
+  - **`InitSym`**: Reuses `InitSym` from `Basic/Semantics.lean`. `initSymWrapHLLC` binds each `.sym σ _` in `paramVals[i]` from parameter `x_i`, and for each initial signature abstraction $A_{\text{id}} \in A_{\text{in}}$ binds the identity closure `let back_{id} = (λ z => z)`.
+  - **`FinalSym` & `BorrowChecksHLLC`**: Reuses `FinalSym` from `Basic/Semantics.lean`. Target state $\Omega_1$ has return variable `fd.retVar` and output abstractions $A_{\text{sig}} = [A_1, \dots, A_k]$.
+    The canonical target continuation `finalContHLLC fd absIds` at $\Omega_1$ is:
     ```lean
-    let back_{id} = (λ z => z)
-    ```
-  - **`FinalSym` & `BorrowChecks`**: Target state $\Omega_1$ has return variable `fd.retVar` and output abstractions $A_{\text{sig}} = [A_1, \dots, A_k]$.
-    The canonical target continuation at $\Omega_1$ is:
-    ```lean
-    k_final(Ω₁) := (fd.retVar, (back_{A₁.absId}, ..., back_{A_k.absId}))
+    (fd.retVar, (back_{A₁.absId}, ..., back_{A_k.absId}))
     ```
     (or simply `fd.retVar` when $A_{\text{sig}}$ has no mutable borrows/loans).
-    Each returning branch $(.ret, \Omega')$ transforms `k_final(Ω₁)` via `StateRel Ω' Ω₁` to obtain its branch continuation $K_i$.
+    Each returning branch $(.ret, \Omega')$ transforms `finalContHLLC fd absIds` via `StateRelHLLC Ω' Ω₁ (finalContHLLC fd absIds) K[i]` to obtain its branch continuation $K[i]$.
 
 ---
 
@@ -288,23 +295,25 @@ A transitive binary relation on `EnvState` whose first projection is `StateRel �
 - **`refl Σ`**: `StateRelEnv prog_hllc Σ Σ`.
 - **`trans`**: `StateRelEnv prog_hllc Σ₀ Σ₁ → StateRelEnv prog_hllc Σ₁ Σ₂ → StateRelEnv prog_hllc Σ₀ Σ₂`.
 - **`toSymbolic`** ($\Sigma_l.\Omega[h \mapsto v] \le \Sigma_r.\Omega[h \mapsto \sigma : \tau]$):
-  `Σ_r.ρ` agrees with `Σ_l.ρ` on `Σ_l.Ω`, and `Σ_r.ρ.lookup (symVar σ) = evalVal Σ_l.Ω Σ_l.ρ v`.
-- **`moveValue` / `freshMutLoan`** ($h \mapsto v$ into `.unnamed u`):
-  `Σ_r.ρ` agrees with `Σ_l.ρ` on `Σ_l.Ω`, and `Σ_r.ρ.lookup (anonVar u) = evalVal Σ_l.Ω Σ_l.ρ v`.
-- **`toAbs`** (`.unnamed u ↦ v` into $As$ via `ToAbs v As`):
+  `Σ_r.ρ = (symVar σ, v_h) :: Σ_l.ρ` where `evalHoleVal Σ_l.Ω Σ_l.ρ h = some v_h`.
+- **`moveValue` / `freshMutLoan` / `freshSharedBorrow`** ($h \mapsto v$ into `.unnamed u`):
+  `Σ_r.ρ = (anonVar u, v_h) :: Σ_l.ρ` where `evalHoleVal Σ_l.Ω Σ_l.ρ h = some v_h`.
+- **`reborrowSharedLoan` / `reborrowSharedBorrow`** (replacing `.loanShr ℓ v` or `.borrowShr ℓ` at $h$ by $v'$ via `SharedReborrowVal`):
+  `Σ_r.ρ = bindValSymsEnv v' v_h Σ_l.ρ` where `evalHoleVal Σ_l.Ω Σ_l.ρ h = some v_h`, binding any fresh `.sym σ _` introduced by `SharedReborrowVal.sym`.
+- **`toAbs`** (`.unnamed u ↦ v` into $As$ via `ToAbsEnv prog_hllc Σ_l.Ω Σ_l.ρ v As v_u Σ_r.ρ`):
   For each $A \in As$, `Σ_r.ρ.lookup (backVar A.absId)` has the input/output semantics of `ToAbs` relative to `evalVal Σ_l.Ω Σ_l.ρ`:
   - Loan-free `mutBorrow` (`.borrowMut ℓ w` with $0$ active `.loanMut`s): evaluating the closure on `.unit` yields `evalVal Σ_l.Ω Σ_l.ρ w`.
   - Reborrow `mutBorrow` (`.borrowMut ℓ (.loanMut ℓ₁ τ)`): evaluating the closure on any $z$ yields $z$.
-- **`mergeAbs`** ($A_0, A_1 \mapsto A$ via `MergeAbs A₀ A₁ A`):
+- **`mergeAbs`** ($A_0, A_1 \mapsto A$ via `MergeAbsEnv prog_hllc A₀ A₁ A Σ_l.ρ Σ_r.ρ`):
   `Σ_r.ρ.lookup (backVar A.absId)` is extensionally equivalent to the composition (`union` or `mutCancel`) of `Σ_l.ρ.lookup (backVar A₀.absId)` and `Σ_l.ρ.lookup (backVar A₁.absId)`.
-- **All other constructors**: `Σ_r.ρ` agrees with `Σ_l.ρ`.
+- **All other constructors**: `Σ_r.ρ = Σ_l.ρ`.
 
 #### `ReorgEnv prog_hllc m Σ Σ'` ($\Sigma \hookrightarrow_m \Sigma'$)
 A binary transition relation on `EnvState` whose first projection is `Reorg m Σ.Ω Σ'.Ω` and whose environment update `Σ.ρ ↦ Σ'.ρ` is **uniquely determined** by $(\Sigma, \text{hreorg})$:
 - **`expandPair`**: sets `_sym_{σ₀} ↦ v₀` and `_sym_{σ₁} ↦ v₁` where `Σ.ρ.lookup (symVar σ) = some (.pair v₀ v₁)`.
 - **`endMutBorrow` into `Σ.Ω.env`**: updates the root variable (`x` or `_unnamed_u`) in `Σ'.ρ` with the updated value of $h_{\text{loan}}$ under `evalVal Σ.Ω Σ.ρ`.
 - **`endMutBorrow` into $A \in \Sigma.\Omega.\text{abs}$ (at active loan index $i$)**: updates `back_{A.absId}` in `Σ'.ρ` to the closure partially applied at index $i$ to `evalVal Σ.Ω Σ.ρ v`.
-- **`endAbstraction A`**: evaluates `Σ.ρ.lookup (backVar A.absId)` on `.unit` (unique by `StepEval.deterministic`!) to $(u_1, \dots, u_p)$ and binds `_sym_{σ_i} ↦ u_i` in `Σ'.ρ`.
+- **`endAbstraction A`**: evaluates `Σ.ρ.lookup (backVar A.absId)` on `.unit` (unique by `StepEval.deterministic`!) to $(u_1, \dots, u_p)$ and binds both `_sym_{σ_i} ↦ u_i` and `_unnamed_{u_i} ↦ u_i` in `Σ'.ρ` via `ReleaseAbsValsHLLC`.
 - **`seq`**: relational composition `ReorgEnv prog_hllc m Σ₀ Σ₁ → ReorgEnv prog_hllc m Σ₁ Σ₂ → ReorgEnv prog_hllc m Σ₀ Σ₂`.
 
 ---
@@ -443,17 +452,17 @@ Consider `choose<'a>(b: bool, x: &'a mut i32, y: &'a mut i32) -> &'a mut i32`:
 - [x] Prove `StepEval.deterministic` and `StepEvalArgs.deterministic` (`LeanDev/HLLC/Determinism.lean`).
 - [x] Prove unified big-step `type_safety`, `StepEval.mono_fuel`, `stepEval_of_eval`, and `eval_iff_stepEval` (`LeanDev/HLLC/Typing.lean`, `LeanDev/HLLC/Semantics.lean`).
 
-### Phase 2: HLLC-Aware `StateRel`, `Reorg`, `SymEvalStmt`, and `BorrowChecks` (`LeanDev/LLBCSharp/`)
-- [ ] Implement `ToAbs` and `MergeAbs` closure synthesis and `StateRel` continuation transformation (`StateRelHLLC` / `StateRel` in `LeanDev/LLBCSharp/HLLC/Semantics.lean`).
-- [ ] Update `Reorg` HLLC translation (`expandPair`, unconditional `endMutBorrow` with partial application on abstraction loans, `endAbstraction` binding `_sym_{σ_i}` from `ReleaseAbsVals`).
-- [ ] Update `SymEvalStmt` (`assign` and `callSymbolic` binding `_unnamed_u` for overwritten values; `join` and `loopFixpoint` using `StateRel` continuation transformation; multi-variable loop accumulators).
-- [ ] Update `BorrowChecks` (`InitSym` binding identity `back_{id}` closures and `FinalSym` using `StateRel Ω' Ω₁` on `k_final(Ω₁)`, removing `makeFunBodyContinuations`).
+### Phase 2: HLLC-Aware `StateRel`, `Reorg`, `SymEvalStmt`, and `BorrowChecks` (`LeanDev/LLBCSharp/HLLC/`)
+- [x] Implement `ToAbsHLLC` and `MergeAbsHLLC` closure synthesis and `StateRelHLLC` continuation transformation as `: Prop` relations with output indices (`LeanDev/LLBCSharp/HLLC/Basic/Refinement.lean`).
+- [x] Implement `ReorgHLLCM` HLLC translation (`expandPair`, unconditional `endMutBorrow` with partial application on abstraction loans, `endAbstraction` binding `_sym_{σ_i}` and `_unnamed_{u_i}` via `ReleaseAbsValsHLLC : Prop`) (`LeanDev/LLBCSharp/HLLC/Basic/Semantics.lean`).
+- [x] Implement `SymEvalStmtHLLC` (`assign` and `callSymbolic` binding `_unnamed_u` for overwritten values and binding fresh `.sym` values; `join` and `loopFixpoint` using `StateRelHLLC` continuation transformation; multi-variable loop accumulators) and `BorrowChecksHLLC` (`LeanDev/LLBCSharp/HLLC/Basic/Semantics.lean`).
+- [x] Prove projection equivalence between `HLLC`-enriched judgments and base `LLBC#` judgments (`LeanDev/LLBCSharp/HLLC/EquivHLLC.lean`) and end-to-end HLLC typing preservation (`LeanDev/LLBCSharp/HLLC/TypingHLLC.lean`).
 - [ ] Update `LeanDev/Examples/Utils/TranslateHLLC.lean` and regenerate HLLC models for all examples in `LeanDev/Examples/`, verifying `eval` produces expected results on all tests (including `example1`, `precise_reborrow_mut`, `choose`, `nested_loop`).
 
 ### Phase 3: Bundled `EnvState` & Single-State Bridge Lemmas (`LeanDev/LLBCSharp/HLLC/`)
-- [ ] Define `EnvState`, `evalVal`, `EnvState.WF`, `StateRelEnv`, `ReorgEnv`, and `StepEnv`.
-- [ ] Prove single-state bridge lemmas: `StateRel.eval_hllc`, `Reorg.eval_hllc`, and `StepEvalStmt.eval_hllc`.
-- [ ] Prove `StateRelEnv.preserves_wf`, `ReorgEnv.preserves_wf`, and concrete state specialization (`EnvState.WF.of_isConcrete`).
+- [x] Define `EnvState`, `evalVal`, `EnvState.WF`, `StateRelEnv`, `ReorgEnv`, `StepEvalStmtEnv`, and `SimPreservationHypEnv` (`LeanDev/LLBCSharp/HLLC/Basic/{State,Refinement,Semantics,Simulation}.lean`).
+- [x] Prove `HLLCEnv.NoTmpVars` preservation across all `StateRelEnv`, `ReorgEnv`, and `StepEvalStmtEnv` transitions (`LeanDev/LLBCSharp/HLLC/StateWF/{Basic,Counting,Refinement,Semantics}.lean`).
+- [ ] Prove full `EnvState.WF` preservation (`StateRelEnv.preserves_wf`, `ReorgEnv.preserves_wf`, `StepEvalStmtEnv.preserves_wf`, and `EnvState.WF.of_isConcrete`) and single-state bridge lemmas (`StateRelHLLC.eval_hllc`, `ReorgHLLCM.eval_hllc`, `SymEvalStmtHLLC.eval_hllc`).
 
 ### Phase 4: Two-State Commutation & Forward Simulation (`LeanDev/LLBCSharp/`)
 - [ ] Lift `Reorg.preserves_rel` (`EndMutBorrow`, `ExpandPair`, `EndAbstraction`) to `ReorgEnv.preserves_rel` on `EnvState`.

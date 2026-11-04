@@ -157,7 +157,45 @@ theorem identToHLLC_ne_tmpVar (id : Ident) (idx : Nat) : identToHLLC id ≠ tmpV
   | var x => exact progVar_ne_tmpVar x idx
   | unnamed u => exact anonVar_ne_tmpVar u idx
 
-/-! ## Active Mutable Loan & Borrow Arity Helpers -/
+/-! ## Type Erasure, Default Values, and Active Mutable Loan & Borrow Helpers -/
+
+/-- Type erasure from LLBC# types to HLLC types. -/
+def eraseTySharp : Ty → HLLC.Ty
+  | .bool => .bool
+  | .int => .int
+  | .unit => .unit
+  | .pair τ₀ τ₁ => .pair (eraseTySharp τ₀) (eraseTySharp τ₁)
+  | .sum τ₀ τ₁ => .sum (eraseTySharp τ₀) (eraseTySharp τ₁)
+  | .ref _ τ => eraseTySharp τ
+  | .refMut _ τ => eraseTySharp τ
+
+/-- Canonical default HLLC value of type `eraseTySharp τ`. -/
+def defaultHLLCVal : Ty → HLLC.Val
+  | .bool => .lit (.bool Bool.false)
+  | .int => .lit (.int 0)
+  | .unit => .lit .unit
+  | .pair τ₀ τ₁ => .pair (defaultHLLCVal τ₀) (defaultHLLCVal τ₁)
+  | .sum τ₀ _ => .inl (defaultHLLCVal τ₀)
+  | .ref _ τ | .refMut _ τ => defaultHLLCVal τ
+
+/-- Canonical default HLLC value of an HLLC type `τ`. -/
+def defaultValOfHLLCTy : HLLC.Ty → HLLC.Val
+  | .bool => .lit (.bool Bool.false)
+  | .int => .lit (.int 0)
+  | .unit => .lit .unit
+  | .pair τ₀ τ₁ => .pair (defaultValOfHLLCTy τ₀) (defaultValOfHLLCTy τ₁)
+  | .sum τ₀ _ => .inl (defaultValOfHLLCTy τ₀)
+  | .fn _ τ_ret => .lam (tmpVar 0) (.val (defaultValOfHLLCTy τ_ret))
+
+/-- Look up an HLLC expression for a typed loan `(ℓ, τ)` in `table`, falling back to `defaultValOfHLLCTy τ`. -/
+def lookupLoanExpr (table : List ((Loan × HLLC.Ty) × HLLC.Expr)) (p : Loan × HLLC.Ty) : HLLC.Expr :=
+  match table.findSome? (fun (q, e) => if q == p then some e else none) with
+  | some e => e
+  | none => .val (defaultValOfHLLCTy p.2)
+
+/-- Look up a variable expression `.var x` for a typed loan `(ℓ, τ)` in `table`, falling back to `defaultValOfHLLCTy τ`. -/
+def lookupLoanVarExpr (table : List ((Loan × HLLC.Ty) × Var)) (p : Loan × HLLC.Ty) : HLLC.Expr :=
+  lookupLoanExpr (table.map (fun (q, x) => (q, .var x))) p
 
 /-- Ordered list of active mutable loan IDs inside an LLBC# value. -/
 def Val.activeLoansMut : Val → List Loan
@@ -166,6 +204,13 @@ def Val.activeLoansMut : Val → List Loan
   | .pair v₀ v₁ => v₀.activeLoansMut ++ v₁.activeLoansMut
   | .loanMut ℓ _ => [ℓ]
 
+/-- Ordered list of active mutable `(Loan, HLLC.Ty)` pairs inside an LLBC# value. -/
+def Val.activeLoansMutTyped : Val → List (Loan × HLLC.Ty)
+  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => []
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.activeLoansMutTyped
+  | .pair v₀ v₁ => v₀.activeLoansMutTyped ++ v₁.activeLoansMutTyped
+  | .loanMut ℓ τ => [(ℓ, eraseTySharp τ)]
+
 /-- Ordered list of active mutable borrow `(Loan, Val)` pairs inside an LLBC# value. -/
 def Val.activeBorrowsMut : Val → List (Loan × Val)
   | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => []
@@ -173,13 +218,36 @@ def Val.activeBorrowsMut : Val → List (Loan × Val)
   | .pair v₀ v₁ => v₀.activeBorrowsMut ++ v₁.activeBorrowsMut
   | .borrowMut ℓ v => [(ℓ, v)]
 
+/-- Ordered list of active mutable borrow `(Loan, HLLC.Ty)` pairs inside an LLBC# value. -/
+def Val.activeBorrowsMutTyped : Val → List (Loan × HLLC.Ty)
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => []
+  | .left v _ | .right v _ | .loanShr _ v => v.activeBorrowsMutTyped
+  | .pair v₀ v₁ => v₀.activeBorrowsMutTyped ++ v₁.activeBorrowsMutTyped
+  | .borrowMut ℓ v => [(ℓ, eraseTySharp v.ty)]
+
 /-- Ordered list of active mutable loans in a region abstraction `A`. -/
 def RegionAbs.loansMut (A : RegionAbs) : List Loan :=
   A.vals.flatMap Val.activeLoansMut
 
+/-- Ordered list of active mutable `(Loan, HLLC.Ty)` pairs in a region abstraction `A`. -/
+def RegionAbs.loansMutTyped (A : RegionAbs) : List (Loan × HLLC.Ty) :=
+  A.vals.flatMap Val.activeLoansMutTyped
+
 /-- Ordered list of active mutable borrows in a region abstraction `A`. -/
 def RegionAbs.borrowsMut (A : RegionAbs) : List (Loan × Val) :=
   A.vals.flatMap Val.activeBorrowsMut
+
+/-- Ordered list of active mutable borrow `(Loan, HLLC.Ty)` pairs in a region abstraction `A`. -/
+def RegionAbs.borrowsMutTyped (A : RegionAbs) : List (Loan × HLLC.Ty) :=
+  A.vals.flatMap Val.activeBorrowsMutTyped
+
+/-- Ordered list of HLLC input types for `backVar A.absId` (corresponding to `A.loansMut`). -/
+def RegionAbs.loanMutTys (A : RegionAbs) : List HLLC.Ty :=
+  A.loansMutTyped.map Prod.snd
+
+/-- Ordered list of HLLC output types for `backVar A.absId` (corresponding to `A.borrowsMut`). -/
+def RegionAbs.borrowMutTys (A : RegionAbs) : List HLLC.Ty :=
+  A.borrowsMutTyped.map Prod.snd
 
 /-- Input arity of `backVar A.absId`: count of active mutable loans in `A`. -/
 def RegionAbs.numLoansMut (A : RegionAbs) : Nat :=
@@ -538,7 +606,7 @@ theorem HLLCEnv.abs_bound_syncToState (ρ : HLLCEnv) (Ω : State) {A : RegionAbs
   unfold syncToState
   exact lookup?_ensureAbsList_of_mem (ρ.ensureSyms Ω.allSyms) hA
 
-/-! ## Value Interpretation (`evalVal`) -/
+/-! ## Value Interpretation (`evalVal`) and Symbolic Value Binding (`bindValSymsEnv`) -/
 
 /-- Interpret an LLBC# literal as an HLLC literal. -/
 def evalLit : Lit → LeanDev.LLBC.Lit
@@ -546,25 +614,104 @@ def evalLit : Lit → LeanDev.LLBC.Lit
   | .int n => .int n
   | .unit => .unit
 
-/-- Interpret an LLBC# value in state `(Ω, ρ)` as an `HLLC.Val`, chasing shared loans
-and resolving symbolic values in `ρ`. -/
-def evalVal (Ω : State) (ρ : HLLCEnv) : Val → Option HLLC.Val
-  | .lit l => some (.lit (evalLit l))
-  | .pair v₀ v₁ => do
-    let w₀ ← evalVal Ω ρ v₀
-    let w₁ ← evalVal Ω ρ v₁
+/-- Search a value for the underlying value of a shared loan `^ˢℓ w`. -/
+def Val.findSharedLoan? (ℓ : Loan) : Val → Option Val
+  | .loanShr ℓ' w =>
+    if ℓ' == ℓ then some w else w.findSharedLoan? ℓ
+  | .pair v₀ v₁ => v₀.findSharedLoan? ℓ <|> v₁.findSharedLoan? ℓ
+  | .left v _ | .right v _ | .borrowMut _ v => v.findSharedLoan? ℓ
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => none
+
+/-- Replace `.borrowShr ℓ` in `v` with the value `w` of `.loanShr ℓ w` in `As` when present. -/
+def Val.expandShrLoans (As : List RegionAbs) : Val → Val
+  | .pair v₀ v₁ => .pair (v₀.expandShrLoans As) (v₁.expandShrLoans As)
+  | .left v τ => .left (v.expandShrLoans As) τ
+  | .right v τ => .right (v.expandShrLoans As) τ
+  | .borrowMut ℓ v => .borrowMut ℓ (v.expandShrLoans As)
+  | .loanShr ℓ v => .loanShr ℓ (v.expandShrLoans As)
+  | .borrowShr ℓ =>
+    match As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) with
+    | some w => w
+    | none => .borrowShr ℓ
+  | v => v
+
+/-- Search the environment and region abstractions of `Ω` for the underlying value of a shared loan `^ˢℓ w`. -/
+def State.findSharedLoanVal? (Ω : State) (ℓ : Loan) : Option Val :=
+  let envMatch := (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.findSharedLoan? ℓ)
+  let absMatch := Ω.abs.findSome? (fun A => A.vals.findSome? (fun v => v.findSharedLoan? ℓ))
+  envMatch <|> absMatch
+
+/-- Fuel-bounded helper for `evalVal`, where fuel is only consumed when chasing `.borrowShr ℓ` in `Ω`. -/
+def evalValAux : Nat → State → HLLCEnv → Val → Option HLLC.Val
+  | _, _, _, .lit l => some (.lit (evalLit l))
+  | n, Ω, ρ, .pair v₀ v₁ => do
+    let w₀ ← evalValAux n Ω ρ v₀
+    let w₁ ← evalValAux n Ω ρ v₁
     some (.pair w₀ w₁)
-  | .left v _ => do
-    let w ← evalVal Ω ρ v
+  | n, Ω, ρ, .left v _ => do
+    let w ← evalValAux n Ω ρ v
     some (.inl w)
-  | .right v _ => do
-    let w ← evalVal Ω ρ v
+  | n, Ω, ρ, .right v _ => do
+    let w ← evalValAux n Ω ρ v
     some (.inr w)
-  | .borrowMut _ v => evalVal Ω ρ v
-  | .loanShr _ v => evalVal Ω ρ v
-  | .sym σ _ => ρ.lookup? (symVar σ)
-  | .borrowShr _ℓ => none
-  | .bot _ | .loanMut _ _ | .borrowRes _ | .ignored _ => none
+  | n, Ω, ρ, .borrowMut _ v => evalValAux n Ω ρ v
+  | n, Ω, ρ, .loanShr _ v => evalValAux n Ω ρ v
+  | _, _, ρ, .sym σ _ => ρ.lookup? (symVar σ)
+  | n + 1, Ω, ρ, .borrowShr ℓ => do
+    let w ← Ω.findSharedLoanVal? ℓ
+    evalValAux n Ω ρ w
+  | 0, _, _, .borrowShr _ => none
+  | _, _, _, .bot _ | _, _, _, .loanMut _ _ | _, _, _, .borrowRes _ | _, _, _, .ignored _ => none
+
+/-- Interpret an LLBC# value in state `(Ω, ρ)` as an `HLLC.Val`, chasing shared loans/borrows
+and resolving symbolic values in `ρ`. -/
+def evalVal (Ω : State) (ρ : HLLCEnv) (v : Val) : Option HLLC.Val :=
+  evalValAux 16 Ω ρ v
+
+/-- Recursively bind any `.sym σ _` inside a value `v` to the corresponding component of `hv` in `ρ`. -/
+def bindValSymsEnv : Val → HLLC.Val → HLLCEnv → HLLCEnv
+  | .sym σ _, hv, ρ => ρ.set (symVar σ) hv
+  | .pair v₀ v₁, .pair hv₀ hv₁, ρ =>
+    bindValSymsEnv v₁ hv₁ (bindValSymsEnv v₀ hv₀ ρ)
+  | .left v _, .inl hv, ρ => bindValSymsEnv v hv ρ
+  | .right v _, .inr hv, ρ => bindValSymsEnv v hv ρ
+  | .borrowMut _ v, hv, ρ => bindValSymsEnv v hv ρ
+  | .loanShr _ v, hv, ρ => bindValSymsEnv v hv ρ
+  | _, _, ρ => ρ
+
+/-- Bind any `.sym σ _` inside `v` when `hv? = some hv`, leaving `ρ` unchanged when `hv? = none`. -/
+def bindValSymsOptEnv (v : Val) (hv? : Option HLLC.Val) (ρ : HLLCEnv) : HLLCEnv :=
+  match hv? with
+  | some hv => bindValSymsEnv v hv ρ
+  | none => ρ
+
+theorem HLLCEnv.noTmpVars_bindValSymsEnv (v : Val) (hv : HLLC.Val) {ρ : HLLCEnv}
+    (h : ρ.NoTmpVars) : (bindValSymsEnv v hv ρ).NoTmpVars := by
+  induction v generalizing hv ρ with
+  | sym σ _ =>
+    exact HLLCEnv.noTmpVars_set h (symVar_ne_tmpVar σ) hv
+  | pair v₀ v₁ ih₀ ih₁ =>
+    cases hv with
+    | pair hv₀ hv₁ => exact ih₁ hv₁ (ih₀ hv₀ h)
+    | _ => exact h
+  | left v _ ih =>
+    cases hv with
+    | inl hv' => exact ih hv' h
+    | _ => exact h
+  | right v _ ih =>
+    cases hv with
+    | inr hv' => exact ih hv' h
+    | _ => exact h
+  | borrowMut _ v ih | loanShr _ v ih =>
+    exact ih hv h
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+    exact h
+
+theorem HLLCEnv.noTmpVars_bindValSymsOptEnv (v : Val) (hv? : Option HLLC.Val) {ρ : HLLCEnv}
+    (h : ρ.NoTmpVars) : (bindValSymsOptEnv v hv? ρ).NoTmpVars := by
+  cases hv? with
+  | none => exact h
+  | some hv => exact HLLCEnv.noTmpVars_bindValSymsEnv v hv h
 
 /-- Extract the root `Ident` of a `Hole` if it is rooted at an environment identifier. -/
 def Hole.rootIdent? : Hole → Option Ident
