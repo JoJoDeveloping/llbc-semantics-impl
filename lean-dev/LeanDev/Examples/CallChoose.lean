@@ -105,28 +105,31 @@ theorem mainDecl_borrowChecks :
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_triple chooseDecl_borrowChecks callChooseDecl_borrowChecks mainDecl_borrowChecks
 
-def prog_hllc : HLLC.Prog :=
-  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+def prog_hllc_raw : HLLC.Prog :=
+  (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
 
 theorem chooseDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic chooseDecl)
-      (prog_hllc.get ⟨0, by decide⟩) :=
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic chooseDecl)
+      (prog_hllc_raw.get ⟨0, by decide⟩) :=
   LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
 
 theorem callChooseDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic callChooseDecl)
-      (prog_hllc.get ⟨1, by decide⟩) :=
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic callChooseDecl)
+      (prog_hllc_raw.get ⟨1, by decide⟩) :=
   LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
 
 theorem mainDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic mainDecl)
-      (prog_hllc.get ⟨2, by decide⟩) :=
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic mainDecl)
+      (prog_hllc_raw.get ⟨2, by decide⟩) :=
   LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
 
 theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
   LLBCSharp.borrowChecksProgHLLC_triple chooseDecl_borrowChecksHLLC callChooseDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
+
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
@@ -137,7 +140,7 @@ theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
 -/
 
 theorem main_hllc_eval :
-    HLLC.eval prog_hllc 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
+    HLLC.eval prog_hllc_raw 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
   rfl
 
 /-

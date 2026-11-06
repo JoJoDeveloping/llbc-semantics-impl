@@ -54,18 +54,21 @@ theorem countUpDecl_borrowChecks :
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_singleton countUpDecl_borrowChecks
 
-def prog_hllc : HLLC.Prog :=
-  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+def prog_hllc_raw : HLLC.Prog :=
+  (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
 
 theorem countUpDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic countUpDecl)
-      (prog_hllc.head (by decide)) :=
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic countUpDecl)
+      (prog_hllc_raw.head (by decide)) :=
   LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
 
 theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
   LLBCSharp.borrowChecksProgHLLC_singleton countUpDecl_borrowChecksHLLC
+
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)

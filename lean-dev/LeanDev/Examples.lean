@@ -161,64 +161,64 @@ theorem all_examples_adequate :
 /-- Combined HLLC soundness theorem across all 29 example programs:
 for every function in every example, there exists a translated HLLC function that satisfies `BorrowChecksHLLC`. -/
 theorem all_examples_borrowChecksHLLC :
-    (∀ fd ∈ LLBCSharp.toSymbolic Example1.prog, ∃ fd_hllc ∈ Example1.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic Example1.prog) Example1.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic ExampleNestedBor1.prog, ∃ fd_hllc ∈ ExampleNestedBor1.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic ExampleNestedBor1.prog) ExampleNestedBor1.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic ExampleNestedBor2.prog, ∃ fd_hllc ∈ ExampleNestedBor2.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic ExampleNestedBor2.prog) ExampleNestedBor2.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic ExampleSelfRefBor.prog, ∃ fd_hllc ∈ ExampleSelfRefBor.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic ExampleSelfRefBor.prog) ExampleSelfRefBor.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic RefIncr.prog, ∃ fd_hllc ∈ RefIncr.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic RefIncr.prog) RefIncr.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic Choose.prog, ∃ fd_hllc ∈ Choose.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic Choose.prog) Choose.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic CallChoose.prog, ∃ fd_hllc ∈ CallChoose.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic CallChoose.prog) CallChoose.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic NestedMutBor.prog, ∃ fd_hllc ∈ NestedMutBor.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic NestedMutBor.prog) NestedMutBor.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrows.prog, ∃ fd_hllc ∈ SharedBorrows.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrows.prog) SharedBorrows.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowMutate.prog, ∃ fd_hllc ∈ SharedBorrowMutate.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowMutate.prog) SharedBorrowMutate.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic OptionMatch.prog, ∃ fd_hllc ∈ OptionMatch.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic OptionMatch.prog) OptionMatch.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic Swap.prog, ∃ fd_hllc ∈ Swap.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic Swap.prog) Swap.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PreciseReborrowShr.prog, ∃ fd_hllc ∈ PreciseReborrowShr.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PreciseReborrowShr.prog) PreciseReborrowShr.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PreciseReborrowMut.prog, ∃ fd_hllc ∈ PreciseReborrowMut.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PreciseReborrowMut.prog) PreciseReborrowMut.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic BranchJoin.prog, ∃ fd_hllc ∈ BranchJoin.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic BranchJoin.prog) BranchJoin.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic LoopReborrow.prog, ∃ fd_hllc ∈ LoopReborrow.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic LoopReborrow.prog) LoopReborrow.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic NestedLoop.prog, ∃ fd_hllc ∈ NestedLoop.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic NestedLoop.prog) NestedLoop.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic GetFst.prog, ∃ fd_hllc ∈ GetFst.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic GetFst.prog) GetFst.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic IdShr.prog, ∃ fd_hllc ∈ IdShr.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic IdShr.prog) IdShr.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowBug.prog, ∃ fd_hllc ∈ SharedBorrowBug.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowBug.prog) SharedBorrowBug.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic CompositeBorrowLoop.prog, ∃ fd_hllc ∈ CompositeBorrowLoop.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic CompositeBorrowLoop.prog) CompositeBorrowLoop.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic EarlyReturnBranch.prog, ∃ fd_hllc ∈ EarlyReturnBranch.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic EarlyReturnBranch.prog) EarlyReturnBranch.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic MultiContinueLoop.prog, ∃ fd_hllc ∈ MultiContinueLoop.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic MultiContinueLoop.prog) MultiContinueLoop.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic MultiRegionSig.prog, ∃ fd_hllc ∈ MultiRegionSig.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic MultiRegionSig.prog) MultiRegionSig.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PostReorg.prog, ∃ fd_hllc ∈ PostReorg.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PostReorg.prog) PostReorg.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PostReorgLoop.prog, ∃ fd_hllc ∈ PostReorgLoop.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PostReorgLoop.prog) PostReorgLoop.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PureValueLoop.prog, ∃ fd_hllc ∈ PureValueLoop.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PureValueLoop.prog) PureValueLoop.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowLoop.prog, ∃ fd_hllc ∈ SharedBorrowLoop.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowLoop.prog) SharedBorrowLoop.prog_hllc fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic TwoPhaseBorrow.prog, ∃ fd_hllc ∈ TwoPhaseBorrow.prog_hllc,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic TwoPhaseBorrow.prog) TwoPhaseBorrow.prog_hllc fd fd_hllc) :=
+    (∀ fd ∈ LLBCSharp.toSymbolic Example1.prog, ∃ fd_hllc ∈ Example1.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic Example1.prog) Example1.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic ExampleNestedBor1.prog, ∃ fd_hllc ∈ ExampleNestedBor1.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic ExampleNestedBor1.prog) ExampleNestedBor1.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic ExampleNestedBor2.prog, ∃ fd_hllc ∈ ExampleNestedBor2.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic ExampleNestedBor2.prog) ExampleNestedBor2.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic ExampleSelfRefBor.prog, ∃ fd_hllc ∈ ExampleSelfRefBor.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic ExampleSelfRefBor.prog) ExampleSelfRefBor.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic RefIncr.prog, ∃ fd_hllc ∈ RefIncr.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic RefIncr.prog) RefIncr.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic Choose.prog, ∃ fd_hllc ∈ Choose.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic Choose.prog) Choose.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic CallChoose.prog, ∃ fd_hllc ∈ CallChoose.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic CallChoose.prog) CallChoose.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic NestedMutBor.prog, ∃ fd_hllc ∈ NestedMutBor.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic NestedMutBor.prog) NestedMutBor.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrows.prog, ∃ fd_hllc ∈ SharedBorrows.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrows.prog) SharedBorrows.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowMutate.prog, ∃ fd_hllc ∈ SharedBorrowMutate.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowMutate.prog) SharedBorrowMutate.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic OptionMatch.prog, ∃ fd_hllc ∈ OptionMatch.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic OptionMatch.prog) OptionMatch.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic Swap.prog, ∃ fd_hllc ∈ Swap.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic Swap.prog) Swap.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic PreciseReborrowShr.prog, ∃ fd_hllc ∈ PreciseReborrowShr.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PreciseReborrowShr.prog) PreciseReborrowShr.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic PreciseReborrowMut.prog, ∃ fd_hllc ∈ PreciseReborrowMut.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PreciseReborrowMut.prog) PreciseReborrowMut.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic BranchJoin.prog, ∃ fd_hllc ∈ BranchJoin.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic BranchJoin.prog) BranchJoin.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic LoopReborrow.prog, ∃ fd_hllc ∈ LoopReborrow.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic LoopReborrow.prog) LoopReborrow.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic NestedLoop.prog, ∃ fd_hllc ∈ NestedLoop.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic NestedLoop.prog) NestedLoop.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic GetFst.prog, ∃ fd_hllc ∈ GetFst.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic GetFst.prog) GetFst.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic IdShr.prog, ∃ fd_hllc ∈ IdShr.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic IdShr.prog) IdShr.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowBug.prog, ∃ fd_hllc ∈ SharedBorrowBug.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowBug.prog) SharedBorrowBug.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic CompositeBorrowLoop.prog, ∃ fd_hllc ∈ CompositeBorrowLoop.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic CompositeBorrowLoop.prog) CompositeBorrowLoop.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic EarlyReturnBranch.prog, ∃ fd_hllc ∈ EarlyReturnBranch.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic EarlyReturnBranch.prog) EarlyReturnBranch.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic MultiContinueLoop.prog, ∃ fd_hllc ∈ MultiContinueLoop.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic MultiContinueLoop.prog) MultiContinueLoop.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic MultiRegionSig.prog, ∃ fd_hllc ∈ MultiRegionSig.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic MultiRegionSig.prog) MultiRegionSig.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic PostReorg.prog, ∃ fd_hllc ∈ PostReorg.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PostReorg.prog) PostReorg.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic PostReorgLoop.prog, ∃ fd_hllc ∈ PostReorgLoop.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PostReorgLoop.prog) PostReorgLoop.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic PureValueLoop.prog, ∃ fd_hllc ∈ PureValueLoop.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PureValueLoop.prog) PureValueLoop.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowLoop.prog, ∃ fd_hllc ∈ SharedBorrowLoop.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowLoop.prog) SharedBorrowLoop.prog_hllc_raw fd fd_hllc) ∧
+    (∀ fd ∈ LLBCSharp.toSymbolic TwoPhaseBorrow.prog, ∃ fd_hllc ∈ TwoPhaseBorrow.prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic TwoPhaseBorrow.prog) TwoPhaseBorrow.prog_hllc_raw fd fd_hllc) :=
   ⟨Example1.prog_borrowChecksHLLC,
    ExampleNestedBor1.prog_borrowChecksHLLC,
    ExampleNestedBor2.prog_borrowChecksHLLC,
