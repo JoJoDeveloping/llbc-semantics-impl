@@ -10,6 +10,51 @@ theorem SymEvalStmt.seq_singleton {prog : Prog} {Ω₀ Ω₁ : State} {s₀ s₁
     SymEvalStmt prog Ω₀ (.seq s₀ s₁) S := by
   simpa using SymEvalStmt.seq h₀ (.consUnit h₁ (.nil s₁))
 
+/-- Whether a hole is a top-level environment identifier hole `.id id`. -/
+def Hole.isIdHole : Hole → Bool
+  | .id _ => Bool.true
+  | _ => Bool.false
+
+theorem Hole.ne_id_of_isIdHole_false {h : Hole} (hh : h.isIdHole = Bool.false) :
+    ∀ id, h ≠ .id id := by
+  cases h <;> simp [Hole.isIdHole] at hh ⊢
+
+/-- Boolean check for the `hty_p` side condition of `SymEvalStmt.assign` / `SymEvalStmt.callSymbolic`:
+    unless the overwritten value `v_p` is a `⊥` at a top-level variable hole, its type (modulo
+    references) must agree with the destination place type `τ`. -/
+def checkAssignTyP (Ω' : State) (v_p : Val) (h : Hole) (τ : Ty) : Bool :=
+  (v_p.isBot && h.isIdHole) || decide ((stateValTy Ω' v_p).stripRefs = τ.stripRefs)
+
+theorem stripRefs_eq_of_checkAssignTyP {Ω' : State} {v_p : Val} {h : Hole} {τ : Ty}
+    (hc : checkAssignTyP Ω' v_p h τ = Bool.true) :
+    (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → (stateValTy Ω' v_p).stripRefs = τ.stripRefs := by
+  intro hprem
+  simp only [checkAssignTyP, Bool.or_eq_true, Bool.and_eq_true, decide_eq_true_eq] at hc
+  rcases hc with ⟨hbot, hid⟩ | heq
+  · exfalso
+    rcases hprem with hnb | hne
+    · rw [hbot] at hnb; cases hnb
+    · cases h with
+      | id i => exact hne i rfl
+      | abs _ _ => simp [Hole.isIdHole] at hid
+      | step _ _ => simp [Hole.isIdHole] at hid
+  · exact heq
+
+/-- Boolean check for the `hty_bor` side condition of `SymEvalStmt.assign` / `SymEvalStmt.callSymbolic`:
+    when writing inside a borrowed value, the new value must have the same type (up to regions)
+    as the overwritten one. -/
+def checkAssignTyBor (h : Hole) (v v_p : Val) : Bool :=
+  !h.insideBorrowedValue || decide (EqUpToRegions v.ty v_p.ty)
+
+theorem eqUpToRegions_of_checkAssignTyBor {h : Hole} {v v_p : Val}
+    (hc : checkAssignTyBor h v v_p = Bool.true) :
+    h.insideBorrowedValue = Bool.true → EqUpToRegions v.ty v_p.ty := by
+  intro hin
+  simp only [checkAssignTyBor, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hc
+  rcases hc with hfalse | heq
+  · rw [hin] at hfalse; cases hfalse
+  · exact heq
+
 /-- Computable single-step assignment `Ω ⊢_{llbc#} p := rv ⇝ [(.unit, Ω')]`. -/
 def stepAssign? (Ω : State) (p : Place) (rv : Rval) : Option State :=
   withNat Ω.nextLoan fun ℓ =>
@@ -22,7 +67,11 @@ def stepAssign? (Ω : State) (p : Place) (rv : Rval) : Option State :=
       | some v_p, some Ω'' =>
         withNat Ω''.nextUnnamed fun u =>
         if v_p.canOverwriteInAssign && (Ω'' (.unnamed u)).isNone &&
-           decide (v_p.sizeof = p.ty.sizeof) && decide (v.sizeof = p.ty.sizeof) then
+           decide (v_p.sizeof = p.ty.sizeof) && decide (v.sizeof = p.ty.sizeof) &&
+           Ω.envTypesPreserved Ω' &&
+           decide (EqUpToRegions (stateValTy Ω' v) p.ty) &&
+           checkAssignTyP Ω' v_p h p.ty &&
+           checkAssignTyBor h v v_p then
           some (Ω''.set (.unnamed u) v_p)
         else none
       | _, _ => none
@@ -42,10 +91,11 @@ theorem symEvalStmt_assign_of_stepAssign? {prog : Prog} {Ω Ω' : State} {p : Pl
   split at h <;> try contradiction
   rename_i hcond
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-  rcases hcond with ⟨⟨⟨hover, hfresh⟩, hsz_p⟩, hsz_v⟩
+  rcases hcond with ⟨⟨⟨⟨⟨⟨⟨hover, hfresh⟩, hsz_p⟩, hsz_v⟩, htys⟩, hty_v⟩, hty_p⟩, hty_bor⟩
   injection h with hEq; subst hEq
   exact .assign (evalRval_of_evalRval? hrv) (resolvePlace_of_resolvePlace? hres) hlook hover hupd
-    (Option.isNone_iff_eq_none.mp hfresh) hsz_p hsz_v
+    (Option.isNone_iff_eq_none.mp hfresh) hsz_p hsz_v htys hty_v
+    (stripRefs_eq_of_checkAssignTyP hty_p) (eqUpToRegions_of_checkAssignTyBor hty_bor)
 
 /-- Computable single-step output `Ω ⊢_{llbc#} output p ⇝ [(.unit, Ω)]`. -/
 def stepOutput? (Ω : State) (p : Place) : Option State :=
@@ -107,7 +157,7 @@ def projInput? (ρ : RegionVar) : Val → Ty → Option Val
   | v, .ref ρ' τ' =>
     if !(.ref ρ' τ' : Ty).containsRegion ρ then some (.ignored (.ref ρ' τ'))
     else match v with
-    | .borrowShr ℓ => if ρ' == ρ && !τ'.hasBorrows then some (.borrowShr ℓ) else none
+    | .borrowShr ℓ τ_b => if ρ' == ρ && !τ'.hasBorrows && τ_b == τ' then some (.borrowShr ℓ τ') else none
     | _ => none
   | v, .refMut ρ' τ' =>
     if !(.refMut ρ' τ' : Ty).containsRegion ρ then some (.ignored (.refMut ρ' τ'))
@@ -149,12 +199,12 @@ theorem projInput_of_projInput? {ρ : RegionVar} {v v' : Val} {τ : Ty}
       injection h with hEq; subst hEq
       exact .ignore hnoReg
     · cases v <;> try contradiction
-      rename_i ℓ
+      rename_i ℓ τ_b
       simp only at h
       split at h <;> try contradiction
       rename_i hcond
       simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hcond
-      rcases hcond with ⟨rfl, hnoBor⟩
+      rcases hcond with ⟨⟨rfl, hnoBor⟩, rfl⟩
       injection h with hEq; subst hEq
       exact .shared hnoBor
   | refMut ρ' τ' _ =>
@@ -210,12 +260,12 @@ def wellTypedArg? (Ω : State) (regions : List RegionVar) : Val → Ty → Bool
   | .borrowMut _ v₀, .refMut ρ τ =>
     decide (ρ ∈ regions) && !τ.hasBorrows && v₀.isPlainVal && decide (v₀.sizeof = τ.sizeof) &&
     decide (v₀.ty = τ)
-  | .borrowShr ℓ, .ref ρ τ =>
+  | .borrowShr ℓ τ_b, .ref ρ τ =>
     match Ω.findSharedLoanHole? ℓ with
     | some h_loan =>
       match Ω.lookup h_loan with
       | some (.loanShr ℓ' v_shr) =>
-        ℓ' == ℓ && decide (ρ ∈ regions) && !τ.hasBorrows && v_shr.isPlainVal &&
+        ℓ' == ℓ && τ_b == τ && decide (ρ ∈ regions) && !τ.hasBorrows && v_shr.isPlainVal &&
         decide (v_shr.sizeof = τ.sizeof) && decide (v_shr.ty = τ)
       | _ => Bool.false
     | none => Bool.false
@@ -238,14 +288,14 @@ theorem wellTypedArg_of_wellTypedArg? {Ω : State} {regions : List RegionVar} {v
       exact .symbolic h.1.1.1 h.1.1.2 h.1.2 h.2
   | ref ρ τ₀ _ =>
     cases v with
-    | borrowShr ℓ =>
+    | borrowShr ℓ τ_b =>
       simp only [wellTypedArg?] at h
       split at h <;> try contradiction
       rename_i h_loan hfind
       split at h <;> try contradiction
       rename_i ℓ' v_shr hlook
       simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
-      rcases h with ⟨⟨⟨⟨⟨rfl, hmem⟩, hnoBor⟩, hplain⟩, hsz⟩, hty⟩
+      rcases h with ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hmem⟩, hnoBor⟩, hplain⟩, hsz⟩, hty⟩
       exact .shared hmem hnoBor hlook hplain hsz hty
     | _ =>
       simp only [wellTypedArg?, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
@@ -281,7 +331,7 @@ theorem wellTypedArgs_of_wellTypedArgs? {Ω : State} {regions : List RegionVar} 
 
 /-- Whether `v` contains any `borrow^s` or `borrow^r`. -/
 def Val.hasAnyBorrowShrRes : Val → Bool
-  | .borrowShr _ | .borrowRes _ => Bool.true
+  | .borrowShr _ _ | .borrowRes _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.hasAnyBorrowShrRes
   | .pair v₀ v₁ => v₀.hasAnyBorrowShrRes || v₁.hasAnyBorrowShrRes
   | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => Bool.false
@@ -290,7 +340,7 @@ theorem Val.not_containsBorrowShrRes_of_hasAnyBorrowShrRes_false {v : Val}
     (h : v.hasAnyBorrowShrRes = Bool.false) (ℓ : Loan) :
     v.containsBorrowShrRes ℓ = Bool.false := by
   induction v with
-  | borrowShr _ | borrowRes _ => simp [Val.hasAnyBorrowShrRes] at h
+  | borrowShr _ _ | borrowRes _ _ => simp [Val.hasAnyBorrowShrRes] at h
   | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => rfl
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     exact ih h
@@ -300,7 +350,7 @@ theorem Val.not_containsBorrowShrRes_of_hasAnyBorrowShrRes_false {v : Val}
 
 /-- Computable check that every `borrow^s ℓ` or `borrow^r ℓ` in `v` has a corresponding `loan^s ℓ` in `Ω`. -/
 def Val.allBorrowShrResHaveLoan (Ω : State) : Val → Bool
-  | .borrowShr ℓ | .borrowRes ℓ =>
+  | .borrowShr ℓ _ | .borrowRes ℓ _ =>
     match Ω.findSharedLoanHole? ℓ with
     | some h_loan =>
       match Ω.lookup h_loan with
@@ -316,7 +366,7 @@ theorem Val.lookup_loanShr_of_allBorrowShrResHaveLoan {Ω : State} {v : Val}
     (hbor : v.containsBorrowShrRes ℓ = Bool.true) :
     ∃ h_loan v_shr, Ω.lookup h_loan = some (.loanShr ℓ v_shr) := by
   induction v with
-  | borrowShr ℓ₀ | borrowRes ℓ₀ =>
+  | borrowShr ℓ₀ _ | borrowRes ℓ₀ _ =>
     simp only [Val.containsBorrowShrRes, beq_iff_eq] at hbor
     subst hbor
     simp only [Val.allBorrowShrResHaveLoan] at h
@@ -375,7 +425,7 @@ def projOutputVal? (Ω : State) (σ₀ : SymId) (ℓ₀ : Loan) : Ty → Option 
     else none
   | .ref _ τ₀ =>
     if !τ₀.hasBorrows && !Ω.hasSym σ₀ && !Ω.hasLoan ℓ₀ then
-      some (.borrowShr ℓ₀)
+      some (.borrowShr ℓ₀ τ₀)
     else none
   | .refMut _ τ₀ =>
     if !τ₀.hasBorrows && !Ω.hasSym σ₀ && !Ω.hasLoan ℓ₀ then
@@ -624,7 +674,7 @@ def initExternAbs (ℓ₀ : Loan) : Ty → RegionVar → List Val
     if (.pair τ₀ τ₁ : Ty).hasBorrows then
       initExternAbs ℓ₀ τ₀ ρ' ++ initExternAbs (ℓ₀ + τ₀.projLoanCount) τ₁ ρ'
     else []
-  | .ref ρ _, ρ' => if ρ' == ρ then [.borrowShr ℓ₀] else []
+  | .ref ρ τ₀, ρ' => if ρ' == ρ then [.borrowShr ℓ₀ τ₀] else []
   | .refMut ρ τ₀, ρ' => if ρ' == ρ then [.borrowMut ℓ₀ (.ignored τ₀)] else []
   | _, _ => []
 
@@ -741,7 +791,7 @@ theorem initExternList_of_initExternListCheck {Ω : State} {ℓ₀ : Loan} {τs 
 
 /-- Enumerate all loan IDs (`loan^m`, `loan^s`, `borrow^m`, `borrow^s`, `borrow^r`) in `v`. -/
 def Val.allLoans : Val → List Loan
-  | .loanMut ℓ _ | .borrowShr ℓ | .borrowRes ℓ => [ℓ]
+  | .loanMut ℓ _ | .borrowShr ℓ _ | .borrowRes ℓ _ => [ℓ]
   | .borrowMut ℓ v | .loanShr ℓ v => ℓ :: v.allLoans
   | .left v _ | .right v _ => v.allLoans
   | .pair v₀ v₁ => v₀.allLoans ++ v₁.allLoans
@@ -750,7 +800,7 @@ def Val.allLoans : Val → List Loan
 theorem Val.mem_allLoans_iff {v : Val} {ℓ : Loan} :
     ℓ ∈ v.allLoans ↔ v.containsLoan ℓ = Bool.true := by
   induction v with
-  | loanMut ℓ' _ | borrowShr ℓ' | borrowRes ℓ' =>
+  | loanMut ℓ' _ | borrowShr ℓ' _ | borrowRes ℓ' _ =>
     simp only [Val.allLoans, Val.containsLoan, List.mem_singleton, beq_iff_eq]
   | borrowMut ℓ' v ih | loanShr ℓ' v ih =>
     simp only [Val.allLoans, Val.containsLoan, List.mem_cons, Bool.or_eq_true, beq_iff_eq, ih]
@@ -772,6 +822,14 @@ theorem Val.containsLoan_false_of_disjointLoans {v₁ v₂ : Val}
   simp only [Val.disjointLoans, List.all_eq_true, Bool.not_eq_true'] at h
   exact h ℓ (Val.mem_allLoans_iff.mpr h₁)
 
+private theorem imp_false_of_or_not {a b : Bool} (hc : (a || !b) = Bool.true) :
+    a = Bool.false → b = Bool.false := by
+  intro ha
+  simp only [Bool.or_eq_true, Bool.not_eq_true'] at hc
+  rcases hc with h | h
+  · rw [ha] at h; cases h
+  · exact h
+
 /-- Computable modular call step `SymEvalStmt.callSymbolic`. -/
 def stepCall? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName) (args : List Operand) : Option State :=
   match prog.findFun? fnName with
@@ -788,7 +846,10 @@ def stepCall? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName) (a
            wellTypedArgs? Ω_n fd.regions argVals paramTys &&
            fd.regions.all (fun ρ => (projInputs? ρ argVals paramTys).isSome) &&
            argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
-           argVals.all (fun v => v_out.disjointLoans v) then
+           argVals.all (fun v => v_out.disjointLoans v) &&
+           Ω₀.envTypesPreserved Ω_n &&
+           decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
+           (fd.params.any (fun (_, τ) => τ.hasMutBorrows) || !fd.retTy.hasMutBorrows) then
           let A_in := projInputsMap argVals paramTys
           let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
           let As := (absIds.zip fd.regions).map (fun (id, ρ) =>
@@ -802,7 +863,10 @@ def stepCall? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName) (a
             | some v_p, some Ω' =>
               let u := Ω'.nextUnnamed
               if v_p.canOverwriteInAssign && (Ω' (.unnamed u)).isNone &&
-                 decide (v_p.sizeof = dest.ty.sizeof) && decide (v_out.sizeof = dest.ty.sizeof) then
+                 decide (v_p.sizeof = dest.ty.sizeof) && decide (v_out.sizeof = dest.ty.sizeof) &&
+                 decide (EqUpToRegions (stateValTy Ω_abs v_out) dest.ty) &&
+                 checkAssignTyP Ω_abs v_p h dest.ty &&
+                 checkAssignTyBor h v_out v_p then
                 some (Ω'.set (.unnamed u) v_p)
               else none
             | _, _ => none
@@ -825,8 +889,8 @@ theorem symEvalStmt_call_of_stepCall? {prog : Prog} {Ω₀ Ω_post : State}
   rename_i v_out hout
   split at h <;> try contradiction
   rename_i hcond₁
-  simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true'] at hcond₁
-  rcases hcond₁ with ⟨⟨⟨⟨hfreshAbs, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩
+  simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond₁
+  rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨hfreshAbs, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hret_noMut⟩
   split at h <;> try contradiction
   rename_i h_hole hres
   split at h <;> try contradiction
@@ -834,7 +898,7 @@ theorem symEvalStmt_call_of_stepCall? {prog : Prog} {Ω₀ Ω_post : State}
   split at h <;> try contradiction
   rename_i hcond₂
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond₂
-  rcases hcond₂ with ⟨⟨⟨hover, hfreshAnon⟩, hsz_p⟩, hsz_v⟩
+  rcases hcond₂ with ⟨⟨⟨⟨⟨⟨hover, hfreshAnon⟩, hsz_p⟩, hsz_v⟩, hty_out⟩, hty_p⟩, hty_bor⟩
   injection h with hEq; subst hEq
   let paramTys := fd.params.map Prod.snd
   let absIds := List.range' Ω_n.nextAbsId fd.regions.length
@@ -860,7 +924,9 @@ theorem symEvalStmt_call_of_stepCall? {prog : Prog} {Ω₀ Ω_post : State}
       exact projInputs_of_projInputs? hvs'
   exact .callSymbolic hfd (evalArgs_of_evalArgs? hargs) hinst rfl
     (resolvePlace_of_resolvePlace? hres) hlook hover hupd
-    (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v
+    (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v htys_args hret_regs
+    (imp_false_of_or_not hret_noMut) hty_out
+    (stripRefs_eq_of_checkAssignTyP hty_p) (eqUpToRegions_of_checkAssignTyBor hty_bor)
 
 /-! ## Automatic Reorganization Heuristic and Multi-Statement Evaluator (`evalStmtAuto?`) -/
 
@@ -869,7 +935,7 @@ def Val.firstLoan? : Val → Option Loan
   | .loanMut ℓ _ | .loanShr ℓ _ => some ℓ
   | .left v _ | .right v _ | .borrowMut _ v => v.firstLoan?
   | .pair v₀ v₁ => v₀.firstLoan?.orElse (fun _ => v₁.firstLoan?)
-  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => none
+  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
 
 /-- Find the first loan (`loan^m` or `loan^s`) occurring in `v` that is not in `skip`. -/
 def Val.firstLoanExcept? (skip : List Loan) : Val → Option Loan
@@ -877,7 +943,7 @@ def Val.firstLoanExcept? (skip : List Loan) : Val → Option Loan
   | .loanShr ℓ v => if skip.contains ℓ then v.firstLoanExcept? skip else some ℓ
   | .left v _ | .right v _ | .borrowMut _ v => v.firstLoanExcept? skip
   | .pair v₀ v₁ => (v₀.firstLoanExcept? skip).orElse (fun _ => v₁.firstLoanExcept? skip)
-  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => none
+  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
 
 /-- If `h` is nested inside a mutable borrow (`h.insideBorrowedValue == true`),
     return the loan ID of the outermost enclosing `borrow^m` along `h`. -/
@@ -904,14 +970,14 @@ def State.findAnyMutBorrowHole? (Ω : State) (ℓ : Loan) : Option Hole :=
 def State.findAnyShrBorrowHole? (Ω : State) (ℓ : Loan) : Option Hole :=
   Ω.allHoles.find? fun h =>
     match Ω.lookup h with
-    | some (.borrowShr ℓ') | some (.borrowRes ℓ') => ℓ' == ℓ && !h.insideAbs
+    | some (.borrowShr ℓ' _) | some (.borrowRes ℓ' _) => ℓ' == ℓ && !h.insideAbs
     | _ => Bool.false
 
 /-- Find any non-abstraction `borrow^s ℓ` (strictly shared) hole in `Ω`. -/
 def State.findStrictShrBorrowHole? (Ω : State) (ℓ : Loan) : Option Hole :=
   Ω.allHoles.find? fun h =>
     match Ω.lookup h with
-    | some (.borrowShr ℓ') => ℓ' == ℓ && !h.insideAbs
+    | some (.borrowShr ℓ' _) => ℓ' == ℓ && !h.insideAbs
     | _ => Bool.false
 
 /-- Heuristic to find the next `ReorgStep` needed to end loan `ℓ` in `Ω`. -/
@@ -992,7 +1058,7 @@ def stepToActivateReserved? (fixedAbs : List AbsId) (Ω : State) (fuel : Nat) (�
 def findResBorrowForPlace? (Ω : State) (k : Cap) : Place → Option Loan
   | .var x _ =>
     match Ω (.var x) with
-    | some (.borrowRes ℓ) => some ℓ
+    | some (.borrowRes ℓ _) => some ℓ
     | _ => none
   | .proj q _ => findResBorrowForPlace? Ω k q
   | .deref q =>
@@ -1003,7 +1069,7 @@ def findResBorrowForPlace? (Ω : State) (k : Cap) : Place → Option Loan
       | some h₀ =>
         let h := match Ω.lookup h₀ with | some v₀ => stripSharedLoans Ω k h₀ v₀ | none => h₀
         match Ω.lookup h with
-        | some (.borrowRes ℓ) => some ℓ
+        | some (.borrowRes ℓ _) => some ℓ
         | _ => none
       | none => none
 
@@ -1022,7 +1088,7 @@ def findResBorrowForRval? (Ω : State) : Rval → Option Loan
 
 /-- Find the first reserved borrow `borrow^r ℓ` inside a value `v`. -/
 def Val.firstResBorrow? : Val → Option Loan
-  | .borrowRes ℓ => some ℓ
+  | .borrowRes ℓ _ => some ℓ
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.firstResBorrow?
   | .pair v₀ v₁ => v₀.firstResBorrow?.orElse (fun _ => v₁.firstResBorrow?)
   | _ => none
@@ -1066,7 +1132,7 @@ def tracePlaceBlocking? (Ω : State) (k : Cap) : Place → Option (Hole ⊕ Loan
       | some (.loanMut ℓ _) => some (.inr ℓ)
       | some (.loanShr ℓ _) => some (.inr ℓ)
       | some (.borrowMut _ _) => some (.inl (.step h .borrowMut))
-      | some (.borrowShr ℓ) =>
+      | some (.borrowShr ℓ _) =>
         match Ω.findSharedLoanHole? ℓ with
         | some h_loan => some (.inl h_loan)
         | none => none
@@ -1366,7 +1432,7 @@ def nonUnitBranches (S : List (Outcome × State)) : List (Outcome × State) :=
 
 /-- Find the loan ID `ℓ` of the first borrow (`borrow^m ℓ _`, `borrow^s ℓ`, `borrow^r ℓ`) in `v`. -/
 def Val.firstBorrowLoan? : Val → Option Loan
-  | .borrowMut ℓ _ | .borrowShr ℓ | .borrowRes ℓ => some ℓ
+  | .borrowMut ℓ _ | .borrowShr ℓ _ | .borrowRes ℓ _ => some ℓ
   | .left v _ | .right v _ | .loanShr _ v => v.firstBorrowLoan?
   | .pair v₀ v₁ => v₀.firstBorrowLoan?.orElse (fun _ => v₁.firstBorrowLoan?)
   | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => none
@@ -1419,7 +1485,7 @@ def findAnonShrResBorrow? (Ω : State) : Option (Hole × Hole) :=
     | .unnamed u =>
       (v.nonBorrowedHoles (.id (.unnamed u))).findSome? fun (h_bor, w) =>
         match w with
-        | .borrowShr ℓ | .borrowRes ℓ =>
+        | .borrowShr ℓ _ | .borrowRes ℓ _ =>
           match Ω.findSharedLoanHole? ℓ with
           | some h_loan => some (h_bor, h_loan)
           | none => none
@@ -1926,18 +1992,20 @@ def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId)
     | .ite cond s₀ s₁ =>
       match evalOp? Ω Ω.nextSym cond with
       | some (v, Ω') =>
-        match v with
-        | .lit (.bool Bool.true) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₀ retVar
-        | .lit (.bool Bool.false) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₁ retVar
-        | _ =>
-          match v.stripLoans with
-          | .sym σ .bool =>
-            match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀ retVar,
-                  evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ retVar with
-            | some S₀, some S₁ =>
-              some (if joinBranches then joinBranchesIfNoExit fixedAbs S₀ S₁ else S₀ ++ S₁)
-            | _, _ => none
-          | _ => none
+        if Ω.envTypesPreserved Ω' then
+          match v with
+          | .lit (.bool Bool.true) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₀ retVar
+          | .lit (.bool Bool.false) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₁ retVar
+          | _ =>
+            match v.stripLoans with
+            | .sym σ .bool =>
+              match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀ retVar,
+                    evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ retVar with
+              | some S₀, some S₁ =>
+                some (if joinBranches then joinBranchesIfNoExit fixedAbs S₀ S₁ else S₀ ++ S₁)
+              | _, _ => none
+            | _ => none
+        else none
       | none =>
         match pickReorgForStmt? fixedAbs Ω (.ite cond s₀ s₁) retVar with
         | some step =>
@@ -2077,9 +2145,11 @@ theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog 
       simp only [evalStmtAuto?, evalStmtAutoCore?, ↓reduceIte] at h
       split at h
       · rename_i v Ω' hcond
+        split at h <;> try contradiction
+        rename_i htys
         split at h
-        · exact .ifTrue (evalOp_of_evalOp? hcond) (ih h)
-        · exact .ifFalse (evalOp_of_evalOp? hcond) (ih h)
+        · exact .ifTrue (evalOp_of_evalOp? hcond) (ih h) htys
+        · exact .ifFalse (evalOp_of_evalOp? hcond) (ih h) htys
         · split at h <;> try contradiction
           rename_i σ hstrip
           split at h <;> try contradiction
@@ -2088,7 +2158,8 @@ theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog 
           have hs₀' := ih hs₀
           have hs₁' := ih hs₁
           rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
-          exact symEvalStmt_of_joinBranchesIfNoExit (.ifSymbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁')
+          exact symEvalStmt_of_joinBranchesIfNoExit
+            (.ifSymbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁' htys)
       · split at h <;> try contradiction
         split at h <;> try contradiction
         rename_i Ω₁ hreorg

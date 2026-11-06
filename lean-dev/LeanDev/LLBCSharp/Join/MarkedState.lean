@@ -179,7 +179,7 @@ theorem ToAbs.map_shiftAbsId {v : Val} {As : List RegionAbs} (h : ToAbs v As) (k
     rcases hid_r with ⟨A_r, ⟨B_r, hB_r, rfl⟩, hEq⟩
     have hId : B_l.absId = B_r.absId := Nat.add_right_cancel hEq.symm
     exact hdisj B_l.absId (List.mem_map_of_mem hB_l) (hId ▸ List.mem_map_of_mem hB_r)
-  | sharedBorrow absId regions ℓ => exact .sharedBorrow (absId + k) regions ℓ
+  | sharedBorrow absId regions ℓ τ => exact .sharedBorrow (absId + k) regions ℓ τ
   | sharedLoan absId regions ℓ v => exact .sharedLoan (absId + k) regions ℓ v
   | mutLoan absId regions ℓ τ => exact .mutLoan (absId + k) regions ℓ τ
   | @mutBorrow ℓ v As absId regions τ hnoBorBot _ hnotMem hsize hty ih =>
@@ -251,7 +251,7 @@ theorem StateRel.le_intro_empty_absList {Ω : State} {As : List RegionAbs}
 
 /-- Derived Rule `StateRel.le_moveValue_toAbs`:
     Combines `Le-MoveValue` (`Ω_l[v] ≤ Ω₁[⊥], _u ↦ v`) and `Le-ToAbs` (`⊢ v ≺_{to-abs} As`)
-    into `Ω_l[v] ≤ Ω₁[⊥], As`. -/
+    (or `Le-Bot-Congr` when `v = .bot τ'`) into `Ω_l[v] ≤ Ω₁[⊥], As`. -/
 theorem StateRel.le_moveValue_toAbs {Ω_l Ω₁ : State} {h : Hole} {v : Val} {τ : Ty}
     {As : List RegionAbs}
     (hlook : Ω_l.lookup h = some v)
@@ -261,16 +261,28 @@ theorem StateRel.le_moveValue_toAbs {Ω_l Ω₁ : State} {h : Hole} {v : Val} {�
     (hupd : Ω_l.update h (.bot τ) = some Ω₁)
     (htoAbs : ToAbs v As)
     (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId)
-    (hsize : v.sizeof = τ.sizeof := by rfl) :
+    (hsize : v.sizeof = τ.sizeof := by rfl)
+    (hty : EqUpToRegions v.ty τ := by first | exact .refl _ | decide | assumption) :
     StateRel Ω_l (Ω₁.pushAbsList As) := by
-  obtain ⟨u, hfreshAnon⟩ := Ω₁.exists_fresh_unnamed
-  have hstep₁ := StateRel.moveValue hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfreshAnon hsize
-  have hstep₂ :=
-    StateRel.toAbs (Ω_l := Ω₁.set (.unnamed u) v) (u := u)
-      (State.set_self Ω₁ (.unnamed u) v) htoAbs htoAbs.nodup_absId
-      (fun A hA => State.FreshAbsId.of_update_not_insideAbs (Ω' := Ω₁) hnotInAbs hupd (hfresh A hA))
-  rw [State.erase_set_of_none hfreshAnon] at hstep₂
-  exact StateRel.trans hstep₁ hstep₂
+  cases hb : v.isBot with
+  | false =>
+    obtain ⟨u, hfreshAnon⟩ := Ω₁.exists_fresh_unnamed
+    have hstep₁ := StateRel.moveValue hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfreshAnon hsize hb
+      (eqUpToRegions_stateValTy_iff.mpr hty)
+    have hstep₂ :=
+      StateRel.toAbs (Ω_l := Ω₁.set (.unnamed u) v) (u := u)
+        (State.set_self Ω₁ (.unnamed u) v) htoAbs htoAbs.nodup_absId
+        (fun A hA => State.FreshAbsId.of_update_not_insideAbs (Ω' := Ω₁) hnotInAbs hupd (hfresh A hA))
+    rw [State.erase_set_of_none hfreshAnon] at hstep₂
+    exact StateRel.trans hstep₁ hstep₂
+  | true =>
+    cases v <;> simp [Val.isBot] at hb
+    rename_i τ'
+    cases htoAbs with
+    | empty _ =>
+      rw [State.pushAbsList_nil]
+      exact StateRel.botCongr hlook hupd hty (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs)
+    | plain _ _ hplain => simp [Val.isPlainVal] at hplain
 
 /-- Derived Rule `StateRel.le_fresh_mutLoan_toAbs`:
     Combines `Le-Fresh-MutLoan` (`Ω_l[v] ≤ Ω₁[loan^m ℓ], _u ↦ borrow^m ℓ v`) and `Le-ToAbs`
@@ -295,6 +307,7 @@ theorem StateRel.le_fresh_mutLoan_toAbs {Ω_l Ω₁ : State} {h : Hole} {v : Val
           vals := .borrowMut ℓ (.ignored τ) :: As.flatMap RegionAbs.vals }) := by
   obtain ⟨u, hfreshAnon⟩ := Ω₁.exists_fresh_unnamed
   have hstep₁ := StateRel.freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs
+    (eqUpToRegions_stateValTy_of_hasNoBorrowsOrBot Ω_l hnoBorBot hty)
   have htoAbs_bor :=
     ToAbs.mutBorrow (ℓ := ℓ) absId regions hnoBorBot
       (htoAbs.map_shiftAbsId (absId + 1)) (ToAbs.not_mem_map_shiftAbsId As absId) hsize hty
@@ -307,21 +320,22 @@ theorem StateRel.le_fresh_mutLoan_toAbs {Ω_l Ω₁ : State} {h : Hole} {v : Val
   exact StateRel.trans hstep₁ hstep₂
 
 /-- Derived Rule `StateRel.le_fresh_sharedBorrow_abs`:
-    Combines `Le-Fresh-SharedBorrow` (`Ω_l[loan^s ℓ v] ≤ Ω_l[loan^s ℓ v], _u ↦ borrow^s ℓ`)
-    and `Le-ToAbs` (`ToAbs-SharedBorrow`) into `Ω_l ≤ Ω_l, A { borrow^s ℓ }`. -/
+    Combines `Le-Fresh-SharedBorrow` (`Ω_l[loan^s ℓ v] ≤ Ω_l[loan^s ℓ v], _u ↦ borrow^s ℓ τ`)
+    and `Le-ToAbs` (`ToAbs-SharedBorrow`) into `Ω_l ≤ Ω_l, A { borrow^s ℓ τ }`. -/
 theorem StateRel.le_fresh_sharedBorrow_abs {Ω_l : State} {h : Hole} {ℓ : Loan} {v : Val}
-    {absId : AbsId} {regions : List RegionVar}
+    {τ : Ty} {absId : AbsId} {regions : List RegionVar}
     (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
-    (hfreshAbs : Ω_l.FreshAbsId absId) :
-    StateRel Ω_l (Ω_l.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ] }) := by
+    (hfreshAbs : Ω_l.FreshAbsId absId)
+    (hty : EqUpToRegions v.ty τ := by first | exact .refl _ | decide | assumption) :
+    StateRel Ω_l (Ω_l.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ τ] }) := by
   obtain ⟨u, hfreshAnon⟩ := Ω_l.exists_fresh_unnamed
-  have hstep₁ : StateRel Ω_l (Ω_l.set (.unnamed u) (.borrowShr ℓ)) :=
-    StateRel.freshSharedBorrow hlook hfreshAnon
-  have htoAbs : ToAbs (.borrowShr ℓ) [{ absId := absId, regions := regions, vals := [.borrowShr ℓ] }] :=
-    ToAbs.sharedBorrow absId regions ℓ
+  have hstep₁ : StateRel Ω_l (Ω_l.set (.unnamed u) (.borrowShr ℓ τ)) :=
+    StateRel.freshSharedBorrow hlook hfreshAnon hty
+  have htoAbs : ToAbs (.borrowShr ℓ τ) [{ absId := absId, regions := regions, vals := [.borrowShr ℓ τ] }] :=
+    ToAbs.sharedBorrow absId regions ℓ τ
   have hstep₂ :=
-    StateRel.toAbs (Ω_l := Ω_l.set (.unnamed u) (.borrowShr ℓ)) (u := u)
-      (State.set_self Ω_l (.unnamed u) (.borrowShr ℓ)) htoAbs (by simp)
+    StateRel.toAbs (Ω_l := Ω_l.set (.unnamed u) (.borrowShr ℓ τ)) (u := u)
+      (State.set_self Ω_l (.unnamed u) (.borrowShr ℓ τ)) htoAbs (by simp)
       (by intro A hA; simp at hA; subst hA; exact hfreshAbs)
   rw [State.erase_set_of_none hfreshAnon, State.pushAbsList_singleton] at hstep₂
   exact StateRel.trans hstep₁ hstep₂
@@ -723,7 +737,7 @@ end SLoansIncl
 /-- Whether a value `v` contains `.bot` anywhere inside it (`⊥ ∈ v` on page 80 of arXiv:2404.02680). -/
 def Val.containsBot : Val → Bool
   | .bot _ => Bool.true
-  | .lit _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => Bool.false
+  | .lit _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => Bool.false
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsBot
   | .pair v₀ v₁ => v₀.containsBot || v₁.containsBot
 

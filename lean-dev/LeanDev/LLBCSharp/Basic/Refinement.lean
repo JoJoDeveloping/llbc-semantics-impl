@@ -70,9 +70,9 @@ inductive ToAbs : Val → List RegionAbs → Prop where
       (hdisj : ∀ id ∈ As_l.map RegionAbs.absId, id ∉ As_r.map RegionAbs.absId) :
       ToAbs (.pair v_l v_r) (As_l ++ As_r)
 
-  /-- `ToAbs-SharedBorrow`: `⊢ borrow^s ℓ ≺_{to-abs} A { borrow^s ℓ }`. -/
-  | sharedBorrow (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) :
-      ToAbs (.borrowShr ℓ) [{ absId := absId, regions := regions, vals := [.borrowShr ℓ] }]
+  /-- `ToAbs-SharedBorrow`: `⊢ borrow^s ℓ τ ≺_{to-abs} A { borrow^s ℓ τ }`. -/
+  | sharedBorrow (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (τ : Ty) :
+      ToAbs (.borrowShr ℓ τ) [{ absId := absId, regions := regions, vals := [.borrowShr ℓ τ] }]
 
   /-- `ToAbs-SharedLoan`: `⊢ loan^s ℓ v ≺_{to-abs} A { loan^s ℓ v }`. -/
   | sharedLoan (absId : AbsId) (regions : List RegionVar) (ℓ : Loan) (v : Val) :
@@ -133,10 +133,10 @@ inductive MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop where
       MergeAbs A₀ A₁ A
 
   /-- `MergeAbs-Shared`: `⊢ (A₀ ∪ {loan^s ℓ v}) ⋈ A₁' = A` implies
-      `⊢ (A₀ ∪ {loan^s ℓ v}) ⋈ (A₁' ∪ {borrow^s ℓ}) = A`. -/
-  | sharedCancel {A₀ A₁ A : RegionAbs} {ℓ : Loan} {v : Val} {pre₁ suf₁ : List Val}
+      `⊢ (A₀ ∪ {loan^s ℓ v}) ⋈ (A₁' ∪ {borrow^s ℓ τ}) = A`. -/
+  | sharedCancel {A₀ A₁ A : RegionAbs} {ℓ : Loan} {τ : Ty} {v : Val} {pre₁ suf₁ : List Val}
       (hloan : .loanShr ℓ v ∈ A₀.vals)
-      (hvals₁ : A₁.vals = pre₁ ++ [.borrowShr ℓ] ++ suf₁)
+      (hvals₁ : A₁.vals = pre₁ ++ [.borrowShr ℓ τ] ++ suf₁)
       (hmerge : MergeAbs A₀ { A₁ with vals := pre₁ ++ suf₁ } A) :
       MergeAbs A₀ A₁ A
 
@@ -147,10 +147,10 @@ inductive MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop where
 inductive RewriteBorrowShr (ℓ₀ ℓ₁ : Loan) : State → State → Prop where
   | refl (Ω : State) :
       RewriteBorrowShr ℓ₀ ℓ₁ Ω Ω
-  | step {Ω₀ Ω₁ Ω₂ : State} {h : Hole}
+  | step {Ω₀ Ω₁ Ω₂ : State} {h : Hole} {τ : Ty}
       (hprev : RewriteBorrowShr ℓ₀ ℓ₁ Ω₀ Ω₁)
-      (hlook : Ω₁.lookup h = some (.borrowShr ℓ₀))
-      (hupd : Ω₁.update h (.borrowShr ℓ₁) = some Ω₂)
+      (hlook : Ω₁.lookup h = some (.borrowShr ℓ₀ τ))
+      (hupd : Ω₁.update h (.borrowShr ℓ₁ τ) = some Ω₂)
       (huniq : h.UniqueAbsIn Ω₁ := by first | trivial | decide) :
       RewriteBorrowShr ℓ₀ ℓ₁ Ω₀ Ω₂
 
@@ -166,16 +166,16 @@ theorem RewriteBorrowShr.trans {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ Ω₂ : State
 inductive RewriteBorrowShrRes (ℓ₀ ℓ₁ : Loan) : State → State → Prop where
   | refl (Ω : State) :
       RewriteBorrowShrRes ℓ₀ ℓ₁ Ω Ω
-  | stepShr {Ω₀ Ω₁ Ω₂ : State} {h : Hole}
+  | stepShr {Ω₀ Ω₁ Ω₂ : State} {h : Hole} {τ : Ty}
       (hprev : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₀ Ω₁)
-      (hlook : Ω₁.lookup h = some (.borrowShr ℓ₀))
-      (hupd : Ω₁.update h (.borrowShr ℓ₁) = some Ω₂)
+      (hlook : Ω₁.lookup h = some (.borrowShr ℓ₀ τ))
+      (hupd : Ω₁.update h (.borrowShr ℓ₁ τ) = some Ω₂)
       (huniq : h.UniqueAbsIn Ω₁ := by first | trivial | decide) :
       RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₀ Ω₂
-  | stepRes {Ω₀ Ω₁ Ω₂ : State} {h : Hole}
+  | stepRes {Ω₀ Ω₁ Ω₂ : State} {h : Hole} {τ : Ty}
       (hprev : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₀ Ω₁)
-      (hlook : Ω₁.lookup h = some (.borrowRes ℓ₀))
-      (hupd : Ω₁.update h (.borrowRes ℓ₁) = some Ω₂)
+      (hlook : Ω₁.lookup h = some (.borrowRes ℓ₀ τ))
+      (hupd : Ω₁.update h (.borrowRes ℓ₁ τ) = some Ω₂)
       (huniq : h.UniqueAbsIn Ω₁ := by first | trivial | decide) :
       RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₀ Ω₂
 
@@ -214,8 +214,8 @@ theorem RewriteBorrowShrList.append {s₁ s₂ : List (Loan × Loan)} {Ω₀ Ω�
 inductive SharedReborrowVal (Ω : State) : Val → Val → Val → List (Loan × Loan) → Prop where
   | lit (l : Lit) :
       SharedReborrowVal Ω (.lit l) (.lit l) (.lit l) []
-  | borrowShr (ℓ : Loan) :
-      SharedReborrowVal Ω (.borrowShr ℓ) (.borrowShr ℓ) (.borrowShr ℓ) []
+  | borrowShr (ℓ : Loan) (τ : Ty) :
+      SharedReborrowVal Ω (.borrowShr ℓ τ) (.borrowShr ℓ τ) (.borrowShr ℓ τ) []
   | sym {v : Val} {σ : SymId} {τ : Ty}
       (hplain : v.isPlainVal = Bool.true)
       (hfresh : Ω.FreshSym σ)
@@ -246,13 +246,27 @@ inductive SharedReborrowVal (Ω : State) : Val → Val → Val → List (Loan ×
       (hinner : SharedReborrowVal Ω v v_k v_f splits) :
       SharedReborrowVal Ω (.loanShr ℓ_a v) (.loanShr ℓ_r v_k) (.loanShr ℓ_a v_f) ((ℓ_a, ℓ_r) :: splits)
 
+theorem SharedReborrowVal.ty_eq {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
+    (h : SharedReborrowVal Ω v v_k v_f splits) :
+    v_k.ty = v.ty ∧ v_f.ty = v.ty := by
+  induction h with
+  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
+  | sym _ _ _ hty => exact ⟨rfl, hty.symm⟩
+  | left τ _ ih => simp [Val.ty, ih.1, ih.2]
+  | right τ _ ih => simp [Val.ty, ih.1, ih.2]
+  | pair _ _ _ iha ihb => simp [Val.ty, iha.1, iha.2, ihb.1, ihb.2]
+  | loanShr_keep _ ih => simp [Val.ty, ih.1, ih.2]
+  | loanShr_fresh _ ih => simp [Val.ty, ih.1, ih.2]
+  | loanShr_split_keep _ ih => simp [Val.ty, ih.1, ih.2]
+  | loanShr_split_fresh _ ih => simp [Val.ty, ih.1, ih.2]
+
 theorem SharedReborrowVal.mono_freshSym {Ω₁ Ω₂ : State}
     (hfresh : ∀ σ : SymId, Ω₁.FreshSym σ → Ω₂.FreshSym σ)
     {v v_k v_f : Val} {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω₁ v v_k v_f splits) :
     SharedReborrowVal Ω₂ v v_k v_f splits := by
   induction h with
   | lit l => exact .lit l
-  | borrowShr ℓ => exact .borrowShr ℓ
+  | borrowShr ℓ τ => exact .borrowShr ℓ τ
   | sym hplain hfs hsize hty => exact .sym hplain (hfresh _ hfs) hsize hty
   | left τ _ ih => exact .left τ ih
   | right τ _ ih => exact .right τ ih
@@ -268,7 +282,7 @@ theorem SharedReborrowVal.outerLoanShr?_isNone_of_isNone {Ω : State} {v v_k v_f
     (v.outerLoanShr?.isNone = Bool.true → v_k.outerLoanShr?.isNone = Bool.true ∧ v_f.outerLoanShr?.isNone = Bool.true) ∧
     v_k.noStackedLoanShr = Bool.true ∧ v_f.noStackedLoanShr = Bool.true := by
   induction h with
-  | lit _ | borrowShr _ =>
+  | lit _ | borrowShr _ _ =>
     exact ⟨fun _ => ⟨rfl, rfl⟩, rfl, rfl⟩
   | sym hplain _ _ _ =>
     exact ⟨fun _ => ⟨Val.outerLoanShr?_isNone_of_isPlainVal hplain, rfl⟩,
@@ -360,7 +374,9 @@ inductive StateRel : State → State → Prop where
       (hnotInAbs : h.insideAbs = Bool.false)
       (hupd : Ω_l.update h (.bot τ) = some Ω₁)
       (hfresh : Ω₁ (.unnamed u) = none)
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hnotBot : v.isBot = Bool.false := by decide)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
       StateRel Ω_l (Ω₁.set (.unnamed u) v)
 
   /-- `Le-ToAbs` (Figure 37):
@@ -411,7 +427,8 @@ inductive StateRel : State → State → Prop where
       (hfreshAnon : Ω₁ (.unnamed u) = none)
       (hsize : v.sizeof = τ.sizeof := by rfl)
       (hnotInShr : h.insideSharedValue = Bool.false := by decide)
-      (hnotInAbs : h.insideAbs = Bool.false := by decide) :
+      (hnotInAbs : h.insideAbs = Bool.false := by decide)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
       StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ v))
 
   /-- `Le-Fresh-SharedLoan` (Figure 37):
@@ -422,7 +439,8 @@ inductive StateRel : State → State → Prop where
       (hupd : Ω_l.update h (.loanShr ℓ v) = some Ω_r)
       (hnotLoanShr : ∀ ℓ₀ w, v ≠ .loanShr ℓ₀ w := by rintro _ _ ⟨⟩)
       (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
-      (hnotStepShr : ∀ h', h ≠ .step h' .loanShr := by rintro _ ⟨⟩) :
+      (hnotStepShr : ∀ h', h ≠ .step h' .loanShr := by rintro _ ⟨⟩)
+      (hcan : v.canTakeImmBor = Bool.true := by decide) :
       StateRel Ω_l Ω_r
 
   /-- `Le-Reborrow-MutBorrow` (Figure 37):
@@ -433,18 +451,20 @@ inductive StateRel : State → State → Prop where
       (hupd : Ω_l.update h (.borrowMut ℓ₁ v) = some Ω₁)
       (hfreshAnon : Ω₁ (.unnamed u) = none)
       (hsize : v.sizeof = τ.sizeof := by rfl)
-      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
       StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)))
 
   /-- `Le-Fresh-SharedBorrow` (Figure 37):
-      `Ω[loan^s ℓ v] ≤ Ω[loan^s ℓ v], _u ↦ borrow^s ℓ`. -/
-  | freshSharedBorrow {Ω_l : State} {h : Hole} {ℓ : Loan} {v : Val} {u : Unnamed}
+      `Ω[loan^s ℓ v] ≤ Ω[loan^s ℓ v], _u ↦ borrow^s ℓ τ`. -/
+  | freshSharedBorrow {Ω_l : State} {h : Hole} {ℓ : Loan} {v : Val} {u : Unnamed} {τ : Ty}
       (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
-      (hfreshAnon : Ω_l (.unnamed u) = none) :
-      StateRel Ω_l (Ω_l.set (.unnamed u) (.borrowShr ℓ))
+      (hfreshAnon : Ω_l (.unnamed u) = none)
+      (hty : EqUpToRegions v.ty τ := by first | exact .refl _ | decide | assumption) :
+      StateRel Ω_l (Ω_l.set (.unnamed u) (.borrowShr ℓ τ))
 
   /-- `Le-Reborrow-SharedLoan` (Figure 37):
-      `Ω[loan^s ℓ₀ v, \vec{borrow^{s,r} ℓ₀}] ≤ Ω[loan^s ℓ₁ v_fresh, \vec{borrow^{s,r} ℓ₁}], A { borrow^s ℓ₁, loan^s ℓ₀ v_keep }`
+      `Ω[loan^s ℓ₀ v, \vec{borrow^{s,r} ℓ₀}] ≤ Ω[loan^s ℓ₁ v_fresh, \vec{borrow^{s,r} ℓ₁}], A { borrow^s ℓ₁ v_fresh.ty, loan^s ℓ₀ v_keep }`
       under `SharedReborrowVal Ω_l v v_keep v_fresh splits` when no other `loan^s ℓ₀ _` remains outside `h_loan`
       and `A, ℓ₁` are fresh. -/
   | reborrowSharedLoan {Ω_l Ω₁ Ω₂ Ω₃ : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
@@ -469,7 +489,7 @@ inductive StateRel : State → State → Prop where
       (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃ := by first | exact .nil _ | assumption) :
       StateRel Ω_l
         (Ω₃.pushAbs
-          { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] })
+          { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] })
 
   /-- `Le-Abs-End-SharedLoan` (Figure 37):
       `(Ω', A[loan^s ℓ v]) ≤ (Ω', A[v])` when `borrow^{s,r} ℓ ∉ Ω` and `ℓ` is fresh after removal. -/
@@ -483,16 +503,16 @@ inductive StateRel : State → State → Prop where
       StateRel Ω_l Ω_r
 
   /-- `Le-Abs-End-DupSharedBorrow` (Figure 37):
-      `(Ω, A ∪ { borrow^s ℓ, borrow^s ℓ }) ≤ (Ω, A ∪ { borrow^s ℓ })` when `loan^s ℓ _ ∈ Ω`. -/
-  | absEndDupSharedBorrow {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {pre suf : List Val}
+      `(Ω, A ∪ { borrow^s ℓ τ₁, borrow^s ℓ τ₂ }) ≤ (Ω, A ∪ { borrow^s ℓ τ₁ })` when `loan^s ℓ _ ∈ Ω`. -/
+  | absEndDupSharedBorrow {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {τ₁ τ₂ : Ty} {pre suf : List Val}
       (hA : Ω_l.findAbs? A.absId = some A)
-      (hvals : A.vals = pre ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf)
+      (hvals : A.vals = pre ++ [.borrowShr ℓ τ₁, .borrowShr ℓ τ₂] ++ suf)
       (hloan : ∃ h_loan v_loan, Ω_l.lookup h_loan = some (.loanShr ℓ v_loan))
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
-      StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ suf))
+      StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ suf))
 
   /-- `Le-Reborrow-SharedBorrow` (Figure 37):
-      `Ω[loan^s ℓ₀ v, \vec{borrow^s ℓ₀}] ≤ Ω[loan^s ℓ₀ v_keep, \vec{borrow^s ℓ₁}], A { borrow^s ℓ₀, loan^s ℓ₁ v_fresh }`
+      `Ω[loan^s ℓ₀ v, \vec{borrow^s ℓ₀}] ≤ Ω[loan^s ℓ₀ v_keep, \vec{borrow^s ℓ₁}], A { borrow^s ℓ₀ v_keep.ty, loan^s ℓ₁ v_fresh }`
       under `SharedReborrowVal Ω_l v v_keep v_fresh splits` when `ℓ₁, A` are fresh. -/
   | reborrowSharedBorrow {Ω_l Ω₁ Ω₂ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
       {splits : List (Loan × Loan)}
@@ -514,7 +534,7 @@ inductive StateRel : State → State → Prop where
       (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r := by first | exact .nil _ | assumption) :
       StateRel Ω_l
         (Ω_r.pushAbs
-          { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] })
+          { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] })
 
   /-- `Le-Abs-ClearValue` (Figure 37):
       `(Ω, A ∪ { v }) ≤ (Ω, A)` when `no borrows, loans ∈ v`. -/
@@ -566,6 +586,24 @@ inductive StateRel : State → State → Prop where
       (hvalid : Ω_l.ValidSubstLoan ℓ_old) :
       StateRel Ω_l (Ω_l.substLoan ℓ_new ℓ_old)
 
+  /-- `Le-Bot-Congr`: region-equivalent `.bot` type annotations (`EqUpToRegions τ₁ τ₂`) are interchangeable. -/
+  | botCongr {Ω_l Ω_r : State} {h : Hole} {τ₁ τ₂ : Ty}
+      (hlook : Ω_l.lookup h = some (.bot τ₁))
+      (hupd : Ω_l.update h (.bot τ₂) = some Ω_r)
+      (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      StateRel Ω_l Ω_r
+
+  /-- `Le-Borrow-Congr`: region-equivalent pointee type annotations on `borrow^{s,r}` (`EqUpToRegions τ₁ τ₂`) are interchangeable. -/
+  | borrowCongr {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {τ₁ τ₂ : Ty} {v₁ v₂ : Val}
+      (hv : (v₁ = .borrowShr ℓ τ₁ ∧ v₂ = .borrowShr ℓ τ₂) ∨
+            (v₁ = .borrowRes ℓ τ₁ ∧ v₂ = .borrowRes ℓ τ₂))
+      (hlook : Ω_l.lookup h = some v₁)
+      (hupd : Ω_l.update h v₂ = some Ω_r)
+      (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      StateRel Ω_l Ω_r
+
 /-- Extended relation `(v_l, Ω_l) ≤ (v_r, Ω_r)` on value-state pairs (Lemma C.1 of arXiv:2404.02680):
     relates `(Ω_l, x ↦ v_l) ≤ (Ω_r, x ↦ v_r)` for any fresh variable binding `x`
     (and consequently `(Ω_l, _u ↦ v_l) ≤ (Ω_r, _u ↦ v_r)` for fresh anonymous bindings `_u`). -/
@@ -597,6 +635,44 @@ theorem State.FreshAbsId.set {Ω : State} {absId : AbsId}
     (Ω.set id w).FreshAbsId absId :=
   hfresh
 
+theorem Val.isBot_false_of_hasNoBorrowsOrBot {v : Val} (h : v.hasNoBorrowsOrBot = Bool.true) :
+    v.isBot = Bool.false := by
+  cases v <;> simp_all [Val.hasNoBorrowsOrBot, Val.isBot]
+
+theorem Val.isBot_false_of_stripLoans_isBot_false {v : Val}
+    (h : v.stripLoans.isBot = Bool.false) : v.isBot = Bool.false := by
+  cases v <;> simp_all [Val.stripLoans, Val.isBot]
+
+theorem Val.stripLoans_isBot_false_of_hasNoBorrowsOrBot {v : Val}
+    (h : v.hasNoBorrowsOrBot = Bool.true) : v.stripLoans.isBot = Bool.false := by
+  induction v <;> simp_all [Val.hasNoBorrowsOrBot, Val.stripLoans, Val.isBot]
+
+theorem Val.stripLoans_isBot_false_of_canTakeMutBor {v : Val}
+    (h : v.canTakeMutBor = Bool.true) : v.stripLoans.isBot = Bool.false := by
+  cases v <;> simp_all [Val.canTakeMutBor, Val.stripLoans, Val.isBot]
+
+theorem Val.stripLoans_isBot_false_of_canTakeImmBor {v : Val}
+    (h : v.canTakeImmBor = Bool.true) : v.stripLoans.isBot = Bool.false := by
+  induction v <;> simp_all [Val.canTakeImmBor, Val.stripLoans, Val.isBot]
+
+theorem Val.isBot_false_of_canTakeImmBor {v : Val}
+    (h : v.canTakeImmBor = Bool.true) : v.isBot = Bool.false := by
+  cases v <;> simp_all [Val.canTakeImmBor, Val.isBot]
+
+theorem Val.stripLoans_isBot_false_of_isPlainVal {v : Val}
+    (h : v.isPlainVal = Bool.true) : v.stripLoans.isBot = Bool.false := by
+  cases v <;> simp_all [Val.isPlainVal, Val.stripLoans, Val.isBot]
+
+theorem eqUpToRegions_stateValTy_of_ty_eq (Ω : State) {v : Val} {τ : Ty}
+    (hty : v.ty = τ) :
+    EqUpToRegions (stateValTy Ω v) τ := by
+  simp [hty, EqUpToRegions.refl]
+
+theorem eqUpToRegions_stateValTy_of_hasNoBorrowsOrBot (Ω : State) {v : Val} {τ : Ty}
+    (_h : v.hasNoBorrowsOrBot = Bool.true) (hty : v.ty = τ) :
+    EqUpToRegions (stateValTy Ω v) τ :=
+  eqUpToRegions_stateValTy_of_ty_eq Ω hty
+
 /-- Derived Rule `Le-Reborrow-MutBorrow-Abs` (Figure 8 & Figure 40 of arXiv:2404.02680):
     `Ω[borrow^m ℓ₀ v] ≤ Ω[borrow^m ℓ₁ v], A { borrow^m ℓ₀ _, loan^m ℓ₁ }`
     derived from `Le-Reborrow-MutBorrow` + `Le-ToAbs` (`ToAbs-MutBorrow` + `ToAbs-MutLoan`). -/
@@ -608,11 +684,12 @@ theorem StateRel.le_reborrow_mutBorrow_abs {Ω_l Ω₁ : State} {h : Hole} {ℓ�
     (hfreshAnon : Ω₁ (.unnamed u) = none)
     (hfreshAbs : Ω₁.FreshAbsId absId)
     (hsize : v.sizeof = τ.sizeof := by rfl)
-    (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+    (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+    (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
     StateRel Ω_l
       (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }) := by
   have hstep₁ : StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ))) :=
-    StateRel.reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq
+    StateRel.reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hty
   have htoAbs : ToAbs (.borrowMut ℓ₀ (.loanMut ℓ₁ τ))
       [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }] :=
     ToAbs.mutBorrow absId regions rfl (ToAbs.mutLoan (absId + 1) regions ℓ₁ τ) (by simp) rfl
@@ -639,6 +716,7 @@ theorem StateRel.le_reborrow_mutLoan_abs {Ω_l Ω₁ : State} {h : Hole} {ℓ₀
       (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ₁ (.ignored τ), .loanMut ℓ₀ τ] }) := by
   have hstep₁ : StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ₁ (.loanMut ℓ₀ τ))) :=
     StateRel.freshMutLoan hlook hfreshLoan hupd hfreshAnon rfl hnotInShr hnotInAbs
+      (eqUpToRegions_stateValTy_of_hasNoBorrowsOrBot Ω_l rfl rfl)
   have htoAbs : ToAbs (.borrowMut ℓ₁ (.loanMut ℓ₀ τ))
       [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₁ (.ignored τ), .loanMut ℓ₀ τ] }] :=
     ToAbs.mutBorrow absId regions rfl (ToAbs.mutLoan (absId + 1) regions ℓ₀ τ) (by simp) rfl
@@ -669,6 +747,7 @@ theorem StateRel.le_fresh_mutLoan_abs {Ω_l Ω₁ : State} {h : Hole} {v : Val} 
       (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ (.ignored τ)] }) := by
   have hstep₁ : StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ v)) :=
     StateRel.freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs
+      (eqUpToRegions_stateValTy_of_hasNoBorrowsOrBot Ω_l hnoBorBot hty)
   have htoAbs : ToAbs (.borrowMut ℓ v)
       [{ absId := absId, regions := regions, vals := [.borrowMut ℓ (.ignored τ)] }] :=
     ToAbs.mutBorrow absId regions hnoBorBot (ToAbs.empty hnoLoansBorrows) (by simp) hsize hty
@@ -765,21 +844,21 @@ theorem StateRel.absPerm_append_comm {Ω_l : State} {A : RegionAbs} {vs₁ vs₂
   rw [hvals]
   exact List.perm_append_comm
 
-/-- Non-adjacent duplicate shared borrows `pre ++ [borrow^s ℓ] ++ mid ++ [borrow^s ℓ] ++ suf`
-    inside a region abstraction `A` can be deduplicated to `pre ++ [borrow^s ℓ] ++ mid ++ suf`
+/-- Non-adjacent duplicate shared borrows `pre ++ [borrow^s ℓ τ₁] ++ mid ++ [borrow^s ℓ τ₂] ++ suf`
+    inside a region abstraction `A` can be deduplicated to `pre ++ [borrow^s ℓ τ₁] ++ mid ++ suf`
     by permuting the two shared borrows together (`absPerm`) and applying `absEndDupSharedBorrow`. -/
 theorem StateRel.absEndDupSharedBorrow_nonAdj {Ω_l : State} {A : RegionAbs} {ℓ : Loan}
-    {pre mid suf : List Val}
+    {τ₁ τ₂ : Ty} {pre mid suf : List Val}
     (hA : Ω_l.findAbs? A.absId = some A)
-    (hvals : A.vals = pre ++ [.borrowShr ℓ] ++ mid ++ [.borrowShr ℓ] ++ suf)
+    (hvals : A.vals = pre ++ [.borrowShr ℓ τ₁] ++ mid ++ [.borrowShr ℓ τ₂] ++ suf)
     (hloan : ∃ h_loan v_loan, Ω_l.lookup h_loan = some (.loanShr ℓ v_loan))
     (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
-    StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ mid ++ suf)) := by
-  let vals_adj := pre ++ [.borrowShr ℓ, .borrowShr ℓ] ++ (mid ++ suf)
+    StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ mid ++ suf)) := by
+  let vals_adj := pre ++ [.borrowShr ℓ τ₁, .borrowShr ℓ τ₂] ++ (mid ++ suf)
   have hperm : A.vals.Perm vals_adj := by
     rw [hvals]
-    have hcomm := (List.perm_append_comm (l₁ := mid) (l₂ := [.borrowShr ℓ])).append_right suf
-    have hcons := List.Perm.cons (.borrowShr ℓ) hcomm
+    have hcomm := (List.perm_append_comm (l₁ := mid) (l₂ := [.borrowShr ℓ τ₂])).append_right suf
+    have hcons := List.Perm.cons (.borrowShr ℓ τ₁) hcomm
     have happ := List.Perm.append_left pre hcons
     simpa only [vals_adj, List.append_assoc, List.cons_append, List.nil_append] using happ
   have hstep₁ : StateRel Ω_l (Ω_l.updateAbsVals A.absId vals_adj) :=
@@ -794,7 +873,7 @@ theorem StateRel.absEndDupSharedBorrow_nonAdj {Ω_l : State} {A : RegionAbs} {�
   have huniq_adj : (Ω_l.updateAbsVals A.absId vals_adj).UniqueAbsAt A_adj.absId :=
     (State.uniqueAbsAt_updateAbsVals Ω_l A.absId vals_adj A.absId).mpr huniq
   have hstep₂ : StateRel (Ω_l.updateAbsVals A.absId vals_adj)
-      ((Ω_l.updateAbsVals A.absId vals_adj).updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ (mid ++ suf))) :=
+      ((Ω_l.updateAbsVals A.absId vals_adj).updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ (mid ++ suf))) :=
     StateRel.absEndDupSharedBorrow (A := A_adj) hA_adj rfl hloan_adj huniq_adj
   rw [State.updateAbsVals_updateAbsVals, ← List.append_assoc] at hstep₂
   exact StateRel.trans hstep₁ hstep₂
@@ -909,7 +988,7 @@ theorem StateRel.var_eq_none_iff {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
   | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
   | toSymbolic hlook _ _ hupd _ _ _ =>
     exact (State.update_eq_none_iff hlook hupd (.var x)).symm
-  | moveValue hlook _ _ _ hupd _ _ =>
+  | moveValue hlook _ _ _ hupd _ _ _ _ =>
     have h₁ := (State.update_eq_none_iff hlook hupd (.var x)).symm
     simpa using h₁
   | toAbs _ _ _ _ =>
@@ -918,15 +997,15 @@ theorem StateRel.var_eq_none_iff {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
     exact Iff.rfl
   | clearAbs _ _ _ =>
     exact Iff.rfl
-  | freshMutLoan hlook _ hupd _ _ _ _ =>
+  | freshMutLoan hlook _ hupd _ _ _ _ _ =>
     have h₁ := (State.update_eq_none_iff hlook hupd (.var x)).symm
     simpa using h₁
-  | freshSharedLoan hlook _ hupd _ _ _ =>
+  | freshSharedLoan hlook _ hupd _ _ _ _ =>
     exact (State.update_eq_none_iff hlook hupd (.var x)).symm
-  | reborrowMutBorrow hlook _ hupd _ _ _ =>
+  | reborrowMutBorrow hlook _ hupd _ _ _ _ =>
     have h₁ := (State.update_eq_none_iff hlook hupd (.var x)).symm
     simpa using h₁
-  | freshSharedBorrow _ _ =>
+  | freshSharedBorrow _ _ _ =>
     simp
   | reborrowSharedLoan hlook _ _ _ hupd _ hrew _ _ _ _ _ _ _ hrewSplits =>
     have h₁ := ((State.update_eq_none_iff hlook hupd (.var x)).symm).trans (hrew.eq_none_iff (.var x))
@@ -952,6 +1031,10 @@ theorem StateRel.var_eq_none_iff {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
     exact Iff.rfl
   | substLoan _ _ =>
     simp
+  | botCongr hlook hupd _ _ =>
+    exact (State.update_eq_none_iff hlook hupd (.var x)).symm
+  | borrowCongr _ hlook hupd _ _ =>
+    exact (State.update_eq_none_iff hlook hupd (.var x)).symm
 
 /-- `StateRel` preserves variable domain membership (`Ω_l.inDom x ↔ Ω_r.inDom x`). -/
 theorem StateRel.inDom_iff {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r) (x : Var) :
@@ -981,7 +1064,7 @@ theorem MergeAbs.vals_subset {A₀ A₁ A : RegionAbs}
       rcases List.mem_append.mp h₁ with hpre | hsuf
       · exact List.mem_append_left _ (List.mem_append_left _ hpre)
       · exact List.mem_append_right _ hsuf
-  | @sharedCancel A₀ A₁ A ℓ v pre₁ suf₁ _ hvals₁ _ ih =>
+  | @sharedCancel A₀ A₁ A ℓ τ v pre₁ suf₁ _ hvals₁ _ ih =>
     rcases ih hw with h₀ | h₁
     · exact Or.inl h₀
     · right; rw [hvals₁]
@@ -1351,8 +1434,8 @@ theorem State.not_containsBorrowMut_of_update_any {Ω Ω' : State} {h : Hole} {w
       simp only [Val.containsBorrowMut] at hp
       exact ih hupd hw
 
-theorem not_contains_of_update_bot {Ω Ω' : State} {h : Hole} {ℓ : Loan}
-    (hupd : Ω.update h .bot = some Ω')
+theorem not_contains_of_update_bot {Ω Ω' : State} {h : Hole} {τ : Ty} {ℓ : Loan}
+    (hupd : Ω.update h (.bot τ) = some Ω')
     (hno : ¬ Ω.containsLoanShr ℓ ∧ ¬ Ω.containsLoanMut ℓ ∧ ¬ Ω.containsBorrowMut ℓ) :
     ¬ Ω'.containsLoanShr ℓ ∧ ¬ Ω'.containsLoanMut ℓ ∧ ¬ Ω'.containsBorrowMut ℓ := by
   refine ⟨State.not_containsLoanShr_of_update_any hupd hno.1 rfl,
@@ -1433,7 +1516,7 @@ alias RewriteBorrowShr.freshAbsId := RewriteBorrowShr.preserves_freshAbsId
 alias RewriteBorrowShrRes.freshAbsId := RewriteBorrowShrRes.preserves_freshAbsId
 
 /-- Derived 0-borrow symbolic `Le-Reborrow-SharedLoan`:
-    `Ω[loan^s ℓ₀ v] ≤ Ω[loan^s ℓ₁ (σ : τ)], A { borrow^s ℓ₁, loan^s ℓ₀ v }`. -/
+    `Ω[loan^s ℓ₀ v] ≤ Ω[loan^s ℓ₁ (σ : τ)], A { borrow^s ℓ₁ τ, loan^s ℓ₀ v }`. -/
 theorem StateRel.reborrowSharedLoanZero {Ω_l Ω₁ : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v : Val}
     {σ : SymId} {τ : Ty} {absId : AbsId} {regions : List RegionVar}
     (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
@@ -1448,7 +1531,7 @@ theorem StateRel.reborrowSharedLoanZero {Ω_l Ω₁ : State} {h_loan : Hole} {�
     (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide) :
     StateRel Ω_l
       (Ω₁.pushAbs
-        { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v] }) := by
+        { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ τ, .loanShr ℓ₀ v] }) := by
   obtain ⟨Ω_mid, hupd_mid, hlook_mid⟩ := State.update_lookup_self hlook (.loanShr ℓ₁ v)
   have hupd_step_mid : Ω_mid.update (.step h_loan .loanShr) (.sym σ τ) = some Ω₁ := by
     have happ := State.update_append hlook_mid (.step .here .loanShr) (w := .sym σ τ) (v' := .loanShr ℓ₁ (.sym σ τ)) rfl
@@ -1462,30 +1545,31 @@ theorem StateRel.reborrowSharedLoanZero {Ω_l Ω₁ : State} {h_loan : Hole} {�
     huniq
 
 /-- Derived single-hole symbolic `Le-Reborrow-SharedBorrow`:
-    `Ω[borrow^s ℓ₀] ≤ Ω[borrow^s ℓ₁], A { borrow^s ℓ₀, loan^s ℓ₁ (σ : τ) }`. -/
+    `Ω[borrow^s ℓ₀ τ_b] ≤ Ω[borrow^s ℓ₁ τ_b], A { borrow^s ℓ₀ τ, loan^s ℓ₁ (σ : τ) }`. -/
 theorem StateRel.reborrowSharedBorrow_sym {Ω_l Ω₁ : State} {h_loan h_bor : Hole} {ℓ₀ ℓ₁ : Loan}
-    {v : Val} {σ : SymId} {τ : Ty} {absId : AbsId} {regions : List RegionVar}
+    {v : Val} {σ : SymId} {τ τ_b : Ty} {absId : AbsId} {regions : List RegionVar}
     (hloan : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
     (hplain : v.isPlainVal = Bool.true)
-    (hbor : Ω_l.lookup h_bor = some (.borrowShr ℓ₀))
+    (hbor : Ω_l.lookup h_bor = some (.borrowShr ℓ₀ τ_b))
     (hfreshLoan : Ω_l.FreshLoan ℓ₁)
     (hfreshSym : Ω_l.FreshSym σ)
     (hfreshAbs : Ω_l.FreshAbsId absId)
-    (hupd : Ω_l.update h_bor (.borrowShr ℓ₁) = some Ω₁)
+    (hupd : Ω_l.update h_bor (.borrowShr ℓ₁ τ_b) = some Ω₁)
     (hsize : v.sizeof = τ.sizeof := by rfl)
     (hty : v.ty = τ := by first | rfl | assumption)
     (huniq_loan : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide)
     (huniq_bor : h_bor.UniqueAbsIn Ω_l := by first | trivial | decide) :
     StateRel Ω_l
       (Ω₁.pushAbs
-        { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ (.sym σ τ)] }) := by
+        { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ τ, .loanShr ℓ₁ (.sym σ τ)] }) := by
   have hupd_self : Ω_l.update h_loan (.loanShr ℓ₀ v) = some Ω_l :=
     State.update_self_of_lookup_uniqueAbsIn huniq_loan hloan
-  exact StateRel.reborrowSharedBorrow hloan (.sym hplain hfreshSym hsize hty)
+  have hrel := StateRel.reborrowSharedBorrow (regions := regions) hloan (.sym hplain hfreshSym hsize hty)
     hfreshLoan hfreshAbs hupd_self (.step (.refl Ω_l) hbor hupd huniq_bor)
     (by simp [Val.allLoansShr_eq_nil_of_isPlainVal hplain])
     (by intro _ _ _ h; simp [Val.allLoansShr_eq_nil_of_isPlainVal hplain] at h)
     huniq_loan
+  rwa [hty] at hrel
 
 /-! ## `mergeAbs`-Count-Indexed Refinement (`StateRelM`) -/
 
@@ -1507,7 +1591,9 @@ inductive StateRelM : Nat → State → State → Prop where
       (hlook : Ω_l.lookup h = some v) (hnoOuterLoan : v.hasOuterLoan = Bool.false)
       (hnotInBor : h.insideBorrowedValue = Bool.false) (hnotInAbs : h.insideAbs = Bool.false)
       (hupd : Ω_l.update h (.bot τ) = some Ω₁) (hfresh : Ω₁ (.unnamed u) = none)
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hnotBot : v.isBot = Bool.false := by decide)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
       StateRelM 0 Ω_l (Ω₁.set (.unnamed u) v)
   | toAbs {Ω_l : State} {u : Unnamed} {v : Val} {As : List RegionAbs}
       (hlook : Ω_l (.unnamed u) = some v) (htoAbs : ToAbs v As)
@@ -1537,24 +1623,28 @@ inductive StateRelM : Nat → State → State → Prop where
       (hupd : Ω_l.update h (.loanMut ℓ τ) = some Ω₁) (hfreshAnon : Ω₁ (.unnamed u) = none)
       (hsize : v.sizeof = τ.sizeof := by rfl)
       (hnotInShr : h.insideSharedValue = Bool.false := by decide)
-      (hnotInAbs : h.insideAbs = Bool.false := by decide) :
+      (hnotInAbs : h.insideAbs = Bool.false := by decide)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
       StateRelM 0 Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ v))
   | freshSharedLoan {Ω_l Ω_r : State} {h : Hole} {v : Val} {ℓ : Loan}
       (hlook : Ω_l.lookup h = some v) (hfreshLoan : Ω_l.FreshLoan ℓ)
       (hupd : Ω_l.update h (.loanShr ℓ v) = some Ω_r)
       (hnotLoanShr : ∀ ℓ₀ w, v ≠ .loanShr ℓ₀ w := by rintro _ _ ⟨⟩)
       (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
-      (hnotStepShr : ∀ h', h ≠ .step h' .loanShr := by rintro _ ⟨⟩) :
+      (hnotStepShr : ∀ h', h ≠ .step h' .loanShr := by rintro _ ⟨⟩)
+      (hcan : v.canTakeImmBor = Bool.true := by decide) :
       StateRelM 0 Ω_l Ω_r
   | reborrowMutBorrow {Ω_l Ω₁ : State} {h : Hole} {ℓ₀ ℓ₁ : Loan} {v : Val} {τ : Ty} {u : Unnamed}
       (hlook : Ω_l.lookup h = some (.borrowMut ℓ₀ v)) (hfreshLoan : Ω_l.FreshLoan ℓ₁)
       (hupd : Ω_l.update h (.borrowMut ℓ₁ v) = some Ω₁) (hfreshAnon : Ω₁ (.unnamed u) = none)
       (hsize : v.sizeof = τ.sizeof := by rfl)
-      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
       StateRelM 0 Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)))
-  | freshSharedBorrow {Ω_l : State} {h : Hole} {ℓ : Loan} {v : Val} {u : Unnamed}
-      (hlook : Ω_l.lookup h = some (.loanShr ℓ v)) (hfreshAnon : Ω_l (.unnamed u) = none) :
-      StateRelM 0 Ω_l (Ω_l.set (.unnamed u) (.borrowShr ℓ))
+  | freshSharedBorrow {Ω_l : State} {h : Hole} {ℓ : Loan} {v : Val} {u : Unnamed} {τ : Ty}
+      (hlook : Ω_l.lookup h = some (.loanShr ℓ v)) (hfreshAnon : Ω_l (.unnamed u) = none)
+      (hty : EqUpToRegions v.ty τ := by first | exact .refl _ | decide | assumption) :
+      StateRelM 0 Ω_l (Ω_l.set (.unnamed u) (.borrowShr ℓ τ))
   | reborrowSharedLoan {Ω_l Ω₁ Ω₂ Ω₃ : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
       {splits : List (Loan × Loan)}
       {absId : AbsId} {regions : List RegionVar}
@@ -1572,17 +1662,17 @@ inductive StateRelM : Nat → State → State → Prop where
       (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
       (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
       (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃ := by first | exact .nil _ | assumption) :
-      StateRelM 0 Ω_l (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] })
+      StateRelM 0 Ω_l (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] })
   | absEndSharedLoan {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {v : Val}
       (hinAbs : h.insideAbs = Bool.true) (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
       (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ) (hupd : Ω_l.update h v = some Ω_r)
       (hfreshLoan : Ω_r.FreshLoan ℓ) (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
       StateRelM 0 Ω_l Ω_r
-  | absEndDupSharedBorrow {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {pre suf : List Val}
-      (hA : Ω_l.findAbs? A.absId = some A) (hvals : A.vals = pre ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf)
+  | absEndDupSharedBorrow {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {τ₁ τ₂ : Ty} {pre suf : List Val}
+      (hA : Ω_l.findAbs? A.absId = some A) (hvals : A.vals = pre ++ [.borrowShr ℓ τ₁, .borrowShr ℓ τ₂] ++ suf)
       (hloan : ∃ h_loan v_loan, Ω_l.lookup h_loan = some (.loanShr ℓ v_loan))
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
-      StateRelM 0 Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ suf))
+      StateRelM 0 Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ suf))
   | reborrowSharedBorrow {Ω_l Ω₁ Ω₂ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
       {splits : List (Loan × Loan)}
       {absId : AbsId} {regions : List RegionVar}
@@ -1598,7 +1688,7 @@ inductive StateRelM : Nat → State → State → Prop where
       (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
       (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
       (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r := by first | exact .nil _ | assumption) :
-      StateRelM 0 Ω_l (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] })
+      StateRelM 0 Ω_l (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] })
   | absClearValue {Ω_l : State} {A : RegionAbs} {v : Val} {pre suf : List Val}
       (hA : Ω_l.findAbs? A.absId = some A) (hplain : v.hasNoLoansOrBorrows = Bool.true)
       (hvals : A.vals = pre ++ [v] ++ suf) (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
@@ -1623,6 +1713,18 @@ inductive StateRelM : Nat → State → State → Prop where
   | substLoan {Ω_l : State} {ℓ_new ℓ_old : Loan}
       (hfresh : Ω_l.FreshLoan ℓ_new) (hvalid : Ω_l.ValidSubstLoan ℓ_old) :
       StateRelM 0 Ω_l (Ω_l.substLoan ℓ_new ℓ_old)
+  | botCongr {Ω_l Ω_r : State} {h : Hole} {τ₁ τ₂ : Ty}
+      (hlook : Ω_l.lookup h = some (.bot τ₁)) (hupd : Ω_l.update h (.bot τ₂) = some Ω_r)
+      (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      StateRelM 0 Ω_l Ω_r
+  | borrowCongr {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {τ₁ τ₂ : Ty} {v₁ v₂ : Val}
+      (hv : (v₁ = .borrowShr ℓ τ₁ ∧ v₂ = .borrowShr ℓ τ₂) ∨
+            (v₁ = .borrowRes ℓ τ₁ ∧ v₂ = .borrowRes ℓ τ₂))
+      (hlook : Ω_l.lookup h = some v₁) (hupd : Ω_l.update h v₂ = some Ω_r)
+      (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      StateRelM 0 Ω_l Ω_r
 
 theorem StateRelM.to_stateRel {m : Nat} {Ω_l Ω_r : State}
     (h : StateRelM m Ω_l Ω_r) : StateRel Ω_l Ω_r := by
@@ -1631,19 +1733,19 @@ theorem StateRelM.to_stateRel {m : Nat} {Ω_l Ω_r : State}
   | trans _ _ ih₁ ih₂ => exact .trans ih₁ ih₂
   | toSymbolic hlook hplain hfresh hupd hsize hty huniq =>
     exact .toSymbolic hlook hplain hfresh hupd hsize hty huniq
-  | moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize =>
-    exact .moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize
+  | moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty =>
+    exact .moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty
   | toAbs hlook htoAbs hnodup hfresh => exact .toAbs hlook htoAbs hnodup hfresh
   | mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut =>
     exact .mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut
   | clearAbs hA hempty huniq => exact .clearAbs hA hempty huniq
-  | freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs =>
-    exact .freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs
-  | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr =>
-    exact .freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr
-  | reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq =>
-    exact .reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq
-  | freshSharedBorrow hlook hfreshAnon => exact .freshSharedBorrow hlook hfreshAnon
+  | freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty =>
+    exact .freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty
+  | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan =>
+    exact .freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan
+  | reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hty =>
+    exact .reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hty
+  | freshSharedBorrow hlook hfreshAnon hty => exact .freshSharedBorrow hlook hfreshAnon hty
   | reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact .reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits
   | absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq =>
@@ -1658,6 +1760,8 @@ theorem StateRelM.to_stateRel {m : Nat} {Ω_l Ω_r : State}
   | anonValue hfreshAnon hclear => exact .anonValue hfreshAnon hclear
   | absPerm hA hperm huniq => exact .absPerm hA hperm huniq
   | substLoan hfresh hvalid => exact .substLoan hfresh hvalid
+  | botCongr hlook hupd hty huniq => exact .botCongr hlook hupd hty huniq
+  | borrowCongr hv hlook hupd hty huniq => exact .borrowCongr hv hlook hupd hty huniq
 
 theorem StateRel.to_stateRelM {Ω_l Ω_r : State}
     (h : StateRel Ω_l Ω_r) : ∃ m, StateRelM m Ω_l Ω_r := by
@@ -1668,19 +1772,19 @@ theorem StateRel.to_stateRelM {Ω_l Ω_r : State}
     exact ⟨m₁ + m₂, .trans h₁ h₂⟩
   | toSymbolic hlook hplain hfresh hupd hsize hty huniq =>
     exact ⟨0, .toSymbolic hlook hplain hfresh hupd hsize hty huniq⟩
-  | moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize =>
-    exact ⟨0, .moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize⟩
+  | moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty =>
+    exact ⟨0, .moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty⟩
   | toAbs hlook htoAbs hnodup hfresh => exact ⟨0, .toAbs hlook htoAbs hnodup hfresh⟩
   | mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut =>
     exact ⟨1, .mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut⟩
   | clearAbs hA hempty huniq => exact ⟨0, .clearAbs hA hempty huniq⟩
-  | freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs =>
-    exact ⟨0, .freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs⟩
-  | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr =>
-    exact ⟨0, .freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr⟩
-  | reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq =>
-    exact ⟨0, .reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq⟩
-  | freshSharedBorrow hlook hfreshAnon => exact ⟨0, .freshSharedBorrow hlook hfreshAnon⟩
+  | freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty =>
+    exact ⟨0, .freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty⟩
+  | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan =>
+    exact ⟨0, .freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan⟩
+  | reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hty =>
+    exact ⟨0, .reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hty⟩
+  | freshSharedBorrow hlook hfreshAnon hty => exact ⟨0, .freshSharedBorrow hlook hfreshAnon hty⟩
   | reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact ⟨0, .reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits⟩
   | absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq =>
@@ -1695,6 +1799,8 @@ theorem StateRel.to_stateRelM {Ω_l Ω_r : State}
   | anonValue hfreshAnon hclear => exact ⟨0, .anonValue hfreshAnon hclear⟩
   | absPerm hA hperm huniq => exact ⟨0, .absPerm hA hperm huniq⟩
   | substLoan hfresh hvalid => exact ⟨0, .substLoan hfresh hvalid⟩
+  | botCongr hlook hupd hty huniq => exact ⟨0, .botCongr hlook hupd hty huniq⟩
+  | borrowCongr hv hlook hupd hty huniq => exact ⟨0, .borrowCongr hv hlook hupd hty huniq⟩
 
 theorem StateRel.iff_exists_stateRelM {Ω_l Ω_r : State} :
     StateRel Ω_l Ω_r ↔ ∃ m, StateRelM m Ω_l Ω_r :=

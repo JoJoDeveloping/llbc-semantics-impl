@@ -24,8 +24,8 @@ inductive CopyVal (m : SymMode) (Ω : State) : Val → Val → Prop where
       CopyVal m Ω (.lit l) (.lit l)
 
   /-- `Copy-SharedBorrow`: `⊢ copy (borrow^s ℓ) = borrow^s ℓ`. -/
-  | sharedBorrow (ℓ : Loan) :
-      CopyVal m Ω (.borrowShr ℓ) (.borrowShr ℓ)
+  | sharedBorrow (ℓ : Loan) (τ : Ty) :
+      CopyVal m Ω (.borrowShr ℓ τ) (.borrowShr ℓ τ)
 
   /-- `Copy-SharedLoan`: `⊢ copy v = v'` implies `⊢ copy (loan^s ℓ v) = v'`. -/
   | sharedLoan {ℓ : Loan} {v v' : Val}
@@ -61,7 +61,7 @@ inductive CopyVal (m : SymMode) (Ω : State) : Val → Val → Prop where
 /-- Computable version of concrete `CopyVal` (`.llbc`). -/
 def Val.copy : Val → Option Val
   | .lit l => some (.lit l)
-  | .borrowShr ℓ => some (.borrowShr ℓ)
+  | .borrowShr ℓ τ => some (.borrowShr ℓ τ)
   | .loanShr _ v => v.copy
   | .left v τ₁ => v.copy.map (fun v' => .left v' τ₁)
   | .right v τ₀ => v.copy.map (fun v' => .right v' τ₀)
@@ -69,12 +69,12 @@ def Val.copy : Val → Option Val
     match v₀.copy, v₁.copy with
     | some v'₀, some v'₁ => some (.pair v'₀ v'₁)
     | _, _ => none
-  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ | .sym _ _ | .ignored _ => none
+  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
 
 theorem Val.copy_containsSym_false {v v' : Val} :
     v.copy = some v' → ∀ σ : SymId, v'.containsSym σ = Bool.false := by
   induction v generalizing v' with
-  | lit _ | borrowShr _ =>
+  | lit _ | borrowShr _ _ =>
     intro h _; simp [Val.copy] at h; subst h; rfl
   | loanShr _ _ ih =>
     intro h σ; simp [Val.copy] at h; exact ih h σ
@@ -88,13 +88,13 @@ theorem Val.copy_containsSym_false {v v' : Val} :
     rename_i w₀ w₁ hw₀ hw₁
     cases h
     simp [Val.containsSym, ih₀ hw₀ σ, ih₁ hw₁ σ]
-  | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ | sym _ _ | ignored _ =>
+  | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     intro h; simp [Val.copy] at h
 
 theorem CopyVal.sizeof_eq {m : SymMode} {Ω : State} {v v' : Val}
     (h : CopyVal m Ω v v') : v'.sizeof = v.sizeof := by
   induction h with
-  | scalar _ | sharedBorrow _ | sym _ _ => rfl
+  | scalar _ | sharedBorrow _ _ | sym _ _ => rfl
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih => simp [Val.sizeof, ih]
   | pair _ _ _ ih₀ ih₁ => simp [Val.sizeof, ih₀, ih₁]
@@ -105,7 +105,7 @@ theorem CopyVal.llbc_iff_copy {Ω : State} {v v' : Val} :
   · intro h
     induction h with
     | scalar l => rfl
-    | sharedBorrow ℓ => rfl
+    | sharedBorrow ℓ τ => rfl
     | sharedLoan _ ih => exact ih
     | sumLeft _ ih => simp [Val.copy, ih]
     | sumRight _ ih => simp [Val.copy, ih]
@@ -114,8 +114,8 @@ theorem CopyVal.llbc_iff_copy {Ω : State} {v v' : Val} :
   · induction v generalizing v' with
     | lit l =>
       intro h; simp [Val.copy] at h; subst h; exact .scalar l
-    | borrowShr ℓ =>
-      intro h; simp [Val.copy] at h; subst h; exact .sharedBorrow ℓ
+    | borrowShr ℓ τ =>
+      intro h; simp [Val.copy] at h; subst h; exact .sharedBorrow ℓ τ
     | loanShr ℓ v ih =>
       intro h; simp [Val.copy] at h; exact .sharedLoan (ih h)
     | left v τ₁ ih =>
@@ -132,7 +132,7 @@ theorem CopyVal.llbc_iff_copy {Ω : State} {v v' : Val} :
       rename_i w₀ w₁ hw₀ hw₁
       cases h
       exact .pair (ih₀ hw₀) (ih₁ hw₁) (fun σ _ => Val.copy_containsSym_false hw₁ σ)
-    | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ | sym _ _ | ignored _ =>
+    | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
       intro h; simp [Val.copy] at h
 
 /-- Mode-indexed operand evaluation `Ω ⊢_m op ⇓ (v, Ω')` (Figure 3 of `pdf/rules.pdf`). -/
@@ -203,7 +203,8 @@ inductive EvalRval (m : SymMode) : State → Rval → Val → State → Prop whe
       (hvalid : v.canTakeMutBor = Bool.true)
       (hfresh : Ω.FreshLoan ℓ)
       (hupd : Ω.update h (.loanMut ℓ τ) = some Ω')
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hty : EqUpToRegions v.ty τ := by first | exact .refl _ | decide | assumption) :
       EvalRval m Ω (.mutBorrow p) (.borrowMut ℓ v) Ω'
 
   /-- `E-SharedBorrow`: `&p`. -/
@@ -214,7 +215,7 @@ inductive EvalRval (m : SymMode) : State → Rval → Val → State → Prop whe
       (hloan : SharedLoanStep Ω v v' ℓ)
       (hupd : Ω.update h v' = some Ω')
       (huniq : h.UniqueAbsIn Ω := by first | trivial | decide) :
-      EvalRval m Ω (.sharedBorrow p) (.borrowShr ℓ) Ω'
+      EvalRval m Ω (.sharedBorrow p) (.borrowShr ℓ v.ty) Ω'
 
   /-- `E-ReservedBorrow`: `&reserved p`. -/
   | reservedBorrow {Ω Ω' : State} {p : Place} {h : Hole} {v v' : Val} {ℓ : Loan}
@@ -223,7 +224,7 @@ inductive EvalRval (m : SymMode) : State → Rval → Val → State → Prop whe
       (hvalid : v.canTakeImmBor = Bool.true)
       (hloan : SharedLoanStep Ω v v' ℓ)
       (hupd : Ω.update h v' = some Ω') :
-      EvalRval m Ω (.reservedBorrow p) (.borrowRes ℓ) Ω'
+      EvalRval m Ω (.reservedBorrow p) (.borrowRes ℓ v.ty) Ω'
 
   /-- `E-UnOp-Neg` (concrete): `-op`. -/
   | unOpNeg {Ω Ω' : State} {o : Operand} {n : Int}
@@ -318,10 +319,10 @@ inductive ReleaseAbsVals : State → List Val → State → Prop where
       (hplain : v.hasNoLoansOrBorrows = Bool.true)
       (hrest : ReleaseAbsVals Ω vs Ω') :
       ReleaseAbsVals Ω (v :: vs) Ω'
-  | sharedBorrow {Ω Ω' : State} {ℓ : Loan} {vs : List Val} {u : Unnamed}
+  | sharedBorrow {Ω Ω' : State} {ℓ : Loan} {τ : Ty} {vs : List Val} {u : Unnamed}
       (hfresh : Ω (.unnamed u) = none)
-      (hrest : ReleaseAbsVals (Ω.set (.unnamed u) (.borrowShr ℓ)) vs Ω') :
-      ReleaseAbsVals Ω (.borrowShr ℓ :: vs) Ω'
+      (hrest : ReleaseAbsVals (Ω.set (.unnamed u) (.borrowShr ℓ τ)) vs Ω') :
+      ReleaseAbsVals Ω (.borrowShr ℓ τ :: vs) Ω'
   | mutBorrow {Ω Ω' : State} {ℓ : Loan} {v' : Val} {vs : List Val} {u : Unnamed} {σ : SymId} {τ : Ty}
       (hfreshAnon : Ω (.unnamed u) = none)
       (hfreshSym : Ω.FreshSym σ)
@@ -343,11 +344,12 @@ inductive Reorg (m : SymMode) : State → State → Prop where
       (hnotInBor : h_borrow.insideBorrowedValue = Bool.false)
       (hnotInAbs : h_borrow.insideAbs = Bool.false)
       (hvalid : v.canEndMutBor = Bool.true)
-      (hupd₁ : Ω.update h_borrow .bot = some Ω₁)
+      (hupd₁ : Ω.update h_borrow (.bot (.refMut 0 v.ty)) = some Ω₁)
       (hupd₂ : Ω₁.update h_loan v = some Ω')
       (hsize : v.sizeof = τ.sizeof := by rfl)
       (hplain_abs : h_loan.insideAbs = Bool.true → v.hasPlainTy τ = Bool.true := by decide)
-      (huniq : h_loan.UniqueAbsIn Ω := by first | trivial | decide) :
+      (huniq : h_loan.UniqueAbsIn Ω := by first | trivial | decide)
+      (hty : EqUpToRegions (stateValTy Ω v) τ := by first | exact .refl _ | decide | assumption) :
       Reorg m Ω Ω'
 
   /-- `LLBC#-Reorg-End-SharedReservedBorrow` (Figure 36):
@@ -355,11 +357,11 @@ inductive Reorg (m : SymMode) : State → State → Prop where
       or a region abstraction, and `loan^s ℓ v' ∈ Ω`. -/
   | endSharedReservedBorrow {Ω Ω' : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val}
       (hlook : Ω.lookup h = some v)
-      (hv : v = .borrowShr ℓ ∨ v = .borrowRes ℓ)
+      (hv : ∃ τ_b, v = .borrowShr ℓ τ_b ∨ v = .borrowRes ℓ τ_b)
       (hnotInBor : h.insideBorrowedValue = Bool.false)
       (hnotInAbs : h.insideAbs = Bool.false)
       (hloan : Ω.lookup h_loan = some (.loanShr ℓ v'))
-      (hupd : Ω.update h .bot = some Ω') :
+      (hupd : Ω.update h (.bot v.ty) = some Ω') :
       Reorg m Ω Ω'
 
   /-- `Reorg-End-SharedLoan` (Figure 4 & Figure 36):
@@ -376,19 +378,20 @@ inductive Reorg (m : SymMode) : State → State → Prop where
 
   /-- `Reorg-Activate-Reserved` (Figure 4):
       `Ω[loan^s ℓ v, borrow^r ℓ] ↪ Ω[loan^m ℓ, borrow^m ℓ v]`. -/
-  | activateReserved {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
+  | activateReserved {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ τ_b : Ty} {v : Val}
       (hloan : Ω.lookup h_loan = some (.loanShr ℓ v))
-      (hbor : Ω.lookup h_borrow = some (.borrowRes ℓ))
+      (hbor : Ω.lookup h_borrow = some (.borrowRes ℓ τ_b))
       (hloanNotAbs : h_loan.insideAbs = Bool.false)
       (hborNotAbs : h_borrow.insideAbs = Bool.false)
       (hvalid : v.canEndMutBor = Bool.true)
       (hnotInShr : h_loan.insideSharedValue = Bool.false)
-      (hclear₁ : Ω.update h_borrow .bot = some Ω₁)
+      (hclear₁ : Ω.update h_borrow (.bot (.refMut 0 τ_b)) = some Ω₁)
       (hclear₂ : Ω₁.update h_loan v = some Ω₂)
       (hnoLoan : Ω₂.FreshLoan ℓ)
       (hupd₁ : Ω.update h_borrow (.borrowMut ℓ v) = some Ω₃)
       (hupd₂ : Ω₃.update h_loan (.loanMut ℓ τ) = some Ω')
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hty : EqUpToRegions (stateValTy Ω v) τ := by first | exact .refl _ | decide | assumption) :
       Reorg m Ω Ω'
 
   /-- `Reorg-SymbolicPair` (Figure 36):
@@ -477,7 +480,8 @@ inductive PopReturn (m : SymMode) : State → Var → Ty → Place → State →
       (hupd : (Ω₁.erase (.var retVar)).update h v_ret = some Ω₂)
       (hfresh : Ω₂ (.unnamed u) = none)
       (hsize_p : v_p.sizeof = dest.ty.sizeof := by rfl)
-      (hsize_v : v_ret.sizeof = dest.ty.sizeof := by rfl) :
+      (hsize_v : v_ret.sizeof = dest.ty.sizeof := by rfl)
+      (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_ret.ty v_p.ty := by intro _; first | exact .refl _ | decide | assumption) :
       PopReturn m Ω₀ retVar retTy dest (Ω₂.set (.unnamed u) v_p)
 
 /-- Result of step-indexed evaluation: either a terminating `(r, Ω')` or divergence `∞` (`.div`). -/
@@ -566,7 +570,8 @@ inductive StepEvalStmt (m : SymMode) (prog : Prog) : Nat → State → Stmt → 
       (hupd : Ω'.update h v = some Ω'')
       (hfresh : Ω'' (.unnamed u) = none)
       (hsize_p : v_p.sizeof = p.ty.sizeof := by rfl)
-      (hsize_v : v.sizeof = p.ty.sizeof := by rfl) :
+      (hsize_v : v.sizeof = p.ty.sizeof := by rfl)
+      (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v.ty v_p.ty := by intro _; first | exact .refl _ | decide | assumption) :
       StepEvalStmt m prog (n + 1) Ω (.assign p rv) (.done .unit (Ω''.set (.unnamed u) v_p))
 
   /-- `E-Step-Return`. -/
@@ -696,10 +701,10 @@ theorem StepEvalStmt.mono_done {m : SymMode} {prog : Prog} {n : Nat} {Ω Ω' : S
     cases hres
     obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
     exact .output hread hcopy
-  | assign hrv hres' hlook hoverwrite hupd hfresh hsize_p hsize_v =>
+  | assign hrv hres' hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor =>
     cases hres
     obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
-    exact .assign hrv hres' hlook hoverwrite hupd hfresh hsize_p hsize_v
+    exact .assign hrv hres' hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor
   | ret _ Ω₀ =>
     cases hres
     obtain ⟨k', rfl⟩ : ∃ k', k = k' + 1 := ⟨k - 1, by omega⟩
@@ -806,7 +811,7 @@ inductive ProjInput (ρ : RegionVar) : Val → Ty → Val → Prop where
   /-- `ProjInput-Shared`: `no borrows ∈ τ` implies `proj_input ρ (borrow^s ℓ : &^ρ τ) = borrow^s ℓ`. -/
   | shared {ℓ : Loan} {τ : Ty}
       (hnoBor : τ.hasBorrows = Bool.false) :
-      ProjInput ρ (.borrowShr ℓ) (.ref ρ τ) (.borrowShr ℓ)
+      ProjInput ρ (.borrowShr ℓ τ) (.ref ρ τ) (.borrowShr ℓ τ)
 
   /-- `ProjInput-Mut`: `no borrows ∈ v` implies `proj_input ρ (borrow^m ℓ v : &^ρ mut τ) = borrow^m ℓ _`. -/
   | mut {ℓ : Loan} {v : Val} {τ : Ty}
@@ -854,7 +859,7 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) : Val → Ty → 
       (hplain : v_shr.isPlainVal = Bool.true)
       (hsize : v_shr.sizeof = τ.sizeof := by rfl)
       (hty : v_shr.ty = τ := by first | rfl | assumption) :
-      WellTypedArg Ω regions (.borrowShr ℓ) (.ref ρ τ)
+      WellTypedArg Ω regions (.borrowShr ℓ τ) (.ref ρ τ)
 
   /-- Mutable borrow argument `borrow^m ℓ v₀` for `&^ρ mut τ` with plain inner value `v₀`. -/
   | mut {ℓ : Loan} {v₀ : Val} {ρ : RegionVar} {τ : Ty}
@@ -895,7 +900,7 @@ inductive ProjOutput (Ω : State) : Ty → Val → (RegionVar → List Val) → 
       (hnoBor : τ.hasBorrows = Bool.false)
       (hfreshSym : Ω.FreshSym σ)
       (hfreshLoan : Ω.FreshLoan ℓ) :
-      ProjOutput Ω (.ref ρ τ) (.borrowShr ℓ)
+      ProjOutput Ω (.ref ρ τ) (.borrowShr ℓ τ)
         (fun ρ' => if ρ' == ρ then [.loanShr ℓ (.sym σ τ)] else [])
 
   /-- `ProjOutput-Mut`: `no borrows ∈ τ` and `σ, ℓ` fresh implies
@@ -937,7 +942,7 @@ inductive InitExtern (Ω : State) : Ty → (RegionVar → List Val) → Prop whe
   | shared {ρ : RegionVar} {τ : Ty} {ℓ : Loan}
       (hnoBor : τ.hasBorrows = Bool.false)
       (hfreshLoan : Ω.FreshLoan ℓ) :
-      InitExtern Ω (.ref ρ τ) (fun ρ' => if ρ' == ρ then [.borrowShr ℓ] else [])
+      InitExtern Ω (.ref ρ τ) (fun ρ' => if ρ' == ρ then [.borrowShr ℓ τ] else [])
 
   /-- `InitExtern-Mut`: `no borrows ∈ τ` and `ℓ` fresh implies
       `init_extern (&^ρ mut τ) = {ρ ↦ [borrow^m ℓ _]}`. -/
@@ -1051,13 +1056,15 @@ inductive SymEvalStmt (prog : Prog) : State → Stmt → List (Outcome × State)
   /-- `E-IfThenElse-T` (concrete `true`). -/
   | ifTrue {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt} {S : List (Outcome × State)}
       (hcond : EvalOp .llbcSharp Ω op .true Ω')
-      (heval : SymEvalStmt prog Ω' s₀ S) :
+      (heval : SymEvalStmt prog Ω' s₀ S)
+      (htys : Ω.envTypesPreserved Ω' = Bool.true := by decide) :
       SymEvalStmt prog Ω (.ite op s₀ s₁) S
 
   /-- `E-IfThenElse-F` (concrete `false`). -/
   | ifFalse {Ω Ω' : State} {op : Operand} {s₀ s₁ : Stmt} {S : List (Outcome × State)}
       (hcond : EvalOp .llbcSharp Ω op .false Ω')
-      (heval : SymEvalStmt prog Ω' s₁ S) :
+      (heval : SymEvalStmt prog Ω' s₁ S)
+      (htys : Ω.envTypesPreserved Ω' = Bool.true := by decide) :
       SymEvalStmt prog Ω (.ite op s₀ s₁) S
 
   /-- `E-IfThenElse-Symbolic` (Figure 36):
@@ -1068,7 +1075,8 @@ inductive SymEvalStmt (prog : Prog) : State → Stmt → List (Outcome × State)
       (hcond : EvalOp .llbcSharp Ω op v Ω')
       (hsym : v.stripLoans = .sym σ .bool)
       (heval₀ : SymEvalStmt prog (Ω'.substSym σ .true) s₀ S₀)
-      (heval₁ : SymEvalStmt prog (Ω'.substSym σ .false) s₁ S₁) :
+      (heval₁ : SymEvalStmt prog (Ω'.substSym σ .false) s₁ S₁)
+      (htys : Ω.envTypesPreserved Ω' = Bool.true := by decide) :
       SymEvalStmt prog Ω (.ite op s₀ s₁) (S₀ ++ S₁)
 
   /-- `E-Match` (concrete `Left` or `Right`). -/
@@ -1107,7 +1115,12 @@ inductive SymEvalStmt (prog : Prog) : State → Stmt → List (Outcome × State)
       (hupd : Ω'.update h v = some Ω'')
       (hfresh : Ω'' (.unnamed u) = none)
       (hsize_p : v_p.sizeof = p.ty.sizeof := by rfl)
-      (hsize_v : v.sizeof = p.ty.sizeof := by rfl) :
+      (hsize_v : v.sizeof = p.ty.sizeof := by rfl)
+      (htys_rv : Ω.envTypesPreserved Ω' = Bool.true := by decide)
+      (hty_v : EqUpToRegions (stateValTy Ω' v) p.ty := by first | exact .refl _ | decide | assumption)
+      (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) →
+        (stateValTy Ω' v_p).stripRefs = p.ty.stripRefs := by intro _; first | rfl | decide | assumption)
+      (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v.ty v_p.ty := by intro _; first | exact .refl _ | decide | assumption) :
       SymEvalStmt prog Ω (.assign p rv) [(.unit, Ω''.set (.unnamed u) v_p)]
 
   /-- `E-Return`. -/
@@ -1147,7 +1160,15 @@ inductive SymEvalStmt (prog : Prog) : State → Stmt → List (Outcome × State)
       (hupd : Ω_abs.update h v_out = some Ω')
       (hfresh : Ω' (.unnamed u) = none)
       (hsize_p : v_p.sizeof = dest.ty.sizeof := by rfl)
-      (hsize_v : v_out.sizeof = dest.ty.sizeof := by rfl) :
+      (hsize_v : v_out.sizeof = dest.ty.sizeof := by rfl)
+      (htys_args : Ω₀.envTypesPreserved Ω_n = Bool.true := by decide)
+      (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions := by decide)
+      (hret_noMut : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false →
+        fd.retTy.hasMutBorrows = Bool.false := by decide)
+      (hty_out : EqUpToRegions (stateValTy Ω_abs v_out) dest.ty := by first | exact .refl _ | decide | assumption)
+      (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) →
+        (stateValTy Ω_abs v_p).stripRefs = dest.ty.stripRefs := by intro _; first | rfl | decide | assumption)
+      (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty := by intro _; first | exact .refl _ | decide | assumption) :
       SymEvalStmt prog Ω₀ (.call dest fnName args)
         [(.unit, Ω'.set (.unnamed u) v_p)]
 
@@ -1439,7 +1460,7 @@ def State.findMutBorrowHole? (Ω : State) (ℓ : Loan) : Option Hole :=
 def State.findShrBorrowHole? (Ω : State) (ℓ : Loan) : Option Hole :=
   Ω.allHoles.find? fun h =>
     match Ω.lookup h with
-    | some (.borrowShr ℓ') => ℓ' == ℓ && !h.insideBorrowedValue && !h.insideAbs
+    | some (.borrowShr ℓ' _) => ℓ' == ℓ && !h.insideBorrowedValue && !h.insideAbs
     | _ => Bool.false
 
 /-- Advance hole `h` past any outer `loan^s` wrappers when `k = .imm`. -/
@@ -1472,7 +1493,7 @@ def resolvePlace? (Ω : State) (k : Cap) : Place → Option Hole
       match Ω.lookup h with
       | some (.borrowMut _ _) =>
         if k == .imm || k == .mut then some (.step h .borrowMut) else none
-      | some (.borrowShr ℓ) =>
+      | some (.borrowShr ℓ _) =>
         if k == .imm then
           match Ω.findSharedLoanHole? ℓ with
           | some h_loan =>
@@ -1496,7 +1517,7 @@ theorem resolvePlaceIn_stripSharedLoans {Ω : State} {k : Cap} {p : Place} {h : 
       exact resolvePlaceIn_stripSharedLoans hp' v (by simp [State.lookup, hlook])
     · exact hp
   | .lit _, _ | .left _ _, _ | .right _ _, _ | .pair _ _, _ | .bot _, _
-  | .loanMut _ _, _ | .borrowMut _ _, _ | .borrowShr _, _ | .borrowRes _, _
+  | .loanMut _ _, _ | .borrowMut _ _, _ | .borrowShr _ _, _ | .borrowRes _ _, _
   | .sym _ _, _ | .ignored _, _ => hp
 
 theorem resolvePlace_of_resolvePlace? {Ω : State} {k : Cap} {p : Place} {h : Hole}
@@ -1559,7 +1580,7 @@ theorem resolvePlace_of_resolvePlace? {Ω : State} {k : Cap} {p : Place} {h : Ho
           · exact Or.inl (eq_of_beq h₁)
           · exact Or.inr (eq_of_beq h₂)
         exact .derefMutBorrow hk' ih₀ hlook₁
-      · rename_i ℓ hlook₁
+      · rename_i ℓ τ_b hlook₁
         split at hres <;> try contradiction
         rename_i hk
         have hk_eq : k = .imm := eq_of_beq hk
@@ -1730,6 +1751,8 @@ def BorrowChecks (prog : Prog) (fd : FunDecl) : Prop :=
   ∃ absIds A_ext paramVals Ω₀ S,
     InitSym fd absIds A_ext paramVals Ω₀ ∧
     SymEvalStmt prog Ω₀ fd.body S ∧
+    (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
+    (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
     ∀ res ∈ S,
       (∃ Ω', res = (.panic, Ω')) ∨
       (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧ StateRel Ω' Ω₁)
@@ -1748,7 +1771,8 @@ def AssignWrite (Ω₁ : State) (p : Place) (v : Val) (Ω₃ : State) : Prop :=
     Ω₂ (.unnamed u) = none ∧
     Ω₃ = Ω₂.set (.unnamed u) v_p ∧
     v_p.sizeof = p.ty.sizeof ∧
-    v.sizeof = p.ty.sizeof
+    v.sizeof = p.ty.sizeof ∧
+    (h.insideBorrowedValue = Bool.true → EqUpToRegions v.ty v_p.ty)
 
 /-- Intermediate swapped-assignment relation using a fresh named variable `x` (`x ≠ p.var`):
     `Ω_in = Ω₁[x ↦ v]` (with `x ∉ dom(Ω₁)`), `p` resolves to `h` in `Ω₁` with value `v_p`
@@ -1763,7 +1787,8 @@ def AssignSwapVar (x : Var) (p : Place) (Ω_in Ω₃ : State) : Prop :=
     Ω₁.update h v = some Ω₂ ∧
     Ω₃ = Ω₂.set (.var x) v_p ∧
     v_p.sizeof = p.ty.sizeof ∧
-    v.sizeof = p.ty.sizeof
+    v.sizeof = p.ty.sizeof ∧
+    (h.insideBorrowedValue = Bool.true → EqUpToRegions v.ty v_p.ty)
 
 /-- Lifting `StateRel` (`≤`) to `StepResult`:
     either both diverge (`.div`), or both terminate with the same outcome `r` and `Ω_l ≤ Ω_r`. -/

@@ -86,36 +86,36 @@ theorem Val.treeSum_fLoanShr_le_fLoanAny (ℓ : Loan) (u : Val) :
 /-! ## 2. Forward `AnyValTree` Transfer Across `RewriteBorrowShr`, `RewriteBorrowShrRes`, and `RewriteBorrowShrList` -/
 
 theorem RewriteBorrowShr.anyValTree_forward {f : Val → Nat} {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hf : f (.borrowShr ℓ₀) = 0)
+    (hf : ∀ τ, f (.borrowShr ℓ₀ τ) = 0)
     (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂)
     (hany : Ω₁.AnyValTree f) : Ω₂.AnyValTree f := by
   induction hrew with
   | refl => exact hany
-  | @step Ω_a Ω_b h hprev hlook hupd huniq ih =>
-    have hinv : Ω_b.update h (.borrowShr ℓ₀) = some Ω_a :=
-      (State.update_idem hupd (.borrowShr ℓ₀)).trans
+  | @step Ω_a Ω_b h τ hprev hlook hupd huniq ih =>
+    have hinv : Ω_b.update h (.borrowShr ℓ₀ τ) = some Ω_a :=
+      (State.update_idem hupd (.borrowShr ℓ₀ τ)).trans
         (State.update_self_of_lookup_uniqueAbsIn huniq hlook)
     rcases State.AnyValTree.of_update hinv ih with h₂ | hpos
     · exact h₂
     · simp [Val.treeSum, hf] at hpos
 
 theorem RewriteBorrowShrRes.anyValTree_forward {f : Val → Nat} {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hf_s : f (.borrowShr ℓ₀) = 0)
-    (hf_r : f (.borrowRes ℓ₀) = 0)
+    (hf_s : ∀ τ, f (.borrowShr ℓ₀ τ) = 0)
+    (hf_r : ∀ τ, f (.borrowRes ℓ₀ τ) = 0)
     (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₁ Ω₂)
     (hany : Ω₁.AnyValTree f) : Ω₂.AnyValTree f := by
   induction hrew with
   | refl => exact hany
-  | @stepShr Ω_a Ω_b h hprev hlook hupd huniq ih =>
-    have hinv : Ω_b.update h (.borrowShr ℓ₀) = some Ω_a :=
-      (State.update_idem hupd (.borrowShr ℓ₀)).trans
+  | @stepShr Ω_a Ω_b h τ hprev hlook hupd huniq ih =>
+    have hinv : Ω_b.update h (.borrowShr ℓ₀ τ) = some Ω_a :=
+      (State.update_idem hupd (.borrowShr ℓ₀ τ)).trans
         (State.update_self_of_lookup_uniqueAbsIn huniq hlook)
     rcases State.AnyValTree.of_update hinv ih with h₂ | hpos
     · exact h₂
     · simp [Val.treeSum, hf_s] at hpos
-  | @stepRes Ω_a Ω_b h hprev hlook hupd huniq ih =>
-    have hinv : Ω_b.update h (.borrowRes ℓ₀) = some Ω_a :=
-      (State.update_idem hupd (.borrowRes ℓ₀)).trans
+  | @stepRes Ω_a Ω_b h τ hprev hlook hupd huniq ih =>
+    have hinv : Ω_b.update h (.borrowRes ℓ₀ τ) = some Ω_a :=
+      (State.update_idem hupd (.borrowRes ℓ₀ τ)).trans
         (State.update_self_of_lookup_uniqueAbsIn huniq hlook)
     rcases State.AnyValTree.of_update hinv ih with h₂ | hpos
     · exact h₂
@@ -123,7 +123,7 @@ theorem RewriteBorrowShrRes.anyValTree_forward {f : Val → Nat} {ℓ₀ ℓ₁ 
 
 theorem RewriteBorrowShrList.anyValTree_forward {f : Val → Nat}
     {splits : List (Loan × Loan)} {Ω₁ Ω₂ : State}
-    (hf : ∀ p ∈ splits, f (.borrowShr p.1) = 0)
+    (hf : ∀ p ∈ splits, ∀ τ, f (.borrowShr p.1 τ) = 0)
     (hrew : RewriteBorrowShrList splits Ω₁ Ω₂)
     (hany : Ω₁.AnyValTree f) : Ω₂.AnyValTree f := by
   induction hrew with
@@ -139,7 +139,7 @@ theorem RewriteBorrowShrList.anyValTree_forward {f : Val → Nat}
     then `ℓ` is fresh in `Ω_l`, `ℓ ≠ ℓ₀`, `ℓ ≠ ℓ₁`, and `ℓ` is distinct from both components of
     every pair in `splits`. -/
 theorem reborrowSB_freshLoan_back
-    {Ω_l Ω₁ Ω₂ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ ℓ : Loan}
+    {Ω_l Ω₁ Ω₂ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ ℓ : Loan} {τ_b : Ty}
     {v v_keep v_fresh : Val} {splits : List (Loan × Loan)}
     {absId : AbsId} {regions : List RegionVar}
     (hloan : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
@@ -149,11 +149,11 @@ theorem reborrowSB_freshLoan_back
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r)
     (hfresh_r :
       (Ω_r.pushAbs
-        { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }).FreshLoan ℓ)
+        { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ τ_b, .loanShr ℓ₁ v_fresh] }).FreshLoan ℓ)
     (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide | assumption) :
     Ω_l.FreshLoan ℓ ∧ ℓ ≠ ℓ₀ ∧ ℓ ≠ ℓ₁ ∧ (∀ p ∈ splits, ℓ ≠ p.1 ∧ ℓ ≠ p.2) := by
   let A_new : RegionAbs :=
-    { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }
+    { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ τ_b, .loanShr ℓ₁ v_fresh] }
   have hmem_A : A_new ∈ (Ω_r.pushAbs A_new).abs := by
     simp [State.pushAbs]
   have hnot_any_push : ¬ (Ω_r.pushAbs A_new).AnyValTree (fLoanAny ℓ) := by
@@ -166,7 +166,7 @@ theorem reborrowSB_freshLoan_back
   have hne₀ : ℓ ≠ ℓ₀ := by
     rintro rfl
     apply hnot_any_push
-    refine Or.inr ⟨A_new, hmem_A, .borrowShr ℓ, by simp [A_new], ?_⟩
+    refine Or.inr ⟨A_new, hmem_A, .borrowShr ℓ τ_b, by simp [A_new], ?_⟩
     simp [Val.treeSum, fLoanAny]
   have hne₁ : ℓ ≠ ℓ₁ := by
     rintro rfl
@@ -185,9 +185,9 @@ theorem reborrowSB_freshLoan_back
   have hnot_any_loanShr₁ : ¬ Ω₁.AnyValTree (fLoanShr ℓ) := by
     intro hany₁
     have hany₂ : Ω₂.AnyValTree (fLoanShr ℓ) :=
-      hrew.anyValTree_forward (by simp [fLoanShr]) hany₁
+      hrew.anyValTree_forward (fun _ => rfl) hany₁
     have hany_r : Ω_r.AnyValTree (fLoanShr ℓ) :=
-      hrewSplits.anyValTree_forward (fun _ _ => by simp [fLoanShr]) hany₂
+      hrewSplits.anyValTree_forward (fun _ _ _ => rfl) hany₂
     rcases hany_r with ⟨id, u, hid, hpos⟩ | ⟨B, hB, u, hu, hpos⟩
     · exact hnot_any_r (Or.inl ⟨id, u, hid,
         Nat.le_trans hpos (Val.treeSum_fLoanShr_le_fLoanAny ℓ u)⟩)
@@ -220,13 +220,13 @@ theorem reborrowSB_freshLoan_back
       · omega
   have hnot_any₁ : ¬ Ω₁.AnyValTree (fLoanAny ℓ) := by
     intro hany₁
-    have hf₀ : fLoanAny ℓ (.borrowShr ℓ₀) = 0 := by
+    have hf₀ : ∀ τ, fLoanAny ℓ (.borrowShr ℓ₀ τ) = 0 := fun _ => by
       simp [fLoanAny, beq_false_of_ne hne₀]
     have hany₂ : Ω₂.AnyValTree (fLoanAny ℓ) :=
       hrew.anyValTree_forward hf₀ hany₁
     have hany_r : Ω_r.AnyValTree (fLoanAny ℓ) :=
       hrewSplits.anyValTree_forward
-        (fun p hp => by simp [fLoanAny, beq_false_of_ne (hsplits p hp).1])
+        (fun p hp _ => by simp [fLoanAny, beq_false_of_ne (hsplits p hp).1])
         hany₂
     exact hnot_any_r hany_r
   have hvk_zero : v_keep.treeSum (fLoanAny ℓ) = 0 := by
@@ -260,7 +260,7 @@ theorem reborrowSB_freshLoan_back
     then `ℓ` is fresh in `Ω_l`, `ℓ ≠ ℓ₀`, `ℓ ≠ ℓ₁`, and `ℓ` is distinct from both components of
     every pair in `splits`. -/
 theorem reborrowSL_freshLoan_back
-    {Ω_l Ω₁ Ω₂ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ ℓ : Loan}
+    {Ω_l Ω₁ Ω₂ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ ℓ : Loan} {τ_b : Ty}
     {v v_keep v_fresh : Val} {splits : List (Loan × Loan)}
     {absId : AbsId} {regions : List RegionVar}
     (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
@@ -270,11 +270,11 @@ theorem reborrowSL_freshLoan_back
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r)
     (hfresh_r :
       (Ω_r.pushAbs
-        { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }).FreshLoan ℓ)
+        { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ τ_b, .loanShr ℓ₀ v_keep] }).FreshLoan ℓ)
     (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide | assumption) :
     Ω_l.FreshLoan ℓ ∧ ℓ ≠ ℓ₀ ∧ ℓ ≠ ℓ₁ ∧ (∀ p ∈ splits, ℓ ≠ p.1 ∧ ℓ ≠ p.2) := by
   let A_new : RegionAbs :=
-    { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }
+    { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ τ_b, .loanShr ℓ₀ v_keep] }
   have hmem_A : A_new ∈ (Ω_r.pushAbs A_new).abs := by
     simp [State.pushAbs]
   have hnot_any_push : ¬ (Ω_r.pushAbs A_new).AnyValTree (fLoanAny ℓ) := by
@@ -287,7 +287,7 @@ theorem reborrowSL_freshLoan_back
   have hne₁ : ℓ ≠ ℓ₁ := by
     rintro rfl
     apply hnot_any_push
-    refine Or.inr ⟨A_new, hmem_A, .borrowShr ℓ, by simp [A_new], ?_⟩
+    refine Or.inr ⟨A_new, hmem_A, .borrowShr ℓ τ_b, by simp [A_new], ?_⟩
     simp [Val.treeSum, fLoanAny]
   have hne₀ : ℓ ≠ ℓ₀ := by
     rintro rfl
@@ -306,9 +306,9 @@ theorem reborrowSL_freshLoan_back
   have hnot_any_loanShr₁ : ¬ Ω₁.AnyValTree (fLoanShr ℓ) := by
     intro hany₁
     have hany₂ : Ω₂.AnyValTree (fLoanShr ℓ) :=
-      hrew.anyValTree_forward (by simp [fLoanShr]) (by simp [fLoanShr]) hany₁
+      hrew.anyValTree_forward (fun _ => rfl) (fun _ => rfl) hany₁
     have hany_r : Ω_r.AnyValTree (fLoanShr ℓ) :=
-      hrewSplits.anyValTree_forward (fun _ _ => by simp [fLoanShr]) hany₂
+      hrewSplits.anyValTree_forward (fun _ _ _ => rfl) hany₂
     rcases hany_r with ⟨id, u, hid, hpos⟩ | ⟨B, hB, u, hu, hpos⟩
     · exact hnot_any_r (Or.inl ⟨id, u, hid,
         Nat.le_trans hpos (Val.treeSum_fLoanShr_le_fLoanAny ℓ u)⟩)
@@ -341,15 +341,15 @@ theorem reborrowSL_freshLoan_back
       · omega
   have hnot_any₁ : ¬ Ω₁.AnyValTree (fLoanAny ℓ) := by
     intro hany₁
-    have hf₀_s : fLoanAny ℓ (.borrowShr ℓ₀) = 0 := by
+    have hf₀_s : ∀ τ, fLoanAny ℓ (.borrowShr ℓ₀ τ) = 0 := fun _ => by
       simp [fLoanAny, beq_false_of_ne hne₀]
-    have hf₀_r : fLoanAny ℓ (.borrowRes ℓ₀) = 0 := by
+    have hf₀_r : ∀ τ, fLoanAny ℓ (.borrowRes ℓ₀ τ) = 0 := fun _ => by
       simp [fLoanAny, beq_false_of_ne hne₀]
     have hany₂ : Ω₂.AnyValTree (fLoanAny ℓ) :=
       hrew.anyValTree_forward hf₀_s hf₀_r hany₁
     have hany_r : Ω_r.AnyValTree (fLoanAny ℓ) :=
       hrewSplits.anyValTree_forward
-        (fun p hp => by simp [fLoanAny, beq_false_of_ne (hsplits p hp).1])
+        (fun p hp _ => by simp [fLoanAny, beq_false_of_ne (hsplits p hp).1])
         hany₂
     exact hnot_any_r hany_r
   have hvf_zero : v_fresh.treeSum (fLoanAny ℓ) = 0 := by
@@ -380,64 +380,64 @@ theorem reborrowSL_freshLoan_back
 
 /-! ## 4. `RewriteBorrowShrList` Split-Insertion and Split-Membership Helpers -/
 
-theorem RewriteBorrowShr.step_set_var {ℓ_a ℓ_r : Loan} {Ω₀ Ω₁ : State} {x : Var}
+theorem RewriteBorrowShr.step_set_var {ℓ_a ℓ_r : Loan} {τ : Ty} {Ω₀ Ω₁ : State} {x : Var}
     (hrew : RewriteBorrowShr ℓ_a ℓ_r Ω₀ Ω₁) (hx : Ω₀ (.var x) = none) :
     RewriteBorrowShr ℓ_a ℓ_r
-      (Ω₀.set (.var x) (.borrowShr ℓ_a))
-      (Ω₁.set (.var x) (.borrowShr ℓ_r)) := by
-  have hrew' := hrew.set_ne_root hx (.borrowShr ℓ_a)
-  have hlook : (Ω₁.set (.var x) (.borrowShr ℓ_a)).lookup (.id (.var x)) = some (.borrowShr ℓ_a) := by
+      (Ω₀.set (.var x) (.borrowShr ℓ_a τ))
+      (Ω₁.set (.var x) (.borrowShr ℓ_r τ)) := by
+  have hrew' := hrew.set_ne_root hx (.borrowShr ℓ_a τ)
+  have hlook : (Ω₁.set (.var x) (.borrowShr ℓ_a τ)).lookup (.id (.var x)) = some (.borrowShr ℓ_a τ) := by
     simp [State.lookup]
   have hupd :
-      (Ω₁.set (.var x) (.borrowShr ℓ_a)).update (.id (.var x)) (.borrowShr ℓ_r) =
-        some (Ω₁.set (.var x) (.borrowShr ℓ_r)) :=
-    State.update_idem (h := .id (.var x)) rfl (.borrowShr ℓ_r)
+      (Ω₁.set (.var x) (.borrowShr ℓ_a τ)).update (.id (.var x)) (.borrowShr ℓ_r τ) =
+        some (Ω₁.set (.var x) (.borrowShr ℓ_r τ)) :=
+    State.update_idem (h := .id (.var x)) rfl (.borrowShr ℓ_r τ)
   exact .step hrew' hlook hupd trivial
 
-theorem RewriteBorrowShrRes.stepShr_set_var {ℓ_a ℓ_r : Loan} {Ω₀ Ω₁ : State} {x : Var}
+theorem RewriteBorrowShrRes.stepShr_set_var {ℓ_a ℓ_r : Loan} {τ : Ty} {Ω₀ Ω₁ : State} {x : Var}
     (hrew : RewriteBorrowShrRes ℓ_a ℓ_r Ω₀ Ω₁) (hx : Ω₀ (.var x) = none) :
     RewriteBorrowShrRes ℓ_a ℓ_r
-      (Ω₀.set (.var x) (.borrowShr ℓ_a))
-      (Ω₁.set (.var x) (.borrowShr ℓ_r)) := by
-  have hrew' := hrew.set_ne_root hx (.borrowShr ℓ_a)
-  have hlook : (Ω₁.set (.var x) (.borrowShr ℓ_a)).lookup (.id (.var x)) = some (.borrowShr ℓ_a) := by
+      (Ω₀.set (.var x) (.borrowShr ℓ_a τ))
+      (Ω₁.set (.var x) (.borrowShr ℓ_r τ)) := by
+  have hrew' := hrew.set_ne_root hx (.borrowShr ℓ_a τ)
+  have hlook : (Ω₁.set (.var x) (.borrowShr ℓ_a τ)).lookup (.id (.var x)) = some (.borrowShr ℓ_a τ) := by
     simp [State.lookup]
   have hupd :
-      (Ω₁.set (.var x) (.borrowShr ℓ_a)).update (.id (.var x)) (.borrowShr ℓ_r) =
-        some (Ω₁.set (.var x) (.borrowShr ℓ_r)) :=
-    State.update_idem (h := .id (.var x)) rfl (.borrowShr ℓ_r)
+      (Ω₁.set (.var x) (.borrowShr ℓ_a τ)).update (.id (.var x)) (.borrowShr ℓ_r τ) =
+        some (Ω₁.set (.var x) (.borrowShr ℓ_r τ)) :=
+    State.update_idem (h := .id (.var x)) rfl (.borrowShr ℓ_r τ)
   exact .stepShr hrew' hlook hupd trivial
 
 /-- Prepending a new split `(ℓ_a, ℓ_r)` to `RewriteBorrowShrList splits Ω₂ Ω_r` while simultaneously
-    rewriting a fresh variable `x` from `.borrowShr ℓ_a` to `.borrowShr ℓ_r`. -/
+    rewriting a fresh variable `x` from `.borrowShr ℓ_a τ` to `.borrowShr ℓ_r τ`. -/
 theorem RewriteBorrowShrList.cons_split_step
-    {splits : List (Loan × Loan)} {Ω₂ Ω_r : State} {x : Var} {ℓ_a ℓ_r : Loan}
+    {splits : List (Loan × Loan)} {Ω₂ Ω_r : State} {x : Var} {ℓ_a ℓ_r : Loan} {τ : Ty}
     (hrew : RewriteBorrowShrList splits Ω₂ Ω_r)
     (hx : Ω₂ (.var x) = none) :
     RewriteBorrowShrList ((ℓ_a, ℓ_r) :: splits)
-      (Ω₂.set (.var x) (.borrowShr ℓ_a))
-      (Ω_r.set (.var x) (.borrowShr ℓ_r)) := by
-  exact .cons ((RewriteBorrowShr.refl Ω₂).step_set_var hx) (hrew.set_ne_root hx (.borrowShr ℓ_r))
+      (Ω₂.set (.var x) (.borrowShr ℓ_a τ))
+      (Ω_r.set (.var x) (.borrowShr ℓ_r τ)) := by
+  exact .cons ((RewriteBorrowShr.refl Ω₂).step_set_var hx) (hrew.set_ne_root hx (.borrowShr ℓ_r τ))
 
 /-- Given `(ℓ_a, ℓ_r) ∈ splits` and `RewriteBorrowShrList splits Ω₂ Ω_r`, a fresh variable `x`
-    can be rewritten from `.borrowShr ℓ_a` to `.borrowShr ℓ_r` along the existing `splits` step. -/
+    can be rewritten from `.borrowShr ℓ_a τ` to `.borrowShr ℓ_r τ` along the existing `splits` step. -/
 theorem RewriteBorrowShrList.mem_split_step
-    {splits : List (Loan × Loan)} {Ω₂ Ω_r : State} {x : Var} {ℓ_a ℓ_r : Loan}
+    {splits : List (Loan × Loan)} {Ω₂ Ω_r : State} {x : Var} {ℓ_a ℓ_r : Loan} {τ : Ty}
     (hmem : (ℓ_a, ℓ_r) ∈ splits)
     (hrew : RewriteBorrowShrList splits Ω₂ Ω_r)
     (hx : Ω₂ (.var x) = none) :
     RewriteBorrowShrList splits
-      (Ω₂.set (.var x) (.borrowShr ℓ_a))
-      (Ω_r.set (.var x) (.borrowShr ℓ_r)) := by
+      (Ω₂.set (.var x) (.borrowShr ℓ_a τ))
+      (Ω_r.set (.var x) (.borrowShr ℓ_r τ)) := by
   induction hrew with
   | nil _ => cases hmem
   | @cons ℓ_a' ℓ_r' splits' Ω_a Ω_b Ω_c hstep hrest ih =>
     have hx_b : Ω_b (.var x) = none := (hstep.eq_none_iff (.var x)).mp hx
     cases hmem with
     | head =>
-      exact .cons (hstep.step_set_var hx) (hrest.set_ne_root hx_b (.borrowShr ℓ_r))
+      exact .cons (hstep.step_set_var hx) (hrest.set_ne_root hx_b (.borrowShr ℓ_r τ))
     | tail _ hmem' =>
-      exact .cons (hstep.set_ne_root hx (.borrowShr ℓ_a)) (ih hmem' hx_b)
+      exact .cons (hstep.set_ne_root hx (.borrowShr ℓ_a τ)) (ih hmem' hx_b)
 
 /-! ## Section 5: Lookup Preservation & Disjointness across `RewriteBorrowShr*` -/
 
@@ -528,6 +528,15 @@ theorem Val.canTakeImmBor_of_update
   Val.congr_of_lookup_update (f := Val.canTakeImmBor)
     (by intro a a' h; simp [Val.canTakeImmBor, h]) hlook hupd himm
 
+theorem Val.ty_of_update
+    {v v' u w : Val} {vh : ValHole}
+    (hlook : v.lookup vh = some u)
+    (hupd : v.update vh w = some v')
+    (hty : w.ty = u.ty) :
+    v'.ty = v.ty :=
+  Val.congr_of_lookup_update (f := Val.ty)
+    (by intro a a' h; simp [Val.ty, h]) hlook hupd hty
+
 theorem Val.outerLoanShr?_of_update_prepend
     {v u' v' : Val} {δ₀ : ValStep} {vh : ValHole}
     (hupd : v.update (Hole.ValHole.prepend δ₀ vh) u' = some v') :
@@ -565,8 +574,8 @@ theorem RewriteBorrowShr.lookup_eq_of_not_containsBorrowShr
     Ω₁.lookup h = some v := by
   induction hrew generalizing v with
   | refl => exact hlook₂
-  | @step Ω_a Ω_b h_s hrew_ab hlook_s hupd_s _ ih =>
-    have hlook_s₂ : Ω_b.lookup h_s = some (.borrowShr ℓ₁) :=
+  | @step Ω_a Ω_b h_s τ_s hrew_ab hlook_s hupd_s _ ih =>
+    have hlook_s₂ : Ω_b.lookup h_s = some (.borrowShr ℓ₁ τ_s) :=
       State.lookup_of_update hupd_s
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_s₂ (Val.isAtomic_borrowShr ℓ₁) hlook₂ with
       ⟨vh, rfl⟩ | hdisj
@@ -589,7 +598,7 @@ theorem RewriteBorrowShr.lookup_forward_eq_of_not_containsBorrowShr
     Ω₂.lookup h = some v := by
   induction hrew with
   | refl => exact hlook₁
-  | @step Ω_a Ω_b h_s hrew_ab hlook_s hupd_s _ ih =>
+  | @step Ω_a Ω_b h_s τ_s hrew_ab hlook_s hupd_s _ ih =>
     have hlook_a : Ω_a.lookup h = some v := ih
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_s (Val.isAtomic_borrowShr ℓ₀) hlook_a with
       ⟨vh, rfl⟩ | hdisj
@@ -610,8 +619,8 @@ theorem RewriteBorrowShrRes.lookup_eq_of_not_containsBorrowShrRes
     Ω₁.lookup h = some v := by
   induction hrew generalizing v with
   | refl => exact hlook₂
-  | @stepShr Ω_a Ω_b h_s hrew_ab hlook_s hupd_s _ ih =>
-    have hlook_s₂ : Ω_b.lookup h_s = some (.borrowShr ℓ₁) :=
+  | @stepShr Ω_a Ω_b h_s τ_s hrew_ab hlook_s hupd_s _ ih =>
+    have hlook_s₂ : Ω_b.lookup h_s = some (.borrowShr ℓ₁ τ_s) :=
       State.lookup_of_update hupd_s
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_s₂ (Val.isAtomic_borrowShr ℓ₁) hlook₂ with
       ⟨vh, rfl⟩ | hdisj
@@ -623,8 +632,8 @@ theorem RewriteBorrowShrRes.lookup_eq_of_not_containsBorrowShrRes
         rw [← State.lookup_of_update_disjoint hdisj hupd_s]
         exact hlook₂
       exact ih hlook_a hno
-  | @stepRes Ω_a Ω_b h_s hrew_ab hlook_s hupd_s _ ih =>
-    have hlook_s₂ : Ω_b.lookup h_s = some (.borrowRes ℓ₁) :=
+  | @stepRes Ω_a Ω_b h_s τ_s hrew_ab hlook_s hupd_s _ ih =>
+    have hlook_s₂ : Ω_b.lookup h_s = some (.borrowRes ℓ₁ τ_s) :=
       State.lookup_of_update hupd_s
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_s₂ (Val.isAtomic_borrowRes ℓ₁) hlook₂ with
       ⟨vh, rfl⟩ | hdisj
@@ -646,7 +655,7 @@ theorem RewriteBorrowShrRes.lookup_forward_eq_of_not_containsBorrowShrRes
     Ω₂.lookup h = some v := by
   induction hrew with
   | refl => exact hlook₁
-  | @stepShr Ω_a Ω_b h_s hrew_ab hlook_s hupd_s _ ih =>
+  | @stepShr Ω_a Ω_b h_s τ_s hrew_ab hlook_s hupd_s _ ih =>
     have hlook_a : Ω_a.lookup h = some v := ih
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_s (Val.isAtomic_borrowShr ℓ₀) hlook_a with
       ⟨vh, rfl⟩ | hdisj
@@ -656,7 +665,7 @@ theorem RewriteBorrowShrRes.lookup_forward_eq_of_not_containsBorrowShrRes
       contradiction
     · rw [State.lookup_of_update_disjoint hdisj hupd_s]
       exact hlook_a
-  | @stepRes Ω_a Ω_b h_s hrew_ab hlook_s hupd_s _ ih =>
+  | @stepRes Ω_a Ω_b h_s τ_s hrew_ab hlook_s hupd_s _ ih =>
     have hlook_a : Ω_a.lookup h = some v := ih
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_s (Val.isAtomic_borrowRes ℓ₀) hlook_a with
       ⟨vh, rfl⟩ | hdisj
@@ -711,7 +720,7 @@ theorem RewriteBorrowShr.lookup_preserve
         (∀ b τ, v₂ = .right b τ → ∃ b', v₁ = .right b' τ) ∧
         (∀ ℓ a, v₂ = .borrowMut ℓ a → ∃ a', v₁ = .borrowMut ℓ a') ∧
         (∀ ℓ a, v₂ = .loanShr ℓ a → ∃ a', v₁ = .loanShr ℓ a') ∧
-        (∀ ℓ, v₂ = .borrowShr ℓ → v₁ = .borrowShr ℓ ∨ (ℓ = ℓ₁ ∧ v₁ = .borrowShr ℓ₀))) := by
+        (∀ ℓ τ, v₂ = .borrowShr ℓ τ → v₁ = .borrowShr ℓ τ ∨ (ℓ = ℓ₁ ∧ v₁ = .borrowShr ℓ₀ τ))) := by
   induction hrew with
   | refl =>
     refine ⟨fun _ h => h, fun hlook => ⟨_, hlook, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
@@ -720,8 +729,8 @@ theorem RewriteBorrowShr.lookup_preserve
     · rintro b τ rfl; exact ⟨b, rfl⟩
     · rintro ℓ a rfl; exact ⟨a, rfl⟩
     · rintro ℓ a rfl; exact ⟨a, rfl⟩
-    · rintro ℓ rfl; exact Or.inl rfl
-  | @step Ω_a Ω_b h_b _ hlook_b hupd_b _ ih =>
+    · rintro ℓ τ rfl; exact Or.inl rfl
+  | @step Ω_a Ω_b h_b τ_b _ hlook_b hupd_b _ ih =>
     obtain ⟨ih_dom, ih_look⟩ := ih
     refine ⟨fun x hx => ih_dom x (by
       simp only [State.inDom, Option.isSome_iff_ne_none, ne_eq] at hx ⊢
@@ -739,8 +748,8 @@ theorem RewriteBorrowShr.lookup_preserve
       · rintro _ _ ⟨⟩
       · rintro _ _ ⟨⟩
       · rintro _ _ ⟨⟩
-      · intro ℓ hEq; injection hEq with hEq_ℓ; subst hEq_ℓ
-        rcases hbor ℓ₀ rfl with rfl | ⟨_, rfl⟩ <;> exact Or.inr ⟨rfl, rfl⟩
+      · intro ℓ τ hEq; injection hEq with hEq_ℓ hEq_τ; subst hEq_ℓ hEq_τ
+        rcases hbor ℓ₀ τ_b rfl with rfl | ⟨_, rfl⟩ <;> exact Or.inr ⟨rfl, rfl⟩
     · by_cases hp' : h.IsPrefixOf h_b
       · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp'
         rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
@@ -751,7 +760,7 @@ theorem RewriteBorrowShr.lookup_preserve
             | some v_a => exact ⟨v_a, rfl⟩
           obtain ⟨v_b', hv_upd, hΩ_upd⟩ := State.update_append_inv hlook_a (Hole.ValHole.prepend δ₀ vh') hupd_b
           rw [State.lookup_of_update hΩ_upd] at hlook₂; injection hlook₂ with hEq; subst hEq
-          have hva_sub : v_a.lookup (Hole.ValHole.prepend δ₀ vh') = some (.borrowShr ℓ₀) := by
+          have hva_sub : v_a.lookup (Hole.ValHole.prepend δ₀ vh') = some (.borrowShr ℓ₀ τ_b) := by
             rw [← State.lookup_append hlook_a, hlook_b]
           obtain ⟨v₁, hlook₁, hsz₁, himm₁, hout₁, hpr, hl, hr, hbm, hls, _⟩ := ih_look hlook_a
           have hsz_ab := Val.update_sizeof_eq hva_sub hv_upd rfl
@@ -784,7 +793,7 @@ theorem RewriteBorrowShr.lookup_preserve
             cases v_a <;> cases δ₀ <;> simp only [Option.map_eq_some_iff] at hv_upd <;> try contradiction
             all_goals obtain ⟨_, _, hEq'⟩ := hv_upd; cases hEq'
             exact hls _ _ rfl
-          · rintro ℓ rfl
+          · rintro ℓ τ rfl
             cases v_a <;> cases δ₀ <;> simp only [Option.map_eq_some_iff] at hv_upd <;> try contradiction
             all_goals obtain ⟨_, _, hEq'⟩ := hv_upd; cases hEq'
       · rw [State.lookup_of_update_disjoint ⟨hp, hp'⟩ hupd_b] at hlook₂
@@ -802,7 +811,7 @@ theorem RewriteBorrowShrRes.lookup_preserve
         (∀ b τ, v₂ = .right b τ → ∃ b', v₁ = .right b' τ) ∧
         (∀ ℓ a, v₂ = .borrowMut ℓ a → ∃ a', v₁ = .borrowMut ℓ a') ∧
         (∀ ℓ a, v₂ = .loanShr ℓ a → ∃ a', v₁ = .loanShr ℓ a') ∧
-        (∀ ℓ, v₂ = .borrowShr ℓ → v₁ = .borrowShr ℓ ∨ (ℓ = ℓ₁ ∧ v₁ = .borrowShr ℓ₀))) := by
+        (∀ ℓ τ, v₂ = .borrowShr ℓ τ → v₁ = .borrowShr ℓ τ ∨ (ℓ = ℓ₁ ∧ v₁ = .borrowShr ℓ₀ τ))) := by
   induction hrew with
   | refl =>
     refine ⟨fun _ h => h, fun hlook => ⟨_, hlook, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
@@ -811,8 +820,8 @@ theorem RewriteBorrowShrRes.lookup_preserve
     · rintro b τ rfl; exact ⟨b, rfl⟩
     · rintro ℓ a rfl; exact ⟨a, rfl⟩
     · rintro ℓ a rfl; exact ⟨a, rfl⟩
-    · rintro ℓ rfl; exact Or.inl rfl
-  | @stepShr Ω_a Ω_b h_b _ hlook_b hupd_b _ ih =>
+    · rintro ℓ τ rfl; exact Or.inl rfl
+  | @stepShr Ω_a Ω_b h_b τ_b _ hlook_b hupd_b _ ih =>
     obtain ⟨ih_dom, ih_look⟩ := ih
     refine ⟨fun x hx => ih_dom x (by
       simp only [State.inDom, Option.isSome_iff_ne_none, ne_eq] at hx ⊢
@@ -830,8 +839,8 @@ theorem RewriteBorrowShrRes.lookup_preserve
       · rintro _ _ ⟨⟩
       · rintro _ _ ⟨⟩
       · rintro _ _ ⟨⟩
-      · intro ℓ hEq; injection hEq with hEq_ℓ; subst hEq_ℓ
-        rcases hbor ℓ₀ rfl with rfl | ⟨_, rfl⟩ <;> exact Or.inr ⟨rfl, rfl⟩
+      · intro ℓ τ hEq; injection hEq with hEq_ℓ hEq_τ; subst hEq_ℓ hEq_τ
+        rcases hbor ℓ₀ τ_b rfl with rfl | ⟨_, rfl⟩ <;> exact Or.inr ⟨rfl, rfl⟩
     · by_cases hp' : h.IsPrefixOf h_b
       · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp'
         rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
@@ -842,7 +851,7 @@ theorem RewriteBorrowShrRes.lookup_preserve
             | some v_a => exact ⟨v_a, rfl⟩
           obtain ⟨v_b', hv_upd, hΩ_upd⟩ := State.update_append_inv hlook_a (Hole.ValHole.prepend δ₀ vh') hupd_b
           rw [State.lookup_of_update hΩ_upd] at hlook₂; injection hlook₂ with hEq; subst hEq
-          have hva_sub : v_a.lookup (Hole.ValHole.prepend δ₀ vh') = some (.borrowShr ℓ₀) := by
+          have hva_sub : v_a.lookup (Hole.ValHole.prepend δ₀ vh') = some (.borrowShr ℓ₀ τ_b) := by
             rw [← State.lookup_append hlook_a, hlook_b]
           obtain ⟨v₁, hlook₁, hsz₁, himm₁, hout₁, hpr, hl, hr, hbm, hls, _⟩ := ih_look hlook_a
           have hsz_ab := Val.update_sizeof_eq hva_sub hv_upd rfl
@@ -875,12 +884,12 @@ theorem RewriteBorrowShrRes.lookup_preserve
             cases v_a <;> cases δ₀ <;> simp only [Option.map_eq_some_iff] at hv_upd <;> try contradiction
             all_goals obtain ⟨_, _, hEq'⟩ := hv_upd; cases hEq'
             exact hls _ _ rfl
-          · rintro ℓ rfl
+          · rintro ℓ τ rfl
             cases v_a <;> cases δ₀ <;> simp only [Option.map_eq_some_iff] at hv_upd <;> try contradiction
             all_goals obtain ⟨_, _, hEq'⟩ := hv_upd; cases hEq'
       · rw [State.lookup_of_update_disjoint ⟨hp, hp'⟩ hupd_b] at hlook₂
         exact ih_look hlook₂
-  | @stepRes Ω_a Ω_b h_b _ hlook_b hupd_b _ ih =>
+  | @stepRes Ω_a Ω_b h_b τ_b _ hlook_b hupd_b _ ih =>
     obtain ⟨ih_dom, ih_look⟩ := ih
     refine ⟨fun x hx => ih_dom x (by
       simp only [State.inDom, Option.isSome_iff_ne_none, ne_eq] at hx ⊢
@@ -898,7 +907,7 @@ theorem RewriteBorrowShrRes.lookup_preserve
       · rintro _ _ ⟨⟩
       · rintro _ _ ⟨⟩
       · rintro _ _ ⟨⟩
-      · rintro _ ⟨⟩
+      · rintro _ _ ⟨⟩
     · by_cases hp' : h.IsPrefixOf h_b
       · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp'
         rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
@@ -909,7 +918,7 @@ theorem RewriteBorrowShrRes.lookup_preserve
             | some v_a => exact ⟨v_a, rfl⟩
           obtain ⟨v_b', hv_upd, hΩ_upd⟩ := State.update_append_inv hlook_a (Hole.ValHole.prepend δ₀ vh') hupd_b
           rw [State.lookup_of_update hΩ_upd] at hlook₂; injection hlook₂ with hEq; subst hEq
-          have hva_sub : v_a.lookup (Hole.ValHole.prepend δ₀ vh') = some (.borrowRes ℓ₀) := by
+          have hva_sub : v_a.lookup (Hole.ValHole.prepend δ₀ vh') = some (.borrowRes ℓ₀ τ_b) := by
             rw [← State.lookup_append hlook_a, hlook_b]
           obtain ⟨v₁, hlook₁, hsz₁, himm₁, hout₁, hpr, hl, hr, hbm, hls, _⟩ := ih_look hlook_a
           have hsz_ab := Val.update_sizeof_eq hva_sub hv_upd rfl
@@ -942,7 +951,7 @@ theorem RewriteBorrowShrRes.lookup_preserve
             cases v_a <;> cases δ₀ <;> simp only [Option.map_eq_some_iff] at hv_upd <;> try contradiction
             all_goals obtain ⟨_, _, hEq'⟩ := hv_upd; cases hEq'
             exact hls _ _ rfl
-          · rintro ℓ rfl
+          · rintro ℓ τ rfl
             cases v_a <;> cases δ₀ <;> simp only [Option.map_eq_some_iff] at hv_upd <;> try contradiction
             all_goals obtain ⟨_, _, hEq'⟩ := hv_upd; cases hEq'
       · rw [State.lookup_of_update_disjoint ⟨hp, hp'⟩ hupd_b] at hlook₂
@@ -960,7 +969,7 @@ theorem RewriteBorrowShrList.lookup_preserve
         (∀ b τ, v₂ = .right b τ → ∃ b', v₁ = .right b' τ) ∧
         (∀ ℓ a, v₂ = .borrowMut ℓ a → ∃ a', v₁ = .borrowMut ℓ a') ∧
         (∀ ℓ a, v₂ = .loanShr ℓ a → ∃ a', v₁ = .loanShr ℓ a') ∧
-        (∀ ℓ, v₂ = .borrowShr ℓ → ∃ ℓ', v₁ = .borrowShr ℓ')) := by
+        (∀ ℓ τ, v₂ = .borrowShr ℓ τ → ∃ ℓ', v₁ = .borrowShr ℓ' τ)) := by
   induction hrew with
   | nil _ =>
     refine ⟨fun _ h => h, fun hlook => ⟨_, hlook, rfl, rfl, rfl, ?_, ?_, ?_, ?_, ?_, ?_⟩⟩
@@ -969,7 +978,7 @@ theorem RewriteBorrowShrList.lookup_preserve
     · rintro b τ rfl; exact ⟨b, rfl⟩
     · rintro ℓ a rfl; exact ⟨a, rfl⟩
     · rintro ℓ a rfl; exact ⟨a, rfl⟩
-    · rintro ℓ rfl; exact ⟨ℓ, rfl⟩
+    · rintro ℓ τ rfl; exact ⟨ℓ, rfl⟩
   | @cons ℓ_a ℓ_r splits' Ω_a Ω_b Ω_c hstep hrest ih =>
     obtain ⟨dom_ab, look_ab⟩ := hstep.lookup_preserve
     obtain ⟨dom_bc, look_bc⟩ := ih
@@ -997,9 +1006,9 @@ theorem RewriteBorrowShrList.lookup_preserve
     · rintro ℓ a rfl
       obtain ⟨a_b, rfl⟩ := hls_b ℓ a rfl
       exact hls_a ℓ a_b rfl
-    · rintro ℓ rfl
-      obtain ⟨ℓ_b, rfl⟩ := hbs_b ℓ rfl
-      rcases hbs_a ℓ_b rfl with rfl | ⟨_, rfl⟩
+    · rintro ℓ τ rfl
+      obtain ⟨ℓ_b, rfl⟩ := hbs_b ℓ τ rfl
+      rcases hbs_a ℓ_b τ rfl with rfl | ⟨_, rfl⟩
       · exact ⟨ℓ_b, rfl⟩
       · exact ⟨ℓ_a, rfl⟩
 
@@ -1079,12 +1088,12 @@ theorem RewriteBorrowShr.lookup_outerLoanShr?_forward
     ∃ v₂, Ω₂.lookup h = some v₂ ∧ v₂.outerLoanShr? = v₁.outerLoanShr? := by
   induction hrew with
   | refl => exact ⟨v₁, hlook₁, rfl⟩
-  | @step Ω_a Ω_b h_b _ hlook_b hupd_b _ ih =>
+  | @step Ω_a Ω_b h_b τ_b _ hlook_b hupd_b _ ih =>
     obtain ⟨v_a, hlook_a, heq_a⟩ := ih
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_b (Val.isAtomic_borrowShr ℓ₀) hlook_a with
       ⟨vh, rfl⟩ | hdisj
     · obtain ⟨v_b, hv_upd, hΩ_upd⟩ := State.update_append_inv hlook_a vh hupd_b
-      have hlook_vh : v_a.lookup vh = some (.borrowShr ℓ₀) := by
+      have hlook_vh : v_a.lookup vh = some (.borrowShr ℓ₀ τ_b) := by
         rw [← State.lookup_append hlook_a vh]; exact hlook_b
       exact ⟨v_b, State.lookup_of_update hΩ_upd,
         (Val.outerLoanShr?_of_update_nonLoanShr hlook_vh hv_upd rfl rfl).trans heq_a⟩
@@ -1098,22 +1107,22 @@ theorem RewriteBorrowShrRes.lookup_outerLoanShr?_forward
     ∃ v₂, Ω₂.lookup h = some v₂ ∧ v₂.outerLoanShr? = v₁.outerLoanShr? := by
   induction hrew with
   | refl => exact ⟨v₁, hlook₁, rfl⟩
-  | @stepShr Ω_a Ω_b h_b _ hlook_b hupd_b _ ih =>
+  | @stepShr Ω_a Ω_b h_b τ_b _ hlook_b hupd_b _ ih =>
     obtain ⟨v_a, hlook_a, heq_a⟩ := ih
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_b (Val.isAtomic_borrowShr ℓ₀) hlook_a with
       ⟨vh, rfl⟩ | hdisj
     · obtain ⟨v_b, hv_upd, hΩ_upd⟩ := State.update_append_inv hlook_a vh hupd_b
-      have hlook_vh : v_a.lookup vh = some (.borrowShr ℓ₀) := by
+      have hlook_vh : v_a.lookup vh = some (.borrowShr ℓ₀ τ_b) := by
         rw [← State.lookup_append hlook_a vh]; exact hlook_b
       exact ⟨v_b, State.lookup_of_update hΩ_upd,
         (Val.outerLoanShr?_of_update_nonLoanShr hlook_vh hv_upd rfl rfl).trans heq_a⟩
     · exact ⟨v_a, by rw [State.lookup_of_update_disjoint hdisj hupd_b, hlook_a], heq_a⟩
-  | @stepRes Ω_a Ω_b h_b _ hlook_b hupd_b _ ih =>
+  | @stepRes Ω_a Ω_b h_b τ_b _ hlook_b hupd_b _ ih =>
     obtain ⟨v_a, hlook_a, heq_a⟩ := ih
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_b (Val.isAtomic_borrowRes ℓ₀) hlook_a with
       ⟨vh, rfl⟩ | hdisj
     · obtain ⟨v_b, hv_upd, hΩ_upd⟩ := State.update_append_inv hlook_a vh hupd_b
-      have hlook_vh : v_a.lookup vh = some (.borrowRes ℓ₀) := by
+      have hlook_vh : v_a.lookup vh = some (.borrowRes ℓ₀ τ_b) := by
         rw [← State.lookup_append hlook_a vh]; exact hlook_b
       exact ⟨v_b, State.lookup_of_update hΩ_upd,
         (Val.outerLoanShr?_of_update_nonLoanShr hlook_vh hv_upd rfl rfl).trans heq_a⟩

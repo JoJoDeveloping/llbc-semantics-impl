@@ -126,8 +126,8 @@ def Val.applySubst (sub : IdSubst) : Val → Val
   | .loanMut ℓ τ => .loanMut (sub.loan ℓ) τ
   | .borrowMut ℓ v => .borrowMut (sub.loan ℓ) (v.applySubst sub)
   | .loanShr ℓ v => .loanShr (sub.loan ℓ) (v.applySubst sub)
-  | .borrowShr ℓ => .borrowShr (sub.loan ℓ)
-  | .borrowRes ℓ => .borrowRes (sub.loan ℓ)
+  | .borrowShr ℓ τ => .borrowShr (sub.loan ℓ) τ
+  | .borrowRes ℓ τ => .borrowRes (sub.loan ℓ) τ
   | .sym σ τ => .sym (sub.sym σ) τ
   | .ignored τ => .ignored τ
 
@@ -139,7 +139,7 @@ theorem Val.applySubst_ty (sub : IdSubst) (v : Val) :
   | left v τ₁ ih => simp [Val.applySubst, Val.ty, ih]
   | right v τ₀ ih => simp [Val.applySubst, Val.ty, ih]
   | pair v₀ v₁ ih₀ ih₁ => simp [Val.applySubst, Val.ty, ih₀, ih₁]
-  | bot _ | loanMut _ _ | sym _ _ | ignored _ | borrowShr _ | borrowRes _ => rfl
+  | bot _ | loanMut _ _ | sym _ _ | ignored _ | borrowShr _ _ | borrowRes _ _ => rfl
   | borrowMut _ _ ih | loanShr _ _ ih => simp [Val.applySubst, Val.ty, ih]
 
 @[simp]
@@ -286,7 +286,7 @@ theorem Val.containsLoan_of_applySubst {sub : IdSubst} {v : Val} {ℓ' : Loan}
       exact ⟨ℓ, rfl, by simp [Val.containsLoan, hℓ]⟩
     · obtain ⟨ℓ, rfl, hℓ⟩ := ih₁ h₁
       exact ⟨ℓ, rfl, by simp [Val.containsLoan, hℓ]⟩
-  | loanMut ℓ _ | borrowShr ℓ | borrowRes ℓ =>
+  | loanMut ℓ _ | borrowShr ℓ _ | borrowRes ℓ _ =>
     simp [Val.applySubst, Val.containsLoan] at h
     exact ⟨ℓ, h.symm, by simp [Val.containsLoan]⟩
   | borrowMut ℓ v ih | loanShr ℓ v ih =>
@@ -315,7 +315,7 @@ theorem Val.containsLoanMut_of_applySubst {sub : IdSubst} {v : Val} {ℓ' : Loan
     (h : (v.applySubst sub).containsLoanMut ℓ' = Bool.true) :
     ∃ ℓ, sub.loan ℓ = ℓ' ∧ v.containsLoanMut ℓ = Bool.true := by
   induction v with
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.applySubst, Val.containsLoanMut] at h
   | loanMut ℓ _ =>
     simp [Val.applySubst, Val.containsLoanMut] at h
@@ -358,7 +358,7 @@ theorem Val.containsBorrowShrRes_of_applySubst {sub : IdSubst} {v : Val} {ℓ' :
       exact ⟨ℓ, rfl, by simp [Val.containsBorrowShrRes, hℓ]⟩
     · obtain ⟨ℓ, rfl, hℓ⟩ := ih₁ h₁
       exact ⟨ℓ, rfl, by simp [Val.containsBorrowShrRes, hℓ]⟩
-  | borrowShr ℓ | borrowRes ℓ =>
+  | borrowShr ℓ _ | borrowRes ℓ _ =>
     simp [Val.applySubst, Val.containsBorrowShrRes] at h
     exact ⟨ℓ, h.symm, by simp [Val.containsBorrowShrRes]⟩
 
@@ -371,7 +371,7 @@ theorem Val.containsSym_of_applySubst {sub : IdSubst} {v : Val} {σ' : SymId}
     (h : (v.applySubst sub).containsSym σ' = Bool.true) :
     ∃ σ, sub.sym σ = σ' ∧ v.containsSym σ = Bool.true := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.applySubst, Val.containsSym] at h
   | sym σ _ =>
     simp [Val.applySubst, Val.containsSym] at h
@@ -398,7 +398,7 @@ theorem Val.substLoan_applySubst {sub : IdSubst} (hloan : Function.Injective sub
     simp [Val.applySubst, Val.substLoan, ih]
   | pair _ _ ih₀ ih₁ =>
     simp [Val.applySubst, Val.substLoan, ih₀, ih₁]
-  | loanMut ℓ _ | borrowShr ℓ | borrowRes ℓ =>
+  | loanMut ℓ _ | borrowShr ℓ _ | borrowRes ℓ _ =>
     simp only [Val.applySubst, Val.substLoan, beq_apply_of_injective hloan]
     cases (ℓ == ℓ_old) <;> rfl
   | borrowMut ℓ _ ih | loanShr ℓ _ ih =>
@@ -410,7 +410,7 @@ theorem Val.substSym_applySubst {sub : IdSubst} (hsym : Function.Injective sub.s
     Val.substSym (sub.sym σ) (w.applySubst sub) (v.applySubst sub) =
       (Val.substSym σ w v).applySubst sub := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ => rfl
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simp [Val.applySubst, Val.substSym, ih]
   | pair _ _ ih₀ ih₁ =>
@@ -1177,7 +1177,7 @@ theorem SharedReborrowVal.applySubst {sub : IdSubst} (hinj : sub.Injective)
       (splits.map (fun p => (sub.loan p.1, sub.loan p.2))) := by
   induction h with
   | lit l => exact .lit l
-  | borrowShr ℓ => exact .borrowShr (sub.loan ℓ)
+  | borrowShr ℓ τ => exact .borrowShr (sub.loan ℓ) τ
   | sym hplain hfresh hsize hty =>
     exact .sym (by simpa using hplain) (hfresh.applySubst hinj) (by simpa using hsize) (by simp [hty])
   | left τ _ ih => exact .left τ ih
@@ -1201,8 +1201,8 @@ theorem RewriteBorrowShr.applySubst {sub : IdSubst} (hinj : sub.Injective)
     RewriteBorrowShr (sub.loan ℓ₀) (sub.loan ℓ₁) (Ω₀.applySubst sub) (Ω₁.applySubst sub) := by
   induction hrew with
   | refl => exact .refl _
-  | @step Ω_b Ω_c h _ hlook hupd huniq ih =>
-    have hlook' : (Ω_b.applySubst sub).lookup (h.applySubst sub) = some (.borrowShr (sub.loan ℓ₀)) := by
+  | @step Ω_b Ω_c h τ _ hlook hupd huniq ih =>
+    have hlook' : (Ω_b.applySubst sub).lookup (h.applySubst sub) = some (.borrowShr (sub.loan ℓ₀) τ) := by
       rw [State.lookup_applySubst hinj, hlook]; rfl
     exact .step ih hlook' (State.update_applySubst hinj hupd)
       ((Hole.uniqueAbsIn_applySubst hinj h Ω_b).mpr huniq)
@@ -1212,13 +1212,13 @@ theorem RewriteBorrowShrRes.applySubst {sub : IdSubst} (hinj : sub.Injective)
     RewriteBorrowShrRes (sub.loan ℓ₀) (sub.loan ℓ₁) (Ω₀.applySubst sub) (Ω₁.applySubst sub) := by
   induction hrew with
   | refl => exact .refl _
-  | @stepShr Ω_b Ω_c h _ hlook hupd huniq ih =>
-    have hlook' : (Ω_b.applySubst sub).lookup (h.applySubst sub) = some (.borrowShr (sub.loan ℓ₀)) := by
+  | @stepShr Ω_b Ω_c h τ _ hlook hupd huniq ih =>
+    have hlook' : (Ω_b.applySubst sub).lookup (h.applySubst sub) = some (.borrowShr (sub.loan ℓ₀) τ) := by
       rw [State.lookup_applySubst hinj, hlook]; rfl
     exact .stepShr ih hlook' (State.update_applySubst hinj hupd)
       ((Hole.uniqueAbsIn_applySubst hinj h Ω_b).mpr huniq)
-  | @stepRes Ω_b Ω_c h _ hlook hupd huniq ih =>
-    have hlook' : (Ω_b.applySubst sub).lookup (h.applySubst sub) = some (.borrowRes (sub.loan ℓ₀)) := by
+  | @stepRes Ω_b Ω_c h τ _ hlook hupd huniq ih =>
+    have hlook' : (Ω_b.applySubst sub).lookup (h.applySubst sub) = some (.borrowRes (sub.loan ℓ₀) τ) := by
       rw [State.lookup_applySubst hinj, hlook]; rfl
     exact .stepRes ih hlook' (State.update_applySubst hinj hupd)
       ((Hole.uniqueAbsIn_applySubst hinj h Ω_b).mpr huniq)

@@ -35,6 +35,29 @@ theorem SharedReborrowVal.sizeof_fresh {Ω : State} {v v_k v_f : Val}
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
     simpa [Val.sizeof] using ih
 
+theorem SharedReborrowVal.ty_keep {Ω : State} {v v_k v_f : Val}
+    {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits) :
+    v_k.ty = v.ty := by
+  induction h with
+  | lit _ | borrowShr _ _ | sym _ _ _ _ => rfl
+  | left _ _ ih | right _ _ ih => simp [Val.ty, ih]
+  | pair _ _ _ ih1 ih2 => simp [Val.ty, ih1, ih2]
+  | loanShr_keep _ ih | loanShr_fresh _ ih
+  | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
+    simpa [Val.ty] using ih
+
+theorem SharedReborrowVal.ty_fresh {Ω : State} {v v_k v_f : Val}
+    {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits) :
+    v_f.ty = v.ty := by
+  induction h with
+  | lit _ | borrowShr _ _ => rfl
+  | sym _ _ _ hty => exact hty.symm
+  | left _ _ ih | right _ _ ih => simp [Val.ty, ih]
+  | pair _ _ _ ih1 ih2 => simp [Val.ty, ih1, ih2]
+  | loanShr_keep _ ih | loanShr_fresh _ ih
+  | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
+    simpa [Val.ty] using ih
+
 theorem Val.canTakeImmBor_of_isPlainVal_priv {v : Val} (h : v.isPlainVal = Bool.true) :
     v.canTakeImmBor = Bool.true := by
   induction v <;> simp_all [Val.isPlainVal, Val.canTakeImmBor]

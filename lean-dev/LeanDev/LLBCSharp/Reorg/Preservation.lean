@@ -27,9 +27,9 @@ theorem Reorg.endAbstraction_preserves_rel
     by_cases hne : h_sym.root.absId? = some A.absId
     · exact Reorg.endAbstraction_toSymbolic_in_abs_holds hlook hplain hfresh hupd hsize hty huniq_sym hne hA hrel_vals huniqA
     · exact Reorg.endAbstraction_comm_toSymbolic_ne hlook hplain hfresh hupd hsize hty huniq_sym hne hA hrel_vals huniqA
-  | moveValue hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfresh hsize =>
+  | moveValue hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty =>
     exact Reorg.endAbstraction_comm_moveValue
-      hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfresh hsize hA hrel_vals huniqA
+      hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty hA hrel_vals huniqA
   | @toAbs _ _ _ As hlook htoAbs hnodup hfresh =>
     by_cases hne : ∀ B ∈ As, B.absId ≠ A.absId
     · exact Reorg.endAbstraction_comm_toAbs_not_mem hlook htoAbs hnodup hfresh hne hA hrel_vals huniqA
@@ -74,93 +74,36 @@ theorem Reorg.endSharedReservedBorrow_preserves_rel
     (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hlook : Ω_r.lookup h = some v)
-    (hv : v = .borrowShr ℓ ∨ v = .borrowRes ℓ)
+    (hv : ∃ τ_b, v = .borrowShr ℓ τ_b ∨ v = .borrowRes ℓ τ_b)
     (hnotInBor : h.insideBorrowedValue = Bool.false)
     (hnotInAbs : h.insideAbs = Bool.false)
     (hloan : Ω_r.lookup h_loan = some (.loanShr ℓ v'))
-    (hupd : Ω_r.update h .bot = some Ω'_r) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  have hrel₀ := hrel
-  cases hrel with
-  | refl _ =>
-    exact ⟨Ω'_r, .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd, .refl Ω'_r⟩
-  | freshSharedBorrow hloan₀ hfreshAnon =>
-    exact Reorg.endSharedReservedBorrow_comm_freshSharedBorrow
-      hloan₀ hfreshAnon hlook hv hnotInBor hnotInAbs hloan hupd
-  | anonValue hfreshAnon hclear =>
-    exact Reorg.endSharedReservedBorrow_comm_anonValue
-      hfreshAnon hclear hlook hv hnotInBor hnotInAbs hloan hupd
-  | clearAbs hA hempty huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.clearAbs  hA hempty huniq)
-    · exact Reorg.endSharedReservedBorrow_r2l hΩ_l hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
-  | absClearValue hA hplain hvals huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.absClearValue  hA hplain hvals huniq)
-    · exact Reorg.endSharedReservedBorrow_r2l hΩ_l hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
-  | absDeconstructPair hA hvals hplain₀ hplain₁ huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.absDeconstructPair  hA hvals hplain₀ hplain₁ huniq)
-    · exact Reorg.endSharedReservedBorrow_r2l hΩ_l hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
-  | absDeconstructSum hA hw hvals hplain huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.absDeconstructSum  hA hw hvals hplain huniq)
-    · exact Reorg.endSharedReservedBorrow_r2l hΩ_l hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
-  | absPerm hA hperm huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endSharedReservedBorrow_comm_abs_only
-        hlook hv hnotInBor hnotInAbs hloanAbs hloan hupd rfl
-        (fun x => StateRel.absPerm  hA hperm huniq)
-    · exact Reorg.endSharedReservedBorrow_r2l hΩ_l hrel₀
-        hlook hv hnotInBor hnotInAbs hloan hupd
-  | _ =>
-    exact Reorg.endSharedReservedBorrow_r2l hΩ_l hrel₀ hlook hv hnotInBor hnotInAbs hloan hupd
+    (hupd : Ω_r.update h (.bot v.ty) = some Ω'_r) :
+    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r :=
+  Reorg.endSharedReservedBorrow_r2l hΩ_l hrel hlook hv hnotInBor hnotInAbs hloan hupd
 
 /-- Preservation of `StateRel` across `Reorg.activateReserved`. -/
 theorem Reorg.activateReserved_preserves_rel
-    {Ω_l Ω_r Ω₁_r Ω₂_r Ω₃_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
-    (_hΩ_l : Ω_l.WF)
+    {Ω_l Ω_r Ω₁_r Ω₂_r Ω₃_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ τ_b : Ty} {v : Val}
+    (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hloan : Ω_r.lookup h_loan = some (.loanShr ℓ v))
-    (hbor : Ω_r.lookup h_borrow = some (.borrowRes ℓ))
+    (hbor : Ω_r.lookup h_borrow = some (.borrowRes ℓ τ_b))
     (hloanNotAbs : h_loan.insideAbs = Bool.false)
     (hborNotAbs : h_borrow.insideAbs = Bool.false)
     (hvalid : v.canEndMutBor = Bool.true)
     (hnotInShr : h_loan.insideSharedValue = Bool.false)
-    (hclear₁ : Ω_r.update h_borrow .bot = some Ω₁_r)
+    (hclear₁ : Ω_r.update h_borrow (.bot (.refMut 0 τ_b)) = some Ω₁_r)
     (hclear₂ : Ω₁_r.update h_loan v = some Ω₂_r)
     (hnoLoan : Ω₂_r.FreshLoan ℓ)
     (hupd₁ : Ω_r.update h_borrow (.borrowMut ℓ v) = some Ω₃_r)
     (hupd₂ : Ω₃_r.update h_loan (.loanMut ℓ τ) = some Ω'_r)
-    (hsize : v.sizeof = τ.sizeof) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  have hrel₀ := hrel
-  cases hrel with
-  | refl _ =>
-    exact ⟨Ω'_r,
-      .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
-        hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize,
-      .refl Ω'_r⟩
-  | anonValue hfreshAnon hclear =>
-    exact Reorg.activateReserved_comm_anonValue
-      hfreshAnon hclear hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
-      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
-  | _ =>
-    exact Reorg.activateReserved_r2l hrel₀
-      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
-      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
+    (hsize : v.sizeof = τ.sizeof)
+    (hty : EqUpToRegions (stateValTy Ω_r v) τ) :
+    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r :=
+  Reorg.activateReserved_r2l hΩ_l hrel
+    hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
+    hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty
 
 /-- Preservation of `StateRel` across `Reorg.endMutBorrow`. -/
 theorem Reorg.endMutBorrow_preserves_rel
@@ -172,59 +115,15 @@ theorem Reorg.endMutBorrow_preserves_rel
     (hnotInBor : h_borrow.insideBorrowedValue = Bool.false)
     (hnotInAbs : h_borrow.insideAbs = Bool.false)
     (hvalid : v.canEndMutBor = Bool.true)
-    (hupd₁ : Ω_r.update h_borrow .bot = some Ω₁_r)
+    (hupd₁ : Ω_r.update h_borrow (.bot (.refMut 0 v.ty)) = some Ω₁_r)
     (hupd₂ : Ω₁_r.update h_loan v = some Ω'_r)
     (hsize : v.sizeof = τ.sizeof)
     (hplain_abs : h_loan.insideAbs = Bool.true → v.hasPlainTy τ = Bool.true)
-    (huniq_loan : h_loan.UniqueAbsIn Ω_r) :
-    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  have hrel₀ := hrel
-  cases hrel with
-  | refl _ =>
-    exact ⟨Ω'_r,
-      .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq_loan,
-      .refl Ω'_r⟩
-  | anonValue hfreshAnon hclear =>
-    exact Reorg.endMutBorrow_comm_anonValue
-      hfreshAnon hclear hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq_loan
-  | clearAbs hA hempty huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.clearAbs  hA hempty huniq)
-    · exact Reorg.endMutBorrow_r2l hΩ_l hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq_loan
-  | absClearValue hA hplain hvals huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.absClearValue  hA hplain hvals huniq)
-    · exact Reorg.endMutBorrow_r2l hΩ_l hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq_loan
-  | absDeconstructPair hA hvals hplain₀ hplain₁ huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.absDeconstructPair  hA hvals hplain₀ hplain₁ huniq)
-    · exact Reorg.endMutBorrow_r2l hΩ_l hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq_loan
-  | absDeconstructSum hA hw hvals hplain huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.absDeconstructSum  hA hw hvals hplain huniq)
-    · exact Reorg.endMutBorrow_r2l hΩ_l hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq_loan
-  | absPerm hA hperm huniq =>
-    by_cases hloanAbs : h_loan.insideAbs = Bool.false
-    · exact Reorg.endMutBorrow_comm_abs_only
-        hloan hbor hnotInBor hnotInAbs hloanAbs hvalid hupd₁ hupd₂ hsize hplain_abs rfl
-        (fun x => StateRel.absPerm  hA hperm huniq)
-    · exact Reorg.endMutBorrow_r2l hΩ_l hrel₀
-        hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq_loan
-  | _ =>
-    exact Reorg.endMutBorrow_r2l hΩ_l hrel₀
-      hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq_loan
+    (huniq_loan : h_loan.UniqueAbsIn Ω_r)
+    (hty : EqUpToRegions (stateValTy Ω_r v) τ) :
+    ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r :=
+  Reorg.endMutBorrow_r2l hΩ_l hrel
+    hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq_loan hty
 
 /-- Preservation of `StateRel` across `Reorg.expandPair`. -/
 theorem Reorg.expandPair_preserves_rel
@@ -263,19 +162,19 @@ theorem Reorg.preserves_rel
     obtain ⟨Ω_mid, hreorg₁, hrel_mid⟩ := ih₁ hΩ_l hrel
     obtain ⟨Ω'_l, hreorg₂, hrel'⟩ := ih₂ (hreorg₁.preserves_wf hΩ_l) hrel_mid
     exact ⟨Ω'_l, .seq hreorg₁ hreorg₂, hrel'⟩
-  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq =>
+  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty =>
     exact Reorg.endMutBorrow_preserves_rel hΩ_l hrel
-      hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq
+      hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
     exact Reorg.endSharedReservedBorrow_preserves_rel hΩ_l hrel
       hlook hv hnotInBor hnotInAbs hloan hupd
   | endSharedLoan hlook hnoBor hupd hfres_abs huniq =>
     exact Reorg.endSharedLoan_preserves_rel hΩ_l hrel hlook hnoBor hupd hfres_abs huniq
   | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
-      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
+      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty =>
     exact Reorg.activateReserved_preserves_rel hΩ_l hrel
       hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
-      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
+      hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty
   | expandPair _ hlook hfresh₀ hfresh₁ hne hupd huniq =>
     exact Reorg.expandPair_preserves_rel hΩ_l hrel hlook hfresh₀ hfresh₁ hne hupd huniq
   | endAbstraction _ hA hrel_vals huniqA =>

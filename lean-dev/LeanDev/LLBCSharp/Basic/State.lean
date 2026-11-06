@@ -1071,4 +1071,282 @@ theorem updateAbsVals_pushAbsList_of_fresh {Ω : State} (As : List RegionAbs) {a
       Ω.pushAbsList (As.map (fun C => if C.absId == a then { C with vals := vals' } else C)) :=
   State.updateAbsVals_pushAbsList_of_fresh hfresh vals'
 
+/-! ## Pure-LLBC# Type Compatibility (`EqUpToRegions`, `Ty.eraseRegions`, `Ty.stripRefs`) -/
+
+/-- Structural equality of LLBC# types up to region variable annotations on `&^ρ τ` and `&^ρ mut τ`. -/
+inductive EqUpToRegions : Ty → Ty → Prop where
+  | bool : EqUpToRegions .bool .bool
+  | int : EqUpToRegions .int .int
+  | unit : EqUpToRegions .unit .unit
+  | pair {τ₀ τ₁ τ₀' τ₁' : Ty} (h₀ : EqUpToRegions τ₀ τ₀') (h₁ : EqUpToRegions τ₁ τ₁') :
+      EqUpToRegions (.pair τ₀ τ₁) (.pair τ₀' τ₁')
+  | sum {τ₀ τ₁ τ₀' τ₁' : Ty} (h₀ : EqUpToRegions τ₀ τ₀') (h₁ : EqUpToRegions τ₁ τ₁') :
+      EqUpToRegions (.sum τ₀ τ₁) (.sum τ₀' τ₁')
+  | ref (ρ ρ' : RegionVar) {τ τ' : Ty} (h : EqUpToRegions τ τ') :
+      EqUpToRegions (.ref ρ τ) (.ref ρ' τ')
+  | refMut (ρ ρ' : RegionVar) {τ τ' : Ty} (h : EqUpToRegions τ τ') :
+      EqUpToRegions (.refMut ρ τ) (.refMut ρ' τ')
+
+abbrev Ty.EqUpToRegions : Ty → Ty → Prop := LeanDev.LLBCSharp.EqUpToRegions
+
+/-- Structural decision procedure for `EqUpToRegions`. -/
+def decEqUpToRegions : (τ₁ τ₂ : Ty) → Decidable (EqUpToRegions τ₁ τ₂)
+  | .bool, .bool => isTrue .bool
+  | .int, .int => isTrue .int
+  | .unit, .unit => isTrue .unit
+  | .pair τ₀ τ₁, .pair τ₀' τ₁' =>
+    match decEqUpToRegions τ₀ τ₀', decEqUpToRegions τ₁ τ₁' with
+    | isTrue h₀, isTrue h₁ => isTrue (.pair h₀ h₁)
+    | isFalse h₀, _ => isFalse (by intro h; cases h; exact h₀ ‹_›)
+    | _, isFalse h₁ => isFalse (by intro h; cases h; exact h₁ ‹_›)
+  | .sum τ₀ τ₁, .sum τ₀' τ₁' =>
+    match decEqUpToRegions τ₀ τ₀', decEqUpToRegions τ₁ τ₁' with
+    | isTrue h₀, isTrue h₁ => isTrue (.sum h₀ h₁)
+    | isFalse h₀, _ => isFalse (by intro h; cases h; exact h₀ ‹_›)
+    | _, isFalse h₁ => isFalse (by intro h; cases h; exact h₁ ‹_›)
+  | .ref ρ τ, .ref ρ' τ' =>
+    match decEqUpToRegions τ τ' with
+    | isTrue h => isTrue (.ref ρ ρ' h)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
+  | .refMut ρ τ, .refMut ρ' τ' =>
+    match decEqUpToRegions τ τ' with
+    | isTrue h => isTrue (.refMut ρ ρ' h)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
+  | .bool, .int | .bool, .unit | .bool, .pair _ _ | .bool, .sum _ _ | .bool, .ref _ _ | .bool, .refMut _ _
+  | .int, .bool | .int, .unit | .int, .pair _ _ | .int, .sum _ _ | .int, .ref _ _ | .int, .refMut _ _
+  | .unit, .bool | .unit, .int | .unit, .pair _ _ | .unit, .sum _ _ | .unit, .ref _ _ | .unit, .refMut _ _
+  | .pair _ _, .bool | .pair _ _, .int | .pair _ _, .unit | .pair _ _, .sum _ _ | .pair _ _, .ref _ _ | .pair _ _, .refMut _ _
+  | .sum _ _, .bool | .sum _ _, .int | .sum _ _, .unit | .sum _ _, .pair _ _ | .sum _ _, .ref _ _ | .sum _ _, .refMut _ _
+  | .ref _ _, .bool | .ref _ _, .int | .ref _ _, .unit | .ref _ _, .pair _ _ | .ref _ _, .sum _ _ | .ref _ _, .refMut _ _
+  | .refMut _ _, .bool | .refMut _ _, .int | .refMut _ _, .unit | .refMut _ _, .pair _ _ | .refMut _ _, .sum _ _ | .refMut _ _, .ref _ _ =>
+    isFalse (by intro h; cases h)
+
+instance instDecidableEqUpToRegions (τ₁ τ₂ : Ty) : Decidable (EqUpToRegions τ₁ τ₂) :=
+  decEqUpToRegions τ₁ τ₂
+
+@[refl]
+theorem EqUpToRegions.refl (τ : Ty) : EqUpToRegions τ τ := by
+  induction τ with
+  | bool => exact .bool
+  | int => exact .int
+  | unit => exact .unit
+  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
+  | sum _ _ ih₀ ih₁ => exact .sum ih₀ ih₁
+  | ref ρ _ ih => exact .ref ρ ρ ih
+  | refMut ρ _ ih => exact .refMut ρ ρ ih
+
+@[symm]
+theorem EqUpToRegions.symm {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) : EqUpToRegions τ₂ τ₁ := by
+  induction h with
+  | bool => exact .bool
+  | int => exact .int
+  | unit => exact .unit
+  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
+  | sum _ _ ih₀ ih₁ => exact .sum ih₀ ih₁
+  | ref ρ ρ' _ ih => exact .ref ρ' ρ ih
+  | refMut ρ ρ' _ ih => exact .refMut ρ' ρ ih
+
+theorem EqUpToRegions.trans {τ₁ τ₂ τ₃ : Ty}
+    (h₁₂ : EqUpToRegions τ₁ τ₂) (h₂₃ : EqUpToRegions τ₂ τ₃) : EqUpToRegions τ₁ τ₃ := by
+  induction h₁₂ generalizing τ₃ with
+  | bool => cases h₂₃; exact .bool
+  | int => cases h₂₃; exact .int
+  | unit => cases h₂₃; exact .unit
+  | pair _ _ ih₀ ih₁ =>
+    cases h₂₃ with
+    | pair h₀' h₁' => exact .pair (ih₀ h₀') (ih₁ h₁')
+  | sum _ _ ih₀ ih₁ =>
+    cases h₂₃ with
+    | sum h₀' h₁' => exact .sum (ih₀ h₀') (ih₁ h₁')
+  | ref ρ _ _ ih =>
+    cases h₂₃ with
+    | ref _ ρ'' h' => exact .ref ρ ρ'' (ih h')
+  | refMut ρ _ _ ih =>
+    cases h₂₃ with
+    | refMut _ ρ'' h' => exact .refMut ρ ρ'' (ih h')
+
+instance : Trans EqUpToRegions EqUpToRegions EqUpToRegions := ⟨EqUpToRegions.trans⟩
+
+/-- Erase region variables from an LLBC# type, normalizing all region identifiers to `0`. -/
+def Ty.eraseRegions : Ty → Ty
+  | .bool => .bool
+  | .int => .int
+  | .unit => .unit
+  | .pair τ₀ τ₁ => .pair τ₀.eraseRegions τ₁.eraseRegions
+  | .sum τ₀ τ₁ => .sum τ₀.eraseRegions τ₁.eraseRegions
+  | .ref _ τ => .ref 0 τ.eraseRegions
+  | .refMut _ τ => .refMut 0 τ.eraseRegions
+
+/-- Strip all reference wrappers (`&^ρ τ` and `&^ρ mut τ`) recursively from an LLBC# type. -/
+def Ty.stripRefs : Ty → Ty
+  | .bool => .bool
+  | .int => .int
+  | .unit => .unit
+  | .pair τ₀ τ₁ => .pair τ₀.stripRefs τ₁.stripRefs
+  | .sum τ₀ τ₁ => .sum τ₀.stripRefs τ₁.stripRefs
+  | .ref _ τ | .refMut _ τ => τ.stripRefs
+
+/-- All region variables occurring in an LLBC# type `τ`. -/
+def Ty.allRegions : Ty → List RegionVar
+  | .bool | .int | .unit => []
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.allRegions ++ τ₁.allRegions
+  | .ref ρ τ | .refMut ρ τ => ρ :: τ.allRegions
+
+/-- Whether a type contains any mutable reference `&^ρ mut τ`. -/
+def Ty.hasMutBorrows : Ty → Bool
+  | .bool | .int | .unit => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasMutBorrows || τ₁.hasMutBorrows
+  | .ref _ τ => τ.hasMutBorrows
+  | .refMut _ _ => Bool.true
+
+@[simp]
+theorem Ty.eraseRegions_idem (τ : Ty) :
+    τ.eraseRegions.eraseRegions = τ.eraseRegions := by
+  induction τ <;> simp [Ty.eraseRegions, *]
+
+@[simp]
+theorem Ty.sizeof_eraseRegions (τ : Ty) :
+    τ.eraseRegions.sizeof = τ.sizeof := by
+  induction τ <;> simp [Ty.eraseRegions, Ty.sizeof, *]
+
+@[simp]
+theorem Ty.stripRefs_eraseRegions (τ : Ty) :
+    τ.eraseRegions.stripRefs = τ.stripRefs := by
+  induction τ <;> simp [Ty.eraseRegions, Ty.stripRefs, *]
+
+theorem eqUpToRegions_iff_eraseRegions_eq {τ₁ τ₂ : Ty} :
+    EqUpToRegions τ₁ τ₂ ↔ τ₁.eraseRegions = τ₂.eraseRegions := by
+  constructor
+  · intro h
+    induction h <;> simp [Ty.eraseRegions, *]
+  · intro h
+    induction τ₁ generalizing τ₂ with
+    | bool => cases τ₂ <;> simp [Ty.eraseRegions] at h; exact .bool
+    | int => cases τ₂ <;> simp [Ty.eraseRegions] at h; exact .int
+    | unit => cases τ₂ <;> simp [Ty.eraseRegions] at h; exact .unit
+    | pair _ _ ih₀ ih₁ =>
+      cases τ₂ <;> simp [Ty.eraseRegions] at h
+      exact .pair (ih₀ h.1) (ih₁ h.2)
+    | sum _ _ ih₀ ih₁ =>
+      cases τ₂ <;> simp [Ty.eraseRegions] at h
+      exact .sum (ih₀ h.1) (ih₁ h.2)
+    | ref ρ _ ih =>
+      cases τ₂ <;> simp [Ty.eraseRegions] at h
+      exact .ref ρ _ (ih h)
+    | refMut ρ _ ih =>
+      cases τ₂ <;> simp [Ty.eraseRegions] at h
+      exact .refMut ρ _ (ih h)
+
+theorem stripRefs_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
+    τ₁.stripRefs = τ₂.stripRefs := by
+  induction h <;> simp [Ty.stripRefs, *]
+
+theorem sizeof_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
+    τ₁.sizeof = τ₂.sizeof := by
+  induction h <;> simp [Ty.sizeof, *]
+
+/-! ## State-Aware Value Typing & Environment Type Preservation (`stateValTy`, `envTypesPreserved`) -/
+
+/-- Search a value for the underlying value of a shared loan `^ˢℓ w`. -/
+def Val.findSharedLoan? (ℓ : Loan) : Val → Option Val
+  | .loanShr ℓ' w =>
+    if ℓ' == ℓ then some w else w.findSharedLoan? ℓ
+  | .pair v₀ v₁ => v₀.findSharedLoan? ℓ <|> v₁.findSharedLoan? ℓ
+  | .left v _ | .right v _ | .borrowMut _ v => v.findSharedLoan? ℓ
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
+
+/-- Replace `.borrowShr ℓ τ` in `v` with the value `w` of `.loanShr ℓ w` in `As` when present. -/
+def Val.expandShrLoans (As : List RegionAbs) : Val → Val
+  | .pair v₀ v₁ => .pair (v₀.expandShrLoans As) (v₁.expandShrLoans As)
+  | .left v τ => .left (v.expandShrLoans As) τ
+  | .right v τ => .right (v.expandShrLoans As) τ
+  | .borrowMut ℓ v => .borrowMut ℓ (v.expandShrLoans As)
+  | .loanShr ℓ v => .loanShr ℓ (v.expandShrLoans As)
+  | .borrowShr ℓ τ =>
+    match As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) with
+    | some w => w
+    | none => .borrowShr ℓ τ
+  | v => v
+
+/-- Search the environment and region abstractions of `Ω` for the underlying value of a shared loan `^ˢℓ w`. -/
+def State.findSharedLoanVal? (Ω : State) (ℓ : Loan) : Option Val :=
+  let envMatch := (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.findSharedLoan? ℓ)
+  let absMatch := Ω.abs.findSome? (fun A => A.vals.findSome? (fun v => v.findSharedLoan? ℓ))
+  envMatch <|> absMatch
+
+/-- Region-erased LLBC# type of a value `v` (context-free, since `borrow^{s,r}` carry their pointee type). -/
+def stateValTy (_Ω : State) (v : Val) : Ty :=
+  v.ty.eraseRegions
+
+@[simp]
+theorem stateValTy_eq (Ω : State) (v : Val) :
+    stateValTy Ω v = v.ty.eraseRegions := rfl
+
+@[simp]
+theorem stateValTy_eraseRegions (Ω : State) (v : Val) :
+    (stateValTy Ω v).eraseRegions = stateValTy Ω v :=
+  Ty.eraseRegions_idem v.ty
+
+@[simp]
+theorem eqUpToRegions_eraseRegions_left_iff {τ₁ τ₂ : Ty} :
+    EqUpToRegions τ₁.eraseRegions τ₂ ↔ EqUpToRegions τ₁ τ₂ := by
+  simp [eqUpToRegions_iff_eraseRegions_eq]
+
+@[simp]
+theorem eqUpToRegions_eraseRegions_right_iff {τ₁ τ₂ : Ty} :
+    EqUpToRegions τ₁ τ₂.eraseRegions ↔ EqUpToRegions τ₁ τ₂ := by
+  simp [eqUpToRegions_iff_eraseRegions_eq]
+
+@[simp]
+theorem eqUpToRegions_stateValTy_iff {Ω : State} {v : Val} {τ : Ty} :
+    EqUpToRegions (stateValTy Ω v) τ ↔ EqUpToRegions v.ty τ := by
+  simp [stateValTy_eq, eqUpToRegions_iff_eraseRegions_eq]
+
+@[simp]
+theorem eqUpToRegions_stateValTy_right_iff {Ω : State} {τ : Ty} {v : Val} :
+    EqUpToRegions τ (stateValTy Ω v) ↔ EqUpToRegions τ v.ty := by
+  simp [stateValTy_eq, eqUpToRegions_iff_eraseRegions_eq]
+
+/-- Whether a value is `⊥_τ` (`.bot τ`). -/
+def Val.isBot : Val → Bool
+  | .bot _ => Bool.true
+  | _ => Bool.false
+
+/-- Check whether every environment variable present in both `Ω` and `Ω'` preserves its
+LLBC# type up to region annotations (`EqUpToRegions`). -/
+def State.envTypesPreserved (Ω Ω' : State) : Bool :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).all (fun (id, w) =>
+    match Ω' id with
+    | some w' => decide (EqUpToRegions (stateValTy Ω' w') (stateValTy Ω w))
+    | none => Bool.true)
+
+@[simp]
+theorem State.envTypesPreserved_refl (Ω : State) :
+    Ω.envTypesPreserved Ω = Bool.true := by
+  simp only [State.envTypesPreserved, List.all_eq_true]
+  intro ⟨id, w⟩ hmem
+  have hget : Ω id = some w :=
+    (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := w)).mp hmem
+  simp [hget, EqUpToRegions.refl]
+
+theorem State.eqUpToRegions_of_envTypesPreserved {Ω Ω' : State}
+    (h : Ω.envTypesPreserved Ω' = Bool.true) {id : Ident} {w w' : Val}
+    (hw : Ω id = some w) (hw' : Ω' id = some w') :
+    EqUpToRegions (stateValTy Ω' w') (stateValTy Ω w) := by
+  simp only [State.envTypesPreserved, List.all_eq_true] at h
+  have hmem : (id, w) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
+    (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := w)).mpr hw
+  have hspec := h (id, w) hmem
+  simp only [hw', decide_eq_true_eq] at hspec
+  exact hspec
+
+theorem State.stateValTy_eq_of_envTypesPreserved {Ω Ω' : State}
+    (h : Ω.envTypesPreserved Ω' = Bool.true) {id : Ident} {w w' : Val}
+    (hw : Ω id = some w) (hw' : Ω' id = some w') :
+    stateValTy Ω' w' = stateValTy Ω w := by
+  have hrel := State.eqUpToRegions_of_envTypesPreserved h hw hw'
+  have her := eqUpToRegions_iff_eraseRegions_eq.mp hrel
+  rw [stateValTy_eraseRegions, stateValTy_eraseRegions] at her
+  exact her
+
 end LeanDev.LLBCSharp

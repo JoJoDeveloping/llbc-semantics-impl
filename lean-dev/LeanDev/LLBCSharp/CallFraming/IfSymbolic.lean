@@ -255,7 +255,7 @@ def Val.unsharedSymCount (σ : SymId) : Val → Nat
   | .sym σ' _ => if σ == σ' then 1 else 0
   | .left v _ | .right v _ | .borrowMut _ v => v.unsharedSymCount σ
   | .pair v₀ v₁ => v₀.unsharedSymCount σ + v₁.unsharedSymCount σ
-  | .loanShr _ _ | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ignored _ => 0
+  | .loanShr _ _ | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => 0
 
 
 theorem Val.unsharedSymCount_le_totalSymCount (σ : SymId) (v : Val) :
@@ -268,7 +268,7 @@ theorem Val.containsSym_eq_false_iff_totalSymCount_eq_zero (σ : SymId) (v : Val
   | sym σ' _ =>
     simp only [Val.containsSym, Val.countSym]
     by_cases h : σ == σ' <;> simp [h]
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.containsSym, Val.countSym]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsSym, Val.countSym] using ih
@@ -480,21 +480,30 @@ theorem State.update_id_symCounts {Ω Ω' : State} {h : Hole} {id₀ : Ident} {u
       obtain ⟨habs, hne, htot, hunsh⟩ := ih hroot hleft hupd
       refine ⟨habs, hne, by simpa [Val.countSym] using htot, fun x₀ hx₀ => ?_⟩
       obtain ⟨hf, ht⟩ := hunsh x₀ hx₀
-      simpa [Hole.insideSharedValue, ValStep.isShared, Val.unsharedSymCount] using ⟨hf, ht⟩
+      simp only [Hole.insideSharedValue, ValStep.isShared, Bool.false_or]
+      refine ⟨fun hns => ?_, ht⟩
+      have hf' := hf hns
+      simp only [Val.unsharedSymCount] at hf'; omega
     · split at hlook <;> try contradiction
       rename_i v₀ τ₀ hright; cases hlook
       rw [hright] at hupd
       obtain ⟨habs, hne, htot, hunsh⟩ := ih hroot hright hupd
       refine ⟨habs, hne, by simpa [Val.countSym] using htot, fun x₀ hx₀ => ?_⟩
       obtain ⟨hf, ht⟩ := hunsh x₀ hx₀
-      simpa [Hole.insideSharedValue, ValStep.isShared, Val.unsharedSymCount] using ⟨hf, ht⟩
+      simp only [Hole.insideSharedValue, ValStep.isShared, Bool.false_or]
+      refine ⟨fun hns => ?_, ht⟩
+      have hf' := hf hns
+      simp only [Val.unsharedSymCount] at hf'; omega
     · split at hlook <;> try contradiction
       rename_i ℓ v₀ hbor; cases hlook
       rw [hbor] at hupd
       obtain ⟨habs, hne, htot, hunsh⟩ := ih hroot hbor hupd
       refine ⟨habs, hne, by simpa [Val.countSym] using htot, fun x₀ hx₀ => ?_⟩
       obtain ⟨hf, ht⟩ := hunsh x₀ hx₀
-      simpa [Hole.insideSharedValue, ValStep.isShared, Val.unsharedSymCount] using ⟨hf, ht⟩
+      simp only [Hole.insideSharedValue, ValStep.isShared, Bool.false_or]
+      refine ⟨fun hns => ?_, ht⟩
+      have hf' := hf hns
+      simp only [Val.unsharedSymCount] at hf'; omega
     · split at hlook <;> try contradiction
       rename_i ℓ v₀ hloan; cases hlook
       rw [hloan] at hupd
@@ -767,7 +776,7 @@ theorem RewriteBorrowShr.symCounts_eq {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : Stat
     ((∀ A ∈ Ω₁.abs, A.containsSym σ = Bool.false) → ∀ A' ∈ Ω₂.abs, A'.containsSym σ = Bool.false) := by
   induction hrew with
   | refl => exact ⟨fun _ => rfl, fun _ => rfl, fun h => h⟩
-  | @step Ω_m Ω_n hr_h _ hr_look hr_upd _ ih =>
+  | @step Ω_m Ω_n hr_h _ _ hr_look hr_upd _ ih =>
     obtain ⟨ih_u, ih_t, ih_a⟩ := ih
     rcases hrr : hr_h.root with id₀ | ⟨_, _⟩
     · obtain ⟨habs_eq, hne_id, htot_id, hunsh_v⟩ := State.update_id_symCounts hrr hr_look hr_upd σ
@@ -796,7 +805,7 @@ theorem RewriteBorrowShrRes.symCounts_eq {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : S
     ((∀ A ∈ Ω₁.abs, A.containsSym σ = Bool.false) → ∀ A' ∈ Ω₂.abs, A'.containsSym σ = Bool.false) := by
   induction hrew with
   | refl => exact ⟨fun _ => rfl, fun _ => rfl, fun h => h⟩
-  | @stepShr Ω_m Ω_n hr_h _ hr_look hr_upd _ ih | @stepRes Ω_m Ω_n hr_h _ hr_look hr_upd _ ih =>
+  | @stepShr Ω_m Ω_n hr_h _ _ hr_look hr_upd _ ih | @stepRes Ω_m Ω_n hr_h _ _ hr_look hr_upd _ ih =>
     obtain ⟨ih_u, ih_t, ih_a⟩ := ih
     rcases hrr : hr_h.root with id₀ | ⟨_, _⟩
     · obtain ⟨habs_eq, hne_id, htot_id, hunsh_v⟩ := State.update_id_symCounts hrr hr_look hr_upd σ
@@ -837,7 +846,7 @@ theorem SharedReborrowVal.containsSym_false_of_not_freshSym
     {σ : SymId} (hv : v.containsSym σ = Bool.false) (hnf : ¬ Ω.FreshSym σ) :
     v_k.containsSym σ = Bool.false ∧ v_f.containsSym σ = Bool.false := by
   induction h with
-  | lit _ | borrowShr _ => exact ⟨rfl, rfl⟩
+  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
   | @sym _ σ' _ _ hfs _ _ =>
     have hne : σ ≠ σ' := fun hEq => hnf (hEq ▸ hfs)
     exact ⟨hv, by simp [Val.containsSym, beq_false_of_ne hne]⟩
@@ -1004,6 +1013,13 @@ theorem UnsharedSymUnique.of_stateRel {Ω_l Ω_r : State}
   induction hrel with
   | refl => exact hu
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ hu)
+  | botCongr hlook hupd _ _ =>
+    exact UnsharedSymUnique.of_single_update_same_counts hu hlook hupd
+      (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ _ => rfl)
+  | borrowCongr hv hlook hupd _ _ =>
+    rcases hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+      exact UnsharedSymUnique.of_single_update_same_counts hu hlook hupd
+        (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ _ => rfl)
   | @toSymbolic Ω_a Ω_b h₀ v₀ σ₀ τ₀ hlook _ hfresh hupd _ _ _ =>
     obtain ⟨hid_zero, habs_zero⟩ := (State.freshSym_iff_counts_zero Ω_a σ₀).mp hfresh
     rcases hroot : h₀.root with id₀ | ⟨absId₀, idx₀⟩
@@ -1035,7 +1051,7 @@ theorem UnsharedSymUnique.of_stateRel {Ω_l Ω_r : State}
       · have hsym_z : (Val.sym σ₀ τ₀).countSym σ = 0 := by
           simp [Val.countSym, beq_false_of_ne hσ]
         have hsym_uz : (Val.sym σ₀ τ₀).unsharedSymCount σ = 0 := by
-          simp [Val.unsharedSymCount, beq_false_of_ne hσ]
+          simp only [Val.unsharedSymCount]; split <;> rename_i h <;> simp_all
         have hpos_a : 1 ≤ Ω_a.varUnsharedSymCount x σ := by
           by_cases hx : id₀ = .var x
           · obtain ⟨hf, ht⟩ := hunsh_var x hx
@@ -1118,7 +1134,7 @@ theorem UnsharedSymUnique.of_stateRel {Ω_l Ω_r : State}
     exact UnsharedSymUnique.of_moveLike hu hlook hupd (fun _ => rfl) (fun _ => rfl)
   | freshSharedLoan hlook _ hupd _ _ _ =>
     exact UnsharedSymUnique.of_single_update_same_counts hu hlook hupd
-      (fun _ => rfl) (fun _ => Nat.zero_le _) (fun _ h => by simpa [Val.containsSym] using h)
+      (fun _ => rfl) (fun σ => by simp [Val.unsharedSymCount]) (fun _ h => by simpa [Val.containsSym] using h)
   | reborrowMutBorrow hlook _ hupd _ _ _ =>
     have hu_mid := UnsharedSymUnique.of_single_update_same_counts hu hlook hupd
       (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ h => by simpa [Val.containsSym] using h)
@@ -1165,7 +1181,7 @@ theorem UnsharedSymUnique.of_stateRel {Ω_l Ω_r : State}
       intro σ habs_a
       have hno := State.lookup_abs_containsSym_false hroot habs_a hlook
       exact habs_upd σ habs_a (by simpa [Val.containsSym] using hno)
-  | @absEndDupSharedBorrow Ω_a A ℓ pre suf hA hvals _ _ =>
+  | @absEndDupSharedBorrow Ω_a A ℓ τ₁ τ₂ pre suf hA hvals _ _ =>
     refine UnsharedSymUnique.of_env_eq_and_abs_sub hu (fun _ => rfl) ?_
     intro σ habs B' hB'
     simp only [State.updateAbsVals, List.mem_map] at hB'

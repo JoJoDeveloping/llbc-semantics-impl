@@ -483,11 +483,11 @@ inductive ResolvePlace (Ω : State) : Cap → Place → Hole → Prop where
       (hlook : Ω.lookup h = some (.borrowMut ℓ v)) :
       ResolvePlace Ω k (.deref p) (.step h .borrowMut)
 
-  /-- `P-Deref-SharedBorrow`: `Ω ⊢ p →^imm h`, `Ω(h) = borrow^s ℓ`,
+  /-- `P-Deref-SharedBorrow`: `Ω ⊢ p →^imm h`, `Ω(h) = borrow^s ℓ τ_b`,
       and `Ω(h_loan) = loan^s ℓ v` implies `Ω ⊢ *p ⇒^imm h_loan`. -/
-  | derefSharedBorrow {p : Place} {h h_loan : Hole} {ℓ : Loan} {v : Val}
+  | derefSharedBorrow {p : Place} {h h_loan : Hole} {ℓ : Loan} {τ_b : Ty} {v : Val}
       (hp : ResolvePlaceIn Ω .imm p h)
-      (hlook : Ω.lookup h = some (.borrowShr ℓ))
+      (hlook : Ω.lookup h = some (.borrowShr ℓ τ_b))
       (hloan : Ω.lookup h_loan = some (.loanShr ℓ v)) :
       ResolvePlace Ω .imm (.deref p) h_loan
 
@@ -542,7 +542,7 @@ theorem ResolvePlace.insideAbs_false_of_ne_imm {Ω : State} {k : Cap} {p : Place
   · intro _ _ _ _ _ _ _ ih hk'; exact ih hk'
   · intro _ _ _ _ _ _ _ ih hk'; exact ih hk'
   · intro _ _ _ _ _ _ _ _ ih hk'; exact ih hk'
-  · intro _ _ _ _ _ _ _ _ _ hk'; exact False.elim (hk' rfl)
+  · intro _ _ _ _ _ _ _ _ _ _ hk'; exact False.elim (hk' rfl)
   · intro _ _ _ _ ih hk'; exact ih hk'
   · intro _ _ _ _ _ _ _ hk'; exact False.elim (hk' rfl)
 
@@ -685,9 +685,9 @@ theorem ResolvePlace.of_perm_absVals {Ω : State} {A : RegionAbs} {vals' : List 
     simp only [State.update, hlook, hlook₀'] at hupd ⊢
     exact hupd₀ (.borrowMut ℓ w) Ω₁ hupd
   · -- derefSharedBorrow
-    intro p h₀ h_loan ℓ v₀ _ hlook hloan ih
+    intro p h₀ h_loan ℓ τ_b v₀ _ hlook hloan ih
     obtain ⟨h₀', hp', _, _, _, _, _, hprop⟩ := ih
-    obtain ⟨hlook₀', _⟩ := hprop (.borrowShr ℓ) hlook
+    obtain ⟨hlook₀', _⟩ := hprop (.borrowShr ℓ τ_b) hlook
     obtain ⟨h_loan', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hloan', hupd_loan⟩ :=
       State.lookup_update_of_perm_absVals hA hperm hloan
     refine ⟨h_loan', .derefSharedBorrow hp' hlook₀' hloan', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, ?_⟩
@@ -2237,10 +2237,10 @@ theorem isAtomic_bot {τ : Ty} : (Val.bot τ).IsAtomic := by
 theorem isAtomic_loanMut (ℓ : Loan) {τ : Ty} : (Val.loanMut ℓ τ).IsAtomic := by
   intro δ; cases δ <;> rfl
 
-theorem isAtomic_borrowShr (ℓ : Loan) : (Val.borrowShr ℓ).IsAtomic := by
+theorem isAtomic_borrowShr (ℓ : Loan) {τ : Ty} : (Val.borrowShr ℓ τ).IsAtomic := by
   intro δ; cases δ <;> rfl
 
-theorem isAtomic_borrowRes (ℓ : Loan) : (Val.borrowRes ℓ).IsAtomic := by
+theorem isAtomic_borrowRes (ℓ : Loan) {τ : Ty} : (Val.borrowRes ℓ τ).IsAtomic := by
   intro δ; cases δ <;> rfl
 
 theorem isAtomic_sym (σ : SymId) (τ : Ty) : (Val.sym σ τ).IsAtomic := by
@@ -2570,8 +2570,8 @@ theorem State.FreshLoan.containsLoan_false_of_lookup {Ω : State} {h : Hole} {u 
     exfalso
     exact hfresh (State.containsLoan_of_lookup hlook hcon)
 
-theorem not_lookup_sym_of_borrowShr {ℓ : Loan} {σ : SymId} {τ : Ty} {vh : ValHole}
-    (hl : (Val.borrowShr ℓ).lookup vh = some (.sym σ τ)) : False := by
+theorem not_lookup_sym_of_borrowShr {ℓ : Loan} {τ_b : Ty} {σ : SymId} {τ : Ty} {vh : ValHole}
+    (hl : (Val.borrowShr ℓ τ_b).lookup vh = some (.sym σ τ)) : False := by
   obtain ⟨_, heq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ) hl
   cases heq
 

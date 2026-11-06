@@ -22,7 +22,7 @@ def State.NoMixedLoans (Ω : State) : Prop :=
 /-- Number of occurrences of symbolic value `σ` anywhere in `v`. -/
 def Val.countSym (σ : SymId) : Val → Nat
   | .sym σ' _ => if σ == σ' then 1 else 0
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ignored _ => 0
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.countSym σ
   | .pair v₀ v₁ => v₀.countSym σ + v₁.countSym σ
 
@@ -34,7 +34,7 @@ theorem Val.containsSym_iff_countSym_pos {v : Val} {σ : SymId} :
     by_cases hEq : (σ == σ') = Bool.true
     · simp [hEq]
     · simp [hEq]
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.containsSym, Val.countSym]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsSym, Val.countSym] using ih
@@ -76,7 +76,7 @@ def State.UniqueSym (Ω : State) : Prop :=
 /-- Number of occurrences of `loan^m ℓ _` anywhere in `v`. -/
 def Val.countLoanMut (ℓ : Loan) : Val → Nat
   | .loanMut ℓ' _ => if ℓ == ℓ' then 1 else 0
-  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.countLoanMut ℓ
   | .pair v₀ v₁ => v₀.countLoanMut ℓ + v₁.countLoanMut ℓ
 
@@ -88,7 +88,7 @@ theorem Val.containsLoanMut_iff_countLoanMut_pos {v : Val} {ℓ : Loan} :
     by_cases hEq : (ℓ == ℓ') = Bool.true
     · simp [hEq]
     · simp [hEq]
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanMut, Val.countLoanMut]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsLoanMut, Val.countLoanMut] using ih
@@ -152,6 +152,13 @@ i.e., contains no `.ignored` sub-values (Figure 35, p. 60). -/
 def State.EnvIsEnvVal (Ω : State) : Prop :=
   ∀ id v, Ω id = some v → v.isEnvVal = Bool.true
 
+/-- Every shared loan ID `ℓ` has a canonical pointee type `τ_ref` (up to regions) matched by
+    all `loan^s ℓ u` (`EqUpToRegions u.ty τ_ref`) and all `borrow^{s,r} ℓ τ` (`EqUpToRegions τ τ_ref`). -/
+def State.SharedLoansTyped (Ω : State) : Prop :=
+  ∀ ℓ : Loan, ∃ τ_ref : Ty,
+    IsZeroOf (Val.badLoanShrTy ℓ τ_ref) Ω ∧
+    IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω
+
 /-! ## 2. Unified Well-Formedness Predicate `State.WF` / `StateWF` -/
 
 /-- State well-formedness invariant on LLBC+ / LLBC# states:
@@ -163,7 +170,8 @@ def State.EnvIsEnvVal (Ω : State) : Prop :=
     6. `borrowShrResHasLoan`: every shared/reserved borrow `borrow^{s,r} ℓ` has a backing `loan^s ℓ _`.
     7. `borrowMutHasLoan`: every mutable borrow `borrow^m ℓ _` has a backing `loan^m ℓ _`.
     8. `noStackedLoanShr`: no stacked shared loans `loan^s _ (loan^s _ _)`.
-    9. `envIsEnvVal`: every environment binding stores an environment value (`Val.isEnvVal`). -/
+    9. `envIsEnvVal`: every environment binding stores an environment value (`Val.isEnvVal`).
+    10. `sharedLoansTyped`: all `loan^s ℓ u` and `borrow^{s,r} ℓ τ` agree on pointee type up to regions. -/
 structure State.WF (Ω : State) : Prop where
   allUniqueAbs : Ω.AllUniqueAbs
   noMixedLoans : Ω.NoMixedLoans
@@ -174,9 +182,58 @@ structure State.WF (Ω : State) : Prop where
   borrowMutHasLoan : Ω.BorrowMutHasLoan
   noStackedLoanShr : Ω.NoStackedLoanShr
   envIsEnvVal : Ω.EnvIsEnvVal
+  sharedLoansTyped : Ω.SharedLoansTyped
 
 /-- Alias for `State.WF`. -/
 abbrev StateWF (Ω : State) : Prop := Ω.WF
+
+theorem eqUpToRegions_of_isZeroOf_badLoanShrTy {Ω : State} {h : Hole} {ℓ : Loan} {v : Val} {τ_ref : Ty}
+    (hz : IsZeroOf (Val.badLoanShrTy ℓ τ_ref) Ω) (huniq : h.UniqueAbsIn Ω)
+    (hlook : Ω.lookup h = some (.loanShr ℓ v)) : EqUpToRegions v.ty τ_ref :=
+  Classical.byContradiction fun hnot =>
+    not_isZeroOf_badLoanShrTy_of_lookup_pos hlook huniq (by simp [Val.badLoanShrTy, hnot]) hz
+
+theorem eqUpToRegions_of_isZeroOf_badBorrowShrResTy {Ω : State} {h : Hole} {ℓ : Loan} {τ_b τ_ref : Ty}
+    (hz : IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω) (huniq : h.UniqueAbsIn Ω)
+    (hlook : Ω.lookup h = some (.borrowShr ℓ τ_b) ∨ Ω.lookup h = some (.borrowRes ℓ τ_b)) :
+    EqUpToRegions τ_b τ_ref :=
+  Classical.byContradiction fun hnot => by
+    rcases hlook with hl | hl
+    · exact IsZeroOf.not_of_lookup_pos (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hl huniq
+        (by simp [Val.badBorrowShrResTy, hnot]) hz
+    · exact IsZeroOf.not_of_lookup_pos (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hl huniq
+        (by simp [Val.badBorrowShrResTy, hnot]) hz
+
+private theorem hole_uniqueAbsIn_of_allUniqueAbs {Ω : State} (hall : Ω.AllUniqueAbs) (h : Hole) :
+    h.UniqueAbsIn Ω := by
+  unfold Hole.UniqueAbsIn; cases h.absId? with
+  | none => trivial
+  | some a =>
+    unfold State.AllUniqueAbs at hall
+    unfold State.UniqueAbsAt
+    generalize Ω.abs = As at hall ⊢
+    induction As with
+    | nil => simp
+    | cons B Bs ih =>
+      simp only [List.map_cons, List.nodup_cons, List.mem_map] at hall
+      simp only [List.countP_cons]
+      by_cases hB : (B.absId == a) = Bool.true
+      · have hz0 : Bs.countP (fun C => C.absId == a) = 0 :=
+          List.countP_eq_zero.mpr fun C hC hCa =>
+            hall.1 ⟨C, hC, (eq_of_beq hCa).trans (eq_of_beq hB).symm⟩
+        simp [hB, hz0]
+      · simp only [Bool.not_eq_true] at hB; simpa [hB] using ih hall.2
+
+theorem State.WF.eqUpToRegions_of_loanShr_borrowShrRes {Ω : State} (hΩ : Ω.WF)
+    {h₁ h₂ : Hole} {ℓ : Loan} {v : Val} {τ_b : Ty}
+    (hlook₁ : Ω.lookup h₁ = some (.loanShr ℓ v))
+    (hlook₂ : Ω.lookup h₂ = some (.borrowShr ℓ τ_b) ∨ Ω.lookup h₂ = some (.borrowRes ℓ τ_b)) :
+    EqUpToRegions v.ty τ_b := by
+  obtain ⟨τ_ref, hz_l, hz_b⟩ := hΩ.sharedLoansTyped ℓ
+  exact (eqUpToRegions_of_isZeroOf_badLoanShrTy hz_l
+      (hole_uniqueAbsIn_of_allUniqueAbs hΩ.allUniqueAbs h₁) hlook₁).trans
+    (eqUpToRegions_of_isZeroOf_badBorrowShrResTy hz_b
+      (hole_uniqueAbsIn_of_allUniqueAbs hΩ.allUniqueAbs h₂) hlook₂).symm
 
 /-- In any well-formed state `Ω`, every loan/borrow identifier `ℓ` occurring in `Ω`
     satisfies `Ω.ValidSubstLoan ℓ` (either a well-formed mutable loan with no shared
@@ -192,7 +249,7 @@ theorem State.WF.validSubstLoan_of_containsLoan {Ω : State} (hΩ : Ω.WF) {ℓ 
       simp [Val.treeSum, fLoanAny]
     | loanMut ℓ' _ =>
       by_cases h : (ℓ == ℓ') = Bool.true <;> simp [Val.treeSum, fLoanAny, fLoanMut, h]
-    | borrowShr ℓ' | borrowRes ℓ' =>
+    | borrowShr ℓ' _ | borrowRes ℓ' _ =>
       by_cases h : (ℓ == ℓ') = Bool.true <;> simp [Val.treeSum, fLoanAny, fBorShrRes, h]
     | borrowMut ℓ' u ih =>
       simp only [Val.treeSum, fLoanAny, fBorMut]
@@ -528,7 +585,7 @@ theorem MergeAbs.noStackedLoanShr {A₀ A₁ A : RegionAbs}
         · exact List.mem_append_left _ (List.mem_append_left _ hv)
         · exact List.mem_append_right _ hv
       exact h₁ v hv_in
-  | @sharedCancel B₀ B₁ B ℓ v pre₁ suf₁ hloan hvals₁ _ ih =>
+  | @sharedCancel B₀ B₁ B ℓ τ v pre₁ suf₁ hloan hvals₁ _ ih =>
     apply ih h₀
     intro v hv
     have hv_in : v ∈ B₁.vals := by
@@ -585,7 +642,7 @@ theorem SharedReborrowVal.isEnvVal {Ω : State} {v v_k v_f : Val}
     v_k.isEnvVal = Bool.true ∧ v_f.isEnvVal = Bool.true := by
   induction h with
   | lit _ => exact ⟨rfl, rfl⟩
-  | borrowShr _ => exact ⟨rfl, rfl⟩
+  | borrowShr _ _ => exact ⟨rfl, rfl⟩
   | sym hplain _ _ _ => exact ⟨Val.isEnvVal_of_isPlainVal hplain, rfl⟩
   | left _ _ ih => exact ⟨ih.1, ih.2⟩
   | right _ _ ih => exact ⟨ih.1, ih.2⟩
@@ -777,8 +834,8 @@ theorem valStepAdditive_countSym (σ : SymId) : ValStepAdditive (Val.countSym σ
   lit_zero _ := rfl
   bot_zero _ := rfl
   ignored_zero _ := rfl
-  borrowShr_zero _ := rfl
-  borrowRes_zero _ := rfl
+  borrowShr_zero _ _ := rfl
+  borrowRes_zero _ _ := rfl
   pair_add _ _ := rfl
   left_eq _ _ := rfl
   right_eq _ _ := rfl
@@ -790,8 +847,8 @@ theorem valStepAdditive_countLoanMut (ℓ : Loan) : ValStepAdditive (Val.countLo
   lit_zero _ := rfl
   bot_zero _ := rfl
   ignored_zero _ := rfl
-  borrowShr_zero _ := rfl
-  borrowRes_zero _ := rfl
+  borrowShr_zero _ _ := rfl
+  borrowRes_zero _ _ := rfl
   pair_add _ _ := rfl
   left_eq _ _ := rfl
   right_eq _ _ := rfl
@@ -803,8 +860,8 @@ theorem valStepAdditive_countBorrowMut (ℓ : Loan) : ValStepAdditive (Val.count
   lit_zero _ := rfl
   bot_zero _ := rfl
   ignored_zero _ := rfl
-  borrowShr_zero _ := rfl
-  borrowRes_zero _ := rfl
+  borrowShr_zero _ _ := rfl
+  borrowRes_zero _ _ := rfl
   pair_add _ _ := rfl
   left_eq _ _ := rfl
   right_eq _ _ := rfl
@@ -870,7 +927,7 @@ theorem sharedReborrowVal_countSym {Ω : State} {v v_k v_f : Val} {splits : List
     v_f.countSym σ ≤ 1 ∧
     (1 ≤ v_f.countSym σ → Ω.FreshSym σ) := by
   induction hpart with
-  | lit _ | borrowShr _ =>
+  | lit _ | borrowShr _ _ =>
     refine ⟨rfl, by simp [Val.countSym], fun h => by simp [Val.countSym] at h⟩
   | @sym w σ' τ _ hfresh _ _ =>
     refine ⟨rfl, ?_, ?_⟩
@@ -912,7 +969,7 @@ theorem sharedReborrowVal_countLoanMut_zero {Ω : State} {v v_k v_f : Val} {spli
     (hpart : SharedReborrowVal Ω v v_k v_f splits) (ℓ : Loan) :
     v.countLoanMut ℓ = 0 ∧ v_k.countLoanMut ℓ = 0 ∧ v_f.countLoanMut ℓ = 0 := by
   induction hpart with
-  | lit _ | borrowShr _ => simp [Val.countLoanMut]
+  | lit _ | borrowShr _ _ => simp [Val.countLoanMut]
   | @sym w _ _ hplain _ _ _ =>
     have hf : w.containsLoanMut ℓ = Bool.false := by
       cases hc : w.containsLoanMut ℓ with
@@ -938,7 +995,7 @@ theorem sharedReborrowVal_countBorrowMut_zero {Ω : State} {v v_k v_f : Val} {sp
     (hpart : SharedReborrowVal Ω v v_k v_f splits) (ℓ : Loan) :
     v.countBorrowMut ℓ = 0 ∧ v_k.countBorrowMut ℓ = 0 ∧ v_f.countBorrowMut ℓ = 0 := by
   induction hpart with
-  | lit _ | borrowShr _ => simp [Val.countBorrowMut]
+  | lit _ | borrowShr _ _ => simp [Val.countBorrowMut]
   | @sym w _ _ hplain _ _ _ =>
     have hf : w.containsBorrowMut ℓ = Bool.false := by
       cases hc : w.containsBorrowMut ℓ with
@@ -1070,7 +1127,7 @@ theorem val_countLoanMut_substLoan (ℓ_new ℓ_old : Loan) (v : Val) (ℓ : Loa
       · by_cases h₃ : ℓ = ℓ_old
         · subst h₃; simp [beq_false_of_ne (Ne.symm h₁), beq_false_of_ne h₂]
         · simp [beq_false_of_ne h₂, beq_false_of_ne h₃]
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.substLoan, Val.countLoanMut]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.substLoan, Val.countLoanMut] using ih
@@ -1107,7 +1164,7 @@ theorem val_countBorrowMut_substLoan (ℓ_new ℓ_old : Loan) (v : Val) (ℓ : L
       · by_cases h₃ : ℓ = ℓ_old
         · subst h₃; simp [beq_false_of_ne (Ne.symm h₁), beq_false_of_ne h₂]
         · simp [beq_false_of_ne h₂, beq_false_of_ne h₃]
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.substLoan, Val.countBorrowMut]
   | left _ _ ih | right _ _ ih | loanShr _ _ ih =>
     simpa [Val.substLoan, Val.countBorrowMut] using ih
@@ -1123,7 +1180,7 @@ theorem Val.noStackedLoanShr_of_treeSum_fLoanShr_zero {v : Val}
     (hz : ∀ ℓ, v.treeSum (fLoanShr ℓ) = 0) :
     v.outerLoanShr?.isNone = Bool.true ∧ v.noStackedLoanShr = Bool.true := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     exact ⟨rfl, rfl⟩
   | left u _ ih | right u _ ih | borrowMut _ u ih =>
     exact ⟨rfl, (ih (fun ℓ => by simpa [Val.treeSum, fLoanShr] using hz ℓ)).2⟩
@@ -1135,9 +1192,25 @@ theorem Val.noStackedLoanShr_of_treeSum_fLoanShr_zero {v : Val}
     have := hz ℓ
     simp [Val.treeSum, fLoanShr] at this
 
+theorem isZeroOf_badShr_of_freshLoan {Ω : State} {ℓ : Loan} (hfresh : Ω.FreshLoan ℓ) (τ_ref : Ty) :
+    IsZeroOf (Val.badLoanShrTy ℓ τ_ref) Ω ∧ IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω := by
+  have himp : ∀ u : Val, u.containsBorrowShrRes ℓ = Bool.true → u.containsLoan ℓ = Bool.true := fun u => by
+    induction u with
+    | pair _ _ ih₀ ih₁ => simp only [Val.containsBorrowShrRes, Val.containsLoan, Bool.or_eq_true]; exact Or.imp ih₀ ih₁
+    | _ => simp_all [Val.containsBorrowShrRes, Val.containsLoan]
+  refine ⟨IsZeroOf.mono (Val.badLoanShrTy_le_countLoanShr ℓ τ_ref)
+      (isZeroOf_countLoanShr_iff.mpr (fun h => hfresh (State.containsLoan_of_containsLoanShr h))),
+    IsZeroOf.mono (Val.badBorrowShrResTy_le_countBorrowShrRes ℓ τ_ref)
+      (isZeroOf_countBorrowShrRes_iff.mpr fun h => hfresh ?_)⟩
+  rcases h with ⟨id, u, hg, hc⟩ | ⟨A, hA, hc⟩
+  · exact Or.inl ⟨id, u, hg, himp u hc⟩
+  · simp only [RegionAbs.containsBorrowShrRes, List.any_eq_true] at hc
+    obtain ⟨u, hu, hc⟩ := hc
+    exact Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, himp u hc⟩⟩
+
 /-- The empty state satisfies `State.WF`. -/
 theorem State.WF.empty : State.empty.WF := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, State.NoStackedLoanShr.empty, State.EnvIsEnvVal.empty⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, State.NoStackedLoanShr.empty, State.EnvIsEnvVal.empty, ?_⟩
   · simp [State.AllUniqueAbs]
   · intro ℓ hshr
     rcases hshr with ⟨id, u, hid, _⟩ | ⟨A, hA, _⟩
@@ -1163,6 +1236,10 @@ theorem State.WF.empty : State.empty.WF := by
     rcases hbm with ⟨_, _, hid, _⟩ | ⟨_, hA, _⟩
     · cases hid
     · cases hA
+  · intro ℓ
+    refine ⟨.unit, ⟨fun id v h => ?_, rfl⟩, ⟨fun id v h => ?_, rfl⟩⟩
+    · rw [State.empty_apply] at h; cases h
+    · rw [State.empty_apply] at h; cases h
 
 /-- Setting an environment identifier (whose overwritten value contains no loans) to a value `v`
     with zero loan/mutable-borrow/symbolic counts and backed shared/reserved borrows preserves `State.WF`. -/
@@ -1176,7 +1253,10 @@ theorem State.WF.set_of_zero_counts {Ω : State} (hΩ : Ω.WF) (id : Ident) {v :
     (hz_sym : ∀ σ, v.countSym σ = 0)
     (hz_lm : ∀ ℓ, v.countLoanMut ℓ = 0)
     (hz_lbm : ∀ ℓ, v.countBorrowMut ℓ = 0)
-    (hv_env : v.isEnvVal = Bool.true := by rfl) :
+    (hv_env : v.isEnvVal = Bool.true := by rfl)
+    (h_bsr_ty : ∀ ℓ τ_ref, IsZeroOf (Val.badLoanShrTy ℓ τ_ref) Ω →
+      IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω → v.badBorrowShrResTy ℓ τ_ref = 0 :=
+      by intro _ _ _ _; rfl) :
     (Ω.set id v).WF := by
   have hkeep_shr : ∀ ℓ', Ω.containsLoanShr ℓ' → (Ω.set id v).containsLoanShr ℓ' := by
     intro ℓ' hls
@@ -1198,7 +1278,7 @@ theorem State.WF.set_of_zero_counts {Ω : State} (hΩ : Ω.WF) (id : Ident) {v :
     · exact Or.inr (by rw [State.set_abs]; exact hA)
   refine ⟨hΩ.allUniqueAbs, ?_, ?_, ?_, ?_, ?_, ?_,
     hΩ.noStackedLoanShr.set id (Val.noStackedLoanShr_of_treeSum_fLoanShr_zero hz_shr).2,
-    hΩ.envIsEnvVal.set id hv_env⟩
+    hΩ.envIsEnvVal.set id hv_env, ?_⟩
   · intro ℓ' hshr
     have hshr_l : Ω.containsLoanShr ℓ' := by
       rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
@@ -1260,6 +1340,15 @@ theorem State.WF.set_of_zero_counts {Ω : State} (hΩ : Ω.WF) (id : Ident) {v :
     · rw [State.set_abs] at hA
       exact hkeep_mut ℓ' (hΩ.borrowMutHasLoan ℓ'
         ((State.containsBorrowMut_iff_anyValTree Ω ℓ').mpr (Or.inr hA)))
+  · intro ℓ'
+    obtain ⟨τ_ref, hz_l, hz_b⟩ := hΩ.sharedLoansTyped ℓ'
+    have hcnt_eq : ∀ u : Val, u.countLoanShr ℓ' = u.treeSum (fLoanShr ℓ') := fun u => by
+      induction u <;> simp_all [Val.countLoanShr, Val.treeSum, fLoanShr]
+    have hv_l : v.badLoanShrTy ℓ' τ_ref = 0 := by
+      have := Val.badLoanShrTy_le_countLoanShr ℓ' τ_ref v
+      rw [hcnt_eq, hz_shr ℓ'] at this; omega
+    exact ⟨τ_ref, hz_l.of_set_zero_general id hv_l,
+      hz_b.of_set_zero_general id (h_bsr_ty ℓ' τ_ref hz_l hz_b)⟩
 
 /-- Setting a loan-free environment identifier to `⊥` preserves `State.WF`. -/
 theorem State.WF.set_bot {Ω : State} (hΩ : Ω.WF) (id : Ident) (τ : Ty)
@@ -1294,7 +1383,8 @@ theorem State.WF.erase {Ω : State} (hΩ : Ω.WF) (id : Ident)
       refine Or.inl ⟨id', w, ?_, hc⟩
       simp [State.erase_apply, beq_false_of_ne hne, hid']
     · exact Or.inr hA
-  refine ⟨hΩ.allUniqueAbs, ?_, ?_, ?_, ?_, ?_, ?_, hΩ.noStackedLoanShr.erase id, hΩ.envIsEnvVal.erase id⟩
+  refine ⟨hΩ.allUniqueAbs, ?_, ?_, ?_, ?_, ?_, ?_, hΩ.noStackedLoanShr.erase id, hΩ.envIsEnvVal.erase id,
+    fun ℓ => let ⟨τ_ref, hz_l, hz_b⟩ := hΩ.sharedLoansTyped ℓ; ⟨τ_ref, hz_l.of_erase id, hz_b.of_erase id⟩⟩
   · intro ℓ hshr
     have hshr_orig : Ω.containsLoanShr ℓ := by
       rcases hshr with ⟨id', w, hid', hc⟩ | hA

@@ -1,6 +1,4 @@
 import LeanDev.Examples.Utils.EvalStmt
-import LeanDev.Translation
-import LeanDev.Adequacy
 
 namespace LeanDev.LLBCSharp
 
@@ -116,12 +114,17 @@ theorem branch_ok_of_checkBranch {fd : FunDecl} {Ω₀ : State} {res : Outcome �
     refine Or.inr ⟨Ω', Ω₁, rfl, ?_, stateRel_of_checkStateRelToTarget hrel⟩
     exact .mk (projOutput_of_projOutputVal? hout₀) (projOutput_of_projOutputVal? hout') rfl
 
-/-- Universal computable `BorrowChecks` checker for any `LLBCSharp` function declaration `fd`. -/
+/-- Universal computable `BorrowChecks` checker for any `LLBCSharp` function declaration `fd`:
+    every region variable mentioned in the parameter / return types must be one of `fd.regions`,
+    and every branch of the symbolic execution of `fd.body` must pass `checkBranch`. -/
 def checkBorrowChecks (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Bool :=
   match fd.initStateAuto? with
   | some (_, Ω₀) =>
     match evalStmtAuto? fd.regions fuel prog Ω₀ fd.body fd.retVar with
-    | some S => S.all (checkBranch fd Ω₀)
+    | some S =>
+      decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
+      decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
+      S.all (checkBranch fd Ω₀)
     | none => Bool.false
   | none => Bool.false
 
@@ -133,49 +136,16 @@ theorem borrowChecks_of_checkBorrowChecks {prog : Prog} {fd : FunDecl} (fuel : N
   rename_i paramVals Ω₀ hinit
   split at h <;> try contradiction
   rename_i S heval
-  simp only [List.all_eq_true] at h
+  simp only [Bool.and_eq_true, List.all_eq_true, decide_eq_true_eq] at h
+  rcases h with ⟨⟨hparams_regs, hret_regs⟩, h⟩
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S,
     initSym_of_initStateAuto? hinit,
     symEvalStmt_of_evalStmtAuto? heval,
+    hparams_regs, hret_regs,
     fun res hres => branch_ok_of_checkBranch (h res hres)⟩
 
-/-- End-to-end adequacy theorem for a program with borrow-checked functions. -/
-theorem progAdequate_of_borrowChecks {prog : LeanDev.LLBC.Prog}
-    (hbc : ∀ fd' ∈ toSymbolic prog, BorrowChecks (toSymbolic prog) fd') :
-    LeanDev.ProgAdequate prog :=
-  LeanDev.progAdequate_of_borrowChecks hbc
-
-theorem progAdequate_singleton {fd : LeanDev.LLBC.FunDecl}
-    (hbc : BorrowChecks (toSymbolic [fd]) (toSymbolic fd)) :
-    LeanDev.ProgAdequate [fd] :=
-  progAdequate_of_borrowChecks (by
-    intro fd' hmem
-    simp only [toSymbolic_prog_eq, toSymbolicProg, List.map_cons, List.map_nil, List.mem_singleton] at hmem
-    subst hmem
-    exact hbc)
-
-theorem progAdequate_pair {fd₁ fd₂ : LeanDev.LLBC.FunDecl}
-    (h₁ : BorrowChecks (toSymbolic [fd₁, fd₂]) (toSymbolic fd₁))
-    (h₂ : BorrowChecks (toSymbolic [fd₁, fd₂]) (toSymbolic fd₂)) :
-    LeanDev.ProgAdequate [fd₁, fd₂] :=
-  progAdequate_of_borrowChecks (by
-    intro fd' hmem
-    simp only [toSymbolic_prog_eq, toSymbolicProg, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hmem
-    rcases hmem with rfl | rfl
-    · exact h₁
-    · exact h₂)
-
-theorem progAdequate_triple {fd₁ fd₂ fd₃ : LeanDev.LLBC.FunDecl}
-    (h₁ : BorrowChecks (toSymbolic [fd₁, fd₂, fd₃]) (toSymbolic fd₁))
-    (h₂ : BorrowChecks (toSymbolic [fd₁, fd₂, fd₃]) (toSymbolic fd₂))
-    (h₃ : BorrowChecks (toSymbolic [fd₁, fd₂, fd₃]) (toSymbolic fd₃)) :
-    LeanDev.ProgAdequate [fd₁, fd₂, fd₃] :=
-  progAdequate_of_borrowChecks (by
-    intro fd' hmem
-    simp only [toSymbolic_prog_eq, toSymbolicProg, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false] at hmem
-    rcases hmem with rfl | rfl | rfl
-    · exact h₁
-    · exact h₂
-    · exact h₃)
+/-! The end-to-end adequacy theorems (`progAdequate_of_borrowChecks`, `progAdequate_singleton`,
+    `progAdequate_pair`, `progAdequate_triple`), which additionally need `LeanDev.Translation` and
+    `LeanDev.Adequacy`, live in `LeanDev.Examples.Utils.Adequacy`. -/
 
 end LeanDev.LLBCSharp

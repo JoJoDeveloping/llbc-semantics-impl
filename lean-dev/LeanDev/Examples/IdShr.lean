@@ -90,6 +90,9 @@ theorem prog_borrowChecksHLLC :
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
   LLBCSharp.borrowChecksProgHLLC_pair idShrDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
 
+theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
+  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+
 def example_id_shr : IO Unit := printExample "id_shr" prog prog_hllc
 
 end LeanDev.LLBC.IdShr

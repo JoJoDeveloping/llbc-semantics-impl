@@ -57,4 +57,22 @@ theorem clampNonnegDecl_borrowChecks :
 theorem prog_adequacy : ProgAdequate prog :=
   LLBCSharp.progAdequate_singleton clampNonnegDecl_borrowChecks
 
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+
+theorem clampNonnegDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic clampNonnegDecl)
+      (prog_hllc.head (by decide)) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem prog_borrowChecksHLLC :
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
+  LLBCSharp.borrowChecksProgHLLC_singleton clampNonnegDecl_borrowChecksHLLC
+
+theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
+  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+
+def example_early_return_branch : IO Unit := printExample "early_return_branch" prog prog_hllc
+
 end LeanDev.LLBC.EarlyReturnBranch

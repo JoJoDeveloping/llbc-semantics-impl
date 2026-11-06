@@ -20,8 +20,8 @@ def toSymbolicVal? : LeanDev.LLBC.Val → Option LeanDev.LLBCSharp.Val
   | .loanMut ℓ τ => some (.loanMut ℓ (toSymbolicTy τ))
   | .borrowMut ℓ v => (toSymbolicVal? v).map (.borrowMut ℓ)
   | .loanShr ℓ v => (toSymbolicVal? v).map (.loanShr ℓ)
-  | .borrowShr ℓ => some (.borrowShr ℓ)
-  | .borrowRes ℓ => some (.borrowRes ℓ)
+  | .borrowShr ℓ => some (.borrowShr ℓ .unit)
+  | .borrowRes ℓ => some (.borrowRes ℓ .unit)
   | .loc _ _ | .ptr _ => none
 
 /-- Partial reverse translation of a concrete value from `LeanDev.LLBCSharp.Val` to `LeanDev.LLBC.Val`
@@ -38,11 +38,12 @@ def ofSymbolicVal? : LeanDev.LLBCSharp.Val → Option LeanDev.LLBC.Val
   | .loanMut ℓ τ => some (.loanMut ℓ (ofSymbolicTy τ))
   | .borrowMut ℓ v => (ofSymbolicVal? v).map (.borrowMut ℓ)
   | .loanShr ℓ v => (ofSymbolicVal? v).map (.loanShr ℓ)
-  | .borrowShr ℓ => some (.borrowShr ℓ)
-  | .borrowRes ℓ => some (.borrowRes ℓ)
+  | .borrowShr ℓ _ => some (.borrowShr ℓ)
+  | .borrowRes ℓ _ => some (.borrowRes ℓ)
   | .sym _ _ | .ignored _ => none
 
-/-- Total conversion to symbolic of an `LLBC` value to `LLBCSharp.Val` (coincides with `toSymbolicVal?` on `isLLBC` values). -/
+/-- Total conversion to symbolic of an `LLBC` value to `LLBCSharp.Val` (coincides with `toSymbolicVal?` on `isLLBC` values,
+    defaulting untyped `.borrowShr` / `.borrowRes` pointee annotations to `.unit`). -/
 def toSymbolicVal : LeanDev.LLBC.Val → LeanDev.LLBCSharp.Val
   | .lit l => .lit (toSymbolicLit l)
   | .left v τ₁ => .left (toSymbolicVal v) (toSymbolicTy τ₁)
@@ -52,8 +53,8 @@ def toSymbolicVal : LeanDev.LLBC.Val → LeanDev.LLBCSharp.Val
   | .loanMut ℓ τ => .loanMut ℓ (toSymbolicTy τ)
   | .borrowMut ℓ v => .borrowMut ℓ (toSymbolicVal v)
   | .loanShr ℓ v => .loanShr ℓ (toSymbolicVal v)
-  | .borrowShr ℓ => .borrowShr ℓ
-  | .borrowRes ℓ => .borrowRes ℓ
+  | .borrowShr ℓ => .borrowShr ℓ .unit
+  | .borrowRes ℓ => .borrowRes ℓ .unit
   | .loc _ _ | .ptr _ => .bot
 
 /-- Total conversion to concrete of a concrete `LLBCSharp` value to `LLBC.Val` (coincides with `ofSymbolicVal?` on `isConcrete` values). -/
@@ -66,8 +67,8 @@ def ofSymbolicVal : LeanDev.LLBCSharp.Val → LeanDev.LLBC.Val
   | .loanMut ℓ τ => .loanMut ℓ (ofSymbolicTy τ)
   | .borrowMut ℓ v => .borrowMut ℓ (ofSymbolicVal v)
   | .loanShr ℓ v => .loanShr ℓ (ofSymbolicVal v)
-  | .borrowShr ℓ => .borrowShr ℓ
-  | .borrowRes ℓ => .borrowRes ℓ
+  | .borrowShr ℓ _ => .borrowShr ℓ
+  | .borrowRes ℓ _ => .borrowRes ℓ
   | .sym _ τ => .bot (ofSymbolicTy τ)
   | .ignored τ => .bot (ofSymbolicTy τ)
 
@@ -92,10 +93,6 @@ theorem ofSymbolicVal_toSymbolicVal_of_isLLBC {v : LeanDev.LLBC.Val} (hv : v.isL
     ofSymbolicVal (toSymbolicVal v) = v := by
   induction v <;> simp_all [toSymbolicVal, ofSymbolicVal, LeanDev.LLBC.Val.isLLBC]
 
-theorem toSymbolicVal_ofSymbolicVal_of_isConcrete {v : LeanDev.LLBCSharp.Val} (hv : v.isConcrete = Bool.true) :
-    toSymbolicVal (ofSymbolicVal v) = v := by
-  induction v <;> simp_all [toSymbolicVal, ofSymbolicVal, Val.isConcrete]
-
 theorem toSymbolicVal?_eq_some_of_isLLBC {v : LeanDev.LLBC.Val} (hv : v.isLLBC = Bool.true) :
     toSymbolicVal? v = some (toSymbolicVal v) := by
   induction v <;> simp_all [toSymbolicVal?, toSymbolicVal, LeanDev.LLBC.Val.isLLBC]
@@ -117,20 +114,6 @@ theorem ofSymbolicVal?_toSymbolicVal? {v : LeanDev.LLBC.Val} {w : LeanDev.LLBCSh
     simp [toSymbolicVal?] at h
     split at h <;> try contradiction
     cases h; simp [ofSymbolicVal?, ih₀ ‹_›, ih₁ ‹_›]
-
-theorem toSymbolicVal?_ofSymbolicVal? {v : LeanDev.LLBCSharp.Val} {w : LeanDev.LLBC.Val}
-    (h : ofSymbolicVal? v = some w) : toSymbolicVal? w = some v := by
-  induction v generalizing w with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
-    simp [ofSymbolicVal?] at h; try (subst h; simp [toSymbolicVal?])
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
-    simp only [ofSymbolicVal?, Option.map_eq_some_iff] at h
-    obtain ⟨w₀, hw₀, rfl⟩ := h
-    simp [toSymbolicVal?, ih hw₀]
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [ofSymbolicVal?] at h
-    split at h <;> try contradiction
-    cases h; simp [toSymbolicVal?, ih₀ ‹_›, ih₁ ‹_›]
 
 /-! ### Preservation of Value Predicates Across `toSymbolicVal` and `ofSymbolicVal` -/
 
@@ -167,6 +150,186 @@ theorem toSymbolicVal_containsBorrowShrRes_of_isLLBC {v : LeanDev.LLBC.Val}
 theorem toSymbolicVal_stripLoans_of_isLLBC {v : LeanDev.LLBC.Val} (hv : v.isLLBC = Bool.true) :
     (toSymbolicVal v).stripLoans = toSymbolicVal v.stripLoansAndLocs := by
   induction v <;> simp_all [toSymbolicVal, Val.stripLoans, LeanDev.LLBC.Val.stripLoansAndLocs, LeanDev.LLBC.Val.isLLBC]
+
+/-! ### Value Erasure Relation (`ValEraseRel`) -/
+
+/-- One-way value erasure relation between a concrete `LeanDev.LLBC.Val` and a concrete
+    `LeanDev.LLBCSharp.Val`: erases `.borrowShr` / `.borrowRes` pointee type annotations `(τ : Ty)`
+    and relates `.bot` / `.loanMut` / `.left` / `.right` type annotations up to `sizeof` equality. -/
+inductive ValEraseRel : LeanDev.LLBC.Val → LeanDev.LLBCSharp.Val → Prop where
+  | lit (l : LeanDev.LLBC.Lit) :
+      ValEraseRel (.lit l) (.lit (toSymbolicLit l))
+  | left {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+      {τ_l : LeanDev.LLBC.Ty} {τ_s : LeanDev.LLBCSharp.Ty}
+      (hv : ValEraseRel v_l v_s) (hsz : τ_l.sizeof = τ_s.sizeof) :
+      ValEraseRel (.left v_l τ_l) (.left v_s τ_s)
+  | right {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+      {τ_l : LeanDev.LLBC.Ty} {τ_s : LeanDev.LLBCSharp.Ty}
+      (hv : ValEraseRel v_l v_s) (hsz : τ_l.sizeof = τ_s.sizeof) :
+      ValEraseRel (.right v_l τ_l) (.right v_s τ_s)
+  | pair {v₀_l v₁_l : LeanDev.LLBC.Val} {v₀_s v₁_s : LeanDev.LLBCSharp.Val}
+      (hv₀ : ValEraseRel v₀_l v₀_s) (hv₁ : ValEraseRel v₁_l v₁_s) :
+      ValEraseRel (.pair v₀_l v₁_l) (.pair v₀_s v₁_s)
+  | bot {τ_l : LeanDev.LLBC.Ty} {τ_s : LeanDev.LLBCSharp.Ty}
+      (hsz : τ_l.sizeof = τ_s.sizeof) :
+      ValEraseRel (.bot τ_l) (.bot τ_s)
+  | loanMut (ℓ : Loan) {τ_l : LeanDev.LLBC.Ty} {τ_s : LeanDev.LLBCSharp.Ty}
+      (hsz : τ_l.sizeof = τ_s.sizeof) :
+      ValEraseRel (.loanMut ℓ τ_l) (.loanMut ℓ τ_s)
+  | borrowMut (ℓ : Loan) {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+      (hv : ValEraseRel v_l v_s) :
+      ValEraseRel (.borrowMut ℓ v_l) (.borrowMut ℓ v_s)
+  | loanShr (ℓ : Loan) {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+      (hv : ValEraseRel v_l v_s) :
+      ValEraseRel (.loanShr ℓ v_l) (.loanShr ℓ v_s)
+  | borrowShr (ℓ : Loan) (τ_s : LeanDev.LLBCSharp.Ty) :
+      ValEraseRel (.borrowShr ℓ) (.borrowShr ℓ τ_s)
+  | borrowRes (ℓ : Loan) (τ_s : LeanDev.LLBCSharp.Ty) :
+      ValEraseRel (.borrowRes ℓ) (.borrowRes ℓ τ_s)
+
+namespace ValEraseRel
+
+theorem isLLBC {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) : v_l.isLLBC = Bool.true := by
+  induction h <;> simp_all [LeanDev.LLBC.Val.isLLBC]
+
+theorem isConcrete {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) : v_s.isConcrete = Bool.true := by
+  induction h <;> simp_all [Val.isConcrete]
+
+theorem ofSymbolicVal {v_s : LeanDev.LLBCSharp.Val}
+    (hv : v_s.isConcrete = Bool.true) :
+    ValEraseRel (_root_.LeanDev.LLBCSharp.ofSymbolicVal v_s) v_s := by
+  induction v_s with
+  | lit l =>
+    simpa [ _root_.LeanDev.LLBCSharp.ofSymbolicVal, toSymbolicLit_ofSymbolicLit] using
+      ValEraseRel.lit (ofSymbolicLit l)
+  | left v τ₁ ih =>
+    simp only [Val.isConcrete] at hv
+    exact .left (ih hv) (ofSymbolicTy_sizeof τ₁)
+  | right v τ₀ ih =>
+    simp only [Val.isConcrete] at hv
+    exact .right (ih hv) (ofSymbolicTy_sizeof τ₀)
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.isConcrete, Bool.and_eq_true] at hv
+    exact .pair (ih₀ hv.1) (ih₁ hv.2)
+  | bot τ => exact .bot (ofSymbolicTy_sizeof τ)
+  | loanMut ℓ τ => exact .loanMut ℓ (ofSymbolicTy_sizeof τ)
+  | borrowMut ℓ v ih =>
+    simp only [Val.isConcrete] at hv
+    exact .borrowMut ℓ (ih hv)
+  | loanShr ℓ v ih =>
+    simp only [Val.isConcrete] at hv
+    exact .loanShr ℓ (ih hv)
+  | borrowShr ℓ τ => exact .borrowShr ℓ τ
+  | borrowRes ℓ τ => exact .borrowRes ℓ τ
+  | sym _ _ | ignored _ => simp [Val.isConcrete] at hv
+
+theorem toSymbolicVal {v_l : LeanDev.LLBC.Val}
+    (hv : v_l.isLLBC = Bool.true) :
+    ValEraseRel v_l (_root_.LeanDev.LLBCSharp.toSymbolicVal v_l) := by
+  induction v_l with
+  | lit l => exact .lit l
+  | left v τ₁ ih =>
+    simp only [LeanDev.LLBC.Val.isLLBC] at hv
+    exact .left (ih hv) (toSymbolicTy_sizeof τ₁).symm
+  | right v τ₀ ih =>
+    simp only [LeanDev.LLBC.Val.isLLBC] at hv
+    exact .right (ih hv) (toSymbolicTy_sizeof τ₀).symm
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [LeanDev.LLBC.Val.isLLBC, Bool.and_eq_true] at hv
+    exact .pair (ih₀ hv.1) (ih₁ hv.2)
+  | bot τ => exact .bot (toSymbolicTy_sizeof τ).symm
+  | loanMut ℓ τ => exact .loanMut ℓ (toSymbolicTy_sizeof τ).symm
+  | borrowMut ℓ v ih =>
+    simp only [LeanDev.LLBC.Val.isLLBC] at hv
+    exact .borrowMut ℓ (ih hv)
+  | loanShr ℓ v ih =>
+    simp only [LeanDev.LLBC.Val.isLLBC] at hv
+    exact .loanShr ℓ (ih hv)
+  | borrowShr ℓ => exact .borrowShr ℓ .unit
+  | borrowRes ℓ => exact .borrowRes ℓ .unit
+  | loc _ _ | ptr _ => simp [LeanDev.LLBC.Val.isLLBC] at hv
+
+theorem sizeof_eq {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) : v_l.sizeof = v_s.sizeof := by
+  induction h <;> simp_all [Val.sizeof, LeanDev.LLBC.Val.sizeof]
+
+theorem canTakeMutBor_eq {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) : v_l.canTakeMutBor = v_s.canTakeMutBor := by
+  induction h <;> simp_all [Val.canTakeMutBor, LeanDev.LLBC.Val.canTakeMutBor]
+
+theorem canMove_eq {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) : v_l.canMove .llbc = v_s.canMove :=
+  h.canTakeMutBor_eq
+
+theorem canTakeImmBor_eq {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) : v_l.canTakeImmBor = v_s.canTakeImmBor := by
+  induction h <;> simp_all [Val.canTakeImmBor, LeanDev.LLBC.Val.canTakeImmBor]
+
+theorem canEndMutBor_eq {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) : v_l.canEndMutBor = v_s.canEndMutBor := by
+  induction h <;> simp_all [Val.canEndMutBor, LeanDev.LLBC.Val.canEndMutBor]
+
+theorem hasOuterLoan_eq {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) : v_l.hasOuterLoan = v_s.hasOuterLoan := by
+  induction h <;> simp_all [Val.hasOuterLoan, LeanDev.LLBC.Val.hasOuterLoan]
+
+theorem canOverwriteInAssign_eq {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) : v_l.canOverwriteInAssign .llbc = v_s.canOverwriteInAssign := by
+  simp [Val.canOverwriteInAssign, LeanDev.LLBC.Val.canOverwriteInAssign, h.hasOuterLoan_eq]
+
+theorem containsLoan_eq {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) (ℓ : Loan) : v_l.containsLoan ℓ = v_s.containsLoan ℓ := by
+  induction h <;> simp_all [Val.containsLoan, LeanDev.LLBC.Val.containsLoan]
+
+theorem containsBorrowShrRes_eq {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) (ℓ : Loan) :
+    v_l.containsBorrowShrRes ℓ = v_s.containsBorrowShrRes ℓ := by
+  induction h <;> simp_all [Val.containsBorrowShrRes, LeanDev.LLBC.Val.containsBorrowShrRes]
+
+theorem stripLoans {v_l : LeanDev.LLBC.Val} {v_s : LeanDev.LLBCSharp.Val}
+    (h : ValEraseRel v_l v_s) :
+    ValEraseRel v_l.stripLoansAndLocs v_s.stripLoans := by
+  induction h with
+  | loanShr _ _ ih => exact ih
+  | lit l => exact .lit l
+  | left hv hsz => exact .left hv hsz
+  | right hv hsz => exact .right hv hsz
+  | pair hv₀ hv₁ => exact .pair hv₀ hv₁
+  | bot hsz => exact .bot hsz
+  | loanMut ℓ hsz => exact .loanMut ℓ hsz
+  | borrowMut ℓ hv => exact .borrowMut ℓ hv
+  | borrowShr ℓ τ_s => exact .borrowShr ℓ τ_s
+  | borrowRes ℓ τ_s => exact .borrowRes ℓ τ_s
+
+theorem sharedLoanStep {Ω : LeanDev.LLBC.State} {S : State}
+    {v_l : LeanDev.LLBC.Val} {v_s v'_s : Val} {ℓ : Loan}
+    (hv : ValEraseRel v_l v_s)
+    (hfresh : S.FreshLoan ℓ → Ω.FreshLoan ℓ)
+    (hstep : SharedLoanStep S v_s v'_s ℓ) :
+    ∃ v'_l, ValEraseRel v'_l v'_s ∧ LeanDev.LLBC.SharedLoanStep Ω v_l v'_l ℓ := by
+  rcases hstep with ⟨v''_s, rfl, rfl⟩ | ⟨hne, hfl, rfl⟩
+  · cases hv with
+    | loanShr _ hv'' => exact ⟨_, .loanShr ℓ hv'', Or.inl ⟨_, rfl, rfl⟩⟩
+  · refine ⟨.loanShr ℓ v_l, .loanShr ℓ hv, Or.inr ⟨fun ℓ₀ v''_l hEq => ?_, hfresh hfl, rfl⟩⟩
+    subst hEq
+    cases hv with
+    | loanShr _ _ => exact hne ℓ₀ _ rfl
+
+theorem bot_ofSymbolicTy (τ : Ty) :
+    ValEraseRel (.bot (ofSymbolicTy τ)) (.bot τ) :=
+  .bot (ofSymbolicTy_sizeof τ)
+
+theorem loanMut_ofSymbolicTy (ℓ : Loan) (τ : Ty) :
+    ValEraseRel (.loanMut ℓ (ofSymbolicTy τ)) (.loanMut ℓ τ) :=
+  .loanMut ℓ (ofSymbolicTy_sizeof τ)
+
+theorem bot_one {τ_s : Ty} (h : τ_s.sizeof = 1 := by rfl) :
+    ValEraseRel .bot (.bot τ_s) :=
+  .bot (by simpa [LeanDev.LLBC.Ty.sizeof] using h.symm)
+
+end ValEraseRel
 
 /-! ### Hole Translations -/
 
@@ -378,39 +541,6 @@ theorem ofSymbolicState_isSingleFrame (S : State) : (ofSymbolicState S).isSingle
     | unnamed u =>
       simp only [ofSymbolicIdent] at heq_id
       nomatch heq_id
-
-@[simp]
-theorem toSymbolicState_ofSymbolicState (S : State) (hconc : S.isConcrete) :
-    toSymbolicState (ofSymbolicState S) = S := by
-  refine State.ext (fun id => ?_) (by simp [hconc.1])
-  simp only [toSymbolicState_apply]
-  cases id with
-  | var x =>
-    change (Iris.Std.PartialMap.get? (M := LeanDev.LLBC.StateF) (ofSymbolicState S) (LeanDev.LLBC.Ident.var x)).map toSymbolicVal = S (.var x)
-    dsimp [ofSymbolicState]
-    rw [Iris.Std.LawfulPartialMap.get?_map (M := LeanDev.LLBC.StateF)]
-    have hget := get?_kmap_ofSymbolicIdent S.env (.var x)
-    simp only [ofSymbolicIdent, LeanDev.LLBC.Ident.var] at hget
-    rw [hget]
-    change Option.map toSymbolicVal (Option.map ofSymbolicVal (S (.var x))) = S (.var x)
-    cases h : S (.var x) with
-    | none => rfl
-    | some v =>
-      simp only [Option.map_some]
-      rw [toSymbolicVal_ofSymbolicVal_of_isConcrete (hconc.2 (.var x) v h)]
-  | unnamed u =>
-    change (Iris.Std.PartialMap.get? (M := LeanDev.LLBC.StateF) (ofSymbolicState S) (.unnamed u)).map toSymbolicVal = S (.unnamed u)
-    dsimp [ofSymbolicState]
-    rw [Iris.Std.LawfulPartialMap.get?_map (M := LeanDev.LLBC.StateF)]
-    have hget := get?_kmap_ofSymbolicIdent S.env (.unnamed u)
-    simp only [ofSymbolicIdent] at hget
-    rw [hget]
-    change Option.map toSymbolicVal (Option.map ofSymbolicVal (S (.unnamed u))) = S (.unnamed u)
-    cases h : S (.unnamed u) with
-    | none => rfl
-    | some v =>
-      simp only [Option.map_some]
-      rw [toSymbolicVal_ofSymbolicVal_of_isConcrete (hconc.2 (.unnamed u) v h)]
 
 private theorem beq_ofSymbolicIdent_var (id : LeanDev.LLBCSharp.Ident) (x : Var) :
     (ofSymbolicIdent id == LeanDev.LLBC.Ident.var x) = (id == .var x) := by
@@ -659,51 +789,6 @@ theorem isSingleFrame.erase_var {Ω : LeanDev.LLBC.State} (hsingle : Ω.isSingle
   have hne : LeanDev.LLBC.Ident.scoped ⟨f, y⟩ ≠ LeanDev.LLBC.Ident.var x := by
     intro heq; injection heq with heq'; injection heq' with hf_eq; exact hf hf_eq
   simp [LeanDev.LLBC.State.erase_apply, hne, hsingle f y hf]
-
-private theorem lookup_inv {Ω : LeanDev.LLBC.State} (hΩ : Ω.isLLBC)
-    {h : Hole} {w : Val} (hlook : (toSymbolicState Ω).lookup h = some w) :
-    h.insideAbs = Bool.false ∧
-      ∃ v, v.isLLBC = Bool.true ∧ Ω.lookup (ofSymbolicHole h) = some v ∧ w = toSymbolicVal v := by
-  have hnotAbs := State.lookup_insideAbs_false_of_abs_nil rfl hlook
-  rw [toSymbolicState_lookup_ofSymbolicHole hnotAbs, Option.map_eq_some_iff] at hlook
-  obtain ⟨v, hv, rfl⟩ := hlook
-  exact ⟨hnotAbs, v, lookup_isLLBC_aux hΩ hv, hv, rfl⟩
-
-private theorem lookup_ofSymbolic {Ω : LeanDev.LLBC.State} (hΩ : Ω.isLLBC)
-    {h : Hole} {w : Val} (hlook : (toSymbolicState Ω).lookup h = some w) :
-    h.insideAbs = Bool.false ∧ w.isConcrete = Bool.true ∧
-      toSymbolicVal (ofSymbolicVal w) = w ∧ Ω.lookup (ofSymbolicHole h) = some (ofSymbolicVal w) := by
-  obtain ⟨hnotAbs, v, hv, hlook_v, rfl⟩ := lookup_inv hΩ hlook
-  rw [ofSymbolicVal_toSymbolicVal_of_isLLBC hv]
-  exact ⟨hnotAbs, toSymbolicVal_isConcrete v, rfl, hlook_v⟩
-
-private theorem lookup_toSymbolic {Ω : LeanDev.LLBC.State}
-    {h' : Hole} (hnotAbs : h'.insideAbs = Bool.false) {v : LeanDev.LLBC.Val}
-    (hlook : Ω.lookup (ofSymbolicHole h') = some v) :
-    (toSymbolicState Ω).lookup h' = some (toSymbolicVal v) := by
-  rw [toSymbolicState_lookup_ofSymbolicHole hnotAbs, hlook]; rfl
-
-private theorem update_inv {Ω : LeanDev.LLBC.State} (hΩ : Ω.isLLBC)
-    {h : Hole} (hnotAbs : h.insideAbs = Bool.false) {w : LeanDev.LLBC.Val} (hw : w.isLLBC = Bool.true)
-    {S' : State} (hupd : (toSymbolicState Ω).update h (toSymbolicVal w) = some S') :
-    ∃ Ω', Ω'.isLLBC ∧ S' = toSymbolicState Ω' ∧ Ω.update (ofSymbolicHole h) w = some Ω' := by
-  rw [toSymbolicState_update_ofSymbolicHole hnotAbs, Option.map_eq_some_iff] at hupd
-  obtain ⟨Ω', hupd', rfl⟩ := hupd
-  exact ⟨Ω', update_isLLBC_aux hΩ hw hupd', rfl, hupd'⟩
-
-private theorem update_ofSymbolic {Ω : LeanDev.LLBC.State} (hΩ : Ω.isLLBC)
-    {h : Hole} (hnotAbs : h.insideAbs = Bool.false) {w_s : Val} (hw_s : w_s.isConcrete = Bool.true)
-    {S' : State} (hupd : (toSymbolicState Ω).update h w_s = some S') :
-    ∃ Ω', Ω'.isLLBC ∧ S' = toSymbolicState Ω' ∧ Ω.update (ofSymbolicHole h) (ofSymbolicVal w_s) = some Ω' := by
-  rw [← toSymbolicVal_ofSymbolicVal_of_isConcrete hw_s] at hupd
-  exact update_inv hΩ hnotAbs (ofSymbolicVal_isLLBC w_s) hupd
-
-private theorem update_toSymbolic {Ω Ω' : LeanDev.LLBC.State} (hΩ : Ω.isLLBC)
-    {h' : Hole} (hnotAbs : h'.insideAbs = Bool.false) {w : LeanDev.LLBC.Val} (hw : w.isLLBC = Bool.true)
-    (hupd : Ω.update (ofSymbolicHole h') w = some Ω') :
-    Ω'.isLLBC ∧ (toSymbolicState Ω).update h' (toSymbolicVal w) = some (toSymbolicState Ω') := by
-  refine ⟨update_isLLBC_aux hΩ hw hupd, ?_⟩
-  rw [toSymbolicState_update_ofSymbolicHole hnotAbs, hupd]; rfl
 
 /-- ToSymbolic a `StepResult` from `LeanDev.LLBC` to `LeanDev.LLBCSharp`. -/
 def toSymbolicStepResult : LeanDev.LLBC.StepResult → LeanDev.LLBCSharp.StepResult

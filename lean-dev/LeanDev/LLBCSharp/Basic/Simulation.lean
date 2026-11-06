@@ -131,7 +131,7 @@ theorem CopyVal.mono_mode {m₁ m₂ : SymMode} {Ω : State} {v v' : Val}
     CopyVal m₂ Ω v v' := by
   induction hcopy with
   | scalar l => exact .scalar l
-  | sharedBorrow ℓ => exact .sharedBorrow ℓ
+  | sharedBorrow ℓ τ => exact .sharedBorrow ℓ τ
   | sharedLoan _ ih => exact .sharedLoan ih
   | sumLeft _ ih => exact .sumLeft ih
   | sumRight _ ih => exact .sumRight ih
@@ -205,14 +205,14 @@ theorem Reorg.mono_mode {m₁ m₂ : SymMode} {Ω Ω' : State}
     (hreorg : Reorg m₁ Ω Ω') :
     Reorg m₂ Ω Ω' := by
   induction hreorg with
-  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq =>
-    exact .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq
+  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty =>
+    exact .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
     exact .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd
   | endSharedLoan hlook hnoBor hupd hfres_abs huniq =>
     exact .endSharedLoan hlook hnoBor hupd hfres_abs huniq
-  | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
-    exact .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize
+  | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty =>
+    exact .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty
   | expandPair hm₁ hlook hfresh₀ hfresh₁ hne hupd huniq =>
     exact .expandPair (hm hm₁) hlook hfresh₀ hfresh₁ hne hupd huniq
   | endAbstraction hm₁ hA hrel huniq =>
@@ -263,8 +263,8 @@ theorem PopReturn.mono_mode {m₁ m₂ : SymMode} {Ω Ω' : State} {retVar : Var
     (hpop : PopReturn m₁ Ω retVar retTy dest Ω') :
     PopReturn m₂ Ω retVar retTy dest Ω' := by
   cases hpop with
-  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
-    exact .mk (hmove.mono_mode hm) hres hlook hoverwrite hupd hfresh hsize_p hsize_v
+  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor =>
+    exact .mk (hmove.mono_mode hm) hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor
 
 theorem StepEvalStmt.mono_mode {m₁ m₂ : SymMode} {prog : Prog} {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
     (hm : (m₁ = .llbcPlus ∨ m₁ = .llbcSharp) → (m₂ = .llbcPlus ∨ m₂ = .llbcSharp))
@@ -282,8 +282,8 @@ theorem StepEvalStmt.mono_mode {m₁ m₂ : SymMode} {prog : Prog} {n : Nat} {Ω
   | ifFalse hcond _ ih => exact .ifFalse (hcond.mono_mode hm) ih
   | matchSum hread hbranch _ ih => exact .matchSum hread hbranch ih
   | output hread hcopy => exact .output hread (hcopy.mono_mode hm)
-  | assign hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
-    exact .assign (hrv.mono_mode hm) hres hlook hoverwrite hupd hfresh hsize_p hsize_v
+  | assign hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor =>
+    exact .assign (hrv.mono_mode hm) hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor
   | ret n Ω => exact .ret n Ω
   | panic n Ω => exact .panic n Ω
   | brk n Ω i => exact .brk n Ω i
@@ -314,7 +314,7 @@ theorem CopyVal.to_llbc_of_isConcrete {m : SymMode} {Ω : State} {v v' : Val}
     v'.isConcrete = Bool.true ∧ CopyVal .llbc Ω v v' := by
   induction hcopy with
   | scalar l => exact ⟨rfl, .scalar l⟩
-  | sharedBorrow ℓ => exact ⟨rfl, .sharedBorrow ℓ⟩
+  | sharedBorrow ℓ τ => exact ⟨rfl, .sharedBorrow ℓ τ⟩
   | sharedLoan _ ih =>
     simp [Val.isConcrete] at hv
     obtain ⟨hv', hc⟩ := ih hv
@@ -453,12 +453,12 @@ theorem Reorg.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State}
     (hΩ : Ω.isConcrete) (hreorg : Reorg m Ω Ω') :
     Ω'.isConcrete ∧ Reorg .llbc Ω Ω' := by
   induction hreorg with
-  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq =>
+  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty =>
     have hv := (hΩ.lookup hbor).2
     simp [Val.isConcrete] at hv
     have hΩ₁ := hΩ.update rfl hupd₁
     have hΩ' := hΩ₁.update hv hupd₂
-    exact ⟨hΩ', .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq⟩
+    exact ⟨hΩ', .endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize hplain_abs huniq hty⟩
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
     have hΩ' := hΩ.update rfl hupd
     exact ⟨hΩ', .endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd⟩
@@ -467,12 +467,12 @@ theorem Reorg.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State}
     simp [Val.isConcrete] at hv
     have hΩ' := hΩ.update hv hupd
     exact ⟨hΩ', .endSharedLoan hlook hnoBor hupd hfres_abs huniq⟩
-  | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
+  | activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty =>
     have hv := (hΩ.lookup hloan).2
     simp [Val.isConcrete] at hv
     have hΩ₃ := hΩ.update (by simpa [Val.isConcrete] using hv) hupd₁
     have hΩ' := hΩ₃.update rfl hupd₂
-    exact ⟨hΩ', .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize⟩
+    exact ⟨hΩ', .activateReserved hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty⟩
   | expandPair _ hlook _ _ _ _ _ =>
     have hv := (hΩ.lookup hlook).2
     simp [Val.isConcrete] at hv
@@ -529,13 +529,13 @@ theorem PopReturn.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {retVar :
     (hΩ : Ω.isConcrete) (hpop : PopReturn m Ω retVar retTy dest Ω') :
     Ω'.isConcrete ∧ PopReturn .llbc Ω retVar retTy dest Ω' := by
   cases hpop with
-  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
+  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor =>
     rename_i Ω₁ Ω₂ h v_ret v_p u
     obtain ⟨hv_ret, hΩ₁, hmove'⟩ := hmove.to_llbc_of_isConcrete hΩ
     have hΩ₁_erase := hΩ₁.erase (.var retVar)
     have hvp := (hΩ₁_erase.lookup hlook).2
     have hΩ₂ := hΩ₁_erase.update hv_ret hupd
-    exact ⟨hΩ₂.set (.unnamed u) hvp, .mk hmove' hres hlook hoverwrite hupd hfresh hsize_p hsize_v⟩
+    exact ⟨hΩ₂.set (.unnamed u) hvp, .mk hmove' hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor⟩
 
 theorem StepEvalStmt.to_llbc_of_isConcrete {m : SymMode} {prog : Prog} {n : Nat} {Ω : State} {s : Stmt} {res : StepResult}
     (hΩ : Ω.isConcrete) (heval : StepEvalStmt m prog n Ω s res) :
@@ -580,13 +580,13 @@ theorem StepEvalStmt.to_llbc_of_isConcrete {m : SymMode} {prog : Prog} {n : Nat}
     have hv := hread.isConcrete hΩ
     obtain ⟨_, hcopy'⟩ := hcopy.to_llbc_of_isConcrete hv
     exact ⟨(by intro _ _ h; cases h; exact hΩ), .output hread hcopy'⟩
-  | assign hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
+  | assign hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor =>
     rename_i Ω₀ Ω' Ω'' p rv h v v_p u
     obtain ⟨hv, hΩ', hrv'⟩ := hrv.to_llbc_of_isConcrete hΩ
     have hvp := (hΩ'.lookup hlook).2
     have hΩ'' := hΩ'.update hv hupd
     exact ⟨(by intro _ _ h; cases h; exact hΩ''.set (.unnamed u) hvp),
-      .assign hrv' hres hlook hoverwrite hupd hfresh hsize_p hsize_v⟩
+      .assign hrv' hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor⟩
   | ret n Ω =>
     exact ⟨(by intro _ _ h; cases h; exact hΩ), .ret n Ω⟩
   | panic n Ω =>
@@ -770,118 +770,7 @@ theorem State.substSym_set_sym_of_freshSym {Ω : State} {id : Ident} {v : Val} {
       · exact hfalse
     exact RegionAbs.substSym_of_not_containsSym hnot v
 
-/-! ### Simulation Between `SymEvalStmt` (`LLBC#`) and `StepEvalStmt` (`LLBC+` / `LLBC`) -/
-
-/-- Whether a statement contains no `.call` constructs (loops are allowed). -/
-def Stmt.isCallFree : Stmt → Bool
-  | .skip | .assign _ _ | .output _ | .ret | .panic | .brk _ | .cont _ => Bool.true
-  | .seq s₀ s₁ | .ite _ s₀ s₁ | .matchSum _ s₀ s₁ =>
-    s₀.isCallFree && s₁.isCallFree
-  | .loop s => s.isCallFree
-  | .call _ _ _ => Bool.false
-
-/-- Forward simulation from `StepEvalStmt` (`.llbc` / `.llbcPlus`) to `SymEvalStmt` (`LLBC#`)
-    on call-free statements (including loops): any terminating execution produces a singleton branch
-    in `SymEvalStmt`. -/
-theorem StepEvalStmt.to_symEvalStmt {prog : Prog} {m : SymMode} {n : Nat}
-    {Ω Ω' : State} {s : Stmt} {r : Outcome}
-    (hfree : s.isCallFree = Bool.true)
-    (heval : StepEvalStmt m prog n Ω s (.done r Ω')) :
-    SymEvalStmt prog Ω s [(r, Ω')] := by
-  generalize hres : StepResult.done r Ω' = res at heval
-  induction heval generalizing r Ω' with
-  | zero => cases hres
-  | reorg hreorg _ ih =>
-    exact .reorg (hreorg.mono_mode (fun _ => Or.inr rfl)) (ih hfree hres)
-  | postReorg _ hreorg ih =>
-    cases hres
-    exact .postReorg (ih hfree rfl)
-      (fun _ _ hmem => by
-        cases List.mem_singleton.mp hmem
-        exact ⟨_, List.mem_singleton.mpr rfl, hreorg.mono_mode (fun _ => Or.inr rfl)⟩)
-      (fun _ _ hmem => by
-        cases List.mem_singleton.mp hmem
-        exact ⟨_, List.mem_singleton.mpr rfl, hreorg.mono_mode (fun _ => Or.inr rfl)⟩)
-  | skip _ Ω₀ =>
-    cases hres
-    exact .skip Ω₀
-  | seqUnit heval₀ heval₁ ih₀ ih₁ =>
-    simp [Stmt.isCallFree] at hfree
-    have hsym₀ := ih₀ hfree.1 rfl
-    have hsym₁ := ih₁ hfree.2 hres
-    have hcont : SymEvalCont prog [(.unit, _)] _ ([(r, Ω')] ++ []) :=
-      .consUnit hsym₁ (.nil _)
-    simp only [List.append_nil] at hcont
-    exact .seq hsym₀ hcont
-  | seqPropagate hr _ ih₀ =>
-    cases hres
-    simp [Stmt.isCallFree] at hfree
-    have hsym₀ := ih₀ hfree.1 rfl
-    exact .seq hsym₀ (.consNonUnit hr (.nil _))
-  | seqDiv => cases hres
-  | ifTrue hcond _ ih =>
-    simp [Stmt.isCallFree] at hfree
-    exact .ifTrue (hcond.mono_mode (fun _ => Or.inr rfl)) (ih hfree.1 hres)
-  | ifFalse hcond _ ih =>
-    simp [Stmt.isCallFree] at hfree
-    exact .ifFalse (hcond.mono_mode (fun _ => Or.inr rfl)) (ih hfree.2 hres)
-  | matchSum hread hbranch _ ih =>
-    rename_i k Ω₀ p s₀ s₁ s_b v res₀ _
-    simp [Stmt.isCallFree] at hfree
-    have hfree_b : s_b.isCallFree = Bool.true := by
-      rcases hbranch with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩
-      · exact hfree.1
-      · exact hfree.2
-    exact .matchSum hread hbranch (ih hfree_b hres)
-  | output hread hcopy =>
-    cases hres
-    exact .output hread (hcopy.mono_mode (fun _ => Or.inr rfl))
-  | assign hrv hres_p hlook hoverwrite hupd hfresh hsize_p hsize_v =>
-    cases hres
-    exact .assign (hrv.mono_mode (fun _ => Or.inr rfl)) hres_p hlook hoverwrite hupd hfresh hsize_p hsize_v
-  | ret _ Ω₀ =>
-    cases hres
-    exact .ret Ω₀
-  | panic _ Ω₀ =>
-    cases hres
-    exact .panic Ω₀
-  | brk _ Ω₀ i =>
-    cases hres
-    exact .brk Ω₀ i
-  | cont _ Ω₀ i =>
-    cases hres
-    exact .cont Ω₀ i
-  | loopBreakInner _ ih =>
-    cases hres
-    simp [Stmt.isCallFree] at hfree
-    exact .loop (ih hfree rfl) (.consBreakInner (.nil _))
-  | loopBreakOuter _ ih =>
-    cases hres
-    simp [Stmt.isCallFree] at hfree
-    exact .loop (ih hfree rfl) (.consBreakOuter (.nil _))
-  | loopContinueInner _ _ ih₁ ih₂ =>
-    have hsym₁ := ih₁ hfree rfl
-    have hsym₂ := ih₂ hfree hres
-    have hcont : SymEvalLoopCont prog [(.cont 0, _)] _ ([(r, Ω')] ++ []) :=
-      .consContinueInner hsym₂ (.nil _)
-    simp only [List.append_nil] at hcont
-    exact .loop hsym₁ hcont
-  | loopContinueOuter _ ih =>
-    cases hres
-    simp [Stmt.isCallFree] at hfree
-    exact .loop (ih hfree rfl) (.consContinueOuter (.nil _))
-  | loopPanic _ ih =>
-    cases hres
-    simp [Stmt.isCallFree] at hfree
-    exact .loop (ih hfree rfl) (.consPanic (.nil _))
-  | loopReturn _ ih =>
-    cases hres
-    simp [Stmt.isCallFree] at hfree
-    exact .loop (ih hfree rfl) (.consReturn (.nil _))
-  | loopDiv =>
-    cases hres
-  | callRet | callPanic | callDiv =>
-    simp [Stmt.isCallFree] at hfree
+/-! ### Branch Safety of `BorrowChecks` (`LLBC#`) -/
 
 /-- Every branch `(r, Ω')` produced by a borrow-checked function `fd` (`BorrowChecks prog fd`)
     either panics (`r = .panic`) or returns (`r = .ret`) in a state refining a target symbolic
@@ -893,7 +782,7 @@ theorem BorrowChecks.branch_safety {prog : Prog} {fd : FunDecl}
       SymEvalStmt prog Ω₀ fd.body S ∧
       ∀ r Ω', (r, Ω') ∈ S →
         r = .panic ∨ (r = .ret ∧ ∃ Ω₁, FunBorrowSpec fd Ω₀ Ω' Ω₁ ∧ StateRel Ω' Ω₁) := by
-  obtain ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval, hbranches⟩ := hbc
+  obtain ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval, _, _, hbranches⟩ := hbc
   refine ⟨absIds, A_ext, paramVals, Ω₀, S, hinit, heval, ?_⟩
   intro r Ω' hmem
   rcases hbranches (r, Ω') hmem with ⟨Ω'', hEq⟩ | ⟨Ω'', Ω₁, hEq, hspec, hrel⟩
@@ -970,7 +859,7 @@ theorem CopyVal.of_perm_absVals {m : SymMode} {Ω : State} {A : RegionAbs} {vals
     CopyVal m (Ω.updateAbsVals A.absId vals') v v' := by
   induction hcopy with
   | scalar l => exact .scalar l
-  | sharedBorrow ℓ => exact .sharedBorrow ℓ
+  | sharedBorrow ℓ τ => exact .sharedBorrow ℓ τ
   | sharedLoan _ ih => exact .sharedLoan ih
   | sumLeft _ ih => exact .sumLeft ih
   | sumRight _ ih => exact .sumRight ih

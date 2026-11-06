@@ -52,14 +52,14 @@ theorem sharedReborrowVal_split (Ω : State) :
 
 /-- State after reborrowing without splitting: `p2` still holds `borrow^s 2`. -/
 def Ω_unsplit : State :=
-  (((State.empty.set x_id (.loanShr 1 v_pair_fresh)).set p1_id (.borrowShr 1)).set p2_id (.borrowShr 2)).pushAbs
-    { absId := 10, regions := [], vals := [.borrowShr 1, .loanShr 0 v_pair_keep] }
+  (((State.empty.set x_id (.loanShr 1 v_pair_fresh)).set p1_id (.borrowShr 1 (.pair .int .int))).set p2_id (.borrowShr 2 .int)).pushAbs
+    { absId := 10, regions := [], vals := [.borrowShr 1 (.pair .int .int), .loanShr 0 v_pair_keep] }
 
 /-- In the unsplit state, `borrow^s 2` is still live in the environment. -/
 theorem unsplit_has_borrow : Ω_unsplit.containsBorrowShrRes 2 := by
-  refine Or.inl ⟨p2_id, .borrowShr 2, ?_, by decide⟩
-  change (((State.empty.set x_id (.loanShr 1 v_pair_fresh)).set p1_id (.borrowShr 1)).set p2_id (.borrowShr 2)) p2_id =
-    some (.borrowShr 2)
+  refine Or.inl ⟨p2_id, .borrowShr 2 .int, ?_, by decide⟩
+  change (((State.empty.set x_id (.loanShr 1 v_pair_fresh)).set p1_id (.borrowShr 1 (.pair .int .int))).set p2_id (.borrowShr 2 .int)) p2_id =
+    some (.borrowShr 2 .int)
   exact State.set_self _ _ _
 
 /-- Therefore, `absEndSharedLoan` CANNOT fire on `loan^s 2` in the unsplit state:
@@ -69,14 +69,14 @@ theorem unsplit_blocks_absEnd (hnoBor : ¬ Ω_unsplit.containsBorrowShrRes 2) : 
 
 /-- State after reborrowing with fused splitting: `p2`'s borrow was rewritten to `borrow^s 4`. -/
 def Ω_split : State :=
-  (((State.empty.set x_id (.loanShr 1 v_pair_fresh)).set p1_id (.borrowShr 1)).set p2_id (.borrowShr 4)).pushAbs
-    { absId := 10, regions := [], vals := [.borrowShr 1, .loanShr 0 v_pair_keep] }
+  (((State.empty.set x_id (.loanShr 1 v_pair_fresh)).set p1_id (.borrowShr 1 (.pair .int .int))).set p2_id (.borrowShr 4 .int)).pushAbs
+    { absId := 10, regions := [], vals := [.borrowShr 1 (.pair .int .int), .loanShr 0 v_pair_keep] }
 
 /-- In the split state, no `borrow^s 2` exists anywhere in the environment or abstractions. -/
 theorem split_no_borrow : ¬ Ω_split.containsBorrowShrRes 2 := by
   intro hcon
   rcases hcon with ⟨id, v, hid, hc⟩ | ⟨A, hA, hc⟩
-  · have hid' : (((State.empty.set x_id (.loanShr 1 v_pair_fresh)).set p1_id (.borrowShr 1)).set p2_id (.borrowShr 4)) id = some v := hid
+  · have hid' : (((State.empty.set x_id (.loanShr 1 v_pair_fresh)).set p1_id (.borrowShr 1 (.pair .int .int))).set p2_id (.borrowShr 4 .int)) id = some v := hid
     by_cases heq2 : id = p2_id
     · subst heq2; rw [State.set_self] at hid'; cases hid'
       simp [Val.containsBorrowShrRes] at hc

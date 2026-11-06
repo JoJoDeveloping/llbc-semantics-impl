@@ -979,10 +979,10 @@ theorem SharedReborrowFocusFresh.exists_of_lookup_fresh {Ω : State}
     obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_lit l) hlook_f
     simp only [Val.lookup, Option.some.injEq] at hlook_f; subst hlook_f
     exact ⟨.here, .lit l, .lit l, [], .here (.lit l), fun _ _ _ h => by cases h⟩
-  | borrowShr ℓ =>
+  | borrowShr ℓ τ =>
     obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ) hlook_f
     simp only [Val.lookup, Option.some.injEq] at hlook_f; subst hlook_f
-    exact ⟨.here, .borrowShr ℓ, .borrowShr ℓ, [], .here (.borrowShr ℓ), fun _ _ _ h => by cases h⟩
+    exact ⟨.here, .borrowShr ℓ τ, .borrowShr ℓ τ, [], .here (.borrowShr ℓ τ), fun _ _ _ h => by cases h⟩
   | sym hplain hfresh hsize hty =>
     obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_sym _ _) hlook_f
     simp only [Val.lookup, Option.some.injEq] at hlook_f; subst hlook_f
@@ -1134,13 +1134,13 @@ theorem SharedReborrowVal.wrap_or_split_kept_of_lookup_fresh {Ω : State}
     left
     exact ⟨.here, .lit l, .loanShr ℓ_r (.lit l), rfl, (fun _ _ h => nomatch h),
       Hole.ValHole.not_endsWithLoanShr_here, (fun h => False.elim (h rfl)), rfl, .loanShr_fresh (.lit l)⟩
-  | borrowShr ℓ =>
+  | borrowShr ℓ τ =>
     obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ) hlook_f
     simp only [Val.lookup, Option.some.injEq] at hlook_f; subst hlook_f
     simp only [Val.update, Option.some.injEq] at hupd_f; subst hupd_f
     left
-    exact ⟨.here, .borrowShr ℓ, .loanShr ℓ_r (.borrowShr ℓ), rfl, (fun _ _ h => nomatch h),
-      Hole.ValHole.not_endsWithLoanShr_here, (fun h => False.elim (h rfl)), rfl, .loanShr_fresh (.borrowShr ℓ)⟩
+    exact ⟨.here, .borrowShr ℓ τ, .loanShr ℓ_r (.borrowShr ℓ τ), rfl, (fun _ _ h => nomatch h),
+      Hole.ValHole.not_endsWithLoanShr_here, (fun h => False.elim (h rfl)), rfl, .loanShr_fresh (.borrowShr ℓ τ)⟩
   | sym hplain hfresh hsize hty =>
     obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_sym _ _) hlook_f
     simp only [Val.lookup, Option.some.injEq] at hlook_f; subst hlook_f
@@ -1696,21 +1696,22 @@ theorem State.uniqueAbsAt_iff_of_update {Ω Ω' : State} {h : Hole} {w : Val}
 /-- Two single-step shared-borrow rewrites `h₁ : borrow^s ℓ₀ ↦ borrow^s ℓ₁` and
     `h₂ : borrow^s ℓ₂ ↦ borrow^s ℓ₃` commute when `ℓ₁ ≠ ℓ₂` and `ℓ₀ ≠ ℓ₃`. -/
 theorem RewriteBorrowShr.step_comm_of_ne {ℓ₀ ℓ₁ ℓ₂ ℓ₃ : Loan} {Ω₀ Ω₁ Ω₂ : State} {h₁ h₂ : Hole}
+    {τ₁ τ₂ : Ty}
     (hne₁₂ : ℓ₁ ≠ ℓ₂) (_hne₀₃ : ℓ₀ ≠ ℓ₃)
-    (hlook₁ : Ω₀.lookup h₁ = some (.borrowShr ℓ₀))
-    (hupd₁ : Ω₀.update h₁ (.borrowShr ℓ₁) = some Ω₁)
+    (hlook₁ : Ω₀.lookup h₁ = some (.borrowShr ℓ₀ τ₁))
+    (hupd₁ : Ω₀.update h₁ (.borrowShr ℓ₁ τ₁) = some Ω₁)
     (huniq₁ : h₁.UniqueAbsIn Ω₀)
-    (hlook₂ : Ω₁.lookup h₂ = some (.borrowShr ℓ₂))
-    (hupd₂ : Ω₁.update h₂ (.borrowShr ℓ₃) = some Ω₂)
+    (hlook₂ : Ω₁.lookup h₂ = some (.borrowShr ℓ₂ τ₂))
+    (hupd₂ : Ω₁.update h₂ (.borrowShr ℓ₃ τ₂) = some Ω₂)
     (huniq₂ : h₂.UniqueAbsIn Ω₁) :
     ∃ Ω₁',
-      Ω₀.lookup h₂ = some (.borrowShr ℓ₂) ∧
-      Ω₀.update h₂ (.borrowShr ℓ₃) = some Ω₁' ∧
+      Ω₀.lookup h₂ = some (.borrowShr ℓ₂ τ₂) ∧
+      Ω₀.update h₂ (.borrowShr ℓ₃ τ₂) = some Ω₁' ∧
       h₂.UniqueAbsIn Ω₀ ∧
-      Ω₁'.lookup h₁ = some (.borrowShr ℓ₀) ∧
-      Ω₁'.update h₁ (.borrowShr ℓ₁) = some Ω₂ ∧
+      Ω₁'.lookup h₁ = some (.borrowShr ℓ₀ τ₁) ∧
+      Ω₁'.update h₁ (.borrowShr ℓ₁ τ₁) = some Ω₂ ∧
       h₁.UniqueAbsIn Ω₁' := by
-  have hlook₁' : Ω₁.lookup h₁ = some (.borrowShr ℓ₁) := State.lookup_of_update hupd₁
+  have hlook₁' : Ω₁.lookup h₁ = some (.borrowShr ℓ₁ τ₁) := State.lookup_of_update hupd₁
   have hdisj : h₁.Disjoint h₂ := by
     rcases Hole.trichotomy_of_lookup_isAtomic hlook₁' (Val.isAtomic_borrowShr ℓ₁) hlook₂ with ⟨vh, rfl⟩ | hdisj
     · rcases Hole.trichotomy_of_lookup_isAtomic hlook₂ (Val.isAtomic_borrowShr ℓ₂) hlook₁' with ⟨vh', hEq⟩ | hdisj'
@@ -1720,18 +1721,18 @@ theorem RewriteBorrowShr.step_comm_of_ne {ℓ₀ ℓ₁ ℓ₂ ℓ₃ : Loan} {�
           · exact Hole.isPrefixOf_iff_append.mpr ⟨vh', hEq⟩
         rw [← hEq_holes, hlook₂] at hlook₁'
         injection hlook₁' with hVal
-        injection hVal with hLoan
+        injection hVal with hLoan _
         exact False.elim (hne₁₂ hLoan.symm)
       · exact hdisj'.symm
     · exact hdisj
-  have hlook₂_0 : Ω₀.lookup h₂ = some (.borrowShr ℓ₂) := by
+  have hlook₂_0 : Ω₀.lookup h₂ = some (.borrowShr ℓ₂ τ₂) := by
     rw [← State.lookup_of_update_disjoint hdisj hupd₁, hlook₂]
-  obtain ⟨Ω₁', hupd₂_0, _⟩ := State.update_lookup_self hlook₂_0 (.borrowShr ℓ₃)
+  obtain ⟨Ω₁', hupd₂_0, _⟩ := State.update_lookup_self hlook₂_0 (.borrowShr ℓ₃ τ₂)
   obtain ⟨Ω₂', hupd₂_1, hupd₁_1'⟩ := State.update_comm_of_disjoint hdisj hupd₁ hupd₂_0
   rw [hupd₂] at hupd₂_1
   injection hupd₂_1 with hEqΩ
   subst hEqΩ
-  have hlook₁_1' : Ω₁'.lookup h₁ = some (.borrowShr ℓ₀) := by
+  have hlook₁_1' : Ω₁'.lookup h₁ = some (.borrowShr ℓ₀ τ₁) := by
     rw [State.lookup_of_update_disjoint hdisj.symm hupd₂_0, hlook₁]
   have huniq₂_0 : h₂.UniqueAbsIn Ω₀ := by
     unfold Hole.UniqueAbsIn at huniq₂ ⊢
@@ -1744,15 +1745,16 @@ theorem RewriteBorrowShr.step_comm_of_ne {ℓ₀ ℓ₁ ℓ₂ ℓ₃ : Loan} {�
 
 /-- Commuting a single rewrite step past an arbitrary `RewriteBorrowShr` when loan IDs are distinct. -/
 theorem RewriteBorrowShr.comm_single_step {ℓ₀ ℓ₁ ℓ₂ ℓ₃ : Loan} {Ω₀ Ω₁ Ω₂ : State} {h₁ : Hole}
+    {τ₁ : Ty}
     (hne₁₂ : ℓ₁ ≠ ℓ₂) (hne₀₃ : ℓ₀ ≠ ℓ₃)
-    (hlook₁ : Ω₀.lookup h₁ = some (.borrowShr ℓ₀))
-    (hupd₁ : Ω₀.update h₁ (.borrowShr ℓ₁) = some Ω₁)
+    (hlook₁ : Ω₀.lookup h₁ = some (.borrowShr ℓ₀ τ₁))
+    (hupd₁ : Ω₀.update h₁ (.borrowShr ℓ₁ τ₁) = some Ω₁)
     (huniq₁ : h₁.UniqueAbsIn Ω₀)
     (hrew₂ : RewriteBorrowShr ℓ₂ ℓ₃ Ω₁ Ω₂) :
     ∃ Ω₁',
       RewriteBorrowShr ℓ₂ ℓ₃ Ω₀ Ω₁' ∧
-      Ω₁'.lookup h₁ = some (.borrowShr ℓ₀) ∧
-      Ω₁'.update h₁ (.borrowShr ℓ₁) = some Ω₂ ∧
+      Ω₁'.lookup h₁ = some (.borrowShr ℓ₀ τ₁) ∧
+      Ω₁'.update h₁ (.borrowShr ℓ₁ τ₁) = some Ω₂ ∧
       h₁.UniqueAbsIn Ω₁' := by
   induction hrew₂ with
   | refl =>

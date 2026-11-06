@@ -81,26 +81,37 @@ theorem StateRel.rename_unnamed {Ω : State} {u₁ u₂ : Unnamed} {v : Val}
   by_cases heq : u₁ = u₂
   · subst heq; exact StateRel.refl _
   · have hne : Ident.unnamed u₁ ≠ .unnamed u₂ := fun h => heq (Ident.unnamed.inj h)
-    let τ := Ty.ofSize v.sizeof
-    have hlook₁ : (Ω.set (.unnamed u₁) v).lookup (.id (.unnamed u₁)) = some v :=
-      Ω.set_self (.unnamed u₁) v
-    have hupd₁ : (Ω.set (.unnamed u₁) v).update (.id (.unnamed u₁)) (.bot τ) =
-        some (Ω.set (.unnamed u₁) (.bot τ)) := by
-      simp [State.update, State.set_set_self]
-    have hfresh₂ : (Ω.set (.unnamed u₁) (.bot τ)) (.unnamed u₂) = none := by
-      rw [State.set_ne _ _ hne.symm, hu₂]
-    have hstep₁ : StateRel (Ω.set (.unnamed u₁) v) ((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v) :=
-      StateRel.moveValue hlook₁ hnoOuter rfl rfl hupd₁ hfresh₂ (Val.sizeof_ofSize v)
-    have hlook_bot : ((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v) (.unnamed u₁) = some (.bot τ) := by
-      rw [State.set_ne _ _ hne, State.set_self]
-    have hstep₂ : StateRel ((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v)
-        (((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v).erase (.unnamed u₁)) :=
-      StateRel.erase_unnamed_of_hasNoLoansOrBorrows hlook_bot rfl
-    have herase_eq : (((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v).erase (.unnamed u₁)) =
-        Ω.set (.unnamed u₂) v := by
-      rw [State.erase_set_comm _ _ hne.symm, State.erase_set_of_none hu₁]
-    rw [herase_eq] at hstep₂
-    exact StateRel.trans hstep₁ hstep₂
+    cases hbot : v.isBot with
+    | true =>
+      obtain ⟨τ₀, rfl⟩ : ∃ τ₀, v = .bot τ₀ := by
+        cases v <;> simp [Val.isBot] at hbot; exact ⟨_, rfl⟩
+      have hlook₁ : (Ω.set (.unnamed u₁) (.bot τ₀)) (.unnamed u₁) = some (.bot τ₀) :=
+        Ω.set_self (.unnamed u₁) (.bot τ₀)
+      have hstep₁ := StateRel.erase_unnamed_of_hasNoLoansOrBorrows hlook₁ rfl
+      rw [State.erase_set_of_none hu₁] at hstep₁
+      exact StateRel.trans hstep₁ (StateRel.anonValue hu₂ rfl)
+    | false =>
+      let τ := v.ty
+      have hlook₁ : (Ω.set (.unnamed u₁) v).lookup (.id (.unnamed u₁)) = some v :=
+        Ω.set_self (.unnamed u₁) v
+      have hupd₁ : (Ω.set (.unnamed u₁) v).update (.id (.unnamed u₁)) (.bot τ) =
+          some (Ω.set (.unnamed u₁) (.bot τ)) := by
+        simp [State.update, State.set_set_self]
+      have hfresh₂ : (Ω.set (.unnamed u₁) (.bot τ)) (.unnamed u₂) = none := by
+        rw [State.set_ne _ _ hne.symm, hu₂]
+      have hstep₁ : StateRel (Ω.set (.unnamed u₁) v) ((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v) :=
+        StateRel.moveValue hlook₁ hnoOuter rfl rfl hupd₁ hfresh₂ v.sizeof_ty.symm hbot
+          (eqUpToRegions_stateValTy_of_ty_eq _ rfl)
+      have hlook_bot : ((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v) (.unnamed u₁) = some (.bot τ) := by
+        rw [State.set_ne _ _ hne, State.set_self]
+      have hstep₂ : StateRel ((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v)
+          (((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v).erase (.unnamed u₁)) :=
+        StateRel.erase_unnamed_of_hasNoLoansOrBorrows hlook_bot rfl
+      have herase_eq : (((Ω.set (.unnamed u₁) (.bot τ)).set (.unnamed u₂) v).erase (.unnamed u₁)) =
+          Ω.set (.unnamed u₂) v := by
+        rw [State.erase_set_comm _ _ hne.symm, State.erase_set_of_none hu₁]
+      rw [herase_eq] at hstep₂
+      exact StateRel.trans hstep₁ hstep₂
 
 theorem ValStateRel.var_eq_none_iff {v_l : Val} {Ω_l : State} {v_r : Val} {Ω_r : State}
     (hrel : ValStateRel v_l Ω_l v_r Ω_r) (x : Var) :
@@ -647,10 +658,10 @@ theorem RewriteBorrowShr.renameVarToUnnamed {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ 
   induction hrew with
   | refl => exact .refl _
   | step hprev hlook hupd huniq ih =>
-    rename_i Ω_a Ω_b h
+    rename_i Ω_a Ω_b h τ
     have hnone₁ : Ω_a (.unnamed u) = none := (hprev.eq_none_iff (.unnamed u)).mp hnone
     have hroot := State.root_ne_id_of_lookup_of_eq_none hlook hnone₁
-    have hlook' : (Ω_a.renameVarToUnnamed x u).lookup (h.renameVarToUnnamed x u) = some (.borrowShr ℓ₀) := by
+    have hlook' : (Ω_a.renameVarToUnnamed x u).lookup (h.renameVarToUnnamed x u) = some (.borrowShr ℓ₀ τ) := by
       rw [State.lookup_renameVarToUnnamed hnone₁ hroot, hlook]
     have hupd' := State.update_renameVarToUnnamed (x := x) hnone₁ hroot hupd
     exact .step ih hlook' hupd' ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_a).mpr huniq)
@@ -662,18 +673,18 @@ theorem RewriteBorrowShrRes.renameVarToUnnamed {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω�
   induction hrew with
   | refl => exact .refl _
   | stepShr hprev hlook hupd huniq ih =>
-    rename_i Ω_a Ω_b h
+    rename_i Ω_a Ω_b h τ
     have hnone₁ : Ω_a (.unnamed u) = none := (hprev.eq_none_iff (.unnamed u)).mp hnone
     have hroot := State.root_ne_id_of_lookup_of_eq_none hlook hnone₁
-    have hlook' : (Ω_a.renameVarToUnnamed x u).lookup (h.renameVarToUnnamed x u) = some (.borrowShr ℓ₀) := by
+    have hlook' : (Ω_a.renameVarToUnnamed x u).lookup (h.renameVarToUnnamed x u) = some (.borrowShr ℓ₀ τ) := by
       rw [State.lookup_renameVarToUnnamed hnone₁ hroot, hlook]
     have hupd' := State.update_renameVarToUnnamed (x := x) hnone₁ hroot hupd
     exact .stepShr ih hlook' hupd' ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_a).mpr huniq)
   | stepRes hprev hlook hupd huniq ih =>
-    rename_i Ω_a Ω_b h
+    rename_i Ω_a Ω_b h τ
     have hnone₁ : Ω_a (.unnamed u) = none := (hprev.eq_none_iff (.unnamed u)).mp hnone
     have hroot := State.root_ne_id_of_lookup_of_eq_none hlook hnone₁
-    have hlook' : (Ω_a.renameVarToUnnamed x u).lookup (h.renameVarToUnnamed x u) = some (.borrowRes ℓ₀) := by
+    have hlook' : (Ω_a.renameVarToUnnamed x u).lookup (h.renameVarToUnnamed x u) = some (.borrowRes ℓ₀ τ) := by
       rw [State.lookup_renameVarToUnnamed hnone₁ hroot, hlook]
     have hupd' := State.update_renameVarToUnnamed (x := x) hnone₁ hroot hupd
     exact .stepRes ih hlook' hupd' ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_a).mpr huniq)
@@ -722,7 +733,7 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
     have hupd' := State.update_renameVarToUnnamed (x := x) hnone hroot hupd
     exact StateRel.toSymbolic hlook' hplain hfresh.renameVarToUnnamed hupd' hsize hty
       ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_l).mpr huniq)
-  | @moveValue Ω_l Ω₁ h v u₀ τ hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize =>
+  | @moveValue Ω_l Ω₁ h v u₀ τ hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty =>
     refine ⟨max Ω_l.maxUnnamed u₀, fun u hu => ?_⟩
     simp only [Nat.max_lt] at hu
     have hnone := Ω_l.unnamed_eq_none_of_maxUnnamed_lt hu.1
@@ -738,7 +749,7 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
       State.renameVarToUnnamed_set_of_ne_unnamed (fun h => hne (Ident.unnamed.inj h)) v
     rw [hset_eq]
     exact StateRel.moveValue hlook' hnoOuter
-      (by simp [hnotInBor]) (by simp [hnotInAbs]) hupd' hfresh' hsize
+      (by simp [hnotInBor]) (by simp [hnotInAbs]) hupd' hfresh' hsize hnotBot hty
   | @toAbs Ω_l u₀ v As hlook htoAbs hnodup hfresh =>
     refine ⟨max Ω_l.maxUnnamed u₀, fun u hu => ?_⟩
     simp only [Nat.max_lt] at hu
@@ -764,7 +775,7 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
     refine ⟨0, fun u _ => ?_⟩
     rw [State.renameVarToUnnamed_removeAbs]
     exact StateRel.clearAbs (by simpa using hA) hempty huniq
-  | @freshMutLoan Ω_l Ω₁ h v ℓ τ u₀ hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs =>
+  | @freshMutLoan Ω_l Ω₁ h v ℓ τ u₀ hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty =>
     refine ⟨max Ω_l.maxUnnamed u₀, fun u hu => ?_⟩
     simp only [Nat.max_lt] at hu
     have hnone := Ω_l.unnamed_eq_none_of_maxUnnamed_lt hu.1
@@ -780,8 +791,8 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
       State.renameVarToUnnamed_set_of_ne_unnamed (fun h => hne (Ident.unnamed.inj h)) _
     rw [hset_eq]
     exact StateRel.freshMutLoan hlook' hfreshLoan.renameVarToUnnamed hupd' hfresh' hsize
-      (by simp [hnotInShr]) (by simp [hnotInAbs])
-  | @freshSharedLoan Ω_l Ω_r h v ℓ hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr =>
+      (by simp [hnotInShr]) (by simp [hnotInAbs]) hty
+  | @freshSharedLoan Ω_l Ω_r h v ℓ hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan =>
     refine ⟨Ω_l.maxUnnamed, fun u hu => ?_⟩
     have hnone := Ω_l.unnamed_eq_none_of_maxUnnamed_lt hu
     have hroot := State.root_ne_id_of_lookup_of_eq_none hlook hnone
@@ -790,8 +801,8 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
     have hupd' := State.update_renameVarToUnnamed (x := x) hnone hroot hupd
     exact StateRel.freshSharedLoan hlook' hfreshLoan.renameVarToUnnamed hupd' hnotLoanShr
       ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_l).mpr huniq)
-      (Hole.renameVarToUnnamed_ne_step_loanShr hnotStepShr)
-  | @reborrowMutBorrow Ω_l Ω₁ h ℓ₀ ℓ₁ v τ u₀ hlook hfreshLoan hupd hfreshAnon hsize huniq =>
+      (Hole.renameVarToUnnamed_ne_step_loanShr hnotStepShr) hcan
+  | @reborrowMutBorrow Ω_l Ω₁ h ℓ₀ ℓ₁ v τ u₀ hlook hfreshLoan hupd hfreshAnon hsize huniq hty =>
     refine ⟨max Ω_l.maxUnnamed u₀, fun u hu => ?_⟩
     simp only [Nat.max_lt] at hu
     have hnone := Ω_l.unnamed_eq_none_of_maxUnnamed_lt hu.1
@@ -807,8 +818,8 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
       State.renameVarToUnnamed_set_of_ne_unnamed (fun h => hne (Ident.unnamed.inj h)) _
     rw [hset_eq]
     exact StateRel.reborrowMutBorrow hlook' hfreshLoan.renameVarToUnnamed hupd' hfresh' hsize
-      ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_l).mpr huniq)
-  | @freshSharedBorrow Ω_l h ℓ v u₀ hlook hfreshAnon =>
+      ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_l).mpr huniq) hty
+  | @freshSharedBorrow Ω_l h ℓ v u₀ τ hlook hfreshAnon hty =>
     refine ⟨max Ω_l.maxUnnamed u₀, fun u hu => ?_⟩
     simp only [Nat.max_lt] at hu
     have hnone := Ω_l.unnamed_eq_none_of_maxUnnamed_lt hu.1
@@ -818,11 +829,11 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
       rw [State.lookup_renameVarToUnnamed hnone hroot, hlook]
     have hfresh' : (Ω_l.renameVarToUnnamed x u) (.unnamed u₀) = none := by
       rw [State.renameVarToUnnamed_apply_unnamed_ne x hne, hfreshAnon]
-    have hset_eq : (Ω_l.set (.unnamed u₀) (.borrowShr ℓ)).renameVarToUnnamed x u =
-        (Ω_l.renameVarToUnnamed x u).set (.unnamed u₀) (.borrowShr ℓ) :=
+    have hset_eq : (Ω_l.set (.unnamed u₀) (.borrowShr ℓ τ)).renameVarToUnnamed x u =
+        (Ω_l.renameVarToUnnamed x u).set (.unnamed u₀) (.borrowShr ℓ τ) :=
       State.renameVarToUnnamed_set_of_ne_unnamed (fun h => hne (Ident.unnamed.inj h)) _
     rw [hset_eq]
-    exact StateRel.freshSharedBorrow hlook' hfresh'
+    exact StateRel.freshSharedBorrow hlook' hfresh' hty
   | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions
       hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq
       hfreshSplits hneSplits hnodupSplits hrewSplits =>
@@ -872,7 +883,7 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
       (State.not_containsBorrowShrRes_renameVarToUnnamed hnoBor) hupd'
       hfreshLoan.renameVarToUnnamed
       ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_l).mpr huniq)
-  | @absEndDupSharedBorrow Ω_l A ℓ pre suf hA hvals hloan huniq =>
+  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf hA hvals hloan huniq =>
     refine ⟨Ω_l.maxUnnamed, fun u hu => ?_⟩
     have hnone := Ω_l.unnamed_eq_none_of_maxUnnamed_lt hu
     obtain ⟨h_l, v_l, hlook_l⟩ := hloan
@@ -943,6 +954,24 @@ theorem StateRel.exists_bound_renameVarToUnnamed {Ω_a Ω_b : State}
     have hnone := Ω_l.unnamed_eq_none_of_maxUnnamed_lt hu
     rw [State.renameVarToUnnamed_substLoan]
     exact StateRel.substLoan hfresh.renameVarToUnnamed (hvalid.renameVarToUnnamed hnone)
+  | @botCongr Ω_l Ω_r h τ₁ τ₂ hlook hupd hty huniq =>
+    refine ⟨Ω_l.maxUnnamed, fun u hu => ?_⟩
+    have hnone := Ω_l.unnamed_eq_none_of_maxUnnamed_lt hu
+    have hroot := State.root_ne_id_of_lookup_of_eq_none hlook hnone
+    have hlook' : (Ω_l.renameVarToUnnamed x u).lookup (h.renameVarToUnnamed x u) = some (.bot τ₁) := by
+      rw [State.lookup_renameVarToUnnamed hnone hroot, hlook]
+    have hupd' := State.update_renameVarToUnnamed (x := x) hnone hroot hupd
+    exact StateRel.botCongr hlook' hupd' hty
+      ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_l).mpr huniq)
+  | @borrowCongr Ω_l Ω_r h ℓ τ₁ τ₂ v₁ v₂ hv hlook hupd hty huniq =>
+    refine ⟨Ω_l.maxUnnamed, fun u hu => ?_⟩
+    have hnone := Ω_l.unnamed_eq_none_of_maxUnnamed_lt hu
+    have hroot := State.root_ne_id_of_lookup_of_eq_none hlook hnone
+    have hlook' : (Ω_l.renameVarToUnnamed x u).lookup (h.renameVarToUnnamed x u) = some v₁ := by
+      rw [State.lookup_renameVarToUnnamed hnone hroot, hlook]
+    have hupd' := State.update_renameVarToUnnamed (x := x) hnone hroot hupd
+    exact StateRel.borrowCongr hv hlook' hupd' hty
+      ((Hole.uniqueAbsIn_renameVarToUnnamed x u h Ω_l).mpr huniq)
 
 /-- If `StateRel (Ω_l.set (.var x) v_l) (Ω_r.set (.var x) v_r)` holds for a fresh variable `x`
     (`Ω_l (.var x) = none`, `Ω_r (.var x) = none`), then there exists a fresh anonymous variable `u`
@@ -977,7 +1006,7 @@ theorem Val.containsLoan_false_of_isAnonClearable {v : Val}
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.containsLoan, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem Val.containsSym_false_of_isAnonClearable {v : Val}
@@ -991,7 +1020,7 @@ theorem Val.containsSym_false_of_isAnonClearable {v : Val}
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.containsSym, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem Val.containsBorrowShrRes_false_of_isAnonClearable {v : Val}
@@ -1005,7 +1034,7 @@ theorem Val.containsBorrowShrRes_false_of_isAnonClearable {v : Val}
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.containsBorrowShrRes, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem Val.substLoan_eq_self_of_isAnonClearable {v : Val}
@@ -1019,7 +1048,7 @@ theorem Val.substLoan_eq_self_of_isAnonClearable {v : Val}
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.substLoan, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem State.FreshLoan.set_of_isAnonClearable {Ω : State} {ℓ : Loan}
@@ -1069,7 +1098,7 @@ theorem Val.containsLoanShr_false_of_isAnonClearable {v : Val}
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.isAnonClearable] at hv
     simp [Val.containsLoanShr, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.isAnonClearable] at hv
 
 theorem State.not_containsLoanShr_set_of_isAnonClearable {Ω : State} {ℓ : Loan}
@@ -1174,13 +1203,13 @@ theorem RewriteBorrowShr.set_ne_root {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : State
   induction hrew with
   | refl => exact .refl _
   | step hprev hlook hupd huniq ih =>
-    rename_i Ω_a Ω_b h
+    rename_i Ω_a Ω_b h τ
     have hnone₁ := (hprev.eq_none_iff id).mp hnone
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook hnone₁
-    have hlook' : (Ω_a.set id v).lookup h = some (.borrowShr ℓ₀) := by
+    have hlook' : (Ω_a.set id v).lookup h = some (.borrowShr ℓ₀ τ) := by
       rw [State.lookup_set_ne_root Ω_a v hne, hlook]
-    have hupd' : (Ω_a.set id v).update h (.borrowShr ℓ₁) = some (Ω_b.set id v) := by
-      rw [State.update_set_ne_root Ω_a v (.borrowShr ℓ₁) hne, hupd]; rfl
+    have hupd' : (Ω_a.set id v).update h (.borrowShr ℓ₁ τ) = some (Ω_b.set id v) := by
+      rw [State.update_set_ne_root Ω_a v (.borrowShr ℓ₁ τ) hne, hupd]; rfl
     exact .step ih hlook' hupd' ((Hole.uniqueAbsIn_set h Ω_a id v).mpr huniq)
 
 theorem RewriteBorrowShrRes.set_ne_root {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : State}
@@ -1189,22 +1218,22 @@ theorem RewriteBorrowShrRes.set_ne_root {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : St
   induction hrew with
   | refl => exact .refl _
   | stepShr hprev hlook hupd huniq ih =>
-    rename_i Ω_a Ω_b h
+    rename_i Ω_a Ω_b h τ
     have hnone₁ := (hprev.eq_none_iff id).mp hnone
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook hnone₁
-    have hlook' : (Ω_a.set id v).lookup h = some (.borrowShr ℓ₀) := by
+    have hlook' : (Ω_a.set id v).lookup h = some (.borrowShr ℓ₀ τ) := by
       rw [State.lookup_set_ne_root Ω_a v hne, hlook]
-    have hupd' : (Ω_a.set id v).update h (.borrowShr ℓ₁) = some (Ω_b.set id v) := by
-      rw [State.update_set_ne_root Ω_a v (.borrowShr ℓ₁) hne, hupd]; rfl
+    have hupd' : (Ω_a.set id v).update h (.borrowShr ℓ₁ τ) = some (Ω_b.set id v) := by
+      rw [State.update_set_ne_root Ω_a v (.borrowShr ℓ₁ τ) hne, hupd]; rfl
     exact .stepShr ih hlook' hupd' ((Hole.uniqueAbsIn_set h Ω_a id v).mpr huniq)
   | stepRes hprev hlook hupd huniq ih =>
-    rename_i Ω_a Ω_b h
+    rename_i Ω_a Ω_b h τ
     have hnone₁ := (hprev.eq_none_iff id).mp hnone
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook hnone₁
-    have hlook' : (Ω_a.set id v).lookup h = some (.borrowRes ℓ₀) := by
+    have hlook' : (Ω_a.set id v).lookup h = some (.borrowRes ℓ₀ τ) := by
       rw [State.lookup_set_ne_root Ω_a v hne, hlook]
-    have hupd' : (Ω_a.set id v).update h (.borrowRes ℓ₁) = some (Ω_b.set id v) := by
-      rw [State.update_set_ne_root Ω_a v (.borrowRes ℓ₁) hne, hupd]; rfl
+    have hupd' : (Ω_a.set id v).update h (.borrowRes ℓ₁ τ) = some (Ω_b.set id v) := by
+      rw [State.update_set_ne_root Ω_a v (.borrowRes ℓ₁ τ) hne, hupd]; rfl
     exact .stepRes ih hlook' hupd' ((Hole.uniqueAbsIn_set h Ω_a id v).mpr huniq)
 
 theorem RewriteBorrowShrList.set_ne_root {splits : List (Loan × Loan)} {Ω₀ Ω₁ : State}
@@ -1264,7 +1293,7 @@ theorem StateRel.set_var_of_isAnonClearable {Ω_l Ω_r : State}
       rw [State.update_set_ne_root Ω_l v (.sym σ τ) hne, hupd]; rfl
     exact StateRel.toSymbolic hlook' hplain (hfresh.set_of_isAnonClearable (.var x) hv) hupd' hsize hty
       ((Hole.uniqueAbsIn_set h Ω_l (.var x) v).mpr huniq)
-  | @moveValue Ω_l Ω₁ h w u₀ τ hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize =>
+  | @moveValue Ω_l Ω₁ h w u₀ τ hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty =>
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
     have hlook' : (Ω_l.set (.var x) v).lookup h = some w := by
       rw [State.lookup_set_ne_root Ω_l v hne, hlook]
@@ -1273,7 +1302,7 @@ theorem StateRel.set_var_of_isAnonClearable {Ω_l Ω_r : State}
     have hfresh' : (Ω₁.set (.var x) v) (.unnamed u₀) = none := by
       rw [State.set_ne _ _ (hne_uv u₀), hfresh]
     rw [State.set_set_comm Ω₁ w v (hne_uv u₀)]
-    exact StateRel.moveValue hlook' hnoOuter hnotInBor hnotInAbs hupd' hfresh' hsize
+    exact StateRel.moveValue hlook' hnoOuter hnotInBor hnotInAbs hupd' hfresh' hsize hnotBot hty
   | @toAbs Ω_l u₀ w As hlook htoAbs hnodup hfresh =>
     have hlook' : (Ω_l.set (.var x) v) (.unnamed u₀) = some w := by
       rw [State.set_ne _ _ (hne_uv u₀), hlook]
@@ -1299,7 +1328,7 @@ theorem StateRel.set_var_of_isAnonClearable {Ω_l Ω_r : State}
       exact ⟨hf.set_of_isAnonClearable (.var x) hv, hc⟩
   | @clearAbs Ω_l A hA hempty huniq =>
     exact StateRel.clearAbs hA hempty huniq
-  | @freshMutLoan Ω_l Ω₁ h w ℓ τ u₀ hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs =>
+  | @freshMutLoan Ω_l Ω₁ h w ℓ τ u₀ hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty =>
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
     have hlook' : (Ω_l.set (.var x) v).lookup h = some w := by
       rw [State.lookup_set_ne_root Ω_l v hne, hlook]
@@ -1309,16 +1338,16 @@ theorem StateRel.set_var_of_isAnonClearable {Ω_l Ω_r : State}
       rw [State.set_ne _ _ (hne_uv u₀), hfreshAnon]
     rw [State.set_set_comm Ω₁ (.borrowMut ℓ w) v (hne_uv u₀)]
     exact StateRel.freshMutLoan hlook' (hfreshLoan.set_of_isAnonClearable (.var x) hv) hupd' hfresh' hsize
-      hnotInShr hnotInAbs
-  | @freshSharedLoan Ω_l Ω_r h w ℓ hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr =>
+      hnotInShr hnotInAbs hty
+  | @freshSharedLoan Ω_l Ω_r h w ℓ hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan =>
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
     have hlook' : (Ω_l.set (.var x) v).lookup h = some w := by
       rw [State.lookup_set_ne_root Ω_l v hne, hlook]
     have hupd' : (Ω_l.set (.var x) v).update h (.loanShr ℓ w) = some (Ω_r.set (.var x) v) := by
       rw [State.update_set_ne_root Ω_l v (.loanShr ℓ w) hne, hupd]; rfl
     exact StateRel.freshSharedLoan hlook' (hfreshLoan.set_of_isAnonClearable (.var x) hv) hupd' hnotLoanShr
-      ((Hole.uniqueAbsIn_set h Ω_l (.var x) v).mpr huniq) hnotStepShr
-  | @reborrowMutBorrow Ω_l Ω₁ h ℓ₀ ℓ₁ w τ u₀ hlook hfreshLoan hupd hfreshAnon hsize huniq =>
+      ((Hole.uniqueAbsIn_set h Ω_l (.var x) v).mpr huniq) hnotStepShr hcan
+  | @reborrowMutBorrow Ω_l Ω₁ h ℓ₀ ℓ₁ w τ u₀ hlook hfreshLoan hupd hfreshAnon hsize huniq hty =>
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
     have hlook' : (Ω_l.set (.var x) v).lookup h = some (.borrowMut ℓ₀ w) := by
       rw [State.lookup_set_ne_root Ω_l v hne, hlook]
@@ -1328,15 +1357,15 @@ theorem StateRel.set_var_of_isAnonClearable {Ω_l Ω_r : State}
       rw [State.set_ne _ _ (hne_uv u₀), hfreshAnon]
     rw [State.set_set_comm Ω₁ (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)) v (hne_uv u₀)]
     exact StateRel.reborrowMutBorrow hlook' (hfreshLoan.set_of_isAnonClearable (.var x) hv) hupd' hfresh' hsize
-      ((Hole.uniqueAbsIn_set h Ω_l (.var x) v).mpr huniq)
-  | @freshSharedBorrow Ω_l h ℓ w u₀ hlook hfreshAnon =>
+      ((Hole.uniqueAbsIn_set h Ω_l (.var x) v).mpr huniq) hty
+  | @freshSharedBorrow Ω_l h ℓ w u₀ τ hlook hfreshAnon hty =>
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
     have hlook' : (Ω_l.set (.var x) v).lookup h = some (.loanShr ℓ w) := by
       rw [State.lookup_set_ne_root Ω_l v hne, hlook]
     have hfresh' : (Ω_l.set (.var x) v) (.unnamed u₀) = none := by
       rw [State.set_ne _ _ (hne_uv u₀), hfreshAnon]
-    rw [State.set_set_comm Ω_l (.borrowShr ℓ) v (hne_uv u₀)]
-    exact StateRel.freshSharedBorrow hlook' hfresh'
+    rw [State.set_set_comm Ω_l (.borrowShr ℓ τ) v (hne_uv u₀)]
+    exact StateRel.freshSharedBorrow hlook' hfresh' hty
   | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ w w_keep w_fresh splits absId regions
       hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq
       hfreshSplits hneSplits hnodupSplits hrewSplits =>
@@ -1386,7 +1415,7 @@ theorem StateRel.set_var_of_isAnonClearable {Ω_l Ω_r : State}
       (State.not_containsBorrowShrRes_set_of_isAnonClearable hnoBor (.var x) hv) hupd'
       (hfreshLoan.set_of_isAnonClearable (.var x) hv)
       ((Hole.uniqueAbsIn_set h Ω_l (.var x) v).mpr huniq)
-  | @absEndDupSharedBorrow Ω_l A ℓ pre suf hA hvals hloan huniq =>
+  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf hA hvals hloan huniq =>
     obtain ⟨h_l, v_l, hlook_l⟩ := hloan
     have hne_l := State.root_ne_id_of_lookup_of_eq_none hlook_l hx_l
     have hlook_l' : (Ω_l.set (.var x) v).lookup h_l = some (.loanShr ℓ v_l) := by
@@ -1448,6 +1477,22 @@ theorem StateRel.set_var_of_isAnonClearable {Ω_l Ω_r : State}
     rw [hsub_eq]
     exact StateRel.substLoan (hfresh.set_of_isAnonClearable (.var x) hv)
       (hvalid.set_of_isAnonClearable hx_l hv)
+  | @botCongr Ω_l Ω_r h τ₁ τ₂ hlook hupd hty huniq =>
+    have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
+    have hlook' : (Ω_l.set (.var x) v).lookup h = some (.bot τ₁) := by
+      rw [State.lookup_set_ne_root Ω_l v hne, hlook]
+    have hupd' : (Ω_l.set (.var x) v).update h (.bot τ₂) = some (Ω_r.set (.var x) v) := by
+      rw [State.update_set_ne_root Ω_l v (.bot τ₂) hne, hupd]; rfl
+    exact StateRel.botCongr hlook' hupd' hty
+      ((Hole.uniqueAbsIn_set h Ω_l (.var x) v).mpr huniq)
+  | @borrowCongr Ω_l Ω_r h ℓ τ₁ τ₂ v₁ v₂ hv hlook hupd hty huniq =>
+    have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
+    have hlook' : (Ω_l.set (.var x) v).lookup h = some v₁ := by
+      rw [State.lookup_set_ne_root Ω_l v hne, hlook]
+    have hupd' : (Ω_l.set (.var x) v).update h v₂ = some (Ω_r.set (.var x) v) := by
+      rw [State.update_set_ne_root Ω_l v v₂ hne, hupd]; rfl
+    exact StateRel.borrowCongr hv hlook' hupd' hty
+      ((Hole.uniqueAbsIn_set h Ω_l (.var x) v).mpr huniq)
 
 theorem ValStateRel.of_isAnonClearable {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
     {v : Val} (hv : v.isAnonClearable = Bool.true) :

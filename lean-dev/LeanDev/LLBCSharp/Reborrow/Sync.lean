@@ -721,13 +721,13 @@ theorem SharedReborrowVal.sync_wrap_or_split_kept_of_lookup_fresh {Ω : State}
     left
     exact ⟨.here, .lit l, .loanShr ℓ_r (.lit l), .here (.lit l), rfl, (fun _ _ h => nomatch h),
       Hole.ValHole.not_endsWithLoanShr_here, (fun h => False.elim (h rfl)), rfl, .loanShr_fresh (.lit l)⟩
-  | borrowShr ℓ =>
+  | borrowShr ℓ τ =>
     obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ) hlook_f
     simp only [Val.lookup, Option.some.injEq] at hlook_f; subst hlook_f
     simp only [Val.update, Option.some.injEq] at hupd_f; subst hupd_f
     left
-    exact ⟨.here, .borrowShr ℓ, .loanShr ℓ_r (.borrowShr ℓ), .here (.borrowShr ℓ), rfl, (fun _ _ h => nomatch h),
-      Hole.ValHole.not_endsWithLoanShr_here, (fun h => False.elim (h rfl)), rfl, .loanShr_fresh (.borrowShr ℓ)⟩
+    exact ⟨.here, .borrowShr ℓ τ, .loanShr ℓ_r (.borrowShr ℓ τ), .here (.borrowShr ℓ τ), rfl, (fun _ _ h => nomatch h),
+      Hole.ValHole.not_endsWithLoanShr_here, (fun h => False.elim (h rfl)), rfl, .loanShr_fresh (.borrowShr ℓ τ)⟩
   | sym hplain hfresh hsize hty =>
     obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_sym _ _) hlook_f
     simp only [Val.lookup, Option.some.injEq] at hlook_f; subst hlook_f
@@ -1156,13 +1156,13 @@ private theorem SharedReborrowVal.sync_wrap_or_split_fresh_of_lookup_keep_aux {�
     left
     exact ⟨.here, .lit l, .loanShr ℓ_r (.lit l), .here (.lit l), rfl, (fun _ _ h => nomatch h),
       Hole.ValHole.not_endsWithLoanShr_here, (fun h => False.elim (h rfl)), rfl, .loanShr_keep (.lit l)⟩
-  | borrowShr ℓ =>
+  | borrowShr ℓ τ =>
     obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ) hlook_k
     simp only [Val.lookup, Option.some.injEq] at hlook_k; subst hlook_k
     simp only [Val.update, Option.some.injEq] at hupd_k; subst hupd_k
     left
-    exact ⟨.here, .borrowShr ℓ, .loanShr ℓ_r (.borrowShr ℓ), .here (.borrowShr ℓ), rfl, (fun _ _ h => nomatch h),
-      Hole.ValHole.not_endsWithLoanShr_here, (fun h => False.elim (h rfl)), rfl, .loanShr_keep (.borrowShr ℓ)⟩
+    exact ⟨.here, .borrowShr ℓ τ, .loanShr ℓ_r (.borrowShr ℓ τ), .here (.borrowShr ℓ τ), rfl, (fun _ _ h => nomatch h),
+      Hole.ValHole.not_endsWithLoanShr_here, (fun h => False.elim (h rfl)), rfl, .loanShr_keep (.borrowShr ℓ τ)⟩
   | @sym v_s σ τ hplain hfresh hsize hty =>
     rcases Hole.ValHole.cases_head vh_k with rfl | ⟨δ₀, vh_k', rfl⟩
     · simp only [Val.lookup, Option.some.injEq] at hlook_k; subst hlook_k
@@ -1570,5 +1570,47 @@ theorem SharedReborrowVal.sync_wrap_or_split_fresh_of_lookup_keep {Ω : State}
   · exact Or.inr (Or.inl ⟨vh_l, u_l, v', vh_f_sym, w_sym, σ, τ, v_f_mid,
       hsync, hl, hnotL, hnotS, hne, hupd, hp, hlook_s, hupd_s, hno_s, hpl, hfr, hsz, hty⟩)
   · exact Or.inr (Or.inr h₃)
+
+theorem SharedReborrowSyncFresh.lookup_ty_eq {Ω : State}
+    {v v_k v_f u_l u_f : Val} {splits : List (Loan × Loan)} {vh_f vh_l : ValHole}
+    (hsync : SharedReborrowSyncFresh Ω v v_k v_f splits vh_f vh_l)
+    (hlook_l : v.lookup vh_l = some u_l)
+    (hlook_f : v_f.lookup vh_f = some u_f) :
+    u_l.ty = u_f.ty := by
+  induction hsync with
+  | here hpart =>
+    simp only [Val.lookup, Option.some.injEq] at hlook_l hlook_f
+    subst hlook_l hlook_f
+    exact hpart.ty_fresh.symm
+  | left _ _ ih | right _ _ ih | fst _ _ ih | snd _ _ ih
+  | loanShr_fresh _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
+    simp only [Val.lookup_prepend_eq] at hlook_l hlook_f
+    exact ih hlook_l hlook_f
+  | loanShr_keep _ _ ih =>
+    simp only [Val.lookup_prepend_eq] at hlook_l
+    exact ih hlook_l hlook_f
+
+theorem SharedReborrowSyncKeep.lookup_ty_eq {Ω : State}
+    {v v_k v_f u_l u_k : Val} {splits : List (Loan × Loan)} {vh_k vh_l : ValHole}
+    (hsync : SharedReborrowSyncKeep Ω v v_k v_f splits vh_k vh_l)
+    (hlook_l : v.lookup vh_l = some u_l)
+    (hlook_k : v_k.lookup vh_k = some u_k) :
+    u_l.ty = u_k.ty := by
+  induction hsync with
+  | here hpart =>
+    simp only [Val.lookup, Option.some.injEq] at hlook_l hlook_k
+    subst hlook_l hlook_k
+    exact hpart.ty_keep.symm
+  | sym _ _ _ _ _ =>
+    rw [hlook_l] at hlook_k
+    injection hlook_k with hEq
+    exact congrArg Val.ty hEq
+  | left _ _ ih | right _ _ ih | fst _ _ ih | snd _ _ ih
+  | loanShr_keep _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
+    simp only [Val.lookup_prepend_eq] at hlook_l hlook_k
+    exact ih hlook_l hlook_k
+  | loanShr_fresh _ _ ih =>
+    simp only [Val.lookup_prepend_eq] at hlook_l
+    exact ih hlook_l hlook_k
 
 end LeanDev.LLBCSharp

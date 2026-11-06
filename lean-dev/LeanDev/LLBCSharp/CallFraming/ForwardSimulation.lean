@@ -191,6 +191,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
       Ω''_r (.unnamed u_r) = none →
       v_p_r.sizeof = p.ty.sizeof →
       v_r.sizeof = p.ty.sizeof →
+      (h_r.insideBorrowedValue = Bool.true → EqUpToRegions v_r.ty v_p_r.ty) →
       ∃ Ω₁_l Ω'_l Ω''_l h_l v_l v_p_l u_l,
         ReorgStar .llbcPlus Ω_l Ω₁_l ∧
         EvalRval .llbcPlus Ω₁_l rv v_l Ω'_l ∧
@@ -201,6 +202,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
         Ω''_l (.unnamed u_l) = none ∧
         v_p_l.sizeof = p.ty.sizeof ∧
         v_l.sizeof = p.ty.sizeof ∧
+        (h_l.insideBorrowedValue = Bool.true → EqUpToRegions v_l.ty v_p_l.ty) ∧
         StateRel (Ω''_l.set (.unnamed u_l) v_p_l) (Ω''_r.set (.unnamed u_r) v_p_r)
 
   /-- `callSymbolic` framing and instantiation bridge (Lemmas D.5, D.6, D.7):
@@ -232,6 +234,7 @@ structure SimPreservationHyp (prog : Prog) : Prop where
       Ω'_r (.unnamed u) = none →
       v_p.sizeof = dest.ty.sizeof →
       v_out.sizeof = dest.ty.sizeof →
+      (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
       SimStepOutcome prog (k + 1) Ω_l (.call dest fnName args) [(.unit, Ω'_r.set (.unnamed u) v_p)]
 
 /-- Constructs `SimPreservationHyp prog` from the three symbolic-instantiation / call-framing
@@ -290,6 +293,7 @@ theorem SimPreservationHyp.of_symbolic {prog : Prog}
         Ω'_r (.unnamed u) = none →
         v_p.sizeof = dest.ty.sizeof →
         v_out.sizeof = dest.ty.sizeof →
+        (h.insideBorrowedValue = Bool.true → EqUpToRegions v_out.ty v_p.ty) →
         SimStepOutcome prog (k + 1) Ω_l (.call dest fnName args) [(.unit, Ω'_r.set (.unnamed u) v_p)]) :
     SimPreservationHyp prog where
   reorg_preserves := fun {Ω_l Ω_r _} hΩ_wf hrel hreorg_r => by
@@ -314,20 +318,22 @@ theorem SimPreservationHyp.of_symbolic {prog : Prog}
     obtain ⟨v_l, v'_l, hread_l, hcopy_l, _⟩ :=
       ReadPlace.copy_preserves_rel hΩ_wf hrel hread (CopyVal.llbcPlus_iff_llbcSharp.mpr hcopy)
     exact ⟨Ω_l, v_l, v'_l, .refl Ω_l, hread_l, hcopy_l, hrel⟩
-  assign_preserves := fun {Ω_l _ _ _ _ _ _ _ _ _} hΩ_l hΩ_wf hrel hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v => by
+  assign_preserves := fun {Ω_l _ _ _ _ _ _ _ _ _} hΩ_l hΩ_wf hrel hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor => by
     obtain ⟨v_l, Ω'_l, hrv_l, hval_rel⟩ :=
       EvalRval.preserves_rel hΩ_l hΩ_wf hrel (EvalRval.llbcPlus_iff_llbcSharp.mpr hrv)
     have hwrite_r : AssignWrite _ _ _ _ :=
-      ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v⟩
-    obtain ⟨_, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l⟩, hrel_out⟩ :=
+      ⟨_, _, _, _, hres, hlook, hoverwrite, hupd, hfresh, rfl, hsize_p, hsize_v, hty_bor⟩
+    obtain ⟨_, ⟨h_l, v_p_l, Ω''_l, u_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, rfl, hsize_p_l, hsize_v_l, hty_bor_l⟩, hrel_out⟩ :=
       AssignWrite.preserves_rel hval_rel hwrite_r hrv.canBeRval_true
     exact ⟨Ω_l, Ω'_l, Ω''_l, h_l, v_l, v_p_l, u_l, .refl Ω_l, hrv_l, hres_l, hlook_l, hover_l,
-      hupd_l, hfresh_l, hsize_p_l, hsize_v_l, hrel_out⟩
+      hupd_l, hfresh_l, hsize_p_l, hsize_v_l, hty_bor_l, hrel_out⟩
   callSymbolic_preserves := hcallSym
 
 /-- Complete instantiation of `SimPreservationHyp prog` for any symbolic program `prog`. -/
 theorem simPreservationHyp_holds {prog : Prog} : SimPreservationHyp prog :=
-  SimPreservationHyp.of_symbolic ifSymbolic_preserves matchSymbolic_preserves callSymbolic_preserves
+  SimPreservationHyp.of_symbolic ifSymbolic_preserves matchSymbolic_preserves
+    (fun hbc_fd ih_fuel hΩ_l hΩ_wf hrel₀ hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor =>
+      callSymbolic_preserves hbc_fd ih_fuel hΩ_l hΩ_wf hrel₀ hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor)
 
 /-- **Lemma D.5 (`forward_simulation_llbcSharp_to_llbcPlus`, Appendix D of arXiv:2404.02680)**:
     If every function in `prog` borrow-checks (`∀ fd ∈ prog, BorrowChecks prog fd`),
@@ -394,7 +400,7 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
           · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .seqUnit heval₀_l heval₁_l, hrel₂, hmem⟩)
         · exact Or.inr (Or.inr ⟨r₀, Ω₁_l, Ω₁_r, hr₀_np, .seqPropagate hr₀ heval₀_l, hrel₁, hnonunit hr₀⟩)
     · -- ifTrue
-      intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ ih Ω_l hΩ_l hΩ_wf hrel₀
+      intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ _ ih Ω_l hΩ_l hΩ_wf hrel₀
       obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hcond_l, hrel'⟩ := hhyp.ifTrue_preserves hΩ_wf hrel₀ hcond
       have hΩ₁_l := hreorg_l.isConcrete hΩ_l
       have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
@@ -406,7 +412,7 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
       · exact Or.inr (Or.inl ⟨Ω₂_l, .ifTrue hcond_l hpanic⟩)
       · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifTrue hcond_l heval_l, hrel₂, hmem⟩)
     · -- ifFalse
-      intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ ih Ω_l hΩ_l hΩ_wf hrel₀
+      intro Ω₀_r Ω'_r op s₀ s₁ S hcond _ _ ih Ω_l hΩ_l hΩ_wf hrel₀
       obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hcond_l, hrel'⟩ := hhyp.ifFalse_preserves hΩ_wf hrel₀ hcond
       have hΩ₁_l := hreorg_l.isConcrete hΩ_l
       have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
@@ -418,7 +424,7 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
       · exact Or.inr (Or.inl ⟨Ω₂_l, .ifFalse hcond_l hpanic⟩)
       · exact Or.inr (Or.inr ⟨r, Ω₂_l, Ω₂_r, hr_np, .ifFalse hcond_l heval_l, hrel₂, hmem⟩)
     · -- ifSymbolic
-      intro Ω₀_r Ω'_r op v σ s₀ s₁ S₀ S₁ hcond hsym _ _ ih₀ ih₁ Ω_l hΩ_l hΩ_wf hrel₀
+      intro Ω₀_r Ω'_r op v σ s₀ s₁ S₀ S₁ hcond hsym _ _ _ ih₀ ih₁ Ω_l hΩ_l hΩ_wf hrel₀
       obtain ⟨Ω₁_l, Ω'_l, hreorg_l, hbranch⟩ := hhyp.ifSymbolic_preserves hΩ_l hΩ_wf hrel₀ hcond hsym
       have hΩ₁_l := hreorg_l.isConcrete hΩ_l
       have hΩ₁_wf := hreorg_l.preserves_wf hΩ_wf
@@ -474,12 +480,12 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
       apply SimStepOutcome.of_reorgStar hreorg_l
       exact Or.inr (Or.inr ⟨.unit, Ω₁_l, Ω₀_r, by decide, .output hread_l hcopy_l, hrel₁, List.mem_singleton.mpr rfl⟩)
     · -- assign
-      intro Ω₀_r Ω'_r Ω''_r p rv h_r v_r v_p_r u_r hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v Ω_l hΩ_l hΩ_wf hrel₀
-      obtain ⟨Ω₁_l, Ω'_l, Ω''_l, h_l, v_l, v_p_l, u_l, hreorg_l, hrv_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, hsize_p_l, hsize_v_l, hrel_fin⟩ :=
-        hhyp.assign_preserves hΩ_l hΩ_wf hrel₀ hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v
+      intro Ω₀_r Ω'_r Ω''_r p rv h_r v_r v_p_r u_r hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v _ _ _ hty_bor Ω_l hΩ_l hΩ_wf hrel₀
+      obtain ⟨Ω₁_l, Ω'_l, Ω''_l, h_l, v_l, v_p_l, u_l, hreorg_l, hrv_l, hres_l, hlook_l, hover_l, hupd_l, hfresh_l, hsize_p_l, hsize_v_l, hty_bor_l, hrel_fin⟩ :=
+        hhyp.assign_preserves hΩ_l hΩ_wf hrel₀ hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor
       apply SimStepOutcome.of_reorgStar hreorg_l
       exact Or.inr (Or.inr ⟨.unit, Ω''_l.set (.unnamed u_l) v_p_l, Ω''_r.set (.unnamed u_r) v_p_r,
-        by decide, .assign hrv_l hres_l hlook_l hover_l hupd_l hfresh_l hsize_p_l hsize_v_l,
+        by decide, .assign hrv_l hres_l hlook_l hover_l hupd_l hfresh_l hsize_p_l hsize_v_l hty_bor_l,
         hrel_fin, List.mem_singleton.mpr rfl⟩)
     · -- ret
       intro Ω₀_r Ω_l _ _ hrel₀
@@ -514,10 +520,11 @@ theorem forward_simulation_llbcSharp_to_llbcPlus
         · exact Or.inr (Or.inr ⟨.ret, Ω₁_l, Ω₁_r, by decide, .loopReturn heval_b, hrel₁, hmem_s⟩)
     · -- callSymbolic
       intro Ω₀_r Ω_n Ω_abs Ω'_r dest fnName args fd argVals As v_out v_p h u
-        hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v Ω_l hΩ_l hΩ_wf hrel₀
+        hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
+        _ _ _ _ _ hty_bor Ω_l hΩ_l hΩ_wf hrel₀
       have hfd_mem : fd ∈ prog := List.mem_of_find?_eq_some hfd
       exact hhyp.callSymbolic_preserves (hbc fd hfd_mem) (fun hΩ_b hΩ_b_wf => ih_fuel hΩ_b hΩ_b_wf) hΩ_l hΩ_wf hrel₀
-        hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
+        hfd hargs hinst habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v hty_bor
     · -- join
       intro Ω₀_r s S₀ S _ hjoin _ ih Ω_l hΩ_l hΩ_wf hrel₀
       rcases ih Ω_l hΩ_l hΩ_wf hrel₀ with hdiv | hpanic | ⟨r, Ω₁_l, Ω₀_post, hr_np, heval_l, hrel₁, hmem₀⟩

@@ -330,7 +330,7 @@ theorem SharedReborrowVal.set_of_not_containsSym_fresh {Ω : State} {v v_k v_f :
     SharedReborrowVal (Ω.set id u) v v_k v_f splits := by
   induction h with
   | lit l => exact .lit l
-  | borrowShr ℓ => exact .borrowShr ℓ
+  | borrowShr ℓ τ => exact .borrowShr ℓ τ
   | @sym _ σ _ hplain hfs hsize hty =>
     exact .sym hplain (State.FreshSym.set_of_false hfs id (hno σ (by simp [Val.containsSym]))) hsize hty
   | left τ _ ih =>
@@ -354,8 +354,8 @@ theorem SharedReborrowVal.set_of_not_containsSym_fresh {Ω : State} {v v_k v_f :
 inductive ValCopyLoanRel (R : Loan → Loan → Prop) : Val → Val → Prop where
   | lit (l : Lit) : ValCopyLoanRel R (.lit l) (.lit l)
   | sym (σ : SymId) (τ : Ty) : ValCopyLoanRel R (.sym σ τ) (.sym σ τ)
-  | borrowShr {ℓ_l ℓ_r : Loan} (hR : R ℓ_l ℓ_r) :
-      ValCopyLoanRel R (.borrowShr ℓ_l) (.borrowShr ℓ_r)
+  | borrowShr {ℓ_l ℓ_r : Loan} (τ : Ty) (hR : R ℓ_l ℓ_r) :
+      ValCopyLoanRel R (.borrowShr ℓ_l τ) (.borrowShr ℓ_r τ)
   | left {u₀ w₀ : Val} (τ₁ : Ty) (h : ValCopyLoanRel R u₀ w₀) :
       ValCopyLoanRel R (.left u₀ τ₁) (.left w₀ τ₁)
   | right {u₀ w₀ : Val} (τ₀ : Ty) (h : ValCopyLoanRel R u₀ w₀) :
@@ -367,42 +367,42 @@ theorem ValCopyLoanRel.eq_of_imp_eq {R : Loan → Loan → Prop} {u w : Val}
     (h : ValCopyLoanRel R u w) (himp : ∀ ℓ_l ℓ_r, R ℓ_l ℓ_r → ℓ_l = ℓ_r) : w = u := by
   induction h with
   | lit _ | sym _ _ => rfl
-  | borrowShr hR => rw [himp _ _ hR]
+  | borrowShr _ hR => rw [himp _ _ hR]
   | left _ _ ih | right _ _ ih => rw [ih]
   | pair _ _ ih₀ ih₁ => rw [ih₀, ih₁]
 
 theorem ValCopyLoanRel.containsSym_eq {R : Loan → Loan → Prop} {u w : Val}
     (h : ValCopyLoanRel R u w) (σ : SymId) : w.containsSym σ = u.containsSym σ := by
   induction h with
-  | lit _ | sym _ _ | borrowShr _ => rfl
+  | lit _ | sym _ _ | borrowShr _ _ => rfl
   | left _ _ ih | right _ _ ih => simpa [Val.containsSym] using ih
   | pair _ _ ih₀ ih₁ => simp [Val.containsSym, ih₀, ih₁]
 
 theorem ValCopyLoanRel.containsLoanShr_false_left {R : Loan → Loan → Prop} {u w : Val}
     (h : ValCopyLoanRel R u w) (ℓ : Loan) : u.containsLoanShr ℓ = Bool.false := by
   induction h with
-  | lit _ | sym _ _ | borrowShr _ => rfl
+  | lit _ | sym _ _ | borrowShr _ _ => rfl
   | left _ _ ih | right _ _ ih => simpa [Val.containsLoanShr] using ih
   | pair _ _ ih₀ ih₁ => simp [Val.containsLoanShr, ih₀, ih₁]
 
 theorem ValCopyLoanRel.containsLoanMut_false_left {R : Loan → Loan → Prop} {u w : Val}
     (h : ValCopyLoanRel R u w) (ℓ : Loan) : u.containsLoanMut ℓ = Bool.false := by
   induction h with
-  | lit _ | sym _ _ | borrowShr _ => rfl
+  | lit _ | sym _ _ | borrowShr _ _ => rfl
   | left _ _ ih | right _ _ ih => simpa [Val.containsLoanMut] using ih
   | pair _ _ ih₀ ih₁ => simp [Val.containsLoanMut, ih₀, ih₁]
 
 theorem ValCopyLoanRel.containsBorrowMut_false_left {R : Loan → Loan → Prop} {u w : Val}
     (h : ValCopyLoanRel R u w) (ℓ : Loan) : u.containsBorrowMut ℓ = Bool.false := by
   induction h with
-  | lit _ | sym _ _ | borrowShr _ => rfl
+  | lit _ | sym _ _ | borrowShr _ _ => rfl
   | left _ _ ih | right _ _ ih => simpa [Val.containsBorrowMut] using ih
   | pair _ _ ih₀ ih₁ => simp [Val.containsBorrowMut, ih₀, ih₁]
 
 theorem ValCopyLoanRel.containsLoan_eq_containsBorrowShrRes_right {R : Loan → Loan → Prop} {u w : Val}
     (h : ValCopyLoanRel R u w) (ℓ : Loan) : w.containsLoan ℓ = w.containsBorrowShrRes ℓ := by
   induction h with
-  | lit _ | sym _ _ | borrowShr _ => rfl
+  | lit _ | sym _ _ | borrowShr _ _ => rfl
   | left _ _ ih | right _ _ ih => simpa [Val.containsLoan, Val.containsBorrowShrRes] using ih
   | pair _ _ ih₀ ih₁ => simp [Val.containsLoan, Val.containsBorrowShrRes, ih₀, ih₁]
 
@@ -412,7 +412,7 @@ theorem ValCopyLoanRel.containsLoan_false_left {R : Loan → Loan → Prop} {u w
     u.containsLoan ℓ_bad = Bool.false := by
   induction h with
   | lit _ | sym _ _ => rfl
-  | borrowShr hR =>
+  | borrowShr _ hR =>
     simp only [Val.containsLoan, beq_eq_false_iff_ne]
     exact (hno _ _ hR).symm
   | left _ _ ih | right _ _ ih => simpa [Val.containsLoan] using ih
@@ -434,7 +434,7 @@ theorem ValCopyLoanRel.substLoan_eq {R : Loan → Loan → Prop} {ℓ_new ℓ_ol
     w = u.substLoan ℓ_new ℓ_old := by
   induction h with
   | lit _ | sym _ _ => rfl
-  | borrowShr hR => simp [Val.substLoan, ← hmap _ _ hR]
+  | borrowShr _ hR => simp [Val.substLoan, ← hmap _ _ hR]
   | left _ _ ih | right _ _ ih => simp [Val.substLoan, ← ih]
   | pair _ _ ih₀ ih₁ => simp [Val.substLoan, ← ih₀, ← ih₁]
 
@@ -453,7 +453,7 @@ theorem ValCopyLoanRel.mono {R₁ R₂ : Loan → Loan → Prop} (himp : ∀ ℓ
   induction h with
   | lit l => exact .lit l
   | sym σ τ => exact .sym σ τ
-  | borrowShr hR => exact .borrowShr (himp _ _ hR)
+  | borrowShr τ hR => exact .borrowShr τ (himp _ _ hR)
   | left τ₁ _ ih => exact .left τ₁ ih
   | right τ₀ _ ih => exact .right τ₀ ih
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
@@ -464,8 +464,8 @@ theorem ValCopyLoanRel.of_reborrow_nil {ℓ₀ ℓ₁ : Loan} {u w : Val}
   induction h with
   | lit l => exact .lit l
   | sym σ τ => exact .sym σ τ
-  | borrowShr hR =>
-    refine .borrowShr ⟨hR.1, ?_⟩
+  | borrowShr τ hR =>
+    refine .borrowShr τ ⟨hR.1, ?_⟩
     rcases hR.2.2 with ⟨rfl, rfl⟩ | ⟨_, hp, _⟩ | ⟨hne, _, rfl⟩
     · exact Or.inl ⟨rfl, rfl⟩
     · cases hp
@@ -481,15 +481,15 @@ theorem ValCopyLoanRel.reborrow_fst_step {ℓ₀ ℓ₁ : Loan} {splits : List (
   induction hloan with
   | lit l => exact .lit l
   | sym σ τ => exact .sym σ τ
-  | borrowShr hR =>
+  | borrowShr τ hR =>
     simp only [Val.substLoan]
     split
     · rename_i hEq
       simp only [beq_iff_eq] at hEq; subst hEq
-      exact .borrowShr ⟨hR.1, Or.inl ⟨rfl, rfl⟩⟩
+      exact .borrowShr τ ⟨hR.1, Or.inl ⟨rfl, rfl⟩⟩
     · rename_i hNe
       simp only [beq_iff_eq] at hNe
-      exact .borrowShr ⟨hR.1, Or.inr ⟨hR.1, rfl⟩⟩
+      exact .borrowShr τ ⟨hR.1, Or.inr ⟨hR.1, rfl⟩⟩
   | left τ₁ _ ih => exact .left τ₁ ih
   | right τ₀ _ ih => exact .right τ₀ ih
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
@@ -507,7 +507,7 @@ theorem ValCopyLoanRel.rewriteBorrowShr {ℓ₀ ℓ₁ : Loan} {u w : Val}
     rw [State.update_self_of_lookup_not_insideAbs hnotAbs hlook] at hupd
     injection hupd with hEq; subst hEq
     exact .refl _
-  | borrowShr hR =>
+  | borrowShr _ hR =>
     rcases hR.2 with ⟨rfl, rfl⟩ | ⟨_, rfl⟩
     · exact .step (.refl _) hlook hupd (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
     · rw [State.update_self_of_lookup_not_insideAbs hnotAbs hlook] at hupd
@@ -547,7 +547,7 @@ theorem ValCopyLoanRel.rewriteBorrowShrRes {ℓ₀ ℓ₁ : Loan} {u w : Val}
     rw [State.update_self_of_lookup_not_insideAbs hnotAbs hlook] at hupd
     injection hupd with hEq; subst hEq
     exact .refl _
-  | borrowShr hR =>
+  | borrowShr _ hR =>
     rcases hR.2 with ⟨rfl, rfl⟩ | ⟨_, rfl⟩
     · exact .stepShr (.refl _) hlook hupd (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
     · rw [State.update_self_of_lookup_not_insideAbs hnotAbs hlook] at hupd
@@ -630,16 +630,16 @@ theorem ValCopyLoanRel.decompose_reborrow {ℓ₀ ℓ₁ : Loan} {splits : List 
     obtain ⟨v₀, h₁₀, h₂₀⟩ := ih₀
     obtain ⟨v₁, h₁₁, h₂₁⟩ := ih₁
     exact ⟨.pair v₀ v₁, .pair h₁₀ h₁₁, .pair h₂₀ h₂₁⟩
-  | @borrowShr ℓ_l ℓ_r hR =>
+  | @borrowShr ℓ_l ℓ_r τ hR =>
     by_cases heq : ℓ_r = ℓ₁
     · rcases hR.2.2 with ⟨h₁, h₂⟩ | ⟨p, hp, _, heq_bad⟩ | ⟨hbad, _, _⟩
       · subst h₁ h₂
-        refine ⟨.borrowShr ℓ_r, .borrowShr ⟨hR.1, Or.inl ⟨rfl, rfl⟩⟩, .borrowShr ⟨?_, Or.inr ⟨?_, rfl⟩⟩⟩
+        refine ⟨.borrowShr ℓ_r τ, .borrowShr τ ⟨hR.1, Or.inl ⟨rfl, rfl⟩⟩, .borrowShr τ ⟨?_, Or.inr ⟨?_, rfl⟩⟩⟩
         · intro p hp; exact (hneSplits p hp).symm
         · intro p hp; exact (hneSplits p hp).symm
       · exact False.elim (hneSplits p hp (heq ▸ heq_bad.symm))
       · exact False.elim (hbad heq)
-    · refine ⟨.borrowShr ℓ_l, .borrowShr ⟨hR.1, Or.inr ⟨hR.1, rfl⟩⟩, .borrowShr ⟨hR.2.1, ?_⟩⟩
+    · refine ⟨.borrowShr ℓ_l τ, .borrowShr τ ⟨hR.1, Or.inr ⟨hR.1, rfl⟩⟩, .borrowShr τ ⟨hR.2.1, ?_⟩⟩
       rcases hR.2.2 with ⟨heq_bad, _⟩ | ⟨p, hp, heq₁, heq₂⟩ | ⟨_, hnot_r, rfl⟩
       · exact False.elim (heq heq_bad)
       · exact Or.inl ⟨p, hp, heq₁, heq₂⟩
@@ -663,20 +663,20 @@ theorem ValCopyLoanRel.step_splits {p₀ p₁ : Loan} {rest : List (Loan × Loan
     obtain ⟨v₀, h₁₀, h₂₀⟩ := ih₀
     obtain ⟨v₁, h₁₁, h₂₁⟩ := ih₁
     exact ⟨.pair v₀ v₁, .pair h₁₀ h₁₁, .pair h₂₀ h₂₁⟩
-  | @borrowShr ℓ_l ℓ_r hR =>
+  | @borrowShr ℓ_l ℓ_r τ hR =>
     by_cases heq : ℓ_r = p₁
     · rcases hR.2 with ⟨p, hp, heq₁, heq₂⟩ | ⟨hnot, _⟩
       · cases hp with
         | head =>
           have hne₁ : ℓ_l ≠ p₁ := hR.1 (p₀, p₁) (.head _)
-          refine ⟨.borrowShr p₁, .borrowShr ⟨hne₁, Or.inl ⟨rfl, heq₁⟩⟩, .borrowShr ⟨?_, Or.inr ⟨?_, heq.symm⟩⟩⟩
+          refine ⟨.borrowShr p₁ τ, .borrowShr τ ⟨hne₁, Or.inl ⟨rfl, heq₁⟩⟩, .borrowShr τ ⟨?_, Or.inr ⟨?_, heq.symm⟩⟩⟩
           · intro q hq; exact (hnot_rest q hq).symm
           · intro q hq; exact heq ▸ (hnot_rest q hq).symm
         | tail _ hmem =>
           exact False.elim (hnot_rest p hmem (heq ▸ heq₂.symm))
       · exact False.elim (hnot (p₀, p₁) (.head _) heq)
     · have hne₁ : ℓ_l ≠ p₁ := hR.1 (p₀, p₁) (.head _)
-      refine ⟨.borrowShr ℓ_l, .borrowShr ⟨hne₁, Or.inr ⟨hne₁, rfl⟩⟩, .borrowShr ⟨fun q hq => hR.1 q (.tail _ hq), ?_⟩⟩
+      refine ⟨.borrowShr ℓ_l τ, .borrowShr τ ⟨hne₁, Or.inr ⟨hne₁, rfl⟩⟩, .borrowShr τ ⟨fun q hq => hR.1 q (.tail _ hq), ?_⟩⟩
       rcases hR.2 with ⟨p, hp, heq₁, heq₂⟩ | ⟨hnot, heq_l⟩
       · cases hp with
         | head => exact False.elim (heq heq₂)
@@ -710,7 +710,9 @@ theorem ValCopyLoanRel.to_fst_and_list {ℓ₀ ℓ₁ : Loan} {splits : List (Lo
 
 inductive ValSymRel (Ω_r : State) : Val → Val → Prop where
   | lit (l : Lit) : ValSymRel Ω_r (.lit l) (.lit l)
-  | borrowShr (ℓ : Loan) : ValSymRel Ω_r (.borrowShr ℓ) (.borrowShr ℓ)
+  | borrowShr (ℓ : Loan) {τ_l τ_r : Ty}
+      (hty : EqUpToRegions τ_l τ_r := by exact .refl _) :
+      ValSymRel Ω_r (.borrowShr ℓ τ_l) (.borrowShr ℓ τ_r)
   | sym (u : Val) (σ' : SymId) (τ : Ty)
       (hplain : u.isPlainVal = Bool.true)
       (hsz : u.sizeof = τ.sizeof)
@@ -736,8 +738,11 @@ theorem ValSymRel.stateRel_of_update {Ω_base : State} {u w : Val}
     (hfresh_all : ∀ σ, w.containsSym σ = Bool.true → Ω_cur.FreshSym σ) :
     StateRel Ω_cur Ω_next := by
   induction hsym generalizing h Ω_cur Ω_next with
-  | lit _ | borrowShr _ =>
+  | lit _ =>
     exact StateRel.of_update_self_priv hnotAbs hlook hupd
+  | borrowShr _ hty =>
+    exact StateRel.borrowCongr (Or.inl ⟨rfl, rfl⟩) hlook hupd hty
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
   | sym u σ' τ hplain hsz hty _ =>
     exact StateRel.toSymbolic hlook hplain
       (hfresh_all σ' (by simp [Val.containsSym])) hupd hsz hty
@@ -869,7 +874,7 @@ theorem Val.ImmValRel.lift_copyVal {R : Loan → Loan → Prop} {Ω_l Ω_r : Sta
       ValCopyLoanRel R v'_l v'_mid ∧
       ValSymRel Ω_r v'_mid v'_r := by
   induction hrel_v generalizing v'_r s with
-  | bot _ _ _ | loanMut _ _ _ _ | ignored _ _ _ | borrowRes _ _ | borrowMut _ =>
+  | bot _ _ _ | loanMut _ _ _ _ | ignored _ _ _ | borrowRes _ _ _ | borrowMut _ =>
     cases hcopy_r
   | loanShr_l _ ih =>
     obtain ⟨v'_l, v'_mid, next, hle, hbounds, hcopy_l, hloan, hsym⟩ := ih hcopy_r hs
@@ -884,12 +889,12 @@ theorem Val.ImmValRel.lift_copyVal {R : Loan → Loan → Prop} {Ω_l Ω_r : Sta
       exact ⟨.lit l, .lit l, s, Nat.le_refl s,
         fun σ hc => by simp [Val.containsSym] at hc,
         .scalar l, .lit l, .lit l⟩
-  | @borrowShr ℓ_l ℓ_r hR =>
+  | @borrowShr ℓ_l ℓ_r τ_l τ_r hR hty =>
     cases hcopy_r with
-    | sharedBorrow _ =>
-      exact ⟨.borrowShr ℓ_l, .borrowShr ℓ_r, s, Nat.le_refl s,
+    | sharedBorrow _ _ =>
+      exact ⟨.borrowShr ℓ_l τ_l, .borrowShr ℓ_r τ_l, s, Nat.le_refl s,
         fun σ hc => by simp [Val.containsSym] at hc,
-        .sharedBorrow ℓ_l, .borrowShr hR, .borrowShr ℓ_r⟩
+        .sharedBorrow ℓ_l τ_l, .borrowShr τ_l hR, .borrowShr ℓ_r hty⟩
   | sym σ τ u_l hplain hsz hty =>
     cases hcopy_r with
     | @sym _ σ' _ _ hfresh_r =>
@@ -940,7 +945,7 @@ theorem ValSymRel.freshSym_of_containsSym {Ω_base : State} {u w : Val}
     (hc : w.containsSym σ = Bool.true) :
     Ω_base.FreshSym σ := by
   induction hsym with
-  | lit _ | borrowShr _ => simp [Val.containsSym] at hc
+  | lit _ | borrowShr _ _ => simp [Val.containsSym] at hc
   | sym _ σ' _ _ _ _ hfresh =>
     simp only [Val.containsSym, beq_iff_eq] at hc
     subst hc
@@ -987,12 +992,12 @@ theorem StateRel.reborrowSharedLoan_freshLoan_of_noMixedLoans
   rcases (State.containsLoan_iff_four Ω₂ ℓ₀).mp hcon with hls | hbs | hlm | hbm
   · apply hnoLoanShr
     rw [State.containsLoanShr_iff_anyValTree] at hls ⊢
-    exact hrew.anyValTree_imp (fun _ => rfl) (fun _ => rfl) hls
+    exact hrew.anyValTree_imp (fun _ _ => rfl) (fun _ _ => rfl) hls
   · exact hnoBor hbs
   · apply hno_lm
     rw [State.containsLoanMut_iff_anyValTree] at hlm ⊢
     rcases State.AnyValTree.of_update hupd
-        (hrew.anyValTree_imp (fun _ => rfl) (fun _ => rfl) hlm) with hΩ | hvf
+        (hrew.anyValTree_imp (fun _ _ => rfl) (fun _ _ => rfl) hlm) with hΩ | hvf
     · exact hΩ
     · simp only [Val.treeSum, fLoanMut, Nat.zero_add] at hvf
       exact State.AnyValTree.of_lookup hlook (by
@@ -1001,7 +1006,7 @@ theorem StateRel.reborrowSharedLoan_freshLoan_of_noMixedLoans
   · apply hno_bm
     rw [State.containsBorrowMut_iff_anyValTree] at hbm ⊢
     rcases State.AnyValTree.of_update hupd
-        (hrew.anyValTree_imp (fun _ => rfl) (fun _ => rfl) hbm) with hΩ | hvf
+        (hrew.anyValTree_imp (fun _ _ => rfl) (fun _ _ => rfl) hbm) with hΩ | hvf
     · exact hΩ
     · simp only [Val.treeSum, fBorMut, Nat.zero_add] at hvf
       exact State.AnyValTree.of_lookup hlook (by
@@ -1102,7 +1107,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
       (by rw [State.update_set_ne_root Ω_l v'_l (.sym σ₀ τ) hne, hupd]; rfl)
       hsize hty
       ((Hole.uniqueAbsIn_set h₀ Ω_l (.var x) v'_l).mpr huniq)
-  | @moveValue Ω_l Ω₁ h₀ w u₀ τ hlook hnoOuter hnotInShr hnotInAbs hupd hfreshAnon hsize =>
+  | @moveValue Ω_l Ω₁ h₀ w u₀ τ hlook hnoOuter hnotInShr hnotInAbs hupd hfreshAnon hsize hnotBot hty =>
     refine finish_copy_step (immStepRel_moveValue hlook hupd hsize) hread_r hcopy_r ?_
     intro x v'_l v'_mid hx_l _ hloan _
     rw [hloan.eq_of_imp_eq (fun _ _ h => h)]
@@ -1113,7 +1118,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
       hnoOuter hnotInShr hnotInAbs
       (by rw [State.update_set_ne_root Ω_l v'_l (.bot τ) hne, hupd]; rfl)
       (by rw [State.set_ne _ _ (hne_uv u₀), hfreshAnon])
-      hsize
+      hsize hnotBot hty
   | @toAbs Ω_l u₀ w As hu hto hnodup hfresh =>
     refine finish_copy_step (immStepRel_toAbs hu hto) hread_r hcopy_r ?_
     intro x v'_l v'_mid _ _ hloan _
@@ -1159,7 +1164,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
     intro x v'_l v'_mid _ _ hloan _
     rw [hloan.eq_of_imp_eq (fun _ _ h => h.1)]
     exact StateRel.clearAbs hA hempty huniq
-  | @freshMutLoan Ω_l Ω₁ h₀ w ℓ τ u₀ hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs =>
+  | @freshMutLoan Ω_l Ω₁ h₀ w ℓ τ u₀ hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty =>
     refine finish_copy_step (immStepRel_freshMutLoan hlook hfreshLoan hupd hsize) hread_r hcopy_r ?_
     intro x v'_l v'_mid hx_l _ hloan _
     rw [hloan.eq_of_imp_eq (fun _ _ h => h.1)]
@@ -1170,8 +1175,8 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
       (State.FreshLoan.set_of_false hfreshLoan (.var x) (hloan.containsLoan_false_left fun _ _ h => h.2))
       (by rw [State.update_set_ne_root Ω_l v'_l (.loanMut ℓ τ) hne, hupd]; rfl)
       (by rw [State.set_ne _ _ (hne_uv u₀), hfreshAnon])
-      hsize hnotInShr hnotInAbs
-  | @freshSharedLoan Ω_l Ω_r h₀ w ℓ₀ hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr =>
+      hsize hnotInShr hnotInAbs hty
+  | @freshSharedLoan Ω_l Ω_r h₀ w ℓ₀ hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan =>
     refine finish_copy_step (immStepRel_freshSharedLoan hlook hfreshLoan hupd) hread_r hcopy_r ?_
     intro x v'_l v'_mid hx_l _ hloan _
     rw [hloan.eq_of_imp_eq (fun _ _ h => h.1)]
@@ -1182,8 +1187,8 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
       (by rw [State.update_set_ne_root Ω_l v'_l (.loanShr ℓ₀ w) hne, hupd]; rfl)
       hnotLoanShr
       ((Hole.uniqueAbsIn_set h₀ Ω_l (.var x) v'_l).mpr huniq)
-      hnotStepShr
-  | @reborrowMutBorrow Ω_l Ω₁ h₀ ℓ₀ ℓ₁ w τ u₀ hlook hfreshLoan hupd hfreshAnon hsize huniq =>
+      hnotStepShr hcan
+  | @reborrowMutBorrow Ω_l Ω₁ h₀ ℓ₀ ℓ₁ w τ u₀ hlook hfreshLoan hupd hfreshAnon hsize huniq hty =>
     refine finish_copy_step (immStepRel_reborrowMutBorrow hlook hfreshLoan hupd) hread_r hcopy_r ?_
     intro x v'_l v'_mid hx_l _ hloan _
     rw [hloan.eq_of_imp_eq (fun _ _ h => h.1)]
@@ -1196,15 +1201,17 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
       (by rw [State.set_ne _ _ (hne_uv u₀), hfreshAnon])
       hsize
       ((Hole.uniqueAbsIn_set h₀ Ω_l (.var x) v'_l).mpr huniq)
-  | @freshSharedBorrow Ω_l h₀ ℓ w u₀ hlook hfreshAnon =>
-    refine finish_copy_step (immStepRel_freshSharedBorrow _ _ _) hread_r hcopy_r ?_
+      hty
+  | @freshSharedBorrow Ω_l h₀ ℓ w u₀ τ hlook hfreshAnon hty =>
+    refine finish_copy_step (immStepRel_freshSharedBorrow _ _ _ _) hread_r hcopy_r ?_
     intro x v'_l v'_mid hx_l _ hloan _
     rw [hloan.eq_of_imp_eq (fun _ _ h => h.1)]
     have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
-    rw [State.set_set_comm Ω_l (.borrowShr ℓ) v'_l (hne_uv u₀)]
+    rw [State.set_set_comm Ω_l (.borrowShr ℓ τ) v'_l (hne_uv u₀)]
     exact StateRel.freshSharedBorrow
       (by rw [State.lookup_set_ne_root Ω_l v'_l hne, hlook])
       (by rw [State.set_ne _ _ (hne_uv u₀), hfreshAnon])
+      hty
   | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ w v_keep v_fresh splits absId regions
       hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq
       hfreshSplits hneSplits hnodupSplits hrewSplits =>
@@ -1229,7 +1236,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
         have hcon₃ : Ω₃.containsSym σ :=
           State.containsSym_of_lookup_any hlook_sym₃ (by simp [Val.containsSym])
         have hcon_r := State.containsSym_pushAbs_of_containsSym
-          (A := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }) hcon₃
+          (A := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] }) hcon₃
         exact False.elim (State.freshSym_of_maxSym_lt (hmax_r σ hc) hcon_r)
     obtain ⟨v'_mid0, hstep₀, hlist⟩ := ValCopyLoanRel.to_fst_and_list hneSplits hnodupSplits hloan
     have hrew₁ := hrew.set_ne_root hx₁ v'_l
@@ -1293,7 +1300,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
       (State.FreshLoan.set_of_false hfreshLoan (.var x)
         (hloan.containsLoan_false_left fun _ _ h => h.2))
       ((Hole.uniqueAbsIn_set h₀ Ω_l (.var x) v'_l).mpr huniq)
-  | @absEndDupSharedBorrow Ω_l A ℓ pre suf hA hvals hloan_ex huniq =>
+  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf hA hvals hloan_ex huniq =>
     refine finish_copy_step (immStepRel_absEndDupSharedBorrow hA hvals) hread_r hcopy_r ?_
     intro x v'_l v'_mid hx_l _ hloan _
     rw [hloan.eq_of_imp_eq (fun _ _ h => h.1)]
@@ -1315,7 +1322,7 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
       refine hpart.set_of_not_containsSym_fresh (.var x) (fun σ hσ => ?_)
       cases hc : v'_l.containsSym σ
       · rfl
-      · let A_new : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }
+      · let A_new : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] }
         have hcon_r : (Ω_r.pushAbs A_new).containsSym σ :=
           Or.inr ⟨A_new, by simp [State.pushAbs], by simp [A_new, RegionAbs.containsSym, Val.containsSym, hσ]⟩
         exact False.elim (State.freshSym_of_maxSym_lt (hmax_r σ hc) hcon_r)
@@ -1400,5 +1407,25 @@ theorem copy_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r v'_r : Val}
         (hloan.containsLoanShr_false_left ℓ_old)
         (fun hnbr => hloan.containsBorrowShrRes_false_left fun _ _ hR => fun hEq => hnbr (hEq ▸ hR.1))
         hvalid)
+  | @botCongr Ω_l Ω_r h₀ τ₁ τ₂ hlook hupd hty huniq =>
+    refine finish_copy_step (immStepRel_botCongr hlook hupd hty) hread_r hcopy_r ?_
+    intro x v'_l v'_mid hx_l _ hloan _
+    rw [hloan.eq_of_imp_eq (fun _ _ h => h)]
+    have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
+    exact StateRel.botCongr
+      (by rw [State.lookup_set_ne_root Ω_l v'_l hne, hlook])
+      (by rw [State.update_set_ne_root Ω_l v'_l (.bot τ₂) hne, hupd]; rfl)
+      hty
+      ((Hole.uniqueAbsIn_set h₀ Ω_l (.var x) v'_l).mpr huniq)
+  | @borrowCongr Ω_l Ω_r h₀ ℓ τ₁ τ₂ v₁ v₂ hv hlook hupd hty huniq =>
+    refine finish_copy_step (immStepRel_borrowCongr hv hlook hupd hty) hread_r hcopy_r ?_
+    intro x v'_l v'_mid hx_l _ hloan _
+    rw [hloan.eq_of_imp_eq (fun _ _ h => h)]
+    have hne := State.root_ne_id_of_lookup_of_eq_none hlook hx_l
+    exact StateRel.borrowCongr hv
+      (by rw [State.lookup_set_ne_root Ω_l v'_l hne, hlook])
+      (by rw [State.update_set_ne_root Ω_l v'_l v₂ hne, hupd]; rfl)
+      hty
+      ((Hole.uniqueAbsIn_set h₀ Ω_l (.var x) v'_l).mpr huniq)
 
 end LeanDev.LLBCSharp

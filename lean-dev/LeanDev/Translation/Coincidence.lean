@@ -4,45 +4,39 @@ namespace LeanDev.LLBCSharp
 
 /-! ### 3.2 `CopyVal`, `EvalOp`, and `EvalRval` Coincidence -/
 
-theorem CopyVal.to_llbc {Ω : State} {v v' : Val}
-    (hcopy : CopyVal .llbc Ω v v') :
-    v.isConcrete = Bool.true ∧ v'.isConcrete = Bool.true ∧
-      LeanDev.LLBC.CopyVal (ofSymbolicVal v) (ofSymbolicVal v') := by
-  induction hcopy with
-  | scalar l => exact ⟨rfl, rfl, .scalar (ofSymbolicLit l)⟩
-  | sharedBorrow ℓ => exact ⟨rfl, rfl, .sharedBorrow ℓ⟩
-  | sharedLoan _ ih => exact ⟨ih.1, ih.2.1, .sharedLoan ih.2.2⟩
-  | sumLeft _ ih => exact ⟨ih.1, ih.2.1, .sumLeft ih.2.2⟩
-  | sumRight _ ih => exact ⟨ih.1, ih.2.1, .sumRight ih.2.2⟩
+theorem CopyVal.to_llbc_rel {S : State} {v_l : LeanDev.LLBC.Val} {v_s v'_s : Val}
+    (hv : ValEraseRel v_l v_s) (hcopy : CopyVal .llbc S v_s v'_s) :
+    ∃ v'_l, ValEraseRel v'_l v'_s ∧ LeanDev.LLBC.CopyVal v_l v'_l := by
+  generalize hm : SymMode.llbc = m at hcopy
+  induction hcopy generalizing v_l with
+  | scalar l =>
+    cases hv with
+    | lit l₀ => exact ⟨.lit l₀, .lit l₀, .scalar l₀⟩
+  | sharedBorrow ℓ τ =>
+    cases hv with
+    | borrowShr => exact ⟨.borrowShr ℓ, .borrowShr ℓ τ, .sharedBorrow ℓ⟩
+  | sharedLoan _ ih =>
+    cases hv with
+    | loanShr _ hv₀ =>
+      obtain ⟨v'_l, hv'_l, hcopy_l⟩ := ih hv₀
+      exact ⟨v'_l, hv'_l, .sharedLoan hcopy_l⟩
+  | sumLeft _ ih =>
+    cases hv with
+    | left hv₀ hsz =>
+      obtain ⟨v'_l, hv'_l, hcopy_l⟩ := ih hv₀
+      exact ⟨.left v'_l _, .left hv'_l hsz, .sumLeft hcopy_l⟩
+  | sumRight _ ih =>
+    cases hv with
+    | right hv₀ hsz =>
+      obtain ⟨v'_l, hv'_l, hcopy_l⟩ := ih hv₀
+      exact ⟨.right v'_l _, .right hv'_l hsz, .sumRight hcopy_l⟩
   | pair _ _ _ ih₀ ih₁ =>
-    exact ⟨by simp [Val.isConcrete, ih₀.1, ih₁.1], by simp [Val.isConcrete, ih₀.2.1, ih₁.2.1],
-      .pair ih₀.2.2 ih₁.2.2⟩
-  | sym hm => simp at hm
-
-theorem CopyVal.of_llbc {Ω : State} {v v' : LeanDev.LLBC.Val}
-    (hv : v.isLLBC = Bool.true) (hcopy : LeanDev.LLBC.CopyVal v v') :
-    v'.isLLBC = Bool.true ∧ CopyVal .llbc Ω (toSymbolicVal v) (toSymbolicVal v') := by
-  induction hcopy with
-  | scalar l => exact ⟨rfl, .scalar (toSymbolicLit l)⟩
-  | sharedBorrow ℓ => exact ⟨rfl, .sharedBorrow ℓ⟩
-  | ptr _ | loc _ _ => simp [LeanDev.LLBC.Val.isLLBC] at hv
-  | sharedLoan _ ih => exact ⟨(ih hv).1, .sharedLoan (ih hv).2⟩
-  | sumLeft _ ih => exact ⟨(ih hv).1, .sumLeft (ih hv).2⟩
-  | sumRight _ ih => exact ⟨(ih hv).1, .sumRight (ih hv).2⟩
-  | pair _ _ ih₀ ih₁ =>
-    rename_i v₀ v'₀ v₁ v'₁ _ _
-    simp [LeanDev.LLBC.Val.isLLBC] at hv
-    refine ⟨by simp [LeanDev.LLBC.Val.isLLBC, (ih₀ hv.1).1, (ih₁ hv.2).1],
-      .pair (ih₀ hv.1).2 (ih₁ hv.2).2 ?_⟩
-    intro σ hcon
-    rw [Val.containsSym_eq_false_of_isConcrete (toSymbolicVal_isConcrete v'₀) σ] at hcon
-    contradiction
-
-theorem CopyVal.iff_llbc {Ω : State} {v v' : LeanDev.LLBC.Val}
-    (hv : v.isLLBC = Bool.true) (hv' : v'.isLLBC = Bool.true) :
-    CopyVal .llbc Ω (toSymbolicVal v) (toSymbolicVal v') ↔ LeanDev.LLBC.CopyVal v v' := by
-  refine ⟨fun h => ?_, fun h => (CopyVal.of_llbc hv h).2⟩
-  simpa [ofSymbolicVal_toSymbolicVal_of_isLLBC hv, ofSymbolicVal_toSymbolicVal_of_isLLBC hv'] using h.to_llbc.2.2
+    cases hv with
+    | pair hv₀ hv₁ =>
+      obtain ⟨v'₀_l, hv'₀_l, hcopy₀_l⟩ := ih₀ hv₀
+      obtain ⟨v'₁_l, hv'₁_l, hcopy₁_l⟩ := ih₁ hv₁
+      exact ⟨.pair v'₀_l v'₁_l, .pair hv'₀_l hv'₁_l, .pair hcopy₀_l hcopy₁_l⟩
+  | sym hm' => subst hm; simp at hm'
 
 theorem hstage_of_caller_callee {φ : LeanDev.LLBC.ScopedVar → Option Var}
     (hcc : ∀ sv, sv.frame < 0 → φ sv = none) {Ω : LeanDev.LLBC.State} {y : Var} :
@@ -63,8 +57,7 @@ theorem EvalOp.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
     (hop : op₀.renameVars (shiftVar k) = op)
     (heval : EvalOp .llbc S op v_s S')
     (hstage : ∀ z y, Ω (.scoped ⟨-1, z⟩) ≠ none → op.mentionsVar y = true → φ ⟨-1, z⟩ ≠ some y) :
-    ∃ v_l Ω', v_l.isLLBC = Bool.true ∧ StackRel k φ Ω' S' ∧
-      v_s = toSymbolicVal v_l ∧
+    ∃ v_l Ω', ValEraseRel v_l v_s ∧ StackRel k φ Ω' S' ∧
       LeanDev.LLBC.EvalOp .llbc Ω (ofSymbolicOperand op₀) v_l Ω' := by
   generalize hmode : SymMode.llbc = m at heval
   induction heval generalizing k φ Ω op₀ with
@@ -78,21 +71,19 @@ theorem EvalOp.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
         have hment : (Operand.move p_s).mentionsVar p_s.rootVar = true := by simp [Operand.mentionsVar]
         exact hstage z p_s.rootVar hnone hment
       obtain ⟨h_l, hhole, hres_l⟩ := ResolvePlace.to_llbc_stack hrel hres hop hstage_p
-      obtain ⟨v_l, hv_l, hlook_l, rfl⟩ := HoleRel.lookup_inv hrel hhole hlook
+      obtain ⟨v_l, hlook_l, hv_l⟩ := HoleRel.lookup_inv hrel hhole hlook
       have hty := ofSymbolicPlace_ty p₀
       have hty_eq : p₀.ty = p_s.ty := by rw [← Place.ty_renameVars (shiftVar k) p₀, hop]
-      have h_isLLBC_bot : (LeanDev.LLBC.Val.bot (ofSymbolicTy p₀.ty)).isLLBC = Bool.true := by
-        simp [LeanDev.LLBC.Val.isLLBC]
-      have h_toSymb_bot : toSymbolicVal (LeanDev.LLBC.Val.bot (ofSymbolicTy p₀.ty)) = .bot p_s.ty := by
-        simp [toSymbolicVal, toSymbolicTy_ofSymbolicTy, hty_eq]
-      rw [← h_toSymb_bot] at hupd
-      obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole h_isLLBC_bot hupd
-      have hupd_l' : Ω.update h_l (.bot (ofSymbolicPlace p₀).ty) = some Ω' := by rw [hty]; exact hupd_l
+      have hbot : ValEraseRel (.bot (ofSymbolicPlace p₀).ty) (.bot p_s.ty) := by
+        rw [hty, hty_eq]
+        exact ValEraseRel.bot_ofSymbolicTy p_s.ty
+      obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole hbot hupd
       have hvalid_l : LeanDev.LLBC.Val.canMove .llbc v_l = Bool.true := by
-        simpa [Val.canMove, LeanDev.LLBC.Val.canMove, toSymbolicVal_canTakeMutBor_of_isLLBC hv_l] using hvalid
+        rwa [hv_l.canMove_eq]
       have hsize_l : v_l.sizeof = (ofSymbolicPlace p₀).ty.sizeof := by
-        simpa [toSymbolicVal_sizeof_of_isLLBC hv_l, hty_eq] using hsize
-      exact ⟨v_l, Ω', hv_l, hrel', rfl, .move hres_l hlook_l hvalid_l hupd_l' hsize_l⟩
+        rw [hv_l.sizeof_eq, hty, ofSymbolicTy_sizeof, hty_eq]
+        exact hsize
+      exact ⟨v_l, Ω', hv_l, hrel', .move hres_l hlook_l hvalid_l hupd_l hsize_l⟩
     | _ => simp [Operand.renameVars] at hop
   | @copy S_cur p_s v_s v_s' hread hcopy =>
     subst hmode
@@ -103,12 +94,9 @@ theorem EvalOp.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
         intro z hnone
         have hment : (Operand.copy p_s).mentionsVar p_s.rootVar = true := by simp [Operand.mentionsVar]
         exact hstage z p_s.rootVar hnone hment
-      obtain ⟨v₀, hv₀, rfl, hread_l⟩ := ReadPlace.to_llbc_stack hrel hop hread hstage_p
-      obtain ⟨-, hv'_conc, hcopy_llbc⟩ := hcopy.to_llbc
-      rw [ofSymbolicVal_toSymbolicVal_of_isLLBC hv₀] at hcopy_llbc
-      refine ⟨ofSymbolicVal v_s', Ω, ofSymbolicVal_isLLBC v_s', hrel,
-        (toSymbolicVal_ofSymbolicVal_of_isConcrete hv'_conc).symm,
-        .copy hread_l hcopy_llbc⟩
+      obtain ⟨v₀, hv₀, hread_l⟩ := ReadPlace.to_llbc_stack hrel hop hread hstage_p
+      obtain ⟨v'_l, hv'_l, hcopy_l⟩ := CopyVal.to_llbc_rel hv₀ hcopy
+      exact ⟨v'_l, Ω, hv'_l, hrel, .copy hread_l hcopy_l⟩
     | _ => simp [Operand.renameVars] at hop
   | const l =>
     subst hmode
@@ -116,7 +104,9 @@ theorem EvalOp.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
     | lit l₀ =>
       simp only [Operand.renameVars, Operand.lit.injEq] at hop
       subst hop
-      exact ⟨.lit (ofSymbolicLit l₀), Ω, rfl, hrel, by simp [toSymbolicVal, toSymbolicLit_ofSymbolicLit], .const (ofSymbolicLit l₀)⟩
+      have hlit : ValEraseRel (.lit (ofSymbolicLit l₀)) (.lit l₀) := by
+        simpa [toSymbolicLit_ofSymbolicLit] using ValEraseRel.lit (ofSymbolicLit l₀)
+      exact ⟨.lit (ofSymbolicLit l₀), Ω, hlit, hrel, .const (ofSymbolicLit l₀)⟩
     | _ => simp [Operand.renameVars] at hop
   | sumLeft _ ih =>
     subst hmode
@@ -124,9 +114,8 @@ theorem EvalOp.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
     | left op₀' τ₁' =>
       simp only [Operand.renameVars, Operand.left.injEq] at hop
       obtain ⟨hop', rfl⟩ := hop
-      obtain ⟨v_l, Ω', hv_l, hrel', rfl, hop_l⟩ := ih hrel hop' hstage
-      refine ⟨.left v_l (ofSymbolicTy τ₁'), Ω', by simp [LeanDev.LLBC.Val.isLLBC, hv_l], hrel', ?_, .sumLeft hop_l⟩
-      simp [toSymbolicVal, toSymbolicTy_ofSymbolicTy]
+      obtain ⟨v_l, Ω', hv_l, hrel', hop_l⟩ := ih hrel hop' hstage
+      exact ⟨.left v_l (ofSymbolicTy τ₁'), Ω', .left hv_l (ofSymbolicTy_sizeof τ₁'), hrel', .sumLeft hop_l⟩
     | _ => simp [Operand.renameVars] at hop
   | sumRight _ ih =>
     subst hmode
@@ -134,9 +123,8 @@ theorem EvalOp.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
     | right op₀' τ₀' =>
       simp only [Operand.renameVars, Operand.right.injEq] at hop
       obtain ⟨hop', rfl⟩ := hop
-      obtain ⟨v_l, Ω', hv_l, hrel', rfl, hop_l⟩ := ih hrel hop' hstage
-      refine ⟨.right v_l (ofSymbolicTy τ₀'), Ω', by simp [LeanDev.LLBC.Val.isLLBC, hv_l], hrel', ?_, .sumRight hop_l⟩
-      simp [toSymbolicVal, toSymbolicTy_ofSymbolicTy]
+      obtain ⟨v_l, Ω', hv_l, hrel', hop_l⟩ := ih hrel hop' hstage
+      exact ⟨.right v_l (ofSymbolicTy τ₀'), Ω', .right hv_l (ofSymbolicTy_sizeof τ₀'), hrel', .sumRight hop_l⟩
     | _ => simp [Operand.renameVars] at hop
   | pair _ _ _ ih₀ ih₁ =>
     subst hmode
@@ -144,85 +132,80 @@ theorem EvalOp.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
     | pair op₀' op₁' =>
       simp only [Operand.renameVars, Operand.pair.injEq] at hop
       obtain ⟨hop₀', hop₁'⟩ := hop
-      obtain ⟨v₀_l, Ω₁, hv₀_l, hrel₁, rfl, hop₀_l⟩ :=
+      obtain ⟨v₀_l, Ω₁, hv₀_l, hrel₁, hop₀_l⟩ :=
         ih₀ hrel hop₀' (fun z y hnone hment => hstage z y hnone (by dsimp [Operand.mentionsVar]; rw [hment]; rfl))
-      obtain ⟨v₁_l, Ω₂, hv₁_l, hrel₂, rfl, hop₁_l⟩ :=
+      obtain ⟨v₁_l, Ω₂, hv₁_l, hrel₂, hop₁_l⟩ :=
         ih₁ hrel₁ hop₁' (fun z y hnone₁ hment => hstage z y (fun h => hnone₁ (llbc_evalOp_scoped_none hop₀_l h))
           (by dsimp [Operand.mentionsVar]; rw [hment, Bool.or_true]))
-      exact ⟨.pair v₀_l v₁_l, Ω₂, by simp [LeanDev.LLBC.Val.isLLBC, hv₀_l, hv₁_l], hrel₂, rfl, .pair hop₀_l hop₁_l⟩
+      exact ⟨.pair v₀_l v₁_l, Ω₂, .pair hv₀_l hv₁_l, hrel₂, .pair hop₀_l hop₁_l⟩
     | _ => simp [Operand.renameVars] at hop
 
-theorem StackRel.sharedLoanStep_iff {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var} {Ω : LeanDev.LLBC.State} {S : State}
-    (hrel : StackRel k φ Ω S) {v : LeanDev.LLBC.Val} (hv : v.isLLBC = Bool.true) {v_s' : Val} {ℓ : Loan} :
-    SharedLoanStep S (toSymbolicVal v) v_s' ℓ ↔
-      ∃ v', v'.isLLBC = Bool.true ∧ v_s' = toSymbolicVal v' ∧
-        LeanDev.LLBC.SharedLoanStep Ω v v' ℓ := by
-  constructor
-  · rintro (⟨v'', hloan, rfl⟩ | ⟨hne, hfresh, rfl⟩)
-    · cases v <;> simp [toSymbolicVal] at hloan
-      rcases hloan with ⟨rfl, rfl⟩
-      exact ⟨_, hv, rfl, Or.inl ⟨_, rfl, rfl⟩⟩
-    · refine ⟨.loanShr ℓ v, hv, rfl, Or.inr ⟨fun ℓ₀ v'' hEq => ?_, (hrel.freshLoan_iff ℓ).mp hfresh, rfl⟩⟩
-      subst hEq; exact hne ℓ₀ (toSymbolicVal v'') rfl
-  · rintro ⟨v', _, rfl, (⟨v'', rfl, rfl⟩ | ⟨hne, hfresh, rfl⟩)⟩
-    · exact Or.inl ⟨toSymbolicVal v'', rfl, rfl⟩
-    · refine Or.inr ⟨fun ℓ₀ v'' hEq => ?_, (hrel.freshLoan_iff ℓ).mpr hfresh, rfl⟩
-      cases v <;> simp [toSymbolicVal] at hEq
-      rcases hEq with ⟨rfl, rfl⟩; exact hne _ _ rfl
+theorem ValEraseRel.inv_int {v_l : LeanDev.LLBC.Val} {n : Int}
+    (h : ValEraseRel v_l (.int n)) : v_l = .int n := by
+  generalize hw : Val.int n = w at h
+  cases h with
+  | lit l₀ => cases l₀ <;> simp [toSymbolicLit, Val.int] at hw <;> subst_vars; rfl
+  | _ => simp [Val.int] at hw
+
+theorem ValEraseRel.inv_bool {v_l : LeanDev.LLBC.Val} {b : Bool}
+    (h : ValEraseRel v_l (.lit (.bool b))) : v_l = .lit (.bool b) := by
+  generalize hw : Val.lit (.bool b) = w at h
+  cases h with
+  | lit l₀ => cases l₀ <;> simp [toSymbolicLit] at hw <;> subst_vars; rfl
+  | _ => cases hw
 
 theorem EvalRval.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var} {Ω : LeanDev.LLBC.State} {S : State}
     (hrel : StackRel k φ Ω S) {rv₀ : Rval} {rv : Rval} {v_s : Val} {S' : State}
     (hrv : rv₀.renameVars (shiftVar k) = rv)
     (heval : EvalRval .llbc S rv v_s S')
     (hcaller_callee : ∀ sv, sv.frame < 0 → φ sv = none) :
-    ∃ v_l Ω', v_l.isLLBC = Bool.true ∧ StackRel k φ Ω' S' ∧
-      v_s = toSymbolicVal v_l ∧
+    ∃ v_l Ω', ValEraseRel v_l v_s ∧ StackRel k φ Ω' S' ∧
       LeanDev.LLBC.EvalRval .llbc Ω (ofSymbolicRval rv₀) v_l Ω' := by
   cases heval with
   | op hop =>
     cases rv₀ with
     | op op₀ =>
       simp only [Rval.renameVars, Rval.op.injEq] at hrv
-      obtain ⟨v_l, Ω', hv_l, hrel', rfl, hop_l⟩ := EvalOp.to_llbc_stack hrel hrv hop (hstage_op_of_caller_callee hcaller_callee)
-      exact ⟨v_l, Ω', hv_l, hrel', rfl, .op hop_l⟩
+      obtain ⟨v_l, Ω', hv_l, hrel', hop_l⟩ := EvalOp.to_llbc_stack hrel hrv hop (hstage_op_of_caller_callee hcaller_callee)
+      exact ⟨v_l, Ω', hv_l, hrel', .op hop_l⟩
     | _ => simp [Rval.renameVars] at hrv
   | @mutBorrow _ p_s h_s v_s' ℓ τ hres hlook hvalid hfresh hupd hsize =>
     cases rv₀ with
     | mutBorrow p₀ =>
       simp only [Rval.renameVars, Rval.mutBorrow.injEq] at hrv
       obtain ⟨h_l, hhole, hres_l⟩ := ResolvePlace.to_llbc_stack hrel hres hrv (hstage_of_caller_callee hcaller_callee)
-      obtain ⟨v_llbc, hv_llbc, hlook_l, rfl⟩ := HoleRel.lookup_inv hrel hhole hlook
-      have hty_eq := toSymbolicTy_ofSymbolicTy τ
-      have h_isLLBC_loan : (LeanDev.LLBC.Val.loanMut ℓ (ofSymbolicTy τ)).isLLBC = Bool.true := by simp [LeanDev.LLBC.Val.isLLBC]
-      have h_toSymb_loan : toSymbolicVal (LeanDev.LLBC.Val.loanMut ℓ (ofSymbolicTy τ)) = .loanMut ℓ τ := by simp [toSymbolicVal, hty_eq]
-      rw [← h_toSymb_loan] at hupd
-      obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole h_isLLBC_loan hupd
-      have hvalid_l : v_llbc.canTakeMutBor = Bool.true := by simpa [toSymbolicVal_canTakeMutBor_of_isLLBC hv_llbc] using hvalid
+      obtain ⟨v_llbc, hlook_l, hv_llbc⟩ := HoleRel.lookup_inv hrel hhole hlook
+      obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole (ValEraseRel.loanMut_ofSymbolicTy ℓ τ) hupd
+      have hvalid_l : v_llbc.canTakeMutBor = Bool.true := by rwa [hv_llbc.canTakeMutBor_eq]
       have hfresh_l := (hrel.freshLoan_iff ℓ).mp hfresh
-      have hsize_l : v_llbc.sizeof = (ofSymbolicTy τ).sizeof := by simpa [toSymbolicVal_sizeof_of_isLLBC hv_llbc] using hsize
-      exact ⟨.borrowMut ℓ v_llbc, Ω', hv_llbc, hrel', rfl, .mutBorrow rfl hres_l hlook_l hvalid_l hfresh_l hupd_l hsize_l⟩
+      have hsize_l : v_llbc.sizeof = (ofSymbolicTy τ).sizeof := by
+        rw [hv_llbc.sizeof_eq, ofSymbolicTy_sizeof]; exact hsize
+      exact ⟨.borrowMut ℓ v_llbc, Ω', .borrowMut ℓ hv_llbc, hrel',
+        .mutBorrow rfl hres_l hlook_l hvalid_l hfresh_l hupd_l hsize_l⟩
     | _ => simp [Rval.renameVars] at hrv
-  | @sharedBorrow _ p_s h_s v_s' v'_s ℓ hres hlook hvalid hloan hupd =>
+  | @sharedBorrow _ p_s h_s v_s' v'_s ℓ hres hlook hvalid hloan hupd _ =>
     cases rv₀ with
     | sharedBorrow p₀ =>
       simp only [Rval.renameVars, Rval.sharedBorrow.injEq] at hrv
       obtain ⟨h_l, hhole, hres_l⟩ := ResolvePlace.to_llbc_stack hrel hres hrv (hstage_of_caller_callee hcaller_callee)
-      obtain ⟨v_llbc, hv_llbc, hlook_l, rfl⟩ := HoleRel.lookup_inv hrel hhole hlook
-      obtain ⟨v'_llbc, hv'_llbc, rfl, hloan_l⟩ := (hrel.sharedLoanStep_iff hv_llbc).mp hloan
+      obtain ⟨v_llbc, hlook_l, hv_llbc⟩ := HoleRel.lookup_inv hrel hhole hlook
+      obtain ⟨v'_llbc, hv'_llbc, hloan_l⟩ := hv_llbc.sharedLoanStep (hrel.freshLoan_iff ℓ).mp hloan
       obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole hv'_llbc hupd
-      have hvalid_l : v_llbc.canTakeImmBor = Bool.true := by simpa [toSymbolicVal_canTakeImmBor_of_isLLBC hv_llbc] using hvalid
-      exact ⟨.borrowShr ℓ, Ω', rfl, hrel', rfl, .sharedBorrow rfl hres_l hlook_l hvalid_l hloan_l hupd_l⟩
+      have hvalid_l : v_llbc.canTakeImmBor = Bool.true := by rwa [hv_llbc.canTakeImmBor_eq]
+      exact ⟨.borrowShr ℓ, Ω', .borrowShr ℓ v_s'.ty, hrel',
+        .sharedBorrow rfl hres_l hlook_l hvalid_l hloan_l hupd_l⟩
     | _ => simp [Rval.renameVars] at hrv
   | @reservedBorrow _ p_s h_s v_s' v'_s ℓ hres hlook hvalid hloan hupd =>
     cases rv₀ with
     | reservedBorrow p₀ =>
       simp only [Rval.renameVars, Rval.reservedBorrow.injEq] at hrv
       obtain ⟨h_l, hhole, hres_l⟩ := ResolvePlace.to_llbc_stack hrel hres hrv (hstage_of_caller_callee hcaller_callee)
-      obtain ⟨v_llbc, hv_llbc, hlook_l, rfl⟩ := HoleRel.lookup_inv hrel hhole hlook
-      obtain ⟨v'_llbc, hv'_llbc, rfl, hloan_l⟩ := (hrel.sharedLoanStep_iff hv_llbc).mp hloan
+      obtain ⟨v_llbc, hlook_l, hv_llbc⟩ := HoleRel.lookup_inv hrel hhole hlook
+      obtain ⟨v'_llbc, hv'_llbc, hloan_l⟩ := hv_llbc.sharedLoanStep (hrel.freshLoan_iff ℓ).mp hloan
       obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole hv'_llbc hupd
-      have hvalid_l : v_llbc.canTakeImmBor = Bool.true := by simpa [toSymbolicVal_canTakeImmBor_of_isLLBC hv_llbc] using hvalid
-      exact ⟨.borrowRes ℓ, Ω', rfl, hrel', rfl, .reservedBorrow rfl hres_l hlook_l hvalid_l hloan_l hupd_l⟩
+      have hvalid_l : v_llbc.canTakeImmBor = Bool.true := by rwa [hv_llbc.canTakeImmBor_eq]
+      exact ⟨.borrowRes ℓ, Ω', .borrowRes ℓ v_s'.ty, hrel',
+        .reservedBorrow rfl hres_l hlook_l hvalid_l hloan_l hupd_l⟩
     | _ => simp [Rval.renameVars] at hrv
   | unOpNeg hop =>
     cases rv₀ with
@@ -230,11 +213,9 @@ theorem EvalRval.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
       cases op₀ with
       | neg =>
         simp only [Rval.renameVars, Rval.unop.injEq] at hrv
-        obtain ⟨v_l, Ω', hv_l, hrel', heq, hop_l⟩ := EvalOp.to_llbc_stack hrel hrv.2 hop (hstage_op_of_caller_callee hcaller_callee)
-        have h_eq : v_l = ofSymbolicVal (toSymbolicVal v_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv_l).symm
-        rw [← heq] at h_eq
-        subst h_eq
-        exact ⟨.int (-_), Ω', rfl, hrel', rfl, .unOpNeg hop_l⟩
+        obtain ⟨v_l, Ω', hv_l, hrel', hop_l⟩ := EvalOp.to_llbc_stack hrel hrv.2 hop (hstage_op_of_caller_callee hcaller_callee)
+        cases hv_l.inv_int
+        exact ⟨.int (-_), Ω', .lit (.int (-_)), hrel', .unOpNeg hop_l⟩
       | not => simp [Rval.renameVars] at hrv
     | _ => simp [Rval.renameVars] at hrv
   | unOpNot hop =>
@@ -243,11 +224,9 @@ theorem EvalRval.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
       cases op₀ with
       | not =>
         simp only [Rval.renameVars, Rval.unop.injEq] at hrv
-        obtain ⟨v_l, Ω', hv_l, hrel', heq, hop_l⟩ := EvalOp.to_llbc_stack hrel hrv.2 hop (hstage_op_of_caller_callee hcaller_callee)
-        have h_eq : v_l = ofSymbolicVal (toSymbolicVal v_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv_l).symm
-        rw [← heq] at h_eq
-        subst h_eq
-        exact ⟨.lit (.bool (!_)), Ω', rfl, hrel', rfl, .unOpNot hop_l⟩
+        obtain ⟨v_l, Ω', hv_l, hrel', hop_l⟩ := EvalOp.to_llbc_stack hrel hrv.2 hop (hstage_op_of_caller_callee hcaller_callee)
+        cases hv_l.inv_bool
+        exact ⟨.lit (.bool (!_)), Ω', .lit (.bool (!_)), hrel', .unOpNot hop_l⟩
       | neg => simp [Rval.renameVars] at hrv
     | _ => simp [Rval.renameVars] at hrv
   | binOpAdd hop₀ hop₁ =>
@@ -257,14 +236,10 @@ theorem EvalRval.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
       | add =>
         simp only [Rval.renameVars, Rval.binop.injEq] at hrv
         obtain ⟨-, hrv₁, hrv₂⟩ := hrv
-        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, heq₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
-        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, heq₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
-        have h_eq₁ : v₁_l = ofSymbolicVal (toSymbolicVal v₁_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₁_l).symm
-        have h_eq₂ : v₂_l = ofSymbolicVal (toSymbolicVal v₂_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₂_l).symm
-        rw [← heq₁] at h_eq₁
-        rw [← heq₂] at h_eq₂
-        subst h_eq₁; subst h_eq₂
-        exact ⟨.int (_ + _), Ω₂, rfl, hrel₂, rfl, .binOpAdd hop₁_l hop₂_l⟩
+        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
+        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
+        cases hv₁_l.inv_int; cases hv₂_l.inv_int
+        exact ⟨.int (_ + _), Ω₂, .lit (.int (_ + _)), hrel₂, .binOpAdd hop₁_l hop₂_l⟩
       | _ => simp [Rval.renameVars] at hrv
     | _ => simp [Rval.renameVars] at hrv
   | binOpSub hop₀ hop₁ =>
@@ -274,14 +249,10 @@ theorem EvalRval.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
       | sub =>
         simp only [Rval.renameVars, Rval.binop.injEq] at hrv
         obtain ⟨-, hrv₁, hrv₂⟩ := hrv
-        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, heq₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
-        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, heq₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
-        have h_eq₁ : v₁_l = ofSymbolicVal (toSymbolicVal v₁_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₁_l).symm
-        have h_eq₂ : v₂_l = ofSymbolicVal (toSymbolicVal v₂_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₂_l).symm
-        rw [← heq₁] at h_eq₁
-        rw [← heq₂] at h_eq₂
-        subst h_eq₁; subst h_eq₂
-        exact ⟨.int (_ - _), Ω₂, rfl, hrel₂, rfl, .binOpSub hop₁_l hop₂_l⟩
+        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
+        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
+        cases hv₁_l.inv_int; cases hv₂_l.inv_int
+        exact ⟨.int (_ - _), Ω₂, .lit (.int (_ - _)), hrel₂, .binOpSub hop₁_l hop₂_l⟩
       | _ => simp [Rval.renameVars] at hrv
     | _ => simp [Rval.renameVars] at hrv
   | binOpMul hop₀ hop₁ =>
@@ -291,14 +262,10 @@ theorem EvalRval.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
       | mul =>
         simp only [Rval.renameVars, Rval.binop.injEq] at hrv
         obtain ⟨-, hrv₁, hrv₂⟩ := hrv
-        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, heq₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
-        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, heq₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
-        have h_eq₁ : v₁_l = ofSymbolicVal (toSymbolicVal v₁_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₁_l).symm
-        have h_eq₂ : v₂_l = ofSymbolicVal (toSymbolicVal v₂_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₂_l).symm
-        rw [← heq₁] at h_eq₁
-        rw [← heq₂] at h_eq₂
-        subst h_eq₁; subst h_eq₂
-        exact ⟨.int (_ * _), Ω₂, rfl, hrel₂, rfl, .binOpMul hop₁_l hop₂_l⟩
+        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
+        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
+        cases hv₁_l.inv_int; cases hv₂_l.inv_int
+        exact ⟨.int (_ * _), Ω₂, .lit (.int (_ * _)), hrel₂, .binOpMul hop₁_l hop₂_l⟩
       | _ => simp [Rval.renameVars] at hrv
     | _ => simp [Rval.renameVars] at hrv
   | binOpLe hop₀ hop₁ =>
@@ -308,14 +275,10 @@ theorem EvalRval.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
       | le =>
         simp only [Rval.renameVars, Rval.binop.injEq] at hrv
         obtain ⟨-, hrv₁, hrv₂⟩ := hrv
-        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, heq₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
-        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, heq₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
-        have h_eq₁ : v₁_l = ofSymbolicVal (toSymbolicVal v₁_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₁_l).symm
-        have h_eq₂ : v₂_l = ofSymbolicVal (toSymbolicVal v₂_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₂_l).symm
-        rw [← heq₁] at h_eq₁
-        rw [← heq₂] at h_eq₂
-        subst h_eq₁; subst h_eq₂
-        exact ⟨.lit (.bool (decide (_ ≤ _))), Ω₂, rfl, hrel₂, by simp [toSymbolicVal, toSymbolicLit], .binOpLe hop₁_l hop₂_l⟩
+        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
+        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
+        cases hv₁_l.inv_int; cases hv₂_l.inv_int
+        exact ⟨.lit (.bool (decide (_ ≤ _))), Ω₂, .lit (.bool (decide (_ ≤ _))), hrel₂, .binOpLe hop₁_l hop₂_l⟩
       | _ => simp [Rval.renameVars] at hrv
     | _ => simp [Rval.renameVars] at hrv
   | binOpEq hop₀ hop₁ =>
@@ -325,14 +288,10 @@ theorem EvalRval.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
       | eq =>
         simp only [Rval.renameVars, Rval.binop.injEq] at hrv
         obtain ⟨-, hrv₁, hrv₂⟩ := hrv
-        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, heq₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
-        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, heq₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
-        have h_eq₁ : v₁_l = ofSymbolicVal (toSymbolicVal v₁_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₁_l).symm
-        have h_eq₂ : v₂_l = ofSymbolicVal (toSymbolicVal v₂_l) := (ofSymbolicVal_toSymbolicVal_of_isLLBC hv₂_l).symm
-        rw [← heq₁] at h_eq₁
-        rw [← heq₂] at h_eq₂
-        subst h_eq₁; subst h_eq₂
-        exact ⟨.lit (.bool (decide (_ = _))), Ω₂, rfl, hrel₂, by simp [toSymbolicVal, toSymbolicLit], .binOpEq hop₁_l hop₂_l⟩
+        obtain ⟨v₁_l, Ω₁, hv₁_l, hrel₁, hop₁_l⟩ := EvalOp.to_llbc_stack hrel hrv₁ hop₀ (hstage_op_of_caller_callee hcaller_callee)
+        obtain ⟨v₂_l, Ω₂, hv₂_l, hrel₂, hop₂_l⟩ := EvalOp.to_llbc_stack hrel₁ hrv₂ hop₁ (hstage_op_of_caller_callee hcaller_callee)
+        cases hv₁_l.inv_int; cases hv₂_l.inv_int
+        exact ⟨.lit (.bool (decide (_ = _))), Ω₂, .lit (.bool (decide (_ = _))), hrel₂, .binOpEq hop₁_l hop₂_l⟩
       | _ => simp [Rval.renameVars] at hrv
     | _ => simp [Rval.renameVars] at hrv
   | unOpNegSym hm | unOpNotSym hm | binOpArithSym hm | binOpCmpSym hm => simp at hm
@@ -342,64 +301,60 @@ theorem Reorg.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Va
     ∃ Ω', StackRel k φ Ω' S' ∧ LeanDev.LLBC.Reorg .llbc Ω Ω' := by
   generalize hmode : SymMode.llbc = m at hreorg
   induction hreorg generalizing k φ Ω with
-  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize =>
+  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize _ _ _ =>
     subst hmode
-    obtain ⟨h_loan_l, v_loan_l, hhole_loan, hv_loan_llbc, hloan_l, heq_loan⟩ := HoleRel.of_lookup hrel hloan
-    cases v_loan_l <;> simp [toSymbolicVal] at heq_loan
-    obtain ⟨rfl, rfl⟩ := heq_loan
-    obtain ⟨h_bor_l, v_bor_l, hhole_bor, hv_bor_llbc, hbor_l, heq_bor⟩ := HoleRel.of_lookup hrel hbor
-    cases v_bor_l <;> simp [toSymbolicVal] at heq_bor
-    obtain ⟨rfl, rfl⟩ := heq_bor
-    simp only [LeanDev.LLBC.Val.isLLBC] at hv_bor_llbc
-    obtain ⟨Ω₁, hupd₁_l, hrel₁⟩ := HoleRel.update hrel hhole_bor (w := .bot) rfl hupd₁
-    obtain ⟨Ω', hupd₂_l, hrel'⟩ := HoleRel.update hrel₁ hhole_loan hv_bor_llbc hupd₂
-    refine ⟨Ω', hrel', .endMutBorrow (Or.inl rfl) hloan_l hbor_l ?_ ?_ hupd₁_l hupd₂_l ?_⟩
-    · rwa [HoleRel.insideBorrowedValue hhole_bor]
-    · simpa [toSymbolicVal_canEndMutBor_of_isLLBC hv_bor_llbc] using hvalid
-    · simpa [toSymbolicVal_sizeof_of_isLLBC hv_bor_llbc] using hsize
+    obtain ⟨h_loan_l, v_loan_l, hhole_loan, hloan_l, hv_loan⟩ := HoleRel.of_lookup hrel hloan
+    cases hv_loan with
+    | loanMut _ hsz_loan =>
+      obtain ⟨h_bor_l, v_bor_l, hhole_bor, hbor_l, hv_bor⟩ := HoleRel.of_lookup hrel hbor
+      cases hv_bor with
+      | borrowMut _ hv_inner =>
+        obtain ⟨Ω₁, hupd₁_l, hrel₁⟩ := HoleRel.update hrel hhole_bor ValEraseRel.bot_one hupd₁
+        obtain ⟨Ω', hupd₂_l, hrel'⟩ := HoleRel.update hrel₁ hhole_loan hv_inner hupd₂
+        refine ⟨Ω', hrel', .endMutBorrow (Or.inl rfl) hloan_l hbor_l ?_ ?_ hupd₁_l hupd₂_l ?_⟩
+        · rwa [HoleRel.insideBorrowedValue hhole_bor]
+        · rwa [hv_inner.canEndMutBor_eq]
+        · rw [hv_inner.sizeof_eq, hsz_loan]; exact hsize
   | endSharedReservedBorrow hlook hv hnotInBor hnotInAbs hloan hupd =>
     subst hmode
-    obtain ⟨h_l, v_l, hhole, hv_llbc, hlook_l, rfl⟩ := HoleRel.of_lookup hrel hlook
-    obtain ⟨h_loan_l, v_loan_l, hhole_loan, hv_loan_llbc, hloan_l, heq_loan⟩ := HoleRel.of_lookup hrel hloan
-    cases v_loan_l <;> simp [toSymbolicVal] at heq_loan
-    obtain ⟨rfl, rfl⟩ := heq_loan
-    obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole (w := .bot) rfl hupd
-    rcases hv with heq | heq
-    · cases v_l <;> simp [toSymbolicVal] at heq; subst heq
-      exact ⟨Ω', hrel', .endSharedReservedBorrow (Or.inl rfl) hlook_l (Or.inl rfl) (by rwa [HoleRel.insideBorrowedValue hhole]) hloan_l hupd_l⟩
-    · cases v_l <;> simp [toSymbolicVal] at heq; subst heq
-      exact ⟨Ω', hrel', .endSharedReservedBorrow (Or.inl rfl) hlook_l (Or.inr rfl) (by rwa [HoleRel.insideBorrowedValue hhole]) hloan_l hupd_l⟩
-  | endSharedLoan hlook hnoBor hupd =>
+    obtain ⟨h_l, v_l, hhole, hlook_l, hv_rel⟩ := HoleRel.of_lookup hrel hlook
+    obtain ⟨h_loan_l, v_loan_l, hhole_loan, hloan_l, hv_loan⟩ := HoleRel.of_lookup hrel hloan
+    cases hv_loan with
+    | loanShr _ _ =>
+      rcases hv with ⟨τ_b, rfl | rfl⟩
+      · cases hv_rel with
+        | borrowShr =>
+          obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole ValEraseRel.bot_one hupd
+          exact ⟨Ω', hrel', .endSharedReservedBorrow (Or.inl rfl) hlook_l (Or.inl rfl) (by rwa [HoleRel.insideBorrowedValue hhole]) hloan_l hupd_l⟩
+      · cases hv_rel with
+        | borrowRes =>
+          obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole ValEraseRel.bot_one hupd
+          exact ⟨Ω', hrel', .endSharedReservedBorrow (Or.inl rfl) hlook_l (Or.inr rfl) (by rwa [HoleRel.insideBorrowedValue hhole]) hloan_l hupd_l⟩
+  | endSharedLoan hlook hnoBor hupd _ _ =>
     subst hmode
-    obtain ⟨h_l, v_l, hhole, hv_llbc, hlook_l, heq_loan⟩ := HoleRel.of_lookup hrel hlook
-    cases v_l <;> simp [toSymbolicVal] at heq_loan
-    obtain ⟨rfl, rfl⟩ := heq_loan
-    simp only [LeanDev.LLBC.Val.isLLBC] at hv_llbc
-    obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole hv_llbc hupd
-    have hnoBor_l : ¬ Ω.containsBorrowShrRes _ := mt (hrel.containsBorrowShrRes_iff _).mpr hnoBor
-    exact ⟨Ω', hrel', .endSharedLoan (Or.inl rfl) hlook_l hnoBor_l (by simp) hupd_l⟩
-  | @activateReserved _ _ _ _ _ _ _ ℓ τ v hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize =>
+    obtain ⟨h_l, v_l, hhole, hlook_l, hv_loan⟩ := HoleRel.of_lookup hrel hlook
+    cases hv_loan with
+    | loanShr _ hv_inner =>
+      obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole hv_inner hupd
+      have hnoBor_l : ¬ Ω.containsBorrowShrRes _ := mt (hrel.containsBorrowShrRes_iff _).mpr hnoBor
+      exact ⟨Ω', hrel', .endSharedLoan (Or.inl rfl) hlook_l hnoBor_l (by simp) hupd_l⟩
+  | @activateReserved _ _ _ _ _ _ _ ℓ τ τ_b v hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize _ =>
     subst hmode
-    obtain ⟨h_loan_l, v_loan_l, hhole_loan, hv_loan_llbc, hloan_l, heq_loan⟩ := HoleRel.of_lookup hrel hloan
-    cases v_loan_l <;> simp [toSymbolicVal] at heq_loan
-    obtain ⟨rfl, rfl⟩ := heq_loan
-    simp only [LeanDev.LLBC.Val.isLLBC] at hv_loan_llbc
-    obtain ⟨h_bor_l, v_bor_l, hhole_bor, hv_bor_llbc, hbor_l, heq_bor⟩ := HoleRel.of_lookup hrel hbor
-    cases v_bor_l <;> simp [toSymbolicVal] at heq_bor
-    subst heq_bor
-    obtain ⟨Ω₁, hclear₁_l, hrel₁⟩ := HoleRel.update hrel hhole_bor (w := .bot) rfl hclear₁
-    obtain ⟨Ω₂, hclear₂_l, hrel₂⟩ := HoleRel.update hrel₁ hhole_loan hv_loan_llbc hclear₂
-    have hnoLoan_l : Ω₂.FreshLoan ℓ := (hrel₂.freshLoan_iff ℓ).mp hnoLoan
-    obtain ⟨Ω₃, hupd₁_l, hrel₃⟩ := HoleRel.update hrel hhole_bor (w := .borrowMut ℓ _) (by simp [LeanDev.LLBC.Val.isLLBC, hv_loan_llbc]) hupd₁
-    have hty_eq := toSymbolicTy_ofSymbolicTy τ
-    have h_isLLBC_loan : (LeanDev.LLBC.Val.loanMut ℓ (ofSymbolicTy τ)).isLLBC = Bool.true := by simp [LeanDev.LLBC.Val.isLLBC]
-    have h_toSymb_loan : toSymbolicVal (LeanDev.LLBC.Val.loanMut ℓ (ofSymbolicTy τ)) = .loanMut ℓ τ := by simp [toSymbolicVal, hty_eq]
-    rw [← h_toSymb_loan] at hupd₂
-    obtain ⟨Ω', hupd₂_l, hrel'⟩ := HoleRel.update hrel₃ hhole_loan h_isLLBC_loan hupd₂
-    refine ⟨Ω', hrel', .activateReserved (Or.inl rfl) hloan_l hbor_l ?_ ?_ hclear₁_l hclear₂_l hnoLoan_l hupd₁_l hupd₂_l ?_⟩
-    · simpa [toSymbolicVal_canEndMutBor_of_isLLBC hv_loan_llbc] using hvalid
-    · rwa [HoleRel.insideSharedValue hhole_loan]
-    · rw [← toSymbolicVal_sizeof_of_isLLBC hv_loan_llbc, ofSymbolicTy_sizeof]; exact hsize
+    obtain ⟨h_loan_l, v_loan_l, hhole_loan, hloan_l, hv_loan⟩ := HoleRel.of_lookup hrel hloan
+    cases hv_loan with
+    | loanShr _ hv_inner =>
+      obtain ⟨h_bor_l, v_bor_l, hhole_bor, hbor_l, hv_bor⟩ := HoleRel.of_lookup hrel hbor
+      cases hv_bor with
+      | borrowRes =>
+        obtain ⟨Ω₁, hclear₁_l, hrel₁⟩ := HoleRel.update hrel hhole_bor ValEraseRel.bot_one hclear₁
+        obtain ⟨Ω₂, hclear₂_l, hrel₂⟩ := HoleRel.update hrel₁ hhole_loan hv_inner hclear₂
+        have hnoLoan_l : Ω₂.FreshLoan ℓ := (hrel₂.freshLoan_iff ℓ).mp hnoLoan
+        obtain ⟨Ω₃, hupd₁_l, hrel₃⟩ := HoleRel.update hrel hhole_bor (.borrowMut ℓ hv_inner) hupd₁
+        obtain ⟨Ω', hupd₂_l, hrel'⟩ := HoleRel.update hrel₃ hhole_loan (ValEraseRel.loanMut_ofSymbolicTy ℓ τ) hupd₂
+        refine ⟨Ω', hrel', .activateReserved (Or.inl rfl) hloan_l hbor_l ?_ ?_ hclear₁_l hclear₂_l hnoLoan_l hupd₁_l hupd₂_l ?_⟩
+        · rwa [hv_inner.canEndMutBor_eq]
+        · rwa [HoleRel.insideSharedValue hhole_loan]
+        · rw [hv_inner.sizeof_eq, ofSymbolicTy_sizeof]; exact hsize
   | expandPair hm | endAbstraction hm => subst hmode; rcases hm with h | h <;> contradiction
   | seq _ _ ih₁ ih₂ =>
     subst hmode
@@ -426,19 +381,10 @@ theorem InitVars.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
     | cons hfresh hrest =>
       have hphi : φ ⟨0, x⟩ = some (shiftVar k x) := hactive x
       have hfresh_l : Ω (.var x) = none := by
-        cases h : Ω (.var x) with
-        | none => rfl
-        | some v =>
-          have hvar := hrel.var_eq ⟨0, x⟩ (shiftVar k x) hphi
-          rw [h] at hvar
-          simp only [Option.map_some] at hvar
-          rw [hfresh] at hvar
-          contradiction
-      have hbot_llbc : (LeanDev.LLBC.Val.bot (ofSymbolicTy τ)).isLLBC = true := by simp [LeanDev.LLBC.Val.isLLBC]
-      have hrel_set := StackRel.set_scoped hrel hphi (w := .bot (ofSymbolicTy τ)) hbot_llbc
-      have hbot_eq : toSymbolicVal (LeanDev.LLBC.Val.bot (ofSymbolicTy τ)) = .bot τ := by
-        simp [toSymbolicVal, toSymbolicTy_ofSymbolicTy]
-      rw [hbot_eq] at hrel_set
+        have hvar := hrel.var_rel ⟨0, x⟩ (shiftVar k x) hphi
+        rw [hfresh] at hvar
+        exact optRel_inv_none_right hvar
+      have hrel_set := StackRel.set_scoped hrel hphi (ValEraseRel.bot_ofSymbolicTy τ)
       obtain ⟨Ω', hinit', hrel'⟩ := ih hrel_set hrest
       exact ⟨Ω', .cons hfresh_l hinit', hrel'⟩
 
@@ -461,20 +407,15 @@ theorem DropVars.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
       obtain ⟨h_l, hhole, hres_l⟩ := ResolvePlace.to_llbc_stack hrel hres (p₀ := .var x τ) rfl (hstage_of_caller_callee hcaller_callee)
       cases hres_l with
       | base hdom =>
-        obtain ⟨v_p_l, hvp_llbc, hlook_l, rfl⟩ := HoleRel.lookup_inv hrel hhole hlook
+        obtain ⟨v_p_l, hlook_l, hvp_rel⟩ := HoleRel.lookup_inv hrel hhole hlook
         have hoverwrite_l : v_p_l.canOverwriteInAssign .llbc = true := by
-          simpa [toSymbolicVal_canOverwriteInAssign_of_isLLBC hvp_llbc] using hoverwrite
-        have hbot_llbc : (LeanDev.LLBC.Val.bot (ofSymbolicTy τ)).isLLBC = true := by simp [LeanDev.LLBC.Val.isLLBC]
-        have hbot_sym : toSymbolicVal (.bot (ofSymbolicTy τ)) = .bot τ := by simp [toSymbolicVal, toSymbolicTy_ofSymbolicTy]
-        rw [← hbot_sym] at hupd
-        obtain ⟨Ω₁, hupd_l, hrel₁⟩ := HoleRel.update hrel hhole hbot_llbc hupd
+          rwa [hvp_rel.canOverwriteInAssign_eq]
+        obtain ⟨Ω₁, hupd_l, hrel₁⟩ := HoleRel.update hrel hhole (ValEraseRel.bot_ofSymbolicTy τ) hupd
         have hfresh_l : Ω₁ (.unnamed u) = none := by
-          have h_unn := hrel₁.unnamed_eq u
+          have h_unn := hrel₁.unnamed_rel u
           rw [hfresh] at h_unn
-          cases h : Ω₁ (.unnamed u) with
-          | none => rfl
-          | some _ => rw [h] at h_unn; contradiction
-        have hrel_unn := StackRel.set_unnamed hrel₁ u hvp_llbc
+          exact optRel_inv_none_right h_unn
+        have hrel_unn := StackRel.set_unnamed hrel₁ u hvp_rel
         cases hhole with
         | id_scoped hphi =>
           have hy := hrel.active_map x _ hphi
@@ -482,7 +423,7 @@ theorem DropVars.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
           have hrel_erase := StackRel.erase_active_var hrel_unn x hphi
           obtain ⟨Ω₂, hdrop₂, hrel₂⟩ := ih hrel_erase hrest
           refine ⟨Ω₂, .cons (.base hdom) hlook_l hoverwrite_l hupd_l hfresh_l hdrop₂ ?_, hrel₂⟩
-          rw [← toSymbolicVal_sizeof_of_isLLBC hvp_llbc, ofSymbolicTy_sizeof]
+          rw [hvp_rel.sizeof_eq, ofSymbolicTy_sizeof]
           exact hsize_p
 
 theorem PopReturn.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
@@ -496,9 +437,9 @@ theorem PopReturn.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Op
     (hcallee_other_none : ∀ x, x ≠ ret_x → Ω (.scoped ⟨0, x⟩) = none) :
     ∃ Ω', LeanDev.LLBC.PopReturn .llbc Ω ret_x (ofSymbolicTy retTy) (ofSymbolicPlace dest) Ω' ∧ StackRel k φ Ω' S' := by
   cases hpop with
-  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
+  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v _hty_bor =>
     rename_i u
-    obtain ⟨v_ret_l, Ω₁, hv_isLLBC, hrel₁, rfl, hmove_l⟩ :=
+    obtain ⟨v_ret_l, Ω₁, hv_rel, hrel₁, hmove_l⟩ :=
       EvalOp.to_llbc_stack hrel (op₀ := .move (.var ret_x retTy)) rfl hmove
         (hstage_op_of_caller_callee (pushFrameMap_callee_none k' φ))
     have hrel_erased := StackRel.erase_active_var hrel₁ ret_x
@@ -520,22 +461,20 @@ theorem PopReturn.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Op
       hrel_erased
     obtain ⟨h_l, hhole, hres_l⟩ := ResolvePlace.to_llbc_stack hrel_popped hres (p₀ := dest) rfl
       (hstage_of_caller_callee hcaller_callee)
-    obtain ⟨v_p_l, hvp_llbc, hlook_l, rfl⟩ := HoleRel.lookup_inv hrel_popped hhole hlook
+    obtain ⟨v_p_l, hlook_l, hvp_rel⟩ := HoleRel.lookup_inv hrel_popped hhole hlook
     have hoverwrite_l : v_p_l.canOverwriteInAssign .llbc = true := by
-      simpa [toSymbolicVal_canOverwriteInAssign_of_isLLBC hvp_llbc] using hoverwrite
-    obtain ⟨Ω₂, hupd_l, hrel₂⟩ := HoleRel.update hrel_popped hhole hv_isLLBC hupd
+      rwa [hvp_rel.canOverwriteInAssign_eq]
+    obtain ⟨Ω₂, hupd_l, hrel₂⟩ := HoleRel.update hrel_popped hhole hv_rel hupd
     have hfresh_l : Ω₂ (.unnamed u) = none := by
-      have h_unn := hrel₂.unnamed_eq u
+      have h_unn := hrel₂.unnamed_rel u
       rw [hfresh] at h_unn
-      cases h : Ω₂ (.unnamed u) with
-      | none => rfl
-      | some _ => rw [h] at h_unn; contradiction
-    have hrel_unn := StackRel.set_unnamed hrel₂ u hvp_llbc
+      exact optRel_inv_none_right h_unn
+    have hrel_unn := StackRel.set_unnamed hrel₂ u hvp_rel
     have hdest_ty : (ofSymbolicPlace dest).ty.sizeof = (dest.renameVars (shiftVar k)).ty.sizeof := by
       simp [ofSymbolicPlace_ty, ofSymbolicTy_sizeof]
     refine ⟨_, .mk hmove_l hres_l hlook_l hoverwrite_l hupd_l hfresh_l ?_ ?_, hrel_unn⟩
-    · rw [← toSymbolicVal_sizeof_of_isLLBC hvp_llbc, hdest_ty]; exact hsize_p
-    · rw [← toSymbolicVal_sizeof_of_isLLBC hv_isLLBC, hdest_ty]; exact hsize_v
+    · rw [hvp_rel.sizeof_eq, hdest_ty]; exact hsize_p
+    · rw [hv_rel.sizeof_eq, hdest_ty]; exact hsize_v
 
 theorem freshVarShift_fresh_var (S : State) {y : Var} (h : S (.var y) ≠ none) (x : Var) :
     y ≠ shiftVar S.freshVarShift x := by
@@ -569,7 +508,7 @@ theorem StackRel.to_stage {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
     fun sv hlt => ?_,
     fun sv hgt hnone => ?_,
     fun sv₁ sv₂ y h₁ h₂ => ?_,
-    fun u => hrel.unnamed_eq u,
+    fun u => hrel.unnamed_rel u,
     fun sv y hphi => ?_,
     fun y hnone => ?_⟩
   · rcases sv with ⟨f, x⟩
@@ -640,7 +579,7 @@ theorem StackRel.to_stage {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
     cases f with
     | ofNat n =>
       change φ ⟨Int.ofNat n, x⟩ = some y at hphi
-      exact hrel.var_eq ⟨Int.ofNat n, x⟩ y hphi
+      exact hrel.var_rel ⟨Int.ofNat n, x⟩ y hphi
     | negSucc n =>
       cases n with
       | zero =>
@@ -649,7 +588,7 @@ theorem StackRel.to_stage {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
         have hnone := hcaller_callee ⟨Int.negSucc 0, x⟩ (by simp)
         have h_none_omega := hrel.callee_none ⟨Int.negSucc 0, x⟩ (by simp) hnone
         rw [h_none_omega]
-        rfl
+        exact .none
       | succ n =>
         change φ ⟨Int.negSucc (n + 1), x⟩ = some y at hphi
         have := hcaller_callee ⟨Int.negSucc (n + 1), x⟩ (by simp)
@@ -691,7 +630,7 @@ theorem StackRel.pushFrame_stage {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → O
     fun sv hlt => ?_,
     fun sv hgt hnone => ?_,
     fun sv₁ sv₂ y h₁ h₂ => ?_,
-    fun u => by rw [hpop_unnamed, hrel.unnamed_eq u],
+    fun u => by rw [hpop_unnamed]; exact hrel.unnamed_rel u,
     fun sv y hphi => ?_,
     fun y hnone => ?_⟩
   · rcases sv with ⟨f, z⟩
@@ -798,14 +737,14 @@ theorem StackRel.pushFrame_stage {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → O
         have h_eq : (Int.ofNat 0 - 1 : Int) = -1 := rfl
         rw [h_eq]
         have hstage : stageFrameMap k' φ ⟨-1, x⟩ = some (shiftVar k' x) := rfl
-        exact hrel.var_eq ⟨-1, x⟩ (shiftVar k' x) hstage
+        exact hrel.var_rel ⟨-1, x⟩ (shiftVar k' x) hstage
       | succ n =>
         change φ ⟨Int.ofNat n, x⟩ = some y at hphi
         have h_eq : (Int.ofNat (n + 1) - 1 : Int) = Int.ofNat n := by
           change (n + 1 : Int) - 1 = (n : Int); omega
         rw [h_eq]
         have hstage : stageFrameMap k' φ ⟨Int.ofNat n, x⟩ = some y := hphi
-        exact hrel.var_eq ⟨Int.ofNat n, x⟩ y hstage
+        exact hrel.var_rel ⟨Int.ofNat n, x⟩ y hstage
     | negSucc n => cases hphi
   · apply hrel.var_none y
     intro sv
@@ -860,17 +799,14 @@ theorem PassArgs.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Opt
           have hop_mem : op.renameVars (shiftVar k) ∈ (op :: ops).map (Operand.renameVars (shiftVar k)) := by
             simp [List.mem_cons]
           exact hstage z y hne_z (op.renameVars (shiftVar k)) hop_mem hment
-        obtain ⟨v_l, Ω₁, hv_llbc, hrel₁, heq_v, hop_l⟩ :=
+        obtain ⟨v_l, Ω₁, hv_rel, hrel₁, hop_l⟩ :=
           EvalOp.to_llbc_stack hrel rfl hop hstage_op
         have hphi_x : stageFrameMap k' φ ⟨-1, x⟩ = some (shiftVar k' x) := rfl
         have hfresh_l : Ω₁ (.calleeVar x) = none := by
-          have hvar := hrel₁.var_eq ⟨-1, x⟩ (shiftVar k' x) hphi_x
+          have hvar := hrel₁.var_rel ⟨-1, x⟩ (shiftVar k' x) hphi_x
           rw [hfresh] at hvar
-          cases h : Ω₁ (.calleeVar x) with
-          | none => rfl
-          | some _ => rw [h] at hvar; contradiction
-        have hrel_set := StackRel.set_scoped hrel₁ hphi_x (w := v_l) hv_llbc
-        rw [← heq_v] at hrel_set
+          exact optRel_inv_none_right hvar
+        have hrel_set := StackRel.set_scoped hrel₁ hphi_x hv_rel
         have hstage_rest : ∀ z y, (Ω₁.set (.calleeVar x) v_l) (.scoped ⟨-1, z⟩) ≠ none →
             ∀ op' ∈ ops.map (Operand.renameVars (shiftVar k)), op'.mentionsVar y = true →
               stageFrameMap k' φ ⟨-1, z⟩ ≠ some y := by
@@ -900,7 +836,7 @@ theorem PassArgs.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Opt
             exact hstage z y hne_orig op' hop'_mem_full hment
         obtain ⟨Ω₂, hpass₂, hrel₂⟩ := ih hrel_set hstage_rest hrest
         refine ⟨Ω₂, .cons hop_l hfresh_l hpass₂ ?_, hrel₂⟩
-        rw [← toSymbolicVal_sizeof_of_isLLBC hv_llbc, ← heq_v, ofSymbolicTy_sizeof]
+        rw [hv_rel.sizeof_eq, ofSymbolicTy_sizeof]
         exact hsize
 
 def restrictCallerMap (Ω : LeanDev.LLBC.State) (φ : LeanDev.LLBC.ScopedVar → Option Var)
@@ -916,9 +852,10 @@ theorem restrictCallerMap_fresh_k' {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Op
   split at hphi
   · rename_i hsome
     obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hsome
-    have hvar := hrel.var_eq sv y hphi
+    have hvar := hrel.var_rel sv y hphi
     rw [hv] at hvar
-    have hsome_S : S (.var y) ≠ none := by rw [hvar]; intro; contradiction
+    obtain ⟨v_s, hv_s, _⟩ := optRel_inv_some_left hvar
+    have hsome_S : S (.var y) ≠ none := by rw [hv_s]; intro; contradiction
     exact freshVarShift_fresh_var S hsome_S x
   · contradiction
 
@@ -960,11 +897,11 @@ theorem StackRel.restrict {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
       dsimp [restrictCallerMap] at h₁ h₂
       split at h₁ <;> split at h₂ <;> try contradiction
       exact hrel.injective sv₁ sv₂ y h₁ h₂,
-    hrel.unnamed_eq,
+    hrel.unnamed_rel,
     fun sv y h => by
       dsimp [restrictCallerMap] at h
       split at h
-      · exact hrel.var_eq sv y h
+      · exact hrel.var_rel sv y h
       · contradiction,
     fun y hy => by
       by_cases hnone : S (.var y) = none
@@ -973,12 +910,10 @@ theorem StackRel.restrict {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
         have hsome : (S (.var y)).isSome := Option.isSome_iff_ne_none.mpr hnone
         obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hsome
         obtain ⟨sv, hphi⟩ := hrel.exists_sv_of_var_some hv
-        have hvar := hrel.var_eq sv y hphi
+        have hvar := hrel.var_rel sv y hphi
         rw [hv] at hvar
-        have h_isSome : (Ω (.scoped sv)).isSome := by
-          cases h : Ω (.scoped sv) with
-          | none => rw [h] at hvar; cases hvar
-          | some _ => rfl
+        obtain ⟨v_l, hv_l, _⟩ := optRel_inv_some hvar
+        have h_isSome : (Ω (.scoped sv)).isSome := by rw [hv_l]; rfl
         have hres : restrictCallerMap Ω φ sv = some y := by
           dsimp [restrictCallerMap]; rw [h_isSome]; exact hphi
         exact hy sv hres⟩
@@ -1011,12 +946,12 @@ theorem StackRel.unrestrict {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Va
         rw [hnone]; split <;> rfl
       exact hrel.caller_none sv hge hnone_res,
     hrel₀.injective,
-    hrel.unnamed_eq,
+    hrel.unnamed_rel,
     fun sv y hphi => by
       by_cases hsome : (Ω₀ (.scoped sv)).isSome
       · have hres : restrictCallerMap Ω₀ φ sv = some y := by
           dsimp [restrictCallerMap]; rw [hsome]; exact hphi
-        exact hrel.var_eq sv y hres
+        exact hrel.var_rel sv y hres
       · have hnone_res : restrictCallerMap Ω₀ φ sv = none := by
           dsimp [restrictCallerMap]
           have : (Ω₀ (.scoped sv)).isSome = false := Bool.not_eq_true _ ▸ hsome
@@ -1030,7 +965,7 @@ theorem StackRel.unrestrict {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Va
             split at hphi'
             · have := hrel₀.injective sv' sv y hphi' hphi; subst this; contradiction
             · contradiction
-          rw [hvar, hΩ]; rfl
+          rw [hvar, hΩ]; exact .none
         · have hlt : sv.frame < 0 := by omega
           have := hcaller_callee sv hlt
           rw [this] at hphi; contradiction,
@@ -1193,72 +1128,65 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
     exact ⟨.div, .div, .seqDiv heval₀_l⟩
   | ifTrue hcond _ ih =>
     cases s₀ <;> simp [Stmt.renameVars] at hs
-    obtain ⟨v_l, Ω', hv_l, hrel', hval_eq, hop_l⟩ :=
+    obtain ⟨v_l, Ω', hv_l, hrel', hop_l⟩ :=
       EvalOp.to_llbc_stack hrel hs.1.symm hcond (hstage_op_of_caller_callee hcaller_callee)
-    have hv_true : v_l = .true := by
-      cases v_l with
-      | lit l => cases l with | bool b => cases b <;> (try simp [toSymbolicVal, toSymbolicLit] at hval_eq) <;> (try rfl) | _ => simp [toSymbolicVal, toSymbolicLit] at hval_eq
-      | _ => simp [toSymbolicVal] at hval_eq
+    have hv_true : v_l = .true := hv_l.inv_bool
     subst hv_true
     obtain ⟨res, hsim, heval_l⟩ := ih hrel' hcaller_callee hs.2.1
     exact ⟨res, hsim, .ifTrue hop_l heval_l⟩
   | ifFalse hcond _ ih =>
     cases s₀ <;> simp [Stmt.renameVars] at hs
-    obtain ⟨v_l, Ω', hv_l, hrel', hval_eq, hop_l⟩ :=
+    obtain ⟨v_l, Ω', hv_l, hrel', hop_l⟩ :=
       EvalOp.to_llbc_stack hrel hs.1.symm hcond (hstage_op_of_caller_callee hcaller_callee)
-    have hv_false : v_l = .false := by
-      cases v_l with
-      | lit l => cases l with | bool b => cases b <;> (try simp [toSymbolicVal, toSymbolicLit] at hval_eq) <;> (try rfl) | _ => simp [toSymbolicVal, toSymbolicLit] at hval_eq
-      | _ => simp [toSymbolicVal] at hval_eq
+    have hv_false : v_l = .false := hv_l.inv_bool
     subst hv_false
     obtain ⟨res, hsim, heval_l⟩ := ih hrel' hcaller_callee hs.2.2
     exact ⟨res, hsim, .ifFalse hop_l heval_l⟩
   | matchSum hread hbranch _ ih =>
     cases s₀ <;> simp [Stmt.renameVars] at hs
-    obtain ⟨v₀, hv₀, rfl, hread_l⟩ :=
+    obtain ⟨v₀, hv₀, hread_l⟩ :=
       ReadPlace.to_llbc_stack hrel hs.1.symm hread (hstage_of_caller_callee hcaller_callee)
+    have hstrip_rel := hv₀.stripLoans
+    generalize hstrip_eq : v₀.stripLoansAndLocs = vs_l at hstrip_rel
     rcases hbranch with ⟨v', τ₁, hstrip, rfl⟩ | ⟨v', τ₀, hstrip, rfl⟩
     · obtain ⟨res, hsim, heval_l⟩ := ih hrel hcaller_callee hs.2.1
-      rw [toSymbolicVal_stripLoans_of_isLLBC hv₀] at hstrip
-      cases hstrip_eq : v₀.stripLoansAndLocs <;> rw [hstrip_eq] at hstrip <;> simp [toSymbolicVal] at hstrip
-      exact ⟨res, hsim, .matchSum hread_l (Or.inl ⟨_, _, hstrip_eq, rfl⟩) heval_l⟩
+      rw [hstrip] at hstrip_rel
+      cases hstrip_rel with
+      | left _ _ => exact ⟨res, hsim, .matchSum hread_l (Or.inl ⟨_, _, hstrip_eq, rfl⟩) heval_l⟩
     · obtain ⟨res, hsim, heval_l⟩ := ih hrel hcaller_callee hs.2.2
-      rw [toSymbolicVal_stripLoans_of_isLLBC hv₀] at hstrip
-      cases hstrip_eq : v₀.stripLoansAndLocs <;> rw [hstrip_eq] at hstrip <;> simp [toSymbolicVal] at hstrip
-      exact ⟨res, hsim, .matchSum hread_l (Or.inr ⟨_, _, hstrip_eq, rfl⟩) heval_l⟩
+      rw [hstrip] at hstrip_rel
+      cases hstrip_rel with
+      | right _ _ => exact ⟨res, hsim, .matchSum hread_l (Or.inr ⟨_, _, hstrip_eq, rfl⟩) heval_l⟩
   | output hread hcopy =>
     cases s₀ <;> simp [Stmt.renameVars] at hs
-    obtain ⟨v₀, hv₀, rfl, hread_l⟩ :=
+    obtain ⟨v₀, hv₀, hread_l⟩ :=
       ReadPlace.to_llbc_stack hrel hs.symm hread (hstage_of_caller_callee hcaller_callee)
-    obtain ⟨_, _, hcopy_l⟩ := hcopy.to_llbc
-    rw [ofSymbolicVal_toSymbolicVal_of_isLLBC hv₀] at hcopy_l
+    obtain ⟨_, _, hcopy_l⟩ := CopyVal.to_llbc_rel hv₀ hcopy
     exact ⟨.done .unit Ω, .done (by decide) hrel, .output hread_l hcopy_l⟩
-  | @assign _ _ S' S'' p rv h v v_p u hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v =>
+  | @assign _ _ S' S'' p rv h v v_p u hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v _ =>
     cases s₀ with
     | assign p₀ rv₀ =>
       simp [Stmt.renameVars] at hs
-      obtain ⟨v_l, Ω', hv_l, hrel', rfl, hrv_l⟩ :=
+      obtain ⟨v_l, Ω', hv_l, hrel', hrv_l⟩ :=
         EvalRval.to_llbc_stack hrel hs.2.symm hrv hcaller_callee
       obtain ⟨h_l, hhole, hres_l⟩ :=
         ResolvePlace.to_llbc_stack hrel' hres hs.1.symm (hstage_of_caller_callee hcaller_callee)
-      obtain ⟨v_p_l, hvp_llbc, hlook_l, rfl⟩ := HoleRel.lookup_inv hrel' hhole hlook
+      obtain ⟨v_p_l, hlook_l, hvp_rel⟩ := HoleRel.lookup_inv hrel' hhole hlook
       have hoverwrite_l : v_p_l.canOverwriteInAssign .llbc = true := by
-        simpa [toSymbolicVal_canOverwriteInAssign_of_isLLBC hvp_llbc] using hoverwrite
+        rwa [hvp_rel.canOverwriteInAssign_eq]
       obtain ⟨Ω'', hupd_l, hrel''⟩ := HoleRel.update hrel' hhole hv_l hupd
       have hfresh_l : Ω'' (.unnamed u) = none := by
-        have h_unn := hrel''.unnamed_eq u
+        have h_unn := hrel''.unnamed_rel u
         rw [hfresh] at h_unn
-        cases h : Ω'' (.unnamed u) with
-        | none => rfl
-        | some _ => rw [h] at h_unn; contradiction
-      have hrel_unn := StackRel.set_unnamed hrel'' u hvp_llbc
+        exact optRel_inv_none_right h_unn
+      have hrel_unn := StackRel.set_unnamed hrel'' u hvp_rel
       have hp₀_ty : (ofSymbolicPlace p₀).ty.sizeof = p.ty.sizeof := by
         rw [hs.1]
         simp [ofSymbolicPlace_ty, ofSymbolicTy_sizeof, Place.ty_renameVars]
       refine ⟨.done .unit (Ω''.set (.unnamed u) v_p_l), .done (by decide) hrel_unn,
         .assign hrv_l hres_l hlook_l hoverwrite_l hupd_l hfresh_l ?_ ?_⟩
-      · rw [← toSymbolicVal_sizeof_of_isLLBC hvp_llbc, hp₀_ty]; exact hsize_p
-      · rw [← toSymbolicVal_sizeof_of_isLLBC hv_l, hp₀_ty]; exact hsize_v
+      · rw [hvp_rel.sizeof_eq, hp₀_ty]; exact hsize_p
+      · rw [hv_l.sizeof_eq, hp₀_ty]; exact hsize_v
     | _ => simp [Stmt.renameVars] at hs
   | ret step_n _ => cases s₀ <;> simp [Stmt.renameVars] at hs; exact ⟨.done .ret Ω, .done (by decide) hrel, .ret step_n Ω⟩
   | panic step_n _ => cases s₀ <;> simp [Stmt.renameVars] at hs; exact ⟨.done .panic Ω, .panic hrel.is_llbc, .panic step_n Ω⟩
@@ -1399,19 +1327,20 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
       exact ⟨.div, .div, heval_l⟩
     | _ => simp [Stmt.renameVars] at hs
 
-theorem StepEvalStmt.to_llbc {prog : Prog} {n : Nat} {Ω : LeanDev.LLBC.State} {s : Stmt} {res_s : StepResult}
-    (hΩ : Ω.isLLBC) (hsingle : Ω.isSingleFrame) (heval : StepEvalStmt .llbc prog n (toSymbolicState Ω) s res_s) :
+theorem StepEvalStmt.to_llbc {prog : Prog} {n : Nat} {Ω : LeanDev.LLBC.State} {S : State}
+    {s : Stmt} {res_s : StepResult}
+    (hstack : StackRel 0 φ_top Ω S) (heval : StepEvalStmt .llbc prog n S s res_s) :
     ∃ res, (∀ r Ω', res = .done r Ω' → Ω'.isLLBC) ∧
       (∀ r Ω', r ≠ .panic → res = .done r Ω' → Ω'.isSingleFrame) ∧
       (res_s = .div ↔ res = .div) ∧
       (∀ S', res_s = .done .panic S' → ∃ Ω', res = .done .panic Ω') ∧
-      (∀ r_s S', r_s ≠ .panic → res_s = .done r_s S' → res_s = toSymbolicStepResult res) ∧
+      (∀ r_s S', r_s ≠ .panic → res_s = .done r_s S' →
+        ∃ Ω', res = .done (ofSymbolicOutcome r_s) Ω' ∧ StackRel 0 φ_top Ω' S') ∧
       LeanDev.LLBC.StepEvalStmt .llbc (ofSymbolicProg prog) n Ω (ofSymbolicStmt s) res := by
-  have hrel := StackRel.top Ω hΩ hsingle
   have hs : s = s.renameVars (shiftVar 0) := by
     have h : shiftVar 0 = fun x => x := by funext x; exact shiftVar_zero x
     rw [h, Stmt.renameVars_id]
-  obtain ⟨res, hsim, heval_l⟩ := StepEvalStmt.to_llbc_stack heval hrel
+  obtain ⟨res, hsim, heval_l⟩ := StepEvalStmt.to_llbc_stack heval hstack
     (fun sv hlt => φ_top_of_frame_ne_zero sv (by omega)) hs
   obtain ⟨hllbc, hsingle_out, hdiv_iff, hpanic_ex, hdone_eq⟩ := SimResult.to_llbc hsim
   exact ⟨res, hllbc, hsingle_out, hdiv_iff, hpanic_ex, hdone_eq, heval_l⟩

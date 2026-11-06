@@ -40,26 +40,30 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
   /-- `Join-Bottom-Other` (Figure 45):
       `no outer loan ∈ v`, `⊢ v ≺_{to-abs} As`, and `h` not inside a borrowed value implies
       `Ω₀, Ω₁, Ω[.] ⊢ ⊥ ⊔ v ⇝ (⊥, As^r)`. -/
-  | botLeft {Ω_l Ω_r : State} {h : Hole} (τ : Ty) {v : Val} {As : List RegionAbs}
+  | botLeft {Ω_l Ω_r : State} {h : Hole} {τ₀ : Ty} (τ : Ty) {v : Val} {As : List RegionAbs}
       (hnotInBor : h.insideBorrowedValue = Bool.false)
       (hnoOuter : v.hasOuterLoan = Bool.false)
       (htoAbs : ToAbs v As)
       (hfresh_l : ∀ A ∈ As, Ω_l.FreshAbsId A.absId)
       (hfresh_r : ∀ A ∈ As, Ω_r.FreshAbsId A.absId)
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
-      JoinVal Ω_l Ω_r h (.bot τ) v (.bot τ) (As.map MarkedRegionAbs.markRight)
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hty_bot : EqUpToRegions τ₀ τ := by first | exact .refl _ | decide | assumption)
+      (hty_v : EqUpToRegions v.ty τ := by first | exact .refl _ | decide | assumption) :
+      JoinVal Ω_l Ω_r h (.bot τ₀) v (.bot τ) (As.map MarkedRegionAbs.markRight)
 
   /-- `Join-Other-Bottom` (Figure 45):
       `no outer loan ∈ v`, `⊢ v ≺_{to-abs} As`, and `h` not inside a borrowed value implies
       `Ω₀, Ω₁, Ω[.] ⊢ v ⊔ ⊥ ⇝ (⊥, As^l)`. -/
-  | botRight {Ω_l Ω_r : State} {h : Hole} {v : Val} (τ : Ty) {As : List RegionAbs}
+  | botRight {Ω_l Ω_r : State} {h : Hole} {v : Val} {τ₁ : Ty} (τ : Ty) {As : List RegionAbs}
       (hnotInBor : h.insideBorrowedValue = Bool.false)
       (hnoOuter : v.hasOuterLoan = Bool.false)
       (htoAbs : ToAbs v As)
       (hfresh_l : ∀ A ∈ As, Ω_l.FreshAbsId A.absId)
       (hfresh_r : ∀ A ∈ As, Ω_r.FreshAbsId A.absId)
-      (hsize : v.sizeof = τ.sizeof := by rfl) :
-      JoinVal Ω_l Ω_r h v (.bot τ) (.bot τ) (As.map MarkedRegionAbs.markLeft)
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hty_v : EqUpToRegions v.ty τ := by first | exact .refl _ | decide | assumption)
+      (hty_bot : EqUpToRegions τ₁ τ := by first | exact .refl _ | decide | assumption) :
+      JoinVal Ω_l Ω_r h v (.bot τ₁) (.bot τ) (As.map MarkedRegionAbs.markLeft)
 
   /-- `Join-MutBorrows` (Figure 45):
       `borrow^r, loan^{s,m}, ⊥ ∉ v₀, v₁`, `v₀ ⊔ v₁ ⇝ (v₂, As)` at `h.step .borrowMut`, and `ℓ₂, A'` fresh
@@ -76,7 +80,8 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
       (hfreshLoan_r : (Ω'_r₀.pushAbsList (As.map (MarkedRegionAbs.projMarked .right))).FreshLoan ℓ₂)
       (hfreshAbs_l : (Ω'_l₀.pushAbsList (As.map (MarkedRegionAbs.projMarked .left))).FreshAbsId absId)
       (hfreshAbs_r : (Ω'_r₀.pushAbsList (As.map (MarkedRegionAbs.projMarked .right))).FreshAbsId absId)
-      (hsize : v₂.sizeof = τ.sizeof := by rfl) :
+      (hsize : v₂.sizeof = τ.sizeof := by rfl)
+      (hty : EqUpToRegions v₂.ty τ := by first | exact .refl _ | decide | assumption) :
       JoinVal Ω_l Ω_r h (.borrowMut ℓ₀ v₀) (.borrowMut ℓ₁ v₁) (.borrowMut ℓ₂ v₂)
         (As ++
           [{ absId := absId
@@ -89,9 +94,9 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
   /-- `Join-SharedBorrows` (Figure 45):
       `loan^s ℓ₀ v₀ ∈ Ω_l`, `loan^s ℓ₁ v₁ ∈ Ω_r`, `⊥, loan^m, borrow^{s,r,m} ∉ v₀, v₁`, and
       `ℓ₂, σ₀, σ₁, A₀, A₁` fresh implies
-      `(borrow^s ℓ₀) ⊔ (borrow^s ℓ₁) ⇝ (borrow^s ℓ₂, A₀^l { borrow^s ℓ₀, loan^s ℓ₂ σ₀ } ∪ A₁^r { borrow^s ℓ₁, loan^s ℓ₂ σ₁ })`. -/
+      `(borrow^s ℓ₀ τ_b₀) ⊔ (borrow^s ℓ₁ τ_b₁) ⇝ (borrow^s ℓ₂ τ_b₂, A₀^l { borrow^s ℓ₀ τ₀, loan^s ℓ₂ σ₀ } ∪ A₁^r { borrow^s ℓ₁ τ₁, loan^s ℓ₂ σ₁ })`. -/
   | sharedBorrows {Ω_l Ω_r : State} {h h_loan₀ h_loan₁ : Hole} {ℓ₀ ℓ₁ : Loan} (ℓ₂ : Loan)
-      {v₀ v₁ : Val} (σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty)
+      {τ_b₀ τ_b₁ τ_b₂ : Ty} {v₀ v₁ : Val} (σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty)
       (absId₀ absId₁ : AbsId) (regions₀ regions₁ : List RegionVar)
       (hloan₀ : Ω_l.lookup h_loan₀ = some (.loanShr ℓ₀ v₀))
       (hloan₁ : Ω_r.lookup h_loan₁ = some (.loanShr ℓ₁ v₁))
@@ -111,14 +116,16 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
       (hty₀ : v₀.ty = τ₀ := by first | rfl | assumption)
       (hty₁ : v₁.ty = τ₁ := by first | rfl | assumption)
       (huniq_loan₀ : h_loan₀.UniqueAbsIn Ω_l := by first | trivial | decide)
-      (huniq_loan₁ : h_loan₁.UniqueAbsIn Ω_r := by first | trivial | decide) :
-      JoinVal Ω_l Ω_r h (.borrowShr ℓ₀) (.borrowShr ℓ₁) (.borrowShr ℓ₂)
+      (huniq_loan₁ : h_loan₁.UniqueAbsIn Ω_r := by first | trivial | decide)
+      (hty_b₀ : EqUpToRegions τ_b₀ τ_b₂ := by first | exact .refl _ | decide | assumption)
+      (hty_b₁ : EqUpToRegions τ_b₁ τ_b₂ := by first | exact .refl _ | decide | assumption) :
+      JoinVal Ω_l Ω_r h (.borrowShr ℓ₀ τ_b₀) (.borrowShr ℓ₁ τ_b₁) (.borrowShr ℓ₂ τ_b₂)
         [{ absId := absId₀
            regions := regions₀
-           vals := [MarkedVal.left (.borrowShr ℓ₀), MarkedVal.left (.loanShr ℓ₂ (.sym σ₀ τ₀))] },
+           vals := [MarkedVal.left (.borrowShr ℓ₀ τ₀), MarkedVal.left (.loanShr ℓ₂ (.sym σ₀ τ₀))] },
          { absId := absId₁
            regions := regions₁
-           vals := [MarkedVal.right (.borrowShr ℓ₁), MarkedVal.right (.loanShr ℓ₂ (.sym σ₁ τ₁))] }]
+           vals := [MarkedVal.right (.borrowShr ℓ₁ τ₁), MarkedVal.right (.loanShr ℓ₂ (.sym σ₁ τ₁))] }]
 
   /-- `Join-MutLoans` (Figure 45):
       `ℓ₂, A` fresh implies `(loan^m ℓ₀) ⊔ (loan^m ℓ₁) ⇝ (loan^m ℓ₂, A { borrow^m ℓ₂ _, (loan^m ℓ₀)^l, (loan^m ℓ₁)^r })`. -/
@@ -139,7 +146,7 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
 
   /-- `Join-SharedLoans` (Figure 45):
       `⊥, loan^m, borrow^{s,r,m} ∉ v₀, v₁` and `ℓ₂, σ, A` fresh implies
-      `(loan^s ℓ₀ v₀) ⊔ (loan^s ℓ₁ v₁) ⇝ (loan^s ℓ₂ σ, A { borrow^s ℓ₂, (loan^s ℓ₀ v₀)^l, (loan^s ℓ₁ v₁)^r })`. -/
+      `(loan^s ℓ₀ v₀) ⊔ (loan^s ℓ₁ v₁) ⇝ (loan^s ℓ₂ σ, A { borrow^s ℓ₂ τ, (loan^s ℓ₀ v₀)^l, (loan^s ℓ₁ v₁)^r })`. -/
   | sharedLoans {Ω_l Ω_r : State} (h : Hole) (ℓ₀ ℓ₁ ℓ₂ : Loan) {v₀ v₁ : Val}
       (σ : SymId) (τ : Ty) (absId : AbsId) (regions : List RegionVar)
       (hplain₀ : v₀.isPlainVal = Bool.true)
@@ -160,7 +167,7 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
         [{ absId := absId
            regions := regions
            vals :=
-             [MarkedVal.unmarked (.borrowShr ℓ₂),
+             [MarkedVal.unmarked (.borrowShr ℓ₂ τ),
               MarkedVal.left (.loanShr ℓ₀ v₀),
               MarkedVal.right (.loanShr ℓ₁ v₁)] }]
 
@@ -312,7 +319,8 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
       (hfreshAbs₁_l : (Ω'_l₀.pushAbsList (As.map (MarkedRegionAbs.projMarked .left))).FreshAbsId absId₁)
       (hfreshAbs₁_r : (Ω'_r₀.pushAbsList (As.map (MarkedRegionAbs.projMarked .right))).FreshAbsId absId₁)
       (hneAbs : absId₀ ≠ absId₁)
-      (hsize : v₂.sizeof = τ.sizeof := by rfl) :
+      (hsize : v₂.sizeof = τ.sizeof := by rfl)
+      (hty : EqUpToRegions v₂.ty τ := by first | exact .refl _ | decide | assumption) :
       JoinVal Ω_l Ω_r h (.borrowMut ℓ₀ v₀) (.borrowMut ℓ₁ v₁) (.borrowMut ℓ₄ v₂)
         (As ++
           [{ absId := absId₀
@@ -333,7 +341,7 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
       Precise join of shared borrows producing `A₀` and `A₁` so that merging `A₀` and `A₁`
       and collapsing duplicate shared borrows leaves an abstraction with no marked values. -/
   | sharedBorrowsPrecise {Ω_l Ω_r : State} {h h_loan₀_l h_loan₁_l h_loan₀_r h_loan₁_r : Hole}
-      {ℓ₀ ℓ₁ : Loan} (ℓ₂ : Loan) {v₀_l v₁_l v₀_r v₁_r : Val} (σ : SymId) (τ : Ty)
+      {ℓ₀ ℓ₁ : Loan} (ℓ₂ : Loan) {τ_b₀ τ_b₁ τ_b₂ : Ty} {v₀_l v₁_l v₀_r v₁_r : Val} (σ : SymId) (τ : Ty)
       (absId₀ absId₁ : AbsId) (regions₀ regions₁ : List RegionVar)
       (hloan₀_l : Ω_l.lookup h_loan₀_l = some (.loanShr ℓ₀ v₀_l))
       (hloan₁_l : Ω_l.lookup h_loan₁_l = some (.loanShr ℓ₁ v₁_l))
@@ -355,19 +363,23 @@ inductive JoinVal : State → State → Hole → Val → Val → Val → List Ma
       (hty₀ : v₀_l.ty = τ := by first | rfl | assumption)
       (hty₁ : v₁_r.ty = τ := by first | rfl | assumption)
       (huniq_loan₀_l : h_loan₀_l.UniqueAbsIn Ω_l := by first | trivial | decide)
-      (huniq_loan₁_r : h_loan₁_r.UniqueAbsIn Ω_r := by first | trivial | decide) :
-      JoinVal Ω_l Ω_r h (.borrowShr ℓ₀) (.borrowShr ℓ₁) (.borrowShr ℓ₂)
+      (huniq_loan₁_r : h_loan₁_r.UniqueAbsIn Ω_r := by first | trivial | decide)
+      (hty_b₀ : EqUpToRegions τ_b₀ τ_b₂ := by first | exact .refl _ | decide | assumption)
+      (hty_b₁ : EqUpToRegions τ_b₁ τ_b₂ := by first | exact .refl _ | decide | assumption)
+      (hty₁_l : EqUpToRegions v₁_l.ty τ := by first | exact .refl _ | decide | assumption)
+      (hty₀_r : EqUpToRegions v₀_r.ty τ := by first | exact .refl _ | decide | assumption) :
+      JoinVal Ω_l Ω_r h (.borrowShr ℓ₀ τ_b₀) (.borrowShr ℓ₁ τ_b₁) (.borrowShr ℓ₂ τ_b₂)
         [{ absId := absId₀
            regions := regions₀
            vals :=
-             [MarkedVal.left (.borrowShr ℓ₀),
-              MarkedVal.right (.borrowShr ℓ₁),
+             [MarkedVal.left (.borrowShr ℓ₀ τ),
+              MarkedVal.right (.borrowShr ℓ₁ τ),
               MarkedVal.unmarked (.loanShr ℓ₂ (.sym σ τ))] },
          { absId := absId₁
            regions := regions₁
            vals :=
-             [MarkedVal.right (.borrowShr ℓ₀),
-              MarkedVal.left (.borrowShr ℓ₁)] }]
+             [MarkedVal.right (.borrowShr ℓ₀ τ),
+              MarkedVal.left (.borrowShr ℓ₁ τ)] }]
 
 /-! ### Helper Lemmas for Lemma E.1 (`JoinVal.preserves_rel`) -/
 
@@ -465,11 +477,29 @@ private theorem le_intro_marked_other {Ω : State} {v : Val} {As : List RegionAb
     rcases List.mem_map.mp hA₀ with ⟨B, hB, rfl⟩
     cases m <;> exact hfresh B hB
 
-private theorem Val.lookup_borrowShr_prepend_eq_none (ℓ : Loan) (δ : ValStep) (vh : ValHole) :
-    (Val.borrowShr ℓ).lookup (Hole.ValHole.prepend δ vh) = none := by
+private theorem Val.lookup_borrowShr_prepend_eq_none (ℓ : Loan) (τ : Ty) (δ : ValStep) (vh : ValHole) :
+    (Val.borrowShr ℓ τ).lookup (Hole.ValHole.prepend δ vh) = none := by
   induction vh with
   | here => cases δ <;> rfl
   | step vh δ' ih => cases δ' <;> simp [Hole.ValHole.prepend, Val.lookup, ih]
+
+private theorem Val.ty_of_update_same_ty {v v' w₀ w : Val} {vh : ValHole}
+    (hlook : v.lookup vh = some w₀)
+    (hupd : v.update vh w = some v')
+    (hty : w.ty = w₀.ty) :
+    v'.ty = v.ty := by
+  induction vh generalizing w₀ w v' with
+  | here =>
+    simp only [Val.lookup, Val.update, Option.some.injEq] at hlook hupd
+    rw [← hupd, hty, hlook]
+  | step vh δ ih =>
+    cases δ <;> simp only [Val.lookup] at hlook <;> simp only [Val.update] at hupd <;>
+      split at hlook <;> try contradiction
+    all_goals
+      rename_i hmatch
+      cases hlook
+      rw [hmatch] at hupd
+      exact ih hmatch hupd (by simp [Val.ty, hty])
 
 private theorem Val.update_loanShr_prepend {ℓ : Loan} {v w u : Val} {δ : ValStep} {vh : ValHole}
     (hupd : (Val.loanShr ℓ v).update (Hole.ValHole.prepend δ vh) w = some u) :
@@ -484,11 +514,11 @@ private theorem Val.update_loanShr_prepend {ℓ : Loan} {v w u : Val} {δ : ValS
     all_goals exact ih hupd
 
 private theorem State.lookup_loanShr_of_update_borrowShr {Ω Ω' : State} {h h_loan : Hole}
-    {ℓ₀ ℓ₂ ℓ₁ : Loan} {v : Val}
-    (hbor : Ω.lookup h = some (.borrowShr ℓ₀))
-    (hupd : Ω.update h (.borrowShr ℓ₂) = some Ω')
+    {ℓ₀ ℓ₂ ℓ₁ : Loan} {τ_b : Ty} {v : Val}
+    (hbor : Ω.lookup h = some (.borrowShr ℓ₀ τ_b))
+    (hupd : Ω.update h (.borrowShr ℓ₂ τ_b) = some Ω')
     (hloan : Ω.lookup h_loan = some (.loanShr ℓ₁ v)) :
-    ∃ v', Ω'.lookup h_loan = some (.loanShr ℓ₁ v') := by
+    ∃ v', Ω'.lookup h_loan = some (.loanShr ℓ₁ v') ∧ v'.ty = v.ty := by
   have hnot_pref : ¬ h.IsPrefixOf h_loan := by
     intro hp
     obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp
@@ -500,13 +530,31 @@ private theorem State.lookup_loanShr_of_update_borrowShr {Ω Ω' : State} {h h_l
       contradiction
   by_cases hpref : h_loan.IsPrefixOf h
   · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hpref
+    have hval_look : (Val.loanShr ℓ₁ v).lookup vh = some (.borrowShr ℓ₀ τ_b) :=
+      (State.lookup_append hloan vh).symm.trans hbor
     obtain ⟨u', hval_upd, hstate_upd⟩ := State.update_append_inv hloan vh hupd
     rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
     · exact False.elim (hnot_pref (Hole.isPrefixOf_refl _))
     · obtain ⟨v', rfl⟩ := Val.update_loanShr_prepend hval_upd
-      exact ⟨v', State.lookup_of_update hstate_upd⟩
+      exact ⟨v', State.lookup_of_update hstate_upd,
+        Val.ty_of_update_same_ty (v := .loanShr ℓ₁ v) (v' := .loanShr ℓ₁ v') hval_look hval_upd rfl⟩
   · have hdisj : h.Disjoint h_loan := ⟨hnot_pref, hpref⟩
-    exact ⟨v, (State.lookup_of_update_disjoint hdisj hupd).trans hloan⟩
+    exact ⟨v, (State.lookup_of_update_disjoint hdisj hupd).trans hloan, rfl⟩
+
+private theorem borrowCongr_pushAbsList_of_not_insideAbs {Ω Ω₁ Ω' : State} {h : Hole}
+    {ℓ : Loan} {τ₁ τ₂ : Ty} (As : List RegionAbs)
+    (hnotAbs : h.insideAbs = Bool.false)
+    (hupd₁ : Ω.update h (.borrowShr ℓ τ₁) = some Ω₁)
+    (hupd₂ : Ω.update h (.borrowShr ℓ τ₂) = some Ω')
+    (hty : EqUpToRegions τ₁ τ₂) :
+    StateRel (Ω₁.pushAbsList As) (Ω'.pushAbsList As) := by
+  have hlook' : (Ω₁.pushAbsList As).lookup h = some (.borrowShr ℓ τ₁) := by
+    rw [State.lookup_pushAbsList_of_not_insideAbs hnotAbs, State.lookup_of_update hupd₁]
+  have hupd' : (Ω₁.pushAbsList As).update h (.borrowShr ℓ τ₂) = some (Ω'.pushAbsList As) := by
+    apply State.update_pushAbsList_of_not_insideAbs hnotAbs _ As
+    rwa [State.update_idem hupd₁]
+  exact StateRel.borrowCongr (Or.inl ⟨rfl, rfl⟩) hlook' hupd' hty
+    (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
 
 private theorem reborrow_mutBorrow_after_sub {Ω Ω'₀ Ω' : State} {h : Hole}
     {ℓ₀ ℓ₂ : Loan} {v₀ v₂ : Val} {τ : Ty} {absId : AbsId} {regions : List RegionVar}
@@ -518,7 +566,8 @@ private theorem reborrow_mutBorrow_after_sub {Ω Ω'₀ Ω' : State} {h : Hole}
     (ih : StateRel Ω (Ω'₀.pushAbsList As_m))
     (hfreshLoan : (Ω'₀.pushAbsList As_m).FreshLoan ℓ₂)
     (hfreshAbs : (Ω'₀.pushAbsList As_m).FreshAbsId absId)
-    (hsize : v₂.sizeof = τ.sizeof) :
+    (hsize : v₂.sizeof = τ.sizeof)
+    (hty : EqUpToRegions v₂.ty τ) :
     StateRel Ω ((Ω'.pushAbsList As_m).pushAbs
       { absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₂ τ] }) := by
   have hupd₀_eq : Ω.update h (.borrowMut ℓ₀ v₂) = some Ω'₀ := by
@@ -532,7 +581,7 @@ private theorem reborrow_mutBorrow_after_sub {Ω Ω'₀ Ω' : State} {h : Hole}
   have hfreshAbs' := State.FreshAbsId.of_update_not_insideAbs hnotAbs hupd₁ hfreshAbs
   exact StateRel.trans ih
     (StateRel.le_reborrow_mutBorrow_abs hlook₁ hfreshLoan hupd₁ hfreshAnon hfreshAbs' hsize
-      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs))
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs) (eqUpToRegions_stateValTy_iff.mpr hty))
 
 private theorem reborrow_mutBorrow_precise_after_sub {Ω Ω'₀ Ω' : State} {h : Hole}
     {ℓ₀ ℓ_mid ℓ₄ : Loan} {v₀ v₂ : Val} {τ : Ty}
@@ -549,7 +598,8 @@ private theorem reborrow_mutBorrow_precise_after_sub {Ω Ω'₀ Ω' : State} {h 
     (hfreshAbs₀ : (Ω'₀.pushAbsList As_m).FreshAbsId absId₀)
     (hfreshAbs₁ : (Ω'₀.pushAbsList As_m).FreshAbsId absId₁)
     (hneAbs : absId₀ ≠ absId₁)
-    (hsize : v₂.sizeof = τ.sizeof) :
+    (hsize : v₂.sizeof = τ.sizeof)
+    (hty : EqUpToRegions v₂.ty τ) :
     StateRel Ω (((Ω'.pushAbsList As_m).pushAbs
       { absId := absId₀, regions := regions₀, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ_mid τ] }).pushAbs
       { absId := absId₁, regions := regions₁, vals := [.borrowMut ℓ_mid (.ignored τ), .loanMut ℓ₄ τ] }) := by
@@ -559,7 +609,7 @@ private theorem reborrow_mutBorrow_precise_after_sub {Ω Ω'₀ Ω' : State} {h 
     rw [State.lookup_pushAbsList_of_not_insideAbs hnotAbs, State.lookup_of_update hupd₀_eq]
   obtain ⟨Ω_mid₀, hupd_mid₀, _⟩ := State.update_lookup_self hlook (.borrowMut ℓ_mid v₂)
   have hstep₁ := reborrow_mutBorrow_after_sub (regions := regions₀)
-    hnotAbs hlook hupd₀ hupd_mid₀ ih hfreshLoan_mid hfreshAbs₀ hsize
+    hnotAbs hlook hupd₀ hupd_mid₀ ih hfreshLoan_mid hfreshAbs₀ hsize hty
   let A₀ : RegionAbs := { absId := absId₀, regions := regions₀, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ_mid τ] }
   let Ω₂ := (Ω_mid₀.pushAbsList As_m).pushAbs A₀
   have hupd_mid₁ : (Ω'₀.pushAbsList As_m).update h (.borrowMut ℓ_mid v₂) = some (Ω_mid₀.pushAbsList As_m) := by
@@ -586,14 +636,14 @@ private theorem reborrow_mutBorrow_precise_after_sub {Ω Ω'₀ Ω' : State} {h 
     State.FreshAbsId.pushAbs (State.FreshAbsId.of_update_not_insideAbs hnotAbs hupd_final hfreshAbs₁) hneAbs
   exact StateRel.trans hstep₁
     (StateRel.le_reborrow_mutBorrow_abs hlook₂ hfreshLoan₄' hupd₂ hfreshAnon₂ hfreshAbs₁' hsize
-      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs))
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs) (eqUpToRegions_stateValTy_iff.mpr hty))
 
 private theorem sharedBorrowsPrecise_side {Ω Ω' : State} {h h_loan₀ h_loan₁ : Hole}
-    {ℓ₀ ℓ₁ ℓ₂ : Loan} {v₀ v₁ : Val} {σ : SymId} {τ : Ty}
+    {ℓ₀ ℓ₁ ℓ₂ : Loan} {τ_b₀ τ_b₂ : Ty} {v₀ v₁ : Val} {σ : SymId} {τ : Ty}
     {absId₀ absId₁ : AbsId} {regions₀ regions₁ : List RegionVar}
     (hnotAbs : h.insideAbs = Bool.false)
-    (hlook : Ω.lookup h = some (.borrowShr ℓ₀))
-    (hupd : Ω.update h (.borrowShr ℓ₂) = some Ω')
+    (hlook : Ω.lookup h = some (.borrowShr ℓ₀ τ_b₀))
+    (hupd : Ω.update h (.borrowShr ℓ₂ τ_b₂) = some Ω')
     (hloan₀ : Ω.lookup h_loan₀ = some (.loanShr ℓ₀ v₀))
     (hloan₁ : Ω.lookup h_loan₁ = some (.loanShr ℓ₁ v₁))
     (hplain₀ : v₀.isPlainVal = Bool.true)
@@ -604,18 +654,26 @@ private theorem sharedBorrowsPrecise_side {Ω Ω' : State} {h h_loan₀ h_loan�
     (hneAbs : absId₀ ≠ absId₁)
     (hsize₀ : v₀.sizeof = τ.sizeof)
     (hty₀ : v₀.ty = τ)
-    (huniq_loan₀ : h_loan₀.UniqueAbsIn Ω) :
+    (huniq_loan₀ : h_loan₀.UniqueAbsIn Ω)
+    (hty_b : EqUpToRegions τ_b₀ τ_b₂)
+    (hty₁ : EqUpToRegions v₁.ty τ) :
     StateRel Ω ((Ω'.pushAbs
-      { absId := absId₀, regions := regions₀, vals := [.borrowShr ℓ₀, .loanShr ℓ₂ (.sym σ τ)] }).pushAbs
-      { absId := absId₁, regions := regions₁, vals := [.borrowShr ℓ₁] }) := by
-  let A₀ : RegionAbs := { absId := absId₀, regions := regions₀, vals := [.borrowShr ℓ₀, .loanShr ℓ₂ (.sym σ τ)] }
+      { absId := absId₀, regions := regions₀, vals := [.borrowShr ℓ₀ τ, .loanShr ℓ₂ (.sym σ τ)] }).pushAbs
+      { absId := absId₁, regions := regions₁, vals := [.borrowShr ℓ₁ τ] }) := by
+  let A₀ : RegionAbs := { absId := absId₀, regions := regions₀, vals := [.borrowShr ℓ₀ τ, .loanShr ℓ₂ (.sym σ τ)] }
+  let A₁ : RegionAbs := { absId := absId₁, regions := regions₁, vals := [.borrowShr ℓ₁ τ] }
+  obtain ⟨Ω₁, hupd₁, _⟩ := State.update_lookup_self hlook (.borrowShr ℓ₂ τ_b₀)
   have hstep₁ := StateRel.reborrowSharedBorrow_sym (absId := absId₀) (regions := regions₀)
-    hloan₀ hplain₀ hlook hfreshLoan hfreshSym hfreshAbs₀ hupd hsize₀ hty₀
+    hloan₀ hplain₀ hlook hfreshLoan hfreshSym hfreshAbs₀ hupd₁ hsize₀ hty₀
     huniq_loan₀ (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
-  obtain ⟨v₁', hloan₁'⟩ := State.lookup_loanShr_of_update_borrowShr hlook hupd hloan₁
-  exact StateRel.trans hstep₁
-    (StateRel.le_fresh_sharedBorrow_abs (State.lookup_pushAbs_of_lookup hloan₁' A₀)
-      (State.FreshAbsId.pushAbs (A := A₀) (State.FreshAbsId.of_update_not_insideAbs hnotAbs hupd hfreshAbs₁) hneAbs))
+  obtain ⟨v₁', hloan₁', hty₁_eq⟩ := State.lookup_loanShr_of_update_borrowShr hlook hupd₁ hloan₁
+  have hstep₂ : StateRel (Ω₁.pushAbs A₀) ((Ω₁.pushAbs A₀).pushAbs A₁) :=
+    StateRel.le_fresh_sharedBorrow_abs (State.lookup_pushAbs_of_lookup hloan₁' A₀)
+      (State.FreshAbsId.pushAbs (A := A₀) (State.FreshAbsId.of_update_not_insideAbs hnotAbs hupd₁ hfreshAbs₁) hneAbs)
+      (hty₁_eq ▸ hty₁)
+  have hstep₃ := borrowCongr_pushAbsList_of_not_insideAbs [A₀, A₁] hnotAbs hupd₁ hupd hty_b
+  simp only [State.pushAbsList_cons, State.pushAbsList_nil] at hstep₃
+  exact StateRel.trans (StateRel.trans hstep₁ hstep₂) hstep₃
 
 /-- **Lemma E.1 (`JoinVal.preserves_rel` / `join_values_le`, Appendix E.2, page 83 of arXiv:2404.02680)**:
     If `h.insideAbs = Bool.false`, `Ω_l.lookup h = some v₀`, `Ω_r.lookup h = some v₁`,
@@ -645,20 +703,24 @@ theorem JoinVal.preserves_rel {Ω_l Ω_r Ω'_l Ω'_r : State} {h : Hole}
     exact ⟨StateRel.toSymbolic hlook_l hplain₀ hfresh_l hupd_l hsize₀ hty₀ (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs),
            StateRel.toSymbolic hlook_r hplain₁ hfresh_r hupd_r hsize₁ hty₁ (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)⟩
 
-  | @botLeft Ω_l Ω_r h τ v As hnotInBor hnoOuter htoAbs hfresh_l hfresh_r hsize =>
-    cases State.eq_of_update_self hnotAbs hlook_l hupd_l
+  | @botLeft Ω_l Ω_r h τ₀ τ v As hnotInBor hnoOuter htoAbs hfresh_l hfresh_r hsize hty_bot hty_v =>
     rw [MarkedRegionAbs.map_projMarked_right_map_markRight]
-    exact ⟨le_intro_marked_other htoAbs hfresh_l .left,
-           StateRel.le_moveValue_toAbs hlook_r hnoOuter hnotInBor hnotAbs hupd_r htoAbs hfresh_r hsize⟩
+    exact ⟨StateRel.trans
+             (StateRel.botCongr hlook_l hupd_l hty_bot (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs))
+             (le_intro_marked_other htoAbs
+               (fun A hA => State.FreshAbsId.of_update_not_insideAbs hnotAbs hupd_l (hfresh_l A hA)) .left),
+           StateRel.le_moveValue_toAbs hlook_r hnoOuter hnotInBor hnotAbs hupd_r htoAbs hfresh_r hsize hty_v⟩
 
-  | @botRight Ω_l Ω_r h v τ As hnotInBor hnoOuter htoAbs hfresh_l hfresh_r hsize =>
-    cases State.eq_of_update_self hnotAbs hlook_r hupd_r
+  | @botRight Ω_l Ω_r h v τ₁ τ As hnotInBor hnoOuter htoAbs hfresh_l hfresh_r hsize hty_v hty_bot =>
     rw [MarkedRegionAbs.map_projMarked_left_map_markLeft]
-    exact ⟨StateRel.le_moveValue_toAbs hlook_l hnoOuter hnotInBor hnotAbs hupd_l htoAbs hfresh_l hsize,
-           le_intro_marked_other htoAbs hfresh_r .right⟩
+    exact ⟨StateRel.le_moveValue_toAbs hlook_l hnoOuter hnotInBor hnotAbs hupd_l htoAbs hfresh_l hsize hty_v,
+           StateRel.trans
+             (StateRel.botCongr hlook_r hupd_r hty_bot (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs))
+             (le_intro_marked_other htoAbs
+               (fun A hA => State.FreshAbsId.of_update_not_insideAbs hnotAbs hupd_r (hfresh_r A hA)) .right)⟩
 
   | @mutBorrows Ω_l Ω_r Ω'_l₀ Ω'_r₀ h ℓ₀ ℓ₁ ℓ₂ v₀ v₁ v₂ τ absId regions As
-      _ _ _ hupd_l₀ hupd_r₀ hfreshLoan_l hfreshLoan_r hfreshAbs_l hfreshAbs_r hsize ih =>
+      _ _ _ hupd_l₀ hupd_r₀ hfreshLoan_l hfreshLoan_r hfreshAbs_l hfreshAbs_r hsize hty ih =>
     obtain ⟨ih_l, ih_r⟩ := ih hnotAbs
       (by simp [State.lookup, hlook_l]) (by simp [State.lookup, hlook_r]) hupd_l₀ hupd_r₀
     simp only [List.map_append, List.map_cons, List.map_nil, State.pushAbsList_append,
@@ -666,22 +728,30 @@ theorem JoinVal.preserves_rel {Ω_l Ω_r Ω'_l Ω'_r : State} {h : Hole}
       List.filterMap_nil, MarkedVal.projMarked_left_left, MarkedVal.projMarked_right_left,
       MarkedVal.projMarked_left_right, MarkedVal.projMarked_right_right,
       MarkedVal.projMarked_unmarked]
-    exact ⟨reborrow_mutBorrow_after_sub hnotAbs hlook_l hupd_l₀ hupd_l ih_l hfreshLoan_l hfreshAbs_l hsize,
-           reborrow_mutBorrow_after_sub hnotAbs hlook_r hupd_r₀ hupd_r ih_r hfreshLoan_r hfreshAbs_r hsize⟩
+    exact ⟨reborrow_mutBorrow_after_sub hnotAbs hlook_l hupd_l₀ hupd_l ih_l hfreshLoan_l hfreshAbs_l hsize hty,
+           reborrow_mutBorrow_after_sub hnotAbs hlook_r hupd_r₀ hupd_r ih_r hfreshLoan_r hfreshAbs_r hsize hty⟩
 
-  | @sharedBorrows Ω_l Ω_r h h_loan₀ h_loan₁ ℓ₀ ℓ₁ ℓ₂ v₀ v₁ σ₀ σ₁ τ₀ τ₁
+  | @sharedBorrows Ω_l Ω_r h h_loan₀ h_loan₁ ℓ₀ ℓ₁ ℓ₂ τ_b₀ τ_b₁ τ_b₂ v₀ v₁ σ₀ σ₁ τ₀ τ₁
       absId₀ absId₁ regions₀ regions₁
       hloan₀ hloan₁ hplain₀ hplain₁ hfreshLoan_l hfreshLoan_r hfreshSym₀ hfreshSym₁
       hfreshAbs₀_l hfreshAbs₀_r hfreshAbs₁_l hfreshAbs₁_r hneAbs hsize₀ hsize₁ hty₀ hty₁
-      huniq_loan₀ huniq_loan₁ =>
+      huniq_loan₀ huniq_loan₁ hty_b₀ hty_b₁ =>
     simp only [List.map_cons, List.map_nil, State.pushAbsList_cons, State.pushAbsList_nil,
       MarkedRegionAbs.projMarked, List.filterMap_cons, List.filterMap_nil,
       MarkedVal.projMarked_left_left, MarkedVal.projMarked_right_left,
       MarkedVal.projMarked_left_right, MarkedVal.projMarked_right_right]
-    have hstep_l₁ := StateRel.reborrowSharedBorrow_sym (absId := absId₀) (regions := regions₀)
-      hloan₀ hplain₀ hlook_l hfreshLoan_l hfreshSym₀ hfreshAbs₀_l hupd_l hsize₀ hty₀
-      huniq_loan₀ (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
+    obtain ⟨Ω_l₁, hupd_l₁, _⟩ := State.update_lookup_self hlook_l (.borrowShr ℓ₂ τ_b₀)
+    obtain ⟨Ω_r₁, hupd_r₁, _⟩ := State.update_lookup_self hlook_r (.borrowShr ℓ₂ τ_b₁)
+    let A₀_l : RegionAbs := { absId := absId₀, regions := regions₀, vals := [.borrowShr ℓ₀ τ₀, .loanShr ℓ₂ (.sym σ₀ τ₀)] }
+    let A₁_empty : RegionAbs := { absId := absId₁, regions := regions₁, vals := [] }
     let A₀_empty : RegionAbs := { absId := absId₀, regions := regions₀, vals := [] }
+    let A₁_r : RegionAbs := { absId := absId₁, regions := regions₁, vals := [.borrowShr ℓ₁ τ₁, .loanShr ℓ₂ (.sym σ₁ τ₁)] }
+    have hstep_l₁ := StateRel.reborrowSharedBorrow_sym (absId := absId₀) (regions := regions₀)
+      hloan₀ hplain₀ hlook_l hfreshLoan_l hfreshSym₀ hfreshAbs₀_l hupd_l₁ hsize₀ hty₀
+      huniq_loan₀ (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
+    have hstep_l₂ : StateRel (Ω_l₁.pushAbs A₀_l) ((Ω_l₁.pushAbs A₀_l).pushAbs A₁_empty) :=
+      StateRel.le_intro_empty_abs (State.FreshAbsId.pushAbs (State.FreshAbsId.of_update_not_insideAbs hnotAbs hupd_l₁ hfreshAbs₁_l) hneAbs)
+    have hstep_l₃ := borrowCongr_pushAbsList_of_not_insideAbs [A₀_l, A₁_empty] hnotAbs hupd_l₁ hupd_l hty_b₀
     have hstep_r₁ : StateRel Ω_r (Ω_r.pushAbs A₀_empty) :=
       StateRel.le_intro_empty_abs hfreshAbs₀_r
     have hstep_r₂ := StateRel.reborrowSharedBorrow_sym (absId := absId₁) (regions := regions₁)
@@ -689,12 +759,13 @@ theorem JoinVal.preserves_rel {Ω_l Ω_r Ω'_l Ω'_r : State} {h : Hole}
       ((State.lookup_pushAbs_of_not_insideAbs hnotAbs A₀_empty).trans hlook_r)
       (hfreshLoan_r.pushAbs rfl) (hfreshSym₁.pushAbs rfl)
       (State.FreshAbsId.pushAbs hfreshAbs₁_r hneAbs)
-      (State.update_pushAbs_of_not_insideAbs hnotAbs hupd_r A₀_empty) hsize₁ hty₁
+      (State.update_pushAbs_of_not_insideAbs hnotAbs hupd_r₁ A₀_empty) hsize₁ hty₁
       (Hole.UniqueAbsIn.pushAbs_of_lookup_freshAbsId huniq_loan₁ hloan₁ hfreshAbs₀_r)
       (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
-    exact ⟨StateRel.trans hstep_l₁
-             (StateRel.le_intro_empty_abs (State.FreshAbsId.pushAbs (State.FreshAbsId.of_update_not_insideAbs hnotAbs hupd_l hfreshAbs₁_l) hneAbs)),
-           StateRel.trans hstep_r₁ hstep_r₂⟩
+    have hstep_r₃ := borrowCongr_pushAbsList_of_not_insideAbs [A₀_empty, A₁_r] hnotAbs hupd_r₁ hupd_r hty_b₁
+    simp only [State.pushAbsList_cons, State.pushAbsList_nil] at hstep_l₃ hstep_r₃
+    exact ⟨StateRel.trans (StateRel.trans hstep_l₁ hstep_l₂) hstep_l₃,
+           StateRel.trans (StateRel.trans hstep_r₁ hstep_r₂) hstep_r₃⟩
 
   | mutLoans h ℓ₀ ℓ₁ ℓ₂ τ absId regions hfreshLoan_l hfreshLoan_r hfreshAbs_l hfreshAbs_r hnotInShr =>
     simp only [List.map_cons, List.map_nil, State.pushAbsList_singleton,
@@ -775,17 +846,17 @@ theorem JoinVal.preserves_rel {Ω_l Ω_r Ω'_l Ω'_r : State} {h : Hole}
              (StateRel.le_intro_empty_abs (State.FreshAbsId.pushAbs (State.FreshAbsId.of_update_not_insideAbs hnotAbs hupd_l hfreshAbs₁_l) hneAbs)),
            StateRel.trans hstep_r₁ hstep_r₂⟩
 
-  | @sharedLoanLeft Ω_l Ω_r Ω_r₀ h ℓ ℓ' v₀ v₁ v₂ As _ _ hfreshLoan_r hupd_r_init _ hnotLoanShr hnotStepShr ih =>
+  | @sharedLoanLeft Ω_l Ω_r Ω_r₀ h ℓ ℓ' v₀ v₁ v₂ As _ hcan₁ hfreshLoan_r hupd_r_init _ hnotLoanShr hnotStepShr ih =>
     have hupd_r₀ : Ω_r₀.update h v₂ = some Ω'_r := by rwa [State.update_idem hupd_r_init]
     obtain ⟨ih_l, ih_r⟩ := ih hnotAbs hlook_l (State.lookup_of_update hupd_r_init) hupd_l hupd_r₀
     exact ⟨ih_l, StateRel.trans (StateRel.freshSharedLoan hlook_r hfreshLoan_r hupd_r_init hnotLoanShr
-      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs) hnotStepShr) ih_r⟩
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs) hnotStepShr hcan₁) ih_r⟩
 
-  | @sharedLoanRight Ω_l Ω_r Ω_l₀ h ℓ ℓ' v₀ v₁ v₂ As _ _ hfreshLoan_l hupd_l_init _ hnotLoanShr hnotStepShr ih =>
+  | @sharedLoanRight Ω_l Ω_r Ω_l₀ h ℓ ℓ' v₀ v₀_shr v₂ As hcan₀ _ hfreshLoan_l hupd_l_init _ hnotLoanShr hnotStepShr ih =>
     have hupd_l₀ : Ω_l₀.update h v₂ = some Ω'_l := by rwa [State.update_idem hupd_l_init]
     obtain ⟨ih_l, ih_r⟩ := ih hnotAbs (State.lookup_of_update hupd_l_init) hlook_r hupd_l₀ hupd_r
     exact ⟨StateRel.trans (StateRel.freshSharedLoan hlook_l hfreshLoan_l hupd_l_init hnotLoanShr
-      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs) hnotStepShr) ih_l, ih_r⟩
+      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs) hnotStepShr hcan₀) ih_l, ih_r⟩
 
   | @pair Ω_l Ω_r Ω'_l₀ Ω'_r₀ h v₀ v₁ v₂ w₀ w₁ w₂ As₀ As₁
       _ hupd_l₀ hupd_r₀ _ ih_fst ih_snd =>
@@ -830,7 +901,7 @@ theorem JoinVal.preserves_rel {Ω_l Ω_r Ω'_l Ω'_r : State} {h : Hole}
 
   | @mutBorrowsPrecise Ω_l Ω_r Ω'_l₀ Ω'_r₀ h ℓ₀ ℓ₁ ℓ₂ ℓ₃ ℓ₄ v₀ v₁ v₂ τ absId₀ absId₁ regions₀ regions₁ As
       _ _ _ hupd_l₀ hupd_r₀ hfreshLoan₂_l hfreshLoan₃_r hfreshLoan₄_l hfreshLoan₄_r
-      hneLoan_l hneLoan_r hfreshAbs₀_l hfreshAbs₀_r hfreshAbs₁_l hfreshAbs₁_r hneAbs hsize ih =>
+      hneLoan_l hneLoan_r hfreshAbs₀_l hfreshAbs₀_r hfreshAbs₁_l hfreshAbs₁_r hneAbs hsize hty ih =>
     obtain ⟨ih_l, ih_r⟩ := ih hnotAbs
       (by simp [State.lookup, hlook_l]) (by simp [State.lookup, hlook_r]) hupd_l₀ hupd_r₀
     simp only [List.map_append, List.map_cons, List.map_nil, State.pushAbsList_append,
@@ -839,25 +910,25 @@ theorem JoinVal.preserves_rel {Ω_l Ω_r Ω'_l Ω'_r : State} {h : Hole}
       MarkedVal.projMarked_right_left, MarkedVal.projMarked_left_right,
       MarkedVal.projMarked_right_right, MarkedVal.projMarked_unmarked]
     exact ⟨reborrow_mutBorrow_precise_after_sub hnotAbs hlook_l hupd_l₀ hupd_l ih_l
-             hfreshLoan₂_l hfreshLoan₄_l hneLoan_l hfreshAbs₀_l hfreshAbs₁_l hneAbs hsize,
+             hfreshLoan₂_l hfreshLoan₄_l hneLoan_l hfreshAbs₀_l hfreshAbs₁_l hneAbs hsize hty,
            reborrow_mutBorrow_precise_after_sub hnotAbs hlook_r hupd_r₀ hupd_r ih_r
-             hfreshLoan₃_r hfreshLoan₄_r hneLoan_r hfreshAbs₀_r hfreshAbs₁_r hneAbs hsize⟩
+             hfreshLoan₃_r hfreshLoan₄_r hneLoan_r hfreshAbs₀_r hfreshAbs₁_r hneAbs hsize hty⟩
 
   | @sharedBorrowsPrecise Ω_l Ω_r h h_loan₀_l h_loan₁_l h_loan₀_r h_loan₁_r ℓ₀ ℓ₁ ℓ₂
-      v₀_l v₁_l v₀_r v₁_r σ τ absId₀ absId₁ regions₀ regions₁
+      τ_b₀ τ_b₁ τ_b₂ v₀_l v₁_l v₀_r v₁_r σ τ absId₀ absId₁ regions₀ regions₁
       hloan₀_l hloan₁_l hloan₀_r hloan₁_r hplain₀ hplain₁
       hfreshLoan_l hfreshLoan_r hfreshSym_l hfreshSym_r
       hfreshAbs₀_l hfreshAbs₀_r hfreshAbs₁_l hfreshAbs₁_r hneAbs hsize₀ hsize₁ hty₀ hty₁
-      huniq_loan₀_l huniq_loan₁_r =>
+      huniq_loan₀_l huniq_loan₁_r hty_b₀ hty_b₁ hty₁_l hty₀_r =>
     simp only [List.map_cons, List.map_nil, State.pushAbsList_cons, State.pushAbsList_nil,
       MarkedRegionAbs.projMarked, List.filterMap_cons, List.filterMap_nil,
       MarkedVal.projMarked_left_left, MarkedVal.projMarked_right_left,
       MarkedVal.projMarked_left_right, MarkedVal.projMarked_right_right,
       MarkedVal.projMarked_unmarked]
     exact ⟨sharedBorrowsPrecise_side hnotAbs hlook_l hupd_l hloan₀_l hloan₁_l hplain₀
-             hfreshLoan_l hfreshSym_l hfreshAbs₀_l hfreshAbs₁_l hneAbs hsize₀ hty₀ huniq_loan₀_l,
+             hfreshLoan_l hfreshSym_l hfreshAbs₀_l hfreshAbs₁_l hneAbs hsize₀ hty₀ huniq_loan₀_l hty_b₀ hty₁_l,
            sharedBorrowsPrecise_side hnotAbs hlook_r hupd_r hloan₁_r hloan₀_r hplain₁
-             hfreshLoan_r hfreshSym_r hfreshAbs₀_r hfreshAbs₁_r hneAbs hsize₁ hty₁ huniq_loan₁_r⟩
+             hfreshLoan_r hfreshSym_r hfreshAbs₀_r hfreshAbs₁_r hneAbs hsize₁ hty₁ huniq_loan₁_r hty_b₁ hty₀_r⟩
 
 alias join_values_le := JoinVal.preserves_rel
 
@@ -943,12 +1014,12 @@ inductive MergeMarkedAbs : MarkedRegionAbs → MarkedRegionAbs → MarkedRegionA
       (hmerge : MergeMarkedAbs { A₀ with vals := pre₀ ++ suf₀ } { A₁ with vals := pre₁ ++ suf₁ } A) :
       MergeMarkedAbs A₀ A₁ A
 
-  /-- `MergeMarkedAbs-Shared`: cancels `{ mark := mark, val := borrow^s ℓ }` in `A₁` against
+  /-- `MergeMarkedAbs-Shared`: cancels `{ mark := mark, val := borrow^s ℓ τ }` in `A₁` against
       `{ mark := mark, val := loan^s ℓ v }` in `A₀` carrying the same marker `mark`. -/
   | sharedCancel {A₀ A₁ A : MarkedRegionAbs} (mark : Option JoinSide)
-      {ℓ : Loan} {v : Val} {pre₁ suf₁ : List MarkedVal}
+      {ℓ : Loan} {τ : Ty} {v : Val} {pre₁ suf₁ : List MarkedVal}
       (hloan : ({ mark := mark, val := .loanShr ℓ v } : MarkedVal) ∈ A₀.vals)
-      (hvals₁ : A₁.vals = pre₁ ++ [{ mark := mark, val := .borrowShr ℓ }] ++ suf₁)
+      (hvals₁ : A₁.vals = pre₁ ++ [{ mark := mark, val := .borrowShr ℓ τ }] ++ suf₁)
       (hmerge : MergeMarkedAbs A₀ { A₁ with vals := pre₁ ++ suf₁ } A) :
       MergeMarkedAbs A₀ A₁ A
 
@@ -1009,7 +1080,7 @@ theorem MergeMarkedAbs.projMarked {A₀ A₁ A₂ : MarkedRegionAbs}
         (MarkedRegionAbs.projMarked_vals_of_keepsMark_true hvals₀ hkeep)
         (MarkedRegionAbs.projMarked_vals_of_keepsMark_true hvals₁ hkeep)
         (by simpa [MarkedRegionAbs.projMarked, List.filterMap_append] using ih)
-  | @sharedCancel A₀ A₁ A mark ℓ v pre₁ suf₁ hloan hvals₁ _ ih =>
+  | @sharedCancel A₀ A₁ A mark ℓ τ v pre₁ suf₁ hloan hvals₁ _ ih =>
     cases hkeep : m.keepsMark mark with
     | false =>
       rwa [MarkedRegionAbs.projMarked_eq_of_keepsMark_false hvals₁ hkeep]
@@ -1058,22 +1129,24 @@ inductive Collapse : MarkedState → MarkedState → Prop where
           (pre ++ [MarkedVal.unmarked (.loanMut ℓ τ)] ++ mid ++ suf))
 
   /-- `Collapse-DupSharedBorrow` (Figure 48, unified shared-borrow deduplication, Fix 1):
-      `A ({ mark := m₀, val := borrow^s ℓ }) ({ mark := m₁, val := borrow^s ℓ }) ⇝
-       A ({ mark := joinMark m₀ m₁, val := borrow^s ℓ })`
-      when every projection `s` retaining both borrows (`s.keepsMark m₀ && s.keepsMark m₁`)
-      contains a backing shared loan `loan^s ℓ _`. -/
+      `A ({ mark := m₀, val := borrow^s ℓ τ₀ }) ({ mark := m₁, val := borrow^s ℓ τ₁ }) ⇝
+       A ({ mark := joinMark m₀ m₁, val := borrow^s ℓ τ₂ })`
+      when `EqUpToRegions τ₀ τ₂`, `EqUpToRegions τ₁ τ₂`, and every projection `s` retaining both
+      borrows (`s.keepsMark m₀ && s.keepsMark m₁`) contains a backing shared loan `loan^s ℓ _`. -/
   | dupSharedBorrow {Ω : MarkedState} {A : MarkedRegionAbs} (m₀ m₁ : Option JoinSide) {ℓ : Loan}
-      {pre mid suf : List MarkedVal}
+      {τ₀ τ₁ τ₂ : Ty} {pre mid suf : List MarkedVal}
       (hA : Ω.findAbs? A.absId = some A)
-      (hvals : A.vals = pre ++ [{ mark := m₀, val := .borrowShr ℓ }] ++ mid ++
-        [{ mark := m₁, val := .borrowShr ℓ }] ++ suf)
+      (hvals : A.vals = pre ++ [{ mark := m₀, val := .borrowShr ℓ τ₀ }] ++ mid ++
+        [{ mark := m₁, val := .borrowShr ℓ τ₁ }] ++ suf)
       (hloan : ∀ s : JoinSide, s.keepsMark m₀ = Bool.true → s.keepsMark m₁ = Bool.true →
         ∃ h_loan v_loan, (Ω.projMarked s).lookup h_loan = some (.loanShr ℓ v_loan) := by
           intro s h₀ h₁; cases s <;> simp [JoinSide.keepsMark] at h₀ h₁)
-      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hty₀ : EqUpToRegions τ₀ τ₂ := by first | exact .refl _ | decide | assumption)
+      (hty₁ : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption) :
       Collapse Ω
         (Ω.updateAbsVals A.absId
-          (pre ++ [{ mark := joinMark m₀ m₁, val := .borrowShr ℓ }] ++ mid ++ suf))
+          (pre ++ [{ mark := joinMark m₀ m₁, val := .borrowShr ℓ τ₂ }] ++ mid ++ suf))
 
   /-- `Collapse-DupSharedLoan-Same`:
       `A (loan^s ℓ v)^l (loan^s ℓ v)^r ⇝ A (loan^s ℓ v)` when both branches have the same shared value `v`. -/
@@ -1142,18 +1215,21 @@ inductive Collapse : MarkedState → MarkedState → Prop where
       Collapse Ω (Ω.removeAbs A.absId)
 
   /-- `Collapse-Unmarked-SharedLoan` (missing rule in Figure 48, Fix 2):
-      `A ({ mark := some side, val := borrow^s ℓ }) ⇝ A (borrow^s ℓ)`
+      `A ({ mark := some side, val := borrow^s ℓ τ₀ }) ⇝ A (borrow^s ℓ τ)`
       when `loan^s ℓ _` is live in both projections of `Ω` (e.g. an unmarked shared loan in `Ω`). -/
   | unmarkedSharedLoan {Ω : MarkedState} {A : MarkedRegionAbs} (side : JoinSide) {ℓ : Loan}
-      {h_loan_l h_loan_r : Hole} {v_l v_r : Val} {pre suf : List MarkedVal}
+      {τ₀ τ : Ty} {h_loan_l h_loan_r : Hole} {v_l v_r : Val} {pre suf : List MarkedVal}
       (hA : Ω.findAbs? A.absId = some A)
-      (hvals : A.vals = pre ++ [{ mark := some side, val := .borrowShr ℓ }] ++ suf)
+      (hvals : A.vals = pre ++ [{ mark := some side, val := .borrowShr ℓ τ₀ }] ++ suf)
       (hloan_l : (Ω.projMarked .left).lookup h_loan_l = some (.loanShr ℓ v_l))
       (hloan_r : (Ω.projMarked .right).lookup h_loan_r = some (.loanShr ℓ v_r))
-      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
+      (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide)
+      (hty₀ : EqUpToRegions τ₀ τ := by first | exact .refl _ | decide | assumption)
+      (hty_l : side = .right → EqUpToRegions v_l.ty τ := by intro h; first | cases h | exact .refl _ | decide | assumption)
+      (hty_r : side = .left → EqUpToRegions v_r.ty τ := by intro h; first | cases h | exact .refl _ | decide | assumption) :
       Collapse Ω
         ((Ω.removeAbs A.absId).pushAbs
-          { A with vals := pre ++ [MarkedVal.unmarked (.borrowShr ℓ)] ++ suf })
+          { A with vals := pre ++ [MarkedVal.unmarked (.borrowShr ℓ τ)] ++ suf })
 
   /-- `Collapse-Elim-SharedLoan` (missing rule in Figure 48, Fix 3):
       `A ({ mark := some side, val := loan^s ℓ v }) ⇝ A`
@@ -1261,9 +1337,32 @@ private theorem toSymbolic_in_abs {Ω : State} {A : RegionAbs} {ℓ : Loan} {v :
     hsize hty
     (by simpa [Hole.UniqueAbsIn, Hole.absId?] using huniq)
 
-private theorem perm_dup_adj (v : Val) (pre mid suf : List Val) :
-    (pre ++ (v :: mid) ++ (v :: suf)).Perm (pre ++ [v, v] ++ (mid ++ suf)) := by
-  simpa [List.append_assoc] using (((perm_append_singleton v mid).append_right suf).cons v).append_left pre
+private theorem borrowCongr_in_abs {Ω : State} {A : RegionAbs} {ℓ : Loan} {τ₁ τ₂ : Ty}
+    {pre_m suf_m : List Val}
+    (hfind : Ω.findAbs? A.absId = some A)
+    (hvals : A.vals = pre_m ++ (.borrowShr ℓ τ₁ :: suf_m))
+    (huniq : Ω.UniqueAbsAt A.absId)
+    (hty : EqUpToRegions τ₁ τ₂) :
+    StateRel Ω (Ω.updateAbsVals A.absId (pre_m ++ (.borrowShr ℓ τ₂ :: suf_m))) :=
+  StateRel.borrowCongr (ℓ := ℓ) (Or.inl ⟨rfl, rfl⟩)
+    (h := .abs A.absId pre_m.length)
+    (by simp only [State.lookup, hfind, hvals, getElem?_append_cons])
+    (by simp only [State.update, hfind, hvals, length_lt_append_cons, ↓reduceIte, set_append_cons])
+    hty
+    (by simpa [Hole.UniqueAbsIn, Hole.absId?] using huniq)
+
+private theorem removeAbs_updateAbsVals_self (Ω : State) (id : AbsId) (vals : List Val) :
+    (Ω.updateAbsVals id vals).removeAbs id = Ω.removeAbs id := by
+  refine State.ext (fun _ => rfl) ?_
+  simp only [State.removeAbs, State.updateAbsVals]
+  induction Ω.abs with
+  | nil => rfl
+  | cons B Bs ih =>
+    by_cases h : B.absId = id <;> simpa [h] using ih
+
+private theorem perm_dup_adj (v₀ v₁ : Val) (pre mid suf : List Val) :
+    (pre ++ (v₀ :: mid) ++ (v₁ :: suf)).Perm (pre ++ [v₀, v₁] ++ (mid ++ suf)) := by
+  simpa [List.append_assoc] using (((perm_append_singleton v₁ mid).append_right suf).cons v₀).append_left pre
 
 private theorem freshAbsId_removeAbs (Ω : State) (id : AbsId) :
     (Ω.removeAbs id).FreshAbsId id := by
@@ -1318,7 +1417,7 @@ theorem Collapse.preserves_rel {Ω Ω' : MarkedState} (hcol : Collapse Ω Ω') (
   | dupMutBorrow hA hmarks hvals huniq | dupMutLoan hA hmarks hvals huniq
   | dupSharedLoanSame hA hmarks hvals huniq =>
     exact collapse_dup_preserves_rel hA hmarks hvals huniq m
-  | @dupSharedBorrow A m₀ m₁ ℓ pre mid suf hA hvals hloan huniq =>
+  | @dupSharedBorrow A m₀ m₁ ℓ τ₀ τ₁ τ₂ pre mid suf hA hvals hloan huniq hty₀ hty₁ =>
     rw [MarkedState.projMarked_updateAbsVals]
     have hfind_m : (Ω.projMarked m).findAbs? (A.projMarked m).absId = some (A.projMarked m) := by
       simp [MarkedState.findAbs?_projMarked, hA]
@@ -1328,39 +1427,55 @@ theorem Collapse.preserves_rel {Ω Ω' : MarkedState} (hcol : Collapse Ω Ω') (
     let mid_s := mid.filterMap (MarkedVal.projMarked m)
     let suf_s := suf.filterMap (MarkedVal.projMarked m)
     cases hk₀ : m.keepsMark m₀ <;> cases hk₁ : m.keepsMark m₁
-    · have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
+    · have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ τ₂ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
           (A.projMarked m).vals := by
         simp [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁, List.filterMap_append, List.append_assoc]
-      rw [hrhs, ← MarkedRegionAbs.projMarked_absId m A, State.updateAbsVals_self_of_findAbs? hfind_m huniq_m]
+      rw [hrhs, ← MarkedRegionAbs.projMarked_absId m A, State.updateAbsVals_self_of_findAbs? hfind_m (by simpa using huniq_m)]
       exact StateRel.refl _
-    · have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
-          pre_s ++ (.borrowShr ℓ :: (mid_s ++ suf_s)) := by
+    · have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ τ₂ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
+          pre_s ++ (.borrowShr ℓ τ₂ :: (mid_s ++ suf_s)) := by
         simp [MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁, pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc]
       rw [hrhs]
-      refine StateRel.absPerm hfind_m ?_ huniq_m
-      simpa [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁,
-        pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc] using perm_mid_singleton (.borrowShr ℓ) pre_s mid_s suf_s
-    · have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
-          (A.projMarked m).vals := by
-        simp [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁, List.filterMap_append, List.append_assoc]
-      rw [hrhs, ← MarkedRegionAbs.projMarked_absId m A, State.updateAbsVals_self_of_findAbs? hfind_m huniq_m]
-      exact StateRel.refl _
-    · obtain ⟨h_loan, v_loan, hlook⟩ := hloan m hk₀ hk₁
-      have hperm : (A.projMarked m).vals.Perm (pre_s ++ [.borrowShr ℓ, .borrowShr ℓ] ++ (mid_s ++ suf_s)) := by
+      have hperm : (A.projMarked m).vals.Perm (pre_s ++ (.borrowShr ℓ τ₁ :: (mid_s ++ suf_s))) := by
         simpa [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁,
-          pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc] using perm_dup_adj (.borrowShr ℓ) pre_s mid_s suf_s
-      obtain ⟨h_loan', _, _, _, _, _, hloan', _⟩ := StateRel.lookup_update_of_absPerm hfind_m hperm hlook huniq_m
-      let A_mid : RegionAbs := { A.projMarked m with vals := pre_s ++ [.borrowShr ℓ, .borrowShr ℓ] ++ (mid_s ++ suf_s) }
+          pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc] using perm_mid_singleton (.borrowShr ℓ τ₁) pre_s mid_s suf_s
+      have hstep₁ := StateRel.absPerm hfind_m hperm (by simpa using huniq_m)
+      let A_mid : RegionAbs := { A.projMarked m with vals := pre_s ++ (.borrowShr ℓ τ₁ :: (mid_s ++ suf_s)) }
+      have hstep₂ := borrowCongr_in_abs (A := A_mid)
+        (State.findAbs?_updateAbsVals_self hfind_m A_mid.vals) rfl (by simpa [A_mid] using huniq_m) hty₁
+      simp only [MarkedRegionAbs.projMarked_absId, A_mid, State.updateAbsVals_updateAbsVals] at hstep₁ hstep₂
+      exact StateRel.trans hstep₁ hstep₂
+    · have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ τ₂ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
+          pre_s ++ (.borrowShr ℓ τ₂ :: (mid_s ++ suf_s)) := by
+        simp [MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁, pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc]
+      rw [hrhs, ← MarkedRegionAbs.projMarked_absId m A]
+      exact borrowCongr_in_abs hfind_m
+        (by simp [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁,
+          pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc])
+        (by simpa using huniq_m) hty₀
+    · obtain ⟨h_loan, v_loan, hlook⟩ := hloan m hk₀ hk₁
+      have hperm : (A.projMarked m).vals.Perm (pre_s ++ [.borrowShr ℓ τ₀, .borrowShr ℓ τ₁] ++ (mid_s ++ suf_s)) := by
+        simpa [MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁,
+          pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc] using
+            perm_dup_adj (.borrowShr ℓ τ₀) (.borrowShr ℓ τ₁) pre_s mid_s suf_s
+      obtain ⟨h_loan', _, _, _, _, _, hloan', _⟩ :=
+        StateRel.lookup_update_of_absPerm hfind_m hperm hlook (by simpa using huniq_m)
+      have hstep₁ := StateRel.absPerm hfind_m hperm (by simpa using huniq_m)
+      let A_mid : RegionAbs := { A.projMarked m with vals := pre_s ++ [.borrowShr ℓ τ₀, .borrowShr ℓ τ₁] ++ (mid_s ++ suf_s) }
       have hstep₂ := StateRel.absEndDupSharedBorrow
-        (A := A_mid) (ℓ := ℓ) (pre := pre_s) (suf := mid_s ++ suf_s)
+        (A := A_mid) (ℓ := ℓ) (τ₁ := τ₀) (τ₂ := τ₁) (pre := pre_s) (suf := mid_s ++ suf_s)
         (State.findAbs?_updateAbsVals_self hfind_m A_mid.vals) rfl ⟨h_loan', v_loan, hloan'⟩
         (by simpa [A_mid] using huniq_m)
-      simp only [MarkedRegionAbs.projMarked_absId, A_mid, State.updateAbsVals_updateAbsVals] at hstep₂
-      have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
-          pre_s ++ [.borrowShr ℓ] ++ (mid_s ++ suf_s) := by
+      let A_mid₂ : RegionAbs := { A.projMarked m with vals := pre_s ++ (.borrowShr ℓ τ₀ :: (mid_s ++ suf_s)) }
+      have hstep₃ := borrowCongr_in_abs (A := A_mid₂)
+        (State.findAbs?_updateAbsVals_self hfind_m A_mid₂.vals) rfl (by simpa [A_mid₂] using huniq_m) hty₀
+      simp only [MarkedRegionAbs.projMarked_absId, A_mid, A_mid₂, State.updateAbsVals_updateAbsVals,
+        List.append_assoc, List.cons_append, List.nil_append] at hstep₁ hstep₂ hstep₃
+      have hrhs : (pre ++ [({ mark := joinMark m₀ m₁, val := .borrowShr ℓ τ₂ } : MarkedVal)] ++ mid ++ suf).filterMap (MarkedVal.projMarked m) =
+          pre_s ++ (.borrowShr ℓ τ₂ :: (mid_s ++ suf_s)) := by
         simp [MarkedVal.projMarked_eq_if_keepsMark, hk₀, hk₁, pre_s, mid_s, suf_s, List.filterMap_append, List.append_assoc]
       rw [hrhs]
-      exact StateRel.trans (StateRel.absPerm hfind_m hperm huniq_m) hstep₂
+      exact StateRel.trans (StateRel.trans hstep₁ hstep₂) hstep₃
   | @dupSharedLoanSym A ℓ v₀ v₁ σ τ mv₀ mv₁ pre mid suf hA hmarks hvals hplain₀ hplain₁ hfresh_l hfresh_r hsize₀ hsize₁ hty₀ hty₁ huniq =>
     rw [MarkedState.projMarked_updateAbsVals]
     have hfind_m : (Ω.projMarked m).findAbs? (A.projMarked m).absId = some (A.projMarked m) := by
@@ -1409,7 +1524,7 @@ theorem Collapse.preserves_rel {Ω Ω' : MarkedState} (hcol : Collapse Ω Ω') (
       simp [MarkedState.findAbs?_projMarked, hA]
     exact StateRel.clearAbs hA' (by simp [MarkedRegionAbs.projMarked, hempty])
       ((MarkedState.uniqueAbsAt_projMarked m Ω A.absId).mpr huniq)
-  | @unmarkedSharedLoan A side ℓ h_loan_l h_loan_r v_l v_r pre suf hA hvals hloan_l hloan_r huniq =>
+  | @unmarkedSharedLoan A side ℓ τ₀ τ h_loan_l h_loan_r v_l v_r pre suf hA hvals hloan_l hloan_r huniq hty₀ hty_l hty_r =>
     rw [MarkedState.projMarked_pushAbs, MarkedState.projMarked_removeAbs]
     let Ω_m := Ω.projMarked m
     let A_m := A.projMarked m
@@ -1417,40 +1532,54 @@ theorem Collapse.preserves_rel {Ω Ω' : MarkedState} (hcol : Collapse Ω Ω') (
       simp [Ω_m, A_m, MarkedState.findAbs?_projMarked, hA]
     have huniq_m : Ω_m.UniqueAbsAt A_m.absId :=
       (MarkedState.uniqueAbsAt_projMarked m Ω A.absId).mpr huniq
-    obtain ⟨freshId, _, hfresh⟩ := Ω_m.exists_fresh_absId_gt 0
     by_cases hm : m = side
     · subst hm
-      have hrhs : ({ A with vals := pre ++ [MarkedVal.unmarked (.borrowShr ℓ)] ++ suf }).projMarked m = A_m := by
-        simp [A_m, MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked, MarkedVal.unmarked,
-          List.filterMap_append, List.append_assoc]
-      rw [hrhs]
-      simpa [Ω_m, A_m, MarkedRegionAbs.projMarked] using
-        merge_fresh_right hfind_m huniq_m hfresh (StateRel.le_intro_empty_abs hfresh)
-    · have hne : (side == m) = Bool.false := beq_false_of_ne (Ne.symm hm)
+      let pre_s := pre.filterMap (MarkedVal.projMarked m)
+      let suf_s := suf.filterMap (MarkedVal.projMarked m)
+      let A_m' : RegionAbs := { A_m with vals := pre_s ++ (.borrowShr ℓ τ :: suf_s) }
+      let Ω_m' := Ω_m.updateAbsVals A_m.absId A_m'.vals
+      have hstep₀ : StateRel Ω_m Ω_m' :=
+        borrowCongr_in_abs hfind_m
+          (by simp [A_m, MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked, pre_s, suf_s,
+            List.filterMap_append, List.append_assoc]) huniq_m hty₀
+      obtain ⟨freshId, _, hfresh'⟩ := Ω_m'.exists_fresh_absId_gt 0
+      have hstep₁ : StateRel Ω_m' ((Ω_m'.removeAbs A_m'.absId).pushAbs { A_m' with vals := A_m'.vals ++ [] }) :=
+        merge_fresh_right (State.findAbs?_updateAbsVals_self hfind_m A_m'.vals)
+          (by simpa [Ω_m', A_m'] using huniq_m) hfresh' (StateRel.le_intro_empty_abs hfresh')
+      simp only [List.append_nil, Ω_m', A_m', removeAbs_updateAbsVals_self] at hstep₁
+      have hrhs : ({ A with vals := pre ++ [MarkedVal.unmarked (.borrowShr ℓ τ)] ++ suf }).projMarked m = A_m' := by
+        simp [A_m', A_m, MarkedRegionAbs.projMarked, MarkedVal.projMarked, MarkedVal.unmarked,
+          pre_s, suf_s, List.filterMap_append, List.append_assoc]
+      rw [hrhs, ← MarkedRegionAbs.projMarked_absId m A]
+      exact StateRel.trans hstep₀ hstep₁
+    · obtain ⟨freshId, _, hfresh⟩ := Ω_m.exists_fresh_absId_gt 0
+      have hne : (side == m) = Bool.false := beq_false_of_ne (Ne.symm hm)
       let pre_o := pre.filterMap (MarkedVal.projMarked m)
       let suf_o := suf.filterMap (MarkedVal.projMarked m)
       have hvals_o : A_m.vals = pre_o ++ suf_o := by
         simp [A_m, MarkedRegionAbs.projMarked, hvals, MarkedVal.projMarked, hne,
           pre_o, suf_o, List.filterMap_append, List.append_assoc]
-      have hloan_o : ∃ h_loan v_loan, Ω_m.lookup h_loan = some (.loanShr ℓ v_loan) := by
-        cases m with
-        | left => exact ⟨h_loan_l, v_l, hloan_l⟩
-        | right => exact ⟨h_loan_r, v_r, hloan_r⟩
-      obtain ⟨h_loan_o, v_o, hlook_o⟩ := hloan_o
-      let B' : RegionAbs := { A_m with vals := A_m.vals ++ [.borrowShr ℓ] }
+      have hloan_o : ∃ h_loan v_loan, Ω_m.lookup h_loan = some (.loanShr ℓ v_loan) ∧ EqUpToRegions v_loan.ty τ := by
+        cases m <;> cases side
+        · exact absurd rfl hm
+        · exact ⟨h_loan_l, v_l, hloan_l, hty_l rfl⟩
+        · exact ⟨h_loan_r, v_r, hloan_r, hty_r rfl⟩
+        · exact absurd rfl hm
+      obtain ⟨h_loan_o, v_o, hlook_o, hty_o⟩ := hloan_o
+      let B' : RegionAbs := { A_m with vals := A_m.vals ++ [.borrowShr ℓ τ] }
       have hstep₁ : StateRel Ω_m ((Ω_m.removeAbs A_m.absId).pushAbs B') :=
-        merge_fresh_right hfind_m huniq_m hfresh (StateRel.le_fresh_sharedBorrow_abs hlook_o hfresh)
+        merge_fresh_right hfind_m huniq_m hfresh (StateRel.le_fresh_sharedBorrow_abs hlook_o hfresh hty_o)
       have hfresh_rem : (Ω_m.removeAbs A_m.absId).FreshAbsId B'.absId :=
         freshAbsId_removeAbs Ω_m A_m.absId
-      have hperm : B'.vals.Perm (pre_o ++ (.borrowShr ℓ :: suf_o)) := by
+      have hperm : B'.vals.Perm (pre_o ++ (.borrowShr ℓ τ :: suf_o)) := by
         simp only [B', hvals_o, List.append_assoc]
-        exact (perm_append_singleton (.borrowShr ℓ) suf_o).append_left pre_o
+        exact (perm_append_singleton (.borrowShr ℓ τ) suf_o).append_left pre_o
       have hstep₂ := StateRel.absPerm
         (State.findAbs?_pushAbs_self_join B' hfresh_rem) hperm
         (State.UniqueAbsAt.pushAbs_of_freshAbsId hfresh_rem)
       rw [State.updateAbsVals_pushAbs_self B' _ hfresh_rem] at hstep₂
-      have hrhs : ({ A with vals := pre ++ [MarkedVal.unmarked (.borrowShr ℓ)] ++ suf }).projMarked m =
-          { B' with vals := pre_o ++ (.borrowShr ℓ :: suf_o) } := by
+      have hrhs : ({ A with vals := pre ++ [MarkedVal.unmarked (.borrowShr ℓ τ)] ++ suf }).projMarked m =
+          { B' with vals := pre_o ++ (.borrowShr ℓ τ :: suf_o) } := by
         simp [B', A_m, MarkedRegionAbs.projMarked, MarkedVal.unmarked, MarkedVal.projMarked,
           pre_o, suf_o, List.filterMap_append, List.append_assoc]
       rw [hrhs, ← MarkedRegionAbs.projMarked_absId m A]

@@ -30,13 +30,13 @@ theorem RewriteBorrowShr.comm_expandPair
   induction hrew generalizing Ω'_₂ with
   | refl =>
     exact ⟨Ω'_₂, hupd, .refl _, hlook, hfresh₀, hfresh₁, huniq⟩
-  | @step Ω_a Ω_b h_b hprev hlook_b hupd_b huniq_b ih =>
+  | @step Ω_a Ω_b h_b τ_b hprev hlook_b hupd_b huniq_b ih =>
     have hatom_sym : (Val.sym σ (.pair τ₀ τ₁)).IsAtomic := Val.isAtomic_sym σ (.pair τ₀ τ₁)
-    have hlook_b₂ : Ω_b.lookup h_b = some (.borrowShr ℓ₁) := State.lookup_of_update hupd_b
+    have hlook_b₂ : Ω_b.lookup h_b = some (.borrowShr ℓ₁ τ_b) := State.lookup_of_update hupd_b
     rcases Hole.trichotomy_of_lookup_isAtomic hlook hatom_sym hlook_b₂ with ⟨vh, heq⟩ | hdisj
-    · have hl : (Val.borrowShr ℓ₁).lookup vh = some (.sym σ (.pair τ₀ τ₁)) := by
+    · have hl : (Val.borrowShr ℓ₁ τ_b).lookup vh = some (.sym σ (.pair τ₀ τ₁)) := by
         have hl' := hlook; rw [heq, State.lookup_append hlook_b₂ vh] at hl'; exact hl'
-      obtain ⟨_, heq'⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ₁) hl
+      obtain ⟨_, heq'⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr _) hl
       cases heq'
     · have hdisj' : h_b.Disjoint h := hdisj.symm
       have hlook_a : Ω_a.lookup h = some (.sym σ (.pair τ₀ τ₁)) := by
@@ -73,13 +73,13 @@ theorem RewriteBorrowShrRes.comm_expandPair
   induction hrew generalizing Ω'_₂ with
   | refl =>
     exact ⟨Ω'_₂, hupd, .refl _, hlook, hfresh₀, hfresh₁, huniq⟩
-  | @stepShr Ω_a Ω_b h_b hprev hlook_b hupd_b huniq_b ih =>
+  | @stepShr Ω_a Ω_b h_b τ_b hprev hlook_b hupd_b huniq_b ih =>
     have hatom_sym : (Val.sym σ (.pair τ₀ τ₁)).IsAtomic := Val.isAtomic_sym σ (.pair τ₀ τ₁)
-    have hlook_b₂ : Ω_b.lookup h_b = some (.borrowShr ℓ₁) := State.lookup_of_update hupd_b
+    have hlook_b₂ : Ω_b.lookup h_b = some (.borrowShr ℓ₁ τ_b) := State.lookup_of_update hupd_b
     rcases Hole.trichotomy_of_lookup_isAtomic hlook hatom_sym hlook_b₂ with ⟨vh, heq⟩ | hdisj
-    · have hl : (Val.borrowShr ℓ₁).lookup vh = some (.sym σ (.pair τ₀ τ₁)) := by
+    · have hl : (Val.borrowShr ℓ₁ τ_b).lookup vh = some (.sym σ (.pair τ₀ τ₁)) := by
         have hl' := hlook; rw [heq, State.lookup_append hlook_b₂ vh] at hl'; exact hl'
-      obtain ⟨_, heq'⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ₁) hl
+      obtain ⟨_, heq'⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr _) hl
       cases heq'
     · have hdisj' : h_b.Disjoint h := hdisj.symm
       have hlook_a : Ω_a.lookup h = some (.sym σ (.pair τ₀ τ₁)) := by
@@ -98,13 +98,13 @@ theorem RewriteBorrowShrRes.comm_expandPair
         ih hlook_a hfresh₀_a hfresh₁_a hupd_a huniq_a
       refine ⟨Ω'_₁, hupd_₁, .stepShr hrew' ?_ hc₂ (huniq_b.of_update hupd_a), hlook_₁, hfresh₀_₁, hfresh₁_₁, huniq_₁⟩
       rw [State.lookup_of_update_disjoint hdisj hupd_a, hlook_b]
-  | @stepRes Ω_a Ω_b h_b hprev hlook_b hupd_b huniq_b ih =>
+  | @stepRes Ω_a Ω_b h_b τ_b hprev hlook_b hupd_b huniq_b ih =>
     have hatom_sym : (Val.sym σ (.pair τ₀ τ₁)).IsAtomic := Val.isAtomic_sym σ (.pair τ₀ τ₁)
-    have hlook_b₂ : Ω_b.lookup h_b = some (.borrowRes ℓ₁) := State.lookup_of_update hupd_b
+    have hlook_b₂ : Ω_b.lookup h_b = some (.borrowRes ℓ₁ τ_b) := State.lookup_of_update hupd_b
     rcases Hole.trichotomy_of_lookup_isAtomic hlook hatom_sym hlook_b₂ with ⟨vh, heq⟩ | hdisj
-    · have hl : (Val.borrowRes ℓ₁).lookup vh = some (.sym σ (.pair τ₀ τ₁)) := by
+    · have hl : (Val.borrowRes ℓ₁ τ_b).lookup vh = some (.sym σ (.pair τ₀ τ₁)) := by
         have hl' := hlook; rw [heq, State.lookup_append hlook_b₂ vh] at hl'; exact hl'
-      obtain ⟨_, heq'⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes ℓ₁) hl
+      obtain ⟨_, heq'⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes _) hl
       cases heq'
     · have hdisj' : h_b.Disjoint h := hdisj.symm
       have hlook_a : Ω_a.lookup h = some (.sym σ (.pair τ₀ τ₁)) := by
@@ -175,7 +175,7 @@ theorem SharedReborrowVal.mono_update {Ω Ω' : State} {h : Hole} {w : Val}
     SharedReborrowVal Ω' v v_k v_f splits := by
   induction hpart with
   | lit l => exact .lit l
-  | borrowShr ℓ => exact .borrowShr ℓ
+  | borrowShr ℓ τ => exact .borrowShr ℓ τ
   | sym hplain hfresh hsize hty =>
     refine .sym hplain (State.FreshSym.of_update hfresh hupd ?_) hsize hty
     exact hdisj _ (by simp [Val.containsSym])
@@ -586,9 +586,9 @@ theorem freshSym_of_uniqueSym_update_sym {Ω Ω' : State} {h : Hole} {σ : SymId
     change 1 ≤ listSumCnt (Val.countSym σ) A.vals at hA_p
     omega
 
-theorem not_lookup_sym_of_borrowRes {ℓ : Loan} {σ : SymId} {τ : Ty} {vh : ValHole}
-    (hl : (Val.borrowRes ℓ).lookup vh = some (.sym σ τ)) : False := by
-  obtain ⟨_, heq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes ℓ) hl
+theorem not_lookup_sym_of_borrowRes {ℓ : Loan} {τ_b : Ty} {σ : SymId} {τ : Ty} {vh : ValHole}
+    (hl : (Val.borrowRes ℓ τ_b).lookup vh = some (.sym σ τ)) : False := by
+  obtain ⟨_, heq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes _) hl
   cases heq
 
 theorem Hole.absId?_ne_of_lookup_freshAbsId {Ω : State} {h : Hole} {v : Val} {a : AbsId}
@@ -616,7 +616,7 @@ theorem RewriteBorrowShr.forward_update_sym
   induction hrew with
   | refl =>
     exact ⟨Ω'₁, hlook, hupd, .refl _, huniq⟩
-  | @step Ω_a Ω_b h_b _ hlook_b hupd_b huniq_b ih =>
+  | @step Ω_a Ω_b h_b τ_b _ hlook_b hupd_b huniq_b ih =>
     obtain ⟨Ω'_a, hlook_a, hupd_a, hrew', huniq_a⟩ := ih
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_a (Val.isAtomic_sym σ τ) hlook_b with ⟨vh, heq⟩ | hdisj
     · rw [heq, State.lookup_append hlook_b vh] at hlook_a
@@ -626,7 +626,7 @@ theorem RewriteBorrowShr.forward_update_sym
       obtain ⟨Ω'_b, hupd_b', _⟩ := State.update_lookup_self hlook_b' w
       obtain ⟨Ω_mid, hc₁, hc₂⟩ := State.update_comm_of_disjoint hdisj.symm hupd_b hupd_a
       rw [hupd_b'] at hc₁; injection hc₁ with heq; subst heq
-      have hlook_hb' : Ω'_a.lookup h_b = some (.borrowShr ℓ₀) := by
+      have hlook_hb' : Ω'_a.lookup h_b = some (.borrowShr ℓ₀ τ_b) := by
         rw [State.lookup_of_update_disjoint hdisj hupd_a, hlook_b]
       exact ⟨Ω'_b, hlook_b', hupd_b', .step hrew' hlook_hb' hc₂ (huniq_b.of_update hupd_a), huniq_a.of_update hupd_b⟩
 
@@ -644,7 +644,7 @@ theorem RewriteBorrowShrRes.forward_update_sym
   induction hrew with
   | refl =>
     exact ⟨Ω'₁, hlook, hupd, .refl _, huniq⟩
-  | @stepShr Ω_a Ω_b h_b _ hlook_b hupd_b huniq_b ih =>
+  | @stepShr Ω_a Ω_b h_b τ_b _ hlook_b hupd_b huniq_b ih =>
     obtain ⟨Ω'_a, hlook_a, hupd_a, hrew', huniq_a⟩ := ih
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_a (Val.isAtomic_sym σ τ) hlook_b with ⟨vh, heq⟩ | hdisj
     · rw [heq, State.lookup_append hlook_b vh] at hlook_a
@@ -654,10 +654,10 @@ theorem RewriteBorrowShrRes.forward_update_sym
       obtain ⟨Ω'_b, hupd_b', _⟩ := State.update_lookup_self hlook_b' w
       obtain ⟨Ω_mid, hc₁, hc₂⟩ := State.update_comm_of_disjoint hdisj.symm hupd_b hupd_a
       rw [hupd_b'] at hc₁; injection hc₁ with heq; subst heq
-      have hlook_hb' : Ω'_a.lookup h_b = some (.borrowShr ℓ₀) := by
+      have hlook_hb' : Ω'_a.lookup h_b = some (.borrowShr ℓ₀ τ_b) := by
         rw [State.lookup_of_update_disjoint hdisj hupd_a, hlook_b]
       exact ⟨Ω'_b, hlook_b', hupd_b', .stepShr hrew' hlook_hb' hc₂ (huniq_b.of_update hupd_a), huniq_a.of_update hupd_b⟩
-  | @stepRes Ω_a Ω_b h_b _ hlook_b hupd_b huniq_b ih =>
+  | @stepRes Ω_a Ω_b h_b τ_b _ hlook_b hupd_b huniq_b ih =>
     obtain ⟨Ω'_a, hlook_a, hupd_a, hrew', huniq_a⟩ := ih
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_a (Val.isAtomic_sym σ τ) hlook_b with ⟨vh, heq⟩ | hdisj
     · rw [heq, State.lookup_append hlook_b vh] at hlook_a
@@ -667,7 +667,7 @@ theorem RewriteBorrowShrRes.forward_update_sym
       obtain ⟨Ω'_b, hupd_b', _⟩ := State.update_lookup_self hlook_b' w
       obtain ⟨Ω_mid, hc₁, hc₂⟩ := State.update_comm_of_disjoint hdisj.symm hupd_b hupd_a
       rw [hupd_b'] at hc₁; injection hc₁ with heq; subst heq
-      have hlook_hb' : Ω'_a.lookup h_b = some (.borrowRes ℓ₀) := by
+      have hlook_hb' : Ω'_a.lookup h_b = some (.borrowRes ℓ₀ τ_b) := by
         rw [State.lookup_of_update_disjoint hdisj hupd_a, hlook_b]
       exact ⟨Ω'_b, hlook_b', hupd_b', .stepRes hrew' hlook_hb' hc₂ (huniq_b.of_update hupd_a), huniq_a.of_update hupd_b⟩
 
@@ -730,9 +730,9 @@ theorem expandPair_comm_reborrowSharedBorrow
     (hnodupSplits : (splits.map Prod.snd).Nodup)
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r)
     (hstep : IsZeroOrOneExpandPair
-      (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }) Ω'_r) :
+      (Ω_r.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] }) Ω'_r) :
     ∃ Ω'_l, IsZeroOrOneExpandPair Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  let A : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }
+  let A : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] }
   rcases hstep with rfl | ⟨h, σ, σ₀, σ₁, τ₀, τ₁, hlook_r, hfresh₀_r, hfresh₁_r, hne, hupd_r, huniq_r⟩
   · exact ⟨Ω_l, Or.inl rfl, StateRel.reborrowSharedBorrow hlook hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits⟩
   · by_cases hne_abs : h.absId? = some A.absId
@@ -753,7 +753,7 @@ theorem expandPair_comm_reborrowSharedBorrow
         revert hlook_r hupd_r huniq_r
         rcases idx with _ | _ | idx''
         · intro hlook_r hupd_r huniq_r
-          have hlook_0 : (Ω_r.pushAbs A).lookup (.abs absId 0) = some (.borrowShr ℓ₀) := by
+          have hlook_0 : (Ω_r.pushAbs A).lookup (.abs absId 0) = some (.borrowShr ℓ₀ v_keep.ty) := by
             simp [hlook_abs, A]
           rw [State.lookup_append hlook_0] at hlook_r
           exact False.elim (not_lookup_sym_of_borrowShr hlook_r)
@@ -772,7 +772,7 @@ theorem expandPair_comm_reborrowSharedBorrow
             have hupd_r_abs : (Ω_r.pushAbs A).update (.abs absId 1) (.loanShr ℓ₁ v'_fresh) = some Ω'_r := by
               rw [← State.update_append hlook_1 (Hole.ValHole.prepend .loanShr vh') hw_f_upd]
               exact hupd_r
-            let A' : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v'_fresh] }
+            let A' : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v'_fresh] }
             have hΩ'_r_eq : Ω'_r = Ω_r.pushAbs A' := by
               simp only [State.update, hfindA] at hupd_r_abs
               have hlt : 1 < A.vals.length := by simp [A]
@@ -878,8 +878,10 @@ theorem expandPair_comm_reborrowSharedBorrow
                 rw [hall_eq] at hmem
                 exact huniqInner Ω'_c hupd_c' ℓ' hmem
               have huniq'_loan : h_loan.UniqueAbsIn Ω'_l := huniq.of_update hupd_l
-              have hrel_reb : StateRel Ω'_l (Ω'_r_inner.pushAbs A') :=
-                StateRel.reborrowSharedBorrow hlook'_loan hpart'' hfreshLoan' hfreshAbs' hupd'_loan hrew' hnodupInner' huniqInner' huniq'_loan hfreshSplits' hneSplits hnodupSplits hrewSplits'
+              have hty_k : v'_keep.ty = v_keep.ty := Val.update_ty_eq hlook_k hupd_k rfl
+              have hrel_reb : StateRel Ω'_l (Ω'_r_inner.pushAbs A') := by
+                dsimp only [A']; rw [← hty_k]
+                exact StateRel.reborrowSharedBorrow hlook'_loan hpart'' hfreshLoan' hfreshAbs' hupd'_loan hrew' hnodupInner' huniqInner' huniq'_loan hfreshSplits' hneSplits hnodupSplits hrewSplits'
               have hne_hk_A' : h_k.absId? ≠ some A'.absId := by
                 have habs_eq : h_k.absId? = h_loan.absId? := by
                   simp only [h_k, Hole.absId?_eq_root_absId?, Hole.root_append]
@@ -1035,10 +1037,12 @@ theorem expandPair_comm_reborrowSharedBorrow
                 rintro rfl
                 exact hfresh₁_r (Or.inr ⟨A, by simp [State.pushAbs, A], hcon_A⟩)
               simp [Val.containsSym, beq_eq_false_iff_ne.mpr hnot₀, beq_eq_false_iff_ne.mpr hnot₁])
-          exact ⟨Ω'_l,
+          have hty_k : v'_keep.ty = v_keep.ty := Val.update_ty_eq hlook_₁ hv_upd rfl
+          refine ⟨Ω'_l,
             Or.inr ⟨h_loan.append (Hole.ValHole.prepend .loanShr vh_v), σ, σ₀, σ₁, τ₀, τ₁,
-              hlook_l_in, hfresh₀_l, hfresh₁_l, hne, hupd_l, huniq_l⟩,
-            StateRel.reborrowSharedBorrow hlook'_loan hpart'' hfreshLoan' hfreshAbs' hupd'_loan hrew' hnodupInner' huniqInner' huniq'_loan hfreshSplits' hneSplits hnodupSplits hrewSplits'⟩
+              hlook_l_in, hfresh₀_l, hfresh₁_l, hne, hupd_l, huniq_l⟩, ?_⟩
+          dsimp only [A]; rw [← hty_k]
+          exact StateRel.reborrowSharedBorrow hlook'_loan hpart'' hfreshLoan' hfreshAbs' hupd'_loan hrew' hnodupInner' huniqInner' huniq'_loan hfreshSplits' hneSplits hnodupSplits hrewSplits'
       · have hdisj' : h_loan.Disjoint h := hdisj.symm
         have hlook_l : Ω_l.lookup h = some (.sym σ (.pair τ₀ τ₁)) := by
           rw [← State.lookup_of_update_disjoint hdisj' hupd, hlook_₁]
@@ -1158,9 +1162,9 @@ theorem expandPair_comm_reborrowSharedLoan
     (hnodupSplits : (splits.map Prod.snd).Nodup)
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃)
     (hstep : IsZeroOrOneExpandPair
-      (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }) Ω'_r) :
+      (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] }) Ω'_r) :
     ∃ Ω'_l, IsZeroOrOneExpandPair Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  let A : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }
+  let A : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] }
   rcases hstep with rfl | ⟨h, σ, σ₀, σ₁, τ₀, τ₁, hlook_r, hfresh₀_r, hfresh₁_r, hne, hupd_r, huniq_r⟩
   · exact ⟨Ω_l, Or.inl rfl,
       StateRel.reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits⟩
@@ -1202,7 +1206,7 @@ theorem expandPair_comm_reborrowSharedLoan
         revert hlook_r hupd_r huniq_r
         rcases idx with _ | _ | idx''
         · intro hlook_r hupd_r huniq_r
-          have hlook_0 : (Ω₃.pushAbs A).lookup (.abs absId 0) = some (.borrowShr ℓ₁) := by
+          have hlook_0 : (Ω₃.pushAbs A).lookup (.abs absId 0) = some (.borrowShr ℓ₁ v_fresh.ty) := by
             simp [hlook_abs, A]
           rw [State.lookup_append hlook_0] at hlook_r
           exact False.elim (not_lookup_sym_of_borrowShr hlook_r)
@@ -1221,7 +1225,7 @@ theorem expandPair_comm_reborrowSharedLoan
             have hupd_r_abs : (Ω₃.pushAbs A).update (.abs absId 1) (.loanShr ℓ₀ v'_keep) = some Ω'_r := by
               rw [← State.update_append hlook_1 (Hole.ValHole.prepend .loanShr vh') hw_k_upd]
               exact hupd_r
-            let A' : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v'_keep] }
+            let A' : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v'_keep] }
             have hΩ'_r_eq : Ω'_r = Ω₃.pushAbs A' := by
               simp only [State.update, hfindA] at hupd_r_abs
               have hlt : 1 < A.vals.length := by simp [A]
@@ -1317,10 +1321,12 @@ theorem expandPair_comm_reborrowSharedLoan
           have hno_f₁ : v_fresh.containsSym σ₁ = Bool.false := by
             have hcon := hfresh₁_₁.containsSym_false_of_lookup hlook_loan_1
             simpa [Val.containsSym] using hcon
+          have hty_f : v'_fresh.ty = v_fresh.ty := Val.update_ty_eq hlook_₁ hv_f_upd rfl
           rcases SharedReborrowVal.expand_fresh hpart hlook_₁ hv_f_upd hfresh₀_l hfresh₁_l hne hno_f₀ hno_f₁ with
             hpart' | ⟨vh_v, vh_k, σ', hlook_v, hlook_k, hupd_all⟩
-          · exact ⟨Ω_l, Or.inl rfl,
-              StateRel.reborrowSharedLoan hlook hpart' hfreshLoan hfreshAbs hupd_l_v'f hnoLoanShr' hrew' hnoMut' hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits'⟩
+          · refine ⟨Ω_l, Or.inl rfl, ?_⟩
+            dsimp only [A]; rw [← hty_f]
+            exact StateRel.reborrowSharedLoan hlook hpart' hfreshLoan hfreshAbs hupd_l_v'f hnoLoanShr' hrew' hnoMut' hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits'
           · let B_guard : RegionAbs := { absId := absId, regions := regions, vals := [v'_fresh] }
             obtain ⟨σ₀', hgt₀', hfresh₀'_pa⟩ := (Ω_l.pushAbs B_guard).exists_fresh_sym_gt σ'
             obtain ⟨σ₁', hgt₁', hfresh₁'_pa⟩ := (Ω_l.pushAbs B_guard).exists_fresh_sym_gt σ₀'
@@ -1342,7 +1348,7 @@ theorem expandPair_comm_reborrowSharedLoan
               have habs_eq : h_v.absId? = h_loan.absId? := by
                 simp only [h_v, Hole.absId?_eq_root_absId?, Hole.root_append]
               rw [habs_eq]; exact huniq
-            let A' : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v'_keep] }
+            let A' : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v'_keep] }
             have hlook'_loan : Ω'_l.lookup h_loan = some (.loanShr ℓ₀ v') := State.lookup_of_update hupd_l_v'
             have hupd'_loan : Ω'_l.update h_loan (.loanShr ℓ₁ v'_fresh) = some Ω'₁ := by
               rw [State.update_idem hupd_l_v', hupd_l_v'f]
@@ -1372,8 +1378,9 @@ theorem expandPair_comm_reborrowSharedLoan
               rw [hall_eq] at hmem
               exact huniqInner Ω'_c hupd_c' ℓ' hmem
             have huniq'_loan : h_loan.UniqueAbsIn Ω'_l := huniq.of_update hupd_l
-            have hrel_reb : StateRel Ω'_l (Ω'₃.pushAbs A') :=
-              StateRel.reborrowSharedLoan hlook'_loan hpart'' hfreshLoan' hfreshAbs' hupd'_loan hnoLoanShr' hrew' hnoMut' hnodupInner' huniqInner' huniq'_loan hfreshSplits' hneSplits hnodupSplits hrewSplits'
+            have hrel_reb : StateRel Ω'_l (Ω'₃.pushAbs A') := by
+              dsimp only [A']; rw [← hty_f]
+              exact StateRel.reborrowSharedLoan hlook'_loan hpart'' hfreshLoan' hfreshAbs' hupd'_loan hnoLoanShr' hrew' hnoMut' hnodupInner' huniqInner' huniq'_loan hfreshSplits' hneSplits hnodupSplits hrewSplits'
             have hfreshAbs'₃ : Ω'₃.FreshAbsId A'.absId :=
               hrewSplits'.preserves_freshAbsId (hrew'.preserves_freshAbsId (State.freshAbsId_of_update hfreshAbs' hupd'_loan))
             have hfindA' : (Ω'₃.pushAbs A').findAbs? absId = some A' := State.findAbs?_pushAbs_self hfreshAbs'₃

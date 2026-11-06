@@ -4,6 +4,7 @@
 -/
 import LeanDev.LLBCSharp.StateWF.Semantics
 import LeanDev.LLBCSharp.HLLC.StateWF.Refinement
+import LeanDev.LLBCSharp.HLLC.EquivHLLC
 
 namespace LeanDev.LLBCSharp
 
@@ -65,18 +66,8 @@ theorem EvalOp.abs_eq {m : SymMode} {Ω Ω' : State} {op : Operand} {v : Val}
 
 /-- Bundled operand evaluation `EvalOpEnv` preserves `EnvState.WF`. -/
 theorem EvalOpEnv.preserves_wf {m : SymMode} {S S' : EnvState} {op : Operand} {v : Val}
-    (hS : S.WF) (heval : EvalOpEnv m S op v S') : S'.WF := by
-  have hop := heval.toEvalOp
-  have hρ := heval.ρ_eq
-  have hΩ' := (EvalOp.preserves_wf hS.wf_Ω hop).1
-  refine ⟨⟨?_, ?_, hρ ▸ hS.no_tmp⟩, hΩ'⟩
-  · intro σ hnot
-    rw [hρ]
-    exact hS.sym_bound σ (fun hf => hnot (hop.freshSym_imp hS.wf_Ω.allUniqueAbs hf))
-  · intro A hA
-    rw [hρ]
-    rw [hop.abs_eq hS.wf_Ω.allUniqueAbs] at hA
-    exact hS.abs_bound A hA
+    (hS : S.WF) (heval : EvalOpEnv m S op v S') : S'.WF :=
+  ⟨heval.preserves_rhoWF hS.toRhoWF, (EvalOp.preserves_wf hS.wf_Ω heval.toEvalOp).1⟩
 
 /-- Bundled reorganization `ReorgEnv` preserves `EnvState.WF`. -/
 theorem ReorgEnv.preserves_wf {m : SymMode} {S S' : EnvState}
@@ -117,40 +108,8 @@ theorem PopReturnEnv.preserves_wf {m : SymMode} {S₀ S' : EnvState} {retVar : V
 theorem StepEvalStmtEnv.preserves_wf {m : SymMode} {prog : Prog} {n : Nat} {S S' : EnvState}
     {s : Stmt} {r : Outcome}
     (hS : S.WF) (heval : StepEvalStmtEnv m prog n S s (.done r S')) : S'.WF := by
-  generalize hres : StepResultEnv.done r S' = res at heval
-  induction heval generalizing r S' with
-  | zero => cases hres
-  | reorg hreorg _ ih => exact ih (hreorg.preserves_wf hS) hres
-  | postReorg _ hreorg ih =>
-    cases hres
-    exact hreorg.preserves_wf (ih hS rfl)
-  | skip => cases hres; exact hS
-  | seqUnit _ _ ih₀ ih₁ => exact ih₁ (ih₀ hS rfl) hres
-  | seqPropagate _ _ ih₀ => cases hres; exact ih₀ hS rfl
-  | seqDiv => cases hres
-  | ifTrue hcond _ ih => exact ih (hcond.preserves_wf hS) hres
-  | ifFalse hcond _ ih => exact ih (hcond.preserves_wf hS) hres
-  | matchSum _ _ _ ih => exact ih hS hres
-  | output => cases hres; exact hS
-  | assign hrv hres_p hlook hoverwrite hupd hfresh hsize_p hsize_v =>
-    cases hres
-    have hno' := hrv.ρ_eq ▸ hS.no_tmp
-    exact ⟨EnvState.rhoWF_stepTo _ _ (HLLCEnv.noTmpVars_applyAssignWriteEnv (HLLCEnv.noTmpVars_bindRvalSymsEnv hno')),
-      StepEvalStmt.preserves_wf hS.wf_Ω
-        (.assign (prog := prog) (n := 0) hrv.toEvalRval hres_p hlook hoverwrite hupd hfresh hsize_p hsize_v)⟩
-  | ret | panic | brk | cont => cases hres; exact hS
-  | loopBreakInner _ ih | loopBreakOuter _ ih | loopContinueOuter _ ih | loopPanic _ ih | loopReturn _ ih =>
-    cases hres; exact ih hS rfl
-  | loopContinueInner _ _ ih₁ ih₂ => exact ih₂ (ih₁ hS rfl) hres
-  | loopDiv => cases hres
-  | callRet _ hargs hinit _ hdrop hpop ih =>
-    cases hres
-    exact hpop.preserves_wf
-      (hdrop.preserves_wf
-        (ih (hinit.preserves_wf (hargs.preserves_wf hS)) rfl))
-  | callPanic _ hargs hinit _ ih =>
-    cases hres
-    exact ih (hinit.preserves_wf (hargs.preserves_wf hS)) rfl
-  | callDiv => cases hres
+  have hstep := heval.toStepEvalStmt
+  simp only [StepResultEnv.toStepResult_done] at hstep
+  exact ⟨heval.preserves_rhoWF hS.toRhoWF, StepEvalStmt.preserves_wf hS.wf_Ω hstep⟩
 
 end LeanDev.LLBCSharp

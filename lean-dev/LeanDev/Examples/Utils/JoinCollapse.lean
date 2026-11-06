@@ -56,6 +56,31 @@ private theorem exists_loanShr_of_hasLiveShrLoan {Ω : State} {ℓ : Loan}
   subst h
   exact ⟨h_loan, v_loan, hlook⟩
 
+/-- The loaned value `w` of a live shared loan `loan^s ℓ w` in `Ω`, if any. -/
+private def liveShrLoanVal? (Ω : State) (ℓ : Loan) : Option Val :=
+  match Ω.findSharedLoanHole? ℓ with
+  | some h_loan =>
+    match Ω.lookup h_loan with
+    | some (.loanShr ℓ' w) => if ℓ' == ℓ then some w else none
+    | _ => none
+  | none => none
+
+private theorem exists_loanShr_of_liveShrLoanVal? {Ω : State} {ℓ : Loan} {w : Val}
+    (h : liveShrLoanVal? Ω ℓ = some w) :
+    ∃ h_loan, Ω.lookup h_loan = some (.loanShr ℓ w) := by
+  simp only [liveShrLoanVal?] at h
+  split at h <;> try contradiction
+  rename_i h_loan _
+  split at h <;> try contradiction
+  rename_i ℓ' w' hlook
+  split at h <;> try contradiction
+  rename_i hℓ
+  simp only [beq_iff_eq] at hℓ
+  subst hℓ
+  injection h with hEq
+  subst hEq
+  exact ⟨h_loan, hlook⟩
+
 /-! ## Computable Value Join (`joinValAuto?`) and State Join (`joinStateAuto?`) -/
 
 def Val.isLoanShr : Val → Bool
@@ -87,7 +112,7 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
        if !h.insideBorrowedValue && !v₁.hasOuterLoan &&
           As.all (fun A => !Ω_l.hasAbsId A.absId) &&
           As.all (fun A => !Ω_r.hasAbsId A.absId) &&
-          decide (v₁.sizeof = τ₀.sizeof) then
+          decide (v₁.sizeof = τ₀.sizeof) && decide (EqUpToRegions v₁.ty τ₀) then
          some (.bot τ₀, As.map MarkedRegionAbs.markRight)
        else none
      | none => none
@@ -100,13 +125,13 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
        if !h.insideBorrowedValue && !v₀.hasOuterLoan &&
           As.all (fun A => !Ω_l.hasAbsId A.absId) &&
           As.all (fun A => !Ω_r.hasAbsId A.absId) &&
-          decide (v₀.sizeof = τ₁.sizeof) then
+          decide (v₀.sizeof = τ₁.sizeof) && decide (EqUpToRegions v₀.ty τ₁) then
          some (.bot τ₁, As.map MarkedRegionAbs.markLeft)
        else none
      | none => none
    | _ => none) <|>
   (match v₀, v₁ with
-   | .borrowShr ℓ₀, .borrowShr ℓ₁ =>
+   | .borrowShr ℓ₀ τ_b₀, .borrowShr ℓ₁ τ_b₁ =>
      match Ω_l.findSharedLoanHole? ℓ₀, Ω_r.findSharedLoanHole? ℓ₁ with
      | some h_loan₀, some h_loan₁ =>
        match Ω_l.lookup h_loan₀, Ω_r.lookup h_loan₁ with
@@ -124,12 +149,13 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
             !Ω_l.hasAbsId absId₀ && !Ω_r.hasAbsId absId₀ &&
             !Ω_l.hasAbsId absId₁ && !Ω_r.hasAbsId absId₁ &&
             decide (w₀.sizeof = τ₀.sizeof) && decide (w₁.sizeof = τ₁.sizeof) &&
-            decide (h_loan₀.UniqueAbsIn Ω_l) && decide (h_loan₁.UniqueAbsIn Ω_r) then
-           some (.borrowShr ℓ₂,
+            decide (h_loan₀.UniqueAbsIn Ω_l) && decide (h_loan₁.UniqueAbsIn Ω_r) &&
+            decide (EqUpToRegions τ_b₁ τ_b₀) then
+           some (.borrowShr ℓ₂ τ_b₀,
              [{ absId := absId₀, regions := [],
-                vals := [MarkedVal.left (.borrowShr ℓ₀), MarkedVal.left (.loanShr ℓ₂ (.sym σ₀ τ₀))] },
+                vals := [MarkedVal.left (.borrowShr ℓ₀ τ₀), MarkedVal.left (.loanShr ℓ₂ (.sym σ₀ τ₀))] },
               { absId := absId₁, regions := [],
-                vals := [MarkedVal.right (.borrowShr ℓ₁), MarkedVal.right (.loanShr ℓ₂ (.sym σ₁ τ₁))] }])
+                vals := [MarkedVal.right (.borrowShr ℓ₁ τ₁), MarkedVal.right (.loanShr ℓ₂ (.sym σ₁ τ₁))] }])
          else none
        | _, _ => none
      | _, _ => none
@@ -161,7 +187,7 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
           decide (w₁.ty = τ) then
          some (.loanShr ℓ₂ (.sym σ τ),
            [{ absId := absId, regions := [],
-              vals := [MarkedVal.unmarked (.borrowShr ℓ₂),
+              vals := [MarkedVal.unmarked (.borrowShr ℓ₂ τ),
                        MarkedVal.left (.loanShr ℓ₀ w₀),
                        MarkedVal.right (.loanShr ℓ₁ w₁)] }])
        else none
@@ -236,22 +262,22 @@ private theorem joinVal_of_joinValLeaf? {Ω_l Ω_r : State} {h : Hole} {v₀ v�
     rename_i As_inner _ hto
     split at hbr <;> try contradiction
     rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hc
-    rcases hc with ⟨⟨⟨⟨hnotBor, hnoOuter⟩, hfl⟩, hfr⟩, hsz⟩
+    rcases hc with ⟨⟨⟨⟨⟨hnotBor, hnoOuter⟩, hfl⟩, hfr⟩, hsz⟩, hty⟩
     injection hbr with hEq; rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
     exact .botLeft _ hnotBor hnoOuter (toAbsAuto?_spec hto).1
       (fun A hA => State.freshAbsId_of_hasAbsId_false (hfl A hA))
-      (fun A hA => State.freshAbsId_of_hasAbsId_false (hfr A hA)) hsz
+      (fun A hA => State.freshAbsId_of_hasAbsId_false (hfr A hA)) hsz (.refl _) hty
   rcases eq_of_orElse hj with hbr | hj
   · split at hbr <;> try contradiction
     split at hbr <;> try contradiction
     rename_i As_inner _ hto
     split at hbr <;> try contradiction
     rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, decide_eq_true_eq] at hc
-    rcases hc with ⟨⟨⟨⟨hnotBor, hnoOuter⟩, hfl⟩, hfr⟩, hsz⟩
+    rcases hc with ⟨⟨⟨⟨⟨hnotBor, hnoOuter⟩, hfl⟩, hfr⟩, hsz⟩, hty⟩
     injection hbr with hEq; rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
     exact .botRight _ hnotBor hnoOuter (toAbsAuto?_spec hto).1
       (fun A hA => State.freshAbsId_of_hasAbsId_false (hfl A hA))
-      (fun A hA => State.freshAbsId_of_hasAbsId_false (hfr A hA)) hsz
+      (fun A hA => State.freshAbsId_of_hasAbsId_false (hfr A hA)) hsz hty (.refl _)
   rcases eq_of_orElse hj with hbr | hj
   · split at hbr <;> try contradiction
     · split at hbr <;> try contradiction
@@ -259,14 +285,14 @@ private theorem joinVal_of_joinValLeaf? {Ω_l Ω_r : State} {h : Hole} {v₀ v�
       rename_i ℓ₀' w₀ ℓ₁' w₁ hlook₀ hlook₁
       split at hbr <;> try contradiction
       rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hc
-      rcases hc with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hp₀⟩, hp₁⟩, hfl_l⟩, hfl_r⟩, hfs₀⟩, hfs₁⟩, hfa₀_l⟩, hfa₀_r⟩, hfa₁_l⟩, hfa₁_r⟩, hsz₀⟩, hsz₁⟩, hu₀⟩, hu₁⟩
+      rcases hc with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hp₀⟩, hp₁⟩, hfl_l⟩, hfl_r⟩, hfs₀⟩, hfs₁⟩, hfa₀_l⟩, hfa₀_r⟩, hfa₁_l⟩, hfa₁_r⟩, hsz₀⟩, hsz₁⟩, hu₀⟩, hu₁⟩, hty_b⟩
       injection hbr with hEq; rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
       exact .sharedBorrows _ _ _ _ _ _ _ [] [] hlook₀ hlook₁ hp₀ hp₁
         (State.freshLoan_of_hasLoan_false hfl_l) (State.freshLoan_of_hasLoan_false hfl_r)
         (State.freshSym_of_hasSym_false hfs₀) (State.freshSym_of_hasSym_false hfs₁)
         (State.freshAbsId_of_hasAbsId_false hfa₀_l) (State.freshAbsId_of_hasAbsId_false hfa₀_r)
         (State.freshAbsId_of_hasAbsId_false hfa₁_l) (State.freshAbsId_of_hasAbsId_false hfa₁_r)
-        (Nat.ne_of_lt (Nat.lt_succ_self _)) hsz₀ hsz₁ rfl rfl hu₀ hu₁
+        (Nat.ne_of_lt (Nat.lt_succ_self _)) hsz₀ hsz₁ rfl rfl hu₀ hu₁ (.refl _) hty_b
     · split at hbr <;> try contradiction
       rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hc
       rcases hc with ⟨⟨⟨⟨⟨rfl, hnotShr⟩, hfl_l⟩, hfl_r⟩, hfa_l⟩, hfa_r⟩
@@ -444,6 +470,7 @@ theorem joinVal_of_joinValAuto? {Ω_l Ω_r : State} {h : Hole} {v₀ v₁ v₂ :
           exact .mutBorrows _ _ _ [] hcan₀ hcan₁ (ih hinner) hupd_l₀ hupd_r₀
             (State.freshLoan_of_hasLoan_false hfl₂_l) (State.freshLoan_of_hasLoan_false hfl₂_r)
             (State.freshAbsId_of_hasAbsId_false hfa_l) (State.freshAbsId_of_hasAbsId_false hfa_r) hsz
+            (.refl _)
       · split at hbr <;> try contradiction
         rename_i v₂a As₀ hfst
         split at hbr <;> try contradiction
@@ -661,11 +688,14 @@ private def collapseMergeCancel? (Ω : MarkedState) : Option MarkedState :=
               let A_new : MarkedRegionAbs :=
                 { absId := A₀.absId, regions := A₀.regions ++ A₁.regions,
                   vals := A₀.vals ++ (pre₁ ++ suf₁) }
-              if mv₁ == { mark := mv₀.mark, val := .borrowShr ℓ } &&
-                 !(((Ω.projMarked .left).removeAbs A₀.absId).removeAbs A₁.absId).hasLoanShr ℓ &&
-                 !(((Ω.projMarked .right).removeAbs A₀.absId).removeAbs A₁.absId).hasLoanShr ℓ then
-                some (Ω_rem.pushAbs A_new)
-              else none
+              match mv₁.val with
+              | .borrowShr ℓ' _ =>
+                if ℓ' == ℓ && mv₁.mark == mv₀.mark &&
+                   !(((Ω.projMarked .left).removeAbs A₀.absId).removeAbs A₁.absId).hasLoanShr ℓ &&
+                   !(((Ω.projMarked .right).removeAbs A₀.absId).removeAbs A₁.absId).hasLoanShr ℓ then
+                  some (Ω_rem.pushAbs A_new)
+                else none
+              | _ => none
             | _ => none
 
 private def collapseMergeUnion? (Ω : MarkedState) : Option MarkedState :=
@@ -697,12 +727,12 @@ private def collapseDup? (Ω : MarkedState) : Option MarkedState :=
             if oppositeMarks mv₀ mv₁ && ℓ == ℓ' && τ == τ' then
               some (Ω.updateAbsVals A.absId (pre ++ [MarkedVal.unmarked (.loanMut ℓ τ)] ++ mid ++ suf))
             else none
-          | .borrowShr ℓ, .borrowShr ℓ' =>
+          | .borrowShr ℓ τ₀, .borrowShr ℓ' τ₁ =>
             let okSide (s : JoinSide) : Bool :=
               !(s.keepsMark mv₀.mark && s.keepsMark mv₁.mark) || hasLiveShrLoan (Ω.projMarked s) ℓ
-            if ℓ == ℓ' && okSide .left && okSide .right then
+            if ℓ == ℓ' && okSide .left && okSide .right && decide (EqUpToRegions τ₁ τ₀) then
               some (Ω.updateAbsVals A.absId
-                (pre ++ [{ mark := joinMark mv₀.mark mv₁.mark, val := .borrowShr ℓ }] ++ mid ++ suf))
+                (pre ++ [{ mark := joinMark mv₀.mark mv₁.mark, val := .borrowShr ℓ τ₀ }] ++ mid ++ suf))
             else none
           | .loanShr ℓ u₀, .loanShr ℓ' u₁ =>
             if oppositeMarks mv₀ mv₁ && ℓ == ℓ' then
@@ -722,17 +752,32 @@ private def collapseDup? (Ω : MarkedState) : Option MarkedState :=
             else none
           | _, _ => none
 
+/-- Type side condition of `Collapse.unmarkedSharedLoan`: the loaned value on the side that did not
+    hold the marked `borrow^s ℓ τ₀` must have type `τ₀` up to regions. -/
+private def unmarkShrTyOk (side : JoinSide) (v_l v_r : Val) (τ₀ : Ty) : Bool :=
+  match side with
+  | .left => decide (EqUpToRegions v_r.ty τ₀)
+  | .right => decide (EqUpToRegions v_l.ty τ₀)
+
+private theorem unmarkShrTyOk_spec {side : JoinSide} {v_l v_r : Val} {τ₀ : Ty}
+    (h : unmarkShrTyOk side v_l v_r τ₀ = Bool.true) :
+    (side = .right → EqUpToRegions v_l.ty τ₀) ∧ (side = .left → EqUpToRegions v_r.ty τ₀) := by
+  cases side <;> simp only [unmarkShrTyOk, decide_eq_true_eq] at h <;> simp [h]
+
 private def collapseUnmarkShr? (Ω : MarkedState) : Option MarkedState :=
   Ω.abs.findSome? fun A =>
     if !(Ω.findAbs? A.absId == some A && decide (Ω.UniqueAbsAt A.absId)) then none
     else
       (listSplits A.vals).findSome? fun (pre, mv, suf) =>
         match mv.mark, mv.val with
-        | some _, .borrowShr ℓ =>
-          if hasLiveShrLoan (Ω.projMarked .left) ℓ && hasLiveShrLoan (Ω.projMarked .right) ℓ then
-            some ((Ω.removeAbs A.absId).pushAbs
-              { A with vals := pre ++ [MarkedVal.unmarked (.borrowShr ℓ)] ++ suf })
-          else none
+        | some side, .borrowShr ℓ τ₀ =>
+          match liveShrLoanVal? (Ω.projMarked .left) ℓ, liveShrLoanVal? (Ω.projMarked .right) ℓ with
+          | some v_l, some v_r =>
+            if unmarkShrTyOk side v_l v_r τ₀ then
+              some ((Ω.removeAbs A.absId).pushAbs
+                { A with vals := pre ++ [MarkedVal.unmarked (.borrowShr ℓ τ₀)] ++ suf })
+            else none
+          | _, _ => none
         | _, _ => none
 
 private def collapseElimShr? (Ω : MarkedState) : Option MarkedState :=
@@ -819,9 +864,15 @@ theorem collapse_of_collapseStepAuto? {Ω Ω' : MarkedState}
           cases mv₀; dsimp at hmv₀ ⊢; subst hmv₀; rfl
         rw [hvals₀, hmv₀_eq]; simp
       split at hbr <;> try contradiction
+      rename_i ℓ' τ_b hmv₁
+      split at hbr <;> try contradiction
       rename_i hc; simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hc
-      rcases hc with ⟨⟨rfl, hls_l⟩, hls_r⟩
+      rcases hc with ⟨⟨⟨hℓ, hmark⟩, hls_l⟩, hls_r⟩
+      rw [hℓ] at hmv₁
       injection hbr with hEq; subst hEq
+      have hmv₁_eq : mv₁ = { mark := mv₀.mark, val := .borrowShr ℓ τ_b } := by
+        cases mv₁; dsimp at hmv₁ hmark ⊢; subst hmv₁ hmark; rfl
+      rw [hmv₁_eq] at hvals₁
       refine .mergeAbs hA₀ hA₁ hne (.sharedCancel mv₀.mark hmv₀_mem hvals₁ (.union _ _ A₀.absId))
         huniq₀ huniq₁ hfresh ?_ ?_
       · intro m ℓ' h₁ h₂
@@ -894,17 +945,18 @@ theorem collapse_of_collapseStepAuto? {Ω Ω' : MarkedState}
       have hmarks := marks_of_oppositeMarks hop (hv₀.trans hv₁.symm)
       rw [hv₀] at hmarks
       exact .dupMutLoan hA hmarks hvals huniq
-    · rename_i ℓ ℓ' hv₀ hv₁
+    · rename_i ℓ τ₀ ℓ' τ₁ hv₀ hv₁
       split at hbr <;> try contradiction
-      rename_i hc; simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq] at hc
-      rcases hc with ⟨⟨rfl, hok_l⟩, hok_r⟩
+      rename_i hc; simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq,
+        decide_eq_true_eq] at hc
+      rcases hc with ⟨⟨⟨rfl, hok_l⟩, hok_r⟩, hty₁⟩
       injection hbr with hEq; subst hEq
-      have hmv₀_eq : mv₀ = { mark := mv₀.mark, val := .borrowShr ℓ } := by
+      have hmv₀_eq : mv₀ = { mark := mv₀.mark, val := .borrowShr ℓ τ₀ } := by
         cases mv₀; dsimp at hv₀ ⊢; subst hv₀; rfl
-      have hmv₁_eq : mv₁ = { mark := mv₁.mark, val := .borrowShr ℓ } := by
+      have hmv₁_eq : mv₁ = { mark := mv₁.mark, val := .borrowShr ℓ τ₁ } := by
         cases mv₁; dsimp at hv₁ ⊢; subst hv₁; rfl
       rw [hmv₀_eq, hmv₁_eq] at hvals
-      refine .dupSharedBorrow mv₀.mark mv₁.mark hA hvals ?_ huniq
+      refine .dupSharedBorrow mv₀.mark mv₁.mark hA hvals ?_ huniq (.refl _) hty₁
       intro s hs₀ hs₁
       cases s with
       | left =>
@@ -960,16 +1012,19 @@ theorem collapse_of_collapseStepAuto? {Ω Ω' : MarkedState}
     dsimp only at hbr
     have hvals := eq_of_mem_listSplits hsp
     split at hbr <;> try contradiction
-    rename_i side ℓ hm hv
+    rename_i side ℓ τ₀ hm hv
     split at hbr <;> try contradiction
-    rename_i hc; simp only [Bool.and_eq_true] at hc
+    rename_i v_l v_r hlive_l hlive_r
+    split at hbr <;> try contradiction
+    rename_i hok
     injection hbr with hEq; subst hEq
-    have hmv_eq : mv = { mark := some side, val := .borrowShr ℓ } := by
+    have hmv_eq : mv = { mark := some side, val := .borrowShr ℓ τ₀ } := by
       cases mv; dsimp at hm hv ⊢; subst hm hv; rfl
     rw [hmv_eq] at hvals
-    obtain ⟨h_l, v_l, hloan_l⟩ := exists_loanShr_of_hasLiveShrLoan hc.1
-    obtain ⟨h_r, v_r, hloan_r⟩ := exists_loanShr_of_hasLiveShrLoan hc.2
-    exact .unmarkedSharedLoan side hA hvals hloan_l hloan_r huniq
+    obtain ⟨h_l, hloan_l⟩ := exists_loanShr_of_liveShrLoanVal? hlive_l
+    obtain ⟨h_r, hloan_r⟩ := exists_loanShr_of_liveShrLoanVal? hlive_r
+    refine .unmarkedSharedLoan side hA hvals hloan_l hloan_r huniq (.refl _)
+      (unmarkShrTyOk_spec hok).1 (unmarkShrTyOk_spec hok).2
   -- 6. MergeAbs (union)
   · unfold collapseMergeUnion? at h
     refine of_findSome? h fun A₀ _ h => of_findSome? h fun A₁ _ h => ?_

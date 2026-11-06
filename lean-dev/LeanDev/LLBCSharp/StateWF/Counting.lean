@@ -14,8 +14,8 @@ def Val.treeSum (f : Val → Nat) : Val → Nat
   | .lit l => f (.lit l)
   | .bot τ => f (.bot τ)
   | .loanMut ℓ τ => f (.loanMut ℓ τ)
-  | .borrowShr ℓ => f (.borrowShr ℓ)
-  | .borrowRes ℓ => f (.borrowRes ℓ)
+  | .borrowShr ℓ τ => f (.borrowShr ℓ τ)
+  | .borrowRes ℓ τ => f (.borrowRes ℓ τ)
   | .sym σ τ => f (.sym σ τ)
   | .ignored τ => f (.ignored τ)
   | .left u _ | .right u _ => u.treeSum f
@@ -86,11 +86,11 @@ def fBorMut (ℓ : Loan) : Val → Nat
   | _ => 0
 
 def fBorShrRes (ℓ : Loan) : Val → Nat
-  | .borrowShr ℓ' | .borrowRes ℓ' => if ℓ == ℓ' then 1 else 0
+  | .borrowShr ℓ' _ | .borrowRes ℓ' _ => if ℓ == ℓ' then 1 else 0
   | _ => 0
 
 def fLoanAny (ℓ : Loan) : Val → Nat
-  | .loanShr ℓ' _ | .loanMut ℓ' _ | .borrowShr ℓ' | .borrowRes ℓ' | .borrowMut ℓ' _ =>
+  | .loanShr ℓ' _ | .loanMut ℓ' _ | .borrowShr ℓ' _ | .borrowRes ℓ' _ | .borrowMut ℓ' _ =>
     if ℓ == ℓ' then 1 else 0
   | _ => 0
 
@@ -108,7 +108,7 @@ theorem Val.containsLoanMut_iff_treeSum_pos (ℓ : Loan) (u : Val) :
   induction u with
   | loanMut ℓ' _ =>
     by_cases h : (ℓ == ℓ') = Bool.true <;> simp_all [Val.containsLoanMut, Val.treeSum, fLoanMut]
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanMut, Val.treeSum, fLoanMut]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsLoanMut, Val.treeSum, fLoanMut] using ih
@@ -123,7 +123,7 @@ theorem Val.containsLoanShr_iff_treeSum_pos (ℓ : Loan) (u : Val) :
   | loanShr ℓ' _ ih =>
     simp only [Val.containsLoanShr, Val.treeSum, Bool.or_eq_true, ih, fLoanShr]
     by_cases h : (ℓ == ℓ') = Bool.true <;> simp_all <;> omega
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanShr, Val.treeSum, fLoanShr]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.containsLoanShr, Val.treeSum, fLoanShr] using ih
@@ -135,7 +135,7 @@ theorem Val.containsBorrowShrRes_iff_treeSum_pos (ℓ : Loan) (u : Val) :
     u.containsBorrowShrRes ℓ = Bool.true ↔
       1 ≤ u.treeSum (fBorShrRes ℓ) := by
   induction u with
-  | borrowShr ℓ' | borrowRes ℓ' =>
+  | borrowShr ℓ' _ | borrowRes ℓ' _ =>
     by_cases h : (ℓ == ℓ') = Bool.true <;> simp_all [Val.containsBorrowShrRes, Val.treeSum, fBorShrRes]
   | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
     simp [Val.containsBorrowShrRes, Val.treeSum, fBorShrRes]
@@ -165,10 +165,10 @@ theorem Val.containsLoan_iff_treeSum_fLoanAny (v : Val) (ℓ : Loan) :
     cases h : (ℓ == ℓ')
     · simp
     · simp only [↓reduceIte, true_or, true_iff]; omega
-  | borrowShr ℓ' =>
+  | borrowShr ℓ' _ =>
     simp only [Val.containsLoan, Val.treeSum, fLoanAny]
     cases (ℓ == ℓ') <;> simp
-  | borrowRes ℓ' =>
+  | borrowRes ℓ' _ =>
     simp only [Val.containsLoan, Val.treeSum, fLoanAny]
     cases (ℓ == ℓ') <;> simp
   | loanMut ℓ' _ =>
@@ -188,7 +188,7 @@ theorem Val.containsSym_iff_treeSum_fSym (v : Val) (σ : SymId) :
   | sym σ' _ =>
     simp only [Val.containsSym, Val.treeSum, fSym]
     cases (σ == σ') <;> simp
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ignored _ =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.containsSym, Val.treeSum, fSym]
 
 def State.AnyValTree (f : Val → Nat) (Ω : State) : Prop :=
@@ -356,7 +356,7 @@ theorem State.AnyValTree.of_update {f : Val → Nat} {Ω Ω' : State} {h : Hole}
         · exact Or.inr hw
 
 theorem RewriteBorrowShr.anyValTree_imp {f : Val → Nat} {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hf : ∀ ℓ, f (.borrowShr ℓ) = 0)
+    (hf : ∀ ℓ τ, f (.borrowShr ℓ τ) = 0)
     (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂)
     (hany : Ω₂.AnyValTree f) : Ω₁.AnyValTree f := by
   induction hrew with
@@ -367,8 +367,8 @@ theorem RewriteBorrowShr.anyValTree_imp {f : Val → Nat} {ℓ₀ ℓ₁ : Loan}
     · simp [Val.treeSum, hf] at hpos
 
 theorem RewriteBorrowShrRes.anyValTree_imp {f : Val → Nat} {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hf_s : ∀ ℓ, f (.borrowShr ℓ) = 0)
-    (hf_r : ∀ ℓ, f (.borrowRes ℓ) = 0)
+    (hf_s : ∀ ℓ τ, f (.borrowShr ℓ τ) = 0)
+    (hf_r : ∀ ℓ τ, f (.borrowRes ℓ τ) = 0)
     (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₁ Ω₂)
     (hany : Ω₂.AnyValTree f) : Ω₁.AnyValTree f := by
   induction hrew with
@@ -383,7 +383,7 @@ theorem RewriteBorrowShrRes.anyValTree_imp {f : Val → Nat} {ℓ₀ ℓ₁ : Lo
     · simp [Val.treeSum, hf_r] at hpos
 
 theorem RewriteBorrowShrList.anyValTree_imp {f : Val → Nat} {splits : List (Loan × Loan)} {Ω₁ Ω₂ : State}
-    (hf : ∀ ℓ, f (.borrowShr ℓ) = 0)
+    (hf : ∀ ℓ τ, f (.borrowShr ℓ τ) = 0)
     (hrew : RewriteBorrowShrList splits Ω₁ Ω₂)
     (hany : Ω₂.AnyValTree f) : Ω₁.AnyValTree f := by
   induction hrew with
@@ -406,7 +406,7 @@ theorem ToAbs.treeSum_pos_imp {f : Val → Nat} {v : Val} {As : List RegionAbs}
     rcases List.mem_append.mp hA with hl | hr
     · have := ihl hl hu hpos; simp only [Val.treeSum]; omega
     · have := ihr hr hu hpos; simp only [Val.treeSum]; omega
-  | sharedBorrow _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
+  | sharedBorrow _ _ _ _ | sharedLoan _ _ _ _ | mutLoan _ _ _ _ =>
     simp only [List.mem_singleton] at hA; subst hA
     simp only [List.mem_singleton] at hu; subst hu; exact hpos
   | mutBorrow _ _ _ _ _ _ _ ih =>
@@ -424,7 +424,7 @@ theorem SharedReborrowVal.treeSum_pos_imp {f : Val → Nat} {Ω : State} {v v_k 
     (hsplit : (∀ p ∈ splits, f (.loanShr p.2 .unit) = 0) := by intro _ _; rfl) :
     1 ≤ v.treeSum f := by
   induction hpart with
-  | lit _ | borrowShr _ => rcases hpos with h | h <;> exact h
+  | lit _ | borrowShr _ _ => rcases hpos with h | h <;> exact h
   | sym _ _ _ _ =>
     rcases hpos with hk | hf
     · exact hk
@@ -534,7 +534,7 @@ theorem Val.treeSum_zero_of_hasNoLoansOrBorrows {f : Val → Nat}
     simp [Val.hasNoLoansOrBorrows] at hv; simpa [Val.treeSum] using ih hv
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.hasNoLoansOrBorrows] at hv; simp [Val.treeSum, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
+  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ =>
     simp [Val.hasNoLoansOrBorrows] at hv
 
 theorem State.AnyValTree.of_updateAbsVals {f : Val → Nat} {Ω : State} {A : RegionAbs} {vals' : List Val}
@@ -556,7 +556,7 @@ theorem State.AnyValTree.of_updateAbsVals {f : Val → Nat} {Ω : State} {A : Re
 theorem State.anyValTree_subset_of_step {f : Val → Nat} {Ω_l Ω_r : State}
     (h0 : (∀ l, f (.lit l) = 0) ∧ (∀ τ, f (.bot τ) = 0) ∧
       (∀ σ τ, f (.sym σ τ) = 0) ∧ (∀ τ, f (.ignored τ) = 0) ∧
-      (∀ ℓ, f (.borrowShr ℓ) = 0) ∧ (∀ ℓ, f (.borrowRes ℓ) = 0))
+      (∀ ℓ τ, f (.borrowShr ℓ τ) = 0) ∧ (∀ ℓ τ, f (.borrowRes ℓ τ) = 0))
     (hsub : Ω_r.AnyValTree f)
     (hcase :
       (∃ h w, Ω_l.update h w = some Ω_r ∧ w.treeSum f = 0) ∨
@@ -611,8 +611,8 @@ structure ValStepAdditive (cnt : Val → Nat) : Prop where
   lit_zero : ∀ l, cnt (.lit l) = 0
   bot_zero : ∀ τ, cnt (.bot τ) = 0
   ignored_zero : ∀ τ, cnt (.ignored τ) = 0
-  borrowShr_zero : ∀ ℓ, cnt (.borrowShr ℓ) = 0
-  borrowRes_zero : ∀ ℓ, cnt (.borrowRes ℓ) = 0
+  borrowShr_zero : ∀ ℓ τ, cnt (.borrowShr ℓ τ) = 0
+  borrowRes_zero : ∀ ℓ τ, cnt (.borrowRes ℓ τ) = 0
   pair_add : ∀ v₀ v₁, cnt (.pair v₀ v₁) = cnt v₀ + cnt v₁
   left_eq : ∀ v τ, cnt (.left v τ) = cnt v
   right_eq : ∀ v τ, cnt (.right v τ) = cnt v
@@ -1174,7 +1174,7 @@ theorem toAbs_absSumCnt_le {cnt : Val → Nat} (hadd : ValStepAdditive cnt)
   | sumRight _ ih => rw [hadd.right_eq]; exact ih
   | pair _ _ _ ih_l ih_r =>
     rw [absSumCnt_append, hadd.pair_add]; omega
-  | sharedBorrow _ _ ℓ => simp [absSumCnt, listSumCnt, hadd.borrowShr_zero]
+  | sharedBorrow _ _ ℓ τ => simp [absSumCnt, listSumCnt, hadd.borrowShr_zero]
   | sharedLoan _ _ ℓ w => simp [absSumCnt, listSumCnt, hadd.loanShr_eq]
   | mutLoan _ _ ℓ τ => simp [absSumCnt, listSumCnt]
   | @mutBorrow ℓ w As_in absId regions τ _ _ _ _ _ ih =>
@@ -1206,8 +1206,8 @@ theorem mergeAbs_listSumCnt_le (cnt : Val → Nat) {A₀ A₁ A : RegionAbs}
     have h₁' : listSumCnt cnt { B₁ with vals := pre₁ ++ suf₁ }.vals = listSumCnt cnt pre₁ + listSumCnt cnt suf₁ :=
       listSumCnt_append cnt pre₁ suf₁
     omega
-  | @sharedCancel B₀ B₁ B ℓ v pre₁ suf₁ _ hvals₁ _ ih =>
-    have h₁ : listSumCnt cnt B₁.vals = listSumCnt cnt pre₁ + cnt (.borrowShr ℓ) + listSumCnt cnt suf₁ := by
+  | @sharedCancel B₀ B₁ B ℓ τ v pre₁ suf₁ _ hvals₁ _ ih =>
+    have h₁ : listSumCnt cnt B₁.vals = listSumCnt cnt pre₁ + cnt (.borrowShr ℓ τ) + listSumCnt cnt suf₁ := by
       simp [hvals₁, listSumCnt, Nat.add_assoc]
     have h₁' : listSumCnt cnt { B₁ with vals := pre₁ ++ suf₁ }.vals = listSumCnt cnt pre₁ + listSumCnt cnt suf₁ :=
       listSumCnt_append cnt pre₁ suf₁
@@ -1241,7 +1241,7 @@ theorem rewriteBorrowShr_preserves_isZeroOf {cnt : Val → Nat} (hadd : ValStepA
   induction hrew with
   | refl => exact hz
   | step _ hlook hupd huniq ih =>
-    exact ih.of_update_zero hadd hlook hupd huniq (hadd.borrowShr_zero ℓ₁)
+    exact ih.of_update_zero hadd hlook hupd huniq (hadd.borrowShr_zero ℓ₁ _)
 
 theorem rewriteBorrowShrRes_preserves_isZeroOf {cnt : Val → Nat} (hadd : ValStepAdditive cnt)
     {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : State} (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₀ Ω₁)
@@ -1249,9 +1249,9 @@ theorem rewriteBorrowShrRes_preserves_isZeroOf {cnt : Val → Nat} (hadd : ValSt
   induction hrew with
   | refl => exact hz
   | stepShr _ hlook hupd huniq ih =>
-    exact ih.of_update_zero hadd hlook hupd huniq (hadd.borrowShr_zero ℓ₁)
+    exact ih.of_update_zero hadd hlook hupd huniq (hadd.borrowShr_zero ℓ₁ _)
   | stepRes _ hlook hupd huniq ih =>
-    exact ih.of_update_zero hadd hlook hupd huniq (hadd.borrowRes_zero ℓ₁)
+    exact ih.of_update_zero hadd hlook hupd huniq (hadd.borrowRes_zero ℓ₁ _)
 
 theorem rewriteBorrowShr_preserves_atMostOneOf {cnt : Val → Nat} (hadd : ValStepAdditive cnt)
     {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : State} (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₀ Ω₁)
@@ -1332,12 +1332,12 @@ theorem ValStepAdditive.toHoleAdditive {cnt : Val → Nat} (h : ValStepAdditive 
 
 def Val.countLoanShr (ℓ : Loan) : Val → Nat
   | .loanShr ℓ' v => (if ℓ == ℓ' then 1 else 0) + v.countLoanShr ℓ
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v => v.countLoanShr ℓ
   | .pair v₀ v₁ => v₀.countLoanShr ℓ + v₁.countLoanShr ℓ
 
 def Val.countBorrowShrRes (ℓ : Loan) : Val → Nat
-  | .borrowShr ℓ' | .borrowRes ℓ' => if ℓ == ℓ' then 1 else 0
+  | .borrowShr ℓ' _ | .borrowRes ℓ' _ => if ℓ == ℓ' then 1 else 0
   | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.countBorrowShrRes ℓ
   | .pair v₀ v₁ => v₀.countBorrowShrRes ℓ + v₁.countBorrowShrRes ℓ
@@ -1513,7 +1513,7 @@ theorem Val.containsLoanShr_iff_countLoanShr_pos {v : Val} {ℓ : Loan} :
     by_cases hEq : (ℓ == ℓ') = Bool.true
     · simp [hEq]
     · simp only [Bool.not_eq_true] at hEq; simp [hEq, ih]
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanShr, Val.countLoanShr]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -1522,7 +1522,7 @@ theorem Val.containsLoanShr_iff_countLoanShr_pos {v : Val} {ℓ : Loan} :
 theorem Val.containsBorrowShrRes_iff_countBorrowShrRes_pos {v : Val} {ℓ : Loan} :
     v.containsBorrowShrRes ℓ = Bool.true ↔ 1 ≤ v.countBorrowShrRes ℓ := by
   induction v with
-  | borrowShr ℓ' | borrowRes ℓ' =>
+  | borrowShr ℓ' _ | borrowRes ℓ' _ =>
     simp only [Val.containsBorrowShrRes, Val.countBorrowShrRes]
     cases ℓ == ℓ' <;> simp
   | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
@@ -1571,5 +1571,259 @@ alias isZeroOf_countLoanShr_iff_freshLoan := isZeroOf_countLoanShr_iff
 theorem isZeroOf_countBorrowShrRes_iff {Ω : State} {ℓ : Loan} :
     IsZeroOf (Val.countBorrowShrRes ℓ) Ω ↔ ¬ Ω.containsBorrowShrRes ℓ :=
   isZeroOf_iff_not_exists (fun _ => Val.containsBorrowShrRes_iff_countBorrowShrRes_pos)
+
+/-! ## 4. Shared-Loan Pointee Type Counting (`badLoanShrTy`, `badBorrowShrResTy`) -/
+
+/-- Count of `loan^s ℓ u` nodes in `v` whose inner value `u` violates `EqUpToRegions u.ty τ_ref`. -/
+def Val.badLoanShrTy (ℓ : Loan) (τ_ref : Ty) : Val → Nat
+  | .loanShr ℓ' u =>
+    (if ℓ == ℓ' && !decide (EqUpToRegions u.ty τ_ref) then 1 else 0) + u.badLoanShrTy ℓ τ_ref
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
+  | .left u _ | .right u _ | .borrowMut _ u => u.badLoanShrTy ℓ τ_ref
+  | .pair u₀ u₁ => u₀.badLoanShrTy ℓ τ_ref + u₁.badLoanShrTy ℓ τ_ref
+
+/-- Count of `borrow^{s,r} ℓ τ` nodes in `v` violating `EqUpToRegions τ τ_ref`. -/
+def Val.badBorrowShrResTy (ℓ : Loan) (τ_ref : Ty) : Val → Nat
+  | .borrowShr ℓ' τ | .borrowRes ℓ' τ =>
+    if ℓ == ℓ' && !decide (EqUpToRegions τ τ_ref) then 1 else 0
+  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => 0
+  | .left u _ | .right u _ | .borrowMut _ u | .loanShr _ u => u.badBorrowShrResTy ℓ τ_ref
+  | .pair u₀ u₁ => u₀.badBorrowShrResTy ℓ τ_ref + u₁.badBorrowShrResTy ℓ τ_ref
+
+theorem Val.badLoanShrTy_le_countLoanShr (ℓ : Loan) (τ_ref : Ty) (v : Val) :
+    v.badLoanShrTy ℓ τ_ref ≤ v.countLoanShr ℓ := by
+  induction v with
+  | loanShr ℓ' u ih =>
+    simp only [Val.badLoanShrTy, Val.countLoanShr]
+    cases ℓ == ℓ' <;> simp only [Bool.false_and, Bool.true_and, ↓reduceIte]
+    · omega
+    · split <;> omega
+  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => simp [Val.badLoanShrTy]
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih
+  | pair _ _ ih₀ ih₁ => simp only [Val.badLoanShrTy, Val.countLoanShr]; omega
+
+theorem Val.badBorrowShrResTy_le_countBorrowShrRes (ℓ : Loan) (τ_ref : Ty) (v : Val) :
+    v.badBorrowShrResTy ℓ τ_ref ≤ v.countBorrowShrRes ℓ := by
+  induction v with
+  | borrowShr ℓ' τ | borrowRes ℓ' τ =>
+    simp only [Val.badBorrowShrResTy, Val.countBorrowShrRes]
+    cases ℓ == ℓ' <;> simp only [Bool.false_and, Bool.true_and, ↓reduceIte]
+    · omega
+    · split <;> omega
+  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => simp [Val.badBorrowShrResTy]
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => exact ih
+  | pair _ _ ih₀ ih₁ => simp only [Val.badBorrowShrResTy, Val.countBorrowShrRes]; omega
+
+theorem IsZeroOf.mono {c₁ c₂ : Val → Nat} (hle : ∀ v, c₁ v ≤ c₂ v) {Ω : State}
+    (hz : IsZeroOf c₂ Ω) : IsZeroOf c₁ Ω := by
+  refine ⟨fun id v hg => by have := hle v; have := hz.1 id v hg; omega,
+    list_sum_eq_zero_iff.mpr fun n hn => ?_⟩
+  obtain ⟨A, hA, rfl⟩ := List.mem_map.mp hn
+  have hAz : listSumCnt c₂ A.vals = 0 :=
+    list_sum_eq_zero_iff.mp hz.2 (listSumCnt c₂ A.vals) (List.mem_map_of_mem hA)
+  refine list_sum_eq_zero_iff.mpr fun m hm => ?_
+  obtain ⟨v, hv, rfl⟩ := List.mem_map.mp hm
+  have hvz : c₂ v = 0 := list_sum_eq_zero_iff.mp hAz (c₂ v) (List.mem_map_of_mem hv)
+  have := hle v; omega
+
+theorem valHoleAdditive_badBorrowShrResTy (ℓ : Loan) (τ_ref : Ty) :
+    ValHoleAdditive (Val.badBorrowShrResTy ℓ τ_ref) where
+  pair_add _ _ := rfl
+  left_eq _ _ := rfl
+  right_eq _ _ := rfl
+  borrowMut_ge _ _ := Nat.le_refl _
+  borrowMut_diff _ _ _ := by simp [Val.badBorrowShrResTy]; omega
+  loanShr_ge _ _ := Nat.le_refl _
+  loanShr_diff _ _ _ := by simp [Val.badBorrowShrResTy]; omega
+
+theorem IsZeroOf.of_hole_update_le {cnt : Val → Nat} (hadd : ValHoleAdditive cnt)
+    {Ω Ω' : State} {h : Hole} {u w : Val}
+    (hz : IsZeroOf cnt Ω) (hlook : Ω.lookup h = some u) (hupd : Ω.update h w = some Ω')
+    (huniq : h.UniqueAbsIn Ω) (hle_cnt : cnt w ≤ cnt u) :
+    IsZeroOf cnt Ω' := by
+  obtain ⟨hf, ht⟩ := state_update_hole_balance hadd hlook hupd huniq
+  cases hin : h.insideAbs with
+  | false =>
+    obtain ⟨id₀, v₀, v₀', hv₀, rfl, hle, heq⟩ := hf hin
+    have hv₀_z := hz.1 id₀ v₀ hv₀
+    refine ⟨fun id' z hg => ?_, hz.2⟩
+    by_cases he : id' = id₀
+    · subst he; rw [State.set_self] at hg; injection hg with hz'; subst hz'; omega
+    · rw [State.set_ne _ _ he] at hg; exact hz.1 id' z hg
+  | true =>
+    obtain ⟨henv, hle, heq⟩ := ht hin
+    have := hz.2
+    exact ⟨fun id' z hg => hz.1 id' z (by simpa [State.get?, henv] using hg), by omega⟩
+
+theorem decide_eqUpToRegions_congr {τ₁ τ₂ τ_ref : Ty} (h : EqUpToRegions τ₁ τ₂) :
+    decide (EqUpToRegions τ₁ τ_ref) = decide (EqUpToRegions τ₂ τ_ref) := by
+  by_cases h₁ : EqUpToRegions τ₁ τ_ref
+  · have h₂ : EqUpToRegions τ₂ τ_ref := h.symm.trans h₁
+    simp [h₁, h₂]
+  · have h₂ : ¬ EqUpToRegions τ₂ τ_ref := fun h₂ => h₁ (h.trans h₂)
+    simp [h₁, h₂]
+
+theorem state_update_badLoanShrTy_balance (ℓ : Loan) (τ_ref : Ty)
+    {Ω Ω' : State} {h : Hole} {u w : Val}
+    (hlook : Ω.lookup h = some u) (hupd : Ω.update h w = some Ω')
+    (huniq : h.UniqueAbsIn Ω)
+    (hcond : h.insideSharedValue = Bool.false ∨ EqUpToRegions u.ty w.ty) :
+    let cnt := Val.badLoanShrTy ℓ τ_ref
+    (h.insideAbs = Bool.false →
+      ∃ id v₀ v₀', Ω id = some v₀ ∧ Ω' = Ω.set id v₀' ∧
+        cnt u ≤ cnt v₀ ∧ cnt v₀' + cnt u = cnt v₀ + cnt w) ∧
+    (h.insideAbs = Bool.true →
+      Ω'.env = Ω.env ∧ cnt u ≤ absSumCnt cnt Ω.abs ∧
+        absSumCnt cnt Ω'.abs + cnt u = absSumCnt cnt Ω.abs + cnt w) := by
+  intro cnt
+  induction h generalizing u w Ω' with
+  | id id =>
+    simp only [State.lookup, State.update, Option.some.injEq] at hlook hupd
+    subst hupd
+    exact ⟨fun _ => ⟨id, u, w, hlook, rfl, Nat.le_refl _, by omega⟩,
+      fun hc => by simp [Hole.insideAbs] at hc⟩
+  | abs absId idx =>
+    simp only [State.lookup, State.update] at hlook hupd
+    cases hA : Ω.findAbs? absId with
+    | none => rw [hA] at hlook; cases hlook
+    | some A =>
+      rw [hA] at hlook hupd
+      have hlt : idx < A.vals.length := (List.getElem?_eq_some_iff.mp hlook).1
+      simp only [hlt, ite_true, Option.some.injEq] at hupd; subst hupd
+      obtain ⟨hle_set, heq_set⟩ := listSumCnt_set_eq cnt w hlook
+      obtain ⟨hle_abs, heq_abs⟩ := absSumCnt_updateAbsVals_eq cnt (A.vals.set idx w) hA huniq
+      exact ⟨fun hc => by simp [Hole.insideAbs] at hc,
+        fun _ => ⟨rfl, Nat.le_trans hle_set hle_abs, by simp only [State.updateAbsVals]; omega⟩⟩
+  | step h δ ih =>
+    have huniq_h : h.UniqueAbsIn Ω := huniq
+    cases δ <;> simp only [State.lookup, State.update] at hlook hupd
+    · split at hlook <;> try contradiction
+      rename_i v₀ v₁ hpair; injection hlook with hu; subst hu; rw [hpair] at hupd
+      have hc' : h.insideSharedValue = Bool.false ∨ EqUpToRegions (Val.pair v₀ v₁).ty (Val.pair w v₁).ty :=
+        hcond.imp (by simp [Hole.insideSharedValue, ValStep.isShared]) (fun ht => .pair ht (.refl _))
+      obtain ⟨hf, ht⟩ := ih hpair hupd huniq_h hc'
+      exact ⟨fun hn => let ⟨i, z₀, z₀', hz, hΩ', _, _⟩ := hf hn; ⟨i, z₀, z₀', hz, hΩ', by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩,
+        fun hy => let ⟨he, _, _⟩ := ht hy; ⟨he, by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩⟩
+    · split at hlook <;> try contradiction
+      rename_i v₀ v₁ hpair; injection hlook with hu; subst hu; rw [hpair] at hupd
+      have hc' : h.insideSharedValue = Bool.false ∨ EqUpToRegions (Val.pair v₀ v₁).ty (Val.pair v₀ w).ty :=
+        hcond.imp (by simp [Hole.insideSharedValue, ValStep.isShared]) (fun ht => .pair (.refl _) ht)
+      obtain ⟨hf, ht⟩ := ih hpair hupd huniq_h hc'
+      exact ⟨fun hn => let ⟨i, z₀, z₀', hz, hΩ', _, _⟩ := hf hn; ⟨i, z₀, z₀', hz, hΩ', by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩,
+        fun hy => let ⟨he, _, _⟩ := ht hy; ⟨he, by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩⟩
+    · split at hlook <;> try contradiction
+      rename_i v₀ τ₁ hleft; injection hlook with hu; subst hu; rw [hleft] at hupd
+      have hc' : h.insideSharedValue = Bool.false ∨ EqUpToRegions (Val.left v₀ τ₁).ty (Val.left w τ₁).ty :=
+        hcond.imp (by simp [Hole.insideSharedValue, ValStep.isShared]) (fun ht => .sum ht (.refl _))
+      obtain ⟨hf, ht⟩ := ih hleft hupd huniq_h hc'
+      exact ⟨fun hn => let ⟨i, z₀, z₀', hz, hΩ', _, _⟩ := hf hn; ⟨i, z₀, z₀', hz, hΩ', by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩,
+        fun hy => let ⟨he, _, _⟩ := ht hy; ⟨he, by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩⟩
+    · split at hlook <;> try contradiction
+      rename_i v₀ τ₀ hright; injection hlook with hu; subst hu; rw [hright] at hupd
+      have hc' : h.insideSharedValue = Bool.false ∨ EqUpToRegions (Val.right v₀ τ₀).ty (Val.right w τ₀).ty :=
+        hcond.imp (by simp [Hole.insideSharedValue, ValStep.isShared]) (fun ht => .sum (.refl _) ht)
+      obtain ⟨hf, ht⟩ := ih hright hupd huniq_h hc'
+      exact ⟨fun hn => let ⟨i, z₀, z₀', hz, hΩ', _, _⟩ := hf hn; ⟨i, z₀, z₀', hz, hΩ', by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩,
+        fun hy => let ⟨he, _, _⟩ := ht hy; ⟨he, by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩⟩
+    · split at hlook <;> try contradiction
+      rename_i ℓ' v₀ hbor; injection hlook with hu; subst hu; rw [hbor] at hupd
+      have hc' : h.insideSharedValue = Bool.false ∨ EqUpToRegions (Val.borrowMut ℓ' v₀).ty (Val.borrowMut ℓ' w).ty :=
+        hcond.imp (by simp [Hole.insideSharedValue, ValStep.isShared]) (fun ht => .refMut 0 0 ht)
+      obtain ⟨hf, ht⟩ := ih hbor hupd huniq_h hc'
+      exact ⟨fun hn => let ⟨i, z₀, z₀', hz, hΩ', _, _⟩ := hf hn; ⟨i, z₀, z₀', hz, hΩ', by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩,
+        fun hy => let ⟨he, _, _⟩ := ht hy; ⟨he, by simp only [cnt, Val.badLoanShrTy] at *; omega, by simp only [cnt, Val.badLoanShrTy] at *; omega⟩⟩
+    · split at hlook <;> try contradiction
+      rename_i ℓ' v₀ hloan; injection hlook with hu; subst hu; rw [hloan] at hupd
+      have hty : EqUpToRegions v₀.ty w.ty := by
+        rcases hcond with hns | ht
+        · simp [Hole.insideSharedValue, ValStep.isShared] at hns
+        · exact ht
+      have hdec := decide_eqUpToRegions_congr (τ_ref := τ_ref) hty
+      obtain ⟨hf, ht⟩ := ih hloan hupd huniq_h (Or.inr hty)
+      exact ⟨fun hn => let ⟨i, z₀, z₀', hz, hΩ', _, _⟩ := hf hn; ⟨i, z₀, z₀', hz, hΩ', by simp only [cnt, Val.badLoanShrTy, hdec] at *; omega, by simp only [cnt, Val.badLoanShrTy, hdec] at *; omega⟩,
+        fun hy => let ⟨he, _, _⟩ := ht hy; ⟨he, by simp only [cnt, Val.badLoanShrTy, hdec] at *; omega, by simp only [cnt, Val.badLoanShrTy, hdec] at *; omega⟩⟩
+
+theorem not_isZeroOf_badLoanShrTy_of_lookup_pos {ℓ : Loan} {τ_ref : Ty}
+    {Ω : State} {h : Hole} {u : Val}
+    (hlook : Ω.lookup h = some u) (huniq : h.UniqueAbsIn Ω)
+    (hpos : 1 ≤ u.badLoanShrTy ℓ τ_ref) :
+    ¬ IsZeroOf (Val.badLoanShrTy ℓ τ_ref) Ω := by
+  obtain ⟨Ω', hupd, _⟩ := State.update_lookup_self hlook u
+  obtain ⟨hf, ht⟩ := state_update_badLoanShrTy_balance ℓ τ_ref hlook hupd huniq (Or.inr (.refl _))
+  intro hz
+  cases hin : h.insideAbs with
+  | false => obtain ⟨id₀, v₀, _, hv₀, _, hle, _⟩ := hf hin; have := hz.1 id₀ v₀ hv₀; omega
+  | true => obtain ⟨_, hle, _⟩ := ht hin; have := hz.2; omega
+
+theorem isZeroOf_badLoanShrTy_of_update_le {ℓ : Loan} {τ_ref : Ty}
+    {Ω Ω' : State} {h : Hole} {u w : Val}
+    (hz : IsZeroOf (Val.badLoanShrTy ℓ τ_ref) Ω)
+    (hlook : Ω.lookup h = some u) (hupd : Ω.update h w = some Ω')
+    (huniq : h.UniqueAbsIn Ω)
+    (hcond : h.insideSharedValue = Bool.false ∨ EqUpToRegions u.ty w.ty)
+    (hle_cnt : w.badLoanShrTy ℓ τ_ref ≤ u.badLoanShrTy ℓ τ_ref) :
+    IsZeroOf (Val.badLoanShrTy ℓ τ_ref) Ω' := by
+  obtain ⟨hf, ht⟩ := state_update_badLoanShrTy_balance ℓ τ_ref hlook hupd huniq hcond
+  cases hin : h.insideAbs with
+  | false =>
+    obtain ⟨id₀, v₀, v₀', hv₀, rfl, hle, heq⟩ := hf hin
+    have hv₀_z := hz.1 id₀ v₀ hv₀
+    refine ⟨fun id' z hg => ?_, hz.2⟩
+    by_cases he : id' = id₀
+    · subst he; rw [State.set_self] at hg; injection hg with hz'; subst hz'; omega
+    · rw [State.set_ne _ _ he] at hg; exact hz.1 id' z hg
+  | true =>
+    obtain ⟨henv, hle, heq⟩ := ht hin
+    have := hz.2
+    exact ⟨fun id' z hg => hz.1 id' z (by simpa [State.get?, henv] using hg), by omega⟩
+
+theorem IsZeroOf.of_set_zero_general {cnt : Val → Nat} {Ω : State} (hz : IsZeroOf cnt Ω)
+    (id : Ident) {v : Val} (hv : cnt v = 0) : IsZeroOf cnt (Ω.set id v) := by
+  refine ⟨fun id' z hg => ?_, hz.2⟩
+  by_cases he : id' = id
+  · subst he; rw [State.set_self] at hg; injection hg with hz'; subst hz'; exact hv
+  · rw [State.set_ne _ _ he] at hg; exact hz.1 id' z hg
+
+theorem IsZeroOf.of_erase {cnt : Val → Nat} {Ω : State} (hz : IsZeroOf cnt Ω) (id : Ident) :
+    IsZeroOf cnt (Ω.erase id) := by
+  refine ⟨fun id' z hg => ?_, hz.2⟩
+  rw [State.erase_apply] at hg; split at hg <;> try contradiction
+  exact hz.1 id' z hg
+
+theorem IsZeroOf.of_removeAbs {cnt : Val → Nat} {Ω : State} (hz : IsZeroOf cnt Ω) (absId : AbsId) :
+    IsZeroOf cnt (Ω.removeAbs absId) :=
+  ⟨hz.1, by have := absSumCnt_removeAbs_le cnt Ω.abs absId; have := hz.2; simp only [State.removeAbs]; omega⟩
+
+theorem IsZeroOf.of_pushAbs_zero {cnt : Val → Nat} {Ω : State} (hz : IsZeroOf cnt Ω)
+    {A : RegionAbs} (hA : listSumCnt cnt A.vals = 0) : IsZeroOf cnt (Ω.pushAbs A) := by
+  refine ⟨hz.1, ?_⟩
+  rw [State.pushAbs, absSumCnt_append, hz.2]
+  simp [absSumCnt, hA]
+
+theorem IsZeroOf.of_pushAbsList_zero {cnt : Val → Nat} {Ω : State} (hz : IsZeroOf cnt Ω)
+    {As : List RegionAbs} (hAs : absSumCnt cnt As = 0) : IsZeroOf cnt (Ω.pushAbsList As) :=
+  ⟨hz.1, by simp [State.pushAbsList, absSumCnt_append, hz.2, hAs]⟩
+
+theorem IsZeroOf.of_updateAbsVals_le {cnt : Val → Nat} {Ω : State} (hz : IsZeroOf cnt Ω)
+    {A : RegionAbs} (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId)
+    {vals' : List Val} (hle : listSumCnt cnt vals' ≤ listSumCnt cnt A.vals) :
+    IsZeroOf cnt (Ω.updateAbsVals A.absId vals') := by
+  obtain ⟨hle_abs, heq_abs⟩ := absSumCnt_updateAbsVals_eq cnt vals' hA huniq
+  have := hz.2
+  exact ⟨hz.1, by simp only [State.updateAbsVals]; omega⟩
+
+theorem IsZeroOf.of_mergeAbs {cnt : Val → Nat} {Ω : State} (hz : IsZeroOf cnt Ω)
+    {A₀ A₁ A : RegionAbs} (hA₀ : Ω.findAbs? A₀.absId = some A₀)
+    (hA₁ : Ω.findAbs? A₁.absId = some A₁) (hne : A₀.absId ≠ A₁.absId)
+    (hmerge : MergeAbs A₀ A₁ A) :
+    IsZeroOf cnt (((Ω.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A) := by
+  have hA₁_rem : (Ω.removeAbs A₀.absId).findAbs? A₁.absId = some A₁ := by
+    rw [State.findAbs?_removeAbs_ne Ω hne.symm, hA₁]
+  have hb₀ := absSumCnt_removeAbs_add_of_find cnt hA₀
+  have hb₁ := absSumCnt_removeAbs_add_of_find cnt (As := (Ω.removeAbs A₀.absId).abs) hA₁_rem
+  have hm := mergeAbs_listSumCnt_le cnt hmerge
+  have := hz.2
+  exact (hz.of_removeAbs A₀.absId |>.of_removeAbs A₁.absId).of_pushAbs_zero
+    (by simp only [State.removeAbs] at hb₀ hb₁; omega)
 
 end LeanDev.LLBCSharp

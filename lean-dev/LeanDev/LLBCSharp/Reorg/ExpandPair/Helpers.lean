@@ -138,12 +138,12 @@ theorem State.FreshSym.of_updateAbsVals_deconstructPair
   · exact ⟨x, by simp [hs], hxc⟩
 
 theorem State.FreshSym.of_updateAbsVals_dupBorrow
-    {Ω : State} {A : RegionAbs} {ℓ : Loan} {pre suf : List Val}
+    {Ω : State} {A : RegionAbs} {ℓ : Loan} {τ₁ τ₂ : Ty} {pre suf : List Val}
     (hA : Ω.findAbs? A.absId = some A)
-    (hvals : A.vals = pre ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf)
+    (hvals : A.vals = pre ++ [.borrowShr ℓ τ₁, .borrowShr ℓ τ₂] ++ suf)
     (huniq : Ω.UniqueAbsAt A.absId)
     {σ : SymId}
-    (hfresh : (Ω.updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ suf)).FreshSym σ) :
+    (hfresh : (Ω.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ suf)).FreshSym σ) :
     Ω.FreshSym σ := by
   refine State.FreshSym.of_updateAbsVals_subset hA huniq hvals ?_ hfresh
   intro x hx hxc
@@ -371,18 +371,68 @@ theorem expandPair_comm_absDeconstructSum
             rwa [State.uniqueAbsAt_updateAbsVals] at huniq_h
           exact ⟨Ω'_l, Or.inr ⟨h, σ, σ₀, σ₁, τ₀, τ₁, hlook_l, hfresh₀_l, hfresh₁_l, hne, hupd_l, huniq_l⟩, hrel'⟩
 
+private theorem getElem?_append_dup_ne {α : Type} (pre suf : List α) (b₁ b₂ : α) (idx : Nat)
+    (hne : idx ≠ pre.length) :
+    let idx_l := if idx < pre.length then idx else idx + 1
+    (pre ++ [b₁, b₂] ++ suf)[idx_l]? = (pre ++ [b₁] ++ suf)[idx]? := by
+  dsimp only
+  by_cases hlt : idx < pre.length
+  · rw [ite_eq_left hlt]
+    have hlen₁ : idx < (pre ++ [b₁, b₂]).length := by
+      simp only [List.length_append, List.length_cons, List.length_nil]; omega
+    have hlen₂ : idx < (pre ++ [b₁]).length := by
+      simp only [List.length_append, List.length_singleton]; omega
+    rw [List.getElem?_append_left hlen₁, List.getElem?_append_left hlen₂]
+    rw [List.getElem?_append_left hlt, List.getElem?_append_left hlt]
+  · rw [ite_eq_right hlt]
+    have hle₁ : (pre ++ [b₁, b₂]).length ≤ idx + 1 := by
+      simp only [List.length_append, List.length_cons, List.length_nil]; omega
+    have hle₂ : (pre ++ [b₁]).length ≤ idx := by
+      simp only [List.length_append, List.length_singleton]; omega
+    rw [List.getElem?_append_right hle₁, List.getElem?_append_right hle₂]
+    have hlen_eq : idx + 1 - (pre ++ [b₁, b₂]).length = idx - (pre ++ [b₁]).length := by
+      simp only [List.length_append, List.length_cons, List.length_nil]; omega
+    rw [hlen_eq]
+
+private theorem set_append_dup_ne' {α : Type} (pre suf : List α) (b₁ b₂ u : α) (idx : Nat)
+    (hne : idx ≠ pre.length) :
+    let idx_l := if idx < pre.length then idx else idx + 1
+    ∃ pre' suf',
+      (pre ++ [b₁, b₂] ++ suf).set idx_l u = pre' ++ [b₁, b₂] ++ suf' ∧
+      (pre ++ [b₁] ++ suf).set idx u = pre' ++ [b₁] ++ suf' := by
+  dsimp only
+  by_cases hlt : idx < pre.length
+  · rw [ite_eq_left hlt]
+    refine ⟨pre.set idx u, suf, ?_, ?_⟩
+    · rw [List.append_assoc pre [b₁, b₂] suf, List.set_append_left idx u (s := pre) hlt, ← List.append_assoc]
+    · rw [List.append_assoc pre [b₁] suf, List.set_append_left idx u (s := pre) hlt, ← List.append_assoc]
+  · rw [ite_eq_right hlt]
+    have hsub₁ : idx + 1 - (pre.length + 2) = idx - pre.length - 1 := by omega
+    have hsub₂ : idx - (pre.length + 1) = idx - pre.length - 1 := by omega
+    refine ⟨pre, suf.set (idx - pre.length - 1) u, ?_, ?_⟩
+    · have hle : (pre ++ [b₁, b₂]).length ≤ idx + 1 := by
+        simp only [List.length_append, List.length_cons, List.length_nil]; omega
+      have hrew := List.set_append_right (idx + 1) u (s := pre ++ [b₁, b₂]) (t := suf) hle
+      simp only [List.length_append, List.length_cons, List.length_nil] at hrew
+      rw [hrew, hsub₁]
+    · have hle : (pre ++ [b₁]).length ≤ idx := by
+        simp only [List.length_append, List.length_singleton]; omega
+      have hrew := List.set_append_right idx u (s := pre ++ [b₁]) (t := suf) hle
+      simp only [List.length_append, List.length_singleton] at hrew
+      rw [hrew, hsub₂]
+
 theorem expandPair_comm_absEndDupSharedBorrow
-    {Ω_l Ω'_r : State} {A : RegionAbs} {ℓ : Loan} {pre suf : List Val}
+    {Ω_l Ω'_r : State} {A : RegionAbs} {ℓ : Loan} {τ_b₁ τ_b₂ : Ty} {pre suf : List Val}
     (hA : Ω_l.findAbs? A.absId = some A)
-    (hvals : A.vals = pre ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf)
+    (hvals : A.vals = pre ++ [.borrowShr ℓ τ_b₁, .borrowShr ℓ τ_b₂] ++ suf)
     (hloan : ∃ h_loan v_loan, Ω_l.lookup h_loan = some (.loanShr ℓ v_loan))
     (huniq : Ω_l.UniqueAbsAt A.absId)
-    (hstep : IsZeroOrOneExpandPair (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ suf)) Ω'_r) :
+    (hstep : IsZeroOrOneExpandPair (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ_b₁] ++ suf)) Ω'_r) :
     ∃ Ω'_l, IsZeroOrOneExpandPair Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   rcases hstep with rfl | ⟨h, σ, σ₀, σ₁, τ₀, τ₁, hlook, hfresh₀, hfresh₁, hne, hupd, huniq_h⟩
   · exact ⟨Ω_l, Or.inl rfl, StateRel.absEndDupSharedBorrow hA hvals hloan huniq⟩
   · by_cases hnotAbs : h.insideAbs = Bool.false
-    · let Ω_r := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ suf)
+    · let Ω_r := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ_b₁] ++ suf)
       have henv : Ω_r.env = Ω_l.env := rfl
       have hlook_l : Ω_l.lookup h = some (.sym σ (.pair τ₀ τ₁)) := by
         rw [← State.lookup_eq_of_env_eq_not_insideAbs henv hnotAbs, hlook]
@@ -404,7 +454,7 @@ theorem expandPair_comm_absEndDupSharedBorrow
       have hloan'_l : ∃ h_loan v_loan, Ω'_l.lookup h_loan = some (.loanShr ℓ v_loan) :=
         ⟨h_loan, v'_loan, hl'⟩
       have hrel' := StateRel.absEndDupSharedBorrow hA'_l hvals hloan'_l huniq'_l
-      have hΩ'_eq : { Ω'_l with abs := Ω_r.abs } = Ω'_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ suf) := by
+      have hΩ'_eq : { Ω'_l with abs := Ω_r.abs } = Ω'_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ_b₁] ++ suf) := by
         apply State.ext
         · intro id; rfl
         · simp only [State.updateAbsVals, Ω_r]; rw [habs'_l]
@@ -427,23 +477,23 @@ theorem expandPair_comm_absEndDupSharedBorrow
           rw [Hole.absId?_eq_root_absId?, hr, HoleRoot.absId?]
         by_cases heq_abs : absId = A.absId
         · subst heq_abs
-          have hlook_app : (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ suf)).lookup
+          have hlook_app : (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ_b₁] ++ suf)).lookup
               (Hole.append (.abs A.absId idx) vh) = some (.sym σ (.pair τ₀ τ₁)) := by
             rwa [← heq_h]
           rw [State.lookup_abs_append_self hA] at hlook_app
-          cases hu : (pre ++ [.borrowShr ℓ] ++ suf)[idx]? with
+          cases hu : (pre ++ [.borrowShr ℓ τ_b₁] ++ suf)[idx]? with
           | none => rw [hu] at hlook_app; contradiction
           | some u =>
             rw [hu] at hlook_app
             dsimp only at hlook_app
             by_cases hidx : idx = pre.length
             · subst hidx
-              rw [List.getElem?_append_mid pre suf (.borrowShr ℓ)] at hu
+              rw [List.getElem?_append_mid pre suf (.borrowShr ℓ τ_b₁)] at hu
               injection hu with heq_u; subst heq_u
               exact False.elim (not_lookup_sym_of_borrowShr hlook_app)
             · let idx_l := if idx < pre.length then idx else idx + 1
-              have hu_l : (pre ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf)[idx_l]? = some u := by
-                rw [List.getElem?_append_singleton_ne pre suf (.borrowShr ℓ) idx hidx, hu]
+              have hu_l : (pre ++ [.borrowShr ℓ τ_b₁, .borrowShr ℓ τ_b₂] ++ suf)[idx_l]? = some u := by
+                rw [getElem?_append_dup_ne pre suf (.borrowShr ℓ τ_b₁) (.borrowShr ℓ τ_b₂) idx hidx, hu]
               let h_l := Hole.append (.abs A.absId idx_l) vh
               have hlook_l : Ω_l.lookup h_l = some (.sym σ (.pair τ₀ τ₁)) := by
                 rw [State.lookup_abs_append hA idx_l vh]
@@ -452,23 +502,23 @@ theorem expandPair_comm_absEndDupSharedBorrow
                 exact hlook_app
               obtain ⟨u', hu'_upd, _⟩ := Val.update_lookup_self u vh hlook_app (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁))
               obtain ⟨pre', suf', hset_l, hset_r⟩ :=
-                List.set_append_singleton_ne pre suf (.borrowShr ℓ) u' idx hidx
+                set_append_dup_ne' pre suf (.borrowShr ℓ τ_b₁) (.borrowShr ℓ τ_b₂) u' idx hidx
               have hupd_l : Ω_l.update h_l (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)) =
-                  some (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf')) := by
+                  some (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ τ_b₁, .borrowShr ℓ τ_b₂] ++ suf')) := by
                 rw [State.update_abs_append hA idx_l vh (by rw [hvals]; exact hu_l) hu'_upd]
                 rw [hvals, hset_l]
-              have hupd_r_eq : (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ] ++ suf)).update h (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)) =
-                  some (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ] ++ suf')) := by
+              have hupd_r_eq : (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ_b₁] ++ suf)).update h (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)) =
+                  some (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ τ_b₁] ++ suf')) := by
                 rw [heq_h, State.update_abs_append_self hA _ idx vh hu hu'_upd]
                 rw [hset_r]
               rw [hupd] at hupd_r_eq
               injection hupd_r_eq with heq_r; subst heq_r
               have hfresh₀_l := State.FreshSym.of_updateAbsVals_dupBorrow hA hvals huniq hfresh₀
               have hfresh₁_l := State.FreshSym.of_updateAbsVals_dupBorrow hA hvals huniq hfresh₁
-              have hA'_l : (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf')).findAbs? A.absId =
-                  some { A with vals := pre' ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf' } :=
-                State.findAbs?_updateAbsVals_self hA (pre' ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf')
-              have huniq'_l : (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf')).UniqueAbsAt A.absId := by
+              have hA'_l : (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ τ_b₁, .borrowShr ℓ τ_b₂] ++ suf')).findAbs? A.absId =
+                  some { A with vals := pre' ++ [.borrowShr ℓ τ_b₁, .borrowShr ℓ τ_b₂] ++ suf' } :=
+                State.findAbs?_updateAbsVals_self hA (pre' ++ [.borrowShr ℓ τ_b₁, .borrowShr ℓ τ_b₂] ++ suf')
+              have huniq'_l : (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ τ_b₁, .borrowShr ℓ τ_b₂] ++ suf')).UniqueAbsAt A.absId := by
                 unfold State.UniqueAbsAt at huniq ⊢
                 rw [State.countP_absId_eq_of_update A.absId hupd_l]
                 exact huniq
@@ -477,9 +527,9 @@ theorem expandPair_comm_absEndDupSharedBorrow
               obtain ⟨h_loan, v_loan, hl⟩ := hloan
               obtain ⟨v'_loan, hl'⟩ := State.exists_loanShr_after_update hl hlook_l hupd_l hno_ls
               have hloan'_l : ∃ h_loan v_loan,
-                  (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf')).lookup h_loan = some (.loanShr ℓ v_loan) :=
+                  (Ω_l.updateAbsVals A.absId (pre' ++ [.borrowShr ℓ τ_b₁, .borrowShr ℓ τ_b₂] ++ suf')).lookup h_loan = some (.loanShr ℓ v_loan) :=
                 ⟨h_loan, v'_loan, hl'⟩
-              have hrel' := StateRel.absEndDupSharedBorrow (A := { A with vals := pre' ++ [.borrowShr ℓ, .borrowShr ℓ] ++ suf' })
+              have hrel' := StateRel.absEndDupSharedBorrow (A := { A with vals := pre' ++ [.borrowShr ℓ τ_b₁, .borrowShr ℓ τ_b₂] ++ suf' })
                 hA'_l rfl hloan'_l huniq'_l
               rw [State.updateAbsVals_updateAbsVals] at hrel'
               have huniq_l : h_l.UniqueAbsIn Ω_l := by
@@ -491,9 +541,9 @@ theorem expandPair_comm_absEndDupSharedBorrow
             rw [hroot_id]
             intro hc; injection hc with heq; exact heq_abs heq
           have hlook_l : Ω_l.lookup h = some (.sym σ (.pair τ₀ τ₁)) := by
-            rw [← State.lookup_updateAbsVals_ne_absId (vals' := pre ++ [.borrowShr ℓ] ++ suf) hne_abs, hlook]
+            rw [← State.lookup_updateAbsVals_ne_absId (vals' := pre ++ [.borrowShr ℓ τ_b₁] ++ suf) hne_abs, hlook]
           obtain ⟨Ω'_l, hupd_l, _⟩ := State.update_lookup_self hlook_l (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁))
-          have hupd_r' := State.update_updateAbsVals_ne_absId (vals' := pre ++ [.borrowShr ℓ] ++ suf) hne_abs hupd_l
+          have hupd_r' := State.update_updateAbsVals_ne_absId (vals' := pre ++ [.borrowShr ℓ τ_b₁] ++ suf) hne_abs hupd_l
           rw [hupd] at hupd_r'
           injection hupd_r' with heq_r; subst heq_r
           have hfresh₀_l := State.FreshSym.of_updateAbsVals_dupBorrow hA hvals huniq hfresh₀
@@ -959,7 +1009,7 @@ theorem MergeAbs.update_val {A₀ A₁ A : RegionAbs}
             MergeAbs.mutCancel hvals₀ rfl (by rwa [h2] at hm₁)
           rw [h1, hsub]
           exact hgoal
-  | @sharedCancel A₀ A₁ A ℓ v pre₁ suf₁ hloan hvals₁ hinner ih =>
+  | @sharedCancel A₀ A₁ A ℓ τ_shr v pre₁ suf₁ hloan hvals₁ hinner ih =>
     rcases ih hu with ⟨idx₀, hu₀, hm₀⟩ | ⟨idx₁, hu₁, hm₁⟩
     · left
       refine ⟨idx₀, hu₀, ?_⟩
@@ -995,12 +1045,12 @@ theorem MergeAbs.update_val {A₀ A₁ A : RegionAbs}
             rw [List.getElem?_append_left hlt] at hu₁
             exact hu₁
           · simp only [List.length_append, List.length_singleton]; omega
-        · have hlen : idx₁ < (pre₁ ++ [Val.borrowShr ℓ]).length := by
+        · have hlen : idx₁ < (pre₁ ++ [Val.borrowShr ℓ τ_shr]).length := by
             simp only [List.length_append, List.length_singleton]; omega
-          have h1 := List.set_append_left idx₁ u' (s := pre₁ ++ [Val.borrowShr ℓ]) (t := suf₁) hlen
-          have h2 := List.set_append_left idx₁ u' (s := pre₁) (t := [Val.borrowShr ℓ]) hlt
+          have h1 := List.set_append_left idx₁ u' (s := pre₁ ++ [Val.borrowShr ℓ τ_shr]) (t := suf₁) hlen
+          have h2 := List.set_append_left idx₁ u' (s := pre₁) (t := [Val.borrowShr ℓ τ_shr]) hlt
           have h3 := List.set_append_left idx₁ u' (s := pre₁) (t := suf₁) hlt
-          have hgoal : MergeAbs A₀ { absId := A₁.absId, regions := A₁.regions, vals := (pre₁.set idx₁ u') ++ [Val.borrowShr ℓ] ++ suf₁ }
+          have hgoal : MergeAbs A₀ { absId := A₁.absId, regions := A₁.regions, vals := (pre₁.set idx₁ u') ++ [Val.borrowShr ℓ τ_shr] ++ suf₁ }
               { A with vals := A.vals.set idx u' } :=
             MergeAbs.sharedCancel hloan rfl (by rwa [h3] at hm₁)
           rw [hvals₁, h1, h2]
@@ -1008,20 +1058,20 @@ theorem MergeAbs.update_val {A₀ A₁ A : RegionAbs}
       · have hle : pre₁.length ≤ idx₁ := by omega
         refine ⟨idx₁ + 1, ?_, ?_⟩
         · rw [hvals₁]
-          have hle' : (pre₁ ++ [Val.borrowShr ℓ]).length ≤ idx₁ + 1 := by
+          have hle' : (pre₁ ++ [Val.borrowShr ℓ τ_shr]).length ≤ idx₁ + 1 := by
             simp only [List.length_append, List.length_singleton]; omega
           rw [List.getElem?_append_right hle']
           rw [List.getElem?_append_right hle] at hu₁
-          have hsub : idx₁ + 1 - (pre₁ ++ [Val.borrowShr ℓ]).length = idx₁ - pre₁.length := by
+          have hsub : idx₁ + 1 - (pre₁ ++ [Val.borrowShr ℓ τ_shr]).length = idx₁ - pre₁.length := by
             simp only [List.length_append, List.length_singleton]; omega
           rwa [hsub]
-        · have hle' : (pre₁ ++ [Val.borrowShr ℓ]).length ≤ idx₁ + 1 := by
+        · have hle' : (pre₁ ++ [Val.borrowShr ℓ τ_shr]).length ≤ idx₁ + 1 := by
             simp only [List.length_append, List.length_singleton]; omega
-          have h1 := List.set_append_right (idx₁ + 1) u' (s := pre₁ ++ [Val.borrowShr ℓ]) (t := suf₁) hle'
+          have h1 := List.set_append_right (idx₁ + 1) u' (s := pre₁ ++ [Val.borrowShr ℓ τ_shr]) (t := suf₁) hle'
           have h2 := List.set_append_right idx₁ u' (s := pre₁) (t := suf₁) hle
-          have hsub : idx₁ + 1 - (pre₁ ++ [Val.borrowShr ℓ]).length = idx₁ - pre₁.length := by
+          have hsub : idx₁ + 1 - (pre₁ ++ [Val.borrowShr ℓ τ_shr]).length = idx₁ - pre₁.length := by
             simp only [List.length_append, List.length_singleton]; omega
-          have hgoal : MergeAbs A₀ { absId := A₁.absId, regions := A₁.regions, vals := pre₁ ++ [Val.borrowShr ℓ] ++ (suf₁.set (idx₁ - pre₁.length) u') }
+          have hgoal : MergeAbs A₀ { absId := A₁.absId, regions := A₁.regions, vals := pre₁ ++ [Val.borrowShr ℓ τ_shr] ++ (suf₁.set (idx₁ - pre₁.length) u') }
               { A with vals := A.vals.set idx u' } :=
             MergeAbs.sharedCancel hloan rfl (by rwa [h2] at hm₁)
           rw [hvals₁, h1, hsub]

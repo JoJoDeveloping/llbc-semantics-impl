@@ -62,6 +62,9 @@ theorem prog_borrowChecksHLLC :
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
   LLBCSharp.borrowChecksProgHLLC_singleton mainDecl_borrowChecksHLLC
 
+theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
+  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+
 def initPLState : PL.State :=
   ((PL.State.empty.allocVar X.name (List.replicate X.ty.sizeof .bot)).allocVar PX.name (List.replicate PX.ty.sizeof .bot)).allocVar RET.name (List.replicate RET.ty.sizeof .bot)
 

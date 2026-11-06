@@ -15,6 +15,8 @@ import LeanDev.Examples.Utils.ReorgAndStateRel
 import LeanDev.Examples.Utils.JoinCollapse
 import LeanDev.Examples.Utils.EvalStmt
 import LeanDev.Examples.Utils.BorrowCheck
+import LeanDev.Examples.Utils.Adequacy
+import LeanDev.Examples.Utils.StateRelHLLC
 import LeanDev.Examples.Utils.TranslateHLLC
 
 open LeanDev (ProgAdequate)

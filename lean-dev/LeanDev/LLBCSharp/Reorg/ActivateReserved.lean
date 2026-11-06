@@ -5,29 +5,30 @@ namespace LeanDev.LLBCSharp
 /-! ### 8. `Reorg.activateReserved` Helpers and `activateReserved_r2l` -/
 
 def IsActivateReservedStepOn (ℓ : Loan) (Ω Ω' : State) : Prop :=
-  ∃ Ω₁ Ω₂ Ω₃ h_loan h_borrow τ v,
+  ∃ Ω₁ Ω₂ Ω₃ h_loan h_borrow τ τ_b v,
     Ω.lookup h_loan = some (.loanShr ℓ v) ∧
-    Ω.lookup h_borrow = some (.borrowRes ℓ) ∧
+    Ω.lookup h_borrow = some (.borrowRes ℓ τ_b) ∧
     h_loan.insideAbs = Bool.false ∧
     h_borrow.insideAbs = Bool.false ∧
     v.canEndMutBor = Bool.true ∧
     h_loan.insideSharedValue = Bool.false ∧
-    Ω.update h_borrow .bot = some Ω₁ ∧
+    Ω.update h_borrow (.bot (.refMut 0 τ_b)) = some Ω₁ ∧
     Ω₁.update h_loan v = some Ω₂ ∧
     Ω₂.FreshLoan ℓ ∧
     Ω.update h_borrow (.borrowMut ℓ v) = some Ω₃ ∧
     Ω₃.update h_loan (.loanMut ℓ τ) = some Ω' ∧
-    v.sizeof = τ.sizeof
+    v.sizeof = τ.sizeof ∧
+    EqUpToRegions (stateValTy Ω v) τ
 
 theorem IsActivateReservedStepOn.toStep {ℓ : Loan} {Ω Ω' : State}
     (h : IsActivateReservedStepOn ℓ Ω Ω') : IsActivateReservedStep Ω Ω' := by
-  obtain ⟨Ω₁, Ω₂, Ω₃, h_loan, h_borrow, τ, v, rest⟩ := h
-  exact ⟨Ω₁, Ω₂, Ω₃, h_loan, h_borrow, ℓ, τ, v, rest⟩
+  obtain ⟨Ω₁, Ω₂, Ω₃, h_loan, h_borrow, τ, τ_b, v, rest⟩ := h
+  exact ⟨Ω₁, Ω₂, Ω₃, h_loan, h_borrow, ℓ, τ, τ_b, v, rest⟩
 
 theorem activateReserved_disj_bor_loan
-    {Ω : State} {h_loan h_borrow : Hole} {ℓ : Loan} {v : Val}
+    {Ω : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ_b : Ty} {v : Val}
     (hloan : Ω.lookup h_loan = some (.loanShr ℓ v))
-    (hbor : Ω.lookup h_borrow = some (.borrowRes ℓ))
+    (hbor : Ω.lookup h_borrow = some (.borrowRes ℓ τ_b))
     (hvalid : v.canEndMutBor = Bool.true) :
     h_borrow.Disjoint h_loan := by
   rcases Hole.trichotomy_of_lookup_isAtomic hbor (Val.isAtomic_borrowRes ℓ) hloan with
@@ -38,32 +39,32 @@ theorem activateReserved_disj_bor_loan
     · have hbr := hbor
       rw [State.lookup_append hloan, Val.lookup_prepend] at hbr
       cases δ <;> try (simp [Val.lookup] at hbr)
-      have hv_look : v.lookup vh' = some (.borrowRes ℓ) := by simpa [Val.lookup] using hbr
+      have hv_look : v.lookup vh' = some (.borrowRes ℓ τ_b) := by simpa [Val.lookup] using hbr
       have hc := Val.canEndMutBor_of_lookup hvalid hv_look
       simp [Val.canEndMutBor] at hc
   · exact hdisj
 
 theorem activateReserved_comm_borrowResStep
-    {Ω_l Ω_r Ω'_r : State} {h_b : Hole} {ℓ₀ ℓ₁ ℓ : Loan}
-    (hlook_b : Ω_l.lookup h_b = some (.borrowRes ℓ₀))
-    (hupd_b : Ω_l.update h_b (.borrowRes ℓ₁) = some Ω_r)
+    {Ω_l Ω_r Ω'_r : State} {h_b : Hole} {ℓ₀ ℓ₁ ℓ : Loan} {τ_s : Ty}
+    (hlook_b : Ω_l.lookup h_b = some (.borrowRes ℓ₀ τ_s))
+    (hupd_b : Ω_l.update h_b (.borrowRes ℓ₁ τ_s) = some Ω_r)
     (huniq_b : h_b.UniqueAbsIn Ω_l)
     (hne₀ : ℓ ≠ ℓ₀) (hne₁ : ℓ ≠ ℓ₁)
     (hstep : IsActivateReservedStepOn ℓ Ω_r Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStepOn ℓ Ω_l Ω'_l ∧
-      ∃ h'_b, Ω'_l.lookup h'_b = some (.borrowRes ℓ₀) ∧
-        Ω'_l.update h'_b (.borrowRes ℓ₁) = some Ω'_r ∧ h'_b.UniqueAbsIn Ω'_l := by
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, τ, v_r,
+      ∃ h'_b, Ω'_l.lookup h'_b = some (.borrowRes ℓ₀ τ_s) ∧
+        Ω'_l.update h'_b (.borrowRes ℓ₁ τ_s) = some Ω'_r ∧ h'_b.UniqueAbsIn Ω'_l := by
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
-  have hlook_b_r : Ω_r.lookup h_b = some (.borrowRes ℓ₁) := State.lookup_of_update hupd_b
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
+  have hlook_b_r : Ω_r.lookup h_b = some (.borrowRes ℓ₁ τ_s) := State.lookup_of_update hupd_b
   have hdisj_bor : h_b.Disjoint h_borrow := by
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_b_r (Val.isAtomic_borrowRes ℓ₁) hbor with
       ⟨vh, rfl⟩ | hdisj
     · exfalso
       rw [State.lookup_append hbor vh] at hlook_b_r
       obtain ⟨rfl, heq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes ℓ) hlook_b_r
-      cases heq; exact hne₁ rfl
+      injection heq with hℓ _; exact hne₁ hℓ.symm
     · exact hdisj
   have hdisj_loan : h_b.Disjoint h_loan := by
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_b_r (Val.isAtomic_borrowRes ℓ₁) hloan with
@@ -73,16 +74,16 @@ theorem activateReserved_comm_borrowResStep
       · simp [Hole.append] at hlook_b_r; rw [hlook_b_r] at hloan; cases hloan
       · rw [State.lookup_append hloan, Val.lookup_prepend] at hlook_b_r
         cases δ <;> try (simp [Val.lookup] at hlook_b_r)
-        have hv_look : v_r.lookup vh' = some (.borrowRes ℓ₁) := by simpa [Val.lookup] using hlook_b_r
+        have hv_look : v_r.lookup vh' = some (.borrowRes ℓ₁ τ_s) := by simpa [Val.lookup] using hlook_b_r
         have hc := Val.canEndMutBor_of_lookup hvalid hv_look
         simp [Val.canEndMutBor] at hc
     · exact hdisj
   have hdisj_bor_loan := activateReserved_disj_bor_loan hloan hbor hvalid
-  have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ) := by
+  have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ τ_b) := by
     rwa [State.lookup_of_update_disjoint hdisj_bor hupd_b] at hbor
   have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
     rwa [State.lookup_of_update_disjoint hdisj_loan hupd_b] at hloan
-  obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l .bot
+  obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l (.bot (.refMut 0 τ_b))
   have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_l, hloan_l]
   obtain ⟨Ω₂_l, hclear₂_l, _⟩ := State.update_lookup_self hloan_1l v_r
@@ -90,7 +91,7 @@ theorem activateReserved_comm_borrowResStep
   rw [hclear₁] at hc₁; injection hc₁ with e1; subst e1
   obtain ⟨Ω₂_mid, hd₁, hd₂⟩ := State.update_comm_of_disjoint hdisj_loan hc₂ hclear₂_l
   rw [hclear₂] at hd₁; injection hd₁ with e2; subst e2
-  have hlook_2_b : Ω₂_l.lookup h_b = some (.borrowRes ℓ₀) := by
+  have hlook_2_b : Ω₂_l.lookup h_b = some (.borrowRes ℓ₀ τ_s) := by
     rw [State.lookup_of_update_disjoint hdisj_loan.symm hclear₂_l,
         State.lookup_of_update_disjoint hdisj_bor.symm hclear₁_l, hlook_b]
   have huniq_2 : ∀ a, h_b.root.absId? = some a → Ω₂_l.abs.countP (fun B => B.absId == a) ≤ 1 :=
@@ -108,13 +109,13 @@ theorem activateReserved_comm_borrowResStep
   rw [hupd₁] at he₁; injection he₁ with e3; subst e3
   obtain ⟨Ω'_mid, hf₁, hf₂⟩ := State.update_comm_of_disjoint hdisj_loan he₂ hupd₂_l
   rw [hupd₂] at hf₁; injection hf₁ with e4; subst e4
-  have hlook'_b : Ω'_l.lookup h_b = some (.borrowRes ℓ₀) := by
+  have hlook'_b : Ω'_l.lookup h_b = some (.borrowRes ℓ₀ τ_s) := by
     rw [State.lookup_of_update_disjoint hdisj_loan.symm hupd₂_l,
         State.lookup_of_update_disjoint hdisj_bor.symm hupd₁_l, hlook_b]
   exact ⟨Ω'_l,
-    ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, v_r,
+    ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, τ_b, v_r,
       hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
+      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize, hty⟩,
     h_b, hlook'_b, hf₂, (huniq_b.of_update hupd₁_l).of_update hupd₂_l⟩
 
 theorem Val.loanShr_of_update_ne_loanShr {w_l u w v_r : Val} {vh : ValHole} {ℓ : Loan}
@@ -133,19 +134,19 @@ theorem Val.loanShr_of_update_ne_loanShr {w_l u w v_r : Val} {vh : ValHole} {ℓ
     exact ⟨v_l, vh', rfl, rfl, by simpa [Val.lookup] using hlook, hv_upd⟩
 
 theorem activateReserved_comm_borrowShrStep
-    {Ω_l Ω_r Ω'_r : State} {h_b : Hole} {ℓ₀ ℓ₁ ℓ : Loan}
-    (hlook_b : Ω_l.lookup h_b = some (.borrowShr ℓ₀))
-    (hupd_b : Ω_l.update h_b (.borrowShr ℓ₁) = some Ω_r)
+    {Ω_l Ω_r Ω'_r : State} {h_b : Hole} {ℓ₀ ℓ₁ ℓ : Loan} {τ_s : Ty}
+    (hlook_b : Ω_l.lookup h_b = some (.borrowShr ℓ₀ τ_s))
+    (hupd_b : Ω_l.update h_b (.borrowShr ℓ₁ τ_s) = some Ω_r)
     (huniq_b : h_b.UniqueAbsIn Ω_l)
     (hne₀ : ℓ ≠ ℓ₀)
     (hstep : IsActivateReservedStepOn ℓ Ω_r Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStepOn ℓ Ω_l Ω'_l ∧
-      ∃ h'_b, Ω'_l.lookup h'_b = some (.borrowShr ℓ₀) ∧
-        Ω'_l.update h'_b (.borrowShr ℓ₁) = some Ω'_r ∧ h'_b.UniqueAbsIn Ω'_l := by
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, τ, v_r,
+      ∃ h'_b, Ω'_l.lookup h'_b = some (.borrowShr ℓ₀ τ_s) ∧
+        Ω'_l.update h'_b (.borrowShr ℓ₁ τ_s) = some Ω'_r ∧ h'_b.UniqueAbsIn Ω'_l := by
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
-  have hlook_b_r : Ω_r.lookup h_b = some (.borrowShr ℓ₁) := State.lookup_of_update hupd_b
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
+  have hlook_b_r : Ω_r.lookup h_b = some (.borrowShr ℓ₁ τ_s) := State.lookup_of_update hupd_b
   have hdisj_bor : h_b.Disjoint h_borrow := by
     rcases Hole.trichotomy_of_lookup_isAtomic hlook_b_r (Val.isAtomic_borrowShr ℓ₁) hbor with
       ⟨vh, rfl⟩ | hdisj
@@ -155,14 +156,14 @@ theorem activateReserved_comm_borrowShrStep
       cases heq
     · exact hdisj
   have hdisj_bor_loan := activateReserved_disj_bor_loan hloan hbor hvalid
-  have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ) := by
+  have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ τ_b) := by
     rwa [State.lookup_of_update_disjoint hdisj_bor hupd_b] at hbor
   rcases Hole.trichotomy_of_lookup_isAtomic hlook_b_r (Val.isAtomic_borrowShr ℓ₁) hloan with
     ⟨vh, rfl⟩ | hdisj_loan
   · cases hloan_l_opt : Ω_l.lookup h_loan with
     | none => rw [State.lookup_append_none hloan_l_opt] at hlook_b; contradiction
     | some w_l =>
-      have hw_look : w_l.lookup vh = some (.borrowShr ℓ₀) := by
+      have hw_look : w_l.lookup vh = some (.borrowShr ℓ₀ τ_s) := by
         rwa [State.lookup_append hloan_l_opt] at hlook_b
       obtain ⟨w_r, hw_upd, hupd_loan_r⟩ := State.update_append_inv hloan_l_opt vh hupd_b
       have hw_r_eq : w_r = .loanShr ℓ v_r :=
@@ -175,16 +176,20 @@ theorem activateReserved_comm_borrowShrStep
       have hsize_l : v_l.sizeof = τ.sizeof := by
         have heq := Val.update_sizeof_eq hv_look hv_upd rfl
         omega
-      obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l .bot
+      have hty_l : EqUpToRegions (stateValTy Ω_l v_l) τ :=
+        eqUpToRegions_stateValTy_iff.mpr
+          ((Val.eqUpToRegions_ty_of_update hv_look hv_upd (.refl _)).symm.trans
+            (eqUpToRegions_stateValTy_iff.mp hty))
+      obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l (.bot (.refMut 0 τ_b))
       have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ v_l) := by
         rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_l, hloan_l_opt]
       obtain ⟨Ω₂_l, hclear₂_l, hlook_2l⟩ := State.update_lookup_self hloan_1l v_l
       obtain ⟨Ω₁_mid, hc₁, hc₂⟩ := State.update_comm_of_disjoint hdisj_bor_loan hclear₁_l hupd_loan_r
       rw [hclear₁] at hc₂; injection hc₂ with e1; subst e1
-      have hupd_2_to_r : Ω₂_l.update (h_loan.append vh') (.borrowShr ℓ₁) = some Ω₂_r := by
+      have hupd_2_to_r : Ω₂_l.update (h_loan.append vh') (.borrowShr ℓ₁ τ_s) = some Ω₂_r := by
         rw [State.update_append hlook_2l vh' hv_upd]
         exact (State.update_idem hclear₂_l v_r).trans ((State.update_idem hc₁ v_r).symm.trans hclear₂)
-      have hlook_2_vh : Ω₂_l.lookup (h_loan.append vh') = some (.borrowShr ℓ₀) := by
+      have hlook_2_vh : Ω₂_l.lookup (h_loan.append vh') = some (.borrowShr ℓ₀ τ_s) := by
         rw [State.lookup_append hlook_2l]; exact hv_look
       have hnotAbs_2_vh : (h_loan.append vh').insideAbs = Bool.false := by
         rw [Hole.insideAbs_append]; exact hloanNotAbs
@@ -198,13 +203,13 @@ theorem activateReserved_comm_borrowShrStep
       obtain ⟨Ω'_l, hupd₂_l, _⟩ := State.update_lookup_self hloan_3l (.loanMut ℓ τ)
       have hlook_final_bor : Ω'_l.lookup h_borrow = some (.borrowMut ℓ v_l) := by
         rw [State.lookup_of_update_disjoint hdisj_bor_loan.symm hupd₂_l, hlook_3l_bor]
-      have hlook_final_vh : Ω'_l.lookup ((Hole.step h_borrow .borrowMut).append vh') = some (.borrowShr ℓ₀) := by
+      have hlook_final_vh : Ω'_l.lookup ((Hole.step h_borrow .borrowMut).append vh') = some (.borrowShr ℓ₀ τ_s) := by
         have hstep_bor : Ω'_l.lookup (.step h_borrow .borrowMut) = some v_l := by
           simp [State.lookup, hlook_final_bor]
         rw [State.lookup_append hstep_bor]; exact hv_look
-      have hupd_final_vh : Ω'_l.update ((Hole.step h_borrow .borrowMut).append vh') (.borrowShr ℓ₁) =
+      have hupd_final_vh : Ω'_l.update ((Hole.step h_borrow .borrowMut).append vh') (.borrowShr ℓ₁ τ_s) =
           some Ω'_r := by
-        have hbor_upd : (Val.borrowMut ℓ v_l).update (Hole.ValHole.prepend .borrowMut vh') (.borrowShr ℓ₁) =
+        have hbor_upd : (Val.borrowMut ℓ v_l).update (Hole.ValHole.prepend .borrowMut vh') (.borrowShr ℓ₁ τ_s) =
             some (.borrowMut ℓ v_r) := by
           rw [Val.update_prepend]; simp [hv_upd]
         rw [← Hole.append_prepend, State.update_append hlook_final_bor _ hbor_upd]
@@ -219,14 +224,14 @@ theorem activateReserved_comm_borrowShrStep
         rw [h_vr_loan] at hf₂; injection hf₂ with e4; subst e4
         exact hf₁
       exact ⟨Ω'_l,
-        ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, v_l,
+        ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, τ_b, v_l,
           hloan_l_opt, hbor_l, hloanNotAbs, hborNotAbs, hvalid_l, hnotInShr,
-          hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize_l⟩,
+          hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize_l, hty_l⟩,
         (Hole.step h_borrow .borrowMut).append vh', hlook_final_vh, hupd_final_vh,
         Hole.uniqueAbsIn_of_insideAbs_false (by rw [Hole.insideAbs_append]; exact hborNotAbs)⟩
   · have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
       rwa [State.lookup_of_update_disjoint hdisj_loan hupd_b] at hloan
-    obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l .bot
+    obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l (.bot (.refMut 0 τ_b))
     have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ v_r) := by
       rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_l, hloan_l]
     obtain ⟨Ω₂_l, hclear₂_l, _⟩ := State.update_lookup_self hloan_1l v_r
@@ -234,7 +239,7 @@ theorem activateReserved_comm_borrowShrStep
     rw [hclear₁] at hc₁; injection hc₁ with e1; subst e1
     obtain ⟨Ω₂_mid, hd₁, hd₂⟩ := State.update_comm_of_disjoint hdisj_loan hc₂ hclear₂_l
     rw [hclear₂] at hd₁; injection hd₁ with e2; subst e2
-    have hlook_2_b : Ω₂_l.lookup h_b = some (.borrowShr ℓ₀) := by
+    have hlook_2_b : Ω₂_l.lookup h_b = some (.borrowShr ℓ₀ τ_s) := by
       rw [State.lookup_of_update_disjoint hdisj_loan.symm hclear₂_l,
           State.lookup_of_update_disjoint hdisj_bor.symm hclear₁_l, hlook_b]
     have huniq_2 : ∀ a, h_b.root.absId? = some a → Ω₂_l.abs.countP (fun B => B.absId == a) ≤ 1 :=
@@ -252,13 +257,13 @@ theorem activateReserved_comm_borrowShrStep
     rw [hupd₁] at he₁; injection he₁ with e3; subst e3
     obtain ⟨Ω'_mid, hf₁, hf₂⟩ := State.update_comm_of_disjoint hdisj_loan he₂ hupd₂_l
     rw [hupd₂] at hf₁; injection hf₁ with e4; subst e4
-    have hlook'_b : Ω'_l.lookup h_b = some (.borrowShr ℓ₀) := by
+    have hlook'_b : Ω'_l.lookup h_b = some (.borrowShr ℓ₀ τ_s) := by
       rw [State.lookup_of_update_disjoint hdisj_loan.symm hupd₂_l,
           State.lookup_of_update_disjoint hdisj_bor.symm hupd₁_l, hlook_b]
     exact ⟨Ω'_l,
-      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, v_r,
+      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, τ_b, v_r,
         hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
+        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize, hty⟩,
       h_b, hlook'_b, hf₂, (huniq_b.of_update hupd₁_l).of_update hupd₂_l⟩
 
 theorem activateReserved_comm_rewriteBorrowShr
@@ -342,9 +347,9 @@ theorem State.exists_loanShr_canEndMutBor_of_update_isAtomic
     exact ⟨v', hloan_l, hv'_end⟩
 
 theorem State.exists_loanShr_canEndMutBor_of_update_borrowRes
-    {Ω Ω' : State} {h_u h_l : Hole} {ℓ₀ ℓ₁ ℓ : Loan} {v' : Val}
-    (hlook_u : Ω.lookup h_u = some (.borrowRes ℓ₀))
-    (hupd : Ω.update h_u (.borrowRes ℓ₁) = some Ω')
+    {Ω Ω' : State} {h_u h_l : Hole} {ℓ₀ ℓ₁ ℓ : Loan} {τ_b : Ty} {v' : Val}
+    (hlook_u : Ω.lookup h_u = some (.borrowRes ℓ₀ τ_b))
+    (hupd : Ω.update h_u (.borrowRes ℓ₁ τ_b) = some Ω')
     (hlook' : Ω'.lookup h_l = some (.loanShr ℓ v'))
     (hv'_end : v'.canEndMutBor = Bool.true) :
     Ω.lookup h_l = some (.loanShr ℓ v') := by
@@ -359,7 +364,7 @@ theorem State.exists_loanShr_canEndMutBor_of_update_borrowRes
       have hw_r_eq : w_r = .loanShr ℓ v' :=
         Option.some.inj ((State.lookup_of_update hupd_l).symm.trans hlook')
       subst hw_r_eq
-      have hw_look : w_l.lookup vh = some (.borrowRes ℓ₀) := by
+      have hw_look : w_l.lookup vh = some (.borrowRes ℓ₀ τ_b) := by
         rwa [State.lookup_append hloan_l_opt] at hlook_u
       obtain ⟨v_l, vh', rfl, rfl, hv_look, hv_upd⟩ :=
         Val.loanShr_of_update_ne_loanShr hw_look hw_upd (fun heq => by cases heq)
@@ -467,7 +472,7 @@ theorem ToAbs.exists_containsLoan {v : Val} {As : List RegionAbs} {ℓ : Loan}
     rcases hcon with hl | hr
     · obtain ⟨A, hA, hc⟩ := ihl hl; exact ⟨A, List.mem_append_left _ hA, hc⟩
     · obtain ⟨A, hA, hc⟩ := ihr hr; exact ⟨A, List.mem_append_right _ hA, hc⟩
-  | sharedBorrow a r ℓ' =>
+  | sharedBorrow a r ℓ' τ' =>
     exact ⟨_, List.mem_singleton.mpr rfl, by simp [RegionAbs.containsLoan, hcon]⟩
   | sharedLoan a r ℓ' w =>
     exact ⟨_, List.mem_singleton.mpr rfl, by simp [RegionAbs.containsLoan, hcon]⟩
@@ -532,7 +537,7 @@ theorem MergeAbs.containsLoanMut_of_cancelled {A₀ A₁ A : RegionAbs} {ℓ : L
       rcases Bool.or_eq_true_iff.mp hm₀ with hp | hs
       · simp [hp]
       · simp [hs]
-  | @sharedCancel B₀ B₁ B ℓ' w pre₁ suf₁ hloan hvals₁ hm' ih =>
+  | @sharedCancel B₀ B₁ B ℓ' τ' w pre₁ suf₁ hloan hvals₁ hm' ih =>
     by_cases hEq : ℓ == ℓ'
     · exfalso
       have heq := eq_of_beq hEq; subst heq
@@ -557,7 +562,7 @@ theorem SharedReborrowVal.canTakeImmBor_all {Ω : State} {v v_k v_f : Val} {spli
     (hp : SharedReborrowVal Ω v v_k v_f splits) :
     v_k.canTakeImmBor = Bool.true ∧ v_f.canTakeImmBor = Bool.true := by
   induction hp with
-  | lit _ | borrowShr _ => exact ⟨rfl, rfl⟩
+  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
   | sym hplain _ _ _ => exact ⟨Val.canTakeImmBor_of_isPlainVal_priv hplain, rfl⟩
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
@@ -570,7 +575,7 @@ theorem SharedReborrowVal.containsLoan_false_of_both {Ω : State} {v v_k v_f : V
     (hk : v_k.containsLoan ℓ = Bool.false) (hf : v_f.containsLoan ℓ = Bool.false) :
     v.containsLoan ℓ = Bool.false := by
   induction hp with
-  | lit _ | borrowShr _ => exact hk
+  | lit _ | borrowShr _ _ => exact hk
   | @sym w _ _ hplain _ _ _ => exact Val.containsLoan_false_of_isPlainVal hplain ℓ
   | left _ _ ih | right _ _ ih => exact ih hk hf
   | pair _ _ _ ih₁ ih₂ =>
@@ -595,7 +600,7 @@ theorem SharedReborrowVal.splits_ne_of_containsLoan_false
     (hk : v_k.containsLoan ℓ = Bool.false) (hf : v_f.containsLoan ℓ = Bool.false) :
     ∀ p ∈ splits, ℓ ≠ p.1 ∧ ℓ ≠ p.2 := by
   induction hp with
-  | lit _ | borrowShr _ | sym _ _ _ _ => intro _ h; cases h
+  | lit _ | borrowShr _ _ | sym _ _ _ _ => intro _ h; cases h
   | left _ _ ih | right _ _ ih => exact ih hk hf
   | pair _ _ _ ih₁ ih₂ =>
     simp only [Val.containsLoan, Bool.or_eq_false_iff] at hk hf
@@ -628,9 +633,9 @@ theorem activateReserved_comm_substLoan
     (hvalid_old : Ω_l.ValidSubstLoan ℓ_old)
     (hstep : IsActivateReservedStep (Ω_l.substLoan ℓ_new ℓ_old) Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, ℓ, τ, v_r,
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, ℓ, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
   rw [State.lookup_substLoan, Option.map_eq_some_iff] at hloan hbor
   obtain ⟨u_loan, hloan_l_raw, hu_loan_eq⟩ := hloan
   obtain ⟨u_bor, hbor_l_raw, hu_bor_eq⟩ := hbor
@@ -638,7 +643,8 @@ theorem activateReserved_comm_substLoan
   rename_i ℓ_l v_l
   rcases hu_loan_eq with ⟨hℓ_l, rfl⟩
   cases u_bor <;> simp [Val.substLoan] at hu_bor_eq
-  rename_i ℓ_b
+  rename_i ℓ_b τ_b_l
+  obtain ⟨hu_bor_eq, hτ_eq⟩ := hu_bor_eq; subst τ_b_l
   have hne_l_new : ℓ_l ≠ ℓ_new := fun he => by
     subst he
     have hc := hfresh_new.containsLoan_false_of_lookup hloan_l_raw
@@ -661,13 +667,16 @@ theorem activateReserved_comm_substLoan
     rwa [Val.canEndMutBor_substLoan] at hvalid
   have hsize_l : v_l.sizeof = τ.sizeof := by
     rwa [Val.sizeof_substLoan] at hsize
+  have hty_l : EqUpToRegions (stateValTy Ω_l v_l) τ := by
+    rw [eqUpToRegions_stateValTy_iff] at hty ⊢
+    rwa [Val.ty_substLoan] at hty
   have hdisj_bor_loan := activateReserved_disj_bor_loan hloan_l_raw hbor_l_raw hvalid_l
-  obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l_raw .bot
+  obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l_raw (.bot (.refMut 0 τ_b))
   have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ_l v_l) := by
     rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_l, hloan_l_raw]
   obtain ⟨Ω₂_l, hclear₂_l, hlook_2l_loan⟩ := State.update_lookup_self hloan_1l v_l
   have hc1_eq : Ω₁_r = Ω₁_l.substLoan ℓ_new ℓ_old := by
-    have h := State.update_substLoan Ω_l h_borrow .bot ℓ_new ℓ_old
+    have h := State.update_substLoan Ω_l h_borrow (.bot (.refMut 0 τ_b)) ℓ_new ℓ_old
     simp only [Val.substLoan, hclear₁, hclear₁_l, Option.map_some, Option.some.injEq] at h
     exact h
   subst hc1_eq
@@ -713,7 +722,7 @@ theorem activateReserved_comm_substLoan
     obtain ⟨Ω_mid, hm₁, hm₂⟩ := State.update_comm_of_disjoint hdisj_bor_loan.symm hclear₂_l h13
     have hm_end : Ω_mid.update h_loan (.loanMut ℓ_l τ) = some Ω'_l :=
       (State.update_idem hm₂ _).trans hupd₂_l
-    have hlook_2l_bor : Ω₂_l.lookup h_borrow = some .bot := by
+    have hlook_2l_bor : Ω₂_l.lookup h_borrow = some (.bot (.refMut 0 τ_b)) := by
       rw [State.lookup_of_update_disjoint hdisj_bor_loan.symm hclear₂_l]
       exact State.lookup_of_update hclear₁_l
     have hlook_mid_loan : Ω_mid.lookup h_loan = some v_l := by
@@ -768,9 +777,9 @@ theorem activateReserved_comm_substLoan
           (by simp [Val.containsBorrowShrRes, hvl_bs])
         exact State.not_containsBorrowShrRes_of_update_any hm_end hn_mid rfl
     exact ⟨Ω'_l,
-      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, ℓ_l, τ, v_l,
+      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, ℓ_l, τ, τ_b, v_l,
         hloan_l_raw, hbor_l_raw, hloanNotAbs, hborNotAbs, hvalid_l, hnotInShr,
-        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize_l⟩,
+        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize_l, hty_l⟩,
       StateRel.substLoan hfresh_new' hvalid_old'⟩
   · simp only [hEqOld, ↓reduceIte] at hℓ_l; subst hℓ_l
     have hnoLoan_l : Ω₂_l.FreshLoan ℓ_l :=
@@ -786,9 +795,9 @@ theorem activateReserved_comm_substLoan
         (by simp [Val.countLoanShr, hneq_sym])
         (by simp [Val.countBorrowShrRes])
     exact ⟨Ω'_l,
-      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, ℓ_l, τ, v_l,
+      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, ℓ_l, τ, τ_b, v_l,
         hloan_l_raw, hbor_l_raw, hloanNotAbs, hborNotAbs, hvalid_l, hnotInShr,
-        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize_l⟩,
+        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize_l, hty_l⟩,
       StateRel.substLoan hfresh_new' hvalid_old'⟩
 
 theorem activateReserved_comm_reborrowMutBorrow
@@ -799,12 +808,16 @@ theorem activateReserved_comm_reborrowMutBorrow
     (hfreshAnon : Ω₁ (.unnamed u) = Option.none)
     (hsize_m : v_m.sizeof = τ_m.sizeof)
     (huniq_m : h_m.UniqueAbsIn Ω_l)
+    (hty_m : EqUpToRegions (stateValTy Ω_l v_m) τ_m)
+    (hΩ_r : (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ_m))).WF)
     (hstep : IsActivateReservedStep (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ_m))) Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   let w_u : Val := .borrowMut ℓ₀ (.loanMut ℓ₁ τ_m)
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, ℓ, τ, v_r,
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, ℓ, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
+  have hvb_ty : EqUpToRegions v_r.ty τ_b :=
+    hΩ_r.eqUpToRegions_of_loanShr_borrowShrRes hloan (Or.inr hbor)
   have hlook_wu : (Ω₁.set (.unnamed u) w_u).lookup (.id (.unnamed u)) = some w_u :=
     State.set_self Ω₁ (.unnamed u) w_u
   have hroot_loan : h_loan.root ≠ .id (.unnamed u) := by
@@ -835,9 +848,9 @@ theorem activateReserved_comm_reborrowMutBorrow
       · rw [Val.lookup_prepend] at hl; cases δ' <;> simp [Val.lookup] at hl
   have hloan_1 : Ω₁.lookup h_loan = some (.loanShr ℓ v_r) := by
     rwa [State.lookup_set_ne_root Ω₁ w_u hroot_loan] at hloan
-  have hbor_1 : Ω₁.lookup h_borrow = some (.borrowRes ℓ) := by
+  have hbor_1 : Ω₁.lookup h_borrow = some (.borrowRes ℓ τ_b) := by
     rwa [State.lookup_set_ne_root Ω₁ w_u hroot_bor] at hbor
-  rw [State.update_set_ne_root Ω₁ w_u .bot hroot_bor] at hclear₁
+  rw [State.update_set_ne_root Ω₁ w_u (.bot (.refMut 0 τ_b)) hroot_bor] at hclear₁
   rcases Option.map_eq_some_iff.mp hclear₁ with ⟨Ω₁_1, hclear₁_1, rfl⟩
   rw [State.update_set_ne_root Ω₁_1 w_u v_r hroot_loan] at hclear₂
   rcases Option.map_eq_some_iff.mp hclear₂ with ⟨Ω₂_1, hclear₂_1, rfl⟩
@@ -869,7 +882,7 @@ theorem activateReserved_comm_reborrowMutBorrow
     obtain ⟨_, hc⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes ℓ) hlook_m₁
     cases hc
   have hm : BorrowMutTagRel h_m ℓ₀ ℓ₁ τ_m Ω_l Ω₁ :=
-    ⟨huniq_m, hfresh₁, v_m, hlook_m, hupd_m, hsize_m⟩
+    ⟨huniq_m, hfresh₁, v_m, hlook_m, hupd_m, hsize_m, eqUpToRegions_stateValTy_iff.mp hty_m⟩
   by_cases hp_loan : h_loan.IsPrefixOf h_m
   · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp_loan
     have hdisj_bor_loan := activateReserved_disj_bor_loan hloan_1 hbor_1 hvalid
@@ -878,7 +891,7 @@ theorem activateReserved_comm_reborrowMutBorrow
       obtain ⟨vh₂, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp
       rw [Hole.append_assoc] at hdisj_bor_loan
       exact hdisj_bor_loan.2 (Hole.isPrefixOf_append h_loan (vh.append vh₂))
-    have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ) := by
+    have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ τ_b) := by
       rwa [State.lookup_of_update_disjoint hdisj_m_bor hupd_m] at hbor_1
     cases hloan_l_opt : Ω_l.lookup h_loan with
     | none => rw [State.lookup_append_none hloan_l_opt] at hlook_m; contradiction
@@ -899,7 +912,11 @@ theorem activateReserved_comm_reborrowMutBorrow
       have hsize_l : v_l.sizeof = τ.sizeof := by
         have heq := Val.update_sizeof_eq hv_look hv_upd rfl
         omega
-      obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l .bot
+      have hty_l : EqUpToRegions (stateValTy Ω_l v_l) τ :=
+        eqUpToRegions_stateValTy_iff.mpr
+          ((Val.eqUpToRegions_ty_of_update hv_look hv_upd (.refl _)).symm.trans
+            (eqUpToRegions_stateValTy_iff.mp hty))
+      obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l (.bot (.refMut 0 τ_b))
       have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ v_l) := by
         rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_l, hloan_l_opt]
       obtain ⟨Ω₂_l, hclear₂_l, hlook_2l⟩ := State.update_lookup_self hloan_1l v_l
@@ -956,11 +973,12 @@ theorem activateReserved_comm_reborrowMutBorrow
         exact State.FreshLoan.of_update hf₃ hupd₂_l
           (by simp [Val.containsLoan, hne₁.symm])
       exact ⟨Ω'_l,
-        ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, ℓ, τ, v_l,
+        ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, ℓ, τ, τ_b, v_l,
           hloan_l_opt, hbor_l, hloanNotAbs, hborNotAbs, hvalid_l, hnotInShr,
-          hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize_l⟩,
+          hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize_l, hty_l⟩,
         StateRel.reborrowMutBorrow hlook_final_vh hfresh₁' hupd_final_vh hfreshAnon' hsize_m
-          (Hole.uniqueAbsIn_of_insideAbs_false (by rw [Hole.insideAbs_append]; exact hborNotAbs))⟩
+          (Hole.uniqueAbsIn_of_insideAbs_false (by rw [Hole.insideAbs_append]; exact hborNotAbs))
+          (eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty_m))⟩
   · have hdisj_bor_loan := activateReserved_disj_bor_loan hloan_1 hbor_1 hvalid
     have hloan_l_direct : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
       by_cases hp : h_m.IsPrefixOf h_loan
@@ -977,26 +995,29 @@ theorem activateReserved_comm_reborrowMutBorrow
       have hc := hfresh₁.containsLoan_false_of_lookup hloan_l_direct
       simp only [Val.containsLoan, Bool.or_eq_false_iff] at hc; exact hc.2
     obtain ⟨Ω₁_l, hbor_l, hclear₁_l, hm₁⟩ :=
-      hm.step_pullback hbor_1 hclear₁_1 hnot_bor_pref rfl rfl
+      hm.step_pullback hbor_1 hclear₁_1 hnot_bor_pref rfl rfl (.refl _)
     have hloan_1_1 : Ω₁_1.lookup h_loan = some (.loanShr ℓ v_r) := by
       rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_1, hloan_1]
     obtain ⟨Ω₂_l, _, hclear₂_l, hm₂⟩ :=
-      hm₁.step_pullback hloan_1_1 hclear₂_1 hp_loan rfl hvr_no_1
+      hm₁.step_pullback hloan_1_1 hclear₂_1 hp_loan rfl hvr_no_1 (.refl _)
     have hnoLoan_l : Ω₂_l.FreshLoan ℓ := hm₂.freshLoan hne₀ hnoLoan_1
     obtain ⟨Ω₃_l, _, hupd₁_l, hm₃⟩ :=
       hm.step_pullback hbor_1 hupd₁_1 hnot_bor_pref rfl
         (by simp [Val.containsLoan, hne₁.symm, hvr_no_1])
+        (EqUpToRegions.refMut 0 0 hvb_ty)
     have hloan_3_1 : Ω₃_1.lookup h_loan = some (.loanShr ℓ v_r) := by
       rw [State.lookup_of_update_disjoint hdisj_bor_loan hupd₁_1, hloan_1]
     obtain ⟨Ω'_l, _, hupd₂_l, hm'⟩ :=
       hm₃.step_pullback hloan_3_1 hupd₂_1 hp_loan hsize.symm
         (by simp [Val.containsLoan, hne₁.symm])
-    obtain ⟨huniq'_m, hfresh'₁, v'_m, hlook'_m, hupd'_m, hsize'_m⟩ := hm'
+        (eqUpToRegions_stateValTy_iff.mp hty).symm
+    obtain ⟨huniq'_m, hfresh'₁, v'_m, hlook'_m, hupd'_m, hsize'_m, hty'_m⟩ := hm'
     exact ⟨Ω'_l,
-      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, ℓ, τ, v_r,
+      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, ℓ, τ, τ_b, v_r,
         hloan_l_direct, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
-      StateRel.reborrowMutBorrow hlook'_m hfresh'₁ hupd'_m hfreshAnon' hsize'_m huniq'_m⟩
+        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize, hty⟩,
+      StateRel.reborrowMutBorrow hlook'_m hfresh'₁ hupd'_m hfreshAnon' hsize'_m huniq'_m
+        (eqUpToRegions_stateValTy_iff.mpr hty'_m)⟩
 
 theorem activateReserved_comm_wrapLoanShr
     {Ω_l Ω₁ Ω'₁ : State} {h_wrap : Hole} {v_s : Val} {ℓ_s ℓ : Loan}
@@ -1005,24 +1026,24 @@ theorem activateReserved_comm_wrapLoanShr
     (huniq_s : h_wrap.UniqueAbsIn Ω_l)
     (hne_s : ℓ ≠ ℓ_s)
     (hstep : IsActivateReservedStepOn ℓ Ω₁ Ω'₁) :
-    ∃ Ω'_l Ω₃_l v'_s h_loan h_bor τ v_r,
+    ∃ Ω'_l Ω₃_l v'_s h_loan h_bor τ τ_b v_r,
       IsActivateReservedStepOn ℓ Ω_l Ω'_l ∧
       h_loan.insideAbs = Bool.false ∧ h_bor.insideAbs = Bool.false ∧
       h_bor.Disjoint h_loan ∧
       v_r.canEndMutBor = Bool.true ∧ h_loan.insideSharedValue = Bool.false ∧
       Ω_l.lookup h_loan = some (.loanShr ℓ v_r) ∧
-      Ω_l.lookup h_bor = some (.borrowRes ℓ) ∧
+      Ω_l.lookup h_bor = some (.borrowRes ℓ τ_b) ∧
       Ω_l.update h_bor (.borrowMut ℓ v_r) = some Ω₃_l ∧
       Ω₃_l.update h_loan (.loanMut ℓ τ) = some Ω'_l ∧
       Ω'_l.lookup h_wrap = some v'_s ∧
       Ω'_l.update h_wrap (.loanShr ℓ_s v'_s) = some Ω'₁ ∧
       h_wrap.UniqueAbsIn Ω'_l ∧
       ((h_wrap.Disjoint h_bor ∧ v'_s = v_s) ∨
-        ∃ vh_b, h_bor = h_wrap.append vh_b ∧ v_s.lookup vh_b = some (.borrowRes ℓ) ∧
+        ∃ vh_b, h_bor = h_wrap.append vh_b ∧ v_s.lookup vh_b = some (.borrowRes ℓ τ_b) ∧
           v_s.update vh_b (.borrowMut ℓ v_r) = some v'_s ∧ Ω_l.update h_wrap v'_s = some Ω₃_l) := by
-  obtain ⟨Ω₁_1, Ω₂_1, Ω₃_1, h_loan, h_borrow, τ, v_r,
+  obtain ⟨Ω₁_1, Ω₂_1, Ω₃_1, h_loan, h_borrow, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
   have hlook_s₁ : Ω₁.lookup h_wrap = some (.loanShr ℓ_s v_s) := State.lookup_of_update hupd_s
   have hdisj_wrap_loan : h_wrap.Disjoint h_loan := by
     refine ⟨?_, ?_⟩
@@ -1055,15 +1076,15 @@ theorem activateReserved_comm_wrapLoanShr
     · have hb := hbor
       rw [State.lookup_append hlook_s₁, Val.lookup_prepend] at hb
       cases δ <;> simp [Val.lookup] at hb
-      have hbor_l : Ω_l.lookup (h_wrap.append vh_b) = some (.borrowRes ℓ) := by
+      have hbor_l : Ω_l.lookup (h_wrap.append vh_b) = some (.borrowRes ℓ τ_b) := by
         rw [State.lookup_append hlook_s]; exact hb
       have hborNotAbs_l : (h_wrap.append vh_b).insideAbs = Bool.false := by
         rw [Hole.insideAbs_append] at hborNotAbs ⊢; exact hborNotAbs
       have hdisj_bor_loan_l : (h_wrap.append vh_b).Disjoint h_loan :=
         activateReserved_disj_bor_loan hloan_l hbor_l hvalid
-      obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l .bot
+      obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l (.bot (.refMut 0 τ_b))
       obtain ⟨vs_bot, hvs_bot, hupd_w_bot⟩ := State.update_append_inv hlook_s vh_b hclear₁_l
-      have hls_bot : (Val.loanShr ℓ_s v_s).update (Hole.ValHole.prepend .loanShr vh_b) .bot =
+      have hls_bot : (Val.loanShr ℓ_s v_s).update (Hole.ValHole.prepend .loanShr vh_b) (.bot (.refMut 0 τ_b)) =
           some (.loanShr ℓ_s vs_bot) := by rw [Val.update_prepend]; simp [hvs_bot]
       have hclear₁_w : Ω₁.update h_wrap (.loanShr ℓ_s vs_bot) = some Ω₁_1 := by
         rw [← State.update_append hlook_s₁ _ hls_bot]; exact hclear₁
@@ -1101,19 +1122,19 @@ theorem activateReserved_comm_wrapLoanShr
       have hlook'_w : Ω'_l.lookup h_wrap = some v'_s := by
         rw [State.lookup_of_update_disjoint hdisj_wrap_loan.symm hupd₂_l]
         exact State.lookup_of_update hupd_w_bm
-      exact ⟨Ω'_l, Ω₃_l, v'_s, h_loan, h_wrap.append vh_b, τ, v_r,
-        ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_wrap.append vh_b, τ, v_r,
+      exact ⟨Ω'_l, Ω₃_l, v'_s, h_loan, h_wrap.append vh_b, τ, τ_b, v_r,
+        ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_wrap.append vh_b, τ, τ_b, v_r,
           hloan_l, hbor_l, hloanNotAbs, hborNotAbs_l, hvalid, hnotInShr,
-          hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
+          hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize, hty⟩,
         hloanNotAbs, hborNotAbs_l, hdisj_bor_loan_l, hvalid, hnotInShr,
         hloan_l, hbor_l, hupd₁_l, hupd₂_l,
         hlook'_w, hd₂, (huniq_s.of_update hupd₁_l).of_update hupd₂_l,
         Or.inr ⟨vh_b, rfl, hb, hv'_s, hupd_w_bm⟩⟩
   · have hdisj_wrap_bor : h_wrap.Disjoint h_borrow := hdisj_bor_wrap.symm
     have hdisj_bor_loan := activateReserved_disj_bor_loan hloan hbor hvalid
-    have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ) := by
+    have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ τ_b) := by
       rwa [State.lookup_of_update_disjoint hdisj_wrap_bor hupd_s] at hbor
-    obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l .bot
+    obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l (.bot (.refMut 0 τ_b))
     have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ v_r) := by
       rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_l, hloan_l]
     obtain ⟨Ω₂_l, hclear₂_l, _⟩ := State.update_lookup_self hloan_1l v_r
@@ -1144,10 +1165,10 @@ theorem activateReserved_comm_wrapLoanShr
     have hlook'_w : Ω'_l.lookup h_wrap = some v_s := by
       rw [State.lookup_of_update_disjoint hdisj_wrap_loan.symm hupd₂_l,
           State.lookup_of_update_disjoint hdisj_wrap_bor.symm hupd₁_l, hlook_s]
-    exact ⟨Ω'_l, Ω₃_l, v_s, h_loan, h_borrow, τ, v_r,
-      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, v_r,
+    exact ⟨Ω'_l, Ω₃_l, v_s, h_loan, h_borrow, τ, τ_b, v_r,
+      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, τ_b, v_r,
         hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
+        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize, hty⟩,
       hloanNotAbs, hborNotAbs, hdisj_bor_loan, hvalid, hnotInShr,
       hloan_l, hbor_l, hupd₁_l, hupd₂_l,
       hlook'_w, hf₂, (huniq_s.of_update hupd₁_l).of_update hupd₂_l, Or.inl ⟨hdisj_wrap_bor, rfl⟩⟩
@@ -1161,21 +1182,21 @@ theorem activateReserved_comm_disjoint_loanShr
     (hne_a : ℓ ≠ ℓ_a) (hne_b : ℓ ≠ ℓ_b)
     (hvs_no : v_s.containsLoan ℓ = Bool.false)
     (hstep : IsActivateReservedStepOn ℓ Ω₁ Ω'₁) :
-    ∃ Ω'_l Ω₃_l h_loan h_borrow τ v_r,
+    ∃ Ω'_l Ω₃_l h_loan h_borrow τ τ_b v_r,
       h_loan.insideAbs = Bool.false ∧ h_borrow.insideAbs = Bool.false ∧
       h_s.Disjoint h_borrow ∧ h_s.Disjoint h_loan ∧
       h_borrow.Disjoint h_loan ∧
       Ω_l.lookup h_loan = some (.loanShr ℓ v_r) ∧
-      Ω_l.lookup h_borrow = some (.borrowRes ℓ) ∧
+      Ω_l.lookup h_borrow = some (.borrowRes ℓ τ_b) ∧
       Ω_l.update h_borrow (.borrowMut ℓ v_r) = some Ω₃_l ∧
       Ω₃_l.update h_loan (.loanMut ℓ τ) = some Ω'_l ∧
       IsActivateReservedStepOn ℓ Ω_l Ω'_l ∧
       Ω'_l.lookup h_s = some (.loanShr ℓ_a v_s) ∧
       Ω'_l.update h_s (.loanShr ℓ_b w_s) = some Ω'₁ ∧
       h_s.UniqueAbsIn Ω'_l := by
-  obtain ⟨Ω₁_1, Ω₂_1, Ω₃_1, h_loan, h_borrow, τ, v_r,
+  obtain ⟨Ω₁_1, Ω₂_1, Ω₃_1, h_loan, h_borrow, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
   have hlook_s₁ : Ω₁.lookup h_s = some (.loanShr ℓ_b w_s) := State.lookup_of_update hupd_s
   have hdisj_s_bor : h_s.Disjoint h_borrow := by
     rcases Hole.trichotomy_of_lookup_isAtomic hbor (Val.isAtomic_borrowRes ℓ) hlook_s₁ with
@@ -1209,11 +1230,11 @@ theorem activateReserved_comm_disjoint_loanShr
         have hc := Val.canEndMutBor_of_lookup hvalid hlook_s₁
         simp [Val.canEndMutBor] at hc
   have hdisj_bor_loan := activateReserved_disj_bor_loan hloan hbor hvalid
-  have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ) := by
+  have hbor_l : Ω_l.lookup h_borrow = some (.borrowRes ℓ τ_b) := by
     rwa [State.lookup_of_update_disjoint hdisj_s_bor hupd_s] at hbor
   have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
     rwa [State.lookup_of_update_disjoint hdisj_s_loan hupd_s] at hloan
-  obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l .bot
+  obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l (.bot (.refMut 0 τ_b))
   have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_l, hloan_l]
   obtain ⟨Ω₂_l, hclear₂_l, _⟩ := State.update_lookup_self hloan_1l v_r
@@ -1242,12 +1263,12 @@ theorem activateReserved_comm_disjoint_loanShr
   have hlook'_s : Ω'_l.lookup h_s = some (.loanShr ℓ_a v_s) := by
     rw [State.lookup_of_update_disjoint hdisj_s_loan.symm hupd₂_l,
         State.lookup_of_update_disjoint hdisj_s_bor.symm hupd₁_l, hlook_s]
-  exact ⟨Ω'_l, Ω₃_l, h_loan, h_borrow, τ, v_r,
+  exact ⟨Ω'_l, Ω₃_l, h_loan, h_borrow, τ, τ_b, v_r,
     hloanNotAbs, hborNotAbs, hdisj_s_bor, hdisj_s_loan, hdisj_bor_loan,
     hloan_l, hbor_l, hupd₁_l, hupd₂_l,
-    ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, v_r,
+    ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_borrow, τ, τ_b, v_r,
       hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
+      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize, hty⟩,
     hlook'_s, hf₂, (huniq_s.of_update hupd₁_l).of_update hupd₂_l⟩
 
 theorem IsZeroOf.of_update_hole_zero {cnt : Val → Nat} (hadd : ValHoleAdditive cnt)
@@ -1271,14 +1292,14 @@ theorem IsZeroOf.of_update_hole_zero {cnt : Val → Nat} (hadd : ValHoleAdditive
 
 theorem activateReserved_preserves_freshSym {ℓ : Loan} {Ω Ω' : State}
     (hs : IsActivateReservedStepOn ℓ Ω Ω') {σ : SymId} (hf : Ω.FreshSym σ) : Ω'.FreshSym σ := by
-  obtain ⟨_, _, Ω₃, h_loan, _, _, v_r, hloan, _, _, _, _, _, _, _, _, hupd₁, hupd₂, _⟩ := hs
+  obtain ⟨_, _, Ω₃, h_loan, _, _, _, v_r, hloan, _, _, _, _, _, _, _, _, hupd₁, hupd₂, _, _⟩ := hs
   have hvr_no : v_r.containsSym σ = Bool.false :=
     hf.containsSym_false_of_lookup (h := .step h_loan .loanShr) (by simp [State.lookup, hloan])
   exact State.FreshSym.of_update (State.FreshSym.of_update hf hupd₁ hvr_no) hupd₂ rfl
 
 theorem activateReserved_preserves_freshLoan {ℓ ℓ' : Loan} {Ω Ω' : State}
     (hs : IsActivateReservedStepOn ℓ Ω Ω') (hne : ℓ' ≠ ℓ) (hf : Ω.FreshLoan ℓ') : Ω'.FreshLoan ℓ' := by
-  obtain ⟨_, _, Ω₃, h_loan, _, _, v_r, hloan, _, _, _, _, _, _, _, _, hupd₁, hupd₂, _⟩ := hs
+  obtain ⟨_, _, Ω₃, h_loan, _, _, _, v_r, hloan, _, _, _, _, _, _, _, _, hupd₁, hupd₂, _, _⟩ := hs
   have hvr_no : v_r.containsLoan ℓ' = Bool.false := by
     have hc := hf.containsLoan_false_of_lookup hloan
     simp only [Val.containsLoan, Bool.or_eq_false_iff] at hc; exact hc.2
@@ -1288,12 +1309,12 @@ theorem activateReserved_preserves_freshLoan {ℓ ℓ' : Loan} {Ω Ω' : State}
 theorem activateReserved_pullback_pushAbs {Ω Ω'_r : State} {A : RegionAbs}
     (hstep : IsActivateReservedStep (Ω.pushAbs A) Ω'_r) :
     ∃ ℓ Ω', IsActivateReservedStepOn ℓ Ω Ω' ∧ Ω'_r = Ω'.pushAbs A ∧ A.containsLoan ℓ = Bool.false := by
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, ℓ, τ, v_r,
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, ℓ, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
   have hloan_0 : Ω.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω.pushAbs A) (Ω₂ := Ω) rfl hloanNotAbs, hloan]
-  have hbor_0 : Ω.lookup h_borrow = some (.borrowRes ℓ) := by
+  have hbor_0 : Ω.lookup h_borrow = some (.borrowRes ℓ τ_b) := by
     rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω.pushAbs A) (Ω₂ := Ω) rfl hborNotAbs, hbor]
   obtain ⟨hclear₁_0, habs_c1⟩ :=
     State.update_of_env_eq_not_insideAbs (Ω₁ := Ω.pushAbs A) (Ω₂ := Ω) rfl hborNotAbs hclear₁
@@ -1318,18 +1339,19 @@ theorem activateReserved_pullback_pushAbs {Ω Ω'_r : State} {A : RegionAbs}
     · simp only [State.pushAbs]; exact habs_u2.trans habs_u1
   exact ⟨ℓ, { Ω'_r with abs := Ω.abs },
     ⟨{ Ω₁_r with abs := Ω.abs }, { Ω₂_r with abs := Ω.abs }, { Ω₃_r with abs := Ω.abs },
-      h_loan, h_borrow, τ, v_r,
+      h_loan, h_borrow, τ, τ_b, v_r,
       hloan_0, hbor_0, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁_0, hclear₂_0, hnoLoan_0, hupd₁_0, hupd₂_0, hsize⟩,
+      hclear₁_0, hclear₂_0, hnoLoan_0, hupd₁_0, hupd₂_0, hsize,
+      eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
     hΩ'_eq, hA_no⟩
 
 theorem activateReserved_preserve_noLoanShrMut_disjoint
-    {Ω_l Ω₃_l Ω'_l : State} {h_s h_loan h_bor : Hole} {u_s v_r : Val} {ℓ ℓ' : Loan} {τ : Ty}
+    {Ω_l Ω₃_l Ω'_l : State} {h_s h_loan h_bor : Hole} {u_s v_r : Val} {ℓ ℓ' : Loan} {τ τ_b : Ty}
     (hdisj_sb : h_s.Disjoint h_bor) (hdisj_sl : h_s.Disjoint h_loan) (hdisj_bl : h_bor.Disjoint h_loan)
     (hloanNotAbs : h_loan.insideAbs = Bool.false) (hborNotAbs : h_bor.insideAbs = Bool.false)
     (hlook_s : Ω_l.lookup h_s = some u_s)
     (hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r))
-    (hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ))
+    (hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ τ_b))
     (hupd₁_l : Ω_l.update h_bor (.borrowMut ℓ v_r) = some Ω₃_l)
     (hupd₂_l : Ω₃_l.update h_loan (.loanMut ℓ τ) = some Ω'_l)
     (hne : ℓ' ≠ ℓ)
@@ -1345,7 +1367,7 @@ theorem activateReserved_preserve_noLoanShrMut_disjoint
   rw [hupd_c'] at hce_2; injection hce_2 with e; subst e
   have hloan_c0 : Ω_c0.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [State.lookup_of_update_disjoint hdisj_sl hupd_c0, hloan_l]
-  have hbor_c0 : Ω_c0.lookup h_bor = some (.borrowRes ℓ) := by
+  have hbor_c0 : Ω_c0.lookup h_bor = some (.borrowRes ℓ τ_b) := by
     rw [State.lookup_of_update_disjoint hdisj_sb hupd_c0, hbor_l]
   have huniq_l0 := Hole.uniqueAbsIn_of_insideAbs_false (Ω := Ω_c0) hloanNotAbs
   have huniq_b0 := Hole.uniqueAbsIn_of_insideAbs_false (Ω := Ω_c0) hborNotAbs
@@ -1370,8 +1392,8 @@ theorem activateReserved_loanShr_inner_no_loan
     (hne_b : ℓ ≠ ℓ_b)
     (hstep : IsActivateReservedStepOn ℓ Ω₁ Ω'₁) :
     w_s.containsLoan ℓ = Bool.false := by
-  obtain ⟨Ω₁_1, Ω₂_1, _, h_loan, h_bor, _, v_r,
-    hloan, hbor, _, _, hvalid, hnotInShr, hclear₁, hclear₂, hnoLoan, _, _, _⟩ := hstep
+  obtain ⟨Ω₁_1, Ω₂_1, _, h_loan, h_bor, _, _, v_r,
+    hloan, hbor, _, _, hvalid, hnotInShr, hclear₁, hclear₂, hnoLoan, _, _, _, _⟩ := hstep
   have hdisj_sb : h_s.Disjoint h_bor := by
     rcases Hole.trichotomy_of_lookup_isAtomic hbor (Val.isAtomic_borrowRes ℓ) hlook_s₁ with
       ⟨vh, rfl⟩ | hdisj
@@ -1409,22 +1431,22 @@ theorem activateReserved_loanShr_inner_no_loan
 theorem activateReserved_isZeroOf_iff {cnt : Val → Nat} (hadd : ValHoleAdditive cnt)
     {ℓ : Loan} {Ω Ω' : State}
     (hstep : IsActivateReservedStepOn ℓ Ω Ω')
-    (hbr : cnt (.borrowRes ℓ) = 0)
+    (hbr : ∀ τ_b, cnt (.borrowRes ℓ τ_b) = 0)
     (hlm : ∀ τ, cnt (.loanMut ℓ τ) = 0)
     (hrel : ∀ w, cnt (.borrowMut ℓ w) = cnt (.loanShr ℓ w)) :
     IsZeroOf cnt Ω ↔ IsZeroOf cnt Ω' := by
-  obtain ⟨_, _, Ω₃, h_loan, h_bor, τ, v_r,
-    hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, _, _, _, _, hupd₁, hupd₂, _⟩ := hstep
+  obtain ⟨_, _, Ω₃, h_loan, h_bor, τ, τ_b, v_r,
+    hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, _, _, _, _, hupd₁, hupd₂, _, _⟩ := hstep
   exact (IsZeroOf.iff_of_relocate_disjoint hadd
     (activateReserved_disj_bor_loan hloan hbor hvalid)
     hloan hbor hupd₁ hupd₂
     (Hole.uniqueAbsIn_of_insideAbs_false hloanNotAbs)
     (Hole.uniqueAbsIn_of_insideAbs_false hborNotAbs)
-    (hlm τ) hbr (hrel v_r)).symm
+    (hlm τ) (hbr τ_b) (hrel v_r)).symm
 
 theorem activateReserved_abs_eq {ℓ : Loan} {Ω Ω' : State}
     (hstep : IsActivateReservedStepOn ℓ Ω Ω') : Ω'.abs = Ω.abs := by
-  obtain ⟨_, _, Ω₃, _, _, _, _, _, _, hloanNotAbs, hborNotAbs, _, _, _, _, _, hupd₁, hupd₂, _⟩ := hstep
+  obtain ⟨_, _, Ω₃, _, _, _, _, _, _, _, hloanNotAbs, hborNotAbs, _, _, _, _, _, hupd₁, hupd₂, _, _⟩ := hstep
   obtain ⟨_, habs₁⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω) rfl hborNotAbs hupd₁
   obtain ⟨_, habs₂⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω₃) rfl hloanNotAbs hupd₂
   exact habs₂.trans habs₁
@@ -1449,16 +1471,16 @@ theorem activateReserved_comm_reborrowSharedLoan
     (hnodupSplits : (splits.map Prod.snd).Nodup)
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃)
     (hstep : IsActivateReservedStep
-      (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁, .loanShr ℓ₀ v_keep] }) Ω'_r) :
+      (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] }) Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   obtain ⟨ℓ, Ω'₃, hstep₃, rfl, hA_no⟩ := activateReserved_pullback_pushAbs hstep
   simp only [RegionAbs.containsLoan, List.any_cons, List.any_nil, Val.containsLoan,
     Bool.or_false, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hA_no
   obtain ⟨hne₁, hne₀, hvk_no⟩ := hA_no
   have hs_on₃ := hstep₃
-  obtain ⟨Ω₁_3, Ω₂_3, Ω₃_3, h_loan, h_bor, τ, v_r,
+  obtain ⟨Ω₁_3, Ω₂_3, Ω₃_3, h_loan, h_bor, τ, τ_b₃, v_r,
     hloan₃, hbor₃, hloanNotAbs, hborNotAbs, hvalid₃, hnotInShr₃,
-    hclear₁₃, hclear₂₃, hnoLoan₃, hupd₁₃, hupd₂₃, hsize₃⟩ := hs_on₃
+    hclear₁₃, hclear₂₃, hnoLoan₃, hupd₁₃, hupd₂₃, hsize₃, hty₃⟩ := hs_on₃
   obtain ⟨v₂_l, hloan₂, hv₂_valid⟩ := hrewSplits.exists_loanShr_canEndMutBor_before hloan₃ hvalid₃
   obtain ⟨v₁_l, hloan₁, hv₁_valid⟩ := hrew.exists_loanShr_canEndMutBor_before hloan₂ hv₂_valid
   have hne_splits_fst : ∀ p ∈ splits, ℓ ≠ p.1 := fun p hp =>
@@ -1473,14 +1495,14 @@ theorem activateReserved_comm_reborrowSharedLoan
     · obtain ⟨Ω'₁, hstep₁, hrew'⟩ := activateReserved_comm_rewriteBorrowShrRes hrew hne₀ hne₁ hstep₂
       refine ⟨Ω'₁, hstep₁, hrew', Or.inr fun hn' => ?_⟩
       have hbs_iff := activateReserved_isZeroOf_iff (valHoleAdditive_countBorrowShrRes ℓ₀) hstep₂
-        (by simp [Val.countBorrowShrRes, hneq₀_beq]) (fun _ => rfl) (fun _ => rfl)
+        (fun _ => by simp [Val.countBorrowShrRes, hneq₀_beq]) (fun _ => rfl) (fun _ => rfl)
       have hn : ¬ Ω₂.containsBorrowShrRes ℓ₀ :=
         isZeroOf_countBorrowShrRes_iff.mp (hbs_iff.mpr (isZeroOf_countBorrowShrRes_iff.mpr hn'))
       exact activateReserved_preserves_freshLoan hstep₂ hne₀.symm (hfresh_imp hn)
   obtain ⟨Ω'₁, hstep₁, hrew', hnoMut'⟩ := hex₁
   have hnoLoanShr' : ¬ Ω'₁.containsLoanShr ℓ₀ := by
     have hls_iff := activateReserved_isZeroOf_iff (valHoleAdditive_countLoanShr ℓ₀) hstep₁
-      rfl (fun _ => rfl) (fun _ => by simp [Val.countLoanShr, hneq₀_beq])
+      (fun _ => rfl) (fun _ => rfl) (fun _ => by simp [Val.countLoanShr, hneq₀_beq])
     exact isZeroOf_countLoanShr_iff.mp (hls_iff.mp (isZeroOf_countLoanShr_iff.mpr hnoLoanShr))
   have hvf_imm := (SharedReborrowVal.canTakeImmBor_all hpart).2
   have hvf_no : v_fresh.containsLoan ℓ = Bool.false :=
@@ -1489,7 +1511,7 @@ theorem activateReserved_comm_reborrowSharedLoan
     SharedReborrowVal.containsLoan_false_of_both hpart ℓ hvk_no hvf_no
   have hne_splits_snd : ∀ p ∈ splits, p.2 ≠ ℓ := fun p hp =>
     (SharedReborrowVal.splits_ne_of_containsLoan_false hpart ℓ hvk_no hvf_no p hp).2.symm
-  obtain ⟨Ω'_l, Ω₃_l, h_loan, h_bor, τ, v_r,
+  obtain ⟨Ω'_l, Ω₃_l, h_loan, h_bor, τ, τ_b_l, v_r,
     hloanNotAbs, hborNotAbs, hdisj_sb, hdisj_sl, hdisj_bl,
     hloan_l, hbor_l, hupd₁_l, hupd₂_l, hstep_l, hlook'_s, hupd'_s, huniq'⟩ :=
     activateReserved_comm_disjoint_loanShr hlook hupd huniq hvf_imm hne₀ hne₁ hv_no hstep₁
@@ -1536,16 +1558,16 @@ theorem activateReserved_comm_reborrowSharedBorrow
     (hnodupSplits : (splits.map Prod.snd).Nodup)
     (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃)
     (hstep : IsActivateReservedStep
-      (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀, .loanShr ℓ₁ v_fresh] }) Ω'_r) :
+      (Ω₃.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] }) Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   obtain ⟨ℓ, Ω'₃, hstep₃, rfl, hA_no⟩ := activateReserved_pullback_pushAbs hstep
   simp only [RegionAbs.containsLoan, List.any_cons, List.any_nil, Val.containsLoan,
     Bool.or_false, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hA_no
   obtain ⟨hne₀, hne₁, hvf_no⟩ := hA_no
   have hs_on₃ := hstep₃
-  obtain ⟨Ω₁_3, Ω₂_3, Ω₃_3, h_loan, h_bor, τ, v_r,
+  obtain ⟨Ω₁_3, Ω₂_3, Ω₃_3, h_loan, h_bor, τ, τ_b₃, v_r,
     hloan₃, hbor₃, hloanNotAbs, hborNotAbs, hvalid₃, hnotInShr₃,
-    hclear₁₃, hclear₂₃, hnoLoan₃, hupd₁₃, hupd₂₃, hsize₃⟩ := hs_on₃
+    hclear₁₃, hclear₂₃, hnoLoan₃, hupd₁₃, hupd₂₃, hsize₃, hty₃⟩ := hs_on₃
   obtain ⟨v₂_l, hloan₂, hv₂_valid⟩ := hrewSplits.exists_loanShr_canEndMutBor_before hloan₃ hvalid₃
   obtain ⟨v₁_l, hloan₁, hv₁_valid⟩ := hrew.exists_loanShr_canEndMutBor_before hloan₂ hv₂_valid
   have hne_splits_fst : ∀ p ∈ splits, ℓ ≠ p.1 := fun p hp =>
@@ -1559,7 +1581,7 @@ theorem activateReserved_comm_reborrowSharedBorrow
     SharedReborrowVal.containsLoan_false_of_both hpart ℓ hvk_no hvf_no
   have hne_splits_snd : ∀ p ∈ splits, p.2 ≠ ℓ := fun p hp =>
     (SharedReborrowVal.splits_ne_of_containsLoan_false hpart ℓ hvk_no hvf_no p hp).2.symm
-  obtain ⟨Ω'_l, Ω₃_l, h_loan, h_bor, τ, v_r,
+  obtain ⟨Ω'_l, Ω₃_l, h_loan, h_bor, τ, τ_b_l, v_r,
     hloanNotAbs, hborNotAbs, hdisj_sb, hdisj_sl, hdisj_bl,
     hloan_l, hbor_l, hupd₁_l, hupd₂_l, hstep_l, hlook'_s, hupd'_s, huniq'⟩ :=
     activateReserved_comm_disjoint_loanShr hlook hupd huniq hvk_imm hne₀ hne₀ hv_no hstep₁
@@ -1590,13 +1612,16 @@ theorem activateReserved_comm_reborrowSharedBorrow
 theorem activateReserved_comm_moveValue
     {h_mv : Hole} {u : Unnamed} {τ_mv : Ty} {Ω_l Ω_r Ω'_r : State}
     (hm : MoveValueRel h_mv u τ_mv Ω_l Ω_r)
+    (hΩ_r : Ω_r.WF)
     (hstep : IsActivateReservedStep Ω_r Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
+  have hvb_ty : EqUpToRegions v_r.ty τ_b :=
+    hΩ_r.eqUpToRegions_of_loanShr_borrowShrRes hloan (Or.inr hbor)
   have hdisj_bl := activateReserved_disj_bor_loan hloan hbor hvalid
-  have hbot_bor : ∀ vh, (Val.borrowRes ℓ).lookup vh = some (.bot τ_mv) →
+  have hbot_bor : ∀ vh, (Val.borrowRes ℓ τ_b).lookup vh = some (.bot τ_mv) →
       ∃ δ vh', vh = Hole.ValHole.prepend δ vh' ∧ δ.isBorrowed = Bool.true := by
     intro vh hl; obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes ℓ) hl; cases hEq
   have hbot_loan : ∀ vh, (Val.loanShr ℓ v_r).lookup vh = some (.bot τ_mv) →
@@ -1607,41 +1632,47 @@ theorem activateReserved_comm_moveValue
     · rw [Val.lookup_prepend] at hl; cases δ <;> simp [Val.lookup] at hl
       exact ⟨.loanShr, vh', rfl, rfl⟩
   obtain ⟨Ω_tmp, htmp, _⟩ := State.update_lookup_self hloan v_r
-  obtain ⟨_, hloan_l, _, _⟩ := hm.step_pullback hloan htmp hbot_loan rfl (Or.inr rfl)
-  obtain ⟨Ω₁_l, hbor_l, hclear₁_l, hm₁⟩ := hm.step_pullback hbor hclear₁ hbot_bor rfl (Or.inl rfl)
+  obtain ⟨_, hloan_l, _, _⟩ := hm.step_pullback hloan htmp hbot_loan rfl (Or.inr rfl) (.refl _)
+  obtain ⟨Ω₁_l, hbor_l, hclear₁_l, hm₁⟩ := hm.step_pullback hbor hclear₁ hbot_bor rfl (Or.inl rfl) (.refl _)
   have hloan_1r : Ω₁_r.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [State.lookup_of_update_disjoint hdisj_bl hclear₁, hloan]
-  obtain ⟨Ω₂_l, _, hclear₂_l, hm₂⟩ := hm₁.step_pullback hloan_1r hclear₂ hbot_loan rfl (Or.inr rfl)
+  obtain ⟨Ω₂_l, _, hclear₂_l, hm₂⟩ := hm₁.step_pullback hloan_1r hclear₂ hbot_loan rfl (Or.inr rfl) (.refl _)
   obtain ⟨Ω₃_l, _, hupd₁_l, hm₃⟩ := hm.step_pullback hbor hupd₁ hbot_bor rfl (Or.inl rfl)
+    (EqUpToRegions.refMut 0 0 hvb_ty)
   have hloan_3r : Ω₃_r.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [State.lookup_of_update_disjoint hdisj_bl hupd₁, hloan]
   obtain ⟨Ω'_l, _, hupd₂_l, hm'⟩ := hm₃.step_pullback hloan_3r hupd₂ hbot_loan hsize.symm (Or.inr rfl)
+    (eqUpToRegions_stateValTy_iff.mp hty).symm
   exact ⟨Ω'_l,
     ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan.replaceIdRoot (.unnamed u) h_mv, h_bor.replaceIdRoot (.unnamed u) h_mv,
-      ℓ, τ, v_r, hloan_l, hbor_l,
+      ℓ, τ, τ_b, v_r, hloan_l, hbor_l,
       by rw [Hole.insideAbs_replaceIdRoot hm.2.1, hloanNotAbs],
       by rw [Hole.insideAbs_replaceIdRoot hm.2.1, hborNotAbs],
       hvalid,
       by rw [Hole.insideSharedValue_replaceIdRoot (Hole.insideSharedValue_of_insideBorrowedValue_false hm.1), hnotInShr],
-      hclear₁_l, hclear₂_l, hm₂.freshLoan hnoLoan, hupd₁_l, hupd₂_l, hsize⟩,
+      hclear₁_l, hclear₂_l, hm₂.freshLoan hnoLoan, hupd₁_l, hupd₂_l, hsize,
+      eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
     hm'.toStateRel⟩
 
 theorem activateReserved_comm_freshMutLoan
     {h_m : Hole} {ℓ_m : Loan} {τ_m : Ty} {u : Unnamed} {Ω_l Ω_r Ω'_r : State}
     (hm : FreshMutLoanRel h_m ℓ_m τ_m u Ω_l Ω_r)
+    (hΩ_r : Ω_r.WF)
     (hstep : IsActivateReservedStep Ω_r Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
+  have hvb_ty : EqUpToRegions v_r.ty τ_b :=
+    hΩ_r.eqUpToRegions_of_loanShr_borrowShrRes hloan (Or.inr hbor)
   have hdisj_bl := activateReserved_disj_bor_loan hloan hbor hvalid
   have hne_bor_u : h_bor ≠ .id (.unnamed u) := by
-    rintro rfl; obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := hm
+    rintro rfl; obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩ := hm
     simp [State.lookup] at hbor
   have hne_loan_u : h_loan ≠ .id (.unnamed u) := by
-    rintro rfl; obtain ⟨_, _, _, _, _, _, _, _, _, rfl⟩ := hm
+    rintro rfl; obtain ⟨_, _, _, _, _, _, _, _, _, _, rfl⟩ := hm
     simp [State.lookup] at hloan
-  have hlm_bor : ∀ vh, (Val.borrowRes ℓ).lookup vh = some (.loanMut ℓ_m τ_m) →
+  have hlm_bor : ∀ vh, (Val.borrowRes ℓ τ_b).lookup vh = some (.loanMut ℓ_m τ_m) →
       vh ≠ .here ∧ ∃ vh', vh = Hole.ValHole.prepend .loanShr vh' := by
     intro vh hl; obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes ℓ) hl; cases hEq
   have hlm_loan : ∀ vh, (Val.loanShr ℓ v_r).lookup vh = some (.loanMut ℓ_m τ_m) →
@@ -1653,32 +1684,36 @@ theorem activateReserved_comm_freshMutLoan
       exact ⟨fun h => by cases vh' <;> simp [Hole.ValHole.prepend] at h, vh', rfl⟩
   obtain ⟨Ω_tmp, htmp, _⟩ := State.update_lookup_self hloan (.bot τ)
   obtain ⟨_, hloan_l, _, _⟩ := hm.step_pullback hloan htmp hne_loan_u hlm_loan hsize.symm rfl
+    (eqUpToRegions_stateValTy_iff.mp hty).symm
   have hvr_no_m : v_r.containsLoan ℓ_m = Bool.false := by
     have hc := hm.2.2.1.containsLoan_false_of_lookup hloan_l
     simp only [Val.containsLoan, Bool.or_eq_false_iff] at hc; exact hc.2
-  obtain ⟨Ω₁_l, hbor_l, hclear₁_l, hm₁⟩ := hm.step_pullback hbor hclear₁ hne_bor_u hlm_bor rfl rfl
+  obtain ⟨Ω₁_l, hbor_l, hclear₁_l, hm₁⟩ := hm.step_pullback hbor hclear₁ hne_bor_u hlm_bor rfl rfl (.refl _)
   have hloan_1r : Ω₁_r.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [State.lookup_of_update_disjoint hdisj_bl hclear₁, hloan]
-  obtain ⟨Ω₂_l, _, hclear₂_l, hm₂⟩ := hm₁.step_pullback hloan_1r hclear₂ hne_loan_u hlm_loan rfl hvr_no_m
+  obtain ⟨Ω₂_l, _, hclear₂_l, hm₂⟩ := hm₁.step_pullback hloan_1r hclear₂ hne_loan_u hlm_loan rfl hvr_no_m (.refl _)
   have hne_m : ℓ ≠ ℓ_m := by
-    obtain ⟨_, _, _, v'₂, Ω₁'₂, _, _, _, _, hΩ₂_eq⟩ := hm₂
+    obtain ⟨_, _, _, v'₂, Ω₁'₂, _, _, _, _, _, hΩ₂_eq⟩ := hm₂
     intro heq; subst heq
     have hc := hnoLoan.containsLoan_false_of_lookup (h := .id (.unnamed u)) (by rw [hΩ₂_eq]; exact State.set_self _ _ _)
     simp [Val.containsLoan] at hc
   obtain ⟨Ω₃_l, _, hupd₁_l, hm₃⟩ := hm.step_pullback hbor hupd₁ hne_bor_u hlm_bor rfl
     (by simp [Val.containsLoan, hne_m.symm, hvr_no_m])
+    (EqUpToRegions.refMut 0 0 hvb_ty)
   have hloan_3r : Ω₃_r.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [State.lookup_of_update_disjoint hdisj_bl hupd₁, hloan]
   obtain ⟨Ω'_l, _, hupd₂_l, hm'⟩ := hm₃.step_pullback hloan_3r hupd₂ hne_loan_u hlm_loan hsize.symm
     (by simp [Val.containsLoan, hne_m.symm])
+    (eqUpToRegions_stateValTy_iff.mp hty).symm
   exact ⟨Ω'_l,
     ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan.unwrapIdBorrowMut (.unnamed u) h_m, h_bor.unwrapIdBorrowMut (.unnamed u) h_m,
-      ℓ, τ, v_r, hloan_l, hbor_l,
+      ℓ, τ, τ_b, v_r, hloan_l, hbor_l,
       by rw [Hole.insideAbs_unwrapIdBorrowMut hm.2.1, hloanNotAbs],
       by rw [Hole.insideAbs_unwrapIdBorrowMut hm.2.1, hborNotAbs],
       hvalid,
       Hole.insideSharedValue_unwrapIdBorrowMut_false hm.1 hnotInShr,
-      hclear₁_l, hclear₂_l, hm₂.freshLoan hnoLoan, hupd₁_l, hupd₂_l, hsize⟩,
+      hclear₁_l, hclear₂_l, hm₂.freshLoan hnoLoan, hupd₁_l, hupd₂_l, hsize,
+      eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
     hm'.toStateRel⟩
 
 theorem activateReserved_comm_toAbs
@@ -1690,12 +1725,12 @@ theorem activateReserved_comm_toAbs
     (hstep : IsActivateReservedStep ((Ω_l.erase (.unnamed u)).pushAbsList As) Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   let Ω_e := Ω_l.erase (.unnamed u)
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
   have hloan_e : Ω_e.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_e.pushAbsList As) (Ω₂ := Ω_e) rfl hloanNotAbs, hloan]
-  have hbor_e : Ω_e.lookup h_bor = some (.borrowRes ℓ) := by
+  have hbor_e : Ω_e.lookup h_bor = some (.borrowRes ℓ τ_b) := by
     rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_e.pushAbsList As) (Ω₂ := Ω_e) rfl hborNotAbs, hbor]
   obtain ⟨hclear₁_e, habs_c1⟩ :=
     State.update_of_env_eq_not_insideAbs (Ω₁ := Ω_e.pushAbsList As) (Ω₂ := Ω_e) rfl hborNotAbs hclear₁
@@ -1716,9 +1751,9 @@ theorem activateReserved_comm_toAbs
     cases hbor_e
   have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
     rwa [State.lookup_erase_ne_root Ω_l hne_loan] at hloan_e
-  have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ) := by
+  have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ τ_b) := by
     rwa [State.lookup_erase_ne_root Ω_l hne_bor] at hbor_e
-  rw [State.update_erase_ne_root Ω_l .bot hne_bor, Option.map_eq_some_iff] at hclear₁_e
+  rw [State.update_erase_ne_root Ω_l (.bot (.refMut 0 τ_b)) hne_bor, Option.map_eq_some_iff] at hclear₁_e
   obtain ⟨Ω₁_l, hclear₁_l, h1_eq⟩ := hclear₁_e; rw [← h1_eq] at hclear₂_e
   rw [State.update_erase_ne_root Ω₁_l v_r hne_loan, Option.map_eq_some_iff] at hclear₂_e
   obtain ⟨Ω₂_l, hclear₂_l, h2_eq⟩ := hclear₂_e
@@ -1762,16 +1797,46 @@ theorem activateReserved_comm_toAbs
     · simp only [State.pushAbsList, State.erase_abs, habs'_l]; exact habs_u2.trans habs_u1
   rw [hΩ'_r_eq]
   exact ⟨Ω'_l,
-    ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_bor, ℓ, τ, v_r,
+    ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
+      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize,
+      eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
     StateRel.toAbs hlook_u' htoAbs hnodup hfreshAbs'⟩
 
+theorem State.exists_loanShr_after_update_ty
+    {Ω Ω' : State} {h_u h_l : Hole} {u_val w_val v_l : Val} {ℓ₀ : Loan}
+    (hlook_l : Ω.lookup h_l = some (.loanShr ℓ₀ v_l))
+    (hlook_u : Ω.lookup h_u = some u_val)
+    (hupd_u : Ω.update h_u w_val = some Ω')
+    (hno_ls : ∀ vh w, u_val.lookup vh ≠ some (.loanShr ℓ₀ w))
+    (hty_w : EqUpToRegions w_val.ty u_val.ty) :
+    ∃ v'_l, Ω'.lookup h_l = some (.loanShr ℓ₀ v'_l) ∧ EqUpToRegions v'_l.ty v_l.ty := by
+  by_cases hp : h_l.IsPrefixOf h_u
+  · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp
+    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+    · simp only [Hole.append] at hlook_u
+      rw [hlook_l] at hlook_u; injection hlook_u with heq
+      exact False.elim (hno_ls .here v_l (by simp [Val.lookup, heq]))
+    · obtain ⟨w_l, hw_upd, hupd_hl⟩ := State.update_append_inv hlook_l (Hole.ValHole.prepend δ vh') hupd_u
+      have hl := hlook_u
+      rw [State.lookup_append hlook_l, Val.lookup_prepend] at hl
+      cases δ <;> simp [Val.lookup] at hl
+      rw [Val.update_prepend] at hw_upd
+      rcases Option.map_eq_some_iff.mp hw_upd with ⟨v'_l, hv'_upd, rfl⟩
+      exact ⟨v'_l, State.lookup_of_update hupd_hl, Val.eqUpToRegions_ty_of_update hl hv'_upd hty_w⟩
+  · have hdisj : h_u.Disjoint h_l := by
+      refine ⟨?_, hp⟩
+      intro hp_u
+      obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp_u
+      rw [State.lookup_append hlook_u vh] at hlook_l
+      exact hno_ls vh v_l hlook_l
+    exact ⟨v_l, by rw [State.lookup_of_update_disjoint hdisj hupd_u, hlook_l], .refl _⟩
+
 theorem activateReserved_exists_loanShr_after
-    {Ω Ω₃ Ω' : State} {h_l h_loan h_bor : Hole} {v_l v_r : Val} {ℓ₀ ℓ : Loan} {τ : Ty}
+    {Ω Ω₃ Ω' : State} {h_l h_loan h_bor : Hole} {v_l v_r : Val} {ℓ₀ ℓ : Loan} {τ τ_b : Ty}
     (hlook_l : Ω.lookup h_l = some (.loanShr ℓ₀ v_l))
     (hloan : Ω.lookup h_loan = some (.loanShr ℓ v_r))
-    (hbor : Ω.lookup h_bor = some (.borrowRes ℓ))
+    (hbor : Ω.lookup h_bor = some (.borrowRes ℓ τ_b))
     (hvalid : v_r.canEndMutBor = Bool.true)
     (hupd₁ : Ω.update h_bor (.borrowMut ℓ v_r) = some Ω₃)
     (hupd₂ : Ω₃.update h_loan (.loanMut ℓ τ) = some Ω')
@@ -1789,6 +1854,33 @@ theorem activateReserved_exists_loanShr_after
       · rw [Val.lookup_prepend] at hl; cases δ <;> simp [Val.lookup] at hl
         have hc := Val.canEndMutBor_of_lookup hvalid hl; simp [Val.canEndMutBor] at hc)
 
+theorem activateReserved_exists_loanShr_after_ty
+    {Ω Ω₃ Ω' : State} {h_l h_loan h_bor : Hole} {v_l v_r : Val} {ℓ₀ ℓ : Loan} {τ τ_b : Ty}
+    (hlook_l : Ω.lookup h_l = some (.loanShr ℓ₀ v_l))
+    (hloan : Ω.lookup h_loan = some (.loanShr ℓ v_r))
+    (hbor : Ω.lookup h_bor = some (.borrowRes ℓ τ_b))
+    (hvalid : v_r.canEndMutBor = Bool.true)
+    (hupd₁ : Ω.update h_bor (.borrowMut ℓ v_r) = some Ω₃)
+    (hupd₂ : Ω₃.update h_loan (.loanMut ℓ τ) = some Ω')
+    (hne : ℓ ≠ ℓ₀)
+    (hvb_ty : EqUpToRegions v_r.ty τ_b)
+    (hty : EqUpToRegions v_r.ty τ) :
+    ∃ v'_l, Ω'.lookup h_l = some (.loanShr ℓ₀ v'_l) ∧ EqUpToRegions v'_l.ty v_l.ty := by
+  have hdisj := activateReserved_disj_bor_loan hloan hbor hvalid
+  obtain ⟨v₁, hl₁, hty₁⟩ := State.exists_loanShr_after_update_ty hlook_l hbor hupd₁
+    (fun vh w hl => by obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes ℓ) hl; cases hEq)
+    (EqUpToRegions.refMut 0 0 hvb_ty)
+  have hloan₃ : Ω₃.lookup h_loan = some (.loanShr ℓ v_r) := by
+    rw [State.lookup_of_update_disjoint hdisj hupd₁, hloan]
+  obtain ⟨v₂, hl₂, hty₂⟩ := State.exists_loanShr_after_update_ty hl₁ hloan₃ hupd₂
+    (fun vh w hl => by
+      rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
+      · simp only [Val.lookup, Option.some.injEq, Val.loanShr.injEq] at hl; exact hne hl.1
+      · rw [Val.lookup_prepend] at hl; cases δ <;> simp [Val.lookup] at hl
+        have hc := Val.canEndMutBor_of_lookup hvalid hl; simp [Val.canEndMutBor] at hc)
+    hty.symm
+  exact ⟨v₂, hl₂, hty₂.trans hty₁⟩
+
 theorem activateReserved_comm_freshSharedLoan
     {Ω_l Ω_r Ω'_r : State} {h_s : Hole} {v_s : Val} {ℓ_s : Loan}
     (hlook_s : Ω_l.lookup h_s = some v_s)
@@ -1797,15 +1889,16 @@ theorem activateReserved_comm_freshSharedLoan
     (hnotLoanShr : ∀ ℓ₀ w, v_s ≠ .loanShr ℓ₀ w)
     (hnotStepShr : ∀ h', h_s ≠ .step h' .loanShr)
     (huniq_s : h_s.UniqueAbsIn Ω_l)
+    (hcan : v_s.canTakeImmBor = Bool.true)
     (hstep : IsActivateReservedStep Ω_r Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
   have hs_on : IsActivateReservedStepOn ℓ Ω_r Ω'_r :=
-    ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, τ, v_r,
+    ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩
   have hne_s : ℓ ≠ ℓ_s := by
     intro heq; subst heq
     have hno_l : ¬ Ω_l.containsBorrowShrRes ℓ := fun hc => by
@@ -1820,37 +1913,30 @@ theorem activateReserved_comm_freshSharedLoan
       (by simp [Val.containsBorrowShrRes, hvs_bs])
     have hbr := Val.containsBorrowShrRes_false_of_lookup_not hbor hno_r
     simp [Val.containsBorrowShrRes] at hbr
-  obtain ⟨Ω'_l, _, v'_s, _, _, _, v_r, hstep_l, _, _, _, _, _, _, _, _, _, hlook'_s, hupd'_s, huniq', hv_cases⟩ :=
+  obtain ⟨Ω'_l, _, v'_s, _, _, _, _, v_r, hstep_l, _, _, _, _, _, _, _, _, _, hlook'_s, hupd'_s, huniq', hv_cases⟩ :=
     activateReserved_comm_wrapLoanShr hlook_s hupd_s huniq_s hne_s hs_on
-  have hnotLoanShr' : ∀ ℓ₀ w, v'_s ≠ .loanShr ℓ₀ w := by
-    rcases hv_cases with ⟨_, rfl⟩ | ⟨vh_b, _, _, hvs_upd, _⟩
-    · exact hnotLoanShr
-    · intro ℓ₀ w heq
-      rcases Hole.ValHole.cases_head vh_b with rfl | ⟨δ, vh', rfl⟩
-      · simp only [Val.update, Option.some.injEq] at hvs_upd; rw [← hvs_upd] at heq; cases heq
-      · rw [Val.update_prepend] at hvs_upd
-        cases δ <;> cases v_s <;> simp at hvs_upd
-        · obtain ⟨_, _, rfl⟩ := hvs_upd; cases heq
-        · obtain ⟨_, _, rfl⟩ := hvs_upd; cases heq
-        · obtain ⟨_, _, rfl⟩ := hvs_upd; cases heq
-        · obtain ⟨_, _, rfl⟩ := hvs_upd; cases heq
-        · obtain ⟨_, _, rfl⟩ := hvs_upd; cases heq
-        · exact hnotLoanShr _ _ rfl
-  exact ⟨Ω'_l, hstep_l.toStep,
-    StateRel.freshSharedLoan hlook'_s (activateReserved_preserves_freshLoan hstep_l hne_s.symm hfreshLoan)
-      hupd'_s hnotLoanShr' huniq' hnotStepShr⟩
+  rcases hv_cases with ⟨_, rfl⟩ | ⟨vh_b, _, hb, _, _⟩
+  · exact ⟨Ω'_l, hstep_l.toStep,
+      StateRel.freshSharedLoan hlook'_s (activateReserved_preserves_freshLoan hstep_l hne_s.symm hfreshLoan)
+        hupd'_s hnotLoanShr huniq' hnotStepShr hcan⟩
+  · have hc := Val.canTakeImmBor_of_lookup hcan hb
+    simp [Val.canTakeImmBor] at hc
 
 theorem activateReserved_comm_freshSharedBorrow
-    {Ω_l Ω'_r : State} {h₀ : Hole} {ℓ₀ : Loan} {v₀ : Val} {u : Unnamed}
+    {Ω_l Ω'_r : State} {h₀ : Hole} {ℓ₀ : Loan} {τ_shr : Ty} {v₀ : Val} {u : Unnamed}
     (hlook₀ : Ω_l.lookup h₀ = some (.loanShr ℓ₀ v₀))
     (hfreshAnon : Ω_l (.unnamed u) = Option.none)
-    (hstep : IsActivateReservedStep (Ω_l.set (.unnamed u) (.borrowShr ℓ₀)) Ω'_r) :
+    (hty_shr : EqUpToRegions v₀.ty τ_shr)
+    (hΩ_r : (Ω_l.set (.unnamed u) (.borrowShr ℓ₀ τ_shr)).WF)
+    (hstep : IsActivateReservedStep (Ω_l.set (.unnamed u) (.borrowShr ℓ₀ τ_shr)) Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
-  have hlook_u : (Ω_l.set (.unnamed u) (.borrowShr ℓ₀)).lookup (.id (.unnamed u)) =
-      some (.borrowShr ℓ₀) := State.set_self _ _ _
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
+  have hvb_ty : EqUpToRegions v_r.ty τ_b :=
+    hΩ_r.eqUpToRegions_of_loanShr_borrowShrRes hloan (Or.inr hbor)
+  have hlook_u : (Ω_l.set (.unnamed u) (.borrowShr ℓ₀ τ_shr)).lookup (.id (.unnamed u)) =
+      some (.borrowShr ℓ₀ τ_shr) := State.set_self _ _ _
   have hne_loan : h_loan.root ≠ .id (.unnamed u) := by
     intro hr; obtain ⟨vh, heq⟩ := Hole.exists_root_append h_loan
     rw [heq, hr, Hole.ofRoot, State.lookup_append hlook_u] at hloan
@@ -1861,9 +1947,9 @@ theorem activateReserved_comm_freshSharedBorrow
     obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ₀) hbor; cases hEq
   have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
     rwa [State.lookup_set_ne_root Ω_l _ hne_loan] at hloan
-  have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ) := by
+  have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ τ_b) := by
     rwa [State.lookup_set_ne_root Ω_l _ hne_bor] at hbor
-  rw [State.update_set_ne_root Ω_l _ .bot hne_bor, Option.map_eq_some_iff] at hclear₁
+  rw [State.update_set_ne_root Ω_l _ (.bot (.refMut 0 τ_b)) hne_bor, Option.map_eq_some_iff] at hclear₁
   obtain ⟨Ω₁_l, hclear₁_l, rfl⟩ := hclear₁
   rw [State.update_set_ne_root Ω₁_l _ v_r hne_loan, Option.map_eq_some_iff] at hclear₂
   obtain ⟨Ω₂_l, hclear₂_l, rfl⟩ := hclear₂
@@ -1885,13 +1971,14 @@ theorem activateReserved_comm_freshSharedBorrow
   obtain ⟨Ω'_l, hupd₂_l, rfl⟩ := hupd₂
   have hfresh' : Ω'_l (.unnamed u) = Option.none := by
     rw [State.update_apply_ne_root hupd₂_l hne_loan, State.update_apply_ne_root hupd₁_l hne_bor, hfreshAnon]
-  obtain ⟨v'₀, hlook'₀⟩ := activateReserved_exists_loanShr_after
-    hlook₀ hloan_l hbor_l hvalid hupd₁_l hupd₂_l hne₀
+  obtain ⟨v'₀, hlook'₀, hty_v0⟩ := activateReserved_exists_loanShr_after_ty
+    hlook₀ hloan_l hbor_l hvalid hupd₁_l hupd₂_l hne₀ hvb_ty (eqUpToRegions_stateValTy_iff.mp hty)
   exact ⟨Ω'_l,
-    ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_bor, ℓ, τ, v_r,
+    ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
-    StateRel.freshSharedBorrow hlook'₀ hfresh'⟩
+      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize,
+      eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
+    StateRel.freshSharedBorrow hlook'₀ hfresh' (hty_v0.trans hty_shr)⟩
 
 theorem activateReserved_freshLoan_of_updateAbsVals
     {Ω_l Ω₂_r : State} {A : RegionAbs} {vals' : List Val} {ℓ : Loan}
@@ -1927,13 +2014,13 @@ theorem activateReserved_comm_absEndSharedLoan
     (huniq_a : h_a.UniqueAbsIn Ω_l)
     (hstep : IsActivateReservedStep Ω_r Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+  obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
     hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+    hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
   have hs_on : IsActivateReservedStepOn ℓ Ω_r Ω'_r :=
-    ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, τ, v_r,
+    ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩
   obtain ⟨_, henv⟩ := State.update_of_abs_eq_insideAbs (Ω₁ := Ω_l) (Ω₂ := Ω_l) rfl hinAbs hupd_a
   have hne₀ : ℓ ≠ ℓ₀ := fun heq => by
     subst heq; have hc := hfresh₀.containsLoan_false_of_lookup hloan; simp [Val.containsLoan] at hc
@@ -1955,7 +2042,7 @@ theorem activateReserved_comm_absEndSharedLoan
       (Hole.uniqueAbsIn_iff_countP.mp huniq_a) hnoLoan
   have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
     rw [← State.lookup_eq_of_env_eq_not_insideAbs henv hloanNotAbs, hloan]
-  have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ) := by
+  have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ τ_b) := by
     rw [← State.lookup_eq_of_env_eq_not_insideAbs henv hborNotAbs, hbor]
   obtain ⟨hclear₁_l, _⟩ := State.update_of_env_eq_not_insideAbs henv hborNotAbs hclear₁
   obtain ⟨hclear₂_l, _⟩ :=
@@ -1983,35 +2070,175 @@ theorem activateReserved_comm_absEndSharedLoan
   have hfresh'₀ : Ω'_r.FreshLoan ℓ₀ := activateReserved_preserves_freshLoan hs_on hne₀.symm hfresh₀
   exact ⟨{ Ω'_r with abs := Ω_l.abs },
     ⟨{ Ω₁_r with abs := Ω_l.abs }, { Ω₂_r with abs := Ω_l.abs }, { Ω₃_r with abs := Ω_l.abs },
-      h_loan, h_bor, ℓ, τ, v_r, hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
+      h_loan, h_bor, ℓ, τ, τ_b, v_r, hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
+      hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize,
+      eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
     StateRel.absEndSharedLoan hinAbs hlook'_a hnoBor'_l hupd'_a hfresh'₀ huniq_a⟩
+
+theorem activateReserved_comm_atomicCongr
+    {Ω_l Ω_r Ω₁_r Ω₂_r Ω₃_r Ω'_r : State} {h_c h_loan h_bor : Hole}
+    {u_c w_c v_r : Val} {ℓ : Loan} {τ τ_b : Ty}
+    (hlook_c : Ω_l.lookup h_c = some u_c)
+    (hupd_c : Ω_l.update h_c w_c = some Ω_r)
+    (huniq_c : h_c.UniqueAbsIn Ω_l)
+    (hw_atom : w_c.IsAtomic)
+    (hw_not_ls : ∀ v', w_c ≠ .loanShr ℓ v')
+    (hcan_eq : u_c.canEndMutBor = w_c.canEndMutBor)
+    (hsize_eq : w_c.sizeof = u_c.sizeof)
+    (hty_eq : EqUpToRegions w_c.ty u_c.ty)
+    (hloan_eq : u_c.containsLoan ℓ = w_c.containsLoan ℓ)
+    (hloan : Ω_r.lookup h_loan = some (.loanShr ℓ v_r))
+    (hbor : Ω_r.lookup h_bor = some (.borrowRes ℓ τ_b))
+    (hloanNotAbs : h_loan.insideAbs = Bool.false)
+    (hborNotAbs : h_bor.insideAbs = Bool.false)
+    (hvalid : v_r.canEndMutBor = Bool.true)
+    (hnotInShr : h_loan.insideSharedValue = Bool.false)
+    (hclear₁ : Ω_r.update h_bor (.bot (.refMut 0 τ_b)) = some Ω₁_r)
+    (hclear₂ : Ω₁_r.update h_loan v_r = some Ω₂_r)
+    (hnoLoan : Ω₂_r.FreshLoan ℓ)
+    (hupd₁ : Ω_r.update h_bor (.borrowMut ℓ v_r) = some Ω₃_r)
+    (hupd₂ : Ω₃_r.update h_loan (.loanMut ℓ τ) = some Ω'_r)
+    (hsize : v_r.sizeof = τ.sizeof)
+    (hty : EqUpToRegions (stateValTy Ω_r v_r) τ)
+    (hne_bor : h_c ≠ h_bor) :
+    ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧
+      ∃ h'_c, Ω'_l.lookup h'_c = some u_c ∧
+        Ω'_l.update h'_c w_c = some Ω'_r ∧ h'_c.UniqueAbsIn Ω'_l := by
+  have hlook_c_r : Ω_r.lookup h_c = some w_c := State.lookup_of_update hupd_c
+  have hdisj_bor : h_c.Disjoint h_bor := by
+    rcases Hole.trichotomy_of_lookup_isAtomic hlook_c_r hw_atom hbor with ⟨vh, rfl⟩ | hdisj
+    · exfalso; rw [State.lookup_append hbor vh] at hlook_c_r
+      obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowRes ℓ) hlook_c_r
+      exact hne_bor (Hole.append_here h_bor)
+    · exact hdisj
+  have hdisj_bor_loan := activateReserved_disj_bor_loan hloan hbor hvalid
+  have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ τ_b) := by
+    rwa [State.lookup_of_update_disjoint hdisj_bor hupd_c] at hbor
+  rcases Hole.trichotomy_of_lookup_isAtomic hlook_c_r hw_atom hloan with ⟨vh, rfl⟩ | hdisj_loan
+  · cases hloan_l_opt : Ω_l.lookup h_loan with
+    | none => rw [State.lookup_append_none hloan_l_opt] at hlook_c; contradiction
+    | some w_l =>
+      have hw_look : w_l.lookup vh = some u_c := by rwa [State.lookup_append hloan_l_opt] at hlook_c
+      obtain ⟨w_r, hw_upd, hupd_loan_r⟩ := State.update_append_inv hloan_l_opt vh hupd_c
+      have hw_r_eq : w_r = .loanShr ℓ v_r :=
+        Option.some.inj ((State.lookup_of_update hupd_loan_r).symm.trans hloan)
+      subst hw_r_eq
+      obtain ⟨v_l, vh', rfl, rfl, hv_look, hv_upd⟩ :=
+        Val.loanShr_of_update_ne_loanShr hw_look hw_upd (hw_not_ls v_r)
+      have hu_can : u_c.canEndMutBor = Bool.true :=
+        hcan_eq.trans (Val.canEndMutBor_of_lookup hvalid (Val.lookup_of_update hv_upd))
+      have hvalid_l : v_l.canEndMutBor = Bool.true :=
+        Val.canEndMutBor_of_lookup_update hv_look hu_can hv_upd hvalid
+      have hsize_l : v_l.sizeof = τ.sizeof :=
+        (Val.update_sizeof_eq hv_look hv_upd hsize_eq).symm.trans hsize
+      have hty_l : EqUpToRegions (stateValTy Ω_l v_l) τ :=
+        eqUpToRegions_stateValTy_iff.mpr
+          ((Val.eqUpToRegions_ty_of_update hv_look hv_upd hty_eq).symm.trans
+            (eqUpToRegions_stateValTy_iff.mp hty))
+      obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l (.bot (.refMut 0 τ_b))
+      have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ v_l) := by
+        rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_l, hloan_l_opt]
+      obtain ⟨Ω₂_l, hclear₂_l, hlook_2l⟩ := State.update_lookup_self hloan_1l v_l
+      obtain ⟨Ω₁_mid, hc₁, hc₂⟩ := State.update_comm_of_disjoint hdisj_bor_loan hclear₁_l hupd_loan_r
+      rw [hclear₁] at hc₂; injection hc₂ with e1; subst e1
+      have hupd_2_to_r : Ω₂_l.update (h_loan.append vh') w_c = some Ω₂_r := by
+        rw [State.update_append hlook_2l vh' hv_upd]
+        exact (State.update_idem hclear₂_l v_r).trans ((State.update_idem hc₁ v_r).symm.trans hclear₂)
+      have hlook_2_vh : Ω₂_l.lookup (h_loan.append vh') = some u_c := by
+        rw [State.lookup_append hlook_2l]; exact hv_look
+      have hnotAbs_2_vh : (h_loan.append vh').insideAbs = Bool.false := by
+        rw [Hole.insideAbs_append]; exact hloanNotAbs
+      have hnoLoan_l : Ω₂_l.FreshLoan ℓ :=
+        State.FreshLoan.of_lookup_false_update hlook_2_vh hupd_2_to_r
+          (hloan_eq.trans (hnoLoan.containsLoan_false_of_lookup (State.lookup_of_update hupd_2_to_r)))
+          (fun _ hc => by rw [Hole.absId?_eq_none_of_not_insideAbs hnotAbs_2_vh] at hc; cases hc) hnoLoan
+      obtain ⟨Ω₃_l, hupd₁_l, hlook_3l_bor⟩ := State.update_lookup_self hbor_l (.borrowMut ℓ v_l)
+      have hloan_3l : Ω₃_l.lookup h_loan = some (.loanShr ℓ v_l) := by
+        rw [State.lookup_of_update_disjoint hdisj_bor_loan hupd₁_l, hloan_l_opt]
+      obtain ⟨Ω'_l, hupd₂_l, _⟩ := State.update_lookup_self hloan_3l (.loanMut ℓ τ)
+      have hlook_final_bor : Ω'_l.lookup h_bor = some (.borrowMut ℓ v_l) := by
+        rw [State.lookup_of_update_disjoint hdisj_bor_loan.symm hupd₂_l, hlook_3l_bor]
+      have hlook_final_vh : Ω'_l.lookup ((Hole.step h_bor .borrowMut).append vh') = some u_c := by
+        have hstep_bor : Ω'_l.lookup (.step h_bor .borrowMut) = some v_l := by simp [State.lookup, hlook_final_bor]
+        rw [State.lookup_append hstep_bor]; exact hv_look
+      have hupd_final_vh : Ω'_l.update ((Hole.step h_bor .borrowMut).append vh') w_c = some Ω'_r := by
+        have hbor_upd : (Val.borrowMut ℓ v_l).update (Hole.ValHole.prepend .borrowMut vh') w_c =
+            some (.borrowMut ℓ v_r) := by rw [Val.update_prepend]; simp [hv_upd]
+        rw [← Hole.append_prepend, State.update_append hlook_final_bor _ hbor_upd]
+        obtain ⟨Ω_vr, h_vr, _⟩ := State.update_lookup_self hbor_l (.borrowMut ℓ v_r)
+        obtain ⟨Ω₃_mid, he₁, he₂⟩ := State.update_comm_of_disjoint hdisj_bor_loan.symm hupd_loan_r h_vr
+        rw [hupd₁] at he₁; injection he₁ with e3; subst e3
+        obtain ⟨Ω_end, hf₁, hf₂⟩ := State.update_comm_of_disjoint hdisj_bor_loan.symm hupd₂_l
+          ((State.update_idem hupd₁_l (.borrowMut ℓ v_r)).trans h_vr)
+        rw [(State.update_idem he₂ (.loanMut ℓ τ)).symm.trans hupd₂] at hf₂; injection hf₂ with e4; subst e4
+        exact hf₁
+      exact ⟨Ω'_l, ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_bor, ℓ, τ, τ_b, v_l, hloan_l_opt, hbor_l, hloanNotAbs, hborNotAbs,
+        hvalid_l, hnotInShr, hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize_l, hty_l⟩,
+        (Hole.step h_bor .borrowMut).append vh', hlook_final_vh, hupd_final_vh,
+        Hole.uniqueAbsIn_of_insideAbs_false (by rw [Hole.insideAbs_append]; exact hborNotAbs)⟩
+  · have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
+      rwa [State.lookup_of_update_disjoint hdisj_loan hupd_c] at hloan
+    obtain ⟨Ω₁_l, hclear₁_l, _⟩ := State.update_lookup_self hbor_l (.bot (.refMut 0 τ_b))
+    have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ v_r) := by
+      rw [State.lookup_of_update_disjoint hdisj_bor_loan hclear₁_l, hloan_l]
+    obtain ⟨Ω₂_l, hclear₂_l, _⟩ := State.update_lookup_self hloan_1l v_r
+    obtain ⟨Ω₁_mid, hc₁, hc₂⟩ := State.update_comm_of_disjoint hdisj_bor hupd_c hclear₁_l
+    rw [hclear₁] at hc₁; injection hc₁ with e1; subst e1
+    obtain ⟨Ω₂_mid, hd₁, hd₂⟩ := State.update_comm_of_disjoint hdisj_loan hc₂ hclear₂_l
+    rw [hclear₂] at hd₁; injection hd₁ with e2; subst e2
+    have hlook_2_c : Ω₂_l.lookup h_c = some u_c := by
+      rw [State.lookup_of_update_disjoint hdisj_loan.symm hclear₂_l,
+          State.lookup_of_update_disjoint hdisj_bor.symm hclear₁_l, hlook_c]
+    have huniq_2 : ∀ a, h_c.root.absId? = some a → Ω₂_l.abs.countP (fun B => B.absId == a) ≤ 1 :=
+      fun a ha => by
+        rw [State.countP_absId_eq_of_update a hclear₂_l, State.countP_absId_eq_of_update a hclear₁_l]
+        exact Hole.uniqueAbsIn_iff_countP.mp huniq_c a ha
+    have hnoLoan_l : Ω₂_l.FreshLoan ℓ :=
+      State.FreshLoan.of_lookup_false_update hlook_2_c hd₂
+        (hloan_eq.trans (hnoLoan.containsLoan_false_of_lookup (State.lookup_of_update hd₂))) huniq_2 hnoLoan
+    obtain ⟨Ω₃_l, hupd₁_l, _⟩ := State.update_lookup_self hbor_l (.borrowMut ℓ v_r)
+    have hloan_3l : Ω₃_l.lookup h_loan = some (.loanShr ℓ v_r) := by
+      rw [State.lookup_of_update_disjoint hdisj_bor_loan hupd₁_l, hloan_l]
+    obtain ⟨Ω'_l, hupd₂_l, _⟩ := State.update_lookup_self hloan_3l (.loanMut ℓ τ)
+    obtain ⟨Ω₃_mid, he₁, he₂⟩ := State.update_comm_of_disjoint hdisj_bor hupd_c hupd₁_l
+    rw [hupd₁] at he₁; injection he₁ with e3; subst e3
+    obtain ⟨Ω'_mid, hf₁, hf₂⟩ := State.update_comm_of_disjoint hdisj_loan he₂ hupd₂_l
+    rw [hupd₂] at hf₁; injection hf₁ with e4; subst e4
+    have hlook'_c : Ω'_l.lookup h_c = some u_c := by
+      rw [State.lookup_of_update_disjoint hdisj_loan.symm hupd₂_l,
+          State.lookup_of_update_disjoint hdisj_bor.symm hupd₁_l, hlook_c]
+    exact ⟨Ω'_l, ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_bor, ℓ, τ, τ_b, v_r, hloan_l, hbor_l, hloanNotAbs, hborNotAbs,
+      hvalid, hnotInShr, hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize,
+      eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
+      h_c, hlook'_c, hf₂, (huniq_c.of_update hupd₁_l).of_update hupd₂_l⟩
 
 theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
     (hrel : StateRel Ω_l Ω_r)
+    (hΩ_l : Ω_l.WF)
     (hstep : IsActivateReservedStep Ω_r Ω'_r) :
     ∃ Ω'_l, IsActivateReservedStep Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
   induction hrel generalizing Ω'_r with
   | refl _ => exact ⟨Ω'_r, hstep, .refl Ω'_r⟩
-  | trans _ _ ih₁ ih₂ =>
-    obtain ⟨Ω'_mid, hs_mid, hr₂⟩ := ih₂ hstep
-    obtain ⟨Ω'_l, hs_l, hr₁⟩ := ih₁ hs_mid
-    exact ⟨Ω'_l, hs_l, .trans hr₁ hr₂⟩
+  | trans hr₁ hr₂ ih₁ ih₂ =>
+    obtain ⟨Ω'_mid, hs_mid, hr₂'⟩ := ih₂ (hr₁.preserves_wf hΩ_l) hstep
+    obtain ⟨Ω'_l, hs_l, hr₁'⟩ := ih₁ hΩ_l hs_mid
+    exact ⟨Ω'_l, hs_l, .trans hr₁' hr₂'⟩
   | toSymbolic hlook hplain hfresh hupd hsize hty huniq =>
-    obtain ⟨_, _, _, _, _, _, _, _, hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize_r⟩ := hstep
+    obtain ⟨_, _, _, _, _, _, _, _, _, hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize_r, hty_r⟩ := hstep
     exact Reorg.activateReserved_comm_toSymbolic
       hlook hplain hfresh hupd hsize hty (Hole.uniqueAbsIn_iff_countP.mp huniq)
-      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize_r
-  | moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize =>
+      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize_r hty_r
+  | moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty =>
     exact activateReserved_comm_moveValue
-      ⟨hnotInBor, hnotInAbs, _, _, hlook, hnoOuter, hupd, hfresh, hsize, rfl⟩ hstep
+      ⟨hnotInBor, hnotInAbs, _, _, hlook, hnoOuter, hupd, hfresh, hsize, eqUpToRegions_stateValTy_iff.mp hty, rfl⟩
+      ((StateRel.moveValue hlook hnoOuter hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty).preserves_wf hΩ_l) hstep
   | toAbs hlook htoAbs hnodup hfresh =>
     exact activateReserved_comm_toAbs hlook htoAbs hnodup hfresh hstep
   | @mergeAbs Ω_l A₀ A₁ A hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut =>
-    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
     obtain ⟨_, hc1⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A) rfl hborNotAbs hclear₁
     obtain ⟨_, hc2⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω₁_r) rfl hloanNotAbs hclear₂
     have habs₂ : Ω₂_r.abs = ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).abs ++ [A] := hc2.trans hc1
@@ -2055,7 +2282,7 @@ theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
     let Ω_rem := (Ω_l.removeAbs A₀.absId).removeAbs A₁.absId
     have hloan_rem : Ω_rem.lookup h_loan = some (.loanShr ℓ v_r) := by
       rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_rem.pushAbs A) (Ω₂ := Ω_rem) rfl hloanNotAbs, hloan]
-    have hbor_rem : Ω_rem.lookup h_bor = some (.borrowRes ℓ) := by
+    have hbor_rem : Ω_rem.lookup h_bor = some (.borrowRes ℓ τ_b) := by
       rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_rem.pushAbs A) (Ω₂ := Ω_rem) rfl hborNotAbs, hbor]
     obtain ⟨hc1_rem, _⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω_rem.pushAbs A) (Ω₂ := Ω_rem) rfl hborNotAbs hclear₁
     obtain ⟨hc2_rem, _⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω₁_r) (Ω₂ := { Ω₁_r with abs := Ω_rem.abs }) rfl hloanNotAbs hclear₂
@@ -2067,11 +2294,12 @@ theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
       · exact hnoLoan (Or.inr ⟨B, habs₂ ▸ List.mem_append_left _ hB, hc⟩)
     have hstep_rem : IsActivateReservedStepOn ℓ Ω_rem { Ω'_r with abs := Ω_rem.abs } :=
       ⟨{ Ω₁_r with abs := Ω_rem.abs }, { Ω₂_r with abs := Ω_rem.abs }, { Ω₃_r with abs := Ω_rem.abs },
-        h_loan, h_bor, τ, v_r, hloan_rem, hbor_rem, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-        hc1_rem, hc2_rem, hnoLoan_rem, hu1_rem, hu2_rem, hsize⟩
+        h_loan, h_bor, τ, τ_b, v_r, hloan_rem, hbor_rem, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
+        hc1_rem, hc2_rem, hnoLoan_rem, hu1_rem, hu2_rem, hsize,
+        eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩
     have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
       rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_rem.pushAbs A) (Ω₂ := Ω_l) rfl hloanNotAbs, hloan]
-    have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ) := by
+    have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ τ_b) := by
       rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_rem.pushAbs A) (Ω₂ := Ω_l) rfl hborNotAbs, hbor]
     obtain ⟨hc1_l, _⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω_rem.pushAbs A) (Ω₂ := Ω_l) rfl hborNotAbs hclear₁
     obtain ⟨hc2_l, _⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω₁_r) (Ω₂ := { Ω₁_r with abs := Ω_l.abs }) rfl hloanNotAbs hclear₂
@@ -2089,7 +2317,7 @@ theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
           (Hole.uniqueAbsIn_of_insideAbs_false hloanNotAbs) (by simp [Val.countLoanShr])
           (isZeroOf_countLoanShr_iff.mpr hno0)
       have hls_iff := activateReserved_isZeroOf_iff (valHoleAdditive_countLoanShr ℓ') hstep_rem
-        rfl (fun _ => rfl) (fun _ => by simp [Val.countLoanShr, beq_false_of_ne hne'])
+        (fun _ => rfl) (fun _ => rfl) (fun _ => by simp [Val.countLoanShr, beq_false_of_ne hne'])
       exact isZeroOf_countLoanShr_iff.mp (hls_iff.mp (isZeroOf_countLoanShr_iff.mpr hno0))
     have hnoDupMut' : ∀ ℓ' : Loan,
         A₀.containsLoanMut ℓ' = Bool.true → A.containsLoanMut ℓ' = Bool.false →
@@ -2107,14 +2335,15 @@ theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
     rw [hΩ'_eq]
     exact ⟨{ Ω'_r with abs := Ω_l.abs },
       ⟨{ Ω₁_r with abs := Ω_l.abs }, { Ω₂_r with abs := Ω_l.abs }, { Ω₃_r with abs := Ω_l.abs },
-        h_loan, h_bor, ℓ, τ, v_r, hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-        hc1_l, hc2_l, hnoLoan_l, hu1_l, hu2_l, hsize⟩,
+        h_loan, h_bor, ℓ, τ, τ_b, v_r, hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
+        hc1_l, hc2_l, hnoLoan_l, hu1_l, hu2_l, hsize,
+        eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
       StateRel.mergeAbs (Ω_l := { Ω'_r with abs := Ω_l.abs }) hA₀ hA₁ hne hmerge huniq₀ huniq₁
         hfreshAbs hnoDupShr' hnoDupMut'⟩
   | @clearAbs Ω_l A hA hempty huniq =>
-    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
     obtain ⟨_, hc1⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω_l.removeAbs A.absId) rfl hborNotAbs hclear₁
     obtain ⟨_, hc2⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω₁_r) rfl hloanNotAbs hclear₂
     have habs₂ : Ω₂_r.abs = (Ω_l.removeAbs A.absId).abs := hc2.trans hc1
@@ -2127,74 +2356,78 @@ theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
           subst hBA; simp [RegionAbs.containsLoan, hempty] at hc
         · exact hnoLoan (Or.inr ⟨B, habs₂ ▸ by simp [State.removeAbs, List.mem_filter, hB, hBeq], hc⟩)
     exact Reorg.activateReserved_comm_abs_only
-      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize rfl
-      (fun x => StateRel.clearAbs  hA hempty huniq)
-  | freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs =>
+      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize hty rfl
+      (fun x => StateRel.clearAbs hA hempty huniq)
+  | freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty =>
     exact activateReserved_comm_freshMutLoan
-      ⟨hnotInShr, hnotInAbs, hfreshLoan, _, _, hlook, hupd, hfreshAnon, hsize, rfl⟩ hstep
-  | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr =>
-    exact activateReserved_comm_freshSharedLoan hlook hfreshLoan hupd hnotLoanShr hnotStepShr huniq hstep
-  | reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq =>
-    exact activateReserved_comm_reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hstep
-  | freshSharedBorrow hlook hfreshAnon =>
-    exact activateReserved_comm_freshSharedBorrow hlook hfreshAnon hstep
+      ⟨hnotInShr, hnotInAbs, hfreshLoan, _, _, hlook, hupd, hfreshAnon, hsize, eqUpToRegions_stateValTy_iff.mp hty, rfl⟩
+      ((StateRel.freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty).preserves_wf hΩ_l) hstep
+  | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan =>
+    exact activateReserved_comm_freshSharedLoan hlook hfreshLoan hupd hnotLoanShr hnotStepShr huniq hcan hstep
+  | reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hty =>
+    exact activateReserved_comm_reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hty
+      ((StateRel.reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon hsize huniq hty).preserves_wf hΩ_l) hstep
+  | freshSharedBorrow hlook hfreshAnon hty =>
+    exact activateReserved_comm_freshSharedBorrow hlook hfreshAnon hty
+      ((StateRel.freshSharedBorrow hlook hfreshAnon hty).preserves_wf hΩ_l) hstep
   | reborrowSharedLoan hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact activateReserved_comm_reborrowSharedLoan
       hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew hnoMut hnodupInner huniqInner huniq
       hfreshSplits hneSplits hnodupSplits hrewSplits hstep
   | absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq =>
     exact activateReserved_comm_absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq hstep
-  | @absEndDupSharedBorrow Ω_l A ℓ₀ pre suf hA hvals hloan₀ huniq =>
-    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+  | @absEndDupSharedBorrow Ω_l A ℓ₀ τ₁ τ₂ pre suf hA hvals hloan₀ huniq =>
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
-    obtain ⟨_, hc1⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf)) (Ω₂ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf)) rfl hborNotAbs hclear₁
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
+    obtain ⟨_, hc1⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)) (Ω₂ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)) rfl hborNotAbs hclear₁
     obtain ⟨_, hc2⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω₁_r) (Ω₂ := Ω₁_r) rfl hloanNotAbs hclear₂
-    have habs₂ : Ω₂_r.abs = (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf)).abs := hc2.trans hc1
+    have habs₂ : Ω₂_r.abs = (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)).abs := hc2.trans hc1
     have hnoLoan_l := activateReserved_freshLoan_of_updateAbsVals hA huniq habs₂ hnoLoan
       (fun z hz hzc => by
         rw [hvals] at hz; simp only [List.mem_append, List.mem_cons, List.not_mem_nil, or_false] at hz
         rcases hz with (hp | (rfl | rfl)) | hs
         · exact ⟨z, by simp [hp], hzc⟩
-        · exact ⟨.borrowShr ℓ₀, by simp, hzc⟩
-        · exact ⟨.borrowShr ℓ₀, by simp, hzc⟩
+        · exact ⟨.borrowShr ℓ₀ τ₁, by simp, hzc⟩
+        · exact ⟨.borrowShr ℓ₀ τ₁, by simp, by simpa [Val.containsLoan] using hzc⟩
         · exact ⟨z, by simp [hs], hzc⟩)
     have hne₀ : ℓ ≠ ℓ₀ := by
       have ⟨hA_mem, _⟩ := State.mem_abs_of_findAbs? hA
       intro heq; subst heq
-      refine hnoLoan (Or.inr ⟨{ A with vals := pre ++ [.borrowShr ℓ] ++ suf }, ?_, ?_⟩)
+      refine hnoLoan (Or.inr ⟨{ A with vals := pre ++ [.borrowShr ℓ τ₁] ++ suf }, ?_, ?_⟩)
       · rw [habs₂]; simp only [State.updateAbsVals, List.mem_map]
         exact ⟨A, hA_mem, by simp⟩
       · simp [RegionAbs.containsLoan, Val.containsLoan]
     have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
-      rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf)) (Ω₂ := Ω_l) rfl hloanNotAbs, hloan]
-    have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ) := by
-      rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf)) (Ω₂ := Ω_l) rfl hborNotAbs, hbor]
-    obtain ⟨hc1_l, _⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf)) (Ω₂ := Ω_l) rfl hborNotAbs hclear₁
+      rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)) (Ω₂ := Ω_l) rfl hloanNotAbs, hloan]
+    have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ τ_b) := by
+      rw [← State.lookup_eq_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)) (Ω₂ := Ω_l) rfl hborNotAbs, hbor]
+    obtain ⟨hc1_l, _⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)) (Ω₂ := Ω_l) rfl hborNotAbs hclear₁
     obtain ⟨hc2_l, _⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω₁_r) (Ω₂ := { Ω₁_r with abs := Ω_l.abs }) rfl hloanNotAbs hclear₂
-    obtain ⟨hu1_l, habs_u1⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf)) (Ω₂ := Ω_l) rfl hborNotAbs hupd₁
+    obtain ⟨hu1_l, habs_u1⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)) (Ω₂ := Ω_l) rfl hborNotAbs hupd₁
     obtain ⟨hu2_l, habs_u2⟩ := State.update_of_env_eq_not_insideAbs (Ω₁ := Ω₃_r) (Ω₂ := { Ω₃_r with abs := Ω_l.abs }) rfl hloanNotAbs hupd₂
     obtain ⟨h_l0, v_l0, hl0⟩ := hloan₀
     obtain ⟨v'_l0, hl0'⟩ := activateReserved_exists_loanShr_after hl0 hloan_l hbor_l hvalid hu1_l hu2_l hne₀
     have hstep_rel := StateRel.absEndDupSharedBorrow (Ω_l := { Ω'_r with abs := Ω_l.abs }) hA hvals ⟨h_l0, v'_l0, hl0'⟩ huniq
-    have hΩ'_eq : ({ Ω'_r with abs := Ω_l.abs } : State).updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀] ++ suf) = Ω'_r := by
+    have hΩ'_eq : ({ Ω'_r with abs := Ω_l.abs } : State).updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf) = Ω'_r := by
       apply State.ext
       · intro _; rfl
       · simp only [State.updateAbsVals]; exact (habs_u2.trans habs_u1).symm
     rw [hΩ'_eq] at hstep_rel
     exact ⟨{ Ω'_r with abs := Ω_l.abs },
       ⟨{ Ω₁_r with abs := Ω_l.abs }, { Ω₂_r with abs := Ω_l.abs }, { Ω₃_r with abs := Ω_l.abs },
-        h_loan, h_bor, ℓ, τ, v_r, hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-        hc1_l, hc2_l, hnoLoan_l, hu1_l, hu2_l, hsize⟩,
+        h_loan, h_bor, ℓ, τ, τ_b, v_r, hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
+        hc1_l, hc2_l, hnoLoan_l, hu1_l, hu2_l, hsize,
+        eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
       hstep_rel⟩
   | reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact activateReserved_comm_reborrowSharedBorrow
       hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq
       hfreshSplits hneSplits hnodupSplits hrewSplits hstep
   | @absClearValue Ω_l A v pre suf hA hplain hvals huniq =>
-    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
     obtain ⟨_, hc1⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω_l.updateAbsVals A.absId (pre ++ suf)) rfl hborNotAbs hclear₁
     obtain ⟨_, hc2⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω₁_r) rfl hloanNotAbs hclear₂
     have hnoLoan_l := activateReserved_freshLoan_of_updateAbsVals hA huniq (hc2.trans hc1) hnoLoan
@@ -2205,12 +2438,12 @@ theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
         · rw [Val.containsLoan_false_of_hasNoLoansOrBorrows hplain ℓ] at hzc; cases hzc
         · exact ⟨z, List.mem_append_right _ hs, hzc⟩)
     exact Reorg.activateReserved_comm_abs_only
-      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize rfl
-      (fun x => StateRel.absClearValue  hA hplain hvals huniq)
+      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize hty rfl
+      (fun x => StateRel.absClearValue hA hplain hvals huniq)
   | @absDeconstructPair Ω_l A v₀ v₁ pre suf hA hvals hplain₀ hplain₁ huniq =>
-    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
     obtain ⟨_, hc1⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω_l.updateAbsVals A.absId (pre ++ [v₀, v₁] ++ suf)) rfl hborNotAbs hclear₁
     obtain ⟨_, hc2⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω₁_r) rfl hloanNotAbs hclear₂
     have hnoLoan_l := activateReserved_freshLoan_of_updateAbsVals hA huniq (hc2.trans hc1) hnoLoan
@@ -2224,12 +2457,12 @@ theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
           · exact ⟨v₁, by simp, h1⟩
         · exact ⟨z, by simp [hs], hzc⟩)
     exact Reorg.activateReserved_comm_abs_only
-      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize rfl
-      (fun x => StateRel.absDeconstructPair  hA hvals hplain₀ hplain₁ huniq)
+      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize hty rfl
+      (fun x => StateRel.absDeconstructPair hA hvals hplain₀ hplain₁ huniq)
   | @absDeconstructSum Ω_l A w v τ_s pre suf hA hw hvals hplain huniq =>
-    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
     obtain ⟨_, hc1⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω_l.updateAbsVals A.absId (pre ++ [v] ++ suf)) rfl hborNotAbs hclear₁
     obtain ⟨_, hc2⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω₁_r) rfl hloanNotAbs hclear₂
     have hnoLoan_l := activateReserved_freshLoan_of_updateAbsVals hA huniq (hc2.trans hc1) hnoLoan
@@ -2240,19 +2473,19 @@ theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
         · rcases hw with rfl | rfl <;> exact ⟨v, by simp, hzc⟩
         · exact ⟨z, by simp [hs], hzc⟩)
     exact Reorg.activateReserved_comm_abs_only
-      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize rfl
-      (fun x => StateRel.absDeconstructSum  hA hw hvals hplain huniq)
+      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize hty rfl
+      (fun x => StateRel.absDeconstructSum hA hw hvals hplain huniq)
   | @anonValue Ω_l u v_anon hfreshAnon hclear =>
-    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
     have hne_loan := State.root_ne_unnamed_of_lookup_containsLoan hclear ℓ hloan (by simp [Val.containsLoan])
     have hne_bor := State.root_ne_unnamed_of_lookup_containsLoan hclear ℓ hbor (by simp [Val.containsLoan])
     have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ v_r) := by
       rwa [State.lookup_set_ne_root Ω_l v_anon hne_loan] at hloan
-    have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ) := by
+    have hbor_l : Ω_l.lookup h_bor = some (.borrowRes ℓ τ_b) := by
       rwa [State.lookup_set_ne_root Ω_l v_anon hne_bor] at hbor
-    rw [State.update_set_ne_root Ω_l v_anon .bot hne_bor, Option.map_eq_some_iff] at hclear₁
+    rw [State.update_set_ne_root Ω_l v_anon (.bot (.refMut 0 τ_b)) hne_bor, Option.map_eq_some_iff] at hclear₁
     obtain ⟨Ω₁_l, hclear₁_l, rfl⟩ := hclear₁
     rw [State.update_set_ne_root Ω₁_l v_anon v_r hne_loan, Option.map_eq_some_iff] at hclear₂
     obtain ⟨Ω₂_l, hclear₂_l, rfl⟩ := hclear₂
@@ -2271,45 +2504,108 @@ theorem activateReserved_step {Ω_l Ω_r Ω'_r : State}
     have hfresh'_l : Ω'_l (.unnamed u) = Option.none := by
       rw [State.update_apply_ne_root hupd₂_l hne_loan, State.update_apply_ne_root hupd₁_l hne_bor, hfreshAnon]
     exact ⟨Ω'_l,
-      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_bor, ℓ, τ, v_r,
+      ⟨Ω₁_l, Ω₂_l, Ω₃_l, h_loan, h_bor, ℓ, τ, τ_b, v_r,
         hloan_l, hbor_l, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize⟩,
+        hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize,
+        eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
       StateRel.anonValue hfresh'_l hclear⟩
   | @absPerm Ω_l A vals' hA hperm huniq =>
-    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, v_r,
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩ := hstep
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
     obtain ⟨_, hc1⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω_l.updateAbsVals A.absId vals') rfl hborNotAbs hclear₁
     obtain ⟨_, hc2⟩ := State.update_of_env_eq_not_insideAbs (Ω₂ := Ω₁_r) rfl hloanNotAbs hclear₂
     have hnoLoan_l := activateReserved_freshLoan_of_updateAbsVals hA huniq (hc2.trans hc1) hnoLoan
       (fun z hz hzc => ⟨z, hperm.subset hz, hzc⟩)
     exact Reorg.activateReserved_comm_abs_only
-      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize rfl
-      (fun x => StateRel.absPerm  hA hperm huniq)
+      hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan_l hupd₁ hupd₂ hsize hty rfl
+      (fun x => StateRel.absPerm hA hperm huniq)
   | substLoan hfresh hvalid =>
     exact activateReserved_comm_substLoan hfresh hvalid hstep
+  | @botCongr Ω_l Ω_r h_c τ₁ τ₂ hlook_c hupd_c hty_c huniq_c =>
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
+      hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
+    have hne_bor : h_c ≠ h_bor := fun heq => by
+      subst heq; have h := State.lookup_of_update hupd_c; rw [hbor] at h; cases h
+    obtain ⟨Ω'_l, hstep_l, h'_c, hlook'_c, hupd'_c, huniq'_c⟩ :=
+      activateReserved_comm_atomicCongr hlook_c hupd_c huniq_c Val.isAtomic_bot (by rintro _ ⟨⟩)
+        rfl (sizeof_eq_of_eqUpToRegions hty_c).symm hty_c.symm rfl
+        hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
+        hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty hne_bor
+    exact ⟨Ω'_l, hstep_l, StateRel.botCongr hlook'_c hupd'_c hty_c huniq'_c⟩
+  | @borrowCongr Ω_l Ω_r h_c ℓ_c τ₁ τ₂ v₁_c v₂_c hv_c hlook_c hupd_c hty_c huniq_c =>
+    obtain ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_bor, ℓ, τ, τ_b, v_r,
+      hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩ := hstep
+    rcases hv_c with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · have hne_bor : h_c ≠ h_bor := fun heq => by
+        subst heq; have h := State.lookup_of_update hupd_c; rw [hbor] at h; cases h
+      obtain ⟨Ω'_l, hstep_l, h'_c, hlook'_c, hupd'_c, huniq'_c⟩ :=
+        activateReserved_comm_atomicCongr hlook_c hupd_c huniq_c (Val.isAtomic_borrowShr ℓ_c) (by rintro _ ⟨⟩)
+          rfl rfl (.ref 0 0 hty_c.symm) rfl
+          hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
+          hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty hne_bor
+      exact ⟨Ω'_l, hstep_l, StateRel.borrowCongr (Or.inl ⟨rfl, rfl⟩) hlook'_c hupd'_c hty_c huniq'_c⟩
+    · by_cases heq_bor : h_c = h_bor
+      · subst heq_bor
+        have heq_b : Val.borrowRes ℓ_c τ₂ = .borrowRes ℓ τ_b :=
+          Option.some.inj ((State.lookup_of_update hupd_c).symm.trans hbor)
+        injection heq_b with hℓ_eq hτ_eq; subst hℓ_eq; subst hτ_eq
+        have hdisj_bl := activateReserved_disj_bor_loan hloan hbor hvalid
+        have hloan_l : Ω_l.lookup h_loan = some (.loanShr ℓ_c v_r) := by
+          rwa [State.lookup_of_update_disjoint hdisj_bl hupd_c] at hloan
+        obtain ⟨Ω₁_l, hclear₁_l, hlook_1l_bor⟩ := State.update_lookup_self hlook_c (.bot (.refMut 0 τ₁))
+        have hloan_1l : Ω₁_l.lookup h_loan = some (.loanShr ℓ_c v_r) := by
+          rw [State.lookup_of_update_disjoint hdisj_bl hclear₁_l, hloan_l]
+        obtain ⟨Ω₂_l, hclear₂_l, _⟩ := State.update_lookup_self hloan_1l v_r
+        have hc₁ : Ω₁_l.update h_c (.bot (.refMut 0 τ₂)) = some Ω₁_r := by
+          rw [State.update_idem hclear₁_l, ← State.update_idem hupd_c, hclear₁]
+        obtain ⟨Ω₂_mid, hd₁, hd₂⟩ := State.update_comm_of_disjoint hdisj_bl hc₁ hclear₂_l
+        rw [hclear₂] at hd₁; injection hd₁ with e2; subst e2
+        have hlook_2_c : Ω₂_l.lookup h_c = some (.bot (.refMut 0 τ₁)) := by
+          rw [State.lookup_of_update_disjoint hdisj_bl.symm hclear₂_l, hlook_1l_bor]
+        have hnoLoan_l : Ω₂_l.FreshLoan ℓ_c :=
+          State.FreshLoan.of_lookup_false_update hlook_2_c hd₂ rfl
+            (fun _ hc => by rw [Hole.absId?_eq_none_of_not_insideAbs hborNotAbs] at hc; cases hc) hnoLoan
+        have hupd₁_l : Ω_l.update h_c (.borrowMut ℓ_c v_r) = some Ω₃_r := by
+          rwa [State.update_idem hupd_c] at hupd₁
+        exact ⟨Ω'_r,
+          ⟨Ω₁_l, Ω₂_l, Ω₃_r, h_loan, h_c, ℓ_c, τ, τ₁, v_r,
+            hloan_l, hlook_c, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
+            hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂, hsize,
+            eqUpToRegions_stateValTy_iff.mpr (eqUpToRegions_stateValTy_iff.mp hty)⟩,
+          StateRel.refl Ω'_r⟩
+      · obtain ⟨Ω'_l, hstep_l, h'_c, hlook'_c, hupd'_c, huniq'_c⟩ :=
+          activateReserved_comm_atomicCongr hlook_c hupd_c huniq_c (Val.isAtomic_borrowRes ℓ_c) (by rintro _ ⟨⟩)
+            rfl rfl (.refMut 0 0 hty_c.symm) rfl
+            hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr
+            hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize hty heq_bor
+        exact ⟨Ω'_l, hstep_l, StateRel.borrowCongr (Or.inr ⟨rfl, rfl⟩) hlook'_c hupd'_c hty_c huniq'_c⟩
 
 /-- Preservation of `StateRel` across `Reorg.activateReserved`. -/
 theorem Reorg.activateReserved_r2l
-    {Ω_l Ω_r Ω₁_r Ω₂_r Ω₃_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
+    {Ω_l Ω_r Ω₁_r Ω₂_r Ω₃_r Ω'_r : State} {h_loan h_borrow : Hole} {ℓ : Loan} {τ τ_b : Ty} {v : Val}
+    (hΩ_l : Ω_l.WF)
     (hrel : StateRel Ω_l Ω_r)
     (hloan : Ω_r.lookup h_loan = some (.loanShr ℓ v))
-    (hbor : Ω_r.lookup h_borrow = some (.borrowRes ℓ))
+    (hbor : Ω_r.lookup h_borrow = some (.borrowRes ℓ τ_b))
     (hloanNotAbs : h_loan.insideAbs = Bool.false)
     (hborNotAbs : h_borrow.insideAbs = Bool.false)
     (hvalid : v.canEndMutBor = Bool.true)
     (hnotInShr : h_loan.insideSharedValue = Bool.false)
-    (hclear₁ : Ω_r.update h_borrow .bot = some Ω₁_r)
+    (hclear₁ : Ω_r.update h_borrow (.bot (.refMut 0 τ_b)) = some Ω₁_r)
     (hclear₂ : Ω₁_r.update h_loan v = some Ω₂_r)
     (hnoLoan : Ω₂_r.FreshLoan ℓ)
     (hupd₁ : Ω_r.update h_borrow (.borrowMut ℓ v) = some Ω₃_r)
     (hupd₂ : Ω₃_r.update h_loan (.loanMut ℓ τ) = some Ω'_r)
-    (hsize : v.sizeof = τ.sizeof) :
+    (hsize : v.sizeof = τ.sizeof)
+    (hty : EqUpToRegions (stateValTy Ω_r v) τ) :
     ∃ Ω'_l, Reorg .llbcPlus Ω_l Ω'_l ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := activateReserved_step hrel
-    ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, ℓ, τ, v,
+  obtain ⟨Ω'_l, hstep_l, hrel'⟩ := activateReserved_step hrel hΩ_l
+    ⟨Ω₁_r, Ω₂_r, Ω₃_r, h_loan, h_borrow, ℓ, τ, τ_b, v,
       hloan, hbor, hloanNotAbs, hborNotAbs, hvalid, hnotInShr,
-      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize⟩
+      hclear₁, hclear₂, hnoLoan, hupd₁, hupd₂, hsize, hty⟩
   exact ⟨Ω'_l, hstep_l.toReorg, hrel'⟩
 
 end LeanDev.LLBCSharp

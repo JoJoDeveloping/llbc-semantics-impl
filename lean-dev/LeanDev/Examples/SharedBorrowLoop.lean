@@ -71,4 +71,22 @@ theorem prog_adequacy : ProgAdequate prog :=
 
 #print axioms prog_adequacy
 
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+
+theorem walkSharedPairDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc (LLBCSharp.toSymbolic walkSharedPairDecl)
+      (prog_hllc.head (by decide)) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem prog_borrowChecksHLLC :
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc fd fd_hllc :=
+  LLBCSharp.borrowChecksProgHLLC_singleton walkSharedPairDecl_borrowChecksHLLC
+
+theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
+  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+
+def example_shared_borrow_loop : IO Unit := printExample "shared_borrow_loop" prog prog_hllc
+
 end LeanDev.LLBC.SharedBorrowLoop
