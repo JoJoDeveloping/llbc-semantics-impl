@@ -1477,21 +1477,260 @@ theorem initVars_preserves_pl_hlpl_rel
     obtain ⟨Ω'_pl, hinit_pl, hrel'⟩ := ih hrel₁
     exact ⟨Ω'_pl, .cons henv_none hinit_pl, hrel'⟩
 
+/-- Relation between the initial caller state `Ω_eval` and an intermediate `PassArgs` state `Ω_pl`
+    in which some callee parameters have been allocated at frame `-1`. -/
+structure CalleeStageRel (blockof : ScopedVar → Option BlockId) (Ω_hlpl : LLBC.State)
+    (Ω_eval Ω_pl : PL.State) : Prop where
+  env_eq : ∀ x : Var, Ω_eval.getEnv? x = Ω_pl.getEnv? x
+  mem_sub : ∀ bi : BlockId, (Ω_eval.getMem? bi).isSome = Bool.true → Ω_eval.getMem? bi = Ω_pl.getMem? bi
+  active_in_eval : ∀ sv bi v, blockof sv = some bi → Ω_hlpl (.scoped sv) = some v →
+    (sv.frame = 0 ∨ v.containsLoc = Bool.true) → (Ω_eval.getMem? bi).isSome = Bool.true
+
+theorem CalleeStageRel.refl {blockof : ScopedVar → Option BlockId} {addrof : LLBC.Loan → Option Addr}
+    {Ω_pl : PL.State} {Ω_hlpl : LLBC.State}
+    (hconc : StateConcretizesLe blockof addrof Ω_pl Ω_hlpl) :
+    CalleeStageRel blockof Ω_hlpl Ω_pl Ω_pl where
+  env_eq _ := rfl
+  mem_sub _ _ := rfl
+  active_in_eval sv bi _ hbi _ _ := (hconc.mem_dom bi).mpr ⟨sv, hbi⟩
+
+theorem CalleeStageRel.mem_eq_of_active {blockof : ScopedVar → Option BlockId} {Ω_hlpl : LLBC.State}
+    {Ω_eval Ω_pl : PL.State} (hstage : CalleeStageRel blockof Ω_hlpl Ω_eval Ω_pl)
+    {sv : ScopedVar} {bi : BlockId} {v : LLBC.Val}
+    (hbi : blockof sv = some bi) (hv : Ω_hlpl (.scoped sv) = some v)
+    (hact : sv.frame = 0 ∨ v.containsLoc = Bool.true) :
+    Ω_eval.getMem? bi = Ω_pl.getMem? bi :=
+  hstage.mem_sub bi (hstage.active_in_eval sv bi v hbi hv hact)
+
+theorem CalleeStageRel.of_update_bot
+    {blockof : ScopedVar → Option BlockId} {Ω Ω' : LLBC.State}
+    {Ω_eval Ω_pl : PL.State} {h : LLBC.Hole} {v : LLBC.Val} {τ : LLBC.Ty}
+    (hstage : CalleeStageRel blockof Ω Ω_eval Ω_pl)
+    (hlook : Ω.lookup h = some v)
+    (hupd : Ω.update h (.bot τ) = some Ω') :
+    CalleeStageRel blockof Ω' Ω_eval Ω_pl where
+  env_eq := hstage.env_eq
+  mem_sub := hstage.mem_sub
+  active_in_eval sv bi v'_root hbi hroot' hact := by
+    have hnone := LLBC.State.update_eq_none_iff hlook hupd (.scoped sv)
+    cases hroot : Ω (.scoped sv) with
+    | none => simp [hroot] at hnone; rw [hnone] at hroot'; contradiction
+    | some v_root =>
+      rcases hact with hframe | hloc
+      · exact hstage.active_in_eval sv bi v_root hbi hroot (Or.inl hframe)
+      · refine hstage.active_in_eval sv bi v_root hbi hroot (Or.inr ?_)
+        cases hcon : v_root.containsLoc with
+        | true => rfl
+        | false =>
+          by_cases heq : LLBC.Ident.scoped sv = h.base
+          · have hfalse := update_containsLoc_false_of_root (heq ▸ hroot) hcon rfl hupd (heq ▸ hroot')
+            rw [hfalse] at hloc; contradiction
+          · rw [LLBC.State.update_apply_ne_base hupd heq] at hroot'
+            cases Option.some.inj (hroot.symm.trans hroot')
+            rw [hcon] at hloc; contradiction
+
+theorem CalleeStageRel.of_allocCalleeVar
+    {blockof : ScopedVar → Option BlockId}
+    {Ω_hlpl : LLBC.State} {Ω_eval Ω_pl : PL.State} (x : Var) {v : LLBC.Val} (v_pl : PLVal)
+    (hstage : CalleeStageRel blockof Ω_hlpl Ω_eval Ω_pl)
+    (hnoLoc : v.containsLoc = Bool.false) :
+    CalleeStageRel (updateBlockof blockof ⟨-1, x⟩ Ω_pl.freshBlock)
+      (Ω_hlpl.set (.calleeVar x) v) Ω_eval (Ω_pl.allocCalleeVar x v_pl) where
+  env_eq y := (hstage.env_eq y).trans (State.getEnv?_allocCalleeVar Ω_pl x y v_pl).symm
+  mem_sub bi hbi := by
+    have hmem_pl : (Ω_pl.getMem? bi).isSome = Bool.true := by
+      rw [← hstage.mem_sub bi hbi]; exact hbi
+    have hne : bi ≠ Ω_pl.freshBlock := by
+      rintro rfl; simp [Ω_pl.getMem?_freshBlock] at hmem_pl
+    rw [State.getMem?_allocCalleeVar, beq_false_of_ne hne]
+    exact hstage.mem_sub bi hbi
+  active_in_eval sv bi w hbi hw hact := by
+    by_cases hsv : sv = ⟨-1, x⟩
+    · subst hsv
+      simp [LLBC.Ident.calleeVar, LLBC.State.set_apply] at hw
+      subst hw
+      rcases hact with hframe | hloc
+      · contradiction
+      · rw [hnoLoc] at hloc; contradiction
+    · simp [updateBlockof, LLBC.Ident.calleeVar, LLBC.State.set_apply, hsv, beq_false_of_ne hsv] at hbi hw
+      exact hstage.active_in_eval sv bi w hbi hw hact
+
+theorem hlpl_pl_resolve_stage
+    {blockof : ScopedVar → Option BlockId} {addrof : LLBC.Loan → Option Addr}
+    {Ω_eval Ω_pl : PL.State} {Ω_hlpl : LLBC.State}
+    (hcompat : Compatible blockof addrof Ω_hlpl)
+    (hconc : StateConcretizesLe blockof addrof Ω_pl Ω_hlpl)
+    (hstage : CalleeStageRel blockof Ω_hlpl Ω_eval Ω_pl)
+    {k : LLBC.Cap} {p : LLBC.Place} {h : LLBC.Hole}
+    (hres : LLBC.ResolvePlace .hlpl Ω_hlpl k p h) :
+    ∃ sv bi v_root, h.base = .scoped sv ∧ blockof sv = some bi ∧
+      Ω_hlpl (.scoped sv) = some v_root ∧
+      (sv.frame = 0 ∨ v_root.containsLoc = Bool.true) ∧
+      PL.ResolveAddr Ω_eval (compilePlace p) ⟨bi, holeToOffset Ω_hlpl h⟩ := by
+  have hderef_helper : ∀ {p₀ : LLBC.Place} {h₀ h_loc : LLBC.Hole} {ℓ : LLBC.Loan} {v : LLBC.Val}
+      (hlook : Ω_hlpl.lookup h₀ = some (.ptr ℓ))
+      (hloc : Ω_hlpl.lookup h_loc = some (.loc ℓ v))
+      {sv : ScopedVar} {bi : BlockId} {v_root : LLBC.Val}
+      (hbase : h₀.base = .scoped sv) (hbi : blockof sv = some bi)
+      (hroot_sv : Ω_hlpl (.scoped sv) = some v_root)
+      (hact : sv.frame = 0 ∨ v_root.containsLoc = Bool.true)
+      (hres_pl : PL.ResolveAddr Ω_eval (compilePlace p₀) ⟨bi, holeToOffset Ω_hlpl h₀⟩),
+      ∃ sv_loc bi_loc v_root_loc, h_loc.base = .scoped sv_loc ∧ blockof sv_loc = some bi_loc ∧
+        Ω_hlpl (.scoped sv_loc) = some v_root_loc ∧
+        (sv_loc.frame = 0 ∨ v_root_loc.containsLoc = Bool.true) ∧
+        PL.ResolveAddr Ω_eval (compilePlace (.deref p₀)) ⟨bi_loc, holeToOffset Ω_hlpl h_loc⟩ := by
+    intro p₀ h₀ h_loc ℓ v hlook hloc sv bi v_root hbase hbi hroot_sv hact hres_pl
+    obtain ⟨v_pl, hmem_pl, hle_root⟩ := hconc.mem_le sv bi v_root hbi hroot_sv
+    have hmem_eval : Ω_eval.getMem? bi = some v_pl :=
+      (hstage.mem_eq_of_active hbi hroot_sv hact).trans hmem_pl
+    have hget_conc := concretizeVal_getSlice_of_lookup addrof (hbase ▸ hroot_sv) (hcompat.loc_compat sv bi v_root hbi hroot_sv) hlook
+    obtain ⟨u_pl, hget_pl, hu_le⟩ := PLVal.le_getSlice hle_root hget_conc
+    obtain ⟨sv_loc, bi_loc, hbase_loc, hbi_loc, haddr_ℓ⟩ := hcompat.hole_of_lookup_loc hloc
+    simp only [concretizeVal, haddr_ℓ, Option.getD] at hu_le
+    rw [PLVal.le_singleton_of_ne_bot hu_le (by nofun)] at hget_pl
+    have hread : Ω_eval.readSlice ⟨bi, holeToOffset Ω_hlpl h₀⟩ 1 =
+        some [.ptr ⟨bi_loc, holeToOffset Ω_hlpl h_loc⟩] := by
+      simpa [State.readSlice, hmem_eval, LLBC.Val.sizeof] using hget_pl
+    obtain ⟨v_root_loc, hroot_loc⟩ := LLBC.State.lookup_base_isSome hloc
+    have hroot_loc_sv : Ω_hlpl (.scoped sv_loc) = some v_root_loc := hbase_loc ▸ hroot_loc
+    have hloc_true : v_root_loc.containsLoc = Bool.true := by
+      cases hcon : v_root_loc.containsLoc with
+      | true => rfl
+      | false =>
+        have := lookup_containsLoc_false_of_root hroot_loc hcon hloc
+        simp [LLBC.Val.containsLoc] at this
+    exact ⟨sv_loc, bi_loc, v_root_loc, hbase_loc, hbi_loc, hroot_loc_sv, Or.inr hloc_true, .deref hres_pl hread⟩
+  refine @LLBC.ResolvePlace.rec .hlpl Ω_hlpl
+    (fun k p h _ =>
+      ∃ sv bi v_root, h.base = .scoped sv ∧ blockof sv = some bi ∧
+        Ω_hlpl (.scoped sv) = some v_root ∧
+        (sv.frame = 0 ∨ v_root.containsLoc = Bool.true) ∧
+        PL.ResolveAddr Ω_eval (compilePlace p) ⟨bi, holeToOffset Ω_hlpl h⟩)
+    (fun k p h _ =>
+      ∃ sv bi v_root, h.base = .scoped sv ∧ blockof sv = some bi ∧
+        Ω_hlpl (.scoped sv) = some v_root ∧
+        (sv.frame = 0 ∨ v_root.containsLoc = Bool.true) ∧
+        PL.ResolveAddr Ω_eval (compilePlace p) ⟨bi, holeToOffset Ω_hlpl h⟩)
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ k p h hres
+  · intro _ x _ hdom
+    obtain ⟨bi, hbi⟩ := Option.isSome_iff_exists.mp ((hcompat.dom_iff ⟨0, x⟩).mpr hdom)
+    obtain ⟨v_root, hroot⟩ := Option.isSome_iff_exists.mp hdom
+    have henv : Ω_eval.getEnv? x = some bi := (hstage.env_eq x).trans ((hconc.env_eq ⟨0, x⟩).trans hbi)
+    exact ⟨⟨0, x⟩, bi, v_root, rfl, hbi, hroot, Or.inl rfl, .base henv⟩
+  · intro _ p₀ h₀ _ _ _ _ ⟨sv, bi, v_root, hbase, hbi, hroot, hact, hres_pl⟩
+    have hproj := PL.ResolveAddr.proj (off := 0) hres_pl
+    exact ⟨sv, bi, v_root, hbase, hbi, hroot, hact, by simpa [compilePlace, compileFieldOffset, holeToOffset, Addr.shift] using hproj⟩
+  · intro _ p₀ h₀ _ _ _ hlook hfst ⟨sv, bi, v_root, hbase, hbi, hroot, hact, hres_pl⟩
+    have hproj := PL.ResolveAddr.proj (off := p₀.ty.fstSize) hres_pl
+    exact ⟨sv, bi, v_root, hbase, hbi, hroot, hact, by simpa [compilePlace, compileFieldOffset, holeToOffset, hlook, hfst, Addr.shift] using hproj⟩
+  · intro _ p₀ h₀ _ _ _ _ ⟨sv, bi, v_root, hbase, hbi, hroot, hact, hres_pl⟩
+    exact ⟨sv, bi, v_root, hbase, hbi, hroot, hact, PL.ResolveAddr.proj (off := 1) hres_pl⟩
+  · intro _ p₀ h₀ _ _ _ _ ⟨sv, bi, v_root, hbase, hbi, hroot, hact, hres_pl⟩
+    exact ⟨sv, bi, v_root, hbase, hbi, hroot, hact, PL.ResolveAddr.proj (off := 1) hres_pl⟩
+  · intro _ _ _ _ _ hm; simp at hm
+  · intro _ _ _ _ _ hm; simp at hm
+  · intro _ _ _ _ _ _ _ _ _ hlook hloc ⟨sv, bi, v_root, hbase, hbi, hroot, hact, hres_pl⟩
+    simpa [holeToOffset, LLBC.Hole.base] using hderef_helper hlook hloc hbase hbi hroot hact hres_pl
+  · intro _ _ _ _ _ _ _ _ _ hlook hloc ⟨sv, bi, v_root, hbase, hbi, hroot, hact, hres_pl⟩
+    exact hderef_helper hlook hloc hbase hbi hroot hact hres_pl
+  · intro _ _ _ _ _ hm; simp at hm
+  · intro _ _ _ _ ih; exact ih
+  · intro _ _ _ _ hm; simp at hm
+  · intro _ _ _ _ _ _ _ ⟨sv, bi, v_root, hbase, hbi, hroot, hact, hres_pl⟩
+    exact ⟨sv, bi, v_root, hbase, hbi, hroot, hact, by simpa [holeToOffset] using hres_pl⟩
+
+theorem hlpl_pl_read_stage
+    {blockof : ScopedVar → Option BlockId} {addrof : LLBC.Loan → Option Addr}
+    {Ω_eval Ω_pl : PL.State} {Ω_hlpl : LLBC.State}
+    (hcompat : Compatible blockof addrof Ω_hlpl)
+    (hconc : StateConcretizesLe blockof addrof Ω_pl Ω_hlpl)
+    (hstage : CalleeStageRel blockof Ω_hlpl Ω_eval Ω_pl)
+    {k : LLBC.Cap} {p : LLBC.Place} {v : LLBC.Val}
+    (hread : LLBC.ReadPlace .hlpl Ω_hlpl k p v) :
+    ∃ v_pl, PL.ReadPlace Ω_eval (compilePlace p) p.ty.sizeof v_pl ∧ PLVal.le v_pl (concretizeVal addrof v) := by
+  rcases hread with ⟨hres, hlook, hsize⟩
+  obtain ⟨sv, bi, v_root, hbase, hbi, hroot_sv, hact, hres_pl⟩ := hlpl_pl_resolve_stage hcompat hconc hstage hres
+  obtain ⟨v_root_pl, hmem_pl, hle_root⟩ := hconc.mem_le sv bi v_root hbi hroot_sv
+  have hmem_eval : Ω_eval.getMem? bi = some v_root_pl :=
+    (hstage.mem_eq_of_active hbi hroot_sv hact).trans hmem_pl
+  have hget_conc := concretizeVal_getSlice_of_lookup addrof (hbase ▸ hroot_sv) (hcompat.loc_compat sv bi v_root hbi hroot_sv) hlook
+  obtain ⟨v_pl, hget_pl, hle⟩ := PLVal.le_getSlice hle_root hget_conc
+  exact ⟨v_pl, ⟨hres_pl, by simp [State.readSlice, hmem_eval, ← hsize, hget_pl]⟩, hle⟩
+
+theorem evalOp_preserves_pl_hlpl_rel_stage
+    {blockof : ScopedVar → Option BlockId} {addrof : LLBC.Loan → Option Addr}
+    {Ω_eval Ω_pl : PL.State} {Ω_hlpl Ω'_hlpl : LLBC.State} {op : LLBC.Operand} {v : LLBC.Val}
+    (hcompat : Compatible blockof addrof Ω_hlpl)
+    (hconc : StateConcretizesLe blockof addrof Ω_pl Ω_hlpl)
+    (hstage : CalleeStageRel blockof Ω_hlpl Ω_eval Ω_pl)
+    (heval : LLBC.EvalOp .hlpl Ω_hlpl op v Ω'_hlpl) :
+    ∃ v_pl,
+      PL.EvalOp Ω_eval (compileOperand op) v_pl Ω_eval ∧
+      PLVal.le v_pl (concretizeVal addrof v) ∧
+      ValLocFree v ∧
+      Compatible blockof addrof Ω'_hlpl ∧
+      StateConcretizesLe blockof addrof Ω_pl Ω'_hlpl ∧
+      CalleeStageRel blockof Ω'_hlpl Ω_eval Ω_pl := by
+  induction heval with
+  | move hres hlook hvalid hupd hsize =>
+    obtain ⟨v_pl, hread_pl, hle⟩ := hlpl_pl_read_stage hcompat hconc hstage ⟨hres, hlook, hsize⟩
+    obtain ⟨sv, bi, hbase, hbi, _⟩ := hlpl_pl_resolve hcompat hconc hres
+    obtain ⟨v_root, hroot⟩ := LLBC.State.lookup_base_isSome hlook
+    have hv_compat := ValLocCompat.of_lookup hroot (hcompat.loc_compat sv bi v_root hbi (hbase ▸ hroot)) hlook
+    have hv_free := ValLocFree.of_compat_of_containsLoc_false hv_compat (containsLoc_false_of_canMoveHLPL hvalid)
+    obtain ⟨hcompat', hconc'⟩ := inplace_update_preserves_compat_and_conc hcompat hconc hlook hupd
+      hsize.symm (PLVal.le_replicate_bot (by simp [hsize])) (fun _ _ _ _ _ _ => trivial) (fun _ _ _ _ => rfl)
+    exact ⟨v_pl, .copy hread_pl, hle, hv_free, hcompat', hconc', hstage.of_update_bot hlook hupd⟩
+  | copy hread hcopy =>
+    obtain ⟨v_pl, hread_pl, hle⟩ := hlpl_pl_read_stage hcompat hconc hstage hread
+    rw [← copyVal_concretizeVal addrof hcopy] at hle
+    exact ⟨v_pl, .copy hread_pl, hle, copyVal_valLocFree hcopy, hcompat, hconc, hstage⟩
+  | const l =>
+    exact ⟨[.lit (compileLit l)], .const (compileLit l), .refl _, fun _ _ _ => trivial, hcompat, hconc, hstage⟩
+  | sumLeft _ ih =>
+    obtain ⟨v_pl, heval_pl, hle, hv_free, hcompat', hconc', hstage'⟩ := ih hcompat hconc hstage
+    refine ⟨_, .sumLeft heval_pl, ?_, fun addrof' bi' off' => hv_free addrof' bi' (off' + 1), hcompat', hconc', hstage'⟩
+    simpa [concretizeVal] using PLVal.le_sumLeft hle _
+  | sumRight _ ih =>
+    obtain ⟨v_pl, heval_pl, hle, hv_free, hcompat', hconc', hstage'⟩ := ih hcompat hconc hstage
+    refine ⟨_, .sumRight heval_pl, ?_, fun addrof' bi' off' => hv_free addrof' bi' (off' + 1), hcompat', hconc', hstage'⟩
+    simpa [concretizeVal] using PLVal.le_sumRight hle _
+  | pair _ _ ih₀ ih₁ =>
+    obtain ⟨v₀_pl, heval₀_pl, hle₀, hv₀_free, hcompat₁, hconc₁, hstage₁⟩ := ih₀ hcompat hconc hstage
+    obtain ⟨v₁_pl, heval₁_pl, hle₁, hv₁_free, hcompat₂, hconc₂, hstage₂⟩ := ih₁ hcompat₁ hconc₁ hstage₁
+    exact ⟨v₀_pl ++ v₁_pl, .pair heval₀_pl heval₁_pl, hle₀.append hle₁,
+      fun addrof' bi' off' => ⟨hv₀_free addrof' bi' off', hv₁_free addrof' bi' (off' + _)⟩,
+      hcompat₂, hconc₂, hstage₂⟩
+
+theorem passArgsAux_preserves_pl_hlpl_rel
+    {blockof : ScopedVar → Option BlockId} {addrof : LLBC.Loan → Option Addr}
+    {Ω_eval Ω_pl : PL.State} {Ω_hlpl Ω'_hlpl : LLBC.State}
+    {xs : List (Var × LLBC.Ty)} {ops : List LLBC.Operand}
+    (hcompat : Compatible blockof addrof Ω_hlpl)
+    (hconc : StateConcretizesLe blockof addrof Ω_pl Ω_hlpl)
+    (hstage : CalleeStageRel blockof Ω_hlpl Ω_eval Ω_pl)
+    (hargs : LLBC.PassArgs .hlpl Ω_hlpl xs ops Ω'_hlpl) :
+    ∃ Ω'_pl, PL.PassArgsAux Ω_eval Ω_pl (xs.map Prod.fst) (ops.map compileOperand) Ω'_pl ∧
+      PLHLPLRel Ω'_pl Ω'_hlpl := by
+  induction hargs generalizing blockof Ω_pl with
+  | nil _ => exact ⟨Ω_pl, .nil Ω_pl, ⟨blockof, addrof, hcompat, hconc⟩⟩
+  | @cons _ _ _ x _ _ _ _ _ hop hfresh _ _ ih =>
+    obtain ⟨v_pl, hop_pl, hle, hv_free, hcompat₁, hconc₁, hstage₁⟩ :=
+      evalOp_preserves_pl_hlpl_rel_stage hcompat hconc hstage hop
+    obtain ⟨hcallee_none, hcompat₂, hconc₂⟩ :=
+      allocCalleeVar_preserves_compat_and_conc hcompat₁ hconc₁ hfresh hv_free hle
+    have hstage₂ := hstage₁.of_allocCalleeVar x v_pl (evalOp_hlpl_containsLoc_false hop)
+    obtain ⟨Ω₂_pl, hrest_pl, hrel₂⟩ := ih hcompat₂ hconc₂ hstage₂
+    exact ⟨Ω₂_pl, .cons hop_pl hcallee_none hrest_pl, hrel₂⟩
+
 /-- `PassArgs` simulation (`HLPL` → `PL`). -/
 theorem passArgs_preserves_pl_hlpl_rel
     {Ω_pl : PL.State} {Ω_hlpl Ω'_hlpl : LLBC.State} {xs : List (Var × LLBC.Ty)} {ops : List LLBC.Operand}
     (hrel : PLHLPLRel Ω_pl Ω_hlpl)
     (hargs : LLBC.PassArgs .hlpl Ω_hlpl xs ops Ω'_hlpl) :
     ∃ Ω'_pl, PL.PassArgs Ω_pl (xs.map Prod.fst) (ops.map compileOperand) Ω'_pl ∧ PLHLPLRel Ω'_pl Ω'_hlpl := by
-  induction hargs generalizing Ω_pl with
-  | nil _ => exact ⟨Ω_pl, .nil Ω_pl, hrel⟩
-  | cons hop hfresh _ _ ih =>
-    obtain ⟨blockof, addrof, hcompat, hconc⟩ := hrel
-    obtain ⟨v_pl, hop_pl, hle, hv_free, hcompat₁, hconc₁⟩ := evalOp_preserves_pl_hlpl_rel hcompat hconc hop
-    obtain ⟨hcallee_none, hcompat₂, hconc₂⟩ :=
-      allocCalleeVar_preserves_compat_and_conc hcompat₁ hconc₁ hfresh hv_free hle
-    obtain ⟨Ω₂_pl, hrest_pl, hrel₂⟩ := ih ⟨_, addrof, hcompat₂, hconc₂⟩
-    exact ⟨Ω₂_pl, .cons hop_pl hcallee_none hrest_pl, hrel₂⟩
+  obtain ⟨blockof, addrof, hcompat, hconc⟩ := hrel
+  exact passArgsAux_preserves_pl_hlpl_rel hcompat hconc (CalleeStageRel.refl hconc) hargs
 
 /-- Resolving a variable place `.var x τ` in `HLPL` produces a hole rooted at `.var x`. -/
 theorem hlpl_resolve_var_base

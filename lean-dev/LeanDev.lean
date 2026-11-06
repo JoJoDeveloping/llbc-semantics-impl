@@ -4,6 +4,7 @@ import LeanDev.LLBC
 import LeanDev.HLLC
 import LeanDev.Simulations
 import LeanDev.PL
+import LeanDev.PL.Iris
 import LeanDev.LLBCSharp
 import LeanDev.Translation
 import LeanDev.Adequacy

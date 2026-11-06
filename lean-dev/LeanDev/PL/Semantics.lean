@@ -291,26 +291,35 @@ theorem InitVars.deterministic {Ω Ω₁ Ω₂ : State} {xs : List (Var × Nat)}
   case nil.nil => rfl
   case cons.cons ih _ hrest₂ => exact ih hrest₂
 
-/-- Evaluate call arguments left-to-right and allocate fresh parameter blocks (`PL-E-Call` / `PL-E-PushStack`). -/
-inductive PassArgs : State → List Var → List Operand → State → Prop where
+/-- Evaluate call arguments left-to-right in `Ω_eval` and allocate fresh parameter blocks (`PL-E-Call` / `PL-E-PushStack`). -/
+inductive PassArgsAux (Ω_eval : State) : State → List Var → List Operand → State → Prop where
   | nil (Ω : State) :
-      PassArgs Ω [] [] Ω
+      PassArgsAux Ω_eval Ω [] [] Ω
   | cons {Ω₀ Ω₁ Ω₂ : State} {x : Var} {xs : List Var} {op : Operand} {ops : List Operand} {v : PLVal}
-      (hop : EvalOp Ω₀ op v Ω₁)
-      (hfresh : Ω₁.getCalleeEnv? x = none)
-      (hrest : PassArgs (Ω₁.allocCalleeVar x v) xs ops Ω₂) :
-      PassArgs Ω₀ (x :: xs) (op :: ops) Ω₂
+      (hop : EvalOp Ω_eval op v Ω₁)
+      (hfresh : Ω₀.getCalleeEnv? x = none)
+      (hrest : PassArgsAux Ω_eval (Ω₀.allocCalleeVar x v) xs ops Ω₂) :
+      PassArgsAux Ω_eval Ω₀ (x :: xs) (op :: ops) Ω₂
 
-theorem PassArgs.deterministic {Ω Ω₁ Ω₂ : State} {xs : List Var} {ops : List Operand}
-    (h₁ : PassArgs Ω xs ops Ω₁) (h₂ : PassArgs Ω xs ops Ω₂) :
+/-- Evaluate call arguments left-to-right in the initial caller state `Ω` and allocate fresh parameter blocks (`PL-E-Call` / `PL-E-PushStack`). -/
+abbrev PassArgs (Ω : State) : List Var → List Operand → State → Prop :=
+  PassArgsAux Ω Ω
+
+theorem PassArgsAux.deterministic {Ω_eval Ω Ω₁ Ω₂ : State} {xs : List Var} {ops : List Operand}
+    (h₁ : PassArgsAux Ω_eval Ω xs ops Ω₁) (h₂ : PassArgsAux Ω_eval Ω xs ops Ω₂) :
     Ω₁ = Ω₂ := by
   induction h₁ generalizing Ω₂ with
   | nil => cases h₂; rfl
   | cons hop₁ _ _ ih =>
     cases h₂ with
     | cons hop₂ _ hrest₂ =>
-      obtain ⟨rfl, rfl⟩ := EvalOp.deterministic hop₁ hop₂
+      obtain ⟨rfl, _⟩ := EvalOp.deterministic hop₁ hop₂
       exact ih hrest₂
+
+theorem PassArgs.deterministic {Ω Ω₁ Ω₂ : State} {xs : List Var} {ops : List Operand}
+    (h₁ : PassArgs Ω xs ops Ω₁) (h₂ : PassArgs Ω xs ops Ω₂) :
+    Ω₁ = Ω₂ :=
+  PassArgsAux.deterministic h₁ h₂
 
 /-- Drop callee local and parameter variables by removing them from `env` and deallocating
     their blocks from `mem` (`PL-E-PopStack`, Figure 30). -/
