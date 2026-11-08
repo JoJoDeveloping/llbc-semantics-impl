@@ -42,13 +42,6 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [mainDecl]
 
-theorem mainDecl_borrowChecks :
-    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecks
-
-theorem prog_adequacy : ProgAdequate prog :=
-  LLBCSharp.progAdequate_singleton mainDecl_borrowChecks
-
 def prog_hllc_raw : HLLC.Prog :=
   (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
 
@@ -68,6 +61,12 @@ def prog_hllc : HLLC.Prog :=
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
+theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
+  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
+
+theorem prog_adequacy : ProgAdequate prog :=
+  progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
+
 def initPLState : PL.State :=
   ((PL.State.empty.allocVar X.name (List.replicate X.ty.sizeof .bot)).allocVar PX.name (List.replicate PX.ty.sizeof .bot)).allocVar RET.name (List.replicate RET.ty.sizeof .bot)
 
@@ -83,11 +82,11 @@ theorem main_init_rel : PLLLBCRel initPLState mainDecl.initState := by
 
 /-- Concrete `LLBC` execution of `mainDecl` from `mainDecl.initState` is safe. -/
 theorem main_llbc_safe : LLBCSafe prog mainDecl.initState mainDecl.body :=
-  ((prog_adequacy mainDecl List.mem_cons_self) LLBCSharp.simPreservationHyp_holds main_wellTyped).1
+  (prog_adequacy mainDecl List.mem_cons_self main_wellTyped).1
 
 /-- Concrete `LLBC` and compiled `PL` executions of `mainDecl` are bisimilar. -/
 theorem main_bisimilar : LLBCPLBisimilar prog mainDecl.initState initPLState mainDecl.body :=
-  ((prog_adequacy mainDecl List.mem_cons_self) LLBCSharp.simPreservationHyp_holds main_wellTyped).2 main_init_rel
+  (prog_adequacy mainDecl List.mem_cons_self main_wellTyped).2 main_init_rel
 
 /-- Compiled `PL` execution of `mainDecl` from `initPLState` is safe (never gets stuck). -/
 theorem main_pl_safe :

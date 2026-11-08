@@ -110,40 +110,16 @@ theorem wp_proj {addr : Addr} {off : Offset} :
       WP (Expr.proj (.val (.val [.ptr addr])) off) @ s; E {{ Φ }} :=
   (later_mono wp_val).trans (wp_pure_step trivial)
 
-/-- Sum left constructor (`TWP`): `Left v [sz₁]` steps to `.false :: (v ++ sumPad v sz₁)`. -/
-theorem twp_left {v : PLVal} {sz₁ : Nat} :
-    Φ (.val (.false :: (v ++ sumPad v sz₁))) ⊢
-      WP (Expr.left (.val (.val v)) sz₁) @ s; E [{ Φ }] :=
-  twp_val.trans (twp_pure_step trivial)
-
-/-- Sum left constructor (`WP`): `Left v [sz₁]` steps to `.false :: (v ++ sumPad v sz₁)`. -/
-theorem wp_left {v : PLVal} {sz₁ : Nat} :
-    ▷ Φ (.val (.false :: (v ++ sumPad v sz₁))) ⊢
-      WP (Expr.left (.val (.val v)) sz₁) @ s; E {{ Φ }} :=
-  (later_mono wp_val).trans (wp_pure_step trivial)
-
-/-- Sum right constructor (`TWP`): `Right v [sz₀]` steps to `.true :: (v ++ sumPad v sz₀)`. -/
-theorem twp_right {v : PLVal} {sz₀ : Nat} :
-    Φ (.val (.true :: (v ++ sumPad v sz₀))) ⊢
-      WP (Expr.right (.val (.val v)) sz₀) @ s; E [{ Φ }] :=
-  twp_val.trans (twp_pure_step trivial)
-
-/-- Sum right constructor (`WP`): `Right v [sz₀]` steps to `.true :: (v ++ sumPad v sz₀)`. -/
-theorem wp_right {v : PLVal} {sz₀ : Nat} :
-    ▷ Φ (.val (.true :: (v ++ sumPad v sz₀))) ⊢
-      WP (Expr.right (.val (.val v)) sz₀) @ s; E {{ Φ }} :=
-  (later_mono wp_val).trans (wp_pure_step trivial)
-
-/-- Pair constructor (`TWP`): `(v₀, v₁)` steps to `v₀ ++ v₁`. -/
-theorem twp_pair {v₀ v₁ : PLVal} :
+/-- Splat constructor (`TWP`): `splat v₀ v₁` steps to `v₀ ++ v₁`. -/
+theorem twp_splat {v₀ v₁ : PLVal} :
     Φ (.val (v₀ ++ v₁)) ⊢
-      WP (Expr.pair (.val (.val v₀)) (.val (.val v₁))) @ s; E [{ Φ }] :=
+      WP (Expr.splat (.val (.val v₀)) (.val (.val v₁))) @ s; E [{ Φ }] :=
   twp_val.trans (twp_pure_step trivial)
 
-/-- Pair constructor (`WP`): `(v₀, v₁)` steps to `v₀ ++ v₁`. -/
-theorem wp_pair {v₀ v₁ : PLVal} :
+/-- Splat constructor (`WP`): `splat v₀ v₁` steps to `v₀ ++ v₁`. -/
+theorem wp_splat {v₀ v₁ : PLVal} :
     ▷ Φ (.val (v₀ ++ v₁)) ⊢
-      WP (Expr.pair (.val (.val v₀)) (.val (.val v₁))) @ s; E {{ Φ }} :=
+      WP (Expr.splat (.val (.val v₀)) (.val (.val v₁))) @ s; E {{ Φ }} :=
   (later_mono wp_val).trans (wp_pure_step trivial)
 
 /-- Unary operator (`TWP`): `uop n` steps to `evalUnOp uop n`. -/
@@ -348,45 +324,12 @@ theorem wp_callWrap_panic {localBlocks : List BlockId} {retBlock : BlockId} {ret
 
 end PureRules
 
-/-! ## Section 4: Heap Operations (`deref`, `load`, `store`, `output`) via `TWP` and `twp.wp_step` -/
+/-! ## Section 4: Heap Operations (`load`, `store`, `output`) via `TWP` and `twp.wp_step` -/
 
 section HeapRules
 
 variable {hlc : HasLC} {GF : BundledGFunctors} [PLGS hlc GF]
 variable {s : Stuckness} {E : CoPset} {Φ : RtVal → IProp GF}
-
-/-- Place dereference (`TWP`): `*[.ptr addr]` reads `addr ↦cell{dq} .ptr addr'` and returns `[.ptr addr']`. -/
-theorem twp_deref {addr addr' : Addr} {dq : DFrac} :
-    (addr ↦cell{dq} .ptr addr') -∗
-    ((addr ↦cell{dq} .ptr addr') -∗ Φ (.val [.ptr addr'])) -∗
-    WP (Expr.deref (.val (.val [.ptr addr]))) @ s; E [{ Φ }] := by
-  iintro Hcell HΦ
-  iapply twp.lift_atomic_base_step_no_fork rfl
-  iintro %σ₁ %ns %obs %nt Hσ
-  icases plStateInterp_cell_lookup $$ Hσ Hcell with %hread
-  imodintro
-  isplit
-  · ipureintro
-    exact ⟨.val (.val [.ptr addr']), σ₁, [], .derefS hread⟩
-  iintro %κ %e₂ %σ₂ %efs %hstep !>
-  obtain ⟨rfl, rfl, rfl, rfl⟩ := (HeadStep.derefS hread).deterministic hstep
-  isplit; · itrivial
-  isplit; · itrivial
-  iframe Hσ
-  iexists (.val [.ptr addr'])
-  isplit; · ipureintro; rfl
-  iapply HΦ $$ Hcell
-
-/-- Place dereference (`WP`, derived from `twp_deref` via `twp.wp_step`). -/
-theorem wp_deref {addr addr' : Addr} {dq : DFrac} :
-    (addr ↦cell{dq} .ptr addr') -∗
-    ▷ ((addr ↦cell{dq} .ptr addr') -∗ Φ (.val [.ptr addr'])) -∗
-    WP (Expr.deref (.val (.val [.ptr addr]))) @ s; E {{ Φ }} := by
-  iintro Hcell HΦ
-  iapply (twp.wp_step iprop((addr ↦cell{dq} .ptr addr') -∗ Φ (.val [.ptr addr'])) rfl) $$ HΦ
-  iapply twp_deref $$ Hcell
-  iintro Hcell HΦ !>
-  iapply HΦ $$ Hcell
 
 /-- Memory slice load for `vs ≠ []` (`TWP`):
     `load [.ptr addr] sz` reads `addr ↦slice{dq} vs` (with `vs.length = sz`) and returns `.val vs`. -/

@@ -314,12 +314,74 @@ theorem all_examples_prog_well_typed :
 
 #print axioms all_examples_prog_well_typed
 
-/-
+/-- Combined HLLC adequacy theorem (`ProgAdequateHLLC`) across all 29 example programs. -/
+theorem all_examples_adequate_hllc :
+    ProgAdequateHLLC Example1.prog Example1.prog_hllc ∧
+    ProgAdequateHLLC ExampleNestedBor1.prog ExampleNestedBor1.prog_hllc ∧
+    ProgAdequateHLLC ExampleNestedBor2.prog ExampleNestedBor2.prog_hllc ∧
+    ProgAdequateHLLC ExampleSelfRefBor.prog ExampleSelfRefBor.prog_hllc ∧
+    ProgAdequateHLLC RefIncr.prog RefIncr.prog_hllc ∧
+    ProgAdequateHLLC Choose.prog Choose.prog_hllc ∧
+    ProgAdequateHLLC CallChoose.prog CallChoose.prog_hllc ∧
+    ProgAdequateHLLC NestedMutBor.prog NestedMutBor.prog_hllc ∧
+    ProgAdequateHLLC SharedBorrows.prog SharedBorrows.prog_hllc ∧
+    ProgAdequateHLLC SharedBorrowMutate.prog SharedBorrowMutate.prog_hllc ∧
+    ProgAdequateHLLC OptionMatch.prog OptionMatch.prog_hllc ∧
+    ProgAdequateHLLC Swap.prog Swap.prog_hllc ∧
+    ProgAdequateHLLC PreciseReborrowShr.prog PreciseReborrowShr.prog_hllc ∧
+    ProgAdequateHLLC PreciseReborrowMut.prog PreciseReborrowMut.prog_hllc ∧
+    ProgAdequateHLLC BranchJoin.prog BranchJoin.prog_hllc ∧
+    ProgAdequateHLLC LoopReborrow.prog LoopReborrow.prog_hllc ∧
+    ProgAdequateHLLC NestedLoop.prog NestedLoop.prog_hllc ∧
+    ProgAdequateHLLC GetFst.prog GetFst.prog_hllc ∧
+    ProgAdequateHLLC IdShr.prog IdShr.prog_hllc ∧
+    ProgAdequateHLLC SharedBorrowBug.prog SharedBorrowBug.prog_hllc ∧
+    ProgAdequateHLLC CompositeBorrowLoop.prog CompositeBorrowLoop.prog_hllc ∧
+    ProgAdequateHLLC EarlyReturnBranch.prog EarlyReturnBranch.prog_hllc ∧
+    ProgAdequateHLLC MultiContinueLoop.prog MultiContinueLoop.prog_hllc ∧
+    ProgAdequateHLLC MultiRegionSig.prog MultiRegionSig.prog_hllc ∧
+    ProgAdequateHLLC PostReorg.prog PostReorg.prog_hllc ∧
+    ProgAdequateHLLC PostReorgLoop.prog PostReorgLoop.prog_hllc ∧
+    ProgAdequateHLLC PureValueLoop.prog PureValueLoop.prog_hllc ∧
+    ProgAdequateHLLC SharedBorrowLoop.prog SharedBorrowLoop.prog_hllc ∧
+    ProgAdequateHLLC TwoPhaseBorrow.prog TwoPhaseBorrow.prog_hllc :=
+  ⟨Example1.prog_adequate_hllc,
+   ExampleNestedBor1.prog_adequate_hllc,
+   ExampleNestedBor2.prog_adequate_hllc,
+   ExampleSelfRefBor.prog_adequate_hllc,
+   RefIncr.prog_adequate_hllc,
+   Choose.prog_adequate_hllc,
+   CallChoose.prog_adequate_hllc,
+   NestedMutBor.prog_adequate_hllc,
+   SharedBorrows.prog_adequate_hllc,
+   SharedBorrowMutate.prog_adequate_hllc,
+   OptionMatch.prog_adequate_hllc,
+   Swap.prog_adequate_hllc,
+   PreciseReborrowShr.prog_adequate_hllc,
+   PreciseReborrowMut.prog_adequate_hllc,
+   BranchJoin.prog_adequate_hllc,
+   LoopReborrow.prog_adequate_hllc,
+   NestedLoop.prog_adequate_hllc,
+   GetFst.prog_adequate_hllc,
+   IdShr.prog_adequate_hllc,
+   SharedBorrowBug.prog_adequate_hllc,
+   CompositeBorrowLoop.prog_adequate_hllc,
+   EarlyReturnBranch.prog_adequate_hllc,
+   MultiContinueLoop.prog_adequate_hllc,
+   MultiRegionSig.prog_adequate_hllc,
+   PostReorg.prog_adequate_hllc,
+   PostReorgLoop.prog_adequate_hllc,
+   PureValueLoop.prog_adequate_hllc,
+   SharedBorrowLoop.prog_adequate_hllc,
+   TwoPhaseBorrow.prog_adequate_hllc⟩
+
+#print axioms all_examples_adequate_hllc
 #print axioms Choose.choose_prog_adequate_hllc
+
 #print axioms Choose.choose_main_never_panics
 #print axioms Choose.choose_end_to_end_safety
 
-/-- Combined absence-of-panic theorem across all 12 panic examples stated on the compiled `PL` level. -/
+/-- Combined absence-of-panic theorem across all 13 panic examples stated on the compiled `PL` level. -/
 theorem all_panic_examples_never_panic :
     (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg Choose.prog) n Choose.mainDecl.initPLState (PL.compileLLBCToPLStmt Choose.mainDecl.body) (.done .panic Ω'_pl)) ∧
     (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg BranchJoin.prog) n BranchJoin.mainDecl.initPLState (PL.compileLLBCToPLStmt BranchJoin.mainDecl.body) (.done .panic Ω'_pl)) ∧
@@ -331,6 +393,7 @@ theorem all_panic_examples_never_panic :
     (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg PreciseReborrowMut.prog) n PreciseReborrowMut.mainDecl.initPLState (PL.compileLLBCToPLStmt PreciseReborrowMut.mainDecl.body) (.done .panic Ω'_pl)) ∧
     (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg PreciseReborrowShr.prog) n PreciseReborrowShr.mainDecl.initPLState (PL.compileLLBCToPLStmt PreciseReborrowShr.mainDecl.body) (.done .panic Ω'_pl)) ∧
     (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg RefIncr.prog) n RefIncr.mainDecl.initPLState (PL.compileLLBCToPLStmt RefIncr.mainDecl.body) (.done .panic Ω'_pl)) ∧
+    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg SharedBorrowBug.prog) n SharedBorrowBug.mainDecl.initPLState (PL.compileLLBCToPLStmt SharedBorrowBug.mainDecl.body) (.done .panic Ω'_pl)) ∧
     (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg SharedBorrowMutate.prog) n SharedBorrowMutate.mainDecl.initPLState (PL.compileLLBCToPLStmt SharedBorrowMutate.mainDecl.body) (.done .panic Ω'_pl)) ∧
     (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg Swap.prog) n Swap.mainDecl.initPLState (PL.compileLLBCToPLStmt Swap.mainDecl.body) (.done .panic Ω'_pl)) :=
   ⟨Choose.choose_main_never_panics,
@@ -343,10 +406,11 @@ theorem all_panic_examples_never_panic :
    PreciseReborrowMut.main_never_panics,
    PreciseReborrowShr.main_never_panics,
    RefIncr.main_never_panics,
+   SharedBorrowBug.main_never_panics,
    SharedBorrowMutate.main_never_panics,
    Swap.main_never_panics⟩
 
 #print axioms all_panic_examples_never_panic
--/
+#print axioms IdShr.idShrDecl_safe_inhabited
 
 end LeanDev.LLBC

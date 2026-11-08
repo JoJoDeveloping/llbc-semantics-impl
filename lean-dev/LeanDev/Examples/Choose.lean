@@ -82,17 +82,6 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [chooseDecl, mainDecl]
 
-theorem chooseDecl_borrowChecks :
-    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic chooseDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecks
-
-theorem mainDecl_borrowChecks :
-    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecks
-
-theorem prog_adequacy : ProgAdequate prog :=
-  LLBCSharp.progAdequate_pair chooseDecl_borrowChecks mainDecl_borrowChecks
-
 def prog_hllc_raw : HLLC.Prog :=
   (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
 
@@ -117,17 +106,20 @@ def prog_hllc : HLLC.Prog :=
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
-/-
 theorem choose_prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
   progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
--/
+
+abbrev prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
+  choose_prog_adequate_hllc
+
+theorem prog_adequacy : ProgAdequate prog :=
+  progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
 /-- Litmus test: Evaluation of pure functional `main` model terminates in `.unit` without panic. -/
 theorem choose_main_hllc_eval :
     HLLC.eval prog_hllc_raw 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
   rfl
 
-/-
 /-- Litmus test: Absence of panics in compiled PL execution of `mainDecl`
     derived from HLLC functional evaluation and simulation. -/
 theorem choose_main_never_panics :
@@ -148,7 +140,6 @@ theorem choose_end_to_end_safety :
       ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
         (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl)) :=
   end_to_end_hllc_to_pl_safety choose_prog_adequate_hllc (by simp [prog]) rfl choose_main_hllc_eval
--/
 
 def example_choose : IO Unit := printExample "choose" prog prog_hllc
 

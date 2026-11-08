@@ -173,16 +173,11 @@ inductive Expr where
   | stuck
   /-- Place offset projection (`p + off`): shifts pointer `[.ptr addr]` to `[.ptr (addr.shift off)]`. -/
   | proj (e : Expr) (off : Offset)
-  /-- Place dereference (`*p`): reads 1 cell from `[.ptr addr]` and expects `[.ptr addr']`. -/
-  | deref (e : Expr)
-  /-- Memory copy / slice load (`copy p [sz]`): reads `sz` cells from `[.ptr addr]`. -/
+  /-- Memory slice load (`copy p [sz]` and `*p` when `sz = 1`): reads `sz` cells from `[.ptr addr]`. -/
   | load (e : Expr) (sz : Nat)
-  /-- Sum left constructor (`Left op [sz₁]`): prepends tag `false` (`0`) and pads to `sz₁`. -/
-  | left (e : Expr) (sz₁ : Nat)
-  /-- Sum right constructor (`Right op [sz₀]`): prepends tag `true` (`1`) and pads to `sz₀`. -/
-  | right (e : Expr) (sz₀ : Nat)
-  /-- Pair constructor (`(op₀, op₁)`): concatenates cell arrays `v₀ ++ v₁`. -/
-  | pair (e₀ e₁ : Expr)
+  /-- Cell-array concatenation (`splat e₀ e₁`): evaluates `e₀` to `v₀` and `e₁` to `v₁`,
+      and merges them into `v₀ ++ v₁` (used for pairs and tagged sum constructors). -/
+  | splat (e₀ e₁ : Expr)
   /-- Unary operator (`uop op`). -/
   | unop (op : UnOp) (e : Expr)
   /-- Binary operator (`op₀ bop op₁`). -/
@@ -229,16 +224,10 @@ instance : Iris.ProgramLogic.ToVal Expr RtVal where
 @[simp] theorem toVal_stuck : (Iris.ProgramLogic.toVal Expr.stuck : Option RtVal) = none := rfl
 @[simp] theorem toVal_proj (e : Expr) (off : Offset) :
     (Iris.ProgramLogic.toVal (Expr.proj e off) : Option RtVal) = none := rfl
-@[simp] theorem toVal_deref (e : Expr) :
-    (Iris.ProgramLogic.toVal (Expr.deref e) : Option RtVal) = none := rfl
 @[simp] theorem toVal_load (e : Expr) (sz : Nat) :
     (Iris.ProgramLogic.toVal (Expr.load e sz) : Option RtVal) = none := rfl
-@[simp] theorem toVal_left (e : Expr) (sz₁ : Nat) :
-    (Iris.ProgramLogic.toVal (Expr.left e sz₁) : Option RtVal) = none := rfl
-@[simp] theorem toVal_right (e : Expr) (sz₀ : Nat) :
-    (Iris.ProgramLogic.toVal (Expr.right e sz₀) : Option RtVal) = none := rfl
-@[simp] theorem toVal_pair (e₀ e₁ : Expr) :
-    (Iris.ProgramLogic.toVal (Expr.pair e₀ e₁) : Option RtVal) = none := rfl
+@[simp] theorem toVal_splat (e₀ e₁ : Expr) :
+    (Iris.ProgramLogic.toVal (Expr.splat e₀ e₁) : Option RtVal) = none := rfl
 @[simp] theorem toVal_unop (op : UnOp) (e : Expr) :
     (Iris.ProgramLogic.toVal (Expr.unop op e) : Option RtVal) = none := rfl
 @[simp] theorem toVal_binop (op : BinOp) (e₀ e₁ : Expr) :
@@ -263,19 +252,16 @@ end Expr
 /-! ## Evaluation Context Items (`EctxItem`) -/
 
 /-- Evaluation context items for `PL.Iris`.
-    Crucially, in multi-argument expressions (`pairR`, `binopR`, `storeL`, `callArg`),
+    Crucially, in multi-argument expressions (`splatR`, `binopR`, `storeL`, `callArg`),
     already-evaluated subexpressions carry `PLVal` (normal values) rather than `RtVal`.
     When an earlier subexpression produces an effect `.val (.eff eff)`, evaluation does not
     move to subsequent arguments; instead the parent takes a head step to bubble the effect,
     preserving `fillItem_no_val_inj` and `base_ctx_step_val`. -/
 inductive EctxItem where
   | proj (off : Offset)
-  | deref
   | load (sz : Nat)
-  | left (sz₁ : Nat)
-  | right (sz₀ : Nat)
-  | pairL (e₁ : Expr)
-  | pairR (v₀ : PLVal)
+  | splatL (e₁ : Expr)
+  | splatR (v₀ : PLVal)
   | unop (op : UnOp)
   | binopL (op : BinOp) (e₁ : Expr)
   | binopR (op : BinOp) (v₀ : PLVal)
@@ -317,12 +303,9 @@ theorem valExprs_inj {vs₁ vs₂ : List PLVal} (h : valExprs vs₁ = valExprs v
 def fillItem (Ki : EctxItem) (e : Expr) : Expr :=
   match Ki with
   | .proj off => .proj e off
-  | .deref => .deref e
   | .load sz => .load e sz
-  | .left sz₁ => .left e sz₁
-  | .right sz₀ => .right e sz₀
-  | .pairL e₁ => .pair e e₁
-  | .pairR v₀ => .pair (.val (.val v₀)) e
+  | .splatL e₁ => .splat e e₁
+  | .splatR v₀ => .splat (.val (.val v₀)) e
   | .unop op => .unop op e
   | .binopL op e₁ => .binop op e e₁
   | .binopR op v₀ => .binop op (.val (.val v₀)) e
@@ -342,31 +325,51 @@ end EctxItem
 /-- Variable-to-block lookup environment (`x ↦ bi`) used during `toRuntimeExpr`. -/
 abbrev VarEnv := Var → Option BlockId
 
+/-- Static cell size of a `PL.Operand`. -/
+def _root_.LeanDev.PL.Operand.sizeof : Operand → Nat
+  | .copy _ sz => sz
+  | .lit _ => 1
+  | .left op sz₁ => 1 + max op.sizeof sz₁
+  | .right op sz₀ => 1 + max op.sizeof sz₀
+  | .pair op₀ op₁ => op₀.sizeof + op₁.sizeof
+
+/-- Static `.bot` padding for a sum branch operand `op` with sibling branch size `otherSz`. -/
+def _root_.LeanDev.PL.Operand.sumPad (op : Operand) (otherSz : Nat) : PLVal :=
+  List.replicate (max op.sizeof otherSz - op.sizeof) .bot
+
 /-- Translate a `PL.Place` into a runtime `Expr` that evaluates to `[.ptr addr]`
     (where `addr` is the resolved address of the place).
-    Variables `Place.var x` are replaced directly by their block pointer `[.ptr ⟨bi, 0⟩]`. -/
+    Variables `Place.var x` are replaced directly by their block pointer `[.ptr ⟨bi, 0⟩]`,
+    and `Place.deref p` is unified with a 1-cell `Expr.load` (`sz = 1`). -/
 def toRuntimePlace (env : VarEnv) : Place → Expr
   | .var x =>
     match env x with
     | some bi => .val (.val [.ptr ⟨bi, 0⟩])
     | none => .stuck
   | .proj p off => .proj (toRuntimePlace env p) off
-  | .deref p => .deref (toRuntimePlace env p)
+  | .deref p => .load (toRuntimePlace env p) 1
 
-/-- Translate a `PL.Operand` into a runtime `Expr`. -/
+/-- Translate a `PL.Operand` into a runtime `Expr`.
+    `left`, `right`, and `pair` are all expressed via `Expr.splat`. -/
 def toRuntimeOperand (env : VarEnv) : Operand → Expr
   | .copy p sz => .load (toRuntimePlace env p) sz
   | .lit l => .val (.val [.lit l])
-  | .left op sz₁ => .left (toRuntimeOperand env op) sz₁
-  | .right op sz₀ => .right (toRuntimeOperand env op) sz₀
-  | .pair op₀ op₁ => .pair (toRuntimeOperand env op₀) (toRuntimeOperand env op₁)
+  | .left op sz₁ =>
+    .splat (.val (.val [.false]))
+      (.splat (toRuntimeOperand env op) (.val (.val (op.sumPad sz₁))))
+  | .right op sz₀ =>
+    .splat (.val (.val [.true]))
+      (.splat (toRuntimeOperand env op) (.val (.val (op.sumPad sz₀))))
+  | .pair op₀ op₁ => .splat (toRuntimeOperand env op₀) (toRuntimeOperand env op₁)
 
-/-- Translate a `PL.Rval` into a runtime `Expr`. -/
+/-- Translate a `PL.Rval` into a runtime `Expr`.
+    `rawPtr p` uses `.proj (toRuntimePlace env p) 0` so that `&raw (*p)` checks that
+    the dereferenced cell is indeed a pointer `[.ptr addr]`. -/
 def toRuntimeRval (env : VarEnv) : Rval → Expr
   | .op o => toRuntimeOperand env o
   | .unop uop o => .unop uop (toRuntimeOperand env o)
   | .binop bop o₀ o₁ => .binop bop (toRuntimeOperand env o₀) (toRuntimeOperand env o₁)
-  | .rawPtr p => toRuntimePlace env p
+  | .rawPtr p => .proj (toRuntimePlace env p) 0
 
 /-- Translate a `PL.Stmt` into a runtime `Expr`. -/
 def toRuntimeStmt (env : VarEnv) : Stmt → Expr

@@ -1,6 +1,9 @@
 import LeanDev.LLBCSharp.Basic.Syntax
 import LeanDev.LLBCSharp.Basic.Holes
-import LeanDev.HLLC
+import LeanDev.HLLC.Syntax
+import LeanDev.HLLC.Semantics
+import LeanDev.HLLC.Typing
+import LeanDev.HLLC.Determinism
 
 /-!
 # HLLC-Instrumented LLBC# State (`EnvState`)
@@ -536,6 +539,180 @@ theorem State.mem_allLoansShr_of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w
     obtain ⟨v, hv_mem, hv⟩ := exists_mem_of_findSome? hvals
     exact .inr ⟨A, hA, v, hv_mem, Val.mem_allLoansShr_of_findSharedLoan? hv⟩
 
+/-! ## Pure Closure Evaluation and Semantic Equivalences (`EvalPureHLLC`, `ClosureEquiv`, `HLLCValEquiv`, `EvalEquiv`) -/
+
+/-- Fuel-free pure evaluation of closed HLLC expressions backed directly by `HLLC.StepEval []`. -/
+inductive EvalPureHLLC (e : HLLC.Expr) : Option HLLC.Val → Prop where
+  | val {n : Nat} {v : HLLC.Val} (heval : HLLC.StepEval [] n e (.val v)) :
+      EvalPureHLLC e (some v)
+  | fail (hnone : ∀ n v, ¬ HLLC.StepEval [] n e (.val v)) :
+      EvalPureHLLC e none
+
+theorem EvalPureHLLC.exists (e : HLLC.Expr) : ∃ hv?, EvalPureHLLC e hv? := by
+  by_cases hex : ∃ n v, HLLC.StepEval [] n e (.val v)
+  · obtain ⟨n, v, heval⟩ := hex
+    exact ⟨some v, .val heval⟩
+  · exact ⟨none, .fail (fun n v h => hex ⟨n, v, h⟩)⟩
+
+theorem EvalPureHLLC.det {e : HLLC.Expr} {hv₀? hv₁? : Option HLLC.Val}
+    (h₀ : EvalPureHLLC e hv₀?) (h₁ : EvalPureHLLC e hv₁?) : hv₀? = hv₁? := by
+  cases h₀ with
+  | @val n₀ v₀ heval₀ =>
+    cases h₁ with
+    | @val n₁ v₁ heval₁ =>
+      have hm₀ := HLLC.StepEval.mono_fuel (Nat.le_max_left n₀ n₁) heval₀ nofun
+      have hm₁ := HLLC.StepEval.mono_fuel (Nat.le_max_right n₀ n₁) heval₁ nofun
+      have heq := HLLC.StepEval.deterministic hm₀ hm₁
+      cases heq; rfl
+    | fail hnone₁ => exact False.elim (hnone₁ n₀ v₀ heval₀)
+  | fail hnone₀ =>
+    cases h₁ with
+    | @val n₁ v₁ heval₁ => exact False.elim (hnone₀ n₁ v₁ heval₁)
+    | fail _ => rfl
+
+-- TODO: a logical relation would be more principled, but we do not (yet) need to care about higher-order functions.
+def ClosureEquiv (f₁ f₂ : HLLC.Val) : Prop :=
+  ∀ (arg : HLLC.Val) (out : Option HLLC.Val),
+    EvalPureHLLC (.app (.val f₁) (.val arg)) out ↔
+    EvalPureHLLC (.app (.val f₂) (.val arg)) out
+
+theorem ClosureEquiv.refl (f : HLLC.Val) : ClosureEquiv f f :=
+  fun _ _ => Iff.rfl
+
+theorem ClosureEquiv.symm {f₁ f₂ : HLLC.Val} (h : ClosureEquiv f₁ f₂) : ClosureEquiv f₂ f₁ :=
+  fun arg out => (h arg out).symm
+
+theorem ClosureEquiv.trans {f₁ f₂ f₃ : HLLC.Val}
+    (h₁ : ClosureEquiv f₁ f₂) (h₂ : ClosureEquiv f₂ f₃) : ClosureEquiv f₁ f₃ :=
+  fun arg out => (h₁ arg out).trans (h₂ arg out)
+
+/-- Structural equivalence on HLLC values, comparing closures via `ClosureEquiv`. -/
+inductive HLLCValEquiv : HLLC.Val → HLLC.Val → Prop where
+  | lit (l : LeanDev.LLBC.Lit) :
+      HLLCValEquiv (.lit l) (.lit l)
+  | pair {v₀ v₁ w₀ w₁ : HLLC.Val}
+      (h₀ : HLLCValEquiv v₀ w₀) (h₁ : HLLCValEquiv v₁ w₁) :
+      HLLCValEquiv (.pair v₀ v₁) (.pair w₀ w₁)
+  | inl {v w : HLLC.Val} (h : HLLCValEquiv v w) :
+      HLLCValEquiv (.inl v) (.inl w)
+  | inr {v w : HLLC.Val} (h : HLLCValEquiv v w) :
+      HLLCValEquiv (.inr v) (.inr w)
+  | lam {x₁ x₂ : Var} {b₁ b₂ : HLLC.Expr}
+      (hcl : ClosureEquiv (.lam x₁ b₁) (.lam x₂ b₂)) :
+      HLLCValEquiv (.lam x₁ b₁) (.lam x₂ b₂)
+
+theorem HLLCValEquiv.refl : ∀ (v : HLLC.Val), HLLCValEquiv v v
+  | .lit l => .lit l
+  | .pair v₀ v₁ => .pair (.refl v₀) (.refl v₁)
+  | .inl v => .inl (.refl v)
+  | .inr v => .inr (.refl v)
+  | .lam x b => .lam (.refl (.lam x b))
+
+theorem HLLCValEquiv.symm {v₁ v₂ : HLLC.Val} (h : HLLCValEquiv v₁ v₂) : HLLCValEquiv v₂ v₁ := by
+  induction h with
+  | lit l => exact .lit l
+  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
+  | inl _ ih => exact .inl ih
+  | inr _ ih => exact .inr ih
+  | lam hcl => exact .lam hcl.symm
+
+theorem HLLCValEquiv.trans {v₁ v₂ v₃ : HLLC.Val}
+    (h₁ : HLLCValEquiv v₁ v₂) (h₂ : HLLCValEquiv v₂ v₃) : HLLCValEquiv v₁ v₃ := by
+  induction h₁ generalizing v₃ with
+  | lit _ => cases h₂; exact .lit _
+  | pair _ _ ih₀ ih₁ => cases h₂ with | pair g₀ g₁ => exact .pair (ih₀ g₀) (ih₁ g₁)
+  | inl _ ih => cases h₂ with | inl g => exact .inl (ih g)
+  | inr _ ih => cases h₂ with | inr g => exact .inr (ih g)
+  | lam hcl₁ => cases h₂ with | lam hcl₂ => exact .lam (hcl₁.trans hcl₂)
+
+/-- Whether an HLLC value contains no `.lam` closures anywhere in its tree. -/
+def hllcValHasNoLam : HLLC.Val → Bool
+  | .lit _ => true
+  | .pair v₀ v₁ => hllcValHasNoLam v₀ && hllcValHasNoLam v₁
+  | .inl v | .inr v => hllcValHasNoLam v
+  | .lam _ _ => false
+
+theorem HLLCValEquiv.eq_of_hasNoLam :
+    ∀ {v₁ v₂ : HLLC.Val}, HLLCValEquiv v₁ v₂ → hllcValHasNoLam v₁ = Bool.true → v₁ = v₂
+  | .lit _, _, .lit _, _ => rfl
+  | .pair _ _, _, .pair h₀ h₁, hnolam => by
+    simp only [hllcValHasNoLam, Bool.and_eq_true] at hnolam
+    rw [h₀.eq_of_hasNoLam hnolam.1, h₁.eq_of_hasNoLam hnolam.2]
+  | .inl _, _, .inl h, hnolam => by
+    dsimp [hllcValHasNoLam] at hnolam
+    rw [h.eq_of_hasNoLam hnolam]
+  | .inr _, _, .inr h, hnolam => by
+    dsimp [hllcValHasNoLam] at hnolam
+    rw [h.eq_of_hasNoLam hnolam]
+  | .lam _ _, _, .lam _, hnolam => by contradiction
+
+theorem HLLCValEquiv.iff_eq_of_hasNoLam {v₁ v₂ : HLLC.Val} (hnolam : hllcValHasNoLam v₁ = Bool.true) :
+    HLLCValEquiv v₁ v₂ ↔ v₁ = v₂ :=
+  ⟨fun h => h.eq_of_hasNoLam hnolam, fun h => h ▸ .refl v₁⟩
+
+/-- Equivalence on non-diverging HLLC evaluation results (`.val` via `HLLCValEquiv`, `.panic` to `.panic`). -/
+inductive HLLCResultEquiv : HLLC.Result → HLLC.Result → Prop where
+  | val {v₁ v₂ : HLLC.Val} (h : HLLCValEquiv v₁ v₂) :
+      HLLCResultEquiv (.val v₁) (.val v₂)
+  | panic :
+      HLLCResultEquiv .panic .panic
+
+theorem HLLCResultEquiv.refl {res : HLLC.Result} (hne : res ≠ .div) : HLLCResultEquiv res res := by
+  cases res with
+  | val v => exact .val (.refl v)
+  | panic => exact .panic
+  | div => contradiction
+
+theorem HLLCResultEquiv.symm {r₁ r₂ : HLLC.Result} (h : HLLCResultEquiv r₁ r₂) :
+    HLLCResultEquiv r₂ r₁ := by
+  cases h with
+  | val hv => exact .val hv.symm
+  | panic => exact .panic
+
+theorem HLLCResultEquiv.trans {r₁ r₂ r₃ : HLLC.Result}
+    (h₁ : HLLCResultEquiv r₁ r₂) (h₂ : HLLCResultEquiv r₂ r₃) : HLLCResultEquiv r₁ r₃ := by
+  cases h₁ with
+  | val hv₁ => cases h₂ with | val hv₂ => exact .val (hv₁.trans hv₂)
+  | panic => cases h₂; exact .panic
+
+theorem HLLCResultEquiv.ne_div_left {r₁ r₂ : HLLC.Result} (h : HLLCResultEquiv r₁ r₂) : r₁ ≠ .div := by
+  cases h <;> nofun
+
+theorem HLLCResultEquiv.ne_div_right {r₁ r₂ : HLLC.Result} (h : HLLCResultEquiv r₁ r₂) : r₂ ≠ .div := by
+  cases h <;> nofun
+
+/-- Bidirectional simulation over non-`.div` HLLC evaluation results up to existential fuel and `HLLCResultEquiv`. -/
+def EvalEquiv (prog_hllc : HLLC.Prog) (e₁ e₂ : HLLC.Expr) : Prop :=
+  (∀ m₁ res₁, res₁ ≠ .div → HLLC.StepEval prog_hllc m₁ e₁ res₁ →
+    ∃ m₂ res₂, HLLC.StepEval prog_hllc m₂ e₂ res₂ ∧ HLLCResultEquiv res₁ res₂) ∧
+  (∀ m₂ res₂, res₂ ≠ .div → HLLC.StepEval prog_hllc m₂ e₂ res₂ →
+    ∃ m₁ res₁, HLLC.StepEval prog_hllc m₁ e₁ res₁ ∧ HLLCResultEquiv res₁ res₂)
+
+theorem EvalEquiv.refl (prog_hllc : HLLC.Prog) (e : HLLC.Expr) : EvalEquiv prog_hllc e e :=
+  ⟨fun m res hne hev => ⟨m, res, hev, .refl hne⟩,
+   fun m res hne hev => ⟨m, res, hev, .refl hne⟩⟩
+
+theorem EvalEquiv.symm {prog_hllc : HLLC.Prog} {e₁ e₂ : HLLC.Expr}
+    (h : EvalEquiv prog_hllc e₁ e₂) : EvalEquiv prog_hllc e₂ e₁ :=
+  ⟨fun m₂ res₂ hne hev => by
+     obtain ⟨m₁, res₁, hev₁, hrel⟩ := h.2 m₂ res₂ hne hev
+     exact ⟨m₁, res₁, hev₁, hrel.symm⟩,
+   fun m₁ res₁ hne hev => by
+     obtain ⟨m₂, res₂, hev₂, hrel⟩ := h.1 m₁ res₁ hne hev
+     exact ⟨m₂, res₂, hev₂, hrel.symm⟩⟩
+
+theorem EvalEquiv.trans {prog_hllc : HLLC.Prog} {e₁ e₂ e₃ : HLLC.Expr}
+    (h₁₂ : EvalEquiv prog_hllc e₁ e₂) (h₂₃ : EvalEquiv prog_hllc e₂ e₃) :
+    EvalEquiv prog_hllc e₁ e₃ :=
+  ⟨fun m₁ res₁ hne₁ hev₁ => by
+     obtain ⟨m₂, res₂, hev₂, hr₁₂⟩ := h₁₂.1 m₁ res₁ hne₁ hev₁
+     obtain ⟨m₃, res₃, hev₃, hr₂₃⟩ := h₂₃.1 m₂ res₂ hr₁₂.ne_div_right hev₂
+     exact ⟨m₃, res₃, hev₃, hr₁₂.trans hr₂₃⟩,
+   fun m₃ res₃ hne₃ hev₃ => by
+     obtain ⟨m₂, res₂, hev₂, hr₂₃⟩ := h₂₃.2 m₃ res₃ hne₃ hev₃
+     obtain ⟨m₁, res₁, hev₁, hr₁₂⟩ := h₁₂.2 m₂ res₂ hr₂₃.ne_div_left hev₂
+     exact ⟨m₁, res₁, hev₁, hr₁₂.trans hr₂₃⟩⟩
+
 /-! ## Value Interpretation (`EvalVal`, `EvalValWithPrev`) and Symbolic Value Binding (`bindValSymsEnv`) -/
 
 /-- Interpret an LLBC# literal as an HLLC literal. -/
@@ -727,6 +904,82 @@ theorem EvalValWithPrev.det {Ω : State} {ρ : HLLCEnv} {v : Val}
   | borrowRes _ _ hfind hw =>
     cases h₁ with
     | borrowRes _ _ hfind' gw => rw [hfind] at hfind'; cases hfind'; exact hw.det gw
+
+/-- Walk a `Hole` in `ρ` starting from `ρ.lookup? (identToHLLC x)` (`none` on `.abs _ _`). -/
+def evalHolePrev? (ρ : HLLCEnv) : Hole → Option HLLC.Val
+  | .id x => ρ.lookup? (identToHLLC x)
+  | .abs _ _ => none
+  | .step h .fst => fstHLLCOpt (evalHolePrev? ρ h)
+  | .step h .snd => sndHLLCOpt (evalHolePrev? ρ h)
+  | .step h .left => inlPrevHLLCOpt (evalHolePrev? ρ h)
+  | .step h .right => inrPrevHLLCOpt (evalHolePrev? ρ h)
+  | .step h .borrowMut => evalHolePrev? ρ h
+  | .step h .loanShr => evalHolePrev? ρ h
+
+/-- Relational value evaluation mirroring `TranslateValHLLC`: same as `EvalVal` except `.bot τ`,
+`.loanMut ℓ τ`, and `.ignored τ` evaluate to `some (defaultHLLCVal τ)` instead of `none`. -/
+inductive EvalValDefault (Ω : State) (ρ : HLLCEnv) : Val → Option HLLC.Val → Prop where
+  | lit (l : Lit) :
+      EvalValDefault Ω ρ (.lit l) (some (.lit (evalLit l)))
+  | sym (σ : SymId) (τ : Ty) :
+      EvalValDefault Ω ρ (.sym σ τ) (ρ.lookup? (symVar σ))
+  | pair {v₀ v₁ : Val} {hv₀? hv₁? : Option HLLC.Val}
+      (h₀ : EvalValDefault Ω ρ v₀ hv₀?)
+      (h₁ : EvalValDefault Ω ρ v₁ hv₁?) :
+      EvalValDefault Ω ρ (.pair v₀ v₁) (pairHLLCOpt hv₀? hv₁?)
+  | left {v : Val} (τ : Ty) {hv? : Option HLLC.Val}
+      (hv : EvalValDefault Ω ρ v hv?) :
+      EvalValDefault Ω ρ (.left v τ) (hv?.map .inl)
+  | right {v : Val} (τ : Ty) {hv? : Option HLLC.Val}
+      (hv : EvalValDefault Ω ρ v hv?) :
+      EvalValDefault Ω ρ (.right v τ) (hv?.map .inr)
+  | borrowMut (ℓ : Loan) {v : Val} {hv? : Option HLLC.Val}
+      (hv : EvalValDefault Ω ρ v hv?) :
+      EvalValDefault Ω ρ (.borrowMut ℓ v) hv?
+  | loanShr (ℓ : Loan) {v : Val} {hv? : Option HLLC.Val}
+      (hv : EvalValDefault Ω ρ v hv?) :
+      EvalValDefault Ω ρ (.loanShr ℓ v) hv?
+  | borrowShr {ℓ : Loan} (τ : Ty) {w : Val} {hv? : Option HLLC.Val}
+      (hfind : Ω.findSharedLoanVal? ℓ = some w)
+      (heval : EvalValDefault Ω ρ w hv?) :
+      EvalValDefault Ω ρ (.borrowShr ℓ τ) hv?
+  | borrowRes {ℓ : Loan} (τ : Ty) {w : Val} {hv? : Option HLLC.Val}
+      (hfind : Ω.findSharedLoanVal? ℓ = some w)
+      (heval : EvalValDefault Ω ρ w hv?) :
+      EvalValDefault Ω ρ (.borrowRes ℓ τ) hv?
+  | bot (τ : Ty) :
+      EvalValDefault Ω ρ (.bot τ) (some (defaultHLLCVal τ))
+  | loanMut (ℓ : Loan) (τ : Ty) :
+      EvalValDefault Ω ρ (.loanMut ℓ τ) (some (defaultHLLCVal τ))
+  | ignored (τ : Ty) :
+      EvalValDefault Ω ρ (.ignored τ) (some (defaultHLLCVal τ))
+
+theorem EvalValDefault.det {Ω : State} {ρ : HLLCEnv} {v : Val} {hv₀? hv₁? : Option HLLC.Val}
+    (h₀ : EvalValDefault Ω ρ v hv₀?) (h₁ : EvalValDefault Ω ρ v hv₁?) : hv₀? = hv₁? := by
+  induction h₀ generalizing hv₁? with
+  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ =>
+    cases h₁; rfl
+  | pair _ _ ih₀ ih₁ =>
+    cases h₁ with
+    | pair g₀ g₁ => rw [ih₀ g₀, ih₁ g₁]
+  | left _ _ ih =>
+    cases h₁ with
+    | left _ gv => rw [ih gv]
+  | right _ _ ih =>
+    cases h₁ with
+    | right _ gv => rw [ih gv]
+  | borrowMut _ _ ih =>
+    cases h₁ with
+    | borrowMut _ gv => exact ih gv
+  | loanShr _ _ ih =>
+    cases h₁ with
+    | loanShr _ gv => exact ih gv
+  | borrowShr _ hfind _ ih =>
+    cases h₁ with
+    | borrowShr _ hfind' gw => rw [hfind] at hfind'; cases hfind'; exact ih gw
+  | borrowRes _ hfind _ ih =>
+    cases h₁ with
+    | borrowRes _ hfind' gw => rw [hfind] at hfind'; cases hfind'; exact ih gw
 
 /-- Recursively bind any `.sym σ _` inside a value `v` to the corresponding component of `hv` in `ρ`
 (falling back to `defaultHLLCVal` on mismatched sum/pair wrappers so all `v.allSyms` are bound). -/
@@ -1463,6 +1716,831 @@ theorem abs_of_update {Ω Ω' : State} {h : Hole} {w : Val} {B : RegionAbs}
     cases δ <;> simp only [State.update] at hupd <;>
       (split at hupd <;> try contradiction) <;> exact ih hupd hB
 
+/-- Every non-`⊥` root variable in `S.Ω` is bound in `S.ρ` to an `hv` self-consistent with `EvalValWithPrev`. -/
+def ValCoherent (S : EnvState) : Prop :=
+  ∀ (id : Ident) (w : Val),
+    S.Ω id = some w → w.isBot = Bool.false →
+    ∃ hv, S.ρ.lookup? (identToHLLC id) = some hv ∧
+      EvalValWithPrev S.Ω S.ρ w (some hv) (some hv)
+
 end EnvState
+
+/-! ## Live-Subvalue Agreement (`ValLiveAgree`) -/
+
+/-- Structural agreement between two HLLC values on the live (non-`⊥`, non-`.loanMut`, non-`.ignored`)
+subtrees of an LLBC# value `w`. -/
+inductive ValLiveAgree : Val → HLLC.Val → HLLC.Val → Prop where
+  | lit (l : Lit) (hv : HLLC.Val) :
+      ValLiveAgree (.lit l) hv hv
+  | sym (σ : SymId) (τ : Ty) (hv : HLLC.Val) :
+      ValLiveAgree (.sym σ τ) hv hv
+  | pair {v₀ v₁ : Val} {a₀ b₀ a₁ b₁ : HLLC.Val}
+      (h₀ : ValLiveAgree v₀ a₀ a₁) (h₁ : ValLiveAgree v₁ b₀ b₁) :
+      ValLiveAgree (.pair v₀ v₁) (.pair a₀ b₀) (.pair a₁ b₁)
+  | left {v : Val} (τ : Ty) {a₀ a₁ : HLLC.Val}
+      (hv : ValLiveAgree v a₀ a₁) :
+      ValLiveAgree (.left v τ) (.inl a₀) (.inl a₁)
+  | right {v : Val} (τ : Ty) {a₀ a₁ : HLLC.Val}
+      (hv : ValLiveAgree v a₀ a₁) :
+      ValLiveAgree (.right v τ) (.inr a₀) (.inr a₁)
+  | borrowMut (ℓ : Loan) {v : Val} {hv₀ hv₁ : HLLC.Val}
+      (hv : ValLiveAgree v hv₀ hv₁) :
+      ValLiveAgree (.borrowMut ℓ v) hv₀ hv₁
+  | loanShr (ℓ : Loan) {v : Val} {hv₀ hv₁ : HLLC.Val}
+      (hv : ValLiveAgree v hv₀ hv₁) :
+      ValLiveAgree (.loanShr ℓ v) hv₀ hv₁
+  | borrowShr (ℓ : Loan) (τ : Ty) (hv : HLLC.Val) :
+      ValLiveAgree (.borrowShr ℓ τ) hv hv
+  | borrowRes (ℓ : Loan) (τ : Ty) (hv : HLLC.Val) :
+      ValLiveAgree (.borrowRes ℓ τ) hv hv
+  | bot (τ : Ty) (hv₀ hv₁ : HLLC.Val) :
+      ValLiveAgree (.bot τ) hv₀ hv₁
+  | loanMut (ℓ : Loan) (τ : Ty) (hv₀ hv₁ : HLLC.Val) :
+      ValLiveAgree (.loanMut ℓ τ) hv₀ hv₁
+  | ignored (τ : Ty) (hv₀ hv₁ : HLLC.Val) :
+      ValLiveAgree (.ignored τ) hv₀ hv₁
+
+theorem ValLiveAgree.symm {w : Val} {hv₀ hv₁ : HLLC.Val}
+    (h : ValLiveAgree w hv₀ hv₁) : ValLiveAgree w hv₁ hv₀ := by
+  induction h with
+  | lit l hv => exact .lit l hv
+  | sym σ τ hv => exact .sym σ τ hv
+  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
+  | left τ _ ih => exact .left τ ih
+  | right τ _ ih => exact .right τ ih
+  | borrowMut ℓ _ ih => exact .borrowMut ℓ ih
+  | loanShr ℓ _ ih => exact .loanShr ℓ ih
+  | borrowShr ℓ τ hv => exact .borrowShr ℓ τ hv
+  | borrowRes ℓ τ hv => exact .borrowRes ℓ τ hv
+  | bot τ hv₀ hv₁ => exact .bot τ hv₁ hv₀
+  | loanMut ℓ τ hv₀ hv₁ => exact .loanMut ℓ τ hv₁ hv₀
+  | ignored τ hv₀ hv₁ => exact .ignored τ hv₁ hv₀
+
+theorem ValLiveAgree.trans {w : Val} {hv₀ hv₁ hv₂ : HLLC.Val}
+    (h₀₁ : ValLiveAgree w hv₀ hv₁) (h₁₂ : ValLiveAgree w hv₁ hv₂) :
+    ValLiveAgree w hv₀ hv₂ := by
+  induction h₀₁ generalizing hv₂ with
+  | lit l hv => cases h₁₂; exact .lit l hv
+  | sym σ τ hv => cases h₁₂; exact .sym σ τ hv
+  | pair _ _ ih₀ ih₁ => cases h₁₂ with | pair g₀ g₁ => exact .pair (ih₀ g₀) (ih₁ g₁)
+  | left τ _ ih => cases h₁₂ with | left _ g => exact .left τ (ih g)
+  | right τ _ ih => cases h₁₂ with | right _ g => exact .right τ (ih g)
+  | borrowMut ℓ _ ih => cases h₁₂ with | borrowMut _ g => exact .borrowMut ℓ (ih g)
+  | loanShr ℓ _ ih => cases h₁₂ with | loanShr _ g => exact .loanShr ℓ (ih g)
+  | borrowShr ℓ τ hv => cases h₁₂; exact .borrowShr ℓ τ hv
+  | borrowRes ℓ τ hv => cases h₁₂; exact .borrowRes ℓ τ hv
+  | bot τ hv₀ _ => cases h₁₂; exact .bot τ hv₀ hv₂
+  | loanMut ℓ τ hv₀ _ => cases h₁₂; exact .loanMut ℓ τ hv₀ hv₂
+  | ignored τ hv₀ _ => cases h₁₂; exact .ignored τ hv₀ hv₂
+
+theorem ValLiveAgree.of_evalValWithPrev {Ω : State} {ρ : HLLCEnv} {w : Val} {hv : HLLC.Val}
+    (h : EvalValWithPrev Ω ρ w (some hv) (some hv)) :
+    ValLiveAgree w hv hv := by
+  induction w generalizing hv with
+  | lit l => exact .lit l hv
+  | sym σ τ => exact .sym σ τ hv
+  | pair v₀ v₁ ih₀ ih₁ =>
+    generalize hout : (some hv : Option HLLC.Val) = out at h
+    cases h with
+    | @pair _ _ _ hv₀? hv₁? h₀ h₁ =>
+      cases hv₀? with
+      | none => simp [pairHLLCOpt] at hout
+      | some a =>
+        cases hv₁? with
+        | none => simp [pairHLLCOpt] at hout
+        | some b =>
+          simp only [pairHLLCOpt_some_some, Option.some.injEq] at hout
+          subst hout
+          exact .pair (ih₀ h₀) (ih₁ h₁)
+  | left v τ ih =>
+    generalize hout : (some hv : Option HLLC.Val) = out at h
+    cases h with
+    | @left _ _ _ hv? hv_in =>
+      cases hv? with
+      | none => simp at hout
+      | some a =>
+        simp only [Option.map_some, Option.some.injEq] at hout
+        subst hout
+        exact .left τ (ih hv_in)
+  | right v τ ih =>
+    generalize hout : (some hv : Option HLLC.Val) = out at h
+    cases h with
+    | @right _ _ _ hv? hv_in =>
+      cases hv? with
+      | none => simp at hout
+      | some a =>
+        simp only [Option.map_some, Option.some.injEq] at hout
+        subst hout
+        exact .right τ (ih hv_in)
+  | borrowMut ℓ v ih => cases h with | borrowMut _ g => exact .borrowMut ℓ (ih g)
+  | loanShr ℓ v ih => cases h with | loanShr _ g => exact .loanShr ℓ (ih g)
+  | borrowShr ℓ τ => exact .borrowShr ℓ τ hv
+  | borrowRes ℓ τ => exact .borrowRes ℓ τ hv
+  | bot τ => exact .bot τ hv hv
+  | loanMut ℓ τ => exact .loanMut ℓ τ hv hv
+  | ignored τ => exact .ignored τ hv hv
+
+theorem EvalVal.congr_sym {Ω : State} {ρ₀ ρ₁ : HLLCEnv} {v : Val} {hv? : Option HLLC.Val}
+    (heval : EvalVal Ω ρ₀ v hv?)
+    (hvin : ∀ σ, v.containsSym σ = Bool.true → ¬ Ω.FreshSym σ)
+    (hsym : ∀ σ, ¬ Ω.FreshSym σ → ρ₀.lookup? (symVar σ) = ρ₁.lookup? (symVar σ)) :
+    EvalVal Ω ρ₁ v hv? := by
+  induction heval with
+  | lit l => exact .lit l
+  | sym σ τ =>
+    rw [hsym σ (hvin σ (by simp [Val.containsSym]))]
+    exact .sym σ τ
+  | pair _ _ ih₀ ih₁ =>
+    exact .pair
+      (ih₀ (fun σ h => hvin σ (by simp [Val.containsSym, h])))
+      (ih₁ (fun σ h => hvin σ (by simp [Val.containsSym, h])))
+  | left τ _ ih => exact .left τ (ih (fun σ h => hvin σ (by simpa [Val.containsSym] using h)))
+  | right τ _ ih => exact .right τ (ih (fun σ h => hvin σ (by simpa [Val.containsSym] using h)))
+  | borrowMut ℓ _ ih => exact .borrowMut ℓ (ih (fun σ h => hvin σ (by simpa [Val.containsSym] using h)))
+  | loanShr ℓ _ ih => exact .loanShr ℓ (ih (fun σ h => hvin σ (by simpa [Val.containsSym] using h)))
+  | borrowShr τ hfind _ ih =>
+    exact .borrowShr τ hfind (ih (fun _ h hf => hf (EnvState.containsSym_of_findSharedLoanVal? hfind h)))
+  | borrowRes τ hfind _ ih =>
+    exact .borrowRes τ hfind (ih (fun _ h hf => hf (EnvState.containsSym_of_findSharedLoanVal? hfind h)))
+  | bot τ => exact .bot τ
+  | loanMut ℓ τ => exact .loanMut ℓ τ
+  | ignored τ => exact .ignored τ
+
+theorem EvalValWithPrev.of_valLiveAgree {Ω : State} {ρ₀ ρ₁ : HLLCEnv} {w : Val} {hv₀ hv₁ : HLLC.Val}
+    (heval : EvalValWithPrev Ω ρ₀ w (some hv₀) (some hv₀))
+    (hagree : ValLiveAgree w hv₀ hv₁)
+    (hwin : ∀ σ, w.containsSym σ = Bool.true → ¬ Ω.FreshSym σ)
+    (hsym : ∀ σ, ¬ Ω.FreshSym σ → ρ₀.lookup? (symVar σ) = ρ₁.lookup? (symVar σ)) :
+    EvalValWithPrev Ω ρ₁ w (some hv₁) (some hv₁) := by
+  induction hagree with
+  | lit l hv =>
+    generalize hout : (some hv : Option HLLC.Val) = out at heval
+    cases heval with
+    | lit =>
+      simp only [Option.some.injEq] at hout
+      subst hout; exact .lit l _
+  | sym σ τ hv =>
+    generalize hout : (some hv : Option HLLC.Val) = out at heval
+    cases heval
+    rw [hsym σ (hwin σ (by simp [Val.containsSym]))]
+    exact .sym σ τ _
+  | @pair v₀ v₁ a₀ b₀ a₁ b₁ _ _ ih₀ ih₁ =>
+    generalize hout : (some (.pair a₀ b₀) : Option HLLC.Val) = out at heval
+    cases heval with
+    | @pair _ _ _ hv₀? hv₁? h₀ h₁ =>
+      cases hv₀? with
+      | none => simp [pairHLLCOpt] at hout
+      | some c₀ =>
+        cases hv₁? with
+        | none => simp [pairHLLCOpt] at hout
+        | some c₁ =>
+          simp only [pairHLLCOpt_some_some, Option.some.injEq, HLLC.Val.pair.injEq] at hout
+          rcases hout with ⟨rfl, rfl⟩
+          exact .pair (prev? := some (.pair a₁ b₁))
+            (ih₀ h₀ (fun σ h => hwin σ (by simp [Val.containsSym, h])))
+            (ih₁ h₁ (fun σ h => hwin σ (by simp [Val.containsSym, h])))
+  | @left v τ a₀ a₁ _ ih =>
+    generalize hout : (some (.inl a₀) : Option HLLC.Val) = out at heval
+    cases heval with
+    | @left _ _ _ hv? hv_in =>
+      cases hv? with
+      | none => simp at hout
+      | some c =>
+        simp only [Option.map_some, Option.some.injEq, HLLC.Val.inl.injEq] at hout
+        subst hout
+        exact .left (prev? := some (.inl a₁)) τ
+          (ih hv_in (fun σ h => hwin σ (by simpa [Val.containsSym] using h)))
+  | @right v τ a₀ a₁ _ ih =>
+    generalize hout : (some (.inr a₀) : Option HLLC.Val) = out at heval
+    cases heval with
+    | @right _ _ _ hv? hv_in =>
+      cases hv? with
+      | none => simp at hout
+      | some c =>
+        simp only [Option.map_some, Option.some.injEq, HLLC.Val.inr.injEq] at hout
+        subst hout
+        exact .right (prev? := some (.inr a₁)) τ
+          (ih hv_in (fun σ h => hwin σ (by simpa [Val.containsSym] using h)))
+  | borrowMut ℓ _ ih =>
+    cases heval with
+    | borrowMut _ hv_in =>
+      exact .borrowMut ℓ (ih hv_in (fun σ h => hwin σ (by simpa [Val.containsSym] using h)))
+  | loanShr ℓ _ ih =>
+    cases heval with
+    | loanShr _ hv_in =>
+      exact .loanShr ℓ (ih hv_in (fun σ h => hwin σ (by simpa [Val.containsSym] using h)))
+  | borrowShr ℓ τ hv =>
+    cases heval with
+    | borrowShr _ _ hfind hev =>
+      exact .borrowShr τ (some hv) hfind
+        (hev.congr_sym (fun _ h hf => hf (EnvState.containsSym_of_findSharedLoanVal? hfind h)) hsym)
+  | borrowRes ℓ τ hv =>
+    cases heval with
+    | borrowRes _ _ hfind hev =>
+      exact .borrowRes τ (some hv) hfind
+        (hev.congr_sym (fun _ h hf => hf (EnvState.containsSym_of_findSharedLoanVal? hfind h)) hsym)
+  | bot τ _ hv₁ => exact .bot τ (some hv₁)
+  | loanMut ℓ τ _ hv₁ => exact .loanMut ℓ τ (some hv₁)
+  | ignored τ hv₀ _ =>
+    generalize hout : (some hv₀ : Option HLLC.Val) = out at heval
+    cases heval; cases hout
+
+theorem EvalValWithPrev.of_valLiveAgree_env {Ω : State} {ρ₀ ρ₁ : HLLCEnv} {id : Ident} {w : Val}
+    {hv₀ hv₁ : HLLC.Val}
+    (hlook : Ω id = some w)
+    (heval : EvalValWithPrev Ω ρ₀ w (some hv₀) (some hv₀))
+    (hagree : ValLiveAgree w hv₀ hv₁)
+    (hsym : ∀ σ, ¬ Ω.FreshSym σ → ρ₀.lookup? (symVar σ) = ρ₁.lookup? (symVar σ)) :
+    EvalValWithPrev Ω ρ₁ w (some hv₁) (some hv₁) :=
+  heval.of_valLiveAgree hagree (fun _ h => fun hf => hf (.inl ⟨id, w, hlook, h⟩)) hsym
+
+
+/-! ## Symbolic Value Binding in HLLC Expressions (`bindValSyms`) -/
+
+/-- Recursively bind any `.sym σ _` inside a value `v` to projections of HLLC expression `e` around `k`. -/
+def bindValSyms : Val → HLLC.Expr → HLLC.Expr → HLLC.Expr
+  | .sym σ _, e, k => .letIn (symVar σ) e k
+  | .pair v₀ v₁, e, k =>
+    bindValSyms v₀ (.fst e) (bindValSyms v₁ (.snd e) k)
+  | .left v _, e, k =>
+    bindValSyms v (.matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic) k
+  | .right v _, e, k =>
+    bindValSyms v (.matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0))) k
+  | .borrowMut _ v, e, k => bindValSyms v e k
+  | .loanShr _ v, e, k => bindValSyms v e k
+  | _, _, k => k
+
+/-! ## HLLC Hole Expressions, Functional Updates, and Value Translation -/
+
+/-- Read the HLLC expression corresponding to a `Hole` using disambiguated variable
+names (`identToHLLC` and `tmpVar`). -/
+def holeToExprHLLC : Hole → Option HLLC.Expr
+  | .id x => some (.var (identToHLLC x))
+  | .abs _ _ => none
+  | .step h .fst => (holeToExprHLLC h).map .fst
+  | .step h .snd => (holeToExprHLLC h).map .snd
+  | .step h .borrowMut => holeToExprHLLC h
+  | .step h .loanShr => holeToExprHLLC h
+  | .step h .left =>
+    (holeToExprHLLC h).map (fun e => .matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic)
+  | .step h .right =>
+    (holeToExprHLLC h).map (fun e => .matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0)))
+
+/-- Read a hole `h` in state `Ω` using `symVar σ` when `Ω.lookup h` (after stripping outer shared loans)
+resolves to a symbolic value or a mutable borrow of a symbolic value. -/
+def holeToExprStateHLLC (Ω : State) (h : Hole) : Option HLLC.Expr :=
+  match (Ω.lookup h).map Val.stripLoans with
+  | some (.sym σ _) => some (.var (symVar σ))
+  | some (.borrowMut _ (.sym σ _)) => some (.var (symVar σ))
+  | some (.bot _) | some (.loanMut _ _) | none => none
+  | _ => holeToExprHLLC h
+
+/-- Functional update of a `Hole` with `rhs` using disambiguated variable names (`identToHLLC`). -/
+def holeUpdateExprHLLC : Hole → HLLC.Expr → Option (Var × HLLC.Expr)
+  | .id x, rhs => some (identToHLLC x, rhs)
+  | .abs _ _, _ => none
+  | .step h .borrowMut, rhs => holeUpdateExprHLLC h rhs
+  | .step h .loanShr, rhs => holeUpdateExprHLLC h rhs
+  | .step h .left, rhs => holeUpdateExprHLLC h (.inl rhs)
+  | .step h .right, rhs => holeUpdateExprHLLC h (.inr rhs)
+  | .step h .fst, rhs =>
+    match holeToExprHLLC h with
+    | some e => holeUpdateExprHLLC h (.pair rhs (.snd e))
+    | none => none
+  | .step h .snd, rhs =>
+    match holeToExprHLLC h with
+    | some e => holeUpdateExprHLLC h (.pair (.fst e) rhs)
+    | none => none
+
+/-- Fuel-free relational translation of an LLBC# `Val` in state `Ω` into an HLLC expression,
+chasing both `.borrowShr ℓ` and `.borrowRes ℓ` in `Ω`. -/
+inductive TranslateValHLLC (Ω : State) : Val → HLLC.Expr → Prop where
+  | lit (l : Lit) :
+      TranslateValHLLC Ω (.lit l) (.val (.lit (evalLit l)))
+  | sym (σ : SymId) (τ : Ty) :
+      TranslateValHLLC Ω (.sym σ τ) (.var (symVar σ))
+  | pair {v₀ v₁ : Val} {e₀ e₁ : HLLC.Expr}
+      (h₀ : TranslateValHLLC Ω v₀ e₀)
+      (h₁ : TranslateValHLLC Ω v₁ e₁) :
+      TranslateValHLLC Ω (.pair v₀ v₁) (.pair e₀ e₁)
+  | left {v : Val} (τ : Ty) {e : HLLC.Expr}
+      (h : TranslateValHLLC Ω v e) :
+      TranslateValHLLC Ω (.left v τ) (.inl e)
+  | right {v : Val} (τ : Ty) {e : HLLC.Expr}
+      (h : TranslateValHLLC Ω v e) :
+      TranslateValHLLC Ω (.right v τ) (.inr e)
+  | borrowMut (ℓ : Loan) {v : Val} {e : HLLC.Expr}
+      (h : TranslateValHLLC Ω v e) :
+      TranslateValHLLC Ω (.borrowMut ℓ v) e
+  | loanShr (ℓ : Loan) {v : Val} {e : HLLC.Expr}
+      (h : TranslateValHLLC Ω v e) :
+      TranslateValHLLC Ω (.loanShr ℓ v) e
+  | borrowShr {ℓ : Loan} (τ : Ty) {w : Val} {e : HLLC.Expr}
+      (hfind : Ω.findSharedLoanVal? ℓ = some w)
+      (hw : TranslateValHLLC Ω w e) :
+      TranslateValHLLC Ω (.borrowShr ℓ τ) e
+  | borrowRes {ℓ : Loan} (τ : Ty) {w : Val} {e : HLLC.Expr}
+      (hfind : Ω.findSharedLoanVal? ℓ = some w)
+      (hw : TranslateValHLLC Ω w e) :
+      TranslateValHLLC Ω (.borrowRes ℓ τ) e
+  | bot (τ : Ty) :
+      TranslateValHLLC Ω (.bot τ) (.val (defaultHLLCVal τ))
+  | loanMut (ℓ : Loan) (τ : Ty) :
+      TranslateValHLLC Ω (.loanMut ℓ τ) (.val (defaultHLLCVal τ))
+  | ignored (τ : Ty) :
+      TranslateValHLLC Ω (.ignored τ) (.val (defaultHLLCVal τ))
+
+theorem TranslateValHLLC.det {Ω : State} {v : Val} {e₀ e₁ : HLLC.Expr}
+    (h₀ : TranslateValHLLC Ω v e₀) (h₁ : TranslateValHLLC Ω v e₁) : e₀ = e₁ := by
+  induction h₀ generalizing e₁ with
+  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ => cases h₁; rfl
+  | pair _ _ ih₀ ih₁ =>
+    cases h₁ with
+    | pair g₀ g₁ => rw [ih₀ g₀, ih₁ g₁]
+  | left _ _ ih =>
+    cases h₁ with
+    | left _ gv => rw [ih gv]
+  | right _ _ ih =>
+    cases h₁ with
+    | right _ gv => rw [ih gv]
+  | borrowMut _ _ ih =>
+    cases h₁ with
+    | borrowMut _ gv => exact ih gv
+  | loanShr _ _ ih =>
+    cases h₁ with
+    | loanShr _ gv => exact ih gv
+  | borrowShr _ hfind _ ih =>
+    cases h₁ with
+    | borrowShr _ hfind' gw => rw [hfind] at hfind'; cases hfind'; exact ih gw
+  | borrowRes _ hfind _ ih =>
+    cases h₁ with
+    | borrowRes _ hfind' gw => rw [hfind] at hfind'; cases hfind'; exact ih gw
+
+/-- Read a hole `h` in state `Ω`, falling back to `TranslateValHLLC Ω v` when `holeToExprStateHLLC Ω h = none`. -/
+inductive HoleOrValToExprHLLC (Ω : State) (h : Hole) (v : Val) : HLLC.Expr → Prop where
+  | someHole {e : HLLC.Expr} (hsome : holeToExprStateHLLC Ω h = some e) :
+      HoleOrValToExprHLLC Ω h v e
+  | noneHole {e : HLLC.Expr} (hnone : holeToExprStateHLLC Ω h = none)
+      (htr : TranslateValHLLC Ω v e) :
+      HoleOrValToExprHLLC Ω h v e
+
+theorem HoleOrValToExprHLLC.det {Ω : State} {h : Hole} {v : Val} {e₀ e₁ : HLLC.Expr}
+    (h₀ : HoleOrValToExprHLLC Ω h v e₀) (h₁ : HoleOrValToExprHLLC Ω h v e₁) : e₀ = e₁ := by
+  cases h₀ with
+  | someHole hs₀ =>
+    cases h₁ with
+    | someHole hs₁ => rw [hs₀] at hs₁; cases hs₁; rfl
+    | noneHole hn₁ _ => rw [hs₀] at hn₁; cases hn₁
+  | noneHole hn₀ htr₀ =>
+    cases h₁ with
+    | someHole hs₁ => rw [hn₀] at hs₁; cases hs₁
+    | noneHole _ htr₁ => exact TranslateValHLLC.det htr₀ htr₁
+
+/-- Evaluate a hole `h` or value `v` in `(Ω, ρ)`, mirroring `HoleOrValToExprHLLC`:
+when `holeToExprStateHLLC Ω h = some e`, evaluates `v` via `EvalValWithPrev` seeded with `evalHolePrev? ρ h`;
+when `holeToExprStateHLLC Ω h = none`, evaluates `v` via `EvalValDefault`. -/
+inductive EvalHoleOrVal (Ω : State) (ρ : HLLCEnv) (h : Hole) (v : Val) : Option HLLC.Val → Prop where
+  | someHole {e : HLLC.Expr} {hv? : Option HLLC.Val}
+      (hsome : holeToExprStateHLLC Ω h = some e)
+      (heval : EvalValWithPrev Ω ρ v (evalHolePrev? ρ h) hv?) :
+      EvalHoleOrVal Ω ρ h v hv?
+  | noneHole {hv? : Option HLLC.Val}
+      (hnone : holeToExprStateHLLC Ω h = none)
+      (heval : EvalValDefault Ω ρ v hv?) :
+      EvalHoleOrVal Ω ρ h v hv?
+
+theorem EvalHoleOrVal.det {Ω : State} {ρ : HLLCEnv} {h : Hole} {v : Val}
+    {hv₀? hv₁? : Option HLLC.Val}
+    (h₀ : EvalHoleOrVal Ω ρ h v hv₀?) (h₁ : EvalHoleOrVal Ω ρ h v hv₁?) : hv₀? = hv₁? := by
+  cases h₀ with
+  | someHole hs₀ hev₀ =>
+    cases h₁ with
+    | someHole _ hev₁ => exact EvalValWithPrev.det hev₀ hev₁
+    | noneHole hn₁ _ => rw [hs₀] at hn₁; cases hn₁
+  | noneHole hn₀ hev₀ =>
+    cases h₁ with
+    | someHole hs₁ _ => rw [hn₀] at hs₁; cases hs₁
+    | noneHole _ hev₁ => exact EvalValDefault.det hev₀ hev₁
+
+
+/-! ## 0. Type-Compatibility Bridge Lemmas (`eraseTySharp` ↔ `Ty.stripRefs`) -/
+
+theorem Ty.hasBorrows_stripRefs (τ : Ty) : τ.stripRefs.hasBorrows = Bool.false := by
+  induction τ with
+  | bool | int | unit => rfl
+  | pair _ _ iha ihb | sum _ _ iha ihb => simp [Ty.stripRefs, Ty.hasBorrows, iha, ihb]
+  | ref _ _ ih | refMut _ _ ih => simpa [Ty.stripRefs] using ih
+
+theorem eraseTySharp_stripRefs (τ : Ty) : eraseTySharp τ.stripRefs = eraseTySharp τ := by
+  induction τ with
+  | bool | int | unit => rfl
+  | pair _ _ iha ihb | sum _ _ iha ihb => simp [Ty.stripRefs, eraseTySharp, iha, ihb]
+  | ref _ _ ih | refMut _ _ ih => simpa [Ty.stripRefs, eraseTySharp] using ih
+
+theorem eraseTySharp_inj_of_hasBorrows_false {τ₁ τ₂ : Ty}
+    (h₁ : τ₁.hasBorrows = Bool.false) (h₂ : τ₂.hasBorrows = Bool.false)
+    (heq : eraseTySharp τ₁ = eraseTySharp τ₂) : τ₁ = τ₂ := by
+  induction τ₁ generalizing τ₂ with
+  | bool =>
+    cases τ₂ <;> simp [Ty.hasBorrows, eraseTySharp] at h₂ heq ⊢
+  | int =>
+    cases τ₂ <;> simp [Ty.hasBorrows, eraseTySharp] at h₂ heq ⊢
+  | unit =>
+    cases τ₂ <;> simp [Ty.hasBorrows, eraseTySharp] at h₂ heq ⊢
+  | pair a₁ b₁ iha ihb =>
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h₁
+    cases τ₂ with
+    | pair a₂ b₂ =>
+      simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h₂
+      simp only [eraseTySharp, HLLC.Ty.pair.injEq] at heq
+      rw [iha h₁.1 h₂.1 heq.1, ihb h₁.2 h₂.2 heq.2]
+    | _ => simp [Ty.hasBorrows, eraseTySharp] at h₂ heq
+  | sum a₁ b₁ iha ihb =>
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h₁
+    cases τ₂ with
+    | sum a₂ b₂ =>
+      simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h₂
+      simp only [eraseTySharp, HLLC.Ty.sum.injEq] at heq
+      rw [iha h₁.1 h₂.1 heq.1, ihb h₁.2 h₂.2 heq.2]
+    | _ => simp [Ty.hasBorrows, eraseTySharp] at h₂ heq
+  | ref _ _ _ | refMut _ _ _ =>
+    simp [Ty.hasBorrows] at h₁
+
+theorem eraseTySharp_eq_iff_stripRefs_eq {τ₁ τ₂ : Ty} :
+    eraseTySharp τ₁ = eraseTySharp τ₂ ↔ τ₁.stripRefs = τ₂.stripRefs := by
+  constructor
+  · intro heq
+    apply eraseTySharp_inj_of_hasBorrows_false τ₁.hasBorrows_stripRefs τ₂.hasBorrows_stripRefs
+    rw [eraseTySharp_stripRefs, eraseTySharp_stripRefs, heq]
+  · intro heq
+    rw [← eraseTySharp_stripRefs τ₁, ← eraseTySharp_stripRefs τ₂, heq]
+
+theorem eraseTySharp_eq_int_iff_stripRefs_eq_int {τ : Ty} :
+    eraseTySharp τ = .int ↔ τ.stripRefs = .int :=
+  eraseTySharp_eq_iff_stripRefs_eq (τ₁ := τ) (τ₂ := .int)
+
+
+alias eraseTySharp_eq_int_iff_stripRefs_eq := eraseTySharp_eq_int_iff_stripRefs_eq_int
+
+theorem TranslateValHLLC.of_isPlainVal (Ω : State) {v : Val} (hplain : v.isPlainVal = Bool.true) :
+    ∃ e, TranslateValHLLC Ω v e := by
+  induction v with
+  | lit l => exact ⟨_, .lit l⟩
+  | sym σ τ => exact ⟨_, .sym σ τ⟩
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.isPlainVal, Bool.and_eq_true] at hplain
+    obtain ⟨e₀, h₀⟩ := ih₀ hplain.1
+    obtain ⟨e₁, h₁⟩ := ih₁ hplain.2
+    exact ⟨_, .pair h₀ h₁⟩
+  | left v τ ih =>
+    obtain ⟨e, hv⟩ := ih hplain
+    exact ⟨_, .left τ hv⟩
+  | right v τ ih =>
+    obtain ⟨e, hv⟩ := ih hplain
+    exact ⟨_, .right τ hv⟩
+  | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
+    simp [Val.isPlainVal] at hplain
+
+theorem TranslateValHLLC.of_isAnonClearable (Ω : State) {v : Val} (hclear : v.isAnonClearable = Bool.true) :
+    ∃ e, TranslateValHLLC Ω v e := by
+  induction v with
+  | lit l => exact ⟨_, .lit l⟩
+  | bot τ => exact ⟨_, .bot τ⟩
+  | left v τ ih =>
+    obtain ⟨e, he⟩ := ih hclear
+    exact ⟨_, .left τ he⟩
+  | right v τ ih =>
+    obtain ⟨e, he⟩ := ih hclear
+    exact ⟨_, .right τ he⟩
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.isAnonClearable, Bool.and_eq_true] at hclear
+    obtain ⟨e₀, h₀⟩ := ih₀ hclear.1
+    obtain ⟨e₁, h₁⟩ := ih₁ hclear.2
+    exact ⟨_, .pair h₀ h₁⟩
+  | sym _ _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+    cases hclear
+
+theorem HoleOrValToExprHLLC.of_translate {Ω : State} {h : Hole} {v : Val} {e : HLLC.Expr}
+    (htr : TranslateValHLLC Ω v e) :
+    ∃ e', HoleOrValToExprHLLC Ω h v e' := by
+  cases hsome : holeToExprStateHLLC Ω h with
+  | some e' => exact ⟨e', .someHole hsome⟩
+  | none => exact ⟨e, .noneHole hsome htr⟩
+
+theorem HoleOrValToExprHLLC.exists_of_isPlainVal (Ω : State) (h : Hole) {v : Val}
+    (hplain : v.isPlainVal = Bool.true) :
+    ∃ e, HoleOrValToExprHLLC Ω h v e := by
+  obtain ⟨e, he⟩ := TranslateValHLLC.of_isPlainVal Ω hplain
+  exact HoleOrValToExprHLLC.of_translate he
+
+theorem holeToExprHLLC_ne_none {h : Hole} (hnot : h.insideAbs = Bool.false) :
+    ∃ e, holeToExprHLLC h = some e := by
+  induction h with
+  | id x => exact ⟨.var (identToHLLC x), rfl⟩
+  | abs _ _ => simp [Hole.insideAbs] at hnot
+  | step h step ih =>
+    simp only [Hole.insideAbs] at hnot
+    obtain ⟨e, he⟩ := ih hnot
+    cases step with
+    | fst => exact ⟨.fst e, by simp [holeToExprHLLC, he]⟩
+    | snd => exact ⟨.snd e, by simp [holeToExprHLLC, he]⟩
+    | borrowMut => exact ⟨e, by simp [holeToExprHLLC, he]⟩
+    | loanShr => exact ⟨e, by simp [holeToExprHLLC, he]⟩
+    | left => exact ⟨.matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic, by simp [holeToExprHLLC, he]⟩
+    | right => exact ⟨.matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0)), by simp [holeToExprHLLC, he]⟩
+
+theorem TranslateValHLLC.of_stripLoans_bot {Ω : State} {v : Val} {τ : Ty}
+    (hbot : v.stripLoans = .bot τ) :
+    TranslateValHLLC Ω v (.val (defaultHLLCVal τ)) := by
+  induction v with
+  | bot τ' =>
+    simp only [Val.stripLoans] at hbot
+    cases hbot
+    exact .bot τ
+  | loanShr ℓ w ih =>
+    simp only [Val.stripLoans] at hbot
+    exact .loanShr ℓ (ih hbot)
+  | lit _ | sym _ _ | pair _ _ | left _ _ | right _ _ | borrowMut _ _
+  | borrowShr _ _ | borrowRes _ _ | loanMut _ _ | ignored _ =>
+    simp [Val.stripLoans] at hbot
+
+theorem TranslateValHLLC.of_stripLoans_loanMut {Ω : State} {v : Val} {ℓ : Loan} {τ : Ty}
+    (hloan : v.stripLoans = .loanMut ℓ τ) :
+    TranslateValHLLC Ω v (.val (defaultHLLCVal τ)) := by
+  induction v with
+  | loanMut ℓ' τ' =>
+    simp only [Val.stripLoans] at hloan
+    cases hloan
+    exact .loanMut ℓ τ
+  | loanShr ℓ' w ih =>
+    simp only [Val.stripLoans] at hloan
+    exact .loanShr ℓ' (ih hloan)
+  | lit _ | sym _ _ | bot _ | pair _ _ | left _ _ | right _ _ | borrowMut _ _
+  | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+    simp [Val.stripLoans] at hloan
+
+theorem HoleOrValToExprHLLC.exists_of_lookup_not_insideAbs (Ω : State) {h : Hole} {v : Val}
+    (hlook : Ω.lookup h = some v) (hnotInAbs : h.insideAbs = Bool.false) :
+    ∃ e, HoleOrValToExprHLLC Ω h v e := by
+  cases hsome : holeToExprStateHLLC Ω h with
+  | some e => exact ⟨e, .someHole hsome⟩
+  | none =>
+    obtain ⟨e_h, he_h⟩ := holeToExprHLLC_ne_none hnotInAbs
+    have h_unfold := hsome
+    dsimp [holeToExprStateHLLC] at h_unfold
+    rw [hlook, Option.map_some] at h_unfold
+    generalize hstrip : v.stripLoans = w at h_unfold
+    cases w with
+    | bot τ =>
+      exact ⟨_, .noneHole hsome (TranslateValHLLC.of_stripLoans_bot hstrip)⟩
+    | loanMut ℓ τ =>
+      exact ⟨_, .noneHole hsome (TranslateValHLLC.of_stripLoans_loanMut hstrip)⟩
+    | sym σ τ =>
+      contradiction
+    | borrowMut ℓ' u =>
+      cases u with
+      | sym σ τ => contradiction
+      | _ =>
+        rw [he_h] at h_unfold
+        contradiction
+    | _ =>
+      rw [he_h] at h_unfold
+      contradiction
+
+theorem HoleOrValToExprHLLC.exists_of_lookup_borrowMut_not_insideAbs (Ω : State) {h : Hole} {ℓ : Loan} {v : Val}
+    (hlook : Ω.lookup h = some (.borrowMut ℓ v)) (hnotInAbs : h.insideAbs = Bool.false) :
+    ∃ e, HoleOrValToExprHLLC Ω h v e := by
+  cases hsome : holeToExprStateHLLC Ω h with
+  | some e => exact ⟨e, .someHole hsome⟩
+  | none =>
+    obtain ⟨e_h, he_h⟩ := holeToExprHLLC_ne_none hnotInAbs
+    have h_unfold := hsome
+    dsimp [holeToExprStateHLLC] at h_unfold
+    rw [hlook, Option.map_some] at h_unfold
+    cases v with
+    | sym σ τ => contradiction
+    | _ =>
+      rw [he_h] at h_unfold
+      contradiction
+
+theorem HoleOrValToExprHLLC.exists_of_lookup_loanShr_not_insideAbs (Ω : State) {h : Hole} {ℓ : Loan} {v : Val}
+    (hlook : Ω.lookup h = some (.loanShr ℓ v)) (hnotInAbs : h.insideAbs = Bool.false) :
+    ∃ e, HoleOrValToExprHLLC Ω h v e := by
+  cases hsome : holeToExprStateHLLC Ω h with
+  | some e => exact ⟨e, .someHole hsome⟩
+  | none =>
+    obtain ⟨e_h, he_h⟩ := holeToExprHLLC_ne_none hnotInAbs
+    have h_unfold := hsome
+    dsimp [holeToExprStateHLLC] at h_unfold
+    rw [hlook, Option.map_some] at h_unfold
+    simp only [Val.stripLoans] at h_unfold
+    generalize hstrip : v.stripLoans = w at h_unfold
+    cases w with
+    | bot τ =>
+      exact ⟨_, .noneHole hsome (TranslateValHLLC.of_stripLoans_bot hstrip)⟩
+    | loanMut ℓ' τ =>
+      exact ⟨_, .noneHole hsome (TranslateValHLLC.of_stripLoans_loanMut hstrip)⟩
+    | sym σ τ => contradiction
+    | borrowMut ℓ' u =>
+      cases u with
+      | sym σ τ => contradiction
+      | _ =>
+        rw [he_h] at h_unfold
+        contradiction
+    | _ =>
+      rw [he_h] at h_unfold
+      contradiction
+
+theorem TranslateValHLLC.exists {Ω : State} (v : Val)
+    (hfind : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true →
+      ∃ w e, Ω.findSharedLoanVal? ℓ = some w ∧ TranslateValHLLC Ω w e) :
+    ∃ e, TranslateValHLLC Ω v e := by
+  induction v with
+  | lit l => exact ⟨_, .lit l⟩
+  | sym σ τ => exact ⟨_, .sym σ τ⟩
+  | bot τ => exact ⟨_, .bot τ⟩
+  | loanMut ℓ τ => exact ⟨_, .loanMut ℓ τ⟩
+  | ignored τ => exact ⟨_, .ignored τ⟩
+  | left v τ ih =>
+    obtain ⟨e, he⟩ := ih (fun ℓ h => hfind ℓ (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨_, .left τ he⟩
+  | right v τ ih =>
+    obtain ⟨e, he⟩ := ih (fun ℓ h => hfind ℓ (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨_, .right τ he⟩
+  | pair v₀ v₁ ih₀ ih₁ =>
+    obtain ⟨e₀, h₀⟩ := ih₀ (fun ℓ h => hfind ℓ (by simp [Val.containsBorrowShrRes, h]))
+    obtain ⟨e₁, h₁⟩ := ih₁ (fun ℓ h => hfind ℓ (by simp [Val.containsBorrowShrRes, h]))
+    exact ⟨_, .pair h₀ h₁⟩
+  | borrowMut ℓ v ih =>
+    obtain ⟨e, he⟩ := ih (fun ℓ' h => hfind ℓ' (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨_, .borrowMut ℓ he⟩
+  | loanShr ℓ v ih =>
+    obtain ⟨e, he⟩ := ih (fun ℓ' h => hfind ℓ' (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨_, .loanShr ℓ he⟩
+  | borrowShr ℓ τ =>
+    obtain ⟨w, e, hfind_w, hw⟩ := hfind ℓ (by simp [Val.containsBorrowShrRes])
+    exact ⟨e, .borrowShr τ hfind_w hw⟩
+  | borrowRes ℓ τ =>
+    obtain ⟨w, e, hfind_w, hw⟩ := hfind ℓ (by simp [Val.containsBorrowShrRes])
+    exact ⟨e, .borrowRes τ hfind_w hw⟩
+
+theorem EvalVal.exists {Ω : State} (ρ : HLLCEnv) (v : Val)
+    (hfind : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true →
+      ∃ w hv?, Ω.findSharedLoanVal? ℓ = some w ∧ EvalVal Ω ρ w hv?) :
+    ∃ hv?, EvalVal Ω ρ v hv? := by
+  induction v with
+  | lit l => exact ⟨some (.lit (evalLit l)), .lit l⟩
+  | sym σ τ => exact ⟨ρ.lookup? (symVar σ), .sym σ τ⟩
+  | bot τ => exact ⟨none, .bot τ⟩
+  | loanMut ℓ τ => exact ⟨none, .loanMut ℓ τ⟩
+  | ignored τ => exact ⟨none, .ignored τ⟩
+  | left v τ ih =>
+    obtain ⟨hv?, he⟩ := ih (fun ℓ h => hfind ℓ (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?.map .inl, .left τ he⟩
+  | right v τ ih =>
+    obtain ⟨hv?, he⟩ := ih (fun ℓ h => hfind ℓ (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?.map .inr, .right τ he⟩
+  | pair v₀ v₁ ih₀ ih₁ =>
+    obtain ⟨hv₀?, h₀⟩ := ih₀ (fun ℓ h => hfind ℓ (by simp [Val.containsBorrowShrRes, h]))
+    obtain ⟨hv₁?, h₁⟩ := ih₁ (fun ℓ h => hfind ℓ (by simp [Val.containsBorrowShrRes, h]))
+    exact ⟨pairHLLCOpt hv₀? hv₁?, .pair h₀ h₁⟩
+  | borrowMut ℓ v ih =>
+    obtain ⟨hv?, he⟩ := ih (fun ℓ' h => hfind ℓ' (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?, .borrowMut ℓ he⟩
+  | loanShr ℓ v ih =>
+    obtain ⟨hv?, he⟩ := ih (fun ℓ' h => hfind ℓ' (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?, .loanShr ℓ he⟩
+  | borrowShr ℓ τ =>
+    obtain ⟨w, hv?, hfind_w, hw⟩ := hfind ℓ (by simp [Val.containsBorrowShrRes])
+    exact ⟨hv?, .borrowShr τ hfind_w hw⟩
+  | borrowRes ℓ τ =>
+    obtain ⟨w, hv?, hfind_w, hw⟩ := hfind ℓ (by simp [Val.containsBorrowShrRes])
+    exact ⟨hv?, .borrowRes τ hfind_w hw⟩
+
+theorem EvalValWithPrev.exists {Ω : State} (ρ : HLLCEnv) (v : Val) (prev? : Option HLLC.Val)
+    (hfind : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true →
+      ∃ w hv?, Ω.findSharedLoanVal? ℓ = some w ∧ EvalVal Ω ρ w hv?) :
+    ∃ hv?, EvalValWithPrev Ω ρ v prev? hv? := by
+  induction v generalizing prev? with
+  | lit l => exact ⟨some (.lit (evalLit l)), .lit l prev?⟩
+  | sym σ τ => exact ⟨ρ.lookup? (symVar σ), .sym σ τ prev?⟩
+  | bot τ => exact ⟨prev?, .bot τ prev?⟩
+  | loanMut ℓ τ => exact ⟨prev?, .loanMut ℓ τ prev?⟩
+  | ignored τ => exact ⟨none, .ignored τ prev?⟩
+  | left v τ ih =>
+    obtain ⟨hv?, he⟩ := ih (inlPrevHLLCOpt prev?) (fun ℓ h => hfind ℓ (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?.map .inl, .left τ he⟩
+  | right v τ ih =>
+    obtain ⟨hv?, he⟩ := ih (inrPrevHLLCOpt prev?) (fun ℓ h => hfind ℓ (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?.map .inr, .right τ he⟩
+  | pair v₀ v₁ ih₀ ih₁ =>
+    obtain ⟨hv₀?, h₀⟩ := ih₀ (fstHLLCOpt prev?) (fun ℓ h => hfind ℓ (by simp [Val.containsBorrowShrRes, h]))
+    obtain ⟨hv₁?, h₁⟩ := ih₁ (sndHLLCOpt prev?) (fun ℓ h => hfind ℓ (by simp [Val.containsBorrowShrRes, h]))
+    exact ⟨pairHLLCOpt hv₀? hv₁?, .pair h₀ h₁⟩
+  | borrowMut ℓ v ih =>
+    obtain ⟨hv?, he⟩ := ih prev? (fun ℓ' h => hfind ℓ' (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?, .borrowMut ℓ he⟩
+  | loanShr ℓ v ih =>
+    obtain ⟨hv?, he⟩ := ih prev? (fun ℓ' h => hfind ℓ' (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?, .loanShr ℓ he⟩
+  | borrowShr ℓ τ =>
+    obtain ⟨w, hv?, hfind_w, hw⟩ := hfind ℓ (by simp [Val.containsBorrowShrRes])
+    exact ⟨hv?, .borrowShr τ prev? hfind_w hw⟩
+  | borrowRes ℓ τ =>
+    obtain ⟨w, hv?, hfind_w, hw⟩ := hfind ℓ (by simp [Val.containsBorrowShrRes])
+    exact ⟨hv?, .borrowRes τ prev? hfind_w hw⟩
+
+theorem EvalValDefault.exists {Ω : State} (ρ : HLLCEnv) (v : Val)
+    (hfind : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true →
+      ∃ w hv?, Ω.findSharedLoanVal? ℓ = some w ∧ EvalValDefault Ω ρ w hv?) :
+    ∃ hv?, EvalValDefault Ω ρ v hv? := by
+  induction v with
+  | lit l => exact ⟨some (.lit (evalLit l)), .lit l⟩
+  | sym σ τ => exact ⟨ρ.lookup? (symVar σ), .sym σ τ⟩
+  | bot τ => exact ⟨some (defaultHLLCVal τ), .bot τ⟩
+  | loanMut ℓ τ => exact ⟨some (defaultHLLCVal τ), .loanMut ℓ τ⟩
+  | ignored τ => exact ⟨some (defaultHLLCVal τ), .ignored τ⟩
+  | left v τ ih =>
+    obtain ⟨hv?, he⟩ := ih (fun ℓ h => hfind ℓ (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?.map .inl, .left τ he⟩
+  | right v τ ih =>
+    obtain ⟨hv?, he⟩ := ih (fun ℓ h => hfind ℓ (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?.map .inr, .right τ he⟩
+  | pair v₀ v₁ ih₀ ih₁ =>
+    obtain ⟨hv₀?, h₀⟩ := ih₀ (fun ℓ h => hfind ℓ (by simp [Val.containsBorrowShrRes, h]))
+    obtain ⟨hv₁?, h₁⟩ := ih₁ (fun ℓ h => hfind ℓ (by simp [Val.containsBorrowShrRes, h]))
+    exact ⟨pairHLLCOpt hv₀? hv₁?, .pair h₀ h₁⟩
+  | borrowMut ℓ v ih =>
+    obtain ⟨hv?, he⟩ := ih (fun ℓ' h => hfind ℓ' (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?, .borrowMut ℓ he⟩
+  | loanShr ℓ v ih =>
+    obtain ⟨hv?, he⟩ := ih (fun ℓ' h => hfind ℓ' (by simpa [Val.containsBorrowShrRes] using h))
+    exact ⟨hv?, .loanShr ℓ he⟩
+  | borrowShr ℓ τ =>
+    obtain ⟨w, hv?, hfind_w, hw⟩ := hfind ℓ (by simp [Val.containsBorrowShrRes])
+    exact ⟨hv?, .borrowShr τ hfind_w hw⟩
+  | borrowRes ℓ τ =>
+    obtain ⟨w, hv?, hfind_w, hw⟩ := hfind ℓ (by simp [Val.containsBorrowShrRes])
+    exact ⟨hv?, .borrowRes τ hfind_w hw⟩
+
+theorem EvalHoleOrVal.exists {Ω : State} (ρ : HLLCEnv) (h : Hole) (v : Val)
+    (hfind : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true →
+      ∃ w hv₀? hv₁?, Ω.findSharedLoanVal? ℓ = some w ∧
+        EvalVal Ω ρ w hv₀? ∧ EvalValDefault Ω ρ w hv₁?) :
+    ∃ hv?, EvalHoleOrVal Ω ρ h v hv? := by
+  cases hhole : holeToExprStateHLLC Ω h with
+  | some e =>
+    obtain ⟨hv?, hev⟩ := EvalValWithPrev.exists ρ v (evalHolePrev? ρ h)
+      (fun ℓ hc => let ⟨w, hv₀?, _, hfw, hw₀, _⟩ := hfind ℓ hc; ⟨w, hv₀?, hfw, hw₀⟩)
+    exact ⟨hv?, .someHole hhole hev⟩
+  | none =>
+    obtain ⟨hv?, hev⟩ := EvalValDefault.exists ρ v
+      (fun ℓ hc => let ⟨w, _, hv₁?, hfw, _, hw₁⟩ := hfind ℓ hc; ⟨w, hv₁?, hfw, hw₁⟩)
+    exact ⟨hv?, .noneHole hhole hev⟩
+
+theorem EvalVal.toTranslateValHLLC {Ω : State} {ρ : HLLCEnv} {v : Val} {hv? : Option HLLC.Val}
+    (hev : EvalVal Ω ρ v hv?) : ∃ e, TranslateValHLLC Ω v e := by
+  induction hev with
+  | lit l => exact ⟨_, .lit l⟩
+  | sym σ τ => exact ⟨_, .sym σ τ⟩
+  | bot τ => exact ⟨_, .bot τ⟩
+  | loanMut ℓ τ => exact ⟨_, .loanMut ℓ τ⟩
+  | ignored τ => exact ⟨_, .ignored τ⟩
+  | pair _ _ ih₀ ih₁ => obtain ⟨e₀, h₀⟩ := ih₀; obtain ⟨e₁, h₁⟩ := ih₁; exact ⟨_, .pair h₀ h₁⟩
+  | left τ _ ih => obtain ⟨e, he⟩ := ih; exact ⟨_, .left τ he⟩
+  | right τ _ ih => obtain ⟨e, he⟩ := ih; exact ⟨_, .right τ he⟩
+  | borrowMut ℓ _ ih => obtain ⟨e, he⟩ := ih; exact ⟨_, .borrowMut ℓ he⟩
+  | loanShr ℓ _ ih => obtain ⟨e, he⟩ := ih; exact ⟨_, .loanShr ℓ he⟩
+  | borrowShr τ hfind _ ih => obtain ⟨e, he⟩ := ih; exact ⟨e, .borrowShr τ hfind he⟩
+  | borrowRes τ hfind _ ih => obtain ⟨e, he⟩ := ih; exact ⟨e, .borrowRes τ hfind he⟩
+
+theorem EvalValDefault.toTranslateValHLLC {Ω : State} {ρ : HLLCEnv} {v : Val} {hv? : Option HLLC.Val}
+    (hev : EvalValDefault Ω ρ v hv?) : ∃ e, TranslateValHLLC Ω v e := by
+  induction hev with
+  | lit l => exact ⟨_, .lit l⟩
+  | sym σ τ => exact ⟨_, .sym σ τ⟩
+  | bot τ => exact ⟨_, .bot τ⟩
+  | loanMut ℓ τ => exact ⟨_, .loanMut ℓ τ⟩
+  | ignored τ => exact ⟨_, .ignored τ⟩
+  | pair _ _ ih₀ ih₁ => obtain ⟨e₀, h₀⟩ := ih₀; obtain ⟨e₁, h₁⟩ := ih₁; exact ⟨_, .pair h₀ h₁⟩
+  | left τ _ ih => obtain ⟨e, he⟩ := ih; exact ⟨_, .left τ he⟩
+  | right τ _ ih => obtain ⟨e, he⟩ := ih; exact ⟨_, .right τ he⟩
+  | borrowMut ℓ _ ih => obtain ⟨e, he⟩ := ih; exact ⟨_, .borrowMut ℓ he⟩
+  | loanShr ℓ _ ih => obtain ⟨e, he⟩ := ih; exact ⟨_, .loanShr ℓ he⟩
+  | borrowShr τ hfind _ ih => obtain ⟨e, he⟩ := ih; exact ⟨e, .borrowShr τ hfind he⟩
+  | borrowRes τ hfind _ ih => obtain ⟨e, he⟩ := ih; exact ⟨e, .borrowRes τ hfind he⟩
+
+theorem EvalHoleOrVal.toHoleOrValToExprHLLC {Ω : State} {ρ : HLLCEnv} {h : Hole} {v : Val} {hv? : Option HLLC.Val}
+    (hev : EvalHoleOrVal Ω ρ h v hv?) : ∃ e, HoleOrValToExprHLLC Ω h v e := by
+  cases hev with
+  | someHole hsome _ => exact ⟨_, .someHole hsome⟩
+  | noneHole hnone hd => obtain ⟨e, he⟩ := hd.toTranslateValHLLC; exact ⟨e, .noneHole hnone he⟩
+
+theorem HoleOrValToExprHLLC.of_isPlainVal (Ω : State) (h : Hole) {v : Val}
+    (hplain : v.isPlainVal = Bool.true) : ∃ e, HoleOrValToExprHLLC Ω h v e := by
+  cases hsome : holeToExprStateHLLC Ω h with
+  | some e => exact ⟨e, .someHole hsome⟩
+  | none => obtain ⟨e, he⟩ := TranslateValHLLC.of_isPlainVal Ω hplain; exact ⟨e, .noneHole hsome he⟩
+
 
 end LeanDev.LLBCSharp

@@ -2,9 +2,12 @@ import LeanDev.LLBCSharp.Basic.Syntax
 import LeanDev.LLBCSharp.Basic.Val
 import LeanDev.LLBCSharp.Basic.State
 import LeanDev.LLBCSharp.Basic.Holes
-import LeanDev.LLBCSharp.HLLC.Basic.Semantics
+import LeanDev.LLBCSharp.Basic.Semantics
 import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
-import LeanDev.HLLC
+import LeanDev.HLLC.Syntax
+import LeanDev.HLLC.Semantics
+import LeanDev.HLLC.Typing
+import LeanDev.HLLC.Determinism
 
 namespace LeanDev.LLBCSharp
 open LeanDev.HLLC (TyEnv HasType ValHasType ArgsHaveType FunWellTyped ProgWellTyped)
@@ -709,7 +712,7 @@ theorem Val.findSharedLoan?_some_implies {v : Val} {ℓ : Loan} {w : Val}
     exact ih h
   | _ => simp [Val.findSharedLoan?] at h
 
-theorem Val.findSharedLoan?_eq_none_iff {v : Val} {ℓ : Loan} :
+private theorem Val.findSharedLoan?_eq_none_iff {v : Val} {ℓ : Loan} :
     v.findSharedLoan? ℓ = none ↔ v.containsLoanShr ℓ = Bool.false := by
   induction v with
   | loanShr ℓ' u ih =>
@@ -1097,7 +1100,7 @@ theorem EnvWellTypedWith.holeHasType_of_lookup {Ω : State} {Γ : TyEnv} {L : Lo
       cases hlook
       exact .loanShr (ih (v := .loanShr ℓ v) hnotAbs hloan (Or.inl rfl))
 
-theorem holeToExprHLLC_eq_none_of_insideAbs {h : Hole} (ht : h.insideAbs = Bool.true) :
+private theorem holeToExprHLLC_eq_none_of_insideAbs {h : Hole} (ht : h.insideAbs = Bool.true) :
     holeToExprHLLC h = none := by
   induction h with
   | id _ => simp [Hole.insideAbs] at ht
@@ -1291,7 +1294,7 @@ theorem Val.containsLoanShrWithVal_false_of_canTakeMutBor {v : Val} (h : v.canTa
     (ℓ : Loan) (w : Val) : v.containsLoanShrWithVal ℓ w = Bool.false := by
   induction v <;> simp_all [Val.canTakeMutBor, Val.containsLoanShrWithVal]
 
-theorem Val.containsLoanShr_false_of_canEndMutBor {v : Val} (h : v.canEndMutBor = Bool.true) (ℓ : Loan) :
+private theorem Val.containsLoanShr_false_of_canEndMutBor {v : Val} (h : v.canEndMutBor = Bool.true) (ℓ : Loan) :
     v.containsLoanShr ℓ = Bool.false := by
   induction v <;> simp_all [Val.canEndMutBor, Val.containsLoanShr]
 
@@ -1299,7 +1302,7 @@ theorem Val.containsLoanShrWithVal_false_of_canEndMutBor {v : Val} (h : v.canEnd
     (ℓ : Loan) (w : Val) : v.containsLoanShrWithVal ℓ w = Bool.false := by
   induction v <;> simp_all [Val.canEndMutBor, Val.containsLoanShrWithVal]
 
-theorem Val.containsLoanShr_false_of_hasNoLoansOrBorrows {v : Val}
+private theorem Val.containsLoanShr_false_of_hasNoLoansOrBorrows {v : Val}
     (h : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) : v.containsLoanShr ℓ = Bool.false := by
   induction v <;> simp_all [Val.hasNoLoansOrBorrows, Val.containsLoanShr]
 

@@ -2,24 +2,14 @@ import LeanDev.Examples.Utils.JoinCollapse
 
 namespace LeanDev.LLBCSharp
 
-/-! ## Computable `SymEvalStmt` & Modular Call (`InstSig`) Helpers -/
-
-theorem SymEvalStmt.seq_singleton {prog : Prog} {Ω₀ Ω₁ : State} {s₀ s₁ : Stmt} {S : List (Outcome × State)}
-    (h₀ : SymEvalStmt prog Ω₀ s₀ [(.unit, Ω₁)])
-    (h₁ : SymEvalStmt prog Ω₁ s₁ S) :
-    SymEvalStmt prog Ω₀ (.seq s₀ s₁) S := by
-  simpa using SymEvalStmt.seq h₀ (.consUnit h₁ (.nil s₁))
+/-! ## Computable Statement & Modular Call (`InstSig`) Helpers -/
 
 /-- Whether a hole is a top-level environment identifier hole `.id id`. -/
 def Hole.isIdHole : Hole → Bool
   | .id _ => Bool.true
   | _ => Bool.false
 
-theorem Hole.ne_id_of_isIdHole_false {h : Hole} (hh : h.isIdHole = Bool.false) :
-    ∀ id, h ≠ .id id := by
-  cases h <;> simp [Hole.isIdHole] at hh ⊢
-
-/-- Boolean check for the `hty_p` side condition of `SymEvalStmt.assign` / `SymEvalStmt.callSymbolic`:
+/-- Boolean check for the `hty_p` side condition of assignment / modular calls:
     unless the overwritten value `v_p` is a `⊥` at a top-level variable hole, its type (modulo
     references) must agree with the destination place type `τ`. -/
 def checkAssignTyP (Ω' : State) (v_p : Val) (h : Hole) (τ : Ty) : Bool :=
@@ -40,7 +30,7 @@ theorem stripRefs_eq_of_checkAssignTyP {Ω' : State} {v_p : Val} {h : Hole} {τ 
       | step _ _ => simp [Hole.isIdHole] at hid
   · exact heq
 
-/-- Boolean check for the `hty_bor` side condition of `SymEvalStmt.assign` / `SymEvalStmt.callSymbolic`:
+/-- Boolean check for the `hty_bor` side condition of assignment / modular calls:
     when writing inside a borrowed value, the new value must have the same type (up to regions)
     as the overwritten one. -/
 def checkAssignTyBor (h : Hole) (v v_p : Val) : Bool :=
@@ -55,49 +45,7 @@ theorem eqUpToRegions_of_checkAssignTyBor {h : Hole} {v v_p : Val}
   · rw [hin] at hfalse; cases hfalse
   · exact heq
 
-/-- Computable single-step assignment `Ω ⊢_{llbc#} p := rv ⇝ [(.unit, Ω')]`. -/
-def stepAssign? (Ω : State) (p : Place) (rv : Rval) : Option State :=
-  withNat Ω.nextLoan fun ℓ =>
-  withNat Ω.nextSym fun σ =>
-  match evalRval? Ω ℓ σ rv with
-  | some (v, Ω') =>
-    match resolvePlace? Ω' .mut p with
-    | some h =>
-      match Ω'.lookup h, Ω'.update h v with
-      | some v_p, some Ω'' =>
-        withNat Ω''.nextUnnamed fun u =>
-        if v_p.canOverwriteInAssign && (Ω'' (.unnamed u)).isNone &&
-           decide (v_p.sizeof = p.ty.sizeof) && decide (v.sizeof = p.ty.sizeof) &&
-           Ω.envTypesPreserved Ω' &&
-           decide (EqUpToRegions (stateValTy Ω' v) p.ty) &&
-           checkAssignTyP Ω' v_p h p.ty &&
-           checkAssignTyBor h v v_p then
-          some (Ω''.set (.unnamed u) v_p)
-        else none
-      | _, _ => none
-    | none => none
-  | none => none
-
-theorem symEvalStmt_assign_of_stepAssign? {prog : Prog} {Ω Ω' : State} {p : Place} {rv : Rval}
-    (h : stepAssign? Ω p rv = some Ω' := by decide) :
-    SymEvalStmt prog Ω (.assign p rv) [(.unit, Ω')] := by
-  simp only [stepAssign?, withNat_eq] at h
-  split at h <;> try contradiction
-  rename_i v Ω₁ hrv
-  split at h <;> try contradiction
-  rename_i h_hole hres
-  split at h <;> try contradiction
-  rename_i v_p Ω₂ hlook hupd
-  split at h <;> try contradiction
-  rename_i hcond
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
-  rcases hcond with ⟨⟨⟨⟨⟨⟨⟨hover, hfresh⟩, hsz_p⟩, hsz_v⟩, htys⟩, hty_v⟩, hty_p⟩, hty_bor⟩
-  injection h with hEq; subst hEq
-  exact .assign (evalRval_of_evalRval? hrv) (resolvePlace_of_resolvePlace? hres) hlook hover hupd
-    (Option.isNone_iff_eq_none.mp hfresh) hsz_p hsz_v htys hty_v
-    (stripRefs_eq_of_checkAssignTyP hty_p) (eqUpToRegions_of_checkAssignTyBor hty_bor)
-
-/-- Computable single-step output `Ω ⊢_{llbc#} output p ⇝ [(.unit, Ω)]`. -/
+/-- Computable single-step output check for `output p`. -/
 def stepOutput? (Ω : State) (p : Place) : Option State :=
   match readPlace? Ω .imm p with
   | some v =>
@@ -105,17 +53,6 @@ def stepOutput? (Ω : State) (p : Place) : Option State :=
     | some _ => some Ω
     | none => none
   | none => none
-
-theorem symEvalStmt_output_of_stepOutput? {prog : Prog} {Ω Ω' : State} {p : Place}
-    (h : stepOutput? Ω p = some Ω' := by decide) :
-    SymEvalStmt prog Ω (.output p) [(.unit, Ω')] := by
-  simp only [stepOutput?] at h
-  split at h <;> try contradiction
-  rename_i v hrd
-  split at h <;> try contradiction
-  rename_i v' hcopy
-  injection h with hEq; subst hEq
-  exact .output (readPlace_of_readPlace? hrd) (copyVal_of_copyVal? hcopy)
 
 /-- Computable argument list evaluation `EvalArgs .llbcSharp`. -/
 def evalArgs? (Ω : State) : List Operand → Option (List Val × State)
@@ -822,113 +759,7 @@ theorem Val.containsLoan_false_of_disjointLoans {v₁ v₂ : Val}
   simp only [Val.disjointLoans, List.all_eq_true, Bool.not_eq_true'] at h
   exact h ℓ (Val.mem_allLoans_iff.mpr h₁)
 
-private theorem imp_false_of_or_not {a b : Bool} (hc : (a || !b) = Bool.true) :
-    a = Bool.false → b = Bool.false := by
-  intro ha
-  simp only [Bool.or_eq_true, Bool.not_eq_true'] at hc
-  rcases hc with h | h
-  · rw [ha] at h; cases h
-  · exact h
-
-/-- Computable modular call step `SymEvalStmt.callSymbolic`. -/
-def stepCall? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName) (args : List Operand) : Option State :=
-  match prog.findFun? fnName with
-  | some fd =>
-    match evalArgs? Ω₀ args with
-    | some (argVals, Ω_n) =>
-      let paramTys := fd.params.map Prod.snd
-      let absIds := List.range' Ω_n.nextAbsId fd.regions.length
-      let σ₀ := Ω_n.nextSym
-      let ℓ₀ := argVals.foldr (fun v acc => max v.nextLoanBound acc) Ω_n.nextLoan
-      match projOutputVal? Ω_n σ₀ ℓ₀ fd.retTy with
-      | some v_out =>
-        if absIds.all (fun id => !Ω_n.hasAbsId id) &&
-           wellTypedArgs? Ω_n fd.regions argVals paramTys &&
-           fd.regions.all (fun ρ => (projInputs? ρ argVals paramTys).isSome) &&
-           argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
-           argVals.all (fun v => v_out.disjointLoans v) &&
-           Ω₀.envTypesPreserved Ω_n &&
-           decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
-           (fd.params.any (fun (_, τ) => τ.hasMutBorrows) || !fd.retTy.hasMutBorrows) then
-          let A_in := projInputsMap argVals paramTys
-          let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
-          let As := (absIds.zip fd.regions).map (fun (id, ρ) =>
-            { absId := id
-              regions := [ρ]
-              vals := (A_in ρ).flatMap Val.flattenProjInput ++ A_out ρ })
-          let Ω_abs := Ω_n.pushAbsList As
-          match resolvePlace? Ω_abs .mut dest with
-          | some h =>
-            match Ω_abs.lookup h, Ω_abs.update h v_out with
-            | some v_p, some Ω' =>
-              let u := Ω'.nextUnnamed
-              if v_p.canOverwriteInAssign && (Ω' (.unnamed u)).isNone &&
-                 decide (v_p.sizeof = dest.ty.sizeof) && decide (v_out.sizeof = dest.ty.sizeof) &&
-                 decide (EqUpToRegions (stateValTy Ω_abs v_out) dest.ty) &&
-                 checkAssignTyP Ω_abs v_p h dest.ty &&
-                 checkAssignTyBor h v_out v_p then
-                some (Ω'.set (.unnamed u) v_p)
-              else none
-            | _, _ => none
-          | none => none
-        else none
-      | none => none
-    | none => none
-  | none => none
-
-theorem symEvalStmt_call_of_stepCall? {prog : Prog} {Ω₀ Ω_post : State}
-    {dest : Place} {fnName : FunName} {args : List Operand}
-    (h : stepCall? prog Ω₀ dest fnName args = some Ω_post := by decide) :
-    SymEvalStmt prog Ω₀ (.call dest fnName args) [(.unit, Ω_post)] := by
-  simp only [stepCall?] at h
-  split at h <;> try contradiction
-  rename_i fd hfd
-  split at h <;> try contradiction
-  rename_i argVals Ω_n hargs
-  split at h <;> try contradiction
-  rename_i v_out hout
-  split at h <;> try contradiction
-  rename_i hcond₁
-  simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond₁
-  rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨hfreshAbs, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hret_noMut⟩
-  split at h <;> try contradiction
-  rename_i h_hole hres
-  split at h <;> try contradiction
-  rename_i v_p Ω' hlook hupd
-  split at h <;> try contradiction
-  rename_i hcond₂
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond₂
-  rcases hcond₂ with ⟨⟨⟨⟨⟨⟨hover, hfreshAnon⟩, hsz_p⟩, hsz_v⟩, hty_out⟩, hty_p⟩, hty_bor⟩
-  injection h with hEq; subst hEq
-  let paramTys := fd.params.map Prod.snd
-  let absIds := List.range' Ω_n.nextAbsId fd.regions.length
-  let σ₀ := Ω_n.nextSym
-  let ℓ₀ := argVals.foldr (fun v acc => max v.nextLoanBound acc) Ω_n.nextLoan
-  let A_in := projInputsMap argVals paramTys
-  let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
-  let As : List RegionAbs := (absIds.zip fd.regions).map (fun (id, ρ) =>
-    { absId := id
-      regions := [ρ]
-      vals := (A_in ρ).flatMap Val.flattenProjInput ++ A_out ρ })
-  have hinst : InstSig Ω_n fd.regions paramTys argVals fd.retTy As v_out := by
-    refine .mk (List.length_range') (List.nodup_range')
-      (fun id hid => State.freshAbsId_of_hasAbsId_false (hfreshAbs id hid))
-      (wellTypedArgs_of_wellTypedArgs? htyped)
-      (fun ρ hρ => ?_)
-      (projOutput_of_projOutputVal? hout)
-      (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
-      (fun v hv _ hout_l => Val.containsLoan_false_of_disjointLoans (hdisjOut v hv) hout_l)
-    · obtain ⟨vs', hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
-      change ProjInputs ρ argVals (fd.params.map Prod.snd) ((projInputs? ρ argVals (fd.params.map Prod.snd)).getD [])
-      rw [hvs']
-      exact projInputs_of_projInputs? hvs'
-  exact .callSymbolic hfd (evalArgs_of_evalArgs? hargs) hinst rfl
-    (resolvePlace_of_resolvePlace? hres) hlook hover hupd
-    (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v htys_args hret_regs
-    (imp_false_of_or_not hret_noMut) hty_out
-    (stripRefs_eq_of_checkAssignTyP hty_p) (eqUpToRegions_of_checkAssignTyBor hty_bor)
-
-/-! ## Automatic Reorganization Heuristic and Multi-Statement Evaluator (`evalStmtAuto?`) -/
+/-! ## Automatic Reorganization Heuristics -/
 
 /-- Find the first loan (`loan^m` or `loan^s`) occurring in a value `v`. -/
 def Val.firstLoan? : Val → Option Loan
@@ -1257,47 +1088,6 @@ def pickReorgForStmt? (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : 
         | none => none
   | _ => none
 
-/-- Continuation evaluator for `SymEvalCont`. -/
-def evalContAuto? (eval : State → Stmt → Option (List (Outcome × State))) :
-    List (Outcome × State) → Stmt → Option (List (Outcome × State))
-  | [], _ => some []
-  | (r, Ω) :: rest, s₁ =>
-    if r == .unit then
-      match eval Ω s₁, evalContAuto? eval rest s₁ with
-      | some S₁, some S_rest => some (S₁ ++ S_rest)
-      | _, _ => none
-    else
-      match evalContAuto? eval rest s₁ with
-      | some S_rest => some ((r, Ω) :: S_rest)
-      | none => none
-
-theorem symEvalCont_of_evalContAuto? {prog : Prog} {eval : State → Stmt → Option (List (Outcome × State))}
-    (heval : ∀ Ω s S, eval Ω s = some S → SymEvalStmt prog Ω s S)
-    {S₀ S : List (Outcome × State)} {s₁ : Stmt}
-    (h : evalContAuto? eval S₀ s₁ = some S) :
-    SymEvalCont prog S₀ s₁ S := by
-  induction S₀ generalizing S with
-  | nil =>
-    simp only [evalContAuto?, Option.some.injEq] at h
-    subst h; exact .nil s₁
-  | cons hd rest ih =>
-    rcases hd with ⟨r, Ω⟩
-    simp only [evalContAuto?] at h
-    split at h
-    · rename_i hr
-      have hr_eq : r = .unit := eq_of_beq hr
-      subst hr_eq
-      split at h <;> try contradiction
-      rename_i S₁ S_rest h₁ hrest
-      injection h with hEq; subst hEq
-      exact .consUnit (heval Ω s₁ S₁ h₁) (ih hrest)
-    · rename_i hr
-      have hr_ne : r ≠ .unit := fun hEq => by subst hEq; simp at hr
-      split at h <;> try contradiction
-      rename_i S_rest hrest
-      injection h with hEq; subst hEq
-      exact .consNonUnit hr_ne (ih hrest)
-
 /-- Continuation evaluator for `loop s` over exit outcome branches (`r ≠ .cont 0`). -/
 def evalLoopContAuto? : List (Outcome × State) → Option (List (Outcome × State))
   | [] => some []
@@ -1322,55 +1112,6 @@ def evalLoopContAuto? : List (Outcome × State) → Option (List (Outcome × Sta
     | some S_rest => some ((.ret, Ω) :: S_rest)
     | none => none
   | _ :: _ => none
-
-theorem symEvalLoopCont_of_evalLoopContAuto? {prog : Prog} {S_exit S : List (Outcome × State)} {s : Stmt}
-    (h : evalLoopContAuto? S_exit = some S) :
-    SymEvalLoopCont prog S_exit s S := by
-  induction S_exit generalizing S with
-  | nil =>
-    simp only [evalLoopContAuto?, Option.some.injEq] at h
-    subst h; exact .nil s
-  | cons hd rest ih =>
-    rcases hd with ⟨r, Ω⟩
-    cases r with
-    | brk i =>
-      cases i with
-      | zero =>
-        simp only [evalLoopContAuto?] at h
-        split at h <;> try contradiction
-        rename_i S_rest hrest
-        injection h with hEq; subst hEq
-        exact .consBreakInner (ih hrest)
-      | succ i =>
-        simp only [evalLoopContAuto?] at h
-        split at h <;> try contradiction
-        rename_i S_rest hrest
-        injection h with hEq; subst hEq
-        exact .consBreakOuter (ih hrest)
-    | cont i =>
-      cases i with
-      | zero =>
-        simp [evalLoopContAuto?] at h
-      | succ i =>
-        simp only [evalLoopContAuto?] at h
-        split at h <;> try contradiction
-        rename_i S_rest hrest
-        injection h with hEq; subst hEq
-        exact .consContinueOuter (ih hrest)
-    | panic =>
-      simp only [evalLoopContAuto?] at h
-      split at h <;> try contradiction
-      rename_i S_rest hrest
-      injection h with hEq; subst hEq
-      exact .consPanic (ih hrest)
-    | ret =>
-      simp only [evalLoopContAuto?] at h
-      split at h <;> try contradiction
-      rename_i S_rest hrest
-      injection h with hEq; subst hEq
-      exact .consReturn (ih hrest)
-    | unit =>
-      simp [evalLoopContAuto?] at h
 
 /-- Select loop invariant abstraction and steps for a mutable borrow variable `p`. -/
 def pickLoopInvariant (fixedAbs : List AbsId) (Ω : State) (p : Var) (ℓ_cur : Loan) (v₀ : Val) :
@@ -1402,47 +1143,12 @@ def joinStateList? (Ω₀ : State) : List State → Option State
     | some Ω₀₁ => joinStateList? Ω₀₁ rest
     | none => none
 
-theorem stateRel_of_joinStateList? {Ω₀ : State} {rest : List State} {Ω_joined : State}
-    (h : joinStateList? Ω₀ rest = some Ω_joined) :
-    StateRel Ω₀ Ω_joined ∧ ∀ Ω' ∈ rest, StateRel Ω' Ω_joined := by
-  induction rest generalizing Ω₀ with
-  | nil =>
-    simp only [joinStateList?, Option.some.injEq] at h
-    subst h
-    exact ⟨StateRel.refl Ω₀, by intro _ hmem; cases hmem⟩
-  | cons Ω₁ tl ih =>
-    simp only [joinStateList?] at h
-    split at h <;> try contradiction
-    rename_i Ω₀₁ hjc
-    have ⟨hrel₀, hrel₁⟩ := stateRel_of_joinAndCollapse? hjc
-    have ⟨hrel₀₁, hrel_tl⟩ := ih h
-    refine ⟨StateRel.trans hrel₀ hrel₀₁, ?_⟩
-    intro Ω' hmem
-    rcases List.mem_cons.mp hmem with rfl | htl
-    · exact StateRel.trans hrel₁ hrel₀₁
-    · exact hrel_tl Ω' htl
-
-/-- Extract all `.unit`-outcome states from `S`. -/
-def unitStates (S : List (Outcome × State)) : List State :=
-  (S.filter (fun p => p.1 == Outcome.unit)).map Prod.snd
-
-/-- Extract all non-`.unit`-outcome branches from `S`. -/
-def nonUnitBranches (S : List (Outcome × State)) : List (Outcome × State) :=
-  S.filter (fun p => p.1 != Outcome.unit)
-
 /-- Find the loan ID `ℓ` of the first borrow (`borrow^m ℓ _`, `borrow^s ℓ`, `borrow^r ℓ`) in `v`. -/
 def Val.firstBorrowLoan? : Val → Option Loan
   | .borrowMut ℓ _ | .borrowShr ℓ _ | .borrowRes ℓ _ => some ℓ
   | .left v _ | .right v _ | .loanShr _ v => v.firstBorrowLoan?
   | .pair v₀ v₁ => v₀.firstBorrowLoan?.orElse (fun _ => v₁.firstBorrowLoan?)
   | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => none
-
-/-- Find the first loan (`loan^m` or `loan^s`) occurring strictly inside a `.borrowMut _ w` subvalue of `v`. -/
-def Val.firstLoanInsideBorrowMut? : Val → Option Loan
-  | .borrowMut _ w => w.firstLoan?
-  | .left v _ | .right v _ | .loanShr _ v => v.firstLoanInsideBorrowMut?
-  | .pair v₀ v₁ => v₀.firstLoanInsideBorrowMut?.orElse (fun _ => v₁.firstLoanInsideBorrowMut?)
-  | _ => none
 
 /-- Find the first orphaned shared loan (`loan^s ℓ _`) in `v` that has no remaining `borrow^s`/`borrow^r` in `Ω`
     and is not in `keepLoans`. -/
@@ -1513,213 +1219,6 @@ def pickPostReorgStep? (fixedAbs : List AbsId) (botVars : List Var) (keepLoans :
         | .unnamed _ => none
       orphanShr?.bind (stepToEndLoan? fixedAbs Ω 10)
 
-/-- Iteratively apply `pickStep?` via `runReorgStep?` up to `fuel` steps, returning the final state. -/
-def runPostReorgLoop (pickStep? : State → Option ReorgStep) : Nat → State → State
-  | 0, Ω => Ω
-  | fuel + 1, Ω =>
-    match pickStep? Ω with
-    | some step =>
-      match runReorgStep? Ω step with
-      | some Ω₁ => runPostReorgLoop pickStep? fuel Ω₁
-      | none => Ω
-    | none => Ω
-
-theorem reorg_runPostReorgLoop (pickStep? : State → Option ReorgStep) (fuel : Nat) (Ω : State) :
-    Reorg .llbcSharp Ω (runPostReorgLoop pickStep? fuel Ω) := by
-  induction fuel generalizing Ω with
-  | zero => exact .none Ω
-  | succ fuel ih =>
-    simp only [runPostReorgLoop]
-    split
-    · split
-      · rename_i step _ Ω₁ hstep
-        exact .seq (reorg_of_runReorgStep? hstep) (ih Ω₁)
-      · exact .none Ω
-    · exact .none Ω
-
-/-- Apply a total reorganization function `f : Outcome → State → State` to every branch in `S₀`. -/
-def postReorgOutcomes (f : Outcome → State → State) (S₀ : List (Outcome × State)) :
-    List (Outcome × State) :=
-  S₀.map (fun (r, Ω₀) => (r, f r Ω₀))
-
-theorem symEvalStmt_of_postReorgOutcomes {prog : Prog} {Ω : State} {s : Stmt}
-    {S₀ : List (Outcome × State)} {f : Outcome → State → State}
-    (heval : SymEvalStmt prog Ω s S₀)
-    (hf : ∀ r Ω₀, Reorg .llbcSharp Ω₀ (f r Ω₀)) :
-    SymEvalStmt prog Ω s (postReorgOutcomes f S₀) := by
-  refine .postReorg heval ?_ ?_
-  · intro r Ω₀ hmem
-    exact ⟨f r Ω₀, List.mem_map_of_mem hmem, hf r Ω₀⟩
-  · intro r Ω₁ hmem
-    obtain ⟨⟨r', Ω₀⟩, hmem₀, hEq⟩ := List.mem_map.mp hmem
-    rcases Prod.mk.inj hEq with ⟨rfl, rfl⟩
-    exact ⟨Ω₀, hmem₀, hf _ Ω₀⟩
-
-/-- Post-reorganize `.unit` branch outcomes prior to joining by ending borrows in variables that are `.bot`
-    on another branch, dead shared/reserved borrows in `.unnamed`, and orphaned shared loans. -/
-def postReorgForJoin (fixedAbs : List AbsId) (S₀ : List (Outcome × State)) : List (Outcome × State) :=
-  let uStates := unitStates S₀
-  let botVars := uStates.flatMap State.botVars
-  let firstLoans := match uStates with | Ω₀ :: _ => Ω₀.allLoansInNamedVars | [] => []
-  let commonLoans := firstLoans.filter (fun ℓ => uStates.all (fun Ω_u => Ω_u.hasLoan ℓ && !Ω_u.hasBorrowShrRes ℓ))
-  postReorgOutcomes
-    (fun r Ω =>
-      if r == Outcome.unit then
-        runPostReorgLoop (pickPostReorgStep? fixedAbs botVars commonLoans) 10 Ω
-      else Ω)
-    S₀
-
-theorem symEvalStmt_of_postReorgForJoin {prog : Prog} {fixedAbs : List AbsId}
-    {Ω : State} {s : Stmt} {S₀ : List (Outcome × State)}
-    (heval : SymEvalStmt prog Ω s S₀) :
-    SymEvalStmt prog Ω s (postReorgForJoin fixedAbs S₀) := by
-  unfold postReorgForJoin
-  apply symEvalStmt_of_postReorgOutcomes heval
-  intro r Ω₀
-  split
-  · exact reorg_runPostReorgLoop _ 10 Ω₀
-  · exact .none Ω₀
-
-/-- Post-reorganize `.cont 0` loop-body outcomes prior to loop-invariant checking/widening by ending
-    borrows in variables that were `.bot` at loop entry `Ω₀`, dead shared/reserved borrows in `.unnamed`,
-    and orphaned shared loans. -/
-def postReorgForLoopBody (fixedAbs : List AbsId) (Ω₀ : State) (S_body : List (Outcome × State)) :
-    List (Outcome × State) :=
-  let botVars := Ω₀.botVars
-  let keepLoans := Ω₀.allLoansInNamedVars.filter (fun ℓ => !Ω₀.hasBorrowShrRes ℓ)
-  postReorgOutcomes
-    (fun r Ω =>
-      if r == Outcome.cont 0 then
-        runPostReorgLoop (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω
-      else Ω)
-    S_body
-
-theorem symEvalStmt_of_postReorgForLoopBody {prog : Prog} {fixedAbs : List AbsId}
-    {Ω₀ Ω_inv : State} {body : Stmt} {S_body : List (Outcome × State)}
-    (heval : SymEvalStmt prog Ω_inv body S_body) :
-    SymEvalStmt prog Ω_inv body (postReorgForLoopBody fixedAbs Ω₀ S_body) := by
-  unfold postReorgForLoopBody
-  apply symEvalStmt_of_postReorgOutcomes heval
-  intro r Ω_b
-  split
-  · exact reorg_runPostReorgLoop _ 10 Ω_b
-  · exact .none Ω_b
-
-private theorem mem_unitStates {S : List (Outcome × State)} {Ω : State}
-    (h : (Outcome.unit, Ω) ∈ S) : Ω ∈ unitStates S := by
-  unfold unitStates
-  exact List.mem_map_of_mem (List.mem_filter.mpr ⟨h, by simp⟩)
-
-private theorem of_mem_unitStates {S : List (Outcome × State)} {Ω : State}
-    (h : Ω ∈ unitStates S) : (Outcome.unit, Ω) ∈ S := by
-  unfold unitStates at h
-  obtain ⟨⟨r, Ω'⟩, hmem_f, rfl⟩ := List.mem_map.mp h
-  obtain ⟨hmem, hr⟩ := List.mem_filter.mp hmem_f
-  simp only [beq_iff_eq] at hr
-  subst hr
-  exact hmem
-
-private theorem mem_nonUnitBranches {S : List (Outcome × State)} {r : Outcome} {Ω : State}
-    (h : (r, Ω) ∈ S) (hne : r ≠ Outcome.unit) : (r, Ω) ∈ nonUnitBranches S := by
-  unfold nonUnitBranches
-  exact List.mem_filter.mpr ⟨h, bne_iff_ne.mpr hne⟩
-
-private theorem of_mem_nonUnitBranches {S : List (Outcome × State)} {r : Outcome} {Ω : State}
-    (h : (r, Ω) ∈ nonUnitBranches S) : (r, Ω) ∈ S :=
-  (List.mem_filter.mp h).1
-
-/-- Try joining all `.unit` outcomes in `S₀` without post-reorganization, returning `some S_joined`
-    if there are at least 2 `.unit` branches and `joinStateList?` succeeds. -/
-def joinUnitOutcomesRaw? (S₀ : List (Outcome × State)) : Option (List (Outcome × State)) :=
-  match unitStates S₀ with
-  | Ω₀ :: Ω₁ :: rest =>
-    match joinStateList? Ω₀ (Ω₁ :: rest) with
-    | some Ω_joined => some ((.unit, Ω_joined) :: nonUnitBranches S₀)
-    | none => none
-  | _ => none
-
-theorem symEvalStmt_of_joinUnitOutcomesRaw? {prog : Prog} {Ω : State} {s : Stmt}
-    {S₀ S : List (Outcome × State)}
-    (heval : SymEvalStmt prog Ω s S₀)
-    (h : joinUnitOutcomesRaw? S₀ = some S) :
-    SymEvalStmt prog Ω s S := by
-  unfold joinUnitOutcomesRaw? at h
-  cases hu : unitStates S₀ with
-  | nil => simp [hu] at h
-  | cons Ω₀ tl =>
-    cases tl with
-    | nil => simp [hu] at h
-    | cons Ω₁ rest =>
-      simp only [hu] at h
-      cases hj : joinStateList? Ω₀ (Ω₁ :: rest) with
-      | none => simp [hj] at h
-      | some Ω_joined =>
-        simp only [hj, Option.some.injEq] at h
-        subst h
-        have ⟨hrel₀, hrel_rest⟩ := stateRel_of_joinStateList? hj
-        refine .join heval ?_ ?_
-        · intro r Ω_b hmem
-          by_cases hr : r = Outcome.unit
-          · subst hr
-            have hmem_u : Ω_b ∈ Ω₀ :: Ω₁ :: rest := hu ▸ mem_unitStates hmem
-            rcases List.mem_cons.mp hmem_u with rfl | htl
-            · exact ⟨Ω_joined, List.mem_cons_self, hrel₀⟩
-            · exact ⟨Ω_joined, List.mem_cons_self, hrel_rest Ω_b htl⟩
-          · exact ⟨Ω_b, List.mem_cons_of_mem _ (mem_nonUnitBranches hmem hr), StateRel.refl Ω_b⟩
-        · intro r Ω_t hmem
-          rcases List.mem_cons.mp hmem with hhead | htl
-          · rcases Prod.mk.inj hhead with ⟨rfl, rfl⟩
-            have hmem₀ : Ω₀ ∈ unitStates S₀ := by rw [hu]; exact List.mem_cons_self
-            exact ⟨Ω₀, of_mem_unitStates hmem₀, hrel₀⟩
-          · exact ⟨Ω_t, of_mem_nonUnitBranches htl, StateRel.refl Ω_t⟩
-
-/-- Post-reorganize `.unit` outcomes via `postReorgForJoin` (`SymEvalStmt.postReorg`) and fold
-    `joinAndCollapse?` over them (`SymEvalStmt.join`), falling back to raw join or `S₀` if needed. -/
-def joinUnitOutcomes (fixedAbs : List AbsId := []) (S₀ : List (Outcome × State)) : List (Outcome × State) :=
-  match S₀ with
-  | [] | [_] => S₀
-  | _ :: _ :: _ =>
-    match joinUnitOutcomesRaw? (postReorgForJoin fixedAbs S₀) with
-    | some S_joined => S_joined
-    | none =>
-      match joinUnitOutcomesRaw? S₀ with
-      | some S_joined_raw => S_joined_raw
-      | none => S₀
-
-theorem symEvalStmt_of_joinUnitOutcomes {prog : Prog} {fixedAbs : List AbsId} {Ω : State} {s : Stmt}
-    {S₀ : List (Outcome × State)}
-    (heval : SymEvalStmt prog Ω s S₀) :
-    SymEvalStmt prog Ω s (joinUnitOutcomes fixedAbs S₀) := by
-  unfold joinUnitOutcomes
-  split
-  · exact heval
-  · exact heval
-  · split
-    · rename_i S_joined hj
-      exact symEvalStmt_of_joinUnitOutcomesRaw? (symEvalStmt_of_postReorgForJoin heval) hj
-    · split
-      · rename_i S_joined_raw hj_raw
-        exact symEvalStmt_of_joinUnitOutcomesRaw? heval hj_raw
-      · exact heval
-
-/-- Whether any branch in `S` exits early or jumps to a loop (`brk`, `cont`, `ret`). -/
-def hasEarlyExitOrJump (S : List (Outcome × State)) : Bool :=
-  S.any (fun (r, _) => match r with | .brk _ | .cont _ | .ret => Bool.true | _ => Bool.false)
-
-/-- Join `.unit` outcomes across `S₀ ++ S₁` when no branch in `S₀ ++ S₁` produces `brk`, `cont`, or `ret`
-    (matching Aeneas `InterpStatements.ml`). -/
-def joinBranchesIfNoExit (fixedAbs : List AbsId := []) (S₀ S₁ : List (Outcome × State)) : List (Outcome × State) :=
-  if hasEarlyExitOrJump (S₀ ++ S₁) then S₀ ++ S₁ else joinUnitOutcomes fixedAbs (S₀ ++ S₁)
-
-theorem symEvalStmt_of_joinBranchesIfNoExit {prog : Prog} {fixedAbs : List AbsId} {Ω : State} {s : Stmt}
-    {S₀ S₁ : List (Outcome × State)}
-    (heval : SymEvalStmt prog Ω s (S₀ ++ S₁)) :
-    SymEvalStmt prog Ω s (joinBranchesIfNoExit fixedAbs S₀ S₁) := by
-  unfold joinBranchesIfNoExit
-  split
-  · exact heval
-  · exact symEvalStmt_of_joinUnitOutcomes heval
-
 /-- Synthesize `StateRelStep`s that clear or move-to-abs any variable in `Ω₀` that is `.bot τ` in `Ω_target`,
     erase plain `.unnamed` bindings, and simplify any resulting region abstractions. -/
 def clearVarsToTargetBotSteps (Ω_target Ω₀ : State) : List StateRelStep :=
@@ -1746,33 +1245,23 @@ def clearVarsToTargetBotSteps (Ω_target Ω₀ : State) : List StateRelStep :=
 def clearVarsToTargetBot (Ω_target Ω₀ : State) : State :=
   (runStateRelSteps? Ω₀ (clearVarsToTargetBotSteps Ω_target Ω₀)).getD Ω₀
 
+private def stateRelStepsReachTarget (Ω : State) (steps : List StateRelStep) (Ω_target : State) : Bool :=
+  match runStateRelSteps? Ω steps with
+  | some Ω' => Ω'.stateBeq Ω_target
+  | none => Bool.false
+
 /-- Check whether `StateRel Ω Ω_target` holds either directly via `steps` or via `clearVarsToTargetBotSteps`
     followed by `joinAndCollapse? Ω_cleared Ω_target` and `solveStateRelSteps Ω_joined Ω_target`. -/
 def checkStateRelWithJoin (Ω : State) (steps : List StateRelStep) (Ω_target : State) : Bool :=
-  if checkStateRelToTarget Ω steps Ω_target then Bool.true
+  if stateRelStepsReachTarget Ω steps Ω_target then Bool.true
   else
     match runStateRelSteps? Ω (clearVarsToTargetBotSteps Ω_target Ω) with
     | some Ω_cleared =>
       match joinAndCollapse? Ω_cleared Ω_target with
       | some Ω_joined =>
-        checkStateRelToTarget Ω_joined (solveStateRelSteps Ω_joined Ω_target) Ω_target
+        stateRelStepsReachTarget Ω_joined (solveStateRelSteps Ω_joined Ω_target) Ω_target
       | none => Bool.false
     | none => Bool.false
-
-theorem stateRel_of_checkStateRelWithJoin {Ω : State} {steps : List StateRelStep} {Ω_target : State}
-    (h : checkStateRelWithJoin Ω steps Ω_target = Bool.true) :
-    StateRel Ω Ω_target := by
-  unfold checkStateRelWithJoin at h
-  split at h
-  · rename_i hdirect
-    exact stateRel_of_checkStateRelToTarget hdirect
-  · split at h <;> try contradiction
-    rename_i Ω_cleared hclear
-    split at h <;> try contradiction
-    rename_i Ω_joined hjoin
-    exact StateRel.trans (stateRel_of_runStateRelSteps? hclear)
-      (StateRel.trans (stateRel_of_joinAndCollapse? hjoin).1
-        (stateRel_of_checkStateRelToTarget h))
 
 /-- Synthesize the fast-path loop continuation steps when `Ω` has a single primary
     mutable-borrow loop variable. -/
@@ -1814,7 +1303,7 @@ def fastLoopContSteps (fixedAbs : List AbsId) (Ω Ω_inv Ω_body : State) : List
 /-- Synthesize `StateRelStep`s showing that a loop `continue 0` branch `Ω_body` refines `Ω_inv`. -/
 def solveLoopContSteps (Ω_inv Ω_body : State) (fastSteps : List StateRelStep := []) :
     List StateRelStep :=
-  if !fastSteps.isEmpty && checkStateRelToTarget Ω_body fastSteps Ω_inv then
+  if !fastSteps.isEmpty && stateRelStepsReachTarget Ω_body fastSteps Ω_inv then
     fastSteps
   else
     solveStateRelSteps Ω_body Ω_inv
@@ -1894,7 +1383,7 @@ def synthesizeLoopInvariant?
           let cont_branches := S_body.filter (fun (r, _) => r == Outcome.cont 0)
           let checkCont : Outcome × State → Bool := fun (_, Ω_body) =>
             let fastSteps := fastLoopContSteps fixedAbs Ω₀ Ω_inv Ω_body
-            !fastSteps.isEmpty && checkStateRelToTarget Ω_body fastSteps Ω_inv
+            !fastSteps.isEmpty && stateRelStepsReachTarget Ω_body fastSteps Ω_inv
           if cont_branches.all checkCont then some (Ω_inv, steps_init) else none
         | none => none
       | none => none
@@ -1911,7 +1400,7 @@ def synthesizeLoopInvariant?
         let contStates := (S_body.filter (fun (r, _) => r == Outcome.cont 0)).map Prod.snd
         let okNow :=
           if k == iterFuel then
-            contStates.all (fun Ω_b => checkStateRelToTarget Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand)
+            contStates.all (fun Ω_b => stateRelStepsReachTarget Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand)
           else
             contStates.all (fun Ω_b => checkStateRelWithJoin Ω_b (solveStateRelSteps Ω_b Ω_cand) Ω_cand)
         if okNow then
@@ -1920,11 +1409,11 @@ def synthesizeLoopInvariant?
           let clearedCont := contStates.map (clearVarsToTargetBot Ω_cand)
           let (Ω_plain, changed) := widenStatePlainList Ω_cand clearedCont
           let tryPlain? :=
-            if changed && contStates.all (fun Ω_b => checkStateRelToTarget Ω_b (solveStateRelSteps Ω_b Ω_plain) Ω_plain) then
+            if changed && contStates.all (fun Ω_b => stateRelStepsReachTarget Ω_b (solveStateRelSteps Ω_b Ω_plain) Ω_plain) then
               match evalBody Ω_plain with
               | some S_plain =>
                 let contPlain := (S_plain.filter (fun (r, _) => r == Outcome.cont 0)).map Prod.snd
-                if contPlain.all (fun Ω_b => checkStateRelToTarget Ω_b (solveStateRelSteps Ω_b Ω_plain) Ω_plain) then
+                if contPlain.all (fun Ω_b => stateRelStepsReachTarget Ω_b (solveStateRelSteps Ω_b Ω_plain) Ω_plain) then
                   some (Ω_plain, solveStateRelSteps Ω₀ Ω_plain)
                 else none
               | none => none
@@ -1934,302 +1423,5 @@ def synthesizeLoopInvariant?
             | some Ω_next => widen k' Ω_next
             | none => none
   widen iterFuel Ω_start
-
-/-- Symbolic statement evaluator parameterized by `joinBranches` (`true` for borrow-checking via `evalStmtAuto?`,
-    `false` only for `TranslateHLLC`'s untrusted continuation-count lookahead `evalStmtUnjoined?`). -/
-def evalStmtAutoCore? (joinBranches : Bool) (fixedAbs : List AbsId)
-    (fuel : Nat) (prog : Prog) (Ω : State) (s : Stmt) (retVar : Var := "ret") :
-    Option (List (Outcome × State)) :=
-  match fuel with
-  | 0 => none
-  | fuel + 1 =>
-    match s with
-    | .skip => some [(.unit, Ω)]
-    | .panic => some [(.panic, Ω)]
-    | .brk i => some [(.brk i, Ω)]
-    | .cont i => some [(.cont i, Ω)]
-    | .ret =>
-      match pickReorgForStmt? fixedAbs Ω .ret retVar with
-      | some step =>
-        match runReorgStep? Ω step with
-        | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ .ret retVar
-        | none => some [(.ret, Ω)]
-      | none => some [(.ret, Ω)]
-    | .seq s₀ s₁ =>
-      match evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s₀ retVar with
-      | some S₀ => evalContAuto? (fun Ω' s' => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s' retVar) S₀ s₁
-      | none => none
-    | .assign p rv =>
-      match stepAssign? Ω p rv with
-      | some Ω' => some [(.unit, Ω')]
-      | none =>
-        match pickReorgForStmt? fixedAbs Ω (.assign p rv) retVar with
-        | some step =>
-          match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.assign p rv) retVar
-          | none => none
-        | none => none
-    | .output p =>
-      match stepOutput? Ω p with
-      | some Ω' => some [(.unit, Ω')]
-      | none =>
-        match pickReorgForStmt? fixedAbs Ω (.output p) retVar with
-        | some step =>
-          match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.output p) retVar
-          | none => none
-        | none => none
-    | .call dest fnName args =>
-      match stepCall? prog Ω dest fnName args with
-      | some Ω' => some [(.unit, Ω')]
-      | none =>
-        match pickReorgForStmt? fixedAbs Ω (.call dest fnName args) retVar with
-        | some step =>
-          match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.call dest fnName args) retVar
-          | none => none
-        | none => none
-    | .ite cond s₀ s₁ =>
-      match evalOp? Ω Ω.nextSym cond with
-      | some (v, Ω') =>
-        if Ω.envTypesPreserved Ω' then
-          match v with
-          | .lit (.bool Bool.true) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₀ retVar
-          | .lit (.bool Bool.false) => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω' s₁ retVar
-          | _ =>
-            match v.stripLoans with
-            | .sym σ .bool =>
-              match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀ retVar,
-                    evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ retVar with
-              | some S₀, some S₁ =>
-                some (if joinBranches then joinBranchesIfNoExit fixedAbs S₀ S₁ else S₀ ++ S₁)
-              | _, _ => none
-            | _ => none
-        else none
-      | none =>
-        match pickReorgForStmt? fixedAbs Ω (.ite cond s₀ s₁) retVar with
-        | some step =>
-          match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.ite cond s₀ s₁) retVar
-          | none => none
-        | none => none
-    | .matchSum p s₀ s₁ =>
-      match readPlace? Ω .imm p with
-      | some v =>
-        match v.stripLoans with
-        | .left _ _ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s₀ retVar
-        | .right _ _ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω s₁ retVar
-        | .sym σ (.sum τ₀ τ₁) =>
-          let σ₀ := Ω.nextSym
-          let σ₁ := Ω.nextSym + 1
-          if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ then
-            match evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar,
-                  evalStmtAutoCore? joinBranches fixedAbs fuel prog (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar with
-            | some S₀, some S₁ =>
-              some (if joinBranches then joinBranchesIfNoExit fixedAbs S₀ S₁ else S₀ ++ S₁)
-            | _, _ => none
-          else none
-        | _ =>
-          match pickReorgForStmt? fixedAbs Ω (.matchSum p s₀ s₁) retVar with
-          | some step =>
-            match runReorgStep? Ω step with
-            | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.matchSum p s₀ s₁) retVar
-            | none => none
-          | none => none
-      | none =>
-        match pickReorgForStmt? fixedAbs Ω (.matchSum p s₀ s₁) retVar with
-        | some step =>
-          match runReorgStep? Ω step with
-          | some Ω₁ => evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω₁ (.matchSum p s₀ s₁) retVar
-          | none => none
-        | none => none
-    | .loop body =>
-      match synthesizeLoopInvariant? fixedAbs
-              (fun Ω_c => (evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω_c body retVar).map (postReorgForLoopBody fixedAbs Ω)) Ω with
-      | some (Ω_inv, steps_init) =>
-        if checkStateRelWithJoin Ω steps_init Ω_inv then
-          match evalStmtAutoCore? joinBranches fixedAbs fuel prog Ω_inv body retVar with
-          | some S_body_raw =>
-            let S_body := postReorgForLoopBody fixedAbs Ω S_body_raw
-            let cont_branches := S_body.filter (fun (r, _) => r == Outcome.cont 0)
-            let exit_branches := S_body.filter (fun (r, _) => r != Outcome.cont 0)
-            let checkContBranch : Outcome × State → Bool := fun (_, Ω_body) =>
-              checkStateRelWithJoin Ω_body
-                (solveLoopContSteps Ω_inv Ω_body (fastLoopContSteps fixedAbs Ω Ω_inv Ω_body)) Ω_inv
-            if cont_branches.all checkContBranch then
-              match evalLoopContAuto? exit_branches with
-              | some S_exit =>
-                some (if joinBranches then joinUnitOutcomes fixedAbs S_exit else S_exit)
-              | none => none
-            else none
-          | none => none
-        else none
-      | none => none
-
-/-- Multi-path symbolic statement evaluator with automatic reorganization and branch joining. -/
-abbrev evalStmtAuto? (fixedAbs : List AbsId) (fuel : Nat) (prog : Prog) (Ω : State) (s : Stmt)
-    (retVar : Var := "ret") : Option (List (Outcome × State)) :=
-  evalStmtAutoCore? Bool.true fixedAbs fuel prog Ω s retVar
-
-/-- Unjoined lookahead oracle used only by `TranslateHLLC` continuation synthesis
-    (since `SymEvalStmtHLLC` duplicates continuations across branches rather than emitting joinpoints). -/
-abbrev evalStmtUnjoined? (fixedAbs : List AbsId) (fuel : Nat) (prog : Prog) (Ω : State) (s : Stmt)
-    (retVar : Var := "ret") : Option (List (Outcome × State)) :=
-  evalStmtAutoCore? Bool.false fixedAbs fuel prog Ω s retVar
-
-theorem symEvalStmt_of_evalStmtAuto? {fixedAbs : List AbsId} {fuel : Nat} {prog : Prog} {Ω : State} {s : Stmt}
-    {retVar : Var} {S : List (Outcome × State)}
-    (h : evalStmtAuto? fixedAbs fuel prog Ω s retVar = some S := by decide) :
-    SymEvalStmt prog Ω s S := by
-  induction fuel generalizing Ω s S with
-  | zero => simp [evalStmtAuto?, evalStmtAutoCore?] at h
-  | succ fuel ih =>
-    cases s with
-    | skip =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?, Option.some.injEq] at h
-      subst h; exact .skip Ω
-    | panic =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?, Option.some.injEq] at h
-      subst h; exact .panic Ω
-    | brk i =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?, Option.some.injEq] at h
-      subst h; exact .brk Ω i
-    | cont i =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?, Option.some.injEq] at h
-      subst h; exact .cont Ω i
-    | ret =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
-      split at h
-      · rename_i step _
-        split at h
-        · rename_i Ω₁ hstep
-          exact .reorg (reorg_of_runReorgStep? hstep) (ih h)
-        · injection h with hEq; subst hEq; exact .ret Ω
-      · injection h with hEq; subst hEq; exact .ret Ω
-    | seq s₀ s₁ =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
-      split at h <;> try contradiction
-      rename_i S₀ hs₀
-      exact .seq (ih hs₀) (symEvalCont_of_evalContAuto? (fun _ _ _ h' => ih h') h)
-    | assign p rv =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
-      split at h
-      · rename_i Ω' hstep
-        injection h with hEq; subst hEq
-        exact symEvalStmt_assign_of_stepAssign? hstep
-      · split at h <;> try contradiction
-        split at h <;> try contradiction
-        rename_i Ω₁ hreorg
-        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
-    | output p =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
-      split at h
-      · rename_i Ω' hstep
-        injection h with hEq; subst hEq
-        exact symEvalStmt_output_of_stepOutput? hstep
-      · split at h <;> try contradiction
-        split at h <;> try contradiction
-        rename_i Ω₁ hreorg
-        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
-    | call dest fnName args =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?] at h
-      split at h
-      · rename_i Ω' hstep
-        injection h with hEq; subst hEq
-        exact symEvalStmt_call_of_stepCall? hstep
-      · split at h <;> try contradiction
-        split at h <;> try contradiction
-        rename_i Ω₁ hreorg
-        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
-    | ite cond s₀ s₁ =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?, ↓reduceIte] at h
-      split at h
-      · rename_i v Ω' hcond
-        split at h <;> try contradiction
-        rename_i htys
-        split at h
-        · exact .ifTrue (evalOp_of_evalOp? hcond) (ih h) htys
-        · exact .ifFalse (evalOp_of_evalOp? hcond) (ih h) htys
-        · split at h <;> try contradiction
-          rename_i σ hstrip
-          split at h <;> try contradiction
-          rename_i S₀ S₁ hs₀ hs₁
-          injection h with hEq; subst hEq
-          have hs₀' := ih hs₀
-          have hs₁' := ih hs₁
-          rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
-          exact symEvalStmt_of_joinBranchesIfNoExit
-            (.ifSymbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁' htys)
-      · split at h <;> try contradiction
-        split at h <;> try contradiction
-        rename_i Ω₁ hreorg
-        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
-    | matchSum p s₀ s₁ =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?, ↓reduceIte] at h
-      split at h
-      · rename_i v hrd
-        split at h <;> try contradiction
-        · rename_i v' τ₁ hstrip
-          exact .matchSum (readPlace_of_readPlace? hrd) (Or.inl ⟨v', τ₁, hstrip, rfl⟩) (ih h)
-        · rename_i v' τ₀ hstrip
-          exact .matchSum (readPlace_of_readPlace? hrd) (Or.inr ⟨v', τ₀, hstrip, rfl⟩) (ih h)
-        · rename_i σ τ₀ τ₁ hstrip
-          split at h <;> try contradiction
-          rename_i hfresh
-          simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfresh
-          split at h <;> try contradiction
-          rename_i S₀ S₁ hs₀ hs₁
-          injection h with hEq; subst hEq
-          have hs₀' := ih hs₀
-          have hs₁' := ih hs₁
-          rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
-          exact symEvalStmt_of_joinBranchesIfNoExit
-            (.matchSymbolic (readPlace_of_readPlace? hrd) hstrip
-              (State.freshSym_of_hasSym_false hfresh.1)
-              (State.freshSym_of_hasSym_false hfresh.2)
-              hs₀' hs₁')
-        · split at h <;> try contradiction
-          split at h <;> try contradiction
-          rename_i Ω₁ hreorg
-          exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
-      · split at h <;> try contradiction
-        split at h <;> try contradiction
-        rename_i Ω₁ hreorg
-        exact .reorg (reorg_of_runReorgStep? hreorg) (ih h)
-    | loop body =>
-      simp only [evalStmtAuto?, evalStmtAutoCore?, ↓reduceIte] at h
-      split at h <;> try contradiction
-      rename_i Ω_inv steps_init _
-      split at h <;> try contradiction
-      rename_i hinit
-      split at h <;> try contradiction
-      rename_i S_body_raw hbody
-      split at h <;> try contradiction
-      rename_i hcont_ok
-      split at h <;> try contradiction
-      rename_i S_exit hloopCont
-      injection h with hEq; subst hEq
-      let S_body := postReorgForLoopBody fixedAbs Ω S_body_raw
-      have hloop : SymEvalStmt prog Ω (.loop body) S_exit :=
-        .loopFixpoint (S_exit := S_body.filter (fun (r, _) => r != Outcome.cont 0))
-          (stateRel_of_checkStateRelWithJoin hinit)
-          (symEvalStmt_of_postReorgForLoopBody (ih hbody))
-          (by
-            intro r Ω' hmem
-            by_cases hr : (r == Outcome.cont 0)
-            · have hr_eq : r = Outcome.cont 0 := eq_of_beq hr
-              subst hr_eq
-              have hmem_cont : (Outcome.cont 0, Ω') ∈ S_body.filter (fun (r, _) => r == Outcome.cont 0) :=
-                List.mem_filter.mpr ⟨hmem, by simp⟩
-              have hrel := List.all_eq_true.mp hcont_ok (Outcome.cont 0, Ω') hmem_cont
-              exact Or.inl ⟨rfl, stateRel_of_checkStateRelWithJoin hrel⟩
-            · have hr_bne : (r != Outcome.cont 0) = Bool.true := by
-                simp only [bne, hr, Bool.not_false]
-              exact Or.inr (List.mem_filter.mpr ⟨hmem, hr_bne⟩))
-          (by
-            intro r Ω' hmem
-            exact (List.mem_filter.mp hmem).1)
-          (symEvalLoopCont_of_evalLoopContAuto? hloopCont)
-      exact symEvalStmt_of_joinUnitOutcomes hloop
 
 end LeanDev.LLBCSharp

@@ -613,7 +613,8 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
         | none => none
     | .loop body =>
       match synthesizeLoopInvariant? fixedAbs
-              (fun Ω_c => (evalStmtUnjoined? fixedAbs fuel prog Ω_c body retVar).map (postReorgForLoopBody fixedAbs Ω)) Ω with
+              (fun Ω_c => (evalStmtAutoHLLC? fixedAbs fuel prog Ω_c body retVar).map
+                (fun (S_b, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchHLLC fixedAbs Ω p.1 p.2).1)))) Ω with
       | some (Ω_inv, steps_init) =>
         match stateRelToTargetHLLC? Ω steps_init Ω_inv with
         | some K_init =>

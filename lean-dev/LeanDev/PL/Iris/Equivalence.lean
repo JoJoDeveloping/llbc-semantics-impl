@@ -13,6 +13,37 @@ open Iris.ProgramLogic.EctxLanguage.Notation
 
 /-! ## Section 1: Equivalence for `Place`, `Operand`, and `Rval` -/
 
+/-- Inversion of a step from `.proj (.val (.val u₀)) off`. -/
+theorem Step.proj_normalVal_inv {u₀ : PLVal} {off : Nat} {σ : RtState} {e' : Expr} {σ' : RtState}
+    (hs : Step (.proj (.val (.val u₀)) off) σ e' σ') :
+    ∃ addr : Addr, u₀ = [.ptr addr] ∧ e' = .val (.val [.ptr (addr.shift off)]) ∧ σ' = σ := by
+  have hhead := Step.single_hole_val_inv (Ki := .proj off) trivial hs
+  generalize h_e : (EctxItem.proj off).fillItem (.val (.val u₀)) = e₀ at hhead
+  cases hhead with
+  | @projS addr _ _ =>
+    simp only [EctxItem.fillItem, Expr.proj.injEq, Expr.val.injEq, RtVal.val.injEq] at h_e
+    rcases h_e with ⟨rfl, rfl⟩
+    exact ⟨addr, rfl, rfl, rfl⟩
+  | @bubbleEff Ki _ _ _ _ he =>
+    exact False.elim (EctxItem.fillItem_normalVal_ne_fillItem_eff (Ki₀ := .proj off) trivial (h_e.trans he))
+  | _ => cases h_e
+
+/-- Inversion of a step from `.load (.val (.val u₀)) sz`. -/
+theorem Step.load_normalVal_inv {u₀ : PLVal} {sz : Nat} {σ : RtState} {e' : Expr} {σ' : RtState}
+    (hs : Step (.load (.val (.val u₀)) sz) σ e' σ') :
+    ∃ addr : Addr, ∃ v : PLVal,
+      u₀ = [.ptr addr] ∧ σ.readSlice addr sz = some v ∧ e' = .val (.val v) ∧ σ' = σ := by
+  have hhead := Step.single_hole_val_inv (Ki := .load sz) trivial hs
+  generalize h_e : (EctxItem.load sz).fillItem (.val (.val u₀)) = e₀ at hhead
+  cases hhead with
+  | @loadS addr _ v _ hsl =>
+    simp only [EctxItem.fillItem, Expr.load.injEq, Expr.val.injEq, RtVal.val.injEq] at h_e
+    rcases h_e with ⟨rfl, rfl⟩
+    exact ⟨addr, v, rfl, hsl, rfl, rfl⟩
+  | @bubbleEff Ki _ _ _ _ he =>
+    exact False.elim (EctxItem.fillItem_normalVal_ne_fillItem_eff (Ki₀ := .load sz) trivial (h_e.trans he))
+  | _ => cases h_e
+
 /-- Forward simulation for `ResolveAddr`:
     if `ResolveAddr Ω p addr`, then `toRuntimePlace Ω.getEnv? p` reduces to `.val (.val [.ptr addr])`. -/
 theorem resolveAddr_to_steps {Ω : PL.State} {p : Place} {addr : Addr} {σ : RtState}
@@ -32,22 +63,22 @@ theorem resolveAddr_to_steps {Ω : PL.State} {p : Place} {addr : Addr} {σ : RtS
     exact ⟨k₀ + 1, hfill.trans (Steps.one hhead)⟩
   | @deref p₀ addr₀ addr' _ hread ih =>
     obtain ⟨k₀, hk₀⟩ := ih
-    have hfill : Steps k₀ (.deref (toRuntimePlace Ω.getEnv? p₀)) σ
-        (.deref (.val (.val [.ptr addr₀]))) σ :=
-      hk₀.fillItem .deref
+    have hfill : Steps k₀ (.load (toRuntimePlace Ω.getEnv? p₀) 1) σ
+        (.load (.val (.val [.ptr addr₀])) 1) σ :=
+      hk₀.fillItem (.load 1)
     have hread_σ : σ.readSlice addr₀ 1 = some [.ptr addr'] := by
       simpa [RtState.readSlice, hheap] using hread
-    have hhead : Step (.deref (.val (.val [.ptr addr₀]))) σ (.val (.val [.ptr addr'])) σ :=
-      Step.of_headStep (.derefS hread_σ)
+    have hhead : Step (.load (.val (.val [.ptr addr₀])) 1) σ (.val (.val [.ptr addr'])) σ :=
+      Step.of_headStep (.loadS hread_σ)
     exact ⟨k₀ + 1, hfill.trans (Steps.one hhead)⟩
 
-/-- Backward simulation for `ResolveAddr`:
-    any reduction of `toRuntimePlace Ω.getEnv? p` to a value `.val v` leaves `σ` unchanged
-    and produces `v = .val [.ptr addr]` with `ResolveAddr Ω p addr`. -/
-theorem steps_to_resolveAddr {k : Nat} {Ω : PL.State} {p : Place} {σ σ' : RtState} {v : RtVal}
+/-- Backward simulation for `toRuntimePlace`:
+    any reduction of `toRuntimePlace Ω.getEnv? p` to a value `.val v` leaves `σ` unchanged,
+    produces a normal value `v = .val u`, and whenever `u = [.ptr addr]`, `ResolveAddr Ω p addr` holds. -/
+theorem steps_toRuntimePlace_inv {k : Nat} {Ω : PL.State} {p : Place} {σ σ' : RtState} {v : RtVal}
     (hheap : σ.heap = Ω.mem)
     (hsteps : Steps k (toRuntimePlace Ω.getEnv? p) σ (.val v) σ') :
-    σ' = σ ∧ ∃ addr : Addr, v = .val [.ptr addr] ∧ ResolveAddr Ω p addr := by
+    σ' = σ ∧ ∃ u : PLVal, v = .val u ∧ (∀ addr : Addr, u = [.ptr addr] → ResolveAddr Ω p addr) := by
   induction p generalizing k v σ' with
   | var x =>
     simp only [toRuntimePlace] at hsteps
@@ -60,38 +91,39 @@ theorem steps_to_resolveAddr {k : Nat} {Ω : PL.State} {p : Place} {σ σ' : RtS
       rw [henv] at hsteps
       obtain ⟨_, hval, hσ⟩ := Steps.val_inv hsteps
       injection hval with hval'
-      exact ⟨hσ, ⟨bi, 0⟩, hval', .base henv⟩
+      refine ⟨hσ, [.ptr ⟨bi, 0⟩], hval', fun addr h => ?_⟩
+      simp only [List.cons.injEq, Cell.ptr.injEq, and_true] at h
+      subst h
+      exact .base henv
   | proj p₀ off ih =>
     change Steps k ((EctxItem.proj off).fillItem (toRuntimePlace Ω.getEnv? p₀)) σ (.val v) σ' at hsteps
     obtain ⟨k₀, k_rem, v₀, σ₁, _, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val (.proj off) hsteps
-    obtain ⟨hσ₁, addr₀, rfl, hres₀⟩ := ih hk₀
-    rw [hσ₁] at hk_rem
-    have hstep : Steps 1 (.proj (.val (.val [.ptr addr₀])) off) σ (.val (.val [.ptr (addr₀.shift off)])) σ :=
-      Steps.one (Step.of_headStep .projS)
-    obtain ⟨_, hval, hσ'⟩ := Steps.deterministic_val hk_rem hstep
-    exact ⟨hσ', addr₀.shift off, hval, .proj hres₀⟩
-  | deref p₀ ih =>
-    change Steps k (EctxItem.deref.fillItem (toRuntimePlace Ω.getEnv? p₀)) σ (.val v) σ' at hsteps
-    obtain ⟨k₀, k_rem, v₀, σ₁, _, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val .deref hsteps
-    obtain ⟨hσ₁, addr₀, rfl, hres₀⟩ := ih hk₀
+    obtain ⟨hσ₁, u₀, rfl, hres₀_fn⟩ := ih hk₀
     rw [hσ₁] at hk_rem
     cases hk_rem with
     | step hs hrest =>
-      have hhead := Step.single_hole_val_inv (Ki := .deref) trivial hs
-      generalize h_e : EctxItem.deref.fillItem (.val (.val [.ptr addr₀])) = e₀ at hhead
-      cases hhead with
-      | @derefS _ addr' _ hread =>
-        simp only [EctxItem.fillItem, Expr.deref.injEq, Expr.val.injEq, RtVal.val.injEq,
-          List.cons.injEq, Cell.ptr.injEq, and_true] at h_e
-        subst h_e
-        obtain ⟨_, hval, hσ'⟩ := Steps.val_inv hrest
-        injection hval with hval'
-        have hread_Ω : Ω.readSlice addr₀ 1 = some [.ptr addr'] := by
-          simpa [RtState.readSlice, hheap] using hread
-        exact ⟨hσ', addr', hval', .deref hres₀ hread_Ω⟩
-      | @bubbleEff Ki _ _ _ _ he =>
-        exact False.elim (EctxItem.fillItem_normalVal_ne_fillItem_eff (Ki₀ := .deref) trivial (h_e.trans he))
-      | _ => cases h_e
+      obtain ⟨addr₀, rfl, rfl, rfl⟩ := Step.proj_normalVal_inv hs
+      obtain ⟨_, hval, hσ'⟩ := Steps.val_inv hrest
+      injection hval with hval'
+      refine ⟨hσ', [.ptr (addr₀.shift off)], hval', fun addr h => ?_⟩
+      simp only [List.cons.injEq, Cell.ptr.injEq, and_true] at h
+      subst h
+      exact .proj (hres₀_fn addr₀ rfl)
+  | deref p₀ ih =>
+    change Steps k ((EctxItem.load 1).fillItem (toRuntimePlace Ω.getEnv? p₀)) σ (.val v) σ' at hsteps
+    obtain ⟨k₀, k_rem, v₀, σ₁, _, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val (.load 1) hsteps
+    obtain ⟨hσ₁, u₀, rfl, hres₀_fn⟩ := ih hk₀
+    rw [hσ₁] at hk_rem
+    cases hk_rem with
+    | step hs hrest =>
+      obtain ⟨addr₀, u, rfl, hsl, rfl, rfl⟩ := Step.load_normalVal_inv hs
+      obtain ⟨_, hval, hσ'⟩ := Steps.val_inv hrest
+      injection hval with hval'
+      refine ⟨hσ', u, hval', fun addr h => ?_⟩
+      subst h
+      have hread_Ω : Ω.readSlice addr₀ 1 = some [.ptr addr] := by
+        simpa [RtState.readSlice, hheap] using hsl
+      exact .deref (hres₀_fn addr₀ rfl) hread_Ω
 
 /-- `toRuntimePlace env p` never diverges. -/
 theorem not_smallStepDiverges_toRuntimePlace (env : VarEnv) (p : Place) (σ : RtState) :
@@ -109,9 +141,9 @@ theorem not_smallStepDiverges_toRuntimePlace (env : VarEnv) (p : Place) (σ : Rt
     · exact SmallStepDiverges.not_single_hole_val (Ki := .proj off) trivial hdiv_rem
   | deref p₀ ih =>
     intro hdiv
-    rcases SmallStepDiverges.fillItem_inv .deref hdiv with hdiv₀ | ⟨_, _, _, _, hdiv_rem⟩
+    rcases SmallStepDiverges.fillItem_inv (.load 1) hdiv with hdiv₀ | ⟨_, _, _, _, hdiv_rem⟩
     · exact ih σ hdiv₀
-    · exact SmallStepDiverges.not_single_hole_val (Ki := .deref) trivial hdiv_rem
+    · exact SmallStepDiverges.not_single_hole_val (Ki := .load 1) trivial hdiv_rem
 
 /-- Forward simulation for `ReadPlace`:
     if `ReadPlace Ω p sz v`, then `.load (toRuntimePlace Ω.getEnv? p) sz` reduces to `.val (.val v)`. -/
@@ -139,25 +171,67 @@ theorem steps_load_to_readPlace {k : Nat} {Ω : PL.State} {p : Place} {sz : Nat}
     σ' = σ ∧ ∃ u : PLVal, v = .val u ∧ ReadPlace Ω p sz u := by
   change Steps k ((EctxItem.load sz).fillItem (toRuntimePlace Ω.getEnv? p)) σ (.val v) σ' at hsteps
   obtain ⟨k₀, k_rem, v₀, σ₁, _, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val (.load sz) hsteps
-  obtain ⟨hσ₁, addr, rfl, hres⟩ := steps_to_resolveAddr hheap hk₀
+  obtain ⟨hσ₁, u₀, rfl, hres_fn⟩ := steps_toRuntimePlace_inv hheap hk₀
   rw [hσ₁] at hk_rem
   cases hk_rem with
   | step hs hrest =>
-    have hhead := Step.single_hole_val_inv (Ki := .load sz) trivial hs
-    generalize h_e : (EctxItem.load sz).fillItem (.val (.val [.ptr addr])) = e₀ at hhead
-    cases hhead with
-    | @loadS _ _ u _ hsl =>
-      simp only [EctxItem.fillItem, Expr.load.injEq, Expr.val.injEq, RtVal.val.injEq,
-        List.cons.injEq, Cell.ptr.injEq, and_true] at h_e
-      rcases h_e with ⟨rfl, rfl⟩
-      obtain ⟨_, hval, hσ'⟩ := Steps.val_inv hrest
-      injection hval with hval'
-      have hsl_Ω : Ω.readSlice addr sz = some u := by
-        simpa [RtState.readSlice, hheap] using hsl
-      exact ⟨hσ', u, hval', ⟨hres, hsl_Ω⟩⟩
-    | @bubbleEff Ki _ _ _ _ he =>
-      exact False.elim (EctxItem.fillItem_normalVal_ne_fillItem_eff (Ki₀ := .load sz) trivial (h_e.trans he))
-    | _ => cases h_e
+    obtain ⟨addr, u, rfl, hsl, rfl, rfl⟩ := Step.load_normalVal_inv hs
+    obtain ⟨_, hval, hσ'⟩ := Steps.val_inv hrest
+    injection hval with hval'
+    have hsl_Ω : Ω.readSlice addr sz = some u := by
+      simpa [RtState.readSlice, hheap] using hsl
+    exact ⟨hσ', u, hval', ⟨hres_fn addr rfl, hsl_Ω⟩⟩
+
+/-- Any value produced by `EvalOp Ω op v Ω'` has length equal to `op.sizeof`. -/
+theorem _root_.LeanDev.PL.EvalOp.length_eq {Ω Ω' : PL.State} {op : Operand} {v : PLVal}
+    (h : EvalOp Ω op v Ω') : v.length = op.sizeof := by
+  induction h with
+  | copy hread => exact hread.length_eq
+  | const _ => rfl
+  | sumLeft _ ih | sumRight _ ih => simp [Operand.sizeof, sumPad, ih]; omega
+  | pair _ _ ih₀ ih₁ => simp [Operand.sizeof, ih₀, ih₁]
+
+/-- `op.sumPad otherSz` matches `sumPad v otherSz` whenever `EvalOp Ω op v Ω'`. -/
+theorem _root_.LeanDev.PL.EvalOp.sumPad_eq {Ω Ω' : PL.State} {op : Operand} {v : PLVal}
+    (h : EvalOp Ω op v Ω') (otherSz : Nat) :
+    op.sumPad otherSz = sumPad v otherSz := by
+  simp [Operand.sumPad, sumPad, h.length_eq]
+
+/-- Forward step composition for `.splat e₀ e₁`. -/
+theorem Steps.splat {k₀ k₁ : Nat} {e₀ e₁ : Expr} {v₀ v₁ : PLVal} {σ : RtState}
+    (h₀ : Steps k₀ e₀ σ (.val (.val v₀)) σ)
+    (h₁ : Steps k₁ e₁ σ (.val (.val v₁)) σ) :
+    Steps (k₀ + k₁ + 1) (.splat e₀ e₁) σ (.val (.val (v₀ ++ v₁))) σ :=
+  ((h₀.fillItem (.splatL e₁)).trans (h₁.fillItem (.splatR v₀))).trans
+    (Steps.one (Step.of_headStep .splatS))
+
+/-- Backward step inversion for `.splat e₀ e₁`. -/
+theorem Steps.splat_inv {k : Nat} {e₀ e₁ : Expr} {σ σ' : RtState} {v : RtVal}
+    {P₀ P₁ : PLVal → Prop}
+    (hsteps : Steps k (.splat e₀ e₁) σ (.val v) σ')
+    (ih₀ : ∀ {k₀ v₀ σ₁}, Steps k₀ e₀ σ (.val v₀) σ₁ → σ₁ = σ ∧ ∃ u₀, v₀ = .val u₀ ∧ P₀ u₀)
+    (ih₁ : ∀ {k₁ v₁ σ₂}, Steps k₁ e₁ σ (.val v₁) σ₂ → σ₂ = σ ∧ ∃ u₁, v₁ = .val u₁ ∧ P₁ u₁) :
+    σ' = σ ∧ ∃ u, v = .val u ∧ ∃ u₀ u₁, u = u₀ ++ u₁ ∧ P₀ u₀ ∧ P₁ u₁ := by
+  change Steps k ((EctxItem.splatL e₁).fillItem e₀) σ (.val v) σ' at hsteps
+  obtain ⟨k₀, k_rem₀, v₀, σ₁, _, hk₀, hk_rem₀⟩ := Steps.fillItem_reaches_val (.splatL e₁) hsteps
+  obtain ⟨hσ₁, u₀, rfl, hp₀⟩ := ih₀ hk₀
+  rw [hσ₁] at hk_rem₀
+  change Steps k_rem₀ ((EctxItem.splatR u₀).fillItem e₁) σ (.val v) σ' at hk_rem₀
+  obtain ⟨k₁, k_rem₁, v₁, σ₂, _, hk₁, hk_rem₁⟩ := Steps.fillItem_reaches_val (.splatR u₀) hk_rem₀
+  obtain ⟨hσ₂, u₁, rfl, hp₁⟩ := ih₁ hk₁
+  rw [hσ₂] at hk_rem₁
+  have hstep : Steps 1 (.splat (.val (.val u₀)) (.val (.val u₁))) σ (.val (.val (u₀ ++ u₁))) σ :=
+    Steps.one (Step.of_headStep .splatS)
+  obtain ⟨_, hval, hσ'⟩ := Steps.deterministic_val hk_rem₁ hstep
+  exact ⟨hσ', u₀ ++ u₁, hval, u₀, u₁, rfl, hp₀, hp₁⟩
+
+/-- Backward step inversion for a constant normal value `.val (.val u_const)`. -/
+theorem Steps.val_const_inv {k : Nat} {u_const : PLVal} {σ σ' : RtState} {v : RtVal}
+    (hsteps : Steps k (.val (.val u_const)) σ (.val v) σ') :
+    σ' = σ ∧ ∃ u, v = .val u ∧ u = u_const := by
+  obtain ⟨_, hval, hσ'⟩ := Steps.val_inv hsteps
+  injection hval with hval'
+  exact ⟨hσ', u_const, hval', rfl⟩
 
 /-- Forward simulation for `EvalOp`:
     if `EvalOp Ω op v Ω'`, then `toRuntimeOperand Ω.getEnv? op` reduces to `.val (.val v)` leaving `σ` unchanged. -/
@@ -170,32 +244,22 @@ theorem evalOp_to_steps {Ω Ω' : PL.State} {op : Operand} {v : PLVal} {σ : RtS
     exact readPlace_to_steps hheap hread
   | const l =>
     exact ⟨0, .refl _ _⟩
-  | @sumLeft _ _ op₀ sz₁ v₀ _ ih =>
+  | @sumLeft Ω₀ _ op₀ sz₁ v₀ heval₀ ih =>
     obtain ⟨k₀, hk₀⟩ := ih hheap
-    have hfill := hk₀.fillItem (.left sz₁)
-    have hhead : Step (.left (.val (.val v₀)) sz₁) σ (.val (.val (.false :: (v₀ ++ sumPad v₀ sz₁)))) σ :=
-      Step.of_headStep .leftS
-    exact ⟨k₀ + 1, hfill.trans (Steps.one hhead)⟩
-  | @sumRight _ _ op₀ sz₀ v₀ _ ih =>
+    have hpad : Steps 0 (.val (.val (op₀.sumPad sz₁))) σ (.val (.val (sumPad v₀ sz₁))) σ := by
+      rw [heval₀.sumPad_eq sz₁]; exact .refl _ _
+    exact ⟨_, (Steps.refl (.val (.val [.false])) σ).splat (hk₀.splat hpad)⟩
+  | @sumRight Ω₀ _ op₀ sz₀ v₀ heval₀ ih =>
     obtain ⟨k₀, hk₀⟩ := ih hheap
-    have hfill := hk₀.fillItem (.right sz₀)
-    have hhead : Step (.right (.val (.val v₀)) sz₀) σ (.val (.val (.true :: (v₀ ++ sumPad v₀ sz₀)))) σ :=
-      Step.of_headStep .rightS
-    exact ⟨k₀ + 1, hfill.trans (Steps.one hhead)⟩
+    have hpad : Steps 0 (.val (.val (op₀.sumPad sz₀))) σ (.val (.val (sumPad v₀ sz₀))) σ := by
+      rw [heval₀.sumPad_eq sz₀]; exact .refl _ _
+    exact ⟨_, (Steps.refl (.val (.val [.true])) σ).splat (hk₀.splat hpad)⟩
   | @pair Ω₀ Ω₁ Ω₂ op₀ op₁ v₀ v₁ heval₀ _ ih₀ ih₁ =>
     have hΩ₁ : Ω₁ = Ω₀ := heval₀.state_eq
     rw [hΩ₁] at ih₁
     obtain ⟨k₀, hk₀⟩ := ih₀ hheap
     obtain ⟨k₁, hk₁⟩ := ih₁ hheap
-    have hfill₀ : Steps k₀ (.pair (toRuntimeOperand Ω₀.getEnv? op₀) (toRuntimeOperand Ω₀.getEnv? op₁)) σ
-        (.pair (.val (.val v₀)) (toRuntimeOperand Ω₀.getEnv? op₁)) σ :=
-      hk₀.fillItem (.pairL (toRuntimeOperand Ω₀.getEnv? op₁))
-    have hfill₁ : Steps k₁ (.pair (.val (.val v₀)) (toRuntimeOperand Ω₀.getEnv? op₁)) σ
-        (.pair (.val (.val v₀)) (.val (.val v₁))) σ :=
-      hk₁.fillItem (.pairR v₀)
-    have hhead : Step (.pair (.val (.val v₀)) (.val (.val v₁))) σ (.val (.val (v₀ ++ v₁))) σ :=
-      Step.of_headStep .pairS
-    exact ⟨k₀ + k₁ + 1, (hfill₀.trans hfill₁).trans (Steps.one hhead)⟩
+    exact ⟨_, hk₀.splat hk₁⟩
 
 /-- Backward simulation for `EvalOp`:
     if `toRuntimeOperand Ω.getEnv? op` reduces to `.val v`, then `σ' = σ` and `EvalOp Ω op u Ω`. -/
@@ -212,36 +276,39 @@ theorem steps_to_evalOp {k : Nat} {Ω : PL.State} {op : Operand} {σ σ' : RtSta
     injection hval with hval'
     exact ⟨hσ', [.lit l], hval', .const l⟩
   | left op₀ sz₁ ih =>
-    change Steps k ((EctxItem.left sz₁).fillItem (toRuntimeOperand Ω.getEnv? op₀)) σ (.val v) σ' at hsteps
-    obtain ⟨k₀, k_rem, v₀, σ₁, _, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val (.left sz₁) hsteps
-    obtain ⟨hσ₁, u₀, rfl, heval₀⟩ := ih hk₀
-    rw [hσ₁] at hk_rem
-    have hstep : Steps 1 (.left (.val (.val u₀)) sz₁) σ (.val (.val (.false :: (u₀ ++ sumPad u₀ sz₁)))) σ :=
-      Steps.one (Step.of_headStep .leftS)
-    obtain ⟨_, hval, hσ'⟩ := Steps.deterministic_val hk_rem hstep
-    exact ⟨hσ', _, hval, .sumLeft heval₀⟩
+    obtain ⟨hσ', _, rfl, _, _, rfl, rfl, u₀, _, rfl, heval₀, rfl⟩ :=
+      Steps.splat_inv hsteps Steps.val_const_inv
+        (fun hk => Steps.splat_inv hk ih Steps.val_const_inv)
+    rw [heval₀.sumPad_eq sz₁]
+    exact ⟨hσ', _, rfl, .sumLeft heval₀⟩
   | right op₀ sz₀ ih =>
-    change Steps k ((EctxItem.right sz₀).fillItem (toRuntimeOperand Ω.getEnv? op₀)) σ (.val v) σ' at hsteps
-    obtain ⟨k₀, k_rem, v₀, σ₁, _, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val (.right sz₀) hsteps
-    obtain ⟨hσ₁, u₀, rfl, heval₀⟩ := ih hk₀
-    rw [hσ₁] at hk_rem
-    have hstep : Steps 1 (.right (.val (.val u₀)) sz₀) σ (.val (.val (.true :: (u₀ ++ sumPad u₀ sz₀)))) σ :=
-      Steps.one (Step.of_headStep .rightS)
-    obtain ⟨_, hval, hσ'⟩ := Steps.deterministic_val hk_rem hstep
-    exact ⟨hσ', _, hval, .sumRight heval₀⟩
+    obtain ⟨hσ', _, rfl, _, _, rfl, rfl, u₀, _, rfl, heval₀, rfl⟩ :=
+      Steps.splat_inv hsteps Steps.val_const_inv
+        (fun hk => Steps.splat_inv hk ih Steps.val_const_inv)
+    rw [heval₀.sumPad_eq sz₀]
+    exact ⟨hσ', _, rfl, .sumRight heval₀⟩
   | pair op₀ op₁ ih₀ ih₁ =>
-    change Steps k ((EctxItem.pairL (toRuntimeOperand Ω.getEnv? op₁)).fillItem (toRuntimeOperand Ω.getEnv? op₀)) σ (.val v) σ' at hsteps
-    obtain ⟨k₀, k_rem₀, v₀, σ₁, _, hk₀, hk_rem₀⟩ := Steps.fillItem_reaches_val (.pairL _) hsteps
-    obtain ⟨hσ₁, u₀, rfl, heval₀⟩ := ih₀ hk₀
-    rw [hσ₁] at hk_rem₀
-    change Steps k_rem₀ ((EctxItem.pairR u₀).fillItem (toRuntimeOperand Ω.getEnv? op₁)) σ (.val v) σ' at hk_rem₀
-    obtain ⟨k₁, k_rem₁, v₁, σ₂, _, hk₁, hk_rem₁⟩ := Steps.fillItem_reaches_val (.pairR u₀) hk_rem₀
-    obtain ⟨hσ₂, u₁, rfl, heval₁⟩ := ih₁ hk₁
-    rw [hσ₂] at hk_rem₁
-    have hstep : Steps 1 (.pair (.val (.val u₀)) (.val (.val u₁))) σ (.val (.val (u₀ ++ u₁))) σ :=
-      Steps.one (Step.of_headStep .pairS)
-    obtain ⟨_, hval, hσ'⟩ := Steps.deterministic_val hk_rem₁ hstep
-    exact ⟨hσ', u₀ ++ u₁, hval, .pair heval₀ heval₁⟩
+    obtain ⟨hσ', _, rfl, u₀, u₁, rfl, heval₀, heval₁⟩ := Steps.splat_inv hsteps ih₀ ih₁
+    exact ⟨hσ', u₀ ++ u₁, rfl, .pair heval₀ heval₁⟩
+
+/-- Non-divergence of `.splat e₀ e₁` when neither `e₀` nor `e₁` diverges. -/
+theorem SmallStepDiverges.not_splat {e₀ e₁ : Expr}
+    (ih₀ : ∀ σ, ¬ SmallStepDiverges e₀ σ)
+    (ih₁ : ∀ σ, ¬ SmallStepDiverges e₁ σ)
+    (σ : RtState) :
+    ¬ SmallStepDiverges (.splat e₀ e₁) σ := by
+  intro hdiv
+  rcases SmallStepDiverges.fillItem_inv (.splatL e₁) hdiv with hdiv₀ | ⟨_, v₀, σ₁, _, hdiv_rem⟩
+  · exact ih₀ σ hdiv₀
+  · cases v₀ with
+    | eff eff =>
+      have hstep : Step (.splat (.val (.eff eff)) e₁) σ₁ (.val (.eff eff)) σ₁ :=
+        Step.of_headStep (HeadStep.bubbleEff (Ki := .splatL e₁) rfl rfl)
+      exact SmallStepDiverges.not_of_val (hdiv_rem.of_step hstep)
+    | val u₀ =>
+      rcases SmallStepDiverges.fillItem_inv (.splatR u₀) hdiv_rem with hdiv₁ | ⟨_, _, _, _, hdiv_rem₂⟩
+      · exact ih₁ σ₁ hdiv₁
+      · exact SmallStepDiverges.not_single_hole_val (Ki := .splatR u₀) trivial hdiv_rem₂
 
 /-- `toRuntimeOperand env op` never diverges. -/
 theorem not_smallStepDiverges_toRuntimeOperand (env : VarEnv) (op : Operand) (σ : RtState) :
@@ -254,28 +321,13 @@ theorem not_smallStepDiverges_toRuntimeOperand (env : VarEnv) (op : Operand) (σ
     · exact SmallStepDiverges.not_single_hole_val (Ki := .load sz) trivial hdiv_rem
   | lit _ => exact SmallStepDiverges.not_of_val
   | left op₀ sz₁ ih =>
-    intro hdiv
-    rcases SmallStepDiverges.fillItem_inv (.left sz₁) hdiv with hdiv₀ | ⟨_, _, _, _, hdiv_rem⟩
-    · exact ih σ hdiv₀
-    · exact SmallStepDiverges.not_single_hole_val (Ki := .left sz₁) trivial hdiv_rem
+    exact SmallStepDiverges.not_splat (fun _ => SmallStepDiverges.not_of_val)
+      (SmallStepDiverges.not_splat ih (fun _ => SmallStepDiverges.not_of_val)) σ
   | right op₀ sz₀ ih =>
-    intro hdiv
-    rcases SmallStepDiverges.fillItem_inv (.right sz₀) hdiv with hdiv₀ | ⟨_, _, _, _, hdiv_rem⟩
-    · exact ih σ hdiv₀
-    · exact SmallStepDiverges.not_single_hole_val (Ki := .right sz₀) trivial hdiv_rem
+    exact SmallStepDiverges.not_splat (fun _ => SmallStepDiverges.not_of_val)
+      (SmallStepDiverges.not_splat ih (fun _ => SmallStepDiverges.not_of_val)) σ
   | pair op₀ op₁ ih₀ ih₁ =>
-    intro hdiv
-    rcases SmallStepDiverges.fillItem_inv (.pairL (toRuntimeOperand env op₁)) hdiv with hdiv₀ | ⟨_, v₀, σ₁, _, hdiv_rem⟩
-    · exact ih₀ σ hdiv₀
-    · cases v₀ with
-      | eff eff =>
-        have hstep : Step (.pair (.val (.eff eff)) (toRuntimeOperand env op₁)) σ₁ (.val (.eff eff)) σ₁ :=
-          Step.of_headStep (HeadStep.bubbleEff (Ki := .pairL (toRuntimeOperand env op₁)) rfl rfl)
-        exact SmallStepDiverges.not_of_val (hdiv_rem.of_step hstep)
-      | val u₀ =>
-        rcases SmallStepDiverges.fillItem_inv (.pairR u₀) hdiv_rem with hdiv₁ | ⟨_, _, _, _, hdiv_rem₂⟩
-        · exact ih₁ σ₁ hdiv₁
-        · exact SmallStepDiverges.not_single_hole_val (Ki := .pairR u₀) trivial hdiv_rem₂
+    exact SmallStepDiverges.not_splat ih₀ ih₁ σ
 
 /-- Forward simulation for `EvalRval`:
     if `EvalRval Ω rv v Ω'`, then `toRuntimeRval Ω.getEnv? rv` reduces to `.val (.val v)` leaving `σ` unchanged. -/
@@ -285,7 +337,12 @@ theorem evalRval_to_steps {Ω Ω' : PL.State} {rv : Rval} {v : PLVal} {σ : RtSt
     ∃ k, Steps k (toRuntimeRval Ω.getEnv? rv) σ (.val (.val v)) σ := by
   cases heval with
   | op hop => exact evalOp_to_steps hheap hop
-  | pointer hres => exact resolveAddr_to_steps hheap hres
+  | @pointer p addr hres =>
+    obtain ⟨k₀, hk₀⟩ := resolveAddr_to_steps hheap hres
+    have hstep : Step (.proj (.val (.val [.ptr addr])) 0) σ (.val (.val [.ptr addr])) σ := by
+      have hs := Step.of_headStep (HeadStep.projS (addr := addr) (off := 0) (σ := σ))
+      simpa [Addr.shift] using hs
+    exact ⟨k₀ + 1, (hk₀.fillItem (.proj 0)).trans (Steps.one hstep)⟩
   | unOpNeg hop =>
     obtain ⟨k₀, hk₀⟩ := evalOp_to_steps hheap hop
     exact ⟨k₀ + 1, (hk₀.fillItem (.unop .neg)).trans (Steps.one (Step.of_headStep .unopS))⟩
@@ -339,8 +396,18 @@ theorem steps_to_evalRval {k : Nat} {Ω : PL.State} {rv : Rval} {σ σ' : RtStat
     obtain ⟨hσ', u, rfl, hop⟩ := steps_to_evalOp hheap hsteps
     exact ⟨hσ', u, rfl, .op hop⟩
   | rawPtr p =>
-    obtain ⟨hσ', addr, rfl, hres⟩ := steps_to_resolveAddr hheap hsteps
-    exact ⟨hσ', [.ptr addr], rfl, .pointer hres⟩
+    change Steps k ((EctxItem.proj 0).fillItem (toRuntimePlace Ω.getEnv? p)) σ (.val v) σ' at hsteps
+    obtain ⟨k₀, k_rem, v₀, σ₁, _, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val (.proj 0) hsteps
+    obtain ⟨hσ₁, u₀, rfl, hres_fn⟩ := steps_toRuntimePlace_inv hheap hk₀
+    rw [hσ₁] at hk_rem
+    cases hk_rem with
+    | step hs hrest =>
+      obtain ⟨addr, rfl, rfl, rfl⟩ := Step.proj_normalVal_inv hs
+      obtain ⟨_, hval, hσ'⟩ := Steps.val_inv hrest
+      injection hval with hval'
+      have hshift : addr.shift 0 = addr := by cases addr; simp [Addr.shift]
+      rw [hshift] at hval'
+      exact ⟨hσ', [.ptr addr], hval', .pointer (hres_fn addr rfl)⟩
   | unop uop o =>
     change Steps k ((EctxItem.unop uop).fillItem (toRuntimeOperand Ω.getEnv? o)) σ (.val v) σ' at hsteps
     obtain ⟨k₀, k_rem, v₀, σ₁, _, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val (.unop uop) hsteps
@@ -396,7 +463,11 @@ theorem not_smallStepDiverges_toRuntimeRval (env : VarEnv) (rv : Rval) (σ : RtS
     ¬ SmallStepDiverges (toRuntimeRval env rv) σ := by
   cases rv with
   | op o => exact not_smallStepDiverges_toRuntimeOperand env o σ
-  | rawPtr p => exact not_smallStepDiverges_toRuntimePlace env p σ
+  | rawPtr p =>
+    intro hdiv
+    rcases SmallStepDiverges.fillItem_inv (.proj 0) hdiv with hdiv₀ | ⟨_, _, _, _, hdiv_rem⟩
+    · exact not_smallStepDiverges_toRuntimePlace env p σ hdiv₀
+    · exact SmallStepDiverges.not_single_hole_val (Ki := .proj 0) trivial hdiv_rem
   | unop uop o =>
     intro hdiv
     rcases SmallStepDiverges.fillItem_inv (.unop uop) hdiv with hdiv₀ | ⟨_, _, _, _, hdiv_rem⟩
@@ -1873,34 +1944,32 @@ theorem diverges_to_smallStepDiverges {prog : Prog} {Ω : PL.State} {s : Stmt}
     SmallStepDiverges (toRuntimeStmt Ω.getEnv? s) (RtState.ofProgState prog Ω) :=
   fun n => stepEvalStmt_div_to_steps (hdiv n) hneg rfl
 
-/-- Inversion of a step from `.output (.val (.val [.ptr addr]))`. -/
-theorem Step.output_ptr_inv {addr : Addr} {σ : RtState} {e' : Expr} {σ' : RtState}
-    (hs : Step (.output (.val (.val [.ptr addr]))) σ e' σ') :
-    (∃ sz v, σ.readSlice addr sz = some v) ∧ e' = .val .unit ∧ σ' = σ := by
+/-- Inversion of a step from `.output (.val (.val u₀))`. -/
+theorem Step.output_normalVal_inv {u₀ : PLVal} {σ : RtState} {e' : Expr} {σ' : RtState}
+    (hs : Step (.output (.val (.val u₀))) σ e' σ') :
+    ∃ addr sz v, u₀ = [.ptr addr] ∧ σ.readSlice addr sz = some v ∧ e' = .val .unit ∧ σ' = σ := by
   have hhead := Step.single_hole_val_inv (Ki := .output) trivial hs
-  generalize h_e : EctxItem.output.fillItem (.val (.val [.ptr addr])) = e₀ at hhead
+  generalize h_e : EctxItem.output.fillItem (.val (.val u₀)) = e₀ at hhead
   cases hhead with
-  | @outputS _ sz v _ hsl =>
-    simp only [EctxItem.fillItem, Expr.output.injEq, Expr.val.injEq, RtVal.val.injEq,
-      List.cons.injEq, Cell.ptr.injEq, and_true] at h_e
+  | @outputS addr sz v _ hsl =>
+    simp only [EctxItem.fillItem, Expr.output.injEq, Expr.val.injEq, RtVal.val.injEq] at h_e
     subst h_e
-    exact ⟨⟨sz, v, hsl⟩, rfl, rfl⟩
+    exact ⟨addr, sz, v, rfl, hsl, rfl, rfl⟩
   | @bubbleEff Ki _ _ _ _ he =>
     exact False.elim (EctxItem.fillItem_normalVal_ne_fillItem_eff (Ki₀ := .output) trivial (h_e.trans he))
   | _ => cases h_e
 
-/-- Inversion of a step from `.store (.val (.val [.ptr addr])) (.val (.val v))`. -/
-theorem Step.store_ptr_val_inv {addr : Addr} {v : PLVal} {σ : RtState} {e' : Expr} {σ' : RtState}
-    (hs : Step (.store (.val (.val [.ptr addr])) (.val (.val v))) σ e' σ') :
-    σ.writeSlice addr v = some σ' ∧ e' = .val .unit := by
+/-- Inversion of a step from `.store (.val (.val u₀)) (.val (.val v))`. -/
+theorem Step.store_normalVal_inv {u₀ v : PLVal} {σ : RtState} {e' : Expr} {σ' : RtState}
+    (hs : Step (.store (.val (.val u₀)) (.val (.val v))) σ e' σ') :
+    ∃ addr : Addr, u₀ = [.ptr addr] ∧ σ.writeSlice addr v = some σ' ∧ e' = .val .unit := by
   have hhead := Step.single_hole_val_inv (Ki := .storeL v) trivial hs
-  generalize h_e : (EctxItem.storeL v).fillItem (.val (.val [.ptr addr])) = e₀ at hhead
+  generalize h_e : (EctxItem.storeL v).fillItem (.val (.val u₀)) = e₀ at hhead
   cases hhead with
-  | storeS hwrite =>
-    simp only [EctxItem.fillItem, Expr.store.injEq, Expr.val.injEq, RtVal.val.injEq,
-      List.cons.injEq, Cell.ptr.injEq, and_true] at h_e
+  | @storeS addr _ _ _ hwrite =>
+    simp only [EctxItem.fillItem, Expr.store.injEq, Expr.val.injEq, RtVal.val.injEq] at h_e
     rcases h_e with ⟨rfl, rfl⟩
-    exact ⟨hwrite, rfl⟩
+    exact ⟨addr, rfl, hwrite, rfl⟩
   | @bubbleEff Ki _ _ _ _ he =>
     exact False.elim (EctxItem.fillItem_normalVal_ne_fillItem_eff (Ki₀ := .storeL v) trivial (h_e.trans he))
   | _ => cases h_e
@@ -2046,14 +2115,14 @@ theorem steps_to_stepEvalStmt_done {prog : Prog} {k : Nat} {Ω : PL.State} {s : 
     | output p =>
       change Steps k (EctxItem.output.fillItem (toRuntimePlace Ω.getEnv? p)) _ _ _ at hsteps
       obtain ⟨k₀, k_rem, v₀, σ₁, _, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val .output hsteps
-      obtain ⟨hσ₁, addr, rfl, hres⟩ := steps_to_resolveAddr rfl hk₀
+      obtain ⟨hσ₁, u₀, rfl, hres_fn⟩ := steps_toRuntimePlace_inv rfl hk₀
       rw [hσ₁] at hk_rem
       cases hk_rem with
       | step hs hrest =>
-        obtain ⟨⟨sz, u, hsl⟩, rfl, rfl⟩ := Step.output_ptr_inv hs
+        obtain ⟨addr, sz, u, rfl, hsl, rfl, rfl⟩ := Step.output_normalVal_inv hs
         obtain ⟨_, hval, hσ'⟩ := Steps.val_inv hrest
         injection hval with hv
-        exact ⟨1, .unit, Ω, hv, hσ', .output ⟨hres, hsl⟩⟩
+        exact ⟨1, .unit, Ω, hv, hσ', .output ⟨hres_fn addr rfl, hsl⟩⟩
     | assign p rv =>
       change Steps k ((EctxItem.storeR (toRuntimePlace Ω.getEnv? p)).fillItem (toRuntimeRval Ω.getEnv? rv)) _ _ _ at hsteps
       obtain ⟨k₁, k_rem₁, v₁, σ₁, _, hk₁, hk_rem₁⟩ := Steps.fillItem_reaches_val (.storeR _) hsteps
@@ -2061,15 +2130,15 @@ theorem steps_to_stepEvalStmt_done {prog : Prog} {k : Nat} {Ω : PL.State} {s : 
       rw [hσ₁] at hk_rem₁
       change Steps k_rem₁ ((EctxItem.storeL u).fillItem (toRuntimePlace Ω.getEnv? p)) _ _ _ at hk_rem₁
       obtain ⟨k₂, k_rem₂, v₂, σ₂, _, hk₂, hk_rem₂⟩ := Steps.fillItem_reaches_val (.storeL u) hk_rem₁
-      obtain ⟨hσ₂, addr, rfl, hres⟩ := steps_to_resolveAddr rfl hk₂
+      obtain ⟨hσ₂, u₀, rfl, hres_fn⟩ := steps_toRuntimePlace_inv rfl hk₂
       rw [hσ₂] at hk_rem₂
       cases hk_rem₂ with
       | step hs hrest =>
-        obtain ⟨hw_rt, rfl⟩ := Step.store_ptr_val_inv hs
+        obtain ⟨addr, rfl, hw_rt, rfl⟩ := Step.store_normalVal_inv hs
         obtain ⟨Ω', hwrite, rfl⟩ := RtState.of_writeSlice_ofProgState hw_rt
         obtain ⟨_, hval, hσ'⟩ := Steps.val_inv hrest
         injection hval with hv
-        exact ⟨1, .unit, Ω', hv, hσ', .assign hrv hres hwrite⟩
+        exact ⟨1, .unit, Ω', hv, hσ', .assign hrv (hres_fn addr rfl) hwrite⟩
     | seq s₀ s₁ =>
       change Steps k ((EctxItem.seq (toRuntimeStmt Ω.getEnv? s₁)).fillItem (toRuntimeStmt Ω.getEnv? s₀)) _ _ _ at hsteps
       obtain ⟨k₀, k_rem, v₀, σ₁, hk_eq, hk₀, hk_rem⟩ := Steps.fillItem_reaches_val (.seq _) hsteps
@@ -2186,11 +2255,11 @@ theorem steps_to_stepEvalStmt_done {prog : Prog} {k : Nat} {Ω : PL.State} {s : 
               (toRuntimePlace Ω_pop.getEnv? dest)) _ _ _ at hk_store
             obtain ⟨k_dest, k_write, v_dest, σ_dest, _, hk_dest, hk_write⟩ :=
               Steps.fillItem_reaches_val (.storeL v_ret) hk_store
-            obtain ⟨hσ_dest, addr, rfl, hres⟩ := steps_to_resolveAddr (Ω := Ω_pop) rfl hk_dest
+            obtain ⟨hσ_dest, u_dest, rfl, hres_fn⟩ := steps_toRuntimePlace_inv (Ω := Ω_pop) rfl hk_dest
             rw [hσ_dest] at hk_write
             cases hk_write with
             | step hs_write hk_end =>
-              obtain ⟨hw_rt, rfl⟩ := Step.store_ptr_val_inv hs_write
+              obtain ⟨addr, rfl, hw_rt, rfl⟩ := Step.store_normalVal_inv hs_write
               obtain ⟨_, hval_end, hσ_end⟩ := Steps.val_inv hk_end
               injection hval_end with hv_end; subst hv_end; subst hσ_end
               obtain ⟨Ω_w, hw_state, rfl⟩ := RtState.of_writeSlice_ofProgState hw_rt
@@ -2200,7 +2269,7 @@ theorem steps_to_stepEvalStmt_done {prog : Prog} {k : Nat} {Ω : PL.State} {s : 
                 rw [h, hw_state]; rfl
               have henv₃ := StepEvalStmt.env_eq_of_ne_panic hbody hneg₂ rfl (by decide)
               obtain ⟨Ω₄, Ω₅, hdrop, hpop, henv₅, hmem₅⟩ :=
-                popCallFrame_to_dropVars_popReturn hneg hneg₂ hnodup hlen henv₂ hgt₂ henv₃ hpopFrame hres hw_mem
+                popCallFrame_to_dropVars_popReturn hneg hneg₂ hnodup hlen henv₂ hgt₂ henv₃ hpopFrame (hres_fn addr rfl) hw_mem
               have hσ'_eq : RtState.ofProgState prog Ω_w = RtState.ofProgState prog Ω₅ := by
                 simp [RtState.ofProgState, hmem₅]
               exact ⟨n_body + 1, .unit, Ω₅, rfl, hσ'_eq,

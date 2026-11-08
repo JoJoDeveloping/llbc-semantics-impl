@@ -380,6 +380,47 @@ theorem reborrowSL_freshLoan_back
 
 /-! ## 4. `RewriteBorrowShrList` Split-Insertion and Split-Membership Helpers -/
 
+theorem RewriteBorrowShr.set_ne_root {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : State} {id : Ident}
+    (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₀ Ω₁) (hnone : Ω₀ id = none) (w : Val) :
+    RewriteBorrowShr ℓ₀ ℓ₁ (Ω₀.set id w) (Ω₁.set id w) := by
+  induction hrew with
+  | refl => exact .refl _
+  | @step Ω_a Ω_b h τ hprev hlook hupd huniq ih =>
+    have hnone_a : Ω_a id = none := (hprev.eq_none_iff id).mp hnone
+    have hne : h.root ≠ .id id := State.root_ne_id_of_lookup_of_eq_none hlook hnone_a
+    exact .step ih
+      (by rw [State.lookup_set_ne_root _ w hne, hlook])
+      (by rw [State.update_set_ne_root _ _ _ hne, hupd]; rfl)
+      ((Hole.uniqueAbsIn_set _ _ _ _).mpr huniq)
+
+theorem RewriteBorrowShrRes.set_ne_root {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : State} {id : Ident}
+    (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₀ Ω₁) (hnone : Ω₀ id = none) (w : Val) :
+    RewriteBorrowShrRes ℓ₀ ℓ₁ (Ω₀.set id w) (Ω₁.set id w) := by
+  induction hrew with
+  | refl => exact .refl _
+  | @stepShr Ω_a Ω_b h τ hprev hlook hupd huniq ih =>
+    have hnone_a : Ω_a id = none := (hprev.eq_none_iff id).mp hnone
+    have hne : h.root ≠ .id id := State.root_ne_id_of_lookup_of_eq_none hlook hnone_a
+    exact .stepShr ih
+      (by rw [State.lookup_set_ne_root _ w hne, hlook])
+      (by rw [State.update_set_ne_root _ _ _ hne, hupd]; rfl)
+      ((Hole.uniqueAbsIn_set _ _ _ _).mpr huniq)
+  | @stepRes Ω_a Ω_b h τ hprev hlook hupd huniq ih =>
+    have hnone_a : Ω_a id = none := (hprev.eq_none_iff id).mp hnone
+    have hne : h.root ≠ .id id := State.root_ne_id_of_lookup_of_eq_none hlook hnone_a
+    exact .stepRes ih
+      (by rw [State.lookup_set_ne_root _ w hne, hlook])
+      (by rw [State.update_set_ne_root _ _ _ hne, hupd]; rfl)
+      ((Hole.uniqueAbsIn_set _ _ _ _).mpr huniq)
+
+theorem RewriteBorrowShrList.set_ne_root {splits : List (Loan × Loan)} {Ω₀ Ω₁ : State} {id : Ident}
+    (hrew : RewriteBorrowShrList splits Ω₀ Ω₁) (hnone : Ω₀ id = none) (w : Val) :
+    RewriteBorrowShrList splits (Ω₀.set id w) (Ω₁.set id w) := by
+  induction hrew with
+  | nil Ω => exact .nil (Ω.set id w)
+  | cons hstep _ ih =>
+    exact .cons (hstep.set_ne_root hnone w) (ih ((hstep.eq_none_iff id).mp hnone))
+
 theorem RewriteBorrowShr.step_set_var {ℓ_a ℓ_r : Loan} {τ : Ty} {Ω₀ Ω₁ : State} {x : Var}
     (hrew : RewriteBorrowShr ℓ_a ℓ_r Ω₀ Ω₁) (hx : Ω₀ (.var x) = none) :
     RewriteBorrowShr ℓ_a ℓ_r

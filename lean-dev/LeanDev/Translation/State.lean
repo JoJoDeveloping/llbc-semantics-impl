@@ -790,20 +790,45 @@ theorem isSingleFrame.erase_var {Ω : LeanDev.LLBC.State} (hsingle : Ω.isSingle
     intro heq; injection heq with heq'; injection heq' with hf_eq; exact hf hf_eq
   simp [LeanDev.LLBC.State.erase_apply, hne, hsingle f y hf]
 
-/-- ToSymbolic a `StepResult` from `LeanDev.LLBC` to `LeanDev.LLBCSharp`. -/
-def toSymbolicStepResult : LeanDev.LLBC.StepResult → LeanDev.LLBCSharp.StepResult
-  | .done r Ω => .done (toSymbolicOutcome r) (toSymbolicState Ω)
+/-- Convert a `LeanDev.LLBC.State` to a bundled `LeanDev.LLBCSharp.EnvState`. -/
+def toSymbolicEnvState (Ω : LeanDev.LLBC.State) (ρ : HLLCEnv := []) : LeanDev.LLBCSharp.EnvState :=
+  EnvState.ofState (toSymbolicState Ω) ρ
+
+/-- Project the underlying `State` of a bundled `LeanDev.LLBCSharp.EnvState` to `LeanDev.LLBC.State`. -/
+def ofSymbolicEnvState (S : LeanDev.LLBCSharp.EnvState) : LeanDev.LLBC.State :=
+  ofSymbolicState S.Ω
+
+@[simp] theorem toSymbolicEnvState_Ω (Ω : LeanDev.LLBC.State) (ρ : HLLCEnv) :
+    (toSymbolicEnvState Ω ρ).Ω = toSymbolicState Ω := rfl
+
+@[simp] theorem toSymbolicEnvState_ρ (Ω : LeanDev.LLBC.State) (ρ : HLLCEnv) :
+    (toSymbolicEnvState Ω ρ).ρ = ρ := rfl
+
+@[simp] theorem ofSymbolicEnvState_mk (Ω : State) (ρ : HLLCEnv) :
+    ofSymbolicEnvState { Ω := Ω, ρ := ρ } = ofSymbolicState Ω := rfl
+
+/-- Convert a `StepResult` from `LeanDev.LLBC` to `LeanDev.LLBCSharp.StepResultEnv`. -/
+def toSymbolicStepResult : LeanDev.LLBC.StepResult → LeanDev.LLBCSharp.StepResultEnv
+  | .done r Ω => .done (toSymbolicOutcome r) (toSymbolicEnvState Ω)
   | .div => .div
 
-/-- OfSymbolic a `StepResult` from `LeanDev.LLBCSharp` to `LeanDev.LLBC`. -/
-def ofSymbolicStepResult : LeanDev.LLBCSharp.StepResult → LeanDev.LLBC.StepResult
-  | .done r Ω => .done (ofSymbolicOutcome r) (ofSymbolicState Ω)
+/-- Convert a `StepResultEnv` from `LeanDev.LLBCSharp` to `LeanDev.LLBC.StepResult`. -/
+def ofSymbolicStepResult : LeanDev.LLBCSharp.StepResultEnv → LeanDev.LLBC.StepResult
+  | .done r S => .done (ofSymbolicOutcome r) (ofSymbolicEnvState S)
   | .div => .div
 
-/-- Every symbolic `LeanDev.LLBC` state refines itself in `LLBC+` via `StateRel.refl`. -/
-theorem toSymbolicState_stateRel_refl (Ω : LeanDev.LLBC.State) :
-    StateRel (toSymbolicState Ω) (toSymbolicState Ω) :=
-  StateRel.refl (toSymbolicState Ω)
+abbrev toSymbolicStepResultEnv := toSymbolicStepResult
+abbrev ofSymbolicStepResultEnv := ofSymbolicStepResult
+
+/-- Every symbolic `LeanDev.LLBC` bundled state refines itself in `LLBC+` via `StateRelEnv.refl`. -/
+theorem toSymbolicEnvState_stateRelEnv_refl (Ω : LeanDev.LLBC.State) (ρ : HLLCEnv := []) :
+    StateRelEnv (toSymbolicEnvState Ω ρ) (toSymbolicEnvState Ω ρ) :=
+  StateRelEnv.refl (toSymbolicEnvState Ω ρ)
+
+/-- Every symbolic `LeanDev.LLBC` state refines itself in `LLBC+` via `StateRelHLLC.refl`. -/
+theorem toSymbolicState_stateRel_refl (Ω : LeanDev.LLBC.State) (k : HLLC.Expr := .val (.lit .unit)) :
+    StateRelHLLC (toSymbolicState Ω) (toSymbolicState Ω) k k :=
+  StateRelHLLC.refl (toSymbolicState Ω) k
 
 /-! ## Typeclasses for Overloaded `toSymbolic` and `ofSymbolic` Conversions -/
 
@@ -871,9 +896,10 @@ export OfSymbolic (ofSymbolic)
 
 @[reducible] instance : ToSymbolic LeanDev.LLBC.State LeanDev.LLBCSharp.State := ⟨toSymbolicState⟩
 @[reducible] instance : OfSymbolic LeanDev.LLBCSharp.State LeanDev.LLBC.State := ⟨ofSymbolicState⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.EnvState LeanDev.LLBC.State := ⟨ofSymbolicEnvState⟩
 
-@[reducible] instance : ToSymbolic LeanDev.LLBC.StepResult LeanDev.LLBCSharp.StepResult := ⟨toSymbolicStepResult⟩
-@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.StepResult LeanDev.LLBC.StepResult := ⟨ofSymbolicStepResult⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.StepResult LeanDev.LLBCSharp.StepResultEnv := ⟨toSymbolicStepResult⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.StepResultEnv LeanDev.LLBC.StepResult := ⟨ofSymbolicStepResult⟩
 
 @[simp] theorem toSymbolic_prog_eq (prog : LeanDev.LLBC.Prog) : toSymbolic prog = toSymbolicProg prog := rfl
 @[simp] theorem ofSymbolic_prog_eq (prog : LeanDev.LLBCSharp.Prog) : ofSymbolic prog = ofSymbolicProg prog := rfl
@@ -883,6 +909,7 @@ export OfSymbolic (ofSymbolic)
 @[simp] theorem ofSymbolic_stmt_eq (s : LeanDev.LLBCSharp.Stmt) : ofSymbolic s = ofSymbolicStmt s := rfl
 @[simp] theorem toSymbolic_state_eq (Ω : LeanDev.LLBC.State) : toSymbolic Ω = toSymbolicState Ω := rfl
 @[simp] theorem ofSymbolic_state_eq (Ω : LeanDev.LLBCSharp.State) : ofSymbolic Ω = ofSymbolicState Ω := rfl
+@[simp] theorem ofSymbolic_envState_eq (S : LeanDev.LLBCSharp.EnvState) : ofSymbolic S = ofSymbolicEnvState S := rfl
 
 /-! ## Dot-Notation Aliases on Concrete Types -/
 
@@ -917,8 +944,10 @@ abbrev _root_.LeanDev.LLBCSharp.Cap.ofSymbolic := ofSymbolicCap
 abbrev _root_.LeanDev.LLBC.Val.toSymbolic := toSymbolicVal
 abbrev _root_.LeanDev.LLBCSharp.Val.ofSymbolic := ofSymbolicVal
 abbrev _root_.LeanDev.LLBC.State.toSymbolic := toSymbolicState
+abbrev _root_.LeanDev.LLBC.State.toSymbolicEnv := toSymbolicEnvState
 abbrev _root_.LeanDev.LLBCSharp.State.ofSymbolic := ofSymbolicState
+abbrev _root_.LeanDev.LLBCSharp.EnvState.ofSymbolic := ofSymbolicEnvState
 abbrev _root_.LeanDev.LLBC.StepResult.toSymbolic := toSymbolicStepResult
-abbrev _root_.LeanDev.LLBCSharp.StepResult.ofSymbolic := ofSymbolicStepResult
+abbrev _root_.LeanDev.LLBCSharp.StepResultEnv.ofSymbolic := ofSymbolicStepResult
 
 end LeanDev.LLBCSharp

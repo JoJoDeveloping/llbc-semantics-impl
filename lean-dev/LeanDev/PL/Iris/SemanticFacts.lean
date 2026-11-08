@@ -66,30 +66,16 @@ theorem deterministic {e e₁ e₂ : Expr} {σ σ₁ σ₂ : RtState}
     cases h₂ with
     | projS => exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .projS
-  | derefS hread₁ =>
-    cases h₂ with
-    | derefS hread₂ =>
-      cases Option.some.inj (hread₁.symm.trans hread₂)
-      exact ⟨rfl, rfl, rfl, rfl⟩
-    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.derefS hread₁)
   | loadS hread₁ =>
     cases h₂ with
     | loadS hread₂ =>
       cases Option.some.inj (hread₁.symm.trans hread₂)
       exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.loadS hread₁)
-  | leftS =>
+  | splatS =>
     cases h₂ with
-    | leftS => exact ⟨rfl, rfl, rfl, rfl⟩
-    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .leftS
-  | rightS =>
-    cases h₂ with
-    | rightS => exact ⟨rfl, rfl, rfl, rfl⟩
-    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .rightS
-  | pairS =>
-    cases h₂ with
-    | pairS => exact ⟨rfl, rfl, rfl, rfl⟩
-    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .pairS
+    | splatS => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .splatS
   | unopS =>
     cases h₂ with
     | unopS => exact ⟨rfl, rfl, rfl, rfl⟩
@@ -364,20 +350,10 @@ instance pureExec_proj (addr : Addr) (off : Offset) :
       (Expr.proj (.val (.val [.ptr addr])) off) (Expr.val (.val [.ptr (addr.shift off)])) :=
   pureExec_of_pureBaseStep fun _ _ => .projS
 
-instance pureExec_left (v : PLVal) (sz₁ : Nat) :
+instance pureExec_splat (v₀ v₁ : PLVal) :
     Language.PureExec (State := RtState) (Obs := Unit) True 1
-      (Expr.left (.val (.val v)) sz₁) (Expr.val (.val (.false :: (v ++ sumPad v sz₁)))) :=
-  pureExec_of_pureBaseStep fun _ _ => .leftS
-
-instance pureExec_right (v : PLVal) (sz₀ : Nat) :
-    Language.PureExec (State := RtState) (Obs := Unit) True 1
-      (Expr.right (.val (.val v)) sz₀) (Expr.val (.val (.true :: (v ++ sumPad v sz₀)))) :=
-  pureExec_of_pureBaseStep fun _ _ => .rightS
-
-instance pureExec_pair (v₀ v₁ : PLVal) :
-    Language.PureExec (State := RtState) (Obs := Unit) True 1
-      (Expr.pair (.val (.val v₀)) (.val (.val v₁))) (Expr.val (.val (v₀ ++ v₁))) :=
-  pureExec_of_pureBaseStep fun _ _ => .pairS
+      (Expr.splat (.val (.val v₀)) (.val (.val v₁))) (Expr.val (.val (v₀ ++ v₁))) :=
+  pureExec_of_pureBaseStep fun _ _ => .splatS
 
 instance pureExec_unop (op : UnOp) (n : Int) :
     Language.PureExec (State := RtState) (Obs := Unit) True 1
@@ -446,24 +422,7 @@ instance pureExec_bubbleEff (Ki : EctxItem) (eff : Effect) :
       (Ki.fillItem (.val (.eff eff))) (Expr.val (.eff eff)) :=
   pureExec_of_pureBaseStep fun hKi _ => .bubbleEff hKi rfl
 
-/-- Atomic instances for heap-accessing head redexes (`deref`, `load`, `store`, `output`, `callWrapRet`). -/
-instance atomic_deref (v : RtVal) (a : Language.Atomicity) :
-    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.deref (.val v)) := by
-  apply EctxLanguage.Atomic.ofBaseAtomic
-  · intro σ obs e' σ' efs hstep
-    have hval : ∃ w : RtVal, e' = .val w := by
-      cases hstep with
-      | derefS _ => exact ⟨_, rfl⟩
-      | bubbleEff _ _ => exact ⟨_, rfl⟩
-    rcases hval with ⟨w, rfl⟩
-    cases a
-    · intro obs e'' σ'' efs'' hp; have := Language.val_stuck hp; simp at this
-    · rfl
-  · apply EctxItemLanguage.subredexes_are_values
-    intro Ki e' heq
-    cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
-    subst heq; rfl
-
+/-- Atomic instances for heap-accessing head redexes (`load`, `store`, `output`, `callWrapRet`). -/
 instance atomic_load (v : RtVal) (sz : Nat) (a : Language.Atomicity) :
     Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.load (.val v) sz) := by
   apply EctxLanguage.Atomic.ofBaseAtomic
@@ -749,12 +708,12 @@ theorem fillItem_inv (Ki : EctxItem) {e : Expr} {σ : RtState}
 
 end SmallStepDiverges
 
-/-- For single-hole value contexts (`proj`, `deref`, `load`, `left`, `right`, `pairR`, `unop`,
+/-- For single-hole value contexts (`proj`, `load`, `splatR`, `unop`,
     `binopR`, `storeL`, `output`), plugging a normal value `.val (.val u)` can never equal
     plugging an effect `.val (.eff eff)` into any context item `Ki`. -/
 theorem EctxItem.fillItem_normalVal_ne_fillItem_eff {Ki₀ Ki : EctxItem} {u : PLVal} {eff : Effect}
     (hKi₀ : match Ki₀ with
-      | .pairL _ | .binopL _ _ | .storeR _ | .callArg _ _ _ => False
+      | .splatL _ | .binopL _ _ | .storeR _ | .callArg _ _ _ => False
       | _ => True) :
     EctxItem.fillItem Ki₀ (.val (.val u)) ≠ EctxItem.fillItem Ki (.val (.eff eff)) := by
   intro h
@@ -764,7 +723,7 @@ theorem EctxItem.fillItem_normalVal_ne_fillItem_eff {Ki₀ Ki : EctxItem} {u : P
     where no other context item `Ki'` can expose a non-value subexpression. -/
 theorem Step.single_hole_val_inv {Ki : EctxItem} {v₀ : RtVal} {σ σ' : RtState} {e' : Expr}
     (hKi : match Ki with
-      | .pairL _ | .binopL _ _ | .storeR _ | .callArg _ _ _ => False
+      | .splatL _ | .binopL _ _ | .storeR _ | .callArg _ _ _ => False
       | _ => True)
     (hs : Step (EctxItem.fillItem Ki (.val v₀)) σ e' σ') :
     HeadStep (EctxItem.fillItem Ki (.val v₀)) σ [] e' σ' [] := by
@@ -782,13 +741,12 @@ theorem Step.single_hole_val_inv {Ki : EctxItem} {v₀ : RtVal} {σ σ' : RtStat
     all_goals try exact hnot _ heq.2.2.symm
     all_goals try exact hnot _ heq.2.2.2.symm
 
-/-- For single-hole non-control-flow context items (`proj`, `deref`, `load`, `left`, `right`,
-    `pairR`, `unop`, `binopR`, `storeL`, `output`, `callWrap`), a step from `Ki.fillItem (.val v₀)`
+/-- For single-hole non-control-flow context items (`proj`, `load`,
+    `splatR`, `unop`, `binopR`, `storeL`, `output`, `callWrap`), a step from `Ki.fillItem (.val v₀)`
     always produces a value `.val v'`. -/
 theorem Step.single_hole_to_val {Ki : EctxItem} {v₀ : RtVal} {σ σ' : RtState} {e' : Expr}
     (hKi : match Ki with
-      | .proj _ | .deref | .load _ | .left _ | .right _
-      | .pairR _ | .unop _ | .binopR _ _ | .storeL _ | .output | .callWrap _ _ _ => True
+      | .proj _ | .load _ | .splatR _ | .unop _ | .binopR _ _ | .storeL _ | .output | .callWrap _ _ _ => True
       | _ => False)
     (hs : Step (EctxItem.fillItem Ki (.val v₀)) σ e' σ') :
     ∃ v' : RtVal, e' = .val v' := by
@@ -796,7 +754,7 @@ theorem Step.single_hole_to_val {Ki : EctxItem} {v₀ : RtVal} {σ σ' : RtState
     Step.single_hole_val_inv (by cases Ki <;> simp_all) hs
   generalize h_e : EctxItem.fillItem Ki (.val v₀) = e₀ at hhead
   cases hhead with
-  | projS | derefS _ | loadS _ | leftS | rightS | pairS | unopS | binopS
+  | projS | loadS _ | splatS | unopS | binopS
   | storeS _ | outputS _ | loopBrkZeroS | loopBrkSuccS | loopContSuccS
   | loopPanicS | loopRetS | callWrapRetS _ | callWrapPanicS | bubbleEff _ _ =>
     exact ⟨_, rfl⟩
@@ -806,8 +764,7 @@ theorem Step.single_hole_to_val {Ki : EctxItem} {v₀ : RtVal} {σ σ' : RtState
 /-- Consequently, `Ki.fillItem (.val v₀)` can never diverge for any `Ki` in `single_hole_to_val`. -/
 theorem SmallStepDiverges.not_single_hole_val {Ki : EctxItem} {v₀ : RtVal} {σ : RtState}
     (hKi : match Ki with
-      | .proj _ | .deref | .load _ | .left _ | .right _
-      | .pairR _ | .unop _ | .binopR _ _ | .storeL _ | .output | .callWrap _ _ _ => True
+      | .proj _ | .load _ | .splatR _ | .unop _ | .binopR _ _ | .storeL _ | .output | .callWrap _ _ _ => True
       | _ => False) :
     ¬ SmallStepDiverges (EctxItem.fillItem Ki (.val v₀)) σ := by
   intro hdiv

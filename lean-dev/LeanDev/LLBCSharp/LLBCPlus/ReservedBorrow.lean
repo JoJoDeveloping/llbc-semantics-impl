@@ -4,6 +4,499 @@ import LeanDev.LLBCSharp.Reborrow.SBInsideStep
 
 namespace LeanDev.LLBCSharp
 
+inductive StateRel : State → State → Prop where
+  | refl (Ω : State) :
+      StateRel Ω Ω
+  | trans {Ω₀ Ω₁ Ω₂ : State}
+      (h₁ : StateRel Ω₀ Ω₁)
+      (h₂ : StateRel Ω₁ Ω₂) :
+      StateRel Ω₀ Ω₂
+  | toSymbolic {Ω_l Ω_r : State} {h : Hole} {v : Val} {σ : SymId} {τ : Ty}
+      (hlook : Ω_l.lookup h = some v)
+      (hplain : v.isPlainVal = Bool.true)
+      (hfresh : Ω_l.FreshSym σ)
+      (hupd : Ω_l.update h (.sym σ τ) = some Ω_r)
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hty : v.ty = τ := by first | rfl | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      StateRel Ω_l Ω_r
+  | moveValue {Ω_l Ω₁ : State} {h : Hole} {v : Val} {u : Unnamed} {τ : Ty}
+      (hlook : Ω_l.lookup h = some v)
+      (hnoOuterLoan : v.hasOuterLoan = Bool.false)
+      (hnotInBor : h.insideBorrowedValue = Bool.false)
+      (hnotInAbs : h.insideAbs = Bool.false)
+      (hupd : Ω_l.update h (.bot τ) = some Ω₁)
+      (hfresh : Ω₁ (.unnamed u) = none)
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hnotBot : v.isBot = Bool.false := by decide)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
+      StateRel Ω_l (Ω₁.set (.unnamed u) v)
+  | toAbs {Ω_l : State} {u : Unnamed} {v : Val} {As : List RegionAbs}
+      (hlook : Ω_l (.unnamed u) = some v)
+      (htoAbs : ToAbs v As)
+      (hnodup : (As.map RegionAbs.absId).Nodup)
+      (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId) :
+      StateRel Ω_l ((Ω_l.erase (.unnamed u)).pushAbsList As)
+  | mergeAbs {Ω_l : State} {A₀ A₁ A : RegionAbs}
+      (hA₀ : Ω_l.findAbs? A₀.absId = some A₀)
+      (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
+      (hne : A₀.absId ≠ A₁.absId)
+      (hmerge : MergeAbs A₀ A₁ A)
+      (huniq₀ : Ω_l.UniqueAbsAt A₀.absId := by first | trivial | decide)
+      (huniq₁ : Ω_l.UniqueAbsAt A₁.absId := by first | trivial | decide)
+      (hfreshAbs : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshAbsId A.absId := by decide)
+      (hnoDupShr : ∀ ℓ : Loan,
+        A₁.containsBorrowShrRes ℓ = Bool.true → A.containsBorrowShrRes ℓ = Bool.false →
+          ¬ ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).containsLoanShr ℓ :=
+        by intro _ h₁ h₂; rw [h₁] at *; cases h₂)
+      (hnoDupMut : ∀ ℓ : Loan,
+        A₀.containsLoanMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false →
+          ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false :=
+        by intro _ h₁ h₂; rw [h₁] at *; cases h₂) :
+      StateRel Ω_l (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A)
+  | clearAbs {Ω_l : State} {A : RegionAbs}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hempty : A.vals = [])
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRel Ω_l (Ω_l.removeAbs A.absId)
+  | freshMutLoan {Ω_l Ω₁ : State} {h : Hole} {v : Val} {ℓ : Loan} {τ : Ty} {u : Unnamed}
+      (hlook : Ω_l.lookup h = some v)
+      (hfreshLoan : Ω_l.FreshLoan ℓ)
+      (hupd : Ω_l.update h (.loanMut ℓ τ) = some Ω₁)
+      (hfreshAnon : Ω₁ (.unnamed u) = none)
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hnotInShr : h.insideSharedValue = Bool.false := by decide)
+      (hnotInAbs : h.insideAbs = Bool.false := by decide)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
+      StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ v))
+  | freshSharedLoan {Ω_l Ω_r : State} {h : Hole} {v : Val} {ℓ : Loan}
+      (hlook : Ω_l.lookup h = some v)
+      (hfreshLoan : Ω_l.FreshLoan ℓ)
+      (hupd : Ω_l.update h (.loanShr ℓ v) = some Ω_r)
+      (hnotLoanShr : ∀ ℓ₀ w, v ≠ .loanShr ℓ₀ w := by rintro _ _ ⟨⟩)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnotStepShr : ∀ h', h ≠ .step h' .loanShr := by rintro _ ⟨⟩)
+      (hcan : v.canTakeImmBor = Bool.true := by decide) :
+      StateRel Ω_l Ω_r
+  | reborrowMutBorrow {Ω_l Ω₁ : State} {h : Hole} {ℓ₀ ℓ₁ : Loan} {v : Val} {τ : Ty} {u : Unnamed}
+      (hlook : Ω_l.lookup h = some (.borrowMut ℓ₀ v))
+      (hfreshLoan : Ω_l.FreshLoan ℓ₁)
+      (hupd : Ω_l.update h (.borrowMut ℓ₁ v) = some Ω₁)
+      (hfreshAnon : Ω₁ (.unnamed u) = none)
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption) :
+      StateRel Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)))
+  | freshSharedBorrow {Ω_l : State} {h : Hole} {ℓ : Loan} {v : Val} {u : Unnamed} {τ : Ty}
+      (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
+      (hfreshAnon : Ω_l (.unnamed u) = none)
+      (hty : EqUpToRegions v.ty τ := by first | exact .refl _ | decide | assumption) :
+      StateRel Ω_l (Ω_l.set (.unnamed u) (.borrowShr ℓ τ))
+  | reborrowSharedLoan {Ω_l Ω₁ Ω₂ Ω₃ : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
+      {splits : List (Loan × Loan)}
+      {absId : AbsId} {regions : List RegionVar}
+      (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
+      (hpart : SharedReborrowVal Ω_l v v_keep v_fresh splits)
+      (hfreshLoan : Ω_l.FreshLoan ℓ₁)
+      (hfreshAbs : Ω_l.FreshAbsId absId)
+      (hupd : Ω_l.update h_loan (.loanShr ℓ₁ v_fresh) = some Ω₁)
+      (hnoLoanShr : ¬ Ω₁.containsLoanShr ℓ₀)
+      (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₁ Ω₂)
+      (hnoMut : Ω₁ = Ω₂ ∨ (¬ Ω₂.containsBorrowShrRes ℓ₀ → Ω₂.FreshLoan ℓ₀) := by left; rfl)
+      (hnodupInner : v.allLoansShr.Nodup := by decide)
+      (huniqInner : ∀ Ω_c, Ω_l.update h_loan (.lit .unit) = some Ω_c →
+        ∀ ℓ' ∈ v.allLoansShr, ¬ Ω_c.containsLoanShr ℓ' ∧ ¬ Ω_c.containsLoanMut ℓ' ∧ ¬ Ω_c.containsBorrowMut ℓ' :=
+        by intro _ _ _ h; cases h)
+      (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2 := by rintro _ ⟨⟩)
+      (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
+      (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω₃ := by first | exact .nil _ | assumption) :
+      StateRel Ω_l
+        (Ω₃.pushAbs
+          { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] })
+  | absEndSharedLoan {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {v : Val}
+      (hinAbs : h.insideAbs = Bool.true)
+      (hlook : Ω_l.lookup h = some (.loanShr ℓ v))
+      (hnoBor : ¬ Ω_l.containsBorrowShrRes ℓ)
+      (hupd : Ω_l.update h v = some Ω_r)
+      (hfreshLoan : Ω_r.FreshLoan ℓ)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      StateRel Ω_l Ω_r
+  | absEndDupSharedBorrow {Ω_l : State} {A : RegionAbs} {ℓ : Loan} {τ₁ τ₂ : Ty} {pre suf : List Val}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hvals : A.vals = pre ++ [.borrowShr ℓ τ₁, .borrowShr ℓ τ₂] ++ suf)
+      (hloan : ∃ h_loan v_loan, Ω_l.lookup h_loan = some (.loanShr ℓ v_loan))
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ suf))
+  | reborrowSharedBorrow {Ω_l Ω₁ Ω₂ Ω_r : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan} {v v_keep v_fresh : Val}
+      {splits : List (Loan × Loan)}
+      {absId : AbsId} {regions : List RegionVar}
+      (hloan : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
+      (hpart : SharedReborrowVal Ω_l v v_keep v_fresh splits)
+      (hfreshLoan : Ω_l.FreshLoan ℓ₁)
+      (hfreshAbs : Ω_l.FreshAbsId absId)
+      (hupd : Ω_l.update h_loan (.loanShr ℓ₀ v_keep) = some Ω₁)
+      (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂)
+      (hnodupInner : v.allLoansShr.Nodup := by decide)
+      (huniqInner : ∀ Ω_c, Ω_l.update h_loan (.lit .unit) = some Ω_c →
+        ∀ ℓ' ∈ v.allLoansShr, ¬ Ω_c.containsLoanShr ℓ' ∧ ¬ Ω_c.containsLoanMut ℓ' ∧ ¬ Ω_c.containsBorrowMut ℓ' :=
+        by intro _ _ _ h; cases h)
+      (huniq : h_loan.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2 := by rintro _ ⟨⟩)
+      (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁ := by rintro _ ⟨⟩)
+      (hnodupSplits : (splits.map Prod.snd).Nodup := by simp)
+      (hrewSplits : RewriteBorrowShrList splits Ω₂ Ω_r := by first | exact .nil _ | assumption) :
+      StateRel Ω_l
+        (Ω_r.pushAbs
+          { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] })
+  | absClearValue {Ω_l : State} {A : RegionAbs} {v : Val} {pre suf : List Val}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hplain : v.hasNoLoansOrBorrows = Bool.true)
+      (hvals : A.vals = pre ++ [v] ++ suf)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf))
+  | absDeconstructPair {Ω_l : State} {A : RegionAbs} {v₀ v₁ : Val} {pre suf : List Val}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hvals : A.vals = pre ++ [.pair v₀ v₁] ++ suf)
+      (hplain₀ : v₀.hasNoBorrows = Bool.true := by decide)
+      (hplain₁ : v₁.hasNoBorrows = Bool.true := by decide)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [v₀, v₁] ++ suf))
+  | absDeconstructSum {Ω_l : State} {A : RegionAbs} {w v : Val} {τ : Ty} {pre suf : List Val}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hw : w = .left v τ ∨ w = .right v τ)
+      (hvals : A.vals = pre ++ [w] ++ suf)
+      (hplain : v.hasNoBorrows = Bool.true := by decide)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRel Ω_l (Ω_l.updateAbsVals A.absId (pre ++ [v] ++ suf))
+  | anonValue {Ω_l : State} {u : Unnamed} {v : Val}
+      (hfreshAnon : Ω_l (.unnamed u) = none)
+      (hclear : v.isAnonClearable = Bool.true) :
+      StateRel Ω_l (Ω_l.set (.unnamed u) v)
+  | absPerm {Ω_l : State} {A : RegionAbs} {vals' : List Val}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hperm : A.vals.Perm vals')
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRel Ω_l (Ω_l.updateAbsVals A.absId vals')
+  | substLoan {Ω_l : State} {ℓ_new ℓ_old : Loan}
+      (hfresh : Ω_l.FreshLoan ℓ_new)
+      (hvalid : Ω_l.ValidSubstLoan ℓ_old) :
+      StateRel Ω_l (Ω_l.substLoan ℓ_new ℓ_old)
+  | botCongr {Ω_l Ω_r : State} {h : Hole} {τ₁ τ₂ : Ty}
+      (hlook : Ω_l.lookup h = some (.bot τ₁))
+      (hupd : Ω_l.update h (.bot τ₂) = some Ω_r)
+      (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      StateRel Ω_l Ω_r
+  | borrowCongr {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {τ₁ τ₂ : Ty} {v₁ v₂ : Val}
+      (hv : (v₁ = .borrowShr ℓ τ₁ ∧ v₂ = .borrowShr ℓ τ₂) ∨
+            (v₁ = .borrowRes ℓ τ₁ ∧ v₂ = .borrowRes ℓ τ₂))
+      (hlook : Ω_l.lookup h = some v₁)
+      (hupd : Ω_l.update h v₂ = some Ω_r)
+      (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      StateRel Ω_l Ω_r
+
+def ValStateRel (v_l : Val) (Ω_l : State) (v_r : Val) (Ω_r : State) : Prop :=
+  ∀ x : Var, Ω_l (.var x) = none → Ω_r (.var x) = none →
+    StateRel (Ω_l.set (.var x) v_l) (Ω_r.set (.var x) v_r)
+
+theorem ValStateRel.refl (v : Val) (Ω : State) : ValStateRel v Ω v Ω :=
+  fun x _ _ => StateRel.refl (Ω.set (.var x) v)
+
+theorem StateRel.var_eq_none_iff {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r) (x : Var) :
+    Ω_l (.var x) = none ↔ Ω_r (.var x) = none := by
+  induction hrel with
+  | refl _ => exact Iff.rfl
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+  | toSymbolic hlook _ _ hupd _ _ _ =>
+    exact (State.update_eq_none_iff hlook hupd (.var x)).symm
+  | moveValue hlook _ _ _ hupd _ _ _ =>
+    have h₁ := (State.update_eq_none_iff hlook hupd (.var x)).symm
+    simpa using h₁
+  | toAbs _ _ _ _ =>
+    simp
+  | mergeAbs _ _ _ _ _ _ _ _ _ =>
+    exact Iff.rfl
+  | clearAbs _ _ _ =>
+    exact Iff.rfl
+  | freshMutLoan hlook _ hupd _ _ _ _ =>
+    have h₁ := (State.update_eq_none_iff hlook hupd (.var x)).symm
+    simpa using h₁
+  | freshSharedLoan hlook _ hupd _ _ _ _ =>
+    exact (State.update_eq_none_iff hlook hupd (.var x)).symm
+  | reborrowMutBorrow hlook _ hupd _ _ _ _ =>
+    have h₁ := (State.update_eq_none_iff hlook hupd (.var x)).symm
+    simpa using h₁
+  | freshSharedBorrow _ _ _ =>
+    simp
+  | reborrowSharedLoan hlook _ _ _ hupd _ hrew _ _ _ _ _ _ _ hrewSplits =>
+    have h₁ := ((State.update_eq_none_iff hlook hupd (.var x)).symm).trans (hrew.eq_none_iff (.var x))
+    have h₂ := h₁.trans (hrewSplits.eq_none_iff (.var x))
+    simpa using h₂
+  | absEndSharedLoan _ hlook _ hupd _ _ =>
+    exact (State.update_eq_none_iff hlook hupd (.var x)).symm
+  | absEndDupSharedBorrow _ _ _ _ =>
+    exact Iff.rfl
+  | reborrowSharedBorrow hloan _ _ _ hupd hrew _ _ _ _ _ _ hrewSplits =>
+    have h₁ := ((State.update_eq_none_iff hloan hupd (.var x)).symm).trans (hrew.eq_none_iff (.var x))
+    have h₂ := h₁.trans (hrewSplits.eq_none_iff (.var x))
+    simpa using h₂
+  | absClearValue _ _ _ _ =>
+    exact Iff.rfl
+  | absDeconstructPair _ _ _ _ _ =>
+    exact Iff.rfl
+  | absDeconstructSum _ _ _ _ _ =>
+    exact Iff.rfl
+  | anonValue _ _ =>
+    simp
+  | absPerm _ _ _ =>
+    exact Iff.rfl
+  | substLoan _ _ =>
+    exact (State.substLoan_eq_none_iff _ (.var x) _ _).symm
+  | botCongr hlook hupd _ _ =>
+    exact (State.update_eq_none_iff hlook hupd (.var x)).symm
+  | borrowCongr _ hlook hupd _ _ =>
+    exact (State.update_eq_none_iff hlook hupd (.var x)).symm
+
+theorem ValStateRel.trans {v₀ v₁ v₂ : Val} {Ω₀ Ω₁ Ω₂ : State}
+    (h₀₁ : ValStateRel v₀ Ω₀ v₁ Ω₁)
+    (h₁₂ : ValStateRel v₁ Ω₁ v₂ Ω₂) :
+    ValStateRel v₀ Ω₀ v₂ Ω₂ := by
+  intro x hx₀ hx₂
+  obtain ⟨y, hne_yx, hy₀, hy₁⟩ := State.exists_fresh_var_ne Ω₀ Ω₁ x
+  have hrel_y := h₀₁ y hy₀ hy₁
+  have hne : Ident.var x ≠ .var y := fun h => hne_yx (Ident.var.inj h).symm
+  have hiff := hrel_y.var_eq_none_iff x
+  change (Ω₀.set (.var y) v₀) (.var x) = none ↔ (Ω₁.set (.var y) v₁) (.var x) = none at hiff
+  rw [State.set_ne Ω₀ v₀ hne, State.set_ne Ω₁ v₁ hne] at hiff
+  rw [hx₀] at hiff
+  have hx₁ := hiff.mp rfl
+  exact (h₀₁ x hx₀ hx₁).trans (h₁₂ x hx₁ hx₂)
+
+theorem StateRel.lookup_refinesAtHole {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
+    {h : Hole} {x : Var} (hroot : h.root = .id (.var x))
+    (hnotShr : h.insideSharedValue = Bool.false)
+    {v_r : Val} (hlook_r : Ω_r.lookup h = some v_r) :
+    ∃ v_l, Ω_l.lookup h = some v_l ∧ Val.RefinesAtHole v_l v_r := by
+  have hne_unnamed : ∀ u : Unnamed, h.root ≠ .id (.unnamed u) := by
+    intro u hr; rw [hroot] at hr; exact Ident.noConfusion (HoleRoot.id.inj hr)
+  induction hrel generalizing v_r with
+  | refl _ =>
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | trans _ _ ih₁ ih₂ =>
+    obtain ⟨v_mid, hlook_mid, href₂⟩ := ih₂ hlook_r
+    obtain ⟨v_l, hlook_l, href₁⟩ := ih₁ hlook_mid
+    exact ⟨v_l, hlook_l, href₁.trans href₂⟩
+  | toSymbolic hlook₀ hplain _ hupd₀ hsize hty _ =>
+    exact State.lookup_refinesAtHole_of_update hnotShr hlook₀ hupd₀
+      ⟨hsize, fun _ => Val.hasOuterLoan_false_of_isPlainVal hplain,
+        fun _ => Val.canTakeMutBor_of_isPlainVal hplain,
+        fun _ => Val.canTakeImmBor_of_isPlainVal hplain, by nofun,
+        fun _ => ⟨hplain, hty⟩,
+        fun _ => Val.canBeRval_of_isPlainVal hplain,
+        by simp [Val.ty, hty]; exact .refl _⟩
+      (Or.inl (Val.isAtomic_sym _ _)) hlook_r
+  | moveValue hlook₀ hnoOuter _ _ hupd₀ _ hsize _ hty =>
+    rw [State.lookup_set_ne_root _ _ (hne_unnamed _)] at hlook_r
+    exact State.lookup_refinesAtHole_of_update hnotShr hlook₀ hupd₀
+      ⟨hsize, (fun _ => hnoOuter), (fun h => by cases h), (fun h => by cases h),
+        by nofun, by nofun, (fun h => by cases h), eqUpToRegions_stateValTy_iff.mp hty⟩
+      (Or.inl Val.isAtomic_bot) hlook_r
+  | @toAbs Ω_l u _ As _ _ _ _ =>
+    have hcongr : ((Ω_l.erase (.unnamed u)).pushAbsList As).lookup h = Ω_l.lookup h :=
+      State.lookup_congr_of_root_id hroot (by simp)
+    rw [hcongr] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | @mergeAbs Ω_l A₀ A₁ A _ _ _ _ _ _ _ _ _ =>
+    have hcongr : (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A).lookup h = Ω_l.lookup h :=
+      State.lookup_congr_of_root_id hroot rfl
+    rw [hcongr] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | @clearAbs Ω_l A _ _ _ =>
+    have hcongr : (Ω_l.removeAbs A.absId).lookup h = Ω_l.lookup h :=
+      State.lookup_congr_of_root_id hroot rfl
+    rw [hcongr] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | freshMutLoan hlook₀ _ hupd₀ _ hsize _ _ hty =>
+    rw [State.lookup_set_ne_root _ _ (hne_unnamed _)] at hlook_r
+    exact State.lookup_refinesAtHole_of_update hnotShr hlook₀ hupd₀
+      ⟨hsize, (fun h => by cases h), (fun h => by cases h), (fun h => by cases h),
+        by nofun, by nofun, (fun h => by cases h), eqUpToRegions_stateValTy_iff.mp hty⟩
+      (Or.inl (Val.isAtomic_loanMut _)) hlook_r
+  | freshSharedLoan hlook₀ _ hupd₀ _ _ _ _ =>
+    exact State.lookup_refinesAtHole_of_update hnotShr hlook₀ hupd₀
+      ⟨rfl, (fun h => by cases h), (fun h => by cases h), id, by nofun, by nofun,
+        (fun h => by cases h), .refl _⟩
+      (Or.inr ⟨_, _, rfl⟩) hlook_r
+  | reborrowMutBorrow hlook₀ _ hupd₀ _ _ _ _ =>
+    rw [State.lookup_set_ne_root _ _ (hne_unnamed _)] at hlook_r
+    exact State.lookup_refinesAtHole_of_update_reborrowMutBorrow hlook₀ hupd₀ hlook_r
+  | freshSharedBorrow _ _ _ =>
+    rw [State.lookup_set_ne_root _ _ (hne_unnamed _)] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions
+      hlook₀ hpart _ _ hupd₀ _ hrew _ _ _ _ _ _ _ hrewSplits =>
+    have hcongr : (Ω₃.pushAbs
+        { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] }).lookup h =
+        Ω₃.lookup h :=
+      State.lookup_congr_of_root_id hroot rfl
+    rw [hcongr] at hlook_r
+    obtain ⟨v₂, hlook₂, href₃⟩ := State.lookup_refinesAtHole_of_rewriteBorrowShrList hnotShr hrewSplits hlook_r
+    obtain ⟨v₁, hlook₁, href₂⟩ := State.lookup_refinesAtHole_of_rewriteBorrowShrRes hnotShr hrew hlook₂
+    obtain ⟨_, hsz_f, _, himm_f⟩ := hpart.sizeof_and_canTakeImmBor
+    obtain ⟨v_l, hlook_l, href₁⟩ := State.lookup_refinesAtHole_of_update hnotShr hlook₀ hupd₀
+      ⟨hsz_f, (fun h => by cases h), (fun h => by cases h), himm_f,
+        by nofun, by nofun, (fun h => by cases h), by simp [Val.ty, hpart.ty_eq.2]; exact .refl _⟩
+      (Or.inr ⟨_, _, rfl⟩) hlook₁
+    exact ⟨v_l, hlook_l, (href₁.trans href₂).trans href₃⟩
+  | @absEndSharedLoan Ω_l Ω_r h₀ ℓ v hinAbs _ _ hupd _ _ =>
+    have hne : h₀.root ≠ .id (.var x) := by
+      intro hr
+      rw [Hole.insideAbs_eq_false_of_root_id hr] at hinAbs
+      contradiction
+    have hcongr : Ω_r.lookup h = Ω_l.lookup h :=
+      State.lookup_congr_of_root_id hroot (State.update_apply_ne_root hupd hne)
+    rw [hcongr] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf _ _ _ _ =>
+    have hcongr : (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ suf)).lookup h = Ω_l.lookup h :=
+      State.lookup_congr_of_root_id hroot rfl
+    rw [hcongr] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions
+      hloan hpart _ _ hupd₀ hrew _ _ _ _ _ _ hrewSplits =>
+    have hcongr : (Ω_r.pushAbs
+        { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] }).lookup h =
+        Ω_r.lookup h :=
+      State.lookup_congr_of_root_id hroot rfl
+    rw [hcongr] at hlook_r
+    obtain ⟨v₂, hlook₂, href₃⟩ := State.lookup_refinesAtHole_of_rewriteBorrowShrList hnotShr hrewSplits hlook_r
+    obtain ⟨v₁, hlook₁, href₂⟩ := State.lookup_refinesAtHole_of_rewriteBorrowShr hnotShr hrew hlook₂
+    obtain ⟨hsz_k, _, himm_k, _⟩ := hpart.sizeof_and_canTakeImmBor
+    obtain ⟨v_l, hlook_l, href₁⟩ := State.lookup_refinesAtHole_of_update hnotShr hloan hupd₀
+      ⟨hsz_k, (fun h => by cases h), (fun h => by cases h), himm_k,
+        by nofun, by nofun, (fun h => by cases h), by simp [Val.ty, hpart.ty_eq.1]; exact .refl _⟩
+      (Or.inr ⟨_, _, rfl⟩) hlook₁
+    exact ⟨v_l, hlook_l, (href₁.trans href₂).trans href₃⟩
+  | @absClearValue Ω_l A v pre suf _ _ _ _ =>
+    have hcongr : (Ω_l.updateAbsVals A.absId (pre ++ suf)).lookup h = Ω_l.lookup h :=
+      State.lookup_congr_of_root_id hroot rfl
+    rw [hcongr] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | @absDeconstructPair Ω_l A v₀ v₁ pre suf _ _ _ _ _ =>
+    have hcongr : (Ω_l.updateAbsVals A.absId (pre ++ [v₀, v₁] ++ suf)).lookup h = Ω_l.lookup h :=
+      State.lookup_congr_of_root_id hroot rfl
+    rw [hcongr] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | @absDeconstructSum Ω_l A w v τ pre suf _ _ _ _ _ =>
+    have hcongr : (Ω_l.updateAbsVals A.absId (pre ++ [v] ++ suf)).lookup h = Ω_l.lookup h :=
+      State.lookup_congr_of_root_id hroot rfl
+    rw [hcongr] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | anonValue _ _ =>
+    rw [State.lookup_set_ne_root _ _ (hne_unnamed _)] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | @absPerm Ω_l A vals' _ _ _ =>
+    have hcongr : (Ω_l.updateAbsVals A.absId vals').lookup h = Ω_l.lookup h :=
+      State.lookup_congr_of_root_id hroot rfl
+    rw [hcongr] at hlook_r
+    exact ⟨v_r, hlook_r, Val.RefinesAtHole.refl v_r⟩
+  | @substLoan Ω_l ℓ_new ℓ_old _ _ =>
+    rw [State.lookup_substLoan_of_root_id hroot ℓ_new ℓ_old] at hlook_r
+    cases hlook_l : Ω_l.lookup h with
+    | none => simp [hlook_l] at hlook_r
+    | some v_l =>
+      simp only [hlook_l, Option.map_some, Option.some.injEq] at hlook_r
+      subst hlook_r
+      exact ⟨v_l, rfl, Val.RefinesAtHole.substLoan ℓ_new ℓ_old v_l⟩
+  | botCongr hlook₀ hupd₀ hty _ =>
+    exact State.lookup_refinesAtHole_of_update hnotShr hlook₀ hupd₀
+      ⟨sizeof_eq_of_eqUpToRegions hty, id, id, id, by nofun, by nofun, id, hty⟩
+      (Or.inl Val.isAtomic_bot) hlook_r
+  | borrowCongr hv hlook₀ hupd₀ hty _ =>
+    rcases hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact State.lookup_refinesAtHole_of_update hnotShr hlook₀ hupd₀
+        ⟨rfl, id, id, id, by nofun, by nofun, id, .ref 0 0 hty⟩
+        (Or.inl (Val.isAtomic_borrowShr _)) hlook_r
+    · exact State.lookup_refinesAtHole_of_update hnotShr hlook₀ hupd₀
+        ⟨rfl, id, id, id, by nofun, by nofun, id, .refMut 0 0 hty⟩
+        (Or.inl (Val.isAtomic_borrowRes _)) hlook_r
+
+theorem ResolvePlace.of_stateRel_ne_imm {Ω_l Ω_r : State} {k : Cap} {p : Place} {h : Hole}
+    (hrel : StateRel Ω_l Ω_r) (hk : k ≠ .imm) (hres : ResolvePlace Ω_r k p h) :
+    ResolvePlace Ω_l k p h := by
+  induction hrel with
+  | refl _ => exact hres
+  | trans _ _ ih₁ ih₂ => exact ih₁ (ih₂ hres)
+  | toSymbolic hlook _ _ hupd hsize _ _ =>
+    exact ResolvePlace.of_update_atomic_or_loanShr_ne_imm hk hlook hupd hsize.symm
+      (Or.inl (Val.isAtomic_sym _ _)) hres
+  | moveValue hlook _ _ _ hupd _ hsize =>
+    have hres₁ := (ResolvePlace.of_set_ne_rootVar (fun h => Ident.noConfusion h) _ hk).mp hres
+    exact ResolvePlace.of_update_atomic_or_loanShr_ne_imm hk hlook hupd hsize.symm
+      (Or.inl Val.isAtomic_bot) hres₁
+  | toAbs _ _ _ _ =>
+    exact ResolvePlace.of_var_eq hk hres (by simp)
+  | mergeAbs _ _ _ _ _ _ _ _ _ =>
+    exact ResolvePlace.of_var_eq hk hres rfl
+  | clearAbs _ _ _ =>
+    exact ResolvePlace.of_var_eq hk hres rfl
+  | freshMutLoan hlook _ hupd _ hsize _ _ =>
+    have hres₁ := (ResolvePlace.of_set_ne_rootVar (fun h => Ident.noConfusion h) _ hk).mp hres
+    exact ResolvePlace.of_update_atomic_or_loanShr_ne_imm hk hlook hupd hsize.symm
+      (Or.inl (Val.isAtomic_loanMut _)) hres₁
+  | freshSharedLoan hlook _ hupd _ _ _ =>
+    exact ResolvePlace.of_update_atomic_or_loanShr_ne_imm hk hlook hupd rfl
+      (Or.inr ⟨_, _, rfl⟩) hres
+  | reborrowMutBorrow hlook _ hupd _ _ _ =>
+    have hres₁ := (ResolvePlace.of_set_ne_rootVar (fun h => Ident.noConfusion h) _ hk).mp hres
+    exact ResolvePlace.of_update_reborrowMutBorrow_ne_imm hk hlook hupd hres₁
+  | freshSharedBorrow _ _ =>
+    exact (ResolvePlace.of_set_ne_rootVar (fun h => Ident.noConfusion h) _ hk).mp hres
+  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ _ _ _ _ hrewSplits =>
+    have hres₂ := ResolvePlace.of_rewriteBorrowShrList_ne_imm hk hrewSplits (ResolvePlace.of_var_eq hk hres rfl)
+    have hres₁ := ResolvePlace.of_rewriteBorrowShrRes_ne_imm hk hrew hres₂
+    exact ResolvePlace.of_update_atomic_or_loanShr_ne_imm hk hlook hupd
+      hpart.sizeof_and_canTakeImmBor.2.1.symm (Or.inr ⟨_, _, rfl⟩) hres₁
+  | @absEndSharedLoan Ω_l Ω_r h₀ ℓ v hinAbs _ _ hupd _ _ =>
+    have hvar : Ω_l (.var p.rootVar) = Ω_r (.var p.rootVar) := by
+      have hne : h₀.root ≠ .id (.var p.rootVar) := by
+        intro hr
+        rw [Hole.insideAbs_eq_false_of_root_id hr] at hinAbs
+        contradiction
+      exact (State.update_apply_ne_root hupd hne).symm
+    exact ResolvePlace.of_var_eq hk hres hvar
+  | absEndDupSharedBorrow _ _ _ _ =>
+    exact ResolvePlace.of_var_eq hk hres rfl
+  | reborrowSharedBorrow hloan hpart _ _ hupd hrew _ _ _ _ _ _ hrewSplits =>
+    have hres₂ := ResolvePlace.of_rewriteBorrowShrList_ne_imm hk hrewSplits (ResolvePlace.of_var_eq hk hres rfl)
+    have hres₁ := ResolvePlace.of_rewriteBorrowShr_ne_imm hk hrew hres₂
+    exact ResolvePlace.of_update_atomic_or_loanShr_ne_imm hk hloan hupd
+      hpart.sizeof_and_canTakeImmBor.1.symm (Or.inr ⟨_, _, rfl⟩) hres₁
+  | absClearValue _ _ _ _ =>
+    exact ResolvePlace.of_var_eq hk hres rfl
+  | absDeconstructPair _ _ _ _ _ =>
+    exact ResolvePlace.of_var_eq hk hres rfl
+  | absDeconstructSum _ _ _ _ _ =>
+    exact ResolvePlace.of_var_eq hk hres rfl
+  | anonValue _ _ =>
+    exact (ResolvePlace.of_set_ne_rootVar (fun h => Ident.noConfusion h) _ hk).mp hres
+  | absPerm _ _ _ =>
+    exact ResolvePlace.of_var_eq hk hres rfl
+  | substLoan _ _ =>
+    exact (ResolvePlace.of_substLoan_ne_imm _ _ hk).mp hres
+  | botCongr hlook hupd hty _ =>
+    exact ResolvePlace.of_update_atomic_or_loanShr_ne_imm hk hlook hupd
+      (sizeof_eq_of_eqUpToRegions hty).symm (Or.inl Val.isAtomic_bot) hres
+  | borrowCongr hv hlook hupd _ _ =>
+    rcases hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+    · exact ResolvePlace.of_update_atomic_or_loanShr_ne_imm hk hlook hupd rfl
+        (Or.inl (Val.isAtomic_borrowShr _)) hres
+    · exact ResolvePlace.of_update_atomic_or_loanShr_ne_imm hk hlook hupd rfl
+        (Or.inl (Val.isAtomic_borrowRes _)) hres
+
 /-! ### Part 4B: Shared Fresh-Loan Combinator and `Hole` Wrapping Algebra -/
 
 theorem State.substLoan_set_comm (Ω : State) (id : Ident) (w : Val) (ℓ_new ℓ_old : Loan) :
@@ -167,23 +660,19 @@ theorem finish_sharedLoan_fresh
   have hfresh_ℓ_r : Ω_r.FreshLoan ℓ := State.freshLoan_of_maxLoan_lt hlt_r
   obtain ⟨Ω'_l, hupd_ℓ_l, _⟩ := State.update_lookup_self hlook_l (.loanShr ℓ v_l)
   obtain ⟨Ω'_r_ℓ, hupd_ℓ_r, hlook_ℓ_r⟩ := State.update_lookup_self hlook_r (.loanShr ℓ v_r)
-  let shift : Nat := max Ω_l.freshVarShift (max Ω_r.freshVarShift (max Ω'_l.freshVarShift Ω'_r.freshVarShift))
-  let x₀ : Var := shiftVar shift default
-  have hx₀_l : Ω_l (.var x₀) = none := State.fresh_of_freshVarShift_le (Nat.le_max_left _ _) default
-  have hxmr1 : max Ω_r.freshVarShift (max Ω'_l.freshVarShift Ω'_r.freshVarShift) ≤ shift := Nat.le_max_right _ _
-  have hx₀_r : Ω_r (.var x₀) = none := State.fresh_of_freshVarShift_le (Nat.le_trans (Nat.le_max_left _ _) hxmr1) default
-  have hxmr2 : max Ω'_l.freshVarShift Ω'_r.freshVarShift ≤ shift := Nat.le_trans (Nat.le_max_right _ _) hxmr1
-  have hx₀_l' : Ω'_l (.var x₀) = none := State.fresh_of_freshVarShift_le (Nat.le_trans (Nat.le_max_left _ _) hxmr2) default
-  have hx₀_r' : Ω'_r (.var x₀) = none := State.fresh_of_freshVarShift_le (Nat.le_trans (Nat.le_max_right _ _) hxmr2) default
-  have hrel_ℓ := hstep ℓ hfresh_ℓ_l hfresh_ℓ_r hle_b Ω'_l Ω'_r_ℓ hupd_ℓ_l hupd_ℓ_r x₀ hx₀_l hx₀_r
-  have hfresh_set_r : (Ω'_r_ℓ.set (.var x₀) (mkBor ℓ)).FreshLoan ℓ_r :=
+  refine ⟨.loanShr ℓ v_l, ℓ, Ω'_l, Or.inr ⟨hnot_l, hfresh_ℓ_l, rfl⟩, hupd_ℓ_l, ?_⟩
+  intro x hx_l' hx_r'
+  have hx_l : Ω_l (.var x) = none := (State.update_eq_none_iff hlook_l hupd_ℓ_l (.var x)).mp hx_l'
+  have hx_r : Ω_r (.var x) = none := (State.update_eq_none_iff hlook_r hupd_r (.var x)).mp hx_r'
+  have hrel_ℓ := hstep ℓ hfresh_ℓ_l hfresh_ℓ_r hle_b Ω'_l Ω'_r_ℓ hupd_ℓ_l hupd_ℓ_r x hx_l hx_r
+  have hfresh_set_r : (Ω'_r_ℓ.set (.var x) (mkBor ℓ)).FreshLoan ℓ_r :=
     State.FreshLoan.set_of_false
       (State.freshLoan_of_update_loanShr_ne hfresh_r hlook_r hne_r_ℓ hupd_ℓ_r)
-      (.var x₀) (hmk_loan_ne ℓ ℓ_r hne_r_ℓ)
-  have hne_root_r : h_r.root ≠ .id (.var x₀) := State.root_ne_id_of_lookup_of_eq_none hlook_r hx₀_r
-  have hlook_set_r : (Ω'_r_ℓ.set (.var x₀) (mkBor ℓ)).lookup h_r = some (.loanShr ℓ v_r) := by
+      (.var x) (hmk_loan_ne ℓ ℓ_r hne_r_ℓ)
+  have hne_root_r : h_r.root ≠ .id (.var x) := State.root_ne_id_of_lookup_of_eq_none hlook_r hx_r
+  have hlook_set_r : (Ω'_r_ℓ.set (.var x) (mkBor ℓ)).lookup h_r = some (.loanShr ℓ v_r) := by
     rw [State.lookup_set_ne_root _ _ hne_root_r, hlook_ℓ_r]
-  have hshr_set : (Ω'_r_ℓ.set (.var x₀) (mkBor ℓ)).containsLoanShr ℓ :=
+  have hshr_set : (Ω'_r_ℓ.set (.var x) (mkBor ℓ)).containsLoanShr ℓ :=
     (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
       (State.AnyValTree.of_lookup hlook_set_r (by simp [Val.treeSum, fLoanShr]))
   have hno_lm_r : ¬ Ω'_r_ℓ.containsLoanMut ℓ := by
@@ -202,18 +691,17 @@ theorem finish_sharedLoan_fresh
     · exact hΩ
     · simp only [Val.treeSum, fBorMut, Nat.zero_add] at hw
       exact State.AnyValTree.of_lookup hlook_r hw
-  have hvalid : (Ω'_r_ℓ.set (.var x₀) (mkBor ℓ)).ValidSubstLoan ℓ :=
+  have hvalid : (Ω'_r_ℓ.set (.var x) (mkBor ℓ)).ValidSubstLoan ℓ :=
     Or.inr ⟨hshr_set,
-      State.not_containsLoanMut_set_of_false hno_lm_r (.var x₀) (hmk_no_lm ℓ ℓ),
-      State.not_containsBorrowMut_set_of_false hno_bm_r (.var x₀) (hmk_no_bm ℓ ℓ)⟩
-  have hsubst_eq : (Ω'_r_ℓ.set (.var x₀) (mkBor ℓ)).substLoan ℓ_r ℓ = Ω'_r.set (.var x₀) (mkBor ℓ_r) := by
+      State.not_containsLoanMut_set_of_false hno_lm_r (.var x) (hmk_no_lm ℓ ℓ),
+      State.not_containsBorrowMut_set_of_false hno_bm_r (.var x) (hmk_no_bm ℓ ℓ)⟩
+  have hsubst_eq : (Ω'_r_ℓ.set (.var x) (mkBor ℓ)).substLoan ℓ_r ℓ = Ω'_r.set (.var x) (mkBor ℓ_r) := by
     rw [State.substLoan_set_comm, State.substLoan_of_update_loanShr_fresh hfresh_ℓ_r hlook_r hupd_ℓ_r hupd_r,
         hmk_subst ℓ ℓ_r]
-  have hrel_final : StateRel (Ω'_l.set (.var x₀) (mkBor ℓ)) (Ω'_r.set (.var x₀) (mkBor ℓ_r)) := by
+  have hrel_final : StateRel (Ω'_l.set (.var x) (mkBor ℓ)) (Ω'_r.set (.var x) (mkBor ℓ_r)) := by
     have hs := hrel_ℓ.trans (StateRel.substLoan hfresh_set_r hvalid)
     rwa [hsubst_eq] at hs
-  exact ⟨.loanShr ℓ v_l, ℓ, Ω'_l, Or.inr ⟨hnot_l, hfresh_ℓ_l, rfl⟩, hupd_ℓ_l,
-    ValStateRel.of_set_fresh_var hx₀_l' hx₀_r' hrel_final⟩
+  exact hrel_final
 
 /-- When `h_t` in `Ω` (holding `v_t`) is wrapped into `.loanShr ℓ v_t` (giving `Ω_w`), any hole
     `h₀ = h_t.append vh` (including `vh = .here`) relocates to `(h_t.step .loanShr).append vh`
@@ -2206,427 +2694,5 @@ theorem State.update_erase_ne_root_priv
     cases δ <;> simp only [State.update] <;> rw [hlook_eq]
     all_goals split <;> simp [ih _ hne]
 
-/-- Core `StateRel`-induction engine for `shrResBorrow_preserves_holds`. -/
-theorem shrResBorrow_aux
-    (isShr : Bool) {τ_bor : Ty}
-    {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
-    {x_p : Var} {h : Hole}
-    (hroot : h.root = .id (.var x_p))
-    (hnotAbs : h.insideAbs = Bool.false)
-    (hnotShr : h.insideSharedValue = Bool.false)
-    (hnoMixed : Ω_l.NoMixedLoans)
-    {v_l v_r v'_r : Val} {ℓ_r : Loan} {Ω'_r : State}
-    (hlook_l : Ω_l.lookup h = some v_l)
-    (hlook_r : Ω_r.lookup h = some v_r)
-    (himm_r : v_r.canTakeImmBor = Bool.true)
-    (hloan_r : SharedLoanStep Ω_r v_r v'_r ℓ_r)
-    (hupd_r : Ω_r.update h v'_r = some Ω'_r) :
-    ∃ v'_l ℓ_l Ω'_l,
-      SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
-      Ω_l.update h v'_l = some Ω'_l ∧
-      ValStateRel (mkBor isShr ℓ_l τ_bor) Ω'_l (mkBor isShr ℓ_r τ_bor) Ω'_r := by
-  have hne_uv : ∀ (u₀ : Unnamed) (x : Var), Ident.unnamed u₀ ≠ Ident.var x := fun _ _ e => by cases e
-  induction hrel generalizing v_l v_r v'_r ℓ_r Ω'_r with
-  | refl Ω =>
-    rw [hlook_l] at hlook_r; injection hlook_r with hveq; subst hveq
-    exact ⟨v'_r, ℓ_r, Ω'_r, hloan_r, hupd_r, ValStateRel.refl _ _⟩
-  | @trans Ω₀ Ω_mid Ω₂ h₁ h₂ ih₁ ih₂ =>
-    obtain ⟨v_mid, hlook_mid, href_mid⟩ := h₂.lookup_refinesAtHole hroot hnotShr hlook_r
-    have himm_mid : v_mid.canTakeImmBor = Bool.true := href_mid.2.2.2.1 himm_r
-    have hnoMixed_mid : Ω_mid.NoMixedLoans := h₁.preserves_noMixedLoans hnoMixed
-    obtain ⟨v'_mid, ℓ_mid, Ω'_mid, hloan_mid, hupd_mid, hval₂⟩ :=
-      ih₂ hnoMixed_mid hlook_mid hlook_r himm_r hloan_r hupd_r
-    obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval₁⟩ :=
-      ih₁ hnoMixed hlook_l hlook_mid himm_mid hloan_mid hupd_mid
-    exact ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, ValStateRel.trans hval₁ hval₂⟩
-  | @toSymbolic Ω_l Ω_r h₀ u σ₀ τ hlook hplain hfreshSym hupd hsize hty huniq =>
-    exact shrResBorrow_toSymbolic isShr hnotAbs hnoMixed hlook hplain hfreshSym hupd hsize hty huniq
-      hlook_l hlook_r hloan_r hupd_r
-  | @moveValue Ω_l Ω₁ h₀ u u₀ τ hlook hnoOuter hnotInBor hnotInAbs hupd hfreshAnon hsize hnotBot hty =>
-    have hne_hu : h.root ≠ .id (.unnamed u₀) := by rw [hroot]; intro e; cases e
-    have hlook₁ : Ω₁.lookup h = some v_r := by
-      rwa [State.lookup_set_ne_root _ _ hne_hu] at hlook_r
-    have hdisj : h₀.Disjoint h :=
-      Hole.disjoint_of_canTakeImmBor_bad_atomic (State.lookup_of_update hupd)
-        Val.isAtomic_bot rfl hlook₁ himm_r
-    have hlook_eq : (Ω₁.set (.unnamed u₀) u).lookup h = Ω_l.lookup h := by
-      rw [State.lookup_set_ne_root _ _ hne_hu, State.lookup_of_update_disjoint hdisj hupd]
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ hx_a _ _
-    obtain ⟨Ω₁_b, hupd₁_b, _⟩ := State.update_lookup_self hlook₁ (.loanShr ℓ w)
-    rw [State.update_set_ne_root _ _ _ hne_hu, hupd₁_b] at hupd_b
-    injection hupd_b with hEq_b; subst hEq_b
-    have hlook_a_h₀ : Ω_a.lookup h₀ = some u := by
-      rw [State.lookup_of_update_disjoint (Hole.disjoint_symm.mp hdisj) hupd_a, hlook]
-    obtain ⟨Ω_ab, h₁, h₂⟩ := State.update_comm_of_disjoint (Hole.disjoint_symm.mp hdisj) hupd_a hupd
-    rw [hupd₁_b] at h₂; injection h₂ with hEq; subst hEq
-    have hne := State.root_ne_id_of_lookup_of_eq_none hlook_a_h₀ hx_a
-    have hfreshAnon_b : Ω₁_b (.unnamed u₀) = none := by
-      rw [State.update_apply_ne_root hupd₁_b hne_hu, hfreshAnon]
-    rw [State.set_set_comm Ω₁_b u _ (hne_uv u₀ x)]
-    exact StateRel.moveValue
-      (by rw [State.lookup_set_ne_root _ _ hne, hlook_a_h₀])
-      hnoOuter hnotInBor hnotInAbs
-      (by rw [State.update_set_ne_root _ _ _ hne, h₁]; rfl)
-      (by rw [State.set_ne _ _ (hne_uv u₀ x), hfreshAnon_b])
-      hsize hnotBot hty
-  | @toAbs Ω_l u₀ u As hu hto hnodup hfresh =>
-    have hne_hu : h.root ≠ .id (.unnamed u₀) := by rw [hroot]; intro e; cases e
-    have hlook_eq : ((Ω_l.erase (.unnamed u₀)).pushAbsList As).lookup h = Ω_l.lookup h := by
-      rw [State.lookup_pushAbsList_of_not_insideAbs _ _ hnotAbs, State.lookup_erase_ne_root_priv _ hne_hu]
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ _ _ _
-    rw [State.update_pushAbsList_of_not_insideAbs _ _ _ hnotAbs,
-        State.update_erase_ne_root_priv _ _ hne_hu, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have hcomm : ((Ω_a.erase (.unnamed u₀)).pushAbsList As).set (.var x) (mkBor isShr ℓ τ_bor) =
-        (((Ω_a.set (.var x) (mkBor isShr ℓ τ_bor)).erase (.unnamed u₀)).pushAbsList As) := by
-      apply State.ext
-      · intro id'
-        simp only [State.set_apply, State.pushAbsList_apply, State.erase_apply]
-        by_cases h₁ : id' == .var x <;> by_cases h₂ : id' == .unnamed u₀
-        · have e₁ := eq_of_beq h₁; subst e₁; simp at h₂
-        · simp [h₁, h₂]
-        · simp [h₁, h₂]
-        · simp [h₁, h₂]
-      · rfl
-    rw [hcomm]
-    have hu_a : Ω_a (.unnamed u₀) = some u := by
-      rw [State.update_apply_ne_root hupd_a hne_hu, hu]
-    exact StateRel.toAbs
-      (by rw [State.set_ne _ _ (hne_uv u₀ x), hu_a])
-      hto hnodup (fun A hA => ((hfresh A hA).of_update_priv hupd_a).set (.var x) (mkBor isShr ℓ τ_bor))
-  | @mergeAbs Ω_l A₀ A₁ A hA₀ hA₁ hne_abs hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut =>
-    have hlook_eq : (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A).lookup h = Ω_l.lookup h := by
-      rw [State.lookup_pushAbs_of_not_insideAbs _ _ hnotAbs,
-          State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs,
-          State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs]
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b hlook_a _ hnoMixed_a _ _ hcases
-    rw [State.update_pushAbs_of_not_insideAbs _ _ _ hnotAbs,
-        State.update_removeAbs_of_not_insideAbs _ _ _ hnotAbs,
-        State.update_removeAbs_of_not_insideAbs _ _ _ hnotAbs, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have habs_a : Ω_a.abs = Ω_l.abs := State.update_abs_eq_of_not_insideAbs hnotAbs hupd_a
-    have hA₀_a : Ω_a.findAbs? A₀.absId = some A₀ := by simp [State.findAbs?, habs_a] at hA₀ ⊢; exact hA₀
-    have hA₁_a : Ω_a.findAbs? A₁.absId = some A₁ := by simp [State.findAbs?, habs_a] at hA₁ ⊢; exact hA₁
-    have huniq₀_a : Ω_a.UniqueAbsAt A₀.absId := huniq₀.of_update hupd_a
-    have huniq₁_a : Ω_a.UniqueAbsAt A₁.absId := huniq₁.of_update hupd_a
-    have hfreshAbs_a : ((Ω_a.removeAbs A₀.absId).removeAbs A₁.absId).FreshAbsId A.absId := by
-      simpa [State.FreshAbsId, State.containsAbsId, State.removeAbs, habs_a] using hfreshAbs
-    refine StateRel.mergeAbs hA₀_a hA₁_a hne_abs hmerge
-      ((State.uniqueAbsAt_set _ _ _ _).mpr huniq₀_a)
-      ((State.uniqueAbsAt_set _ _ _ _).mpr huniq₁_a)
-      hfreshAbs_a ?_ ?_
-    · intro ℓ' h₁ h₂
-      have hno_rem : ¬ ((Ω_a.removeAbs A₀.absId).removeAbs A₁.absId).containsLoanShr ℓ' := by
-        rcases hcases with ⟨rfl, _⟩ | ⟨hw_eq, _, hfl_l, _⟩
-        · exact hnoDupShr ℓ' h₁ h₂
-        · subst hw_eq
-          have hne_ℓ : ℓ' ≠ ℓ := fun e => by
-            subst e
-            exact hfl_l (State.containsLoan_of_containsBorrowShrRes_priv
-              (Or.inr ⟨A₁, List.mem_of_find?_eq_some hA₁, h₁⟩))
-          have hupd_rem : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).update h (.loanShr ℓ w) =
-              some ((Ω_a.removeAbs A₀.absId).removeAbs A₁.absId) := by
-            rw [State.update_removeAbs_of_not_insideAbs _ _ _ hnotAbs,
-                State.update_removeAbs_of_not_insideAbs _ _ _ hnotAbs, hupd_a]; rfl
-          have hlook_rem : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).lookup h = some w := by
-            rw [State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs,
-                State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs, hlook_l]
-          exact State.not_containsLoanShr_of_update_loanShr_ne (hnoDupShr ℓ' h₁ h₂) hlook_rem hne_ℓ hupd_rem
-      exact State.not_containsLoanShr_set_of_false hno_rem (.var x) (by cases isShr <;> rfl)
-    · intro ℓ' h₁ h₂
-      obtain ⟨hfl_rem, hA_no⟩ := hnoDupMut ℓ' h₁ h₂
-      have hshr_a : Ω_a.containsLoanShr ℓ :=
-        (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
-          (State.AnyValTree.of_lookup hlook_a (by simp [Val.treeSum, fLoanShr]))
-      have hlm_a : Ω_a.containsLoanMut ℓ' :=
-        Or.inr ⟨A₀, List.mem_of_find?_eq_some hA₀_a, h₁⟩
-      have hne_ℓ : ℓ' ≠ ℓ := fun e => (hnoMixed_a ℓ hshr_a).1 (e ▸ hlm_a)
-      have hfl_rem_a : ((Ω_a.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ' := by
-        rcases hcases with ⟨rfl, _⟩ | ⟨hw_eq, _, _, _⟩
-        · exact hfl_rem
-        · subst hw_eq
-          have hupd_rem : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).update h (.loanShr ℓ w) =
-              some ((Ω_a.removeAbs A₀.absId).removeAbs A₁.absId) := by
-            rw [State.update_removeAbs_of_not_insideAbs _ _ _ hnotAbs,
-                State.update_removeAbs_of_not_insideAbs _ _ _ hnotAbs, hupd_a]; rfl
-          have hlook_rem : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).lookup h = some w := by
-            rw [State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs,
-                State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs, hlook_l]
-          exact State.freshLoan_of_update_loanShr_ne hfl_rem hlook_rem hne_ℓ hupd_rem
-      exact ⟨State.FreshLoan.set_of_false hfl_rem_a (.var x) (by simp [hne_ℓ]), hA_no⟩
-  | @clearAbs Ω_l A hA hempty huniq =>
-    have hlook_eq : (Ω_l.removeAbs A.absId).lookup h = Ω_l.lookup h :=
-      State.lookup_removeAbs_of_not_insideAbs _ _ hnotAbs
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ _ _ _
-    rw [State.update_removeAbs_of_not_insideAbs _ _ _ hnotAbs, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have habs_a : Ω_a.abs = Ω_l.abs := State.update_abs_eq_of_not_insideAbs hnotAbs hupd_a
-    have hA_a : Ω_a.findAbs? A.absId = some A := by simp [State.findAbs?, habs_a] at hA ⊢; exact hA
-    exact StateRel.clearAbs hA_a hempty ((State.uniqueAbsAt_set _ _ _ _).mpr (huniq.of_update hupd_a))
-  | @freshMutLoan Ω_l Ω₁ h₀ u ℓ₀ τ u₀ hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty =>
-    have hne_hu : h.root ≠ .id (.unnamed u₀) := by rw [hroot]; intro e; cases e
-    have hlook₁ : Ω₁.lookup h = some v_r := by
-      rwa [State.lookup_set_ne_root _ _ hne_hu] at hlook_r
-    have hdisj : h₀.Disjoint h :=
-      Hole.disjoint_of_canTakeImmBor_bad_atomic (State.lookup_of_update hupd)
-        (Val.isAtomic_loanMut ℓ₀) rfl hlook₁ himm_r
-    have hlook_eq : (Ω₁.set (.unnamed u₀) (.borrowMut ℓ₀ u)).lookup h = Ω_l.lookup h := by
-      rw [State.lookup_set_ne_root _ _ hne_hu, State.lookup_of_update_disjoint hdisj hupd]
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r (ℓ₀ + 1) ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b hlook_a _ _ hx_a _ hcases
-    obtain ⟨Ω₁_b, hupd₁_b, _⟩ := State.update_lookup_self hlook₁ (.loanShr ℓ w)
-    rw [State.update_set_ne_root _ _ _ hne_hu, hupd₁_b] at hupd_b
-    injection hupd_b with hEq_b; subst hEq_b
-    have hlook_a_h₀ : Ω_a.lookup h₀ = some u := by
-      rw [State.lookup_of_update_disjoint (Hole.disjoint_symm.mp hdisj) hupd_a, hlook]
-    obtain ⟨Ω_ab, h₁, h₂⟩ := State.update_comm_of_disjoint (Hole.disjoint_symm.mp hdisj) hupd_a hupd
-    rw [hupd₁_b] at h₂; injection h₂ with hEq; subst hEq
-    have hfl_a : Ω_a.FreshLoan ℓ₀ := by
-      rcases hcases with ⟨rfl, _⟩ | ⟨hw_eq, hle, _, _⟩
-      · exact hfreshLoan
-      · subst hw_eq
-        exact State.freshLoan_of_update_loanShr_ne hfreshLoan hlook_l (Nat.ne_of_lt hle) hupd_a
-    have hne_0ℓ : ℓ₀ ≠ ℓ := fun e => by
-      subst e
-      have hc := Val.not_containsLoan_of_lookup_freshLoan hfl_a hlook_a
-      simp [Val.containsLoan] at hc
-    have hne := State.root_ne_id_of_lookup_of_eq_none hlook_a_h₀ hx_a
-    have hfreshAnon_b : Ω₁_b (.unnamed u₀) = none := by
-      rw [State.update_apply_ne_root hupd₁_b hne_hu, hfreshAnon]
-    rw [State.set_set_comm Ω₁_b _ _ (hne_uv u₀ x)]
-    exact StateRel.freshMutLoan
-      (by rw [State.lookup_set_ne_root _ _ hne, hlook_a_h₀])
-      (State.FreshLoan.set_of_false hfl_a (.var x) (by simp [hne_0ℓ]))
-      (by rw [State.update_set_ne_root _ _ _ hne, h₁]; rfl)
-      (by rw [State.set_ne _ _ (hne_uv u₀ x), hfreshAnon_b])
-      hsize hnotInShr hnotInAbs hty
-  | @freshSharedLoan Ω_l Ω_r h₀ u ℓ₀ hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan =>
-    exact shrResBorrow_freshSharedLoan isShr hnotAbs hnotShr hnoMixed hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan
-      hlook_l hlook_r hloan_r hupd_r
-  | @reborrowMutBorrow Ω_l Ω₁ h₀ ℓ₀ ℓ₁ u τ u₀ hlook hfreshLoan hupd hfreshAnon hsize huniq hty =>
-    exact shrResBorrow_reborrowMutBorrow isShr hroot hnotAbs hnoMixed hlook hfreshLoan hupd hfreshAnon hsize huniq hty
-      hlook_l hlook_r hloan_r hupd_r
-  | @freshSharedBorrow Ω_l h₀ ℓ₀ u u₀ τ₀ hlook hfreshAnon hty =>
-    have hne_hu : h.root ≠ .id (.unnamed u₀) := by rw [hroot]; intro e; cases e
-    have hlook_eq : (Ω_l.set (.unnamed u₀) (.borrowShr ℓ₀ τ₀)).lookup h = Ω_l.lookup h :=
-      State.lookup_set_ne_root _ _ hne_hu
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ hx_a _ hcases
-    rw [State.update_set_ne_root _ _ _ hne_hu, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have hloan_a : ∃ h₀' u', Ω_a.lookup h₀' = some (.loanShr ℓ₀ u') ∧ EqUpToRegions u'.ty u.ty := by
-      rcases hcases with ⟨rfl, _⟩ | ⟨hw_eq, _, _, _⟩
-      · exact ⟨h₀, u, hlook, .refl _⟩
-      · subst hw_eq
-        exact State.exists_lookup_loanShr_ty_of_update_loanShr' hlook hlook_l hupd_a
-    obtain ⟨h₀', u', hlook_a₀, hu'_ty⟩ := hloan_a
-    have hne := State.root_ne_id_of_lookup_of_eq_none hlook_a₀ hx_a
-    have hfreshAnon_a : Ω_a (.unnamed u₀) = none := by
-      rw [State.update_apply_ne_root hupd_a hne_hu, hfreshAnon]
-    rw [State.set_set_comm Ω_a _ _ (hne_uv u₀ x)]
-    exact StateRel.freshSharedBorrow
-      (by rw [State.lookup_set_ne_root _ _ hne, hlook_a₀])
-      (by rw [State.set_ne _ _ (hne_uv u₀ x), hfreshAnon_a])
-      (hu'_ty.trans hty)
-  | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ w v_keep v_fresh splits absId regions
-      hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew _ hnodupInner huniqInner huniq
-      hfreshSplits hneSplits hnodupSplits hrewSplits =>
-    exact shrResBorrow_reborrowSharedLoan isShr hnotAbs hnotShr hnoMixed hlook hpart hfreshLoan hfreshAbs
-      hupd hnoLoanShr hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits
-      hlook_l hlook_r hloan_r hupd_r
-  | @absEndSharedLoan Ω_l Ω_r h₀ ℓ₀ u hinAbs hlook hnoBor hupd hfreshLoan huniq =>
-    have hdisj : h₀.Disjoint h := by
-      refine ⟨fun hp => ?_, fun hp => ?_⟩
-      · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp
-        have hin := Hole.insideAbs_append_eq h₀ vh
-        rw [hinAbs, hnotAbs] at hin; cases hin
-      · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp
-        have hout := Hole.insideAbs_append_eq h vh
-        rw [hnotAbs, hinAbs] at hout; cases hout
-    have hlook_eq : Ω_r.lookup h = Ω_l.lookup h := State.lookup_of_update_disjoint hdisj hupd
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r (ℓ₀ + 1) ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ hlook_b _ hx_a _ hcases
-    have hlook_a_h₀ : Ω_a.lookup h₀ = some (.loanShr ℓ₀ u) := by
-      rw [State.lookup_of_update_disjoint (Hole.disjoint_symm.mp hdisj) hupd_a, hlook]
-    obtain ⟨Ω_ab, h₁, h₂⟩ := State.update_comm_of_disjoint (Hole.disjoint_symm.mp hdisj) hupd_a hupd
-    rw [hupd_b] at h₂; injection h₂ with hEq; subst hEq
-    have hfl_b : Ω_b.FreshLoan ℓ₀ := by
-      rcases hcases with ⟨rfl, rfl⟩ | ⟨hw_eq, hle, _, _⟩
-      · exact hfreshLoan
-      · subst hw_eq
-        have hlook_rw : Ω_r.lookup h = some w := hlook_eq.trans hlook_l
-        exact State.freshLoan_of_update_loanShr_ne hfreshLoan hlook_rw (Nat.ne_of_lt hle) hupd_b
-    have hne_0ℓ : ℓ₀ ≠ ℓ := fun e => by
-      subst e
-      have hc := Val.not_containsLoan_of_lookup_freshLoan hfl_b hlook_b
-      simp [Val.containsLoan] at hc
-    have hnoBor_a : ¬ Ω_a.containsBorrowShrRes ℓ₀ := by
-      rcases hcases with ⟨rfl, _⟩ | ⟨hw_eq, _, _, _⟩
-      · exact hnoBor
-      · subst hw_eq
-        exact State.not_containsBorrowShrRes_of_update_loanShr hnoBor hlook_l hupd_a
-    have hne := State.root_ne_id_of_lookup_of_eq_none hlook_a_h₀ hx_a
-    exact StateRel.absEndSharedLoan hinAbs
-      (by rw [State.lookup_set_ne_root _ _ hne, hlook_a_h₀])
-      (State.not_containsBorrowShrRes_set_of_false hnoBor_a (.var x) (by simp [hne_0ℓ]))
-      (by rw [State.update_set_ne_root _ _ _ hne, h₁]; rfl)
-      (State.FreshLoan.set_of_false hfl_b (.var x) (by simp [hne_0ℓ]))
-      ((Hole.uniqueAbsIn_set _ _ _ _).mpr (huniq.of_update hupd_a))
-  | @absEndDupSharedBorrow Ω_l A ℓ₀ τ₁ τ₂ pre suf hA hvals hloan_ex huniq =>
-    have hlook_eq : (Ω_l.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)).lookup h = Ω_l.lookup h :=
-      State.lookup_updateAbsVals_not_insideAbs_priv _ _ _ hnotAbs
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ hx_a _ hcases
-    rw [State.update_updateAbsVals_not_insideAbs_priv _ _ _ _ hnotAbs, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have habs_a : Ω_a.abs = Ω_l.abs := State.update_abs_eq_of_not_insideAbs hnotAbs hupd_a
-    have hA_a : Ω_a.findAbs? A.absId = some A := by simp [State.findAbs?, habs_a] at hA ⊢; exact hA
-    obtain ⟨h_l0, u₀, hlook_l0⟩ := hloan_ex
-    have hloan_a : ∃ h_l' u₀', Ω_a.lookup h_l' = some (.loanShr ℓ₀ u₀') := by
-      rcases hcases with ⟨rfl, _⟩ | ⟨hw_eq, _, _, _⟩
-      · exact ⟨h_l0, u₀, hlook_l0⟩
-      · subst hw_eq
-        exact State.exists_lookup_loanShr_of_update_loanShr' hlook_l0 hlook_l hupd_a
-    obtain ⟨h_l', u₀', hlook_a₀⟩ := hloan_a
-    have hne := State.root_ne_id_of_lookup_of_eq_none hlook_a₀ hx_a
-    exact StateRel.absEndDupSharedBorrow hA_a hvals
-      ⟨h_l', u₀', by rw [State.lookup_set_ne_root _ _ hne, hlook_a₀]⟩
-      ((State.uniqueAbsAt_set _ _ _ _).mpr (huniq.of_update hupd_a))
-  | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ w v_keep v_fresh splits absId regions
-      hlook hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq
-      hfreshSplits hneSplits hnodupSplits hrewSplits =>
-    exact shrResBorrow_reborrowSharedBorrow isShr hnotAbs hnotShr hlook hpart hfreshLoan hfreshAbs
-      hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits
-      hlook_l hlook_r hloan_r hupd_r
-  | @absClearValue Ω_l A u pre suf hA hplain hvals huniq =>
-    have hlook_eq : (Ω_l.updateAbsVals A.absId (pre ++ suf)).lookup h = Ω_l.lookup h :=
-      State.lookup_updateAbsVals_not_insideAbs_priv _ _ _ hnotAbs
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ _ _ _
-    rw [State.update_updateAbsVals_not_insideAbs_priv _ _ _ _ hnotAbs, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have habs_a : Ω_a.abs = Ω_l.abs := State.update_abs_eq_of_not_insideAbs hnotAbs hupd_a
-    have hA_a : Ω_a.findAbs? A.absId = some A := by simp [State.findAbs?, habs_a] at hA ⊢; exact hA
-    exact StateRel.absClearValue hA_a hplain hvals ((State.uniqueAbsAt_set _ _ _ _).mpr (huniq.of_update hupd_a))
-  | @absDeconstructPair Ω_l A v₀ v₁ pre suf hA hvals hplain₀ hplain₁ huniq =>
-    have hlook_eq : (Ω_l.updateAbsVals A.absId (pre ++ [v₀, v₁] ++ suf)).lookup h = Ω_l.lookup h :=
-      State.lookup_updateAbsVals_not_insideAbs_priv _ _ _ hnotAbs
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ _ _ _
-    rw [State.update_updateAbsVals_not_insideAbs_priv _ _ _ _ hnotAbs, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have habs_a : Ω_a.abs = Ω_l.abs := State.update_abs_eq_of_not_insideAbs hnotAbs hupd_a
-    have hA_a : Ω_a.findAbs? A.absId = some A := by simp [State.findAbs?, habs_a] at hA ⊢; exact hA
-    exact StateRel.absDeconstructPair hA_a hvals hplain₀ hplain₁
-      ((State.uniqueAbsAt_set _ _ _ _).mpr (huniq.of_update hupd_a))
-  | @absDeconstructSum Ω_l A u v₀ τ pre suf hA hw hvals hplain huniq =>
-    have hlook_eq : (Ω_l.updateAbsVals A.absId (pre ++ [v₀] ++ suf)).lookup h = Ω_l.lookup h :=
-      State.lookup_updateAbsVals_not_insideAbs_priv _ _ _ hnotAbs
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ _ _ _
-    rw [State.update_updateAbsVals_not_insideAbs_priv _ _ _ _ hnotAbs, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have habs_a : Ω_a.abs = Ω_l.abs := State.update_abs_eq_of_not_insideAbs hnotAbs hupd_a
-    have hA_a : Ω_a.findAbs? A.absId = some A := by simp [State.findAbs?, habs_a] at hA ⊢; exact hA
-    exact StateRel.absDeconstructSum hA_a hw hvals hplain
-      ((State.uniqueAbsAt_set _ _ _ _).mpr (huniq.of_update hupd_a))
-  | @anonValue Ω_l u₀ u hfreshAnon hclear =>
-    have hne_hu : h.root ≠ .id (.unnamed u₀) := by rw [hroot]; intro e; cases e
-    have hlook_eq : (Ω_l.set (.unnamed u₀) u).lookup h = Ω_l.lookup h :=
-      State.lookup_set_ne_root _ _ hne_hu
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ _ _ _
-    rw [State.update_set_ne_root _ _ _ hne_hu, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have hfreshAnon_a : Ω_a (.unnamed u₀) = none := by
-      rw [State.update_apply_ne_root hupd_a hne_hu, hfreshAnon]
-    rw [State.set_set_comm Ω_a u _ (hne_uv u₀ x)]
-    exact StateRel.anonValue (by rw [State.set_ne _ _ (hne_uv u₀ x), hfreshAnon_a]) hclear
-  | @absPerm Ω_l A vals' hA hperm huniq =>
-    have hlook_eq : (Ω_l.updateAbsVals A.absId vals').lookup h = Ω_l.lookup h :=
-      State.lookup_updateAbsVals_not_insideAbs_priv _ _ _ hnotAbs
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ _ _ _
-    rw [State.update_updateAbsVals_not_insideAbs_priv _ _ _ _ hnotAbs, hupd_a] at hupd_b
-    injection hupd_b with hEq; subst hEq
-    have habs_a : Ω_a.abs = Ω_l.abs := State.update_abs_eq_of_not_insideAbs hnotAbs hupd_a
-    have hA_a : Ω_a.findAbs? A.absId = some A := by simp [State.findAbs?, habs_a] at hA ⊢; exact hA
-    exact StateRel.absPerm hA_a hperm ((State.uniqueAbsAt_set _ _ _ _).mpr (huniq.of_update hupd_a))
-  | @substLoan Ω_l ℓ_new ℓ_old hfresh hvalid =>
-    exact shrResBorrow_substLoan isShr
-      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
-      (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
-      hnoMixed hfresh hvalid hlook_l hlook_r hloan_r hupd_r
-  | @botCongr Ω_l Ω_r h₀ τ₁ τ₂ hlook hupd hty huniq =>
-    have hdisj : h₀.Disjoint h :=
-      Hole.disjoint_of_canTakeImmBor_bad_atomic (State.lookup_of_update hupd)
-        Val.isAtomic_bot rfl hlook_r himm_r
-    have hlook_eq : Ω_r.lookup h = Ω_l.lookup h := State.lookup_of_update_disjoint hdisj hupd
-    refine finish_shrResBorrow_disjoint isShr hnotAbs hnoMixed hlook_l hlook_r hlook_eq hloan_r hupd_r 0 ?_
-    intro ℓ w Ω_a Ω_b x hupd_a hupd_b _ _ _ hx_a _ _
-    have hlook_a_h₀ : Ω_a.lookup h₀ = some (.bot τ₁) := by
-      rw [State.lookup_of_update_disjoint (Hole.disjoint_symm.mp hdisj) hupd_a, hlook]
-    obtain ⟨Ω_ab, h₁, h₂⟩ := State.update_comm_of_disjoint (Hole.disjoint_symm.mp hdisj) hupd_a hupd
-    rw [hupd_b] at h₂; injection h₂ with hEq; subst hEq
-    have hne := State.root_ne_id_of_lookup_of_eq_none hlook_a_h₀ hx_a
-    exact StateRel.botCongr
-      (by rw [State.lookup_set_ne_root _ _ hne, hlook_a_h₀])
-      (by rw [State.update_set_ne_root _ _ _ hne, h₁]; rfl)
-      hty ((Hole.uniqueAbsIn_set _ _ _ _).mpr (huniq.of_update hupd_a))
-  | @borrowCongr Ω_l Ω_r h₀ ℓ₀ τ₁ τ₂ v₁ v₂ hv hlook hupd hty huniq =>
-    exact shrResBorrow_borrowCongr isShr hnotAbs hnoMixed hv hlook hupd hty huniq
-      hlook_l hlook_r hloan_r hupd_r
-
-/-- Preserves `StateRel` across shared/reserved borrow evaluation (`mkBor isShr`) at a `.mut`-resolved
-    place under the preserved state invariant `Ω_l.NoMixedLoans`. -/
-theorem shrResBorrow_preserves_holds
-    (isShr : Bool)
-    {Ω_l Ω_r Ω'_r : State} {p : Place} {h : Hole}
-    {v_l v_r v'_r : Val} {ℓ_r : Loan}
-    (hnoMixed : Ω_l.NoMixedLoans)
-    (hrel : StateRel Ω_l Ω_r)
-    (hres_l : ResolvePlace Ω_l .mut p h)
-    (hlook_l : Ω_l.lookup h = some v_l)
-    (himm_l : v_l.canTakeImmBor = Bool.true)
-    (hres_r : ResolvePlace Ω_r .mut p h)
-    (hlook_r : Ω_r.lookup h = some v_r)
-    (himm_r : v_r.canTakeImmBor = Bool.true)
-    (hloan_r : SharedLoanStep Ω_r v_r v'_r ℓ_r)
-    (hupd_r : Ω_r.update h v'_r = some Ω'_r) :
-    ∃ v'_l ℓ_l Ω'_l,
-      SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
-      Ω_l.update h v'_l = some Ω'_l ∧
-      ValStateRel (mkBor isShr ℓ_l v_l.ty) Ω'_l (mkBor isShr ℓ_r v_r.ty) Ω'_r := by
-  have _ := himm_l
-  have _ := hres_r
-  obtain ⟨hroot, hnotAbs, hnotShr, _, _⟩ := ResolvePlace.root_and_flags_of_ne_imm hres_l (by decide)
-  obtain ⟨v_l', hlook_l', href⟩ := hrel.lookup_refinesAtHole hroot hnotShr hlook_r
-  rw [hlook_l] at hlook_l'; injection hlook_l' with hveq; subst hveq
-  obtain ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, hval⟩ :=
-    shrResBorrow_aux isShr (τ_bor := v_l.ty) hrel hroot hnotAbs hnotShr hnoMixed hlook_l hlook_r himm_r hloan_r hupd_r
-  exact ⟨v'_l, ℓ_l, Ω'_l, hloan_l, hupd_l, ValStateRel.mkBor_congr isShr hval href.eqUpToRegions⟩
-
-theorem reservedBorrow_preserves_holds
-    {Ω_l Ω_r Ω'_r : State} {p : Place} {h : Hole}
-    {v_l v_r v'_r : Val} {ℓ_r : Loan}
-    (hΩ_l : Ω_l.WF)
-    (hrel : StateRel Ω_l Ω_r)
-    (hres_l : ResolvePlace Ω_l .mut p h)
-    (hres_r : ResolvePlace Ω_r .mut p h)
-    (hlook_l : Ω_l.lookup h = some v_l)
-    (hlook_r : Ω_r.lookup h = some v_r)
-    (himm_l : v_l.canTakeImmBor = Bool.true)
-    (himm_r : v_r.canTakeImmBor = Bool.true)
-    (hloan_r : SharedLoanStep Ω_r v_r v'_r ℓ_r)
-    (hupd_r : Ω_r.update h v'_r = some Ω'_r) :
-    ∃ v'_l ℓ_l Ω'_l,
-      SharedLoanStep Ω_l v_l v'_l ℓ_l ∧
-      Ω_l.update h v'_l = some Ω'_l ∧
-      ValStateRel (.borrowRes ℓ_l v_l.ty) Ω'_l (.borrowRes ℓ_r v_r.ty) Ω'_r := by
-  exact shrResBorrow_preserves_holds false hΩ_l.noMixedLoans hrel hres_l hlook_l himm_l hres_r hlook_r himm_r hloan_r hupd_r
 
 end LeanDev.LLBCSharp

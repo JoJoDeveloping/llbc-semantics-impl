@@ -47,13 +47,6 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [mainDecl]
 
-theorem mainDecl_borrowChecks :
-    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic mainDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecks
-
-theorem prog_adequacy : ProgAdequate prog :=
-  LLBCSharp.progAdequate_singleton mainDecl_borrowChecks
-
 def prog_hllc_raw : HLLC.Prog :=
   (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
 
@@ -73,21 +66,22 @@ def prog_hllc : HLLC.Prog :=
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
-/-
 theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
   progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
--/
+
+theorem prog_adequacy : ProgAdequate prog :=
+  progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
 theorem main_hllc_eval :
     HLLC.eval prog_hllc_raw 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
   rfl
 
-/-
+/-- Litmus test: absence of panics in compiled `PL` execution of `mainDecl`, derived from HLLC
+    functional evaluation (`main_hllc_eval`) and the end-to-end simulation. -/
 theorem main_never_panics :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
       (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
   pl_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
--/
 
 def example_precise_reborrow_shr : IO Unit := printExample "precise_reborrow_shr" prog prog_hllc
 

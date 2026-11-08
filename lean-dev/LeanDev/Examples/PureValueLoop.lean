@@ -47,13 +47,6 @@ def countUpDecl : FunDecl := {
 
 def prog : Prog := [countUpDecl]
 
-theorem countUpDecl_borrowChecks :
-    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic countUpDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecks
-
-theorem prog_adequacy : ProgAdequate prog :=
-  LLBCSharp.progAdequate_singleton countUpDecl_borrowChecks
-
 def prog_hllc_raw : HLLC.Prog :=
   (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
 
@@ -72,6 +65,12 @@ def prog_hllc : HLLC.Prog :=
 
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+
+theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
+  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
+
+theorem prog_adequacy : ProgAdequate prog :=
+  progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
 def example_pure_value_loop : IO Unit := printExample "pure_value_loop" prog prog_hllc
 

@@ -349,337 +349,8 @@ theorem ReadPlace.matchBranch_of_immStepRel {R : Loan → Loan → Prop} {Ω_l �
     obtain ⟨h_l, v_l, hres_l, hlook_l, hrel_v⟩ := hres_r.of_immStepRel hstep hlook_r
     exact ⟨v_l, .mk hres_l hlook_l (hrel_v.sizeof_eq.trans hsize_r), hrel_v.matchBranch hbranch_r⟩
 
-theorem ValStateRel.pair_left {v₀_l v₀_r : Val} {Ω_l Ω_r : State} (c₁ : Val)
-    (hc₁ : c₁.isAnonClearable = Bool.true)
-    (hval : ValStateRel v₀_l Ω_l v₀_r Ω_r) :
-    ValStateRel (.pair v₀_l c₁) Ω_l (.pair v₀_r c₁) Ω_r := by
-  intro x hx_l hx_r
-  obtain ⟨y, hne_yx, hy_l, hy_r⟩ := State.exists_fresh_var_ne Ω_l Ω_r x
-  have hrel_y : StateRel (Ω_l.set (.var y) v₀_l) (Ω_r.set (.var y) v₀_r) :=
-    hval y hy_l hy_r
-  let c := v₀_r.toClearable
-  have hc_clear : (Val.pair c c₁).isAnonClearable = Bool.true := by
-    simp [Val.isAnonClearable, c, hc₁]
-  have hx_y_l : (Ω_l.set (.var y) v₀_l) (.var x) = none := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h).symm), hx_l]
-  have hrel_xy : StateRel
-      ((Ω_l.set (.var y) v₀_l).set (.var x) (.pair c c₁))
-      ((Ω_r.set (.var y) v₀_r).set (.var x) (.pair c c₁)) :=
-    hrel_y.set_var_of_isAnonClearable hx_y_l hc_clear
-  let h_p : Hole := .step (.id (.var x)) .fst
-  have hy_in_r : ((Ω_r.set (.var y) v₀_r).set (.var x) (.pair c c₁)) (.var y) = some v₀_r := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h)), State.set_self]
-  have hp_in_r : ((Ω_r.set (.var y) v₀_r).set (.var x) (.pair c c₁)).lookup h_p = some c := by
-    simp [h_p, State.lookup]
-  have hy_in_l : ((Ω_l.set (.var y) v₀_l).set (.var x) (.pair c c₁)) (.var y) = some v₀_l := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h)), State.set_self]
-  have hp_in_l : ((Ω_l.set (.var y) v₀_l).set (.var x) (.pair c c₁)).lookup h_p = some c := by
-    simp [h_p, State.lookup]
-  have hupd_l : ((Ω_l.set (.var y) v₀_l).set (.var x) (.pair c c₁)).update h_p v₀_l =
-      some ((Ω_l.set (.var y) v₀_l).set (.var x) (.pair v₀_l c₁)) := by
-    simp [h_p, State.update, State.lookup, State.set_set_self]
-  have hupd_r : ((Ω_r.set (.var y) v₀_r).set (.var x) (.pair c c₁)).update h_p v₀_r =
-      some ((Ω_r.set (.var y) v₀_r).set (.var x) (.pair v₀_r c₁)) := by
-    simp [h_p, State.update, State.lookup, State.set_set_self]
-  have hswap := hrel_xy.swapVarHole hne_yx (x := y) (y := x) (h_p := h_p)
-    rfl rfl (Or.inl rfl) hy_in_r hp_in_r (by simp [c])
-  rw [State.swapVarHole_eq_of_update (id_p := .var x) rfl hy_in_l hp_in_l hupd_l,
-      State.swapVarHole_eq_of_update (id_p := .var x) rfl hy_in_r hp_in_r hupd_r,
-      State.set_set_comm _ _ _ (fun h => hne_yx (Ident.var.inj h)), State.set_set_self,
-      State.set_set_comm _ _ _ (fun h => hne_yx (Ident.var.inj h)), State.set_set_self] at hswap
-  have hy_x_l : (Ω_l.set (.var x) (.pair v₀_l c₁)) (.var y) = none := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h)), hy_l]
-  have hy_x_r : (Ω_r.set (.var x) (.pair v₀_r c₁)) (.var y) = none := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h)), hy_r]
-  exact StateRel.of_set_var_isAnonClearable hy_x_l hy_x_r (Val.isAnonClearable_toClearable v₀_r) hswap
 
-theorem ValStateRel.pair_right (c₀ : Val) (hc₀ : c₀.isAnonClearable = Bool.true)
-    {v₁_l v₁_r : Val} {Ω_l Ω_r : State}
-    (hval : ValStateRel v₁_l Ω_l v₁_r Ω_r) :
-    ValStateRel (.pair c₀ v₁_l) Ω_l (.pair c₀ v₁_r) Ω_r := by
-  intro x hx_l hx_r
-  obtain ⟨y, hne_yx, hy_l, hy_r⟩ := State.exists_fresh_var_ne Ω_l Ω_r x
-  have hrel_y : StateRel (Ω_l.set (.var y) v₁_l) (Ω_r.set (.var y) v₁_r) :=
-    hval y hy_l hy_r
-  let c := v₁_r.toClearable
-  have hc_clear : (Val.pair c₀ c).isAnonClearable = Bool.true := by
-    simp [Val.isAnonClearable, c, hc₀]
-  have hx_y_l : (Ω_l.set (.var y) v₁_l) (.var x) = none := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h).symm), hx_l]
-  have hrel_xy : StateRel
-      ((Ω_l.set (.var y) v₁_l).set (.var x) (.pair c₀ c))
-      ((Ω_r.set (.var y) v₁_r).set (.var x) (.pair c₀ c)) :=
-    hrel_y.set_var_of_isAnonClearable hx_y_l hc_clear
-  let h_p : Hole := .step (.id (.var x)) .snd
-  have hy_in_r : ((Ω_r.set (.var y) v₁_r).set (.var x) (.pair c₀ c)) (.var y) = some v₁_r := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h)), State.set_self]
-  have hp_in_r : ((Ω_r.set (.var y) v₁_r).set (.var x) (.pair c₀ c)).lookup h_p = some c := by
-    simp [h_p, State.lookup]
-  have hy_in_l : ((Ω_l.set (.var y) v₁_l).set (.var x) (.pair c₀ c)) (.var y) = some v₁_l := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h)), State.set_self]
-  have hp_in_l : ((Ω_l.set (.var y) v₁_l).set (.var x) (.pair c₀ c)).lookup h_p = some c := by
-    simp [h_p, State.lookup]
-  have hupd_l : ((Ω_l.set (.var y) v₁_l).set (.var x) (.pair c₀ c)).update h_p v₁_l =
-      some ((Ω_l.set (.var y) v₁_l).set (.var x) (.pair c₀ v₁_l)) := by
-    simp [h_p, State.update, State.lookup, State.set_set_self]
-  have hupd_r : ((Ω_r.set (.var y) v₁_r).set (.var x) (.pair c₀ c)).update h_p v₁_r =
-      some ((Ω_r.set (.var y) v₁_r).set (.var x) (.pair c₀ v₁_r)) := by
-    simp [h_p, State.update, State.lookup, State.set_set_self]
-  have hswap := hrel_xy.swapVarHole hne_yx (x := y) (y := x) (h_p := h_p)
-    rfl rfl (Or.inl rfl) hy_in_r hp_in_r (by simp [c])
-  rw [State.swapVarHole_eq_of_update (id_p := .var x) rfl hy_in_l hp_in_l hupd_l,
-      State.swapVarHole_eq_of_update (id_p := .var x) rfl hy_in_r hp_in_r hupd_r,
-      State.set_set_comm _ _ _ (fun h => hne_yx (Ident.var.inj h)), State.set_set_self,
-      State.set_set_comm _ _ _ (fun h => hne_yx (Ident.var.inj h)), State.set_set_self] at hswap
-  have hy_x_l : (Ω_l.set (.var x) (.pair c₀ v₁_l)) (.var y) = none := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h)), hy_l]
-  have hy_x_r : (Ω_r.set (.var x) (.pair c₀ v₁_r)) (.var y) = none := by
-    rw [State.set_ne _ _ (fun h => hne_yx (Ident.var.inj h)), hy_r]
-  exact StateRel.of_set_var_isAnonClearable hy_x_l hy_x_r (Val.isAnonClearable_toClearable v₁_r) hswap
 
-theorem state_simp_test (Ω : State) (x y₀ y₁ : Var) (v₀ v₁ c₀ c₁ p : Val) :
-    ((((((Ω.set (.var y₀) v₀).set (.var y₁) v₁).set (.var x) p).set (.var y₀) c₀)).set (.var y₁) c₁) =
-    (((Ω.set (.var x) p).set (.var y₀) c₀).set (.var y₁) c₁) := by
-  apply State.ext
-  · intro id
-    simp only [State.set_apply]
-    by_cases h₁ : id == .var y₁
-    · simp [h₁]
-    · by_cases h₀ : id == .var y₀
-      · simp [h₁, h₀]
-      · by_cases hx : id == .var x
-        · simp [h₁, h₀, hx]
-        · simp [h₁, h₀, hx]
-  · rfl
-
-theorem StateRel.double_swap {v₀_l v₁_l v₀_r v₁_r : Val} {Ω_l Ω_r : State}
-    {x y₀ y₁ : Var} (hne_y₀x : y₀ ≠ x) (hne_y₁x : y₁ ≠ x) (hne_y₁y₀ : y₁ ≠ y₀)
-    (hx_l : Ω_l (.var x) = none) (_hx_r : Ω_r (.var x) = none)
-    (hy₀_l : Ω_l (.var y₀) = none) (_hy₀_r : Ω_r (.var y₀) = none)
-    (hy₁_l : Ω_l (.var y₁) = none) (_hy₁_r : Ω_r (.var y₁) = none)
-    (hrel : StateRel
-      ((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l)
-      ((Ω_r.set (.var y₀) v₀_r).set (.var y₁) v₁_r)) :
-    StateRel
-      (Ω_l.set (.var x) (.pair v₀_l v₁_l))
-      (Ω_r.set (.var x) (.pair v₀_r v₁_r)) := by
-  let c₀ := v₀_r.toClearable
-  let c₁ := v₁_r.toClearable
-  have hc_clear : (Val.pair c₀ c₁).isAnonClearable = Bool.true := by
-    simp [Val.isAnonClearable, c₀, c₁]
-  have hx_set_l : ((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l) (.var x) = none := by
-    rw [State.set_ne _ _ (fun h => hne_y₁x (Ident.var.inj h).symm),
-        State.set_ne _ _ (fun h => hne_y₀x (Ident.var.inj h).symm), hx_l]
-  have hrel_x := hrel.set_var_of_isAnonClearable hx_set_l hc_clear
-  let h_p₀ : Hole := .step (.id (.var x)) .fst
-  have hy₀_in_r : (((Ω_r.set (.var y₀) v₀_r).set (.var y₁) v₁_r).set (.var x) (.pair c₀ c₁)) (.var y₀) = some v₀_r := by
-    rw [State.set_ne _ _ (fun h => hne_y₀x (Ident.var.inj h)),
-        State.set_ne _ _ (fun h => hne_y₁y₀ (Ident.var.inj h).symm), State.set_self]
-  have hp₀_in_r : (((Ω_r.set (.var y₀) v₀_r).set (.var y₁) v₁_r).set (.var x) (.pair c₀ c₁)).lookup h_p₀ = some c₀ := by
-    simp [h_p₀, State.lookup]
-  have hy₀_in_l : (((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l).set (.var x) (.pair c₀ c₁)) (.var y₀) = some v₀_l := by
-    rw [State.set_ne _ _ (fun h => hne_y₀x (Ident.var.inj h)),
-        State.set_ne _ _ (fun h => hne_y₁y₀ (Ident.var.inj h).symm), State.set_self]
-  have hp₀_in_l : (((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l).set (.var x) (.pair c₀ c₁)).lookup h_p₀ = some c₀ := by
-    simp [h_p₀, State.lookup]
-  have hupd₀_l : (((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l).set (.var x) (.pair c₀ c₁)).update h_p₀ v₀_l =
-      some (((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l).set (.var x) (.pair v₀_l c₁)) := by
-    simp [h_p₀, State.update, State.lookup, State.set_set_self]
-  have hupd₀_r : (((Ω_r.set (.var y₀) v₀_r).set (.var y₁) v₁_r).set (.var x) (.pair c₀ c₁)).update h_p₀ v₀_r =
-      some (((Ω_r.set (.var y₀) v₀_r).set (.var y₁) v₁_r).set (.var x) (.pair v₀_r c₁)) := by
-    simp [h_p₀, State.update, State.lookup, State.set_set_self]
-  have hswap₀ := hrel_x.swapVarHole hne_y₀x (x := y₀) (y := x) (h_p := h_p₀)
-    rfl rfl (Or.inl rfl) hy₀_in_r hp₀_in_r (by simp [c₀])
-  rw [State.swapVarHole_eq_of_update (id_p := .var x) rfl hy₀_in_l hp₀_in_l hupd₀_l,
-      State.swapVarHole_eq_of_update (id_p := .var x) rfl hy₀_in_r hp₀_in_r hupd₀_r] at hswap₀
-  let h_p₁ : Hole := .step (.id (.var x)) .snd
-  have hne_root : h_p₁.root ≠ .id (.var y₀) := fun h => hne_y₀x (Ident.var.inj (HoleRoot.id.inj h)).symm
-  have hy₁_in_r : ((((Ω_r.set (.var y₀) v₀_r).set (.var y₁) v₁_r).set (.var x) (.pair v₀_r c₁)).set (.var y₀) c₀) (.var y₁) = some v₁_r := by
-    rw [State.set_ne _ _ (fun h => hne_y₁y₀ (Ident.var.inj h)),
-        State.set_ne _ _ (fun h => hne_y₁x (Ident.var.inj h)), State.set_self]
-  have hp₁_in_r : ((((Ω_r.set (.var y₀) v₀_r).set (.var y₁) v₁_r).set (.var x) (.pair v₀_r c₁)).set (.var y₀) c₀).lookup h_p₁ = some c₁ := by
-    simp [h_p₁, State.lookup, hne_y₀x.symm]
-  have hy₁_in_l : ((((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l).set (.var x) (.pair v₀_l c₁)).set (.var y₀) c₀) (.var y₁) = some v₁_l := by
-    rw [State.set_ne _ _ (fun h => hne_y₁y₀ (Ident.var.inj h)),
-        State.set_ne _ _ (fun h => hne_y₁x (Ident.var.inj h)), State.set_self]
-  have hp₁_in_l : ((((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l).set (.var x) (.pair v₀_l c₁)).set (.var y₀) c₀).lookup h_p₁ = some c₁ := by
-    simp [h_p₁, State.lookup, hne_y₀x.symm]
-  have hupd₁_l : ((((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l).set (.var x) (.pair v₀_l c₁)).set (.var y₀) c₀).update h_p₁ v₁_l =
-      some (((((Ω_l.set (.var y₀) v₀_l).set (.var y₁) v₁_l).set (.var x) (.pair v₀_l v₁_l)).set (.var y₀) c₀)) := by
-    rw [State.update_set_ne_root _ _ _ hne_root]
-    simp [h_p₁, State.update, State.lookup, State.set_set_self]
-  have hupd₁_r : ((((Ω_r.set (.var y₀) v₀_r).set (.var y₁) v₁_r).set (.var x) (.pair v₀_r c₁)).set (.var y₀) c₀).update h_p₁ v₁_r =
-      some (((((Ω_r.set (.var y₀) v₀_r).set (.var y₁) v₁_r).set (.var x) (.pair v₀_r v₁_r)).set (.var y₀) c₀)) := by
-    rw [State.update_set_ne_root _ _ _ hne_root]
-    simp [h_p₁, State.update, State.lookup, State.set_set_self]
-  have hswap₁ := hswap₀.swapVarHole hne_y₁x (x := y₁) (y := x) (h_p := h_p₁)
-    rfl rfl (Or.inl rfl) hy₁_in_r hp₁_in_r (by simp [c₁])
-  rw [State.swapVarHole_eq_of_update (id_p := .var x) rfl hy₁_in_l hp₁_in_l hupd₁_l,
-      State.swapVarHole_eq_of_update (id_p := .var x) rfl hy₁_in_r hp₁_in_r hupd₁_r] at hswap₁
-  rw [state_simp_test Ω_l x y₀ y₁ v₀_l v₁_l c₀ c₁ (.pair v₀_l v₁_l),
-      state_simp_test Ω_r x y₀ y₁ v₀_r v₁_r c₀ c₁ (.pair v₀_r v₁_r)] at hswap₁
-  have hy₁_set_l : ((Ω_l.set (.var x) (.pair v₀_l v₁_l)).set (.var y₀) c₀) (.var y₁) = none := by
-    rw [State.set_ne _ _ (fun h => hne_y₁y₀ (Ident.var.inj h)),
-        State.set_ne _ _ (fun h => hne_y₁x (Ident.var.inj h)), hy₁_l]
-  have hy₁_set_r : ((Ω_r.set (.var x) (.pair v₀_r v₁_r)).set (.var y₀) c₀) (.var y₁) = none := by
-    rw [State.set_ne _ _ (fun h => hne_y₁y₀ (Ident.var.inj h)),
-        State.set_ne _ _ (fun h => hne_y₁x (Ident.var.inj h)), _hy₁_r]
-  have hrel_y₀ := StateRel.of_set_var_isAnonClearable hy₁_set_l hy₁_set_r
-    (Val.isAnonClearable_toClearable v₁_r) hswap₁
-  have hy₀_set_l : (Ω_l.set (.var x) (.pair v₀_l v₁_l)) (.var y₀) = none := by
-    rw [State.set_ne _ _ (fun h => hne_y₀x (Ident.var.inj h)), hy₀_l]
-  have hy₀_set_r : (Ω_r.set (.var x) (.pair v₀_r v₁_r)) (.var y₀) = none := by
-    rw [State.set_ne _ _ (fun h => hne_y₀x (Ident.var.inj h)), _hy₀_r]
-  exact StateRel.of_set_var_isAnonClearable hy₀_set_l hy₀_set_r
-    (Val.isAnonClearable_toClearable v₀_r) hrel_y₀
-
-theorem State.FreshSym.set_sym {Ω : State} {σ σ' : SymId} {τ : Ty} {id : Ident}
-    (hfresh : Ω.FreshSym σ') (hne : σ ≠ σ') :
-    (Ω.set id (.sym σ τ)).FreshSym σ' := by
-  intro hcon
-  rcases hcon with ⟨id', v, hset, hsym⟩ | ⟨A, hA, hsym⟩
-  · by_cases heq : id' = id
-    · subst heq
-      rw [State.set_self] at hset
-      cases hset
-      simp only [Val.containsSym, beq_iff_eq] at hsym
-      exact hne hsym.symm
-    · rw [State.set_ne _ _ heq] at hset
-      exact hfresh (Or.inl ⟨id', v, hset, hsym⟩)
-  · exact hfresh (Or.inr ⟨A, hA, hsym⟩)
-
-theorem ValStateRel.toSymbolic_of_sym {Ω_l Ω_r : State} {σ_l σ_r σ' : SymId} {τ : Ty}
-    (hval : ValStateRel (.sym σ_l τ) Ω_l (.sym σ_r τ) Ω_r)
-    (hfresh : Ω_r.FreshSym σ') :
-    ValStateRel (.sym σ_l τ) Ω_l (.sym σ' τ) Ω_r := by
-  by_cases heq : σ_r = σ'
-  · subst heq; exact hval
-  · intro x hx_l hx_r
-    have hrel_x := hval x hx_l hx_r
-    have hlook : (Ω_r.set (.var x) (.sym σ_r τ)).lookup (.id (.var x)) = some (.sym σ_r τ) := by
-      simp [State.lookup]
-    have hplain : (Val.sym σ_r τ).isPlainVal = Bool.true := rfl
-    have hfresh_set : (Ω_r.set (.var x) (.sym σ_r τ)).FreshSym σ' :=
-      State.FreshSym.set_sym hfresh heq
-    have hupd : (Ω_r.set (.var x) (.sym σ_r τ)).update (.id (.var x)) (.sym σ' τ) =
-        some (Ω_r.set (.var x) (.sym σ' τ)) := by
-      simp [State.update, State.set_set_self]
-    have hstep : StateRel (Ω_r.set (.var x) (.sym σ_r τ)) (Ω_r.set (.var x) (.sym σ' τ)) :=
-      StateRel.toSymbolic hlook hplain hfresh_set hupd rfl rfl
-    exact StateRel.trans hrel_x hstep
-
-theorem StateRel.erase_anon_sym {Ω : State} {u : Unnamed} {σ : SymId} {τ : Ty}
-    (hu : Ω (.unnamed u) = none) :
-    StateRel (Ω.set (.unnamed u) (.sym σ τ)) Ω := by
-  have hnoLoans : (Val.sym σ τ).hasNoLoansOrBorrows = Bool.true := by
-    cases τ <;> rfl
-  have hstep := StateRel.toAbs (State.set_self Ω (.unnamed u) (.sym σ τ))
-    (ToAbs.empty hnoLoans) (by simp) (by simp)
-  simpa [State.erase_set_of_none hu, State.pushAbsList] using hstep
-
-theorem StateRel.of_valStateRel_int_sym {Ω_l Ω_r : State} {n : Int} {σ : SymId}
-    (hval : ValStateRel (.int n) Ω_l (.sym σ .int) Ω_r) :
-    StateRel Ω_l Ω_r := by
-  obtain ⟨x, _, hx_l, hx_r⟩ := State.exists_fresh_var_ne Ω_l Ω_r ""
-  have hrel_x := hval x hx_l hx_r
-  obtain ⟨u, hu_l, hu_r, hrel_u⟩ := StateRel.exists_unnamed_of_set_var hx_l hx_r hrel_x
-  have h₁ : StateRel Ω_l (Ω_l.set (.unnamed u) (.int n)) := StateRel.anonValue hu_l rfl
-  have h₂ : StateRel (Ω_r.set (.unnamed u) (.sym σ .int)) Ω_r := StateRel.erase_anon_sym hu_r
-  exact StateRel.trans h₁ (StateRel.trans hrel_u h₂)
-
-theorem StateRel.of_valStateRel_bool_sym {Ω_l Ω_r : State} {b : Bool} {σ : SymId}
-    (hval : ValStateRel (.lit (.bool b)) Ω_l (.sym σ .bool) Ω_r) :
-    StateRel Ω_l Ω_r := by
-  obtain ⟨x, _, hx_l, hx_r⟩ := State.exists_fresh_var_ne Ω_l Ω_r ""
-  have hrel_x := hval x hx_l hx_r
-  obtain ⟨u, hu_l, hu_r, hrel_u⟩ := StateRel.exists_unnamed_of_set_var hx_l hx_r hrel_x
-  have h₁ : StateRel Ω_l (Ω_l.set (.unnamed u) (.lit (.bool b))) := StateRel.anonValue hu_l rfl
-  have h₂ : StateRel (Ω_r.set (.unnamed u) (.sym σ .bool)) Ω_r := StateRel.erase_anon_sym hu_r
-  exact StateRel.trans h₁ (StateRel.trans hrel_u h₂)
-
-theorem test_binop_arith_concrete
-    {Ω₀_l Ω₁_l Ω₂_l Ω₂_r : State} {bop : BinOp} {o₀ o₁ : Operand}
-    {n₀ n₁ : Int} {σ' : SymId}
-    (hbop : bop = .add ∨ bop = .sub ∨ bop = .mul)
-    (heval₀_l : EvalOp .llbcPlus Ω₀_l o₀ (.int n₀) Ω₁_l)
-    (heval₁_l : EvalOp .llbcPlus Ω₁_l o₁ (.int n₁) Ω₂_l)
-    (hrel₂ : StateRel Ω₂_l Ω₂_r)
-    (hfresh : Ω₂_r.FreshSym σ') :
-    ∃ w_l Ω₂_l',
-      EvalRval .llbcPlus Ω₀_l (.binop bop o₀ o₁) w_l Ω₂_l' ∧
-      ValStateRel w_l Ω₂_l' (.sym σ' .int) Ω₂_r := by
-  rcases hbop with rfl | rfl | rfl
-  · refine ⟨.int (n₀ + n₁), Ω₂_l, .binOpAdd heval₀_l heval₁_l, ?_⟩
-    exact ValStateRel.toSymbolic hrel₂ rfl hfresh rfl rfl rfl
-  · refine ⟨.int (n₀ - n₁), Ω₂_l, .binOpSub heval₀_l heval₁_l, ?_⟩
-    exact ValStateRel.toSymbolic hrel₂ rfl hfresh rfl rfl rfl
-  · refine ⟨.int (n₀ * n₁), Ω₂_l, .binOpMul heval₀_l heval₁_l, ?_⟩
-    exact ValStateRel.toSymbolic hrel₂ rfl hfresh rfl rfl rfl
-
-theorem test_binop_cmp_concrete
-    {Ω₀_l Ω₁_l Ω₂_l Ω₂_r : State} {bop : BinOp} {o₀ o₁ : Operand}
-    {n₀ n₁ : Int} {σ' : SymId}
-    (hbop : bop = .le ∨ bop = .eq)
-    (heval₀_l : EvalOp .llbcPlus Ω₀_l o₀ (.int n₀) Ω₁_l)
-    (heval₁_l : EvalOp .llbcPlus Ω₁_l o₁ (.int n₁) Ω₂_l)
-    (hrel₂ : StateRel Ω₂_l Ω₂_r)
-    (hfresh : Ω₂_r.FreshSym σ') :
-    ∃ w_l Ω₂_l',
-      EvalRval .llbcPlus Ω₀_l (.binop bop o₀ o₁) w_l Ω₂_l' ∧
-      ValStateRel w_l Ω₂_l' (.sym σ' .bool) Ω₂_r := by
-  rcases hbop with rfl | rfl
-  · refine ⟨.lit (.bool (decide (n₀ ≤ n₁))), Ω₂_l, .binOpLe heval₀_l heval₁_l, ?_⟩
-    exact ValStateRel.toSymbolic hrel₂ rfl hfresh rfl rfl rfl
-  · refine ⟨.lit (.bool (decide (n₀ = n₁))), Ω₂_l, .binOpEq heval₀_l heval₁_l, ?_⟩
-    exact ValStateRel.toSymbolic hrel₂ rfl hfresh rfl rfl rfl
-
-theorem ValStateRel.int_inv_of_sym_int_of_isConcrete
-    {v_l : Val} {Ω_l Ω_r : State} {σ : SymId}
-    (hval : ValStateRel v_l Ω_l (.sym σ .int) Ω_r)
-    (hconc : v_l.isConcrete = Bool.true) :
-    ∃ n : Int, v_l = .int n ∧ StateRel Ω_l Ω_r := by
-  have href := hval.refinesAtHole
-  have hplain_r : (Val.sym σ .int).isPlainVal = Bool.true := rfl
-  obtain ⟨hplain_l, hty_l⟩ := href.2.2.2.2.2.1 hplain_r
-  simp only [Val.ty] at hty_l
-  rcases Val.eq_int_or_sym_of_isPlainVal_int hplain_l hty_l with ⟨n, rfl⟩ | ⟨σ_l, rfl⟩
-  · exact ⟨n, rfl, StateRel.of_valStateRel_int_sym hval⟩
-  · simp [Val.isConcrete] at hconc
-
-theorem ValStateRel.bool_inv_of_sym_bool_of_isConcrete
-    {v_l : Val} {Ω_l Ω_r : State} {σ : SymId}
-    (hval : ValStateRel v_l Ω_l (.sym σ .bool) Ω_r)
-    (hconc : v_l.isConcrete = Bool.true) :
-    ∃ b : Bool, v_l = .lit (.bool b) ∧ StateRel Ω_l Ω_r := by
-  have href := hval.refinesAtHole
-  have hplain_r : (Val.sym σ .bool).isPlainVal = Bool.true := rfl
-  obtain ⟨hplain_l, hty_l⟩ := href.2.2.2.2.2.1 hplain_r
-  simp only [Val.ty] at hty_l
-  rcases Val.eq_bool_or_sym_of_isPlainVal_bool hplain_l hty_l with ⟨b, rfl⟩ | ⟨σ_l, rfl⟩
-  · exact ⟨b, rfl, StateRel.of_valStateRel_bool_sym hval⟩
-  · simp [Val.isConcrete] at hconc
-
-theorem ValStateRel.int_inv_of_isIntOrSymInt_of_isConcrete
-    {v_l v_r : Val} {Ω_l Ω_r : State}
-    (hval : ValStateRel v_l Ω_l v_r Ω_r)
-    (hv_r : v_r.isIntOrSymInt = Bool.true)
-    (hconc : v_l.isConcrete = Bool.true) :
-    ∃ n : Int, v_l = .int n ∧ StateRel Ω_l Ω_r := by
-  cases v_r with
-  | lit l =>
-    cases l with
-    | int n =>
-      obtain ⟨rfl, hrel⟩ := hval.lit_inv
-      exact ⟨n, rfl, hrel⟩
-    | bool _ | unit => simp [Val.isIntOrSymInt] at hv_r
-  | sym σ τ =>
-    have hty : τ = .int := by
-      cases τ <;> first | rfl | simp [Val.isIntOrSymInt] at hv_r
-    subst hty
-    exact ValStateRel.int_inv_of_sym_int_of_isConcrete hval hconc
-  | left _ _ | right _ _ | pair _ _ | bot _ | loanMut _ _ | borrowMut _ _
-  | loanShr _ _ | borrowShr _ | borrowRes _ | ignored _ =>
-    simp [Val.isIntOrSymInt] at hv_r
 
 /-! ## Section 6: Preservation of `StateRel` across `matchBranch`, `copy`, and `mutBorrow` -/
 
@@ -2660,43 +2331,45 @@ theorem immStepRel_borrowCongr {Ω_l Ω_r : State} {h₀ : Hole} {v₁ v₂ : Va
       (fun _ _ => rfl) hlook hupd (Val.isAtomic_borrowRes ℓ) hv_rel hloan_r
     exact ⟨h_loan_r, w_l, hloan_l, hw⟩
 
-/-- Preservation of `StateRel` across `matchBranch` across all `StateRel` constructors. -/
-theorem matchBranch_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r : Val} {s₀ s₁ s : Stmt}
-    (hrel : StateRel Ω_l Ω_r)
-    (hread_r : ReadPlace Ω_r .imm p v_r)
+/-- Preservation of `StateRelEnv` across `matchBranch` across all `StateRelEnv` constructors. -/
+theorem matchBranch_preserves_holds {S_l S_r : EnvState} {p : Place} {v_r : Val} {s₀ s₁ s : Stmt}
+    (hrel : StateRelEnv S_l S_r)
+    (hread_r : ReadPlace S_r.Ω .imm p v_r)
     (hbranch_r : MatchBranch v_r s₀ s₁ s) :
-    ∃ v_l, ReadPlace Ω_l .imm p v_l ∧ MatchBranch v_l s₀ s₁ s := by
+    ∃ v_l, ReadPlace S_l.Ω .imm p v_l ∧ MatchBranch v_l s₀ s₁ s := by
   induction hrel generalizing v_r with
   | refl _ =>
+    exact ⟨v_r, hread_r, hbranch_r⟩
+  | envEquiv =>
     exact ⟨v_r, hread_r, hbranch_r⟩
   | trans _ _ ih₁ ih₂ =>
     obtain ⟨v_mid, hread_mid, hbranch_mid⟩ := ih₂ hread_r hbranch_r
     exact ih₁ hread_mid hbranch_mid
-  | toSymbolic hlook hplain _ hupd hsize hty _ =>
+  | toSymbolic hlook hplain _ hupd _ hsize hty _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_toSymbolic hlook hplain hupd hsize hty) hread_r hbranch_r
-  | moveValue hlook _ _ _ hupd _ hsize _ _ =>
+  | moveValue hlook _ _ _ hupd _ _ _ hsize _ _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_moveValue hlook hupd hsize) hread_r hbranch_r
-  | toAbs hu hto _ _ =>
-    exact ReadPlace.matchBranch_of_immStepRel (immStepRel_toAbs hu hto) hread_r hbranch_r
+  | toAbs hu _ hto _ _ =>
+    exact ReadPlace.matchBranch_of_immStepRel (immStepRel_toAbs hu hto.toToAbs) hread_r hbranch_r
   | mergeAbs hA₀ hA₁ _ hmerge _ _ _ _ _ =>
-    exact ReadPlace.matchBranch_of_immStepRel (immStepRel_mergeAbs hA₀ hA₁ hmerge) hread_r hbranch_r
+    exact ReadPlace.matchBranch_of_immStepRel (immStepRel_mergeAbs hA₀ hA₁ hmerge.toMergeAbs) hread_r hbranch_r
   | clearAbs _ _ _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_clearAbs _ _) hread_r hbranch_r
-  | freshMutLoan hlook hfresh hupd _ hsize _ _ _ =>
+  | freshMutLoan hlook hfresh hupd _ _ _ hsize _ _ _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_freshMutLoan hlook hfresh hupd hsize) hread_r hbranch_r
   | freshSharedLoan hlook hfresh hupd _ _ _ _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_freshSharedLoan hlook hfresh hupd) hread_r hbranch_r
-  | reborrowMutBorrow hlook hfresh hupd _ _ _ _ =>
+  | reborrowMutBorrow hlook hfresh hupd _ _ hsize _ _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_reborrowMutBorrow hlook hfresh hupd) hread_r hbranch_r
   | freshSharedBorrow _ _ _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_freshSharedBorrow _ _ _ _) hread_r hbranch_r
-  | reborrowSharedLoan hlook hpart hfresh _ hupd _ hrew _ _ _ _ hfreshSplits hneSplits hnodupSplits hrewSplits =>
+  | reborrowSharedLoan hlook hpart hfresh _ hupd _ hrew _ _ _ _ _ hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_reborrowSharedLoan hlook hpart hfresh hfreshSplits hneSplits hnodupSplits hupd hrew hrewSplits) hread_r hbranch_r
   | absEndSharedLoan hinAbs hlook hnoBor hupd _ _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_absEndSharedLoan hinAbs hlook hnoBor hupd) hread_r hbranch_r
   | absEndDupSharedBorrow hA hvals _ _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_absEndDupSharedBorrow hA hvals) hread_r hbranch_r
-  | reborrowSharedBorrow hloan hpart hfresh _ hupd hrew _ _ _ hfreshSplits hneSplits hnodupSplits hrewSplits =>
+  | reborrowSharedBorrow hloan hpart hfresh _ hupd hrew _ _ _ _ hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_reborrowSharedBorrow hloan hpart hfresh hfreshSplits hneSplits hnodupSplits hupd hrew hrewSplits) hread_r hbranch_r
   | absClearValue hA _ hvals _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_absClearValue hA hvals) hread_r hbranch_r
@@ -2704,7 +2377,7 @@ theorem matchBranch_preserves_holds {Ω_l Ω_r : State} {p : Place} {v_r : Val} 
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_absDeconstructPair hA hvals) hread_r hbranch_r
   | absDeconstructSum hA hw hvals _ _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_absDeconstructSum hA hw hvals) hread_r hbranch_r
-  | anonValue _ hclear =>
+  | anonValue _ hclear _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_anonValue hclear) hread_r hbranch_r
   | absPerm hA hperm _ =>
     exact ReadPlace.matchBranch_of_immStepRel (immStepRel_absPerm hA hperm) hread_r hbranch_r

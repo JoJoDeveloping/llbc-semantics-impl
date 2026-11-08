@@ -50,15 +50,6 @@ def postReorgLoopDecl : FunDecl := {
 
 def prog : Prog := [postReorgLoopDecl]
 
-theorem postReorgLoopDecl_borrowChecks :
-    LLBCSharp.BorrowChecks (LLBCSharp.toSymbolic prog) (LLBCSharp.toSymbolic postReorgLoopDecl) :=
-  LLBCSharp.borrowChecks_of_checkBorrowChecks
-
-theorem prog_adequacy : ProgAdequate prog :=
-  LLBCSharp.progAdequate_singleton postReorgLoopDecl_borrowChecks
-
-#print axioms prog_adequacy
-
 def prog_hllc_raw : HLLC.Prog :=
   (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
 
@@ -77,6 +68,14 @@ def prog_hllc : HLLC.Prog :=
 
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+
+theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
+  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
+
+theorem prog_adequacy : ProgAdequate prog :=
+  progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
+
+#print axioms prog_adequacy
 
 def example_post_reorg_loop : IO Unit := printExample "post_reorg_loop" prog prog_hllc
 

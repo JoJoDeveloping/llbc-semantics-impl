@@ -1,5 +1,5 @@
 import LeanDev.Examples.Utils.ReorgAndStateRel
-import LeanDev.LLBCSharp.HLLC.Basic.Semantics
+import LeanDev.LLBCSharp.Basic.Semantics
 
 /-!
 # Computable HLLC Continuation Builders for `StateRelStep` and `ReorgStep`

@@ -296,12 +296,38 @@ theorem EvalRval.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
     | _ => simp [Rval.renameVars] at hrv
   | unOpNegSym hm | unOpNotSym hm | binOpArithSym hm | binOpCmpSym hm => simp at hm
 
-theorem Reorg.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var} {Ω : LeanDev.LLBC.State} {S S' : State}
-    (hrel : StackRel k φ Ω S) (hreorg : Reorg .llbc S S') :
-    ∃ Ω', StackRel k φ Ω' S' ∧ LeanDev.LLBC.Reorg .llbc Ω Ω' := by
+theorem CopyValEnv.to_llbc_rel {S : EnvState} {v_l : LeanDev.LLBC.Val} {v_s v'_s : Val} {ρ' : HLLCEnv}
+    (hv : ValEraseRel v_l v_s) (hcopy : CopyValEnv .llbc S v_s v'_s ρ') :
+    ∃ v'_l, ValEraseRel v'_l v'_s ∧ LeanDev.LLBC.CopyVal v_l v'_l :=
+  CopyVal.to_llbc_rel hv hcopy.toCopyVal
+
+theorem EvalOpEnv.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
+    {Ω : LeanDev.LLBC.State} {S S' : EnvState}
+    (hrel : StackRel k φ Ω S.Ω) {op₀ op : Operand} {v_s : Val}
+    (hop : op₀.renameVars (shiftVar k) = op)
+    (heval : EvalOpEnv .llbc S op v_s S')
+    (hstage : ∀ z y, Ω (.scoped ⟨-1, z⟩) ≠ none → op.mentionsVar y = true → φ ⟨-1, z⟩ ≠ some y) :
+    ∃ v_l Ω', ValEraseRel v_l v_s ∧ StackRel k φ Ω' S'.Ω ∧
+      LeanDev.LLBC.EvalOp .llbc Ω (ofSymbolicOperand op₀) v_l Ω' :=
+  EvalOp.to_llbc_stack hrel hop heval.toEvalOp hstage
+
+theorem EvalRvalEnv.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
+    {Ω : LeanDev.LLBC.State} {S S' : EnvState}
+    (hrel : StackRel k φ Ω S.Ω) {rv₀ rv : Rval} {v_s : Val}
+    (hrv : rv₀.renameVars (shiftVar k) = rv)
+    (heval : EvalRvalEnv .llbc S rv v_s S')
+    (hcaller_callee : ∀ sv, sv.frame < 0 → φ sv = none) :
+    ∃ v_l Ω', ValEraseRel v_l v_s ∧ StackRel k φ Ω' S'.Ω ∧
+      LeanDev.LLBC.EvalRval .llbc Ω (ofSymbolicRval rv₀) v_l Ω' :=
+  EvalRval.to_llbc_stack hrel hrv heval.toEvalRval hcaller_callee
+
+theorem ReorgEnv.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
+    {Ω : LeanDev.LLBC.State} {S S' : EnvState}
+    (hrel : StackRel k φ Ω S.Ω) (hreorg : ReorgEnv .llbc S S') :
+    ∃ Ω', StackRel k φ Ω' S'.Ω ∧ LeanDev.LLBC.Reorg .llbc Ω Ω' := by
   generalize hmode : SymMode.llbc = m at hreorg
   induction hreorg generalizing k φ Ω with
-  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize _ _ _ =>
+  | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ _happly hsize _ _ _ =>
     subst hmode
     obtain ⟨h_loan_l, v_loan_l, hhole_loan, hloan_l, hv_loan⟩ := HoleRel.of_lookup hrel hloan
     cases hv_loan with
@@ -338,7 +364,7 @@ theorem Reorg.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Va
       obtain ⟨Ω', hupd_l, hrel'⟩ := HoleRel.update hrel hhole hv_inner hupd
       have hnoBor_l : ¬ Ω.containsBorrowShrRes _ := mt (hrel.containsBorrowShrRes_iff _).mpr hnoBor
       exact ⟨Ω', hrel', .endSharedLoan (Or.inl rfl) hlook_l hnoBor_l (by simp) hupd_l⟩
-  | @activateReserved _ _ _ _ _ _ _ ℓ τ τ_b v hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ hsize _ =>
+  | @activateReserved _ _ _ _ _ _ _ ℓ τ τ_b v _ρ' hloan hbor hloanNotAbs hborNotAbs hvalid hnotInShr hclear₁ hclear₂ hnoLoan hupd₁ hupd₂ _href hsize _ =>
     subst hmode
     obtain ⟨h_loan_l, v_loan_l, hhole_loan, hloan_l, hv_loan⟩ := HoleRel.of_lookup hrel hloan
     cases hv_loan with
@@ -361,14 +387,14 @@ theorem Reorg.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Va
     obtain ⟨Ω₁, hrel₁, hr₁⟩ := ih₁ hrel
     obtain ⟨Ω₂, hrel₂, hr₂⟩ := ih₂ hrel₁
     exact ⟨Ω₂, hrel₂, .seq hr₁ hr₂⟩
-  | none _ => subst hmode; exact ⟨Ω, hrel, .none Ω⟩
+  | none => subst hmode; exact ⟨Ω, hrel, .none Ω⟩
 
-theorem InitVars.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
-    {Ω : LeanDev.LLBC.State} {S S' : State} {xs : List (Var × Ty)}
-    (hrel : StackRel k φ Ω S)
-    (hinit : InitVars S (xs.map (fun (x, τ) => (shiftVar k x, τ))) S')
+theorem InitVarsEnv.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
+    {Ω : LeanDev.LLBC.State} {S S' : EnvState} {xs : List (Var × Ty)}
+    (hrel : StackRel k φ Ω S.Ω)
+    (hinit : InitVarsEnv S (xs.map (fun (x, τ) => (shiftVar k x, τ))) S')
     (hactive : ∀ x, φ ⟨0, x⟩ = some (shiftVar k x) := by intro; rfl) :
-    ∃ Ω', LeanDev.LLBC.InitVars Ω (xs.map ofSymbolicVarTy) Ω' ∧ StackRel k φ Ω' S' := by
+    ∃ Ω', LeanDev.LLBC.InitVars Ω (xs.map ofSymbolicVarTy) Ω' ∧ StackRel k φ Ω' S'.Ω := by
   induction xs generalizing Ω S with
   | nil =>
     simp only [List.map_nil] at hinit
@@ -382,18 +408,19 @@ theorem InitVars.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
       have hphi : φ ⟨0, x⟩ = some (shiftVar k x) := hactive x
       have hfresh_l : Ω (.var x) = none := by
         have hvar := hrel.var_rel ⟨0, x⟩ (shiftVar k x) hphi
+        dsimp at hfresh
         rw [hfresh] at hvar
         exact optRel_inv_none_right hvar
       have hrel_set := StackRel.set_scoped hrel hphi (ValEraseRel.bot_ofSymbolicTy τ)
       obtain ⟨Ω', hinit', hrel'⟩ := ih hrel_set hrest
       exact ⟨Ω', .cons hfresh_l hinit', hrel'⟩
 
-theorem DropVars.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
-    {Ω : LeanDev.LLBC.State} {S S' : State} {xs : List (Var × Ty)}
-    (hrel : StackRel k φ Ω S)
+theorem DropVarsEnv.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
+    {Ω : LeanDev.LLBC.State} {S S' : EnvState} {xs : List (Var × Ty)}
+    (hrel : StackRel k φ Ω S.Ω)
     (hcaller_callee : ∀ sv, sv.frame < 0 → φ sv = none)
-    (hdrop : DropVars .llbc S (xs.map (fun (x, τ) => (shiftVar k x, τ))) S') :
-    ∃ Ω', LeanDev.LLBC.DropVars .llbc Ω (xs.map ofSymbolicVarTy) Ω' ∧ StackRel k φ Ω' S' := by
+    (hdrop : DropVarsEnv .llbc S (xs.map (fun (x, τ) => (shiftVar k x, τ))) S') :
+    ∃ Ω', LeanDev.LLBC.DropVars .llbc Ω (xs.map ofSymbolicVarTy) Ω' ∧ StackRel k φ Ω' S'.Ω := by
   induction xs generalizing Ω S with
   | nil =>
     simp only [List.map_nil] at hdrop
@@ -403,7 +430,7 @@ theorem DropVars.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
     obtain ⟨x, τ⟩ := x_τ
     simp only [List.map_cons] at hdrop
     cases hdrop with
-    | @cons _ _ _ _ _ _ _ _ u hres hlook hoverwrite hupd hfresh hrest hsize_p =>
+    | @cons _ _ _ _ _ _ _ _ u _ hres hlook hoverwrite hupd hfresh _heval hrest hsize_p =>
       obtain ⟨h_l, hhole, hres_l⟩ := ResolvePlace.to_llbc_stack hrel hres (p₀ := .var x τ) rfl (hstage_of_caller_callee hcaller_callee)
       cases hres_l with
       | base hdom =>
@@ -426,21 +453,20 @@ theorem DropVars.to_llbc_stack {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option
           rw [hvp_rel.sizeof_eq, ofSymbolicTy_sizeof]
           exact hsize_p
 
-theorem PopReturn.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
-    {Ω : LeanDev.LLBC.State} {S S' : State} {ret_x : Var} {retTy : Ty} {dest : Place}
+theorem PopReturnEnv.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
+    {Ω : LeanDev.LLBC.State} {S S' : EnvState} {ret_x : Var} {retTy : Ty} {dest : Place}
     (hactive_map : ∀ x y, φ ⟨0, x⟩ = some y → y = shiftVar k x)
     (hcaller_fresh : ∀ sv x, sv.frame > 0 → φ sv ≠ some (shiftVar k x))
     (hcaller_callee : ∀ sv, sv.frame < 0 → φ sv = none)
     (hcaller_inj : ∀ sv₁ sv₂ y, φ sv₁ = some y → φ sv₂ = some y → sv₁ = sv₂)
-    (hrel : StackRel k' (pushFrameMap k' φ) Ω S)
-    (hpop : PopReturn .llbc S (shiftVar k' ret_x) retTy (dest.renameVars (shiftVar k)) S')
+    (hrel : StackRel k' (pushFrameMap k' φ) Ω S.Ω)
+    (hpop : PopReturnEnv .llbc S (shiftVar k' ret_x) retTy (dest.renameVars (shiftVar k)) S')
     (hcallee_other_none : ∀ x, x ≠ ret_x → Ω (.scoped ⟨0, x⟩) = none) :
-    ∃ Ω', LeanDev.LLBC.PopReturn .llbc Ω ret_x (ofSymbolicTy retTy) (ofSymbolicPlace dest) Ω' ∧ StackRel k φ Ω' S' := by
+    ∃ Ω', LeanDev.LLBC.PopReturn .llbc Ω ret_x (ofSymbolicTy retTy) (ofSymbolicPlace dest) Ω' ∧ StackRel k φ Ω' S'.Ω := by
   cases hpop with
-  | mk hmove hres hlook hoverwrite hupd hfresh hsize_p hsize_v _hty_bor =>
-    rename_i u
+  | @mk _ _ _ _ _ _ _ _ u _ hmove hres hlook hoverwrite hupd hfresh _hwrite hsize_p hsize_v _hty_bor =>
     obtain ⟨v_ret_l, Ω₁, hv_rel, hrel₁, hmove_l⟩ :=
-      EvalOp.to_llbc_stack hrel (op₀ := .move (.var ret_x retTy)) rfl hmove
+      EvalOpEnv.to_llbc_stack hrel (op₀ := .move (.var ret_x retTy)) rfl hmove
         (hstage_op_of_caller_callee (pushFrameMap_callee_none k' φ))
     have hrel_erased := StackRel.erase_active_var hrel₁ ret_x
     have hcallee_erased_l : ∀ x, (Ω₁.erase (.var ret_x)) (.scoped ⟨0, x⟩) = none := by
@@ -766,15 +792,15 @@ theorem StackRel.pushFrame_stage {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → O
         have := hrel.stage_none ⟨Int.negSucc (n + 1), x⟩ hlt
         intro h_eq; rw [this] at h_eq; cases h_eq
 
-theorem PassArgs.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
-    {Ω : LeanDev.LLBC.State} {S S' : State} {params : List (Var × Ty)} {ops : List Operand}
-    (hrel : StackRel k (stageFrameMap k' φ) Ω S)
+theorem PassArgsEnv.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
+    {Ω : LeanDev.LLBC.State} {S S' : EnvState} {params : List (Var × Ty)} {ops : List Operand}
+    (hrel : StackRel k (stageFrameMap k' φ) Ω S.Ω)
     (hstage : ∀ z y, Ω (.scoped ⟨-1, z⟩) ≠ none →
       ∀ op' ∈ ops.map (Operand.renameVars (shiftVar k)), op'.mentionsVar y = true →
         stageFrameMap k' φ ⟨-1, z⟩ ≠ some y)
-    (hargs : PassArgs .llbc S (params.map (fun (x, τ) => (shiftVar k' x, τ))) (ops.map (Operand.renameVars (shiftVar k))) S') :
+    (hargs : PassArgsEnv .llbc S (params.map (fun (x, τ) => (shiftVar k' x, τ))) (ops.map (Operand.renameVars (shiftVar k))) S') :
     ∃ Ω', LeanDev.LLBC.PassArgs .llbc Ω (params.map ofSymbolicVarTy) (ops.map ofSymbolicOperand) Ω' ∧
-      StackRel k (stageFrameMap k' φ) Ω' S' := by
+      StackRel k (stageFrameMap k' φ) Ω' S'.Ω := by
   induction params generalizing Ω S ops with
   | nil =>
     cases ops with
@@ -791,7 +817,7 @@ theorem PassArgs.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Opt
     | cons op ops =>
       simp only [List.map_cons] at hargs
       cases hargs with
-      | cons hop hfresh hrest hsize _hdisj =>
+      | cons hop _heval hfresh hrest hsize _hdisj =>
         have hstage_op : ∀ z y, Ω (.scoped ⟨-1, z⟩) ≠ none →
             (op.renameVars (shiftVar k)).mentionsVar y = true →
               stageFrameMap k' φ ⟨-1, z⟩ ≠ some y := by
@@ -800,10 +826,11 @@ theorem PassArgs.to_llbc_stack {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Opt
             simp [List.mem_cons]
           exact hstage z y hne_z (op.renameVars (shiftVar k)) hop_mem hment
         obtain ⟨v_l, Ω₁, hv_rel, hrel₁, hop_l⟩ :=
-          EvalOp.to_llbc_stack hrel rfl hop hstage_op
+          EvalOpEnv.to_llbc_stack hrel rfl hop hstage_op
         have hphi_x : stageFrameMap k' φ ⟨-1, x⟩ = some (shiftVar k' x) := rfl
         have hfresh_l : Ω₁ (.calleeVar x) = none := by
           have hvar := hrel₁.var_rel ⟨-1, x⟩ (shiftVar k' x) hphi_x
+          dsimp at hfresh
           rw [hfresh] at hvar
           exact optRel_inv_none_right hvar
         have hrel_set := StackRel.set_scoped hrel₁ hphi_x hv_rel
@@ -978,19 +1005,19 @@ theorem StackRel.unrestrict {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Va
       · contradiction⟩
 
 theorem call_setup {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
-    {Ω₀ : LeanDev.LLBC.State} {S₀ : State}
-    (hrel : StackRel k φ Ω₀ S₀)
+    {Ω₀ : LeanDev.LLBC.State} {S₀ : EnvState}
+    (hrel : StackRel k φ Ω₀ S₀.Ω)
     (hcaller_callee : ∀ sv, sv.frame < 0 → φ sv = none)
-    {fd : FunDecl} {args : List Operand} {S₁ S₂ : State}
-    (hargs : PassArgs .llbc S₀ (fd.shiftVars S₀.freshVarShift).params
+    {fd : FunDecl} {args : List Operand} {S₁ S₂ : EnvState}
+    (hargs : PassArgsEnv .llbc S₀ (fd.shiftVars S₀.freshVarShift).params
       (args.map (Operand.renameVars (shiftVar k))) S₁)
-    (hinit : InitVars S₁ (((fd.shiftVars S₀.freshVarShift).retVar, (fd.shiftVars S₀.freshVarShift).retTy) ::
+    (hinit : InitVarsEnv S₁ (((fd.shiftVars S₀.freshVarShift).retVar, (fd.shiftVars S₀.freshVarShift).retTy) ::
       (fd.shiftVars S₀.freshVarShift).locals) S₂) :
     ∃ (Ω₁ Ω₂ : LeanDev.LLBC.State),
       LeanDev.LLBC.PassArgs .llbc Ω₀ (ofSymbolicFunDecl fd).params (args.map ofSymbolicOperand) Ω₁ ∧
       LeanDev.LLBC.InitVars Ω₁.pushFrame (((ofSymbolicFunDecl fd).retVar, (ofSymbolicFunDecl fd).retTy) ::
         (ofSymbolicFunDecl fd).locals) Ω₂ ∧
-      StackRel S₀.freshVarShift (pushFrameMap S₀.freshVarShift (restrictCallerMap Ω₀ φ)) Ω₂ S₂ := by
+      StackRel S₀.freshVarShift (pushFrameMap S₀.freshVarShift (restrictCallerMap Ω₀ φ)) Ω₂ S₂.Ω := by
   have hcaller_callee_res : ∀ sv, sv.frame < 0 → restrictCallerMap Ω₀ φ sv = none := by
     intro sv hlt
     dsimp [restrictCallerMap]
@@ -1001,7 +1028,7 @@ theorem call_setup {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
       fd.params.map (fun (x, τ) => (shiftVar S₀.freshVarShift x, τ)) := by
     have h := FunDecl.shiftVars_eq_renameVars S₀.freshVarShift fd
     rw [h]; simp [FunDecl.renameVars]
-  have hrel_stage := StackRel.to_stage hrel.restrict (fun x => S₀.freshVarShift_fresh x) hcaller_callee_res hfresh_k'
+  have hrel_stage := StackRel.to_stage hrel.restrict (fun x => S₀.Ω.freshVarShift_fresh x) hcaller_callee_res hfresh_k'
   rw [hshift_params] at hargs
   have hstage_init : ∀ z y, Ω₀ (.scoped ⟨-1, z⟩) ≠ none →
       ∀ op' ∈ (args.map (Operand.renameVars (shiftVar k))), op'.mentionsVar y = true →
@@ -1011,7 +1038,7 @@ theorem call_setup {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
     have hnone_z := hrel.callee_none ⟨-1, z⟩ (by decide : (-1 : Int) < 0)
       (hcaller_callee ⟨-1, z⟩ (by decide : (-1 : Int) < 0))
     exact hne_z hnone_z
-  obtain ⟨Ω₁, hargs_l, hrel₁_stage⟩ := PassArgs.to_llbc_stack hrel_stage hstage_init hargs
+  obtain ⟨Ω₁, hargs_l, hrel₁_stage⟩ := PassArgsEnv.to_llbc_stack hrel_stage hstage_init hargs
   have hrel₁ := StackRel.pushFrame_stage hrel₁_stage hcaller_callee_res
   have hshift_fd : fd.shiftVars S₀.freshVarShift = fd.renameVars (shiftVar S₀.freshVarShift) :=
     FunDecl.shiftVars_eq_renameVars S₀.freshVarShift fd
@@ -1020,7 +1047,7 @@ theorem call_setup {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
     rw [hshift_fd]
     simp [FunDecl.renameVars]
   rw [hlocals] at hinit
-  obtain ⟨Ω₂, hinit_l, hrel₂⟩ := InitVars.to_llbc_stack hrel₁ hinit
+  obtain ⟨Ω₂, hinit_l, hrel₂⟩ := InitVarsEnv.to_llbc_stack hrel₁ hinit
   have hlocals_llbc : ((fd.retVar, fd.retTy) :: fd.locals).map ofSymbolicVarTy =
       (((ofSymbolicFunDecl fd).retVar, (ofSymbolicFunDecl fd).retTy) :: (ofSymbolicFunDecl fd).locals) := by
     simp [ofSymbolicFunDecl, ofSymbolicVarTy]
@@ -1031,13 +1058,13 @@ theorem call_setup {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
   exact ⟨Ω₁, Ω₂, hargs_l, hinit_l, hrel₂⟩
 
 theorem call_teardown {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
-    {Ω₀ : LeanDev.LLBC.State} {S₀ : State}
-    (hrel : StackRel k φ Ω₀ S₀)
+    {Ω₀ : LeanDev.LLBC.State} {S₀ : EnvState}
+    (hrel : StackRel k φ Ω₀ S₀.Ω)
     (hcaller_callee : ∀ sv, sv.frame < 0 → φ sv = none)
-    {fd : FunDecl} {dest : Place} {S₃ S₄ S₅ : State} {Ω₃ : LeanDev.LLBC.State}
-    (hrel₃ : StackRel (S₀.freshVarShift) (pushFrameMap S₀.freshVarShift (restrictCallerMap Ω₀ φ)) Ω₃ S₃)
-    (hdrop : DropVars .llbc S₃ ((fd.shiftVars S₀.freshVarShift).params ++ (fd.shiftVars S₀.freshVarShift).locals) S₄)
-    (hpop : PopReturn .llbc S₄ (fd.shiftVars S₀.freshVarShift).retVar (fd.shiftVars S₀.freshVarShift).retTy
+    {fd : FunDecl} {dest : Place} {S₃ S₄ S₅ : EnvState} {Ω₃ : LeanDev.LLBC.State}
+    (hrel₃ : StackRel (S₀.freshVarShift) (pushFrameMap S₀.freshVarShift (restrictCallerMap Ω₀ φ)) Ω₃ S₃.Ω)
+    (hdrop : DropVarsEnv .llbc S₃ ((fd.shiftVars S₀.freshVarShift).params ++ (fd.shiftVars S₀.freshVarShift).locals) S₄)
+    (hpop : PopReturnEnv .llbc S₄ (fd.shiftVars S₀.freshVarShift).retVar (fd.shiftVars S₀.freshVarShift).retTy
       (dest.renameVars (shiftVar k)) S₅)
     (hcallee_other_none : ∀ x, x ≠ (ofSymbolicFunDecl fd).retVar →
       x ∉ ((ofSymbolicFunDecl fd).params ++ (ofSymbolicFunDecl fd).locals).map Prod.fst →
@@ -1045,7 +1072,7 @@ theorem call_teardown {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
     ∃ (Ω₄ Ω₅ : LeanDev.LLBC.State),
       LeanDev.LLBC.DropVars .llbc Ω₃ ((ofSymbolicFunDecl fd).params ++ (ofSymbolicFunDecl fd).locals) Ω₄ ∧
       LeanDev.LLBC.PopReturn .llbc Ω₄ (ofSymbolicFunDecl fd).retVar (ofSymbolicFunDecl fd).retTy (ofSymbolicPlace dest) Ω₅ ∧
-      StackRel k φ Ω₅ S₅ := by
+      StackRel k φ Ω₅ S₅.Ω := by
   have hshift_fd : fd.shiftVars S₀.freshVarShift = fd.renameVars (shiftVar S₀.freshVarShift) :=
     FunDecl.shiftVars_eq_renameVars S₀.freshVarShift fd
   have hparams_locals : ((fd.shiftVars S₀.freshVarShift).params ++ (fd.shiftVars S₀.freshVarShift).locals) =
@@ -1053,13 +1080,13 @@ theorem call_teardown {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
     rw [hshift_fd]
     simp [FunDecl.renameVars, List.map_append]
   rw [hparams_locals] at hdrop
-  obtain ⟨Ω₄, hdrop_l, hrel₄⟩ := DropVars.to_llbc_stack hrel₃
+  obtain ⟨Ω₄, hdrop_l, hrel₄⟩ := DropVarsEnv.to_llbc_stack hrel₃
     (pushFrameMap_callee_none S₀.freshVarShift (restrictCallerMap Ω₀ φ)) hdrop
   have hparams_locals_llbc : (fd.params ++ fd.locals).map ofSymbolicVarTy =
       ((ofSymbolicFunDecl fd).params ++ (ofSymbolicFunDecl fd).locals) := by
     simp [ofSymbolicFunDecl, List.map_append]
   rw [hparams_locals_llbc] at hdrop_l
-  have hpop' : PopReturn .llbc S₄ (shiftVar S₀.freshVarShift fd.retVar) fd.retTy
+  have hpop' : PopReturnEnv .llbc S₄ (shiftVar S₀.freshVarShift fd.retVar) fd.retTy
       (dest.renameVars (shiftVar k)) S₅ := by
     rw [hshift_fd] at hpop
     exact hpop
@@ -1074,16 +1101,16 @@ theorem call_teardown {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
     by_cases hmem : x ∈ ((ofSymbolicFunDecl fd).params ++ (ofSymbolicFunDecl fd).locals).map Prod.fst
     · exact llbc_dropVars_scoped_mem_none hdrop_l hmem
     · exact llbc_dropVars_scoped_none hdrop_l (hcallee_other_none x hx_ret hmem)
-  obtain ⟨Ω₅, hpop_l, hrel₅_res⟩ := PopReturn.to_llbc_stack
+  obtain ⟨Ω₅, hpop_l, hrel₅_res⟩ := PopReturnEnv.to_llbc_stack
     hrel_res.active_map hrel_res.caller_fresh hcaller_callee_res hrel_res.injective
     hrel₄ hpop' hcaller_other_none_4
   have hrel₅ := StackRel.unrestrict hrel hcaller_callee hrel₅_res
   exact ⟨Ω₄, Ω₅, hdrop_l, hpop_l, hrel₅⟩
 
-theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt} {res_s : StepResult}
-    (heval : StepEvalStmt .llbc prog n S s res_s)
+theorem StepEvalStmtEnv.to_llbc_stack {prog : Prog} {n : Nat} {S : EnvState} {s : Stmt} {res_s : StepResultEnv}
+    (heval : StepEvalStmtEnv .llbc prog n S s res_s)
     {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var} {Ω : LeanDev.LLBC.State} {s₀ : Stmt}
-    (hrel : StackRel k φ Ω S)
+    (hrel : StackRel k φ Ω S.Ω)
     (hcaller_callee : ∀ sv, sv.frame < 0 → φ sv = none)
     (hs : s = s₀.renameVars (shiftVar k)) :
     ∃ res, SimResult k φ res_s res ∧
@@ -1091,7 +1118,7 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
   induction heval generalizing k φ Ω s₀ with
   | zero _ _ => exact ⟨.div, .div, .zero Ω (ofSymbolicStmt s₀)⟩
   | reorg hreorg _ ih =>
-    obtain ⟨Ω₁, hrel₁, hreorg_l⟩ := Reorg.to_llbc_stack hrel hreorg
+    obtain ⟨Ω₁, hrel₁, hreorg_l⟩ := ReorgEnv.to_llbc_stack hrel hreorg
     obtain ⟨res, hsim, heval_l⟩ := ih hrel₁ hcaller_callee hs
     exact ⟨res, hsim, .reorg hreorg_l heval_l⟩
   | postReorg _ hreorg ih =>
@@ -1100,7 +1127,7 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
     | panic hΩ' =>
       exact ⟨.done .panic _, .panic hΩ', heval_l⟩
     | done hr_np hrel₁ =>
-      obtain ⟨Ω₂, hrel₂, hreorg_l⟩ := Reorg.to_llbc_stack hrel₁ hreorg
+      obtain ⟨Ω₂, hrel₂, hreorg_l⟩ := ReorgEnv.to_llbc_stack hrel₁ hreorg
       exact ⟨.done _ Ω₂, .done hr_np hrel₂, .postReorg heval_l hreorg_l⟩
   | skip step_n _ =>
     cases s₀ <;> simp [Stmt.renameVars] at hs
@@ -1129,7 +1156,7 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
   | ifTrue hcond _ ih =>
     cases s₀ <;> simp [Stmt.renameVars] at hs
     obtain ⟨v_l, Ω', hv_l, hrel', hop_l⟩ :=
-      EvalOp.to_llbc_stack hrel hs.1.symm hcond (hstage_op_of_caller_callee hcaller_callee)
+      EvalOpEnv.to_llbc_stack hrel hs.1.symm hcond (hstage_op_of_caller_callee hcaller_callee)
     have hv_true : v_l = .true := hv_l.inv_bool
     subst hv_true
     obtain ⟨res, hsim, heval_l⟩ := ih hrel' hcaller_callee hs.2.1
@@ -1137,7 +1164,7 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
   | ifFalse hcond _ ih =>
     cases s₀ <;> simp [Stmt.renameVars] at hs
     obtain ⟨v_l, Ω', hv_l, hrel', hop_l⟩ :=
-      EvalOp.to_llbc_stack hrel hs.1.symm hcond (hstage_op_of_caller_callee hcaller_callee)
+      EvalOpEnv.to_llbc_stack hrel hs.1.symm hcond (hstage_op_of_caller_callee hcaller_callee)
     have hv_false : v_l = .false := hv_l.inv_bool
     subst hv_false
     obtain ⟨res, hsim, heval_l⟩ := ih hrel' hcaller_callee hs.2.2
@@ -1161,14 +1188,14 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
     cases s₀ <;> simp [Stmt.renameVars] at hs
     obtain ⟨v₀, hv₀, hread_l⟩ :=
       ReadPlace.to_llbc_stack hrel hs.symm hread (hstage_of_caller_callee hcaller_callee)
-    obtain ⟨_, _, hcopy_l⟩ := CopyVal.to_llbc_rel hv₀ hcopy
+    obtain ⟨_, _, hcopy_l⟩ := CopyValEnv.to_llbc_rel hv₀ hcopy
     exact ⟨.done .unit Ω, .done (by decide) hrel, .output hread_l hcopy_l⟩
-  | @assign _ _ S' S'' p rv h v v_p u hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v _ =>
+  | @assign _ _ _ _ p _ _ _ _ u _ hrv hres hlook hoverwrite hupd hfresh _ hsize_p hsize_v _ =>
     cases s₀ with
     | assign p₀ rv₀ =>
       simp [Stmt.renameVars] at hs
       obtain ⟨v_l, Ω', hv_l, hrel', hrv_l⟩ :=
-        EvalRval.to_llbc_stack hrel hs.2.symm hrv hcaller_callee
+        EvalRvalEnv.to_llbc_stack hrel hs.2.symm hrv hcaller_callee
       obtain ⟨h_l, hhole, hres_l⟩ :=
         ResolvePlace.to_llbc_stack hrel' hres hs.1.symm (hstage_of_caller_callee hcaller_callee)
       obtain ⟨v_p_l, hlook_l, hvp_rel⟩ := HoleRel.lookup_inv hrel' hhole hlook
@@ -1208,7 +1235,6 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
     cases hsim with
     | done _ hrel' => exact ⟨.done .unit _, .done (by decide) hrel', .loopBreakInner heval_l⟩
   | loopBreakOuter _ ih =>
-    rename_i s_inner _ _
     cases s₀ with
     | loop s₀_body =>
       simp [Stmt.renameVars] at hs
@@ -1327,22 +1353,29 @@ theorem StepEvalStmt.to_llbc_stack {prog : Prog} {n : Nat} {S : State} {s : Stmt
       exact ⟨.div, .div, heval_l⟩
     | _ => simp [Stmt.renameVars] at hs
 
-theorem StepEvalStmt.to_llbc {prog : Prog} {n : Nat} {Ω : LeanDev.LLBC.State} {S : State}
-    {s : Stmt} {res_s : StepResult}
-    (hstack : StackRel 0 φ_top Ω S) (heval : StepEvalStmt .llbc prog n S s res_s) :
+theorem StepEvalStmtEnv.to_llbc {prog : Prog} {n : Nat} {Ω : LeanDev.LLBC.State} {S : EnvState}
+    {s : Stmt} {res_s : StepResultEnv}
+    (hstack : StackRel 0 φ_top Ω S.Ω) (heval : StepEvalStmtEnv .llbc prog n S s res_s) :
     ∃ res, (∀ r Ω', res = .done r Ω' → Ω'.isLLBC) ∧
       (∀ r Ω', r ≠ .panic → res = .done r Ω' → Ω'.isSingleFrame) ∧
       (res_s = .div ↔ res = .div) ∧
       (∀ S', res_s = .done .panic S' → ∃ Ω', res = .done .panic Ω') ∧
       (∀ r_s S', r_s ≠ .panic → res_s = .done r_s S' →
-        ∃ Ω', res = .done (ofSymbolicOutcome r_s) Ω' ∧ StackRel 0 φ_top Ω' S') ∧
+        ∃ Ω', res = .done (ofSymbolicOutcome r_s) Ω' ∧ StackRel 0 φ_top Ω' S'.Ω) ∧
       LeanDev.LLBC.StepEvalStmt .llbc (ofSymbolicProg prog) n Ω (ofSymbolicStmt s) res := by
   have hs : s = s.renameVars (shiftVar 0) := by
     have h : shiftVar 0 = fun x => x := by funext x; exact shiftVar_zero x
     rw [h, Stmt.renameVars_id]
-  obtain ⟨res, hsim, heval_l⟩ := StepEvalStmt.to_llbc_stack heval hstack
+  obtain ⟨res, hsim, heval_l⟩ := StepEvalStmtEnv.to_llbc_stack heval hstack
     (fun sv hlt => φ_top_of_frame_ne_zero sv (by omega)) hs
   obtain ⟨hllbc, hsingle_out, hdiv_iff, hpanic_ex, hdone_eq⟩ := SimResult.to_llbc hsim
   exact ⟨res, hllbc, hsingle_out, hdiv_iff, hpanic_ex, hdone_eq, heval_l⟩
+
+theorem DivergesEnv.to_llbc {prog : Prog} {Ω : LeanDev.LLBC.State} {S : EnvState} {s : Stmt}
+    (hstack : StackRel 0 φ_top Ω S.Ω) (hdiv : DivergesEnv .llbc prog S s) :
+    LeanDev.LLBC.Diverges .llbc (ofSymbolicProg prog) Ω (ofSymbolicStmt s) := by
+  intro n
+  obtain ⟨res, _, _, hdiv_iff, _, _, heval_l⟩ := (hdiv n).to_llbc hstack
+  exact (hdiv_iff.mp rfl) ▸ heval_l
 
 end LeanDev.LLBCSharp

@@ -33,12 +33,9 @@ def isBubbleCtx : EctxItem → Bool
   | _ => true
 
 @[simp] theorem isBubbleCtx_proj (off : Offset) : (EctxItem.proj off).isBubbleCtx = true := rfl
-@[simp] theorem isBubbleCtx_deref : EctxItem.deref.isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_load (sz : Nat) : (EctxItem.load sz).isBubbleCtx = true := rfl
-@[simp] theorem isBubbleCtx_left (sz₁ : Nat) : (EctxItem.left sz₁).isBubbleCtx = true := rfl
-@[simp] theorem isBubbleCtx_right (sz₀ : Nat) : (EctxItem.right sz₀).isBubbleCtx = true := rfl
-@[simp] theorem isBubbleCtx_pairL (e₁ : Expr) : (EctxItem.pairL e₁).isBubbleCtx = true := rfl
-@[simp] theorem isBubbleCtx_pairR (v₀ : PLVal) : (EctxItem.pairR v₀).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_splatL (e₁ : Expr) : (EctxItem.splatL e₁).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_splatR (v₀ : PLVal) : (EctxItem.splatR v₀).isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_unop (op : UnOp) : (EctxItem.unop op).isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_binopL (op : BinOp) (e₁ : Expr) : (EctxItem.binopL op e₁).isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_binopR (op : BinOp) (v₀ : PLVal) : (EctxItem.binopR op v₀).isBubbleCtx = true := rfl
@@ -70,31 +67,16 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
       HeadStep (.proj (.val (.val [.ptr addr])) off) σ []
                (.val (.val [.ptr (addr.shift off)])) σ []
 
-  /-- Place dereference: `*[.ptr addr] --->ᵇ [.ptr addr']` when `σ.readSlice addr 1 = some [.ptr addr']`. -/
-  | derefS {addr addr' : Addr} {σ : RtState}
-      (hread : σ.readSlice addr 1 = some [.ptr addr']) :
-      HeadStep (.deref (.val (.val [.ptr addr]))) σ []
-               (.val (.val [.ptr addr'])) σ []
-
-  /-- Memory slice copy/load: `load [.ptr addr] sz --->ᵇ v` when `σ.readSlice addr sz = some v`. -/
+  /-- Memory slice copy/load (and 1-cell deref when `sz = 1`):
+      `load [.ptr addr] sz --->ᵇ v` when `σ.readSlice addr sz = some v`. -/
   | loadS {addr : Addr} {sz : Nat} {v : PLVal} {σ : RtState}
       (hread : σ.readSlice addr sz = some v) :
       HeadStep (.load (.val (.val [.ptr addr])) sz) σ []
                (.val (.val v)) σ []
 
-  /-- Sum left constructor: `Left v [sz₁] --->ᵇ false :: (v ++ sumPad v sz₁)`. -/
-  | leftS {v : PLVal} {sz₁ : Nat} {σ : RtState} :
-      HeadStep (.left (.val (.val v)) sz₁) σ []
-               (.val (.val (.false :: (v ++ sumPad v sz₁)))) σ []
-
-  /-- Sum right constructor: `Right v [sz₀] --->ᵇ true :: (v ++ sumPad v sz₀)`. -/
-  | rightS {v : PLVal} {sz₀ : Nat} {σ : RtState} :
-      HeadStep (.right (.val (.val v)) sz₀) σ []
-               (.val (.val (.true :: (v ++ sumPad v sz₀)))) σ []
-
-  /-- Pair constructor: `(v₀, v₁) --->ᵇ v₀ ++ v₁`. -/
-  | pairS {v₀ v₁ : PLVal} {σ : RtState} :
-      HeadStep (.pair (.val (.val v₀)) (.val (.val v₁))) σ []
+  /-- Cell-array splat / concatenation: `splat v₀ v₁ --->ᵇ v₀ ++ v₁`. -/
+  | splatS {v₀ v₁ : PLVal} {σ : RtState} :
+      HeadStep (.splat (.val (.val v₀)) (.val (.val v₁))) σ []
                (.val (.val (v₀ ++ v₁))) σ []
 
   /-- Unary operator evaluation on integer literal `n`. -/

@@ -34,7 +34,7 @@ This document records the architectural and design decisions made while developi
 - [x] **6. Iris Program Logic, `TWP` & `WP` Rules (`LeanDev/PL/Iris/WeakestPre.lean`)**:
   - `StateInterp` (`instStateInterpPL`) and `IrisGS_gen` (`instIrisGS_PL`) instantiation for `PL.Iris`.
   - Following `HeapLang` (`Iris.HeapLang.PrimitiveLaws`), imports `Iris.ProgramLogic.TotalWeakestPre` and `Iris.ProgramLogic.TotalEctxLifting` to prove Total Weakest Precondition (`twp_*`) rules via `twp.lift_atomic_base_step_no_fork` and derives partial Weakest Precondition (`wp_*`) rules directly via `twp.wp_step` (with no re-proved lifting or helper lemmas).
-  - Both `TWP` and `WP` specifications for pure steps, effect bubbling and loop catching, heap operations (`twp_deref`/`wp_deref`, `twp_load`/`wp_load`, `twp_load_cell`/`wp_load_cell`, `twp_load_with_size`/`wp_load_with_size`, `twp_store`/`wp_store`, `twp_store_cell`/`wp_store_cell`, `twp_output`/`wp_output`), function calls (`twp_call`/`wp_call`, `twp_callWrap_ret`/`wp_callWrap_ret`, `wp_callWrap_panic`), partial adequacy (`pl_adequacy_empty`, `pl_adequacy`, `pl_adequacy_steps`, `pl_adequacy_bigStep`), and total adequacy (`pl_twp_adequacy_empty`, `pl_twp_adequacy`, `pl_twp_adequacy_steps`, `pl_twp_adequacy_bigStep`, `pl_twp_adequacy_bigStep_panic`).
+  - Both `TWP` and `WP` specifications for pure steps (`twp_proj`/`wp_proj`, `twp_splat`/`wp_splat`, `twp_unop`/`wp_unop`, `twp_binop`/`wp_binop`, `twp_seq_val`/`wp_seq_val`, `twp_ite_true`/`wp_ite_true`, `twp_ite_false`/`wp_ite_false`), effect bubbling and loop catching, heap operations (`twp_load`/`wp_load`, `twp_load_cell`/`wp_load_cell`, `twp_load_with_size`/`wp_load_with_size`, `twp_store`/`wp_store`, `twp_store_cell`/`wp_store_cell`, `twp_output`/`wp_output`), function calls (`twp_call`/`wp_call`, `twp_callWrap_ret`/`wp_callWrap_ret`, `wp_callWrap_panic`), partial adequacy (`pl_adequacy_empty`, `pl_adequacy`, `pl_adequacy_steps`, `pl_adequacy_bigStep`), and total adequacy (`pl_twp_adequacy_empty`, `pl_twp_adequacy`, `pl_twp_adequacy_steps`, `pl_twp_adequacy_bigStep`, `pl_twp_adequacy_bigStep_panic`).
 
 ---
 
@@ -79,6 +79,19 @@ In the runtime language (`PL.Iris`):
    - To keep `toRuntimePlace`, `toRuntimeOperand`, `toRuntimeRval`, and `toRuntimeStmt` pure, total functions (avoiding `Option` monads throughout reduction rules and WP specs), an unbound variable `Place.var x` (where `env x = none`) translates to `Expr.stuck`.
    - `Expr.stuck` is a non-value (`toVal .stuck = none`) with no reduction steps, matching the stuck behavior of `PL.ResolveAddr` when `Ω.getEnv? x = none`.
 
+### Decision: Condensing `Expr` by Unifying `deref`/`load` and `left`/`right`/`pair` into `splat`
+To keep `Expr`, `EctxItem`, and `HeadStep` compact and orthogonal:
+1. **Unifying `deref` and `load`**:
+   - Instead of a separate `Expr.deref` constructor and `HeadStep.derefS` rule, `Place.deref p` translates to `Expr.load (toRuntimePlace env p) 1`.
+   - Every place consumer (`EctxItem.proj`, `EctxItem.load`, `EctxItem.storeL`, `EctxItem.output`) already requires its place subexpression to evaluate to a single-cell pointer `.val (.val [.ptr addr])`.
+   - For `&raw p` (`Rval.rawPtr p`), `toRuntimeRval env (.rawPtr p)` is defined as `.proj (toRuntimePlace env p) 0`, which shifts the resolved pointer address by `0` (`addr.shift 0 = addr`) while enforcing that `toRuntimePlace env p` evaluates to a pointer `[.ptr addr]` even when `p = .deref p₀`.
+2. **Unifying `left`, `right`, and `pair` into `splat`**:
+   - Instead of separate `left`, `right`, and `pair` runtime constructors, `Expr.splat e₀ e₁` (with `EctxItem.splatL`, `EctxItem.splatR`, and `HeadStep.splatS`) concatenates two evaluated cell arrays (`v₀ ++ v₁`).
+   - Because every `Operand` in `PL` has a statically known cell size `Operand.sizeof : Operand → Nat` (`EvalOp.length_eq : EvalOp Ω op v Ω' → v.length = op.sizeof`), sum padding `op.sumPad otherSz := List.replicate (max op.sizeof otherSz - op.sizeof) .bot` is known at translation time:
+     - `toRuntimeOperand env (.pair op₀ op₁) = .splat (toRuntimeOperand env op₀) (toRuntimeOperand env op₁)`
+     - `toRuntimeOperand env (.left op sz₁) = .splat (.val (.val [.false])) (.splat (toRuntimeOperand env op) (.val (.val (op.sumPad sz₁))))`
+     - `toRuntimeOperand env (.right op sz₀) = .splat (.val (.val [.true])) (.splat (toRuntimeOperand env op) (.val (.val (op.sumPad sz₀))))`
+
 ### Decision: Evaluation Order of `store` (Right-to-Left: Value First, Place Second)
 Both `Stmt.assign p rv` and `Stmt.call dest fnName args` write a result value into a destination `Place`:
 - `toRuntimeStmt env (.assign p rv) = .store (toRuntimePlace env p) (toRuntimeRval env rv)`
@@ -121,25 +134,25 @@ Iris's `EctxItemLanguage` requires two strict structural axioms on evaluation co
 1. `fillItem_no_val_inj`: If `toVal e₁ = none` and `toVal e₂ = none` and `fillItem Ki₁ e₁ = fillItem Ki₂ e₂`, then `Ki₁ = Ki₂`.
 2. `base_ctx_step_val`: If `(fillItem Ki e, σ₁) -<κ>->ᵇ (e₂, σ₂, efs)`, then `(toVal e).isSome`.
 
-Consider a binary expression such as `pair e₁ e₂` (or `binop`, `store`, `call`). Suppose `e₁` reduces to an effect `.val (.eff .panic)` while `e₂` is still a non-value (`toVal e₂ = none`).
-We want `pair (.val (.eff .panic)) e₂` to immediately bubble the panic via a `BaseStep`:
-`pair (.val (.eff .panic)) e₂  --->ᵇ  .val (.eff .panic)`
+Consider a binary expression such as `splat e₁ e₂` (or `binop`, `store`, `call`). Suppose `e₁` reduces to an effect `.val (.eff .panic)` while `e₂` is still a non-value (`toVal e₂ = none`).
+We want `splat (.val (.eff .panic)) e₂` to immediately bubble the panic via a `BaseStep`:
+`splat (.val (.eff .panic)) e₂  --->ᵇ  .val (.eff .panic)`
 without evaluating `e₂`.
 
-**Potential Pitfall**: If the right evaluation context item were `pairR (v₁ : RtVal)` with `fillItem (pairR v₁) e₂ = pair (.val v₁) e₂`, then `pair (.val (.eff .panic)) e₂` would equal `fillItem (pairR (.eff .panic)) e₂`. Taking a `BaseStep` when `toVal e₂ = none` would **violate `base_ctx_step_val`**!
+**Potential Pitfall**: If the right evaluation context item were `splatR (v₁ : RtVal)` with `fillItem (splatR v₁) e₂ = splat (.val v₁) e₂`, then `splat (.val (.eff .panic)) e₂` would equal `fillItem (splatR (.eff .panic)) e₂`. Taking a `BaseStep` when `toVal e₂ = none` would **violate `base_ctx_step_val`**!
 
-**Solution**: In all multi-subexpression evaluation context items (`pairR`, `binopR`, `storeL`, `callArg`), the already-evaluated subexpressions stored in the `EctxItem` are typed as **`PLVal` (normal values), NOT `RtVal`**:
-- `fillItem (.pairR (v₁ : PLVal)) e₂ = .pair (.val (.val v₁)) e₂`
+**Solution**: In all multi-subexpression evaluation context items (`splatR`, `binopR`, `storeL`, `callArg`), the already-evaluated subexpressions stored in the `EctxItem` are typed as **`PLVal` (normal values), NOT `RtVal`**:
+- `fillItem (.splatR (v₁ : PLVal)) e₂ = .splat (.val (.val v₁)) e₂`
 - `fillItem (.binopR bop (v₁ : PLVal)) e₂ = .binop bop (.val (.val v₁)) e₂`
 - `fillItem (.storeL (v_val : PLVal)) e_place = .store e_place (.val (.val v_val))`
 - `fillItem (.callArg fnName (before : List PLVal) after) e = .call fnName ((before.map (Expr.val ∘ RtVal.val)) ++ e :: after)`
 
 Because `.val (.val v)` is disjoint from `.val (.eff eff)`:
 - When an earlier subexpression produces a normal value `.val (.val v)`, evaluation proceeds to the next subexpression via `fillItem`.
-- When an earlier subexpression produces an effect `.val (.eff eff)`, the expression is **not** of the form `fillItem Ki e'` for any `e'` with `toVal e' = none`! Instead, its only decomposition is with `e = .val (.eff eff)` (which is a value!) in the earlier hole, so `pair (.val (.eff eff)) e₂ --->ᵇ .val (.eff eff)` satisfies `base_ctx_step_val` and `fillItem_no_val_inj` unconditionally!
+- When an earlier subexpression produces an effect `.val (.eff eff)`, the expression is **not** of the form `fillItem Ki e'` for any `e'` with `toVal e' = none`! Instead, its only decomposition is with `e = .val (.eff eff)` (which is a value!) in the earlier hole, so `splat (.val (.eff eff)) e₂ --->ᵇ .val (.eff eff)` satisfies `base_ctx_step_val` and `fillItem_no_val_inj` unconditionally!
 
 ### Decision: Effect Catching and Bubbling Rules
-- **Single-hole contexts** (`proj`, `deref`, `load`, `left`, `right`, `unop`, `output`, `seq`, `ite`, and the first hole of `pair`, `binop`, `store`, `call`, plus subsequent holes when earlier arguments are `.val (.val _)`):
+- **Single-hole contexts** (`proj`, `load`, `unop`, `output`, `seq`, `ite`, and the first hole of `splat`, `binop`, `store`, `call`, plus subsequent holes when earlier arguments are `.val (.val _)`):
   - Any `.val (.eff eff)` in the active hole bubbles upwards in a single `BaseStep` to `.val (.eff eff)`.
 - **Loops** (`Expr.loop cur body`):
   - `toRuntimeStmt env (.loop s)` produces `.loop b b` where `b = toRuntimeStmt env s`.
@@ -233,26 +246,25 @@ To prove backward simulation (from `Steps k (toRuntimeStmt ...) σ (.val v) σ'`
 
 ---
 
-## 7. Iris Program Logic, `WP` Rules, and Adequacy (`WeakestPre.lean`)
+## 7. Iris Program Logic, `TWP` & `WP` Rules, and Adequacy (`WeakestPre.lean`)
 
-### Decision: Compositional `WP` Specifications for Effects and Calls
+### Decision: Compositional `TWP` and `WP` Specifications for Effects and Calls
 In `LeanDev/PL/Iris/WeakestPre.lean`:
 - **Pure and Structural Rules**:
-  - `wp_val`, `wp_bind_fillItem`, `wp_pure_step`, `wp_proj`, `wp_left`, `wp_right`, `wp_pair`, `wp_unop`, `wp_binop`, `wp_seq_val`, `wp_ite_true`, `wp_ite_false`.
+  - `twp_val`/`wp_val`, `twp_bind_fillItem`/`wp_bind_fillItem`, `twp_pure_step`/`wp_pure_step`, `twp_proj`/`wp_proj`, `twp_splat`/`wp_splat`, `twp_unop`/`wp_unop`, `twp_binop`/`wp_binop`, `twp_seq_val`/`wp_seq_val`, `twp_ite_true`/`wp_ite_true`, `twp_ite_false`/`wp_ite_false`.
 - **Effect Bubbling and Loop Catching Rules**:
-  - `wp_bubble_eff`: Any `.eff eff` inside a bubbling context item `Ki` (`Ki.isBubbleCtx = true`) steps in one `PureExec` step to `.val (.eff eff)`.
-  - `wp_seq`: Compositional rule for `Expr.seq e₀ e₁` that branches on the `RtVal` outcome `w` of `e₀`: if `w = .val _`, it transitions to `▷ WP e₁ @ s; E {{ Φ }}`; if `w = .eff eff`, it bubbles directly to `▷ Φ (.eff eff)`.
-  - `wp_loop_brk_zero`, `wp_loop_brk_succ`, `wp_loop_cont_zero`, `wp_loop_cont_succ`, `wp_loop_panic`, `wp_loop_ret`, and `wp_callWrap_panic`.
+  - `twp_bubble_eff`/`wp_bubble_eff`: Any `.eff eff` inside a bubbling context item `Ki` (`Ki.isBubbleCtx = true`) steps in one `PureExec` step to `.val (.eff eff)`.
+  - `twp_seq`/`wp_seq`: Compositional rule for `Expr.seq e₀ e₁` that branches on the `RtVal` outcome `w` of `e₀`: if `w = .val _`, it transitions to `e₁`; if `w = .eff eff`, it bubbles directly to `Φ (.eff eff)`.
+  - `twp_loop_brk_zero`/`wp_loop_brk_zero`, `twp_loop_brk_succ`/`wp_loop_brk_succ`, `twp_loop_cont_zero`/`wp_loop_cont_zero`, `twp_loop_cont_succ`/`wp_loop_cont_succ`, `twp_loop_panic`/`wp_loop_panic`, `twp_loop_ret`/`wp_loop_ret`, and `twp_callWrap_panic`/`wp_callWrap_panic`.
 - **Heap Rules**:
-  - `wp_deref`: Dereferencing `*[.ptr addr]` using `(addr ↦cell{dq} .ptr addr')`.
-  - `wp_load` / `wp_load_cell` / `wp_load_with_size`: Loading a slice of size `sz > 0` using `(addr ↦slice{dq} vs)` (or a single cell with `wp_load_cell`, or any size `sz ≥ 0` including `sz = 0` with `wp_load_with_size` using `(addr.blockId ↦sz{dq'} bsz)`).
-  - `wp_store` / `wp_store_cell`: Storing a non-empty value `v` to `addr` using exclusive `(addr ↦slice vs₀)`, updating to `(addr ↦slice v)`.
-  - `wp_output`: Proving `Stmt.output` safety using `(addr.blockId ↦sz{dq} bsz)` with `0 ≤ addr.offset ≤ bsz`.
+  - `twp_load`/`wp_load`, `twp_load_cell`/`wp_load_cell`, `twp_load_with_size`/`wp_load_with_size`: Loading a slice of size `sz > 0` using `(addr ↦slice{dq} vs)` (or a single cell / dereference with `twp_load_cell`/`wp_load_cell`, or any size `sz ≥ 0` including `sz = 0` with `twp_load_with_size`/`wp_load_with_size` using `(addr.blockId ↦sz{dq'} bsz)`).
+  - `twp_store`/`wp_store`, `twp_store_cell`/`wp_store_cell`: Storing a non-empty value `v` to `addr` using exclusive `(addr ↦slice vs₀)`, updating to `(addr ↦slice v)`.
+  - `twp_output`/`wp_output`: Proving `Stmt.output` safety using `(addr.blockId ↦sz{dq} bsz)` with `0 ≤ addr.offset ≤ bsz`.
 - **Function Call and Frame Cleanup Rules**:
-  - `wp_call`: Given persistent `(fnName ↦fn fd)`, steps `.call fnName (valExprs argVals)` to `.callWrap (paramBlocks ++ localBlocks') retBlock fd.retSz (toRuntimeStmt calleeEnv fd.body)`, handing the user:
+  - `twp_call`/`wp_call`: Given persistent `(fnName ↦fn fd)`, steps `.call fnName (valExprs argVals)` to `.callWrap (paramBlocks ++ localBlocks') retBlock fd.retSz (toRuntimeStmt calleeEnv fd.body)`, handing the user:
     - `(retBlock ↦sz fd.retSz)` and `(⟨retBlock, 0⟩ ↦slice List.replicate fd.retSz .bot)` for the return variable, and
     - `ownBlocks (paramBlocks.zip argVals ++ localBlocks'.zip ...)` for all parameter and local blocks.
-  - `wp_callWrap_ret`: Given `(retBlock ↦sz retSz)`, `(⟨retBlock, 0⟩ ↦slice vRet)`, and `ownBlocks bvs` for `localBlocks`, deallocates the call frame on `.val (.eff .ret)` and returns `.val vRet`.
-- **Adequacy (`pl_adequacy_empty`, `pl_adequacy`, `pl_adequacy_steps`, `pl_adequacy_bigStep`)**:
-  - Connects Iris `WP` proofs over `PLSubG GF` directly to `Steps` in the small-step semantics and, via `stepEvalStmt_done_iff_steps`, to `StepEvalStmt` in the big-step `PL` semantics.
+  - `twp_callWrap_ret`/`wp_callWrap_ret`: Given `(retBlock ↦sz retSz)`, `(⟨retBlock, 0⟩ ↦slice vRet)`, and `ownBlocks bvs` for `localBlocks`, deallocates the call frame on `.val (.eff .ret)` and returns `.val vRet`.
+- **Partial and Total Adequacy (`pl_adequacy_*`, `pl_twp_adequacy_*`)**:
+  - Connects Iris `WP` and `TWP` proofs over `PLSubG GF` directly to `Steps` in the small-step semantics and, via `stepEvalStmt_done_iff_steps`, to `StepEvalStmt` in the big-step `PL` semantics (including `pl_twp_adequacy_bigStep` for arbitrary `Outcome`s and `pl_twp_adequacy_bigStep_panic` for proving guaranteed panics).
 

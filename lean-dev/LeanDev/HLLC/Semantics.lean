@@ -336,6 +336,74 @@ theorem StepEvalArgs.mono_fuel {prog : Prog} {n n' : Nat} {es : List Expr} {res 
     exact .consAbortTail (StepEval.mono_fuel hle he nofun) (StepEvalArgs.mono_fuel hle hes hne)
 end
 
+/-! ## Program Weakening -/
+
+mutual
+theorem StepEval.prog_weaken {prog₁ prog₂ : Prog} {n : Nat} {e : Expr} {res : Result}
+    (hsub : ∀ fn fd, prog₁.findFun? fn = some fd → prog₂.findFun? fn = some fd)
+    (h : StepEval prog₁ n e res) :
+    StepEval prog₂ n e res :=
+  match h with
+  | .zero e => .zero e
+  | .val n v => .val n v
+  | .lam n x body => .lam n x body
+  | .panic n => .panic n
+  | .unopVal he hop => .unopVal (he.prog_weaken hsub) hop
+  | .unopAbort he habort => .unopAbort (he.prog_weaken hsub) habort
+  | .binopVal he₀ he₁ hop => .binopVal (he₀.prog_weaken hsub) (he₁.prog_weaken hsub) hop
+  | .binopAbortLeft he₀ habort => .binopAbortLeft (he₀.prog_weaken hsub) habort
+  | .binopAbortRight he₀ he₁ habort =>
+    .binopAbortRight (he₀.prog_weaken hsub) (he₁.prog_weaken hsub) habort
+  | .pairVal he₀ he₁ => .pairVal (he₀.prog_weaken hsub) (he₁.prog_weaken hsub)
+  | .pairAbortLeft he₀ habort => .pairAbortLeft (he₀.prog_weaken hsub) habort
+  | .pairAbortRight he₀ he₁ habort =>
+    .pairAbortRight (he₀.prog_weaken hsub) (he₁.prog_weaken hsub) habort
+  | .fstVal he => .fstVal (he.prog_weaken hsub)
+  | .fstAbort he habort => .fstAbort (he.prog_weaken hsub) habort
+  | .sndVal he => .sndVal (he.prog_weaken hsub)
+  | .sndAbort he habort => .sndAbort (he.prog_weaken hsub) habort
+  | .inlVal he => .inlVal (he.prog_weaken hsub)
+  | .inlAbort he habort => .inlAbort (he.prog_weaken hsub) habort
+  | .inrVal he => .inrVal (he.prog_weaken hsub)
+  | .inrAbort he habort => .inrAbort (he.prog_weaken hsub) habort
+  | .matchInl he hbranch => .matchInl (he.prog_weaken hsub) (hbranch.prog_weaken hsub)
+  | .matchInr he hbranch => .matchInr (he.prog_weaken hsub) (hbranch.prog_weaken hsub)
+  | .matchAbort he habort => .matchAbort (he.prog_weaken hsub) habort
+  | .iteTrue hc ht => .iteTrue (hc.prog_weaken hsub) (ht.prog_weaken hsub)
+  | .iteFalse hc he => .iteFalse (hc.prog_weaken hsub) (he.prog_weaken hsub)
+  | .iteAbort hc habort => .iteAbort (hc.prog_weaken hsub) habort
+  | .letVal he₁ he₂ => .letVal (he₁.prog_weaken hsub) (he₂.prog_weaken hsub)
+  | .letAbort he₁ habort => .letAbort (he₁.prog_weaken hsub) habort
+  | .appVal hef hea hbody =>
+    .appVal (hef.prog_weaken hsub) (hea.prog_weaken hsub) (hbody.prog_weaken hsub)
+  | .appAbortFn hef habort => .appAbortFn (hef.prog_weaken hsub) habort
+  | .appAbortArg hef hea habort => .appAbortArg (hef.prog_weaken hsub) (hea.prog_weaken hsub) habort
+  | .callVal hargs hfind hlen hbody =>
+    .callVal (hargs.prog_weaken hsub) (hsub _ _ hfind) hlen (hbody.prog_weaken hsub)
+  | .callAbortArgs hargs => .callAbortArgs (hargs.prog_weaken hsub)
+  | .loopBreak hinit hbody => .loopBreak (hinit.prog_weaken hsub) (hbody.prog_weaken hsub)
+  | .loopContinue hinit hbody hrest =>
+    .loopContinue (hinit.prog_weaken hsub) (hbody.prog_weaken hsub) (hrest.prog_weaken hsub)
+  | .loopInitAbort hinit habort => .loopInitAbort (hinit.prog_weaken hsub) habort
+  | .loopBodyAbort hinit hbody habort =>
+    .loopBodyAbort (hinit.prog_weaken hsub) (hbody.prog_weaken hsub) habort
+
+theorem StepEvalArgs.prog_weaken {prog₁ prog₂ : Prog} {n : Nat} {es : List Expr}
+    {res : Result ⊕ List Val}
+    (hsub : ∀ fn fd, prog₁.findFun? fn = some fd → prog₂.findFun? fn = some fd)
+    (h : StepEvalArgs prog₁ n es res) :
+    StepEvalArgs prog₂ n es res :=
+  match h with
+  | .nil n => .nil n
+  | .consVal he hes => .consVal (he.prog_weaken hsub) (hes.prog_weaken hsub)
+  | .consAbortHead he habort => .consAbortHead (he.prog_weaken hsub) habort
+  | .consAbortTail he hes => .consAbortTail (he.prog_weaken hsub) (hes.prog_weaken hsub)
+end
+
+theorem StepEval.prog_weaken_empty {prog : Prog} {n : Nat} {e : Expr} {res : Result}
+    (h : StepEval [] n e res) : StepEval prog n e res :=
+  h.prog_weaken (by intro _ _ hfind; simp [Prog.findFun?] at hfind)
+
 /-! ## Computable Evaluator -/
 
 mutual

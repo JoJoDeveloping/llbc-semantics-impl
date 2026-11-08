@@ -151,23 +151,33 @@ theorem pushFrameMap_callee_none (k' : Nat) (φ : LeanDev.LLBC.ScopedVar → Opt
   | ofNat n => contradiction
   | negSucc n => rfl
 
-/-- Simulation result between symbolic step evaluation and LLBC step evaluation. -/
-inductive SimResult (k : Nat) (φ : LeanDev.LLBC.ScopedVar → Option Var) : StepResult → LeanDev.LLBC.StepResult → Prop where
+/-- Bundled stack relation between a call-stack `LLBC` state `Ω` and a bundled `LLBC#` `EnvState` `S`. -/
+abbrev StackRelEnv (k : Nat) (φ : LeanDev.LLBC.ScopedVar → Option Var)
+    (Ω : LeanDev.LLBC.State) (S : EnvState) : Prop :=
+  StackRel k φ Ω S.Ω
+
+theorem StackRelEnv.top (Ω : LeanDev.LLBC.State) (hΩ : Ω.isLLBC) (hsingle : Ω.isSingleFrame)
+    (ρ : HLLCEnv := []) :
+    StackRelEnv 0 φ_top Ω (toSymbolicEnvState Ω ρ) :=
+  StackRel.top Ω hΩ hsingle
+
+/-- Simulation result between bundled symbolic step evaluation (`StepResultEnv`) and LLBC step evaluation. -/
+inductive SimResult (k : Nat) (φ : LeanDev.LLBC.ScopedVar → Option Var) : StepResultEnv → LeanDev.LLBC.StepResult → Prop where
   | div : SimResult k φ .div .div
-  | panic {S' : State} {Ω' : LeanDev.LLBC.State} (hΩ' : Ω'.isLLBC) :
+  | panic {S' : EnvState} {Ω' : LeanDev.LLBC.State} (hΩ' : Ω'.isLLBC) :
       SimResult k φ (.done .panic S') (.done .panic Ω')
-  | done {r_s : Outcome} {S' : State} {Ω' : LeanDev.LLBC.State}
-      (hr : r_s ≠ .panic) (hrel : StackRel k φ Ω' S') :
+  | done {r_s : Outcome} {S' : EnvState} {Ω' : LeanDev.LLBC.State}
+      (hr : r_s ≠ .panic) (hrel : StackRel k φ Ω' S'.Ω) :
       SimResult k φ (.done r_s S') (.done (ofSymbolicOutcome r_s) Ω')
 
-theorem SimResult.to_llbc {res_s : StepResult} {res : LeanDev.LLBC.StepResult}
+theorem SimResult.to_llbc {res_s : StepResultEnv} {res : LeanDev.LLBC.StepResult}
     (hsim : SimResult 0 φ_top res_s res) :
     (∀ r Ω', res = .done r Ω' → Ω'.isLLBC) ∧
     (∀ r Ω', r ≠ .panic → res = .done r Ω' → Ω'.isSingleFrame) ∧
     (res_s = .div ↔ res = .div) ∧
     (∀ S', res_s = .done .panic S' → ∃ Ω', res = .done .panic Ω') ∧
     (∀ r_s S', r_s ≠ .panic → res_s = .done r_s S' →
-      ∃ Ω', res = .done (ofSymbolicOutcome r_s) Ω' ∧ StackRel 0 φ_top Ω' S') := by
+      ∃ Ω', res = .done (ofSymbolicOutcome r_s) Ω' ∧ StackRel 0 φ_top Ω' S'.Ω) := by
   cases hsim with
   | div =>
     refine ⟨by rintro _ _ ⟨⟩, by rintro _ _ _ ⟨⟩, ⟨fun _ => rfl, fun _ => rfl⟩,
@@ -1451,9 +1461,21 @@ theorem LLBC.FunDecl.toSymbolicState_initState {fd : LLBC.FunDecl} (hparams : fd
     rfl
   · simp only [initState, LLBCSharp.toSymbolicState_abs, LLBCSharp.FunDecl.initSymState_abs]
 
+theorem LLBC.FunDecl.toSymbolicEnvState_initState {fd : LLBC.FunDecl} (hparams : fd.params = [])
+    (ρ : LLBCSharp.HLLCEnv := []) :
+    LLBCSharp.toSymbolicEnvState fd.initState ρ =
+      LLBCSharp.EnvState.ofState ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) ρ := by
+  simp [LLBCSharp.toSymbolicEnvState, LLBCSharp.EnvState.ofState, fd.toSymbolicState_initState hparams]
+
 theorem LLBCSharp.StackRel.initState {fd : LLBC.FunDecl} (hparams : fd.params = []) :
     LLBCSharp.StackRel 0 LLBCSharp.φ_top fd.initState ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) := by
   rw [← fd.toSymbolicState_initState hparams]
   exact LLBCSharp.StackRel.top fd.initState fd.initState_isLLBC fd.initState_isSingleFrame
+
+theorem LLBCSharp.StackRelEnv.initState {fd : LLBC.FunDecl} (hparams : fd.params = [])
+    (ρ : LLBCSharp.HLLCEnv := []) :
+    LLBCSharp.StackRelEnv 0 LLBCSharp.φ_top fd.initState
+      (LLBCSharp.EnvState.ofState ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) ρ) :=
+  LLBCSharp.StackRel.initState hparams
 
 end LeanDev
