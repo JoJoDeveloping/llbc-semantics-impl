@@ -35,14 +35,14 @@ def TMP0 : TypedVar := Var.of "tmp0" (.refMut 0 .int)
 def TMP1 : TypedVar := Var.of "tmp1" (.refMut 0 .int)
 def C : TypedVar := Var.of "c" .int
 def COND : TypedVar := Var.of "cond" .bool
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def swapInLoopDecl : FunDecl := {
   name := "swap_in_loop"
   regions := [0]
   params := [X.decl, Y.decl]
   locals := [PAIR.decl, TMP0.decl, TMP1.decl, C.decl, COND.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     TMP0.assign_to (X.deref.borrowed Mut),
@@ -63,7 +63,7 @@ def swapInLoopDecl : FunDecl := {
     ]),
     (PAIR.field Fst).deref.assign_to (i 10),
     (PAIR.field Snd).deref.assign_to (i 20),
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }

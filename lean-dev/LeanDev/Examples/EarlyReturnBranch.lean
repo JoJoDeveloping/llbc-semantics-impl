@@ -23,27 +23,27 @@ fn clamp_nonneg<'0>(p: &'0 mut int) {
 def P : TypedVar := Var.of "p" (.refMut 0 .int)
 def C : TypedVar := Var.of "c" .bool
 def TMP : TypedVar := Var.of "tmp" .int
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def clampNonnegDecl : FunDecl := {
   name := "clamp_nonneg"
   regions := [0]
   params := [P.decl]
   locals := [C.decl, TMP.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     C.assign_to (P.deref.copied.le (i 0)),
     ifthen C.copied
       (seq [
         P.deref.assign_to (i 0),
-        RET.assign_to u,
+        RET_V.assign_to u,
         ret
       ])
       skip,
     TMP.assign_to (minus P.deref.copied),
     P.deref.assign_to (P.deref.copied.sub TMP.copied),
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }

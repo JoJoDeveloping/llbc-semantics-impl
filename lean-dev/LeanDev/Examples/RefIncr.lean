@@ -95,16 +95,64 @@ theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
 theorem prog_adequacy : ProgAdequate prog :=
   progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
-theorem main_hllc_eval :
-    HLLC.eval prog_hllc_raw 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
-  rfl
+/-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`)
 
-/-- Litmus test: absence of panics in compiled `PL` execution of `mainDecl`, derived from HLLC
-    functional evaluation (`main_hllc_eval`) and the end-to-end simulation. -/
+The raw (unsimplified) translation `prog_hllc_raw` is used for the program-logic proofs: it is
+structurally computable, so `wp_call` can unfold function bodies by `rfl`, and the stepping tactics
+`wp_pures` / `wp_apply` discharge the bookkeeping `let`s of the translation automatically. -/
+
+section WPSpecs
+
+open LeanDev.HLLC.Iris
+open _root_.Iris _root_.Iris.BI
+
+/-- `prog_hllc_raw` is HLLC-adequate for `prog` (raw, unsimplified translation). -/
+theorem prog_adequate_hllc_raw : ProgAdequateHLLC prog prog_hllc_raw :=
+  progAdequateHLLC_of_borrowChecksHLLC_raw prog_borrowChecksHLLC
+
+/-- **Spec of `ref_incr`**: `ref_incr n` returns `((), back)` where the backward function applied to
+    `()` yields the updated borrowed value `n + 1`. -/
+theorem wp_ref_incr {PROP : Type} [BI PROP] (n : Int) :
+    ⊢@{PROP} HLLC_WP[prog_hllc_raw] (.call "ref_incr" [.int n]) {{ r,
+      ⌜∃ back : HLLC.Val, r = .val (.pair .unit back) ∧
+        (⊢@{PROP} HLLC_WP[prog_hllc_raw] (.app (.val back) .unit) {{ r', ⌜r' = .int (n + 1)⌝ }})⌝ }} := by
+  wp_call
+  wp_pures
+  refine ⟨_, rfl, ?_⟩
+  wp_pures
+
+/-- **Spec of `main`**: `main ()` returns `()` (in particular, the `assert!(y == 1)` never panics). -/
+theorem wp_main :
+    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc_raw] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+  wp_call
+  wp_pures
+  wp_apply (wp_ref_incr 0)
+  obtain ⟨back, hv, hback⟩ := hv
+  cases hv
+  wp_pures
+  wp_apply hback
+  wp_pures
+
+/-- **Litmus test**: absence of panics in compiled `PL` execution of `mainDecl`, derived from the
+    weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
+    the end-to-end simulation (no executable evaluator, no HLLC determinism). -/
 theorem main_never_panics :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
       (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
-  pl_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
+  pl_not_panic_of_hllc_wp prog_adequate_hllc_raw (by simp [prog]) wp_main
+
+/-- End-to-end soundness and safety for `ref_incr`'s `main`, from `wp_main`. -/
+theorem main_end_to_end_safety :
+    ProgSafe prog ∧
+    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω')) ∧
+    (∀ {Ω_pl : PL.State}, PLLLBCRel Ω_pl mainDecl.initState →
+      PLSafe (PL.compileLLBCToPLProg prog) Ω_pl (PL.compileLLBCToPLStmt mainDecl.body) ∧
+      LLBCPLBisimilar prog mainDecl.initState Ω_pl mainDecl.body ∧
+      ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
+        (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl)) :=
+  end_to_end_hllc_wp_to_pl_safety prog_adequate_hllc_raw (by simp [prog]) rfl wp_main
+
+end WPSpecs
 
 def example_ref_incr : IO Unit := printExample "ref_incr" prog prog_hllc
 

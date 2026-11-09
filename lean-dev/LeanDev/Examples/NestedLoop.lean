@@ -43,14 +43,14 @@ fn main() {
 def X : TypedVar := Var.of "x" .int
 def P : TypedVar := Var.of "p" (.refMut 0 .int)
 def COND : TypedVar := Var.of "cond" .bool
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
   locals := [X.decl, P.decl, COND.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     X.assign_to (i 0),
@@ -87,7 +87,7 @@ def mainDecl : FunDecl := {
     ]),
     COND.assign_to (X.copied.eq (i 4)),
     assert_ COND.copied,
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }
@@ -119,17 +119,38 @@ theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
 theorem prog_adequacy : ProgAdequate prog :=
   progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
-set_option maxHeartbeats 0 in
-theorem main_hllc_eval :
-    HLLC.eval prog_hllc_raw 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
-  rfl
+/-! ## HLLC Weakest-Precondition Specifications & End-to-End Safety -/
 
-/-- Litmus test: absence of panics in compiled `PL` execution of `mainDecl`, derived from HLLC
-    functional evaluation (`main_hllc_eval`) and the end-to-end simulation. -/
+section WPSpecs
+
+open Iris LeanDev.HLLC.Iris
+
+theorem prog_adequate_hllc_raw : ProgAdequateHLLC prog prog_hllc_raw :=
+  progAdequateHLLC_of_borrowChecksHLLC_raw prog_borrowChecksHLLC
+
+set_option maxHeartbeats 0 in
+/-- Specification of `main`: executes the nested loops with multi-level `break`/`continue`,
+    checks `x == 4`, and returns `()`. -/
+theorem wp_main {PROP : Type _} [BI PROP] :
+    ⊢@{PROP} HLLC_WP[prog_hllc_raw] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+  wp_call; wp_pures
+  wp_loop; wp_pures
+  wp_loop; wp_pures
+  wp_loop; wp_pures
+  wp_loop; wp_pures
+  wp_loop; wp_pures
+  wp_loop; wp_pures
+  wp_loop; wp_pures
+
+/-- Litmus test: absence of panics in compiled `PL` execution of `mainDecl`, derived from the
+    HLLC weakest-precondition specification (`wp_main`) and `wp_adequacy`
+    (no executable evaluator, no HLLC determinism). -/
 theorem main_never_panics :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
       (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
-  pl_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
+  pl_not_panic_of_hllc_wp prog_adequate_hllc_raw (by simp [prog]) wp_main
+
+end WPSpecs
 
 def example_nested_loop : IO Unit := printExample "nested_loop" prog prog_hllc
 

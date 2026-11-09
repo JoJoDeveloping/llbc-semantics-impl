@@ -10,11 +10,13 @@
      gets stuck at any fuel `n` (`∀ n, ∃ res, StepEval prog n e res`).
   3. **Partial Correctness & Panic-Freedom (`wp_adequacy`, `wp_adequacy_val`)**: lifts `IProp GF`
      proofs of `wp prog e` to pure meta-level properties of `StepEval prog n e`.
-  4. **Concrete Examples**: straight-line substitution, panic bubbling, a countdown `loop`
-     verified via `wp_loop_inv` (no `▷`), and a recursive `sumTo` function verified via
-     `wp_call_coind` (no `▷`).
+  4. **Concrete Examples** (using the stepping tactics `wp_pures`, `wp_bind`, `wp_call`, `wp_apply`
+     from `LeanDev.HLLC.Iris.Tactics`): straight-line substitution, panic bubbling, a countdown
+     `loop` verified via `wp_loop_pure_inv` / `wp_loop_inv` (no `▷`), spec chaining through `let`
+     and evaluation contexts, and a recursive `sumTo` function verified via `wp_call_coind` (no `▷`).
 -/
 import LeanDev.HLLC.Iris.WeakestPre
+import LeanDev.HLLC.Iris.Tactics
 import Iris.Algebra
 import Iris.Instances.UPred
 import Iris.Instances.IProp
@@ -652,10 +654,18 @@ def exLetExpr : Expr :=
 
 theorem wp_exLetExpr {PROP : Type u} [BI PROP] (prog : Prog) :
     ⊢@{PROP} HLLC_WP[prog] exLetExpr {{ r, ⌜r = .int 42⌝ }} := by
-  simp only [exLetExpr, wp_letIn, wp_binop, wp_val, evalBinOp, bindVal_val,
-    Expr.subst, beq_self_eq_true, ↓reduceIte]
-  iintro !%
-  rfl
+  unfold exLetExpr
+  wp_pures
+
+/-- The same proof, one `wp_pure` step at a time (`20 + 1 ↦ 21`, `let x := 21 ↦ 21 + 21`,
+    `21 + 21 ↦ 42`), finishing with `wp_val`. -/
+theorem wp_exLetExpr_steps {PROP : Type u} [BI PROP] (prog : Prog) :
+    ⊢@{PROP} HLLC_WP[prog] exLetExpr {{ r, ⌜r = .int 42⌝ }} := by
+  unfold exLetExpr
+  wp_pure
+  wp_pure
+  wp_pure
+  wp_val
 
 theorem exLetExpr_adequate {n : Nat} {v : Val}
     (h : StepEval [] n exLetExpr (.val v)) : v = .int 42 := by
@@ -671,13 +681,18 @@ def exPanicExpr : Expr :=
 
 theorem wp_exPanicExpr {PROP : Type u} [BI PROP] (prog : Prog) :
     ⊢@{PROP} HLLC_WP[prog] exPanicExpr {{ r, ⌜r = .panic⌝ }} := by
-  have hctx : exPanicExpr =
-      Ectx.fill [.ite (.int 1) .panic, .binopR .add (.int 10)] (.bool Bool.false) := rfl
-  rw [hctx, wp_bind_eq]
-  simp only [wp_val, bindVal_val, Ectx.fill, List.foldl, EctxItem.fillItem,
-    wp_ite, wp_binop, wp_panic, bindVal_panic]
-  iintro !%
-  trivial
+  unfold exPanicExpr
+  -- focus on the active redex `if false then 1 else panic` (`WP-bind`), reduce it to `panic`,
+  -- and let the panic bubble out of the enclosing addition
+  wp_bind
+  wp_pures
+
+/-- Manual `WP-bind` via the function-level evaluation context `fun e => 10 + e` (`IsEctx`). -/
+theorem wp_exPanicExpr_ctx {PROP : Type u} [BI PROP] (prog : Prog) :
+    ⊢@{PROP} HLLC_WP[prog] exPanicExpr {{ r, ⌜r = .panic⌝ }} := by
+  unfold exPanicExpr
+  rw [wp_bind_ctx_eq (fun e => Expr.binop .add (.int 10) e)]
+  wp_pures
 
 /-! ### Example 3: Countdown Loop Verified via `wp_loop_inv` (No `▷` Needed) -/
 
@@ -688,33 +703,63 @@ def countdownLoop (n : Int) : Expr :=
       (.inr (.var "acc"))
       (.inl (.binop .sub (.var "acc") (.int 1))))
 
-theorem wp_countdownLoop {PROP : Type u} [BI PROP] (prog : Prog) (n : Int) (hn : 0 ≤ n) :
+theorem wp_countdownLoop {PROP : Type u} [BI PROP] [BIAffine PROP] (prog : Prog) (n : Int)
+    (hn : 0 ≤ n) :
+    ⊢@{PROP} HLLC_WP[prog] (countdownLoop n) {{ r, ⌜r = .int 0⌝ }} := by
+  unfold countdownLoop
+  refine wp_loop_pure_inv (fun v => ∃ k : Int, 0 ≤ k ∧ v = .int k) ⟨n, hn, rfl⟩ ?_
+  rintro v ⟨k, hk0, rfl⟩
+  wp_pures
+  by_cases hle : k ≤ 0
+  · have hk_zero : k = 0 := by omega
+    subst hk_zero
+    wp_pures
+  · rw [decide_eq_false hle]
+    wp_pures
+    exact ⟨k - 1, by omega, rfl⟩
+
+/-- The same loop verified with the general (spatial) invariant rule `wp_loop_inv` in an
+    arbitrary (possibly non-affine) BI, using `<affine> ⌜_⌝` as the invariant. -/
+theorem wp_countdownLoop_inv {PROP : Type u} [BI PROP] (prog : Prog) (n : Int) (hn : 0 ≤ n) :
     ⊢@{PROP} HLLC_WP[prog] (countdownLoop n) {{ r, ⌜r = .int 0⌝ }} := by
   let Inv : Val → PROP := fun v => iprop(∃ k : Int, <affine> ⌜0 ≤ k ∧ v = .int k⌝)
   dsimp only [countdownLoop]
   iapply (wp_loop_inv Inv "acc" _ _) $$ [] %(.int n)
   · iintro !> %v ⟨%k, %hk⟩
     rcases hk with ⟨hk0, rfl⟩
-    simp only [Expr.subst, beq_self_eq_true, ↓reduceIte]
-    rw [wp_ite]
-    simp only [wp_binop, wp_val, evalBinOp, bindVal_val]
+    wp_pures
     by_cases hle : k ≤ 0
     · have hk_zero : k = 0 := by omega
       subst hk_zero
-      have hdec : decide ((0 : Int) ≤ 0) = Bool.true := rfl
-      rw [hdec]
-      simp only [wp_inr, wp_val, bindVal_val]
-      iintro !%
-      trivial
-    · have hdec : decide (k ≤ 0) = Bool.false := decide_eq_false hle
-      rw [hdec]
-      simp only [wp_inl, wp_binop, wp_val, evalBinOp, bindVal_val, Inv]
+      wp_pures
+    · rw [decide_eq_false hle]
+      wp_pures
       iexists (k - 1)
       iintro !%
       exact ⟨by omega, rfl⟩
   · iexists n
     iintro !%
     exact ⟨hn, rfl⟩
+
+/-- A loop bound by `let`: `let r := countdown n in r + 1` evaluates to `1` (`wp_letIn_loop_inv`). -/
+theorem wp_countdownLoop_letIn {PROP : Type u} [BI PROP] [BIAffine PROP] (prog : Prog) (n : Int)
+    (hn : 0 ≤ n) :
+    ⊢@{PROP} HLLC_WP[prog] (.letIn "r" (countdownLoop n) (.binop .add (.var "r") (.int 1)))
+      {{ r, ⌜r = .int 1⌝ }} := by
+  unfold countdownLoop
+  refine wp_letIn_loop_inv (fun v => ∃ k : Int, 0 ≤ k ∧ v = .int k) (fun v => v = .int 0)
+    ⟨n, hn, rfl⟩ ?_ ?_
+  · rintro v ⟨k, hk0, rfl⟩
+    wp_pures
+    by_cases hle : k ≤ 0
+    · have hk_zero : k = 0 := by omega
+      subst hk_zero
+      wp_pures
+    · rw [decide_eq_false hle]
+      wp_pures
+      exact ⟨k - 1, by omega, rfl⟩
+  · rintro v rfl
+    wp_pures
 
 theorem countdownLoop_adequate (n : Int) (hn : 0 ≤ n) :
     (∀ fuel, ∃ res, StepEval [] fuel (countdownLoop n) res) ∧
@@ -821,6 +866,49 @@ theorem sumTo_adequate (n : Int) (hn : 0 ≤ n) {fuel : Nat} {v : Val}
   rcases had with ⟨s, hv, hs⟩
   cases hv
   exact ⟨s, rfl, hs⟩
+
+/-! ### Example 5: Unfolding Calls (`wp_call`) and Chaining Specifications (`wp_apply`) -/
+
+/-- Unfolding `sumTo 3` symbolically with `wp_call` + `wp_pures` (four recursive calls). -/
+theorem wp_sumTo_three {PROP : Type u} [BI PROP] :
+    ⊢@{PROP} HLLC_WP[sumToProg] (.call "sumTo" [.int 3]) {{ r, ⌜r = .int 6⌝ }} := by
+  wp_call; wp_pures
+  wp_call; wp_pures
+  wp_call; wp_pures
+  wp_call; wp_pures
+
+/-- Chaining the specification `wp_sumTo` through `let s := sumTo n in s * 2` (`wp_apply`). -/
+theorem wp_sumTo_letIn {PROP : Type u} [BI PROP] [BIAffine PROP] (n : Int) (hn : 0 ≤ n) :
+    ⊢@{PROP} HLLC_WP[sumToProg] (.letIn "s" (.call "sumTo" [.int n]) (.binop .mul (.var "s") (.int 2)))
+      {{ r, ⌜r = .int (n * (n + 1))⌝ }} := by
+  wp_apply (wp_sumTo n hn)
+  obtain ⟨s, hs, hsum⟩ := hv
+  cases hs
+  wp_pures
+  simp only [Val.int, RtVal.int, RtVal.val.injEq, Val.lit.injEq, Lit.int.injEq]
+  omega
+
+/-- Chaining a specification into a non-`let` evaluation context: `1 + sumTo n` (`wp_apply`). -/
+theorem wp_sumTo_ctx {PROP : Type u} [BI PROP] [BIAffine PROP] (n : Int) (hn : 0 ≤ n) :
+    ⊢@{PROP} HLLC_WP[sumToProg] (.binop .add (.int 1) (.call "sumTo" [.int n]))
+      {{ r, ⌜∃ s : Int, r = .int (1 + s) ∧ 2 * s = n * (n + 1)⌝ }} := by
+  wp_apply (wp_sumTo n hn)
+  obtain ⟨s, hs, hsum⟩ := hv
+  cases hs
+  wp_pures
+  exact ⟨s, rfl, hsum⟩
+
+/-- Chaining an exact-value specification (`wp_letIn_eq_val`) from inside the Iris proof mode,
+    keeping a spatial resource `P` across the call. -/
+theorem wp_sumTo_three_frame {PROP : Type u} [BI PROP] [BIAffine PROP] (P : PROP) :
+    P ⊢ HLLC_WP[sumToProg] (.letIn "s" (.call "sumTo" [.int 3]) (.binop .add (.var "s") (.int 1)))
+      {{ r, ⌜r = .int 7⌝ ∗ P }} := by
+  iintro HP
+  wp_apply wp_sumTo_three
+  wp_pures
+  isplit
+  · iintro !%; trivial
+  · iexact HP
 
 end Examples
 

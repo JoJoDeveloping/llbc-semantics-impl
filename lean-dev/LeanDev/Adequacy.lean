@@ -6,7 +6,11 @@
   1. Abstract transition-system definitions: `Safe`, `Simulation`, and `Bisimilar`;
   2. Concrete state and step-result relations between `LLBC` and `PL`: `PLLLBCRel` and `PLLLBCStepResultRel`;
   3. Concrete `LLBC` and `PL` safety and bisimilarity: `LLBCSafe`, `PLSafe`, and `LLBCPLBisimilar`;
-  4. Function- and program-level safety: `FunSafe`, `ProgSafe`, and `ProgAdequate`.
+  4. Function- and program-level safety: `FunSafe`, `ProgSafe`, and `ProgAdequate`;
+  5. Adequacy with respect to HLLC: `ProgAdequateHLLC`;
+  6. Panic-freedom transfer from HLLC weakest-precondition specifications
+     (`HLLC.Iris.wp`, via `HLLC.Iris.wp_adequacy`): `llbc_not_panic_of_hllc_wp`,
+     `end_to_end_hllc_wp_to_pl_safety`, and `pl_not_panic_of_hllc_wp`.
 -/
 import LeanDev.LLBC
 import LeanDev.LLBCSharp
@@ -14,6 +18,7 @@ import LeanDev.Translation
 import LeanDev.Simulations
 import LeanDev.PL
 import LeanDev.HLLC
+import LeanDev.HLLC.Iris
 
 namespace LeanDev
 
@@ -751,17 +756,6 @@ theorem PLLLBCRel.initPLState {fd : LLBC.FunDecl}
 
 /-! ## 5. Adequacy with Respect to HLLC (Section 5 of Translation Plan) -/
 
-/-- Determinism contradiction: an HLLC expression cannot simultaneously evaluate to a value
-    and to panic (Theorems 4.3 & 5.1). -/
-theorem hllc_val_and_panic_contradiction {prog_hllc : HLLC.Prog} {e : HLLC.Expr}
-    {m₁ m₂ : Nat} {v : HLLC.Val}
-    (hval : HLLC.StepEval prog_hllc m₁ e (.val v))
-    (hpanic : HLLC.StepEval prog_hllc m₂ e .panic) :
-    False := by
-  have hval := hval.mono_fuel (n' := max m₁ m₂) (by omega) (by grind)
-  have hpanic := hpanic.mono_fuel (n' := max m₁ m₂) (by omega) (by grind)
-  cases hval.deterministic hpanic
-
 /-- A function `fd ∈ prog` borrow-checked against HLLC (`BorrowChecksHLLC`) is semantically safe
     (`FunSafe`). -/
 theorem funSafe_of_borrowChecksHLLC
@@ -920,9 +914,11 @@ theorem progAdequate_of_progAdequateHLLC
     ProgAdequate prog :=
   hadeq.1
 
-/-! ## 6. Panic-Freedom Transfer from HLLC Evaluation (`llbc_not_panic_of_hllc_eval_val` & `pl_not_panic_of_hllc_eval_val`) -/
+/-! ## 6. Panic-Freedom Transfer from HLLC Weakest Preconditions
+    (`hllc_wp_and_raw_panic_contradiction`, `llbc_not_panic_of_hllc_wp`,
+    `end_to_end_hllc_wp_to_pl_safety`, `pl_not_panic_of_hllc_wp`) -/
 
-private theorem findFun?_toSymbolicProg_of_mem {prog : LLBC.Prog} {fd : LLBC.FunDecl}
+theorem findFun?_toSymbolicProg_of_mem {prog : LLBC.Prog} {fd : LLBC.FunDecl}
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup)
     (hmem : fd ∈ prog) :
     (LLBCSharp.toSymbolicProg prog).findFun? fd.name = some (LLBCSharp.toSymbolicFunDecl fd) := by
@@ -942,48 +938,46 @@ private theorem findFun?_toSymbolicProg_of_mem {prog : LLBC.Prog} {fd : LLBC.Fun
       rw [hne]
       exact ih hnodup.2 htl
 
-private theorem simplify_call_nil (fn : LLBC.FunName) :
+theorem simplify_call_nil (fn : LLBC.FunName) :
     HLLC.simplify (.call fn []) = .call fn [] := by
   rw [HLLC.simplify_call, List.map_nil, HLLC.simplifyHead_eq]
 
-private theorem hllc_eval_val_and_raw_panic_contradiction
-    {prog_hllc_raw prog_hllc prog_hllc_ev : HLLC.Prog}
-    {fn : LLBC.FunName} {fuel₁ fuel₂ m_panic : Nat} {v : HLLC.Val}
+/-- **WP adequacy refutes raw panics**: a weakest-precondition specification of `call fn []` on
+    `prog_hllc` with a pure postcondition `φ` excluding `.panic` (proved in `IProp EmptyGF`) refutes
+    any panicking `StepEval` of `call fn []` on the raw (unsimplified) source program
+    `prog_hllc_raw` (lifted to `prog_hllc` via `HLLC.stepEval_simplify_panic` when
+    `prog_hllc = HLLC.simplifyProg prog_hllc_raw`). No determinism of `HLLC.StepEval` is needed:
+    `HLLC.Iris.wp_adequacy` applies directly to the panicking evaluation. -/
+theorem hllc_wp_and_raw_panic_contradiction
+    {prog_hllc_raw prog_hllc : HLLC.Prog} {fn : LLBC.FunName} {m_panic : Nat}
+    {φ : HLLC.Iris.RtVal → Prop}
     (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
-    (hprog_ev : prog_hllc_ev = prog_hllc ∨ HLLC.simplifyProg prog_hllc_ev = prog_hllc)
-    (heval : HLLC.eval prog_hllc_ev fuel₁ fuel₂ (.call fn []) = some (.val v))
+    (hwp : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
+      HLLC.Iris.wp prog_hllc (.call fn []) (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic)
     (hpanic_raw : HLLC.StepEval prog_hllc_raw m_panic (.call fn []) .panic) :
     False := by
-  have hstep_ev : HLLC.StepEval prog_hllc_ev fuel₂ (.call fn []) (.val v) :=
-    HLLC.stepEval_of_eval heval
-  have ⟨m_val, v', hval_hllc⟩ : ∃ m_val v', HLLC.StepEval prog_hllc m_val (.call fn []) (.val v') := by
-    rcases hprog_ev with rfl | rfl
-    · exact ⟨fuel₂, v, hstep_ev⟩
-    · obtain ⟨v', hv', _⟩ := HLLC.stepEval_simplify_val_sim hstep_ev
-      rw [simplify_call_nil] at hv'
-      exact ⟨fuel₂, v', hv'⟩
   have hpanic_hllc : HLLC.StepEval prog_hllc m_panic (.call fn []) .panic := by
     rcases hprog with rfl | rfl
     · exact hpanic_raw
     · have hp := HLLC.stepEval_simplify_panic hpanic_raw
       rwa [simplify_call_nil] at hp
-  exact hllc_val_and_panic_contradiction hval_hllc hpanic_hllc
+  exact hnot_panic (HLLC.Iris.wp_adequacy HLLC.Iris.EmptyGF hwp (r := .panic) hpanic_hllc)
 
-/-- **Absence of panics derived from HLLC evaluation (Theorem 5.1 of the Translation Plan)**:
-    if the pure functional HLLC model of a parameterless function `fd ∈ prog` of an HLLC-adequate
-    program (`ProgAdequateHLLC prog prog_hllc`) evaluates to a value (`HLLC.eval ... = some (.val v)`,
-    on `prog_hllc` itself or on its unsimplified source), then no concrete `LLBC` execution of
-    `fd.body` from the canonical initial state `fd.initState` panics. -/
-theorem llbc_not_panic_of_hllc_eval_val
-    {prog : LLBC.Prog} {prog_hllc prog_hllc_ev : HLLC.Prog} {fd : LLBC.FunDecl}
-    {fuel₁ fuel₂ : Nat} {v : HLLC.Val}
+/-- **Absence of panics derived from an HLLC weakest precondition (Theorem 5.1 of the Translation
+    Plan, WP version)**: if the HLLC model of a parameterless function `fd ∈ prog` of an
+    HLLC-adequate program (`ProgAdequateHLLC prog prog_hllc`) satisfies a `wp` specification with a
+    pure postcondition `φ` excluding `.panic`, then no concrete `LLBC` execution of `fd.body` from
+    the canonical initial state `fd.initState` panics. -/
+theorem llbc_not_panic_of_hllc_wp
+    {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {φ : HLLC.Iris.RtVal → Prop}
     (hadeq : ProgAdequateHLLC prog prog_hllc)
     (hmem : fd ∈ prog)
-    (heval : HLLC.eval prog_hllc_ev fuel₁ fuel₂ (.call fd.name []) = some (.val v))
+    (hwp : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
+      HLLC.Iris.wp prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic := by nofun)
     (hparams : fd.params = [] := by rfl)
-    (hnodup_vars : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide)
-    (hprog_ev : prog_hllc_ev = prog_hllc ∨ HLLC.simplifyProg prog_hllc_ev = prog_hllc := by
-      first | exact Or.inl rfl | exact Or.inr rfl) :
+    (hnodup_vars : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide) :
     ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω') := by
   intro n Ω' hpanic
   obtain ⟨_, hnodup, prog_hllc_raw, hprog, hfa⟩ := hadeq
@@ -1003,7 +997,7 @@ theorem llbc_not_panic_of_hllc_eval_val
     rw [hdiv_iff.mp rfl] at heval_llbc
     simp only [LLBCSharp.ofSymbolicProg_toSymbolicProg, LLBCSharp.ofSymbolicStmt_toSymbolicStmt] at heval_llbc
     exact not_panic_and_div hrel_pl hpanic heval_llbc
-  · exact hllc_eval_val_and_raw_panic_contradiction hprog hprog_ev heval hm
+  · exact hllc_wp_and_raw_panic_contradiction hprog hwp hnot_panic hm
   · rw [hbody_eq] at hdone
     obtain ⟨res, _, _, _, _, hdone_ex, heval_llbc⟩ := hdone.to_llbc hstack
     obtain ⟨Ω₁, rfl, _⟩ := hdone_ex r S₁ hr_np rfl
@@ -1012,23 +1006,22 @@ theorem llbc_not_panic_of_hllc_eval_val
       cases r <;> simp [LLBCSharp.ofSymbolicOutcome] at hr_np ⊢
     exact not_panic_and_done hrel_pl hpanic hr_np' heval_llbc
 
-/-- **End-to-End Soundness and Safety Theorem (`end_to_end_hllc_to_pl_safety`)**:
+/-- **End-to-End Soundness and Safety Theorem (`end_to_end_hllc_wp_to_pl_safety`)**:
     Given an HLLC-adequate borrow-checked program `prog` (`ProgAdequateHLLC prog prog_hllc`) and a
-    parameterless function `fd ∈ prog` whose pure functional HLLC translation evaluates to a value:
+    parameterless function `fd ∈ prog` whose HLLC model satisfies a panic-excluding `wp` spec:
     1. Program safety: `prog` is semantically safe (`ProgSafe prog`).
     2. Concrete LLBC safety: `fd` never panics from its canonical initial state `fd.initState`.
     3. Compiled PL safety: compiled `PL` execution of `fd.body` is safe (`PLSafe`) and bisimilar.
     4. Compiled PL absence of panics: compiled `PL` execution never produces a panic outcome. -/
-theorem end_to_end_hllc_to_pl_safety
-    {prog : LLBC.Prog} {prog_hllc prog_hllc_ev : HLLC.Prog} {fd : LLBC.FunDecl}
-    {fuel₁ fuel₂ : Nat} {v : HLLC.Val}
+theorem end_to_end_hllc_wp_to_pl_safety
+    {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {φ : HLLC.Iris.RtVal → Prop}
     (hadeq : ProgAdequateHLLC prog prog_hllc)
     (hmem : fd ∈ prog)
-    (hparams : fd.params = [])
-    (heval : HLLC.eval prog_hllc_ev fuel₁ fuel₂ (.call fd.name []) = some (.val v))
-    (hnodup_vars : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide)
-    (hprog_ev : prog_hllc_ev = prog_hllc ∨ HLLC.simplifyProg prog_hllc_ev = prog_hllc := by
-      first | exact Or.inl rfl | exact Or.inr rfl) :
+    (hparams : fd.params = [] := by rfl)
+    (hwp : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
+      HLLC.Iris.wp prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic := by nofun)
+    (hnodup_vars : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide) :
     ProgSafe prog ∧
     (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω')) ∧
     (∀ {Ω_pl : PL.State}, PLLLBCRel Ω_pl fd.initState →
@@ -1037,7 +1030,7 @@ theorem end_to_end_hllc_to_pl_safety
       ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
         (PL.compileLLBCToPLStmt fd.body) (.done .panic Ω'_pl)) := by
   have hsafe_prog : ProgSafe prog := hadeq.1
-  have hno_panic_llbc := llbc_not_panic_of_hllc_eval_val hadeq hmem heval hparams hnodup_vars hprog_ev
+  have hno_panic_llbc := llbc_not_panic_of_hllc_wp hadeq hmem hwp hnot_panic hparams hnodup_vars
   refine ⟨hsafe_prog, hno_panic_llbc, fun {Ω_pl} hrel_pl => ?_⟩
   have hfun_safe := hsafe_prog fd hmem (WellTypedInput.initState hparams)
   have hbisim := hfun_safe.2 hrel_pl
@@ -1046,22 +1039,24 @@ theorem end_to_end_hllc_to_pl_safety
   obtain ⟨Ω'_llbc, rfl, _⟩ := PLLLBCStepResultRel.done_panic_inv hrel_res
   exact hno_panic_llbc n Ω'_llbc heval_llbc
 
+/-- Alias for `end_to_end_hllc_wp_to_pl_safety`. -/
+abbrev end_to_end_hllc_to_pl_safety := @end_to_end_hllc_wp_to_pl_safety
+
 /-- Compiled `PL` absence of panics from the canonical initial `PL` state `fd.initPLState`,
-    derived from HLLC evaluation of `fd`'s pure functional model to a value. -/
-theorem pl_not_panic_of_hllc_eval_val
-    {prog : LLBC.Prog} {prog_hllc prog_hllc_ev : HLLC.Prog} {fd : LLBC.FunDecl}
-    {fuel₁ fuel₂ : Nat} {v : HLLC.Val}
+    derived from a panic-excluding `wp` specification of `fd`'s HLLC model. -/
+theorem pl_not_panic_of_hllc_wp
+    {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {φ : HLLC.Iris.RtVal → Prop}
     (hadeq : ProgAdequateHLLC prog prog_hllc)
     (hmem : fd ∈ prog)
-    (heval : HLLC.eval prog_hllc_ev fuel₁ fuel₂ (.call fd.name []) = some (.val v))
+    (hwp : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
+      HLLC.Iris.wp prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic := by nofun)
     (hparams : fd.params = [] := by rfl)
-    (hnodup_vars : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide)
-    (hprog_ev : prog_hllc_ev = prog_hllc ∨ HLLC.simplifyProg prog_hllc_ev = prog_hllc := by
-      first | exact Or.inl rfl | exact Or.inr rfl) :
+    (hnodup_vars : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide) :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n fd.initPLState
       (PL.compileLLBCToPLStmt fd.body) (.done .panic Ω'_pl) :=
   fun n Ω'_pl =>
-    ((end_to_end_hllc_to_pl_safety hadeq hmem hparams heval hnodup_vars hprog_ev).2.2
+    ((end_to_end_hllc_wp_to_pl_safety hadeq hmem hparams hwp hnot_panic hnodup_vars).2.2
       (PLLLBCRel.initPLState hnodup_vars)).2.2 n Ω'_pl
 
 end LeanDev

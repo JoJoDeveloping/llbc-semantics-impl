@@ -29,14 +29,14 @@ def PX : TypedVar := Var.of "px" (.refMut 0 .int)
 def PY : TypedVar := Var.of "py" (.refMut 0 .int)
 def P : TypedVar := Var.of "p" (.refMut 0 .int)
 def COND : TypedVar := Var.of "cond" .bool
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
   locals := [B.decl, X.decl, Y.decl, PX.decl, PY.decl, P.decl, COND.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     B.assign_to (b true),
@@ -51,7 +51,7 @@ def mainDecl : FunDecl := {
     COND.assign_to ((i 0).le X.copied),
     assert_ COND.copied,
     print X,
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }
@@ -83,16 +83,30 @@ theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
 theorem prog_adequacy : ProgAdequate prog :=
   progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
-theorem main_hllc_eval :
-    HLLC.eval prog_hllc_raw 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
-  rfl
+/-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
 
-/-- Litmus test: absence of panics in compiled `PL` execution of `mainDecl`, derived from HLLC
-    functional evaluation (`main_hllc_eval`) and the end-to-end simulation. -/
+section WPSpecs
+
+open LeanDev.HLLC.Iris
+open _root_.Iris _root_.Iris.BI
+
+theorem prog_adequate_hllc_raw : ProgAdequateHLLC prog prog_hllc_raw :=
+  progAdequateHLLC_of_borrowChecksHLLC_raw prog_borrowChecksHLLC
+
+theorem wp_main :
+    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc_raw] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+  wp_call
+  wp_pures
+
+/-- Litmus test: absence of panics in compiled `PL` execution of `mainDecl`, derived from the
+    weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
+    the end-to-end simulation. -/
 theorem main_never_panics :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
       (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
-  pl_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
+  pl_not_panic_of_hllc_wp prog_adequate_hllc_raw (by simp [prog]) wp_main
+
+end WPSpecs
 
 def example_branch_join : IO Unit := printExample "branch_join" prog prog_hllc
 

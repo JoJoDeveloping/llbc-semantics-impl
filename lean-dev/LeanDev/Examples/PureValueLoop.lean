@@ -25,14 +25,14 @@ fn count_up(mut c: int) -> int {
 
 def C : TypedVar := Var.of "c" .int
 def COND : TypedVar := Var.of "cond" .bool
-def RET : TypedVar := Var.of "ret" .int
+def RET_V : TypedVar := Var.of "ret" .int
 
 def countUpDecl : FunDecl := {
   name := "count_up"
   regions := []
   params := [C.decl]
   locals := [COND.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .int
   body := seq [
     looping (seq [
@@ -40,7 +40,7 @@ def countUpDecl : FunDecl := {
       COND.assign_to (C.copied.le (i 3)),
       ifthen COND.copied (continue_n 0) (break_n 0)
     ]),
-    RET.assign_to (minus C.copied),
+    RET_V.assign_to (minus C.copied),
     ret
   ]
 }

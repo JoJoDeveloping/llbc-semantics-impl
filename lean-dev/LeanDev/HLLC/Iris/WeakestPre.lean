@@ -1508,6 +1508,397 @@ theorem wp_call_coind {fn : FunName} {fd : FunDecl}
     iapply Hrec $$ %(⟨vs', hlen'⟩ : ArgIdx) %Φ' HPre' Hpost'
   iapply Hcoind $$ %(⟨vs₀, hlen₀⟩ : ArgIdx) HPre₀
 
+/-! ## 8. Pure Reduction Steps Under Evaluation Contexts (Tactic Support) -/
+
+/-- Congruence of `wp` under an evaluation context `K` for any postcondition-uniform
+    equation `∀ Ψ, wp prog e Ψ = wp prog e' Ψ` (e.g. a pure reduction step `e ↦ e'`). -/
+theorem wp_ctx_congr (K : Ectx) {e e' : Expr}
+    (h : ∀ Ψ : Post PROP, wp prog e Ψ = wp prog e' Ψ) (Φ : Post PROP) :
+    wp prog (K.fill e) Φ = wp prog (K.fill e') Φ := by
+  rw [wp_bind_eq, h, ← wp_bind_eq]
+
+/-- `wp_ctx_congr` composed with a syntactic normalisation `e' = e''` of the reduct
+    (e.g. computing a substitution). This is the single rewriting principle used by the
+    `wp_pure` / `wp_call` tactics. -/
+theorem wp_pure_step (K : Ectx) {e e' e'' : Expr}
+    (h : ∀ Ψ : Post PROP, wp prog e Ψ = wp prog e' Ψ) (h' : e' = e'') (Φ : Post PROP) :
+    wp prog (K.fill e) Φ = wp prog (K.fill e'') Φ := by
+  subst h'; exact wp_ctx_congr K h Φ
+
+theorem wp_step_lam (x : Var) (body : Expr) (Ψ : Post PROP) :
+    wp prog (.lam x body) Ψ = wp prog (.val (.lam x body)) Ψ := by
+  rw [wp_lam, wp_val]
+
+theorem wp_step_unop {op : UnOp} {v v' : Val} (hop : evalUnOp op v = some v') (Ψ : Post PROP) :
+    wp prog (.unop op (.val v)) Ψ = wp prog (.val v') Ψ := by
+  rw [wp_unop_val hop, wp_val]
+
+theorem wp_step_binop {op : BinOp} {v₀ v₁ v' : Val} (hop : evalBinOp op v₀ v₁ = some v')
+    (Ψ : Post PROP) :
+    wp prog (.binop op (.val v₀) (.val v₁)) Ψ = wp prog (.val v') Ψ := by
+  rw [wp_binop_val hop, wp_val]
+
+theorem wp_step_pair (v₀ v₁ : Val) (Ψ : Post PROP) :
+    wp prog (.pair (.val v₀) (.val v₁)) Ψ = wp prog (.val (.pair v₀ v₁)) Ψ := by
+  rw [wp_pair_val, wp_val]
+
+theorem wp_step_fst (v₀ v₁ : Val) (Ψ : Post PROP) :
+    wp prog (.fst (.val (.pair v₀ v₁))) Ψ = wp prog (.val v₀) Ψ := by
+  rw [wp_fst_val, wp_val]
+
+theorem wp_step_snd (v₀ v₁ : Val) (Ψ : Post PROP) :
+    wp prog (.snd (.val (.pair v₀ v₁))) Ψ = wp prog (.val v₁) Ψ := by
+  rw [wp_snd_val, wp_val]
+
+theorem wp_step_inl (v : Val) (Ψ : Post PROP) :
+    wp prog (.inl (.val v)) Ψ = wp prog (.val (.inl v)) Ψ := by
+  rw [wp_inl_val, wp_val]
+
+theorem wp_step_inr (v : Val) (Ψ : Post PROP) :
+    wp prog (.inr (.val v)) Ψ = wp prog (.val (.inr v)) Ψ := by
+  rw [wp_inr_val, wp_val]
+
+theorem wp_step_matchSum_inl (v₀ : Val) (x₀ : Var) (e₀ : Expr) (x₁ : Var) (e₁ : Expr)
+    (Ψ : Post PROP) :
+    wp prog (.matchSum (.val (.inl v₀)) x₀ e₀ x₁ e₁) Ψ = wp prog (e₀.subst x₀ v₀) Ψ :=
+  wp_matchSum_inl v₀ x₀ e₀ x₁ e₁ Ψ
+
+theorem wp_step_matchSum_inr (v₁ : Val) (x₀ : Var) (e₀ : Expr) (x₁ : Var) (e₁ : Expr)
+    (Ψ : Post PROP) :
+    wp prog (.matchSum (.val (.inr v₁)) x₀ e₀ x₁ e₁) Ψ = wp prog (e₁.subst x₁ v₁) Ψ :=
+  wp_matchSum_inr v₁ x₀ e₀ x₁ e₁ Ψ
+
+theorem wp_step_ite_true {b : Bool} (hb : b = Bool.true) (et ee : Expr) (Ψ : Post PROP) :
+    wp prog (.ite (.val (.lit (.bool b))) et ee) Ψ = wp prog et Ψ := by
+  subst hb; exact wp_ite_true et ee Ψ
+
+theorem wp_step_ite_false {b : Bool} (hb : b = Bool.false) (et ee : Expr) (Ψ : Post PROP) :
+    wp prog (.ite (.val (.lit (.bool b))) et ee) Ψ = wp prog ee Ψ := by
+  subst hb; exact wp_ite_false et ee Ψ
+
+theorem wp_step_letIn (x : Var) (v : Val) (e₂ : Expr) (Ψ : Post PROP) :
+    wp prog (.letIn x (.val v) e₂) Ψ = wp prog (e₂.subst x v) Ψ :=
+  wp_letIn_val x v e₂ Ψ
+
+theorem wp_step_app (x : Var) (body : Expr) (va : Val) (Ψ : Post PROP) :
+    wp prog (.app (.val (.lam x body)) (.val va)) Ψ = wp prog (body.subst x va) Ψ :=
+  wp_app_val x body va Ψ
+
+theorem wp_step_call {fn : FunName} {fd : FunDecl} {vs : List Val}
+    (hfind : prog.findFun? fn = some fd) (hlen : fd.params.length = vs.length) (Ψ : Post PROP) :
+    wp prog (.call fn (EctxItem.valExprs vs)) Ψ =
+      wp prog (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Ψ :=
+  wp_call_vals hfind hlen Ψ
+
+theorem wp_step_loop {v_init : Val} {x_acc : Var} {e_body e_body' : Expr}
+    (hsub : e_body.subst x_acc v_init = e_body') (Ψ : Post PROP) :
+    wp prog (.loop (.val v_init) x_acc e_body) Ψ =
+      wp prog (.matchSum e_body'
+        x_acc (.loop (.var x_acc) x_acc e_body)
+        x_acc (.var x_acc)) Ψ := by
+  subst hsub
+  rw [wp_loop_val, wp_matchSum]
+  congr 1; funext r; cases r with
+  | panic => rfl
+  | val v =>
+    cases v <;> simp [Expr.subst, wp_val]
+
+theorem subst_var_self (x : Var) (v : Val) :
+    Expr.subst x v (.var x) = .val v := by
+  simp [Expr.subst]
+
+theorem subst_loop_self (x : Var) (v : Val) (e_body : Expr) :
+    Expr.subst x v (.loop (.var x) x e_body) = .loop (.val v) x e_body := by
+  simp [Expr.subst]
+
+/-- A `panic` inside any evaluation context bubbles up to the root in one step. -/
+theorem wp_step_panic_ctx (K : Ectx) (Φ : Post PROP) :
+    wp prog (K.fill .panic) Φ = wp prog .panic Φ := by
+  rw [wp_fill_panic, wp_panic]
+
+/-! ## 9. Function-Level `WP-bind` (`IsEctx`) -/
+
+/-- **`WP-bind` for function-level evaluation contexts** (exact equality; in iris-lean BIs the
+    OFE equivalence `≡` on `PROP` is propositional equality, cf. `OFE.eq_dist` / `BI.equiv_iff`). -/
+theorem wp_bind_ctx_eq (K : Expr → Expr) [h : IsEctx K] (prog : Prog) (e : Expr) (Φ : Post PROP) :
+    wp prog (K e) Φ = wp prog e (bindVal Φ fun v => wp prog (K (.val v)) Φ) := by
+  rw [h.fill_eq e, wp_bind_eq]
+  congr 1; funext r; cases r with
+  | panic => rfl
+  | val v => simp only [bindVal_val, h.fill_eq]
+
+/-- **`WP-bind` for function-level evaluation contexts** as a bi-entailment. -/
+theorem wp_bind_ctx (K : Expr → Expr) [IsEctx K] (prog : Prog) (e : Expr) (Φ : Post PROP) :
+    wp prog (K e) Φ ⊣⊢ wp prog e (bindVal Φ fun v => wp prog (K (.val v)) Φ) :=
+  BI.equiv_iff.mp (wp_bind_ctx_eq K prog e Φ)
+
+/-- **`WP-bind` with a single result continuation** (valid in any BI): evaluate `e` under `Ψ`,
+    then continue with `K (.val v)` on normal results and with `Φ .panic` on panics. -/
+theorem wp_bind_wand_result (K : Expr → Expr) [IsEctx K] {e : Expr} {Φ Ψ : Post PROP} :
+    wp prog e Ψ ∗ (∀ r, Ψ r -∗ bindVal Φ (fun v => wp prog (K (.val v)) Φ) r) ⊢
+      wp prog (K e) Φ := by
+  rw [wp_bind_ctx_eq K]
+  iintro ⟨Hwp, Hk⟩
+  iapply wp_wand $$ Hk Hwp
+
+/-! ## 10. Pure-Postcondition Specification Chaining (Affine BIs) -/
+
+section PureChaining
+
+variable [BIAffine PROP]
+
+/-- **Core pure-spec chaining**: a spec with a *pure* postcondition `⌜φ r⌝` (proved from `emp`)
+    can be used in any context `P`: it suffices to establish `Ψ r` from `P` for every `r` with `φ r`.
+    (In a non-affine BI the leftover `⌜φ r⌝` resource could not be discarded, hence `[BIAffine PROP]`.) -/
+theorem wp_pure_spec_entails {P : PROP} {e : Expr} {φ : RtVal → Prop} {Ψ : Post PROP}
+    (hwp : ⊢@{PROP} wp prog e (fun r => iprop(⌜φ r⌝)))
+    (hcont : ∀ r, φ r → (P ⊢ Ψ r)) :
+    P ⊢ wp prog e Ψ := by
+  refine emp_sep.2.trans ((sep_mono_left hwp).trans (wp_frame_r.trans (wp_mono fun r => ?_)))
+  exact pure_elim (φ r) sep_elim_left fun h => sep_elim_right.trans (hcont r h)
+
+/-- **`WP-bind` with explicit continuation wands**: evaluate `e` under `Ψ`, then continue with
+    `K (.val v)` on normal results and transfer `Ψ .panic` into `Φ .panic` on panics
+    (the unused continuation is discarded, hence `[BIAffine PROP]`). -/
+theorem wp_bind_wand (K : Expr → Expr) [IsEctx K] {e : Expr} {Φ Ψ : Post PROP} :
+    wp prog e Ψ ∗ (∀ v, Ψ (.val v) -∗ wp prog (K (.val v)) Φ) ∗ (Ψ .panic -∗ Φ .panic) ⊢
+      wp prog (K e) Φ := by
+  refine (sep_mono_right (forall_intro fun r => ?_)).trans (wp_bind_wand_result K)
+  rcases r with v | _
+  · exact sep_elim_left.trans (forall_elim v)
+  · exact sep_elim_right
+
+/-- Chain an arbitrary (possibly spatial) specification `⊢ wp prog e Ψ` into an evaluation
+    context `K`: the continuation receives `Ψ (.val v)` as a resource, and panics are transferred. -/
+theorem wp_bind_spec (K : Expr → Expr) [IsEctx K] {P : PROP} {e : Expr} {Φ Ψ : Post PROP}
+    (hspec : ⊢@{PROP} wp prog e Ψ)
+    (hcont : P ⊢ ∀ v, Ψ (.val v) -∗ wp prog (K (.val v)) Φ)
+    (hpanic : Ψ .panic ⊢ Φ .panic) :
+    P ⊢ wp prog (K e) Φ := by
+  refine .trans ?_ (wp_bind_wand K (Ψ := Ψ))
+  refine emp_sep.2.trans (sep_mono hspec ?_)
+  refine .trans ?_ (sep_mono hcont (entails_wand_emp hpanic))
+  exact sep_emp.2
+
+/-- Chain an arbitrary specification `⊢ wp prog e₁ Ψ` into `let x = e₁ in e₂`. -/
+theorem wp_letIn_spec {P : PROP} {x : Var} {e₁ e₂ : Expr} {Φ Ψ : Post PROP}
+    (hspec : ⊢@{PROP} wp prog e₁ Ψ)
+    (hcont : P ⊢ ∀ v, Ψ (.val v) -∗ wp prog (e₂.subst x v) Φ)
+    (hpanic : Ψ .panic ⊢ Φ .panic) :
+    P ⊢ wp prog (.letIn x e₁ e₂) Φ := by
+  refine wp_bind_spec (fun e => Expr.letIn x e e₂) hspec ?_ hpanic
+  simp only [wp_letIn_val]
+  exact hcont
+
+/-- Pure spec chaining under a function-level evaluation context, in context `P`. -/
+theorem wp_bind_pure_entails (K : Expr → Expr) [IsEctx K] {P : PROP} {e : Expr}
+    {φ : RtVal → Prop} {Φ : Post PROP}
+    (hwp : ⊢@{PROP} wp prog e (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic)
+    (hcont : ∀ v, φ (.val v) → (P ⊢ wp prog (K (.val v)) Φ)) :
+    P ⊢ wp prog (K e) Φ := by
+  rw [wp_bind_ctx_eq K]
+  refine wp_pure_spec_entails hwp fun r hr => ?_
+  cases r with
+  | panic => exact (hnot_panic hr).elim
+  | val v => exact hcont v hr
+
+/-- **Pure spec chaining** under a function-level evaluation context `K`. -/
+theorem wp_bind_pure {K : Expr → Expr} [IsEctx K] {prog : Prog} {e : Expr}
+    {φ : RtVal → Prop} {Φ : Post PROP}
+    (hwp : ⊢@{PROP} wp prog e (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic)
+    (hcont : ∀ v, φ (.val v) → (⊢@{PROP} wp prog (K (.val v)) Φ)) :
+    ⊢@{PROP} wp prog (K e) Φ :=
+  wp_bind_pure_entails K hwp hnot_panic hcont
+
+/-- Exact-value spec chaining under a function-level evaluation context, in context `P`. -/
+theorem wp_bind_eq_val_entails (K : Expr → Expr) [IsEctx K] {P : PROP} {e : Expr} {v : Val}
+    {Φ : Post PROP}
+    (hwp : ⊢@{PROP} wp prog e (fun r => iprop(⌜r = .val v⌝)))
+    (hcont : P ⊢ wp prog (K (.val v)) Φ) :
+    P ⊢ wp prog (K e) Φ :=
+  wp_bind_pure_entails K hwp nofun fun _ hv => by cases hv; exact hcont
+
+/-- **Exact-value spec chaining** under a function-level evaluation context `K`. -/
+theorem wp_bind_eq_val {K : Expr → Expr} [IsEctx K] {prog : Prog} {e : Expr} {v : Val}
+    {Φ : Post PROP}
+    (hwp : ⊢@{PROP} wp prog e (fun r => iprop(⌜r = .val v⌝)))
+    (hcont : ⊢@{PROP} wp prog (K (.val v)) Φ) :
+    ⊢@{PROP} wp prog (K e) Φ :=
+  wp_bind_eq_val_entails K hwp hcont
+
+/-- Pure spec chaining through `let x = e₁ in e₂`, in context `P`. -/
+theorem wp_letIn_pure_entails {P : PROP} {x : Var} {e₁ e₂ : Expr} {φ : RtVal → Prop}
+    {Φ : Post PROP}
+    (hwp : ⊢@{PROP} wp prog e₁ (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic)
+    (hcont : ∀ v, φ (.val v) → (P ⊢ wp prog (e₂.subst x v) Φ)) :
+    P ⊢ wp prog (.letIn x e₁ e₂) Φ := by
+  rw [wp_letIn]
+  refine wp_pure_spec_entails hwp fun r hr => ?_
+  cases r with
+  | panic => exact (hnot_panic hr).elim
+  | val v => exact hcont v hr
+
+/-- **Pure spec chaining through `let`**: the pervasive sequencing construct of HLLC programs. -/
+theorem wp_letIn_pure {prog : Prog} {x : Var} {e₁ e₂ : Expr} {φ : RtVal → Prop} {Φ : Post PROP}
+    (hwp : ⊢@{PROP} wp prog e₁ (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic := by nofun)
+    (hcont : ∀ v, φ (.val v) → (⊢@{PROP} wp prog (e₂.subst x v) Φ)) :
+    ⊢@{PROP} wp prog (.letIn x e₁ e₂) Φ :=
+  wp_letIn_pure_entails hwp hnot_panic hcont
+
+/-- Exact-value spec chaining through `let x = e₁ in e₂`, in context `P`. -/
+theorem wp_letIn_eq_val_entails {P : PROP} {x : Var} {e₁ e₂ : Expr} {v : Val} {Φ : Post PROP}
+    (hwp : ⊢@{PROP} wp prog e₁ (fun r => iprop(⌜r = .val v⌝)))
+    (hcont : P ⊢ wp prog (e₂.subst x v) Φ) :
+    P ⊢ wp prog (.letIn x e₁ e₂) Φ :=
+  wp_letIn_pure_entails hwp nofun fun _ hv => by cases hv; exact hcont
+
+/-- **Exact-value spec chaining through `let`**. -/
+theorem wp_letIn_eq_val {prog : Prog} {x : Var} {e₁ e₂ : Expr} {v : Val} {Φ : Post PROP}
+    (hwp : ⊢@{PROP} wp prog e₁ (fun r => iprop(⌜r = .val v⌝)))
+    (hcont : ⊢@{PROP} wp prog (e₂.subst x v) Φ) :
+    ⊢@{PROP} wp prog (.letIn x e₁ e₂) Φ :=
+  wp_letIn_eq_val_entails hwp hcont
+
+end PureChaining
+
+/-- Finishing a value goal with a pure postcondition. -/
+theorem wp_val_pure {P : PROP} {v : Val} {φ : RtVal → Prop} (h : φ (.val v)) :
+    P ⊢ wp prog (.val v) (fun r => iprop(⌜φ r⌝)) := by
+  rw [wp_val]; exact pure_intro h
+
+/-! ## 11. Pure Loop Invariants -/
+
+/-- Pure postcondition of a loop body w.r.t. a pure invariant `Inv` and the loop's own
+    pure postcondition `φ`: `inl v_next` must re-establish `Inv v_next`, `inr v_out` must satisfy
+    `φ (.val v_out)`, and a panic must satisfy `φ .panic`. -/
+def LoopPost (Inv : Val → Prop) (φ : RtVal → Prop) : RtVal → Prop
+  | .val (.inl v_next) => Inv v_next
+  | .val (.inr v_out) => φ (.val v_out)
+  | .panic => φ .panic
+  | .val _ => False
+
+@[simp] theorem LoopPost_inl (Inv : Val → Prop) (φ : RtVal → Prop) (v : Val) :
+    LoopPost Inv φ (.val (.inl v)) = Inv v := rfl
+@[simp] theorem LoopPost_inr (Inv : Val → Prop) (φ : RtVal → Prop) (v : Val) :
+    LoopPost Inv φ (.val (.inr v)) = φ (.val v) := rfl
+@[simp] theorem LoopPost_panic (Inv : Val → Prop) (φ : RtVal → Prop) :
+    LoopPost Inv φ .panic = φ .panic := rfl
+@[simp] theorem LoopPost_lit (Inv : Val → Prop) (φ : RtVal → Prop) (l : Lit) :
+    LoopPost Inv φ (.val (.lit l)) = False := rfl
+@[simp] theorem LoopPost_pair (Inv : Val → Prop) (φ : RtVal → Prop) (v₀ v₁ : Val) :
+    LoopPost Inv φ (.val (.pair v₀ v₁)) = False := rfl
+@[simp] theorem LoopPost_lam (Inv : Val → Prop) (φ : RtVal → Prop) (x : Var) (body : Expr) :
+    LoopPost Inv φ (.val (.lam x body)) = False := rfl
+
+/-- Pure loop-body postcondition when the loop is used as a (non-panicking) value producer:
+    `inr v_out` must satisfy `ψ v_out`. -/
+def LoopPostVal (Inv : Val → Prop) (ψ : Val → Prop) : RtVal → Prop
+  | .val (.inl v_next) => Inv v_next
+  | .val (.inr v_out) => ψ v_out
+  | _ => False
+
+@[simp] theorem LoopPostVal_inl (Inv : Val → Prop) (ψ : Val → Prop) (v : Val) :
+    LoopPostVal Inv ψ (.val (.inl v)) = Inv v := rfl
+@[simp] theorem LoopPostVal_inr (Inv : Val → Prop) (ψ : Val → Prop) (v : Val) :
+    LoopPostVal Inv ψ (.val (.inr v)) = ψ v := rfl
+@[simp] theorem LoopPostVal_panic (Inv : Val → Prop) (ψ : Val → Prop) :
+    LoopPostVal Inv ψ .panic = False := rfl
+@[simp] theorem LoopPostVal_lit (Inv : Val → Prop) (ψ : Val → Prop) (l : Lit) :
+    LoopPostVal Inv ψ (.val (.lit l)) = False := rfl
+@[simp] theorem LoopPostVal_pair (Inv : Val → Prop) (ψ : Val → Prop) (v₀ v₁ : Val) :
+    LoopPostVal Inv ψ (.val (.pair v₀ v₁)) = False := rfl
+@[simp] theorem LoopPostVal_lam (Inv : Val → Prop) (ψ : Val → Prop) (x : Var) (body : Expr) :
+    LoopPostVal Inv ψ (.val (.lam x body)) = False := rfl
+
+/-- Loop-body postcondition (in `PROP`) for a pure invariant `Inv` and an arbitrary loop
+    postcondition `Φ`. -/
+def loopPost (Inv : Val → Prop) (Φ : Post PROP) : Post PROP
+  | .val (.inl v_next) => iprop(⌜Inv v_next⌝)
+  | .val (.inr v_out) => Φ (.val v_out)
+  | .panic => Φ .panic
+  | .val _ => iprop(False)
+
+@[simp] theorem loopPost_inl (Inv : Val → Prop) (Φ : Post PROP) (v : Val) :
+    loopPost Inv Φ (.val (.inl v)) = iprop(⌜Inv v⌝) := rfl
+@[simp] theorem loopPost_inr (Inv : Val → Prop) (Φ : Post PROP) (v : Val) :
+    loopPost Inv Φ (.val (.inr v)) = Φ (.val v) := rfl
+@[simp] theorem loopPost_panic (Inv : Val → Prop) (Φ : Post PROP) :
+    loopPost Inv Φ .panic = Φ .panic := rfl
+@[simp] theorem loopPost_lit (Inv : Val → Prop) (Φ : Post PROP) (l : Lit) :
+    loopPost Inv Φ (.val (.lit l)) = iprop(False) := rfl
+@[simp] theorem loopPost_pair (Inv : Val → Prop) (Φ : Post PROP) (v₀ v₁ : Val) :
+    loopPost Inv Φ (.val (.pair v₀ v₁)) = iprop(False) := rfl
+@[simp] theorem loopPost_lam (Inv : Val → Prop) (Φ : Post PROP) (x : Var) (body : Expr) :
+    loopPost Inv Φ (.val (.lam x body)) = iprop(False) := rfl
+
+/-- Converting a pure `LoopPost` body postcondition into `loopPost`. -/
+theorem loopPost_of_LoopPost (Inv : Val → Prop) (φ : RtVal → Prop) (r : RtVal) :
+    (iprop(⌜LoopPost Inv φ r⌝) : PROP) ⊢ loopPost Inv (fun r => iprop(⌜φ r⌝)) r := by
+  rcases r with w | _
+  · cases w <;> exact .rfl
+  · exact .rfl
+
+section PureLoops
+
+variable [BIAffine PROP]
+
+/-- **Pure loop invariant rule (arbitrary postcondition `Φ`)**: if `Inv v₀` holds and every body
+    iteration from an `Inv`-state satisfies `loopPost Inv Φ`, then the loop satisfies `Φ`. -/
+theorem wp_loop_inv_pure (Inv : Val → Prop) {x_acc : Var} {e_body : Expr} {v₀ : Val}
+    {Φ : Post PROP} (hinit : Inv v₀)
+    (hbody : ∀ v, Inv v → ⊢@{PROP} wp prog (e_body.subst x_acc v) (loopPost Inv Φ)) :
+    ⊢@{PROP} wp prog (.loop (.val v₀) x_acc e_body) Φ := by
+  iapply (wp_loop_inv (prog := prog) (fun v => iprop(⌜Inv v⌝)) x_acc e_body Φ) $$ [] %v₀
+  · iintro !> %v %hv
+    refine affine.trans ((hbody v hv).trans (wp_mono fun r => ?_))
+    rcases r with w | _
+    · cases w <;> exact .rfl
+    · exact .rfl
+  · exact pure_intro hinit
+
+/-- **Pure loop invariant rule for pure postconditions `⌜φ r⌝`**
+    (`loop (val v₀) (x_acc => e_body)` satisfies `⌜φ r⌝` from a pure invariant `Inv`). -/
+theorem wp_loop_pure_inv (Inv : Val → Prop) {x_acc : Var} {e_body : Expr} {v₀ : Val}
+    {φ : RtVal → Prop} (hinit : Inv v₀)
+    (hbody : ∀ v, Inv v →
+      ⊢@{PROP} wp prog (e_body.subst x_acc v) (fun r => iprop(⌜LoopPost Inv φ r⌝))) :
+    ⊢@{PROP} wp prog (.loop (.val v₀) x_acc e_body) (fun r => iprop(⌜φ r⌝)) :=
+  wp_loop_inv_pure Inv hinit fun v hv =>
+    (hbody v hv).trans (wp_mono fun r => loopPost_of_LoopPost Inv φ r)
+
+/-- `LoopPostVal Inv ψ` is `LoopPost Inv` for the value-only postcondition `∃ v, r = .val v ∧ ψ v`. -/
+theorem LoopPostVal_imp_LoopPost (Inv : Val → Prop) (ψ : Val → Prop) (r : RtVal)
+    (h : LoopPostVal Inv ψ r) : LoopPost Inv (fun r => ∃ v, r = .val v ∧ ψ v) r := by
+  rcases r with w | _
+  · cases w with
+    | inl v => exact h
+    | inr v => exact ⟨v, rfl, h⟩
+    | _ => exact h.elim
+  · exact h.elim
+
+/-- **Pure loop invariant rule for `let x = loop (val v₀) (x_acc => e_body) in e₂`**:
+    the loop never panics and its `inr v_out` results satisfy `ψ`, after which the continuation
+    `e₂[x := v_out]` is verified for each such `v_out`. -/
+theorem wp_letIn_loop_inv {P : PROP} {x x_acc : Var} {e_body e₂ : Expr} {v₀ : Val} {Φ : Post PROP}
+    (Inv : Val → Prop) (ψ : Val → Prop) (hinit : Inv v₀)
+    (hbody : ∀ v, Inv v →
+      ⊢@{PROP} wp prog (e_body.subst x_acc v) (fun r => iprop(⌜LoopPostVal Inv ψ r⌝)))
+    (hcont : ∀ v_out, ψ v_out → (P ⊢ wp prog (e₂.subst x v_out) Φ)) :
+    P ⊢ wp prog (.letIn x (.loop (.val v₀) x_acc e_body) e₂) Φ := by
+  refine wp_letIn_pure_entails (φ := fun r => ∃ v, r = .val v ∧ ψ v) ?_ (by nofun) ?_
+  · exact wp_loop_pure_inv Inv hinit fun v hv =>
+      (hbody v hv).trans (wp_mono fun r => pure_mono (LoopPostVal_imp_LoopPost Inv ψ r))
+  · intro v hv
+    obtain ⟨v', hv', hψ⟩ := hv
+    cases hv'
+    exact hcont _ hψ
+
+end PureLoops
+
 end StructuralRules
 
 end FixpointDef

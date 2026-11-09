@@ -25,14 +25,14 @@ def PX1 : TypedVar := Var.of "px1" (.ref 0 (.pair .int .int))
 def PX2 : TypedVar := Var.of "px2" (.ref 0 (.pair .int .int))
 def Y : TypedVar := Var.of "y" .int
 def Z : TypedVar := Var.of "z" (.ref 0 .int)
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
   locals := [X.decl, PX1.decl, PX2.decl, Y.decl, Z.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     X.assign_to (p (i 0) (i 1)),
@@ -42,7 +42,7 @@ def mainDecl : FunDecl := {
     Z.assign_to ((PX1.deref.field Fst).borrowed Shr),
     print Y,
     print Z.deref,
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }

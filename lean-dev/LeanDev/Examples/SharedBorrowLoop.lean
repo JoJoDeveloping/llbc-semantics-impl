@@ -34,14 +34,14 @@ fn walk_shared_pair<'0>(mut p: &'0 (int, int)) -> &'0 int {
 def P : TypedVar := Var.of "p" (.ref 0 (.pair .int .int))
 def C : TypedVar := Var.of "c" .int
 def COND : TypedVar := Var.of "cond" .bool
-def RET : TypedVar := Var.of "ret" (.ref 0 .int)
+def RET_V : TypedVar := Var.of "ret" (.ref 0 .int)
 
 def walkSharedPairDecl : FunDecl := {
   name := "walk_shared_pair"
   regions := [0]
   params := [P.decl]
   locals := [C.decl, COND.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .ref 0 .int
   body := seq [
     C.assign_to (i 0),
@@ -55,7 +55,7 @@ def walkSharedPairDecl : FunDecl := {
           continue_n 0
         ])
     ]),
-    RET.assign_to ((P.deref.field Fst).borrowed Shr),
+    RET_V.assign_to ((P.deref.field Fst).borrowed Shr),
     ret
   ]
 }

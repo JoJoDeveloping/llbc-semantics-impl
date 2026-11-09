@@ -125,16 +125,68 @@ theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
 theorem prog_adequacy : ProgAdequate prog :=
   progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
-theorem main_hllc_eval :
-    HLLC.eval prog_hllc_raw 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
-  rfl
+/-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
 
-/-- Litmus test: absence of panics in compiled `PL` execution of `mainDecl`, derived from HLLC
-    functional evaluation (`main_hllc_eval`) and the end-to-end simulation. -/
+section WPSpecs
+
+open LeanDev.HLLC.Iris
+open _root_.Iris _root_.Iris.BI
+
+/-- `prog_hllc_raw` is HLLC-adequate for `prog` (raw, unsimplified translation). -/
+theorem prog_adequate_hllc_raw : ProgAdequateHLLC prog prog_hllc_raw :=
+  progAdequateHLLC_of_borrowChecksHLLC_raw prog_borrowChecksHLLC
+
+/-- **Spec of `choose`**: `choose b x y` returns `(if b then x else y, back)`, where the backward
+    function applied to the final value `z` of the chosen borrow returns the updated pair of
+    borrowed values `(if b then z else x, if b then y else z)`. -/
+theorem wp_choose {PROP : Type} [BI PROP] (b : Bool) (x y : Int) :
+    ⊢@{PROP} HLLC_WP[prog_hllc_raw] (.call "choose" [.bool b, .int x, .int y]) {{ r,
+      ⌜∃ back : HLLC.Val, r = .val (.pair (.int (if b then x else y)) back) ∧
+        ∀ z : Int, (⊢@{PROP} HLLC_WP[prog_hllc_raw] (.app (.val back) (.int z)) {{ r',
+          ⌜r' = .val (.pair (.int (if b then z else x)) (.int (if b then y else z)))⌝ }})⌝ }} := by
+  wp_call
+  wp_pures
+  cases b
+  · wp_pures
+    refine ⟨_, rfl, fun z => ?_⟩
+    wp_pures
+  · wp_pures
+    refine ⟨_, rfl, fun z => ?_⟩
+    wp_pures
+
+/-- **Spec of `call_choose`**: `call_choose (x, y)` chooses the first component, increments it
+    through the returned borrow, and returns the updated first component `x + 1`
+    (proved compositionally from `wp_choose` and its backward closure). -/
+theorem wp_call_choose {PROP : Type} [BI PROP] [BIAffine PROP] (x y : Int) :
+    ⊢@{PROP} HLLC_WP[prog_hllc_raw] (.call "call_choose" [.val (.pair (.int x) (.int y))])
+      {{ r, ⌜r = .int (x + 1)⌝ }} := by
+  wp_call
+  wp_pures
+  wp_apply (wp_choose true x y)
+  obtain ⟨back, hv, hback⟩ := hv
+  cases hv
+  wp_pures
+  wp_apply (hback (x + 1))
+  wp_pures
+
+/-- **Spec of `main`**: `main ()` returns `()` (the `assert!(res == 1)` passes), proved
+    compositionally from `wp_call_choose`. -/
+theorem wp_main :
+    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc_raw] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+  wp_call
+  wp_pures
+  wp_apply (wp_call_choose 0 0)
+  wp_pures
+
+/-- **Litmus test**: absence of panics in compiled `PL` execution of `mainDecl`, derived from the
+    weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
+    the end-to-end simulation (no executable evaluator, no HLLC determinism). -/
 theorem main_never_panics :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
       (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
-  pl_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
+  pl_not_panic_of_hllc_wp prog_adequate_hllc_raw (by simp [prog]) wp_main
+
+end WPSpecs
 
 def example_call_choose : IO Unit := printExample "call_choose" prog prog_hllc
 

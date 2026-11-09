@@ -37,14 +37,14 @@ def X : TypedVar := Var.of "x" .int
 def Y : TypedVar := Var.of "y" .int
 def R : TypedVar := Var.of "r" (.refMut 0 .int)
 def TMP : TypedVar := Var.of "tmp" (.refMut 0 .int)
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def postReorgBranchDecl : FunDecl := {
   name := "post_reorg_branch"
   regions := []
   params := [B.decl]
   locals := [X.decl, Y.decl, R.decl, TMP.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     X.assign_to (i 10),
@@ -60,7 +60,7 @@ def postReorgBranchDecl : FunDecl := {
         R.deref.assign_to (R.deref.copied.add (i 2))
       ]),
     R.deref.assign_to (R.deref.copied.add (i 10)),
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }

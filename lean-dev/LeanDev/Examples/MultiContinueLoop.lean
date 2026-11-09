@@ -40,14 +40,14 @@ def X : TypedVar := Var.of "x" .int
 def Y : TypedVar := Var.of "y" .int
 def P : TypedVar := Var.of "p" (.refMut 0 .int)
 def COND : TypedVar := Var.of "cond" .bool
-def RET : TypedVar := Var.of "ret" .int
+def RET_V : TypedVar := Var.of "ret" .int
 
 def reborrowEitherInLoopDecl : FunDecl := {
   name := "reborrow_either_in_loop"
   regions := []
   params := [B.decl]
   locals := [X.decl, Y.decl, P.decl, COND.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .int
   body := seq [
     X.assign_to (i 0),
@@ -68,7 +68,7 @@ def reborrowEitherInLoopDecl : FunDecl := {
             continue_n 0
           ]))
     ]),
-    RET.assign_to (X.copied.add Y.copied),
+    RET_V.assign_to (X.copied.add Y.copied),
     ret
   ]
 }

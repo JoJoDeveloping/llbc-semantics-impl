@@ -20,14 +20,14 @@ fn main() {
 
 def X : TypedVar := Var.of "x" .int
 def PX : TypedVar := Var.of "px" (.refMut 0 .int)
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
   locals := [X.decl, PX.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     X.assign_to (i 0),
@@ -35,7 +35,7 @@ def mainDecl : FunDecl := {
     PX.assign_to (PX.deref.borrowed Mut),
     PX.deref.assign_to (i 42),
     print X,
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }
@@ -68,7 +68,7 @@ theorem prog_adequacy : ProgAdequate prog :=
   progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
 def initPLState : PL.State :=
-  ((PL.State.empty.allocVar X.name (List.replicate X.ty.sizeof .bot)).allocVar PX.name (List.replicate PX.ty.sizeof .bot)).allocVar RET.name (List.replicate RET.ty.sizeof .bot)
+  ((PL.State.empty.allocVar X.name (List.replicate X.ty.sizeof .bot)).allocVar PX.name (List.replicate PX.ty.sizeof .bot)).allocVar RET_V.name (List.replicate RET_V.ty.sizeof .bot)
 
 theorem main_wellTyped : WellTypedInput mainDecl mainDecl.initState :=
   WellTypedInput.initState rfl
@@ -77,7 +77,7 @@ theorem main_init_rel : PLLLBCRel initPLState mainDecl.initState := by
   refine ⟨mainDecl.initState_isLLBC, mainDecl.initState, mainDecl.initState_isHLPL, ?_, .refl _⟩
   have h₁ := (PL.allocVar_preserves_pl_hlpl_rel (x := X.name) (τ := X.ty) PL.PLHLPLRel.empty (by simp)).2
   have h₂ := (PL.allocVar_preserves_pl_hlpl_rel (x := PX.name) (τ := PX.ty) h₁ (by simp [X, PX, Var.of])).2
-  have h₃ := (PL.allocVar_preserves_pl_hlpl_rel (x := RET.name) (τ := RET.ty) h₂ (by simp [X, PX, RET, Var.of])).2
+  have h₃ := (PL.allocVar_preserves_pl_hlpl_rel (x := RET_V.name) (τ := RET_V.ty) h₂ (by simp [X, PX, RET_V, Var.of])).2
   exact h₃
 
 /-- Concrete `LLBC` execution of `mainDecl` from `mainDecl.initState` is safe. -/

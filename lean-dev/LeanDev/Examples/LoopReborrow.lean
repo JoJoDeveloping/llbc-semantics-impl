@@ -22,14 +22,14 @@ fn main() {
 
 def X : TypedVar := Var.of "x" .int
 def P : TypedVar := Var.of "p" (.refMut 0 .int)
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
   locals := [X.decl, P.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     X.assign_to (i 0),
@@ -39,7 +39,7 @@ def mainDecl : FunDecl := {
       P.deref.assign_to (P.deref.copied.add (i 1)),
       continue_n 0
     ]),
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }

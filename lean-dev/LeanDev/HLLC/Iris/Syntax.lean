@@ -354,6 +354,142 @@ theorem fill_append (K₁ K₂ : Ectx) (e : Expr) :
     fill (K₁ ++ K₂) e = fill K₂ (fill K₁ e) :=
   List.foldl_append
 
+@[simp] theorem fill_singleton (Ki : EctxItem) (e : Expr) :
+    fill [Ki] e = Ki.fillItem e := rfl
+
 end Ectx
+
+/-! ## 4. Function-Level Evaluation Contexts (`IsEctx`) -/
+
+/-- A function `K : Expr → Expr` is a (call-by-value) evaluation context if it is the plugging
+    function `Ectx.fill ectx` of some `ectx : Ectx`. Instances cover the identity, composition, and
+    every single-hole CBV evaluation-context constructor of `HLLC.Expr`, so that evaluation contexts
+    written as ordinary Lean lambdas (e.g. `fun e => .letIn x e e₂`) are recognised automatically. -/
+class IsEctx (K : Expr → Expr) where
+  /-- The underlying inside-out evaluation context. -/
+  ectx : Ectx
+  /-- `K` plugs exactly like `ectx`. -/
+  fill_eq : ∀ e, K e = ectx.fill e
+
+namespace IsEctx
+
+/-- Build an `IsEctx` instance from an explicit `Ectx`. -/
+@[instance_reducible] def ofEctx (K : Ectx) : IsEctx (fun e => K.fill e) := ⟨K, fun _ => rfl⟩
+
+/-- Extend an evaluation context `K` by one outer frame `Ki`. -/
+@[instance_reducible] def snoc {K : Expr → Expr} (h : IsEctx K) (Ki : EctxItem) :
+    IsEctx (fun e => Ki.fillItem (K e)) :=
+  ⟨h.ectx ++ [Ki], fun e => by rw [Ectx.fill_append, ← h.fill_eq, Ectx.fill_singleton]⟩
+
+instance instId : IsEctx (fun e => e) := ⟨[], fun _ => rfl⟩
+
+instance (priority := low) instComp (K₁ K₂ : Expr → Expr) [h₁ : IsEctx K₁] [h₂ : IsEctx K₂] :
+    IsEctx (fun e => K₁ (K₂ e)) :=
+  ⟨h₂.ectx ++ h₁.ectx, fun e => by rw [Ectx.fill_append, ← h₂.fill_eq, ← h₁.fill_eq]⟩
+
+instance instFill (K : Ectx) : IsEctx (fun e => K.fill e) := ⟨K, fun _ => rfl⟩
+
+instance instUnop (op : UnOp) (K : Expr → Expr) [h : IsEctx K] :
+    IsEctx (fun e => .unop op (K e)) :=
+  snoc h (.unop op)
+
+instance instBinopL (op : BinOp) (K : Expr → Expr) [h : IsEctx K] (e₁ : Expr) :
+    IsEctx (fun e => .binop op (K e) e₁) :=
+  snoc h (.binopL op e₁)
+
+instance instBinopR (op : BinOp) (v₀ : Val) (K : Expr → Expr) [h : IsEctx K] :
+    IsEctx (fun e => .binop op (.val v₀) (K e)) :=
+  snoc h (.binopR op v₀)
+
+instance instPairL (K : Expr → Expr) [h : IsEctx K] (e₁ : Expr) :
+    IsEctx (fun e => .pair (K e) e₁) :=
+  snoc h (.pairL e₁)
+
+instance instPairR (v₀ : Val) (K : Expr → Expr) [h : IsEctx K] :
+    IsEctx (fun e => .pair (.val v₀) (K e)) :=
+  snoc h (.pairR v₀)
+
+instance instFst (K : Expr → Expr) [h : IsEctx K] : IsEctx (fun e => .fst (K e)) :=
+  snoc h .fst
+
+instance instSnd (K : Expr → Expr) [h : IsEctx K] : IsEctx (fun e => .snd (K e)) :=
+  snoc h .snd
+
+instance instInl (K : Expr → Expr) [h : IsEctx K] : IsEctx (fun e => .inl (K e)) :=
+  snoc h .inl
+
+instance instInr (K : Expr → Expr) [h : IsEctx K] : IsEctx (fun e => .inr (K e)) :=
+  snoc h .inr
+
+instance instMatchSum (K : Expr → Expr) [h : IsEctx K] (x₀ : Var) (e₀ : Expr) (x₁ : Var) (e₁ : Expr) :
+    IsEctx (fun e => .matchSum (K e) x₀ e₀ x₁ e₁) :=
+  snoc h (.matchSum x₀ e₀ x₁ e₁)
+
+instance instIte (K : Expr → Expr) [h : IsEctx K] (et ee : Expr) :
+    IsEctx (fun e => .ite (K e) et ee) :=
+  snoc h (.ite et ee)
+
+instance instLetIn (x : Var) (K : Expr → Expr) [h : IsEctx K] (e₂ : Expr) :
+    IsEctx (fun e => .letIn x (K e) e₂) :=
+  snoc h (.letIn x e₂)
+
+instance instAppL (K : Expr → Expr) [h : IsEctx K] (ea : Expr) :
+    IsEctx (fun e => .app (K e) ea) :=
+  snoc h (.appL ea)
+
+instance instAppR (vf : Val) (K : Expr → Expr) [h : IsEctx K] :
+    IsEctx (fun e => .app (.val vf) (K e)) :=
+  snoc h (.appR vf)
+
+instance instLoopInit (K : Expr → Expr) [h : IsEctx K] (x_acc : Var) (e_body : Expr) :
+    IsEctx (fun e => .loop (K e) x_acc e_body) :=
+  snoc h (.loopInit x_acc e_body)
+
+/-! Eta-reduced single-frame contexts (`fun e => .fst e` is indexed as `Expr.fst` by instance
+    resolution, so these are needed in addition to the `K`-nested versions above). -/
+
+instance instUnop' (op : UnOp) : IsEctx (Expr.unop op) := snoc instId (.unop op)
+instance instBinopR' (op : BinOp) (v₀ : Val) : IsEctx (Expr.binop op (.val v₀)) :=
+  snoc instId (.binopR op v₀)
+instance instPairR' (v₀ : Val) : IsEctx (Expr.pair (.val v₀)) := snoc instId (.pairR v₀)
+instance instFst' : IsEctx Expr.fst := snoc instId .fst
+instance instSnd' : IsEctx Expr.snd := snoc instId .snd
+instance instInl' : IsEctx Expr.inl := snoc instId .inl
+instance instInr' : IsEctx Expr.inr := snoc instId .inr
+instance instAppR' (vf : Val) : IsEctx (Expr.app (.val vf)) := snoc instId (.appR vf)
+
+/-- General call-argument position: values `before` already evaluated, `after` still pending. -/
+instance instCallArg (fn : FunName) (before : List Val) (K : Expr → Expr) [h : IsEctx K]
+    (after : List Expr) :
+    IsEctx (fun e => .call fn (EctxItem.valExprs before ++ K e :: after)) :=
+  snoc h (.callArg fn before after)
+
+/-! Common concrete call-argument positions (arity 1–3). -/
+
+instance instCall1 (fn : FunName) (K : Expr → Expr) [h : IsEctx K] :
+    IsEctx (fun e => .call fn [K e]) :=
+  snoc h (.callArg fn [] [])
+
+instance instCall2L (fn : FunName) (K : Expr → Expr) [h : IsEctx K] (e₁ : Expr) :
+    IsEctx (fun e => .call fn [K e, e₁]) :=
+  snoc h (.callArg fn [] [e₁])
+
+instance instCall2R (fn : FunName) (v₀ : Val) (K : Expr → Expr) [h : IsEctx K] :
+    IsEctx (fun e => .call fn [.val v₀, K e]) :=
+  snoc h (.callArg fn [v₀] [])
+
+instance instCall3L (fn : FunName) (K : Expr → Expr) [h : IsEctx K] (e₁ e₂ : Expr) :
+    IsEctx (fun e => .call fn [K e, e₁, e₂]) :=
+  snoc h (.callArg fn [] [e₁, e₂])
+
+instance instCall3M (fn : FunName) (v₀ : Val) (K : Expr → Expr) [h : IsEctx K] (e₂ : Expr) :
+    IsEctx (fun e => .call fn [.val v₀, K e, e₂]) :=
+  snoc h (.callArg fn [v₀] [e₂])
+
+instance instCall3R (fn : FunName) (v₀ v₁ : Val) (K : Expr → Expr) [h : IsEctx K] :
+    IsEctx (fun e => .call fn [.val v₀, .val v₁, K e]) :=
+  snoc h (.callArg fn [v₀, v₁] [])
+
+end IsEctx
 
 end LeanDev.HLLC.Iris

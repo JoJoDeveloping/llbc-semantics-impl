@@ -18,18 +18,18 @@ fn add_from_shr<'0, '1>(x: &'0 mut int, y: &'1 int) -> &'1 int {
 
 def X : TypedVar := Var.of "x" (.refMut 0 .int)
 def Y : TypedVar := Var.of "y" (.ref 1 .int)
-def RET : TypedVar := Var.of "ret" (.ref 1 .int)
+def RET_V : TypedVar := Var.of "ret" (.ref 1 .int)
 
 def addFromShrDecl : FunDecl := {
   name := "add_from_shr"
   regions := [0, 1]
   params := [X.decl, Y.decl]
   locals := []
-  retVar := RET
+  retVar := RET_V
   retTy := .ref 1 .int
   body := seq [
     X.deref.assign_to (X.deref.copied.add Y.deref.copied),
-    RET.assign_to Y.copied,
+    RET_V.assign_to Y.copied,
     ret
   ]
 }

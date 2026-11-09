@@ -32,14 +32,14 @@ def C1 : TypedVar := Var.of "c1" .bool
 def C2 : TypedVar := Var.of "c2" .bool
 def C3 : TypedVar := Var.of "c3" .bool
 def C4 : TypedVar := Var.of "c4" .bool
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
   locals := [X.decl, PX1.decl, PX2.decl, Y.decl, C1.decl, C2.decl, C3.decl, C4.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     X.assign_to (i 0),
@@ -57,7 +57,7 @@ def mainDecl : FunDecl := {
     assert_ C4.copied,
     print Y,
     print PX2.deref,
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }
@@ -89,16 +89,30 @@ theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
 theorem prog_adequacy : ProgAdequate prog :=
   progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
-theorem main_hllc_eval :
-    HLLC.eval prog_hllc_raw 100 100 (.call "main" []) = some (HLLC.Result.val HLLC.Val.unit) := by
-  rfl
+section WPSpecs
 
-/-- Litmus test: absence of panics in compiled `PL` execution of `mainDecl`, derived from HLLC
-    functional evaluation (`main_hllc_eval`) and the end-to-end simulation. -/
+open LeanDev.HLLC.Iris
+open _root_.Iris _root_.Iris.BI
+
+/-- `prog_hllc_raw` is HLLC-adequate for `prog` (raw, unsimplified translation). -/
+theorem prog_adequate_hllc_raw : ProgAdequateHLLC prog prog_hllc_raw :=
+  progAdequateHLLC_of_borrowChecksHLLC_raw prog_borrowChecksHLLC
+
+/-- **Spec of `main`**: `main ()` returns `()`. -/
+theorem wp_main :
+    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc_raw] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+  wp_call
+  wp_pures
+
+/-- **Litmus test**: absence of panics in compiled `PL` execution of `mainDecl`, derived from the
+    weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
+    the end-to-end simulation (no executable evaluator, no HLLC determinism). -/
 theorem main_never_panics :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
       (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
-  pl_not_panic_of_hllc_eval_val prog_adequate_hllc (by simp [prog]) main_hllc_eval
+  pl_not_panic_of_hllc_wp prog_adequate_hllc_raw (by simp [prog]) wp_main
+
+end WPSpecs
 
 def example_precise_reborrow_mut : IO Unit := printExample "precise_reborrow_mut" prog prog_hllc
 

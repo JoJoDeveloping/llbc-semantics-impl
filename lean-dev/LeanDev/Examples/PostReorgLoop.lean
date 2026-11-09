@@ -28,14 +28,14 @@ fn post_reorg_loop<'0>(r: &'0 mut int) {
 
 def R : TypedVar := Var.of "r" (.refMut 0 .int)
 def TMP : TypedVar := Var.of "tmp" (.refMut 0 .int)
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def postReorgLoopDecl : FunDecl := {
   name := "post_reorg_loop"
   regions := [0]
   params := [R.decl]
   locals := [TMP.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     looping (seq [
@@ -43,7 +43,7 @@ def postReorgLoopDecl : FunDecl := {
       TMP.deref.assign_to (TMP.deref.copied.add (i 1)),
       continue_n 0
     ]),
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }

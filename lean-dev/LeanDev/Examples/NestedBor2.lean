@@ -20,21 +20,21 @@ fn main() {
 def X : TypedVar := Var.of "x" (.pair .int .int)
 def PX : TypedVar := Var.of "px" (.ref 0 (.pair .int .int))
 def PY : TypedVar := Var.of "py" (.ref 0 .int)
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
   locals := [X.decl, PX.decl, PY.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     X.assign_to (p (i 0) (i 1)),
     PX.assign_to (X.borrowed Shr),
     PY.assign_to ((PX.deref.field Fst).borrowed Shr),
     print X,
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }

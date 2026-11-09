@@ -25,14 +25,14 @@ def YR : TypedVar := Var.of "yr" (.ref 0 (.pair .int .int))
 def X : TypedVar := Var.of "x" (.pair (.pair .int .int) (.ref 0 (.pair .int .int)))
 def XR : TypedVar := Var.of "xr" (.ref 0 (.pair (.pair .int .int) (.ref 0 (.pair .int .int))))
 def X11R : TypedVar := Var.of "x11r" (.ref 0 .int)
-def RET : TypedVar := Var.of "ret" .unit
+def RET_V : TypedVar := Var.of "ret" .unit
 
 def mainDecl : FunDecl := {
   name := "main"
   regions := [0]
   params := []
   locals := [Y.decl, YR.decl, X.decl, XR.decl, X11R.decl]
-  retVar := RET
+  retVar := RET_V
   retTy := .unit
   body := seq [
     Y.assign_to (p (i 0) (i 0)),
@@ -42,7 +42,7 @@ def mainDecl : FunDecl := {
     XR.assign_to (X.borrowed Shr),
     X11R.assign_to ((((XR.deref.field Snd).deref).field Fst).borrowed Shr),
     print X11R.deref,
-    RET.assign_to u,
+    RET_V.assign_to u,
     ret
   ]
 }
