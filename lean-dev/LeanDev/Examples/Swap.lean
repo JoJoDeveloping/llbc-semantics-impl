@@ -108,6 +108,10 @@ theorem prog_borrowChecksHLLC :
 def prog_hllc : HLLC.Prog :=
   (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
+/-- Lets `wp_call` unfold the bodies of the simplified `prog_hllc` by `rfl`. -/
+instance : HLLC.Iris.ProgUnfold prog_hllc :=
+  .ofSimplify prog_hllc prog_hllc_raw rfl 1000 (by decide +kernel)
+
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
@@ -124,19 +128,15 @@ section WPSpecs
 open LeanDev.HLLC.Iris
 open _root_.Iris _root_.Iris.BI
 
-/-- `prog_hllc_raw` is HLLC-adequate for `prog` (raw, unsimplified translation). -/
-theorem prog_adequate_hllc_raw : ProgAdequateHLLC prog prog_hllc_raw :=
-  progAdequateHLLC_of_borrowChecksHLLC_raw prog_borrowChecksHLLC
-
 /-- **Spec of `swap`**: `swap (x, y)` returns the swapped pair `(y, x)` together with the two
     backward closures `back₀`, `back₁` of the two reborrows, both of which are the identity on the
     final values written through the returned borrows. -/
 theorem wp_swap {PROP : Type} [BI PROP] (x y : Int) :
-    ⊢@{PROP} HLLC_WP[prog_hllc_raw] (.call "swap" [.val (.pair (.int x) (.int y))]) {{ r,
+    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "swap" [.val (.pair (.int x) (.int y))]) {{ r,
       ⌜∃ back₀ back₁ : HLLC.Val,
         r = .val (.pair (.pair (.int y) (.int x)) (.pair back₀ back₁)) ∧
-        (∀ z : Int, ⊢@{PROP} HLLC_WP[prog_hllc_raw] (.app (.val back₀) (.int z)) {{ r', ⌜r' = .int z⌝ }}) ∧
-        (∀ z : Int, ⊢@{PROP} HLLC_WP[prog_hllc_raw] (.app (.val back₁) (.int z)) {{ r', ⌜r' = .int z⌝ }})⌝ }} := by
+        (∀ z : Int, ⊢@{PROP} HLLC_WP[prog_hllc] (.app (.val back₀) (.int z)) {{ r', ⌜r' = .int z⌝ }}) ∧
+        (∀ z : Int, ⊢@{PROP} HLLC_WP[prog_hllc] (.app (.val back₁) (.int z)) {{ r', ⌜r' = .int z⌝ }})⌝ }} := by
   wp_call
   wp_pures
   refine ⟨_, _, rfl, fun z => ?_, fun z => ?_⟩
@@ -146,7 +146,7 @@ theorem wp_swap {PROP : Type} [BI PROP] (x y : Int) :
 /-- **Spec of `main`**: `main ()` returns `()` (both `assert!`s pass), proved compositionally
     from `wp_swap` and both backward closures. -/
 theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc_raw] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
   wp_pures
   wp_apply (wp_swap 0 1)
@@ -164,7 +164,7 @@ theorem wp_main :
 theorem main_never_panics :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
       (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
-  pl_not_panic_of_hllc_wp prog_adequate_hllc_raw (by simp [prog]) wp_main
+  pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 end WPSpecs
 

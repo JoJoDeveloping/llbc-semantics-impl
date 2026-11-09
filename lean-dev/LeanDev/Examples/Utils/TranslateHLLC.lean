@@ -3,6 +3,7 @@ import LeanDev.Examples.Utils.StateRelHLLC
 import LeanDev.LLBCSharp.HLLC.TypingHLLC
 import LeanDev.HLLC.Simplifier
 import LeanDev.HLLC.Simplifier.Typing
+import LeanDev.HLLC.Simplifier.Compute
 
 /-!
 # Executable HLLC Functional Translation (`translateFunDecl?`, `translateProg?`)

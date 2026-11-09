@@ -18,6 +18,8 @@ inductive SimpleExpr where
   | pair (e₀ e₁ : SimpleExpr)
   | inl  (e : SimpleExpr)
   | inr  (e : SimpleExpr)
+  | fst  (e : SimpleExpr)
+  | snd  (e : SimpleExpr)
   deriving Repr
 
 /-- Embed a `SimpleExpr` back into `Expr`. -/
@@ -28,6 +30,8 @@ def SimpleExpr.toExpr : SimpleExpr → Expr
   | .pair e₀ e₁ => .pair e₀.toExpr e₁.toExpr
   | .inl e => .inl e.toExpr
   | .inr e => .inr e.toExpr
+  | .fst e => .fst e.toExpr
+  | .snd e => .snd e.toExpr
 
 /-- Boolean predicate recognizing simple expressions (`SimpleExpr`). -/
 def Expr.isSimple : Expr → Bool
@@ -36,6 +40,7 @@ def Expr.isSimple : Expr → Bool
   | .lam _ _ => true
   | .pair e₀ e₁ => e₀.isSimple && e₁.isSimple
   | .inl e | .inr e => e.isSimple
+  | .fst e | .snd e => e.isSimple
   | _ => false
 
 /-- Parse an `Expr` into a `SimpleExpr` when it belongs to the simple syntactic fragment. -/
@@ -49,6 +54,8 @@ def Expr.toSimple? : Expr → Option SimpleExpr
       | _, _ => none
   | .inl e => (e.toSimple?).map .inl
   | .inr e => (e.toSimple?).map .inr
+  | .fst e => (e.toSimple?).map .fst
+  | .snd e => (e.toSimple?).map .snd
   | _ => none
 
 theorem Expr.toSimple?_isSome_eq_isSimple (e : Expr) : (e.toSimple?).isSome = e.isSimple := by
@@ -63,7 +70,11 @@ theorem Expr.toSimple?_isSome_eq_isSimple (e : Expr) : (e.toSimple?).isSome = e.
     simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
   | .inr e =>
     simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
-  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
+  | .fst e =>
+    simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
+  | .snd e =>
+    simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
+  | .unop _ _ | .binop _ _ _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
   | .call _ _ | .loop _ _ _ | .panic => rfl
 
@@ -94,7 +105,15 @@ theorem Expr.toSimple?_toExpr {e : Expr} {s : SimpleExpr} (h : e.toSimple? = som
     simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
     obtain ⟨se, hse, rfl⟩ := h
     simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
-  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
+  | .fst e =>
+    simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
+    obtain ⟨se, hse, rfl⟩ := h
+    simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
+  | .snd e =>
+    simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
+    obtain ⟨se, hse, rfl⟩ := h
+    simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
+  | .unop _ _ | .binop _ _ _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
   | .call _ _ | .loop _ _ _ | .panic =>
     simp [Expr.toSimple?] at h

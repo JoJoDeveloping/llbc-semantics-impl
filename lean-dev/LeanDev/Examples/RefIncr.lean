@@ -86,6 +86,10 @@ theorem prog_borrowChecksHLLC :
 def prog_hllc : HLLC.Prog :=
   (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
+/-- Lets `wp_call` unfold the bodies of the simplified `prog_hllc` by `rfl`. -/
+instance : HLLC.Iris.ProgUnfold prog_hllc :=
+  .ofSimplify prog_hllc prog_hllc_raw rfl 1000 (by decide +kernel)
+
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
@@ -97,25 +101,20 @@ theorem prog_adequacy : ProgAdequate prog :=
 
 /-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`)
 
-The raw (unsimplified) translation `prog_hllc_raw` is used for the program-logic proofs: it is
-structurally computable, so `wp_call` can unfold function bodies by `rfl`, and the stepping tactics
-`wp_pures` / `wp_apply` discharge the bookkeeping `let`s of the translation automatically. -/
+The specifications are proved on the simplified translation `prog_hllc`; its `ProgUnfold` instance
+lets `wp_call` unfold function bodies by `rfl` on the structurally recursive copy of the simplifier. -/
 
 section WPSpecs
 
 open LeanDev.HLLC.Iris
 open _root_.Iris _root_.Iris.BI
 
-/-- `prog_hllc_raw` is HLLC-adequate for `prog` (raw, unsimplified translation). -/
-theorem prog_adequate_hllc_raw : ProgAdequateHLLC prog prog_hllc_raw :=
-  progAdequateHLLC_of_borrowChecksHLLC_raw prog_borrowChecksHLLC
-
 /-- **Spec of `ref_incr`**: `ref_incr n` returns `((), back)` where the backward function applied to
     `()` yields the updated borrowed value `n + 1`. -/
 theorem wp_ref_incr {PROP : Type} [BI PROP] (n : Int) :
-    ⊢@{PROP} HLLC_WP[prog_hllc_raw] (.call "ref_incr" [.int n]) {{ r,
+    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "ref_incr" [.int n]) {{ r,
       ⌜∃ back : HLLC.Val, r = .val (.pair .unit back) ∧
-        (⊢@{PROP} HLLC_WP[prog_hllc_raw] (.app (.val back) .unit) {{ r', ⌜r' = .int (n + 1)⌝ }})⌝ }} := by
+        (⊢@{PROP} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r', ⌜r' = .int (n + 1)⌝ }})⌝ }} := by
   wp_call
   wp_pures
   refine ⟨_, rfl, ?_⟩
@@ -123,9 +122,8 @@ theorem wp_ref_incr {PROP : Type} [BI PROP] (n : Int) :
 
 /-- **Spec of `main`**: `main ()` returns `()` (in particular, the `assert!(y == 1)` never panics). -/
 theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc_raw] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
-  wp_pures
   wp_apply (wp_ref_incr 0)
   obtain ⟨back, hv, hback⟩ := hv
   cases hv
@@ -139,7 +137,7 @@ theorem wp_main :
 theorem main_never_panics :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
       (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
-  pl_not_panic_of_hllc_wp prog_adequate_hllc_raw (by simp [prog]) wp_main
+  pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 /-- End-to-end soundness and safety for `ref_incr`'s `main`, from `wp_main`. -/
 theorem main_end_to_end_safety :
@@ -150,7 +148,7 @@ theorem main_end_to_end_safety :
       LLBCPLBisimilar prog mainDecl.initState Ω_pl mainDecl.body ∧
       ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
         (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl)) :=
-  end_to_end_hllc_wp_to_pl_safety prog_adequate_hllc_raw (by simp [prog]) rfl wp_main
+  end_to_end_hllc_wp_to_pl_safety prog_adequate_hllc (by simp [prog]) rfl wp_main
 
 end WPSpecs
 

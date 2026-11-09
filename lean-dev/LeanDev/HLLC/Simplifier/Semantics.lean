@@ -2,59 +2,17 @@ import LeanDev.HLLC.Simplifier
 import LeanDev.HLLC.Semantics
 import LeanDev.HLLC.Determinism
 import LeanDev.HLLC.Simplifier.Typing
+import LeanDev.HLLC.Iris.WeakestPre
 
 namespace LeanDev.HLLC
 open LeanDev.LLBC (Var UnOp BinOp)
 
-/-! # Semantic Evaluation Preservation for the HLLC Simplifier -/
+/-! # Semantic Correctness of the HLLC Simplifier
 
-/-! ## Evaluation of Variables -/
-
-theorem not_stepEval_var {prog : Prog} {n : Nat} {y : Var} {res : Result} :
-    ¬ StepEval prog (n + 1) (.var y) res := by
-  intro h; cases h
-
-/-! ## Value / Variable Substitution Semantic Lemma -/
-
-theorem stepEval_val_inv {prog : Prog} {n : Nat} {v : Val} {res : Result}
-    (h : StepEval prog (n + 1) (.val v) res) : res = .val v := by
-  cases h
-  rfl
-
-/-- Simple expressions are pure and never evaluate to `.panic`. -/
-theorem not_stepEval_isSimple_panic {prog : Prog} {n : Nat} {s : Expr}
-    (hs : s.isSimple = true) (heval : StepEval prog n s .panic) : False := by
-  cases n with
-  | zero => cases heval
-  | succ m =>
-    match s with
-    | .val _ => cases heval
-    | .var _ => exact not_stepEval_var heval
-    | .lam _ _ => cases heval
-    | .pair e₀ e₁ =>
-      simp only [Expr.isSimple, Bool.and_eq_true] at hs
-      cases heval with
-      | pairAbortLeft he₀ _ => exact not_stepEval_isSimple_panic hs.1 he₀
-      | pairAbortRight _ he₁ _ => exact not_stepEval_isSimple_panic hs.2 he₁
-    | .inl e =>
-      simp only [Expr.isSimple] at hs
-      cases heval with
-      | inlAbort he _ => exact not_stepEval_isSimple_panic hs he
-    | .inr e =>
-      simp only [Expr.isSimple] at hs
-      cases heval with
-      | inrAbort he _ => exact not_stepEval_isSimple_panic hs he
-    | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
-    | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-    | .call _ _ | .loop _ _ _ | .panic =>
-      simp [Expr.isSimple] at hs
-
-/-! ## Beta Reduction Semantic Lemma -/
-
-theorem stepEval_lam_inv {prog : Prog} {n : Nat} {x : Var} {body : Expr} {res : Result}
-    (h : StepEval prog (n + 1) (.lam x body) res) : res = .val (.lam x body) := by
-  cases h
-  rfl
+The simplifier is related to its input by iterated syntactic parallel reduction (`SimExprN`,
+`SimFunDeclListN`), whose steps are typing-preserving (`TyPres`). On top of this, the
+weakest-precondition section proves the simplifier correct w.r.t. `LeanDev.HLLC.Iris.wp` in both
+directions (`wp_simplify`, `wp_simplify_symm`), for well-typed programs and expressions. -/
 
 /-! ## Substitution Simp Lemmas -/
 
@@ -152,14 +110,20 @@ mutual
         SimExpr bound (.val v₁) e₂ → SimExpr bound (.val (.inl v₁)) (.inl e₂)
     | valInr {bound} {v₁ : Val} {e₂ : Expr} :
         SimExpr bound (.val v₁) e₂ → SimExpr bound (.val (.inr v₁)) (.inr e₂)
-    | redLetSimple {bound} (x : Var) {a₁ s₂ b₁ b₂ : Expr} :
-        SimExpr bound a₁ s₂ → s₂.isSimple = true →
+    | valFst {bound} {v₁₀ v₁₁ : Val} {e₂ : Expr} :
+        SimExpr bound (.val (.pair v₁₀ v₁₁)) e₂ →
+        SimExpr bound (.val v₁₀) (.fst e₂)
+    | valSnd {bound} {v₁₀ v₁₁ : Val} {e₂ : Expr} :
+        SimExpr bound (.val (.pair v₁₀ v₁₁)) e₂ →
+        SimExpr bound (.val v₁₁) (.snd e₂)
+    | redLetSimple {bound} (x : Var) {s₁ s₂ b₁ b₂ : Expr} :
+        CongrExpr s₁ s₂ → s₂.isSimple = true →
         b₂.canSubstSimpleExpr x s₂ = true → CongrExpr b₁ b₂ →
-        SimExpr bound (.letIn x a₁ b₁) (b₂.substSimpleExpr x s₂)
-    | redAppSimple {bound} (x : Var) {b₁ b₂ a₁ s₂ : Expr} :
-        CongrExpr b₁ b₂ → SimExpr bound a₁ s₂ →
+        SimExpr bound (.letIn x s₁ b₁) (b₂.substSimpleExpr x s₂)
+    | redAppSimple {bound} (x : Var) {b₁ b₂ s₁ s₂ : Expr} :
+        CongrExpr b₁ b₂ → CongrExpr s₁ s₂ →
         s₂.isSimple = true → b₂.canSubstSimpleExpr x s₂ = true →
-        SimExpr bound (.app (.lam x b₁) a₁) (b₂.substSimpleExpr x s₂)
+        SimExpr bound (.app (.lam x b₁) s₁) (b₂.substSimpleExpr x s₂)
     | redAppToLet {bound} (x : Var) {b₁ b₂ a₁ a₂ : Expr} :
         CongrExpr b₁ b₂ → SimExpr bound a₁ a₂ →
         SimExpr bound (.app (.lam x b₁) a₁) (.letIn x a₂ b₂)
@@ -167,16 +131,18 @@ mutual
         SimExpr bound a₁ a₂ → SimExpr bound (.app (.lam x (.var x)) a₁) a₂
     | redLetId {bound} (x : Var) {a₁ a₂ : Expr} :
         SimExpr bound a₁ a₂ → SimExpr bound (.letIn x a₁ (.var x)) a₂
-    | redFstPair {bound} {p₁ e₂₀ e₂₁ : Expr} :
-        SimExpr bound p₁ (.pair e₂₀ e₂₁) → e₂₁.isSimple = true →
-        SimExpr bound (.fst p₁) e₂₀
-    | redSndPair {bound} {p₁ e₂₀ e₂₁ : Expr} :
-        SimExpr bound p₁ (.pair e₂₀ e₂₁) → e₂₀.isSimple = true →
-        SimExpr bound (.snd p₁) e₂₁
-    | redFstValPair {bound} {p₁ : Expr} {v₂₀ v₂₁ : Val} :
-        SimExpr bound p₁ (.val (.pair v₂₀ v₂₁)) → SimExpr bound (.fst p₁) (.val v₂₀)
-    | redSndValPair {bound} {p₁ : Expr} {v₂₀ v₂₁ : Val} :
-        SimExpr bound p₁ (.val (.pair v₂₀ v₂₁)) → SimExpr bound (.snd p₁) (.val v₂₁)
+    | redFstPair {bound} {e₁₀ e₁₁ e₂₀ e₂₁ : Expr} :
+        CongrExpr e₁₀ e₂₀ → CongrExpr e₁₁ e₂₁ → e₂₁.isSimple = true →
+        SimExpr bound (.fst (.pair e₁₀ e₁₁)) e₂₀
+    | redSndPair {bound} {e₁₀ e₁₁ e₂₀ e₂₁ : Expr} :
+        CongrExpr e₁₀ e₂₀ → CongrExpr e₁₁ e₂₁ → e₂₀.isSimple = true →
+        SimExpr bound (.snd (.pair e₁₀ e₁₁)) e₂₁
+    | redFstValPair {bound} {v₁₀ v₁₁ v₂₀ v₂₁ : Val} :
+        SimVal v₁₀ v₂₀ → SimVal v₁₁ v₂₁ →
+        SimExpr bound (.fst (.val (.pair v₁₀ v₁₁))) (.val v₂₀)
+    | redSndValPair {bound} {v₁₀ v₁₁ v₂₀ v₂₁ : Val} :
+        SimVal v₁₀ v₂₀ → SimVal v₁₁ v₂₁ →
+        SimExpr bound (.snd (.val (.pair v₁₀ v₁₁))) (.val v₂₁)
 
   inductive SimVal : Val → Val → Prop where
     | lit (l : LeanDev.LLBC.Lit) : SimVal (.lit l) (.lit l)
@@ -380,13 +346,13 @@ theorem simExpr_of_simplifyHeadProj {bound : List Var} (e : Expr) :
       simp only [simplifyHeadProj]
       split
       · rename_i hs₁
-        exact .redFstPair (.refl _) hs₁
+        exact .redFstPair (.refl _) (.refl _) hs₁
       · exact .refl _
     | val v =>
       cases v with
       | pair v₀ v₁ =>
         simp only [simplifyHeadProj]
-        exact .redFstValPair (.refl _)
+        exact .redFstValPair (.refl _) (.refl _)
       | _ => exact .refl _
     | _ => exact .refl _
   | .snd inner =>
@@ -395,13 +361,13 @@ theorem simExpr_of_simplifyHeadProj {bound : List Var} (e : Expr) :
       simp only [simplifyHeadProj]
       split
       · rename_i hs₀
-        exact .redSndPair (.refl _) hs₀
+        exact .redSndPair (.refl _) (.refl _) hs₀
       · exact .refl _
     | val v =>
       cases v with
       | pair v₀ v₁ =>
         simp only [simplifyHeadProj]
-        exact .redSndValPair (.refl _)
+        exact .redSndValPair (.refl _) (.refl _)
       | _ => exact .refl _
     | _ => exact .refl _
   | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
@@ -409,26 +375,108 @@ theorem simExpr_of_simplifyHeadProj {bound : List Var} (e : Expr) :
   | .lam _ _ | .app _ _ | .call _ _ | .loop _ _ _ | .panic =>
     exact .refl _
 
-/-! ## Iterated Parallel Reduction (`SimExprN`, `SimArgsN`) -/
+/-! ## Typing-Preserving Rewrites (`TyPres`, `TyPresArgs`) -/
+
+/-- `e₁ ↦ e₂` preserves typing in every program and every typing context. -/
+def TyPres (e₁ e₂ : Expr) : Prop :=
+  ∀ (prog : Prog) (Γ : TyEnv) (τ : Ty), HasType prog Γ e₁ τ → HasType prog Γ e₂ τ
+
+/-- Pointwise typing preservation of argument lists. -/
+def TyPresArgs (as₁ as₂ : List Expr) : Prop :=
+  ∀ (prog : Prog) (Γ : TyEnv) (τs : List Ty),
+    ArgsHaveType prog Γ as₁ τs → ArgsHaveType prog Γ as₂ τs
+
+namespace TyPres
+
+theorem refl (e : Expr) : TyPres e e := fun _ _ _ h => h
+
+theorem unop (op : UnOp) {a b : Expr} (h : TyPres a b) : TyPres (.unop op a) (.unop op b) := by
+  intro p Γ τ ht; cases ht with | unop he hop => exact .unop (h _ _ _ he) hop
+
+theorem binop (op : BinOp) {a₁ a₂ c₁ c₂ : Expr} (ha : TyPres a₁ a₂) (hc : TyPres c₁ c₂) :
+    TyPres (.binop op a₁ c₁) (.binop op a₂ c₂) := by
+  intro p Γ τ ht; cases ht with | binop h₀ h₁ hop => exact .binop (ha _ _ _ h₀) (hc _ _ _ h₁) hop
+
+theorem pair {a₁ a₂ c₁ c₂ : Expr} (ha : TyPres a₁ a₂) (hc : TyPres c₁ c₂) :
+    TyPres (.pair a₁ c₁) (.pair a₂ c₂) := by
+  intro p Γ τ ht; cases ht with | pair h₀ h₁ => exact .pair (ha _ _ _ h₀) (hc _ _ _ h₁)
+
+theorem fst {a b : Expr} (h : TyPres a b) : TyPres (.fst a) (.fst b) := by
+  intro p Γ τ ht; cases ht with | fst he => exact .fst (h _ _ _ he)
+
+theorem snd {a b : Expr} (h : TyPres a b) : TyPres (.snd a) (.snd b) := by
+  intro p Γ τ ht; cases ht with | snd he => exact .snd (h _ _ _ he)
+
+theorem inl {a b : Expr} (h : TyPres a b) : TyPres (.inl a) (.inl b) := by
+  intro p Γ τ ht; cases ht with | inl he => exact .inl (h _ _ _ he)
+
+theorem inr {a b : Expr} (h : TyPres a b) : TyPres (.inr a) (.inr b) := by
+  intro p Γ τ ht; cases ht with | inr he => exact .inr (h _ _ _ he)
+
+theorem matchSum (x₀ x₁ : Var) {a₁ a₂ b₁ b₂ c₁ c₂ : Expr}
+    (ha : TyPres a₁ a₂) (hb : TyPres b₁ b₂) (hc : TyPres c₁ c₂) :
+    TyPres (.matchSum a₁ x₀ b₁ x₁ c₁) (.matchSum a₂ x₀ b₂ x₁ c₂) := by
+  intro p Γ τ ht
+  cases ht with
+  | matchSum he he₀ he₁ => exact .matchSum (ha _ _ _ he) (hb _ _ _ he₀) (hc _ _ _ he₁)
+
+theorem ite {a₁ a₂ b₁ b₂ c₁ c₂ : Expr}
+    (ha : TyPres a₁ a₂) (hb : TyPres b₁ b₂) (hc : TyPres c₁ c₂) :
+    TyPres (.ite a₁ b₁ c₁) (.ite a₂ b₂ c₂) := by
+  intro p Γ τ ht
+  cases ht with | ite hc' ht' he' => exact .ite (ha _ _ _ hc') (hb _ _ _ ht') (hc _ _ _ he')
+
+theorem letIn (x : Var) {a₁ a₂ c₁ c₂ : Expr} (ha : TyPres a₁ a₂) (hc : TyPres c₁ c₂) :
+    TyPres (.letIn x a₁ c₁) (.letIn x a₂ c₂) := by
+  intro p Γ τ ht; cases ht with | letIn h₁ h₂ => exact .letIn (ha _ _ _ h₁) (hc _ _ _ h₂)
+
+theorem lam (x : Var) {a b : Expr} (h : TyPres a b) : TyPres (.lam x a) (.lam x b) := by
+  intro p Γ τ ht; cases ht with | lam hb => exact .lam (h _ _ _ hb)
+
+theorem app {a₁ a₂ c₁ c₂ : Expr} (ha : TyPres a₁ a₂) (hc : TyPres c₁ c₂) :
+    TyPres (.app a₁ c₁) (.app a₂ c₂) := by
+  intro p Γ τ ht; cases ht with | app hf ha' => exact .app (ha _ _ _ hf) (hc _ _ _ ha')
+
+theorem call (fn : LeanDev.LLBC.FunName) {as₁ as₂ : List Expr} (h : TyPresArgs as₁ as₂) :
+    TyPres (.call fn as₁) (.call fn as₂) := by
+  intro p Γ τ ht; cases ht with | call hfind hargs => exact .call hfind (h _ _ _ hargs)
+
+theorem loop (x : Var) {a₁ a₂ c₁ c₂ : Expr} (ha : TyPres a₁ a₂) (hc : TyPres c₁ c₂) :
+    TyPres (.loop a₁ x c₁) (.loop a₂ x c₂) := by
+  intro p Γ τ ht; cases ht with | loop hi hb => exact .loop (ha _ _ _ hi) (hc _ _ _ hb)
+
+end TyPres
+
+theorem TyPresArgs.refl (es : List Expr) : TyPresArgs es es := fun _ _ _ h => h
+
+theorem TyPresArgs.cons {e₁ e₂ : Expr} {es₁ es₂ : List Expr}
+    (he : TyPres e₁ e₂) (hes : TyPresArgs es₁ es₂) : TyPresArgs (e₁ :: es₁) (e₂ :: es₂) := by
+  intro p Γ τs ht; cases ht with | cons h hs => exact .cons (he _ _ _ h) (hes _ _ _ hs)
+
+/-! ## Iterated Parallel Reduction (`SimExprN`, `SimArgsN`)
+
+Each step of an iterated reduction is a `SimExpr` step that is also typing-preserving
+(`TyPres`), so the intermediate terms of a simplification chain stay well-typed. -/
 
 inductive SimExprN (bound : List Var) : Nat → Expr → Expr → Prop where
   | zero (e : Expr) : SimExprN bound 0 e e
   | step {k : Nat} {e₁ e₂ e₃ : Expr} :
-      SimExpr bound e₁ e₂ → SimExprN bound k e₂ e₃ → SimExprN bound (k + 1) e₁ e₃
+      SimExpr bound e₁ e₂ → TyPres e₁ e₂ → SimExprN bound k e₂ e₃ → SimExprN bound (k + 1) e₁ e₃
 
 inductive SimArgsN (bound : List Var) : Nat → List Expr → List Expr → Prop where
   | zero (args : List Expr) : SimArgsN bound 0 args args
   | step {k : Nat} {a₁ a₂ a₃ : List Expr} :
-      SimArgs bound a₁ a₂ → SimArgsN bound k a₂ a₃ → SimArgsN bound (k + 1) a₁ a₃
+      SimArgs bound a₁ a₂ → TyPresArgs a₁ a₂ → SimArgsN bound k a₂ a₃ →
+      SimArgsN bound (k + 1) a₁ a₃
 
 theorem SimExprN.trans {bound : List Var} {k₁ k₂ : Nat} {e₁ e₂ e₃ : Expr}
     (h₁ : SimExprN bound k₁ e₁ e₂) (h₂ : SimExprN bound k₂ e₂ e₃) :
     SimExprN bound (k₁ + k₂) e₁ e₃ := by
   induction h₁ with
   | zero _ => simpa only [Nat.zero_add] using h₂
-  | @step k _ _ _ hs _ ih =>
+  | @step k _ _ _ hs ht _ ih =>
     rw [Nat.succ_add]
-    exact .step hs (ih h₂)
+    exact .step hs ht (ih h₂)
 
 theorem SimExprN.mono {bound : List Var} {k k' : Nat} {e₁ e₂ : Expr}
     (h : SimExprN bound k e₁ e₂) (hle : k ≤ k') :
@@ -440,7 +488,7 @@ theorem SimExprN.mono {bound : List Var} {k k' : Nat} {e₁ e₂ : Expr}
   | succ m ih =>
     rcases Nat.eq_or_lt_of_le hle with rfl | hlt
     · exact h
-    · exact .step (.refl e₁) (ih h (by omega))
+    · exact .step (.refl e₁) (TyPres.refl e₁) (ih h (by omega))
 
 theorem SimArgsN.mono {bound : List Var} {k k' : Nat} {a₁ a₂ : List Expr}
     (h : SimArgsN bound k a₁ a₂) (hle : k ≤ k') :
@@ -452,18 +500,20 @@ theorem SimArgsN.mono {bound : List Var} {k k' : Nat} {a₁ a₂ : List Expr}
   | succ m ih =>
     rcases Nat.eq_or_lt_of_le hle with rfl | hlt
     · exact h
-    · exact .step (.refl a₁) (ih h (by omega))
+    · exact .step (.refl a₁) (TyPresArgs.refl a₁) (ih h (by omega))
 
 theorem SimExprN.lift₁ {b₁ b₂ : List Var} {f : Expr → Expr}
     (hf : ∀ {a b}, SimExpr b₁ a b → SimExpr b₂ (f a) (f b))
+    (hft : ∀ {a b}, TyPres a b → TyPres (f a) (f b))
     {k : Nat} {e₁ e₂ : Expr} (h : SimExprN b₁ k e₁ e₂) :
     SimExprN b₂ k (f e₁) (f e₂) := by
   induction h with
   | zero e => exact .zero (f e)
-  | step hs _ ih => exact .step (hf hs) ih
+  | step hs ht _ ih => exact .step (hf hs) (hft ht) ih
 
 theorem SimExprN.lift₂_eq {b₁ b₂ b₃ : List Var} {f : Expr → Expr → Expr}
     (hf : ∀ {a₁ a₂ c₁ c₂}, SimExpr b₁ a₁ a₂ → SimExpr b₂ c₁ c₂ → SimExpr b₃ (f a₁ c₁) (f a₂ c₂))
+    (hft : ∀ {a₁ a₂ c₁ c₂}, TyPres a₁ a₂ → TyPres c₁ c₂ → TyPres (f a₁ c₁) (f a₂ c₂))
     {k : Nat} {a₁ a₂ c₁ c₂ : Expr}
     (ha : SimExprN b₁ k a₁ a₂) (hc : SimExprN b₂ k c₁ c₂) :
     SimExprN b₃ k (f a₁ c₁) (f a₂ c₂) := by
@@ -472,21 +522,24 @@ theorem SimExprN.lift₂_eq {b₁ b₂ b₃ : List Var} {f : Expr → Expr → E
     cases ha; cases hc; exact .zero _
   | succ k ih =>
     cases ha with
-    | step hsa ha' =>
+    | step hsa hta ha' =>
       cases hc with
-      | step hsc hc' =>
-        exact .step (hf hsa hsc) (ih ha' hc')
+      | step hsc htc hc' =>
+        exact .step (hf hsa hsc) (hft hta htc) (ih ha' hc')
 
 theorem SimExprN.lift₂ {b₁ b₂ b₃ : List Var} {f : Expr → Expr → Expr}
     (hf : ∀ {a₁ a₂ c₁ c₂}, SimExpr b₁ a₁ a₂ → SimExpr b₂ c₁ c₂ → SimExpr b₃ (f a₁ c₁) (f a₂ c₂))
+    (hft : ∀ {a₁ a₂ c₁ c₂}, TyPres a₁ a₂ → TyPres c₁ c₂ → TyPres (f a₁ c₁) (f a₂ c₂))
     {k₁ k₂ : Nat} {a₁ a₂ c₁ c₂ : Expr}
     (ha : SimExprN b₁ k₁ a₁ a₂) (hc : SimExprN b₂ k₂ c₁ c₂) :
     SimExprN b₃ (max k₁ k₂) (f a₁ c₁) (f a₂ c₂) :=
-  SimExprN.lift₂_eq hf (ha.mono (Nat.le_max_left _ _)) (hc.mono (Nat.le_max_right _ _))
+  SimExprN.lift₂_eq hf hft (ha.mono (Nat.le_max_left _ _)) (hc.mono (Nat.le_max_right _ _))
 
 theorem SimExprN.lift₃_eq {b₁ b₂ b₃ b₄ : List Var} {f : Expr → Expr → Expr → Expr}
     (hf : ∀ {a₁ a₂ c₁ c₂ d₁ d₂},
       SimExpr b₁ a₁ a₂ → SimExpr b₂ c₁ c₂ → SimExpr b₃ d₁ d₂ → SimExpr b₄ (f a₁ c₁ d₁) (f a₂ c₂ d₂))
+    (hft : ∀ {a₁ a₂ c₁ c₂ d₁ d₂},
+      TyPres a₁ a₂ → TyPres c₁ c₂ → TyPres d₁ d₂ → TyPres (f a₁ c₁ d₁) (f a₂ c₂ d₂))
     {k : Nat} {a₁ a₂ c₁ c₂ d₁ d₂ : Expr}
     (ha : SimExprN b₁ k a₁ a₂) (hc : SimExprN b₂ k c₁ c₂) (hd : SimExprN b₃ k d₁ d₂) :
     SimExprN b₄ k (f a₁ c₁ d₁) (f a₂ c₂ d₂) := by
@@ -495,20 +548,22 @@ theorem SimExprN.lift₃_eq {b₁ b₂ b₃ b₄ : List Var} {f : Expr → Expr 
     cases ha; cases hc; cases hd; exact .zero _
   | succ k ih =>
     cases ha with
-    | step hsa ha' =>
+    | step hsa hta ha' =>
       cases hc with
-      | step hsc hc' =>
+      | step hsc htc hc' =>
         cases hd with
-        | step hsd hd' =>
-          exact .step (hf hsa hsc hsd) (ih ha' hc' hd')
+        | step hsd htd hd' =>
+          exact .step (hf hsa hsc hsd) (hft hta htc htd) (ih ha' hc' hd')
 
 theorem SimExprN.lift₃ {b₁ b₂ b₃ b₄ : List Var} {f : Expr → Expr → Expr → Expr}
     (hf : ∀ {a₁ a₂ c₁ c₂ d₁ d₂},
       SimExpr b₁ a₁ a₂ → SimExpr b₂ c₁ c₂ → SimExpr b₃ d₁ d₂ → SimExpr b₄ (f a₁ c₁ d₁) (f a₂ c₂ d₂))
+    (hft : ∀ {a₁ a₂ c₁ c₂ d₁ d₂},
+      TyPres a₁ a₂ → TyPres c₁ c₂ → TyPres d₁ d₂ → TyPres (f a₁ c₁ d₁) (f a₂ c₂ d₂))
     {k₁ k₂ k₃ : Nat} {a₁ a₂ c₁ c₂ d₁ d₂ : Expr}
     (ha : SimExprN b₁ k₁ a₁ a₂) (hc : SimExprN b₂ k₂ c₁ c₂) (hd : SimExprN b₃ k₃ d₁ d₂) :
     SimExprN b₄ (max (max k₁ k₂) k₃) (f a₁ c₁ d₁) (f a₂ c₂ d₂) :=
-  SimExprN.lift₃_eq hf
+  SimExprN.lift₃_eq hf hft
     (ha.mono (by omega))
     (hc.mono (by omega))
     (hd.mono (by omega))
@@ -518,7 +573,7 @@ theorem SimExprN.call {bound : List Var} (fn : LeanDev.LLBC.FunName) {k : Nat} {
     SimExprN bound k (.call fn args₁) (.call fn args₂) := by
   induction h with
   | zero args => exact .zero (.call fn args)
-  | step hs _ ih => exact .step (.call fn hs) ih
+  | step hs ht _ ih => exact .step (.call fn hs) (TyPres.call fn ht) ih
 
 theorem SimArgsN.cons_eq {bound : List Var} {k : Nat} {e₁ e₂ : Expr} {es₁ es₂ : List Expr}
     (he : SimExprN bound k e₁ e₂) (hes : SimArgsN bound k es₁ es₂) :
@@ -528,10 +583,10 @@ theorem SimArgsN.cons_eq {bound : List Var} {k : Nat} {e₁ e₂ : Expr} {es₁ 
     cases he; cases hes; exact .zero _
   | succ k ih =>
     cases he with
-    | step hse he' =>
+    | step hse hte he' =>
       cases hes with
-      | step hses hes' =>
-        exact .step (.cons hse hses) (ih he' hes')
+      | step hses htes hes' =>
+        exact .step (.cons hse hses) (TyPresArgs.cons hte htes) (ih he' hes')
 
 theorem SimArgsN.cons_lift {bound : List Var} {k₁ k₂ : Nat} {e₁ e₂ : Expr} {es₁ es₂ : List Expr}
     (he : SimExprN bound k₁ e₁ e₂) (hes : SimArgsN bound k₂ es₁ es₂) :
@@ -544,11 +599,13 @@ mutual
     rw [simplifyHead_eq_step]
     cases h : simplifyHeadRecStep? e with
     | none =>
-      exact ⟨1, .step (simExpr_of_simplifyHeadProj e) (.zero _)⟩
+      exact ⟨1, .step (simExpr_of_simplifyHeadProj e)
+        (fun _ _ _ ht => simplifyHeadProj_hasType ht) (.zero _)⟩
     | some e_red =>
       have hlt : e_red.redexWeight < e.redexWeight := simplifyHeadRecStep?_redexWeight_lt h
       obtain ⟨k, hk⟩ := simExprN_simplify e_red
-      exact ⟨k + 1, .step (simExpr_of_simplifyHeadRecStep? h) hk⟩
+      exact ⟨k + 1, .step (simExpr_of_simplifyHeadRecStep? h)
+        (fun _ _ _ ht => simplifyHeadRecStep?_hasType ht h) hk⟩
   termination_by (e.redexWeight, 0, 0)
   decreasing_by
     exact lex3_of_lt₁ hlt
@@ -568,7 +625,7 @@ mutual
       obtain ⟨k₁, hk₁⟩ := simExprN_simplify (bound := bound) e₁
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.unop op (simplify e₁))
       simp only [simplify_unop]
-      exact ⟨_, (hk₁.lift₁ (.unop op)).trans hkh⟩
+      exact ⟨_, (hk₁.lift₁ (.unop op) (TyPres.unop op)).trans hkh⟩
     | .binop op e₀ e₁ =>
       have hle : (Expr.binop op (simplify e₀) (simplify e₁)).redexWeight ≤
           (Expr.binop op e₀ e₁).redexWeight := by
@@ -578,7 +635,7 @@ mutual
       obtain ⟨k₁, hk₁⟩ := simExprN_simplify (bound := bound) e₁
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.binop op (simplify e₀) (simplify e₁))
       simp only [simplify_binop]
-      exact ⟨_, (SimExprN.lift₂ (.binop op) hk₀ hk₁).trans hkh⟩
+      exact ⟨_, (SimExprN.lift₂ (.binop op) (TyPres.binop op) hk₀ hk₁).trans hkh⟩
     | .pair e₀ e₁ =>
       have hle : (Expr.pair (simplify e₀) (simplify e₁)).redexWeight ≤
           (Expr.pair e₀ e₁).redexWeight := by
@@ -588,35 +645,35 @@ mutual
       obtain ⟨k₁, hk₁⟩ := simExprN_simplify (bound := bound) e₁
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.pair (simplify e₀) (simplify e₁))
       simp only [simplify_pair]
-      exact ⟨_, (SimExprN.lift₂ .pair hk₀ hk₁).trans hkh⟩
+      exact ⟨_, (SimExprN.lift₂ .pair TyPres.pair hk₀ hk₁).trans hkh⟩
     | .fst e₁ =>
       have hle : (Expr.fst (simplify e₁)).redexWeight ≤ (Expr.fst e₁).redexWeight :=
         simplify_redexWeight_le e₁
       obtain ⟨k₁, hk₁⟩ := simExprN_simplify (bound := bound) e₁
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.fst (simplify e₁))
       simp only [simplify_fst]
-      exact ⟨_, (hk₁.lift₁ .fst).trans hkh⟩
+      exact ⟨_, (hk₁.lift₁ .fst TyPres.fst).trans hkh⟩
     | .snd e₁ =>
       have hle : (Expr.snd (simplify e₁)).redexWeight ≤ (Expr.snd e₁).redexWeight :=
         simplify_redexWeight_le e₁
       obtain ⟨k₁, hk₁⟩ := simExprN_simplify (bound := bound) e₁
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.snd (simplify e₁))
       simp only [simplify_snd]
-      exact ⟨_, (hk₁.lift₁ .snd).trans hkh⟩
+      exact ⟨_, (hk₁.lift₁ .snd TyPres.snd).trans hkh⟩
     | .inl e₁ =>
       have hle : (Expr.inl (simplify e₁)).redexWeight ≤ (Expr.inl e₁).redexWeight :=
         simplify_redexWeight_le e₁
       obtain ⟨k₁, hk₁⟩ := simExprN_simplify (bound := bound) e₁
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.inl (simplify e₁))
       simp only [simplify_inl]
-      exact ⟨_, (hk₁.lift₁ .inl).trans hkh⟩
+      exact ⟨_, (hk₁.lift₁ .inl TyPres.inl).trans hkh⟩
     | .inr e₁ =>
       have hle : (Expr.inr (simplify e₁)).redexWeight ≤ (Expr.inr e₁).redexWeight :=
         simplify_redexWeight_le e₁
       obtain ⟨k₁, hk₁⟩ := simExprN_simplify (bound := bound) e₁
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.inr (simplify e₁))
       simp only [simplify_inr]
-      exact ⟨_, (hk₁.lift₁ .inr).trans hkh⟩
+      exact ⟨_, (hk₁.lift₁ .inr TyPres.inr).trans hkh⟩
     | .matchSum es x₀ e₀ x₁ e₁ =>
       have hle : (Expr.matchSum (simplify es) x₀ (simplify e₀) x₁ (simplify e₁)).redexWeight ≤
           (Expr.matchSum es x₀ e₀ x₁ e₁).redexWeight := by
@@ -631,7 +688,7 @@ mutual
         simExprN_simplifyHead (bound := bound)
           (.matchSum (simplify es) x₀ (simplify e₀) x₁ (simplify e₁))
       simp only [simplify_matchSum]
-      exact ⟨_, (SimExprN.lift₃ (f := fun a b c => .matchSum a x₀ b x₁ c) .matchSum hks hk₀ hk₁).trans hkh⟩
+      exact ⟨_, (SimExprN.lift₃ (f := fun a b c => .matchSum a x₀ b x₁ c) .matchSum (TyPres.matchSum x₀ x₁) hks hk₀ hk₁).trans hkh⟩
     | .ite ec et ee =>
       have hle : (Expr.ite (simplify ec) (simplify et) (simplify ee)).redexWeight ≤
           (Expr.ite ec et ee).redexWeight := by
@@ -644,7 +701,7 @@ mutual
       obtain ⟨ke, hke⟩ := simExprN_simplify (bound := bound) ee
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.ite (simplify ec) (simplify et) (simplify ee))
       simp only [simplify_ite]
-      exact ⟨_, (SimExprN.lift₃ .ite hkc hkt hke).trans hkh⟩
+      exact ⟨_, (SimExprN.lift₃ .ite TyPres.ite hkc hkt hke).trans hkh⟩
     | .letIn x e₁ e₂ =>
       have hle : (Expr.letIn x (simplify e₁) (simplify e₂)).redexWeight ≤
           (Expr.letIn x e₁ e₂).redexWeight := by
@@ -654,14 +711,14 @@ mutual
       obtain ⟨k₂, hk₂⟩ := simExprN_simplify (bound := x :: bound) e₂
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.letIn x (simplify e₁) (simplify e₂))
       simp only [simplify_letIn]
-      exact ⟨_, (SimExprN.lift₂ (.letIn x) hk₁ hk₂).trans hkh⟩
+      exact ⟨_, (SimExprN.lift₂ (.letIn x) (TyPres.letIn x) hk₁ hk₂).trans hkh⟩
     | .lam x b =>
       have hle : (Expr.lam x (simplify b)).redexWeight ≤ (Expr.lam x b).redexWeight :=
         simplify_redexWeight_le b
       obtain ⟨kb, hkb⟩ := simExprN_simplify (bound := x :: bound) b
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.lam x (simplify b))
       simp only [simplify_lam]
-      exact ⟨_, (hkb.lift₁ (.lam x)).trans hkh⟩
+      exact ⟨_, (hkb.lift₁ (.lam x) (TyPres.lam x)).trans hkh⟩
     | .app ef ea =>
       have hle : (Expr.app (simplify ef) (simplify ea)).redexWeight ≤
           (Expr.app ef ea).redexWeight := by
@@ -671,7 +728,7 @@ mutual
       obtain ⟨ka, hka⟩ := simExprN_simplify (bound := bound) ea
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.app (simplify ef) (simplify ea))
       simp only [simplify_app]
-      exact ⟨_, (SimExprN.lift₂ .app hkf hka).trans hkh⟩
+      exact ⟨_, (SimExprN.lift₂ .app TyPres.app hkf hka).trans hkh⟩
     | .call fn args =>
       have hle : (Expr.call fn (args.map simplify)).redexWeight ≤ (Expr.call fn args).redexWeight :=
         simplify_redexWeightList_le args
@@ -688,7 +745,7 @@ mutual
       obtain ⟨kb, hkb⟩ := simExprN_simplify (bound := x :: bound) eb
       obtain ⟨kh, hkh⟩ := simExprN_simplifyHead (bound := bound) (.loop (simplify ei) x (simplify eb))
       simp only [simplify_loop]
-      exact ⟨_, (SimExprN.lift₂ (f := fun a b => .loop a x b) (.loop x) hki hkb).trans hkh⟩
+      exact ⟨_, (SimExprN.lift₂ (f := fun a b => .loop a x b) (.loop x) (TyPres.loop x) hki hkb).trans hkh⟩
   termination_by (e.redexWeight, 1, 2 * e.numNodes)
   decreasing_by
     all_goals
@@ -731,7 +788,7 @@ mutual
     | binop _ e₀ e₁ | pair e₀ e₁ =>
       dsimp [subst, hasVar]
       rw [e₀.hasVar_subst_self x v, e₁.hasVar_subst_self x v]
-      rfl
+      all_goals rfl
     | fst e | snd e | inl e | inr e =>
       dsimp [subst, hasVar]
       exact e.hasVar_subst_self x v
@@ -757,7 +814,7 @@ mutual
     | app ef ea =>
       dsimp [subst, hasVar]
       rw [ef.hasVar_subst_self x v, ea.hasVar_subst_self x v]
-      rfl
+      all_goals rfl
     | call _ args =>
       dsimp [subst, hasVar]
       exact Expr.hasVarList_substList_self x v args
@@ -774,7 +831,7 @@ mutual
     | cons e es =>
       dsimp [substList, hasVarList]
       rw [e.hasVar_subst_self x v, Expr.hasVarList_substList_self x v es]
-      rfl
+      all_goals rfl
 end
 
 mutual
@@ -1077,7 +1134,10 @@ theorem Expr.isSimple_subst {x : Var} {v : Val} {s : Expr}
   | .inr e =>
     simp only [Expr.isSimple] at hs
     simp only [Expr.subst, Expr.isSimple, e.isSimple_subst hs]
-  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
+  | .fst e | .snd e =>
+    simp only [Expr.isSimple] at hs
+    simp only [Expr.subst, Expr.isSimple, e.isSimple_subst hs]
+  | .unop _ _ | .binop _ _ _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
   | .call _ _ | .loop _ _ _ | .panic =>
     simp [Expr.isSimple] at hs
@@ -1616,17 +1676,19 @@ mutual
     | .valPair hs₀ hs₁ => exact .valPair (hs₀.mono_bound hsub) (hs₁.mono_bound hsub)
     | .valInl hs => exact .valInl (hs.mono_bound hsub)
     | .valInr hs => exact .valInr (hs.mono_bound hsub)
-    | .redLetSimple x ha hs₂ hcan hb =>
-      exact .redLetSimple x (ha.mono_bound hsub) hs₂ hcan hb
-    | .redAppSimple x hb ha hs₂ hcan =>
-      exact .redAppSimple x hb (ha.mono_bound hsub) hs₂ hcan
+    | .valFst hs => exact .valFst (hs.mono_bound hsub)
+    | .valSnd hs => exact .valSnd (hs.mono_bound hsub)
+    | .redLetSimple x hc hs₂ hcan hb =>
+      exact .redLetSimple x hc hs₂ hcan hb
+    | .redAppSimple x hb hc hs₂ hcan =>
+      exact .redAppSimple x hb hc hs₂ hcan
     | .redAppToLet x hb ha => exact .redAppToLet x hb (ha.mono_bound hsub)
     | .redAppId x ha => exact .redAppId x (ha.mono_bound hsub)
     | .redLetId x ha => exact .redLetId x (ha.mono_bound hsub)
-    | .redFstPair hp hs₁ => exact .redFstPair (hp.mono_bound hsub) hs₁
-    | .redSndPair hp hs₀ => exact .redSndPair (hp.mono_bound hsub) hs₀
-    | .redFstValPair hp => exact .redFstValPair (hp.mono_bound hsub)
-    | .redSndValPair hp => exact .redSndValPair (hp.mono_bound hsub)
+    | .redFstPair hc₀ hc₁ hs₁ => exact .redFstPair hc₀ hc₁ hs₁
+    | .redSndPair hc₀ hc₁ hs₀ => exact .redSndPair hc₀ hc₁ hs₀
+    | .redFstValPair hv₀ hv₁ => exact .redFstValPair hv₀ hv₁
+    | .redSndValPair hv₀ hv₁ => exact .redSndValPair hv₀ hv₁
 
   theorem SimArgs.mono_bound {bound bound' : List Var} {as₁ as₂ : List Expr}
       (hsub : ∀ u ∈ bound', u ∈ bound) (has : SimArgs bound as₁ as₂) :
@@ -1694,9 +1756,11 @@ mutual
       exact .valPair (hs₀.subst x hx hv) (hs₁.subst x hx hv)
     | .valInl hs => exact .valInl (hs.subst x hx hv)
     | .valInr hs => exact .valInr (hs.subst x hx hv)
+    | .valFst hs => exact .valFst (hs.subst x hx hv)
+    | .valSnd hs => exact .valSnd (hs.subst x hx hv)
     | .redLetSimple (s₂ := s₂) (b₂ := b₂) y ha hs₂ hcan hb =>
       dsimp [Expr.subst]
-      have ha' := ha.subst x hx hv
+      have ha' := ha.subst x hv
       by_cases hyx : y = x
       · have hyx' : (y == x) = true := beq_iff_eq.mpr hyx
         simp only [hyx', ↓reduceIte]
@@ -1711,7 +1775,7 @@ mutual
           (b₂.canSubstSimpleExpr_subst_of_ne hyx hcan) (hb.subst x hv)
     | .redAppSimple (s₂ := s₂) (b₂ := b₂) y hb ha hs₂ hcan =>
       dsimp [Expr.subst]
-      have ha' := ha.subst x hx hv
+      have ha' := ha.subst x hv
       by_cases hyx : y = x
       · have hyx' : (y == x) = true := beq_iff_eq.mpr hyx
         simp only [hyx', ↓reduceIte]
@@ -1744,14 +1808,14 @@ mutual
         exact .redLetId y ha'
       · simp only [Expr.subst, h, ↓reduceIte]
         exact .redLetId y ha'
-    | .redFstPair hp hs₁ =>
-      exact .redFstPair (hp.subst x hx hv) (Expr.isSimple_subst hs₁)
-    | .redSndPair hp hs₀ =>
-      exact .redSndPair (hp.subst x hx hv) (Expr.isSimple_subst hs₀)
-    | .redFstValPair hp =>
-      exact .redFstValPair (hp.subst x hx hv)
-    | .redSndValPair hp =>
-      exact .redSndValPair (hp.subst x hx hv)
+    | .redFstPair hc₀ hc₁ hs₁ =>
+      exact .redFstPair (hc₀.subst x hv) (hc₁.subst x hv) (Expr.isSimple_subst hs₁)
+    | .redSndPair hc₀ hc₁ hs₀ =>
+      exact .redSndPair (hc₀.subst x hv) (hc₁.subst x hv) (Expr.isSimple_subst hs₀)
+    | .redFstValPair hv₀ hv₁ =>
+      exact .redFstValPair hv₀ hv₁
+    | .redSndValPair hv₀ hv₁ =>
+      exact .redSndValPair hv₀ hv₁
 
   theorem SimArgs.subst {bound : List Var} {args₁ args₂ : List Expr} {v₁ v₂ : Val} (x : Var)
       (hx : x ∈ bound) (ha : SimArgs bound args₁ args₂) (hv : SimVal v₁ v₂) :
@@ -1790,31 +1854,12 @@ theorem SimExpr.substMany {params : List Var} {vs₁ vs₂ : List Val}
 
 /-! ## Semantic Simulation of Results, FunDecls, and Programs -/
 
-inductive SimResult : Result → Result → Prop where
-  | val {v₁ v₂ : Val} : SimVal v₁ v₂ → SimResult (.val v₁) (.val v₂)
-  | panic : SimResult .panic .panic
-  | div : SimResult .div .div
-
-theorem SimResult.isAbort {r₁ r₂ : Result} (hr : SimResult r₁ r₂) (ha : r₁.isAbort) : r₂.isAbort := by
-  cases hr <;> simp_all [Result.isAbort]
-
-inductive SimArgsResult : (Result ⊕ List Val) → (Result ⊕ List Val) → Prop where
-  | val {vs₁ vs₂ : List Val} : List.Forall₂ SimVal vs₁ vs₂ → SimArgsResult (.inr vs₁) (.inr vs₂)
-  | abort {r₁ r₂ : Result} : SimResult r₁ r₂ → SimArgsResult (.inl r₁) (.inl r₂)
-
-theorem not_stepEval_val_abort {prog : Prog} {n : Nat} {v : Val} {res : Result}
-    (he : StepEval prog (n + 1) (.val v) res) (ha : res.isAbort) : False := by
-  cases he; cases ha
-
-theorem not_stepEval_lam_abort {prog : Prog} {n : Nat} {x : Var} {body : Expr} {res : Result}
-    (he : StepEval prog (n + 1) (.lam x body) res) (ha : res.isAbort) : False := by
-  cases he; cases ha
-
 structure SimFunDecl (fd₁ fd₂ : FunDecl) : Prop where
   name_eq   : fd₁.name = fd₂.name
   params_eq : fd₁.params = fd₂.params
   retTy_eq  : fd₁.retTy = fd₂.retTy
   body_sim  : SimExpr (fd₁.params.map Prod.fst) fd₁.body fd₂.body
+  body_ty   : TyPres fd₁.body fd₂.body
 
 def SimProg (prog₁ prog₂ : Prog) : Prop :=
   ∀ fn, match prog₁.findFun? fn, prog₂.findFun? fn with
@@ -1834,7 +1879,7 @@ theorem findFun?_simplifyProg (prog : Prog) (fn : LeanDev.LLBC.FunName) :
     | false => exact ih
 
 theorem SimFunDecl.refl (fd : FunDecl) : SimFunDecl fd fd :=
-  ⟨rfl, rfl, rfl, .refl fd.body⟩
+  ⟨rfl, rfl, rfl, .refl fd.body, TyPres.refl fd.body⟩
 
 theorem forall₂_simFunDecl_refl (fds : List FunDecl) : List.Forall₂ SimFunDecl fds fds := by
   induction fds with
@@ -1903,11 +1948,11 @@ theorem SimFunDeclListN.cons_eq (fd : FunDecl) {k : Nat} {b₁ b₂ : Expr} {fds
     cases hb; cases hfds; exact .zero _
   | succ k ih =>
     cases hb with
-    | @step _ _ b_mid _ hsb hb' =>
+    | @step _ _ b_mid _ hsb htb hb' =>
       cases hfds with
       | @step _ _ fds_mid _ hsfds hfds' =>
         have hstep_fd : SimFunDecl { fd with body := b₁ } { fd with body := b_mid } :=
-          ⟨rfl, rfl, rfl, hsb⟩
+          ⟨rfl, rfl, rfl, hsb, htb⟩
         exact .step (.cons hstep_fd hsfds) (ih hb' hfds')
 
 theorem SimFunDeclListN.cons_lift (fd : FunDecl) {k₁ k₂ : Nat} {b₂ : Expr} {fds₁ fds₂ : List FunDecl}
@@ -1968,79 +2013,6 @@ theorem evalBinOp_sim {op : BinOp} {v₁₀ v₁₁ v₂₀ v₂₁ v₁' : Val}
             cases hv₀; cases hv₁
             dsimp [evalBinOp] at hop ⊢
             exact ⟨_, hop, .refl _⟩
-
-theorem stepEval_of_simExpr_val {prog₂ : Prog} (m : Nat) {v₁ : Val} {e₂ : Expr}
-    (hsim : SimExpr [] (.val v₁) e₂) :
-    ∃ v₂, StepEval prog₂ (m + 1) e₂ (.val v₂) ∧ SimVal v₁ v₂ := by
-  cases hsim with
-  | val hv => exact ⟨_, .val m _, hv⟩
-  | valLam x _ hb => exact ⟨_, .lam m x _, .lam x hb⟩
-  | valPair hs₀ hs₁ =>
-    obtain ⟨v₂₀, he₀, hv₀⟩ := stepEval_of_simExpr_val m hs₀
-    obtain ⟨v₂₁, he₁, hv₁⟩ := stepEval_of_simExpr_val m hs₁
-    exact ⟨.pair v₂₀ v₂₁, .pairVal he₀ he₁, .pair hv₀ hv₁⟩
-  | valInl hs =>
-    obtain ⟨v₂, he, hv⟩ := stepEval_of_simExpr_val m hs
-    exact ⟨.inl v₂, .inlVal he, .inl hv⟩
-  | valInr hs =>
-    obtain ⟨v₂, he, hv⟩ := stepEval_of_simExpr_val m hs
-    exact ⟨.inr v₂, .inrVal he, .inr hv⟩
-termination_by e₂.numNodes
-decreasing_by
-  all_goals (subst_vars; dsimp [Expr.numNodes]; omega)
-
-theorem simExpr_val_of_stepEval_simple {prog₂ : Prog} {m : Nat} {s₂ : Expr} {v₁ v₂ : Val}
-    (hs : s₂.isSimple = true) (heval : StepEval prog₂ (m + 1) s₂ (.val v₂))
-    (hv : SimVal v₁ v₂) {bound : List Var}
-    (hfree : ∀ u ∈ bound, s₂.hasVar u = false) :
-    SimExpr bound (.val v₁) s₂ := by
-  match s₂ with
-  | .val w =>
-    have hw := stepEval_val_inv heval
-    injection hw with hw; subst hw
-    exact .val hv
-  | .var _ => exact (not_stepEval_var heval).elim
-  | .lam z b₂ =>
-    have hl := stepEval_lam_inv heval
-    injection hl with hl; subst hl
-    cases hv with
-    | lam _ hb => exact .valLam z hfree hb
-  | .pair e₂₀ e₂₁ =>
-    simp only [Expr.isSimple, Bool.and_eq_true] at hs
-    cases heval with
-    | pairVal he₀ he₁ =>
-      cases hv with
-      | pair hv₀ hv₁ =>
-        have hf₀ : ∀ u ∈ bound, e₂₀.hasVar u = false := fun u hu =>
-          (Bool.or_eq_false_iff.mp (hfree u hu)).1
-        have hf₁ : ∀ u ∈ bound, e₂₁.hasVar u = false := fun u hu =>
-          (Bool.or_eq_false_iff.mp (hfree u hu)).2
-        exact .valPair
-          (simExpr_val_of_stepEval_simple hs.1 he₀ hv₀ hf₀)
-          (simExpr_val_of_stepEval_simple hs.2 he₁ hv₁ hf₁)
-    | pairAbortLeft _ ha => cases ha
-    | pairAbortRight _ _ ha => cases ha
-  | .inl e₂ =>
-    simp only [Expr.isSimple] at hs
-    cases heval with
-    | inlVal he =>
-      cases hv with
-      | inl hv => exact .valInl (simExpr_val_of_stepEval_simple hs he hv hfree)
-    | inlAbort _ ha => cases ha
-  | .inr e₂ =>
-    simp only [Expr.isSimple] at hs
-    cases heval with
-    | inrVal he =>
-      cases hv with
-      | inr hv => exact .valInr (simExpr_val_of_stepEval_simple hs he hv hfree)
-    | inrAbort _ ha => cases ha
-  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
-  | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .loop _ _ _ | .panic =>
-    simp [Expr.isSimple] at hs
-termination_by s₂.numNodes
-decreasing_by
-  all_goals (simp [Expr.numNodes] <;> omega)
 
 mutual
   theorem CongrExpr.of_congrExpr_subst_substSimpleExpr {bound : List Var} {b₁ b₂ s₂ : Expr}
@@ -2192,546 +2164,1537 @@ mutual
         (hcs.of_congrArgs_substList_substSimpleExprList hcan.2 hfree hval)
 end
 
-mutual
-  theorem StepEval.of_simExpr {prog₁ prog₂ : Prog} {n : Nat} {e₁ e₂ : Expr} {res₁ : Result}
-      (hprog : SimProg prog₁ prog₂) (hsim : SimExpr [] e₁ e₂) (heval : StepEval prog₁ n e₁ res₁) (hne : res₁ ≠ .div) :
-      ∃ res₂, StepEval prog₂ n e₂ res₂ ∧ SimResult res₁ res₂ := match heval with
-    | .zero _ => by
-      exact (hne rfl).elim
-    | .val m v => by
-      obtain ⟨v₂, he₂, hv⟩ := stepEval_of_simExpr_val m hsim
-      exact ⟨.val v₂, he₂, .val hv⟩
-    | .lam m x body => by
-      cases hsim with
-      | lam _ hb => exact ⟨.val (.lam x _), .lam m x _, .val (.lam x hb)⟩
-    | .panic m => by
-      cases hsim with
-      | panic => exact ⟨.panic, .panic m, .panic⟩
-    | .unopVal he hop => by
-      cases hsim with
-      | unop _ he_sim =>
-        obtain ⟨res_e, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he nofun
-        cases hre with
-        | val hv =>
-          obtain ⟨v₂', hop₂, hv'⟩ := evalUnOp_sim hv hop
-          exact ⟨.val v₂', .unopVal he₂ hop₂, .val hv'⟩
-    | .unopAbort he habort => by
-      cases hsim with
-      | unop _ he_sim =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he hne
-        exact ⟨res₂, .unopAbort he₂ (hre.isAbort habort), hre⟩
-    | .binopVal he₀ he₁ hop => by
-      cases hsim with
-      | binop _ he₀_sim he₁_sim =>
-        obtain ⟨res₀, he₀₂, hre₀⟩ := StepEval.of_simExpr hprog he₀_sim he₀ nofun
-        cases hre₀ with
-        | val hv₀ =>
-          obtain ⟨res₁, he₁₂, hre₁⟩ := StepEval.of_simExpr hprog he₁_sim he₁ nofun
-          cases hre₁ with
-          | val hv₁ =>
-            obtain ⟨v₂', hop₂, hv'⟩ := evalBinOp_sim hv₀ hv₁ hop
-            exact ⟨.val v₂', .binopVal he₀₂ he₁₂ hop₂, .val hv'⟩
-    | .binopAbortLeft he₀ habort => by
-      cases hsim with
-      | binop _ he₀_sim he₁_sim =>
-        obtain ⟨res₂, he₀₂, hre⟩ := StepEval.of_simExpr hprog he₀_sim he₀ hne
-        exact ⟨res₂, .binopAbortLeft he₀₂ (hre.isAbort habort), hre⟩
-    | .binopAbortRight he₀ he₁ habort => by
-      cases hsim with
-      | binop _ he₀_sim he₁_sim =>
-        obtain ⟨res₀, he₀₂, hre₀⟩ := StepEval.of_simExpr hprog he₀_sim he₀ nofun
-        cases hre₀ with
-        | val hv₀ =>
-          obtain ⟨res₂, he₁₂, hre⟩ := StepEval.of_simExpr hprog he₁_sim he₁ hne
-          exact ⟨res₂, .binopAbortRight he₀₂ he₁₂ (hre.isAbort habort), hre⟩
-    | .pairVal he₀ he₁ => by
-      cases hsim with
-      | pair he₀_sim he₁_sim =>
-        obtain ⟨res₀, he₀₂, hre₀⟩ := StepEval.of_simExpr hprog he₀_sim he₀ nofun
-        cases hre₀ with
-        | val hv₀ =>
-          obtain ⟨res₁, he₁₂, hre₁⟩ := StepEval.of_simExpr hprog he₁_sim he₁ nofun
-          cases hre₁ with
-          | val hv₁ =>
-            exact ⟨.val (.pair _ _), .pairVal he₀₂ he₁₂, .val (.pair hv₀ hv₁)⟩
-    | .pairAbortLeft he₀ habort => by
-      cases hsim with
-      | pair he₀_sim he₁_sim =>
-        obtain ⟨res₂, he₀₂, hre⟩ := StepEval.of_simExpr hprog he₀_sim he₀ hne
-        exact ⟨res₂, .pairAbortLeft he₀₂ (hre.isAbort habort), hre⟩
-    | .pairAbortRight he₀ he₁ habort => by
-      cases hsim with
-      | pair he₀_sim he₁_sim =>
-        obtain ⟨res₀, he₀₂, hre₀⟩ := StepEval.of_simExpr hprog he₀_sim he₀ nofun
-        cases hre₀ with
-        | val hv₀ =>
-          obtain ⟨res₂, he₁₂, hre⟩ := StepEval.of_simExpr hprog he₁_sim he₁ hne
-          exact ⟨res₂, .pairAbortRight he₀₂ he₁₂ (hre.isAbort habort), hre⟩
-    | .fstVal (n := m) he => by
-      cases hsim with
-      | fst he_sim =>
-        obtain ⟨res, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he nofun
-        cases hre with
-        | val hv =>
-          cases hv with
-          | pair hv₀ hv₁ =>
-            exact ⟨.val _, .fstVal he₂, .val hv₀⟩
-      | redFstPair hp_sim _ =>
-        obtain ⟨res, he₂, hre⟩ := StepEval.of_simExpr hprog hp_sim he nofun
-        cases hre with
-        | val hv =>
-          cases hv with
-          | pair hv₀ _ =>
-            cases he₂ with
-            | pairVal he₂₀ _ => exact ⟨.val _, he₂₀, .val hv₀⟩
-            | pairAbortLeft _ ha => cases ha
-            | pairAbortRight _ _ ha => cases ha
-      | redFstValPair hp_sim =>
-        obtain ⟨res, he₂, hre⟩ := StepEval.of_simExpr hprog hp_sim he nofun
-        have hinv := stepEval_val_inv he₂
-        subst hinv
-        cases hre with
-        | val hv =>
-          cases hv with
-          | pair hv₀ _ => exact ⟨.val _, .val m _, .val hv₀⟩
-    | .fstAbort he habort => by
-      cases hsim with
-      | fst he_sim =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he hne
-        exact ⟨res₂, .fstAbort he₂ (hre.isAbort habort), hre⟩
-      | redFstPair hp_sim hs₁ =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog hp_sim he hne
-        cases res₁ with
-        | val _ => cases habort
-        | div => exact (hne rfl).elim
-        | panic =>
-          cases hre
-          cases he₂ with
-          | pairAbortLeft he₂₀ _ => exact ⟨.panic, he₂₀, .panic⟩
-          | pairAbortRight _ he₂₁ _ => exact (not_stepEval_isSimple_panic hs₁ he₂₁).elim
-      | redFstValPair hp_sim =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog hp_sim he hne
-        exact (not_stepEval_val_abort he₂ (hre.isAbort habort)).elim
-    | .sndVal (n := m) he => by
-      cases hsim with
-      | snd he_sim =>
-        obtain ⟨res, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he nofun
-        cases hre with
-        | val hv =>
-          cases hv with
-          | pair hv₀ hv₁ =>
-            exact ⟨.val _, .sndVal he₂, .val hv₁⟩
-      | redSndPair hp_sim _ =>
-        obtain ⟨res, he₂, hre⟩ := StepEval.of_simExpr hprog hp_sim he nofun
-        cases hre with
-        | val hv =>
-          cases hv with
-          | pair _ hv₁ =>
-            cases he₂ with
-            | pairVal _ he₂₁ => exact ⟨.val _, he₂₁, .val hv₁⟩
-            | pairAbortLeft _ ha => cases ha
-            | pairAbortRight _ _ ha => cases ha
-      | redSndValPair hp_sim =>
-        obtain ⟨res, he₂, hre⟩ := StepEval.of_simExpr hprog hp_sim he nofun
-        have hinv := stepEval_val_inv he₂
-        subst hinv
-        cases hre with
-        | val hv =>
-          cases hv with
-          | pair _ hv₁ => exact ⟨.val _, .val m _, .val hv₁⟩
-    | .sndAbort he habort => by
-      cases hsim with
-      | snd he_sim =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he hne
-        exact ⟨res₂, .sndAbort he₂ (hre.isAbort habort), hre⟩
-      | redSndPair hp_sim hs₀ =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog hp_sim he hne
-        cases res₁ with
-        | val _ => cases habort
-        | div => exact (hne rfl).elim
-        | panic =>
-          cases hre
-          cases he₂ with
-          | pairAbortLeft he₂₀ _ => exact (not_stepEval_isSimple_panic hs₀ he₂₀).elim
-          | pairAbortRight _ he₂₁ _ => exact ⟨.panic, he₂₁, .panic⟩
-      | redSndValPair hp_sim =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog hp_sim he hne
-        exact (not_stepEval_val_abort he₂ (hre.isAbort habort)).elim
-    | .inlVal he => by
-      cases hsim with
-      | inl he_sim =>
-        obtain ⟨res, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he nofun
-        cases hre with
-        | val hv =>
-          exact ⟨.val (.inl _), .inlVal he₂, .val (.inl hv)⟩
-    | .inlAbort he habort => by
-      cases hsim with
-      | inl he_sim =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he hne
-        exact ⟨res₂, .inlAbort he₂ (hre.isAbort habort), hre⟩
-    | .inrVal he => by
-      cases hsim with
-      | inr he_sim =>
-        obtain ⟨res, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he nofun
-        cases hre with
-        | val hv =>
-          exact ⟨.val (.inr _), .inrVal he₂, .val (.inr hv)⟩
-    | .inrAbort he habort => by
-      cases hsim with
-      | inr he_sim =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he hne
-        exact ⟨res₂, .inrAbort he₂ (hre.isAbort habort), hre⟩
-    | .matchInl (x₀ := x₀) (x₁ := x₁) (e₀ := e₀) (e₁ := e₁) he hbranch => by
-      cases hsim with
-      | matchSum he_sim he₀_sim he₁_sim =>
-        obtain ⟨res_e, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he nofun
-        cases hre with
-        | val hv =>
-          cases hv with
-          | inl hv =>
-            obtain ⟨res₂, hbranch₂, hr⟩ :=
-              StepEval.of_simExpr hprog (SimExpr.subst_top x₀ he₀_sim hv) hbranch hne
-            exact ⟨res₂, .matchInl he₂ hbranch₂, hr⟩
-    | .matchInr (x₀ := x₀) (x₁ := x₁) (e₀ := e₀) (e₁ := e₁) he hbranch => by
-      cases hsim with
-      | matchSum he_sim he₀_sim he₁_sim =>
-        obtain ⟨res_e, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he nofun
-        cases hre with
-        | val hv =>
-          cases hv with
-          | inr hv =>
-            obtain ⟨res₂, hbranch₂, hr⟩ :=
-              StepEval.of_simExpr hprog (SimExpr.subst_top x₁ he₁_sim hv) hbranch hne
-            exact ⟨res₂, .matchInr he₂ hbranch₂, hr⟩
-    | .matchAbort he habort => by
-      cases hsim with
-      | matchSum he_sim he₀_sim he₁_sim =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he hne
-        exact ⟨res₂, .matchAbort he₂ (hre.isAbort habort), hre⟩
-    | .iteTrue hc ht => by
-      cases hsim with
-      | ite hc_sim ht_sim hee_sim =>
-        obtain ⟨res_c, hc₂, hrc⟩ := StepEval.of_simExpr hprog hc_sim hc nofun
-        cases hrc with
-        | val hvc =>
-          cases hvc with
-          | lit =>
-            obtain ⟨res₂, ht₂, hrt⟩ := StepEval.of_simExpr hprog ht_sim ht hne
-            exact ⟨res₂, .iteTrue hc₂ ht₂, hrt⟩
-    | .iteFalse hc he => by
-      cases hsim with
-      | ite hc_sim ht_sim hee_sim =>
-        obtain ⟨res_c, hc₂, hrc⟩ := StepEval.of_simExpr hprog hc_sim hc nofun
-        cases hrc with
-        | val hvc =>
-          cases hvc with
-          | lit =>
-            obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog hee_sim he hne
-            exact ⟨res₂, .iteFalse hc₂ he₂, hre⟩
-    | .iteAbort hc habort => by
-      cases hsim with
-      | ite hc_sim ht_sim hee_sim =>
-        obtain ⟨res₂, hc₂, hrc⟩ := StepEval.of_simExpr hprog hc_sim hc hne
-        exact ⟨res₂, .iteAbort hc₂ (hrc.isAbort habort), hrc⟩
-    | .loopBreak (x_acc := x) hinit hbody => by
-      cases hsim with
-      | loop _ hei_sim heb_sim =>
-        obtain ⟨res_i, hinit₂, hri⟩ := StepEval.of_simExpr hprog hei_sim hinit nofun
-        cases hri with
-        | val hvi =>
-          obtain ⟨res_b, hbody₂, hrb⟩ :=
-            StepEval.of_simExpr hprog (SimExpr.subst_top x heb_sim hvi) hbody nofun
-          cases hrb with
-          | val hvb =>
-            cases hvb with
-            | inr hv_out =>
-              exact ⟨.val _, .loopBreak hinit₂ hbody₂, .val hv_out⟩
-    | .loopContinue (x_acc := x) hinit hbody hrest => by
-      cases hsim with
-      | loop _ hei_sim heb_sim =>
-        obtain ⟨res_i, hinit₂, hri⟩ := StepEval.of_simExpr hprog hei_sim hinit nofun
-        cases hri with
-        | val hvi =>
-          obtain ⟨res_b, hbody₂, hrb⟩ :=
-            StepEval.of_simExpr hprog (SimExpr.subst_top x heb_sim hvi) hbody nofun
-          cases hrb with
-          | val hvb =>
-            cases hvb with
-            | inl hv_next =>
-              obtain ⟨res₂, hrest₂, hr⟩ :=
-                StepEval.of_simExpr hprog (.loop x (.val hv_next) heb_sim) hrest hne
-              exact ⟨res₂, .loopContinue hinit₂ hbody₂ hrest₂, hr⟩
-    | .loopInitAbort (x_acc := x) hinit habort => by
-      cases hsim with
-      | loop _ hei_sim heb_sim =>
-        obtain ⟨res₂, hinit₂, hr⟩ := StepEval.of_simExpr hprog hei_sim hinit hne
-        exact ⟨res₂, .loopInitAbort hinit₂ (hr.isAbort habort), hr⟩
-    | .loopBodyAbort (x_acc := x) hinit hbody habort => by
-      cases hsim with
-      | loop _ hei_sim heb_sim =>
-        obtain ⟨res_i, hinit₂, hri⟩ := StepEval.of_simExpr hprog hei_sim hinit nofun
-        cases hri with
-        | val hvi =>
-          obtain ⟨res₂, hbody₂, hr⟩ :=
-            StepEval.of_simExpr hprog (SimExpr.subst_top x heb_sim hvi) hbody hne
-          exact ⟨res₂, .loopBodyAbort hinit₂ hbody₂ (hr.isAbort habort), hr⟩
-    | .callVal (fn := fn) (fd := fd) (vs := vs) hargs hfind hlen hbody => by
-      cases hsim with
-      | call _ has_sim =>
-        obtain ⟨res_args, hargs₂, hras⟩ := StepEvalArgs.of_simArgs hprog has_sim hargs trivial
-        cases hras with
-        | @val _ vs₂ hvs =>
-          have hfd_find : ∃ fd₂, prog₂.findFun? fn = some fd₂ ∧ SimFunDecl fd fd₂ := by
-            have hp := hprog fn; rw [hfind] at hp
-            cases h : prog₂.findFun? fn with
-            | none => rw [h] at hp; contradiction
-            | some fd₂ => rw [h] at hp; exact ⟨fd₂, rfl, hp⟩
-          obtain ⟨fd₂, hfind₂, hsim_fd⟩ := hfd_find
-          have hlen₂ : fd₂.params.length = vs₂.length := by
-            rw [← hsim_fd.params_eq, hlen, hvs.length_eq]
-          have hpar : fd.params.map Prod.fst = fd₂.params.map Prod.fst := by
-            rw [hsim_fd.params_eq]
-          have hlen_par : (fd.params.map Prod.fst).length = vs.length := by
-            rw [List.length_map, hlen]
-          have hbody_sim : SimExpr [] (fd.body.substMany ((fd.params.map Prod.fst).zip vs))
-                                      (fd₂.body.substMany ((fd₂.params.map Prod.fst).zip vs₂)) := by
-            have hsub := SimExpr.substMany hvs hlen_par hsim_fd.body_sim
-            exact hpar ▸ hsub
-          obtain ⟨res₂, hbody₂, hr⟩ := StepEval.of_simExpr hprog hbody_sim hbody hne
-          exact ⟨res₂, .callVal hargs₂ hfind₂ hlen₂ hbody₂, hr⟩
-    | .callAbortArgs (fn := fn) hargs => by
-      cases hsim with
-      | call _ has_sim =>
-        obtain ⟨res_args, hargs₂, hras⟩ :=
-          StepEvalArgs.of_simArgs hprog has_sim hargs (by intro h; cases h; exact hne rfl)
-        cases hras with
-        | abort hr =>
-          exact ⟨_, .callAbortArgs hargs₂, hr⟩
-    | .letVal (x := x) he₁ he₂ => by
-      cases hsim with
-      | letIn _ ha_sim hb_sim =>
-        obtain ⟨res_a, ha₂, hra⟩ := StepEval.of_simExpr hprog ha_sim he₁ nofun
-        cases hra with
-        | val hva =>
-          obtain ⟨res₂, hb₂, hrb⟩ :=
-            StepEval.of_simExpr hprog (SimExpr.subst_top x hb_sim hva) he₂ hne
-          exact ⟨res₂, .letVal ha₂ hb₂, hrb⟩
-      | redLetSimple _ ha_sim hs₂ hcan hcongr_b =>
-        obtain ⟨res_a, ha₂, hra⟩ := StepEval.of_simExpr hprog ha_sim he₁ nofun
-        cases hra with
-        | val hva =>
-          have hsub_sim : SimExpr [] _ _ :=
-            hcongr_b.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu)
-              (fun hf => simExpr_val_of_stepEval_simple hs₂ ha₂ hva hf)
-          obtain ⟨res₂, hb₂, hrb⟩ := StepEval.of_simExpr hprog hsub_sim he₂ hne
-          exact ⟨res₂, hb₂, hrb⟩
-      | redLetId _ ha_sim =>
-        obtain ⟨res_a, ha₂, hra⟩ := StepEval.of_simExpr hprog ha_sim he₁ nofun
-        simp only [Expr.subst, beq_self_eq_true, ↓reduceIte] at he₂
-        have hinv := stepEval_val_inv he₂
-        subst hinv
-        exact ⟨res_a, ha₂, hra⟩
-    | .letAbort he₁ habort => by
-      cases hsim with
-      | letIn _ ha_sim _ =>
-        obtain ⟨res₂, ha₂, hra⟩ := StepEval.of_simExpr hprog ha_sim he₁ hne
-        exact ⟨res₂, .letAbort ha₂ (hra.isAbort habort), hra⟩
-      | redLetSimple _ ha_sim hs₂ _ _ =>
-        obtain ⟨res₂, ha₂, hra⟩ := StepEval.of_simExpr hprog ha_sim he₁ hne
-        cases res₁ with
-        | val _ => cases habort
-        | div => exact (hne rfl).elim
-        | panic =>
-          cases hra
-          exact (not_stepEval_isSimple_panic hs₂ ha₂).elim
-      | redLetId _ ha_sim =>
-        obtain ⟨res₂, ha₂, hra⟩ := StepEval.of_simExpr hprog ha_sim he₁ hne
-        exact ⟨res₂, ha₂, hra⟩
-    | .appVal (x := x) hef hea hbody => by
-      cases hsim with
-      | app hf_sim ha_sim =>
-        obtain ⟨res_f, hef₂, hrf⟩ := StepEval.of_simExpr hprog hf_sim hef nofun
-        cases hrf with
-        | val hvf =>
-          cases hvf with
-          | lam _ hb_sim =>
-            obtain ⟨res_a, hea₂, hra⟩ := StepEval.of_simExpr hprog ha_sim hea nofun
-            cases hra with
-            | val hva =>
-              obtain ⟨res₂, hbody₂, hr⟩ :=
-                StepEval.of_simExpr hprog (SimExpr.subst_top x hb_sim hva) hbody hne
-              exact ⟨res₂, .appVal hef₂ hea₂ hbody₂, hr⟩
-      | redAppSimple y hcongr_b ha_sim hs₂ hcan =>
-        obtain ⟨res_a, hea₂, hra⟩ := StepEval.of_simExpr hprog ha_sim hea nofun
-        have hf_inv := stepEval_lam_inv hef
-        injection hf_inv with hf_val
-        injection hf_val with hyx hb_eq
-        rw [← hyx] at hcan
-        rw [← hb_eq] at hcongr_b
-        cases hra with
-        | val hva =>
-          have hsub_sim : SimExpr [] _ _ :=
-            hcongr_b.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu)
-              (fun hf => simExpr_val_of_stepEval_simple hs₂ hea₂ hva hf)
-          rw [← hyx]
-          obtain ⟨res₂, hbody₂, hr⟩ := StepEval.of_simExpr hprog hsub_sim hbody hne
-          have hne₂ : res₂ ≠ .div := by rintro rfl; cases hr; exact hne rfl
-          exact ⟨res₂, StepEval.mono_fuel (Nat.le_succ _) hbody₂ hne₂, hr⟩
-      | redAppToLet y hcongr_b ha_sim =>
-        obtain ⟨res_a, hea₂, hra⟩ := StepEval.of_simExpr hprog ha_sim hea nofun
-        have hf_inv := stepEval_lam_inv hef
-        injection hf_inv with hf_val
-        injection hf_val with hyx hb_eq
-        rw [← hb_eq] at hcongr_b
-        cases hra with
-        | val hva =>
-          obtain ⟨res₂, hbody₂, hr⟩ :=
-            StepEval.of_simExpr hprog (hcongr_b.subst x hva).toSimExpr hbody hne
-          have hne₂ : res₂ ≠ .div := by rintro rfl; cases hr; exact hne rfl
-          rw [← hyx]
-          exact ⟨res₂, .letVal hea₂ (StepEval.mono_fuel (Nat.le_succ _) hbody₂ hne₂), hr⟩
-      | redAppId y ha_sim =>
-        obtain ⟨res₂, hea₂, hra⟩ := StepEval.of_simExpr hprog ha_sim hea nofun
-        have hf_inv := stepEval_lam_inv hef
-        injection hf_inv with hf_val
-        injection hf_val with hyx hb_eq
-        simp only [hb_eq, ← hyx, Expr.subst, beq_self_eq_true, ↓reduceIte] at hbody
-        cases hbody with
-        | zero => exact (hne rfl).elim
-        | val _ _ => exact ⟨res₂, hea₂, hra⟩
-    | .appAbortFn hef habort => by
-      cases hsim with
-      | app hf_sim _ =>
-        obtain ⟨res₂, hef₂, hr⟩ := StepEval.of_simExpr hprog hf_sim hef hne
-        exact ⟨res₂, .appAbortFn hef₂ (hr.isAbort habort), hr⟩
-      | redAppSimple _ _ _ _ _ | redAppToLet _ _ _ | redAppId _ _ =>
-        exact (not_stepEval_lam_abort hef habort).elim
-    | .appAbortArg hef hea habort => by
-      cases hsim with
-      | app hf_sim ha_sim =>
-        obtain ⟨res_f, hef₂, hrf⟩ := StepEval.of_simExpr hprog hf_sim hef nofun
-        cases hrf with
-        | val hvf =>
-          obtain ⟨res₂, hea₂, hra⟩ := StepEval.of_simExpr hprog ha_sim hea hne
-          exact ⟨res₂, .appAbortArg hef₂ hea₂ (hra.isAbort habort), hra⟩
-      | redAppSimple _ _ ha_sim hs₂ _ =>
-        obtain ⟨res₂, hea₂, hra⟩ := StepEval.of_simExpr hprog ha_sim hea hne
-        cases res₁ with
-        | val _ => cases habort
-        | div => exact (hne rfl).elim
-        | panic =>
-          cases hra
-          exact (not_stepEval_isSimple_panic hs₂ hea₂).elim
-      | redAppToLet _ _ ha_sim =>
-        obtain ⟨res₂, hea₂, hra⟩ := StepEval.of_simExpr hprog ha_sim hea hne
-        exact ⟨res₂, .letAbort hea₂ (hra.isAbort habort), hra⟩
-      | redAppId _ ha_sim =>
-        obtain ⟨res₂, hea₂, hra⟩ := StepEval.of_simExpr hprog ha_sim hea hne
-        exact ⟨res₂, hea₂, hra⟩
+/-! ## Typing Transfer Between Simulated Programs -/
 
-  theorem StepEvalArgs.of_simArgs {prog₁ prog₂ : Prog} {n : Nat} {args₁ args₂ : List Expr} {res₁ : Result ⊕ List Val}
-      (hprog : SimProg prog₁ prog₂) (hsim : SimArgs [] args₁ args₂) (heval : StepEvalArgs prog₁ n args₁ res₁)
-      (hne : match res₁ with | .inl r => r ≠ .div | .inr _ => True) :
-      ∃ res₂, StepEvalArgs prog₂ n args₂ res₂ ∧ SimArgsResult res₁ res₂ := match heval with
-    | .nil m => by
-      cases hsim with
-      | nil => exact ⟨.inr [], .nil m, .val .nil⟩
-    | .consVal he hes => by
-      cases hsim with
-      | cons he_sim hes_sim =>
-        obtain ⟨res_e, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he nofun
-        cases hre with
-        | val hv =>
-          obtain ⟨res_es, hes₂, hres⟩ := StepEvalArgs.of_simArgs hprog hes_sim hes trivial
-          cases hres with
-          | val hvs =>
-            exact ⟨.inr (_ :: _), .consVal he₂ hes₂, .val (.cons hv hvs)⟩
-    | .consAbortHead he habort => by
-      cases hsim with
-      | cons he_sim hes_sim =>
-        obtain ⟨res₂, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he hne
-        exact ⟨.inl res₂, .consAbortHead he₂ (hre.isAbort habort), .abort hre⟩
-    | .consAbortTail he hes => by
-      cases hsim with
-      | cons he_sim hes_sim =>
-        obtain ⟨res_e, he₂, hre⟩ := StepEval.of_simExpr hprog he_sim he nofun
-        cases hre with
-        | val hv =>
-          obtain ⟨res_es, hes₂, hres⟩ := StepEvalArgs.of_simArgs hprog hes_sim hes hne
-          cases hres with
-          | abort hres' =>
-            exact ⟨.inl _, .consAbortTail he₂ hes₂, .abort hres'⟩
+theorem SimProg.findFun?_some {prog₁ prog₂ : Prog} (hprog : SimProg prog₁ prog₂)
+    {fn : LeanDev.LLBC.FunName} {fd₁ : FunDecl} (hfind : prog₁.findFun? fn = some fd₁) :
+    ∃ fd₂, prog₂.findFun? fn = some fd₂ ∧ SimFunDecl fd₁ fd₂ := by
+  have hp := hprog fn
+  rw [hfind] at hp
+  cases h : prog₂.findFun? fn with
+  | none => rw [h] at hp; exact hp.elim
+  | some fd₂ => rw [h] at hp; exact ⟨fd₂, rfl, hp⟩
+
+mutual
+  theorem HasType.of_simProg {prog₁ prog₂ : Prog} (hprog : SimProg prog₁ prog₂)
+      {Γ : TyEnv} {e : Expr} {τ : Ty} (he : HasType prog₁ Γ e τ) : HasType prog₂ Γ e τ := by
+    match he with
+    | .val hv => exact .val (ValHasType.of_simProg hprog hv)
+    | .var hlook => exact .var hlook
+    | .unop he hop => exact .unop (HasType.of_simProg hprog he) hop
+    | .binop he₀ he₁ hop =>
+      exact .binop (HasType.of_simProg hprog he₀) (HasType.of_simProg hprog he₁) hop
+    | .pair he₀ he₁ => exact .pair (HasType.of_simProg hprog he₀) (HasType.of_simProg hprog he₁)
+    | .fst he => exact .fst (HasType.of_simProg hprog he)
+    | .snd he => exact .snd (HasType.of_simProg hprog he)
+    | .inl he => exact .inl (HasType.of_simProg hprog he)
+    | .inr he => exact .inr (HasType.of_simProg hprog he)
+    | .matchSum he he₀ he₁ =>
+      exact .matchSum (HasType.of_simProg hprog he)
+        (HasType.of_simProg hprog he₀) (HasType.of_simProg hprog he₁)
+    | .ite hc ht he =>
+      exact .ite (HasType.of_simProg hprog hc) (HasType.of_simProg hprog ht)
+        (HasType.of_simProg hprog he)
+    | .letIn he₁ he₂ => exact .letIn (HasType.of_simProg hprog he₁) (HasType.of_simProg hprog he₂)
+    | .lam hbody => exact .lam (HasType.of_simProg hprog hbody)
+    | .app hef hea => exact .app (HasType.of_simProg hprog hef) (HasType.of_simProg hprog hea)
+    | .call hfind hargs =>
+      obtain ⟨fd₂, hfind₂, hfd⟩ := hprog.findFun?_some hfind
+      have hargs₂ := ArgsHaveType.of_simProg hprog hargs
+      rw [hfd.params_eq] at hargs₂
+      rw [hfd.retTy_eq]
+      exact .call hfind₂ hargs₂
+    | .loop hinit hbody =>
+      exact .loop (HasType.of_simProg hprog hinit) (HasType.of_simProg hprog hbody)
+    | .panic => exact .panic
+
+  theorem ValHasType.of_simProg {prog₁ prog₂ : Prog} (hprog : SimProg prog₁ prog₂)
+      {v : Val} {τ : Ty} (hv : ValHasType prog₁ v τ) : ValHasType prog₂ v τ := by
+    match hv with
+    | .litBool b => exact .litBool b
+    | .litInt n => exact .litInt n
+    | .litUnit => exact .litUnit
+    | .pair hv₀ hv₁ => exact .pair (ValHasType.of_simProg hprog hv₀) (ValHasType.of_simProg hprog hv₁)
+    | .inl hv => exact .inl (ValHasType.of_simProg hprog hv)
+    | .inr hv => exact .inr (ValHasType.of_simProg hprog hv)
+    | .lam hbody => exact .lam (HasType.of_simProg hprog hbody)
+
+  theorem ArgsHaveType.of_simProg {prog₁ prog₂ : Prog} (hprog : SimProg prog₁ prog₂)
+      {Γ : TyEnv} {es : List Expr} {τs : List Ty} (hes : ArgsHaveType prog₁ Γ es τs) :
+      ArgsHaveType prog₂ Γ es τs := by
+    match hes with
+    | .nil => exact .nil
+    | .cons he hes => exact .cons (HasType.of_simProg hprog he) (ArgsHaveType.of_simProg hprog hes)
 end
 
-/-! ## Multi-Step Simulation Closures and Top-Level Semantic Preservation Theorems -/
+theorem forall₂_simFunDecl_mem_right {p₁ p₂ : Prog} (h : List.Forall₂ SimFunDecl p₁ p₂)
+    {fd₂ : FunDecl} (hmem : fd₂ ∈ p₂) : ∃ fd₁ ∈ p₁, SimFunDecl fd₁ fd₂ := by
+  induction h with
+  | nil => nomatch hmem
+  | @cons fd₁ fd₂' _ _ hfd _ ih =>
+    rcases List.mem_cons.mp hmem with rfl | htl
+    · exact ⟨fd₁, List.mem_cons_self, hfd⟩
+    · obtain ⟨fd₁', hmem₁, hfd'⟩ := ih htl
+      exact ⟨fd₁', List.mem_cons_of_mem _ hmem₁, hfd'⟩
+
+/-- Function-by-function simplification preserves program well-typedness. -/
+theorem progWellTyped_of_forall₂ {p₁ p₂ : Prog} (h : List.Forall₂ SimFunDecl p₁ p₂)
+    (hwt : ProgWellTyped p₁) : ProgWellTyped p₂ := by
+  intro fd₂ hmem
+  obtain ⟨fd₁, hmem₁, hfd⟩ := forall₂_simFunDecl_mem_right h hmem
+  have h₁ : HasType p₁ fd₁.params fd₁.body fd₁.retTy := hwt fd₁ hmem₁
+  have h₂ := (hfd.body_ty _ _ _ h₁).of_simProg (simProg_of_forall₂ h)
+  dsimp only [FunWellTyped]
+  rw [← hfd.params_eq, ← hfd.retTy_eq]
+  exact h₂
+
+/-! ## Weakest-Precondition Correctness of the Simplifier
+
+The simplifier is proved correct with respect to the syntactic weakest precondition
+`LeanDev.HLLC.Iris.wp`, in both directions, for well-typed programs and expressions. Typing is
+only used structurally: closed well-typed simple expressions evaluate (purely) to typed values,
+and values flowing through `wp` are typed, so substitutions stay well-typed. -/
+
+section WpSimulation
+
+open LeanDev.HLLC.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
+
+/-! ### Pure Evaluation of Simple Expressions -/
+
+/-- Pure evaluator for the simple fragment (`Expr.isSimple`). -/
+def evalSimple : Expr → Option Val
+  | .val v => some v
+  | .lam x b => some (.lam x b)
+  | .pair e₀ e₁ =>
+    match evalSimple e₀, evalSimple e₁ with
+    | some v₀, some v₁ => some (.pair v₀ v₁)
+    | _, _ => none
+  | .inl e => (evalSimple e).map .inl
+  | .inr e => (evalSimple e).map .inr
+  | .fst e =>
+    match evalSimple e with
+    | some (.pair v₀ _) => some v₀
+    | _ => none
+  | .snd e =>
+    match evalSimple e with
+    | some (.pair _ v₁) => some v₁
+    | _ => none
+  | _ => none
+
+
+theorem wpStep_of_evalSimple {PROP : Type u} [BIBase PROP] {prog : Prog} {k : Cont PROP}
+    (e : Expr) {v : Val} (h : evalSimple e = some v) (Φ : Post PROP) :
+    wpStep prog k e Φ = Φ (.val v) := by
+  match e with
+  | .val w =>
+    simp only [evalSimple, Option.some.injEq] at h; subst h; simp
+  | .lam x b =>
+    simp only [evalSimple, Option.some.injEq] at h; subst h; simp
+  | .pair e₀ e₁ =>
+    simp only [evalSimple] at h
+    split at h
+    · rename_i v₀ v₁ h₀ h₁
+      simp only [Option.some.injEq] at h; subst h
+      rw [wpStep_pair, wpStep_of_evalSimple e₀ h₀, bindVal_val, wpStep_of_evalSimple e₁ h₁,
+        bindVal_val]
+    · contradiction
+  | .inl e =>
+    simp only [evalSimple, Option.map_eq_some_iff] at h
+    obtain ⟨w, hw, rfl⟩ := h
+    rw [wpStep_inl, wpStep_of_evalSimple e hw, bindVal_val]
+  | .inr e =>
+    simp only [evalSimple, Option.map_eq_some_iff] at h
+    obtain ⟨w, hw, rfl⟩ := h
+    rw [wpStep_inr, wpStep_of_evalSimple e hw, bindVal_val]
+  | .fst e =>
+    simp only [evalSimple] at h
+    split at h
+    · rename_i v₀ v₁ he
+      simp only [Option.some.injEq] at h; subst h
+      rw [wpStep_fst, wpStep_of_evalSimple e he, bindVal_val]
+    · contradiction
+  | .snd e =>
+    simp only [evalSimple] at h
+    split at h
+    · rename_i v₀ v₁ he
+      simp only [Option.some.injEq] at h; subst h
+      rw [wpStep_snd, wpStep_of_evalSimple e he, bindVal_val]
+    · contradiction
+  | .var _ | .unop _ _ | .binop _ _ _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
+  | .app _ _ | .call _ _ | .loop _ _ _ | .panic =>
+    simp [evalSimple] at h
+
+theorem wp_of_evalSimple {PROP : Type u} [BI PROP] {prog : Prog} {e : Expr} {v : Val}
+    (h : evalSimple e = some v) (Φ : Post PROP) : wp prog e Φ = Φ (.val v) := by
+  rw [wp_eq_wpStep, wpStep_of_evalSimple e h]
+
+/-- The right-hand side of a value-simulation is a simple expression evaluating to a related
+    value. -/
+theorem evalSimple_of_simExpr_val {bound : List Var} {v₁ : Val} {e₂ : Expr}
+    (hsim : SimExpr bound (.val v₁) e₂) : ∃ v₂, evalSimple e₂ = some v₂ ∧ SimVal v₁ v₂ := by
+  cases hsim with
+  | val hv => exact ⟨_, rfl, hv⟩
+  | valLam x _ hb => exact ⟨_, rfl, .lam x hb⟩
+  | valPair hs₀ hs₁ =>
+    obtain ⟨v₂₀, h₀, hv₀⟩ := evalSimple_of_simExpr_val hs₀
+    obtain ⟨v₂₁, h₁, hv₁⟩ := evalSimple_of_simExpr_val hs₁
+    exact ⟨.pair v₂₀ v₂₁, by simp [evalSimple, h₀, h₁], .pair hv₀ hv₁⟩
+  | valInl hs =>
+    obtain ⟨v₂, h, hv⟩ := evalSimple_of_simExpr_val hs
+    exact ⟨.inl v₂, by simp [evalSimple, h], .inl hv⟩
+  | valInr hs =>
+    obtain ⟨v₂, h, hv⟩ := evalSimple_of_simExpr_val hs
+    exact ⟨.inr v₂, by simp [evalSimple, h], .inr hv⟩
+  | valFst hs =>
+    obtain ⟨v₂, h, hv⟩ := evalSimple_of_simExpr_val hs
+    cases hv with
+    | pair hv₀ _ => exact ⟨_, by simp [evalSimple, h], hv₀⟩
+  | valSnd hs =>
+    obtain ⟨v₂, h, hv⟩ := evalSimple_of_simExpr_val hs
+    cases hv with
+    | pair _ hv₁ => exact ⟨_, by simp [evalSimple, h], hv₁⟩
+termination_by e₂.numNodes
+decreasing_by
+  all_goals (subst_vars; dsimp [Expr.numNodes]; omega)
+
+/-- A closed well-typed expression congruent to a simple expression `s₂` evaluates purely to a
+    typed value `v₁`, and `v₁` is simulated by `s₂` under any binders not free in `s₂`. -/
+theorem evalSimple_of_congr_simple {prog : Prog} {s₁ s₂ : Expr} {τ : Ty}
+    (hc : CongrExpr s₁ s₂) (hs : s₂.isSimple = true) (hwt : HasType prog [] s₁ τ) :
+    ∃ v₁, evalSimple s₁ = some v₁ ∧ ValHasType prog v₁ τ ∧
+      ∀ {bound : List Var}, (∀ u ∈ bound, s₂.hasVar u = false) →
+        SimExpr bound (.val v₁) s₂ := by
+  match s₂ with
+  | .val w =>
+    cases hc with
+    | val hv => cases hwt with | val hv₁ => exact ⟨_, rfl, hv₁, fun _ => .val hv⟩
+  | .var _ =>
+    cases hc with
+    | var _ => cases hwt with | var h => simp at h
+  | .lam x b₂ =>
+    cases hc with
+    | lam _ hb =>
+      cases hwt with
+      | lam hbody => exact ⟨_, rfl, .lam hbody, fun hfree => .valLam x hfree hb.toSimExpr⟩
+  | .pair e₂₀ e₂₁ =>
+    simp only [Expr.isSimple, Bool.and_eq_true] at hs
+    cases hc with
+    | pair hc₀ hc₁ =>
+      cases hwt with
+      | pair h₀ h₁ =>
+        obtain ⟨v₀, he₀, ht₀, hs₀⟩ := evalSimple_of_congr_simple hc₀ hs.1 h₀
+        obtain ⟨v₁, he₁, ht₁, hs₁⟩ := evalSimple_of_congr_simple hc₁ hs.2 h₁
+        refine ⟨.pair v₀ v₁, by simp [evalSimple, he₀, he₁], .pair ht₀ ht₁, fun hfree => ?_⟩
+        exact .valPair (hs₀ fun u hu => (Bool.or_eq_false_iff.mp (hfree u hu)).1)
+          (hs₁ fun u hu => (Bool.or_eq_false_iff.mp (hfree u hu)).2)
+  | .inl e₂ =>
+    simp only [Expr.isSimple] at hs
+    cases hc with
+    | inl hc =>
+      cases hwt with
+      | inl h =>
+        obtain ⟨v, he, ht, hsv⟩ := evalSimple_of_congr_simple hc hs h
+        exact ⟨.inl v, by simp [evalSimple, he], .inl ht, fun hfree => .valInl (hsv hfree)⟩
+  | .inr e₂ =>
+    simp only [Expr.isSimple] at hs
+    cases hc with
+    | inr hc =>
+      cases hwt with
+      | inr h =>
+        obtain ⟨v, he, ht, hsv⟩ := evalSimple_of_congr_simple hc hs h
+        exact ⟨.inr v, by simp [evalSimple, he], .inr ht, fun hfree => .valInr (hsv hfree)⟩
+  | .fst e₂ =>
+    simp only [Expr.isSimple] at hs
+    cases hc with
+    | fst hc =>
+      cases hwt with
+      | fst h =>
+        obtain ⟨v, he, ht, hsv⟩ := evalSimple_of_congr_simple hc hs h
+        obtain ⟨v₀, v₁, rfl, ht₀, _⟩ := ValHasType.canonical_pair ht
+        exact ⟨v₀, by simp [evalSimple, he], ht₀, fun hfree => .valFst (hsv hfree)⟩
+  | .snd e₂ =>
+    simp only [Expr.isSimple] at hs
+    cases hc with
+    | snd hc =>
+      cases hwt with
+      | snd h =>
+        obtain ⟨v, he, ht, hsv⟩ := evalSimple_of_congr_simple hc hs h
+        obtain ⟨v₀, v₁, rfl, _, ht₁⟩ := ValHasType.canonical_pair ht
+        exact ⟨v₁, by simp [evalSimple, he], ht₁, fun hfree => .valSnd (hsv hfree)⟩
+  | .unop _ _ | .binop _ _ _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
+  | .call _ _ | .loop _ _ _ | .panic =>
+    simp [Expr.isSimple] at hs
+termination_by s₂.numNodes
+decreasing_by
+  all_goals (simp [Expr.numNodes] <;> omega)
+
+/-! ### Simulation of Runtime Results -/
+
+inductive SimRtVal : RtVal → RtVal → Prop where
+  | val {v₁ v₂ : Val} : SimVal v₁ v₂ → SimRtVal (.val v₁) (.val v₂)
+  | panic : SimRtVal .panic .panic
+
+/-- Typing of runtime results (a panic inhabits every type). -/
+def RtValHasType (prog : Prog) : RtVal → Ty → Prop
+  | .val v, τ => ValHasType prog v τ
+  | .panic, _ => True
+
+/-- Result relation of the one-step simulation: related results whose left side is typed. -/
+def SimRtValTy (prog : Prog) (τ : Ty) (r₁ r₂ : RtVal) : Prop :=
+  SimRtVal r₁ r₂ ∧ RtValHasType prog r₁ τ
+
+theorem SimRtValTy.val' {prog : Prog} {τ : Ty} {v₁ v₂ : Val}
+    (hv : SimVal v₁ v₂) (ht : ValHasType prog v₁ τ) : SimRtValTy prog τ (.val v₁) (.val v₂) :=
+  ⟨.val hv, ht⟩
+
+theorem SimRtValTy.panic' {prog : Prog} {τ : Ty} : SimRtValTy prog τ .panic .panic :=
+  ⟨.panic, trivial⟩
 
 inductive SimValStar : Val → Val → Prop where
   | refl (v : Val) : SimValStar v v
   | step {v₁ v₂ v₃ : Val} : SimVal v₁ v₂ → SimValStar v₂ v₃ → SimValStar v₁ v₃
 
-inductive SimResultStar : Result → Result → Prop where
-  | val {v₁ v₂ : Val} : SimValStar v₁ v₂ → SimResultStar (.val v₁) (.val v₂)
-  | panic : SimResultStar .panic .panic
-  | div : SimResultStar .div .div
+inductive SimRtValStar : RtVal → RtVal → Prop where
+  | val {v₁ v₂ : Val} : SimValStar v₁ v₂ → SimRtValStar (.val v₁) (.val v₂)
+  | panic : SimRtValStar .panic .panic
 
-theorem SimResultStar.of_step {r₁ r₂ r₃ : Result}
-    (h₁₂ : SimResult r₁ r₂) (h₂₃ : SimResultStar r₂ r₃) :
-    SimResultStar r₁ r₃ := by
-  cases h₁₂ with
-  | val hv =>
-    cases h₂₃ with
-    | val hvs => exact .val (.step hv hvs)
-  | panic =>
-    cases h₂₃; exact .panic
-  | div =>
-    cases h₂₃; exact .div
+theorem SimRtValStar.refl : ∀ r : RtVal, SimRtValStar r r
+  | .val v => .val (.refl v)
+  | .panic => .panic
 
-theorem StepEval.of_simExprN {k : Nat} {prog₁ prog₂ : Prog} {n : Nat} {e₁ e₂ : Expr} {res₁ : Result}
-    (hprog : SimProgN k prog₁ prog₂) (hsim : SimExprN [] k e₁ e₂)
-    (heval : StepEval prog₁ n e₁ res₁) (hne : res₁ ≠ .div) :
-    ∃ res₂, StepEval prog₂ n e₂ res₂ ∧ SimResultStar res₁ res₂ := by
-  induction k generalizing prog₁ e₁ res₁ with
+theorem SimRtValStar.step {r₁ r₂ r₃ : RtVal} (h₁ : SimRtVal r₁ r₂) (h₂ : SimRtValStar r₂ r₃) :
+    SimRtValStar r₁ r₃ := by
+  cases h₁ with
+  | val hv => cases h₂ with | val hvs => exact .val (.step hv hvs)
+  | panic => cases h₂; exact .panic
+
+/-- Combined panic / value postcondition of an argument list. -/
+abbrev argsPost {PROP : Type u} (Ψ : Post PROP) (K : List Val → PROP) : Option (List Val) → PROP
+  | none => Ψ .panic
+  | some vs => K vs
+
+/-- Relation on argument-list outcomes: both panic, or related typed value lists. -/
+def SimArgsOut (prog : Prog) (τs : List Ty) : Option (List Val) → Option (List Val) → Prop
+  | none, none => True
+  | some vs₁, some vs₂ => List.Forall₂ SimVal vs₁ vs₂ ∧ List.Forall₂ (ValHasType prog) vs₁ τs
+  | _, _ => False
+
+@[simp] theorem bindVal_bindVal_eta {PROP : Type u} (Φ : Post PROP) (f : Val → PROP) :
+    bindVal (bindVal Φ f) (fun v => Φ (.val v)) = Φ := by
+  funext r; cases r <;> rfl
+
+/-! ### Backward Simulation (`wp` of the simplified term implies `wp` of the source) -/
+
+section Backward
+
+variable {PROP : Type u} [BI PROP]
+
+/-- Backward result transfer: results of the right-hand side transfer to related, typed results
+    of the left-hand side. -/
+abbrev PostB (prog₁ : Prog) (τ : Ty) (Ψ₂ Ψ₁ : Post PROP) : PROP :=
+  iprop(∀ (r₁ r₂ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Ψ₂ r₂ -∗ Ψ₁ r₁)
+
+/-- Backward continuation hypothesis: the left continuation `k₁` simulates `wp prog₂`. -/
+abbrev ContB (prog₁ prog₂ : Prog) (k₁ : Cont PROP) : PROP :=
+  iprop(∀ (e₁ e₂ : Expr) (τ : Ty) (_ : HasType prog₁ [] e₁ τ ∧ SimExpr [] e₁ e₂)
+    (Ψ₁ Ψ₂ : Post PROP), PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp prog₂ e₂ Ψ₂ -∗ k₁ e₁ Ψ₁)
+
+/-- Backward argument-list result transfer. -/
+abbrev ArgsPostB (prog₁ : Prog) (τs : List Ty) (Ψ₂ Ψ₁ : Post PROP)
+    (K₂ K₁ : List Val → PROP) : PROP :=
+  iprop(∀ (o₁ o₂ : Option (List Val)) (_ : SimArgsOut prog₁ τs o₁ o₂),
+    argsPost Ψ₂ K₂ o₂ -∗ argsPost Ψ₁ K₁ o₁)
+
+theorem postB_apply {prog₁ : Prog} {τ : Ty} {r₁ r₂ : RtVal} {Ψ₁ Ψ₂ : Post PROP}
+    (hR : SimRtValTy prog₁ τ r₁ r₂) :
+    ⊢ PostB prog₁ τ Ψ₂ Ψ₁ -∗ Ψ₂ r₂ -∗ Ψ₁ r₁ := by
+  iintro W H
+  iapply W $$ %r₁ %r₂ %hR H
+
+theorem contB_apply {prog₁ prog₂ : Prog} {k₁ : Cont PROP} {e₁ e₂ : Expr} {τ : Ty}
+    {Ψ₁ Ψ₂ : Post PROP} (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
+    ⊢ ContB prog₁ prog₂ k₁ -∗ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp prog₂ e₂ Ψ₂ -∗ k₁ e₁ Ψ₁ := by
+  iintro Hk W H
+  iapply Hk $$ %e₁ %e₂ %τ %⟨hwt, hsim⟩ %Ψ₁ %Ψ₂ W H
+
+theorem argsPostB_apply {prog₁ : Prog} {τs : List Ty} {o₁ o₂ : Option (List Val)}
+    {Ψ₁ Ψ₂ : Post PROP} {K₁ K₂ : List Val → PROP} (hO : SimArgsOut prog₁ τs o₁ o₂) :
+    ⊢ ArgsPostB prog₁ τs Ψ₂ Ψ₁ K₂ K₁ -∗ argsPost Ψ₂ K₂ o₂ -∗ argsPost Ψ₁ K₁ o₁ := by
+  iintro W H
+  iapply W $$ %o₁ %o₂ %hO H
+
+theorem bwd_val {prog₁ prog₂ : Prog} {v₁ : Val} {e₂ : Expr} {τ : Ty} {Ψ₁ Ψ₂ : Post PROP}
+    (hsim : SimExpr [] (.val v₁) e₂) (hwt : HasType prog₁ [] (.val v₁) τ) :
+    ⊢ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp prog₂ e₂ Ψ₂ -∗ Ψ₁ (.val v₁) := by
+  obtain ⟨v₂, he, hsv⟩ := evalSimple_of_simExpr_val hsim
+  have hv : ValHasType prog₁ v₁ τ := by cases hwt with | val h => exact h
+  rw [wp_of_evalSimple he]
+  exact postB_apply (SimRtValTy.val' hsv hv)
+
+mutual
+/-- **Backward one-step structural simulation.** -/
+theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
+    (hprog : SimProg prog₁ prog₂) {k₁ : Cont PROP}
+    (e₁ e₂ : Expr) (τ : Ty) (Ψ₁ Ψ₂ : Post PROP)
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
+    ⊢ □ ContB prog₁ prog₂ k₁ -∗ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp prog₂ e₂ Ψ₂ -∗
+      wpStep prog₁ k₁ e₁ Ψ₁ := by
+  match hsim with
+  | .val hv =>
+    rw [wpStep_val]; iintro #_ W H; iapply (bwd_val (.val hv) hwt) $$ W H
+  | .valLam x hfree hb =>
+    rw [wpStep_val]; iintro #_ W H; iapply (bwd_val (.valLam x hfree hb) hwt) $$ W H
+  | .valPair h₀ h₁ =>
+    rw [wpStep_val]; iintro #_ W H; iapply (bwd_val (.valPair h₀ h₁) hwt) $$ W H
+  | .valInl h =>
+    rw [wpStep_val]; iintro #_ W H; iapply (bwd_val (.valInl h) hwt) $$ W H
+  | .valInr h =>
+    rw [wpStep_val]; iintro #_ W H; iapply (bwd_val (.valInr h) hwt) $$ W H
+  | .valFst h =>
+    rw [wpStep_val]; iintro #_ W H; iapply (bwd_val (.valFst h) hwt) $$ W H
+  | .valSnd h =>
+    rw [wpStep_val]; iintro #_ W H; iapply (bwd_val (.valSnd h) hwt) $$ W H
+  | .var x => cases hwt with | var h => simp at h
+  | .panic =>
+    rw [wpStep_panic, wp_panic]; iintro #_ W H
+    iapply (postB_apply SimRtValTy.panic') $$ W H
+  | .unop op hs =>
+    cases hwt with
+    | unop ha hop =>
+      rw [wpStep_unop, wp_unop]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ ha hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        obtain ⟨w₁, hop₁, hw₁⟩ := UnOpHasType.eval_sound hop hT
+        obtain ⟨w₂, hop₂, hw⟩ := evalUnOp_sim hv hop₁
+        simp only [bindVal_val, hop₁, hop₂]
+        iapply (postB_apply (SimRtValTy.val' hw hw₁)) $$ W H₂
+  | .binop op hs₀ hs₁ =>
+    cases hwt with
+    | binop h₀ h₁ hop =>
+      rw [wpStep_binop, wp_binop]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h₀ hs₀) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv₀ =>
+        simp only [bindVal_val]
+        iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h₁ hs₁) $$ Hk [W] H₂
+        iintro %r₁' %r₂' %hR' H₃
+        obtain ⟨hR', hT'⟩ := hR'
+        cases hR' with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postB_apply SimRtValTy.panic') $$ W H₃
+        | val hv₁ =>
+          obtain ⟨w₁, hop₁, hw₁⟩ := BinOpHasType.eval_sound hop hT hT'
+          obtain ⟨w₂, hop₂, hw⟩ := evalBinOp_sim hv₀ hv₁ hop₁
+          simp only [bindVal_val, hop₁, hop₂]
+          iapply (postB_apply (SimRtValTy.val' hw hw₁)) $$ W H₃
+  | .pair hs₀ hs₁ =>
+    cases hwt with
+    | pair h₀ h₁ =>
+      rw [wpStep_pair, wp_pair]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h₀ hs₀) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv₀ =>
+        simp only [bindVal_val]
+        iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h₁ hs₁) $$ Hk [W] H₂
+        iintro %r₁' %r₂' %hR' H₃
+        obtain ⟨hR', hT'⟩ := hR'
+        cases hR' with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postB_apply SimRtValTy.panic') $$ W H₃
+        | val hv₁ =>
+          simp only [bindVal_val]
+          iapply (postB_apply (SimRtValTy.val' (.pair hv₀ hv₁) (.pair hT hT'))) $$ W H₃
+  | .fst hs =>
+    cases hwt with
+    | fst h =>
+      rw [wpStep_fst, wp_fst]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        obtain ⟨a, b, rfl, ha, _⟩ := ValHasType.canonical_pair hT
+        cases hv with
+        | pair hva _ =>
+          simp only [bindVal_val]
+          iapply (postB_apply (SimRtValTy.val' hva ha)) $$ W H₂
+  | .snd hs =>
+    cases hwt with
+    | snd h =>
+      rw [wpStep_snd, wp_snd]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        obtain ⟨a, b, rfl, _, hb⟩ := ValHasType.canonical_pair hT
+        cases hv with
+        | pair _ hvb =>
+          simp only [bindVal_val]
+          iapply (postB_apply (SimRtValTy.val' hvb hb)) $$ W H₂
+  | .inl hs =>
+    cases hwt with
+    | inl h =>
+      rw [wpStep_inl, wp_inl]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        iapply (postB_apply (SimRtValTy.val' (.inl hv) (.inl hT))) $$ W H₂
+  | .inr hs =>
+    cases hwt with
+    | inr h =>
+      rw [wpStep_inr, wp_inr]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        iapply (postB_apply (SimRtValTy.val' (.inr hv) (.inr hT))) $$ W H₂
+  | .matchSum (x₀ := x₀) (x₁ := x₁) hs hs₀ hs₁ =>
+    cases hwt with
+    | matchSum h h₀ h₁ =>
+      rw [wpStep_matchSum, wp_matchSum]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        rcases ValHasType.canonical_sum hT with ⟨a, rfl, ha⟩ | ⟨a, rfl, ha⟩
+        · cases hv with
+          | inl hva =>
+            iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₀ ha)
+              (SimExpr.subst_top x₀ hs₀ hva)) $$ Hk W H₂
+        · cases hv with
+          | inr hva =>
+            iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₁ ha)
+              (SimExpr.subst_top x₁ hs₁ hva)) $$ Hk W H₂
+  | .ite hsc hst hse =>
+    cases hwt with
+    | ite hc ht he =>
+      rw [wpStep_ite, wp_ite]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ hc hsc) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        obtain ⟨b, rfl⟩ := ValHasType.canonical_bool hT
+        cases hv
+        cases b
+        · iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ he hse) $$ Hk W H₂
+        · iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ ht hst) $$ Hk W H₂
+  | .letIn x hs₀ hs₁ =>
+    cases hwt with
+    | letIn h₁ h₂ =>
+      rw [wpStep_letIn, wp_letIn]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h₁ hs₀) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₂ hT)
+          (SimExpr.subst_top x hs₁ hv)) $$ Hk W H₂
+  | .lam x hb =>
+    cases hwt with
+    | lam hbody =>
+      rw [wpStep_lam, wp_lam]
+      iintro #_ W H
+      iapply (postB_apply (SimRtValTy.val' (.lam x hb) (.lam hbody))) $$ W H
+  | .app hsf hsa =>
+    cases hwt with
+    | app hef hea =>
+      rw [wpStep_app, wp_app]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ hef hsf) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        obtain ⟨x, body, rfl, hbody⟩ := ValHasType.canonical_fn hT
+        cases hv with
+        | lam _ hb =>
+          iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ hea hsa) $$ Hk [W] H₂
+          iintro %r₁' %r₂' %hR' H₃
+          obtain ⟨hR', hT'⟩ := hR'
+          cases hR' with
+          | panic =>
+            simp only [bindVal_panic]
+            iapply (postB_apply SimRtValTy.panic') $$ W H₃
+          | val hva =>
+            simp only [bindVal_val]
+            iapply (contB_apply (HasType.subst hbody hT') (SimExpr.subst_top x hb hva)) $$ Hk W H₃
+  | .call fn has =>
+    cases hwt with
+    | @call _ _ _ fd₁ hfind hargs =>
+      rw [wpStep_call, wp_call]
+      iintro #Hk W H
+      iapply (wpStepArgs_bwd hprog_wt hprog _ _ _ _ _ _ _ hargs has) $$ Hk [W] H
+      iintro %o₁ %o₂ %hO H₂
+      rcases o₁ with _ | vs₁ <;> rcases o₂ with _ | vs₂ <;> simp only [SimArgsOut] at hO
+      · iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      · obtain ⟨hvs, hts⟩ := hO
+        obtain ⟨fd₂, hfind₂, hfd⟩ := hprog.findFun?_some hfind
+        have hlen₁ : fd₁.params.length = vs₁.length := by
+          have h1 := hts.length_eq
+          simp only [List.length_map] at h1
+          omega
+        have hlen₂ : fd₂.params.length = vs₂.length := by
+          rw [← hfd.params_eq, hlen₁, hvs.length_eq]
+        have hbody_ty : HasType prog₁ []
+            (fd₁.body.substMany ((fd₁.params.map Prod.fst).zip vs₁)) fd₁.retTy := by
+          have hfd_wt : HasType prog₁ (fd₁.params ++ []) fd₁.body fd₁.retTy := by
+            rw [List.append_nil]; exact hprog_wt fd₁ (Prog.findFun?_mem hfind)
+          exact HasType.substMany hfd_wt hts
+        have hbody_sim : SimExpr [] (fd₁.body.substMany ((fd₁.params.map Prod.fst).zip vs₁))
+            (fd₂.body.substMany ((fd₂.params.map Prod.fst).zip vs₂)) := by
+          have hlen_par : (fd₁.params.map Prod.fst).length = vs₁.length := by
+            rw [List.length_map, hlen₁]
+          have hsub := SimExpr.substMany hvs hlen_par hfd.body_sim
+          rw [hfd.params_eq] at hsub ⊢
+          exact hsub
+        dsimp only [argsPost]
+        simp only [hfind, hfind₂, hlen₁, hlen₂, ↓reduceIte]
+        iapply (contB_apply hbody_ty hbody_sim) $$ Hk W H₂
+  | .loop x hsi hsb =>
+    cases hwt with
+    | loop hinit hbody =>
+      rw [wpStep_loop, wp_loop]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ hinit hsi) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postB_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ (HasType.subst hbody hT)
+          (SimExpr.subst_top x hsb hv)) $$ Hk [W] H₂
+        iintro %r₁' %r₂' %hR' H₃
+        obtain ⟨hR', hT'⟩ := hR'
+        cases hR' with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postB_apply SimRtValTy.panic') $$ W H₃
+        | val hv' =>
+          simp only [bindVal_val]
+          rcases ValHasType.canonical_sum hT' with ⟨a, rfl, ha⟩ | ⟨a, rfl, ha⟩
+          · cases hv' with
+            | inl hva =>
+              iapply (contB_apply (HasType.loop (.val ha) hbody)
+                (SimExpr.loop x (.val hva) hsb)) $$ Hk W H₃
+          · cases hv' with
+            | inr hva => iapply (postB_apply (SimRtValTy.val' hva ha)) $$ W H₃
+  | .redLetSimple x hc hs₂ hcan hb =>
+    cases hwt with
+    | letIn h₁ h₂ =>
+      obtain ⟨v₁, hev, hT, hval⟩ := evalSimple_of_congr_simple hc hs₂ h₁
+      rw [wpStep_letIn, wpStep_of_evalSimple _ hev, bindVal_val]
+      exact wpStep_bwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₂ hT)
+        (hb.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu) (fun hf => hval hf))
+  | .redAppSimple x hb hc hs₂ hcan =>
+    cases hwt with
+    | app hef hea =>
+      cases hef with
+      | lam hbody =>
+        obtain ⟨v₁, hev, hT, hval⟩ := evalSimple_of_congr_simple hc hs₂ hea
+        rw [wpStep_app, wpStep_lam, bindVal_val, wpStep_of_evalSimple _ hev, bindVal_val]
+        iintro #Hk W H
+        iapply (contB_apply (HasType.subst hbody hT)
+          (hb.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu)
+            (fun hf => hval hf))) $$ Hk W H
+  | .redAppToLet x hb ha =>
+    cases hwt with
+    | app hef hea =>
+      cases hef with
+      | lam hbody =>
+        rw [wpStep_app, wpStep_lam, bindVal_val, wp_letIn]
+        iintro #Hk W H
+        iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ hea ha) $$ Hk [W] H
+        iintro %r₁ %r₂ %hR H₂
+        obtain ⟨hR, hT⟩ := hR
+        cases hR with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postB_apply SimRtValTy.panic') $$ W H₂
+        | val hv =>
+          simp only [bindVal_val]
+          iapply (contB_apply (HasType.subst hbody hT) (hb.subst x hv).toSimExpr) $$ Hk W H₂
+  | .redAppId x ha =>
+    cases hwt with
+    | app hef hea =>
+      cases hef with
+      | lam hbody =>
+        cases hbody with
+        | var hlook =>
+          simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
+          subst hlook
+          rw [wpStep_app, wpStep_lam, bindVal_val]
+          iintro #Hk W H
+          iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ hea ha) $$ Hk [W] H
+          iintro %r₁ %r₂ %hR H₂
+          obtain ⟨hR, hT⟩ := hR
+          cases hR with
+          | panic =>
+            simp only [bindVal_panic]
+            iapply (postB_apply SimRtValTy.panic') $$ W H₂
+          | val hv =>
+            simp only [bindVal_val, subst_var_same]
+            iapply (contB_apply (.val hT) (.val hv)) $$ Hk W [H₂]
+            rw [wp_val]
+            iexact H₂
+  | .redLetId x ha =>
+    cases hwt with
+    | letIn h₁ h₂ =>
+      cases h₂ with
+      | var hlook =>
+        simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
+        subst hlook
+        rw [wpStep_letIn]
+        simp only [subst_var_same, wpStep_val, bindVal_eta]
+        exact wpStep_bwd hprog_wt hprog _ _ _ _ _ h₁ ha
+  | .redFstPair hc₀ hc₁ hs₁ =>
+    cases hwt with
+    | fst h =>
+      cases h with
+      | pair h₀ h₁ =>
+        obtain ⟨w, hev, _, _⟩ := evalSimple_of_congr_simple hc₁ hs₁ h₁
+        rw [wpStep_fst, wpStep_pair]
+        simp only [wpStep_of_evalSimple _ hev, bindVal_val, bindVal_bindVal_eta]
+        exact wpStep_bwd hprog_wt hprog _ _ _ _ _ h₀ hc₀.toSimExpr
+  | .redSndPair hc₀ hc₁ hs₀ =>
+    cases hwt with
+    | snd h =>
+      cases h with
+      | pair h₀ h₁ =>
+        obtain ⟨w, hev, _, _⟩ := evalSimple_of_congr_simple hc₀ hs₀ h₀
+        rw [wpStep_snd, wpStep_pair, wpStep_of_evalSimple _ hev, bindVal_val]
+        simp only [bindVal_val, bindVal_bindVal_eta]
+        exact wpStep_bwd hprog_wt hprog _ _ _ _ _ h₁ hc₁.toSimExpr
+  | .redFstValPair hv₀ hv₁ =>
+    cases hwt with
+    | fst h =>
+      cases h with
+      | val hv =>
+        cases hv with
+        | pair ht₀ ht₁ =>
+          rw [wpStep_fst, wpStep_val, bindVal_val, wp_val]
+          iintro #_ W H
+          iapply (postB_apply (SimRtValTy.val' hv₀ ht₀)) $$ W H
+  | .redSndValPair hv₀ hv₁ =>
+    cases hwt with
+    | snd h =>
+      cases h with
+      | val hv =>
+        cases hv with
+        | pair ht₀ ht₁ =>
+          rw [wpStep_snd, wpStep_val, bindVal_val, wp_val]
+          iintro #_ W H
+          iapply (postB_apply (SimRtValTy.val' hv₁ ht₁)) $$ W H
+termination_by 2 * e₁.numNodes
+decreasing_by
+  all_goals
+    simp_wf
+    (try simp only [Expr.numNodes_subst])
+    simp only [Expr.numNodes] at *
+    omega
+
+/-- **Backward one-step structural simulation of argument lists.** -/
+theorem wpStepArgs_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
+    (hprog : SimProg prog₁ prog₂) {k₁ : Cont PROP}
+    (as₁ as₂ : List Expr) (τs : List Ty) (Ψ₁ Ψ₂ : Post PROP) (K₁ K₂ : List Val → PROP)
+    (hwt : ArgsHaveType prog₁ [] as₁ τs) (hsim : SimArgs [] as₁ as₂) :
+    ⊢ □ ContB prog₁ prog₂ k₁ -∗ ArgsPostB prog₁ τs Ψ₂ Ψ₁ K₂ K₁ -∗ wpArgs prog₂ as₂ Ψ₂ K₂ -∗
+      wpStepArgs prog₁ k₁ as₁ Ψ₁ K₁ := by
+  match hsim with
+  | .nil =>
+    cases hwt with
+    | nil =>
+      rw [wpArgs_nil, wpStepArgs_nil]
+      iintro #_ W H
+      iapply (argsPostB_apply (o₁ := some []) (o₂ := some []) ⟨.nil, .nil⟩) $$ W H
+  | .cons (e₁ := e) hs hss =>
+    cases hwt with
+    | cons h hs' =>
+      have hpos := e.numNodes_pos
+      rw [wpArgs_cons, wpStepArgs_cons]
+      iintro #Hk W H
+      iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (argsPostB_apply (o₁ := none) (o₂ := none) trivial) $$ W H₂
+      | @val v₁ v₂ hv =>
+        simp only [bindVal_val]
+        iapply (wpStepArgs_bwd hprog_wt hprog _ _ _ _ _ _ _ hs' hss) $$ Hk [W] H₂
+        iintro %o₁ %o₂ %hO H₃
+        rcases o₁ with _ | vs₁ <;> rcases o₂ with _ | vs₂ <;> simp only [SimArgsOut] at hO
+        · iapply (argsPostB_apply (o₁ := none) (o₂ := none) trivial) $$ W H₃
+        · iapply (argsPostB_apply (o₁ := some (v₁ :: vs₁)) (o₂ := some (v₂ :: vs₂))
+            ⟨.cons hv hO.1, .cons hT hO.2⟩) $$ W H₃
+termination_by 2 * Expr.numNodesList as₁ + 1
+decreasing_by
+  all_goals
+    simp_wf
+    simp only [Expr.numNodesList] at *
+    omega
+end
+
+end Backward
+
+/-! ### Forward Simulation (`wp` of the source implies `wp` of the simplified term) -/
+
+section Forward
+
+variable {PROP : Type u} [BI PROP]
+
+/-- Forward result transfer: typed results of the left-hand side transfer to related results
+    of the right-hand side. -/
+abbrev PostF (prog₁ : Prog) (τ : Ty) (Ψ₁ Ψ₂ : Post PROP) : PROP :=
+  iprop(∀ (r₁ r₂ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Ψ₁ r₁ -∗ Ψ₂ r₂)
+
+/-- Forward continuation hypothesis: the right continuation `k₂` simulates `wp prog₁`. -/
+abbrev ContF (prog₁ : Prog) (k₂ : Cont PROP) : PROP :=
+  iprop(∀ (e₁ e₂ : Expr) (τ : Ty) (_ : HasType prog₁ [] e₁ τ ∧ SimExpr [] e₁ e₂)
+    (Ψ₁ Ψ₂ : Post PROP), PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp prog₁ e₁ Ψ₁ -∗ k₂ e₂ Ψ₂)
+
+/-- Forward argument-list result transfer. -/
+abbrev ArgsPostF (prog₁ : Prog) (τs : List Ty) (Ψ₁ Ψ₂ : Post PROP)
+    (K₁ K₂ : List Val → PROP) : PROP :=
+  iprop(∀ (o₁ o₂ : Option (List Val)) (_ : SimArgsOut prog₁ τs o₁ o₂),
+    argsPost Ψ₁ K₁ o₁ -∗ argsPost Ψ₂ K₂ o₂)
+
+theorem postF_apply {prog₁ : Prog} {τ : Ty} {r₁ r₂ : RtVal} {Ψ₁ Ψ₂ : Post PROP}
+    (hR : SimRtValTy prog₁ τ r₁ r₂) :
+    ⊢ PostF prog₁ τ Ψ₁ Ψ₂ -∗ Ψ₁ r₁ -∗ Ψ₂ r₂ := by
+  iintro W H
+  iapply W $$ %r₁ %r₂ %hR H
+
+theorem contF_apply {prog₁ : Prog} {k₂ : Cont PROP} {e₁ e₂ : Expr} {τ : Ty}
+    {Ψ₁ Ψ₂ : Post PROP} (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
+    ⊢ ContF prog₁ k₂ -∗ PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp prog₁ e₁ Ψ₁ -∗ k₂ e₂ Ψ₂ := by
+  iintro Hk W H
+  iapply Hk $$ %e₁ %e₂ %τ %⟨hwt, hsim⟩ %Ψ₁ %Ψ₂ W H
+
+theorem argsPostF_apply {prog₁ : Prog} {τs : List Ty} {o₁ o₂ : Option (List Val)}
+    {Ψ₁ Ψ₂ : Post PROP} {K₁ K₂ : List Val → PROP} (hO : SimArgsOut prog₁ τs o₁ o₂) :
+    ⊢ ArgsPostF prog₁ τs Ψ₁ Ψ₂ K₁ K₂ -∗ argsPost Ψ₁ K₁ o₁ -∗ argsPost Ψ₂ K₂ o₂ := by
+  iintro W H
+  iapply W $$ %o₁ %o₂ %hO H
+
+theorem fwd_val {prog₁ prog₂ : Prog} {k₂ : Cont PROP} {v₁ : Val} {e₂ : Expr} {τ : Ty}
+    {Ψ₁ Ψ₂ : Post PROP}
+    (hsim : SimExpr [] (.val v₁) e₂) (hwt : HasType prog₁ [] (.val v₁) τ) :
+    ⊢ PostF prog₁ τ Ψ₁ Ψ₂ -∗ Ψ₁ (.val v₁) -∗ wpStep prog₂ k₂ e₂ Ψ₂ := by
+  obtain ⟨v₂, he, hsv⟩ := evalSimple_of_simExpr_val hsim
+  have hv : ValHasType prog₁ v₁ τ := by cases hwt with | val h => exact h
+  rw [wpStep_of_evalSimple _ he]
+  exact postF_apply (SimRtValTy.val' hsv hv)
+
+mutual
+/-- **Forward one-step structural simulation.** -/
+theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
+    (hprog : SimProg prog₁ prog₂) {k₂ : Cont PROP}
+    (e₁ e₂ : Expr) (τ : Ty) (Ψ₁ Ψ₂ : Post PROP)
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
+    ⊢ □ ContF prog₁ k₂ -∗ PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp prog₁ e₁ Ψ₁ -∗
+      wpStep prog₂ k₂ e₂ Ψ₂ := by
+  match hsim with
+  | .val hv =>
+    rw [wp_val]; iintro #_ W H; iapply (fwd_val (.val hv) hwt) $$ W H
+  | .valLam x hfree hb =>
+    rw [wp_val]; iintro #_ W H; iapply (fwd_val (.valLam x hfree hb) hwt) $$ W H
+  | .valPair h₀ h₁ =>
+    rw [wp_val]; iintro #_ W H; iapply (fwd_val (.valPair h₀ h₁) hwt) $$ W H
+  | .valInl h =>
+    rw [wp_val]; iintro #_ W H; iapply (fwd_val (.valInl h) hwt) $$ W H
+  | .valInr h =>
+    rw [wp_val]; iintro #_ W H; iapply (fwd_val (.valInr h) hwt) $$ W H
+  | .valFst h =>
+    rw [wp_val]; iintro #_ W H; iapply (fwd_val (.valFst h) hwt) $$ W H
+  | .valSnd h =>
+    rw [wp_val]; iintro #_ W H; iapply (fwd_val (.valSnd h) hwt) $$ W H
+  | .var x => cases hwt with | var h => simp at h
+  | .panic =>
+    rw [wpStep_panic, wp_panic]; iintro #_ W H
+    iapply (postF_apply SimRtValTy.panic') $$ W H
+  | .unop op hs =>
+    cases hwt with
+    | unop ha hop =>
+      rw [wpStep_unop, wp_unop]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ ha hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        obtain ⟨w₁, hop₁, hw₁⟩ := UnOpHasType.eval_sound hop hT
+        obtain ⟨w₂, hop₂, hw⟩ := evalUnOp_sim hv hop₁
+        simp only [bindVal_val, hop₁, hop₂]
+        iapply (postF_apply (SimRtValTy.val' hw hw₁)) $$ W H₂
+  | .binop op hs₀ hs₁ =>
+    cases hwt with
+    | binop h₀ h₁ hop =>
+      rw [wpStep_binop, wp_binop]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h₀ hs₀) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv₀ =>
+        simp only [bindVal_val]
+        iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h₁ hs₁) $$ Hk [W] H₂
+        iintro %r₁' %r₂' %hR' H₃
+        obtain ⟨hR', hT'⟩ := hR'
+        cases hR' with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postF_apply SimRtValTy.panic') $$ W H₃
+        | val hv₁ =>
+          obtain ⟨w₁, hop₁, hw₁⟩ := BinOpHasType.eval_sound hop hT hT'
+          obtain ⟨w₂, hop₂, hw⟩ := evalBinOp_sim hv₀ hv₁ hop₁
+          simp only [bindVal_val, hop₁, hop₂]
+          iapply (postF_apply (SimRtValTy.val' hw hw₁)) $$ W H₃
+  | .pair hs₀ hs₁ =>
+    cases hwt with
+    | pair h₀ h₁ =>
+      rw [wpStep_pair, wp_pair]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h₀ hs₀) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv₀ =>
+        simp only [bindVal_val]
+        iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h₁ hs₁) $$ Hk [W] H₂
+        iintro %r₁' %r₂' %hR' H₃
+        obtain ⟨hR', hT'⟩ := hR'
+        cases hR' with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postF_apply SimRtValTy.panic') $$ W H₃
+        | val hv₁ =>
+          simp only [bindVal_val]
+          iapply (postF_apply (SimRtValTy.val' (.pair hv₀ hv₁) (.pair hT hT'))) $$ W H₃
+  | .fst hs =>
+    cases hwt with
+    | fst h =>
+      rw [wpStep_fst, wp_fst]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        obtain ⟨a, b, rfl, ha, _⟩ := ValHasType.canonical_pair hT
+        cases hv with
+        | pair hva _ =>
+          simp only [bindVal_val]
+          iapply (postF_apply (SimRtValTy.val' hva ha)) $$ W H₂
+  | .snd hs =>
+    cases hwt with
+    | snd h =>
+      rw [wpStep_snd, wp_snd]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        obtain ⟨a, b, rfl, _, hb⟩ := ValHasType.canonical_pair hT
+        cases hv with
+        | pair _ hvb =>
+          simp only [bindVal_val]
+          iapply (postF_apply (SimRtValTy.val' hvb hb)) $$ W H₂
+  | .inl hs =>
+    cases hwt with
+    | inl h =>
+      rw [wpStep_inl, wp_inl]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        iapply (postF_apply (SimRtValTy.val' (.inl hv) (.inl hT))) $$ W H₂
+  | .inr hs =>
+    cases hwt with
+    | inr h =>
+      rw [wpStep_inr, wp_inr]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        iapply (postF_apply (SimRtValTy.val' (.inr hv) (.inr hT))) $$ W H₂
+  | .matchSum (x₀ := x₀) (x₁ := x₁) hs hs₀ hs₁ =>
+    cases hwt with
+    | matchSum h h₀ h₁ =>
+      rw [wpStep_matchSum, wp_matchSum]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        rcases ValHasType.canonical_sum hT with ⟨a, rfl, ha⟩ | ⟨a, rfl, ha⟩
+        · cases hv with
+          | inl hva =>
+            iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₀ ha)
+              (SimExpr.subst_top x₀ hs₀ hva)) $$ Hk W H₂
+        · cases hv with
+          | inr hva =>
+            iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₁ ha)
+              (SimExpr.subst_top x₁ hs₁ hva)) $$ Hk W H₂
+  | .ite hsc hst hse =>
+    cases hwt with
+    | ite hc ht he =>
+      rw [wpStep_ite, wp_ite]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ hc hsc) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        obtain ⟨b, rfl⟩ := ValHasType.canonical_bool hT
+        cases hv
+        cases b
+        · iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ he hse) $$ Hk W H₂
+        · iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ ht hst) $$ Hk W H₂
+  | .letIn x hs₀ hs₁ =>
+    cases hwt with
+    | letIn h₁ h₂ =>
+      rw [wpStep_letIn, wp_letIn]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h₁ hs₀) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₂ hT)
+          (SimExpr.subst_top x hs₁ hv)) $$ Hk W H₂
+  | .lam x hb =>
+    cases hwt with
+    | lam hbody =>
+      rw [wpStep_lam, wp_lam]
+      iintro #_ W H
+      iapply (postF_apply (SimRtValTy.val' (.lam x hb) (.lam hbody))) $$ W H
+  | .app hsf hsa =>
+    cases hwt with
+    | app hef hea =>
+      rw [wpStep_app, wp_app]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ hef hsf) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        obtain ⟨x, body, rfl, hbody⟩ := ValHasType.canonical_fn hT
+        cases hv with
+        | lam _ hb =>
+          iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ hea hsa) $$ Hk [W] H₂
+          iintro %r₁' %r₂' %hR' H₃
+          obtain ⟨hR', hT'⟩ := hR'
+          cases hR' with
+          | panic =>
+            simp only [bindVal_panic]
+            iapply (postF_apply SimRtValTy.panic') $$ W H₃
+          | val hva =>
+            simp only [bindVal_val]
+            iapply (contF_apply (HasType.subst hbody hT') (SimExpr.subst_top x hb hva)) $$ Hk W H₃
+  | .call fn has =>
+    cases hwt with
+    | @call _ _ _ fd₁ hfind hargs =>
+      rw [wpStep_call, wp_call]
+      iintro #Hk W H
+      iapply (wpStepArgs_fwd hprog_wt hprog _ _ _ _ _ _ _ hargs has) $$ Hk [W] H
+      iintro %o₁ %o₂ %hO H₂
+      rcases o₁ with _ | vs₁ <;> rcases o₂ with _ | vs₂ <;> simp only [SimArgsOut] at hO
+      · iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      · obtain ⟨hvs, hts⟩ := hO
+        obtain ⟨fd₂, hfind₂, hfd⟩ := hprog.findFun?_some hfind
+        have hlen₁ : fd₁.params.length = vs₁.length := by
+          have h1 := hts.length_eq
+          simp only [List.length_map] at h1
+          omega
+        have hlen₂ : fd₂.params.length = vs₂.length := by
+          rw [← hfd.params_eq, hlen₁, hvs.length_eq]
+        have hbody_ty : HasType prog₁ []
+            (fd₁.body.substMany ((fd₁.params.map Prod.fst).zip vs₁)) fd₁.retTy := by
+          have hfd_wt : HasType prog₁ (fd₁.params ++ []) fd₁.body fd₁.retTy := by
+            rw [List.append_nil]; exact hprog_wt fd₁ (Prog.findFun?_mem hfind)
+          exact HasType.substMany hfd_wt hts
+        have hbody_sim : SimExpr [] (fd₁.body.substMany ((fd₁.params.map Prod.fst).zip vs₁))
+            (fd₂.body.substMany ((fd₂.params.map Prod.fst).zip vs₂)) := by
+          have hlen_par : (fd₁.params.map Prod.fst).length = vs₁.length := by
+            rw [List.length_map, hlen₁]
+          have hsub := SimExpr.substMany hvs hlen_par hfd.body_sim
+          rw [hfd.params_eq] at hsub ⊢
+          exact hsub
+        dsimp only [argsPost]
+        simp only [hfind, hfind₂, hlen₁, hlen₂, ↓reduceIte]
+        iapply (contF_apply hbody_ty hbody_sim) $$ Hk W H₂
+  | .loop x hsi hsb =>
+    cases hwt with
+    | loop hinit hbody =>
+      rw [wpStep_loop, wp_loop]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ hinit hsi) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (postF_apply SimRtValTy.panic') $$ W H₂
+      | val hv =>
+        simp only [bindVal_val]
+        iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ (HasType.subst hbody hT)
+          (SimExpr.subst_top x hsb hv)) $$ Hk [W] H₂
+        iintro %r₁' %r₂' %hR' H₃
+        obtain ⟨hR', hT'⟩ := hR'
+        cases hR' with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postF_apply SimRtValTy.panic') $$ W H₃
+        | val hv' =>
+          simp only [bindVal_val]
+          rcases ValHasType.canonical_sum hT' with ⟨a, rfl, ha⟩ | ⟨a, rfl, ha⟩
+          · cases hv' with
+            | inl hva =>
+              iapply (contF_apply (HasType.loop (.val ha) hbody)
+                (SimExpr.loop x (.val hva) hsb)) $$ Hk W H₃
+          · cases hv' with
+            | inr hva => iapply (postF_apply (SimRtValTy.val' hva ha)) $$ W H₃
+  | .redLetSimple x hc hs₂ hcan hb =>
+    cases hwt with
+    | letIn h₁ h₂ =>
+      obtain ⟨v₁, hev, hT, hval⟩ := evalSimple_of_congr_simple hc hs₂ h₁
+      rw [wp_letIn, wp_of_evalSimple hev, bindVal_val]
+      exact wpStep_fwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₂ hT)
+        (hb.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu) (fun hf => hval hf))
+  | .redAppSimple x hb hc hs₂ hcan =>
+    cases hwt with
+    | app hef hea =>
+      cases hef with
+      | lam hbody =>
+        obtain ⟨v₁, hev, hT, hval⟩ := evalSimple_of_congr_simple hc hs₂ hea
+        rw [wp_app, wp_lam, bindVal_val, wp_of_evalSimple hev, bindVal_val]
+        exact wpStep_fwd hprog_wt hprog _ _ _ _ _ (HasType.subst hbody hT)
+          (hb.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu)
+            (fun hf => hval hf))
+  | .redAppToLet x hb ha =>
+    cases hwt with
+    | app hef hea =>
+      cases hef with
+      | lam hbody =>
+        rw [wp_app, wp_lam, bindVal_val, wpStep_letIn]
+        iintro #Hk W H
+        iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ hea ha) $$ Hk [W] H
+        iintro %r₁ %r₂ %hR H₂
+        obtain ⟨hR, hT⟩ := hR
+        cases hR with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postF_apply SimRtValTy.panic') $$ W H₂
+        | val hv =>
+          simp only [bindVal_val]
+          iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ (HasType.subst hbody hT)
+            (hb.subst x hv).toSimExpr) $$ Hk W H₂
+  | .redAppId x ha =>
+    cases hwt with
+    | app hef hea =>
+      cases hef with
+      | lam hbody =>
+        cases hbody with
+        | var hlook =>
+          simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
+          subst hlook
+          rw [wp_app, wp_lam, bindVal_val]
+          simp only [subst_var_same, wp_val, bindVal_eta]
+          exact wpStep_fwd hprog_wt hprog _ _ _ _ _ hea ha
+  | .redLetId x ha =>
+    cases hwt with
+    | letIn h₁ h₂ =>
+      cases h₂ with
+      | var hlook =>
+        simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
+        subst hlook
+        rw [wp_letIn]
+        simp only [subst_var_same, wp_val, bindVal_eta]
+        exact wpStep_fwd hprog_wt hprog _ _ _ _ _ h₁ ha
+  | .redFstPair hc₀ hc₁ hs₁ =>
+    cases hwt with
+    | fst h =>
+      cases h with
+      | pair h₀ h₁ =>
+        obtain ⟨w, hev, _, _⟩ := evalSimple_of_congr_simple hc₁ hs₁ h₁
+        rw [wp_fst, wp_pair]
+        simp only [wp_of_evalSimple hev, bindVal_val, bindVal_bindVal_eta]
+        exact wpStep_fwd hprog_wt hprog _ _ _ _ _ h₀ hc₀.toSimExpr
+  | .redSndPair hc₀ hc₁ hs₀ =>
+    cases hwt with
+    | snd h =>
+      cases h with
+      | pair h₀ h₁ =>
+        obtain ⟨w, hev, _, _⟩ := evalSimple_of_congr_simple hc₀ hs₀ h₀
+        rw [wp_snd, wp_pair, wp_of_evalSimple hev, bindVal_val]
+        simp only [bindVal_val, bindVal_bindVal_eta]
+        exact wpStep_fwd hprog_wt hprog _ _ _ _ _ h₁ hc₁.toSimExpr
+  | .redFstValPair hv₀ hv₁ =>
+    cases hwt with
+    | fst h =>
+      cases h with
+      | val hv =>
+        cases hv with
+        | pair ht₀ ht₁ =>
+          rw [wp_fst_val, wpStep_val]
+          iintro #_ W H
+          iapply (postF_apply (SimRtValTy.val' hv₀ ht₀)) $$ W H
+  | .redSndValPair hv₀ hv₁ =>
+    cases hwt with
+    | snd h =>
+      cases h with
+      | val hv =>
+        cases hv with
+        | pair ht₀ ht₁ =>
+          rw [wp_snd_val, wpStep_val]
+          iintro #_ W H
+          iapply (postF_apply (SimRtValTy.val' hv₁ ht₁)) $$ W H
+termination_by 2 * e₁.numNodes
+decreasing_by
+  all_goals
+    simp_wf
+    (try simp only [Expr.numNodes_subst])
+    simp only [Expr.numNodes] at *
+    omega
+
+/-- **Forward one-step structural simulation of argument lists.** -/
+theorem wpStepArgs_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
+    (hprog : SimProg prog₁ prog₂) {k₂ : Cont PROP}
+    (as₁ as₂ : List Expr) (τs : List Ty) (Ψ₁ Ψ₂ : Post PROP) (K₁ K₂ : List Val → PROP)
+    (hwt : ArgsHaveType prog₁ [] as₁ τs) (hsim : SimArgs [] as₁ as₂) :
+    ⊢ □ ContF prog₁ k₂ -∗ ArgsPostF prog₁ τs Ψ₁ Ψ₂ K₁ K₂ -∗ wpArgs prog₁ as₁ Ψ₁ K₁ -∗
+      wpStepArgs prog₂ k₂ as₂ Ψ₂ K₂ := by
+  match hsim with
+  | .nil =>
+    cases hwt with
+    | nil =>
+      rw [wpArgs_nil, wpStepArgs_nil]
+      iintro #_ W H
+      iapply (argsPostF_apply (o₁ := some []) (o₂ := some []) ⟨.nil, .nil⟩) $$ W H
+  | .cons (e₁ := e) hs hss =>
+    cases hwt with
+    | cons h hs' =>
+      have hpos := e.numNodes_pos
+      rw [wpArgs_cons, wpStepArgs_cons]
+      iintro #Hk W H
+      iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ h hs) $$ Hk [W] H
+      iintro %r₁ %r₂ %hR H₂
+      obtain ⟨hR, hT⟩ := hR
+      cases hR with
+      | panic =>
+        simp only [bindVal_panic]
+        iapply (argsPostF_apply (o₁ := none) (o₂ := none) trivial) $$ W H₂
+      | @val v₁ v₂ hv =>
+        simp only [bindVal_val]
+        iapply (wpStepArgs_fwd hprog_wt hprog _ _ _ _ _ _ _ hs' hss) $$ Hk [W] H₂
+        iintro %o₁ %o₂ %hO H₃
+        rcases o₁ with _ | vs₁ <;> rcases o₂ with _ | vs₂ <;> simp only [SimArgsOut] at hO
+        · iapply (argsPostF_apply (o₁ := none) (o₂ := none) trivial) $$ W H₃
+        · iapply (argsPostF_apply (o₁ := some (v₁ :: vs₁)) (o₂ := some (v₂ :: vs₂))
+            ⟨.cons hv hO.1, .cons hT hO.2⟩) $$ W H₃
+termination_by 2 * Expr.numNodesList as₁ + 1
+decreasing_by
+  all_goals
+    simp_wf
+    simp only [Expr.numNodesList] at *
+    omega
+end
+
+
+end Forward
+
+/-! ### One-Step `wp` Simulation (Coinduction) -/
+
+section OneStep
+
+variable {PROP : Type u} [BI PROP]
+
+/-- **Forward one-step `wp` simulation**: `wp` of the source, with a postcondition that holds for
+    all simulated results, implies `wp` of the simulated term. -/
+theorem wp_of_simExpr {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
+    (hprog : SimProg prog₁ prog₂) {e₁ e₂ : Expr} {τ : Ty}
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) (Φ : Post PROP) :
+    wp prog₁ e₁ (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Φ r₂)) ⊢
+      wp prog₂ e₂ Φ := by
+  let ι := { a : Expr × Expr × Ty × Post PROP // HasType prog₁ [] a.1 a.2.2.1 ∧ SimExpr [] a.1 a.2.1 }
+  iintro H
+  ihave Hcoind : (∀ i : ι,
+      wp prog₁ i.1.1 (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂),
+        i.1.2.2.2 r₂)) -∗ wp prog₂ i.1.2.1 i.1.2.2.2) $$ []
+  · iapply wp_coind_indexed (prog := prog₂) (ι := ι)
+      (target := fun i => i.1.2.1)
+      (Pre := fun i => wp prog₁ i.1.1 (fun r₁ =>
+        iprop(∀ (r₂ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂), i.1.2.2.2 r₂)))
+      (PostSpec := fun i => i.1.2.2.2)
+    iintro !> %rec_k %_ #_ #Hrec %i HPre
+    rcases i with ⟨⟨a₁, a₂, σ, Φ'⟩, hwt', hsim'⟩
+    iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ hwt' hsim') $$ [] [] HPre
+    · iintro !> %b₁ %b₂ %σ' %h %Ψ₁ %Ψ₂ W Hwp
+      iapply Hrec $$ %(⟨(b₁, b₂, σ', Ψ₂), h⟩ : ι) %Ψ₂ [W Hwp] []
+      · iapply wp_wand $$ [W] Hwp
+        iintro %r₁ H₁ %r₂ %hR
+        iapply W $$ %r₁ %r₂ %hR H₁
+      · iintro %r Hr
+        iexact Hr
+    · iintro %r₁ %r₂ %hR H₁
+      iapply H₁ $$ %r₂ %hR
+  iapply Hcoind $$ %(⟨(e₁, e₂, τ, Φ), hwt, hsim⟩ : ι) H
+
+/-- **Backward one-step `wp` simulation**: `wp` of the simulated term, with a postcondition that
+    transfers to all simulated typed source results, implies `wp` of the source. -/
+theorem wp_of_simExpr_symm {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
+    (hprog : SimProg prog₁ prog₂) {e₁ e₂ : Expr} {τ : Ty}
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) (Φ : Post PROP) :
+    wp prog₂ e₂ (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Φ r₁)) ⊢
+      wp prog₁ e₁ Φ := by
+  let ι := { a : Expr × Expr × Ty × Post PROP // HasType prog₁ [] a.1 a.2.2.1 ∧ SimExpr [] a.1 a.2.1 }
+  iintro H
+  ihave Hcoind : (∀ i : ι,
+      wp prog₂ i.1.2.1 (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂),
+        i.1.2.2.2 r₁)) -∗ wp prog₁ i.1.1 i.1.2.2.2) $$ []
+  · iapply wp_coind_indexed (prog := prog₁) (ι := ι)
+      (target := fun i => i.1.1)
+      (Pre := fun i => wp prog₂ i.1.2.1 (fun r₂ =>
+        iprop(∀ (r₁ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂), i.1.2.2.2 r₁)))
+      (PostSpec := fun i => i.1.2.2.2)
+    iintro !> %rec_k %_ #_ #Hrec %i HPre
+    rcases i with ⟨⟨a₁, a₂, σ, Φ'⟩, hwt', hsim'⟩
+    iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ hwt' hsim') $$ [] [] HPre
+    · iintro !> %b₁ %b₂ %σ' %h %Ψ₁ %Ψ₂ W Hwp
+      iapply Hrec $$ %(⟨(b₁, b₂, σ', Ψ₁), h⟩ : ι) %Ψ₁ [W Hwp] []
+      · iapply wp_wand $$ [W] Hwp
+        iintro %r₂ H₂ %r₁ %hR
+        iapply W $$ %r₁ %r₂ %hR H₂
+      · iintro %r Hr
+        iexact Hr
+    · iintro %r₁ %r₂ %hR H₂
+      iapply H₂ $$ %r₁ %hR
+  iapply Hcoind $$ %(⟨(e₁, e₂, τ, Φ), hwt, hsim⟩ : ι) H
+
+end OneStep
+
+/-! ### Multi-Step `wp` Simulation and Top-Level Simplifier Correctness -/
+
+section MultiStep
+
+variable {PROP : Type u} [BI PROP]
+
+/-- Forward `k`-step `wp` simulation along a simplification chain. -/
+theorem wp_of_simExprN {k : Nat} {prog₁ prog₂ : Prog} {e₁ e₂ : Expr} {τ : Ty}
+    (hprog : SimFunDeclListN k prog₁ prog₂) (hsim : SimExprN [] k e₁ e₂)
+    (hprog_wt : ProgWellTyped prog₁) (hwt : HasType prog₁ [] e₁ τ) (Φ : Post PROP) :
+    wp prog₁ e₁ (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₂)) ⊢
+      wp prog₂ e₂ Φ := by
+  induction k generalizing prog₁ e₁ with
   | zero =>
-    cases hprog
-    cases hsim
-    refine ⟨res₁, heval, ?_⟩
-    cases res₁ with
-    | val v => exact .val (.refl v)
-    | panic => exact .panic
-    | div => exact .div
+    cases hprog; cases hsim
+    refine wp_mono fun r => ?_
+    iintro H
+    iapply H $$ %r %(SimRtValStar.refl r)
   | succ k ih =>
     cases hprog with
-    | step hp_step hp_rest =>
+    | step hp hp' =>
       cases hsim with
-      | step he_step he_rest =>
-        obtain ⟨res_mid, heval_mid, hr_step⟩ := StepEval.of_simExpr hp_step he_step heval hne
-        have hne_mid : res_mid ≠ .div := by
-          cases hr_step with
-          | val _ => nofun
-          | panic => nofun
-          | div => exact (hne rfl).elim
-        obtain ⟨res₂, heval₂, hr_rest⟩ := ih hp_rest he_rest heval_mid hne_mid
-        exact ⟨res₂, heval₂, SimResultStar.of_step hr_step hr_rest⟩
+      | step hs ht hs' =>
+        have hsp := simProg_of_forall₂ hp
+        refine .trans ?_ (ih hp' hs' (progWellTyped_of_forall₂ hp hprog_wt)
+          ((ht _ _ _ hwt).of_simProg hsp))
+        refine .trans (wp_mono fun r₁ => ?_) (wp_of_simExpr hprog_wt hsp hwt hs _)
+        iintro H %r_mid %hR %r₂ %hR'
+        iapply H $$ %r₂ %(SimRtValStar.step hR.1 hR')
 
-/-- Full recursive semantic evaluation preservation:
-if `e` evaluates to non-diverging result `res₁` in `prog`,
-then `simplify e` evaluates to a simulated result in `simplifyProg prog`. -/
-theorem stepEval_simplify {prog : Prog} {n : Nat} {e : Expr} {res₁ : Result}
-    (heval : StepEval prog n e res₁) (hne : res₁ ≠ .div) :
-    ∃ res₂, StepEval (simplifyProg prog) n (simplify e) res₂ ∧ SimResultStar res₁ res₂ := by
-  obtain ⟨kp, hkp⟩ := simProgN_simplifyProg prog
+/-- Backward `k`-step `wp` simulation along a simplification chain. -/
+theorem wp_of_simExprN_symm {k : Nat} {prog₁ prog₂ : Prog} {e₁ e₂ : Expr} {τ : Ty}
+    (hprog : SimFunDeclListN k prog₁ prog₂) (hsim : SimExprN [] k e₁ e₂)
+    (hprog_wt : ProgWellTyped prog₁) (hwt : HasType prog₁ [] e₁ τ) (Φ : Post PROP) :
+    wp prog₂ e₂ (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₁)) ⊢
+      wp prog₁ e₁ Φ := by
+  induction k generalizing prog₁ e₁ Φ with
+  | zero =>
+    cases hprog; cases hsim
+    refine wp_mono fun r => ?_
+    iintro H
+    iapply H $$ %r %(SimRtValStar.refl r)
+  | succ k ih =>
+    cases hprog with
+    | step hp hp' =>
+      cases hsim with
+      | step hs ht hs' =>
+        have hsp := simProg_of_forall₂ hp
+        refine .trans ?_ (wp_of_simExpr_symm hprog_wt hsp hwt hs Φ)
+        refine .trans (wp_mono fun r₃ => ?_) (ih hp' hs' (progWellTyped_of_forall₂ hp hprog_wt)
+          ((ht _ _ _ hwt).of_simProg hsp) _)
+        iintro H %r_mid %hR' %r₁ %hR
+        iapply H $$ %r₁ %(SimRtValStar.step hR.1 hR')
+
+/-- **Simplifier completeness w.r.t. `wp`**: for a well-typed program and a closed well-typed
+    expression, `wp` of the source (with a postcondition holding for all simulated results)
+    implies `wp` of the simplified expression in the simplified program. -/
+theorem wp_simplify {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
+    (hwt : HasType prog [] e τ) (Φ : Post PROP) :
+    wp prog e (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₂)) ⊢
+      wp (simplifyProg prog) (simplify e) Φ := by
+  obtain ⟨kp, hkp⟩ := simFunDeclListN_simplifyProg prog
   obtain ⟨ke, hke⟩ := simExprN_simplify (bound := []) e
-  exact StepEval.of_simExprN
-    (hkp.mono (Nat.le_max_left kp ke))
-    (hke.mono (Nat.le_max_right kp ke))
-    heval hne
+  exact wp_of_simExprN (hkp.mono (Nat.le_max_left kp ke)) (hke.mono (Nat.le_max_right kp ke))
+    hprog hwt Φ
 
-/-- When `e` evaluates to panic, `simplify e` also evaluates to panic. -/
-theorem stepEval_simplify_panic {prog : Prog} {n : Nat} {e : Expr}
-    (heval : StepEval prog n e .panic) :
-    StepEval (simplifyProg prog) n (simplify e) .panic := by
-  obtain ⟨res₂, heval₂, hr⟩ := stepEval_simplify heval nofun
-  cases hr with
-  | panic => exact heval₂
+/-- **Simplifier soundness w.r.t. `wp`**: for a well-typed program and a closed well-typed
+    expression, `wp` of the simplified expression in the simplified program (with a
+    postcondition transferring to all simulated source results) implies `wp` of the source. -/
+theorem wp_simplify_symm {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
+    (hwt : HasType prog [] e τ) (Φ : Post PROP) :
+    wp (simplifyProg prog) (simplify e)
+        (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₁)) ⊢
+      wp prog e Φ := by
+  obtain ⟨kp, hkp⟩ := simFunDeclListN_simplifyProg prog
+  obtain ⟨ke, hke⟩ := simExprN_simplify (bound := []) e
+  exact wp_of_simExprN_symm (hkp.mono (Nat.le_max_left kp ke))
+    (hke.mono (Nat.le_max_right kp ke)) hprog hwt Φ
+
+/-- For postconditions invariant under simulated results (e.g. pure predicates on panics or on
+    first-order values), simplification preserves `wp` exactly. -/
+theorem wp_simplify_bientails {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
+    (hwt : HasType prog [] e τ) (Φ : Post PROP)
+    (hΦ : ∀ r₁ r₂, SimRtValStar r₁ r₂ → Φ r₁ = Φ r₂) :
+    wp prog e Φ ⊣⊢ wp (simplifyProg prog) (simplify e) Φ := by
+  constructor
+  · refine .trans (wp_mono fun r₁ => ?_) (wp_simplify hprog hwt Φ)
+    iintro H %r₂ %h
+    rw [← hΦ r₁ r₂ h]
+    iexact H
+  · refine .trans (wp_mono fun r₂ => ?_) (wp_simplify_symm hprog hwt Φ)
+    iintro H %r₁ %h
+    rw [hΦ r₁ r₂ h]
+    iexact H
+
+/-- Pure-postcondition soundness: a `wp` specification with pure postcondition `φ` of the
+    simplified expression yields one of the source, with `φ` transported along simulation. -/
+theorem wp_simplify_symm_pure {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
+    (hwt : HasType prog [] e τ) (φ : RtVal → Prop) :
+    wp (simplifyProg prog) (simplify e) (fun r => iprop(⌜φ r⌝)) ⊢
+      wp prog e (fun r₁ => iprop(⌜∃ r₂, SimRtValStar r₁ r₂ ∧ φ r₂⌝ : PROP)) := by
+  refine .trans (wp_mono fun r₂ => ?_) (wp_simplify_symm hprog hwt _)
+  iintro %h %r₁ %hs
+  ipureintro
+  exact ⟨r₂, hs, h⟩
+
+end MultiStep
+
+end WpSimulation
 
 end LeanDev.HLLC

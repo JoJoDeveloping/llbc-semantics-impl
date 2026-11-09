@@ -15,7 +15,8 @@
   - `wp_pures`      : repeats `wp_pure` as long as possible, then `wp_val` if a value remains.
   - `wp_bind [pat]` : `WP-bind` on the active redex (or the sub-expression matching `pat`).
   - `wp_call [h]`   : unfolds the active function call `fn [.val v₁, ...]` (locating `prog.findFun? fn`
-                      from a hypothesis `h`, the local context, or by evaluating closed programs).
+                      from a hypothesis `h`, the local context, or by evaluating closed programs,
+                      certified by `rfl` directly or on the computable copy of a `ProgUnfold` instance).
   - `wp_loop`       : unrolls the active loop `loop (.val v_init) x_acc e_body` once inside any
                       evaluation context.
   - `wp_apply h` / `wp_let h` : chains a specification `h : ⊢ wp prog e Ψ` (pure or spatial `Ψ`)
@@ -746,6 +747,14 @@ elab_rules : tactic
 
 /-! ## 9. `wp_call` -/
 
+/-- A program `p` together with a definitionally computable copy `unfolded` (e.g. a simplified
+    program `simplifyProg raw`, whose well-founded simplifier does not reduce by `rfl`, together
+    with its structurally recursive evaluation). `wp_call` uses an instance to certify
+    `p.findFun? fn = some fd` by `rfl` on `unfolded`. -/
+class ProgUnfold (p : Prog) where
+  unfolded : Prog
+  eq : p = unfolded
+
 /-- Locate `prog.findFun? fn = some fd` for the call being unfolded. Returns `(fd, hfind)`. -/
 def findFunDecl (wg : WpGoal) (fnName : LExpr) (hyp? : Option LExpr) : TacticM (LExpr × LExpr) :=
   wg.mvar.withContext do
@@ -776,11 +785,24 @@ def findFunDecl (wg : WpGoal) (fnName : LExpr) (hyp? : Option LExpr) : TacticM (
       | some fd =>
         let fdE := toExpr fd
         let ty ← mkTy fdE
-        let ok ← withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := max ctx.maxRecDepth 100000 }) <|
-          isDefEq lookup (mkApp2 (mkConst ``Option.some [.zero]) (mkConst ``FunDecl) fdE)
+        let someFd := mkApp2 (mkConst ``Option.some [.zero]) (mkConst ``FunDecl) fdE
+        let withDepth {α} (x : MetaM α) : MetaM α :=
+          withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := max ctx.maxRecDepth 100000 }) x
+        -- (c') a `ProgUnfold` instance: certify by `rfl` on the computable copy
+        if let some inst ← (try synthInstance? (mkApp (mkConst ``ProgUnfold) progI) catch _ => pure none) then
+          let unfolded := mkApp2 (mkConst ``ProgUnfold.unfolded) progI inst
+          let lookup' := mkApp2 (mkConst ``Prog.findFun?) unfolded fnI
+          if ← withDepth (isDefEq lookup' someFd) then
+            let heq := mkApp2 (mkConst ``ProgUnfold.eq) progI inst
+            let motive ← withLocalDeclD `p (mkConst ``Prog) fun p =>
+              mkLambdaFVars #[p] (mkApp2 (mkConst ``Prog.findFun?) p fnI)
+            let hcongr ← mkCongrArg motive heq
+            let pf ← mkEqTrans hcongr (← mkExpectedTypeHint (← mkEqRefl someFd) (← mkEq lookup' someFd))
+            return (fdE, ← mkExpectedTypeHint pf ty)
+        let ok ← withDepth (isDefEq lookup someFd)
         unless ok do
           throwError "wp_call: evaluated `{lookupI}` to `some {fdE}` but could not certify it by `rfl`"
-        let pf ← mkExpectedTypeHint (← mkEqRefl (mkApp2 (mkConst ``Option.some [.zero]) (mkConst ``FunDecl) fdE)) ty
+        let pf ← mkExpectedTypeHint (← mkEqRefl someFd) ty
         return (fdE, pf)
       | none => pure ()
     -- (d) definitional unfolding

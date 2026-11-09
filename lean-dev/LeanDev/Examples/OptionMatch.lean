@@ -106,6 +106,10 @@ theorem prog_borrowChecksHLLC :
 def prog_hllc : HLLC.Prog :=
   (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
+/-- Lets `wp_call` unfold the bodies of the simplified `prog_hllc` by `rfl`. -/
+instance : HLLC.Iris.ProgUnfold prog_hllc :=
+  .ofSimplify prog_hllc prog_hllc_raw rfl 1000 (by decide +kernel)
+
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
@@ -122,13 +126,10 @@ section WPSpecs
 open LeanDev.HLLC.Iris
 open _root_.Iris _root_.Iris.BI
 
-theorem prog_adequate_hllc_raw : ProgAdequateHLLC prog prog_hllc_raw :=
-  progAdequateHLLC_of_borrowChecksHLLC_raw prog_borrowChecksHLLC
-
 theorem wp_f {PROP : Type} [BI PROP] (x : Int) :
-    ⊢@{PROP} HLLC_WP[prog_hllc_raw] (.call "f" [.val (.inr (.int x))]) {{ r,
+    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "f" [.val (.inr (.int x))]) {{ r,
       ⌜∃ back : HLLC.Val, r = .val (.pair .unit back) ∧
-        (⊢@{PROP} HLLC_WP[prog_hllc_raw] (.app (.val back) .unit) {{ r',
+        (⊢@{PROP} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r',
           ⌜r' = .val (.inr (.int 1))⌝ }})⌝ }} := by
   wp_call
   wp_pures
@@ -136,7 +137,7 @@ theorem wp_f {PROP : Type} [BI PROP] (x : Int) :
   wp_pures
 
 theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc_raw] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
   wp_pures
   wp_apply (wp_f 0)
@@ -152,7 +153,7 @@ theorem wp_main :
 theorem main_never_panics :
     ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
       (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
-  pl_not_panic_of_hllc_wp prog_adequate_hllc_raw (by simp [prog]) wp_main
+  pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 end WPSpecs
 

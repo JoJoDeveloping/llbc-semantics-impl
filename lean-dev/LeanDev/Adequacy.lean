@@ -675,19 +675,6 @@ def ProgAdequateHLLC (prog : LLBC.Prog) (prog_hllc : HLLC.Prog) : Prop :=
     List.Forall₂ (LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw)
       (LLBCSharp.toSymbolicProg prog) prog_hllc_raw
 
-/-- A program where every function borrow-checks with raw HLLC target models `prog_hllc_raw`
-    satisfies `ProgAdequateHLLC prog prog_hllc_raw`. -/
-theorem progAdequateHLLC_of_borrowChecksHLLC_raw
-    {prog : LLBC.Prog} {prog_hllc_raw : HLLC.Prog}
-    (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw fd fd_hllc)
-    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
-    (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name := by
-      first | rfl | decide) :
-    ProgAdequateHLLC prog prog_hllc_raw :=
-  ⟨progAdequate_of_borrowChecksHLLC hbc hnodup hnames, hnodup, prog_hllc_raw, Or.inl rfl,
-    forall₂_borrowChecksHLLC hbc hnodup hnames⟩
-
 /-- A program where every function borrow-checks with HLLC target models `prog_hllc_raw`
     satisfies `ProgAdequateHLLC prog prog_hllc` (both when `prog_hllc = prog_hllc_raw` and
     when `prog_hllc = HLLC.simplifyProg prog_hllc_raw`). -/
@@ -734,25 +721,32 @@ theorem simplify_call_nil (fn : LLBC.FunName) :
 
 /-- **WP adequacy refutes raw panics**: a weakest-precondition specification of `call fn []` on
     `prog_hllc` with a pure postcondition `φ` excluding `.panic` (proved in `IProp EmptyGF`) refutes
-    any panicking `StepEval` of `call fn []` on the raw (unsimplified) source program
-    `prog_hllc_raw` (lifted to `prog_hllc` via `HLLC.stepEval_simplify_panic` when
-    `prog_hllc = HLLC.simplifyProg prog_hllc_raw`). No determinism of `HLLC.StepEval` is needed:
-    `HLLC.Iris.wp_adequacy` applies directly to the panicking evaluation. -/
+    any panicking `StepEval` of `call fn []` on the raw (unsimplified), well-typed source program
+    `prog_hllc_raw`. When `prog_hllc = HLLC.simplifyProg prog_hllc_raw`, the specification is first
+    transported back to `prog_hllc_raw` by the `wp`-soundness of the simplifier
+    (`HLLC.wp_simplify_symm_pure`); `HLLC.Iris.wp_adequacy` then applies to the panicking evaluation. -/
 theorem hllc_wp_and_raw_panic_contradiction
     {prog_hllc_raw prog_hllc : HLLC.Prog} {fn : LLBC.FunName} {m_panic : Nat}
-    {φ : HLLC.Iris.RtVal → Prop}
+    {φ : HLLC.Iris.RtVal → Prop} {τ : HLLC.Ty}
     (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
+    (hprog_wt : HLLC.ProgWellTyped prog_hllc_raw)
+    (hwt : HLLC.HasType prog_hllc_raw [] (.call fn []) τ)
     (hwp : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
       HLLC.Iris.wp prog_hllc (.call fn []) (fun r => iprop(⌜φ r⌝)))
     (hnot_panic : ¬ φ .panic)
     (hpanic_raw : HLLC.StepEval prog_hllc_raw m_panic (.call fn []) .panic) :
     False := by
-  have hpanic_hllc : HLLC.StepEval prog_hllc m_panic (.call fn []) .panic := by
-    rcases hprog with rfl | rfl
-    · exact hpanic_raw
-    · have hp := HLLC.stepEval_simplify_panic hpanic_raw
-      rwa [simplify_call_nil] at hp
-  exact hnot_panic (HLLC.Iris.wp_adequacy HLLC.Iris.EmptyGF hwp (r := .panic) hpanic_hllc)
+  rcases hprog with rfl | rfl
+  · exact hnot_panic (HLLC.Iris.wp_adequacy HLLC.Iris.EmptyGF hwp (r := .panic) hpanic_raw)
+  · have hwp' : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
+        HLLC.Iris.wp (HLLC.simplifyProg prog_hllc_raw) (HLLC.simplify (.call fn []))
+          (fun r => iprop(⌜φ r⌝)) := by
+      rw [simplify_call_nil]; exact hwp
+    have hwp_raw := hwp'.trans (HLLC.wp_simplify_symm_pure hprog_wt hwt φ)
+    obtain ⟨r₂, hs, hφ⟩ :=
+      HLLC.Iris.wp_adequacy HLLC.Iris.EmptyGF hwp_raw (r := .panic) hpanic_raw
+    cases hs
+    exact hnot_panic hφ
 
 /-- **Absence of panics derived from an HLLC weakest precondition (Theorem 5.1 of the Translation
     Plan, WP version)**: if the HLLC model of a parameterless function `fd ∈ prog` of an
@@ -787,7 +781,14 @@ theorem llbc_not_panic_of_hllc_wp
     rw [hdiv_iff.mp rfl] at heval_llbc
     simp only [LLBCSharp.ofSymbolicProg_toSymbolicProg, LLBCSharp.ofSymbolicStmt_toSymbolicStmt] at heval_llbc
     exact not_panic_and_div hrel_pl hpanic heval_llbc
-  · exact hllc_wp_and_raw_panic_contradiction hprog hwp hnot_panic hm
+  · obtain ⟨fd_hllc, hfind, hparams_ty, _⟩ :=
+      LLBCSharp.progSigsMatch_of_forall₂_borrowChecksHLLC hfa _ _
+        (findFun?_toSymbolicProg_of_mem hnodup hmem)
+    rw [hparams_sym, List.map_nil] at hparams_ty
+    have hwt_call : HLLC.HasType prog_hllc_raw [] (.call fd.name []) fd_hllc.retTy :=
+      .call hfind (by rw [hparams_ty]; exact .nil)
+    exact hllc_wp_and_raw_panic_contradiction hprog
+      (LLBCSharp.progWellTyped_of_borrowChecksHLLC hfa) hwt_call hwp hnot_panic hm
   · rw [hbody_eq] at hdone
     obtain ⟨res, _, _, _, _, hdone_ex, heval_llbc⟩ := hdone.to_llbc hstack
     obtain ⟨Ω₁, rfl, _⟩ := hdone_ex r S₁ hr_np rfl
