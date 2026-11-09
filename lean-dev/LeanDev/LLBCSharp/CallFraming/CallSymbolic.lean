@@ -2445,7 +2445,7 @@ theorem map_applySubst_zip_regions (sub : IdSubst) (ids : List AbsId) (regions :
       (fun ρ => (f ρ).map (Val.applySubst sub) ++ (g ρ).map (Val.applySubst sub)) := by
   induction ids generalizing regions with
   | nil => simp [mkRegionAbsList]
-  | cons a as ih =>
+  | cons a rest ih =>
     cases regions with
     | nil => simp [mkRegionAbsList]
     | cons ρ ρs =>

@@ -1399,7 +1399,13 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :
           else none
       else none
     | none => none
-  permStep?
+  permStep?.orElse fun _ =>
+  -- Re-introduce empty target abstractions missing from `Ω` (e.g. an empty signature abstraction
+  -- cleared by a branch join).
+  Ω_target.abs.findSome? fun B =>
+    if B.vals.isEmpty && !Ω.hasAbsId B.absId then
+      tryStep? Ω (.pushEmptyAbs B.absId B.regions)
+    else none
 
 /-- Iteratively simplify, cancel, merge, and permute region abstractions in `Ω` towards `Ω_target`. -/
 def simplifyAbsSteps (Ω_target : State) : Nat → State → List StateRelStep → State × List StateRelStep

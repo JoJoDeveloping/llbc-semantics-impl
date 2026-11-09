@@ -16,14 +16,17 @@ instance : ToString Ty where
   toString := Ty.toStr
 
 /-- Display-only prettification of the canonical unary-underscore variable names synthesized by the
-HLLC translation (`_tmp_` / `_sym_` / `_back_` / `_unnamed_` followed by `n` underscores encode index `n`):
-`_tmp_______` is rendered as `_tmp_7`. Program variables (`v_x`) and any other names are unchanged. -/
+HLLC translation (`_tmp_` / `_tmp_assn_` / `_sym_` / `_back_` / `_unnamed_` followed by `n` underscores encode
+index `n`): `_tmp_______` is rendered as `_tmp_7`. Program variables (`v_x`) and any other names are unchanged. -/
 def prettyVar (x : String) : String :=
   let tryPrefix (pre : String) : Option String :=
     if x.startsWith pre then
       let rest := x.toList.drop pre.length
       if rest.all (· == '_') then some (pre ++ toString rest.length) else none
     else none
+  match tryPrefix "_tmp_assn_" with
+  | some s => s
+  | none =>
   match tryPrefix "_tmp_" with
   | some s => s
   | none =>

@@ -745,6 +745,21 @@ theorem EnvWellTypedWith.cons_tmpVar {Ω : State} {Γ : TyEnv} {L : Loan → HLL
   shr_wt := hw.shr_wt
   bor_wt := hw.bor_wt
 
+theorem EnvWellTypedWith.cons_tmpAssnVar {Ω : State} {Γ : TyEnv} {L : Loan → HLLC.Ty} {rank : Loan → Nat}
+    (hw : EnvWellTypedWith Ω Γ L rank) (idx : Nat) (τ : HLLC.Ty) :
+    EnvWellTypedWith Ω ((tmpAssnVar idx, τ) :: Γ) L rank where
+  env_wt id v hget hbot := by
+    rw [HLLC.TyEnv.lookup?_cons_ne (identToHLLC_ne_tmpAssnVar id idx).symm]
+    exact hw.env_wt id v hget hbot
+  sym_wt σ τ_s hsym := by
+    rw [HLLC.TyEnv.lookup?_cons_ne (symVar_ne_tmpAssnVar σ idx).symm]
+    exact hw.sym_wt σ τ_s hsym
+  abs_wt A hA := by
+    rw [HLLC.TyEnv.lookup?_cons_ne (backVar_ne_tmpAssnVar A.absId idx).symm]
+    exact hw.abs_wt A hA
+  shr_wt := hw.shr_wt
+  bor_wt := hw.bor_wt
+
 theorem EnvWellTypedWith.letTuple_tmpVars {Ω : State} {Γ : TyEnv} {L : Loan → HLLC.Ty} {rank : Loan → Nat}
     (hw : EnvWellTypedWith Ω Γ L rank) (xs : List Var) (τs : List HLLC.Ty) (tmpBase : Nat)
     (hxs : ∀ x ∈ xs, ∃ j, x = tmpVar j) :
@@ -7653,18 +7668,19 @@ private def Rval.isSymAssignable : Rval → Bool
   | _ => Bool.false
 
 private theorem applyAssignHLLC_eq (Ω : State) (p : Place) (rv : Rval) (v v_p : Val)
-    (u : Unnamed) (k : HLLC.Expr) :
-    applyAssignHLLC Ω p rv v v_p u k =
+    (u : Unnamed) (k : HLLC.Expr) (tmpIdx : Nat) :
+    applyAssignHLLC Ω p rv v v_p u k tmpIdx =
       let k_upd : HLLC.Expr :=
-        .letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k
+        .letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k
       let k_sym : HLLC.Expr :=
-        if rv.isSymAssignable then bindValSyms v (.var (tmpVar 98)) k_upd else k_upd
-      let k_eval : HLLC.Expr := .letIn (tmpVar 98) (translateRval Ω rv) k_sym
+        if rv.isSymAssignable then bindValSyms v (.var (tmpAssnVar tmpIdx)) k_upd else k_upd
+      let k_eval : HLLC.Expr := .letIn (tmpAssnVar tmpIdx) (translateRval Ω rv) k_sym
       if v_p.isBot then k_eval else .letIn (anonVar u) (translatePlace Ω p) k_eval := by
   cases rv <;> rfl
 
 private theorem applyAssignHLLC_hasType {prog_hllc : HLLC.Prog}
     {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {k : HLLC.Expr}
+    {tmpIdx : Nat}
     (hrv : EvalRval .llbcSharp Ω rv v Ω')
     (hres : ResolvePlace Ω' .mut p h)
     (hlook : Ω'.lookup h = some v_p)
@@ -7678,7 +7694,7 @@ private theorem applyAssignHLLC_hasType {prog_hllc : HLLC.Prog}
     (∃ Γ_out, EnvWellTyped (Ω''.set (.unnamed u) v_p) Γ_out) ∧
     ∀ {τ_out : HLLC.Ty},
       (∀ Γ_out, EnvWellTyped (Ω''.set (.unnamed u) v_p) Γ_out → HasType prog_hllc Γ_out k τ_out) →
-      HasType prog_hllc Γ₀ (applyAssignHLLC Ω p rv v v_p u k) τ_out := by
+      HasType prog_hllc Γ₀ (applyAssignHLLC Ω p rv v v_p u k tmpIdx) τ_out := by
   obtain ⟨L₀, rank₀, hw₀⟩ := hw₀_ex
   have hfresh' : Ω' (.unnamed u) = none := State.none_of_update_none hlook hupd hfresh
   have hfresh₀ : Ω (.unnamed u) = none := by
@@ -7701,11 +7717,11 @@ private theorem applyAssignHLLC_hasType {prog_hllc : HLLC.Prog}
     (valHLLCTy_eq_stateValTy hw₀ u₀).symm.trans
       (congrArg eraseTySharp (stateValTy_lookup_eq_of_envTypesPreserved htys_rv hna hlook₀ hlook).symm)
   have hvp_ty : valHLLCTy L' v_p = τ_vp := (valHLLCTy_eq_stateValTy hw' v_p).symm
-  let Γ₂ : TyEnv := (tmpVar 98, valHLLCTy L' v) :: Γ₁
-  have hw₂' : EnvWellTypedWith Ω' Γ₂ L' rank' := hw'.cons_tmpVar _ _
+  let Γ₂ : TyEnv := (tmpAssnVar tmpIdx, valHLLCTy L' v) :: Γ₁
+  have hw₂' : EnvWellTypedWith Ω' Γ₂ L' rank' := hw'.cons_tmpAssnVar _ _
   have hcons₂ : v.SymConsistentHLLC Ω' Γ₂ :=
     ⟨hcons.1, fun σ τ hs => (hcons.2 σ τ hs).imp id fun hlk => by
-      rw [HLLC.TyEnv.lookup?_cons_ne (symVar_ne_tmpVar σ 98).symm]; exact hlk⟩
+      rw [HLLC.TyEnv.lookup?_cons_ne (symVar_ne_tmpAssnVar σ tmpIdx).symm]; exact hlk⟩
   let Γ₃ : TyEnv := if rv.isSymAssignable then v.symEnv ++ Γ₂ else Γ₂
   have hw₃' : EnvWellTypedWith Ω' Γ₃ L' rank' := by
     dsimp only [Γ₃]; cases rv.isSymAssignable
@@ -7721,12 +7737,12 @@ private theorem applyAssignHLLC_hasType {prog_hllc : HLLC.Prog}
       cases hrv with
       | mutBorrow _ hlk_m _ _ _ _ =>
         change TyEnv.lookup? Γ₂ (symVar σ) = _
-        rw [HLLC.TyEnv.lookup?_cons_ne (symVar_ne_tmpVar σ 98).symm]
+        rw [HLLC.TyEnv.lookup?_cons_ne (symVar_ne_tmpAssnVar σ tmpIdx).symm]
         exact hw₁.sym_wt σ τ (State.containsSymWithTy_of_lookup hlk_m hs)
     | sharedBorrow _ | reservedBorrow _ =>
       cases hrv <;> simp [Val.containsSymWithTy] at hs
     | rawPtr _ => cases hrv
-  have hΓ₃_nonSym : ∀ y, (∀ σ, symVar σ ≠ y) → y ≠ tmpVar 98 → TyEnv.lookup? Γ₃ y = TyEnv.lookup? Γ₁ y := by
+  have hΓ₃_nonSym : ∀ y, (∀ σ, symVar σ ≠ y) → y ≠ tmpAssnVar tmpIdx → TyEnv.lookup? Γ₃ y = TyEnv.lookup? Γ₁ y := by
     intro y hnsym hntmp
     have h₂ : TyEnv.lookup? Γ₂ y = TyEnv.lookup? Γ₁ y := HLLC.TyEnv.lookup?_cons_ne hntmp.symm
     dsimp only [Γ₃]; cases rv.isSymAssignable
@@ -7735,24 +7751,24 @@ private theorem applyAssignHLLC_hasType {prog_hllc : HLLC.Prog}
       rw [lookup?_append_of_forall_ne (fun p hp => by
         obtain ⟨σ, hσ⟩ := mem_symEnv_is_symVar hp; rw [hσ]; exact hnsym σ)]; exact h₂
   have hroot_eq : TyEnv.lookup? Γ₃ (progVar p.rootVar) = TyEnv.lookup? Γ₀ (progVar p.rootVar) := by
-    rw [hΓ₃_nonSym _ (fun σ => (progVar_ne_symVar _ σ).symm) (progVar_ne_tmpVar _ 98)]
+    rw [hΓ₃_nonSym _ (fun σ => (progVar_ne_symVar _ σ).symm) (progVar_ne_tmpAssnVar _ tmpIdx)]
     dsimp only [Γ₁]; cases v_p.isBot
     · exact HLLC.TyEnv.lookup?_cons_ne (progVar_ne_anonVar _ u).symm
     · rfl
   have hvp_wt₃ : v_p.isBot = Bool.false → TyEnv.lookup? Γ₃ (anonVar u) = some (valHLLCTy L' v_p) := by
     intro hnb
-    rw [hΓ₃_nonSym _ (fun σ => (anonVar_ne_symVar u σ).symm) (anonVar_ne_tmpVar u 98), hvp_ty]
+    rw [hΓ₃_nonSym _ (fun σ => (anonVar_ne_symVar u σ).symm) (anonVar_ne_tmpAssnVar u tmpIdx), hvp_ty]
     simp [Γ₁, hnb]
-  have htmp₃ : TyEnv.lookup? Γ₃ (tmpVar 98) = some (valHLLCTy L' v) := by
+  have htmp₃ : TyEnv.lookup? Γ₃ (tmpAssnVar tmpIdx) = some (valHLLCTy L' v) := by
     dsimp only [Γ₃]; cases rv.isSymAssignable
     · exact TyEnv.lookup?_cons_self _ _ _
     · simp only [↓reduceIte]
       rw [lookup?_append_of_forall_ne (fun p hp => by
-        obtain ⟨σ, hσ⟩ := mem_symEnv_is_symVar hp; rw [hσ]; exact symVar_ne_tmpVar σ 98)]
+        obtain ⟨σ, hσ⟩ := mem_symEnv_is_symVar hp; rw [hσ]; exact symVar_ne_tmpAssnVar σ tmpIdx)]
       exact TyEnv.lookup?_cons_self _ _ _
   obtain ⟨v_root, hget_root, hcases_upd⟩ := translatePlaceUpdate_hasType (prog_hllc := prog_hllc) hw₀ hroot_eq hres₀ hlook₀
   have ⟨τ_root, he_upd, hw_final⟩ :
-      ∃ τ_root, HasType prog_hllc Γ₃ (translatePlaceUpdate Ω p (.var (tmpVar 98))) τ_root ∧
+      ∃ τ_root, HasType prog_hllc Γ₃ (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) τ_root ∧
         EnvWellTyped (Ω''.set (.unnamed u) v_p) ((progVar p.rootVar, τ_root) :: Γ₃) := by
     rcases hcases_upd with ⟨_, _, hh_eq, _, hupd_id⟩ | ⟨hne_all, hvr_nb, hupd_wt⟩
     · refine ⟨valHLLCTy L' v, by rw [hupd_id]; exact .var htmp₃, L', rank', ?_⟩
@@ -7769,23 +7785,23 @@ private theorem applyAssignHLLC_hasType {prog_hllc : HLLC.Prog}
           hroot_eq.trans (hw₀.env_wt (.var p.rootVar) v_root hget_root hvr_nb)⟩)
   refine ⟨⟨_, hw_final⟩, ?_⟩
   intro τ_out hk
-  have hk_upd : HasType prog_hllc Γ₃ (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k) τ_out :=
+  have hk_upd : HasType prog_hllc Γ₃ (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k) τ_out :=
     .letIn he_upd (hk _ hw_final)
   dsimp only [Γ₃] at hk_upd
   have hk_sym : HasType prog_hllc Γ₂
       (if rv.isSymAssignable then
-        bindValSyms v (.var (tmpVar 98))
-          (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k)
-       else .letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k) τ_out := by
+        bindValSyms v (.var (tmpAssnVar tmpIdx))
+          (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k)
+       else .letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k) τ_out := by
     cases hsym_rv : rv.isSymAssignable
     · simpa [hsym_rv] using hk_upd
     · simp only [hsym_rv, ↓reduceIte] at hk_upd ⊢
       refine hasType_bindValSyms_subenv (L := L') (fun Δ hΔ => .var ?_) hk_upd
       rw [lookup?_append_of_forall_ne (fun p hp => by
-        obtain ⟨σ, hσ⟩ := mem_symEnv_is_symVar (hΔ p hp); rw [hσ]; exact symVar_ne_tmpVar σ 98)]
+        obtain ⟨σ, hσ⟩ := mem_symEnv_is_symVar (hΔ p hp); rw [hσ]; exact symVar_ne_tmpAssnVar σ tmpIdx)]
       exact TyEnv.lookup?_cons_self _ _ _
   have hk_eval : HasType prog_hllc (if v_p.isBot then Γ₀ else (anonVar u, τ_vp) :: Γ₀)
-      (.letIn (tmpVar 98) (translateRval Ω rv) _) τ_out := .letIn he_rv hk_sym
+      (.letIn (tmpAssnVar tmpIdx) (translateRval Ω rv) _) τ_out := .letIn he_rv hk_sym
   rw [applyAssignHLLC_eq]
   cases hbot : v_p.isBot
   · rw [hbot] at hk_eval
@@ -8792,7 +8808,7 @@ theorem symEvalStmtHLLC_preserves_envWellTyped {prog : Prog} {prog_hllc : HLLC.P
     obtain ⟨Γ, hw₀⟩ := hw
     rintro _ _ hmem; simp only [List.mem_singleton, Prod.mk.injEq] at hmem
     rcases hmem with ⟨_, rfl⟩
-    exact (applyAssignHLLC_hasType (prog_hllc := prog_hllc) (k := .panic)
+    exact (applyAssignHLLC_hasType (prog_hllc := prog_hllc) (k := .panic) (tmpIdx := 0)
       hrv hres hlook hupd hfresh htys_rv hty_v hty_p hw₀).1
   | .loop hbody hcont =>
     symEvalLoopContHLLC_preserves_envWellTyped hcont (symEvalStmtHLLC_preserves_envWellTyped hbody hw)

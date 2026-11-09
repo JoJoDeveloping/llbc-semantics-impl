@@ -5,5 +5,4 @@ import LeanDev.HLLC.Determinism
 import LeanDev.HLLC.Simplifier
 import LeanDev.HLLC.Simplifier.Typing
 import LeanDev.HLLC.Simplifier.Semantics
-import LeanDev.HLLC.Simplifier.Compute
 import LeanDev.HLLC.Iris

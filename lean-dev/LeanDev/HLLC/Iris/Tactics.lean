@@ -15,8 +15,9 @@
   - `wp_pures`      : repeats `wp_pure` as long as possible, then `wp_val` if a value remains.
   - `wp_bind [pat]` : `WP-bind` on the active redex (or the sub-expression matching `pat`).
   - `wp_call [h]`   : unfolds the active function call `fn [.val v₁, ...]` (locating `prog.findFun? fn`
-                      from a hypothesis `h`, the local context, or by evaluating closed programs,
-                      certified by `rfl` directly or on the computable copy of a `ProgUnfold` instance).
+                      from a hypothesis `h`, the local context, or by `whnfD` to `some fd`, certified
+                      by `rfl`; the applications of `simplify` left in a simplified program
+                      `simplifyProg raw` are then evaluated by `simp`).
   - `wp_loop`       : unrolls the active loop `loop (.val v_init) x_acc e_body` once inside any
                       evaluation context.
   - `wp_apply h` / `wp_let h` : chains a specification `h : ⊢ wp prog e Ψ` (pure or spatial `Ψ`)
@@ -25,111 +26,65 @@
 -/
 import Lean
 import LeanDev.HLLC.Iris.WeakestPre
+import LeanDev.HLLC.Simplifier
 
 open Lean hiding Expr
 open Lean renaming Expr → LExpr
 open Lean.Meta Lean.Elab Lean.Elab.Tactic
 
-namespace LeanDev.HLLC
-
-open LeanDev.LLBC (Var FunName Lit UnOp BinOp)
-
-/-! ## 1. Reification of HLLC Syntax (`ToExpr` Instances) -/
-
-instance : ToExpr Lit where
-  toTypeExpr := mkConst ``LeanDev.LLBC.Lit
-  toExpr
-    | .bool b => mkApp (mkConst ``LeanDev.LLBC.Lit.bool) (toExpr b)
-    | .int n => mkApp (mkConst ``LeanDev.LLBC.Lit.int) (toExpr n)
-    | .unit => mkConst ``LeanDev.LLBC.Lit.unit
-
-instance : ToExpr UnOp where
-  toTypeExpr := mkConst ``LeanDev.LLBC.UnOp
-  toExpr
-    | .neg => mkConst ``LeanDev.LLBC.UnOp.neg
-    | .not => mkConst ``LeanDev.LLBC.UnOp.not
-
-instance : ToExpr BinOp where
-  toTypeExpr := mkConst ``LeanDev.LLBC.BinOp
-  toExpr
-    | .add => mkConst ``LeanDev.LLBC.BinOp.add
-    | .sub => mkConst ``LeanDev.LLBC.BinOp.sub
-    | .mul => mkConst ``LeanDev.LLBC.BinOp.mul
-    | .le => mkConst ``LeanDev.LLBC.BinOp.le
-    | .eq => mkConst ``LeanDev.LLBC.BinOp.eq
-
-partial def Ty.toLExpr : Ty → LExpr
-  | .bool => mkConst ``Ty.bool
-  | .int => mkConst ``Ty.int
-  | .unit => mkConst ``Ty.unit
-  | .pair τ₀ τ₁ => mkApp2 (mkConst ``Ty.pair) τ₀.toLExpr τ₁.toLExpr
-  | .sum τ₀ τ₁ => mkApp2 (mkConst ``Ty.sum) τ₀.toLExpr τ₁.toLExpr
-  | .fn τ₀ τ₁ => mkApp2 (mkConst ``Ty.fn) τ₀.toLExpr τ₁.toLExpr
-
-instance : ToExpr Ty where
-  toTypeExpr := mkConst ``Ty
-  toExpr := Ty.toLExpr
-
-mutual
-  partial def Expr.toLExpr : Expr → LExpr
-    | .val v => mkApp (mkConst ``Expr.val) v.toLExpr
-    | .var x => mkApp (mkConst ``Expr.var) (toExpr x)
-    | .unop op e => mkApp2 (mkConst ``Expr.unop) (toExpr op) e.toLExpr
-    | .binop op e₀ e₁ => mkApp3 (mkConst ``Expr.binop) (toExpr op) e₀.toLExpr e₁.toLExpr
-    | .pair e₀ e₁ => mkApp2 (mkConst ``Expr.pair) e₀.toLExpr e₁.toLExpr
-    | .fst e => mkApp (mkConst ``Expr.fst) e.toLExpr
-    | .snd e => mkApp (mkConst ``Expr.snd) e.toLExpr
-    | .inl e => mkApp (mkConst ``Expr.inl) e.toLExpr
-    | .inr e => mkApp (mkConst ``Expr.inr) e.toLExpr
-    | .matchSum e x₀ e₀ x₁ e₁ =>
-        mkApp5 (mkConst ``Expr.matchSum) e.toLExpr (toExpr x₀) e₀.toLExpr (toExpr x₁) e₁.toLExpr
-    | .ite ec et ee => mkApp3 (mkConst ``Expr.ite) ec.toLExpr et.toLExpr ee.toLExpr
-    | .letIn x e₁ e₂ => mkApp3 (mkConst ``Expr.letIn) (toExpr x) e₁.toLExpr e₂.toLExpr
-    | .lam x body => mkApp2 (mkConst ``Expr.lam) (toExpr x) body.toLExpr
-    | .app ef ea => mkApp2 (mkConst ``Expr.app) ef.toLExpr ea.toLExpr
-    | .call fn args => mkApp2 (mkConst ``Expr.call) (toExpr fn) (Expr.listToLExpr args)
-    | .loop e_init x e_body =>
-        mkApp3 (mkConst ``Expr.loop) e_init.toLExpr (toExpr x) e_body.toLExpr
-    | .panic => mkConst ``Expr.panic
-
-  partial def Expr.listToLExpr : List Expr → LExpr
-    | [] => mkApp (mkConst ``List.nil [.zero]) (mkConst ``Expr)
-    | e :: es => mkApp3 (mkConst ``List.cons [.zero]) (mkConst ``Expr) e.toLExpr (Expr.listToLExpr es)
-
-  partial def Val.toLExpr : Val → LExpr
-    | .lit l => mkApp (mkConst ``Val.lit) (toExpr l)
-    | .pair v₀ v₁ => mkApp2 (mkConst ``Val.pair) v₀.toLExpr v₁.toLExpr
-    | .inl v => mkApp (mkConst ``Val.inl) v.toLExpr
-    | .inr v => mkApp (mkConst ``Val.inr) v.toLExpr
-    | .lam x body => mkApp2 (mkConst ``Val.lam) (toExpr x) body.toLExpr
-end
-
-instance : ToExpr Expr where
-  toTypeExpr := mkConst ``Expr
-  toExpr := Expr.toLExpr
-
-instance : ToExpr Val where
-  toTypeExpr := mkConst ``Val
-  toExpr := Val.toLExpr
-
-instance : ToExpr FunDecl where
-  toTypeExpr := mkConst ``FunDecl
-  toExpr fd :=
-    mkApp4 (mkConst ``FunDecl.mk) (toExpr fd.name) (toExpr fd.params) (toExpr fd.retTy)
-      (toExpr fd.body)
-
-/-- Evaluate a closed term of type `Option FunDecl` with the compiled interpreter. -/
-unsafe def evalFunDecl?Unsafe (e : LExpr) : MetaM (Option FunDecl) :=
-  Lean.Meta.evalExpr (Option FunDecl) (mkApp (mkConst ``Option [.zero]) (mkConst ``FunDecl)) e
-
-@[implemented_by evalFunDecl?Unsafe]
-opaque evalFunDecl? (e : LExpr) : MetaM (Option FunDecl)
-
-end LeanDev.HLLC
-
 namespace LeanDev.HLLC.Iris
 
 open LeanDev.LLBC (Var FunName Lit UnOp BinOp)
+
+/-! ## 1. Reduction of Closed HLLC Terms -/
+
+/-- Decode a closed `String` term to its value by `whnfD`-reducing it to
+    `String.ofByteArray ⟨⟨[b₀, …]⟩⟩ _` and decoding the UTF-8 bytes `bᵢ`. -/
+partial def strLit? (e : LExpr) : MetaM (Option String) := do
+  let e ← whnfD e
+  if let .lit (.strVal s) := e then return some s
+  let some ba := e.getAppArgs[0]? | return none
+  let some arr := (← whnfD ba).getAppArgs[0]? | return none
+  let some l := (← whnfD arr).getAppArgs[1]? | return none
+  let mut bytes : Array UInt8 := #[]
+  let mut l ← whnfD l
+  while l.isAppOfArity ``List.cons 3 do
+    let some k := (← whnfD (mkApp (mkConst ``UInt8.toNat) (l.getArg! 1))).rawNatLit? | return none
+    bytes := bytes.push k.toUInt8
+    l ← whnfD (l.getArg! 2)
+  unless l.isAppOfArity ``List.nil 1 do return none
+  return String.fromUTF8? ⟨bytes⟩
+
+/-- Decode a closed `Int` term to its value by `whnfD`-reducing it to `Int.ofNat n` / `Int.negSucc n`. -/
+def intLit? (e : LExpr) : MetaM (Option Int) := do
+  let e ← whnfD e
+  let isOfNat := e.isAppOfArity ``Int.ofNat 1
+  unless isOfNat || e.isAppOfArity ``Int.negSucc 1 do return none
+  let some n := (← whnfD e.appArg!).rawNatLit? | return none
+  return some (if isOfNat then Int.ofNat n else Int.negSucc n)
+
+/-- Reduce a term of inductive type (an HLLC expression, value, function declaration, …) to
+    constructor normal form by repeated `whnfD`, turning `String` / `Int` leaves into literals.
+    Applications `simplify e` of the (well-founded, hence not definitionally computable) simplifier
+    are kept, with `e` reduced. The result is definitionally equal to `e`. -/
+partial def deepReduce (e : LExpr) : MetaM LExpr := do
+  if e.isAppOfArity ``simplify 1 then
+    return mkApp e.appFn! (← deepReduce e.appArg!)
+  let ty ← whnfD (← inferType e)
+  if ty.isConstOf ``String then
+    if let some s ← strLit? e then return toExpr s
+    return e
+  if ty.isConstOf ``Int then
+    if let some i ← intLit? e then return toExpr i
+    return e
+  let e ← whnfD e
+  let .const c _ := e.getAppFn | return e
+  let some (.ctorInfo ci) := (← getEnv).find? c | return e
+  let mut args := e.getAppArgs
+  for i in [ci.numParams:args.size] do
+    unless ← isProof args[i]! do
+      args := args.set! i (← deepReduce args[i]!)
+  return mkAppN e.getAppFn args
 
 /-! ## 2. Goal Recognition -/
 
@@ -396,18 +351,39 @@ def valSimpLemmas : Array Name :=
   #[``decide_eq_true_eq, ``decide_true, ``decide_false, ``Bool.not_true, ``Bool.not_false,
     ``eq_self_iff_true, ``Int.sub_self, ``Int.add_zero, ``Int.zero_add, ``Int.mul_one, ``Int.one_mul]
 
-def mkSimpCtx (unfold : Array Name) (lemmas : Array Name) : MetaM Simp.Context := do
+/-- Definitions unfolded when evaluating the simplifier `simplify` on closed expressions. -/
+def simplifySimpUnfold : Array Name :=
+  #[``simplifyFunDecl, ``betaStep, ``Expr.substSimple, ``Expr.substSimpleExpr,
+    ``Expr.substSimpleExprList, ``Expr.canSubstSimpleExpr, ``Expr.canSubstSimpleExprList,
+    ``Expr.isSimple, ``Expr.varCount, ``Expr.varCountList, ``Expr.redexWeight,
+    ``Expr.redexWeightList, ``Val.redexWeight, ``Expr.isVarOf, ``Expr.closedIn, ``Expr.closedInList,
+    ``Expr.hasVar, ``Expr.hasVarList]
+
+/-- Unfolding lemmas of the simplifier `simplify` (and boolean / list bookkeeping). -/
+def simplifySimpLemmas : Array Name :=
+  #[``simplify_val, ``simplify_var, ``simplify_panic, ``simplify_unop, ``simplify_binop,
+    ``simplify_pair, ``simplify_fst, ``simplify_snd, ``simplify_inl, ``simplify_inr,
+    ``simplify_matchSum, ``simplify_ite, ``simplify_letIn, ``simplify_lam, ``simplify_app,
+    ``simplify_call, ``simplify_loop, ``simplifyHead_eq,
+    ``Bool.and_true, ``Bool.true_and, ``Bool.and_false, ``Bool.false_and, ``Bool.or_true,
+    ``Bool.true_or, ``Bool.or_false, ``Bool.false_or,
+    ``List.contains_cons, ``List.contains_nil, ``List.elem_cons, ``List.elem_nil,
+    ``Nat.add_zero, ``Nat.zero_add]
+
+def mkSimpCtx (unfold : Array Name) (lemmas : Array Name) (post : Bool := false)
+    (maxSteps : Nat := Simp.defaultMaxSteps) : MetaM Simp.Context := do
   let mut thms : SimpTheorems := {}
   for n in unfold do
     if let some eqns ← getEqnsFor? n then
       for eqThm in eqns do
-        thms ← thms.addConst eqThm (post := false)
+        thms ← thms.addConst eqThm (post := post)
     else
       thms ← thms.addDeclToUnfold n
   for n in lemmas do
     if (← getEnv).contains n then
-      thms ← thms.addConst n (post := false)
-  Simp.mkContext (config := {}) (simpTheorems := #[thms]) (congrTheorems := ← getSimpCongrTheorems)
+      thms ← thms.addConst n (post := post)
+  Simp.mkContext (config := { maxSteps }) (simpTheorems := #[thms])
+    (congrTheorems := ← getSimpCongrTheorems)
 
 /-- Run `simp` on a term with the given lemma sets and the default simprocs
     (`String.reduceBEq`, `reduceIte`, `Int.reduceAdd`, …), skipping closed closure values
@@ -457,6 +433,18 @@ def evalPrim? (app : LExpr) : MetaM (Option (LExpr × LExpr)) := do
     let pf ← mkExpectedTypeHint (← r.getProof) (← mkEq app res)
     return some (res.appArg!, pf)
   return none
+
+/-- Evaluate the applications of the simplifier `simplify` in a (closed, `deepReduce`d) term `e`
+    by `simp` with the unfolding lemmas `simplifySimp*`, used bottom-up (as post-lemmas, so that
+    arguments are simplified before the enclosing `simplify`/`simplifyHead` is unfolded).
+    Returns `(e', proof of e = e')`, or `none` when `e` contains no `simplify`. -/
+def evalSimplify? (e : LExpr) : MetaM (Option (LExpr × LExpr)) := do
+  unless (e.find? (·.isConstOf ``simplify)).isSome do return none
+  let ctx ← mkSimpCtx simplifySimpUnfold
+    (simplifySimpLemmas ++ substSimpLemmas ++ valSimpLemmas) (post := true) (maxSteps := 10000000)
+  let (r, _) ← Simp.main e ctx (methods := Simp.mkDefaultMethodsCore #[← Simp.getSimprocs])
+  let pf ← mkExpectedTypeHint (← r.getProof) (← mkEq e r.expr)
+  return some (r.expr, pf)
 
 /-! ## 5. Pure Head Steps -/
 
@@ -747,14 +735,6 @@ elab_rules : tactic
 
 /-! ## 9. `wp_call` -/
 
-/-- A program `p` together with a definitionally computable copy `unfolded` (e.g. a simplified
-    program `simplifyProg raw`, whose well-founded simplifier does not reduce by `rfl`, together
-    with its structurally recursive evaluation). `wp_call` uses an instance to certify
-    `p.findFun? fn = some fd` by `rfl` on `unfolded`. -/
-class ProgUnfold (p : Prog) where
-  unfolded : Prog
-  eq : p = unfolded
-
 /-- Locate `prog.findFun? fn = some fd` for the call being unfolded. Returns `(fd, hfind)`. -/
 def findFunDecl (wg : WpGoal) (fnName : LExpr) (hyp? : Option LExpr) : TacticM (LExpr × LExpr) :=
   wg.mvar.withContext do
@@ -776,42 +756,23 @@ def findFunDecl (wg : WpGoal) (fnName : LExpr) (hyp? : Option LExpr) : TacticM (
         let fd ← mkFreshExprMVar (mkConst ``FunDecl)
         if ← withReducible (isDefEq ty (← mkTy fd)) then
           return (← instantiateMVars fd, decl.toExpr)
-    -- (c) closed program: evaluate with the compiled interpreter and certify by `rfl`
-    let progI ← instantiateMVars wg.prog
-    let fnI ← instantiateMVars fnName
-    if !progI.hasFVar && !progI.hasMVar && !fnI.hasFVar && !fnI.hasMVar then
-      let lookupI := mkApp2 (mkConst ``Prog.findFun?) progI fnI
-      match ← (try evalFunDecl? lookupI catch _ => pure none) with
-      | some fd =>
-        let fdE := toExpr fd
-        let ty ← mkTy fdE
-        let someFd := mkApp2 (mkConst ``Option.some [.zero]) (mkConst ``FunDecl) fdE
-        let withDepth {α} (x : MetaM α) : MetaM α :=
-          withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := max ctx.maxRecDepth 100000 }) x
-        -- (c') a `ProgUnfold` instance: certify by `rfl` on the computable copy
-        if let some inst ← (try synthInstance? (mkApp (mkConst ``ProgUnfold) progI) catch _ => pure none) then
-          let unfolded := mkApp2 (mkConst ``ProgUnfold.unfolded) progI inst
-          let lookup' := mkApp2 (mkConst ``Prog.findFun?) unfolded fnI
-          if ← withDepth (isDefEq lookup' someFd) then
-            let heq := mkApp2 (mkConst ``ProgUnfold.eq) progI inst
-            let motive ← withLocalDeclD `p (mkConst ``Prog) fun p =>
-              mkLambdaFVars #[p] (mkApp2 (mkConst ``Prog.findFun?) p fnI)
-            let hcongr ← mkCongrArg motive heq
-            let pf ← mkEqTrans hcongr (← mkExpectedTypeHint (← mkEqRefl someFd) (← mkEq lookup' someFd))
-            return (fdE, ← mkExpectedTypeHint pf ty)
-        let ok ← withDepth (isDefEq lookup someFd)
-        unless ok do
-          throwError "wp_call: evaluated `{lookupI}` to `some {fdE}` but could not certify it by `rfl`"
-        let pf ← mkExpectedTypeHint (← mkEqRefl someFd) ty
-        return (fdE, pf)
-      | none => pure ()
-    -- (d) definitional unfolding
-    let r ← whnfD lookup
+    -- (c) definitional unfolding: `whnfD` reduces `prog.findFun? fn` to `some fd` (certified by
+    --     `rfl`), where `fd` need not reduce further (for a simplified program
+    --     `simplifyProg raw`, `fd = simplifyFunDecl raw_fd`). `fd` is reduced to constructor normal
+    --     form (`deepReduce`, again by `rfl`), keeping the applications `simplify e` of the
+    --     well-founded simplifier, which are then evaluated by `simp` (`evalSimplify?`).
+    let withDepth {α} (x : MetaM α) : MetaM α :=
+      withTheReader Core.Context (fun ctx => { ctx with maxRecDepth := max ctx.maxRecDepth 100000 }) x
+    let r ← withDepth (whnfD lookup)
     if r.isAppOfArity ``Option.some 2 then
-      let fd := r.appArg!
-      let ty ← mkTy fd
-      let pf ← mkExpectedTypeHint (← mkEqRefl r) ty
-      return (fd, pf)
+      let fd ← withDepth (deepReduce r.appArg!)
+      let someC := mkApp (mkConst ``Option.some [.zero]) (mkConst ``FunDecl)
+      let pf ← mkExpectedTypeHint (← mkEqRefl (mkApp someC fd)) (← mkTy fd)
+      match ← withDepth (evalSimplify? fd) with
+      | some (fd', hfd) =>
+        let pf ← mkEqTrans pf (← mkCongrArg someC hfd)
+        return (fd', ← mkExpectedTypeHint pf (← mkTy fd'))
+      | none => return (fd, pf)
     throwError "wp_call: cannot determine `{lookup}`; provide a hypothesis `h : {lookup} = some fd` via `wp_call h`"
 
 /-- Unfold the active call. -/

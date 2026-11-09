@@ -1621,6 +1621,11 @@ theorem IdSubst.applyHLLCVar_tmpVar (sub : IdSubst) (idx : Nat) :
   simp [IdSubst.applyHLLCVar, tmpVar, List.isPrefixOf]
 
 @[simp]
+theorem IdSubst.applyHLLCVar_tmpAssnVar (sub : IdSubst) (idx : Nat) :
+    sub.applyHLLCVar (tmpAssnVar idx) = tmpAssnVar idx := by
+  simp [IdSubst.applyHLLCVar, tmpAssnVar, List.isPrefixOf]
+
+@[simp]
 theorem IdSubst.applyHLLCVar_identToHLLC (sub : IdSubst) (id : Ident) :
     sub.applyHLLCVar (identToHLLC id) = identToHLLC (sub.applyIdent id) := by
   cases id <;> simp [identToHLLC]

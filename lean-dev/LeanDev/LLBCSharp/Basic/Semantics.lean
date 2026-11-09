@@ -526,9 +526,15 @@ abbrev ReorgHLLC : State → State → HLLC.Expr → HLLC.Expr → Prop :=
 /-- Continuation transformer for `SymEvalStmtHLLC.assign` (`p := rv`, overwriting `v_p` into `.unnamed u`):
 1. If `v_p` is not `.bot`, saves `translatePlace Ω p` into `anonVar u`.
 2. Binds any fresh `.sym σ _` in `v` (from symbolic `copy`, `unop`, or `binop`) to `translateRval Ω rv`.
-3. Updates `progVar p.rootVar` with `translatePlaceUpdate Ω p (translateRval Ω rv)`. -/
-def applyAssignHLLC (Ω : State) (p : Place) (rv : Rval) (v v_p : Val) (u : Unnamed) (k : HLLC.Expr) : HLLC.Expr :=
-  let retTmp := tmpVar 98
+3. Updates `progVar p.rootVar` with `translatePlaceUpdate Ω p (translateRval Ω rv)`.
+
+The value of `rv` is bound to the temporary `tmpAssnVar tmpIdx`, which defaults to the assignment's
+fresh `u`, so that distinct assignments use distinct temporaries. Its `_tmp_assn_` prefix keeps it
+disjoint from `tmpVar` (used by loops, closures, and `letTuple`). `tmpIdx` is kept separate from `u`
+because `IdSubst.applySubst` renames `u` but leaves temporaries unchanged. -/
+def applyAssignHLLC (Ω : State) (p : Place) (rv : Rval) (v v_p : Val) (u : Unnamed) (k : HLLC.Expr)
+    (tmpIdx : Nat := u) : HLLC.Expr :=
+  let retTmp := tmpAssnVar tmpIdx
   let e_rv := translateRval Ω rv
   let k_upd := HLLC.Expr.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var retTmp)) k
   let k_sym :=
@@ -604,6 +610,7 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       (hread : ReadPlace Ω .imm p v) (hcopy : CopyVal .llbcSharp Ω v v') :
       SymEvalStmtHLLC prog prog_hllc Ω (.output p) [(.unit, Ω)] [k] k
   | assign {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {k : HLLC.Expr}
+      {tmpIdx : Nat}
       (hrv : EvalRval .llbcSharp Ω rv v Ω') (hres : ResolvePlace Ω' .mut p h) (hlook : Ω'.lookup h = some v_p)
       (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω'.update h v = some Ω'')
       (hfresh : Ω'' (.unnamed u) = none) (hsize_p : v_p.sizeof = p.ty.sizeof := by rfl)
@@ -615,7 +622,7 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v.ty v_p.ty :=
         by intro _; first | exact .refl _ | decide | assumption) :
       SymEvalStmtHLLC prog prog_hllc Ω (.assign p rv) [(.unit, Ω''.set (.unnamed u) v_p)] [k]
-        (applyAssignHLLC Ω p rv v v_p u k)
+        (applyAssignHLLC Ω p rv v v_p u k tmpIdx)
   | ret (Ω : State) (k : HLLC.Expr) : SymEvalStmtHLLC prog prog_hllc Ω .ret [(.ret, Ω)] [k] k
   | panic (Ω : State) (k : HLLC.Expr) : SymEvalStmtHLLC prog prog_hllc Ω .panic [(.panic, Ω)] [k] .panic
   | brk (Ω : State) (i : Nat) (k : HLLC.Expr) : SymEvalStmtHLLC prog prog_hllc Ω (.brk i) [(.brk i, Ω)] [k] k

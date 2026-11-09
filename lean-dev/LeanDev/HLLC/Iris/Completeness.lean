@@ -16,12 +16,14 @@
   4. **Exact Converses of Adequacy (`wp_safe_iff`, `wp_adequacy_iff`, `wp_adequacy_val_iff`)**:
      exact `↔` characterizations of `⊢@{IProp GF} HLLC_WP[prog] e {{ r, ⌜φ r⌝ }}` and
      panic-free value specifications.
-  5. **Type-Safety Corollary (`wp_of_hasType`)**: every well-typed closed `HLLC` expression
-     automatically satisfies `HLLC_WP[prog] e {{ r, ⌜ResultHasType prog r.toResult τ ∧ ...⌝ }}`.
+  5. **Type-Safety Corollary (`wp_semPost_of_hasType`)**: every well-typed closed `HLLC` expression
+     automatically satisfies `HLLC_WP[prog] e {{ r, ⌜ResultHasType prog r.toResult τ ∧ ...⌝ }}`
+     (from `HLLC.type_safety` / `HLLC.stepEval_valHasType`, see `LeanDev.HLLC.Iris.LogicalRelation`).
 -/
 import LeanDev.HLLC.Determinism
 import LeanDev.HLLC.Typing
 import LeanDev.HLLC.Iris.Adequacy
+import LeanDev.HLLC.Iris.LogicalRelation
 
 namespace LeanDev.HLLC.Iris
 
@@ -1443,21 +1445,19 @@ theorem wp_complete {prog : Prog} {e : Expr} {φ : RtVal → Prop}
       obtain ⟨n, heval⟩ := hsem
       exact hpost n r heval)
 
-/-- **Type-Safety Corollary (`wp_of_hasType`)**:
+/-- **Type-Safety Corollary (`wp_semPost_of_hasType`)**:
     every closed well-typed `HLLC` expression in a well-typed program `prog` automatically has a
-    valid syntactic weakest precondition establishing `ResultHasType` and `semPost`. -/
-theorem wp_of_hasType {prog : Prog} (hprog : ProgWellTyped prog)
+    valid syntactic weakest precondition establishing `ResultHasType` and `semPost`
+    (for the semantic version see `wp_of_hasType` in `LeanDev.HLLC.Iris.LogicalRelation`). -/
+theorem wp_semPost_of_hasType {prog : Prog} (hprog : ProgWellTyped prog)
     {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) :
     ⊢@{PROP} HLLC_WP[prog] e {{ r,
       ⌜ResultHasType prog r.toResult τ ∧ ∃ n, StepEval prog n e r.toResult⌝ }} := by
-  have hsafe : SemSafe prog e := fun n => by
-    obtain ⟨res, heval, _⟩ := type_safety hprog n ht
-    exact ⟨res, heval⟩
-  refine wp_complete hsafe fun n r heval => ?_
-  obtain ⟨res', heval', hty⟩ := type_safety hprog n ht
-  have heq := heval.deterministic heval'
-  subst heq
-  exact ⟨hty, n, heval⟩
+  have hsafe : SemSafe prog e := fun n => (HLLC.type_safety hprog n ht).imp fun _ h => h.1
+  refine wp_complete hsafe fun n r heval => ⟨?_, n, heval⟩
+  cases r with
+  | val v => exact .val (HLLC.stepEval_valHasType hprog ht heval)
+  | panic => exact .panic τ
 
 end InternalCompleteness
 

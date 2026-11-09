@@ -416,9 +416,9 @@ private theorem extractBorrowsMutExprs_hasVar_tmpVar_false (v : Val) :
   | loanShr _ _ ih => intro _ _ _ he ht; exact ih he ht
   | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => nofun
 
-private theorem mem_zip_snd {α β : Type} {as : List α} {bs : List β} {a : α} {b : β}
-    (h : (a, b) ∈ as.zip bs) : b ∈ bs := by
-  induction as generalizing bs with
+private theorem mem_zip_snd {α β : Type} {xs : List α} {bs : List β} {a : α} {b : β}
+    (h : (a, b) ∈ xs.zip bs) : b ∈ bs := by
+  induction xs generalizing bs with
   | nil => cases h
   | cons _ _ ih =>
     cases bs with
@@ -558,8 +558,8 @@ private theorem HoleOrValToExprHLLC.noTmpVars {Ω : State} {h : Hole} {v : Val} 
   | someHole hs => exact holeToExprStateHLLC_noTmpVars hs
   | noneHole _ ht => exact ht.noTmpVars
 
-private theorem zip_tmpVar_mask_eq {α : Type} {as : List α} {js : List Nat} {M : List (Var × ValMask)}
-    (hj : ∀ j ∈ js, lookupMask M (tmpVar j) = .eq) {a : α} {x : Var} (hm : (a, x) ∈ as.zip (js.map tmpVar)) :
+private theorem zip_tmpVar_mask_eq {α : Type} {xs : List α} {js : List Nat} {M : List (Var × ValMask)}
+    (hj : ∀ j ∈ js, lookupMask M (tmpVar j) = .eq) {a : α} {x : Var} (hm : (a, x) ∈ xs.zip (js.map tmpVar)) :
     lookupMask M x = .eq := by
   obtain ⟨j, hjm, rfl⟩ := List.mem_map.mp (mem_zip_snd hm); exact hj j hjm
 
@@ -992,38 +992,37 @@ private theorem hasVar_letIn_eq (z y : Var) (a b : HLLC.Expr) :
     (HLLC.Expr.letIn y a b).hasVar z = (a.hasVar z || (y != z && b.hasVar z)) := rfl
 
 private theorem applyAssignHLLC_synthContMask (Ω : State) (p : Place) (rv : Rval)
-    (v v_p : Val) (u : Unnamed) {k : HLLC.Expr} {m : ValMask} (hk : SynthContMask m k) :
-    SynthContMask m (applyAssignHLLC Ω p rv v v_p u k) := by
+    (v v_p : Val) (u : Unnamed) {k : HLLC.Expr} {m : ValMask} {tmpIdx : Nat} (hk : SynthContMask m k) :
+    SynthContMask m (applyAssignHLLC Ω p rv v v_p u k tmpIdx) := by
   unfold applyAssignHLLC; dsimp only
   have hkeval : SynthContMask m
-      (.letIn (tmpVar 98) (translateRval Ω rv)
+      (.letIn (tmpAssnVar tmpIdx) (translateRval Ω rv)
         (match rv with
         | .op _ | .unop _ _ | .binop _ _ _ =>
-          bindValSyms v (.var (tmpVar 98)) (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k)
-        | _ => .letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k)) := by
+          bindValSyms v (.var (tmpAssnVar tmpIdx)) (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k)
+        | _ => .letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k)) := by
     refine ⟨fun M hc => .letIn (translateRval_synthLamBody hc.toMaskEnvClean Ω rv).to_synthExpr ?_, fun j => ?_⟩
-    · have kupd : ∀ {M'}, EnvMaskClean M' → lookupMask M' (tmpVar 98) = .eq →
-          SynthExpr M' (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k) m :=
+    · have kupd : ∀ {M'}, EnvMaskClean M' → lookupMask M' (tmpAssnVar tmpIdx) = .eq →
+          SynthExpr M' (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k) m :=
         fun hc' hlk => .letIn (translatePlaceUpdate_synthLamBody hc'.toMaskEnvClean Ω p (.var hlk)).to_synthExpr
           (hk.1 _ (hc'.cons_eq _))
       cases rv with
       | op _ | unop _ _ | binop _ _ _ =>
         refine bindValSyms_synthExpr v (hc.cons_eq _) (.var (by simp; exact .refl .eq)) fun M' hc' hm' =>
-          kupd hc' ((hm' (tmpVar 98) fun σ h => (symVar_ne_tmpVar σ 98 h.symm)).trans (by simp))
+          kupd hc' ((hm' (tmpAssnVar tmpIdx) fun σ h => (symVar_ne_tmpAssnVar σ tmpIdx h.symm)).trans (by simp))
       | mutBorrow _ | sharedBorrow _ | reservedBorrow _ | rawPtr _ =>
         exact kupd (hc.cons_eq _) (by simp)
     · have htrv := translateRval_noTmpVars Ω rv j
-      by_cases hj : tmpVar 98 = tmpVar j
-      · simp [HLLC.Expr.hasVar, hj, htrv]
-      · have hvar98 : (HLLC.Expr.var (tmpVar 98)).hasVar (tmpVar j) = Bool.false := beq_eq_false_iff_ne.mpr hj
-        have hkupd : (HLLC.Expr.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k).hasVar
-            (tmpVar j) = Bool.false := by
-          simp [HLLC.Expr.hasVar, translatePlaceUpdate_hasVar_tmpVar_false Ω p hvar98, hk.2 j]
-        cases rv with
-        | op _ | unop _ _ | binop _ _ _ =>
-          rw [hasVar_letIn_eq, htrv, bindValSyms_hasVar_tmpVar_false v hvar98 hkupd]; simp
-        | mutBorrow _ | sharedBorrow _ | reservedBorrow _ | rawPtr _ =>
-          rw [hasVar_letIn_eq, htrv, hkupd]; simp
+      have hj : tmpAssnVar tmpIdx ≠ tmpVar j := (tmpVar_ne_tmpAssnVar j tmpIdx).symm
+      have hvar_tmp : (HLLC.Expr.var (tmpAssnVar tmpIdx)).hasVar (tmpVar j) = Bool.false := beq_eq_false_iff_ne.mpr hj
+      have hkupd : (HLLC.Expr.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k).hasVar
+          (tmpVar j) = Bool.false := by
+        simp [HLLC.Expr.hasVar, translatePlaceUpdate_hasVar_tmpVar_false Ω p hvar_tmp, hk.2 j]
+      cases rv with
+      | op _ | unop _ _ | binop _ _ _ =>
+        rw [hasVar_letIn_eq, htrv, bindValSyms_hasVar_tmpVar_false v hvar_tmp hkupd]; simp
+      | mutBorrow _ | sharedBorrow _ | reservedBorrow _ | rawPtr _ =>
+        rw [hasVar_letIn_eq, htrv, hkupd]; simp
   split
   · exact hkeval
   · exact ⟨fun M hc => .letIn (translatePlace_synthLamBody hc.toMaskEnvClean Ω p).to_synthExpr

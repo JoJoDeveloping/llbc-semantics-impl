@@ -63,7 +63,7 @@ theorem forward_simulation_hllc_framed {prog : Prog} {prog_hllc : HLLC.Prog}
       intro Ω p v v' k_e hread hcopy
       exact fwdSimHLLC_output hbc hcall hread hcopy
     · -- assign
-      intro Ω Ω' Ω'' p rv h v v_p u k_e hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v htys_rv hty_v hty_p hty_bor
+      intro Ω Ω' Ω'' p rv h v v_p u k_e _ hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v htys_rv hty_v hty_p hty_bor
       exact fwdSimHLLC_assign hbc hcall hord hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v htys_rv hty_v hty_p hty_bor
     · -- ret
       intro Ω k_e

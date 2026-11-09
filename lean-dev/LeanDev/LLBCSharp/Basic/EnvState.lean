@@ -35,6 +35,9 @@ def backVar (a : AbsId) : Var := "_back_" ++ String.ofList (List.replicate a '_'
 /-- HLLC variable name for a locally-scoped temporary variable at index `idx`. -/
 def tmpVar (idx : Nat) : Var := "_tmp_" ++ String.ofList (List.replicate idx '_')
 
+/-- HLLC variable name for an assignment's locally-scoped temporary variable at index `idx`. -/
+def tmpAssnVar (idx : Nat) : Var := "_tmp_assn_" ++ String.ofList (List.replicate idx '_')
+
 /-- Map an LLBC# `Ident` to its disambiguated HLLC variable name. -/
 def identToHLLC : Ident → Var
   | .var x => progVar x
@@ -79,6 +82,39 @@ theorem tmpVar_inj {i₁ i₂ : Nat} : tmpVar i₁ = tmpVar i₂ ↔ i₁ = i₂
     simp [tmpVar] at h0
     omega
   · intro h; subst h; rfl
+
+theorem tmpAssnVar_inj {i₁ i₂ : Nat} : tmpAssnVar i₁ = tmpAssnVar i₂ ↔ i₁ = i₂ := by
+  constructor
+  · intro h
+    have h0 := congrArg (fun s => s.toList.length) h
+    simp [tmpAssnVar] at h0
+    omega
+  · intro h; subst h; rfl
+
+theorem progVar_ne_tmpAssnVar (x : Var) (idx : Nat) : progVar x ≠ tmpAssnVar idx := by
+  intro h
+  have h0 := congrArg (fun s => s.toList.head?) h
+  simp [progVar, tmpAssnVar] at h0
+
+theorem anonVar_ne_tmpAssnVar (u : Unnamed) (idx : Nat) : anonVar u ≠ tmpAssnVar idx := by
+  intro h
+  have h0 := congrArg (fun s => s.toList.drop 1 |>.head?) h
+  simp [anonVar, tmpAssnVar] at h0
+
+theorem symVar_ne_tmpAssnVar (σ : SymId) (idx : Nat) : symVar σ ≠ tmpAssnVar idx := by
+  intro h
+  have h0 := congrArg (fun s => s.toList.drop 1 |>.head?) h
+  simp [symVar, tmpAssnVar] at h0
+
+theorem backVar_ne_tmpAssnVar (a : AbsId) (idx : Nat) : backVar a ≠ tmpAssnVar idx := by
+  intro h
+  have h0 := congrArg (fun s => s.toList.drop 1 |>.head?) h
+  simp [backVar, tmpAssnVar] at h0
+
+theorem tmpVar_ne_tmpAssnVar (i₁ i₂ : Nat) : tmpVar i₁ ≠ tmpAssnVar i₂ := by
+  intro h
+  have h0 := congrArg (fun s => s.toList.drop 5 |>.head?) h
+  cases i₁ <;> simp [tmpVar, tmpAssnVar, List.replicate_succ] at h0
 
 theorem progVar_ne_anonVar (x : Var) (u : Unnamed) : progVar x ≠ anonVar u := by
   intro h
@@ -159,6 +195,11 @@ theorem identToHLLC_ne_tmpVar (id : Ident) (idx : Nat) : identToHLLC id ≠ tmpV
   cases id with
   | var x => exact progVar_ne_tmpVar x idx
   | unnamed u => exact anonVar_ne_tmpVar u idx
+
+theorem identToHLLC_ne_tmpAssnVar (id : Ident) (idx : Nat) : identToHLLC id ≠ tmpAssnVar idx := by
+  cases id with
+  | var x => exact progVar_ne_tmpAssnVar x idx
+  | unnamed u => exact anonVar_ne_tmpAssnVar u idx
 
 /-! ## Type Erasure, Default Values, and Active Mutable Loan & Borrow Helpers -/
 

@@ -138,7 +138,7 @@ theorem applyAssignHLLC_framed_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode}
     (hdom : ∀ x : Var, Ω₀ (.var x) = none ↔ Ω_init (.var x) = none)
     (hΩ : S_fr.Ω = Ω_f.union (Ω₀.applySubst sub)) (hS_fr : S_fr.SemWF prog_hllc)
     {p : Place} {rv : Rval} {h_u : Hole} {v v_p : Val} {u : Unnamed} {ρ'_out : HLLCEnv}
-    {k : HLLC.Expr} {τ_out : HLLC.Ty}
+    {k : HLLC.Expr} {τ_out : HLLC.Ty} {tmpIdx : Nat}
     (hrv : EvalRvalEnv m S_fr rv (v.applySubst sub) S'_fr)
     (hres : ResolvePlace S'_fr.Ω .mut p h_u) (hlook : S'_fr.Ω.lookup h_u = some (v_p.applySubst sub))
     (hoverwrite : (v_p.applySubst sub).canOverwriteInAssign = Bool.true)
@@ -149,9 +149,9 @@ theorem applyAssignHLLC_framed_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode}
     (hk : ContWellTyped prog_hllc (Ω''_u.set (.unnamed (sub.unnamed u)) (v_p.applySubst sub))
       (k.applySubst sub) τ_out) :
     ExactStepEquiv prog_hllc
-      (((applyAssignHLLC Ω₀ p rv v v_p u k).applySubst sub).substMany S_fr.ρ)
+      (((applyAssignHLLC Ω₀ p rv v v_p u k tmpIdx).applySubst sub).substMany S_fr.ρ)
       ((k.applySubst sub).substMany ρ'_out) := by
-  rw [applyAssignHLLC_applySubst_of_orderPreserving hcall.inj hord Ω₀ p rv v v_p u k,
+  rw [applyAssignHLLC_applySubst_of_orderPreserving hcall.inj hord Ω₀ p rv v v_p u k tmpIdx,
     hcall.var_eq, place_renameVars_id, rval_renameVars_id]
   exact applyAssignHLLC_stepEquiv prog_hllc hS_fr (.of_callFrame hcall hdom hΩ hS_fr.wf)
     hrv hres hlook hoverwrite hupd hfresh hwrite hS_fin hk
@@ -2031,7 +2031,7 @@ private theorem typedProgValRel_refl_of_closureSemWF {prog_hllc : HLLC.Prog} {A 
     TypedProgValRel prog_hllc A.backFnTy f f :=
   ProgValRel.of_closureSemWF (loanMutTys_hasNoFn A) (borrowMutTys_hasNoFn A) hf hf.1 (.refl _)
 
-private theorem nodup_map_backVar : ∀ {as : List AbsId}, as.Nodup → (as.map backVar).Nodup
+private theorem nodup_map_backVar : ∀ {ids : List AbsId}, ids.Nodup → (ids.map backVar).Nodup
   | [], _ => .nil
   | _ :: _, h => List.nodup_cons.mpr ⟨fun hm => by
       obtain ⟨_, hb, he⟩ := List.mem_map.mp hm; exact (List.nodup_cons.mp h).1 (backVar_inj.mp he ▸ hb),
@@ -3438,7 +3438,7 @@ private theorem merge_post_call_step_obligations
         obtain ⟨u, hu, rfl⟩ := List.mem_map.mp hw
         rcases hloan_ext.1 ρ u hu with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> simp [Val.applySubst, Val.containsBorrowShrRes, Val.containsBorrowMut] at hcz hcw
     refine ⟨hf_rem, ?_⟩; simp only [RegionAbs.containsLoan, List.any_append, hout_f, Bool.or_false]
-    rw [((hspec ρ).loan_bor_props.1 ℓ).2.2.2.2.2.2.2.2.2.1, hin_f, hnbs]; rfl
+    rw [((hspec ρ).loan_bor_props.1 ℓ).2.2.2.2.2.2.2.2.2.1, hin_f, hnbs] <;> rfl
   · obtain ⟨τ_ext, h_bs⟩ := (hspec ρ).loan_bor_props.2 ℓ v hls
     obtain ⟨_, hf_rem, hin_f, hout_f, hcnt_e⟩ := hext_props ℓ (List.any_eq_true.mpr ⟨.borrowShr ℓ τ_ext, h_bs, by simp [Val.containsLoan]⟩)
     have hcnt_out : (out_ret ρ).countP (·.containsLoan ℓ) = 0 := List.countP_eq_zero.mpr fun u hu => by simp [List.any_eq_false.mp hout_f u hu]
@@ -4185,7 +4185,7 @@ private theorem initSym_shr_and_eval_hllc {prog : HLLC.Prog}
         List.Forall₂ (fun v₀ hv => EvalVal S₂_fr.Ω S₂_fr.ρ (v₀.applySubst sub) (some hv)) xs ys := by
       intro xs ys hl hg; induction xs generalizing ys with
       | nil => cases ys <;> simp at hl ⊢
-      | cons a as ih =>
+      | cons a rest ih =>
         cases ys with | nil => simp at hl | cons b bs =>
         exact .cons (hg 0 (by simp) (by simp)) (ih bs (Nat.succ.inj hl) fun i h₁ h₂ => hg (i + 1) (by simp; omega) (by simp; omega))
     refine hmk paramVals₀ hvs hlen_pv fun i hi₁ hi₂ => ?_
@@ -4683,7 +4683,7 @@ private theorem finalContHLLC_applySubst_var_id (fd : FunDecl) (absIds : List Ab
   · simp only [↓reduceIte]
     cases absIds with
     | nil => exact he_ret
-    | cons a as =>
+    | cons a rest =>
       simp only [List.map_cons]
       rw [HLLC.Expr.applySubst_pair, he_ret, mkTupleExpr_applySubst_cs]
       simp [List.map_map, Function.comp_def, hb_sub]

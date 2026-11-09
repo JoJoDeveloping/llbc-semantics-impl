@@ -3137,43 +3137,46 @@ private theorem expr_inr_applySubst (sub : IdSubst) (e : HLLC.Expr) :
 
 theorem applyAssignHLLC_applySubst_of_orderPreserving {sub : IdSubst}
     (hinj : sub.Injective) (hord : sub.OrderPreserving)
-    (Ω : State) (p : Place) (rv : Rval) (v v_p : Val) (u : Unnamed) (k : HLLC.Expr) :
-    (applyAssignHLLC Ω p rv v v_p u k).applySubst sub =
+    (Ω : State) (p : Place) (rv : Rval) (v v_p : Val) (u : Unnamed) (k : HLLC.Expr)
+    (tmpIdx : Nat) :
+    (applyAssignHLLC Ω p rv v v_p u k tmpIdx).applySubst sub =
       applyAssignHLLC (Ω.applySubst sub) (p.renameVars sub.var) (rv.renameVars sub.var)
-        (v.applySubst sub) (v_p.applySubst sub) (sub.unnamed u) (k.applySubst sub) := by
+        (v.applySubst sub) (v_p.applySubst sub) (sub.unnamed u) (k.applySubst sub) tmpIdx := by
   dsimp only [applyAssignHLLC]
   have hrv := (translateRval_applySubst_of_orderPreserving hinj hord Ω rv).symm
-  have hupd : (translatePlaceUpdate Ω p (.var (tmpVar 98))).applySubst sub =
-      translatePlaceUpdate (Ω.applySubst sub) (p.renameVars sub.var) (.var (tmpVar 98)) :=
-    (translatePlaceUpdate_applySubst_of_orderPreserving hinj hord Ω p (.var (tmpVar 98))).symm
+  have hvar_tmp : (HLLC.Expr.var (tmpAssnVar tmpIdx)).applySubst sub = .var (tmpAssnVar tmpIdx) := by
+    rw [HLLC.Expr.applySubst_var, IdSubst.applyHLLCVar_tmpAssnVar]
+  have hupd : (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))).applySubst sub =
+      translatePlaceUpdate (Ω.applySubst sub) (p.renameVars sub.var) (.var (tmpAssnVar tmpIdx)) := by
+    rw [← translatePlaceUpdate_applySubst_of_orderPreserving hinj hord Ω p (.var (tmpAssnVar tmpIdx)),
+      hvar_tmp]
   have hp := (translatePlace_applySubst_of_orderPreserving hinj hord Ω p).symm
   have hsym : (match rv with
       | .op _ | .unop _ _ | .binop _ _ _ =>
-        bindValSyms v (.var (tmpVar 98))
-          (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k)
-      | _ => .letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k).applySubst sub =
+        bindValSyms v (.var (tmpAssnVar tmpIdx))
+          (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k)
+      | _ => .letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k).applySubst sub =
       (match rv.renameVars sub.var with
       | .op _ | .unop _ _ | .binop _ _ _ =>
-        bindValSyms (v.applySubst sub) (.var (tmpVar 98))
+        bindValSyms (v.applySubst sub) (.var (tmpAssnVar tmpIdx))
           (.letIn (progVar (p.renameVars sub.var).rootVar)
-            (translatePlaceUpdate (Ω.applySubst sub) (p.renameVars sub.var) (.var (tmpVar 98))) (k.applySubst sub))
+            (translatePlaceUpdate (Ω.applySubst sub) (p.renameVars sub.var) (.var (tmpAssnVar tmpIdx))) (k.applySubst sub))
       | _ => .letIn (progVar (p.renameVars sub.var).rootVar)
-          (translatePlaceUpdate (Ω.applySubst sub) (p.renameVars sub.var) (.var (tmpVar 98))) (k.applySubst sub)) := by
-    have hk_upd : (HLLC.Expr.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpVar 98))) k).applySubst sub =
+          (translatePlaceUpdate (Ω.applySubst sub) (p.renameVars sub.var) (.var (tmpAssnVar tmpIdx))) (k.applySubst sub)) := by
+    have hk_upd : (HLLC.Expr.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k).applySubst sub =
         .letIn (progVar (p.renameVars sub.var).rootVar)
-          (translatePlaceUpdate (Ω.applySubst sub) (p.renameVars sub.var) (.var (tmpVar 98))) (k.applySubst sub) := by
+          (translatePlaceUpdate (Ω.applySubst sub) (p.renameVars sub.var) (.var (tmpAssnVar tmpIdx))) (k.applySubst sub) := by
       rw [expr_letIn_applySubst, IdSubst.applyHLLCVar_progVar, Place.rootVar_renameVars, hupd]
-    have hvar98 : (HLLC.Expr.var (tmpVar 98)).applySubst sub = .var (tmpVar 98) := rfl
     cases rv <;> dsimp only [Rval.renameVars] <;>
-      first | exact hk_upd | rw [bindValSyms_applySubst, hvar98, hk_upd]
+      first | exact hk_upd | rw [bindValSyms_applySubst, hvar_tmp, hk_upd]
   rw [Val.isBot_applySubst]
   cases hv_bot : v_p.isBot
   · simp only [Bool.false_eq_true, ↓reduceIte]
     rw [expr_letIn_applySubst, IdSubst.applyHLLCVar_anonVar, hp,
-      expr_letIn_applySubst, IdSubst.applyHLLCVar_tmpVar, hrv]
+      expr_letIn_applySubst, IdSubst.applyHLLCVar_tmpAssnVar, hrv]
     exact congrArg _ (congrArg _ hsym)
   · simp only [↓reduceIte]
-    rw [expr_letIn_applySubst, IdSubst.applyHLLCVar_tmpVar, hrv]
+    rw [expr_letIn_applySubst, IdSubst.applyHLLCVar_tmpAssnVar, hrv]
     exact congrArg _ hsym
 
 theorem applyCallSymbolicHLLC_applySubst_of_orderPreserving {sub : IdSubst}
@@ -3298,7 +3301,7 @@ theorem SymEvalStmtHLLC.applySubst {sub : IdSubst}
       (hfresh₀.applySubst hinj) (hfresh₁.applySubst hinj) ih₀ ih₁
   | .output hread hcopy =>
     .output (hread.applySubst hinj) (hcopy.applySubst hinj)
-  | @SymEvalStmtHLLC.assign _ _ Ω Ω' Ω'' p rv h v v_p u k
+  | @SymEvalStmtHLLC.assign _ _ Ω Ω' Ω'' p rv h v v_p u k _
       hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v htys_rv hty_v hty_p hty_bor => by
     have hfresh' : (Ω''.applySubst sub) (.unnamed (sub.unnamed u)) = none := by
       simpa [hfresh] using Ω''.applySubst_apply hinj (.unnamed u)

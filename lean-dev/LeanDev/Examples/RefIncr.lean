@@ -86,10 +86,6 @@ theorem prog_borrowChecksHLLC :
 def prog_hllc : HLLC.Prog :=
   (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
-/-- Lets `wp_call` unfold the bodies of the simplified `prog_hllc` by `rfl`. -/
-instance : HLLC.Iris.ProgUnfold prog_hllc :=
-  .ofSimplify prog_hllc prog_hllc_raw rfl 1000 (by decide +kernel)
-
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
@@ -101,8 +97,8 @@ theorem prog_adequacy : ProgAdequate prog :=
 
 /-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`)
 
-The specifications are proved on the simplified translation `prog_hllc`; its `ProgUnfold` instance
-lets `wp_call` unfold function bodies by `rfl` on the structurally recursive copy of the simplifier. -/
+The specifications are proved on the simplified translation `prog_hllc`; `wp_call` unfolds its
+function bodies by `whnfD` (certified by `rfl`) and evaluates the simplifier on them by `simp`. -/
 
 section WPSpecs
 

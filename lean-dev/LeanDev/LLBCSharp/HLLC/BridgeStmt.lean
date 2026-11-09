@@ -1838,60 +1838,60 @@ private theorem assignSaveEnv_stepEquiv (prog_hllc : HLLC.Prog) {S S' : EnvState
     · intro a; simp [(anonVar_ne_backVar u a).symm]
 
 private theorem assignBindSym_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S S' : EnvState}
-    {rv : Rval} {v : Val} {hv_v : HLLC.Val} {ρ₁ : HLLCEnv} (hrv : EvalRvalEnv m S rv v S')
+    {rv : Rval} {v : Val} {hv_v : HLLC.Val} {ρ₁ : HLLCEnv} {tmpIdx : Nat} (hrv : EvalRvalEnv m S rv v S')
     (hev_v : EvalVal S'.Ω S'.ρ v (some hv_v))
     (hsym₁ : ∀ σ, ρ₁.lookup? (symVar σ) = S.ρ.lookup? (symVar σ))
     (u_s : ∀ σ, ¬ S'.Ω.FreshSym σ → S'.ρ.lookup? (symVar σ) = S.ρ.lookup? (symVar σ))
     (k_upd : HLLC.Expr) :
     let k_sym := match rv with
-      | .op _ | .unop _ _ | .binop _ _ _ => bindValSyms v (.var (tmpVar 98)) k_upd
+      | .op _ | .unop _ _ | .binop _ _ _ => bindValSyms v (.var (tmpAssnVar tmpIdx)) k_upd
       | _ => k_upd
     ∃ (ρ₂ : HLLCEnv),
-      StepEquiv prog_hllc (k_sym.substMany (ρ₁.set (tmpVar 98) hv_v)) (k_upd.substMany ρ₂) ∧
-      ρ₂.lookup? (tmpVar 98) = some hv_v ∧
+      StepEquiv prog_hllc (k_sym.substMany (ρ₁.set (tmpAssnVar tmpIdx) hv_v)) (k_upd.substMany ρ₂) ∧
+      ρ₂.lookup? (tmpAssnVar tmpIdx) = some hv_v ∧
       (∀ id, ρ₂.lookup? (identToHLLC id) = ρ₁.lookup? (identToHLLC id)) ∧
       (∀ a, ρ₂.lookup? (backVar a) = ρ₁.lookup? (backVar a)) ∧
       (∀ σ, v.containsSym σ = Bool.true ∨ ¬ S'.Ω.FreshSym σ →
         ρ₂.lookup? (symVar σ) = S'.ρ.lookup? (symVar σ)) := by
-  let ρ_t := ρ₁.set (tmpVar 98) hv_v
+  let ρ_t := ρ₁.set (tmpAssnVar tmpIdx) hv_v
   have hb_case :
       ∃ (ρ₂ : HLLCEnv),
-        StepEquiv prog_hllc ((bindValSyms v (.var (tmpVar 98)) k_upd).substMany ρ_t) (k_upd.substMany ρ₂) ∧
-        ρ₂.lookup? (tmpVar 98) = some hv_v ∧
+        StepEquiv prog_hllc ((bindValSyms v (.var (tmpAssnVar tmpIdx)) k_upd).substMany ρ_t) (k_upd.substMany ρ₂) ∧
+        ρ₂.lookup? (tmpAssnVar tmpIdx) = some hv_v ∧
         (∀ id, ρ₂.lookup? (identToHLLC id) = ρ₁.lookup? (identToHLLC id)) ∧
         (∀ a, ρ₂.lookup? (backVar a) = ρ₁.lookup? (backVar a)) ∧
         (∀ σ, v.containsSym σ = Bool.true ∨ ¬ S'.Ω.FreshSym σ →
           ρ₂.lookup? (symVar σ) = S'.ρ.lookup? (symVar σ)) := by
-    have hs_98 : HLLC.StepEval prog_hllc 1 (((HLLC.Expr.var (tmpVar 98)).substMany ρ_t)) (.val hv_v) := by
+    have hs_tmp : HLLC.StepEval prog_hllc 1 (((HLLC.Expr.var (tmpAssnVar tmpIdx)).substMany ρ_t)) (.val hv_v) := by
       rw [Expr.substMany_var]; simp [ρ_t]; exact .val 0 hv_v
     refine ⟨bindValSymsEnv v hv_v ρ_t,
-      StepEquiv.substMany_bindValSyms hs_98
+      StepEquiv.substMany_bindValSyms hs_tmp
         (ValLiveAgree.of_evalValWithPrev (EvalValWithPrev.of_evalVal_some hev_v (some hv_v)))
-        (fun σ _ => by simp [HLLC.Expr.hasVar, beq_false_of_ne (symVar_ne_tmpVar σ 98).symm]),
-      (lookup?_bindValSymsEnv_of_not_mem_allSyms v hv_v ρ_t fun σ _ he => (symVar_ne_tmpVar σ 98).symm he).trans (by simp [ρ_t]),
+        (fun σ _ => by simp [HLLC.Expr.hasVar, beq_false_of_ne (symVar_ne_tmpAssnVar σ tmpIdx).symm]),
+      (lookup?_bindValSymsEnv_of_not_mem_allSyms v hv_v ρ_t fun σ _ he => (symVar_ne_tmpAssnVar σ tmpIdx).symm he).trans (by simp [ρ_t]),
       fun id => (lookup?_bindValSymsEnv_of_not_mem_allSyms v hv_v ρ_t fun σ _ he => identToHLLC_ne_symVar id σ he).trans
-        (by simp [ρ_t, identToHLLC_ne_tmpVar id 98]),
+        (by simp [ρ_t, identToHLLC_ne_tmpAssnVar id tmpIdx]),
       fun a => (lookup?_bindValSymsEnv_of_not_mem_allSyms v hv_v ρ_t fun σ _ he => (symVar_ne_backVar σ a).symm he).trans
-        (by simp [ρ_t, backVar_ne_tmpVar a 98]),
+        (by simp [ρ_t, backVar_ne_tmpAssnVar a tmpIdx]),
       fun σ hc_or => ?_⟩
     by_cases hc : v.containsSym σ = Bool.true
     · exact lookup?_bindValSymsEnv_of_evalVal hev_v ρ_t hc
     · rw [lookup?_bindValSymsEnv_of_not_mem_allSyms v hv_v ρ_t fun σ' h' he => by
         cases symVar_inj.mp he; exact hc (Val.containsSym_iff_mem_allSyms.mpr h')]
-      simp [ρ_t, symVar_ne_tmpVar σ 98, hsym₁ σ, u_s σ (hc_or.resolve_left hc)]
+      simp [ρ_t, symVar_ne_tmpAssnVar σ tmpIdx, hsym₁ σ, u_s σ (hc_or.resolve_left hc)]
   cases rv with
   | op _ | unop _ _ | binop _ _ _ => exact hb_case
   | mutBorrow _ | sharedBorrow _ | reservedBorrow _ =>
     have hρ_eq : S'.ρ = S.ρ := by cases hrv <;> rfl
-    exact ⟨ρ_t, .refl _ _, by simp [ρ_t], fun id => by simp [ρ_t, identToHLLC_ne_tmpVar id 98],
-      fun a => by simp [ρ_t, backVar_ne_tmpVar a 98],
-      fun σ _ => by simp [ρ_t, symVar_ne_tmpVar σ 98, hsym₁ σ, hρ_eq]⟩
+    exact ⟨ρ_t, .refl _ _, by simp [ρ_t], fun id => by simp [ρ_t, identToHLLC_ne_tmpAssnVar id tmpIdx],
+      fun a => by simp [ρ_t, backVar_ne_tmpAssnVar a tmpIdx],
+      fun σ _ => by simp [ρ_t, symVar_ne_tmpAssnVar σ tmpIdx, hsym₁ σ, hρ_eq]⟩
   | rawPtr _ => cases hrv
 
 theorem applyAssignHLLC_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S S' : EnvState}
     (hS : S.SemWF prog_hllc) {Ω_c Ω'' : State} (hsym_c : SymProjConsistent Ω_c S.Ω)
     {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {ρ' : HLLCEnv}
-    {k : HLLC.Expr} {τ_out : HLLC.Ty}
+    {k : HLLC.Expr} {τ_out : HLLC.Ty} {tmpIdx : Nat}
     (hrv : EvalRvalEnv m S rv v S')
     (hres : ResolvePlace S'.Ω .mut p h) (hlook : S'.Ω.lookup h = some v_p)
     (hoverwrite : v_p.canOverwriteInAssign = Bool.true)
@@ -1899,23 +1899,23 @@ theorem applyAssignHLLC_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S S' : 
     (hwrite : ApplyAssignWriteEnv S'.Ω Ω'' p h v_p u S'.ρ ρ')
     (hS_fin : (S'.stepTo (Ω''.set (.unnamed u) v_p) ρ').WF)
     (hk : ContWellTyped prog_hllc (Ω''.set (.unnamed u) v_p) k τ_out) :
-    StepEquiv prog_hllc ((applyAssignHLLC Ω_c p rv v v_p u k).substMany S.ρ) (k.substMany ρ') := by
+    StepEquiv prog_hllc ((applyAssignHLLC Ω_c p rv v v_p u k tmpIdx).substMany S.ρ) (k.substMany ρ') := by
   have hS' := hrv.preserves_wf hS.wf
   obtain ⟨u_s, u_i, u_b⟩ := hrv.lookup?_unchanged hS.wf.wf_Ω.allUniqueAbs
   obtain ⟨hv_v, _, hev_v, hsym_c'⟩ :=
     translateRval_stepEval_of_symProjConsistent prog_hllc hS hsym_c (fun _ => rfl) (fun _ _ => rfl) hrv
-  let k_upd := HLLC.Expr.letIn (progVar p.rootVar) (translatePlaceUpdate Ω_c p (.var (tmpVar 98))) k
+  let k_upd := HLLC.Expr.letIn (progVar p.rootVar) (translatePlaceUpdate Ω_c p (.var (tmpAssnVar tmpIdx))) k
   let k_sym := match rv with
-    | .op _ | .unop _ _ | .binop _ _ _ => bindValSyms v (.var (tmpVar 98)) k_upd
+    | .op _ | .unop _ _ | .binop _ _ _ => bindValSyms v (.var (tmpAssnVar tmpIdx)) k_upd
     | _ => k_upd
-  let k_eval := HLLC.Expr.letIn (tmpVar 98) (translateRval Ω_c rv) k_sym
+  let k_eval := HLLC.Expr.letIn (tmpAssnVar tmpIdx) (translateRval Ω_c rv) k_sym
   obtain ⟨ρ₁, ρ_pre, hstep₁, hid₁, hsym₁, hback₁, hid_pre, hu_eq, hsym_pre, hback_pre, href_pre⟩ :=
     assignSaveEnv_stepEquiv prog_hllc hS' hsym_c' u_s u_i hres hlook hoverwrite hwrite k_eval
   obtain ⟨hv_v₁, hs_rv, hev_v₁, _⟩ := translateRval_stepEval_of_symProjConsistent prog_hllc hS hsym_c
     (fun x => hid₁ (.var x) nofun) (fun σ _ => hsym₁ σ) hrv
   cases hev_v₁.det hev_v
-  obtain ⟨ρ₂, hstep_sym, ht98, hid₂, hback₂, hsym₂⟩ :=
-    assignBindSym_stepEquiv prog_hllc hrv hev_v hsym₁ u_s k_upd
+  obtain ⟨ρ₂, hstep_sym, ht_tmp, hid₂, hback₂, hsym₂⟩ :=
+    assignBindSym_stepEquiv prog_hllc (tmpIdx := tmpIdx) hrv hev_v hsym₁ u_s k_upd
   let Ω_fin := Ω''.set (.unnamed u) v_p
   have hv_shr := hrv.toEvalRval.no_loanShr_and_clean.1
   obtain ⟨_, _, hf_eq⟩ := assign_write_loanShr hS'.wf_Ω.allUniqueAbs hS'.uniqueLoanShr hS'.loanShrClean
@@ -1930,7 +1930,7 @@ theorem applyAssignHLLC_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S S' : 
       (fun σ hf => hsym₂ σ (.inr hf))
       (SharedLoansEvalPreserved.of_findSharedLoanVal?_eq (fun σ _ => hsym_pre σ) (fun ℓ _ => hf_eq ℓ))
       (fun x => hid_pre (.var x) nofun) (fun σ _ => hsym_pre σ) hres (by decide) hv_nb hupd
-      (by rw [Expr.substMany_var, ht98]; exact .val 0 hv_v)
+      (by rw [Expr.substMany_var, ht_tmp]; exact .val 0 hv_v)
       (EvalValWithPrev.of_evalVal_some ((hev_v.congr_findSharedLoanVal?_eq hf_eq).congr_sym_all hsym_pre) _)
   have hg_fin : Ω_fin (.var p.rootVar) = some v_root := by
     rw [State.set_ne _ _ (by nofun : Ident.var p.rootVar ≠ .unnamed u)]; exact hg_root

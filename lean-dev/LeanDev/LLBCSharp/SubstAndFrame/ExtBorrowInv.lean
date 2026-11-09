@@ -3377,7 +3377,7 @@ theorem ExtBorrowInv.of_symEvalStmtHLLC {prog : Prog} {prog_hllc : HLLC.Prog} {�
     simp only [List.mem_singleton, Prod.mk.injEq] at hmem
     rcases hmem with ⟨_, rfl⟩; exact hinv₀
   · -- assign
-    intro Ω₀ Ω₁ Ω₂ p rv h v v_p u _ hrv hres hlook _ hupd hfresh _ _ _ _ _ _ hinv₀ r Ω' hmem
+    intro Ω₀ Ω₁ Ω₂ p rv h v v_p u _ _ hrv hres hlook _ hupd hfresh _ _ _ _ _ _ hinv₀ r Ω' hmem
     simp only [List.mem_singleton, Prod.mk.injEq] at hmem
     rcases hmem with ⟨_, rfl⟩
     obtain ⟨hinv₁, S', hS'_not, hcl₁, hv_S', hv_cl'⟩ := ExtBorrowInv.of_evalRval_closed hrv hinv₀

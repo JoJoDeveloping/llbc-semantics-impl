@@ -63,10 +63,6 @@ theorem prog_borrowChecksHLLC :
 def prog_hllc : HLLC.Prog :=
   (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
 
-/-- Lets `wp_call` unfold the bodies of the simplified `prog_hllc` by `rfl`. -/
-instance : HLLC.Iris.ProgUnfold prog_hllc :=
-  .ofSimplify prog_hllc prog_hllc_raw rfl 1000 (by decide +kernel)
-
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 

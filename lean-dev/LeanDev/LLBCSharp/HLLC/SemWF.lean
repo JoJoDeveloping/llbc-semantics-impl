@@ -1,6 +1,7 @@
 import LeanDev.LLBCSharp.StateWF.Semantics
 import LeanDev.LLBCSharp.HLLC.TypingHLLC
 import LeanDev.LLBCSharp.HLLC.BridgeEvalEquiv
+import LeanDev.HLLC.Iris.LogicalRelation
 
 namespace LeanDev.LLBCSharp
 
@@ -82,14 +83,13 @@ theorem exprNoTmpVars_of_forall_envWellTyped_hasType {prog_hllc : HLLC.Prog} {Ω
   exact HasType.exprNoTmpVars (ht (stripTmpVarsTyEnv Γ) ⟨L, rank, hw.stripTmpVars⟩)
     (lookup?_stripTmpVarsTyEnv_tmpVar Γ)
 
-/-- 3-line type preservation for `HLLC.StepEval` via `HLLC.type_safety` + `HLLC.StepEval.deterministic`. -/
+/-- Type preservation for `HLLC.StepEval`: a corollary of the coinductive `wp` type-safety theorem
+    `HLLC.Iris.wp_of_hasType` + `HLLC.Iris.wp_adequacy` (see `HLLC.stepEval_valHasType`). -/
 theorem stepEval_valHasType {prog : HLLC.Prog} (hprog : HLLC.ProgWellTyped prog)
     {n : Nat} {e : HLLC.Expr} {v : HLLC.Val} {τ : HLLC.Ty}
     (ht : HLLC.HasType prog [] e τ) (hev : HLLC.StepEval prog n e (.val v)) :
-    HLLC.ValHasType prog v τ := by
-  obtain ⟨res, hstep, hres_ty⟩ := HLLC.type_safety hprog n ht
-  cases HLLC.StepEval.deterministic hev hstep
-  cases hres_ty with | val hv => exact hv
+    HLLC.ValHasType prog v τ :=
+  HLLC.stepEval_valHasType hprog ht hev
 
 /-! ## 2. Value & Hole Evaluation Typing and Pure `StepEval` Bridges -/
 

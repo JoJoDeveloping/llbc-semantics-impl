@@ -153,6 +153,7 @@ theorem fwdSimHLLC_assign {prog : Prog} {prog_hllc : HLLC.Prog}
     (hbc : List.Forall₂ (BorrowChecksHLLC prog prog_hllc) prog prog_hllc) {k : Nat}
     {Ω_f Ω_init : State} {sub : IdSubst} (hcall : CallFrameSubst sub Ω_init Ω_f) (hord : sub.OrderPreserving)
     {Ω Ω' Ω'' : State} {p : Place} {rv : Rval} {h : Hole} {v v_p : Val} {u : Unnamed} {k_e : HLLC.Expr}
+    {tmpIdx : Nat}
     (hrv : EvalRval .llbcSharp Ω rv v Ω') (hres : ResolvePlace Ω' .mut p h) (hlook : Ω'.lookup h = some v_p)
     (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω'.update h v = some Ω'')
     (hfresh : Ω'' (.unnamed u) = none) (hsize_p : v_p.sizeof = p.ty.sizeof) (hsize_v : v.sizeof = p.ty.sizeof)
@@ -160,13 +161,13 @@ theorem fwdSimHLLC_assign {prog : Prog} {prog_hllc : HLLC.Prog}
     (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) → eraseTySharp (stateValTy Ω' v_p) = eraseTySharp p.ty)
     (hty_bor : h.insideBorrowedValue = Bool.true → EqUpToRegions v.ty v_p.ty) :
     FwdSimHLLCGoal prog prog_hllc (k + 1) Ω_f Ω_init sub Ω (.assign p rv) [(.unit, Ω''.set (.unnamed u) v_p)] [k_e]
-      (applyAssignHLLC Ω p rv v v_p u k_e) := by
+      (applyAssignHLLC Ω p rv v v_p u k_e tmpIdx) := by
   intro τ_out S_l S_fr hctx hK hsynth
   have hprog := progWellTyped_of_borrowChecksHLLC hbc
   have hprog_fo := progFirstOrder_of_borrowChecksHLLC hbc
   have hsig := progSigsMatch_of_forall₂_borrowChecksHLLC hbc
   have heval : SymEvalStmtHLLC prog prog_hllc Ω (.assign p rv) [(.unit, Ω''.set (.unnamed u) v_p)] [k_e]
-      (applyAssignHLLC Ω p rv v v_p u k_e) :=
+      (applyAssignHLLC Ω p rv v v_p u k_e tmpIdx) :=
     .assign hrv hres hlook hoverwrite hupd hfresh hsize_p hsize_v htys_rv hty_v hty_p hty_bor
   have hS_fr_wf : S_fr.WF := hctx.sem.wf
   -- HLLC-tracked side: framed rvalue evaluation and assignment write
@@ -224,7 +225,7 @@ theorem fwdSimHLLC_assign {prog : Prog} {prog_hllc : HLLC.Prog}
       ((Ω_f.union (Ω''.applySubst sub)).set (.unnamed (sub.unnamed u)) (v_p.applySubst sub))
       (k_e.applySubst sub) τ_out := by
     rw [hΩ_fin]; exact hK.head'.frame_applySubst hcall.inj Ω_f
-  have hstep := applyAssignHLLC_framed_stepEquiv prog_hllc hcall hord hctx.dom hctx.Ω_eq hctx.sem.toSemWF
+  have hstep := applyAssignHLLC_framed_stepEquiv prog_hllc (tmpIdx := tmpIdx) hcall hord hctx.dom hctx.Ω_eq hctx.sem.toSemWF
     hrv_env hres_u hlook_u hover_u hupd_u hfresh_u hwrite_u hsem_post.wf hk_post
   have hteq := TypedEvalEquiv.of_refl_and_stepEquiv
     (hctx.sem.typedEvalEquiv_refl hprog hprog_fo ((heval.preserves_synthCont hsynth).applySubst hcall.inj)

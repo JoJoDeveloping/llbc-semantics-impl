@@ -3,13 +3,13 @@ import LeanDev.Examples.Utils.StateRelHLLC
 import LeanDev.LLBCSharp.HLLC.TypingHLLC
 import LeanDev.HLLC.Simplifier
 import LeanDev.HLLC.Simplifier.Typing
-import LeanDev.HLLC.Simplifier.Compute
+import LeanDev.HLLC.Iris.Tactics
 
 /-!
 # Executable HLLC Functional Translation (`translateFunDecl?`, `translateProg?`)
 
 This file mirrors the executable borrow checker of `LeanDev.Examples.Utils.EvalStmt`
-(`evalStmtAutoCore?` in unjoined mode) while synthesizing the HLLC functional translation
+(`evalStmtAutoCore?`) while synthesizing the HLLC functional translation
 alongside symbolic execution, and proves the result sound against the relational judgments
 `SymEvalStmtHLLC` and `BorrowChecksHLLC` of `LeanDev.LLBCSharp.HLLC.Basic.Semantics`:
 
@@ -19,8 +19,12 @@ alongside symbolic execution, and proves the result sound against the relational
 * `synthesizeFunDeclHLLC?` / `translateFunDecl?` / `translateProg?`: function and program translation,
   with `borrowChecksHLLC_of_translateFunDecl?` establishing `BorrowChecksHLLC`.
 
-Branch joins (`joinAndCollapse?`) have no HLLC counterpart, so symbolic branches are kept separate
-(continuations are duplicated into each branch, as in `SymEvalStmtHLLC.ifSymbolic`).
+Symbolic branches (`.ite` / `.matchSum` on a symbolic scrutinee) without early exits are joined
+(`joinBranchesHLLC`, sound via `SymEvalStmtHLLC.postReorg` and `SymEvalStmtHLLC.join`): the `.unit`
+branches are post-reorganized, joined with `joinStateList?`, and each is related to the joined state by
+`stateRelToTargetHLLC?`, whose continuation transformer maps the single post-continuation of the joined
+branch back into that branch. If any of these steps fails, the branches are kept separate (continuations
+are duplicated into each branch, as in `SymEvalStmtHLLC.ifSymbolic`).
 -/
 
 namespace LeanDev.LLBCSharp
@@ -463,6 +467,337 @@ theorem loopBodyContsHLLC_spec {Ω_inv : State} {m : Nat} {relCont : State → O
           (by simp) i' (by simpa using hi)
         simpa using this
 
+/-! ## Branch Joins with HLLC Tracking (`SymEvalStmtHLLC.join`) -/
+
+/-- Whether any branch exits early or jumps (`brk`, `cont`, `ret`); such branch lists are not joined
+(matching Aeneas `InterpStatements.ml`). -/
+def hasEarlyExitOrJump (S : List (Outcome × State)) : Bool :=
+  S.any (fun (r, _) => match r with | .brk _ | .cont _ | .ret => Bool.true | _ => Bool.false)
+
+/-- Whether a branch has a non-`.unit` outcome (kept separate by joins). -/
+def isNonUnitBranch (p : Outcome × State) : Bool := p.1 != Outcome.unit
+
+/-- Variables that are `.bot` in some `.unit` branch of `S`: their borrows are dead after the join. -/
+def joinBotVars (S : List (Outcome × State)) : List Var :=
+  (S.filter (fun p => p.1 == Outcome.unit)).flatMap (fun p => p.2.botVars)
+
+/-- Loans held by named variables of the first `.unit` branch of `S` that are loaned (and not shared or reserved borrowed) in every `.unit` branch: these are kept by the post-reorganization. -/
+def joinKeepLoans (S : List (Outcome × State)) : List Loan :=
+  let uStates := (S.filter (fun p => p.1 == Outcome.unit)).map Prod.snd
+  let firstLoans := match uStates with | Ω₀ :: _ => Ω₀.allLoansInNamedVars | [] => []
+  firstLoans.filter (fun ℓ => uStates.all (fun Ω_u => Ω_u.hasLoan ℓ && !Ω_u.hasBorrowShrRes ℓ))
+
+/-- HLLC-tracking `postReorgForJoin`: post-reorganize every `.unit` branch of `S` before joining
+(ending borrows held by variables that are dead in some branch, anonymous shared/reserved borrows
+and orphaned shared loans). -/
+def postReorgJoinBranchHLLC (fixedAbs : List AbsId) (S : List (Outcome × State)) (r : Outcome)
+    (Ω : State) : State × ContT :=
+  if r == Outcome.unit then
+    runPostReorgLoopHLLC (pickPostReorgStep? fixedAbs (joinBotVars S) (joinKeepLoans S)) 10 Ω
+  else (Ω, fun k => k)
+
+theorem reorgHLLC_postReorgJoinBranchHLLC (fixedAbs : List AbsId) (S : List (Outcome × State))
+    (r : Outcome) (Ω : State) (k : HLLC.Expr) :
+    ReorgHLLC Ω (postReorgJoinBranchHLLC fixedAbs S r Ω).1 k ((postReorgJoinBranchHLLC fixedAbs S r Ω).2 k) := by
+  unfold postReorgJoinBranchHLLC
+  split
+  · exact reorgHLLC_runPostReorgLoopHLLC _ 10 Ω k
+  · exact .none
+
+/-- Post-reorganized branch list (`postReorgJoinBranchHLLC` pointwise). -/
+def postReorgJoinBranches (fixedAbs : List AbsId) (S : List (Outcome × State)) : List (Outcome × State) :=
+  S.map (fun p => (p.1, (postReorgJoinBranchHLLC fixedAbs S p.1 p.2).1))
+
+/-- HLLC-tracking `checkStateRelWithJoin`: `StateRel Ω Ω_target` either directly via
+`solveStateRelSteps`, or after first clearing the variables that are `.bot` in `Ω_target`. -/
+def stateRelWithJoinHLLC? (Ω Ω_target : State) : Option ContT :=
+  (stateRelToTargetHLLC? Ω (solveStateRelSteps Ω Ω_target) Ω_target).orElse fun _ =>
+    stateRelToTargetHLLC? Ω (clearVarsToTargetBotSteps Ω_target Ω ++
+      solveStateRelSteps (clearVarsToTargetBot Ω_target Ω) Ω_target) Ω_target
+
+theorem stateRelHLLC_of_stateRelWithJoinHLLC? {Ω Ω_target : State} {K : ContT}
+    (h : stateRelWithJoinHLLC? Ω Ω_target = some K) (k : HLLC.Expr) :
+    StateRelHLLC Ω Ω_target k (K k) := by
+  unfold stateRelWithJoinHLLC? at h
+  cases h₁ : stateRelToTargetHLLC? Ω (solveStateRelSteps Ω Ω_target) Ω_target with
+  | some K' =>
+    rw [h₁] at h
+    simp only [Option.orElse, Option.some.injEq] at h
+    subst h
+    exact stateRelHLLC_of_stateRelToTargetHLLC? h₁ k
+  | none =>
+    rw [h₁] at h
+    simp only [Option.orElse] at h
+    exact stateRelHLLC_of_stateRelToTargetHLLC? h k
+
+/-- States of the `.unit` branches of `S`. -/
+def unitStates (S : List (Outcome × State)) : List State :=
+  S.filterMap (fun p => if p.1 == Outcome.unit then some p.2 else none)
+
+theorem mem_of_mem_unitStates {S : List (Outcome × State)} {Ω : State} (h : Ω ∈ unitStates S) :
+    (Outcome.unit, Ω) ∈ S := by
+  unfold unitStates at h
+  obtain ⟨⟨r, Ω'⟩, hmem, hEq⟩ := List.mem_filterMap.mp h
+  simp only at hEq
+  split at hEq
+  · rename_i hr
+    injection hEq with hEq; subst hEq
+    rw [eq_of_beq hr] at hmem
+    exact hmem
+  · contradiction
+
+/-- Per-branch continuation transformers into the joined state `Ω_J`: `StateRel` (via
+`stateRelWithJoinHLLC?`) for `.unit` branches, the identity for the other branches. -/
+def joinRelConts? (Ω_J : State) : List (Outcome × State) → Option (List ContT)
+  | [] => some []
+  | (r, Ω) :: rest =>
+    if r == Outcome.unit then
+      match stateRelWithJoinHLLC? Ω Ω_J, joinRelConts? Ω_J rest with
+      | some K, some Ks => some (K :: Ks)
+      | _, _ => none
+    else (joinRelConts? Ω_J rest).map (fun Ks => (fun k => k) :: Ks)
+
+theorem joinRelConts?_spec {Ω_J : State} {S : List (Outcome × State)} {Ks : List ContT}
+    (h : joinRelConts? Ω_J S = some Ks) :
+    ∃ (hlen : Ks.length = S.length), ∀ (i : Nat) (hi : i < S.length), (S[i]'hi).1 = .unit →
+      ∀ k, StateRelHLLC (S[i]'hi).2 Ω_J k ((Ks[i]'(by omega)) k) := by
+  induction S generalizing Ks with
+  | nil =>
+    simp only [joinRelConts?, Option.some.injEq] at h
+    subst h
+    exact ⟨rfl, fun i hi => absurd hi (Nat.not_lt_zero _)⟩
+  | cons hd rest ih =>
+    rcases hd with ⟨r, Ω⟩
+    simp only [joinRelConts?] at h
+    split at h
+    · split at h <;> try contradiction
+      rename_i K Ks' hK hKs'
+      injection h with hEq; subst hEq
+      obtain ⟨hlen, hrest⟩ := ih hKs'
+      refine ⟨by simp [hlen], fun i hi hu k => ?_⟩
+      cases i with
+      | zero => exact stateRelHLLC_of_stateRelWithJoinHLLC? hK k
+      | succ i' => exact hrest i' (by simpa using hi) hu k
+    · rename_i hr
+      simp only [Option.map_eq_some_iff] at h
+      obtain ⟨Ks', hKs', rfl⟩ := h
+      obtain ⟨hlen, hrest⟩ := ih hKs'
+      refine ⟨by simp [hlen], fun i hi hu k => ?_⟩
+      cases i with
+      | zero => simp only [List.getElem_cons_zero] at hu; subst hu; simp at hr
+      | succ i' => exact hrest i' (by simpa using hi) hu k
+
+/-- Pre-continuations of a join: the `.unit` branch `i` gets `Ks[i] k` (with `k` the continuation
+of the joined branch), each non-`.unit` branch consumes the next continuation of `ks`. -/
+def assembleJoinConts (k : HLLC.Expr) :
+    List (Outcome × State) → List ContT → List HLLC.Expr → Option (List HLLC.Expr)
+  | [], [], [] => some []
+  | (r, _) :: S, K_i :: Ks, ks =>
+    if r == Outcome.unit then
+      (assembleJoinConts k S Ks ks).map (fun K₀ => K_i k :: K₀)
+    else
+      match ks with
+      | k' :: ks' => (assembleJoinConts k S Ks ks').map (fun K₀ => k' :: K₀)
+      | [] => none
+  | _, _, _ => none
+
+theorem assembleJoinConts_length {k : HLLC.Expr} {S : List (Outcome × State)} {Ks : List ContT}
+    {ks K₀ : List HLLC.Expr} (h : assembleJoinConts k S Ks ks = some K₀) :
+    K₀.length = S.length ∧ Ks.length = S.length ∧ ks.length = (S.filter isNonUnitBranch).length := by
+  induction S generalizing Ks ks K₀ with
+  | nil =>
+    cases Ks with
+    | cons _ _ => simp [assembleJoinConts] at h
+    | nil =>
+      cases ks with
+      | cons _ _ => simp [assembleJoinConts] at h
+      | nil => simp only [assembleJoinConts, Option.some.injEq] at h; subst h; simp
+  | cons hd rest ih =>
+    rcases hd with ⟨r, Ω⟩
+    cases Ks with
+    | nil => simp [assembleJoinConts] at h
+    | cons K_i Ks =>
+      simp only [assembleJoinConts] at h
+      split at h
+      · rename_i hr
+        simp only [Option.map_eq_some_iff] at h
+        obtain ⟨K₀', h', rfl⟩ := h
+        obtain ⟨h1, h2, h3⟩ := ih h'
+        have hf : ((r, Ω) :: rest).filter isNonUnitBranch = rest.filter isNonUnitBranch :=
+          List.filter_cons_of_neg (by simp [isNonUnitBranch, eq_of_beq hr])
+        exact ⟨by simp [h1], by simp [h2], by rw [hf]; exact h3⟩
+      · rename_i hr
+        cases ks with
+        | nil => simp at h
+        | cons k' ks' =>
+          simp only [Option.map_eq_some_iff] at h
+          obtain ⟨K₀', h', rfl⟩ := h
+          obtain ⟨h1, h2, h3⟩ := ih h'
+          have hf : ((r, Ω) :: rest).filter isNonUnitBranch = (r, Ω) :: rest.filter isNonUnitBranch :=
+            List.filter_cons_of_pos (by simpa [isNonUnitBranch] using hr)
+          exact ⟨by simp [h1], by simp [h2], by rw [hf]; simp [h3]⟩
+
+theorem assembleJoinConts_spec {k : HLLC.Expr} {S : List (Outcome × State)} {Ks : List ContT}
+    {ks K₀ : List HLLC.Expr} (h : assembleJoinConts k S Ks ks = some K₀)
+    (preS : List (Outcome × State)) (preK : List HLLC.Expr) (hpre : preS.length = preK.length) :
+    ∀ (i : Nat) (hi : i < S.length) (hi₀ : i < K₀.length) (hiK : i < Ks.length),
+      ((S[i]'hi).1 = .unit ∧ K₀[i]'hi₀ = (Ks[i]'hiK) k) ∨
+      (∃ (j : Nat) (hj : j < (preS ++ S.filter isNonUnitBranch).length) (hj' : j < (preK ++ ks).length),
+        S[i]'hi = (preS ++ S.filter isNonUnitBranch)[j]'hj ∧ K₀[i]'hi₀ = (preK ++ ks)[j]'hj') := by
+  induction S generalizing Ks ks K₀ preS preK with
+  | nil => intro i hi; exact absurd hi (Nat.not_lt_zero _)
+  | cons hd rest ih =>
+    rcases hd with ⟨r, Ω⟩
+    cases Ks with
+    | nil => simp [assembleJoinConts] at h
+    | cons K_i Ks =>
+      simp only [assembleJoinConts] at h
+      split at h
+      · rename_i hr
+        simp only [Option.map_eq_some_iff] at h
+        obtain ⟨K₀', h', rfl⟩ := h
+        have hf : ((r, Ω) :: rest).filter isNonUnitBranch = rest.filter isNonUnitBranch :=
+          List.filter_cons_of_neg (by simp [isNonUnitBranch, eq_of_beq hr])
+        intro i hi hi₀ hiK
+        cases i with
+        | zero => exact Or.inl ⟨eq_of_beq hr, rfl⟩
+        | succ i' =>
+          have := ih h' preS preK hpre i' (by simpa using hi) (by simpa using hi₀) (by simpa using hiK)
+          simpa [hf] using this
+      · rename_i hr
+        cases ks with
+        | nil => simp at h
+        | cons k' ks' =>
+          simp only [Option.map_eq_some_iff] at h
+          obtain ⟨K₀', h', rfl⟩ := h
+          have hf : ((r, Ω) :: rest).filter isNonUnitBranch = (r, Ω) :: rest.filter isNonUnitBranch :=
+            List.filter_cons_of_pos (by simpa [isNonUnitBranch] using hr)
+          intro i hi hi₀ hiK
+          cases i with
+          | zero =>
+            refine Or.inr ⟨preS.length, by simp [hf], by simp [hpre], ?_, ?_⟩
+            · simp only [hf]
+              rw [List.getElem_append_right (Nat.le_refl _)]
+              simp
+            · rw [List.getElem_append_right (by omega)]
+              simp [hpre]
+          | succ i' =>
+            have := ih h' (preS ++ [(r, Ω)]) (preK ++ [k']) (by simp [hpre]) i'
+              (by simpa using hi) (by simpa using hi₀) (by simpa using hiK)
+            simpa [hf] using this
+
+/-- Soundness of an assembled join (`SymEvalStmtHLLC.join`): all `.unit` branches of `S₀` are
+related to the joined state `Ω_J`; the non-`.unit` branches are kept unchanged. -/
+theorem symEvalStmtHLLC_join_of_assembleJoinConts {prog : Prog} {prog_hllc : HLLC.Prog} {Ω : State}
+    {s : Stmt} {S₀ : List (Outcome × State)} {K₀ : List HLLC.Expr} {e : HLLC.Expr} {Ω_J : State}
+    {Ks : List ContT} {k : HLLC.Expr} {ks : List HLLC.Expr}
+    (heval : SymEvalStmtHLLC prog prog_hllc Ω s S₀ K₀ e)
+    (hKs : joinRelConts? Ω_J S₀ = some Ks)
+    (hasm : assembleJoinConts k S₀ Ks ks = some K₀)
+    (hunit : ∃ Ω_u, (Outcome.unit, Ω_u) ∈ S₀) :
+    SymEvalStmtHLLC prog prog_hllc Ω s ((.unit, Ω_J) :: S₀.filter isNonUnitBranch) (k :: ks) e := by
+  obtain ⟨hlenKs, hrel⟩ := joinRelConts?_spec hKs
+  obtain ⟨hlen₀, -, hlenks⟩ := assembleJoinConts_length hasm
+  have hspec := assembleJoinConts_spec hasm [(.unit, Ω_J)] [k] rfl
+  refine .join heval hlen₀.symm (by simp [hlenks]) ?_ ?_
+  · intro i hi
+    rcases hspec i hi (by omega) (by omega) with ⟨hu, hK⟩ | ⟨j, hj, hj', hS, hK⟩
+    · refine ⟨0, by simp, by simp [hu], ?_⟩
+      simp only [List.getElem_cons_zero]
+      rw [hK]
+      exact hrel i hi hu k
+    · have hj₁ : j < ((Outcome.unit, Ω_J) :: S₀.filter isNonUnitBranch).length := hj
+      have e₁ : ((Outcome.unit, Ω_J) :: S₀.filter isNonUnitBranch)[j]'hj₁ = S₀[i]'hi := by
+        rw [hS]; rfl
+      have e₂ : (k :: ks)[j]'(by simpa using hj') = K₀[i]'(by omega) := by
+        rw [hK]; rfl
+      refine ⟨j, hj₁, by rw [e₁], ?_⟩
+      rw [e₁, e₂]
+      exact .refl _ _
+  · intro r Ω₁ hmem
+    rcases List.mem_cons.mp hmem with hhd | htl
+    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj hhd
+      obtain ⟨Ω_u, hu⟩ := hunit
+      obtain ⟨i, hi, hiEq⟩ := List.getElem_of_mem hu
+      have hu' : (S₀[i]'hi).1 = .unit := by rw [hiEq]
+      have hr := hrel i hi hu' k
+      rw [hiEq] at hr
+      exact ⟨Ω_u, k, _, hu, hr⟩
+    · exact ⟨Ω₁, k, k, (List.mem_filter.mp htl).1, .refl Ω₁ k⟩
+
+/-- Joined state and per-branch continuation transformers for a branch list with at least two
+`.unit` branches (`joinStateList?` over the `.unit` states, then `joinRelConts?`). -/
+def joinPlanHLLC? (S : List (Outcome × State)) : Option (State × List ContT) :=
+  match unitStates S with
+  | Ω₀ :: Ω₁ :: rest =>
+    match joinStateList? Ω₀ (Ω₁ :: rest) with
+    | some Ω_J => (joinRelConts? Ω_J S).map (fun Ks => (Ω_J, Ks))
+    | none => none
+  | _ => none
+
+theorem joinPlanHLLC?_spec {S : List (Outcome × State)} {Ω_J : State} {Ks : List ContT}
+    (h : joinPlanHLLC? S = some (Ω_J, Ks)) :
+    joinRelConts? Ω_J S = some Ks ∧ ∃ Ω_u, (Outcome.unit, Ω_u) ∈ S := by
+  unfold joinPlanHLLC? at h
+  split at h <;> try contradiction
+  rename_i Ω₀ Ω₁ rest hu
+  split at h <;> try contradiction
+  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
+  obtain ⟨Ks', hKs', rfl, rfl⟩ := h
+  exact ⟨hKs', Ω₀, mem_of_mem_unitStates (by rw [hu]; exact List.mem_cons_self)⟩
+
+/-- HLLC-tracking `joinBranchesIfNoExit`: when no branch of `S` exits early or jumps, post-reorganize
+the `.unit` branches (`postReorgJoinBranchHLLC`) and join them into a single `.unit` branch (the first
+result branch; non-`.unit` branches follow unchanged). The assembler maps the continuation `k` of
+the joined branch to `K_i k` on every `.unit` branch `i` (`StateRelHLLC Ω_i Ω_J k (K_i k)`), then
+through the post-reorganization transformers into `F`. Falls back to `(S, F)` if the join fails. -/
+def joinBranchesHLLC (fixedAbs : List AbsId) (S : List (Outcome × State)) (F : BranchCont) :
+    List (Outcome × State) × BranchCont :=
+  if hasEarlyExitOrJump S then (S, F)
+  else
+    match joinPlanHLLC? (postReorgJoinBranches fixedAbs S) with
+    | some (Ω_J, Ks) =>
+      ((.unit, Ω_J) :: (postReorgJoinBranches fixedAbs S).filter isNonUnitBranch, fun K =>
+        match K with
+        | k :: ks =>
+          match assembleJoinConts k (postReorgJoinBranches fixedAbs S) Ks ks with
+          | some K₀ =>
+            F (List.zipWith (fun (p : Outcome × State) k => (postReorgJoinBranchHLLC fixedAbs S p.1 p.2).2 k) S K₀)
+          | none => none
+        | [] => none)
+    | none => (S, F)
+
+theorem symEvalStmtHLLC_of_joinBranchesHLLC {prog : Prog} {prog_hllc : HLLC.Prog} {fixedAbs : List AbsId}
+    {Ω : State} {s : Stmt} {S : List (Outcome × State)} {F : BranchCont} {K : List HLLC.Expr}
+    {e : HLLC.Expr}
+    (heval : ∀ K e, F K = some e → SymEvalStmtHLLC prog prog_hllc Ω s S K e)
+    (hF : (joinBranchesHLLC fixedAbs S F).2 K = some e) :
+    SymEvalStmtHLLC prog prog_hllc Ω s (joinBranchesHLLC fixedAbs S F).1 K e := by
+  unfold joinBranchesHLLC at hF ⊢
+  by_cases hx : hasEarlyExitOrJump S = Bool.true
+  · simp only [hx, ↓reduceIte] at hF ⊢
+    exact heval K e hF
+  · simp only [hx, Bool.false_eq_true, ↓reduceIte] at hF ⊢
+    cases hp : joinPlanHLLC? (postReorgJoinBranches fixedAbs S) with
+    | none =>
+      simp only [hp] at hF ⊢
+      exact heval K e hF
+    | some plan =>
+      obtain ⟨Ω_J, Ks⟩ := plan
+      simp only [hp] at hF ⊢
+      obtain ⟨hKs, hunit⟩ := joinPlanHLLC?_spec hp
+      cases K with
+      | nil => simp at hF
+      | cons k ks =>
+        simp only at hF
+        split at hF <;> try contradiction
+        rename_i K₀ hasm
+        have hlen := (assembleJoinConts_length hasm).1
+        have h₂ := symEvalStmtHLLC_postReorg_map (prog_hllc := prog_hllc)
+          (reorgHLLC_postReorgJoinBranchHLLC fixedAbs S)
+          (by rw [hlen]; simp [postReorgJoinBranches]) (heval _ e hF)
+        exact symEvalStmtHLLC_join_of_assembleJoinConts h₂ hKs hasm hunit
+
 /-! ## Multi-Path Evaluator with HLLC Translation (`evalStmtAutoHLLC?`) -/
 
 /-- Single-branch continuation assembler: exactly one post-continuation, transformed by `K₁`. -/
@@ -473,7 +808,7 @@ def singleCont (K₁ : ContT) : BranchCont :=
 def reorgCont (K_r : ContT) (F : BranchCont) : BranchCont :=
   fun K => (F K).map K_r
 
-/-- Multi-path symbolic statement evaluator (mirroring `evalStmtAutoCore? false`, i.e. without branch
+/-- Multi-path symbolic statement evaluator (mirroring `evalStmtAutoCore?`, with branch
 joins) computing the HLLC translation alongside the branch list: returns the branches `S` together
 with the assembler `F` mapping one post-continuation per branch to the translated expression. -/
 def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
@@ -555,7 +890,7 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
               match evalStmtAutoHLLC? fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀ retVar,
                     evalStmtAutoHLLC? fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ retVar with
               | some (S₀, F₀), some (S₁, F₁) =>
-                some (S₀ ++ S₁, fun K =>
+                some (joinBranchesHLLC fixedAbs (S₀ ++ S₁) fun K =>
                   match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
                   | some e₀, some e₁ => some (.ite (translateOperand Ω cond) e₀ e₁)
                   | _, _ => none)
@@ -585,7 +920,7 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
             match evalStmtAutoHLLC? fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar,
                   evalStmtAutoHLLC? fixedAbs fuel prog (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar with
             | some (S₀, F₀), some (S₁, F₁) =>
-              some (S₀ ++ S₁, fun K =>
+              some (joinBranchesHLLC fixedAbs (S₀ ++ S₁) fun K =>
                 match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
                 | some e₀, some e₁ =>
                   some (.matchSum (translatePlace Ω p) (symVar σ₀) e₀ (symVar σ₁) e₁)
@@ -819,8 +1154,9 @@ theorem symEvalStmtHLLC_of_evalStmtAutoHLLC? {fixedAbs : List AbsId} {fuel : Nat
           rename_i σ hstrip
           split at h <;> try contradiction
           rename_i S₀ F₀ S₁ F₁ hs₀ hs₁
-          injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
-          simp only at hF
+          injection h with hEq
+          obtain ⟨rfl, rfl⟩ : S = _ ∧ F = _ := ⟨(congrArg Prod.fst hEq).symm, (congrArg Prod.snd hEq).symm⟩
+          refine symEvalStmtHLLC_of_joinBranchesHLLC (fun K e hF => ?_) hF
           split at hF <;> try contradiction
           rename_i e₀ e₁ he₀ he₁
           injection hF with hEq; subst hEq
@@ -850,8 +1186,9 @@ theorem symEvalStmtHLLC_of_evalStmtAutoHLLC? {fixedAbs : List AbsId} {fuel : Nat
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfresh
           split at h <;> try contradiction
           rename_i S₀ F₀ S₁ F₁ hs₀ hs₁
-          injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
-          simp only at hF
+          injection h with hEq
+          obtain ⟨rfl, rfl⟩ : S = _ ∧ F = _ := ⟨(congrArg Prod.fst hEq).symm, (congrArg Prod.snd hEq).symm⟩
+          refine symEvalStmtHLLC_of_joinBranchesHLLC (fun K e hF => ?_) hF
           split at hF <;> try contradiction
           rename_i e₀ e₁ he₀ he₁
           injection hF with hEq; subst hEq
