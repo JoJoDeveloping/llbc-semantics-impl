@@ -1105,13 +1105,6 @@ theorem CallFrameSubst.not_containsBorrowMut_f {sub : IdSubst} {Ω_init Ω_f : S
   · exact State.not_containsBorrowMut_of_freshLoan h
   · exact hcall.noBorrowMut_f ℓ h
 
-theorem CallFrameSubst.not_containsBorrowShrRes_f_of_borrowMut {sub : IdSubst} {Ω_init Ω_f : State}
-    (hcall : CallFrameSubst sub Ω_init Ω_f) (ℓ : Loan) (h_mut : Ω_init.containsBorrowMut ℓ = true) :
-    ¬ Ω_f.containsBorrowShrRes (sub.loan ℓ) := by
-  by_cases hfresh : Ω_f.FreshLoan (sub.loan ℓ)
-  · exact State.not_containsBorrowShrRes_of_freshLoan hfresh
-  · exact hcall.noBorrowShrRes_f_of_borrowMut ℓ h_mut
-
 theorem CallFrameSubst.freshLoan_of_abs_loanMut {sub : IdSubst} {Ω_init Ω_f Ω : State}
     (_hcall : CallFrameSubst sub Ω_init Ω_f)
     (hinv : ∀ ℓ, ¬ Ω_f.FreshLoan (sub.loan ℓ) → ExtBorrowInv ℓ Ω)
@@ -3718,34 +3711,6 @@ theorem InstSig.frame_applySubst_of_callFrame {sub : IdSubst} {Ω_l Ω_f Ω : St
         (fun ρ => (A_in ρ).flatMap Val.flattenProjInput ++ A_out ρ)
     rwa [hmap_eq] at hmk
 
-theorem State.envTypesPreserved_union_right {Ω_f Ω₁ Ω₂ : State}
-    (hdisj₁ : Ω_f.Disjoint Ω₁) (hdisj₂ : Ω_f.Disjoint Ω₂)
-    (htys : Ω₁.envTypesPreserved Ω₂ = Bool.true) :
-    (Ω_f.union Ω₁).envTypesPreserved (Ω_f.union Ω₂) = Bool.true := by
-  simp only [State.envTypesPreserved, List.all_eq_true]
-  intro ⟨id, w⟩ hmem
-  have hget : (Ω_f.union Ω₁) id = some w :=
-    (Iris.Std.LawfulFiniteMap.toList_get (M := StateF)
-      (m := (Ω_f.union Ω₁).env) (k := id) (v := w)).mp hmem
-  rw [State.union_apply] at hget
-  cases h₁ : Ω₁ id with
-  | some w₁ =>
-    rw [h₁, Option.some_or, Option.some.injEq] at hget
-    subst hget
-    rcases hdisj₁.1 id with hf | hnone₁
-    · rw [State.union_apply, hf, Option.or_none]
-      cases h₂ : Ω₂ id with
-      | none => rfl
-      | some w₂ =>
-        have hrel := State.eqUpToRegions_of_envTypesPreserved htys h₁ h₂
-        simpa [stateValTy_eq] using hrel
-    · rw [h₁] at hnone₁; contradiction
-  | none =>
-    rw [h₁, Option.none_or] at hget
-    rcases hdisj₂.1 id with hf | hnone₂
-    · rw [hget] at hf; contradiction
-    · simp [State.union_apply, hnone₂, hget, EqUpToRegions.refl]
-
 
 theorem SubstAvoidsFrame.toCallFrameSubst {sub : IdSubst} {Ω_l Ω_f : State}
     (havoid : SubstAvoidsFrame sub Ω_l Ω_f) :
@@ -3766,11 +3731,6 @@ theorem SubstAvoidsFrame.extBorrowInv {sub : IdSubst} {Ω_l Ω_f : State}
     (havoid : SubstAvoidsFrame sub Ω_l Ω_f) (Ω : State) :
     ∀ ℓ, ¬ Ω_f.FreshLoan (sub.loan ℓ) → ExtBorrowInv ℓ Ω :=
   fun ℓ hnot => False.elim (hnot (havoid.freshLoan ℓ))
-
-theorem Hole.uniqueAbsIn_frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f Ω_a : State}
-    (havoid : SubstAvoidsFrame sub Ω_l Ω_f) {h : Hole} (huniq : h.UniqueAbsIn Ω_a) :
-    (h.applySubst sub).UniqueAbsIn (Ω_f.union (Ω_a.applySubst sub)) :=
-  Hole.uniqueAbsIn_frame_applySubst_of_callFrame havoid.toCallFrameSubst huniq
 
 theorem SharedReborrowVal.frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f : State}
     (havoid : SubstAvoidsFrame sub Ω_l Ω_f)
@@ -4128,24 +4088,6 @@ theorem InstSig.frame_applySubst_of_avoids {sub : IdSubst} {Ω_l Ω_f Ω : State
       retTy (As.map (RegionAbs.applySubst sub)) (v_out.applySubst sub) :=
   hinst.frame_applySubst_of_callFrame havoid.toCallFrameSubst hdom (havoid.extBorrowInv Ω)
 
-theorem Val.containsLoan_applySubst_image {sub : IdSubst} {v : Val} {ℓ' : Loan}
-    (h : (v.applySubst sub).containsLoan ℓ' = Bool.true) :
-    ∃ ℓ, sub.loan ℓ = ℓ' := by
-  induction v with
-  | lit _ | bot _ | sym _ _ | ignored _ => simp [Val.applySubst, Val.containsLoan] at h
-  | left v _ ih | right v _ ih => exact ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.applySubst, Val.containsLoan, Bool.or_eq_true] at h
-    exact h.elim ih₀ ih₁
-  | loanMut ℓ _ | borrowShr ℓ _ | borrowRes ℓ _ =>
-    simp only [Val.applySubst, Val.containsLoan, beq_iff_eq] at h
-    exact ⟨ℓ, h.symm⟩
-  | borrowMut ℓ v ih | loanShr ℓ v ih =>
-    simp only [Val.applySubst, Val.containsLoan, Bool.or_eq_true, beq_iff_eq] at h
-    rcases h with rfl | hv
-    · exact ⟨ℓ, rfl⟩
-    · exact ih hv
-
 theorem Val.containsSym_applySubst_image {sub : IdSubst} {v : Val} {σ' : SymId}
     (h : (v.applySubst sub).containsSym σ' = Bool.true) :
     ∃ σ, sub.sym σ = σ' := by
@@ -4159,22 +4101,6 @@ theorem Val.containsSym_applySubst_image {sub : IdSubst} {v : Val} {σ' : SymId}
   | sym σ _ =>
     simp only [Val.applySubst, Val.containsSym, beq_iff_eq] at h
     exact ⟨σ, h.symm⟩
-
-theorem SubstAvoidsFrame.freshLoan_of_containsLoan {sub : IdSubst} {Ω_l Ω_f Ω : State}
-    (havoid : SubstAvoidsFrame sub Ω_l Ω_f) {ℓ' : Loan}
-    (hcon : (Ω.applySubst sub).containsLoan ℓ') :
-    Ω_f.FreshLoan ℓ' := by
-  rcases hcon with ⟨id', w, hget, hw⟩ | ⟨A', hA', hconA⟩
-  · obtain ⟨_, _, _, _, rfl⟩ := State.applySubst_apply_of_some havoid.inj hget
-    obtain ⟨ℓ, rfl⟩ := Val.containsLoan_applySubst_image hw
-    exact havoid.freshLoan ℓ
-  · simp only [State.applySubst_abs, List.mem_map] at hA'
-    obtain ⟨A, _, rfl⟩ := hA'
-    simp only [RegionAbs.applySubst, RegionAbs.containsLoan, List.any_map, List.any_eq_true,
-      Function.comp_apply] at hconA
-    obtain ⟨v, _, hv⟩ := hconA
-    obtain ⟨ℓ, rfl⟩ := Val.containsLoan_applySubst_image hv
-    exact havoid.freshLoan ℓ
 
 theorem SubstAvoidsFrame.freshSym_of_containsSym {sub : IdSubst} {Ω_l Ω_f Ω : State}
     (havoid : SubstAvoidsFrame sub Ω_l Ω_f) {σ' : SymId}
@@ -4191,20 +4117,6 @@ theorem SubstAvoidsFrame.freshSym_of_containsSym {sub : IdSubst} {Ω_l Ω_f Ω :
     obtain ⟨v, _, hv⟩ := hconA
     obtain ⟨σ, rfl⟩ := Val.containsSym_applySubst_image hv
     exact havoid.freshSym σ
-
-/-- Any two states renamed by `sub` satisfying `SubstAvoidsFrame sub Ω_l Ω_f` and sharing
-    the variable domain of `Ω_l` are automatically `LeFramable` with `Ω_f`. -/
-theorem SubstAvoidsFrame.leFramable {sub : IdSubst} {Ω_l Ω_f Ω₁ Ω₂ : State}
-    (havoid : SubstAvoidsFrame sub Ω_l Ω_f)
-    (hdom₁ : ∀ x : Var, Ω₁ (.var x) = none ↔ Ω_l (.var x) = none)
-    (hdom₂ : ∀ x : Var, Ω₂ (.var x) = none ↔ Ω_l (.var x) = none) :
-    LeFramable (Ω₁.applySubst sub) (Ω₂.applySubst sub) Ω_f where
-  disj_left := havoid.disjoint hdom₁
-  disj_right := havoid.disjoint hdom₂
-  framable_left := ⟨havoid.noBorrow, fun _ hf h₁ => havoid.freshLoan_of_containsLoan h₁ hf⟩
-  framable_right := ⟨havoid.noBorrow, fun _ hf h₂ => havoid.freshLoan_of_containsLoan h₂ hf⟩
-  freshSym_left := fun _ h₁ => havoid.freshSym_of_containsSym h₁
-  freshSym_right := fun _ h₂ => havoid.freshSym_of_containsSym h₂
 
 /-! ### Framing `StepEvalStmtEnv` (`LLBC` and `LLBC+` on bundled `EnvState`) -/
 
@@ -4587,20 +4499,6 @@ theorem StepEvalStmtEnv.frame_applySubst_of_noVar {sub : IdSubst} {m : SymMode} 
     have hbody' := ih hS₂
     rw [← hshift] at hargs' hinit' hbody'
     exact StepEvalStmtEnv.callDiv hfd hargs' hinit' hbody'
-
-/-- **Lemma D.4 (Frame Rule for terminating `StepEvalStmtEnv`, left-union form)**:
-    If `StepEvalStmtEnv m prog n S_l s (.done r S_r)`, `S_l.WF`, `LeFramableEnv S_l S_r S_f`,
-    `∀ x : Var, S_f (.var x) = none`, and `∀ x : Var, S_f.ρ.lookup? (progVar x) = none`, then
-    `StepEvalStmtEnv m prog n (S_f.unionLocal S_l) s (.done r (S_f.unionLocal S_r))`. -/
-theorem StepEvalStmtEnv.frame_left_done {m : SymMode} {prog : Prog} {n : Nat}
-    {S_l S_r S_f : EnvState} {s : Stmt} {r : Outcome}
-    (heval : StepEvalStmtEnv m prog n S_l s (.done r S_r)) (hwf : S_l.WF)
-    (hframe : LeFramableEnv S_l S_r S_f)
-    (hnoVar : ∀ x : Var, S_f (.var x) = none)
-    (hnoProgVar : ∀ x : Var, S_f.ρ.lookup? (progVar x) = none) :
-    StepEvalStmtEnv m prog n (S_f.unionLocal S_l) s (.done r (S_f.unionLocal S_r)) := by
-  have havoid := SubstAvoidsFrameEnv.of_leFramable hframe
-  simpa using heval.frame_applySubst_of_noVar hwf havoid hnoVar hnoProgVar
 
 /-- **Lemma D.4 (Frame Rule for diverging `StepEvalStmtEnv`, left-union form)**:
     If `StepEvalStmtEnv m prog n S_l s .div`, `S_l.WF`, `LeFramableEnv S_l S_l S_f`,

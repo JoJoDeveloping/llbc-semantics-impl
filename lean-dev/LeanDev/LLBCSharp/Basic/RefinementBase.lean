@@ -327,16 +327,6 @@ theorem SharedReborrowVal.outerLoanShr?_isNone_of_isNone {Ω : State} {v v_k v_f
     · show _ && _ = true; rw [h_none.1, h_k]; rfl
     · show _ && _ = true; rw [h_none.2, h_f]; rfl
 
-theorem SharedReborrowVal.noStackedLoanShr_keep {Ω : State} {v v_k v_f : Val}
-    {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits)
-    (hns : v.noStackedLoanShr = Bool.true) : v_k.noStackedLoanShr = Bool.true :=
-  (h.outerLoanShr?_isNone_of_isNone hns).2.1
-
-theorem SharedReborrowVal.noStackedLoanShr_fresh {Ω : State} {v v_k v_f : Val}
-    {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits)
-    (hns : v.noStackedLoanShr = Bool.true) : v_f.noStackedLoanShr = Bool.true :=
-  (h.outerLoanShr?_isNone_of_isNone hns).2.2
-
 
 /-! ## Pure `State` Freshness and Value Helpers -/
 
@@ -358,33 +348,9 @@ theorem State.FreshAbsId.set {Ω : State} {absId : AbsId}
     (Ω.set id w).FreshAbsId absId :=
   hfresh
 
-theorem Val.isBot_false_of_hasNoBorrowsOrBot {v : Val} (h : v.hasNoBorrowsOrBot = Bool.true) :
-    v.isBot = Bool.false := by
-  cases v <;> simp_all [Val.hasNoBorrowsOrBot, Val.isBot]
-
-theorem Val.isBot_false_of_stripLoans_isBot_false {v : Val}
-    (h : v.stripLoans.isBot = Bool.false) : v.isBot = Bool.false := by
-  cases v <;> simp_all [Val.stripLoans, Val.isBot]
-
-theorem Val.stripLoans_isBot_false_of_hasNoBorrowsOrBot {v : Val}
-    (h : v.hasNoBorrowsOrBot = Bool.true) : v.stripLoans.isBot = Bool.false := by
-  induction v <;> simp_all [Val.hasNoBorrowsOrBot, Val.stripLoans, Val.isBot]
-
-theorem Val.stripLoans_isBot_false_of_canTakeMutBor {v : Val}
-    (h : v.canTakeMutBor = Bool.true) : v.stripLoans.isBot = Bool.false := by
-  cases v <;> simp_all [Val.canTakeMutBor, Val.stripLoans, Val.isBot]
-
-theorem Val.stripLoans_isBot_false_of_canTakeImmBor {v : Val}
-    (h : v.canTakeImmBor = Bool.true) : v.stripLoans.isBot = Bool.false := by
-  induction v <;> simp_all [Val.canTakeImmBor, Val.stripLoans, Val.isBot]
-
 theorem Val.isBot_false_of_canTakeImmBor {v : Val}
     (h : v.canTakeImmBor = Bool.true) : v.isBot = Bool.false := by
   cases v <;> simp_all [Val.canTakeImmBor, Val.isBot]
-
-theorem Val.stripLoans_isBot_false_of_isPlainVal {v : Val}
-    (h : v.isPlainVal = Bool.true) : v.stripLoans.isBot = Bool.false := by
-  cases v <;> simp_all [Val.isPlainVal, Val.stripLoans, Val.isBot]
 
 theorem eqUpToRegions_stateValTy_of_ty_eq (Ω : State) {v : Val} {τ : Ty}
     (hty : v.ty = τ) :
@@ -438,45 +404,6 @@ theorem State.root_ne_id_of_lookup_of_eq_none {Ω : State} {h : Hole} {v : Val} 
   obtain ⟨v₀, hv₀⟩ := lookup_root_isSome hlook
   rw [hr] at hv₀
   simp [Hole.ofRoot, lookup, hnone] at hv₀
-
-theorem State.updateAll_eq_none_of_eq_none {Ω Ω' : State} {hs : List Hole} {w : Val}
-    (hupds : Ω.updateAll hs w = some Ω') {id : Ident} (hnone : Ω' id = none) :
-    Ω id = none := by
-  induction hs generalizing Ω with
-  | nil =>
-    simp [updateAll] at hupds
-    subst hupds
-    exact hnone
-  | cons h hs ih =>
-    simp only [updateAll] at hupds
-    cases hupd₁ : Ω.update h w with
-    | none => simp [hupd₁] at hupds
-    | some Ω₁ =>
-      simp only [hupd₁] at hupds
-      exact update_eq_none_of_eq_none hupd₁ (ih hupds)
-
-theorem State.updateAll_apply_of_forall_root_ne {Ω Ω' : State} {hs : List Hole} {w : Val} {id : Ident}
-    (hupds : Ω.updateAll hs w = some Ω') (hne : ∀ h ∈ hs, h.root ≠ .id id) :
-    Ω' id = Ω id := by
-  induction hs generalizing Ω with
-  | nil =>
-    simp [updateAll] at hupds
-    subst hupds
-    rfl
-  | cons h hs ih =>
-    simp only [updateAll] at hupds
-    cases hupd₁ : Ω.update h w with
-    | none => simp [hupd₁] at hupds
-    | some Ω₁ =>
-      simp only [hupd₁] at hupds
-      rw [ih hupds (fun h' hh' => hne h' (.tail h hh')),
-          update_apply_ne_root hupd₁ (hne h (.head hs))]
-
-theorem State.forall_root_ne_of_lookupAll_of_eq_none {Ω : State} {hs : List Hole} {v : Val} {id : Ident}
-    (hlooks : Ω.lookupAll hs v) (hnone : Ω id = none) :
-    ∀ h ∈ hs, h.root ≠ .id id := by
-  intro h hh
-  exact root_ne_id_of_lookup_of_eq_none (hlooks h hh) hnone
 
 
 theorem RewriteBorrowShr.eq_none_iff {ℓ₀ ℓ₁ : Loan} {Ω₀ Ω₁ : State}
@@ -625,10 +552,6 @@ theorem State.containsLoanShr_set {Ω : State} {id : Ident} {v : Val} {ℓ : Loa
   · have hne : id' ≠ id := fun e => by rw [e, hnone] at hlook; cases hlook
     exact Or.inl ⟨id', w, by rw [State.set_ne _ _ hne, hlook], hc⟩
   · exact Or.inr ⟨A, hA, hc⟩
-
-theorem State.containsLoanShr_set_of_none {Ω : State} {id : Ident} {w : Val} {ℓ : Loan}
-    (hnone : Ω id = Option.none) (hc : Ω.containsLoanShr ℓ) :
-    (Ω.set id w).containsLoanShr ℓ := State.containsLoanShr_set hc hnone
 
 theorem Val.containsLoanShr_false_of_lookup_not_containsLoanShr {Ω : State} {h : Hole} {v : Val} {ℓ : Loan}
     (hlook : Ω.lookup h = some v) (hno : ¬ Ω.containsLoanShr ℓ) :
@@ -920,13 +843,6 @@ theorem RewriteBorrowShrRes.preserves_noLoanMut {ℓ₀ ℓ₁ ℓ : Loan} {Ω�
   | refl => exact hno
   | stepShr _ _ hupd _ ih | stepRes _ _ hupd _ ih =>
     exact State.not_containsLoanMut_of_update_any hupd ih rfl
-
-theorem ne_of_lookup_loanMut_of_not_containsLoanMut {ℓ ℓ' : Loan} {Ω : State} {h : Hole} {τ : Ty}
-    (hlook : Ω.lookup h = some (.loanMut ℓ τ)) (_huniq : h.UniqueAbsIn Ω)
-    (hno : ¬ Ω.containsLoanMut ℓ') : ℓ ≠ ℓ' := by
-  rintro rfl
-  have hf := Val.containsLoanMut_false_of_lookup_not_containsLoanMut hlook hno
-  simp [Val.containsLoanMut] at hf
 
 theorem State.freshAbsId_of_update {Ω Ω' : State} {h : Hole} {w : Val} {absId : AbsId}
     (hfresh : Ω.FreshAbsId absId) (hupd : Ω.update h w = some Ω') :

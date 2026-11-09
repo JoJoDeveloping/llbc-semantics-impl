@@ -1415,39 +1415,6 @@ theorem State.exists_loanShr_of_update_loanShr_inner
     · have hdisj : h_loan.Disjoint h_s := ⟨hp', hp⟩
       exact ⟨h_loan, v', by rw [← State.lookup_of_update_disjoint hdisj.symm hupd_s, hlook_loan]⟩
 
-theorem Hole.insideBorrowedValue_of_insideSharedValue {h : Hole}
-    (hinShr : h.insideSharedValue = Bool.true) :
-    h.insideBorrowedValue = Bool.true := by
-  induction h with
-  | id _ => cases hinShr
-  | abs _ _ => cases hinShr
-  | step h δ ih =>
-    simp only [Hole.insideSharedValue, Bool.or_eq_true] at hinShr
-    simp only [Hole.insideBorrowedValue, Bool.or_eq_true]
-    rcases hinShr with hδ | hih
-    · left; cases δ <;> simp only [ValStep.isShared, ValStep.isBorrowed] at hδ ⊢ <;>
-        first | rfl | contradiction
-    · right; exact ih hih
-
-theorem disjoint_of_insideShared_and_not_insideBorrowed {h₁ h₂ : Hole}
-    (hinShr : h₁.insideSharedValue = Bool.true)
-    (hnotInBor : h₂.insideBorrowedValue = Bool.false)
-    {Ω : State} {v₂ : Val} (hlook₂ : Ω.lookup h₂ = some v₂) (hatom : v₂.IsAtomic)
-    {v₁ : Val} (hlook₁ : Ω.lookup h₁ = some v₁) :
-    h₂.Disjoint h₁ := by
-  refine ⟨fun hp₂ => ?_, fun hp₁ => ?_⟩
-  · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp₂
-    rw [State.lookup_append hlook₂ vh] at hlook₁
-    obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic hatom hlook₁
-    have hcon := Hole.insideBorrowedValue_of_insideSharedValue hinShr
-    rw [Hole.append_here] at hcon
-    rw [hnotInBor] at hcon; cases hcon
-  · obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp₁
-    have hshr : (h₁.append vh).insideSharedValue = Bool.true := by
-      simp [Hole.insideSharedValue_append, hinShr]
-    have hcon := Hole.insideBorrowedValue_of_insideSharedValue hshr
-    rw [hnotInBor] at hcon; cases hcon
-
 private theorem State.lookup_pushAbs_of_not_insideAbs_priv {Ω : State} {h : Hole}
     (hnotAbs : h.insideAbs = Bool.false) (A : RegionAbs) :
     (Ω.pushAbs A).lookup h = Ω.lookup h := by
@@ -2149,15 +2116,6 @@ theorem endSharedReservedBorrow_step_m_eq {m : Nat} {S_l S_r : EnvState} {Ω'_r 
           Or.inr ⟨h, h_loan, ℓ, v, v'_l, hlook_l, hv, hnotInBor, hnotInAbs, hloan_l, hupd_l⟩,
           StateRelMEnv.borrowCongr hv_c hlook'_c hcomm₂ hty_c (huniq_c.of_update hupd_l)⟩
 
-theorem endSharedReservedBorrow_step_m {m : Nat} {S_l S_r : EnvState} {Ω'_r : State}
-    (hS_l : S_l.WF)
-    (hrel : StateRelMEnv m S_l S_r)
-    (hstep : IsZeroOrOneEndSharedReservedBorrow S_r.Ω Ω'_r) :
-    ∃ m' Ω'_l, m' ≤ m ∧ IsZeroOrOneEndSharedReservedBorrow S_l.Ω Ω'_l ∧
-      StateRelMEnv m' (S_l.stepTo Ω'_l S_l.ρ) (S_r.stepTo Ω'_r S_r.ρ) := by
-  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedReservedBorrow_step_m_eq hS_l hrel hstep
-  exact ⟨m, Ω'_l, Nat.le_refl m, hs_l, hrel'⟩
-
 theorem endSharedReservedBorrow_step {S_l S_r : EnvState} {Ω'_r : State}
     (hS_l : S_l.WF)
     (hrel : StateRelEnv S_l S_r)
@@ -2167,23 +2125,6 @@ theorem endSharedReservedBorrow_step {S_l S_r : EnvState} {Ω'_r : State}
   obtain ⟨m, hrel_m⟩ := hrel.to_stateRelMEnv
   obtain ⟨Ω'_l, hs_l, hrel'_m⟩ := endSharedReservedBorrow_step_m_eq hS_l hrel_m hstep
   exact ⟨Ω'_l, hs_l, hrel'_m.to_stateRelEnv⟩
-
-theorem ReorgEnv.endSharedReservedBorrow_r2l_m :
-    ∀ {m : Nat} {S_l S_r : EnvState} {Ω'_r : State} {h h_loan : Hole} {ℓ : Loan} {v v' : Val},
-      S_l.WF →
-      StateRelMEnv m S_l S_r →
-      S_r.lookup h = some v →
-      (∃ τ_b, v = .borrowShr ℓ τ_b ∨ v = .borrowRes ℓ τ_b) →
-      h.insideBorrowedValue = Bool.false →
-      h.insideAbs = Bool.false →
-      S_r.lookup h_loan = some (.loanShr ℓ v') →
-      S_r.Ω.update h (.bot v.ty) = some Ω'_r →
-      ∃ m' S'_l, m' ≤ m ∧ ReorgEnv .llbcPlus S_l S'_l ∧
-        StateRelMEnv m' S'_l (S_r.stepTo Ω'_r S_r.ρ) := by
-  intro m S_l S_r Ω'_r h h_loan ℓ v v' hwf hrel hlook hv hnotInBor hnotInAbs hloan hupd
-  obtain ⟨Ω'_l, hs_l, hrel'⟩ := endSharedReservedBorrow_step_m_eq hwf hrel
-    (Or.inr ⟨h, h_loan, ℓ, v, v', hlook, hv, hnotInBor, hnotInAbs, hloan, hupd⟩)
-  exact ⟨m, S_l.stepTo Ω'_l S_l.ρ, Nat.le_refl m, hs_l.toReorgEnv, hrel'⟩
 
 /-- Preservation of `StateRelEnv` across `ReorgEnv.endSharedReservedBorrow`. -/
 theorem ReorgEnv.endSharedReservedBorrow_r2l :

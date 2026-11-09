@@ -38,21 +38,6 @@ theorem Val.hasNoLoansOrBorrows_of_isPlainVal {v : Val}
   | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.isPlainVal] at hplain
 
-/-- Every plain value (`v.isPlainVal = true`) contains no borrows or `⊥` (`v.hasNoBorrowsOrBot = true`). -/
-theorem Val.hasNoBorrowsOrBot_of_isPlainVal {v : Val}
-    (hplain : v.isPlainVal = Bool.true) :
-    v.hasNoBorrowsOrBot = Bool.true := by
-  induction v with
-  | lit _ | sym _ _ => rfl
-  | left v _ ih | right v _ ih =>
-    simp only [Val.isPlainVal] at hplain
-    exact ih hplain
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.isPlainVal, Bool.and_eq_true] at hplain
-    simp only [Val.hasNoBorrowsOrBot, ih₀ hplain.1, ih₁ hplain.2, Bool.and_self]
-  | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
-    simp [Val.isPlainVal] at hplain
-
 private theorem hasNoBorrows_of_isPlainVal {v : Val}
     (hplain : v.isPlainVal = Bool.true) :
     v.hasNoBorrows = Bool.true := by
@@ -165,36 +150,6 @@ theorem ProjInputs.flatMap_flattenProjInput_eq {Ω : State} {regions : List Regi
     | cons htyped_hd htyped_tl =>
       simp only [List.flatMap_cons, projInputsBorrows,
         htyped_hd.flattenProjInput_eq hhead, ih htyped_tl]
-
-/-- Every `WellTypedArg Ω regions v τ` admits a `ProjInput ρ v τ v'` for every region `ρ`. -/
-theorem WellTypedArg.exists_projInput {Ω : State} {regions : List RegionVar}
-    {v : Val} {τ : Ty} (htyped : WellTypedArg Ω regions v τ) (ρ : RegionVar) :
-    ∃ v', ProjInput ρ v τ v' := by
-  induction htyped with
-  | symbolic hnoBor _ _ _ =>
-    exact ⟨.ignored _, .ignore (Ty.containsRegion_false_of_hasBorrows_false hnoBor ρ)⟩
-  | pair _ _ ih₀ ih₁ =>
-    obtain ⟨v'₀, h₀⟩ := ih₀
-    obtain ⟨v'₁, h₁⟩ := ih₁
-    exact ⟨.pair v'₀ v'₁, .pair h₀ h₁⟩
-  | @shared ℓ ρ' τ₀ _ _ _ hnoBor _ _ _ _ =>
-    by_cases h : ρ == ρ'
-    · have heq := eq_of_beq h
-      subst heq
-      exact ⟨.borrowShr ℓ τ₀, .shared hnoBor⟩
-    · have hnoReg : (Ty.ref ρ' τ₀).containsRegion ρ = Bool.false := by
-        simp only [Ty.containsRegion, Bool.or_eq_false_iff]
-        exact ⟨Bool.eq_false_iff.mpr h, Ty.containsRegion_false_of_hasBorrows_false hnoBor ρ⟩
-      exact ⟨.ignored (.ref ρ' τ₀), .ignore hnoReg⟩
-  | @«mut» ℓ v₀ ρ' τ₀ _ hnoBor hplain _ _ =>
-    by_cases h : ρ == ρ'
-    · have heq := eq_of_beq h
-      subst heq
-      exact ⟨.borrowMut ℓ (.ignored τ₀), .mut (hasNoBorrows_of_isPlainVal hplain)⟩
-    · have hnoReg : (Ty.refMut ρ' τ₀).containsRegion ρ = Bool.false := by
-        simp only [Ty.containsRegion, Bool.or_eq_false_iff]
-        exact ⟨Bool.eq_false_iff.mpr h, Ty.containsRegion_false_of_hasBorrows_false hnoBor ρ⟩
-      exact ⟨.ignored (.refMut ρ' τ₀), .ignore hnoReg⟩
 
 /-- Every `WellTypedArg` for a borrow-free type (`τ.hasBorrows = false`) is a plain value (`v.isPlainVal = true`). -/
 theorem WellTypedArg.isPlainVal_of_hasBorrows_false {Ω : State} {regions : List RegionVar}
@@ -387,44 +342,6 @@ theorem StateRelEnv.absEndAndClearSharedLoanSym {S : EnvState} {A : RegionAbs}
   dsimp only [S₁, EnvState.stepTo] at hstep₂
   rw [State.updateAbsVals_updateAbsVals] at hstep₂
   exact StateRelEnv.trans hstep₁ hstep₂
-
-/-- Updating a region abstraction's value list from `pre ++ [.loanShr ℓ_ext (.sym σ_ext τ)] ++ suf`
-    to `pre ++ suf` preserves `¬ Ω.containsBorrowShrRes ℓ` for every loan `ℓ`. -/
-theorem State.not_containsBorrowShrRes_updateAbsVals_sublist {Ω : State} {A : RegionAbs}
-    {vals' : List Val} (hA : Ω.findAbs? A.absId = some A)
-    (hsub : ∀ v ∈ vals', v ∈ A.vals)
-    {ℓ : Loan} (hnoBor : ¬ Ω.containsBorrowShrRes ℓ) :
-    ¬ (Ω.updateAbsVals A.absId vals').containsBorrowShrRes ℓ := by
-  rintro (⟨id, v, hlook, hcon⟩ | ⟨B', hB', hcon⟩)
-  · exact hnoBor (Or.inl ⟨id, v, hlook, hcon⟩)
-  · simp only [State.updateAbsVals, List.mem_map] at hB'
-    obtain ⟨B, hB, rfl⟩ := hB'
-    by_cases h : B.absId == A.absId
-    · simp only [h, ↓reduceIte, RegionAbs.containsBorrowShrRes, List.any_eq_true] at hcon
-      obtain ⟨v, hv', hcon_v⟩ := hcon
-      have hA_mem : A ∈ Ω.abs := List.mem_of_find?_eq_some hA
-      apply hnoBor (Or.inr ⟨A, hA_mem, ?_⟩)
-      simp only [RegionAbs.containsBorrowShrRes, List.any_eq_true]
-      exact ⟨v, hsub v hv', hcon_v⟩
-    · simp only [h, Bool.false_eq_true, ↓reduceIte] at hcon
-      exact hnoBor (Or.inr ⟨B, hB, hcon⟩)
-
-theorem ReborrowExtSpec.subset_rem_of_in {vals_reb vals_ext vals_rem vals_in : List Val}
-    (hspec : ReborrowExtSpec vals_reb vals_ext vals_rem vals_in) :
-    ∀ v ∈ vals_in, v ∈ vals_rem := by
-  induction hspec with
-  | empty => intro _ h; nomatch h
-  | mutBorrow _ _ _ => intro _ h; exact h
-  | sharedBorrow _ _ _ _ =>
-    intro v hv
-    simp at hv
-    subst hv
-    simp
-  | append _ _ ih₀ ih₁ =>
-    intro v hv
-    rcases List.mem_append.mp hv with hv₀ | hv₁
-    · exact List.mem_append_left _ (ih₀ v hv₀)
-    · exact List.mem_append_right _ (ih₁ v hv₁)
 
 theorem ReborrowExtSpec.sublist_in_rem {vals_reb vals_ext vals_rem vals_in : List Val}
     (hspec : ReborrowExtSpec vals_reb vals_ext vals_rem vals_in) :
@@ -751,17 +668,6 @@ private theorem le_reborrow_mutBorrow_abs_sym {S_l : EnvState} {Ω₁ : State} {
   refine ⟨_, StateRelEnv.trans hstep₁ hstep₂, fun σ => ?_⟩
   simp [applyToAbsMutBorrowEnv, HLLCEnv.lookup?_set, HLLCEnv.lookup?_erase,
     (anonVar_ne_symVar u σ).symm, symVar_ne_backVar]
-
-theorem EnvState.RhoWF.lookup_allSyms_borrowMut {S : EnvState} (hrho : S.RhoWF)
-    {h : Hole} {ℓ₀ : Loan} {v₀ : Val}
-    (hlook : S.lookup h = some (.borrowMut ℓ₀ v₀)) :
-    ∀ σ ∈ v₀.allSyms, ∃ hv, S.ρ.lookup? (symVar σ) = some hv := by
-  intro σ hσ
-  apply hrho.sym_bound σ
-  intro hfresh
-  have hcon : (Val.borrowMut ℓ₀ v₀).containsSym σ = Bool.true := by
-    simpa [Val.containsSym] using Val.containsSym_iff_mem_allSyms.mpr hσ
-  exact hfresh (EnvState.containsSym_of_lookup hlook hcon)
 
 /-- Double mutable-borrow reborrow + symbolic conversion for a `WellTypedArg.mut` argument
     `borrow^m ℓ₀ v₀` at hole `h` (Lemma D.6, mutable borrow case):

@@ -50,10 +50,8 @@ import LeanDev.LLBCSharp.CallFraming.Projections
 import LeanDev.LLBCSharp.CallFraming.IfSymbolic
 import LeanDev.LLBCSharp.CallFraming.MatchSymbolic
 import LeanDev.LLBCSharp.CallFraming.CallSymbolic
-import LeanDev.LLBCSharp.CallFraming.ForwardSimulation
 import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
 import LeanDev.LLBCSharp.HLLC.TypingHLLC
-import LeanDev.LLBCSharp.HLLC.BridgeAlpha
 import LeanDev.LLBCSharp.HLLC.BridgeFrameRel
 import LeanDev.LLBCSharp.HLLC.BridgeStmt
 import LeanDev.LLBCSharp.HLLC.BridgeLoop

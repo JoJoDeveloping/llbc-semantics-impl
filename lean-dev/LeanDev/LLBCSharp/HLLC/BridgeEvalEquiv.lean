@@ -1,19 +1,19 @@
 import LeanDev.LLBCSharp.HLLC.SimulationHLLCHelpers
 
 /-!
-# Algebraic, Substitution, and Continuation Congruence Metatheory for `EvalEquiv`
+# Algebraic, Substitution, and Continuation Congruence Metatheory for `StepEquiv`
 
 This module provides:
-1. Determinism-across-fuel helpers for `HLLC.StepEval` and constructors for `EvalEquiv`.
-2. Beta / `letIn` / `letTuple` / `bindValSyms` reduction bridges under `Expr.substMany`.
-3. Structural congruences for `EvalEquiv`.
-4. `ClosureSemWF`, `AppOnlySim` closure equivalence composition, and `StateRelEnv.envEquiv`
-   continuation congruence theorems.
+1. Determinism-across-fuel helpers for `HLLC.StepEval` and the exact result equivalence
+   `StepEquiv`.
+2. Beta / `letIn` / `ite` / `matchSum` / `letTuple` / `bindValSyms` reduction bridges under
+   `Expr.substMany`, stated for `StepEquiv`.
+3. `ClosureSemWF` and `AppOnlySim` closure equivalence composition.
 -/
 
 namespace LeanDev.LLBCSharp
 
-/-! ## 1. Fuel-Independent Determinism & Basic `EvalEquiv` Builders -/
+/-! ## 1. Fuel-Independent Determinism and `StepEquiv` -/
 
 theorem stepEval_det_nondiv {prog : HLLC.Prog} {m₁ m₂ : Nat} {e : HLLC.Expr}
     {r₁ r₂ : HLLC.Result} (h₁ : HLLC.StepEval prog m₁ e r₁) (h₂ : HLLC.StepEval prog m₂ e r₂)
@@ -22,398 +22,113 @@ theorem stepEval_det_nondiv {prog : HLLC.Prog} {m₁ m₂ : Nat} {e : HLLC.Expr}
   have hm₂ := HLLC.StepEval.mono_fuel (Nat.le_max_right m₁ m₂) h₂ hne₂
   exact HLLC.StepEval.deterministic hm₁ hm₂
 
-theorem EvalEquiv.of_stepEval_val {prog : HLLC.Prog} {m₁ m₂ : Nat} {e₁ e₂ : HLLC.Expr}
-    {v₁ v₂ : HLLC.Val}
-    (h₁ : HLLC.StepEval prog m₁ e₁ (.val v₁))
-    (h₂ : HLLC.StepEval prog m₂ e₂ (.val v₂))
-    (hrel : HLLCValEquiv v₁ v₂) :
-    EvalEquiv prog e₁ e₂ := by
-  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
-  · have heq := stepEval_det_nondiv hev h₁ hne nofun
-    subst heq
-    exact ⟨m₂, .val v₂, h₂, .val hrel⟩
-  · have heq := stepEval_det_nondiv hev h₂ hne nofun
-    subst heq
-    exact ⟨m₁, .val v₁, h₁, .val hrel⟩
+/-! ### Exact Result Equivalence (`StepEquiv`)
 
-theorem EvalEquiv.of_stepEval_eq {prog : HLLC.Prog} {m₁ m₂ : Nat} {e₁ e₂ : HLLC.Expr}
-    {res : HLLC.Result} (hne : res ≠ .div)
-    (h₁ : HLLC.StepEval prog m₁ e₁ res)
-    (h₂ : HLLC.StepEval prog m₂ e₂ res) :
-    EvalEquiv prog e₁ e₂ := by
-  refine ⟨fun m r hne_r hev => ?_, fun m r hne_r hev => ?_⟩
-  · have heq := stepEval_det_nondiv hev h₁ hne_r hne
-    cases heq
-    exact ⟨m₂, _, h₂, .refl hne⟩
-  · have heq := stepEval_det_nondiv hev h₂ hne_r hne
-    cases heq
-    exact ⟨m₁, _, h₁, .refl hne⟩
+`StepEquiv prog e₀ e₁` states that `e₀` and `e₁` produce *exactly the same* non-divergent
+result (for some fuel). -/
 
-theorem EvalEquiv.letIn_of_stepEval_val {prog : HLLC.Prog} {m₀ : Nat}
+def StepEquiv (prog : HLLC.Prog) (e₀ e₁ : HLLC.Expr) : Prop :=
+  (∀ m res, res ≠ .div → HLLC.StepEval prog m e₀ res → ∃ m', HLLC.StepEval prog m' e₁ res) ∧
+  (∀ m res, res ≠ .div → HLLC.StepEval prog m e₁ res → ∃ m', HLLC.StepEval prog m' e₀ res)
+
+theorem StepEquiv.refl (prog : HLLC.Prog) (e : HLLC.Expr) : StepEquiv prog e e :=
+  ⟨fun m _ _ h => ⟨m, h⟩, fun m _ _ h => ⟨m, h⟩⟩
+
+theorem StepEquiv.of_eq {prog : HLLC.Prog} {e₀ e₁ : HLLC.Expr} (h : e₀ = e₁) : StepEquiv prog e₀ e₁ :=
+  h ▸ StepEquiv.refl prog e₀
+
+theorem StepEquiv.symm {prog e₀ e₁} (h : StepEquiv prog e₀ e₁) : StepEquiv prog e₁ e₀ := ⟨h.2, h.1⟩
+
+theorem StepEquiv.trans {prog e₀ e₁ e₂} (h₀ : StepEquiv prog e₀ e₁) (h₁ : StepEquiv prog e₁ e₂) :
+    StepEquiv prog e₀ e₂ :=
+  ⟨fun m r hne hs => let ⟨m', hs'⟩ := h₀.1 m r hne hs; h₁.1 m' r hne hs',
+   fun m r hne hs => let ⟨m', hs'⟩ := h₁.2 m r hne hs; h₀.2 m' r hne hs'⟩
+
+/-! ### `letIn` / `ite` / `matchSum` Reduction Bridges for `StepEquiv` -/
+
+theorem StepEquiv.letIn_of_stepEval_val {prog : HLLC.Prog} {m₀ : Nat}
     {x : Var} {e₁ k : HLLC.Expr} {hv : HLLC.Val}
     (he₁ : HLLC.StepEval prog m₀ e₁ (.val hv)) :
-    EvalEquiv prog (.letIn x e₁ k) (k.subst x hv) := by
+    StepEquiv prog (.letIn x e₁ k) (k.subst x hv) := by
   refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
   · cases hev with
     | zero => exact False.elim (hne rfl)
     | letVal he₁' he₂ =>
-      have heq := stepEval_det_nondiv he₁' he₁ nofun nofun
-      injection heq with hv_eq; subst hv_eq
-      exact ⟨_, res, he₂, .refl hne⟩
+      injection stepEval_det_nondiv he₁' he₁ nofun nofun with hv_eq; subst hv_eq; exact ⟨_, he₂⟩
     | letAbort he₁' habort =>
-      have hne_ab : _ ≠ HLLC.Result.div := hne
-      have heq := stepEval_det_nondiv he₁' he₁ hne_ab nofun
-      subst heq; cases habort
-  · have hM₁ := HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) he₁ nofun
-    have hM₂ := HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne
-    have hM₁' : HLLC.StepEval prog ((m₀ + m) + 1) e₁ (.val hv) := by
-      simpa [Nat.add_assoc] using hM₁
-    have hM₂' : HLLC.StepEval prog ((m₀ + m) + 1) (k.subst x hv) res := by
-      simpa [Nat.add_assoc] using hM₂
-    exact ⟨(m₀ + m) + 1, res, .letVal hM₁' hM₂', .refl hne⟩
+      have heq := stepEval_det_nondiv he₁' he₁ hne nofun; subst heq; cases habort
+  · exact ⟨(m₀ + m) + 1, .letVal
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) he₁ nofun)
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
 
-theorem EvalEquiv.substMany_letIn_of_stepEval_val {prog : HLLC.Prog} {m₀ : Nat}
+theorem StepEquiv.substMany_letIn_of_stepEval_val {prog : HLLC.Prog} {m₀ : Nat}
     {x : Var} {e₁ k : HLLC.Expr} {ρ : HLLCEnv} {hv : HLLC.Val}
     (he₁ : HLLC.StepEval prog m₀ (e₁.substMany ρ) (.val hv)) :
-    EvalEquiv prog ((HLLC.Expr.letIn x e₁ k).substMany ρ) (k.substMany (ρ.set x hv)) := by
+    StepEquiv prog ((HLLC.Expr.letIn x e₁ k).substMany ρ) (k.substMany (ρ.set x hv)) := by
   rw [Expr.substMany_letIn, ← Expr.subst_substMany_erase]
-  exact EvalEquiv.letIn_of_stepEval_val he₁
+  exact StepEquiv.letIn_of_stepEval_val he₁
 
-theorem EvalEquiv.substMany_letIn_of_evalPure (prog : HLLC.Prog)
-    {x : Var} {e₁ k : HLLC.Expr} {ρ : HLLCEnv} {hv : HLLC.Val}
-    (he₁ : EvalPureHLLC (e₁.substMany ρ) (some hv)) :
-    EvalEquiv prog ((HLLC.Expr.letIn x e₁ k).substMany ρ) (k.substMany (ρ.set x hv)) := by
-  cases he₁ with
-  | val hev => exact EvalEquiv.substMany_letIn_of_stepEval_val hev.prog_weaken_empty
-
-/-! ## 2. Structural Congruences for `EvalEquiv` -/
-
-private theorem stepEval_ite_fwd {prog : HLLC.Prog} {ec ec' et et' ee ee' : HLLC.Expr}
-    (hc : EvalEquiv prog ec ec') (ht : EvalEquiv prog et et') (he : EvalEquiv prog ee ee')
-    {m : Nat} {res : HLLC.Result} (hne : res ≠ .div)
-    (hev : HLLC.StepEval prog m (.ite ec et ee) res) :
-    ∃ m' res', HLLC.StepEval prog m' (.ite ec' et' ee') res' ∧ HLLCResultEquiv res res' := by
-  cases hev with
-  | zero => exact False.elim (hne rfl)
-  | iteTrue hc₀ ht₀ =>
-    obtain ⟨mc, rc, hc', hrc⟩ := hc.1 _ _ (HLLC.Result.val_ne_div _) hc₀
-    cases hrc with | val hvc =>
-    cases hvc with | lit _ =>
-    obtain ⟨mt, rt, ht', hrt⟩ := ht.1 _ _ hne ht₀
-    refine ⟨max mc mt + 1, rt, .iteTrue ?_ ?_, hrt⟩
-    · exact HLLC.StepEval.mono_fuel (by omega) hc' nofun
-    · exact HLLC.StepEval.mono_fuel (by omega) ht' hrt.ne_div_right
-  | iteFalse hc₀ he₀ =>
-    obtain ⟨mc, rc, hc', hrc⟩ := hc.1 _ _ (HLLC.Result.val_ne_div _) hc₀
-    cases hrc with | val hvc =>
-    cases hvc with | lit _ =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ hne he₀
-    refine ⟨max mc me + 1, re, .iteFalse ?_ ?_, hre⟩
-    · exact HLLC.StepEval.mono_fuel (by omega) hc' nofun
-    · exact HLLC.StepEval.mono_fuel (by omega) he' hre.ne_div_right
-  | iteAbort hc₀ habort =>
-    obtain ⟨mc, rc, hc', hrc⟩ := hc.1 _ _ hne hc₀
-    cases hrc with
-    | val _ => cases habort
-    | panic => exact ⟨mc + 1, .panic, .iteAbort (HLLC.StepEval.mono_fuel (by omega) hc' nofun) trivial, .panic⟩
-
-theorem EvalEquiv.ite_congr {prog : HLLC.Prog} {ec ec' et et' ee ee' : HLLC.Expr}
-    (hc : EvalEquiv prog ec ec') (ht : EvalEquiv prog et et') (he : EvalEquiv prog ee ee') :
-    EvalEquiv prog (.ite ec et ee) (.ite ec' et' ee') :=
-  ⟨fun _ _ hne hev => stepEval_ite_fwd hc ht he hne hev,
-   fun _ _ hne hev => by
-     obtain ⟨m', r', h', hrel⟩ := stepEval_ite_fwd hc.symm ht.symm he.symm hne hev
-     exact ⟨m', r', h', hrel.symm⟩⟩
-
-private theorem stepEval_pair_fwd {prog : HLLC.Prog} {a a' b b' : HLLC.Expr}
-    (ha : EvalEquiv prog a a') (hb : EvalEquiv prog b b')
-    {m : Nat} {res : HLLC.Result} (hne : res ≠ .div)
-    (hev : HLLC.StepEval prog m (.pair a b) res) :
-    ∃ m' res', HLLC.StepEval prog m' (.pair a' b') res' ∧ HLLCResultEquiv res res' := by
-  cases hev with
-  | zero => exact False.elim (hne rfl)
-  | pairVal ha₀ hb₀ =>
-    obtain ⟨ma, ra, ha', hra⟩ := ha.1 _ _ (HLLC.Result.val_ne_div _) ha₀
-    obtain ⟨mb, rb, hb', hrb⟩ := hb.1 _ _ (HLLC.Result.val_ne_div _) hb₀
-    cases hra with | val hva =>
-    cases hrb with | val hvb =>
-    exact ⟨max ma mb + 1, .val (.pair _ _),
-      .pairVal (HLLC.StepEval.mono_fuel (by omega) ha' nofun)
-        (HLLC.StepEval.mono_fuel (by omega) hb' nofun),
-      .val (.pair hva hvb)⟩
-  | pairAbortLeft ha₀ habort =>
-    obtain ⟨ma, ra, ha', hra⟩ := ha.1 _ _ hne ha₀
-    cases hra with
-    | val _ => cases habort
-    | panic => exact ⟨ma + 1, .panic, .pairAbortLeft (HLLC.StepEval.mono_fuel (by omega) ha' nofun) trivial, .panic⟩
-  | pairAbortRight ha₀ hb₀ habort =>
-    obtain ⟨ma, ra, ha', hra⟩ := ha.1 _ _ (HLLC.Result.val_ne_div _) ha₀
-    obtain ⟨mb, rb, hb', hrb⟩ := hb.1 _ _ hne hb₀
-    cases hra with | val _ =>
-    cases hrb with
-    | val _ => cases habort
-    | panic =>
-      exact ⟨max ma mb + 1, .panic,
-        .pairAbortRight (HLLC.StepEval.mono_fuel (by omega) ha' nofun)
-          (HLLC.StepEval.mono_fuel (by omega) hb' nofun) trivial,
-        .panic⟩
-
-theorem EvalEquiv.pair_congr {prog : HLLC.Prog} {a a' b b' : HLLC.Expr}
-    (ha : EvalEquiv prog a a') (hb : EvalEquiv prog b b') :
-    EvalEquiv prog (.pair a b) (.pair a' b') :=
-  ⟨fun _ _ hne hev => stepEval_pair_fwd ha hb hne hev,
-   fun _ _ hne hev => by
-     obtain ⟨m', r', h', hrel⟩ := stepEval_pair_fwd ha.symm hb.symm hne hev
-     exact ⟨m', r', h', hrel.symm⟩⟩
-
-private theorem stepEval_fst_fwd {prog : HLLC.Prog} {e e' : HLLC.Expr}
-    (he : EvalEquiv prog e e') {m : Nat} {res : HLLC.Result} (hne : res ≠ .div)
-    (hev : HLLC.StepEval prog m (.fst e) res) :
-    ∃ m' res', HLLC.StepEval prog m' (.fst e') res' ∧ HLLCResultEquiv res res' := by
-  cases hev with
-  | zero => exact False.elim (hne rfl)
-  | fstVal he₀ =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ (HLLC.Result.val_ne_div _) he₀
-    cases hre with | val hv =>
-    cases hv with | pair h₀ _ =>
-    exact ⟨me + 1, .val _, .fstVal (HLLC.StepEval.mono_fuel (by omega) he' nofun), .val h₀⟩
-  | fstAbort he₀ habort =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ hne he₀
-    cases hre with
-    | val _ => cases habort
-    | panic => exact ⟨me + 1, .panic, .fstAbort (HLLC.StepEval.mono_fuel (by omega) he' nofun) trivial, .panic⟩
-
-theorem EvalEquiv.fst_congr {prog : HLLC.Prog} {e e' : HLLC.Expr} (he : EvalEquiv prog e e') :
-    EvalEquiv prog (.fst e) (.fst e') :=
-  ⟨fun _ _ hne hev => stepEval_fst_fwd he hne hev,
-   fun _ _ hne hev => by obtain ⟨m', r', h', hr⟩ := stepEval_fst_fwd he.symm hne hev; exact ⟨m', r', h', hr.symm⟩⟩
-
-private theorem stepEval_snd_fwd {prog : HLLC.Prog} {e e' : HLLC.Expr}
-    (he : EvalEquiv prog e e') {m : Nat} {res : HLLC.Result} (hne : res ≠ .div)
-    (hev : HLLC.StepEval prog m (.snd e) res) :
-    ∃ m' res', HLLC.StepEval prog m' (.snd e') res' ∧ HLLCResultEquiv res res' := by
-  cases hev with
-  | zero => exact False.elim (hne rfl)
-  | sndVal he₀ =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ (HLLC.Result.val_ne_div _) he₀
-    cases hre with | val hv =>
-    cases hv with | pair _ h₁ =>
-    exact ⟨me + 1, .val _, .sndVal (HLLC.StepEval.mono_fuel (by omega) he' nofun), .val h₁⟩
-  | sndAbort he₀ habort =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ hne he₀
-    cases hre with
-    | val _ => cases habort
-    | panic => exact ⟨me + 1, .panic, .sndAbort (HLLC.StepEval.mono_fuel (by omega) he' nofun) trivial, .panic⟩
-
-theorem EvalEquiv.snd_congr {prog : HLLC.Prog} {e e' : HLLC.Expr} (he : EvalEquiv prog e e') :
-    EvalEquiv prog (.snd e) (.snd e') :=
-  ⟨fun _ _ hne hev => stepEval_snd_fwd he hne hev,
-   fun _ _ hne hev => by obtain ⟨m', r', h', hr⟩ := stepEval_snd_fwd he.symm hne hev; exact ⟨m', r', h', hr.symm⟩⟩
-
-private theorem stepEval_inl_fwd {prog : HLLC.Prog} {e e' : HLLC.Expr}
-    (he : EvalEquiv prog e e') {m : Nat} {res : HLLC.Result} (hne : res ≠ .div)
-    (hev : HLLC.StepEval prog m (.inl e) res) :
-    ∃ m' res', HLLC.StepEval prog m' (.inl e') res' ∧ HLLCResultEquiv res res' := by
-  cases hev with
-  | zero => exact False.elim (hne rfl)
-  | inlVal he₀ =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ (HLLC.Result.val_ne_div _) he₀
-    cases hre with | val hv =>
-    exact ⟨me + 1, .val _, .inlVal (HLLC.StepEval.mono_fuel (by omega) he' nofun), .val (.inl hv)⟩
-  | inlAbort he₀ habort =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ hne he₀
-    cases hre with
-    | val _ => cases habort
-    | panic => exact ⟨me + 1, .panic, .inlAbort (HLLC.StepEval.mono_fuel (by omega) he' nofun) trivial, .panic⟩
-
-theorem EvalEquiv.inl_congr {prog : HLLC.Prog} {e e' : HLLC.Expr} (he : EvalEquiv prog e e') :
-    EvalEquiv prog (.inl e) (.inl e') :=
-  ⟨fun _ _ hne hev => stepEval_inl_fwd he hne hev,
-   fun _ _ hne hev => by obtain ⟨m', r', h', hr⟩ := stepEval_inl_fwd he.symm hne hev; exact ⟨m', r', h', hr.symm⟩⟩
-
-private theorem stepEval_inr_fwd {prog : HLLC.Prog} {e e' : HLLC.Expr}
-    (he : EvalEquiv prog e e') {m : Nat} {res : HLLC.Result} (hne : res ≠ .div)
-    (hev : HLLC.StepEval prog m (.inr e) res) :
-    ∃ m' res', HLLC.StepEval prog m' (.inr e') res' ∧ HLLCResultEquiv res res' := by
-  cases hev with
-  | zero => exact False.elim (hne rfl)
-  | inrVal he₀ =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ (HLLC.Result.val_ne_div _) he₀
-    cases hre with | val hv =>
-    exact ⟨me + 1, .val _, .inrVal (HLLC.StepEval.mono_fuel (by omega) he' nofun), .val (.inr hv)⟩
-  | inrAbort he₀ habort =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ hne he₀
-    cases hre with
-    | val _ => cases habort
-    | panic => exact ⟨me + 1, .panic, .inrAbort (HLLC.StepEval.mono_fuel (by omega) he' nofun) trivial, .panic⟩
-
-theorem EvalEquiv.inr_congr {prog : HLLC.Prog} {e e' : HLLC.Expr} (he : EvalEquiv prog e e') :
-    EvalEquiv prog (.inr e) (.inr e') :=
-  ⟨fun _ _ hne hev => stepEval_inr_fwd he hne hev,
-   fun _ _ hne hev => by obtain ⟨m', r', h', hr⟩ := stepEval_inr_fwd he.symm hne hev; exact ⟨m', r', h', hr.symm⟩⟩
-
-theorem EvalEquiv.letIn_congr_eq {prog : HLLC.Prog} {x : Var} {e₁ k k' : HLLC.Expr}
-    (hk : ∀ hv, EvalEquiv prog (k.subst x hv) (k'.subst x hv)) :
-    EvalEquiv prog (.letIn x e₁ k) (.letIn x e₁ k') := by
+theorem StepEquiv.ite_true_of_stepEval {prog : HLLC.Prog} {m₀ : Nat}
+    {ec et ee : HLLC.Expr} (hc : HLLC.StepEval prog m₀ ec (.val (.lit (.bool Bool.true)))) :
+    StepEquiv prog (.ite ec et ee) et := by
   refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
   · cases hev with
     | zero => exact False.elim (hne rfl)
-    | @letVal n _ _ _ _ _ he₁ he₂ =>
-      obtain ⟨m₂, res₂, he₂', hrel⟩ := (hk _).1 _ _ hne he₂
-      exact ⟨max (n + 1) m₂ + 1, res₂,
-        .letVal (HLLC.StepEval.mono_fuel (by omega) he₁ nofun)
-          (HLLC.StepEval.mono_fuel (by omega) he₂' hrel.ne_div_right), hrel⟩
-    | letAbort he₁ habort =>
-      exact ⟨_, res, .letAbort he₁ habort, .refl hne⟩
-  · cases hev with
-    | zero => exact False.elim (hne rfl)
-    | @letVal n _ _ _ _ _ he₁ he₂' =>
-      obtain ⟨m₁, res₁, he₂, hrel⟩ := (hk _).2 _ _ hne he₂'
-      exact ⟨max (n + 1) m₁ + 1, res₁,
-        .letVal (HLLC.StepEval.mono_fuel (by omega) he₁ nofun)
-          (HLLC.StepEval.mono_fuel (by omega) he₂ hrel.ne_div_left), hrel⟩
-    | letAbort he₁ habort =>
-      exact ⟨_, res, .letAbort he₁ habort, .refl hne⟩
+    | iteTrue _ ht => exact ⟨_, ht⟩
+    | iteFalse hc' _ => nomatch stepEval_det_nondiv hc' hc nofun nofun
+    | iteAbort hc' hab => have heq := stepEval_det_nondiv hc' hc hne nofun; subst heq; cases hab
+  · exact ⟨(m₀ + m) + 1, .iteTrue
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) hc nofun)
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
 
-theorem EvalEquiv.letIn_congr_noLam {prog : HLLC.Prog} {x : Var} {e₁ e₁' k k' : HLLC.Expr}
-    (he₁ : EvalEquiv prog e₁ e₁')
-    (hnolam : ∀ m v, HLLC.StepEval prog m e₁ (.val v) → hllcValHasNoLam v = Bool.true)
-    (hk : ∀ hv, EvalEquiv prog (k.subst x hv) (k'.subst x hv)) :
-    EvalEquiv prog (.letIn x e₁ k) (.letIn x e₁' k') := by
-  refine (EvalEquiv.letIn_congr_eq hk).trans ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
-  · cases hev with
-    | zero => exact False.elim (hne rfl)
-    | @letVal n _ _ _ _ _ h₁ h₂ =>
-      obtain ⟨m₁', r₁', h₁', hr₁⟩ := he₁.1 _ _ (HLLC.Result.val_ne_div _) h₁
-      cases hr₁ with | val hv_eq =>
-      have heq := hv_eq.eq_of_hasNoLam (hnolam _ _ h₁)
-      subst heq
-      exact ⟨max m₁' (n + 1) + 1, res,
-        .letVal (HLLC.StepEval.mono_fuel (by omega) h₁' nofun)
-          (HLLC.StepEval.mono_fuel (by omega) h₂ hne), .refl hne⟩
-    | letAbort h₁ habort =>
-      obtain ⟨m₁', r₁', h₁', hr₁⟩ := he₁.1 _ _ hne h₁
-      cases hr₁ with
-      | val _ => cases habort
-      | panic => exact ⟨m₁' + 1, .panic, .letAbort (HLLC.StepEval.mono_fuel (by omega) h₁' nofun) trivial, .panic⟩
-  · cases hev with
-    | zero => exact False.elim (hne rfl)
-    | @letVal n _ _ _ _ _ h₁' h₂' =>
-      obtain ⟨m₁, r₁, h₁, hr₁⟩ := he₁.2 _ _ (HLLC.Result.val_ne_div _) h₁'
-      cases hr₁ with | val hv_eq =>
-      have heq := hv_eq.eq_of_hasNoLam (hnolam _ _ h₁)
-      subst heq
-      exact ⟨max m₁ (n + 1) + 1, res,
-        .letVal (HLLC.StepEval.mono_fuel (by omega) h₁ nofun)
-          (HLLC.StepEval.mono_fuel (by omega) h₂' hne), .refl hne⟩
-    | letAbort h₁' habort =>
-      obtain ⟨m₁, r₁, h₁, hr₁⟩ := he₁.2 _ _ hne h₁'
-      cases hr₁ with
-      | val _ => cases habort
-      | panic => exact ⟨m₁ + 1, .panic, .letAbort (HLLC.StepEval.mono_fuel (by omega) h₁ nofun) trivial, .panic⟩
-
-theorem EvalEquiv.matchSum_congr_eq {prog : HLLC.Prog} {e : HLLC.Expr}
-    {x₀ : Var} {e₀ e₀' : HLLC.Expr} {x₁ : Var} {e₁ e₁' : HLLC.Expr}
-    (h₀ : ∀ hv, EvalEquiv prog (e₀.subst x₀ hv) (e₀'.subst x₀ hv))
-    (h₁ : ∀ hv, EvalEquiv prog (e₁.subst x₁ hv) (e₁'.subst x₁ hv)) :
-    EvalEquiv prog (.matchSum e x₀ e₀ x₁ e₁) (.matchSum e x₀ e₀' x₁ e₁') := by
+theorem StepEquiv.ite_false_of_stepEval {prog : HLLC.Prog} {m₀ : Nat}
+    {ec et ee : HLLC.Expr} (hc : HLLC.StepEval prog m₀ ec (.val (.lit (.bool Bool.false)))) :
+    StepEquiv prog (.ite ec et ee) ee := by
   refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
   · cases hev with
     | zero => exact False.elim (hne rfl)
-    | @matchInl n _ _ _ _ _ _ _ he hb =>
-      obtain ⟨mb, rb, hb', hrb⟩ := (h₀ _).1 _ _ hne hb
-      exact ⟨max (n + 1) mb + 1, rb,
-        .matchInl (HLLC.StepEval.mono_fuel (by omega) he nofun)
-          (HLLC.StepEval.mono_fuel (by omega) hb' hrb.ne_div_right), hrb⟩
-    | @matchInr n _ _ _ _ _ _ _ he hb =>
-      obtain ⟨mb, rb, hb', hrb⟩ := (h₁ _).1 _ _ hne hb
-      exact ⟨max (n + 1) mb + 1, rb,
-        .matchInr (HLLC.StepEval.mono_fuel (by omega) he nofun)
-          (HLLC.StepEval.mono_fuel (by omega) hb' hrb.ne_div_right), hrb⟩
-    | matchAbort he habort => exact ⟨_, res, .matchAbort he habort, .refl hne⟩
+    | iteTrue hc' _ => nomatch stepEval_det_nondiv hc' hc nofun nofun
+    | iteFalse _ he => exact ⟨_, he⟩
+    | iteAbort hc' hab => have heq := stepEval_det_nondiv hc' hc hne nofun; subst heq; cases hab
+  · exact ⟨(m₀ + m) + 1, .iteFalse
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) hc nofun)
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
+
+theorem StepEquiv.substMany_matchInl_of_stepEval {prog : HLLC.Prog} {m₀ : Nat}
+    {es e₀ e₁ : HLLC.Expr} {x₀ x₁ : Var} {ρ : HLLCEnv} {hv₀ : HLLC.Val}
+    (hs : HLLC.StepEval prog m₀ (es.substMany ρ) (.val (.inl hv₀))) :
+    StepEquiv prog ((HLLC.Expr.matchSum es x₀ e₀ x₁ e₁).substMany ρ) (e₀.substMany (ρ.set x₀ hv₀)) := by
+  rw [Expr.substMany_matchSum, ← Expr.subst_substMany_erase]
+  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
   · cases hev with
     | zero => exact False.elim (hne rfl)
-    | @matchInl n _ _ _ _ _ _ _ he hb' =>
-      obtain ⟨mb, rb, hb, hrb⟩ := (h₀ _).2 _ _ hne hb'
-      exact ⟨max (n + 1) mb + 1, rb,
-        .matchInl (HLLC.StepEval.mono_fuel (by omega) he nofun)
-          (HLLC.StepEval.mono_fuel (by omega) hb hrb.ne_div_left), hrb⟩
-    | @matchInr n _ _ _ _ _ _ _ he hb' =>
-      obtain ⟨mb, rb, hb, hrb⟩ := (h₁ _).2 _ _ hne hb'
-      exact ⟨max (n + 1) mb + 1, rb,
-        .matchInr (HLLC.StepEval.mono_fuel (by omega) he nofun)
-          (HLLC.StepEval.mono_fuel (by omega) hb hrb.ne_div_left), hrb⟩
-    | matchAbort he habort => exact ⟨_, res, .matchAbort he habort, .refl hne⟩
+    | matchInl hs' hb =>
+      injection stepEval_det_nondiv hs' hs nofun nofun with h1; injection h1 with h2
+      subst h2; exact ⟨_, hb⟩
+    | matchInr hs' _ => nomatch stepEval_det_nondiv hs' hs nofun nofun
+    | matchAbort hs' hab => have heq := stepEval_det_nondiv hs' hs hne nofun; subst heq; cases hab
+  · exact ⟨(m₀ + m) + 1, .matchInl
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) hs nofun)
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
 
-private theorem stepEval_unop_fwd {prog : HLLC.Prog} {op : LeanDev.LLBC.UnOp} {e e' : HLLC.Expr}
-    (he : EvalEquiv prog e e') {m : Nat} {res : HLLC.Result} (hne : res ≠ .div)
-    (hev : HLLC.StepEval prog m (.unop op e) res) :
-    ∃ m' res', HLLC.StepEval prog m' (.unop op e') res' ∧ HLLCResultEquiv res res' := by
-  cases hev with
-  | zero => exact False.elim (hne rfl)
-  | @unopVal _ _ _ v _ he₀ hop =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ (HLLC.Result.val_ne_div _) he₀
-    cases hre with | @val _ v₂ hv =>
-    have heq : v = v₂ := by
-      cases op <;> cases hv <;> simp [HLLC.evalUnOp] at hop <;> rfl
-    subst heq
-    exact ⟨me + 1, .val _, .unopVal (HLLC.StepEval.mono_fuel (by omega) he' nofun) hop,
-      .val (.refl _)⟩
-  | unopAbort he₀ habort =>
-    obtain ⟨me, re, he', hre⟩ := he.1 _ _ hne he₀
-    cases hre with
-    | val _ => cases habort
-    | panic => exact ⟨me + 1, .panic, .unopAbort (HLLC.StepEval.mono_fuel (by omega) he' nofun) trivial, .panic⟩
+theorem StepEquiv.substMany_matchInr_of_stepEval {prog : HLLC.Prog} {m₀ : Nat}
+    {es e₀ e₁ : HLLC.Expr} {x₀ x₁ : Var} {ρ : HLLCEnv} {hv₁ : HLLC.Val}
+    (hs : HLLC.StepEval prog m₀ (es.substMany ρ) (.val (.inr hv₁))) :
+    StepEquiv prog ((HLLC.Expr.matchSum es x₀ e₀ x₁ e₁).substMany ρ) (e₁.substMany (ρ.set x₁ hv₁)) := by
+  rw [Expr.substMany_matchSum, ← Expr.subst_substMany_erase]
+  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
+  · cases hev with
+    | zero => exact False.elim (hne rfl)
+    | matchInl hs' _ => nomatch stepEval_det_nondiv hs' hs nofun nofun
+    | matchInr hs' hb =>
+      injection stepEval_det_nondiv hs' hs nofun nofun with h1; injection h1 with h2
+      subst h2; exact ⟨_, hb⟩
+    | matchAbort hs' hab => have heq := stepEval_det_nondiv hs' hs hne nofun; subst heq; cases hab
+  · exact ⟨(m₀ + m) + 1, .matchInr
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) hs nofun)
+      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
 
-theorem EvalEquiv.unop_congr {prog : HLLC.Prog} {op : LeanDev.LLBC.UnOp} {e e' : HLLC.Expr}
-    (he : EvalEquiv prog e e') : EvalEquiv prog (.unop op e) (.unop op e') :=
-  ⟨fun _ _ hne hev => stepEval_unop_fwd he hne hev,
-   fun _ _ hne hev => by obtain ⟨m', r', h', hr⟩ := stepEval_unop_fwd he.symm hne hev; exact ⟨m', r', h', hr.symm⟩⟩
-
-private theorem stepEval_binop_fwd {prog : HLLC.Prog} {op : LeanDev.LLBC.BinOp} {a a' b b' : HLLC.Expr}
-    (ha : EvalEquiv prog a a') (hb : EvalEquiv prog b b')
-    {m : Nat} {res : HLLC.Result} (hne : res ≠ .div)
-    (hev : HLLC.StepEval prog m (.binop op a b) res) :
-    ∃ m' res', HLLC.StepEval prog m' (.binop op a' b') res' ∧ HLLCResultEquiv res res' := by
-  cases hev with
-  | zero => exact False.elim (hne rfl)
-  | @binopVal _ _ _ _ v₀ v₁ _ ha₀ hb₀ hop =>
-    obtain ⟨ma, ra, ha', hra⟩ := ha.1 _ _ (HLLC.Result.val_ne_div _) ha₀
-    obtain ⟨mb, rb, hb', hrb⟩ := hb.1 _ _ (HLLC.Result.val_ne_div _) hb₀
-    cases hra with | @val _ w₀ hva =>
-    cases hrb with | @val _ w₁ hvb =>
-    have heq₀ : v₀ = w₀ := by
-      cases op <;> cases hva <;> simp [HLLC.evalBinOp] at hop <;> rfl
-    have heq₁ : v₁ = w₁ := by
-      cases op <;> cases hvb <;> simp [HLLC.evalBinOp] at hop <;> rfl
-    subst heq₀; subst heq₁
-    exact ⟨max ma mb + 1, .val _,
-      .binopVal (HLLC.StepEval.mono_fuel (by omega) ha' nofun)
-        (HLLC.StepEval.mono_fuel (by omega) hb' nofun) hop,
-      .val (.refl _)⟩
-  | binopAbortLeft ha₀ habort =>
-    obtain ⟨ma, ra, ha', hra⟩ := ha.1 _ _ hne ha₀
-    cases hra with
-    | val _ => cases habort
-    | panic => exact ⟨ma + 1, .panic, .binopAbortLeft (HLLC.StepEval.mono_fuel (by omega) ha' nofun) trivial, .panic⟩
-  | binopAbortRight ha₀ hb₀ habort =>
-    obtain ⟨ma, ra, ha', hra⟩ := ha.1 _ _ (HLLC.Result.val_ne_div _) ha₀
-    obtain ⟨mb, rb, hb', hrb⟩ := hb.1 _ _ hne hb₀
-    cases hra with | val _ =>
-    cases hrb with
-    | val _ => cases habort
-    | panic =>
-      exact ⟨max ma mb + 1, .panic,
-        .binopAbortRight (HLLC.StepEval.mono_fuel (by omega) ha' nofun)
-          (HLLC.StepEval.mono_fuel (by omega) hb' nofun) trivial, .panic⟩
-
-theorem EvalEquiv.binop_congr {prog : HLLC.Prog} {op : LeanDev.LLBC.BinOp} {a a' b b' : HLLC.Expr}
-    (ha : EvalEquiv prog a a') (hb : EvalEquiv prog b b') :
-    EvalEquiv prog (.binop op a b) (.binop op a' b') :=
-  ⟨fun _ _ hne hev => stepEval_binop_fwd ha hb hne hev,
-   fun _ _ hne hev => by obtain ⟨m', r', h', hr⟩ := stepEval_binop_fwd ha.symm hb.symm hne hev; exact ⟨m', r', h', hr.symm⟩⟩
-
-/-! ## 3. Tuple Evaluation, Typing, and `letTuple` Bridges -/
+/-! ## 2. Tuple Evaluation, Typing, and `letTuple` Bridges -/
 
 theorem stepEval_mkTupleExpr {prog : HLLC.Prog} {n : Nat} {es : List HLLC.Expr} {vs : List HLLC.Val}
     (h : List.Forall₂ (fun e v => HLLC.StepEval prog (n + 1) e (.val v)) es vs) :
@@ -537,39 +252,39 @@ theorem HLLCEnv.lookup?_setList_congr {ρ₀ ρ₁ : HLLCEnv} {bs : List (Var ×
     · rfl
     · exact hy
 
-theorem EvalEquiv.substMany_letTuple {prog : HLLC.Prog} :
+theorem StepEquiv.substMany_letTuple {prog : HLLC.Prog} :
     ∀ (xs : List Var) (vs : List HLLC.Val) {m₀ : Nat} {e_tup body : HLLC.Expr}
       {ρ : HLLCEnv} {tmpBase : Nat},
       HLLC.StepEval prog m₀ (e_tup.substMany ρ) (.val (mkTupleVal vs)) →
       xs.length = vs.length →
       (∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j) →
       (∀ j, tmpBase ≤ j → body.hasVar (tmpVar j) = Bool.false) →
-      EvalEquiv prog ((letTuple xs e_tup body tmpBase).substMany ρ)
+      StepEquiv prog ((letTuple xs e_tup body tmpBase).substMany ρ)
         (body.substMany (ρ.setList (xs.zip vs)))
   | [], [], _, _, body, ρ, tmpBase, he_tup, _, _, hbody => by
     dsimp [letTuple, HLLCEnv.setList]
-    have h₁ := EvalEquiv.substMany_letIn_of_stepEval_val (x := tmpVar tmpBase) (k := body) he_tup
+    have h₁ := StepEquiv.substMany_letIn_of_stepEval_val (x := tmpVar tmpBase) (k := body) he_tup
     rwa [Expr.substMany_set_of_hasVar_false (hbody tmpBase (Nat.le_refl _))] at h₁
   | [x], [v], _, _, body, ρ, tmpBase, he_tup, _, _, _ => by
     dsimp [letTuple, mkTupleVal, HLLCEnv.setList] at he_tup ⊢
-    exact EvalEquiv.substMany_letIn_of_stepEval_val he_tup
+    exact StepEquiv.substMany_letIn_of_stepEval_val he_tup
   | x :: x₁ :: rx, v :: v₁ :: rv, _, e_tup, body, ρ, tmpBase, he_tup, hlen, hxs, hbody => by
     dsimp [letTuple, mkTupleVal] at he_tup ⊢
     let t := tmpVar tmpBase
     let v_tl := mkTupleVal (v₁ :: rv)
-    have h₁ := EvalEquiv.substMany_letIn_of_stepEval_val (x := t)
+    have h₁ := StepEquiv.substMany_letIn_of_stepEval_val (x := t)
       (k := .letIn x (.fst (.var t)) (letTuple (x₁ :: rx) (.snd (.var t)) body (tmpBase + 1))) he_tup
     have hfst : HLLC.StepEval prog 1 (((HLLC.Expr.fst (.var t)).substMany (ρ.set t (.pair v v_tl)))) (.val v) := by
       rw [Expr.substMany_fst, Expr.substMany_var_of_lookup?_some (hv := .pair v v_tl) (by simp)]
       exact .fstVal (.val 0 _)
-    have h₂ := EvalEquiv.substMany_letIn_of_stepEval_val (x := x)
+    have h₂ := StepEquiv.substMany_letIn_of_stepEval_val (x := x)
       (k := letTuple (x₁ :: rx) (.snd (.var t)) body (tmpBase + 1)) hfst
     let ρ₁ := (ρ.set t (.pair v v_tl)).set x v
     have hxt : t ≠ x := (hxs x (.head _) tmpBase (Nat.le_refl _)).symm
     have hsnd : HLLC.StepEval prog 1 (((HLLC.Expr.snd (.var t)).substMany ρ₁)) (.val v_tl) := by
       rw [Expr.substMany_snd, Expr.substMany_var_of_lookup?_some (hv := .pair v v_tl) (by simp [ρ₁, hxt])]
       exact .sndVal (.val 0 _)
-    have h₃ := EvalEquiv.substMany_letTuple (x₁ :: rx) (v₁ :: rv) (tmpBase := tmpBase + 1) hsnd
+    have h₃ := StepEquiv.substMany_letTuple (x₁ :: rx) (v₁ :: rv) (tmpBase := tmpBase + 1) hsnd
       (Nat.succ.inj hlen)
       (fun y hy j hj => hxs y (.tail _ hy) j (by omega))
       (fun j hj => hbody j (by omega))
@@ -585,18 +300,16 @@ theorem EvalEquiv.substMany_letTuple {prog : HLLC.Prog} :
   | [_], _ :: _ :: _, _, _, _, _, _, _, hlen, _, _ => by simp at hlen
   | _ :: _ :: _, [_], _, _, _, _, _, _, hlen, _, _ => by simp at hlen
 
-theorem EvalEquiv.evalPureHLLC_some_iff_of_hasNoLam {e₁ e₂ : HLLC.Expr} {out : HLLC.Val}
-    (h : EvalEquiv [] e₁ e₂) (hnolam : hllcValHasNoLam out = Bool.true) :
+theorem StepEquiv.evalPureHLLC_some_iff {e₁ e₂ : HLLC.Expr} {out : HLLC.Val}
+    (h : StepEquiv [] e₁ e₂) :
     EvalPureHLLC e₁ (some out) ↔ EvalPureHLLC e₂ (some out) := by
   constructor
-  · rintro ⟨he₁⟩
-    obtain ⟨m₂, res₂, he₂, hrel⟩ := h.1 _ _ (HLLC.Result.val_ne_div out) he₁
-    cases hrel with | val hv => rw [hv.eq_of_hasNoLam hnolam]; exact .val he₂
-  · rintro ⟨he₂⟩
-    obtain ⟨m₁, res₁, he₁, hrel⟩ := h.2 _ _ (HLLC.Result.val_ne_div out) he₂
-    cases hrel with | val hv => rw [hv.symm.eq_of_hasNoLam hnolam]; exact .val he₁
+  · intro he; cases he with
+    | val hm => obtain ⟨_, hm'⟩ := h.1 _ (.val out) nofun hm; exact .val hm'
+  · intro he; cases he with
+    | val hm => obtain ⟨_, hm'⟩ := h.2 _ (.val out) nofun hm; exact .val hm'
 
-/-! ## 4. `bindValSyms` Evaluation and `ExprNoTmpVars` Bridges -/
+/-! ## 3. `bindValSyms` Evaluation and `ExprNoTmpVars` Bridges -/
 
 theorem lookup?_bindValSymsEnv_of_not_mem_allSyms (v : Val) (hv : HLLC.Val) (ρ : HLLCEnv)
     {y : Var} (hy : ∀ σ ∈ v.allSyms, y ≠ symVar σ) :
@@ -625,16 +338,16 @@ theorem lookup?_bindValSymsEnv_of_not_mem_allSyms (v : Val) (hv : HLLC.Val) (ρ 
     exact ih hv ρ (fun σ h => hy σ (by simpa [Val.allSyms] using h))
   | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
 
-theorem EvalEquiv.substMany_bindValSyms {prog : HLLC.Prog} {v : Val} {hv : HLLC.Val}
+theorem StepEquiv.substMany_bindValSyms {prog : HLLC.Prog} {v : Val} {hv : HLLC.Val}
     {m₀ : Nat} {e k : HLLC.Expr} {ρ : HLLCEnv}
     (he : HLLC.StepEval prog m₀ (e.substMany ρ) (.val hv))
     (hshape : ValLiveAgree v hv hv)
     (hno_sym : ∀ σ ∈ v.allSyms, e.hasVar (symVar σ) = Bool.false) :
-    EvalEquiv prog ((bindValSyms v e k).substMany ρ) (k.substMany (bindValSymsEnv v hv ρ)) := by
+    StepEquiv prog ((bindValSyms v e k).substMany ρ) (k.substMany (bindValSymsEnv v hv ρ)) := by
   induction v generalizing hv m₀ e k ρ with
   | sym σ _ =>
     dsimp [bindValSyms, bindValSymsEnv]
-    exact EvalEquiv.substMany_letIn_of_stepEval_val he
+    exact StepEquiv.substMany_letIn_of_stepEval_val he
   | pair v₀ v₁ ih₀ ih₁ =>
     cases hshape with | @pair _ _ hv₀ hv₁ _ _ hs₀ hs₁ =>
     dsimp [bindValSyms, bindValSymsEnv]
@@ -690,30 +403,7 @@ theorem EvalEquiv.substMany_bindValSyms {prog : HLLC.Prog} {v : Val} {hv : HLLC.
   | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     exact .refl prog _
 
-theorem exprNoTmpVars_bindValSyms (v : Val) {e k : HLLC.Expr}
-    (he : ExprNoTmpVars e) (hk : ExprNoTmpVars k) :
-    ExprNoTmpVars (bindValSyms v e k) := by
-  induction v generalizing e k with
-  | sym σ _ =>
-    intro idx; simp [bindValSyms, HLLC.Expr.hasVar, he idx, hk idx]
-  | pair v₀ v₁ ih₀ ih₁ =>
-    exact ih₀ (fun idx => he idx) (ih₁ (fun idx => he idx) hk)
-  | left v _ ih =>
-    refine ih (fun idx => ?_) hk
-    by_cases h0 : idx = 0
-    · subst h0; simp [HLLC.Expr.hasVar, he 0]
-    · have hbeq : (tmpVar 0 == tmpVar idx) = Bool.false := beq_false_of_ne (mt tmpVar_inj.mp (Ne.symm h0))
-      simp [HLLC.Expr.hasVar, he idx, hbeq]
-  | right v _ ih =>
-    refine ih (fun idx => ?_) hk
-    by_cases h0 : idx = 0
-    · subst h0; simp [HLLC.Expr.hasVar, he 0]
-    · have hbeq : (tmpVar 0 == tmpVar idx) = Bool.false := beq_false_of_ne (mt tmpVar_inj.mp (Ne.symm h0))
-      simp [HLLC.Expr.hasVar, he idx, hbeq]
-  | borrowMut _ v ih | loanShr _ v ih => exact ih he hk
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact hk
-
-/-! ## 5. Semantic Backward-Closure Well-Formedness (`ClosureSemWF`) and `AppOnlySim` -/
+/-! ## 4. Semantic Backward-Closure Well-Formedness (`ClosureSemWF`) and `AppOnlySim` -/
 
 /-- Semantic well-formedness of a region-abstraction backward closure `f`:
 `f` is a lambda closure that evaluates purely and totally on every closed input value of type
@@ -732,13 +422,6 @@ theorem ClosureSemWF.of_closureEquiv {τ_arg τ_ret : HLLC.Ty} {f₀ f₁ : HLLC
   ⟨hlam₁, fun arg harg => by
     obtain ⟨out, heval₀, hout⟩ := hwf.2 arg harg
     exact ⟨out, (hcl arg (some out)).mp heval₀, hout⟩⟩
-
-theorem ClosureSemWF.of_valEquiv {τ_arg τ_ret : HLLC.Ty} {f₀ f₁ : HLLC.Val}
-    (hwf : ClosureSemWF τ_arg τ_ret f₀) (heq : HLLCValEquiv f₀ f₁) :
-    ClosureSemWF τ_arg τ_ret f₁ := by
-  rcases hwf with ⟨⟨x₀, b₀, rfl⟩, htot⟩
-  cases heq with
-  | @lam _ x₁ _ b₁ hcl => exact ClosureSemWF.of_closureEquiv ⟨⟨x₀, b₀, rfl⟩, htot⟩ ⟨x₁, b₁, rfl⟩ hcl
 
 /-- Syntactic/pure simulation relation for synthesized backward closure bodies:
 relates identical syntax, closed pure expressions evaluating to the same value, and
@@ -999,21 +682,6 @@ theorem AppOnlySim.letTuple :
     .letIn (tmpVar tmpBase) ht
       (.letIn x (.refl _) (AppOnlySim.letTuple (x₁ :: rx) (tmpBase + 1) (.refl _) hb))
 
-theorem EvalEquiv.val_of_valEquiv (prog : HLLC.Prog) {v₀ v₁ : HLLC.Val}
-    (h : HLLCValEquiv v₀ v₁) : EvalEquiv prog (.val v₀) (.val v₁) :=
-  ⟨fun _ _ hne hev => by cases hev with | zero => exact False.elim (hne rfl) | val n _ => exact ⟨n + 1, .val v₁, .val n v₁, .val h⟩,
-   fun _ _ hne hev => by cases hev with | zero => exact False.elim (hne rfl) | val n _ => exact ⟨n + 1, .val v₀, .val n v₀, .val h⟩⟩
-
-theorem EvalEquiv.mkTupleExpr_congr {prog : HLLC.Prog} {es₀ es₁ : List HLLC.Expr}
-    (h : List.Forall₂ (EvalEquiv prog) es₀ es₁) :
-    EvalEquiv prog (mkTupleExpr es₀) (mkTupleExpr es₁) := by
-  induction h with
-  | nil => exact .refl prog _
-  | cons he hrest ih =>
-    cases hrest with
-    | nil => exact he
-    | cons _ _ => exact EvalEquiv.pair_congr he ih
-
 /-- True iff `v` contains no `.bot`, `.loanMut`, or `.ignored` leaves. -/
 def Val.hasNoDeadLeaves : Val → Bool
   | .lit _ | .sym _ _ | .borrowShr _ _ | .borrowRes _ _ => Bool.true
@@ -1033,53 +701,5 @@ theorem ValLiveAgree.eq_of_hasNoDeadLeaves {w : Val} {hv₀ hv₁ : HLLC.Val}
   | right _ _ ih => rw [ih hnd]
   | borrowMut _ _ ih => exact ih hnd
   | loanShr _ _ ih => exact ih hnd
-
-theorem EvalEquiv.finalContHLLC_congr (prog : HLLC.Prog) (fd : FunDecl) (absIds : List AbsId)
-    {ρ₀ ρ₁ : HLLCEnv}
-    (hret : fd.retTy == .unit ∨ ρ₀.lookup? (progVar fd.retVar) = ρ₁.lookup? (progVar fd.retVar))
-    (habs : ∀ id ∈ absIds, ∃ f₀ f₁,
-      ρ₀.lookup? (backVar id) = some f₀ ∧ ρ₁.lookup? (backVar id) = some f₁ ∧ HLLCValEquiv f₀ f₁) :
-    EvalEquiv prog ((finalContHLLC fd absIds).substMany ρ₀) ((finalContHLLC fd absIds).substMany ρ₁) := by
-  let e_ret := if fd.retTy == .unit then HLLC.Expr.val (.lit .unit) else .var (progVar fd.retVar)
-  have heret : e_ret.substMany ρ₀ = e_ret.substMany ρ₁ := by
-    dsimp only [e_ret]
-    by_cases hu : (fd.retTy == .unit) = true
-    · simp [hu]
-    · simp only [Bool.not_eq_true] at hu
-      rcases hret with h | h
-      · rw [hu] at h; cases h
-      · simp only [hu, Bool.false_eq_true, ↓reduceIte, Expr.substMany_var, h]
-  have htuple : ∀ l : List AbsId, (∀ id ∈ l, id ∈ absIds) →
-      EvalEquiv prog ((mkTupleExpr (l.map (fun id => HLLC.Expr.var (backVar id)))).substMany ρ₀)
-        ((mkTupleExpr (l.map (fun id => HLLC.Expr.var (backVar id)))).substMany ρ₁) := by
-    intro l hmem
-    rw [substMany_mkTupleExpr, substMany_mkTupleExpr, List.map_map, List.map_map]
-    apply EvalEquiv.mkTupleExpr_congr
-    induction l with
-    | nil => exact .nil
-    | cons a la ih =>
-      obtain ⟨f₀, f₁, hf₀, hf₁, hfeq⟩ := habs a (hmem a List.mem_cons_self)
-      refine .cons ?_ (ih (fun x hx => hmem x (List.mem_cons_of_mem _ hx)))
-      simp only [Function.comp_apply, Expr.substMany_var, hf₀, hf₁]
-      exact EvalEquiv.val_of_valEquiv prog hfeq
-  unfold finalContHLLC
-  change EvalEquiv prog
-    ((if fd.params.any (fun (_, τ) => τ.hasMutBorrows) then
-        match absIds.map (fun id => HLLC.Expr.var (backVar id)) with
-        | [] => e_ret
-        | _ => .pair e_ret (mkTupleExpr (absIds.map (fun id => HLLC.Expr.var (backVar id))))
-      else e_ret).substMany ρ₀)
-    ((if fd.params.any (fun (_, τ) => τ.hasMutBorrows) then
-        match absIds.map (fun id => HLLC.Expr.var (backVar id)) with
-        | [] => e_ret
-        | _ => .pair e_ret (mkTupleExpr (absIds.map (fun id => HLLC.Expr.var (backVar id))))
-      else e_ret).substMany ρ₁)
-  split
-  · cases absIds with
-    | nil => simp only [List.map_nil, heret]; exact .refl prog _
-    | cons id₀ ids =>
-      simp only [List.map_cons, Expr.substMany_pair]
-      exact EvalEquiv.pair_congr (by rw [heret]; exact .refl prog _) (htuple (id₀ :: ids) (fun _ hx => hx))
-  · rw [heret]; exact .refl prog _
 
 end LeanDev.LLBCSharp

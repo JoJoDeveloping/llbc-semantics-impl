@@ -1281,25 +1281,6 @@ theorem activateReserved_comm_disjoint_loanShr
       hclear₁_l, hclear₂_l, hnoLoan_l, hupd₁_l, hupd₂_l, hsize, hty⟩,
     hlook'_s, hf₂, (huniq_s.of_update hupd₁_l).of_update hupd₂_l⟩
 
-theorem IsZeroOf.of_update_hole_zero {cnt : Val → Nat} (hadd : ValHoleAdditive cnt)
-    {Ω Ω' : State} {h : Hole} {u w : Val}
-    (hz : IsZeroOf cnt Ω) (hlook : Ω.lookup h = some u) (hupd : Ω.update h w = some Ω')
-    (huniq : h.UniqueAbsIn Ω) (hw : cnt w = 0) :
-    IsZeroOf cnt Ω' := by
-  obtain ⟨hfalse, htrue⟩ := state_update_hole_balance hadd hlook hupd huniq
-  cases hin : h.insideAbs with
-  | false =>
-    obtain ⟨id, v₀, v₀', hv₀, rfl, _, heq⟩ := hfalse hin
-    have := hz.1 id v₀ hv₀
-    refine ⟨fun id' z hg => ?_, hz.2⟩
-    by_cases he : id' = id
-    · subst he; rw [State.set_self] at hg; injection hg with hz'; subst hz'; omega
-    · rw [State.set_ne _ _ he] at hg; exact hz.1 id' z hg
-  | true =>
-    obtain ⟨henv, _, heq⟩ := htrue hin
-    have := hz.2
-    exact ⟨fun id' z hg => hz.1 id' z (by simpa [State.get?, henv] using hg), by omega⟩
-
 theorem activateReserved_preserves_freshSym {ℓ : Loan} {Ω Ω' : State}
     (hs : IsActivateReservedStepOn ℓ Ω Ω') {σ : SymId} (hf : Ω.FreshSym σ) : Ω'.FreshSym σ := by
   obtain ⟨_, _, Ω₃, h_loan, _, _, _, v_r, hloan, _, _, _, _, _, _, _, _, hupd₁, hupd₂, _, _⟩ := hs

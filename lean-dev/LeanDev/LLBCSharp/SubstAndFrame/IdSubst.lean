@@ -154,11 +154,6 @@ theorem Val.applySubst_comp (sub₂ sub₁ : IdSubst) (v : Val) :
   unfold IdSubst.comp
   induction v <;> simp [Val.applySubst, *]
 
-theorem Val.applySubst_ofVar (ren : Var → Var) (v : Val) :
-    v.applySubst (IdSubst.ofVar ren) = v := by
-  unfold IdSubst.ofVar
-  induction v <;> simp [Val.applySubst, *]
-
 @[simp]
 theorem Val.sizeof_applySubst (sub : IdSubst) (v : Val) :
     (v.applySubst sub).sizeof = v.sizeof := by
@@ -900,34 +895,6 @@ theorem State.update_applySubst {sub : IdSubst} (hinj : sub.Injective)
         rw [hlook] at hupd
         cases v <;> dsimp only [Option.map, Val.applySubst] at hupd ⊢ <;>
           first | contradiction | exact ih hupd)
-
-theorem State.lookupAll_applySubst {sub : IdSubst} (hinj : sub.Injective)
-    {Ω : State} {hs : List Hole} {v : Val}
-    (hlooks : Ω.lookupAll hs v) :
-    (Ω.applySubst sub).lookupAll (hs.map (Hole.applySubst sub)) (v.applySubst sub) := by
-  intro h' hh'
-  rw [List.mem_map] at hh'
-  obtain ⟨h, hh, rfl⟩ := hh'
-  rw [State.lookup_applySubst hinj, hlooks h hh]
-  rfl
-
-theorem State.updateAll_applySubst {sub : IdSubst} (hinj : sub.Injective)
-    {Ω Ω' : State} {hs : List Hole} {w : Val}
-    (hupds : Ω.updateAll hs w = some Ω') :
-    (Ω.applySubst sub).updateAll (hs.map (Hole.applySubst sub)) (w.applySubst sub) =
-      some (Ω'.applySubst sub) := by
-  induction hs generalizing Ω with
-  | nil =>
-    simp [State.updateAll] at hupds ⊢
-    subst hupds; rfl
-  | cons h hs ih =>
-    simp only [List.map_cons, State.updateAll] at hupds ⊢
-    cases hupd₁ : Ω.update h w with
-    | none => simp [hupd₁] at hupds
-    | some Ω₁ =>
-      simp only [hupd₁] at hupds
-      rw [State.update_applySubst hinj hupd₁]
-      exact ih hupds
 
 theorem State.containsLoan_applySubst_iff {sub : IdSubst} (hinj : sub.Injective)
     (Ω : State) (ℓ : Loan) :
@@ -2354,39 +2321,6 @@ theorem ClosureEquiv.renameVars_iff {f : Var → Var} (hf : Function.Injective f
       ((hcl _ _).trans (EvalPureHLLC.renameVars_iff hπ_inj
         (.app (.val f₂) (.val (arg'.renameVars π_inv))) (out'.map (HLLC.Val.renameVars π_inv))).symm)
 
-private theorem HLLCValEquiv.of_renameVars {f : Var → Var} (hf : Function.Injective f) :
-    ∀ {v₁ v₂ : HLLC.Val}, HLLCValEquiv (v₁.renameVars f) (v₂.renameVars f) → HLLCValEquiv v₁ v₂
-  | .lit l, .lit _, h => by simp only [HLLC.Val.renameVars] at h; cases h; exact .lit l
-  | .pair a₀ a₁, .pair _ _, h => by
-    simp only [HLLC.Val.renameVars] at h
-    cases h with | pair h₀ h₁ => exact .pair (HLLCValEquiv.of_renameVars hf h₀) (HLLCValEquiv.of_renameVars hf h₁)
-  | .inl a, .inl _, h => by
-    simp only [HLLC.Val.renameVars] at h
-    cases h with | inl h₀ => exact .inl (HLLCValEquiv.of_renameVars hf h₀)
-  | .inr a, .inr _, h => by
-    simp only [HLLC.Val.renameVars] at h
-    cases h with | inr h₀ => exact .inr (HLLCValEquiv.of_renameVars hf h₀)
-  | .lam x₁ b₁, .lam _ _, h => by
-    simp only [HLLC.Val.renameVars] at h
-    cases h with | lam hcl => exact .lam ((ClosureEquiv.renameVars_iff hf (.lam x₁ b₁) _).mp hcl)
-  | .lit _, .pair _ _, h | .lit _, .inl _, h | .lit _, .inr _, h | .lit _, .lam _ _, h
-  | .pair _ _, .lit _, h | .pair _ _, .inl _, h | .pair _ _, .inr _, h | .pair _ _, .lam _ _, h
-  | .inl _, .lit _, h | .inl _, .pair _ _, h | .inl _, .inr _, h | .inl _, .lam _ _, h
-  | .inr _, .lit _, h | .inr _, .pair _ _, h | .inr _, .inl _, h | .inr _, .lam _ _, h
-  | .lam _ _, .lit _, h | .lam _ _, .pair _ _, h | .lam _ _, .inl _, h | .lam _ _, .inr _, h => by
-    simp only [HLLC.Val.renameVars] at h; cases h
-
-theorem HLLCValEquiv.renameVars_iff {f : Var → Var} (hf : Function.Injective f)
-    {v₁ v₂ : HLLC.Val} :
-    HLLCValEquiv (v₁.renameVars f) (v₂.renameVars f) ↔ HLLCValEquiv v₁ v₂ := by
-  refine ⟨HLLCValEquiv.of_renameVars hf, fun h => ?_⟩
-  induction h with
-  | lit l => exact .lit l
-  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
-  | inl _ ih => exact .inl ih
-  | inr _ ih => exact .inr ih
-  | lam hcl => exact .lam ((ClosureEquiv.renameVars_iff hf _ _).mpr hcl)
-
 theorem ValLiveAgree.renameVars_applySubst (f : Var → Var) (sub : IdSubst)
     {v : Val} {hv₀ hv₁ : HLLC.Val} (h : ValLiveAgree v hv₀ hv₁) :
     ValLiveAgree (v.applySubst sub) (hv₀.renameVars f) (hv₁.renameVars f) := by
@@ -2608,25 +2542,10 @@ theorem EnvState.applySubst_set {sub : IdSubst} (hinj : sub.Injective)
     (S.set id w).applySubst sub = (S.applySubst sub).set (sub.applyIdent id) (w.applySubst sub) := by
   cases S; simp [EnvState.set, EnvState.applySubst, State.applySubst_set hinj]
 
-theorem EnvState.applySubst_setWithHLLC {sub : IdSubst} (hinj : sub.Injective)
-    (S : EnvState) (id : Ident) (w : Val) (hv : HLLC.Val) :
-    (S.setWithHLLC id w hv).applySubst sub =
-      (S.applySubst sub).setWithHLLC (sub.applyIdent id) (w.applySubst sub) (hv.applySubst sub) := by
-  cases S
-  simp [EnvState.setWithHLLC, EnvState.applySubst, State.applySubst_set hinj,
-    ← HLLCEnv.set_applySubst hinj]
-
 theorem EnvState.applySubst_erase {sub : IdSubst} (hinj : sub.Injective)
     (S : EnvState) (id : Ident) :
     (S.erase id).applySubst sub = (S.applySubst sub).erase (sub.applyIdent id) := by
   cases S; simp [EnvState.erase, EnvState.applySubst, State.applySubst_erase hinj]
-
-theorem EnvState.applySubst_eraseWithHLLC {sub : IdSubst} (hinj : sub.Injective)
-    (S : EnvState) (id : Ident) :
-    (S.eraseWithHLLC id).applySubst sub = (S.applySubst sub).eraseWithHLLC (sub.applyIdent id) := by
-  cases S
-  simp [EnvState.eraseWithHLLC, EnvState.applySubst, State.applySubst_erase hinj,
-    ← HLLCEnv.erase_applySubst hinj]
 
 theorem EnvState.applySubst_pushAbs (S : EnvState) (sub : IdSubst) (A : RegionAbs) :
     (S.pushAbs A).applySubst sub = (S.applySubst sub).pushAbs (A.applySubst sub) := by
@@ -2641,14 +2560,6 @@ theorem EnvState.applySubst_removeAbs {sub : IdSubst} (hinj : sub.Injective)
     (S : EnvState) (absId : AbsId) :
     (S.removeAbs absId).applySubst sub = (S.applySubst sub).removeAbs (sub.absId absId) := by
   cases S; simp [EnvState.removeAbs, EnvState.applySubst, State.applySubst_removeAbs hinj.absId]
-
-theorem EnvState.applySubst_removeAbsWithHLLC {sub : IdSubst} (hinj : sub.Injective)
-    (S : EnvState) (absId : AbsId) :
-    (S.removeAbsWithHLLC absId).applySubst sub =
-      (S.applySubst sub).removeAbsWithHLLC (sub.absId absId) := by
-  cases S
-  simp [EnvState.removeAbsWithHLLC, EnvState.applySubst,
-    State.applySubst_removeAbs hinj.absId, ← HLLCEnv.erase_applySubst hinj]
 
 theorem EnvState.RhoWF.applySubst {sub : IdSubst} (hinj : sub.Injective)
     {S : EnvState} (hrho : S.RhoWF) : (S.applySubst sub).RhoWF where
@@ -3345,15 +3256,6 @@ theorem mkTupleExpr_applySubst (sub : IdSubst) (es : List HLLC.Expr) :
     cases es with
     | nil => rfl
     | cons e₁ es' => simp [mkTupleExpr, HLLC.Expr.applySubst, HLLC.Expr.renameVars] at ih ⊢; exact ih
-
-theorem mkTupleVal_applySubst (sub : IdSubst) (vs : List HLLC.Val) :
-    (mkTupleVal vs).applySubst sub = mkTupleVal (vs.map (HLLC.Val.applySubst sub)) := by
-  induction vs with
-  | nil => rfl
-  | cons v vs ih =>
-    cases vs with
-    | nil => rfl
-    | cons v₁ vs' => simp [mkTupleVal, HLLC.Val.applySubst, HLLC.Val.renameVars] at ih ⊢; exact ih
 
 theorem letTuple_applySubst (sub : IdSubst) (xs : List Var) (e_tup body : HLLC.Expr) (tmpBase : Nat) :
     (letTuple xs e_tup body tmpBase).applySubst sub =

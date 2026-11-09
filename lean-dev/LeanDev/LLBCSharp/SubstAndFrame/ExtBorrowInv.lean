@@ -2882,11 +2882,6 @@ theorem ExtBorrowInv.of_reorgHLLCM {m : SymMode} {ℓ : Loan} {Ω₁ Ω₂ : Sta
       · cases hc : w.containsLoanShr ℓ; rfl
         exact False.elim (hinv.2.2.1 (Or.inr ⟨A, hmemA, List.any_eq_true.mpr ⟨w, hw, hc⟩⟩))
 
-abbrev ExtBorrowInv.of_reorgHLLC {ℓ : Loan} {Ω₁ Ω₂ : State} {k e : HLLC.Expr}
-    (hreorg : ReorgHLLC Ω₁ Ω₂ k e) (hinv : ExtBorrowInv ℓ Ω₁) :
-    ExtBorrowInv ℓ Ω₂ :=
-  hinv.of_reorgHLLCM hreorg
-
 theorem ExtBorrowInv.of_reorgEnv {m : SymMode} {ℓ : Loan} {S₁ S₂ : EnvState}
     (hreorg : ReorgEnv m S₁ S₂) (hinv : ExtBorrowInv ℓ S₁.Ω) :
     ExtBorrowInv ℓ S₂.Ω :=
@@ -2971,13 +2966,6 @@ theorem ExtBorrowInv.of_evalArgs_closed {m : SymMode} {ℓ : Loan} {S : Loan →
     rcases List.mem_cons.mp hw with rfl | hw
     · exact ⟨hv_S, hv_cl⟩
     · exact hvs w hw
-
-theorem ExtBorrowInv.of_evalArgs {m : SymMode} {ℓ : Loan}
-    {Ω₁ Ω₂ : State} {ops : List Operand} {vs : List Val}
-    (hargs : EvalArgs m Ω₁ ops vs Ω₂) (hinv : ExtBorrowInv ℓ Ω₁) :
-    ExtBorrowInv ℓ Ω₂ := by
-  obtain ⟨S, hS_not, hS_cl⟩ := hinv.2.2.2
-  exact (ExtBorrowInv.of_evalArgs_closed hargs hinv hS_not hS_cl).1
 
 theorem ExtBorrowInv.of_evalRval_closed {m : SymMode} {ℓ : Loan}
     {Ω₁ Ω₂ : State} {rv : Rval} {v : Val}
@@ -3141,29 +3129,11 @@ theorem ExtBorrowInv.of_evalRval_closed {m : SymMode} {ℓ : Loan}
     obtain ⟨hinv₂, hcl₂, _, _⟩ := ExtBorrowInv.of_evalOp_closed h₁ hinv_m hS_not hcl_m
     exact ⟨hinv₂, S, hS_not, hcl₂, fun _ hc => by simp [Val.containsLoan] at hc, trivial⟩
 
-theorem ExtBorrowInv.of_evalRval {m : SymMode} {ℓ : Loan}
-    {Ω₁ Ω₂ : State} {rv : Rval} {v : Val}
-    (hrv : EvalRval m Ω₁ rv v Ω₂) (hinv : ExtBorrowInv ℓ Ω₁) :
-    ExtBorrowInv ℓ Ω₂ :=
-  (ExtBorrowInv.of_evalRval_closed hrv hinv).1
-
 theorem ExtBorrowInv.of_evalOpEnv {m : SymMode} {ℓ : Loan}
     {S₁ S₂ : EnvState} {op : Operand} {v : Val}
     (heval : EvalOpEnv m S₁ op v S₂) (hinv : ExtBorrowInv ℓ S₁.Ω) :
     ExtBorrowInv ℓ S₂.Ω :=
   hinv.of_evalOp heval.toEvalOp
-
-theorem ExtBorrowInv.of_evalArgsEnv {m : SymMode} {ℓ : Loan}
-    {S₁ S₂ : EnvState} {ops : List Operand} {vs : List Val}
-    (hargs : EvalArgsEnv m S₁ ops vs S₂) (hinv : ExtBorrowInv ℓ S₁.Ω) :
-    ExtBorrowInv ℓ S₂.Ω :=
-  hinv.of_evalArgs hargs.toEvalArgs
-
-theorem ExtBorrowInv.of_evalRvalEnv {m : SymMode} {ℓ : Loan}
-    {S₁ S₂ : EnvState} {rv : Rval} {v : Val}
-    (hrv : EvalRvalEnv m S₁ rv v S₂) (hinv : ExtBorrowInv ℓ S₁.Ω) :
-    ExtBorrowInv ℓ S₂.Ω :=
-  hinv.of_evalRval hrv.toEvalRval
 
 theorem Val.substSym_ext_props {σ : SymId} {w u : Val} {ℓ : Loan} {S : Loan → Prop}
     (hw : w.hasNoLoansOrBorrows = Bool.true) :

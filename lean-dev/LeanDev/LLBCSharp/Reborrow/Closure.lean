@@ -81,11 +81,6 @@ theorem update_prepend_right {v v' w : Val} {τ : Ty} {vh : ValHole}
     (Val.right v τ).update (Hole.ValHole.prepend .right vh) w = some (.right v' τ) := by
   rw [update_prepend_eq]; simp [hupd]
 
-theorem update_prepend_borrowMut {v v' w : Val} {ℓ : Loan} {vh : ValHole}
-    (hupd : v.update vh w = some v') :
-    (Val.borrowMut ℓ v).update (Hole.ValHole.prepend .borrowMut vh) w = some (.borrowMut ℓ v') := by
-  rw [update_prepend_eq]; simp [hupd]
-
 theorem update_prepend_loanShr {v v' w : Val} {ℓ : Loan} {vh : ValHole}
     (hupd : v.update vh w = some v') :
     (Val.loanShr ℓ v).update (Hole.ValHole.prepend .loanShr vh) w = some (.loanShr ℓ v') := by
@@ -399,21 +394,6 @@ theorem SharedReborrowFocusFresh.lookup_fresh {Ω : State}
   | loanShr_fresh _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
     simpa [Val.lookup_prepend_eq] using ih
 
-theorem SharedReborrowFocusFresh.to_sharedReborrowVal {Ω : State}
-    {vh_l vh_f : ValHole} {v v_k v_f u_l u_k u_f : Val} {splits splits_u : List (Loan × Loan)}
-    (hfocus : SharedReborrowFocusFresh Ω vh_l vh_f v v_k v_f splits u_l u_k u_f splits_u) :
-    SharedReborrowVal Ω v v_k v_f splits := by
-  induction hfocus with
-  | here hpart => exact hpart
-  | left τ _ ih => exact .left τ ih
-  | right τ _ ih => exact .right τ ih
-  | fst _ hb hdisj ih => exact .pair ih hb hdisj
-  | snd ha _ hdisj ih => exact .pair ha ih hdisj
-  | loanShr_keep _ ih => exact .loanShr_keep ih
-  | loanShr_fresh _ ih => exact .loanShr_fresh ih
-  | loanShr_split_keep _ ih => exact .loanShr_split_keep ih
-  | loanShr_split_fresh _ ih => exact .loanShr_split_fresh ih
-
 theorem SharedReborrowFocusFresh.sub {Ω : State}
     {vh_l vh_f : ValHole} {v v_k v_f u_l u_k u_f : Val} {splits splits_u : List (Loan × Loan)}
     (hfocus : SharedReborrowFocusFresh Ω vh_l vh_f v v_k v_f splits u_l u_k u_f splits_u) :
@@ -433,32 +413,6 @@ theorem SharedReborrowFocusKeep.lookup_left {Ω : State}
   | left _ _ ih | right _ _ ih | fst _ _ _ ih | snd _ _ _ ih
   | loanShr_keep _ ih | loanShr_fresh _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
     simpa [Val.lookup_prepend_eq] using ih
-
-theorem SharedReborrowFocusKeep.lookup_keep {Ω : State}
-    {vh_l vh_k : ValHole} {v v_k v_f u_l u_k u_f : Val} {splits splits_u : List (Loan × Loan)}
-    (hfocus : SharedReborrowFocusKeep Ω vh_l vh_k v v_k v_f splits u_l u_k u_f splits_u) :
-    v_k.lookup vh_k = some u_k := by
-  induction hfocus with
-  | here _ => rfl
-  | loanShr_fresh _ ih => exact ih
-  | left _ _ ih | right _ _ ih | fst _ _ _ ih | snd _ _ _ ih
-  | loanShr_keep _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
-    simpa [Val.lookup_prepend_eq] using ih
-
-theorem SharedReborrowFocusKeep.to_sharedReborrowVal {Ω : State}
-    {vh_l vh_k : ValHole} {v v_k v_f u_l u_k u_f : Val} {splits splits_u : List (Loan × Loan)}
-    (hfocus : SharedReborrowFocusKeep Ω vh_l vh_k v v_k v_f splits u_l u_k u_f splits_u) :
-    SharedReborrowVal Ω v v_k v_f splits := by
-  induction hfocus with
-  | here hpart => exact hpart
-  | left τ _ ih => exact .left τ ih
-  | right τ _ ih => exact .right τ ih
-  | fst _ hb hdisj ih => exact .pair ih hb hdisj
-  | snd ha _ hdisj ih => exact .pair ha ih hdisj
-  | loanShr_keep _ ih => exact .loanShr_keep ih
-  | loanShr_fresh _ ih => exact .loanShr_fresh ih
-  | loanShr_split_keep _ ih => exact .loanShr_split_keep ih
-  | loanShr_split_fresh _ ih => exact .loanShr_split_fresh ih
 
 theorem SharedReborrowFocusKeep.sub {Ω : State}
     {vh_l vh_k : ValHole} {v v_k v_f u_l u_k u_f : Val} {splits splits_u : List (Loan × Loan)}
@@ -779,22 +733,6 @@ theorem SharedReborrowKeptLoanAt.splits_eq {Ω : State} {ℓ_a : Loan}
   | snd _ _ _ ih => simp [ih, List.append_assoc]
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih => simp [ih]
 
-theorem SharedReborrowKeptLoanAt.to_sharedReborrowVal {Ω : State} {ℓ_a : Loan}
-    {vh_l vh_f : ValHole} {v v_k v_f u_l u_k u_f : Val}
-    {splits splits_u pre suf : List (Loan × Loan)}
-    (hfocus : SharedReborrowKeptLoanAt Ω ℓ_a vh_l vh_f v v_k v_f splits u_l u_k u_f splits_u pre suf) :
-    SharedReborrowVal Ω v v_k v_f splits := by
-  induction hfocus with
-  | here hinner => exact .loanShr_keep hinner
-  | left τ _ ih => exact .left τ ih
-  | right τ _ ih => exact .right τ ih
-  | fst _ hb hdisj ih => exact .pair ih hb hdisj
-  | snd ha _ hdisj ih => exact .pair ha ih hdisj
-  | loanShr_keep _ ih => exact .loanShr_keep ih
-  | loanShr_fresh _ ih => exact .loanShr_fresh ih
-  | loanShr_split_keep _ ih => exact .loanShr_split_keep ih
-  | loanShr_split_fresh _ ih => exact .loanShr_split_fresh ih
-
 theorem SharedReborrowFreshLoanAt.lookup_left {Ω : State} {ℓ_a : Loan}
     {vh_l vh_k : ValHole} {v v_k v_f u_l u_k u_f : Val}
     {splits splits_u pre suf : List (Loan × Loan)}
@@ -804,18 +742,6 @@ theorem SharedReborrowFreshLoanAt.lookup_left {Ω : State} {ℓ_a : Loan}
   | here _ => rfl
   | left _ _ ih | right _ _ ih | fst _ _ _ ih | snd _ _ _ ih
   | loanShr_keep _ ih | loanShr_fresh _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
-    simpa [Val.lookup_prepend_eq] using ih
-
-theorem SharedReborrowFreshLoanAt.lookup_keep {Ω : State} {ℓ_a : Loan}
-    {vh_l vh_k : ValHole} {v v_k v_f u_l u_k u_f : Val}
-    {splits splits_u pre suf : List (Loan × Loan)}
-    (hfocus : SharedReborrowFreshLoanAt Ω ℓ_a vh_l vh_k v v_k v_f splits u_l u_k u_f splits_u pre suf) :
-    v_k.lookup vh_k = some u_k := by
-  induction hfocus with
-  | here _ => rfl
-  | loanShr_fresh _ ih => exact ih
-  | left _ _ ih | right _ _ ih | fst _ _ _ ih | snd _ _ _ ih
-  | loanShr_keep _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
     simpa [Val.lookup_prepend_eq] using ih
 
 theorem SharedReborrowFreshLoanAt.splits_eq {Ω : State} {ℓ_a : Loan}
@@ -829,22 +755,6 @@ theorem SharedReborrowFreshLoanAt.splits_eq {Ω : State} {ℓ_a : Loan}
   | fst _ _ _ ih => simp [ih, List.append_assoc]
   | snd _ _ _ ih => simp [ih, List.append_assoc]
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih => simp [ih]
-
-theorem SharedReborrowFreshLoanAt.to_sharedReborrowVal {Ω : State} {ℓ_a : Loan}
-    {vh_l vh_k : ValHole} {v v_k v_f u_l u_k u_f : Val}
-    {splits splits_u pre suf : List (Loan × Loan)}
-    (hfocus : SharedReborrowFreshLoanAt Ω ℓ_a vh_l vh_k v v_k v_f splits u_l u_k u_f splits_u pre suf) :
-    SharedReborrowVal Ω v v_k v_f splits := by
-  induction hfocus with
-  | here hinner => exact .loanShr_fresh hinner
-  | left τ _ ih => exact .left τ ih
-  | right τ _ ih => exact .right τ ih
-  | fst _ hb hdisj ih => exact .pair ih hb hdisj
-  | snd ha _ hdisj ih => exact .pair ha ih hdisj
-  | loanShr_keep _ ih => exact .loanShr_keep ih
-  | loanShr_fresh _ ih => exact .loanShr_fresh ih
-  | loanShr_split_keep _ ih => exact .loanShr_split_keep ih
-  | loanShr_split_fresh _ ih => exact .loanShr_split_fresh ih
 
 /-- **Fix C Moved-loan splitting closure (`SharedReborrowVal.split_kept`)**:
     When a kept loan `ℓ_a` (`loanShr_keep` at `(vh_l, vh_f)`) is wrapped in `.loanShr ℓ_r u_f`
@@ -1378,104 +1288,6 @@ theorem SharedReborrowVal.fst_mem_allLoansShr {Ω : State}
     · exact List.mem_cons_self
     · exact List.mem_cons_of_mem _ (ih hrest)
 
-/-- At a `SharedReborrowKeptLoanAt` focus, `ℓ_a` is not in `splits.map Prod.fst` when `v.allLoansShr.Nodup`
-    (because `ℓ_a` is consumed by `loanShr_keep` rather than `loanShr_split_*`). -/
-theorem SharedReborrowKeptLoanAt.not_mem_splits_fst {Ω : State} {ℓ_a : Loan}
-    {vh_l vh_f : ValHole} {v v_k v_f u_l u_k u_f : Val}
-    {splits splits_u pre suf : List (Loan × Loan)}
-    (hfocus : SharedReborrowKeptLoanAt Ω ℓ_a vh_l vh_f v v_k v_f splits u_l u_k u_f splits_u pre suf)
-    (hnodup : v.allLoansShr.Nodup) :
-    ℓ_a ∉ splits.map Prod.fst ∧ ℓ_a ∈ v.allLoansShr := by
-  induction hfocus with
-  | here hinner =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnodup
-    refine ⟨?_, List.mem_cons_self⟩
-    intro hmem
-    obtain ⟨p, hp, hfst⟩ := List.mem_map.mp hmem
-    subst hfst
-    exact hnodup.1 (hinner.fst_mem_allLoansShr hp)
-  | left _ _ ih | right _ _ ih =>
-    exact ih hnodup
-  | fst hfocus_a hb _ ih =>
-    simp only [Val.allLoansShr, List.nodup_append] at hnodup
-    obtain ⟨hnot_a, hmem_a⟩ := ih hnodup.1
-    refine ⟨?_, List.mem_append_left _ hmem_a⟩
-    simp only [List.map_append, List.mem_append, not_or]
-    refine ⟨hnot_a, ?_⟩
-    intro hmem_b
-    obtain ⟨p, hp, hfst⟩ := List.mem_map.mp hmem_b
-    subst hfst
-    exact hnodup.2.2 p.1 hmem_a p.1 (hb.fst_mem_allLoansShr hp) rfl
-  | snd ha hfocus_b _ ih =>
-    simp only [Val.allLoansShr, List.nodup_append] at hnodup
-    obtain ⟨hnot_b, hmem_b⟩ := ih hnodup.2.1
-    refine ⟨?_, List.mem_append_right _ hmem_b⟩
-    simp only [List.map_append, List.mem_append, not_or]
-    refine ⟨?_, hnot_b⟩
-    intro hmem_a
-    obtain ⟨p, hp, hfst⟩ := List.mem_map.mp hmem_a
-    subst hfst
-    exact hnodup.2.2 p.1 (ha.fst_mem_allLoansShr hp) p.1 hmem_b rfl
-  | loanShr_keep _ ih | loanShr_fresh _ ih =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnodup
-    obtain ⟨hnot, hmem⟩ := ih hnodup.2
-    exact ⟨hnot, List.mem_cons_of_mem _ hmem⟩
-  | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnodup
-    obtain ⟨hnot, hmem⟩ := ih hnodup.2
-    refine ⟨?_, List.mem_cons_of_mem _ hmem⟩
-    simp only [List.map_cons, List.mem_cons, not_or]
-    exact ⟨fun hEq => hnodup.1 (hEq ▸ hmem), hnot⟩
-
-/-- At a `SharedReborrowFreshLoanAt` focus, `ℓ_a` is not in `splits.map Prod.fst` when `v.allLoansShr.Nodup`
-    (because `ℓ_a` is consumed by `loanShr_fresh` rather than `loanShr_split_*`). -/
-theorem SharedReborrowFreshLoanAt.not_mem_splits_fst {Ω : State} {ℓ_a : Loan}
-    {vh_l vh_k : ValHole} {v v_k v_f u_l u_k u_f : Val}
-    {splits splits_u pre suf : List (Loan × Loan)}
-    (hfocus : SharedReborrowFreshLoanAt Ω ℓ_a vh_l vh_k v v_k v_f splits u_l u_k u_f splits_u pre suf)
-    (hnodup : v.allLoansShr.Nodup) :
-    ℓ_a ∉ splits.map Prod.fst ∧ ℓ_a ∈ v.allLoansShr := by
-  induction hfocus with
-  | here hinner =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnodup
-    refine ⟨?_, List.mem_cons_self⟩
-    intro hmem
-    obtain ⟨p, hp, hfst⟩ := List.mem_map.mp hmem
-    subst hfst
-    exact hnodup.1 (hinner.fst_mem_allLoansShr hp)
-  | left _ _ ih | right _ _ ih =>
-    exact ih hnodup
-  | fst hfocus_a hb _ ih =>
-    simp only [Val.allLoansShr, List.nodup_append] at hnodup
-    obtain ⟨hnot_a, hmem_a⟩ := ih hnodup.1
-    refine ⟨?_, List.mem_append_left _ hmem_a⟩
-    simp only [List.map_append, List.mem_append, not_or]
-    refine ⟨hnot_a, ?_⟩
-    intro hmem_b
-    obtain ⟨p, hp, hfst⟩ := List.mem_map.mp hmem_b
-    subst hfst
-    exact hnodup.2.2 p.1 hmem_a p.1 (hb.fst_mem_allLoansShr hp) rfl
-  | snd ha hfocus_b _ ih =>
-    simp only [Val.allLoansShr, List.nodup_append] at hnodup
-    obtain ⟨hnot_b, hmem_b⟩ := ih hnodup.2.1
-    refine ⟨?_, List.mem_append_right _ hmem_b⟩
-    simp only [List.map_append, List.mem_append, not_or]
-    refine ⟨?_, hnot_b⟩
-    intro hmem_a
-    obtain ⟨p, hp, hfst⟩ := List.mem_map.mp hmem_a
-    subst hfst
-    exact hnodup.2.2 p.1 (ha.fst_mem_allLoansShr hp) p.1 hmem_b rfl
-  | loanShr_keep _ ih | loanShr_fresh _ ih =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnodup
-    obtain ⟨hnot, hmem⟩ := ih hnodup.2
-    exact ⟨hnot, List.mem_cons_of_mem _ hmem⟩
-  | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnodup
-    obtain ⟨hnot, hmem⟩ := ih hnodup.2
-    refine ⟨?_, List.mem_cons_of_mem _ hmem⟩
-    simp only [List.map_cons, List.mem_cons, not_or]
-    exact ⟨fun hEq => hnodup.1 (hEq ▸ hmem), hnot⟩
-
 /-! ### `huniqInner` Preservation Under Fresh-Loan Wrapping -/
 
 theorem Val.containsLoan_false_of_lookup_freshLoan {Ω : State} {h : Hole} {v : Val} {ℓ : Loan}
@@ -1631,46 +1443,6 @@ theorem State.FreshLoan.not_mem_allLoansShr_of_lookup {Ω_l : State} {h_loan : H
   cases hcon_loan
 
 /-! ### `splits'` Permutation and `RewriteBorrowShrList` Insertion Lemmas -/
-
-theorem splits_insert_perm {pre suf : List (Loan × Loan)} (p : Loan × Loan) :
-    (pre ++ p :: suf).Perm (p :: (pre ++ suf)) :=
-  List.perm_middle
-
-theorem hfreshSplits_of_insert {Ω_l : State} {splits pre suf : List (Loan × Loan)} {ℓ_a ℓ_r : Loan}
-    (heq : splits = pre ++ suf)
-    (hfreshSplits : ∀ p ∈ splits, Ω_l.FreshLoan p.2)
-    (hfresh_r : Ω_l.FreshLoan ℓ_r) :
-    ∀ p ∈ pre ++ (ℓ_a, ℓ_r) :: suf, Ω_l.FreshLoan p.2 := by
-  intro p hp
-  have hp' : p ∈ (ℓ_a, ℓ_r) :: splits := by
-    rw [heq]
-    exact (splits_insert_perm (ℓ_a, ℓ_r)).subset hp
-  rcases List.mem_cons.mp hp' with rfl | hmem
-  · exact hfresh_r
-  · exact hfreshSplits p hmem
-
-theorem hneSplits_of_insert {splits pre suf : List (Loan × Loan)} {ℓ_a ℓ_r ℓ₁ : Loan}
-    (heq : splits = pre ++ suf)
-    (hneSplits : ∀ p ∈ splits, p.2 ≠ ℓ₁)
-    (hne_r : ℓ_r ≠ ℓ₁) :
-    ∀ p ∈ pre ++ (ℓ_a, ℓ_r) :: suf, p.2 ≠ ℓ₁ := by
-  intro p hp
-  have hp' : p ∈ (ℓ_a, ℓ_r) :: splits := by
-    rw [heq]
-    exact (splits_insert_perm (ℓ_a, ℓ_r)).subset hp
-  rcases List.mem_cons.mp hp' with rfl | hmem
-  · exact hne_r
-  · exact hneSplits p hmem
-
-theorem hnodupSplits_of_insert {splits pre suf : List (Loan × Loan)} {ℓ_a ℓ_r : Loan}
-    (heq : splits = pre ++ suf)
-    (hnodupSplits : (splits.map Prod.snd).Nodup)
-    (hnotMem : ℓ_r ∉ splits.map Prod.snd) :
-    ((pre ++ (ℓ_a, ℓ_r) :: suf).map Prod.snd).Nodup := by
-  have hperm : ((pre ++ (ℓ_a, ℓ_r) :: suf).map Prod.snd).Perm (ℓ_r :: splits.map Prod.snd) := by
-    rw [heq]
-    exact (splits_insert_perm (ℓ_a, ℓ_r)).map Prod.snd
-  exact hperm.nodup_iff.mpr (List.nodup_cons.mpr ⟨hnotMem, hnodupSplits⟩)
 
 theorem State.uniqueAbsAt_iff_of_update {Ω Ω' : State} {h : Hole} {w : Val}
     (hupd : Ω.update h w = some Ω') (a : AbsId) :

@@ -319,7 +319,12 @@ theorem idShrDecl_wellTypedInput_inhabited :
     LLBCSharp.StackRel.ofSymbolicState idShrS_conc_isConcrete, idShrS_conc_wf, ?_⟩
   intro absIds A_ext paramVals Ω₀ hinit
   obtain ⟨id₀, ℓ_ext, ℓ_in, σ_in, hne, rfl⟩ := idShr_initSym_inv hinit
-  refine ⟨idShrFrame ℓ_ext, idShrSub, idShr_callFrameSubst hne, ?_⟩
+  refine ⟨idShrFrame ℓ_ext, idShrSub, idShr_callFrameSubst hne,
+    LLBCSharp.IdSubst.OrderPreserving.of_var_id_strictMono rfl (fun _ _ h => Nat.add_lt_add_right h 3),
+    fun id w hid hb => ?_, ?_⟩
+  · simp only [idShrFrame, LLBCSharp.State.pushAbs_apply, LLBCSharp.State.set_apply, LLBCSharp.State.empty_apply] at hid
+    repeat (split at hid; · cases hid; first | rfl | cases hb)
+    cases hid
   let A_reb : LLBCSharp.RegionAbs :=
     { absId := 0, regions := [0], vals := [.borrowShr 0 τ_pair, .loanShr (ℓ_ext + 1) (.sym 0 τ_pair)] }
   let A_in : LLBCSharp.RegionAbs :=

@@ -396,18 +396,6 @@ theorem AtMostOneOf.of_hole_move_to_set {cnt : Val → Nat} (hadd : ValHoleAddit
     obtain ⟨_, hz₁⟩ := hamo.zero_of_hole_update_pos hadd hlook hupd huniq (by omega) hw_h
     exact AtMostOneOf.of_zero_set hz₁ id (by omega)
 
-theorem AtMostOneOf.of_hole_move_to_pushAbs {cnt : Val → Nat} (hadd : ValHoleAdditive cnt)
-    {Ω Ω₁ : State} {h : Hole} {u w_h : Val} {A : RegionAbs}
-    (hamo : AtMostOneOf cnt Ω) (hlook : Ω.lookup h = some u) (hupd : Ω.update h w_h = some Ω₁)
-    (huniq : h.UniqueAbsIn Ω) (hw_h : cnt w_h = 0) (hA : listSumCnt cnt A.vals ≤ cnt u) :
-    AtMostOneOf cnt (Ω₁.pushAbs A) := by
-  cases hcu : cnt u with
-  | zero =>
-    exact (hamo.of_hole_update_le hadd hlook hupd huniq (by omega)).of_pushAbs_zero (by omega)
-  | succ _ =>
-    obtain ⟨_, hz₁⟩ := hamo.zero_of_hole_update_pos hadd hlook hupd huniq (by omega) hw_h
-    exact AtMostOneOf.of_zero_pushAbs hz₁ (by omega)
-
 theorem AtMostOneOf.of_removeAbs {cnt : Val → Nat} {Ω : State}
     (hamo : AtMostOneOf cnt Ω) (absId : AbsId) :
     AtMostOneOf cnt (Ω.removeAbs absId) := by

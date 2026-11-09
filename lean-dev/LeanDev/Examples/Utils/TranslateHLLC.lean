@@ -1073,36 +1073,6 @@ def translateProgRaw? (prog : Prog) (prog_hllc : HLLC.Prog := []) (fuel : Nat :=
 def translateProg? (prog : Prog) (prog_hllc : HLLC.Prog := []) (fuel : Nat := 200) : Option HLLC.Prog :=
   (translateProgRaw? prog prog_hllc fuel).map HLLC.simplifyProg
 
-theorem borrowChecksHLLC_of_translateProgAux? {fullProg : Prog} {p_env : HLLC.Prog} {fuel : Nat}
-    {fds : Prog} {fds_hllc : HLLC.Prog}
-    (h : translateProgAux? fullProg p_env fuel fds = some fds_hllc) :
-    ∀ fd ∈ fds, ∃ fd_hllc ∈ fds_hllc, BorrowChecksHLLC fullProg p_env fd fd_hllc := by
-  intro fd hmem
-  induction fds generalizing fds_hllc with
-  | nil => contradiction
-  | cons hd tl ih =>
-    simp only [translateProgAux?] at h
-    split at h <;> try contradiction
-    rename_i hd_hllc hhd
-    split at h <;> try contradiction
-    rename_i tl_hllc htl
-    injection h with hEq; subst hEq
-    simp only [List.mem_cons] at hmem
-    rcases hmem with rfl | htl_mem
-    · exact ⟨hd_hllc, by simp, borrowChecksHLLC_of_translateFunDecl? fuel hhd⟩
-    · obtain ⟨fd_hllc, hmem_tl, hbc⟩ := ih htl htl_mem
-      exact ⟨fd_hllc, by simp [hmem_tl], hbc⟩
-
-theorem borrowChecksHLLC_of_translateProgRaw? {prog : Prog} {prog_hllc : HLLC.Prog} {p_env : HLLC.Prog} {fuel : Nat}
-    (h : translateProgRaw? prog p_env fuel = some prog_hllc) :
-    ∀ fd ∈ prog, ∃ fd_hllc ∈ prog_hllc, BorrowChecksHLLC prog p_env fd fd_hllc :=
-  borrowChecksHLLC_of_translateProgAux? h
-
-theorem borrowChecksProgHLLC_of_translateProgRaw? {prog : Prog} {prog_hllc : HLLC.Prog} (fuel : Nat := 200)
-    (h : translateProgRaw? prog prog_hllc fuel = some prog_hllc := by rfl) :
-    ∀ fd ∈ prog, ∃ fd_hllc ∈ prog_hllc, BorrowChecksHLLC prog prog_hllc fd fd_hllc :=
-  borrowChecksHLLC_of_translateProgRaw? h
-
 theorem borrowChecksProgHLLC_singleton {fd : FunDecl} {fd_hllc : HLLC.FunDecl}
     (hbc : BorrowChecksHLLC [fd] [fd_hllc] fd fd_hllc) :
     ∀ fd' ∈ [fd], ∃ fd'_hllc ∈ [fd_hllc], BorrowChecksHLLC [fd] [fd_hllc] fd' fd'_hllc := by
@@ -1173,37 +1143,5 @@ theorem progWellTyped_of_translateProg? (prog : Prog) {prog_hllc : HLLC.Prog} {p
     HLLC.ProgWellTyped prog_hllc := by
   subst hsimp
   exact HLLC.simplifyProg_wellTyped (progWellTyped_of_translateProgRaw? prog (fuel := fuel) hraw)
-
-/-- Function-level borrow-checking with HLLC translation followed by HLLC simplification. -/
-def BorrowChecksSimplifiedHLLC (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl) (fd_hllc : HLLC.FunDecl) : Prop :=
-  ∃ prog_raw fd_raw,
-    BorrowChecksHLLC prog prog_raw fd fd_raw ∧
-    fd_hllc = HLLC.simplifyFunDecl fd_raw ∧
-    prog_hllc = HLLC.simplifyProg prog_raw
-
-theorem borrowChecksSimplifiedHLLC_of_borrowChecksHLLC {prog : Prog} {prog_raw prog_hllc : HLLC.Prog}
-    {fd : FunDecl} {fd_raw fd_hllc : HLLC.FunDecl}
-    (hbc : BorrowChecksHLLC prog prog_raw fd fd_raw)
-    (hfd : fd_hllc = HLLC.simplifyFunDecl fd_raw := by rfl)
-    (hprog : prog_hllc = HLLC.simplifyProg prog_raw := by rfl) :
-    BorrowChecksSimplifiedHLLC prog prog_hllc fd fd_hllc :=
-  ⟨prog_raw, fd_raw, hbc, hfd, hprog⟩
-
-theorem borrowChecksSimplifiedHLLC_of_translateFunDecl? {prog : Prog} {prog_raw prog_hllc : HLLC.Prog}
-    {fd : FunDecl} {fd_raw fd_hllc : HLLC.FunDecl} (fuel : Nat := 200)
-    (hraw : translateFunDecl? prog prog_raw fd fuel = some fd_raw := by rfl)
-    (hfd : fd_hllc = HLLC.simplifyFunDecl fd_raw := by rfl)
-    (hprog : prog_hllc = HLLC.simplifyProg prog_raw := by rfl) :
-    BorrowChecksSimplifiedHLLC prog prog_hllc fd fd_hllc :=
-  ⟨prog_raw, fd_raw, borrowChecksHLLC_of_translateFunDecl? fuel hraw, hfd, hprog⟩
-
-theorem borrowChecksSimplifiedHLLC_of_borrowChecksProgHLLC {prog : Prog} {prog_raw prog_hllc : HLLC.Prog}
-    (hbc : ∀ fd ∈ prog, ∃ fd_raw ∈ prog_raw, BorrowChecksHLLC prog prog_raw fd fd_raw)
-    (hprog : prog_hllc = HLLC.simplifyProg prog_raw := by rfl) :
-    ∀ fd ∈ prog, ∃ fd_hllc ∈ prog_hllc, BorrowChecksSimplifiedHLLC prog prog_hllc fd fd_hllc := by
-  subst hprog
-  intro fd hmem
-  obtain ⟨fd_raw, hmem_raw, hfd_bc⟩ := hbc fd hmem
-  exact ⟨HLLC.simplifyFunDecl fd_raw, List.mem_map_of_mem hmem_raw, prog_raw, fd_raw, hfd_bc, rfl, rfl⟩
 
 end LeanDev.LLBCSharp

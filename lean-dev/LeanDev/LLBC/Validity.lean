@@ -279,34 +279,10 @@ theorem canTakeMutBor_imp_noBot {v : Val} (h : v.canTakeMutBor = Bool.true) :
     v.noBot = Bool.true :=
   canTakeImmBor_imp_noBot (canTakeMutBor_imp_canTakeImmBor h)
 
-/-- A value that can be mutably borrowed (`canTakeMutBor`) is not a `loan^s`. -/
-theorem canTakeMutBor_imp_not_isLoanShr {v : Val} (h : v.canTakeMutBor = Bool.true) :
-    v.isLoanShr = Bool.false := by
-  cases v <;> simp_all [canTakeMutBor, isLoanShr]
-
-/-- A value inside an endable mutable borrow (`canEndMutBor`) is not a `loan^s`. -/
-theorem canEndMutBor_imp_not_isLoanShr {v : Val} (h : v.canEndMutBor = Bool.true) :
-    v.isLoanShr = Bool.false := by
-  cases v <;> simp_all [canEndMutBor, isLoanShr]
-
-/-- A value that satisfies `canEndMutBor` and `noBot` also satisfies `canTakeMutBor`. -/
-theorem canTakeMutBor_of_canEndMutBor_noBot {v : Val}
-    (hend : v.canEndMutBor = Bool.true) (hno : v.noBot = Bool.true) :
-    v.canTakeMutBor = Bool.true := by
-  induction v <;> simp_all [canEndMutBor, noBot, canTakeMutBor]
-
 /-- A value that can be mutably borrowed (`canTakeMutBor`) also satisfies `canEndMutBor`. -/
 theorem canEndMutBor_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) :
     v.canEndMutBor = Bool.true := by
   induction v <;> simp_all [canTakeMutBor, canEndMutBor]
-
-/-- On a well-formed LLBC value (`v.wf = true`), `stripLoansAndLocs` strips at most one outer `loan^s`
-    (since `v` has no `loc` and no directly nested `loan^s`). -/
-theorem stripLoansAndLocs_of_wf {v : Val} (hwf : v.wf = Bool.true) :
-    v.stripLoansAndLocs = match v with | .loanShr _ w => w | _ => v := by
-  cases v <;> try rfl
-  · rename_i w; cases w <;> simp [Val.isLoanShr, Val.wf, Val.stripLoansAndLocs] at hwf ⊢
-  · simp [Val.wf] at hwf
 
 /-!
 ================================================================================
@@ -323,10 +299,6 @@ theorem countLoanMut_eq_zero_of_canEndMutBor {v : Val} (h : v.canEndMutBor = Boo
 theorem countLoanShr_eq_zero_of_canEndMutBor {v : Val} (h : v.canEndMutBor = Bool.true) (ℓ : Loan) :
     v.countLoanShr ℓ = 0 := by
   induction v <;> simp_all [canEndMutBor, countLoanShr]
-
-theorem countLoanMut_eq_zero_of_canTakeImmBor {v : Val} (h : v.canTakeImmBor = Bool.true) (ℓ : Loan) :
-    v.countLoanMut ℓ = 0 := by
-  induction v <;> simp_all [canTakeImmBor, countLoanMut]
 
 theorem countLoanMut_eq_zero_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) (ℓ : Loan) :
     v.countLoanMut ℓ = 0 :=
@@ -632,19 +604,6 @@ theorem update_hasPos_of_pos {f : Val → Nat} (hf : AdditiveMetric f)
   obtain ⟨heq, _⟩ := update_valAt hf hlook hupd
   have hle := lookup_le_valAt_base hf hlook
   exact ⟨h.base, by omega⟩
-
-theorem update_hasPos_inv {f : Val → Nat} (hf : AdditiveMetric f)
-    {Ω Ω' : State} {h : Hole} {v w : Val}
-    (hlook : Ω.lookup h = some v) (hupd : Ω.update h w = some Ω')
-    (hpos' : Ω'.HasPos f) :
-    Ω.HasPos f ∨ f w > 0 := by
-  obtain ⟨heq, hne⟩ := update_valAt hf hlook hupd
-  obtain ⟨id, hid⟩ := hpos'
-  by_cases hid_eq : id = h.base
-  · by_cases hw : f w > 0
-    · exact Or.inr hw
-    · exact Or.inl ⟨h.base, by grind⟩
-  · exact Or.inl ⟨id, by grind⟩
 
 theorem update_hasPos_inv_of_le {f : Val → Nat} (hf : AdditiveMetric f)
     {Ω Ω' : State} {h : Hole} {v w : Val}
@@ -1042,47 +1001,6 @@ theorem freshLoan_lookup_counts_zero {Ω : State} {h : Hole} {v : Val} {ℓ : Lo
   have l₄ := lookup_le_valAt_base (AdditiveMetric.countBorrowShrRes ℓ) hlook
   omega
 
-/-- If `v.countLoanMut ℓ > 0` for a pure LLBC value `v` at hole `h`, there is a sub-hole holding `loan^m ℓ`. -/
-theorem exists_hole_of_countLoanMut_pos {Ω : State} {h : Hole} {v : Val} {ℓ : Loan}
-    (hlook : Ω.lookup h = some v) (hpos : v.countLoanMut ℓ > 0) (hisLLBC : v.isLLBC = Bool.true) :
-    ∃ h' τ, Ω.lookup h' = some (.loanMut ℓ τ) := by
-  induction v generalizing h with
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | ptr _ | loc _ _ =>
-    simp [Val.countLoanMut, Val.isLLBC] at hpos hisLLBC
-  | loanMut ℓ' τ =>
-    by_cases heq : ℓ = ℓ' <;> simp_all [Val.countLoanMut]
-    exact ⟨h, τ, hlook⟩
-  | left v _ ih => exact ih (h := h.step .left) (by simp [lookup, hlook]) hpos hisLLBC
-  | right v _ ih => exact ih (h := h.step .right) (by simp [lookup, hlook]) hpos hisLLBC
-  | borrowMut ℓ' v ih => exact ih (h := h.step .borrowMut) (by simp [lookup, hlook]) hpos hisLLBC
-  | loanShr ℓ' v ih => exact ih (h := h.step .loanShr) (by simp [lookup, hlook]) hpos hisLLBC
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [Val.countLoanMut, Val.isLLBC] at hpos hisLLBC
-    by_cases h₀ : v₀.countLoanMut ℓ > 0
-    · exact ih₀ (h := h.step .fst) (by simp [lookup, hlook]) h₀ hisLLBC.1
-    · exact ih₁ (h := h.step .snd) (by simp [lookup, hlook]) (by omega) hisLLBC.2
-
-/-- If `v.countLoanShr ℓ > 0` for a pure LLBC value `v` at hole `h`, there is a sub-hole holding `loan^s ℓ w`. -/
-theorem exists_hole_of_countLoanShr_pos {Ω : State} {h : Hole} {v : Val} {ℓ : Loan}
-    (hlook : Ω.lookup h = some v) (hpos : v.countLoanShr ℓ > 0) (hisLLBC : v.isLLBC = Bool.true) :
-    ∃ h' w, Ω.lookup h' = some (.loanShr ℓ w) := by
-  induction v generalizing h with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ptr _ | loc _ _ =>
-    simp [Val.countLoanShr, Val.isLLBC] at hpos hisLLBC
-  | left v _ ih => exact ih (h := h.step .left) (by simp [lookup, hlook]) hpos hisLLBC
-  | right v _ ih => exact ih (h := h.step .right) (by simp [lookup, hlook]) hpos hisLLBC
-  | borrowMut ℓ' v ih => exact ih (h := h.step .borrowMut) (by simp [lookup, hlook]) hpos hisLLBC
-  | loanShr ℓ' v ih =>
-    by_cases heq : ℓ = ℓ'
-    · subst heq; exact ⟨h, v, hlook⟩
-    · simp [Val.countLoanShr, heq] at hpos
-      exact ih (h := h.step .loanShr) (by simp [lookup, hlook]) hpos hisLLBC
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [Val.countLoanShr, Val.isLLBC] at hpos hisLLBC
-    by_cases h₀ : v₀.countLoanShr ℓ > 0
-    · exact ih₀ (h := h.step .fst) (by simp [lookup, hlook]) h₀ hisLLBC.1
-    · exact ih₁ (h := h.step .snd) (by simp [lookup, hlook]) (by omega) hisLLBC.2
-
 /-! ### 7.2 Empty State Validity and Sanity Properties of `State.WF` -/
 
 /-- The empty state is well-formed. -/
@@ -1099,58 +1017,6 @@ theorem WF.isLLBC {Ω : State} (hΩ : Ω.WF) : Ω.isLLBC :=
 theorem WF.lookup_wf {Ω : State} (hΩ : Ω.WF) {h : Hole} {v : Val}
     (hlook : Ω.lookup h = some v) : v.wf = Bool.true :=
   State.lookup_wf hΩ.wfVals hlook
-
-/-- A well-formed state never contains directly nested shared loans `loan^s ℓ₁ (loan^s ℓ₂ v)`. -/
-theorem WF.no_nested_loanShr {Ω : State} (hΩ : Ω.WF) (h : Hole) (ℓ₁ ℓ₂ : Loan) (v : Val) :
-    Ω.lookup h ≠ some (.loanShr ℓ₁ (.loanShr ℓ₂ v)) := by
-  intro hlook
-  have hwf := hΩ.lookup_wf hlook
-  simp [Val.wf, Val.isLoanShr] at hwf
-
-/-- Every hole holding `borrow^m ℓ v` in a well-formed state has a corresponding hole holding `loan^m ℓ`. -/
-theorem WF.borrowMut_hole_has_loanMut_hole {Ω : State} (hΩ : Ω.WF) {h : Hole} {ℓ : Loan} {v : Val}
-    (hlook : Ω.lookup h = some (.borrowMut ℓ v)) :
-    ∃ h_loan τ, Ω.lookup h_loan = some (.loanMut ℓ τ) := by
-  obtain ⟨id, hid⟩ := hΩ.borrowMut_has_loanMut ℓ
-    (lookup_pos_imp_hasPos (AdditiveMetric.countBorrowMut ℓ) hlook (by simp [Val.countBorrowMut]; omega))
-  simp only [valAt] at hid; split at hid <;> try omega
-  exact exists_hole_of_countLoanMut_pos (h := .id id) ‹_› hid (hΩ.isLLBC id _ ‹_›)
-
-/-- Every hole holding `borrow^s ℓ` in a well-formed state has a corresponding hole holding `loan^s ℓ v`. -/
-theorem WF.borrowShr_hole_has_loanShr_hole {Ω : State} (hΩ : Ω.WF) {h : Hole} {ℓ : Loan}
-    (hlook : Ω.lookup h = some (.borrowShr ℓ)) :
-    ∃ h_loan v, Ω.lookup h_loan = some (.loanShr ℓ v) := by
-  obtain ⟨id, hid⟩ := hΩ.borrowShrRes_has_loanShr ℓ
-    (lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook (by simp [Val.countBorrowShrRes]))
-  simp only [valAt] at hid; split at hid <;> try omega
-  exact exists_hole_of_countLoanShr_pos (h := .id id) ‹_› hid (hΩ.isLLBC id _ ‹_›)
-
-/-- Every hole holding `borrow^r ℓ` in a well-formed state has a corresponding hole holding `loan^s ℓ v`. -/
-theorem WF.borrowRes_hole_has_loanShr_hole {Ω : State} (hΩ : Ω.WF) {h : Hole} {ℓ : Loan}
-    (hlook : Ω.lookup h = some (.borrowRes ℓ)) :
-    ∃ h_loan v, Ω.lookup h_loan = some (.loanShr ℓ v) := by
-  obtain ⟨id, hid⟩ := hΩ.borrowShrRes_has_loanShr ℓ
-    (lookup_pos_imp_hasPos (AdditiveMetric.countBorrowShrRes ℓ) hlook (by simp [Val.countBorrowShrRes]))
-  simp only [valAt] at hid; split at hid <;> try omega
-  exact exists_hole_of_countLoanShr_pos (h := .id id) ‹_› hid (hΩ.isLLBC id _ ‹_›)
-
-/-- In `.llbc` mode on a valid state `Ω.WF`, `ResolvePlaceIn` unwraps at most one `loan^s`
-    beyond `ResolvePlace` (because directly nested shared loans are impossible). -/
-theorem WF.resolvePlaceIn_unwraps_at_most_one_loanShr {Ω : State} (hΩ : Ω.WF)
-    {k : Cap} {p : Place} {h : Hole} (hres : ResolvePlaceIn .llbc Ω k p h) :
-    ResolvePlace .llbc Ω k p h ∨
-    ∃ h₀ ℓ v, h = .step h₀ .loanShr ∧ k = .imm ∧
-      ResolvePlace .llbc Ω .imm p h₀ ∧ Ω.lookup h₀ = some (.loanShr ℓ v) := by
-  cases hres with
-  | sub hp => exact Or.inl hp
-  | sharedLoan _ hp hlook =>
-    cases hp with
-    | sub hp₀ => exact Or.inr ⟨_, _, _, rfl, rfl, hp₀, hlook⟩
-    | sharedLoan _ _ hlook₀ =>
-      simp [State.lookup, hlook₀] at hlook; subst hlook
-      exact False.elim (hΩ.no_nested_loanShr _ _ _ _ hlook₀)
-    | loc hm => rcases hm with hm | hm <;> cases hm
-  | loc hm => rcases hm with hm | hm <;> cases hm
 
 end State
 

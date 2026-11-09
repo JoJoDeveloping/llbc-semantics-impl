@@ -94,14 +94,6 @@ theorem State.not_containsBorrowMut_set_of_false {Ω : State} {ℓ : Loan}
     · exact hno (Or.inl ⟨id', w, hlook, hcon⟩)
   · exact hno (Or.inr ⟨A, hA, hcon⟩)
 
-theorem State.containsBorrowShrRes_set_of_none_priv {Ω : State} {id : Ident} {v : Val} {ℓ : Loan}
-    (hnone : Ω id = none) (h : Ω.containsBorrowShrRes ℓ) :
-    (Ω.set id v).containsBorrowShrRes ℓ := by
-  rcases h with ⟨id', w, hlook, hcon⟩ | ⟨A, hA, hcon⟩
-  · have hne : id' ≠ id := fun e => by rw [e, hnone] at hlook; cases hlook
-    exact Or.inl ⟨id', w, (State.set_ne Ω v hne).trans hlook, hcon⟩
-  · exact Or.inr ⟨A, hA, hcon⟩
-
 theorem State.ValidSubstLoan.set_of_copyVal {Ω : State} {id : Ident} {v : Val} {ℓ : Loan}
     (hnone : Ω id = none)
     (hlm_no : v.containsLoanMut ℓ = Bool.false)
@@ -403,13 +395,6 @@ theorem ValCopyLoanRel.containsBorrowMut_false_left {R : Loan → Loan → Prop}
   | left _ _ ih | right _ _ ih => simpa [Val.containsBorrowMut] using ih
   | pair _ _ ih₀ ih₁ => simp [Val.containsBorrowMut, ih₀, ih₁]
 
-theorem ValCopyLoanRel.containsLoan_eq_containsBorrowShrRes_right {R : Loan → Loan → Prop} {u w : Val}
-    (h : ValCopyLoanRel R u w) (ℓ : Loan) : w.containsLoan ℓ = w.containsBorrowShrRes ℓ := by
-  induction h with
-  | lit _ | sym _ _ | borrowShr _ _ => rfl
-  | left _ _ ih | right _ _ ih => simpa [Val.containsLoan, Val.containsBorrowShrRes] using ih
-  | pair _ _ ih₀ ih₁ => simp [Val.containsLoan, Val.containsBorrowShrRes, ih₀, ih₁]
-
 theorem ValCopyLoanRel.containsLoan_false_left {R : Loan → Loan → Prop} {u w : Val}
     (h : ValCopyLoanRel R u w) {ℓ_bad : Loan}
     (hno : ∀ ℓ_l ℓ_r, R ℓ_l ℓ_r → ℓ_l ≠ ℓ_bad) :
@@ -442,58 +427,12 @@ theorem ValCopyLoanRel.substLoan_eq {R : Loan → Loan → Prop} {ℓ_new ℓ_ol
   | left _ _ ih | right _ _ ih => simp [Val.substLoan, ← ih]
   | pair _ _ ih₀ ih₁ => simp [Val.substLoan, ← ih₀, ← ih₁]
 
-theorem ReborrowLoanRel.to_rewriteRel {ℓ₀ ℓ₁ : Loan} {splits : List (Loan × Loan)} {ℓ_l ℓ_r : Loan}
-    (hsplits : splits = [] := by rfl)
-    (hR : ReborrowLoanRel ℓ₀ ℓ₁ splits ℓ_l ℓ_r) :
-    ℓ_l ≠ ℓ₁ ∧ ((ℓ_r = ℓ₁ ∧ ℓ_l = ℓ₀) ∨ (ℓ_r ≠ ℓ₁ ∧ ℓ_l = ℓ_r)) := by
-  subst hsplits
-  rcases hR with ⟨hne, _, ⟨rfl, rfl⟩ | ⟨p, hp, _⟩ | ⟨hne_r, _, rfl⟩⟩
-  · exact ⟨hne, Or.inl ⟨rfl, rfl⟩⟩
-  · cases hp
-  · exact ⟨hne, Or.inr ⟨hne_r, rfl⟩⟩
-
 theorem ValCopyLoanRel.mono {R₁ R₂ : Loan → Loan → Prop} (himp : ∀ ℓ_l ℓ_r, R₁ ℓ_l ℓ_r → R₂ ℓ_l ℓ_r)
     {u w : Val} (h : ValCopyLoanRel R₁ u w) : ValCopyLoanRel R₂ u w := by
   induction h with
   | lit l => exact .lit l
   | sym σ τ => exact .sym σ τ
   | borrowShr τ hR => exact .borrowShr τ (himp _ _ hR)
-  | left τ₁ _ ih => exact .left τ₁ ih
-  | right τ₀ _ ih => exact .right τ₀ ih
-  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
-
-theorem ValCopyLoanRel.of_reborrow_nil {ℓ₀ ℓ₁ : Loan} {u w : Val}
-    (h : ValCopyLoanRel (ReborrowLoanRel ℓ₀ ℓ₁ []) u w) :
-    ValCopyLoanRel (fun ℓ_l ℓ_r => ℓ_l ≠ ℓ₁ ∧ ((ℓ_r = ℓ₁ ∧ ℓ_l = ℓ₀) ∨ (ℓ_r ≠ ℓ₁ ∧ ℓ_l = ℓ_r))) u w := by
-  induction h with
-  | lit l => exact .lit l
-  | sym σ τ => exact .sym σ τ
-  | borrowShr τ hR =>
-    refine .borrowShr τ ⟨hR.1, ?_⟩
-    rcases hR.2.2 with ⟨rfl, rfl⟩ | ⟨_, hp, _⟩ | ⟨hne, _, rfl⟩
-    · exact Or.inl ⟨rfl, rfl⟩
-    · cases hp
-    · exact Or.inr ⟨hne, rfl⟩
-  | left τ₁ _ ih => exact .left τ₁ ih
-  | right τ₀ _ ih => exact .right τ₀ ih
-  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
-
-theorem ValCopyLoanRel.reborrow_fst_step {ℓ₀ ℓ₁ : Loan} {splits : List (Loan × Loan)} {u w : Val}
-    (hloan : ValCopyLoanRel (ReborrowLoanRel ℓ₀ ℓ₁ splits) u w) :
-    ValCopyLoanRel (fun ℓ_l ℓ_r => ℓ_l ≠ ℓ₁ ∧ ((ℓ_r = ℓ₁ ∧ ℓ_l = ℓ₀) ∨ (ℓ_r ≠ ℓ₁ ∧ ℓ_l = ℓ_r)))
-      u (u.substLoan ℓ₁ ℓ₀) := by
-  induction hloan with
-  | lit l => exact .lit l
-  | sym σ τ => exact .sym σ τ
-  | borrowShr τ hR =>
-    simp only [Val.substLoan]
-    split
-    · rename_i hEq
-      simp only [beq_iff_eq] at hEq; subst hEq
-      exact .borrowShr τ ⟨hR.1, Or.inl ⟨rfl, rfl⟩⟩
-    · rename_i hNe
-      simp only [beq_iff_eq] at hNe
-      exact .borrowShr τ ⟨hR.1, Or.inr ⟨hR.1, rfl⟩⟩
   | left τ₁ _ ih => exact .left τ₁ ih
   | right τ₀ _ ih => exact .right τ₀ ih
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
@@ -732,7 +671,6 @@ inductive ValSymRel (Ω_r : State) : Val → Val → Prop where
       (h₁ : ValSymRel Ω_r u₁ w₁)
       (hdisj : ∀ σ, w₀.containsSym σ = Bool.true → w₁.containsSym σ = Bool.false) :
       ValSymRel Ω_r (.pair u₀ u₁) (.pair w₀ w₁)
-
 
 
 def Val.copyPlainFrom : Val → Nat → Val × Nat

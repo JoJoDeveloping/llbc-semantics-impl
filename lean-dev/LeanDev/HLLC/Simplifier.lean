@@ -42,12 +42,6 @@ def Expr.toSimple? : Expr → Option SimpleExpr
       | _, _ => none
   | _ => none
 
-theorem SimpleExpr.isSimple_toExpr (s : SimpleExpr) : s.toExpr.isSimple = true := by
-  induction s with
-  | val _ | var _ => rfl
-  | lam _ _ ih => exact ih
-  | pair _ _ ih₀ ih₁ => simp [SimpleExpr.toExpr, Expr.isSimple, ih₀, ih₁]
-
 theorem Expr.toSimple?_isSome_eq_isSimple (e : Expr) : (e.toSimple?).isSome = e.isSimple := by
   match e with
   | .val _ | .var _ => rfl
@@ -541,10 +535,6 @@ def simplifyHead (e : Expr) : Expr :=
 /-- Bottom-up structural HLLC simplifier applying `simplifyHead` at every node. -/
 def simplify (e : Expr) : Expr :=
   (simplifyAux e).1
-
-theorem simplifyHead_redexWeight_le (e : Expr) :
-    (simplifyHead e).redexWeight ≤ e.redexWeight :=
-  (simplifyHeadAux e).2
 
 theorem simplify_redexWeight_le (e : Expr) :
     (simplify e).redexWeight ≤ e.redexWeight :=

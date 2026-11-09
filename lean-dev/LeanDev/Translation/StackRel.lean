@@ -201,13 +201,6 @@ inductive HoleRel (φ : LeanDev.LLBC.ScopedVar → Option Var) : LeanDev.LLBC.Ho
   | id_unnamed (u : Nat) : HoleRel φ (.id (.unnamed u)) (.id (.unnamed u))
   | step {h_l h_s δ} (h : HoleRel φ h_l h_s) : HoleRel φ (.step h_l (ofSymbolicValStep δ)) (.step h_s δ)
 
-theorem HoleRel.insideAbs_false {φ : LeanDev.LLBC.ScopedVar → Option Var} {h_l : LeanDev.LLBC.Hole} {h_s : Hole}
-    (h : HoleRel φ h_l h_s) : h_s.insideAbs = false := by
-  induction h with
-  | id_scoped => rfl
-  | id_unnamed => rfl
-  | step _ ih => exact ih
-
 theorem HoleRel.insideBorrowedValue {φ : LeanDev.LLBC.ScopedVar → Option Var} {h_l : LeanDev.LLBC.Hole} {h_s : Hole}
     (h : HoleRel φ h_l h_s) : h_l.insideBorrowedValue = h_s.insideBorrowedValue := by
   induction h with
@@ -496,150 +489,6 @@ theorem StackRel.popFrame {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option V
         intro h_eq
         change (none : Option Var) = some y at h_eq
         contradiction
-
-theorem StackRel.pushFrame_empty {k k' : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var}
-    {Ω : LeanDev.LLBC.State} {S : State}
-    (hrel : StackRel k φ Ω S)
-    (hcallee_none : ∀ x, S (.var (shiftVar k' x)) = none)
-    (hcaller_callee : ∀ sv, sv.frame < 0 → φ sv = none)
-    (hfresh_k' : ∀ sv y, φ sv = some y → (∀ x, y ≠ shiftVar k' x)) :
-    StackRel k' (pushFrameMap k' φ) Ω.pushFrame S := by
-  have hpop_scoped : ∀ f x, Ω.pushFrame (.scoped ⟨f, x⟩) = Ω (.scoped ⟨f - 1, x⟩) := by
-    intro f x; change (Ω.shiftFrame 1) (.scoped ⟨f, x⟩) = _; rw [LeanDev.LLBC.State.shiftFrame_apply]; rfl
-  have hpop_unnamed : ∀ u, Ω.pushFrame (.unnamed u) = Ω (.unnamed u) := by
-    intro u; change (Ω.shiftFrame 1) (.unnamed u) = _; rw [LeanDev.LLBC.State.shiftFrame_apply]; rfl
-  refine ⟨hrel.abs_empty,
-    hrel.is_llbc.shiftFrame 1,
-    fun x _ => rfl,
-    fun x y h => by cases h; rfl,
-    fun sv x hgt hphi => ?_,
-    fun sv hlt hnone => ?_,
-    fun sv hlt => ?_,
-    fun sv hgt hnone => ?_,
-    fun sv₁ sv₂ y h₁ h₂ => ?_,
-    fun u => ?_,
-    fun sv y hphi => ?_,
-    fun y hnone => ?_⟩
-  · rcases sv with ⟨f, z⟩
-    cases f with
-    | ofNat n =>
-      cases n with
-      | zero => exfalso; change (0 : Int) > 0 at hgt; contradiction
-      | succ n =>
-        have : pushFrameMap k' φ ⟨Int.ofNat (n + 1), z⟩ = φ ⟨Int.ofNat n, z⟩ := rfl
-        rw [this] at hphi
-        exact hfresh_k' ⟨Int.ofNat n, z⟩ (shiftVar k' x) hphi x rfl
-    | negSucc n => exfalso; change (Int.negSucc n : Int) > 0 at hgt; contradiction
-  · rcases sv with ⟨f, x⟩
-    cases f with
-    | ofNat n => contradiction
-    | negSucc n =>
-      rw [hpop_scoped]
-      have hlt' : (Int.negSucc n : Int) - 1 < 0 := by simp
-      have hnone' : φ ⟨Int.negSucc n - 1, x⟩ = none := hcaller_callee ⟨Int.negSucc n - 1, x⟩ hlt'
-      exact hrel.callee_none ⟨Int.negSucc n - 1, x⟩ hlt' hnone'
-  · rcases sv with ⟨f, x⟩
-    cases f with
-    | ofNat n => exfalso; have := hlt; simp at this; omega
-    | negSucc n => rfl
-  · rcases sv with ⟨f, x⟩
-    rw [hpop_scoped]
-    cases f with
-    | ofNat n =>
-      cases n with
-      | zero => contradiction
-      | succ n =>
-        have h_push : pushFrameMap k' φ ⟨Int.ofNat (n + 1), x⟩ = φ ⟨Int.ofNat n, x⟩ := rfl
-        rw [h_push] at hnone
-        cases n with
-        | zero =>
-          have h_eq : (Int.ofNat (0 + 1) - 1 : Int) = 0 := rfl
-          rw [h_eq]
-          by_cases h0 : Ω (.scoped ⟨0, x⟩) = none
-          · exact h0
-          · have := hrel.active_frame x h0
-            change φ ⟨0, x⟩ = none at hnone
-            rw [this] at hnone; cases hnone
-        | succ n =>
-          have hgt' : (n + 1 : Int) > 0 := by omega
-          have h_eq : (Int.ofNat (n + 1 + 1) - 1 : Int) = Int.ofNat (n + 1) := by
-            change (n + 1 + 1 : Int) - 1 = (n + 1 : Int); omega
-          rw [h_eq]
-          exact hrel.caller_none ⟨Int.ofNat (n + 1), x⟩ (by change (n + 1 : Int) ≥ 0; omega) hnone
-    | negSucc n => contradiction
-  · rcases sv₁ with ⟨f₁, x₁⟩
-    rcases sv₂ with ⟨f₂, x₂⟩
-    cases f₁ with
-    | ofNat n₁ =>
-      cases n₁ with
-      | zero =>
-        change some (shiftVar k' x₁) = some y at h₁
-        cases h₁
-        cases f₂ with
-        | ofNat n₂ =>
-          cases n₂ with
-          | zero =>
-            have h_inj : shiftVar k' x₂ = shiftVar k' x₁ := Option.some.inj h₂
-            have h_x : x₂ = x₁ := (shiftVar_inj k').mp h_inj
-            subst h_x; rfl
-          | succ n₂ =>
-            change φ ⟨Int.ofNat n₂, x₂⟩ = some (shiftVar k' x₁) at h₂
-            exfalso; exact hfresh_k' ⟨Int.ofNat n₂, x₂⟩ (shiftVar k' x₁) h₂ x₁ rfl
-        | negSucc n₂ => cases h₂
-      | succ n₁ =>
-        change φ ⟨Int.ofNat n₁, x₁⟩ = some y at h₁
-        cases f₂ with
-        | ofNat n₂ =>
-          cases n₂ with
-          | zero =>
-            change some (shiftVar k' x₂) = some y at h₂
-            cases h₂
-            exfalso; exact hfresh_k' ⟨Int.ofNat n₁, x₁⟩ (shiftVar k' x₂) h₁ x₂ rfl
-          | succ n₂ =>
-            change φ ⟨Int.ofNat n₂, x₂⟩ = some y at h₂
-            have := hrel.injective ⟨Int.ofNat n₁, x₁⟩ ⟨Int.ofNat n₂, x₂⟩ y h₁ h₂
-            cases this; rfl
-        | negSucc n₂ => cases h₂
-    | negSucc n₁ => cases h₁
-  · rw [hpop_unnamed]; exact hrel.unnamed_rel u
-  · rcases sv with ⟨f, x⟩
-    rw [hpop_scoped]
-    cases f with
-    | ofNat n =>
-      cases n with
-      | zero =>
-        change some (shiftVar k' x) = some y at hphi
-        cases hphi
-        rw [hcallee_none x]
-        have h_eq : (Int.ofNat 0 - 1 : Int) = -1 := rfl
-        rw [h_eq]
-        have hlt' : (-1 : Int) < 0 := by omega
-        rw [hrel.callee_none ⟨-1, x⟩ hlt' (hcaller_callee ⟨-1, x⟩ hlt')]
-        exact .none
-      | succ n =>
-        change φ ⟨Int.ofNat n, x⟩ = some y at hphi
-        have h_eq : (Int.ofNat (n + 1) - 1 : Int) = Int.ofNat n := by
-          change (n + 1 : Int) - 1 = (n : Int); omega
-        rw [h_eq]
-        exact hrel.var_rel ⟨Int.ofNat n, x⟩ y hphi
-    | negSucc n => cases hphi
-  · by_cases hcallee : ∃ x, y = shiftVar k' x
-    · obtain ⟨x, rfl⟩ := hcallee
-      have hsome : pushFrameMap k' φ ⟨0, x⟩ = some (shiftVar k' x) := rfl
-      exact False.elim (hnone ⟨0, x⟩ hsome)
-    · apply hrel.var_none y
-      intro sv'
-      rcases sv' with ⟨f, x⟩
-      cases f with
-      | ofNat n =>
-        have h_push : pushFrameMap k' φ ⟨Int.ofNat (n + 1), x⟩ = φ ⟨Int.ofNat n, x⟩ := rfl
-        intro h_eq
-        rw [h_eq] at h_push
-        exact hnone ⟨Int.ofNat (n + 1), x⟩ h_push
-      | negSucc n =>
-        intro h_eq
-        have := hcaller_callee ⟨Int.negSucc n, x⟩ (by simp)
-        rw [this] at h_eq; cases h_eq
 
 theorem HoleRel.update {k : Nat} {φ : LeanDev.LLBC.ScopedVar → Option Var} {Ω : LeanDev.LLBC.State} {S : State}
     (hrel : StackRel k φ Ω S) {h_l : LeanDev.LLBC.Hole} {h_s : Hole} (h : HoleRel φ h_l h_s)
@@ -1460,12 +1309,6 @@ theorem LLBC.FunDecl.toSymbolicState_initState {fd : LLBC.FunDecl} (hparams : fd
     rw [LLBCSharp.toSymbolicState_set, toSymbolicState_bindBotVars, LLBCSharp.toSymbolicState_empty]
     rfl
   · simp only [initState, LLBCSharp.toSymbolicState_abs, LLBCSharp.FunDecl.initSymState_abs]
-
-theorem LLBC.FunDecl.toSymbolicEnvState_initState {fd : LLBC.FunDecl} (hparams : fd.params = [])
-    (ρ : LLBCSharp.HLLCEnv := []) :
-    LLBCSharp.toSymbolicEnvState fd.initState ρ =
-      LLBCSharp.EnvState.ofState ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) ρ := by
-  simp [LLBCSharp.toSymbolicEnvState, LLBCSharp.EnvState.ofState, fd.toSymbolicState_initState hparams]
 
 theorem LLBCSharp.StackRel.initState {fd : LLBC.FunDecl} (hparams : fd.params = []) :
     LLBCSharp.StackRel 0 LLBCSharp.φ_top fd.initState ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) := by

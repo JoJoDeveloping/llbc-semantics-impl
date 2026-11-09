@@ -398,9 +398,6 @@ theorem base_eq_of_isPrefixOf {h₁ h₂ : Hole} (hp : h₁.IsPrefixOf h₂) :
 theorem disjoint_symm {h₁ h₂ : Hole} : h₁.Disjoint h₂ ↔ h₂.Disjoint h₁ :=
   ⟨fun ⟨h₁₂, h₂₁⟩ => ⟨h₂₁, h₁₂⟩, fun ⟨h₂₁, h₁₂⟩ => ⟨h₁₂, h₂₁⟩⟩
 
-theorem disjoint_of_ne_base {h₁ h₂ : Hole} (hne : h₁.base ≠ h₂.base) : h₁.Disjoint h₂ := by
-  refine ⟨fun hp => hne (base_eq_of_isPrefixOf hp), fun hp => hne (base_eq_of_isPrefixOf hp).symm⟩
-
 /-- Every hole `h` is `(.id h.base).append vh` for some `vh : ValHole`. -/
 theorem exists_id_append (h : Hole) : ∃ vh : ValHole, h = (Hole.id h.base).append vh := by
   induction h with
@@ -649,12 +646,6 @@ theorem update_erase_ne_base (Ω : State) {h : Hole} {id : Ident} (w : Val) (hne
   | step h δ ih =>
     have hne' : h.base ≠ id := hne
     cases δ <;> simp only [update, lookup_erase_ne_base Ω hne'] <;> split <;> simp [ih _ hne']
-
-theorem erase_update_base {Ω Ω' : State} {h : Hole} {w : Val}
-    (hupd : Ω.update h w = some Ω') :
-    Ω'.erase h.base = Ω.erase h.base := by
-  obtain ⟨v_root, rfl⟩ := update_eq_set_base hupd
-  exact erase_set_self Ω h.base v_root
 
 theorem erase_freshLoan {Ω : State} {ℓ : Loan} (hfresh : Ω.FreshLoan ℓ) (id : Ident) :
     (Ω.erase id).FreshLoan ℓ := by
@@ -919,52 +910,14 @@ theorem containsLoan_eq_or (v : Val) (ℓ : Loan) :
     v.containsLoan ℓ = (v.containsNonPtrLoan ℓ || v.containsPtr ℓ) := by
   induction v <;> simp_all [containsLoan, containsNonPtrLoan, containsPtr] <;> grind
 
-theorem not_containsPtr_of_not_containsLoan {v : Val} {ℓ : Loan}
-    (h : v.containsLoan ℓ = Bool.false) :
-    v.containsPtr ℓ = Bool.false := by
-  rw [containsLoan_eq_or] at h; simp_all
-
 theorem not_containsNonPtrLoan_of_not_containsLoan {v : Val} {ℓ : Loan}
     (h : v.containsLoan ℓ = Bool.false) :
     v.containsNonPtrLoan ℓ = Bool.false := by
   rw [containsLoan_eq_or] at h; simp_all
 
-theorem not_containsBorrowShrRes_of_not_containsNonPtrLoan {v : Val} {ℓ : Loan}
-    (h : v.containsNonPtrLoan ℓ = Bool.false) :
-    v.containsBorrowShrRes ℓ = Bool.false := by
-  induction v <;> simp_all [containsNonPtrLoan, containsBorrowShrRes]
-
 end Val
 
 namespace State
-
-theorem not_containsPtr_of_freshLoan {Ω : State} {ℓ : Loan}
-    (hfresh : Ω.FreshLoan ℓ) : ¬ Ω.containsPtr ℓ := by
-  rintro ⟨id, v, hlook, hptr⟩
-  rw [Val.not_containsPtr_of_not_containsLoan (Ω.lookup_not_containsLoan hfresh (h := .id id) hlook)] at hptr
-  contradiction
-
-theorem not_containsNonPtrLoan_of_freshLoan {Ω : State} {ℓ : Loan}
-    (hfresh : Ω.FreshLoan ℓ) : ¬ Ω.containsNonPtrLoan ℓ := by
-  rintro ⟨id, v, hlook, hcon⟩
-  rw [Val.not_containsNonPtrLoan_of_not_containsLoan (Ω.lookup_not_containsLoan hfresh (h := .id id) hlook)] at hcon
-  contradiction
-
-theorem not_containsBorrowShrRes_of_not_containsNonPtrLoan {Ω : State} {ℓ : Loan}
-    (hno : ¬ Ω.containsNonPtrLoan ℓ) : ¬ Ω.containsBorrowShrRes ℓ := by
-  rintro ⟨id, v, hlook, hbor⟩
-  rw [Val.not_containsBorrowShrRes_of_not_containsNonPtrLoan (Ω.lookup_not_containsNonPtrLoan hno (h := .id id) hlook)] at hbor
-  contradiction
-
-theorem freshLoan_of_not_containsNonPtrLoan_of_not_containsPtr {Ω : State} {ℓ : Loan}
-    (hnoLoan : ¬ Ω.containsNonPtrLoan ℓ) (hnoPtr : ¬ Ω.containsPtr ℓ) :
-    Ω.FreshLoan ℓ := by
-  rintro ⟨id, v, hlook, hcon⟩
-  rw [Val.containsLoan_eq_or] at hcon
-  simp only [Bool.or_eq_true] at hcon
-  rcases hcon with h₁ | h₂
-  · exact hnoLoan ⟨id, v, hlook, h₁⟩
-  · exact hnoPtr ⟨id, v, hlook, h₂⟩
 
 end State
 
@@ -1153,19 +1106,6 @@ theorem lookup_canMoveHLPLPlus {v u : Val} (hv : v.canMoveHLPLPlus = Bool.true)
   | step vh δ ih =>
     cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
     all_goals cases hlook; have hp := ih ‹_›; simp_all [canMoveHLPLPlus]
-
-theorem update_canMoveHLPLPlus {v v' w : Val} (hv : v.canMoveHLPLPlus = Bool.true)
-    {vh : ValHole} (hw : w.canMoveHLPLPlus = Bool.true) (hupd : v.update vh w = some v') :
-    v'.canMoveHLPLPlus = Bool.true := by
-  induction vh generalizing w v' with
-  | here => simp [update] at hupd; subst hupd; exact hw
-  | step vh δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals
-      rename_i hmatch
-      have hp := lookup_canMoveHLPLPlus hv hmatch
-      simp only [canMoveHLPLPlus, Bool.and_eq_true] at hp
-      first | contradiction | exact ih (by simp [canMoveHLPLPlus, hw, hp]) hupd
 
 theorem lookup_canEndMutBor {v u : Val} (hv : v.canEndMutBor = Bool.true)
     {vh : ValHole} (hlook : v.lookup vh = some u) :

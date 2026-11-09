@@ -350,8 +350,6 @@ theorem ReadPlace.matchBranch_of_immStepRel {R : Loan → Loan → Prop} {Ω_l �
     exact ⟨v_l, .mk hres_l hlook_l (hrel_v.sizeof_eq.trans hsize_r), hrel_v.matchBranch hbranch_r⟩
 
 
-
-
 /-! ## Section 6: Preservation of `StateRel` across `matchBranch`, `copy`, and `mutBorrow` -/
 
 /-! ### Part 1: Single-Step `State.ImmStepRel` Infrastructure and `matchBranch_preserves_holds` -/
@@ -368,20 +366,6 @@ theorem Val.hasNoLoansOrBorrows_of_isPlainVal_priv {v : Val}
     simp [Val.hasNoLoansOrBorrows, ih₀ h.1, ih₁ h.2]
   | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ | ignored _ =>
     simp [Val.isPlainVal] at h
-
-theorem Val.containsBorrowShrRes_false_of_hasNoLoansOrBorrows_priv {v : Val}
-    (hv : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) :
-    v.containsBorrowShrRes ℓ = Bool.false := by
-  induction v with
-  | lit _ | bot _ | sym _ _ | ignored _ => rfl
-  | left v _ ih | right v _ ih =>
-    simp [Val.hasNoLoansOrBorrows] at hv
-    exact ih hv
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [Val.hasNoLoansOrBorrows] at hv
-    simp [Val.containsBorrowShrRes, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ | borrowRes _ =>
-    simp [Val.hasNoLoansOrBorrows] at hv
 
 theorem State.containsLoan_of_lookup_any {Ω : State} {h : Hole} {u : Val} {ℓ : Loan}
     (hlook : Ω.lookup h = some u)
@@ -1829,81 +1813,6 @@ theorem immStepRel_reborrowSharedLoan {Ω_l Ω₁ Ω₂ Ω₃ : State} {h_loan :
             exact ⟨_, w_l, hloan_l, hw_rel⟩
       · have hroot : Ω₃.lookup (.abs aId idx) = some v₀ := by simp [State.lookup, hfind_old, hget]
         exact hcheck_Ω₃ (by rw [State.lookup_append hroot vh, hsub])
-
-theorem immStepRel_reborrowSharedLoan_refl {Ω_l Ω₁ : State} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan}
-    {v v_keep v_fresh : Val} {splits : List (Loan × Loan)} {absId : AbsId} {regions : List RegionVar}
-    (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
-    (hpart : SharedReborrowVal Ω_l v v_keep v_fresh splits)
-    (hfreshLoan : Ω_l.FreshLoan ℓ₁)
-    (hupd : Ω_l.update h_loan (.loanShr ℓ₁ v_fresh) = some Ω₁)
-    (hsplits : splits = [] := by rfl) :
-    State.ImmStepRel
-      (fun ℓ_l ℓ_r => ℓ_l = ℓ_r ∧ ℓ_l ≠ ℓ₁)
-      Ω_l (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] }) := by
-  let R₀ : Loan → Loan → Prop := fun ℓ_l ℓ_r => ℓ_l = ℓ_r ∧ ℓ_l ≠ ℓ₁
-  have hΩ_R : ∀ ℓ', Ω_l.containsBorrowShrRes ℓ' → R₀ ℓ' ℓ' :=
-    fun _ hcon => ⟨rfl, State.FreshLoan.ne_of_containsBorrowShrRes hfreshLoan hcon⟩
-  have hv_R : ∀ ℓ', v.containsBorrowShrRes ℓ' = Bool.true → R₀ ℓ' ℓ' :=
-    fun ℓ' hc => hΩ_R ℓ' (State.containsBorrowShrRes_of_lookup_any hlook
-      (by simpa [Val.containsBorrowShrRes] using hc))
-  have hloan_upd_rel : Val.ImmValRel R₀ (.loanShr ℓ₀ v) (.loanShr ℓ₁ v_fresh) :=
-    .loanShr_l (.loanShr_r (hpart.immValRel_fresh hv_R))
-  have hstep_l : Ω_l.lookup (h_loan.step .loanShr) = some v := by
-    simp [State.lookup, hlook]
-  refine ⟨fun x => by rw [State.pushAbs_apply]; exact State.var_immValRel_of_update hΩ_R hlook hupd hloan_upd_rel x, ?_⟩
-  intro ℓ_l ℓ_r h_loan_r w_r ⟨hEq, hne₁⟩ hloan_r
-  subst hEq
-  have hcheck_Ω₁ : ∀ {h_r : Hole}, Ω₁.lookup h_r = some (.loanShr ℓ_l w_r) →
-      ∃ h_loan_l w_l, Ω_l.lookup h_loan_l = some (.loanShr ℓ_l w_l) ∧ Val.ImmValRel R₀ w_l w_r := by
-    intro h_r hloan₁
-    by_cases hp : h_loan.IsPrefixOf h_r
-    · obtain ⟨vh_p, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp
-      have hlook₁ := State.lookup_of_update hupd
-      rw [State.lookup_append hlook₁ vh_p] at hloan₁
-      rcases Hole.ValHole.cases_head vh_p with rfl | ⟨δ₀, vh', rfl⟩
-      · simp only [Val.lookup, Option.some.injEq, Val.loanShr.injEq] at hloan₁
-        exact False.elim (hne₁ hloan₁.1.symm)
-      · rw [Val.lookup_prepend] at hloan₁
-        cases δ₀ <;> simp [Val.lookup] at hloan₁
-        obtain ⟨ℓ_l', vh_l, w_l, hrel, hlook_vl, hw_rel⟩ := hpart.exists_lookup_loanShr_fresh hv_R hloan₁
-        rcases hrel with rfl | hbad
-        · exact ⟨(h_loan.step .loanShr).append vh_l, w_l,
-            by rw [State.lookup_append hstep_l vh_l, hlook_vl], hw_rel⟩
-        · subst hsplits; cases hbad
-    · by_cases hp' : h_r.IsPrefixOf h_loan
-      · obtain ⟨vh_s, w₀, _, hloan_l, hsub_s, hw_upd⟩ :=
-          State.loanShr_strict_prefix_update_inv hp hp' hlook hupd hloan₁
-        refine ⟨h_r, w₀, hloan_l, Val.ImmValRel.of_val_update ?_ hsub_s hw_upd hloan_upd_rel⟩
-        intro ℓ' hc
-        exact hΩ_R ℓ' (State.containsBorrowShrRes_of_lookup_any hloan_l
-          (by simpa [Val.containsBorrowShrRes] using hc))
-      · have hdisj : h_loan.Disjoint h_r := ⟨hp, hp'⟩
-        rw [State.lookup_of_update_disjoint hdisj hupd] at hloan₁
-        refine ⟨h_r, w_r, hloan₁, Val.ImmValRel.refl_of_borrowShr fun ℓ' hc => ?_⟩
-        exact hΩ_R ℓ' (State.containsBorrowShrRes_of_lookup_any hloan₁
-          (by simpa [Val.containsBorrowShrRes] using hc))
-  rcases State.decompose_lookup hloan_r with ⟨id, v₀, vh, rfl, hid, hsub⟩ | ⟨aId, idx, A', v₀, vh, rfl, hfind, hget, hsub⟩
-  · have hroot : Ω₁.lookup (.id id) = some v₀ := hid
-    exact hcheck_Ω₁ (by rw [State.lookup_append hroot vh, hsub])
-  · rcases State.findAbs?_pushAbs_eq_or_old hfind with rfl | hfind_old
-    · have hmem : v₀ ∈ ([.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] : List Val) := List.mem_of_getElem? hget
-      simp only [List.mem_cons, List.mem_nil_iff, or_false] at hmem
-      rcases hmem with rfl | rfl
-      · obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ₁) hsub
-        cases hEq
-      · rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-        · simp only [Val.lookup, Option.some.injEq, Val.loanShr.injEq] at hsub
-          rcases hsub with ⟨rfl, rfl⟩
-          exact ⟨h_loan, v, hlook, hpart.immValRel_keep hv_R⟩
-        · rw [Val.lookup_prepend] at hsub
-          cases δ₀ <;> simp [Val.lookup] at hsub
-          obtain ⟨ℓ_l', vh_l, w_l, hrel, hlook_vl, hw_rel⟩ := hpart.exists_lookup_loanShr_keep hv_R hsub
-          rcases hrel with rfl | hbad
-          · exact ⟨(h_loan.step .loanShr).append vh_l, w_l,
-              by rw [State.lookup_append hstep_l vh_l, hlook_vl], hw_rel⟩
-          · subst hsplits; cases hbad
-    · have hroot : Ω₁.lookup (.abs aId idx) = some v₀ := by simp [State.lookup, hfind_old, hget]
-      exact hcheck_Ω₁ (by rw [State.lookup_append hroot vh, hsub])
 
 theorem immStepRel_absEndSharedLoan {Ω_l Ω_r : State} {h₀ : Hole} {ℓ : Loan} {v : Val}
     (hinAbs : h₀.insideAbs = Bool.true)

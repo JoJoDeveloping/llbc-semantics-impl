@@ -210,21 +210,6 @@ def UniqueAbsAt (Ω : State) (absId : AbsId) : Prop :=
 instance instDecidableUniqueAbsAt (Ω : State) (absId : AbsId) : Decidable (Ω.UniqueAbsAt absId) :=
   inferInstanceAs (Decidable (Ω.abs.countP (fun B => B.absId == absId) ≤ 1))
 
-theorem uniqueAbsAt_of_abs_nil {Ω : State} (h : Ω.abs = []) (absId : AbsId) :
-    Ω.UniqueAbsAt absId := by
-  simp [UniqueAbsAt, h]
-
-theorem uniqueAbsAt_of_freshAbsId {Ω : State} {absId : AbsId} (h : Ω.FreshAbsId absId) :
-    Ω.UniqueAbsAt absId := by
-  simp only [UniqueAbsAt]
-  have hzero : Ω.abs.countP (fun B => B.absId == absId) = 0 := by
-    rw [List.countP_eq_zero]
-    intro B hB
-    simp only [beq_iff_eq]
-    intro hEq
-    exact h ⟨B, hB, hEq⟩
-  omega
-
 /-- Whether `loan^m ℓ _` appears anywhere in `Ω` (in `env` or in `abs`). -/
 def containsLoanMut (Ω : State) (ℓ : Loan) : Prop :=
   (∃ id v, Ω id = some v ∧ v.containsLoanMut ℓ) ∨
@@ -652,11 +637,6 @@ theorem State.freshAbsId_of_maxAbsId_lt {Ω : State} {absId : AbsId}
     Ω.FreshAbsId absId := by
   intro hcon
   exact Nat.not_lt_of_ge (State.le_maxAbsId_of_containsAbsId hcon) h
-
-/-- For any `bound : Nat`, there exists a region abstraction ID `absId > bound` that is fresh in `Ω`. -/
-theorem State.exists_fresh_absId_gt (Ω : State) (bound : Nat) :
-    ∃ absId : AbsId, bound < absId ∧ Ω.FreshAbsId absId :=
-  ⟨max bound Ω.maxAbsId + 1, by omega, State.freshAbsId_of_maxAbsId_lt (by omega)⟩
 
 private def listMaxUnnamed : List (Ident × Val) → Nat
   | [] => 0
@@ -1236,10 +1216,6 @@ theorem eqUpToRegions_iff_eraseRegions_eq {τ₁ τ₂ : Ty} :
     | refMut ρ _ ih =>
       cases τ₂ <;> simp [Ty.eraseRegions] at h
       exact .refMut ρ _ (ih h)
-
-theorem stripRefs_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
-    τ₁.stripRefs = τ₂.stripRefs := by
-  induction h <;> simp [Ty.stripRefs, *]
 
 theorem sizeof_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
     τ₁.sizeof = τ₂.sizeof := by

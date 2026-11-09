@@ -603,30 +603,6 @@ theorem State.eq_of_stateBeq {Ω₁ Ω₂ : State} (h : Ω₁.stateBeq Ω₂ = B
       cases hcontra
 
 
-/-- Decidable extensional equality check on branch lists `List (Outcome × State)`. -/
-def branchListBeq : List (Outcome × State) → List (Outcome × State) → Bool
-  | [], [] => true
-  | (r₁, Ω₁) :: rest₁, (r₂, Ω₂) :: rest₂ =>
-    r₁ == r₂ && Ω₁.stateBeq Ω₂ && branchListBeq rest₁ rest₂
-  | _, _ => false
-
-theorem branchList_eq_of_beq {S₁ S₂ : List (Outcome × State)} (h : branchListBeq S₁ S₂ = true) :
-    S₁ = S₂ := by
-  induction S₁ generalizing S₂ with
-  | nil =>
-    cases S₂ with
-    | nil => rfl
-    | cons hd tl => simp [branchListBeq] at h
-  | cons hd₁ tl₁ ih =>
-    cases S₂ with
-    | nil => simp [branchListBeq] at h
-    | cons hd₂ tl₂ =>
-      rcases hd₁ with ⟨r₁, Ω₁⟩
-      rcases hd₂ with ⟨r₂, Ω₂⟩
-      simp only [branchListBeq, Bool.and_eq_true, beq_iff_eq] at h
-      rcases h with ⟨⟨rfl, hΩ⟩, htl⟩
-      rw [State.eq_of_stateBeq hΩ, ih htl]
-
 /-- Computable check for whether loan `ℓ` occurs anywhere in `Ω`. -/
 def State.hasLoan (Ω : State) (ℓ : Loan) : Bool :=
   (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any (fun p => p.2.containsLoan ℓ) ||

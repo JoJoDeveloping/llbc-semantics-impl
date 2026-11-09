@@ -1,4 +1,3 @@
-import LeanDev.LLBCSharp.HLLC.BridgeAlpha
 import LeanDev.LLBCSharp.HLLC.BridgeFrameRel
 import LeanDev.LLBCSharp.HLLC.BridgeStmt
 import LeanDev.LLBCSharp.HLLC.BridgeLoop
@@ -157,7 +156,7 @@ theorem applyAssignHLLC_framed_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode}
   exact applyAssignHLLC_stepEquiv prog_hllc hS_fr (.of_callFrame hcall hdom hΩ hS_fr.wf)
     hrv hres hlook hoverwrite hupd hfresh hwrite hS_fin hk
 
-/-! ## 2. `FunDecl.shiftVars` & `AlphaVal` Bridge for Callee Body Evaluation -/
+/-! ## 2. `FunDecl.shiftVars` Bridge for Callee Body Evaluation -/
 
 theorem hllcValHasNoLam_of_valHasType_hasNoFn {prog : HLLC.Prog} {v : HLLC.Val} {τ : HLLC.Ty}
     (hv : HLLC.ValHasType prog v τ) (hnf : hllcTyHasNoFn τ = Bool.true) :
@@ -175,15 +174,20 @@ theorem hllcValHasNoLam_of_valHasType_hasNoFn {prog : HLLC.Prog} {v : HLLC.Val} 
     | inr h₁ => dsimp [hllcValHasNoLam]; exact ih₁ h₁ hnf.2
   | fn _ _ => simp [hllcTyHasNoFn] at hnf
 
-theorem AlphaVal.eq_of_hasNoLam :
-    ∀ {v₀ v₁ : HLLC.Val}, AlphaVal v₀ v₁ → hllcValHasNoLam v₀ = Bool.true → v₀ = v₁
-  | _, _, .lit _, _ => rfl
-  | _, _, .pair ha hb, h => by
-    simp only [hllcValHasNoLam, Bool.and_eq_true] at h
-    rw [ha.eq_of_hasNoLam h.1, hb.eq_of_hasNoLam h.2]
-  | _, _, .inl ha, h => congrArg HLLC.Val.inl (ha.eq_of_hasNoLam h)
-  | _, _, .inr ha, h => congrArg HLLC.Val.inr (ha.eq_of_hasNoLam h)
-  | _, _, .lam _, h => by cases h
+private theorem noLam_of_forall₂_valHasType {prog : HLLC.Prog} {vs : List HLLC.Val} {tys : List HLLC.Ty}
+    (hrel : List.Forall₂ (HLLC.ValHasType prog) vs tys) (hnf : ∀ τ ∈ tys, hllcTyHasNoFn τ = Bool.true) :
+    ∀ v ∈ vs, hllcValHasNoLam v = Bool.true := by
+  induction hrel with
+  | nil => nofun
+  | cons hv _ ih =>
+    intro v hm; rcases List.mem_cons.mp hm with rfl | htl
+    · exact hllcValHasNoLam_of_valHasType_hasNoFn hv (hnf _ List.mem_cons_self)
+    · exact ih (fun τ hτ => hnf τ (.tail _ hτ)) v htl
+
+private theorem params_hasNoFn_of_eq {fd : FunDecl} {fd_hllc : HLLC.FunDecl}
+    (hparams_fd : fd_hllc.params = fd.params.map (fun (x, τ) => (progVar x, eraseTySharp τ))) :
+    ∀ p ∈ fd_hllc.params, hllcTyHasNoFn p.2 = Bool.true := by
+  rw [hparams_fd]; intro p hp; obtain ⟨⟨_, t⟩, _, rfl⟩ := List.mem_map.mp hp; exact eraseTySharp_hasNoFn t
 
 theorem substMany_shiftVars_initSymWrapHLLC_eq {prog : HLLC.Prog}
     {fd : FunDecl} {fd_hllc : HLLC.FunDecl} {k_sh : Nat} {sub : IdSubst}
@@ -200,21 +204,8 @@ theorem substMany_shiftVars_initSymWrapHLLC_eq {prog : HLLC.Prog}
       (((fd.shiftVars k_sh).params.map (fun p => progVar p.1)).zip hvs)) =
     (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs)).applySubst
       (sub.comp (IdSubst.ofShiftVar k_sh)) := by
-  have hvs_nl : ∀ v ∈ hvs, hllcValHasNoLam v = Bool.true := by
-    have hnf_tys : ∀ τ ∈ fd_hllc.params.map Prod.snd, hllcTyHasNoFn τ = Bool.true := by
-      rw [hparams_fd, List.map_map]
-      intro τ hτ; obtain ⟨⟨_, t⟩, _, rfl⟩ := List.mem_map.mp hτ
-      exact eraseTySharp_hasNoFn t
-    have haux : ∀ {vs tys}, List.Forall₂ (HLLC.ValHasType prog) vs tys →
-        (∀ τ ∈ tys, hllcTyHasNoFn τ = Bool.true) → ∀ v ∈ vs, hllcValHasNoLam v = Bool.true := by
-      intro vs tys hrel hnf
-      induction hrel with
-      | nil => nofun
-      | cons hv _ ih =>
-        intro v hm; rcases List.mem_cons.mp hm with rfl | htl
-        · exact hllcValHasNoLam_of_valHasType_hasNoFn hv (hnf _ List.mem_cons_self)
-        · exact ih (fun τ hτ => hnf τ (.tail _ hτ)) v htl
-    exact haux hvs_wt hnf_tys
+  have hvs_nl := noLam_of_forall₂_valHasType hvs_wt fun τ hτ => by
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hτ; exact params_hasNoFn_of_eq hparams_fd p hp
   have hp_sub : ((fd_hllc.shiftVars k_sh).applySubst sub).params.map Prod.fst =
       (fd.shiftVars k_sh).params.map (fun p => progVar p.1) := by
     rw [HLLC.FunDecl.applySubst_params, hparams_sh, List.map_map, List.map_map]
@@ -228,57 +219,6 @@ theorem substMany_shiftVars_initSymWrapHLLC_eq {prog : HLLC.Prog}
   rw [HLLC.FunDecl.applySubst_body, hp_sub] at h1
   rw [← hbody_sh, h1, show fd_hllc.shiftVars k_sh = fd_hllc.applySubst (IdSubst.ofShiftVar k_sh) from rfl,
     h2, ← HLLC.Expr.applySubst_comp]
-
-private theorem listForall₂_to_hllc {α β : Type _} {R : α → β → Prop} {xs : List α} {ys : List β} :
-    List.Forall₂ R xs ys → HLLC.List.Forall₂ R xs ys
-  | .nil => .nil
-  | .cons h hs => .cons h (listForall₂_to_hllc hs)
-
-theorem stepEval_shiftVars_initSymWrapHLLC_fwd {prog : HLLC.Prog}
-    (hprog : HLLC.ProgWellTyped prog) {fd : FunDecl} {fd_hllc : HLLC.FunDecl}
-    {k_sh n : Nat} {sub : IdSubst} {absIds₀ : List AbsId} {paramVals₀ : List Val}
-    {As₀ : List RegionAbs} {e_body : HLLC.Expr} {hvs : List HLLC.Val} {res₀ : HLLC.Result}
-    (hfd_wt : HLLC.FunWellTyped prog fd_hllc)
-    (hinj : sub.Injective) (hvar : sub.var = id)
-    (hparams_fd : fd_hllc.params = fd.params.map (fun (x, τ) => (progVar x, eraseTySharp τ)))
-    (hbody_sh : (fd_hllc.shiftVars k_sh).body =
-      initSymWrapHLLC (fd.shiftVars k_sh) absIds₀ paramVals₀ As₀ e_body)
-    (hparams_sh : (fd_hllc.shiftVars k_sh).params =
-      (fd.shiftVars k_sh).params.map (fun (x, τ) => (progVar x, eraseTySharp τ)))
-    (hvs_wt : List.Forall₂ (HLLC.ValHasType prog) hvs (fd_hllc.params.map Prod.snd))
-    (heval : HLLC.StepEval prog n (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs)) res₀) :
-    ∃ res₁, HLLC.StepEval prog n
-      (((initSymWrapHLLC (fd.shiftVars k_sh) absIds₀ paramVals₀ As₀ e_body).applySubst sub).substMany
-        (((fd.shiftVars k_sh).params.map (fun p => progVar p.1)).zip hvs)) res₁ ∧
-      AlphaRes res₀ res₁ := by
-  rw [substMany_shiftVars_initSymWrapHLLC_eq hinj hvar hparams_fd hbody_sh hparams_sh hvs_wt]
-  have hty : HLLC.HasType prog [] (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs)) fd_hllc.retTy :=
-    HLLC.HasType.substMany ((List.append_nil fd_hllc.params).symm ▸ hfd_wt) (listForall₂_to_hllc hvs_wt)
-  exact AlphaExpr.stepEval_of_closed_hasType_applySubst_fwd hprog
-    (hinj.comp (IdSubst.Injective.ofShiftVar k_sh)) hty heval
-
-theorem stepEval_shiftVars_initSymWrapHLLC_bwd {prog : HLLC.Prog}
-    (hprog : HLLC.ProgWellTyped prog) {fd : FunDecl} {fd_hllc : HLLC.FunDecl}
-    {k_sh n : Nat} {sub : IdSubst} {absIds₀ : List AbsId} {paramVals₀ : List Val}
-    {As₀ : List RegionAbs} {e_body : HLLC.Expr} {hvs : List HLLC.Val} {res₁ : HLLC.Result}
-    (hfd_wt : HLLC.FunWellTyped prog fd_hllc)
-    (hinj : sub.Injective) (hvar : sub.var = id)
-    (hparams_fd : fd_hllc.params = fd.params.map (fun (x, τ) => (progVar x, eraseTySharp τ)))
-    (hbody_sh : (fd_hllc.shiftVars k_sh).body =
-      initSymWrapHLLC (fd.shiftVars k_sh) absIds₀ paramVals₀ As₀ e_body)
-    (hparams_sh : (fd_hllc.shiftVars k_sh).params =
-      (fd.shiftVars k_sh).params.map (fun (x, τ) => (progVar x, eraseTySharp τ)))
-    (hvs_wt : List.Forall₂ (HLLC.ValHasType prog) hvs (fd_hllc.params.map Prod.snd))
-    (heval : HLLC.StepEval prog n
-      (((initSymWrapHLLC (fd.shiftVars k_sh) absIds₀ paramVals₀ As₀ e_body).applySubst sub).substMany
-        (((fd.shiftVars k_sh).params.map (fun p => progVar p.1)).zip hvs)) res₁) :
-    ∃ res₀, HLLC.StepEval prog n (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs)) res₀ ∧
-      AlphaRes res₀ res₁ := by
-  rw [substMany_shiftVars_initSymWrapHLLC_eq hinj hvar hparams_fd hbody_sh hparams_sh hvs_wt] at heval
-  have hty : HLLC.HasType prog [] (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs)) fd_hllc.retTy :=
-    HLLC.HasType.substMany ((List.append_nil fd_hllc.params).symm ▸ hfd_wt) (listForall₂_to_hllc hvs_wt)
-  exact AlphaExpr.stepEval_of_closed_hasType_applySubst_bwd hprog
-    (hinj.comp (IdSubst.Injective.ofShiftVar k_sh)) hty heval
 
 /-! ## 3. Identity-Closure Tracking Across `AbsDelta.absorb` & Post-Call Region Merging -/
 
@@ -295,18 +235,6 @@ private theorem map_lookupLoanVal_zip_self :
     exact congrArg (v :: ·) ((List.map_congr_left (fun q hq => by
       rw [lookupLoanVal_cons_ne (fun (e : p = q) => hp_not (congrArg Prod.fst e ▸ List.mem_map_of_mem hq))])).trans
       (map_lookupLoanVal_zip_self ps' vs' hnd' (Nat.succ.inj hlen)))
-
-private theorem evalPureHLLC_substMany_letTuple_val {xs : List Var} {lvs : List HLLC.Val}
-    {e_tup body : HLLC.Expr} {ρ : HLLCEnv} {tmpBase : Nat} {out : HLLC.Val}
-    (hnolam : hllcValHasNoLam out = Bool.true)
-    (hlen : xs.length = lvs.length)
-    (hxs : ∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j)
-    (hbody_tmp : ∀ j, tmpBase ≤ j → body.hasVar (tmpVar j) = Bool.false)
-    (htup : EvalPureHLLC (e_tup.substMany ρ) (some (mkTupleVal lvs)))
-    (hbody : EvalPureHLLC (body.substMany (ρ.setList (xs.zip lvs))) (some out)) :
-    EvalPureHLLC ((letTuple xs e_tup body tmpBase).substMany ρ) (some out) := by
-  cases htup with | val hs_tup =>
-  exact ((EvalEquiv.substMany_letTuple (prog := []) xs lvs hs_tup hlen hxs hbody_tmp).evalPureHLLC_some_iff_of_hasNoLam hnolam).mpr hbody
 
 private theorem substMany_mkTupleExpr_lookupLoanVarExpr {ρ : HLLCEnv} (hno : ρ.NoTmpVars)
     (ps : List (Loan × HLLC.Ty)) (tbl : List ((Loan × HLLC.Ty) × Var))
@@ -368,7 +296,6 @@ private theorem absPerm_idClosure_hllc {A : RegionAbs} {vals' : List Val} {ρ : 
     (fun lvs hlvs => ?_)
   have hlvs_len : lvs.length = A.loansMutTyped.length := by
     have := hlvs.length_eq; simpa [A', RegionAbs.loanMutTys, hlmt] using this
-  have hnolam := valHasType_hasNoLam_of_hasNoFn (valHasType_mkTupleVal hlvs) (heq_tys ▸ borrowMutTys_hasNoFn A')
   have hvt_in := VarValTableAgree.of_setList_zip (loans := A'.loansMutTyped) (xs := inVars') (vs := lvs) []
     (nodup_map_tmpVar_range 1 m') (by simp [inVars', m']) (by simp [A', hlmt, hlvs_len])
   have hs_arg := mkTupleExpr_stepEval_map A.loansMutTyped (lookupLoanVarExpr inTable')
@@ -393,7 +320,7 @@ private theorem absPerm_idClosure_hllc {A : RegionAbs} {vals' : List Val} {ρ : 
     have := congrArg List.length hi.1
     simp only [RegionAbs.borrowMutTys, RegionAbs.loanMutTys, List.length_map] at this
     simp [outVars, n, this, hlvs_len]
-  refine evalPureHLLC_substMany_letTuple_val hnolam hn_len
+  refine evalPure_letTuple_exact hn_len
     (fun x hx j hj hE => by obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega)
     (fun j hj => hasVar_mkTupleExpr_false (fun e he => by
       obtain ⟨p, _, rfl⟩ := List.mem_map.mp he; exact hasVar_lookupLoanVarExpr_false (hout_ne j (.inr (by omega))) p))
@@ -836,24 +763,6 @@ theorem mergeAndClearToSig_typedProgValRel {prog : HLLC.Prog}
       rw [hb_m]; exact map_lookupLoanVal_zip_append_left _ _ _ (hb_reb ▸ hnd_b₀) hb_len
     dsimp only at hm'; rw [harg₀_eq, hout_eq] at hm'
     exact ⟨m', hm', ho⟩
-
-theorem typedProgValRel_defaultBackClosure {prog : HLLC.Prog} {A : RegionAbs} {f : HLLC.Val}
-    (hb : A.borrowMutTys = [])
-    (hwf : ClosureSemWF (mkTupleTy A.loanMutTys) (mkTupleTy A.borrowMutTys) f) :
-    TypedProgValRel prog A.backFnTy f (.lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys)))) := by
-  dsimp only [RegionAbs.backFnTy]
-  rw [hb] at hwf ⊢; dsimp only [mkTupleTy, defaultValOfHLLCTy] at hwf ⊢
-  have hg : ∀ va, HLLC.StepEval prog 2 (.app (.val (.lam (tmpVar 0) (.val (.lit .unit)))) (.val va)) (.val (.lit .unit)) :=
-    fun _ => .appVal (.val 1 _) (.val 1 _) (.val 0 _)
-  refine ⟨hwf.1, ⟨_, _, rfl⟩, fun va m₀ res₀ hva hne₀ hev₀ => ?_, fun va m₁ res₁ hva hne₁ hev₁ => ?_⟩
-  · obtain ⟨out, hp, hout⟩ := hwf.2 va (hva.eq_and_hasType_of_hasNoFn (loanMutTys_hasNoFn A)).2.1
-    cases hout; cases hp with | val hs₀ =>
-    cases stepEval_det_nondiv hev₀ hs₀.prog_weaken_empty hne₀ nofun
-    exact ⟨2, hg va, fun _ h => by cases h; exact ⟨rfl, .litUnit⟩⟩
-  · obtain ⟨out, hp, hout⟩ := hwf.2 va (hva.eq_and_hasType_of_hasNoFn (loanMutTys_hasNoFn A)).2.1
-    cases hout; cases hp with | val hs₀ =>
-    cases stepEval_det_nondiv hev₁ (hg va) hne₁ nofun
-    exact ⟨_, hs₀.prog_weaken_empty, fun _ h => by cases h; exact ⟨rfl, .litUnit⟩⟩
 
 /-! ### 3D. `AbsDelta.absorb_env`: Environment-Lifted Region-Abstraction Absorption -/
 
@@ -1428,20 +1337,6 @@ theorem AbsDelta.absorb_env {regions : List RegionVar}
     (hs₂.mono_keep fun C hC => List.mem_append_left _ (List.mem_append_left _ hC))).trans hs₃').trans hs₄, hi₄⟩
 
 /-! ## Section 4A: `progFirstOrder_of_borrowChecksHLLC` & Frame `backVar` Preservation -/
-
-theorem progFirstOrder_of_forall₂_borrowChecksHLLC {prog₀ : Prog} {prog_hllc₀ : HLLC.Prog}
-    {fds : Prog} {fds_hllc : HLLC.Prog}
-    (hbc : List.Forall₂ (BorrowChecksHLLC prog₀ prog_hllc₀) fds fds_hllc) :
-    ∀ fd_hllc ∈ fds_hllc,
-      (∀ p ∈ fd_hllc.params, hllcTyHasNoFn p.2 = Bool.true) ∧ hllcTyFirstOrder fd_hllc.retTy = Bool.true := by
-  induction hbc with
-  | nil => nofun
-  | cons hhd _ ih =>
-    intro fd_hllc hmem; rcases List.mem_cons.mp hmem with rfl | htl
-    · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hparams, hret, _⟩ := hhd
-      refine ⟨fun p hp => ?_, hret ▸ eraseReturnTy_firstOrder _⟩
-      rw [hparams] at hp; obtain ⟨⟨_, τ⟩, _, rfl⟩ := List.mem_map.mp hp; exact eraseTySharp_hasNoFn τ
-    · exact ih fd_hllc htl
 
 private theorem flatMap_set_length {α β : Type} (f : α → List β) :
     ∀ (xs : List α) (idx : Nat) (v₀ w : α), xs[idx]? = some v₀ →
@@ -2133,23 +2028,14 @@ private theorem forall₂_abs_lookup_and_rel {prog_hllc : HLLC.Prog} {Ω : State
 
 private theorem typedProgValRel_refl_of_closureSemWF {prog_hllc : HLLC.Prog} {A : RegionAbs} {f : HLLC.Val}
     (hf : ClosureSemWF (mkTupleTy A.loanMutTys) (mkTupleTy A.borrowMutTys) f) :
-    TypedProgValRel prog_hllc A.backFnTy f f := by
-  obtain ⟨x, b, rfl⟩ := hf.1
-  have hvr := ValRel.of_closureSemWF (loanMutTys_hasNoFn A) (borrowMutTys_hasNoFn A) hf ⟨x, b, rfl⟩ (.refl _)
-  have hfo : hllcTyFirstOrder A.backFnTy = Bool.true := by
-    simp [RegionAbs.backFnTy, hllcTyFirstOrder, loanMutTys_hasNoFn A, borrowMutTys_hasNoFn A]
-  exact .of_valRel_firstOrder hfo hvr
+    TypedProgValRel prog_hllc A.backFnTy f f :=
+  ProgValRel.of_closureSemWF (loanMutTys_hasNoFn A) (borrowMutTys_hasNoFn A) hf hf.1 (.refl _)
 
 private theorem nodup_map_backVar : ∀ {as : List AbsId}, as.Nodup → (as.map backVar).Nodup
   | [], _ => .nil
   | _ :: _, h => List.nodup_cons.mpr ⟨fun hm => by
       obtain ⟨_, hb, he⟩ := List.mem_map.mp hm; exact (List.nodup_cons.mp h).1 (backVar_inj.mp he ▸ hb),
     nodup_map_backVar (List.nodup_cons.mp h).2⟩
-
-private theorem valHasType_weaken_noFn_cs {prog : HLLC.Prog} {v : HLLC.Val} {τ : HLLC.Ty}
-    (ht : HLLC.ValHasType [] v τ) (hnf : hllcTyHasNoFn τ = Bool.true) : HLLC.ValHasType prog v τ :=
-  ((TypedProgValRel.of_valRel_firstOrder (prog := prog) (hllcTyFirstOrder_of_hasNoFn hnf)
-    (ValRel.refl_of_hasNoFn ht hnf)).eq_and_hasType_of_hasNoFn hnf).2.2
 
 private theorem setList_loopAccVars_props {prog_hllc : HLLC.Prog}
     (hprog : HLLC.ProgWellTyped prog_hllc)
@@ -2206,7 +2092,7 @@ private theorem setList_loopAccVars_props {prog_hllc : HLLC.Prog}
     (fun id w hg hb => by
       obtain ⟨hv, hlk, hty⟩ := hsem.env_wt id w hg hb
       exact ⟨hv, hlk, (lookup?_setList_nonBack_eq hbs (identToHLLC_ne_backVar id) rfl).trans hlk,
-        valHasType_weaken_noFn_cs hty (eraseTySharp_hasNoFn w.ty)⟩)
+        valHasType_weaken_noFn hty (eraseTySharp_hasNoFn w.ty)⟩)
     (fun σ τ_s hc => by
       obtain ⟨hv, hlk, _⟩ := hsem.sym_wt σ τ_s hc
       exact ⟨hv, hlk, (lookup?_setList_nonBack_eq hbs (symVar_ne_backVar σ) rfl).trans hlk⟩)
@@ -2330,261 +2216,6 @@ theorem loopFixpoint_continue_typedEvalEquiv {prog_hllc : HLLC.Prog}
         (hacc_eq.symm ▸ hbody_ev)
     exact (heq_set hk_loop hwt_loop).trans_stepEquiv ⟨fun _ _ hne hev => (hiff hne).mpr ⟨_, hev⟩, fun _ _ hne hev => (hiff hne).mp ⟨_, hev⟩⟩
   · cases hb
-
-/-! ## 5. Framed `.callSymbolic` `StepEquiv` Unpacking & Full Simulation -/
-
-private theorem stepEquiv_substMany_foldr_bindParamSyms (prog_hllc : HLLC.Prog)
-    (As : List RegionAbs) (k : HLLC.Expr) :
-    ∀ (xs : List LLBC.Var) (paramVals : List Val) (hvs : List HLLC.Val) (ρ : HLLCEnv),
-      List.Forall₂ (fun x hv => ρ.lookup? (progVar x) = some hv) xs hvs →
-      List.Forall₂ (fun v_p hv => ValLiveAgree (v_p.expandShrLoans As) hv hv) paramVals hvs →
-      StepEquiv prog_hllc
-        (((xs.zip paramVals).foldr (fun (x, v_param) acc =>
-          bindValSyms (v_param.expandShrLoans As) (.var (progVar x)) acc) k).substMany ρ)
-        (k.substMany (bindParamSymsEnv (paramVals.zip hvs) As ρ))
-  | [], [], [], _, _, _ => .refl prog_hllc _
-  | _ :: _, _, [], _, hx, _ => by cases hx
-  | [], _, _ :: _, _, hx, _ => by cases hx
-  | _ :: _, [], _ :: _, _, _, hv => by cases hv
-  | [], _ :: _, [], _, _, hv => by cases hv
-  | x :: xs, v_p :: paramVals, hv :: hvs, ρ, .cons hlook hxs, .cons hagree hpvs => by
-    dsimp only [List.zip_cons_cons, List.foldr_cons, bindParamSymsEnv]
-    have he_x : HLLC.StepEval prog_hllc 1 (((HLLC.Expr.var (progVar x)).substMany ρ)) (.val hv) := by
-      rw [Expr.substMany_var_of_lookup?_some hlook]; exact .val 0 hv
-    have hxs' : List.Forall₂ (fun y w => (bindValSymsEnv (v_p.expandShrLoans As) hv ρ).lookup? (progVar y) = some w) xs hvs :=
-      hxs.imp fun {y _} hl => (lookup?_bindValSymsEnv_of_not_mem_allSyms _ hv ρ fun σ _ => progVar_ne_symVar y σ).trans hl
-    exact (StepEquiv.substMany_bindValSyms he_x hagree fun σ _ => beq_false_of_ne (progVar_ne_symVar x σ)).trans
-      (stepEquiv_substMany_foldr_bindParamSyms prog_hllc As k xs paramVals hvs _ hxs' hpvs)
-
-private theorem stepEquiv_substMany_foldr_bindInitAbs (prog_hllc : HLLC.Prog)
-    (absIds : List AbsId) (e_body : HLLC.Expr) (ρ : HLLCEnv) :
-    StepEquiv prog_hllc
-      ((absIds.foldr (fun absId acc =>
-        HLLC.Expr.letIn (backVar absId) (.val (.lam (tmpVar 0) (.var (tmpVar 0)))) acc) e_body).substMany ρ)
-      (e_body.substMany (bindInitAbsEnv absIds ρ)) := by
-  induction absIds generalizing ρ with
-  | nil => exact .refl prog_hllc _
-  | cons a _ ih =>
-    dsimp only [List.foldr_cons, bindInitAbsEnv]
-    exact (StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_val]; exact .val 0 _)).trans (ih _)
-
-theorem stepEquiv_substMany_initSymWrapHLLC (prog_hllc : HLLC.Prog)
-    (fd : FunDecl) (absIds : List AbsId) (paramVals : List Val) (As : List RegionAbs)
-    (hvs : List HLLC.Val) (e_body : HLLC.Expr)
-    (hlen : fd.params.length = hvs.length) (hnodup : (fd.params.map Prod.fst).Nodup)
-    (hagree : List.Forall₂ (fun v_p hv => ValLiveAgree (v_p.expandShrLoans As) hv hv) paramVals hvs) :
-    StepEquiv prog_hllc
-      ((initSymWrapHLLC fd absIds paramVals As e_body).substMany ((fd.params.map (fun p => progVar p.1)).zip hvs))
-      (e_body.substMany (initSymHLLCEnv fd absIds paramVals As hvs)) :=
-  (stepEquiv_substMany_foldr_bindParamSyms prog_hllc As _ (fd.params.map Prod.fst) paramVals hvs
-    (initSymParamsEnv fd hvs) (lookup?_initSymHLLCEnv_progVar_forall₂ fd [] [] As hvs hnodup hlen) hagree).trans
-    (stepEquiv_substMany_foldr_bindInitAbs prog_hllc absIds e_body _)
-
-private theorem stepEquiv_substMany_buildCallExpr_applySubst {prog_hllc : HLLC.Prog}
-    (sub : IdSubst) (Ω₀ : State) (dest : Var) (fnName : FunName) (args : List Operand)
-    (backVars : List Var) (k : HLLC.Expr) (ρ_arg : HLLCEnv)
-    {m_args m_body : Nat} {hvs vs_back : List HLLC.Val} {fd_hllc : HLLC.FunDecl} {hv_ret : HLLC.Val}
-    (hargs : HLLC.StepEvalArgs prog_hllc m_args
-      (args.map (fun op => ((translateOperand Ω₀ op).applySubst sub).substMany ρ_arg)) (.inr hvs))
-    (hfind : prog_hllc.findFun? fnName = some fd_hllc)
-    (hlen_params : fd_hllc.params.length = hvs.length)
-    (hbody : HLLC.StepEval prog_hllc m_body
-      (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs)) (.val (mkTupleVal (hv_ret :: vs_back))))
-    (hlen_back : backVars.length = vs_back.length)
-    (hdest_notmp : ∀ j, 1 ≤ j → dest ≠ tmpVar j)
-    (hbacks_notmp : ∀ x ∈ backVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hk_notmp : ∀ j, 1 ≤ j → k.hasVar (tmpVar j) = Bool.false) :
-    StepEquiv prog_hllc
-      (((buildCallExpr Ω₀ dest fnName args backVars k).applySubst sub).substMany ρ_arg)
-      ((k.applySubst sub).substMany
-        ((ρ_arg.set (sub.applyHLLCVar dest) hv_ret).setList ((backVars.map sub.applyHLLCVar).zip vs_back))) := by
-  unfold buildCallExpr; rw [letTuple_applySubst]
-  have hcall_eq : (((HLLC.Expr.call fnName (args.map (translateOperand Ω₀))).applySubst sub).substMany ρ_arg) =
-      .call fnName (args.map (fun op => ((translateOperand Ω₀ op).applySubst sub).substMany ρ_arg)) := by simp [List.map_map]
-  have hcall_ev : HLLC.StepEval prog_hllc (max m_args m_body + 1)
-      (((HLLC.Expr.call fnName (args.map (translateOperand Ω₀))).applySubst sub).substMany ρ_arg)
-      (.val (mkTupleVal (hv_ret :: vs_back))) := by
-    rw [hcall_eq]
-    exact .callVal (HLLC.StepEvalArgs.mono_fuel (by omega) hargs nofun) hfind hlen_params
-      (HLLC.StepEval.mono_fuel (Nat.le_max_right _ _) hbody nofun)
-  simpa [HLLCEnv.setList] using StepEquiv.substMany_letTuple
-    ((dest :: backVars).map sub.applyHLLCVar) (hv_ret :: vs_back) (body := k.applySubst sub) (ρ := ρ_arg) (tmpBase := 1)
-    hcall_ev (by simp [hlen_back])
-    (fun x hx j hj heq => by
-      obtain ⟨y, hy, rfl⟩ := List.mem_map.mp hx
-      have hy_tmp := (IdSubst.applyHLLCVar_eq_tmpVar_iff sub y j).mp heq
-      rcases List.mem_cons.mp hy with rfl | hyb; exact hdest_notmp j hj hy_tmp; exact hbacks_notmp y hyb j hj hy_tmp)
-    (fun j hj => (hasVar_tmpVar_applySubst sub k j).trans (hk_notmp j hj))
-
-private theorem stepEquiv_substMany_foldr_defaultBackClosures_applySubst (prog_hllc : HLLC.Prog)
-    (sub : IdSubst) (As : List RegionAbs) (k : HLLC.Expr) (ρ : HLLCEnv) :
-    StepEquiv prog_hllc
-      (((As.foldr (fun A acc => HLLC.Expr.letIn (backVar A.absId)
-        (.val (.lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))) acc) k).applySubst sub).substMany ρ)
-      ((k.applySubst sub).substMany
-        (ρ.setList ((As.map (fun A => backVar (sub.absId A.absId))).zip (defaultBackClosures As)))) := by
-  induction As generalizing ρ with
-  | nil => simp [defaultBackClosures, HLLCEnv.setList]; exact .refl _ _
-  | cons A As ih =>
-    let vA : HLLC.Val := .lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys)))
-    have hvA : (HLLC.Expr.val vA).applySubst sub = .val vA :=
-      congrArg (fun v => HLLC.Expr.val (.lam (tmpVar 0) (.val v))) (defaultValOfHLLCTy_applySubst sub _)
-    dsimp only [List.foldr_cons, defaultBackClosures, List.map_cons, List.zip_cons_cons, HLLCEnv.setList]
-    rw [HLLC.Expr.applySubst_letIn, IdSubst.applyHLLCVar_backVar, hvA]
-    exact (StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_val]; exact .val 0 vA)).trans (ih _)
-
-private theorem hasVar_tmpVar_succ_foldr_defaultBackClosures_cs (As : List RegionAbs)
-    {k : HLLC.Expr} {idx : Nat} (hk : k.hasVar (tmpVar idx) = Bool.false) :
-    (As.foldr (fun A acc => HLLC.Expr.letIn (backVar A.absId)
-      (.val (.lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))) acc) k).hasVar (tmpVar idx) = Bool.false := by
-  induction As with | nil => exact hk | cons _ _ ih => simp [HLLC.Expr.hasVar, ih]
-
-private def applyCallSymbolicTupEnv_cs (sub : IdSubst) (fd : FunDecl) (As : List RegionAbs)
-    (v_p : Val) (u : Unnamed) (hv_p hv_ret : HLLC.Val) (backClosures : List HLLC.Val) (ρ_pre : HLLCEnv) : HLLCEnv :=
-  let hasMut := fd.params.any (fun (_, τ) => τ.hasMutBorrows)
-  ((applyCallSymbolicArgsEnv sub v_p u hv_p ρ_pre).set (tmpVar 0) hv_ret).setList
-    (((if hasMut then As.map (fun A => backVar A.absId) else []).map sub.applyHLLCVar).zip
-      (if hasMut then backClosures else []))
-
-private def applyCallSymbolicMidEnv_cs (sub : IdSubst) (fd : FunDecl) (As : List RegionAbs)
-    (v_out v_p : Val) (u : Unnamed) (hv_p hv_ret : HLLC.Val) (backClosures : List HLLC.Val) (ρ_pre : HLLCEnv) : HLLCEnv :=
-  bindValSymsEnv ((v_out.expandShrLoans As).applySubst sub) hv_ret
-    (applyCallSymbolicTupEnv_cs sub fd As v_p u hv_p hv_ret backClosures ρ_pre)
-
-private theorem lookup?_applyCallSymbolicTupEnv_cs_of_ne_backVar (sub : IdSubst) (fd : FunDecl)
-    (As : List RegionAbs) (v_p : Val) (u : Unnamed) (hv_p hv_ret : HLLC.Val)
-    (backClosures : List HLLC.Val) (ρ_pre : HLLCEnv) {y : Var} (hy : ∀ b, y ≠ backVar b) :
-    (applyCallSymbolicTupEnv_cs sub fd As v_p u hv_p hv_ret backClosures ρ_pre).lookup? y =
-      ((applyCallSymbolicArgsEnv sub v_p u hv_p ρ_pre).set (tmpVar 0) hv_ret).lookup? y := by
-  refine lookup?_setList_of_forall_ne _ fun p hp heq => ?_
-  obtain ⟨z, hz, hEq⟩ := List.mem_map.mp (List.of_mem_zip hp).1
-  by_cases hm : fd.params.any (fun (_, τ) => τ.hasMutBorrows)
-  · simp only [hm, ↓reduceIte, List.mem_map] at hz; obtain ⟨A, _, rfl⟩ := hz
-    exact hy (sub.absId A.absId) ((IdSubst.applyHLLCVar_backVar sub A.absId ▸ hEq).trans heq).symm
-  · simp [hm] at hz
-
-private theorem substMany_translatePlaceUpdate_applyCallSymbolicMidEnv_cs (sub : IdSubst)
-    (Ω₀ : State) (dest : Place) (fd : FunDecl) (As : List RegionAbs)
-    (v_out v_p : Val) (u : Unnamed) (hv_p hv_ret : HLLC.Val) (backClosures : List HLLC.Val) (ρ_pre : HLLCEnv) :
-    (((translatePlaceUpdate Ω₀ dest (.var (tmpVar 0))).applySubst sub).substMany
-        (applyCallSymbolicMidEnv_cs sub fd As v_out v_p u hv_p hv_ret backClosures ρ_pre)) =
-      (((translatePlaceUpdate Ω₀ dest (.var (tmpVar 0))).applySubst sub).substMany
-        ((applyCallSymbolicSymsEnv sub As v_out v_p u hv_p hv_ret ρ_pre).set (tmpVar 0) hv_ret)) := by
-  refine substMany_translatePlaceUpdate_applySubst_eq_of_eq sub Ω₀ dest ?_ fun q => ?_
-  · change HLLC.Expr.substMany (.var (tmpVar 0)) _ = HLLC.Expr.substMany (.var (tmpVar 0)) _
-    have hl : (applyCallSymbolicMidEnv_cs sub fd As v_out v_p u hv_p hv_ret backClosures ρ_pre).lookup? (tmpVar 0) = some hv_ret := by
-      rw [applyCallSymbolicMidEnv_cs, lookup?_bindValSymsEnv_of_not_mem_allSyms _ hv_ret _ fun σ _ => (symVar_ne_tmpVar σ 0).symm,
-        lookup?_applyCallSymbolicTupEnv_cs_of_ne_backVar _ _ _ _ _ _ _ _ _ fun b => (backVar_ne_tmpVar b 0).symm]; simp
-    rw [Expr.substMany_var_of_lookup?_some hl, Expr.substMany_var_of_lookup?_some (hv := hv_ret) (by simp)]
-  · refine Expr.substMany_congr_lookup fun y hy => ?_
-    have hy_notmp : ∀ idx, y ≠ tmpVar idx := fun idx h => by
-      subst h; rw [(hasVar_tmpVar_applySubst sub (translatePlace Ω₀ q) idx).trans (hasVar_tmpVar_translatePlace Ω₀ q idx)] at hy; cases hy
-    have hy_noback : ∀ b, y ≠ backVar b := fun b h => by
-      subst h; rw [hasVar_backVar_translatePlace_applySubst sub Ω₀ q b] at hy; cases hy
-    simp only [HLLCEnv.lookup?_set, hy_notmp 0, ↓reduceIte]
-    exact lookup?_bindValSymsEnv_congr _ hv_ret (by rw [lookup?_applyCallSymbolicTupEnv_cs_of_ne_backVar _ _ _ _ _ _ _ _ _ hy_noback]; simp [hy_notmp 0])
-
-private theorem stepEquiv_substMany_applyCallSymbolicHLLC_to_letUpd_applySubst
-    {prog_hllc : HLLC.Prog} (sub : IdSubst) (Ω₀ : State) (dest : Place) (fnName : FunName)
-    (args : List Operand) (fd : FunDecl) (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed)
-    (k : HLLC.Expr) (ρ_pre : HLLCEnv)
-    {m_p m_args m_body : Nat} {hv_p hv_ret : HLLC.Val} {hvs backClosures : List HLLC.Val} {fd_hllc : HLLC.FunDecl}
-    (hp : v_p.isBot = Bool.false → HLLC.StepEval prog_hllc m_p (((translatePlace Ω₀ dest).applySubst sub).substMany ρ_pre) (.val hv_p))
-    (hargs : HLLC.StepEvalArgs prog_hllc m_args (args.map fun op => ((translateOperand Ω₀ op).applySubst sub).substMany (applyCallSymbolicArgsEnv sub v_p u hv_p ρ_pre)) (.inr hvs))
-    (hfind : prog_hllc.findFun? fnName = some fd_hllc) (hlen_params : fd_hllc.params.length = hvs.length)
-    (hbody : HLLC.StepEval prog_hllc m_body (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs)) (.val (finalContVal fd hv_ret backClosures)))
-    (hlen_backs : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.true → As.length = backClosures.length)
-    (hk_notmp : ∀ j, 1 ≤ j → k.hasVar (tmpVar j) = Bool.false)
-    (hshape_out : ValLiveAgree ((v_out.expandShrLoans As).applySubst sub) hv_ret hv_ret) :
-    let k_backs := if fd.params.any (fun (_, τ) => τ.hasMutBorrows) then k
-      else As.foldr (fun A acc => HLLC.Expr.letIn (backVar A.absId)
-        (.val (.lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))) acc) k
-    StepEquiv prog_hllc
-      (((applyCallSymbolicHLLC Ω₀ dest fnName args fd As v_out v_p u k).applySubst sub).substMany ρ_pre)
-      ((HLLC.Expr.letIn (progVar (sub.var dest.rootVar)) ((translatePlaceUpdate Ω₀ dest (.var (tmpVar 0))).applySubst sub) (k_backs.applySubst sub)).substMany
-        (applyCallSymbolicMidEnv_cs sub fd As v_out v_p u hv_p hv_ret backClosures ρ_pre)) := by
-  intro k_backs
-  let hasMut := fd.params.any (fun (_, τ) => τ.hasMutBorrows)
-  let backVars := if hasMut then As.map (fun A => backVar A.absId) else []
-  let vs_back := if hasMut then backClosures else []
-  let k_let := HLLC.Expr.letIn (progVar dest.rootVar) (translatePlaceUpdate Ω₀ dest (.var (tmpVar 0))) k_backs
-  let k_upd := bindValSyms (v_out.expandShrLoans As) (.var (tmpVar 0)) k_let
-  let k_call := buildCallExpr Ω₀ (tmpVar 0) fnName args backVars k_upd
-  have h1 : StepEquiv prog_hllc (((applyCallSymbolicHLLC Ω₀ dest fnName args fd As v_out v_p u k).applySubst sub).substMany ρ_pre)
-      ((k_call.applySubst sub).substMany (applyCallSymbolicArgsEnv sub v_p u hv_p ρ_pre)) := by
-    unfold applyCallSymbolicHLLC applyCallSymbolicArgsEnv; cases hbot : v_p.isBot
-    · simp only [Bool.false_eq_true, ↓reduceIte, HLLC.Expr.applySubst_letIn, IdSubst.applyHLLCVar_anonVar]
-      exact StepEquiv.substMany_letIn_of_stepEval_val (hp hbot)
-    · simp only [↓reduceIte]; exact .refl _ _
-  have hk_upd_notmp : ∀ j, 1 ≤ j → k_upd.hasVar (tmpVar j) = Bool.false := fun j hj => by
-    have hv0 : (HLLC.Expr.var (tmpVar 0)).hasVar (tmpVar j) = Bool.false := beq_false_of_ne (mt tmpVar_inj.mp (by omega))
-    have hkb : k_backs.hasVar (tmpVar j) = Bool.false := by
-      dsimp only [k_backs]; split; exact hk_notmp j hj; exact hasVar_tmpVar_succ_foldr_defaultBackClosures_cs As (hk_notmp j hj)
-    exact hasVar_tmpVar_succ_bindValSyms _ hj hv0 (by simp [k_let, HLLC.Expr.hasVar, hkb, hasVar_tmpVar_translatePlaceUpdate Ω₀ dest hv0])
-  have h2 : StepEquiv prog_hllc ((k_call.applySubst sub).substMany (applyCallSymbolicArgsEnv sub v_p u hv_p ρ_pre))
-      ((k_upd.applySubst sub).substMany (applyCallSymbolicTupEnv_cs sub fd As v_p u hv_p hv_ret backClosures ρ_pre)) := by
-    simpa [applyCallSymbolicTupEnv_cs, IdSubst.applyHLLCVar_tmpVar, hasMut, backVars, vs_back] using
-      stepEquiv_substMany_buildCallExpr_applySubst sub Ω₀ (tmpVar 0) fnName args backVars k_upd
-        (applyCallSymbolicArgsEnv sub v_p u hv_p ρ_pre) hargs hfind hlen_params (vs_back := vs_back) (hv_ret := hv_ret) hbody
-        (by by_cases hm : hasMut <;> simp [backVars, vs_back, hm, hasMut, hlen_backs])
-        (fun j hj => mt tmpVar_inj.mp (by omega))
-        (fun x hx j _ => by by_cases hm : hasMut; (simp only [backVars, hm, ↓reduceIte, List.mem_map] at hx; obtain ⟨A, _, rfl⟩ := hx; exact backVar_ne_tmpVar A.absId j); simp [backVars, hm] at hx)
-        hk_upd_notmp
-  have hltup : (applyCallSymbolicTupEnv_cs sub fd As v_p u hv_p hv_ret backClosures ρ_pre).lookup? (tmpVar 0) = some hv_ret := by
-    rw [lookup?_applyCallSymbolicTupEnv_cs_of_ne_backVar _ _ _ _ _ _ _ _ _ fun b => (backVar_ne_tmpVar b 0).symm]; simp
-  have h3 : StepEquiv prog_hllc ((k_upd.applySubst sub).substMany (applyCallSymbolicTupEnv_cs sub fd As v_p u hv_p hv_ret backClosures ρ_pre))
-      ((k_let.applySubst sub).substMany (applyCallSymbolicMidEnv_cs sub fd As v_out v_p u hv_p hv_ret backClosures ρ_pre)) := by
-    dsimp only [k_upd, applyCallSymbolicMidEnv_cs]; rw [bindValSyms_applySubst]; change StepEquiv _ (((bindValSyms _ (.var (tmpVar 0)) _)).substMany _) _
-    exact StepEquiv.substMany_bindValSyms (by rw [Expr.substMany_var_of_lookup?_some hltup]; exact .val 0 hv_ret) hshape_out fun σ _ => beq_false_of_ne (symVar_ne_tmpVar σ 0).symm
-  have hklet_eq : k_let.applySubst sub = HLLC.Expr.letIn (progVar (sub.var dest.rootVar)) ((translatePlaceUpdate Ω₀ dest (.var (tmpVar 0))).applySubst sub) (k_backs.applySubst sub) := by simp [k_let]
-  exact hklet_eq ▸ (h1.trans h2).trans h3
-
-theorem stepEquiv_substMany_applyCallSymbolicHLLC_applySubst {prog_hllc : HLLC.Prog}
-    (sub : IdSubst) (Ω₀ : State) (dest : Place) (fnName : FunName) (args : List Operand)
-    (fd : FunDecl) (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : HLLC.Expr) (ρ_pre : HLLCEnv)
-    {m_p m_args m_body m_upd : Nat} {hv_p hv_ret hv_upd : HLLC.Val} {hvs backClosures : List HLLC.Val} {fd_hllc : HLLC.FunDecl}
-    (hp : v_p.isBot = Bool.false → HLLC.StepEval prog_hllc m_p (((translatePlace Ω₀ dest).applySubst sub).substMany ρ_pre) (.val hv_p))
-    (hargs : HLLC.StepEvalArgs prog_hllc m_args (args.map fun op => ((translateOperand Ω₀ op).applySubst sub).substMany (applyCallSymbolicArgsEnv sub v_p u hv_p ρ_pre)) (.inr hvs))
-    (hfind : prog_hllc.findFun? fnName = some fd_hllc) (hlen_params : fd_hllc.params.length = hvs.length)
-    (hbody : HLLC.StepEval prog_hllc m_body (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs)) (.val (finalContVal fd hv_ret backClosures)))
-    (hlen_backs : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.true → As.length = backClosures.length)
-    (hk_notmp : ExprNoTmpVars k)
-    (hshape_out : ValLiveAgree ((v_out.expandShrLoans As).applySubst sub) hv_ret hv_ret)
-    (hupd : HLLC.StepEval prog_hllc m_upd (((translatePlaceUpdate Ω₀ dest (.var (tmpVar 0))).applySubst sub).substMany
-      ((applyCallSymbolicSymsEnv sub As v_out v_p u hv_p hv_ret ρ_pre).set (tmpVar 0) hv_ret)) (.val hv_upd)) :
-    StepEquiv prog_hllc
-      (((applyCallSymbolicHLLC Ω₀ dest fnName args fd As v_out v_p u k).applySubst sub).substMany ρ_pre)
-      ((k.applySubst sub).substMany
-        (applyCallSymbolicPostEnv sub dest fd As v_out v_p u hv_p hv_ret hv_upd backClosures ρ_pre)) := by
-  have heq := stepEquiv_substMany_applyCallSymbolicHLLC_to_letUpd_applySubst sub Ω₀ dest fnName
-    args fd As v_out v_p u k ρ_pre hp hargs hfind hlen_params hbody hlen_backs (fun j _ => hk_notmp j) hshape_out
-  rw [← substMany_translatePlaceUpdate_applyCallSymbolicMidEnv_cs sub Ω₀ dest fd As v_out v_p u hv_p hv_ret backClosures ρ_pre] at hupd
-  refine (heq.trans (StepEquiv.substMany_letIn_of_stepEval_val hupd)).trans ?_
-  cases hm : fd.params.any (fun (_, τ) => τ.hasMutBorrows)
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    refine (stepEquiv_substMany_foldr_defaultBackClosures_applySubst prog_hllc sub As k _).trans (.of_eq ?_)
-    unfold applyCallSymbolicPostEnv callPostBackClosures
-    simp only [hm, Bool.false_eq_true, ↓reduceIte]
-    refine Expr.substMany_congr_lookup fun y hy => HLLCEnv.lookup?_setList_congr ?_
-    have hy0 : y ≠ tmpVar 0 := fun h => by subst h; rw [(hasVar_tmpVar_applySubst sub k 0).trans (hk_notmp 0)] at hy; cases hy
-    simp only [HLLCEnv.lookup?_set]; split; · rfl
-    exact lookup?_bindValSymsEnv_congr _ hv_ret (by simp [applyCallSymbolicTupEnv_cs, hm, HLLCEnv.setList, hy0])
-  · simp only [↓reduceIte]
-    refine .of_eq (Expr.substMany_congr_lookup fun y hy => ?_)
-    have hy0 : y ≠ tmpVar 0 := fun h => by subst h; rw [(hasVar_tmpVar_applySubst sub k 0).trans (hk_notmp 0)] at hy; cases hy
-    by_cases hb : ∃ b, y = backVar b
-    · rcases hb with ⟨b, rfl⟩
-      simp only [HLLCEnv.lookup?_set, (progVar_ne_backVar _ b).symm, ↓reduceIte]
-      rw [applyCallSymbolicMidEnv_cs, lookup?_bindValSymsEnv_of_not_mem_allSyms _ hv_ret _ fun σ _ => (symVar_ne_backVar σ b).symm]
-      unfold applyCallSymbolicTupEnv_cs applyCallSymbolicPostEnv callPostBackClosures
-      simp only [hm, ↓reduceIte, List.map_map, show (sub.applyHLLCVar ∘ fun A : RegionAbs => backVar A.absId) = fun A => backVar (sub.absId A.absId) from funext fun A => IdSubst.applyHLLCVar_backVar sub A.absId]
-      refine HLLCEnv.lookup?_setList_congr ?_
-      simp only [HLLCEnv.lookup?_set, backVar_ne_tmpVar b 0, (progVar_ne_backVar _ b).symm, ↓reduceIte]
-      exact (lookup?_applyCallSymbolicSymsEnv_of_ne_symVar _ _ _ _ _ _ _ _ fun σ => (symVar_ne_backVar σ b).symm).symm
-    · have hnb : ∀ b, y ≠ backVar b := fun b h => hb ⟨b, h⟩
-      rw [lookup?_applyCallSymbolicPostEnv_of_ne_backVar _ _ _ _ _ _ _ _ _ _ _ _ hnb]
-      simp only [HLLCEnv.lookup?_set]; split; · rfl
-      exact lookup?_bindValSymsEnv_congr _ hv_ret (by rw [lookup?_applyCallSymbolicTupEnv_cs_of_ne_backVar _ _ _ _ _ _ _ _ _ hnb]; simp [hy0])
 
 /-! ## 5B. `EnvWT` Preservation, `finalContHLLC_contWellTyped`, and `callSymbolic` HLLC Bridges -/
 
@@ -3130,34 +2761,6 @@ private theorem evalVal_congr_symFree {Ω : State} {ρ₁ ρ₂ : HLLCEnv} {w : 
   | borrowRes τ hf _ ih => exact .borrowRes τ hf (ih (hsym_shr _ _ hf) hout)
   | bot _ | loanMut _ _ | ignored _ => cases hout
 
-private theorem bindVars_evalOp_and_loanShr {Ω₀ Ω₁ : State} {op : Operand} {w : Val}
-    (bs : List (Var × Val)) (hnodup : (bs.map Prod.fst).Nodup)
-    (hop : EvalOp .llbc Ω₀ op w Ω₁) (hsf_w : w.isSymFree = Bool.true)
-    (hfresh : ∀ p ∈ bs, Ω₀ (.var p.1) = none)
-    (hclean : ∀ p ∈ bs, p.2.isSymFree = Bool.true ∧ ∀ ℓ, p.2.containsLoanShr ℓ = Bool.false)
-    (hu₁ : Ω₁.UniqueLoanShr) :
-    EvalOp .llbc (Ω₀.bindVars bs) op w (Ω₁.bindVars bs) ∧
-      (Ω₁.bindVars bs).UniqueLoanShr ∧
-      (∀ ℓ, (Ω₁.bindVars bs).findSharedLoanVal? ℓ = Ω₁.findSharedLoanVal? ℓ) := by
-  induction bs generalizing Ω₀ Ω₁ with
-  | nil => exact ⟨hop, hu₁, fun _ => rfl⟩
-  | cons hd tl ih =>
-    rcases hd with ⟨x, v⟩
-    simp only [List.map_cons, List.nodup_cons] at hnodup
-    have hx₀ : Ω₀ (.var x) = none := hfresh _ List.mem_cons_self
-    have hx₁ : Ω₁ (.var x) = none := (hop.var_none_iff x).mpr hx₀
-    obtain ⟨_, hv_nl⟩ := hclean _ List.mem_cons_self
-    have hf₁ : ∀ ℓ, (Ω₁.set (.var x) v).findSharedLoanVal? ℓ = Ω₁.findSharedLoanVal? ℓ :=
-      fun ℓ => State.findSharedLoanVal?_eq_of_set_no_loanShr (hu₁ ℓ) (fun _ hw => by cases hx₁.symm.trans hw) (hv_nl ℓ)
-    have hu₁' : (Ω₁.set (.var x) v).UniqueLoanShr := fun ℓ =>
-      (hu₁ ℓ).of_set_zero_general (.var x) (Val.countLoanShr_eq_zero_of_containsLoanShr_false (hv_nl ℓ))
-    obtain ⟨hop', hu_tl, hf_tl⟩ := ih hnodup.2 (hop.set_var_of_none hsf_w hx₀ v)
-      (fun p hp => by
-        have hne : Ident.var p.1 ≠ .var x := fun he => hnodup.1 (Ident.var.inj he ▸ List.mem_map_of_mem hp)
-        rw [State.set_ne _ _ hne]; exact hfresh p (List.mem_cons_of_mem _ hp))
-      (fun p hp => hclean p (List.mem_cons_of_mem _ hp)) hu₁'
-    exact ⟨hop', hu_tl, fun ℓ => (hf_tl ℓ).trans (hf₁ ℓ)⟩
-
 private theorem EvalArgsEnv.findSharedLoanVal?_eq {m : SymMode} {S S' : EnvState}
     {ops : List Operand} {vs : List Val} (hS : S.WF) (h : EvalArgsEnv m S ops vs S') (ℓ : Loan) :
     S'.Ω.findSharedLoanVal? ℓ = S.Ω.findSharedLoanVal? ℓ := by
@@ -3626,51 +3229,6 @@ private theorem alignMid_typedSemWF {prog_hllc : HLLC.Prog} {S_n_m S_n_a S_fp : 
     exact ⟨hv_a, lookup?_alignFromEnv_of_mem (p := (id, w)) (hxs_get.mpr hm) hlk_a, hvc.ty_eq ▸ hwt_a⟩
   · exact hsem'.valHasType_id_of_noDeadLeaves hg hnb hnd
 
-theorem typedProgValRel_id_lam {prog : HLLC.Prog} {A : RegionAbs} {f : HLLC.Val}
-    (hi : IsIdentityClosureFor A f) :
-    TypedProgValRel prog A.backFnTy f (.lam (tmpVar 0) (.var (tmpVar 0))) := by
-  dsimp only [RegionAbs.backFnTy]; rw [hi.1]
-  have hg : ∀ va, HLLC.StepEval prog 2 (.app (.val (.lam (tmpVar 0) (.var (tmpVar 0)))) (.val va)) (.val va) :=
-    fun va => .appVal (.val 1 _) (.val 1 _) (by simp [HLLC.Expr.subst]; exact .val 0 va)
-  refine ⟨hi.2.1, ⟨_, _, rfl⟩, fun va m₀ res₀ hva hne₀ hev₀ => ?_, fun va m₁ res₁ hva hne₁ hev₁ => ?_⟩
-  · cases hi.2.2 va (hva.eq_and_hasType_of_hasNoFn (loanMutTys_hasNoFn A)).2.1 with | val hs₀ =>
-    cases stepEval_det_nondiv hev₀ hs₀.prog_weaken_empty hne₀ nofun
-    exact ⟨2, hg va, fun _ h => by cases h; exact hva⟩
-  · cases hi.2.2 va (hva.eq_and_hasType_of_hasNoFn (loanMutTys_hasNoFn A)).2.1 with | val hs₀ =>
-    cases stepEval_det_nondiv hev₁ (hg va) hne₁ nofun
-    exact ⟨_, hs₀.prog_weaken_empty, fun _ h => by cases h; exact hva⟩
-
-private theorem ValBindExact.lookup?_symVar_eq {w : Val} {hv : HLLC.Val} (hb : ValBindExact w hv)
-    {Ω₁ Ω₂ : State} {ρ₁ ρ₂ : HLLCEnv}
-    (he₁ : EvalVal Ω₁ ρ₁ w (some hv)) (he₂ : EvalVal Ω₂ ρ₂ w (some hv)) :
-    ∀ σ ∈ w.allSyms, ρ₁.lookup? (symVar σ) = ρ₂.lookup? (symVar σ) := by
-  induction hb with
-  | lit _ => nofun
-  | @sym σ₀ _ hv₀ =>
-    generalize ho₁ : (some hv₀ : Option HLLC.Val) = o₁ at he₁
-    generalize ho₂ : (some hv₀ : Option HLLC.Val) = o₂ at he₂
-    cases he₁; cases he₂; intro σ hσ; simp only [Val.allSyms, List.mem_singleton] at hσ; subst hσ
-    exact ho₁.symm.trans ho₂
-  | pair _ _ ih₀ ih₁ =>
-    generalize ho₁ : (some (_ : HLLC.Val) : Option HLLC.Val) = o₁ at he₁
-    generalize ho₂ : (some (_ : HLLC.Val) : Option HLLC.Val) = o₂ at he₂
-    cases he₁ with | @pair _ _ a₁? b₁? g₁ k₁ => cases he₂ with | @pair _ _ a₂? b₂? g₂ k₂ =>
-    cases a₁? <;> cases b₁? <;> simp [pairHLLCOpt] at ho₁; obtain ⟨rfl, rfl⟩ := ho₁
-    cases a₂? <;> cases b₂? <;> simp [pairHLLCOpt] at ho₂; obtain ⟨rfl, rfl⟩ := ho₂
-    intro σ hσ; rcases List.mem_append.mp hσ with h₀ | h₁; exact ih₀ g₁ g₂ σ h₀; exact ih₁ k₁ k₂ σ h₁
-  | left _ _ ih =>
-    generalize ho₁ : (some (_ : HLLC.Val) : Option HLLC.Val) = o₁ at he₁
-    generalize ho₂ : (some (_ : HLLC.Val) : Option HLLC.Val) = o₂ at he₂
-    cases he₁ with | @left _ _ a₁? g₁ => cases he₂ with | @left _ _ a₂? g₂ =>
-    cases a₁? <;> simp at ho₁; subst ho₁; cases a₂? <;> simp at ho₂; subst ho₂; exact ih g₁ g₂
-  | right _ _ ih =>
-    generalize ho₁ : (some (_ : HLLC.Val) : Option HLLC.Val) = o₁ at he₁
-    generalize ho₂ : (some (_ : HLLC.Val) : Option HLLC.Val) = o₂ at he₂
-    cases he₁ with | @right _ _ a₁? g₁ => cases he₂ with | @right _ _ a₂? g₂ =>
-    cases a₂? <;> simp at ho₂; subst ho₂; cases a₁? <;> simp at ho₁; subst ho₁; exact ih g₁ g₂
-  | borrowMut _ _ ih => cases he₁ with | borrowMut _ g₁ => cases he₂ with | borrowMut _ g₂ => exact ih g₁ g₂
-  | loanShr _ _ ih => cases he₁ with | loanShr _ g₁ => cases he₂ with | loanShr _ g₂ => exact ih g₁ g₂
-
 private theorem projOutput_expandShrLoans_props {prog : HLLC.Prog} {Ω : State} {τ : Ty}
     {v₀ : Val} {A_o : RegionVar → List Val} {As : List RegionAbs} {sub : IdSubst} {hv : HLLC.Val}
     (hout : ProjOutput Ω τ v₀ A_o) (hv_wt : HLLC.ValHasType prog hv (eraseTySharp τ))
@@ -3757,64 +3315,14 @@ private theorem projOutputList_expandShrLoans_props {prog : HLLC.Prog} {Ω : Sta
         · exact ⟨v₀, List.mem_cons_self, hs₀ σ' (.inr ⟨ρ', w', hm₀, hc⟩)⟩
         · obtain ⟨u, hu, hs⟩ := hs_tl σ' (.inr ⟨ρ', w', hm₁, hc⟩); exact ⟨u, List.mem_cons_of_mem _ hu, hs⟩
 
-private theorem AlphaVal.eq_of_hasNoFn {prog : HLLC.Prog} {v₀ v₁ : HLLC.Val} {τ : HLLC.Ty}
-    (hα : AlphaVal v₀ v₁) (ht : HLLC.ValHasType prog v₀ τ) (hnf : hllcTyHasNoFn τ = Bool.true) :
-    v₀ = v₁ := by
-  induction τ generalizing v₀ v₁ with
-  | bool | int | unit => cases ht <;> cases hα <;> rfl
-  | pair _ _ ih₀ ih₁ =>
-    simp only [hllcTyHasNoFn, Bool.and_eq_true] at hnf
-    cases ht with | pair a₀ b₀ => cases hα with | pair g₀ g₁ => rw [ih₀ g₀ a₀ hnf.1, ih₁ g₁ b₀ hnf.2]
-  | sum _ _ ih₀ ih₁ =>
-    simp only [hllcTyHasNoFn, Bool.and_eq_true] at hnf
-    cases ht with
-    | inl a₀ => cases hα with | inl g => exact congrArg HLLC.Val.inl (ih₀ g a₀ hnf.1)
-    | inr b₀ => cases hα with | inr g => exact congrArg HLLC.Val.inr (ih₁ g b₀ hnf.2)
-  | fn _ _ _ _ => simp [hllcTyHasNoFn] at hnf
-
-private theorem AlphaVal.to_typedProgValRel_of_firstOrder {prog : HLLC.Prog}
-    (hprog : HLLC.ProgWellTyped prog) {τ : HLLC.Ty} {v₀ v₁ : HLLC.Val}
-    (hfo : hllcTyFirstOrder τ = Bool.true) (ht₀ : HLLC.ValHasType prog v₀ τ)
-    (ht₁ : HLLC.ValHasType prog v₁ τ) (hα : AlphaVal v₀ v₁) :
-    TypedProgValRel prog τ v₀ v₁ := by
-  induction τ generalizing v₀ v₁ with
-  | bool | int | unit => cases ht₀ <;> cases hα <;> exact ⟨rfl, by assumption⟩
-  | pair _ _ ih₀ ih₁ =>
-    simp only [hllcTyFirstOrder, Bool.and_eq_true] at hfo
-    cases ht₀ with | pair a₀ b₀ => cases ht₁ with | pair a₁ b₁ => cases hα with | pair g₀ g₁ =>
-      exact ⟨_, _, _, _, rfl, rfl, ih₀ hfo.1 a₀ a₁ g₀, ih₁ hfo.2 b₀ b₁ g₁⟩
-  | sum _ _ ih₀ ih₁ =>
-    simp only [hllcTyFirstOrder, Bool.and_eq_true] at hfo
-    cases ht₀ with
-    | inl a₀ => cases hα with | inl g => cases ht₁ with | inl a₁ => exact .inl ⟨_, _, rfl, rfl, ih₀ hfo.1 a₀ a₁ g⟩
-    | inr b₀ => cases hα with | inr g => cases ht₁ with | inr b₁ => exact .inr ⟨_, _, rfl, rfl, ih₁ hfo.2 b₀ b₁ g⟩
-  | fn τ_a τ_r _ _ =>
-    simp only [hllcTyFirstOrder, Bool.and_eq_true] at hfo
-    cases ht₀ with | lam hb₀ => cases hα with | @lam x₀ x₁ b₀ b₁ g =>
-    have hstep : ∀ {f₁ f₂ : HLLC.Val} (hf₁ : HLLC.ValHasType prog f₁ (.fn τ_a τ_r))
-        (hα_f : AlphaVal f₁ f₂) (va : HLLC.Val) (m₁ : Nat) (res : HLLC.Result),
-        TypedProgValRel prog τ_a va va → res ≠ .div →
-        HLLC.StepEval prog m₁ (.app (.val f₁) (.val va)) res →
-        ∃ m₂, HLLC.StepEval prog m₂ (.app (.val f₂) (.val va)) res ∧
-          (∀ o, res = .val o → TypedProgValRel prog τ_r o o) := by
-      intro f₁ f₂ hf₁ hα_f va m₁ res hva hne hev
-      have hva_ty := (hva.eq_and_hasType_of_hasNoFn hfo.1).2.2
-      obtain ⟨res₂, hs₂, hr⟩ := (AlphaExpr.app (.val hα_f) (.val (.refl_of_valHasType hva_ty))).stepEval hprog hev
-      cases res with
-      | div => exact False.elim (hne rfl)
-      | panic => cases hr; exact ⟨m₁, hs₂, nofun⟩
-      | val o =>
-        cases hr with | val ho_α =>
-        have ho_ty := stepEval_valHasType hprog (.app (.val hf₁) (.val hva_ty)) hev
-        obtain rfl := ho_α.eq_of_hasNoFn ho_ty hfo.2
-        exact ⟨m₁, hs₂, fun _ h => by cases h; exact .of_valHasType_firstOrder hprog (hllcTyFirstOrder_of_hasNoFn hfo.2) ho_ty⟩
-    exact ⟨⟨_, _, rfl⟩, ⟨x₁, b₁, rfl⟩, hstep (.lam hb₀) (AlphaVal.lam g), hstep ht₁ (AlphaVal.lam g).symm⟩
-
 private theorem stepEval_shiftVars_initSymWrapHLLC_typedEvalEquiv {prog : HLLC.Prog}
-    (hprog : HLLC.ProgWellTyped prog) {fd : FunDecl} {fd_hllc : HLLC.FunDecl}
+    (hprog : HLLC.ProgWellTyped prog)
+    (hprog_fo : ∀ fd_h ∈ prog,
+      (∀ p ∈ fd_h.params, hllcTyHasNoFn p.2 = Bool.true) ∧ hllcTyFirstOrder fd_h.retTy = Bool.true)
+    {fd : FunDecl} {fd_hllc : HLLC.FunDecl}
     {k_sh : Nat} {sub : IdSubst} {absIds₀ : List AbsId} {paramVals₀ : List Val}
     {As₀ : List RegionAbs} {e_body : HLLC.Expr} {hvs : List HLLC.Val}
-    (hfd_wt : HLLC.FunWellTyped prog fd_hllc) (hfo_ret : hllcTyFirstOrder fd_hllc.retTy = Bool.true)
+    (hfd_wt : HLLC.FunWellTyped prog fd_hllc) (hbody_synth : SynthCont fd_hllc.body)
     (hinj : sub.Injective) (hvar : sub.var = id)
     (hparams_fd : fd_hllc.params = fd.params.map (fun (x, τ) => (progVar x, eraseTySharp τ)))
     (hbody_sh : (fd_hllc.shiftVars k_sh).body = initSymWrapHLLC (fd.shiftVars k_sh) absIds₀ paramVals₀ As₀ e_body)
@@ -3824,23 +3332,17 @@ private theorem stepEval_shiftVars_initSymWrapHLLC_typedEvalEquiv {prog : HLLC.P
       (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs))
       (((initSymWrapHLLC (fd.shiftVars k_sh) absIds₀ paramVals₀ As₀ e_body).applySubst sub).substMany
         (((fd.shiftVars k_sh).params.map (fun p => progVar p.1)).zip hvs)) := by
-  have hty₀ : HLLC.HasType prog [] (fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip hvs)) fd_hllc.retTy :=
-    HLLC.HasType.substMany ((List.append_nil fd_hllc.params).symm ▸ hfd_wt) (listForall₂_to_hllc hvs_wt)
-  have hty₁ : HLLC.HasType prog [] (((initSymWrapHLLC (fd.shiftVars k_sh) absIds₀ paramVals₀ As₀ e_body).applySubst sub).substMany
-      (((fd.shiftVars k_sh).params.map (fun p => progVar p.1)).zip hvs)) fd_hllc.retTy := by
-    rw [substMany_shiftVars_initSymWrapHLLC_eq hinj hvar hparams_fd hbody_sh hparams_sh hvs_wt]
-    exact HasType.renameVars (hinj.comp (IdSubst.Injective.ofShiftVar k_sh)).applyHLLCVar hty₀
-  refine ⟨⟨fun ⟨n, hp₀⟩ => ?_, fun ⟨n, hp₁⟩ => ?_⟩, fun n v₀ hv₀ => ?_, fun n v₁ hv₁ => ?_⟩
-  · obtain ⟨_, hp₁, hr⟩ := stepEval_shiftVars_initSymWrapHLLC_fwd hprog hfd_wt hinj hvar hparams_fd hbody_sh hparams_sh hvs_wt hp₀
-    cases hr; exact ⟨n, hp₁⟩
-  · obtain ⟨_, hp₀, hr⟩ := stepEval_shiftVars_initSymWrapHLLC_bwd hprog hfd_wt hinj hvar hparams_fd hbody_sh hparams_sh hvs_wt hp₁
-    cases hr; exact ⟨n, hp₀⟩
-  · obtain ⟨_, hv₁, hr⟩ := stepEval_shiftVars_initSymWrapHLLC_fwd hprog hfd_wt hinj hvar hparams_fd hbody_sh hparams_sh hvs_wt hv₀
-    cases hr with | val hα =>
-    exact ⟨n, _, hv₁, hα.to_typedProgValRel_of_firstOrder hprog hfo_ret (stepEval_valHasType hprog hty₀ hv₀) (stepEval_valHasType hprog hty₁ hv₁)⟩
-  · obtain ⟨_, hv₀, hr⟩ := stepEval_shiftVars_initSymWrapHLLC_bwd hprog hfd_wt hinj hvar hparams_fd hbody_sh hparams_sh hvs_wt hv₁
-    cases hr with | val hα =>
-    exact ⟨n, _, hv₀, hα.to_typedProgValRel_of_firstOrder hprog hfo_ret (stepEval_valHasType hprog hty₀ hv₀) (stepEval_valHasType hprog hty₁ hv₁)⟩
+  let sub' := sub.comp (IdSubst.ofShiftVar k_sh)
+  have hinj' : sub'.Injective := hinj.comp (IdSubst.Injective.ofShiftVar k_sh)
+  have hnf := params_hasNoFn_of_eq hparams_fd
+  have hvs_fix : ∀ v ∈ hvs, v.applySubst sub' = v := fun v hv =>
+    HLLC.Val.applySubst_eq_self_of_hasNoLam _ (noLam_of_forall₂_valHasType hvs_wt (fun τ hτ => by
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hτ; exact hnf p hp) v hv)
+  have hmap : (fd_hllc.applySubst sub').params.map Prod.fst = fd_hllc.params.map fun p => sub'.applyHLLCVar p.1 := by
+    rw [HLLC.FunDecl.applySubst_params, List.map_map]; exact List.map_congr_left fun ⟨_, _⟩ _ => rfl
+  rw [substMany_shiftVars_initSymWrapHLLC_eq hinj hvar hparams_fd hbody_sh hparams_sh hvs_wt,
+    ← HLLC.FunDecl.applySubst_body_substMany_of_fixed hinj' fd_hllc hvs hvs_fix, hmap, HLLC.FunDecl.applySubst_body]
+  exact SynthExpr.typedEvalEquiv_applySubst_substMany hprog hprog_fo hinj' hbody_synth.synth hfd_wt hnf hvs_wt
 
 private theorem typedProgValRel_mkTupleTy_inv {prog : HLLC.Prog} :
     ∀ {τs : List HLLC.Ty} {bs₁ : List HLLC.Val} {v₀ : HLLC.Val},
@@ -4362,21 +3864,13 @@ theorem body_contsWellTyped_and_synthConts {prog_hllc : HLLC.Prog}
     · rw [hk_p]; exact ⟨.panic, fun _ => rfl⟩
     · exact hrel.preserves_synthCont (.of_finalContHLLC fd absIds)
 
-private theorem body_contWellTyped_and_synthCont {prog : Prog} {prog_hllc : HLLC.Prog}
-    {fd : FunDecl} {absIds : List AbsId} {A_ext : RegionVar → List Val}
-    {paramVals : List Val} {Ω₀ : State} {S : List (Outcome × State)} {K : List HLLC.Expr} {e_body : HLLC.Expr}
-    (hsig : ProgSigsMatch prog prog_hllc)
-    (hinit : InitSym fd absIds A_ext paramVals Ω₀)
-    (heval : SymEvalStmtHLLC prog prog_hllc Ω₀ fd.body S K e_body)
-    (hlen : S.length = K.length)
-    (hpost : ∀ i (hi : i < S.length),
-      (∃ Ω_p, S[i] = (.panic, Ω_p) ∧ K[i]'(hlen ▸ hi) = .panic) ∨
-      (∃ Ω' Ω₁, S[i] = (.ret, Ω') ∧ FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧
-        StateRelHLLC Ω' Ω₁ (finalContHLLC fd absIds) (K[i]'(hlen ▸ hi)))) :
-    ContWellTyped prog_hllc Ω₀ e_body (eraseReturnTy fd) ∧ SynthCont e_body :=
-  have h := body_contsWellTyped_and_synthConts (prog_hllc := prog_hllc) hinit hlen hpost
-  ⟨fun _ hw₀ => symEvalStmtHLLC_hasType hsig heval h.1 hw₀, heval.preserves_synthCont h.2⟩
 
+theorem BorrowChecksHLLC.synthCont_body {prog : Prog} {prog_hllc : HLLC.Prog} {fd : FunDecl}
+    {fd_hllc : HLLC.FunDecl} (hbc : BorrowChecksHLLC prog prog_hllc fd fd_hllc) : SynthCont fd_hllc.body := by
+  obtain ⟨absIds, _, paramVals, Ω₀, _, _, e_body, hinit, heval, hlen, _, _, hbody, _, _, _, hbranches⟩ := hbc
+  rw [hbody]
+  exact SynthCont.of_initSymWrapHLLC fd absIds paramVals Ω₀.abs
+    (heval.preserves_synthCont (body_contsWellTyped_and_synthConts (prog_hllc := prog_hllc) hinit hlen hbranches).2)
 private theorem ValBindExact.lookup?_bindValSymsEnv_sym {w : Val} {hv : HLLC.Val}
     (hb : ValBindExact w hv) {Ω : State} {ρ₀ : HLLCEnv} (hev : EvalVal Ω ρ₀ w (some hv))
     (ρ : HLLCEnv) (σ : SymId) :
@@ -4613,7 +4107,7 @@ private theorem findAbs?_of_mem_allUniqueAbs {Ω : State} {B : RegionAbs}
         simp [hne, ih hnd' htl]
   exact haux Ω.abs hall hm
 
-private theorem Val.hasNoDeadLeaves_applySubst (sub : IdSubst) : ∀ v : Val, (v.applySubst sub).hasNoDeadLeaves = v.hasNoDeadLeaves
+theorem Val.hasNoDeadLeaves_applySubst (sub : IdSubst) : ∀ v : Val, (v.applySubst sub).hasNoDeadLeaves = v.hasNoDeadLeaves
   | .lit _ | .sym _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
   | .pair a b => by simp [Val.applySubst, Val.hasNoDeadLeaves, Val.hasNoDeadLeaves_applySubst sub a, Val.hasNoDeadLeaves_applySubst sub b]
   | .left u _ | .right u _ | .borrowMut _ u | .loanShr _ u => Val.hasNoDeadLeaves_applySubst sub u
@@ -4770,7 +4264,6 @@ private theorem callSymbolic_entry_callee_equiv {prog : HLLC.Prog}
     {absIds₀ : List AbsId} {A_ext₀ : RegionVar → List Val} {paramVals₀ : List Val}
     {Ω_init Ω_f : State} {e_body : HLLC.Expr} {S₂_fr : EnvState} {hvs : List HLLC.Val}
     (hfd_wt : HLLC.FunWellTyped prog fd_hllc)
-    (hfo_ret : hllcTyFirstOrder fd_hllc.retTy = Bool.true)
     (hinit : InitSym (fd.shiftVars k_sh) absIds₀ A_ext₀ paramVals₀ Ω_init)
     (hregs : ∀ p ∈ (fd.shiftVars k_sh).params, ∀ ρ ∈ p.2.allRegions, ρ ∈ (fd.shiftVars k_sh).regions)
     (hcall : CallFrameSubst sub Ω_init Ω_f) (hvar : sub.var = id)
@@ -4779,7 +4272,7 @@ private theorem callSymbolic_entry_callee_equiv {prog : HLLC.Prog}
     (hbody_sh : (fd_hllc.shiftVars k_sh).body = initSymWrapHLLC (fd.shiftVars k_sh) absIds₀ paramVals₀ Ω_init.abs e_body)
     (hparams_sh : (fd_hllc.shiftVars k_sh).params = (fd.shiftVars k_sh).params.map (fun (x, τ) => (progVar x, eraseTySharp τ)))
     (he_wt : ContWellTyped prog Ω_init e_body (eraseReturnTy (fd.shiftVars k_sh)))
-    (he_synth : SynthCont e_body)
+    (he_synth : SynthCont e_body) (hbody_synth : SynthCont fd_hllc.body)
     (hΩ₂_fr : S₂_fr.Ω = Ω_f.union (Ω_init.applySubst sub)) (hsem₂_fr : S₂_fr.TypedSemWF prog)
     (hvs_wt : List.Forall₂ (HLLC.ValHasType prog) hvs (fd_hllc.params.map Prod.snd))
     (hparams_lk : List.Forall₂ (fun x hv => S₂_fr.ρ.lookup? (progVar x) = some hv) ((fd.shiftVars k_sh).params.map Prod.fst) hvs)
@@ -4803,7 +4296,7 @@ private theorem callSymbolic_entry_callee_equiv {prog : HLLC.Prog}
       refine ⟨hl, ?_, (List.nodup_cons.mp hv).2⟩
       simp only [FunDecl.initSymState, State.pushAbsList, State.set, State.abs_bindBotVars, State.abs_bindVars, State.empty, List.nil_append, hAi, List.map_map]
       exact (List.map_congr_left (g := Prod.fst) fun ⟨_, _⟩ _ => rfl).trans (List.map_fst_zip (Nat.le_of_eq hl))
-  have hstep₀ := hret_fd ▸ stepEval_shiftVars_initSymWrapHLLC_typedEvalEquiv hprog hfd_wt hfo_ret hcall.inj hvar hparams_fd hbody_sh hparams_sh hvs_wt
+  have hstep₀ := hret_fd ▸ stepEval_shiftVars_initSymWrapHLLC_typedEvalEquiv hprog hprog_fo hfd_wt hbody_synth hcall.inj hvar hparams_fd hbody_sh hparams_sh hvs_wt
   rw [initSymWrapHLLC_applySubst_eq hvar fd' absIds₀ Ω_init.abs e_body hbe_raw] at hstep₀
   have hstep₁ := hstep₀.trans_stepEquiv (stepEquiv_substMany_initSymWrapHLLC prog fd' (absIds₀.map sub.absId) _ [] hvs (e_body.applySubst sub)
     hlen_p (List.nodup_append.mp hnod_r).1 (hbe.imp fun hb => by rw [hb.expandShrLoans_eq_self []]; exact hb.toValLiveAgree))
@@ -4850,7 +4343,7 @@ private theorem callSymbolic_entry_callee_equiv {prog : HLLC.Prog}
     (S₁ := { Ω := S₂_fr.Ω, ρ := bindInitAbsEnv (absIds₀.map sub.absId) S₂_fr.ρ })
     hsem₂_fr.toSemWF rfl (he_synth.applySubst hcall.inj) (hΩ₂_fr.symm ▸ he_wt.frame_applySubst hcall.inj Ω_f)
     (fun id w hg hb => let ⟨hv, hlk, hty⟩ := hsem₂_fr.env_wt id w hg hb
-      ⟨hv, hlk, (lookup?_bindInitAbsEnv_of_ne_backVar _ _ (identToHLLC_ne_backVar id)).trans hlk, valHasType_weaken_noFn_cs hty (eraseTySharp_hasNoFn w.ty)⟩)
+      ⟨hv, hlk, (lookup?_bindInitAbsEnv_of_ne_backVar _ _ (identToHLLC_ne_backVar id)).trans hlk, valHasType_weaken_noFn hty (eraseTySharp_hasNoFn w.ty)⟩)
     (fun σ τ_s hc => let ⟨hv, hlk, _⟩ := hsem₂_fr.sym_wt σ τ_s hc
       ⟨hv, hlk, (lookup?_bindInitAbsEnv_of_ne_backVar _ _ (symVar_ne_backVar σ)).trans hlk⟩)
     (fun A' hA' => ?_)).symm
@@ -4927,7 +4420,7 @@ private theorem callSymbolic_entry_phase1_hllc {prog_hllc : HLLC.Prog}
       | nil => cases he; exact .nil
       | @cons _ τ _ _ hh _ ih =>
         cases he with | cons heh het =>
-        exact .cons (valHasType_weaken_noFn_cs (hh.props_hllc.2 (hs _ List.mem_cons_self) hsf_shr hc_n.wf_m.wf_Ω.allUniqueAbs hc_n.wf_m.uniqueLoanShr heh) (eraseTySharp_hasNoFn τ))
+        exact .cons (valHasType_weaken_noFn (hh.props_hllc.2 (hs _ List.mem_cons_self) hsf_shr hc_n.wf_m.wf_Ω.allUniqueAbs hc_n.wf_m.uniqueLoanShr heh) (eraseTySharp_hasNoFn τ))
           (ih (fun w hw => hs w (.tail _ hw)) het)
     exact haux hwt_m hsf_m hevs_m
   have hnod_r := (List.nodup_cons.mp hnodupVars).2
@@ -4987,7 +4480,7 @@ private theorem baseState_env_props {Ω_m : State} {fd' : FunDecl} {pvs : List V
       · exact .inl hm
       · obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hw; exact .inr (hnd _ (List.of_mem_zip hp).2)
 
-private theorem semWF_of_isConcrete_cs {prog_hllc : HLLC.Prog} {S : EnvState}
+theorem EnvState.SemWF.of_isConcrete {prog_hllc : HLLC.Prog} {S : EnvState}
     (hc : S.isConcrete) (hwf : S.WF) : S.SemWF prog_hllc := by
   refine ⟨hwf, fun σ τ h => ?_, fun A hA => by rw [hc.1] at hA; nomatch hA⟩
   rcases h with ⟨id, w, hg, hs⟩ | ⟨A, hA, _, _, _⟩
@@ -4995,6 +4488,34 @@ private theorem semWF_of_isConcrete_cs {prog_hllc : HLLC.Prog} {S : EnvState}
       intro u; induction u <;> simp_all [Val.isConcrete, Val.containsSymWithTy]
     exact False.elim (hno (hc.2 id w hg) hs)
   · rw [hc.1] at hA; nomatch hA
+
+/-- Every non-`.bot` binding of a valid initial symbolic state (`InitSym`) has no dead leaves. -/
+theorem InitSym.hasNoDeadLeaves {fd : FunDecl} {absIds : List AbsId} {A_ext : RegionVar → List Val}
+    {paramVals : List Val} {Ω₀ : State} (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
+    ∀ id w, Ω₀ id = some w → w.isBot = Bool.false → w.hasNoDeadLeaves = Bool.true := by
+  cases hinit with
+  | mk _ _ _ hparams _ _ _ _ =>
+    intro id w hg hb
+    rcases (baseState_env_props (Ω_m := State.empty) (projOutputList_hasNoDeadLeaves hparams)
+      (fun _ _ => State.empty_apply _)).2 id w hg hb with he | hnd
+    · rw [State.empty_apply] at he; cases he
+    · exact hnd
+
+/-- No dead leaves on the non-`.bot` bindings of a framed state `Ω_f ∪ Ω[sub]`. -/
+theorem State.union_applySubst_hasNoDeadLeaves {Ω_f Ω : State} {sub : IdSubst} (hinj : sub.Injective)
+    (hnd_f : ∀ id w, Ω_f id = some w → w.isBot = Bool.false → w.hasNoDeadLeaves = Bool.true)
+    (hnd : ∀ id w, Ω id = some w → w.isBot = Bool.false → w.hasNoDeadLeaves = Bool.true) :
+    ∀ id w, (Ω_f.union (Ω.applySubst sub)) id = some w → w.isBot = Bool.false →
+      w.hasNoDeadLeaves = Bool.true := by
+  intro id w hg hb
+  rw [State.union_apply] at hg
+  cases hr : (Ω.applySubst sub) id with
+  | none => rw [hr, Option.none_or] at hg; exact hnd_f id w hg hb
+  | some w' =>
+    rw [hr, Option.some_or] at hg; cases hg
+    obtain ⟨i, v, -, hv, rfl⟩ := State.applySubst_apply_of_some hinj hr
+    rw [Val.isBot_applySubst] at hb
+    rw [Val.hasNoDeadLeaves_applySubst]; exact hnd i v hv hb
 
 private theorem projOutputList_applySubst_hasNoDeadLeaves_cs {Ω : State} {τs : List Ty}
     {vs : List Val} {A : RegionVar → List Val} (sub : IdSubst)
@@ -5063,7 +4584,7 @@ private theorem callSymbolic_entry_phase2_hllc {prog_hllc : HLLC.Prog}
   subst hAs_new
   have hb_props := baseState_env_props (projOutputList_applySubst_hasNoDeadLeaves_cs sub hparams₀) hvars_mid
   obtain ⟨ρ_fp', hr_al, hsem_al, hp_al, _, hb_al⟩ := alignMid_typedSemWF (S_fp := { Ω := Ω_base.pushAbsList As_all, ρ := ρ_fp }) hc_n hSa_env
-    ((hrel₂.trans hr_fp).preserves_semWF (semWF_of_isConcrete_cs hS₂_l hS₂_wf))
+    ((hrel₂.trans hr_fp).preserves_semWF (EnvState.SemWF.of_isConcrete hS₂_l hS₂_wf))
     (fun id w hg => by rw [State.pushAbsList_apply]; exact hb_props.1 id w hg)
     (fun A hA => by simp [Ω_base, State.pushAbsList, State.set, State.abs_bindBotVars, State.abs_bindVars, hA])
     (fun id w hg hb => hb_props.2 id w (by rwa [State.pushAbsList_apply] at hg) hb)
@@ -5133,23 +4654,6 @@ private theorem callSymbolic_entry_phase2_hllc {prog_hllc : HLLC.Prog}
       rw [FunDecl.initSymState_applySubst hinj, hinit_ren, hA_in₀, map_applySubst_zip_regions sub absIds₀ fd'.regions A_ext₀ A_out_params₀]
       simp [inPs, FunDecl.initSymState, State.pushAbsList, State.set, State.abs_bindBotVars, State.abs_bindVars, State.empty]
     exact hi_abs A (List.mem_append_right _ (hEq_in ▸ hA))
-
-private theorem hllcVal_applySubst_eq_self_of_hasNoFn {prog : HLLC.Prog} {hv : HLLC.Val} {τ : HLLC.Ty}
-    (sub : IdSubst) (hty : HLLC.ValHasType prog hv τ) (hno : hllcTyHasNoFn τ = Bool.true) :
-    hv.applySubst sub = hv := by
-  induction τ generalizing hv with
-  | bool | int | unit => cases hty <;> rfl
-  | pair _ _ ih₀ ih₁ =>
-    cases hty with | pair h₀ h₁ =>
-      simp only [hllcTyHasNoFn, Bool.and_eq_true] at hno
-      change (.pair _ _) = HLLC.Val.pair _ _
-      exact congr (congrArg HLLC.Val.pair (ih₀ h₀ hno.1)) (ih₁ h₁ hno.2)
-  | sum _ _ ih₀ ih₁ =>
-    simp only [hllcTyHasNoFn, Bool.and_eq_true] at hno
-    cases hty with
-    | inl h₀ => exact congrArg HLLC.Val.inl (ih₀ h₀ hno.1)
-    | inr h₁ => exact congrArg HLLC.Val.inr (ih₁ h₁ hno.2)
-  | fn _ _ => simp [hllcTyHasNoFn] at hno
 
 private theorem expr_applySubst_congr_nonLoan {sub₁ sub₂ : IdSubst}
     (hsym : sub₁.sym = sub₂.sym) (habs : sub₁.absId = sub₂.absId)
@@ -6146,7 +5650,7 @@ private theorem post_call_target_env {prog_hllc : HLLC.Prog} {fd' fd : FunDecl}
     have := h3 σ (hσ.imp (fun hv => by rwa [Val.applySubst_idSubst]) fun ⟨ρ₀, w, hw, hc⟩ =>
       ⟨ρ₀, w, List.mem_map.mpr ⟨w, hw, Val.applySubst_idSubst w⟩, hc⟩)
     rwa [Val.applySubst_idSubst] at this
-  refine ⟨ρ_t, hrel_t, ⟨hrel_t.preserves_semWF (semWF_of_isConcrete_cs hS₄_l hS₄_wf), fun id w hg hnb => ?_⟩,
+  refine ⟨ρ_t, hrel_t, ⟨hrel_t.preserves_semWF (EnvState.SemWF.of_isConcrete hS₄_l hS₄_wf), fun id w hg hnb => ?_⟩,
     hlk_id, hlk_ret_t, hlk_sym, hlk_back, hbacks_t, hsym_old, hev_t, hev_t_e, hbe, fun σ hσ => (hfresh_e σ hσ).1, hmem_e⟩
   by_cases hr : id = .var fd'.retVar
   · subst hr; rw [hΩt_ret] at hg; cases hg
@@ -6396,7 +5900,7 @@ private theorem popReturn_hllc {prog_hllc : HLLC.Prog} {S₄_l S_n_a : EnvState}
     · simpa [EnvState.stepTo, herase_eq, ρ_er] using hwrite
   obtain ⟨S₅_l, hpop_l, hrel₅⟩ := PopReturnEnv.preserves_rel hS₄_wf hrel_t hpop_r
   have hsem₅ := hrel₅.preserves_semWF (prog_hllc := prog_hllc)
-    (semWF_of_isConcrete_cs (hpop_l.to_llbc_of_isConcrete hS₄_l).1 (hpop_l.preserves_wf hS₄_wf))
+    (EnvState.SemWF.of_isConcrete (hpop_l.to_llbc_of_isConcrete hS₄_l).1 (hpop_l.preserves_wf hS₄_wf))
   have henv₅ := overwrite_and_save_envWT (S' := { Ω := Ω_abs, ρ := ρ_er })
     (erase_retVar_typedSemWF hsem_t hnone_abs hS_er) hsem₅ hres hlook hoverwrite hupd hnd_out hty_eq hwrite
   refine ⟨S₅_l, _, m_out, hv_root, hpop_l, hrel₅, ⟨hsem₅, henv₅⟩, hs_upd, by simp, fun id hr hne hnu => ?_,
@@ -6442,7 +5946,7 @@ private theorem post_call_final_typedEvalEquiv {prog_hllc : HLLC.Prog}
     hsem₅.toSemWF rfl hk_synth hk_wt (fun id w hg hnb => ?_) (fun σ τ_s hc => ?_) (fun A hA => ?_)
   · obtain ⟨hv, hlk, hwt⟩ := hsem₅.env_wt id w hg hnb
     dsimp only at hg hlk ⊢
-    refine ⟨hv, hlk, ?_, valHasType_weaken_noFn_cs hwt (eraseTySharp_hasNoFn w.ty)⟩
+    refine ⟨hv, hlk, ?_, valHasType_weaken_noFn hwt (eraseTySharp_hasNoFn w.ty)⟩
     by_cases hr : id = .var dest.rootVar
     · subst hr; simp only [identToHLLC] at hlk ⊢; rw [hroot₅] at hlk; cases hlk
       exact lookup?_applyCallSymbolicPostEnv_progVar_self IdSubst.idSubst dest fd As v_out v_p u hv_p hv_ret hv_root bs₀ ρ_a
@@ -6609,7 +6113,7 @@ theorem callSymbolic_hllc_preserves {prog : Prog} {prog_hllc : HLLC.Prog}
   have hsig : ProgSigsMatch prog prog_hllc := progSigsMatch_of_forall₂_borrowChecksHLLC hbc
   obtain ⟨fd_hllc, hfind_h, hbc_fd⟩ := findFun_of_borrowChecksHLLC hbc hfd
   have hbc_fd' := hbc_fd
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hparams_fd, hret_fd₀, _⟩ := hbc_fd'
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hparams_fd, _, _⟩ := hbc_fd'
   obtain ⟨absIds₀, A_ext₀, paramVals₀, Ω_init, S_body, K_body, e_body, hinit, heval_body, hlen_body,
     hparams_regs, hret_regs, hbody_sh, _, hparams_sh, hret_sh, hbranches⟩ :=
     BorrowChecksHLLC.shiftVars S_l.Ω.freshVarShift hbc_fd
@@ -6646,8 +6150,8 @@ theorem callSymbolic_hllc_preserves {prog : Prog} {prog_hllc : HLLC.Prog}
       (fun ⟨_, _⟩ _ => rfl : ∀ p ∈ fd.params, (Prod.snd ∘ fun (x, τ) => (progVar x, eraseTySharp τ)) p = (eraseTySharp ∘ Prod.snd) p)]
     exact hvs_wt
   have hcallee := callSymbolic_entry_callee_equiv hprog hprog_fo (borrowChecksHLLC_funWellTyped hsig hbc_fd)
-    (by rw [hret_fd₀]; exact eraseReturnTy_firstOrder fd) hinit hparams_regs hcall hvar hparams_fd hret_sh hbody_sh hparams_sh
-    he_wt he_synth hΩ₂_fr hsem₂_fr hvs_wt' hparams_lk₂ hid_in
+    hinit hparams_regs hcall hvar hparams_fd hret_sh hbody_sh hparams_sh
+    he_wt he_synth (BorrowChecksHLLC.synthCont_body hbc_fd) hΩ₂_fr hsem₂_fr hvs_wt' hparams_lk₂ hid_in
   have hres_n : ResolvePlace S_n_a.Ω .mut dest h := resolvePlace_of_pushAbsList_ne_imm (by decide) hres
   have hnotAbs := hres.insideAbs_false_of_ne_imm (by decide)
   have hlook_n : S_n_a.Ω.lookup h = some v_p := by rw [← lookup_pushAbsList_of_insideAbs_false As hnotAbs]; exact hlook
@@ -6807,7 +6311,7 @@ theorem callee_entry_hllc_nil_params {prog : Prog} {prog_hllc : HLLC.Prog} {fd :
   have hsig : ProgSigsMatch prog prog_hllc := progSigsMatch_of_forall₂_borrowChecksHLLC hbc
   obtain ⟨fd_hllc, hfind_h, hbc_fd⟩ := findFun_of_borrowChecksHLLC hbc hfd
   have hbc_fd' := hbc_fd
-  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hparams_fd, hret_fd₀, _⟩ := hbc_fd'
+  obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hparams_fd, _, _⟩ := hbc_fd'
   obtain ⟨absIds₀, A_ext₀, paramVals₀, Ω_init, S_body, K_body, e_body, hinit, heval_body, hlen_body,
     hparams_regs, _, hbody_sh, _, hparams_sh, hret_sh, hbranches⟩ := BorrowChecksHLLC.shiftVars 0 hbc_fd
   have hΩeq : fd.initSymState [] [] =
@@ -6832,8 +6336,8 @@ theorem callee_entry_hllc_nil_params {prog : Prog} {prog_hllc : HLLC.Prog} {fd :
   have hvs_wt' : List.Forall₂ (HLLC.ValHasType prog_hllc) [] (fd_hllc.params.map Prod.snd) := by
     rw [hparams_fd, hparams]; exact .nil
   have hcallee := callSymbolic_entry_callee_equiv hprog hprog_fo (borrowChecksHLLC_funWellTyped hsig hbc_fd)
-    (by rw [hret_fd₀]; exact eraseReturnTy_firstOrder fd) hinit hparams_regs hcall hvar hparams_fd hret_sh hbody_sh hparams_sh
-    he_wt he_synth hΩ₂_fr hsem₂_fr hvs_wt' hparams_lk₂ hid_in
+    hinit hparams_regs hcall hvar hparams_fd hret_sh hbody_sh hparams_sh
+    he_wt he_synth (BorrowChecksHLLC.synthCont_body hbc_fd) hΩ₂_fr hsem₂_fr hvs_wt' hparams_lk₂ hid_in
   exact ⟨fd_hllc, _, Ω_init, sub, S₂_fr, S_body, K_body, e_body, hfind_h, by rw [hparams_fd, hparams]; rfl, hcall, hord,
     hΩ₂_fr, hsem₂_fr, hrel₂_fr, heval_body, hleaves_wt, hleaves_synth, hcallee⟩
 

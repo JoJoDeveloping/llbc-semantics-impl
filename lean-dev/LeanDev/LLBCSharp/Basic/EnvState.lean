@@ -269,14 +269,6 @@ def RegionAbs.numLoansMut (A : RegionAbs) : Nat :=
 def RegionAbs.numBorrowsMut (A : RegionAbs) : Nat :=
   A.borrowsMut.length
 
-/-- Find the 0-based position of mutable loan `ℓ` among `A.loansMut`. -/
-def RegionAbs.indexOfLoanMut? (A : RegionAbs) (ℓ : Loan) : Option Nat :=
-  A.loansMut.idxOf? ℓ
-
-/-- Find the 0-based position of mutable borrow `ℓ` among `A.borrowsMut`. -/
-def RegionAbs.indexOfBorrowMut? (A : RegionAbs) (ℓ : Loan) : Option Nat :=
-  (A.borrowsMut.map Prod.fst).idxOf? ℓ
-
 /-! ## HLLC Tuple Helpers for Multi-Loan / Multi-Borrow Closures -/
 
 /-- Build a right-nested HLLC tuple expression from a list of expressions. -/
@@ -312,22 +304,6 @@ def letTuple (xs : List Var) (e_tup : HLLC.Expr) (body : HLLC.Expr) (tmpBase : N
     .letIn t e_tup
       (.letIn x (.fst (.var t))
         (letTuple rest (.snd (.var t)) body (tmpBase + 1)))
-
-/-- Insert `x` at 0-based position `i` in `xs`. -/
-def insertAtList {α : Type} (i : Nat) (x : α) : List α → List α
-  | [] => [x]
-  | y :: ys =>
-    match i with
-    | 0 => x :: y :: ys
-    | i' + 1 => y :: insertAtList i' x ys
-
-/-- Remove the element at 0-based position `i` in `xs`. -/
-def removeAtList {α : Type} (i : Nat) : List α → List α
-  | [] => []
-  | y :: ys =>
-    match i with
-    | 0 => ys
-    | i' + 1 => y :: removeAtList i' ys
 
 /-! ## HLLC Runtime Environment (`HLLCEnv`) -/
 
@@ -524,22 +500,7 @@ private theorem exists_mem_of_findSome? {α β : Type} {f : α → Option β} {x
     | some b' => rw [hx] at h; cases h; exact ⟨x, .head _, hx⟩
     | none => rw [hx] at h; obtain ⟨a, ha, hfa⟩ := ih h; exact ⟨a, .tail _ ha, hfa⟩
 
-theorem State.mem_allLoansShr_of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w : Val}
-    (h : Ω.findSharedLoanVal? ℓ = some w) : ℓ ∈ Ω.allLoansShr := by
-  unfold State.findSharedLoanVal? at h
-  simp only [State.allLoansShr, List.mem_append, List.mem_flatMap, RegionAbs.allLoansShr]
-  cases henv : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.findSharedLoan? ℓ) with
-  | some w₀ =>
-    obtain ⟨⟨id, v⟩, hmem, hv⟩ := exists_mem_of_findSome? henv
-    exact .inl ⟨(id, v), hmem, Val.mem_allLoansShr_of_findSharedLoan? hv⟩
-  | none =>
-    rw [henv] at h
-    change Ω.abs.findSome? (fun A => A.vals.findSome? (fun v => v.findSharedLoan? ℓ)) = some w at h
-    obtain ⟨A, hA, hvals⟩ := exists_mem_of_findSome? h
-    obtain ⟨v, hv_mem, hv⟩ := exists_mem_of_findSome? hvals
-    exact .inr ⟨A, hA, v, hv_mem, Val.mem_allLoansShr_of_findSharedLoan? hv⟩
-
-/-! ## Pure Closure Evaluation and Semantic Equivalences (`EvalPureHLLC`, `ClosureEquiv`, `HLLCValEquiv`, `EvalEquiv`) -/
+/-! ## Pure Closure Evaluation and Semantic Equivalences (`EvalPureHLLC`, `ClosureEquiv`) -/
 
 /-- Fuel-free pure evaluation of closed HLLC expressions backed directly by `HLLC.StepEval []`. -/
 inductive EvalPureHLLC (e : HLLC.Expr) : Option HLLC.Val → Prop where
@@ -586,132 +547,12 @@ theorem ClosureEquiv.trans {f₁ f₂ f₃ : HLLC.Val}
     (h₁ : ClosureEquiv f₁ f₂) (h₂ : ClosureEquiv f₂ f₃) : ClosureEquiv f₁ f₃ :=
   fun arg out => (h₁ arg out).trans (h₂ arg out)
 
-/-- Structural equivalence on HLLC values, comparing closures via `ClosureEquiv`. -/
-inductive HLLCValEquiv : HLLC.Val → HLLC.Val → Prop where
-  | lit (l : LeanDev.LLBC.Lit) :
-      HLLCValEquiv (.lit l) (.lit l)
-  | pair {v₀ v₁ w₀ w₁ : HLLC.Val}
-      (h₀ : HLLCValEquiv v₀ w₀) (h₁ : HLLCValEquiv v₁ w₁) :
-      HLLCValEquiv (.pair v₀ v₁) (.pair w₀ w₁)
-  | inl {v w : HLLC.Val} (h : HLLCValEquiv v w) :
-      HLLCValEquiv (.inl v) (.inl w)
-  | inr {v w : HLLC.Val} (h : HLLCValEquiv v w) :
-      HLLCValEquiv (.inr v) (.inr w)
-  | lam {x₁ x₂ : Var} {b₁ b₂ : HLLC.Expr}
-      (hcl : ClosureEquiv (.lam x₁ b₁) (.lam x₂ b₂)) :
-      HLLCValEquiv (.lam x₁ b₁) (.lam x₂ b₂)
-
-theorem HLLCValEquiv.refl : ∀ (v : HLLC.Val), HLLCValEquiv v v
-  | .lit l => .lit l
-  | .pair v₀ v₁ => .pair (.refl v₀) (.refl v₁)
-  | .inl v => .inl (.refl v)
-  | .inr v => .inr (.refl v)
-  | .lam x b => .lam (.refl (.lam x b))
-
-theorem HLLCValEquiv.symm {v₁ v₂ : HLLC.Val} (h : HLLCValEquiv v₁ v₂) : HLLCValEquiv v₂ v₁ := by
-  induction h with
-  | lit l => exact .lit l
-  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
-  | inl _ ih => exact .inl ih
-  | inr _ ih => exact .inr ih
-  | lam hcl => exact .lam hcl.symm
-
-theorem HLLCValEquiv.trans {v₁ v₂ v₃ : HLLC.Val}
-    (h₁ : HLLCValEquiv v₁ v₂) (h₂ : HLLCValEquiv v₂ v₃) : HLLCValEquiv v₁ v₃ := by
-  induction h₁ generalizing v₃ with
-  | lit _ => cases h₂; exact .lit _
-  | pair _ _ ih₀ ih₁ => cases h₂ with | pair g₀ g₁ => exact .pair (ih₀ g₀) (ih₁ g₁)
-  | inl _ ih => cases h₂ with | inl g => exact .inl (ih g)
-  | inr _ ih => cases h₂ with | inr g => exact .inr (ih g)
-  | lam hcl₁ => cases h₂ with | lam hcl₂ => exact .lam (hcl₁.trans hcl₂)
-
 /-- Whether an HLLC value contains no `.lam` closures anywhere in its tree. -/
 def hllcValHasNoLam : HLLC.Val → Bool
   | .lit _ => true
   | .pair v₀ v₁ => hllcValHasNoLam v₀ && hllcValHasNoLam v₁
   | .inl v | .inr v => hllcValHasNoLam v
   | .lam _ _ => false
-
-theorem HLLCValEquiv.eq_of_hasNoLam :
-    ∀ {v₁ v₂ : HLLC.Val}, HLLCValEquiv v₁ v₂ → hllcValHasNoLam v₁ = Bool.true → v₁ = v₂
-  | .lit _, _, .lit _, _ => rfl
-  | .pair _ _, _, .pair h₀ h₁, hnolam => by
-    simp only [hllcValHasNoLam, Bool.and_eq_true] at hnolam
-    rw [h₀.eq_of_hasNoLam hnolam.1, h₁.eq_of_hasNoLam hnolam.2]
-  | .inl _, _, .inl h, hnolam => by
-    dsimp [hllcValHasNoLam] at hnolam
-    rw [h.eq_of_hasNoLam hnolam]
-  | .inr _, _, .inr h, hnolam => by
-    dsimp [hllcValHasNoLam] at hnolam
-    rw [h.eq_of_hasNoLam hnolam]
-  | .lam _ _, _, .lam _, hnolam => by contradiction
-
-theorem HLLCValEquiv.iff_eq_of_hasNoLam {v₁ v₂ : HLLC.Val} (hnolam : hllcValHasNoLam v₁ = Bool.true) :
-    HLLCValEquiv v₁ v₂ ↔ v₁ = v₂ :=
-  ⟨fun h => h.eq_of_hasNoLam hnolam, fun h => h ▸ .refl v₁⟩
-
-/-- Equivalence on non-diverging HLLC evaluation results (`.val` via `HLLCValEquiv`, `.panic` to `.panic`). -/
-inductive HLLCResultEquiv : HLLC.Result → HLLC.Result → Prop where
-  | val {v₁ v₂ : HLLC.Val} (h : HLLCValEquiv v₁ v₂) :
-      HLLCResultEquiv (.val v₁) (.val v₂)
-  | panic :
-      HLLCResultEquiv .panic .panic
-
-theorem HLLCResultEquiv.refl {res : HLLC.Result} (hne : res ≠ .div) : HLLCResultEquiv res res := by
-  cases res with
-  | val v => exact .val (.refl v)
-  | panic => exact .panic
-  | div => contradiction
-
-theorem HLLCResultEquiv.symm {r₁ r₂ : HLLC.Result} (h : HLLCResultEquiv r₁ r₂) :
-    HLLCResultEquiv r₂ r₁ := by
-  cases h with
-  | val hv => exact .val hv.symm
-  | panic => exact .panic
-
-theorem HLLCResultEquiv.trans {r₁ r₂ r₃ : HLLC.Result}
-    (h₁ : HLLCResultEquiv r₁ r₂) (h₂ : HLLCResultEquiv r₂ r₃) : HLLCResultEquiv r₁ r₃ := by
-  cases h₁ with
-  | val hv₁ => cases h₂ with | val hv₂ => exact .val (hv₁.trans hv₂)
-  | panic => cases h₂; exact .panic
-
-theorem HLLCResultEquiv.ne_div_left {r₁ r₂ : HLLC.Result} (h : HLLCResultEquiv r₁ r₂) : r₁ ≠ .div := by
-  cases h <;> nofun
-
-theorem HLLCResultEquiv.ne_div_right {r₁ r₂ : HLLC.Result} (h : HLLCResultEquiv r₁ r₂) : r₂ ≠ .div := by
-  cases h <;> nofun
-
-/-- Bidirectional simulation over non-`.div` HLLC evaluation results up to existential fuel and `HLLCResultEquiv`. -/
-def EvalEquiv (prog_hllc : HLLC.Prog) (e₁ e₂ : HLLC.Expr) : Prop :=
-  (∀ m₁ res₁, res₁ ≠ .div → HLLC.StepEval prog_hllc m₁ e₁ res₁ →
-    ∃ m₂ res₂, HLLC.StepEval prog_hllc m₂ e₂ res₂ ∧ HLLCResultEquiv res₁ res₂) ∧
-  (∀ m₂ res₂, res₂ ≠ .div → HLLC.StepEval prog_hllc m₂ e₂ res₂ →
-    ∃ m₁ res₁, HLLC.StepEval prog_hllc m₁ e₁ res₁ ∧ HLLCResultEquiv res₁ res₂)
-
-theorem EvalEquiv.refl (prog_hllc : HLLC.Prog) (e : HLLC.Expr) : EvalEquiv prog_hllc e e :=
-  ⟨fun m res hne hev => ⟨m, res, hev, .refl hne⟩,
-   fun m res hne hev => ⟨m, res, hev, .refl hne⟩⟩
-
-theorem EvalEquiv.symm {prog_hllc : HLLC.Prog} {e₁ e₂ : HLLC.Expr}
-    (h : EvalEquiv prog_hllc e₁ e₂) : EvalEquiv prog_hllc e₂ e₁ :=
-  ⟨fun m₂ res₂ hne hev => by
-     obtain ⟨m₁, res₁, hev₁, hrel⟩ := h.2 m₂ res₂ hne hev
-     exact ⟨m₁, res₁, hev₁, hrel.symm⟩,
-   fun m₁ res₁ hne hev => by
-     obtain ⟨m₂, res₂, hev₂, hrel⟩ := h.1 m₁ res₁ hne hev
-     exact ⟨m₂, res₂, hev₂, hrel.symm⟩⟩
-
-theorem EvalEquiv.trans {prog_hllc : HLLC.Prog} {e₁ e₂ e₃ : HLLC.Expr}
-    (h₁₂ : EvalEquiv prog_hllc e₁ e₂) (h₂₃ : EvalEquiv prog_hllc e₂ e₃) :
-    EvalEquiv prog_hllc e₁ e₃ :=
-  ⟨fun m₁ res₁ hne₁ hev₁ => by
-     obtain ⟨m₂, res₂, hev₂, hr₁₂⟩ := h₁₂.1 m₁ res₁ hne₁ hev₁
-     obtain ⟨m₃, res₃, hev₃, hr₂₃⟩ := h₂₃.1 m₂ res₂ hr₁₂.ne_div_right hev₂
-     exact ⟨m₃, res₃, hev₃, hr₁₂.trans hr₂₃⟩,
-   fun m₃ res₃ hne₃ hev₃ => by
-     obtain ⟨m₂, res₂, hev₂, hr₂₃⟩ := h₂₃.2 m₃ res₃ hne₃ hev₃
-     obtain ⟨m₁, res₁, hev₁, hr₁₂⟩ := h₁₂.2 m₂ res₂ hr₂₃.ne_div_left hev₂
-     exact ⟨m₁, res₁, hev₁, hr₁₂.trans hr₂₃⟩⟩
 
 /-! ## Value Interpretation (`EvalVal`, `EvalValWithPrev`) and Symbolic Value Binding (`bindValSymsEnv`) -/
 
@@ -1226,15 +1067,6 @@ def isConcrete (S : EnvState) : Prop := S.Ω.isConcrete
 def set (S : EnvState) (id : Ident) (w : Val) : EnvState :=
   { S with Ω := S.Ω.set id w }
 
-def setRho (S : EnvState) (x : Var) (hv : HLLC.Val) : EnvState :=
-  { S with ρ := S.ρ.set x hv }
-
-def eraseRho (S : EnvState) (x : Var) : EnvState :=
-  { S with ρ := S.ρ.erase x }
-
-def setWithHLLC (S : EnvState) (id : Ident) (w : Val) (hv : HLLC.Val) : EnvState :=
-  { Ω := S.Ω.set id w, ρ := S.ρ.set (identToHLLC id) hv }
-
 def erase (S : EnvState) (id : Ident) : EnvState :=
   { S with Ω := S.Ω.erase id }
 
@@ -1244,9 +1076,6 @@ def eraseWithHLLC (S : EnvState) (id : Ident) : EnvState :=
 def pushAbs (S : EnvState) (A : RegionAbs) : EnvState :=
   { S with Ω := S.Ω.pushAbs A }
 
-def pushAbsWithClosure (S : EnvState) (A : RegionAbs) (f : HLLC.Val) : EnvState :=
-  { Ω := S.Ω.pushAbs A, ρ := S.ρ.set (backVar A.absId) f }
-
 def pushAbsList (S : EnvState) (As : List RegionAbs) : EnvState :=
   { S with Ω := S.Ω.pushAbsList As }
 
@@ -1255,9 +1084,6 @@ def findAbs? (S : EnvState) (absId : AbsId) : Option RegionAbs :=
 
 def removeAbs (S : EnvState) (absId : AbsId) : EnvState :=
   { S with Ω := S.Ω.removeAbs absId }
-
-def removeAbsWithHLLC (S : EnvState) (absId : AbsId) : EnvState :=
-  { Ω := S.Ω.removeAbs absId, ρ := S.ρ.erase (backVar absId) }
 
 def updateAbsVals (S : EnvState) (absId : AbsId) (vals' : List Val) : EnvState :=
   { S with Ω := S.Ω.updateAbsVals absId vals' }
@@ -1447,12 +1273,6 @@ theorem update_ρ_eq {S S' : EnvState} {h : Hole} {w : Val}
     simp [h_opt] at h_up
     cases h_up
     rfl
-
-theorem exists_update_of_Ω_update {S : EnvState} {h : Hole} {w : Val} {Ω' : State}
-    (h_up : S.Ω.update h w = some Ω') :
-    ∃ ρ', S.update h w = some { Ω := Ω', ρ := ρ' } := by
-  unfold update
-  simp [h_up]
 
 /-! ### `RhoWF` Preservation Helpers across `State` Operations -/
 
@@ -2125,62 +1945,6 @@ theorem EvalHoleOrVal.det {Ω : State} {ρ : HLLCEnv} {h : Hole} {v : Val}
 
 /-! ## 0. Type-Compatibility Bridge Lemmas (`eraseTySharp` ↔ `Ty.stripRefs`) -/
 
-theorem Ty.hasBorrows_stripRefs (τ : Ty) : τ.stripRefs.hasBorrows = Bool.false := by
-  induction τ with
-  | bool | int | unit => rfl
-  | pair _ _ iha ihb | sum _ _ iha ihb => simp [Ty.stripRefs, Ty.hasBorrows, iha, ihb]
-  | ref _ _ ih | refMut _ _ ih => simpa [Ty.stripRefs] using ih
-
-theorem eraseTySharp_stripRefs (τ : Ty) : eraseTySharp τ.stripRefs = eraseTySharp τ := by
-  induction τ with
-  | bool | int | unit => rfl
-  | pair _ _ iha ihb | sum _ _ iha ihb => simp [Ty.stripRefs, eraseTySharp, iha, ihb]
-  | ref _ _ ih | refMut _ _ ih => simpa [Ty.stripRefs, eraseTySharp] using ih
-
-theorem eraseTySharp_inj_of_hasBorrows_false {τ₁ τ₂ : Ty}
-    (h₁ : τ₁.hasBorrows = Bool.false) (h₂ : τ₂.hasBorrows = Bool.false)
-    (heq : eraseTySharp τ₁ = eraseTySharp τ₂) : τ₁ = τ₂ := by
-  induction τ₁ generalizing τ₂ with
-  | bool =>
-    cases τ₂ <;> simp [Ty.hasBorrows, eraseTySharp] at h₂ heq ⊢
-  | int =>
-    cases τ₂ <;> simp [Ty.hasBorrows, eraseTySharp] at h₂ heq ⊢
-  | unit =>
-    cases τ₂ <;> simp [Ty.hasBorrows, eraseTySharp] at h₂ heq ⊢
-  | pair a₁ b₁ iha ihb =>
-    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h₁
-    cases τ₂ with
-    | pair a₂ b₂ =>
-      simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h₂
-      simp only [eraseTySharp, HLLC.Ty.pair.injEq] at heq
-      rw [iha h₁.1 h₂.1 heq.1, ihb h₁.2 h₂.2 heq.2]
-    | _ => simp [Ty.hasBorrows, eraseTySharp] at h₂ heq
-  | sum a₁ b₁ iha ihb =>
-    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h₁
-    cases τ₂ with
-    | sum a₂ b₂ =>
-      simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h₂
-      simp only [eraseTySharp, HLLC.Ty.sum.injEq] at heq
-      rw [iha h₁.1 h₂.1 heq.1, ihb h₁.2 h₂.2 heq.2]
-    | _ => simp [Ty.hasBorrows, eraseTySharp] at h₂ heq
-  | ref _ _ _ | refMut _ _ _ =>
-    simp [Ty.hasBorrows] at h₁
-
-theorem eraseTySharp_eq_iff_stripRefs_eq {τ₁ τ₂ : Ty} :
-    eraseTySharp τ₁ = eraseTySharp τ₂ ↔ τ₁.stripRefs = τ₂.stripRefs := by
-  constructor
-  · intro heq
-    apply eraseTySharp_inj_of_hasBorrows_false τ₁.hasBorrows_stripRefs τ₂.hasBorrows_stripRefs
-    rw [eraseTySharp_stripRefs, eraseTySharp_stripRefs, heq]
-  · intro heq
-    rw [← eraseTySharp_stripRefs τ₁, ← eraseTySharp_stripRefs τ₂, heq]
-
-theorem eraseTySharp_eq_int_iff_stripRefs_eq_int {τ : Ty} :
-    eraseTySharp τ = .int ↔ τ.stripRefs = .int :=
-  eraseTySharp_eq_iff_stripRefs_eq (τ₁ := τ) (τ₂ := .int)
-
-
-alias eraseTySharp_eq_int_iff_stripRefs_eq := eraseTySharp_eq_int_iff_stripRefs_eq_int
 
 theorem TranslateValHLLC.of_isPlainVal (Ω : State) {v : Val} (hplain : v.isPlainVal = Bool.true) :
     ∃ e, TranslateValHLLC Ω v e := by
@@ -2220,19 +1984,6 @@ theorem TranslateValHLLC.of_isAnonClearable (Ω : State) {v : Val} (hclear : v.i
   | sym _ _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     cases hclear
 
-theorem HoleOrValToExprHLLC.of_translate {Ω : State} {h : Hole} {v : Val} {e : HLLC.Expr}
-    (htr : TranslateValHLLC Ω v e) :
-    ∃ e', HoleOrValToExprHLLC Ω h v e' := by
-  cases hsome : holeToExprStateHLLC Ω h with
-  | some e' => exact ⟨e', .someHole hsome⟩
-  | none => exact ⟨e, .noneHole hsome htr⟩
-
-theorem HoleOrValToExprHLLC.exists_of_isPlainVal (Ω : State) (h : Hole) {v : Val}
-    (hplain : v.isPlainVal = Bool.true) :
-    ∃ e, HoleOrValToExprHLLC Ω h v e := by
-  obtain ⟨e, he⟩ := TranslateValHLLC.of_isPlainVal Ω hplain
-  exact HoleOrValToExprHLLC.of_translate he
-
 theorem holeToExprHLLC_ne_none {h : Hole} (hnot : h.insideAbs = Bool.false) :
     ∃ e, holeToExprHLLC h = some e := by
   induction h with
@@ -2248,108 +1999,6 @@ theorem holeToExprHLLC_ne_none {h : Hole} (hnot : h.insideAbs = Bool.false) :
     | loanShr => exact ⟨e, by simp [holeToExprHLLC, he]⟩
     | left => exact ⟨.matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic, by simp [holeToExprHLLC, he]⟩
     | right => exact ⟨.matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0)), by simp [holeToExprHLLC, he]⟩
-
-theorem TranslateValHLLC.of_stripLoans_bot {Ω : State} {v : Val} {τ : Ty}
-    (hbot : v.stripLoans = .bot τ) :
-    TranslateValHLLC Ω v (.val (defaultHLLCVal τ)) := by
-  induction v with
-  | bot τ' =>
-    simp only [Val.stripLoans] at hbot
-    cases hbot
-    exact .bot τ
-  | loanShr ℓ w ih =>
-    simp only [Val.stripLoans] at hbot
-    exact .loanShr ℓ (ih hbot)
-  | lit _ | sym _ _ | pair _ _ | left _ _ | right _ _ | borrowMut _ _
-  | borrowShr _ _ | borrowRes _ _ | loanMut _ _ | ignored _ =>
-    simp [Val.stripLoans] at hbot
-
-theorem TranslateValHLLC.of_stripLoans_loanMut {Ω : State} {v : Val} {ℓ : Loan} {τ : Ty}
-    (hloan : v.stripLoans = .loanMut ℓ τ) :
-    TranslateValHLLC Ω v (.val (defaultHLLCVal τ)) := by
-  induction v with
-  | loanMut ℓ' τ' =>
-    simp only [Val.stripLoans] at hloan
-    cases hloan
-    exact .loanMut ℓ τ
-  | loanShr ℓ' w ih =>
-    simp only [Val.stripLoans] at hloan
-    exact .loanShr ℓ' (ih hloan)
-  | lit _ | sym _ _ | bot _ | pair _ _ | left _ _ | right _ _ | borrowMut _ _
-  | borrowShr _ _ | borrowRes _ _ | ignored _ =>
-    simp [Val.stripLoans] at hloan
-
-theorem HoleOrValToExprHLLC.exists_of_lookup_not_insideAbs (Ω : State) {h : Hole} {v : Val}
-    (hlook : Ω.lookup h = some v) (hnotInAbs : h.insideAbs = Bool.false) :
-    ∃ e, HoleOrValToExprHLLC Ω h v e := by
-  cases hsome : holeToExprStateHLLC Ω h with
-  | some e => exact ⟨e, .someHole hsome⟩
-  | none =>
-    obtain ⟨e_h, he_h⟩ := holeToExprHLLC_ne_none hnotInAbs
-    have h_unfold := hsome
-    dsimp [holeToExprStateHLLC] at h_unfold
-    rw [hlook, Option.map_some] at h_unfold
-    generalize hstrip : v.stripLoans = w at h_unfold
-    cases w with
-    | bot τ =>
-      exact ⟨_, .noneHole hsome (TranslateValHLLC.of_stripLoans_bot hstrip)⟩
-    | loanMut ℓ τ =>
-      exact ⟨_, .noneHole hsome (TranslateValHLLC.of_stripLoans_loanMut hstrip)⟩
-    | sym σ τ =>
-      contradiction
-    | borrowMut ℓ' u =>
-      cases u with
-      | sym σ τ => contradiction
-      | _ =>
-        rw [he_h] at h_unfold
-        contradiction
-    | _ =>
-      rw [he_h] at h_unfold
-      contradiction
-
-theorem HoleOrValToExprHLLC.exists_of_lookup_borrowMut_not_insideAbs (Ω : State) {h : Hole} {ℓ : Loan} {v : Val}
-    (hlook : Ω.lookup h = some (.borrowMut ℓ v)) (hnotInAbs : h.insideAbs = Bool.false) :
-    ∃ e, HoleOrValToExprHLLC Ω h v e := by
-  cases hsome : holeToExprStateHLLC Ω h with
-  | some e => exact ⟨e, .someHole hsome⟩
-  | none =>
-    obtain ⟨e_h, he_h⟩ := holeToExprHLLC_ne_none hnotInAbs
-    have h_unfold := hsome
-    dsimp [holeToExprStateHLLC] at h_unfold
-    rw [hlook, Option.map_some] at h_unfold
-    cases v with
-    | sym σ τ => contradiction
-    | _ =>
-      rw [he_h] at h_unfold
-      contradiction
-
-theorem HoleOrValToExprHLLC.exists_of_lookup_loanShr_not_insideAbs (Ω : State) {h : Hole} {ℓ : Loan} {v : Val}
-    (hlook : Ω.lookup h = some (.loanShr ℓ v)) (hnotInAbs : h.insideAbs = Bool.false) :
-    ∃ e, HoleOrValToExprHLLC Ω h v e := by
-  cases hsome : holeToExprStateHLLC Ω h with
-  | some e => exact ⟨e, .someHole hsome⟩
-  | none =>
-    obtain ⟨e_h, he_h⟩ := holeToExprHLLC_ne_none hnotInAbs
-    have h_unfold := hsome
-    dsimp [holeToExprStateHLLC] at h_unfold
-    rw [hlook, Option.map_some] at h_unfold
-    simp only [Val.stripLoans] at h_unfold
-    generalize hstrip : v.stripLoans = w at h_unfold
-    cases w with
-    | bot τ =>
-      exact ⟨_, .noneHole hsome (TranslateValHLLC.of_stripLoans_bot hstrip)⟩
-    | loanMut ℓ' τ =>
-      exact ⟨_, .noneHole hsome (TranslateValHLLC.of_stripLoans_loanMut hstrip)⟩
-    | sym σ τ => contradiction
-    | borrowMut ℓ' u =>
-      cases u with
-      | sym σ τ => contradiction
-      | _ =>
-        rw [he_h] at h_unfold
-        contradiction
-    | _ =>
-      rw [he_h] at h_unfold
-      contradiction
 
 theorem TranslateValHLLC.exists {Ω : State} (v : Val)
     (hfind : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true →

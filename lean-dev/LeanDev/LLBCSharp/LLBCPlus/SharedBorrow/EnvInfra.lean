@@ -142,14 +142,6 @@ theorem EvalValDefault.congr_find_sym' {Ω₁ Ω₂ : State} {ρ₁ ρ₂ : HLLC
   | loanMut ℓ τ => exact .loanMut ℓ τ
   | ignored τ => exact .ignored τ
 
-/-- `holeToExprHLLC` is invariant under inserting a transparent `.loanShr` step. -/
-theorem holeToExprHLLC_step_loanShr_append (h : Hole) (vh : ValHole) :
-    holeToExprHLLC ((h.step .loanShr).append vh) = holeToExprHLLC (h.append vh) := by
-  induction vh with
-  | here => rfl
-  | step vh' δ ih =>
-    cases δ <;> simp [Hole.append, holeToExprHLLC, ih]
-
 theorem evalHolePrev?_step_loanShr_append (ρ : HLLCEnv) (h : Hole) (vh : ValHole) :
     evalHolePrev? ρ ((h.step .loanShr).append vh) = evalHolePrev? ρ (h.append vh) := by
   induction vh with

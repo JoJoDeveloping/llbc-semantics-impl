@@ -977,10 +977,6 @@ theorem Val.isSymFree_of_isConcrete {v : Val} (h : v.isConcrete = Bool.true) :
     v.isSymFree = Bool.true := by
   induction v <;> simp_all [Val.isConcrete, Val.isSymFree]
 
-theorem Val.isSymFree_of_isAnonClearable {v : Val} (h : v.isAnonClearable = Bool.true) :
-    v.isSymFree = Bool.true := by
-  induction v <;> simp_all [Val.isAnonClearable, Val.isSymFree]
-
 theorem Val.containsSym_eq_false_of_isSymFree {v : Val} (h : v.isSymFree = Bool.true) (σ : SymId) :
     v.containsSym σ = Bool.false := by
   induction v with
@@ -1669,68 +1665,6 @@ theorem SharedReborrowVal.refl_of_plain_symFree (Ω : State) {v : Val}
   | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.isPlainVal] at hplain
 
-theorem SharedReborrowVal.lift_valCoarsen (Ω_m : State) {Ω_a : State}
-    {v_m v_a v_k_a v_f_a : Val} {splits : List (Loan × Loan)}
-    (hpart : SharedReborrowVal Ω_a v_a v_k_a v_f_a splits)
-    (hvc : ValCoarsen v_m v_a) :
-    ∃ v_k_m v_f_m,
-      SharedReborrowVal Ω_m v_m v_k_m v_f_m splits ∧
-      ValCoarsen v_k_m v_k_a ∧
-      ValCoarsen v_f_m v_f_a := by
-  induction hpart generalizing v_m with
-  | lit l =>
-    cases hvc with
-    | lit _ => exact ⟨.lit l, .lit l, .lit l, .lit l, .lit l⟩
-  | borrowShr ℓ τ =>
-    cases hvc with
-    | borrowShr _ _ => exact ⟨.borrowShr ℓ τ, .borrowShr ℓ τ, .borrowShr ℓ τ, .borrowShr ℓ τ, .borrowShr ℓ τ⟩
-  | sym hplain _ hsize hty =>
-    have hplain_m : v_m.isPlainVal = Bool.true := hvc.isPlainVal_eq.trans hplain
-    have hsf_m : v_m.isSymFree = Bool.true := hvc.isSymFree_left
-    exact ⟨v_m, v_m,
-      SharedReborrowVal.refl_of_plain_symFree Ω_m hplain_m hsf_m,
-      hvc,
-      .toSym hplain_m hsf_m (hvc.sizeof_eq.trans hsize) (hvc.ty_eq.trans hty)⟩
-  | left τ _ ih =>
-    cases hvc with
-    | left _ hvc₀ =>
-      obtain ⟨vk, vf, hp, hck, hcf⟩ := ih hvc₀
-      exact ⟨.left vk τ, .left vf τ, .left τ hp, .left τ hck, .left τ hcf⟩
-  | right τ _ ih =>
-    cases hvc with
-    | right _ hvc₀ =>
-      obtain ⟨vk, vf, hp, hck, hcf⟩ := ih hvc₀
-      exact ⟨.right vk τ, .right vf τ, .right τ hp, .right τ hck, .right τ hcf⟩
-  | pair _ _ _ iha ihb =>
-    cases hvc with
-    | pair hva hvb =>
-      obtain ⟨ak, af, hpa, hcak, hcaf⟩ := iha hva
-      obtain ⟨bk, bf, hpb, hcbk, hcbf⟩ := ihb hvb
-      exact ⟨.pair ak bk, .pair af bf,
-        .pair hpa hpb (fun σ => Or.inl (Val.containsSym_eq_false_of_isSymFree hcaf.isSymFree_left σ)),
-        .pair hcak hcbk,
-        .pair hcaf hcbf⟩
-  | @loanShr_keep ℓ _ _ _ _ _ ih =>
-    cases hvc with
-    | loanShr _ hvc₀ =>
-      obtain ⟨vk, vf, hp, hck, hcf⟩ := ih hvc₀
-      exact ⟨.loanShr ℓ vk, vf, .loanShr_keep hp, .loanShr ℓ hck, hcf⟩
-  | @loanShr_fresh ℓ _ _ _ _ _ ih =>
-    cases hvc with
-    | loanShr _ hvc₀ =>
-      obtain ⟨vk, vf, hp, hck, hcf⟩ := ih hvc₀
-      exact ⟨vk, .loanShr ℓ vf, .loanShr_fresh hp, hck, .loanShr ℓ hcf⟩
-  | @loanShr_split_keep ℓ_a ℓ_r _ _ _ _ _ ih =>
-    cases hvc with
-    | loanShr _ hvc₀ =>
-      obtain ⟨vk, vf, hp, hck, hcf⟩ := ih hvc₀
-      exact ⟨.loanShr ℓ_a vk, .loanShr ℓ_r vf, .loanShr_split_keep hp, .loanShr ℓ_a hck, .loanShr ℓ_r hcf⟩
-  | @loanShr_split_fresh ℓ_a ℓ_r _ _ _ _ _ ih =>
-    cases hvc with
-    | loanShr _ hvc₀ =>
-      obtain ⟨vk, vf, hp, hck, hcf⟩ := ih hvc₀
-      exact ⟨.loanShr ℓ_r vk, .loanShr ℓ_a vf, .loanShr_split_fresh hp, .loanShr ℓ_r hck, .loanShr ℓ_a hcf⟩
-
 theorem list_forall₂_flatMap_vals {As_m As_a : List RegionAbs}
     (hrel : List.Forall₂ AbsCoarsen As_m As_a) :
     List.Forall₂ ValCoarsen (As_m.flatMap RegionAbs.vals) (As_a.flatMap RegionAbs.vals) := by
@@ -1744,65 +1678,6 @@ theorem list_forall₂_map_absId {As_m As_a : List RegionAbs}
   induction hrel with
   | nil => rfl
   | cons hA _ ih => simp [hA.absId_eq, ih]
-
-theorem ToAbs.lift_valCoarsen {v_m v_a : Val} {As_a : List RegionAbs}
-    (hto : ToAbs v_a As_a) (hvc : ValCoarsen v_m v_a) :
-    ∃ As_m, ToAbs v_m As_m ∧ List.Forall₂ AbsCoarsen As_m As_a := by
-  induction hto generalizing v_m with
-  | empty hplain =>
-    exact ⟨[], .empty (hvc.invariants.2.1.trans hplain), .nil⟩
-  | plain absId regions hplain =>
-    exact ⟨[{ absId := absId, regions := regions, vals := [v_m] }],
-      .plain absId regions (hvc.isPlainVal_eq.trans hplain),
-      .cons ⟨rfl, rfl, .cons hvc .nil⟩ .nil⟩
-  | sumLeft _ ih =>
-    cases hvc with
-    | left _ hvc₀ =>
-      obtain ⟨As_m, hto_m, hAs⟩ := ih hvc₀
-      exact ⟨As_m, .sumLeft hto_m, hAs⟩
-  | sumRight _ ih =>
-    cases hvc with
-    | right _ hvc₀ =>
-      obtain ⟨As_m, hto_m, hAs⟩ := ih hvc₀
-      exact ⟨As_m, .sumRight hto_m, hAs⟩
-  | pair _ _ hdisj ihl ihr =>
-    cases hvc with
-    | pair hvl hvr =>
-      obtain ⟨As_lm, hto_lm, hAs_l⟩ := ihl hvl
-      obtain ⟨As_rm, hto_rm, hAs_r⟩ := ihr hvr
-      have hdisj_m : ∀ id ∈ As_lm.map RegionAbs.absId, id ∉ As_rm.map RegionAbs.absId := by
-        rw [list_forall₂_map_absId hAs_l, list_forall₂_map_absId hAs_r]
-        exact hdisj
-      exact ⟨As_lm ++ As_rm, .pair hto_lm hto_rm hdisj_m, hAs_l.append hAs_r⟩
-  | sharedBorrow absId regions ℓ τ =>
-    cases hvc with
-    | borrowShr _ _ =>
-      exact ⟨[{ absId := absId, regions := regions, vals := [.borrowShr ℓ τ] }],
-        .sharedBorrow absId regions ℓ τ,
-        .cons ⟨rfl, rfl, .cons (.borrowShr ℓ τ) .nil⟩ .nil⟩
-  | sharedLoan absId regions ℓ _ =>
-    cases hvc with
-    | loanShr _ hvc₀ =>
-      exact ⟨[{ absId := absId, regions := regions, vals := [.loanShr ℓ _] }],
-        .sharedLoan absId regions ℓ _,
-        .cons ⟨rfl, rfl, .cons (.loanShr ℓ hvc₀) .nil⟩ .nil⟩
-  | mutLoan absId regions ℓ τ =>
-    cases hvc with
-    | loanMut _ _ =>
-      exact ⟨[{ absId := absId, regions := regions, vals := [.loanMut ℓ τ] }],
-        .mutLoan absId regions ℓ τ,
-        .cons ⟨rfl, rfl, .cons (.loanMut ℓ τ) .nil⟩ .nil⟩
-  | @mutBorrow ℓ _ As absId regions τ hnoBorBot _ hnotMem hsize hty ih =>
-    cases hvc with
-    | borrowMut _ hvc₀ =>
-      obtain ⟨As_m, hto_m, hAs⟩ := ih hvc₀
-      have hnotMem_m : absId ∉ As_m.map RegionAbs.absId := by
-        rw [list_forall₂_map_absId hAs]; exact hnotMem
-      exact ⟨[{ absId := absId, regions := regions,
-                vals := .borrowMut ℓ (.ignored τ) :: As_m.flatMap RegionAbs.vals }],
-        .mutBorrow absId regions (hvc₀.invariants.2.2.2.1.trans hnoBorBot) hto_m hnotMem_m
-          (hvc₀.sizeof_eq.trans hsize) (hvc₀.ty_eq.trans hty),
-        .cons ⟨rfl, rfl, .cons (.borrowMut ℓ (.ignored τ)) (list_forall₂_flatMap_vals hAs)⟩ .nil⟩
 
 theorem list_forall₂_append_inv_right {α β : Type _} {R : α → β → Prop}
     {xs : List α} {ys₁ ys₂ : List β} (hrel : List.Forall₂ R xs (ys₁ ++ ys₂)) :
@@ -1848,59 +1723,6 @@ theorem list_forall₂_perm_of_right {α β : Type _} {R : α → β → Prop}
     obtain ⟨xs₁, hp₁, hr₁⟩ := ih₁ hrel
     obtain ⟨xs₂, hp₂, hr₂⟩ := ih₂ hr₁
     exact ⟨xs₂, hp₁.trans hp₂, hr₂⟩
-
-theorem MergeAbs.lift_absCoarsen {A₀_m A₀ A₁_m A₁ A : RegionAbs}
-    (hmerge : MergeAbs A₀ A₁ A)
-    (hc₀ : AbsCoarsen A₀_m A₀)
-    (hc₁ : AbsCoarsen A₁_m A₁) :
-    ∃ A_m, MergeAbs A₀_m A₁_m A_m ∧ AbsCoarsen A_m A := by
-  induction hmerge generalizing A₀_m A₁_m with
-  | union _ _ absId =>
-    refine ⟨{ absId := absId, regions := A₀_m.regions ++ A₁_m.regions, vals := A₀_m.vals ++ A₁_m.vals },
-      .union A₀_m A₁_m absId,
-      ⟨rfl, by simp [hc₀.regions_eq, hc₁.regions_eq], hc₀.vals_rel.append hc₁.vals_rel⟩⟩
-  | @mutCancel _ _ _ ℓ τ _ _ _ _ hvals₀ hvals₁ _ ih =>
-    have hr₀ := hc₀.vals_rel
-    rw [hvals₀, List.append_assoc] at hr₀
-    obtain ⟨pre₀_m, mid_suf₀_m, hA₀_eq, hpre₀, hms₀⟩ := list_forall₂_append_inv_right hr₀
-    cases hms₀ with
-    | @cons _ _ suf₀_m _ hlm hsuf₀ =>
-      cases hlm with
-      | loanMut _ _ =>
-        have hr₁ := hc₁.vals_rel
-        rw [hvals₁, List.append_assoc] at hr₁
-        obtain ⟨pre₁_m, mid_suf₁_m, hA₁_eq, hpre₁, hms₁⟩ := list_forall₂_append_inv_right hr₁
-        cases hms₁ with
-        | @cons _ _ suf₁_m _ hbm hsuf₁ =>
-          cases hbm with
-          | borrowMut _ hign =>
-            cases hign with
-            | ignored _ =>
-              obtain ⟨A_m, hm_m, hcA⟩ := @ih
-                { A₀_m with vals := pre₀_m ++ suf₀_m }
-                { A₁_m with vals := pre₁_m ++ suf₁_m }
-                ⟨hc₀.absId_eq, hc₀.regions_eq, hpre₀.append hsuf₀⟩
-                ⟨hc₁.absId_eq, hc₁.regions_eq, hpre₁.append hsuf₁⟩
-              have h₀' : A₀_m.vals = pre₀_m ++ [.loanMut ℓ τ] ++ suf₀_m := by
-                simpa [List.append_assoc] using hA₀_eq
-              have h₁' : A₁_m.vals = pre₁_m ++ [.borrowMut ℓ (.ignored τ)] ++ suf₁_m := by
-                simpa [List.append_assoc] using hA₁_eq
-              exact ⟨A_m, .mutCancel h₀' h₁' hm_m, hcA⟩
-  | @sharedCancel _ _ _ ℓ τ _ _ _ hloan hvals₁ _ ih =>
-    obtain ⟨u_loan, hu_mem, hul_vc⟩ := list_forall₂_mem_of_right hc₀.vals_rel hloan
-    cases hul_vc with
-    | loanShr ℓ _ =>
-      have hr₁ := hc₁.vals_rel
-      rw [hvals₁, List.append_assoc] at hr₁
-      obtain ⟨pre₁_m, mid_suf₁_m, hA₁_eq, hpre₁, hms₁⟩ := list_forall₂_append_inv_right hr₁
-      cases hms₁ with
-      | @cons _ _ suf₁_m _ hbs hsuf₁ =>
-        cases hbs with
-        | borrowShr _ _ =>
-          obtain ⟨A_m, hm_m, hcA⟩ := @ih A₀_m { A₁_m with vals := pre₁_m ++ suf₁_m }
-            hc₀ ⟨hc₁.absId_eq, hc₁.regions_eq, hpre₁.append hsuf₁⟩
-          refine ⟨A_m, .sharedCancel (τ := τ) hu_mem ?_ hm_m, hcA⟩
-          simpa [List.append_assoc] using hA₁_eq
 
 theorem RewriteBorrowShr.lift_stateCoarsen {ℓ₀ ℓ₁ : Loan} {Ω₁_m Ω₁_a Ω₂_a : State}
     (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁_a Ω₂_a) (hc₁ : StateCoarsen Ω₁_m Ω₁_a) :
@@ -5130,40 +4952,6 @@ theorem WellTypedArg.forall₂_lift_stateCoarsen {Ω_m Ω_a : State} {regions : 
   | cons hvc _ ih =>
     cases htyped with
     | cons hhd htl => exact .cons (WellTypedArg.lift_stateCoarsen hc hvc hhd) (ih htl)
-
-theorem projInputBorrows_eq_of_valCoarsen {Ω_a : State} {regions : List RegionVar}
-    {v_m v_a : Val} {τ : Ty} (ρ : RegionVar)
-    (hvc : ValCoarsen v_m v_a)
-    (htyped : WellTypedArg Ω_a regions v_a τ) :
-    projInputBorrows ρ v_m τ = projInputBorrows ρ v_a τ := by
-  induction htyped generalizing v_m with
-  | symbolic hnoBor _ _ _ =>
-    have hnoReg := Ty.containsRegion_false_of_hasBorrows_false hnoBor ρ
-    rw [projInputBorrows_eq_nil_of_containsRegion_false hnoReg,
-        projInputBorrows_eq_nil_of_containsRegion_false hnoReg]
-  | pair _ _ ih₀ ih₁ =>
-    cases hvc with
-    | pair hvc₀ hvc₁ => simp [projInputBorrows, ih₀ hvc₀, ih₁ hvc₁]
-  | shared _ _ _ _ _ _ =>
-    cases hvc with
-    | borrowShr _ _ => rfl
-  | «mut» _ _ _ _ _ =>
-    cases hvc with
-    | borrowMut _ _ => rfl
-
-theorem projInputsBorrows_eq_of_forall₂_valCoarsen {Ω_a : State} {regions : List RegionVar}
-    {vs_m vs_a : List Val} {paramTys : List Ty} (ρ : RegionVar)
-    (hvcs : List.Forall₂ ValCoarsen vs_m vs_a)
-    (htyped : List.Forall₂ (WellTypedArg Ω_a regions) vs_a paramTys) :
-    projInputsBorrows ρ vs_m paramTys = projInputsBorrows ρ vs_a paramTys := by
-  induction hvcs generalizing paramTys with
-  | nil =>
-    cases htyped
-    rfl
-  | cons hvc _ ih =>
-    cases htyped with
-    | cons hhd htl =>
-      simp [projInputsBorrows, projInputBorrows_eq_of_valCoarsen ρ hvc hhd, ih htl]
 
 theorem State.set_eq_union_singleton (Ω : State) (id : Ident) (v : Val) :
     Ω.set id v = Ω.union (State.empty.set id v) := by

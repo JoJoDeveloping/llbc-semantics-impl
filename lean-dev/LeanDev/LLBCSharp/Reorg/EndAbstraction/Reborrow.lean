@@ -1443,15 +1443,6 @@ theorem Val.nodup_allLoansShr_substLoan {w : Val} (hnodup : w.allLoansShr.Nodup)
   rw [Val.allLoansShr_substLoan]
   exact nodup_map_substLoan hnodup hnot
 
-theorem Val.not_mem_allLoansShr_substLoan {w : Val} {ℓ_new ℓ_old ℓ : Loan}
-    (hnot : ℓ ∉ w.allLoansShr) (hne : ℓ ≠ ℓ_new) :
-    ℓ ∉ (w.substLoan ℓ_new ℓ_old).allLoansShr := by
-  rw [Val.allLoansShr_substLoan, List.mem_map]
-  rintro ⟨y, hy, hEq⟩
-  by_cases hy' : y == ℓ_old
-  · simp only [hy', ↓reduceIte] at hEq; exact hne hEq.symm
-  · simp only [hy', Bool.false_eq_true, ↓reduceIte] at hEq; exact hnot (hEq ▸ hy)
-
 theorem Val.noMut_substLoan {w : Val}
     (hno : ∀ ℓ, w.containsLoanMut ℓ = Bool.false ∧ w.containsBorrowMut ℓ = Bool.false)
     (ℓ_new ℓ_old ℓ : Loan) :
@@ -2310,12 +2301,6 @@ theorem RewriteBorrowShrRes.substLoan_eq {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : S
         State.update_self_of_lookup_uniqueAbsIn ((Hole.uniqueAbsIn_substLoan ℓ₁ ℓ₀).mpr huniq) hlook_subst]
       at hupd_subst
     exact (Option.some.inj hupd_subst).symm.trans ih
-
-theorem SharedReborrowVal.fresh_noMut {Ω : State} {v v_k v_f : Val}
-    {splits : List (Loan × Loan)}
-    (h : SharedReborrowVal Ω v v_k v_f splits) (ℓ : Loan) :
-    v_f.containsLoanMut ℓ = Bool.false ∧ v_f.containsBorrowMut ℓ = Bool.false := by
-  induction h <;> simp_all [Val.containsLoanMut, Val.containsBorrowMut]
 
 private theorem StripLoansVal.evalVal {Ω : State} {ρ : HLLCEnv} {v v_s : Val} {ls : List Loan}
     {out : Option HLLC.Val} (hs : StripLoansVal v v_s ls) (hev : EvalVal Ω ρ v out) :

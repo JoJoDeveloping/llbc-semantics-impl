@@ -62,29 +62,6 @@ theorem Val.canTakeImmBor_of_isPlainVal_priv {v : Val} (h : v.isPlainVal = Bool.
     v.canTakeImmBor = Bool.true := by
   induction v <;> simp_all [Val.isPlainVal, Val.canTakeImmBor]
 
-theorem SharedReborrowVal.canTakeImmBor_keep {Ω : State} {v v_k v_f : Val}
-    {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits) :
-    v_k.canTakeImmBor = v.canTakeImmBor := by
-  induction h with
-  | lit _ | borrowShr _ | sym _ _ _ _ => rfl
-  | left _ _ ih | right _ _ ih => simpa [Val.canTakeImmBor] using ih
-  | pair _ _ _ ih1 ih2 => simp [Val.canTakeImmBor, ih1, ih2]
-  | loanShr_keep _ ih | loanShr_fresh _ ih
-  | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
-    simpa [Val.canTakeImmBor] using ih
-
-theorem SharedReborrowVal.canTakeImmBor_fresh {Ω : State} {v v_k v_f : Val}
-    {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits) :
-    v_f.canTakeImmBor = v.canTakeImmBor := by
-  induction h with
-  | lit _ | borrowShr _ => rfl
-  | sym hplain _ _ _ => exact (Val.canTakeImmBor_of_isPlainVal_priv hplain).symm
-  | left _ _ ih | right _ _ ih => simpa [Val.canTakeImmBor] using ih
-  | pair _ _ _ ih1 ih2 => simp [Val.canTakeImmBor, ih1, ih2]
-  | loanShr_keep _ ih | loanShr_fresh _ ih
-  | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
-    simpa [Val.canTakeImmBor] using ih
-
 theorem Hole.ValHole.prepend_here_eq (δ : ValStep) :
     Hole.ValHole.prepend δ .here = .step .here δ := rfl
 

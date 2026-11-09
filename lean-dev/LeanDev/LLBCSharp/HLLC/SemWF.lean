@@ -602,12 +602,7 @@ theorem ClosureSemWF.unit_lam (x : Var) : ClosureSemWF .unit .unit (.lam x (.val
   ⟨⟨x, _, rfl⟩, fun arg _ =>
     ⟨.lit .unit, .val (.appVal (.val 1 _) (.val 1 _) (by simp [HLLC.Expr.subst]; exact .val 0 _)), .litUnit⟩⟩
 
-theorem ClosureSemWF.id_lam (x : Var) (τ : HLLC.Ty) : ClosureSemWF τ τ (.lam x (.var x)) :=
-  ⟨⟨x, _, rfl⟩, fun arg harg =>
-    ⟨arg, .val (.appVal (.val 1 _) (.val 1 _) (by simp [HLLC.Expr.subst]; exact .val 0 _)), harg⟩⟩
-
 theorem ClosureSemWF.of_letTuple_lam {loanTys : List HLLC.Ty} {τ_ret : HLLC.Ty}
-    (hnofn : hllcTyHasNoFn τ_ret = Bool.true)
     (param : Var) (xs : List Var) (body : HLLC.Expr) (tmpBase : Nat)
     (hlen : xs.length = loanTys.length)
     (hxs : ∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j)
@@ -620,11 +615,10 @@ theorem ClosureSemWF.of_letTuple_lam {loanTys : List HLLC.Ty} {τ_ret : HLLC.Ty}
   refine ⟨⟨param, _, rfl⟩, fun arg harg => ?_⟩
   obtain ⟨lvs, rfl, hlvs⟩ := exists_of_valHasType_mkTupleTy loanTys harg
   obtain ⟨out, hpure, hout_ty⟩ := heval lvs hlvs
-  have hnolam := valHasType_hasNoLam_of_hasNoFn hout_ty hnofn
   have hlen_lvs : xs.length = lvs.length := hlen.trans hlvs.length_eq.symm
   have hsub_eq : (letTuple xs (.var param) body tmpBase).subst param (mkTupleVal lvs) =
       (letTuple xs (.var param) body tmpBase).substMany (HLLCEnv.set [] param (mkTupleVal lvs)) := rfl
-  have heq₁ := EvalEquiv.substMany_letTuple (prog := []) xs lvs
+  have heq₁ := StepEquiv.substMany_letTuple (prog := []) xs lvs
     (e_tup := .var param) (body := body) (ρ := HLLCEnv.set [] param (mkTupleVal lvs)) (tmpBase := tmpBase)
     (by rw [Expr.substMany_var, HLLCEnv.lookup?_set]; simp; exact .val 0 _) hlen_lvs hxs hbody_tmp
   have heq₂ : body.substMany (HLLCEnv.setList (HLLCEnv.set [] param (mkTupleVal lvs)) (xs.zip lvs)) =
@@ -633,7 +627,7 @@ theorem ClosureSemWF.of_letTuple_lam {loanTys : List HLLC.Ty} {τ_ret : HLLC.Ty}
     have hyp : y ≠ param := fun h => by subst h; rw [hbody_param] at hy; cases hy
     rw [HLLCEnv.lookup?_set]; simp [hyp]
   rw [heq₂] at heq₁
-  have hpure' := (heq₁.evalPureHLLC_some_iff_of_hasNoLam hnolam).mpr hpure
+  have hpure' := heq₁.evalPureHLLC_some_iff.mpr hpure
   cases hpure' with | @val m _ hstep =>
   rw [← hsub_eq] at hstep
   exact ⟨out, .val (.appVal (.val m _) (.val m _) hstep), hout_ty⟩
@@ -756,7 +750,6 @@ theorem ClosureSemWF.evalPure_app_expr {τ_arg τ_ret : HLLC.Ty} {f arg : HLLC.V
 
 theorem mkReorgEndMutClosureBody_closureSemWF {absId : AbsId} {A A' : RegionAbs} {ℓ : Loan} {τ : Ty}
     {hv : HLLC.Val} {ρ : HLLCEnv} {f_A : HLLC.Val} {τ_ret : HLLC.Ty}
-    (hnofn : hllcTyHasNoFn τ_ret = Bool.true)
     (hno : ρ.NoTmpVars)
     (hlook : ρ.lookup? (backVar absId) = some f_A)
     (hf : ClosureSemWF (mkTupleTy A.loanMutTys) τ_ret f_A)
@@ -792,7 +785,7 @@ theorem mkReorgEndMutClosureBody_closureSemWF {absId : AbsId} {A A' : RegionAbs}
       obtain ⟨j, hj, rfl⟩ := List.mem_map.mp (List.of_mem_zip hxz).2
       have hlt := List.mem_range.mp hj
       exact beq_false_of_ne (fun hE => by have := tmpVar_inj.mp hE; omega)
-  refine ClosureSemWF.of_letTuple_lam hnofn (tmpVar 0) remVars _ (1 + m')
+  refine ClosureSemWF.of_letTuple_lam (tmpVar 0) remVars _ (1 + m')
     (by simp [remVars, m'])
     (fun x hx j hj hE => by obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega)
     (by simp only [HLLC.Expr.hasVar, Bool.false_or]; exact hasVar_mkTupleExpr_false (fun e he => by
@@ -844,7 +837,6 @@ theorem substMany_lookupLoanVarExpr_of_noTmpVars {table : List ((Loan × HLLC.Ty
 
 theorem evalPure_substMany_letTuple {xs : List Var} {loanTys : List HLLC.Ty} {τ_ret : HLLC.Ty}
     {e_tup body : HLLC.Expr} {ρ : HLLCEnv} {tmpBase : Nat}
-    (hnofn : hllcTyHasNoFn τ_ret = Bool.true)
     (hlen : xs.length = loanTys.length)
     (hxs : ∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j)
     (hbody_tmp : ∀ j, tmpBase ≤ j → body.hasVar (tmpVar j) = Bool.false)
@@ -857,9 +849,8 @@ theorem evalPure_substMany_letTuple {xs : List Var} {loanTys : List HLLC.Ty} {τ
       HLLC.ValHasType [] out τ_ret := by
   obtain ⟨lvs, ⟨hs_tup⟩, hlvs⟩ := htup
   obtain ⟨out, hpure_b, hout_ty⟩ := hbody lvs hlvs
-  have hnolam := valHasType_hasNoLam_of_hasNoFn hout_ty hnofn
-  have heq := EvalEquiv.substMany_letTuple (prog := []) xs lvs hs_tup (hlen.trans hlvs.length_eq.symm) hxs hbody_tmp
-  exact ⟨out, (heq.evalPureHLLC_some_iff_of_hasNoLam hnolam).mpr hpure_b, hout_ty⟩
+  have heq := StepEquiv.substMany_letTuple (prog := []) xs lvs hs_tup (hlen.trans hlvs.length_eq.symm) hxs hbody_tmp
+  exact ⟨out, heq.evalPureHLLC_some_iff.mpr hpure_b, hout_ty⟩
 
 theorem activeBorrowsMutTyped_hasNoFn (v : Val) {p : Loan × HLLC.Ty}
     (hp : p ∈ v.activeBorrowsMutTyped) : hllcTyHasNoFn p.2 = Bool.true := by
@@ -920,8 +911,7 @@ theorem applyAbsPermHLLC_closureSemWF {A : RegionAbs} {vals' : List Val} {ρ : H
         substMany_letTuple_of_noTmpVars hno outVars _ _ _ hout_tmp, Expr.substMany_app, Expr.substMany_var, hlook,
         hargs_sub, hout_sub]
   rw [hsub]
-  have hnofn' := borrowMutTys_hasNoFn A'
-  refine ClosureSemWF.of_letTuple_lam hnofn' (tmpVar 0) inVars' _ tmpScratch
+  refine ClosureSemWF.of_letTuple_lam (tmpVar 0) inVars' _ tmpScratch
     (by simp [inVars', m', RegionAbs.loanMutTys])
     (fun x hx j hj hE => by obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega)
     (hasVar_letTuple_false _ _ _ _ (by simp only [HLLC.Expr.hasVar, Bool.false_or]; exact hasVar_mkTupleExpr_false (fun e he => by
@@ -937,7 +927,7 @@ theorem applyAbsPermHLLC_closureSemWF {A : RegionAbs} {vals' : List Val} {ρ : H
     (fun p _ => lookupLoanVarExpr_stepEval hzt_in p)
   obtain ⟨out_A, hpure_A, hout_A_ty⟩ := hf.evalPure_app_expr hs_arg (valHasType_mkTupleVal hvs_arg)
   obtain ⟨bvs, rfl, hbvs⟩ := exists_of_valHasType_mkTupleTy A.borrowMutTys hout_A_ty
-  refine evalPure_substMany_letTuple hnofn' (by simp [outVars, n, RegionAbs.borrowMutTys])
+  refine evalPure_substMany_letTuple (by simp [outVars, n, RegionAbs.borrowMutTys])
     (fun x hx j hj hE => by obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega)
     (fun j hj => hasVar_mkTupleExpr_false (fun e he => by
       obtain ⟨p, _, rfl⟩ := List.mem_map.mp he; exact hasVar_lookupLoanVarExpr_false (hout_ne j (.inr (by omega))) p))
@@ -1008,7 +998,6 @@ theorem applyMergeAbsHLLC_closureSemWF {A₀ A₁ A : RegionAbs} {ρ : HLLCEnv} 
         substMany_letTuple_of_noTmpVars hno outVars₀ _ _ _ (fun x hx => by obtain ⟨i, _, rfl⟩ := List.mem_map.mp hx; exact ⟨1 + m + n₁ + i, rfl⟩),
         Expr.substMany_app, Expr.substMany_var, hlk₀, ha₀_sub, hm_sub]
   rw [hsub]
-  have hnofn := borrowMutTys_hasNoFn A
   have h_hv : ∀ idx, (idx = 0 ∨ tmpScratch ≤ idx) →
       (mkTupleExpr argsFor₁).hasVar (tmpVar idx) = Bool.false ∧
       (mkTupleExpr argsFor₀).hasVar (tmpVar idx) = Bool.false ∧
@@ -1023,7 +1012,7 @@ theorem applyMergeAbsHLLC_closureSemWF {A₀ A₁ A : RegionAbs} {ρ : HLLCEnv} 
         rcases List.mem_append.mp h with h₀ | h₁
         · obtain ⟨k, _, _, rfl⟩ := ho₀_rng q x h₀; have := tmpVar_inj.mp hE; omega
         · obtain ⟨k, _, _, rfl⟩ := ho₁_rng q x h₁; have := tmpVar_inj.mp hE; omega) p
-  refine ClosureSemWF.of_letTuple_lam hnofn (tmpVar 0) inVars _ tmpScratch (by simp [inVars, m])
+  refine ClosureSemWF.of_letTuple_lam (tmpVar 0) inVars _ tmpScratch (by simp [inVars, m])
     (fun x hx j hj hE => by obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega)
     (by obtain ⟨h₁, h₀, hm'⟩ := h_hv 0 (.inl rfl)
         exact hasVar_letTuple_false _ _ _ _ (by simp [HLLC.Expr.hasVar, h₁]) (hasVar_letTuple_false _ _ _ _ (by simp [HLLC.Expr.hasVar, h₀]) hm'))
@@ -1035,7 +1024,7 @@ theorem applyMergeAbsHLLC_closureSemWF {A₀ A₁ A : RegionAbs} {ρ : HLLCEnv} 
   obtain ⟨vs₁, hs₁, hvs₁⟩ := mkTupleExpr_stepEval_of_forall A₁.loansMutTyped (lookupLoanVarExpr inTable) Prod.snd (fun p _ => lookupLoanVarExpr_stepEval hzt_in p)
   obtain ⟨out₁, hp₁, hout₁_ty⟩ := hf₁.evalPure_app_expr hs₁ (valHasType_mkTupleVal hvs₁)
   obtain ⟨bvs₁_init, rfl, hbvs₁_init⟩ := exists_of_valHasType_mkTupleTy A₁.borrowMutTys hout₁_ty
-  refine evalPure_substMany_letTuple hnofn (by simp [outVars₁, n₁])
+  refine evalPure_substMany_letTuple (by simp [outVars₁, n₁])
     (fun x hx j hj hE => by obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega)
     (fun j hj => by obtain ⟨_, h₀, hm'⟩ := h_hv j (.inr (by omega)); exact hasVar_letTuple_false _ _ _ _ (by simp [HLLC.Expr.hasVar, h₀]) hm')
     ⟨bvs₁_init, by rw [Expr.substMany_app, Expr.substMany_val]; exact hp₁, hbvs₁_init⟩ (fun bvs₁ hbvs₁ => ?_)
@@ -1052,7 +1041,7 @@ theorem applyMergeAbsHLLC_closureSemWF {A₀ A₁ A : RegionAbs} {ρ : HLLCEnv} 
   obtain ⟨vs₀, hs₀, hvs₀⟩ := mkTupleExpr_stepEval_of_forall A₀.loansMutTyped (lookupLoanVarExpr (outTable₁ ++ inTable)) Prod.snd (fun p _ => lookupLoanVarExpr_stepEval hzt_in₁ p)
   obtain ⟨out₀, hp₀, hout₀_ty⟩ := hf₀.evalPure_app_expr hs₀ (valHasType_mkTupleVal hvs₀)
   obtain ⟨bvs₀_init, rfl, hbvs₀_init⟩ := exists_of_valHasType_mkTupleTy A₀.borrowMutTys hout₀_ty
-  refine evalPure_substMany_letTuple hnofn (by simp [outVars₀, n₀])
+  refine evalPure_substMany_letTuple (by simp [outVars₀, n₀])
     (fun x hx j hj hE => by obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega)
     (fun j hj => (h_hv j (.inr (by omega))).2.2)
     ⟨bvs₀_init, by rw [Expr.substMany_app, Expr.substMany_val]; exact hp₀, hbvs₀_init⟩ (fun bvs₀ hbvs₀ => ?_)
@@ -1350,7 +1339,7 @@ theorem ToAbsEnv.preserves_closureSemWF {prog_hllc : HLLC.Prog} {S : EnvState} (
     rw [Expr.substMany_val]
     have ht_ne : ∀ idx', (idx' = idx ∨ idx + 1 + q ≤ idx') → ∀ p x, (p, x) ∈ table → x ≠ tmpVar idx' := fun idx' hidx _ x hxz hE => by
       obtain ⟨i, hi, rfl⟩ := List.mem_map.mp (List.of_mem_zip hxz).2; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega
-    refine ClosureSemWF.of_letTuple_lam (borrowMutTys_hasNoFn _) (tmpVar idx) loanVars _ (idx + 1 + q)
+    refine ClosureSemWF.of_letTuple_lam (tmpVar idx) loanVars _ (idx + 1 + q)
       (by simp [loanVars, q, loansTyped, RegionAbs.loanMutTys, RegionAbs.loansMutTyped, Val.activeLoansMutTyped])
       (fun x hx j hj hE => by obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega)
       (hasVar_mkTupleExpr_false (hasVar_extractBorrowsMutExprs_false (ht_ne idx (.inl rfl)) w (.val hv) rfl))
@@ -1375,7 +1364,7 @@ theorem ToAbsEnv.preserves_closureSemWF {prog_hllc : HLLC.Prog} {S : EnvState} (
     rw [Expr.substMany_val]
     have ht_ne : ∀ idx', (idx' = idx ∨ idx + 1 + q ≤ idx') → ∀ p x, (p, x) ∈ table → x ≠ tmpVar idx' := fun idx' hidx _ x hxz hE => by
       obtain ⟨i, hi, rfl⟩ := List.mem_map.mp (List.of_mem_zip hxz).2; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega
-    refine ClosureSemWF.of_letTuple_lam (borrowMutTys_hasNoFn _) (tmpVar idx) loanVars _ (idx + 1 + q)
+    refine ClosureSemWF.of_letTuple_lam (tmpVar idx) loanVars _ (idx + 1 + q)
       (by simp [loanVars, q, loansTyped, RegionAbs.loanMutTys, RegionAbs.loansMutTyped, Val.activeLoansMutTyped])
       (fun x hx j hj hE => by obtain ⟨i, hi, rfl⟩ := List.mem_map.mp hx; have := List.mem_range.mp hi; have := tmpVar_inj.mp hE; omega)
       (hasVar_reconstructBorrowedVal_false (ht_ne idx (.inl rfl)) w (.val hv) rfl)

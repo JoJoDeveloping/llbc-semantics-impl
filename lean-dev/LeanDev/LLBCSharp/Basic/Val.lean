@@ -190,10 +190,6 @@ theorem noStackedLoanShr_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) 
     v.noStackedLoanShr = Bool.true := by
   induction v <;> simp_all [isPlainVal, noStackedLoanShr]
 
-theorem noStackedLoanShr_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) :
-    v.noStackedLoanShr = Bool.true := by
-  induction v <;> simp_all [canTakeMutBor, noStackedLoanShr]
-
 /-- Canonical runtime/symbolic type of a value `v`. -/
 def ty : Val → Ty
   | .lit (.int _) => .int
@@ -256,14 +252,6 @@ theorem isPlainVal_of_hasPlainTy {v : Val} {τ : Ty} (h : v.hasPlainTy τ = Bool
 theorem ty_eq_of_hasPlainTy {v : Val} {τ : Ty} (h : v.hasPlainTy τ = Bool.true) :
     v.ty = τ :=
   (hasPlainTy_iff.mp h).2
-
-theorem sizeof_eq_of_hasPlainTy {v : Val} {τ : Ty} (h : v.hasPlainTy τ = Bool.true) :
-    v.sizeof = τ.sizeof := by
-  rw [← ty_eq_of_hasPlainTy h, sizeof_ty]
-
-theorem hasPlainTy_ty_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
-    v.hasPlainTy v.ty = Bool.true :=
-  hasPlainTy_iff.mpr ⟨h, rfl⟩
 
 /-- `no symbolic values, borrows, loans ∈ v` (used in `Le-AnonValue`, Figure 37). -/
 def isAnonClearable : Val → Bool
@@ -475,10 +463,6 @@ theorem ty_stripLoans (v : Val) :
     v.stripLoans.ty = v.ty := by
   induction v <;> simp_all [stripLoans, ty]
 
-theorem hasNoBorrowsOrBot_stripLoans {v : Val}
-    (h : v.hasNoBorrowsOrBot = Bool.true) : v.stripLoans.hasNoBorrowsOrBot = Bool.true := by
-  induction v <;> simp_all [stripLoans, hasNoBorrowsOrBot]
-
 /-- Substitute loan identifier `ℓ_new` for `ℓ_old` (`[ℓ_new / ℓ_old] v`). -/
 def substLoan (ℓ_new ℓ_old : Loan) : Val → Val
   | .lit l => .lit l
@@ -624,10 +608,6 @@ theorem containsBorrowMut_iff_countBorrowMut_pos {ℓ : Loan} {A : RegionAbs} :
 /-- Whether symbolic value `σ` appears in any value of `A`. -/
 def containsSym (σ : SymId) (A : RegionAbs) : Bool :=
   A.vals.any (fun v => v.containsSym σ)
-
-/-- Whether `A` contains no loans or borrows in any of its values. -/
-def isEmptyOrPlain (A : RegionAbs) : Bool :=
-  A.vals.all Val.hasNoLoansOrBorrows
 
 /-- Substitute loan identifier `ℓ_new` for `ℓ_old` in `A`. -/
 def substLoan (ℓ_new ℓ_old : Loan) (A : RegionAbs) : RegionAbs :=

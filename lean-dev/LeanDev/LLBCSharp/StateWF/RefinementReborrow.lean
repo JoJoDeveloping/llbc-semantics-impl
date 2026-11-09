@@ -71,10 +71,6 @@ private theorem ValRewrites.isBot_eq {pairs : List (Loan × Loan)} {v₁ v₂ : 
     (h : ValRewrites pairs v₁ v₂) : v₂.isBot = v₁.isBot := by
   cases h <;> rfl
 
-private theorem ValRewrites.countLoanShr_eq {pairs : List (Loan × Loan)} {v₁ v₂ : Val}
-    (h : ValRewrites pairs v₁ v₂) (ℓ : Loan) : v₂.countLoanShr ℓ = v₁.countLoanShr ℓ := by
-  induction h <;> simp [Val.countLoanShr, *]
-
 private theorem ValRewrites.findSharedLoan? {pairs : List (Loan × Loan)} {v₁ v₂ : Val}
     (h : ValRewrites pairs v₁ v₂) (ℓ : Loan) :
     (∀ z₁, v₁.findSharedLoan? ℓ = some z₁ → ∃ z₂, v₂.findSharedLoan? ℓ = some z₂ ∧ ValRewrites pairs z₁ z₂) ∧

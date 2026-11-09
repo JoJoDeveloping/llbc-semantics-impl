@@ -115,14 +115,6 @@ theorem ReadPlace.isConcrete {Ω : State} (hΩ : Ω.isConcrete)
   cases hread with
   | mk _ hlook => exact (hΩ.lookup hlook).2
 
-theorem Val.stripLoans_isConcrete {v : Val} (hv : v.isConcrete = Bool.true) :
-    v.stripLoans.isConcrete = Bool.true := by
-  induction v with
-  | loanShr _ v ih =>
-    simp [Val.isConcrete] at hv
-    exact ih hv
-  | _ => exact hv
-
 /-! ## 2. Mode Monotonicity & Equivalence Between `.llbcPlus` and `.llbcSharp` -/
 
 theorem CopyVal.mono_mode {m₁ m₂ : SymMode} {Ω : State} {v v' : Val}
@@ -242,11 +234,6 @@ theorem CopyVal.to_llbc_of_isConcrete {m : SymMode} {Ω : State} {v v' : Val}
   | sym _ _ =>
     simp [Val.isConcrete] at hv
 
-theorem CopyVal.llbcPlus_iff_llbc {Ω : State} {v v' : Val}
-    (hv : v.isConcrete = Bool.true) :
-    CopyVal .llbcPlus Ω v v' ↔ CopyVal .llbc Ω v v' :=
-  ⟨fun h => (h.to_llbc_of_isConcrete hv).2, CopyVal.of_llbc_mode⟩
-
 theorem EvalOp.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {op : Operand} {v : Val}
     (hΩ : Ω.isConcrete) (heval : EvalOp m Ω op v Ω') :
     v.isConcrete = Bool.true ∧ Ω'.isConcrete ∧ EvalOp .llbc Ω op v Ω' := by
@@ -271,11 +258,6 @@ theorem EvalOp.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {op : Operan
     obtain ⟨hv₀, hΩ₁, hop₀⟩ := ih₀ hΩ
     obtain ⟨hv₁, hΩ₂, hop₁⟩ := ih₁ hΩ₁
     exact ⟨by simp [Val.isConcrete, hv₀, hv₁], hΩ₂, .pair hop₀ hop₁ hdisj⟩
-
-theorem EvalOp.llbcPlus_iff_llbc {Ω Ω' : State} {op : Operand} {v : Val}
-    (hΩ : Ω.isConcrete) :
-    EvalOp .llbcPlus Ω op v Ω' ↔ EvalOp .llbc Ω op v Ω' :=
-  ⟨fun h => (h.to_llbc_of_isConcrete hΩ).2.2, EvalOp.of_llbc_mode⟩
 
 theorem EvalRval.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {rv : Rval} {v : Val}
     (hΩ : Ω.isConcrete) (heval : EvalRval m Ω rv v Ω') :
@@ -350,11 +332,6 @@ theorem EvalRval.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {rv : Rval
     rcases hsym with h₀ | h₁
     · rw [hv₀] at h₀; contradiction
     · rw [hv₁] at h₁; contradiction
-
-theorem EvalRval.llbcPlus_iff_llbc {Ω Ω' : State} {rv : Rval} {v : Val}
-    (hΩ : Ω.isConcrete) :
-    EvalRval .llbcPlus Ω rv v Ω' ↔ EvalRval .llbc Ω rv v Ω' :=
-  ⟨fun h => (h.to_llbc_of_isConcrete hΩ).2.2, EvalRval.of_llbc_mode⟩
 
 
 /-! ## 4. Refinement (`StateRel`), Symbolic Substitution Recovery, and `LLBC#` ↔ `LLBC+` ↔ `LLBC` Simulation -/
@@ -443,37 +420,6 @@ theorem State.substSym_of_freshSym {Ω : State} {σ : SymId}
       · exfalso; exact hfresh (Or.inr ⟨A, hA, htrue⟩)
       · exact hfalse
     exact RegionAbs.substSym_of_not_containsSym hnot w
-
-/-- If `σ` is fresh in `Ω` and we replace the value `v` at environment identifier `id` with `.sym σ τ`
-    (as in `StateRel.toSymbolic`), substituting `v` for `σ` recovers `Ω` identically. -/
-theorem State.substSym_set_sym_of_freshSym {Ω : State} {id : Ident} {v : Val} {σ : SymId} {τ : Ty}
-    (hfresh : Ω.FreshSym σ) (hlook : Ω id = some v) (hsize : v.sizeof = τ.sizeof := by rfl) :
-    ((Ω.set id (.sym σ τ)).substSym σ v) = Ω := by
-  apply State.ext
-  · intro id'
-    simp only [State.substSym_apply, State.set_apply]
-    by_cases h : id' == id
-    · have hEq : id' = id := eq_of_beq h
-      subst hEq
-      simp [Val.substSym, hlook, hsize]
-    · have hfalse : (id' == id) = Bool.false := Bool.eq_false_iff.mpr h
-      rw [hfalse]
-      cases hget : Ω id' with
-      | none => rfl
-      | some v' =>
-        have hnot : v'.containsSym σ = Bool.false := by
-          rcases Bool.eq_false_or_eq_true (v'.containsSym σ) with htrue | hfalse
-          · exfalso; exact hfresh (Or.inl ⟨id', v', hget, htrue⟩)
-          · exact hfalse
-        simp [Val.substSym_of_not_containsSym hnot v]
-  · simp only [State.substSym, State.set_abs]
-    apply List.map_substSym_eq_self
-    intro A hA
-    have hnot : A.containsSym σ = Bool.false := by
-      rcases Bool.eq_false_or_eq_true (A.containsSym σ) with htrue | hfalse
-      · exfalso; exact hfresh (Or.inr ⟨A, hA, htrue⟩)
-      · exact hfalse
-    exact RegionAbs.substSym_of_not_containsSym hnot v
 
 
 /-! ### Forward Simulation of `CopyVal`, `EvalOp`, and `EvalRval` Across `StateRel.absPerm` -/
@@ -785,11 +731,6 @@ theorem EnvState.isConcrete.update {S S' : EnvState} (hS : S.isConcrete)
     S'.isConcrete :=
   State.isConcrete.update hS hw (EnvState.update_Ω_eq hupd)
 
-theorem ReadPlace.isConcrete_env {S : EnvState} (hS : S.isConcrete)
-    {k : Cap} {p : Place} {v : Val} (hread : ReadPlace S.Ω k p v) :
-    v.isConcrete = Bool.true :=
-  ReadPlace.isConcrete hS hread
-
 /-! ### 5.2 Mode Monotonicity & Equivalence Between `.llbcPlus` and `.llbcSharp` on `EnvState` and `ReorgHLLCM` -/
 
 theorem CopyValEnv.mono_mode {m₁ m₂ : SymMode} {S : EnvState} {v v' : Val} {ρ' : HLLCEnv}
@@ -1034,11 +975,6 @@ theorem CopyValEnv.to_llbc_of_isConcrete {m : SymMode} {S : EnvState} {v v' : Va
   | sym _ _ _ =>
     simp [Val.isConcrete] at hv
 
-theorem CopyValEnv.llbcPlus_iff_llbc {S : EnvState} {v v' : Val} {ρ' : HLLCEnv}
-    (hv : v.isConcrete = Bool.true) :
-    CopyValEnv .llbcPlus S v v' ρ' ↔ CopyValEnv .llbc S v v' ρ' :=
-  ⟨fun h => (h.to_llbc_of_isConcrete hv).2, CopyValEnv.of_llbc_mode⟩
-
 theorem EvalOpEnv.to_llbc_of_isConcrete {m : SymMode} {S S' : EnvState} {op : Operand} {v : Val}
     (hS : S.isConcrete) (heval : EvalOpEnv m S op v S') :
     v.isConcrete = Bool.true ∧ S'.isConcrete ∧ EvalOpEnv .llbc S op v S' := by
@@ -1063,11 +999,6 @@ theorem EvalOpEnv.to_llbc_of_isConcrete {m : SymMode} {S S' : EnvState} {op : Op
     obtain ⟨hv₀, hS₁, hop₀⟩ := ih₀ hS
     obtain ⟨hv₁, hS₂, hop₁⟩ := ih₁ hS₁
     exact ⟨by simp [Val.isConcrete, hv₀, hv₁], hS₂, .pair hop₀ hop₁ hdisj⟩
-
-theorem EvalOpEnv.llbcPlus_iff_llbc {S S' : EnvState} {op : Operand} {v : Val}
-    (hS : S.isConcrete) :
-    EvalOpEnv .llbcPlus S op v S' ↔ EvalOpEnv .llbc S op v S' :=
-  ⟨fun h => (h.to_llbc_of_isConcrete hS).2.2, EvalOpEnv.of_llbc_mode⟩
 
 theorem EvalRvalEnv.to_llbc_of_isConcrete {m : SymMode} {S S' : EnvState} {rv : Rval} {v : Val}
     (hS : S.isConcrete) (heval : EvalRvalEnv m S rv v S') :
@@ -1139,11 +1070,6 @@ theorem EvalRvalEnv.to_llbc_of_isConcrete {m : SymMode} {S S' : EnvState} {rv : 
     · rw [hv₀] at h₀; contradiction
     · rw [hv₁] at h₁; contradiction
 
-theorem EvalRvalEnv.llbcPlus_iff_llbc {S S' : EnvState} {rv : Rval} {v : Val}
-    (hS : S.isConcrete) :
-    EvalRvalEnv .llbcPlus S rv v S' ↔ EvalRvalEnv .llbc S rv v S' :=
-  ⟨fun h => (h.to_llbc_of_isConcrete hS).2.2, EvalRvalEnv.of_llbc_mode⟩
-
 theorem ReorgEnv.to_llbc_of_isConcrete {m : SymMode} {S S' : EnvState}
     (hS : S.isConcrete) (hreorg : ReorgEnv m S S') :
     S'.isConcrete ∧ ReorgEnv .llbc S S' := by
@@ -1180,11 +1106,6 @@ theorem ReorgEnv.to_llbc_of_isConcrete {m : SymMode} {S S' : EnvState}
   | none =>
     exact ⟨hS, .none⟩
 
-theorem ReorgEnv.llbcPlus_iff_llbc {S S' : EnvState}
-    (hS : S.isConcrete) :
-    ReorgEnv .llbcPlus S S' ↔ ReorgEnv .llbc S S' :=
-  ⟨fun h => (h.to_llbc_of_isConcrete hS).2, ReorgEnv.of_llbc_mode⟩
-
 theorem ReorgHLLCM.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {k e : HLLC.Expr}
     (hΩ : Ω.isConcrete) (hreorg : ReorgHLLCM m Ω Ω' k e) :
     Ω'.isConcrete ∧ ReorgHLLCM .llbc Ω Ω' k e := by
@@ -1220,11 +1141,6 @@ theorem ReorgHLLCM.to_llbc_of_isConcrete {m : SymMode} {Ω Ω' : State} {k e : H
     exact ⟨hΩ₂, .seq hr₁ hr₂⟩
   | none =>
     exact ⟨hΩ, .none⟩
-
-theorem ReorgHLLCM.llbcPlus_iff_llbc {Ω Ω' : State} {k e : HLLC.Expr}
-    (hΩ : Ω.isConcrete) :
-    ReorgHLLCM .llbcPlus Ω Ω' k e ↔ ReorgHLLCM .llbc Ω Ω' k e :=
-  ⟨fun h => (h.to_llbc_of_isConcrete hΩ).2, ReorgHLLCM.of_llbc_mode⟩
 
 theorem ReorgStarEnv.isConcrete {m : SymMode} {S S' : EnvState}
     (hS : S.isConcrete) (h : ReorgStarEnv m S S') : S'.isConcrete := by
@@ -1379,12 +1295,6 @@ theorem stepEvalStmtEnv_llbcPlus_iff_llbc {prog : Prog} {n : Nat} {S : EnvState}
     StepEvalStmtEnv .llbcPlus prog n S s res ↔ StepEvalStmtEnv .llbc prog n S s res :=
   ⟨fun h => (h.to_llbc_of_isConcrete hS).2, StepEvalStmtEnv.of_llbc_mode⟩
 
-theorem divergesEnv_llbcPlus_iff_llbc {prog : Prog} {S : EnvState} {s : Stmt}
-    (hS : S.isConcrete) :
-    DivergesEnv .llbcPlus prog S s ↔ DivergesEnv .llbc prog S s :=
-  ⟨fun h n => (stepEvalStmtEnv_llbcPlus_iff_llbc hS).mp (h n),
-   fun h n => (stepEvalStmtEnv_llbcPlus_iff_llbc hS).mpr (h n)⟩
-
 /-! ### 5.4 Symbolic Substitution Recovery and Forward Simulation on `EnvState` -/
 
 theorem EnvState.FreshSym.of_isConcrete {S : EnvState}
@@ -1399,50 +1309,8 @@ theorem EnvState.substSym_of_freshSym {S : EnvState} {σ : SymId}
   | mk Ω ρ =>
     simp [EnvState.substSym, State.substSym_of_freshSym hfresh w]
 
-theorem EnvState.substSym_set_sym_of_freshSym {S : EnvState} {id : Ident} {v : Val} {σ : SymId} {τ : Ty}
-    (hfresh : S.FreshSym σ) (hlook : S id = some v) (hsize : v.sizeof = τ.sizeof := by rfl) :
-    (S.set id (.sym σ τ)).substSym σ v = S := by
-  cases S with
-  | mk Ω ρ =>
-    simp [EnvState.set, EnvState.substSym, State.substSym_set_sym_of_freshSym hfresh hlook hsize]
-
-theorem EnvState.substSym_Ω_of_freshSym {S : EnvState} {σ : SymId}
-    (hfresh : S.FreshSym σ) (w : Val) :
-    (S.substSym σ w).Ω = S.Ω :=
-  State.substSym_of_freshSym hfresh w
-
-theorem EnvState.substSym_set_sym_Ω_of_freshSym {S : EnvState} {id : Ident} {v : Val} {σ : SymId} {τ : Ty}
-    (hfresh : S.FreshSym σ) (hlook : S id = some v) (hsize : v.sizeof = τ.sizeof := by rfl) :
-    ((S.set id (.sym σ τ)).substSym σ v).Ω = S.Ω :=
-  State.substSym_set_sym_of_freshSym hfresh hlook hsize
-
 
 /-! ### 5.4b Branch Safety of `BorrowChecksHLLC` -/
-
-/-- Branch safety for `BorrowChecksHLLC`: every branch `(r, Ω')` produced by a borrow-checked
-    function `fd` either panics (`r = .panic`) or returns (`r = .ret`) in a state refining a target
-    symbolic state `Ω₁` satisfying `FunBorrowSpec fd Ω₀ Ω' Ω₁` via `StateRelHLLC`. -/
-theorem BorrowChecksHLLC.branch_safety {prog : Prog} {prog_hllc : HLLC.Prog}
-    {fd : FunDecl} {fd_hllc : HLLC.FunDecl}
-    (hbc : BorrowChecksHLLC prog prog_hllc fd fd_hllc) :
-    ∃ absIds A_ext paramVals Ω₀ S K e_body,
-      InitSym fd absIds A_ext paramVals Ω₀ ∧
-      SymEvalStmtHLLC prog prog_hllc Ω₀ fd.body S K e_body ∧
-      S.length = K.length ∧
-      ∀ r Ω', (r, Ω') ∈ S →
-        r = .panic ∨
-        (r = .ret ∧ ∃ Ω₁ k,
-          FunBorrowSpec fd Ω₀ Ω' Ω₁ ∧
-          StateRelHLLC Ω' Ω₁ (finalContHLLC fd absIds) k) := by
-  obtain ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, _, _, _, _, _, _, hres⟩ := hbc
-  refine ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, ?_⟩
-  intro r Ω' hmem
-  obtain ⟨⟨i, hi⟩, hEq⟩ := List.mem_iff_get.mp hmem
-  have hget : S[i]'hi = (r, Ω') := hEq
-  rcases hres i hi with ⟨Ω'', hpanic, _⟩ | ⟨Ω'', Ω₁, hret, hfinal, hrel⟩
-  · rw [hget] at hpanic; injection hpanic with hr _; exact Or.inl hr
-  · rw [hget] at hret; injection hret with hr hΩ; subst hΩ
-    exact Or.inr ⟨hr, Ω₁, K[i]'(by omega), ⟨hinit, hfinal⟩, hrel⟩
 
 /-! ### 5.5 Forward Simulation of `CopyValEnv`, `EvalOpEnv`, and `EvalRvalEnv` Across `StateRel.absPerm` -/
 
@@ -1488,12 +1356,6 @@ theorem EnvState.update_updateAbsVals_of_not_insideAbs {S S₁ : EnvState} {h : 
       simp only at hρ
       subst hρ
       simp [EnvState.update, EnvState.updateAbsVals, hΩ]
-
-theorem EnvState.update_updateAbsVals_Ω_of_not_insideAbs {S S₁ : EnvState} {h : Hole} {w : Val}
-    (hnotAbs : h.insideAbs = Bool.false) (hupd : S.update h w = some S₁)
-    (absId : AbsId) (vals' : List Val) :
-    (S.updateAbsVals absId vals').Ω.update h w = some (S₁.updateAbsVals absId vals').Ω :=
-  State.update_updateAbsVals_of_not_insideAbs hnotAbs (EnvState.update_Ω_eq hupd) absId vals'
 
 theorem EvalOpEnv.of_perm_absVals {m : SymMode} {S S₁ : EnvState} {A : RegionAbs} {vals' : List Val}
     {op : Operand} {v : Val}

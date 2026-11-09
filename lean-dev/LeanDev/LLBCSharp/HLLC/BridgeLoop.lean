@@ -1,7 +1,7 @@
 import LeanDev.LLBCSharp.HLLC.BridgeFrameRel
 
 /-!
-# Pure HLLC Loop-Combinator Reduction, `StepEval`, and `EvalEquiv` Bridges
+# Pure HLLC Loop-Combinator Reduction and `StepEval` Bridges
 
 This module provides the pure HLLC metatheory for `SymEvalStmtHLLC.loopFixpoint`
 (`accTupleExpr`, `letTuple`, `sumInj` / `valInj`, `matchExit` / `bindExitVars`, and `buildLoopExpr`),
@@ -28,16 +28,6 @@ theorem HLLCEnv.lookup?_setList_zip_of_forall₂ {ρ_src : HLLCEnv} {xs : List V
           exact hy_tl (List.of_mem_zip hz).1
         rw [HLLCEnv.lookup?_setList_of_not_mem _ _ hnot, HLLCEnv.lookup?_set, hxv]; simp
       · exact False.elim (hy_tl hm)
-
-theorem HLLCEnv.noTmpVars_setList_of_ne_tmpVar {ρ : HLLCEnv} {bs : List (Var × HLLC.Val)}
-    (hno : ρ.NoTmpVars) (hbs : ∀ x v, (x, v) ∈ bs → ∀ idx, x ≠ tmpVar idx) :
-    (ρ.setList bs).NoTmpVars := by
-  induction bs generalizing ρ with
-  | nil => exact hno
-  | cons hd tl ih =>
-    rcases hd with ⟨x, v⟩
-    exact ih (HLLCEnv.noTmpVars_set hno (hbs x v (.head _)) v)
-      (fun x' v' hm => hbs x' v' (.tail _ hm))
 
 /-- Canonical tuple value packing the values of `accVars` looked up in `ρ`. -/
 def accTupleVal (accVars : List Var) (ρ : HLLCEnv) : HLLC.Val :=
@@ -91,24 +81,6 @@ theorem stepEval_accTupleExpr_applySubst_substMany (prog : HLLC.Prog) (n : Nat)
   rw [accTupleExpr_applySubst]
   exact stepEval_accTupleExpr_substMany prog n hbound
 
-theorem stepEval_inl_accTupleExpr_substMany (prog : HLLC.Prog) (n : Nat)
-    {accVars : List Var} {ρ : HLLCEnv}
-    (hbound : ∀ x ∈ accVars, ∃ hv, ρ.lookup? x = some hv) :
-    HLLC.StepEval prog (n + 1) (((HLLC.Expr.inl (accTupleExpr accVars))).substMany ρ)
-      (.val (.inl (accTupleVal accVars ρ))) := by
-  rw [Expr.substMany_inl]
-  exact .inlVal (stepEval_accTupleExpr_substMany prog n hbound)
-
-theorem stepEval_inl_accTupleExpr_applySubst_substMany (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {accVars : List Var} {ρ : HLLCEnv}
-    (hbound : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ.lookup? x = some hv) :
-    HLLC.StepEval prog (n + 1) ((((HLLC.Expr.inl (accTupleExpr accVars))).applySubst sub).substMany ρ)
-      (.val (.inl (accTupleVal (accVars.map sub.applyHLLCVar) ρ))) := by
-  change HLLC.StepEval prog (n + 1)
-    ((HLLC.Expr.inl ((accTupleExpr accVars).applySubst sub)).substMany ρ) _
-  rw [Expr.substMany_inl]
-  exact .inlVal (stepEval_accTupleExpr_applySubst_substMany prog n sub hbound)
-
 /-! ## 2. Exact-Fuel `letTuple` Equivalence & `accTupleExpr` Round-Trip -/
 
 private theorem IdSubst.applyHLLCVar_eq_tmpVar_iff (sub : IdSubst) (s : Var) (idx : Nat) :
@@ -125,17 +97,6 @@ private theorem IdSubst.applyHLLCVar_eq_tmpVar_iff (sub : IdSubst) (s : Var) (id
           · exact fun h => False.elim (backVar_ne_tmpVar _ idx h)
           · exact id
   · rintro rfl; exact IdSubst.applyHLLCVar_tmpVar sub idx
-
-theorem EvalEquiv.of_stepEval_iff {prog : HLLC.Prog} {e₁ e₂ : HLLC.Expr}
-    (hiff : ∀ n res, HLLC.StepEval prog (n + 1) e₁ res ↔ HLLC.StepEval prog (n + 1) e₂ res) :
-    EvalEquiv prog e₁ e₂ := by
-  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
-  · cases m with
-    | zero => cases hev; exact False.elim (hne rfl)
-    | succ n => exact ⟨n + 1, res, (hiff n res).mp hev, .refl hne⟩
-  · cases m with
-    | zero => cases hev; exact False.elim (hne rfl)
-    | succ n => exact ⟨n + 1, res, (hiff n res).mpr hev, .refl hne⟩
 
 theorem stepEval_letIn_val_iff {prog : HLLC.Prog} {n : Nat} {x : Var} {e₁ k : HLLC.Expr}
     {hv : HLLC.Val} {res : HLLC.Result}
@@ -255,47 +216,6 @@ theorem stepEval_letTuple_accTupleVal_erase_iff (prog : HLLC.Prog) (n : Nat)
   rw [Expr.subst_substMany_erase]
   exact stepEval_letTuple_accTupleVal_set_iff prog n hvars hbound hnotmp hagree
 
-theorem stepEval_letTuple_accTupleVal_iff (prog : HLLC.Prog) (n : Nat)
-    {accVars : List Var} {body : HLLC.Expr} {ρ_outer ρ_iter : HLLCEnv} {res : HLLC.Result}
-    (hno : ρ_outer.NoTmpVars)
-    (hvars : ∀ x ∈ accVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hbound : ∀ x ∈ accVars, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars body)
-    (hagree : ∀ y, body.hasVar y = Bool.true → y ∉ accVars → ρ_outer.lookup? y = ρ_iter.lookup? y) :
-    HLLC.StepEval prog (n + 1)
-      (((letTuple accVars (.var (tmpVar 0)) body 1).substMany ρ_outer).subst
-        (tmpVar 0) (accTupleVal accVars ρ_iter)) res ↔
-      HLLC.StepEval prog (n + 1) (body.substMany ρ_iter) res := by
-  rw [← Expr.substMany_erase_tmpVar hno 0]
-  exact stepEval_letTuple_accTupleVal_erase_iff prog n hvars hbound hnotmp hagree
-
-theorem evalEquiv_letTuple_accTupleVal_erase (prog : HLLC.Prog)
-    {accVars : List Var} {body : HLLC.Expr} {ρ_outer ρ_iter : HLLCEnv}
-    (hvars : ∀ x ∈ accVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hbound : ∀ x ∈ accVars, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars body)
-    (hagree : ∀ y, body.hasVar y = Bool.true → y ∉ accVars → ρ_outer.lookup? y = ρ_iter.lookup? y) :
-    EvalEquiv prog
-      (((letTuple accVars (.var (tmpVar 0)) body 1).substMany (ρ_outer.erase (tmpVar 0))).subst
-        (tmpVar 0) (accTupleVal accVars ρ_iter))
-      (body.substMany ρ_iter) :=
-  EvalEquiv.of_stepEval_iff fun n _ =>
-    stepEval_letTuple_accTupleVal_erase_iff prog n hvars hbound hnotmp hagree
-
-theorem evalEquiv_letTuple_accTupleVal (prog : HLLC.Prog)
-    {accVars : List Var} {body : HLLC.Expr} {ρ_outer ρ_iter : HLLCEnv}
-    (hno : ρ_outer.NoTmpVars)
-    (hvars : ∀ x ∈ accVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hbound : ∀ x ∈ accVars, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars body)
-    (hagree : ∀ y, body.hasVar y = Bool.true → y ∉ accVars → ρ_outer.lookup? y = ρ_iter.lookup? y) :
-    EvalEquiv prog
-      (((letTuple accVars (.var (tmpVar 0)) body 1).substMany ρ_outer).subst
-        (tmpVar 0) (accTupleVal accVars ρ_iter))
-      (body.substMany ρ_iter) :=
-  EvalEquiv.of_stepEval_iff fun n _ =>
-    stepEval_letTuple_accTupleVal_iff prog n hno hvars hbound hnotmp hagree
-
 mutual
 theorem Expr.hasVar_renameVars_imp {f : Var → Var} {y : Var} :
     ∀ {e : HLLC.Expr}, (e.renameVars f).hasVar y = Bool.true →
@@ -379,90 +299,6 @@ private theorem ExprNoTmpVars.applySubst {e : HLLC.Expr} (h : ExprNoTmpVars e) (
     rw [(IdSubst.applyHLLCVar_eq_tmpVar_iff sub x idx).mp hfx, h idx] at hx
     cases hx
 
-theorem stepEval_letTuple_applySubst_accTupleVal_set_iff (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {accVars : List Var} {body : HLLC.Expr}
-    {ρ_outer ρ_iter : HLLCEnv} {res : HLLC.Result}
-    (hvars : ∀ x ∈ accVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hbound : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars (body.applySubst sub))
-    (hagree : ∀ y, (body.applySubst sub).hasVar y = Bool.true →
-      y ∉ accVars.map sub.applyHLLCVar → ρ_outer.lookup? y = ρ_iter.lookup? y) :
-    HLLC.StepEval prog (n + 1)
-      (((letTuple accVars (.var (tmpVar 0)) body 1).applySubst sub).substMany
-        (ρ_outer.set (tmpVar 0) (accTupleVal (accVars.map sub.applyHLLCVar) ρ_iter))) res ↔
-      HLLC.StepEval prog (n + 1) ((body.applySubst sub).substMany ρ_iter) res := by
-  rw [letTuple_applySubst]
-  change HLLC.StepEval prog (n + 1)
-    ((letTuple (accVars.map sub.applyHLLCVar) (.var (sub.applyHLLCVar (tmpVar 0)))
-      (body.applySubst sub) 1).substMany _) res ↔ _
-  rw [IdSubst.applyHLLCVar_tmpVar]
-  refine stepEval_letTuple_accTupleVal_set_iff prog n ?_ hbound hnotmp hagree
-  intro y hy j hj
-  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
-  exact fun hc => hvars x hx j hj ((IdSubst.applyHLLCVar_eq_tmpVar_iff sub x j).mp hc)
-
-theorem stepEval_letTuple_applySubst_accTupleVal_erase_iff (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {accVars : List Var} {body : HLLC.Expr}
-    {ρ_outer ρ_iter : HLLCEnv} {res : HLLC.Result}
-    (hvars : ∀ x ∈ accVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hbound : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars (body.applySubst sub))
-    (hagree : ∀ y, (body.applySubst sub).hasVar y = Bool.true →
-      y ∉ accVars.map sub.applyHLLCVar → ρ_outer.lookup? y = ρ_iter.lookup? y) :
-    HLLC.StepEval prog (n + 1)
-      ((((letTuple accVars (.var (tmpVar 0)) body 1).applySubst sub).substMany
-        (ρ_outer.erase (tmpVar 0))).subst
-        (tmpVar 0) (accTupleVal (accVars.map sub.applyHLLCVar) ρ_iter)) res ↔
-      HLLC.StepEval prog (n + 1) ((body.applySubst sub).substMany ρ_iter) res := by
-  rw [Expr.subst_substMany_erase]
-  exact stepEval_letTuple_applySubst_accTupleVal_set_iff prog n sub hvars hbound hnotmp hagree
-
-theorem stepEval_letTuple_applySubst_accTupleVal_iff (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {accVars : List Var} {body : HLLC.Expr}
-    {ρ_outer ρ_iter : HLLCEnv} {res : HLLC.Result}
-    (hno : ρ_outer.NoTmpVars)
-    (hvars : ∀ x ∈ accVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hbound : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars (body.applySubst sub))
-    (hagree : ∀ y, (body.applySubst sub).hasVar y = Bool.true →
-      y ∉ accVars.map sub.applyHLLCVar → ρ_outer.lookup? y = ρ_iter.lookup? y) :
-    HLLC.StepEval prog (n + 1)
-      ((((letTuple accVars (.var (tmpVar 0)) body 1).applySubst sub).substMany ρ_outer).subst
-        (tmpVar 0) (accTupleVal (accVars.map sub.applyHLLCVar) ρ_iter)) res ↔
-      HLLC.StepEval prog (n + 1) ((body.applySubst sub).substMany ρ_iter) res := by
-  rw [← Expr.substMany_erase_tmpVar hno 0]
-  exact stepEval_letTuple_applySubst_accTupleVal_erase_iff prog n sub hvars hbound hnotmp hagree
-
-theorem evalEquiv_letTuple_applySubst_accTupleVal_erase (prog : HLLC.Prog)
-    (sub : IdSubst) {accVars : List Var} {body : HLLC.Expr} {ρ_outer ρ_iter : HLLCEnv}
-    (hvars : ∀ x ∈ accVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hbound : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars (body.applySubst sub))
-    (hagree : ∀ y, (body.applySubst sub).hasVar y = Bool.true →
-      y ∉ accVars.map sub.applyHLLCVar → ρ_outer.lookup? y = ρ_iter.lookup? y) :
-    EvalEquiv prog
-      ((((letTuple accVars (.var (tmpVar 0)) body 1).applySubst sub).substMany
-        (ρ_outer.erase (tmpVar 0))).subst
-        (tmpVar 0) (accTupleVal (accVars.map sub.applyHLLCVar) ρ_iter))
-      ((body.applySubst sub).substMany ρ_iter) :=
-  EvalEquiv.of_stepEval_iff fun n _ =>
-    stepEval_letTuple_applySubst_accTupleVal_erase_iff prog n sub hvars hbound hnotmp hagree
-
-theorem evalEquiv_letTuple_applySubst_accTupleVal (prog : HLLC.Prog)
-    (sub : IdSubst) {accVars : List Var} {body : HLLC.Expr} {ρ_outer ρ_iter : HLLCEnv}
-    (hno : ρ_outer.NoTmpVars)
-    (hvars : ∀ x ∈ accVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hbound : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars (body.applySubst sub))
-    (hagree : ∀ y, (body.applySubst sub).hasVar y = Bool.true →
-      y ∉ accVars.map sub.applyHLLCVar → ρ_outer.lookup? y = ρ_iter.lookup? y) :
-    EvalEquiv prog
-      ((((letTuple accVars (.var (tmpVar 0)) body 1).applySubst sub).substMany ρ_outer).subst
-        (tmpVar 0) (accTupleVal (accVars.map sub.applyHLLCVar) ρ_iter))
-      ((body.applySubst sub).substMany ρ_iter) :=
-  EvalEquiv.of_stepEval_iff fun n _ =>
-    stepEval_letTuple_applySubst_accTupleVal_iff prog n sub hno hvars hbound hnotmp hagree
-
 /-! ## 3. `State.loopAccVars` Boundness & `ContWellTyped` Free-Variable Containment -/
 
 theorem State.loopAccVars_ne_tmpVar (Ω : State) {x : Var}
@@ -473,25 +309,6 @@ theorem State.loopAccVars_ne_tmpVar (Ω : State) {x : Var}
     subst hopt; exact identToHLLC_ne_tmpVar id idx
   · exact symVar_ne_tmpVar σ idx
   · exact backVar_ne_tmpVar A.absId idx
-
-theorem State.loopAccVars_applySubst_ne_tmpVar (Ω : State) (sub : IdSubst) {y : Var}
-    (hy : y ∈ Ω.loopAccVars.map sub.applyHLLCVar) (idx : Nat) : y ≠ tmpVar idx := by
-  obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
-  exact fun hc => State.loopAccVars_ne_tmpVar Ω hx idx
-    ((IdSubst.applyHLLCVar_eq_tmpVar_iff sub x idx).mp hc)
-
-theorem EnvState.WF.lookup?_loopAccVars_some {S : EnvState} (hS : S.WF)
-    {x : Var} (hx : x ∈ S.Ω.loopAccVars) : ∃ hv, S.ρ.lookup? x = some hv := by
-  simp only [State.loopAccVars, List.mem_append, List.mem_filterMap, List.mem_map] at hx
-  rcases hx with (⟨⟨id, v⟩, hm, hopt⟩ | ⟨σ, hσ, rfl⟩) | ⟨A, hA, rfl⟩
-  · cases hb : v.isBot <;> simp [hb] at hopt
-    subst hopt
-    have hget := (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := S.Ω.env)).mp hm
-    obtain ⟨hv, hlook, _⟩ := hS.val_coherent id v hget hb
-    exact ⟨hv, hlook⟩
-  · exact hS.toRhoWF.sym_bound σ (fun hf => hf (State.containsSym_iff_mem_allSyms.mpr hσ))
-  · obtain ⟨x₀, b₀, hlook⟩ := hS.toRhoWF.abs_bound A hA
-    exact ⟨.lam x₀ b₀, hlook⟩
 
 theorem EnvState.WF.lookup?_loopAccVars_applySubst_some {S_fr : EnvState} {Ω_f Ω : State}
     {sub : IdSubst} (hS : S_fr.WF) (hinj : sub.Injective)
@@ -612,39 +429,6 @@ theorem ContWellTyped.exprNoTmpVars {prog_hllc : HLLC.Prog} {Ω : State}
     (hwt : ∃ Γ, EnvWellTyped Ω Γ) : ExprNoTmpVars k :=
   exprNoTmpVars_of_forall_envWellTyped_hasType hwt hk
 
-theorem stepEval_letTuple_loopAccVars_erase_iff {prog_hllc : HLLC.Prog} (n : Nat)
-    {S_fr : EnvState} {Ω_f Ω : State} {sub : IdSubst}
-    {body : HLLC.Expr} {τ : HLLC.Ty} {ρ_outer : HLLCEnv} {res : HLLC.Result}
-    (hS : S_fr.WF) (hinj : sub.Injective)
-    (hΩ : S_fr.Ω = Ω_f.union (Ω.applySubst sub))
-    (hwt : ∃ Γ, EnvWellTyped Ω Γ)
-    (hbody : ContWellTyped prog_hllc Ω body τ) :
-    HLLC.StepEval prog_hllc (n + 1)
-      ((((letTuple Ω.loopAccVars (.var (tmpVar 0)) body 1).applySubst sub).substMany
-        (ρ_outer.erase (tmpVar 0))).subst
-        (tmpVar 0) (accTupleVal (Ω.loopAccVars.map sub.applyHLLCVar) S_fr.ρ)) res ↔
-      HLLC.StepEval prog_hllc (n + 1) ((body.applySubst sub).substMany S_fr.ρ) res :=
-  stepEval_letTuple_applySubst_accTupleVal_erase_iff prog_hllc n sub
-    (fun _ hx idx _ => State.loopAccVars_ne_tmpVar Ω hx idx)
-    (fun _ hy => hS.lookup?_loopAccVars_applySubst_some hinj hΩ hy)
-    ((hbody.exprNoTmpVars hwt).applySubst sub)
-    (fun _ hy hnot => False.elim (hnot (hbody.applySubst_hasVar_mem_loopAccVars hwt sub hy)))
-
-theorem evalEquiv_letTuple_loopAccVars_erase {prog_hllc : HLLC.Prog}
-    {S_fr : EnvState} {Ω_f Ω : State} {sub : IdSubst}
-    {body : HLLC.Expr} {τ : HLLC.Ty} (ρ_outer : HLLCEnv)
-    (hS : S_fr.WF) (hinj : sub.Injective)
-    (hΩ : S_fr.Ω = Ω_f.union (Ω.applySubst sub))
-    (hwt : ∃ Γ, EnvWellTyped Ω Γ)
-    (hbody : ContWellTyped prog_hllc Ω body τ) :
-    EvalEquiv prog_hllc
-      ((((letTuple Ω.loopAccVars (.var (tmpVar 0)) body 1).applySubst sub).substMany
-        (ρ_outer.erase (tmpVar 0))).subst
-        (tmpVar 0) (accTupleVal (Ω.loopAccVars.map sub.applyHLLCVar) S_fr.ρ))
-      ((body.applySubst sub).substMany S_fr.ρ) :=
-  EvalEquiv.of_stepEval_iff fun n _ =>
-    stepEval_letTuple_loopAccVars_erase_iff n hS hinj hΩ hwt hbody
-
 /-! ## 4. `sumInj`, `valInj`, and `matchExit` + `bindExitVars` Dispatch -/
 
 @[simp]
@@ -670,14 +454,6 @@ theorem stepEval_sumInj_of_stepEval_val {prog : HLLC.Prog} {n : Nat}
     · exact he
     · exact .inrVal (ih (m - 1))
 
-theorem stepEval_sumInj_accTupleExpr_substMany (prog : HLLC.Prog) (n j m : Nat)
-    {exitVars : List Var} {ρ_exit : HLLCEnv}
-    (hbound : ∀ x ∈ exitVars, ∃ hv, ρ_exit.lookup? x = some hv) :
-    HLLC.StepEval prog (n + 1) ((sumInj j m (accTupleExpr exitVars)).substMany ρ_exit)
-      (.val (valInj j m (accTupleVal exitVars ρ_exit))) := by
-  rw [substMany_sumInj]
-  exact stepEval_sumInj_of_stepEval_val j m (stepEval_accTupleExpr_substMany prog n hbound)
-
 theorem stepEval_sumInj_accTupleExpr_applySubst_substMany (prog : HLLC.Prog) (n j m : Nat)
     (sub : IdSubst) {exitVars : List Var} {ρ_exit : HLLCEnv}
     (hbound : ∀ x ∈ exitVars.map sub.applyHLLCVar, ∃ hv, ρ_exit.lookup? x = some hv) :
@@ -687,17 +463,6 @@ theorem stepEval_sumInj_accTupleExpr_applySubst_substMany (prog : HLLC.Prog) (n 
   rw [sumInj_applySubst, substMany_sumInj]
   exact stepEval_sumInj_of_stepEval_val j m
     (stepEval_accTupleExpr_applySubst_substMany prog n sub hbound)
-
-theorem stepEval_inr_sumInj_accTupleExpr_applySubst_substMany (prog : HLLC.Prog) (n j m : Nat)
-    (sub : IdSubst) {exitVars : List Var} {ρ_exit : HLLCEnv}
-    (hbound : ∀ x ∈ exitVars.map sub.applyHLLCVar, ∃ hv, ρ_exit.lookup? x = some hv) :
-    HLLC.StepEval prog (n + 1)
-      (((HLLC.Expr.inr (sumInj j m (accTupleExpr exitVars))).applySubst sub).substMany ρ_exit)
-      (.val (.inr (valInj j m (accTupleVal (exitVars.map sub.applyHLLCVar) ρ_exit)))) := by
-  change HLLC.StepEval prog (n + 1)
-    ((HLLC.Expr.inr ((sumInj j m (accTupleExpr exitVars)).applySubst sub)).substMany ρ_exit) _
-  rw [Expr.substMany_inr]
-  exact .inrVal (stepEval_sumInj_accTupleExpr_applySubst_substMany prog n j m sub hbound)
 
 private theorem exitScrutVar_eq_tmpVar (d : Nat) : ∃ idx, exitScrutVar d = tmpVar idx := by
   cases d with
@@ -875,172 +640,6 @@ theorem stepEval_matchExit_bindExitVars_erase_iff (prog : HLLC.Prog) (n : Nat)
   exact stepEval_matchExit_bindExitVars_set_iff prog n (d := 0) (ρ_acc := ρ_outer)
     hj hlen hvars hbound hnotmp (fun _ _ => rfl) hagree
 
-theorem stepEval_matchExit_bindExitVars_applySubst_erase_iff (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {K_exit : List HLLC.Expr} {exitVarsList : List (List Var)} {j : Nat}
-    {ρ_outer ρ_exit : HLLCEnv} {res : HLLC.Result}
-    (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvars : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound : ∀ x ∈ (exitVarsList[j]'(by omega)).map sub.applyHLLCVar,
-      ∃ hv, ρ_exit.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars ((K_exit[j]'hj).applySubst sub))
-    (hagree : ∀ y, ((K_exit[j]'hj).applySubst sub).hasVar y = Bool.true →
-      y ∉ (exitVarsList[j]'(by omega)).map sub.applyHLLCVar →
-      ρ_outer.lookup? y = ρ_exit.lookup? y) :
-    HLLC.StepEval prog (n + 1)
-      ((((matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0).applySubst sub).substMany
-        (ρ_outer.erase (tmpVar 99))).subst (tmpVar 99)
-        (valInj j K_exit.length
-          (accTupleVal ((exitVarsList[j]'(by omega)).map sub.applyHLLCVar) ρ_exit))) res ↔
-      HLLC.StepEval prog (n + 1) (((K_exit[j]'hj).applySubst sub).substMany ρ_exit) res := by
-  rw [matchExit_applySubst, bindExitVars_applySubst]
-  change HLLC.StepEval prog (n + 1)
-    ((((matchExit (.var (sub.applyHLLCVar (tmpVar 99)))
-      (bindExitVars (exitVarsList.map (List.map sub.applyHLLCVar))
-        (K_exit.map (HLLC.Expr.applySubst sub)) 0) 0)).substMany
-        (ρ_outer.erase (tmpVar 99))).subst (tmpVar 99) _) res ↔ _
-  rw [IdSubst.applyHLLCVar_tmpVar]
-  have hj_m : j < (K_exit.map (HLLC.Expr.applySubst sub)).length := by simp [hj]
-  have hlen_m : (exitVarsList.map (List.map sub.applyHLLCVar)).length =
-      (K_exit.map (HLLC.Expr.applySubst sub)).length := by simp [hlen]
-  simpa using stepEval_matchExit_bindExitVars_erase_iff prog n hj_m hlen_m
-    (fun y hy idx hidx => by
-      simp only [List.getElem_map] at hy
-      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
-      exact fun hc => hvars x hx idx hidx ((IdSubst.applyHLLCVar_eq_tmpVar_iff sub x idx).mp hc))
-    (by simpa using hbound) (by simpa using hnotmp) (by simpa using hagree)
-
-theorem stepEval_matchExit_bindExitVars_applySubst_iff (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {K_exit : List HLLC.Expr} {exitVarsList : List (List Var)} {j : Nat}
-    {ρ_outer ρ_exit : HLLCEnv} {res : HLLC.Result}
-    (hno : ρ_outer.NoTmpVars) (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvars : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound : ∀ x ∈ (exitVarsList[j]'(by omega)).map sub.applyHLLCVar,
-      ∃ hv, ρ_exit.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars ((K_exit[j]'hj).applySubst sub))
-    (hagree : ∀ y, ((K_exit[j]'hj).applySubst sub).hasVar y = Bool.true →
-      y ∉ (exitVarsList[j]'(by omega)).map sub.applyHLLCVar →
-      ρ_outer.lookup? y = ρ_exit.lookup? y) :
-    HLLC.StepEval prog (n + 1)
-      ((((matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0).applySubst sub).substMany
-        ρ_outer).subst (tmpVar 99)
-        (valInj j K_exit.length
-          (accTupleVal ((exitVarsList[j]'(by omega)).map sub.applyHLLCVar) ρ_exit))) res ↔
-      HLLC.StepEval prog (n + 1) (((K_exit[j]'hj).applySubst sub).substMany ρ_exit) res := by
-  rw [← Expr.substMany_erase_tmpVar hno 99]
-  exact stepEval_matchExit_bindExitVars_applySubst_erase_iff prog n sub
-    hj hlen hvars hbound hnotmp hagree
-
-theorem evalEquiv_matchExit_bindExitVars_applySubst (prog : HLLC.Prog)
-    (sub : IdSubst) {K_exit : List HLLC.Expr} {exitVarsList : List (List Var)} {j : Nat}
-    {ρ_outer ρ_exit : HLLCEnv}
-    (hno : ρ_outer.NoTmpVars) (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvars : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound : ∀ x ∈ (exitVarsList[j]'(by omega)).map sub.applyHLLCVar,
-      ∃ hv, ρ_exit.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars ((K_exit[j]'hj).applySubst sub))
-    (hagree : ∀ y, ((K_exit[j]'hj).applySubst sub).hasVar y = Bool.true →
-      y ∉ (exitVarsList[j]'(by omega)).map sub.applyHLLCVar →
-      ρ_outer.lookup? y = ρ_exit.lookup? y) :
-    EvalEquiv prog
-      ((((matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0).applySubst sub).substMany
-        ρ_outer).subst (tmpVar 99)
-        (valInj j K_exit.length
-          (accTupleVal ((exitVarsList[j]'(by omega)).map sub.applyHLLCVar) ρ_exit)))
-      (((K_exit[j]'hj).applySubst sub).substMany ρ_exit) :=
-  EvalEquiv.of_stepEval_iff fun n _ =>
-    stepEval_matchExit_bindExitVars_applySubst_iff prog n sub
-      hno hj hlen hvars hbound hnotmp hagree
-
-theorem stepEval_inr_sumInj_accTupleExpr_substMany (prog : HLLC.Prog) (n j m : Nat)
-    {exitVars : List Var} {ρ_exit : HLLCEnv}
-    (hbound : ∀ x ∈ exitVars, ∃ hv, ρ_exit.lookup? x = some hv) :
-    HLLC.StepEval prog (n + 1)
-      ((HLLC.Expr.inr (sumInj j m (accTupleExpr exitVars))).substMany ρ_exit)
-      (.val (.inr (valInj j m (accTupleVal exitVars ρ_exit)))) := by
-  rw [Expr.substMany_inr]
-  exact .inrVal (stepEval_sumInj_accTupleExpr_substMany prog n j m hbound)
-
-theorem stepEval_matchExit_bindExitVars_iff (prog : HLLC.Prog) (n : Nat)
-    {K_exit : List HLLC.Expr} {exitVarsList : List (List Var)} {j : Nat}
-    {ρ_outer ρ_exit : HLLCEnv} {res : HLLC.Result}
-    (hno : ρ_outer.NoTmpVars) (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvars : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound : ∀ x ∈ exitVarsList[j]'(by omega), ∃ hv, ρ_exit.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars (K_exit[j]'hj))
-    (hagree : ∀ y, (K_exit[j]'hj).hasVar y = Bool.true →
-      y ∉ exitVarsList[j]'(by omega) → ρ_outer.lookup? y = ρ_exit.lookup? y) :
-    HLLC.StepEval prog (n + 1)
-      (((matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0).substMany
-        ρ_outer).subst (tmpVar 99)
-        (valInj j K_exit.length (accTupleVal (exitVarsList[j]'(by omega)) ρ_exit))) res ↔
-      HLLC.StepEval prog (n + 1) ((K_exit[j]'hj).substMany ρ_exit) res := by
-  rw [← Expr.substMany_erase_tmpVar hno 99]
-  exact stepEval_matchExit_bindExitVars_erase_iff prog n hj hlen hvars hbound hnotmp hagree
-
-theorem evalEquiv_matchExit_bindExitVars (prog : HLLC.Prog)
-    {K_exit : List HLLC.Expr} {exitVarsList : List (List Var)} {j : Nat}
-    {ρ_outer ρ_exit : HLLCEnv}
-    (hno : ρ_outer.NoTmpVars) (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvars : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound : ∀ x ∈ exitVarsList[j]'(by omega), ∃ hv, ρ_exit.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars (K_exit[j]'hj))
-    (hagree : ∀ y, (K_exit[j]'hj).hasVar y = Bool.true →
-      y ∉ exitVarsList[j]'(by omega) → ρ_outer.lookup? y = ρ_exit.lookup? y) :
-    EvalEquiv prog
-      (((matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0).substMany
-        ρ_outer).subst (tmpVar 99)
-        (valInj j K_exit.length (accTupleVal (exitVarsList[j]'(by omega)) ρ_exit)))
-      ((K_exit[j]'hj).substMany ρ_exit) :=
-  EvalEquiv.of_stepEval_iff fun n _ =>
-    stepEval_matchExit_bindExitVars_iff prog n hno hj hlen hvars hbound hnotmp hagree
-
-theorem stepEval_matchExit_bindExitVars_loopAccVars_erase_iff {prog_hllc : HLLC.Prog} (n : Nat)
-    {S_exit : List (Outcome × State)} {K_exit : List HLLC.Expr} {j : Nat}
-    {S_fr : EnvState} {Ω_f : State} {sub : IdSubst} {τ : HLLC.Ty}
-    {ρ_outer : HLLCEnv} {res : HLLC.Result}
-    (hj : j < K_exit.length) (hlen : S_exit.length = K_exit.length)
-    (hS : S_fr.WF) (hinj : sub.Injective)
-    (hΩ : S_fr.Ω = Ω_f.union (((S_exit[j]'(by omega)).2).applySubst sub))
-    (hwt : ∃ Γ, EnvWellTyped (S_exit[j]'(by omega)).2 Γ)
-    (hk : ContWellTyped prog_hllc (S_exit[j]'(by omega)).2 (K_exit[j]'hj) τ) :
-    HLLC.StepEval prog_hllc (n + 1)
-      ((((matchExit (.var (tmpVar 99))
-        (bindExitVars (S_exit.map (fun p => p.2.loopAccVars)) K_exit 0) 0).applySubst sub).substMany
-        (ρ_outer.erase (tmpVar 99))).subst (tmpVar 99)
-        (valInj j K_exit.length
-          (accTupleVal (((S_exit[j]'(by omega)).2.loopAccVars).map sub.applyHLLCVar) S_fr.ρ))) res ↔
-      HLLC.StepEval prog_hllc (n + 1) (((K_exit[j]'hj).applySubst sub).substMany S_fr.ρ) res := by
-  have hlen' : (S_exit.map (fun p => p.2.loopAccVars)).length = K_exit.length := by simp [hlen]
-  simpa using stepEval_matchExit_bindExitVars_applySubst_erase_iff prog_hllc n sub hj hlen'
-    (fun _ hx idx _ => by
-      simp only [List.getElem_map] at hx
-      exact State.loopAccVars_ne_tmpVar _ hx idx)
-    (fun _ hy => by
-      simp only [List.getElem_map] at hy
-      exact hS.lookup?_loopAccVars_applySubst_some hinj hΩ hy)
-    ((hk.exprNoTmpVars hwt).applySubst sub)
-    (fun _ hy hnot => by
-      simp only [List.getElem_map] at hnot
-      exact False.elim (hnot (hk.applySubst_hasVar_mem_loopAccVars hwt sub hy)))
-
-theorem evalEquiv_matchExit_bindExitVars_loopAccVars_erase {prog_hllc : HLLC.Prog}
-    {S_exit : List (Outcome × State)} {K_exit : List HLLC.Expr} {j : Nat}
-    {S_fr : EnvState} {Ω_f : State} {sub : IdSubst} {τ : HLLC.Ty} (ρ_outer : HLLCEnv)
-    (hj : j < K_exit.length) (hlen : S_exit.length = K_exit.length)
-    (hS : S_fr.WF) (hinj : sub.Injective)
-    (hΩ : S_fr.Ω = Ω_f.union (((S_exit[j]'(by omega)).2).applySubst sub))
-    (hwt : ∃ Γ, EnvWellTyped (S_exit[j]'(by omega)).2 Γ)
-    (hk : ContWellTyped prog_hllc (S_exit[j]'(by omega)).2 (K_exit[j]'hj) τ) :
-    EvalEquiv prog_hllc
-      ((((matchExit (.var (tmpVar 99))
-        (bindExitVars (S_exit.map (fun p => p.2.loopAccVars)) K_exit 0) 0).applySubst sub).substMany
-        (ρ_outer.erase (tmpVar 99))).subst (tmpVar 99)
-        (valInj j K_exit.length
-          (accTupleVal (((S_exit[j]'(by omega)).2.loopAccVars).map sub.applyHLLCVar) S_fr.ρ)))
-      (((K_exit[j]'hj).applySubst sub).substMany S_fr.ρ) :=
-  EvalEquiv.of_stepEval_iff fun n _ =>
-    stepEval_matchExit_bindExitVars_loopAccVars_erase_iff n hj hlen hS hinj hΩ hwt hk
-
 /-! ## 5. `buildLoopExpr` Outer-`ρ` Independence and Step / Induction Bridges -/
 
 theorem letTuple_hasVar_imp :
@@ -1175,14 +774,6 @@ theorem stepEval_letIn_loop_body_panic {prog : HLLC.Prog} {m₁ m₂ : Nat}
     (HLLC.StepEval.mono_fuel (by omega) hinit nofun)
     (HLLC.StepEval.mono_fuel (by omega) hbody nofun) trivial) trivial
 
-theorem evalEquiv_letIn_loop_body_panic {prog : HLLC.Prog} {m₁ m₂ : Nat}
-    {x_exit x : Var} {e_init eb k_exit : HLLC.Expr} {v_init : HLLC.Val}
-    (hinit : HLLC.StepEval prog m₁ e_init (.val v_init))
-    (hbody : HLLC.StepEval prog m₂ (eb.subst x v_init) .panic) :
-    EvalEquiv prog (.letIn x_exit (.loop e_init x eb) k_exit) .panic :=
-  EvalEquiv.of_stepEval_eq (res := .panic) nofun
-    (stepEval_letIn_loop_body_panic hinit hbody) (.panic 0)
-
 theorem stepEval_loop_break_val {prog : HLLC.Prog} {m₁ m₂ : Nat}
     {x : Var} {e_init eb : HLLC.Expr} {v_init v_out : HLLC.Val}
     (hinit : HLLC.StepEval prog m₁ e_init (.val v_init))
@@ -1190,13 +781,6 @@ theorem stepEval_loop_break_val {prog : HLLC.Prog} {m₁ m₂ : Nat}
     HLLC.StepEval prog (max m₁ m₂ + 1) (.loop e_init x eb) (.val v_out) :=
   .loopBreak (HLLC.StepEval.mono_fuel (by omega) hinit nofun)
     (HLLC.StepEval.mono_fuel (by omega) hbody nofun)
-
-theorem evalEquiv_letIn_loop_break {prog : HLLC.Prog} {m₁ m₂ : Nat}
-    {x_exit x : Var} {e_init eb k_exit : HLLC.Expr} {v_init v_out : HLLC.Val}
-    (hinit : HLLC.StepEval prog m₁ e_init (.val v_init))
-    (hbody : HLLC.StepEval prog m₂ (eb.subst x v_init) (.val (.inr v_out))) :
-    EvalEquiv prog (.letIn x_exit (.loop e_init x eb) k_exit) (k_exit.subst x_exit v_out) :=
-  EvalEquiv.letIn_of_stepEval_val (stepEval_loop_break_val hinit hbody)
 
 theorem stepEval_loop_continue_nondiv_iff {prog : HLLC.Prog} {m₁ m₂ : Nat}
     {x : Var} {e_init eb : HLLC.Expr} {v_init v_next : HLLC.Val} {res : HLLC.Result}
@@ -1243,15 +827,6 @@ theorem stepEval_letIn_loop_init_val_iff {prog : HLLC.Prog} {n : Nat}
     | letVal hloop hk => exact .letVal ((stepEval_loop_init_val_iff hinit).mpr hloop) hk
     | letAbort hloop habort => exact .letAbort ((stepEval_loop_init_val_iff hinit).mpr hloop) habort
 
-theorem evalEquiv_letIn_loop_init_val {prog : HLLC.Prog}
-    {x_exit x : Var} {e_init eb k_exit : HLLC.Expr} {v_init : HLLC.Val}
-    (hinit : HLLC.StepEval prog 1 e_init (.val v_init)) :
-    EvalEquiv prog
-      (.letIn x_exit (.loop e_init x eb) k_exit)
-      (.letIn x_exit (.loop (.val v_init) x eb) k_exit) :=
-  EvalEquiv.of_stepEval_iff fun n _ =>
-    stepEval_letIn_loop_init_val_iff (HLLC.StepEval.mono_fuel (by omega) hinit nofun)
-
 theorem stepEval_letIn_loop_continue_nondiv_iff {prog : HLLC.Prog} {m₁ m₂ : Nat}
     {x_exit x : Var} {e_init eb k_exit : HLLC.Expr} {v_init v_next : HLLC.Val} {res : HLLC.Result}
     (hne : res ≠ .div)
@@ -1287,20 +862,6 @@ theorem stepEval_letIn_loop_continue_nondiv_iff {prog : HLLC.Prog} {m₁ m₂ : 
       exact ⟨ml + 1, .letAbort
         (HLLC.StepEval.mono_fuel (n' := ml + 1) (by omega) hloop' hne) habort⟩
 
-theorem evalEquiv_letIn_loop_continue {prog : HLLC.Prog} {m₁ m₂ : Nat}
-    {x_exit x : Var} {e_init eb k_exit : HLLC.Expr} {v_init v_next : HLLC.Val}
-    (hinit : HLLC.StepEval prog m₁ e_init (.val v_init))
-    (hbody : HLLC.StepEval prog m₂ (eb.subst x v_init) (.val (.inl v_next))) :
-    EvalEquiv prog
-      (.letIn x_exit (.loop e_init x eb) k_exit)
-      (.letIn x_exit (.loop (.val v_next) x eb) k_exit) :=
-  ⟨fun _ res hne hev =>
-    let ⟨m', h'⟩ := (stepEval_letIn_loop_continue_nondiv_iff hne hinit hbody).mp ⟨_, hev⟩
-    ⟨m', res, h', .refl hne⟩,
-   fun _ res hne hev =>
-    let ⟨m, h⟩ := (stepEval_letIn_loop_continue_nondiv_iff hne hinit hbody).mpr ⟨_, hev⟩
-    ⟨m, res, h, .refl hne⟩⟩
-
 theorem buildLoopExpr_applySubst_eq (sub : IdSubst) (accVars : List Var)
     (exitVarsList : List (List Var)) (e_body : HLLC.Expr) (K_exit : List HLLC.Expr) :
     (buildLoopExpr accVars exitVarsList e_body K_exit).applySubst sub =
@@ -1332,17 +893,6 @@ theorem stepEval_buildLoopExpr_panic {prog : HLLC.Prog} {m_b : Nat}
     unfold buildLoopExpr
     rw [Expr.substMany_letIn, Expr.substMany_loop]
     exact ⟨_, stepEval_letIn_loop_body_panic hinit hb⟩
-
-theorem evalEquiv_buildLoopExpr_panic {prog : HLLC.Prog} {m_b : Nat}
-    {accVars : List Var} (exitVarsList : List (List Var))
-    {e_body : HLLC.Expr} (K_exit : List HLLC.Expr) {ρ_iter : HLLCEnv}
-    (hvars : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound : ∀ x ∈ accVars, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars e_body)
-    (hbody : HLLC.StepEval prog m_b (e_body.substMany ρ_iter) .panic) :
-    EvalEquiv prog ((buildLoopExpr accVars exitVarsList e_body K_exit).substMany ρ_iter) .panic := by
-  obtain ⟨m, hm⟩ := stepEval_buildLoopExpr_panic exitVarsList K_exit hvars hbound hnotmp hbody
-  exact EvalEquiv.of_stepEval_eq (res := .panic) nofun hm (.panic 0)
 
 theorem stepEval_buildLoopExpr_exit_nondiv_iff {prog : HLLC.Prog} {m_b j : Nat}
     {accVars : List Var} {exitVarsList : List (List Var)}
@@ -1390,31 +940,6 @@ theorem stepEval_buildLoopExpr_exit_nondiv_iff {prog : HLLC.Prog} {m_b j : Nat}
         exact ⟨max (max 1 (nb + 1) + 1) (n' + 1) + 1, .letVal
           (HLLC.StepEval.mono_fuel (by omega) hloop nofun)
           (HLLC.StepEval.mono_fuel (by omega) hk_m hne)⟩
-
-theorem evalEquiv_buildLoopExpr_exit {prog : HLLC.Prog} {m_b j : Nat}
-    {accVars : List Var} {exitVarsList : List (List Var)}
-    {e_body : HLLC.Expr} {K_exit : List HLLC.Expr} {ρ_iter ρ_exit : HLLCEnv}
-    (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvars_acc : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound_iter : ∀ x ∈ accVars, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp_body : ExprNoTmpVars e_body)
-    (hvars_exit : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound_exit : ∀ x ∈ exitVarsList[j]'(by omega), ∃ hv, ρ_exit.lookup? x = some hv)
-    (hnotmp_exit : ExprNoTmpVars (K_exit[j]'hj))
-    (hagree_exit : ∀ y, (K_exit[j]'hj).hasVar y = Bool.true →
-      y ∉ exitVarsList[j]'(by omega) → ρ_iter.lookup? y = ρ_exit.lookup? y)
-    (hbody : HLLC.StepEval prog m_b (e_body.substMany ρ_iter)
-      (.val (.inr (valInj j K_exit.length (accTupleVal (exitVarsList[j]'(by omega)) ρ_exit))))) :
-    EvalEquiv prog ((buildLoopExpr accVars exitVarsList e_body K_exit).substMany ρ_iter)
-      ((K_exit[j]'hj).substMany ρ_exit) :=
-  ⟨fun _ res hne hev =>
-    let ⟨m', h'⟩ := (stepEval_buildLoopExpr_exit_nondiv_iff hne hj hlen hvars_acc hbound_iter
-      hnotmp_body hvars_exit hbound_exit hnotmp_exit hagree_exit hbody).mp ⟨_, hev⟩
-    ⟨m', res, h', .refl hne⟩,
-   fun _ res hne hev =>
-    let ⟨m, h⟩ := (stepEval_buildLoopExpr_exit_nondiv_iff hne hj hlen hvars_acc hbound_iter
-      hnotmp_body hvars_exit hbound_exit hnotmp_exit hagree_exit hbody).mpr ⟨_, hev⟩
-    ⟨m, res, h, .refl hne⟩⟩
 
 theorem stepEval_buildLoopExpr_continue_nondiv_iff {prog : HLLC.Prog} {m_b : Nat}
     {accVars : List Var} {exitVarsList : List (List Var)}
@@ -1466,34 +991,6 @@ theorem stepEval_buildLoopExpr_continue_nondiv_iff {prog : HLLC.Prog} {m_b : Nat
         exact ⟨n' + 1, (stepEval_letIn_loop_init_val_iff
           (HLLC.StepEval.mono_fuel (by omega) hinit_next nofun)).mp hm'⟩
 
-theorem evalEquiv_buildLoopExpr_continue {prog : HLLC.Prog} {m_b : Nat}
-    {accVars : List Var} {exitVarsList : List (List Var)}
-    {e_body : HLLC.Expr} {K_exit : List HLLC.Expr} {ρ_iter ρ_next : HLLCEnv}
-    (hlen : exitVarsList.length = K_exit.length)
-    (hvars_acc : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound_iter : ∀ x ∈ accVars, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hbound_next : ∀ x ∈ accVars, ∃ hv, ρ_next.lookup? x = some hv)
-    (hnotmp_body : ExprNoTmpVars e_body)
-    (hvars_exit : ∀ (j : Nat) (hj : j < exitVarsList.length),
-      ∀ x ∈ exitVarsList[j]'hj, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hnotmp_exit : ∀ (j : Nat) (hj : j < K_exit.length), ExprNoTmpVars (K_exit[j]'hj))
-    (hagree_body : ∀ y, e_body.hasVar y = Bool.true → y ∉ accVars →
-      ρ_iter.lookup? y = ρ_next.lookup? y)
-    (hagree_exit : ∀ (j : Nat) (hj : j < K_exit.length) y, (K_exit[j]'hj).hasVar y = Bool.true →
-      y ∉ exitVarsList[j]'(by omega) → ρ_iter.lookup? y = ρ_next.lookup? y)
-    (hbody : HLLC.StepEval prog m_b (e_body.substMany ρ_iter)
-      (.val (.inl (accTupleVal accVars ρ_next)))) :
-    EvalEquiv prog ((buildLoopExpr accVars exitVarsList e_body K_exit).substMany ρ_iter)
-      ((buildLoopExpr accVars exitVarsList e_body K_exit).substMany ρ_next) :=
-  ⟨fun _ res hne hev =>
-    let ⟨m', h'⟩ := (stepEval_buildLoopExpr_continue_nondiv_iff hne hlen hvars_acc hbound_iter
-      hbound_next hnotmp_body hvars_exit hnotmp_exit hagree_body hagree_exit hbody).mp ⟨_, hev⟩
-    ⟨m', res, h', .refl hne⟩,
-   fun _ res hne hev =>
-    let ⟨m, h⟩ := (stepEval_buildLoopExpr_continue_nondiv_iff hne hlen hvars_acc hbound_iter
-      hbound_next hnotmp_body hvars_exit hnotmp_exit hagree_body hagree_exit hbody).mpr ⟨_, hev⟩
-    ⟨m, res, h, .refl hne⟩⟩
-
 theorem stepEval_buildLoopExpr_applySubst_panic {prog : HLLC.Prog} {m_b : Nat}
     (sub : IdSubst) {accVars : List Var} (exitVarsList : List (List Var))
     {e_body : HLLC.Expr} (K_exit : List HLLC.Expr) {ρ_iter : HLLCEnv}
@@ -1508,19 +1005,6 @@ theorem stepEval_buildLoopExpr_applySubst_panic {prog : HLLC.Prog} {m_b : Nat}
   intro y hy idx hidx
   obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
   exact fun hc => hvars x hx idx hidx ((IdSubst.applyHLLCVar_eq_tmpVar_iff sub x idx).mp hc)
-
-theorem evalEquiv_buildLoopExpr_applySubst_panic {prog : HLLC.Prog} {m_b : Nat}
-    (sub : IdSubst) {accVars : List Var} (exitVarsList : List (List Var))
-    {e_body : HLLC.Expr} (K_exit : List HLLC.Expr) {ρ_iter : HLLCEnv}
-    (hvars : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp : ExprNoTmpVars (e_body.applySubst sub))
-    (hbody : HLLC.StepEval prog m_b ((e_body.applySubst sub).substMany ρ_iter) .panic) :
-    EvalEquiv prog
-      (((buildLoopExpr accVars exitVarsList e_body K_exit).applySubst sub).substMany ρ_iter) .panic := by
-  obtain ⟨m, hm⟩ := stepEval_buildLoopExpr_applySubst_panic sub exitVarsList K_exit
-    hvars hbound hnotmp hbody
-  exact EvalEquiv.of_stepEval_eq (res := .panic) nofun hm (.panic 0)
 
 theorem stepEval_buildLoopExpr_applySubst_exit_nondiv_iff {prog : HLLC.Prog} {m_b j : Nat}
     (sub : IdSubst) {accVars : List Var} {exitVarsList : List (List Var)}
@@ -1558,35 +1042,6 @@ theorem stepEval_buildLoopExpr_applySubst_exit_nondiv_iff {prog : HLLC.Prog} {m_
       exact fun hc => hvars_exit x hx idx hidx ((IdSubst.applyHLLCVar_eq_tmpVar_iff sub x idx).mp hc))
     (by simpa using hbound_exit) (by simpa using hnotmp_exit)
     (by simpa using hagree_exit) (by simpa using hbody)
-
-theorem evalEquiv_buildLoopExpr_applySubst_exit {prog : HLLC.Prog} {m_b j : Nat}
-    (sub : IdSubst) {accVars : List Var} {exitVarsList : List (List Var)}
-    {e_body : HLLC.Expr} {K_exit : List HLLC.Expr} {ρ_iter ρ_exit : HLLCEnv}
-    (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvars_acc : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound_iter : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hnotmp_body : ExprNoTmpVars (e_body.applySubst sub))
-    (hvars_exit : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound_exit : ∀ x ∈ (exitVarsList[j]'(by omega)).map sub.applyHLLCVar,
-      ∃ hv, ρ_exit.lookup? x = some hv)
-    (hnotmp_exit : ExprNoTmpVars ((K_exit[j]'hj).applySubst sub))
-    (hagree_exit : ∀ y, ((K_exit[j]'hj).applySubst sub).hasVar y = Bool.true →
-      y ∉ (exitVarsList[j]'(by omega)).map sub.applyHLLCVar →
-      ρ_iter.lookup? y = ρ_exit.lookup? y)
-    (hbody : HLLC.StepEval prog m_b ((e_body.applySubst sub).substMany ρ_iter)
-      (.val (.inr (valInj j K_exit.length
-        (accTupleVal ((exitVarsList[j]'(by omega)).map sub.applyHLLCVar) ρ_exit))))) :
-    EvalEquiv prog
-      (((buildLoopExpr accVars exitVarsList e_body K_exit).applySubst sub).substMany ρ_iter)
-      (((K_exit[j]'hj).applySubst sub).substMany ρ_exit) :=
-  ⟨fun _ res hne hev =>
-    let ⟨m', h'⟩ := (stepEval_buildLoopExpr_applySubst_exit_nondiv_iff sub hne hj hlen
-      hvars_acc hbound_iter hnotmp_body hvars_exit hbound_exit hnotmp_exit hagree_exit hbody).mp ⟨_, hev⟩
-    ⟨m', res, h', .refl hne⟩,
-   fun _ res hne hev =>
-    let ⟨m, h⟩ := (stepEval_buildLoopExpr_applySubst_exit_nondiv_iff sub hne hj hlen
-      hvars_acc hbound_iter hnotmp_body hvars_exit hbound_exit hnotmp_exit hagree_exit hbody).mpr ⟨_, hev⟩
-    ⟨m, res, h, .refl hne⟩⟩
 
 theorem stepEval_buildLoopExpr_applySubst_continue_nondiv_iff {prog : HLLC.Prog} {m_b : Nat}
     (sub : IdSubst) {accVars : List Var} {exitVarsList : List (List Var)}
@@ -1634,387 +1089,6 @@ theorem stepEval_buildLoopExpr_applySubst_continue_nondiv_iff {prog : HLLC.Prog}
       exact hagree_exit j hj' y (by simpa using hy) (by simpa using hnot))
     hbody
 
-theorem evalEquiv_buildLoopExpr_applySubst_continue {prog : HLLC.Prog} {m_b : Nat}
-    (sub : IdSubst) {accVars : List Var} {exitVarsList : List (List Var)}
-    {e_body : HLLC.Expr} {K_exit : List HLLC.Expr} {ρ_iter ρ_next : HLLCEnv}
-    (hlen : exitVarsList.length = K_exit.length)
-    (hvars_acc : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hbound_iter : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ_iter.lookup? x = some hv)
-    (hbound_next : ∀ x ∈ accVars.map sub.applyHLLCVar, ∃ hv, ρ_next.lookup? x = some hv)
-    (hnotmp_body : ExprNoTmpVars (e_body.applySubst sub))
-    (hvars_exit : ∀ (j : Nat) (hj : j < exitVarsList.length),
-      ∀ x ∈ exitVarsList[j]'hj, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hnotmp_exit : ∀ (j : Nat) (hj : j < K_exit.length),
-      ExprNoTmpVars ((K_exit[j]'hj).applySubst sub))
-    (hagree_body : ∀ y, (e_body.applySubst sub).hasVar y = Bool.true →
-      y ∉ accVars.map sub.applyHLLCVar → ρ_iter.lookup? y = ρ_next.lookup? y)
-    (hagree_exit : ∀ (j : Nat) (hj : j < K_exit.length) y,
-      ((K_exit[j]'hj).applySubst sub).hasVar y = Bool.true →
-      y ∉ (exitVarsList[j]'(by omega)).map sub.applyHLLCVar →
-      ρ_iter.lookup? y = ρ_next.lookup? y)
-    (hbody : HLLC.StepEval prog m_b ((e_body.applySubst sub).substMany ρ_iter)
-      (.val (.inl (accTupleVal (accVars.map sub.applyHLLCVar) ρ_next)))) :
-    EvalEquiv prog
-      (((buildLoopExpr accVars exitVarsList e_body K_exit).applySubst sub).substMany ρ_iter)
-      (((buildLoopExpr accVars exitVarsList e_body K_exit).applySubst sub).substMany ρ_next) :=
-  ⟨fun _ res hne hev =>
-    let ⟨m', h'⟩ := (stepEval_buildLoopExpr_applySubst_continue_nondiv_iff sub hne hlen
-      hvars_acc hbound_iter hbound_next hnotmp_body hvars_exit hnotmp_exit
-      hagree_body hagree_exit hbody).mp ⟨_, hev⟩
-    ⟨m', res, h', .refl hne⟩,
-   fun _ res hne hev =>
-    let ⟨m, h⟩ := (stepEval_buildLoopExpr_applySubst_continue_nondiv_iff sub hne hlen
-      hvars_acc hbound_iter hbound_next hnotmp_body hvars_exit hnotmp_exit
-      hagree_body hagree_exit hbody).mpr ⟨_, hev⟩
-    ⟨m, res, h, .refl hne⟩⟩
-
-/-! ## 6. Packaged `ContWellTyped` + `loopAccVars` Theorems for `SymEvalStmtHLLC.loopFixpoint` -/
-
-theorem evalEquiv_buildLoopExpr_loopAccVars_panic {prog_hllc : HLLC.Prog} {m_b : Nat}
-    {S_fr_inv : EnvState} {Ω_f Ω_inv : State} {sub : IdSubst}
-    (S_exit : List (Outcome × State)) {e_body : HLLC.Expr} (K_exit : List HLLC.Expr)
-    {τ_body : HLLC.Ty}
-    (hS : S_fr_inv.WF) (hinj : sub.Injective)
-    (hΩ : S_fr_inv.Ω = Ω_f.union (Ω_inv.applySubst sub))
-    (hwt : ∃ Γ, EnvWellTyped Ω_inv Γ)
-    (hbody_wt : ContWellTyped prog_hllc Ω_inv e_body τ_body)
-    (hbody : HLLC.StepEval prog_hllc m_b ((e_body.applySubst sub).substMany S_fr_inv.ρ) .panic) :
-    EvalEquiv prog_hllc
-      (((buildLoopExpr Ω_inv.loopAccVars (S_exit.map (fun p => p.2.loopAccVars))
-        e_body K_exit).applySubst sub).substMany S_fr_inv.ρ)
-      .panic :=
-  evalEquiv_buildLoopExpr_applySubst_panic sub _ K_exit
-    (fun _ hx idx _ => State.loopAccVars_ne_tmpVar Ω_inv hx idx)
-    (fun _ hy => hS.lookup?_loopAccVars_applySubst_some hinj hΩ hy)
-    ((hbody_wt.exprNoTmpVars hwt).applySubst sub)
-    hbody
-
-theorem evalEquiv_buildLoopExpr_loopAccVars_exit {prog_hllc : HLLC.Prog} {m_b j : Nat}
-    {S_fr_inv S_fr_exit : EnvState} {Ω_f Ω_inv : State} {sub : IdSubst}
-    {S_exit : List (Outcome × State)} {e_body : HLLC.Expr} {K_exit : List HLLC.Expr}
-    {τ_body τ_out : HLLC.Ty}
-    (hj : j < K_exit.length) (hlen : S_exit.length = K_exit.length)
-    (hS_inv : S_fr_inv.WF) (hS_exit : S_fr_exit.WF) (hinj : sub.Injective)
-    (hΩ_inv : S_fr_inv.Ω = Ω_f.union (Ω_inv.applySubst sub))
-    (hΩ_exit : S_fr_exit.Ω = Ω_f.union (((S_exit[j]'(by omega)).2).applySubst sub))
-    (hwt_inv : ∃ Γ, EnvWellTyped Ω_inv Γ)
-    (hwt_exit : ∃ Γ, EnvWellTyped (S_exit[j]'(by omega)).2 Γ)
-    (hbody_wt : ContWellTyped prog_hllc Ω_inv e_body τ_body)
-    (hk_wt : ContWellTyped prog_hllc (S_exit[j]'(by omega)).2 (K_exit[j]'hj) τ_out)
-    (hbody : HLLC.StepEval prog_hllc m_b ((e_body.applySubst sub).substMany S_fr_inv.ρ)
-      (.val (.inr (valInj j K_exit.length
-        (accTupleVal (((S_exit[j]'(by omega)).2.loopAccVars).map sub.applyHLLCVar) S_fr_exit.ρ))))) :
-    EvalEquiv prog_hllc
-      (((buildLoopExpr Ω_inv.loopAccVars (S_exit.map (fun p => p.2.loopAccVars))
-        e_body K_exit).applySubst sub).substMany S_fr_inv.ρ)
-      (((K_exit[j]'hj).applySubst sub).substMany S_fr_exit.ρ) := by
-  have hlen' : (S_exit.map (fun p => p.2.loopAccVars)).length = K_exit.length := by simp [hlen]
-  exact evalEquiv_buildLoopExpr_applySubst_exit sub hj hlen'
-    (fun _ hx idx _ => State.loopAccVars_ne_tmpVar Ω_inv hx idx)
-    (fun _ hy => hS_inv.lookup?_loopAccVars_applySubst_some hinj hΩ_inv hy)
-    ((hbody_wt.exprNoTmpVars hwt_inv).applySubst sub)
-    (fun _ hx idx _ => by
-      simp only [List.getElem_map] at hx; exact State.loopAccVars_ne_tmpVar _ hx idx)
-    (fun _ hy => by
-      simp only [List.getElem_map] at hy
-      exact hS_exit.lookup?_loopAccVars_applySubst_some hinj hΩ_exit hy)
-    ((hk_wt.exprNoTmpVars hwt_exit).applySubst sub)
-    (fun _ hy hnot => by
-      simp only [List.getElem_map] at hnot
-      exact False.elim (hnot (hk_wt.applySubst_hasVar_mem_loopAccVars hwt_exit sub hy)))
-    (by simpa using hbody)
-
-theorem evalEquiv_buildLoopExpr_loopAccVars_continue {prog_hllc : HLLC.Prog} {m_b : Nat}
-    {S_fr_inv S_fr_next : EnvState} {Ω_f Ω_inv : State} {sub : IdSubst}
-    {S_exit : List (Outcome × State)} {e_body : HLLC.Expr} {K_exit : List HLLC.Expr}
-    {τ_body τ_out : HLLC.Ty}
-    (hlen : S_exit.length = K_exit.length)
-    (hS_inv : S_fr_inv.WF) (hS_next : S_fr_next.WF) (hinj : sub.Injective)
-    (hΩ_inv : S_fr_inv.Ω = Ω_f.union (Ω_inv.applySubst sub))
-    (hΩ_next : S_fr_next.Ω = Ω_f.union (Ω_inv.applySubst sub))
-    (hwt_inv : ∃ Γ, EnvWellTyped Ω_inv Γ)
-    (hwt_exit : ∀ (j : Nat) (hj : j < S_exit.length), ∃ Γ, EnvWellTyped (S_exit[j]'hj).2 Γ)
-    (hbody_wt : ContWellTyped prog_hllc Ω_inv e_body τ_body)
-    (hk_wt : ∀ (j : Nat) (hj : j < K_exit.length),
-      ContWellTyped prog_hllc (S_exit[j]'(by omega)).2 (K_exit[j]'hj) τ_out)
-    (hbody : HLLC.StepEval prog_hllc m_b ((e_body.applySubst sub).substMany S_fr_inv.ρ)
-      (.val (.inl (accTupleVal (Ω_inv.loopAccVars.map sub.applyHLLCVar) S_fr_next.ρ)))) :
-    EvalEquiv prog_hllc
-      (((buildLoopExpr Ω_inv.loopAccVars (S_exit.map (fun p => p.2.loopAccVars))
-        e_body K_exit).applySubst sub).substMany S_fr_inv.ρ)
-      (((buildLoopExpr Ω_inv.loopAccVars (S_exit.map (fun p => p.2.loopAccVars))
-        e_body K_exit).applySubst sub).substMany S_fr_next.ρ) := by
-  have hlen' : (S_exit.map (fun p => p.2.loopAccVars)).length = K_exit.length := by simp [hlen]
-  exact evalEquiv_buildLoopExpr_applySubst_continue sub hlen'
-    (fun _ hx idx _ => State.loopAccVars_ne_tmpVar Ω_inv hx idx)
-    (fun _ hy => hS_inv.lookup?_loopAccVars_applySubst_some hinj hΩ_inv hy)
-    (fun _ hy => hS_next.lookup?_loopAccVars_applySubst_some hinj hΩ_next hy)
-    ((hbody_wt.exprNoTmpVars hwt_inv).applySubst sub)
-    (fun j hj _ hx idx _ => by
-      simp only [List.getElem_map] at hx; exact State.loopAccVars_ne_tmpVar _ hx idx)
-    (fun j hj => ((hk_wt j hj).exprNoTmpVars (hwt_exit j (by omega))).applySubst sub)
-    (fun _ hy hnot => False.elim (hnot (hbody_wt.applySubst_hasVar_mem_loopAccVars hwt_inv sub hy)))
-    (fun j hj _ hy hnot => by
-      simp only [List.getElem_map] at hnot
-      exact False.elim (hnot ((hk_wt j hj).applySubst_hasVar_mem_loopAccVars (hwt_exit j (by omega)) sub hy)))
-    hbody
-
-/-! ## 7. `HLLCValEquiv` Inversion and Arbitrary-Tuple (`mkTupleVal vs`) Unpack / Dispatch -/
-
-theorem valInj_valEquiv_right_inv :
-    ∀ {j m : Nat} {w v : HLLC.Val}, j < m → HLLCValEquiv w (valInj j m v) →
-      ∃ u, w = valInj j m u ∧ HLLCValEquiv u v
-  | 0, m, w, v, _, h => by
-    unfold valInj at h ⊢
-    by_cases hm : m ≤ 1
-    · simp only [hm, ↓reduceIte] at h ⊢; exact ⟨w, rfl, h⟩
-    · simp only [hm, ↓reduceIte] at h ⊢
-      cases h with | inl hu => exact ⟨_, rfl, hu⟩
-  | j + 1, m, w, v, hj, h => by
-    have hm : ¬ m ≤ 1 := by omega
-    unfold valInj at h ⊢
-    simp only [hm, ↓reduceIte] at h ⊢
-    cases h with
-    | inr hw =>
-      obtain ⟨u, rfl, hu⟩ := valInj_valEquiv_right_inv (j := j) (m := m - 1) (by omega) hw
-      exact ⟨u, rfl, hu⟩
-
-theorem mkTupleVal_valEquiv_right_inv :
-    ∀ (vs : List HLLC.Val) {w : HLLC.Val}, HLLCValEquiv w (mkTupleVal vs) →
-      ∃ us, w = mkTupleVal us ∧ List.Forall₂ HLLCValEquiv us vs
-  | [], _, h => by cases h; exact ⟨[], rfl, .nil⟩
-  | [v], w, h => ⟨[w], rfl, .cons h .nil⟩
-  | v₀ :: v₁ :: rest, _, h => by
-    dsimp [mkTupleVal] at h
-    cases h with
-    | pair h₀ hrest =>
-      obtain ⟨us', rfl, hus'⟩ := mkTupleVal_valEquiv_right_inv (v₁ :: rest) hrest
-      cases hus' with
-      | cons h₁ htl => exact ⟨_ :: _ :: _, rfl, .cons h₀ (.cons h₁ htl)⟩
-
-theorem stepEval_letTuple_applySubst_mkTupleVal_erase_iff (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {accVars : List Var} {vs : List HLLC.Val} {body : HLLC.Expr}
-    {ρ_outer : HLLCEnv} {res : HLLC.Result}
-    (hlen : accVars.length = vs.length)
-    (hvars : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hnotmp : ExprNoTmpVars (body.applySubst sub)) :
-    HLLC.StepEval prog (n + 1)
-      ((((letTuple accVars (.var (tmpVar 0)) body 1).applySubst sub).substMany
-        (ρ_outer.erase (tmpVar 0))).subst (tmpVar 0) (mkTupleVal vs)) res ↔
-      HLLC.StepEval prog (n + 1)
-        ((body.applySubst sub).substMany
-          ((ρ_outer.erase (tmpVar 0)).setList ((accVars.map sub.applyHLLCVar).zip vs))) res := by
-  rw [Expr.subst_substMany_erase, letTuple_applySubst]
-  change HLLC.StepEval prog (n + 1)
-    ((letTuple (accVars.map sub.applyHLLCVar) (.var (sub.applyHLLCVar (tmpVar 0)))
-      (body.applySubst sub) 1).substMany (ρ_outer.set (tmpVar 0) (mkTupleVal vs))) res ↔ _
-  rw [IdSubst.applyHLLCVar_tmpVar]
-  have he_tup : HLLC.StepEval prog (n + 1)
-      ((HLLC.Expr.var (tmpVar 0)).substMany (ρ_outer.set (tmpVar 0) (mkTupleVal vs)))
-      (.val (mkTupleVal vs)) := by
-    rw [Expr.substMany_var_of_lookup?_some (hv := mkTupleVal vs) (by simp)]; exact .val n _
-  have hiff := stepEval_substMany_letTuple_iff (accVars.map sub.applyHLLCVar) vs
-    (body := body.applySubst sub) (tmpBase := 1) (res := res) he_tup (by simp [hlen])
-    (fun y hy idx hidx => by
-      obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
-      exact fun hc => hvars x hx idx hidx ((IdSubst.applyHLLCVar_eq_tmpVar_iff sub x idx).mp hc))
-    (fun idx _ => hnotmp idx)
-  have heq : (body.applySubst sub).substMany
-      ((ρ_outer.set (tmpVar 0) (mkTupleVal vs)).setList ((accVars.map sub.applyHLLCVar).zip vs)) =
-      (body.applySubst sub).substMany
-        ((ρ_outer.erase (tmpVar 0)).setList ((accVars.map sub.applyHLLCVar).zip vs)) := by
-    refine Expr.substMany_congr_lookup fun y hy => HLLCEnv.lookup?_setList_congr ?_
-    have hne0 : y ≠ tmpVar 0 := fun h => by subst h; rw [hnotmp 0] at hy; cases hy
-    simp [HLLCEnv.lookup?_set, HLLCEnv.lookup?_erase, hne0]
-  rwa [heq] at hiff
-
-theorem stepEval_letTuple_mkTupleVal_erase_iff (prog : HLLC.Prog) (n : Nat)
-    {accVars : List Var} {vs : List HLLC.Val} {body : HLLC.Expr}
-    {ρ_outer : HLLCEnv} {res : HLLC.Result}
-    (hlen : accVars.length = vs.length)
-    (hvars : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hnotmp : ExprNoTmpVars body) :
-    HLLC.StepEval prog (n + 1)
-      (((letTuple accVars (.var (tmpVar 0)) body 1).substMany
-        (ρ_outer.erase (tmpVar 0))).subst (tmpVar 0) (mkTupleVal vs)) res ↔
-      HLLC.StepEval prog (n + 1)
-        (body.substMany (ρ_outer.setList (accVars.zip vs))) res := by
-  rw [Expr.subst_substMany_erase]
-  have he_tup : HLLC.StepEval prog (n + 1)
-      ((HLLC.Expr.var (tmpVar 0)).substMany (ρ_outer.set (tmpVar 0) (mkTupleVal vs)))
-      (.val (mkTupleVal vs)) := by
-    rw [Expr.substMany_var_of_lookup?_some (hv := mkTupleVal vs) (by simp)]; exact .val n _
-  have hiff := stepEval_substMany_letTuple_iff accVars vs
-    (body := body) (tmpBase := 1) (res := res) he_tup hlen hvars (fun idx _ => hnotmp idx)
-  have heq : body.substMany ((ρ_outer.set (tmpVar 0) (mkTupleVal vs)).setList (accVars.zip vs)) =
-      body.substMany (ρ_outer.setList (accVars.zip vs)) := by
-    refine Expr.substMany_congr_lookup fun y hy => HLLCEnv.lookup?_setList_congr ?_
-    have hne0 : y ≠ tmpVar 0 := fun h => by subst h; rw [hnotmp 0] at hy; cases hy
-    simp [HLLCEnv.lookup?_set, hne0]
-  rwa [heq] at hiff
-
-theorem stepEval_letTuple_applySubst_mkTupleVal_iff (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {accVars : List Var} {vs : List HLLC.Val} {body : HLLC.Expr}
-    {ρ_outer : HLLCEnv} {res : HLLC.Result}
-    (hno : ρ_outer.NoTmpVars) (hlen : accVars.length = vs.length)
-    (hvars : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hnotmp : ExprNoTmpVars (body.applySubst sub)) :
-    HLLC.StepEval prog (n + 1)
-      ((((letTuple accVars (.var (tmpVar 0)) body 1).applySubst sub).substMany
-        ρ_outer).subst (tmpVar 0) (mkTupleVal vs)) res ↔
-      HLLC.StepEval prog (n + 1)
-        ((body.applySubst sub).substMany
-          (ρ_outer.setList ((accVars.map sub.applyHLLCVar).zip vs))) res := by
-  rw [← Expr.substMany_erase_tmpVar hno 0,
-    stepEval_letTuple_applySubst_mkTupleVal_erase_iff prog n sub hlen hvars hnotmp]
-  have heq : (body.applySubst sub).substMany
-      ((ρ_outer.erase (tmpVar 0)).setList ((accVars.map sub.applyHLLCVar).zip vs)) =
-      (body.applySubst sub).substMany
-        (ρ_outer.setList ((accVars.map sub.applyHLLCVar).zip vs)) := by
-    refine Expr.substMany_congr_lookup fun y hy => HLLCEnv.lookup?_setList_congr ?_
-    have hne0 : y ≠ tmpVar 0 := fun h => by subst h; rw [hnotmp 0] at hy; cases hy
-    simp [HLLCEnv.lookup?_erase, hne0]
-  rw [heq]
-
-private theorem stepEval_letTuple_tmpVar_mkTupleVal_set_iff (prog : HLLC.Prog) (n : Nat)
-    {t_scrut : Var} (ht : ∃ idx, t_scrut = tmpVar idx)
-    {ev : List Var} {vs : List HLLC.Val} {k : HLLC.Expr} {ρ_acc ρ_outer : HLLCEnv}
-    {res : HLLC.Result}
-    (hlen : ev.length = vs.length)
-    (hvars : ∀ x ∈ ev, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hnotmp : ExprNoTmpVars k)
-    (hagree_acc : ∀ y, (∀ idx, y ≠ tmpVar idx) → ρ_acc.lookup? y = ρ_outer.lookup? y) :
-    HLLC.StepEval prog (n + 1)
-      ((letTuple ev (.var t_scrut) k 1).substMany (ρ_acc.set t_scrut (mkTupleVal vs))) res ↔
-      HLLC.StepEval prog (n + 1) (k.substMany (ρ_outer.setList (ev.zip vs))) res := by
-  obtain ⟨tIdx, rfl⟩ := ht
-  let ρ₁ := ρ_acc.set (tmpVar tIdx) (mkTupleVal vs)
-  have he_tup : HLLC.StepEval prog (n + 1)
-      ((HLLC.Expr.var (tmpVar tIdx)).substMany ρ₁) (.val (mkTupleVal vs)) := by
-    rw [Expr.substMany_var_of_lookup?_some (hv := mkTupleVal vs) (by simp [ρ₁])]; exact .val n _
-  have hiff := stepEval_substMany_letTuple_iff ev vs (body := k) (tmpBase := 1)
-    (res := res) he_tup hlen hvars (fun idx _ => hnotmp idx)
-  have heq : k.substMany (ρ₁.setList (ev.zip vs)) = k.substMany (ρ_outer.setList (ev.zip vs)) := by
-    refine Expr.substMany_congr_lookup fun y hy => HLLCEnv.lookup?_setList_congr ?_
-    have hnt_y : ∀ idx, y ≠ tmpVar idx := fun idx h => by
-      subst h; rw [hnotmp idx] at hy; cases hy
-    simp [ρ₁, HLLCEnv.lookup?_set, hnt_y tIdx, hagree_acc y hnt_y]
-  rwa [heq] at hiff
-
-theorem stepEval_matchExit_bindExitVars_mkTupleVal_set_iff (prog : HLLC.Prog) (n : Nat) :
-    ∀ {K_exit : List HLLC.Expr} {exitVarsList : List (List Var)} {vs : List HLLC.Val} {j d : Nat}
-      {ρ_acc ρ_outer : HLLCEnv} {res : HLLC.Result}
-      (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length),
-      (exitVarsList[j]'(by omega)).length = vs.length →
-      (∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx) →
-      ExprNoTmpVars (K_exit[j]'hj) →
-      (∀ y, (∀ idx, y ≠ tmpVar idx) → ρ_acc.lookup? y = ρ_outer.lookup? y) →
-      (HLLC.StepEval prog (n + 1)
-        ((matchExit (.var (exitScrutVar d)) (bindExitVars exitVarsList K_exit d) d).substMany
-          (ρ_acc.set (exitScrutVar d) (valInj j K_exit.length (mkTupleVal vs)))) res ↔
-        HLLC.StepEval prog (n + 1)
-          ((K_exit[j]'hj).substMany (ρ_outer.setList ((exitVarsList[j]'(by omega)).zip vs))) res)
-  | [], _, _, _, _, _, _, _, hj, _, _, _, _, _ => by cases hj
-  | [k], exitVarsList, vs, j, d, ρ_acc, ρ_outer, res, hj, hlen, hvs, hvars, hnotmp, hagree_acc => by
-    rcases exitVarsList with _ | ⟨ev, _ | _⟩
-    · simp at hlen
-    · have hj0 : j = 0 := by simp at hj; omega
-      subst hj0
-      dsimp [bindExitVars, matchExit, valInj] at hvs hvars hnotmp ⊢
-      exact stepEval_letTuple_tmpVar_mkTupleVal_set_iff prog n (exitScrutVar_eq_tmpVar d)
-        hvs hvars hnotmp hagree_acc
-    · simp at hlen
-  | k₀ :: k₁ :: ks, exitVarsList, vs, j, d, ρ_acc, ρ_outer, res, hj, hlen,
-      hvs, hvars, hnotmp, hagree_acc => by
-    rcases exitVarsList with _ | ⟨ev₀, _ | ⟨ev₁, evs⟩⟩
-    · simp at hlen
-    · simp at hlen
-    · let t_d := exitScrutVar d
-      let ρ₁ := ρ_acc.set t_d (valInj j (k₀ :: k₁ :: ks).length (mkTupleVal vs))
-      have hagree_ρ₁ : ∀ y, (∀ idx, y ≠ tmpVar idx) → ρ₁.lookup? y = ρ_outer.lookup? y := by
-        intro y hy; obtain ⟨idx_d, hd⟩ := exitScrutVar_eq_tmpVar d
-        simp [ρ₁, t_d, hd, hy idx_d, hagree_acc y hy]
-      have he_scrut : HLLC.StepEval prog (n + 1) ((HLLC.Expr.var t_d).substMany ρ₁)
-          (.val (valInj j (k₀ :: k₁ :: ks).length (mkTupleVal vs))) := by
-        rw [Expr.substMany_var_of_lookup?_some
-          (hv := valInj j (k₀ :: k₁ :: ks).length (mkTupleVal vs)) (by simp [ρ₁])]
-        exact .val n _
-      dsimp only [bindExitVars, List.headD_cons, List.tailD_cons]
-      rw [matchExit_cons_of_ne_nil _ _ (bindExitVars_cons_ne_nil _ _ _ _), Expr.substMany_matchSum]
-      cases j with
-      | zero =>
-        refine (stepEval_matchSum_inl_iff he_scrut).trans ?_
-        rw [Expr.subst_substMany_erase]
-        exact stepEval_letTuple_tmpVar_mkTupleVal_set_iff prog n ⟨100 + 2 * d, rfl⟩
-          hvs hvars hnotmp hagree_ρ₁
-      | succ j' =>
-        refine (stepEval_matchSum_inr_iff he_scrut).trans ?_
-        rw [Expr.subst_substMany_erase]
-        exact stepEval_matchExit_bindExitVars_mkTupleVal_set_iff prog n
-          (j := j') (exitVarsList := ev₁ :: evs) (d := d + 1) (ρ_acc := ρ₁)
-          (Nat.lt_of_succ_lt_succ hj) (Nat.succ.inj hlen) hvs hvars hnotmp hagree_ρ₁
-
-theorem stepEval_matchExit_bindExitVars_mkTupleVal_erase_iff (prog : HLLC.Prog) (n : Nat)
-    {K_exit : List HLLC.Expr} {exitVarsList : List (List Var)} {vs : List HLLC.Val} {j : Nat}
-    {ρ_outer : HLLCEnv} {res : HLLC.Result}
-    (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvs : (exitVarsList[j]'(by omega)).length = vs.length)
-    (hvars : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hnotmp : ExprNoTmpVars (K_exit[j]'hj)) :
-    HLLC.StepEval prog (n + 1)
-      (((matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0).substMany
-        (ρ_outer.erase (tmpVar 99))).subst (tmpVar 99) (valInj j K_exit.length (mkTupleVal vs))) res ↔
-      HLLC.StepEval prog (n + 1)
-        ((K_exit[j]'hj).substMany (ρ_outer.setList ((exitVarsList[j]'(by omega)).zip vs))) res := by
-  rw [Expr.subst_substMany_erase]
-  exact stepEval_matchExit_bindExitVars_mkTupleVal_set_iff prog n (d := 0) (ρ_acc := ρ_outer)
-    hj hlen hvs hvars hnotmp (fun _ _ => rfl)
-
-theorem stepEval_matchExit_bindExitVars_applySubst_mkTupleVal_erase_iff (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {K_exit : List HLLC.Expr} {exitVarsList : List (List Var)} {vs : List HLLC.Val}
-    {j : Nat} {ρ_outer : HLLCEnv} {res : HLLC.Result}
-    (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvs : (exitVarsList[j]'(by omega)).length = vs.length)
-    (hvars : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hnotmp : ExprNoTmpVars ((K_exit[j]'hj).applySubst sub)) :
-    HLLC.StepEval prog (n + 1)
-      ((((matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0).applySubst sub).substMany
-        (ρ_outer.erase (tmpVar 99))).subst (tmpVar 99) (valInj j K_exit.length (mkTupleVal vs))) res ↔
-      HLLC.StepEval prog (n + 1)
-        (((K_exit[j]'hj).applySubst sub).substMany
-          (ρ_outer.setList (((exitVarsList[j]'(by omega)).map sub.applyHLLCVar).zip vs))) res := by
-  rw [matchExit_applySubst, bindExitVars_applySubst]
-  change HLLC.StepEval prog (n + 1)
-    ((((matchExit (.var (sub.applyHLLCVar (tmpVar 99)))
-      (bindExitVars (exitVarsList.map (List.map sub.applyHLLCVar))
-        (K_exit.map (HLLC.Expr.applySubst sub)) 0) 0)).substMany
-        (ρ_outer.erase (tmpVar 99))).subst (tmpVar 99) _) res ↔ _
-  rw [IdSubst.applyHLLCVar_tmpVar]
-  have hj_m : j < (K_exit.map (HLLC.Expr.applySubst sub)).length := by simp [hj]
-  have hlen_m : (exitVarsList.map (List.map sub.applyHLLCVar)).length =
-      (K_exit.map (HLLC.Expr.applySubst sub)).length := by simp [hlen]
-  simpa using stepEval_matchExit_bindExitVars_mkTupleVal_erase_iff prog n hj_m hlen_m
-    (by simp [hvs])
-    (fun y hy idx hidx => by
-      simp only [List.getElem_map] at hy; obtain ⟨x, hx, rfl⟩ := List.mem_map.mp hy
-      exact fun hc => hvars x hx idx hidx ((IdSubst.applyHLLCVar_eq_tmpVar_iff sub x idx).mp hc))
-    (by simpa using hnotmp)
-
-theorem stepEval_matchExit_bindExitVars_applySubst_mkTupleVal_iff (prog : HLLC.Prog) (n : Nat)
-    (sub : IdSubst) {K_exit : List HLLC.Expr} {exitVarsList : List (List Var)} {vs : List HLLC.Val}
-    {j : Nat} {ρ_outer : HLLCEnv} {res : HLLC.Result}
-    (hno : ρ_outer.NoTmpVars) (hj : j < K_exit.length) (hlen : exitVarsList.length = K_exit.length)
-    (hvs : (exitVarsList[j]'(by omega)).length = vs.length)
-    (hvars : ∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hnotmp : ExprNoTmpVars ((K_exit[j]'hj).applySubst sub)) :
-    HLLC.StepEval prog (n + 1)
-      ((((matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0).applySubst sub).substMany
-        ρ_outer).subst (tmpVar 99) (valInj j K_exit.length (mkTupleVal vs))) res ↔
-      HLLC.StepEval prog (n + 1)
-        (((K_exit[j]'hj).applySubst sub).substMany
-          (ρ_outer.setList (((exitVarsList[j]'(by omega)).map sub.applyHLLCVar).zip vs))) res := by
-  rw [← Expr.substMany_erase_tmpVar hno 99]
-  exact stepEval_matchExit_bindExitVars_applySubst_mkTupleVal_erase_iff prog n sub
-    hj hlen hvs hvars hnotmp
+/-! ## 6. Arbitrary-Tuple (`mkTupleVal vs`) Unpack / Dispatch -/
 
 end LeanDev.LLBCSharp

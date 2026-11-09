@@ -476,59 +476,6 @@ def Stmt.shiftVars (k : Nat) (s : Stmt) : Stmt :=
     (fd.shiftVars k).body = fd.body.shiftVars k := by
   rw [FunDecl.shiftVars_body]; rfl
 
-theorem Stmt.shiftVars_eq_skip {k : Nat} {s : Stmt} (h : s.shiftVars k = .skip) : s = .skip := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h; rfl
-
-theorem Stmt.shiftVars_eq_seq {k : Nat} {s : Stmt} {s₀' s₁' : Stmt} (h : s.shiftVars k = .seq s₀' s₁') :
-    ∃ s₀ s₁, s = .seq s₀ s₁ ∧ s₀.shiftVars k = s₀' ∧ s₁.shiftVars k = s₁' := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h
-  exact ⟨_, _, rfl, h.1, h.2⟩
-
-theorem Stmt.shiftVars_eq_ite {k : Nat} {s : Stmt} {c' : Operand} {s₀' s₁' : Stmt} (h : s.shiftVars k = .ite c' s₀' s₁') :
-    ∃ c s₀ s₁, s = .ite c s₀ s₁ ∧ c.renameVars (shiftVar k) = c' ∧ s₀.shiftVars k = s₀' ∧ s₁.shiftVars k = s₁' := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h
-  exact ⟨_, _, _, rfl, h.1, h.2.1, h.2.2⟩
-
-theorem Stmt.shiftVars_eq_matchSum {k : Nat} {s : Stmt} {p' : Place} {s₀' s₁' : Stmt} (h : s.shiftVars k = .matchSum p' s₀' s₁') :
-    ∃ p s₀ s₁, s = .matchSum p s₀ s₁ ∧ p.renameVars (shiftVar k) = p' ∧ s₀.shiftVars k = s₀' ∧ s₁.shiftVars k = s₁' := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h
-  exact ⟨_, _, _, rfl, h.1, h.2.1, h.2.2⟩
-
-theorem Stmt.shiftVars_eq_output {k : Nat} {s : Stmt} {p' : Place} (h : s.shiftVars k = .output p') :
-    ∃ p, s = .output p ∧ p.renameVars (shiftVar k) = p' := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h
-  exact ⟨_, rfl, h⟩
-
-theorem Stmt.shiftVars_eq_assign {k : Nat} {s : Stmt} {p' : Place} {rv' : Rval} (h : s.shiftVars k = .assign p' rv') :
-    ∃ p rv, s = .assign p rv ∧ p.renameVars (shiftVar k) = p' ∧ rv.renameVars (shiftVar k) = rv' := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h
-  exact ⟨_, _, rfl, h.1, h.2⟩
-
-theorem Stmt.shiftVars_eq_ret {k : Nat} {s : Stmt} (h : s.shiftVars k = .ret) : s = .ret := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h; rfl
-
-theorem Stmt.shiftVars_eq_panic {k : Nat} {s : Stmt} (h : s.shiftVars k = .panic) : s = .panic := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h; rfl
-
-theorem Stmt.shiftVars_eq_brk {k : Nat} {s : Stmt} {i : Nat} (h : s.shiftVars k = .brk i) : s = .brk i := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h; subst h; rfl
-
-theorem Stmt.shiftVars_eq_cont {k : Nat} {s : Stmt} {i : Nat} (h : s.shiftVars k = .cont i) : s = .cont i := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h; subst h; rfl
-
-theorem Stmt.shiftVars_eq_loop {k : Nat} {s : Stmt} {s_body' : Stmt} (h : s.shiftVars k = .loop s_body') :
-    ∃ s_body, s = .loop s_body ∧ s_body.shiftVars k = s_body' := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h
-  exact ⟨_, rfl, h⟩
-
-theorem Stmt.shiftVars_eq_call {k : Nat} {s : Stmt} {dest' : Place} {fn : FunName} {args' : List Operand}
-    (h : s.shiftVars k = .call dest' fn args') :
-    ∃ dest args, s = .call dest fn args ∧ dest.renameVars (shiftVar k) = dest' ∧
-      args.map (Operand.renameVars (shiftVar k)) = args' := by
-  cases s <;> simp [Stmt.shiftVars, Stmt.renameVars] at h
-  obtain ⟨hdest, rfl, hargs⟩ := h
-  exact ⟨_, _, rfl, hdest, hargs⟩
-
 /-- Statement evaluation outcomes (`r ::= () | return | panic | break i | continue i`). -/
 inductive Outcome where
   | unit
@@ -742,35 +689,6 @@ theorem List.getElem?_append_singleton_ne {α : Type} (pre suf : List α) (b : �
       simp only [List.length_append, List.length_cons, List.length_nil]; omega
     rw [hlen_eq]
 
-theorem List.set_append_singleton_ne {α : Type} (pre suf : List α) (b u : α) (idx : Nat)
-    (hne : idx ≠ pre.length) :
-    let idx_l := if idx < pre.length then idx else idx + 1
-    ∃ pre' suf',
-      (pre ++ [b, b] ++ suf).set idx_l u = pre' ++ [b, b] ++ suf' ∧
-      (pre ++ [b] ++ suf).set idx u = pre' ++ [b] ++ suf' := by
-  dsimp only
-  by_cases hlt : idx < pre.length
-  · rw [ite_eq_left hlt]
-    refine ⟨pre.set idx u, suf, ?_, ?_⟩
-    · rw [List.append_assoc pre [b, b] suf, List.set_append_left idx u (s := pre) hlt, ← List.append_assoc]
-    · rw [List.append_assoc pre [b] suf, List.set_append_left idx u (s := pre) hlt, ← List.append_assoc]
-  · rw [ite_eq_right hlt]
-    have hgt : pre.length < idx := by omega
-    have hsub₁ : idx + 1 - (pre.length + 2) = idx - pre.length - 1 := by omega
-    have hsub₂ : idx - (pre.length + 1) = idx - pre.length - 1 := by omega
-    refine ⟨pre, suf.set (idx - pre.length - 1) u, ?_, ?_⟩
-    · have hle : (pre ++ [b, b]).length ≤ idx + 1 := by
-        simp only [List.length_append, List.length_cons, List.length_nil]; omega
-      have hrew := List.set_append_right (idx + 1) u (s := pre ++ [b, b]) (t := suf) hle
-      simp only [List.length_append, List.length_cons, List.length_nil] at hrew
-      rw [hrew, hsub₁]
-    · have hle : (pre ++ [b]).length ≤ idx := by
-        simp only [List.length_append, List.length_singleton]; omega
-      have hrew := List.set_append_right idx u (s := pre ++ [b]) (t := suf) hle
-      simp only [List.length_append, List.length_singleton] at hrew
-      rw [hrew, hsub₂]
-
-alias List.set_append_dup_ne := List.set_append_singleton_ne
 
 theorem List.any_set_eq_of_eq {α : Type} {vs : List α} {idx : Nat} {u u' : α}
     (hget : vs[idx]? = some u) (p : α → Bool) (heq : p u' = p u) :

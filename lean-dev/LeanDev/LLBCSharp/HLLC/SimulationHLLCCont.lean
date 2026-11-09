@@ -74,7 +74,7 @@ theorem SymEvalContHLLC.index_cases {prog : Prog} {prog_hllc : HLLC.Prog}
       · right
         exact ⟨hr', j' + 1, by simp; omega, by simp; omega, hS, hK⟩
 
-/-- Branch index cases for `SymEvalLoopContHLLC` (HLLC index-tracking analogue of `SymEvalLoopCont.mem_cases`):
+/-- Branch index cases for `SymEvalLoopContHLLC`:
     every exit branch `i < S_exit.length` with continuation in `K_exit`
     is transformed according to the loop continuation rules, preserving or wrapping the continuation. -/
 theorem SymEvalLoopContHLLC.index_cases {prog : Prog} {prog_hllc : HLLC.Prog}
@@ -246,20 +246,5 @@ def valInj (j : Nat) (m : Nat) (v : HLLC.Val) : HLLC.Val :=
   else match j with
   | 0 => .inl v
   | j' + 1 => .inr (valInj j' (m - 1) v)
-
-/-- Step evaluation of `sumInj` on a value yields `valInj`. -/
-theorem sumInj_val_eval (prog : HLLC.Prog) (n : Nat) (j m : Nat) (v : HLLC.Val) :
-    HLLC.StepEval prog (n + 1) (sumInj j m (.val v)) (.val (valInj j m v)) := by
-  induction j generalizing m with
-  | zero =>
-    simp only [sumInj, valInj]
-    split
-    · exact .val n v
-    · exact .inlVal (.val n v)
-  | succ j' ih =>
-    simp only [sumInj, valInj]
-    split
-    · exact .val n v
-    · exact .inrVal (ih (m - 1))
 
 end LeanDev.LLBCSharp

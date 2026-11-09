@@ -8,7 +8,7 @@
   - `StateRel.exists_stateRelEnv_of_wf` / `StateRelHLLC.exists_stateRelEnv_of_wf`: given a
     well-formed bundled source state `⟨Ω₁, ρ₁⟩`, every `State`-level refinement step
     `Ω₁ ≤ Ω₂` lifts to `StateRelEnv ⟨Ω₁, ρ₁⟩ ⟨Ω₂, ρ₂⟩` for some `ρ₂` (no `SemWF` or
-    `ContWellTyped` needed, in contrast to `StateRelHLLC.eval_hllc`).
+    `ContWellTyped` needed).
 -/
 import LeanDev.LLBCSharp.LLBCPlus.ReservedBorrow
 import LeanDev.LLBCSharp.StateWF.Refinement

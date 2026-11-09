@@ -57,11 +57,6 @@ theorem InitVarsEnv.preserves_wf {S S' : EnvState} {vars : List (Var × Ty)}
   | cons hfresh _ ih =>
     exact ih (hS.set_bot _ _ fun _ hw _ => by cases hfresh.symm.trans hw)
 
-/-- Initializing local variables from `EnvState.empty` yields a well-formed bundled state (Inhabitation). -/
-theorem InitVarsEnv.empty_wf {vars : List (Var × Ty)} {S' : EnvState}
-    (hinit : InitVarsEnv EnvState.empty vars S') : S'.WF :=
-  InitVarsEnv.preserves_wf EnvState.WF.empty hinit
-
 /-- Bundled argument passing `PassArgsEnv` preserves `EnvState.WF`. -/
 theorem PassArgsEnv.preserves_wf {m : SymMode} {S₀ S₂ : EnvState} {params : List (Var × Ty)} {args : List Operand}
     (hS : S₀.WF) (hpass : PassArgsEnv m S₀ params args S₂) : S₂.WF := by

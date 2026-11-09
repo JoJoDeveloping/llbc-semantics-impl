@@ -1967,79 +1967,6 @@ theorem le_fresh_mutLoan_abs {S_l S₁ : EnvState} {h : Hole} {v : Val} {ℓ : L
   rw [State.erase_set_of_none hfreshAnon] at hstep₂
   exact ⟨_, StateRelEnv.trans hstep₁ hstep₂⟩
 
-theorem lookup_update_of_absPerm {S_l : EnvState} {A : RegionAbs} {vals' : List Val}
-    (hA : S_l.findAbs? A.absId = some A) (hperm : A.vals.Perm vals')
-    {h : Hole} {v : Val} (hlook : S_l.lookup h = some v)
-    (huniq : S_l.UniqueAbsAt A.absId := by first | trivial | decide) :
-    ∃ h' : Hole,
-      h'.absId? = h.absId? ∧
-      h'.insideAbs = h.insideAbs ∧
-      h'.insideBorrowedValue = h.insideBorrowedValue ∧
-      h'.insideSharedValue = h.insideSharedValue ∧
-      (h.insideAbs = Bool.false → h' = h) ∧
-      (S_l.updateAbsVals A.absId vals').lookup h' = some v ∧
-      ∀ (w : Val) (S₁ : EnvState), S_l.update h w = some S₁ →
-        ∃ S₁' : EnvState,
-          ((S_l.updateAbsVals A.absId vals').update h' w).map EnvState.Ω = some S₁'.Ω ∧
-          StateRelEnv S₁ S₁' := by
-  obtain ⟨h', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hlook', hupd⟩ :=
-    State.lookup_update_of_perm_absVals hA hperm hlook
-  refine ⟨h', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hlook', ?_⟩
-  intro w S₁ hupd₁
-  have hΩ₁ := EnvState.update_Ω_eq hupd₁
-  obtain ⟨A₁, vals₁', hA₁, hperm₁, hupd₁'⟩ := hupd w S₁.Ω hΩ₁
-  have hId : A₁.absId = A.absId := by
-    simp only [State.findAbs?] at hA₁
-    exact eq_of_beq (List.find?_some (p := fun (B : RegionAbs) => B.absId == A.absId) hA₁)
-  have huniq₁ : S₁.UniqueAbsAt A₁.absId := hId ▸ (huniq.of_update hΩ₁)
-  refine ⟨S₁.permAbsVals A₁ vals₁', ?_, ?_⟩
-  · unfold EnvState.update EnvState.updateAbsVals EnvState.permAbsVals EnvState.stepTo at *
-    rw [hId, hupd₁']
-    rfl
-  · exact StateRelEnv.absPerm (hId ▸ hA₁) hperm₁ huniq₁
-
-theorem resolvePlace_of_absPerm {S_l : EnvState} {A : RegionAbs} {vals' : List Val}
-    (hA : S_l.findAbs? A.absId = some A) (hperm : A.vals.Perm vals')
-    {k : Cap} {p : Place} {h : Hole} (hres : ResolvePlace S_l.Ω k p h)
-    (huniq : S_l.UniqueAbsAt A.absId := by first | trivial | decide) :
-    ∃ h' : Hole,
-      ResolvePlace (S_l.updateAbsVals A.absId vals').Ω k p h' ∧
-      h'.absId? = h.absId? ∧
-      h'.insideAbs = h.insideAbs ∧
-      h'.insideBorrowedValue = h.insideBorrowedValue ∧
-      h'.insideSharedValue = h.insideSharedValue ∧
-      (h.insideAbs = Bool.false → h' = h) ∧
-      ∀ v : Val, S_l.lookup h = some v →
-        (S_l.updateAbsVals A.absId vals').lookup h' = some v ∧
-        ∀ (w : Val) (S₁ : EnvState), S_l.update h w = some S₁ →
-          ∃ S₁' : EnvState,
-            ((S_l.updateAbsVals A.absId vals').update h' w).map EnvState.Ω = some S₁'.Ω ∧
-            StateRelEnv S₁ S₁' := by
-  obtain ⟨h', hres', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, hprop⟩ :=
-    hres.of_perm_absVals hA hperm
-  refine ⟨h', hres', habsId, hinsAbs, hinsBor, hinsShr, hnotAbs, ?_⟩
-  intro v hlook
-  obtain ⟨hlook', hupd⟩ := hprop v hlook
-  refine ⟨hlook', ?_⟩
-  intro w S₁ hupd₁
-  have hΩ₁ := EnvState.update_Ω_eq hupd₁
-  obtain ⟨A₁, vals₁', hA₁, hperm₁, hupd₁'⟩ := hupd w S₁.Ω hΩ₁
-  have hId : A₁.absId = A.absId := by
-    simp only [State.findAbs?] at hA₁
-    exact eq_of_beq (List.find?_some (p := fun (B : RegionAbs) => B.absId == A.absId) hA₁)
-  have huniq₁ : S₁.UniqueAbsAt A₁.absId := hId ▸ (huniq.of_update hΩ₁)
-  refine ⟨S₁.permAbsVals A₁ vals₁', ?_, ?_⟩
-  · unfold EnvState.update EnvState.updateAbsVals EnvState.permAbsVals EnvState.stepTo at *
-    rw [hId, hupd₁']
-    rfl
-  · exact StateRelEnv.absPerm (hId ▸ hA₁) hperm₁ huniq₁
-
-theorem readPlace_of_absPerm {S_l : EnvState} {A : RegionAbs} {vals' : List Val}
-    (hA : S_l.findAbs? A.absId = some A) (hperm : A.vals.Perm vals')
-    {k : Cap} {p : Place} {v : Val} (hread : ReadPlace S_l.Ω k p v) :
-    ReadPlace (S_l.updateAbsVals A.absId vals').Ω k p v :=
-  hread.of_perm_absVals hA hperm
-
 theorem absPerm_append_comm {S_l : EnvState} {A : RegionAbs} {vs₁ vs₂ : List Val}
     (hA : S_l.findAbs? A.absId = some A)
     (hvals : A.vals = vs₁ ++ vs₂)
@@ -2048,53 +1975,6 @@ theorem absPerm_append_comm {S_l : EnvState} {A : RegionAbs} {vs₁ vs₂ : List
   refine StateRelEnv.absPerm hA ?_ huniq
   rw [hvals]
   exact List.perm_append_comm
-
-theorem absEndDupSharedBorrow_nonAdj {S_l : EnvState} {A : RegionAbs} {ℓ : Loan}
-    {τ₁ τ₂ : Ty} {pre mid suf : List Val}
-    (hA : S_l.findAbs? A.absId = some A)
-    (hvals : A.vals = pre ++ [.borrowShr ℓ τ₁] ++ mid ++ [.borrowShr ℓ τ₂] ++ suf)
-    (hloan : ∃ h_loan v_loan, S_l.lookup h_loan = some (.loanShr ℓ v_loan))
-    (huniq : S_l.UniqueAbsAt A.absId := by first | trivial | decide) :
-    ∃ ρ',
-      StateRelEnv S_l
-        { Ω := S_l.Ω.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ mid ++ suf), ρ := ρ' } := by
-  let vals_adj := pre ++ [.borrowShr ℓ τ₁, .borrowShr ℓ τ₂] ++ (mid ++ suf)
-  have hperm : A.vals.Perm vals_adj := by
-    rw [hvals]
-    have hcomm := (List.perm_append_comm (l₁ := mid) (l₂ := [.borrowShr ℓ τ₂])).append_right suf
-    have hcons := List.Perm.cons (.borrowShr ℓ τ₁) hcomm
-    have happ := List.Perm.append_left pre hcons
-    simpa only [vals_adj, List.append_assoc, List.cons_append, List.nil_append] using happ
-  let S_adj := S_l.permAbsVals A vals_adj
-  have hstep₁ : StateRelEnv S_l S_adj :=
-    StateRelEnv.absPerm hA hperm huniq
-  let A_adj : RegionAbs := { A with vals := vals_adj }
-  have hA_adj : S_adj.findAbs? A_adj.absId = some A_adj :=
-    State.findAbs?_updateAbsVals_self hA vals_adj
-  have hloan_adj : ∃ h_loan v_loan, S_adj.lookup h_loan = some (.loanShr ℓ v_loan) := by
-    obtain ⟨h_l, v_l, hlook_l⟩ := hloan
-    obtain ⟨h_l', _, _, _, _, _, hlook_l', _⟩ := State.lookup_update_of_perm_absVals hA hperm hlook_l
-    exact ⟨h_l', v_l, hlook_l'⟩
-  have huniq_adj : S_adj.UniqueAbsAt A_adj.absId :=
-    (State.uniqueAbsAt_updateAbsVals S_l.Ω A.absId vals_adj A.absId).mpr huniq
-  have hstep₂ : StateRelEnv S_adj
-      (S_adj.stepTo
-        (S_adj.Ω.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ (mid ++ suf)))
-        S_adj.ρ) :=
-    StateRelEnv.absEndDupSharedBorrow (A := A_adj) hA_adj rfl hloan_adj huniq_adj
-  have htarget_eq :
-      (S_adj.stepTo
-        (S_adj.Ω.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ (mid ++ suf)))
-        S_adj.ρ).Ω =
-      S_l.Ω.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ mid ++ suf) := by
-    simp [S_adj, EnvState.permAbsVals, EnvState.stepTo, State.updateAbsVals_updateAbsVals, ← List.append_assoc]
-  have htr := StateRelEnv.trans hstep₁ hstep₂
-  cases h : S_adj.stepTo (S_adj.Ω.updateAbsVals A.absId (pre ++ [.borrowShr ℓ τ₁] ++ (mid ++ suf))) S_adj.ρ with
-  | mk Ω_t ρ_t =>
-    rw [h] at htr htarget_eq
-    dsimp only at htarget_eq
-    subst htarget_eq
-    exact ⟨ρ_t, htr⟩
 
 theorem var_eq_none_iff {S₀ S₁ : EnvState} (h : StateRelEnv S₀ S₁) (x : Var) :
     S₀ (.var x) = none ↔ S₁ (.var x) = none := by
@@ -2163,10 +2043,6 @@ theorem freshVarShift_eq {S₀ S₁ : EnvState} (h : StateRelEnv S₀ S₁) :
   intro x
   exact h.inDom_iff x
 
-theorem iff_exists_stateRelMEnv {S₀ S₁ : EnvState} :
-    StateRelEnv S₀ S₁ ↔ ∃ m, StateRelMEnv m S₀ S₁ :=
-  ⟨StateRelEnv.to_stateRelMEnv, fun ⟨_, h⟩ => h.to_stateRelEnv⟩
-
 end StateRelEnv
 
 theorem ValStateRelEnv.refl (v : Val) (S : EnvState) : ValStateRelEnv v S v S := by
@@ -2179,9 +2055,6 @@ def EnvState.Disjoint (S₁ S₂ : EnvState) : Prop :=
 
 def EnvState.union (S₁ S₂ : EnvState) : EnvState :=
   { Ω := State.union S₁.Ω S₂.Ω, ρ := S₁.ρ ++ S₂.ρ }
-
-def FramableEnv (S_f S : EnvState) : Prop :=
-  Framable S_f.Ω S.Ω
 
 
 /-! ## 1. Equivalence for Refinement Building Blocks (`ToAbs`, `MergeAbs`) -/
@@ -2208,11 +2081,6 @@ theorem ToAbs.exists_hllc {v : Val} {As : List RegionAbs} (h : ToAbs v As)
   | mutBorrow absId regions hnoBor hinner hfresh hsize hty _ =>
     exact ⟨_, .mutBorrow absId regions hnoBor hinner hfresh hsize hty⟩
 
-theorem toAbs_iff_exists_toAbsHLLC {v : Val} {As : List RegionAbs} :
-    ToAbs v As ↔ ∀ e_u k_in idx, ∃ k_out, ToAbsHLLC e_u v As k_in idx k_out :=
-  ⟨fun h e_u k_in idx => h.exists_hllc e_u k_in idx,
-   fun h => let ⟨_, h'⟩ := h (.val (.lit .unit)) (.val (.lit .unit)) 0; h'.toToAbs⟩
-
 theorem ToAbs.exists_env {v : Val} {As : List RegionAbs} (h : ToAbs v As)
     (e_u : HLLC.Expr) (ρ_in : HLLCEnv) (idx : Nat) :
     ∃ ρ_out, ToAbsEnv e_u v As ρ_in idx ρ_out := by
@@ -2235,26 +2103,13 @@ theorem ToAbs.exists_env {v : Val} {As : List RegionAbs} (h : ToAbs v As)
   | mutBorrow absId regions hnoBor hinner hfresh hsize hty _ =>
     exact ⟨_, .mutBorrow absId regions hnoBor hinner hfresh hsize hty⟩
 
-theorem toAbs_iff_exists_toAbsEnv {v : Val} {As : List RegionAbs} :
-    ToAbs v As ↔ ∀ e_u ρ_in idx, ∃ ρ_out, ToAbsEnv e_u v As ρ_in idx ρ_out :=
-  ⟨fun h e_u ρ_in idx => h.exists_env e_u ρ_in idx,
-   fun h => let ⟨_, h'⟩ := h (.val (.lit .unit)) HLLCEnv.empty 0; h'.toToAbs⟩
-
 theorem MergeAbs.exists_hllc {A₀ A₁ A : RegionAbs} (h : MergeAbs A₀ A₁ A) (k_in : HLLC.Expr) :
     ∃ k_out, MergeAbsHLLC A₀ A₁ A k_in k_out :=
   ⟨_, .mk h⟩
 
-theorem mergeAbs_iff_exists_mergeAbsHLLC {A₀ A₁ A : RegionAbs} :
-    MergeAbs A₀ A₁ A ↔ ∀ k_in, ∃ k_out, MergeAbsHLLC A₀ A₁ A k_in k_out :=
-  ⟨fun h k_in => h.exists_hllc k_in, fun h => let ⟨_, h'⟩ := h (.val (.lit .unit)); h'.toMergeAbs⟩
-
 theorem MergeAbs.exists_env {A₀ A₁ A : RegionAbs} (h : MergeAbs A₀ A₁ A) (ρ_in : HLLCEnv) :
     ∃ ρ_out, MergeAbsEnv A₀ A₁ A ρ_in ρ_out :=
   ⟨_, .mk h⟩
-
-theorem mergeAbs_iff_exists_mergeAbsEnv {A₀ A₁ A : RegionAbs} :
-    MergeAbs A₀ A₁ A ↔ ∀ ρ_in, ∃ ρ_out, MergeAbsEnv A₀ A₁ A ρ_in ρ_out :=
-  ⟨fun h ρ_in => h.exists_env ρ_in, fun h => let ⟨_, h'⟩ := h HLLCEnv.empty; h'.toMergeAbs⟩
 
 
 theorem RefreshIdentEnv.exists (Ω : State) (id : Ident) (ρ : HLLCEnv)

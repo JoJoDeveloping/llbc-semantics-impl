@@ -134,10 +134,6 @@ theorem findSharedLoanVal?_set (hc : CopyCtx x v Ω) (ℓ : Loan) :
   State.findSharedLoanVal?_eq_of_set_no_loanShr (hc.huniq ℓ)
     (fun w hw => by rw [hc.hx] at hw; cases hw) (hc.hnoLoan ℓ)
 
-theorem lookup_set {h : Hole} (hroot : h.root ≠ .id (.var x)) :
-    (Ω.set (.var x) v).lookup h = Ω.lookup h :=
-  State.lookup_set_ne_root Ω v hroot
-
 theorem evalVal (hc : CopyCtx x v Ω) {ρ_ref ρ_base ρ : HLLCEnv}
     (hag : CopyAgree x v ρ_ref ρ_base ρ) {w : Val} {hw? : Option HLLC.Val}
     (hev : EvalVal Ω ρ_base w hw?) (hw_in : ∀ σ, w.containsSym σ = Bool.true → ¬ Ω.FreshSym σ) :

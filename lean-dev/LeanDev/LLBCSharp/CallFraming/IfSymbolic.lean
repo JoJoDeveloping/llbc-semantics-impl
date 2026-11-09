@@ -196,68 +196,6 @@ theorem State.substSym_of_update_sym {Ω Ω_r : State} {h : Hole} {w : Val} {σ 
   apply State.substSym_of_update_aux hfresh hupd
   simp [Val.substSym, hsize]
 
-/-- **Symbolic `if` Branch Instantiation Lemma (`ifSymbolic`)**:
-    If `S_l` has boolean literal `.lit (.bool b)` at hole `h` and `Ω_r` is obtained by replacing
-    `h` with `.sym σ .bool` (`σ` fresh in `S_l`), then
-    `StateRelEnv S_l (S_l.stepTo (Ω_r.substSym σ (.lit (.bool b))) S_l.ρ)`. -/
-theorem StateRelEnv.of_substSym_bool {S_l : EnvState} {Ω_r : State} {h : Hole} {b : Bool} {σ : SymId}
-    (hfresh : S_l.FreshSym σ)
-    (hlook : S_l.lookup h = some (.lit (.bool b)))
-    (hupd : S_l.Ω.update h (.sym σ .bool) = some Ω_r)
-    (huniq : h.UniqueAbsIn S_l.Ω := by first | trivial | decide) :
-    StateRelEnv S_l (S_l.stepTo (Ω_r.substSym σ (.lit (.bool b))) S_l.ρ) :=
-  StateRelEnv.of_update_self hlook (State.substSym_of_update_sym hfresh hupd rfl) huniq
-
-/-- **Symbolic `match` Left-Branch Instantiation Lemma (`matchSymbolic`, `Left` case)**:
-    If `S_l` has `.left v₀ τ₁` at hole `h` (with `v₀` plain, `EvalVal S_l.Ω S_l.ρ v₀ (some hv₀)`,
-    and `v₀.sizeof = τ₀.sizeof`), `Ω_r` is obtained by replacing `h` with `.sym σ (.sum τ₀ τ₁)`
-    (`σ` fresh in `S_l`), and `σ₀` is fresh in `S_l`, then
-    `StateRelEnv S_l (S_l.stepTo (Ω_r.substSym σ (.left (.sym σ₀ τ₀) τ₁)) (S_l.ρ.set (symVar σ₀) hv₀))`. -/
-theorem StateRelEnv.of_substSym_left {S_l : EnvState} {Ω_r : State} {h : Hole} {v₀ : Val}
-    {hv₀ : HLLC.Val} {σ σ₀ : SymId} {τ₀ τ₁ : Ty}
-    (hfresh : S_l.FreshSym σ)
-    (hfresh₀ : S_l.FreshSym σ₀)
-    (hlook : S_l.lookup h = some (.left v₀ τ₁))
-    (hplain₀ : v₀.isPlainVal = Bool.true)
-    (heval₀ : EvalVal S_l.Ω S_l.ρ v₀ (some hv₀))
-    (hsize₀ : v₀.sizeof = τ₀.sizeof := by rfl)
-    (hty₀ : v₀.ty = τ₀ := by first | rfl | assumption)
-    (hupd : S_l.Ω.update h (.sym σ (.sum τ₀ τ₁)) = some Ω_r)
-    (huniq : h.UniqueAbsIn S_l.Ω := by first | trivial | decide) :
-    StateRelEnv S_l (S_l.stepTo (Ω_r.substSym σ (.left (.sym σ₀ τ₀) τ₁)) (S_l.ρ.set (symVar σ₀) hv₀)) := by
-  have hupd_sub : S_l.Ω.update (.step h .left) (.sym σ₀ τ₀) =
-      some (Ω_r.substSym σ (.left (.sym σ₀ τ₀) τ₁)) := by
-    simp only [State.update]; simp only [EnvState.lookup] at hlook; rw [hlook]
-    exact State.substSym_of_update_sym hfresh hupd rfl
-  have hlook_sub : S_l.lookup (.step h .left) = some v₀ := by
-    simp only [EnvState.lookup, State.lookup] at hlook ⊢; simp [hlook]
-  exact StateRelEnv.toSymbolic hlook_sub hplain₀ hfresh₀ hupd_sub heval₀ hsize₀ hty₀ huniq
-
-/-- **Symbolic `match` Right-Branch Instantiation Lemma (`matchSymbolic`, `Right` case)**:
-    If `S_l` has `.right v₁ τ₀` at hole `h` (with `v₁` plain, `EvalVal S_l.Ω S_l.ρ v₁ (some hv₁)`,
-    and `v₁.sizeof = τ₁.sizeof`), `Ω_r` is obtained by replacing `h` with `.sym σ (.sum τ₀ τ₁)`
-    (`σ` fresh in `S_l`), and `σ₁` is fresh in `S_l`, then
-    `StateRelEnv S_l (S_l.stepTo (Ω_r.substSym σ (.right (.sym σ₁ τ₁) τ₀)) (S_l.ρ.set (symVar σ₁) hv₁))`. -/
-theorem StateRelEnv.of_substSym_right {S_l : EnvState} {Ω_r : State} {h : Hole} {v₁ : Val}
-    {hv₁ : HLLC.Val} {σ σ₁ : SymId} {τ₀ τ₁ : Ty}
-    (hfresh : S_l.FreshSym σ)
-    (hfresh₁ : S_l.FreshSym σ₁)
-    (hlook : S_l.lookup h = some (.right v₁ τ₀))
-    (hplain₁ : v₁.isPlainVal = Bool.true)
-    (heval₁ : EvalVal S_l.Ω S_l.ρ v₁ (some hv₁))
-    (hsize₁ : v₁.sizeof = τ₁.sizeof := by rfl)
-    (hty₁ : v₁.ty = τ₁ := by first | rfl | assumption)
-    (hupd : S_l.Ω.update h (.sym σ (.sum τ₀ τ₁)) = some Ω_r)
-    (huniq : h.UniqueAbsIn S_l.Ω := by first | trivial | decide) :
-    StateRelEnv S_l (S_l.stepTo (Ω_r.substSym σ (.right (.sym σ₁ τ₁) τ₀)) (S_l.ρ.set (symVar σ₁) hv₁)) := by
-  have hupd_sub : S_l.Ω.update (.step h .right) (.sym σ₁ τ₁) =
-      some (Ω_r.substSym σ (.right (.sym σ₁ τ₁) τ₀)) := by
-    simp only [State.update]; simp only [EnvState.lookup] at hlook; rw [hlook]
-    exact State.substSym_of_update_sym hfresh hupd rfl
-  have hlook_sub : S_l.lookup (.step h .right) = some v₁ := by
-    simp only [EnvState.lookup, State.lookup] at hlook ⊢; simp [hlook]
-  exact StateRelEnv.toSymbolic hlook_sub hplain₁ hfresh₁ hupd_sub heval₁ hsize₁ hty₁ huniq
-
 /-! ### 5A. Proof of `ifSymbolic_preserves` -/
 
 def Val.unsharedSymCount (σ : SymId) : Val → Nat
@@ -756,27 +694,6 @@ theorem UnsharedSymUnique.of_single_update_same_counts {Ω₁ Ω₂ : State} {h 
     have hfresh_fake : u.containsSym σ = Bool.false :=
       State.lookup_abs_containsSym_false hroot_cases habs₁ hlook
     exact habs_upd σ habs₁ (habs_con σ hfresh_fake)
-
-theorem RewriteBorrowShr.preserves_unsharedSymUnique {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂) (hu : UnsharedSymUnique Ω₁) :
-    UnsharedSymUnique Ω₂ := by
-  induction hrew with
-  | refl => exact hu
-  | step _ hlook hupd _ ih =>
-    exact UnsharedSymUnique.of_single_update_same_counts ih hlook hupd
-      (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ _ => rfl)
-
-theorem RewriteBorrowShrRes.preserves_unsharedSymUnique {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
-    (hrew : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₁ Ω₂) (hu : UnsharedSymUnique Ω₁) :
-    UnsharedSymUnique Ω₂ := by
-  induction hrew with
-  | refl => exact hu
-  | stepShr _ hlook hupd _ ih =>
-    exact UnsharedSymUnique.of_single_update_same_counts ih hlook hupd
-      (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ _ => rfl)
-  | stepRes _ hlook hupd _ ih =>
-    exact UnsharedSymUnique.of_single_update_same_counts ih hlook hupd
-      (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ _ => rfl)
 
 theorem RewriteBorrowShr.symCounts_eq {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
     (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂) (σ : SymId) :

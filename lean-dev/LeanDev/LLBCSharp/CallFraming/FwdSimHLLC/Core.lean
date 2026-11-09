@@ -6,7 +6,8 @@
   3. Combinators on `FramedSimStepOutcomeHLLC` (`map_stmt`, `of_reorgStar`, `map_expr`, `map_index`, ...).
   4. Leaf-typing (`ContsWellTyped`) and `SynthCont` list helpers.
 -/
-import LeanDev.LLBCSharp.CallFraming.ForwardSimulation
+import LeanDev.LLBCSharp.Reorg.Preservation
+import LeanDev.LLBCSharp.CallFraming.IfSymbolic
 import LeanDev.LLBCSharp.HLLC.BridgeCallSim
 import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
 

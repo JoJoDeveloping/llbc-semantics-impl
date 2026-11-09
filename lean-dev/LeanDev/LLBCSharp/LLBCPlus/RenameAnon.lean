@@ -99,12 +99,6 @@ theorem HLLCEnv.erase_set_self (ρ : HLLCEnv) (z : Var) (v : HLLC.Val) :
   have hnone : (ρ.erase z).lookup? z = none := by simp
   simp [HLLCEnv.set, HLLCEnv.erase, HLLCEnv.erase_of_lookup?_eq_none hnone]
 
-theorem HLLCEnv.erase_setOpt_self (ρ : HLLCEnv) (z : Var) (hv? : Option HLLC.Val) :
-    (ρ.setOpt z hv?).erase z = ρ.erase z := by
-  cases hv? with
-  | none => rfl
-  | some v => exact HLLCEnv.erase_set_self ρ z v
-
 /-- Given two bundled states `S₁`, `S₂` and a variable `avoid : Var`, there exists a fresh variable
     `x ≠ avoid` fresh in both `S₁.Ω`, `S₂.Ω` and unbound in both `S₁.ρ`, `S₂.ρ`. -/
 theorem EnvState.exists_fresh_var_ne (S₁ S₂ : EnvState) (avoid : Var) :
@@ -150,17 +144,6 @@ theorem StateRelEnv.erase_unnamed_bot {S : EnvState} {u : Unnamed} {τ : Ty}
     (hlook : S (.unnamed u) = some (.bot τ)) :
     StateRelEnv S (S.eraseWithHLLC (.unnamed u)) :=
   StateRelEnv.erase_unnamed_of_hasNoLoansOrBorrows hlook rfl (Or.inl rfl)
-
-theorem StateRelEnv.erase_unnamed_of_valCoherent {S : EnvState} {u : Unnamed} {v : Val}
-    (hvc : S.ValCoherent) (hlook : S (.unnamed u) = some v)
-    (hplain : v.hasNoLoansOrBorrows = Bool.true) :
-    StateRelEnv S (S.eraseWithHLLC (.unnamed u)) := by
-  apply StateRelEnv.erase_unnamed_of_hasNoLoansOrBorrows hlook hplain
-  cases hb : v.isBot with
-  | true => exact Or.inl rfl
-  | false =>
-    obtain ⟨hv, hlook_ρ, _⟩ := hvc (.unnamed u) v hlook hb
-    exact Or.inr ⟨hv, hlook_ρ⟩
 
 theorem ValLiveAgree.of_evalValWithPrev_both {Ω : State} {ρ : HLLCEnv} {v : Val} {a b : HLLC.Val}
     (h₀ : EvalValWithPrev Ω ρ v (some a) (some a))
@@ -239,16 +222,6 @@ theorem EnvState.WF.exists_evalHoleOrVal {S : EnvState} (hS : S.WF) (h : Hole) (
     (hS.uniqueLoanShr ℓ) (hS.wf_Ω.borrowShrResHasLoan ℓ (hbor ℓ hc))
   obtain ⟨hv, hev⟩ := hS.evalVal_of_findSharedLoanVal? hf
   exact ⟨w, some hv, some hv, hf, hev, EvalValDefault.of_evalVal_some hev⟩
-
-theorem EnvState.WF.exists_evalVal {S : EnvState} (hS : S.WF) (v : Val)
-    (hbor : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true → S.Ω.containsBorrowShrRes ℓ) :
-    ∃ hv?, EvalVal S.Ω S.ρ v hv? := by
-  apply EvalVal.exists S.ρ v
-  intro ℓ hc
-  obtain ⟨w, hf⟩ := State.exists_findSharedLoanVal?_of_containsLoanShr
-    (hS.uniqueLoanShr ℓ) (hS.wf_Ω.borrowShrResHasLoan ℓ (hbor ℓ hc))
-  obtain ⟨hv, hev⟩ := hS.evalVal_of_findSharedLoanVal? hf
-  exact ⟨w, some hv, hf, hev⟩
 
 theorem EvalVal.congr_sym_lookup {Ω : State} {ρ₁ ρ₂ : HLLCEnv} {v : Val} {hv? : Option HLLC.Val}
     (heval : EvalVal Ω ρ₁ v hv?)
@@ -717,39 +690,6 @@ theorem State.update_renameVarToUnnamed {Ω Ω' : State} {x : Var} {u : Unnamed}
       exact ih hroot₀ hupd
     · split at hupd <;> try contradiction
       exact ih hroot₀ hupd
-
-theorem State.lookupAll_renameVarToUnnamed {Ω : State} {x : Var} {u : Unnamed}
-    (hu : Ω (.unnamed u) = none) {hs : List Hole} {v : Val}
-    (hlooks : Ω.lookupAll hs v) :
-    (Ω.renameVarToUnnamed x u).lookupAll (hs.map (Hole.renameVarToUnnamed x u)) v := by
-  intro h' hh'
-  rw [List.mem_map] at hh'
-  obtain ⟨h, hh, rfl⟩ := hh'
-  have hlook := hlooks h hh
-  have hroot := State.root_ne_id_of_lookup_of_eq_none hlook hu
-  rw [State.lookup_renameVarToUnnamed hu hroot, hlook]
-
-theorem State.updateAll_renameVarToUnnamed {Ω Ω' : State} {x : Var} {u : Unnamed}
-    (hu : Ω (.unnamed u) = none) {hs : List Hole} {w : Val}
-    (hroots : ∀ h ∈ hs, h.root ≠ .id (.unnamed u))
-    (hupds : Ω.updateAll hs w = some Ω') :
-    (Ω.renameVarToUnnamed x u).updateAll (hs.map (Hole.renameVarToUnnamed x u)) w =
-      some (Ω'.renameVarToUnnamed x u) := by
-  induction hs generalizing Ω with
-  | nil =>
-    simp [State.updateAll] at hupds ⊢
-    subst hupds; rfl
-  | cons h hs ih =>
-    simp only [List.map_cons, State.updateAll] at hupds ⊢
-    cases hupd₁ : Ω.update h w with
-    | none => simp [hupd₁] at hupds
-    | some Ω₁ =>
-      simp only [hupd₁] at hupds
-      have hroot_h := hroots h (.head hs)
-      rw [State.update_renameVarToUnnamed hu hroot_h hupd₁]
-      have hu₁ : Ω₁ (.unnamed u) = none := by
-        rw [State.update_apply_ne_root hupd₁ hroot_h, hu]
-      exact ih hu₁ (fun h' hh' => hroots h' (.tail h hh')) hupds
 
 theorem State.FreshLoan.renameVarToUnnamed {Ω : State} {x : Var} {u : Unnamed} {ℓ : Loan}
     (hfresh : Ω.FreshLoan ℓ) :
@@ -2496,32 +2436,6 @@ theorem State.ValidSubstLoan.set_of_isAnonClearable {Ω : State} {id : Ident} {v
       exact Or.inl ⟨id', w, (State.set_ne Ω v hne).trans hlook, hcon⟩
     · exact Or.inr ⟨A, hA, hcon⟩
 
-theorem State.lookupAll_set_ne_root {Ω : State} {hs : List Hole} {v : Val} {id : Ident}
-    (hlooks : Ω.lookupAll hs v) (hnone : Ω id = none) (w : Val) :
-    (Ω.set id w).lookupAll hs v := by
-  intro h hh
-  have hlook := hlooks h hh
-  have hne := State.root_ne_id_of_lookup_of_eq_none hlook hnone
-  rw [State.lookup_set_ne_root Ω w hne, hlook]
-
-theorem State.updateAll_set_ne_root {Ω Ω' : State} {hs : List Hole} {w_upd : Val} {id : Ident}
-    (hroots : ∀ h ∈ hs, h.root ≠ .id id)
-    (hupds : Ω.updateAll hs w_upd = some Ω') (w : Val) :
-    (Ω.set id w).updateAll hs w_upd = some (Ω'.set id w) := by
-  induction hs generalizing Ω with
-  | nil =>
-    simp [State.updateAll] at hupds ⊢
-    subst hupds; rfl
-  | cons h hs ih =>
-    simp only [State.updateAll] at hupds ⊢
-    cases hupd₁ : Ω.update h w_upd with
-    | none => simp [hupd₁] at hupds
-    | some Ω₁ =>
-      simp only [hupd₁] at hupds
-      have hroot_h := hroots h (.head hs)
-      rw [State.update_set_ne_root Ω w w_upd hroot_h, hupd₁]
-      exact ih (fun h' hh' => hroots h' (.tail h hh')) hupds
-
 /-- Canonical closed `HLLC.Val` for any `isAnonClearable` value `v`. -/
 def Val.evalClearable : Val → HLLC.Val
   | .lit l => .lit (evalLit l)
@@ -3178,14 +3092,6 @@ theorem StateRelEnv.set_var_bot {S_l S_r : EnvState} (hrel : StateRelEnv S_l S_r
     (hS_l : S_l.WF) {x : Var} (hx_l : S_l (.var x) = none) (τ : Ty) :
     StateRelEnv (S_l.set (.var x) (.bot τ)) (S_r.set (.var x) (.bot τ)) :=
   hrel.setOpt_var_of_isAnonClearable (hv? := none) hS_l hx_l rfl (fun h => by cases h)
-
-theorem StateRelEnv.setOpt_var_evalClearable {S_l S_r : EnvState} (hrel : StateRelEnv S_l S_r)
-    (hS_l : S_l.WF) {x : Var} (hx_l : S_l (.var x) = none) {v : Val} (hv : v.isAnonClearable = Bool.true) :
-    let hv? := if v.isBot then none else some v.evalClearable
-    StateRelEnv
-      (S_l.stepTo (S_l.Ω.set (.var x) v) (S_l.ρ.setOpt (progVar x) hv?))
-      (S_r.stepTo (S_r.Ω.set (.var x) v) (S_r.ρ.setOpt (progVar x) hv?)) :=
-  hrel.setOpt_var_of_isAnonClearable hS_l hx_l hv (fun hnb => by simp [hnb])
 
 theorem ValStateRelEnv.toSymbolic {S_l S_r : EnvState} {v : Val} {σ : SymId} {τ : Ty}
     (hS_l : S_l.WF) (hrel : StateRelEnv S_l S_r)

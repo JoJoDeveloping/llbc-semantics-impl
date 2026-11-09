@@ -129,27 +129,8 @@ theorem State.union_set_left {Ω₁ Ω₂ : State} {id : Ident} (hnone : Ω₂ i
     · simp [h]
   · rfl
 
-theorem State.union_erase_ (Ω₁ Ω₂ : State) (id : Ident) :
-    (Ω₁.erase id).union (Ω₂.erase id) = (Ω₁.union Ω₂).erase id := by
-  apply State.ext
-  · intro i
-    simp only [State.union_apply, State.erase_apply]
-    split <;> rfl
-  · rfl
-
 theorem State.union_erase_right {Ω₁ Ω₂ : State} {id : Ident} (hnone : Ω₁ id = none) :
     Ω₁.union (Ω₂.erase id) = (Ω₁.union Ω₂).erase id := by
-  apply State.ext
-  · intro i
-    simp only [State.union_apply, State.erase_apply]
-    by_cases h : i == id
-    · have heq := eq_of_beq h; subst heq
-      simp [hnone]
-    · simp [h]
-  · rfl
-
-theorem State.union_erase_left {Ω₁ Ω₂ : State} {id : Ident} (hnone : Ω₂ id = none) :
-    (Ω₁.erase id).union Ω₂ = (Ω₁.union Ω₂).erase id := by
   apply State.ext
   · intro i
     simp only [State.union_apply, State.erase_apply]
@@ -170,18 +151,6 @@ theorem State.union_pushAbsList_right (Ω₁ Ω₂ : State) (As : List RegionAbs
   apply State.ext
   · intro i; simp
   · simp [State.pushAbsList, List.append_assoc]
-
-theorem State.union_pushAbs_left_of_abs_nil {Ω₁ Ω₂ : State} (habs : Ω₂.abs = []) (A : RegionAbs) :
-    (Ω₁.pushAbs A).union Ω₂ = (Ω₁.union Ω₂).pushAbs A := by
-  apply State.ext
-  · intro i; simp
-  · simp [State.pushAbs, habs]
-
-theorem State.union_pushAbsList_left_of_abs_nil {Ω₁ Ω₂ : State} (habs : Ω₂.abs = []) (As : List RegionAbs) :
-    (Ω₁.pushAbsList As).union Ω₂ = (Ω₁.union Ω₂).pushAbsList As := by
-  apply State.ext
-  · intro i; simp
-  · simp [State.pushAbsList, habs]
 
 @[simp]
 theorem State.findAbs?_union (Ω₁ Ω₂ : State) (absId : AbsId) :
@@ -265,11 +234,6 @@ theorem State.union_removeAbs_right {Ω₁ Ω₂ : State} {absId : AbsId}
     (Ω₁.union Ω₂).removeAbs absId = Ω₁.union (Ω₂.removeAbs absId) := by
   rw [State.union_removeAbs, State.removeAbs_of_freshAbsId hfresh₁]
 
-theorem State.union_removeAbs_left {Ω₁ Ω₂ : State} {absId : AbsId}
-    (hfresh₂ : Ω₂.FreshAbsId absId) :
-    (Ω₁.union Ω₂).removeAbs absId = (Ω₁.removeAbs absId).union Ω₂ := by
-  rw [State.union_removeAbs, State.removeAbs_of_freshAbsId hfresh₂]
-
 private theorem Val.substLoan_eq_self_of_containsLoan_false_priv {v : Val} {ℓ_new ℓ_old : Loan}
     (hnot : v.containsLoan ℓ_old = Bool.false) :
     v.substLoan ℓ_new ℓ_old = v := by
@@ -336,12 +300,6 @@ theorem State.union_substLoan_right {Ω₁ Ω₂ : State} {ℓ_new ℓ_old : Loa
       Ω₁.union (Ω₂.substLoan ℓ_new ℓ_old) := by
   rw [State.union_substLoan, State.substLoan_of_freshLoan hfresh₁]
 
-theorem State.union_substLoan_left {Ω₁ Ω₂ : State} {ℓ_new ℓ_old : Loan}
-    (hfresh₂ : Ω₂.FreshLoan ℓ_old) :
-    (Ω₁.union Ω₂).substLoan ℓ_new ℓ_old =
-      (Ω₁.substLoan ℓ_new ℓ_old).union Ω₂ := by
-  rw [State.union_substLoan, State.substLoan_of_freshLoan hfresh₂]
-
 theorem State.union_substSym (Ω₁ Ω₂ : State) (σ : SymId) (w : Val) :
     (Ω₁.union Ω₂).substSym σ w =
       (Ω₁.substSym σ w).union (Ω₂.substSym σ w) := by
@@ -354,10 +312,6 @@ theorem State.union_substSym (Ω₁ Ω₂ : State) (σ : SymId) (w : Val) :
 theorem State.union_substSym_right {Ω₁ Ω₂ : State} {σ : SymId} (hfresh₁ : Ω₁.FreshSym σ) (w : Val) :
     (Ω₁.union Ω₂).substSym σ w = Ω₁.union (Ω₂.substSym σ w) := by
   rw [State.union_substSym, State.substSym_of_freshSym hfresh₁ w]
-
-theorem State.union_substSym_left {Ω₁ Ω₂ : State} {σ : SymId} (hfresh₂ : Ω₂.FreshSym σ) (w : Val) :
-    (Ω₁.union Ω₂).substSym σ w = (Ω₁.substSym σ w).union Ω₂ := by
-  rw [State.union_substSym, State.substSym_of_freshSym hfresh₂ w]
 
 /-- A hole `h` is disjoint from a frame state `Ω_f` if its root identifier or region abstraction ID
     is absent from `Ω_f`. -/
@@ -579,67 +533,6 @@ theorem State.Disjoint.update_right {Ω₁ Ω₂ Ω₂' : State} {h : Hole} {v w
   · rw [State.FreshAbsId.update_iff hupd absId]
     exact hdisj.2 absId
 
-theorem State.Disjoint.update_left {Ω₁ Ω₁' Ω₂ : State} {h : Hole} {v w : Val}
-    (hdisj : Ω₁.Disjoint Ω₂) (hlook : Ω₁.lookup h = some v) (hupd : Ω₁.update h w = some Ω₁') :
-    Ω₁'.Disjoint Ω₂ :=
-  (hdisj.symm.update_right hlook hupd).symm
-
-theorem State.lookupAll_union_right {Ω₁ Ω₂ : State} {hs : List Hole} {v : Val}
-    (hdisj : Ω₁.Disjoint Ω₂) (hlooks : Ω₂.lookupAll hs v) :
-    (Ω₁.union Ω₂).lookupAll hs v := by
-  intro h hh
-  exact State.lookup_union_right hdisj (hlooks h hh)
-
-theorem State.lookupAll_union_left {Ω₁ Ω₂ : State} {hs : List Hole} {v : Val}
-    (hdisj : Ω₁.Disjoint Ω₂) (hlooks : Ω₁.lookupAll hs v) :
-    (Ω₁.union Ω₂).lookupAll hs v := by
-  intro h hh
-  exact State.lookup_union_left hdisj (hlooks h hh)
-
-theorem State.updateAll_union_right_of_disjointFrom {Ω₁ Ω₂ Ω₂' : State} {hs : List Hole} {w : Val}
-    (hdisj : ∀ h ∈ hs, h.DisjointFrom Ω₁) (hupds : Ω₂.updateAll hs w = some Ω₂') :
-    (Ω₁.union Ω₂).updateAll hs w = some (Ω₁.union Ω₂') := by
-  induction hs generalizing Ω₂ with
-  | nil =>
-    simp [State.updateAll] at hupds ⊢
-    subst hupds; rfl
-  | cons h hs ih =>
-    simp only [State.updateAll] at hupds ⊢
-    cases hupd₁ : Ω₂.update h w with
-    | none => simp [hupd₁] at hupds
-    | some Ω₂_mid =>
-      simp only [hupd₁] at hupds
-      rw [State.update_union_right_of_disjointFrom (hdisj h (.head hs)) hupd₁]
-      exact ih (fun h' hh' => hdisj h' (.tail h hh')) hupds
-
-theorem State.updateAll_union_left_of_disjointFrom {Ω₁ Ω₁' Ω₂ : State} {hs : List Hole} {w : Val}
-    (hdisj : ∀ h ∈ hs, h.DisjointFrom Ω₂) (hupds : Ω₁.updateAll hs w = some Ω₁') :
-    (Ω₁.union Ω₂).updateAll hs w = some (Ω₁'.union Ω₂) := by
-  induction hs generalizing Ω₁ with
-  | nil =>
-    simp [State.updateAll] at hupds ⊢
-    subst hupds; rfl
-  | cons h hs ih =>
-    simp only [State.updateAll] at hupds ⊢
-    cases hupd₁ : Ω₁.update h w with
-    | none => simp [hupd₁] at hupds
-    | some Ω₁_mid =>
-      simp only [hupd₁] at hupds
-      rw [State.update_union_left_of_disjointFrom (hdisj h (.head hs)) hupd₁]
-      exact ih (fun h' hh' => hdisj h' (.tail h hh')) hupds
-
-theorem State.updateAll_union_right {Ω₁ Ω₂ Ω₂' : State} {hs : List Hole} {v w : Val}
-    (hdisj : Ω₁.Disjoint Ω₂) (hlooks : Ω₂.lookupAll hs v) (hupds : Ω₂.updateAll hs w = some Ω₂') :
-    (Ω₁.union Ω₂).updateAll hs w = some (Ω₁.union Ω₂') :=
-  State.updateAll_union_right_of_disjointFrom
-    (fun h hh => Hole.DisjointFrom.of_lookup_right hdisj (hlooks h hh)) hupds
-
-theorem State.updateAll_union_left {Ω₁ Ω₁' Ω₂ : State} {hs : List Hole} {v w : Val}
-    (hdisj : Ω₁.Disjoint Ω₂) (hlooks : Ω₁.lookupAll hs v) (hupds : Ω₁.updateAll hs w = some Ω₁') :
-    (Ω₁.union Ω₂).updateAll hs w = some (Ω₁'.union Ω₂) :=
-  State.updateAll_union_left_of_disjointFrom
-    (fun h hh => Hole.DisjointFrom.of_lookup_left hdisj (hlooks h hh)) hupds
-
 theorem State.FreshLoan.union {Ω₁ Ω₂ : State} {ℓ : Loan}
     (h₁ : Ω₁.FreshLoan ℓ) (h₂ : Ω₂.FreshLoan ℓ) :
     (Ω₁.union Ω₂).FreshLoan ℓ := by
@@ -703,39 +596,6 @@ theorem State.not_containsBorrowShrRes_union {Ω₁ Ω₂ : State} {ℓ : Loan}
     · exact h₁ (Or.inr ⟨A, hA₁, hcon⟩)
     · exact h₂ (Or.inr ⟨A, hA₂, hcon⟩)
 
-private theorem Val.containsBorrowShrRes_false_of_hasNoBorrows_priv {v : Val}
-    (hno : v.hasNoBorrows = Bool.true) (ℓ : Loan) :
-    v.containsBorrowShrRes ℓ = Bool.false := by
-  induction v with
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => rfl
-  | left v _ ih | right v _ ih | loanShr _ v ih =>
-    simp [Val.hasNoBorrows] at hno
-    exact ih hno
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [Val.hasNoBorrows] at hno
-    simp [Val.containsBorrowShrRes, ih₀ hno.1, ih₁ hno.2]
-  | borrowMut _ _ | borrowShr _ | borrowRes _ =>
-    simp [Val.hasNoBorrows] at hno
-
-theorem State.not_containsBorrowShrRes_of_not_containsAnyBorrow {Ω : State}
-    (hno : ¬ Ω.containsAnyBorrow) (ℓ : Loan) :
-    ¬ Ω.containsBorrowShrRes ℓ := by
-  rintro (⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩)
-  · refine hno (Or.inl ⟨id, v, hlook, ?_⟩)
-    cases hbor : v.hasNoBorrows with
-    | false => rfl
-    | true =>
-      rw [Val.containsBorrowShrRes_false_of_hasNoBorrows_priv hbor ℓ] at hcon
-      contradiction
-  · simp only [RegionAbs.containsBorrowShrRes, List.any_eq_true] at hcon
-    obtain ⟨v, hv, hcon_v⟩ := hcon
-    refine hno (Or.inr ⟨A, hA, v, hv, ?_⟩)
-    cases hbor : v.hasNoBorrows with
-    | false => rfl
-    | true =>
-      rw [Val.containsBorrowShrRes_false_of_hasNoBorrows_priv hbor ℓ] at hcon_v
-      contradiction
-
 /-! ## Part 4A: Collision-Avoiding `IdSubst` and Lemma D.3 (`StateRel.frame`) -/
 
 /-- Decidable check for whether loan `ℓ` occurs in `Ω`. -/
@@ -758,11 +618,6 @@ theorem State.hasLoanB_eq_true_iff (Ω : State) (ℓ : Loan) :
       exact Or.inl ⟨id, v, hmem, hcon⟩
     · exact Or.inr ⟨A, hA, hcon⟩
 
-theorem State.hasLoanB_eq_false_iff (Ω : State) (ℓ : Loan) :
-    Ω.hasLoanB ℓ = Bool.false ↔ Ω.FreshLoan ℓ := by
-  rw [← Bool.not_eq_true, State.hasLoanB_eq_true_iff]
-  rfl
-
 /-- Decidable check for whether symbolic value `σ` occurs in `Ω`. -/
 def State.hasSymB (Ω : State) (σ : SymId) : Bool :=
   (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any (fun kv => kv.2.containsSym σ) ||
@@ -783,11 +638,6 @@ theorem State.hasSymB_eq_true_iff (Ω : State) (σ : SymId) :
       exact Or.inl ⟨id, v, hmem, hcon⟩
     · exact Or.inr ⟨A, hA, hcon⟩
 
-theorem State.hasSymB_eq_false_iff (Ω : State) (σ : SymId) :
-    Ω.hasSymB σ = Bool.false ↔ Ω.FreshSym σ := by
-  rw [← Bool.not_eq_true, State.hasSymB_eq_true_iff]
-  rfl
-
 /-- Decidable check for whether region abstraction ID `absId` occurs in `Ω.abs`. -/
 def State.hasAbsIdB (Ω : State) (absId : AbsId) : Bool :=
   Ω.abs.any (fun A => A.absId == absId)
@@ -795,11 +645,6 @@ def State.hasAbsIdB (Ω : State) (absId : AbsId) : Bool :=
 theorem State.hasAbsIdB_eq_true_iff (Ω : State) (absId : AbsId) :
     Ω.hasAbsIdB absId = Bool.true ↔ Ω.containsAbsId absId := by
   simp [State.hasAbsIdB, State.containsAbsId]
-
-theorem State.hasAbsIdB_eq_false_iff (Ω : State) (absId : AbsId) :
-    Ω.hasAbsIdB absId = Bool.false ↔ Ω.FreshAbsId absId := by
-  rw [← Bool.not_eq_true, State.hasAbsIdB_eq_true_iff]
-  rfl
 
 /-- Decidable check for whether anonymous variable `.unnamed u` is bound in `Ω`. -/
 def State.hasUnnamedB (Ω : State) (u : Unnamed) : Bool :=
@@ -1029,12 +874,6 @@ theorem HLLCEnv.lookup?_eq_none_iff (ρ : HLLCEnv) (x : Var) :
     · simp only [HLLCEnv.lookup?, hk, ↓reduceIte, ih, List.mem_cons, Prod.mk.injEq]
       exact ⟨fun h v hm => hm.elim (fun he => hk he.1.symm) (h v), fun h v hm => h v (.inr hm)⟩
 
-theorem HLLCEnv.isSome_lookup?_of_mem {ρ : HLLCEnv} {x : Var} {v : HLLC.Val}
-    (h : (x, v) ∈ ρ) : (ρ.lookup? x).isSome = Bool.true := by
-  cases hl : ρ.lookup? x with
-  | some _ => rfl
-  | none => exact False.elim ((HLLCEnv.lookup?_eq_none_iff ρ x).mp hl v h)
-
 /-- Two HLLC runtime environments have disjoint bound keys. -/
 def HLLCEnv.Disjoint (ρ₁ ρ₂ : HLLCEnv) : Prop :=
   ∀ x : Var, ρ₁.lookup? x = none ∨ ρ₂.lookup? x = none
@@ -1109,46 +948,10 @@ theorem HLLCEnv.union_setOpt_right {ρ₁ : HLLCEnv} (ρ₂ : HLLCEnv) {x : Var}
   | none => rfl
   | some hv => exact HLLCEnv.union_set_right ρ₂ hv h₁
 
-theorem HLLCEnv.noTmpVars_union {ρ₁ ρ₂ : HLLCEnv}
-    (h₁ : ρ₁.NoTmpVars) (h₂ : ρ₂.NoTmpVars) : (ρ₁.union ρ₂).NoTmpVars := by
-  intro idx; simp [h₁ idx, h₂ idx]
-
 @[simp]
 theorem HLLCEnv.applySubst_union (sub : IdSubst) (ρ₁ ρ₂ : HLLCEnv) :
     (ρ₁.union ρ₂).applySubst sub = (ρ₁.applySubst sub).union (ρ₂.applySubst sub) :=
   List.map_append ..
-
-theorem bindValSymsEnv_union_right {ρ₁ : HLLCEnv} (ρ₂ : HLLCEnv) {v : Val} (hv : HLLC.Val)
-    (hnone : ∀ σ ∈ v.allSyms, ρ₁.lookup? (symVar σ) = none) :
-    ρ₁.union (bindValSymsEnv v hv ρ₂) = bindValSymsEnv v hv (ρ₁.union ρ₂) := by
-  induction v generalizing ρ₂ hv with
-  | sym σ _ =>
-    exact HLLCEnv.union_set_right ρ₂ hv (hnone σ (by simp [Val.allSyms]))
-  | pair v₀ v₁ ih₀ ih₁ =>
-    have h₀ : ∀ σ ∈ v₀.allSyms, ρ₁.lookup? (symVar σ) = none :=
-      fun σ h => hnone σ (List.mem_append_left _ h)
-    have h₁ : ∀ σ ∈ v₁.allSyms, ρ₁.lookup? (symVar σ) = none :=
-      fun σ h => hnone σ (List.mem_append_right _ h)
-    cases hv with
-    | pair a b => simpa [bindValSymsEnv] using (ih₁ _ b h₁).trans (congrArg (bindValSymsEnv v₁ b) (ih₀ ρ₂ a h₀))
-    | lit _ | inl _ | inr _ | lam _ _ =>
-      simpa [bindValSymsEnv] using (ih₁ _ _ h₁).trans (congrArg (bindValSymsEnv v₁ _) (ih₀ ρ₂ _ h₀))
-  | left v _ ih =>
-    cases hv with
-    | inl a => exact ih ρ₂ a hnone
-    | lit _ | pair _ _ | inr _ | lam _ _ => exact ih ρ₂ _ hnone
-  | right v _ ih =>
-    cases hv with
-    | inr a => exact ih ρ₂ a hnone
-    | lit _ | pair _ _ | inl _ | lam _ _ => exact ih ρ₂ _ hnone
-  | borrowMut _ v ih | loanShr _ v ih => exact ih ρ₂ hv hnone
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
-
-theorem bindValSymsOptEnv_union_right {ρ₁ : HLLCEnv} (ρ₂ : HLLCEnv) {v : Val} (hv? : Option HLLC.Val)
-    (hnone : ∀ σ ∈ v.allSyms, ρ₁.lookup? (symVar σ) = none) :
-    ρ₁.union (bindValSymsOptEnv v hv? ρ₂) = bindValSymsOptEnv v hv? (ρ₁.union ρ₂) := by
-  unfold bindValSymsOptEnv
-  cases hv? <;> exact bindValSymsEnv_union_right ρ₂ _ hnone
 
 mutual
   /-- Whether variable `x` occurs free as an `Expr.var x` outside `Expr.val` in `e`. -/
@@ -1638,24 +1441,6 @@ def EnvState.unionLocal (S₁ S₂ : EnvState) : EnvState where
   Ω := S₁.Ω.union S₂.Ω
   ρ := S₁.ρ.union S₂.ρ
 
-theorem State.applySubst_union {sub : IdSubst} (hinj : sub.Injective) (Ω₁ Ω₂ : State) :
-    (Ω₁.union Ω₂).applySubst sub = (Ω₁.applySubst sub).union (Ω₂.applySubst sub) := by
-  apply State.ext
-  · intro i
-    simp only [State.union_apply]
-    by_cases himg : ∃ i₀, sub.applyIdent i₀ = i
-    · obtain ⟨i₀, rfl⟩ := himg
-      simp only [State.applySubst_apply hinj, State.union_apply]
-      cases Ω₂ i₀ <;> cases Ω₁ i₀ <;> rfl
-    · have hnone : ∀ Ω : State, (Ω.applySubst sub) i = none := fun Ω => by
-        cases hg : (Ω.applySubst sub) i with
-        | none => rfl
-        | some _ =>
-          obtain ⟨i₀, _, hi₀, _, _⟩ := State.applySubst_apply_of_some hinj hg
-          exact False.elim (himg ⟨i₀, hi₀⟩)
-      simp [hnone]
-  · simp [State.applySubst_abs, List.map_append]
-
 private theorem EnvState.ext_mk {Ω₁ Ω₂ : State} {ρ₁ ρ₂ : HLLCEnv}
     (hΩ : Ω₁ = Ω₂) (hρ : ρ₁ = ρ₂) : EnvState.mk Ω₁ ρ₁ = EnvState.mk Ω₂ ρ₂ :=
   hΩ ▸ hρ ▸ rfl
@@ -1664,9 +1449,6 @@ private theorem EnvState.ext_mk {Ω₁ Ω₂ : State} {ρ₁ ρ₂ : HLLCEnv}
 @[simp] theorem EnvState.union_ρ (S₁ S₂ : EnvState) : (S₁.union S₂).ρ = S₁.ρ ++ S₂.ρ := rfl
 @[simp] theorem EnvState.union_apply (S₁ S₂ : EnvState) (id : Ident) :
     (S₁.union S₂) id = (S₂ id).or (S₁ id) := State.union_apply S₁.Ω S₂.Ω id
-theorem EnvState.applySubst_union {sub : IdSubst} (hinj : sub.Injective) (S₁ S₂ : EnvState) :
-    (S₁.union S₂).applySubst sub = (S₁.applySubst sub).union (S₂.applySubst sub) :=
-  EnvState.ext_mk (State.applySubst_union hinj S₁.Ω S₂.Ω) (List.map_append ..)
 
 @[simp] theorem EnvState.unionLocal_Ω (S₁ S₂ : EnvState) : (S₁.unionLocal S₂).Ω = S₁.Ω.union S₂.Ω := rfl
 @[simp] theorem EnvState.unionLocal_ρ (S₁ S₂ : EnvState) : (S₁.unionLocal S₂).ρ = S₁.ρ.union S₂.ρ := rfl
@@ -1674,9 +1456,6 @@ theorem EnvState.applySubst_union {sub : IdSubst} (hinj : sub.Injective) (S₁ S
     (S₁.unionLocal S₂) id = (S₂ id).or (S₁ id) := State.union_apply S₁.Ω S₂.Ω id
 @[simp] theorem EnvState.unionLocal_stepTo_right (S₁ S₂ : EnvState) (Ω' : State) (ρ' : HLLCEnv) :
     S₁.unionLocal (S₂.stepTo Ω' ρ') = { Ω := S₁.Ω.union Ω', ρ := S₁.ρ.union ρ' } := rfl
-theorem EnvState.applySubst_unionLocal {sub : IdSubst} (hinj : sub.Injective) (S₁ S₂ : EnvState) :
-    (S₁.unionLocal S₂).applySubst sub = (S₁.applySubst sub).unionLocal (S₂.applySubst sub) :=
-  EnvState.ext_mk (State.applySubst_union hinj S₁.Ω S₂.Ω) (HLLCEnv.applySubst_union sub S₁.ρ S₂.ρ)
 
 theorem EnvState.lookup?_union_eq_unionLocal {S₁ S₂ : EnvState} (hdisj : S₁.ρ.Disjoint S₂.ρ) (x : Var) :
     (S₁.union S₂).ρ.lookup? x = (S₁.unionLocal S₂).ρ.lookup? x := by
@@ -1686,84 +1465,17 @@ theorem EnvState.lookup?_union_eq_unionLocal {S₁ S₂ : EnvState} (hdisj : S�
   · simp [h₁]
   · simp [h₂]
 
-theorem StateRelEnv.union_iff_unionLocal {S₁ S₂ : EnvState}
-    (hwf : (S₁.unionLocal S₂).WF) (hdisj : S₁.ρ.Disjoint S₂.ρ) :
-    StateRelEnv (S₁.unionLocal S₂) (S₁.union S₂) ∧ StateRelEnv (S₁.union S₂) (S₁.unionLocal S₂) :=
-  StateRelEnv.of_lookup?_eq_on_wf hwf
-    (fun _ _ => EnvState.lookup?_union_eq_unionLocal hdisj _)
-    (fun _ _ => EnvState.lookup?_union_eq_unionLocal hdisj _)
-    (fun _ _ _ _ => EnvState.lookup?_union_eq_unionLocal hdisj _)
-    (fun _ => EnvState.lookup?_union_eq_unionLocal hdisj _)
-
 @[simp] theorem EnvState.unionLocal_set_right (S₁ S₂ : EnvState) (id : Ident) (w : Val) :
     S₁.unionLocal (S₂.set id w) = (S₁.unionLocal S₂).set id w :=
   EnvState.ext_mk (State.union_set_right S₁.Ω S₂.Ω id w) rfl
-
-theorem EnvState.unionLocal_setRho_right {S₁ : EnvState} (S₂ : EnvState) {x : Var} (hv : HLLC.Val)
-    (hρ : S₁.ρ.lookup? x = none) : S₁.unionLocal (S₂.setRho x hv) = (S₁.unionLocal S₂).setRho x hv :=
-  EnvState.ext_mk rfl (HLLCEnv.union_set_right S₂.ρ hv hρ)
-
-theorem EnvState.unionLocal_eraseRho_right {S₁ : EnvState} (S₂ : EnvState) {x : Var}
-    (hρ : S₁.ρ.lookup? x = none) : S₁.unionLocal (S₂.eraseRho x) = (S₁.unionLocal S₂).eraseRho x :=
-  EnvState.ext_mk rfl (HLLCEnv.union_erase_right S₂.ρ hρ)
-
-theorem EnvState.unionLocal_setWithHLLC_right {S₁ : EnvState} (S₂ : EnvState) {id : Ident} (w : Val) (hv : HLLC.Val)
-    (hρ : S₁.ρ.lookup? (identToHLLC id) = none) :
-    S₁.unionLocal (S₂.setWithHLLC id w hv) = (S₁.unionLocal S₂).setWithHLLC id w hv :=
-  EnvState.ext_mk (State.union_set_right S₁.Ω S₂.Ω id w) (HLLCEnv.union_set_right S₂.ρ hv hρ)
-
-theorem EnvState.unionLocal_erase_right {S₁ S₂ : EnvState} {id : Ident} (h₁ : S₁ id = none) :
-    S₁.unionLocal (S₂.erase id) = (S₁.unionLocal S₂).erase id :=
-  EnvState.ext_mk (State.union_erase_right h₁) rfl
-
-theorem EnvState.unionLocal_eraseWithHLLC_right {S₁ S₂ : EnvState} {id : Ident}
-    (h₁ : S₁ id = none) (hρ : S₁.ρ.lookup? (identToHLLC id) = none) :
-    S₁.unionLocal (S₂.eraseWithHLLC id) = (S₁.unionLocal S₂).eraseWithHLLC id :=
-  EnvState.ext_mk (State.union_erase_right h₁) (HLLCEnv.union_erase_right S₂.ρ hρ)
 
 @[simp] theorem EnvState.unionLocal_pushAbs_right (S₁ S₂ : EnvState) (A : RegionAbs) :
     S₁.unionLocal (S₂.pushAbs A) = (S₁.unionLocal S₂).pushAbs A :=
   EnvState.ext_mk (State.union_pushAbs_right S₁.Ω S₂.Ω A) rfl
 
-theorem EnvState.unionLocal_pushAbsWithClosure_right {S₁ : EnvState} (S₂ : EnvState) (A : RegionAbs) (f : HLLC.Val)
-    (hρ : S₁.ρ.lookup? (backVar A.absId) = none) :
-    S₁.unionLocal (S₂.pushAbsWithClosure A f) = (S₁.unionLocal S₂).pushAbsWithClosure A f :=
-  EnvState.ext_mk (State.union_pushAbs_right S₁.Ω S₂.Ω A) (HLLCEnv.union_set_right S₂.ρ f hρ)
-
 @[simp] theorem EnvState.unionLocal_pushAbsList_right (S₁ S₂ : EnvState) (As : List RegionAbs) :
     S₁.unionLocal (S₂.pushAbsList As) = (S₁.unionLocal S₂).pushAbsList As :=
   EnvState.ext_mk (State.union_pushAbsList_right S₁.Ω S₂.Ω As) rfl
-
-theorem EnvState.unionLocal_removeAbs_right {S₁ S₂ : EnvState} {absId : AbsId} (hf : S₁.FreshAbsId absId) :
-    S₁.unionLocal (S₂.removeAbs absId) = (S₁.unionLocal S₂).removeAbs absId :=
-  EnvState.ext_mk (State.union_removeAbs_right hf).symm rfl
-
-theorem EnvState.unionLocal_removeAbsWithHLLC_right {S₁ S₂ : EnvState} {absId : AbsId}
-    (hf : S₁.FreshAbsId absId) (hρ : S₁.ρ.lookup? (backVar absId) = none) :
-    S₁.unionLocal (S₂.removeAbsWithHLLC absId) = (S₁.unionLocal S₂).removeAbsWithHLLC absId :=
-  EnvState.ext_mk (State.union_removeAbs_right hf).symm (HLLCEnv.union_erase_right S₂.ρ hρ)
-
-theorem EnvState.unionLocal_updateAbsVals_right {S₁ S₂ : EnvState} {absId : AbsId} {vals' : List Val}
-    (hf : S₁.FreshAbsId absId) :
-    S₁.unionLocal (S₂.updateAbsVals absId vals') = (S₁.unionLocal S₂).updateAbsVals absId vals' :=
-  EnvState.ext_mk (State.union_updateAbsVals_right hf vals').symm rfl
-
-theorem EnvState.unionLocal_substLoan_right {S₁ S₂ : EnvState} {ℓ_new ℓ_old : Loan} (hf : S₁.FreshLoan ℓ_old) :
-    S₁.unionLocal (S₂.substLoan ℓ_new ℓ_old) = (S₁.unionLocal S₂).substLoan ℓ_new ℓ_old :=
-  EnvState.ext_mk (State.union_substLoan_right hf).symm rfl
-
-theorem EnvState.unionLocal_substSymEnv_right {S₁ S₂ : EnvState} {σ : SymId} {w : Val}
-    (hf : S₁.FreshSym σ) (hρ : S₁.ρ.lookup? (symVar σ) = none) :
-    S₁.unionLocal (S₂.substSymEnv σ w) = (S₁.unionLocal S₂).substSymEnv σ w :=
-  EnvState.ext_mk (State.union_substSym_right hf w).symm (HLLCEnv.union_erase_right S₂.ρ hρ)
-
-theorem EnvState.unionLocal_substSymBindEnv_right {S₁ S₂ : EnvState} {σ : SymId} {w : Val}
-    {σ_new : SymId} {hv_new : HLLC.Val} (hf : S₁.FreshSym σ)
-    (hρ : S₁.ρ.lookup? (symVar σ) = none) (hρ_new : S₁.ρ.lookup? (symVar σ_new) = none) :
-    S₁.unionLocal (S₂.substSymBindEnv σ w σ_new hv_new) = (S₁.unionLocal S₂).substSymBindEnv σ w σ_new hv_new :=
-  EnvState.ext_mk (State.union_substSym_right hf w).symm
-    ((HLLCEnv.union_set_right _ hv_new hρ_new).trans
-      (congrArg (fun r : HLLCEnv => r.set (symVar σ_new) hv_new) (HLLCEnv.union_erase_right S₂.ρ hρ)))
 
 /-- All HLLC variables occurring as bound keys or inside bound `HLLC.Val`s in `ρ`. -/
 def HLLCEnv.allVars (ρ : HLLCEnv) : List Var :=

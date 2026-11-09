@@ -10,7 +10,7 @@ This module proves:
    from `Ω` to `Ω_f.union (Ω.applySubst sub)`).
 2. Framed `HLLC.StepEval` evaluation of `translatePlace`, `translatePlaceUpdate`,
    `translateOperand`, and `translateRval` on bundled `EnvState.WF` states.
-3. Statement-level `EvalEquiv` / `StepEval` bridges for `ifTrue`, `ifFalse`, `ifSymbolic`,
+3. Statement-level `StepEquiv` / `StepEval` bridges for `ifTrue`, `ifFalse`, `ifSymbolic`,
    `matchSymbolic`, and `assign` (`applyAssignHLLC`).
 -/
 
@@ -530,81 +530,6 @@ private theorem translatePlace_projRight_cases (Ω_c : State) (p₀ : Place) :
   | some w =>
     cases hst : w.stripLoans <;> simp [hst]
 
-theorem translatePlace_stepEval_of_resolvePlace (prog_hllc : HLLC.Prog) {S : EnvState} (hS : S.WF)
-    {Ω_c : State} (hread_c : ∀ p' w, ReadPlace Ω_c .imm p' w → ReadPlace S.Ω .imm p' w)
-    {k : Cap} {p : Place} {h : Hole} {v : Val}
-    (hres : ResolvePlace S.Ω k p h) (hlook : S.Ω.lookup h = some v)
-    (hnotRootBot : ∀ id, h = .id id → v.isBot = Bool.false) :
-    ∃ hv, HLLC.StepEval prog_hllc 1 ((translatePlace Ω_c p).substMany S.ρ) (.val hv) ∧
-      HoleValEvaluates S h v hv := by
-  refine (@ResolvePlace.rec S.Ω
-    (fun k p h _ => ∀ v, S.Ω.lookup h = some v → (∀ id, h = .id id → v.isBot = Bool.false) →
-      ∃ hv, HLLC.StepEval prog_hllc 1 ((translatePlace Ω_c p).substMany S.ρ) (.val hv) ∧
-        HoleValEvaluates S h v hv)
-    (fun k p h _ => ∀ v, S.Ω.lookup h = some v → (∀ id, h = .id id → v.isBot = Bool.false) →
-      ∃ hv, HLLC.StepEval prog_hllc 1 ((translatePlace Ω_c p).substMany S.ρ) (.val hv) ∧
-        HoleValEvaluates S h v hv)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ k p h hres) v hlook hnotRootBot
-  · intro _ x τ _ v hl hnb
-    obtain ⟨hv, hl_ρ, hev⟩ := hS.val_coherent (.var x) v hl (hnb (.var x) rfl)
-    exact ⟨hv, by dsimp [translatePlace]; rw [Expr.substMany_var, show progVar x = identToHLLC (.var x) from rfl, hl_ρ]; exact .val 0 _,
-      fun _ => ⟨hl_ρ, hev⟩, fun hc => by cases hc⟩
-  · intro _ p₀ h₀ v₀ v₁ _ hl₀ ih v hl _
-    simp only [State.lookup, hl₀, Option.some.injEq] at hl; subst hl
-    obtain ⟨_, hs_p, hhv_p⟩ := ih _ hl₀ (fun _ _ => rfl)
-    obtain ⟨hv₀, _, rfl, hhv₀, _⟩ := hhv_p.step_pair
-    exact ⟨hv₀, by dsimp [translatePlace]; rw [Expr.substMany_fst]; exact .fstVal hs_p, hhv₀⟩
-  · intro _ p₀ h₀ v₀ v₁ _ hl₀ _ ih v hl _
-    simp only [State.lookup, hl₀, Option.some.injEq] at hl; subst hl
-    obtain ⟨_, hs_p, hhv_p⟩ := ih _ hl₀ (fun _ _ => rfl)
-    obtain ⟨_, hv₁, rfl, _, hhv₁⟩ := hhv_p.step_pair
-    exact ⟨hv₁, by dsimp [translatePlace]; rw [Expr.substMany_snd]; exact .sndVal hs_p, hhv₁⟩
-  · intro _ p₀ h₀ v₀ τ₁ hp₀ hl₀ ih v hl _
-    simp only [State.lookup, hl₀, Option.some.injEq] at hl; subst hl
-    obtain ⟨_, hs_p, hhv_p⟩ := ih _ hl₀ (fun _ _ => rfl)
-    obtain ⟨hv₀, rfl, hhv₀⟩ := hhv_p.step_left
-    refine ⟨hv₀, ?_, hhv₀⟩
-    rcases translatePlace_projLeft_cases Ω_c p₀ with ⟨w, σ, τ_s, hrd, hw_st, htr⟩ | htr
-    · cases hread_c _ _ (readPlace_of_readPlace? hrd) with
-      | mk hres_imm hlk_imm _ =>
-        have hst := ResolvePlace.stripLoans_det hS.wf_Ω.allUniqueAbs hS.uniqueLoanShr
-          (.projSumLeft hp₀.to_imm hl₀) (by dsimp [State.lookup]; rw [hl₀]) hres_imm hlk_imm
-        rw [hw_st] at hst
-        rw [htr, Expr.substMany_var, hhv₀.lookup?_symVar_of_stripLoans hst]
-        exact .val 0 hv₀
-    · have ht0 : (S.ρ.erase (tmpVar 0)).lookup? (tmpVar 0) = none := by simp
-      rw [htr, Expr.substMany_matchSum, Expr.substMany_var, ht0, Expr.substMany_panic]
-      exact .matchInl hs_p (by simp [HLLC.Expr.subst]; exact .val 0 hv₀)
-  · intro _ p₀ h₀ v₀ τ₀ hp₀ hl₀ ih v hl _
-    simp only [State.lookup, hl₀, Option.some.injEq] at hl; subst hl
-    obtain ⟨_, hs_p, hhv_p⟩ := ih _ hl₀ (fun _ _ => rfl)
-    obtain ⟨hv₀, rfl, hhv₀⟩ := hhv_p.step_right
-    refine ⟨hv₀, ?_, hhv₀⟩
-    rcases translatePlace_projRight_cases Ω_c p₀ with ⟨w, σ, τ_s, hrd, hw_st, htr⟩ | htr
-    · cases hread_c _ _ (readPlace_of_readPlace? hrd) with
-      | mk hres_imm hlk_imm _ =>
-        have hst := ResolvePlace.stripLoans_det hS.wf_Ω.allUniqueAbs hS.uniqueLoanShr
-          (.projSumRight hp₀.to_imm hl₀) (by dsimp [State.lookup]; rw [hl₀]) hres_imm hlk_imm
-        rw [hw_st] at hst
-        rw [htr, Expr.substMany_var, hhv₀.lookup?_symVar_of_stripLoans hst]
-        exact .val 0 hv₀
-    · have ht0 : (S.ρ.erase (tmpVar 0)).lookup? (tmpVar 0) = none := by simp
-      rw [htr, Expr.substMany_matchSum, Expr.substMany_var, ht0, Expr.substMany_panic]
-      exact .matchInr hs_p (by simp [HLLC.Expr.subst]; exact .val 0 hv₀)
-  · intro _ p₀ h₀ ℓ v₀ _ _ hl₀ ih v hl _
-    simp only [State.lookup, hl₀, Option.some.injEq] at hl; subst hl
-    obtain ⟨hv₀, hs_p, hhv_p⟩ := ih _ hl₀ (fun _ _ => rfl)
-    exact ⟨hv₀, hs_p, hhv_p.step_borrowMut⟩
-  · intro p₀ h₀ h_loan ℓ τ_b v_loan _ hl₀ hln ih v hl _
-    rw [hln] at hl; injection hl with hv; subst hv
-    obtain ⟨hv₀, hs_p, hhv_p⟩ := ih _ hl₀ (fun _ _ => rfl)
-    exact ⟨hv₀, hs_p, hhv_p.deref_sharedBorrow hS hln⟩
-  · intro _ _ _ _ ih v hl hnb; exact ih v hl hnb
-  · intro _ h₀ ℓ v₀ _ hl₀ ih v hl _
-    simp only [State.lookup, hl₀, Option.some.injEq] at hl; subst hl
-    obtain ⟨hv₀, hs_p, hhv_p⟩ := ih _ hl₀ (fun _ _ => rfl)
-    exact ⟨hv₀, hs_p, hhv_p.step_loanShr⟩
-
 /-- Whether `v` is neither `.bot` nor `.loanMut`. -/
 def Val.notBotOrLoanMut : Val → Bool
   | .bot _ | .loanMut _ _ => Bool.false
@@ -1123,13 +1048,6 @@ theorem SymProjConsistent.of_wrapLoanShr {Ω_c Ω Ω' : State} {h_m : Hole} {v_m
   obtain ⟨h₀, u₀, hres₀, hlk₀, hb⟩ := valWrapLoan_resolvePlace_back hfresh henv habs hres' hlk'
   exact hb.stripLoans_sym (hsym_c p' w σ τ_s h₀ u₀ hrd hw hres₀ hlk₀ (hb.notBotOrLoanMut_back hnb'))
 
-private theorem HoleValEvaluates.eq_of_evalVal_some {S : EnvState} {h : Hole} {v : Val}
-    {hv hv₀ : HLLC.Val} (hhv : HoleValEvaluates S h v hv) (hev₀ : EvalVal S.Ω S.ρ v (some hv₀)) :
-    hv = hv₀ := by
-  cases hin : h.insideAbs with
-  | false => exact Option.some.inj ((hhv.1 hin).2.det (EvalValWithPrev.of_evalVal_some hev₀ _))
-  | true => exact Option.some.inj ((hhv.2 hin).det hev₀)
-
 private theorem CopyValEnv.notBotOrLoanMut {m : SymMode} {S : EnvState} {v v' : Val} {ρ' : HLLCEnv}
     (hcopy : CopyValEnv m S v v' ρ') : v.notBotOrLoanMut = Bool.true := by
   cases hcopy <;> rfl
@@ -1328,25 +1246,6 @@ theorem translateOperand_stepEval_of_symProjConsistent (prog_hllc : HLLC.Prog) {
     exact ⟨.pair hv₀ hv₁, by dsimp [translateOperand]; rw [Expr.substMany_pair]; exact .pairVal hs₀ hs₁,
       .pair hev₀_S₂ hev₁, hc₂⟩
 
-theorem translateOperands_stepEvalArgs_of_symProjConsistent (prog_hllc : HLLC.Prog) {m : SymMode}
-    {S S' : EnvState} (hS : S.WF) {Ω_c : State} (hsym_c : SymProjConsistent Ω_c S.Ω)
-    {ρ_eval : HLLCEnv}
-    (hid_eq : ∀ x, ρ_eval.lookup? (progVar x) = S.ρ.lookup? (progVar x))
-    (hsym_eq : ∀ σ, ¬ S.Ω.FreshSym σ → ρ_eval.lookup? (symVar σ) = S.ρ.lookup? (symVar σ))
-    {ops : List Operand} {vs : List Val} (heval : EvalArgsEnv m S ops vs S') :
-    ∃ hvs, HLLC.StepEvalArgs prog_hllc 1 ((ops.map (translateOperand Ω_c)).map (fun e => e.substMany ρ_eval)) (.inr hvs) ∧
-      List.Forall₂ (fun v hv => ∃ S_mid : EnvState, EvalVal S_mid.Ω S_mid.ρ v (some hv)) vs hvs := by
-  induction heval with
-  | nil => exact ⟨[], .nil 0, .nil⟩
-  | @cons S₀ S₁ _ op _ v _ hhead _ ih =>
-    obtain ⟨hv, hs_h, hev_h, hc₁⟩ := translateOperand_stepEval_of_symProjConsistent prog_hllc hS hsym_c hid_eq hsym_eq hhead
-    obtain ⟨u_s, u_i, _, _⟩ := hhead.lookup?_unchanged hS.wf_Ω.allUniqueAbs
-    obtain ⟨hvs, hs_t, hev_t⟩ := ih (hhead.preserves_wf hS) hc₁
-      (fun x => (hid_eq x).trans (u_i (.var x)).symm)
-      (fun σ hf₁ => (hsym_eq σ (mt (hhead.toEvalOp.freshSym_imp hS.wf_Ω.allUniqueAbs) hf₁)).trans
-        (u_s σ (mt (hhead.toEvalOp.freshSym_imp hS.wf_Ω.allUniqueAbs) hf₁)).symm)
-    exact ⟨hv :: hvs, .consVal hs_h hs_t, .cons ⟨S₁, hev_h⟩ hev_t⟩
-
 private theorem CopyValEnv.preserves_semWF {prog_hllc : HLLC.Prog} {m : SymMode} {S : EnvState}
     {v v' : Val} {ρ' : HLLCEnv} (hS : S.SemWF prog_hllc) (hcopy : CopyValEnv m S v v' ρ') :
     (S.stepTo S.Ω ρ').SemWF prog_hllc := by
@@ -1429,22 +1328,6 @@ theorem EvalOpEnv.preserves_semWF_and_out_wt {prog_hllc : HLLC.Prog} {m : SymMod
         · exact u₁_s σ hf₁
       exact ⟨w, hlk₂.trans hlk, hty⟩
     · exact out₁ σ τ_s hc₁
-
-theorem CopyValEnv.rho_eq_of_lit {m : SymMode} {S : EnvState} {v : Val} {l : Lit} {ρ' : HLLCEnv}
-    (hcopy : CopyValEnv m S v (.lit l) ρ') : ρ' = S.ρ := by
-  generalize hw : Val.lit l = v' at hcopy
-  induction hcopy with
-  | scalar => rfl
-  | sharedLoan _ ih => exact ih hw
-  | sharedBorrow | sumLeft | sumRight | pair | sym => cases hw
-
-theorem EvalOpEnv.rho_eq_of_lit {m : SymMode} {S S' : EnvState} {op : Operand} {l : Lit}
-    (heval : EvalOpEnv m S op (.lit l) S') : S'.ρ = S.ρ := by
-  generalize hw : Val.lit l = v at heval
-  cases heval with
-  | move _ _ _ _ _ | const _ => rfl
-  | copy _ hc => subst hw; exact hc.rho_eq_of_lit
-  | sumLeft | sumRight | pair => cases hw
 
 theorem EvalRvalEnv.freshSym_imp {m : SymMode} {S S' : EnvState} {rv : Rval} {v : Val}
     (hrv : EvalRvalEnv m S rv v S') (hall : S.Ω.AllUniqueAbs) {σ : SymId}
@@ -1661,164 +1544,13 @@ theorem translateRval_stepEval_of_symProjConsistent (prog_hllc : HLLC.Prog) {m :
     obtain ⟨w, hf, hw, hc⟩ := sharedBorrowStep_eval_and_sym hS.wf hsym_c hres hlook hvalid hloan hupd hev₀
     exact ⟨hv, hs, .borrowRes v₀.ty hf hw, hc⟩
 
-/-! ## 3. Exact Step Equivalence (`ExactStepEquiv`), `translatePlaceUpdate`, and Statement Bridges -/
+/-! ## 3. Exact Step Equivalence (`StepEquiv`), `translatePlaceUpdate`, and Statement Bridges -/
 
-abbrev ExactStepEquiv (prog : HLLC.Prog) (e₀ e₁ : HLLC.Expr) : Prop :=
-  (∀ m res, res ≠ .div → HLLC.StepEval prog m e₀ res → ∃ m', HLLC.StepEval prog m' e₁ res) ∧
-  (∀ m res, res ≠ .div → HLLC.StepEval prog m e₁ res → ∃ m', HLLC.StepEval prog m' e₀ res)
-
-theorem ExactStepEquiv.refl (prog : HLLC.Prog) (e : HLLC.Expr) : ExactStepEquiv prog e e :=
-  ⟨fun m _ _ h => ⟨m, h⟩, fun m _ _ h => ⟨m, h⟩⟩
-
-theorem ExactStepEquiv.of_eq {prog : HLLC.Prog} {e₀ e₁ : HLLC.Expr} (h : e₀ = e₁) :
-    ExactStepEquiv prog e₀ e₁ := h ▸ ExactStepEquiv.refl prog e₀
-
-theorem ExactStepEquiv.symm {prog e₀ e₁} (h : ExactStepEquiv prog e₀ e₁) :
-    ExactStepEquiv prog e₁ e₀ := ⟨h.2, h.1⟩
-
-theorem ExactStepEquiv.trans {prog e₀ e₁ e₂}
-    (h₀ : ExactStepEquiv prog e₀ e₁) (h₁ : ExactStepEquiv prog e₁ e₂) :
-    ExactStepEquiv prog e₀ e₂ :=
-  ⟨fun m r hne hs => let ⟨m', hs'⟩ := h₀.1 m r hne hs; h₁.1 m' r hne hs',
-   fun m r hne hs => let ⟨m', hs'⟩ := h₁.2 m r hne hs; h₀.2 m' r hne hs'⟩
-
-theorem ExactStepEquiv.to_evalEquiv {prog e₀ e₁} (h : ExactStepEquiv prog e₀ e₁) :
-    EvalEquiv prog e₀ e₁ :=
-  ⟨fun m r hne hs => let ⟨m', hs'⟩ := h.1 m r hne hs; ⟨m', r, hs', .refl hne⟩,
-   fun m r hne hs => let ⟨m', hs'⟩ := h.2 m r hne hs; ⟨m', r, hs', .refl hne⟩⟩
-
-theorem ExactStepEquiv.letIn_of_stepEval_val {prog : HLLC.Prog} {m₀ : Nat}
-    {x : Var} {e₁ k : HLLC.Expr} {hv : HLLC.Val}
-    (he₁ : HLLC.StepEval prog m₀ e₁ (.val hv)) :
-    ExactStepEquiv prog (.letIn x e₁ k) (k.subst x hv) := by
-  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
-  · cases hev with
-    | zero => exact False.elim (hne rfl)
-    | letVal he₁' he₂ =>
-      injection stepEval_det_nondiv he₁' he₁ nofun nofun with hv_eq; subst hv_eq; exact ⟨_, he₂⟩
-    | letAbort he₁' habort =>
-      have heq := stepEval_det_nondiv he₁' he₁ hne nofun; subst heq; cases habort
-  · exact ⟨(m₀ + m) + 1, .letVal
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) he₁ nofun)
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
-
-theorem ExactStepEquiv.substMany_letIn_of_stepEval_val {prog : HLLC.Prog} {m₀ : Nat}
-    {x : Var} {e₁ k : HLLC.Expr} {ρ : HLLCEnv} {hv : HLLC.Val}
-    (he₁ : HLLC.StepEval prog m₀ (e₁.substMany ρ) (.val hv)) :
-    ExactStepEquiv prog ((HLLC.Expr.letIn x e₁ k).substMany ρ) (k.substMany (ρ.set x hv)) := by
-  rw [Expr.substMany_letIn, ← Expr.subst_substMany_erase]
-  exact ExactStepEquiv.letIn_of_stepEval_val he₁
-
-theorem ExactStepEquiv.ite_true_of_stepEval {prog : HLLC.Prog} {m₀ : Nat}
-    {ec et ee : HLLC.Expr} (hc : HLLC.StepEval prog m₀ ec (.val (.lit (.bool Bool.true)))) :
-    ExactStepEquiv prog (.ite ec et ee) et := by
-  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
-  · cases hev with
-    | zero => exact False.elim (hne rfl)
-    | iteTrue _ ht => exact ⟨_, ht⟩
-    | iteFalse hc' _ => nomatch stepEval_det_nondiv hc' hc nofun nofun
-    | iteAbort hc' hab => have heq := stepEval_det_nondiv hc' hc hne nofun; subst heq; cases hab
-  · exact ⟨(m₀ + m) + 1, .iteTrue
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) hc nofun)
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
-
-theorem ExactStepEquiv.ite_false_of_stepEval {prog : HLLC.Prog} {m₀ : Nat}
-    {ec et ee : HLLC.Expr} (hc : HLLC.StepEval prog m₀ ec (.val (.lit (.bool Bool.false)))) :
-    ExactStepEquiv prog (.ite ec et ee) ee := by
-  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
-  · cases hev with
-    | zero => exact False.elim (hne rfl)
-    | iteTrue hc' _ => nomatch stepEval_det_nondiv hc' hc nofun nofun
-    | iteFalse _ he => exact ⟨_, he⟩
-    | iteAbort hc' hab => have heq := stepEval_det_nondiv hc' hc hne nofun; subst heq; cases hab
-  · exact ⟨(m₀ + m) + 1, .iteFalse
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) hc nofun)
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
-
-theorem ExactStepEquiv.substMany_matchInl_of_stepEval {prog : HLLC.Prog} {m₀ : Nat}
-    {es e₀ e₁ : HLLC.Expr} {x₀ x₁ : Var} {ρ : HLLCEnv} {hv₀ : HLLC.Val}
-    (hs : HLLC.StepEval prog m₀ (es.substMany ρ) (.val (.inl hv₀))) :
-    ExactStepEquiv prog ((HLLC.Expr.matchSum es x₀ e₀ x₁ e₁).substMany ρ) (e₀.substMany (ρ.set x₀ hv₀)) := by
-  rw [Expr.substMany_matchSum, ← Expr.subst_substMany_erase]
-  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
-  · cases hev with
-    | zero => exact False.elim (hne rfl)
-    | matchInl hs' hb =>
-      injection stepEval_det_nondiv hs' hs nofun nofun with h1; injection h1 with h2
-      subst h2; exact ⟨_, hb⟩
-    | matchInr hs' _ => nomatch stepEval_det_nondiv hs' hs nofun nofun
-    | matchAbort hs' hab => have heq := stepEval_det_nondiv hs' hs hne nofun; subst heq; cases hab
-  · exact ⟨(m₀ + m) + 1, .matchInl
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) hs nofun)
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
-
-theorem ExactStepEquiv.substMany_matchInr_of_stepEval {prog : HLLC.Prog} {m₀ : Nat}
-    {es e₀ e₁ : HLLC.Expr} {x₀ x₁ : Var} {ρ : HLLCEnv} {hv₁ : HLLC.Val}
-    (hs : HLLC.StepEval prog m₀ (es.substMany ρ) (.val (.inr hv₁))) :
-    ExactStepEquiv prog ((HLLC.Expr.matchSum es x₀ e₀ x₁ e₁).substMany ρ) (e₁.substMany (ρ.set x₁ hv₁)) := by
-  rw [Expr.substMany_matchSum, ← Expr.subst_substMany_erase]
-  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
-  · cases hev with
-    | zero => exact False.elim (hne rfl)
-    | matchInl hs' _ => nomatch stepEval_det_nondiv hs' hs nofun nofun
-    | matchInr hs' hb =>
-      injection stepEval_det_nondiv hs' hs nofun nofun with h1; injection h1 with h2
-      subst h2; exact ⟨_, hb⟩
-    | matchAbort hs' hab => have heq := stepEval_det_nondiv hs' hs hne nofun; subst heq; cases hab
-  · exact ⟨(m₀ + m) + 1, .matchInr
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) hs nofun)
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
-
-theorem ExactStepEquiv.substMany_bindValSyms {prog : HLLC.Prog} {v : Val} {hv : HLLC.Val}
-    {m₀ : Nat} {e k : HLLC.Expr} {ρ : HLLCEnv}
-    (he : HLLC.StepEval prog m₀ (e.substMany ρ) (.val hv))
-    (hshape : ValLiveAgree v hv hv)
-    (hno_sym : ∀ σ ∈ v.allSyms, e.hasVar (symVar σ) = Bool.false) :
-    ExactStepEquiv prog ((bindValSyms v e k).substMany ρ) (k.substMany (bindValSymsEnv v hv ρ)) := by
-  induction v generalizing hv m₀ e k ρ with
-  | sym σ _ => dsimp [bindValSyms, bindValSymsEnv]; exact ExactStepEquiv.substMany_letIn_of_stepEval_val he
-  | pair v₀ v₁ ih₀ ih₁ =>
-    cases hshape with | @pair _ _ hv₀ hv₁ _ _ hs₀ hs₁ =>
-    dsimp [bindValSyms, bindValSymsEnv]
-    have he₀ : HLLC.StepEval prog (m₀ + 1) (((HLLC.Expr.fst e).substMany ρ)) (.val hv₀) := by
-      rw [Expr.substMany_fst]; exact .fstVal (HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ 1) he nofun)
-    have h_step₀ := ih₀ he₀ hs₀ (fun σ h => hno_sym σ (by simp [Val.allSyms, h])) (k := bindValSyms v₁ (.snd e) k)
-    let ρ₀ := bindValSymsEnv v₀ hv₀ ρ
-    have he_eq : e.substMany ρ₀ = e.substMany ρ :=
-      Expr.substMany_congr_lookup fun y hy => lookup?_bindValSymsEnv_of_not_mem_allSyms v₀ hv₀ ρ fun σ hσ heq => by
-        subst heq; rw [hno_sym σ (by simp [Val.allSyms, hσ])] at hy; cases hy
-    have he₁ : HLLC.StepEval prog (m₀ + 1) (((HLLC.Expr.snd e).substMany ρ₀)) (.val hv₁) := by
-      rw [Expr.substMany_snd, he_eq]; exact .sndVal (HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ 1) he nofun)
-    exact h_step₀.trans (ih₁ he₁ hs₁ (fun σ h => hno_sym σ (by simp [Val.allSyms, h])))
-  | left v _ ih =>
-    cases hshape with | @left _ _ hv₀ _ hs =>
-    dsimp [bindValSyms, bindValSymsEnv]
-    let em := HLLC.Expr.matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic
-    have hem : HLLC.StepEval prog (m₀ + 1) (em.substMany ρ) (.val hv₀) := by
-      simp only [em, Expr.substMany_matchSum, Expr.substMany_panic,
-        Expr.substMany_var_of_lookup?_none (by simp : (ρ.erase (tmpVar 0)).lookup? (tmpVar 0) = none)]
-      exact .matchInl (HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ 1) he nofun)
-        (by simpa [HLLC.Expr.subst] using HLLC.StepEval.val m₀ hv₀)
-    exact ih hem hs fun σ h => by
-      have hs₀ := hno_sym σ (by simpa [Val.allSyms] using h)
-      simp [HLLC.Expr.hasVar, hs₀, beq_false_of_ne (symVar_ne_tmpVar σ 0).symm]
-  | right v _ ih =>
-    cases hshape with | @right _ _ hv₀ _ hs =>
-    dsimp [bindValSyms, bindValSymsEnv]
-    let em := HLLC.Expr.matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0))
-    have hem : HLLC.StepEval prog (m₀ + 1) (em.substMany ρ) (.val hv₀) := by
-      simp only [em, Expr.substMany_matchSum, Expr.substMany_panic,
-        Expr.substMany_var_of_lookup?_none (by simp : (ρ.erase (tmpVar 0)).lookup? (tmpVar 0) = none)]
-      exact .matchInr (HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ 1) he nofun)
-        (by simpa [HLLC.Expr.subst] using HLLC.StepEval.val m₀ hv₀)
-    exact ih hem hs fun σ h => by
-      have hs₀ := hno_sym σ (by simpa [Val.allSyms] using h)
-      simp [HLLC.Expr.hasVar, hs₀, beq_false_of_ne (symVar_ne_tmpVar σ 0).symm]
-  | borrowMut _ v ih =>
-    cases hshape with | borrowMut _ hs => exact ih he hs fun σ h => hno_sym σ (by simpa [Val.allSyms] using h)
-  | loanShr _ v ih =>
-    cases hshape with | loanShr _ hs => exact ih he hs fun σ h => hno_sym σ (by simpa [Val.allSyms] using h)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact .refl prog _
+/-- Legacy alias for the exact result equivalence `StepEquiv` (defined, together with all its
+    `letIn` / `ite` / `matchSum` / `letTuple` / `bindValSyms` reduction bridges, in
+    `BridgeEvalEquiv.lean`). Kept so that downstream statements mentioning `ExactStepEquiv`
+    continue to elaborate; new code should use `StepEquiv` directly. -/
+abbrev ExactStepEquiv := StepEquiv
 
 theorem lookup?_bindValSymsEnv_of_evalVal {Ω : State} {ρ_src : HLLCEnv} {v : Val} {hv : HLLC.Val}
     (hev : EvalVal Ω ρ_src v (some hv)) (ρ : HLLCEnv) {σ : SymId} (hsym : v.containsSym σ = Bool.true) :
@@ -1952,7 +1684,7 @@ theorem translatePlaceUpdate_stepEval_of_symProjConsistent (prog_hllc : HLLC.Pro
   · intro _ _ _ _ ih hne; exact ih hne
   · intro _ _ _ _ _ _ ih hne; exact False.elim (hne rfl)
 
-/-! ## 5. Statement-Level `ExactStepEquiv` Bridges (`ifSymbolic`, `matchSymbolic`, `applyAssignHLLC`) -/
+/-! ## 5. Statement-Level `StepEquiv` Bridges (`ifSymbolic`, `matchSymbolic`, `applyAssignHLLC`) -/
 
 private theorem evalVal_lookup?_of_stripLoans_sym {Ω : State} {ρ : HLLCEnv} {v : Val}
     {σ : SymId} {τ : Ty} {hv : HLLC.Val}
@@ -1974,7 +1706,7 @@ theorem ifSymbolic_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S S' : EnvSt
     (hS_post : (S'.substSymEnv σ (if b then .true else .false)).WF)
     (hk : ContWellTyped prog_hllc (S'.substSymEnv σ (if b then .true else .false)).Ω
       (if b then e₀ else e₁) τ_out) :
-    ExactStepEquiv prog_hllc ((HLLC.Expr.ite (translateOperand Ω_c op) e₀ e₁).substMany S.ρ)
+    StepEquiv prog_hllc ((HLLC.Expr.ite (translateOperand Ω_c op) e₀ e₁).substMany S.ρ)
       ((if b then e₀ else e₁).substMany (S'.substSymEnv σ (if b then .true else .false)).ρ) := by
   obtain ⟨hv, hs_op, hev_v, _⟩ :=
     translateOperand_stepEval_of_symProjConsistent prog_hllc hS hsym_c (fun _ => rfl) (fun _ _ => rfl) hcond
@@ -1982,13 +1714,13 @@ theorem ifSymbolic_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S S' : EnvSt
     Option.some.inj ((evalVal_lookup?_of_stripLoans_sym hsym hev_v).symm.trans hlk_b)
   subst hhv_eq
   obtain ⟨u_s, u_i, u_b, _⟩ := hcond.lookup?_unchanged hS.wf_Ω.allUniqueAbs
-  have hstep : ExactStepEquiv prog_hllc
+  have hstep : StepEquiv prog_hllc
       ((HLLC.Expr.ite (translateOperand Ω_c op) e₀ e₁).substMany S.ρ)
       ((if b then e₀ else e₁).substMany S.ρ) := by
     rw [Expr.substMany_ite]
     cases b
-    · exact ExactStepEquiv.ite_false_of_stepEval hs_op
-    · exact ExactStepEquiv.ite_true_of_stepEval hs_op
+    · exact StepEquiv.ite_false_of_stepEval hs_op
+    · exact StepEquiv.ite_true_of_stepEval hs_op
   refine hstep.trans (.of_eq (ContWellTyped.substMany_eq_of_live_eq hS_post.wf_Ω hk
     (fun id _ _ _ => by simp [identToHLLC_ne_symVar id σ, u_i id])
     (fun σ' hnot => ?_)
@@ -2009,7 +1741,7 @@ theorem matchSymbolic_left_stepEquiv (prog_hllc : HLLC.Prog) {S : EnvState} (hS 
     (hlk : S.ρ.lookup? (symVar σ) = some (.inl hv₀))
     (hS_post : (S.substSymBindEnv σ (.left (.sym σ₀ τ₀) τ₁) σ₀ hv₀).WF)
     (hk₀ : ContWellTyped prog_hllc (S.substSymBindEnv σ (.left (.sym σ₀ τ₀) τ₁) σ₀ hv₀).Ω e₀ τ_out) :
-    ExactStepEquiv prog_hllc
+    StepEquiv prog_hllc
       ((HLLC.Expr.matchSum (translatePlace Ω_c p) (symVar σ₀) e₀ (symVar σ₁) e₁).substMany S.ρ)
       (e₀.substMany (S.substSymBindEnv σ (.left (.sym σ₀ τ₀) τ₁) σ₀ hv₀).ρ) := by
   cases hread with | mk hres hlook _ =>
@@ -2017,7 +1749,7 @@ theorem matchSymbolic_left_stepEquiv (prog_hllc : HLLC.Prog) {S : EnvState} (hS 
   obtain ⟨hv, hs_p, hhv⟩ :=
     translatePlace_stepEval_of_symProjConsistent prog_hllc hS hsym_c (fun _ => rfl) (fun _ _ => rfl) hres hlook hnb
   cases Option.some.inj ((hhv.lookup?_symVar_of_stripLoans hsym).symm.trans hlk)
-  refine (ExactStepEquiv.substMany_matchInl_of_stepEval hs_p).trans
+  refine (StepEquiv.substMany_matchInl_of_stepEval hs_p).trans
     (.of_eq (ContWellTyped.substMany_eq_of_live_eq hS_post.wf_Ω hk₀
       (fun id _ _ _ => by simp [identToHLLC_ne_symVar id σ₀, identToHLLC_ne_symVar id σ])
       (fun σ' hnot => ?_)
@@ -2036,7 +1768,7 @@ theorem matchSymbolic_right_stepEquiv (prog_hllc : HLLC.Prog) {S : EnvState} (hS
     (hlk : S.ρ.lookup? (symVar σ) = some (.inr hv₁))
     (hS_post : (S.substSymBindEnv σ (.right (.sym σ₁ τ₁) τ₀) σ₁ hv₁).WF)
     (hk₁ : ContWellTyped prog_hllc (S.substSymBindEnv σ (.right (.sym σ₁ τ₁) τ₀) σ₁ hv₁).Ω e₁ τ_out) :
-    ExactStepEquiv prog_hllc
+    StepEquiv prog_hllc
       ((HLLC.Expr.matchSum (translatePlace Ω_c p) (symVar σ₀) e₀ (symVar σ₁) e₁).substMany S.ρ)
       (e₁.substMany (S.substSymBindEnv σ (.right (.sym σ₁ τ₁) τ₀) σ₁ hv₁).ρ) := by
   cases hread with | mk hres hlook _ =>
@@ -2044,7 +1776,7 @@ theorem matchSymbolic_right_stepEquiv (prog_hllc : HLLC.Prog) {S : EnvState} (hS
   obtain ⟨hv, hs_p, hhv⟩ :=
     translatePlace_stepEval_of_symProjConsistent prog_hllc hS hsym_c (fun _ => rfl) (fun _ _ => rfl) hres hlook hnb
   cases Option.some.inj ((hhv.lookup?_symVar_of_stripLoans hsym).symm.trans hlk)
-  refine (ExactStepEquiv.substMany_matchInr_of_stepEval hs_p).trans
+  refine (StepEquiv.substMany_matchInr_of_stepEval hs_p).trans
     (.of_eq (ContWellTyped.substMany_eq_of_live_eq hS_post.wf_Ω hk₁
       (fun id _ _ _ => by simp [identToHLLC_ne_symVar id σ₁, identToHLLC_ne_symVar id σ])
       (fun σ' hnot => ?_)
@@ -2064,7 +1796,7 @@ private theorem assignSaveEnv_stepEquiv (prog_hllc : HLLC.Prog) {S S' : EnvState
     (hoverwrite : v_p.canOverwriteInAssign = Bool.true)
     (hwrite : ApplyAssignWriteEnv S'.Ω Ω'' p h v_p u S'.ρ ρ') (k_eval : HLLC.Expr) :
     ∃ (ρ₁ ρ_pre : HLLCEnv),
-      ExactStepEquiv prog_hllc
+      StepEquiv prog_hllc
         ((if v_p.isBot then k_eval else .letIn (anonVar u) (translatePlace Ω_c p) k_eval).substMany S.ρ)
         (k_eval.substMany ρ₁) ∧
       (∀ id, id ≠ .unnamed u → ρ₁.lookup? (identToHLLC id) = S.ρ.lookup? (identToHLLC id)) ∧
@@ -2097,7 +1829,7 @@ private theorem assignSaveEnv_stepEquiv (prog_hllc : HLLC.Prog) {S S' : EnvState
         | _ => simp_all [Val.canOverwriteInAssign, Val.hasOuterLoan, Val.isBot, Val.stripLoans]
     subst hvp_eq
     refine ⟨S.ρ.set (anonVar u) hv_p, S'.ρ.set (anonVar u) hv_p, ?_, ?_, ?_, ?_, ?_, by simp, ?_, ?_, href⟩
-    · rw [hnotBot]; exact ExactStepEquiv.substMany_letIn_of_stepEval_val hs_p
+    · rw [hnotBot]; exact StepEquiv.substMany_letIn_of_stepEval_val hs_p
     · intro id hne; simp [show identToHLLC id ≠ anonVar u from fun he => hne (identToHLLC_inj.mp he)]
     · intro σ; simp [(anonVar_ne_symVar u σ).symm]
     · intro a; simp [(anonVar_ne_backVar u a).symm]
@@ -2115,7 +1847,7 @@ private theorem assignBindSym_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S
       | .op _ | .unop _ _ | .binop _ _ _ => bindValSyms v (.var (tmpVar 98)) k_upd
       | _ => k_upd
     ∃ (ρ₂ : HLLCEnv),
-      ExactStepEquiv prog_hllc (k_sym.substMany (ρ₁.set (tmpVar 98) hv_v)) (k_upd.substMany ρ₂) ∧
+      StepEquiv prog_hllc (k_sym.substMany (ρ₁.set (tmpVar 98) hv_v)) (k_upd.substMany ρ₂) ∧
       ρ₂.lookup? (tmpVar 98) = some hv_v ∧
       (∀ id, ρ₂.lookup? (identToHLLC id) = ρ₁.lookup? (identToHLLC id)) ∧
       (∀ a, ρ₂.lookup? (backVar a) = ρ₁.lookup? (backVar a)) ∧
@@ -2124,7 +1856,7 @@ private theorem assignBindSym_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S
   let ρ_t := ρ₁.set (tmpVar 98) hv_v
   have hb_case :
       ∃ (ρ₂ : HLLCEnv),
-        ExactStepEquiv prog_hllc ((bindValSyms v (.var (tmpVar 98)) k_upd).substMany ρ_t) (k_upd.substMany ρ₂) ∧
+        StepEquiv prog_hllc ((bindValSyms v (.var (tmpVar 98)) k_upd).substMany ρ_t) (k_upd.substMany ρ₂) ∧
         ρ₂.lookup? (tmpVar 98) = some hv_v ∧
         (∀ id, ρ₂.lookup? (identToHLLC id) = ρ₁.lookup? (identToHLLC id)) ∧
         (∀ a, ρ₂.lookup? (backVar a) = ρ₁.lookup? (backVar a)) ∧
@@ -2133,7 +1865,7 @@ private theorem assignBindSym_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S
     have hs_98 : HLLC.StepEval prog_hllc 1 (((HLLC.Expr.var (tmpVar 98)).substMany ρ_t)) (.val hv_v) := by
       rw [Expr.substMany_var]; simp [ρ_t]; exact .val 0 hv_v
     refine ⟨bindValSymsEnv v hv_v ρ_t,
-      ExactStepEquiv.substMany_bindValSyms hs_98
+      StepEquiv.substMany_bindValSyms hs_98
         (ValLiveAgree.of_evalValWithPrev (EvalValWithPrev.of_evalVal_some hev_v (some hv_v)))
         (fun σ _ => by simp [HLLC.Expr.hasVar, beq_false_of_ne (symVar_ne_tmpVar σ 98).symm]),
       (lookup?_bindValSymsEnv_of_not_mem_allSyms v hv_v ρ_t fun σ _ he => (symVar_ne_tmpVar σ 98).symm he).trans (by simp [ρ_t]),
@@ -2167,7 +1899,7 @@ theorem applyAssignHLLC_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S S' : 
     (hwrite : ApplyAssignWriteEnv S'.Ω Ω'' p h v_p u S'.ρ ρ')
     (hS_fin : (S'.stepTo (Ω''.set (.unnamed u) v_p) ρ').WF)
     (hk : ContWellTyped prog_hllc (Ω''.set (.unnamed u) v_p) k τ_out) :
-    ExactStepEquiv prog_hllc ((applyAssignHLLC Ω_c p rv v v_p u k).substMany S.ρ) (k.substMany ρ') := by
+    StepEquiv prog_hllc ((applyAssignHLLC Ω_c p rv v v_p u k).substMany S.ρ) (k.substMany ρ') := by
   have hS' := hrv.preserves_wf hS.wf
   obtain ⟨u_s, u_i, u_b⟩ := hrv.lookup?_unchanged hS.wf.wf_Ω.allUniqueAbs
   obtain ⟨hv_v, _, hev_v, hsym_c'⟩ :=
@@ -2217,8 +1949,8 @@ theorem applyAssignHLLC_stepEquiv (prog_hllc : HLLC.Prog) {m : SymMode} {S S' : 
     · rcases EnvState.containsSym_of_update hupd hΩ'' with hv_s | hS's
       · exact .inl hv_s
       · exact .inr fun hf => hf hS's
-  refine hstep₁.trans ((ExactStepEquiv.substMany_letIn_of_stepEval_val hs_rv).trans
-    (hstep_sym.trans ((ExactStepEquiv.substMany_letIn_of_stepEval_val hs_upd).trans (.of_eq ?_))))
+  refine hstep₁.trans ((StepEquiv.substMany_letIn_of_stepEval_val hs_rv).trans
+    (hstep_sym.trans ((StepEquiv.substMany_letIn_of_stepEval_val hs_upd).trans (.of_eq ?_))))
   subst hρ'_eq
   refine ContWellTyped.substMany_eq_of_live_eq hS_fin.wf_Ω hk
     (fun id _ _ _ => ?_)

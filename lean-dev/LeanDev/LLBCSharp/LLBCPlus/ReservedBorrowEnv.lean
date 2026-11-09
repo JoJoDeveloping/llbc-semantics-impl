@@ -126,13 +126,6 @@ theorem EnvState.WF.exists_evalVal_mkBor_uniq {S : EnvState} (hS : S.WF) (isShr 
   obtain ⟨hv, hev⟩ := hS.evalVal_of_findSharedLoanVal? (hS.findSharedLoanVal?_of_lookup_loanShr_uniq hlook huniq)
   exact ⟨hv, EvalVal.mkBor_of_find isShr τ (hS.findSharedLoanVal?_of_lookup_loanShr_uniq hlook huniq) hev⟩
 
-/-- Evaluation of a borrow of the shared loan `ℓ` (at a hole outside abstractions) always exists. -/
-theorem EnvState.WF.exists_evalVal_mkBor {S : EnvState} (hS : S.WF) (isShr : Bool) {h : Hole}
-    {ℓ : Loan} {w : Val} (τ : Ty) (hlook : S.Ω.lookup h = some (.loanShr ℓ w))
-    (hnotAbs : h.insideAbs = Bool.false) :
-    ∃ hv, EvalVal S.Ω S.ρ (mkBor isShr ℓ τ) (some hv) :=
-  hS.exists_evalVal_mkBor_uniq isShr τ hlook (Hole.uniqueAbsIn_of_insideAbs_false hnotAbs)
-
 /-! ## 2. Closing the bottom edge of a commuting square -/
 
 /-- **Bottom-edge closer (`UniqueAbsIn` form).** -/

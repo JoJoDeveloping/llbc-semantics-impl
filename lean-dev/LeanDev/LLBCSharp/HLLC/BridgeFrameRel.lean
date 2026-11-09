@@ -6,7 +6,7 @@ import LeanDev.LLBCSharp.SubstAndFrame.SubstPreservation
 # Call-Frame Lifting of HLLC Expression, Refinement, and Reorganization Judgments
 
 Lifts `TranslateValHLLC`, `HoleOrValToExprHLLC`, `BindShrReleasesHLLC`, `ContWellTyped`,
-`StateRelHLLC` (atomic + full + `eval_hllc_of_callFrame`), and `ReorgHLLCM` (atomic + full +
+`StateRelHLLC` (atomic + full), and `ReorgHLLCM` (atomic + full +
 step combinators) onto `Ω_f.union (Ω.applySubst sub)` under `CallFrameSubst sub Ω_init Ω_f`.
 -/
 
@@ -37,17 +37,6 @@ theorem IdSubst.OrderPreserving.of_var_id_strictMono {sub : IdSubst}
 theorem IdSubst.OrderPreserving.of_var_id_two_mul_add {sub : IdSubst} (B : Nat)
     (hvar : sub.var = id) (hunn : sub.unnamed = fun u => 2 * u + B) : sub.OrderPreserving :=
   IdSubst.OrderPreserving.of_var_id_strictMono hvar (fun _ _ h => by simp [hunn]; omega)
-
-theorem IdSubst.OrderPreserving.withAbsId_loan {sub : IdSubst}
-    (h : sub.OrderPreserving) (f_abs : AbsId → AbsId) (f_loan : Loan → Loan) :
-    ({ sub with absId := f_abs, loan := f_loan } : IdSubst).OrderPreserving := by
-  intro i₁ i₂
-  have eq₁ : ({ sub with absId := f_abs, loan := f_loan } : IdSubst).applyIdent i₁ = sub.applyIdent i₁ := by
-    cases i₁ <;> rfl
-  have eq₂ : ({ sub with absId := f_abs, loan := f_loan } : IdSubst).applyIdent i₂ = sub.applyIdent i₂ := by
-    cases i₂ <;> rfl
-  rw [eq₁, eq₂]
-  exact h i₁ i₂
 
 /-! ## 2. Framing `TranslateValHLLC`, `HoleOrValToExprHLLC`, and `BindShrReleasesHLLC` -/
 
@@ -853,43 +842,6 @@ theorem StateRelHLLC.frame_applySubst_of_callFrame {sub : IdSubst} {Ω_l Ω_f : 
       (State.update_union_right hdisj hlook_sub (State.update_applySubst hinj hupd)) hty
       (Hole.uniqueAbsIn_frame_applySubst_of_callFrame havoid huniq)
 
-theorem StateRelHLLC.eval_hllc_of_callFrame_framed
-    {prog_hllc : HLLC.Prog} {sub : IdSubst} {Ω_init Ω_f Ω₁ Ω₂ : State}
-    {k₂ k₁ : HLLC.Expr} {τ_out : HLLC.Ty} {S_fr : EnvState}
-    (hcall : CallFrameSubst sub Ω_init Ω_f) (hord : sub.OrderPreserving)
-    (hrel : StateRelHLLC Ω₁ Ω₂ k₂ k₁)
-    (hdom : ∀ x : Var, Ω₁ (.var x) = none ↔ Ω_init (.var x) = none)
-    (hinv : ∀ ℓ, ¬ Ω_f.FreshLoan (sub.loan ℓ) → ExtBorrowInv ℓ Ω₁)
-    (hΩ : S_fr.Ω = Ω_f.union (Ω₁.applySubst sub))
-    (hsem : S_fr.SemWF prog_hllc)
-    (hk₂_fr : ContWellTyped prog_hllc (Ω_f.union (Ω₂.applySubst sub)) (k₂.applySubst sub) τ_out) :
-    ∃ S'_fr : EnvState, S'_fr.Ω = Ω_f.union (Ω₂.applySubst sub) ∧ S'_fr.SemWF prog_hllc ∧
-      StateRelEnv S_fr S'_fr ∧
-      EvalEquiv prog_hllc ((k₂.applySubst sub).substMany S'_fr.ρ)
-        ((k₁.applySubst sub).substMany S_fr.ρ) := by
-  have hrel_fr : StateRelHLLC S_fr.Ω (Ω_f.union (Ω₂.applySubst sub))
-      (k₂.applySubst sub) (k₁.applySubst sub) :=
-    hΩ ▸ hrel.frame_applySubst_of_callFrame hcall hord hdom hinv
-      (hΩ ▸ hsem.wf.wf_Ω.allUniqueAbs) (hΩ ▸ hsem.wf.uniqueLoanShr)
-  exact StateRelHLLC.eval_hllc hsem hrel_fr hk₂_fr
-
-theorem StateRelHLLC.eval_hllc_of_callFrame
-    {prog_hllc : HLLC.Prog} {sub : IdSubst} {Ω_init Ω_f Ω₁ Ω₂ : State}
-    {k₂ k₁ : HLLC.Expr} {τ_out : HLLC.Ty} {S_fr : EnvState}
-    (hcall : CallFrameSubst sub Ω_init Ω_f) (hord : sub.OrderPreserving)
-    (hrel : StateRelHLLC Ω₁ Ω₂ k₂ k₁)
-    (hdom : ∀ x : Var, Ω₁ (.var x) = none ↔ Ω_init (.var x) = none)
-    (hinv : ∀ ℓ, ¬ Ω_f.FreshLoan (sub.loan ℓ) → ExtBorrowInv ℓ Ω₁)
-    (hΩ : S_fr.Ω = Ω_f.union (Ω₁.applySubst sub))
-    (hsem : S_fr.SemWF prog_hllc)
-    (hk₂ : ContWellTyped prog_hllc Ω₂ k₂ τ_out) :
-    ∃ S'_fr : EnvState, S'_fr.Ω = Ω_f.union (Ω₂.applySubst sub) ∧ S'_fr.SemWF prog_hllc ∧
-      StateRelEnv S_fr S'_fr ∧
-      EvalEquiv prog_hllc ((k₂.applySubst sub).substMany S'_fr.ρ)
-        ((k₁.applySubst sub).substMany S_fr.ρ) :=
-  StateRelHLLC.eval_hllc_of_callFrame_framed hcall hord hrel hdom hinv hΩ hsem
-    (hk₂.frame_applySubst hcall.inj Ω_f)
-
 /-! ## 4. `ReorgHLLCM` Call-Frame Lifting (Atomic & Full) -/
 
 private theorem hole_abs_of_applySubst_root {sub : IdSubst} {h : Hole} {absId' : AbsId} {idx : Nat}
@@ -1001,17 +953,6 @@ inductive ReorgHLLCMAtomic (m : SymMode) : State → State → HLLC.Expr → HLL
       ReorgHLLCMAtomic m Ω Ω' k (applyReorgEndAbs A pairs k_shr)
   | none {Ω : State} {k : HLLC.Expr} :
       ReorgHLLCMAtomic m Ω Ω k k
-
-theorem ReorgHLLCMAtomic.toReorgHLLCM {m : SymMode} {Ω₀ Ω₁ : State} {k e : HLLC.Expr}
-    (hatom : ReorgHLLCMAtomic m Ω₀ Ω₁ k e) : ReorgHLLCM m Ω₀ Ω₁ k e := by
-  cases hatom with
-  | endMutBorrow a b c d e f g h i j l => exact .endMutBorrow a b c d e f g h i j l
-  | endSharedReservedBorrow a b c d e f => exact .endSharedReservedBorrow a b c d e f
-  | endSharedLoan a b c d e => exact .endSharedLoan a b c d e
-  | activateReserved a b c d e f g h i j l o p => exact .activateReserved a b c d e f g h i j l o p
-  | expandPair a b c d e f g => exact .expandPair a b c d e f g
-  | endAbstraction a b c d e => exact .endAbstraction a b c d e
-  | none => exact .none
 
 theorem ReorgHLLCM.induct_atomic {m : SymMode} {P : State → State → HLLC.Expr → HLLC.Expr → Prop}
     (hatom : ∀ {Ω₀ Ω₁ k e}, ReorgHLLCMAtomic m Ω₀ Ω₁ k e → P Ω₀ Ω₁ k e)
@@ -1167,7 +1108,5 @@ theorem ReorgHLLCM.frame_applySubst_of_callFrame_wf {sub : IdSubst} {Ω_l Ω_f :
       (k.applySubst sub) (e.applySubst sub) :=
   hreorg.frame_applySubst_of_callFrame havoid hord hdom hinv
     (hΩ ▸ hS_fr.wf_Ω.allUniqueAbs) (hΩ ▸ hS_fr.uniqueLoanShr) (hΩ ▸ hS_fr.loanShrClean)
-
-abbrev ReorgHLLCM.frame_atomic_of_callFrame := @ReorgHLLCMAtomic.frame_applySubst_of_callFrame
 
 end LeanDev.LLBCSharp

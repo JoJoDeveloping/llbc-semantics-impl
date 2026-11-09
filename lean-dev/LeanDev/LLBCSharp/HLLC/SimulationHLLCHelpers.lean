@@ -7,22 +7,6 @@ import LeanDev.HLLC.Determinism
 
 namespace LeanDev.LLBCSharp
 
-/-- Convert LLBC# literal to LLBC literal. -/
-def eraseLit : Lit → LeanDev.LLBC.Lit
-  | .bool b => .bool b
-  | .int n => .int n
-  | .unit => .unit
-
-/-- Erase a concrete LLBC value to an HLLC value (erasing reference/borrow wrappers). -/
-def eraseVal : Val → HLLC.Val
-  | .lit l => .lit (eraseLit l)
-  | .left v _ => .inl (eraseVal v)
-  | .right v _ => .inr (eraseVal v)
-  | .pair v₀ v₁ => .pair (eraseVal v₀) (eraseVal v₁)
-  | .borrowMut _ v => eraseVal v
-  | .loanShr _ v => eraseVal v
-  | _ => .lit .unit
-
 /-- Value expressions are invariant under substitution. -/
 @[simp]
 theorem Expr.substMany_val (v : HLLC.Val) (bs : List (Var × HLLC.Val)) :
@@ -46,10 +30,6 @@ theorem Expr.substMany_nil (e : HLLC.Expr) : e.substMany [] = e := rfl
 @[simp]
 theorem Expr.substMany_cons (e : HLLC.Expr) (x : Var) (v : HLLC.Val) (bs : List (Var × HLLC.Val)) :
     e.substMany ((x, v) :: bs) = (e.subst x v).substMany bs := rfl
-
-theorem Expr.substMany_append (e : HLLC.Expr) (bs₁ bs₂ : List (Var × HLLC.Val)) :
-    e.substMany (bs₁ ++ bs₂) = (e.substMany bs₁).substMany bs₂ := by
-  simp [HLLC.Expr.substMany, List.foldl_append]
 
 theorem Expr.substList_eq_map (x : Var) (v : HLLC.Val) (es : List HLLC.Expr) :
     HLLC.Expr.substList x v es = es.map (fun e => e.subst x v) := by
@@ -453,13 +433,6 @@ theorem Expr.substMany_erase_tmpVar {ρ : HLLCEnv} (hno : ρ.NoTmpVars) (idx : N
 theorem Expr.substMany_set_of_hasVar_false {e : HLLC.Expr} {x : Var} (hx : e.hasVar x = Bool.false)
     (ρ : HLLCEnv) (hv : HLLC.Val) :
     e.substMany (ρ.set x hv) = e.substMany ρ := by
-  refine Expr.substMany_congr_lookup (fun y hy => ?_)
-  have hne : y ≠ x := fun h => by subst h; rw [hx] at hy; cases hy
-  simp [hne]
-
-theorem Expr.substMany_erase_of_hasVar_false {e : HLLC.Expr} {x : Var} (hx : e.hasVar x = Bool.false)
-    (ρ : HLLCEnv) :
-    e.substMany (ρ.erase x) = e.substMany ρ := by
   refine Expr.substMany_congr_lookup (fun y hy => ?_)
   have hne : y ≠ x := fun h => by subst h; rw [hx] at hy; cases hy
   simp [hne]

@@ -127,15 +127,6 @@ theorem ResolvePlace.of_hlplPlus_isHLPL {Ω : State} (hΩ : Ω.isHLPL) {k : Cap}
   · intro _ _ _ _ _ _ hlook _; have hv := Ω.lookup_isHLPL hΩ hlook; simp [Val.isHLPL] at hv
   · intro _ _ _ _ _ _ hlook ih; exact .loc (Or.inl rfl) ih hlook
 
-theorem resolvePlace_hlplPlus_iff_hlpl {Ω : State} (hΩ : Ω.isHLPL) {k : Cap} {p : Place} {h : Hole} :
-    ResolvePlace .hlplPlus Ω k p h ↔ ResolvePlace .hlpl Ω k p h :=
-  ⟨ResolvePlace.of_hlplPlus_isHLPL hΩ, ResolvePlace.to_hlplPlus⟩
-
-theorem readPlace_hlplPlus_iff_hlpl {Ω : State} (hΩ : Ω.isHLPL) {k : Cap} {p : Place} {v : Val} :
-    ReadPlace .hlplPlus Ω k p v ↔ ReadPlace .hlpl Ω k p v :=
-  ⟨fun ⟨hres, hlook, hsize⟩ => ⟨hres.of_hlplPlus_isHLPL hΩ, hlook, hsize⟩,
-   fun ⟨hres, hlook, hsize⟩ => ⟨hres.to_hlplPlus, hlook, hsize⟩⟩
-
 /-! ## Stability of `HLPL` inside `HLPL+` (Section 3.3 & Appendix A of arXiv:2404.02680) -/
 
 theorem pointerLocStep_hlplPlus_iff_hlpl {Ω : State} {v v' : Val} {ℓ : Loan}
@@ -490,21 +481,5 @@ theorem StepEvalStmt.to_hlplPlus {prog : Prog} {n : Nat} {Ω : State} {s : Stmt}
   heval.transfer_hlpl (Or.inl rfl) (Or.inr rfl) hΩ
 
 alias StepEvalStmt.hlpl_to_hlplPlus := StepEvalStmt.to_hlplPlus
-
-theorem stepEvalStmt_hlplPlus_iff_hlpl {prog : Prog} {n : Nat} {Ω : State} (hΩ : Ω.isHLPL) {s : Stmt} {res : StepResult} :
-    StepEvalStmt .hlplPlus prog n Ω s res ↔ StepEvalStmt .hlpl prog n Ω s res :=
-  ⟨fun h => (h.hlplPlus_stable hΩ).1, fun h => (h.to_hlplPlus hΩ).1⟩
-
-/-- Consequence of `HLPL` stability: any `HLPL+` forward simulation step from `Ω_l ≤ Ω_r`
-    where `Ω_l` is a pure `HLPL` state immediately yields a pure `HLPL` evaluation
-    (`Forward Relation for HLPL+ and HLPL` in Section 3.3 of arXiv:2404.02680). -/
-theorem forward_rel_hlplPlus_to_hlpl
-    {prog : Prog} {Ω_l Ω'_l Ω'_r : State} {n : Nat} {s : Stmt} {r : Outcome}
-    (hHLPL : Ω_l.isHLPL)
-    (heval_l : StepEvalStmt .hlplPlus prog n Ω_l s (.done r Ω'_l))
-    (hrel' : StateRel Ω'_l Ω'_r) :
-    StepEvalStmt .hlpl prog n Ω_l s (.done r Ω'_l) ∧ Ω'_l.isHLPL ∧ StateRel Ω'_l Ω'_r := by
-  obtain ⟨heval_hlpl, hdone⟩ := heval_l.hlplPlus_stable hHLPL
-  exact ⟨heval_hlpl, hdone r Ω'_l rfl, hrel'⟩
 
 end LeanDev.LLBC

@@ -5,24 +5,8 @@ open LeanDev.LLBC (Var FunName Lit UnOp BinOp)
 
 /-! ## Helper Lemmas on Results and Aborts -/
 
-theorem Result.isAbort_iff (r : Result) : r.isAbort ↔ r = .panic ∨ r = .div := by
-  cases r <;> simp [Result.isAbort]
-
-theorem Result.val_ne_panic (v : Val) : Result.val v ≠ Result.panic := by
-  intro h; cases h
-
 theorem Result.val_ne_div (v : Val) : Result.val v ≠ Result.div := by
   intro h; cases h
-
-theorem Result.panic_ne_val (v : Val) : Result.panic ≠ Result.val v := by
-  intro h; cases h
-
-theorem Result.div_ne_val (v : Val) : Result.div ≠ Result.val v := by
-  intro h; cases h
-
-theorem Result.no_val_abort {v : Val} {r : Result} (hv : r = Result.val v) (ha : r.isAbort) : False := by
-  subst hv
-  cases ha
 
 /-! ## Determinism of Evaluation -/
 

@@ -184,13 +184,6 @@ theorem StateRel.var_eq_none_iff {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
   | subst _ =>
     exact State.substLoan_eq_none_iff _ (.var x) _ _
 
-/-- `StateRel` preserves variable domain membership (`Ω_r.inDom x → Ω_l.inDom x`). -/
-theorem StateRel.inDom_of_inDom {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r)
-    {x : Var} (hdom : Ω_r.inDom x) :
-    Ω_l.inDom x := by
-  simp only [State.inDom, Option.isSome_iff_ne_none, ne_eq, hrel.var_eq_none_iff x] at hdom ⊢
-  exact hdom
-
 /-- `StateRel` is invariant under stack frame shifts `State.shiftFrame δ`. -/
 theorem StateRel.shiftFrame (δ : Int) {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r) :
     StateRel (Ω_l.shiftFrame δ) (Ω_r.shiftFrame δ) := by
@@ -458,10 +451,6 @@ theorem ValStateRel.of_stateRel_no_loans {Ω_l Ω_r : State} (hrel : StateRel Ω
     ValStateRel v Ω_l v Ω_r :=
   ⟨fun _ hu_r => hrel.eq_none_of_eq_none hu_r,
    fun _ _ hu_r => hrel.set_unnamed_of_no_loans hu_r hnoLoan⟩
-
-theorem ValStateRel.of_stateRel_lit {Ω_l Ω_r : State} (hrel : StateRel Ω_l Ω_r) (l : Lit) :
-    ValStateRel (.lit l) Ω_l (.lit l) Ω_r :=
-  ValStateRel.of_stateRel_no_loans hrel (fun _ => rfl)
 
 theorem State.erase_comm (Ω : State) (id₁ id₂ : Ident) :
     (Ω.erase id₁).erase id₂ = (Ω.erase id₂).erase id₁ := by
@@ -941,11 +930,6 @@ end ValMergeLocs
 
 /-! ## Loan Substitution and Anonymous-Variable Erasure Preservation for `Reorg` -/
 
-theorem Loan.subst_beq_eq {ℓ ℓ₁ ℓ_new ℓ_old : Loan}
-    (hne₁ : (ℓ_new == ℓ₁) = Bool.false) (hne : (ℓ_new == ℓ) = Bool.false) :
-    ((if ℓ == ℓ_old then ℓ_new else ℓ) == (if ℓ₁ == ℓ_old then ℓ_new else ℓ₁)) = (ℓ == ℓ₁) := by
-  grind
-
 namespace Val
 
 theorem containsLoan_substLoan_eq {v : Val} {ℓ ℓ_new ℓ_old : Loan}
@@ -965,12 +949,6 @@ theorem containsPtr_substLoan_eq {v : Val} {ℓ ℓ_new ℓ_old : Loan}
     (v.substLoan ℓ_new ℓ_old).containsPtr (if ℓ == ℓ_old then ℓ_new else ℓ) =
       v.containsPtr ℓ := by
   induction v <;> simp only [substLoan, containsLoan, containsPtr, Bool.or_eq_false_iff] at hno ⊢ <;> grind
-
-theorem containsNonPtrLoan_substLoan_eq {v : Val} {ℓ ℓ_new ℓ_old : Loan}
-    (hno : v.containsLoan ℓ_new = Bool.false) (hne : (ℓ_new == ℓ) = Bool.false) :
-    (v.substLoan ℓ_new ℓ_old).containsNonPtrLoan (if ℓ == ℓ_old then ℓ_new else ℓ) =
-      v.containsNonPtrLoan ℓ := by
-  induction v <;> simp only [substLoan, containsLoan, containsNonPtrLoan, Bool.or_eq_false_iff] at hno ⊢ <;> grind
 
 end Val
 
@@ -1022,10 +1000,6 @@ theorem Val.lookup_not_containsNonPtrLoan {v u : Val} {ℓ₀ : Loan}
   | step vh δ ih =>
     cases δ <;> simp only [Val.lookup] at hlook <;> split at hlook <;> try contradiction
     all_goals rename_i hprev; cases hlook; have hp := ih hprev; simp_all [Val.containsNonPtrLoan]
-
-theorem Val.lookup_not_containsLoc {v u : Val} (hv : v.containsLoc = Bool.false)
-    {vh : ValHole} (hlook : v.lookup vh = some u) : u.containsLoc = Bool.false :=
-  Val.lookup_containsLoc_false hv hlook
 
 theorem Val.update_not_containsLoc {v v' w : Val} (hv : v.containsLoc = Bool.false)
     (hw : w.containsLoc = Bool.false) {vh : ValHole} (hupd : v.update vh w = some v') :
@@ -1939,10 +1913,6 @@ theorem StateRel.mergeLocs_topNonPtrLoan_ne
 
 /-! ## `substLoan` Invariance for Loans `ℓ ∉ {ℓ_new, ℓ_old}` -/
 
-theorem Loan.subst_beq_of_ne {ℓ₁ ℓ ℓ_new ℓ_old : Loan}
-    (hne_new : ℓ ≠ ℓ_new) (hne_old : ℓ ≠ ℓ_old) :
-    (ℓ == (if ℓ₁ == ℓ_old then ℓ_new else ℓ₁)) = (ℓ == ℓ₁) := by grind
-
 theorem Val.containsLoan_substLoan_of_ne (v : Val) {ℓ ℓ_new ℓ_old : Loan}
     (hne_new : ℓ ≠ ℓ_new) (hne_old : ℓ ≠ ℓ_old) :
     (v.substLoan ℓ_new ℓ_old).containsLoan ℓ = v.containsLoan ℓ := by
@@ -2003,14 +1973,6 @@ theorem State.containsBorrowShrRes_of_lookup {Ω : State} {h : Hole} {ℓ : Loan
   have hcon := State.lookup_not_containsBorrowShrRes hno hlook
   rcases hv with rfl | rfl <;> simp [Val.containsBorrowShrRes] at hcon
 
-theorem State.containsPtr_of_lookup {Ω : State} {h : Hole} {ℓ : Loan}
-    (hlook : Ω.lookup h = some (.ptr ℓ)) :
-    Ω.containsPtr ℓ := by
-  apply Classical.byContradiction
-  intro hno
-  have hcon := State.lookup_not_containsPtr hno hlook
-  simp [Val.containsPtr] at hcon
-
 theorem Hole.not_isPrefixOf_of_canEndMutBor {Ω : State} {h h' : Hole} {u w : Val}
     (hlook : Ω.lookup h = some u) (hu : u.canEndMutBor = Bool.true)
     (hlook' : Ω.lookup h' = some w) (hw : w.canEndMutBor = Bool.false) :
@@ -2063,26 +2025,6 @@ theorem Hole.not_isPrefixOf_of_lookup_loanShr_insideSharedValue_false
         simp [Val.lookup] at hlook'
     subst hδ
     rw [Hole.append_prepend, Hole.insideSharedValue_step_loanShr_append] at hnotInShr
-    contradiction
-
-theorem Hole.not_isPrefixOf_of_lookup_borrowMut_insideBorrowedValue_false
-    {Ω : State} {h h' : Hole} {ℓ : Loan} {v w : Val}
-    (hlook : Ω.lookup h = some (.borrowMut ℓ v))
-    (hlook' : Ω.lookup h' = some w)
-    (hnotInBor : h'.insideBorrowedValue = Bool.false)
-    (hne : h ≠ h') :
-    ¬ h.IsPrefixOf h' := by
-  intro hp
-  obtain ⟨vh, rfl⟩ := Hole.isPrefixOf_iff_append.mp hp
-  rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
-  · exact hne rfl
-  · have hδ : δ = .borrowMut := by
-      cases δ <;> try rfl
-      all_goals
-        rw [State.lookup_append hlook, Val.lookup_prepend] at hlook'
-        simp [Val.lookup] at hlook'
-    subst hδ
-    rw [Hole.append_prepend, Hole.insideBorrowedValue_step_borrowMut_append] at hnotInBor
     contradiction
 
 theorem StateRel.sharedLoanToLoc_not_containsBorrowShrRes_iff
@@ -2644,10 +2586,6 @@ theorem StateRel.mergeLocs_exists_loanShr
       hlook_rel hupd_rel hclear_rel hnoLoan hnoLoan' hloan hp
     refine ⟨h_loan.unwrapStepAt h_merge .loc, v'.substLoan ℓ₀ ℓ₀', ?_⟩
     simpa [Val.substLoan, hbeq] using hlook_l
-
-theorem Val.substLoan_of_not_containsLoan {v : Val} {ℓ₁ ℓ₂ : Loan}
-    (h : v.containsLoan ℓ₂ = Bool.false) : v.substLoan ℓ₁ ℓ₂ = v :=
-  Val.substLoan_eq_self_of_not_containsLoan h
 
 theorem State.substLoan_of_freshLoan {Ω : State} {ℓ₁ ℓ₂ : Loan}
     (h : Ω.FreshLoan ℓ₂) : Ω.substLoan ℓ₁ ℓ₂ = Ω :=
@@ -8225,36 +8163,5 @@ theorem stepEvalStmt_llbc_to_hlpl
     (fun hrel hreorg => hreorg.preserves_rel hrel)
     AssignWrite.preserves_rel DropVars.preserves_rel PopReturn.preserves_rel
     StepEvalStmt.preserves_rel hHLPL hLLBC hrel heval
-
-/-- End-to-end Forward Simulation from `LLBC` to `HLPL` (`Eval-Preserves-HLPL-LLBC-Rel`,
-    Theorem 3.1 of arXiv:2404.02680):
-    if `Ω_l ≤ Ω_r` (with `Ω_l` a pure `HLPL` state and `Ω_r` a pure `LLBC` state)
-    and `prog, Ω_r ⊢_llbc s ⇓^n (r, Ω'_r)`, then there exists a pure `HLPL` state `Ω'_l` such that
-    `compileToHLPLProg prog, Ω_l ⊢_hlpl (compileToHLPLStmt s) ⇓^n (r, Ω'_l)` and `Ω'_l ≤ Ω'_r`. -/
-theorem forward_simulation_llbc_to_hlpl
-    {prog : Prog} {n : Nat} {Ω_l Ω_r Ω'_r : State} {s : Stmt} {r : Outcome}
-    (hHLPL : Ω_l.isHLPL) (hLLBC : Ω_r.isLLBC)
-    (hrel : StateRel Ω_l Ω_r)
-    (heval : StepEvalStmt .llbc prog n Ω_r s (.done r Ω'_r)) :
-    ∃ Ω'_l, Ω'_l.isHLPL ∧ Ω'_r.isLLBC ∧
-      StepEvalStmt .hlpl (compileToHLPLProg prog) n Ω_l (compileToHLPLStmt s) (.done r Ω'_l) ∧ StateRel Ω'_l Ω'_r :=
-  forward_simulation_llbc_to_hlpl_of_stage2
-    (fun hrel hreorg => hreorg.preserves_rel hrel)
-    AssignWrite.preserves_rel DropVars.preserves_rel PopReturn.preserves_rel
-    StepEvalStmt.preserves_rel hHLPL hLLBC hrel heval
-
-/-- Divergence preservation from `LLBC` to `HLPL`:
-    if `Ω_l ≤ Ω_r` (with `Ω_l` a pure `HLPL` state and `Ω_r` a pure `LLBC` state)
-    and `s` diverges from `Ω_r` in `LLBC`, then `compileToHLPLStmt s` also diverges from `Ω_l` in `HLPL`. -/
-theorem diverges_llbc_to_hlpl
-    {prog : Prog} {Ω_l Ω_r : State} {s : Stmt}
-    (hHLPL : Ω_l.isHLPL) (hLLBC : Ω_r.isLLBC)
-    (hrel : StateRel Ω_l Ω_r)
-    (hdiv : Diverges .llbc prog Ω_r s) :
-    Diverges .hlpl (compileToHLPLProg prog) Ω_l (compileToHLPLStmt s) :=
-  diverges_llbc_to_hlpl_of_stage2
-    (fun hrel hreorg => hreorg.preserves_rel hrel)
-    AssignWrite.preserves_rel DropVars.preserves_rel PopReturn.preserves_rel
-    StepEvalStmt.preserves_rel hHLPL hLLBC hrel hdiv
 
 end LeanDev.LLBC

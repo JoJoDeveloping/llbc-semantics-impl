@@ -8,52 +8,11 @@ open LeanDev.LLBC (Var UnOp BinOp)
 
 /-! # Semantic Evaluation Preservation for the HLLC Simplifier -/
 
-/-- Two HLLC expressions are semantically equivalent under program `prog` at step-index `n`
-if they evaluate to the same result with sufficient fuel. -/
-def SemEquiv (prog : Prog) (n : Nat) (e e' : Expr) : Prop :=
-  ∀ res, (∃ fuel, eval prog fuel n e = some res) ↔ (∃ fuel, eval prog fuel n e' = some res)
-
-theorem SemEquiv.refl (prog : Prog) (n : Nat) (e : Expr) : SemEquiv prog n e e :=
-  fun _ => Iff.rfl
-
-theorem SemEquiv.symm {prog : Prog} {n : Nat} {e e' : Expr} (h : SemEquiv prog n e e') :
-    SemEquiv prog n e' e :=
-  fun res => (h res).symm
-
-theorem SemEquiv.trans {prog : Prog} {n : Nat} {e₁ e₂ e₃ : Expr}
-    (h₁ : SemEquiv prog n e₁ e₂) (h₂ : SemEquiv prog n e₂ e₃) :
-    SemEquiv prog n e₁ e₃ :=
-  fun res => (h₁ res).trans (h₂ res)
-
-/-- Semantic equivalence expressed via big-step `StepEval`. -/
-theorem SemEquiv.stepEval_iff {prog : Prog} {n : Nat} {e e' : Expr} (h : SemEquiv prog n e e')
-    {res : Result} :
-    StepEval prog n e res ↔ StepEval prog n e' res := by
-  rw [← eval_iff_stepEval, ← eval_iff_stepEval]
-  exact h res
-
-theorem SemEquiv.of_stepEval {prog : Prog} {n : Nat} {e e' : Expr}
-    (h : ∀ res, StepEval prog n e res ↔ StepEval prog n e' res) :
-    SemEquiv prog n e e' := by
-  intro res
-  rw [eval_iff_stepEval, eval_iff_stepEval]
-  exact h res
-
 /-! ## Evaluation of Variables -/
-
-@[simp]
-theorem eval_var_none {prog : Prog} {fuel n : Nat} {y : Var} :
-    eval prog fuel (n + 1) (.var y) = none := by
-  cases fuel with
-  | zero => rfl
-  | succ f => rfl
 
 theorem not_stepEval_var {prog : Prog} {n : Nat} {y : Var} {res : Result} :
     ¬ StepEval prog (n + 1) (.var y) res := by
-  intro h
-  have ⟨f, hf⟩ := exists_eval_of_stepEval h
-  rw [eval_var_none] at hf
-  contradiction
+  intro h; cases h
 
 /-! ## Value / Variable Substitution Semantic Lemma -/
 
@@ -61,25 +20,6 @@ theorem stepEval_val_inv {prog : Prog} {n : Nat} {v : Val} {res : Result}
     (h : StepEval prog (n + 1) (.val v) res) : res = .val v := by
   cases h
   rfl
-
-/-- Evaluating a `letIn` with a `.val v` RHS is equivalent to evaluating the substituted body. -/
-theorem semEquiv_letIn_val (prog : Prog) (n : Nat) (x : Var) (v : Val) (e₂ : Expr) :
-    SemEquiv prog (n + 1) (.letIn x (.val v) e₂) (e₂.subst x v) := by
-  apply SemEquiv.of_stepEval
-  intro res
-  constructor
-  · intro h
-    cases h with
-    | letVal he₁ he₂ =>
-      have := stepEval_val_inv he₁
-      cases this
-      exact he₂
-    | letAbort he₁ habort =>
-      have := stepEval_val_inv he₁
-      subst this
-      cases habort
-  · intro h
-    exact .letVal (.val n v) h
 
 /-- Simple expressions are pure and never evaluate to `.panic`. -/
 theorem not_stepEval_isSimple_panic {prog : Prog} {n : Nat} {s : Expr}
@@ -108,61 +48,7 @@ theorem stepEval_lam_inv {prog : Prog} {n : Nat} {x : Var} {body : Expr} {res : 
   cases h
   rfl
 
-/-- Beta reduction: evaluating an application of `.lam x body` to a value `.val va`
-    at step index `n + 1` is equivalent to evaluating `body.subst x va` at step index `n`. -/
-theorem stepEval_app_lam_val {prog : Prog} {n : Nat} {x : Var} {body : Expr} {va : Val} {res : Result} :
-    StepEval prog (n + 1) (.app (.lam x body) (.val va)) res ↔
-    StepEval prog n (body.subst x va) res := by
-  constructor
-  · intro h
-    cases h with
-    | appVal hef hea hbody =>
-      have hf := stepEval_lam_inv hef
-      have ha := stepEval_val_inv hea
-      cases hf; cases ha
-      exact hbody
-    | appAbortFn hef habort =>
-      have hf := stepEval_lam_inv hef
-      subst hf; cases habort
-    | appAbortArg _ hea habort =>
-      have ha := stepEval_val_inv hea
-      subst ha; cases habort
-  · intro h
-    exact .appVal (.lam n x body) (.val n va) h
-
-/-- Beta reduction with an evaluating argument: when `ea` evaluates to `va`,
-    `.app (.lam x body) ea` evaluates to `res` at step index `n + 1` iff
-    `body.subst x va` evaluates to `res` at step index `n`. -/
-theorem stepEval_app_lam {prog : Prog} {n : Nat} {x : Var} {body ea : Expr} {va : Val}
-    (hea : StepEval prog (n + 1) ea (.val va)) {res : Result} :
-    StepEval prog (n + 1) (.app (.lam x body) ea) res ↔
-    StepEval prog n (body.subst x va) res := by
-  constructor
-  · intro h
-    cases h with
-    | appVal hef hea' hbody =>
-      have hf := stepEval_lam_inv hef
-      cases hf
-      have hdet := StepEval.deterministic hea hea'
-      cases hdet
-      exact hbody
-    | appAbortFn hef habort =>
-      have hf := stepEval_lam_inv hef
-      subst hf; cases habort
-    | appAbortArg _ hea' habort =>
-      have hdet := StepEval.deterministic hea hea'
-      subst hdet; cases habort
-  · intro h
-    exact .appVal (.lam n x body) hea h
-
-/-- Beta reduction in terms of `eval`. -/
-theorem eval_app_lam_val {prog : Prog} {n : Nat} {x : Var} {body : Expr} {va : Val} {res : Result} :
-    (∃ fuel, eval prog fuel (n + 1) (.app (.lam x body) (.val va)) = some res) ↔
-    (∃ fuel, eval prog fuel n (body.subst x va) = some res) := by
-  rw [eval_iff_stepEval, eval_iff_stepEval]
-  exact stepEval_app_lam_val
-
-/-! ## Helper Lemmas for Identity and Constant Lambdas -/
+/-! ## Substitution Simp Lemmas -/
 
 @[simp]
 theorem subst_var_same (x : Var) (v : Val) : (.var x : Expr).subst x v = .val v := by
@@ -171,24 +57,6 @@ theorem subst_var_same (x : Var) (v : Val) : (.var x : Expr).subst x v = .val v 
 @[simp]
 theorem subst_val (x : Var) (v w : Val) : (.val w : Expr).subst x v = .val w := by
   simp [Expr.subst]
-
-/-- Application of identity lambda `(\x => x) ea` evaluates to `va` when `ea` evaluates to `va`. -/
-theorem stepEval_app_lam_id {prog : Prog} {m : Nat} {x : Var} {ea : Expr} {va : Val}
-    (hea : StepEval prog (m + 2) ea (.val va)) :
-    StepEval prog (m + 2) (.app (.lam x (.var x)) ea) (.val va) := by
-  have hbody : StepEval prog (m + 1) ((.var x : Expr).subst x va) (.val va) := by
-    rw [subst_var_same]
-    exact .val m va
-  exact .appVal (.lam (m + 1) x (.var x)) hea hbody
-
-/-- Application of constant lambda `(\x => v) ea` evaluates to `v` when `ea` evaluates to `va`. -/
-theorem stepEval_app_lam_const {prog : Prog} {m : Nat} {x : Var} {v : Val} {ea : Expr} {va : Val}
-    (hea : StepEval prog (m + 2) ea (.val va)) :
-    StepEval prog (m + 2) (.app (.lam x (.val v)) ea) (.val v) := by
-  have hbody : StepEval prog (m + 1) ((.val v : Expr).subst x va) (.val v) := by
-    rw [subst_val]
-    exact .val m v
-  exact .appVal (.lam (m + 1) x (.val v)) hea hbody
 
 /-! ## Syntactic Parallel Reduction (`CongrExpr`, `SimExpr`, `SimVal`, `SimArgs`) -/
 
@@ -2748,22 +2616,6 @@ theorem StepEval.of_simExprN {k : Nat} {prog₁ prog₂ : Prog} {n : Nat} {e₁ 
         obtain ⟨res₂, heval₂, hr_rest⟩ := ih hp_rest he_rest heval_mid hne_mid
         exact ⟨res₂, heval₂, SimResultStar.of_step hr_step hr_rest⟩
 
-/-- Full recursive semantic evaluation preservation for `simplifyHead`:
-if `e` evaluates to non-diverging result `res₁` in `prog`,
-then `simplifyHead e` evaluates to a simulated result in `prog`. -/
-theorem stepEval_simplifyHead {prog : Prog} {n : Nat} {e : Expr} {res₁ : Result}
-    (heval : StepEval prog n e res₁) (hne : res₁ ≠ .div) :
-    ∃ res₂, StepEval prog n (simplifyHead e) res₂ ∧ SimResultStar res₁ res₂ := by
-  obtain ⟨ke, hke⟩ := simExprN_simplifyHead (bound := []) e
-  exact StepEval.of_simExprN ((SimProgN.zero prog).mono (Nat.zero_le ke)) hke heval hne
-
-theorem stepEval_simplifyHead_val_sim {prog : Prog} {n : Nat} {e : Expr} {v₁ : Val}
-    (heval : StepEval prog n e (.val v₁)) :
-    ∃ v₂, StepEval prog n (simplifyHead e) (.val v₂) ∧ SimValStar v₁ v₂ := by
-  obtain ⟨res₂, heval₂, hr⟩ := stepEval_simplifyHead heval nofun
-  cases hr with
-  | val hv => exact ⟨_, heval₂, hv⟩
-
 /-- Full recursive semantic evaluation preservation:
 if `e` evaluates to non-diverging result `res₁` in `prog`,
 then `simplify e` evaluates to a simulated result in `simplifyProg prog`. -/
@@ -2777,63 +2629,6 @@ theorem stepEval_simplify {prog : Prog} {n : Nat} {e : Expr} {res₁ : Result}
     (hke.mono (Nat.le_max_right kp ke))
     heval hne
 
-/-- When `e` evaluates to value `v₁`, `simplify e` evaluates to a simulated value `v₂`. -/
-theorem stepEval_simplify_val_sim {prog : Prog} {n : Nat} {e : Expr} {v₁ : Val}
-    (heval : StepEval prog n e (.val v₁)) :
-    ∃ v₂, StepEval (simplifyProg prog) n (simplify e) (.val v₂) ∧ SimValStar v₁ v₂ := by
-  obtain ⟨res₂, heval₂, hr⟩ := stepEval_simplify heval nofun
-  cases hr with
-  | val hv => exact ⟨_, heval₂, hv⟩
-
-/-- Predicate characterizing values that contain no lambda abstractions (e.g. primitives, pairs of primitives). -/
-def Val.hasNoLam : Val → Prop
-  | .lit _ => True
-  | .pair v₀ v₁ => v₀.hasNoLam ∧ v₁.hasNoLam
-  | .inl v => v.hasNoLam
-  | .inr v => v.hasNoLam
-  | .lam _ _ => False
-
-theorem SimVal.eq_of_hasNoLam : ∀ {v₁ v₂ : Val}, SimVal v₁ v₂ → v₁.hasNoLam → v₁ = v₂
-  | .lit _, _, .lit _, _ => rfl
-  | .pair _ _, _, .pair h₀ h₁, hnolam => by
-    dsimp [Val.hasNoLam] at hnolam
-    rw [SimVal.eq_of_hasNoLam h₀ hnolam.1, SimVal.eq_of_hasNoLam h₁ hnolam.2]
-  | .inl _, _, .inl h, hnolam => by
-    dsimp [Val.hasNoLam] at hnolam
-    rw [SimVal.eq_of_hasNoLam h hnolam]
-  | .inr _, _, .inr h, hnolam => by
-    dsimp [Val.hasNoLam] at hnolam
-    rw [SimVal.eq_of_hasNoLam h hnolam]
-  | .lam _ _, _, .lam _ _, hnolam => by
-    contradiction
-
-theorem SimValStar.eq_of_hasNoLam {v₁ v₂ : Val} (h : SimValStar v₁ v₂) (hnolam : v₁.hasNoLam) :
-    v₁ = v₂ := by
-  induction h with
-  | refl _ => rfl
-  | step h₁₂ _ ih =>
-    have heq := SimVal.eq_of_hasNoLam h₁₂ hnolam
-    subst heq
-    exact ih hnolam
-
-theorem stepEval_simplifyHead_val_of_hasNoLam {prog : Prog} {n : Nat} {e : Expr} {v : Val}
-    (heval : StepEval prog n e (.val v)) (hnolam : v.hasNoLam) :
-    StepEval prog n (simplifyHead e) (.val v) := by
-  obtain ⟨v₂, heval₂, hv⟩ := stepEval_simplifyHead_val_sim heval
-  have heq := SimValStar.eq_of_hasNoLam hv hnolam
-  subst heq
-  exact heval₂
-
-/-- When `e` evaluates to a non-lambda value `v` (e.g. int, bool, unit, pair),
-`simplify e` evaluates to the EXACT SAME value `v`. -/
-theorem stepEval_simplify_val_of_hasNoLam {prog : Prog} {n : Nat} {e : Expr} {v : Val}
-    (heval : StepEval prog n e (.val v)) (hnolam : v.hasNoLam) :
-    StepEval (simplifyProg prog) n (simplify e) (.val v) := by
-  obtain ⟨v₂, heval₂, hv⟩ := stepEval_simplify_val_sim heval
-  have heq := SimValStar.eq_of_hasNoLam hv hnolam
-  subst heq
-  exact heval₂
-
 /-- When `e` evaluates to panic, `simplify e` also evaluates to panic. -/
 theorem stepEval_simplify_panic {prog : Prog} {n : Nat} {e : Expr}
     (heval : StepEval prog n e .panic) :
@@ -2841,16 +2636,5 @@ theorem stepEval_simplify_panic {prog : Prog} {n : Nat} {e : Expr}
   obtain ⟨res₂, heval₂, hr⟩ := stepEval_simplify heval nofun
   cases hr with
   | panic => exact heval₂
-
-/-- A program evaluating to a value cannot evaluate to panic after simplification. -/
-theorem not_stepEval_panic_of_simplify_val {prog : Prog} {n : Nat} {e : Expr} {v : Val}
-    (heval : StepEval prog n e (.val v)) :
-    ¬ StepEval (simplifyProg prog) n (simplify e) .panic := by
-  intro hpanic
-  obtain ⟨res₂, heval₂, hr⟩ := stepEval_simplify heval nofun
-  cases hr with
-  | val hv =>
-    have hdet := StepEval.deterministic heval₂ hpanic
-    contradiction
 
 end LeanDev.HLLC

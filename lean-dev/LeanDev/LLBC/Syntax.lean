@@ -203,18 +203,6 @@ theorem shiftFrame_inj (δ : Int) {id₁ id₂ : Ident} :
     Ident.calleeVar x = Ident.calleeVar y ↔ x = y := by
   simp [Ident.calleeVar]
 
-theorem var_ne_calleeVar (x y : Var) :
-    Ident.var x ≠ Ident.calleeVar y := by
-  intro h; cases h
-
-theorem var_ne_unnamed (x : Var) (i : Unnamed) :
-    Ident.var x ≠ Ident.unnamed i := by
-  intro h; cases h
-
-theorem calleeVar_ne_unnamed (x : Var) (i : Unnamed) :
-    Ident.calleeVar x ≠ Ident.unnamed i := by
-  intro h; cases h
-
 end Ident
 
 /-- Loan / location identifier (`ℓ ∈ Loan`). -/

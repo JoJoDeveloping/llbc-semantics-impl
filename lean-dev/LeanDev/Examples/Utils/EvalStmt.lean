@@ -266,25 +266,6 @@ theorem wellTypedArgs_of_wellTypedArgs? {Ω : State} {regions : List RegionVar} 
       simp only [wellTypedArgs?, Bool.and_eq_true] at h
       exact .cons (wellTypedArg_of_wellTypedArg? h.1) (ih h.2)
 
-/-- Whether `v` contains any `borrow^s` or `borrow^r`. -/
-def Val.hasAnyBorrowShrRes : Val → Bool
-  | .borrowShr _ _ | .borrowRes _ _ => Bool.true
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.hasAnyBorrowShrRes
-  | .pair v₀ v₁ => v₀.hasAnyBorrowShrRes || v₁.hasAnyBorrowShrRes
-  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => Bool.false
-
-theorem Val.not_containsBorrowShrRes_of_hasAnyBorrowShrRes_false {v : Val}
-    (h : v.hasAnyBorrowShrRes = Bool.false) (ℓ : Loan) :
-    v.containsBorrowShrRes ℓ = Bool.false := by
-  induction v with
-  | borrowShr _ _ | borrowRes _ _ => simp [Val.hasAnyBorrowShrRes] at h
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => rfl
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
-    exact ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.hasAnyBorrowShrRes, Bool.or_eq_false_iff] at h
-    simp [Val.containsBorrowShrRes, ih₀ h.1, ih₁ h.2]
-
 /-- Computable check that every `borrow^s ℓ` or `borrow^r ℓ` in `v` has a corresponding `loan^s ℓ` in `Ω`. -/
 def Val.allBorrowShrResHaveLoan (Ω : State) : Val → Bool
   | .borrowShr ℓ _ | .borrowRes ℓ _ =>
@@ -600,11 +581,6 @@ theorem projOutputListVal?_spec {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan} {τ
         · exact bounds_left (hloan_hd ℓ (Or.inr ⟨ρ, w, hw₀, hw_l⟩))
         · exact bounds_right (hloan_tl ℓ (Or.inr ⟨ρ, w, hw₁, hw_l⟩))
 
-theorem projOutputList_of_projOutputListVal? {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan} {τs : List Ty} {vs : List Val}
-    (h : projOutputListVal? Ω σ₀ ℓ₀ τs = some vs) :
-    ProjOutputList Ω τs vs (projOutputListAbs σ₀ ℓ₀ τs) :=
-  (projOutputListVal?_spec h).1
-
 /-- Region abstraction external-borrow map for `InitExtern` starting at loan ID `ℓ₀`. -/
 def initExternAbs (ℓ₀ : Loan) : Ty → RegionVar → List Val
   | .pair τ₀ τ₁, ρ' =>
@@ -683,11 +659,6 @@ theorem initExternCheck_spec {Ω : State} {ℓ₀ : Loan} {τ : Ty}
       refine ⟨.symbolic hnoBor', ?_⟩
       rintro ℓ ⟨ρ, w, hw, _⟩; simp at hw
 
-theorem initExtern_of_initExternCheck {Ω : State} {ℓ₀ : Loan} {τ : Ty}
-    (h : initExternCheck Ω ℓ₀ τ = Bool.true) :
-    InitExtern Ω τ (initExternAbs ℓ₀ τ) :=
-  (initExternCheck_spec h).1
-
 /-- Region abstraction external-borrow map across parameter types `τs` starting at loan ID `ℓ₀`. -/
 def initExternListAbs (ℓ₀ : Loan) : List Ty → RegionVar → List Val
   | [], _ => []
@@ -720,11 +691,6 @@ theorem initExternListCheck_spec {Ω : State} {ℓ₀ : Loan} {τs : List Ty}
       rcases List.mem_append.mp hw with hw₀ | hw₁
       · exact bounds_left (hloan_hd ℓ ⟨ρ, w, hw₀, hw_l⟩)
       · exact bounds_right (hloan_tl ℓ ⟨ρ, w, hw₁, hw_l⟩)
-
-theorem initExternList_of_initExternListCheck {Ω : State} {ℓ₀ : Loan} {τs : List Ty}
-    (h : initExternListCheck Ω ℓ₀ τs = Bool.true) :
-    InitExternList Ω τs (initExternListAbs ℓ₀ τs) :=
-  (initExternListCheck_spec h).1
 
 /-- Enumerate all loan IDs (`loan^m`, `loan^s`, `borrow^m`, `borrow^s`, `borrow^r`) in `v`. -/
 def Val.allLoans : Val → List Loan

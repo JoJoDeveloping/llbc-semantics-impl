@@ -3051,20 +3051,6 @@ private theorem lookupLoanVal_of_not_mem_fst :
     unfold lookupLoanVal; simp only [List.findSome?_cons, hqp]
     exact lookupLoanVal_of_not_mem_fst rest p hnot.2
 
-private theorem lookupLoanVal_congr_of_nodup
-    {vt₁ vt₂ : List ((Loan × HLLC.Ty) × HLLC.Val)}
-    (hnd₁ : (vt₁.map Prod.fst).Nodup) (hnd₂ : (vt₂.map Prod.fst).Nodup)
-    (heq : ∀ q v, (q, v) ∈ vt₁ ↔ (q, v) ∈ vt₂) (p : Loan × HLLC.Ty) :
-    lookupLoanVal vt₁ p = lookupLoanVal vt₂ p := by
-  by_cases hm : ∃ v, (p, v) ∈ vt₁
-  · obtain ⟨v, hv⟩ := hm
-    rw [lookupLoanVal_of_mem_nodup hnd₁ hv, lookupLoanVal_of_mem_nodup hnd₂ ((heq p v).mp hv)]
-  · have hn₁ : p ∉ vt₁.map Prod.fst := by
-      rintro hp; obtain ⟨⟨q, v⟩, hqv, rfl⟩ := List.mem_map.mp hp; exact hm ⟨v, hqv⟩
-    have hn₂ : p ∉ vt₂.map Prod.fst := by
-      rintro hp; obtain ⟨⟨q, v⟩, hqv, rfl⟩ := List.mem_map.mp hp; exact hm ⟨v, (heq q v).mpr hqv⟩
-    rw [lookupLoanVal_of_not_mem_fst vt₁ p hn₁, lookupLoanVal_of_not_mem_fst vt₂ p hn₂]
-
 private theorem lookupLoanVal_append_of_not_mem :
     ∀ (vt₁ vt₂ : List ((Loan × HLLC.Ty) × HLLC.Val)) (p : Loan × HLLC.Ty),
       p ∉ vt₁.map Prod.fst → lookupLoanVal (vt₁ ++ vt₂) p = lookupLoanVal vt₂ p
@@ -3372,12 +3358,6 @@ private theorem count_borrowsMutTyped_fst_le (ℓ : Loan) (A : RegionAbs) :
   | cons v vs ih =>
     simp only [List.flatMap_cons, List.map_append, List.count_append, List.map_cons, List.sum_cons]
     exact Nat.add_le_add (count_activeBorrowsMutTyped_fst_le ℓ v) ih
-
-private theorem nodup_borrowsMutTyped_fst_of_wf {Ω : State} {A : RegionAbs}
-    (hΩ : Ω.WF) (hA : A ∈ Ω.abs) : (A.borrowsMutTyped.map Prod.fst).Nodup :=
-  nodup_of_forall_count_le_one _ fun ℓ =>
-    Nat.le_trans (count_borrowsMutTyped_fst_le ℓ A)
-      (Nat.le_trans (nat_mem_le_sum _ (List.mem_map_of_mem hA)) (hΩ.uniqueBorrowMut ℓ).2.2.1)
 
 private theorem lookupLoanVal_zip_map_self {ps : List (Loan × HLLC.Ty)}
     (f : Loan × HLLC.Ty → HLLC.Val) (hnodup : ps.Nodup) {p : Loan × HLLC.Ty} (hp : p ∈ ps) :
@@ -3948,16 +3928,6 @@ theorem endMutBorrow_comm_absEndSharedLoan
         (SameFindAbsLoansMut.of_update hlook'_a hd₂ rfl rfl)
         fun _ _ => .absEndSharedLoan hinAbs hlook'_a hnoBor' hd₂ hfreshLoan' huniq'_a
 
-
-
-theorem not_lookup_loanMut_of_hasNoLoansOrBorrows {v : Val} {vh : ValHole} {ℓ : Loan} {τ : Ty}
-    (hp : v.hasNoLoansOrBorrows = Bool.true)
-    (hl : v.lookup vh = some (.loanMut ℓ τ)) : False := by
-  have hc : v.containsLoan ℓ = Bool.true :=
-    Val.containsLoan_of_lookup (ℓ := ℓ) hl (by simp [Val.containsLoan])
-  have hno := Val.containsLoan_false_of_hasNoLoansOrBorrows hp ℓ
-  rw [hno] at hc
-  cases hc
 
 theorem not_lookup_loanMut_of_borrowShr {ℓ_d ℓ : Loan} {τ_d τ : Ty} {vh : ValHole}
     (hl : (Val.borrowShr ℓ_d τ_d).lookup vh = some (.loanMut ℓ τ)) : False := by
@@ -7722,14 +7692,6 @@ theorem endMutBorrow_step_m_eq {m : Nat} {S_l S_r S'_r : EnvState}
         rfl (.refMut 0 0 hty_c.symm) rfl rfl
         (fun hl hu hq => StateRelMEnv.borrowCongr (Or.inr ⟨rfl, rfl⟩) hl hu hty_c hq) hstep
 
-theorem endMutBorrow_step_m {m : Nat} {S_l S_r S'_r : EnvState}
-    (hS_l : S_l.WF)
-    (hrel : StateRelMEnv m S_l S_r)
-    (hstep : IsZeroOrOneEndMutBorrowEnv S_r S'_r) :
-    ∃ m' S'_l, m' ≤ m ∧ IsZeroOrOneEndMutBorrowEnv S_l S'_l ∧ StateRelMEnv m' S'_l S'_r := by
-  obtain ⟨S'_l, hs_l, hrel'⟩ := endMutBorrow_step_m_eq hS_l hrel hstep
-  exact ⟨m, S'_l, Nat.le_refl m, hs_l, hrel'⟩
-
 theorem endMutBorrow_step {S_l S_r S'_r : EnvState}
     (hS_l : S_l.WF)
     (hrel : StateRelEnv S_l S_r)
@@ -7738,31 +7700,6 @@ theorem endMutBorrow_step {S_l S_r S'_r : EnvState}
   obtain ⟨m, hrel_m⟩ := hrel.to_stateRelMEnv
   obtain ⟨S'_l, hs_l, hrel'_m⟩ := endMutBorrow_step_m_eq hS_l hrel_m hstep
   exact ⟨S'_l, hs_l, hrel'_m.to_stateRelEnv⟩
-
-theorem ReorgEnv.endMutBorrow_r2l_m
-    {m : Nat} {S_l S_r : EnvState} {Ω₁_r Ω'_r : State} {h_loan h_borrow : Hole}
-    {ℓ : Loan} {τ : Ty} {v : Val} {ρ'_r : HLLCEnv}
-    (hS_l : S_l.WF)
-    (hrel : StateRelMEnv m S_l S_r)
-    (hloan : S_r.lookup h_loan = some (.loanMut ℓ τ))
-    (hbor : S_r.lookup h_borrow = some (.borrowMut ℓ v))
-    (hnotInBor : h_borrow.insideBorrowedValue = Bool.false)
-    (hnotInAbs : h_borrow.insideAbs = Bool.false)
-    (hvalid : v.canEndMutBor = Bool.true)
-    (hupd₁ : S_r.Ω.update h_borrow (.bot (.refMut 0 v.ty)) = some Ω₁_r)
-    (hupd₂ : Ω₁_r.update h_loan v = some Ω'_r)
-    (happly_r : ApplyReorgEndMutEnv S_r.Ω Ω'_r h_loan h_borrow ℓ τ v S_r.ρ ρ'_r)
-    (hsize : v.sizeof = τ.sizeof)
-    (hplain_abs : h_loan.insideAbs = Bool.true → v.hasPlainTy τ = Bool.true)
-    (huniq_loan : h_loan.UniqueAbsIn S_r.Ω)
-    (hty : EqUpToRegions (stateValTy S_r.Ω v) τ) :
-    ∃ m' S'_l, m' ≤ m ∧ ReorgEnv .llbcPlus S_l S'_l ∧
-      StateRelMEnv m' S'_l (S_r.stepTo Ω'_r ρ'_r) := by
-  have hstep : IsZeroOrOneEndMutBorrowEnv S_r (S_r.stepTo Ω'_r ρ'_r) :=
-    Or.inr ⟨Ω₁_r, Ω'_r, h_loan, h_borrow, ℓ, τ, v, ρ'_r,
-      hloan, hbor, hnotInBor, hnotInAbs, hvalid, hupd₁, hupd₂, happly_r, hsize, hplain_abs, huniq_loan, hty, rfl⟩
-  obtain ⟨S'_l, hstep_l, hrel'⟩ := endMutBorrow_step_m_eq hS_l hrel hstep
-  exact ⟨m, S'_l, Nat.le_refl m, hstep_l.toReorgEnv, hrel'⟩
 
 theorem ReorgEnv.endMutBorrow_r2l
     {S_l S_r : EnvState} {Ω₁_r Ω'_r : State} {h_loan h_borrow : Hole}

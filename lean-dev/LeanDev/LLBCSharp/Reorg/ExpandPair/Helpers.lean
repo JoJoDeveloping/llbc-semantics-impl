@@ -912,57 +912,6 @@ theorem State.update_pushAbsList_of_not_insideAbs_helper
       simp only [Option.map_some, Option.some.injEq]
       cases Ω'; simp [State.pushAbsList, State.pushAbs]
 
-theorem ToAbs.exists_lookup_sym {v : Val} {As : List RegionAbs}
-    (hto : ToAbs v As) {A : RegionAbs} {u₀ : Val} {vh : ValHole} {σ : SymId} {τ : Ty}
-    (hA : A ∈ As) (hu₀ : u₀ ∈ A.vals)
-    (hsub : u₀.lookup vh = some (.sym σ τ)) :
-    ∃ vh', v.lookup vh' = some (.sym σ τ) := by
-  induction hto generalizing A u₀ vh with
-  | empty _ =>
-    nomatch hA
-  | plain absId regions hplain =>
-    simp only [List.mem_singleton] at hA; subst hA
-    simp only [List.mem_singleton] at hu₀; subst hu₀
-    exact ⟨vh, hsub⟩
-  | sumLeft _ ih =>
-    obtain ⟨vh', hvh'⟩ := ih hA hu₀ hsub
-    exact ⟨Hole.ValHole.prepend .left vh', by rw [Val.lookup_prepend]; simpa [Val.lookup] using hvh'⟩
-  | sumRight _ ih =>
-    obtain ⟨vh', hvh'⟩ := ih hA hu₀ hsub
-    exact ⟨Hole.ValHole.prepend .right vh', by rw [Val.lookup_prepend]; simpa [Val.lookup] using hvh'⟩
-  | pair _ _ _ ihl ihr =>
-    rcases List.mem_append.mp hA with hAl | hAr
-    · obtain ⟨vh', hvh'⟩ := ihl hAl hu₀ hsub
-      exact ⟨Hole.ValHole.prepend .fst vh', by rw [Val.lookup_prepend]; simpa [Val.lookup] using hvh'⟩
-    · obtain ⟨vh', hvh'⟩ := ihr hAr hu₀ hsub
-      exact ⟨Hole.ValHole.prepend .snd vh', by rw [Val.lookup_prepend]; simpa [Val.lookup] using hvh'⟩
-  | sharedBorrow _ _ ℓ' =>
-    simp only [List.mem_singleton] at hA; subst hA
-    simp only [List.mem_singleton] at hu₀; subst hu₀
-    obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_borrowShr ℓ') hsub
-    cases hEq
-  | sharedLoan _ _ ℓ' v' =>
-    simp only [List.mem_singleton] at hA; subst hA
-    simp only [List.mem_singleton] at hu₀; subst hu₀
-    exact ⟨vh, hsub⟩
-  | mutLoan _ _ ℓ' τ' =>
-    simp only [List.mem_singleton] at hA; subst hA
-    simp only [List.mem_singleton] at hu₀; subst hu₀
-    obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_loanMut ℓ') hsub
-    cases hEq
-  | @mutBorrow ℓ' v_in As_in _ _ τ' _ _ _ _ _ ih =>
-    simp only [List.mem_singleton] at hA; subst hA
-    simp only [List.mem_cons, List.mem_flatMap] at hu₀
-    rcases hu₀ with rfl | ⟨A_in, hA_in, hu_in⟩
-    · rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-      · simp [Val.lookup] at hsub
-      · rw [Val.lookup_prepend] at hsub
-        cases δ₀ <;> simp [Val.lookup] at hsub
-        obtain ⟨_, hEq⟩ := Val.lookup_eq_of_isAtomic (Val.isAtomic_ignored τ') hsub
-        cases hEq
-    · obtain ⟨vh', hvh'⟩ := ih hA_in hu_in hsub
-      exact ⟨Hole.ValHole.prepend .borrowMut vh', by rw [Val.lookup_prepend]; simpa [Val.lookup] using hvh'⟩
-
 theorem MergeAbs.update_val {A₀ A₁ A : RegionAbs}
     (hmerge : MergeAbs A₀ A₁ A)
     {idx : Nat} {u : Val} (hu : A.vals[idx]? = some u)

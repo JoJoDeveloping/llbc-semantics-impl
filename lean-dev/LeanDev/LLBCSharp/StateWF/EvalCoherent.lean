@@ -341,10 +341,6 @@ theorem Val.hasNoBotLoanMutIgnored_of_canBeRval {v : Val} (h : v.canBeRval = Boo
     v.hasNoBotLoanMutIgnored = Bool.true := by
   induction v <;> simp_all [Val.canBeRval, Val.hasNoBotLoanMutIgnored]
 
-theorem Val.hasNoBotLoanMutIgnored_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
-    v.hasNoBotLoanMutIgnored = Bool.true :=
-  Val.hasNoBotLoanMutIgnored_of_canTakeImmBor (Val.canTakeImmBor_of_canTakeMutBor (Val.canTakeMutBor_of_isPlainVal h))
-
 theorem containsBorrowShrRes_of_lookup {Ω : State} {h : Hole} {v : Val} {ℓ : Loan}
     (hlook : Ω.lookup h = some v) (hc : v.containsBorrowShrRes ℓ = Bool.true) :
     Ω.containsBorrowShrRes ℓ := by
@@ -802,13 +798,6 @@ theorem Hole.rootIdent?_eq_none_of_insideAbs {h : Hole} (hin : h.insideAbs = Boo
   | id _ => simp [Hole.insideAbs] at hin
   | abs _ _ => rfl
   | step _ _ ih => exact ih hin
-
-theorem Hole.exists_rootIdent?_of_not_insideAbs {h : Hole} (hnot : h.insideAbs = Bool.false) :
-    ∃ id_r, h.rootIdent? = some id_r := by
-  induction h with
-  | id id_r => exact ⟨id_r, rfl⟩
-  | abs _ _ => simp [Hole.insideAbs] at hnot
-  | step _ _ ih => exact ih hnot
 
 theorem Hole.uniqueAbsIn_of_update {Ω₁ Ω₂ : State} {h h' : Hole} {w : Val}
     (hupd : Ω₁.update h w = some Ω₂) (huniq : h'.UniqueAbsIn Ω₁) :
@@ -1622,71 +1611,6 @@ theorem applyHoleUpdateEnv_valCoherent {S₁ : EnvState} {Ω₂ : State}
       (EvalValWithPrev.frame (S₁ := S₁) (S₂ := { Ω := Ω₂, ρ := S₁.ρ }) hev₁
         (fun _ _ => rfl) (fun ℓ hb => containsBorrowShrRes_of_lookup (h := .id id) hv₁ hb)
         hshr₀).congr_sym_all hsym'⟩
-
-theorem evalValWithPrev_root_of_hole_update_evalVal {S₁ : EnvState} {Ω₂ : State} {ρ₂ : HLLCEnv}
-    {h : Hole} {id_r : Ident} {u w_new v₂ : Val} {hv_w : HLLC.Val}
-    (hvc₁ : S₁.ValCoherent) (hroot : h.rootIdent? = some id_r)
-    (hlook : S₁.Ω.lookup h = some u) (hupd : S₁.Ω.update h w_new = some Ω₂)
-    (hv₂ : Ω₂ id_r = some v₂)
-    (hshr : SharedLoansEvalPreserved S₁ { Ω := Ω₂, ρ := ρ₂ })
-    (hsym : ∀ σ, ¬ S₁.Ω.FreshSym σ → ρ₂.lookup? (symVar σ) = S₁.ρ.lookup? (symVar σ))
-    (hid_eq : ρ₂.lookup? (identToHLLC id_r) = S₁.ρ.lookup? (identToHLLC id_r))
-    (hw : EvalValWithPrev Ω₂ ρ₂ w_new (evalHolePrev? S₁.ρ h) (some hv_w)) :
-    ∃ hv₂, EvalValWithPrev Ω₂ ρ₂ v₂ (ρ₂.lookup? (identToHLLC id_r)) (some hv₂) := by
-  induction h generalizing u w_new hv_w with
-  | id id' =>
-    simp only [Hole.rootIdent?, State.lookup, State.update, Option.some.injEq] at hroot hlook hupd
-    subst hroot; rw [← hupd, State.set_self] at hv₂; injection hv₂ with hw₂; subst hw₂
-    exact ⟨hv_w, hid_eq.symm ▸ hw⟩
-  | abs _ _ => simp [Hole.rootIdent?] at hroot
-  | step h₀ δ ih =>
-    change h₀.rootIdent? = some id_r at hroot
-    have hin : h₀.insideAbs = Bool.false := by
-      cases hi : h₀.insideAbs
-      · rfl
-      · rw [Hole.rootIdent?_eq_none_of_insideAbs hi] at hroot; cases hroot
-    cases δ <;> simp only [State.lookup, State.update] at hlook hupd
-    · split at hlook <;> try contradiction
-      rename_i u₀ u₁ hp; injection hlook with hu; subst hu; simp only [hp] at hupd
-      obtain ⟨hv_p, hep, hevp⟩ := hvc₁.evalHolePrev?_of_lookup hin hp (fun _ _ => rfl)
-      generalize hout : (some hv_p : Option HLLC.Val) = out at hevp
-      cases hevp with | @pair _ _ _ a? b? _ h₁_ev =>
-        rcases a? with _ | a <;> rcases b? with _ | b <;>
-          simp only [pairHLLCOpt, reduceCtorEq, Option.some.injEq] at hout
-        subst hout
-        refine ih (hv_w := .pair hv_w b) hroot hp hupd ?_
-        change EvalValWithPrev Ω₂ ρ₂ w_new (fstHLLCOpt (evalHolePrev? S₁.ρ h₀)) (some hv_w) at hw
-        rw [hep] at hw ⊢; exact .pair hw
-          (EvalValWithPrev.frame (S₂ := { Ω := Ω₂, ρ := ρ₂ }) h₁_ev
-            (fun σ hs => hsym σ (fun hf => hf (EnvState.containsSym_of_lookup hp (by simp [Val.containsSym, hs]))))
-            (fun ℓ hb => containsBorrowShrRes_of_lookup hp (by simp [Val.containsBorrowShrRes, hb])) hshr)
-    · split at hlook <;> try contradiction
-      rename_i u₀ u₁ hp; injection hlook with hu; subst hu; simp only [hp] at hupd
-      obtain ⟨hv_p, hep, hevp⟩ := hvc₁.evalHolePrev?_of_lookup hin hp (fun _ _ => rfl)
-      generalize hout : (some hv_p : Option HLLC.Val) = out at hevp
-      cases hevp with | @pair _ _ _ a? b? h₀_ev _ =>
-        rcases a? with _ | a <;> rcases b? with _ | b <;>
-          simp only [pairHLLCOpt, reduceCtorEq, Option.some.injEq] at hout
-        subst hout
-        refine ih (hv_w := .pair a hv_w) hroot hp hupd ?_
-        change EvalValWithPrev Ω₂ ρ₂ w_new (sndHLLCOpt (evalHolePrev? S₁.ρ h₀)) (some hv_w) at hw
-        rw [hep] at hw ⊢; exact .pair
-          (EvalValWithPrev.frame (S₂ := { Ω := Ω₂, ρ := ρ₂ }) h₀_ev
-            (fun σ hs => hsym σ (fun hf => hf (EnvState.containsSym_of_lookup hp (by simp [Val.containsSym, hs]))))
-            (fun ℓ hb => containsBorrowShrRes_of_lookup hp (by simp [Val.containsBorrowShrRes, hb])) hshr)
-          hw
-    · split at hlook <;> try contradiction
-      rename_i u₀ τ₁ hl; injection hlook with hu; subst hu; simp only [hl] at hupd
-      exact ih (hv_w := .inl hv_w) hroot hl hupd (.left τ₁ hw)
-    · split at hlook <;> try contradiction
-      rename_i u₀ τ₀ hr; injection hlook with hu; subst hu; simp only [hr] at hupd
-      exact ih (hv_w := .inr hv_w) hroot hr hupd (.right τ₀ hw)
-    · split at hlook <;> try contradiction
-      rename_i ℓ₀ u₀ hb; injection hlook with hu; subst hu; simp only [hb] at hupd
-      exact ih (hv_w := hv_w) hroot hb hupd (.borrowMut ℓ₀ hw)
-    · split at hlook <;> try contradiction
-      rename_i ℓ₀ u₀ hl; injection hlook with hu; subst hu; simp only [hl] at hupd
-      exact ih (hv_w := hv_w) hroot hl hupd (.loanShr ℓ₀ hw)
 
 theorem ResolvePlace.rootIdent?_of_ne_imm {Ω : State} {k : Cap} {p : Place} {h : Hole}
     (hres : ResolvePlace Ω k p h) (hk : k ≠ .imm) :

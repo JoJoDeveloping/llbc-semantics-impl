@@ -93,8 +93,6 @@ theorem valStateRelEnv_mkBor_of_envEquiv (isShr : Bool) {Ω Ω' : State} {ρ₀ 
     exact hcl
 
 
-
-
 theorem ResolvePlaceIn.of_immStepRel {R : Loan → Loan → Prop} {Ω_l Ω_r : State}
     (hstep : State.ImmStepRel R Ω_l Ω_r)
     {p : Place} {h_r : Hole} {v_r : Val}
@@ -586,51 +584,6 @@ theorem sharedBorrow_deref_preserves
       (by rw [State.update_set_ne_root S_l.Ω _ v₂ hne, hupd]; rfl)
       hty
       ((Hole.uniqueAbsIn_set h₀ S_l.Ω (.var x) _).mpr huniq), hag₀⟩
-
-theorem ResolvePlace.imm_cases_of_not_mut {Ω : State} {p : Place} {h : Hole}
-    (hres : ResolvePlace Ω .imm p h)
-    (hnotMut : ¬ ResolvePlace Ω .mut p h) :
-    h.insideSharedValue = Bool.true ∨
-    (∃ p' h_bor ℓ τ v, p = .deref p' ∧ ResolvePlaceIn Ω .imm p' h_bor ∧
-      Ω.lookup h_bor = some (.borrowShr ℓ τ) ∧ Ω.lookup h = some (.loanShr ℓ v)) := by
-  refine @ResolvePlace.rec Ω
-    (fun k p h _ => k = .imm → ¬ ResolvePlace Ω .mut p h →
-      h.insideSharedValue = Bool.true ∨
-      (∃ p' h_bor ℓ τ v, p = .deref p' ∧ ResolvePlaceIn Ω .imm p' h_bor ∧
-        Ω.lookup h_bor = some (.borrowShr ℓ τ) ∧ Ω.lookup h = some (.loanShr ℓ v)))
-    (fun k p h _ => k = .imm → ¬ ResolvePlaceIn Ω .mut p h →
-      h.insideSharedValue = Bool.true ∨
-      (∃ p' h_bor ℓ τ v, p = .deref p' ∧ ResolvePlaceIn Ω .imm p' h_bor ∧
-        Ω.lookup h_bor = some (.borrowShr ℓ τ) ∧ Ω.lookup h = some (.loanShr ℓ v)))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ .imm p h hres rfl hnotMut
-  · intro _ _ _ hdom _ hnotMut
-    exact False.elim (hnotMut (.base hdom))
-  · intro _ _ _ _ _ _ hlook' ih hk hnotMut
-    rcases ih hk (fun hp_mut => hnotMut (.projPairFst hp_mut hlook')) with h_in | ⟨_, _, _, _, _, _, _, _, hlook_loan⟩
-    · exact Or.inl (by simp [Hole.insideSharedValue, h_in])
-    · rw [hlook'] at hlook_loan; cases hlook_loan
-  · intro _ _ _ _ _ _ hlook' hfst ih hk hnotMut
-    rcases ih hk (fun hp_mut => hnotMut (.projPairSnd hp_mut hlook' hfst)) with h_in | ⟨_, _, _, _, _, _, _, _, hlook_loan⟩
-    · exact Or.inl (by simp [Hole.insideSharedValue, h_in])
-    · rw [hlook'] at hlook_loan; cases hlook_loan
-  · intro _ _ _ _ _ _ hlook' ih hk hnotMut
-    rcases ih hk (fun hp_mut => hnotMut (.projSumLeft hp_mut hlook')) with h_in | ⟨_, _, _, _, _, _, _, _, hlook_loan⟩
-    · exact Or.inl (by simp [Hole.insideSharedValue, h_in])
-    · rw [hlook'] at hlook_loan; cases hlook_loan
-  · intro _ _ _ _ _ _ hlook' ih hk hnotMut
-    rcases ih hk (fun hp_mut => hnotMut (.projSumRight hp_mut hlook')) with h_in | ⟨_, _, _, _, _, _, _, _, hlook_loan⟩
-    · exact Or.inl (by simp [Hole.insideSharedValue, h_in])
-    · rw [hlook'] at hlook_loan; cases hlook_loan
-  · intro _ _ _ _ _ _ _ hlook' ih hk hnotMut
-    rcases ih hk (fun hp_mut => hnotMut (.derefMutBorrow (Or.inr rfl) hp_mut hlook')) with h_in | ⟨_, _, _, _, _, _, _, _, hlook_loan⟩
-    · exact Or.inl (by simp [Hole.insideSharedValue, h_in])
-    · rw [hlook'] at hlook_loan; cases hlook_loan
-  · intro p' h' _ ℓ τ v' hp' hlook_bor hlook_loan _ _ _
-    exact Or.inr ⟨p', h', ℓ, τ, v', rfl, hp', hlook_bor, hlook_loan⟩
-  · intro _ _ _ _ ih hk hnotMut
-    exact ih hk (fun hp_mut => hnotMut (.sub hp_mut))
-  · intro _ _ _ _ _ _ _ _ _
-    exact Or.inl (by simp [Hole.insideSharedValue, ValStep.isShared])
 
 theorem ResolvePlace.imm_of_mut {Ω : State} {p : Place} {h : Hole}
     (hres : ResolvePlace Ω .mut p h) : ResolvePlace Ω .imm p h := by

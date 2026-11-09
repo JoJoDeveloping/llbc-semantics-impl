@@ -154,15 +154,6 @@ theorem ReorgEnv.preserves_rel {prog_hllc : HLLC.Prog}
   | endAbstraction _ hA hrel_vals happly huniqA =>
     exact ReorgEnv.endAbstraction_preserves_rel hS_l hrel hA hrel_vals happly huniqA
 
-/-- Unconditional Lemma C.3 (`ReorgEnv.preserves_rel_holds`). -/
-theorem ReorgEnv.preserves_rel_holds {prog_hllc : HLLC.Prog}
-    {S_l S_r S'_r : EnvState}
-    (hS_l : S_l.SemWF prog_hllc)
-    (hrel : StateRelEnv S_l S_r)
-    (hreorg : ReorgEnv .llbcPlus S_r S'_r) :
-    ∃ S'_l, ReorgEnv .llbcPlus S_l S'_l ∧ StateRelEnv S'_l S'_r :=
-  ReorgEnv.preserves_rel hS_l hrel hreorg
-
 /-- Unconditional preservation of `StateRelEnv` across `ReorgStarEnv .llbcPlus`. -/
 theorem ReorgStarEnv.preserves_rel {prog_hllc : HLLC.Prog}
     {S_l S_r S'_r : EnvState}
@@ -176,29 +167,5 @@ theorem ReorgStarEnv.preserves_rel {prog_hllc : HLLC.Prog}
     obtain ⟨S₁_l, hhead_l, hrel₁⟩ := ReorgEnv.preserves_rel hS_l hrel hhead
     obtain ⟨S'_l, htail_l, hrel'⟩ := ih (hhead_l.preserves_semWF hS_l) hrel₁
     exact ⟨S'_l, .step hhead_l htail_l, hrel'⟩
-
-/-- Mode conversion: any `ReorgEnv m S S'` holds in `.llbcSharp`. -/
-theorem ReorgEnv.to_llbcSharp {m : SymMode} {S S' : EnvState}
-    (h : ReorgEnv m S S') : ReorgEnv .llbcSharp S S' :=
-  h.mono_mode (fun _ => Or.inr rfl)
-
-/-- Mode-polymorphic corollary of `ReorgEnv.preserves_rel`. -/
-theorem ReorgEnv.preserves_rel_of_mode {prog_hllc : HLLC.Prog}
-    {m : SymMode} {S_l S_r S'_r : EnvState}
-    (hS_l : S_l.SemWF prog_hllc)
-    (hrel : StateRelEnv S_l S_r)
-    (hreorg : ReorgEnv m S_r S'_r) :
-    ∃ S'_l, ReorgEnv .llbcPlus S_l S'_l ∧ StateRelEnv S'_l S'_r :=
-  ReorgEnv.preserves_rel hS_l hrel hreorg.to_llbcPlus
-
-/-- Corollary of `ReorgEnv.preserves_rel` for `ReorgEnv .llbcSharp`. -/
-theorem ReorgEnv.preserves_rel_llbcSharp {prog_hllc : HLLC.Prog}
-    {S_l S_r S'_r : EnvState}
-    (hS_l : S_l.SemWF prog_hllc)
-    (hrel : StateRelEnv S_l S_r)
-    (hreorg : ReorgEnv .llbcSharp S_r S'_r) :
-    ∃ S'_l, ReorgEnv .llbcSharp S_l S'_l ∧ StateRelEnv S'_l S'_r := by
-  obtain ⟨S'_l, hreorg_l, hrel'⟩ := ReorgEnv.preserves_rel hS_l hrel hreorg.to_llbcPlus
-  exact ⟨S'_l, hreorg_l.to_llbcSharp, hrel'⟩
 
 end LeanDev.LLBCSharp

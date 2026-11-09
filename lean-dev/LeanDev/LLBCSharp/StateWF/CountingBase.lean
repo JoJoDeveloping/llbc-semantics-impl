@@ -94,10 +94,6 @@ def fLoanAny (ℓ : Loan) : Val → Nat
     if ℓ == ℓ' then 1 else 0
   | _ => 0
 
-def fSym (σ : SymId) : Val → Nat
-  | .sym σ' _ => if σ == σ' then 1 else 0
-  | _ => 0
-
 theorem Val.treeSum_borMut_eq (ℓ : Loan) (u : Val) :
     u.treeSum (fBorMut ℓ) = u.countBorrowMut ℓ := by
   induction u <;> simp_all [Val.treeSum, fBorMut, Val.countBorrowMut]
@@ -177,20 +173,6 @@ theorem Val.containsLoan_iff_treeSum_fLoanAny (v : Val) (ℓ : Loan) :
   | lit _ | bot | sym _ _ | ignored _ =>
     simp [Val.containsLoan, Val.treeSum, fLoanAny]
 
-theorem Val.containsSym_iff_treeSum_fSym (v : Val) (σ : SymId) :
-    v.containsSym σ = Bool.true ↔ 1 ≤ v.treeSum (fSym σ) := by
-  induction v with
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.containsSym, Bool.or_eq_true, Val.treeSum, ih₀, ih₁]
-    omega
-  | left v₀ _ ih | right v₀ _ ih | borrowMut _ v₀ ih | loanShr _ v₀ ih =>
-    simpa [Val.containsSym, Val.treeSum, fSym] using ih
-  | sym σ' _ =>
-    simp only [Val.containsSym, Val.treeSum, fSym]
-    cases (σ == σ') <;> simp
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
-    simp [Val.containsSym, Val.treeSum, fSym]
-
 def State.AnyValTree (f : Val → Nat) (Ω : State) : Prop :=
   (∃ id u, Ω id = some u ∧ 1 ≤ u.treeSum f) ∨
   (∃ A ∈ Ω.abs, ∃ u ∈ A.vals, 1 ≤ u.treeSum f)
@@ -216,17 +198,6 @@ theorem State.containsLoan_iff_anyValTree (Ω : State) (ℓ : Loan) :
   · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
     · exact Or.inl ⟨id, u, hid, (Val.containsLoan_iff_treeSum_fLoanAny u ℓ).mpr hu⟩
     · exact Or.inr ⟨A, hA, u, hu, (Val.containsLoan_iff_treeSum_fLoanAny u ℓ).mpr hc⟩
-
-theorem State.containsSym_iff_anyValTree (Ω : State) (σ : SymId) :
-    Ω.containsSym σ ↔ Ω.AnyValTree (fSym σ) := by
-  simp only [State.containsSym, State.AnyValTree, RegionAbs.containsSym, List.any_eq_true]
-  constructor
-  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
-    · exact Or.inl ⟨id, u, hid, (Val.containsSym_iff_treeSum_fSym u σ).mp hu⟩
-    · exact Or.inr ⟨A, hA, u, hu, (Val.containsSym_iff_treeSum_fSym u σ).mp hc⟩
-  · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, u, hu, hc⟩)
-    · exact Or.inl ⟨id, u, hid, (Val.containsSym_iff_treeSum_fSym u σ).mpr hu⟩
-    · exact Or.inr ⟨A, hA, u, hu, (Val.containsSym_iff_treeSum_fSym u σ).mpr hc⟩
 
 theorem State.containsLoanShr_iff_anyValTree (Ω : State) (ℓ : Loan) :
     Ω.containsLoanShr ℓ ↔ Ω.AnyValTree (fLoanShr ℓ) := by
@@ -1051,23 +1022,6 @@ theorem AtMostOneOf.of_move_to_set {cnt : Val → Nat} (hadd : ValStepAdditive c
   | succ n =>
     obtain ⟨hu1, hz₁⟩ := hamo.zero_of_update_pos hadd hlook hupd huniq (by omega) hw_h
     exact AtMostOneOf.of_zero_set hz₁ id (by omega)
-
-theorem AtMostOneOf.of_move_to_pushAbs {cnt : Val → Nat} (hadd : ValStepAdditive cnt)
-    {Ω Ω₁ : State} {h : Hole} {u w_h : Val} {A : RegionAbs}
-    (hamo : AtMostOneOf cnt Ω)
-    (hlook : Ω.lookup h = some u)
-    (hupd : Ω.update h w_h = some Ω₁)
-    (huniq : h.UniqueAbsIn Ω)
-    (hw_h : cnt w_h = 0)
-    (hA : listSumCnt cnt A.vals ≤ cnt u) :
-    AtMostOneOf cnt (Ω₁.pushAbs A) := by
-  cases hcu : cnt u with
-  | zero =>
-    have h₁ := hamo.of_update_le hadd hlook hupd huniq (by omega)
-    exact h₁.of_pushAbs_zero (by omega)
-  | succ n =>
-    obtain ⟨hu1, hz₁⟩ := hamo.zero_of_update_pos hadd hlook hupd huniq (by omega) hw_h
-    exact AtMostOneOf.of_zero_pushAbs hz₁ (by omega)
 
 theorem AtMostOneOf.of_erase_pushAbsList {cnt : Val → Nat}
     {Ω : State} {id : Ident} {u : Val} {As : List RegionAbs}

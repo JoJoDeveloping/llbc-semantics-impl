@@ -190,39 +190,6 @@ theorem StepEvalStmt.mono_div {m : LangMode} {prog : Prog} {n : Nat} {Ω : State
     StepEvalStmt m prog k Ω s .div := by
   rcases h.of_le hle with h' | h' <;> exact h'
 
-/-- Alias for `StepEvalStmt.mono_div`. -/
-abbrev StepEvalStmt.antimono_div := @StepEvalStmt.mono_div
-
-/-- Upward monotonicity for unit return outcomes `.done .unit Ω'`. -/
-theorem StepEvalStmt.mono_unit {m : LangMode} {prog : Prog} {n : Nat} {Ω Ω' : State} {s : Stmt}
-    (h : StepEvalStmt m prog n Ω s (.done .unit Ω')) {k : Nat} (hle : n ≤ k) :
-    StepEvalStmt m prog k Ω s (.done .unit Ω') :=
-  h.mono_done hle
-
-/-- Upward monotonicity for function return outcomes `.done .ret Ω'`. -/
-theorem StepEvalStmt.mono_ret {m : LangMode} {prog : Prog} {n : Nat} {Ω Ω' : State} {s : Stmt}
-    (h : StepEvalStmt m prog n Ω s (.done .ret Ω')) {k : Nat} (hle : n ≤ k) :
-    StepEvalStmt m prog k Ω s (.done .ret Ω') :=
-  h.mono_done hle
-
-/-- Upward monotonicity for panic outcomes `.done .panic Ω'`. -/
-theorem StepEvalStmt.mono_panic {m : LangMode} {prog : Prog} {n : Nat} {Ω Ω' : State} {s : Stmt}
-    (h : StepEvalStmt m prog n Ω s (.done .panic Ω')) {k : Nat} (hle : n ≤ k) :
-    StepEvalStmt m prog k Ω s (.done .panic Ω') :=
-  h.mono_done hle
-
-/-- Upward monotonicity for break outcomes `.done (.brk i) Ω'`. -/
-theorem StepEvalStmt.mono_brk {m : LangMode} {prog : Prog} {n : Nat} {Ω Ω' : State} {s : Stmt} {i : Nat}
-    (h : StepEvalStmt m prog n Ω s (.done (.brk i) Ω')) {k : Nat} (hle : n ≤ k) :
-    StepEvalStmt m prog k Ω s (.done (.brk i) Ω') :=
-  h.mono_done hle
-
-/-- Upward monotonicity for continue outcomes `.done (.cont i) Ω'`. -/
-theorem StepEvalStmt.mono_cont {m : LangMode} {prog : Prog} {n : Nat} {Ω Ω' : State} {s : Stmt} {i : Nat}
-    (h : StepEvalStmt m prog n Ω s (.done (.cont i) Ω')) {k : Nat} (hle : n ≤ k) :
-    StepEvalStmt m prog k Ω s (.done (.cont i) Ω') :=
-  h.mono_done hle
-
 /-- Combined monotonicity of `LLBC` step-indexed evaluation:
     - If `res = .div`, fuel can be decreased (`k ≤ n`).
     - If `res ≠ .div` (covering all terminating outcomes: `.unit`, `.ret`, `.panic`, `.brk i`, `.cont i`),
@@ -232,15 +199,5 @@ theorem StepEvalStmt.mono {m : LangMode} {prog : Prog} {n k : Nat} {Ω : State} 
     (res = .div → k ≤ n → StepEvalStmt m prog k Ω s .div) ∧
     (res ≠ .div → n ≤ k → StepEvalStmt m prog k Ω s res) :=
   ⟨fun hdiv hle => (hdiv ▸ h).mono_div hle, fun hne hle => h.mono_of_ne_div hne hle⟩
-
-/-- Match-based form of `StepEvalStmt.mono`. -/
-theorem StepEvalStmt.mono_match {m : LangMode} {prog : Prog} {n k : Nat} {Ω : State} {s : Stmt} {res : StepResult}
-    (h : StepEvalStmt m prog n Ω s res) :
-    match res with
-    | .div => k ≤ n → StepEvalStmt m prog k Ω s .div
-    | .done r Ω' => n ≤ k → StepEvalStmt m prog k Ω s (.done r Ω') := by
-  cases res with
-  | div => exact fun hle => h.mono_div hle
-  | done r Ω' => exact fun hle => h.mono_done hle
 
 end LeanDev.LLBC

@@ -9,133 +9,28 @@ namespace LeanDev.LLBCSharp
 
 /-! ## 1. Program-Parameterized Typed Logical Relations (`TypedProgValRel`, `TypedEvalEquiv`) -/
 
-def TypedProgValRel (prog : HLLC.Prog) : HLLC.Ty → HLLC.Val → HLLC.Val → Prop
-  | .bool, v₀, v₁ => v₀ = v₁ ∧ HLLC.ValHasType prog v₀ .bool
-  | .int, v₀, v₁ => v₀ = v₁ ∧ HLLC.ValHasType prog v₀ .int
-  | .unit, v₀, v₁ => v₀ = v₁ ∧ HLLC.ValHasType prog v₀ .unit
-  | .pair τ₀ τ₁, v₀, v₁ =>
-      ∃ a₀ b₀ a₁ b₁, v₀ = .pair a₀ b₀ ∧ v₁ = .pair a₁ b₁ ∧
-        TypedProgValRel prog τ₀ a₀ a₁ ∧ TypedProgValRel prog τ₁ b₀ b₁
-  | .sum τ₀ τ₁, v₀, v₁ =>
-      (∃ a₀ a₁, v₀ = .inl a₀ ∧ v₁ = .inl a₁ ∧ TypedProgValRel prog τ₀ a₀ a₁) ∨
-      (∃ b₀ b₁, v₀ = .inr b₀ ∧ v₁ = .inr b₁ ∧ TypedProgValRel prog τ₁ b₀ b₁)
-  | .fn τ_arg τ_ret, f₀, f₁ =>
-      (∃ x₀ b₀, f₀ = .lam x₀ b₀) ∧ (∃ x₁ b₁, f₁ = .lam x₁ b₁) ∧
-      (∀ va m₀ res₀, TypedProgValRel prog τ_arg va va → res₀ ≠ .div →
-        HLLC.StepEval prog m₀ (.app (.val f₀) (.val va)) res₀ →
-        ∃ m₁, HLLC.StepEval prog m₁ (.app (.val f₁) (.val va)) res₀ ∧
-          (∀ o, res₀ = .val o → TypedProgValRel prog τ_ret o o)) ∧
-      (∀ va m₁ res₁, TypedProgValRel prog τ_arg va va → res₁ ≠ .div →
-        HLLC.StepEval prog m₁ (.app (.val f₁) (.val va)) res₁ →
-        ∃ m₀, HLLC.StepEval prog m₀ (.app (.val f₀) (.val va)) res₁ ∧
-          (∀ o, res₁ = .val o → TypedProgValRel prog τ_ret o o))
+abbrev TypedProgValRel := ProgValRel
 
-theorem TypedProgValRel.diag_iff_progValRel {prog : HLLC.Prog} {τ : HLLC.Ty} {v : HLLC.Val} :
-    TypedProgValRel prog τ v v ↔ ProgValRel prog τ v v := by
-  induction τ generalizing v with
-  | bool | int | unit => exact Iff.rfl
-  | pair _ _ ih₀ ih₁ =>
-    constructor
-    · rintro ⟨a₀, b₀, a₁, b₁, rfl, heq, h₀, h₁⟩; cases heq; exact ⟨a₀, b₀, a₀, b₀, rfl, rfl, ih₀.mp h₀, ih₁.mp h₁⟩
-    · rintro ⟨a₀, b₀, a₁, b₁, rfl, heq, h₀, h₁⟩; cases heq; exact ⟨a₀, b₀, a₀, b₀, rfl, rfl, ih₀.mpr h₀, ih₁.mpr h₁⟩
-  | sum _ _ ih₀ ih₁ =>
-    constructor
-    · rintro (⟨a₀, a₁, rfl, heq, ha⟩ | ⟨b₀, b₁, rfl, heq, hb⟩)
-      · cases heq; exact .inl ⟨a₀, a₀, rfl, rfl, ih₀.mp ha⟩
-      · cases heq; exact .inr ⟨b₀, b₀, rfl, rfl, ih₁.mp hb⟩
-    · rintro (⟨a₀, a₁, rfl, heq, ha⟩ | ⟨b₀, b₁, rfl, heq, hb⟩)
-      · cases heq; exact .inl ⟨a₀, a₀, rfl, rfl, ih₀.mpr ha⟩
-      · cases heq; exact .inr ⟨b₀, b₀, rfl, rfl, ih₁.mpr hb⟩
-  | fn _ _ ih_arg ih_ret =>
-    constructor
-    · rintro ⟨hl₀, hl₁, hf, hb⟩
-      exact ⟨hl₀, hl₁, .refl v,
-        fun va m₀ r₀ hva hne hev => let ⟨m₁, hs, ho⟩ := hf va m₀ r₀ (ih_arg.mpr hva) hne hev; ⟨m₁, hs, fun o h => ih_ret.mp (ho o h)⟩,
-        fun va m₁ r₁ hva hne hev => let ⟨m₀, hs, ho⟩ := hb va m₁ r₁ (ih_arg.mpr hva) hne hev; ⟨m₀, hs, fun o h => ih_ret.mp (ho o h)⟩⟩
-    · rintro ⟨hl₀, hl₁, _, hf, hb⟩
-      exact ⟨hl₀, hl₁,
-        fun va m₀ r₀ hva hne hev => let ⟨m₁, hs, ho⟩ := hf va m₀ r₀ (ih_arg.mp hva) hne hev; ⟨m₁, hs, fun o h => ih_ret.mpr (ho o h)⟩,
-        fun va m₁ r₁ hva hne hev => let ⟨m₀, hs, ho⟩ := hb va m₁ r₁ (ih_arg.mp hva) hne hev; ⟨m₀, hs, fun o h => ih_ret.mpr (ho o h)⟩⟩
-
-theorem ProgValRel.to_typedProgValRel {prog : HLLC.Prog} {τ : HLLC.Ty} {v₀ v₁ : HLLC.Val}
-    (h : ProgValRel prog τ v₀ v₁) : TypedProgValRel prog τ v₀ v₁ := by
-  induction τ generalizing v₀ v₁ with
-  | bool | int | unit => exact h
-  | pair _ _ ih₀ ih₁ => obtain ⟨a₀, b₀, a₁, b₁, rfl, rfl, h₀, h₁⟩ := h; exact ⟨a₀, b₀, a₁, b₁, rfl, rfl, ih₀ h₀, ih₁ h₁⟩
-  | sum _ _ ih₀ ih₁ =>
-    rcases h with ⟨a₀, a₁, rfl, rfl, ha⟩ | ⟨b₀, b₁, rfl, rfl, hb⟩
-    · exact .inl ⟨a₀, a₁, rfl, rfl, ih₀ ha⟩
-    · exact .inr ⟨b₀, b₁, rfl, rfl, ih₁ hb⟩
-  | fn _ _ _ _ =>
-    obtain ⟨hl₀, hl₁, _, hf, hb⟩ := h
-    exact ⟨hl₀, hl₁,
-      fun va m₀ r₀ hva hne hev => let ⟨m₁, hs, ho⟩ := hf va m₀ r₀ (TypedProgValRel.diag_iff_progValRel.mp hva) hne hev
-        ⟨m₁, hs, fun o h => TypedProgValRel.diag_iff_progValRel.mpr (ho o h)⟩,
-      fun va m₁ r₁ hva hne hev => let ⟨m₀, hs, ho⟩ := hb va m₁ r₁ (TypedProgValRel.diag_iff_progValRel.mp hva) hne hev
-        ⟨m₀, hs, fun o h => TypedProgValRel.diag_iff_progValRel.mpr (ho o h)⟩⟩
-
-theorem TypedProgValRel.symm {prog τ v₀ v₁} (h : TypedProgValRel prog τ v₀ v₁) : TypedProgValRel prog τ v₁ v₀ := by
-  induction τ generalizing v₀ v₁ with
-  | bool | int | unit => obtain ⟨rfl, ht⟩ := h; exact ⟨rfl, ht⟩
-  | pair _ _ ih₀ ih₁ => obtain ⟨a₀, b₀, a₁, b₁, rfl, rfl, h₀, h₁⟩ := h; exact ⟨a₁, b₁, a₀, b₀, rfl, rfl, ih₀ h₀, ih₁ h₁⟩
-  | sum _ _ ih₀ ih₁ =>
-    rcases h with ⟨a₀, a₁, rfl, rfl, ha⟩ | ⟨b₀, b₁, rfl, rfl, hb⟩
-    · exact .inl ⟨a₁, a₀, rfl, rfl, ih₀ ha⟩
-    · exact .inr ⟨b₁, b₀, rfl, rfl, ih₁ hb⟩
-  | fn _ _ _ _ => exact ⟨h.2.1, h.1, h.2.2.2, h.2.2.1⟩
-
-theorem TypedProgValRel.trans {prog τ v₀ v₁ v₂}
-    (h₀ : TypedProgValRel prog τ v₀ v₁) (h₁ : TypedProgValRel prog τ v₁ v₂) : TypedProgValRel prog τ v₀ v₂ := by
-  induction τ generalizing v₀ v₁ v₂ with
-  | bool | int | unit => obtain ⟨rfl, ht⟩ := h₀; obtain ⟨rfl, _⟩ := h₁; exact ⟨rfl, ht⟩
-  | pair _ _ ih₀ ih₁ =>
-    obtain ⟨_, _, _, _, rfl, rfl, ha₀, hb₀⟩ := h₀; obtain ⟨_, _, _, _, heq, rfl, ha₁, hb₁⟩ := h₁
-    cases heq; exact ⟨_, _, _, _, rfl, rfl, ih₀ ha₀ ha₁, ih₁ hb₀ hb₁⟩
-  | sum _ _ ih₀ ih₁ =>
-    rcases h₀ with ⟨_, _, rfl, rfl, ha₀⟩ | ⟨_, _, rfl, rfl, hb₀⟩ <;>
-    rcases h₁ with ⟨_, _, heq, rfl, ha₁⟩ | ⟨_, _, heq, rfl, hb₁⟩ <;> cases heq
-    · exact .inl ⟨_, _, rfl, rfl, ih₀ ha₀ ha₁⟩
-    · exact .inr ⟨_, _, rfl, rfl, ih₁ hb₀ hb₁⟩
-  | fn _ _ _ _ =>
-    exact ⟨h₀.1, h₁.2.1,
-      fun va m₀ r₀ hva hne hev => let ⟨m₁, hs₁, _⟩ := h₀.2.2.1 va m₀ r₀ hva hne hev; h₁.2.2.1 va m₁ r₀ hva hne hs₁,
-      fun va m₂ r₂ hva hne hev => let ⟨m₁, hs₁, _⟩ := h₁.2.2.2 va m₂ r₂ hva hne hev; h₀.2.2.2 va m₁ r₂ hva hne hs₁⟩
-
-theorem TypedProgValRel.eq_and_hasType_of_hasNoFn {prog τ v₀ v₁}
-    (h : TypedProgValRel prog τ v₀ v₁) (hnf : hllcTyHasNoFn τ = Bool.true) :
-    v₀ = v₁ ∧ HLLC.ValHasType [] v₀ τ ∧ HLLC.ValHasType prog v₀ τ := by
-  induction τ generalizing v₀ v₁ with
-  | bool => obtain ⟨rfl, hv⟩ := h; cases hv with | litBool b => exact ⟨rfl, .litBool b, .litBool b⟩
-  | int => obtain ⟨rfl, hv⟩ := h; cases hv with | litInt n => exact ⟨rfl, .litInt n, .litInt n⟩
-  | unit => obtain ⟨rfl, hv⟩ := h; cases hv; exact ⟨rfl, .litUnit, .litUnit⟩
-  | pair _ _ ih₀ ih₁ =>
-    simp only [hllcTyHasNoFn, Bool.and_eq_true] at hnf
-    obtain ⟨_, _, _, _, rfl, rfl, h₀, h₁⟩ := h
-    obtain ⟨rfl, e₀, p₀⟩ := ih₀ h₀ hnf.1; obtain ⟨rfl, e₁, p₁⟩ := ih₁ h₁ hnf.2
-    exact ⟨rfl, .pair e₀ e₁, .pair p₀ p₁⟩
-  | sum _ _ ih₀ ih₁ =>
-    simp only [hllcTyHasNoFn, Bool.and_eq_true] at hnf
-    rcases h with ⟨_, _, rfl, rfl, ha⟩ | ⟨_, _, rfl, rfl, hb⟩
-    · obtain ⟨rfl, ea, pa⟩ := ih₀ ha hnf.1; exact ⟨rfl, .inl ea, .inl pa⟩
-    · obtain ⟨rfl, eb, pb⟩ := ih₁ hb hnf.2; exact ⟨rfl, .inr eb, .inr pb⟩
-  | fn _ _ _ _ => simp [hllcTyHasNoFn] at hnf
-
-theorem TypedProgValRel.of_valHasType_firstOrder {prog} (hprog : HLLC.ProgWellTyped prog)
-    {τ v} (hfo : hllcTyFirstOrder τ = Bool.true) (hv : HLLC.ValHasType prog v τ) :
-    TypedProgValRel prog τ v v :=
-  (ProgValRel.of_valHasType_firstOrder hprog hfo hv).to_typedProgValRel
-
-theorem TypedProgValRel.of_valRel_firstOrder {prog τ v₀ v₁}
-    (hfo : hllcTyFirstOrder τ = Bool.true) (h : ValRel τ v₀ v₁) : TypedProgValRel prog τ v₀ v₁ :=
-  (ProgValRel.of_valRel_firstOrder hfo h).to_typedProgValRel
-
-theorem TypedProgValRel.refl_of_hasNoLam {prog τ v}
-    (hv : HLLC.ValHasType prog v τ) (hnl : hllcValHasNoLam v = Bool.true) : TypedProgValRel prog τ v v :=
-  (ProgValRel.refl_of_hasNoLam hv hnl).to_typedProgValRel
-
-theorem TypedProgValRel.refl_of_valSynthLams {prog τ v}
-    (hv : HLLC.ValHasType prog v τ) (hs : ValSynthLams v = Bool.true) : TypedProgValRel prog τ v v :=
-  (ProgValRel.refl_of_valSynthLams hv hs).to_typedProgValRel
+theorem TypedProgValRel.symm {prog τ v₀ v₁} (h : TypedProgValRel prog τ v₀ v₁) :
+    TypedProgValRel prog τ v₁ v₀ := ProgValRel.symm h
+theorem TypedProgValRel.trans {prog τ v₀ v₁ v₂} (h₀ : TypedProgValRel prog τ v₀ v₁)
+    (h₁ : TypedProgValRel prog τ v₁ v₂) : TypedProgValRel prog τ v₀ v₂ := ProgValRel.trans h₀ h₁
+theorem TypedProgValRel.eq_and_hasType_of_hasNoFn {prog τ v₀ v₁} (h : TypedProgValRel prog τ v₀ v₁)
+    (hnf : hllcTyHasNoFn τ = Bool.true) : v₀ = v₁ ∧ HLLC.ValHasType [] v₀ τ ∧ HLLC.ValHasType prog v₀ τ :=
+  ProgValRel.eq_and_hasType_of_hasNoFn h hnf
+theorem TypedProgValRel.of_valHasType_firstOrder {prog} (hprog : HLLC.ProgWellTyped prog) {τ v}
+    (hfo : hllcTyFirstOrder τ = Bool.true) (hv : HLLC.ValHasType prog v τ) : TypedProgValRel prog τ v v :=
+  ProgValRel.of_valHasType_firstOrder hprog hfo hv
+theorem TypedProgValRel.refl_of_hasNoFn {prog τ v} (hv : HLLC.ValHasType prog v τ)
+    (hnf : hllcTyHasNoFn τ = Bool.true) : TypedProgValRel prog τ v v := ProgValRel.refl_of_hasNoFn hv hnf
+theorem TypedProgValRel.of_closureSemWF {prog τ_arg τ_ret f₀ f₁}
+    (harg_nf : hllcTyHasNoFn τ_arg = Bool.true) (hret_nf : hllcTyHasNoFn τ_ret = Bool.true)
+    (hwf : ClosureSemWF τ_arg τ_ret f₀) (hlam₁ : ∃ x₁ b₁, f₁ = .lam x₁ b₁) (hcl : ClosureEquiv f₀ f₁) :
+    TypedProgValRel prog (.fn τ_arg τ_ret) f₀ f₁ := ProgValRel.of_closureSemWF harg_nf hret_nf hwf hlam₁ hcl
+theorem TypedProgValRel.refl_of_hasNoLam {prog τ v} (hv : HLLC.ValHasType prog v τ)
+    (hnl : hllcValHasNoLam v = Bool.true) : TypedProgValRel prog τ v v := ProgValRel.refl_of_hasNoLam hv hnl
+theorem TypedProgValRel.refl_of_valSynthLams {prog τ v} (hv : HLLC.ValHasType prog v τ)
+    (hs : ValSynthLams v = Bool.true) : TypedProgValRel prog τ v v := ProgValRel.refl_of_valSynthLams hv hs
 
 structure TypedEvalEquiv (prog : HLLC.Prog) (τ : HLLC.Ty) (e₀ e₁ : HLLC.Expr) : Prop where
   panic_iff : (∃ m, HLLC.StepEval prog m e₀ .panic) ↔ (∃ m, HLLC.StepEval prog m e₁ .panic)
@@ -143,13 +38,6 @@ structure TypedEvalEquiv (prog : HLLC.Prog) (τ : HLLC.Ty) (e₀ e₁ : HLLC.Exp
     ∃ m₁ v₁, HLLC.StepEval prog m₁ e₁ (.val v₁) ∧ TypedProgValRel prog τ v₀ v₁
   val_bwd : ∀ m₁ v₁, HLLC.StepEval prog m₁ e₁ (.val v₁) →
     ∃ m₀ v₀, HLLC.StepEval prog m₀ e₀ (.val v₀) ∧ TypedProgValRel prog τ v₀ v₁
-
-theorem TypedEvalEquiv.refl_of_hasType_firstOrder {prog τ e}
-    (hprog : HLLC.ProgWellTyped prog) (hfo : hllcTyFirstOrder τ = Bool.true)
-    (ht : HLLC.HasType prog [] e τ) : TypedEvalEquiv prog τ e e where
-  panic_iff := Iff.rfl
-  val_fwd m v hev := ⟨m, v, hev, .of_valHasType_firstOrder hprog hfo (stepEval_valHasType hprog ht hev)⟩
-  val_bwd m v hev := ⟨m, v, hev, .of_valHasType_firstOrder hprog hfo (stepEval_valHasType hprog ht hev)⟩
 
 theorem TypedEvalEquiv.symm {prog τ e₀ e₁} (h : TypedEvalEquiv prog τ e₀ e₁) : TypedEvalEquiv prog τ e₁ e₀ where
   panic_iff := h.panic_iff.symm
@@ -168,577 +56,40 @@ theorem TypedEvalEquiv.trans {prog τ e₀ e₁ e₂}
     obtain ⟨m₀, v₀, hev₀, hr₀⟩ := h₀.val_bwd m₁ v₁ hev₁
     exact ⟨m₀, v₀, hev₀, hr₀.trans hr₁⟩
 
-theorem HLLCValEquiv.eq_of_valHasType_hasNoFn {prog v₀ v₁ τ}
-    (hv : HLLC.ValHasType prog v₀ τ) (hrel : HLLCValEquiv v₀ v₁) (hnf : hllcTyHasNoFn τ = Bool.true) :
-    v₀ = v₁ := by
-  induction τ generalizing v₀ v₁ with
-  | bool | int | unit => cases hv <;> cases hrel <;> rfl
-  | pair _ _ ih₀ ih₁ =>
-    simp only [hllcTyHasNoFn, Bool.and_eq_true] at hnf
-    cases hv with | pair t₀ t₁ => cases hrel with | pair r₀ r₁ => rw [ih₀ t₀ r₀ hnf.1, ih₁ t₁ r₁ hnf.2]
-  | sum _ _ ih₀ ih₁ =>
-    simp only [hllcTyHasNoFn, Bool.and_eq_true] at hnf
-    cases hv with
-    | inl t₀ => cases hrel with | inl r₀ => rw [ih₀ t₀ r₀ hnf.1]
-    | inr t₁ => cases hrel with | inr r₁ => rw [ih₁ t₁ r₁ hnf.2]
-  | fn _ _ _ _ => simp [hllcTyHasNoFn] at hnf
-
-theorem TypedEvalEquiv.to_evalEquiv_of_hasNoFn {prog τ e₀ e₁}
-    (h : TypedEvalEquiv prog τ e₀ e₁) (hnf : hllcTyHasNoFn τ = Bool.true) : EvalEquiv prog e₀ e₁ := by
-  refine ⟨fun m₀ res₀ hne hev => ?_, fun m₁ res₁ hne hev => ?_⟩
-  · cases res₀ with
-    | div => exact False.elim (hne rfl)
-    | panic => obtain ⟨m₁, hp⟩ := h.panic_iff.mp ⟨m₀, hev⟩; exact ⟨m₁, .panic, hp, .panic⟩
-    | val v₀ =>
-      obtain ⟨m₁, v₁, hv₁, hr⟩ := h.val_fwd m₀ v₀ hev
-      obtain ⟨rfl, _⟩ := hr.eq_and_hasType_of_hasNoFn hnf
-      exact ⟨m₁, .val v₀, hv₁, .refl nofun⟩
-  · cases res₁ with
-    | div => exact False.elim (hne rfl)
-    | panic => obtain ⟨m₀, hp⟩ := h.panic_iff.mpr ⟨m₁, hev⟩; exact ⟨m₀, .panic, hp, .panic⟩
-    | val v₁ =>
-      obtain ⟨m₀, v₀, hv₀, hr⟩ := h.val_bwd m₁ v₁ hev
-      obtain ⟨rfl, _⟩ := hr.eq_and_hasType_of_hasNoFn hnf
-      exact ⟨m₀, .val v₀, hv₀, .refl nofun⟩
-
-theorem TypedEvalEquiv.of_evalEquiv_hasNoFn {prog τ e₀ e₁}
-    (hprog : HLLC.ProgWellTyped prog) (hnf : hllcTyHasNoFn τ = Bool.true)
-    (ht₀ : HLLC.HasType prog [] e₀ τ) (hev : EvalEquiv prog e₀ e₁) : TypedEvalEquiv prog τ e₀ e₁ where
-  panic_iff := ⟨fun ⟨m, hp⟩ => by obtain ⟨m', _, hp', hr⟩ := hev.1 m .panic nofun hp; cases hr; exact ⟨m', hp'⟩,
-    fun ⟨m, hp⟩ => by obtain ⟨m', _, hp', hr⟩ := hev.2 m .panic nofun hp; cases hr; exact ⟨m', hp'⟩⟩
-  val_fwd m₀ v₀ hv₀ := by
-    obtain ⟨m₁, _, hv₁, hr⟩ := hev.1 m₀ (.val v₀) nofun hv₀; cases hr with | val hrel =>
-    have hty₀ := stepEval_valHasType hprog ht₀ hv₀
-    obtain rfl := hrel.eq_of_valHasType_hasNoFn hty₀ hnf
-    exact ⟨m₁, v₀, hv₁, .of_valHasType_firstOrder hprog (hllcTyFirstOrder_of_hasNoFn hnf) hty₀⟩
-  val_bwd m₁ v₁ hv₁ := by
-    obtain ⟨m₀, _, hv₀, hr⟩ := hev.2 m₁ (.val v₁) nofun hv₁; cases hr with | val hrel =>
-    have hty₀ := stepEval_valHasType hprog ht₀ hv₀
-    obtain rfl := hrel.eq_of_valHasType_hasNoFn hty₀ hnf
-    exact ⟨m₀, _, hv₀, .of_valHasType_firstOrder hprog (hllcTyFirstOrder_of_hasNoFn hnf) hty₀⟩
-
-theorem TypedEvalEquiv.of_evalEquiv_hasNoFn_right {prog τ e₀ e₁}
-    (hprog : HLLC.ProgWellTyped prog) (hnf : hllcTyHasNoFn τ = Bool.true)
-    (ht₁ : HLLC.HasType prog [] e₁ τ) (hev : EvalEquiv prog e₀ e₁) : TypedEvalEquiv prog τ e₀ e₁ :=
-  (TypedEvalEquiv.of_evalEquiv_hasNoFn hprog hnf ht₁ hev.symm).symm
-
-/-! ## 2. Exact Result Equivalence (`StepEquiv`) and Beta/Tuple/`bindValSyms` Bridges -/
-
-def StepEquiv (prog : HLLC.Prog) (e₀ e₁ : HLLC.Expr) : Prop :=
-  (∀ m res, res ≠ .div → HLLC.StepEval prog m e₀ res → ∃ m', HLLC.StepEval prog m' e₁ res) ∧
-  (∀ m res, res ≠ .div → HLLC.StepEval prog m e₁ res → ∃ m', HLLC.StepEval prog m' e₀ res)
-
-theorem StepEquiv.refl (prog : HLLC.Prog) (e : HLLC.Expr) : StepEquiv prog e e :=
-  ⟨fun m _ _ h => ⟨m, h⟩, fun m _ _ h => ⟨m, h⟩⟩
-
-theorem StepEquiv.of_eq {prog : HLLC.Prog} {e₀ e₁ : HLLC.Expr} (h : e₀ = e₁) : StepEquiv prog e₀ e₁ :=
-  h ▸ StepEquiv.refl prog e₀
-
-theorem StepEquiv.symm {prog e₀ e₁} (h : StepEquiv prog e₀ e₁) : StepEquiv prog e₁ e₀ := ⟨h.2, h.1⟩
-
-theorem StepEquiv.trans {prog e₀ e₁ e₂} (h₀ : StepEquiv prog e₀ e₁) (h₁ : StepEquiv prog e₁ e₂) :
-    StepEquiv prog e₀ e₂ :=
-  ⟨fun m r hne hs => let ⟨m', hs'⟩ := h₀.1 m r hne hs; h₁.1 m' r hne hs',
-   fun m r hne hs => let ⟨m', hs'⟩ := h₁.2 m r hne hs; h₀.2 m' r hne hs'⟩
-
-theorem StepEquiv.to_evalEquiv {prog e₀ e₁} (h : StepEquiv prog e₀ e₁) : EvalEquiv prog e₀ e₁ :=
-  ⟨fun m r hne hs => let ⟨m', hs'⟩ := h.1 m r hne hs; ⟨m', r, hs', .refl hne⟩,
-   fun m r hne hs => let ⟨m', hs'⟩ := h.2 m r hne hs; ⟨m', r, hs', .refl hne⟩⟩
-
-theorem TypedEvalEquiv.of_stepEquiv {prog τ e₀ e₁}
-    (hprog : HLLC.ProgWellTyped prog) (hfo : hllcTyFirstOrder τ = Bool.true)
-    (ht : HLLC.HasType prog [] e₀ τ ∨ HLLC.HasType prog [] e₁ τ)
-    (hs : StepEquiv prog e₀ e₁) : TypedEvalEquiv prog τ e₀ e₁ where
-  panic_iff := ⟨fun ⟨m, hp⟩ => hs.1 m .panic nofun hp, fun ⟨m, hp⟩ => hs.2 m .panic nofun hp⟩
-  val_fwd m₀ v₀ hv₀ := by
-    obtain ⟨m₁, hv₁⟩ := hs.1 m₀ (.val v₀) nofun hv₀
-    have hty : HLLC.ValHasType prog v₀ τ := ht.elim (fun h => stepEval_valHasType hprog h hv₀)
-      (fun h => stepEval_valHasType hprog h hv₁)
-    exact ⟨m₁, v₀, hv₁, .of_valHasType_firstOrder hprog hfo hty⟩
-  val_bwd m₁ v₁ hv₁ := by
-    obtain ⟨m₀, hv₀⟩ := hs.2 m₁ (.val v₁) nofun hv₁
-    have hty : HLLC.ValHasType prog v₁ τ := ht.elim (fun h => stepEval_valHasType hprog h hv₀)
-      (fun h => stepEval_valHasType hprog h hv₁)
-    exact ⟨m₀, v₁, hv₀, .of_valHasType_firstOrder hprog hfo hty⟩
-
-theorem StepEquiv.letIn_of_stepEval_val {prog : HLLC.Prog} {m₀ : Nat}
-    {x : Var} {e₁ k : HLLC.Expr} {hv : HLLC.Val}
-    (he₁ : HLLC.StepEval prog m₀ e₁ (.val hv)) :
-    StepEquiv prog (.letIn x e₁ k) (k.subst x hv) := by
-  refine ⟨fun m res hne hev => ?_, fun m res hne hev => ?_⟩
-  · cases hev with
-    | zero => exact False.elim (hne rfl)
-    | letVal he₁' he₂ =>
-      injection stepEval_det_nondiv he₁' he₁ nofun nofun with hv_eq; subst hv_eq; exact ⟨_, he₂⟩
-    | letAbort he₁' habort =>
-      have heq := stepEval_det_nondiv he₁' he₁ hne nofun; subst heq; cases habort
-  · exact ⟨(m₀ + m) + 1, .letVal (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ (m + 1)) he₁ nofun)
-      (by simpa [Nat.add_assoc] using HLLC.StepEval.mono_fuel (by omega : m ≤ m₀ + m + 1) hev hne)⟩
-
-theorem StepEquiv.substMany_letIn_of_stepEval_val {prog : HLLC.Prog} {m₀ : Nat}
-    {x : Var} {e₁ k : HLLC.Expr} {ρ : HLLCEnv} {hv : HLLC.Val}
-    (he₁ : HLLC.StepEval prog m₀ (e₁.substMany ρ) (.val hv)) :
-    StepEquiv prog ((HLLC.Expr.letIn x e₁ k).substMany ρ) (k.substMany (ρ.set x hv)) := by
-  rw [Expr.substMany_letIn, ← Expr.subst_substMany_erase]
-  exact StepEquiv.letIn_of_stepEval_val he₁
-
-theorem StepEquiv.substMany_letIn_of_evalPure (prog : HLLC.Prog)
-    {x : Var} {e₁ k : HLLC.Expr} {ρ : HLLCEnv} {hv : HLLC.Val}
-    (he₁ : EvalPureHLLC (e₁.substMany ρ) (some hv)) :
-    StepEquiv prog ((HLLC.Expr.letIn x e₁ k).substMany ρ) (k.substMany (ρ.set x hv)) := by
-  cases he₁ with
-  | val hs => exact StepEquiv.substMany_letIn_of_stepEval_val (HLLC.StepEval.prog_weaken_empty (prog := prog) hs)
-
-theorem StepEquiv.substMany_letTuple {prog : HLLC.Prog} :
-    ∀ (xs : List Var) (vs : List HLLC.Val) {m₀ : Nat} {e_tup body : HLLC.Expr}
-      {ρ : HLLCEnv} {tmpBase : Nat},
-      HLLC.StepEval prog m₀ (e_tup.substMany ρ) (.val (mkTupleVal vs)) →
-      xs.length = vs.length →
-      (∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j) →
-      (∀ j, tmpBase ≤ j → body.hasVar (tmpVar j) = Bool.false) →
-      StepEquiv prog ((letTuple xs e_tup body tmpBase).substMany ρ)
-        (body.substMany (ρ.setList (xs.zip vs)))
-  | [], [], _, _, body, ρ, tmpBase, he_tup, _, _, hbody => by
-    dsimp [letTuple, HLLCEnv.setList]
-    have h₁ := StepEquiv.substMany_letIn_of_stepEval_val (x := tmpVar tmpBase) (k := body) he_tup
-    rwa [Expr.substMany_set_of_hasVar_false (hbody tmpBase (Nat.le_refl _))] at h₁
-  | [x], [v], _, _, body, ρ, tmpBase, he_tup, _, _, _ => by
-    dsimp [letTuple, mkTupleVal, HLLCEnv.setList] at he_tup ⊢
-    exact StepEquiv.substMany_letIn_of_stepEval_val he_tup
-  | x :: x₁ :: rx, v :: v₁ :: rv, _, e_tup, body, ρ, tmpBase, he_tup, hlen, hxs, hbody => by
-    dsimp [letTuple, mkTupleVal] at he_tup ⊢
-    let t := tmpVar tmpBase
-    let v_tl := mkTupleVal (v₁ :: rv)
-    have h₁ := StepEquiv.substMany_letIn_of_stepEval_val (x := t)
-      (k := .letIn x (.fst (.var t)) (letTuple (x₁ :: rx) (.snd (.var t)) body (tmpBase + 1))) he_tup
-    have hfst : HLLC.StepEval prog 1 (((HLLC.Expr.fst (.var t)).substMany (ρ.set t (.pair v v_tl)))) (.val v) := by
-      rw [Expr.substMany_fst, Expr.substMany_var_of_lookup?_some (hv := .pair v v_tl) (by simp)]
-      exact .fstVal (.val 0 _)
-    have h₂ := StepEquiv.substMany_letIn_of_stepEval_val (x := x)
-      (k := letTuple (x₁ :: rx) (.snd (.var t)) body (tmpBase + 1)) hfst
-    let ρ₁ := (ρ.set t (.pair v v_tl)).set x v
-    have hxt : t ≠ x := (hxs x (.head _) tmpBase (Nat.le_refl _)).symm
-    have hsnd : HLLC.StepEval prog 1 (((HLLC.Expr.snd (.var t)).substMany ρ₁)) (.val v_tl) := by
-      rw [Expr.substMany_snd, Expr.substMany_var_of_lookup?_some (hv := .pair v v_tl) (by simp [ρ₁, hxt])]
-      exact .sndVal (.val 0 _)
-    have h₃ := StepEquiv.substMany_letTuple (x₁ :: rx) (v₁ :: rv) (tmpBase := tmpBase + 1) hsnd
-      (Nat.succ.inj hlen) (fun y hy j hj => hxs y (.tail _ hy) j (by omega)) (fun j hj => hbody j (by omega))
-    have heq_body : body.substMany (ρ₁.setList ((x₁ :: rx).zip (v₁ :: rv))) =
-        body.substMany ((ρ.set x v).setList ((x₁ :: rx).zip (v₁ :: rv))) := by
-      refine Expr.substMany_congr_lookup (fun y hy => HLLCEnv.lookup?_setList_congr ?_)
-      have hyt : y ≠ t := fun h => by subst h; rw [hbody tmpBase (Nat.le_refl _)] at hy; cases hy
-      simp [ρ₁, hyt]
-    rw [heq_body] at h₃
-    exact (h₁.trans h₂).trans h₃
-  | [], _ :: _, _, _, _, _, _, _, hlen, _, _ => by simp at hlen
-  | _ :: _, [], _, _, _, _, _, _, hlen, _, _ => by simp at hlen
-  | [_], _ :: _ :: _, _, _, _, _, _, _, hlen, _, _ => by simp at hlen
-  | _ :: _ :: _, [_], _, _, _, _, _, _, hlen, _, _ => by simp at hlen
-
-theorem StepEquiv.substMany_bindValSyms {prog : HLLC.Prog} {v : Val} {hv : HLLC.Val}
-    {m₀ : Nat} {e k : HLLC.Expr} {ρ : HLLCEnv}
-    (he : HLLC.StepEval prog m₀ (e.substMany ρ) (.val hv))
-    (hshape : ValLiveAgree v hv hv)
-    (hno_sym : ∀ σ ∈ v.allSyms, e.hasVar (symVar σ) = Bool.false) :
-    StepEquiv prog ((bindValSyms v e k).substMany ρ) (k.substMany (bindValSymsEnv v hv ρ)) := by
-  induction v generalizing hv m₀ e k ρ with
-  | sym σ _ => dsimp [bindValSyms, bindValSymsEnv]; exact StepEquiv.substMany_letIn_of_stepEval_val he
-  | pair v₀ v₁ ih₀ ih₁ =>
-    cases hshape with | @pair _ _ hv₀ hv₁ _ _ hs₀ hs₁ =>
-    dsimp [bindValSyms, bindValSymsEnv]
-    have he₀ : HLLC.StepEval prog (m₀ + 1) (((HLLC.Expr.fst e).substMany ρ)) (.val hv₀) := by
-      rw [Expr.substMany_fst]; exact .fstVal (HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ 1) he nofun)
-    have h_step₀ := ih₀ he₀ hs₀ (fun σ h => hno_sym σ (by simp [Val.allSyms, h])) (k := bindValSyms v₁ (.snd e) k)
-    let ρ₀ := bindValSymsEnv v₀ hv₀ ρ
-    have he_eq : e.substMany ρ₀ = e.substMany ρ :=
-      Expr.substMany_congr_lookup fun y hy => lookup?_bindValSymsEnv_of_not_mem_allSyms v₀ hv₀ ρ fun σ hσ heq => by
-        subst heq; rw [hno_sym σ (by simp [Val.allSyms, hσ])] at hy; cases hy
-    have he₁ : HLLC.StepEval prog (m₀ + 1) (((HLLC.Expr.snd e).substMany ρ₀)) (.val hv₁) := by
-      rw [Expr.substMany_snd, he_eq]; exact .sndVal (HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ 1) he nofun)
-    exact h_step₀.trans (ih₁ he₁ hs₁ (fun σ h => hno_sym σ (by simp [Val.allSyms, h])))
-  | left v _ ih =>
-    cases hshape with | @left _ _ hv₀ _ hs =>
-    dsimp [bindValSyms, bindValSymsEnv]
-    let em := HLLC.Expr.matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic
-    have hem : HLLC.StepEval prog (m₀ + 1) (em.substMany ρ) (.val hv₀) := by
-      simp only [em, Expr.substMany_matchSum, Expr.substMany_panic,
-        Expr.substMany_var_of_lookup?_none (by simp : (ρ.erase (tmpVar 0)).lookup? (tmpVar 0) = none)]
-      exact .matchInl (HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ 1) he nofun)
-        (by simpa [HLLC.Expr.subst] using HLLC.StepEval.val m₀ hv₀)
-    exact ih hem hs fun σ h => by
-      have hs₀ := hno_sym σ (by simpa [Val.allSyms] using h)
-      simp [HLLC.Expr.hasVar, hs₀, beq_false_of_ne (symVar_ne_tmpVar σ 0).symm]
-  | right v _ ih =>
-    cases hshape with | @right _ _ hv₀ _ hs =>
-    dsimp [bindValSyms, bindValSymsEnv]
-    let em := HLLC.Expr.matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0))
-    have hem : HLLC.StepEval prog (m₀ + 1) (em.substMany ρ) (.val hv₀) := by
-      simp only [em, Expr.substMany_matchSum, Expr.substMany_panic,
-        Expr.substMany_var_of_lookup?_none (by simp : (ρ.erase (tmpVar 0)).lookup? (tmpVar 0) = none)]
-      exact .matchInr (HLLC.StepEval.mono_fuel (Nat.le_add_right m₀ 1) he nofun)
-        (by simpa [HLLC.Expr.subst] using HLLC.StepEval.val m₀ hv₀)
-    exact ih hem hs fun σ h => by
-      have hs₀ := hno_sym σ (by simpa [Val.allSyms] using h)
-      simp [HLLC.Expr.hasVar, hs₀, beq_false_of_ne (symVar_ne_tmpVar σ 0).symm]
-  | borrowMut _ v ih =>
-    cases hshape with | borrowMut _ hs => exact ih he hs fun σ h => hno_sym σ (by simpa [Val.allSyms] using h)
-  | loanShr _ v ih =>
-    cases hshape with | loanShr _ hs => exact ih he hs fun σ h => hno_sym σ (by simpa [Val.allSyms] using h)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact .refl prog _
+/-! ## 2. `TypedEvalEquiv` from `StepEquiv` -/
 
 /-! ## 3. `ClosedSim` Fundamental Evaluation Theorem for `TypedProgValRel` -/
 
-mutual
-  theorem ClosedSim.symm_typed {prog LB} (hLB : LamSimSpec (TypedProgValRel prog) LB)
-      {Δ e₀ e₁ τ m} (h : ClosedSim prog (TypedProgValRel prog) LB Δ e₀ e₁ τ m) :
-      ClosedSim prog (TypedProgValRel prog) LB Δ e₁ e₀ τ m := by
-    cases h with
-    | val hr hm => exact .val hr.symm hm.symm
-    | var hlk hs => exact .var hlk hs
-    | panic => exact .panic
-    | unop he hop hs => exact .unop (he.symm_typed hLB) hop hs
-    | binop ha hb hop hs => exact .binop (ha.symm_typed hLB) (hb.symm_typed hLB) hop hs
-    | pair ha hb hs => exact .pair (ha.symm_typed hLB) (hb.symm_typed hLB) hs
-    | fst he hs => exact .fst (he.symm_typed hLB) hs
-    | snd he hs => exact .snd (he.symm_typed hLB) hs
-    | inl he hs => exact .inl (he.symm_typed hLB) hs
-    | inr he hs => exact .inr (he.symm_typed hLB) hs
-    | ite hc ht he => exact .ite (hc.symm_typed hLB) (ht.symm_typed hLB) (he.symm_typed hLB)
-    | letIn ha hb => exact .letIn (ha.symm_typed hLB) (hb.symm_typed hLB)
-    | matchSum hs hl hr => exact .matchSum (hs.symm_typed hLB) (hl.symm_typed hLB) (hr.symm_typed hLB)
-    | loop hi hb => exact .loop (hi.symm_typed hLB) (hb.symm_typed hLB)
-    | app hf ha hs => exact .app (hf.symm_typed hLB) (ha.symm_typed hLB) hs
-    | lam hb hs => exact .lam (hLB.symm hb) hs
-    | call hf hp hret ha hs => exact .call hf hp hret (ha.symm_typed hLB) hs
+theorem ClosedSim.typedEvalEquiv {prog LB e₀ e₁ τ m} (hLB : LamSimSpec prog LB)
+    (h : ClosedSim prog LB [] e₀ e₁ τ m) : TypedEvalEquiv prog τ e₀ e₁ := by
+  have h' : ClosedSim prog LB [] e₁ e₀ τ m := h.symm hLB
+  refine ⟨⟨fun ⟨n₀, hp₀⟩ => ?_, fun ⟨n₁, hp₁⟩ => ?_⟩, fun n₀ v₀ hv₀ => ?_, fun n₁ v₁ hv₁ => ?_⟩
+  · obtain ⟨m₁, _, hp₁, hr⟩ := h.stepEval hLB n₀ e₀ hp₀ nofun
+    obtain ⟨_, rfl⟩ := hr.eq_panic_of_abort trivial nofun; exact ⟨m₁ + 1, hp₁⟩
+  · obtain ⟨m₀, _, hp₀, hr⟩ := h'.stepEval hLB n₁ e₁ hp₁ nofun
+    obtain ⟨_, rfl⟩ := hr.eq_panic_of_abort trivial nofun; exact ⟨m₀ + 1, hp₀⟩
+  · obtain ⟨m₁, _, hv₁, hr⟩ := h.stepEval hLB n₀ e₀ hv₀ nofun
+    obtain ⟨v₁, rfl, hrel, _⟩ := hr.val_inv; exact ⟨m₁ + 1, v₁, hv₁, hrel⟩
+  · obtain ⟨m₀, _, hv₀, hr⟩ := h'.stepEval hLB n₁ e₁ hv₁ nofun
+    obtain ⟨v₀, rfl, hrel, _⟩ := hr.val_inv; exact ⟨m₀ + 1, v₀, hv₀, hrel.symm⟩
 
-  theorem ClosedSimArgs.symm_typed {prog LB} (hLB : LamSimSpec (TypedProgValRel prog) LB)
-      {Δ es₀ es₁ τs} (h : ClosedSimArgs prog (TypedProgValRel prog) LB Δ es₀ es₁ τs) :
-      ClosedSimArgs prog (TypedProgValRel prog) LB Δ es₁ es₀ τs := by
-    cases h with
-    | nil => exact .nil
-    | cons he hes => exact .cons (he.symm_typed hLB) (hes.symm_typed hLB)
-end
+abbrev TypedProgLamSim := ProgLamSim
+abbrev lamSimSpec_typedProg := @lamSimSpec_prog
 
-private theorem ClosedSimRes.val_inv_t {V τ m v₀ res₁} (hr : ClosedSimRes V τ m (.val v₀) res₁) :
-    ∃ v₁, res₁ = .val v₁ ∧ V τ v₀ v₁ ∧ m.Holds v₀ v₁ := by
-  cases res₁ with | val v₁ => exact ⟨v₁, rfl, hr⟩ | panic => cases hr | div => cases hr
-
-private theorem ClosedSimRes.eq_panic_of_abort_t {V τ m res₀ res₁}
-    (hr : ClosedSimRes V τ m res₀ res₁) (hab : res₀.isAbort) (hne : res₀ ≠ .div) :
-    res₀ = .panic ∧ res₁ = .panic := by
-  cases res₀ with
-  | val _ => cases hab
-  | div => exact False.elim (hne rfl)
-  | panic => cases res₁ with | panic => exact ⟨rfl, rfl⟩ | val _ => cases hr | div => cases hr
-
-private theorem ClosedSimRes.ne_div_right_t {V τ m res₀ res₁} (hr : ClosedSimRes V τ m res₀ res₁) :
-    res₁ ≠ .div := by rintro rfl; cases res₀ <;> cases hr
-
-private theorem TypedProgValRel.evalUnOp {prog op τ_in τ_out v₀ v₁ v'}
-    (hut : HLLC.UnOpHasType op τ_in τ_out) (hv : TypedProgValRel prog τ_in v₀ v₁)
-    (hop : HLLC.evalUnOp op v₀ = some v') :
-    HLLC.evalUnOp op v₁ = some v' ∧ TypedProgValRel prog τ_out v' v' := by
-  cases hut <;> obtain ⟨rfl, _⟩ := hv.eq_and_hasType_of_hasNoFn rfl
-  · exact match v₀, hop with | .lit (.int k), rfl => ⟨rfl, rfl, .litInt _⟩
-  · exact match v₀, hop with | .lit (.bool b), rfl => ⟨rfl, rfl, .litBool _⟩
-
-private theorem TypedProgValRel.evalBinOp {prog op τ₀ τ₁ τ_out a₀ a₁ b₀ b₁ v'}
-    (hbt : HLLC.BinOpHasType op τ₀ τ₁ τ_out)
-    (ha : TypedProgValRel prog τ₀ a₀ a₁) (hb : TypedProgValRel prog τ₁ b₀ b₁)
-    (hop : HLLC.evalBinOp op a₀ b₀ = some v') :
-    HLLC.evalBinOp op a₁ b₁ = some v' ∧ TypedProgValRel prog τ_out v' v' := by
-  cases hbt <;> obtain ⟨rfl, _⟩ := ha.eq_and_hasType_of_hasNoFn rfl <;>
-    obtain ⟨rfl, _⟩ := hb.eq_and_hasType_of_hasNoFn rfl
-  · exact match a₀, b₀, hop with | .lit (.int _), .lit (.int _), rfl => ⟨rfl, rfl, .litInt _⟩
-  · exact match a₀, b₀, hop with | .lit (.int _), .lit (.int _), rfl => ⟨rfl, rfl, .litInt _⟩
-  · exact match a₀, b₀, hop with | .lit (.int _), .lit (.int _), rfl => ⟨rfl, rfl, .litInt _⟩
-  · exact match a₀, b₀, hop with | .lit (.int _), .lit (.int _), rfl => ⟨rfl, rfl, .litBool _⟩
-  · exact match a₀, b₀, hop with | .lit (.int _), .lit (.int _), rfl => ⟨rfl, rfl, .litBool _⟩
-
-private theorem ClosedSimArgs.stepEval_val_eq_t {prog LB} {n args₀ args₁ τs vs₀}
-    (ha : ClosedSimArgs prog (TypedProgValRel prog) LB [] args₀ args₁ τs)
-    (hargs : HLLC.StepEvalArgs prog (n + 1) args₀ (.inr vs₀))
-    (ih : ∀ e₀ ∈ args₀, ∀ e₁ τ res₀, ClosedSim prog (TypedProgValRel prog) LB [] e₀ e₁ τ .eq →
-      HLLC.StepEval prog (n + 1) e₀ res₀ → res₀ ≠ .div →
-      ∃ m₁ res₁, HLLC.StepEval prog (m₁ + 1) e₁ res₁ ∧ ClosedSimRes (TypedProgValRel prog) τ .eq res₀ res₁) :
-    List.Forall₂ (fun τ w => TypedProgValRel prog τ w w) τs vs₀ ∧
-      ∃ m₁, HLLC.StepEvalArgs prog (m₁ + 1) args₁ (.inr vs₀) := by
-  induction args₀ generalizing args₁ τs vs₀ with
-  | nil => cases ha; cases hargs with | nil _ => exact ⟨.nil, 0, .nil 0⟩
-  | cons e₀ es₀ ihes =>
-    cases ha with | cons he hes => cases hargs with | consVal he₀ hes₀ =>
-      obtain ⟨m₁, res₁, he₁, hr₁⟩ := ih _ List.mem_cons_self _ _ _ he he₀ nofun
-      obtain ⟨_, rfl, hv₁, hmeq⟩ := hr₁.val_inv_t; cases hmeq
-      obtain ⟨hvs, m₂, hes₁⟩ := ihes hes hes₀ (fun e hm => ih e (List.mem_cons_of_mem _ hm))
-      exact ⟨.cons hv₁ hvs, m₁ + m₂ + 1, .consVal (HLLC.StepEval.mono_fuel (by omega) he₁ nofun)
-        (HLLC.StepEvalArgs.mono_fuel (by omega) hes₁ nofun)⟩
-
-private theorem ClosedSimArgs.stepEval_abort_t {prog LB} {n args₀ args₁ τs res₀}
-    (ha : ClosedSimArgs prog (TypedProgValRel prog) LB [] args₀ args₁ τs)
-    (hargs : HLLC.StepEvalArgs prog (n + 1) args₀ (.inl res₀)) (hne : res₀ ≠ .div)
-    (ih : ∀ e₀ ∈ args₀, ∀ e₁ τ r₀, ClosedSim prog (TypedProgValRel prog) LB [] e₀ e₁ τ .eq →
-      HLLC.StepEval prog (n + 1) e₀ r₀ → r₀ ≠ .div →
-      ∃ m₁ r₁, HLLC.StepEval prog (m₁ + 1) e₁ r₁ ∧ ClosedSimRes (TypedProgValRel prog) τ .eq r₀ r₁) :
-    res₀ = .panic ∧ ∃ m₁, HLLC.StepEvalArgs prog (m₁ + 1) args₁ (.inl .panic) := by
-  induction args₀ generalizing args₁ τs with
-  | nil => cases hargs
-  | cons e₀ es₀ ihes =>
-    cases ha with | cons he hes =>
-      cases hargs with
-      | consAbortHead he₀ hab =>
-        obtain ⟨m₁, res₁, he₁, hr₁⟩ := ih _ List.mem_cons_self _ _ _ he he₀ hne
-        obtain ⟨rfl, rfl⟩ := hr₁.eq_panic_of_abort_t hab hne; exact ⟨rfl, m₁, .consAbortHead he₁ trivial⟩
-      | consAbortTail he₀ hes₀ =>
-        obtain ⟨m₁, res₁, he₁, hr₁⟩ := ih _ List.mem_cons_self _ _ _ he he₀ nofun
-        obtain ⟨_, rfl, _, _⟩ := hr₁.val_inv_t
-        obtain ⟨rfl, m₂, hes₁⟩ := ihes hes hes₀ (fun e hm => ih e (List.mem_cons_of_mem _ hm))
-        exact ⟨rfl, m₁ + m₂ + 1, .consAbortTail (HLLC.StepEval.mono_fuel (by omega) he₁ nofun)
-          (HLLC.StepEvalArgs.mono_fuel (by omega) hes₁ nofun)⟩
-
-theorem ClosedSim.stepEval_typed {prog LB} (hLB : LamSimSpec (TypedProgValRel prog) LB)
-    (n : Nat) (e₀ : HLLC.Expr) {e₁ : HLLC.Expr} {τ : HLLC.Ty} {m : ValMask} {res₀ : HLLC.Result}
-    (h : ClosedSim prog (TypedProgValRel prog) LB [] e₀ e₁ τ m)
-    (hev : HLLC.StepEval prog n e₀ res₀) (hne : res₀ ≠ .div) :
-    ∃ m₁ res₁, HLLC.StepEval prog (m₁ + 1) e₁ res₁ ∧ ClosedSimRes (TypedProgValRel prog) τ m res₀ res₁ := by
-  have mono {j : Nat} (K : Nat) {e : HLLC.Expr} {r : HLLC.Result} (hle : j ≤ K) (hr : r ≠ .div)
-      (hs : HLLC.StepEval prog j e r) : HLLC.StepEval prog K e r := HLLC.StepEval.mono_fuel hle hs hr
-  match n, e₀ with
-  | 0, _ => cases hev; exact False.elim (hne rfl)
-  | k + 1, .val _ => cases h with | val hv hm => cases hev with | val _ _ => exact ⟨0, .val _, .val 0 _, hv, hm⟩
-  | k + 1, .var _ => cases h with | var hlk _ => cases hlk
-  | k + 1, .panic => cases h with | panic => cases hev with | panic _ => exact ⟨0, .panic, .panic 0, trivial⟩
-  | k + 1, .unop _ _ => cases h with | unop he hut hs => cases hev with
-    | unopVal ha₀ hop =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ nofun
-      obtain ⟨_, rfl, hva, _⟩ := hra.val_inv_t; obtain ⟨hop₁, hvo⟩ := hva.evalUnOp hut hop
-      exact ⟨ma, .val _, .unopVal ha₁ hop₁, hvo, hs _ _ rfl⟩
-    | unopAbort ha₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ hne
-      obtain ⟨rfl, rfl⟩ := hra.eq_panic_of_abort_t hab hne; exact ⟨ma, .panic, .unopAbort ha₁ trivial, trivial⟩
-  | k + 1, .binop _ _ _ => cases h with | binop ha hb hbt hs => cases hev with
-    | binopVal ha₀ hb₀ hop =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha ha₀ nofun; obtain ⟨_, rfl, hva, _⟩ := hra.val_inv_t
-      obtain ⟨mb, _, hb₁, hrb⟩ := stepEval_typed hLB (k + 1) _ hb hb₀ nofun; obtain ⟨_, rfl, hvb, _⟩ := hrb.val_inv_t
-      obtain ⟨hop₁, hvo⟩ := hva.evalBinOp hbt hvb hop
-      exact ⟨ma + mb + 1, .val _, .binopVal (mono _ (by omega) nofun ha₁) (mono _ (by omega) nofun hb₁) hop₁, hvo, hs _ _ rfl⟩
-    | binopAbortLeft ha₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha ha₀ hne
-      obtain ⟨rfl, rfl⟩ := hra.eq_panic_of_abort_t hab hne; exact ⟨ma, .panic, .binopAbortLeft ha₁ trivial, trivial⟩
-    | binopAbortRight ha₀ hb₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha ha₀ nofun; obtain ⟨_, rfl, _, _⟩ := hra.val_inv_t
-      obtain ⟨mb, _, hb₁, hrb⟩ := stepEval_typed hLB (k + 1) _ hb hb₀ hne; obtain ⟨rfl, rfl⟩ := hrb.eq_panic_of_abort_t hab hne
-      exact ⟨ma + mb + 1, .panic, .binopAbortRight (mono _ (by omega) nofun ha₁) (mono _ (by omega) nofun hb₁) trivial, trivial⟩
-  | k + 1, .pair _ _ => cases h with | pair ha hb hs => cases hev with
-    | pairVal ha₀ hb₀ =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha ha₀ nofun; obtain ⟨_, rfl, hva, hma⟩ := hra.val_inv_t
-      obtain ⟨mb, _, hb₁, hrb⟩ := stepEval_typed hLB (k + 1) _ hb hb₀ nofun; obtain ⟨_, rfl, hvb, hmb⟩ := hrb.val_inv_t
-      exact ⟨ma + mb + 1, .val _, .pairVal (mono _ (by omega) nofun ha₁) (mono _ (by omega) nofun hb₁),
-        ⟨_, _, _, _, rfl, rfl, hva, hvb⟩, hs _ _ _ _ hma hmb⟩
-    | pairAbortLeft ha₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha ha₀ hne
-      obtain ⟨rfl, rfl⟩ := hra.eq_panic_of_abort_t hab hne; exact ⟨ma, .panic, .pairAbortLeft ha₁ trivial, trivial⟩
-    | pairAbortRight ha₀ hb₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha ha₀ nofun; obtain ⟨_, rfl, _, _⟩ := hra.val_inv_t
-      obtain ⟨mb, _, hb₁, hrb⟩ := stepEval_typed hLB (k + 1) _ hb hb₀ hne; obtain ⟨rfl, rfl⟩ := hrb.eq_panic_of_abort_t hab hne
-      exact ⟨ma + mb + 1, .panic, .pairAbortRight (mono _ (by omega) nofun ha₁) (mono _ (by omega) nofun hb₁) trivial, trivial⟩
-  | k + 1, .fst _ => cases h with | fst he hs => cases hev with
-    | fstVal ha₀ =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ nofun; obtain ⟨_, rfl, hva, hma⟩ := hra.val_inv_t
-      obtain ⟨_, _, _, _, h₀, rfl, ha, _⟩ := hva; cases h₀; exact ⟨ma, .val _, .fstVal ha₁, ha, hs _ _ hma.1⟩
-    | fstAbort ha₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ hne
-      obtain ⟨rfl, rfl⟩ := hra.eq_panic_of_abort_t hab hne; exact ⟨ma, .panic, .fstAbort ha₁ trivial, trivial⟩
-  | k + 1, .snd _ => cases h with | snd he hs => cases hev with
-    | sndVal ha₀ =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ nofun; obtain ⟨_, rfl, hva, hma⟩ := hra.val_inv_t
-      obtain ⟨_, _, _, _, h₀, rfl, _, hb⟩ := hva; cases h₀; exact ⟨ma, .val _, .sndVal ha₁, hb, hs _ _ hma.2⟩
-    | sndAbort ha₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ hne
-      obtain ⟨rfl, rfl⟩ := hra.eq_panic_of_abort_t hab hne; exact ⟨ma, .panic, .sndAbort ha₁ trivial, trivial⟩
-  | k + 1, .inl _ => cases h with | inl he hs => cases hev with
-    | inlVal ha₀ =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ nofun; obtain ⟨_, rfl, hva, hma⟩ := hra.val_inv_t
-      exact ⟨ma, .val _, .inlVal ha₁, .inl ⟨_, _, rfl, rfl, hva⟩, hs _ _ hma⟩
-    | inlAbort ha₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ hne
-      obtain ⟨rfl, rfl⟩ := hra.eq_panic_of_abort_t hab hne; exact ⟨ma, .panic, .inlAbort ha₁ trivial, trivial⟩
-  | k + 1, .inr _ => cases h with | inr he hs => cases hev with
-    | inrVal ha₀ =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ nofun; obtain ⟨_, rfl, hva, hma⟩ := hra.val_inv_t
-      exact ⟨ma, .val _, .inrVal ha₁, .inr ⟨_, _, rfl, rfl, hva⟩, hs _ _ hma⟩
-    | inrAbort ha₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ he ha₀ hne
-      obtain ⟨rfl, rfl⟩ := hra.eq_panic_of_abort_t hab hne; exact ⟨ma, .panic, .inrAbort ha₁ trivial, trivial⟩
-  | k + 1, .ite _ _ _ => cases h with | ite hc ht he => cases hev with
-    | iteTrue hc₀ ht₀ =>
-      obtain ⟨mc, _, hc₁, hrc⟩ := stepEval_typed hLB (k + 1) _ hc hc₀ nofun; obtain ⟨_, rfl, ⟨rfl, _⟩, _⟩ := hrc.val_inv_t
-      obtain ⟨mt, res₁, ht₁, hrt⟩ := stepEval_typed hLB (k + 1) _ ht ht₀ hne
-      exact ⟨mc + mt + 1, res₁, .iteTrue (mono _ (by omega) nofun hc₁) (mono _ (by omega) hrt.ne_div_right_t ht₁), hrt⟩
-    | iteFalse hc₀ he₀ =>
-      obtain ⟨mc, _, hc₁, hrc⟩ := stepEval_typed hLB (k + 1) _ hc hc₀ nofun; obtain ⟨_, rfl, ⟨rfl, _⟩, _⟩ := hrc.val_inv_t
-      obtain ⟨me, res₁, he₁, hre⟩ := stepEval_typed hLB (k + 1) _ he he₀ hne
-      exact ⟨mc + me + 1, res₁, .iteFalse (mono _ (by omega) nofun hc₁) (mono _ (by omega) hre.ne_div_right_t he₁), hre⟩
-    | iteAbort hc₀ hab =>
-      obtain ⟨mc, _, hc₁, hrc⟩ := stepEval_typed hLB (k + 1) _ hc hc₀ hne
-      obtain ⟨rfl, rfl⟩ := hrc.eq_panic_of_abort_t hab hne; exact ⟨mc, .panic, .iteAbort hc₁ trivial, trivial⟩
-  | k + 1, .letIn _ _ _ => cases h with | letIn ha hb => cases hev with
-    | letVal ha₀ hb₀ =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha ha₀ nofun; obtain ⟨_, rfl, hva, hma⟩ := hra.val_inv_t
-      obtain ⟨mb, res₁, hb₁, hrb⟩ := stepEval_typed hLB (k + 1) _ (hb.subst hLB hva hma) hb₀ hne
-      exact ⟨ma + mb + 1, res₁, .letVal (mono _ (by omega) nofun ha₁) (mono _ (by omega) hrb.ne_div_right_t hb₁), hrb⟩
-    | letAbort ha₀ hab =>
-      obtain ⟨ma, _, ha₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha ha₀ hne
-      obtain ⟨rfl, rfl⟩ := hra.eq_panic_of_abort_t hab hne; exact ⟨ma, .panic, .letAbort ha₁ trivial, trivial⟩
-  | k + 1, .matchSum _ _ _ _ _ => cases h with | matchSum hs hl hr => cases hev with
-    | matchInl hs₀ hl₀ =>
-      obtain ⟨ms, _, hs₁, hrs⟩ := stepEval_typed hLB (k + 1) _ hs hs₀ nofun; obtain ⟨_, rfl, hvs, hms⟩ := hrs.val_inv_t
-      rcases hvs with ⟨_, _, h₀, rfl, hva⟩ | ⟨_, _, h₀, _⟩
-      · cases h₀; obtain ⟨ml, res₁, hl₁, hrl⟩ := stepEval_typed hLB (k + 1) _ (hl.subst hLB hva hms) hl₀ hne
-        exact ⟨ms + ml + 1, res₁, .matchInl (mono _ (by omega) nofun hs₁) (mono _ (by omega) hrl.ne_div_right_t hl₁), hrl⟩
-      · cases h₀
-    | matchInr hs₀ hr₀ =>
-      obtain ⟨ms, _, hs₁, hrs⟩ := stepEval_typed hLB (k + 1) _ hs hs₀ nofun; obtain ⟨_, rfl, hvs, hms⟩ := hrs.val_inv_t
-      rcases hvs with ⟨_, _, h₀, _⟩ | ⟨_, _, h₀, rfl, hvb⟩
-      · cases h₀
-      · cases h₀; obtain ⟨mr, res₁, hr₁, hrr⟩ := stepEval_typed hLB (k + 1) _ (hr.subst hLB hvb hms) hr₀ hne
-        exact ⟨ms + mr + 1, res₁, .matchInr (mono _ (by omega) nofun hs₁) (mono _ (by omega) hrr.ne_div_right_t hr₁), hrr⟩
-    | matchAbort hs₀ hab =>
-      obtain ⟨ms, _, hs₁, hrs⟩ := stepEval_typed hLB (k + 1) _ hs hs₀ hne
-      obtain ⟨rfl, rfl⟩ := hrs.eq_panic_of_abort_t hab hne; exact ⟨ms, .panic, .matchAbort hs₁ trivial, trivial⟩
-  | k + 1, .loop _ _ _ => cases h with | loop hi hb => cases hev with
-    | loopBreak hi₀ hb₀ =>
-      obtain ⟨mi, _, hi₁, hri⟩ := stepEval_typed hLB (k + 1) _ hi hi₀ nofun; obtain ⟨_, rfl, hvi, hmi⟩ := hri.val_inv_t
-      obtain ⟨mb, _, hb₁, hrb⟩ := stepEval_typed hLB (k + 1) _ (hb.subst hLB hvi hmi) hb₀ nofun; obtain ⟨_, rfl, hvb, hmb⟩ := hrb.val_inv_t
-      rcases hvb with ⟨_, _, h₀, _⟩ | ⟨_, _, h₀, rfl, hvo⟩
-      · cases h₀
-      · cases h₀; exact ⟨mi + mb + 1, .val _, .loopBreak (mono _ (by omega) nofun hi₁) (mono _ (by omega) nofun hb₁), hvo, hmb⟩
-    | loopContinue hi₀ hb₀ hrest =>
-      obtain ⟨mi, _, hi₁, hri⟩ := stepEval_typed hLB (k + 1) _ hi hi₀ nofun; obtain ⟨_, rfl, hvi, hmi⟩ := hri.val_inv_t
-      obtain ⟨mb, _, hb₁, hrb⟩ := stepEval_typed hLB (k + 1) _ (hb.subst hLB hvi hmi) hb₀ nofun; obtain ⟨_, rfl, hvb, hmb⟩ := hrb.val_inv_t
-      rcases hvb with ⟨_, _, h₀, rfl, hvn⟩ | ⟨_, _, h₀, _⟩
-      · cases h₀; obtain ⟨mr, res₁, hr₁, hrr⟩ := stepEval_typed hLB k _ (.loop (.val hvn hmb) hb) hrest hne
-        exact ⟨mi + mb + mr + 2, res₁, .loopContinue (mono _ (by omega) nofun hi₁) (mono _ (by omega) nofun hb₁)
-          (mono _ (by omega) hrr.ne_div_right_t hr₁), hrr⟩
-      · cases h₀
-    | loopInitAbort hi₀ hab =>
-      obtain ⟨mi, _, hi₁, hri⟩ := stepEval_typed hLB (k + 1) _ hi hi₀ hne
-      obtain ⟨rfl, rfl⟩ := hri.eq_panic_of_abort_t hab hne; exact ⟨mi, .panic, .loopInitAbort hi₁ trivial, trivial⟩
-    | loopBodyAbort hi₀ hb₀ hab =>
-      obtain ⟨mi, _, hi₁, hri⟩ := stepEval_typed hLB (k + 1) _ hi hi₀ nofun; obtain ⟨_, rfl, hvi, hmi⟩ := hri.val_inv_t
-      obtain ⟨mb, _, hb₁, hrb⟩ := stepEval_typed hLB (k + 1) _ (hb.subst hLB hvi hmi) hb₀ hne
-      obtain ⟨rfl, rfl⟩ := hrb.eq_panic_of_abort_t hab hne
-      exact ⟨mi + mb + 1, .panic, .loopBodyAbort (mono _ (by omega) nofun hi₁) (mono _ (by omega) nofun hb₁) trivial, trivial⟩
-  | k + 1, .app _ _ => cases h with | app hf ha hs => cases hev with
-    | appVal hef₀ hea₀ hb₀ =>
-      obtain ⟨mf, _, hef₁, hrf⟩ := stepEval_typed hLB (k + 1) _ hf hef₀ nofun; obtain ⟨_, rfl, hvf, _⟩ := hrf.val_inv_t
-      obtain ⟨ma, _, hea₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha hea₀ nofun; obtain ⟨_, rfl, hva, hma⟩ := hra.val_inv_t
-      cases hma
-      obtain ⟨mb, happ₁, ho⟩ := hvf.2.2.1 _ _ res₀ hva hne (.appVal (.val k _) (.val k _) hb₀)
-      have hres_sim : ClosedSimRes (TypedProgValRel prog) τ m res₀ res₀ := by
-        cases res₀ with | val o => exact ⟨ho o rfl, hs _ _ rfl⟩ | panic => trivial | div => exact False.elim (hne rfl)
-      cases happ₁ with
-      | zero => exact False.elim (hne rfl)
-      | @appVal nb _ _ _ _ _ _ hf₁ ha₁ hb₁ =>
-        cases hf₁; cases ha₁
-        exact ⟨mf + ma + nb + 2, res₀, .appVal (mono _ (by omega) nofun hef₁) (mono _ (by omega) nofun hea₁)
-          (mono _ (by omega) hne hb₁), hres_sim⟩
-      | appAbortFn hf₁ hab => cases hf₁; cases hab
-      | appAbortArg _ ha₁ hab => cases ha₁; cases hab
-    | appAbortFn hef₀ hab =>
-      obtain ⟨mf, _, hef₁, hrf⟩ := stepEval_typed hLB (k + 1) _ hf hef₀ hne
-      obtain ⟨rfl, rfl⟩ := hrf.eq_panic_of_abort_t hab hne; exact ⟨mf, .panic, .appAbortFn hef₁ trivial, trivial⟩
-    | appAbortArg hef₀ hea₀ hab =>
-      obtain ⟨mf, _, hef₁, hrf⟩ := stepEval_typed hLB (k + 1) _ hf hef₀ nofun; obtain ⟨_, rfl, _, _⟩ := hrf.val_inv_t
-      obtain ⟨ma, _, hea₁, hra⟩ := stepEval_typed hLB (k + 1) _ ha hea₀ hne; obtain ⟨rfl, rfl⟩ := hra.eq_panic_of_abort_t hab hne
-      exact ⟨mf + ma + 1, .panic, .appAbortArg (mono _ (by omega) nofun hef₁) (mono _ (by omega) nofun hea₁) trivial, trivial⟩
-  | k + 1, .lam _ _ => cases h with | lam hb hs =>
-      cases hev with | lam _ _ _ => exact ⟨0, .val _, .lam 0 _ _, hLB.eval_lam hb, hs _ _ trivial⟩
-  | k + 1, .call _ args₀ => cases h with | call hfind _ hret ha hs => cases hev with
-    | callVal hargs₀ hfind' hlen hbody₀ =>
-      rw [hfind] at hfind'; injection hfind' with hfd; subst hfd
-      obtain ⟨hvs, ma, hargs₁⟩ := ha.stepEval_val_eq_t hargs₀
-        (fun e' hm _ _ _ h' hev' hne' => stepEval_typed hLB (k + 1) e' h' hev' hne')
-      refine ⟨ma + k + 1, res₀, .callVal (HLLC.StepEvalArgs.mono_fuel (by omega) hargs₁ nofun) hfind hlen
-        (mono _ (by omega) hne hbody₀), ?_⟩
-      cases res₀ with | val v => exact ⟨hret _ k v hvs hbody₀, hs _ _ rfl⟩ | panic => trivial | div => exact False.elim (hne rfl)
-    | callAbortArgs hargs₀ =>
-      obtain ⟨rfl, ma, hargs₁⟩ := ha.stepEval_abort_t hargs₀ hne
-        (fun e' hm _ _ _ h' hev' hne' => stepEval_typed hLB (k + 1) e' h' hev' hne')
-      exact ⟨ma, .panic, .callAbortArgs hargs₁, trivial⟩
-termination_by (n, e₀.numNodes)
-decreasing_by
-  all_goals
-    first
-    | (apply Prod.Lex.left; omega)
-    | (apply Prod.Lex.right; simp only [HLLC.Expr.numNodes, HLLC.Expr.numNodes_subst];
-       try have := HLLC.Expr.numNodesList_mem hm
-       omega)
-
-theorem ClosedSim.typedEvalEquiv {prog LB e₀ e₁ τ m} (hLB : LamSimSpec (TypedProgValRel prog) LB)
-    (h : ClosedSim prog (TypedProgValRel prog) LB [] e₀ e₁ τ m) : TypedEvalEquiv prog τ e₀ e₁ where
-  panic_iff := ⟨fun ⟨n₀, hp₀⟩ => by
-      obtain ⟨m₁, _, hp₁, hr⟩ := h.stepEval_typed hLB n₀ e₀ hp₀ nofun
-      obtain ⟨_, rfl⟩ := hr.eq_panic_of_abort_t trivial nofun; exact ⟨m₁ + 1, hp₁⟩,
-    fun ⟨n₁, hp₁⟩ => by
-      obtain ⟨m₀, _, hp₀, hr⟩ := (h.symm_typed hLB).stepEval_typed hLB n₁ e₁ hp₁ nofun
-      obtain ⟨_, rfl⟩ := hr.eq_panic_of_abort_t trivial nofun; exact ⟨m₀ + 1, hp₀⟩⟩
-  val_fwd n₀ v₀ hv₀ := by
-    obtain ⟨m₁, _, hv₁, hr⟩ := h.stepEval_typed hLB n₀ e₀ hv₀ nofun
-    obtain ⟨v₁, rfl, hrel, _⟩ := hr.val_inv_t; exact ⟨m₁ + 1, v₁, hv₁, hrel⟩
-  val_bwd n₁ v₁ hv₁ := by
-    obtain ⟨m₀, _, hv₀, hr⟩ := (h.symm_typed hLB).stepEval_typed hLB n₁ e₁ hv₁ nofun
-    obtain ⟨v₀, rfl, hrel, _⟩ := hr.val_inv_t; exact ⟨m₀ + 1, v₀, hv₀, hrel.symm⟩
-
-private theorem lamSimSpec_empty_t {V : HLLC.Ty → HLLC.Val → HLLC.Val → Prop} :
-    LamSimSpec V (fun _ _ _ _ => False) := ⟨nofun, nofun, nofun⟩
-
-def TypedProgLamSim (prog : HLLC.Prog) (Δ : MaskTyEnv) (b₀ b₁ : HLLC.Expr) (τ_ret : HLLC.Ty) : Prop :=
-  ClosedSim prog (TypedProgValRel prog) (fun _ _ _ _ => False) Δ b₀ b₁ τ_ret .eq
-
-theorem lamSimSpec_typedProg {prog : HLLC.Prog} : LamSimSpec (TypedProgValRel prog) (TypedProgLamSim prog) where
-  symm h := h.symm_typed lamSimSpec_empty_t
-  substMany h hρ := h.substMany lamSimSpec_empty_t hρ
-  eval_lam {idx b₀ b₁ τ_arg τ_ret} h := by
-    have hstep {g₀ g₁ : HLLC.Expr}
-        (hc : ClosedSim prog (TypedProgValRel prog) (fun _ _ _ _ => False) [(tmpVar idx, τ_arg, .eq)] g₀ g₁ τ_ret .eq)
-        (va : HLLC.Val) (m₀ : Nat) (res₀ : HLLC.Result)
-        (hva : TypedProgValRel prog τ_arg va va) (hne : res₀ ≠ .div)
-        (hev : HLLC.StepEval prog m₀ (.app (.val (.lam (tmpVar idx) g₀)) (.val va)) res₀) :
-        ∃ m₁, HLLC.StepEval prog m₁ (.app (.val (.lam (tmpVar idx) g₁)) (.val va)) res₀ ∧
-          (∀ o, res₀ = .val o → TypedProgValRel prog τ_ret o o) := by
-      cases hev with
-      | zero => exact False.elim (hne rfl)
-      | appAbortFn hf hab => cases hf; cases hab
-      | appAbortArg _ ha hab => cases ha; cases hab
-      | @appVal k _ _ _ _ _ _ hf ha hb₀ =>
-        cases hf; cases ha
-        obtain ⟨mb₁, res₁, hb₁, hres⟩ :=
-          (hc.subst lamSimSpec_empty_t hva rfl).stepEval_typed lamSimSpec_empty_t k _ hb₀ hne
-        cases res₀ with
-        | div => exact False.elim (hne rfl)
-        | panic =>
-          obtain ⟨_, rfl⟩ := hres.eq_panic_of_abort_t trivial hne
-          exact ⟨mb₁ + 2, .appVal (.val (mb₁ + 1) _) (.val (mb₁ + 1) _) hb₁, nofun⟩
-        | val o₀ =>
-          obtain ⟨o₁, rfl, hvo, heq⟩ := hres.val_inv_t; cases heq
-          exact ⟨mb₁ + 2, .appVal (.val (mb₁ + 1) _) (.val (mb₁ + 1) _) hb₁, fun _ ho => by cases ho; exact hvo⟩
-    exact ⟨⟨_, _, rfl⟩, ⟨_, _, rfl⟩, hstep h, hstep (h.symm_typed lamSimSpec_empty_t)⟩
-
-private theorem stepEvalArgs_map_val_t (prog : HLLC.Prog) (n : Nat) (vs : List HLLC.Val) :
-    HLLC.StepEvalArgs prog (n + 1) (vs.map HLLC.Expr.val) (.inr vs) := by
-  induction vs with
-  | nil => exact .nil n
-  | cons v rest ih => exact .consVal (.val n v) ih
-
-private theorem argsHaveType_map_val_t {prog : HLLC.Prog} {τs : List HLLC.Ty} {vs : List HLLC.Val}
-    (hnf : ∀ τ ∈ τs, hllcTyHasNoFn τ = Bool.true)
-    (hvs : List.Forall₂ (fun τ w => TypedProgValRel prog τ w w) τs vs) :
-    HLLC.ArgsHaveType prog [] (vs.map HLLC.Expr.val) τs := by
-  induction hvs with
-  | nil => exact .nil
-  | cons hr _ ih =>
-    exact .cons (.val (hr.eq_and_hasType_of_hasNoFn (hnf _ List.mem_cons_self)).2.2)
-      (ih fun τ hτ => hnf τ (List.mem_cons_of_mem _ hτ))
+/-- Calls in a first-order well-typed program return `ProgValRel`-reflexive values. -/
+theorem progValRel_call_of_firstOrder {prog : HLLC.Prog} (hprog : HLLC.ProgWellTyped prog)
+    (hprog_fo : ∀ fd ∈ prog,
+      (∀ p ∈ fd.params, hllcTyHasNoFn p.2 = Bool.true) ∧ hllcTyFirstOrder fd.retTy = Bool.true)
+    {fn fd vs n v} (hfind : prog.findFun? fn = some fd)
+    (hvs : List.Forall₂ (fun τ w => ProgValRel prog τ w w) (fd.params.map Prod.snd) vs)
+    (hbody : HLLC.StepEval prog n (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) (.val v)) :
+    ProgValRel prog fd.retTy v v := by
+  obtain ⟨hp_nf, hret_fo⟩ := hprog_fo fd (List.mem_of_find?_eq_some hfind)
+  have hargs_ty := argsHaveType_map_val
+    (fun τ hτ => by obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hτ; exact hp_nf p hp) hvs
+  have hlen : fd.params.length = vs.length := by have := hvs.length_eq; simpa using this
+  exact .of_valHasType_firstOrder hprog hret_fo (stepEval_valHasType hprog (.call hfind hargs_ty)
+    (.callVal (stepEvalArgs_map_val prog n vs) hfind hlen hbody))
 
 /-- `TypedEvalEquiv` continuation congruence for `SynthCont` continuations (including `.call` and `.loop`)
 when region-abstraction closures are related by `TypedProgValRel` (or `ClosureEquiv`). -/
@@ -759,27 +110,14 @@ theorem typedEvalEquiv_of_synthCont {prog_hllc : HLLC.Prog}
       S₁.ρ.lookup? (backVar A.absId) = some f₁ ∧
       TypedProgValRel prog_hllc A.backFnTy f₀ f₁) :
     TypedEvalEquiv prog_hllc τ_out (k.substMany S₀.ρ) (k.substMany S₁.ρ) := by
-  have hcall : ∀ {fn fd vs n v}, prog_hllc.findFun? fn = some fd →
-      List.Forall₂ (fun τ w => TypedProgValRel prog_hllc τ w w) (fd.params.map Prod.snd) vs →
-      HLLC.StepEval prog_hllc n (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) (.val v) →
-      TypedProgValRel prog_hllc fd.retTy v v := by
-    intro fn fd vs n v hfind hvs hbody
-    obtain ⟨hp_nf, hret_fo⟩ := hprog_fo fd (List.mem_of_find?_eq_some hfind)
-    have hargs_ty := argsHaveType_map_val_t
-      (fun τ hτ => by obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hτ; exact hp_nf p hp) hvs
-    have hlen : fd.params.length = vs.length := by have := hvs.length_eq; simpa using this
-    exact .of_valHasType_firstOrder hprog hret_fo (stepEval_valHasType hprog (.call hfind hargs_ty)
-      (.callVal (stepEvalArgs_map_val_t prog_hllc n vs) hfind hlen hbody))
-  have hopen : ClosedSim prog_hllc (TypedProgValRel prog_hllc) (TypedProgLamSim prog_hllc)
-      (canonicalMaskEnv S₀.Ω) k k τ_out .any :=
-    hk.synth.to_closedSim (fun hv hsl => TypedProgValRel.refl_of_valSynthLams hv hsl)
-      (fun hc hb htb => hb.to_closedSim_empty (fun hv hsl => TypedProgValRel.refl_of_valSynthLams hv hsl)
-        (hc.cons _ _ _) htb)
-      hcall (canonicalMaskEnv_compat S₀.Ω)
+  have hopen : ClosedSim prog_hllc (TypedProgLamSim prog_hllc) (canonicalMaskEnv S₀.Ω) k k τ_out .any :=
+    hk.synth.to_closedSim (fun hc hb htb => hb.to_closedSim_empty (hc.cons _ _ _) htb)
+      (progValRel_call_of_firstOrder hprog hprog_fo) (canonicalMaskEnv_compat S₀.Ω)
       (by rw [canonicalMaskEnv_toTyEnv]; exact hwt (canonicalTyEnv S₀.Ω) hS₀.wf.wf_Ω.canonicalEnvWellTyped)
-  have hρ : GenEnvSim (TypedProgValRel prog_hllc) (canonicalMaskEnv S₀.Ω) [] S₀.ρ S₁.ρ := by
-    intro x τ m hlk
-    rcases canonicalMaskEnv_lookup?_cases hlk with
+  have hρ : GenEnvSim prog_hllc (canonicalMaskEnv S₀.Ω) [] S₀.ρ S₁.ρ := by
+    intro x₀ x₁ τ m hlk
+    obtain ⟨rfl, hc⟩ := canonicalMaskEnv_relVar_cases hlk
+    rcases hc with
       ⟨id, w, hg, hb, rfl, rfl, rfl⟩ | ⟨σ, τ_s, hc, rfl, rfl, rfl⟩ | ⟨A, hA, rfl, rfl, rfl⟩
     · obtain ⟨hv, h₀, h₁, hty⟩ := hlive id w hg hb
       exact .inr ⟨hv, hv, h₀, h₁,
@@ -787,312 +125,13 @@ theorem typedEvalEquiv_of_synthCont {prog_hllc : HLLC.Prog}
     · obtain ⟨hv, h₀, h₁⟩ := hsym σ τ_s hc
       obtain ⟨hv', h₀', hty⟩ := hS₀.sym_wt σ τ_s hc; rw [h₀] at h₀'; injection h₀' with he; subst he
       exact .inr ⟨hv, hv, h₀, h₁,
-        .of_valRel_firstOrder (hllcTyFirstOrder_of_hasNoFn (eraseTySharp_hasNoFn τ_s))
-          (ValRel.refl_of_hasNoFn hty (eraseTySharp_hasNoFn τ_s)), rfl⟩
+        .refl_of_hasNoFn (valHasType_weaken_noFn hty (eraseTySharp_hasNoFn τ_s)) (eraseTySharp_hasNoFn τ_s), rfl⟩
     · obtain ⟨f₀, f₁, h₀, h₁, hrel⟩ := habs A hA
       exact .inr ⟨f₀, f₁, h₀, h₁, hrel, trivial⟩
   let _ := hΩ_eq
   exact (hopen.substMany lamSimSpec_typedProg hρ).typedEvalEquiv lamSimSpec_typedProg
 
-private theorem valHasType_weaken_noFn_t {prog : HLLC.Prog} {v : HLLC.Val} {τ : HLLC.Ty}
-    (ht : HLLC.ValHasType [] v τ) (hnf : hllcTyHasNoFn τ = Bool.true) : HLLC.ValHasType prog v τ :=
-  ((TypedProgValRel.of_valRel_firstOrder (prog := prog) (hllcTyFirstOrder_of_hasNoFn hnf)
-    (ValRel.refl_of_hasNoFn ht hnf)).eq_and_hasType_of_hasNoFn hnf).2.2
-
-/-- Corollary of `typedEvalEquiv_of_synthCont` for `ClosureEquiv` backward closures and live states
-with no dead `.bot`/`.loanMut` leaves. -/
-theorem StateRelEnv.envEquiv_typedEvalEquiv_of_noDeadLeaves {prog_hllc : HLLC.Prog}
-    (hprog : HLLC.ProgWellTyped prog_hllc)
-    (hprog_fo : ∀ fd ∈ prog_hllc,
-      (∀ p ∈ fd.params, hllcTyHasNoFn p.2 = Bool.true) ∧ hllcTyFirstOrder fd.retTy = Bool.true)
-    {Ω : State} {ρ₀ ρ₁ : HLLCEnv} {k : HLLC.Expr} {τ_out : HLLC.Ty}
-    (hS₀ : ({ Ω := Ω, ρ := ρ₀ } : EnvState).SemWF prog_hllc)
-    (hk : SynthCont k) (hwt : ContWellTyped prog_hllc Ω k τ_out)
-    (hnd : ∀ id w, Ω id = some w → w.isBot = Bool.false → w.hasNoDeadLeaves = Bool.true)
-    (hsym : ∀ σ, ¬ Ω.FreshSym σ → ∃ hv, ρ₀.lookup? (symVar σ) = some hv ∧ ρ₁.lookup? (symVar σ) = some hv)
-    (habs : ∀ A ∈ Ω.abs, ∃ x₀ b₀ x₁ b₁,
-      ρ₀.lookup? (backVar A.absId) = some (.lam x₀ b₀) ∧
-      ρ₁.lookup? (backVar A.absId) = some (.lam x₁ b₁) ∧
-      ClosureEquiv (.lam x₀ b₀) (.lam x₁ b₁))
-    (hlive : ∀ id w, Ω id = some w → w.isBot = Bool.false →
-      ∃ hv₀ hv₁, ρ₀.lookup? (identToHLLC id) = some hv₀ ∧
-        ρ₁.lookup? (identToHLLC id) = some hv₁ ∧ ValLiveAgree w hv₀ hv₁) :
-    TypedEvalEquiv prog_hllc τ_out (k.substMany ρ₀) (k.substMany ρ₁) := by
-  refine typedEvalEquiv_of_synthCont (S₁ := { Ω := Ω, ρ := ρ₁ }) hprog hprog_fo hS₀ rfl hk hwt
-    (fun id w hg hb => ?_)
-    (fun σ _ hc => hsym σ (fun hf => hf (State.containsSym_of_containsSymWithTy hc)))
-    (fun A hA => ?_)
-  · obtain ⟨hv₀, hv₁, h₀, h₁, hag⟩ := hlive id w hg hb
-    obtain rfl := hag.eq_of_hasNoDeadLeaves (hnd id w hg hb)
-    obtain ⟨hv', h₀', hevp⟩ := hS₀.wf.val_coherent id w hg hb; rw [h₀] at h₀'; injection h₀' with he; subst he
-    have hty₀ := hS₀.valHasType_of_evalValWithPrev_noDeadLeaves hevp rfl (hnd id w hg hb)
-      (fun σ' τ' hs => .inl ⟨id, w, hg, hs⟩)
-      (fun ℓ' τ' hb' w' hf => eqUpToRegions_of_containsBorrowShrResWithTy hS₀.wf.wf_Ω (.inl ⟨id, w, hg, hb'⟩) hf)
-    exact ⟨hv₀, h₀, h₁, valHasType_weaken_noFn_t hty₀ (eraseTySharp_hasNoFn w.ty)⟩
-  · obtain ⟨x₀, b₀, x₁, b₁, h₀, h₁, hcl⟩ := habs A hA
-    obtain ⟨f₀, hf₀_lk, hf₀⟩ := hS₀.abs_wt A hA; rw [h₀] at hf₀_lk; injection hf₀_lk with he; subst he
-    have hvr := ValRel.of_closureSemWF (loanMutTys_hasNoFn A) (borrowMutTys_hasNoFn A) hf₀ ⟨x₁, b₁, rfl⟩ hcl
-    have hfo : hllcTyFirstOrder A.backFnTy = Bool.true := by
-      simp [RegionAbs.backFnTy, hllcTyFirstOrder, loanMutTys_hasNoFn A, borrowMutTys_hasNoFn A]
-    exact ⟨_, _, h₀, h₁, .of_valRel_firstOrder hfo hvr⟩
-
-/-! ## 4. Horizontal `StateRelHLLC` Bridge (`StateRelHLLC.stepEquiv` & `StateRelHLLC.typedEval_hllc`) -/
-
-private theorem substMany_letTuple_congr_t :
-    ∀ (xs : List Var) (e_tup body : HLLC.Expr) (tmpBase : Nat) (ρ : HLLCEnv),
-      ∃ ρ_b : HLLCEnv,
-        (letTuple xs e_tup body tmpBase).substMany ρ =
-          letTuple xs (e_tup.substMany ρ) (body.substMany ρ_b) tmpBase ∧
-        (∀ y, ρ.lookup? y = none → ρ_b.lookup? y = none) ∧
-        (∀ x ∈ xs, ρ_b.lookup? x = none) ∧
-        (∀ y, y ∉ xs → (∀ k, tmpBase ≤ k → y ≠ tmpVar k) → ρ_b.lookup? y = ρ.lookup? y)
-  | [], e_tup, body, tmpBase, ρ =>
-    ⟨ρ.erase (tmpVar tmpBase), by simp [letTuple, Expr.substMany_letIn],
-      fun y hy => by rw [HLLCEnv.lookup?_erase]; split <;> first | rfl | exact hy, nofun,
-      fun y _ hk => by rw [HLLCEnv.lookup?_erase]; simp [hk tmpBase (Nat.le_refl _)]⟩
-  | [x], e_tup, body, _, ρ =>
-    ⟨ρ.erase x, by simp [letTuple, Expr.substMany_letIn],
-      fun y hy => by rw [HLLCEnv.lookup?_erase]; split <;> first | rfl | exact hy,
-      fun z hz => by simp only [List.mem_singleton] at hz; subst hz; simp [HLLCEnv.lookup?_erase],
-      fun y hy _ => by rw [HLLCEnv.lookup?_erase]; simp [show y ≠ x from fun h => hy (by simp [h])]⟩
-  | x :: x₁ :: rx, e_tup, body, tmpBase, ρ => by
-    let t := tmpVar tmpBase; let ρ₁ := (ρ.erase t).erase x
-    have ht₁ : (ρ.erase t).lookup? t = none := by simp [HLLCEnv.lookup?_erase]
-    have ht₂ : ρ₁.lookup? t = none := by dsimp [ρ₁]; rw [HLLCEnv.lookup?_erase]; split <;> first | rfl | exact ht₁
-    obtain ⟨ρ_b, hsub, hnone, hmem, hkeep⟩ :=
-      substMany_letTuple_congr_t (x₁ :: rx) (.snd (.var t)) body (tmpBase + 1) ρ₁
-    rw [show (HLLC.Expr.snd (.var t)).substMany ρ₁ = .snd (.var t) by rw [Expr.substMany_snd, Expr.substMany_var, ht₂]] at hsub
-    refine ⟨ρ_b, by dsimp [letTuple, t]; rw [Expr.substMany_letIn, Expr.substMany_letIn, Expr.substMany_fst, Expr.substMany_var, ht₁, hsub],
-      fun y hy => hnone y (by dsimp [ρ₁]; rw [HLLCEnv.lookup?_erase, HLLCEnv.lookup?_erase]; split; rfl; (split <;> first | rfl | exact hy)),
-      fun z hz => by
-        rcases List.mem_cons.mp hz with rfl | htl
-        · exact hnone _ (by simp [ρ₁, HLLCEnv.lookup?_erase])
-        · exact hmem z htl,
-      fun y hy hk => ?_⟩
-    rw [List.mem_cons, not_or] at hy; rw [hkeep y hy.2 (fun k hk' => hk k (by omega))]
-    dsimp [ρ₁, t]; rw [HLLCEnv.lookup?_erase, HLLCEnv.lookup?_erase]; simp [hy.1, hk tmpBase (Nat.le_refl _)]
-
-private theorem substMany_reconstructBorrowedVal_eq_t {table : List ((Loan × HLLC.Ty) × Var)} {ρ : HLLCEnv}
-    (ht : ∀ q x, (q, x) ∈ table → ρ.lookup? x = none) :
-    ∀ (v : Val) (e_u : HLLC.Expr),
-      (reconstructBorrowedVal v e_u table).substMany ρ = reconstructBorrowedVal v (e_u.substMany ρ) table
-  | .loanMut ℓ τ, _ =>
-    substMany_lookupLoanExpr_eq (fun q e hm => by
-      obtain ⟨⟨q', x⟩, hxz, hEq⟩ := List.mem_map.mp hm; injection hEq with _ he; subst he
-      rw [Expr.substMany_var, ht q' x hxz]) (ℓ, eraseTySharp τ)
-  | .pair v₀ v₁, e_u => by
-    unfold reconstructBorrowedVal; split
-    · rfl
-    · rw [Expr.substMany_pair, substMany_reconstructBorrowedVal_eq_t ht v₀ (.fst e_u),
-          substMany_reconstructBorrowedVal_eq_t ht v₁ (.snd e_u), Expr.substMany_fst, Expr.substMany_snd]
-  | .left v _, e_u => by
-    unfold reconstructBorrowedVal; split; rfl
-    rw [Expr.substMany_inl, substMany_reconstructBorrowedVal_eq_t ht v]
-    simp [Expr.substMany_matchSum, Expr.substMany_var, Expr.substMany_panic]
-  | .right v _, e_u => by
-    unfold reconstructBorrowedVal; split; rfl
-    rw [Expr.substMany_inr, substMany_reconstructBorrowedVal_eq_t ht v]
-    simp [Expr.substMany_matchSum, Expr.substMany_var, Expr.substMany_panic]
-  | .borrowMut _ v, e_u | .loanShr _ v, e_u => substMany_reconstructBorrowedVal_eq_t ht v e_u
-  | .lit _, _ | .bot _, _ | .borrowShr _ _, _ | .borrowRes _ _, _ | .sym _ _, _ | .ignored _, _ => rfl
-
-private theorem substMany_extractBorrowsMutExprs_eq_t {table : List ((Loan × HLLC.Ty) × Var)} {ρ : HLLCEnv}
-    (ht : ∀ q x, (q, x) ∈ table → ρ.lookup? x = none) :
-    ∀ (v : Val) (e_u : HLLC.Expr),
-      (extractBorrowsMutExprs v e_u table).map (fun e => e.substMany ρ) =
-        extractBorrowsMutExprs v (e_u.substMany ρ) table
-  | .borrowMut _ w, e_u => by simp [extractBorrowsMutExprs, substMany_reconstructBorrowedVal_eq_t ht w e_u]
-  | .pair v₀ v₁, e_u => by
-    simp [extractBorrowsMutExprs, List.map_append, substMany_extractBorrowsMutExprs_eq_t ht v₀ (.fst e_u),
-          substMany_extractBorrowsMutExprs_eq_t ht v₁ (.snd e_u), Expr.substMany_fst, Expr.substMany_snd]
-  | .left v _, e_u => by
-    dsimp [extractBorrowsMutExprs]; rw [substMany_extractBorrowsMutExprs_eq_t ht v]
-    simp [Expr.substMany_matchSum, Expr.substMany_var, Expr.substMany_panic]
-  | .right v _, e_u => by
-    dsimp [extractBorrowsMutExprs]; rw [substMany_extractBorrowsMutExprs_eq_t ht v]
-    simp [Expr.substMany_matchSum, Expr.substMany_var, Expr.substMany_panic]
-  | .loanShr _ v, e_u => substMany_extractBorrowsMutExprs_eq_t ht v e_u
-  | .lit _, _ | .bot _, _ | .loanMut _ _, _ | .borrowShr _ _, _ | .borrowRes _ _, _ | .sym _ _, _ | .ignored _, _ => rfl
-
-private theorem substMany_lam_toAbs_closure_t {idx q : Nat} {e_u : HLLC.Expr} {hv : HLLC.Val} {ρ_run : HLLCEnv}
-    (he_u : e_u.substMany ρ_run = .val hv)
-    (he_u_tmp : ∀ m, idx ≤ m → e_u.hasVar (tmpVar m) = Bool.false)
-    (mkOut : HLLC.Expr → HLLC.Expr)
-    (hmk : ∀ ρ_b : HLLCEnv, (∀ i, i < q → ρ_b.lookup? (tmpVar (idx + 1 + i)) = none) →
-      (mkOut e_u).substMany ρ_b = mkOut (e_u.substMany ρ_b)) :
-    let param := tmpVar idx
-    let loanVars := (List.range q).map (fun i => tmpVar (idx + 1 + i))
-    (HLLC.Expr.lam param (letTuple loanVars (.var param) (mkOut e_u) (idx + 1 + q))).substMany ρ_run =
-      .lam param (letTuple loanVars (.var param) (mkOut (.val hv)) (idx + 1 + q)) := by
-  intro param loanVars; rw [Expr.substMany_lam]
-  obtain ⟨ρ_b, hsub, _, hmem, hkeep⟩ :=
-    substMany_letTuple_congr_t loanVars (.var param) (mkOut e_u) (idx + 1 + q) (ρ_run.erase param)
-  rw [hsub]; simp only [Expr.substMany_var, HLLCEnv.lookup?_erase, ↓reduceIte]
-  rw [hmk ρ_b (fun i hi => hmem _ (List.mem_map.mpr ⟨i, List.mem_range.mpr hi, rfl⟩))]
-  have heq_eu : e_u.substMany ρ_b = e_u.substMany ρ_run := Expr.substMany_congr_lookup fun y hy => by
-    have hyt : ∀ m, idx ≤ m → y ≠ tmpVar m := fun m hm hE => by subst hE; rw [he_u_tmp m hm] at hy; cases hy
-    rw [hkeep y (fun hl => by obtain ⟨i, _, rfl⟩ := List.mem_map.mp hl; exact hyt (idx + 1 + i) (by omega) rfl)
-      (fun k hk => hyt k (by omega)), HLLCEnv.lookup?_erase]
-    simp [show y ≠ param from hyt idx (Nat.le_refl _)]
-  rw [heq_eu, he_u]
-
-theorem ToAbsHLLC.stepEquiv_hllc (prog : HLLC.Prog) {Ω : State} {ρ_orig : HLLCEnv}
-    {e_u : HLLC.Expr} {v : Val} {As : List RegionAbs} {k : HLLC.Expr} {idx : Nat} {k_out : HLLC.Expr}
-    {prev? : Option HLLC.Val} {hv : HLLC.Val} (ρ_run ρ_base : HLLCEnv)
-    (hto : ToAbsHLLC e_u v As k idx k_out)
-    (hevp : EvalValWithPrev Ω ρ_orig v prev? (some hv))
-    (he_u : e_u.substMany ρ_run = .val hv)
-    (he_u_tmp : ∀ m, idx ≤ m → e_u.hasVar (tmpVar m) = Bool.false) :
-    ∃ ρ_out ρ_run_out : HLLCEnv,
-      ToAbsEnv (.val hv) v As ρ_base idx ρ_out ∧
-      StepEquiv prog (k_out.substMany ρ_run) (k.substMany ρ_run_out) ∧
-      (∀ j, j < idx → ρ_run_out.lookup? (tmpVar j) = ρ_run.lookup? (tmpVar j)) ∧
-      (∀ x, (∀ j, x ≠ tmpVar j) → ρ_run.lookup? x = ρ_base.lookup? x → ρ_run_out.lookup? x = ρ_out.lookup? x) := by
-  induction hto generalizing prev? hv ρ_run ρ_base with
-  | empty hplain => exact ⟨ρ_base, ρ_run, .empty hplain, .refl prog _, fun _ _ => rfl, fun _ _ h => h⟩
-  | plain absId regions hplain =>
-    refine ⟨_, _, .plain absId regions hplain,
-      StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_val]; exact .val 0 _),
-      fun j _ => by simp [(backVar_ne_tmpVar absId j).symm],
-      fun x _ hx => by rw [HLLCEnv.lookup?_set, HLLCEnv.lookup?_set]; split <;> first | rfl | exact hx⟩
-  | sharedBorrow absId regions ℓ τ =>
-    refine ⟨_, _, .sharedBorrow absId regions ℓ τ,
-      StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_val]; exact .val 0 _),
-      fun j _ => by simp [(backVar_ne_tmpVar absId j).symm],
-      fun x _ hx => by rw [HLLCEnv.lookup?_set, HLLCEnv.lookup?_set]; split <;> first | rfl | exact hx⟩
-  | mutLoan absId regions ℓ τ =>
-    refine ⟨_, _, .mutLoan absId regions ℓ τ,
-      StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_val]; exact .val 0 _),
-      fun j _ => by simp [(backVar_ne_tmpVar absId j).symm],
-      fun x _ hx => by rw [HLLCEnv.lookup?_set, HLLCEnv.lookup?_set]; split <;> first | rfl | exact hx⟩
-  | @sumLeft e_u v' τ₁ As k k_out idx _ ih =>
-    generalize hout : (some hv : Option HLLC.Val) = out at hevp; cases hevp with | @left _ _ _ a? g₀ =>
-    cases a? <;> simp only [Option.map_none, Option.map_some, reduceCtorEq, Option.some.injEq] at hout
-    subst hout; rename_i hv'
-    have hs_m : HLLC.StepEval prog 1
-        ((HLLC.Expr.matchSum e_u (tmpVar (idx + 1)) (.var (tmpVar (idx + 1))) (tmpVar (idx + 1)) .panic).substMany ρ_run) (.val hv') := by
-      rw [Expr.substMany_matchSum, he_u, Expr.substMany_var, Expr.substMany_panic]
-      simp only [HLLCEnv.lookup?_erase, ↓reduceIte]; exact .matchInl (.val 0 _) (by simp [HLLC.Expr.subst]; exact .val 0 _)
-    let ρ₁ := ρ_run.set (tmpVar idx) hv'
-    obtain ⟨ρ_out, ρ_run_out, htoE, heq₂, htmp, hkeep⟩ := ih ρ₁ ρ_base g₀
-      (by rw [Expr.substMany_var]; simp [ρ₁]) (fun m hm => beq_false_of_ne (fun hE => by have := tmpVar_inj.mp hE; omega))
-    exact ⟨ρ_out, ρ_run_out, .sumLeft htoE, (StepEquiv.substMany_letIn_of_stepEval_val hs_m).trans heq₂,
-      fun j hj => (htmp j (by omega)).trans (by simp [ρ₁, show tmpVar j ≠ tmpVar idx from fun h => by have := tmpVar_inj.mp h; omega]),
-      fun x hnt hx => hkeep x hnt (by simpa [ρ₁, hnt idx] using hx)⟩
-  | @sumRight e_u v' τ₀ As k k_out idx _ ih =>
-    generalize hout : (some hv : Option HLLC.Val) = out at hevp; cases hevp with | @right _ _ _ a? g₀ =>
-    cases a? <;> simp only [Option.map_none, Option.map_some, reduceCtorEq, Option.some.injEq] at hout
-    subst hout; rename_i hv'
-    have hs_m : HLLC.StepEval prog 1
-        ((HLLC.Expr.matchSum e_u (tmpVar (idx + 1)) .panic (tmpVar (idx + 1)) (.var (tmpVar (idx + 1)))).substMany ρ_run) (.val hv') := by
-      rw [Expr.substMany_matchSum, he_u, Expr.substMany_panic, Expr.substMany_var]
-      simp only [HLLCEnv.lookup?_erase, ↓reduceIte]; exact .matchInr (.val 0 _) (by simp [HLLC.Expr.subst]; exact .val 0 _)
-    let ρ₁ := ρ_run.set (tmpVar idx) hv'
-    obtain ⟨ρ_out, ρ_run_out, htoE, heq₂, htmp, hkeep⟩ := ih ρ₁ ρ_base g₀
-      (by rw [Expr.substMany_var]; simp [ρ₁]) (fun m hm => beq_false_of_ne (fun hE => by have := tmpVar_inj.mp hE; omega))
-    exact ⟨ρ_out, ρ_run_out, .sumRight htoE, (StepEquiv.substMany_letIn_of_stepEval_val hs_m).trans heq₂,
-      fun j hj => (htmp j (by omega)).trans (by simp [ρ₁, show tmpVar j ≠ tmpVar idx from fun h => by have := tmpVar_inj.mp h; omega]),
-      fun x hnt hx => hkeep x hnt (by simpa [ρ₁, hnt idx] using hx)⟩
-  | @pair e_u v_l v_r As_l As_r k k_r k_out idx _ _ hdisj ih_l ih_r =>
-    generalize hout : (some hv : Option HLLC.Val) = out at hevp; cases hevp with | @pair _ _ _ a? b? g_l g_r =>
-    cases a? <;> cases b? <;> simp only [pairHLLCOpt, reduceCtorEq, Option.some.injEq] at hout
-    subst hout; rename_i hv_l hv_r
-    have hs_f : HLLC.StepEval prog 1 ((HLLC.Expr.fst e_u).substMany ρ_run) (.val hv_l) := by
-      rw [Expr.substMany_fst, he_u]; exact .fstVal (.val 0 _)
-    let ρ₁ := ρ_run.set (tmpVar idx) hv_l
-    have hs_s : HLLC.StepEval prog 1 ((HLLC.Expr.snd e_u).substMany ρ₁) (.val hv_r) := by
-      have he_eq : e_u.substMany ρ₁ = e_u.substMany ρ_run := Expr.substMany_congr_lookup fun y hy => by
-        dsimp [ρ₁]; rw [HLLCEnv.lookup?_set]
-        simp [show y ≠ tmpVar idx from fun hE => by subst hE; rw [he_u_tmp idx (Nat.le_refl _)] at hy; cases hy]
-      rw [Expr.substMany_snd, he_eq, he_u]; exact .sndVal (.val 0 _)
-    let ρ₀ := ρ₁.set (tmpVar (idx + 1)) hv_r
-    obtain ⟨ρ_mid, ρ_run_mid, hto_l, heq_l, htmp_l, hkeep_l⟩ := ih_l ρ₀ ρ_base g_l
-      (by rw [Expr.substMany_var]; dsimp [ρ₀, ρ₁]; rw [HLLCEnv.lookup?_set, HLLCEnv.lookup?_set]; simp [show tmpVar idx ≠ tmpVar (idx + 1) from fun h => by have := tmpVar_inj.mp h; omega])
-      (fun m hm => beq_false_of_ne (fun hE => by have := tmpVar_inj.mp hE; omega))
-    obtain ⟨ρ_out, ρ_run_out, hto_r, heq_r, htmp_r, hkeep_r⟩ := ih_r ρ_run_mid ρ_mid g_r
-      (by rw [Expr.substMany_var, htmp_l (idx + 1) (by omega)]; dsimp [ρ₀]; simp)
-      (fun m hm => beq_false_of_ne (fun hE => by have := tmpVar_inj.mp hE; omega))
-    exact ⟨ρ_out, ρ_run_out, .pair hto_l hto_r hdisj,
-      (((StepEquiv.substMany_letIn_of_stepEval_val hs_f).trans
-        (StepEquiv.substMany_letIn_of_stepEval_val hs_s)).trans heq_l).trans heq_r,
-      fun j hj => (htmp_r j (by omega)).trans ((htmp_l j (by omega)).trans (by
-        dsimp [ρ₀, ρ₁]; rw [HLLCEnv.lookup?_set, HLLCEnv.lookup?_set]
-        simp [show tmpVar j ≠ tmpVar (idx + 1) from fun h => by have := tmpVar_inj.mp h; omega,
-              show tmpVar j ≠ tmpVar idx from fun h => by have := tmpVar_inj.mp h; omega])),
-      fun x hnt hx => hkeep_r x hnt (hkeep_l x hnt (by
-        dsimp [ρ₀, ρ₁]; rw [HLLCEnv.lookup?_set, HLLCEnv.lookup?_set]; simp [hnt (idx + 1), hnt idx, hx]))⟩
-  | @sharedLoan e_u absId regions ℓ w k idx =>
-    have hlam := substMany_lam_toAbs_closure_t (idx := idx) (q := w.activeLoansMutTyped.length) he_u he_u_tmp
-      (fun e => mkTupleExpr (extractBorrowsMutExprs w e (w.activeLoansMutTyped.zip ((List.range w.activeLoansMutTyped.length).map (fun i => tmpVar (idx + 1 + i))))))
-      (fun ρ_b hb => by
-        rw [substMany_mkTupleExpr, substMany_extractBorrowsMutExprs_eq_t (fun _ x hxz => by
-          obtain ⟨i, hi, rfl⟩ := List.mem_map.mp (List.of_mem_zip hxz).2; exact hb i (List.mem_range.mp hi))])
-    exact ⟨_, _, .sharedLoan absId regions ℓ w,
-      StepEquiv.substMany_letIn_of_stepEval_val (by rw [hlam]; exact .lam 0 _ _),
-      fun j _ => by simp [(backVar_ne_tmpVar absId j).symm],
-      fun x _ hx => by unfold applyToAbsSharedLoanEnv; rw [Expr.substMany_val, HLLCEnv.lookup?_set, HLLCEnv.lookup?_set]; split <;> first | rfl | exact hx⟩
-  | @mutBorrow e_u ℓ w As absId regions τ k idx hnoBorBot hinner hnotMem hsize hty =>
-    let loansTyped := (As.flatMap RegionAbs.vals).flatMap Val.activeLoansMutTyped
-    have hlam := substMany_lam_toAbs_closure_t (idx := idx) (q := loansTyped.length) he_u he_u_tmp
-      (fun e => reconstructBorrowedVal w e (loansTyped.zip ((List.range loansTyped.length).map (fun i => tmpVar (idx + 1 + i)))))
-      (fun ρ_b hb => substMany_reconstructBorrowedVal_eq_t (fun _ x hxz => by
-        obtain ⟨i, hi, rfl⟩ := List.mem_map.mp (List.of_mem_zip hxz).2; exact hb i (List.mem_range.mp hi)) w _)
-    exact ⟨_, _, .mutBorrow absId regions hnoBorBot hinner hnotMem hsize hty,
-      StepEquiv.substMany_letIn_of_stepEval_val (by rw [hlam]; exact .lam 0 _ _),
-      fun j _ => by simp [(backVar_ne_tmpVar absId j).symm],
-      fun x _ hx => by unfold applyToAbsMutBorrowEnv; rw [Expr.substMany_val, HLLCEnv.lookup?_set, HLLCEnv.lookup?_set]; split <;> first | rfl | exact hx⟩
-
-private theorem RefreshHoleRootEnv.exists_relocate_t {S : EnvState} (hS : S.WF)
-    {Ω₁ : State} {h : Hole} {v w_h v_new : Val} {u : Unnamed} {hv : HLLC.Val}
-    (hlook : S.Ω.lookup h = some v) (hnotInShr : h.insideSharedValue = Bool.false)
-    (hnotRootBot : ∀ id_r, h = .id id_r → v.isBot = Bool.false)
-    (hupd : S.Ω.update h w_h = some Ω₁) (hfreshAnon : Ω₁ (.unnamed u) = none)
-    (hw_cnt : ∀ ℓ, w_h.countLoanShr ℓ = 0)
-    (hv_cnt : ∀ ℓ, v_new.countLoanShr ℓ ≤ v.countLoanShr ℓ)
-    (hv_find : ∀ ℓ, v_new.findSharedLoan? ℓ = v.findSharedLoan? ℓ)
-    (hw_ev : ∀ hv_u, EvalValWithPrev (Ω₁.set (.unnamed u) v_new) (S.ρ.set (anonVar u) hv) w_h (some hv_u) (some hv_u)) :
-    ∃ ρ', RefreshHoleRootEnv (Ω₁.set (.unnamed u) v_new) h (S.ρ.set (anonVar u) hv) ρ' ∧
-      (∀ x, ρ'.lookup? x = (S.ρ.set (anonVar u) hv).lookup? x) := by
-  let Ω₂ := Ω₁.set (.unnamed u) v_new; let ρ₀ := S.ρ.set (anonVar u) hv; let S₂ : EnvState := { Ω := Ω₂, ρ := ρ₀ }
-  cases hroot : h.rootIdent? with
-  | none => exact ⟨ρ₀, .noneRoot hroot, fun _ => rfl⟩
-  | some id₀ =>
-    have ⟨v₁, hv₁, hnb₁⟩ : ∃ v₁, S.Ω id₀ = some v₁ ∧ v₁.isBot = Bool.false := by
-      cases h with
-      | id id' => injection hroot with hE; subst hE; exact ⟨v, hlook, hnotRootBot id' rfl⟩
-      | abs _ _ => cases hroot
-      | step _ _ => exact State.root_not_bot_of_step_lookup hroot hlook
-    have hne_u : id₀ ≠ .unnamed u := fun he => by
-      subst he; have hnone := (State.update_eq_none_iff hlook hupd (.unnamed u)).mp hfreshAnon; rw [hv₁] at hnone; cases hnone
-    obtain ⟨hv₀, hlk_S, hev₁⟩ := hS.val_coherent id₀ v₁ hv₁ hnb₁
-    have hlk₀ : ρ₀.lookup? (identToHLLC id₀) = some hv₀ := by
-      have hne_var : identToHLLC id₀ ≠ anonVar u := fun hc => hne_u (identToHLLC_inj.mp hc)
-      dsimp [ρ₀]; rw [HLLCEnv.lookup?_set]; simp [hne_var, hlk_S]
-    have hsym : ∀ σ, ρ₀.lookup? (symVar σ) = S.ρ.lookup? (symVar σ) := fun σ => by
-      dsimp [ρ₀]; rw [HLLCEnv.lookup?_set]; simp [(anonVar_ne_symVar u σ).symm]
-    have hshr : SharedLoansEvalPreserved S S₂ :=
-      SharedLoansEvalPreserved.of_findSharedLoanVal?_eq (fun σ _ => hsym σ) (fun ℓ _ =>
-        findSharedLoanVal?_hole_relocate hS.wf_Ω.allUniqueAbs hS.uniqueLoanShr hnotInShr
-          hlook hupd hfreshAnon (hw_cnt ℓ) (hv_cnt ℓ) (hv_find ℓ))
-    have hself : ∀ w, Ω₂ id₀ = some w → w.isBot = Bool.false →
-        EvalValWithPrev Ω₂ ρ₀ w (some hv₀) (some hv₀) := fun w hw₂ _ =>
-      evalValWithPrev_root_of_hole_update_tgt hroot hlook hupd hv₁
-        (by simpa [Ω₂, State.set_ne _ _ hne_u] using hw₂) hlk_S hev₁ hshr (fun σ _ => hsym σ) (fun hv_u _ _ => hw_ev hv_u)
-    obtain ⟨ρ', hr⟩ := RefreshIdentEnv.exists Ω₂ id₀ ρ₀ (fun w hw hnb => ⟨some hv₀, hlk₀ ▸ hself w hw hnb⟩)
-    refine ⟨ρ', .someRoot hroot hr, fun x => ?_⟩
-    cases hr with
-    | inactive _ => rfl
-    | active hw hnb hev =>
-      rw [hlk₀] at hev; cases hev.det (hself _ hw hnb)
-      dsimp [HLLCEnv.setOpt]; rw [HLLCEnv.lookup?_set]; split; (rename_i heq; subst heq; exact hlk₀.symm); rfl
-
-private theorem plainVal_no_bot_bor_t {v : Val} (hp : v.isPlainVal = Bool.true) :
-    v.hasNoBotLoanMutIgnored = Bool.true ∧ ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.false := by
-  induction v <;> simp_all [Val.isPlainVal, Val.hasNoBotLoanMutIgnored, Val.containsBorrowShrRes]
-
-private theorem isAnonClearable_no_sym_bor_t {v : Val} (hc : v.isAnonClearable = Bool.true) :
-    (∀ σ, v.containsSym σ = Bool.false) ∧ (∀ ℓ, v.containsBorrowShrRes ℓ = Bool.false) := by
-  induction v <;> simp_all [Val.isAnonClearable, Val.containsSym, Val.containsBorrowShrRes]
+/-! ## 4. Typed Semantic Well-Formedness (`EnvWT`, `TypedSemWF`) -/
 
 private theorem sharedReborrowVal_fresh_sym_t {Ω : State} {v vk vf : Val} {splits : List (Loan × Loan)}
     (h : SharedReborrowVal Ω v vk vf splits) {σ : SymId} (hs : vf.containsSym σ = Bool.true) :
@@ -1103,249 +142,6 @@ private theorem sharedReborrowVal_fresh_sym_t {Ω : State} {v vk vf : Val} {spli
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih => exact ih hs
   | pair _ _ _ iha ihb => simp only [Val.containsSym, Bool.or_eq_true] at hs; exact hs.elim iha ihb
-
-private theorem StateRelHLLC.stepEquiv_aux
-    {prog_hllc : HLLC.Prog} {Ω₁ Ω₂ : State} {k₂ k₁ : HLLC.Expr} {τ_out : HLLC.Ty}
-    (hrel : StateRelHLLC Ω₁ Ω₂ k₂ k₁) {ρ₁ : HLLCEnv}
-    (hS₁ : EnvState.SemWF prog_hllc { Ω := Ω₁, ρ := ρ₁ })
-    (hk₂ : ContWellTyped prog_hllc Ω₂ k₂ τ_out) :
-    ∃ ρ₂ : HLLCEnv,
-      EnvState.SemWF prog_hllc { Ω := Ω₂, ρ := ρ₂ } ∧
-      StateRelEnv { Ω := Ω₁, ρ := ρ₁ } { Ω := Ω₂, ρ := ρ₂ } ∧
-      StepEquiv prog_hllc (k₂.substMany ρ₂) (k₁.substMany ρ₁) := by
-  induction hrel generalizing ρ₁ with
-  | refl _ _ => exact ⟨ρ₁, hS₁, .refl _, .refl _ _⟩
-  | trans h₀₁ h₁₂ ih₀₁ ih₁₂ =>
-    obtain ⟨ρ_mid, hS_mid, hrel₀₁, heq₀₁⟩ := ih₀₁ hS₁ (fun Γ₁ hw₁ => stateRelHLLC_hasType h₁₂ hk₂ hw₁)
-    obtain ⟨ρ₂, hS₂, hrel₁₂, heq₁₂⟩ := ih₁₂ hS_mid hk₂
-    exact ⟨ρ₂, hS₂, .trans hrel₀₁ hrel₁₂, heq₁₂.trans heq₀₁⟩
-  | @toSymbolic Ω_l Ω_r h v σ τ k_r e_v hlook hplain hfresh hupd he hsize hty huniq =>
-    obtain ⟨hno, hnob⟩ := plainVal_no_bot_bor_t hplain
-    obtain ⟨hv, hev⟩ := hS₁.wf.evalVal_some hno
-      (fun σ' hs => hS₁.wf.sym_bound σ' (fun hf => hf (EnvState.containsSym_of_lookup hlook hs)))
-      (fun ℓ hb => by rw [hnob ℓ] at hb; cases hb)
-    have hs := he.stepEval_of_evalVal prog_hllc hS₁.wf hlook (.inl rfl) hev
-    have hre : StateRelEnv { Ω := Ω_l, ρ := ρ₁ } { Ω := Ω_r, ρ := ρ₁.set (symVar σ) hv } :=
-      .toSymbolic (S_l := { Ω := Ω_l, ρ := ρ₁ }) hlook hplain hfresh hupd hev hsize hty huniq
-    exact ⟨_, hre.preserves_semWF hS₁, hre, (StepEquiv.substMany_letIn_of_stepEval_val hs).symm⟩
-  | @moveValue Ω_l Ω_m h v u τ k_r e_v hlook hnoOuter hnotBor hnotAbs hupd hfresh he hsize hnotBot hty =>
-    obtain ⟨hv?, heval⟩ := hS₁.wf.exists_evalHoleOrVal h _ (fun ℓ hb => containsBorrowShrRes_of_lookup hlook hb)
-    obtain ⟨hv, rfl, hs, _, _⟩ := he.stepEval_of_lookup prog_hllc hS₁.wf hnotAbs hlook (fun _ _ => hnotBot) heval
-    have hnotShr : h.insideSharedValue = Bool.false := by
-      clear hlook hnotAbs hupd he heval
-      induction h with
-      | id _ | abs _ _ => rfl
-      | step _ δ ih => cases δ <;> simp_all [Hole.insideBorrowedValue, Hole.insideSharedValue, ValStep.isBorrowed, ValStep.isShared]
-    obtain ⟨ρ₂, href, hlk_eq⟩ := RefreshHoleRootEnv.exists_relocate_t hS₁.wf hlook hnotShr (fun _ _ => hnotBot) hupd hfresh
-      (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ => rfl) (fun hv_u => .bot τ (some hv_u))
-    have hre : StateRelEnv { Ω := Ω_l, ρ := ρ₁ } { Ω := Ω_m.set (.unnamed u) v, ρ := ρ₂ } :=
-      .moveValue (S_l := { Ω := Ω_l, ρ := ρ₁ }) hlook hnoOuter hnotBor hnotAbs hupd hfresh heval href hsize hnotBot hty
-    have hk_eq : k_r.substMany ρ₂ = k_r.substMany (ρ₁.set (anonVar u) hv) := Expr.substMany_congr_lookup fun x _ => hlk_eq x
-    exact ⟨ρ₂, hre.preserves_semWF hS₁, hre, hk_eq ▸ (StepEquiv.substMany_letIn_of_stepEval_val hs).symm⟩
-  | @toAbs Ω_l u v As k_r k_l hlook htoAbs hnodup hfresh =>
-    cases hbot : v.isBot with
-    | false =>
-      obtain ⟨hv_u, hlk_u, hevp_u⟩ := hS₁.wf.val_coherent (.unnamed u) v hlook hbot
-      dsimp only [identToHLLC] at hlk_u
-      obtain ⟨ρ₂, ρ_run_out, htoEnv, heq_ev, _, hkeep⟩ :=
-        htoAbs.stepEquiv_hllc prog_hllc ρ₁ (ρ₁.erase (anonVar u)) hevp_u
-          (by rw [Expr.substMany_var, hlk_u]) (fun m _ => beq_false_of_ne (anonVar_ne_tmpVar u m))
-      have hre : StateRelEnv { Ω := Ω_l, ρ := ρ₁ } { Ω := (Ω_l.erase (.unnamed u)).pushAbsList As, ρ := ρ₂ } :=
-        .toAbs (S_l := { Ω := Ω_l, ρ := ρ₁ }) hlook (.bound hlk_u) htoEnv hnodup hfresh
-      have hS₂ := hre.preserves_semWF hS₁
-      have hk_eq : k_r.substMany ρ₂ = k_r.substMany ρ_run_out :=
-        hk₂.substMany_eq_of_live_eq hS₂.wf.wf_Ω
-          (fun id w hg _ => by
-            have hne : id ≠ .unnamed u := fun he => by subst he; rw [State.pushAbsList_apply, State.erase_self] at hg; cases hg
-            exact (hkeep _ (identToHLLC_ne_tmpVar id) (by rw [HLLCEnv.lookup?_erase]; simp [show identToHLLC id ≠ anonVar u from fun hc => hne (identToHLLC_inj.mp hc)])).symm)
-          (fun σ _ => (hkeep _ (symVar_ne_tmpVar σ) (by rw [HLLCEnv.lookup?_erase]; simp [(anonVar_ne_symVar u σ).symm])).symm)
-          (fun B _ => (hkeep _ (backVar_ne_tmpVar B.absId) (by rw [HLLCEnv.lookup?_erase]; simp [(anonVar_ne_backVar u B.absId).symm])).symm)
-      exact ⟨ρ₂, hS₂, hre, hk_eq ▸ heq_ev.symm⟩
-    | true =>
-      cases v <;> simp only [Val.isBot, Bool.false_eq_true] at hbot; rename_i τ₀
-      cases htoAbs with
-      | plain _ _ hp => simp [Val.isPlainVal] at hp
-      | empty hp =>
-        have ⟨e_s, hs_u⟩ : ∃ e_s, ToAbsSourceExpr Ω_l ρ₁ u (.bot τ₀) e_s :=
-          match hlk : ρ₁.lookup? (anonVar u) with | some _ => ⟨_, .bound hlk⟩ | none => ⟨_, .unbound rfl hlk⟩
-        have hre : StateRelEnv { Ω := Ω_l, ρ := ρ₁ } { Ω := (Ω_l.erase (.unnamed u)).pushAbsList [], ρ := ρ₁.erase (anonVar u) } :=
-          .toAbs (S_l := { Ω := Ω_l, ρ := ρ₁ }) hlook hs_u (.empty hp) hnodup hfresh
-        have hS₂ := hre.preserves_semWF hS₁
-        have hk_eq : k_r.substMany (ρ₁.erase (anonVar u)) = k_r.substMany ρ₁ :=
-          hk₂.substMany_eq_of_live_eq hS₂.wf.wf_Ω
-            (fun id _ hg _ => by
-              have hne : id ≠ .unnamed u := fun he => by subst he; rw [State.pushAbsList_apply, State.erase_self] at hg; cases hg
-              rw [HLLCEnv.lookup?_erase]; simp [show identToHLLC id ≠ anonVar u from fun hc => hne (identToHLLC_inj.mp hc)])
-            (fun σ _ => by rw [HLLCEnv.lookup?_erase]; simp [(anonVar_ne_symVar u σ).symm])
-            (fun B _ => by rw [HLLCEnv.lookup?_erase]; simp [(anonVar_ne_backVar u B.absId).symm])
-        exact ⟨_, hS₂, hre, hk_eq ▸ .refl _ _⟩
-  | @mergeAbs Ω_l A₀ A₁ A k_r k_l hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut =>
-    cases hmerge with | mk hm =>
-    have hre : StateRelEnv { Ω := Ω_l, ρ := ρ₁ }
-        { Ω := ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A, ρ := applyMergeAbsHLLC A₀ A₁ A ρ₁ } :=
-      .mergeAbs (S_l := { Ω := Ω_l, ρ := ρ₁ }) hA₀ hA₁ hne (.mk hm) huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut
-    have hS₂ := hre.preserves_semWF hS₁
-    have heq₁ : StepEquiv prog_hllc ((synthesizeMergeAbsCont A₀ A₁ A k_r).substMany ρ₁) (k_r.substMany (ρ₁.set (backVar A.absId) _)) :=
-      StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_lam, Expr.substMany_erase_tmpVar hS₁.wf.no_tmp]; exact .lam 0 _ _)
-    have hk_eq : k_r.substMany (applyMergeAbsHLLC A₀ A₁ A ρ₁) = k_r.substMany (ρ₁.set (backVar A.absId) _) :=
-      hk₂.substMany_eq_of_live_eq hS₂.wf.wf_Ω
-        (fun id _ _ _ => by dsimp [applyMergeAbsHLLC]; rw [HLLCEnv.lookup?_set, HLLCEnv.lookup?_set, HLLCEnv.lookup?_erase, HLLCEnv.lookup?_erase]; simp [identToHLLC_ne_backVar id])
-        (fun σ _ => by dsimp [applyMergeAbsHLLC]; rw [HLLCEnv.lookup?_set, HLLCEnv.lookup?_set, HLLCEnv.lookup?_erase, HLLCEnv.lookup?_erase]; simp [symVar_ne_backVar σ])
-        (fun B hB => by
-          dsimp [applyMergeAbsHLLC]; rcases List.mem_append.mp hB with hB_rem | hBA
-          · simp only [State.removeAbs, List.mem_filter] at hB_rem
-            rw [HLLCEnv.lookup?_set, HLLCEnv.lookup?_set, HLLCEnv.lookup?_erase, HLLCEnv.lookup?_erase]
-            split <;> first | rfl | simp [mt backVar_inj.mp (bne_iff_ne.mp hB_rem.2), mt backVar_inj.mp (bne_iff_ne.mp hB_rem.1.2)]
-          · simp only [List.mem_singleton] at hBA; subst hBA; simp)
-    exact ⟨_, hS₂, hre, hk_eq ▸ heq₁.symm⟩
-  | @clearAbs Ω_l A k_r hA hempty huniq =>
-    have hre : StateRelEnv { Ω := Ω_l, ρ := ρ₁ } { Ω := Ω_l.removeAbs A.absId, ρ := ρ₁.erase (backVar A.absId) } :=
-      .clearAbs (S_l := { Ω := Ω_l, ρ := ρ₁ }) hA hempty huniq
-    have hS₂ := hre.preserves_semWF hS₁
-    have hk_eq : k_r.substMany (ρ₁.erase (backVar A.absId)) = k_r.substMany ρ₁ :=
-      hk₂.substMany_eq_of_live_eq hS₂.wf.wf_Ω
-        (fun id _ _ _ => by rw [HLLCEnv.lookup?_erase]; simp [identToHLLC_ne_backVar id])
-        (fun σ _ => by rw [HLLCEnv.lookup?_erase]; simp [symVar_ne_backVar σ])
-        (fun B hB => by simp only [State.removeAbs, List.mem_filter] at hB; rw [HLLCEnv.lookup?_erase]; simp [mt backVar_inj.mp (bne_iff_ne.mp hB.2)])
-    exact ⟨_, hS₂, hre, hk_eq ▸ .refl _ _⟩
-  | @freshMutLoan Ω_l Ω_m h v ℓ τ u k_r e_v hlook hfreshLoan hupd hfreshAnon he hsize hnotInShr hnotInAbs hty =>
-    by_cases hrb : ∃ id_r, h = .id id_r ∧ v.isBot = Bool.true
-    · obtain ⟨id_r, rfl, hbot⟩ := hrb; cases v <;> simp only [Val.isBot, Bool.false_eq_true] at hbot; rename_i τ₀
-      simp only [State.update, Option.some.injEq] at hupd; subst hupd
-      have hnone_h : holeToExprStateHLLC Ω_l (.id id_r) = none := by dsimp [holeToExprStateHLLC]; rw [hlook]; rfl
-      have he_eq : e_v = .val (defaultHLLCVal τ₀) := by
-        cases he with | someHole hs => rw [hnone_h] at hs; cases hs | noneHole _ ht => cases ht; rfl
-      subst he_eq
-      have hne_ru : id_r ≠ .unnamed u := fun hc => by subst hc; rw [State.set_self] at hfreshAnon; cases hfreshAnon
-      let ρ_mid := (ρ₁.set (anonVar u) (defaultHLLCVal τ₀)).set (identToHLLC id_r) (defaultHLLCVal τ)
-      have hw_r : ((Ω_l.set id_r (.loanMut ℓ τ)).set (.unnamed u) (.borrowMut ℓ (.bot τ₀))) id_r = some (.loanMut ℓ τ) := by
-        rw [State.set_ne _ _ hne_ru, State.set_self]
-      have hlk_r : ρ_mid.lookup? (identToHLLC id_r) = some (defaultHLLCVal τ) := by simp [ρ_mid]
-      have href : RefreshHoleRootEnv ((Ω_l.set id_r (.loanMut ℓ τ)).set (.unnamed u) (.borrowMut ℓ (.bot τ₀)))
-          (.id id_r) (initFreshMutLoanRootEnv (.id id_r) (.bot τ₀) τ (ρ₁.setOpt (anonVar u) (some (defaultHLLCVal τ₀))))
-          (ρ_mid.set (identToHLLC id_r) (defaultHLLCVal τ)) :=
-        .someRoot rfl (.active hw_r rfl (by change EvalValWithPrev _ ρ_mid _ (ρ_mid.lookup? _) _; rw [hlk_r]; exact .loanMut ℓ τ _))
-      have hre : StateRelEnv { Ω := Ω_l, ρ := ρ₁ }
-          { Ω := (Ω_l.set id_r (.loanMut ℓ τ)).set (.unnamed u) (.borrowMut ℓ (.bot τ₀)), ρ := ρ_mid.set (identToHLLC id_r) (defaultHLLCVal τ) } :=
-        .freshMutLoan (S_l := { Ω := Ω_l, ρ := ρ₁ }) hlook hfreshLoan rfl hfreshAnon (.noneHole hnone_h (.bot τ₀)) href hsize hnotInShr hnotInAbs hty
-      have hk_eq : k_r.substMany (ρ_mid.set (identToHLLC id_r) (defaultHLLCVal τ)) = k_r.substMany ρ_mid :=
-        Expr.substMany_congr_lookup fun x _ => by rw [HLLCEnv.lookup?_set]; split; (rename_i heq; subst heq; exact hlk_r.symm); rfl
-      exact ⟨_, hre.preserves_semWF hS₁, hre, hk_eq ▸ ((StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_val]; exact .val 0 _)).trans
-        (StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_val]; exact .val 0 _))).symm⟩
-    · have hnotRootBot : ∀ id_r, h = .id id_r → v.isBot = Bool.false := fun id_r he_id => by
-        cases hb : v.isBot; rfl; exact False.elim (hrb ⟨id_r, he_id, hb⟩)
-      obtain ⟨hv?, heval⟩ := hS₁.wf.exists_evalHoleOrVal h _ (fun ℓ' hb => containsBorrowShrRes_of_lookup hlook hb)
-      obtain ⟨hv, rfl, hs, _, _⟩ := he.stepEval_of_lookup prog_hllc hS₁.wf hnotInAbs hlook hnotRootBot heval
-      obtain ⟨ρ₂, href, hlk_eq⟩ := RefreshHoleRootEnv.exists_relocate_t (S := { Ω := Ω_l, ρ := ρ₁ }) (v_new := .borrowMut ℓ v) (hv := hv)
-        hS₁.wf hlook hnotInShr hnotRootBot hupd hfreshAnon (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ => rfl) (fun hv_u => .loanMut ℓ τ (some hv_u))
-      have hinit_eq : initFreshMutLoanRootEnv h v τ (ρ₁.setOpt (anonVar u) (some hv)) = ρ₁.set (anonVar u) hv := by
-        cases h with | id id_r => simp [initFreshMutLoanRootEnv, hnotRootBot id_r rfl, HLLCEnv.setOpt] | step _ _ => rfl | abs _ _ => rfl
-      have hre : StateRelEnv { Ω := Ω_l, ρ := ρ₁ } { Ω := Ω_m.set (.unnamed u) (.borrowMut ℓ v), ρ := ρ₂ } :=
-        .freshMutLoan (S_l := { Ω := Ω_l, ρ := ρ₁ }) hlook hfreshLoan hupd hfreshAnon heval (hinit_eq.symm ▸ href) hsize hnotInShr hnotInAbs hty
-      have hk_eq : k_r.substMany ρ₂ = k_r.substMany (ρ₁.set (anonVar u) hv) := Expr.substMany_congr_lookup fun x _ => hlk_eq x
-      refine ⟨ρ₂, hre.preserves_semWF hS₁, hre, ?_⟩
-      cases h with
-      | id id_r => simp only [hnotRootBot id_r rfl, Bool.false_eq_true, ↓reduceIte]; exact hk_eq ▸ (StepEquiv.substMany_letIn_of_stepEval_val hs).symm
-      | step _ _ | abs _ _ => exact hk_eq ▸ (StepEquiv.substMany_letIn_of_stepEval_val hs).symm
-  | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan =>
-    have hre := StateRelEnv.freshSharedLoan (S_l := { Ω := _, ρ := ρ₁ }) hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan
-    exact ⟨ρ₁, hre.preserves_semWF hS₁, hre, .refl _ _⟩
-  | @reborrowMutBorrow Ω_l Ω_m h ℓ₀ ℓ₁ v τ u k_r e_v hlook hfreshLoan hupd hfreshAnon he hsize huniq hty =>
-    obtain ⟨hv?, heval⟩ := hS₁.wf.exists_evalHoleOrVal h _ (fun ℓ' hb => containsBorrowShrRes_of_lookup hlook (by simpa [Val.containsBorrowShrRes] using hb))
-    obtain ⟨hv, rfl, hs⟩ := he.stepEval_of_lookup_borrowMut_any prog_hllc hS₁.wf hlook heval
-    have hre := StateRelEnv.reborrowMutBorrow (S_l := { Ω := Ω_l, ρ := ρ₁ }) hlook hfreshLoan hupd hfreshAnon heval hsize huniq hty
-    exact ⟨_, hre.preserves_semWF hS₁, hre, (StepEquiv.substMany_letIn_of_stepEval_val hs).symm⟩
-  | @freshSharedBorrow Ω_l h ℓ v u τ k_r e_v hlook hfreshAnon he hty =>
-    have hf := State.findSharedLoanVal?_of_lookup_loanShr (hS₁.wf.uniqueLoanShr ℓ) hlook (hS₁.wf.wf_Ω.allUniqueAbs.uniqueAbsIn h)
-    obtain ⟨hv, hev_v⟩ := hS₁.wf.evalVal_of_findSharedLoanVal? hf
-    obtain ⟨hv?, heval⟩ := hS₁.wf.exists_evalHoleOrVal h _ (fun ℓ' hb => containsBorrowShrRes_of_findSharedLoanVal? hf hb)
-    cases EvalHoleOrVal.of_evalVal_some hev_v heval
-    have hs := he.stepEval_of_evalVal prog_hllc hS₁.wf hlook (.inr ⟨ℓ, rfl⟩) hev_v
-    have hre := StateRelEnv.freshSharedBorrow (S_l := { Ω := Ω_l, ρ := ρ₁ }) hlook hfreshAnon heval hty
-    exact ⟨_, hre.preserves_semWF hS₁, hre, (StepEquiv.substMany_letIn_of_stepEval_val hs).symm⟩
-  | absEndSharedLoan hinAbs hlook hnoBor hupd hfreshLoan huniq =>
-    have hre := StateRelEnv.absEndSharedLoan (S_l := { Ω := _, ρ := ρ₁ }) hinAbs hlook hnoBor hupd hfreshLoan huniq
-    exact ⟨ρ₁, hre.preserves_semWF hS₁, hre, .refl _ _⟩
-  | absEndDupSharedBorrow hA hvals hloan huniq =>
-    have hre := StateRelEnv.absEndDupSharedBorrow (S_l := { Ω := _, ρ := ρ₁ }) hA hvals hloan huniq
-    exact ⟨ρ₁, hre.preserves_semWF hS₁, hre, .refl _ _⟩
-  | absClearValue hA hplain hvals huniq =>
-    have hre := StateRelEnv.absClearValue (S_l := { Ω := _, ρ := ρ₁ }) hA hplain hvals huniq
-    exact ⟨ρ₁, hre.preserves_semWF hS₁, hre, .refl _ _⟩
-  | absDeconstructPair hA hvals hplain₀ hplain₁ huniq =>
-    have hre := StateRelEnv.absDeconstructPair (S_l := { Ω := _, ρ := ρ₁ }) hA hvals hplain₀ hplain₁ huniq
-    exact ⟨ρ₁, hre.preserves_semWF hS₁, hre, .refl _ _⟩
-  | absDeconstructSum hA hw hvals hplain huniq =>
-    have hre := StateRelEnv.absDeconstructSum (S_l := { Ω := _, ρ := ρ₁ }) hA hw hvals hplain huniq
-    exact ⟨ρ₁, hre.preserves_semWF hS₁, hre, .refl _ _⟩
-  | substLoan hfresh hvalid =>
-    have hre := StateRelEnv.substLoan (S_l := { Ω := _, ρ := ρ₁ }) hfresh hvalid
-    exact ⟨ρ₁, hre.preserves_semWF hS₁, hre, .refl _ _⟩
-  | botCongr hlook hupd hty huniq =>
-    have hre := StateRelEnv.botCongr (S_l := { Ω := _, ρ := ρ₁ }) hlook hupd hty huniq
-    exact ⟨ρ₁, hre.preserves_semWF hS₁, hre, .refl _ _⟩
-  | borrowCongr hv hlook hupd hty huniq =>
-    have hre := StateRelEnv.borrowCongr (S_l := { Ω := _, ρ := ρ₁ }) hv hlook hupd hty huniq
-    exact ⟨ρ₁, hre.preserves_semWF hS₁, hre, .refl _ _⟩
-  | @reborrowSharedLoan Ω_l Ω_m₁ Ω_m₂ Ω_m₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions k_r e_v
-      hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew he hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
-    have hf₀ := State.findSharedLoanVal?_of_lookup_loanShr (hS₁.wf.uniqueLoanShr ℓ₀) hlook huniq
-    obtain ⟨hv_v, hev_v⟩ := hS₁.wf.evalVal_of_findSharedLoanVal? hf₀
-    obtain ⟨hv?, heval⟩ := hS₁.wf.exists_evalHoleOrVal h_loan _ (fun ℓ' hb => containsBorrowShrRes_of_findSharedLoanVal? hf₀ hb)
-    cases EvalHoleOrVal.of_evalVal_some hev_v heval
-    have hs := he.stepEval_of_evalVal prog_hllc hS₁.wf hlook (.inr ⟨ℓ₀, rfl⟩) hev_v
-    have hre := StateRelEnv.reborrowSharedLoan (S_l := { Ω := Ω_l, ρ := ρ₁ }) (regions := regions)
-      hlook hpart hfreshLoan hfreshAbs hupd hnoLoanShr hrew heval hnoMut hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits
-    have heq₁ := StepEquiv.substMany_bindValSyms (v := v_fresh)
-      (k := .letIn (backVar absId) (.val (.lam (tmpVar 0) (.val (.lit .unit)))) k_r) hs (hpart.valLiveAgree_fresh hev_v)
-      (fun σ hσ => he.hasVar_freshSym hlook (sharedReborrowVal_fresh_sym_t hpart (Val.containsSym_iff_mem_allSyms.mpr hσ))
-        (fun σ' hs' hfs => hfs (EnvState.containsSym_of_findSharedLoanVal? hf₀ hs')))
-    have heq₂ : StepEquiv prog_hllc
-        ((HLLC.Expr.letIn (backVar absId) (.val (.lam (tmpVar 0) (.val (.lit .unit)))) k_r).substMany (bindValSymsEnv v_fresh hv_v ρ₁))
-        (k_r.substMany ((bindValSymsEnv v_fresh hv_v ρ₁).set (backVar absId) (.lam (tmpVar 0) (.val (.lit .unit))))) :=
-      StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_val]; exact .val 0 _)
-    exact ⟨_, hre.preserves_semWF hS₁, hre, (heq₁.trans heq₂).symm⟩
-  | @reborrowSharedBorrow Ω_l Ω_m₁ Ω_m₂ Ω_r h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions k_r e_v
-      hloan hpart hfreshLoan hfreshAbs hupd hrew he hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
-    have hf₀ := State.findSharedLoanVal?_of_lookup_loanShr (hS₁.wf.uniqueLoanShr ℓ₀) hloan huniq
-    obtain ⟨hv_v, hev_v⟩ := hS₁.wf.evalVal_of_findSharedLoanVal? hf₀
-    obtain ⟨hv?, heval⟩ := hS₁.wf.exists_evalHoleOrVal h_loan _ (fun ℓ' hb => containsBorrowShrRes_of_findSharedLoanVal? hf₀ hb)
-    cases EvalHoleOrVal.of_evalVal_some hev_v heval
-    have hs := he.stepEval_of_evalVal prog_hllc hS₁.wf hloan (.inr ⟨ℓ₀, rfl⟩) hev_v
-    have hre := StateRelEnv.reborrowSharedBorrow (S_l := { Ω := Ω_l, ρ := ρ₁ }) (regions := regions)
-      hloan hpart hfreshLoan hfreshAbs hupd hrew heval hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits
-    have heq₁ := StepEquiv.substMany_bindValSyms (v := v_fresh)
-      (k := .letIn (backVar absId) (.val (.lam (tmpVar 0) (.val (.lit .unit)))) k_r) hs (hpart.valLiveAgree_fresh hev_v)
-      (fun σ hσ => he.hasVar_freshSym hloan (sharedReborrowVal_fresh_sym_t hpart (Val.containsSym_iff_mem_allSyms.mpr hσ))
-        (fun σ' hs' hfs => hfs (EnvState.containsSym_of_findSharedLoanVal? hf₀ hs')))
-    have heq₂ : StepEquiv prog_hllc
-        ((HLLC.Expr.letIn (backVar absId) (.val (.lam (tmpVar 0) (.val (.lit .unit)))) k_r).substMany (bindValSymsEnv v_fresh hv_v ρ₁))
-        (k_r.substMany ((bindValSymsEnv v_fresh hv_v ρ₁).set (backVar absId) (.lam (tmpVar 0) (.val (.lit .unit))))) :=
-      StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_val]; exact .val 0 _)
-    exact ⟨_, hre.preserves_semWF hS₁, hre, (heq₁.trans heq₂).symm⟩
-  | @anonValue Ω_l u v k_r e_v hfreshAnon hclear he =>
-    obtain ⟨hnosym, hnob⟩ := isAnonClearable_no_sym_bor_t hclear
-    obtain ⟨hv, hevd⟩ := hS₁.wf.evalValDefault_some (v := v)
-      (fun σ hs => by rw [hnosym σ] at hs; cases hs) (fun ℓ hb => by rw [hnob ℓ] at hb; cases hb)
-    obtain ⟨hs, _⟩ := he.stepEval_of_evalValDefault prog_hllc hevd rfl
-    have hre := StateRelEnv.anonValue (S_l := { Ω := Ω_l, ρ := ρ₁ }) hfreshAnon hclear hevd
-    exact ⟨_, hre.preserves_semWF hS₁, hre, (StepEquiv.substMany_letIn_of_stepEval_val hs).symm⟩
-  | @absPerm Ω_l A vals' k_r hA hperm huniq =>
-    have hre := StateRelEnv.absPerm (S_l := { Ω := Ω_l, ρ := ρ₁ }) hA hperm huniq
-    have heq : StepEquiv prog_hllc ((synthesizeAbsPermCont A vals' k_r).substMany ρ₁) (k_r.substMany (applyAbsPermHLLC A vals' ρ₁)) :=
-      StepEquiv.substMany_letIn_of_stepEval_val (by rw [Expr.substMany_lam, Expr.substMany_erase_tmpVar hS₁.wf.no_tmp]; exact .lam 0 _ _)
-    exact ⟨_, hre.preserves_semWF hS₁, hre, heq.symm⟩
-
-theorem StateRelHLLC.stepEquiv
-    {prog_hllc : HLLC.Prog} {S₁ : EnvState} {Ω₂ : State} {k₂ k₁ : HLLC.Expr} {τ_out : HLLC.Ty}
-    (hS₁ : S₁.SemWF prog_hllc)
-    (hrel : StateRelHLLC S₁.Ω Ω₂ k₂ k₁)
-    (hk₂ : ContWellTyped prog_hllc Ω₂ k₂ τ_out) :
-    ∃ S₂ : EnvState, S₂.Ω = Ω₂ ∧ S₂.SemWF prog_hllc ∧ StateRelEnv S₁ S₂ ∧
-      StepEquiv prog_hllc (k₂.substMany S₂.ρ) (k₁.substMany S₁.ρ) := by
-  rcases S₁ with ⟨Ω₁, ρ₁⟩
-  obtain ⟨ρ₂, hS₂, hre, heq⟩ := hrel.stepEquiv_aux hS₁ hk₂
-  exact ⟨{ Ω := Ω₂, ρ := ρ₂ }, rfl, hS₂, hre, heq⟩
 
 theorem TypedEvalEquiv.of_refl_and_stepEquiv {prog : HLLC.Prog} {τ : HLLC.Ty} {e₀ e₁ : HLLC.Expr}
     (hrefl : TypedEvalEquiv prog τ e₀ e₀) (hstep : StepEquiv prog e₀ e₁) :
@@ -1383,13 +179,11 @@ theorem EnvState.TypedSemWF.typedEvalEquiv_refl {prog_hllc : HLLC.Prog}
     (fun σ τ_s hc => by obtain ⟨hv, hlk, _⟩ := hS.sym_wt σ τ_s hc; exact ⟨hv, hlk, hlk⟩)
     (fun A hA => ?_)
   · obtain ⟨hv, hlk, hty⟩ := hS.env_wt id w hg hb
-    exact ⟨hv, hlk, hlk, valHasType_weaken_noFn_t hty (eraseTySharp_hasNoFn w.ty)⟩
+    exact ⟨hv, hlk, hlk, valHasType_weaken_noFn hty (eraseTySharp_hasNoFn w.ty)⟩
   · obtain ⟨f, hlk, hf⟩ := hS.abs_wt A hA
     obtain ⟨x, b, rfl⟩ := hf.1
-    have hvr := ValRel.of_closureSemWF (loanMutTys_hasNoFn A) (borrowMutTys_hasNoFn A) hf ⟨x, b, rfl⟩ (.refl _)
-    have hfo : hllcTyFirstOrder A.backFnTy = Bool.true := by
-      simp [RegionAbs.backFnTy, hllcTyFirstOrder, loanMutTys_hasNoFn A, borrowMutTys_hasNoFn A]
-    exact ⟨_, _, hlk, hlk, .of_valRel_firstOrder hfo hvr⟩
+    exact ⟨_, _, hlk, hlk,
+      .of_closureSemWF (loanMutTys_hasNoFn A) (borrowMutTys_hasNoFn A) hf ⟨x, b, rfl⟩ (.refl _)⟩
 
 
 /-! ## 5. Synthesized Continuation Preservation (`SynthCont`) -/
@@ -1634,18 +428,6 @@ private theorem mem_zip_snd {α β : Type} {as : List α} {bs : List β} {a : α
       · cases heq; exact List.mem_cons_self
       · exact List.mem_cons_of_mem _ (ih htl)
 
-private theorem mem_zip_fst {α β : Type} {as : List α} {bs : List β} {a : α} {b : β}
-    (h : (a, b) ∈ as.zip bs) : a ∈ as := by
-  induction as generalizing bs with
-  | nil => cases h
-  | cons _ _ ih =>
-    cases bs with
-    | nil => cases h
-    | cons _ _ =>
-      rcases List.mem_cons.mp h with heq | htl
-      · cases heq; exact List.mem_cons_self
-      · exact List.mem_cons_of_mem _ (ih htl)
-
 private theorem ToAbsHLLC.synthExpr {e_u : HLLC.Expr} {v : Val} {As : List RegionAbs}
     {k k_out : HLLC.Expr} {idx : Nat} {m : ValMask} (hto : ToAbsHLLC e_u v As k idx k_out)
     (he_idx : ∀ t, idx ≤ t → e_u.hasVar (tmpVar t) = Bool.false)
@@ -1656,7 +438,7 @@ private theorem ToAbsHLLC.synthExpr {e_u : HLLC.Expr} {v : Val} {As : List Regio
   induction hto generalizing M with
   | empty _ => exact hk M hc fun _ _ => rfl
   | plain a _ _ | sharedBorrow a _ _ _ | mutLoan a _ _ _ =>
-    exact .letIn (SynthExpr.val (m := .any) rfl trivial)
+    exact .letIn (SynthExpr.val (m := .any) (by simp [ValSynthLams, hllcValHasNoLam]) trivial)
       (hk _ (hc.cons_backVar a) fun j _ => lookupMask_cons_ne (backVar_ne_tmpVar a j) _ _)
   | @sumLeft _ _ _ _ _ _ idx' _ ih =>
     refine .letIn (SynthLamBody.matchSum (idx' + 1) (idx' + 1) he (.var (by simp)) .panic).to_synthExpr
@@ -2703,32 +1485,54 @@ private theorem lookupMask_map_applyHLLCVar {sub : IdSubst} (hinj : sub.Injectiv
     · rfl
     · exact ih
 
-private theorem hllcValHasNoLam_renameVars (sub : IdSubst) :
-    ∀ v : HLLC.Val, hllcValHasNoLam (v.renameVars sub.applyHLLCVar) = hllcValHasNoLam v
-  | .lit _ | .lam _ _ => rfl
-  | .pair a b => by
-    simp [HLLC.Val.renameVars, hllcValHasNoLam,
-      hllcValHasNoLam_renameVars sub a, hllcValHasNoLam_renameVars sub b]
-  | .inl a | .inr a => hllcValHasNoLam_renameVars sub a
+theorem IdSubst.applyHLLCVar_of_isTmpVarName (sub : IdSubst) {x : Var} (h : isTmpVarName x = Bool.true) :
+    sub.applyHLLCVar x = x := by
+  unfold isTmpVarName at h
+  obtain ⟨rest, hrest⟩ := List.isPrefixOf_iff_prefix.mp h
+  have hv : "v_".toList = ['v', '_'] := rfl
+  have hu : "_unnamed_".toList = ['_', 'u', 'n', 'n', 'a', 'm', 'e', 'd', '_'] := rfl
+  have hs : "_sym_".toList = ['_', 's', 'y', 'm', '_'] := rfl
+  have hb : "_back_".toList = ['_', 'b', 'a', 'c', 'k', '_'] := rfl
+  unfold IdSubst.applyHLLCVar; dsimp only
+  rw [hv, hu, hs, hb, ← hrest]
+  simp [List.isPrefixOf]
 
-private theorem valSynthLams_renameVars {sub : IdSubst} (hinj : sub.Injective) :
-    ∀ v : HLLC.Val, ValSynthLams (v.renameVars sub.applyHLLCVar) = ValSynthLams v
-  | .lit _ => rfl
-  | .pair a b => by
-    simp [HLLC.Val.renameVars, ValSynthLams,
-      valSynthLams_renameVars hinj a, valSynthLams_renameVars hinj b]
-  | .inl a | .inr a => valSynthLams_renameVars hinj a
-  | .lam x body => by
-    cases body with
-    | val w => exact hllcValHasNoLam_renameVars sub w
-    | var y => exact beq_applyHLLCVar hinj x y
-    | _ => rfl
+private theorem hllcValHasNoLam_renameVars_eq (f : Var → Var) :
+    ∀ {v : HLLC.Val}, hllcValHasNoLam v = Bool.true → v.renameVars f = v
+  | .lit _, _ => rfl
+  | .pair a b, h => by
+    simp only [hllcValHasNoLam, Bool.and_eq_true] at h
+    simp only [HLLC.Val.renameVars, hllcValHasNoLam_renameVars_eq f h.1, hllcValHasNoLam_renameVars_eq f h.2]
+  | .inl _, h => congrArg HLLC.Val.inl (hllcValHasNoLam_renameVars_eq f h)
+  | .inr _, h => congrArg HLLC.Val.inr (hllcValHasNoLam_renameVars_eq f h)
+  | .lam _ _, h => by cases h
+
+/-- Synthesized literal values only contain `tmpVar`-bound lambdas, so every `IdSubst` fixes them. -/
+theorem valSynthLams_renameVars_eq (sub : IdSubst) :
+    ∀ {v : HLLC.Val}, ValSynthLams v = Bool.true → v.renameVars sub.applyHLLCVar = v
+  | .lit _, _ => rfl
+  | .pair a b, h => by
+    simp only [ValSynthLams, Bool.and_eq_true] at h
+    simp only [HLLC.Val.renameVars, valSynthLams_renameVars_eq sub h.1, valSynthLams_renameVars_eq sub h.2]
+  | .inl _, h => congrArg HLLC.Val.inl (valSynthLams_renameVars_eq sub h)
+  | .inr _, h => congrArg HLLC.Val.inr (valSynthLams_renameVars_eq sub h)
+  | .lam x b, h => by
+    cases b with
+    | val w =>
+      simp only [ValSynthLams, Bool.and_eq_true] at h
+      simp only [HLLC.Val.renameVars, HLLC.Expr.renameVars, IdSubst.applyHLLCVar_of_isTmpVarName sub h.1,
+        hllcValHasNoLam_renameVars_eq _ h.2]
+    | var y =>
+      simp only [ValSynthLams, Bool.and_eq_true, beq_iff_eq] at h
+      obtain ⟨hx, rfl⟩ := h
+      simp only [HLLC.Val.renameVars, HLLC.Expr.renameVars, IdSubst.applyHLLCVar_of_isTmpVarName sub hx]
+    | _ => simp [ValSynthLams] at h
 
 private theorem SynthLamBody.renameVars_applyHLLCVar {sub : IdSubst} (hinj : sub.Injective)
     {M : List (Var × ValMask)} {e : HLLC.Expr} (h : SynthLamBody M e) :
     SynthLamBody (M.map fun p => (sub.applyHLLCVar p.1, p.2)) (e.renameVars sub.applyHLLCVar) := by
   induction h with
-  | val hw => exact .val ((valSynthLams_renameVars hinj _).trans hw)
+  | val hw => exact .val (by rw [valSynthLams_renameVars_eq sub hw]; exact hw)
   | var hx => exact .var ((lookupMask_map_applyHLLCVar hinj _ _).trans hx)
   | panic => exact .panic
   | unop _ ih => exact .unop ih
@@ -2766,7 +1570,7 @@ mutual
   private theorem SynthExpr.renameVars_applyHLLCVar {sub : IdSubst} (hinj : sub.Injective) :
       ∀ {M : List (Var × ValMask)} {e : HLLC.Expr} {m : ValMask},
         SynthExpr M e m → SynthExpr (M.map fun p => (sub.applyHLLCVar p.1, p.2)) (e.renameVars sub.applyHLLCVar) m
-    | _, _, _, .val hv hmh => .val ((valSynthLams_renameVars hinj _).trans hv) (hmh.renameVars_refl sub _)
+    | _, _, _, .val hv hmh => .val (by rw [valSynthLams_renameVars_eq sub hv]; exact hv) (hmh.renameVars_refl sub _)
     | _, _, _, .var hsub => .var (by rw [lookupMask_map_applyHLLCVar hinj]; exact hsub)
     | _, _, _, .panic => .panic
     | _, _, _, .unop he hsub => .unop (he.renameVars_applyHLLCVar hinj) hsub
@@ -2836,7 +1640,215 @@ theorem SynthCont.applySubst {sub : IdSubst} (hinj : sub.Injective) {e : HLLC.Ex
     rw [IdSubst.applyHLLCVar_tmpVar] at h
     exact h.trans (he.no_tmp j)⟩
 
-/-! ## 6. Vertical `ReorgHLLCM` / `ReorgHLLC` Evaluation Bridge (`ReorgHLLCM.eval_hllc`) -/
+/-! ### Renaming invariance of synthesized expressions via paired `ClosedSim` -/
+
+/-- Rename the right-hand binders of a paired mask environment. -/
+def MaskTyEnv.mapRight (f : Var → Var) (Δ : MaskTyEnv) : MaskTyEnv :=
+  Δ.map fun e => (e.1, f e.2.1, e.2.2)
+
+theorem MaskTyEnv.lookupLeftIdx?_mapRight (f : Var → Var) (Δ : MaskTyEnv) (x : Var) :
+    MaskTyEnv.lookupLeftIdx? (MaskTyEnv.mapRight f Δ) x = MaskTyEnv.lookupLeftIdx? Δ x := by
+  induction Δ with
+  | nil => rfl
+  | cons e Δ ih =>
+    obtain ⟨y₀, y₁, τ, m⟩ := e
+    change (if y₀ == x then _ else (MaskTyEnv.lookupLeftIdx? (MaskTyEnv.mapRight f Δ) x).map _) = _
+    rw [ih]; rfl
+
+theorem MaskTyEnv.lookupRightIdx?_mapRight {f : Var → Var} (hf : Function.Injective f) (Δ : MaskTyEnv)
+    (x : Var) : MaskTyEnv.lookupRightIdx? (MaskTyEnv.mapRight f Δ) (f x) = MaskTyEnv.lookupRightIdx? Δ x := by
+  induction Δ with
+  | nil => rfl
+  | cons e Δ ih =>
+    obtain ⟨y₀, y₁, τ, m⟩ := e
+    change (if f y₁ == f x then _ else (MaskTyEnv.lookupRightIdx? (MaskTyEnv.mapRight f Δ) (f x)).map _) =
+      (if y₁ == x then _ else (MaskTyEnv.lookupRightIdx? Δ x).map _)
+    rw [ih]
+    by_cases h : y₁ = x
+    · subst h; simp
+    · simp [h, hf.ne h]
+
+theorem MaskTyEnv.RelVar.mapRight {f : Var → Var} (hf : Function.Injective f) {Δ : MaskTyEnv}
+    {x₀ x₁ : Var} {τ : HLLC.Ty} {m : ValMask} (h : MaskTyEnv.RelVar Δ x₀ x₁ τ m) :
+    MaskTyEnv.RelVar (Δ.mapRight f) x₀ (f x₁) τ m :=
+  let ⟨k, hl, hr⟩ := h
+  ⟨k, (MaskTyEnv.lookupLeftIdx?_mapRight f Δ x₀).trans hl, (MaskTyEnv.lookupRightIdx?_mapRight hf Δ x₁).trans hr⟩
+
+theorem SynthLamBody.to_closedSim_applySubst {prog : HLLC.Prog} {sub : IdSubst} (hinj : sub.Injective)
+    {Δ : MaskTyEnv} {M : List (Var × ValMask)} {e : HLLC.Expr} {τ : HLLC.Ty}
+    (hs : SynthLamBody M e) (hc : MaskEnvCompat Δ M) (ht : HLLC.HasType prog Δ.toTyEnv e τ) :
+    ClosedSim prog (fun _ _ _ _ => False) (Δ.mapRight sub.applyHLLCVar)
+      e (e.renameVars sub.applyHLLCVar) τ .eq := by
+  have hf := hinj.applyHLLCVar
+  induction hs generalizing Δ τ with
+  | val hw =>
+    cases ht with | val hv =>
+      show ClosedSim _ _ _ (.val _) (.val (HLLC.Val.renameVars _ _)) _ _
+      rw [valSynthLams_renameVars_eq sub hw]; exact .val (ProgValRel.refl_of_valSynthLams hv hw) rfl
+  | var hm => cases ht with | var hlk => exact .var ((hc _ _ hlk).mapRight hf) (hm ▸ .refl .eq)
+  | panic => exact .panic
+  | unop _ ih => cases ht with | unop hte hop => exact .unop ((ih hc hte).mono_mask (.any _)) hop (.refl .eq)
+  | binop _ _ iha ihb =>
+    cases ht with | binop hta htb hop =>
+      exact .binop ((iha hc hta).mono_mask (.any _)) ((ihb hc htb).mono_mask (.any _)) hop (.refl .eq)
+  | pair _ _ iha ihb =>
+    cases ht with | pair hta htb => exact .pair (iha hc hta) (ihb hc htb) (fun _ _ _ _ h₀ h₁ => h₀ ▸ h₁ ▸ rfl)
+  | fst _ ih =>
+    cases ht with | fst hte =>
+      exact .fst ((ih hc hte).mono_mask fun v₀ _ h => by subst h; cases v₀ <;> trivial) (.refl .eq)
+  | snd _ ih =>
+    cases ht with | snd hte =>
+      exact .snd ((ih hc hte).mono_mask fun v₀ _ h => by subst h; cases v₀ <;> trivial) (.refl .eq)
+  | inl _ ih => cases ht with | inl hte => exact .inl (ih hc hte) (fun _ _ h₀ => h₀ ▸ rfl)
+  | inr _ ih => cases ht with | inr hte => exact .inr (ih hc hte) (fun _ _ h₁ => h₁ ▸ rfl)
+  | ite _ _ _ ihc iht ihf =>
+    cases ht with | ite htc htt htf => exact .ite ((ihc hc htc).mono_mask (.any _)) (iht hc htt) (ihf hc htf)
+  | letIn j _ _ iha ihb => cases ht with | letIn hta htb => exact .letIn (iha hc hta) (ihb (hc.cons _ _ _) htb)
+  | matchSum j₀ j₁ _ _ _ ihs ihl ihr =>
+    cases ht with | matchSum hts htl htr =>
+      exact .matchSum ((ihs hc hts).mono_mask .eq_sum) (ihl (hc.cons _ _ _) htl) (ihr (hc.cons _ _ _) htr)
+  | appBack a _ iha =>
+    cases ht with | app htf hta => cases htf with | var hlk =>
+      exact .app (.var ((hc _ _ hlk).mapRight hf) (.any _)) (iha hc hta) (.refl .eq)
+
+mutual
+  /-- A synthesized expression is `ClosedSim`-related to its renaming by any injective `IdSubst`. -/
+  theorem SynthExpr.to_closedSim_applySubst {prog : HLLC.Prog} {sub : IdSubst} (hinj : sub.Injective)
+      (hcall : ∀ {fn fd vs k v}, prog.findFun? fn = some fd →
+        List.Forall₂ (fun τ w => ProgValRel prog τ w w) (fd.params.map Prod.snd) vs →
+        HLLC.StepEval prog k (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) (.val v) →
+        ProgValRel prog fd.retTy v v)
+      {Δ : MaskTyEnv} {M : List (Var × ValMask)} {e : HLLC.Expr} {τ : HLLC.Ty} {m : ValMask}
+      (hs : SynthExpr M e m) (hc : MaskEnvCompat Δ M) (ht : HLLC.HasType prog Δ.toTyEnv e τ) :
+      ClosedSim prog (ProgLamSim prog) (Δ.mapRight sub.applyHLLCVar)
+        e (e.renameVars sub.applyHLLCVar) τ m := by
+    cases hs with
+    | val hvl hm =>
+      cases ht with | val hv =>
+        show ClosedSim _ _ _ (.val _) (.val (HLLC.Val.renameVars _ _)) _ _
+        rw [valSynthLams_renameVars_eq sub hvl]; exact .val (ProgValRel.refl_of_valSynthLams hv hvl) hm
+    | var hsub => cases ht with | var hlk => exact .var ((hc _ _ hlk).mapRight hinj.applyHLLCVar) hsub
+    | panic => exact .panic
+    | unop he hsub =>
+      cases ht with | unop hte hop => exact .unop (he.to_closedSim_applySubst hinj hcall hc hte) hop hsub
+    | binop ha hb hsub =>
+      cases ht with | binop hta htb hop =>
+        exact .binop (ha.to_closedSim_applySubst hinj hcall hc hta) (hb.to_closedSim_applySubst hinj hcall hc htb)
+          hop hsub
+    | pair ha hb hsub =>
+      cases ht with | pair hta htb =>
+        exact .pair (ha.to_closedSim_applySubst hinj hcall hc hta) (hb.to_closedSim_applySubst hinj hcall hc htb) hsub
+    | fst he hsub => cases ht with | fst hte => exact .fst (he.to_closedSim_applySubst hinj hcall hc hte) hsub
+    | snd he hsub => cases ht with | snd hte => exact .snd (he.to_closedSim_applySubst hinj hcall hc hte) hsub
+    | inl he hsub => cases ht with | inl hte => exact .inl (he.to_closedSim_applySubst hinj hcall hc hte) hsub
+    | inr he hsub => cases ht with | inr hte => exact .inr (he.to_closedSim_applySubst hinj hcall hc hte) hsub
+    | ite hcd htr hfl =>
+      cases ht with | ite htc htt htf =>
+        exact .ite (hcd.to_closedSim_applySubst hinj hcall hc htc)
+          (htr.to_closedSim_applySubst hinj hcall hc htt) (hfl.to_closedSim_applySubst hinj hcall hc htf)
+    | letIn ha hb =>
+      cases ht with | letIn hta htb =>
+        exact .letIn (ha.to_closedSim_applySubst hinj hcall hc hta)
+          (hb.to_closedSim_applySubst hinj hcall (hc.cons _ _ _) htb)
+    | matchSum hsc hl hr =>
+      cases ht with | matchSum hts htl htr =>
+        exact .matchSum (hsc.to_closedSim_applySubst hinj hcall hc hts)
+          (hl.to_closedSim_applySubst hinj hcall (hc.cons _ _ _) htl)
+          (hr.to_closedSim_applySubst hinj hcall (hc.cons _ _ _) htr)
+    | loop hi hb =>
+      cases ht with | loop hti htb =>
+        exact .loop (hi.to_closedSim_applySubst hinj hcall hc hti)
+          (hb.to_closedSim_applySubst hinj hcall (hc.cons _ _ _) htb)
+    | app hf ha hsub =>
+      cases ht with | app htf hta =>
+        exact .app (hf.to_closedSim_applySubst hinj hcall hc htf) (ha.to_closedSim_applySubst hinj hcall hc hta) hsub
+    | lam hb hsub =>
+      cases ht with | lam htb => exact .lam (hb.to_closedSim_applySubst hinj (hc.cons _ _ _) htb) hsub
+    | call ha hsub =>
+      cases ht with | call hfind htargs =>
+        exact .call hfind rfl (fun _ _ _ hvs hst => hcall hfind hvs hst)
+          (ha.to_closedSim_applySubst hinj hcall hc htargs) hsub
+
+  theorem SynthExprArgs.to_closedSim_applySubst {prog : HLLC.Prog} {sub : IdSubst} (hinj : sub.Injective)
+      (hcall : ∀ {fn fd vs k v}, prog.findFun? fn = some fd →
+        List.Forall₂ (fun τ w => ProgValRel prog τ w w) (fd.params.map Prod.snd) vs →
+        HLLC.StepEval prog k (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) (.val v) →
+        ProgValRel prog fd.retTy v v)
+      {Δ : MaskTyEnv} {M : List (Var × ValMask)} {es : List HLLC.Expr} {τs : List HLLC.Ty}
+      (hs : SynthExprArgs M es) (hc : MaskEnvCompat Δ M) (ht : HLLC.ArgsHaveType prog Δ.toTyEnv es τs) :
+      ClosedSimArgs prog (ProgLamSim prog) (Δ.mapRight sub.applyHLLCVar)
+        es (HLLC.Expr.renameVarsList sub.applyHLLCVar es) τs := by
+    cases hs with
+    | nil => cases ht; exact .nil
+    | cons he hes =>
+      cases ht with | cons hte htes =>
+        exact .cons (he.to_closedSim_applySubst hinj hcall hc hte) (hes.to_closedSim_applySubst hinj hcall hc htes)
+end
+
+/-- Diagonal mask environment for function parameters. -/
+def paramMaskEnv (params : List (Var × HLLC.Ty)) : MaskTyEnv :=
+  params.map fun p => (p.1, p.1, p.2, defaultVarMask p.1)
+
+theorem paramMaskEnv_toTyEnv (params : List (Var × HLLC.Ty)) :
+    MaskTyEnv.toTyEnv (paramMaskEnv params) = params := by
+  induction params with
+  | nil => rfl
+  | cons p ps ih => rcases p with ⟨x, τ⟩; exact congrArg ((x, τ) :: ·) ih
+
+theorem paramMaskEnv_compat (params : List (Var × HLLC.Ty)) : MaskEnvCompat (paramMaskEnv params) [] := by
+  intro x τ hlk
+  rw [paramMaskEnv_toTyEnv] at hlk
+  refine MaskTyEnv.relVar_of_lookup?_diag (fun e he => ?_) ?_
+  · obtain ⟨p, _, rfl⟩ := List.mem_map.mp he; rfl
+  · induction params with
+    | nil => cases hlk
+    | cons p ps ih =>
+      rcases p with ⟨y, τ_y⟩
+      dsimp only [HLLC.TyEnv.lookup?] at hlk
+      change (if y == x then some (τ_y, defaultVarMask y) else MaskTyEnv.lookup? (paramMaskEnv ps) x) = _
+      split at hlk
+      · rename_i heq; injection hlk with hτ; subst hτ; cases eq_of_beq heq; simp
+      · rename_i hne; simp only [hne]; exact ih hlk
+
+theorem paramMaskEnv_genEnvSim {prog : HLLC.Prog} (hprog : HLLC.ProgWellTyped prog) (f : Var → Var) :
+    ∀ {params : List (Var × HLLC.Ty)} {hvs : List HLLC.Val},
+      (∀ p ∈ params, hllcTyHasNoFn p.2 = Bool.true) →
+      List.Forall₂ (HLLC.ValHasType prog) hvs (params.map Prod.snd) →
+      GenEnvSim prog (MaskTyEnv.mapRight f (paramMaskEnv params)) []
+        ((params.map Prod.fst).zip hvs) ((params.map fun p => f p.1).zip hvs)
+  | [], [], _, _ => fun _ _ _ _ h => absurd h MaskTyEnv.relVar_nil
+  | [], _ :: _, _, hrel => by cases hrel
+  | _ :: _, [], _, hrel => by cases hrel
+  | (y, τ_y) :: ps, hv :: hs, hnf, hrel => by
+    cases hrel with | cons hty hrest =>
+    intro x₀ x₁ τ m h
+    change MaskTyEnv.RelVar ((y, f y, τ_y, defaultVarMask y) :: MaskTyEnv.mapRight f (paramMaskEnv ps))
+      x₀ x₁ τ m at h
+    rcases MaskTyEnv.relVar_cons.mp h with ⟨rfl, rfl, rfl, rfl⟩ | ⟨hne₀, hne₁, h'⟩
+    · refine .inr ⟨hv, hv, by simp [HLLCEnv.lookup?], by simp [HLLCEnv.lookup?],
+        .of_valHasType_firstOrder hprog (hllcTyFirstOrder_of_hasNoFn (hnf _ List.mem_cons_self)) hty, ?_⟩
+      unfold defaultVarMask; split <;> trivial
+    · rcases paramMaskEnv_genEnvSim hprog f (fun p hp => hnf p (.tail _ hp)) hrest x₀ x₁ τ m h' with
+        ⟨_, _, h''⟩ | ⟨w₀, w₁, h₀, h₁, hr, hm⟩
+      · exact absurd h'' MaskTyEnv.relVar_nil
+      · exact .inr ⟨w₀, w₁, by simp [HLLCEnv.lookup?, hne₀, h₀], by simp [HLLCEnv.lookup?, hne₁, h₁], hr, hm⟩
+
+/-- Renaming invariance: a synthesized well-typed body evaluated on first-order arguments is
+`TypedEvalEquiv` to its `applySubst` renaming evaluated on the renamed parameters. -/
+theorem SynthExpr.typedEvalEquiv_applySubst_substMany {prog : HLLC.Prog} (hprog : HLLC.ProgWellTyped prog)
+    (hprog_fo : ∀ fd ∈ prog,
+      (∀ p ∈ fd.params, hllcTyHasNoFn p.2 = Bool.true) ∧ hllcTyFirstOrder fd.retTy = Bool.true)
+    {sub : IdSubst} (hinj : sub.Injective) {params : List (Var × HLLC.Ty)} {body : HLLC.Expr} {τ : HLLC.Ty}
+    (hs : SynthExpr [] body .any) (ht : HLLC.HasType prog params body τ)
+    (hnf : ∀ p ∈ params, hllcTyHasNoFn p.2 = Bool.true) {hvs : List HLLC.Val}
+    (hvs_wt : List.Forall₂ (HLLC.ValHasType prog) hvs (params.map Prod.snd)) :
+    TypedEvalEquiv prog τ (body.substMany ((params.map Prod.fst).zip hvs))
+      ((body.applySubst sub).substMany ((params.map fun p => sub.applyHLLCVar p.1).zip hvs)) :=
+  ((hs.to_closedSim_applySubst hinj (progValRel_call_of_firstOrder hprog hprog_fo) (paramMaskEnv_compat params)
+    (by rw [paramMaskEnv_toTyEnv]; exact ht)).substMany lamSimSpec_prog
+    (paramMaskEnv_genEnvSim hprog sub.applyHLLCVar hnf hvs_wt)).typedEvalEquiv lamSimSpec_prog
+
+/-! ## 6. Vertical `ReorgHLLCM` / `ReorgHLLC` Evaluation Bridge (`ReorgHLLCM.typedEval_hllc`) -/
 
 theorem TypedEvalEquiv.trans_stepEquiv {prog : HLLC.Prog} {τ : HLLC.Ty} {e₀ e₁ e₂ : HLLC.Expr}
     (h₀ : TypedEvalEquiv prog τ e₀ e₁) (hs : StepEquiv prog e₁ e₂) :
@@ -3145,14 +2157,14 @@ private theorem substMany_mkTupleExpr_map (ρ : HLLCEnv) :
     rw [Expr.substMany_pair, substMany_mkTupleExpr_map ρ (e₁ :: rest)]
     rfl
 
-private theorem mkReorgEndMutClosureBody_pureFnSim
+private theorem mkReorgEndMutClosureBody_closureEquiv
     {absId : AbsId} {A A' : RegionAbs} {ℓ : Loan} {τ : Ty}
     {e_v : HLLC.Expr} {hv f_A : HLLC.Val} {ρ : HLLCEnv}
     (hno_tmp : ρ.NoTmpVars) (hlk_A : ρ.lookup? (backVar absId) = some f_A)
     (he_nt : ExprNoTmpVars e_v)
     (hs : HLLC.StepEval [] 1 (e_v.substMany ρ) (.val hv))
     (hc : ∀ x, (e_v.substMany ρ).hasVar x = Bool.false) :
-    PureFnSim
+    ClosureEquiv
       (.lam (tmpVar 0) ((mkReorgEndMutClosureBody absId A A' ℓ τ (.val hv)).substMany ρ))
       (.lam (tmpVar 0) ((mkReorgEndMutClosureBody absId A A' ℓ τ e_v).substMany ρ)) := by
   let m' := A'.numLoansMut
@@ -3168,9 +2180,9 @@ private theorem mkReorgEndMutClosureBody_pureFnSim
   rw [substMany_letTuple_eraseLetTupleVars, substMany_letTuple_eraseLetTupleVars, ht0,
     Expr.substMany_app, Expr.substMany_app, Expr.substMany_var, hlk_bA,
     substMany_mkTupleExpr_map, substMany_mkTupleExpr_map]
-  refine PureStepSim.pureFnSim_lam (tmpVar 0)
-    (PureStepSim.letTuple remVars (1 + m') (.refl _) (.appFn (.inl rfl) (.mkTupleExpr ?_)))
-  have hpt : ∀ q : Loan × HLLC.Ty, PureStepSim
+  refine AppOnlySim.closureEquiv_lam (tmpVar 0)
+    (AppOnlySim.letTuple remVars (1 + m') (.refl _) (.appClosure (ClosureEquiv.refl _) (.mkTupleExpr ?_)))
+  have hpt : ∀ q : Loan × HLLC.Ty, AppOnlySim
       ((lookupLoanExpr (((ℓ, eraseTySharp τ), .val hv) ::
         (A'.loansMutTyped.zip remVars).map (fun (q, x) => (q, HLLC.Expr.var x))) q).substMany ρ_b)
       ((lookupLoanExpr (((ℓ, eraseTySharp τ), e_v) ::
@@ -3234,7 +2246,7 @@ private theorem applyReorgEndMut_stepOrSim
     StepEquiv prog_hllc (k.substMany ρ') ((applyReorgEndMut S.Ω h_loan h_borrow k).substMany S.ρ) ∨
       ∃ absId f_sem f_syn,
         ρ' = S.ρ.set (backVar absId) f_sem ∧
-        PureFnSim f_sem f_syn ∧
+        ((∃ x₁ b₁, f_syn = .lam x₁ b₁) ∧ ClosureEquiv f_sem f_syn) ∧
         StepEquiv prog_hllc ((applyReorgEndMut S.Ω h_loan h_borrow k).substMany S.ρ)
           (k.substMany (S.ρ.set (backVar absId) f_syn)) := by
   have ⟨e_v, hsome⟩ : ∃ e_v, holeToExprStateHLLC S.Ω h_borrow = some e_v := by
@@ -3284,8 +2296,8 @@ private theorem applyReorgEndMut_stepOrSim
     obtain ⟨f_A, hlk_A, _⟩ := hS.abs_wt A (List.mem_of_find?_eq_some hA)
     rw [hA_id] at hlk_A
     right
-    refine ⟨absId, _, _, rfl,
-      mkReorgEndMutClosureBody_pureFnSim hS.wf.no_tmp hlk_A (holeToExprStateHLLC_noTmpVars hsome) hs_empty hc_ev, ?_⟩
+    refine ⟨absId, _, _, rfl, ⟨⟨_, _, rfl⟩,
+      mkReorgEndMutClosureBody_closureEquiv hS.wf.no_tmp hlk_A (holeToExprStateHLLC_noTmpVars hsome) hs_empty hc_ev⟩, ?_⟩
     simp only [applyReorgEndMut, hsome, hroot, hA, hloan, hbor, hupd₁, hupd₂, hA']
     exact StepEquiv.substMany_letIn_of_stepEval_val
       (by rw [Expr.substMany_lam, Expr.substMany_erase_tmpVar hS.wf.no_tmp]; exact .lam 0 _ _)
@@ -3352,7 +2364,8 @@ private theorem ReorgHLLCM.liftSim
       StepEquiv prog_hllc (k.substMany S'.ρ) e₀ → Rel (k.substMany S'.ρ) e₀)
     (hPure : ∀ {S : EnvState} {Ω' : State} {k e₀ : HLLC.Expr} {absId : AbsId} {f_sem f_syn : HLLC.Val},
       Inv { Ω := Ω', ρ := S.ρ.set (backVar absId) f_sem } →
-      SynthCont k → ContWellTyped prog_hllc Ω' k τ_out → PureFnSim f_sem f_syn →
+      SynthCont k → ContWellTyped prog_hllc Ω' k τ_out →
+        ((∃ x₁ b₁, f_syn = .lam x₁ b₁) ∧ ClosureEquiv f_sem f_syn) →
       StepEquiv prog_hllc e₀ (k.substMany (S.ρ.set (backVar absId) f_syn)) →
       Rel (k.substMany (S.ρ.set (backVar absId) f_sem)) e₀)
     {Ω₀ Ω' : State} {k e : HLLC.Expr} (hreorg : ReorgHLLCM m Ω₀ Ω' k e)
@@ -3427,45 +2440,6 @@ private theorem ReorgHLLCM.liftSim
       hstep | ⟨absId, f_sem, f_syn, rfl, hfn, hstep⟩
     · exact ⟨_, rfl, hPres hInv hr, hr, hStep (hPres hInv hr) hk hwt hstep⟩
     · exact ⟨_, rfl, hPres hInv hr, hr, hPure (S := { Ω := Ω_S, ρ := ρ_S }) (hPres hInv hr) hk hwt hfn hstep⟩
-
-theorem ReorgHLLCM.eval_hllc
-    {prog_hllc : HLLC.Prog} {m : SymMode} {S : EnvState} {Ω' : State} {k e : HLLC.Expr} {τ_out : HLLC.Ty}
-    (hS : S.SemWF prog_hllc)
-    (hreorg : ReorgHLLCM m S.Ω Ω' k e)
-    (hk : SynthCont k)
-    (hwt : ContWellTyped prog_hllc Ω' k τ_out) :
-    ∃ S' : EnvState, S'.Ω = Ω' ∧ S'.SemWF prog_hllc ∧ ReorgEnv m S S' ∧
-      EvalEquiv prog_hllc (k.substMany S'.ρ) (e.substMany S.ρ) :=
-  hreorg.liftSim (fun S₀ => S₀.SemWF prog_hllc) (EvalEquiv prog_hllc)
-    (fun h => h) (fun h hr => hr.preserves_semWF h) (fun h₁ h₂ => h₁.trans h₂)
-    (fun _ _ _ hs => hs.to_evalEquiv)
-    (fun {S₀ Ω₁ k₁ _ absId f_sem f_syn} hS' hk₁ hwt₁ hfn hstep => by
-      refine (evalEquiv_of_synthCont_pureFnSim hS'.wf.wf_Ω hk₁ hwt₁ ?_ ?_ ?_).trans hstep.symm.to_evalEquiv
-      · intro id w hg hnb
-        obtain ⟨hv, hlk, _⟩ := hS'.wf.val_coherent id w hg hnb
-        rw [HLLCEnv.lookup?_set] at hlk; simp only [identToHLLC_ne_backVar id absId, ↓reduceIte] at hlk
-        exact ⟨hv, by simp [identToHLLC_ne_backVar id absId, hlk], by simp [identToHLLC_ne_backVar id absId, hlk]⟩
-      · intro σ τ_s hc
-        obtain ⟨hv, hlk, _⟩ := hS'.sym_wt σ τ_s hc
-        rw [HLLCEnv.lookup?_set] at hlk; simp only [symVar_ne_backVar σ absId, ↓reduceIte] at hlk
-        exact ⟨hv, by simp [symVar_ne_backVar σ absId, hlk], by simp [symVar_ne_backVar σ absId, hlk]⟩
-      · intro B hB
-        by_cases hBe : B.absId = absId
-        · exact ⟨f_sem, f_syn, by simp [hBe], by simp [hBe], .inr hfn⟩
-        · obtain ⟨f_B, hlk_B, _⟩ := hS'.abs_wt B hB
-          rw [HLLCEnv.lookup?_set] at hlk_B; simp only [mt backVar_inj.mp hBe, ↓reduceIte] at hlk_B
-          exact ⟨f_B, f_B, by simp [mt backVar_inj.mp hBe, hlk_B], by simp [mt backVar_inj.mp hBe, hlk_B], .inl rfl⟩)
-    rfl hS hk hwt
-
-theorem ReorgHLLC.eval_hllc
-    {prog_hllc : HLLC.Prog} {S : EnvState} {Ω' : State} {k e : HLLC.Expr} {τ_out : HLLC.Ty}
-    (hS : S.SemWF prog_hllc)
-    (hreorg : ReorgHLLC S.Ω Ω' k e)
-    (hk : SynthCont k)
-    (hwt : ContWellTyped prog_hllc Ω' k τ_out) :
-    ∃ S' : EnvState, S'.Ω = Ω' ∧ S'.SemWF prog_hllc ∧ ReorgEnv .llbcSharp S S' ∧
-      EvalEquiv prog_hllc (k.substMany S'.ρ) (e.substMany S.ρ) :=
-  ReorgHLLCM.eval_hllc hS hreorg hk hwt
 
 /-! ## 7. `EnvWT` & `TypedSemWF` Preservation and `TypedEvalEquiv` Bridges -/
 
@@ -3927,23 +2901,21 @@ theorem ReorgHLLCM.typedEval_hllc {prog_hllc : HLLC.Prog}
         obtain ⟨hv, hlk, hty⟩ := hInv'.env_wt id w hg hnb
         rw [HLLCEnv.lookup?_set] at hlk; simp only [identToHLLC_ne_backVar id absId, ↓reduceIte] at hlk
         exact ⟨hv, by simp [identToHLLC_ne_backVar id absId, hlk], by simp [identToHLLC_ne_backVar id absId, hlk],
-          valHasType_weaken_noFn_t hty (eraseTySharp_hasNoFn w.ty)⟩
+          valHasType_weaken_noFn hty (eraseTySharp_hasNoFn w.ty)⟩
       · intro σ τ_s hc
         obtain ⟨hv, hlk, _⟩ := hInv'.sym_wt σ τ_s hc
         rw [HLLCEnv.lookup?_set] at hlk; simp only [symVar_ne_backVar σ absId, ↓reduceIte] at hlk
         exact ⟨hv, by simp [symVar_ne_backVar σ absId, hlk], by simp [symVar_ne_backVar σ absId, hlk]⟩
       · intro B hB
-        have hfo : hllcTyFirstOrder B.backFnTy = Bool.true := by
-          simp [RegionAbs.backFnTy, hllcTyFirstOrder, loanMutTys_hasNoFn B, borrowMutTys_hasNoFn B]
         obtain ⟨f_B, hlk_B, hf_B⟩ := hInv'.abs_wt B hB
         by_cases hBe : B.absId = absId
         · subst hBe; simp only [HLLCEnv.lookup?_set, ↓reduceIte, Option.some.injEq] at hlk_B; subst hlk_B
-          exact ⟨f_sem, f_syn, by simp, by simp, .of_valRel_firstOrder hfo
-            (ValRel.of_closureSemWF (loanMutTys_hasNoFn B) (borrowMutTys_hasNoFn B) hf_B hfn.2.1 hfn.2.2.1)⟩
+          exact ⟨f_sem, f_syn, by simp, by simp,
+            .of_closureSemWF (loanMutTys_hasNoFn B) (borrowMutTys_hasNoFn B) hf_B hfn.1 hfn.2⟩
         · rw [HLLCEnv.lookup?_set] at hlk_B; simp only [mt backVar_inj.mp hBe, ↓reduceIte] at hlk_B
           obtain ⟨x, b, rfl⟩ := hf_B.1
           exact ⟨_, _, by simp [mt backVar_inj.mp hBe, hlk_B], by simp [mt backVar_inj.mp hBe, hlk_B],
-            .of_valRel_firstOrder hfo (ValRel.of_closureSemWF (loanMutTys_hasNoFn B) (borrowMutTys_hasNoFn B) hf_B ⟨x, b, rfl⟩ (.refl _))⟩)
+            .of_closureSemWF (loanMutTys_hasNoFn B) (borrowMutTys_hasNoFn B) hf_B ⟨x, b, rfl⟩ (.refl _)⟩)
     rfl hS hk hwt
 
 theorem ReorgHLLC.typedEval_hllc {prog_hllc : HLLC.Prog}
@@ -4060,7 +3032,7 @@ private theorem StateRelHLLC.typedStepEquiv_aux
     obtain ⟨ρ₂, hS₂, hrel₁₂, heq₁₂⟩ := ih₁₂ hS_mid hk₂
     exact ⟨ρ₂, hS₂, .trans hrel₀₁ hrel₁₂, heq₁₂.trans heq₀₁⟩
   | @toSymbolic Ω_l Ω_r h v σ τ k_r e_v hlook hplain hfresh hupd he hsize hty huniq =>
-    obtain ⟨hno, hnob⟩ := plainVal_no_bot_bor_t hplain
+    obtain ⟨hno, hnob⟩ := plainVal_no_bot_bor hplain
     obtain ⟨hv, hev⟩ := hS₁.wf.evalVal_some hno
       (fun σ' hs => hS₁.wf.sym_bound σ' (fun hf => hf (EnvState.containsSym_of_lookup hlook hs)))
       (fun ℓ hb => by rw [hnob ℓ] at hb; cases hb)
@@ -4081,7 +3053,7 @@ private theorem StateRelHLLC.typedStepEquiv_aux
       induction h with
       | id _ | abs _ _ => rfl
       | step _ δ ih => cases δ <;> simp_all [Hole.insideBorrowedValue, Hole.insideSharedValue, ValStep.isBorrowed, ValStep.isShared]
-    obtain ⟨ρ₂, href, hlk_eq⟩ := RefreshHoleRootEnv.exists_relocate_t hS₁.wf hlook hnotShr (fun _ _ => hnotBot) hupd hfresh
+    obtain ⟨ρ₂, href, hlk_eq⟩ := RefreshHoleRootEnv.exists_relocate hS₁.wf hlook hnotShr (fun _ _ => hnotBot) hupd hfresh
       (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ => rfl) (fun hv_u => .bot τ (some hv_u))
     have hre : StateRelEnv { Ω := Ω_l, ρ := ρ₁ } { Ω := Ω_m.set (.unnamed u) v, ρ := ρ₂ } :=
       .moveValue (S_l := { Ω := Ω_l, ρ := ρ₁ }) hlook hnoOuter hnotBor hnotAbs hupd hfresh heval href hsize hnotBot hty
@@ -4228,7 +3200,7 @@ private theorem StateRelHLLC.typedStepEquiv_aux
         cases hb : v.isBot; rfl; exact False.elim (hrb ⟨id_r, he_id, hb⟩)
       obtain ⟨hv?, heval⟩ := hS₁.wf.exists_evalHoleOrVal h _ (fun ℓ' hb => containsBorrowShrRes_of_lookup hlook hb)
       obtain ⟨hv, rfl, hs, _, _⟩ := he.stepEval_of_lookup prog_hllc hS₁.wf hnotInAbs hlook hnotRootBot heval
-      obtain ⟨ρ₂, href, hlk_eq⟩ := RefreshHoleRootEnv.exists_relocate_t (S := { Ω := Ω_l, ρ := ρ₁ }) (v_new := .borrowMut ℓ v) (hv := hv)
+      obtain ⟨ρ₂, href, hlk_eq⟩ := RefreshHoleRootEnv.exists_relocate (S := { Ω := Ω_l, ρ := ρ₁ }) (v_new := .borrowMut ℓ v) (hv := hv)
         hS₁.wf hlook hnotInShr hnotRootBot hupd hfreshAnon (fun _ => rfl) (fun _ => Nat.le_refl _) (fun _ => rfl) (fun hv_u => .loanMut ℓ τ (some hv_u))
       have hinit_eq : initFreshMutLoanRootEnv h v τ (ρ₁.setOpt (anonVar u) (some hv)) = ρ₁.set (anonVar u) hv := by
         cases h with | id id_r => simp [initFreshMutLoanRootEnv, hnotRootBot id_r rfl, HLLCEnv.setOpt] | step _ _ => rfl | abs _ _ => rfl
@@ -4366,7 +3338,7 @@ private theorem StateRelHLLC.typedStepEquiv_aux
     obtain ⟨hv₀, hlk, hwt⟩ := hS₁.env_wt id w₀ hg₀ hnb₀
     exact ⟨hv₀, by dsimp [bindValSymsOptEnv]; simp [identToHLLC_ne_backVar id absId, lookup?_bindValSymsEnv_ident, hlk], heq_sp ▸ heq_rw ▸ heq_up ▸ hwt⟩
   | @anonValue Ω_l u v k_r e_v hfreshAnon hclear he =>
-    obtain ⟨hnosym, hnob⟩ := isAnonClearable_no_sym_bor_t hclear
+    obtain ⟨hnosym, hnob⟩ := isAnonClearable_no_sym_bor hclear
     obtain ⟨hv, hevd⟩ := hS₁.wf.evalValDefault_some (v := v)
       (fun σ hs => by rw [hnosym σ] at hs; cases hs) (fun ℓ hb => by rw [hnob ℓ] at hb; cases hb)
     obtain ⟨hs, _⟩ := he.stepEval_of_evalValDefault prog_hllc hevd rfl

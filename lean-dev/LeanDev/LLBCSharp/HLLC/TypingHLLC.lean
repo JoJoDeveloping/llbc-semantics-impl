@@ -102,19 +102,6 @@ theorem ArgsHaveType.weaken {prog_hllc : HLLC.Prog} {Γ₁ Γ₂ : TyEnv} {es : 
   | .cons he hes => exact .cons (HasType.weaken he hsub) (ArgsHaveType.weaken hes hsub)
 end
 
-theorem TyEnv.Sub.cons_same {Γ : TyEnv} (x : Var) (τ : HLLC.Ty)
-    (hlook : TyEnv.lookup? Γ x = some τ) :
-    TyEnv.Sub Γ ((x, τ) :: Γ) := by
-  intro y τ' hy
-  by_cases h : y = x
-  · subst h
-    rw [hlook] at hy
-    injection hy with hτ
-    subst hτ
-    exact HLLC.TyEnv.lookup?_cons_self y τ Γ
-  · rw [HLLC.TyEnv.lookup?_cons_ne (Ne.symm h)]
-    exact hy
-
 theorem defaultHLLCVal_hasType (prog_hllc : HLLC.Prog) (τ : Ty) :
     ValHasType prog_hllc (defaultHLLCVal τ) (eraseTySharp τ) := by
   induction τ with
@@ -355,35 +342,6 @@ theorem lookup?_letTupleEnv_of_consistent {xs : List Var} {τs : List HLLC.Ty} (
               exact TyEnv.lookup?_cons_self _ _ _
             · exact False.elim (htail ⟨τ, hmem_tail⟩)
 
-theorem lookup?_letTupleEnv_mem {xs : List Var} {τs : List HLLC.Ty} (tmpBase : Nat) (Γ : TyEnv)
-    (hlen : xs.length = τs.length)
-    (hnodup : xs.Nodup)
-    (hne_tmp : ∀ x ∈ xs, ∀ j, tmpVar j ≠ x)
-    {x : Var} {τ : HLLC.Ty} (hmem : (x, τ) ∈ xs.zip τs) :
-    TyEnv.lookup? (letTupleEnv xs τs tmpBase Γ) x = some τ := by
-  refine lookup?_letTupleEnv_of_consistent tmpBase Γ hlen
-    (fun y hy d => hne_tmp y hy (tmpBase + d)) hmem (fun τ' hmem' => ?_)
-  clear hne_tmp
-  induction xs generalizing τs with
-  | nil => cases hmem
-  | cons x₀ rest ih =>
-    cases τs with
-    | nil => cases hmem
-    | cons τ₀ τs_rest =>
-      rw [List.nodup_cons] at hnodup
-      rcases hnodup with ⟨hnot, hnodup'⟩
-      rw [List.zip_cons_cons, List.mem_cons] at hmem hmem'
-      rcases hmem with h₀ | h₁ <;> rcases hmem' with h₀' | h₁'
-      · simp only [Prod.mk.injEq] at h₀ h₀'
-        exact h₀'.2.trans h₀.2.symm
-      · simp only [Prod.mk.injEq] at h₀
-        rcases h₀ with ⟨rfl, _⟩
-        exact False.elim (hnot (List.of_mem_zip h₁').1)
-      · simp only [Prod.mk.injEq] at h₀'
-        rcases h₀' with ⟨rfl, _⟩
-        exact False.elim (hnot (List.of_mem_zip h₁).1)
-      · exact ih (Nat.succ.inj hlen) hnodup' h₁ h₁'
-
 theorem lookup?_letTupleEnv_map (xs : List Var) (f : Var → HLLC.Ty) (tmpBase : Nat) (Γ : TyEnv)
     (hne_tmp : ∀ x ∈ xs, ∀ d, tmpVar (tmpBase + d) ≠ x)
     {x : Var} (hx : x ∈ xs) :
@@ -439,11 +397,6 @@ theorem valHLLCTy_congr (L₁ L₂ : Loan → HLLC.Ty) (v : Val) :
   | loanShr _ _ ih => exact ih
   | _ => rfl
 
-theorem valHLLCTy_eq_of_borrows_agree {L₁ L₂ : Loan → HLLC.Ty} {v : Val}
-    (_h : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true → L₁ ℓ = L₂ ℓ) :
-    valHLLCTy L₁ v = valHLLCTy L₂ v :=
-  valHLLCTy_congr L₁ L₂ v
-
 theorem valHLLCTy_eq_eraseTySharp_of_hasNoBorrows (L : Loan → HLLC.Ty) {v : Val}
     (_h : v.hasNoBorrows = Bool.true) :
     valHLLCTy L v = eraseTySharp v.ty :=
@@ -460,10 +413,6 @@ theorem hasNoBorrows_of_hasNoLoansOrBorrows {v : Val} (h : v.hasNoLoansOrBorrows
 theorem hasNoBorrows_of_hasNoBorrowsOrBot {v : Val} (h : v.hasNoBorrowsOrBot = Bool.true) :
     v.hasNoBorrows = Bool.true := by
   induction v <;> simp_all [Val.hasNoBorrowsOrBot, Val.hasNoBorrows]
-
-theorem hasNoBorrows_of_isAnonClearable {v : Val} (h : v.isAnonClearable = Bool.true) :
-    v.hasNoBorrows = Bool.true := by
-  induction v <;> simp_all [Val.isAnonClearable, Val.hasNoBorrows]
 
 /-- Typing environment bindings introduced by `bindValSyms v e k`. -/
 def Val.symEnv : Val → TyEnv
@@ -619,10 +568,6 @@ theorem Val.containsBorrowShrResWithTy_of_containsLoanShrWithVal {v w : Val} {�
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih hls
   | _ => simp [Val.containsLoanShrWithVal] at hls
 
-theorem Val.not_containsBorrowShrResWithTy_of_hasNoBorrows {v : Val} {ℓ : Loan} {τ : Ty}
-    (h : v.hasNoBorrows = Bool.true) : v.containsBorrowShrResWithTy ℓ τ = Bool.false := by
-  induction v <;> simp_all [Val.hasNoBorrows, Val.containsBorrowShrResWithTy]
-
 theorem Val.containsSymWithTy_of_containsLoanShrWithVal {v w : Val} {ℓ : Loan} {σ : SymId} {τ : Ty}
     (hls : v.containsLoanShrWithVal ℓ w = Bool.true)
     (hsw : w.containsSymWithTy σ τ = Bool.true) :
@@ -758,30 +703,6 @@ theorem State.findSharedLoanVal?_some_implies {Ω : State} {ℓ : Loan} {w : Val
     obtain ⟨v, hv, hvw⟩ := List.exists_of_findSome?_eq_some hAv
     exact Or.inr ⟨A, hA, v, hv, Val.findSharedLoan?_some_implies hvw⟩
 
-theorem State.findSharedLoanVal?_none_implies {Ω : State} {ℓ : Loan}
-    (h : Ω.findSharedLoanVal? ℓ = none) : ¬ Ω.containsLoanShr ℓ := by
-  unfold State.findSharedLoanVal? at h
-  have ⟨henv, habs⟩ :
-      (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.findSharedLoan? ℓ) = none ∧
-      Ω.abs.findSome? (fun A => A.vals.findSome? (fun v => v.findSharedLoan? ℓ)) = none := by
-    cases h₁ : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.findSharedLoan? ℓ) with
-    | some _ => rw [h₁] at h; cases h
-    | none => rw [h₁] at h; exact ⟨rfl, h⟩
-  rintro (⟨id, v, hget, hls⟩ | ⟨A, hA, hls⟩)
-  · have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hget
-    have hnone : v.findSharedLoan? ℓ = none := List.findSome?_eq_none_iff.mp henv (id, v) hmem
-    rw [Val.findSharedLoan?_eq_none_iff.mp hnone] at hls
-    cases hls
-  · simp only [RegionAbs.containsLoanShr, List.any_eq_true] at hls
-    obtain ⟨v, hv, hls_v⟩ := hls
-    have hAnone : A.vals.findSome? (fun v => v.findSharedLoan? ℓ) = none :=
-      List.findSome?_eq_none_iff.mp habs A hA
-    have hvnone : v.findSharedLoan? ℓ = none :=
-      List.findSome?_eq_none_iff.mp hAnone v hv
-    rw [Val.findSharedLoan?_eq_none_iff.mp hvnone] at hls_v
-    cases hls_v
-
 /-- Core state typing invariant connecting an LLBC# state `Ω` to an HLLC typing environment `Γ`
     under shared-loan typing `L`. -/
 structure EnvWellTypedWith (Ω : State) (Γ : TyEnv) (L : Loan → HLLC.Ty) (_rank : Loan → Nat) : Prop where
@@ -845,45 +766,6 @@ theorem EnvWellTypedWith.letTuple_tmpVars {Ω : State} {Γ : TyEnv} {L : Loan �
     exact hw.abs_wt A hA
   shr_wt := hw.shr_wt
   bor_wt := hw.bor_wt
-
-/-- Pigeonhole bound: any duplicate-free list of naturals `≤ M` has length `≤ M + 1`. -/
-theorem nodup_length_le_of_le {xs : List Nat} {M : Nat}
-    (hn : xs.Nodup) (hle : ∀ x ∈ xs, x ≤ M) :
-    xs.length ≤ M + 1 := by
-  induction M generalizing xs with
-  | zero =>
-    cases xs with
-    | nil => simp
-    | cons x rest =>
-      cases rest with
-      | nil => simp
-      | cons y rest' =>
-        rw [List.nodup_cons] at hn
-        have hx0 : x = 0 := Nat.le_zero.mp (hle x (.head _))
-        have hy0 : y = 0 := Nat.le_zero.mp (hle y (.tail x (.head _)))
-        exact False.elim (hn.1 (by rw [hx0, hy0]; exact .head _))
-  | succ M' ih =>
-    by_cases hmem : (M' + 1) ∈ xs
-    · have hperm := List.perm_cons_erase hmem
-      have hn' : ((M' + 1) :: xs.erase (M' + 1)).Nodup := hperm.nodup_iff.mp hn
-      rw [List.nodup_cons] at hn'
-      have hle' : ∀ x ∈ xs.erase (M' + 1), x ≤ M' := by
-        intro x hx
-        have hx_in : x ∈ xs := List.mem_of_mem_erase hx
-        have hx_ne : x ≠ M' + 1 := fun hEq => hn'.1 (hEq ▸ hx)
-        have := hle x hx_in
-        omega
-      have hlen_er := ih hn'.2 hle'
-      have hlen_eq : xs.length = (xs.erase (M' + 1)).length + 1 := by
-        have := hperm.length_eq
-        simpa using this
-      omega
-    · have hle' : ∀ x ∈ xs, x ≤ M' := by
-        intro x hx
-        have hne : x ≠ M' + 1 := fun hEq => hmem (hEq ▸ hx)
-        have := hle x hx
-        omega
-      exact Nat.le_succ_of_le (ih hn hle')
 
 theorem translateValHLLC_hasType {prog_hllc : HLLC.Prog} {Ω : State} {Γ : TyEnv}
     {L : Loan → HLLC.Ty} {rank : Loan → Nat}
@@ -963,12 +845,6 @@ inductive HoleHasType (Γ : TyEnv) : Hole → HLLC.Ty → Prop where
   | right {h : Hole} {τ₀ τ₁ : HLLC.Ty} (hh : HoleHasType Γ h (.sum τ₀ τ₁)) :
       HoleHasType Γ (.step h .right) τ₁
 
-theorem HoleHasType.insideAbs_false {Γ : TyEnv} {h : Hole} {τ : HLLC.Ty}
-    (hh : HoleHasType Γ h τ) : h.insideAbs = Bool.false := by
-  induction hh with
-  | id _ _ _ => rfl
-  | borrowMut _ ih | loanShr _ ih | fst _ ih | snd _ ih | left _ ih | right _ ih => exact ih
-
 theorem holeToExprHLLC_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv} {h : Hole} {τ : HLLC.Ty}
     (hh : HoleHasType Γ h τ) :
     ∃ e, holeToExprHLLC h = some e ∧ HasType prog_hllc Γ e τ := by
@@ -1035,28 +911,6 @@ theorem State.containsSymWithTy_of_lookup {Ω : State} {h : Hole} {v : Val}
       (split at hlook <;> try contradiction) <;>
       cases hlook <;>
       exact ih ‹_› (by simp [Val.containsSymWithTy, hsym])
-
-theorem State.containsLoanShrWithVal_of_lookup {Ω : State} {h : Hole} {ℓ : Loan} {w : Val}
-    (hlook : Ω.lookup h = some (.loanShr ℓ w)) :
-    Ω.containsLoanShrWithVal ℓ w := by
-  suffices hsub : ∀ {h' : Hole} {v : Val}, Ω.lookup h' = some v →
-      v.containsLoanShrWithVal ℓ w = Bool.true → Ω.containsLoanShrWithVal ℓ w by
-    exact hsub hlook (by simp [Val.containsLoanShrWithVal])
-  intro h' v hl hcon
-  induction h' generalizing v with
-  | id i => exact Or.inl ⟨i, v, hl, hcon⟩
-  | abs absId idx =>
-    simp only [State.lookup] at hl
-    cases hfind : Ω.findAbs? absId with
-    | none => simp [hfind] at hl
-    | some A =>
-      simp only [hfind] at hl
-      exact Or.inr ⟨A, List.mem_of_find?_eq_some hfind, v, List.mem_of_getElem? hl, hcon⟩
-  | step h₀ δ ih =>
-    cases δ <;> simp only [State.lookup] at hl <;>
-      (split at hl <;> try contradiction) <;>
-      cases hl <;>
-      exact ih ‹_› (by simp [Val.containsLoanShrWithVal, hcon])
 
 /-- Under `EnvWellTypedWith Ω Γ L rank`, any environment hole `h` (`h.insideAbs = false`)
     whose value `v` is non-bot (or is strict sub-hole `(∀ id, h ≠ .id id)`) has `HoleHasType Γ h (valHLLCTy L v)`. -/
@@ -1279,13 +1133,6 @@ theorem State.containsLoan_of_containsBorrowShrRes {Ω : State} {ℓ : Loan}
     simp only [RegionAbs.containsLoan, List.any_eq_true]
     exact ⟨v, hv_mem, Val.containsLoan_of_containsBorrowShrRes hvb⟩
 
-theorem Val.containsBorrowShrRes_false_of_lookup_freshLoan {Ω : State} {h : Hole} {v : Val} {ℓ : Loan}
-    (hfresh : Ω.FreshLoan ℓ) (hlook : Ω.lookup h = some v) :
-    v.containsBorrowShrRes ℓ = Bool.false := by
-  cases hb : v.containsBorrowShrRes ℓ
-  · rfl
-  · exact False.elim (hfresh (State.containsLoan_of_lookup hlook (Val.containsLoan_of_containsBorrowShrRes hb)))
-
 theorem Val.containsLoanShr_false_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) (ℓ : Loan) :
     v.containsLoanShr ℓ = Bool.false := by
   induction v <;> simp_all [Val.canTakeMutBor, Val.containsLoanShr]
@@ -1294,22 +1141,9 @@ theorem Val.containsLoanShrWithVal_false_of_canTakeMutBor {v : Val} (h : v.canTa
     (ℓ : Loan) (w : Val) : v.containsLoanShrWithVal ℓ w = Bool.false := by
   induction v <;> simp_all [Val.canTakeMutBor, Val.containsLoanShrWithVal]
 
-private theorem Val.containsLoanShr_false_of_canEndMutBor {v : Val} (h : v.canEndMutBor = Bool.true) (ℓ : Loan) :
-    v.containsLoanShr ℓ = Bool.false := by
-  induction v <;> simp_all [Val.canEndMutBor, Val.containsLoanShr]
-
-theorem Val.containsLoanShrWithVal_false_of_canEndMutBor {v : Val} (h : v.canEndMutBor = Bool.true)
-    (ℓ : Loan) (w : Val) : v.containsLoanShrWithVal ℓ w = Bool.false := by
-  induction v <;> simp_all [Val.canEndMutBor, Val.containsLoanShrWithVal]
-
 private theorem Val.containsLoanShr_false_of_hasNoLoansOrBorrows {v : Val}
     (h : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) : v.containsLoanShr ℓ = Bool.false := by
   induction v <;> simp_all [Val.hasNoLoansOrBorrows, Val.containsLoanShr]
-
-theorem Val.containsLoanShrWithVal_false_of_hasNoLoansOrBorrows {v : Val}
-    (h : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) (w : Val) :
-    v.containsLoanShrWithVal ℓ w = Bool.false := by
-  induction v <;> simp_all [Val.hasNoLoansOrBorrows, Val.containsLoanShrWithVal]
 
 theorem Val.containsBorrowShrRes_false_of_hasNoLoansOrBorrows {v : Val}
     (h : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) : v.containsBorrowShrRes ℓ = Bool.false := by
@@ -1551,35 +1385,6 @@ theorem ValReplaced.containsLoanShr {v_old w_new u u' : Val} {b : Bool}
     · exact Or.inl (Or.inl hEq)
     · exact (ih hsub).imp Or.inr id
 
-theorem ValReplaced.containsLoanShr_of_new {v_old w_new u u' : Val} {b : Bool}
-    (h : ValReplaced v_old w_new b u u') {ℓ : Loan}
-    (hls : w_new.containsLoanShr ℓ = Bool.true) :
-    u'.containsLoanShr ℓ = Bool.true := by
-  induction h with
-  | here => exact hls
-  | fst _ ih => simp [Val.containsLoanShr, ih]
-  | snd _ ih => simp [Val.containsLoanShr, ih]
-  | left _ ih | right _ ih | borrowMut _ ih => exact ih
-  | loanShr _ ih => simp [Val.containsLoanShr, ih]
-
-theorem ValReplaced.containsLoanShr_preserved {v_old w_new u u' : Val} {b : Bool}
-    (h : ValReplaced v_old w_new b u u') {ℓ : Loan}
-    (hpres : v_old.containsLoanShr ℓ = Bool.true → w_new.containsLoanShr ℓ = Bool.true)
-    (hls : u.containsLoanShr ℓ = Bool.true) :
-    u'.containsLoanShr ℓ = Bool.true := by
-  induction h with
-  | here => exact hpres hls
-  | fst _ ih =>
-    simp only [Val.containsLoanShr, Bool.or_eq_true] at hls ⊢
-    exact hls.imp ih id
-  | snd _ ih =>
-    simp only [Val.containsLoanShr, Bool.or_eq_true] at hls ⊢
-    exact hls.imp id ih
-  | left _ ih | right _ ih | borrowMut _ ih => exact ih hls
-  | loanShr _ ih =>
-    simp only [Val.containsLoanShr, Bool.or_eq_true] at hls ⊢
-    exact hls.imp id ih
-
 theorem ValReplaced.containsLoanShrWithVal {v_old w_new u u' : Val} {b : Bool}
     (h : ValReplaced v_old w_new b u u') {ℓ : Loan} {w : Val}
     (hls : u'.containsLoanShrWithVal ℓ w = Bool.true) :
@@ -1804,17 +1609,6 @@ theorem List.mem_set_cases {α : Type _} {xs : List α} {idx : Nat} {y z : α}
       · exact Or.inr (.head _)
       · exact (ih htl).imp id (List.mem_cons_of_mem hd)
 
-theorem List.getElem_mem_set {α : Type _} {xs : List α} {idx : Nat} (hlt : idx < xs.length) (y : α) :
-    y ∈ xs.set idx y := by
-  induction xs generalizing idx with
-  | nil => simp at hlt
-  | cons hd tl ih =>
-    cases idx with
-    | zero => exact .head _
-    | succ idx' =>
-      simp only [List.length_cons] at hlt
-      exact .tail hd (ih (Nat.lt_of_succ_lt_succ hlt))
-
 theorem RegionAbs.backFnTy_set_eq {A : RegionAbs} {idx : Nat} {root_old root_new : Val}
     (hidx : A.vals[idx]? = some root_old)
     (hloans : root_new.activeLoansMutTyped = root_old.activeLoansMutTyped)
@@ -1824,16 +1618,6 @@ theorem RegionAbs.backFnTy_set_eq {A : RegionAbs} {idx : Nat} {root_old root_new
     RegionAbs.borrowMutTys, RegionAbs.borrowsMutTyped]
   rw [List.flatMap_set_eq_of_eq Val.activeLoansMutTyped hidx hloans,
       List.map_flatMap_set_eq_of_eq Val.activeBorrowsMutTyped Prod.snd hidx hbors]
-
-theorem ValReplaced.containsBorrowShrRes_of_old {v_old w_new u u' : Val} {b : Bool}
-    (h : ValReplaced v_old w_new b u u') {ℓ : Loan}
-    (hbor : v_old.containsBorrowShrRes ℓ = Bool.true) :
-    u.containsBorrowShrRes ℓ = Bool.true := by
-  induction h with
-  | here => exact hbor
-  | fst _ ih => simp [Val.containsBorrowShrRes, ih]
-  | snd _ ih => simp [Val.containsBorrowShrRes, ih]
-  | left _ ih | right _ ih | borrowMut _ ih | loanShr _ ih => exact ih
 
 theorem ValReplaced.containsBorrowShrResWithTy {v_old w_new u u' : Val} {b : Bool}
     (h : ValReplaced v_old w_new b u u') {ℓ : Loan} {τ : Ty}
@@ -1853,20 +1637,6 @@ theorem ValReplaced.containsBorrowShrResWithTy {v_old w_new u u' : Val} {b : Boo
     · exact (ih h₁).imp Or.inr id
   | left _ ih | right _ ih | borrowMut _ ih | loanShr _ ih => exact ih hbor
 
-theorem EnvWellTyped.of_unclamped (Ω' : State) (Γ : TyEnv) (L : Loan → HLLC.Ty) (rank : Loan → Nat)
-    (henv : ∀ id v, Ω' id = some v → v.isBot = Bool.false →
-      TyEnv.lookup? Γ (identToHLLC id) = some (valHLLCTy L v))
-    (hsym : ∀ σ τ, Ω'.containsSymWithTy σ τ →
-      TyEnv.lookup? Γ (symVar σ) = some (eraseTySharp τ))
-    (habs : ∀ A ∈ Ω'.abs,
-      TyEnv.lookup? Γ (backVar A.absId) = some A.backFnTy)
-    (hshr : ∀ ℓ w, Ω'.containsLoanShrWithVal ℓ w →
-      L ℓ = valHLLCTy L w)
-    (hbor : ∀ ℓ τ, Ω'.containsBorrowShrResWithTy ℓ τ →
-      L ℓ = eraseTySharp τ) :
-    EnvWellTyped Ω' Γ :=
-  ⟨L, rank, { env_wt := henv, sym_wt := hsym, abs_wt := habs, shr_wt := hshr, bor_wt := hbor }⟩
-
 theorem State.containsLoanShrWithVal_of_lookup_sub {Ω : State} {h : Hole} {u : Val}
     (hlook : Ω.lookup h = some u) {ℓ : Loan} {w : Val}
     (hls : u.containsLoanShrWithVal ℓ w = Bool.true) :
@@ -1884,32 +1654,6 @@ theorem State.containsLoanShrWithVal_of_lookup_sub {Ω : State} {h : Hole} {u : 
     cases δ <;> simp only [State.lookup] at hlook <;>
       (split at hlook <;> try contradiction) <;> cases hlook <;>
       exact ih ‹_› (by simp [Val.containsLoanShrWithVal, hls])
-
-theorem List.exists_mem_set {α : Type _} {xs : List α} {idx : Nat} {x y : α}
-    (hidx : xs[idx]? = some x) {p : α → Bool}
-    (hpres : p x = Bool.true → p y = Bool.true)
-    {u : α} (hu : u ∈ xs) (hp : p u = Bool.true) :
-    ∃ u' ∈ xs.set idx y, p u' = Bool.true := by
-  induction xs generalizing idx with
-  | nil => nomatch hu
-  | cons hd tl ih =>
-    cases idx with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at hidx
-      subst hidx
-      rcases List.mem_cons.mp hu with rfl | htl
-      · exact ⟨y, .head _, hpres hp⟩
-      · exact ⟨u, .tail _ htl, hp⟩
-    | succ idx' =>
-      simp only [List.getElem?_cons_succ] at hidx
-      rcases List.mem_cons.mp hu with rfl | htl
-      · exact ⟨u, .head _, hp⟩
-      · obtain ⟨u', hu', hpu'⟩ := ih hidx htl
-        exact ⟨u', .tail _ hu', hpu'⟩
-
-
-
-
 
 /-- Core update preservation lemma: updating hole `h` (`Ω.lookup h = some v_old`) to `w_new`
     (`Ω.update h w_new = some Ω'`) preserves `EnvWellTypedWith` with the SAME `L` and `rank`. -/
@@ -4416,10 +4160,6 @@ theorem Val.activeBorrowsMutTyped_eq_nil_of_isPlainVal {v : Val}
     (h : v.isPlainVal = Bool.true) : v.activeBorrowsMutTyped = [] := by
   exact Val.activeBorrowsMutTyped_eq_nil_of_hasNoBorrows (hasNoBorrows_of_isPlainVal h)
 
-theorem Val.isBot_false_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
-    v.isBot = Bool.false := by
-  cases v <;> simp_all [Val.isPlainVal, Val.isBot]
-
 theorem reconstructBorrowedVal_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv}
     {L : Loan → HLLC.Ty} (v : Val) {e_u : HLLC.Expr} {table : List ((Loan × HLLC.Ty) × Var)}
     (he : HasType prog_hllc Γ e_u (valHLLCTy L v))
@@ -5200,29 +4940,6 @@ theorem EnvCoreWT.of_update {Ω Ω' : State} {Γ : TyEnv} {L : Loan → HLLC.Ty}
           | exact hc.bor_wt ℓ' τ' (State.containsBorrowShrResWithTy_of_lookup hlook hb)) :
     EnvCoreWT Ω' Γ L rank :=
   EnvWellTypedWith.of_update_raw hc hlook hupd hty_env hty_shr hsym_new hshr_new habs_upd hbor_new
-
-theorem ValReplaced.containsLoanShr_or_old {v_old w_new ro rn : Val} {b : Bool}
-    (hr : ValReplaced v_old w_new b ro rn) {ℓ : Loan}
-    (hls : ro.containsLoanShr ℓ = Bool.true) :
-    rn.containsLoanShr ℓ = Bool.true ∨ v_old.containsLoanShr ℓ = Bool.true := by
-  induction hr with
-  | here => exact Or.inr hls
-  | fst _ ih =>
-    simp only [Val.containsLoanShr, Bool.or_eq_true] at hls
-    rcases hls with h₀ | h₁
-    · exact (ih h₀).imp (fun h => by simp [Val.containsLoanShr, h]) id
-    · exact Or.inl (by simp [Val.containsLoanShr, h₁])
-  | snd _ ih =>
-    simp only [Val.containsLoanShr, Bool.or_eq_true] at hls
-    rcases hls with h₀ | h₁
-    · exact Or.inl (by simp [Val.containsLoanShr, h₀])
-    · exact (ih h₁).imp (fun h => by simp [Val.containsLoanShr, h]) id
-  | left _ ih | right _ ih | borrowMut _ ih => exact ih hls
-  | loanShr _ ih =>
-    simp only [Val.containsLoanShr, Bool.or_eq_true] at hls
-    rcases hls with hEq | hsub
-    · exact Or.inl (by simp [Val.containsLoanShr, hEq])
-    · exact (ih hsub).imp (fun h => by simp [Val.containsLoanShr, h]) id
 
 theorem State.none_of_update_none {Ω Ω' : State} {h : Hole} {v_old w_new : Val} {id : Ident}
     (hlook : Ω.lookup h = some v_old) (hupd : Ω.update h w_new = some Ω')
@@ -8693,13 +8410,6 @@ private theorem InstSig.pushAbsList_wt {Ω_n : State} {Γ_n : TyEnv} {L : Loan �
           · obtain ⟨hcon, hL_eq⟩ := (hin ρ (List.of_mem_zip hmem).2).bor_wt hw_n htyped hu_in hb
             exact (hag ℓ' hcon).trans hL_eq
           · rw [hout.not_containsBorrow ρ hu_out ℓ' τ'] at hb; cases hb
-
-private theorem State.lookup_pushAbsList_of_not_insideAbs (Ω : State) (As : List RegionAbs) {h : Hole}
-    (hna : h.insideAbs = Bool.false) : (Ω.pushAbsList As).lookup h = Ω.lookup h := by
-  induction h with
-  | id _ => rfl
-  | step _ δ ih => simp only [Hole.insideAbs] at hna; cases δ <;> simp [State.lookup, ih hna]
-  | abs _ _ => cases hna
 
 private def foldTrivialBacksEnv : List RegionAbs → TyEnv → TyEnv
   | [], Γ => Γ

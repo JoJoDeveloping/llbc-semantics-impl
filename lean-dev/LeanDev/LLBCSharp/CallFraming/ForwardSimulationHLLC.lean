@@ -113,9 +113,6 @@ theorem forward_simulation_hllc_framed {prog : Prog} {prog_hllc : HLLC.Prog}
 
 /-! ## Unframed corollaries -/
 
-private theorem State.empty_union_left' (Ω : State) : State.empty.union Ω = Ω :=
-  State.ext (fun i => State.union_apply_of_left_none (State.empty_apply i)) rfl
-
 private theorem State.empty_not_contains' {P : Val → Bool} {Q : RegionAbs → Bool} :
     ¬ ((∃ id v, State.empty id = some v ∧ P v = true) ∨ (∃ A ∈ State.empty.abs, Q A = true)) := by
   rintro (⟨id, _, hg, _⟩ | ⟨_, hm, _⟩)
@@ -135,35 +132,6 @@ theorem CallFrameSubst.idSubst_empty (Ω_init : State) : CallFrameSubst IdSubst.
   noLoanMut_f_of_borrowShrRes _ _ := State.empty_not_contains'
   noBorrowMut_f _ _ := State.empty_not_contains'
   noBorrowShrRes_f_of_borrowMut _ _ := State.empty_not_contains'
-
-/-- **Forward simulation `LLBC# → LLBC+` with HLLC evaluation clauses** (unframed form, §5.1):
-    from a concrete `LLBC+` state `S_l` related to the HLLC-tracked symbolic state `S_fr`, the
-    symbolic evaluation `SymEvalStmtHLLC prog prog_hllc S_fr.Ω s S K e` is simulated: divergence,
-    or a panic matched by a panic of `e.substMany S_fr.ρ`, or a non-panic branch `i` with a typed
-    evaluation equivalence between `e.substMany S_fr.ρ` and `K[i].substMany S₁_fr.ρ`. -/
-theorem forward_simulation_llbcSharp_to_hllc {prog : Prog} {prog_hllc : HLLC.Prog}
-    (hbc : List.Forall₂ (BorrowChecksHLLC prog prog_hllc) prog prog_hllc) (n : Nat)
-    {S_l S_fr : EnvState} {s : Stmt} {S : List (Outcome × State)} {K : List HLLC.Expr} {e : HLLC.Expr} {τ_out : HLLC.Ty}
-    (hS_l : S_l.isConcrete) (hS_wf : S_l.WF) (hsem : S_fr.TypedSemWF prog_hllc) (hrel : StateRelEnv S_l S_fr)
-    (heval : SymEvalStmtHLLC prog prog_hllc S_fr.Ω s S K e)
-    (hK : ContsWellTyped prog_hllc S K τ_out) (hsynth : ∀ k ∈ K, SynthCont k) :
-    StepEvalStmtEnv .llbcPlus prog n S_l s .div ∨
-    ((∃ S₁_l, StepEvalStmtEnv .llbcPlus prog n S_l s (.done .panic S₁_l)) ∧
-      ∃ m, HLLC.StepEval prog_hllc m (e.substMany S_fr.ρ) .panic) ∨
-    (∃ r S₁_l, ∃ i, ∃ (hi : i < S.length) (hiK : i < K.length), ∃ S₁_fr, r ≠ .panic ∧ (S[i]'hi).1 = r ∧
-      StepEvalStmtEnv .llbcPlus prog n S_l s (.done r S₁_l) ∧ S₁_fr.Ω = (S[i]'hi).2 ∧
-      S₁_fr.TypedSemWF prog_hllc ∧ StateRelEnv S₁_l S₁_fr ∧
-      TypedEvalEquiv prog_hllc τ_out (e.substMany S_fr.ρ) ((K[i]'hiK).substMany S₁_fr.ρ)) := by
-  have hcall := CallFrameSubst.idSubst_empty S_fr.Ω
-  rcases forward_simulation_hllc_framed hbc n hcall IdSubst.OrderPreserving.idSubst heval τ_out S_l S_fr
-      ⟨hS_l, hS_wf, fun _ => Iff.rfl, hcall.extBorrow, by rw [State.applySubst_idSubst, State.empty_union_left'],
-        hsem, hrel⟩ hK hsynth with
-    hdiv | ⟨hpanic, m, hm⟩ | ⟨r, S₁_l, i, hi, hiK, S₁_fr, hr, hri, heval_l, hΩ₁, hsem₁, hrel₁, _, hteq⟩
-  · exact Or.inl hdiv
-  · exact Or.inr (Or.inl ⟨hpanic, m, by simpa [HLLC.Expr.applySubst_idSubst] using hm⟩)
-  · refine Or.inr (Or.inr ⟨r, S₁_l, i, hi, hiK, S₁_fr, hr, hri, heval_l, ?_, hsem₁, hrel₁, ?_⟩)
-    · rw [hΩ₁, State.applySubst_idSubst, State.empty_union_left']
-    · simpa [HLLC.Expr.applySubst_idSubst] using hteq
 
 /-- **Body-level simulation of a parameterless borrow-checked function** from its base initial
     bundled state `initSymState [] []` (in `.llbc` mode): divergence, or a panic matched by an HLLC
