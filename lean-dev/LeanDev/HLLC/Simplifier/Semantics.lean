@@ -36,7 +36,15 @@ theorem not_stepEval_isSimple_panic {prog : Prog} {n : Nat} {s : Expr}
       cases heval with
       | pairAbortLeft he₀ _ => exact not_stepEval_isSimple_panic hs.1 he₀
       | pairAbortRight _ he₁ _ => exact not_stepEval_isSimple_panic hs.2 he₁
-    | .unop _ _ | .binop _ _ _ | .fst _ | .snd _ | .inl _ | .inr _
+    | .inl e =>
+      simp only [Expr.isSimple] at hs
+      cases heval with
+      | inlAbort he _ => exact not_stepEval_isSimple_panic hs he
+    | .inr e =>
+      simp only [Expr.isSimple] at hs
+      cases heval with
+      | inrAbort he _ => exact not_stepEval_isSimple_panic hs he
+    | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
     | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
     | .call _ _ | .loop _ _ _ | .panic =>
       simp [Expr.isSimple] at hs
@@ -140,6 +148,10 @@ mutual
     | valPair {bound} {v₁₀ v₁₁ : Val} {e₂₀ e₂₁ : Expr} :
         SimExpr bound (.val v₁₀) e₂₀ → SimExpr bound (.val v₁₁) e₂₁ →
         SimExpr bound (.val (.pair v₁₀ v₁₁)) (.pair e₂₀ e₂₁)
+    | valInl {bound} {v₁ : Val} {e₂ : Expr} :
+        SimExpr bound (.val v₁) e₂ → SimExpr bound (.val (.inl v₁)) (.inl e₂)
+    | valInr {bound} {v₁ : Val} {e₂ : Expr} :
+        SimExpr bound (.val v₁) e₂ → SimExpr bound (.val (.inr v₁)) (.inr e₂)
     | redLetSimple {bound} (x : Var) {a₁ s₂ b₁ b₂ : Expr} :
         SimExpr bound a₁ s₂ → s₂.isSimple = true →
         b₂.canSubstSimpleExpr x s₂ = true → CongrExpr b₁ b₂ →
@@ -153,6 +165,8 @@ mutual
         SimExpr bound (.app (.lam x b₁) a₁) (.letIn x a₂ b₂)
     | redAppId {bound} (x : Var) {a₁ a₂ : Expr} :
         SimExpr bound a₁ a₂ → SimExpr bound (.app (.lam x (.var x)) a₁) a₂
+    | redLetId {bound} (x : Var) {a₁ a₂ : Expr} :
+        SimExpr bound a₁ a₂ → SimExpr bound (.letIn x a₁ (.var x)) a₂
     | redFstPair {bound} {p₁ e₂₀ e₂₁ : Expr} :
         SimExpr bound p₁ (.pair e₂₀ e₂₁) → e₂₁.isSimple = true →
         SimExpr bound (.fst p₁) e₂₀
@@ -267,54 +281,92 @@ mutual
     | .cons hce hces => exact .cons hce.toSimExpr hces.toSimArgs
 end
 
+theorem simExpr_of_substSimple {bound : List Var} {x : Var} {a b e' : Expr}
+    (h : Expr.substSimple x a b = some e') :
+    SimExpr bound (.letIn x a b) e' := by
+  obtain ⟨⟨hs, _, hcan⟩, rfl⟩ := Expr.substSimple_some_iff.mp h
+  exact .redLetSimple x (.refl _) hs hcan (.refl _)
+
+theorem simExpr_betaStep {bound : List Var} (x : Var) (body ea : Expr) :
+    SimExpr bound (.app (.lam x body) ea) (betaStep x body ea) := by
+  unfold betaStep
+  split
+  · rename_i hid
+    have heq := Expr.eq_var_of_isVarOf hid
+    subst heq
+    exact .redAppId x (.refl _)
+  · split
+    · split
+      · rename_i e_sub hsub
+        obtain ⟨⟨hs, _, hcan⟩, rfl⟩ := Expr.substSimple_some_iff.mp hsub
+        exact .redAppSimple x (.refl _) (.refl _) hs hcan
+      · exact .redAppToLet x (.refl _) (.refl _)
+    · exact .redAppToLet x (.refl _) (.refl _)
+
+theorem simExpr_valLam_of_closedIn {bound : List Var} {x : Var} {body : Expr}
+    (hc : body.closedIn [x] = true) :
+    SimExpr bound (.val (.lam x body)) (.lam x body) :=
+  .valLam x (fun u _ => Expr.hasVar_lam_false_of_closedIn hc u) (.refl _)
+
 theorem simExpr_of_simplifyHeadRecStep? {bound : List Var} {e e_red : Expr}
     (h : simplifyHeadRecStep? e = some e_red) :
     SimExpr bound e e_red := by
   match e with
-  | .letIn x e₁ e₂ =>
-    simp only [simplifyHeadRecStep?, Expr.substSimple] at h
-    split at h
-    · rename_i hc
-      simp only [Bool.and_eq_true] at hc
-      simp only [Option.some.injEq] at h
-      subst h
-      exact .redLetSimple x (.refl _) hc.1 hc.2 (.refl _)
-    · contradiction
-  | .app ef ea =>
-    cases ef with
+  | .val v =>
+    cases v with
     | lam x body =>
       simp only [simplifyHeadRecStep?] at h
       split at h
-      · rename_i hea_sim
+      · rename_i hc
+        simp only [Option.some.injEq] at h; subst h
+        exact simExpr_valLam_of_closedIn hc
+      · contradiction
+    | pair v₀ v₁ =>
+      simp only [simplifyHeadRecStep?] at h
+      split at h
+      · contradiction
+      · simp only [Option.some.injEq] at h; subst h
+        exact .valPair (.refl _) (.refl _)
+    | inl v =>
+      simp only [simplifyHeadRecStep?] at h
+      split at h
+      · contradiction
+      · simp only [Option.some.injEq] at h; subst h
+        exact .valInl (.refl _)
+    | inr v =>
+      simp only [simplifyHeadRecStep?] at h
+      split at h
+      · contradiction
+      · simp only [Option.some.injEq] at h; subst h
+        exact .valInr (.refl _)
+    | lit _ => simp [simplifyHeadRecStep?] at h
+  | .letIn x e₁ e₂ =>
+    simp only [simplifyHeadRecStep?] at h
+    split at h
+    · rename_i hid
+      simp only [Option.some.injEq] at h; subst h
+      have heq := Expr.eq_var_of_isVarOf hid
+      subst heq
+      exact .redLetId x (.refl _)
+    · exact simExpr_of_substSimple h
+  | .app ef ea =>
+    cases ef with
+    | lam x body =>
+      simp only [simplifyHeadRecStep?, Option.some.injEq] at h
+      subst h
+      exact simExpr_betaStep x body ea
+    | val v =>
+      cases v with
+      | lam x body =>
+        simp only [simplifyHeadRecStep?] at h
         split at h
-        · rename_i e_sub hsub
-          simp only [Option.some.injEq] at h
-          subst h
-          simp only [Expr.substSimple] at hsub
-          split at hsub
-          · rename_i hc
-            simp only [Bool.and_eq_true] at hc
-            simp only [Option.some.injEq] at hsub
-            subst hsub
-            exact .redAppSimple x (.refl _) (.refl _) hc.1 hc.2
-          · contradiction
-        · simp only [Option.some.injEq] at h
-          subst h
-          exact .redAppToLet x (.refl _) (.refl _)
-      · cases body with
-        | var y =>
-          simp only at h
-          split at h
-          · rename_i hyx
-            simp only [Option.some.injEq] at h
-            subst h
-            have heq : y = x := beq_iff_eq.mp hyx
-            subst heq
-            exact .redAppId y (.refl _)
-          · contradiction
-        | _ => simp at h
+        · rename_i hc
+          simp only [Option.some.injEq] at h; subst h
+          exact .app (simExpr_valLam_of_closedIn hc) (.refl _)
+        · contradiction
+      | _ => simp [simplifyHeadRecStep?] at h
     | _ => simp [simplifyHeadRecStep?] at h
-  | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
+  | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
   | .call _ _ | .loop _ _ _ | .panic =>
     simp [simplifyHeadRecStep?] at h
@@ -504,7 +556,10 @@ mutual
   theorem simExprN_simplify {bound : List Var} (e : Expr) :
       ∃ k, SimExprN bound k e (simplify e) := by
     match e with
-    | .val v => simp only [simplify_val]; exact ⟨0, .zero (.val v)⟩
+    | .val v =>
+      have hle : (Expr.val v).redexWeight ≤ (Expr.val v).redexWeight := Nat.le_refl _
+      simp only [simplify_val]
+      exact simExprN_simplifyHead (.val v)
     | .var x => simp only [simplify_var]; exact ⟨0, .zero (.var x)⟩
     | .panic => simp only [simplify_panic]; exact ⟨0, .zero .panic⟩
     | .unop op e₁ =>
@@ -1012,16 +1067,17 @@ theorem Expr.isSimple_subst {x : Var} {v : Val} {s : Expr}
   | .var y =>
     simp only [Expr.subst]
     split <;> rfl
-  | .lam z body =>
-    simp only [Expr.isSimple] at hs
-    simp only [Expr.subst, Expr.isSimple]
-    split
-    · exact hs
-    · exact body.isSimple_subst hs
+  | .lam z body => rfl
   | .pair e₀ e₁ =>
     simp only [Expr.isSimple, Bool.and_eq_true] at hs
     simp only [Expr.subst, Expr.isSimple, e₀.isSimple_subst hs.1, e₁.isSimple_subst hs.2, Bool.and_self]
-  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _ | .inl _ | .inr _
+  | .inl e =>
+    simp only [Expr.isSimple] at hs
+    simp only [Expr.subst, Expr.isSimple, e.isSimple_subst hs]
+  | .inr e =>
+    simp only [Expr.isSimple] at hs
+    simp only [Expr.subst, Expr.isSimple, e.isSimple_subst hs]
+  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
   | .call _ _ | .loop _ _ _ | .panic =>
     simp [Expr.isSimple] at hs
@@ -1558,12 +1614,15 @@ mutual
     | .valLam x hfree hb =>
       exact .valLam x (fun u hu => hfree u (hsub u hu)) hb
     | .valPair hs₀ hs₁ => exact .valPair (hs₀.mono_bound hsub) (hs₁.mono_bound hsub)
+    | .valInl hs => exact .valInl (hs.mono_bound hsub)
+    | .valInr hs => exact .valInr (hs.mono_bound hsub)
     | .redLetSimple x ha hs₂ hcan hb =>
       exact .redLetSimple x (ha.mono_bound hsub) hs₂ hcan hb
     | .redAppSimple x hb ha hs₂ hcan =>
       exact .redAppSimple x hb (ha.mono_bound hsub) hs₂ hcan
     | .redAppToLet x hb ha => exact .redAppToLet x hb (ha.mono_bound hsub)
     | .redAppId x ha => exact .redAppId x (ha.mono_bound hsub)
+    | .redLetId x ha => exact .redLetId x (ha.mono_bound hsub)
     | .redFstPair hp hs₁ => exact .redFstPair (hp.mono_bound hsub) hs₁
     | .redSndPair hp hs₀ => exact .redSndPair (hp.mono_bound hsub) hs₀
     | .redFstValPair hp => exact .redFstValPair (hp.mono_bound hsub)
@@ -1633,6 +1692,8 @@ mutual
       exact .valLam z hfree hb
     | .valPair hs₀ hs₁ =>
       exact .valPair (hs₀.subst x hx hv) (hs₁.subst x hx hv)
+    | .valInl hs => exact .valInl (hs.subst x hx hv)
+    | .valInr hs => exact .valInr (hs.subst x hx hv)
     | .redLetSimple (s₂ := s₂) (b₂ := b₂) y ha hs₂ hcan hb =>
       dsimp [Expr.subst]
       have ha' := ha.subst x hx hv
@@ -1676,6 +1737,13 @@ mutual
         exact .redAppId y ha'
       · simp only [Expr.subst, h, ↓reduceIte]
         exact .redAppId y ha'
+    | .redLetId y ha =>
+      have ha' := ha.subst x hx hv
+      cases h : (y == x)
+      · simp only [Expr.subst, h, Bool.false_eq_true, ↓reduceIte]
+        exact .redLetId y ha'
+      · simp only [Expr.subst, h, ↓reduceIte]
+        exact .redLetId y ha'
     | .redFstPair hp hs₁ =>
       exact .redFstPair (hp.subst x hx hv) (Expr.isSimple_subst hs₁)
     | .redSndPair hp hs₀ =>
@@ -1911,6 +1979,12 @@ theorem stepEval_of_simExpr_val {prog₂ : Prog} (m : Nat) {v₁ : Val} {e₂ : 
     obtain ⟨v₂₀, he₀, hv₀⟩ := stepEval_of_simExpr_val m hs₀
     obtain ⟨v₂₁, he₁, hv₁⟩ := stepEval_of_simExpr_val m hs₁
     exact ⟨.pair v₂₀ v₂₁, .pairVal he₀ he₁, .pair hv₀ hv₁⟩
+  | valInl hs =>
+    obtain ⟨v₂, he, hv⟩ := stepEval_of_simExpr_val m hs
+    exact ⟨.inl v₂, .inlVal he, .inl hv⟩
+  | valInr hs =>
+    obtain ⟨v₂, he, hv⟩ := stepEval_of_simExpr_val m hs
+    exact ⟨.inr v₂, .inrVal he, .inr hv⟩
 termination_by e₂.numNodes
 decreasing_by
   all_goals (subst_vars; dsimp [Expr.numNodes]; omega)
@@ -1946,13 +2020,27 @@ theorem simExpr_val_of_stepEval_simple {prog₂ : Prog} {m : Nat} {s₂ : Expr} 
           (simExpr_val_of_stepEval_simple hs.2 he₁ hv₁ hf₁)
     | pairAbortLeft _ ha => cases ha
     | pairAbortRight _ _ ha => cases ha
-  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _ | .inl _ | .inr _
+  | .inl e₂ =>
+    simp only [Expr.isSimple] at hs
+    cases heval with
+    | inlVal he =>
+      cases hv with
+      | inl hv => exact .valInl (simExpr_val_of_stepEval_simple hs he hv hfree)
+    | inlAbort _ ha => cases ha
+  | .inr e₂ =>
+    simp only [Expr.isSimple] at hs
+    cases heval with
+    | inrVal he =>
+      cases hv with
+      | inr hv => exact .valInr (simExpr_val_of_stepEval_simple hs he hv hfree)
+    | inrAbort _ ha => cases ha
+  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
   | .call _ _ | .loop _ _ _ | .panic =>
     simp [Expr.isSimple] at hs
 termination_by s₂.numNodes
 decreasing_by
-  all_goals (simp [Expr.numNodes]; omega)
+  all_goals (simp [Expr.numNodes] <;> omega)
 
 mutual
   theorem CongrExpr.of_congrExpr_subst_substSimpleExpr {bound : List Var} {b₁ b₂ s₂ : Expr}
@@ -2437,6 +2525,12 @@ mutual
               (fun hf => simExpr_val_of_stepEval_simple hs₂ ha₂ hva hf)
           obtain ⟨res₂, hb₂, hrb⟩ := StepEval.of_simExpr hprog hsub_sim he₂ hne
           exact ⟨res₂, hb₂, hrb⟩
+      | redLetId _ ha_sim =>
+        obtain ⟨res_a, ha₂, hra⟩ := StepEval.of_simExpr hprog ha_sim he₁ nofun
+        simp only [Expr.subst, beq_self_eq_true, ↓reduceIte] at he₂
+        have hinv := stepEval_val_inv he₂
+        subst hinv
+        exact ⟨res_a, ha₂, hra⟩
     | .letAbort he₁ habort => by
       cases hsim with
       | letIn _ ha_sim _ =>
@@ -2450,6 +2544,9 @@ mutual
         | panic =>
           cases hra
           exact (not_stepEval_isSimple_panic hs₂ ha₂).elim
+      | redLetId _ ha_sim =>
+        obtain ⟨res₂, ha₂, hra⟩ := StepEval.of_simExpr hprog ha_sim he₁ hne
+        exact ⟨res₂, ha₂, hra⟩
     | .appVal (x := x) hef hea hbody => by
       cases hsim with
       | app hf_sim ha_sim =>

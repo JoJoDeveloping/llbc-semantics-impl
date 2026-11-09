@@ -322,6 +322,64 @@ theorem HasType.weaken_cons_of_hasVar_false {prog : Prog} {Γ : TyEnv} {z : Var}
     HasType prog ((z, τ_z) :: Γ) s τ :=
   HasType.weaken_hasVar_false (Γ₁ := []) hs h
 
+theorem TyEnv.lookup?_append_of_some {Δ Γ : TyEnv} {x : Var} {τ : Ty}
+    (h : TyEnv.lookup? Δ x = some τ) :
+    TyEnv.lookup? (Δ ++ Γ) x = some τ := by
+  induction Δ with
+  | nil => simp at h
+  | cons head tail ih =>
+    obtain ⟨z, τz⟩ := head
+    simp only [List.cons_append, TyEnv.lookup?] at h ⊢
+    split
+    · rename_i hz; simp only [hz, ↓reduceIte] at h; exact h
+    · rename_i hz; simp only [hz, Bool.false_eq_true, ↓reduceIte] at h; exact ih h
+
+mutual
+/-- Weakening by appending an arbitrary environment on the right. -/
+theorem HasType.weaken_right {prog : Prog} {Δ : TyEnv} {e : Expr} {τ : Ty}
+    (he : HasType prog Δ e τ) (Γ : TyEnv) :
+    HasType prog (Δ ++ Γ) e τ := by
+  match he with
+  | .val hv => exact .val hv
+  | .var hlook => exact .var (TyEnv.lookup?_append_of_some hlook)
+  | .unop he hop => exact .unop (HasType.weaken_right he Γ) hop
+  | .binop he₀ he₁ hop =>
+    exact .binop (HasType.weaken_right he₀ Γ) (HasType.weaken_right he₁ Γ) hop
+  | .pair he₀ he₁ => exact .pair (HasType.weaken_right he₀ Γ) (HasType.weaken_right he₁ Γ)
+  | .fst he => exact .fst (HasType.weaken_right he Γ)
+  | .snd he => exact .snd (HasType.weaken_right he Γ)
+  | .inl he => exact .inl (HasType.weaken_right he Γ)
+  | .inr he => exact .inr (HasType.weaken_right he Γ)
+  | .matchSum he he₀ he₁ =>
+    exact .matchSum (HasType.weaken_right he Γ)
+      (HasType.weaken_right he₀ Γ) (HasType.weaken_right he₁ Γ)
+  | .ite hc ht he =>
+    exact .ite (HasType.weaken_right hc Γ) (HasType.weaken_right ht Γ) (HasType.weaken_right he Γ)
+  | .letIn he₁ he₂ => exact .letIn (HasType.weaken_right he₁ Γ) (HasType.weaken_right he₂ Γ)
+  | .lam hbody => exact .lam (HasType.weaken_right hbody Γ)
+  | .app hef hea => exact .app (HasType.weaken_right hef Γ) (HasType.weaken_right hea Γ)
+  | .call hfind hargs => exact .call hfind (ArgsHaveType.weaken_right hargs Γ)
+  | .loop hinit hbody =>
+    exact .loop (HasType.weaken_right hinit Γ) (HasType.weaken_right hbody Γ)
+  | .panic => exact .panic
+
+theorem ArgsHaveType.weaken_right {prog : Prog} {Δ : TyEnv} {es : List Expr} {τs : List Ty}
+    (hes : ArgsHaveType prog Δ es τs) (Γ : TyEnv) :
+    ArgsHaveType prog (Δ ++ Γ) es τs := by
+  match hes with
+  | .nil => exact .nil
+  | .cons he hes => exact .cons (HasType.weaken_right he Γ) (ArgsHaveType.weaken_right hes Γ)
+end
+
+/-- A closure value can be typed as the corresponding syntactic lambda in any environment. -/
+theorem HasType.lam_of_valLam {prog : Prog} {Γ : TyEnv} {x : Var} {body : Expr} {τ : Ty}
+    (he : HasType prog Γ (.val (.lam x body)) τ) :
+    HasType prog Γ (.lam x body) τ := by
+  cases he with
+  | val hv =>
+    cases hv with
+    | lam hbody => exact .lam (HasType.weaken_right hbody Γ)
+
 /-! ## Head Simplification Typing Preservation -/
 
 private theorem substSimpleExpr_binder_step {prog : Prog} {Γ₁ Γ₂ : TyEnv}
@@ -451,58 +509,102 @@ theorem substSimple_hasType {prog : Prog} {Γ : TyEnv} {x : Var} {e₁ e₂ e' :
     (he₂ : HasType prog ((x, τ₁) :: Γ) e₂ τ₂)
     (hsubst : Expr.substSimple x e₁ e₂ = some e') :
     HasType prog Γ e' τ₂ := by
-  simp only [Expr.substSimple] at hsubst
-  split at hsubst
-  · rename_i hcond
-    simp only [Bool.and_eq_true] at hcond
-    simp only [Option.some.injEq] at hsubst
-    subst hsubst
-    exact substSimpleExpr_hasType he₁ he₂ hcond.2
-  · contradiction
+  obtain ⟨⟨_, _, hcan⟩, rfl⟩ := Expr.substSimple_some_iff.mp hsubst
+  exact substSimpleExpr_hasType he₁ he₂ hcan
+
+theorem betaStep_hasType {prog : Prog} {Γ : TyEnv} {x : Var} {body ea : Expr} {τ_arg τ : Ty}
+    (hbody : HasType prog ((x, τ_arg) :: Γ) body τ)
+    (hea : HasType prog Γ ea τ_arg) :
+    HasType prog Γ (betaStep x body ea) τ := by
+  unfold betaStep
+  split
+  · rename_i hid
+    have heq := Expr.eq_var_of_isVarOf hid
+    subst heq
+    cases hbody with
+    | var hlook =>
+      simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
+      subst hlook; exact hea
+  · split
+    · split
+      · rename_i e_sub hsub
+        exact substSimple_hasType hea hbody hsub
+      · exact .letIn hea hbody
+    · exact .letIn hea hbody
 
 theorem simplifyHeadRecStep?_hasType {prog : Prog} {Γ : TyEnv} {e e' : Expr} {τ : Ty}
     (he : HasType prog Γ e τ)
     (hstep : simplifyHeadRecStep? e = some e') :
     HasType prog Γ e' τ := by
   match e with
+  | .val v =>
+    cases v with
+    | lam x body =>
+      simp only [simplifyHeadRecStep?] at hstep
+      split at hstep
+      · simp only [Option.some.injEq] at hstep; subst hstep
+        exact HasType.lam_of_valLam he
+      · contradiction
+    | pair v₀ v₁ =>
+      simp only [simplifyHeadRecStep?] at hstep
+      split at hstep
+      · contradiction
+      · simp only [Option.some.injEq] at hstep; subst hstep
+        cases he with
+        | val hv => cases hv with
+          | pair hv₀ hv₁ => exact .pair (.val hv₀) (.val hv₁)
+    | inl v =>
+      simp only [simplifyHeadRecStep?] at hstep
+      split at hstep
+      · contradiction
+      · simp only [Option.some.injEq] at hstep; subst hstep
+        cases he with
+        | val hv => cases hv with
+          | inl hv => exact .inl (.val hv)
+    | inr v =>
+      simp only [simplifyHeadRecStep?] at hstep
+      split at hstep
+      · contradiction
+      · simp only [Option.some.injEq] at hstep; subst hstep
+        cases he with
+        | val hv => cases hv with
+          | inr hv => exact .inr (.val hv)
+    | lit _ => simp [simplifyHeadRecStep?] at hstep
   | .letIn x e₁ e₂ =>
     cases he with
     | letIn he₁ he₂ =>
       simp only [simplifyHeadRecStep?] at hstep
-      exact substSimple_hasType he₁ he₂ hstep
+      split at hstep
+      · rename_i hid
+        simp only [Option.some.injEq] at hstep; subst hstep
+        have heq := Expr.eq_var_of_isVarOf hid
+        subst heq
+        cases he₂ with
+        | var hlook =>
+          simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
+          subst hlook; exact he₁
+      · exact substSimple_hasType he₁ he₂ hstep
   | .app ef ea =>
     cases ef with
     | lam x body =>
+      simp only [simplifyHeadRecStep?, Option.some.injEq] at hstep
+      subst hstep
       cases he with
       | app hef hea =>
         cases hef with
-        | lam hbody =>
-          simp only [simplifyHeadRecStep?] at hstep
-          split at hstep
-          · split at hstep
-            · rename_i e_sub hsub
-              simp only [Option.some.injEq] at hstep
-              subst hstep
-              exact substSimple_hasType hea hbody hsub
-            · simp only [Option.some.injEq] at hstep
-              subst hstep
-              exact .letIn hea hbody
-          · cases body with
-            | var y =>
-              simp only at hstep
-              split at hstep
-              · rename_i hyx
-                simp only [Option.some.injEq] at hstep
-                subst hstep
-                have heq := eq_of_beq hyx; subst heq
-                cases hbody with
-                | var hlook =>
-                  simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
-                  subst hlook; exact hea
-              · contradiction
-            | _ => simp at hstep
+        | lam hbody => exact betaStep_hasType hbody hea
+    | val v =>
+      cases v with
+      | lam x body =>
+        simp only [simplifyHeadRecStep?] at hstep
+        split at hstep
+        · simp only [Option.some.injEq] at hstep; subst hstep
+          cases he with
+          | app hef hea => exact .app (HasType.lam_of_valLam hef) hea
+        · contradiction
+      | _ => simp [simplifyHeadRecStep?] at hstep
     | _ => simp [simplifyHeadRecStep?] at hstep
-  | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
+  | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
   | .call _ _ | .loop _ _ _ | .panic =>
     simp [simplifyHeadRecStep?] at hstep
@@ -576,9 +678,10 @@ theorem simplify_hasType {prog : Prog} {Γ : TyEnv} {e : Expr} {τ : Ty}
     (he : HasType prog Γ e τ) :
     HasType prog Γ (simplify e) τ := by
   match e with
-  | .val _ =>
-    cases he with
-    | val hv => simp only [simplify_val]; exact .val hv
+  | .val v =>
+    have hle : (Expr.val v).redexWeight ≤ (Expr.val v).redexWeight := Nat.le_refl _
+    simp only [simplify_val]
+    exact simplifyHead_hasType he
   | .var _ =>
     cases he with
     | var hlook => simp only [simplify_var]; exact .var hlook

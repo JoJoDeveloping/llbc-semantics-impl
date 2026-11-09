@@ -8,52 +8,62 @@ open LeanDev.LLBC (Var FunName UnOp BinOp)
 
 /-- Syntactic subset of HLLC expressions that are pure and cheap/safe to substitute on the RHS
 of `let`-bindings and in beta-reduction: closed values (including literals), variables, lambdas
-whose body is simple, and pairs of simple expressions. -/
+(which are syntactic values in call-by-value HLLC, whatever their body), and pairs / sum
+injections of simple expressions. Simple expressions always evaluate to a value in one
+"structural" pass and never panic. -/
 inductive SimpleExpr where
   | val  (v : Val)
   | var  (x : Var)
-  | lam  (x : Var) (body : SimpleExpr)
+  | lam  (x : Var) (body : Expr)
   | pair (e₀ e₁ : SimpleExpr)
+  | inl  (e : SimpleExpr)
+  | inr  (e : SimpleExpr)
   deriving Repr
 
 /-- Embed a `SimpleExpr` back into `Expr`. -/
 def SimpleExpr.toExpr : SimpleExpr → Expr
   | .val v => .val v
   | .var x => .var x
-  | .lam x body => .lam x body.toExpr
+  | .lam x body => .lam x body
   | .pair e₀ e₁ => .pair e₀.toExpr e₁.toExpr
+  | .inl e => .inl e.toExpr
+  | .inr e => .inr e.toExpr
 
 /-- Boolean predicate recognizing simple expressions (`SimpleExpr`). -/
 def Expr.isSimple : Expr → Bool
   | .val _ => true
   | .var _ => true
-  | .lam _ body => body.isSimple
+  | .lam _ _ => true
   | .pair e₀ e₁ => e₀.isSimple && e₁.isSimple
+  | .inl e | .inr e => e.isSimple
   | _ => false
 
 /-- Parse an `Expr` into a `SimpleExpr` when it belongs to the simple syntactic fragment. -/
 def Expr.toSimple? : Expr → Option SimpleExpr
   | .val v => some (.val v)
   | .var x => some (.var x)
-  | .lam x body => (body.toSimple?).map (.lam x)
+  | .lam x body => some (.lam x body)
   | .pair e₀ e₁ =>
       match e₀.toSimple?, e₁.toSimple? with
       | some s₀, some s₁ => some (.pair s₀ s₁)
       | _, _ => none
+  | .inl e => (e.toSimple?).map .inl
+  | .inr e => (e.toSimple?).map .inr
   | _ => none
 
 theorem Expr.toSimple?_isSome_eq_isSimple (e : Expr) : (e.toSimple?).isSome = e.isSimple := by
   match e with
-  | .val _ | .var _ => rfl
-  | .lam _ body =>
-    simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map,
-      body.toSimple?_isSome_eq_isSimple]
+  | .val _ | .var _ | .lam _ _ => rfl
   | .pair e₀ e₁ =>
     have ih₀ := e₀.toSimple?_isSome_eq_isSimple
     have ih₁ := e₁.toSimple?_isSome_eq_isSimple
     simp only [Expr.toSimple?, Expr.isSimple, ← ih₀, ← ih₁]
     cases e₀.toSimple? <;> cases e₁.toSimple? <;> rfl
-  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _ | .inl _ | .inr _
+  | .inl e =>
+    simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
+  | .inr e =>
+    simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
+  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
   | .call _ _ | .loop _ _ _ | .panic => rfl
 
@@ -67,9 +77,8 @@ theorem Expr.toSimple?_toExpr {e : Expr} {s : SimpleExpr} (h : e.toSimple? = som
     simp only [Expr.toSimple?, Option.some.injEq] at h
     subst h; rfl
   | .lam x body =>
-    simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
-    obtain ⟨sb, hsb, rfl⟩ := h
-    simp only [SimpleExpr.toExpr, body.toSimple?_toExpr hsb]
+    simp only [Expr.toSimple?, Option.some.injEq] at h
+    subst h; rfl
   | .pair e₀ e₁ =>
     simp only [Expr.toSimple?] at h
     split at h <;> try contradiction
@@ -77,7 +86,15 @@ theorem Expr.toSimple?_toExpr {e : Expr} {s : SimpleExpr} (h : e.toSimple? = som
     simp only [Option.some.injEq] at h
     subst h
     simp only [SimpleExpr.toExpr, e₀.toSimple?_toExpr hs₀, e₁.toSimple?_toExpr hs₁]
-  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _ | .inl _ | .inr _
+  | .inl e =>
+    simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
+    obtain ⟨se, hse, rfl⟩ := h
+    simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
+  | .inr e =>
+    simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
+    obtain ⟨se, hse, rfl⟩ := h
+    simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
+  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
   | .call _ _ | .loop _ _ _ | .panic =>
     simp [Expr.toSimple?] at h
@@ -159,12 +176,145 @@ def Expr.substSimpleExprList (es : List Expr) (x : Var) (s : Expr) : List Expr :
   | e :: es => e.substSimpleExpr x s :: Expr.substSimpleExprList es x s
 end
 
-/-- Substitute a simple expression `s` for `x` in `e_tail` when shadow-safe. -/
-def Expr.substSimple (x : Var) (s e_tail : Expr) : Option Expr :=
-  if s.isSimple && e_tail.canSubstSimpleExpr x s then
-    some (e_tail.substSimpleExpr x s)
-  else
-    none
+mutual
+/-- Number of free occurrences of `.var x` in an expression (closure values `.val` are closed
+and contribute nothing). -/
+def Expr.varCount (x : Var) : Expr → Nat
+  | .val _ | .panic => 0
+  | .var z => if z == x then 1 else 0
+  | .unop _ e | .fst e | .snd e | .inl e | .inr e => e.varCount x
+  | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ => e₀.varCount x + e₁.varCount x
+  | .ite ec et ee => ec.varCount x + et.varCount x + ee.varCount x
+  | .matchSum e x₀ e₀ x₁ e₁ =>
+      e.varCount x + (if x₀ == x then 0 else e₀.varCount x) +
+        (if x₁ == x then 0 else e₁.varCount x)
+  | .letIn z e₁ e₂ => e₁.varCount x + (if z == x then 0 else e₂.varCount x)
+  | .lam z body => if z == x then 0 else body.varCount x
+  | .call _ args => Expr.varCountList x args
+  | .loop ei z eb => ei.varCount x + (if z == x then 0 else eb.varCount x)
+
+def Expr.varCountList (x : Var) : List Expr → Nat
+  | [] => 0
+  | e :: es => e.varCount x + Expr.varCountList x es
+end
+
+/-! ## Closedness of Expressions -/
+
+mutual
+/-- `e.closedIn bound` holds when every free variable of `e` belongs to `bound`. -/
+def Expr.closedIn (bound : List Var) : Expr → Bool
+  | .val _ | .panic => true
+  | .var y => bound.contains y
+  | .unop _ e | .fst e | .snd e | .inl e | .inr e => e.closedIn bound
+  | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ => e₀.closedIn bound && e₁.closedIn bound
+  | .ite ec et ee => ec.closedIn bound && et.closedIn bound && ee.closedIn bound
+  | .matchSum e x₀ e₀ x₁ e₁ =>
+      e.closedIn bound && e₀.closedIn (x₀ :: bound) && e₁.closedIn (x₁ :: bound)
+  | .letIn z e₁ e₂ => e₁.closedIn bound && e₂.closedIn (z :: bound)
+  | .lam z body => body.closedIn (z :: bound)
+  | .call _ args => Expr.closedInList bound args
+  | .loop ei z eb => ei.closedIn bound && eb.closedIn (z :: bound)
+
+def Expr.closedInList (bound : List Var) : List Expr → Bool
+  | [] => true
+  | e :: es => e.closedIn bound && Expr.closedInList bound es
+end
+
+private theorem contains_cons_false {bound : List Var} {z u : Var}
+    (hzu : (z != u) = true) (hnot : bound.contains u = false) :
+    (z :: bound).contains u = false := by
+  have hne : z ≠ u := by simpa [bne] using hzu
+  simp only [List.contains_cons, Bool.or_eq_false_iff]
+  exact ⟨by simpa [beq_iff_eq] using (Ne.symm hne), hnot⟩
+
+private theorem hasVar_binder_false {z u : Var} {b : Expr} {bound : List Var}
+    (hnot : bound.contains u = false)
+    (ih : (z :: bound).contains u = false → b.hasVar u = false) :
+    (z != u && b.hasVar u) = false := by
+  cases hzu : (z != u)
+  · rfl
+  · simp only [Bool.true_and]; exact ih (contains_cons_false hzu hnot)
+
+mutual
+theorem Expr.hasVar_false_of_closedIn {bound : List Var} {e : Expr} {u : Var}
+    (hc : e.closedIn bound = true) (hnot : bound.contains u = false) :
+    e.hasVar u = false := by
+  match e with
+  | .val _ | .panic => rfl
+  | .var y =>
+    simp only [Expr.closedIn] at hc
+    simp only [Expr.hasVar]
+    cases hyu : (y == u)
+    · rfl
+    · have := beq_iff_eq.mp hyu; subst this; rw [hc] at hnot; contradiction
+  | .unop _ e | .fst e | .snd e | .inl e | .inr e =>
+    simp only [Expr.closedIn] at hc
+    simp only [Expr.hasVar]
+    exact Expr.hasVar_false_of_closedIn hc hnot
+  | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ =>
+    simp only [Expr.closedIn, Bool.and_eq_true] at hc
+    simp only [Expr.hasVar, Bool.or_eq_false_iff]
+    exact ⟨Expr.hasVar_false_of_closedIn hc.1 hnot, Expr.hasVar_false_of_closedIn hc.2 hnot⟩
+  | .ite ec et ee =>
+    simp only [Expr.closedIn, Bool.and_eq_true] at hc
+    simp only [Expr.hasVar, Bool.or_eq_false_iff]
+    exact ⟨⟨Expr.hasVar_false_of_closedIn hc.1.1 hnot, Expr.hasVar_false_of_closedIn hc.1.2 hnot⟩,
+      Expr.hasVar_false_of_closedIn hc.2 hnot⟩
+  | .matchSum e x₀ e₀ x₁ e₁ =>
+    simp only [Expr.closedIn, Bool.and_eq_true] at hc
+    simp only [Expr.hasVar, Bool.or_eq_false_iff]
+    exact ⟨⟨Expr.hasVar_false_of_closedIn hc.1.1 hnot,
+      hasVar_binder_false hnot (fun h => Expr.hasVar_false_of_closedIn hc.1.2 h)⟩,
+      hasVar_binder_false hnot (fun h => Expr.hasVar_false_of_closedIn hc.2 h)⟩
+  | .letIn z e₁ e₂ =>
+    simp only [Expr.closedIn, Bool.and_eq_true] at hc
+    simp only [Expr.hasVar, Bool.or_eq_false_iff]
+    exact ⟨Expr.hasVar_false_of_closedIn hc.1 hnot,
+      hasVar_binder_false hnot (fun h => Expr.hasVar_false_of_closedIn hc.2 h)⟩
+  | .lam z body =>
+    simp only [Expr.closedIn] at hc
+    simp only [Expr.hasVar]
+    exact hasVar_binder_false hnot (fun h => Expr.hasVar_false_of_closedIn hc h)
+  | .call _ args =>
+    simp only [Expr.closedIn] at hc
+    simp only [Expr.hasVar]
+    exact Expr.hasVarList_false_of_closedInList hc hnot
+  | .loop ei z eb =>
+    simp only [Expr.closedIn, Bool.and_eq_true] at hc
+    simp only [Expr.hasVar, Bool.or_eq_false_iff]
+    exact ⟨Expr.hasVar_false_of_closedIn hc.1 hnot,
+      hasVar_binder_false hnot (fun h => Expr.hasVar_false_of_closedIn hc.2 h)⟩
+
+theorem Expr.hasVarList_false_of_closedInList {bound : List Var} {es : List Expr} {u : Var}
+    (hc : Expr.closedInList bound es = true) (hnot : bound.contains u = false) :
+    Expr.hasVarList u es = false := by
+  match es with
+  | [] => rfl
+  | e :: es =>
+    simp only [Expr.closedInList, Bool.and_eq_true] at hc
+    simp only [Expr.hasVarList, Bool.or_eq_false_iff]
+    exact ⟨Expr.hasVar_false_of_closedIn hc.1 hnot, Expr.hasVarList_false_of_closedInList hc.2 hnot⟩
+end
+
+theorem Expr.hasVar_lam_false_of_closedIn {x : Var} {body : Expr}
+    (hc : body.closedIn [x] = true) (u : Var) :
+    (Expr.lam x body).hasVar u = false := by
+  simp only [Expr.hasVar]
+  exact hasVar_binder_false (bound := []) rfl (fun h => Expr.hasVar_false_of_closedIn hc h)
+
+/-- Recognize the bound variable itself (used to detect identity functions `λ x => x`). -/
+def Expr.isVarOf (x : Var) : Expr → Bool
+  | .var y => y == x
+  | _ => false
+
+theorem Expr.eq_var_of_isVarOf {x : Var} {e : Expr} (h : e.isVarOf x = true) : e = .var x := by
+  match e with
+  | .var y =>
+    simp only [Expr.isVarOf] at h
+    rw [beq_iff_eq.mp h]
+  | .val _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _ | .inl _ | .inr _
+  | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .lam _ _ | .app _ _
+  | .call _ _ | .loop _ _ _ | .panic => simp [Expr.isVarOf] at h
 
 /-! ## `redexWeight` and Structural Termination Measures -/
 
@@ -172,12 +322,13 @@ theorem Expr.numNodes_pos (e : Expr) : 0 < e.numNodes := by
   cases e <;> simp [Expr.numNodes] <;> omega
 
 mutual
-/-- Redex weight of an expression: `2` per `.app`, `1` per `.letIn`, `0` on leaves.
-Every `SimpleExpr` has `redexWeight = 0`, so substituting a simple expression preserves
-`redexWeight` regardless of variable duplication, while every `let`/`app` head reduction
-strictly decreases `redexWeight`. -/
+/-- Redex weight of an expression: `2` per `.app`, `1` per `.letIn`, `0` on leaves, and
+`1 + body` for every closure value `.val (.lam x body)` (which can be turned into the
+syntactic lambda `.lam x body`). Pair / sum values only weigh something when they contain
+such a closure value. Every `let`/`app` head reduction strictly decreases `redexWeight`. -/
 def Expr.redexWeight : Expr → Nat
-  | .val _ | .var _ | .panic => 0
+  | .val v => v.redexWeight
+  | .var _ | .panic => 0
   | .unop _ e | .fst e | .snd e | .inl e | .inr e | .lam _ e => e.redexWeight
   | .binop _ e₀ e₁ | .pair e₀ e₁ | .loop e₀ _ e₁ => e₀.redexWeight + e₁.redexWeight
   | .matchSum e _ e₀ _ e₁ | .ite e e₀ e₁ =>
@@ -189,109 +340,143 @@ def Expr.redexWeight : Expr → Nat
 def Expr.redexWeightList : List Expr → Nat
   | [] => 0
   | e :: es => e.redexWeight + Expr.redexWeightList es
-end
 
-theorem Expr.redexWeight_of_isSimple {s : Expr} (h : s.isSimple = true) :
-    s.redexWeight = 0 := by
-  match s with
-  | .val _ | .var _ => rfl
-  | .lam _ body =>
-    simp only [Expr.isSimple] at h
-    exact body.redexWeight_of_isSimple h
-  | .pair e₀ e₁ =>
-    simp only [Expr.isSimple, Bool.and_eq_true] at h
-    simp only [Expr.redexWeight, e₀.redexWeight_of_isSimple h.1, e₁.redexWeight_of_isSimple h.2]
-  | .unop _ _ | .binop _ _ _ | .fst _ | .snd _ | .inl _ | .inr _
-  | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .loop _ _ _ | .panic =>
-    simp [Expr.isSimple] at h
+def Val.redexWeight : Val → Nat
+  | .lit _ => 0
+  | .lam _ body => 1 + body.redexWeight
+  | .pair v₀ v₁ =>
+      let w := v₀.redexWeight + v₁.redexWeight
+      if w == 0 then 0 else 1 + w
+  | .inl v | .inr v =>
+      let w := v.redexWeight
+      if w == 0 then 0 else 1 + w
+end
 
 mutual
-theorem Expr.redexWeight_substSimpleExpr {x : Var} {s : Expr} (hs : s.redexWeight = 0) (e : Expr) :
-    (e.substSimpleExpr x s).redexWeight = e.redexWeight := by
+theorem Expr.redexWeight_substSimpleExpr (x : Var) (s e : Expr) :
+    (e.substSimpleExpr x s).redexWeight = e.redexWeight + e.varCount x * s.redexWeight := by
   match e with
-  | .val _ => simp only [Expr.substSimpleExpr]
+  | .val _ | .panic => simp only [Expr.substSimpleExpr, Expr.varCount]; omega
   | .var z =>
-    simp only [Expr.substSimpleExpr]
-    split
-    · exact hs
-    · rfl
-  | .unop op e =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight, redexWeight_substSimpleExpr hs e]
-  | .binop op e₀ e₁ =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight,
-      redexWeight_substSimpleExpr hs e₀, redexWeight_substSimpleExpr hs e₁]
-  | .pair e₀ e₁ =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight,
-      redexWeight_substSimpleExpr hs e₀, redexWeight_substSimpleExpr hs e₁]
-  | .fst e =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight, redexWeight_substSimpleExpr hs e]
-  | .snd e =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight, redexWeight_substSimpleExpr hs e]
-  | .inl e =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight, redexWeight_substSimpleExpr hs e]
-  | .inr e =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight, redexWeight_substSimpleExpr hs e]
-  | .matchSum e x₀ e₀ x₁ e₁ =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight, redexWeight_substSimpleExpr hs e]
-    split <;> split <;> simp only [redexWeight_substSimpleExpr hs e₀, redexWeight_substSimpleExpr hs e₁]
+    simp only [Expr.substSimpleExpr, Expr.varCount]
+    split <;> simp [Expr.redexWeight]
+  | .unop _ e | .fst e | .snd e | .inl e | .inr e =>
+    simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount,
+      Expr.redexWeight_substSimpleExpr x s e]
+  | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ =>
+    simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount,
+      Expr.redexWeight_substSimpleExpr x s e₀, Expr.redexWeight_substSimpleExpr x s e₁,
+      Nat.add_mul]
+    omega
   | .ite ec et ee =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight,
-      redexWeight_substSimpleExpr hs ec, redexWeight_substSimpleExpr hs et,
-      redexWeight_substSimpleExpr hs ee]
+    simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount,
+      Expr.redexWeight_substSimpleExpr x s ec, Expr.redexWeight_substSimpleExpr x s et,
+      Expr.redexWeight_substSimpleExpr x s ee, Nat.add_mul]
+    omega
+  | .matchSum e x₀ e₀ x₁ e₁ =>
+    simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount,
+      Expr.redexWeight_substSimpleExpr x s e, Nat.add_mul]
+    have h₀ := Expr.redexWeight_substSimpleExpr x s e₀
+    have h₁ := Expr.redexWeight_substSimpleExpr x s e₁
+    split <;> split <;> simp only [h₀, h₁, Nat.zero_mul] <;> omega
   | .letIn z e₁ e₂ =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight, redexWeight_substSimpleExpr hs e₁]
-    split <;> simp only [redexWeight_substSimpleExpr hs e₂]
+    simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount,
+      Expr.redexWeight_substSimpleExpr x s e₁, Nat.add_mul]
+    have h₂ := Expr.redexWeight_substSimpleExpr x s e₂
+    split <;> simp only [h₂, Nat.zero_mul] <;> omega
+  | .loop ei z eb =>
+    simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount,
+      Expr.redexWeight_substSimpleExpr x s ei, Nat.add_mul]
+    have hb := Expr.redexWeight_substSimpleExpr x s eb
+    split <;> simp only [hb, Nat.zero_mul] <;> omega
   | .lam z body =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight]
-    split <;> simp only [redexWeight_substSimpleExpr hs body]
-  | .app ef ea =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight,
-      redexWeight_substSimpleExpr hs ef, redexWeight_substSimpleExpr hs ea]
-  | .call fn args =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight, redexWeightList_substSimpleExprList hs args]
-  | .loop e_init x_acc e_body =>
-    simp only [Expr.substSimpleExpr, Expr.redexWeight, redexWeight_substSimpleExpr hs e_init]
-    split <;> simp only [redexWeight_substSimpleExpr hs e_body]
-  | .panic => simp only [Expr.substSimpleExpr]
+    simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount]
+    have hb := Expr.redexWeight_substSimpleExpr x s body
+    split <;> simp only [hb, Nat.zero_mul] <;> omega
+  | .call _ args =>
+    simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount,
+      Expr.redexWeightList_substSimpleExprList x s args]
 
-theorem Expr.redexWeightList_substSimpleExprList {x : Var} {s : Expr} (hs : s.redexWeight = 0)
-    (es : List Expr) :
-    Expr.redexWeightList (Expr.substSimpleExprList es x s) = Expr.redexWeightList es := by
+theorem Expr.redexWeightList_substSimpleExprList (x : Var) (s : Expr) (es : List Expr) :
+    Expr.redexWeightList (Expr.substSimpleExprList es x s) =
+      Expr.redexWeightList es + Expr.varCountList x es * s.redexWeight := by
   match es with
-  | [] => rfl
+  | [] => simp only [Expr.substSimpleExprList, Expr.redexWeightList, Expr.varCountList]; omega
   | e :: es =>
-    simp only [Expr.substSimpleExprList, Expr.redexWeightList,
-      redexWeight_substSimpleExpr hs e, redexWeightList_substSimpleExprList hs es]
+    simp only [Expr.substSimpleExprList, Expr.redexWeightList, Expr.varCountList,
+      Expr.redexWeight_substSimpleExpr x s e,
+      Expr.redexWeightList_substSimpleExprList x s es, Nat.add_mul]
+    omega
 end
 
-theorem Expr.redexWeight_substSimple {x : Var} {e₁ e₂ e' : Expr}
+/-- Substitute a simple expression `s` for `x` in `e_tail` when shadow-safe and when doing so
+cannot duplicate redexes (either `s` contains no redex, or `x` occurs at most once). -/
+def Expr.substSimple (x : Var) (s e_tail : Expr) : Option Expr :=
+  if s.isSimple && (s.redexWeight == 0 || decide (e_tail.varCount x ≤ 1)) &&
+      e_tail.canSubstSimpleExpr x s then
+    some (e_tail.substSimpleExpr x s)
+  else
+    none
+
+theorem Expr.substSimple_some_iff {x : Var} {s e_tail e' : Expr} :
+    Expr.substSimple x s e_tail = some e' ↔
+      (s.isSimple = true ∧ (s.redexWeight = 0 ∨ e_tail.varCount x ≤ 1) ∧
+        e_tail.canSubstSimpleExpr x s = true) ∧ e_tail.substSimpleExpr x s = e' := by
+  simp only [Expr.substSimple]
+  split
+  · rename_i hc
+    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+    simp only [Option.some.injEq, hc, true_and]
+  · rename_i hc
+    simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, decide_eq_true_eq] at hc
+    simp only [reduceCtorEq, false_iff, not_and]
+    intro h₁ _; exact hc ⟨⟨h₁.1, h₁.2.1⟩, h₁.2.2⟩
+
+theorem Expr.redexWeight_substSimple_le {x : Var} {e₁ e₂ e' : Expr}
     (h : Expr.substSimple x e₁ e₂ = some e') :
-    e'.redexWeight = e₂.redexWeight := by
-  simp only [Expr.substSimple] at h
-  split at h
-  · rename_i hcond
-    simp only [Bool.and_eq_true] at hcond
-    simp only [Option.some.injEq] at h
-    subst h
-    exact Expr.redexWeight_substSimpleExpr (e₁.redexWeight_of_isSimple hcond.1) e₂
-  · contradiction
+    e'.redexWeight ≤ e₁.redexWeight + e₂.redexWeight := by
+  obtain ⟨⟨_, hw, _⟩, rfl⟩ := Expr.substSimple_some_iff.mp h
+  rw [Expr.redexWeight_substSimpleExpr]
+  rcases hw with hw | hw
+  · rw [hw, Nat.mul_zero]; omega
+  · have : e₂.varCount x * e₁.redexWeight ≤ 1 * e₁.redexWeight := Nat.mul_le_mul_right _ hw
+    omega
 
 /-! ## Root Peephole Reduction Steps and Mutual Simplifier -/
 
-/-- Recursive root peephole reductions (`let` of simple RHS, `app` of `lam`), which re-enter
-`simplify` on the reduced expression and strictly decrease `Expr.redexWeight`. -/
+/-- Beta-reduction of `(λ x => body) ea`: identity functions return their argument, simple
+arguments are substituted when `Expr.substSimple` allows it, and every other application is
+turned into `let x = ea in body`. -/
+def betaStep (x : Var) (body ea : Expr) : Expr :=
+  if body.isVarOf x then ea
+  else if ea.isSimple then
+    match Expr.substSimple x ea body with
+    | some e' => e'
+    | none    => .letIn x ea body
+  else .letIn x ea body
+
+/-- Recursive root peephole reductions, which re-enter `simplify` on the reduced expression and
+strictly decrease `Expr.redexWeight`:
+* closed closure values `.val (.lam x body)` become syntactic lambdas `.lam x body` (and pair /
+  sum values containing closures are split so that the closures can be reached);
+* `let x = e in x` becomes `e`, and `let` of a simple RHS is substituted;
+* applications of (closure values of) lambdas are beta-reduced (`betaStep`). -/
 def simplifyHeadRecStep? : Expr → Option Expr
+  | .val (.lam x body) =>
+      if body.closedIn [x] then some (.lam x body) else none
+  | .val (.pair v₀ v₁) =>
+      if v₀.redexWeight + v₁.redexWeight = 0 then none
+      else some (.pair (.val v₀) (.val v₁))
+  | .val (.inl v) =>
+      if v.redexWeight = 0 then none else some (.inl (.val v))
+  | .val (.inr v) =>
+      if v.redexWeight = 0 then none else some (.inr (.val v))
   | .letIn x e₁ e₂ =>
-      Expr.substSimple x e₁ e₂
+      if e₂.isVarOf x then some e₁ else Expr.substSimple x e₁ e₂
   | .app (.lam x body) ea =>
-      if ea.isSimple then
-        match Expr.substSimple x ea body with
-        | some e' => some e'
-        | none    => some (.letIn x ea body)
-      else match body with
-        | .var y => if y == x then some ea else none
-        | _      => none
+      some (betaStep x body ea)
+  | .app (.val (.lam x body)) ea =>
+      if body.closedIn [x] then some (.app (.lam x body) ea) else none
   | _ => none
 
 /-- Non-recursive root projection folding on already-simplified pair expressions and values. -/
@@ -302,51 +487,80 @@ def simplifyHeadProj : Expr → Expr
   | .snd (.val (.pair _ v₁)) => .val v₁
   | e => e
 
+theorem betaStep_redexWeight_lt (x : Var) (body ea : Expr) :
+    (betaStep x body ea).redexWeight < 2 + body.redexWeight + ea.redexWeight := by
+  unfold betaStep
+  split
+  · omega
+  · split
+    · split
+      · rename_i e' hsub
+        have := Expr.redexWeight_substSimple_le hsub
+        omega
+      · simp only [Expr.redexWeight]; omega
+    · simp only [Expr.redexWeight]; omega
+
 theorem simplifyHeadRecStep?_redexWeight_lt {e e' : Expr}
     (h : simplifyHeadRecStep? e = some e') :
     e'.redexWeight < e.redexWeight := by
   match e with
-  | .letIn x e₁ e₂ =>
-    simp only [simplifyHeadRecStep?] at h
-    have hsub := Expr.redexWeight_substSimple h
-    have he₁ : e₁.isSimple = true := by
-      simp only [Expr.substSimple] at h
-      split at h
-      · rename_i hc; exact (Bool.and_eq_true _ _).mp hc |>.1
-      · contradiction
-    have hw₁ := e₁.redexWeight_of_isSimple he₁
-    simp only [Expr.redexWeight]
-    omega
-  | .app ef ea =>
-    cases ef with
+  | .val v =>
+    cases v with
     | lam x body =>
       simp only [simplifyHeadRecStep?] at h
       split at h
-      · rename_i hea
-        have hwa := ea.redexWeight_of_isSimple hea
+      · simp only [Option.some.injEq] at h; subst h
+        simp only [Expr.redexWeight, Val.redexWeight]; omega
+      · contradiction
+    | pair v₀ v₁ =>
+      simp only [simplifyHeadRecStep?] at h
+      split at h
+      · contradiction
+      · rename_i hw
+        simp only [Option.some.injEq] at h; subst h
+        simp only [Expr.redexWeight, Val.redexWeight, beq_iff_eq, hw, ↓reduceIte]; omega
+    | inl v =>
+      simp only [simplifyHeadRecStep?] at h
+      split at h
+      · contradiction
+      · rename_i hw
+        simp only [Option.some.injEq] at h; subst h
+        simp only [Expr.redexWeight, Val.redexWeight, beq_iff_eq, hw, ↓reduceIte]; omega
+    | inr v =>
+      simp only [simplifyHeadRecStep?] at h
+      split at h
+      · contradiction
+      · rename_i hw
+        simp only [Option.some.injEq] at h; subst h
+        simp only [Expr.redexWeight, Val.redexWeight, beq_iff_eq, hw, ↓reduceIte]; omega
+    | lit _ => simp [simplifyHeadRecStep?] at h
+  | .letIn x e₁ e₂ =>
+    simp only [simplifyHeadRecStep?] at h
+    split at h
+    · simp only [Option.some.injEq] at h; subst h
+      simp only [Expr.redexWeight]; omega
+    · have hsub := Expr.redexWeight_substSimple_le h
+      simp only [Expr.redexWeight]
+      omega
+  | .app ef ea =>
+    cases ef with
+    | lam x body =>
+      simp only [simplifyHeadRecStep?, Option.some.injEq] at h
+      subst h
+      have := betaStep_redexWeight_lt x body ea
+      simp only [Expr.redexWeight]
+      omega
+    | val v =>
+      cases v with
+      | lam x body =>
+        simp only [simplifyHeadRecStep?] at h
         split at h
-        · rename_i e_sub hsub_eq
-          simp only [Option.some.injEq] at h
-          subst h
-          have hsub := Expr.redexWeight_substSimple hsub_eq
-          simp only [Expr.redexWeight]
-          omega
-        · simp only [Option.some.injEq] at h
-          subst h
-          simp only [Expr.redexWeight]
-          omega
-      · cases body with
-        | var y =>
-          simp only at h
-          split at h
-          · simp only [Option.some.injEq] at h
-            subst h
-            simp only [Expr.redexWeight]
-            omega
-          · contradiction
-        | _ => simp at h
+        · simp only [Option.some.injEq] at h; subst h
+          simp only [Expr.redexWeight, Val.redexWeight]; omega
+        · contradiction
+      | _ => simp [simplifyHeadRecStep?] at h
     | _ => simp [simplifyHeadRecStep?] at h
-  | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
+  | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
   | .call _ _ | .loop _ _ _ | .panic =>
     simp [simplifyHeadRecStep?] at h
@@ -362,7 +576,11 @@ theorem simplifyHeadProj_redexWeight_le (e : Expr) :
       · simp only [Expr.redexWeight]; omega
       · exact Nat.le_refl _
     | val v =>
-      cases v <;> simp [simplifyHeadProj, Expr.redexWeight]
+      cases v with
+      | pair v₀ v₁ =>
+        simp only [simplifyHeadProj, Expr.redexWeight, Val.redexWeight, beq_iff_eq]
+        split <;> omega
+      | _ => exact Nat.le_refl _
     | _ => exact Nat.le_refl _
   | .snd inner =>
     cases inner with
@@ -372,7 +590,11 @@ theorem simplifyHeadProj_redexWeight_le (e : Expr) :
       · simp only [Expr.redexWeight]; omega
       · exact Nat.le_refl _
     | val v =>
-      cases v <;> simp [simplifyHeadProj, Expr.redexWeight]
+      cases v with
+      | pair v₀ v₁ =>
+        simp only [simplifyHeadProj, Expr.redexWeight, Val.redexWeight, beq_iff_eq]
+        split <;> omega
+      | _ => exact Nat.le_refl _
     | _ => exact Nat.le_refl _
   | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
@@ -497,7 +719,10 @@ def simplifyAux (e : Expr) : { e' : Expr // e'.redexWeight ≤ e.redexWeight } :
         have := ri.2; have := rb.2; simp only [Expr.redexWeight]; omega
       let r := simplifyHeadAux (.loop ri.1 x_acc rb.1)
       ⟨r.1, Nat.le_trans r.2 hle⟩
-  | .val v => ⟨.val v, Nat.le_refl _⟩
+  | .val v =>
+      have hle : (Expr.val v).redexWeight ≤ (Expr.val v).redexWeight := Nat.le_refl _
+      let r := simplifyHeadAux (.val v)
+      ⟨r.1, Nat.le_trans r.2 hle⟩
   | .var x => ⟨.var x, Nat.le_refl _⟩
   | .panic => ⟨.panic, Nat.le_refl _⟩
 termination_by (e.redexWeight, 1, 2 * e.numNodes)
@@ -565,18 +790,24 @@ theorem simplifyHead_eq_step (e : Expr) :
 
 theorem simplifyHead_eq (e : Expr) :
     simplifyHead e = match e with
+      | .val (.lam x body) =>
+          if body.closedIn [x] then simplify (.lam x body) else .val (.lam x body)
+      | .val (.pair v₀ v₁) =>
+          if v₀.redexWeight + v₁.redexWeight = 0 then .val (.pair v₀ v₁)
+          else simplify (.pair (.val v₀) (.val v₁))
+      | .val (.inl v) =>
+          if v.redexWeight = 0 then .val (.inl v) else simplify (.inl (.val v))
+      | .val (.inr v) =>
+          if v.redexWeight = 0 then .val (.inr v) else simplify (.inr (.val v))
       | .letIn x e₁ e₂ =>
+          if e₂.isVarOf x then simplify e₁ else
           match Expr.substSimple x e₁ e₂ with
           | some e' => simplify e'
           | none    => .letIn x e₁ e₂
-      | .app (.lam x body) ea =>
-          if ea.isSimple then
-            match Expr.substSimple x ea body with
-            | some e' => simplify e'
-            | none    => simplify (.letIn x ea body)
-          else match body with
-            | .var y => if y == x then simplify ea else .app (.lam x (.var y)) ea
-            | _      => .app (.lam x body) ea
+      | .app (.lam x body) ea => simplify (betaStep x body ea)
+      | .app (.val (.lam x body)) ea =>
+          if body.closedIn [x] then simplify (.app (.lam x body) ea)
+          else .app (.val (.lam x body)) ea
       | .fst (.pair e₀ e₁) =>
           if e₁.isSimple then e₀ else .fst (.pair e₀ e₁)
       | .fst (.val (.pair v₀ _)) => .val v₀
@@ -586,22 +817,26 @@ theorem simplifyHead_eq (e : Expr) :
       | e => e := by
   rw [simplifyHead_eq_step]
   match e with
+  | .val v =>
+    cases v with
+    | lit _ => rfl
+    | lam x body => simp only [simplifyHeadRecStep?]; split <;> simp_all [simplifyHeadProj]
+    | pair v₀ v₁ => simp only [simplifyHeadRecStep?]; split <;> simp_all [simplifyHeadProj]
+    | inl v => simp only [simplifyHeadRecStep?]; split <;> simp_all [simplifyHeadProj]
+    | inr v => simp only [simplifyHeadRecStep?]; split <;> simp_all [simplifyHeadProj]
   | .letIn x e₁ e₂ =>
     simp only [simplifyHeadRecStep?]
-    cases Expr.substSimple x e₁ e₂ <;> rfl
+    by_cases hid : e₂.isVarOf x = true
+    · simp only [hid, ↓reduceIte]
+    · simp only [hid, Bool.false_eq_true, ↓reduceIte]
+      cases Expr.substSimple x e₁ e₂ <;> rfl
   | .app ef ea =>
     cases ef with
-    | lam x body =>
-      simp only [simplifyHeadRecStep?]
-      cases h : ea.isSimple
-      · simp only [Bool.false_eq_true, ↓reduceIte]
-        cases body with
-        | var y =>
-          simp only
-          cases hyx : (y == x) <;> rfl
-        | _ => rfl
-      · simp only [↓reduceIte]
-        cases Expr.substSimple x ea body <;> rfl
+    | lam x body => rfl
+    | val v =>
+      cases v with
+      | lam x body => simp only [simplifyHeadRecStep?]; split <;> simp_all [simplifyHeadProj]
+      | _ => rfl
     | _ => rfl
   | .fst inner =>
     cases inner with
@@ -613,13 +848,13 @@ theorem simplifyHead_eq (e : Expr) :
     | pair e₀ e₁ => rfl
     | val v => cases v <;> rfl
     | _ => rfl
-  | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
+  | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
   | .call _ _ | .loop _ _ _ | .panic =>
     rfl
 
-@[simp] theorem simplify_val (v : Val) : simplify (.val v) = .val v := by
-  unfold simplify; conv => lhs; unfold simplifyAux
+@[simp] theorem simplify_val (v : Val) : simplify (.val v) = simplifyHead (.val v) := by
+  unfold simplify simplifyHead; conv => lhs; unfold simplifyAux
 
 @[simp] theorem simplify_var (x : Var) : simplify (.var x) = .var x := by
   unfold simplify; conv => lhs; unfold simplifyAux
