@@ -2295,7 +2295,7 @@ theorem EvalRval.preserves_wf {m : SymMode} {Ω Ω' : State} {rv : Rval} {v : Va
         injection hupd with heq
         subst heq
         exact hΩ
-      · have hrel := StateRelHLLC.freshSharedLoan (k_r := .val (.lit .unit)) hlook hfresh hupd (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl) huniq
+      · have hrel := StateRelCore.freshSharedLoan hlook hfresh hupd (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl) huniq
           (fun h' heq => ResolvePlace.ne_step_loanShr_of_not_loanShr (heq ▸ _hres) (heq ▸ hlook) (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl))
           hvalid
         exact hrel.preserves_wf hΩ
@@ -2313,7 +2313,7 @@ theorem EvalRval.preserves_wf {m : SymMode} {Ω Ω' : State} {rv : Rval} {v : Va
         injection hupd with heq
         subst heq
         exact hΩ
-      · have hrel := StateRelHLLC.freshSharedLoan (k_r := .val (.lit .unit)) hlook hfresh hupd (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl) huniq
+      · have hrel := StateRelCore.freshSharedLoan hlook hfresh hupd (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl) huniq
           (fun h' heq => ResolvePlace.ne_step_loanShr_of_not_loanShr (heq ▸ hres) (heq ▸ hlook) (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl))
           hvalid
         exact hrel.preserves_wf hΩ

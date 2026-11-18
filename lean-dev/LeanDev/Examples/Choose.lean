@@ -125,23 +125,24 @@ open _root_.Iris _root_.Iris.BI
 /-- **Spec of `choose`**: `choose b x y` returns `(if b then x else y, back)`, where the backward
     function applied to the final value `z` of the chosen borrow returns the updated pair of
     borrowed values `(if b then z else x, if b then y else z)`. -/
-theorem wp_choose {PROP : Type} [BI PROP] (b : Bool) (x y : Int) :
-    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "choose" [.bool b, .int x, .int y]) {{ r,
+theorem wp_choose {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (b : Bool) (x y : Int) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "choose" [.bool b, .int x, .int y]) {{ r,
       ⌜∃ back : HLLC.Val, r = .val (.pair (.int (if b then x else y)) back) ∧
-        ∀ z : Int, (⊢@{PROP} HLLC_WP[prog_hllc] (.app (.val back) (.int z)) {{ r',
+        ∀ z : Int, (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) (.int z)) {{ r',
           ⌜r' = .val (.pair (.int (if b then z else x)) (.int (if b then y else z)))⌝ }})⌝ }} := by
   wp_call
   cases b
   · wp_pures
-    refine ⟨_, rfl, fun z => ?_⟩
+    refine (pure_intro ⟨_, rfl, fun z => ?_⟩).trans fupd_intro
     wp_pures
   · wp_pures
-    refine ⟨_, rfl, fun z => ?_⟩
+    refine (pure_intro ⟨_, rfl, fun z => ?_⟩).trans fupd_intro
     wp_pures
 
 /-- **Spec of `main`**: `main ()` returns `()` (all three `assert!`s pass). -/
-theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
   wp_apply (wp_choose true 0 0)
   obtain ⟨back, hv, hback⟩ := hv
@@ -153,22 +154,15 @@ theorem wp_main :
 /-- **Litmus test**: absence of panics in compiled PL execution of `mainDecl`, derived from the
     weakest-precondition specification `wp_main` (no executable evaluator, no HLLC determinism). -/
 theorem choose_main_never_panics :
-    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
-      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+    PLSafeCall prog mainDecl (fun r => r = .unit) :=
   pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 abbrev main_never_panics := choose_main_never_panics
 
 /-- End-to-end soundness and safety for `choose`:
-    `prog` is safe, `main` never panics, and compiled `PL` execution is bisimilar and never panics. -/
+    `prog` is safe, and compiled `PL` execution of `main` is adequate, stuck-free, and never panics. -/
 theorem choose_end_to_end_safety :
-    ProgSafe prog ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω')) ∧
-    (∀ {Ω_pl : PL.State}, PLLLBCRel Ω_pl mainDecl.initState →
-      PLSafe (PL.compileLLBCToPLProg prog) Ω_pl (PL.compileLLBCToPLStmt mainDecl.body) ∧
-      LLBCPLBisimilar prog mainDecl.initState Ω_pl mainDecl.body ∧
-      ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
-        (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl)) :=
+    ProgSafe prog ∧ PLSafeCall prog mainDecl (fun r => r = .unit) :=
   end_to_end_hllc_wp_to_pl_safety prog_adequate_hllc (by simp [prog]) rfl wp_main
 
 end WPSpecs

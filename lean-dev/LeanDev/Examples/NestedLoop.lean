@@ -123,13 +123,13 @@ theorem prog_adequacy : ProgAdequate prog :=
 
 section WPSpecs
 
-open Iris LeanDev.HLLC.Iris
+open _root_.Iris LeanDev.HLLC.Iris
 
 set_option maxHeartbeats 0 in
 /-- Specification of `main`: executes the nested loops with multi-level `break`/`continue`,
     checks `x == 4`, and returns `()`. -/
-theorem wp_main {PROP : Type _} [BI PROP] :
-    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call; wp_pures
   wp_loop; wp_pures
   wp_loop; wp_pures
@@ -143,8 +143,7 @@ theorem wp_main {PROP : Type _} [BI PROP] :
     HLLC weakest-precondition specification (`wp_main`) and `wp_adequacy`
     (no executable evaluator, no HLLC determinism). -/
 theorem main_never_panics :
-    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
-      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+    PLSafeCall prog mainDecl (fun r => r = .unit) :=
   pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 end WPSpecs

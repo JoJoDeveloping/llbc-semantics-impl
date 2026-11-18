@@ -492,4 +492,80 @@ theorem toSymbolicCap_ofSymbolicCap (k : LeanDev.LLBCSharp.Cap) :
     toSymbolicCap (ofSymbolicCap k) = k := by
   cases k <;> rfl
 
+class ToSymbolic (α : Type) (β : outParam Type) where
+  toSymbolic : α → β
+
+class OfSymbolic (α : Type) (β : outParam Type) where
+  ofSymbolic : α → β
+
+export ToSymbolic (toSymbolic)
+export OfSymbolic (ofSymbolic)
+
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Ident LeanDev.LLBCSharp.Ident := ⟨toSymbolicIdent⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Ident LeanDev.LLBC.Ident := ⟨ofSymbolicIdent⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Field LeanDev.LLBCSharp.Field := ⟨toSymbolicField⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Field LeanDev.LLBC.Field := ⟨ofSymbolicField⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Ty LeanDev.LLBCSharp.Ty := ⟨toSymbolicTy⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Ty LeanDev.LLBC.Ty := ⟨ofSymbolicTy⟩
+@[reducible] instance : ToSymbolic (Var × LeanDev.LLBC.Ty) (Var × LeanDev.LLBCSharp.Ty) := ⟨toSymbolicVarTy⟩
+@[reducible] instance : OfSymbolic (Var × LeanDev.LLBCSharp.Ty) (Var × LeanDev.LLBC.Ty) := ⟨ofSymbolicVarTy⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Place LeanDev.LLBCSharp.Place := ⟨toSymbolicPlace⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Place LeanDev.LLBC.Place := ⟨ofSymbolicPlace⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Lit LeanDev.LLBCSharp.Lit := ⟨toSymbolicLit⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Lit LeanDev.LLBC.Lit := ⟨ofSymbolicLit⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Operand LeanDev.LLBCSharp.Operand := ⟨toSymbolicOperand⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Operand LeanDev.LLBC.Operand := ⟨ofSymbolicOperand⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.UnOp LeanDev.LLBCSharp.UnOp := ⟨toSymbolicUnOp⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.UnOp LeanDev.LLBC.UnOp := ⟨ofSymbolicUnOp⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.BinOp LeanDev.LLBCSharp.BinOp := ⟨toSymbolicBinOp⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.BinOp LeanDev.LLBC.BinOp := ⟨ofSymbolicBinOp⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Rval LeanDev.LLBCSharp.Rval := ⟨toSymbolicRval⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Rval LeanDev.LLBC.Rval := ⟨ofSymbolicRval⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Stmt LeanDev.LLBCSharp.Stmt := ⟨toSymbolicStmt⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Stmt LeanDev.LLBC.Stmt := ⟨ofSymbolicStmt⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.FunDecl LeanDev.LLBCSharp.FunDecl := ⟨toSymbolicFunDecl⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.FunDecl LeanDev.LLBC.FunDecl := ⟨ofSymbolicFunDecl⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Prog LeanDev.LLBCSharp.Prog := ⟨toSymbolicProg⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Prog LeanDev.LLBC.Prog := ⟨ofSymbolicProg⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Outcome LeanDev.LLBCSharp.Outcome := ⟨toSymbolicOutcome⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Outcome LeanDev.LLBC.Outcome := ⟨ofSymbolicOutcome⟩
+@[reducible] instance : ToSymbolic LeanDev.LLBC.Cap LeanDev.LLBCSharp.Cap := ⟨toSymbolicCap⟩
+@[reducible] instance : OfSymbolic LeanDev.LLBCSharp.Cap LeanDev.LLBC.Cap := ⟨ofSymbolicCap⟩
+
+@[simp] theorem toSymbolic_prog_eq (prog : LeanDev.LLBC.Prog) : toSymbolic prog = toSymbolicProg prog := rfl
+@[simp] theorem ofSymbolic_prog_eq (prog : LeanDev.LLBCSharp.Prog) : ofSymbolic prog = ofSymbolicProg prog := rfl
+@[simp] theorem toSymbolic_funDecl_eq (fd : LeanDev.LLBC.FunDecl) : toSymbolic fd = toSymbolicFunDecl fd := rfl
+@[simp] theorem ofSymbolic_funDecl_eq (fd : LeanDev.LLBCSharp.FunDecl) : ofSymbolic fd = ofSymbolicFunDecl fd := rfl
+@[simp] theorem toSymbolic_stmt_eq (s : LeanDev.LLBC.Stmt) : toSymbolic s = toSymbolicStmt s := rfl
+@[simp] theorem ofSymbolic_stmt_eq (s : LeanDev.LLBCSharp.Stmt) : ofSymbolic s = ofSymbolicStmt s := rfl
+
+abbrev _root_.LeanDev.LLBC.Ident.toSymbolic := toSymbolicIdent
+abbrev _root_.LeanDev.LLBCSharp.Ident.ofSymbolic := ofSymbolicIdent
+abbrev _root_.LeanDev.LLBC.Field.toSymbolic := toSymbolicField
+abbrev _root_.LeanDev.LLBCSharp.Field.ofSymbolic := ofSymbolicField
+abbrev _root_.LeanDev.LLBC.Ty.toSymbolic := toSymbolicTy
+abbrev _root_.LeanDev.LLBCSharp.Ty.ofSymbolic := ofSymbolicTy
+abbrev _root_.LeanDev.LLBC.Place.toSymbolic := toSymbolicPlace
+abbrev _root_.LeanDev.LLBCSharp.Place.ofSymbolic := ofSymbolicPlace
+abbrev _root_.LeanDev.LLBC.Lit.toSymbolic := toSymbolicLit
+abbrev _root_.LeanDev.LLBCSharp.Lit.ofSymbolic := ofSymbolicLit
+abbrev _root_.LeanDev.LLBC.Operand.toSymbolic := toSymbolicOperand
+abbrev _root_.LeanDev.LLBCSharp.Operand.ofSymbolic := ofSymbolicOperand
+abbrev _root_.LeanDev.LLBC.UnOp.toSymbolic := toSymbolicUnOp
+abbrev _root_.LeanDev.LLBCSharp.UnOp.ofSymbolic := ofSymbolicUnOp
+abbrev _root_.LeanDev.LLBC.BinOp.toSymbolic := toSymbolicBinOp
+abbrev _root_.LeanDev.LLBCSharp.BinOp.ofSymbolic := ofSymbolicBinOp
+abbrev _root_.LeanDev.LLBC.Rval.toSymbolic := toSymbolicRval
+abbrev _root_.LeanDev.LLBCSharp.Rval.ofSymbolic := ofSymbolicRval
+abbrev _root_.LeanDev.LLBC.Stmt.toSymbolic := toSymbolicStmt
+abbrev _root_.LeanDev.LLBCSharp.Stmt.ofSymbolic := ofSymbolicStmt
+abbrev _root_.LeanDev.LLBC.FunDecl.toSymbolic := toSymbolicFunDecl
+abbrev _root_.LeanDev.LLBCSharp.FunDecl.ofSymbolic := ofSymbolicFunDecl
+abbrev _root_.LeanDev.LLBC.Prog.toSymbolic := toSymbolicProg
+abbrev _root_.LeanDev.LLBCSharp.Prog.ofSymbolic := ofSymbolicProg
+abbrev _root_.LeanDev.LLBC.Outcome.toSymbolic := toSymbolicOutcome
+abbrev _root_.LeanDev.LLBCSharp.Outcome.ofSymbolic := ofSymbolicOutcome
+abbrev _root_.LeanDev.LLBC.Cap.toSymbolic := toSymbolicCap
+abbrev _root_.LeanDev.LLBCSharp.Cap.ofSymbolic := ofSymbolicCap
+
 end LeanDev.LLBCSharp

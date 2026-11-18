@@ -135,25 +135,26 @@ open _root_.Iris _root_.Iris.BI
 /-- **Spec of `choose`**: `choose b x y` returns `(if b then x else y, back)`, where the backward
     function applied to the final value `z` of the chosen borrow returns the updated pair of
     borrowed values `(if b then z else x, if b then y else z)`. -/
-theorem wp_choose {PROP : Type} [BI PROP] (b : Bool) (x y : Int) :
-    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "choose" [.bool b, .int x, .int y]) {{ r,
+theorem wp_choose {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (b : Bool) (x y : Int) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "choose" [.bool b, .int x, .int y]) {{ r,
       ⌜∃ back : HLLC.Val, r = .val (.pair (.int (if b then x else y)) back) ∧
-        ∀ z : Int, (⊢@{PROP} HLLC_WP[prog_hllc] (.app (.val back) (.int z)) {{ r',
+        ∀ z : Int, (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) (.int z)) {{ r',
           ⌜r' = .val (.pair (.int (if b then z else x)) (.int (if b then y else z)))⌝ }})⌝ }} := by
   wp_call
   cases b
   · wp_pures
-    refine ⟨_, rfl, fun z => ?_⟩
+    refine (pure_intro ⟨_, rfl, fun z => ?_⟩).trans fupd_intro
     wp_pures
   · wp_pures
-    refine ⟨_, rfl, fun z => ?_⟩
+    refine (pure_intro ⟨_, rfl, fun z => ?_⟩).trans fupd_intro
     wp_pures
 
 /-- **Spec of `call_choose`**: `call_choose (x, y)` chooses the first component, increments it
     through the returned borrow, and returns the updated first component `x + 1`
     (proved compositionally from `wp_choose` and its backward closure). -/
-theorem wp_call_choose {PROP : Type} [BI PROP] [BIAffine PROP] (x y : Int) :
-    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "call_choose" [.val (.pair (.int x) (.int y))])
+theorem wp_call_choose {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x y : Int) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "call_choose" [.val (.pair (.int x) (.int y))])
       {{ r, ⌜r = .int (x + 1)⌝ }} := by
   wp_call
   wp_pures
@@ -166,8 +167,8 @@ theorem wp_call_choose {PROP : Type} [BI PROP] [BIAffine PROP] (x y : Int) :
 
 /-- **Spec of `main`**: `main ()` returns `()` (the `assert!(res == 1)` passes), proved
     compositionally from `wp_call_choose`. -/
-theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
   wp_pures
   wp_apply (wp_call_choose 0 0)
@@ -177,8 +178,7 @@ theorem wp_main :
     weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
     the end-to-end simulation (no executable evaluator, no HLLC determinism). -/
 theorem main_never_panics :
-    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
-      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+    PLSafeCall prog mainDecl (fun r => r = .unit) :=
   pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 end WPSpecs

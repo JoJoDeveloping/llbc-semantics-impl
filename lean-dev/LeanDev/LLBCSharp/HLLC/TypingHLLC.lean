@@ -7240,12 +7240,12 @@ private theorem StateRelHLLC.replace_cont {Ω₀ Ω₁ : State} {k₁ k₀ : HLL
   | moveValue hl ho hb ha hu hf he hs hnb ht => intro k' hk'; exact ⟨_, .moveValue hl ho hb ha hu hf he hs hnb ht, .letIn hk'⟩
   | toAbs hl hta hnd hf =>
     intro k' hk'; obtain ⟨ko, hta', hw⟩ := hta.replace_cont hk'; exact ⟨ko, .toAbs hl hta' hnd hf, hw⟩
-  | mergeAbs hA₀ hA₁ hne hm hu₀ hu₁ hf hs hmt =>
-    intro k' hk'; cases hm with | mk hmg => exact ⟨_, .mergeAbs hA₀ hA₁ hne (.mk hmg) hu₀ hu₁ hf hs hmt, .letIn hk'⟩
+  | mergeAbs hA₀ hA₁ hne hm hu₀ hu₁ hf hs hmt hnu =>
+    intro k' hk'; cases hm with | mk hmg => exact ⟨_, .mergeAbs hA₀ hA₁ hne (.mk hmg) hu₀ hu₁ hf hs hmt hnu, .letIn hk'⟩
   | clearAbs hA he hu => intro k' hk'; exact ⟨k', .clearAbs hA he hu, hk'⟩
-  | @freshMutLoan _ _ h v _ _ _ _ _ hl hfl hu hfa he hs hns hna ht =>
+  | @freshMutLoan _ _ h v _ _ _ _ _ hl hfl hu hfa he hs hns hna ht ha =>
     intro k' hk'
-    refine ⟨_, .freshMutLoan hl hfl hu hfa he hs hns hna ht, .letIn ?_⟩
+    refine ⟨_, .freshMutLoan hl hfl hu hfa he hs hns hna ht ha, .letIn ?_⟩
     cases h with
     | id _ =>
       dsimp only
@@ -7253,8 +7253,10 @@ private theorem StateRelHLLC.replace_cont {Ω₀ Ω₁ : State} {k₁ k₀ : HLL
       · exact .letIn hk'
       · exact hk'
     | _ => exact hk'
-  | freshSharedLoan hl hf hu hnl huq hns hcan => intro k' hk'; exact ⟨k', .freshSharedLoan hl hf hu hnl huq hns hcan, hk'⟩
-  | reborrowMutBorrow hl hfl hu hfa he hs huq ht => intro k' hk'; exact ⟨_, .reborrowMutBorrow hl hfl hu hfa he hs huq ht, .letIn hk'⟩
+  | freshSharedLoan hl hf hu hnl huq hns hcan hnis hna ha =>
+    intro k' hk'; exact ⟨k', .freshSharedLoan hl hf hu hnl huq hns hcan hnis hna ha, hk'⟩
+  | reborrowMutBorrow hl hfl hu hfa he hs huq ht hns hna =>
+    intro k' hk'; exact ⟨_, .reborrowMutBorrow hl hfl hu hfa he hs huq ht hns hna, .letIn hk'⟩
   | freshSharedBorrow hl hf he ht => intro k' hk'; exact ⟨_, .freshSharedBorrow hl hf he ht, .letIn hk'⟩
   | reborrowSharedLoan hl hp hfl hfa hu hnl hr he hm hni hui huq hfs hns hnds hrs =>
     intro k' hk'; exact ⟨_, .reborrowSharedLoan hl hp hfl hfa hu hnl hr he hm hni hui huq hfs hns hnds hrs,

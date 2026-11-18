@@ -368,16 +368,17 @@ theorem StateRelHLLC.freshMutLoan' {Ω_l Ω₁ : State} {h : Hole} {v : Val} {�
     (hsize : v.sizeof = τ.sizeof)
     (hnotInShr : h.insideSharedValue = Bool.false)
     (hnotInAbs : h.insideAbs = Bool.false)
-    (hty : EqUpToRegions (stateValTy Ω_l v) τ) :
+    (hty : EqUpToRegions (stateValTy Ω_l v) τ)
+    (hhasAddr : h.hasLLBCAddr = Bool.true) :
     StateRelHLLC Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ v)) k_r
       (.letIn (anonVar u) e_v (freshMutLoanTail h v τ k_r)) := by
   cases h with
   | id id_root =>
-    exact StateRelHLLC.freshMutLoan hlook hfreshLoan hupd hfreshAnon he hsize hnotInShr hnotInAbs hty
+    exact StateRelHLLC.freshMutLoan hlook hfreshLoan hupd hfreshAnon he hsize hnotInShr hnotInAbs hty hhasAddr
   | abs a i =>
-    exact StateRelHLLC.freshMutLoan hlook hfreshLoan hupd hfreshAnon he hsize hnotInShr hnotInAbs hty
+    exact StateRelHLLC.freshMutLoan hlook hfreshLoan hupd hfreshAnon he hsize hnotInShr hnotInAbs hty hhasAddr
   | step h' s =>
-    exact StateRelHLLC.freshMutLoan hlook hfreshLoan hupd hfreshAnon he hsize hnotInShr hnotInAbs hty
+    exact StateRelHLLC.freshMutLoan hlook hfreshLoan hupd hfreshAnon he hsize hnotInShr hnotInAbs hty hhasAddr
 
 /-- Continuation emitted for the abstraction `A { borrow^m ℓ_b _, loan^m ℓ_l τ }` created by the
 derived reborrow rules (`ToAbsHLLC.mutBorrow` + `ToAbs.mutLoan`). -/
@@ -397,14 +398,16 @@ theorem StateRelHLLC.le_reborrow_mutBorrow_abs {Ω_l Ω₁ : State} {h : Hole} {
     (he : HoleOrValToExprHLLC Ω_l h v e_v)
     (hsize : v.sizeof = τ.sizeof)
     (huniq : h.UniqueAbsIn Ω_l)
-    (hty : EqUpToRegions (stateValTy Ω_l v) τ) :
+    (hty : EqUpToRegions (stateValTy Ω_l v) τ)
+    (hnotInShr : h.insideSharedValue = Bool.false)
+    (hnotInAbs : h.insideAbs = Bool.false) :
     StateRelHLLC Ω_l
       (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] })
       k (.letIn (anonVar u) e_v (reborrowAbsCont u ℓ₁ τ absId regions k)) := by
   have hstep₁ : StateRelHLLC Ω_l (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ)))
       (reborrowAbsCont u ℓ₁ τ absId regions k)
       (.letIn (anonVar u) e_v (reborrowAbsCont u ℓ₁ τ absId regions k)) :=
-    StateRelHLLC.reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon he hsize huniq hty
+    StateRelHLLC.reborrowMutBorrow hlook hfreshLoan hupd hfreshAnon he hsize huniq hty hnotInShr hnotInAbs
   have htoAbs : ToAbsHLLC (.var (anonVar u)) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ))
       [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored τ), .loanMut ℓ₁ τ] }]
       k 0 (reborrowAbsCont u ℓ₁ τ absId regions k) :=
@@ -426,7 +429,8 @@ theorem StateRelHLLC.le_reborrow_mutLoan_abs {Ω_l Ω₁ : State} {h : Hole} {�
     (hfreshAbs : Ω₁.FreshAbsId absId)
     (he : HoleOrValToExprHLLC Ω_l h (.loanMut ℓ₀ τ) e_v)
     (hnotInShr : h.insideSharedValue = Bool.false)
-    (hnotInAbs : h.insideAbs = Bool.false) :
+    (hnotInAbs : h.insideAbs = Bool.false)
+    (hhasAddr : h.hasLLBCAddr = Bool.true) :
     StateRelHLLC Ω_l
       (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ₁ (.ignored τ), .loanMut ℓ₀ τ] })
       k (.letIn (anonVar u) e_v
@@ -436,7 +440,7 @@ theorem StateRelHLLC.le_reborrow_mutLoan_abs {Ω_l Ω₁ : State} {h : Hole} {�
       (.letIn (anonVar u) e_v
         (freshMutLoanTail h (.loanMut ℓ₀ τ) τ (reborrowAbsCont u ℓ₀ τ absId regions k))) :=
     StateRelHLLC.freshMutLoan' hlook hfreshLoan hupd hfreshAnon he rfl hnotInShr hnotInAbs
-      (eqUpToRegions_stateValTy_of_hasNoBorrowsOrBot Ω_l rfl rfl)
+      (eqUpToRegions_stateValTy_of_hasNoBorrowsOrBot Ω_l rfl rfl) hhasAddr
   have htoAbs : ToAbsHLLC (.var (anonVar u)) (.borrowMut ℓ₁ (.loanMut ℓ₀ τ))
       [{ absId := absId, regions := regions, vals := [.borrowMut ℓ₁ (.ignored τ), .loanMut ℓ₀ τ] }]
       k 0 (reborrowAbsCont u ℓ₀ τ absId regions k) :=
@@ -462,7 +466,8 @@ theorem StateRelHLLC.le_fresh_mutLoan_abs {Ω_l Ω₁ : State} {h : Hole} {v : V
     (hsize : v.sizeof = τ.sizeof)
     (hty : v.ty = τ)
     (hnotInShr : h.insideSharedValue = Bool.false)
-    (hnotInAbs : h.insideAbs = Bool.false) :
+    (hnotInAbs : h.insideAbs = Bool.false)
+    (hhasAddr : h.hasLLBCAddr = Bool.true) :
     StateRelHLLC Ω_l
       (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ (.ignored τ)] })
       k (.letIn (anonVar u) e_v
@@ -472,7 +477,7 @@ theorem StateRelHLLC.le_fresh_mutLoan_abs {Ω_l Ω₁ : State} {h : Hole} {v : V
       (.letIn (anonVar u) e_v
         (freshMutLoanTail h v τ (synthesizeToAbsMutBorrow (.var (anonVar u)) v [] absId k 0))) :=
     StateRelHLLC.freshMutLoan' hlook hfreshLoan hupd hfreshAnon he hsize hnotInShr hnotInAbs
-      (eqUpToRegions_stateValTy_of_hasNoBorrowsOrBot Ω_l hnoBorBot hty)
+      (eqUpToRegions_stateValTy_of_hasNoBorrowsOrBot Ω_l hnoBorBot hty) hhasAddr
   have htoAbs : ToAbsHLLC (.var (anonVar u)) (.borrowMut ℓ v)
       [{ absId := absId, regions := regions, vals := [.borrowMut ℓ (.ignored τ)] }]
       k 0 (synthesizeToAbsMutBorrow (.var (anonVar u)) v [] absId k 0) :=
@@ -610,7 +615,7 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
       | some Ω₁ =>
         let u := Ω₁.nextUnnamed
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
-           decide (h.UniqueAbsIn Ω) then
+           decide (h.UniqueAbsIn Ω) && !h.insideSharedValue && !h.insideAbs then
           (holeOrValToExprHLLC? Ω h v).map (fun e_v =>
             (Ω₁.pushAbs
               { absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanMut ℓ_new v.ty] },
@@ -625,7 +630,7 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
       | some Ω₁ =>
         let u := Ω₁.nextUnnamed
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
-           !h.insideSharedValue && !h.insideAbs then
+           !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr then
           (holeOrValToExprHLLC? Ω h (.loanMut ℓ₀ τ)).map (fun e_v =>
             (Ω₁.pushAbs
               { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored τ), .loanMut ℓ₀ τ] },
@@ -642,7 +647,7 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
         let u := Ω₁.nextUnnamed
         if v.hasNoLoansOrBorrows && v.hasNoBorrowsOrBot && !Ω.hasLoan ℓ_new &&
            (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
-           !h.insideSharedValue && !h.insideAbs then
+           !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr then
           (holeOrValToExprHLLC? Ω h v).map (fun e_v =>
             (Ω₁.pushAbs { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored v.ty)] },
              fun k => .letIn (anonVar u) e_v
@@ -658,7 +663,8 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
         { absId := newAbsId, regions := A₀.regions ++ A₁.regions, vals := A₀.vals ++ A₁.vals }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-         !Ω_rem.hasAbsId newAbsId then
+         !Ω_rem.hasAbsId newAbsId &&
+         !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A_new.containsLoanMut ℓ) then
         some (Ω_rem.pushAbs A_new, fun k => synthesizeMergeAbsCont A₀ A₁ A_new k)
       else none
     | _, _ => none
@@ -676,7 +682,8 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
          A₀.vals == pre₀ ++ [.loanMut ℓ τ] ++ suf₀ &&
          A₁.vals == pre₁ ++ [.borrowMut ℓ (.ignored τ)] ++ suf₁ &&
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-         !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ then
+         !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ &&
+         !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') then
         some (Ω_rem.pushAbs A_new, fun k => synthesizeMergeAbsCont A₀ A₁ A_new k)
       else none
     | _, _ => none
@@ -693,7 +700,8 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
         if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
            A₁.vals == pre₁ ++ [.borrowShr ℓ τ] ++ suf₁ &&
            decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-           !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ then
+           !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ &&
+           !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') then
           some (Ω_rem.pushAbs A_new, fun k => synthesizeMergeAbsCont A₀ A₁ A_new k)
         else none
       | _, _ => none
@@ -798,6 +806,29 @@ theorem stateRelHLLC_of_eraseAnons? {Ω Ω' : State} {us : List Unnamed}
     split at h <;> try contradiction
     rename_i Ω₁ h₁
     exact .trans (stateRelHLLC_of_eraseAnonStep? h₁ k) (ih h)
+
+private theorem val_mem_activeLoansMut_of_containsLoanMut {v : Val} {ℓ : Loan}
+    (h : v.containsLoanMut ℓ = Bool.true) : ℓ ∈ v.activeLoansMut := by
+  induction v with
+  | loanMut ℓ' _ => simp_all [Val.containsLoanMut, Val.activeLoansMut]
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [Val.containsLoanMut, Bool.or_eq_true, Val.activeLoansMut, List.mem_append] at h ⊢
+    exact h.elim (fun h₀ => .inl (ih₀ h₀)) (fun h₁ => .inr (ih₁ h₁))
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
+    simpa [Val.containsLoanMut, Val.activeLoansMut] using ih h
+  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+    simp [Val.containsLoanMut] at h
+
+private theorem noUncancMut_of_loansMut_any_false {A₀ A₁ A : RegionAbs}
+    (h : (A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A.containsLoanMut ℓ) = Bool.false) :
+    ∀ ℓ, A₀.containsLoanMut ℓ = Bool.true → A₁.containsBorrowMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false := by
+  intro ℓ h₀ h₁
+  obtain ⟨v, hv, hvc⟩ := List.any_eq_true.mp h₀
+  have hmem : ℓ ∈ A₀.loansMut := List.mem_flatMap.mpr ⟨v, hv, val_mem_activeLoansMut_of_containsLoanMut hvc⟩
+  have hf := List.any_eq_false.mp h ℓ hmem
+  cases hA : A.containsLoanMut ℓ
+  · rfl
+  · simp [h₁, hA] at hf
 
 /-- Soundness of `runStateRelStepHLLC?` against `StateRelHLLC`. -/
 theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelStep} {K : ContT}
@@ -938,7 +969,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨hfreshLoan, hfreshAnon⟩, hfreshAbs⟩, huniq⟩
+    rcases hcond with ⟨⟨⟨⟨⟨hfreshLoan, hfreshAnon⟩, hfreshAbs⟩, huniq⟩, hnotInShr⟩, hnotInAbs⟩
     simp only [Option.map_eq_some_iff] at h
     obtain ⟨e_v, he_v, hEq⟩ := h
     injection hEq with hΩ hK; subst hΩ; subst hK
@@ -947,7 +978,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
       (Option.isNone_iff_eq_none.mp hfreshAnon)
       (State.freshAbsId_of_hasAbsId_false hfreshAbs)
       (holeOrValToExprHLLC_of_holeOrValToExprHLLC? he_v) v.sizeof_ty.symm huniq
-      (eqUpToRegions_stateValTy_of_ty_eq Ω rfl)
+      (eqUpToRegions_stateValTy_of_ty_eq Ω rfl) hnotInShr hnotInAbs
   | reborrowMutLoanAbs h_hole ℓ_new absId regions =>
     simp only [runStateRelStepHLLC?] at h
     split at h <;> try contradiction
@@ -957,7 +988,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
-    rcases hcond with ⟨⟨⟨⟨hfreshLoan, hfreshAnon⟩, hfreshAbs⟩, hnotInShr⟩, hnotInAbs⟩
+    rcases hcond with ⟨⟨⟨⟨⟨hfreshLoan, hfreshAnon⟩, hfreshAbs⟩, hnotInShr⟩, hnotInAbs⟩, hhasAddr⟩
     simp only [Option.map_eq_some_iff] at h
     obtain ⟨e_v, he_v, hEq⟩ := h
     injection hEq with hΩ hK; subst hΩ; subst hK
@@ -965,7 +996,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
       (State.freshLoan_of_hasLoan_false hfreshLoan) hupd
       (Option.isNone_iff_eq_none.mp hfreshAnon)
       (State.freshAbsId_of_hasAbsId_false hfreshAbs)
-      (holeOrValToExprHLLC_of_holeOrValToExprHLLC? he_v) hnotInShr hnotInAbs
+      (holeOrValToExprHLLC_of_holeOrValToExprHLLC? he_v) hnotInShr hnotInAbs hhasAddr
   | freshMutLoanAbs h_hole ℓ_new absId regions =>
     simp only [runStateRelStepHLLC?] at h
     split at h <;> try contradiction
@@ -975,7 +1006,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨hnoLoanBor, hnoBorBot⟩, hfreshLoan⟩, hfreshAnon⟩, hfreshAbs⟩, hnotInShr⟩, hnotInAbs⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨hnoLoanBor, hnoBorBot⟩, hfreshLoan⟩, hfreshAnon⟩, hfreshAbs⟩, hnotInShr⟩, hnotInAbs⟩, hhasAddr⟩
     simp only [Option.map_eq_some_iff] at h
     obtain ⟨e_v, he_v, hEq⟩ := h
     injection hEq with hΩ hK; subst hΩ; subst hK
@@ -983,7 +1014,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
       (State.freshLoan_of_hasLoan_false hfreshLoan) hupd
       (Option.isNone_iff_eq_none.mp hfreshAnon)
       (State.freshAbsId_of_hasAbsId_false hfreshAbs)
-      (holeOrValToExprHLLC_of_holeOrValToExprHLLC? he_v) v.sizeof_ty.symm rfl hnotInShr hnotInAbs
+      (holeOrValToExprHLLC_of_holeOrValToExprHLLC? he_v) v.sizeof_ty.symm rfl hnotInShr hnotInAbs hhasAddr
   | mergeUnion absId₀ absId₁ newAbsId =>
     simp only [runStateRelStepHLLC?] at h
     split at h <;> try contradiction
@@ -991,11 +1022,11 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨hId₀, hId₁⟩, hne⟩, huniq₀⟩, huniq₁⟩, hfreshAbs⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨hId₀, hId₁⟩, hne⟩, huniq₀⟩, huniq₁⟩, hfreshAbs⟩, hnoUncanc⟩
     subst hId₀ hId₁
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     refine .mergeAbs hA₀ hA₁ hne (.mk (.union A₀ A₁ newAbsId)) huniq₀ huniq₁
-      (State.freshAbsId_of_hasAbsId_false hfreshAbs) ?_ ?_
+      (State.freshAbsId_of_hasAbsId_false hfreshAbs) ?_ ?_ (noUncancMut_of_loansMut_any_false hnoUncanc)
     · intro ℓ' h₁ h₂
       obtain ⟨w, hw, hw_con⟩ := List.any_eq_true.mp h₁
       exact False.elim (List.any_eq_false.mp h₂ w (List.mem_append_right _ hw) hw_con)
@@ -1009,11 +1040,11 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨hId₀, hId₁⟩, hne⟩, hvals₀⟩, hvals₁⟩, huniq₀⟩, huniq₁⟩, hfreshAbs⟩, hnoLoanRem⟩, hnoLoanA⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hId₀, hId₁⟩, hne⟩, hvals₀⟩, hvals₁⟩, huniq₀⟩, huniq₁⟩, hfreshAbs⟩, hnoLoanRem⟩, hnoLoanA⟩, hnoUncanc⟩
     subst hId₀ hId₁
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     refine .mergeAbs hA₀ hA₁ hne (.mk (.mutCancel hvals₀ hvals₁ (.union _ _ newAbsId))) huniq₀ huniq₁
-      (State.freshAbsId_of_hasAbsId_false hfreshAbs) ?_ ?_
+      (State.freshAbsId_of_hasAbsId_false hfreshAbs) ?_ ?_ (noUncancMut_of_loansMut_any_false hnoUncanc)
     · intro ℓ' h₁ h₂
       obtain ⟨w, hw, hw_con⟩ := List.any_eq_true.mp h₁
       rw [hvals₁] at hw
@@ -1041,13 +1072,13 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
     split at h <;> try contradiction
     rename_i hcond
     simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
-    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨hId₀, hId₁⟩, hne⟩, hvals₁⟩, huniq₀⟩, huniq₁⟩, hfreshAbs⟩, hnoLoanShr⟩
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨hId₀, hId₁⟩, hne⟩, hvals₁⟩, huniq₀⟩, huniq₁⟩, hfreshAbs⟩, hnoLoanShr⟩, hnoUncanc⟩
     subst hId₀ hId₁
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
     refine .mergeAbs hA₀ hA₁ hne
       (.mk (.sharedCancel (mem_loanShr_of_findLoanShrVal? hfindLoan) hvals₁ (.union _ _ newAbsId)))
       huniq₀ huniq₁
-      (State.freshAbsId_of_hasAbsId_false hfreshAbs) ?_ ?_
+      (State.freshAbsId_of_hasAbsId_false hfreshAbs) ?_ ?_ (noUncancMut_of_loansMut_any_false hnoUncanc)
     · intro ℓ' h₁ h₂
       obtain ⟨w, hw, hw_con⟩ := List.any_eq_true.mp h₁
       rw [hvals₁] at hw

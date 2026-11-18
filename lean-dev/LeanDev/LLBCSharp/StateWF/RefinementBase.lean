@@ -94,17 +94,17 @@ theorem State.AllUniqueAbs.removeAbs {Ω : State} (h : Ω.AllUniqueAbs) (a : Abs
       rintro ⟨C, hC, hCB⟩
       exact hnot ⟨C, (List.mem_filter.mp hC).1, hCB⟩
 
-/-- `StateRel` preserves `State.AllUniqueAbs`. -/
-theorem StateRelHLLC.preserves_allUniqueAbs {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (h : Ω_l.AllUniqueAbs) : Ω_r.AllUniqueAbs := by
+/-- `StateRelCore` preserves `State.AllUniqueAbs`. -/
+theorem StateRelCore.preserves_allUniqueAbs {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (h : Ω_l.AllUniqueAbs) : Ω_r.AllUniqueAbs := by
   induction hrel with
   | refl => exact h
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ h)
-  | toSymbolic _ _ _ hupd _ _ _ _ =>
+  | toSymbolic _ _ _ hupd _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_update hupd]
-  | moveValue _ _ _ _ hupd _ _ _ =>
+  | moveValue _ _ _ _ hupd _ _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; simpa [State.set] using (State.abs_map_absId_update hupd).symm ▸ h
-  | @toAbs Ω₀ u _ _ _ _ _ _ hnodup hfresh =>
+  | @toAbs Ω₀ u _ _ _ hto hnodup hfresh =>
     exact (show (Ω₀.erase (.unnamed u)).AllUniqueAbs from h).pushAbsList hnodup (fun A hA => hfresh A hA)
   | mergeAbs _ _ _ _ _ _ hfreshAbs _ _ =>
     exact ((h.removeAbs _).removeAbs _).pushAbs hfreshAbs
@@ -112,13 +112,13 @@ theorem StateRelHLLC.preserves_allUniqueAbs {Ω_l Ω_r : State} {k e : HLLC.Expr
     exact h.removeAbs _
   | freshMutLoan _ _ hupd _ _ _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; simpa [State.set] using (State.abs_map_absId_update hupd).symm ▸ h
-  | freshSharedLoan _ _ hupd _ _ _ =>
+  | freshSharedLoan _ _ hupd _ _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_update hupd]
   | reborrowMutBorrow _ _ hupd _ _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; simpa [State.set] using (State.abs_map_absId_update hupd).symm ▸ h
-  | freshSharedBorrow _ _ =>
+  | freshSharedBorrow _ _ _ =>
     exact h
-  | reborrowSharedLoan _ _ _ hfreshAbs hupd _ hrew _ _ _ _ _ _ _ _ hrewSplits =>
+  | reborrowSharedLoan _ _ _ hfreshAbs hupd _ hrew _ _ _ _ _ _ _ hrewSplits =>
     have heq := (hrewSplits.abs_map_absId_eq).trans ((hrew.abs_map_absId_eq).trans (State.abs_map_absId_update hupd))
     exact State.AllUniqueAbs.pushAbs (by unfold State.AllUniqueAbs at h ⊢; rwa [heq])
       (State.FreshAbsId.of_abs_map_eq heq hfreshAbs)
@@ -126,7 +126,7 @@ theorem StateRelHLLC.preserves_allUniqueAbs {Ω_l Ω_r : State} {k e : HLLC.Expr
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_update hupd]
   | absEndDupSharedBorrow _ _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
-  | reborrowSharedBorrow _ _ _ hfreshAbs hupd hrew _ _ _ _ _ _ _ hrewSplits =>
+  | reborrowSharedBorrow _ _ _ hfreshAbs hupd hrew _ _ _ _ _ _ hrewSplits =>
     have heq := (hrewSplits.abs_map_absId_eq).trans ((hrew.abs_map_absId_eq).trans (State.abs_map_absId_update hupd))
     exact State.AllUniqueAbs.pushAbs (by unfold State.AllUniqueAbs at h ⊢; rwa [heq])
       (State.FreshAbsId.of_abs_map_eq heq hfreshAbs)
@@ -140,7 +140,7 @@ theorem StateRelHLLC.preserves_allUniqueAbs {Ω_l Ω_r : State} {k e : HLLC.Expr
     exact h
   | absPerm _ _ _ =>
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_updateAbsVals]
-  | @substLoan Ω₀ ℓ_new ℓ_old _ _ _ =>
+  | @substLoan Ω₀ ℓ_new ℓ_old _ _ =>
     unfold State.AllUniqueAbs at h ⊢
     have heq : (Ω₀.substLoan ℓ_new ℓ_old).abs.map RegionAbs.absId = Ω₀.abs.map RegionAbs.absId := by
       simp only [State.substLoan, List.map_map]
@@ -149,9 +149,9 @@ theorem StateRelHLLC.preserves_allUniqueAbs {Ω_l Ω_r : State} {k e : HLLC.Expr
   | botCongr _ hupd _ _ | borrowCongr _ _ hupd _ _ =>
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_update hupd]
 
-/-- `StateRel` preserves `State.NoMixedLoans`. -/
-theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hno : Ω_l.NoMixedLoans) :
+/-- `StateRelCore` preserves `State.NoMixedLoans`. -/
+theorem StateRelCore.preserves_noMixedLoans {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (hno : Ω_l.NoMixedLoans) :
     Ω_r.NoMixedLoans := by
   have hf_shr : ∀ ℓ, (∀ l, fLoanShr ℓ (.lit l) = 0) ∧ (∀ τ, fLoanShr ℓ (.bot τ) = 0) ∧
       (∀ σ τ, fLoanShr ℓ (.sym σ τ) = 0) ∧ (∀ τ, fLoanShr ℓ (.ignored τ) = 0) ∧
@@ -168,7 +168,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
   induction hrel with
   | refl => exact hno
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ hno)
-  | @toSymbolic Ω₀ _ _ _ _ _ _ _ _ _ _ hupd _ _ _ _ =>
+  | @toSymbolic Ω₀ _ _ _ _ _ _ _ _ hupd _ _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
       (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
@@ -180,7 +180,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
       fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
         (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
           (Or.inl ⟨_, _, hupd, rfl⟩)))⟩
-  | @moveValue Ω₀ Ω₁ _ _ _ _ _ _ hlook _ _ _ hupd _ _ _ =>
+  | @moveValue Ω₀ Ω₁ _ _ _ _ hlook _ _ _ hupd _ _ _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
       (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
@@ -192,8 +192,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
       fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
         (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
           (Or.inr (Or.inl ⟨_, _, _, _, _, hlook, hupd, rfl⟩))))⟩
-  | @toAbs Ω₀ _ _ _ _ _ hlook hto _ _ =>
-    have hto := hto.toToAbs;
+  | @toAbs Ω₀ _ _ _ hlook hto _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
       (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
@@ -205,8 +204,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
       fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
         (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
           (Or.inr (Or.inr (Or.inl ⟨_, _, _, hlook, hto, rfl⟩)))))⟩
-  | @mergeAbs Ω₀ _ _ _ _ _ hA₀ hA₁ _ hmerge _ _ _ _ _ =>
-    have hmerge := hmerge.toMergeAbs;
+  | @mergeAbs Ω₀ _ _ _ hA₀ hA₁ _ hmerge _ _ _ _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
       (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
@@ -218,7 +216,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
       fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
         (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
           (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, hA₀, hA₁, hmerge, rfl⟩))))))⟩
-  | @clearAbs Ω₀ A _ _ _ _ =>
+  | @clearAbs Ω₀ A _ _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
       (State.anyValTree_subset_of_step (hf_shr ℓ) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr)
@@ -230,7 +228,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
       fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
         (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
           (Or.inr (Or.inr (Or.inr (Or.inr ⟨A, rfl⟩))))))⟩
-  | @freshMutLoan Ω₀ Ω₁ h v ℓ₀ τ u _ _ hlook hfreshLoan hupd _ _ _ _ _ =>
+  | @freshMutLoan Ω₀ Ω₁ h v ℓ₀ τ u hlook hfreshLoan hupd _ _ _ _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := by
       rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
@@ -276,7 +274,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
       · rcases State.AnyValTree.of_update hupd (Or.inr hA) with hΩ | hm
         · exact hΩ
         · simp [Val.treeSum, fBorMut] at hm
-  | @freshSharedLoan Ω₀ Ω₁ h v ℓ₀ _ hlook hfreshLoan hupd _ _ =>
+  | @freshSharedLoan Ω₀ Ω₁ h v ℓ₀ hlook hfreshLoan hupd _ _ =>
     intro ℓ hshr
     have hlm_imp : Ω₁.containsLoanMut ℓ → Ω₀.containsLoanMut ℓ := by
       intro h; rw [State.containsLoanMut_iff_anyValTree] at h ⊢
@@ -302,7 +300,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
         · simp only [Val.treeSum, fLoanShr, hbeq, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hv
           exact State.AnyValTree.of_lookup hlook hv
       exact ⟨fun h => (hno ℓ hshr_l).1 (hlm_imp h), fun h => (hno ℓ hshr_l).2 (hbm_imp h)⟩
-  | @reborrowMutBorrow Ω₀ Ω₁ h ℓ₀ ℓ₁ v τ u _ _ hlook hfreshLoan hupd _ _ _ _ =>
+  | @reborrowMutBorrow Ω₀ Ω₁ h ℓ₀ ℓ₁ v τ u hlook hfreshLoan hupd _ _ _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := by
       rw [State.containsLoanShr_iff_anyValTree] at hshr ⊢
@@ -352,7 +350,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
         · exact hΩ
         · simp only [Val.treeSum, fBorMut, hbeq, Bool.false_eq_true, ↓reduceIte, Nat.zero_add] at hv
           exact State.AnyValTree.of_lookup hlook (by simp only [Val.treeSum, fBorMut]; omega)
-  | @freshSharedBorrow Ω₀ _ ℓ₀ _ u _ _ _ _ hfreshAnon _ _ =>
+  | @freshSharedBorrow Ω₀ _ ℓ₀ _ u _ _ hfreshAnon _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := by
       rcases hshr with ⟨id', w, hid', hc⟩ | hA
@@ -372,7 +370,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
         · subst heq; rw [State.set_self] at hid'; cases hid'; simp [Val.containsBorrowMut] at hc
         · rw [State.set_ne _ _ heq] at hid'; exact Or.inl ⟨id', w, hid', hc⟩
       · exact Or.inr hA
-  | @reborrowSharedLoan Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions _ _ hlook hpart hfreshLoan _ hupd _ hrew _ _ _ _ _ hfreshSplits hneSplits hnodupSplits hrewSplits =>
+  | @reborrowSharedLoan Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions hlook hpart hfreshLoan _ hupd _ hrew _ _ _ _ hfreshSplits hneSplits hnodupSplits hrewSplits =>
     intro ℓ hshr
     have hpull_mut : ∀ f, (∀ σ τ, f (.sym σ τ) = 0) →
         (∀ ℓ' τ, f (.borrowShr ℓ' τ) = 0) → (∀ ℓ' τ, f (.borrowRes ℓ' τ) = 0) →
@@ -453,7 +451,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
                     have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inl hvk) hsplit_zero
                     simp only [Val.treeSum]; omega)
         exact ⟨fun h => (hno ℓ hshr_l).1 (hlm_imp h), fun h => (hno ℓ hshr_l).2 (hbm_imp h)⟩
-  | @absEndSharedLoan Ω₀ Ω₁ h ℓ₀ v _ _ hlook _ hupd _ _ =>
+  | @absEndSharedLoan Ω₀ Ω₁ h ℓ₀ v _ hlook _ hupd _ _ =>
     intro ℓ hshr
     have hp : ∀ f, Ω₁.AnyValTree f → Ω₀.AnyValTree f := by
       intro f hany
@@ -463,7 +461,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
     have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
     exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
       fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @absEndDupSharedBorrow Ω₀ A ℓ₀ τ₁ τ₂ pre suf _ hA hvals _ _ =>
+  | @absEndDupSharedBorrow Ω₀ A ℓ₀ τ₁ τ₂ pre suf hA hvals _ _ =>
     intro ℓ hshr
     have hp : ∀ f, (∀ ℓ' τ, f (.borrowShr ℓ' τ) = 0) →
         (Ω₀.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)).AnyValTree f → Ω₀.AnyValTree f := by
@@ -479,7 +477,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
     have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ (fun _ _ => rfl) ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
     exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ (fun _ _ => rfl) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
       fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ (fun _ _ => rfl) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @reborrowSharedBorrow Ω₀ Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions _ _ hlook hpart hfreshLoan _ hupd hrew _ _ _ _ hfreshSplits hneSplits hnodupSplits hrewSplits =>
+  | @reborrowSharedBorrow Ω₀ Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions hlook hpart hfreshLoan _ hupd hrew _ _ _ hfreshSplits hneSplits hnodupSplits hrewSplits =>
     intro ℓ hshr
     have hpull_mut : ∀ f, (∀ σ τ, f (.sym σ τ) = 0) →
         (∀ ℓ' τ, f (.borrowShr ℓ' τ) = 0) → (∀ ℓ', f (.loanShr ℓ' .unit) = 0) →
@@ -560,7 +558,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
                   have := hpart.treeSum_pos_imp (fun _ _ => rfl) (Or.inr hpos) hsplit_zero
                   simp only [Val.treeSum]; omega)
         exact ⟨fun h => (hno ℓ hshr_l).1 (hlm_imp h), fun h => (hno ℓ hshr_l).2 (hbm_imp h)⟩
-  | @absClearValue Ω₀ A v pre suf _ hA _ hvals _ =>
+  | @absClearValue Ω₀ A v pre suf hA _ hvals _ =>
     intro ℓ hshr
     have hp : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ suf)).AnyValTree f → Ω₀.AnyValTree f := fun _ =>
       State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
@@ -571,7 +569,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
     have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
     exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
       fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @absDeconstructPair Ω₀ A v₀ v₁ pre suf _ hA hvals _ _ _ =>
+  | @absDeconstructPair Ω₀ A v₀ v₁ pre suf hA hvals _ _ _ =>
     intro ℓ hshr
     have hp : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ [v₀, v₁] ++ suf)).AnyValTree f → Ω₀.AnyValTree f := fun _ =>
       State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
@@ -587,7 +585,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
     have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
     exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
       fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @absDeconstructSum Ω₀ A w v τ pre suf _ hA hw hvals _ _ =>
+  | @absDeconstructSum Ω₀ A w v τ pre suf hA hw hvals _ _ =>
     intro ℓ hshr
     have hp : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ [v] ++ suf)).AnyValTree f → Ω₀.AnyValTree f := fun _ =>
       State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
@@ -602,7 +600,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
     have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
     exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
       fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @anonValue Ω₀ u v _ _ _ hclear =>
+  | @anonValue Ω₀ u v _ hclear =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := by
       rcases hshr with ⟨id', w, hid', hc⟩ | hA
@@ -627,14 +625,14 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
           rw [Val.containsLoan_of_containsBorrowMut hc] at h0; cases h0
         · rw [State.set_ne _ _ heq] at hid'; exact Or.inl ⟨id', w, hid', hc⟩
       · exact Or.inr hA
-  | @absPerm Ω₀ A vals' _ hA hperm _ =>
+  | @absPerm Ω₀ A vals' hA hperm _ =>
     intro ℓ hshr
     have hp : ∀ f, (Ω₀.updateAbsVals A.absId vals').AnyValTree f → Ω₀.AnyValTree f := fun _ =>
       State.AnyValTree.of_updateAbsVals hA fun u hu hpos => ⟨u, hperm.symm.subset hu, hpos⟩
     have hshr_l := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanShr_iff_anyValTree _ ℓ).mp hshr))
     exact ⟨fun h => (hno ℓ hshr_l).1 ((State.containsLoanMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
       fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hp _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @substLoan Ω₀ ℓ_new ℓ_old _ hfresh _ =>
+  | @substLoan Ω₀ ℓ_new ℓ_old hfresh _ =>
     intro ℓ hshr
     rcases State.substLoan_containsLoanShr_imp hshr with ⟨rfl, hshr_old⟩ | ⟨hne, hshr_l⟩
     · obtain ⟨hlm_old, hbm_old⟩ := hno ℓ_old hshr_old
@@ -654,7 +652,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
       · rcases State.substLoan_containsBorrowMut_imp h with ⟨heq, _⟩ | ⟨_, hm⟩
         · exact hne_new heq
         · exact hbm hm
-  | @botCongr Ω₀ Ω₁ _ _ _ _ _ hupd _ _ =>
+  | @botCongr Ω₀ Ω₁ _ _ _ _ hupd _ _ =>
     intro ℓ hshr
     have hp : ∀ f, (∀ τ, f (.bot τ) = 0) → Ω₁.AnyValTree f → Ω₀.AnyValTree f := by
       intro f hbot hany
@@ -667,7 +665,7 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
         (hp _ (fun _ => rfl) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp h))),
       fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
         (hp _ (fun _ => rfl) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
-  | @borrowCongr Ω₀ Ω₁ _ ℓ₀ τ₁ τ₂ v₁ v₂ _ hv _ hupd _ _ =>
+  | @borrowCongr Ω₀ Ω₁ _ ℓ₀ τ₁ τ₂ v₁ v₂ hv _ hupd _ _ =>
     intro ℓ hshr
     have hp : ∀ f, (∀ ℓ' τ, f (.borrowShr ℓ' τ) = 0) → (∀ ℓ' τ, f (.borrowRes ℓ' τ) = 0) →
         Ω₁.AnyValTree f → Ω₀.AnyValTree f := by
@@ -682,13 +680,13 @@ theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr
       fun h => (hno ℓ hshr_l).2 ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
         (hp _ (fun _ _ => rfl) (fun _ _ => rfl) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
 
-/-- `StateRel` preserves `State.UniqueSym` across all 22 constructors. -/
-theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (huniqSym : Ω_l.UniqueSym) : Ω_r.UniqueSym := by
+/-- `StateRelCore` preserves `State.UniqueSym` across all constructors. -/
+theorem StateRelCore.preserves_uniqueSym {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (huniqSym : Ω_l.UniqueSym) : Ω_r.UniqueSym := by
   induction hrel with
   | refl _ => exact huniqSym
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ huniqSym)
-  | @toSymbolic Ω_l Ω_r h v σ τ _ _ hlook _ hfresh hupd _ _ _ huniq =>
+  | @toSymbolic Ω_l Ω_r h v σ τ hlook _ hfresh hupd _ _ huniq =>
     intro σ'
     rw [atMostOneSym_iff]
     have hamo := (atMostOneSym_iff).mp (huniqSym σ')
@@ -699,49 +697,47 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
         hlook hupd huniq (by simp [Val.countSym])
     · have hzero : (Val.sym σ τ).countSym σ' = 0 := by simp [Val.countSym, hEq]
       exact hamo.of_update_le hadd hlook hupd huniq (by omega)
-  | moveValue hlook _ _ hnotInAbs hupd hfresh _ _ =>
+  | moveValue hlook _ _ hnotInAbs hupd hfresh _ _ _ =>
     intro σ'
     rw [atMostOneSym_iff]
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_move_to_set (valStepAdditive_countSym σ')
       hlook hupd (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs) rfl hfresh (Nat.le_refl _)
   | toAbs hlook htoAbs _ _ =>
-    have htoAbs := htoAbs.toToAbs;
     intro σ'
     rw [atMostOneSym_iff]
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_erase_pushAbsList hlook
       (toAbs_absSumCnt_le (valStepAdditive_countSym σ') (fun _ _ => Nat.le_refl _) htoAbs (fun _ _ => Nat.zero_le _))
   | mergeAbs hA₀ hA₁ hne hmerge _ _ _ _ _ =>
-    have hmerge := hmerge.toMergeAbs;
     intro σ'
     rw [atMostOneSym_iff]
     exact atMostOneOf_mergeAbs ((atMostOneSym_iff).mp (huniqSym σ')) hA₀ hA₁ hne hmerge
-  | @clearAbs Ω_l A _ _ _ _ =>
+  | @clearAbs Ω_l A _ _ _ =>
     intro σ'
     rw [atMostOneSym_iff]
     rcases (atMostOneSym_iff).mp (huniqSym σ') with ⟨hcnt, hpair, habs, hcross⟩
     have hle := absSumCnt_removeAbs_le (Val.countSym σ') Ω_l.abs A.absId
     exact ⟨hcnt, hpair, Nat.le_trans hle habs, fun ⟨he, ha⟩ => hcross ⟨he, Nat.le_trans ha hle⟩⟩
-  | freshMutLoan hlook _ hupd hfreshAnon _ _ _ hnotInAbs =>
+  | freshMutLoan hlook _ hupd hfreshAnon _ _ hnotInAbs _ =>
     intro σ'
     rw [atMostOneSym_iff]
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_move_to_set (valStepAdditive_countSym σ')
       hlook hupd (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs) rfl hfreshAnon (Nat.le_refl _)
-  | freshSharedLoan hlook _ hupd _ huniq _ =>
+  | freshSharedLoan hlook _ hupd _ huniq _ _ =>
     intro σ'
     rw [atMostOneSym_iff]
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_update_le (valStepAdditive_countSym σ')
       hlook hupd huniq (Nat.le_refl _)
-  | reborrowMutBorrow hlook _ hupd hfreshAnon _ _ huniq =>
+  | reborrowMutBorrow hlook _ hupd hfreshAnon _ huniq _ =>
     intro σ'
     rw [atMostOneSym_iff]
     have h₁ := ((atMostOneSym_iff).mp (huniqSym σ')).of_update_le (valStepAdditive_countSym σ')
       hlook hupd huniq (Nat.le_refl _)
     exact h₁.of_set_zero hfreshAnon rfl
-  | freshSharedBorrow _ hfreshAnon =>
+  | freshSharedBorrow _ hfreshAnon _ =>
     intro σ'
     rw [atMostOneSym_iff]
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_set_zero hfreshAnon rfl
-  | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions _ _ hlook hpart _ _ hupd _ hrew _ _ _ _ huniq _ _ _ hrewSplits =>
+  | @reborrowSharedLoan Ω_l Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions hlook hpart _ _ hupd _ hrew _ _ _ huniq _ _ _ hrewSplits =>
     intro σ'
     rw [atMostOneSym_iff]
     have hadd := valStepAdditive_countSym σ'
@@ -783,7 +779,7 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
     rw [atMostOneSym_iff]
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_update_le (valStepAdditive_countSym σ')
       hlook hupd huniq (Nat.le_refl _)
-  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf _ hA hvals _ huniq =>
+  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf hA hvals _ huniq =>
     intro σ'
     rw [atMostOneSym_iff]
     rcases (atMostOneSym_iff).mp (huniqSym σ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -799,7 +795,7 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
         absSumCnt (Val.countSym σ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions _ _ hloan hpart _ _ hupd hrew _ _ _ huniq _ _ _ hrewSplits =>
+  | @reborrowSharedBorrow Ω_l Ω₁ Ω₂ Ω_r h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions hloan hpart _ _ hupd hrew _ _ huniq _ _ _ hrewSplits =>
     intro σ'
     rw [atMostOneSym_iff]
     have hadd := valStepAdditive_countSym σ'
@@ -826,7 +822,7 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
       have h₂ := rewriteBorrowShr_preserves_atMostOneOf hadd hrew h₁
       have h₃ := rewriteBorrowShrList_preserves_atMostOneOf hadd hrewSplits h₂
       exact h₃.of_pushAbs_zero (by simp [listSumCnt, Val.countSym, hvf_z])
-  | @absClearValue Ω_l A v pre suf _ hA _ hvals huniq =>
+  | @absClearValue Ω_l A v pre suf hA _ hvals huniq =>
     intro σ'
     rw [atMostOneSym_iff]
     rcases (atMostOneSym_iff).mp (huniqSym σ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -841,7 +837,7 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
         absSumCnt (Val.countSym σ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @absDeconstructPair Ω_l A v₀ v₁ pre suf _ hA hvals _ _ huniq =>
+  | @absDeconstructPair Ω_l A v₀ v₁ pre suf hA hvals _ _ huniq =>
     intro σ'
     rw [atMostOneSym_iff]
     rcases (atMostOneSym_iff).mp (huniqSym σ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -856,7 +852,7 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
         absSumCnt (Val.countSym σ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @absDeconstructSum Ω_l A w v τ pre suf _ hA hw hvals _ huniq =>
+  | @absDeconstructSum Ω_l A w v τ pre suf hA hw hvals _ huniq =>
     intro σ'
     rw [atMostOneSym_iff]
     rcases (atMostOneSym_iff).mp (huniqSym σ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -872,7 +868,7 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
         absSumCnt (Val.countSym σ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @anonValue Ω_l u v _ _ hfreshAnon hclear =>
+  | @anonValue Ω_l u v hfreshAnon hclear =>
     intro σ'
     rw [atMostOneSym_iff]
     have hz : v.countSym σ' = 0 := by
@@ -883,7 +879,7 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
         have ht := (Val.containsSym_iff_countSym_pos (v := v) (σ := σ')).mpr (by omega)
         rw [hf] at ht; cases ht
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_set_zero hfreshAnon hz
-  | @absPerm Ω_l A vals' _ hA hperm huniq =>
+  | @absPerm Ω_l A vals' hA hperm huniq =>
     intro σ'
     rw [atMostOneSym_iff]
     rcases (atMostOneSym_iff).mp (huniqSym σ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -894,7 +890,7 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
         absSumCnt (Val.countSym σ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @substLoan Ω_l ℓ_new ℓ_old _ _ _ =>
+  | @substLoan Ω_l ℓ_new ℓ_old _ _ =>
     intro σ'
     rw [atMostOneSym_iff]
     rcases (atMostOneSym_iff).mp (huniqSym σ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -933,40 +929,38 @@ theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
     exact ((atMostOneSym_iff).mp (huniqSym σ')).of_update_le (valStepAdditive_countSym σ')
       hlook hupd huniq (by rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact Nat.zero_le _)
 
-/-- `StateRel` preserves `State.UniqueLoanMut` across all 22 constructors. -/
-theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (huniqMut : Ω_l.UniqueLoanMut) : Ω_r.UniqueLoanMut := by
+/-- `StateRelCore` preserves `State.UniqueLoanMut` across all constructors. -/
+theorem StateRelCore.preserves_uniqueLoanMut {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (huniqMut : Ω_l.UniqueLoanMut) : Ω_r.UniqueLoanMut := by
   induction hrel with
   | refl _ => exact huniqMut
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ huniqMut)
-  | toSymbolic hlook _ _ hupd _ _ _ huniq =>
+  | toSymbolic hlook _ _ hupd _ _ huniq =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_update_le (valStepAdditive_countLoanMut ℓ')
       hlook hupd huniq (Nat.zero_le _)
-  | moveValue hlook _ _ hnotInAbs hupd hfresh _ _ =>
+  | moveValue hlook _ _ hnotInAbs hupd hfresh _ _ _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_move_to_set (valStepAdditive_countLoanMut ℓ')
       hlook hupd (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs) rfl hfresh (Nat.le_refl _)
   | toAbs hlook htoAbs _ _ =>
-    have htoAbs := htoAbs.toToAbs;
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_erase_pushAbsList hlook
       (toAbs_absSumCnt_le (valStepAdditive_countLoanMut ℓ') (fun _ _ => Nat.le_refl _) htoAbs (fun _ _ => Nat.zero_le _))
   | mergeAbs hA₀ hA₁ hne hmerge _ _ _ _ _ =>
-    have hmerge := hmerge.toMergeAbs;
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact atMostOneOf_mergeAbs ((atMostOneLoanMut_iff).mp (huniqMut ℓ')) hA₀ hA₁ hne hmerge
-  | @clearAbs Ω_l A _ _ _ _ =>
+  | @clearAbs Ω_l A _ _ _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     rcases (atMostOneLoanMut_iff).mp (huniqMut ℓ') with ⟨hcnt, hpair, habs, hcross⟩
     have hle := absSumCnt_removeAbs_le (Val.countLoanMut ℓ') Ω_l.abs A.absId
     exact ⟨hcnt, hpair, Nat.le_trans hle habs, fun ⟨he, ha⟩ => hcross ⟨he, Nat.le_trans ha hle⟩⟩
-  | @freshMutLoan Ω_l Ω₁ h v ℓ τ u _ _ hlook hfreshLoan hupd hfreshAnon _ _ _ hnotInAbs =>
+  | @freshMutLoan Ω_l Ω₁ h v ℓ τ u hlook hfreshLoan hupd hfreshAnon _ _ hnotInAbs _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     have hadd := valStepAdditive_countLoanMut ℓ'
@@ -983,12 +977,12 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
     · have hzero : (Val.loanMut ℓ τ).countLoanMut ℓ' = 0 := by simp [Val.countLoanMut, hEq]
       exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_move_to_set hadd
         hlook hupd huniq hzero hfreshAnon (by simp [Val.countLoanMut])
-  | freshSharedLoan hlook _ hupd _ huniq _ =>
+  | freshSharedLoan hlook _ hupd _ huniq _ _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_update_le (valStepAdditive_countLoanMut ℓ')
       hlook hupd huniq (Nat.le_refl _)
-  | @reborrowMutBorrow Ω_l Ω₁ h ℓ₀ ℓ₁ v τ u _ _ hlook hfreshLoan hupd hfreshAnon _ _ huniq =>
+  | @reborrowMutBorrow Ω_l Ω₁ h ℓ₀ ℓ₁ v τ u hlook hfreshLoan hupd hfreshAnon _ huniq _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     have hadd := valStepAdditive_countLoanMut ℓ'
@@ -1009,11 +1003,11 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
     · have h₁ := ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_update_le hadd hlook hupd huniq
         (Nat.le_refl _)
       exact h₁.of_set_zero hfreshAnon (by simp [Val.countLoanMut, hEq])
-  | freshSharedBorrow _ hfreshAnon =>
+  | freshSharedBorrow _ hfreshAnon _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_set_zero hfreshAnon rfl
-  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ _ huniq _ _ _ hrewSplits =>
+  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ huniq _ _ _ hrewSplits =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     have hadd := valStepAdditive_countLoanMut ℓ'
@@ -1028,7 +1022,7 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
     rw [atMostOneLoanMut_iff]
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_update_le (valStepAdditive_countLoanMut ℓ')
       hlook hupd huniq (Nat.le_refl _)
-  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf _ hA hvals _ huniq =>
+  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf hA hvals _ huniq =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     rcases (atMostOneLoanMut_iff).mp (huniqMut ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1044,7 +1038,7 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
         absSumCnt (Val.countLoanMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | reborrowSharedBorrow hloan hpart _ _ hupd hrew _ _ _ huniq _ _ _ hrewSplits =>
+  | reborrowSharedBorrow hloan hpart _ _ hupd hrew _ _ huniq _ _ _ hrewSplits =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     have hadd := valStepAdditive_countLoanMut ℓ'
@@ -1054,7 +1048,7 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
     have h₂ := rewriteBorrowShr_preserves_atMostOneOf hadd hrew h₁
     have h₃ := rewriteBorrowShrList_preserves_atMostOneOf hadd hrewSplits h₂
     exact h₃.of_pushAbs_zero (by simp [listSumCnt, Val.countLoanMut, hvf])
-  | @absClearValue Ω_l A v pre suf _ hA _ hvals huniq =>
+  | @absClearValue Ω_l A v pre suf hA _ hvals huniq =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     rcases (atMostOneLoanMut_iff).mp (huniqMut ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1069,7 +1063,7 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
         absSumCnt (Val.countLoanMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @absDeconstructPair Ω_l A v₀ v₁ pre suf _ hA hvals _ _ huniq =>
+  | @absDeconstructPair Ω_l A v₀ v₁ pre suf hA hvals _ _ huniq =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     rcases (atMostOneLoanMut_iff).mp (huniqMut ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1084,7 +1078,7 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
         absSumCnt (Val.countLoanMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @absDeconstructSum Ω_l A w v τ pre suf _ hA hw hvals _ huniq =>
+  | @absDeconstructSum Ω_l A w v τ pre suf hA hw hvals _ huniq =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     rcases (atMostOneLoanMut_iff).mp (huniqMut ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1100,7 +1094,7 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
         absSumCnt (Val.countLoanMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @anonValue Ω_l u v _ _ hfreshAnon hclear =>
+  | @anonValue Ω_l u v hfreshAnon hclear =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     have hz : v.countLoanMut ℓ' = 0 := by
@@ -1112,7 +1106,7 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
           ((Val.containsLoanMut_iff_countLoanMut_pos (v := v) (ℓ := ℓ')).mpr (by omega))
         rw [hf] at ht; cases ht
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_set_zero hfreshAnon hz
-  | @absPerm Ω_l A vals' _ hA hperm huniq =>
+  | @absPerm Ω_l A vals' hA hperm huniq =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     rcases (atMostOneLoanMut_iff).mp (huniqMut ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1123,7 +1117,7 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
         absSumCnt (Val.countLoanMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @substLoan Ω_l ℓ_new ℓ_old _ hfresh _ =>
+  | @substLoan Ω_l ℓ_new ℓ_old hfresh _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     by_cases hEq_new : ℓ' = ℓ_new
@@ -1247,40 +1241,38 @@ theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Exp
     exact ((atMostOneLoanMut_iff).mp (huniqMut ℓ')).of_update_le (valStepAdditive_countLoanMut ℓ')
       hlook hupd huniq (by rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact Nat.zero_le _)
 
-/-- `StateRel` preserves `State.UniqueBorrowMut` across all 22 constructors. -/
-theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (huniqBorrow : Ω_l.UniqueBorrowMut) : Ω_r.UniqueBorrowMut := by
+/-- `StateRelCore` preserves `State.UniqueBorrowMut` across all constructors. -/
+theorem StateRelCore.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (huniqBorrow : Ω_l.UniqueBorrowMut) : Ω_r.UniqueBorrowMut := by
   induction hrel with
   | refl _ => exact huniqBorrow
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ huniqBorrow)
-  | toSymbolic hlook _ _ hupd _ _ _ huniq =>
+  | toSymbolic hlook _ _ hupd _ _ huniq =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_update_le (valStepAdditive_countBorrowMut ℓ')
       hlook hupd huniq (Nat.zero_le _)
-  | moveValue hlook _ _ hnotInAbs hupd hfresh _ _ =>
+  | moveValue hlook _ _ hnotInAbs hupd hfresh _ _ _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_move_to_set (valStepAdditive_countBorrowMut ℓ')
       hlook hupd (Hole.uniqueAbsIn_of_insideAbs_false hnotInAbs) rfl hfresh (Nat.le_refl _)
   | toAbs hlook htoAbs _ _ =>
-    have htoAbs := htoAbs.toToAbs;
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_erase_pushAbsList hlook
       (toAbs_absSumCnt_le (valStepAdditive_countBorrowMut ℓ') (fun _ _ => Nat.le_refl _) htoAbs (fun _ _ => Nat.zero_le _))
   | mergeAbs hA₀ hA₁ hne hmerge _ _ _ _ _ =>
-    have hmerge := hmerge.toMergeAbs;
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact atMostOneOf_mergeAbs ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')) hA₀ hA₁ hne hmerge
-  | @clearAbs Ω_l A _ _ _ _ =>
+  | @clearAbs Ω_l A _ _ _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     rcases (atMostOneBorrowMut_iff).mp (huniqBorrow ℓ') with ⟨hcnt, hpair, habs, hcross⟩
     have hle := absSumCnt_removeAbs_le (Val.countBorrowMut ℓ') Ω_l.abs A.absId
     exact ⟨hcnt, hpair, Nat.le_trans hle habs, fun ⟨he, ha⟩ => hcross ⟨he, Nat.le_trans ha hle⟩⟩
-  | @freshMutLoan Ω_l Ω₁ h v ℓ τ u _ _ hlook hfreshLoan hupd hfreshAnon _ _ _ hnotInAbs =>
+  | @freshMutLoan Ω_l Ω₁ h v ℓ τ u hlook hfreshLoan hupd hfreshAnon _ _ hnotInAbs _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     have hadd := valStepAdditive_countBorrowMut ℓ'
@@ -1297,12 +1289,12 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
     · have hzero : (Val.loanMut ℓ τ).countBorrowMut ℓ' = 0 := rfl
       exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_move_to_set hadd
         hlook hupd huniq hzero hfreshAnon (by simp [Val.countBorrowMut, beq_false_of_ne hEq])
-  | freshSharedLoan hlook _ hupd _ huniq _ =>
+  | freshSharedLoan hlook _ hupd _ huniq _ _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_update_le (valStepAdditive_countBorrowMut ℓ')
       hlook hupd huniq (Nat.le_refl _)
-  | @reborrowMutBorrow Ω_l Ω₁ h ℓ₀ ℓ₁ v τ u _ _ hlook hfreshLoan hupd hfreshAnon _ _ huniq =>
+  | @reborrowMutBorrow Ω_l Ω₁ h ℓ₀ ℓ₁ v τ u hlook hfreshLoan hupd hfreshAnon _ huniq _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     have hadd := valStepAdditive_countBorrowMut ℓ'
@@ -1342,11 +1334,11 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
       · have h₁ := ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_update_le hadd hlook hupd huniq
           (by simp [Val.countBorrowMut, hEq, hEq₀])
         exact h₁.of_set_zero hfreshAnon (by simp [Val.countBorrowMut, hEq₀])
-  | freshSharedBorrow _ hfreshAnon =>
+  | freshSharedBorrow _ hfreshAnon _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_set_zero hfreshAnon rfl
-  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ _ huniq _ _ _ hrewSplits =>
+  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ huniq _ _ _ hrewSplits =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     have hadd := valStepAdditive_countBorrowMut ℓ'
@@ -1361,7 +1353,7 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
     rw [atMostOneBorrowMut_iff]
     exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_update_le (valStepAdditive_countBorrowMut ℓ')
       hlook hupd huniq (Nat.le_refl _)
-  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf _ hA hvals _ huniq =>
+  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf hA hvals _ huniq =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     rcases (atMostOneBorrowMut_iff).mp (huniqBorrow ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1377,7 +1369,7 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
         absSumCnt (Val.countBorrowMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | reborrowSharedBorrow hloan hpart _ _ hupd hrew _ _ _ huniq _ _ _ hrewSplits =>
+  | reborrowSharedBorrow hloan hpart _ _ hupd hrew _ _ huniq _ _ _ hrewSplits =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     have hadd := valStepAdditive_countBorrowMut ℓ'
@@ -1387,7 +1379,7 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
     have h₂ := rewriteBorrowShr_preserves_atMostOneOf hadd hrew h₁
     have h₃ := rewriteBorrowShrList_preserves_atMostOneOf hadd hrewSplits h₂
     exact h₃.of_pushAbs_zero (by simp [listSumCnt, Val.countBorrowMut, hvf])
-  | @absClearValue Ω_l A v pre suf _ hA _ hvals huniq =>
+  | @absClearValue Ω_l A v pre suf hA _ hvals huniq =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     rcases (atMostOneBorrowMut_iff).mp (huniqBorrow ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1402,7 +1394,7 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
         absSumCnt (Val.countBorrowMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @absDeconstructPair Ω_l A v₀ v₁ pre suf _ hA hvals _ _ huniq =>
+  | @absDeconstructPair Ω_l A v₀ v₁ pre suf hA hvals _ _ huniq =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     rcases (atMostOneBorrowMut_iff).mp (huniqBorrow ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1417,7 +1409,7 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
         absSumCnt (Val.countBorrowMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @absDeconstructSum Ω_l A w v τ pre suf _ hA hw hvals _ huniq =>
+  | @absDeconstructSum Ω_l A w v τ pre suf hA hw hvals _ huniq =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     rcases (atMostOneBorrowMut_iff).mp (huniqBorrow ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1433,7 +1425,7 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
         absSumCnt (Val.countBorrowMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @anonValue Ω_l u v _ _ hfreshAnon hclear =>
+  | @anonValue Ω_l u v hfreshAnon hclear =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     have hz : v.countBorrowMut ℓ' = 0 := by
@@ -1445,7 +1437,7 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
           ((Val.containsBorrowMut_iff_countBorrowMut_pos (v := v) (ℓ := ℓ')).mpr (by omega))
         rw [hf] at ht; cases ht
     exact ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')).of_set_zero hfreshAnon hz
-  | @absPerm Ω_l A vals' _ hA hperm huniq =>
+  | @absPerm Ω_l A vals' hA hperm huniq =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     rcases (atMostOneBorrowMut_iff).mp (huniqBorrow ℓ') with ⟨hcnt, hpair, habs, hcross⟩
@@ -1456,7 +1448,7 @@ theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.E
         absSumCnt (Val.countBorrowMut ℓ') Ω_l.abs := by
       simp only [State.updateAbsVals]; omega
     exact ⟨hcnt, hpair, by omega, fun ⟨he, ha⟩ => hcross ⟨he, by omega⟩⟩
-  | @substLoan Ω_l ℓ_new ℓ_old _ hfresh _ =>
+  | @substLoan Ω_l ℓ_new ℓ_old hfresh _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     by_cases hEq_new : ℓ' = ℓ_new
@@ -2048,20 +2040,18 @@ private theorem State.containsLoanMut_substLoan {Ω : State} {ℓ_new ℓ_old �
     simp only [RegionAbs.substLoan, RegionAbs.containsLoanMut, List.any_map, List.any_eq_true]
     exact ⟨v, hv, Val.containsLoanMut_substLoan hc⟩
 
-theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (h : Ω_l.NoStackedLoanShr) : Ω_r.NoStackedLoanShr := by
+theorem StateRelCore.preserves_noStackedLoanShr {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (h : Ω_l.NoStackedLoanShr) : Ω_r.NoStackedLoanShr := by
   induction hrel with
   | refl => exact h
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ h)
-  | toSymbolic _ _ _ hupd _ _ _ _ =>
+  | toSymbolic _ _ _ hupd _ _ _ =>
     exact h.of_update hupd rfl (Or.inl rfl)
-  | moveValue hlook _ _ _ hupd _ _ _ =>
+  | moveValue hlook _ _ _ hupd _ _ _ _ =>
     exact (h.of_update hupd rfl (Or.inl rfl)).set _ (h.of_lookup hlook)
   | toAbs hlook hto _ _ =>
-    have hto := hto.toToAbs;
     exact (h.erase _).pushAbsList (hto.noStackedLoanShr (h.1 (.unnamed _) _ hlook))
-  | @mergeAbs Ω_l A₀ A₁ A _ _ hA₀ hA₁ _ hmerge _ _ _ _ _ =>
-    have hmerge := hmerge.toMergeAbs;
+  | @mergeAbs Ω_l A₀ A₁ A hA₀ hA₁ _ hmerge _ _ _ _ _ =>
     exact ((h.removeAbs _).removeAbs _).pushAbs A
       (hmerge.noStackedLoanShr (h.2 A₀ (List.mem_of_find?_eq_some hA₀))
         (h.2 A₁ (List.mem_of_find?_eq_some hA₁)))
@@ -2069,7 +2059,7 @@ theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.
     exact h.removeAbs _
   | freshMutLoan hlook _ hupd _ _ _ _ _ =>
     exact (h.of_update hupd rfl (Or.inl rfl)).set _ (by simpa [Val.noStackedLoanShr] using h.of_lookup hlook)
-  | @freshSharedLoan Ω_l Ω_r h_l v ℓ _ hlook _ hupd hnotLoanShr _ hnotStepShr =>
+  | @freshSharedLoan Ω_l Ω_r h_l v ℓ hlook _ hupd hnotLoanShr _ hnotStepShr =>
     have hv_ns : v.noStackedLoanShr = Bool.true := h.of_lookup hlook
     have hv_out : v.outerLoanShr?.isNone = Bool.true :=
       Val.outerLoanShr?_isNone_iff.mpr hnotLoanShr
@@ -2077,9 +2067,9 @@ theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.
   | reborrowMutBorrow hlook _ hupd _ _ _ _ =>
     have hv_ns : (Val.borrowMut _ _).noStackedLoanShr = Bool.true := h.of_lookup hlook
     exact (h.of_update hupd hv_ns (Or.inl rfl)).set _ rfl
-  | freshSharedBorrow _ _ =>
+  | freshSharedBorrow _ _ _ =>
     exact h.set _ rfl
-  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ _ _ _ _ _ hrewSplits =>
+  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ _ _ _ _ hrewSplits =>
     have hl_ns := h.of_lookup hlook
     simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hl_ns
     obtain ⟨h_step, hvk_ns, hvf_ns⟩ := hpart.outerLoanShr?_isNone_of_isNone hl_ns.2
@@ -2097,7 +2087,7 @@ theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.
     have hl_ns := h.of_lookup hlook
     simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hl_ns
     exact h.of_update hupd hl_ns.2 (Or.inr (h.ne_step_loanShr_of_lookup_loanShr hlook))
-  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf _ hA hvals _ _ =>
+  | @absEndDupSharedBorrow Ω_l A ℓ τ₁ τ₂ pre suf hA hvals _ _ =>
     have hA_ns := h.2 A (List.mem_of_find?_eq_some hA)
     refine h.updateAbsVals A.absId _ ?_
     intro u hu
@@ -2106,7 +2096,7 @@ theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.
       · exact hA_ns u (by rw [hvals]; exact List.mem_append_left _ (List.mem_append_left _ hp))
       · simp only [List.mem_singleton] at hb; subst hb; rfl
     · exact hA_ns u (by rw [hvals]; exact List.mem_append_right _ hs)
-  | reborrowSharedBorrow hlook hpart _ _ hupd hrew _ _ _ _ _ _ _ hrewSplits =>
+  | reborrowSharedBorrow hlook hpart _ _ hupd hrew _ _ _ _ _ _ hrewSplits =>
     have hl_ns := h.of_lookup hlook
     simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hl_ns
     obtain ⟨h_step, hvk_ns, hvf_ns⟩ := hpart.outerLoanShr?_isNone_of_isNone hl_ns.2
@@ -2120,14 +2110,14 @@ theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.
     rcases hu with rfl | rfl
     · rfl
     · simp [Val.noStackedLoanShr, hvf_out, hvf_ns]
-  | @absClearValue Ω_l A v pre suf _ hA _ hvals _ =>
+  | @absClearValue Ω_l A v pre suf hA _ hvals _ =>
     have hA_ns := h.2 A (List.mem_of_find?_eq_some hA)
     refine h.updateAbsVals A.absId _ ?_
     intro u hu
     rcases List.mem_append.mp hu with hp | hs
     · exact hA_ns u (by rw [hvals]; exact List.mem_append_left _ (List.mem_append_left _ hp))
     · exact hA_ns u (by rw [hvals]; exact List.mem_append_right _ hs)
-  | @absDeconstructPair Ω_l A v₀ v₁ pre suf _ hA hvals _ _ _ =>
+  | @absDeconstructPair Ω_l A v₀ v₁ pre suf hA hvals _ _ _ =>
     have hA_ns := h.2 A (List.mem_of_find?_eq_some hA)
     have hp_ns := hA_ns (.pair v₀ v₁) (by rw [hvals]; simp)
     simp only [Val.noStackedLoanShr, Bool.and_eq_true] at hp_ns
@@ -2141,7 +2131,7 @@ theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.
         · exact hp_ns.1
         · exact hp_ns.2
     · exact hA_ns u (by rw [hvals]; exact List.mem_append_right _ hs)
-  | @absDeconstructSum Ω_l A w v τ pre suf _ hA hw hvals _ _ =>
+  | @absDeconstructSum Ω_l A w v τ pre suf hA hw hvals _ _ =>
     have hA_ns := h.2 A (List.mem_of_find?_eq_some hA)
     have hw_ns := hA_ns w (by rw [hvals]; simp)
     have hv_ns : v.noStackedLoanShr = Bool.true := by
@@ -2153,7 +2143,7 @@ theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.
       · exact hA_ns u (by rw [hvals]; exact List.mem_append_left _ (List.mem_append_left _ hp))
       · simp only [List.mem_singleton] at hv'; subst hv'; exact hv_ns
     · exact hA_ns u (by rw [hvals]; exact List.mem_append_right _ hs)
-  | @anonValue Ω_l u v _ _ _ hclear =>
+  | @anonValue Ω_l u v hfreshAnon hclear =>
     have hz_shr : ∀ ℓ, v.treeSum (fLoanShr ℓ) = 0 := by
       intro ℓ
       have hf := val_containsLoan_false_of_isAnonClearable hclear ℓ
@@ -2163,7 +2153,7 @@ theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.
         | succ _ => rw [(Val.containsLoanShr_iff_treeSum_pos ℓ v).mpr (by omega)] at hs; cases hs
       · rw [Val.containsLoan_of_containsLoanShr hs] at hf; cases hf
     exact h.set _ (Val.noStackedLoanShr_of_treeSum_fLoanShr_zero hz_shr).2
-  | @absPerm Ω_l A vals' _ hA hperm _ =>
+  | @absPerm Ω_l A vals' hA hperm _ =>
     have hA_ns := h.2 A (List.mem_of_find?_eq_some hA)
     exact h.updateAbsVals A.absId vals' (fun u hu => hA_ns u (hperm.symm.subset hu))
   | substLoan _ _ =>
@@ -2174,14 +2164,14 @@ theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.
     exact h.of_update hupd (by rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl)
       (Or.inl (by rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl))
 
-theorem StateRelHLLC.preserves_envIsEnvVal {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (h : Ω_l.EnvIsEnvVal) : Ω_r.EnvIsEnvVal := by
+theorem StateRelCore.preserves_envIsEnvVal {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (h : Ω_l.EnvIsEnvVal) : Ω_r.EnvIsEnvVal := by
   induction hrel with
   | refl => exact h
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ h)
-  | toSymbolic _ _ _ hupd _ _ _ _ =>
+  | toSymbolic _ _ _ hupd _ _ _ =>
     exact h.of_update hupd (fun _ => rfl)
-  | moveValue hlook _ _ hnotInAbs hupd _ _ _ =>
+  | moveValue hlook _ _ hnotInAbs hupd _ _ _ _ =>
     exact (h.of_update hupd (fun _ => rfl)).set _ (h.of_lookup hlook hnotInAbs)
   | toAbs =>
     exact (h.erase _).pushAbsList _
@@ -2189,22 +2179,22 @@ theorem StateRelHLLC.preserves_envIsEnvVal {Ω_l Ω_r : State} {k e : HLLC.Expr}
     exact ((h.removeAbs _).removeAbs _).pushAbs _
   | clearAbs =>
     exact h.removeAbs _
-  | freshMutLoan hlook _ hupd _ _ _ _ hnotInAbs =>
+  | freshMutLoan hlook _ hupd _ _ _ hnotInAbs _ =>
     exact (h.of_update hupd (fun _ => rfl)).set _ (by simpa [Val.isEnvVal] using h.of_lookup hlook hnotInAbs)
-  | freshSharedLoan hlook _ hupd _ _ _ =>
+  | freshSharedLoan hlook _ hupd _ _ _ _ =>
     exact h.of_update hupd (fun hna => by simpa [Val.isEnvVal] using h.of_lookup hlook hna)
   | reborrowMutBorrow hlook _ hupd _ _ _ _ =>
     exact (h.of_update hupd (fun hna => by simpa [Val.isEnvVal] using h.of_lookup hlook hna)).set _ rfl
   | freshSharedBorrow =>
     exact h.set _ rfl
-  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ _ _ _ _ _ hrewSplits =>
+  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ _ _ _ _ hrewSplits =>
     have h₁ := h.of_update hupd (fun _ => by simp [Val.isEnvVal, hpart.isEnvVal.2])
     exact (hrewSplits.preserves_envIsEnvVal (hrew.preserves_envIsEnvVal h₁)).pushAbs _
   | absEndSharedLoan hinAbs _ _ hupd _ _ =>
     exact h.of_update hupd (fun hna => by rw [hinAbs] at hna; cases hna)
   | absEndDupSharedBorrow =>
     exact h.updateAbsVals _ _
-  | reborrowSharedBorrow hlook hpart _ _ hupd hrew _ _ _ _ _ _ _ hrewSplits =>
+  | reborrowSharedBorrow hlook hpart _ _ hupd hrew _ _ _ _ _ _ hrewSplits =>
     have h₁ := h.of_update hupd (fun _ => by simp [Val.isEnvVal, hpart.isEnvVal.1])
     exact (hrewSplits.preserves_envIsEnvVal (hrew.preserves_envIsEnvVal h₁)).pushAbs _
   | absClearValue =>
@@ -2614,18 +2604,18 @@ private theorem reborrow_shared_badShr_setup {Ω₀ : State} {h_loan : Hole} {�
         obtain ⟨hbk, hbf⟩ := sharedReborrowVal_badBorrowShrResTy_zero hpart (hv_b0 ℓ _ hz_b)
         exact ⟨hz_l, hz_b, hlk, hlf, hbk, hbf⟩
 
-theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hslt : Ω_l.SharedLoansTyped) :
+theorem StateRelCore.preserves_sharedLoansTyped {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hslt : Ω_l.SharedLoansTyped) :
     Ω_r.SharedLoansTyped := by
   induction hrel with
   | refl => exact hslt
   | trans h₁ _ ih₁ ih₂ => exact ih₂ (h₁.preserves_allUniqueAbs hall) (ih₁ hall hslt)
-  | @toSymbolic Ω₀ Ω₁ h v σ τ _ _ hlook _ _ hupd _ _ hty huniq =>
+  | @toSymbolic Ω₀ Ω₁ h v σ τ hlook _ _ hupd _ hty huniq =>
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq
         (Or.inr (by simp [Val.ty, hty, EqUpToRegions.refl])) (Nat.zero_le _),
       hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook hupd huniq (Nat.zero_le _)⟩
-  | @moveValue Ω₀ Ω₁ h v u τ _ _ hlook _ _ hnotInAbs hupd _ _ _ _ hty =>
+  | @moveValue Ω₀ Ω₁ h v u τ hlook _ _ hnotInAbs hupd _ _ _ hty =>
     have huniq := Hole.uniqueAbsIn_of_insideAbs_false (Ω := Ω₀) hnotInAbs
     have hty_v : EqUpToRegions v.ty τ := eqUpToRegions_eraseRegions_left_iff.mp hty
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
@@ -2635,21 +2625,19 @@ theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.
       IsZeroOf.not_of_lookup_pos (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook huniq (by omega) hzb
     exact ⟨τ_ref, (isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq (Or.inr hty_v) (Nat.zero_le _)).of_set_zero_general _ hvl,
       (hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook hupd huniq (Nat.zero_le _)).of_set_zero_general _ hvb⟩
-  | @toAbs Ω₀ u v As _ _ hlook hto _ _ =>
-    have hto := hto.toToAbs;
+  | @toAbs Ω₀ u v As hlook hto _ _ =>
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     obtain ⟨hl_le, hb_le⟩ := toAbs_badShr_le ℓ τ_ref hto
     have hvl := hzl.1 (.unnamed u) v hlook; have hvb := hzb.1 (.unnamed u) v hlook
     exact ⟨τ_ref, (hzl.of_erase _).of_pushAbsList_zero (by omega),
       (hzb.of_erase _).of_pushAbsList_zero (by omega)⟩
   | mergeAbs hA₀ hA₁ hne hmerge =>
-    have hmerge := hmerge.toMergeAbs;
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, hzl.of_mergeAbs hA₀ hA₁ hne hmerge, hzb.of_mergeAbs hA₀ hA₁ hne hmerge⟩
   | @clearAbs _ A =>
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, hzl.of_removeAbs A.absId, hzb.of_removeAbs A.absId⟩
-  | @freshMutLoan Ω₀ Ω₁ h v ℓ₀ τ u _ _ hlook _ hupd _ _ _ hnotInShr hnotInAbs =>
+  | @freshMutLoan Ω₀ Ω₁ h v ℓ₀ τ u hlook _ hupd _ _ hnotInShr hnotInAbs =>
     have huniq := Hole.uniqueAbsIn_of_insideAbs_false (Ω := Ω₀) hnotInAbs
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     have hvl : v.badLoanShrTy ℓ τ_ref = 0 := Classical.byContradiction fun hnz =>
@@ -2658,7 +2646,7 @@ theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.
       IsZeroOf.not_of_lookup_pos (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook huniq (by omega) hzb
     exact ⟨τ_ref, (isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq (Or.inl hnotInShr) (Nat.zero_le _)).of_set_zero_general _ hvl,
       (hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook hupd huniq (Nat.zero_le _)).of_set_zero_general _ hvb⟩
-  | @freshSharedLoan Ω₀ Ω₁ h v ℓ₀ _ hlook hfreshLoan hupd _ huniq =>
+  | @freshSharedLoan Ω₀ Ω₁ h v ℓ₀ hlook hfreshLoan hupd _ huniq =>
     intro ℓ; by_cases hEq : ℓ = ℓ₀
     · subst hEq; obtain ⟨hzl, hzb⟩ := isZeroOf_badShr_of_freshLoan hfreshLoan v.ty
       exact ⟨v.ty, isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq (Or.inr (.refl _))
@@ -2668,11 +2656,11 @@ theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.
       exact ⟨τ_ref, isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq (Or.inr (.refl _))
           (by simp [Val.badLoanShrTy, beq_false_of_ne hEq]),
         hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook hupd huniq (Nat.le_refl _)⟩
-  | reborrowMutBorrow hlook _ hupd _ _ _ huniq =>
+  | reborrowMutBorrow hlook _ hupd _ _ huniq _ =>
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, (isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq (Or.inr (.refl _)) (Nat.le_refl _)).of_set_zero_general _ rfl,
       (hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook hupd huniq (Nat.le_refl _)).of_set_zero_general _ rfl⟩
-  | @freshSharedBorrow Ω₀ h ℓ₀ v u τ _ _ hlook _ _ hty =>
+  | @freshSharedBorrow Ω₀ h ℓ₀ v u τ hlook _ hty =>
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     refine ⟨τ_ref, hzl.of_set_zero_general _ rfl, hzb.of_set_zero_general _ ?_⟩
     by_cases hEq : ℓ = ℓ₀
@@ -2680,7 +2668,7 @@ theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.
       have hty_ref := hty.symm.trans (eqUpToRegions_of_isZeroOf_badLoanShrTy hzl (hole_uniqueAbsIn_of_allUniqueAbs' hall h) hlook)
       simp [Val.badBorrowShrResTy, hty_ref]
     · simp [Val.badBorrowShrResTy, beq_false_of_ne hEq]
-  | @reborrowSharedLoan Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions _ _ hlook hpart hfreshLoan _ hupd _ hrew _ _ _ _ huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
+  | @reborrowSharedLoan Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions hlook hpart hfreshLoan _ hupd _ hrew _ _ _ huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     obtain ⟨τ_map, hτ₁₀, hty₀, hpair, hsetup⟩ :=
       reborrow_shared_badShr_setup hlook hpart hfreshLoan huniq hfreshSplits hneSplits hnodupSplits hslt
     have h₁ : ∀ ℓ, IsZeroOf (Val.badLoanShrTy ℓ (τ_map ℓ)) Ω₁ ∧ IsZeroOf (Val.badBorrowShrResTy ℓ (τ_map ℓ)) Ω₁ := by
@@ -2716,12 +2704,12 @@ theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.
     exact ⟨τ_ref, isZeroOf_badLoanShrTy_of_update_le hzl hlook hupd huniq (Or.inr (.refl _))
         (by simp only [Val.badLoanShrTy]; omega),
       hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook hupd huniq (Nat.le_refl _)⟩
-  | @absEndDupSharedBorrow Ω₀ A ℓ₀ τ₁ τ₂ pre suf _ hA hvals _ huniq =>
+  | @absEndDupSharedBorrow Ω₀ A ℓ₀ τ₁ τ₂ pre suf hA hvals _ huniq =>
     have hnil : ∀ f, listSumCnt f [] = 0 := fun _ => rfl
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, hzl.of_updateAbsVals_le hA huniq (by rw [hvals]; simp only [listSumCnt_append, listSumCnt_cons, hnil]; omega),
       hzb.of_updateAbsVals_le hA huniq (by rw [hvals]; simp only [listSumCnt_append, listSumCnt_cons, hnil]; omega)⟩
-  | @reborrowSharedBorrow Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions _ _ hlook hpart hfreshLoan _ hupd hrew _ _ _ huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
+  | @reborrowSharedBorrow Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions hlook hpart hfreshLoan _ hupd hrew _ _ huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     obtain ⟨τ_map, hτ₁₀, hty₀, hpair, hsetup⟩ :=
       reborrow_shared_badShr_setup hlook hpart hfreshLoan huniq hfreshSplits hneSplits hnodupSplits hslt
     have h₁ : ∀ ℓ, IsZeroOf (Val.badLoanShrTy ℓ (τ_map ℓ)) Ω₁ ∧ IsZeroOf (Val.badBorrowShrResTy ℓ (τ_map ℓ)) Ω₁ := by
@@ -2768,7 +2756,7 @@ theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.
     refine ⟨τ_ref, hzl.of_updateAbsVals_le hA huniq ?_, hzb.of_updateAbsVals_le hA huniq ?_⟩
     · rcases hw with rfl | rfl <;> (rw [hvals]; simp only [listSumCnt_append, listSumCnt_cons, hnil, Val.badLoanShrTy]; omega)
     · rcases hw with rfl | rfl <;> (rw [hvals]; simp only [listSumCnt_append, listSumCnt_cons, hnil, Val.badBorrowShrResTy]; omega)
-  | @anonValue _ u v _ _ _ hclear =>
+  | @anonValue _ u v hfreshAnon hclear =>
     have hzero : ∀ ℓ, v.countLoanShr ℓ = 0 ∧ v.countBorrowShrRes ℓ = 0 := fun ℓ => by
       have hf := val_containsLoan_false_of_isAnonClearable hclear ℓ
       refine ⟨?_, ?_⟩
@@ -2797,7 +2785,7 @@ theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.
     intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hslt ℓ
     exact ⟨τ_ref, hzl.of_updateAbsVals_le hA huniq (hperm_le _ hperm),
       hzb.of_updateAbsVals_le hA huniq (hperm_le _ hperm)⟩
-  | @substLoan Ω₀ ℓ_new ℓ_old _ hfresh _ =>
+  | @substLoan Ω₀ ℓ_new ℓ_old hfresh _ =>
     have hmem_z : ∀ (cnt : Val → Nat), IsZeroOf cnt Ω₀ → ∀ A ∈ Ω₀.abs, ∀ w ∈ A.vals, cnt w = 0 := by
       intro cnt hz A hA w hw
       have hAs : ∀ As, absSumCnt cnt As = 0 → ∀ B ∈ As, ∀ u ∈ B.vals, cnt u = 0 := by
@@ -2876,8 +2864,8 @@ theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.
       hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook hupd huniq
         (by rcases hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [Val.badBorrowShrResTy, hdec])⟩
 
-private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hΩ : Ω_l.WF) :
+private theorem StateRelCore.preserves_borrowHasLoan {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (hΩ : Ω_l.WF) :
     Ω_r.BorrowShrResHasLoan ∧ Ω_r.BorrowMutHasLoan := by
   induction hrel with
   | refl =>
@@ -2893,7 +2881,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
       h₁.preserves_noStackedLoanShr hΩ.noStackedLoanShr,
       h₁.preserves_envIsEnvVal hΩ.envIsEnvVal,
       h₁.preserves_sharedLoansTyped hΩ.allUniqueAbs hΩ.sharedLoansTyped⟩
-  | @toSymbolic Ω₀ Ω₁ h v σ τ _ _ hlook hplain _ hupd _ _ _ huniq =>
+  | @toSymbolic Ω₀ Ω₁ h v σ τ hlook hplain _ hupd _ _ huniq =>
     have hv_noloan : ∀ ℓ, v.treeSum (fLoanShr ℓ) = 0 ∧ v.treeSum (fLoanMut ℓ) = 0 := by
       intro ℓ
       have hc := Val.containsLoan_false_of_isPlainVal hplain ℓ
@@ -2923,7 +2911,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
         rw [State.containsLoanMut_iff_anyValTree] at hlm₀ ⊢
         exact State.AnyValTree.to_update_le hlook hupd huniq (by rw [(hv_noloan ℓ).2]; omega) hlm₀
       · simp [Val.treeSum, fBorMut] at hpos
-  | @moveValue Ω₀ Ω₁ h v u τ _ _ hlook _ _ hnotInAbs hupd hfresh _ _ =>
+  | @moveValue Ω₀ Ω₁ h v u τ hlook _ _ hnotInAbs hupd hfresh _ _ _ =>
     have huniq := Hole.uniqueAbsIn_of_insideAbs_false (Ω := Ω₀) hnotInAbs
     have hpull : ∀ f, (∀ τ', f (.bot τ') = 0) → (Ω₁.set (.unnamed u) v).AnyValTree f → Ω₀.AnyValTree f := by
       intro f hbot hany
@@ -2948,8 +2936,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
         ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr (hpull _ (fun _ => rfl) hbm))
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (hpush _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @toAbs Ω₀ u v As _ _ hlook hto _ _ =>
-    have hto := hto.toToAbs;
+  | @toAbs Ω₀ u v As hlook hto _ _ =>
     have hpull : ∀ f, (∀ τ, f (.ignored τ) = 0) →
         ((Ω₀.erase (.unnamed u)).pushAbsList As).AnyValTree f → Ω₀.AnyValTree f := by
       intro f hign hany
@@ -2988,8 +2975,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (hpush _ ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl, fun _ => rfl⟩
           ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @mergeAbs Ω₀ A₀ A₁ A _ _ hA₀ hA₁ hne hmerge huniq₀ huniq₁ _ _ hnoDupMut =>
-    have hmerge := hmerge.toMergeAbs;
+  | @mergeAbs Ω₀ A₀ A₁ A hA₀ hA₁ hne hmerge huniq₀ huniq₁ _ _ hnoDupMut =>
     let Ω_rem := (Ω₀.removeAbs A₀.absId).removeAbs A₁.absId
     have hA₁_rem : (Ω₀.removeAbs A₀.absId).findAbs? A₁.absId = some A₁ := by
       rw [State.findAbs?_removeAbs_ne Ω₀ hne.symm, hA₁]
@@ -3051,7 +3037,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
             rcases hB with hold | rfl
             · exact hfresh_rem (Or.inr ⟨B, hold, hBw⟩)
             · rw [hA_no] at hBw; cases hBw
-  | @clearAbs Ω₀ A _ hA hempty huniq =>
+  | @clearAbs Ω₀ A hA hempty huniq =>
     have hpull : ∀ f, (Ω₀.removeAbs A.absId).AnyValTree f → Ω₀.AnyValTree f := by
       intro f hany
       rcases hany with hE | ⟨B, hB, w, hw, hpos⟩
@@ -3071,7 +3057,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
         (hpull _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp hbm)))
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (hpush _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @freshMutLoan Ω₀ Ω₁ h v ℓ₀ τ u _ _ hlook _ hupd hfreshAnon _ _ _ hnotInAbs =>
+  | @freshMutLoan Ω₀ Ω₁ h v ℓ₀ τ u hlook _ hupd hfreshAnon _ _ hnotInAbs _ =>
     have huniq := Hole.uniqueAbsIn_of_insideAbs_false (Ω := Ω₀) hnotInAbs
     have hpush_loan : ∀ f, (f (.borrowMut ℓ₀ .unit) = 0) →
         Ω₀.AnyValTree f → (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ v)).AnyValTree f := by
@@ -3108,7 +3094,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
         have hlm₀ := hΩ.borrowMutHasLoan ℓ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr hbm₀)
         exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
           (hpush_loan _ rfl ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @freshSharedLoan Ω₀ Ω₁ h v ℓ₀ _ hlook _ hupd _ huniq _ =>
+  | @freshSharedLoan Ω₀ Ω₁ h v ℓ₀ hlook _ hupd _ huniq _ _ =>
     refine ⟨fun ℓ hbsr => ?_, fun ℓ hbm => ?_⟩
     · rw [State.containsBorrowShrRes_iff_anyValTree] at hbsr
       have hbsr₀ : Ω₀.AnyValTree (fBorShrRes ℓ) := by
@@ -3128,7 +3114,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
       have hlm₀ := hΩ.borrowMutHasLoan ℓ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr hbm₀)
       rw [State.containsLoanMut_iff_anyValTree] at hlm₀ ⊢
       exact State.AnyValTree.to_update_le hlook hupd huniq (by simp only [Val.treeSum]; omega) hlm₀
-  | @reborrowMutBorrow Ω₀ Ω₁ h ℓ₀ ℓ₁ v τ u _ _ hlook _ hupd hfreshAnon _ _ huniq =>
+  | @reborrowMutBorrow Ω₀ Ω₁ h ℓ₀ ℓ₁ v τ u hlook _ hupd hfreshAnon _ huniq _ =>
     have hpush_loan : ∀ f, (∀ ℓ', f (.borrowMut ℓ' .unit) = 0) →
         Ω₀.AnyValTree f → (Ω₁.set (.unnamed u) (.borrowMut ℓ₀ (.loanMut ℓ₁ τ))).AnyValTree f := by
       intro f hbm0 hany
@@ -3164,7 +3150,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
         have hlm₀ := hΩ.borrowMutHasLoan ℓ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr hbm₀)
         exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
           (hpush_loan _ (fun _ => rfl) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @freshSharedBorrow Ω₀ h ℓ₀ v u τ _ _ hlook hfreshAnon _ hty =>
+  | @freshSharedBorrow Ω₀ h ℓ₀ v u τ hlook hfreshAnon hty =>
     have hloan₀ : Ω₀.containsLoanShr ℓ₀ :=
       (State.containsLoanShr_iff_anyValTree _ ℓ₀).mpr
         (State.AnyValTree.of_lookup hlook (by simp [Val.treeSum, fLoanShr]))
@@ -3183,7 +3169,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
       · rename_i hEq; exact eq_of_beq hEq ▸ hloan₀
       · omega
     exact ⟨hwf_r.borrowShrResHasLoan, hwf_r.borrowMutHasLoan⟩
-  | @reborrowSharedLoan Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions _ _ hlook hpart _ _ hupd _ hrew _ _ _ _ huniq hfreshSplits _ _ hrewSplits =>
+  | @reborrowSharedLoan Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions hlook hpart _ _ hupd _ hrew _ _ _ huniq hfreshSplits _ _ hrewSplits =>
     let A_new : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] }
     have hA_mem : A_new ∈ (Ω₃.pushAbs A_new).abs :=
       List.mem_append_right _ (List.mem_singleton.mpr rfl)
@@ -3277,7 +3263,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (State.AnyValTree.to_pushAbs A_new
           (hrewSplits.to_anyValTree (fun _ _ => rfl) (hrew.to_anyValTree (fun _ _ => rfl) (fun _ _ => rfl) h₁)))
-  | @absEndSharedLoan Ω₀ Ω₁ h ℓ₀ v _ _ hlook hnoBor hupd _ huniq =>
+  | @absEndSharedLoan Ω₀ Ω₁ h ℓ₀ v _ hlook hnoBor hupd _ huniq =>
     have hpull : ∀ f, Ω₁.AnyValTree f → Ω₀.AnyValTree f := by
       intro f hany
       rcases State.AnyValTree.of_update hupd hany with h₀ | hv
@@ -3296,7 +3282,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
       have hlm₀ := (State.containsLoanMut_iff_anyValTree _ ℓ).mp (hΩ.borrowMutHasLoan ℓ hbm₀)
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (State.AnyValTree.to_update_le hlook hupd huniq (by simp [Val.treeSum, fLoanMut]) hlm₀)
-  | @absEndDupSharedBorrow Ω₀ A ℓ₀ τ₁ τ₂ pre suf _ hA hvals _ huniq =>
+  | @absEndDupSharedBorrow Ω₀ A ℓ₀ τ₁ τ₂ pre suf hA hvals _ huniq =>
     have hpull : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ [.borrowShr ℓ₀ τ₁] ++ suf)).AnyValTree f → Ω₀.AnyValTree f :=
       fun _ => State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
         rw [hvals]
@@ -3325,7 +3311,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
         (hpull _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp hbm)))
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (hpush _ (fun _ _ => rfl) ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @reborrowSharedBorrow Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions _ _ hlook hpart _ _ hupd hrew _ _ _ huniq hfreshSplits _ _ hrewSplits =>
+  | @reborrowSharedBorrow Ω₀ Ω₁ Ω₂ Ω₃ h_loan ℓ₀ ℓ₁ v v_keep v_fresh splits absId regions hlook hpart _ _ hupd hrew _ _ huniq hfreshSplits _ _ hrewSplits =>
     let A_new : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] }
     have hA_mem : A_new ∈ (Ω₃.pushAbs A_new).abs :=
       List.mem_append_right _ (List.mem_singleton.mpr rfl)
@@ -3419,7 +3405,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (State.AnyValTree.to_pushAbs A_new
           (hrewSplits.to_anyValTree (fun _ _ => rfl) (hrew.to_anyValTree (fun _ _ => rfl) h₁)))
-  | @absClearValue Ω₀ A v pre suf _ hA hplain hvals huniq =>
+  | @absClearValue Ω₀ A v pre suf hA hplain hvals huniq =>
     have hpull : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ suf)).AnyValTree f → Ω₀.AnyValTree f :=
       fun _ => State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
         rw [hvals]
@@ -3449,7 +3435,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (hpush _ ⟨fun _ => rfl, fun _ => rfl, fun _ _ => rfl, fun _ => rfl⟩
           ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @absDeconstructPair Ω₀ A v₀ v₁ pre suf _ hA hvals _ _ huniq =>
+  | @absDeconstructPair Ω₀ A v₀ v₁ pre suf hA hvals _ _ huniq =>
     have hpull : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ [v₀, v₁] ++ suf)).AnyValTree f → Ω₀.AnyValTree f :=
       fun _ => State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
         rw [hvals]
@@ -3484,7 +3470,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
         (hpull _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp hbm)))
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (hpush _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @absDeconstructSum Ω₀ A w v τ pre suf _ hA hw hvals _ huniq =>
+  | @absDeconstructSum Ω₀ A w v τ pre suf hA hw hvals _ huniq =>
     have hpull : ∀ f, (Ω₀.updateAbsVals A.absId (pre ++ [v] ++ suf)).AnyValTree f → Ω₀.AnyValTree f :=
       fun _ => State.AnyValTree.of_updateAbsVals hA fun u hu hpos => by
         rw [hvals]
@@ -3514,7 +3500,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
         (hpull _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp hbm)))
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (hpush _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @anonValue Ω₀ u v _ _ hfreshAnon hclear =>
+  | @anonValue Ω₀ u v hfreshAnon hclear =>
     refine ⟨fun ℓ hbsr => ?_, fun ℓ hbm => ?_⟩
     · have hbsr₀ : Ω₀.containsBorrowShrRes ℓ := by
         rcases hbsr with ⟨id', w, hid', hc⟩ | hA
@@ -3538,7 +3524,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (State.AnyValTree.to_set_of_none v hfreshAnon
           ((State.containsLoanMut_iff_anyValTree _ ℓ).mp (hΩ.borrowMutHasLoan ℓ hbm₀)))
-  | @absPerm Ω₀ A vals' _ hA hperm huniq =>
+  | @absPerm Ω₀ A vals' hA hperm huniq =>
     have hpull : ∀ f, (Ω₀.updateAbsVals A.absId vals').AnyValTree f → Ω₀.AnyValTree f :=
       fun _ => State.AnyValTree.of_updateAbsVals hA fun u hu hpos => ⟨u, hperm.symm.subset hu, hpos⟩
     have hpush : ∀ f, Ω₀.AnyValTree f → (Ω₀.updateAbsVals A.absId vals').AnyValTree f :=
@@ -3552,7 +3538,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
         (hpull _ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp hbm)))
       exact (State.containsLoanMut_iff_anyValTree _ ℓ).mpr
         (hpush _ ((State.containsLoanMut_iff_anyValTree _ ℓ).mp hlm₀))
-  | @substLoan Ω₀ ℓ_new ℓ_old _ _ _ =>
+  | @substLoan Ω₀ ℓ_new ℓ_old _ _ =>
     refine ⟨fun ℓ hbsr => ?_, fun ℓ hbm => ?_⟩
     · rcases State.substLoan_containsBorrowShrRes_imp hbsr with ⟨rfl, hbsr_old⟩ | ⟨hne, hbsr_l⟩
       · simpa using State.containsLoanShr_substLoan (ℓ_new := ℓ) (ℓ_old := ℓ_old)
@@ -3580,7 +3566,7 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
             ((State.containsLoanMut_iff_anyValTree _ ℓ).mp
               (hΩ.borrowMutHasLoan ℓ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr hbm₀))))
       · simp [Val.treeSum, fBorMut] at hpos
-  | @borrowCongr Ω₀ _ _ _ _ _ _ _ _ hv hlook hupd _ huniq =>
+  | @borrowCongr Ω₀ _ _ _ _ _ _ _ hv hlook hupd _ huniq =>
     refine ⟨fun ℓ hbsr => ?_, fun ℓ hbm => ?_⟩
     · rw [State.containsBorrowShrRes_iff_anyValTree] at hbsr
       have hbsr₀ : Ω₀.AnyValTree (fBorShrRes ℓ) := by
@@ -3601,17 +3587,17 @@ private theorem StateRelHLLC.preserves_borrowHasLoan {Ω_l Ω_r : State} {k e : 
               (hΩ.borrowMutHasLoan ℓ ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr hbm₀))))
       · rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> simp [Val.treeSum, fBorMut] at hpos
 
-theorem StateRelHLLC.preserves_borrowShrResHasLoan {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hΩ : Ω_l.WF) : Ω_r.BorrowShrResHasLoan :=
+theorem StateRelCore.preserves_borrowShrResHasLoan {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (hΩ : Ω_l.WF) : Ω_r.BorrowShrResHasLoan :=
   (hrel.preserves_borrowHasLoan hΩ).1
 
-theorem StateRelHLLC.preserves_borrowMutHasLoan {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hΩ : Ω_l.WF) : Ω_r.BorrowMutHasLoan :=
+theorem StateRelCore.preserves_borrowMutHasLoan {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (hΩ : Ω_l.WF) : Ω_r.BorrowMutHasLoan :=
   (hrel.preserves_borrowHasLoan hΩ).2
 
-/-- Forward preservation of `State.WF` under refinement `StateRel`. -/
-theorem StateRelHLLC.preserves_wf {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hΩ : Ω_l.WF) : Ω_r.WF :=
+/-- Forward preservation of `State.WF` under unguarded refinement `StateRelCore`. -/
+theorem StateRelCore.preserves_wf {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (hΩ : Ω_l.WF) : Ω_r.WF :=
   ⟨hrel.preserves_allUniqueAbs hΩ.allUniqueAbs,
    hrel.preserves_noMixedLoans hΩ.noMixedLoans,
    hrel.preserves_uniqueSym hΩ.uniqueSym,
@@ -3623,17 +3609,60 @@ theorem StateRelHLLC.preserves_wf {Ω_l Ω_r : State} {k e : HLLC.Expr}
    hrel.preserves_envIsEnvVal hΩ.envIsEnvVal,
    hrel.preserves_sharedLoansTyped hΩ.allUniqueAbs hΩ.sharedLoansTyped⟩
 
+theorem StateRelHLLC.preserves_allUniqueAbs {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (h : Ω_l.AllUniqueAbs) : Ω_r.AllUniqueAbs :=
+  hrel.toCore.preserves_allUniqueAbs h
+
+theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (hno : Ω_l.NoMixedLoans) : Ω_r.NoMixedLoans :=
+  hrel.toCore.preserves_noMixedLoans hno
+
+theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (huniqSym : Ω_l.UniqueSym) : Ω_r.UniqueSym :=
+  hrel.toCore.preserves_uniqueSym huniqSym
+
+theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (huniqMut : Ω_l.UniqueLoanMut) : Ω_r.UniqueLoanMut :=
+  hrel.toCore.preserves_uniqueLoanMut huniqMut
+
+theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (huniqBorrow : Ω_l.UniqueBorrowMut) : Ω_r.UniqueBorrowMut :=
+  hrel.toCore.preserves_uniqueBorrowMut huniqBorrow
+
+theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (h : Ω_l.NoStackedLoanShr) : Ω_r.NoStackedLoanShr :=
+  hrel.toCore.preserves_noStackedLoanShr h
+
+theorem StateRelHLLC.preserves_envIsEnvVal {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (h : Ω_l.EnvIsEnvVal) : Ω_r.EnvIsEnvVal :=
+  hrel.toCore.preserves_envIsEnvVal h
+
+theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hslt : Ω_l.SharedLoansTyped) :
+    Ω_r.SharedLoansTyped :=
+  hrel.toCore.preserves_sharedLoansTyped hall hslt
+
+theorem StateRelHLLC.preserves_borrowShrResHasLoan {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (hΩ : Ω_l.WF) : Ω_r.BorrowShrResHasLoan :=
+  hrel.toCore.preserves_borrowShrResHasLoan hΩ
+
+theorem StateRelHLLC.preserves_borrowMutHasLoan {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (hΩ : Ω_l.WF) : Ω_r.BorrowMutHasLoan :=
+  hrel.toCore.preserves_borrowMutHasLoan hΩ
+
+/-- Forward preservation of `State.WF` under refinement `StateRelHLLC`. -/
+theorem StateRelHLLC.preserves_wf {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (hΩ : Ω_l.WF) : Ω_r.WF :=
+  hrel.toCore.preserves_wf hΩ
 
 /-- `StateRelEnv` preserves `State.AllUniqueAbs` on the underlying `State`. -/
 theorem StateRelEnv.preserves_allUniqueAbs {S_l S_r : EnvState}
     (hrel : StateRelEnv S_l S_r) (h : S_l.Ω.AllUniqueAbs) : S_r.Ω.AllUniqueAbs :=
-  let ⟨_, hh⟩ := hrel.exists_hllc (.val (.lit .unit))
-  hh.preserves_allUniqueAbs h
+  hrel.toCore.preserves_allUniqueAbs h
 
 /-- Forward preservation of underlying `State.WF` under bundled refinement `StateRelEnv`. -/
 theorem StateRelEnv.preserves_stateWF {S_l S_r : EnvState}
     (hrel : StateRelEnv S_l S_r) (hΩ : S_l.Ω.WF) : S_r.Ω.WF :=
-  let ⟨_, hh⟩ := hrel.exists_hllc (.val (.lit .unit))
-  hh.preserves_wf hΩ
+  hrel.toCore.preserves_wf hΩ
 
 end LeanDev.LLBCSharp

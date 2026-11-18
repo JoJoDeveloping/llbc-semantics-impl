@@ -67,31 +67,20 @@ theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
 theorem prog_adequacy : ProgAdequate prog :=
   progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
 
-def initPLState : PL.State :=
-  ((PL.State.empty.allocVar X.name (List.replicate X.ty.sizeof .bot)).allocVar PX.name (List.replicate PX.ty.sizeof .bot)).allocVar RET_V.name (List.replicate RET_V.ty.sizeof .bot)
+section WPSpecs
+open LeanDev.HLLC.Iris
+open _root_.Iris _root_.Iris.BI
 
-theorem main_wellTyped : WellTypedInput mainDecl mainDecl.initState :=
-  WellTypedInput.initState rfl
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+  wp_call
+  wp_pures
 
-theorem main_init_rel : PLLLBCRel initPLState mainDecl.initState := by
-  refine ⟨mainDecl.initState_isLLBC, mainDecl.initState, mainDecl.initState_isHLPL, ?_, .refl _⟩
-  have h₁ := (PL.allocVar_preserves_pl_hlpl_rel (x := X.name) (τ := X.ty) PL.PLHLPLRel.empty (by simp)).2
-  have h₂ := (PL.allocVar_preserves_pl_hlpl_rel (x := PX.name) (τ := PX.ty) h₁ (by simp [X, PX, Var.of])).2
-  have h₃ := (PL.allocVar_preserves_pl_hlpl_rel (x := RET_V.name) (τ := RET_V.ty) h₂ (by simp [X, PX, RET_V, Var.of])).2
-  exact h₃
+theorem main_never_panics :
+    PLSafeCall prog mainDecl (fun r => r = .unit) :=
+  pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
-/-- Concrete `LLBC` execution of `mainDecl` from `mainDecl.initState` is safe. -/
-theorem main_llbc_safe : LLBCSafe prog mainDecl.initState mainDecl.body :=
-  (prog_adequacy mainDecl List.mem_cons_self main_wellTyped).1
-
-/-- Concrete `LLBC` and compiled `PL` executions of `mainDecl` are bisimilar. -/
-theorem main_bisimilar : LLBCPLBisimilar prog mainDecl.initState initPLState mainDecl.body :=
-  (prog_adequacy mainDecl List.mem_cons_self main_wellTyped).2 main_init_rel
-
-/-- Compiled `PL` execution of `mainDecl` from `initPLState` is safe (never gets stuck). -/
-theorem main_pl_safe :
-    PLSafe (PL.compileLLBCToPLProg prog) initPLState (PL.compileLLBCToPLStmt mainDecl.body) :=
-  Safe.of_simulation main_bisimilar.1 main_llbc_safe
+end WPSpecs
 
 def example1 : IO Unit := printExample "example1" prog prog_hllc
 

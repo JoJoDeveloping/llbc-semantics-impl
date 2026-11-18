@@ -1,15 +1,19 @@
 /-
-  Runtime Outcomes (`RtVal`), Syntactic Size (`Expr.synSize`), and
-  Evaluation Contexts (`EctxItem`, `Ectx`) for the Syntactic Iris WP of `HLLC`.
+  Runtime Outcomes (`RtVal`), Canonical Invariant Ghost Bundle (`InvGF`),
+  Syntactic Size (`Expr.synSize`), and Evaluation Contexts (`EctxItem`, `Ectx`)
+  for the Syntactic Iris WP of `HLLC`.
 -/
 import LeanDev.HLLC.Syntax
 import LeanDev.HLLC.Semantics
 import Iris.BI
+import Iris.Std.CoPset
+import Iris.Instances.IProp
+import Iris.Instances.Lib.FUpd
 
 namespace LeanDev.HLLC.Iris
 
 open LeanDev.LLBC (Var FunName Lit UnOp BinOp)
-open _root_.Iris _root_.Iris.BI
+open _root_.Iris _root_.Iris.Std _root_.Iris.Algebra _root_.Iris.BI _root_.Iris.COFE
 
 /-! ## 1. Runtime Outcomes (`RtVal`) & Panic-Bubbling Bind -/
 
@@ -56,28 +60,47 @@ theorem ofResult?_eq_some_iff {res : Result} {r : RtVal} :
 
 end RtVal
 
-/-- Postcondition type over `RtVal` in a separation logic `PROP`. -/
-abbrev Post (PROP : Type u) := RtVal → PROP
+/-- Postcondition type over `RtVal` in `IProp GF`. -/
+abbrev Post (GF : BundledGFunctors) := RtVal → IProp GF
 
-/-- Continuation / WP-transformer type in `PROP`. -/
-abbrev Cont (PROP : Type u) := Expr → Post PROP → PROP
+/-- Continuation / WP-transformer type in `IProp GF`. -/
+abbrev Cont (GF : BundledGFunctors) := Expr → Post GF → IProp GF
 
 /-- Panic-bubbling monadic bind on postconditions:
     forwards `.panic` directly to `Φ .panic` and passes normal values `v : Val` to `f v`. -/
-def bindVal (Φ : Post PROP) (f : Val → PROP) : Post PROP
+def bindVal {PROP : Type u} (Φ : RtVal → PROP) (f : Val → PROP) : RtVal → PROP
   | .panic => Φ .panic
   | .val v => f v
 
-@[simp] theorem bindVal_panic (Φ : Post PROP) (f : Val → PROP) :
+@[simp] theorem bindVal_panic {PROP : Type u} (Φ : RtVal → PROP) (f : Val → PROP) :
     bindVal Φ f .panic = Φ .panic := rfl
 
-@[simp] theorem bindVal_val (Φ : Post PROP) (f : Val → PROP) (v : Val) :
+@[simp] theorem bindVal_val {PROP : Type u} (Φ : RtVal → PROP) (f : Val → PROP) (v : Val) :
     bindVal Φ f (.val v) = f v := rfl
 
-@[simp] theorem bindVal_eta (Φ : Post PROP) :
+@[simp] theorem bindVal_eta {PROP : Type u} (Φ : RtVal → PROP) :
     bindVal Φ (fun v => Φ (.val v)) = Φ := by
   funext r
   cases r <;> rfl
+
+/-- Minimal canonical `BundledGFunctors` bundle supporting Iris invariants and fancy updates
+    (`InvGpreS InvGF`). -/
+def InvGF : BundledGFunctors
+  | 0 => ⟨InvMapF⟩
+  | 1 => ⟨constOF CoPsetDisjL⟩
+  | 2 => ⟨constOF (DisjointLeibnizSet PosSet)⟩
+  | 3 => ⟨Auth.AuthURF (constOF Credit)⟩
+  | _ => ⟨constOF Unit⟩
+
+instance instInvGpreS_InvGF : InvGpreS InvGF where
+  toWsatGpreS := by
+    constructor
+    · exists 0
+    · exists 1
+    · exists 2
+  toLcGpreS := by
+    constructor
+    · exists 3
 
 /-! ## 2. Substitution-Invariant Syntactic Size (`synSize`) -/
 

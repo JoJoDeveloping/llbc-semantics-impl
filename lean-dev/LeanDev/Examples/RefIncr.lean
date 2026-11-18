@@ -107,18 +107,18 @@ open _root_.Iris _root_.Iris.BI
 
 /-- **Spec of `ref_incr`**: `ref_incr n` returns `((), back)` where the backward function applied to
     `()` yields the updated borrowed value `n + 1`. -/
-theorem wp_ref_incr {PROP : Type} [BI PROP] (n : Int) :
-    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "ref_incr" [.int n]) {{ r,
+theorem wp_ref_incr {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (n : Int) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "ref_incr" [.int n]) {{ r,
       ⌜∃ back : HLLC.Val, r = .val (.pair .unit back) ∧
-        (⊢@{PROP} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r', ⌜r' = .int (n + 1)⌝ }})⌝ }} := by
+        (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r', ⌜r' = .int (n + 1)⌝ }})⌝ }} := by
   wp_call
   wp_pures
-  refine ⟨_, rfl, ?_⟩
+  refine (pure_intro ⟨_, rfl, ?_⟩).trans fupd_intro
   wp_pures
 
 /-- **Spec of `main`**: `main ()` returns `()` (in particular, the `assert!(y == 1)` never panics). -/
-theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
   wp_apply (wp_ref_incr 0)
   obtain ⟨back, hv, hback⟩ := hv
@@ -128,22 +128,14 @@ theorem wp_main :
   wp_pures
 
 /-- **Litmus test**: absence of panics in compiled `PL` execution of `mainDecl`, derived from the
-    weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
-    the end-to-end simulation (no executable evaluator, no HLLC determinism). -/
+    weakest-precondition specification `wp_main` of the HLLC model via `FnSound`. -/
 theorem main_never_panics :
-    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
-      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+    PLSafeCall prog mainDecl (fun r => r = .unit) :=
   pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 /-- End-to-end soundness and safety for `ref_incr`'s `main`, from `wp_main`. -/
 theorem main_end_to_end_safety :
-    ProgSafe prog ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n mainDecl.initState mainDecl.body (.done .panic Ω')) ∧
-    (∀ {Ω_pl : PL.State}, PLLLBCRel Ω_pl mainDecl.initState →
-      PLSafe (PL.compileLLBCToPLProg prog) Ω_pl (PL.compileLLBCToPLStmt mainDecl.body) ∧
-      LLBCPLBisimilar prog mainDecl.initState Ω_pl mainDecl.body ∧
-      ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
-        (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl)) :=
+    ProgSafe prog ∧ PLSafeCall prog mainDecl (fun r => r = .unit) :=
   end_to_end_hllc_wp_to_pl_safety prog_adequate_hllc (by simp [prog]) rfl wp_main
 
 end WPSpecs

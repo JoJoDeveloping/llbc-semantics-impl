@@ -95,6 +95,28 @@ theorem uniqueAbsIn_of_insideAbs_false {h : Hole} {Ω : State}
     (hnotAbs : h.insideAbs = Bool.false) : h.UniqueAbsIn Ω := by
   simp [UniqueAbsIn, absId?_eq_none_of_insideAbs_false hnotAbs]
 
+/-- Whether `h` addresses a location backed by a concrete LLBC memory cell/address
+    (a program variable root or inside a `.borrowMut` outside region abstractions). -/
+def hasLLBCAddr : Hole → Bool
+  | .id (.var _) => Bool.true
+  | .id (.unnamed _) | .abs _ _ => Bool.false
+  | .step h .borrowMut => !h.insideAbs
+  | .step h _ => h.hasLLBCAddr
+
+theorem insideAbs_false_of_hasLLBCAddr {h : Hole} (ha : h.hasLLBCAddr = Bool.true) :
+    h.insideAbs = Bool.false := by
+  induction h with
+  | id id => cases id <;> rfl
+  | abs _ _ => cases ha
+  | step h δ ih =>
+    cases δ <;> simp only [hasLLBCAddr, insideAbs] at ha ⊢
+    · exact ih ha
+    · exact ih ha
+    · exact ih ha
+    · exact ih ha
+    · simp at ha; exact ha
+    · exact ih ha
+
 end Hole
 
 namespace State

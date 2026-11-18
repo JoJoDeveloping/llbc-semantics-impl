@@ -122,18 +122,18 @@ section WPSpecs
 open LeanDev.HLLC.Iris
 open _root_.Iris _root_.Iris.BI
 
-theorem wp_f {PROP : Type} [BI PROP] (x : Int) :
-    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "f" [.val (.inr (.int x))]) {{ r,
+theorem wp_f {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x : Int) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "f" [.val (.inr (.int x))]) {{ r,
       ⌜∃ back : HLLC.Val, r = .val (.pair .unit back) ∧
-        (⊢@{PROP} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r',
+        (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r',
           ⌜r' = .val (.inr (.int 1))⌝ }})⌝ }} := by
   wp_call
   wp_pures
-  refine ⟨_, rfl, ?_⟩
+  refine (pure_intro ⟨_, rfl, ?_⟩).trans fupd_intro
   wp_pures
 
-theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
   wp_pures
   wp_apply (wp_f 0)
@@ -147,8 +147,7 @@ theorem wp_main :
     weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
     the end-to-end simulation. -/
 theorem main_never_panics :
-    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
-      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+    PLSafeCall prog mainDecl (fun r => r = .unit) :=
   pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 end WPSpecs

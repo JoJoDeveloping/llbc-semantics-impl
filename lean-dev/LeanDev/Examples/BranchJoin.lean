@@ -128,8 +128,8 @@ open _root_.Iris _root_.Iris.BI
 
 /-- **Spec of `branch_join`**: `branch_join b` writes `2` through the joined borrow `p`, so it
     returns `2` if `b` (where `p` borrows `x`) and `0` otherwise (the assertion never fails). -/
-theorem wp_branch_join {PROP : Type} [BI PROP] (b : Bool) :
-    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "branch_join" [.bool b])
+theorem wp_branch_join {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (b : Bool) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "branch_join" [.bool b])
       {{ r, ⌜r = .int (if b then 2 else 0)⌝ }} := by
   wp_call
   cases b
@@ -138,8 +138,8 @@ theorem wp_branch_join {PROP : Type} [BI PROP] (b : Bool) :
 
 /-- **Spec of `main`**: `main ()` returns `()` (the `assert!(res == 2)` passes), proved
     compositionally from `wp_branch_join`. -/
-theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
   wp_apply (wp_branch_join true)
   wp_pures
@@ -148,8 +148,7 @@ theorem wp_main :
     weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
     the end-to-end simulation. -/
 theorem main_never_panics :
-    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
-      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+    PLSafeCall prog mainDecl (fun r => r = .unit) :=
   pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 end WPSpecs

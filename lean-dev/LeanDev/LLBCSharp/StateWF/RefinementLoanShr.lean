@@ -164,38 +164,37 @@ theorem insideSharedValue_of_insideBorrowedValue_false {h : Hole}
     simp only [Hole.insideBorrowedValue, Bool.or_eq_false_iff] at hb
     cases δ <;> simp [Hole.insideSharedValue, ValStep.isShared, ValStep.isBorrowed, ih hb.2] at hb ⊢
 
-theorem StateRelHLLC.preserves_loanShrClean {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hz : Ω_l.LoanShrClean) :
+theorem StateRelCore.preserves_loanShrClean {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hz : Ω_l.LoanShrClean) :
     Ω_r.LoanShrClean := by
   induction hrel with
   | refl => exact hz
   | trans h₁ _ ih₁ ih₂ => exact ih₂ (h₁.preserves_allUniqueAbs hall) (ih₁ hall hz)
-  | toSymbolic hlook _ _ hupd _ _ _ huniq =>
+  | toSymbolic hlook _ _ hupd _ _ huniq =>
     exact isZeroOf_badLoanShrClean_of_update_le hz hlook hupd huniq (Or.inr (Nat.zero_le _)) (Nat.zero_le _)
-  | moveValue hlook _ hnotInBor _ hupd _ _ _ _ _ =>
+  | moveValue hlook _ hnotInBor _ hupd _ _ _ _ =>
     have hv := lookup_badLoanShrClean_zero hz hlook (hall.uniqueAbsIn _)
     exact (isZeroOf_badLoanShrClean_of_update_le hz hlook hupd (hall.uniqueAbsIn _)
       (Or.inl (insideSharedValue_of_insideBorrowedValue_false hnotInBor)) (Nat.zero_le _)).of_set_zero_general _ hv
   | toAbs hlook htoAbs _ _ =>
-    have htoAbs := htoAbs.toToAbs;
     have hv := hz.1 _ _ hlook
     have hAs := toAbs_badLoanShrClean_le htoAbs
     exact (hz.of_erase _).of_pushAbsList_zero (by omega)
-  | mergeAbs hA₀ hA₁ hne hmerge _ _ _ _ _ => have hmerge := hmerge.toMergeAbs; exact hz.of_mergeAbs hA₀ hA₁ hne hmerge
+  | mergeAbs hA₀ hA₁ hne hmerge _ _ _ _ _ => exact hz.of_mergeAbs hA₀ hA₁ hne hmerge
   | clearAbs _ _ _ => exact hz.of_removeAbs _
-  | freshMutLoan hlook _ hupd _ _ _ hnotInShr _ _ =>
+  | freshMutLoan hlook _ hupd _ _ hnotInShr _ _ =>
     have hv := lookup_badLoanShrClean_zero hz hlook (hall.uniqueAbsIn _)
     exact (isZeroOf_badLoanShrClean_of_update_le hz hlook hupd (hall.uniqueAbsIn _) (Or.inl hnotInShr)
       (Nat.zero_le _)).of_set_zero_general _ hv
   | freshSharedLoan hlook _ hupd _ huniq _ hcan =>
     exact isZeroOf_badLoanShrClean_of_update_le hz hlook hupd huniq (Or.inr (Nat.le_refl _))
       (by simp [Val.badLoanShrClean, Val.badInShared_eq_zero_iff_canTakeImmBor.mpr hcan])
-  | reborrowMutBorrow hlook _ hupd _ _ _ huniq _ =>
+  | reborrowMutBorrow hlook _ hupd _ _ huniq _ =>
     have hv := lookup_badLoanShrClean_zero hz hlook huniq
     exact (isZeroOf_badLoanShrClean_of_update_le hz hlook hupd huniq (Or.inr (Nat.le_refl _))
       (Nat.le_refl _)).of_set_zero_general _ rfl
-  | freshSharedBorrow _ _ _ _ => exact hz.of_set_zero_general _ rfl
-  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ _ huniq _ _ _ hrewSplits =>
+  | freshSharedBorrow _ _ _ => exact hz.of_set_zero_general _ rfl
+  | reborrowSharedLoan hlook hpart _ _ hupd _ hrew _ _ _ huniq _ _ _ hrewSplits =>
     obtain ⟨hkb, hkc, hfb, hfc⟩ := sharedReborrowVal_clean hpart
     have hz₁ := isZeroOf_badLoanShrClean_of_update_le hz hlook hupd huniq
       (Or.inr (by simp [Val.badInShared, hfb])) (by simp [Val.badLoanShrClean, hfb, hfc])
@@ -205,7 +204,7 @@ theorem StateRelHLLC.preserves_loanShrClean {Ω_l Ω_r : State} {k e : HLLC.Expr
     exact isZeroOf_badLoanShrClean_of_update_le hz hlook hupd huniq (Or.inr (Nat.le_refl _)) (by simp [Val.badLoanShrClean])
   | absEndDupSharedBorrow hA hvals _ huniq =>
     exact hz.of_updateAbsVals_le hA huniq (by simp [hvals, listSumCnt, Val.badLoanShrClean])
-  | reborrowSharedBorrow hlook hpart _ _ hupd hrew _ _ _ huniq _ _ _ hrewSplits =>
+  | reborrowSharedBorrow hlook hpart _ _ hupd hrew _ _ huniq _ _ _ hrewSplits =>
     obtain ⟨hkb, hkc, hfb, hfc⟩ := sharedReborrowVal_clean hpart
     have hz₁ := isZeroOf_badLoanShrClean_of_update_le hz hlook hupd huniq
       (Or.inr (by simp [Val.badInShared, hkb])) (by simp [Val.badLoanShrClean, hkb, hkc])
@@ -220,7 +219,7 @@ theorem StateRelHLLC.preserves_loanShrClean {Ω_l Ω_r : State} {k e : HLLC.Expr
   | anonValue _ hclear => exact hz.of_set_zero_general _ (val_badLoanShrClean_of_isAnonClearable hclear)
   | absPerm hA hperm huniq =>
     exact hz.of_updateAbsVals_le hA huniq (by simp [listSumCnt, list_perm_sum_eq (hperm.map _)])
-  | @substLoan Ω₀ ℓ_new ℓ_old _ _ _ =>
+  | @substLoan Ω₀ ℓ_new ℓ_old _ _ =>
     refine ⟨fun id w hg => ?_, ?_⟩
     · rw [State.substLoan_apply] at hg; obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp hg
       rw [val_badLoanShrClean_substLoan]; exact hz.1 id u hu
@@ -331,28 +330,26 @@ private theorem atMostOneOf_substLoan_of_eq {Ω : State} {ℓ_new ℓ_old ℓ �
     obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp hg
     rw [henv id u hu] at hp; exact hcross ⟨⟨id, u, hu, hp⟩, by omega⟩
 
-theorem StateRelHLLC.preserves_uniqueLoanShr {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hu : Ω_l.UniqueLoanShr) :
+theorem StateRelCore.preserves_uniqueLoanShr {Ω_l Ω_r : State}
+    (hrel : StateRelCore Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hu : Ω_l.UniqueLoanShr) :
     Ω_r.UniqueLoanShr := by
   induction hrel with
   | refl => exact hu
   | trans h₁ _ ih₁ ih₂ => exact ih₂ (h₁.preserves_allUniqueAbs hall) (ih₁ hall hu)
-  | toSymbolic hlook _ _ hupd _ _ _ huniq =>
+  | toSymbolic hlook _ _ hupd _ _ huniq =>
     exact fun ℓ => (hu ℓ).of_hole_update_le (valHoleAdditive_countLoanShr ℓ) hlook hupd huniq (Nat.zero_le _)
-  | moveValue hlook _ _ _ hupd hfresh _ _ _ _ =>
+  | moveValue hlook _ _ _ hupd hfresh _ _ _ =>
     exact fun ℓ => (hu ℓ).of_hole_move_to_set (valHoleAdditive_countLoanShr ℓ)
       hlook hupd (hall.uniqueAbsIn _) rfl hfresh (Nat.le_refl _)
   | toAbs hlook htoAbs _ _ =>
-    have htoAbs := htoAbs.toToAbs;
     exact fun ℓ => (hu ℓ).of_erase_pushAbsList hlook (toAbs_countLoanShr_le ℓ htoAbs)
   | mergeAbs hA₀ hA₁ hne hmerge _ _ _ _ _ =>
-    have hmerge := hmerge.toMergeAbs;
     exact fun ℓ => atMostOneOf_mergeAbs (hu ℓ) hA₀ hA₁ hne hmerge
   | clearAbs _ _ _ => exact fun ℓ => (hu ℓ).of_removeAbs _
-  | freshMutLoan hlook _ hupd hfreshAnon _ _ _ _ _ =>
+  | freshMutLoan hlook _ hupd hfreshAnon _ _ _ _ =>
     exact fun ℓ => (hu ℓ).of_hole_move_to_set (valHoleAdditive_countLoanShr ℓ)
       hlook hupd (hall.uniqueAbsIn _) rfl hfreshAnon (Nat.le_refl _)
-  | @freshSharedLoan _ _ _ v ℓ₀ _ hlook hfreshLoan hupd _ huniq _ _ =>
+  | @freshSharedLoan _ _ _ v ℓ₀ hlook hfreshLoan hupd _ huniq _ _ =>
     intro ℓ
     by_cases he : ℓ = ℓ₀
     · subst he
@@ -365,11 +362,11 @@ theorem StateRelHLLC.preserves_uniqueLoanShr {Ω_l Ω_r : State} {k e : HLLC.Exp
         (by simp [Val.countLoanShr, hvz])
     · exact (hu ℓ).of_hole_update_le (valHoleAdditive_countLoanShr ℓ) hlook hupd huniq
         (by simp [Val.countLoanShr, beq_false_of_ne he])
-  | reborrowMutBorrow hlook _ hupd hfreshAnon _ _ huniq _ =>
+  | reborrowMutBorrow hlook _ hupd hfreshAnon _ huniq _ =>
     exact fun ℓ => ((hu ℓ).of_hole_update_le (valHoleAdditive_countLoanShr ℓ) hlook hupd huniq
       (Nat.le_refl _)).of_set_zero hfreshAnon rfl
-  | freshSharedBorrow _ hfreshAnon _ _ => exact fun ℓ => (hu ℓ).of_set_zero hfreshAnon rfl
-  | reborrowSharedLoan hlook hpart hfreshLoan _ hupd _ hrew _ _ _ _ huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
+  | freshSharedBorrow _ hfreshAnon _ => exact fun ℓ => (hu ℓ).of_set_zero hfreshAnon rfl
+  | reborrowSharedLoan hlook hpart hfreshLoan _ hupd _ hrew _ _ _ huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     intro ℓ
     have hb := reborrow_loanShr_bound hu hlook huniq hpart hfreshLoan hfreshSplits hneSplits hnodupSplits (ℓ := ℓ)
     exact atMostOneOf_reborrow_core
@@ -383,7 +380,7 @@ theorem StateRelHLLC.preserves_uniqueLoanShr {Ω_l Ω_r : State} {k e : HLLC.Exp
       (by simp [Val.countLoanShr])
   | absEndDupSharedBorrow hA hvals _ huniq =>
     exact fun ℓ => (hu ℓ).of_updateAbsVals_le hA huniq (by simp [hvals, listSumCnt, Val.countLoanShr])
-  | reborrowSharedBorrow hlook hpart hfreshLoan _ hupd hrew _ _ _ huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
+  | reborrowSharedBorrow hlook hpart hfreshLoan _ hupd hrew _ _ huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     intro ℓ
     have hb := reborrow_loanShr_bound hu hlook huniq hpart hfreshLoan hfreshSplits hneSplits hnodupSplits (ℓ := ℓ)
     exact atMostOneOf_reborrow_core
@@ -406,7 +403,7 @@ theorem StateRelHLLC.preserves_uniqueLoanShr {Ω_l Ω_r : State} {k e : HLLC.Exp
     exact fun ℓ => (hu ℓ).of_set_zero hfreshAnon (val_countLoanShr_of_isAnonClearable hclear ℓ)
   | absPerm hA hperm huniq =>
     exact fun ℓ => (hu ℓ).of_updateAbsVals_le hA huniq (by simp [listSumCnt, list_perm_sum_eq (hperm.map _)])
-  | @substLoan Ω₀ ℓ_new ℓ_old _ hfresh _ =>
+  | @substLoan Ω₀ ℓ_new ℓ_old hfresh _ =>
     intro ℓ
     by_cases hnew : ℓ = ℓ_new
     · subst hnew
@@ -778,16 +775,24 @@ theorem findSharedLoanVal?_substLoan {Ω : State} {ℓ_new ℓ_old ℓ : Loan} {
     rw [Val.findSharedLoan?_substLoan hzz hne, hf]; rfl
 
 
+theorem StateRelHLLC.preserves_loanShrClean {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hz : Ω_l.LoanShrClean) :
+    Ω_r.LoanShrClean :=
+  hrel.toCore.preserves_loanShrClean hall hz
+
+theorem StateRelHLLC.preserves_uniqueLoanShr {Ω_l Ω_r : State} {k e : HLLC.Expr}
+    (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hu : Ω_l.UniqueLoanShr) :
+    Ω_r.UniqueLoanShr :=
+  hrel.toCore.preserves_uniqueLoanShr hall hu
+
 theorem StateRelEnv.preserves_loanShrClean {S_l S_r : EnvState}
     (hrel : StateRelEnv S_l S_r) (hall : S_l.Ω.AllUniqueAbs) (hz : S_l.Ω.LoanShrClean) :
     S_r.Ω.LoanShrClean :=
-  let ⟨_, hh⟩ := hrel.exists_hllc (.val (.lit .unit))
-  hh.preserves_loanShrClean hall hz
+  hrel.toCore.preserves_loanShrClean hall hz
 
 theorem StateRelEnv.preserves_uniqueLoanShr {S_l S_r : EnvState}
     (hrel : StateRelEnv S_l S_r) (hall : S_l.Ω.AllUniqueAbs) (hu : S_l.Ω.UniqueLoanShr) :
     S_r.Ω.UniqueLoanShr :=
-  let ⟨_, hh⟩ := hrel.exists_hllc (.val (.lit .unit))
-  hh.preserves_uniqueLoanShr hall hu
+  hrel.toCore.preserves_uniqueLoanShr hall hu
 
 end LeanDev.LLBCSharp

@@ -1,4 +1,4 @@
-import LeanDev.Translation
+import LeanDev.Translation.Syntax
 import LeanDev.Adequacy
 
 namespace LeanDev.LLBCSharp

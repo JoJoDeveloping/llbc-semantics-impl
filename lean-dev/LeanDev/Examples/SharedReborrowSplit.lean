@@ -1,4 +1,4 @@
-import LeanDev.LLBCSharp.StateWF.Semantics
+import LeanDev.LLBCSharp.Basic.Semantics
 
 namespace LeanDev.Examples.SharedReborrowSplit
 

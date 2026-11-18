@@ -4,8 +4,7 @@ import LeanDev.LLBC.Compilation
 import LeanDev.PL.Syntax
 import LeanDev.PL.Semantics
 import LeanDev.PL.Compilation
-import LeanDev.LLBCSharp
-import LeanDev.Translation
+import LeanDev.Translation.Syntax
 import LeanDev.Adequacy
 import LeanDev.Examples.Utils.FormatLLBC
 import LeanDev.Examples.Utils.FormatPL

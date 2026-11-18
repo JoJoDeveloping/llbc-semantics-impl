@@ -78,8 +78,8 @@ open LeanDev.HLLC.Iris
 open _root_.Iris _root_.Iris.BI
 
 /-- **Spec of `main`**: `main ()` returns `()`. -/
-theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
   wp_pures
 
@@ -87,8 +87,7 @@ theorem wp_main :
     weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
     the end-to-end simulation (no executable evaluator, no HLLC determinism). -/
 theorem main_never_panics :
-    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
-      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+    PLSafeCall prog mainDecl (fun r => r = .unit) :=
   pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 end WPSpecs

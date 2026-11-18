@@ -162,18 +162,18 @@ section WPSpecs
 open LeanDev.HLLC.Iris
 open _root_.Iris _root_.Iris.BI
 
-theorem wp_freeze {PROP : Type} [BI PROP] (x : Int) :
-    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "freeze" [.int x]) {{ r,
+theorem wp_freeze {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x : Int) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "freeze" [.int x]) {{ r,
       ⌜∃ back : HLLC.Val, r = .val (.pair (.int x) back) ∧
-        (⊢@{PROP} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r',
+        (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r',
           ⌜r' = .val (.int x)⌝ }})⌝ }} := by
   wp_call
   wp_pures
-  refine ⟨_, rfl, ?_⟩
+  refine (pure_intro ⟨_, rfl, ?_⟩).trans fupd_intro
   wp_pures
 
-theorem wp_dup_shared_borrow {PROP : Type} [BI PROP] [BIAffine PROP] (b : Bool) :
-    ⊢@{PROP} HLLC_WP[prog_hllc] (.call "dup_shared_borrow" [.bool b]) {{ r,
+theorem wp_dup_shared_borrow {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (b : Bool) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "dup_shared_borrow" [.bool b]) {{ r,
       ⌜r = .val (.int (if b then 2 else 0))⌝ }} := by
   wp_call
   cases b
@@ -186,8 +186,8 @@ theorem wp_dup_shared_borrow {PROP : Type} [BI PROP] [BIAffine PROP] (b : Bool) 
     wp_pures
   · wp_pures
 
-theorem wp_main :
-    ⊢@{IProp EmptyGF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
   wp_call
   wp_apply (wp_dup_shared_borrow true)
   wp_pures
@@ -198,8 +198,7 @@ theorem wp_main :
     weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
     the end-to-end simulation. -/
 theorem main_never_panics :
-    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n mainDecl.initPLState
-      (PL.compileLLBCToPLStmt mainDecl.body) (.done .panic Ω'_pl) :=
+    PLSafeCall prog mainDecl (fun r => r = .unit) :=
   pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
 
 end WPSpecs

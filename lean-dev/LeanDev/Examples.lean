@@ -19,6 +19,7 @@ import LeanDev.Examples.NestedLoop
 import LeanDev.Examples.GetFst
 import LeanDev.Examples.IdShr
 import LeanDev.Examples.SharedReborrowSplit
+import LeanDev.Examples.SharedReborrowNeeded
 import LeanDev.Examples.SharedBorrowBug
 import LeanDev.Examples.CompositeBorrowLoop
 import LeanDev.Examples.EarlyReturnBranch
@@ -381,22 +382,26 @@ theorem all_examples_adequate_hllc :
 #print axioms Choose.choose_main_never_panics
 #print axioms Choose.choose_end_to_end_safety
 
-/-- Combined absence-of-panic theorem across all 13 panic examples stated on the compiled `PL` level. -/
+/-- Combined absence-of-panic theorem across all 15 WP examples stated on the compiled `PL.Iris` level. -/
 theorem all_panic_examples_never_panic :
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg Choose.prog) n Choose.mainDecl.initPLState (PL.compileLLBCToPLStmt Choose.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg BranchJoin.prog) n BranchJoin.mainDecl.initPLState (PL.compileLLBCToPLStmt BranchJoin.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg CallChoose.prog) n CallChoose.mainDecl.initPLState (PL.compileLLBCToPLStmt CallChoose.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg GetFst.prog) n GetFst.mainDecl.initPLState (PL.compileLLBCToPLStmt GetFst.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg NestedLoop.prog) n NestedLoop.mainDecl.initPLState (PL.compileLLBCToPLStmt NestedLoop.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg NestedMutBor.prog) n NestedMutBor.mainDecl.initPLState (PL.compileLLBCToPLStmt NestedMutBor.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg OptionMatch.prog) n OptionMatch.mainDecl.initPLState (PL.compileLLBCToPLStmt OptionMatch.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg PreciseReborrowMut.prog) n PreciseReborrowMut.mainDecl.initPLState (PL.compileLLBCToPLStmt PreciseReborrowMut.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg PreciseReborrowShr.prog) n PreciseReborrowShr.mainDecl.initPLState (PL.compileLLBCToPLStmt PreciseReborrowShr.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg RefIncr.prog) n RefIncr.mainDecl.initPLState (PL.compileLLBCToPLStmt RefIncr.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg SharedBorrowBug.prog) n SharedBorrowBug.mainDecl.initPLState (PL.compileLLBCToPLStmt SharedBorrowBug.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg SharedBorrowMutate.prog) n SharedBorrowMutate.mainDecl.initPLState (PL.compileLLBCToPLStmt SharedBorrowMutate.mainDecl.body) (.done .panic Ω'_pl)) ∧
-    (∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg Swap.prog) n Swap.mainDecl.initPLState (PL.compileLLBCToPLStmt Swap.mainDecl.body) (.done .panic Ω'_pl)) :=
-  ⟨Choose.choose_main_never_panics,
+    PLSafeCall Example1.prog Example1.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall IdShr.prog IdShr.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall Choose.prog Choose.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall BranchJoin.prog BranchJoin.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall CallChoose.prog CallChoose.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall GetFst.prog GetFst.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall NestedLoop.prog NestedLoop.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall NestedMutBor.prog NestedMutBor.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall OptionMatch.prog OptionMatch.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall PreciseReborrowMut.prog PreciseReborrowMut.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall PreciseReborrowShr.prog PreciseReborrowShr.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall RefIncr.prog RefIncr.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall SharedBorrowBug.prog SharedBorrowBug.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall SharedBorrowMutate.prog SharedBorrowMutate.mainDecl (fun r => r = .unit) ∧
+    PLSafeCall Swap.prog Swap.mainDecl (fun r => r = .unit) :=
+  ⟨Example1.main_never_panics,
+   IdShr.main_never_panics,
+   Choose.choose_main_never_panics,
    BranchJoin.main_never_panics,
    CallChoose.main_never_panics,
    GetFst.main_never_panics,
@@ -411,6 +416,6 @@ theorem all_panic_examples_never_panic :
    Swap.main_never_panics⟩
 
 #print axioms all_panic_examples_never_panic
-#print axioms IdShr.idShrDecl_safe_inhabited
+#print axioms RefIncr.main_end_to_end_safety
 
 end LeanDev.LLBC

@@ -2251,14 +2251,15 @@ theorem progWellTyped_of_forall₂ {p₁ p₂ : Prog} (h : List.Forall₂ SimFun
 /-! ## Weakest-Precondition Correctness of the Simplifier
 
 The simplifier is proved correct with respect to the syntactic weakest precondition
-`LeanDev.HLLC.Iris.wp`, in both directions, for well-typed programs and expressions. Typing is
-only used structurally: closed well-typed simple expressions evaluate (purely) to typed values,
-and values flowing through `wp` are typed, so substitutions stay well-typed. -/
+`LeanDev.HLLC.Iris.wp` in `IProp GF` (for any `[InvGS_gen hlc GF]` and mask `E : CoPset`), in both
+directions, for well-typed programs and expressions. Typing is only used structurally: closed
+well-typed simple expressions evaluate (purely) to typed values, and values flowing through `wp`
+are typed, so substitutions stay well-typed. -/
 
 section WpSimulation
 
 open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
+open _root_.Iris _root_.Iris.Std _root_.Iris.BI _root_.Iris.ProofMode
 
 /-! ### Pure Evaluation of Simple Expressions -/
 
@@ -2283,9 +2284,10 @@ def evalSimple : Expr → Option Val
   | _ => none
 
 
-theorem wpStep_of_evalSimple {PROP : Type u} [BIBase PROP] {prog : Prog} {k : Cont PROP}
-    (e : Expr) {v : Val} (h : evalSimple e = some v) (Φ : Post PROP) :
-    wpStep prog k e Φ = Φ (.val v) := by
+theorem wpStep_of_evalSimple {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : CoPset} {prog : Prog} {k : Cont GF}
+    (e : Expr) {v : Val} (h : evalSimple e = some v) (Φ : Post GF) :
+    wpStep E prog k e Φ = iprop(|={E}=> Φ (.val v)) := by
   match e with
   | .val w =>
     simp only [evalSimple, Option.some.injEq] at h; subst h; simp
@@ -2297,36 +2299,38 @@ theorem wpStep_of_evalSimple {PROP : Type u} [BIBase PROP] {prog : Prog} {k : Co
     · rename_i v₀ v₁ h₀ h₁
       simp only [Option.some.injEq] at h; subst h
       rw [wpStep_pair, wpStep_of_evalSimple e₀ h₀, bindVal_val, wpStep_of_evalSimple e₁ h₁,
-        bindVal_val]
+        bindVal_val, fupd_idem_eq, fupd_idem_eq]
     · contradiction
   | .inl e =>
     simp only [evalSimple, Option.map_eq_some_iff] at h
     obtain ⟨w, hw, rfl⟩ := h
-    rw [wpStep_inl, wpStep_of_evalSimple e hw, bindVal_val]
+    rw [wpStep_inl, wpStep_of_evalSimple e hw, bindVal_val, fupd_idem_eq]
   | .inr e =>
     simp only [evalSimple, Option.map_eq_some_iff] at h
     obtain ⟨w, hw, rfl⟩ := h
-    rw [wpStep_inr, wpStep_of_evalSimple e hw, bindVal_val]
+    rw [wpStep_inr, wpStep_of_evalSimple e hw, bindVal_val, fupd_idem_eq]
   | .fst e =>
     simp only [evalSimple] at h
     split at h
     · rename_i v₀ v₁ he
       simp only [Option.some.injEq] at h; subst h
-      rw [wpStep_fst, wpStep_of_evalSimple e he, bindVal_val]
+      rw [wpStep_fst, wpStep_of_evalSimple e he, bindVal_val, fupd_idem_eq]
     · contradiction
   | .snd e =>
     simp only [evalSimple] at h
     split at h
     · rename_i v₀ v₁ he
       simp only [Option.some.injEq] at h; subst h
-      rw [wpStep_snd, wpStep_of_evalSimple e he, bindVal_val]
+      rw [wpStep_snd, wpStep_of_evalSimple e he, bindVal_val, fupd_idem_eq]
     · contradiction
   | .var _ | .unop _ _ | .binop _ _ _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
   | .app _ _ | .call _ _ | .loop _ _ _ | .panic =>
     simp [evalSimple] at h
 
-theorem wp_of_evalSimple {PROP : Type u} [BI PROP] {prog : Prog} {e : Expr} {v : Val}
-    (h : evalSimple e = some v) (Φ : Post PROP) : wp prog e Φ = Φ (.val v) := by
+theorem wp_of_evalSimple {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : CoPset} {prog : Prog} {e : Expr} {v : Val}
+    (h : evalSimple e = some v) (Φ : Post GF) :
+    wp E prog e Φ = iprop(|={E}=> Φ (.val v)) := by
   rw [wp_eq_wpStep, wpStep_of_evalSimple e h]
 
 /-- The right-hand side of a value-simulation is a simple expression evaluating to a related
@@ -2470,7 +2474,7 @@ theorem SimRtValStar.step {r₁ r₂ r₃ : RtVal} (h₁ : SimRtVal r₁ r₂) (
   | panic => cases h₂; exact .panic
 
 /-- Combined panic / value postcondition of an argument list. -/
-abbrev argsPost {PROP : Type u} (Ψ : Post PROP) (K : List Val → PROP) : Option (List Val) → PROP
+abbrev argsPost {PROP : Type u} (Ψ : RtVal → PROP) (K : List Val → PROP) : Option (List Val) → PROP
   | none => Ψ .panic
   | some vs => K vs
 
@@ -2480,66 +2484,101 @@ def SimArgsOut (prog : Prog) (τs : List Ty) : Option (List Val) → Option (Lis
   | some vs₁, some vs₂ => List.Forall₂ SimVal vs₁ vs₂ ∧ List.Forall₂ (ValHasType prog) vs₁ τs
   | _, _ => False
 
-@[simp] theorem bindVal_bindVal_eta {PROP : Type u} (Φ : Post PROP) (f : Val → PROP) :
+@[simp] theorem bindVal_bindVal_eta {PROP : Type u} (Φ : RtVal → PROP) (f : Val → PROP) :
     bindVal (bindVal Φ f) (fun v => Φ (.val v)) = Φ := by
   funext r; cases r <;> rfl
+
+theorem wp_bindVal_fupd_eta {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : CoPset} {prog : Prog} (e : Expr) (Φ : Post GF) :
+    wp E prog e (bindVal Φ fun v => iprop(|={E}=> Φ (.val v))) = wp E prog e Φ :=
+  wp_congr_fupd fun r => by cases r <;> simp [fupd_idem_eq]
+
+theorem wp_bindVal_bindVal_fupd_eta {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : CoPset} {prog : Prog} (e : Expr) (Φ : Post GF) (f : Val → IProp GF) :
+    wp E prog e (bindVal (bindVal Φ f) fun v => iprop(|={E}=> Φ (.val v))) = wp E prog e Φ :=
+  wp_congr_fupd fun r => by cases r <;> simp [fupd_idem_eq]
 
 /-! ### Backward Simulation (`wp` of the simplified term implies `wp` of the source) -/
 
 section Backward
 
-variable {PROP : Type u} [BI PROP]
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset}
 
 /-- Backward result transfer: results of the right-hand side transfer to related, typed results
     of the left-hand side. -/
-abbrev PostB (prog₁ : Prog) (τ : Ty) (Ψ₂ Ψ₁ : Post PROP) : PROP :=
+abbrev PostB (prog₁ : Prog) (τ : Ty) (Ψ₂ Ψ₁ : Post GF) : IProp GF :=
   iprop(∀ (r₁ r₂ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Ψ₂ r₂ -∗ Ψ₁ r₁)
 
-/-- Backward continuation hypothesis: the left continuation `k₁` simulates `wp prog₂`. -/
-abbrev ContB (prog₁ prog₂ : Prog) (k₁ : Cont PROP) : PROP :=
+/-- Backward continuation hypothesis: the left continuation `k₁` simulates `wp E prog₂`. -/
+abbrev ContB (E : CoPset) (prog₁ prog₂ : Prog) (k₁ : Cont GF) : IProp GF :=
   iprop(∀ (e₁ e₂ : Expr) (τ : Ty) (_ : HasType prog₁ [] e₁ τ ∧ SimExpr [] e₁ e₂)
-    (Ψ₁ Ψ₂ : Post PROP), PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp prog₂ e₂ Ψ₂ -∗ k₁ e₁ Ψ₁)
+    (Ψ₁ Ψ₂ : Post GF), PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp E prog₂ e₂ Ψ₂ -∗ k₁ e₁ Ψ₁)
 
 /-- Backward argument-list result transfer. -/
-abbrev ArgsPostB (prog₁ : Prog) (τs : List Ty) (Ψ₂ Ψ₁ : Post PROP)
-    (K₂ K₁ : List Val → PROP) : PROP :=
+abbrev ArgsPostB (prog₁ : Prog) (τs : List Ty) (Ψ₂ Ψ₁ : Post GF)
+    (K₂ K₁ : List Val → IProp GF) : IProp GF :=
   iprop(∀ (o₁ o₂ : Option (List Val)) (_ : SimArgsOut prog₁ τs o₁ o₂),
     argsPost Ψ₂ K₂ o₂ -∗ argsPost Ψ₁ K₁ o₁)
 
-theorem postB_apply {prog₁ : Prog} {τ : Ty} {r₁ r₂ : RtVal} {Ψ₁ Ψ₂ : Post PROP}
+theorem postB_apply {prog₁ : Prog} {τ : Ty} {r₁ r₂ : RtVal} {Ψ₁ Ψ₂ : Post GF}
     (hR : SimRtValTy prog₁ τ r₁ r₂) :
     ⊢ PostB prog₁ τ Ψ₂ Ψ₁ -∗ Ψ₂ r₂ -∗ Ψ₁ r₁ := by
   iintro W H
   iapply W $$ %r₁ %r₂ %hR H
 
-theorem contB_apply {prog₁ prog₂ : Prog} {k₁ : Cont PROP} {e₁ e₂ : Expr} {τ : Ty}
-    {Ψ₁ Ψ₂ : Post PROP} (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
-    ⊢ ContB prog₁ prog₂ k₁ -∗ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp prog₂ e₂ Ψ₂ -∗ k₁ e₁ Ψ₁ := by
+theorem postB_apply_fupd {prog₁ : Prog} {τ : Ty} {r₁ r₂ : RtVal}
+    {Ψ₁ Ψ₂ : Post GF} (hR : SimRtValTy prog₁ τ r₁ r₂) :
+    ⊢ PostB prog₁ τ Ψ₂ Ψ₁ -∗ (|={E}=> Ψ₂ r₂) ={E}=∗ Ψ₁ r₁ := by
+  iintro W H
+  iapply fupd_wand_wand $$ [W] H
+  iapply (postB_apply hR) $$ W
+
+theorem contB_apply {prog₁ prog₂ : Prog} {k₁ : Cont GF}
+    {e₁ e₂ : Expr} {τ : Ty} {Ψ₁ Ψ₂ : Post GF}
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
+    ⊢ ContB E prog₁ prog₂ k₁ -∗ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp E prog₂ e₂ Ψ₂ -∗ k₁ e₁ Ψ₁ := by
   iintro Hk W H
   iapply Hk $$ %e₁ %e₂ %τ %⟨hwt, hsim⟩ %Ψ₁ %Ψ₂ W H
 
+theorem contB_apply_fupd {prog₁ prog₂ : Prog} {k₁ : Cont GF}
+    {e₁ e₂ : Expr} {τ : Ty} {Ψ₁ Ψ₂ : Post GF}
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
+    ⊢ ContB E prog₁ prog₂ k₁ -∗ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp E prog₂ e₂ Ψ₂ ={E}=∗ k₁ e₁ Ψ₁ := by
+  iintro Hk W H
+  iapply fupd_intro_wand
+  iapply (contB_apply hwt hsim) $$ Hk W H
+
 theorem argsPostB_apply {prog₁ : Prog} {τs : List Ty} {o₁ o₂ : Option (List Val)}
-    {Ψ₁ Ψ₂ : Post PROP} {K₁ K₂ : List Val → PROP} (hO : SimArgsOut prog₁ τs o₁ o₂) :
+    {Ψ₁ Ψ₂ : Post GF} {K₁ K₂ : List Val → IProp GF} (hO : SimArgsOut prog₁ τs o₁ o₂) :
     ⊢ ArgsPostB prog₁ τs Ψ₂ Ψ₁ K₂ K₁ -∗ argsPost Ψ₂ K₂ o₂ -∗ argsPost Ψ₁ K₁ o₁ := by
   iintro W H
   iapply W $$ %o₁ %o₂ %hO H
 
-theorem bwd_val {prog₁ prog₂ : Prog} {v₁ : Val} {e₂ : Expr} {τ : Ty} {Ψ₁ Ψ₂ : Post PROP}
+theorem argsPostB_apply_fupd {prog₁ : Prog} {τs : List Ty}
+    {o₁ o₂ : Option (List Val)} {Ψ₁ Ψ₂ : Post GF} {K₁ K₂ : List Val → IProp GF}
+    (hO : SimArgsOut prog₁ τs o₁ o₂) :
+    ⊢ ArgsPostB prog₁ τs Ψ₂ Ψ₁ K₂ K₁ -∗ (|={E}=> argsPost Ψ₂ K₂ o₂) ={E}=∗ argsPost Ψ₁ K₁ o₁ := by
+  iintro W H
+  iapply fupd_wand_wand $$ [W] H
+  iapply (argsPostB_apply hO) $$ W
+
+theorem bwd_val {prog₁ prog₂ : Prog} {v₁ : Val} {e₂ : Expr}
+    {τ : Ty} {Ψ₁ Ψ₂ : Post GF}
     (hsim : SimExpr [] (.val v₁) e₂) (hwt : HasType prog₁ [] (.val v₁) τ) :
-    ⊢ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp prog₂ e₂ Ψ₂ -∗ Ψ₁ (.val v₁) := by
+    ⊢ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp E prog₂ e₂ Ψ₂ ={E}=∗ Ψ₁ (.val v₁) := by
   obtain ⟨v₂, he, hsv⟩ := evalSimple_of_simExpr_val hsim
   have hv : ValHasType prog₁ v₁ τ := by cases hwt with | val h => exact h
   rw [wp_of_evalSimple he]
-  exact postB_apply (SimRtValTy.val' hsv hv)
+  exact postB_apply_fupd (SimRtValTy.val' hsv hv)
 
 mutual
 /-- **Backward one-step structural simulation.** -/
-theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
-    (hprog : SimProg prog₁ prog₂) {k₁ : Cont PROP}
-    (e₁ e₂ : Expr) (τ : Ty) (Ψ₁ Ψ₂ : Post PROP)
+theorem wpStep_bwd {prog₁ prog₂ : Prog}
+    (hprog_wt : ProgWellTyped prog₁) (hprog : SimProg prog₁ prog₂) {k₁ : Cont GF}
+    (e₁ e₂ : Expr) (τ : Ty) (Ψ₁ Ψ₂ : Post GF)
     (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
-    ⊢ □ ContB prog₁ prog₂ k₁ -∗ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp prog₂ e₂ Ψ₂ -∗
-      wpStep prog₁ k₁ e₁ Ψ₁ := by
+    ⊢ □ ContB E prog₁ prog₂ k₁ -∗ PostB prog₁ τ Ψ₂ Ψ₁ -∗ wp E prog₂ e₂ Ψ₂ -∗
+      wpStep E prog₁ k₁ e₁ Ψ₁ := by
   match hsim with
   | .val hv =>
     rw [wpStep_val]; iintro #_ W H; iapply (bwd_val (.val hv) hwt) $$ W H
@@ -2558,7 +2597,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
   | .var x => cases hwt with | var h => simp at h
   | .panic =>
     rw [wpStep_panic, wp_panic]; iintro #_ W H
-    iapply (postB_apply SimRtValTy.panic') $$ W H
+    iapply (postB_apply_fupd SimRtValTy.panic') $$ W H
   | .unop op hs =>
     cases hwt with
     | unop ha hop =>
@@ -2575,7 +2614,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         obtain ⟨w₁, hop₁, hw₁⟩ := UnOpHasType.eval_sound hop hT
         obtain ⟨w₂, hop₂, hw⟩ := evalUnOp_sim hv hop₁
         simp only [bindVal_val, hop₁, hop₂]
-        iapply (postB_apply (SimRtValTy.val' hw hw₁)) $$ W H₂
+        iapply (postB_apply_fupd (SimRtValTy.val' hw hw₁)) $$ W H₂
   | .binop op hs₀ hs₁ =>
     cases hwt with
     | binop h₀ h₁ hop =>
@@ -2601,7 +2640,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
           obtain ⟨w₁, hop₁, hw₁⟩ := BinOpHasType.eval_sound hop hT hT'
           obtain ⟨w₂, hop₂, hw⟩ := evalBinOp_sim hv₀ hv₁ hop₁
           simp only [bindVal_val, hop₁, hop₂]
-          iapply (postB_apply (SimRtValTy.val' hw hw₁)) $$ W H₃
+          iapply (postB_apply_fupd (SimRtValTy.val' hw hw₁)) $$ W H₃
   | .pair hs₀ hs₁ =>
     cases hwt with
     | pair h₀ h₁ =>
@@ -2625,7 +2664,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
           iapply (postB_apply SimRtValTy.panic') $$ W H₃
         | val hv₁ =>
           simp only [bindVal_val]
-          iapply (postB_apply (SimRtValTy.val' (.pair hv₀ hv₁) (.pair hT hT'))) $$ W H₃
+          iapply (postB_apply_fupd (SimRtValTy.val' (.pair hv₀ hv₁) (.pair hT hT'))) $$ W H₃
   | .fst hs =>
     cases hwt with
     | fst h =>
@@ -2643,7 +2682,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         cases hv with
         | pair hva _ =>
           simp only [bindVal_val]
-          iapply (postB_apply (SimRtValTy.val' hva ha)) $$ W H₂
+          iapply (postB_apply_fupd (SimRtValTy.val' hva ha)) $$ W H₂
   | .snd hs =>
     cases hwt with
     | snd h =>
@@ -2661,7 +2700,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         cases hv with
         | pair _ hvb =>
           simp only [bindVal_val]
-          iapply (postB_apply (SimRtValTy.val' hvb hb)) $$ W H₂
+          iapply (postB_apply_fupd (SimRtValTy.val' hvb hb)) $$ W H₂
   | .inl hs =>
     cases hwt with
     | inl h =>
@@ -2676,7 +2715,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         iapply (postB_apply SimRtValTy.panic') $$ W H₂
       | val hv =>
         simp only [bindVal_val]
-        iapply (postB_apply (SimRtValTy.val' (.inl hv) (.inl hT))) $$ W H₂
+        iapply (postB_apply_fupd (SimRtValTy.val' (.inl hv) (.inl hT))) $$ W H₂
   | .inr hs =>
     cases hwt with
     | inr h =>
@@ -2691,7 +2730,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         iapply (postB_apply SimRtValTy.panic') $$ W H₂
       | val hv =>
         simp only [bindVal_val]
-        iapply (postB_apply (SimRtValTy.val' (.inr hv) (.inr hT))) $$ W H₂
+        iapply (postB_apply_fupd (SimRtValTy.val' (.inr hv) (.inr hT))) $$ W H₂
   | .matchSum (x₀ := x₀) (x₁ := x₁) hs hs₀ hs₁ =>
     cases hwt with
     | matchSum h h₀ h₁ =>
@@ -2755,7 +2794,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
     | lam hbody =>
       rw [wpStep_lam, wp_lam]
       iintro #_ W H
-      iapply (postB_apply (SimRtValTy.val' (.lam x hb) (.lam hbody))) $$ W H
+      iapply (postB_apply_fupd (SimRtValTy.val' (.lam x hb) (.lam hbody))) $$ W H
   | .app hsf hsa =>
     cases hwt with
     | app hef hea =>
@@ -2782,7 +2821,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
             iapply (postB_apply SimRtValTy.panic') $$ W H₃
           | val hva =>
             simp only [bindVal_val]
-            iapply (contB_apply (HasType.subst hbody hT') (SimExpr.subst_top x hb hva)) $$ Hk W H₃
+            iapply (contB_apply_fupd (HasType.subst hbody hT') (SimExpr.subst_top x hb hva)) $$ Hk W H₃
   | .call fn has =>
     cases hwt with
     | @call _ _ _ fd₁ hfind hargs =>
@@ -2814,7 +2853,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
           exact hsub
         dsimp only [argsPost]
         simp only [hfind, hfind₂, hlen₁, hlen₂, ↓reduceIte]
-        iapply (contB_apply hbody_ty hbody_sim) $$ Hk W H₂
+        iapply (contB_apply_fupd hbody_ty hbody_sim) $$ Hk W H₂
   | .loop x hsi hsb =>
     cases hwt with
     | loop hinit hbody =>
@@ -2842,15 +2881,15 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
           rcases ValHasType.canonical_sum hT' with ⟨a, rfl, ha⟩ | ⟨a, rfl, ha⟩
           · cases hv' with
             | inl hva =>
-              iapply (contB_apply (HasType.loop (.val ha) hbody)
+              iapply (contB_apply_fupd (HasType.loop (.val ha) hbody)
                 (SimExpr.loop x (.val hva) hsb)) $$ Hk W H₃
           · cases hv' with
-            | inr hva => iapply (postB_apply (SimRtValTy.val' hva ha)) $$ W H₃
+            | inr hva => iapply (postB_apply_fupd (SimRtValTy.val' hva ha)) $$ W H₃
   | .redLetSimple x hc hs₂ hcan hb =>
     cases hwt with
     | letIn h₁ h₂ =>
       obtain ⟨v₁, hev, hT, hval⟩ := evalSimple_of_congr_simple hc hs₂ h₁
-      rw [wpStep_letIn, wpStep_of_evalSimple _ hev, bindVal_val]
+      rw [wpStep_letIn, wpStep_of_evalSimple _ hev, bindVal_val, fupd_wpStep]
       exact wpStep_bwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₂ hT)
         (hb.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu) (fun hf => hval hf))
   | .redAppSimple x hb hc hs₂ hcan =>
@@ -2859,9 +2898,10 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
       cases hef with
       | lam hbody =>
         obtain ⟨v₁, hev, hT, hval⟩ := evalSimple_of_congr_simple hc hs₂ hea
-        rw [wpStep_app, wpStep_lam, bindVal_val, wpStep_of_evalSimple _ hev, bindVal_val]
+        rw [wpStep_app, wpStep_lam, bindVal_val, fupd_wpStep, wpStep_of_evalSimple _ hev,
+          bindVal_val, fupd_idem_eq]
         iintro #Hk W H
-        iapply (contB_apply (HasType.subst hbody hT)
+        iapply (contB_apply_fupd (HasType.subst hbody hT)
           (hb.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu)
             (fun hf => hval hf))) $$ Hk W H
   | .redAppToLet x hb ha =>
@@ -2869,7 +2909,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
     | app hef hea =>
       cases hef with
       | lam hbody =>
-        rw [wpStep_app, wpStep_lam, bindVal_val, wp_letIn]
+        rw [wpStep_app, wpStep_lam, bindVal_val, fupd_wpStep, wp_letIn]
         iintro #Hk W H
         iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ hea ha) $$ Hk [W] H
         iintro %r₁ %r₂ %hR H₂
@@ -2880,7 +2920,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
           iapply (postB_apply SimRtValTy.panic') $$ W H₂
         | val hv =>
           simp only [bindVal_val]
-          iapply (contB_apply (HasType.subst hbody hT) (hb.subst x hv).toSimExpr) $$ Hk W H₂
+          iapply (contB_apply_fupd (HasType.subst hbody hT) (hb.subst x hv).toSimExpr) $$ Hk W H₂
   | .redAppId x ha =>
     cases hwt with
     | app hef hea =>
@@ -2890,7 +2930,7 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         | var hlook =>
           simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
           subst hlook
-          rw [wpStep_app, wpStep_lam, bindVal_val]
+          rw [wpStep_app, wpStep_lam, bindVal_val, fupd_wpStep]
           iintro #Hk W H
           iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ hea ha) $$ Hk [W] H
           iintro %r₁ %r₂ %hR H₂
@@ -2901,9 +2941,9 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
             iapply (postB_apply SimRtValTy.panic') $$ W H₂
           | val hv =>
             simp only [bindVal_val, subst_var_same]
-            iapply (contB_apply (.val hT) (.val hv)) $$ Hk W [H₂]
+            iapply (contB_apply_fupd (.val hT) (.val hv)) $$ Hk W [H₂]
             rw [wp_val]
-            iexact H₂
+            iapply fupd_intro_wand $$ H₂
   | .redLetId x ha =>
     cases hwt with
     | letIn h₁ h₂ =>
@@ -2912,8 +2952,18 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
         subst hlook
         rw [wpStep_letIn]
-        simp only [subst_var_same, wpStep_val, bindVal_eta]
-        exact wpStep_bwd hprog_wt hprog _ _ _ _ _ h₁ ha
+        simp only [subst_var_same, wpStep_val]
+        iintro #Hk W H
+        iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h₁ ha) $$ Hk [W] H
+        iintro %r₁ %r₂ %hR H₂
+        cases r₁ with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postB_apply hR) $$ W H₂
+        | val v₁ =>
+          simp only [bindVal_val]
+          iapply fupd_intro_wand
+          iapply (postB_apply hR) $$ W H₂
   | .redFstPair hc₀ hc₁ hs₁ =>
     cases hwt with
     | fst h =>
@@ -2921,17 +2971,37 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
       | pair h₀ h₁ =>
         obtain ⟨w, hev, _, _⟩ := evalSimple_of_congr_simple hc₁ hs₁ h₁
         rw [wpStep_fst, wpStep_pair]
-        simp only [wpStep_of_evalSimple _ hev, bindVal_val, bindVal_bindVal_eta]
-        exact wpStep_bwd hprog_wt hprog _ _ _ _ _ h₀ hc₀.toSimExpr
+        simp only [wpStep_of_evalSimple _ hev, bindVal_val, fupd_idem_eq]
+        iintro #Hk W H
+        iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h₀ hc₀.toSimExpr) $$ Hk [W] H
+        iintro %r₁ %r₂ %hR H₂
+        cases r₁ with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postB_apply hR) $$ W H₂
+        | val v₀ =>
+          simp only [bindVal_val]
+          iapply fupd_intro_wand
+          iapply (postB_apply hR) $$ W H₂
   | .redSndPair hc₀ hc₁ hs₀ =>
     cases hwt with
     | snd h =>
       cases h with
       | pair h₀ h₁ =>
         obtain ⟨w, hev, _, _⟩ := evalSimple_of_congr_simple hc₀ hs₀ h₀
-        rw [wpStep_snd, wpStep_pair, wpStep_of_evalSimple _ hev, bindVal_val]
-        simp only [bindVal_val, bindVal_bindVal_eta]
-        exact wpStep_bwd hprog_wt hprog _ _ _ _ _ h₁ hc₁.toSimExpr
+        rw [wpStep_snd, wpStep_pair, wpStep_of_evalSimple _ hev, bindVal_val, fupd_wpStep]
+        simp only [bindVal_val, fupd_idem_eq]
+        iintro #Hk W H
+        iapply (wpStep_bwd hprog_wt hprog _ _ _ _ _ h₁ hc₁.toSimExpr) $$ Hk [W] H
+        iintro %r₁ %r₂ %hR H₂
+        cases r₁ with
+        | panic =>
+          simp only [bindVal_panic]
+          iapply (postB_apply hR) $$ W H₂
+        | val v₁ =>
+          simp only [bindVal_val]
+          iapply fupd_intro_wand
+          iapply (postB_apply hR) $$ W H₂
   | .redFstValPair hv₀ hv₁ =>
     cases hwt with
     | fst h =>
@@ -2939,9 +3009,9 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
       | val hv =>
         cases hv with
         | pair ht₀ ht₁ =>
-          rw [wpStep_fst, wpStep_val, bindVal_val, wp_val]
+          rw [wpStep_fst, wpStep_val, bindVal_val, fupd_idem_eq, wp_val]
           iintro #_ W H
-          iapply (postB_apply (SimRtValTy.val' hv₀ ht₀)) $$ W H
+          iapply (postB_apply_fupd (SimRtValTy.val' hv₀ ht₀)) $$ W H
   | .redSndValPair hv₀ hv₁ =>
     cases hwt with
     | snd h =>
@@ -2949,9 +3019,9 @@ theorem wpStep_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
       | val hv =>
         cases hv with
         | pair ht₀ ht₁ =>
-          rw [wpStep_snd, wpStep_val, bindVal_val, wp_val]
+          rw [wpStep_snd, wpStep_val, bindVal_val, fupd_idem_eq, wp_val]
           iintro #_ W H
-          iapply (postB_apply (SimRtValTy.val' hv₁ ht₁)) $$ W H
+          iapply (postB_apply_fupd (SimRtValTy.val' hv₁ ht₁)) $$ W H
 termination_by 2 * e₁.numNodes
 decreasing_by
   all_goals
@@ -2961,19 +3031,19 @@ decreasing_by
     omega
 
 /-- **Backward one-step structural simulation of argument lists.** -/
-theorem wpStepArgs_bwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
-    (hprog : SimProg prog₁ prog₂) {k₁ : Cont PROP}
-    (as₁ as₂ : List Expr) (τs : List Ty) (Ψ₁ Ψ₂ : Post PROP) (K₁ K₂ : List Val → PROP)
+theorem wpStepArgs_bwd {prog₁ prog₂ : Prog}
+    (hprog_wt : ProgWellTyped prog₁) (hprog : SimProg prog₁ prog₂) {k₁ : Cont GF}
+    (as₁ as₂ : List Expr) (τs : List Ty) (Ψ₁ Ψ₂ : Post GF) (K₁ K₂ : List Val → IProp GF)
     (hwt : ArgsHaveType prog₁ [] as₁ τs) (hsim : SimArgs [] as₁ as₂) :
-    ⊢ □ ContB prog₁ prog₂ k₁ -∗ ArgsPostB prog₁ τs Ψ₂ Ψ₁ K₂ K₁ -∗ wpArgs prog₂ as₂ Ψ₂ K₂ -∗
-      wpStepArgs prog₁ k₁ as₁ Ψ₁ K₁ := by
+    ⊢ □ ContB E prog₁ prog₂ k₁ -∗ ArgsPostB prog₁ τs Ψ₂ Ψ₁ K₂ K₁ -∗ wpArgs E prog₂ as₂ Ψ₂ K₂ -∗
+      wpStepArgs E prog₁ k₁ as₁ Ψ₁ K₁ := by
   match hsim with
   | .nil =>
     cases hwt with
     | nil =>
       rw [wpArgs_nil, wpStepArgs_nil]
       iintro #_ W H
-      iapply (argsPostB_apply (o₁ := some []) (o₂ := some []) ⟨.nil, .nil⟩) $$ W H
+      iapply (argsPostB_apply_fupd (o₁ := some []) (o₂ := some []) ⟨.nil, .nil⟩) $$ W H
   | .cons (e₁ := e) hs hss =>
     cases hwt with
     | cons h hs' =>
@@ -3009,59 +3079,83 @@ end Backward
 
 section Forward
 
-variable {PROP : Type u} [BI PROP]
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset}
 
 /-- Forward result transfer: typed results of the left-hand side transfer to related results
     of the right-hand side. -/
-abbrev PostF (prog₁ : Prog) (τ : Ty) (Ψ₁ Ψ₂ : Post PROP) : PROP :=
+abbrev PostF (prog₁ : Prog) (τ : Ty) (Ψ₁ Ψ₂ : Post GF) : IProp GF :=
   iprop(∀ (r₁ r₂ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Ψ₁ r₁ -∗ Ψ₂ r₂)
 
-/-- Forward continuation hypothesis: the right continuation `k₂` simulates `wp prog₁`. -/
-abbrev ContF (prog₁ : Prog) (k₂ : Cont PROP) : PROP :=
+/-- Forward continuation hypothesis: the right continuation `k₂` simulates `wp E prog₁`. -/
+abbrev ContF (E : CoPset) (prog₁ : Prog) (k₂ : Cont GF) : IProp GF :=
   iprop(∀ (e₁ e₂ : Expr) (τ : Ty) (_ : HasType prog₁ [] e₁ τ ∧ SimExpr [] e₁ e₂)
-    (Ψ₁ Ψ₂ : Post PROP), PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp prog₁ e₁ Ψ₁ -∗ k₂ e₂ Ψ₂)
+    (Ψ₁ Ψ₂ : Post GF), PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp E prog₁ e₁ Ψ₁ -∗ k₂ e₂ Ψ₂)
 
 /-- Forward argument-list result transfer. -/
-abbrev ArgsPostF (prog₁ : Prog) (τs : List Ty) (Ψ₁ Ψ₂ : Post PROP)
-    (K₁ K₂ : List Val → PROP) : PROP :=
+abbrev ArgsPostF (prog₁ : Prog) (τs : List Ty) (Ψ₁ Ψ₂ : Post GF)
+    (K₁ K₂ : List Val → IProp GF) : IProp GF :=
   iprop(∀ (o₁ o₂ : Option (List Val)) (_ : SimArgsOut prog₁ τs o₁ o₂),
     argsPost Ψ₁ K₁ o₁ -∗ argsPost Ψ₂ K₂ o₂)
 
-theorem postF_apply {prog₁ : Prog} {τ : Ty} {r₁ r₂ : RtVal} {Ψ₁ Ψ₂ : Post PROP}
+theorem postF_apply {prog₁ : Prog} {τ : Ty} {r₁ r₂ : RtVal} {Ψ₁ Ψ₂ : Post GF}
     (hR : SimRtValTy prog₁ τ r₁ r₂) :
     ⊢ PostF prog₁ τ Ψ₁ Ψ₂ -∗ Ψ₁ r₁ -∗ Ψ₂ r₂ := by
   iintro W H
   iapply W $$ %r₁ %r₂ %hR H
 
-theorem contF_apply {prog₁ : Prog} {k₂ : Cont PROP} {e₁ e₂ : Expr} {τ : Ty}
-    {Ψ₁ Ψ₂ : Post PROP} (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
-    ⊢ ContF prog₁ k₂ -∗ PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp prog₁ e₁ Ψ₁ -∗ k₂ e₂ Ψ₂ := by
+theorem postF_apply_fupd {prog₁ : Prog} {τ : Ty} {r₁ r₂ : RtVal}
+    {Ψ₁ Ψ₂ : Post GF} (hR : SimRtValTy prog₁ τ r₁ r₂) :
+    ⊢ PostF prog₁ τ Ψ₁ Ψ₂ -∗ (|={E}=> Ψ₁ r₁) ={E}=∗ Ψ₂ r₂ := by
+  iintro W H
+  iapply fupd_wand_wand $$ [W] H
+  iapply (postF_apply hR) $$ W
+
+theorem contF_apply {prog₁ : Prog} {k₂ : Cont GF}
+    {e₁ e₂ : Expr} {τ : Ty} {Ψ₁ Ψ₂ : Post GF}
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
+    ⊢ ContF E prog₁ k₂ -∗ PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp E prog₁ e₁ Ψ₁ -∗ k₂ e₂ Ψ₂ := by
   iintro Hk W H
   iapply Hk $$ %e₁ %e₂ %τ %⟨hwt, hsim⟩ %Ψ₁ %Ψ₂ W H
 
+theorem contF_apply_fupd {prog₁ : Prog} {k₂ : Cont GF}
+    {e₁ e₂ : Expr} {τ : Ty} {Ψ₁ Ψ₂ : Post GF}
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
+    ⊢ ContF E prog₁ k₂ -∗ PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp E prog₁ e₁ Ψ₁ ={E}=∗ k₂ e₂ Ψ₂ := by
+  iintro Hk W H
+  iapply fupd_intro_wand
+  iapply (contF_apply hwt hsim) $$ Hk W H
+
 theorem argsPostF_apply {prog₁ : Prog} {τs : List Ty} {o₁ o₂ : Option (List Val)}
-    {Ψ₁ Ψ₂ : Post PROP} {K₁ K₂ : List Val → PROP} (hO : SimArgsOut prog₁ τs o₁ o₂) :
+    {Ψ₁ Ψ₂ : Post GF} {K₁ K₂ : List Val → IProp GF} (hO : SimArgsOut prog₁ τs o₁ o₂) :
     ⊢ ArgsPostF prog₁ τs Ψ₁ Ψ₂ K₁ K₂ -∗ argsPost Ψ₁ K₁ o₁ -∗ argsPost Ψ₂ K₂ o₂ := by
   iintro W H
   iapply W $$ %o₁ %o₂ %hO H
 
-theorem fwd_val {prog₁ prog₂ : Prog} {k₂ : Cont PROP} {v₁ : Val} {e₂ : Expr} {τ : Ty}
-    {Ψ₁ Ψ₂ : Post PROP}
+theorem argsPostF_apply_fupd {prog₁ : Prog} {τs : List Ty}
+    {o₁ o₂ : Option (List Val)} {Ψ₁ Ψ₂ : Post GF} {K₁ K₂ : List Val → IProp GF}
+    (hO : SimArgsOut prog₁ τs o₁ o₂) :
+    ⊢ ArgsPostF prog₁ τs Ψ₁ Ψ₂ K₁ K₂ -∗ (|={E}=> argsPost Ψ₁ K₁ o₁) ={E}=∗ argsPost Ψ₂ K₂ o₂ := by
+  iintro W H
+  iapply fupd_wand_wand $$ [W] H
+  iapply (argsPostF_apply hO) $$ W
+
+theorem fwd_val {prog₁ prog₂ : Prog} {k₂ : Cont GF}
+    {v₁ : Val} {e₂ : Expr} {τ : Ty} {Ψ₁ Ψ₂ : Post GF}
     (hsim : SimExpr [] (.val v₁) e₂) (hwt : HasType prog₁ [] (.val v₁) τ) :
-    ⊢ PostF prog₁ τ Ψ₁ Ψ₂ -∗ Ψ₁ (.val v₁) -∗ wpStep prog₂ k₂ e₂ Ψ₂ := by
+    ⊢ PostF prog₁ τ Ψ₁ Ψ₂ -∗ (|={E}=> Ψ₁ (.val v₁)) -∗ wpStep E prog₂ k₂ e₂ Ψ₂ := by
   obtain ⟨v₂, he, hsv⟩ := evalSimple_of_simExpr_val hsim
   have hv : ValHasType prog₁ v₁ τ := by cases hwt with | val h => exact h
   rw [wpStep_of_evalSimple _ he]
-  exact postF_apply (SimRtValTy.val' hsv hv)
+  exact postF_apply_fupd (SimRtValTy.val' hsv hv)
 
 mutual
 /-- **Forward one-step structural simulation.** -/
-theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
-    (hprog : SimProg prog₁ prog₂) {k₂ : Cont PROP}
-    (e₁ e₂ : Expr) (τ : Ty) (Ψ₁ Ψ₂ : Post PROP)
+theorem wpStep_fwd {prog₁ prog₂ : Prog}
+    (hprog_wt : ProgWellTyped prog₁) (hprog : SimProg prog₁ prog₂) {k₂ : Cont GF}
+    (e₁ e₂ : Expr) (τ : Ty) (Ψ₁ Ψ₂ : Post GF)
     (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) :
-    ⊢ □ ContF prog₁ k₂ -∗ PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp prog₁ e₁ Ψ₁ -∗
-      wpStep prog₂ k₂ e₂ Ψ₂ := by
+    ⊢ □ ContF E prog₁ k₂ -∗ PostF prog₁ τ Ψ₁ Ψ₂ -∗ wp E prog₁ e₁ Ψ₁ -∗
+      wpStep E prog₂ k₂ e₂ Ψ₂ := by
   match hsim with
   | .val hv =>
     rw [wp_val]; iintro #_ W H; iapply (fwd_val (.val hv) hwt) $$ W H
@@ -3080,7 +3174,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
   | .var x => cases hwt with | var h => simp at h
   | .panic =>
     rw [wpStep_panic, wp_panic]; iintro #_ W H
-    iapply (postF_apply SimRtValTy.panic') $$ W H
+    iapply (postF_apply_fupd SimRtValTy.panic') $$ W H
   | .unop op hs =>
     cases hwt with
     | unop ha hop =>
@@ -3097,7 +3191,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         obtain ⟨w₁, hop₁, hw₁⟩ := UnOpHasType.eval_sound hop hT
         obtain ⟨w₂, hop₂, hw⟩ := evalUnOp_sim hv hop₁
         simp only [bindVal_val, hop₁, hop₂]
-        iapply (postF_apply (SimRtValTy.val' hw hw₁)) $$ W H₂
+        iapply (postF_apply_fupd (SimRtValTy.val' hw hw₁)) $$ W H₂
   | .binop op hs₀ hs₁ =>
     cases hwt with
     | binop h₀ h₁ hop =>
@@ -3123,7 +3217,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
           obtain ⟨w₁, hop₁, hw₁⟩ := BinOpHasType.eval_sound hop hT hT'
           obtain ⟨w₂, hop₂, hw⟩ := evalBinOp_sim hv₀ hv₁ hop₁
           simp only [bindVal_val, hop₁, hop₂]
-          iapply (postF_apply (SimRtValTy.val' hw hw₁)) $$ W H₃
+          iapply (postF_apply_fupd (SimRtValTy.val' hw hw₁)) $$ W H₃
   | .pair hs₀ hs₁ =>
     cases hwt with
     | pair h₀ h₁ =>
@@ -3147,7 +3241,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
           iapply (postF_apply SimRtValTy.panic') $$ W H₃
         | val hv₁ =>
           simp only [bindVal_val]
-          iapply (postF_apply (SimRtValTy.val' (.pair hv₀ hv₁) (.pair hT hT'))) $$ W H₃
+          iapply (postF_apply_fupd (SimRtValTy.val' (.pair hv₀ hv₁) (.pair hT hT'))) $$ W H₃
   | .fst hs =>
     cases hwt with
     | fst h =>
@@ -3165,7 +3259,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         cases hv with
         | pair hva _ =>
           simp only [bindVal_val]
-          iapply (postF_apply (SimRtValTy.val' hva ha)) $$ W H₂
+          iapply (postF_apply_fupd (SimRtValTy.val' hva ha)) $$ W H₂
   | .snd hs =>
     cases hwt with
     | snd h =>
@@ -3183,7 +3277,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         cases hv with
         | pair _ hvb =>
           simp only [bindVal_val]
-          iapply (postF_apply (SimRtValTy.val' hvb hb)) $$ W H₂
+          iapply (postF_apply_fupd (SimRtValTy.val' hvb hb)) $$ W H₂
   | .inl hs =>
     cases hwt with
     | inl h =>
@@ -3198,7 +3292,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         iapply (postF_apply SimRtValTy.panic') $$ W H₂
       | val hv =>
         simp only [bindVal_val]
-        iapply (postF_apply (SimRtValTy.val' (.inl hv) (.inl hT))) $$ W H₂
+        iapply (postF_apply_fupd (SimRtValTy.val' (.inl hv) (.inl hT))) $$ W H₂
   | .inr hs =>
     cases hwt with
     | inr h =>
@@ -3213,7 +3307,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         iapply (postF_apply SimRtValTy.panic') $$ W H₂
       | val hv =>
         simp only [bindVal_val]
-        iapply (postF_apply (SimRtValTy.val' (.inr hv) (.inr hT))) $$ W H₂
+        iapply (postF_apply_fupd (SimRtValTy.val' (.inr hv) (.inr hT))) $$ W H₂
   | .matchSum (x₀ := x₀) (x₁ := x₁) hs hs₀ hs₁ =>
     cases hwt with
     | matchSum h h₀ h₁ =>
@@ -3277,7 +3371,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
     | lam hbody =>
       rw [wpStep_lam, wp_lam]
       iintro #_ W H
-      iapply (postF_apply (SimRtValTy.val' (.lam x hb) (.lam hbody))) $$ W H
+      iapply (postF_apply_fupd (SimRtValTy.val' (.lam x hb) (.lam hbody))) $$ W H
   | .app hsf hsa =>
     cases hwt with
     | app hef hea =>
@@ -3304,7 +3398,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
             iapply (postF_apply SimRtValTy.panic') $$ W H₃
           | val hva =>
             simp only [bindVal_val]
-            iapply (contF_apply (HasType.subst hbody hT') (SimExpr.subst_top x hb hva)) $$ Hk W H₃
+            iapply (contF_apply_fupd (HasType.subst hbody hT') (SimExpr.subst_top x hb hva)) $$ Hk W H₃
   | .call fn has =>
     cases hwt with
     | @call _ _ _ fd₁ hfind hargs =>
@@ -3336,7 +3430,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
           exact hsub
         dsimp only [argsPost]
         simp only [hfind, hfind₂, hlen₁, hlen₂, ↓reduceIte]
-        iapply (contF_apply hbody_ty hbody_sim) $$ Hk W H₂
+        iapply (contF_apply_fupd hbody_ty hbody_sim) $$ Hk W H₂
   | .loop x hsi hsb =>
     cases hwt with
     | loop hinit hbody =>
@@ -3364,15 +3458,15 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
           rcases ValHasType.canonical_sum hT' with ⟨a, rfl, ha⟩ | ⟨a, rfl, ha⟩
           · cases hv' with
             | inl hva =>
-              iapply (contF_apply (HasType.loop (.val ha) hbody)
+              iapply (contF_apply_fupd (HasType.loop (.val ha) hbody)
                 (SimExpr.loop x (.val hva) hsb)) $$ Hk W H₃
           · cases hv' with
-            | inr hva => iapply (postF_apply (SimRtValTy.val' hva ha)) $$ W H₃
+            | inr hva => iapply (postF_apply_fupd (SimRtValTy.val' hva ha)) $$ W H₃
   | .redLetSimple x hc hs₂ hcan hb =>
     cases hwt with
     | letIn h₁ h₂ =>
       obtain ⟨v₁, hev, hT, hval⟩ := evalSimple_of_congr_simple hc hs₂ h₁
-      rw [wp_letIn, wp_of_evalSimple hev, bindVal_val]
+      rw [wp_letIn, wp_of_evalSimple hev, bindVal_val, fupd_wp]
       exact wpStep_fwd hprog_wt hprog _ _ _ _ _ (HasType.subst h₂ hT)
         (hb.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu) (fun hf => hval hf))
   | .redAppSimple x hb hc hs₂ hcan =>
@@ -3381,7 +3475,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
       cases hef with
       | lam hbody =>
         obtain ⟨v₁, hev, hT, hval⟩ := evalSimple_of_congr_simple hc hs₂ hea
-        rw [wp_app, wp_lam, bindVal_val, wp_of_evalSimple hev, bindVal_val]
+        rw [wp_app, wp_lam, bindVal_val, fupd_wp, wp_of_evalSimple hev, bindVal_val, fupd_wp]
         exact wpStep_fwd hprog_wt hprog _ _ _ _ _ (HasType.subst hbody hT)
           (hb.of_congrExpr_subst_substSimpleExpr hcan (by intro _ hu; cases hu)
             (fun hf => hval hf))
@@ -3390,7 +3484,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
     | app hef hea =>
       cases hef with
       | lam hbody =>
-        rw [wp_app, wp_lam, bindVal_val, wpStep_letIn]
+        rw [wp_app, wp_lam, bindVal_val, fupd_wp, wpStep_letIn]
         iintro #Hk W H
         iapply (wpStep_fwd hprog_wt hprog _ _ _ _ _ hea ha) $$ Hk [W] H
         iintro %r₁ %r₂ %hR H₂
@@ -3412,8 +3506,8 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         | var hlook =>
           simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
           subst hlook
-          rw [wp_app, wp_lam, bindVal_val]
-          simp only [subst_var_same, wp_val, bindVal_eta]
+          rw [wp_app, wp_lam, bindVal_val, fupd_wp]
+          simp only [subst_var_same, wp_val, wp_bindVal_fupd_eta]
           exact wpStep_fwd hprog_wt hprog _ _ _ _ _ hea ha
   | .redLetId x ha =>
     cases hwt with
@@ -3423,7 +3517,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         simp only [TyEnv.lookup?_cons_self, Option.some.injEq] at hlook
         subst hlook
         rw [wp_letIn]
-        simp only [subst_var_same, wp_val, bindVal_eta]
+        simp only [subst_var_same, wp_val, wp_bindVal_fupd_eta]
         exact wpStep_fwd hprog_wt hprog _ _ _ _ _ h₁ ha
   | .redFstPair hc₀ hc₁ hs₁ =>
     cases hwt with
@@ -3432,7 +3526,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
       | pair h₀ h₁ =>
         obtain ⟨w, hev, _, _⟩ := evalSimple_of_congr_simple hc₁ hs₁ h₁
         rw [wp_fst, wp_pair]
-        simp only [wp_of_evalSimple hev, bindVal_val, bindVal_bindVal_eta]
+        simp only [wp_of_evalSimple hev, bindVal_val, fupd_idem_eq, wp_bindVal_bindVal_fupd_eta]
         exact wpStep_fwd hprog_wt hprog _ _ _ _ _ h₀ hc₀.toSimExpr
   | .redSndPair hc₀ hc₁ hs₀ =>
     cases hwt with
@@ -3440,8 +3534,8 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
       cases h with
       | pair h₀ h₁ =>
         obtain ⟨w, hev, _, _⟩ := evalSimple_of_congr_simple hc₀ hs₀ h₀
-        rw [wp_snd, wp_pair, wp_of_evalSimple hev, bindVal_val]
-        simp only [bindVal_val, bindVal_bindVal_eta]
+        rw [wp_snd, wp_pair, wp_of_evalSimple hev, bindVal_val, fupd_wp]
+        simp only [bindVal_val, fupd_idem_eq, wp_bindVal_bindVal_fupd_eta]
         exact wpStep_fwd hprog_wt hprog _ _ _ _ _ h₁ hc₁.toSimExpr
   | .redFstValPair hv₀ hv₁ =>
     cases hwt with
@@ -3452,7 +3546,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         | pair ht₀ ht₁ =>
           rw [wp_fst_val, wpStep_val]
           iintro #_ W H
-          iapply (postF_apply (SimRtValTy.val' hv₀ ht₀)) $$ W H
+          iapply (postF_apply_fupd (SimRtValTy.val' hv₀ ht₀)) $$ W H
   | .redSndValPair hv₀ hv₁ =>
     cases hwt with
     | snd h =>
@@ -3462,7 +3556,7 @@ theorem wpStep_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
         | pair ht₀ ht₁ =>
           rw [wp_snd_val, wpStep_val]
           iintro #_ W H
-          iapply (postF_apply (SimRtValTy.val' hv₁ ht₁)) $$ W H
+          iapply (postF_apply_fupd (SimRtValTy.val' hv₁ ht₁)) $$ W H
 termination_by 2 * e₁.numNodes
 decreasing_by
   all_goals
@@ -3472,19 +3566,19 @@ decreasing_by
     omega
 
 /-- **Forward one-step structural simulation of argument lists.** -/
-theorem wpStepArgs_fwd {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
-    (hprog : SimProg prog₁ prog₂) {k₂ : Cont PROP}
-    (as₁ as₂ : List Expr) (τs : List Ty) (Ψ₁ Ψ₂ : Post PROP) (K₁ K₂ : List Val → PROP)
+theorem wpStepArgs_fwd {prog₁ prog₂ : Prog}
+    (hprog_wt : ProgWellTyped prog₁) (hprog : SimProg prog₁ prog₂) {k₂ : Cont GF}
+    (as₁ as₂ : List Expr) (τs : List Ty) (Ψ₁ Ψ₂ : Post GF) (K₁ K₂ : List Val → IProp GF)
     (hwt : ArgsHaveType prog₁ [] as₁ τs) (hsim : SimArgs [] as₁ as₂) :
-    ⊢ □ ContF prog₁ k₂ -∗ ArgsPostF prog₁ τs Ψ₁ Ψ₂ K₁ K₂ -∗ wpArgs prog₁ as₁ Ψ₁ K₁ -∗
-      wpStepArgs prog₂ k₂ as₂ Ψ₂ K₂ := by
+    ⊢ □ ContF E prog₁ k₂ -∗ ArgsPostF prog₁ τs Ψ₁ Ψ₂ K₁ K₂ -∗ wpArgs E prog₁ as₁ Ψ₁ K₁ -∗
+      wpStepArgs E prog₂ k₂ as₂ Ψ₂ K₂ := by
   match hsim with
   | .nil =>
     cases hwt with
     | nil =>
       rw [wpArgs_nil, wpStepArgs_nil]
       iintro #_ W H
-      iapply (argsPostF_apply (o₁ := some []) (o₂ := some []) ⟨.nil, .nil⟩) $$ W H
+      iapply (argsPostF_apply_fupd (o₁ := some []) (o₂ := some []) ⟨.nil, .nil⟩) $$ W H
   | .cons (e₁ := e) hs hss =>
     cases hwt with
     | cons h hs' =>
@@ -3514,30 +3608,29 @@ decreasing_by
     omega
 end
 
-
 end Forward
 
 /-! ### One-Step `wp` Simulation (Coinduction) -/
 
 section OneStep
 
-variable {PROP : Type u} [BI PROP]
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset}
 
 /-- **Forward one-step `wp` simulation**: `wp` of the source, with a postcondition that holds for
     all simulated results, implies `wp` of the simulated term. -/
-theorem wp_of_simExpr {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
-    (hprog : SimProg prog₁ prog₂) {e₁ e₂ : Expr} {τ : Ty}
-    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) (Φ : Post PROP) :
-    wp prog₁ e₁ (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Φ r₂)) ⊢
-      wp prog₂ e₂ Φ := by
-  let ι := { a : Expr × Expr × Ty × Post PROP // HasType prog₁ [] a.1 a.2.2.1 ∧ SimExpr [] a.1 a.2.1 }
+theorem wp_of_simExpr {prog₁ prog₂ : Prog}
+    (hprog_wt : ProgWellTyped prog₁) (hprog : SimProg prog₁ prog₂) {e₁ e₂ : Expr} {τ : Ty}
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) (Φ : Post GF) :
+    wp E prog₁ e₁ (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Φ r₂)) ⊢
+      wp E prog₂ e₂ Φ := by
+  let ι := { a : Expr × Expr × Ty × Post GF // HasType prog₁ [] a.1 a.2.2.1 ∧ SimExpr [] a.1 a.2.1 }
   iintro H
   ihave Hcoind : (∀ i : ι,
-      wp prog₁ i.1.1 (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂),
-        i.1.2.2.2 r₂)) -∗ wp prog₂ i.1.2.1 i.1.2.2.2) $$ []
-  · iapply wp_coind_indexed (prog := prog₂) (ι := ι)
+      wp E prog₁ i.1.1 (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂),
+        i.1.2.2.2 r₂)) -∗ wp E prog₂ i.1.2.1 i.1.2.2.2) $$ []
+  · iapply wp_coind_indexed (E := E) (prog := prog₂) (ι := ι)
       (target := fun i => i.1.2.1)
-      (Pre := fun i => wp prog₁ i.1.1 (fun r₁ =>
+      (Pre := fun i => wp E prog₁ i.1.1 (fun r₁ =>
         iprop(∀ (r₂ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂), i.1.2.2.2 r₂)))
       (PostSpec := fun i => i.1.2.2.2)
     iintro !> %rec_k %_ #_ #Hrec %i HPre
@@ -3548,27 +3641,27 @@ theorem wp_of_simExpr {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁
       · iapply wp_wand $$ [W] Hwp
         iintro %r₁ H₁ %r₂ %hR
         iapply W $$ %r₁ %r₂ %hR H₁
-      · iintro %r Hr
-        iexact Hr
+      · iintro %_
+        iapply fupd_intro_wand
     · iintro %r₁ %r₂ %hR H₁
       iapply H₁ $$ %r₂ %hR
   iapply Hcoind $$ %(⟨(e₁, e₂, τ, Φ), hwt, hsim⟩ : ι) H
 
 /-- **Backward one-step `wp` simulation**: `wp` of the simulated term, with a postcondition that
     transfers to all simulated typed source results, implies `wp` of the source. -/
-theorem wp_of_simExpr_symm {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped prog₁)
-    (hprog : SimProg prog₁ prog₂) {e₁ e₂ : Expr} {τ : Ty}
-    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) (Φ : Post PROP) :
-    wp prog₂ e₂ (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Φ r₁)) ⊢
-      wp prog₁ e₁ Φ := by
-  let ι := { a : Expr × Expr × Ty × Post PROP // HasType prog₁ [] a.1 a.2.2.1 ∧ SimExpr [] a.1 a.2.1 }
+theorem wp_of_simExpr_symm {prog₁ prog₂ : Prog}
+    (hprog_wt : ProgWellTyped prog₁) (hprog : SimProg prog₁ prog₂) {e₁ e₂ : Expr} {τ : Ty}
+    (hwt : HasType prog₁ [] e₁ τ) (hsim : SimExpr [] e₁ e₂) (Φ : Post GF) :
+    wp E prog₂ e₂ (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValTy prog₁ τ r₁ r₂), Φ r₁)) ⊢
+      wp E prog₁ e₁ Φ := by
+  let ι := { a : Expr × Expr × Ty × Post GF // HasType prog₁ [] a.1 a.2.2.1 ∧ SimExpr [] a.1 a.2.1 }
   iintro H
   ihave Hcoind : (∀ i : ι,
-      wp prog₂ i.1.2.1 (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂),
-        i.1.2.2.2 r₁)) -∗ wp prog₁ i.1.1 i.1.2.2.2) $$ []
-  · iapply wp_coind_indexed (prog := prog₁) (ι := ι)
+      wp E prog₂ i.1.2.1 (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂),
+        i.1.2.2.2 r₁)) -∗ wp E prog₁ i.1.1 i.1.2.2.2) $$ []
+  · iapply wp_coind_indexed (E := E) (prog := prog₁) (ι := ι)
       (target := fun i => i.1.1)
-      (Pre := fun i => wp prog₂ i.1.2.1 (fun r₂ =>
+      (Pre := fun i => wp E prog₂ i.1.2.1 (fun r₂ =>
         iprop(∀ (r₁ : RtVal) (_ : SimRtValTy prog₁ i.1.2.2.1 r₁ r₂), i.1.2.2.2 r₁)))
       (PostSpec := fun i => i.1.2.2.2)
     iintro !> %rec_k %_ #_ #Hrec %i HPre
@@ -3579,8 +3672,8 @@ theorem wp_of_simExpr_symm {prog₁ prog₂ : Prog} (hprog_wt : ProgWellTyped pr
       · iapply wp_wand $$ [W] Hwp
         iintro %r₂ H₂ %r₁ %hR
         iapply W $$ %r₁ %r₂ %hR H₂
-      · iintro %r Hr
-        iexact Hr
+      · iintro %_
+        iapply fupd_intro_wand
     · iintro %r₁ %r₂ %hR H₂
       iapply H₂ $$ %r₁ %hR
   iapply Hcoind $$ %(⟨(e₁, e₂, τ, Φ), hwt, hsim⟩ : ι) H
@@ -3591,14 +3684,15 @@ end OneStep
 
 section MultiStep
 
-variable {PROP : Type u} [BI PROP]
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset}
 
 /-- Forward `k`-step `wp` simulation along a simplification chain. -/
-theorem wp_of_simExprN {k : Nat} {prog₁ prog₂ : Prog} {e₁ e₂ : Expr} {τ : Ty}
+theorem wp_of_simExprN {k : Nat} {prog₁ prog₂ : Prog}
+    {e₁ e₂ : Expr} {τ : Ty}
     (hprog : SimFunDeclListN k prog₁ prog₂) (hsim : SimExprN [] k e₁ e₂)
-    (hprog_wt : ProgWellTyped prog₁) (hwt : HasType prog₁ [] e₁ τ) (Φ : Post PROP) :
-    wp prog₁ e₁ (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₂)) ⊢
-      wp prog₂ e₂ Φ := by
+    (hprog_wt : ProgWellTyped prog₁) (hwt : HasType prog₁ [] e₁ τ) (Φ : Post GF) :
+    wp E prog₁ e₁ (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₂)) ⊢
+      wp E prog₂ e₂ Φ := by
   induction k generalizing prog₁ e₁ with
   | zero =>
     cases hprog; cases hsim
@@ -3618,11 +3712,12 @@ theorem wp_of_simExprN {k : Nat} {prog₁ prog₂ : Prog} {e₁ e₂ : Expr} {τ
         iapply H $$ %r₂ %(SimRtValStar.step hR.1 hR')
 
 /-- Backward `k`-step `wp` simulation along a simplification chain. -/
-theorem wp_of_simExprN_symm {k : Nat} {prog₁ prog₂ : Prog} {e₁ e₂ : Expr} {τ : Ty}
+theorem wp_of_simExprN_symm {k : Nat} {prog₁ prog₂ : Prog}
+    {e₁ e₂ : Expr} {τ : Ty}
     (hprog : SimFunDeclListN k prog₁ prog₂) (hsim : SimExprN [] k e₁ e₂)
-    (hprog_wt : ProgWellTyped prog₁) (hwt : HasType prog₁ [] e₁ τ) (Φ : Post PROP) :
-    wp prog₂ e₂ (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₁)) ⊢
-      wp prog₁ e₁ Φ := by
+    (hprog_wt : ProgWellTyped prog₁) (hwt : HasType prog₁ [] e₁ τ) (Φ : Post GF) :
+    wp E prog₂ e₂ (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₁)) ⊢
+      wp E prog₁ e₁ Φ := by
   induction k generalizing prog₁ e₁ Φ with
   | zero =>
     cases hprog; cases hsim
@@ -3644,10 +3739,10 @@ theorem wp_of_simExprN_symm {k : Nat} {prog₁ prog₂ : Prog} {e₁ e₂ : Expr
 /-- **Simplifier completeness w.r.t. `wp`**: for a well-typed program and a closed well-typed
     expression, `wp` of the source (with a postcondition holding for all simulated results)
     implies `wp` of the simplified expression in the simplified program. -/
-theorem wp_simplify {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
-    (hwt : HasType prog [] e τ) (Φ : Post PROP) :
-    wp prog e (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₂)) ⊢
-      wp (simplifyProg prog) (simplify e) Φ := by
+theorem wp_simplify {prog : Prog} (hprog : ProgWellTyped prog)
+    {e : Expr} {τ : Ty} (hwt : HasType prog [] e τ) (Φ : Post GF) :
+    wp E prog e (fun r₁ => iprop(∀ (r₂ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₂)) ⊢
+      wp E (simplifyProg prog) (simplify e) Φ := by
   obtain ⟨kp, hkp⟩ := simFunDeclListN_simplifyProg prog
   obtain ⟨ke, hke⟩ := simExprN_simplify (bound := []) e
   exact wp_of_simExprN (hkp.mono (Nat.le_max_left kp ke)) (hke.mono (Nat.le_max_right kp ke))
@@ -3656,11 +3751,12 @@ theorem wp_simplify {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {τ : 
 /-- **Simplifier soundness w.r.t. `wp`**: for a well-typed program and a closed well-typed
     expression, `wp` of the simplified expression in the simplified program (with a
     postcondition transferring to all simulated source results) implies `wp` of the source. -/
-theorem wp_simplify_symm {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
-    (hwt : HasType prog [] e τ) (Φ : Post PROP) :
-    wp (simplifyProg prog) (simplify e)
+theorem wp_simplify_symm {prog : Prog}
+    (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
+    (hwt : HasType prog [] e τ) (Φ : Post GF) :
+    wp E (simplifyProg prog) (simplify e)
         (fun r₂ => iprop(∀ (r₁ : RtVal) (_ : SimRtValStar r₁ r₂), Φ r₁)) ⊢
-      wp prog e Φ := by
+      wp E prog e Φ := by
   obtain ⟨kp, hkp⟩ := simFunDeclListN_simplifyProg prog
   obtain ⟨ke, hke⟩ := simExprN_simplify (bound := []) e
   exact wp_of_simExprN_symm (hkp.mono (Nat.le_max_left kp ke))
@@ -3668,10 +3764,11 @@ theorem wp_simplify_symm {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {
 
 /-- For postconditions invariant under simulated results (e.g. pure predicates on panics or on
     first-order values), simplification preserves `wp` exactly. -/
-theorem wp_simplify_bientails {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
-    (hwt : HasType prog [] e τ) (Φ : Post PROP)
+theorem wp_simplify_bientails {prog : Prog}
+    (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
+    (hwt : HasType prog [] e τ) (Φ : Post GF)
     (hΦ : ∀ r₁ r₂, SimRtValStar r₁ r₂ → Φ r₁ = Φ r₂) :
-    wp prog e Φ ⊣⊢ wp (simplifyProg prog) (simplify e) Φ := by
+    wp E prog e Φ ⊣⊢ wp E (simplifyProg prog) (simplify e) Φ := by
   constructor
   · refine .trans (wp_mono fun r₁ => ?_) (wp_simplify hprog hwt Φ)
     iintro H %r₂ %h
@@ -3684,10 +3781,11 @@ theorem wp_simplify_bientails {prog : Prog} (hprog : ProgWellTyped prog) {e : Ex
 
 /-- Pure-postcondition soundness: a `wp` specification with pure postcondition `φ` of the
     simplified expression yields one of the source, with `φ` transported along simulation. -/
-theorem wp_simplify_symm_pure {prog : Prog} (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
+theorem wp_simplify_symm_pure {prog : Prog}
+    (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
     (hwt : HasType prog [] e τ) (φ : RtVal → Prop) :
-    wp (simplifyProg prog) (simplify e) (fun r => iprop(⌜φ r⌝)) ⊢
-      wp prog e (fun r₁ => iprop(⌜∃ r₂, SimRtValStar r₁ r₂ ∧ φ r₂⌝ : PROP)) := by
+    wp (GF := GF) E (simplifyProg prog) (simplify e) (fun r => iprop(⌜φ r⌝)) ⊢
+      wp E prog e (fun r₁ => iprop(⌜∃ r₂, SimRtValStar r₁ r₂ ∧ φ r₂⌝)) := by
   refine .trans (wp_mono fun r₂ => ?_) (wp_simplify_symm hprog hwt _)
   iintro %h %r₁ %hs
   ipureintro

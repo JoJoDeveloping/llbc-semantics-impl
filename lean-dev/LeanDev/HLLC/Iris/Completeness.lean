@@ -2,23 +2,23 @@
   Completeness of the Syntactic Greatest-Fixpoint Weakest Precondition (`wp`) for `HLLC`
   (`LeanDev/HLLC/Iris/Completeness.lean`).
 
-  Proves that `wp` is both sound and **complete** with respect to the step-indexed big-step
-  semantics `HLLC.StepEval`, giving exact `↔` converses of the adequacy theorems:
+  Proves that `wp` on `IProp GF` is both sound and **complete** with respect to the step-indexed
+  big-step semantics `HLLC.StepEval`, giving exact `↔` converses of the adequacy theorems:
 
   1. **Downward Fuel Reduction (`StepEval.of_le`)**: if `StepEval prog n e res` holds and `k ≤ n`,
      then at fuel `k` evaluation either yields the same `res` or runs out of fuel (`.div`).
-  2. **Internal BI Completeness & Exact Characterization (`wp_complete_wand`, `wp_eq_of_semSafe`)**:
-     in *any* separation logic `[BI PROP]` (even non-affine / linear BIs), if `SemSafe prog e`
-     (`∀ n, ∃ res, StepEval prog n e res`), then for *any* postcondition `Φ : Post PROP`,
-     `wp prog e Φ = iprop(∀ n r, <affine> ⌜StepEval prog n e r.toResult⌝ -∗ Φ r)`.
+  2. **Internal `IProp GF` Completeness & Exact Characterization (`wp_complete_wand`,
+     `wp_eq_of_semSafe`)**: for any `[InvGS_gen hlc GF]` and mask `E : CoPset`, if `SemSafe prog e`
+     (`∀ n, ∃ res, StepEval prog n e res`), then for *any* postcondition `Φ : Post GF`,
+     `wp E prog e Φ = iprop(∀ n r, ⌜StepEval prog n e r.toResult⌝ ={E}=∗ Φ r)`.
   3. **Canonical Strongest-Postcondition Completeness (`wp_complete_semPost`)**:
-     `SemSafe prog e → ⊢@{PROP} HLLC_WP[prog] e {{ r, ⌜∃ n, StepEval prog n e r.toResult⌝ }}`.
-  4. **Exact Converses of Adequacy (`wp_safe_iff`, `wp_adequacy_iff`, `wp_adequacy_val_iff`)**:
-     exact `↔` characterizations of `⊢@{IProp GF} HLLC_WP[prog] e {{ r, ⌜φ r⌝ }}` and
-     panic-free value specifications.
+     `SemSafe prog e → ⊢@{IProp GF} HLLC_WP[prog] e @ E {{ r, ⌜∃ n, StepEval prog n e r.toResult⌝ }}`.
+  4. **Exact Converses of Adequacy (`wp_safe_gen_iff`, `wp_adequacy_gen_iff`,
+     `wp_adequacy_val_gen_iff`, `wp_safe_iff`, `wp_semPost_iff`, `wp_adequacy_iff`,
+     `wp_adequacy_val_iff`)**: exact `↔` characterizations under `[InvGpreS GF]` (and specialized
+     to `InvGF` at `E := ⊤`).
   5. **Type-Safety Corollary (`wp_semPost_of_hasType`)**: every well-typed closed `HLLC` expression
-     automatically satisfies `HLLC_WP[prog] e {{ r, ⌜ResultHasType prog r.toResult τ ∧ ...⌝ }}`
-     (from `HLLC.type_safety` / `HLLC.stepEval_valHasType`, see `LeanDev.HLLC.Iris.LogicalRelation`).
+     automatically satisfies `HLLC_WP[prog] e @ E {{ r, ⌜ResultHasType prog r.toResult τ ∧ ...⌝ }}`.
 -/
 import LeanDev.HLLC.Determinism
 import LeanDev.HLLC.Typing
@@ -28,7 +28,7 @@ import LeanDev.HLLC.Iris.LogicalRelation
 namespace LeanDev.HLLC.Iris
 
 open LeanDev.LLBC (Var FunName Lit UnOp BinOp)
-open _root_.Iris _root_.Iris.Algebra _root_.Iris.BI _root_.Iris.OFE _root_.Iris.ProofMode
+open _root_.Iris _root_.Iris.Std _root_.Iris.Algebra _root_.Iris.BI _root_.Iris.OFE _root_.Iris.ProofMode
 
 /-! ## 1. Downward Fuel Reduction (`StepEval.of_le` & `StepEvalArgs.of_le`) -/
 
@@ -906,98 +906,106 @@ theorem lift_jump {prog : Prog} {n₀ n₁ nb : Nat} {e₀ e₁ eb : Expr} {v₀
 
 end SemSafe
 
-/-! ## 3. Coinductive Invariant & Internal BI Completeness -/
+/-! ## 3. Coinductive Invariant & Internal `IProp GF` Completeness -/
 
 section InternalCompleteness
 
-variable {PROP : Type u} [BI PROP]
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset}
 
 /-- Coinductive invariant characterizing semantic weakest precondition for safe expressions:
-    `e` is semantically safe at all fuels, and `Φ r` holds whenever `e` terminates in `r`. -/
-def semWpInv {PROP : Type u} [BIBase PROP] (prog : Prog) : WpArgs PROP → PROP
+    `e` is semantically safe at all fuels, and `|={E}=> Φ r` holds whenever `e` terminates in `r`. -/
+def semWpInv (E : CoPset) (prog : Prog) : WpArgs GF → IProp GF
   | (e, Φ) =>
-      iprop(<affine> ⌜SemSafe prog e⌝ ∗
-            (∀ (n : Nat) (r : RtVal), <affine> ⌜StepEval prog n e r.toResult⌝ -∗ Φ r))
+      iprop(⌜SemSafe prog e⌝ ∗
+            (∀ (n : Nat) (r : RtVal), ⌜StepEval prog n e r.toResult⌝ ={E}=∗ Φ r))
 
-instance instNonExpansiveSemWpInv (prog : Prog) :
-    OFE.NonExpansive (semWpInv (PROP := PROP) prog) where
+instance instNonExpansiveSemWpInv (E : CoPset) (prog : Prog) :
+    OFE.NonExpansive (semWpInv (GF := GF) E prog) where
   ne := fun {_} ⟨e₁, _⟩ ⟨e₂, _⟩ ⟨he, hΦ⟩ => by
     obtain rfl : e₁ = e₂ := he
     refine sep_ne.ne .rfl ?_
-    exact forall_ne fun _ => forall_ne fun r => wand_ne.ne .rfl (hΦ r)
+    exact forall_ne fun _ => forall_ne fun r => wand_ne.ne .rfl (BIFUpdate.ne.ne (hΦ r))
 
-private theorem callK_semWpInv_intro {prog : Prog} {e : Expr} {Φ : Post PROP}
+private theorem callK_semWpInv_intro {prog : Prog} {e : Expr} {Φ : Post GF}
     (hsafe : SemSafe prog e) :
-    iprop(∀ (n : Nat) (r : RtVal), <affine> ⌜StepEval prog n e r.toResult⌝ -∗ Φ r) ⊢
-      callK (semWpInv prog) e Φ := by
+    iprop(∀ (n : Nat) (r : RtVal), ⌜StepEval prog n e r.toResult⌝ ={E}=∗ Φ r) ⊢
+      callK E (semWpInv E prog) e Φ := by
   dsimp only [callK, semWpInv]
   iintro Hall
   iexists Φ
   isplitl [Hall]
   · iframe Hall
-    iintro !%
+    ipureintro
     exact hsafe
-  · iintro %_ $
+  · iintro %_ H
+    imodintro
+    iexact H
+
+/-- Opaque Prop wrapper around `P ⊢ Q` so Lean's mutual well-founded equation compiler never
+    runs `whnf` on `BIBase.Entails` over `IProp GF`. -/
+private structure HoldComp (P Q : IProp GF) : Prop where
+  out : P ⊢ Q
 
 mutual
-  private theorem semWpStep {prog : Prog} (e : Expr) (Φ : Post PROP)
+  private theorem semWpStep {prog : Prog} (e : Expr) (Φ : Post GF)
       (hsafe : SemSafe prog e) :
-      iprop(∀ (n : Nat) (r : RtVal), <affine> ⌜StepEval prog n e r.toResult⌝ -∗ Φ r) ⊢
-        wpStep prog (callK (semWpInv prog)) e Φ := by
+      HoldComp
+        iprop(∀ (n : Nat) (r : RtVal), ⌜StepEval prog n e r.toResult⌝ ={E}=∗ Φ r)
+        (wpStep E prog (callK E (semWpInv E prog)) e Φ) := by
     match e with
     | .val v =>
-        simp only [wpStep_val]
+        refine ⟨?_⟩; simp only [wpStep_val]
         iintro Hall
         iapply Hall $$ %1 %(.val v)
-        iintro !%
+        ipureintro
         exact .val 0 v
     | .lam x body =>
-        simp only [wpStep_lam]
+        refine ⟨?_⟩; simp only [wpStep_lam]
         iintro Hall
         iapply Hall $$ %1 %(.val (.lam x body))
-        iintro !%
+        ipureintro
         exact .lam 0 x body
     | .panic =>
-        simp only [wpStep_panic]
+        refine ⟨?_⟩; simp only [wpStep_panic]
         iintro Hall
         iapply Hall $$ %1 %.panic
-        iintro !%
+        ipureintro
         exact .panic 0
     | .var x =>
         exact (hsafe.not_var x).elim
     | .unop op e₀ =>
-        simp only [wpStep_unop]
+        refine ⟨?_⟩; simp only [wpStep_unop]
         iintro Hall
-        iapply (semWpStep e₀ _ hsafe.unop_sub) $$ [Hall]
+        iapply (semWpStep e₀ _ hsafe.unop_sub).out $$ [Hall]
         iintro %n₀ %r₀ %he₀
         cases r₀ with
         | panic =>
             obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) he₀
             dsimp only [bindVal]
             iapply Hall $$ %(m₀ + 1) %.panic
-            iintro !%
+            ipureintro
             exact .unopAbort he₀ trivial
         | val v =>
             obtain ⟨v', hop, hunop⟩ := hsafe.unop_eval he₀
-            simp only [bindVal_val, hop]
+            simp only [bindVal_val, hop, fupd_idem_eq]
             iapply Hall $$ %n₀ %(.val v')
-            iintro !%
+            ipureintro
             exact hunop
     | .binop op e₀ e₁ =>
-        simp only [wpStep_binop]
+        refine ⟨?_⟩; simp only [wpStep_binop]
         iintro Hall
-        iapply (semWpStep e₀ _ hsafe.binop_left) $$ [Hall]
+        iapply (semWpStep e₀ _ hsafe.binop_left).out $$ [Hall]
         iintro %n₀ %r₀ %he₀
         cases r₀ with
         | panic =>
             obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) he₀
             dsimp only [bindVal]
             iapply Hall $$ %(m₀ + 1) %.panic
-            iintro !%
+            ipureintro
             exact .binopAbortLeft he₀ trivial
         | val v₀ =>
-            dsimp only [bindVal]
-            iapply (semWpStep e₁ _ (hsafe.binop_right he₀)) $$ [Hall]
+            dsimp only [bindVal]; rw [fupd_wpStep]
+            iapply (semWpStep e₁ _ (hsafe.binop_right he₀)).out $$ [Hall]
             iintro %n₁ %r₁ %he₁
             cases r₁ with
             | panic =>
@@ -1005,205 +1013,205 @@ mutual
                   SemSafe.lift_two_pos (r₀ := .val v₀) (r₁ := .panic) he₀ he₁
                 dsimp only [bindVal]
                 iapply Hall $$ %(M + 1) %.panic
-                iintro !%
+                ipureintro
                 exact .binopAbortRight he₀_M he₁_M trivial
             | val v₁ =>
                 obtain ⟨n, v', hop, hbin⟩ := hsafe.binop_eval he₀ he₁
-                simp only [bindVal_val, hop]
+                simp only [bindVal_val, hop, fupd_idem_eq]
                 iapply Hall $$ %n %(.val v')
-                iintro !%
+                ipureintro
                 exact hbin
     | .pair e₀ e₁ =>
-        simp only [wpStep_pair]
+        refine ⟨?_⟩; simp only [wpStep_pair]
         iintro Hall
-        iapply (semWpStep e₀ _ hsafe.pair_left) $$ [Hall]
+        iapply (semWpStep e₀ _ hsafe.pair_left).out $$ [Hall]
         iintro %n₀ %r₀ %he₀
         cases r₀ with
         | panic =>
             obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) he₀
             dsimp only [bindVal]
             iapply Hall $$ %(m₀ + 1) %.panic
-            iintro !%
+            ipureintro
             exact .pairAbortLeft he₀ trivial
         | val v₀ =>
-            dsimp only [bindVal]
-            iapply (semWpStep e₁ _ (hsafe.pair_right he₀)) $$ [Hall]
+            dsimp only [bindVal]; rw [fupd_wpStep]
+            iapply (semWpStep e₁ _ (hsafe.pair_right he₀)).out $$ [Hall]
             iintro %n₁ %r₁ %he₁
             obtain ⟨M, he₀_M, he₁_M⟩ := SemSafe.lift_two_pos (r₀ := .val v₀) he₀ he₁
             cases r₁ with
             | panic =>
                 dsimp only [bindVal]
                 iapply Hall $$ %(M + 1) %.panic
-                iintro !%
+                ipureintro
                 exact .pairAbortRight he₀_M he₁_M trivial
             | val v₁ =>
-                dsimp only [bindVal]
+                dsimp only [bindVal]; rw [fupd_idem_eq]
                 iapply Hall $$ %(M + 1) %(.val (.pair v₀ v₁))
-                iintro !%
+                ipureintro
                 exact .pairVal he₀_M he₁_M
     | .fst e₀ =>
-        simp only [wpStep_fst]
+        refine ⟨?_⟩; simp only [wpStep_fst]
         iintro Hall
-        iapply (semWpStep e₀ _ hsafe.fst_sub) $$ [Hall]
+        iapply (semWpStep e₀ _ hsafe.fst_sub).out $$ [Hall]
         iintro %n₀ %r₀ %he₀
         cases r₀ with
         | panic =>
             obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) he₀
             dsimp only [bindVal]
             iapply Hall $$ %(m₀ + 1) %.panic
-            iintro !%
+            ipureintro
             exact .fstAbort he₀ trivial
         | val v =>
             obtain ⟨v₀, v₁, rfl, hfst⟩ := hsafe.fst_eval he₀
-            dsimp only [bindVal]
+            dsimp only [bindVal]; rw [fupd_idem_eq]
             iapply Hall $$ %n₀ %(.val v₀)
-            iintro !%
+            ipureintro
             exact hfst
     | .snd e₀ =>
-        simp only [wpStep_snd]
+        refine ⟨?_⟩; simp only [wpStep_snd]
         iintro Hall
-        iapply (semWpStep e₀ _ hsafe.snd_sub) $$ [Hall]
+        iapply (semWpStep e₀ _ hsafe.snd_sub).out $$ [Hall]
         iintro %n₀ %r₀ %he₀
         cases r₀ with
         | panic =>
             obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) he₀
             dsimp only [bindVal]
             iapply Hall $$ %(m₀ + 1) %.panic
-            iintro !%
+            ipureintro
             exact .sndAbort he₀ trivial
         | val v =>
             obtain ⟨v₀, v₁, rfl, hsnd⟩ := hsafe.snd_eval he₀
-            dsimp only [bindVal]
+            dsimp only [bindVal]; rw [fupd_idem_eq]
             iapply Hall $$ %n₀ %(.val v₁)
-            iintro !%
+            ipureintro
             exact hsnd
     | .inl e₀ =>
-        simp only [wpStep_inl]
+        refine ⟨?_⟩; simp only [wpStep_inl]
         iintro Hall
-        iapply (semWpStep e₀ _ hsafe.inl_sub) $$ [Hall]
+        iapply (semWpStep e₀ _ hsafe.inl_sub).out $$ [Hall]
         iintro %n₀ %r₀ %he₀
         obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_toResult he₀
         cases r₀ with
         | panic =>
             dsimp only [bindVal]
             iapply Hall $$ %(m₀ + 1) %.panic
-            iintro !%
+            ipureintro
             exact .inlAbort he₀ trivial
         | val v =>
-            dsimp only [bindVal]
+            dsimp only [bindVal]; rw [fupd_idem_eq]
             iapply Hall $$ %(m₀ + 1) %(.val (.inl v))
-            iintro !%
+            ipureintro
             exact .inlVal he₀
     | .inr e₀ =>
-        simp only [wpStep_inr]
+        refine ⟨?_⟩; simp only [wpStep_inr]
         iintro Hall
-        iapply (semWpStep e₀ _ hsafe.inr_sub) $$ [Hall]
+        iapply (semWpStep e₀ _ hsafe.inr_sub).out $$ [Hall]
         iintro %n₀ %r₀ %he₀
         obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_toResult he₀
         cases r₀ with
         | panic =>
             dsimp only [bindVal]
             iapply Hall $$ %(m₀ + 1) %.panic
-            iintro !%
+            ipureintro
             exact .inrAbort he₀ trivial
         | val v =>
-            dsimp only [bindVal]
+            dsimp only [bindVal]; rw [fupd_idem_eq]
             iapply Hall $$ %(m₀ + 1) %(.val (.inr v))
-            iintro !%
+            ipureintro
             exact .inrVal he₀
     | .matchSum e₀ x₀ e_inl x₁ e_inr =>
-        simp only [wpStep_matchSum]
+        refine ⟨?_⟩; simp only [wpStep_matchSum]
         iintro Hall
-        iapply (semWpStep e₀ _ hsafe.matchSum_scrut) $$ [Hall]
+        iapply (semWpStep e₀ _ hsafe.matchSum_scrut).out $$ [Hall]
         iintro %n₀ %r₀ %he₀
         cases r₀ with
         | panic =>
             obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) he₀
             dsimp only [bindVal]
             iapply Hall $$ %(m₀ + 1) %.panic
-            iintro !%
+            ipureintro
             exact .matchAbort he₀ trivial
         | val v =>
             rcases hsafe.matchSum_cases he₀ with ⟨v₀, rfl, hsafe₀⟩ | ⟨v₁, rfl, hsafe₁⟩
-            · dsimp only [bindVal]
-              iapply (semWpStep (e_inl.subst x₀ v₀) Φ hsafe₀) $$ [Hall]
+            · dsimp only [bindVal]; rw [fupd_wpStep]
+              iapply (semWpStep (e_inl.subst x₀ v₀) Φ hsafe₀).out $$ [Hall]
               iintro %nb %rb %hb
               obtain ⟨M, he₀_M, hb_M⟩ := SemSafe.lift_two_pos (r₀ := .val (.inl v₀)) he₀ hb
               iapply Hall $$ %(M + 1) %rb
-              iintro !%
+              ipureintro
               exact .matchInl he₀_M hb_M
-            · dsimp only [bindVal]
-              iapply (semWpStep (e_inr.subst x₁ v₁) Φ hsafe₁) $$ [Hall]
+            · dsimp only [bindVal]; rw [fupd_wpStep]
+              iapply (semWpStep (e_inr.subst x₁ v₁) Φ hsafe₁).out $$ [Hall]
               iintro %nb %rb %hb
               obtain ⟨M, he₀_M, hb_M⟩ := SemSafe.lift_two_pos (r₀ := .val (.inr v₁)) he₀ hb
               iapply Hall $$ %(M + 1) %rb
-              iintro !%
+              ipureintro
               exact .matchInr he₀_M hb_M
     | .ite ec et ee =>
-        simp only [wpStep_ite]
+        refine ⟨?_⟩; simp only [wpStep_ite]
         iintro Hall
-        iapply (semWpStep ec _ hsafe.ite_cond) $$ [Hall]
+        iapply (semWpStep ec _ hsafe.ite_cond).out $$ [Hall]
         iintro %nc %rc %hc
         cases rc with
         | panic =>
             obtain ⟨mc, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) hc
             dsimp only [bindVal]
             iapply Hall $$ %(mc + 1) %.panic
-            iintro !%
+            ipureintro
             exact .iteAbort hc trivial
         | val v =>
             rcases hsafe.ite_cases hc with ⟨rfl, hsafe_t⟩ | ⟨rfl, hsafe_e⟩
-            · dsimp only [bindVal]
-              iapply (semWpStep et Φ hsafe_t) $$ [Hall]
+            · dsimp only [bindVal]; rw [fupd_wpStep]
+              iapply (semWpStep et Φ hsafe_t).out $$ [Hall]
               iintro %nb %rb %hb
               obtain ⟨M, hc_M, hb_M⟩ :=
                 SemSafe.lift_two_pos (r₀ := .val (.bool Bool.true)) hc hb
               iapply Hall $$ %(M + 1) %rb
-              iintro !%
+              ipureintro
               exact .iteTrue hc_M hb_M
-            · dsimp only [bindVal]
-              iapply (semWpStep ee Φ hsafe_e) $$ [Hall]
+            · dsimp only [bindVal]; rw [fupd_wpStep]
+              iapply (semWpStep ee Φ hsafe_e).out $$ [Hall]
               iintro %nb %rb %hb
               obtain ⟨M, hc_M, hb_M⟩ :=
                 SemSafe.lift_two_pos (r₀ := .val (.bool Bool.false)) hc hb
               iapply Hall $$ %(M + 1) %rb
-              iintro !%
+              ipureintro
               exact .iteFalse hc_M hb_M
     | .letIn x e₁ e₂ =>
-        simp only [wpStep_letIn]
+        refine ⟨?_⟩; simp only [wpStep_letIn]
         iintro Hall
-        iapply (semWpStep e₁ _ hsafe.letIn_head) $$ [Hall]
+        iapply (semWpStep e₁ _ hsafe.letIn_head).out $$ [Hall]
         iintro %n₁ %r₁ %he₁
         cases r₁ with
         | panic =>
             obtain ⟨m₁, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) he₁
             dsimp only [bindVal]
             iapply Hall $$ %(m₁ + 1) %.panic
-            iintro !%
+            ipureintro
             exact .letAbort he₁ trivial
         | val v₁ =>
-            dsimp only [bindVal]
-            iapply (semWpStep (e₂.subst x v₁) Φ (hsafe.letIn_body he₁)) $$ [Hall]
+            dsimp only [bindVal]; rw [fupd_wpStep]
+            iapply (semWpStep (e₂.subst x v₁) Φ (hsafe.letIn_body he₁)).out $$ [Hall]
             iintro %n₂ %r₂ %he₂
             obtain ⟨M, he₁_M, he₂_M⟩ := SemSafe.lift_two_pos (r₀ := .val v₁) he₁ he₂
             iapply Hall $$ %(M + 1) %r₂
-            iintro !%
+            ipureintro
             exact .letVal he₁_M he₂_M
     | .app ef ea =>
-        simp only [wpStep_app]
+        refine ⟨?_⟩; simp only [wpStep_app]
         iintro Hall
-        iapply (semWpStep ef _ hsafe.app_fn) $$ [Hall]
+        iapply (semWpStep ef _ hsafe.app_fn).out $$ [Hall]
         iintro %nf %rf %hef
         cases rf with
         | panic =>
             obtain ⟨mf, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) hef
             dsimp only [bindVal]
             iapply Hall $$ %(mf + 1) %.panic
-            iintro !%
+            ipureintro
             exact .appAbortFn hef trivial
         | val vf =>
-            dsimp only [bindVal]
-            iapply (semWpStep ea _ (hsafe.app_arg hef)) $$ [Hall]
+            dsimp only [bindVal]; rw [fupd_wpStep]
+            iapply (semWpStep ea _ (hsafe.app_arg hef)).out $$ [Hall]
             iintro %na %ra %hea
             cases ra with
             | panic =>
@@ -1211,21 +1219,22 @@ mutual
                   SemSafe.lift_two_pos (r₀ := .val vf) (r₁ := .panic) hef hea
                 dsimp only [bindVal]
                 iapply Hall $$ %(M + 1) %.panic
-                iintro !%
+                ipureintro
                 exact .appAbortArg hef_M hea_M trivial
             | val va =>
                 obtain ⟨x, body, rfl, hsafe_b⟩ := hsafe.app_body hef hea
-                dsimp only [bindVal]
+                dsimp only [bindVal]; rw [fupd_idem_eq]
+                imodintro
                 iapply (callK_semWpInv_intro hsafe_b) $$ [Hall]
                 iintro %nb %rb %hb
                 obtain ⟨M, hef_M, hea_M, hb_M⟩ := SemSafe.lift_jump hef hea hb
                 iapply Hall $$ %(M + 1) %rb
-                iintro !%
+                ipureintro
                 exact .appVal hef_M hea_M hb_M
     | .call fn args =>
-        simp only [wpStep_call]
+        refine ⟨?_⟩; simp only [wpStep_call]
         iintro Hall
-        iapply (semWpStepArgs args Φ _ hsafe.call_args) $$ [Hall]
+        iapply (semWpStepArgs args Φ _ hsafe.call_args).out $$ [Hall]
         iintro %m %out
         cases out with
         | inl res =>
@@ -1233,13 +1242,14 @@ mutual
             | panic =>
                 iintro %hargs
                 iapply Hall $$ %(m + 1) %.panic
-                iintro !%
+                ipureintro
                 exact .callAbortArgs hargs
             | _ => exact true_intro
         | inr vs =>
             iintro %hargs
             obtain ⟨fd, hfind, hlen, hsafe_b⟩ := hsafe.call_body hargs
-            simp only [hfind, hlen, ↓reduceIte]
+            simp only [hfind, hlen, ↓reduceIte, fupd_idem_eq]
+            imodintro
             iapply (callK_semWpInv_intro hsafe_b) $$ [Hall]
             iintro %nb %rb %hb
             let M := max m nb
@@ -1251,23 +1261,23 @@ mutual
               · rwa [← hnb]
               · exact StepEval.mono_fuel (by omega) hb (RtVal.toResult_ne_div rb)
             iapply Hall $$ %(M + 1) %rb
-            iintro !%
+            ipureintro
             exact .callVal hargs_M hfind hlen hb_M
     | .loop e_init x_acc e_body =>
-        simp only [wpStep_loop]
+        refine ⟨?_⟩; simp only [wpStep_loop]
         iintro Hall
-        iapply (semWpStep e_init _ hsafe.loop_init) $$ [Hall]
+        iapply (semWpStep e_init _ hsafe.loop_init).out $$ [Hall]
         iintro %ni %ri %hinit
         cases ri with
         | panic =>
             obtain ⟨mi, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) hinit
             dsimp only [bindVal]
             iapply Hall $$ %(mi + 1) %.panic
-            iintro !%
+            ipureintro
             exact .loopInitAbort hinit trivial
         | val v_init =>
-            dsimp only [bindVal]
-            iapply (semWpStep (e_body.subst x_acc v_init) _ (hsafe.loop_body hinit)) $$ [Hall]
+            dsimp only [bindVal]; rw [fupd_wpStep]
+            iapply (semWpStep (e_body.subst x_acc v_init) _ (hsafe.loop_body hinit)).out $$ [Hall]
             iintro %nb %rb %hbody
             cases rb with
             | panic =>
@@ -1275,22 +1285,23 @@ mutual
                   SemSafe.lift_two_pos (r₀ := .val v_init) (r₁ := .panic) hinit hbody
                 dsimp only [bindVal]
                 iapply Hall $$ %(M + 1) %.panic
-                iintro !%
+                ipureintro
                 exact .loopBodyAbort hinit_M hbody_M trivial
             | val v_step =>
                 rcases hsafe.loop_step hinit hbody with
                   ⟨v_out, n_out, rfl, hloop_out⟩ | ⟨v_next, rfl, hsafe_next⟩
-                · dsimp only [bindVal]
+                · dsimp only [bindVal]; rw [fupd_idem_eq]
                   iapply Hall $$ %n_out %(.val v_out)
-                  iintro !%
+                  ipureintro
                   exact hloop_out
-                · dsimp only [bindVal]
+                · dsimp only [bindVal]; rw [fupd_idem_eq]
+                  imodintro
                   iapply (callK_semWpInv_intro hsafe_next) $$ [Hall]
                   iintro %nr %rr %hrest
                   obtain ⟨M, hinit_M, hbody_M, hrest_M⟩ :=
                     SemSafe.lift_jump hinit hbody hrest
                   iapply Hall $$ %(M + 1) %rr
-                  iintro !%
+                  ipureintro
                   exact .loopContinue hinit_M hbody_M hrest_M
   termination_by synSize e
   decreasing_by
@@ -1301,37 +1312,38 @@ mutual
       omega
 
   private theorem semWpStepArgs {prog : Prog} (es : List Expr)
-      (Φ_panic : Post PROP) (K_vals : List Val → PROP)
+      (Φ_panic : Post GF) (K_vals : List Val → IProp GF)
       (hsafe : SemSafeArgs prog es) :
-      iprop(∀ (m : Nat) (out : Result ⊕ List Val),
-        match out with
-        | .inl .panic => <affine> ⌜StepEvalArgs prog (m + 1) es (.inl .panic)⌝ -∗ Φ_panic .panic
-        | .inr vs => <affine> ⌜StepEvalArgs prog (m + 1) es (.inr vs)⌝ -∗ K_vals vs
-        | .inl _ => True) ⊢
-        wpStepArgs prog (callK (semWpInv prog)) es Φ_panic K_vals := by
+      HoldComp
+        iprop(∀ (m : Nat) (out : Result ⊕ List Val),
+          match out with
+          | .inl .panic => ⌜StepEvalArgs prog (m + 1) es (.inl .panic)⌝ ={E}=∗ Φ_panic .panic
+          | .inr vs => ⌜StepEvalArgs prog (m + 1) es (.inr vs)⌝ ={E}=∗ K_vals vs
+          | .inl _ => True)
+        (wpStepArgs E prog (callK E (semWpInv E prog)) es Φ_panic K_vals) := by
     match es with
     | [] =>
-        simp only [wpStepArgs_nil]
+        refine ⟨?_⟩; simp only [wpStepArgs_nil]
         iintro Hargs
         iapply Hargs $$ %0 %(.inr [])
-        iintro !%
+        ipureintro
         exact .nil 0
     | e :: rest =>
-        simp only [wpStepArgs_cons]
+        refine ⟨?_⟩; simp only [wpStepArgs_cons]
         iintro Hargs
-        iapply (semWpStep e _ (SemSafe.args_cons_head hsafe)) $$ [Hargs]
+        iapply (semWpStep e _ (SemSafe.args_cons_head hsafe)).out $$ [Hargs]
         iintro %n₀ %r₀ %he₀
         cases r₀ with
         | panic =>
             obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_toResult (r := .panic) he₀
             dsimp only [bindVal]
             iapply Hargs $$ %m₀ %(.inl .panic)
-            iintro !%
+            ipureintro
             exact .consAbortHead he₀ trivial
         | val v =>
-            dsimp only [bindVal]
+            dsimp only [bindVal]; rw [fupd_wpStepArgs]
             iapply (semWpStepArgs rest Φ_panic (fun vs => K_vals (v :: vs))
-              (SemSafe.args_cons_tail hsafe he₀)) $$ [Hargs]
+              (SemSafe.args_cons_tail hsafe he₀)).out $$ [Hargs]
             obtain ⟨m₀, rfl⟩ := SemSafe.pos_fuel_of_val he₀
             iintro %m₁ %out
             let M := max m₀ m₁
@@ -1345,7 +1357,7 @@ mutual
                     have hrest_M : StepEvalArgs prog (M + 1) rest (.inl .panic) :=
                       StepEvalArgs.mono_fuel (by omega) hrest nofun
                     iapply Hargs $$ %M %(.inl .panic)
-                    iintro !%
+                    ipureintro
                     exact .consAbortTail he₀_M hrest_M
                 | _ => exact true_intro
             | inr vs =>
@@ -1353,43 +1365,42 @@ mutual
                 have hrest_M : StepEvalArgs prog (M + 1) rest (.inr vs) :=
                   StepEvalArgs.mono_fuel (by omega) hrest nofun
                 iapply Hargs $$ %M %(.inr (v :: vs))
-                iintro !%
+                ipureintro
                 exact .consVal he₀_M hrest_M
   termination_by synSizeList es
   decreasing_by
     all_goals simp_wf; simp only [synSizeList]; omega
 end
 
-/-- **Internal BI Completeness (`wp_complete_wand`)**:
-    in *any* separation logic `[BI PROP]` (including linear / non-affine BIs), if `SemSafe prog e`
-    holds, then `wp prog e Φ` follows from `∀ n r, <affine> ⌜StepEval prog n e r.toResult⌝ -∗ Φ r`. -/
+/-- **Internal `IProp GF` Completeness (`wp_complete_wand`)**:
+    if `SemSafe prog e` holds, then `wp E prog e Φ` follows from
+    `∀ n r, ⌜StepEval prog n e r.toResult⌝ ={E}=∗ Φ r`. -/
 theorem wp_complete_wand {prog : Prog} {e : Expr}
-    (hsafe : SemSafe prog e) (Φ : Post PROP) :
-    iprop(∀ (n : Nat) (r : RtVal), <affine> ⌜StepEval prog n e r.toResult⌝ -∗ Φ r) ⊢
-      wp prog e Φ := by
+    (hsafe : SemSafe prog e) (Φ : Post GF) :
+    iprop(∀ (n : Nat) (r : RtVal), ⌜StepEval prog n e r.toResult⌝ ={E}=∗ Φ r) ⊢
+      wp E prog e Φ := by
   dsimp only [wp]
   iintro Hall
-  ihave Hcoiter : (∀ a, semWpInv prog a -∗ bi_greatest_fixpoint (wpPre prog) a) $$ []
-  · iapply (greatest_fixpoint_coiter (wpPre prog) (semWpInv prog))
+  ihave Hcoiter : (∀ a, semWpInv E prog a -∗ bi_greatest_fixpoint (wpPre E prog) a) $$ []
+  · iapply (greatest_fixpoint_coiter (wpPre E prog) (semWpInv E prog))
     iintro !> %a Hinv
     rcases a with ⟨e', Φ'⟩
     dsimp only [semWpInv, wpPre]
     icases Hinv with ⟨%hsafe', Hall'⟩
-    iapply (semWpStep e' Φ' hsafe') $$ Hall'
+    iapply (semWpStep e' Φ' hsafe').out $$ Hall'
   iapply Hcoiter $$ %(e, Φ)
   dsimp only [semWpInv]
   iframe Hall
-  iintro !%
+  ipureintro
   exact hsafe
 
-/-- **Exact BI Characterization of `wp` for Safe Expressions (`wp_eq_of_semSafe`)**:
-    in *any* separation logic `[BI PROP]`, once `SemSafe prog e` holds, the greatest-fixpoint
-    syntactic `wp prog e Φ` is literally equal (`=`) to quantifying over all terminating big-step
-    evaluations of `e`. -/
+/-- **Exact Characterization of `wp` for Safe Expressions (`wp_eq_of_semSafe`)**:
+    once `SemSafe prog e` holds, the greatest-fixpoint syntactic `wp E prog e Φ` is literally
+    equal (`=`) to quantifying over all terminating big-step evaluations of `e`. -/
 theorem wp_eq_of_semSafe {prog : Prog} {e : Expr}
-    (hsafe : SemSafe prog e) (Φ : Post PROP) :
-    wp prog e Φ =
-      iprop(∀ (n : Nat) (r : RtVal), <affine> ⌜StepEval prog n e r.toResult⌝ -∗ Φ r) := by
+    (hsafe : SemSafe prog e) (Φ : Post GF) :
+    wp E prog e Φ =
+      iprop(∀ (n : Nat) (r : RtVal), ⌜StepEval prog n e r.toResult⌝ ={E}=∗ Φ r) := by
   apply BIBase.BiEntails.to_eq
   constructor
   · iintro Hwp %n %r %heval
@@ -1397,53 +1408,47 @@ theorem wp_eq_of_semSafe {prog : Prog} {e : Expr}
   · exact wp_complete_wand hsafe Φ
 
 /-- **Entailment Completeness (`wp_entails_iff_of_semSafe`)**:
-    for any safe expression `e`, spatial precondition `P : PROP`, and postcondition `Φ : Post PROP`,
-    `P ⊢ wp prog e Φ` holds iff `P ⊢ Φ r` holds for every terminating evaluation `StepEval prog n e r.toResult`. -/
+    for any safe expression `e`, spatial precondition `P : IProp GF`, and postcondition `Φ : Post GF`,
+    `P ⊢ wp E prog e Φ` holds iff `P ⊢ |={E}=> Φ r` holds for every terminating evaluation
+    `StepEval prog n e r.toResult`. -/
 theorem wp_entails_iff_of_semSafe {prog : Prog} {e : Expr}
-    (hsafe : SemSafe prog e) (P : PROP) (Φ : Post PROP) :
-    (P ⊢ wp prog e Φ) ↔
-      ∀ (n : Nat) (r : RtVal), StepEval prog n e r.toResult → (P ⊢ Φ r) := by
+    (hsafe : SemSafe prog e) (P : IProp GF) (Φ : Post GF) :
+    (P ⊢ wp E prog e Φ) ↔
+      ∀ (n : Nat) (r : RtVal), StepEval prog n e r.toResult → (P ⊢ |={E}=> Φ r) := by
   constructor
   · intro hP n r heval
     exact hP.trans (wp_stepEval_toResult Φ heval)
   · intro hall
     refine (?_ : P ⊢ iprop(∀ (n : Nat) (r : RtVal),
-        <affine> ⌜StepEval prog n e r.toResult⌝ -∗ Φ r)).trans
+        ⌜StepEval prog n e r.toResult⌝ ={E}=∗ Φ r)).trans
       (wp_complete_wand hsafe Φ)
     iintro HP %n %r %heval
-    exact hall n r heval
-
-/-- **Canonical Strongest-Postcondition Completeness (Affinely Form)**:
-    if `SemSafe prog e` holds, then `⊢ HLLC_WP[prog] e {{ r, <affine> ⌜∃ n, StepEval prog n e r.toResult⌝ }}`
-    holds in *every* separation logic `[BI PROP]`. -/
-theorem wp_complete_semPost_affinely {prog : Prog} {e : Expr}
-    (hsafe : SemSafe prog e) :
-    ⊢@{PROP} HLLC_WP[prog] e {{ r, <affine> ⌜semPost prog e r⌝ }} := by
-  iapply (wp_complete_wand hsafe _)
-  iintro %n %r %heval !%
-  exact ⟨n, heval⟩
+    iapply (hall n r heval) $$ HP
 
 /-- **Canonical Strongest-Postcondition Completeness (`wp_complete_semPost`)**:
-    if for all step-indices `n`, `e` is not stuck (`SemSafe prog e`), then `wp prog e` holds with
+    if for all step-indices `n`, `e` is not stuck (`SemSafe prog e`), then `wp E prog e` holds with
     postcondition `r ↦ ⌜∃ n, StepEval prog n e r.toResult⌝`. -/
 theorem wp_complete_semPost {prog : Prog} {e : Expr}
     (hsafe : SemSafe prog e) :
-    ⊢@{PROP} HLLC_WP[prog] e {{ r, ⌜∃ n, StepEval prog n e r.toResult⌝ }} :=
-  (wp_complete_semPost_affinely hsafe).trans
-    (wp_mono fun _ => by iintro %hr !%; exact hr)
+    ⊢@{IProp GF} HLLC_WP[prog] e @ E {{ r, ⌜∃ n, StepEval prog n e r.toResult⌝ }} := by
+  iapply (wp_complete_wand hsafe _)
+  iintro %n %r %heval
+  imodintro
+  ipureintro
+  exact ⟨n, heval⟩
 
 /-- **Pure Specification Completeness (`wp_complete`)**:
-    in *any* `[BI PROP]`, if `e` is never stuck and every terminating outcome satisfies `φ`,
-    then `⊢ HLLC_WP[prog] e {{ r, ⌜φ r⌝ }}`. -/
+    if `e` is never stuck and every terminating outcome satisfies `φ`,
+    then `⊢ HLLC_WP[prog] e @ E {{ r, ⌜φ r⌝ }}`. -/
 theorem wp_complete {prog : Prog} {e : Expr} {φ : RtVal → Prop}
     (hsafe : SemSafe prog e)
     (hpost : ∀ n r, StepEval prog n e r.toResult → φ r) :
-    ⊢@{PROP} HLLC_WP[prog] e {{ r, ⌜φ r⌝ }} :=
-  (wp_complete_semPost_affinely hsafe).trans
-    (wp_mono fun r => by
-      iintro %hsem !%
-      obtain ⟨n, heval⟩ := hsem
-      exact hpost n r heval)
+    ⊢@{IProp GF} HLLC_WP[prog] e @ E {{ r, ⌜φ r⌝ }} := by
+  iapply (wp_complete_wand hsafe _)
+  iintro %n %r %heval
+  imodintro
+  ipureintro
+  exact hpost n r heval
 
 /-- **Type-Safety Corollary (`wp_semPost_of_hasType`)**:
     every closed well-typed `HLLC` expression in a well-typed program `prog` automatically has a
@@ -1451,7 +1456,7 @@ theorem wp_complete {prog : Prog} {e : Expr} {φ : RtVal → Prop}
     (for the semantic version see `wp_of_hasType` in `LeanDev.HLLC.Iris.LogicalRelation`). -/
 theorem wp_semPost_of_hasType {prog : Prog} (hprog : ProgWellTyped prog)
     {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) :
-    ⊢@{PROP} HLLC_WP[prog] e {{ r,
+    ⊢@{IProp GF} HLLC_WP[prog] e @ E {{ r,
       ⌜ResultHasType prog r.toResult τ ∧ ∃ n, StepEval prog n e r.toResult⌝ }} := by
   have hsafe : SemSafe prog e := fun n => (HLLC.type_safety hprog n ht).imp fun _ h => h.1
   refine wp_complete hsafe fun n r heval => ⟨?_, n, heval⟩
@@ -1461,68 +1466,85 @@ theorem wp_semPost_of_hasType {prog : Prog} (hprog : ProgWellTyped prog)
 
 end InternalCompleteness
 
-/-! ## 4. Exact Converses of Adequacy (`↔` Soundness & Completeness in `UPred` & `IProp`) -/
+/-! ## 4. Exact Converses of Adequacy (`↔` Soundness & Completeness in `IProp GF`) -/
 
 section AdequacyConverses
 
-/-- **Soundness & Completeness of Safety in `UPred M` (`wp_safe_uPred_iff`)**:
-    `e` has *some* valid `wp` iff `e` has the canonical strongest-postcondition `wp` iff `SemSafe prog e`. -/
-theorem wp_safe_uPred_iff {M : Type u} [UORA M] {prog : Prog} {e : Expr} :
-    (∃ Φ : Post (UPred M), ⊢@{UPred M} wp prog e Φ) ↔ SemSafe prog e :=
-  ⟨fun ⟨_, hwp⟩ => wp_adequacy_safe_uPred hwp,
-   fun hsafe => ⟨_, wp_complete_semPost hsafe⟩⟩
-
-/-- **Exact Converse of `wp_adequacy_uPred` (`wp_adequacy_uPred_iff`)**. -/
-theorem wp_adequacy_uPred_iff {M : Type u} [UORA M]
-    {prog : Prog} {e : Expr} {φ : RtVal → Prop} :
-    (⊢@{UPred M} HLLC_WP[prog] e {{ r, ⌜φ r⌝ }}) ↔
-      (∀ n, ∃ res, StepEval prog n e res) ∧
-      (∀ n r, StepEval prog n e r.toResult → φ r) :=
-  ⟨fun hwp => ⟨wp_adequacy_safe_uPred hwp, fun _ _ heval => wp_adequacy_uPred hwp heval⟩,
-   fun ⟨hsafe, hpost⟩ => wp_complete hsafe hpost⟩
-
-/-- **Exact Converse of `wp_adequacy_safe` (`wp_safe_iff`)**:
-    `e` admits a `wp` proof in `IProp GF` iff `e` never gets stuck at any step-index `n`. -/
-theorem wp_safe_iff (GF : BundledGFunctors) {prog : Prog} {e : Expr} :
-    (∃ Φ : Post (IProp GF), ⊢@{IProp GF} wp prog e Φ) ↔
+/-- **General Safety Equivalence (`wp_safe_gen_iff`)** under `[InvGpreS GF]`. -/
+theorem wp_safe_gen_iff {hlc : HasLC} (GF : BundledGFunctors) [InvGpreS GF]
+    {E : CoPset} {prog : Prog} {e : Expr} :
+    (∃ Φ : ∀ [InvGS_gen hlc GF], Post GF,
+      ∀ [InvGS_gen hlc GF], ⊢@{IProp GF} wp E prog e Φ) ↔
       (∀ n, ∃ res, StepEval prog n e res) :=
-  wp_safe_uPred_iff
+  ⟨fun ⟨_, hwp⟩ => wp_adequacy_safe_gen (hlc := hlc) GF (E := E) hwp,
+   fun hsafe => ⟨fun [_] r => iprop(⌜∃ n, StepEval prog n e r.toResult⌝),
+     fun [_] => wp_complete_semPost hsafe⟩⟩
 
-/-- **Canonical Strongest-Postcondition Equivalence (`wp_semPost_iff`)**:
-    `⊢@{IProp GF} HLLC_WP[prog] e {{ r, ⌜∃ n, StepEval prog n e r.toResult⌝ }}` holds iff
-    `∀ n, ∃ res, StepEval prog n e res`. -/
-theorem wp_semPost_iff (GF : BundledGFunctors) {prog : Prog} {e : Expr} :
-    (⊢@{IProp GF} HLLC_WP[prog] e {{ r, ⌜∃ n, StepEval prog n e r.toResult⌝ }}) ↔
+/-- **General Canonical Strongest-Postcondition Equivalence (`wp_semPost_gen_iff`)**. -/
+theorem wp_semPost_gen_iff {hlc : HasLC} (GF : BundledGFunctors) [InvGpreS GF]
+    {E : CoPset} {prog : Prog} {e : Expr} :
+    (∀ [InvGS_gen hlc GF],
+      ⊢@{IProp GF} HLLC_WP[prog] e @ E {{ r, ⌜∃ n, StepEval prog n e r.toResult⌝ }}) ↔
       (∀ n, ∃ res, StepEval prog n e res) :=
-  ⟨wp_adequacy_safe GF, wp_complete_semPost⟩
+  ⟨wp_adequacy_safe_gen (hlc := hlc) GF (E := E), fun hsafe [_] => wp_complete_semPost hsafe⟩
 
-/-- **Exact Converse of `wp_adequacy` (`wp_adequacy_iff`)**:
-    `⊢@{IProp GF} HLLC_WP[prog] e {{ r, ⌜φ r⌝ }}` holds **if and only if**:
-    1. `e` is never stuck at any step-index (`∀ n, ∃ res, StepEval prog n e res`), and
-    2. every terminating evaluation satisfies `φ` (`∀ n r, StepEval prog n e r.toResult → φ r`). -/
-theorem wp_adequacy_iff (GF : BundledGFunctors) {prog : Prog} {e : Expr} {φ : RtVal → Prop} :
-    (⊢@{IProp GF} HLLC_WP[prog] e {{ r, ⌜φ r⌝ }}) ↔
+/-- **General Adequacy Equivalence (`wp_adequacy_gen_iff`)** under `[InvGpreS GF]`. -/
+theorem wp_adequacy_gen_iff {hlc : HasLC} (GF : BundledGFunctors) [InvGpreS GF]
+    {E : CoPset} {prog : Prog} {e : Expr} {φ : RtVal → Prop} :
+    (∀ [InvGS_gen hlc GF], ⊢@{IProp GF} HLLC_WP[prog] e @ E {{ r, ⌜φ r⌝ }}) ↔
       (∀ n, ∃ res, StepEval prog n e res) ∧
-      (∀ n r, StepEval prog n e r.toResult → φ r) :=
-  wp_adequacy_uPred_iff
+      (∀ n r, StepEval prog n e r.toResult → φ r) := by
+  constructor
+  · intro hwp
+    have ⟨hsafe, hpost⟩ := wp_adequacy_gen (hlc := hlc) GF (E := E) hwp
+    exact ⟨hsafe, fun _ r heval => hpost heval (RtVal.ofResult?_toResult r)⟩
+  · rintro ⟨hsafe, hpost⟩ _
+    exact wp_complete hsafe hpost
 
-/-- **Exact Converse of `wp_adequacy_val` (`wp_adequacy_val_iff`)**:
-    `⊢@{IProp GF} HLLC_WP[prog] e {{ r, ⌜∃ v, r = .val v ∧ ψ v⌝ }}` holds **if and only if**:
-    1. `e` never gets stuck (`∀ n, ∃ res, StepEval prog n e res`),
-    2. `e` never panics (`∀ n, ¬ StepEval prog n e .panic`), and
-    3. every terminating value `v` satisfies `ψ v` (`∀ n v, StepEval prog n e (.val v) → ψ v`). -/
-theorem wp_adequacy_val_iff (GF : BundledGFunctors) {prog : Prog} {e : Expr} {ψ : Val → Prop} :
-    (⊢@{IProp GF} HLLC_WP[prog] e {{ r, ⌜∃ v, r = .val v ∧ ψ v⌝ }}) ↔
+/-- **General Value & Panic-Freedom Equivalence (`wp_adequacy_val_gen_iff`)** under `[InvGpreS GF]`. -/
+theorem wp_adequacy_val_gen_iff {hlc : HasLC} (GF : BundledGFunctors) [InvGpreS GF]
+    {E : CoPset} {prog : Prog} {e : Expr} {ψ : Val → Prop} :
+    (∀ [InvGS_gen hlc GF], ⊢@{IProp GF} HLLC_WP[prog] e @ E {{ r, ⌜∃ v, r = .val v ∧ ψ v⌝ }}) ↔
       (∀ n, ∃ res, StepEval prog n e res) ∧
       (∀ n, ¬ StepEval prog n e .panic) ∧
       (∀ n v, StepEval prog n e (.val v) → ψ v) := by
   constructor
-  · exact wp_adequacy_val GF
-  · rintro ⟨hsafe, hnpanic, hval⟩
+  · exact wp_adequacy_val_gen (hlc := hlc) GF (E := E)
+  · rintro ⟨hsafe, hnpanic, hval⟩ _
     refine wp_complete hsafe fun n r heval => ?_
     cases r with
     | panic => exact (hnpanic n heval).elim
     | val v => exact ⟨v, rfl, hval n v heval⟩
+
+/-- **Exact Converse of `wp_adequacy_safe` (`wp_safe_iff`)** at `GF := InvGF`, `E := ⊤`. -/
+theorem wp_safe_iff {prog : Prog} {e : Expr} :
+    (∃ Φ : ∀ [InvGS_gen .hasLC InvGF], Post InvGF,
+      ∀ [InvGS_gen .hasLC InvGF], ⊢@{IProp InvGF} HLLC_WP[prog] e {{ Φ }}) ↔
+      (∀ n, ∃ res, StepEval prog n e res) :=
+  wp_safe_gen_iff (hlc := .hasLC) InvGF (E := ⊤)
+
+/-- **Canonical Strongest-Postcondition Equivalence (`wp_semPost_iff`)** at `GF := InvGF`, `E := ⊤`. -/
+theorem wp_semPost_iff {prog : Prog} {e : Expr} :
+    (∀ [InvGS_gen .hasLC InvGF],
+      ⊢@{IProp InvGF} HLLC_WP[prog] e {{ r, ⌜∃ n, StepEval prog n e r.toResult⌝ }}) ↔
+      (∀ n, ∃ res, StepEval prog n e res) :=
+  wp_semPost_gen_iff (hlc := .hasLC) InvGF (E := ⊤)
+
+/-- **Exact Converse of `wp_adequacy` (`wp_adequacy_iff`)** at `GF := InvGF`, `E := ⊤`. -/
+theorem wp_adequacy_iff {prog : Prog} {e : Expr} {φ : RtVal → Prop} :
+    (∀ [InvGS_gen .hasLC InvGF], ⊢@{IProp InvGF} HLLC_WP[prog] e {{ r, ⌜φ r⌝ }}) ↔
+      (∀ n, ∃ res, StepEval prog n e res) ∧
+      (∀ n r, StepEval prog n e r.toResult → φ r) :=
+  wp_adequacy_gen_iff (hlc := .hasLC) InvGF (E := ⊤)
+
+/-- **Exact Converse of `wp_adequacy_val` (`wp_adequacy_val_iff`)** at `GF := InvGF`, `E := ⊤`. -/
+theorem wp_adequacy_val_iff {prog : Prog} {e : Expr} {ψ : Val → Prop} :
+    (∀ [InvGS_gen .hasLC InvGF],
+      ⊢@{IProp InvGF} HLLC_WP[prog] e {{ r, ⌜∃ v, r = .val v ∧ ψ v⌝ }}) ↔
+      (∀ n, ∃ res, StepEval prog n e res) ∧
+      (∀ n, ¬ StepEval prog n e .panic) ∧
+      (∀ n v, StepEval prog n e (.val v) → ψ v) :=
+  wp_adequacy_val_gen_iff (hlc := .hasLC) InvGF (E := ⊤)
 
 end AdequacyConverses
 

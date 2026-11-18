@@ -1007,7 +1007,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       | some Ω₁ =>
         let u := Ω₁.nextUnnamed
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
-           decide (h.UniqueAbsIn Ω) then
+           decide (h.UniqueAbsIn Ω) && !h.insideSharedValue && !h.insideAbs then
           some (Ω₁.pushAbs
             { absId := absId, regions := regions, vals := [.borrowMut ℓ₀ (.ignored v.ty), .loanMut ℓ_new v.ty] })
         else none
@@ -1020,7 +1020,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       | some Ω₁ =>
         let u := Ω₁.nextUnnamed
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
-           !h.insideSharedValue && !h.insideAbs then
+           !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr then
           some (Ω₁.pushAbs
             { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored τ), .loanMut ℓ₀ τ] })
         else none
@@ -1034,7 +1034,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         let u := Ω₁.nextUnnamed
         if v.hasNoLoansOrBorrows && v.hasNoBorrowsOrBot && !Ω.hasLoan ℓ_new &&
            (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
-           !h.insideSharedValue && !h.insideAbs then
+           !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr then
           some (Ω₁.pushAbs
             { absId := absId, regions := regions, vals := [.borrowMut ℓ_new (.ignored v.ty)] })
         else none
@@ -1044,13 +1044,15 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
     | some A₀, some A₁ =>
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+      let A_new : RegionAbs :=
+        { absId := newAbsId
+          regions := A₀.regions ++ A₁.regions
+          vals := A₀.vals ++ A₁.vals }
       if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-         !Ω_rem.hasAbsId newAbsId then
-        some (Ω_rem.pushAbs
-          { absId := newAbsId
-            regions := A₀.regions ++ A₁.regions
-            vals := A₀.vals ++ A₁.vals })
+         !Ω_rem.hasAbsId newAbsId &&
+         !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A_new.containsLoanMut ℓ) then
+        some (Ω_rem.pushAbs A_new)
       else none
     | _, _ => none
   | .mergeMutCancel absId₀ absId₁ newAbsId ℓ τ =>
@@ -1067,7 +1069,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          A₀.vals == pre₀ ++ [.loanMut ℓ τ] ++ suf₀ &&
          A₁.vals == pre₁ ++ [.borrowMut ℓ (.ignored τ)] ++ suf₁ &&
          decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-         !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ then
+         !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoan ℓ && !A_new.containsLoan ℓ &&
+         !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') then
         some (Ω_rem.pushAbs A_new)
       else none
     | _, _ => none
@@ -1084,7 +1087,8 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
            A₁.vals == pre₁ ++ [.borrowShr ℓ τ] ++ suf₁ &&
            decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
-           !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ then
+           !Ω_rem.hasAbsId newAbsId && !Ω_rem.hasLoanShr ℓ &&
+           !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') then
           some (Ω_rem.pushAbs A_new)
         else none
       | _, _ => none

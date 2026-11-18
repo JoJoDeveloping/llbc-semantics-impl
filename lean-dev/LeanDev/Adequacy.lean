@@ -1,563 +1,109 @@
 /-
-  Adequacy of `LLBC` with Respect to `PL` (End-to-End `PL ↔ LLBC` Bisimulation & Safety).
-
-  This module defines and proves the adequacy of the `LLBC` semantics with respect to the
-  low-level pointer language `PL`, decomposed into modular, reusable components:
-  1. Abstract transition-system definitions: `Safe`, `Simulation`, and `Bisimilar`;
-  2. Concrete state and step-result relations between `LLBC` and `PL`: `PLLLBCRel` and `PLLLBCStepResultRel`;
-  3. Concrete `LLBC` and `PL` safety and bisimilarity: `LLBCSafe`, `PLSafe`, and `LLBCPLBisimilar`;
-  4. Function- and program-level safety: `FunSafe`, `ProgSafe`, and `ProgAdequate`;
-  5. Adequacy with respect to HLLC: `ProgAdequateHLLC`;
-  6. Panic-freedom transfer from HLLC weakest-precondition specifications
-     (`HLLC.Iris.wp`, via `HLLC.Iris.wp_adequacy`): `llbc_not_panic_of_hllc_wp`,
-     `end_to_end_hllc_wp_to_pl_safety`, and `pl_not_panic_of_hllc_wp`.
+  Adequacy of `LLBC#` Borrow-Checking & `HLLC` Verification with Respect to `PL.Iris`
+  (Option A Iris Stack).
 -/
-import LeanDev.LLBC
-import LeanDev.LLBCSharp
-import LeanDev.Translation
-import LeanDev.Simulations
-import LeanDev.PL
-import LeanDev.HLLC
-import LeanDev.HLLC.Iris
+import LeanDev.LLBCSharp.IrisWP.FnSound
+import LeanDev.LLBCSharp.Basic.Semantics
+import LeanDev.HLLC.Simplifier.Semantics
+import LeanDev.HLLC.Iris.Adequacy
+import LeanDev.HLLC.Iris.Tactics
+import LeanDev.PL.Compilation
+import LeanDev.PL.Iris.Equivalence
 
 namespace LeanDev
 
-/-! ## 1. Generic Transition-System Safety, Simulations, and Bisimilarity -/
+/-! ## 1. Pure List & Compilation Glue Helpers -/
 
-/-- A configuration `(Ω, s)` is **safe** (never gets stuck) in a step-indexed transition system
-    `step : Nat → State → Stmt → Result → Prop` if for every fuel bound `n`,
-    evaluation produces a result `res`. -/
-def Safe {State Stmt Result : Type}
-    (step : Nat → State → Stmt → Result → Prop)
-    (Ω : State) (s : Stmt) : Prop :=
-  ∀ n : Nat, ∃ res : Result, step n Ω s res
-
-/-- Step-indexed simulation from `(step₁, Ω₁, s₁)` to `(step₂, Ω₂, s₂)`:
-    every execution in `step₁` is matched by an execution in `step₂` with a related result. -/
-def Simulation {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
-    (step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop)
-    (step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop)
-    (resRel : Result₁ → Result₂ → Prop)
-    (Ω₁ : State₁) (s₁ : Stmt₁) (Ω₂ : State₂) (s₂ : Stmt₂) : Prop :=
-  ∀ n res₁, step₁ n Ω₁ s₁ res₁ → ∃ res₂, step₂ n Ω₂ s₂ res₂ ∧ resRel res₁ res₂
-
-/-- Two configurations `(Ω₁, s₁)` and `(Ω₂, s₂)` are **bisimilar** across transition systems
-    `step₁` and `step₂` if each simulates the other in both directions. -/
-def Bisimilar {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
-    (step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop)
-    (step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop)
-    (resRel : Result₁ → Result₂ → Prop)
-    (Ω₁ : State₁) (s₁ : Stmt₁) (Ω₂ : State₂) (s₂ : Stmt₂) : Prop :=
-  Simulation step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂ ∧
-  Simulation step₂ step₁ (fun r₂ r₁ => resRel r₁ r₂) Ω₂ s₂ Ω₁ s₁
-
-/-- Safety is preserved by simulation: if `(Ω₁, s₁)` is safe in `step₁` and simulates
-    to `(Ω₂, s₂)` in `step₂`, then `(Ω₂, s₂)` is also safe in `step₂`. -/
-theorem Safe.of_simulation {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
-    {step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop}
-    {step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop}
-    {resRel : Result₁ → Result₂ → Prop}
-    {Ω₁ : State₁} {s₁ : Stmt₁} {Ω₂ : State₂} {s₂ : Stmt₂}
-    (hsim : Simulation step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂)
-    (hsafe : Safe step₁ Ω₁ s₁) :
-    Safe step₂ Ω₂ s₂ := by
-  intro n
-  obtain ⟨res₁, hstep₁⟩ := hsafe n
-  obtain ⟨res₂, hstep₂, _⟩ := hsim n res₁ hstep₁
-  exact ⟨res₂, hstep₂⟩
-
-/-- Backward simulation from forward simulation (CompCert / Section 4):
-    if `(Ω₁, s₁)` is safe in `step₁`, simulates to `(Ω₂, s₂)` in `step₂`, and `step₂` is
-    deterministic, then `(step₂, Ω₂, s₂)` simulates back to `(step₁, Ω₁, s₁)`. -/
-theorem Simulation.symm_of_safe_of_det {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
-    {step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop}
-    {step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop}
-    {resRel : Result₁ → Result₂ → Prop}
-    {Ω₁ : State₁} {s₁ : Stmt₁} {Ω₂ : State₂} {s₂ : Stmt₂}
-    (hsim : Simulation step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂)
-    (hsafe : Safe step₁ Ω₁ s₁)
-    (hdet₂ : ∀ n r₁ r₂, step₂ n Ω₂ s₂ r₁ → step₂ n Ω₂ s₂ r₂ → r₁ = r₂) :
-    Simulation step₂ step₁ (fun r₂ r₁ => resRel r₁ r₂) Ω₂ s₂ Ω₁ s₁ := by
-  intro n res₂ hstep₂
-  obtain ⟨res₁, hstep₁⟩ := hsafe n
-  obtain ⟨res₂', hstep₂', hrel⟩ := hsim n res₁ hstep₁
-  have heq := hdet₂ n res₂ res₂' hstep₂ hstep₂'
-  subst heq
-  exact ⟨res₁, hstep₁, hrel⟩
-
-/-- Bisimilarity follows from simulation, source safety, and target determinism. -/
-theorem Bisimilar.of_simulation_of_safe_of_det {State₁ Stmt₁ Result₁ State₂ Stmt₂ Result₂ : Type}
-    {step₁ : Nat → State₁ → Stmt₁ → Result₁ → Prop}
-    {step₂ : Nat → State₂ → Stmt₂ → Result₂ → Prop}
-    {resRel : Result₁ → Result₂ → Prop}
-    {Ω₁ : State₁} {s₁ : Stmt₁} {Ω₂ : State₂} {s₂ : Stmt₂}
-    (hsim : Simulation step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂)
-    (hsafe : Safe step₁ Ω₁ s₁)
-    (hdet₂ : ∀ n r₁ r₂, step₂ n Ω₂ s₂ r₁ → step₂ n Ω₂ s₂ r₂ → r₁ = r₂) :
-    Bisimilar step₁ step₂ resRel Ω₁ s₁ Ω₂ s₂ :=
-  ⟨hsim, Simulation.symm_of_safe_of_det hsim hsafe hdet₂⟩
-
-/-! ## 2. Composed `PL ↔ LLBC` State and Step-Result Relations -/
-
-/-- Composed state relation between a `PL` state `Ω_pl` and a pure `LLBC` state `Ω_llbc`
-    via an intermediate pure `HLPL` state `Ω_hlpl`. -/
-def PLLLBCRel (Ω_pl : PL.State) (Ω_llbc : LLBC.State) : Prop :=
-  Ω_llbc.isLLBC ∧
-  ∃ Ω_hlpl : LLBC.State,
-    Ω_hlpl.isHLPL ∧
-    PL.PLHLPLRel Ω_pl Ω_hlpl ∧
-    LLBC.StateRel Ω_hlpl Ω_llbc
-
-/-- The empty `PL` state and the empty `LLBC` state are related by `PLLLBCRel`. -/
-theorem PLLLBCRel.empty : PLLLBCRel PL.State.empty LLBC.State.empty := by
-  have hempty_llbc : LLBC.State.empty.isLLBC := fun _ _ h => by simp [LLBC.State.empty] at h
-  have hempty_hlpl : LLBC.State.empty.isHLPL := fun _ _ h => by simp [LLBC.State.empty] at h
-  exact ⟨hempty_llbc, LLBC.State.empty, hempty_hlpl, PL.PLHLPLRel.empty, .refl LLBC.State.empty⟩
-
-/-- Composed step-result relation between `PL.StepResult` and `LLBC.StepResult`. -/
-inductive PLLLBCStepResultRel : PL.StepResult → LLBC.StepResult → Prop where
-  | div : PLLLBCStepResultRel .div .div
-  | done (r : LLBC.Outcome) {Ω_pl : PL.State} {Ω_llbc : LLBC.State} :
-      PLLLBCRel Ω_pl Ω_llbc →
-      PLLLBCStepResultRel (.done (PL.compileOutcome r) Ω_pl) (.done r Ω_llbc)
-
-/-- Step-indexed forward simulation from `LLBC` to `PL` across `PLLLBCRel`:
-    every `n`-step `LLBC` evaluation of `s` is matched by an `n`-step `PL` evaluation
-    of the compiled statement `compileLLBCToPLStmt s` with a related result. -/
-theorem stepEvalStmt_llbc_to_pl
-    {prog : LLBC.Prog} {n : Nat} {Ω_pl : PL.State} {Ω_llbc : LLBC.State}
-    {s : LLBC.Stmt} {res_llbc : LLBC.StepResult}
-    (hrel : PLLLBCRel Ω_pl Ω_llbc)
-    (heval : LLBC.StepEvalStmt .llbc prog n Ω_llbc s res_llbc) :
-    ∃ res_pl,
-      PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
-        (PL.compileLLBCToPLStmt s) res_pl ∧
-      PLLLBCStepResultRel res_pl res_llbc := by
-  rcases hrel with ⟨hLLBC, Ω_hlpl, hHLPL, hPL, hStateRel⟩
-  obtain ⟨hdone_r, res_hlpl, hdone_l, heval_hlpl, hrel_hlpl⟩ :=
-    LLBC.stepEvalStmt_llbc_to_hlpl hHLPL hLLBC hStateRel heval
-  obtain ⟨res_pl, heval_pl, hrel_pl⟩ :=
-    PL.stepEvalStmt_hlpl_to_pl hPL heval_hlpl
-  refine ⟨res_pl, heval_pl, ?_⟩
-  cases hrel_hlpl with
-  | div =>
-    cases hrel_pl with
-    | div => exact .div
-  | @done r Ω'_hlpl Ω'_llbc hStateRel' =>
-    cases hrel_pl with
-    | @done _ Ω'_pl _ hPL' =>
-      exact .done r ⟨hdone_r r Ω'_llbc rfl, Ω'_hlpl, hdone_l r Ω'_hlpl rfl, hPL', hStateRel'⟩
-
-/-- Statement evaluation in `LLBC` simulates to `PL` as an instance of `Simulation`. -/
-theorem simulation_llbc_to_pl
-    {prog : LLBC.Prog} {Ω_pl : PL.State} {Ω_llbc : LLBC.State} {s : LLBC.Stmt}
-    (hrel : PLLLBCRel Ω_pl Ω_llbc) :
-    Simulation
-      (LLBC.StepEvalStmt .llbc prog)
-      (PL.StepEvalStmt (PL.compileLLBCToPLProg prog))
-      (fun res_llbc res_pl => PLLLBCStepResultRel res_pl res_llbc)
-      Ω_llbc s Ω_pl (PL.compileLLBCToPLStmt s) :=
-  fun _ _ heval => stepEvalStmt_llbc_to_pl hrel heval
-
-/-- A concrete LLBC execution step at fuel `n` cannot simultaneously produce `.done .panic`
-    and a non-panic outcome `.done r`. -/
-theorem not_panic_and_done {prog : LLBC.Prog} {n : Nat} {Ω_llbc : LLBC.State} {s : LLBC.Stmt}
-    {Ω₁_llbc Ω₂_llbc : LLBC.State} {r : LLBC.Outcome}
-    {Ω_pl : PL.State} (hrel : PLLLBCRel Ω_pl Ω_llbc)
-    (hpanic : LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc))
-    (hr_np : r ≠ .panic)
-    (hdone : LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done r Ω₂_llbc)) :
-    False := by
-  obtain ⟨res_pl₁, heval_pl₁, hrel₁⟩ := stepEvalStmt_llbc_to_pl hrel hpanic
-  obtain ⟨res_pl₂, heval_pl₂, hrel₂⟩ := stepEvalStmt_llbc_to_pl hrel hdone
-  have heq := PL.StepEvalStmt.deterministic heval_pl₁ heval_pl₂
-  cases hrel₁ with
-  | done hrel_pl₁ =>
-    cases hrel₂ with
-    | done hrel_pl₂ =>
-      injection heq with heq_outcome _
-      have heq_r : LLBC.Outcome.panic = r := PL.compileOutcome_inj.mp heq_outcome
-      subst heq_r
-      exact hr_np rfl
-
-/-- A concrete LLBC execution step at fuel `n` cannot simultaneously produce `.done .panic`
-    and divergence `.div`. -/
-theorem not_panic_and_div {prog : LLBC.Prog} {n : Nat} {Ω_llbc : LLBC.State} {s : LLBC.Stmt}
-    {Ω₁_llbc : LLBC.State}
-    {Ω_pl : PL.State} (hrel : PLLLBCRel Ω_pl Ω_llbc)
-    (hpanic : LLBC.StepEvalStmt .llbc prog n Ω_llbc s (.done .panic Ω₁_llbc))
-    (hdiv : LLBC.StepEvalStmt .llbc prog n Ω_llbc s .div) :
-    False := by
-  obtain ⟨res_pl₁, heval_pl₁, hrel₁⟩ := stepEvalStmt_llbc_to_pl hrel hpanic
-  obtain ⟨res_pl₂, heval_pl₂, hrel₂⟩ := stepEvalStmt_llbc_to_pl hrel hdiv
-  have heq := PL.StepEvalStmt.deterministic heval_pl₁ heval_pl₂
-  cases hrel₁ with
-  | done hrel_pl₁ =>
-    cases hrel₂ with
-    | div =>
-      contradiction
-
-/-- Inversion lemma for `PLLLBCStepResultRel` on a compiled `PL` panic result. -/
-theorem PLLLBCStepResultRel.done_panic_inv {Ω'_pl : PL.State} {res_llbc : LLBC.StepResult}
-    (h : PLLLBCStepResultRel (.done .panic Ω'_pl) res_llbc) :
-    ∃ Ω'_llbc, res_llbc = .done .panic Ω'_llbc ∧ PLLLBCRel Ω'_pl Ω'_llbc := by
-  generalize hres_pl : (PL.StepResult.done .panic Ω'_pl) = res_pl
-  rw [hres_pl] at h
-  cases h with
-  | div => contradiction
-  | done r hrel =>
-    injection hres_pl with heq_outcome heq_state
-    have heq_r : r = .panic := PL.compileOutcome_inj.mp heq_outcome.symm
-    subst heq_r
-    subst heq_state
-    exact ⟨_, rfl, hrel⟩
-
-/-! ## 3. Concrete Instantiations for `LLBC` and `PL` -/
-
-/-- Concrete `LLBC` statement evaluation is safe from `Ω_llbc`. -/
-def LLBCSafe (prog : LLBC.Prog) (Ω_llbc : LLBC.State) (s : LLBC.Stmt) : Prop :=
-  Safe (LLBC.StepEvalStmt .llbc prog) Ω_llbc s
-
-/-- Concrete `PL` statement evaluation is safe from `Ω_pl`. -/
-def PLSafe (prog_pl : PL.Prog) (Ω_pl : PL.State) (s_pl : PL.Stmt) : Prop :=
-  Safe (PL.StepEvalStmt prog_pl) Ω_pl s_pl
-
-/-- Concrete `LLBC` and compiled `PL` executions of `s` from `(Ω_llbc, Ω_pl)` are bisimilar. -/
-def LLBCPLBisimilar (prog : LLBC.Prog) (Ω_llbc : LLBC.State) (Ω_pl : PL.State) (s : LLBC.Stmt) : Prop :=
-  Bisimilar
-    (LLBC.StepEvalStmt .llbc prog)
-    (PL.StepEvalStmt (PL.compileLLBCToPLProg prog))
-    (fun res_llbc res_pl => PLLLBCStepResultRel res_pl res_llbc)
-    Ω_llbc s Ω_pl (PL.compileLLBCToPLStmt s)
-
-/-- Any concrete `LLBCSharp.State` `S` (`S.isConcrete`) is related to `ofSymbolicState S` via `StackRel 0 φ_top`. -/
-theorem LLBCSharp.StackRel.ofSymbolicState {S : LLBCSharp.State} (hS : S.isConcrete) :
-    LLBCSharp.StackRel 0 LLBCSharp.φ_top (LLBCSharp.ofSymbolicState S) S := by
-  refine ⟨hS.1, LLBCSharp.ofSymbolicState_isLLBC S,
-    fun x _ => by simp [LLBCSharp.φ_top, LLBCSharp.shiftVar_zero],
-    fun x y h => by have := LLBCSharp.φ_top_eq_some h; cases this; simp [LLBCSharp.shiftVar_zero],
-    fun sv x hgt h => by rw [LLBCSharp.φ_top_of_frame_ne_zero sv (by omega)] at h; contradiction,
-    fun sv hlt _ => LLBCSharp.ofSymbolicState_isSingleFrame S sv.frame sv.name (by omega),
-    fun sv hlt => LLBCSharp.φ_top_of_frame_ne_zero sv (by omega),
-    fun sv hge hnone => ?_,
-    fun sv₁ sv₂ y h₁ h₂ => by rw [LLBCSharp.φ_top_eq_some h₁, LLBCSharp.φ_top_eq_some h₂],
-    fun u => ?_, fun sv y h => ?_, fun y hy => False.elim (hy ⟨0, y⟩ rfl)⟩
-  · rcases sv with ⟨f, x⟩
-    cases f with
-    | ofNat n =>
-      cases n with
-      | zero => cases hnone
-      | succ n => exact LLBCSharp.ofSymbolicState_isSingleFrame S (Int.ofNat (n + 1)) x (by intro h; cases h)
-    | negSucc n => exfalso; change (Int.negSucc n : Int) ≥ 0 at hge; contradiction
-  · change Option.Rel LLBCSharp.ValEraseRel
-      ((LLBCSharp.ofSymbolicState S) (LLBCSharp.ofSymbolicIdent (.unnamed u))) (S (.unnamed u))
-    rw [LLBCSharp.ofSymbolicState_apply]
-    cases hget : S (.unnamed u) with
-    | none => exact .none
-    | some v => exact .some (LLBCSharp.ValEraseRel.ofSymbolicVal (hS.2 _ _ hget))
-  · have hsv := LLBCSharp.φ_top_eq_some h; subst hsv
-    change Option.Rel LLBCSharp.ValEraseRel
-      ((LLBCSharp.ofSymbolicState S) (LLBCSharp.ofSymbolicIdent (.var y))) (S (.var y))
-    rw [LLBCSharp.ofSymbolicState_apply]
-    cases hget : S (.var y) with
-    | none => exact .none
-    | some v => exact .some (LLBCSharp.ValEraseRel.ofSymbolicVal (hS.2 _ _ hget))
-
-/-- A concrete `LLBC` state `Ω_llbc` is a well-typed input for `fd`
-    if there exist a stack mapping `φ` (empty on callee frames `< 0`) and a well-formed concrete
-    bundled `LLBCSharp` state `S_conc` (`StackRel 0 φ Ω_llbc S_conc.Ω` and `S_conc.WF`) that
-    refines any valid initial symbolic state `Ω₀` of `fd` framed by a caller frame `Ω_f` holding
-    external loans (`CallFrameSubst sub Ω₀ Ω_f` with order-preserving `sub`, no dead leaves in the
-    non-`.bot` bindings of `Ω_f`, and `StateRel S_conc.Ω (Ω_f.union (Ω₀.applySubst sub))`). -/
-def WellTypedInput (fd : LLBC.FunDecl) (Ω_llbc : LLBC.State) : Prop :=
-  ∃ (φ : LLBC.ScopedVar → Option LLBCSharp.Var) (S_conc : LLBCSharp.EnvState),
-    (∀ sv, sv.frame < 0 → φ sv = none) ∧
-    LLBCSharp.StackRel 0 φ Ω_llbc S_conc.Ω ∧
-    S_conc.WF ∧
-    ∀ {absIds : List LLBCSharp.AbsId} {A_ext : LLBCSharp.RegionVar → List LLBCSharp.Val}
-      {paramVals : List LLBCSharp.Val} {Ω₀ : LLBCSharp.State},
-      LLBCSharp.InitSym (LLBCSharp.toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀ →
-      ∃ (Ω_f : LLBCSharp.State) (sub : LLBCSharp.IdSubst),
-        LLBCSharp.CallFrameSubst sub Ω₀ Ω_f ∧
-        sub.OrderPreserving ∧
-        (∀ id w, Ω_f id = some w → w.isBot = Bool.false → w.hasNoDeadLeaves = Bool.true) ∧
-        LLBCSharp.StateRel S_conc.Ω (Ω_f.union (Ω₀.applySubst sub))
-
-/-- Unframed specialization of `WellTypedInput` (`φ = φ_top`, `Ω_f = State.empty`, `sub = idSubst`)
-    for parameterless or pure-value functions with no external caller borrows. -/
-theorem WellTypedInput.of_unframed {fd : LLBC.FunDecl} {Ω_llbc : LLBC.State}
-    {S_conc : LLBCSharp.EnvState}
-    (hstack : LLBCSharp.StackRel 0 LLBCSharp.φ_top Ω_llbc S_conc.Ω)
-    (hWF : S_conc.WF)
-    (hrel : ∀ {absIds A_ext paramVals Ω₀},
-      LLBCSharp.InitSym (LLBCSharp.toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀ →
-      LLBCSharp.StateRel S_conc.Ω Ω₀) :
-    WellTypedInput fd Ω_llbc := by
-  refine ⟨LLBCSharp.φ_top, S_conc,
-    fun sv hlt => LLBCSharp.φ_top_of_frame_ne_zero sv (by omega),
-    hstack, hWF, fun {absIds A_ext paramVals Ω₀} hinit => ?_⟩
-  refine ⟨LLBCSharp.State.empty, LLBCSharp.IdSubst.idSubst,
-    LLBCSharp.CallFrameSubst.idSubst_empty Ω₀, LLBCSharp.IdSubst.OrderPreserving.idSubst,
-    (fun _ _ h => by rw [LLBCSharp.State.empty_apply] at h; cases h), ?_⟩
-  have hunion : LLBCSharp.State.empty.union Ω₀ = Ω₀ := by ext id <;> simp
-  rw [LLBCSharp.State.applySubst_idSubst, hunion]
-  exact hrel hinit
-
-/-- `PL` execution is safe whenever the related `LLBC` execution is safe. -/
-theorem plSafe_of_llbcSafe
-    {prog : LLBC.Prog} {Ω_pl : PL.State} {Ω_llbc : LLBC.State} {s : LLBC.Stmt}
-    (hrel : PLLLBCRel Ω_pl Ω_llbc)
-    (hsafe : LLBCSafe prog Ω_llbc s) :
-    PLSafe (PL.compileLLBCToPLProg prog) Ω_pl (PL.compileLLBCToPLStmt s) :=
-  Safe.of_simulation (simulation_llbc_to_pl hrel) hsafe
-
-/-- `LLBC` and `PL` executions are bisimilar whenever the `LLBC` execution is safe. -/
-theorem llbcPLBisimilar_of_llbcSafe
-    {prog : LLBC.Prog} {Ω_pl : PL.State} {Ω_llbc : LLBC.State} {s : LLBC.Stmt}
-    (hrel : PLLLBCRel Ω_pl Ω_llbc)
-    (hsafe : LLBCSafe prog Ω_llbc s) :
-    LLBCPLBisimilar prog Ω_llbc Ω_pl s :=
-  Bisimilar.of_simulation_of_safe_of_det
-    (simulation_llbc_to_pl hrel)
-    hsafe
-    (fun _ _ _ h₁ h₂ => PL.StepEvalStmt.deterministic h₁ h₂)
-
-/-- Symbolic HLLC evaluation of `s` (with well-typed, synthesized leaf continuations) in a
-    borrow-checked program certifies that concrete `LLBC` evaluation is safe from any concrete input
-    state refining the symbolic state `Ω_sharp` under a caller frame `Ω_f` and an order-preserving
-    call-frame substitution `sub` (`CallFrameSubst sub Ω_sharp Ω_f`). -/
-theorem llbcSafe_of_symEvalStmt_framed
-    {prog : LLBC.Prog} {prog_hllc : HLLC.Prog}
-    {φ : LLBC.ScopedVar → Option LLBCSharp.Var}
-    {S_conc : LLBCSharp.EnvState} {Ω_f Ω_sharp : LLBCSharp.State} {sub : LLBCSharp.IdSubst}
-    {s : LLBC.Stmt} {S : List (LLBCSharp.Outcome × LLBCSharp.State)}
-    {K : List HLLC.Expr} {e : HLLC.Expr} {τ_out : HLLC.Ty} {Ω_llbc : LLBC.State}
-    (hbc : List.Forall₂ (LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc)
-      (LLBCSharp.toSymbolicProg prog) prog_hllc)
-    (heval_sym : LLBCSharp.SymEvalStmtHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc Ω_sharp
-      (LLBCSharp.toSymbolicStmt s) S K e)
-    (hK : LLBCSharp.ContsWellTyped prog_hllc S K τ_out) (hsynth : ∀ k ∈ K, LLBCSharp.SynthCont k)
-    (hcc : ∀ sv, sv.frame < 0 → φ sv = none)
-    (hstack : LLBCSharp.StackRel 0 φ Ω_llbc S_conc.Ω)
-    (hWF : S_conc.WF)
-    (hcall : LLBCSharp.CallFrameSubst sub Ω_sharp Ω_f)
-    (hord : sub.OrderPreserving)
-    (hnd_f : ∀ id w, Ω_f id = some w → w.isBot = Bool.false → w.hasNoDeadLeaves = Bool.true)
-    (hnd_sharp : ∀ id w, Ω_sharp id = some w → w.isBot = Bool.false → w.hasNoDeadLeaves = Bool.true)
-    (hrel : LLBCSharp.StateRel S_conc.Ω (Ω_f.union (Ω_sharp.applySubst sub))) :
-    LLBCSafe prog Ω_llbc s := by
-  intro n
-  rcases LLBCSharp.forward_simulation_llbcSharp_to_llbc_framed_compiled
-    hbc hcc hstack hWF hcall hord hnd_f hnd_sharp hrel heval_sym hK hsynth n with
-    hdiv | ⟨Ω₁, _, hpanic⟩ | ⟨r, Ω₁, _, _, _, _, hdone, _, _, _⟩
-  · exact ⟨.div, hdiv⟩
-  · exact ⟨.done .panic Ω₁, hpanic⟩
-  · exact ⟨.done r Ω₁, hdone⟩
-
-/-! ## 4. Function and Program Safety (Theorems 4.1 & 4.2) -/
-
-/-- **Function-level semantic safety (`FunSafe`)** (Theorems 4.1 & 4.2 of arXiv:2404.02680):
-    A function `fd ∈ prog` is semantically safe if for every well-typed concrete input state `Ω_llbc`:
-    - Concrete `LLBC` execution of `fd.body` is safe (`LLBCSafe prog Ω_llbc fd.body`); and
-    - For every related `PL` state `Ω_pl` (`PLLLBCRel Ω_pl Ω_llbc`), concrete `LLBC` and compiled `PL`
-      executions are bisimilar (`LLBCPLBisimilar prog Ω_llbc Ω_pl fd.body`).
-    (Note that `PL` safety follows as a corollary from `LLBCSafe` and `LLBCPLBisimilar` via
-    `plSafe_of_llbcSafe`.) -/
-def FunSafe (prog : LLBC.Prog) (fd : LLBC.FunDecl) : Prop :=
-  ∀ {Ω_llbc : LLBC.State},
-    WellTypedInput fd Ω_llbc →
-    LLBCSafe prog Ω_llbc fd.body ∧
-    ∀ {Ω_pl : PL.State},
-      PLLLBCRel Ω_pl Ω_llbc →
-      LLBCPLBisimilar prog Ω_llbc Ω_pl fd.body
-
-/-- Program safety: every function declaration in `prog` is semantically safe. -/
-def ProgSafe (prog : LLBC.Prog) : Prop :=
-  ∀ fd ∈ prog, FunSafe prog fd
-
-/-- Program adequacy: every function in `prog` is semantically safe (`ProgSafe`). -/
-abbrev ProgAdequate (prog : LLBC.Prog) : Prop :=
-  ProgSafe prog
-
-theorem bindBotVars_get_eq {Ω : LLBCSharp.State}
-    {vars : List (LLBCSharp.Var × LLBCSharp.Ty)} {id : LLBCSharp.Ident} {w : LLBCSharp.Val}
-    (h : (Ω.bindBotVars vars) id = some w) :
-    (∃ τ, w = .bot τ) ∨ Ω id = some w := by
-  induction vars generalizing Ω with
-  | nil => exact Or.inr h
+theorem findFun?_of_mem_of_nodup {prog : LLBC.Prog} {fd : LLBC.FunDecl}
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup)
+    (hmem : fd ∈ prog) :
+    prog.findFun? fd.name = some fd := by
+  induction prog with
+  | nil => nomatch hmem
   | cons hd tl ih =>
-    rcases hd with ⟨x, τ⟩
-    rcases ih h with hbot | hget
-    · exact Or.inl hbot
-    · by_cases heq : id = .var x
-      · subst heq; rw [LLBCSharp.State.set_self] at hget; cases hget; exact Or.inl ⟨τ, rfl⟩
-      · rw [LLBCSharp.State.set_ne _ _ heq] at hget; exact Or.inr hget
-
-theorem envWF_bindBotVars {Ω : LLBCSharp.State} {ρ : LLBCSharp.HLLCEnv}
-    (hS : (LLBCSharp.EnvState.ofState Ω ρ).WF)
-    (vars : List (LLBCSharp.Var × LLBCSharp.Ty))
-    (hnoLoans : ∀ x τ w, (x, τ) ∈ vars → Ω (.var x) = some w →
-      ∀ ℓ, w.containsLoanShr ℓ = Bool.false ∧ w.containsLoanMut ℓ = Bool.false) :
-    (LLBCSharp.EnvState.ofState (Ω.bindBotVars vars) ρ).WF := by
-  induction vars generalizing Ω with
-  | nil => exact hS
-  | cons hd tl ih =>
-    rcases hd with ⟨x, τ⟩
-    refine ih (hS.set_bot (.var x) τ (fun w hw => hnoLoans x τ w List.mem_cons_self hw)) ?_
-    intro x' τ' w hmem hw ℓ
-    by_cases heq : (.var x' : LLBCSharp.Ident) = .var x
-    · rw [heq, LLBCSharp.State.set_self] at hw; cases hw; exact ⟨rfl, rfl⟩
-    · rw [LLBCSharp.State.set_ne _ _ heq] at hw
-      exact hnoLoans x' τ' w (List.mem_cons_of_mem _ hmem) hw ℓ
-
-/-- The base initial bundled symbolic state `initSymState [] []` of a parameterless function `fd`
-    (`fd.params = []`) is well-formed. -/
-theorem initSymState_nil_wf {fd : LLBC.FunDecl} (hparams : fd.params = []) :
-    (LLBCSharp.EnvState.ofState ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] [])
-      LLBCSharp.HLLCEnv.empty).WF := by
-  have hparams_sym : (LLBCSharp.toSymbolicFunDecl fd).params = [] := by
-    simp [LLBCSharp.toSymbolicFunDecl, hparams]
-  simp only [LLBCSharp.FunDecl.initSymState, hparams_sym,
-    LLBCSharp.State.pushAbsList, List.append_nil]
-  refine (envWF_bindBotVars LLBCSharp.EnvState.WF.empty (LLBCSharp.toSymbolicFunDecl fd).locals
-    (fun _ _ _ _ hw => by rw [LLBCSharp.State.empty_apply] at hw; cases hw)).set_bot
-    (.var (LLBCSharp.toSymbolicFunDecl fd).retVar) (LLBCSharp.toSymbolicFunDecl fd).retTy ?_
-  intro w hw ℓ
-  rcases bindBotVars_get_eq hw with ⟨_, rfl⟩ | hemp
-  · exact ⟨rfl, rfl⟩
-  · rw [LLBCSharp.State.empty_apply] at hemp; cases hemp
-
-/-- Any valid initial symbolic state `Ω₀` of a parameterless function `fd` (`InitSym`) refines
-    `fd`'s base initial state `initSymState [] []` (which only lacks the empty region abstractions). -/
-theorem stateRel_initSymState_nil_of_initSym {fd : LLBC.FunDecl} (hparams : fd.params = [])
-    {absIds : List LLBCSharp.AbsId} {A_ext : LLBCSharp.RegionVar → List LLBCSharp.Val}
-    {paramVals : List LLBCSharp.Val} {Ω₀ : LLBCSharp.State}
-    (hinit : LLBCSharp.InitSym (LLBCSharp.toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀) :
-    LLBCSharp.StateRel ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) Ω₀ := by
-  have hparams_sym : (LLBCSharp.toSymbolicFunDecl fd).params = [] := by
-    simp [LLBCSharp.toSymbolicFunDecl, hparams]
-  let S_base : LLBCSharp.EnvState :=
-    LLBCSharp.EnvState.ofState ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) LLBCSharp.HLLCEnv.empty
-  have ⟨hlen, hnodup, hext, hvals, hΩ₀⟩ :=
-    LLBCSharp.InitSym.eq_of_params_nil hparams_sym hinit
-  subst hΩ₀
-  let As := (absIds.zip (LLBCSharp.toSymbolicFunDecl fd).regions).map (fun (id, ρ) =>
-    { absId := id, regions := [ρ], vals := [] : LLBCSharp.RegionAbs })
-  have hinit_push : (LLBCSharp.toSymbolicFunDecl fd).initSymState [] As =
-      S_base.Ω.pushAbsList As := by
-    simp [S_base, LLBCSharp.EnvState.ofState, LLBCSharp.FunDecl.initSymState]
-  rw [hinit_push]
-  have hempty : ∀ A ∈ As, A.vals = [] := by
-    intro A hA
-    simp only [As, List.mem_map, Prod.exists] at hA
-    rcases hA with ⟨id, ρ, _, rfl⟩
-    rfl
-  have hnodup_ids : (As.map LLBCSharp.RegionAbs.absId).Nodup := by
-    have hmap_zip : ∀ (l₁ : List LLBCSharp.AbsId) (l₂ : List LLBCSharp.RegionVar),
-        l₁.length = l₂.length →
-        ((l₁.zip l₂).map (fun (id, ρ) => ({ absId := id, regions := [ρ], vals := [] : LLBCSharp.RegionAbs }).absId)) = l₁ := by
-      intro l₁
-      induction l₁ with
-      | nil => intros; rfl
-      | cons a l₁ ih =>
-        intro l₂ hlen_l₂
-        cases l₂ with
-        | nil => contradiction
-        | cons b l₂ =>
-          simp only [List.length_cons, Nat.succ.injEq] at hlen_l₂
-          simp [ih l₂ hlen_l₂]
-    have hlen_sym : absIds.length = (LLBCSharp.toSymbolicFunDecl fd).regions.length := by
-      simpa [LLBCSharp.toSymbolicFunDecl] using hlen
-    have h_eq : As.map LLBCSharp.RegionAbs.absId = absIds := by
-      dsimp [As]
-      rw [List.map_map]
-      exact hmap_zip absIds (LLBCSharp.toSymbolicFunDecl fd).regions hlen_sym
-    rw [h_eq]
-    exact hnodup
-  have hfresh : ∀ A ∈ As, S_base.FreshAbsId A.absId := by
-    intro A _
-    apply LLBCSharp.State.FreshAbsId.of_abs_nil
-    simp [S_base, LLBCSharp.EnvState.ofState, LLBCSharp.FunDecl.initSymState]
-  obtain ⟨ρ', hrel_env⟩ := LLBCSharp.StateRelEnv.le_intro_empty_absList hempty hnodup_ids hfresh
-  exact hrel_env.toStateRel
-
-/-- A parameterless function `fd` (`fd.params = []`) accepts any pure `LLBC` state related via
-    `StackRel 0 φ_top` to `fd`'s base initial state `(toSymbolicFunDecl fd).initSymState [] []`. -/
-theorem WellTypedInput.of_params_nil {fd : LLBC.FunDecl} {Ω_llbc : LLBC.State}
-    (hparams : fd.params = [])
-    (hstack : LLBCSharp.StackRel 0 LLBCSharp.φ_top Ω_llbc
-      ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] [])) :
-    WellTypedInput fd Ω_llbc :=
-  WellTypedInput.of_unframed hstack (initSymState_nil_wf hparams)
-    (fun hinit => stateRel_initSymState_nil_of_initSym hparams hinit)
-
-/-- The canonical initial state `fd.initState` of a parameterless function `fd` is a well-typed input. -/
-theorem WellTypedInput.initState {fd : LLBC.FunDecl} (hparams : fd.params = []) :
-    WellTypedInput fd fd.initState :=
-  WellTypedInput.of_params_nil hparams (LLBCSharp.StackRel.initState hparams)
-
-/-- Bind a list of `(Var, Nat)` variables to `.bot` blocks in a concrete `PL` state `Ω`. -/
-def PL.State.bindBotVars (Ω : PL.State) : List (PL.Var × Nat) → PL.State
-  | [] => Ω
-  | (x, sz) :: rest => (Ω.allocVar x (List.replicate sz .bot)).bindBotVars rest
-
-/-- Canonical concrete initial `PL` state for a `PL.FunDecl`:
-    allocates all local variables in `fd.locals` and `fd.retVar` initialized to `.bot`. -/
-def PL.FunDecl.initState (fd : PL.FunDecl) : PL.State :=
-  (PL.State.empty.bindBotVars fd.locals).allocVar fd.retVar (List.replicate fd.retSz .bot)
-
-/-- Canonical concrete initial `PL` state for a compiled `LLBC.FunDecl`. -/
-abbrev LLBC.FunDecl.initPLState (fd : LLBC.FunDecl) : PL.State :=
-  (PL.compileLLBCToPLFunDecl fd).initState
-
-theorem bindBotVars_none_of_not_mem {Ω : LLBC.State} {vars : List (LLBC.Var × LLBC.Ty)} {x : LLBC.Var}
-    (hΩ : Ω (.var x) = none) (hnot : x ∉ vars.map Prod.fst) :
-    (Ω.bindBotVars vars) (.var x) = none := by
-  induction vars generalizing Ω with
-  | nil => exact hΩ
-  | cons hd tl ih =>
-    rcases hd with ⟨y, τ⟩
-    simp only [List.map_cons, List.mem_cons, not_or] at hnot
-    apply ih
-    · have hne : (.var x : LLBC.Ident) ≠ .var y := by
-        intro h; injection h with h; injection h with _ h; exact hnot.1 h
-      rw [LLBC.State.set_ne _ _ hne]
-      exact hΩ
-    · exact hnot.2
-
-theorem plHLPLRel_bindBotVars {Ω_pl : PL.State} {Ω_hlpl : LLBC.State} {vars : List (LLBC.Var × LLBC.Ty)}
-    (hrel : PL.PLHLPLRel Ω_pl Ω_hlpl)
-    (hnodup : (vars.map Prod.fst).Nodup)
-    (hfresh : ∀ x ∈ vars.map Prod.fst, Ω_hlpl (.var x) = none) :
-    PL.PLHLPLRel (Ω_pl.bindBotVars (vars.map PL.compileVarDecl)) (Ω_hlpl.bindBotVars vars) := by
-  induction vars generalizing Ω_pl Ω_hlpl with
-  | nil => exact hrel
-  | cons hd tl ih =>
-    rcases hd with ⟨x, τ⟩
     simp only [List.map_cons, List.nodup_cons] at hnodup
-    have hx_fresh : Ω_hlpl (.var x) = none := hfresh x (by simp)
-    have hrel' := (PL.allocVar_preserves_pl_hlpl_rel (τ := τ) hrel hx_fresh).2
-    apply ih hrel' hnodup.2
-    intro y hy
-    have hne : (.var y : LLBC.Ident) ≠ .var x := by
-      intro h; injection h with h; injection h with _ h; subst h; exact hnodup.1 hy
-    rw [LLBC.State.set_ne _ _ hne]
-    exact hfresh y (by simp [hy])
+    simp only [LLBC.Prog.findFun?, List.find?_cons]
+    rcases List.mem_cons.mp hmem with rfl | htl
+    · simp
+    · have hne : (hd.name == fd.name) = false := by
+        apply beq_false_of_ne
+        intro heq
+        exact hnodup.1 (heq ▸ List.mem_map_of_mem htl)
+      simp only [hne]
+      exact ih hnodup.2 htl
 
-/-- The canonical initial `PL` state `fd.initPLState` and `LLBC` state `fd.initState` are related by `PLLLBCRel`. -/
-theorem PLLLBCRel.initPLState {fd : LLBC.FunDecl}
-    (hnodup : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide) :
-    PLLLBCRel fd.initPLState fd.initState := by
-  simp only [List.nodup_cons] at hnodup
-  have hrel_locals : PL.PLHLPLRel (PL.State.empty.bindBotVars (fd.locals.map PL.compileVarDecl)) (LLBC.State.empty.bindBotVars fd.locals) :=
-    plHLPLRel_bindBotVars PL.PLHLPLRel.empty hnodup.2 (fun _ _ => rfl)
-  have hret_fresh : (LLBC.State.empty.bindBotVars fd.locals) (.var fd.retVar) = none :=
-    bindBotVars_none_of_not_mem rfl hnodup.1
-  have hrel_init : PL.PLHLPLRel fd.initPLState fd.initState :=
-    (PL.allocVar_preserves_pl_hlpl_rel (τ := fd.retTy) hrel_locals hret_fresh).2
-  exact ⟨fd.initState_isLLBC, fd.initState, fd.initState_isHLPL, hrel_init, .refl fd.initState⟩
+theorem compileRval_compileToHLPLRval (rv : LLBC.Rval) :
+    PL.compileRval (LLBC.compileToHLPLRval rv) = PL.compileRval rv := by
+  cases rv <;> rfl
 
-/-! ## 5. Adequacy with Respect to HLLC (Section 5 of Translation Plan) -/
+theorem compileStmt_compileToHLPLStmt (s : LLBC.Stmt) :
+    PL.compileStmt (LLBC.compileToHLPLStmt s) = PL.compileStmt s := by
+  induction s with
+  | assign p rv => simp [LLBC.compileToHLPLStmt, PL.compileStmt, compileRval_compileToHLPLRval]
+  | seq _ _ ih₀ ih₁ | ite _ _ _ ih₀ ih₁ | matchSum _ _ _ ih₀ ih₁ =>
+    simp [LLBC.compileToHLPLStmt, PL.compileStmt, ih₀, ih₁]
+  | loop _ ih => simp [LLBC.compileToHLPLStmt, PL.compileStmt, ih]
+  | skip | output _ | ret | panic | brk _ | cont _ | call _ _ _ => rfl
+
+theorem compileLLBCToPLStmt_eq_compileStmt (s : LLBC.Stmt) :
+    PL.compileLLBCToPLStmt s = PL.compileStmt s :=
+  compileStmt_compileToHLPLStmt s
+
+theorem compileLLBCToPLFunDecl_eq_compileFunDecl (fd : LLBC.FunDecl) :
+    PL.compileLLBCToPLFunDecl fd = PL.compileFunDecl fd := by
+  simp [PL.compileLLBCToPLFunDecl, LLBC.compileToHLPLFunDecl, PL.compileFunDecl,
+    compileStmt_compileToHLPLStmt]
+
+theorem compileLLBCToPLProg_eq_compileProg (prog : LLBC.Prog) :
+    PL.compileLLBCToPLProg prog = PL.compileProg prog := by
+  simp only [PL.compileLLBCToPLProg, PL.compileProg, LLBC.compileToHLPLProg,
+    Function.comp_def, List.map_map]
+  exact List.map_congr_left fun fd _ => compileLLBCToPLFunDecl_eq_compileFunDecl fd
+
+theorem pl_stepEvalStmt_call_not_panic_of_pl_safe
+    {prog : LLBC.Prog} {fd : LLBC.FunDecl}
+    (hfind : prog.findFun? fd.name = some fd)
+    (hparams : fd.params = [])
+    (hsteps_np : ∀ {k : Nat} {e' : PL.Iris.Expr} {σ' : PL.Iris.RtState},
+      PL.Iris.Steps k (PL.Iris.Expr.call fd.name [])
+        { fns := PL.Iris.Prog.toFnEnv (PL.compileProg prog), heap := (∅ : PL.Mem) } e' σ' →
+        e' ≠ .val (.eff .panic))
+    (dest : PL.Place) (n : Nat) (Ω'_pl : PL.State)
+    (hpanic : PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n PL.State.empty
+      (.call dest fd.name []) (.done .panic Ω'_pl)) :
+    False := by
+  rw [compileLLBCToPLProg_eq_compileProg] at hpanic
+  cases hpanic with
+  | @callPanic n' _ Ω₁ Ω₂ _ _ _ _ fd_pl hfd hargs hinit hbody =>
+    have hfd_eq : fd_pl = PL.compileFunDecl fd := by
+      have := PL.compileProg_findFun? prog fd.name
+      rw [hfind, hfd] at this
+      simpa using this
+    subst hfd_eq
+    have hp_nil : (PL.compileFunDecl fd).params = [] := by
+      simp [PL.compileFunDecl, hparams]
+    have hargs' : PL.PassArgs PL.State.empty (PL.compileFunDecl fd).params [] Ω₁ := hargs
+    rw [hp_nil] at hargs
+    cases hargs
+    obtain ⟨argVals, localBlocks, retBlock, hforall, hinitFrame, hneg₂, _, _, _, _⟩ :=
+      PL.Iris.passArgs_initVars_to_initCallFrame PL.Iris.State.NoNegFrames.empty hargs' hinit
+    cases hforall
+    have hstep_call : PL.Iris.Step (.call fd.name [])
+        { fns := PL.Iris.Prog.toFnEnv (PL.compileProg prog), heap := (∅ : PL.Mem) }
+        (.callWrap localBlocks retBlock (PL.compileFunDecl fd).retSz
+          (PL.Iris.toRuntimeStmt Ω₂.getEnv? (PL.compileFunDecl fd).body))
+        (PL.Iris.RtState.ofProgState (PL.compileProg prog) Ω₂) :=
+      PL.Iris.Step.of_headStep (.callS rfl (by simpa [PL.Iris.RtState.findFun?] using hfd) hinitFrame)
+    obtain ⟨k_body, hk_body⟩ := PL.Iris.stepEvalStmt_done_to_steps hbody hneg₂ rfl
+    have hfill_body := hk_body.fillItem (.callWrap localBlocks retBlock (PL.compileFunDecl fd).retSz)
+    have hstep_panic : PL.Iris.Step
+        (.callWrap localBlocks retBlock (PL.compileFunDecl fd).retSz (.val (.eff .panic)))
+        (PL.Iris.RtState.ofProgState (PL.compileProg prog) Ω'_pl)
+        (.val (.eff .panic))
+        (PL.Iris.RtState.ofProgState (PL.compileProg prog) Ω'_pl) :=
+      PL.Iris.Step.of_headStep .callWrapPanicS
+    have hk_all := ((PL.Iris.Steps.one hstep_call).trans hfill_body).trans (PL.Iris.Steps.one hstep_panic)
+    exact hsteps_np hk_all rfl
 
 private theorem forall₂_of_all_mem_names_eq {α β γ : Type} {R : α → β → Prop} {f : α → γ} {g : β → γ}
     (hname_of_R : ∀ {a b}, R a b → g b = f a)
@@ -599,8 +145,6 @@ private theorem toSymbolicProg_map_name (prog : LLBC.Prog) :
   | nil => rfl
   | cons hd tl _ => simp [LLBCSharp.toSymbolicProg, LLBCSharp.toSymbolicFunDecl]
 
-/-- From per-function HLLC borrow-checking, pairwise distinct function names, and matching name
-    lists, the symbolic program corresponds 1-to-1 (`List.Forall₂`) with `prog_hllc_raw`. -/
 private theorem forall₂_borrowChecksHLLC {prog : LLBC.Prog} {prog_hllc_raw : HLLC.Prog}
     (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw fd fd_hllc)
@@ -612,47 +156,30 @@ private theorem forall₂_borrowChecksHLLC {prog : LLBC.Prog} {prog_hllc_raw : H
     (fun hR => by obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hname, _⟩ := hR; exact hname)
     hbc (by rwa [toSymbolicProg_map_name]) (by rwa [toSymbolicProg_map_name])
 
-/-- A function `fd ∈ prog` borrow-checked against HLLC (`BorrowChecksHLLC`) is semantically safe
-    (`FunSafe`). -/
-theorem funSafe_of_borrowChecksHLLC
-    {prog : LLBC.Prog} {prog_hllc_raw : HLLC.Prog} {fd : LLBC.FunDecl}
-    (hbc : ∀ fd' ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw fd' fd_hllc)
-    (hfd : fd ∈ prog)
-    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
-    (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name := by
-      first | rfl | decide) :
-    FunSafe prog fd := by
-  have hmem : LLBCSharp.toSymbolicFunDecl fd ∈ LLBCSharp.toSymbolicProg prog :=
-    List.mem_map.mpr ⟨fd, hfd, rfl⟩
-  obtain ⟨fd_hllc, _, hbc_fd⟩ := hbc (LLBCSharp.toSymbolicFunDecl fd) hmem
-  obtain ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval_body, hlen, _, _, _, _, _, _, hbranches⟩ :=
-    hbc_fd
-  obtain ⟨hK, hsynth⟩ :=
-    LLBCSharp.body_contsWellTyped_and_synthConts (prog_hllc := prog_hllc_raw) hinit hlen hbranches
-  intro Ω_llbc hwt
-  rcases hwt with ⟨φ, S_conc, hcc, hstack, hWF, hinit_rel⟩
-  obtain ⟨Ω_f, sub, hcall, hord, hnd_f, hrel⟩ := hinit_rel hinit
-  have hsafe_llbc : LLBCSafe prog Ω_llbc fd.body :=
-    llbcSafe_of_symEvalStmt_framed (forall₂_borrowChecksHLLC hbc hnodup hnames) heval_body hK hsynth
-      hcc hstack hWF hcall hord hnd_f hinit.hasNoDeadLeaves hrel
-  exact ⟨hsafe_llbc, fun {Ω_pl} hrel => llbcPLBisimilar_of_llbcSafe hrel hsafe_llbc⟩
+/-! ## 2. Program Adequacy (`ProgSafe`, `ProgAdequate`, `ProgAdequateHLLC`) -/
 
-/-- A program whose functions all borrow-check against HLLC (`BorrowChecksHLLC`) is semantically
-    safe (`ProgSafe`). -/
-theorem progSafe_of_borrowChecksHLLC
-    {prog : LLBC.Prog} {prog_hllc_raw : HLLC.Prog}
-    (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw fd fd_hllc)
-    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
-    (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name := by
-      first | rfl | decide) :
-    ProgSafe prog :=
-  fun _fd hfd => funSafe_of_borrowChecksHLLC hbc hfd hnodup hnames
+def ProgSafe (prog : LLBC.Prog) : Prop :=
+  (prog.map LLBC.FunDecl.name).Nodup ∧
+  ∃ prog_hllc_raw : HLLC.Prog,
+    List.Forall₂ (LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw)
+      (LLBCSharp.toSymbolicProg prog) prog_hllc_raw ∧
+    ∀ {hlc : _root_.Iris.HasLC} {st : _root_.Iris.Stuckness} {E : CoPset}
+      {GF : _root_.Iris.BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF],
+      ↑LLBC.Iris.llbcN ⊆ E →
+      ⊢@{_root_.Iris.IProp GF}
+        LLBC.Iris.LLBCInv -∗
+        LLBC.Iris.ownLLBCProg prog -∗
+        □ LLBCSharp.IrisWP.ProgFnSpecs st E (LLBCSharp.toSymbolicProg prog) prog_hllc_raw
 
-/-- **Main Adequacy & Safety Theorem (`progAdequate_of_borrowChecksHLLC`)**:
-    every `LLBC` program with pairwise distinct function names, borrow-checked against the HLLC
-    semantics (`BorrowChecksHLLC`), is semantically safe (`ProgAdequate`). -/
+abbrev ProgAdequate (prog : LLBC.Prog) : Prop := ProgSafe prog
+
+def ProgAdequateHLLC (prog : LLBC.Prog) (prog_hllc : HLLC.Prog) : Prop :=
+  ProgAdequate prog ∧
+  ∃ prog_hllc_raw : HLLC.Prog,
+    (prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw) ∧
+    List.Forall₂ (LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw)
+      (LLBCSharp.toSymbolicProg prog) prog_hllc_raw
+
 theorem progAdequate_of_borrowChecksHLLC
     {prog : LLBC.Prog} {prog_hllc_raw : HLLC.Prog}
     (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
@@ -660,24 +187,10 @@ theorem progAdequate_of_borrowChecksHLLC
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
     (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name := by
       first | rfl | decide) :
-    ProgAdequate prog :=
-  progSafe_of_borrowChecksHLLC hbc hnodup hnames
+    ProgAdequate prog := by
+  have hfa := forall₂_borrowChecksHLLC hbc hnodup hnames
+  exact ⟨hnodup, prog_hllc_raw, hfa, fun hsub => LLBCSharp.IrisWP.prog_fnSpecs_sound hsub hfa⟩
 
-/-- Program-level adequacy with respect to HLLC (raw or simplified):
-    The source program has pairwise distinct function names, is safe and bisimilar to compiled `PL`
-    (`ProgAdequate prog`), and `prog_hllc` is (or simplifies) a raw HLLC program `prog_hllc_raw`
-    whose declarations correspond 1-to-1 (`List.Forall₂`) with `toSymbolicProg prog` via `BorrowChecksHLLC`. -/
-def ProgAdequateHLLC (prog : LLBC.Prog) (prog_hllc : HLLC.Prog) : Prop :=
-  ProgAdequate prog ∧
-  (prog.map LLBC.FunDecl.name).Nodup ∧
-  ∃ prog_hllc_raw : HLLC.Prog,
-    (prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw) ∧
-    List.Forall₂ (LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw)
-      (LLBCSharp.toSymbolicProg prog) prog_hllc_raw
-
-/-- A program where every function borrow-checks with HLLC target models `prog_hllc_raw`
-    satisfies `ProgAdequateHLLC prog prog_hllc` (both when `prog_hllc = prog_hllc_raw` and
-    when `prog_hllc = HLLC.simplifyProg prog_hllc_raw`). -/
 theorem progAdequateHLLC_of_borrowChecksHLLC
     {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
     (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
@@ -688,163 +201,77 @@ theorem progAdequateHLLC_of_borrowChecksHLLC
     (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name := by
       first | rfl | decide) :
     ProgAdequateHLLC prog prog_hllc :=
-  ⟨progAdequate_of_borrowChecksHLLC hbc hnodup hnames, hnodup, prog_hllc_raw, hprog,
+  ⟨progAdequate_of_borrowChecksHLLC hbc hnodup hnames, prog_hllc_raw, hprog,
     forall₂_borrowChecksHLLC hbc hnodup hnames⟩
 
-/-! ## 6. Panic-Freedom Transfer from HLLC Weakest Preconditions
-    (`hllc_wp_and_raw_panic_contradiction`, `llbc_not_panic_of_hllc_wp`,
-    `end_to_end_hllc_wp_to_pl_safety`, `pl_not_panic_of_hllc_wp`) -/
+/-! ## 3. Closed Entry-Point Safety & Panic-Freedom Transfer -/
 
-theorem findFun?_toSymbolicProg_of_mem {prog : LLBC.Prog} {fd : LLBC.FunDecl}
-    (hnodup : (prog.map LLBC.FunDecl.name).Nodup)
-    (hmem : fd ∈ prog) :
-    (LLBCSharp.toSymbolicProg prog).findFun? fd.name = some (LLBCSharp.toSymbolicFunDecl fd) := by
-  induction prog with
-  | nil => nomatch hmem
-  | cons hd tl ih =>
-    simp only [List.map_cons, List.nodup_cons] at hnodup
-    simp only [LLBCSharp.toSymbolicProg, List.map_cons, LLBCSharp.Prog.findFun?, List.find?_cons]
-    rcases List.mem_cons.mp hmem with rfl | htl
-    · have hname : (LLBCSharp.toSymbolicFunDecl fd).name = fd.name := rfl
-      simp [hname]
-    · have hne : ((LLBCSharp.toSymbolicFunDecl hd).name == fd.name) = Bool.false := by
-        apply beq_false_of_ne
-        intro hEq
-        have hEq' : hd.name = fd.name := hEq
-        exact hnodup.1 (hEq' ▸ List.mem_map_of_mem htl)
-      rw [hne]
-      exact ih hnodup.2 htl
+abbrev initPLRtState (prog : LLBC.Prog) : PL.Iris.RtState :=
+  { fns := PL.Iris.Prog.toFnEnv (PL.compileProg prog), heap := (∅ : PL.Mem) }
 
-theorem simplify_call_nil (fn : LLBC.FunName) :
-    HLLC.simplify (.call fn []) = .call fn [] := by
-  rw [HLLC.simplify_call, List.map_nil, HLLC.simplifyHead_eq]
+abbrev PLCallPostPlain (fd : LLBC.FunDecl) (φ : HLLC.Iris.RtVal → Prop) : PL.Iris.RtVal → Prop := fun w =>
+  ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val),
+    w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
+    LLBCSharp.IrisWP.OwnPlainValTy (LLBCSharp.toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
+    LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret ∧
+    φ (.val hv_ret)
 
-/-- **WP adequacy refutes raw panics**: a weakest-precondition specification of `call fn []` on
-    `prog_hllc` with a pure postcondition `φ` excluding `.panic` (proved in `IProp EmptyGF`) refutes
-    any panicking `StepEval` of `call fn []` on the raw (unsimplified), well-typed source program
-    `prog_hllc_raw`. When `prog_hllc = HLLC.simplifyProg prog_hllc_raw`, the specification is first
-    transported back to `prog_hllc_raw` by the `wp`-soundness of the simplifier
-    (`HLLC.wp_simplify_symm_pure`); `HLLC.Iris.wp_adequacy` then applies to the panicking evaluation. -/
-theorem hllc_wp_and_raw_panic_contradiction
-    {prog_hllc_raw prog_hllc : HLLC.Prog} {fn : LLBC.FunName} {m_panic : Nat}
-    {φ : HLLC.Iris.RtVal → Prop} {τ : HLLC.Ty}
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
-    (hprog_wt : HLLC.ProgWellTyped prog_hllc_raw)
-    (hwt : HLLC.HasType prog_hllc_raw [] (.call fn []) τ)
-    (hwp : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
-      HLLC.Iris.wp prog_hllc (.call fn []) (fun r => iprop(⌜φ r⌝)))
-    (hnot_panic : ¬ φ .panic)
-    (hpanic_raw : HLLC.StepEval prog_hllc_raw m_panic (.call fn []) .panic) :
-    False := by
-  rcases hprog with rfl | rfl
-  · exact hnot_panic (HLLC.Iris.wp_adequacy HLLC.Iris.EmptyGF hwp (r := .panic) hpanic_raw)
-  · have hwp' : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
-        HLLC.Iris.wp (HLLC.simplifyProg prog_hllc_raw) (HLLC.simplify (.call fn []))
-          (fun r => iprop(⌜φ r⌝)) := by
-      rw [simplify_call_nil]; exact hwp
-    have hwp_raw := hwp'.trans (HLLC.wp_simplify_symm_pure hprog_wt hwt φ)
-    obtain ⟨r₂, hs, hφ⟩ :=
-      HLLC.Iris.wp_adequacy HLLC.Iris.EmptyGF hwp_raw (r := .panic) hpanic_raw
-    cases hs
-    exact hnot_panic hφ
+abbrev PLSafeCall (prog : LLBC.Prog) (fd : LLBC.FunDecl) (φ : HLLC.Iris.RtVal → Prop) : Prop :=
+  _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name []) (initPLRtState prog)
+    (fun v _ => PLCallPostPlain fd φ v) ∧
+  (∀ {k : Nat} {e' : PL.Iris.Expr} {σ' : PL.Iris.RtState},
+    PL.Iris.Steps k (PL.Iris.Expr.call fd.name []) (initPLRtState prog) e' σ' →
+      (∀ v, e' = .val v → PLCallPostPlain fd φ v) ∧
+      e' ≠ .val (.eff .panic) ∧
+      ((∃ v, e' = .val v) ∨ ∃ e'' σ'', PL.Iris.Step e' σ' e'' σ''))
 
-/-- **Absence of panics derived from an HLLC weakest precondition (Theorem 5.1 of the Translation
-    Plan, WP version)**: if the HLLC model of a parameterless function `fd ∈ prog` of an
-    HLLC-adequate program (`ProgAdequateHLLC prog prog_hllc`) satisfies a `wp` specification with a
-    pure postcondition `φ` excluding `.panic`, then no concrete `LLBC` execution of `fd.body` from
-    the canonical initial state `fd.initState` panics. -/
-theorem llbc_not_panic_of_hllc_wp
+theorem pl_not_panic_of_hllc_wp
     {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {φ : HLLC.Iris.RtVal → Prop}
     (hadeq : ProgAdequateHLLC prog prog_hllc)
     (hmem : fd ∈ prog)
-    (hwp : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
-      HLLC.Iris.wp prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        HLLC.Iris.wp ⊤ prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
     (hnot_panic : ¬ φ .panic := by nofun)
     (hparams : fd.params = [] := by rfl)
-    (hnodup_vars : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide) :
-    ∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω') := by
-  intro n Ω' hpanic
-  obtain ⟨_, hnodup, prog_hllc_raw, hprog, hfa⟩ := hadeq
-  have hparams_sym : (LLBCSharp.toSymbolicFunDecl fd).params = [] := by
-    simp [LLBCSharp.toSymbolicFunDecl, hparams]
-  have hbody_eq : (LLBCSharp.toSymbolicFunDecl fd).body = LLBCSharp.toSymbolicStmt fd.body := rfl
-  let S_base : LLBCSharp.EnvState :=
-    LLBCSharp.EnvState.ofState ((LLBCSharp.toSymbolicFunDecl fd).initSymState [] []) LLBCSharp.HLLCEnv.empty
-  have hstack : LLBCSharp.StackRel 0 LLBCSharp.φ_top fd.initState S_base.Ω :=
-    LLBCSharp.StackRel.initState hparams
-  have hrel_pl := PLLLBCRel.initPLState hnodup_vars
-  rcases LLBCSharp.borrowChecksHLLC_body_sim hfa (findFun?_toSymbolicProg_of_mem hnodup hmem)
-      hparams_sym n hstack.isConcrete (initSymState_nil_wf hparams) with
-    hdiv | ⟨_, m, hm⟩ | ⟨r, S₁, hr_np, hdone⟩
-  · rw [hbody_eq] at hdiv
-    obtain ⟨res, _, _, hdiv_iff, _, _, heval_llbc⟩ := hdiv.to_llbc hstack
-    rw [hdiv_iff.mp rfl] at heval_llbc
-    simp only [LLBCSharp.ofSymbolicProg_toSymbolicProg, LLBCSharp.ofSymbolicStmt_toSymbolicStmt] at heval_llbc
-    exact not_panic_and_div hrel_pl hpanic heval_llbc
-  · obtain ⟨fd_hllc, hfind, hparams_ty, _⟩ :=
-      LLBCSharp.progSigsMatch_of_forall₂_borrowChecksHLLC hfa _ _
-        (findFun?_toSymbolicProg_of_mem hnodup hmem)
-    rw [hparams_sym, List.map_nil] at hparams_ty
-    have hwt_call : HLLC.HasType prog_hllc_raw [] (.call fd.name []) fd_hllc.retTy :=
-      .call hfind (by rw [hparams_ty]; exact .nil)
-    exact hllc_wp_and_raw_panic_contradiction hprog
-      (LLBCSharp.progWellTyped_of_borrowChecksHLLC hfa) hwt_call hwp hnot_panic hm
-  · rw [hbody_eq] at hdone
-    obtain ⟨res, _, _, _, _, hdone_ex, heval_llbc⟩ := hdone.to_llbc hstack
-    obtain ⟨Ω₁, rfl, _⟩ := hdone_ex r S₁ hr_np rfl
-    simp only [LLBCSharp.ofSymbolicProg_toSymbolicProg, LLBCSharp.ofSymbolicStmt_toSymbolicStmt] at heval_llbc
-    have hr_np' : LLBCSharp.ofSymbolicOutcome r ≠ .panic := by
-      cases r <;> simp [LLBCSharp.ofSymbolicOutcome] at hr_np ⊢
-    exact not_panic_and_done hrel_pl hpanic hr_np' heval_llbc
+    (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl) :
+    PLSafeCall prog fd φ := by
+  obtain ⟨⟨hnodup, _⟩, prog_hllc_raw, hprog, hfa⟩ := hadeq
+  exact LLBCSharp.IrisWP.pl_safe_of_borrowChecksHLLC_wp_plain
+    hfa hprog (findFun?_of_mem_of_nodup hnodup hmem) hparams hnb φ hnot_panic hwp
 
-/-- **End-to-End Soundness and Safety Theorem (`end_to_end_hllc_wp_to_pl_safety`)**:
-    Given an HLLC-adequate borrow-checked program `prog` (`ProgAdequateHLLC prog prog_hllc`) and a
-    parameterless function `fd ∈ prog` whose HLLC model satisfies a panic-excluding `wp` spec:
-    1. Program safety: `prog` is semantically safe (`ProgSafe prog`).
-    2. Concrete LLBC safety: `fd` never panics from its canonical initial state `fd.initState`.
-    3. Compiled PL safety: compiled `PL` execution of `fd.body` is safe (`PLSafe`) and bisimilar.
-    4. Compiled PL absence of panics: compiled `PL` execution never produces a panic outcome. -/
 theorem end_to_end_hllc_wp_to_pl_safety
     {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {φ : HLLC.Iris.RtVal → Prop}
     (hadeq : ProgAdequateHLLC prog prog_hllc)
     (hmem : fd ∈ prog)
     (hparams : fd.params = [] := by rfl)
-    (hwp : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
-      HLLC.Iris.wp prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        HLLC.Iris.wp ⊤ prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
     (hnot_panic : ¬ φ .panic := by nofun)
-    (hnodup_vars : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide) :
-    ProgSafe prog ∧
-    (∀ n Ω', ¬ LLBC.StepEvalStmt .llbc prog n fd.initState fd.body (.done .panic Ω')) ∧
-    (∀ {Ω_pl : PL.State}, PLLLBCRel Ω_pl fd.initState →
-      PLSafe (PL.compileLLBCToPLProg prog) Ω_pl (PL.compileLLBCToPLStmt fd.body) ∧
-      LLBCPLBisimilar prog fd.initState Ω_pl fd.body ∧
-      ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n Ω_pl
-        (PL.compileLLBCToPLStmt fd.body) (.done .panic Ω'_pl)) := by
-  have hsafe_prog : ProgSafe prog := hadeq.1
-  have hno_panic_llbc := llbc_not_panic_of_hllc_wp hadeq hmem hwp hnot_panic hparams hnodup_vars
-  refine ⟨hsafe_prog, hno_panic_llbc, fun {Ω_pl} hrel_pl => ?_⟩
-  have hfun_safe := hsafe_prog fd hmem (WellTypedInput.initState hparams)
-  have hbisim := hfun_safe.2 hrel_pl
-  refine ⟨plSafe_of_llbcSafe hrel_pl hfun_safe.1, hbisim, fun n Ω'_pl heval_pl => ?_⟩
-  obtain ⟨res_llbc, heval_llbc, hrel_res⟩ := hbisim.2 n (.done .panic Ω'_pl) heval_pl
-  obtain ⟨Ω'_llbc, rfl, _⟩ := PLLLBCStepResultRel.done_panic_inv hrel_res
-  exact hno_panic_llbc n Ω'_llbc heval_llbc
+    (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl) :
+    ProgSafe prog ∧ PLSafeCall prog fd φ :=
+  ⟨hadeq.1, pl_not_panic_of_hllc_wp hadeq hmem hwp hnot_panic hparams hnb⟩
 
-/-- Compiled `PL` absence of panics from the canonical initial `PL` state `fd.initPLState`,
-    derived from a panic-excluding `wp` specification of `fd`'s HLLC model. -/
-theorem pl_not_panic_of_hllc_wp
+theorem pl_stepEvalStmt_not_panic_of_hllc_wp
     {prog : LLBC.Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl} {φ : HLLC.Iris.RtVal → Prop}
     (hadeq : ProgAdequateHLLC prog prog_hllc)
     (hmem : fd ∈ prog)
-    (hwp : ⊢@{_root_.Iris.IProp HLLC.Iris.EmptyGF}
-      HLLC.Iris.wp prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        HLLC.Iris.wp ⊤ prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
     (hnot_panic : ¬ φ .panic := by nofun)
     (hparams : fd.params = [] := by rfl)
-    (hnodup_vars : (fd.retVar :: fd.locals.map Prod.fst).Nodup := by decide) :
-    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n fd.initPLState
-      (PL.compileLLBCToPLStmt fd.body) (.done .panic Ω'_pl) :=
-  fun n Ω'_pl =>
-    ((end_to_end_hllc_wp_to_pl_safety hadeq hmem hparams hwp hnot_panic hnodup_vars).2.2
-      (PLLLBCRel.initPLState hnodup_vars)).2.2 n Ω'_pl
+    (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl)
+    (dest : PL.Place := .var fd.retVar) :
+    ∀ n Ω'_pl, ¬ PL.StepEvalStmt (PL.compileLLBCToPLProg prog) n PL.State.empty
+      (.call dest fd.name []) (.done .panic Ω'_pl) := by
+  have hsteps_np : ∀ {k : Nat} {e' : PL.Iris.Expr} {σ' : PL.Iris.RtState},
+      PL.Iris.Steps k (PL.Iris.Expr.call fd.name []) (initPLRtState prog) e' σ' →
+        e' ≠ .val (.eff .panic) :=
+    fun hs => ((pl_not_panic_of_hllc_wp hadeq hmem hwp hnot_panic hparams hnb).2 hs).2.1
+  exact fun n Ω'_pl hpanic =>
+    pl_stepEvalStmt_call_not_panic_of_pl_safe
+      (findFun?_of_mem_of_nodup hadeq.1.1 hmem) hparams hsteps_np dest n Ω'_pl hpanic
 
 end LeanDev

@@ -1,0 +1,683 @@
+import LeanDev.Examples.Utils.TranslateHLLC
+import LeanDev.Examples.Utils.Ergonomics
+import LeanDev.Translation.Syntax
+
+/-!
+# Where `Le-Reborrow-SharedLoan` (`StateRelHLLC.reborrowSharedLoan`) is needed
+
+The executable HLLC borrow checker (`Examples/Utils/{ReorgAndStateRel,StateRelHLLC,TranslateHLLC}`)
+synthesizes `StateRelHLLC` derivations from the step language `StateRelStep`, which has
+`reborrowMutBorAbs` / `reborrowMutLoanAbs` but **no shared-reborrow step**. For shared borrows,
+`solveStateRelSteps` only renames loans (`.substLoan`). The join algorithm `joinValAuto?`
+(`JoinCollapse.lean`), however, *does* produce reborrow-shaped abstractions for shared loans:
+
+* `loan^s ℓ₀ w₀` vs `loan^s ℓ₁ w₁` becomes `loan^s ℓ₂ σ` with `A{borrow^s ℓ₂, loan^s ℓ₀ w₀ | loan^s ℓ₁ w₁}`.
+  On each side this is exactly `Le-Reborrow-SharedLoan`.
+* `borrow^s ℓ₀` vs `borrow^s ℓ₁` becomes `borrow^s ℓ₂` with `A{borrow^s ℓᵢ, loan^s ℓ₂ σᵢ}`.
+  On each side this is exactly `Le-Reborrow-SharedBorrow`.
+
+Branch joins (`joinBranchesHLLC`) silently fall back to *not joining* when the `StateRelHLLC`
+search fails, so straight-line `if`s still translate (with a duplicated continuation). Loops have no
+fallback: the loop invariant must relate the loop-entry state, so the program below is
+**rejected** (`translateProgRaw? = none`). The missing derivation is exactly
+`StateRelHLLC.reborrowSharedLoan` (§2–§3).
+
+```rust
+fn shr_either_in_loop(b: bool) -> i32 {
+    let x = 0; let y = 1;
+    let mut p = &x;
+    let mut c = 0;
+    loop {
+        if c == 10 { break; }
+        c = c + 1;
+        if b { p = &x; continue; } else { p = &y; continue; }
+    }
+    *p
+}
+```
+
+The mutable analogue (`p = &mut x` / `p = &mut y`, see `MultiContinueLoop.lean`) is accepted,
+because `JoinVal.mutBorrows` + `reborrowMut*` steps are implemented.
+
+§4 gives a nested-shared-loan variant (`q = &x.0; p = &x;` before the loop). There the
+reborrowed value contains a nested loan (`v.allLoansShr ≠ []`), and `joinAndCollapse?` itself fails.
+§5 lists the one-step nested `StateRelHLLC.reborrowSharedLoan` derivations (nested loan kept with
+the physical location, moved into the abstraction, split, and the sibling keep/fresh case).
+-/
+
+namespace LeanDev.Examples.SharedReborrowNeeded
+open LeanDev LeanDev.LLBC Ergonomics
+
+/-! ## §1 The program and the checker's verdict -/
+
+def B : TypedVar := Var.of "b" .bool
+def X : TypedVar := Var.of "x" .int
+def Y : TypedVar := Var.of "y" .int
+def P : TypedVar := Var.of "p" (.ref 0 .int)
+def C : TypedVar := Var.of "c" .int
+def COND : TypedVar := Var.of "cond" .bool
+def RET_V : TypedVar := Var.of "ret" .int
+
+/-- `x = 0; y = 1; p = &x; c = 0;` -/
+def prefixL : Stmt := seq [
+  X.assign_to (i 0),
+  Y.assign_to (i 1),
+  P.assign_to (X.borrowed Shr),
+  C.assign_to (i 0)]
+
+/-- `if c == 10 { break } c = c + 1; if b { p = &x; continue } else { p = &y; continue }` -/
+def bodyL : Stmt := seq [
+  COND.assign_to (C.copied.eq (i 10)),
+  ifthen COND.copied
+    (break_n 0)
+    (seq [
+      C.assign_to (C.copied.add (i 1)),
+      ifthen B.copied
+        (seq [P.assign_to (X.borrowed Shr), continue_n 0])
+        (seq [P.assign_to (Y.borrowed Shr), continue_n 0])])]
+
+def loopDecl : FunDecl := {
+  name := "shr_either_in_loop"
+  regions := []
+  params := [B.decl]
+  locals := [X.decl, Y.decl, P.decl, C.decl, COND.decl]
+  retVar := RET_V
+  retTy := .int
+  body := seq [prefixL, looping bodyL, RET_V.assign_to (.op P.deref.copied), ret]
+}
+
+def prog : Prog := [loopDecl]
+
+/-- **The executable borrow checker rejects `shr_either_in_loop`.** -/
+theorem loopDecl_rejected : LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) = none := by
+  decide
+
+end LeanDev.Examples.SharedReborrowNeeded
+
+namespace LeanDev.Examples.SharedReborrowNeeded.Sharp
+open LeanDev LeanDev.LLBCSharp
+
+/-! ## §2 Loop-head state, the checker's candidate invariant, and the failing `StateRel` search -/
+
+def sDecl : LLBCSharp.FunDecl := LLBCSharp.toSymbolic loopDecl
+def sProg : LLBCSharp.Prog := LLBCSharp.toSymbolic prog
+
+/-- The state reached by the checker at the loop head (after `x = 0; y = 1; p = &x; c = 0;`). -/
+def Ω_head : State :=
+  match sDecl.initStateAuto? with
+  | some (_, Ω₀) =>
+    match evalStmtAutoHLLC? [] 200 sProg Ω₀ (LLBCSharp.toSymbolic prefixL) sDecl.retVar with
+    | some ((_, Ω) :: _, _) => (runStateRelStep? Ω .eraseAllAnons).getD Ω
+    | _ => State.empty
+  | none => State.empty
+
+/-- Readable loop-head state: `x ↦ loan^s 0 0`, `p ↦ borrow^s 0`, `y ↦ 1`, `c ↦ 0`. -/
+def Ω_start : State :=
+  ((((((State.empty.set (.var "b") (.sym 0 .bool)).set (.var "c") (.lit (.int 0))).set (.var "cond")
+    (.bot .bool)).set (.var "p") (.borrowShr 0 .int)).set (.var "ret") (.bot .int)).set (.var "x")
+    (.loanShr 0 (.lit (.int 0)))).set (.var "y") (.lit (.int 1))
+
+theorem Ω_head_eq : Ω_head = Ω_start := State.eq_of_stateBeq (by decide)
+
+/-- The two `continue` states of one iteration from `Ω_start` (after `postReorgForLoopBody`):
+    `p` borrows `x` (`then`) or `y` (`else`; the old loan on `x` has been ended). -/
+def contStates : List State :=
+  match evalStmtAutoHLLC? [] 200 sProg Ω_start (LLBCSharp.toSymbolic bodyL) sDecl.retVar with
+  | some (S, _) => (S.filter (fun (p : Outcome × State) => p.1 == Outcome.cont 0)).map
+      (fun p => clearVarsToTargetBot Ω_start (postReorgLoopBranchHLLC [] Ω_head p.1 p.2).1)
+  | none => []
+
+/-- The loop-invariant candidate computed by the checker (`widenStatePlainList` + `joinStateList?`,
+    as in `synthesizeLoopInvariant?`). -/
+def Ω_joinCand : Option State :=
+  joinStateList? (widenStatePlainList Ω_start contStates).1 contStates
+
+/-- Readable candidate invariant: fresh shared loans `5` on `x` and `7` on `y`, both borrowed by one loop
+    abstraction `A7`, which in turn lends `loan^s 3` (borrowed by `p`) and `loan^s 1`. -/
+def A7 : RegionAbs :=
+  { absId := 7, regions := [],
+    vals := [.borrowShr 7 .int, .loanShr 1 (.sym 9 .int), .borrowShr 5 .int, .loanShr 3 (.sym 6 .int)] }
+
+def Ω_J : State :=
+  (((((((State.empty.set (.var "b") (.sym 0 .bool)).set (.var "c") (.sym 5 .int)).set (.var "cond")
+    (.bot .bool)).set (.var "p") (.borrowShr 3 .int)).set (.var "ret") (.bot .int)).set (.var "x")
+    (.loanShr 5 (.sym 7 .int))).set (.var "y") (.loanShr 7 (.sym 8 .int))).pushAbs A7
+
+theorem Ω_joinCand_eq : Ω_joinCand.map (·.stateBeq Ω_J) = some Bool.true := by decide
+
+/-- **The checker's `StateRel` search cannot relate the loop head to the invariant**: its step language
+    has no shared reborrow, so the only candidate it tries is renaming loans. -/
+theorem stateRel_search_fails : stateRelWithJoinHLLC? Ω_start Ω_J = none := by decide
+
+/-! ## §3 An explicit `StateRelHLLC Ω_start Ω_J` derivation (needs `reborrowSharedLoan` twice)
+
+`c ↦ σ5`; **reborrow** `x`'s loan `0 → 5` (abstraction `A10 {borrow^s 5, loan^s 0 0}`); rename loan
+`0 → 3`; `0 ↦ σ6` inside `A10`; fresh shared loan `1` on `y`; **reborrow** `1 → 7` (abstraction
+`A11 {borrow^s 7, loan^s 1 1}`); `1 ↦ σ9` inside `A11`; merge `A11 ∪ A10 = A7`. -/
+
+/-- Total version of `State.update` used to name intermediate states. -/
+def upd (Ω : State) (h : Hole) (v : Val) : State := (Ω.update h v).getD Ω
+
+theorem upd_spec {Ω : State} {h : Hole} {v : Val} (hs : (Ω.update h v).isSome = Bool.true := by decide) :
+    Ω.update h v = some (upd Ω h v) := by
+  unfold upd; cases hu : Ω.update h v with
+  | none => rw [hu] at hs; cases hs
+  | some _ => rfl
+
+def hc : Hole := .id (.var "c")
+def hx : Hole := .id (.var "x")
+def hy : Hole := .id (.var "y")
+
+def Ω₁ : State := upd Ω_start hc (.sym 5 .int)
+def Ω₁x : State := upd Ω₁ hx (.loanShr 5 (.sym 7 .int))
+def A10 : RegionAbs := { absId := 10, regions := [], vals := [.borrowShr 5 .int, .loanShr 0 (.lit (.int 0))] }
+def Ω₂ : State := Ω₁x.pushAbs A10
+/-- (`substLoanFast` is the kernel-reducible `substLoan`, see `State.substLoanFast_eq_substLoan`.) -/
+def Ω₃ : State := Ω₂.substLoanFast 3 0
+def Ω₄ : State := upd Ω₃ (.step (.abs 10 1) .loanShr) (.sym 6 .int)
+
+theorem step₁ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω_start Ω₁ k k_l :=
+  ⟨_, StateRelHLLC.toSymbolic (h := hc) (v := .lit (.int 0)) (by decide) rfl
+    (State.freshSym_of_hasSym_false (by decide)) upd_spec (.someHole rfl)⟩
+
+/-- **`Le-Reborrow-SharedLoan` on `x`**: `x ↦ loan^s 0 0` becomes `x ↦ loan^s 5 σ7` plus
+    `A10 {borrow^s 5, loan^s 0 0}` (core case: `v = 0`, `v.allLoansShr = []`). -/
+theorem step₂ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₁ Ω₂ k k_l := by
+  have h := StateRelHLLC.reborrowSharedLoan (Ω_l := Ω₁) (Ω₁ := Ω₁x) (Ω₂ := Ω₁x) (Ω₃ := Ω₁x)
+    (k_r := k) (h_loan := hx) (ℓ₀ := 0) (ℓ₁ := 5)
+    (v := .lit (.int 0)) (v_keep := .lit (.int 0)) (v_fresh := .sym 7 .int) (absId := 10) (regions := [])
+    (by decide) (.sym rfl (State.freshSym_of_hasSym_false (by decide)))
+    (State.freshLoan_of_hasLoan_false (by decide)) (State.freshAbsId_of_hasAbsId_false (by decide))
+    upd_spec (State.not_containsLoanShr_of_hasLoanShr_false (by decide)) (.refl _) (.someHole rfl)
+  exact ⟨_, h⟩
+
+theorem step₃ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₂ Ω₃ k k_l := by
+  rw [Ω₃, State.substLoanFast_eq_substLoan]
+  exact ⟨_, StateRelHLLC.substLoan (State.freshLoan_of_hasLoan_false (by decide))
+    (State.validSubstLoan_of_validSubstLoanBool (by decide))⟩
+
+theorem step₄ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₃ Ω₄ k k_l :=
+  ⟨_, StateRelHLLC.toSymbolic (v := .lit (.int 0)) (by decide) rfl
+    (State.freshSym_of_hasSym_false (by decide)) upd_spec (.noneHole rfl (.lit _))⟩
+
+def Ω₅ : State := upd Ω₄ hy (.loanShr 1 (.lit (.int 1)))
+def Ω₅y : State := upd Ω₅ hy (.loanShr 7 (.sym 8 .int))
+def A11 : RegionAbs := { absId := 11, regions := [], vals := [.borrowShr 7 .int, .loanShr 1 (.lit (.int 1))] }
+def Ω₆ : State := Ω₅y.pushAbs A11
+def Ω₇ : State := upd Ω₆ (.step (.abs 11 1) .loanShr) (.sym 9 .int)
+def A10f : RegionAbs := { absId := 10, regions := [], vals := [.borrowShr 5 .int, .loanShr 3 (.sym 6 .int)] }
+def A11f : RegionAbs := { absId := 11, regions := [], vals := [.borrowShr 7 .int, .loanShr 1 (.sym 9 .int)] }
+def Ω₈ : State := ((Ω₇.removeAbs A11f.absId).removeAbs A10f.absId).pushAbs A7
+
+theorem step₅ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₄ Ω₅ k k_l :=
+  ⟨_, StateRelHLLC.freshSharedLoan (h := .id (.var "y")) (v := .lit (.int 1)) (ℓ := 1) (by decide)
+    (State.freshLoan_of_hasLoan_false (by decide)) upd_spec⟩
+
+/-- **`Le-Reborrow-SharedLoan` on `y`**: `y ↦ loan^s 1 1` becomes `y ↦ loan^s 7 σ8` plus
+    `A11 {borrow^s 7, loan^s 1 1}`. -/
+theorem step₆ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₅ Ω₆ k k_l := by
+  have h := StateRelHLLC.reborrowSharedLoan (Ω_l := Ω₅) (Ω₁ := Ω₅y) (Ω₂ := Ω₅y) (Ω₃ := Ω₅y)
+    (k_r := k) (h_loan := hy) (ℓ₀ := 1) (ℓ₁ := 7)
+    (v := .lit (.int 1)) (v_keep := .lit (.int 1)) (v_fresh := .sym 8 .int) (absId := 11) (regions := [])
+    (by decide) (.sym rfl (State.freshSym_of_hasSym_false (by decide)))
+    (State.freshLoan_of_hasLoan_false (by decide)) (State.freshAbsId_of_hasAbsId_false (by decide))
+    upd_spec (State.not_containsLoanShr_of_hasLoanShr_false (by decide)) (.refl _) (.someHole rfl)
+  exact ⟨_, h⟩
+
+theorem step₇ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₆ Ω₇ k k_l :=
+  ⟨_, StateRelHLLC.toSymbolic (v := .lit (.int 1)) (by decide) rfl
+    (State.freshSym_of_hasSym_false (by decide)) upd_spec (.noneHole rfl (.lit _))⟩
+
+theorem step₈ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₇ Ω₈ k k_l :=
+  ⟨_, StateRelHLLC.mergeAbs (A₀ := A11f) (A₁ := A10f) (A := A7) (by decide) (by decide) (by decide)
+    (.mk (MergeAbs.union A11f A10f 7)) (hfreshAbs := State.freshAbsId_of_hasAbsId_false (by decide))
+    (hnoDupShr := fun ℓ h₁ h₂ => by
+      simp only [A10f, A7, RegionAbs.containsBorrowShrRes, List.any_cons, List.any_nil,
+        Val.containsBorrowShrRes, Bool.or_false, Bool.false_or, beq_iff_eq] at h₁ h₂
+      subst h₁; simp at h₂)
+    (hnoDupMut := fun ℓ h₁ _ => by
+      simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)
+    (hnoUncancMut := fun ℓ h₁ _ => by
+      simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)⟩
+
+theorem Ω₈_eq : Ω₈ = Ω_J := State.eq_of_stateBeq (by decide)
+
+/-- **The loop head is related to the checker's own invariant candidate**, by a derivation that uses
+    `StateRelHLLC.reborrowSharedLoan` twice (`step₂`, `step₆`). This is exactly the derivation that
+    `solveStateRelSteps` cannot produce (`stateRel_search_fails`). Only the core case
+    (`v.allLoansShr = []`) is needed here. -/
+theorem stateRel_start_J (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω_start Ω_J k k_l := by
+  obtain ⟨k₇, h₈⟩ := step₈ k
+  obtain ⟨k₆, h₇⟩ := step₇ k₇
+  obtain ⟨k₅, h₆⟩ := step₆ k₆
+  obtain ⟨k₄, h₅⟩ := step₅ k₅
+  obtain ⟨k₃, h₄⟩ := step₄ k₄
+  obtain ⟨k₂, h₃⟩ := step₃ k₃
+  obtain ⟨k₁, h₂⟩ := step₂ k₂
+  obtain ⟨k₀, h₁⟩ := step₁ k₁
+  rw [← Ω₈_eq]
+  exact ⟨k₀, h₁.trans (h₂.trans (h₃.trans (h₄.trans (h₅.trans (h₆.trans (h₇.trans h₈))))))⟩
+
+end LeanDev.Examples.SharedReborrowNeeded.Sharp
+
+/-! ## §4 Nested-shared-loan variant (`v.allLoansShr ≠ []`)
+
+```rust
+fn nested_shr_loop(b: bool) -> i32 {
+    let x = (0, 1); let y = (2, 3);
+    let q = &x.0;      // nested loan:  x ↦ loan^s 1 (loan^s 0 0, 1),  q ↦ borrow^s 0
+    let mut p = &x;    //               p ↦ borrow^s 1
+    let mut c = 0;
+    loop {
+        if c == 10 { break; }
+        c = c + 1;
+        if b { p = &x; continue; } else { p = &y; continue; }
+    }
+    *q
+}
+```
+At the loop head the value under the reborrowed loan `1` contains the nested loan `0`, which stays live
+because `q` is used after the loop. Relating the head to any joined invariant needs
+`reborrowSharedLoan` with `v = (loan^s 0 0, 1)`, i.e. `v.allLoansShr = [0] ≠ []`.
+`joinValAuto?` has no case for nested loans under distinct outer loans (its `loan^s`/`loan^s` leaf
+requires plain payloads), so already `joinStateList?` fails.
+(Caveat: `p` is dead after this loop, so a declarative invariant could simply clear `p` without any
+reborrow. §4 is a checker limitation, not an R1 counterexample. §6 makes `p` live after the loop.) -/
+
+namespace LeanDev.Examples.SharedReborrowNeeded.Nested
+open LeanDev LeanDev.LLBC Ergonomics
+
+def B : TypedVar := Var.of "b" .bool
+def X : TypedVar := Var.of "x" (.pair .int .int)
+def Y : TypedVar := Var.of "y" (.pair .int .int)
+def P : TypedVar := Var.of "p" (.ref 0 (.pair .int .int))
+def Q : TypedVar := Var.of "q" (.ref 0 .int)
+def C : TypedVar := Var.of "c" .int
+def COND : TypedVar := Var.of "cond" .bool
+def RET_V : TypedVar := Var.of "ret" .int
+
+def prefixL : Stmt := seq [
+  X.assign_to (p (i 0) (i 1)),
+  Y.assign_to (p (i 2) (i 3)),
+  Q.assign_to ((X.field Fst).borrowed Shr),
+  P.assign_to (X.borrowed Shr),
+  C.assign_to (i 0)]
+
+def bodyL : Stmt := seq [
+  COND.assign_to (C.copied.eq (i 10)),
+  ifthen COND.copied
+    (break_n 0)
+    (seq [
+      C.assign_to (C.copied.add (i 1)),
+      ifthen B.copied
+        (seq [P.assign_to (X.borrowed Shr), continue_n 0])
+        (seq [P.assign_to (Y.borrowed Shr), continue_n 0])])]
+
+def nestedDecl : FunDecl := {
+  name := "nested_shr_loop"
+  regions := []
+  params := [B.decl]
+  locals := [X.decl, Y.decl, P.decl, Q.decl, C.decl, COND.decl]
+  retVar := RET_V
+  retTy := .int
+  body := seq [prefixL, looping bodyL, RET_V.assign_to (.op Q.deref.copied), ret]
+}
+
+def prog : Prog := [nestedDecl]
+
+/-- **The executable borrow checker rejects `nested_shr_loop`.** -/
+theorem nestedDecl_rejected : LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) = none := by
+  decide
+
+end LeanDev.Examples.SharedReborrowNeeded.Nested
+
+namespace LeanDev.Examples.SharedReborrowNeeded.Nested.Sharp
+open LeanDev LeanDev.LLBCSharp
+
+def sDecl : LLBCSharp.FunDecl := LLBCSharp.toSymbolic nestedDecl
+def sProg : LLBCSharp.Prog := LLBCSharp.toSymbolic prog
+
+/-- Loop head: `x ↦ loan^s 1 (loan^s 0 0, 1)`, `q ↦ borrow^s 0`, `p ↦ borrow^s 1`, `y ↦ (2, 3)`. -/
+def Ω_head : State :=
+  match sDecl.initStateAuto? with
+  | some (_, Ω₀) =>
+    match evalStmtAutoHLLC? [] 200 sProg Ω₀ (LLBCSharp.toSymbolic prefixL) sDecl.retVar with
+    | some ((_, Ω) :: _, _) => (runStateRelStep? Ω .eraseAllAnons).getD Ω
+    | _ => State.empty
+  | none => State.empty
+
+theorem Ω_head_x : Ω_head (.var "x") = some (.loanShr 1 (.pair (.loanShr 0 (.lit (.int 0))) (.lit (.int 1)))) := by
+  decide
+
+def contStates : List State :=
+  match evalStmtAutoHLLC? [] 200 sProg Ω_head (LLBCSharp.toSymbolic bodyL) sDecl.retVar with
+  | some (S, _) => (S.filter (fun (p : Outcome × State) => p.1 == Outcome.cont 0)).map
+      (fun p => clearVarsToTargetBot Ω_head (postReorgLoopBranchHLLC [] Ω_head p.1 p.2).1)
+  | none => []
+
+/-- **The checker cannot even compute a joined invariant** for the nested variant. -/
+theorem nested_join_fails : joinStateList? (widenStatePlainList Ω_head contStates).1 contStates = none := by
+  decide
+
+end LeanDev.Examples.SharedReborrowNeeded.Nested.Sharp
+
+/-! ## §5 The nested sub-cases of `StateRelHLLC.reborrowSharedLoan` are all derivable
+
+On `x ↦ loan^s 1 (loan^s 0 0, 1)` (the nested loop head, without `y`/`c`), reborrowing `1 → 9` can
+(a) leave the nested loan `0` at `x` (`loanShr_fresh`), (b) move it into the new abstraction
+(`loanShr_keep`), or (c) split it into `0` (abstraction) and `4` (at `x`, `q`'s borrow rewritten;
+`loanShr_split_keep`, as in `SharedReborrowSplit.lean`). (d) is the sibling keep/fresh shape of the
+Hook B counterexample. All four are valid `StateRelHLLC` steps. The Option A Iris model proves only
+the nested-loan cases (`stateRel_reborrowSharedLoan_general` in `StateRelReborrowLoan.lean`); (b)–(d) are now all proved unconditionally. -/
+
+namespace LeanDev.Examples.SharedReborrowNeeded.NestedSteps
+open LeanDev LeanDev.LLBCSharp
+open LeanDev.Examples.SharedReborrowNeeded.Sharp (upd upd_spec hx)
+
+/-- Computable discharge of `huniqInner` (no other copy of the inner loans outside `h`). -/
+theorem uniqInner {Ω : State} {h : Hole} {ls : List Loan}
+    (hb : ((Ω.update h (.lit .unit)).map fun Ω_c =>
+      ls.all fun ℓ => !Ω_c.hasLoanShr ℓ && !Ω_c.hasLoanMut ℓ && !Ω_c.hasBorrowMut ℓ) = some Bool.true :=
+      by decide) :
+    ∀ Ω_c, Ω.update h (.lit .unit) = some Ω_c →
+      ∀ ℓ' ∈ ls, ¬ Ω_c.containsLoanShr ℓ' ∧ ¬ Ω_c.containsLoanMut ℓ' ∧ ¬ Ω_c.containsBorrowMut ℓ' := by
+  intro Ω_c hc ℓ' hmem
+  rw [hc] at hb
+  simp only [Option.map_some, Option.some.injEq, List.all_eq_true, Bool.and_eq_true,
+    Bool.not_eq_true'] at hb
+  obtain ⟨⟨h₁, h₂⟩, h₃⟩ := hb ℓ' hmem
+  exact ⟨State.not_containsLoanShr_of_hasLoanShr_false h₁, State.not_containsLoanMut_of_hasLoanMut_false h₂,
+    State.not_containsBorrowMut_of_hasBorrowMut_false h₃⟩
+
+def v₀ : Val := .pair (.loanShr 0 (.lit (.int 0))) (.lit (.int 1))
+
+/-- `x ↦ loan^s 1 (loan^s 0 0, 1)`, `q ↦ borrow^s 0`, `p ↦ borrow^s 1`. -/
+def Ω_n : State :=
+  ((State.empty.set (.var "x") (.loanShr 1 v₀)).set (.var "q") (.borrowShr 0 .int)).set (.var "p")
+    (.borrowShr 1 (.pair .int .int))
+
+/-- (a) nested loan stays at `x`: `x ↦ loan^s 9 (loan^s 0 0, 1)`, `A{borrow^s 9, loan^s 1 (0, 1)}`. -/
+theorem nested_fresh (k : HLLC.Expr) : ∃ Ω_r k_l, StateRelHLLC Ω_n Ω_r k k_l ∧
+    Ω_r = (upd Ω_n hx (.loanShr 9 v₀)).pushAbs
+      { absId := 20, regions := [], vals := [.borrowShr 9 (.pair .int .int), .loanShr 1 (.pair (.lit (.int 0)) (.lit (.int 1)))] } :=
+  ⟨_, _, StateRelHLLC.reborrowSharedLoan (Ω_l := Ω_n) (Ω₁ := upd Ω_n hx (.loanShr 9 v₀))
+    (Ω₂ := upd Ω_n hx (.loanShr 9 v₀)) (Ω₃ := upd Ω_n hx (.loanShr 9 v₀)) (k_r := k) (h_loan := hx)
+    (ℓ₀ := 1) (ℓ₁ := 9) (v := v₀) (v_fresh := v₀) (absId := 20) (regions := [])
+    (by decide) (.pair (.loanShr_fresh (.lit _)) (.lit _) (fun _ => Or.inl rfl))
+    (State.freshLoan_of_hasLoan_false (by decide)) (State.freshAbsId_of_hasAbsId_false (by decide))
+    upd_spec (State.not_containsLoanShr_of_hasLoanShr_false (by decide)) (.refl _) (.someHole rfl)
+    (huniqInner := uniqInner), rfl⟩
+
+/-- (b) nested loan moved into the abstraction: `x ↦ loan^s 9 (0, 1)`, `A{borrow^s 9, loan^s 1 (loan^s 0 0, 1)}`. -/
+theorem nested_keep (k : HLLC.Expr) : ∃ Ω_r k_l, StateRelHLLC Ω_n Ω_r k k_l ∧
+    Ω_r = (upd Ω_n hx (.loanShr 9 (.pair (.lit (.int 0)) (.lit (.int 1))))).pushAbs
+      { absId := 20, regions := [], vals := [.borrowShr 9 (.pair .int .int), .loanShr 1 v₀] } :=
+  ⟨_, _, StateRelHLLC.reborrowSharedLoan (Ω_l := Ω_n)
+    (Ω₁ := upd Ω_n hx (.loanShr 9 (.pair (.lit (.int 0)) (.lit (.int 1)))))
+    (Ω₂ := upd Ω_n hx (.loanShr 9 (.pair (.lit (.int 0)) (.lit (.int 1)))))
+    (Ω₃ := upd Ω_n hx (.loanShr 9 (.pair (.lit (.int 0)) (.lit (.int 1))))) (k_r := k) (h_loan := hx)
+    (ℓ₀ := 1) (ℓ₁ := 9) (v := v₀) (v_keep := v₀) (absId := 20) (regions := [])
+    (by decide) (.pair (.loanShr_keep (.lit _)) (.lit _) (fun _ => Or.inl rfl))
+    (State.freshLoan_of_hasLoan_false (by decide)) (State.freshAbsId_of_hasAbsId_false (by decide))
+    upd_spec (State.not_containsLoanShr_of_hasLoanShr_false (by decide)) (.refl _) (.someHole rfl)
+    (huniqInner := uniqInner), rfl⟩
+
+def v₀split : Val := .pair (.loanShr 4 (.lit (.int 0))) (.lit (.int 1))
+def hq : Hole := .id (.var "q")
+
+/-- (c) split `0 ↦ (0, 4)` (`SharedReborrowSplit.lean`): `x ↦ loan^s 9 (loan^s 4 0, 1)`,
+    `q ↦ borrow^s 4`, `A{borrow^s 9, loan^s 1 (loan^s 0 0, 1)}`. -/
+theorem nested_split (k : HLLC.Expr) : ∃ Ω_r k_l, StateRelHLLC Ω_n Ω_r k k_l ∧
+    Ω_r = (upd (upd Ω_n hx (.loanShr 9 v₀split)) hq (.borrowShr 4 .int)).pushAbs
+      { absId := 20, regions := [], vals := [.borrowShr 9 (.pair .int .int), .loanShr 1 v₀] } :=
+  ⟨_, _, StateRelHLLC.reborrowSharedLoan (Ω_l := Ω_n) (Ω₁ := upd Ω_n hx (.loanShr 9 v₀split))
+    (Ω₂ := upd Ω_n hx (.loanShr 9 v₀split)) (k_r := k) (h_loan := hx)
+    (ℓ₀ := 1) (ℓ₁ := 9) (v := v₀) (v_keep := v₀) (v_fresh := v₀split) (absId := 20) (regions := [])
+    (by decide) (.pair (.loanShr_split_keep (ℓ_r := 4) (.lit _)) (.lit _) (fun _ => Or.inl rfl))
+    (State.freshLoan_of_hasLoan_false (by decide)) (State.freshAbsId_of_hasAbsId_false (by decide))
+    upd_spec (State.not_containsLoanShr_of_hasLoanShr_false (by decide)) (.refl _) (.someHole rfl)
+    (huniqInner := uniqInner)
+    (hfreshSplits := by
+      intro p hp
+      have hp' : p = (0, 4) := by simpa using hp
+      subst hp'
+      exact State.freshLoan_of_hasLoan_false (by decide))
+    (hneSplits := by decide)
+    (hrewSplits := .cons (.step (.refl _) (h := hq) (by decide) upd_spec) (.nil _)), rfl⟩
+
+def v_s : Val := .pair (.loanShr 2 (.lit (.int 42))) (.loanShr 3 (.lit (.int 7)))
+
+/-- `x ↦ loan^s 1 (loan^s 2 42, loan^s 3 7)` with live borrows of both nested loans and of `1`. -/
+def Ω_s : State :=
+  (((State.empty.set (.var "x") (.loanShr 1 v_s)).set (.var "q2") (.borrowShr 2 .int)).set (.var "q3")
+    (.borrowShr 3 .int)).set (.var "p") (.borrowShr 1 (.pair .int .int))
+
+/-- (d) **sibling keep/fresh** (the Hook B counterexample shape): `loan^s 2` moves into the abstraction,
+    `loan^s 3` stays at `x`: `x ↦ loan^s 9 (42, loan^s 3 7)`, `A{borrow^s 9, loan^s 1 (loan^s 2 42, 7)}`. -/
+theorem sibling_keep_fresh (k : HLLC.Expr) : ∃ Ω_r k_l, StateRelHLLC Ω_s Ω_r k k_l ∧
+    Ω_r = (upd Ω_s hx (.loanShr 9 (.pair (.lit (.int 42)) (.loanShr 3 (.lit (.int 7)))))).pushAbs
+      { absId := 20, regions := [],
+        vals := [.borrowShr 9 (.pair .int .int), .loanShr 1 (.pair (.loanShr 2 (.lit (.int 42))) (.lit (.int 7)))] } :=
+  ⟨_, _, StateRelHLLC.reborrowSharedLoan (Ω_l := Ω_s)
+    (Ω₁ := upd Ω_s hx (.loanShr 9 (.pair (.lit (.int 42)) (.loanShr 3 (.lit (.int 7))))))
+    (Ω₂ := upd Ω_s hx (.loanShr 9 (.pair (.lit (.int 42)) (.loanShr 3 (.lit (.int 7))))))
+    (Ω₃ := upd Ω_s hx (.loanShr 9 (.pair (.lit (.int 42)) (.loanShr 3 (.lit (.int 7))))))
+    (k_r := k) (h_loan := hx) (ℓ₀ := 1) (ℓ₁ := 9) (v := v_s) (absId := 20) (regions := [])
+    (by decide) (.pair (.loanShr_keep (.lit _)) (.loanShr_fresh (.lit _)) (fun _ => Or.inl rfl))
+    (State.freshLoan_of_hasLoan_false (by decide)) (State.freshAbsId_of_hasAbsId_false (by decide))
+    upd_spec (State.not_containsLoanShr_of_hasLoanShr_false (by decide)) (.refl _) (.someHole rfl)
+    (huniqInner := uniqInner), rfl⟩
+
+/-- (e) **sibling fresh/fresh** (`q1 = &x.0; q2 = &x.1; p = &x`): both nested loans stay at `x`.
+    Allowed by R2 (all nested loans on the physical side), ruled out by R1 and by the "single chain" R2'. -/
+theorem sibling_fresh_fresh (k : HLLC.Expr) : ∃ Ω_r k_l, StateRelHLLC Ω_s Ω_r k k_l ∧
+    Ω_r = (upd Ω_s hx (.loanShr 9 v_s)).pushAbs
+      { absId := 20, regions := [],
+        vals := [.borrowShr 9 (.pair .int .int), .loanShr 1 (.pair (.lit (.int 42)) (.lit (.int 7)))] } :=
+  ⟨_, _, StateRelHLLC.reborrowSharedLoan (Ω_l := Ω_s) (Ω₁ := upd Ω_s hx (.loanShr 9 v_s))
+    (Ω₂ := upd Ω_s hx (.loanShr 9 v_s)) (Ω₃ := upd Ω_s hx (.loanShr 9 v_s))
+    (k_r := k) (h_loan := hx) (ℓ₀ := 1) (ℓ₁ := 9) (v := v_s) (v_fresh := v_s) (absId := 20) (regions := [])
+    (by decide) (.pair (.loanShr_fresh (.lit _)) (.loanShr_fresh (.lit _)) (fun _ => Or.inl rfl))
+    (State.freshLoan_of_hasLoan_false (by decide)) (State.freshAbsId_of_hasAbsId_false (by decide))
+    upd_spec (State.not_containsLoanShr_of_hasLoanShr_false (by decide)) (.refl _) (.someHole rfl)
+    (huniqInner := uniqInner), rfl⟩
+
+end LeanDev.Examples.SharedReborrowNeeded.NestedSteps
+
+/-! ## §6 A program that R1 (`v.allLoansShr = []` on shared reborrows) genuinely rules out
+
+```rust
+fn nested_shr_loop2(b: bool) -> i32 {
+    let x = (0, 1); let y = (2, 3);
+    let q = &x.0;      // x ↦ loan^s 1 (loan^s 0 0, 1), q ↦ borrow^s 0
+    let mut p = &x;    //                               p ↦ borrow^s 1
+    let mut c = 0;
+    loop {
+        if c == 10 { break; }
+        c = c + 1;
+        if b { p = &x; continue; } else { p = &y; continue; }
+    }
+    (*p).1 + *q        // both `p` and `q` are live after the loop
+}
+```
+Unlike §4 (whose `p` is dead after the loop, so an invariant may simply clear it), here every loop
+invariant must keep **both** borrows live. The argument why R1 has no derivation:
+
+1. `p` may point to `x` or to `y`. So in any invariant, `p` must borrow a loan `ℓ_p` lent by a region
+   abstraction, which in turn borrows `x`'s and `y`'s (fresh) loans. Relating the loop head (where `p`
+   borrows `x`'s loan `1`) to such an invariant must move `p`'s borrow into an abstraction.
+2. The only rules that redirect a shared borrow into an abstraction while the loaned value stays in
+   place are `reborrowSharedLoan` / `reborrowSharedBorrow` **on the loan `p` borrows**:
+   - `moveValue` needs `hasOuterLoan = false`;
+   - `freshMutLoan` + `toAbs` moves the whole of `x` under a `borrow^m` inside an abstraction. Then
+     `p`'s loan sits under `x`'s mutable borrow on one path and under `y`'s on the other, so no common
+     invariant exists (abstraction values cannot be coarsened through `loan^s`).
+3. While `q` is live, `x`'s shared value contains a nested shared loan (the one `q` borrows, or the fresh
+   one left at `x.0` by any reborrow of it, which is borrowed by the new abstraction). Removing it would
+   require ending `q`'s borrow. So the value `v` under `p`'s loan always has `v.allLoansShr ≠ []`, and
+   R1 blocks step 2.
+
+Formally (below): the checker rejects the program (`nested2_rejected`). The loop head has
+`v.allLoansShr = [0]` under every loan `p` can be reborrowed from (`nested2_head_blocks_R1`). An
+invariant of the natural shape is reachable with **one nested `reborrowSharedLoan`** whose nested loan
+stays at `x` (`loanShr_fresh`, allowed by R2, ruled out by R1): `nested2_start_inv`. The universal
+statement "no R1 derivation exists" is left informal above: it is an induction over all `StateRelHLLC`
+and `ReorgHLLC` constructors. -/
+
+namespace LeanDev.Examples.SharedReborrowNeeded.Nested
+open LeanDev LeanDev.LLBC Ergonomics
+
+def decl2 : FunDecl := {
+  name := "nested_shr_loop2"
+  regions := []
+  params := [B.decl]
+  locals := [X.decl, Y.decl, P.decl, Q.decl, C.decl, COND.decl]
+  retVar := RET_V
+  retTy := .int
+  body := seq [prefixL, looping bodyL,
+    RET_V.assign_to ((P.deref.field Snd).copied.add Q.deref.copied), ret]
+}
+
+def prog2 : Prog := [decl2]
+
+/-- **The executable borrow checker rejects `nested_shr_loop2`.** (The same program without the loop is
+    accepted.) -/
+theorem nested2_rejected : LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog2) = none := by
+  decide
+
+end LeanDev.Examples.SharedReborrowNeeded.Nested
+
+namespace LeanDev.Examples.SharedReborrowNeeded.Nested2.Sharp
+open LeanDev LeanDev.LLBCSharp
+open LeanDev.Examples.SharedReborrowNeeded.Sharp (upd upd_spec hc hx hy)
+open LeanDev.Examples.SharedReborrowNeeded.NestedSteps (uniqInner)
+
+def sDecl : LLBCSharp.FunDecl := LLBCSharp.toSymbolic Nested.decl2
+def sProg : LLBCSharp.Prog := LLBCSharp.toSymbolic Nested.prog2
+
+def Ω_head : State :=
+  match sDecl.initStateAuto? with
+  | some (_, Ω₀) =>
+    match evalStmtAutoHLLC? [] 200 sProg Ω₀ (LLBCSharp.toSymbolic Nested.prefixL) sDecl.retVar with
+    | some ((_, Ω) :: _, _) => (runStateRelStep? Ω .eraseAllAnons).getD Ω
+    | _ => State.empty
+  | none => State.empty
+
+/-- Value under `x`'s outer loan at the loop head: `(loan^s 0 0, 1)`. -/
+def v₂ : Val := .pair (.loanShr 0 (.lit (.int 0))) (.lit (.int 1))
+
+def Ω_start : State :=
+  (((((((State.empty.set (.var "b") (.sym 0 .bool)).set (.var "c") (.lit (.int 0))).set (.var "cond")
+    (.bot .bool)).set (.var "p") (.borrowShr 1 (.pair .int .int))).set (.var "q") (.borrowShr 0 .int)).set
+    (.var "ret") (.bot .int)).set (.var "x") (.loanShr 1 v₂)).set (.var "y") (.pair (.lit (.int 2)) (.lit (.int 3)))
+
+theorem Ω_head_eq : Ω_head = Ω_start := State.eq_of_stateBeq (by decide)
+
+/-- **R1 blocks every shared reborrow of the loan `p` borrows at the loop head**: the loan sits at `x`
+    and its value has a nested shared loan. -/
+theorem nested2_head_blocks_R1 :
+    Ω_start (.var "p") = some (.borrowShr 1 (.pair .int .int)) ∧
+    ∀ ℓ₀ v, Ω_start.lookup hx = some (.loanShr ℓ₀ v) → ℓ₀ = 1 ∧ v.allLoansShr = [0] := by
+  refine ⟨by decide, fun ℓ₀ v h => ?_⟩
+  have h' : Ω_start.lookup hx = some (.loanShr 1 v₂) := by decide
+  rw [h'] at h; injection h with h; injection h with h₁ h₂; subst h₁; subst h₂; exact ⟨rfl, rfl⟩
+
+/-! ### An invariant of the natural shape, reached with one nested `reborrowSharedLoan`
+
+`Ω_inv`: `x ↦ loan^s 5 (loan^s 0 σ10, σ11)` (the nested loan `0`, borrowed by `q`, stays at `x`),
+`y ↦ loan^s 7 σ8`, `p ↦ borrow^s 3`, and `A12 {borrow^s 7, loan^s 2 σ9, borrow^s 5, loan^s 3 σ6}`.
+This is the shape of §2's checker-computed invariant, plus the nested loan. -/
+
+def pr : Ty := .pair .int .int
+def vf₂ : Val := .pair (.loanShr 0 (.sym 10 .int)) (.sym 11 .int)
+def Ω₁ : State := upd Ω_start hc (.sym 5 .int)
+def Ω₁x : State := upd Ω₁ hx (.loanShr 5 vf₂)
+def A10 : RegionAbs := { absId := 10, regions := [], vals := [.borrowShr 5 pr, .loanShr 1 (.pair (.lit (.int 0)) (.lit (.int 1)))] }
+def Ω₂ : State := Ω₁x.pushAbs A10
+def Ω₃ : State := Ω₂.substLoanFast 3 1
+def Ω₄ : State := upd Ω₃ (.step (.abs 10 1) .loanShr) (.sym 6 pr)
+def Ω₅ : State := upd Ω₄ hy (.loanShr 2 (.pair (.lit (.int 2)) (.lit (.int 3))))
+def Ω₅y : State := upd Ω₅ hy (.loanShr 7 (.sym 8 pr))
+def A11 : RegionAbs := { absId := 11, regions := [], vals := [.borrowShr 7 pr, .loanShr 2 (.pair (.lit (.int 2)) (.lit (.int 3)))] }
+def Ω₆ : State := Ω₅y.pushAbs A11
+def Ω₇ : State := upd Ω₆ (.step (.abs 11 1) .loanShr) (.sym 9 pr)
+def A10f : RegionAbs := { absId := 10, regions := [], vals := [.borrowShr 5 pr, .loanShr 3 (.sym 6 pr)] }
+def A11f : RegionAbs := { absId := 11, regions := [], vals := [.borrowShr 7 pr, .loanShr 2 (.sym 9 pr)] }
+def A12 : RegionAbs :=
+  { absId := 12, regions := [], vals := [.borrowShr 7 pr, .loanShr 2 (.sym 9 pr), .borrowShr 5 pr, .loanShr 3 (.sym 6 pr)] }
+def Ω₈ : State := ((Ω₇.removeAbs A11f.absId).removeAbs A10f.absId).pushAbs A12
+
+def Ω_inv : State :=
+  ((((((((State.empty.set (.var "b") (.sym 0 .bool)).set (.var "c") (.sym 5 .int)).set (.var "cond")
+    (.bot .bool)).set (.var "p") (.borrowShr 3 pr)).set (.var "q") (.borrowShr 0 .int)).set (.var "ret")
+    (.bot .int)).set (.var "x") (.loanShr 5 vf₂)).set (.var "y") (.loanShr 7 (.sym 8 pr))).pushAbs A12
+
+/-- **The nested reborrow (ruled out by R1, allowed by R2)**: `x ↦ loan^s 1 (loan^s 0 0, 1)` becomes
+    `x ↦ loan^s 5 (loan^s 0 σ10, σ11)` plus `A10 {borrow^s 5, loan^s 1 (0, 1)}` (`loanShr_fresh` on `0`). -/
+theorem n2step₂ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₁ Ω₂ k k_l :=
+  ⟨_, StateRelHLLC.reborrowSharedLoan (Ω_l := Ω₁) (Ω₁ := Ω₁x) (Ω₂ := Ω₁x) (Ω₃ := Ω₁x)
+    (k_r := k) (h_loan := hx) (ℓ₀ := 1) (ℓ₁ := 5) (v := v₂) (v_keep := .pair (.lit (.int 0)) (.lit (.int 1)))
+    (v_fresh := vf₂) (absId := 10) (regions := []) (by decide)
+    (.pair (.loanShr_fresh (.sym rfl (State.freshSym_of_hasSym_false (by decide))))
+      (.sym rfl (State.freshSym_of_hasSym_false (by decide)))
+      (fun σ => if h : σ = 11 then Or.inl (by subst h; rfl) else Or.inr (beq_eq_false_iff_ne.mpr h)))
+    (State.freshLoan_of_hasLoan_false (by decide)) (State.freshAbsId_of_hasAbsId_false (by decide))
+    upd_spec (State.not_containsLoanShr_of_hasLoanShr_false (by decide)) (.refl _) (.someHole rfl)
+    (huniqInner := uniqInner)⟩
+
+theorem n2step₁ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω_start Ω₁ k k_l :=
+  ⟨_, StateRelHLLC.toSymbolic (h := hc) (v := .lit (.int 0)) (by decide) rfl
+    (State.freshSym_of_hasSym_false (by decide)) upd_spec (.someHole rfl)⟩
+
+theorem n2step₃ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₂ Ω₃ k k_l := by
+  rw [Ω₃, State.substLoanFast_eq_substLoan]
+  exact ⟨_, StateRelHLLC.substLoan (State.freshLoan_of_hasLoan_false (by decide))
+    (State.validSubstLoan_of_validSubstLoanBool (by decide))⟩
+
+theorem n2step₄ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₃ Ω₄ k k_l :=
+  ⟨_, StateRelHLLC.toSymbolic (v := .pair (.lit (.int 0)) (.lit (.int 1))) (by decide) rfl
+    (State.freshSym_of_hasSym_false (by decide)) upd_spec (.noneHole rfl (.pair (.lit _) (.lit _)))⟩
+
+theorem n2step₅ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₄ Ω₅ k k_l :=
+  ⟨_, StateRelHLLC.freshSharedLoan (h := .id (.var "y")) (v := .pair (.lit (.int 2)) (.lit (.int 3)))
+    (ℓ := 2) (by decide) (State.freshLoan_of_hasLoan_false (by decide)) upd_spec⟩
+
+theorem n2step₆ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₅ Ω₆ k k_l :=
+  ⟨_, StateRelHLLC.reborrowSharedLoan (Ω_l := Ω₅) (Ω₁ := Ω₅y) (Ω₂ := Ω₅y) (Ω₃ := Ω₅y)
+    (k_r := k) (h_loan := hy) (ℓ₀ := 2) (ℓ₁ := 7) (v := .pair (.lit (.int 2)) (.lit (.int 3)))
+    (v_keep := .pair (.lit (.int 2)) (.lit (.int 3))) (v_fresh := .sym 8 pr) (absId := 11) (regions := [])
+    (by decide) (.sym rfl (State.freshSym_of_hasSym_false (by decide)))
+    (State.freshLoan_of_hasLoan_false (by decide)) (State.freshAbsId_of_hasAbsId_false (by decide))
+    upd_spec (State.not_containsLoanShr_of_hasLoanShr_false (by decide)) (.refl _) (.someHole rfl)⟩
+
+theorem n2step₇ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₆ Ω₇ k k_l :=
+  ⟨_, StateRelHLLC.toSymbolic (v := .pair (.lit (.int 2)) (.lit (.int 3))) (by decide) rfl
+    (State.freshSym_of_hasSym_false (by decide)) upd_spec (.noneHole rfl (.pair (.lit _) (.lit _)))⟩
+
+theorem n2step₈ (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω₇ Ω₈ k k_l :=
+  ⟨_, StateRelHLLC.mergeAbs (A₀ := A11f) (A₁ := A10f) (A := A12) (by decide) (by decide) (by decide)
+    (.mk (MergeAbs.union A11f A10f 12)) (hfreshAbs := State.freshAbsId_of_hasAbsId_false (by decide))
+    (hnoDupShr := fun ℓ h₁ h₂ => by
+      simp only [A10f, A12, RegionAbs.containsBorrowShrRes, List.any_cons, List.any_nil,
+        Val.containsBorrowShrRes, Bool.or_false, Bool.false_or, beq_iff_eq] at h₁ h₂
+      subst h₁; simp at h₂)
+    (hnoDupMut := fun ℓ h₁ _ => by simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)
+    (hnoUncancMut := fun ℓ h₁ _ => by simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)⟩
+
+theorem Ω₈_eq : Ω₈ = Ω_inv := State.eq_of_stateBeq (by decide)
+
+/-- **The loop head of `nested_shr_loop2` is related to the natural invariant `Ω_inv`**, by a derivation
+    whose only non-core shared reborrow is `n2step₂` (nested loan `0` kept at `x`). -/
+theorem nested2_start_inv (k : HLLC.Expr) : ∃ k_l, StateRelHLLC Ω_start Ω_inv k k_l := by
+  obtain ⟨k₇, h₈⟩ := n2step₈ k
+  obtain ⟨k₆, h₇⟩ := n2step₇ k₇
+  obtain ⟨k₅, h₆⟩ := n2step₆ k₆
+  obtain ⟨k₄, h₅⟩ := n2step₅ k₅
+  obtain ⟨k₃, h₄⟩ := n2step₄ k₄
+  obtain ⟨k₂, h₃⟩ := n2step₃ k₃
+  obtain ⟨k₁, h₂⟩ := n2step₂ k₂
+  obtain ⟨k₀, h₁⟩ := n2step₁ k₁
+  rw [← Ω₈_eq]
+  exact ⟨k₀, h₁.trans (h₂.trans (h₃.trans (h₄.trans (h₅.trans (h₆.trans (h₇.trans h₈))))))⟩
+
+end LeanDev.Examples.SharedReborrowNeeded.Nested2.Sharp
