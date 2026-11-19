@@ -1833,7 +1833,7 @@ private theorem SharedReborrowVal.treeSum_le_add (f : Val → Nat) {Ω : State} 
     (hpart : SharedReborrowVal Ω v v_k v_f splits) :
     v.treeSum f ≤ v_k.treeSum f + v_f.treeSum f := by
   induction hpart with
-  | lit _ | borrowShr _ _ | sym _ _ _ _ => omega
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ _ _ => omega
   | left _ _ ih | right _ _ ih => simpa [Val.treeSum] using ih
   | pair _ _ _ ih₁ ih₂ => simp only [Val.treeSum]; omega
   | loanShr_keep _ ih | loanShr_fresh _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih => simp only [Val.treeSum]; omega
@@ -1939,7 +1939,7 @@ private theorem Val.substLoan_containsBorrowShrRes_imp {v : Val} {ℓ_new ℓ_ol
     (ℓ = ℓ_new ∧ v.containsBorrowShrRes ℓ_old = Bool.true) ∨
       (ℓ ≠ ℓ_old ∧ v.containsBorrowShrRes ℓ = Bool.true) := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
     simp [Val.substLoan, Val.containsBorrowShrRes] at hc
   | borrowShr ℓ' _ | borrowRes ℓ' _ =>
     simp only [Val.substLoan, Val.containsBorrowShrRes] at hc
@@ -1982,7 +1982,7 @@ private theorem Val.containsLoanShr_substLoan {v : Val} {ℓ_new ℓ_old ℓ : L
     (hc : v.containsLoanShr ℓ = Bool.true) :
     (v.substLoan ℓ_new ℓ_old).containsLoanShr (if ℓ == ℓ_old then ℓ_new else ℓ) = Bool.true := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanShr] at hc
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.substLoan, Val.containsLoanShr] using ih hc
@@ -2015,7 +2015,7 @@ private theorem Val.containsLoanMut_substLoan {v : Val} {ℓ_new ℓ_old ℓ : L
     (hc : v.containsLoanMut ℓ = Bool.true) :
     (v.substLoan ℓ_new ℓ_old).containsLoanMut (if ℓ == ℓ_old then ℓ_new else ℓ) = Bool.true := by
   induction v with
-  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanMut] at hc
   | loanMut ℓ' _ =>
     have hEq : ℓ = ℓ' := by simpa [Val.containsLoanMut, beq_iff_eq] using hc
@@ -2241,7 +2241,7 @@ private theorem sharedReborrowVal_badBorrowShrResTy_zero {Ω : State} {v v_k v_f
     {ℓ : Loan} {τ : Ty} (hz : v.badBorrowShrResTy ℓ τ = 0) :
     v_k.badBorrowShrResTy ℓ τ = 0 ∧ v_f.badBorrowShrResTy ℓ τ = 0 := by
   induction h with
-  | lit _ => exact ⟨rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ => exact ⟨rfl, rfl⟩
   | borrowShr _ _ => exact ⟨hz, hz⟩
   | sym _ _ _ _ => exact ⟨hz, rfl⟩
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
@@ -2254,7 +2254,7 @@ private theorem sharedReborrowVal_countLoanShr_split_fst_pos {Ω : State} {v v_k
     {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits)
     {p : Loan × Loan} (hp : p ∈ splits) : 1 ≤ v.countLoanShr p.1 := by
   induction h with
-  | lit _ | borrowShr _ _ | sym _ _ _ _ => cases hp
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ _ _ => cases hp
   | left _ _ ih | right _ _ ih => simpa [Val.countLoanShr] using ih hp
   | pair _ _ _ ih₁ ih₂ =>
     simp only [Val.countLoanShr]
@@ -2273,7 +2273,7 @@ private theorem sharedReborrowVal_countLoanShr_zero_of_not_mem {Ω : State} {v v
     {ℓ : Loan} (hz : v.countLoanShr ℓ = 0) (hnot : ℓ ∉ splits.map Prod.snd) :
     v_k.countLoanShr ℓ = 0 ∧ v_f.countLoanShr ℓ = 0 := by
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
   | sym _ _ _ _ => exact ⟨hz, rfl⟩
   | left _ _ ih | right _ _ ih => exact ih hz hnot
   | pair _ _ _ ih₁ ih₂ =>
@@ -2294,7 +2294,7 @@ private theorem sharedReborrowVal_badLoanShrTy_zero_of_not_mem {Ω : State} {v v
     {ℓ : Loan} {τ : Ty} (hz : v.badLoanShrTy ℓ τ = 0) (hnot : ℓ ∉ splits.map Prod.snd) :
     v_k.badLoanShrTy ℓ τ = 0 ∧ v_f.badLoanShrTy ℓ τ = 0 := by
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
   | sym _ _ _ _ => exact ⟨hz, rfl⟩
   | left _ _ ih | right _ _ ih => exact ih hz hnot
   | pair _ _ _ ih₁ ih₂ =>
@@ -2329,7 +2329,7 @@ private theorem sharedReborrowVal_badLoanShrTy_zero_of_mem {Ω : State} {v v_k v
     (hz_r : v.countLoanShr ℓ_r = 0) (hz_a : v.badLoanShrTy ℓ_a τ = 0) :
     v_k.badLoanShrTy ℓ_r τ = 0 ∧ v_f.badLoanShrTy ℓ_r τ = 0 := by
   induction h with
-  | lit _ | borrowShr _ _ | sym _ _ _ _ => cases hmem
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ _ _ => cases hmem
   | left _ _ ih | right _ _ ih => exact ih hmem hnodup hz_r hz_a
   | @pair a a_k a_f b b_k b_f sp_a sp_b ha hb _ iha ihb =>
     simp only [List.map_append, List.nodup_append] at hnodup
@@ -2455,7 +2455,7 @@ private theorem val_badShr_substLoan_zero (ℓ_new ℓ_old : Loan) (v : Val)
     (v.substLoan ℓ_new ℓ_old).badLoanShrTy ℓ τ_ref = 0 ∧
     (v.substLoan ℓ_new ℓ_old).badBorrowShrResTy ℓ τ_ref = 0 := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => exact ⟨rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => exact ⟨rfl, rfl⟩
   | borrowShr ℓ' τ | borrowRes ℓ' τ =>
     refine ⟨rfl, ?_⟩
     simp only [Val.substLoan, Val.badBorrowShrResTy] at hz_b ⊢

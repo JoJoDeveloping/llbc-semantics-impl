@@ -534,7 +534,7 @@ private theorem valMatchesLLBC_stripLoans_sym {L : LLBCSharp.Loan → LLBC.Loan}
     rcases hstrip with ⟨rfl, rfl⟩; exact hm.1
   | loanShr _ w ih =>
     simp only [LLBCSharp.Val.stripLoans] at hstrip; exact ih hm.2 hstrip
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _
   | pair _ _ | left _ _ | right _ _ | borrowMut _ _ =>
     simp [LLBCSharp.Val.stripLoans] at hstrip
 
@@ -1670,7 +1670,7 @@ theorem Val.containsSym_of_stripLoans_sym {σ : LLBCSharp.SymId} {τ : LLBCSharp
     change w.stripLoans = .sym σ τ at h
     change w.containsSym σ = true
     exact Val.containsSym_of_stripLoans_sym h
-  | .lit _, h | .bot _, h | .loanMut _ _, h | .borrowShr _ _, h
+  | .lit _, h | .rawPtr _ _ _, h | .bot _, h | .loanMut _ _, h | .borrowShr _ _, h
   | .borrowRes _ _, h | .ignored _, h | .left _ _, h | .right _ _, h
   | .borrowMut _ _, h | .pair _ _, h => by
     simp only [LLBCSharp.Val.stripLoans] at h; cases h
@@ -2129,7 +2129,7 @@ private theorem findSome?_filter_ident_eq {f : LLBCSharp.Ident × LLBCSharp.Val 
 
 theorem val_findSharedLoan?_eq_none_of_valHasNoLoanShr (ℓ : LLBCSharp.Loan) :
     ∀ {v : LLBCSharp.Val}, valHasNoLoanShr v = true → v.findSharedLoan? ℓ = none
-  | .lit _, _ | .bot _, _ | .loanMut _ _, _ | .borrowShr _ _, _
+  | .lit _, _ | .rawPtr _ _ _, _ | .bot _, _ | .loanMut _ _, _ | .borrowShr _ _, _
   | .borrowRes _ _, _ | .sym _ _, _ | .ignored _, _ => rfl
   | .loanShr _ _, h => by simp only [valHasNoLoanShr] at h; cases h
   | .left v _, h => by
@@ -2245,7 +2245,7 @@ theorem State.findSharedLoanVal?_set_of_none {Ω : LLBCSharp.State} {k : LLBCSha
 
 theorem val_containsLoanShr_eq_false_of_valHasNoLoanShr (ℓ : LLBCSharp.Loan) :
     ∀ {v : LLBCSharp.Val}, valHasNoLoanShr v = true → v.containsLoanShr ℓ = false
-  | .lit _, _ | .bot _, _ | .loanMut _ _, _ | .borrowShr _ _, _
+  | .lit _, _ | .rawPtr _ _ _, _ | .bot _, _ | .loanMut _ _, _ | .borrowShr _ _, _
   | .borrowRes _ _, _ | .sym _ _, _ | .ignored _, _ => rfl
   | .loanShr _ _, h => by simp only [valHasNoLoanShr] at h; cases h
   | .left v _, h => by
@@ -2589,7 +2589,7 @@ theorem CopyValEnv.isEnvVal {m : LLBCSharp.SymMode} {S : LLBCSharp.EnvState}
     {v v' : LLBCSharp.Val} {ρ' : HLLCEnv} (h : LLBCSharp.CopyValEnv m S v v' ρ') :
     v.isEnvVal = true ∧ v'.isEnvVal = true := by
   induction h with
-  | scalar _ _ | sharedBorrow _ _ _ | sym _ _ _ => exact ⟨rfl, rfl⟩
+  | scalar _ _ | rawPtr _ _ _ _ | sharedBorrow _ _ _ | sym _ _ _ => exact ⟨rfl, rfl⟩
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ _ ih₀ ih₁ =>
@@ -2601,7 +2601,7 @@ theorem CopyValEnv.lookup?_eq_of_ne_sym {m : LLBCSharp.SymMode} {S : LLBCSharp.E
     {y : LLBC.Var} (hy : ∀ σ, y ≠ LLBCSharp.symVar σ) :
     ρ'.lookup? y = S.ρ.lookup? y := by
   induction h with
-  | scalar _ _ | sharedBorrow _ _ _ => rfl
+  | scalar _ _ | rawPtr _ _ _ _ | sharedBorrow _ _ _ => rfl
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ _ ih₀ ih₁ => exact ih₁.trans ih₀
   | @sym S σ σ' _ _ _ _ _ =>
@@ -2612,7 +2612,7 @@ theorem CopyValEnv.lookup?_symVar_of_changed {m : LLBCSharp.SymMode} {S : LLBCSh
     ∀ {σ : LLBCSharp.SymId}, ρ'.lookup? (LLBCSharp.symVar σ) ≠ S.ρ.lookup? (LLBCSharp.symVar σ) →
       v'.containsSym σ = true ∧ ¬ S.Ω.containsSym σ := by
   induction h with
-  | scalar _ _ | sharedBorrow _ _ _ => intro _ hne; exact absurd rfl hne
+  | scalar _ _ | rawPtr _ _ _ _ | sharedBorrow _ _ _ => intro _ hne; exact absurd rfl hne
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih =>
     intro σ hne; exact ih hne
@@ -2786,7 +2786,7 @@ theorem canTakeMutBor_props :
     ∀ {v : LLBCSharp.Val}, v.canTakeMutBor = true →
       v.hasOuterLoan = false ∧ valHasNoLoanShr v = true ∧ v.isEnvVal = true ∧
       v.stripLoans.isBot = false ∧ ∀ ℓ τ, v.stripLoans ≠ .loanMut ℓ τ
-  | .lit _, _ | .borrowShr _ _, _ | .sym _ _, _ =>
+  | .lit _, _ | .rawPtr _ _ _, _ | .borrowShr _ _, _ | .sym _ _, _ =>
     ⟨rfl, rfl, rfl, rfl, fun _ _ h => by cases h⟩
   | .bot _, h | .loanMut _ _, h | .loanShr _ _, h | .borrowRes _ _, h | .ignored _, h => by
     simp only [LLBCSharp.Val.canTakeMutBor] at h; cases h
@@ -2812,7 +2812,7 @@ theorem CopyValEnv.stripLoans_props {m : LLBCSharp.SymMode} {S : LLBCSharp.EnvSt
     {v v' : LLBCSharp.Val} {ρ' : HLLCEnv} (h : LLBCSharp.CopyValEnv m S v v' ρ') :
     v.stripLoans.isBot = false ∧ ∀ ℓ τ, v.stripLoans ≠ .loanMut ℓ τ := by
   induction h with
-  | scalar _ _ | sharedBorrow _ _ _ | sumLeft _ _ | sumRight _ _ | pair _ _ _ _ _ | sym _ _ _ =>
+  | scalar _ _ | rawPtr _ _ _ _ | sharedBorrow _ _ _ | sumLeft _ _ | sumRight _ _ | pair _ _ _ _ _ | sym _ _ _ =>
     exact ⟨rfl, fun _ _ hne => by cases hne⟩
   | sharedLoan _ ih => exact ih
 
@@ -2908,6 +2908,9 @@ theorem hasValConcretizes_length_eq {hlc : HasLC} {GF : BundledGFunctors}
       LLBC.Iris.HasValConcretizes (GF := GF) v vs ⊢ ⌜vs.length = v.sizeof⌝
   | .lit l, vs => by
     change iprop(⌜vs = [PL.Cell.lit (PL.compileLit l)]⌝) ⊢ _
+    iintro %heq; subst heq; ipureintro; rfl
+  | .rawPtr bi off, vs => by
+    change iprop(⌜vs = [PL.Cell.ptr ⟨bi, off⟩]⌝) ⊢ _
     iintro %heq; subst heq; ipureintro; rfl
   | .bot τ, vs => by
     change iprop(⌜vs.length = τ.sizeof⌝) ⊢ _
@@ -4314,7 +4317,7 @@ section StmtSound
 
 private theorem val_substSym_isBot {σ : LLBCSharp.SymId} {w : LLBCSharp.Val} (hw : w.isBot = false) :
     ∀ (v : LLBCSharp.Val), (LLBCSharp.Val.substSym σ w v).isBot = v.isBot
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _
   | .pair _ _ | .left _ _ | .right _ _ | .borrowMut _ _ | .loanShr _ _ => rfl
   | .sym σ' τ => by
     simp only [LLBCSharp.Val.substSym]; split
@@ -4324,7 +4327,7 @@ private theorem val_substSym_isBot {σ : LLBCSharp.SymId} {w : LLBCSharp.Val} (h
 private theorem val_substSym_containsLoanShr {σ : LLBCSharp.SymId} {w : LLBCSharp.Val}
     (hw : ∀ ℓ, w.containsLoanShr ℓ = false) (ℓ : LLBCSharp.Loan) :
     ∀ (v : LLBCSharp.Val), (LLBCSharp.Val.substSym σ w v).containsLoanShr ℓ = v.containsLoanShr ℓ
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
   | .sym σ' τ => by
     simp only [LLBCSharp.Val.substSym]; split
     · exact hw ℓ
@@ -4344,7 +4347,7 @@ private theorem val_substSym_findSharedLoan? {σ : LLBCSharp.SymId} {w : LLBCSha
     ∀ (v : LLBCSharp.Val),
       (LLBCSharp.Val.substSym σ w v).findSharedLoan? ℓ =
         Option.map (LLBCSharp.Val.substSym σ w) (v.findSharedLoan? ℓ)
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
   | .sym σ' τ => by
     simp only [LLBCSharp.Val.substSym]; split
     · exact hw ℓ
@@ -4447,7 +4450,7 @@ private theorem val_substSym_valHasNoBorrowMutAndLoans {σ : LLBCSharp.SymId} {w
     (hw : valHasNoBorrowMutAndLoans w = true) :
     ∀ (v : LLBCSharp.Val),
       valHasNoBorrowMutAndLoans (LLBCSharp.Val.substSym σ w v) = valHasNoBorrowMutAndLoans v
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
   | .sym σ' τ => by
     simp only [LLBCSharp.Val.substSym]; split
     · exact hw
@@ -4463,7 +4466,7 @@ private theorem val_substSym_valHasNoBorrowMutAndLoans {σ : LLBCSharp.SymId} {w
 private theorem val_substSym_activeLoanMutTys {σ : LLBCSharp.SymId} {w : LLBCSharp.Val}
     (hw : activeLoanMutTys w = []) :
     ∀ (v : LLBCSharp.Val), activeLoanMutTys (LLBCSharp.Val.substSym σ w v) = activeLoanMutTys v
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
   | .sym σ' τ => by
     simp only [LLBCSharp.Val.substSym]; split
     · exact hw
@@ -4478,7 +4481,7 @@ private theorem val_substSym_activeLoanMutTys {σ : LLBCSharp.SymId} {w : LLBCSh
 private theorem val_substSym_ty_of_hasSymTy {σ : LLBCSharp.SymId} {w : LLBCSharp.Val} {τ : LLBCSharp.Ty}
     (hw : w.ty = τ) : ∀ {v : LLBCSharp.Val}, ValHasSymTy σ τ v →
       (LLBCSharp.Val.substSym σ w v).ty = v.ty
-  | .lit _, _ | .bot _, _ | .loanMut _ _, _ | .borrowShr _ _, _ | .borrowRes _ _, _ | .ignored _, _ => rfl
+  | .lit _, _ | .rawPtr _ _ _, _ | .bot _, _ | .loanMut _ _, _ | .borrowShr _ _, _ | .borrowRes _ _, _ | .ignored _, _ => rfl
   | .sym σ' τ', hv => by
     simp only [LLBCSharp.Val.substSym]; split
     next h =>
@@ -4507,7 +4510,7 @@ private theorem val_substSym_activeBorrowMutTys {σ : LLBCSharp.SymId} {w : LLBC
     (hw_nil : activeBorrowMutTys w = []) (hw_ty : w.ty = τ) :
     ∀ {v : LLBCSharp.Val}, ValHasSymTy σ τ v →
       activeBorrowMutTys (LLBCSharp.Val.substSym σ w v) = activeBorrowMutTys v
-  | .lit _, _ | .bot _, _ | .loanMut _ _, _ | .borrowShr _ _, _ | .borrowRes _ _, _ | .ignored _, _ => rfl
+  | .lit _, _ | .rawPtr _ _ _, _ | .bot _, _ | .loanMut _ _, _ | .borrowShr _ _, _ | .borrowRes _ _, _ | .ignored _, _ => rfl
   | .sym σ' τ', _ => by
     simp only [LLBCSharp.Val.substSym]; split
     · exact hw_nil
@@ -4527,7 +4530,7 @@ private theorem val_substSym_containsBorrowShrRes {σ : LLBCSharp.SymId} {w : LL
     (hw : ∀ ℓ, w.containsBorrowShrRes ℓ = false) (ℓ : LLBCSharp.Loan) :
     ∀ (v : LLBCSharp.Val),
       (LLBCSharp.Val.substSym σ w v).containsBorrowShrRes ℓ = v.containsBorrowShrRes ℓ
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
   | .sym σ' _ => by
     simp only [LLBCSharp.Val.substSym]; split
     · exact hw ℓ
@@ -4615,6 +4618,7 @@ private theorem containsSym_of_findSharedLoan? {ℓ : LLBCSharp.Loan} :
     ∀ {v w : LLBCSharp.Val}, v.findSharedLoan? ℓ = some w →
       ∀ σ, w.containsSym σ = true → v.containsSym σ = true
   | .lit _, _, h => by cases h
+  | .rawPtr _ _ _, _, h => by cases h
   | .bot _, _, h => by cases h
   | .loanMut _ _, _, h => by cases h
   | .borrowShr _ _, _, h => by cases h
@@ -4696,6 +4700,7 @@ private theorem evalVal_substSym {Ω : LLBCSharp.State} {ρ ρ' : LLBCSharp.HLLC
     ∀ hv, hv? = some hv → LLBCSharp.EvalVal (Ω.substSym σ w) ρ' (LLBCSharp.Val.substSym σ w u) (some hv) := by
   induction heval with
   | lit l => intro _ hv hs; cases hs; exact .lit l
+  | rawPtr bi off τ => intro _ hv hs; cases hs; exact .rawPtr bi off τ
   | bot _ | loanMut _ _ | ignored _ => intro _ hv hs; cases hs
   | sym σ' τ' =>
     intro hu hv hs
@@ -4739,7 +4744,7 @@ private theorem evalVal_substSym {Ω : LLBCSharp.State} {ρ ρ' : LLBCSharp.HLLC
 private theorem val_substSym_containsLoanMut {σ : LLBCSharp.SymId} {w : LLBCSharp.Val}
     (hw : ∀ ℓ, w.containsLoanMut ℓ = false) (ℓ : LLBCSharp.Loan) :
     ∀ (v : LLBCSharp.Val), (LLBCSharp.Val.substSym σ w v).containsLoanMut ℓ = v.containsLoanMut ℓ
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
   | .sym _ _ => by simp only [LLBCSharp.Val.substSym]; split <;> first | exact hw ℓ | rfl
   | .pair v₀ v₁ => by
     simp only [LLBCSharp.Val.substSym, LLBCSharp.Val.containsLoanMut,
@@ -4751,7 +4756,7 @@ private theorem val_substSym_containsLoanMut {σ : LLBCSharp.SymId} {w : LLBCSha
 private theorem val_substSym_containsLoan {σ : LLBCSharp.SymId} {w : LLBCSharp.Val}
     (hw : ∀ ℓ, w.containsLoan ℓ = false) (ℓ : LLBCSharp.Loan) :
     ∀ (v : LLBCSharp.Val), (LLBCSharp.Val.substSym σ w v).containsLoan ℓ = v.containsLoan ℓ
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => rfl
   | .sym _ _ => by simp only [LLBCSharp.Val.substSym]; split <;> first | exact hw ℓ | rfl
   | .pair v₀ v₁ => by
     simp only [LLBCSharp.Val.substSym, LLBCSharp.Val.containsLoan,
@@ -4840,7 +4845,7 @@ private theorem valMatchesLLBC_substSym_bool {L : LLBCSharp.Loan → LLBC.Loan} 
     ∀ {v : LLBCSharp.Val} {u_pl : LLBC.Val} {hv_s : HLLC.Val},
       ValMatchesLLBC L S ρ v u_pl hv_s →
       ValMatchesLLBC L S ρ (LLBCSharp.Val.substSym σ (.lit (.bool b)) v) u_pl hv_s
-  | .lit _, _, _, h | .bot _, _, _, h | .loanMut _ _, _, _, h
+  | .lit _, _, _, h | .rawPtr _ _ _, _, _, h | .bot _, _, _, h | .loanMut _ _, _, _, h
   | .borrowShr _ _, _, _, h | .borrowRes _ _, _, _, h | .ignored _, _, _, h => by
     simpa [LLBCSharp.Val.substSym] using h
   | .sym σ' τ, u_pl, hv_s, h => by
@@ -4870,7 +4875,7 @@ private theorem ownShrPayload_substSym_bool {hlc : HasLC} {GF : BundledGFunctors
     ∀ (v : LLBCSharp.Val) (q_amb : PosFrac) (a : PL.Addr) (fb fl : FracMap) (v_llbc : LLBC.Val) (hv : HLLC.Val),
       OwnShrPayload (GF := GF) L S ρ q_amb a fb fl v v_llbc hv ⊢
         OwnShrPayload L S ρ q_amb a fb fl (LLBCSharp.Val.substSym σ (.lit (.bool b)) v) v_llbc hv
-  | .lit _, _, _, _, _, _, _ | .bot _, _, _, _, _, _, _ | .loanMut _ _, _, _, _, _, _, _
+  | .lit _, _, _, _, _, _, _ | .rawPtr _ _ _, _, _, _, _, _, _ | .bot _, _, _, _, _, _, _ | .loanMut _ _, _, _, _, _, _, _
   | .borrowShr _ _, _, _, _, _, _, _ | .borrowRes _ _, _, _, _, _, _, _ | .ignored _, _, _, _, _, _, _ => by
     simp only [LLBCSharp.Val.substSym]; exact .rfl
   | .sym σ' τ, q_amb, a, fb, fl, v_llbc, hv => by
@@ -4927,7 +4932,7 @@ private theorem ownValLoanFrac_substSym_bool {hlc : HasLC} {GF : BundledGFunctor
     ∀ (v : LLBCSharp.Val) (fb fl : FracMap) (v_llbc : LLBC.Val) (hv : HLLC.Val),
       OwnValLoanFrac (GF := GF) L S ρ fb fl v v_llbc hv ⊢
         OwnValLoanFrac L S ρ fb fl (LLBCSharp.Val.substSym σ (.lit (.bool b)) v) v_llbc hv
-  | .lit _, _, _, _, _ | .bot _, _, _, _, _ | .loanMut _ _, _, _, _, _
+  | .lit _, _, _, _, _ | .rawPtr _ _ _, _, _, _, _ | .bot _, _, _, _, _ | .loanMut _ _, _, _, _, _
   | .borrowShr _ _, _, _, _, _ | .borrowRes _ _, _, _, _, _ | .ignored _, _, _, _, _ => by
     simp only [LLBCSharp.Val.substSym]; exact .rfl
   | .sym σ' τ, fb, fl, v_llbc, hv => by
@@ -5267,7 +5272,7 @@ private theorem ownValFrac_stripLoans_sym_concretizes {hlc : HasLC} {GF : Bundle
     icases H with ⟨%_, %_, %_, %v_in, %_, ⟨_, %heq, _⟩, _⟩
     subst heq; irevert Hconc; dsimp only [LLBC.Iris.HasValConcretizes]
     iintro Hfalse; iexfalso; iexact Hfalse
-  | .lit _, hs | .bot _, hs | .loanMut _ _, hs | .borrowShr _ _, hs | .borrowRes _ _, hs
+  | .rawPtr _ _ _, hs | .bot _, hs | .loanMut _ _, hs | .borrowShr _ _, hs | .borrowRes _ _, hs
   | .ignored _, hs | .left _ _, hs | .right _ _, hs | .pair _ _, hs | .borrowMut _ _, hs => by
     simp [LLBCSharp.Val.stripLoans] at hs
 
@@ -5428,7 +5433,7 @@ private theorem ownShrPayload_substSym_plain {hlc : HasLC} {GF : BundledGFunctor
       ValHasSymTy σ τ_σ v →
       OwnShrPayload (GF := GF) L S ρ q_amb a fb fl v v_llbc hv ⊢
         OwnShrPayload L S ρ q_amb a fb fl (LLBCSharp.Val.substSym σ w v) v_llbc hv
-  | .lit _, _, _, _, _, _, _, _ | .bot _, _, _, _, _, _, _, _ | .loanMut _ _, _, _, _, _, _, _, _
+  | .lit _, _, _, _, _, _, _, _ | .rawPtr _ _ _, _, _, _, _, _, _, _ | .bot _, _, _, _, _, _, _, _ | .loanMut _ _, _, _, _, _, _, _, _
   | .borrowShr _ _, _, _, _, _, _, _, _ | .borrowRes _ _, _, _, _, _, _, _, _ | .ignored _, _, _, _, _, _, _, _ => by
     simp only [LLBCSharp.Val.substSym]; exact .rfl
   | .sym σ' τ', q_amb, a, fb, fl, v_llbc, hv, hsym => by
@@ -5492,7 +5497,7 @@ private theorem ownValLoanFrac_substSym_plain {hlc : HasLC} {GF : BundledGFuncto
       ValHasSymTy σ τ_σ v →
       OwnValLoanFrac (GF := GF) L S ρ fb fl v v_llbc hv ⊢
         OwnValLoanFrac L S ρ fb fl (LLBCSharp.Val.substSym σ w v) v_llbc hv
-  | .lit _, _, _, _, _, _ | .bot _, _, _, _, _, _ | .loanMut _ _, _, _, _, _, _
+  | .lit _, _, _, _, _, _ | .rawPtr _ _ _, _, _, _, _, _ | .bot _, _, _, _, _, _ | .loanMut _ _, _, _, _, _, _
   | .borrowShr _ _, _, _, _, _, _ | .borrowRes _ _, _, _, _, _, _ | .ignored _, _, _, _, _, _ => by
     simp only [LLBCSharp.Val.substSym]; exact .rfl
   | .sym σ' τ', fb, fl, v_llbc, hv, hsym => by
@@ -5557,7 +5562,7 @@ private theorem valAllSymTys_of_findSharedLoan? {v w : LLBCSharp.Val} {ℓ : LLB
       exact fun p hp => List.mem_append_right _ (ih₁ h1 p hp)
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [LLBCSharp.Val.findSharedLoan?] using hf)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     cases hf
 
 private theorem valHasSymTy_of_findSharedLoanVal? {Ω : LLBCSharp.State} {σ : LLBCSharp.SymId}
@@ -5590,7 +5595,7 @@ private theorem valMatchesLLBC_substSym_plain {L : LLBCSharp.Loan → LLBC.Loan}
       ValHasSymTy σ τ_σ v →
       ValMatchesLLBC L S ρ v u_pl hv_s →
       ValMatchesLLBC L S ρ (LLBCSharp.Val.substSym σ w v) u_pl hv_s
-  | .lit _, _, _, _, h | .bot _, _, _, _, h | .loanMut _ _, _, _, _, h
+  | .lit _, _, _, _, h | .rawPtr _ _ _, _, _, _, h | .bot _, _, _, _, h | .loanMut _ _, _, _, _, h
   | .borrowShr _ _, _, _, _, h | .borrowRes _ _, _, _, _, h | .ignored _, _, _, _, h => by
     simpa [LLBCSharp.Val.substSym] using h
   | .sym σ' τ', u_pl, hv_s, hsym, h => by
@@ -6222,6 +6227,7 @@ private theorem valMatchesLLBC_valLiveAgree {L : LLBCSharp.Loan → LLBC.Loan} {
     ∀ {v : LLBCSharp.Val} {u_pl : LLBC.Val} {hv : HLLC.Val},
       ValMatchesLLBC L S ρ v u_pl hv → LLBCSharp.ValLiveAgree v hv hv
   | .lit l, _, hv, _ => .lit l hv
+  | .rawPtr bi off τ, _, hv, _ => .rawPtr bi off τ hv
   | .sym σ τ, _, hv, _ => .sym σ τ hv
   | .bot τ, _, hv, _ => .bot τ hv hv
   | .loanMut ℓ τ, _, hv, _ => .loanMut ℓ τ hv hv
@@ -6252,7 +6258,7 @@ private theorem valMatchesLLBC_bindValSymsEnv_agree {L : LLBCSharp.Loan → LLBC
         (LLBCSharp.bindValSymsEnv v hv ρ').lookup? (LLBCSharp.symVar σ) = ρ.lookup? (LLBCSharp.symVar σ)) ∧
       (∀ y, (∀ σ, σ ∈ v.allSyms → y ≠ LLBCSharp.symVar σ) →
         (LLBCSharp.bindValSymsEnv v hv ρ').lookup? y = ρ'.lookup? y)
-  | .lit _, _, _, _, _ | .bot _, _, _, _, _ | .loanMut _ _, _, _, _, _
+  | .lit _, _, _, _, _ | .rawPtr _ _ _, _, _, _, _ | .bot _, _, _, _, _ | .loanMut _ _, _, _, _, _
   | .borrowShr _ _, _, _, _, _ | .borrowRes _ _, _, _, _, _ | .ignored _, _, _, _, _ =>
     ⟨fun _ h => by simp [LLBCSharp.Val.allSyms] at h, fun _ _ => rfl⟩
   | .sym σ' _, _, _, _, ⟨h1, _, _⟩ => by
@@ -6297,7 +6303,7 @@ private theorem copyValEnv_valHasNoLoanShr {m : LLBCSharp.SymMode} {S : LLBCShar
     {v v' : LLBCSharp.Val} {ρ' : LLBCSharp.HLLCEnv} (h : LLBCSharp.CopyValEnv m S v v' ρ') :
     valHasNoLoanShr v' = true := by
   induction h with
-  | scalar _ _ | sharedBorrow _ _ _ | sym _ _ _ => rfl
+  | scalar _ _ | rawPtr _ _ _ _ | sharedBorrow _ _ _ | sym _ _ _ => rfl
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => simpa [valHasNoLoanShr] using ih
   | pair _ _ _ ih₀ ih₁ => simp [valHasNoLoanShr, ih₀, ih₁]
 
@@ -6330,7 +6336,7 @@ private theorem evalRvalEnvNoShr_rho_and_noLoanShr {m : LLBCSharp.SymMode} {S₀
 
 private theorem val_containsSym_iff_mem_allSyms {σ : LLBCSharp.SymId} :
     ∀ (v : LLBCSharp.Val), v.containsSym σ = true ↔ σ ∈ v.allSyms
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => by
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => by
     simp [LLBCSharp.Val.containsSym, LLBCSharp.Val.allSyms]
   | .sym σ' _ => by
     simp only [LLBCSharp.Val.containsSym, LLBCSharp.Val.allSyms, List.mem_singleton]
@@ -6350,6 +6356,7 @@ private theorem evalVal_congr_state_env {Ω Ω' : LLBCSharp.State} {ρ ρ' : LLB
     ∀ hv, hv? = some hv → LLBCSharp.EvalVal Ω' ρ' u (some hv) := by
   induction heval with
   | lit l => intro _ hv hs; cases hs; exact .lit l
+  | rawPtr bi off τ => intro _ hv hs; cases hs; exact .rawPtr bi off τ
   | bot _ | loanMut _ _ | ignored _ => intro _ hv hs; cases hs
   | sym σ' τ' =>
     intro hu hv hs
@@ -6679,7 +6686,7 @@ private theorem valMatchesLLBC_containsSym_lookup? {L : LLBCSharp.Loan → LLBC.
     ∀ {v : LLBCSharp.Val} {v_llbc : LLBC.Val} {hv : HLLC.Val},
       ValMatchesLLBC L S ρ v v_llbc hv →
       ∀ σ, v.containsSym σ = true → ∃ hv_σ, ρ.lookup? (LLBCSharp.symVar σ) = some hv_σ
-  | .lit _, _, _, _ | .bot _, _, _, _ | .loanMut _ _, _, _, _
+  | .lit _, _, _, _ | .rawPtr _ _ _, _, _, _ | .bot _, _, _, _ | .loanMut _ _, _, _, _
   | .borrowShr _ _, _, _, _ | .borrowRes _ _, _, _, _ | .ignored _, _, _, _ =>
     fun σ hc => by cases hc
   | .sym _ _, _, hv, ⟨h1, _⟩ =>
@@ -6837,7 +6844,7 @@ private theorem assign_rho_final_props {m : LLBCSharp.SymMode} {S₀ S₁ : LLBC
 
 private theorem canTakeMutBor_containsLoanMut_false {ℓ : LLBCSharp.Loan} :
     ∀ {v : LLBCSharp.Val}, v.canTakeMutBor = true → v.containsLoanMut ℓ = false
-  | .lit _, _ | .borrowShr _ _, _ | .sym _ _, _ => rfl
+  | .lit _, _ | .rawPtr _ _ _, _ | .borrowShr _ _, _ | .sym _ _, _ => rfl
   | .bot _, h | .loanMut _ _, h | .loanShr _ _, h | .borrowRes _ _, h | .ignored _, h => by
     simp only [LLBCSharp.Val.canTakeMutBor] at h; cases h
   | .left v _, h | .right v _, h | .borrowMut _ v, h =>
@@ -6852,7 +6859,7 @@ private theorem copyValEnv_containsLoanMut_false {m : LLBCSharp.SymMode} {S : LL
     {v v' : LLBCSharp.Val} {ρ' : LLBCSharp.HLLCEnv} (h : LLBCSharp.CopyValEnv m S v v' ρ')
     (ℓ : LLBCSharp.Loan) : v'.containsLoanMut ℓ = false := by
   induction h with
-  | scalar _ _ | sharedBorrow _ _ _ | sym _ _ _ => rfl
+  | scalar _ _ | rawPtr _ _ _ _ | sharedBorrow _ _ _ | sym _ _ _ => rfl
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => simpa [LLBCSharp.Val.containsLoanMut] using ih
   | pair _ _ _ ih₀ ih₁ => simp [LLBCSharp.Val.containsLoanMut, ih₀, ih₁]
 
@@ -6900,7 +6907,7 @@ private theorem val_containsLoan_of_update_rhs {ℓ : LLBCSharp.Loan} :
 private theorem isIntOrSymInt_containsLoan_false (ℓ : LLBCSharp.Loan) :
     ∀ {v : LLBCSharp.Val}, v.isIntOrSymInt = true → v.containsLoan ℓ = false
   | .lit _, _ | .sym _ _, _ => rfl
-  | .pair _ _, h | .left _ _, h | .right _ _, h | .bot _, h | .loanMut _ _, h
+  | .rawPtr _ _ _, h | .pair _ _, h | .left _ _, h | .right _ _, h | .bot _, h | .loanMut _ _, h
   | .loanShr _ _, h | .borrowMut _ _, h | .borrowShr _ _, h | .borrowRes _ _, h | .ignored _, h => by
     cases h
 
@@ -7751,13 +7758,13 @@ theorem ValMatchesLLBC.stripLoans_sym {L : LLBCSharp.Loan → LLBC.Loan} {S : Sh
     rcases hsym with ⟨rfl, rfl⟩; exact hm.1
   | loanShr _ w ih =>
     exact ih hm.2 (by simpa [LLBCSharp.Val.stripLoans] using hsym)
-  | lit _ | pair _ _ | left _ _ | right _ _ | bot _ | loanMut _ _
+  | lit _ | rawPtr _ _ _ | pair _ _ | left _ _ | right _ _ | bot _ | loanMut _ _
   | borrowMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [LLBCSharp.Val.stripLoans] at hsym
 
 private theorem val_stripLoans_idem : ∀ (w : LLBCSharp.Val), w.stripLoans.stripLoans = w.stripLoans
   | .loanShr _ w => val_stripLoans_idem w
-  | .lit _ | .pair _ _ | .left _ _ | .right _ _ | .bot _ | .loanMut _ _
+  | .lit _ | .rawPtr _ _ _ | .pair _ _ | .left _ _ | .right _ _ | .bot _ | .loanMut _ _
   | .borrowMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => rfl
 
 theorem translatePlace_of_valMatches {hlc : HasLC} {GF : BundledGFunctors}
@@ -8375,7 +8382,7 @@ theorem ResolvePlaceIn.stripSharedLoans {Ω : LLBCSharp.State} {p : LLBCSharp.Pl
     exact ih (.sharedLoan hin hlook) (by
       change (match Ω.lookup h with | some (.loanShr _ a) => some a | _ => none) = some w
       rw [hlook])
-  | lit _ | pair _ _ | left _ _ | right _ _ | bot _ | loanMut _ _
+  | lit _ | rawPtr _ _ _ | pair _ _ | left _ _ | right _ _ | bot _ | loanMut _ _
   | borrowMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     exact ⟨h, hin, hlook⟩
 
@@ -8497,6 +8504,9 @@ theorem ValMatchesLLBC.copyValEnv {m : LLBCSharp.SymMode} {S_env : LLBCSharp.Env
   | scalar l =>
     rcases hm with ⟨rfl, rfl⟩
     exact ⟨_, .scalar _, .scalar _, rfl, rfl, rfl⟩
+  | rawPtr _ bi off _ =>
+    rcases hm with ⟨rfl, rfl⟩
+    exact ⟨_, .rawPtr bi off, .rawPtr bi off, rfl, rfl, rfl⟩
   | sharedBorrow ℓ τ =>
     rcases hm with ⟨u_pl, rfl, hSℓ⟩
     exact ⟨_, .sharedBorrow _, .sharedBorrow _, rfl, u_pl, rfl, hSℓ⟩
@@ -8551,7 +8561,7 @@ private theorem shrTokBag_copyValEnv_loanFrac {m : LLBCSharp.SymMode} {S_env : L
         shrTokBag L S f_pool' ls_pool ∗
         OwnValLoanFrac L S ρ' f_res FracMap.empty v_copy v_copy_llbc hu := by
   induction hcopy generalizing v_copy_llbc hu f_pool with
-  | scalar l =>
+  | scalar _ | rawPtr _ _ _ =>
     rcases hm_copy with ⟨rfl, rfl⟩
     iintro Hpool; iexists f_pool, FracMap.empty
     isplitl []; · ipureintro; exact ⟨FracMap.add_empty f_pool, fun _ => rfl, fun _ h => h⟩
@@ -8694,12 +8704,13 @@ private theorem val_countLoanShr_pos_of_containsLoanShr {ℓ : LLBCSharp.Loan}
     · have := ih₁ h₁; omega
   | left w _ ih | right w _ ih | borrowMut _ w ih =>
     exact ih (by simpa [LLBCSharp.Val.containsLoanShr] using h)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [LLBCSharp.Val.containsLoanShr] at h
 
 private def OwnExactMatchesLLBC (L : LLBCSharp.Loan → LLBC.Loan) (S : ShrCtx) (ρ : HLLCEnv) :
     LLBCSharp.Val → LLBC.Val → HLLC.Val → Prop
   | .lit l, u_llbc, hv => u_llbc = .lit (toLLBCLit l) ∧ hv = .lit (toLLBCLit l)
+  | .rawPtr bi off _, u_llbc, hv => u_llbc = .rawPtr bi off ∧ hv = .rawPtr bi off
   | .pair v₀ v₁, u_llbc, hv =>
       ∃ u₀ u₁ hv₀ hv₁, u_llbc = .pair u₀ u₁ ∧ hv = .pair hv₀ hv₁ ∧
         OwnExactMatchesLLBC L S ρ v₀ u₀ hv₀ ∧ OwnExactMatchesLLBC L S ρ v₁ u₁ hv₁
@@ -8727,7 +8738,8 @@ omit [HLLC.Iris.HasMagicSpecs GF] in
 private theorem OwnValLoanFrac.ownExactMatchesLLBC {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv} :
     ∀ {fb fl : FracMap} {v : LLBCSharp.Val} {u_llbc : LLBC.Val} {hv : HLLC.Val},
       OwnValLoanFrac (GF := GF) L S ρ fb fl v u_llbc hv ⊢ ⌜OwnExactMatchesLLBC L S ρ v u_llbc hv⌝
-  | _, _, .lit _, _, _ => by dsimp only [OwnValLoanFrac, OwnExactMatchesLLBC]; iintro %hp; ipureintro; exact ⟨hp.1, hp.2.1⟩
+  | _, _, .lit _, _, _ | _, _, .rawPtr _ _ _, _, _ => by
+    dsimp only [OwnValLoanFrac, OwnExactMatchesLLBC]; iintro %hp; ipureintro; exact ⟨hp.1, hp.2.1⟩
   | _, _, .bot _, _, _ | _, _, .loanMut _ _, _, _ => by
     dsimp only [OwnValLoanFrac, OwnExactMatchesLLBC]; iintro ⟨%τ_l, %hp⟩; ipureintro; exact ⟨τ_l, hp.1, hp.2.1⟩
   | _, _, .borrowShr _ _, _, _ | _, _, .borrowRes _ _, _, _ => by
@@ -8815,7 +8827,7 @@ private theorem shrValCells_copyShr_peek_aux {m : LLBCSharp.SymMode} {Ω : LLBCS
           ∃ vs, ⌜vs.length = u_llbc.sizeof ∧ σ.readSlice a vs.length = some vs⌝ ∗
             LLBC.Iris.HasValConcretizes v_copy_llbc vs := by
   induction hcopy generalizing u_llbc v_copy_llbc hu f_pool with
-  | scalar l =>
+  | scalar _ | rawPtr _ _ _ =>
     intro q a; rcases hm with ⟨rfl, _⟩
     iintro Hσ Hu _; iapply (shrValCells_copy_noShr_peek_aux hcopy_llbc rfl) $$ Hσ Hu
   | sharedBorrow ℓ τ =>
@@ -9472,7 +9484,7 @@ theorem ValMatchesLLBC.copyVal_hllc_unique {m : LLBCSharp.SymMode} {Ω : LLBCSha
     (hm₁ : ValMatchesLLBC L S ρ u u₁ hu₁) (hm₂ : ValMatchesLLBC L S ρ u u₂ hu₂) :
     hu₁ = hu₂ := by
   induction hcopy generalizing u₁ u₂ hu₁ hu₂ with
-  | scalar _ => exact hm₁.2.trans hm₂.2.symm
+  | scalar _ | rawPtr _ _ _ => exact hm₁.2.trans hm₂.2.symm
   | sym _ _ => have h := hm₁.1.symm.trans hm₂.1; cases h; rfl
   | sharedBorrow _ _ =>
     rcases hm₁ with ⟨_, _, hS₁⟩; rcases hm₂ with ⟨_, _, hS₂⟩
@@ -10281,6 +10293,7 @@ theorem ValMatchesLLBC.copyVal_llbc {m : LLBCSharp.SymMode} {Ω : LLBCSharp.Stat
     ∃ v_copy_llbc, LLBC.CopyVal u_llbc v_copy_llbc := by
   induction hcopy generalizing u_llbc hu with
   | scalar l => rcases hm with ⟨rfl, rfl⟩; exact ⟨_, .scalar _⟩
+  | rawPtr bi off _ => rcases hm with ⟨rfl, rfl⟩; exact ⟨_, .rawPtr bi off⟩
   | sharedBorrow ℓ τ => rcases hm with ⟨u_pl, rfl, _⟩; exact ⟨_, .sharedBorrow _⟩
   | sharedLoan _ ih => exact ih hm.2
   | sumLeft _ ih =>
@@ -10300,7 +10313,7 @@ private theorem llbc_copyVal_of_stripShrLoans {u vc : LLBC.Val}
     (his : u.isLLBC = Bool.true) (h : LLBC.CopyVal u.stripShrLoans vc) :
     LLBC.CopyVal u vc := by
   induction u generalizing vc with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ptr _ => exact h
+  | lit _ | rawPtr _ _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | ptr _ => exact h
   | loc _ _ => cases his
   | borrowMut _ _ => cases h
   | loanShr _ w ih =>
@@ -10323,6 +10336,7 @@ private theorem OwnExactMatchesLLBC.copyVal_llbc {m : LLBCSharp.SymMode} {Ω : L
     ∃ v_copy_llbc, LLBC.CopyVal u_llbc v_copy_llbc := by
   induction hcopy generalizing u_llbc hu with
   | scalar l => rcases hm with ⟨rfl, rfl⟩; exact ⟨_, .scalar _⟩
+  | rawPtr bi off _ => rcases hm with ⟨rfl, rfl⟩; exact ⟨_, .rawPtr bi off⟩
   | sharedBorrow ℓ τ => rcases hm with ⟨u_pl, rfl, _⟩; exact ⟨_, .sharedBorrow _⟩
   | sharedLoan hcopy_w _ =>
     rcases hm with ⟨w_llbc, rfl, his, _, hmw⟩
@@ -10477,7 +10491,7 @@ theorem stmt_output_sound {hlc : HasLC} {GF : BundledGFunctors}
 private theorem val_stripLoans_ne_loanShr :
     ∀ (v : LLBCSharp.Val) (ℓ : LLBCSharp.Loan) (w : LLBCSharp.Val), v.stripLoans ≠ .loanShr ℓ w
   | .loanShr _ v, ℓ, w => val_stripLoans_ne_loanShr v ℓ w
-  | .lit _, _, _ | .pair _ _, _, _ | .left _ _, _, _ | .right _ _, _, _ | .bot _, _, _
+  | .lit _, _, _ | .rawPtr _ _ _, _, _ | .pair _ _, _, _ | .left _ _, _, _ | .right _ _, _, _ | .bot _, _, _
   | .loanMut _ _, _, _ | .borrowMut _ _, _, _ | .borrowShr _ _, _, _ | .borrowRes _ _, _, _
   | .sym _ _, _, _ | .ignored _, _, _ => by simp [LLBCSharp.Val.stripLoans]
 
@@ -10681,7 +10695,7 @@ private theorem val_containsSym_of_stripLoans_sym {σ : LLBCSharp.SymId} {τ : L
   | .sym σ' τ', h => by
     simp only [LLBCSharp.Val.stripLoans, LLBCSharp.Val.sym.injEq] at h
     rcases h with ⟨rfl, rfl⟩; simp [LLBCSharp.Val.containsSym]
-  | .lit _, h | .pair _ _, h | .left _ _, h | .right _ _, h | .bot _, h | .loanMut _ _, h
+  | .lit _, h | .rawPtr _ _ _, h | .pair _ _, h | .left _ _, h | .right _ _, h | .bot _, h | .loanMut _ _, h
   | .borrowMut _ _, h | .borrowShr _ _, h | .borrowRes _ _, h | .ignored _, h => by
     simp [LLBCSharp.Val.stripLoans] at h
 
@@ -11387,7 +11401,7 @@ private theorem canTakeImmBor_stripLoans :
     simpa [LLBCSharp.Val.stripLoans] using canTakeImmBor_stripLoans (v := w) h
   | .bot _, h | .loanMut _ _, h | .borrowRes _ _, h | .ignored _, h => by
     simp [LLBCSharp.Val.canTakeImmBor] at h
-  | .lit _, _ | .borrowShr _ _, _ | .sym _ _, _ | .left _ _, _ | .right _ _, _
+  | .lit _, _ | .rawPtr _ _ _, _ | .borrowShr _ _, _ | .sym _ _, _ | .left _ _, _ | .right _ _, _
   | .borrowMut _ _, _ | .pair _ _, _ => by
     simp [LLBCSharp.Val.stripLoans, LLBCSharp.Val.isBot]
 
@@ -11407,7 +11421,7 @@ theorem ValMatchesLLBC.hllc_unique_of_canTakeImmBor {L : LLBCSharp.Loan → LLBC
     {ρ : HLLCEnv} :
     ∀ {v : LLBCSharp.Val} {u₁ u₂ : LLBC.Val} {h₁ h₂ : HLLC.Val},
       v.canTakeImmBor = Bool.true → ValMatchesLLBC L S ρ v u₁ h₁ → ValMatchesLLBC L S ρ v u₂ h₂ → h₁ = h₂
-  | .lit _, _, _, _, _, _, hm₁, hm₂ => hm₁.2.trans hm₂.2.symm
+  | .lit _, _, _, _, _, _, hm₁, hm₂ | .rawPtr _ _ _, _, _, _, _, _, hm₁, hm₂ => hm₁.2.trans hm₂.2.symm
   | .sym _ _, _, _, _, _, _, hm₁, hm₂ => Option.some.inj (hm₁.1.symm.trans hm₂.1)
   | .borrowShr _ _, _, _, _, _, _, ⟨_, _, hS₁⟩, ⟨_, _, hS₂⟩ => by
     rw [hS₁] at hS₂; cases hS₂; rfl
@@ -12656,6 +12670,7 @@ private theorem evalVal_of_canTakeImmBor_match {L : LLBCSharp.Loan → LLBC.Loan
       (∀ ℓ', v.containsBorrowShrRes ℓ' = Bool.true → qTargets ℓ' = none) →
       ValMatchesLLBC L S ρ v u_pl hu → LLBCSharp.EvalVal Ω ρ v (some hu)
   | .lit l, _, _, _, _, hm => by rcases hm with ⟨_, rfl⟩; exact .lit l
+  | .rawPtr bi off τ, _, _, _, _, hm => by rcases hm with ⟨_, rfl⟩; exact .rawPtr bi off τ
   | .sym σ τ, _, _, _, _, hm => by rw [← hm.1]; exact .sym σ τ
   | .left v₀ τ₁, _, _, hcan, hqv, hm => by
     rcases hm with ⟨_, _, _, _, _, rfl, hm₀⟩
@@ -12769,6 +12784,7 @@ private theorem evalVal_congr_wrapLoanShr {Ω Ω' : LLBCSharp.State} {ρ : HLLCE
         (containsBorrowShrRes_of_findSharedLoanVal? hfind hcw)))
   induction hev with
   | lit l => exact .lit l
+  | rawPtr bi off τ => exact .rawPtr bi off τ
   | sym σ τ => exact .sym σ τ
   | bot τ => exact .bot τ
   | loanMut ℓ' τ => exact .loanMut ℓ' τ
@@ -14269,7 +14285,7 @@ private theorem valMatchesLLBC_hllc_unique_of_canTakeImmBor {L : LLBCSharp.Loan 
       ValMatchesLLBC L S ρ v u₁ hv₁ →
       ValMatchesLLBC L S ρ v u₂ hv₂ →
       hv₁ = hv₂
-  | .lit _, _, _, _, _, _, h₁, h₂ => h₁.2.trans h₂.2.symm
+  | .lit _, _, _, _, _, _, h₁, h₂ | .rawPtr _ _ _, _, _, _, _, _, h₁, h₂ => h₁.2.trans h₂.2.symm
   | .sym _ _, _, _, _, _, _, h₁, h₂ => Option.some.inj (h₁.1.symm.trans h₂.1)
   | .left v₀ _, _, _, _, _, hcan, h₁, h₂ => by
     rcases h₁ with ⟨_, _, _, _, _, rfl, hm₁⟩; rcases h₂ with ⟨_, _, _, _, _, rfl, hm₂⟩

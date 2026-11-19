@@ -11,6 +11,7 @@ def Ty.toStr : Ty → String
   | .pair τ₀ τ₁ => s!"({τ₀.toStr} × {τ₁.toStr})"
   | .sum τ₀ τ₁ => s!"({τ₀.toStr} + {τ₁.toStr})"
   | .fn τ_arg τ_ret => s!"({τ_arg.toStr} -> {τ_ret.toStr})"
+  | .rawPtr τ => s!"*mut {τ.toStr}"
 
 instance : ToString Ty where
   toString := Ty.toStr
@@ -58,6 +59,7 @@ mutual
     | .lit (.bool Bool.true) => "true"
     | .lit (.bool Bool.false) => "false"
     | .lit (.int n) => toString n
+    | .rawPtr bi off => s!"ptr({bi}, {off})"
     | .pair v₀ v₁ => s!"({v₀.toStr indent}, {v₁.toStr indent})"
     | .inl v => s!"inl({v.toStr indent})"
     | .inr v => s!"inr({v.toStr indent})"

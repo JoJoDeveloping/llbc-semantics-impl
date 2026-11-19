@@ -157,7 +157,7 @@ theorem OwnShrPayload.srvKeep {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEn
            (u.isLLBC = Bool.true → u'.isLLBC = Bool.true)⌝ ∗
           OwnShrPayload L S ρ q' a fb fl' v_k u' hv := by
   induction hpart with
-  | lit _ | borrowShr _ _ =>
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ =>
     intro q a fb fl u hv _
     iintro H
     ihave %hdom := OwnShrPayload.fl_dom _ $$ H

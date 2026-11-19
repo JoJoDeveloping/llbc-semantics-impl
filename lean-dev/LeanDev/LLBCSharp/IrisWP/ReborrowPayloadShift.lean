@@ -127,7 +127,7 @@ theorem OwnShrPayload.shiftIssued {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HL
           OwnShrPayload L S ρ q' a fb fl' w u hv := by
   intro w
   induction w with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     intro q a fb fl u hv _ _ _
     iintro H
     ihave %hdom := OwnShrPayload.fl_dom _ $$ H

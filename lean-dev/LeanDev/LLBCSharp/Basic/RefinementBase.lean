@@ -214,6 +214,8 @@ theorem RewriteBorrowShrList.append {s₁ s₂ : List (Loan × Loan)} {Ω₀ Ω�
 inductive SharedReborrowVal (Ω : State) : Val → Val → Val → List (Loan × Loan) → Prop where
   | lit (l : Lit) :
       SharedReborrowVal Ω (.lit l) (.lit l) (.lit l) []
+  | rawPtr (bi off : Nat) (τ : Ty) :
+      SharedReborrowVal Ω (.rawPtr bi off τ) (.rawPtr bi off τ) (.rawPtr bi off τ) []
   | borrowShr (ℓ : Loan) (τ : Ty) :
       SharedReborrowVal Ω (.borrowShr ℓ τ) (.borrowShr ℓ τ) (.borrowShr ℓ τ) []
   | sym {v : Val} {σ : SymId} {τ : Ty}
@@ -250,7 +252,7 @@ theorem SharedReborrowVal.ty_eq {Ω : State} {v v_k v_f : Val} {splits : List (L
     (h : SharedReborrowVal Ω v v_k v_f splits) :
     v_k.ty = v.ty ∧ v_f.ty = v.ty := by
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
   | sym _ _ _ hty => exact ⟨rfl, hty.symm⟩
   | left τ _ ih => simp [Val.ty, ih.1, ih.2]
   | right τ _ ih => simp [Val.ty, ih.1, ih.2]
@@ -266,6 +268,7 @@ theorem SharedReborrowVal.mono_freshSym {Ω₁ Ω₂ : State}
     SharedReborrowVal Ω₂ v v_k v_f splits := by
   induction h with
   | lit l => exact .lit l
+  | rawPtr bi off τ => exact .rawPtr bi off τ
   | borrowShr ℓ τ => exact .borrowShr ℓ τ
   | sym hplain hfs hsize hty => exact .sym hplain (hfresh _ hfs) hsize hty
   | left τ _ ih => exact .left τ ih
@@ -282,7 +285,7 @@ theorem SharedReborrowVal.outerLoanShr?_isNone_of_isNone {Ω : State} {v v_k v_f
     (v.outerLoanShr?.isNone = Bool.true → v_k.outerLoanShr?.isNone = Bool.true ∧ v_f.outerLoanShr?.isNone = Bool.true) ∧
     v_k.noStackedLoanShr = Bool.true ∧ v_f.noStackedLoanShr = Bool.true := by
   induction h with
-  | lit _ | borrowShr _ _ =>
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ =>
     exact ⟨fun _ => ⟨rfl, rfl⟩, rfl, rfl⟩
   | sym hplain _ _ _ =>
     exact ⟨fun _ => ⟨Val.outerLoanShr?_isNone_of_isPlainVal hplain, rfl⟩,
@@ -479,7 +482,7 @@ theorem SharedReborrowVal.containsLoanMut_fresh {Ω : State} {v v_k v_f : Val} {
     (hp : SharedReborrowVal Ω v v_k v_f splits) (ℓ : Loan) :
     v_f.containsLoanMut ℓ = Bool.false := by
   induction hp with
-  | lit => rfl
+  | lit | rawPtr => rfl
   | borrowShr => rfl
   | sym hplain => simp [Val.containsLoanMut]
   | left _ _ ih => exact ih
@@ -494,7 +497,7 @@ theorem SharedReborrowVal.containsLoanMut_keep {Ω : State} {v v_k v_f : Val} {s
     (hp : SharedReborrowVal Ω v v_k v_f splits) (ℓ : Loan) :
     v_k.containsLoanMut ℓ = Bool.false := by
   induction hp with
-  | lit => rfl
+  | lit | rawPtr => rfl
   | borrowShr => rfl
   | sym hplain => exact Val.containsLoanMut_of_isPlainVal hplain ℓ
   | left _ _ ih => exact ih

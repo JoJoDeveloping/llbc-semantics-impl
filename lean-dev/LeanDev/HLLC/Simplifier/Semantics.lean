@@ -150,6 +150,7 @@ mutual
 
   inductive SimVal : Val → Val → Prop where
     | lit (l : LeanDev.LLBC.Lit) : SimVal (.lit l) (.lit l)
+    | rawPtr (bi off : Nat) : SimVal (.rawPtr bi off) (.rawPtr bi off)
     | pair {v₁₀ v₁₁ v₂₀ v₂₁ : Val} :
         SimVal v₁₀ v₂₀ → SimVal v₁₁ v₂₁ → SimVal (.pair v₁₀ v₁₁) (.pair v₂₀ v₂₁)
     | inl {v₁ v₂ : Val} : SimVal v₁ v₂ → SimVal (.inl v₁) (.inl v₂)
@@ -188,6 +189,7 @@ mutual
 
   theorem SimVal.refl : (v : Val) → SimVal v v
     | .lit l => .lit l
+    | .rawPtr bi off => .rawPtr bi off
     | .pair v₀ v₁ => .pair (SimVal.refl v₀) (SimVal.refl v₁)
     | .inl v => .inl (SimVal.refl v)
     | .inr v => .inr (SimVal.refl v)
@@ -315,7 +317,7 @@ theorem simExpr_of_simplifyHeadRecStep? {bound : List Var} {e e_red : Expr}
       · contradiction
       · simp only [Option.some.injEq] at h; subst h
         exact .valInr (.refl _)
-    | lit _ => simp [simplifyHeadRecStep?] at h
+    | lit _ | rawPtr _ _ => simp [simplifyHeadRecStep?] at h
   | .letIn x e₁ e₂ =>
     simp only [simplifyHeadRecStep?] at h
     split at h
@@ -409,7 +411,7 @@ mutual
     | e :: es => Expr.MagicRetValid P e ∧ Expr.MagicRetValidList P es
 
   @[simp] def Val.MagicRetValid (P : MagicName → Ty → Prop) : Val → Prop
-    | .lit _ => True
+    | .lit _ | .rawPtr _ _ => True
     | .pair v₀ v₁ => Val.MagicRetValid P v₀ ∧ Val.MagicRetValid P v₁
     | .inl v | .inr v => Val.MagicRetValid P v
     | .lam _ b => Expr.MagicRetValid P b
@@ -445,7 +447,7 @@ mutual
 
   theorem Val.magicRetValid_top (v : Val) : Val.MagicRetValid (fun _ _ => True) v := by
     match v with
-    | .lit _ => trivial
+    | .lit _ | .rawPtr _ _ => trivial
     | .pair v₀ v₁ => exact And.intro (Val.magicRetValid_top v₀) (Val.magicRetValid_top v₁)
     | .inl v | .inr v => exact Val.magicRetValid_top v
     | .lam _ b => exact Expr.magicRetValid_top b
@@ -720,7 +722,7 @@ theorem simplifyHeadRecStep?_magicRetValid {e e_red : Expr}
       split at h
       · contradiction
       · simp only [Option.some.injEq] at h; subst h; exact he
-    | lit _ => simp [simplifyHeadRecStep?] at h
+    | lit _ | rawPtr _ _ => simp [simplifyHeadRecStep?] at h
   | .letIn x e₁ e₂ =>
     simp only [simplifyHeadRecStep?] at h
     split at h
@@ -2680,6 +2682,7 @@ mutual
     | .inl hv => exact .inl (ValHasType.of_simProg hprog hv)
     | .inr hv => exact .inr (ValHasType.of_simProg hprog hv)
     | .lam hbody => exact .lam (HasType.of_simProg hprog hbody)
+    | .rawPtr bi off => exact .rawPtr bi off
 
   theorem ArgsHaveType.of_simProg {prog₁ prog₂ : Prog} (hprog : SimProg prog₁ prog₂)
       {Γ : TyEnv} {es : List Expr} {τs : List Ty} (hes : ArgsHaveType prog₁ Γ es τs) :
@@ -2747,6 +2750,7 @@ mutual
     | .inl hv => exact .inl (ValHasType.of_simProg_symm hprog hv)
     | .inr hv => exact .inr (ValHasType.of_simProg_symm hprog hv)
     | .lam hbody => exact .lam (HasType.of_simProg_symm hprog hbody)
+    | .rawPtr bi off => exact .rawPtr bi off
 
   theorem ArgsHaveType.of_simProg_symm {prog₁ prog₂ : Prog} (hprog : SimProg prog₁ prog₂)
       {Γ : TyEnv} {es : List Expr} {τs : List Ty} (hes : ArgsHaveType prog₂ Γ es τs) :
@@ -3049,15 +3053,15 @@ theorem wp_bindVal_bindVal_fupd_eta {hlc : HasLC} {GF : BundledGFunctors} [InvGS
 
 /-! ### First-Order Value Helpers -/
 
-/-- Closure-free types (`Ty.fn` never appears). -/
+/-- Closure-free types (`Ty.fn` never appears outside raw pointer phantom types). -/
 @[simp] def Ty.isFirstOrder : Ty → Bool
-  | .bool | .int | .unit => true
+  | .bool | .int | .unit | .rawPtr _ => true
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.isFirstOrder && τ₁.isFirstOrder
   | .fn _ _ => false
 
 /-- Closure-free runtime values (`Val.lam` never appears). -/
 @[simp] def Val.isFirstOrder : Val → Bool
-  | .lit _ => true
+  | .lit _ | .rawPtr _ _ => true
   | .pair v₀ v₁ => v₀.isFirstOrder && v₁.isFirstOrder
   | .inl v | .inr v => v.isFirstOrder
   | .lam _ _ => false
@@ -3069,7 +3073,7 @@ theorem wp_bindVal_bindVal_fupd_eta {hlc : HasLC} {GF : BundledGFunctors} [InvGS
 theorem ValHasType.isFirstOrder {prog : Prog} {v : Val} {τ : Ty}
     (hv : ValHasType prog v τ) (hfo : τ.isFirstOrder = true) : v.isFirstOrder = true := by
   match hv with
-  | .litBool _ | .litInt _ | .litUnit => rfl
+  | .litBool _ | .litInt _ | .litUnit | .rawPtr _ _ => rfl
   | .pair h₀ h₁ =>
     simp only [Ty.isFirstOrder, Bool.and_eq_true] at hfo
     have hres₀ := ValHasType.isFirstOrder h₀ hfo.1
@@ -3089,7 +3093,7 @@ termination_by sizeOf v
 theorem Val.magicRetValid_of_isFirstOrder (P : MagicName → Ty → Prop) {v : Val}
     (hfo : v.isFirstOrder = true) : Val.MagicRetValid P v := by
   match v with
-  | .lit _ => trivial
+  | .lit _ | .rawPtr _ _ => trivial
   | .pair v₀ v₁ =>
     simp only [Val.isFirstOrder, Bool.and_eq_true] at hfo
     exact And.intro (Val.magicRetValid_of_isFirstOrder P hfo.1)
@@ -3112,7 +3116,7 @@ theorem _root_.LeanDev.HLLC.Iris.RtVal.magicRetValid_of_isFirstOrder (P : MagicN
 theorem SimVal.eq_of_isFirstOrder_left {v₁ v₂ : Val}
     (hv : SimVal v₁ v₂) (hfo : v₁.isFirstOrder = true) : v₁ = v₂ := by
   match hv with
-  | .lit _ => rfl
+  | .lit _ | .rawPtr _ _ => rfl
   | .pair h₀ h₁ =>
     simp only [Val.isFirstOrder, Bool.and_eq_true] at hfo
     rw [SimVal.eq_of_isFirstOrder_left h₀ hfo.1, SimVal.eq_of_isFirstOrder_left h₁ hfo.2]
@@ -3124,7 +3128,7 @@ termination_by sizeOf v₁
 theorem SimVal.eq_of_isFirstOrder_right {v₁ v₂ : Val}
     (hv : SimVal v₁ v₂) (hfo : v₂.isFirstOrder = true) : v₁ = v₂ := by
   match hv with
-  | .lit _ => rfl
+  | .lit _ | .rawPtr _ _ => rfl
   | .pair h₀ h₁ =>
     simp only [Val.isFirstOrder, Bool.and_eq_true] at hfo
     rw [SimVal.eq_of_isFirstOrder_right h₀ hfo.1, SimVal.eq_of_isFirstOrder_right h₁ hfo.2]

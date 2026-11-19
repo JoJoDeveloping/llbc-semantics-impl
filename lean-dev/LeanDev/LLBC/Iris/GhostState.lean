@@ -604,11 +604,12 @@ def valCells (addrof : Loan → PL.Addr) (a : PL.Addr) : LLBC.Val → IProp GF
   | .borrowMut ℓ v => iprop((a ↦cell .ptr (addrof ℓ)) ∗ valCells addrof (addrof ℓ) v)
   | .borrowShr ℓ   => iprop(a ↦cell .ptr (addrof ℓ))
   | .borrowRes ℓ   => iprop(a ↦cell .ptr (addrof ℓ))
+  | .rawPtr bi off => iprop(a ↦cell .ptr ⟨bi, off⟩)
   | .loc _ _ | .ptr _ => iprop(False)
 
 /-- Separating-conjunction physical cell ownership of an `LLBC.Val` without a direct address (`a = none`). -/
 def valCellsNoAddr (addrof : Loan → PL.Addr) : LLBC.Val → IProp GF
-  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ => iprop(True)
+  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .rawPtr _ _ => iprop(True)
   | .pair v₀ v₁    => iprop(valCellsNoAddr addrof v₀ ∗ valCellsNoAddr addrof v₁)
   | .left v _ | .right v _ => valCellsNoAddr addrof v
   | .borrowMut ℓ v => valCells addrof (addrof ℓ) v
@@ -628,7 +629,7 @@ def valCellsOpt (addrof : Loan → PL.Addr) : Option PL.Addr → LLBC.Val → IP
 instance instTimelessValCells (addrof : Loan → PL.Addr) :
     (v : LLBC.Val) → (a : PL.Addr) → BI.Timeless (PROP := IProp GF) (valCells addrof a v)
   | .lit _, _ | .bot _, _ | .loanMut _ _, _ | .loanShr _ _, _
-  | .borrowShr _, _ | .borrowRes _, _
+  | .borrowShr _, _ | .borrowRes _, _ | .rawPtr _ _, _
   | .loc _ _, _ | .ptr _, _ => by unfold valCells; infer_instance
   | .pair v₀ v₁, a => by
     dsimp only [valCells]
@@ -650,7 +651,7 @@ instance instTimelessValCells (addrof : Loan → PL.Addr) :
 
 instance instTimelessValCellsNoAddr (addrof : Loan → PL.Addr) :
     (v : LLBC.Val) → BI.Timeless (PROP := IProp GF) (valCellsNoAddr addrof v)
-  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _
+  | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .rawPtr _ _
   | .loanMut _ _ | .loanShr _ _ | .loc _ _ | .ptr _ => by unfold valCellsNoAddr; infer_instance
   | .pair v₀ v₁ => by
     dsimp only [valCellsNoAddr]
@@ -947,13 +948,14 @@ def ValConcretizes (addrof : Loan → PL.Addr) : LLBC.Val → PL.PLVal → Prop
   | .borrowMut ℓ _, vs => vs = [.ptr (addrof ℓ)]
   | .borrowShr ℓ, vs => vs = [.ptr (addrof ℓ)]
   | .borrowRes ℓ, vs => vs = [.ptr (addrof ℓ)]
+  | .rawPtr bi off, vs => vs = [.ptr ⟨bi, off⟩]
   | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => False
 
 theorem ValConcretizes.length_eq {addrof : Loan → PL.Addr} {v : LLBC.Val} {vs : PL.PLVal}
     (h : ValConcretizes addrof v vs) :
     vs.length = v.sizeof := by
   induction v generalizing vs with
-  | lit l => subst h; rfl
+  | lit l | rawPtr _ _ => subst h; rfl
   | bot τ => exact h
   | pair v₀ v₁ ih₀ ih₁ =>
     rcases h with ⟨vs₀, vs₁, rfl, h₀, h₁⟩
@@ -1053,6 +1055,15 @@ theorem valCells_split_concretizes {addrof : Loan → PL.Addr} {a : PL.Addr} {v 
       iframe Hptr
       ipureintro; rfl
     · itrivial
+  | rawPtr bi off =>
+    dsimp only [valCells, valCellsNoAddr]
+    iintro Hptr
+    isplitl [Hptr]
+    · iexists [.ptr ⟨bi, off⟩]
+      rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.ptr ⟨bi, off⟩)).to_eq]
+      iframe Hptr
+      ipureintro; rfl
+    · itrivial
   | loanMut _ _ | loanShr _ _ => simp [Val.hasOuterLoan] at hloan
   | loc _ _ | ptr _ =>
     dsimp only [valCells]
@@ -1066,6 +1077,11 @@ theorem valCells_join_concretizes {addrof : Loan → PL.Addr} {a : PL.Addr} {v :
     subst hc
     dsimp only [valCells, valCellsNoAddr]
     rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (PL.compileLit l))).to_eq]
+    iintro ⟨Hc, _⟩; iexact Hc
+  | rawPtr bi off =>
+    subst hc
+    dsimp only [valCells, valCellsNoAddr]
+    rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.ptr ⟨bi, off⟩)).to_eq]
     iintro ⟨Hc, _⟩; iexact Hc
   | bot τ =>
     dsimp only [valCells, valCellsNoAddr]
@@ -1123,7 +1139,7 @@ theorem valCellsNoAddr_of_copyVal {addrof : Loan → PL.Addr} {v v' : LLBC.Val}
     (hv : v.isLLBC = Bool.true) (hcopy : CopyVal v v') :
     ⊢@{IProp GF} valCellsNoAddr addrof v' := by
   induction hcopy with
-  | scalar _ | sharedBorrow _ => dsimp [valCellsNoAddr]; itrivial
+  | scalar _ | sharedBorrow _ | rawPtr _ _ => dsimp [valCellsNoAddr]; itrivial
   | ptr _ => simp [Val.isLLBC] at hv
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih =>
     simp only [Val.isLLBC] at hv
@@ -1137,7 +1153,7 @@ theorem valCellsNoAddr_of_copyVal {addrof : Loan → PL.Addr} {v v' : LLBC.Val}
 /-- Whether `v` contains no `.loanShr` wrapper anywhere. -/
 def _root_.LeanDev.LLBC.Val.hasNoLoanShr : LLBC.Val → Bool
   | .loanShr _ _ => Bool.false
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ => Bool.true
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ | .rawPtr _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v | .loc _ v => v.hasNoLoanShr
   | .pair v₀ v₁ => v₀.hasNoLoanShr && v₁.hasNoLoanShr
 
@@ -1155,6 +1171,7 @@ def _root_.LeanDev.LLBC.Val.stripShrLoans : LLBC.Val → LLBC.Val
   | .borrowRes ℓ => .borrowRes ℓ
   | .loc ℓ v => .loc ℓ v.stripShrLoans
   | .ptr ℓ => .ptr ℓ
+  | .rawPtr bi off => .rawPtr bi off
 
 @[simp]
 theorem _root_.LeanDev.LLBC.Val.sizeof_stripShrLoans (v : LLBC.Val) :
@@ -1182,6 +1199,15 @@ theorem valCells_copy_acc {addrof : Loan → PL.Addr} {a : PL.Addr} {v v' : LLBC
     iintro Hc
     iexists [.lit (PL.compileLit l)]
     rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (PL.compileLit l))).to_eq]
+    iframe Hc
+    isplit
+    · ipureintro; exact ⟨rfl, rfl⟩
+    · iintro Hc; iexact Hc
+  | rawPtr bi off =>
+    dsimp only [valCells]
+    iintro Hc
+    iexists [.ptr ⟨bi, off⟩]
+    rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.ptr ⟨bi, off⟩)).to_eq]
     iframe Hc
     isplit
     · ipureintro; exact ⟨rfl, rfl⟩
@@ -1264,7 +1290,7 @@ theorem valCells_congr_addrof {addrof₁ addrof₂ : Loan → PL.Addr} {a : PL.A
     (h : ∀ ℓ, v.containsLoan ℓ = Bool.true → addrof₁ ℓ = addrof₂ ℓ) :
     valCells (GF := GF) addrof₁ a v = valCells addrof₂ a v := by
   induction v generalizing a with
-  | lit _ | bot _ | loc _ _ | ptr _ => rfl
+  | lit _ | bot _ | loc _ _ | ptr _ | rawPtr _ _ => rfl
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.containsLoan, Bool.or_eq_true] at h
     dsimp only [valCells]
@@ -1289,7 +1315,7 @@ theorem valCellsNoAddr_congr_addrof {addrof₁ addrof₂ : Loan → PL.Addr} {v 
     (h : ∀ ℓ, v.containsLoan ℓ = Bool.true → addrof₁ ℓ = addrof₂ ℓ) :
     valCellsNoAddr (GF := GF) addrof₁ v = valCellsNoAddr addrof₂ v := by
   induction v with
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | loanMut _ _ | loanShr _ _ | loc _ _ | ptr _ => rfl
+  | lit _ | bot _ | borrowShr _ | borrowRes _ | loanMut _ _ | loanShr _ _ | loc _ _ | ptr _ | rawPtr _ _ => rfl
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.containsLoan, Bool.or_eq_true] at h
     dsimp only [valCellsNoAddr]
@@ -1618,6 +1644,7 @@ def shrValCells (q : Qp) (a : PL.Addr) : LLBC.Val → IProp GF
   | .borrowMut ℓ v => iprop(∃ a', (ℓ ↦addr a') ∗ (a ↦cell{.own q} .ptr a') ∗ shrValCells q a' v)
   | .borrowShr ℓ   => iprop(∃ a', (ℓ ↦addr a') ∗ (a ↦cell{.own q} .ptr a'))
   | .borrowRes ℓ   => iprop(∃ a', (ℓ ↦addr a') ∗ (a ↦cell{.own q} .ptr a'))
+  | .rawPtr bi off => iprop(a ↦cell{.own q} .ptr ⟨bi, off⟩)
   | .loc _ _ | .ptr _ => iprop(False)
 
 /-- **Detached fractional shared loan token** `ℓ ↦shr{q} v`:
@@ -1631,7 +1658,7 @@ notation:50 ℓ:50 " ↦shr " v:50 => shrLoanTok ℓ (1 : Qp) v
 instance instTimelessShrValCells (q : Qp) :
     (v : LLBC.Val) → (a : PL.Addr) → BI.Timeless (PROP := IProp GF) (shrValCells q a v)
   | .lit _, _ | .bot _, _ | .loanMut _ _, _ | .loanShr _ _, _
-  | .borrowShr _, _ | .borrowRes _, _
+  | .borrowShr _, _ | .borrowRes _, _ | .rawPtr _ _, _
   | .loc _ _, _ | .ptr _, _ => by unfold shrValCells; infer_instance
   | .pair v₀ v₁, a => by
     dsimp only [shrValCells]
@@ -1663,6 +1690,8 @@ instance instFractionalShrValCells :
     (v : LLBC.Val) → (a : PL.Addr) → Fractional (PROP := IProp GF) (fun q => shrValCells q a v)
   | .lit l, a =>
     inferInstanceAs (Fractional (fun q => a ↦cell{.own q} .lit (PL.compileLit l)))
+  | .rawPtr bi off, a =>
+    inferInstanceAs (Fractional (fun q => a ↦cell{.own q} .ptr ⟨bi, off⟩))
   | .bot τ, a =>
     fractional_sized_slice a τ.sizeof
   | .pair v₀ v₁, a => by
@@ -2225,7 +2254,7 @@ theorem valCells_to_shrValCells {m_addr : LoanMapF PL.Addr} {addrof : Loan → P
         ownAddrMap m_addr' ∗
         shrValCells 1 a v := by
   induction v generalizing a m_addr with
-  | lit l | bot τ =>
+  | lit l | bot τ | rawPtr _ _ =>
     dsimp only [valCells, shrValCells]
     iintro Haddr Hv; imodintro; iexists m_addr; iframe Haddr Hv; ipureintro; exact haddr
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -2269,7 +2298,7 @@ theorem shrValCells_to_valCells {m_addr : LoanMapF PL.Addr} {addrof : Loan → P
     ⊢@{IProp GF} ownAddrMap m_addr -∗ shrValCells 1 a v -∗
       ownAddrMap m_addr ∗ valCells addrof a v := by
   induction v generalizing a with
-  | lit l | bot τ =>
+  | lit l | bot τ | rawPtr _ _ =>
     dsimp only [valCells, shrValCells]; iintro Haddr Hs; iframe Haddr Hs
   | pair v₀ v₁ ih₀ ih₁ =>
     dsimp only [valCells, shrValCells]
@@ -2306,7 +2335,7 @@ theorem shrValCells_to_valCells {m_addr : LoanMapF PL.Addr} {addrof : Loan → P
 
 /-- Strict upper bound on all loan identifiers appearing in `v : Val`. -/
 def _root_.LeanDev.LLBC.Val.maxLoanBound : LLBC.Val → Loan
-  | .lit _ | .bot _ => 0
+  | .lit _ | .bot _ | .rawPtr _ _ => 0
   | .pair v₀ v₁ => max v₀.maxLoanBound v₁.maxLoanBound
   | .left v _ | .right v _ => v.maxLoanBound
   | .loanMut ℓ _ | .borrowShr ℓ | .borrowRes ℓ | .ptr ℓ => ℓ + 1
@@ -2315,7 +2344,7 @@ def _root_.LeanDev.LLBC.Val.maxLoanBound : LLBC.Val → Loan
 theorem _root_.LeanDev.LLBC.Val.containsLoan_false_of_maxLoanBound_le {v : LLBC.Val} {ℓ : Loan}
     (hle : v.maxLoanBound ≤ ℓ) : v.containsLoan ℓ = Bool.false := by
   induction v with
-  | lit _ | bot _ => rfl
+  | lit _ | bot _ | rawPtr _ _ => rfl
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.maxLoanBound, Nat.max_le] at hle
     simp [Val.containsLoan, ih₀ hle.1, ih₁ hle.2]

@@ -1066,6 +1066,8 @@ inductive EqUpToRegions : Ty → Ty → Prop where
       EqUpToRegions (.ref ρ τ) (.ref ρ' τ')
   | refMut (ρ ρ' : RegionVar) {τ τ' : Ty} (h : EqUpToRegions τ τ') :
       EqUpToRegions (.refMut ρ τ) (.refMut ρ' τ')
+  | rawPtr {τ τ' : Ty} (h : EqUpToRegions τ τ') :
+      EqUpToRegions (.rawPtr τ) (.rawPtr τ')
 
 abbrev Ty.EqUpToRegions : Ty → Ty → Prop := LeanDev.LLBCSharp.EqUpToRegions
 
@@ -1092,13 +1094,18 @@ def decEqUpToRegions : (τ₁ τ₂ : Ty) → Decidable (EqUpToRegions τ₁ τ�
     match decEqUpToRegions τ τ' with
     | isTrue h => isTrue (.refMut ρ ρ' h)
     | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
-  | .bool, .int | .bool, .unit | .bool, .pair _ _ | .bool, .sum _ _ | .bool, .ref _ _ | .bool, .refMut _ _
-  | .int, .bool | .int, .unit | .int, .pair _ _ | .int, .sum _ _ | .int, .ref _ _ | .int, .refMut _ _
-  | .unit, .bool | .unit, .int | .unit, .pair _ _ | .unit, .sum _ _ | .unit, .ref _ _ | .unit, .refMut _ _
-  | .pair _ _, .bool | .pair _ _, .int | .pair _ _, .unit | .pair _ _, .sum _ _ | .pair _ _, .ref _ _ | .pair _ _, .refMut _ _
-  | .sum _ _, .bool | .sum _ _, .int | .sum _ _, .unit | .sum _ _, .pair _ _ | .sum _ _, .ref _ _ | .sum _ _, .refMut _ _
-  | .ref _ _, .bool | .ref _ _, .int | .ref _ _, .unit | .ref _ _, .pair _ _ | .ref _ _, .sum _ _ | .ref _ _, .refMut _ _
-  | .refMut _ _, .bool | .refMut _ _, .int | .refMut _ _, .unit | .refMut _ _, .pair _ _ | .refMut _ _, .sum _ _ | .refMut _ _, .ref _ _ =>
+  | .rawPtr τ, .rawPtr τ' =>
+    match decEqUpToRegions τ τ' with
+    | isTrue h => isTrue (.rawPtr h)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
+  | .bool, .int | .bool, .unit | .bool, .pair _ _ | .bool, .sum _ _ | .bool, .ref _ _ | .bool, .refMut _ _ | .bool, .rawPtr _
+  | .int, .bool | .int, .unit | .int, .pair _ _ | .int, .sum _ _ | .int, .ref _ _ | .int, .refMut _ _ | .int, .rawPtr _
+  | .unit, .bool | .unit, .int | .unit, .pair _ _ | .unit, .sum _ _ | .unit, .ref _ _ | .unit, .refMut _ _ | .unit, .rawPtr _
+  | .pair _ _, .bool | .pair _ _, .int | .pair _ _, .unit | .pair _ _, .sum _ _ | .pair _ _, .ref _ _ | .pair _ _, .refMut _ _ | .pair _ _, .rawPtr _
+  | .sum _ _, .bool | .sum _ _, .int | .sum _ _, .unit | .sum _ _, .pair _ _ | .sum _ _, .ref _ _ | .sum _ _, .refMut _ _ | .sum _ _, .rawPtr _
+  | .ref _ _, .bool | .ref _ _, .int | .ref _ _, .unit | .ref _ _, .pair _ _ | .ref _ _, .sum _ _ | .ref _ _, .refMut _ _ | .ref _ _, .rawPtr _
+  | .refMut _ _, .bool | .refMut _ _, .int | .refMut _ _, .unit | .refMut _ _, .pair _ _ | .refMut _ _, .sum _ _ | .refMut _ _, .ref _ _ | .refMut _ _, .rawPtr _
+  | .rawPtr _, .bool | .rawPtr _, .int | .rawPtr _, .unit | .rawPtr _, .pair _ _ | .rawPtr _, .sum _ _ | .rawPtr _, .ref _ _ | .rawPtr _, .refMut _ _ =>
     isFalse (by intro h; cases h)
 
 instance instDecidableEqUpToRegions (τ₁ τ₂ : Ty) : Decidable (EqUpToRegions τ₁ τ₂) :=
@@ -1114,6 +1121,7 @@ theorem EqUpToRegions.refl (τ : Ty) : EqUpToRegions τ τ := by
   | sum _ _ ih₀ ih₁ => exact .sum ih₀ ih₁
   | ref ρ _ ih => exact .ref ρ ρ ih
   | refMut ρ _ ih => exact .refMut ρ ρ ih
+  | rawPtr _ ih => exact .rawPtr ih
 
 @[symm]
 theorem EqUpToRegions.symm {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) : EqUpToRegions τ₂ τ₁ := by
@@ -1125,6 +1133,7 @@ theorem EqUpToRegions.symm {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) : 
   | sum _ _ ih₀ ih₁ => exact .sum ih₀ ih₁
   | ref ρ ρ' _ ih => exact .ref ρ' ρ ih
   | refMut ρ ρ' _ ih => exact .refMut ρ' ρ ih
+  | rawPtr _ ih => exact .rawPtr ih
 
 theorem EqUpToRegions.trans {τ₁ τ₂ τ₃ : Ty}
     (h₁₂ : EqUpToRegions τ₁ τ₂) (h₂₃ : EqUpToRegions τ₂ τ₃) : EqUpToRegions τ₁ τ₃ := by
@@ -1144,6 +1153,9 @@ theorem EqUpToRegions.trans {τ₁ τ₂ τ₃ : Ty}
   | refMut ρ _ _ ih =>
     cases h₂₃ with
     | refMut _ ρ'' h' => exact .refMut ρ ρ'' (ih h')
+  | rawPtr _ ih =>
+    cases h₂₃ with
+    | rawPtr h' => exact .rawPtr (ih h')
 
 instance : Trans EqUpToRegions EqUpToRegions EqUpToRegions := ⟨EqUpToRegions.trans⟩
 
@@ -1156,6 +1168,7 @@ def Ty.eraseRegions : Ty → Ty
   | .sum τ₀ τ₁ => .sum τ₀.eraseRegions τ₁.eraseRegions
   | .ref _ τ => .ref 0 τ.eraseRegions
   | .refMut _ τ => .refMut 0 τ.eraseRegions
+  | .rawPtr τ => .rawPtr τ.eraseRegions
 
 /-- Strip all reference wrappers (`&^ρ τ` and `&^ρ mut τ`) recursively from an LLBC# type. -/
 def Ty.stripRefs : Ty → Ty
@@ -1165,19 +1178,31 @@ def Ty.stripRefs : Ty → Ty
   | .pair τ₀ τ₁ => .pair τ₀.stripRefs τ₁.stripRefs
   | .sum τ₀ τ₁ => .sum τ₀.stripRefs τ₁.stripRefs
   | .ref _ τ | .refMut _ τ => τ.stripRefs
+  | .rawPtr τ => .rawPtr τ.stripRefs
 
 /-- All region variables occurring in an LLBC# type `τ`. -/
 def Ty.allRegions : Ty → List RegionVar
-  | .bool | .int | .unit => []
+  | .bool | .int | .unit | .rawPtr _ => []
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.allRegions ++ τ₁.allRegions
   | .ref ρ τ | .refMut ρ τ => ρ :: τ.allRegions
 
 /-- Whether a type contains any mutable reference `&^ρ mut τ`. -/
 def Ty.hasMutBorrows : Ty → Bool
-  | .bool | .int | .unit => Bool.false
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasMutBorrows || τ₁.hasMutBorrows
   | .ref _ τ => τ.hasMutBorrows
   | .refMut _ _ => Bool.true
+
+/-- Whether a function signature involves any mutable borrows (`&^ρ mut τ`) in either its
+parameters or its return type (requiring backward closures in HLLC). -/
+def FunDecl.hasMutSignature (fd : FunDecl) : Bool :=
+  fd.params.any (fun (_, τ) => τ.hasMutBorrows) || fd.retTy.hasMutBorrows
+
+theorem FunDecl.hasMutSignature_eq_false_iff (fd : FunDecl) :
+    fd.hasMutSignature = Bool.false ↔
+      fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false ∧
+      fd.retTy.hasMutBorrows = Bool.false := by
+  simp [FunDecl.hasMutSignature]
 
 @[simp]
 theorem Ty.eraseRegions_idem (τ : Ty) :
@@ -1216,6 +1241,9 @@ theorem eqUpToRegions_iff_eraseRegions_eq {τ₁ τ₂ : Ty} :
     | refMut ρ _ ih =>
       cases τ₂ <;> simp [Ty.eraseRegions] at h
       exact .refMut ρ _ (ih h)
+    | rawPtr _ ih =>
+      cases τ₂ <;> simp [Ty.eraseRegions] at h
+      exact .rawPtr (ih h)
 
 theorem sizeof_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
     τ₁.sizeof = τ₂.sizeof := by
@@ -1229,7 +1257,7 @@ def Val.findSharedLoan? (ℓ : Loan) : Val → Option Val
     if ℓ' == ℓ then some w else w.findSharedLoan? ℓ
   | .pair v₀ v₁ => v₀.findSharedLoan? ℓ <|> v₁.findSharedLoan? ℓ
   | .left v _ | .right v _ | .borrowMut _ v => v.findSharedLoan? ℓ
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
 
 /-- Replace `.borrowShr ℓ τ` in `v` with the value `w` of `.loanShr ℓ w` in `As` when present. -/
 def Val.expandShrLoans (As : List RegionAbs) : Val → Val

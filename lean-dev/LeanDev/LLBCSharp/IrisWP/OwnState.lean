@@ -29,7 +29,7 @@ open LeanDev.LLBC.Iris
 /-- Whether `v : LLBCSharp.Val` contains no `.loanMut`, `.borrowMut`, `.loanShr`, or `.borrowRes`
     (the exact class of values permitted when an anonymous entry has `uMap u = none`). -/
 def valHasNoBorrowMutAndLoans : LLBCSharp.Val → Bool
-  | .lit _ | .bot _ | .borrowShr _ _ | .sym _ _ | .ignored _ => Bool.true
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .sym _ _ | .ignored _ => Bool.true
   | .left v _ | .right v _ => valHasNoBorrowMutAndLoans v
   | .pair v₀ v₁ => valHasNoBorrowMutAndLoans v₀ && valHasNoBorrowMutAndLoans v₁
   | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowRes _ _ => Bool.false
@@ -40,14 +40,14 @@ theorem valHasNoBorrowMutAndLoans_of_isPlainVal {v : LLBCSharp.Val}
 
 /-- Ordered list of active `(Loan, sizeof)` pairs for mutable loans inside `v`. -/
 def activeLoanMutSizes : LLBCSharp.Val → List (LLBCSharp.Loan × Nat)
-  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => activeLoanMutSizes v
   | .pair v₀ v₁ => activeLoanMutSizes v₀ ++ activeLoanMutSizes v₁
   | .loanMut ℓ τ => [(ℓ, τ.sizeof)]
 
 /-- Ordered list of active `(Loan, sizeof)` pairs for mutable borrows inside `v`. -/
 def activeBorrowMutSizes : LLBCSharp.Val → List (LLBCSharp.Loan × Nat)
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
   | .left v _ | .right v _ | .loanShr _ v => activeBorrowMutSizes v
   | .pair v₀ v₁ => activeBorrowMutSizes v₀ ++ activeBorrowMutSizes v₁
   | .borrowMut ℓ v => [(ℓ, v.sizeof)]
@@ -86,14 +86,14 @@ theorem regionAbsBorrowMutSizes_length (A : RegionAbs) :
 
 /-- Ordered list of active `(Loan, Ty)` pairs for mutable loans inside `v`. -/
 def activeLoanMutTys : LLBCSharp.Val → List (LLBCSharp.Loan × LLBCSharp.Ty)
-  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => activeLoanMutTys v
   | .pair v₀ v₁ => activeLoanMutTys v₀ ++ activeLoanMutTys v₁
   | .loanMut ℓ τ => [(ℓ, τ)]
 
 /-- Ordered list of active `(Loan, Ty)` pairs for mutable borrows inside `v`. -/
 def activeBorrowMutTys : LLBCSharp.Val → List (LLBCSharp.Loan × LLBCSharp.Ty)
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
   | .left v _ | .right v _ | .loanShr _ v => activeBorrowMutTys v
   | .pair v₀ v₁ => activeBorrowMutTys v₀ ++ activeBorrowMutTys v₁
   | .borrowMut ℓ v => [(ℓ, v.ty)]
@@ -520,7 +520,7 @@ def valShrNodes : LLBCSharp.Val → LLBCSharp.Loan → LLBC.ValHole → Prop
   | .left a _, ℓ', p => ∃ q, p = agPrepend .left q ∧ valShrNodes a ℓ' q
   | .right a _, ℓ', p => ∃ q, p = agPrepend .right q ∧ valShrNodes a ℓ' q
   | .borrowMut _ a, ℓ', p => ∃ q, p = agPrepend .borrowMut q ∧ valShrNodes a ℓ' q
-  | .lit _, _, _ | .bot _, _, _ | .loanMut _ _, _, _ | .borrowShr _ _, _, _ | .borrowRes _ _, _, _
+  | .lit _, _, _ | .rawPtr _ _ _, _, _ | .bot _, _, _ | .loanMut _ _, _, _ | .borrowShr _ _, _, _ | .borrowRes _ _, _, _
   | .sym _ _, _, _ | .ignored _, _, _ => False
 
 /-- Nested shared-loan triples `(ℓ_s, p, ℓ)` of `v`: `ℓ` is a `.loanShr` strictly inside the payload of
@@ -529,7 +529,7 @@ def valShrTriples : LLBCSharp.Val → LLBCSharp.Loan → LLBC.ValHole → LLBCSh
   | .loanShr ℓ w, ℓs, p, ℓ' => (ℓs = ℓ ∧ valShrNodes w ℓ' p) ∨ valShrTriples w ℓs p ℓ'
   | .pair a b, ℓs, p, ℓ' => valShrTriples a ℓs p ℓ' ∨ valShrTriples b ℓs p ℓ'
   | .left a _, ℓs, p, ℓ' | .right a _, ℓs, p, ℓ' | .borrowMut _ a, ℓs, p, ℓ' => valShrTriples a ℓs p ℓ'
-  | .lit _, _, _, _ | .bot _, _, _, _ | .loanMut _ _, _, _, _ | .borrowShr _ _, _, _, _
+  | .lit _, _, _, _ | .rawPtr _ _ _, _, _, _ | .bot _, _, _, _ | .loanMut _ _, _, _, _ | .borrowShr _ _, _, _, _
   | .borrowRes _ _, _, _, _ | .sym _ _, _, _, _ | .ignored _, _, _, _ => False
 
 /-- Nested shared-loan triples of a value list. -/
@@ -664,7 +664,7 @@ theorem valShrNodes_containsLoanShr {v : LLBCSharp.Val} {ℓ : LLBCSharp.Loan} {
   | left a τ ih | right a τ ih | borrowMut _ a ih =>
     obtain ⟨q, _, h⟩ := h
     simp [LLBCSharp.Val.containsLoanShr, ih h]
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => cases h
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => cases h
 
 theorem valShrTriples_containsLoanShr {v : LLBCSharp.Val} {ℓ_s ℓ : LLBCSharp.Loan} {p : LLBC.ValHole}
     (h : valShrTriples v ℓ_s p ℓ) :
@@ -685,7 +685,7 @@ theorem valShrTriples_containsLoanShr {v : LLBCSharp.Val} {ℓ_s ℓ : LLBCSharp
   | left a τ ih | right a τ ih | borrowMut _ a ih =>
     obtain ⟨h₁, h₂⟩ := ih h
     exact ⟨by simp [LLBCSharp.Val.containsLoanShr, h₁], by simp [LLBCSharp.Val.containsLoanShr, h₂]⟩
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => cases h
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => cases h
 
 /-- Every lookup-witnessed `.loanShr` node is a `valShrNodes` node. -/
 theorem valShrNodes_of_lookup {x : LLBCSharp.Val} {ℓ : LLBCSharp.Loan} :
@@ -879,7 +879,7 @@ theorem ShrSkelLe.substSym {σ : SymId} {w : LLBCSharp.Val} (hw : valHasNoLoanSh
     split
     · exact ShrSkelLe.of_noLoanShr hw
     · exact ShrSkelLe.refl _
-  | lit _ | bot _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ =>
     simp only [LLBCSharp.Val.substSym]; exact ShrSkelLe.refl _
   | left a τ ih | right a τ ih | borrowMut _ a ih =>
     simp only [LLBCSharp.Val.substSym]
@@ -912,7 +912,7 @@ theorem valShrNodes_substLoan {ℓ_new ℓ_old : LLBCSharp.Loan} :
     ∀ (v : LLBCSharp.Val) {ℓ : LLBCSharp.Loan} {p : LLBC.ValHole},
       valShrNodes (v.substLoan ℓ_new ℓ_old) ℓ p →
         ∃ ℓ₀, valShrNodes v ℓ₀ p ∧ ℓ = (if ℓ₀ == ℓ_old then ℓ_new else ℓ₀)
-  | .lit _, _, _, h | .bot _, _, _, h | .sym _ _, _, _, h | .ignored _, _, _, h
+  | .lit _, _, _, h | .rawPtr _ _ _, _, _, h | .bot _, _, _, h | .sym _ _, _, _, h | .ignored _, _, _, h
   | .loanMut _ _, _, _, h | .borrowShr _ _, _, _, h | .borrowRes _ _, _, _, h => by
     simp [LLBCSharp.Val.substLoan, valShrNodes] at h
   | .left a τ, ℓ, p, h => by
@@ -944,7 +944,7 @@ theorem valShrTriples_substLoan {ℓ_new ℓ_old : LLBCSharp.Loan} :
       valShrTriples (v.substLoan ℓ_new ℓ_old) ℓs p ℓ →
         ∃ ℓs₀ ℓ₀, valShrTriples v ℓs₀ p ℓ₀ ∧
           ℓs = (if ℓs₀ == ℓ_old then ℓ_new else ℓs₀) ∧ ℓ = (if ℓ₀ == ℓ_old then ℓ_new else ℓ₀)
-  | .lit _, _, _, _, h | .bot _, _, _, _, h | .sym _ _, _, _, _, h | .ignored _, _, _, _, h
+  | .lit _, _, _, _, h | .rawPtr _ _ _, _, _, _, h | .bot _, _, _, _, h | .sym _ _, _, _, _, h | .ignored _, _, _, _, h
   | .loanMut _ _, _, _, _, h | .borrowShr _ _, _, _, _, h | .borrowRes _ _, _, _, _, h => by
     simp [LLBCSharp.Val.substLoan, valShrTriples] at h
   | .left a τ, _, _, _, h | .right a τ, _, _, _, h | .borrowMut _ a, _, _, _, h => by
@@ -1078,7 +1078,7 @@ def valNoNestedLoanShr : LLBCSharp.Val → Bool
   | .loanShr _ v => valHasNoLoanShr v
   | .left v _ | .right v _ | .borrowMut _ v => valNoNestedLoanShr v
   | .pair v₀ v₁ => valNoNestedLoanShr v₀ && valNoNestedLoanShr v₁
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => Bool.true
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => Bool.true
 
 theorem valNoNestedLoanShr_of_valHasNoLoanShr {v : LLBCSharp.Val} (h : valHasNoLoanShr v = Bool.true) :
     valNoNestedLoanShr v = Bool.true := by
@@ -1099,7 +1099,7 @@ theorem valShrTriples_false_of_noNested {v : LLBCSharp.Val} (h : valNoNestedLoan
     · exact ihb h.2 hT
   | left a τ ih | right a τ ih | borrowMut _ a ih =>
     simp only [valNoNestedLoanShr] at h; exact ih h
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     intro hT; cases hT
 
 theorem TriplesAddrAgree.of_noNested {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx}
@@ -1271,7 +1271,7 @@ theorem OwnShrPayload.addrAgree {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} 
       NodesAddrAgree L a w_llbc.stripShrLoans (valShrNodes w) ∗ TriplesAddrAgree L S (valShrTriples w) := by
   intro w
   induction w with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     intro q_amb a f_bor f_loan w_llbc hv
     iintro _
     isplitl []
@@ -1395,7 +1395,7 @@ theorem OwnValLoanFrac.triplesAgree {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrC
     OwnValLoanFrac (GF := GF) L S ρ f_bor f_loan v v_llbc hv ⊢ TriplesAddrAgree L S (valShrTriples v) := by
   intro v
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     intro f_bor f_loan v_llbc hv
     iintro _
     iapply (TriplesAddrAgree.of_empty (fun _ _ _ h => h.elim))
@@ -1856,24 +1856,27 @@ def InterpAbs (E : CoPset) (prog_hllc : HLLC.Prog)
     (f_out : FracMap) : IProp GF :=
   iprop(
     ⌜(∃ x body, v_back = .lam x body) ∧
-      (∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ) ∧
-      (A.numBorrowsMut = 0 → A.numLoansMut = 0 ∧
-        ∀ (Ψ : HLLC.Iris.Post GF),
-          HLLC.Iris.wpM E prog_hllc (.app (.val v_back) (.val (mkTupleVal []))) Ψ =
-            iprop(|={E}=> Ψ (.val (mkTupleVal []))))⌝ ∗
-    (∀ (loanHVs : List HLLC.Val) (Ψ : HLLC.Iris.Post GF) (ls_in : List LLBCSharp.Loan),
-      ⌜loanHVs.length = A.numLoansMut ∧
-        ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
-      HLLC.Iris.wpM E prog_hllc (.app (.val v_back) (.val (mkTupleVal loanHVs))) Ψ -∗
-      absMutLoanInputs L (regionAbsLoanMutTys A) loanHVs -∗
-      shrTokBag L S q_req ls_in -∗
-      rawShrTokBag rawHeld ={E}=∗
-        ∃ (retHVs : List HLLC.Val) (ls_out : List LLBCSharp.Loan),
-          ⌜retHVs.length = A.numBorrowsMut ∧
-            ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
-          Ψ (.val (mkTupleVal retHVs)) ∗
-          absMutBorrowOutputs L (regionAbsBorrowMutTys A) retHVs ∗
-          shrTokBag L S f_out ls_out))
+      (∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ)⌝ ∗
+    ((∀ (ls_in : List LLBCSharp.Loan),
+        ⌜ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
+        shrTokBag L S q_req ls_in -∗
+        rawShrTokBag rawHeld ={E}=∗
+          ∃ (ls_out : List LLBCSharp.Loan),
+            ⌜ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
+            shrTokBag L S f_out ls_out) ∧
+     (∀ (loanHVs : List HLLC.Val) (Ψ : HLLC.Iris.Post GF) (ls_in : List LLBCSharp.Loan),
+        ⌜loanHVs.length = A.numLoansMut ∧
+          ls_in.Nodup ∧ (∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in)⌝ -∗
+        HLLC.Iris.wpM E prog_hllc (.app (.val v_back) (.val (mkTupleVal loanHVs))) Ψ -∗
+        absMutLoanInputs L (regionAbsLoanMutTys A) loanHVs -∗
+        shrTokBag L S q_req ls_in -∗
+        rawShrTokBag rawHeld ={E}=∗
+          ∃ (retHVs : List HLLC.Val) (ls_out : List LLBCSharp.Loan),
+            ⌜retHVs.length = A.numBorrowsMut ∧
+              ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
+            Ψ (.val (mkTupleVal retHVs)) ∗
+            absMutBorrowOutputs L (regionAbsBorrowMutTys A) retHVs ∗
+            shrTokBag L S f_out ls_out)))
 
 /-- Construct `InterpAbs` from the deterministic existential shape where `v_back` evaluates
     purely to `mkTupleVal retHVs` without preconditions. -/
@@ -1884,10 +1887,7 @@ theorem InterpAbs.of_det {E : CoPset} {prog_hllc : HLLC.Prog}
     {f_out : FracMap}
     (hlam : ∃ x body, v_back = .lam x body := by exact ⟨_, _, rfl⟩)
     (hfout : ∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ)
-    (hzero : A.numBorrowsMut = 0 → A.numLoansMut = 0 ∧
-      ∀ (Ψ : HLLC.Iris.Post GF),
-        HLLC.Iris.wpM E prog_hllc (.app (.val v_back) (.val (mkTupleVal []))) Ψ =
-          iprop(|={E}=> Ψ (.val (mkTupleVal [])))) :
+    (hshr_rel : A.numLoansMut = 0 ∨ f_out = FracMap.empty) :
     iprop(∀ (loanHVs : List HLLC.Val),
       ⌜loanHVs.length = A.numLoansMut⌝ -∗
       ∃ (retHVs : List HLLC.Val),
@@ -1907,16 +1907,35 @@ theorem InterpAbs.of_det {E : CoPset} {prog_hllc : HLLC.Prog}
       InterpAbs E prog_hllc L S A v_back q_req rawHeld f_out := by
   dsimp only [InterpAbs]
   iintro Hfun
-  isplitl []; · ipureintro; exact ⟨hlam, hfout, hzero⟩
-  iintro %loanHVs %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩ Hwp Hmut Hshr Hraw
-  icases Hfun $$ %loanHVs %hlen with ⟨%retHVs, ⟨%hlen_ret, %hwp⟩, Hvs⟩
-  irevert Hwp; rw [hwp Ψ]; iintro Hwp
-  imod Hwp with HΨ
-  imod Hvs $$ %ls_in %⟨hnodup, hcov⟩ Hmut Hshr Hraw with ⟨%ls_out, %hls_out, Hout, Hshr_out⟩
-  imodintro
-  iexists retHVs, ls_out
-  isplitl []; · ipureintro; exact ⟨hlen_ret, hls_out⟩
-  iframe HΨ Hout Hshr_out
+  isplitl []; · ipureintro; exact ⟨hlam, hfout⟩
+  isplit
+  · iintro %ls_in ⟨%hnodup, %hcov⟩ Hshr Hraw
+    rcases hshr_rel with hnl | hf_emp
+    · have hslots : regionAbsLoanMutTys A = [] :=
+        List.eq_nil_of_length_eq_zero ((regionAbsLoanMutTys_length A).trans hnl)
+      icases Hfun $$ %([] : List HLLC.Val) %hnl.symm with ⟨%retHVs, _, Hvs⟩
+      ihave Hmut : absMutLoanInputs (GF := GF) L (regionAbsLoanMutTys A) [] $$ []
+      · rw [hslots]; dsimp only [absMutLoanInputs]; ipureintro; trivial
+      imod Hvs $$ %ls_in %⟨hnodup, hcov⟩ Hmut Hshr Hraw with ⟨%ls_out, %hls_out, _, Hshr_out⟩
+      imodintro
+      iexists ls_out
+      isplitl []; · ipureintro; exact hls_out
+      iexact Hshr_out
+    · rw [hf_emp]
+      imodintro
+      iexists []
+      isplitl []
+      · ipureintro; exact ⟨List.nodup_nil, fun ℓ hs => by simp [FracMap.empty] at hs⟩
+      · iapply shrTokBag_empty
+  · iintro %loanHVs %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩ Hwp Hmut Hshr Hraw
+    icases Hfun $$ %loanHVs %hlen with ⟨%retHVs, ⟨%hlen_ret, %hwp⟩, Hvs⟩
+    irevert Hwp; rw [hwp Ψ]; iintro Hwp
+    imod Hwp with HΨ
+    imod Hvs $$ %ls_in %⟨hnodup, hcov⟩ Hmut Hshr Hraw with ⟨%ls_out, %hls_out, Hout, Hshr_out⟩
+    imodintro
+    iexists retHVs, ls_out
+    isplitl []; · ipureintro; exact ⟨hlen_ret, hls_out⟩
+    iframe HΨ Hout Hshr_out
 
 /-- Ownership entry for an active region abstraction `A ∈ Ω.abs`, pairing `ρ[backVar A.absId]`
     and `rawShrTokBag rawHeld` (for already-ended shared-loan tokens) with `InterpAbs`, together
@@ -2042,33 +2061,49 @@ theorem InterpAbs.congr_loanMap {E : CoPset} {prog_hllc : HLLC.Prog}
     InterpAbs (GF := GF) E prog_hllc L S A v_back q_req rawHeld f_out ⊢
       InterpAbs E prog_hllc L' S A v_back q_req rawHeld f_out := by
   dsimp only [InterpAbs]
-  iintro ⟨⟨%hlam, %hfout, %hzero⟩, Hfun⟩
-  isplitl []; · ipureintro; exact ⟨hlam, hfout, hzero⟩
-  iintro %loanHVs %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩ Hwp Hmut Hshr Hraw
-  have Hmut' : absMutLoanInputs (GF := GF) L' (regionAbsLoanMutTys A) loanHVs ⊢
-      absMutLoanInputs L (regionAbsLoanMutTys A) loanHVs :=
-    absMutLoanInputs_congr_loanMap fun p hp =>
-      (hL p.1 (mem_regionAbsLoanMutTys_containsLoan hp)).symm
-  have Hshr' : shrTokBag (GF := GF) L' S q_req ls_in ⊢ shrTokBag L S q_req ls_in :=
-    shrTokBag_congr_loanMap fun ℓ _ hsome =>
-      hL ℓ (LLBCSharp.RegionAbs.containsLoan_of_containsLoanShr (hq ℓ hsome))
-  ihave Hmut0 := Hmut' $$ Hmut
-  ihave Hshr0 := Hshr' $$ Hshr
-  imod Hfun $$ %loanHVs %Ψ %ls_in %⟨hlen, hnodup, hcov⟩ Hwp Hmut0 Hshr0 Hraw with
-    ⟨%retHVs, %ls_out, ⟨%hret, %hnodup_out, %hcov_out⟩, HΨ, Hout, Hshr_out⟩
-  imodintro
-  iexists retHVs, ls_out
-  isplitl []; · ipureintro; exact ⟨hret, hnodup_out, hcov_out⟩
-  have Hout' : absMutBorrowOutputs (GF := GF) L (regionAbsBorrowMutTys A) retHVs ⊢
-      absMutBorrowOutputs L' (regionAbsBorrowMutTys A) retHVs :=
-    absMutBorrowOutputs_congr_loanMap fun p hp =>
-      hL p.1 (mem_regionAbsBorrowMutTys_containsLoan hp)
-  have Hshrout' : shrTokBag (GF := GF) L S f_out ls_out ⊢ shrTokBag L' S f_out ls_out :=
-    shrTokBag_congr_loanMap fun ℓ _ hsome =>
-      (hL ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
-  iframe HΨ
-  isplitl [Hout]; · iapply Hout'; iexact Hout
-  · iapply Hshrout'; iexact Hshr_out
+  iintro ⟨⟨%hlam, %hfout⟩, Hboth⟩
+  isplitl []; · ipureintro; exact ⟨hlam, hfout⟩
+  isplit
+  · icases BI.and_elim_l $$ Hboth with Hrel
+    iintro %ls_in ⟨%hnodup, %hcov⟩ Hshr Hraw
+    have Hshr' : shrTokBag (GF := GF) L' S q_req ls_in ⊢ shrTokBag L S q_req ls_in :=
+      shrTokBag_congr_loanMap fun ℓ _ hsome =>
+        hL ℓ (LLBCSharp.RegionAbs.containsLoan_of_containsLoanShr (hq ℓ hsome))
+    ihave Hshr0 := Hshr' $$ Hshr
+    imod Hrel $$ %ls_in %⟨hnodup, hcov⟩ Hshr0 Hraw with ⟨%ls_out, %hls_out, Hshr_out⟩
+    imodintro
+    iexists ls_out
+    isplitl []; · ipureintro; exact hls_out
+    have Hshrout' : shrTokBag (GF := GF) L S f_out ls_out ⊢ shrTokBag L' S f_out ls_out :=
+      shrTokBag_congr_loanMap fun ℓ _ hsome =>
+        (hL ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
+    iapply Hshrout'; iexact Hshr_out
+  · icases BI.and_elim_r $$ Hboth with Hfun
+    iintro %loanHVs %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩ Hwp Hmut Hshr Hraw
+    have Hmut' : absMutLoanInputs (GF := GF) L' (regionAbsLoanMutTys A) loanHVs ⊢
+        absMutLoanInputs L (regionAbsLoanMutTys A) loanHVs :=
+      absMutLoanInputs_congr_loanMap fun p hp =>
+        (hL p.1 (mem_regionAbsLoanMutTys_containsLoan hp)).symm
+    have Hshr' : shrTokBag (GF := GF) L' S q_req ls_in ⊢ shrTokBag L S q_req ls_in :=
+      shrTokBag_congr_loanMap fun ℓ _ hsome =>
+        hL ℓ (LLBCSharp.RegionAbs.containsLoan_of_containsLoanShr (hq ℓ hsome))
+    ihave Hmut0 := Hmut' $$ Hmut
+    ihave Hshr0 := Hshr' $$ Hshr
+    imod Hfun $$ %loanHVs %Ψ %ls_in %⟨hlen, hnodup, hcov⟩ Hwp Hmut0 Hshr0 Hraw with
+      ⟨%retHVs, %ls_out, ⟨%hret, %hnodup_out, %hcov_out⟩, HΨ, Hout, Hshr_out⟩
+    imodintro
+    iexists retHVs, ls_out
+    isplitl []; · ipureintro; exact ⟨hret, hnodup_out, hcov_out⟩
+    have Hout' : absMutBorrowOutputs (GF := GF) L (regionAbsBorrowMutTys A) retHVs ⊢
+        absMutBorrowOutputs L' (regionAbsBorrowMutTys A) retHVs :=
+      absMutBorrowOutputs_congr_loanMap fun p hp =>
+        hL p.1 (mem_regionAbsBorrowMutTys_containsLoan hp)
+    have Hshrout' : shrTokBag (GF := GF) L S f_out ls_out ⊢ shrTokBag L' S f_out ls_out :=
+      shrTokBag_congr_loanMap fun ℓ _ hsome =>
+        (hL ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
+    iframe HΨ
+    isplitl [Hout]; · iapply Hout'; iexact Hout
+    · iapply Hshrout'; iexact Hshr_out
 
 theorem InterpAbs.congr_shrCtx {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : LLBCSharp.Loan → LLBC.Loan} {S S' : ShrCtx}
@@ -2079,23 +2114,39 @@ theorem InterpAbs.congr_shrCtx {E : CoPset} {prog_hllc : HLLC.Prog}
     InterpAbs (GF := GF) E prog_hllc L S A v_back q_req rawHeld f_out ⊢
       InterpAbs E prog_hllc L S' A v_back q_req rawHeld f_out := by
   dsimp only [InterpAbs]
-  iintro ⟨⟨%hlam, %hfout, %hzero⟩, Hfun⟩
-  isplitl []; · ipureintro; exact ⟨hlam, hfout, hzero⟩
-  iintro %loanHVs %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩ Hwp Hmut Hshr Hraw
-  have Hshr' : shrTokBag (GF := GF) L S' q_req ls_in ⊢ shrTokBag L S q_req ls_in :=
-    shrTokBag_congr_shrCtx fun ℓ _ hsome =>
-      hS ℓ (LLBCSharp.RegionAbs.containsLoan_of_containsLoanShr (hq ℓ hsome))
-  ihave Hshr0 := Hshr' $$ Hshr
-  imod Hfun $$ %loanHVs %Ψ %ls_in %⟨hlen, hnodup, hcov⟩ Hwp Hmut Hshr0 Hraw with
-    ⟨%retHVs, %ls_out, ⟨%hret, %hnodup_out, %hcov_out⟩, HΨ, Hout, Hshr_out⟩
-  imodintro
-  iexists retHVs, ls_out
-  isplitl []; · ipureintro; exact ⟨hret, hnodup_out, hcov_out⟩
-  have Hshrout' : shrTokBag (GF := GF) L S f_out ls_out ⊢ shrTokBag L S' f_out ls_out :=
-    shrTokBag_congr_shrCtx fun ℓ _ hsome =>
-      (hS ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
-  iframe HΨ Hout
-  iapply Hshrout'; iexact Hshr_out
+  iintro ⟨⟨%hlam, %hfout⟩, Hboth⟩
+  isplitl []; · ipureintro; exact ⟨hlam, hfout⟩
+  isplit
+  · icases BI.and_elim_l $$ Hboth with Hrel
+    iintro %ls_in ⟨%hnodup, %hcov⟩ Hshr Hraw
+    have Hshr' : shrTokBag (GF := GF) L S' q_req ls_in ⊢ shrTokBag L S q_req ls_in :=
+      shrTokBag_congr_shrCtx fun ℓ _ hsome =>
+        hS ℓ (LLBCSharp.RegionAbs.containsLoan_of_containsLoanShr (hq ℓ hsome))
+    ihave Hshr0 := Hshr' $$ Hshr
+    imod Hrel $$ %ls_in %⟨hnodup, hcov⟩ Hshr0 Hraw with ⟨%ls_out, %hls_out, Hshr_out⟩
+    imodintro
+    iexists ls_out
+    isplitl []; · ipureintro; exact hls_out
+    have Hshrout' : shrTokBag (GF := GF) L S f_out ls_out ⊢ shrTokBag L S' f_out ls_out :=
+      shrTokBag_congr_shrCtx fun ℓ _ hsome =>
+        (hS ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
+    iapply Hshrout'; iexact Hshr_out
+  · icases BI.and_elim_r $$ Hboth with Hfun
+    iintro %loanHVs %Ψ %ls_in ⟨%hlen, %hnodup, %hcov⟩ Hwp Hmut Hshr Hraw
+    have Hshr' : shrTokBag (GF := GF) L S' q_req ls_in ⊢ shrTokBag L S q_req ls_in :=
+      shrTokBag_congr_shrCtx fun ℓ _ hsome =>
+        hS ℓ (LLBCSharp.RegionAbs.containsLoan_of_containsLoanShr (hq ℓ hsome))
+    ihave Hshr0 := Hshr' $$ Hshr
+    imod Hfun $$ %loanHVs %Ψ %ls_in %⟨hlen, hnodup, hcov⟩ Hwp Hmut Hshr0 Hraw with
+      ⟨%retHVs, %ls_out, ⟨%hret, %hnodup_out, %hcov_out⟩, HΨ, Hout, Hshr_out⟩
+    imodintro
+    iexists retHVs, ls_out
+    isplitl []; · ipureintro; exact ⟨hret, hnodup_out, hcov_out⟩
+    have Hshrout' : shrTokBag (GF := GF) L S f_out ls_out ⊢ shrTokBag L S' f_out ls_out :=
+      shrTokBag_congr_shrCtx fun ℓ _ hsome =>
+        (hS ℓ (regionAbs_containsLoan_of_containsBorrowShrRes (by rw [← hfout]; exact hsome))).symm
+    iframe HΨ Hout
+    iapply Hshrout'; iexact Hshr_out
 
 theorem InterpAbs.congr_abs {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx}
@@ -2112,10 +2163,10 @@ theorem InterpAbs.congr_abs {E : CoPset} {prog_hllc : HLLC.Prog}
     rw [← regionAbsBorrowMutTys_length A', hbor, regionAbsBorrowMutTys_length A]
   dsimp only [InterpAbs]
   rw [hmut, hbor, hmut_len, hbor_len]
-  iintro ⟨⟨%hlam, %hfout, %hzero⟩, Hfun⟩
+  iintro ⟨⟨%hlam, %hfout⟩, Hboth⟩
   isplitl []
-  · ipureintro; refine ⟨hlam, fun ℓ => by rw [hfout, hbshr], hzero⟩
-  · iexact Hfun
+  · ipureintro; refine ⟨hlam, fun ℓ => by rw [hfout, hbshr]⟩
+  · iexact Hboth
 
 theorem InterpAbs.move_req_to_rawHeld {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx}
@@ -2138,47 +2189,65 @@ theorem InterpAbs.move_req_to_rawHeld {E : CoPset} {prog_hllc : HLLC.Prog}
   iintro Hinterp
   ihave Hinterp' := InterpAbs.congr_abs (GF := GF) hmut hbor hbshr $$ Hinterp
   dsimp only [InterpAbs]
-  icases Hinterp' with ⟨⟨%hlam, %hfout, %hzero⟩, Hfun⟩
-  isplitl []; · ipureintro; exact ⟨hlam, hfout, hzero⟩
-  iintro %loanHVs %Ψ %ls_in' ⟨%hlen, %hnodup', %hcov'⟩ Hwp Hmut Hshr' Hraw'
-  dsimp only [rawShrTokBag, rawShrTok]
-  icases Hraw' with ⟨⟨%a_pl, Hshr_tok, #Haddr_tok⟩, Hraw⟩
-  have hnodup : (ℓ :: ls_in'.erase ℓ).Nodup := by
-    by_cases hmem : ℓ ∈ ls_in'
-    · exact (List.perm_cons_erase hmem).nodup_iff.mp hnodup'
-    · exact List.nodup_cons.mpr ⟨fun hin => hmem (List.mem_of_mem_erase hin), hnodup'.erase ℓ⟩
-  have hcov : ∀ ℓ', (q_req ℓ').isSome = Bool.true → ℓ' ∈ ℓ :: ls_in'.erase ℓ := by
-    intro ℓ' hs
-    by_cases h : ℓ' = ℓ
-    · subst h; exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ ((List.mem_erase_of_ne h).mpr (hcov' ℓ' (by simpa [q_req', h] using hs)))
-  have Hsngl : shrTokBag (GF := GF) L S (FracMap.single ℓ q) [ℓ] ⊢
-      shrTokBag L S (FracMap.single ℓ q) (ℓ :: ls_in'.erase ℓ) :=
-    (shrTokBag_relist (L := L) (S := S) (f := FracMap.single ℓ q)
-      (by simp : ([ℓ] : List LLBCSharp.Loan).Nodup) hnodup
-      (fun ℓ' hs => by simp only [FracMap.isSome_single, beq_iff_eq] at hs; subst hs; exact List.mem_cons_self)
-      (fun ℓ' hs => by simp only [FracMap.isSome_single, beq_iff_eq] at hs; subst hs; exact List.mem_cons_self)).1
-  have Hrest : shrTokBag (GF := GF) L S q_req' ls_in' ⊢
-      shrTokBag L S q_req' (ℓ :: ls_in'.erase ℓ) :=
-    (shrTokBag_relist (L := L) (S := S) (f := q_req') hnodup' hnodup
-      hcov'
-      (fun ℓ' hs => by
-        have hne : ℓ' ≠ ℓ := fun h => by subst h; simp [q_req'] at hs
-        exact List.mem_cons_of_mem _ ((List.mem_erase_of_ne hne).mpr (hcov' ℓ' hs)))).1
-  ihave Hsngl_tok : shrTokBag (GF := GF) L S (FracMap.single ℓ q) [ℓ] $$ [Hshr_tok Haddr_tok]
-  · dsimp only [shrTokBag, optShrTok]
-    isplitl [Hshr_tok Haddr_tok]
-    · simp only [FracMap.single_apply, beq_self_eq_true, ↓reduceIte]
-      iexists a_pl, u_pl, hv_s; iframe Hshr_tok Haddr_tok; ipureintro; exact hS
-    · ipureintro; trivial
-  ihave Hs1 := Hsngl $$ Hsngl_tok
-  ihave Hs2 := Hrest $$ Hshr'
-  have Hadd_tok := (shrTokBag_add (GF := GF) L S (FracMap.single ℓ q) q_req' (ℓ :: ls_in'.erase ℓ)).mpr
-  ihave Hshr : shrTokBag (GF := GF) L S q_req (ℓ :: ls_in'.erase ℓ) $$ [Hs1 Hs2]
-  · rw [hadd]; iapply Hadd_tok; isplitl [Hs1]
-    · iexact Hs1
-    · iexact Hs2
-  iapply Hfun $$ %loanHVs %Ψ %(ℓ :: ls_in'.erase ℓ) %⟨hlen, hnodup, hcov⟩ Hwp Hmut Hshr Hraw
+  icases Hinterp' with ⟨⟨%hlam, %hfout⟩, Hboth⟩
+  isplitl []; · ipureintro; exact ⟨hlam, hfout⟩
+  have hmerge_step : ∀ (ls_in' : List LLBCSharp.Loan),
+      ls_in'.Nodup → (∀ ℓ', (q_req' ℓ').isSome = Bool.true → ℓ' ∈ ls_in') →
+      (shrTokBag (GF := GF) L S q_req' ls_in' ∗ rawShrTokBag ((L ℓ, q, u_pl) :: rawHeld)) ⊢
+        ⌜(ℓ :: ls_in'.erase ℓ).Nodup ∧
+          (∀ ℓ', (q_req ℓ').isSome = Bool.true → ℓ' ∈ ℓ :: ls_in'.erase ℓ)⌝ ∗
+        shrTokBag L S q_req (ℓ :: ls_in'.erase ℓ) ∗ rawShrTokBag rawHeld := by
+    intro ls_in' hnodup' hcov'
+    have hnodup : (ℓ :: ls_in'.erase ℓ).Nodup := by
+      by_cases hmem : ℓ ∈ ls_in'
+      · exact (List.perm_cons_erase hmem).nodup_iff.mp hnodup'
+      · exact List.nodup_cons.mpr ⟨fun hin => hmem (List.mem_of_mem_erase hin), hnodup'.erase ℓ⟩
+    have hcov : ∀ ℓ', (q_req ℓ').isSome = Bool.true → ℓ' ∈ ℓ :: ls_in'.erase ℓ := by
+      intro ℓ' hs
+      by_cases h : ℓ' = ℓ
+      · subst h; exact List.mem_cons_self
+      · exact List.mem_cons_of_mem _ ((List.mem_erase_of_ne h).mpr (hcov' ℓ' (by simpa [q_req', h] using hs)))
+    have Hsngl : shrTokBag (GF := GF) L S (FracMap.single ℓ q) [ℓ] ⊢
+        shrTokBag L S (FracMap.single ℓ q) (ℓ :: ls_in'.erase ℓ) :=
+      (shrTokBag_relist (L := L) (S := S) (f := FracMap.single ℓ q)
+        (by simp : ([ℓ] : List LLBCSharp.Loan).Nodup) hnodup
+        (fun ℓ' hs => by simp only [FracMap.isSome_single, beq_iff_eq] at hs; subst hs; exact List.mem_cons_self)
+        (fun ℓ' hs => by simp only [FracMap.isSome_single, beq_iff_eq] at hs; subst hs; exact List.mem_cons_self)).1
+    have Hrest : shrTokBag (GF := GF) L S q_req' ls_in' ⊢
+        shrTokBag L S q_req' (ℓ :: ls_in'.erase ℓ) :=
+      (shrTokBag_relist (L := L) (S := S) (f := q_req') hnodup' hnodup
+        hcov'
+        (fun ℓ' hs => by
+          have hne : ℓ' ≠ ℓ := fun h => by subst h; simp [q_req'] at hs
+          exact List.mem_cons_of_mem _ ((List.mem_erase_of_ne hne).mpr (hcov' ℓ' hs)))).1
+    dsimp only [rawShrTokBag, rawShrTok]
+    iintro ⟨Hshr', ⟨%a_pl, Hshr_tok, #Haddr_tok⟩, Hraw⟩
+    ihave Hsngl_tok : shrTokBag (GF := GF) L S (FracMap.single ℓ q) [ℓ] $$ [Hshr_tok Haddr_tok]
+    · dsimp only [shrTokBag, optShrTok]
+      isplitl [Hshr_tok Haddr_tok]
+      · simp only [FracMap.single_apply, beq_self_eq_true, ↓reduceIte]
+        iexists a_pl, u_pl, hv_s; iframe Hshr_tok Haddr_tok; ipureintro; exact hS
+      · ipureintro; trivial
+    ihave Hs1 := Hsngl $$ Hsngl_tok
+    ihave Hs2 := Hrest $$ Hshr'
+    have Hadd_tok := (shrTokBag_add (GF := GF) L S (FracMap.single ℓ q) q_req' (ℓ :: ls_in'.erase ℓ)).mpr
+    ihave Hshr : shrTokBag (GF := GF) L S q_req (ℓ :: ls_in'.erase ℓ) $$ [Hs1 Hs2]
+    · rw [hadd]; iapply Hadd_tok; isplitl [Hs1]
+      · iexact Hs1
+      · iexact Hs2
+    isplitl []; · ipureintro; exact ⟨hnodup, hcov⟩
+    iframe Hshr Hraw
+  isplit
+  · icases BI.and_elim_l $$ Hboth with Hrel
+    iintro %ls_in' ⟨%hnodup', %hcov'⟩ Hshr' Hraw'
+    icases (hmerge_step ls_in' hnodup' hcov') $$ [Hshr' Hraw'] with ⟨%hnc, Hshr, Hraw⟩
+    · iframe Hshr' Hraw'
+    iapply Hrel $$ %(ℓ :: ls_in'.erase ℓ) %hnc Hshr Hraw
+  · icases BI.and_elim_r $$ Hboth with Hfun
+    iintro %loanHVs %Ψ %ls_in' ⟨%hlen, %hnodup', %hcov'⟩ Hwp Hmut Hshr' Hraw'
+    icases (hmerge_step ls_in' hnodup' hcov') $$ [Hshr' Hraw'] with ⟨%hnc, Hshr, Hraw⟩
+    · iframe Hshr' Hraw'
+    iapply Hfun $$ %loanHVs %Ψ %(ℓ :: ls_in'.erase ℓ) %⟨hlen, hnc.1, hnc.2⟩ Hwp Hmut Hshr Hraw
 
 theorem OwnAbsEntry.congr_env {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {ρ ρ' : HLLCEnv}
@@ -2255,7 +2324,7 @@ theorem OwnAbsEntry.extract_dom {E : CoPset} {prog_hllc : HLLC.Prog}
        (∀ ℓ, (f_out ℓ).isSome = A.containsBorrowShrRes ℓ)⌝ := by
   refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
   dsimp only [OwnAbsEntry, InterpAbs]
-  iintro ⟨_, %v_back, %rawHeld, ⟨_, %hq⟩, _, ⟨⟨_, %hfout, _⟩, _⟩⟩
+  iintro ⟨_, %v_back, %rawHeld, ⟨_, %hq⟩, _, ⟨⟨_, %hfout⟩, _⟩⟩
   ipureintro; exact ⟨hq, hfout⟩
 
 theorem OwnAbsEntry.req_eq_none_of_not_containsLoanShr {E : CoPset} {prog_hllc : HLLC.Prog}
@@ -2728,32 +2797,47 @@ theorem InterpAbs.precompose_req {E : CoPset} {prog_hllc : HLLC.Prog}
     rw [← regionAbsBorrowMutTys_length A', hbor, regionAbsBorrowMutTys_length A]
   dsimp only [InterpAbs]
   rw [hmut, hbor, hmut_len, hbor_len]
-  iintro Hpre ⟨⟨%hlam, %hfout, %hzero⟩, Hfun⟩
+  iintro Hpre ⟨⟨%hlam, %hfout⟩, Hboth⟩
   isplitl []
-  · ipureintro; refine ⟨hlam, fun ℓ => by rw [hfout, hbshr], hzero⟩
-  iintro %loanHVs %Ψ %ls_in' ⟨%hlen, %hnd', %hcov'⟩ Hwp Hmut' Hshr' Hraw
-  have Hmut_c : absMutLoanInputs (GF := GF) L' (regionAbsLoanMutTys A) loanHVs ⊢
-      absMutLoanInputs L (regionAbsLoanMutTys A) loanHVs :=
-    absMutLoanInputs_congr_loanMap fun p hp => (hL_mut p hp).symm
-  ihave Hmut := Hmut_c $$ Hmut'
-  ihave Hpre_step := Hpre $$ %ls_in' %⟨hnd', hcov'⟩ Hshr'
-  imod Hpre_step with ⟨%ls_in, ⟨%hnd, %hcov⟩, Hshr⟩
-  ihave Hvs_step := Hfun $$ %loanHVs %Ψ %ls_in %⟨hlen, hnd, hcov⟩ Hwp Hmut Hshr Hraw
-  imod Hvs_step with
-    ⟨%retHVs, %ls_out, ⟨%hret, %hnodup_out, %hcov_out⟩, HΨ, Hout, Hshr_out⟩
-  imodintro
-  iexists retHVs, ls_out
-  isplitl []; · ipureintro; exact ⟨hret, hnodup_out, hcov_out⟩
-  have Hout_c : absMutBorrowOutputs (GF := GF) L (regionAbsBorrowMutTys A) retHVs ⊢
-      absMutBorrowOutputs L' (regionAbsBorrowMutTys A) retHVs :=
-    absMutBorrowOutputs_congr_loanMap hL_bor
-  have Hshr_out_L : shrTokBag (GF := GF) L S f_out ls_out ⊢ shrTokBag L' S f_out ls_out :=
-    shrTokBag_congr_loanMap fun ℓ _ hsome => (hL_out ℓ (by rw [← hfout]; exact hsome)).symm
-  have Hshr_out_S : shrTokBag (GF := GF) L' S f_out ls_out ⊢ shrTokBag L' S' f_out ls_out :=
-    shrTokBag_congr_shrCtx fun ℓ _ hsome => (hS_out ℓ (by rw [← hfout]; exact hsome)).symm
-  iframe HΨ
-  isplitl [Hout]; · iapply Hout_c $$ Hout
-  · iapply Hshr_out_S; iapply Hshr_out_L $$ Hshr_out
+  · ipureintro; refine ⟨hlam, fun ℓ => by rw [hfout, hbshr]⟩
+  isplit
+  · icases BI.and_elim_l $$ Hboth with Hrel
+    iintro %ls_in' ⟨%hnd', %hcov'⟩ Hshr' Hraw
+    ihave Hpre_step := Hpre $$ %ls_in' %⟨hnd', hcov'⟩ Hshr'
+    imod Hpre_step with ⟨%ls_in, ⟨%hnd, %hcov⟩, Hshr⟩
+    imod Hrel $$ %ls_in %⟨hnd, hcov⟩ Hshr Hraw with ⟨%ls_out, %hls_out, Hshr_out⟩
+    imodintro
+    iexists ls_out
+    isplitl []; · ipureintro; exact hls_out
+    have Hshr_out_L : shrTokBag (GF := GF) L S f_out ls_out ⊢ shrTokBag L' S f_out ls_out :=
+      shrTokBag_congr_loanMap fun ℓ _ hsome => (hL_out ℓ (by rw [← hfout]; exact hsome)).symm
+    have Hshr_out_S : shrTokBag (GF := GF) L' S f_out ls_out ⊢ shrTokBag L' S' f_out ls_out :=
+      shrTokBag_congr_shrCtx fun ℓ _ hsome => (hS_out ℓ (by rw [← hfout]; exact hsome)).symm
+    iapply Hshr_out_S; iapply Hshr_out_L $$ Hshr_out
+  · icases BI.and_elim_r $$ Hboth with Hfun
+    iintro %loanHVs %Ψ %ls_in' ⟨%hlen, %hnd', %hcov'⟩ Hwp Hmut' Hshr' Hraw
+    have Hmut_c : absMutLoanInputs (GF := GF) L' (regionAbsLoanMutTys A) loanHVs ⊢
+        absMutLoanInputs L (regionAbsLoanMutTys A) loanHVs :=
+      absMutLoanInputs_congr_loanMap fun p hp => (hL_mut p hp).symm
+    ihave Hmut := Hmut_c $$ Hmut'
+    ihave Hpre_step := Hpre $$ %ls_in' %⟨hnd', hcov'⟩ Hshr'
+    imod Hpre_step with ⟨%ls_in, ⟨%hnd, %hcov⟩, Hshr⟩
+    ihave Hvs_step := Hfun $$ %loanHVs %Ψ %ls_in %⟨hlen, hnd, hcov⟩ Hwp Hmut Hshr Hraw
+    imod Hvs_step with
+      ⟨%retHVs, %ls_out, ⟨%hret, %hnodup_out, %hcov_out⟩, HΨ, Hout, Hshr_out⟩
+    imodintro
+    iexists retHVs, ls_out
+    isplitl []; · ipureintro; exact ⟨hret, hnodup_out, hcov_out⟩
+    have Hout_c : absMutBorrowOutputs (GF := GF) L (regionAbsBorrowMutTys A) retHVs ⊢
+        absMutBorrowOutputs L' (regionAbsBorrowMutTys A) retHVs :=
+      absMutBorrowOutputs_congr_loanMap hL_bor
+    have Hshr_out_L : shrTokBag (GF := GF) L S f_out ls_out ⊢ shrTokBag L' S f_out ls_out :=
+      shrTokBag_congr_loanMap fun ℓ _ hsome => (hL_out ℓ (by rw [← hfout]; exact hsome)).symm
+    have Hshr_out_S : shrTokBag (GF := GF) L' S f_out ls_out ⊢ shrTokBag L' S' f_out ls_out :=
+      shrTokBag_congr_shrCtx fun ℓ _ hsome => (hS_out ℓ (by rw [← hfout]; exact hsome)).symm
+    iframe HΨ
+    isplitl [Hout]; · iapply Hout_c $$ Hout
+    · iapply Hshr_out_S; iapply Hshr_out_L $$ Hshr_out
 
 /-- General view-shift precomposition on `OwnAbsEntry` (agreement-transport form): updates
     `(L, S, q_req, A)` to `(L', S', q_req', A')` using any linear view-shift converting
@@ -2996,11 +3080,28 @@ theorem OwnAbsEntry.unfold_eval {E : CoPset} {prog_hllc : HLLC.Prog}
               absMutBorrowOutputs L (regionAbsBorrowMutTys A) retHVs ∗
               shrTokBag L S f_out ls_out) := by
   dsimp only [OwnAbsEntry, InterpAbs]
-  iintro ⟨_, %v_back, %rawHeld, ⟨%hlook, _⟩, Hraw, ⟨_, Hfun⟩⟩
+  iintro ⟨_, %v_back, %rawHeld, ⟨%hlook, _⟩, Hraw, ⟨_, Hboth⟩⟩
+  icases BI.and_elim_r $$ Hboth with Hfun
   iexists v_back
   isplitl []; · ipureintro; exact hlook
   iintro %ls_in ⟨%hnd, %hcov⟩ Hwp Hmut Hshr
   iapply Hfun $$ %loanHVs %Ψ %ls_in %⟨hlen, hnd, hcov⟩ Hwp Hmut Hshr Hraw
+
+theorem OwnAbsEntry.unfold_shr_rel {E : CoPset} {prog_hllc : HLLC.Prog}
+    {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
+    {q_req f_out : FracMap} {A : RegionAbs} :
+    OwnAbsEntry (GF := GF) E prog_hllc L S ρ q_req f_out A ⊢
+      ∀ ls_in,
+        ⌜ls_in.Nodup ∧ ∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in⌝ -∗
+        shrTokBag L S q_req ls_in ={E}=∗
+          ∃ (ls_out : List LLBCSharp.Loan),
+            ⌜ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
+            shrTokBag L S f_out ls_out := by
+  dsimp only [OwnAbsEntry, InterpAbs]
+  iintro ⟨_, %v_back, %rawHeld, _, Hraw, ⟨_, Hboth⟩⟩
+  icases BI.and_elim_l $$ Hboth with Hrel
+  iintro %ls_in ⟨%hnd, %hcov⟩ Hshr
+  iapply Hrel $$ %ls_in %⟨hnd, hcov⟩ Hshr Hraw
 
 theorem OwnAbsEntry.addrAgree {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
@@ -3072,7 +3173,7 @@ theorem containsBorrowShrRes_of_val_findSharedLoan? {v w : LLBCSharp.Val} {ℓ �
     | none => rw [h₀] at hf; simp [LLBCSharp.Val.containsBorrowShrRes, ih₁ hf]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [LLBCSharp.Val.containsBorrowShrRes] using ih (by simpa [LLBCSharp.Val.findSharedLoan?] using hf)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [LLBCSharp.Val.findSharedLoan?] at hf
 
 theorem containsBorrowShrRes_of_findSharedLoanVal? {Ω : State} {w : LLBCSharp.Val} {ℓ ℓ' : LLBCSharp.Loan}
@@ -3109,7 +3210,7 @@ theorem containsSym_of_val_findSharedLoan? {v w : LLBCSharp.Val} {ℓ : LLBCShar
     | none => rw [h₀] at hf; simp [LLBCSharp.Val.containsSym, ih₁ hf]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [LLBCSharp.Val.containsSym] using ih (by simpa [LLBCSharp.Val.findSharedLoan?] using hf)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [LLBCSharp.Val.findSharedLoan?] at hf
 
 theorem not_freshSym_of_findSharedLoanVal? {Ω : State} {w : LLBCSharp.Val} {ℓ : LLBCSharp.Loan} {σ : SymId}
@@ -3150,7 +3251,7 @@ theorem containsLoan_of_val_findSharedLoan? {v w : LLBCSharp.Val} {ℓ ℓ' : LL
     simpa [LLBCSharp.Val.containsLoan] using ih (by simpa [LLBCSharp.Val.findSharedLoan?] using hf)
   | borrowMut _ _ ih =>
     simp [LLBCSharp.Val.containsLoan, ih (by simpa [LLBCSharp.Val.findSharedLoan?] using hf)]
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [LLBCSharp.Val.findSharedLoan?] at hf
 
 theorem containsLoan_of_findSharedLoanVal? {Ω : State} {w : LLBCSharp.Val} {ℓ ℓ' : LLBCSharp.Loan}
@@ -3178,6 +3279,7 @@ theorem evalVal_congr_findSharedLoanVal? {Ω Ω' : State} {ρ : HLLCEnv}
     LLBCSharp.EvalVal Ω' ρ w hv? := by
   induction heval with
   | lit l => exact .lit l
+  | rawPtr bi off τ => exact .rawPtr bi off τ
   | sym σ τ => exact .sym σ τ
   | pair _ _ ih₀ ih₁ =>
     exact .pair
@@ -4446,7 +4548,7 @@ theorem bigSepL_OwnAbsEntry_frac_none {E : CoPset} {prog_hllc : HLLC.Prog}
     have hnone : OwnAbsEntry (GF := GF) E prog_hllc L S ρ (fracsReq A.absId) (fracsOut A.absId) A ⊢
         ⌜fracsOut A.absId ℓ = none⌝ := by
       unfold OwnAbsEntry InterpAbs
-      iintro ⟨_, %v_back, %rawHeld, _, _, ⟨_, %hfout, _⟩, _⟩
+      iintro ⟨_, %v_back, %rawHeld, _, _, ⟨_, %hfout⟩, _⟩
       ipureintro
       have hfs := hfout ℓ
       rw [hnot A (List.mem_of_getElem? hget)] at hfs

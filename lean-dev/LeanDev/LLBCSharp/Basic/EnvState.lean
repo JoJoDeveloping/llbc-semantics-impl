@@ -210,6 +210,7 @@ def eraseTySharp : Ty → HLLC.Ty
   | .sum τ₀ τ₁ => .sum (eraseTySharp τ₀) (eraseTySharp τ₁)
   | .ref _ τ => eraseTySharp τ
   | .refMut _ τ => eraseTySharp τ
+  | .rawPtr τ => .rawPtr (eraseTySharp τ)
 
 @[simp]
 theorem eraseTySharp_eraseRegions (τ : Ty) :
@@ -228,6 +229,7 @@ def defaultHLLCVal : Ty → HLLC.Val
   | .pair τ₀ τ₁ => .pair (defaultHLLCVal τ₀) (defaultHLLCVal τ₁)
   | .sum τ₀ _ => .inl (defaultHLLCVal τ₀)
   | .ref _ τ | .refMut _ τ => defaultHLLCVal τ
+  | .rawPtr _ => .rawPtr 0 0
 
 /-- Canonical default HLLC value of an HLLC type `τ`. -/
 def defaultValOfHLLCTy : HLLC.Ty → HLLC.Val
@@ -237,6 +239,7 @@ def defaultValOfHLLCTy : HLLC.Ty → HLLC.Val
   | .pair τ₀ τ₁ => .pair (defaultValOfHLLCTy τ₀) (defaultValOfHLLCTy τ₁)
   | .sum τ₀ _ => .inl (defaultValOfHLLCTy τ₀)
   | .fn _ τ_ret => .lam (tmpVar 0) (.val (defaultValOfHLLCTy τ_ret))
+  | .rawPtr _ => .rawPtr 0 0
 
 /-- Look up an HLLC expression for a typed loan `(ℓ, τ)` in `table`, falling back to `defaultValOfHLLCTy τ`. -/
 def lookupLoanExpr (table : List ((Loan × HLLC.Ty) × HLLC.Expr)) (p : Loan × HLLC.Ty) : HLLC.Expr :=
@@ -250,28 +253,28 @@ def lookupLoanVarExpr (table : List ((Loan × HLLC.Ty) × Var)) (p : Loan × HLL
 
 /-- Ordered list of active mutable loan IDs inside an LLBC# value. -/
 def Val.activeLoansMut : Val → List Loan
-  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.activeLoansMut
   | .pair v₀ v₁ => v₀.activeLoansMut ++ v₁.activeLoansMut
   | .loanMut ℓ _ => [ℓ]
 
 /-- Ordered list of active mutable `(Loan, HLLC.Ty)` pairs inside an LLBC# value. -/
 def Val.activeLoansMutTyped : Val → List (Loan × HLLC.Ty)
-  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.activeLoansMutTyped
   | .pair v₀ v₁ => v₀.activeLoansMutTyped ++ v₁.activeLoansMutTyped
   | .loanMut ℓ τ => [(ℓ, eraseTySharp τ)]
 
 /-- Ordered list of active mutable borrow `(Loan, Val)` pairs inside an LLBC# value. -/
 def Val.activeBorrowsMut : Val → List (Loan × Val)
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
   | .left v _ | .right v _ | .loanShr _ v => v.activeBorrowsMut
   | .pair v₀ v₁ => v₀.activeBorrowsMut ++ v₁.activeBorrowsMut
   | .borrowMut ℓ v => [(ℓ, v)]
 
 /-- Ordered list of active mutable borrow `(Loan, HLLC.Ty)` pairs inside an LLBC# value. -/
 def Val.activeBorrowsMutTyped : Val → List (Loan × HLLC.Ty)
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
   | .left v _ | .right v _ | .loanShr _ v => v.activeBorrowsMutTyped
   | .pair v₀ v₁ => v₀.activeBorrowsMutTyped ++ v₁.activeBorrowsMutTyped
   | .borrowMut ℓ v => [(ℓ, eraseTySharp v.ty)]
@@ -461,7 +464,7 @@ theorem Val.containsSym_iff_mem_allSyms {v : Val} {σ : SymId} :
     simp [Val.containsSym, Val.allSyms, ih₀, ih₁]
   | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih =>
     simpa [Val.containsSym, Val.allSyms] using ih
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.containsSym, Val.allSyms]
 
 /-- All symbolic value IDs occurring inside a `RegionAbs`. -/
@@ -517,7 +520,7 @@ theorem Val.mem_allLoansShr_of_findSharedLoan? {v w : Val} {ℓ : Loan}
       simp [Val.allLoansShr, ih₁ h]
   | left v _ ih | right v _ ih | borrowMut _ v ih =>
     simpa [Val.findSharedLoan?, Val.allLoansShr] using ih h
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at h
 
 /-- All shared loan IDs occurring inside a `RegionAbs`. -/
@@ -544,7 +547,7 @@ private theorem exists_mem_of_findSome? {α β : Type} {f : α → Option β} {x
 
 /-- Whether an HLLC value contains no `.lam` closures anywhere in its tree. -/
 def hllcValHasNoLam : HLLC.Val → Bool
-  | .lit _ => true
+  | .lit _ | .rawPtr _ _ => true
   | .pair v₀ v₁ => hllcValHasNoLam v₀ && hllcValHasNoLam v₁
   | .inl v | .inr v => hllcValHasNoLam v
   | .lam _ _ => false
@@ -571,6 +574,8 @@ resolving symbolic values in `ρ`. -/
 inductive EvalVal (Ω : State) (ρ : HLLCEnv) : Val → Option HLLC.Val → Prop where
   | lit (l : Lit) :
       EvalVal Ω ρ (.lit l) (some (.lit (evalLit l)))
+  | rawPtr (bi off : Nat) (τ : Ty) :
+      EvalVal Ω ρ (.rawPtr bi off τ) (some (.rawPtr bi off))
   | sym (σ : SymId) (τ : Ty) :
       EvalVal Ω ρ (.sym σ τ) (ρ.lookup? (symVar σ))
   | pair {v₀ v₁ : Val} {hv₀? hv₁? : Option HLLC.Val}
@@ -607,7 +612,7 @@ inductive EvalVal (Ω : State) (ρ : HLLCEnv) : Val → Option HLLC.Val → Prop
 theorem EvalVal.det {Ω : State} {ρ : HLLCEnv} {v : Val} {hv₀? hv₁? : Option HLLC.Val}
     (h₀ : EvalVal Ω ρ v hv₀?) (h₁ : EvalVal Ω ρ v hv₁?) : hv₀? = hv₁? := by
   induction h₀ generalizing hv₁? with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ =>
     cases h₁; rfl
   | pair _ _ ih₀ ih₁ =>
     cases h₁ with
@@ -637,6 +642,7 @@ theorem EvalVal.exists_some_of_isPlainVal (Ω : State) {ρ : HLLCEnv} {v : Val}
     ∃ hv, EvalVal Ω ρ v (some hv) := by
   induction v with
   | lit l => exact ⟨.lit (evalLit l), .lit l⟩
+  | rawPtr bi off τ => exact ⟨.rawPtr bi off, .rawPtr bi off τ⟩
   | sym σ τ =>
     obtain ⟨hv, hlook⟩ := hsym σ (by simp [Val.allSyms])
     exact ⟨hv, hlook ▸ .sym σ τ⟩
@@ -679,6 +685,8 @@ inductive EvalValWithPrev (Ω : State) (ρ : HLLCEnv) :
     Val → Option HLLC.Val → Option HLLC.Val → Prop where
   | lit (l : Lit) (prev? : Option HLLC.Val) :
       EvalValWithPrev Ω ρ (.lit l) prev? (some (.lit (evalLit l)))
+  | rawPtr (bi off : Nat) (τ : Ty) (prev? : Option HLLC.Val) :
+      EvalValWithPrev Ω ρ (.rawPtr bi off τ) prev? (some (.rawPtr bi off))
   | sym (σ : SymId) (τ : Ty) (prev? : Option HLLC.Val) :
       EvalValWithPrev Ω ρ (.sym σ τ) prev? (ρ.lookup? (symVar σ))
   | pair {v₀ v₁ : Val} {prev? hv₀? hv₁? : Option HLLC.Val}
@@ -717,7 +725,7 @@ theorem EvalValWithPrev.det {Ω : State} {ρ : HLLCEnv} {v : Val}
     (h₀ : EvalValWithPrev Ω ρ v prev? hv₀?) (h₁ : EvalValWithPrev Ω ρ v prev? hv₁?) :
     hv₀? = hv₁? := by
   induction h₀ generalizing hv₁? with
-  | lit _ _ | sym _ _ _ | bot _ _ | loanMut _ _ _ | ignored _ _ =>
+  | lit _ _ | rawPtr _ _ _ _ | sym _ _ _ | bot _ _ | loanMut _ _ _ | ignored _ _ =>
     cases h₁; rfl
   | pair _ _ ih₀ ih₁ =>
     cases h₁ with
@@ -757,6 +765,8 @@ def evalHolePrev? (ρ : HLLCEnv) : Hole → Option HLLC.Val
 inductive EvalValDefault (Ω : State) (ρ : HLLCEnv) : Val → Option HLLC.Val → Prop where
   | lit (l : Lit) :
       EvalValDefault Ω ρ (.lit l) (some (.lit (evalLit l)))
+  | rawPtr (bi off : Nat) (τ : Ty) :
+      EvalValDefault Ω ρ (.rawPtr bi off τ) (some (.rawPtr bi off))
   | sym (σ : SymId) (τ : Ty) :
       EvalValDefault Ω ρ (.sym σ τ) (ρ.lookup? (symVar σ))
   | pair {v₀ v₁ : Val} {hv₀? hv₁? : Option HLLC.Val}
@@ -793,7 +803,7 @@ inductive EvalValDefault (Ω : State) (ρ : HLLCEnv) : Val → Option HLLC.Val �
 theorem EvalValDefault.det {Ω : State} {ρ : HLLCEnv} {v : Val} {hv₀? hv₁? : Option HLLC.Val}
     (h₀ : EvalValDefault Ω ρ v hv₀?) (h₁ : EvalValDefault Ω ρ v hv₁?) : hv₀? = hv₁? := by
   induction h₀ generalizing hv₁? with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ =>
     cases h₁; rfl
   | pair _ _ ih₀ ih₁ =>
     cases h₁ with
@@ -856,7 +866,7 @@ theorem HLLCEnv.noTmpVars_bindValSymsEnv (v : Val) (hv : HLLC.Val) {ρ : HLLCEnv
     | _ => exact ih _ h
   | borrowMut _ v ih | loanShr _ v ih =>
     exact ih hv h
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     exact h
 
 theorem HLLCEnv.noTmpVars_bindValSymsOptEnv (v : Val) (hv? : Option HLLC.Val) {ρ : HLLCEnv}
@@ -885,7 +895,7 @@ theorem HLLCEnv.lookup?_bindValSymsEnv_symVar_of_some (v : Val) (hv : HLLC.Val) 
     | inr hv' => exact ih hv' h
     | _ => exact ih _ h
   | borrowMut _ v ih | loanShr _ v ih => exact ih hv h
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact ⟨w, h⟩
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact ⟨w, h⟩
 
 theorem HLLCEnv.lookup?_bindValSymsEnv_of_mem_allSyms {v : Val} (hv : HLLC.Val) (ρ : HLLCEnv)
     {σ : SymId} (hmem : σ ∈ v.allSyms) :
@@ -915,7 +925,7 @@ theorem HLLCEnv.lookup?_bindValSymsEnv_of_mem_allSyms {v : Val} (hv : HLLC.Val) 
     | inr hv' => exact ih hv' ρ hmem
     | _ => exact ih _ ρ hmem
   | borrowMut _ v ih | loanShr _ v ih => exact ih hv ρ hmem
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.allSyms] at hmem
 
 theorem HLLCEnv.lookup?_bindValSymsEnv_backVar (v : Val) (hv : HLLC.Val) (ρ : HLLCEnv) (a : AbsId) :
@@ -936,7 +946,7 @@ theorem HLLCEnv.lookup?_bindValSymsEnv_backVar (v : Val) (hv : HLLC.Val) (ρ : H
     | inr hv' => exact ih hv' ρ
     | _ => exact ih _ ρ
   | borrowMut _ v ih | loanShr _ v ih => exact ih hv ρ
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
 
 /-- Extract the root `Ident` of a `Hole` if it is rooted at an environment identifier. -/
 def Hole.rootIdent? : Hole → Option Ident
@@ -1368,7 +1378,7 @@ private theorem val_containsSym_substSym {σ₀ σ : SymId} {w v : Val}
     · rcases ih₁ h₁ with hw | hv₁; exact .inl hw; exact .inr (.inr hv₁)
   | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih =>
     exact ih h
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.substSym, Val.containsSym] at h
 
 theorem containsSym_substSym {Ω : State} {σ₀ σ : SymId} {w : Val}
@@ -1411,7 +1421,7 @@ private theorem val_containsSym_of_findSharedLoan? {v w : Val} {ℓ : Loan} {σ 
       simp [Val.containsSym, ih₁ hfind hsym]
   | left v _ ih | right v _ ih | borrowMut _ v ih =>
     exact ih hfind hsym
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hfind
 
 theorem containsSym_of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w : Val} {σ : SymId}
@@ -1547,6 +1557,8 @@ subtrees of an LLBC# value `w`. -/
 inductive ValLiveAgree : Val → HLLC.Val → HLLC.Val → Prop where
   | lit (l : Lit) (hv : HLLC.Val) :
       ValLiveAgree (.lit l) hv hv
+  | rawPtr (bi off : Nat) (τ : Ty) (hv : HLLC.Val) :
+      ValLiveAgree (.rawPtr bi off τ) hv hv
   | sym (σ : SymId) (τ : Ty) (hv : HLLC.Val) :
       ValLiveAgree (.sym σ τ) hv hv
   | pair {v₀ v₁ : Val} {a₀ b₀ a₁ b₁ : HLLC.Val}
@@ -1579,6 +1591,7 @@ theorem ValLiveAgree.symm {w : Val} {hv₀ hv₁ : HLLC.Val}
     (h : ValLiveAgree w hv₀ hv₁) : ValLiveAgree w hv₁ hv₀ := by
   induction h with
   | lit l hv => exact .lit l hv
+  | rawPtr bi off τ hv => exact .rawPtr bi off τ hv
   | sym σ τ hv => exact .sym σ τ hv
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
   | left τ _ ih => exact .left τ ih
@@ -1596,6 +1609,7 @@ theorem ValLiveAgree.trans {w : Val} {hv₀ hv₁ hv₂ : HLLC.Val}
     ValLiveAgree w hv₀ hv₂ := by
   induction h₀₁ generalizing hv₂ with
   | lit l hv => cases h₁₂; exact .lit l hv
+  | rawPtr bi off τ hv => cases h₁₂; exact .rawPtr bi off τ hv
   | sym σ τ hv => cases h₁₂; exact .sym σ τ hv
   | pair _ _ ih₀ ih₁ => cases h₁₂ with | pair g₀ g₁ => exact .pair (ih₀ g₀) (ih₁ g₁)
   | left τ _ ih => cases h₁₂ with | left _ g => exact .left τ (ih g)
@@ -1613,6 +1627,7 @@ theorem ValLiveAgree.of_evalValWithPrev {Ω : State} {ρ : HLLCEnv} {w : Val} {h
     ValLiveAgree w hv hv := by
   induction w generalizing hv with
   | lit l => exact .lit l hv
+  | rawPtr bi off τ => exact .rawPtr bi off τ hv
   | sym σ τ => exact .sym σ τ hv
   | pair v₀ v₁ ih₀ ih₁ =>
     generalize hout : (some hv : Option HLLC.Val) = out at h
@@ -1662,6 +1677,7 @@ theorem EvalVal.congr_sym {Ω : State} {ρ₀ ρ₁ : HLLCEnv} {v : Val} {hv? : 
     EvalVal Ω ρ₁ v hv? := by
   induction heval with
   | lit l => exact .lit l
+  | rawPtr bi off τ => exact .rawPtr bi off τ
   | sym σ τ =>
     rw [hsym σ (hvin σ (by simp [Val.containsSym]))]
     exact .sym σ τ
@@ -1694,6 +1710,12 @@ theorem EvalValWithPrev.of_valLiveAgree {Ω : State} {ρ₀ ρ₁ : HLLCEnv} {w 
     | lit =>
       simp only [Option.some.injEq] at hout
       subst hout; exact .lit l _
+  | rawPtr bi off τ hv =>
+    generalize hout : (some hv : Option HLLC.Val) = out at heval
+    cases heval with
+    | rawPtr =>
+      simp only [Option.some.injEq] at hout
+      subst hout; exact .rawPtr bi off τ _
   | sym σ τ hv =>
     generalize hout : (some hv : Option HLLC.Val) = out at heval
     cases heval
@@ -1832,6 +1854,8 @@ chasing both `.borrowShr ℓ` and `.borrowRes ℓ` in `Ω`. -/
 inductive TranslateValHLLC (Ω : State) : Val → HLLC.Expr → Prop where
   | lit (l : Lit) :
       TranslateValHLLC Ω (.lit l) (.val (.lit (evalLit l)))
+  | rawPtr (bi off : Nat) (τ : Ty) :
+      TranslateValHLLC Ω (.rawPtr bi off τ) (.val (.rawPtr bi off))
   | sym (σ : SymId) (τ : Ty) :
       TranslateValHLLC Ω (.sym σ τ) (.var (symVar σ))
   | pair {v₀ v₁ : Val} {e₀ e₁ : HLLC.Expr}
@@ -1868,7 +1892,7 @@ inductive TranslateValHLLC (Ω : State) : Val → HLLC.Expr → Prop where
 theorem TranslateValHLLC.det {Ω : State} {v : Val} {e₀ e₁ : HLLC.Expr}
     (h₀ : TranslateValHLLC Ω v e₀) (h₁ : TranslateValHLLC Ω v e₁) : e₀ = e₁ := by
   induction h₀ generalizing e₁ with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ => cases h₁; rfl
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ => cases h₁; rfl
   | pair _ _ ih₀ ih₁ =>
     cases h₁ with
     | pair g₀ g₁ => rw [ih₀ g₀, ih₁ g₁]
@@ -1945,6 +1969,7 @@ theorem TranslateValHLLC.of_isPlainVal (Ω : State) {v : Val} (hplain : v.isPlai
     ∃ e, TranslateValHLLC Ω v e := by
   induction v with
   | lit l => exact ⟨_, .lit l⟩
+  | rawPtr bi off τ => exact ⟨_, .rawPtr bi off τ⟩
   | sym σ τ => exact ⟨_, .sym σ τ⟩
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.isPlainVal, Bool.and_eq_true] at hplain
@@ -1964,6 +1989,7 @@ theorem TranslateValHLLC.of_isAnonClearable (Ω : State) {v : Val} (hclear : v.i
     ∃ e, TranslateValHLLC Ω v e := by
   induction v with
   | lit l => exact ⟨_, .lit l⟩
+  | rawPtr bi off τ => exact ⟨_, .rawPtr bi off τ⟩
   | bot τ => exact ⟨_, .bot τ⟩
   | left v τ ih =>
     obtain ⟨e, he⟩ := ih hclear
@@ -2001,6 +2027,7 @@ theorem TranslateValHLLC.exists {Ω : State} (v : Val)
     ∃ e, TranslateValHLLC Ω v e := by
   induction v with
   | lit l => exact ⟨_, .lit l⟩
+  | rawPtr bi off τ => exact ⟨_, .rawPtr bi off τ⟩
   | sym σ τ => exact ⟨_, .sym σ τ⟩
   | bot τ => exact ⟨_, .bot τ⟩
   | loanMut ℓ τ => exact ⟨_, .loanMut ℓ τ⟩
@@ -2034,6 +2061,7 @@ theorem EvalVal.exists {Ω : State} (ρ : HLLCEnv) (v : Val)
     ∃ hv?, EvalVal Ω ρ v hv? := by
   induction v with
   | lit l => exact ⟨some (.lit (evalLit l)), .lit l⟩
+  | rawPtr bi off τ => exact ⟨some (.rawPtr bi off), .rawPtr bi off τ⟩
   | sym σ τ => exact ⟨ρ.lookup? (symVar σ), .sym σ τ⟩
   | bot τ => exact ⟨none, .bot τ⟩
   | loanMut ℓ τ => exact ⟨none, .loanMut ℓ τ⟩
@@ -2067,6 +2095,7 @@ theorem EvalValWithPrev.exists {Ω : State} (ρ : HLLCEnv) (v : Val) (prev? : Op
     ∃ hv?, EvalValWithPrev Ω ρ v prev? hv? := by
   induction v generalizing prev? with
   | lit l => exact ⟨some (.lit (evalLit l)), .lit l prev?⟩
+  | rawPtr bi off τ => exact ⟨some (.rawPtr bi off), .rawPtr bi off τ prev?⟩
   | sym σ τ => exact ⟨ρ.lookup? (symVar σ), .sym σ τ prev?⟩
   | bot τ => exact ⟨prev?, .bot τ prev?⟩
   | loanMut ℓ τ => exact ⟨prev?, .loanMut ℓ τ prev?⟩
@@ -2100,6 +2129,7 @@ theorem EvalValDefault.exists {Ω : State} (ρ : HLLCEnv) (v : Val)
     ∃ hv?, EvalValDefault Ω ρ v hv? := by
   induction v with
   | lit l => exact ⟨some (.lit (evalLit l)), .lit l⟩
+  | rawPtr bi off τ => exact ⟨some (.rawPtr bi off), .rawPtr bi off τ⟩
   | sym σ τ => exact ⟨ρ.lookup? (symVar σ), .sym σ τ⟩
   | bot τ => exact ⟨some (defaultHLLCVal τ), .bot τ⟩
   | loanMut ℓ τ => exact ⟨some (defaultHLLCVal τ), .loanMut ℓ τ⟩
@@ -2146,6 +2176,7 @@ theorem EvalVal.toTranslateValHLLC {Ω : State} {ρ : HLLCEnv} {v : Val} {hv? : 
     (hev : EvalVal Ω ρ v hv?) : ∃ e, TranslateValHLLC Ω v e := by
   induction hev with
   | lit l => exact ⟨_, .lit l⟩
+  | rawPtr bi off τ => exact ⟨_, .rawPtr bi off τ⟩
   | sym σ τ => exact ⟨_, .sym σ τ⟩
   | bot τ => exact ⟨_, .bot τ⟩
   | loanMut ℓ τ => exact ⟨_, .loanMut ℓ τ⟩
@@ -2162,6 +2193,7 @@ theorem EvalValDefault.toTranslateValHLLC {Ω : State} {ρ : HLLCEnv} {v : Val} 
     (hev : EvalValDefault Ω ρ v hv?) : ∃ e, TranslateValHLLC Ω v e := by
   induction hev with
   | lit l => exact ⟨_, .lit l⟩
+  | rawPtr bi off τ => exact ⟨_, .rawPtr bi off τ⟩
   | sym σ τ => exact ⟨_, .sym σ τ⟩
   | bot τ => exact ⟨_, .bot τ⟩
   | loanMut ℓ τ => exact ⟨_, .loanMut ℓ τ⟩

@@ -23,7 +23,7 @@ open LeanDev.HLLC.Iris
 theorem activeLoansMutTyped_length (v : Val) :
     v.activeLoansMutTyped.length = v.activeLoansMut.length := by
   induction v with
-  | lit _ | sym _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
   | loanMut _ _ => rfl
   | pair _ _ ih₀ ih₁ =>
     simp [Val.activeLoansMutTyped, Val.activeLoansMut, ih₀, ih₁]
@@ -33,7 +33,7 @@ theorem activeLoansMutTyped_length (v : Val) :
 theorem activeBorrowsMutTyped_length (v : Val) :
     v.activeBorrowsMutTyped.length = v.activeBorrowsMut.length := by
   induction v with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
   | borrowMut ℓ w _ =>
     simp [Val.activeBorrowsMutTyped, Val.activeBorrowsMut]
   | pair _ _ ih₀ ih₁ =>
@@ -116,7 +116,7 @@ theorem holeUpdateExprHLLC_root_eq {ρ : HLLCEnv} {h : Hole} {rhs e_upd : HLLC.E
         | some w =>
           cases w with
           | pair _ _ => simp only [hep] at hval; exact ih htr hval
-          | lit _ | inl _ | inr _ | lam _ _ => simp [hep] at hval
+          | lit _ | rawPtr _ _ | inl _ | inr _ | lam _ _ => simp [hep] at hval
     | snd =>
       dsimp only [holeUpdateExprHLLC] at htr
       cases he : holeToExprHLLC h with
@@ -129,7 +129,7 @@ theorem holeUpdateExprHLLC_root_eq {ρ : HLLCEnv} {h : Hole} {rhs e_upd : HLLC.E
         | some w =>
           cases w with
           | pair _ _ => simp only [hep] at hval; exact ih htr hval
-          | lit _ | inl _ | inr _ | lam _ _ => simp [hep] at hval
+          | lit _ | rawPtr _ _ | inl _ | inr _ | lam _ _ => simp [hep] at hval
 
 theorem wp_substMany_holeUpdateExprHLLC {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF}
     {E : CoPset} {prog : HLLC.Prog} {ρ : HLLCEnv} {h : Hole} {rhs e_upd : HLLC.Expr}
@@ -171,7 +171,7 @@ theorem wp_substMany_holeUpdateExprHLLC {hlc : HasLC} {GF : BundledGFunctors} [I
             simp only [substMany_pair, substMany_snd, wpWith_pair, hrhs, bindVal_val, wpWith_snd]
             rw [wp_substMany_holeToExprHLLC he hep]
             simp only [bindVal_val, fupd_idem_eq]
-          | lit _ | inl _ | inr _ | lam _ _ => simp [hep] at hval
+          | lit _ | rawPtr _ _ | inl _ | inr _ | lam _ _ => simp [hep] at hval
     | snd =>
       dsimp only [holeUpdateExprHLLC] at htr
       cases he : holeToExprHLLC h with
@@ -191,7 +191,7 @@ theorem wp_substMany_holeUpdateExprHLLC {hlc : HasLC} {GF : BundledGFunctors} [I
             simp only [bindVal_val, fupd_idem_eq]
             rw [hrhs]
             simp only [bindVal_val, fupd_idem_eq]
-          | lit _ | inl _ | inr _ | lam _ _ => simp [hep] at hval
+          | lit _ | rawPtr _ _ | inl _ | inr _ | lam _ _ => simp [hep] at hval
 
 theorem wp_substMany_applyReorgEndMut_nonAbs {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
@@ -702,7 +702,7 @@ theorem wp_substMany_reconstructBorrowedVal {hlc : HasLC} {GF : BundledGFunctors
     HLLC.Iris.wpWith MSpecs E prog ((reconstructBorrowedVal v e_u table_vars).substMany ρ) Φ =
       iprop(|={E}=> Φ (.val hv_out)) := by
   induction v generalizing e_u hv_u hv_out Φ with
-  | lit _ | sym _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     cases hrec; exact he_u Φ
   | loanMut ℓ τ =>
     simp only [reconstructVal?, Option.some.injEq] at hrec; subst hrec
@@ -726,7 +726,7 @@ theorem wp_substMany_reconstructBorrowedVal {hlc : HasLC} {GF : BundledGFunctors
             HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.snd e_u).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv₁)) := by
           intro Ψ; simp only [substMany_snd, wpWith_snd, he_u, bindVal_val, fupd_idem_eq]
         rw [ih₀ hfst hr₀, bindVal_val, ih₁ hsnd hr₁, bindVal_val, fupd_idem_eq, fupd_idem_eq]
-      | lit _ | inl _ | inr _ | lam _ _ => simp at hrec
+      | lit _ | rawPtr _ _ | inl _ | inr _ | lam _ _ => simp at hrec
     · simp only [heq, ↓reduceIte] at hrec ⊢; cases hrec; exact he_u Φ
   | left v τ ih =>
     simp only [reconstructBorrowedVal, reconstructVal?] at hrec ⊢
@@ -738,7 +738,7 @@ theorem wp_substMany_reconstructBorrowedVal {hlc : HasLC} {GF : BundledGFunctors
         rcases hrec with ⟨a, hr, rfl⟩
         simp only [substMany_inl, wpWith_inl]
         rw [ih (fun Ψ => wp_substMany_unwrapInl he_u Ψ) hr, bindVal_val, fupd_idem_eq]
-      | lit _ | pair _ _ | inr _ | lam _ _ => simp at hrec
+      | lit _ | rawPtr _ _ | pair _ _ | inr _ | lam _ _ => simp at hrec
     · simp only [heq, ↓reduceIte] at hrec ⊢; cases hrec; exact he_u Φ
   | right v τ ih =>
     simp only [reconstructBorrowedVal, reconstructVal?] at hrec ⊢
@@ -750,7 +750,7 @@ theorem wp_substMany_reconstructBorrowedVal {hlc : HasLC} {GF : BundledGFunctors
         rcases hrec with ⟨a, hr, rfl⟩
         simp only [substMany_inr, wpWith_inr]
         rw [ih (fun Ψ => wp_substMany_unwrapInr he_u Ψ) hr, bindVal_val, fupd_idem_eq]
-      | lit _ | pair _ _ | inl _ | lam _ _ => simp at hrec
+      | lit _ | rawPtr _ _ | pair _ _ | inl _ | lam _ _ => simp at hrec
     · simp only [heq, ↓reduceIte] at hrec ⊢; cases hrec; exact he_u Φ
 
 theorem hasVar_tmpVar_reconstructBorrowedVal_false (v : Val) (e_u : HLLC.Expr)
@@ -761,7 +761,7 @@ theorem hasVar_tmpVar_reconstructBorrowedVal_false (v : Val) (e_u : HLLC.Expr)
   have hne0 : tmpVar 0 ≠ tmpVar j := mt tmpVar_inj.mp (by omega)
   have hbeq0 : (tmpVar 0 == tmpVar j) = Bool.false := beq_false_of_ne hne0
   induction v generalizing e_u with
-  | lit _ | sym _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact he_u
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact he_u
   | loanMut ℓ τ =>
     refine hasVar_lookupLoanExpr_false (table.map fun (q, x) => (q, .var x)) _ (tmpVar j)
       (fun entry hm => ?_)
@@ -811,7 +811,7 @@ theorem wp_substMany_extractBorrowsMutExprs {hlc : HasLC} {GF : BundledGFunctors
       HLLC.Iris.wpWith MSpecs E prog (e.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv)))
       (extractBorrowsMutExprs v e_u table_vars) hvs := by
   induction v generalizing e_u hv_u hvs with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     cases hext; exact .nil
   | borrowMut _ w =>
     simp only [extractBorrowsMutVals?, Option.map_eq_some_iff] at hext
@@ -830,15 +830,15 @@ theorem wp_substMany_extractBorrowsMutExprs {hlc : HasLC} {GF : BundledGFunctors
           HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.snd e_u).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv₁)) := by
         intro Ψ; simp only [substMany_snd, wpWith_snd, he_u, bindVal_val, fupd_idem_eq]
       exact List.Forall₂.append (ih₀ hfst hxs) (ih₁ hsnd hys)
-    | lit _ | inl _ | inr _ | lam _ _ => simp [extractBorrowsMutVals?] at hext
+    | lit _ | rawPtr _ _ | inl _ | inr _ | lam _ _ => simp [extractBorrowsMutVals?] at hext
   | left v' _ ih =>
     cases hv_u with
     | inl hv' => exact ih (fun Ψ => wp_substMany_unwrapInl he_u Ψ) hext
-    | lit _ | pair _ _ | inr _ | lam _ _ => simp [extractBorrowsMutVals?] at hext
+    | lit _ | rawPtr _ _ | pair _ _ | inr _ | lam _ _ => simp [extractBorrowsMutVals?] at hext
   | right v' _ ih =>
     cases hv_u with
     | inr hv' => exact ih (fun Ψ => wp_substMany_unwrapInr he_u Ψ) hext
-    | lit _ | pair _ _ | inl _ | lam _ _ => simp [extractBorrowsMutVals?] at hext
+    | lit _ | rawPtr _ _ | pair _ _ | inl _ | lam _ _ => simp [extractBorrowsMutVals?] at hext
 
 theorem hasVar_tmpVar_extractBorrowsMutExprs_false (v : Val) (e_u : HLLC.Expr)
     (table : List ((Loan × HLLC.Ty) × Var)) {j : Nat} (hj : 1 ≤ j)
@@ -848,7 +848,7 @@ theorem hasVar_tmpVar_extractBorrowsMutExprs_false (v : Val) (e_u : HLLC.Expr)
   have hne0 : tmpVar 0 ≠ tmpVar j := mt tmpVar_inj.mp (by omega)
   have hbeq0 : (tmpVar 0 == tmpVar j) = Bool.false := beq_false_of_ne hne0
   induction v generalizing e_u with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     intro e he; cases he
   | borrowMut _ w =>
     intro e he
@@ -1177,7 +1177,7 @@ theorem wp_substMany_toAbsHLLC {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen 
       refine ⟨ρ_out, .sumLeft hcl, fun Φ => ?_⟩
       rw [wp_substMany_letIn_bind, wp_substMany_unwrapInlVar (tmpVar (idx' + 1)) he_u,
         bindVal_val, fupd_wpWith, hwp Φ]
-    | lit _ | pair _ _ | inr _ | lam _ _ => cases hshape
+    | lit _ | rawPtr _ _ | pair _ _ | inr _ | lam _ _ => cases hshape
   | @sumRight e_u' v' τ₀ As' k' k_out' idx' hinner ih =>
     cases hv_u with
     | inr hv' =>
@@ -1193,7 +1193,7 @@ theorem wp_substMany_toAbsHLLC {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen 
       refine ⟨ρ_out, .sumRight hcl, fun Φ => ?_⟩
       rw [wp_substMany_letIn_bind, wp_substMany_unwrapInrVar (tmpVar (idx' + 1)) he_u,
         bindVal_val, fupd_wpWith, hwp Φ]
-    | lit _ | pair _ _ | inl _ | lam _ _ => cases hshape
+    | lit _ | rawPtr _ _ | pair _ _ | inl _ | lam _ _ => cases hshape
   | @pair e_u' v_l v_r As_l As_r k' k_r k_out' idx' hl hr _ ihl ihr =>
     cases hv_u with
     | pair hv_l hv_r =>
@@ -1229,7 +1229,7 @@ theorem wp_substMany_toAbsHLLC {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen 
       simp only [substMany_snd, substMany_set_of_hasVar_false (he_no idx' (Nat.le_refl _)),
         wpWith_snd, he_u, bindVal_val, fupd_wpWith]
       exact (hwp_l Φ).trans (hwp_r Φ)
-    | lit _ | inl _ | inr _ | lam _ _ => cases hshape
+    | lit _ | rawPtr _ _ | inl _ | inr _ | lam _ _ => cases hshape
 
 private theorem forall₂_lookup?_setList_preserve (ρ : HLLCEnv) {xs₁ xs₂ : List Var}
     {vs₁ vs₂ : List HLLC.Val}
@@ -2251,7 +2251,7 @@ private theorem wp_substMany_finalCont_ret {hlc : HasLC} {GF : BundledGFunctors}
 theorem wp_substMany_finalContHLLC_noPair {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} (fd : FunDecl) (absIds : List AbsId)
     {ρ : HLLCEnv} {hv_ret : HLLC.Val}
-    (hno : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false ∨ absIds = [])
+    (hno : fd.hasMutSignature = Bool.false ∨ absIds = [])
     (hret : if fd.retTy == .unit then hv_ret = .lit .unit
       else ρ.lookup? (progVar fd.retVar) = some hv_ret)
     (Φ : Post GF) :
@@ -2261,14 +2261,14 @@ theorem wp_substMany_finalContHLLC_noPair {hlc : HasLC} {GF : BundledGFunctors}
   · simp only [finalContHLLC, hf, Bool.false_eq_true, ↓reduceIte]
     exact wp_substMany_finalCont_ret fd hret Φ
   · subst hemp
-    by_cases hm : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = true <;>
+    by_cases hm : fd.hasMutSignature = true <;>
       simp only [finalContHLLC, hm, ↓reduceIte, Bool.false_eq_true, List.map_nil] <;>
       exact wp_substMany_finalCont_ret fd hret Φ
 
 theorem wp_substMany_finalContHLLC_pair {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} (fd : FunDecl) (absIds : List AbsId)
     {ρ : HLLCEnv} {hv_ret : HLLC.Val} {backHVs : List HLLC.Val}
-    (hmut : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = true)
+    (hmut : fd.hasMutSignature = true)
     (hne : absIds ≠ [])
     (hret : if fd.retTy == .unit then hv_ret = .lit .unit
       else ρ.lookup? (progVar fd.retVar) = some hv_ret)
@@ -2308,9 +2308,9 @@ theorem wp_substMany_finalContHLLC {hlc : HasLC} {GF : BundledGFunctors}
     (hbacks : List.Forall₂ (fun id hv => ρ.lookup? (backVar id) = some hv) absIds backHVs)
     (Φ : Post GF) :
     HLLC.Iris.wpWith MSpecs E prog ((finalContHLLC fd absIds).substMany ρ) Φ =
-      iprop(|={E}=> Φ (.val (if fd.params.any (fun (_, τ) => τ.hasMutBorrows) && !absIds.isEmpty
+      iprop(|={E}=> Φ (.val (if fd.hasMutSignature && !absIds.isEmpty
         then .pair hv_ret (mkTupleVal backHVs) else hv_ret))) := by
-  by_cases hm : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = true
+  by_cases hm : fd.hasMutSignature = true
   · cases absIds with
     | nil =>
       simp only [hm, List.isEmpty_nil, Bool.not_true, Bool.and_false, Bool.false_eq_true, ↓reduceIte]
@@ -2318,7 +2318,7 @@ theorem wp_substMany_finalContHLLC {hlc : HasLC} {GF : BundledGFunctors}
     | cons id₀ rest =>
       simp only [hm, List.isEmpty_cons, Bool.not_false, Bool.and_true, ↓reduceIte]
       exact wp_substMany_finalContHLLC_pair fd (id₀ :: rest) hm (List.cons_ne_nil _ _) hret hbacks Φ
-  · have hmf : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false := Bool.eq_false_iff.mpr hm
+  · have hmf : fd.hasMutSignature = Bool.false := Bool.eq_false_iff.mpr hm
     simp only [hmf, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
     exact wp_substMany_finalContHLLC_noPair fd absIds (Or.inl hmf) hret Φ
 

@@ -195,6 +195,7 @@ private theorem evalVal_of_findSharedLoanVal?_all_eq {Ω₁ Ω₂ : State} {ρ�
     EvalVal Ω₂ ρ₂ z out := by
   induction hev with
   | lit l => exact .lit l
+  | rawPtr bi off τ => exact .rawPtr bi off τ
   | sym σ τ => rw [← hsym σ]; exact .sym σ τ
   | pair _ _ iha ihb => exact .pair iha ihb
   | left τ _ ih => exact .left τ ih
@@ -513,7 +514,7 @@ end SLoansIncl
 /-- Whether a value `v` contains `.bot` anywhere inside it (`⊥ ∈ v` on page 80 of arXiv:2404.02680). -/
 def Val.containsBot : Val → Bool
   | .bot _ => Bool.true
-  | .lit _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => Bool.false
+  | .lit _ | .rawPtr _ _ _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => Bool.false
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsBot
   | .pair v₀ v₁ => v₀.containsBot || v₁.containsBot
 

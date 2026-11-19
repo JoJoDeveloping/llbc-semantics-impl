@@ -237,7 +237,7 @@ theorem SharedReborrowVal.sizeof_eq {Ω : State} {v v_k v_f : Val} {splits : Lis
     (h : SharedReborrowVal Ω v v_k v_f splits) :
     v_k.sizeof = v.sizeof ∧ v_f.sizeof = v.sizeof := by
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨rfl, rfl⟩
   | sym _ _ hsize _ => exact ⟨rfl, hsize.symm⟩
   | left τ _ ih => simp [Val.sizeof, ih.1, ih.2]
   | right τ _ ih => simp [Val.sizeof, ih.1, ih.2]
@@ -249,7 +249,7 @@ theorem SharedReborrowVal.isEnvVal {Ω : State} {v v_k v_f : Val} {splits : List
     (h : SharedReborrowVal Ω v v_k v_f splits) :
     v.isEnvVal = Bool.true ∧ v_k.isEnvVal = Bool.true ∧ v_f.isEnvVal = Bool.true := by
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨rfl, rfl, rfl⟩
   | sym hplain _ _ _ =>
     exact ⟨Val.isEnvVal_of_isPlainVal hplain, Val.isEnvVal_of_isPlainVal hplain, rfl⟩
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
@@ -264,7 +264,7 @@ theorem SharedReborrowVal.containsBorrowMut_false {Ω : State} {v v_k v_f : Val}
   have hp : ∀ {w : Val}, w.isPlainVal = Bool.true → w.containsBorrowMut ℓ = Bool.false := by
     intro w hw; induction w <;> simp_all [Val.isPlainVal, Val.containsBorrowMut]
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨rfl, rfl, rfl⟩
   | sym hplain _ _ _ => exact ⟨hp hplain, hp hplain, rfl⟩
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih => exact ih
@@ -276,7 +276,7 @@ theorem SharedReborrowVal.containsBorrowShrRes_sub {Ω : State} {v v_k v_f : Val
     (v_k.containsBorrowShrRes ℓ = Bool.true → v.containsBorrowShrRes ℓ = Bool.true) ∧
     (v_f.containsBorrowShrRes ℓ = Bool.true → v.containsBorrowShrRes ℓ = Bool.true) := by
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨id, id⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨id, id⟩
   | sym _ _ _ _ => exact ⟨id, fun h => by simp [Val.containsBorrowShrRes] at h⟩
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih => exact ih
@@ -288,7 +288,7 @@ theorem SharedReborrowVal.containsSym_keep {Ω : State} {v v_k v_f : Val}
     {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits) {σ : SymId} :
     v_k.containsSym σ = Bool.true → v.containsSym σ = Bool.true := by
   induction h with
-  | lit _ | borrowShr _ _ | sym _ _ _ _ => exact id
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ _ _ => exact id
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih => exact ih
   | pair _ _ _ iha ihb =>
@@ -299,7 +299,7 @@ theorem SharedReborrowVal.containsSym_fresh {Ω : State} {v v_k v_f : Val}
     {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits) {σ : SymId} :
     v_f.containsSym σ = Bool.true → v.containsSym σ = Bool.true ∨ Ω.FreshSym σ := by
   induction h with
-  | lit _ | borrowShr _ _ => exact fun hs => Or.inl hs
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact fun hs => Or.inl hs
   | sym _ hfresh _ _ =>
     intro hs; simp only [Val.containsSym, beq_iff_eq] at hs; exact Or.inr (hs ▸ hfresh)
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
@@ -317,7 +317,7 @@ theorem SharedReborrowVal.splits_mem {Ω : State} {v v_k v_f : Val}
     ((v_k.containsLoanShr ℓ_a = Bool.true ∧ v_f.containsLoanShr ℓ_r = Bool.true) ∨
      (v_k.containsLoanShr ℓ_r = Bool.true ∧ v_f.containsLoanShr ℓ_a = Bool.true)) := by
   induction h with
-  | lit _ | borrowShr _ _ | sym _ _ _ _ => cases hm
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ _ _ => cases hm
   | left _ _ ih | right _ _ ih => exact ih hm
   | loanShr_keep _ ih =>
     obtain ⟨hv, hkf⟩ := ih hm
@@ -369,7 +369,7 @@ theorem SharedReborrowVal.containsLoanShr_keep_or_fresh {Ω : State} {v v_k v_f 
     (v_k.containsLoanShr ℓ = Bool.true → v.containsLoanShr ℓ = Bool.true ∨ ∃ p ∈ splits, p.2 = ℓ) ∧
     (v_f.containsLoanShr ℓ = Bool.true → v.containsLoanShr ℓ = Bool.true ∨ ∃ p ∈ splits, p.2 = ℓ) := by
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨fun hc => Or.inl hc, fun hc => Or.inl hc⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨fun hc => Or.inl hc, fun hc => Or.inl hc⟩
   | sym _ _ _ _ => exact ⟨fun hc => Or.inl hc, fun hc => by simp [Val.containsLoanShr] at hc⟩
   | left _ _ ih | right _ _ ih => exact ih
   | pair _ _ _ iha ihb =>

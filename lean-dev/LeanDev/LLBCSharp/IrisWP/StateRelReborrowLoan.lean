@@ -43,7 +43,7 @@ theorem srv_loans_cover {Ω : State} {v v_k v_f : Val} {splits : List (Loan × L
     ∀ ℓ, v.containsLoanShr ℓ = Bool.true →
       v_k.containsLoanShr ℓ = Bool.true ∨ v_f.containsLoanShr ℓ = Bool.true := by
   induction h with
-  | lit _ | borrowShr _ _ => intro ℓ hc; exact .inl hc
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => intro ℓ hc; exact .inl hc
   | @sym w _ _ hplain _ _ _ => intro ℓ hc; exact .inl hc
   | left _ _ ih | right _ _ ih => intro ℓ hc; exact ih ℓ (by simpa [Val.containsLoanShr] using hc)
   | pair _ _ _ iha ihb =>
@@ -79,7 +79,7 @@ theorem srv_loans_disjoint {Ω : State} {v v_k v_f : Val} {splits : List (Loan �
     (hnd_sp : (splits.map Prod.snd).Nodup) (hdisj_sp : ∀ p ∈ splits, p.2 ∉ v.allLoansShr) :
     ∀ ℓ, v_k.containsLoanShr ℓ = Bool.true → v_f.containsLoanShr ℓ = Bool.false := by
   induction h with
-  | lit _ | borrowShr _ _ => intro ℓ hc; simp [Val.containsLoanShr] at hc
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => intro ℓ hc; simp [Val.containsLoanShr] at hc
   | @sym w _ _ hplain _ _ _ =>
     intro ℓ hc
     have := Val.allLoansShr_eq_nil_of_isPlainVal hplain
@@ -206,7 +206,7 @@ theorem srv_images_nodup {Ω : State} {v v_k v_f : Val} {splits : List (Loan × 
     (hnd_sp : (splits.map Prod.snd).Nodup) (hdisj_sp : ∀ p ∈ splits, p.2 ∉ v.allLoansShr) :
     v_k.allLoansShr.Nodup ∧ v_f.allLoansShr.Nodup := by
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨by simp [Val.allLoansShr], by simp [Val.allLoansShr]⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨by simp [Val.allLoansShr], by simp [Val.allLoansShr]⟩
   | @sym w _ _ hplain _ _ _ =>
     exact ⟨by rw [Val.allLoansShr_eq_nil_of_isPlainVal hplain]; simp, by simp [Val.allLoansShr]⟩
   | left _ _ ih | right _ _ ih =>
@@ -323,7 +323,7 @@ theorem val_containsLoanShr_update_keep {v v' w w' : Val} {vh : ValHole} {ℓ : 
     (hc : v.containsLoanShr ℓ = Bool.true) (hw : w.containsLoanShr ℓ = Bool.false) :
     v'.containsLoanShr ℓ = Bool.true := by
   induction v generalizing vh v' with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, _, rfl⟩
     · cases hvl; rw [hc] at hw; cases hw
     · rw [Val.lookup_prepend] at hvl; cases δ₀ <;> cases hvl
@@ -413,7 +413,7 @@ theorem rblg_newAbs_entry [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc :
       subst this; right; simp
     · right; simp only [beq_iff_eq]; right; exact Val.mem_allLoansShr_iff.mp (hGk ℓ h)
   isplitl []; · dsimp only [rawShrTokBag]; ipureintro; trivial
-  iapply (InterpAbs.of_det ⟨_, _, rfl⟩ hcbr (fun _ => ⟨hnl, fun Ψ => wp_app_toAbsUnitClosure _ _ Ψ⟩))
+  iapply (InterpAbs.of_det ⟨_, _, rfl⟩ hcbr (Or.inl hnl))
   iintro %loanHVs %hlen
   have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by rw [hlen, hnl])
   subst hnil
@@ -1853,7 +1853,7 @@ theorem rblg_total_addN (P T F : Option ShrFrac) (r : ShrFrac) (D : NFrac) :
 theorem rblg_cbr_of_find {z w : Val} {ℓ ℓ' : Loan} (hf : z.findSharedLoan? ℓ = some w)
     (hc : w.containsBorrowShrRes ℓ' = Bool.true) : z.containsBorrowShrRes ℓ' = Bool.true := by
   induction z with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hf
   | left a _ ih | right a _ ih | borrowMut _ a ih =>
     simp only [Val.findSharedLoan?] at hf; simpa [Val.containsBorrowShrRes] using ih hf
@@ -1872,7 +1872,7 @@ theorem rblg_cbr_of_find {z w : Val} {ℓ ℓ' : Loan} (hf : z.findSharedLoan? �
 theorem rblg_find_of_cls {z : Val} {ℓ : Loan} (hc : z.containsLoanShr ℓ = Bool.true) :
     ∃ w, z.findSharedLoan? ℓ = some w := by
   induction z with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanShr] at hc
   | left a _ ih | right a _ ih | borrowMut _ a ih =>
     simp only [Val.containsLoanShr] at hc; simpa [Val.findSharedLoan?] using ih hc
@@ -1919,7 +1919,7 @@ theorem rblg_vr_lookup {pairs : List (Loan × Loan)} {x y : Val} (hr : ValRewrit
 theorem rblg_vr_embedLoans {pairs : List (Loan × Loan)} (F : FracMap) {x y : Val} (hr : ValRewrites pairs x y) :
     embedLoans F y = embedLoans F x := by
   induction hr with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _
   | borrowShr_rew _ _ | borrowRes_rew _ _ => rfl
   | pair _ _ iha ihb => simp only [embedLoans, iha, ihb]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => simp only [embedLoans, ih]
@@ -1927,7 +1927,7 @@ theorem rblg_vr_embedLoans {pairs : List (Loan × Loan)} (F : FracMap) {x y : Va
 theorem rblg_vr_allLoansShr {pairs : List (Loan × Loan)} {x y : Val} (hr : ValRewrites pairs x y) :
     y.allLoansShr = x.allLoansShr := by
   induction hr with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _
   | borrowShr_rew _ _ | borrowRes_rew _ _ => rfl
   | pair _ _ iha ihb => simp only [Val.allLoansShr, iha, ihb]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => simp only [Val.allLoansShr, ih]
@@ -1936,7 +1936,7 @@ theorem rblg_vr_find {pairs : List (Loan × Loan)} {x y : Val} (hr : ValRewrites
     (x.findSharedLoan? ℓ = none ∧ y.findSharedLoan? ℓ = none) ∨
     ∃ z z', x.findSharedLoan? ℓ = some z ∧ y.findSharedLoan? ℓ = some z' ∧ ValRewrites pairs z z' := by
   induction hr with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _
   | borrowShr_rew _ _ | borrowRes_rew _ _ => exact .inl ⟨rfl, rfl⟩
   | @pair a₁ b₁ a₂ b₂ ha hb iha ihb =>
     simp only [Val.findSharedLoan?]
@@ -2250,7 +2250,7 @@ theorem rblg_abs_frac_none_all [HLLC.Iris.HasMagicSpecs GF] {E : CoPset}
     have hnone : OwnAbsEntry (GF := GF) E prog_hllc L S ρ (FR A.absId) (FO A.absId) A ⊢
         ⌜∀ ℓ, P ℓ → FO A.absId ℓ = none⌝ := by
       unfold OwnAbsEntry InterpAbs
-      iintro ⟨_, %v_back, %rawHeld, _, _, ⟨_, %hfout, _⟩, _⟩
+      iintro ⟨_, %v_back, %rawHeld, _, _, ⟨_, %hfout⟩, _⟩
       ipureintro
       intro ℓ hP
       have hfs := hfout ℓ

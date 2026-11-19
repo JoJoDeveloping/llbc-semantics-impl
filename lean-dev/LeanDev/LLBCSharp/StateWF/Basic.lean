@@ -32,6 +32,7 @@ theorem EvalVal.congr_findSharedLoanVal?_eq {Ω₁ Ω₂ : State} {ρ : HLLCEnv}
     EvalVal Ω₂ ρ v hv? := by
   induction heval with
   | lit l => exact .lit l
+  | rawPtr bi off τ => exact .rawPtr bi off τ
   | sym σ τ => exact .sym σ τ
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
   | left τ _ ih => exact .left τ ih
@@ -50,6 +51,7 @@ theorem EvalValWithPrev.congr_findSharedLoanVal?_eq {Ω₁ Ω₂ : State} {ρ : 
     EvalValWithPrev Ω₂ ρ v prev? hv? := by
   induction heval with
   | lit l p => exact .lit l p
+  | rawPtr bi off τ p => exact .rawPtr bi off τ p
   | sym σ τ p => exact .sym σ τ p
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
   | left τ _ ih => exact .left τ ih

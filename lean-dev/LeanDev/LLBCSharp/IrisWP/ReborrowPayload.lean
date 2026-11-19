@@ -30,7 +30,7 @@ theorem OwnShrPayload.fl_dom {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv
         ⌜∀ ℓ, (fl ℓ).isSome = Bool.true → w.containsLoanShr ℓ = Bool.true⌝ := by
   intro w
   induction w with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     intro q a fb fl u hv
     dsimp only [OwnShrPayload]
     iintro H

@@ -32,6 +32,15 @@ theorem rblg_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : HLLCEnv} {ℓ₀ �
     · cases hs with
       | lit => cases hhv; cases hr; exact .lit l
       | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
+  | rawPtr bi off τ =>
+    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
+    · cases hr; exact .rawPtr bi off τ
+    · cases hs with
+      | rawPtr => cases hr; exact .rawPtr bi off τ
+      | sym _ _ _ _ => cases hr; exact .rawPtr bi off τ
+    · cases hs with
+      | rawPtr => cases hhv; cases hr; exact .rawPtr bi off τ
+      | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
   | sym σ' τ' =>
     have hnf : ¬ Ω_l.FreshSym σ' := hns σ' (by simp [Val.containsSym])
     refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩

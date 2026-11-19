@@ -478,7 +478,9 @@ private theorem castBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
   iintro #Hinv
   dsimp only [LLBCSharp.IrisWP.ConcreteAbsInterpG]
   isplitl []
-  · ipureintro; exact ⟨⟨"pair_out", _, rfl⟩, fun h => nomatch h⟩
+  · ipureintro; exact ⟨"pair_out", _, rfl⟩
+  isplit
+  · iintro Hraw; imodintro; iexact Hraw
   iintro %loanHVs %Ψ %hlen_l Hwp Hmut _
   obtain ⟨hv_loan, rfl⟩ : ∃ hv_loan, loanHVs = [hv_loan] := by
     rcases loanHVs with _ | ⟨hv, _ | _⟩ <;> simp_all
@@ -626,7 +628,8 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness} {E : CoPs
           unfold LLBCSharp.IrisWP.funSpecPost
           rw [hi_fd, hv_arg_llbc, hshr_nil]
           dsimp [castSumToPairExtern, castSumToPairSig, SumIntInt, PairIntInt,
-            LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+            LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
+            LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]
           iexists (.borrowMut ℓ_pl (.pair (.lit (.int 0)) (.lit (.int x)))), u_in,
             (.pair (.lit (.int 0)) (.lit (.int x))), [castBackVal], []
           isplitl []
@@ -677,7 +680,8 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness} {E : CoPs
           unfold LLBCSharp.IrisWP.funSpecPost
           rw [hi_fd, hv_arg_llbc, hshr_nil]
           dsimp [castSumToPairExtern, castSumToPairSig, SumIntInt, PairIntInt,
-            LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+            LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
+            LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]
           iexists (.borrowMut ℓ_pl (.pair (.lit (.int 1)) (.lit (.int x)))), u_in,
             (.pair (.lit (.int 1)) (.lit (.int x))), [castBackVal], []
           isplitl []

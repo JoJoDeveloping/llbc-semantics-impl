@@ -319,7 +319,7 @@ theorem substLoan_eq_self_of_not_containsLoan {v : Val} {ℓ_new ℓ_old : Loan}
     (h : v.containsLoan ℓ_old = Bool.false) :
     v.substLoan ℓ_new ℓ_old = v := by
   induction v with
-  | lit _ | bot _ => rfl
+  | lit _ | bot _ | rawPtr _ _ => rfl
   | left v _ ih | right v _ ih =>
     simp [containsLoan] at h; simp [substLoan, ih h]
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -339,6 +339,7 @@ theorem CopyVal.substLoan {v v' : Val} (h : CopyVal v v') (ℓ_new ℓ_old : Loa
   | scalar l => exact .scalar l
   | sharedBorrow ℓ => exact .sharedBorrow (if ℓ == ℓ_old then ℓ_new else ℓ)
   | ptr ℓ => exact .ptr (if ℓ == ℓ_old then ℓ_new else ℓ)
+  | rawPtr bi off => exact .rawPtr bi off
   | sharedLoan _ ih => exact .sharedLoan ih
   | loc _ ih => exact .loc ih
   | sumLeft _ ih => exact .sumLeft ih
@@ -382,6 +383,9 @@ theorem isAtomic_borrowRes (ℓ : Loan) : (Val.borrowRes ℓ).IsAtomic := by
   intro δ; cases δ <;> rfl
 
 theorem isAtomic_ptr (ℓ : Loan) : (Val.ptr ℓ).IsAtomic := by
+  intro δ; cases δ <;> rfl
+
+theorem isAtomic_rawPtr (bi off : Nat) : (Val.rawPtr bi off).IsAtomic := by
   intro δ; cases δ <;> rfl
 
 theorem lookup_prepend (v : Val) (δ₀ : ValStep) (vh : ValHole) :

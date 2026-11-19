@@ -16,7 +16,7 @@ namespace LeanDev.LLBCSharp
 theorem Val.treeSum_fLoanShr_of_canEndMutBor {v : Val} (hv : v.canEndMutBor = Bool.true) (ℓ : Loan) :
     v.treeSum (fLoanShr ℓ) = 0 := by
   induction v with
-  | lit _ | bot _ | borrowShr _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ | sym _ _ => rfl
   | loanMut _ _ | loanShr _ _ | borrowRes _ | ignored _ => cases hv
   | left u _ ih | right u _ ih | borrowMut _ u ih =>
     have hcan : u.canEndMutBor = Bool.true := by simpa [Val.canEndMutBor] using hv
@@ -28,7 +28,7 @@ theorem Val.treeSum_fLoanShr_of_canEndMutBor {v : Val} (hv : v.canEndMutBor = Bo
 theorem Val.treeSum_fLoanMut_of_canEndMutBor {v : Val} (hv : v.canEndMutBor = Bool.true) (ℓ : Loan) :
     v.treeSum (fLoanMut ℓ) = 0 := by
   induction v with
-  | lit _ | bot _ | borrowShr _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ | sym _ _ => rfl
   | loanMut _ _ | loanShr _ _ | borrowRes _ | ignored _ => cases hv
   | left u _ ih | right u _ ih | borrowMut _ u ih =>
     have hcan : u.canEndMutBor = Bool.true := by simpa [Val.canEndMutBor] using hv
@@ -48,7 +48,7 @@ theorem Val.countLoanMut_of_canEndMutBor {v : Val} (hv : v.canEndMutBor = Bool.t
 theorem Val.canEndMutBor_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) :
     v.canEndMutBor = Bool.true := by
   induction v with
-  | lit _ | borrowShr _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | borrowShr _ | sym _ _ => rfl
   | bot _ | loanMut _ _ | loanShr _ _ | borrowRes _ | ignored _ => cases h
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih h
   | pair _ _ ih₀ ih₁ =>
@@ -1166,7 +1166,7 @@ theorem ReorgHLLCM.preserves_wf {m : SymMode} {Ω Ω' : State} {k e : HLLC.Expr}
 theorem CopyVal.canTakeMutBor_true {m : SymMode} {Ω : State} {v v' : Val}
     (hcopy : CopyVal m Ω v v') : v'.canTakeMutBor = Bool.true := by
   induction hcopy with
-  | scalar _ | sharedBorrow _ | sym _ _ => rfl
+  | scalar _ | rawPtr _ _ _ | sharedBorrow _ | sym _ _ => rfl
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ _ ih₀ ih₁ => simp [Val.canTakeMutBor, ih₀, ih₁]
 
@@ -1190,6 +1190,7 @@ theorem CopyVal.countBorrowMut_eq_zero {m : SymMode} {Ω : State} {v v' : Val}
     v'.countBorrowMut ℓ = 0 := by
   induction hcopy with
   | scalar l => cases l <;> rfl
+  | rawPtr _ _ _ => rfl
   | sharedBorrow | sym => rfl
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ _ ih₀ ih₁ => simp [Val.countBorrowMut, ih₀, ih₁]
@@ -1204,6 +1205,7 @@ theorem CopyVal.countSym_le_one {m : SymMode} {Ω : State} {v v' : Val}
     v'.countSym σ ≤ 1 := by
   induction hcopy with
   | scalar l => cases l <;> simp [Val.countSym]
+  | rawPtr _ _ _ => simp [Val.countSym]
   | sharedBorrow => simp [Val.countSym]
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih => exact ih
@@ -1233,6 +1235,7 @@ theorem CopyVal.freshSym_of_countSym_pos {m : SymMode} {Ω : State} {v v' : Val}
     Ω.FreshSym σ := by
   induction hcopy with
   | scalar l => cases l <;> simp [Val.countSym] at hpos
+  | rawPtr _ _ _ => simp [Val.countSym] at hpos
   | sharedBorrow => simp [Val.countSym] at hpos
   | sharedLoan _ ih => exact ih hpos
   | sumLeft _ ih => exact ih hpos
@@ -1271,7 +1274,7 @@ theorem CopyVal.containsBorrowShrRes_imp {m : SymMode} {Ω : State} {v v' : Val}
     (hcopy : CopyVal m Ω v v') {ℓ : Loan} (h : v'.containsBorrowShrRes ℓ = Bool.true) :
     v.containsBorrowShrRes ℓ = Bool.true := by
   induction hcopy with
-  | scalar _ | sym _ _ => simp [Val.containsBorrowShrRes] at h
+  | scalar _ | rawPtr _ _ _ | sym _ _ => simp [Val.containsBorrowShrRes] at h
   | sharedBorrow _ => exact h
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih =>
     simpa [Val.containsBorrowShrRes] using ih (by simpa [Val.containsBorrowShrRes] using h)
@@ -1283,7 +1286,7 @@ theorem CopyVal.badBorrowShrResTy_le {m : SymMode} {Ω : State} {v v' : Val}
     (hcopy : CopyVal m Ω v v') (ℓ : Loan) (τ_ref : Ty) :
     v'.badBorrowShrResTy ℓ τ_ref ≤ v.badBorrowShrResTy ℓ τ_ref := by
   induction hcopy with
-  | scalar _ | sym _ _ => simp [Val.badBorrowShrResTy]
+  | scalar _ | rawPtr _ _ _ | sym _ _ => simp [Val.badBorrowShrResTy]
   | sharedBorrow _ _ => exact Nat.le_refl _
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => simpa [Val.badBorrowShrResTy] using ih
   | pair _ _ _ ih₀ ih₁ => simp only [Val.badBorrowShrResTy]; omega

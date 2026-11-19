@@ -371,7 +371,7 @@ def Expr.redexWeightList : List Expr → Nat
   | e :: es => e.redexWeight + Expr.redexWeightList es
 
 def Val.redexWeight : Val → Nat
-  | .lit _ => 0
+  | .lit _ | .rawPtr _ _ => 0
   | .lam _ body => 1 + body.redexWeight
   | .pair v₀ v₁ =>
       let w := v₀.redexWeight + v₁.redexWeight
@@ -565,7 +565,7 @@ theorem simplifyHeadRecStep?_redexWeight_lt {e e' : Expr}
       · rename_i hw
         simp only [Option.some.injEq] at h; subst h
         simp only [Expr.redexWeight, Val.redexWeight, beq_iff_eq, hw, ↓reduceIte]; omega
-    | lit _ => simp [simplifyHeadRecStep?] at h
+    | lit _ | rawPtr _ _ => simp [simplifyHeadRecStep?] at h
   | .letIn x e₁ e₂ =>
     simp only [simplifyHeadRecStep?] at h
     split at h
@@ -858,7 +858,7 @@ theorem simplifyHead_eq (e : Expr) :
   match e with
   | .val v =>
     cases v with
-    | lit _ => rfl
+    | lit _ | rawPtr _ _ => rfl
     | lam x body => simp only [simplifyHeadRecStep?]; split <;> simp_all [simplifyHeadProj]
     | pair v₀ v₁ => simp only [simplifyHeadRecStep?]; split <;> simp_all [simplifyHeadProj]
     | inl v => simp only [simplifyHeadRecStep?]; split <;> simp_all [simplifyHeadProj]

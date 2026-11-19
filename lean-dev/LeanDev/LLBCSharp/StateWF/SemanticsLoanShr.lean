@@ -58,7 +58,7 @@ theorem Val.containsSym_of_findSharedLoan? {z w : Val} {ℓ : Loan} {σ : SymId}
     | none => rw [h₀] at hfind; simp [Val.containsSym, ih₁ hfind]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.containsSym] using ih (by simpa [Val.findSharedLoan?] using hfind)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hfind
 
 /-! ## 2. `UniqueLoanShr`, `LoanShrClean`, and `findSharedLoanVal?` for `EvalOp`, `EvalRval`, and Writes -/

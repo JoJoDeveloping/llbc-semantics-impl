@@ -14,6 +14,7 @@ theorem EvalValWithPrev.of_evalVal_some {Ω : State} {ρ : HLLCEnv} {v : Val} {h
   generalize hout : (some hv : Option HLLC.Val) = out at h
   induction h generalizing hv prev? with
   | lit l => cases hout; exact .lit l prev?
+  | rawPtr bi off τ => cases hout; exact .rawPtr bi off τ prev?
   | sym σ τ => exact .sym σ τ prev?
   | @pair _ _ hv₀? hv₁? _ _ ih₀ ih₁ =>
     cases hv₀? with
@@ -48,6 +49,7 @@ theorem EvalValDefault.of_evalVal_some {Ω : State} {ρ : HLLCEnv} {v : Val} {hv
   generalize hout : (some hv : Option HLLC.Val) = out at h
   induction h generalizing hv with
   | lit l => cases hout; exact .lit l
+  | rawPtr bi off τ => cases hout; exact .rawPtr bi off τ
   | sym σ τ => exact .sym σ τ
   | @pair _ _ hv₀? hv₁? _ _ ih₀ ih₁ =>
     cases hv₀? with
@@ -79,6 +81,7 @@ theorem EvalValWithPrev.self_of_some {Ω : State} {ρ : HLLCEnv} {v : Val}
   generalize hout : (some hv : Option HLLC.Val) = out at h
   induction h generalizing hv with
   | lit l _ => cases hout; exact .lit l _
+  | rawPtr bi off τ _ => cases hout; exact .rawPtr bi off τ _
   | sym σ τ _ => exact .sym σ τ _
   | @pair _ _ _ hv₀? hv₁? _ _ ih₀ ih₁ =>
     cases hv₀? with
@@ -109,7 +112,7 @@ theorem EvalValWithPrev.self_of_some {Ω : State} {ρ : HLLCEnv} {v : Val}
 def Ty.astDepth : Ty → Nat
   | .bool | .int | .unit => 0
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => 1 + max τ₀.astDepth τ₁.astDepth
-  | .ref _ τ | .refMut _ τ => 1 + τ.astDepth
+  | .ref _ τ | .refMut _ τ | .rawPtr τ => 1 + τ.astDepth
 
 theorem Ty.astDepth_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
     τ₁.astDepth = τ₂.astDepth := by
@@ -145,7 +148,7 @@ private theorem eqUpToRegions_of_findSharedLoan? {z w : Val} {ℓ : Loan} {τ_re
     | none => rw [h₀] at hfind; exact ih₁ hfind (by omega)
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.findSharedLoan?] using hfind) (by simpa [Val.badLoanShrTy] using hz)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hfind
 
 theorem eqUpToRegions_of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w : Val} {τ_ref : Ty}
@@ -185,7 +188,7 @@ private theorem containsBorrowShrRes_of_findSharedLoan? {z w : Val} {ℓ₀ ℓ 
     | none => rw [h₀] at hfind; simp [Val.containsBorrowShrRes, ih₁ hfind]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.containsBorrowShrRes] using ih (by simpa [Val.findSharedLoan?] using hfind)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hfind
 
 theorem containsBorrowShrRes_of_findSharedLoanVal? {Ω : State} {ℓ₀ ℓ : Loan} {w : Val}
@@ -221,7 +224,7 @@ private theorem badBorrowShrResTy_of_findSharedLoan? {z w : Val} {ℓ₀ ℓ : L
     | none => rw [h₀] at hfind; exact ih₁ hfind (by omega)
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.findSharedLoan?] using hfind) (by simpa [Val.badBorrowShrResTy] using hz)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hfind
 
 private theorem badBorrowShrResTy_of_findSharedLoanVal? {Ω : State} {ℓ₀ ℓ : Loan} {w : Val} {τ_ref : Ty}
@@ -262,6 +265,7 @@ theorem EnvState.WF.evalVal_of_findSharedLoanVal? {S : EnvState} (hS : S.WF)
       intro u
       induction u with
       | lit l => intros; exact ⟨.lit (evalLit l), .lit l⟩
+      | rawPtr bi off τ => intros; exact ⟨.rawPtr bi off, .rawPtr bi off τ⟩
       | sym σ τ =>
         intro _ _ hsym _ _
         obtain ⟨hv, hl⟩ := hS.sym_bound σ (hsym σ (by simp [Val.containsSym]))
@@ -328,7 +332,7 @@ theorem EnvState.WF.evalVal_of_findSharedLoanVal? {S : EnvState} (hS : S.WF)
 
 /-- Value contains no `.bot`, `.loanMut`, or `.ignored` nodes (total under `EvalVal`). -/
 def Val.hasNoBotLoanMutIgnored : Val → Bool
-  | .lit _ | .sym _ _ | .borrowShr _ _ | .borrowRes _ _ => Bool.true
+  | .lit _ | .rawPtr _ _ _ | .sym _ _ | .borrowShr _ _ | .borrowRes _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.hasNoBotLoanMutIgnored
   | .pair v₀ v₁ => v₀.hasNoBotLoanMutIgnored && v₁.hasNoBotLoanMutIgnored
   | .bot _ | .loanMut _ _ | .ignored _ => Bool.false
@@ -375,6 +379,7 @@ theorem EnvState.WF.evalVal_some {S : EnvState} (hS : S.WF) {v : Val}
     ∃ hv, EvalVal S.Ω S.ρ v (some hv) := by
   induction v with
   | lit l => exact ⟨.lit (evalLit l), .lit l⟩
+  | rawPtr bi off τ => exact ⟨.rawPtr bi off, .rawPtr bi off τ⟩
   | sym σ τ => obtain ⟨hv, hl⟩ := hsym σ (by simp [Val.containsSym]); exact ⟨hv, hl ▸ .sym σ τ⟩
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.hasNoBotLoanMutIgnored, Bool.and_eq_true] at hno
@@ -417,6 +422,7 @@ theorem EnvState.WF.evalValDefault_some {S : EnvState} (hS : S.WF) {v : Val}
     ∃ hv, EvalValDefault S.Ω S.ρ v (some hv) := by
   induction v with
   | lit l => exact ⟨.lit (evalLit l), .lit l⟩
+  | rawPtr bi off τ => exact ⟨.rawPtr bi off, .rawPtr bi off τ⟩
   | sym σ τ => obtain ⟨hv, hl⟩ := hsym σ (by simp [Val.containsSym]); exact ⟨hv, hl ▸ .sym σ τ⟩
   | bot τ => exact ⟨defaultHLLCVal τ, .bot τ⟩
   | loanMut ℓ τ => exact ⟨defaultHLLCVal τ, .loanMut ℓ τ⟩
@@ -472,6 +478,7 @@ theorem EvalVal.frame {S₁ S₂ : EnvState} {v : Val} {hv : HLLC.Val}
     EvalVal S₂.Ω S₂.ρ v (some hv) := by
   induction v generalizing hv with
   | lit l => cases heval; exact .lit l
+  | rawPtr bi off τ => cases heval; exact .rawPtr bi off τ
   | sym σ τ =>
     generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢
     cases heval
@@ -533,6 +540,7 @@ theorem EvalValWithPrev.frame {S₁ S₂ : EnvState} {v : Val} {prev? : Option H
     EvalValWithPrev S₂.Ω S₂.ρ v prev? (some hv) := by
   induction v generalizing prev? hv with
   | lit l => generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢; cases heval; exact .lit l prev?
+  | rawPtr bi off τ => generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢; cases heval; exact .rawPtr bi off τ prev?
   | sym σ τ =>
     generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢
     cases heval; rw [← hsym σ (by simp [Val.containsSym])]; exact .sym σ τ prev?
@@ -596,6 +604,7 @@ theorem SharedLoansEvalPreserved.of_findSharedLoanVal?_eq {S₁ S₂ : EnvState}
     intro u hv? hev
     induction hev with
     | lit l => intros; exact .lit l
+    | rawPtr bi off τ => intros; exact .rawPtr bi off τ
     | sym σ τ => intro hs _; rw [← hsym σ (hs σ (by simp [Val.containsSym]))]; exact .sym σ τ
     | pair _ _ ih₀ ih₁ =>
       intro hs hb
@@ -697,7 +706,7 @@ private theorem evalVal_of_stripLoans_bot {Ω : State} {ρ : HLLCEnv} {v : Val} 
   | loanShr ℓ u ih =>
     obtain ⟨h₁, h₂⟩ := ih (by simpa [Val.stripLoans] using hb)
     exact ⟨.loanShr ℓ h₁, .loanShr ℓ h₂⟩
-  | lit _ | sym _ _ | pair _ _ | left _ _ | right _ _ | borrowMut _ _
+  | lit _ | rawPtr _ _ _ | sym _ _ | pair _ _ | left _ _ | right _ _ | borrowMut _ _
   | borrowShr _ _ | borrowRes _ _ | loanMut _ _ | ignored _ =>
     simp [Val.stripLoans] at hb
 
@@ -712,7 +721,7 @@ private theorem evalVal_of_stripLoans_loanMut {Ω : State} {ρ : HLLCEnv} {v : V
   | loanShr ℓ' u ih =>
     obtain ⟨h₁, h₂⟩ := ih (by simpa [Val.stripLoans] using hb)
     exact ⟨.loanShr ℓ' h₁, .loanShr ℓ' h₂⟩
-  | lit _ | sym _ _ | bot _ | pair _ _ | left _ _ | right _ _ | borrowMut _ _
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | pair _ _ | left _ _ | right _ _ | borrowMut _ _
   | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.stripLoans] at hb
 
@@ -937,6 +946,7 @@ theorem evalVal_frame_lt {S₁ S₂ : EnvState} {d : Nat}
     EvalVal S₂.Ω S₂.ρ x (some hv) := by
   induction x generalizing hv with
   | lit l => generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢; cases heval; exact .lit l
+  | rawPtr bi off τ => generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢; cases heval; exact .rawPtr bi off τ
   | sym σ τ =>
     generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢
     cases heval; rw [← hsym σ (hx_sym σ (by simp [Val.containsSym]))]; exact .sym σ τ
@@ -1538,6 +1548,7 @@ theorem EvalVal.congr_sym_all {Ω : State} {ρ₀ ρ₁ : HLLCEnv} {w : Val} {ou
     EvalVal Ω ρ₁ w out := by
   induction h with
   | lit l => exact .lit l
+  | rawPtr bi off τ => exact .rawPtr bi off τ
   | sym σ τ => rw [← hsym σ]; exact .sym σ τ
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
   | left τ _ ih => exact .left τ ih
@@ -1556,6 +1567,7 @@ theorem EvalValWithPrev.congr_sym_all {Ω : State} {ρ₀ ρ₁ : HLLCEnv} {w : 
     EvalValWithPrev Ω ρ₁ w prev? out := by
   induction h with
   | lit l p => exact .lit l p
+  | rawPtr bi off τ p => exact .rawPtr bi off τ p
   | sym σ τ p => rw [← hsym σ]; exact .sym σ τ p
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
   | left τ _ ih => exact .left τ ih

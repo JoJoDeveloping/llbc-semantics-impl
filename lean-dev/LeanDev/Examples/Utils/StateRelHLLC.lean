@@ -22,6 +22,7 @@ namespace LeanDev.LLBCSharp
 /-- Structural value translation, delegating shared/reserved borrows `borrow^{s,r} ℓ` to `chase ℓ`. -/
 def translateValCore (chase : Loan → Option HLLC.Expr) : Val → Option HLLC.Expr
   | .lit l => some (.val (.lit (evalLit l)))
+  | .rawPtr bi off _ => some (.val (.rawPtr bi off))
   | .sym σ _ => some (.var (symVar σ))
   | .pair v₀ v₁ =>
     match translateValCore chase v₀, translateValCore chase v₁ with
@@ -54,6 +55,7 @@ theorem translateValHLLC_of_translateValCore {Ω : State} {chase : Loan → Opti
     TranslateValHLLC Ω v e := by
   induction v generalizing e with
   | lit l => simp only [translateValCore, Option.some.injEq] at h; subst h; exact .lit l
+  | rawPtr bi off τ => simp only [translateValCore, Option.some.injEq] at h; subst h; exact .rawPtr bi off τ
   | sym σ τ => simp only [translateValCore, Option.some.injEq] at h; subst h; exact .sym σ τ
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [translateValCore] at h
@@ -120,7 +122,7 @@ theorem holeOrValToExprHLLC_of_holeOrValToExprHLLC? {Ω : State} {h : Hole} {v :
 fresh `AbsId`, and a continuation transformer `K` with `ToAbsHLLC e_u v As k idx (K k)` for all `k`. -/
 def toAbsHLLC? (regions : List RegionVar) :
     AbsId → HLLC.Expr → Nat → Val → Option (List RegionAbs × AbsId × (HLLC.Expr → HLLC.Expr))
-  | nextId, _, _, .lit _ | nextId, _, _, .bot _ | nextId, _, _, .sym _ _ | nextId, _, _, .ignored _ =>
+  | nextId, _, _, .lit _ | nextId, _, _, .rawPtr _ _ _ | nextId, _, _, .bot _ | nextId, _, _, .sym _ _ | nextId, _, _, .ignored _ =>
     some ([], nextId, fun k => k)
   | _, _, _, .borrowRes _ _ => none
   | nextId, _, idx, .borrowShr ℓ τ =>
@@ -171,7 +173,7 @@ theorem toAbsHLLC?_toAbsAuto? {regions : List RegionVar} {nextId : AbsId} {e_u :
     {idx : Nat} {v : Val} :
     (toAbsHLLC? regions nextId e_u idx v).map (fun r => (r.1, r.2.1)) = toAbsAuto? nextId regions v := by
   induction v generalizing nextId e_u idx with
-  | lit _ | bot _ | sym _ _ | ignored _ | borrowRes _ _ | borrowShr _ _ | loanShr _ _ _ | loanMut _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ | borrowRes _ _ | borrowShr _ _ | loanShr _ _ _ | loanMut _ _ =>
     rfl
   | borrowMut ℓ w _ =>
     simp only [toAbsHLLC?, toAbsAuto?]
@@ -218,7 +220,7 @@ theorem toAbsHLLC_of_toAbsHLLC? {regions : List RegionVar} {nextId₀ nextId₁ 
     (h : toAbsHLLC? regions nextId₀ e_u idx v = some (As, nextId₁, K)) (k : HLLC.Expr) :
     ToAbsHLLC e_u v As k idx (K k) := by
   induction v generalizing nextId₀ nextId₁ e_u idx As K k with
-  | lit _ | bot _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ =>
     simp only [toAbsHLLC?, Option.some.injEq, Prod.mk.injEq] at h
     obtain ⟨rfl, rfl, rfl⟩ := h
     exact .empty rfl
@@ -874,7 +876,7 @@ private theorem val_mem_activeLoansMut_of_containsLoanMut {v : Val} {ℓ : Loan}
     exact h.elim (fun h₀ => .inl (ih₀ h₀)) (fun h₁ => .inr (ih₁ h₁))
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsLoanMut, Val.activeLoansMut] using ih h
-  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanMut] at h
 
 private theorem noUncancMut_of_loansMut_any_false {A₀ A₁ A : RegionAbs}
@@ -925,6 +927,15 @@ theorem sharedReborrowVal_of_checkSharedReborrowVal {Ω : State} {v v_k v_f : Va
       simp only [Bool.and_eq_true, beq_iff_eq] at hrest
       rcases hrest with ⟨rfl, rfl⟩
       exact .lit l
+  | rawPtr bi off τ =>
+    unfold checkSharedReborrowVal at h
+    simp only [Bool.or_eq_true] at h
+    rcases h with hsym | hrest
+    · exact sharedReborrowVal_of_asSym hsym
+    · cases v_k <;> cases v_f <;> cases splits <;> try contradiction
+      simp only [Bool.and_eq_true, beq_iff_eq] at hrest
+      rcases hrest with ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, rfl⟩, rfl⟩
+      exact .rawPtr bi off τ
   | borrowShr ℓ τ =>
     unfold checkSharedReborrowVal at h
     simp only [Bool.or_eq_true] at h

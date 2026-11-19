@@ -14,6 +14,7 @@ inductive Ty where
   | pair (τ₀ τ₁ : Ty)
   | sum  (τ₀ τ₁ : Ty)
   | fn   (τ_arg τ_ret : Ty)
+  | rawPtr (τ : Ty)
   deriving DecidableEq, Repr, Inhabited
 
 /-! ## Expressions and Values (Iris Style) -/
@@ -47,6 +48,7 @@ mutual
     | inl  (v : Val)
     | inr  (v : Val)
     | lam  (x : Var) (body : Expr)
+    | rawPtr (bi : Nat) (off : Nat)
     deriving Repr
 end
 
@@ -91,6 +93,7 @@ mutual
     | .inl v₁, .inl v₂ => v₁.beq v₂
     | .inr v₁, .inr v₂ => v₁.beq v₂
     | .lam x₁ b₁, .lam x₂ b₂ => x₁ == x₂ && b₁.beq b₂
+    | .rawPtr b₁ o₁, .rawPtr b₂ o₂ => b₁ == b₂ && o₁ == o₂
     | _, _ => false
 end
 
@@ -243,7 +246,7 @@ mutual
     | e :: es => e.hasNoMagic && Expr.hasNoMagicList es
 
   def Val.hasNoMagic : Val → Bool
-    | .lit _ => true
+    | .lit _ | .rawPtr _ _ => true
     | .pair v₀ v₁ => v₀.hasNoMagic && v₁.hasNoMagic
     | .inl v => v.hasNoMagic
     | .inr v => v.hasNoMagic
@@ -299,6 +302,8 @@ def Prog.hasNoMagic (prog : Prog) : Bool :=
 @[simp] theorem Val.hasNoMagic_inr (v : Val) : (Val.inr v).hasNoMagic = v.hasNoMagic := rfl
 @[simp] theorem Val.hasNoMagic_lam (x : Var) (body : Expr) :
     (Val.lam x body).hasNoMagic = body.hasNoMagic := rfl
+@[simp] theorem Val.hasNoMagic_rawPtr (bi off : Nat) :
+    (Val.rawPtr bi off).hasNoMagic = true := rfl
 
 theorem Expr.hasNoMagicList_mem {e : Expr} {es : List Expr}
     (hes : Expr.hasNoMagicList es = true) (he : e ∈ es) : e.hasNoMagic = true := by

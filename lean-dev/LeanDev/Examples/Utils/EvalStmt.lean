@@ -109,7 +109,7 @@ def projInput? (ρ : RegionVar) : Val → Ty → Option Val
 theorem projInput_of_projInput? {ρ : RegionVar} {v v' : Val} {τ : Ty}
     (h : projInput? ρ v τ = some v') : ProjInput ρ v τ v' := by
   induction τ generalizing v v' with
-  | bool | int | unit | sum _ _ =>
+  | bool | int | unit | rawPtr _ | sum _ _ =>
     simp only [projInput?] at h
     split at h <;> try contradiction
     rename_i hnoReg
@@ -214,7 +214,7 @@ def wellTypedArg? (Ω : State) (regions : List RegionVar) : Val → Ty → Bool
 theorem wellTypedArg_of_wellTypedArg? {Ω : State} {regions : List RegionVar} {v : Val} {τ : Ty}
     (h : wellTypedArg? Ω regions v τ = Bool.true) : WellTypedArg Ω regions v τ := by
   induction τ generalizing v with
-  | bool | int | unit | sum _ _ =>
+  | bool | int | unit | rawPtr _ | sum _ _ =>
     cases v <;> simp only [wellTypedArg?, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h <;>
       exact .symbolic h.1.1.1 h.1.1.2 h.1.2 h.2
   | pair τ₀ τ₁ ih₀ ih₁ =>
@@ -279,7 +279,7 @@ def Val.allBorrowShrResHaveLoan (Ω : State) : Val → Bool
     | none => Bool.false
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.allBorrowShrResHaveLoan Ω
   | .pair v₀ v₁ => v₀.allBorrowShrResHaveLoan Ω && v₁.allBorrowShrResHaveLoan Ω
-  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => Bool.true
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => Bool.true
 
 theorem Val.lookup_loanShr_of_allBorrowShrResHaveLoan {Ω : State} {v : Val}
     (h : v.allBorrowShrResHaveLoan Ω = Bool.true) {ℓ : Loan}
@@ -297,7 +297,7 @@ theorem Val.lookup_loanShr_of_allBorrowShrResHaveLoan {Ω : State} {v : Val}
     simp only [beq_iff_eq] at h
     subst h
     exact ⟨h_loan, v_shr, hlook⟩
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
     simp [Val.containsBorrowShrRes] at hbor
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     exact ih h hbor
@@ -379,7 +379,7 @@ theorem projOutputVal?_spec {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan} {τ : T
     (∀ ℓ, (v_out.containsLoan ℓ = Bool.true ∨ AbsMap.containsLoan (projOutputAbs σ₀ ℓ₀ τ) ℓ) →
       ℓ₀ ≤ ℓ ∧ ℓ < ℓ₀ + τ.projLoanCount) := by
   induction τ generalizing σ₀ ℓ₀ v_out with
-  | bool | int | unit | sum _ _ =>
+  | bool | int | unit | rawPtr _ | sum _ _ =>
     simp only [projOutputVal?, Bool.and_eq_true, Bool.not_eq_true'] at h
     split at h <;> try contradiction
     rename_i hcond
@@ -607,7 +607,7 @@ theorem initExternCheck_spec {Ω : State} {ℓ₀ : Loan} {τ : Ty}
     InitExtern Ω τ (initExternAbs ℓ₀ τ) ∧
     (∀ ℓ, AbsMap.containsLoan (initExternAbs ℓ₀ τ) ℓ → ℓ₀ ≤ ℓ ∧ ℓ < ℓ₀ + τ.projLoanCount) := by
   induction τ generalizing ℓ₀ with
-  | bool | int | unit | sum _ _ =>
+  | bool | int | unit | rawPtr _ | sum _ _ =>
     simp only [initExternCheck, Bool.not_eq_true'] at h
     refine ⟨.symbolic h, ?_⟩
     rintro ℓ ⟨ρ, w, hw, _⟩; simp [initExternAbs] at hw
@@ -700,7 +700,7 @@ def Val.allLoans : Val → List Loan
   | .borrowMut ℓ v | .loanShr ℓ v => ℓ :: v.allLoans
   | .left v _ | .right v _ => v.allLoans
   | .pair v₀ v₁ => v₀.allLoans ++ v₁.allLoans
-  | .lit _ | .bot _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .sym _ _ | .ignored _ => []
 
 theorem Val.mem_allLoans_iff {v : Val} {ℓ : Loan} :
     ℓ ∈ v.allLoans ↔ v.containsLoan ℓ = Bool.true := by
@@ -713,7 +713,7 @@ theorem Val.mem_allLoans_iff {v : Val} {ℓ : Loan} :
     exact ih
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.allLoans, Val.containsLoan, List.mem_append, Bool.or_eq_true, ih₀, ih₁]
-  | lit _ | bot _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ =>
     simp [Val.allLoans, Val.containsLoan]
 
 /-- Computable check that no loan ID in `v₁` appears in `v₂`. -/
@@ -734,14 +734,14 @@ def Val.firstLoan? : Val → Option Loan
   | .loanMut ℓ _ | .loanShr ℓ _ => some ℓ
   | .left v _ | .right v _ | .borrowMut _ v => v.firstLoan?
   | .pair v₀ v₁ => v₀.firstLoan?.orElse (fun _ => v₁.firstLoan?)
-  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
 
 /-- Find the first mutable loan (`loan^m`) occurring in a value `v`. -/
 def Val.firstMutLoan? : Val → Option Loan
   | .loanMut ℓ _ => some ℓ
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.firstMutLoan?
   | .pair v₀ v₁ => v₀.firstMutLoan?.orElse (fun _ => v₁.firstMutLoan?)
-  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
 
 /-- Find the first loan (`loan^m` or `loan^s`) occurring in `v` that is not in `skip`. -/
 def Val.firstLoanExcept? (skip : List Loan) : Val → Option Loan
@@ -749,7 +749,7 @@ def Val.firstLoanExcept? (skip : List Loan) : Val → Option Loan
   | .loanShr ℓ v => if skip.contains ℓ then v.firstLoanExcept? skip else some ℓ
   | .left v _ | .right v _ | .borrowMut _ v => v.firstLoanExcept? skip
   | .pair v₀ v₁ => (v₀.firstLoanExcept? skip).orElse (fun _ => v₁.firstLoanExcept? skip)
-  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
 
 /-- If `h` is nested inside a mutable borrow (`h.insideBorrowedValue == true`),
     return the loan ID of the outermost enclosing `borrow^m` along `h`. -/
@@ -1123,7 +1123,7 @@ def Val.firstBorrowLoan? : Val → Option Loan
   | .borrowMut ℓ _ | .borrowShr ℓ _ | .borrowRes ℓ _ => some ℓ
   | .left v _ | .right v _ | .loanShr _ v => v.firstBorrowLoan?
   | .pair v₀ v₁ => v₀.firstBorrowLoan?.orElse (fun _ => v₁.firstBorrowLoan?)
-  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => none
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => none
 
 /-- Find the first orphaned shared loan (`loan^s ℓ _`) in `v` that has no remaining `borrow^s`/`borrow^r` in `Ω`
     and is not in `keepLoans`. -/

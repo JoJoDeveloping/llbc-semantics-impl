@@ -32,6 +32,8 @@ def Place.rootTy : Place → Ty
     eraseTySharp (.ref ρ τ) = eraseTySharp τ := rfl
 @[simp] theorem eraseTySharp_refMut (ρ : RegionVar) (τ : Ty) :
     eraseTySharp (.refMut ρ τ) = eraseTySharp τ := rfl
+@[simp] theorem eraseTySharp_rawPtr (τ : Ty) :
+    eraseTySharp (.rawPtr τ) = .rawPtr (eraseTySharp τ) := rfl
 
 /-- Subtyping / inclusion between typing environments: every variable typed in `Γ₁`
     has the same type in `Γ₂`. -/
@@ -111,6 +113,7 @@ theorem defaultHLLCVal_hasType (prog_hllc : HLLC.Prog) (τ : Ty) :
   | pair τ₀ τ₁ ih₀ ih₁ => exact .pair ih₀ ih₁
   | sum τ₀ τ₁ ih₀ _ => exact .inl ih₀
   | ref _ τ ih | refMut _ τ ih => exact ih
+  | rawPtr _ => exact .rawPtr 0 0
 
 theorem defaultValOfHLLCTy_hasType (prog_hllc : HLLC.Prog) (τ : HLLC.Ty) :
     ValHasType prog_hllc (defaultValOfHLLCTy τ) τ := by
@@ -121,6 +124,7 @@ theorem defaultValOfHLLCTy_hasType (prog_hllc : HLLC.Prog) (τ : HLLC.Ty) :
   | pair τ₀ τ₁ ih₀ ih₁ => exact .pair ih₀ ih₁
   | sum τ₀ τ₁ ih₀ _ => exact .inl ih₀
   | fn τ_arg τ_ret _ ih_ret => exact .lam (.val ih_ret)
+  | rawPtr _ => exact .rawPtr 0 0
 
 theorem lookupLoanExpr_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv}
     {table : List ((Loan × HLLC.Ty) × HLLC.Expr)}
@@ -368,6 +372,7 @@ def valHLLCTy (_L : Loan → HLLC.Ty) : Val → HLLC.Ty
   | .lit (.bool _) => .bool
   | .lit (.int _) => .int
   | .lit .unit => .unit
+  | .rawPtr _ _ τ => .rawPtr (eraseTySharp τ)
   | .pair v₀ v₁ => .pair (valHLLCTy _L v₀) (valHLLCTy _L v₁)
   | .left v τ₁ => .sum (valHLLCTy _L v) (eraseTySharp τ₁)
   | .right v τ₀ => .sum (eraseTySharp τ₀) (valHLLCTy _L v)
@@ -380,6 +385,7 @@ theorem valHLLCTy_eq_eraseTySharp_ty (L : Loan → HLLC.Ty) (v : Val) :
     valHLLCTy L v = eraseTySharp v.ty := by
   induction v with
   | lit l => cases l <;> rfl
+  | rawPtr _ _ _ => rfl
   | pair v₀ v₁ ih₀ ih₁ => simp [valHLLCTy, Val.ty, ih₀, ih₁]
   | left v τ₁ ih => simp [valHLLCTy, Val.ty, ih]
   | right v τ₀ ih => simp [valHLLCTy, Val.ty, ih]
@@ -489,7 +495,7 @@ theorem hasType_bindValSyms_valHLLCTy {prog_hllc : HLLC.Prog} {Γ : TyEnv} {L : 
     exact .matchSum (he Γ' hΓ') .panic (.var (TyEnv.lookup?_cons_self _ _ _))
   | borrowMut _ _ ih => exact ih he hk
   | loanShr _ _ ih => exact ih he hk
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact hk
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact hk
 
 /-- Whether symbolic value `.sym σ τ` occurs inside `v`. -/
 def Val.containsSymWithTy : Val → SymId → Ty → Bool
@@ -797,6 +803,8 @@ theorem translateValHLLC_hasType {prog_hllc : HLLC.Prog} {Ω : State} {Γ : TyEn
     · exact .val (.litBool _)
     · exact .val (.litInt _)
     · exact .val .litUnit
+  | rawPtr bi off τ =>
+    exact .val (.rawPtr bi off)
   | pair _ _ ih₀ ih₁ =>
     simp only [valHLLCTy]
     exact .pair
@@ -1109,7 +1117,7 @@ theorem Val.containsLoan_of_containsBorrowShrRes {v : Val} {ℓ : Loan}
     (h : v.containsBorrowShrRes ℓ = Bool.true) : v.containsLoan ℓ = Bool.true := by
   induction v with
   | borrowShr _ _ | borrowRes _ _ => exact h
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => simp [Val.containsBorrowShrRes] at h
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => simp [Val.containsBorrowShrRes] at h
   | left _ _ ih | right _ _ ih => exact ih h
   | borrowMut _ _ ih | loanShr _ _ ih =>
     simp only [Val.containsLoan, Bool.or_eq_true]
@@ -1124,7 +1132,7 @@ theorem Val.containsBorrowShrRes_of_containsLoanShrWithVal {v : Val} {ℓ : Loan
     (hbor : w.containsBorrowShrRes ℓ' = Bool.true) :
     v.containsBorrowShrRes ℓ' = Bool.true := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanShrWithVal] at hls
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih hls
@@ -1189,7 +1197,7 @@ theorem CopyVal.valHLLCTy_eq {m : SymMode} {Ω : State} {v v' : Val}
     (h : CopyVal m Ω v v') (L : Loan → HLLC.Ty) :
     valHLLCTy L v' = valHLLCTy L v := by
   induction h with
-  | scalar _ | sharedBorrow _ _ | sym _ _ => rfl
+  | scalar _ | rawPtr _ _ _ | sharedBorrow _ _ | sym _ _ => rfl
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih => simp [valHLLCTy, ih]
   | pair _ _ _ ih₀ ih₁ => simp [valHLLCTy, ih₀, ih₁]
@@ -2698,7 +2706,7 @@ theorem hasType_bindValSyms_subenv {prog_hllc : HLLC.Prog} {Γ : TyEnv} {L : Loa
     exact .matchSum (he Δ hΔ) .panic (.var (TyEnv.lookup?_cons_self _ _ _))
   | borrowMut _ _ ih => exact ih he hk
   | loanShr _ _ ih => exact ih he hk
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact hk
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact hk
 
 private def valContainsBot : Val → Bool
   | .bot _ => Bool.true
@@ -3366,6 +3374,9 @@ theorem CopyVal.props {m : SymMode} {Ω : State} {v v' : Val} (hc : CopyVal m Ω
   | scalar l =>
     refine ⟨rfl, rfl, fun _ => rfl, fun _ _ => rfl, fun _ h => h, fun _ _ h => ?_, fun _ _ _ h _ => ?_⟩ <;>
       simp [Val.containsSymWithTy] at h
+  | rawPtr bi off τ =>
+    refine ⟨rfl, rfl, fun _ => rfl, fun _ _ => rfl, fun _ h => h, fun _ _ h => ?_, fun _ _ _ h _ => ?_⟩ <;>
+      simp [Val.containsSymWithTy] at h
   | sharedBorrow ℓ τ =>
     refine ⟨rfl, rfl, fun _ => rfl, fun _ _ => rfl, fun _ h => h, fun _ _ h => ?_, fun _ _ _ h _ => ?_⟩ <;>
       simp [Val.containsSymWithTy] at h
@@ -3526,7 +3537,7 @@ theorem CopyVal.containsBorrowShrResWithTy {m : SymMode} {Ω : State} {v v' : Va
     (hb : v'.containsBorrowShrResWithTy ℓ τ = Bool.true) :
     v.containsBorrowShrResWithTy ℓ τ = Bool.true := by
   induction hc with
-  | scalar _ => simp [Val.containsBorrowShrResWithTy] at hb
+  | scalar _ | rawPtr _ _ _ => simp [Val.containsBorrowShrResWithTy] at hb
   | sharedBorrow _ _ => exact hb
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => exact ih hb
   | pair _ _ _ ih₀ ih₁ =>
@@ -4202,7 +4213,7 @@ theorem reconstructBorrowedVal_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv}
       exact .matchSum he .panic (.var (TyEnv.lookup?_cons_self _ _ _))
   | borrowMut _ v₀ ih => exact ih he
   | loanShr _ v₀ ih => exact ih he
-  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => exact he
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => exact he
 
 theorem argsHaveType_append {prog_hllc : HLLC.Prog} {Γ : TyEnv}
     {es₁ es₂ : List HLLC.Expr} {τs₁ τs₂ : List HLLC.Ty}
@@ -4236,7 +4247,7 @@ theorem extractBorrowsMutExprs_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv}
     exact ih (.matchSum he .panic (.var (TyEnv.lookup?_cons_self _ _ _)))
   | loanShr _ v₀ ih =>
     exact ih he
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     exact .nil
 
 theorem ToAbs.struct_props {v : Val} {As : List RegionAbs} (h : ToAbs v As) :
@@ -5079,6 +5090,16 @@ theorem SharedReborrowVal.struct_props {Ω : State} {v v_keep v_fresh : Val} {sp
                  fun _ _ hs => by simp [Val.containsSymWithTy] at hs⟩⟩,
       ⟨fun _ hls => Or.inl hls, fun _ hp => nomatch hp⟩,
       fun _ _ hls => by rcases hls with h | h <;> simp [Val.containsLoanShrWithVal] at h⟩
+  | rawPtr bi off τ =>
+    refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      fun _ _ _ => ⟨rfl, rfl⟩,
+      fun _ h => h.elim id id,
+      fun _ _ hs => hs,
+      ⟨fun _ _ hs => by simp [Val.containsSymWithTy] at hs,
+       fun _ => ⟨fun _ _ _ hs _ => by simp [Val.containsSymWithTy] at hs,
+                 fun _ _ hs => by simp [Val.containsSymWithTy] at hs⟩⟩,
+      ⟨fun _ hls => Or.inl hls, fun _ hp => nomatch hp⟩,
+      fun _ _ hls => by rcases hls with h | h <;> simp [Val.containsLoanShrWithVal] at h⟩
   | borrowShr ℓ τ =>
     refine ⟨⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
       fun _ _ _ => ⟨rfl, rfl⟩,
@@ -5301,7 +5322,7 @@ theorem SharedReborrowVal.containsBorrowShrResWithTy {Ω : State} {v v_keep v_fr
             v_fresh.containsBorrowShrResWithTy ℓ τ = Bool.true) :
     v.containsBorrowShrResWithTy ℓ τ = Bool.true := by
   induction h with
-  | lit _ | borrowShr _ _ => exact hbor.elim id id
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact hbor.elim id id
   | left _ _ ih | right _ _ ih
   | loanShr_keep _ ih | loanShr_fresh _ ih | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
     exact ih hbor
@@ -5419,7 +5440,7 @@ private theorem Val.substLoan_props (ℓ_new ℓ_old : Loan) (u : Val) :
       ∃ ℓ₀ w₀, u.containsLoanShrWithVal ℓ₀ w₀ = Bool.true ∧
         w' = w₀.substLoan ℓ_new ℓ_old ∧ ℓ = (if ℓ₀ = ℓ_old then ℓ_new else ℓ₀)) := by
   induction u with
-  | lit _ | bot _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ =>
     refine ⟨rfl, fun _ _ => rfl, rfl, rfl, fun _ _ h => ?_, fun _ _ h => ?_⟩ <;>
       simp [Val.substLoan, Val.containsBorrowShrResWithTy, Val.containsLoanShrWithVal] at h
   | loanMut ℓ τ =>
@@ -5481,7 +5502,7 @@ private theorem valHLLCTy_substLoan {L : Loan → HLLC.Ty} {ℓ_new ℓ_old : Lo
     valHLLCTy (fun ℓ => if ℓ = ℓ_new then L ℓ_old else L ℓ) (u.substLoan ℓ_new ℓ_old) = valHLLCTy L u := by
   induction u with
   | lit l => cases l <;> rfl
-  | bot _ | loanMut _ _ | sym _ _ | ignored _ => rfl
+  | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => rfl
   | borrowRes ℓ _ =>
     by_cases hEq : ℓ = ℓ_old <;> simp [Val.substLoan, valHLLCTy, hEq]
   | borrowShr ℓ _ =>
@@ -7209,7 +7230,7 @@ private theorem WrapsExpr.bindValSyms {k : HLLC.Expr} (v : Val) (rhs body : HLLC
   | sym _ _ => exact .letIn hbody
   | pair _ _ ih₀ ih₁ => exact ih₀ _ _ (ih₁ _ _ hbody)
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => exact ih _ _ hbody
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact hbody
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => exact hbody
 
 private theorem ToAbsHLLC.replace_cont {e_u : HLLC.Expr} {v : Val} {As : List RegionAbs}
     {k : HLLC.Expr} {idx : Nat} {k_out : HLLC.Expr}
@@ -7367,7 +7388,7 @@ private theorem valHLLCTy_eq_eraseTySharp_ty_of_isPlainVal {L : Loan → HLLC.Ty
     (hw : w.isPlainVal = Bool.true) : valHLLCTy L w = eraseTySharp w.ty := by
   induction w with
   | lit l => cases l <;> rfl
-  | sym _ _ => rfl
+  | rawPtr _ _ _ | sym _ _ => rfl
   | pair _ _ ih₀ ih₁ => simp_all [Val.isPlainVal, valHLLCTy, Val.ty]
   | left _ _ ih | right _ _ ih => simp_all [Val.isPlainVal, valHLLCTy, Val.ty]
   | _ => simp [Val.isPlainVal] at hw
@@ -7425,7 +7446,7 @@ private theorem Val.substSym_plain_props {L : Loan → HLLC.Ty} {σ : SymId} {w 
       exact ⟨(valHLLCTy_eq_eraseTySharp_ty_of_isPlainVal hw).trans hty, hty, hw_bm⟩
     · exact ⟨rfl, fun _ => rfl, fun _ _ => rfl, rfl, fun _ => ⟨rfl, rfl, rfl⟩,
         fun _ _ hs => Or.inl hs, fun _ _ hz => by simp [Val.containsLoanShrWithVal] at hz⟩
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     exact ⟨rfl, fun _ => rfl, fun _ _ => rfl, rfl, fun _ => ⟨rfl, rfl, rfl⟩,
       fun _ _ hs => Or.inl hs, fun _ _ hz => by simp [Val.substSym, Val.containsLoanShrWithVal] at hz⟩
   | left u₀ τ₁ ih =>
@@ -7826,7 +7847,7 @@ private theorem Ty.mutBorrowTysAt_eq_nil_of_hasMutBorrows_false (ρ : RegionVar)
 private theorem Ty.mutBorrowTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {τ : Ty}
     (h : τ.containsRegion ρ = Bool.false) : τ.mutBorrowTysAt ρ = [] := by
   induction τ with
-  | bool | int | unit => rfl
+  | bool | int | unit | rawPtr _ => rfl
   | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
     simp [Ty.mutBorrowTysAt, ih₀ h.1, ih₁ h.2]
@@ -7838,7 +7859,7 @@ private theorem Ty.mutBorrowTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar
     simp [Ty.mutBorrowTysAt, beq_false_of_ne h.1.symm, ih h.2]
 
 private def Ty.NoNestedRef : Ty → Prop
-  | .bool | .int | .unit => True
+  | .bool | .int | .unit | .rawPtr _ => True
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.NoNestedRef ∧ τ₁.NoNestedRef
   | .ref _ τ | .refMut _ τ => τ.hasBorrows = Bool.false
 
@@ -8285,9 +8306,8 @@ private theorem InstSig.sig_props {Ω_n : State} {Γ : TyEnv} {L : Loan → HLLC
     (∀ A ∈ As, Ω_n.FreshAbsId A.absId) ∧
     argVals.map (valHLLCTy L) = fd.params.map (fun (_, τ) => eraseTySharp τ) ∧
     eraseReturnTy fd = mkTupleTy (eraseTySharp fd.retTy ::
-      if fd.params.any (fun (_, τ) => τ.hasMutBorrows) then As.map RegionAbs.backFnTy else []) ∧
-    ((fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false → fd.retTy.hasMutBorrows = Bool.false) →
-      fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false → ∀ A ∈ As, A.loanMutTys = []) := by
+      if fd.hasMutSignature then As.map RegionAbs.backFnTy else []) ∧
+    (fd.hasMutSignature = Bool.false → ∀ A ∈ As, A.loanMutTys = []) := by
   cases hinst with
   | @mk A_in A_out absIds _ hlen hnodupAbs hfreshAbs htyped hin hout _ _ =>
     obtain ⟨_, _, hm_out, _⟩ := hout.structural
@@ -8313,15 +8333,16 @@ private theorem InstSig.sig_props {Ω_n : State} {Γ : TyEnv} {L : Loan → HLLC
       exact hfreshAbs id (List.of_mem_zip hmem).1
     · rw [WellTypedArg.map_valHLLCTy_eq hw_n htyped, List.map_map]; rfl
     · unfold eraseReturnTy
-      cases hmut : fd.params.any (fun (_, τ) => τ.hasMutBorrows)
+      cases hmut : fd.hasMutSignature
       · simp [mkTupleTy]
       · simp only [↓reduceIte, hbackTys]
         cases fd.regions <;> rfl
-    · intro hnoMut hfalse A hA
+    · intro hfalse A hA
       obtain ⟨⟨id, ρ⟩, hmem, rfl⟩ := List.mem_map.mp hA
       obtain ⟨hl_in, _, _⟩ := (hin ρ (List.of_mem_zip hmem).2).props htyped
       simp [RegionAbs.loanMutTys, RegionAbs.loansMutTyped, hl_in, (hm_out ρ).2,
-        Ty.mutBorrowTysAt_eq_nil_of_hasMutBorrows_false ρ (hnoMut hfalse)]
+        Ty.mutBorrowTysAt_eq_nil_of_hasMutBorrows_false ρ
+          ((FunDecl.hasMutSignature_eq_false_iff fd).mp hfalse).2]
 
 private theorem InstSig.pushAbsList_wt {Ω_n : State} {Γ_n : TyEnv} {L : Loan → HLLC.Ty} {rank : Loan → Nat}
     {fd : FunDecl} {argVals : List Val} {As : List RegionAbs} {v_out : Val}
@@ -8524,8 +8545,6 @@ private theorem applyCallSymbolicHLLC_hasType {prog : Prog} {prog_hllc : HLLC.Pr
     (hfresh : Ω' (.unnamed u) = none)
     (htys_args : Ω₀.envTypesPreserved Ω_n = Bool.true)
     (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
-    (hret_noMut : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false →
-      fd.retTy.hasMutBorrows = Bool.false)
     (hty_out : EqUpToRegions (stateValTy Ω_abs v_out) dest.ty)
     (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) →
       eraseTySharp (stateValTy Ω_abs v_p) = eraseTySharp dest.ty)
@@ -8554,7 +8573,7 @@ private theorem applyCallSymbolicHLLC_hasType {prog : Prog} {prog_hllc : HLLC.Pr
   obtain ⟨hnodup_As, hfresh_As, hargTys, hretTy_eq, hloanNil⟩ := InstSig.sig_props hw_n hinst
   obtain ⟨L', rank', _hag, _, hvo_nls, hvo_bor, hty_vo, hty_vexp, hcs_exp, hfs_exp, hvo_sub_exp, hmk_wt⟩ :=
     InstSig.pushAbsList_wt hw_n hinst hret_regs
-  let hasMut := fd.params.any (fun (_, τ) => τ.hasMutBorrows)
+  let hasMut := fd.hasMutSignature
   let backVars : List Var := if hasMut then As.map (fun A => backVar A.absId) else []
   let backTys : List HLLC.Ty := if hasMut then As.map RegionAbs.backFnTy else []
   let v_exp := v_out.expandShrLoans As
@@ -8684,7 +8703,7 @@ private theorem applyCallSymbolicHLLC_hasType {prog : Prog} {prog_hllc : HLLC.Pr
     dsimp only [k_backs_e]
     cases hmut_eq : hasMut
     · simp only [Bool.false_eq_true, ↓reduceIte]
-      refine hasType_foldTrivialBacks (hloanNil hret_noMut hmut_eq) (hk _ ⟨L', rank', hw_final_b.weaken ?_⟩)
+      refine hasType_foldTrivialBacks (hloanNil hmut_eq) (hk _ ⟨L', rank', hw_final_b.weaken ?_⟩)
       intro z τ_z hz
       rw [lookup?_foldTrivialBacksEnv_comm_cons hnodup_As τ_root Γ₃
         (fun A _ => (progVar_ne_backVar _ A.absId).symm) z]
@@ -8814,12 +8833,12 @@ theorem symEvalStmtHLLC_preserves_envWellTyped {prog : Prog} {prog_hllc : HLLC.P
       hrv hres hlook hupd hfresh htys_rv hty_v hty_p hw₀).1
   | .loop hbody hcont =>
     symEvalLoopContHLLC_preserves_envWellTyped hcont (symEvalStmtHLLC_preserves_envWellTyped hbody hw)
-  | .callSymbolic hfd hargs hinst habs hres hlook _ hupd hfresh _ _ htys_args hret_regs hret_noMut hty_out hty_p _ => by
+  | .callSymbolic hfd hargs hinst habs hres hlook _ hupd hfresh _ _ htys_args hret_regs hty_out hty_p _ => by
     obtain ⟨Γ, hw₀⟩ := hw
     rintro _ _ hmem; simp only [List.mem_singleton, Prod.mk.injEq] at hmem
     rcases hmem with ⟨_, rfl⟩
     exact (applyCallSymbolicHLLC_hasType (prog_hllc := prog_hllc) (k := .panic)
-      hfd hargs hinst habs hres hlook hupd hfresh htys_args hret_regs hret_noMut hty_out hty_p hw₀).1
+      hfd hargs hinst habs hres hlook hupd hfresh htys_args hret_regs hty_out hty_p hw₀).1
   | .join heval₀ _ _ _ hback => by
     have ih := symEvalStmtHLLC_preserves_envWellTyped heval₀ hw
     rintro r Ω₁ hmem; obtain ⟨Ω₀', _, _, hm₀, hrel⟩ := hback r Ω₁ hmem
@@ -9137,9 +9156,9 @@ theorem symEvalStmtHLLC_hasType {prog : Prog} {prog_hllc : HLLC.Prog}
     (applyAssignHLLC_hasType hrv hres hlook hupd hfresh htys_rv hty_v hty_p hw).2 hK.head
   | .loop hbody hcont =>
     symEvalStmtHLLC_hasType hsig hbody (symEvalLoopContHLLC_hasType hsig hcont hK) hw
-  | .callSymbolic hfd hargs hinst habs hres hlook _ hupd hfresh _ _ htys_args hret_regs hret_noMut hty_out hty_p _ =>
+  | .callSymbolic hfd hargs hinst habs hres hlook _ hupd hfresh _ _ htys_args hret_regs hty_out hty_p _ =>
     (applyCallSymbolicHLLC_hasType hfd hargs hinst habs hres hlook hupd hfresh
-      htys_args hret_regs hret_noMut hty_out hty_p hw).2 hsig hK.head
+      htys_args hret_regs hty_out hty_p hw).2 hsig hK.head
   | .join heval₀ _ hlen hjoin _ =>
     symEvalStmtHLLC_hasType hsig heval₀ (fun i hi _ Γ_i hw_i => by
       obtain ⟨j, hj, _, hrel⟩ := hjoin i hi
@@ -9680,7 +9699,7 @@ private theorem finalContHLLC_hasType {prog_hllc : HLLC.Prog} {fd : FunDecl}
         dsimp only [identToHLLC] at hlk
         exact .var (hlk.trans (congrArg some hvo_ty))
     unfold finalContHLLC eraseReturnTy
-    cases hmut : fd.params.any (fun (_, τ) => τ.hasMutBorrows)
+    cases hmut : fd.hasMutSignature
     · simp only [Bool.false_eq_true, ↓reduceIte]; exact he_ret
     · simp only [↓reduceIte]
       have habsIds : A_sig.map RegionAbs.absId = absIds := by

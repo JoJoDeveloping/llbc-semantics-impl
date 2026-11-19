@@ -2143,6 +2143,9 @@ def IsAtomic (v : Val) : Prop :=
 theorem isAtomic_lit (l : Lit) : (Val.lit l).IsAtomic := by
   intro δ; cases δ <;> rfl
 
+theorem isAtomic_rawPtr (bi off : Nat) {τ : Ty} : (Val.rawPtr bi off τ).IsAtomic := by
+  intro δ; cases δ <;> rfl
+
 theorem isAtomic_bot {τ : Ty} : (Val.bot τ).IsAtomic := by
   intro δ; cases δ <;> rfl
 
@@ -2825,7 +2828,7 @@ theorem Val.exists_lookup_of_containsLoanShr {v : Val} {ℓ : Loan}
     (hc : v.containsLoanShr ℓ = Bool.true) :
     ∃ vh u, v.lookup vh = some (.loanShr ℓ u) := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ | borrowRes _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanShr] at hc
   | left v τ ih =>
     obtain ⟨vh, u, hl⟩ := ih hc

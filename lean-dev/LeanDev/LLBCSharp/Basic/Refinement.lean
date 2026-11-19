@@ -1160,7 +1160,7 @@ private theorem val_containsSym_false_of_isAnonClearable {v : Val}
     (h : v.isAnonClearable = Bool.true) (σ : SymId) :
     v.containsSym σ = Bool.false := by
   induction v with
-  | lit _ | bot _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ => rfl
   | left v _ ih | right v _ ih => exact ih h
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.isAnonClearable, Bool.and_eq_true] at h
@@ -1261,7 +1261,7 @@ private theorem sharedReborrowVal_containsSym_keep {Ω : State} {v v_k v_f : Val
     {σ : SymId} (hsym : v_k.containsSym σ = Bool.true) :
     v.containsSym σ = Bool.true := by
   induction h with
-  | lit _ | borrowShr _ _ => simp [Val.containsSym] at hsym
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => simp [Val.containsSym] at hsym
   | sym _ _ _ _ => exact hsym
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih => exact ih hsym

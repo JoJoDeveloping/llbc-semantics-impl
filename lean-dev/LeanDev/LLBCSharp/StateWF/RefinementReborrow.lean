@@ -10,6 +10,7 @@ namespace LeanDev.LLBCSharp
 /-- Structural leaf-level borrow-loan rewriting along `pairs : List (Loan × Loan)`. -/
 inductive ValRewrites (pairs : List (Loan × Loan)) : Val → Val → Prop where
   | lit (l : Lit) : ValRewrites pairs (.lit l) (.lit l)
+  | rawPtr (bi off : Nat) (τ : Ty) : ValRewrites pairs (.rawPtr bi off τ) (.rawPtr bi off τ)
   | sym (σ : SymId) (τ : Ty) : ValRewrites pairs (.sym σ τ) (.sym σ τ)
   | bot (τ : Ty) : ValRewrites pairs (.bot τ) (.bot τ)
   | loanMut (ℓ : Loan) (τ : Ty) : ValRewrites pairs (.loanMut ℓ τ) (.loanMut ℓ τ)
@@ -34,6 +35,7 @@ inductive ValRewrites (pairs : List (Loan × Loan)) : Val → Val → Prop where
 private theorem ValRewrites.refl {pairs : List (Loan × Loan)} (v : Val) : ValRewrites pairs v v := by
   induction v with
   | lit l => exact .lit l
+  | rawPtr bi off τ => exact .rawPtr bi off τ
   | sym σ τ => exact .sym σ τ
   | bot τ => exact .bot τ
   | loanMut ℓ τ => exact .loanMut ℓ τ
@@ -51,7 +53,7 @@ private theorem ValRewrites.trans {pairs : List (Loan × Loan)}
     {v₁ v₂ v₃ : Val} (h₁₂ : ValRewrites pairs v₁ v₂) (h₂₃ : ValRewrites pairs v₂ v₃) :
     ValRewrites pairs v₁ v₃ := by
   induction h₁₂ generalizing v₃ with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _ =>
     exact h₂₃
   | pair _ _ iha ihb => cases h₂₃ with | pair ga gb => exact .pair (iha ga) (ihb gb)
   | left τ _ ih => cases h₂₃ with | left _ g => exact .left τ (ih g)
@@ -76,7 +78,7 @@ private theorem ValRewrites.findSharedLoan? {pairs : List (Loan × Loan)} {v₁ 
     (∀ z₁, v₁.findSharedLoan? ℓ = some z₁ → ∃ z₂, v₂.findSharedLoan? ℓ = some z₂ ∧ ValRewrites pairs z₁ z₂) ∧
     (v₁.findSharedLoan? ℓ = none → v₂.findSharedLoan? ℓ = none) := by
   induction h with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _
   | borrowShr_keep _ _ | borrowRes_keep _ _ | borrowShr_rew _ _ | borrowRes_rew _ _ =>
     simp [Val.findSharedLoan?]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
@@ -105,7 +107,7 @@ private theorem EvalVal.of_valRewrites {Ω : State} {ρ : HLLCEnv} {pairs : List
     (hrew : ValRewrites pairs w₁ w₂) (hev : EvalVal Ω ρ w₁ out) :
     EvalVal Ω ρ w₂ out := by
   induction hrew generalizing out with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _ => exact hev
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _ => exact hev
   | pair _ _ iha ihb => cases hev with | pair ha hb => exact .pair (iha ha) (ihb hb)
   | left τ _ ih => cases hev with | left _ h => exact .left τ (ih h)
   | right τ _ ih => cases hev with | right _ h => exact .right τ (ih h)
@@ -128,7 +130,7 @@ private theorem EvalValWithPrev.of_valRewrites {Ω : State} {ρ : HLLCEnv} {pair
     (hrew : ValRewrites pairs w₁ w₂) (hev : EvalValWithPrev Ω ρ w₁ prev? out) :
     EvalValWithPrev Ω ρ w₂ prev? out := by
   induction hrew generalizing prev? out with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _ => exact hev
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _ => exact hev
   | pair _ _ iha ihb => cases hev with | pair ha hb => exact .pair (iha ha) (ihb hb)
   | left τ _ ih => cases hev with | left _ h => exact .left τ (ih h)
   | right τ _ ih => cases hev with | right _ h => exact .right τ (ih h)
@@ -266,7 +268,7 @@ private theorem lookup?_bindValSymsEnv_of_containsSym_false {v : Val} (hv : HLLC
   | left a _ ih | right a _ ih =>
     cases hv <;> exact ih _ _ hc
   | borrowMut _ a ih | loanShr _ a ih => exact ih _ _ hc
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
 
 private theorem lookup?_bindValSymsEnv_ident (v : Val) (hv : HLLC.Val) (ρ : HLLCEnv) (id : Ident) :
     (bindValSymsEnv v hv ρ).lookup? (identToHLLC id) = ρ.lookup? (identToHLLC id) := by
@@ -275,13 +277,13 @@ private theorem lookup?_bindValSymsEnv_ident (v : Val) (hv : HLLC.Val) (ρ : HLL
   | pair _ _ iha ihb => cases hv <;> simp [bindValSymsEnv, ihb, iha]
   | left _ _ ih | right _ _ ih => cases hv <;> exact ih _ _
   | borrowMut _ _ ih | loanShr _ _ ih => exact ih _ _
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
 
 private theorem SharedReborrowVal.freshSym_of_containsSym_fresh {Ω : State} {v v_k v_f : Val}
     {splits : List (Loan × Loan)} (hpart : SharedReborrowVal Ω v v_k v_f splits)
     {σ : SymId} (hc : v_f.containsSym σ = Bool.true) : Ω.FreshSym σ := by
   induction hpart with
-  | lit _ | borrowShr _ _ => simp [Val.containsSym] at hc
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => simp [Val.containsSym] at hc
   | sym _ hfresh => simp only [Val.containsSym, beq_iff_eq] at hc; subst hc; exact hfresh
   | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
   | loanShr_split_keep _ ih | loanShr_split_fresh _ ih => exact ih hc
@@ -293,7 +295,7 @@ private theorem SharedReborrowVal.containsLoan_of_mem_splits {Ω : State} {v v_k
     {splits : List (Loan × Loan)} (hpart : SharedReborrowVal Ω v v_k v_f splits)
     {p : Loan × Loan} (hp : p ∈ splits) : v.containsLoan p.1 = Bool.true := by
   induction hpart with
-  | lit _ | borrowShr _ _ | sym _ _ => cases hp
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ => cases hp
   | left _ _ ih | right _ _ ih => simpa [Val.containsLoan] using ih hp
   | pair _ _ _ iha ihb =>
     rcases List.mem_append.mp hp with ha | hb
@@ -321,7 +323,7 @@ private theorem SharedReborrowVal.symsEvalTo_of_evalVal {Ω : State} {v v_k v_f 
       ρ_r.lookup? (symVar σ) = (bindValSymsEnv v_f hv ρ).lookup? (symVar σ)) :
     SymsEvalTo ρ_r v_f hv := by
   induction hpart generalizing ρ hv with
-  | lit _ | borrowShr _ _ => trivial
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => trivial
   | @sym _ σ _ _ _ =>
     simpa [SymsEvalTo, bindValSymsEnv] using hbind σ (by simp [Val.containsSym])
   | left _ _ ih =>
@@ -389,7 +391,7 @@ private theorem ValSubLoanShr.findSharedLoan? {ℓ : Loan} {w x : Val}
 private theorem plain_countLoanShr_zero {v : Val} (hplain : v.isPlainVal = Bool.true) (ℓ : Loan) :
     v.countLoanShr ℓ = 0 := by
   induction v with
-  | lit _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | sym _ _ => rfl
   | left _ _ ih | right _ _ ih => exact ih hplain
   | pair a b iha ihb =>
     simp only [Val.isPlainVal, Bool.and_eq_true] at hplain
@@ -406,7 +408,7 @@ private theorem SharedReborrowVal.sub_of_findSharedLoan? {Ω : State} {ρ₀ ρ_
       EvalVal Ω ρ₀ u (some hv_u) ∧ SharedReborrowVal Ω u u_k u_f splits_u ∧
       SymsEvalTo ρ_r u_f hv_u ∧ (ValSubLoanShr ℓ u_k v_k ∨ ValSubLoanShr ℓ u_f v_f) := by
   induction hpart generalizing hv with
-  | lit _ | borrowShr _ _ => simp [Val.findSharedLoan?] at hfu
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => simp [Val.findSharedLoan?] at hfu
   | sym hplain _ =>
     rw [Val.findSharedLoan?_eq_none_iff.mpr (plain_countLoanShr_zero hplain ℓ)] at hfu; cases hfu
   | left τ _ ih =>
@@ -490,7 +492,7 @@ private theorem SharedReborrowVal.sub_of_mem_splits {Ω : State} {ρ₀ ρ_r : H
       SharedReborrowVal Ω u u_k u_f splits_u ∧ SymsEvalTo ρ_r u_f hv_u ∧
       (ValSubLoanShr ℓ_r u_f v_f ∨ ValSubLoanShr ℓ_r u_k v_k) := by
   induction hpart generalizing hv with
-  | lit _ | borrowShr _ _ | sym _ _ => cases hp
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ => cases hp
   | left τ _ ih =>
     generalize hout : (some hv : Option HLLC.Val) = out at hev
     cases hev with | @left _ _ a? h₀ =>
@@ -565,6 +567,7 @@ private theorem evalVal_rewrites_frame_lt {S₁ S₂ : EnvState} {pairs : List (
       exact ih_lt _ _ _ _ (by omega) hbor h_or hf hw
   induction hrew generalizing hv with
   | lit l => generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢; cases heval; exact .lit l
+  | rawPtr bi off τ => generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢; cases heval; exact .rawPtr bi off τ
   | sym σ τ =>
     generalize hout : (some hv : Option HLLC.Val) = out at heval ⊢
     cases heval; rw [← hsym σ (hx_sym σ (by simp [Val.containsSym]))]; exact .sym σ τ
@@ -654,7 +657,7 @@ private theorem SharedReborrowVal.eval_both_lt {S₁ S₂ : EnvState} {pairs : L
     (∀ y_k, ValRewrites pairs u_k y_k → EvalVal S₂.Ω S₂.ρ y_k (some hv)) ∧
     (∀ y_f, ValRewrites pairs u_f y_f → EvalVal S₂.Ω S₂.ρ y_f (some hv)) := by
   induction hpart generalizing hv with
-  | lit _ | borrowShr _ _ =>
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ =>
     exact ⟨fun _ hr => evalVal_rewrites_frame_lt hS₁ hsym ih_lt heval hr hu_sym hu_bor hu_bad hu_depth,
            fun _ hr => evalVal_rewrites_frame_lt hS₁ hsym ih_lt heval hr hu_sym hu_bor hu_bad hu_depth⟩
   | @sym _ σ τ _ _ =>
@@ -745,7 +748,7 @@ private theorem ValSubLoanShr.of_findSharedLoan? {ℓ : Loan} {w x : Val}
   | left _ τ ih => exact .left τ (ih (by simpa [Val.findSharedLoan?] using hf))
   | right _ τ ih => exact .right τ (ih (by simpa [Val.findSharedLoan?] using hf))
   | borrowMut _ _ ih => exact .borrowMut (ih (by simpa [Val.findSharedLoan?] using hf))
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hf
 
 private theorem ValSubLoanShr.of_valRewrites {pairs : List (Loan × Loan)} {ℓ : Loan} {w₁ x₁ x₂ : Val}
@@ -832,7 +835,7 @@ private theorem badBorrowShrResTy_of_findSharedLoan_sub {u z : Val} {ℓ ℓ' : 
     | none => rw [ha] at hf; exact ihb hf (by omega)
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.findSharedLoan?] using hf) (by simpa [Val.badBorrowShrResTy] using hz)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hf
 
 private theorem reborrow_hole_step {S₁ S₂ : EnvState} {Ω₁ Ω₃ : State} {A : RegionAbs}

@@ -152,6 +152,9 @@ mutual
         (hbody : HasType prog [(x, τ_arg)] body τ_ret) :
         ValHasType prog (.lam x body) (.fn τ_arg τ_ret)
 
+    | rawPtr {τ : Ty} (bi off : Nat) :
+        ValHasType prog (.rawPtr bi off) (.rawPtr τ)
+
   inductive ArgsHaveType (prog : Prog) : TyEnv → List Expr → List Ty → Prop where
     | nil {Γ : TyEnv} :
         ArgsHaveType prog Γ [] []
@@ -183,6 +186,7 @@ def eraseTy : LeanDev.LLBC.Ty → Ty
   | .sum τ₀ τ₁ => .sum (eraseTy τ₀) (eraseTy τ₁)
   | .ref _ τ => eraseTy τ
   | .refMut _ τ => eraseTy τ
+  | .rawPtr τ => .rawPtr (eraseTy τ)
 
 @[simp] theorem eraseTy_bool : eraseTy .bool = .bool := rfl
 @[simp] theorem eraseTy_int : eraseTy .int = .int := rfl
@@ -195,6 +199,8 @@ def eraseTy : LeanDev.LLBC.Ty → Ty
     eraseTy (.ref ρ τ) = eraseTy τ := rfl
 @[simp] theorem eraseTy_refMut (ρ : LeanDev.LLBC.RegionVar) (τ : LeanDev.LLBC.Ty) :
     eraseTy (.refMut ρ τ) = eraseTy τ := rfl
+@[simp] theorem eraseTy_rawPtr (τ : LeanDev.LLBC.Ty) :
+    eraseTy (.rawPtr τ) = .rawPtr (eraseTy τ) := rfl
 
 /-! ## Context Congruence and Lookup Helpers -/
 
@@ -451,6 +457,12 @@ theorem ValHasType.canonical_fn {prog : Prog} {v : Val} {τ_arg τ_ret : Ty}
     ∃ x body, v = .lam x body ∧ HasType prog [(x, τ_arg)] body τ_ret := by
   cases hv with
   | lam hbody => exact ⟨_, _, rfl, hbody⟩
+
+theorem ValHasType.canonical_rawPtr {prog : Prog} {v : Val} {τ : Ty}
+    (hv : ValHasType prog v (.rawPtr τ)) :
+    ∃ bi off : Nat, v = .rawPtr bi off := by
+  cases hv with
+  | rawPtr bi off => exact ⟨bi, off, rfl⟩
 
 theorem UnOpHasType.eval_sound {prog : Prog} {op : UnOp} {τ_in τ_out : Ty} {v : Val}
     (hop : UnOpHasType op τ_in τ_out) (hv : ValHasType prog v τ_in) :

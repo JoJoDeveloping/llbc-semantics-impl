@@ -108,8 +108,7 @@ def stepCallHLLC? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName
            argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
            argVals.all (fun v => v_out.disjointLoans v) &&
            Ω₀.envTypesPreserved Ω_n &&
-           decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
-           (fd.params.any (fun (_, τ) => τ.hasMutBorrows) || !fd.retTy.hasMutBorrows) then
+           decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
           let A_in := projInputsMap argVals paramTys
           let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
           let As := (absIds.zip fd.regions).map (fun (id, ρ) =>
@@ -137,14 +136,6 @@ def stepCallHLLC? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName
     | none => none
   | none => none
 
-private theorem imp_false_of_or_not' {a b : Bool} (hc : (a || !b) = Bool.true) :
-    a = Bool.false → b = Bool.false := by
-  intro ha
-  simp only [Bool.or_eq_true, Bool.not_eq_true'] at hc
-  rcases hc with h | h
-  · rw [ha] at h; cases h
-  · exact h
-
 theorem symEvalStmtHLLC_call_of_stepCallHLLC? {prog : Prog} {prog_hllc : HLLC.Prog} {Ω₀ Ω_post : State}
     {dest : Place} {fnName : FunName} {args : List Operand} {K : ContT}
     (h : stepCallHLLC? prog Ω₀ dest fnName args = some (Ω_post, K)) (k : HLLC.Expr) :
@@ -159,7 +150,7 @@ theorem symEvalStmtHLLC_call_of_stepCallHLLC? {prog : Prog} {prog_hllc : HLLC.Pr
   split at h <;> try contradiction
   rename_i hcond₁
   simp only [Bool.and_eq_true, List.all_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond₁
-  rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨hfreshAbs, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hret_noMut⟩
+  rcases hcond₁ with ⟨⟨⟨⟨⟨⟨hfreshAbs, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩
   split at h <;> try contradiction
   rename_i h_hole hres
   split at h <;> try contradiction
@@ -194,7 +185,7 @@ theorem symEvalStmtHLLC_call_of_stepCallHLLC? {prog : Prog} {prog_hllc : HLLC.Pr
   exact .callSymbolic hfd (evalArgs_of_evalArgs? hargs) hinst rfl
     (resolvePlace_of_resolvePlace? hres) hlook hover hupd
     (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v htys_args hret_regs
-    (imp_false_of_or_not' hret_noMut) hty_out
+    hty_out
     (fun hprem => eraseTySharp_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
     (eqUpToRegions_of_checkAssignTyBor hty_bor)
 

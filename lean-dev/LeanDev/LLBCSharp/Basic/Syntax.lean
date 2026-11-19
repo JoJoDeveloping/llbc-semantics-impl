@@ -96,19 +96,20 @@ inductive Ty where
   | sum (τ₀ τ₁ : Ty)
   | ref (ρ : RegionVar) (τ : Ty)
   | refMut (ρ : RegionVar) (τ : Ty)
+  | rawPtr (τ : Ty)
   deriving DecidableEq, Repr, Inhabited
 
 namespace Ty
 
 /-- Size of a type in low-level `PL` memory cells (`sizeof` in Figure 26 of arXiv:2404.02680). -/
 def sizeof : Ty → Nat
-  | .bool | .int | .unit | .ref _ _ | .refMut _ _ => 1
+  | .bool | .int | .unit | .ref _ _ | .refMut _ _ | .rawPtr _ => 1
   | .pair τ₀ τ₁ => τ₀.sizeof + τ₁.sizeof
   | .sum τ₀ τ₁ => 1 + max τ₀.sizeof τ₁.sizeof
 
 theorem sizeof_pos (τ : Ty) : 1 ≤ τ.sizeof := by
   induction τ with
-  | bool | int | unit | ref _ _ | refMut _ _ => simp [sizeof]
+  | bool | int | unit | ref _ _ | refMut _ _ | rawPtr _ => simp [sizeof]
   | pair τ₀ τ₁ ih₀ ih₁ => simp only [sizeof]; omega
   | sum τ₀ τ₁ _ _ => simp only [sizeof]; omega
 
@@ -117,9 +118,9 @@ def fstSize : Ty → Nat
   | .pair τ₀ _ => τ₀.sizeof
   | _ => 1
 
-/-- Pointee type of a reference type. -/
+/-- Pointee type of a reference or raw pointer type. -/
 def derefTy : Ty → Ty
-  | .ref _ τ | .refMut _ τ => τ
+  | .ref _ τ | .refMut _ τ | .rawPtr τ => τ
   | τ => τ
 
 /-- Field type of a pair or sum projection. -/
@@ -132,13 +133,13 @@ def projTy : Ty → Field → Ty
 
 /-- Whether region `ρ` appears in type `τ` (`ρ ∈ τ` in Figure 41). -/
 def containsRegion (ρ : RegionVar) : Ty → Bool
-  | .bool | .int | .unit => Bool.false
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.containsRegion ρ || τ₁.containsRegion ρ
   | .ref ρ' τ | .refMut ρ' τ => (ρ == ρ') || τ.containsRegion ρ
 
 /-- Whether `τ` contains any reference type (`&^ρ τ` or `&^ρ mut τ`, Figures 41–43). -/
 def hasBorrows : Ty → Bool
-  | .bool | .int | .unit => Bool.false
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasBorrows || τ₁.hasBorrows
   | .ref _ _ | .refMut _ _ => Bool.true
 

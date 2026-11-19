@@ -12,6 +12,7 @@ namespace LeanDev.LLBCSharp
 
 def Val.treeSum (f : Val → Nat) : Val → Nat
   | .lit l => f (.lit l)
+  | .rawPtr _ _ _ => 0
   | .bot τ => f (.bot τ)
   | .loanMut ℓ τ => f (.loanMut ℓ τ)
   | .borrowShr ℓ τ => f (.borrowShr ℓ τ)
@@ -104,7 +105,7 @@ theorem Val.containsLoanMut_iff_treeSum_pos (ℓ : Loan) (u : Val) :
   induction u with
   | loanMut ℓ' _ =>
     by_cases h : (ℓ == ℓ') = Bool.true <;> simp_all [Val.containsLoanMut, Val.treeSum, fLoanMut]
-  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanMut, Val.treeSum, fLoanMut]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsLoanMut, Val.treeSum, fLoanMut] using ih
@@ -119,7 +120,7 @@ theorem Val.containsLoanShr_iff_treeSum_pos (ℓ : Loan) (u : Val) :
   | loanShr ℓ' _ ih =>
     simp only [Val.containsLoanShr, Val.treeSum, Bool.or_eq_true, ih, fLoanShr]
     by_cases h : (ℓ == ℓ') = Bool.true <;> simp_all <;> omega
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanShr, Val.treeSum, fLoanShr]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.containsLoanShr, Val.treeSum, fLoanShr] using ih
@@ -133,7 +134,7 @@ theorem Val.containsBorrowShrRes_iff_treeSum_pos (ℓ : Loan) (u : Val) :
   induction u with
   | borrowShr ℓ' _ | borrowRes ℓ' _ =>
     by_cases h : (ℓ == ℓ') = Bool.true <;> simp_all [Val.containsBorrowShrRes, Val.treeSum, fBorShrRes]
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
     simp [Val.containsBorrowShrRes, Val.treeSum, fBorShrRes]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsBorrowShrRes, Val.treeSum, fBorShrRes] using ih
@@ -170,7 +171,7 @@ theorem Val.containsLoan_iff_treeSum_fLoanAny (v : Val) (ℓ : Loan) :
   | loanMut ℓ' _ =>
     simp only [Val.containsLoan, Val.treeSum, fLoanAny]
     cases (ℓ == ℓ') <;> simp
-  | lit _ | bot | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot | sym _ _ | ignored _ =>
     simp [Val.containsLoan, Val.treeSum, fLoanAny]
 
 def State.AnyValTree (f : Val → Nat) (Ω : State) : Prop :=
@@ -395,7 +396,7 @@ theorem SharedReborrowVal.treeSum_pos_imp {f : Val → Nat} {Ω : State} {v v_k 
     (hsplit : (∀ p ∈ splits, f (.loanShr p.2 .unit) = 0) := by intro _ _; rfl) :
     1 ≤ v.treeSum f := by
   induction hpart with
-  | lit _ | borrowShr _ _ => rcases hpos with h | h <;> exact h
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => rcases hpos with h | h <;> exact h
   | sym _ _ _ _ =>
     rcases hpos with hk | hf
     · exact hk
@@ -452,7 +453,7 @@ theorem SharedReborrowVal.split_has_loanShr {Ω : State} {v v_k v_f : Val} {spli
     (hpart : SharedReborrowVal Ω v v_k v_f splits) {p : Loan × Loan} (hp : p ∈ splits) :
     1 ≤ v_k.treeSum (fLoanShr p.2) ∨ 1 ≤ v_f.treeSum (fLoanShr p.2) := by
   induction hpart with
-  | lit | borrowShr | sym => cases hp
+  | lit | rawPtr | borrowShr | sym => cases hp
   | left _ _ ih | right _ _ ih => exact ih hp
   | pair _ _ _ ih₁ ih₂ =>
     rcases List.mem_append.mp hp with hp₁ | hp₂
@@ -498,6 +499,7 @@ theorem Val.treeSum_zero_of_hasNoLoansOrBorrows {f : Val → Nat}
     v.treeSum f = 0 := by
   induction v with
   | lit l => exact h0.1 l
+  | rawPtr _ _ _ => rfl
   | bot τ => exact h0.2.1 τ
   | sym σ τ => exact h0.2.2.1 σ τ
   | ignored τ => exact h0.2.2.2 τ
@@ -1286,13 +1288,13 @@ theorem ValStepAdditive.toHoleAdditive {cnt : Val → Nat} (h : ValStepAdditive 
 
 def Val.countLoanShr (ℓ : Loan) : Val → Nat
   | .loanShr ℓ' v => (if ℓ == ℓ' then 1 else 0) + v.countLoanShr ℓ
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v => v.countLoanShr ℓ
   | .pair v₀ v₁ => v₀.countLoanShr ℓ + v₁.countLoanShr ℓ
 
 def Val.countBorrowShrRes (ℓ : Loan) : Val → Nat
   | .borrowShr ℓ' _ | .borrowRes ℓ' _ => if ℓ == ℓ' then 1 else 0
-  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.countBorrowShrRes ℓ
   | .pair v₀ v₁ => v₀.countBorrowShrRes ℓ + v₁.countBorrowShrRes ℓ
 
@@ -1467,7 +1469,7 @@ theorem Val.containsLoanShr_iff_countLoanShr_pos {v : Val} {ℓ : Loan} :
     by_cases hEq : (ℓ == ℓ') = Bool.true
     · simp [hEq]
     · simp only [Bool.not_eq_true] at hEq; simp [hEq, ih]
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanShr, Val.countLoanShr]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -1479,7 +1481,7 @@ theorem Val.containsBorrowShrRes_iff_countBorrowShrRes_pos {v : Val} {ℓ : Loan
   | borrowShr ℓ' _ | borrowRes ℓ' _ =>
     simp only [Val.containsBorrowShrRes, Val.countBorrowShrRes]
     cases ℓ == ℓ' <;> simp
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | ignored _ =>
     simp [Val.containsBorrowShrRes, Val.countBorrowShrRes]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => exact ih
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -1532,7 +1534,7 @@ theorem isZeroOf_countBorrowShrRes_iff {Ω : State} {ℓ : Loan} :
 def Val.badLoanShrTy (ℓ : Loan) (τ_ref : Ty) : Val → Nat
   | .loanShr ℓ' u =>
     (if ℓ == ℓ' && !decide (EqUpToRegions u.ty τ_ref) then 1 else 0) + u.badLoanShrTy ℓ τ_ref
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
   | .left u _ | .right u _ | .borrowMut _ u => u.badLoanShrTy ℓ τ_ref
   | .pair u₀ u₁ => u₀.badLoanShrTy ℓ τ_ref + u₁.badLoanShrTy ℓ τ_ref
 
@@ -1540,7 +1542,7 @@ def Val.badLoanShrTy (ℓ : Loan) (τ_ref : Ty) : Val → Nat
 def Val.badBorrowShrResTy (ℓ : Loan) (τ_ref : Ty) : Val → Nat
   | .borrowShr ℓ' τ | .borrowRes ℓ' τ =>
     if ℓ == ℓ' && !decide (EqUpToRegions τ τ_ref) then 1 else 0
-  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => 0
   | .left u _ | .right u _ | .borrowMut _ u | .loanShr _ u => u.badBorrowShrResTy ℓ τ_ref
   | .pair u₀ u₁ => u₀.badBorrowShrResTy ℓ τ_ref + u₁.badBorrowShrResTy ℓ τ_ref
 
@@ -1552,7 +1554,7 @@ theorem Val.badLoanShrTy_le_countLoanShr (ℓ : Loan) (τ_ref : Ty) (v : Val) :
     cases ℓ == ℓ' <;> simp only [Bool.false_and, Bool.true_and, ↓reduceIte]
     · omega
     · split <;> omega
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => simp [Val.badLoanShrTy]
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => simp [Val.badLoanShrTy]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih
   | pair _ _ ih₀ ih₁ => simp only [Val.badLoanShrTy, Val.countLoanShr]; omega
 
@@ -1564,7 +1566,7 @@ theorem Val.badBorrowShrResTy_le_countBorrowShrRes (ℓ : Loan) (τ_ref : Ty) (v
     cases ℓ == ℓ' <;> simp only [Bool.false_and, Bool.true_and, ↓reduceIte]
     · omega
     · split <;> omega
-  | lit _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => simp [Val.badBorrowShrResTy]
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | sym _ _ | ignored _ => simp [Val.badBorrowShrResTy]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih => exact ih
   | pair _ _ ih₀ ih₁ => simp only [Val.badBorrowShrResTy, Val.countBorrowShrRes]; omega
 

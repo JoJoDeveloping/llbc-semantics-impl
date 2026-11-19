@@ -313,7 +313,7 @@ theorem initHLLCEnv_lookup?_params {fd : FunDecl} {argHVs : List HLLC.Val}
 /-! ## 2. `WellTypedArg`, `ProjOutput`, `InitExtern`, and `ProjInput` Pure Structure -/
 
 def tyNoNestedRef : Ty → Bool
-  | .bool | .int | .unit => Bool.true
+  | .bool | .int | .unit | .rawPtr _ => Bool.true
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => tyNoNestedRef τ₀ && tyNoNestedRef τ₁
   | .ref _ τ | .refMut _ τ => !τ.hasBorrows
 
@@ -406,7 +406,7 @@ def valAllSymTys : Val → List (SymId × Ty)
   | .sym σ τ => [(σ, τ)]
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => valAllSymTys v
   | .pair v₀ v₁ => valAllSymTys v₀ ++ valAllSymTys v₁
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => []
 
 theorem ProjOutput.sym_hasBorrows_false {Ω : State} {τ : Ty} {v_out : Val}
     {A_out : RegionVar → List Val} (h : ProjOutput Ω τ v_out A_out) :
@@ -480,7 +480,7 @@ theorem Ty.mutBorrowTysAt_eq_nil_of_hasMutBorrows_false (ρ : RegionVar) {τ : T
 theorem Ty.mutBorrowTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {τ : Ty}
     (h : τ.containsRegion ρ = Bool.false) : τ.mutBorrowTysAt ρ = [] := by
   induction τ with
-  | bool | int | unit => rfl
+  | bool | int | unit | rawPtr _ => rfl
   | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
     simp [Ty.mutBorrowTysAt, ih₀ h.1, ih₁ h.2]
@@ -1129,6 +1129,7 @@ theorem defaultHLLCVal_valHasType (prog : HLLC.Prog) (τ : Ty) :
   | bool => exact .litBool false
   | int => exact .litInt 0
   | unit => exact .litUnit
+  | rawPtr _ => exact .rawPtr 0 0
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
   | sum _ _ ih₀ _ => exact .inl ih₀
   | ref _ _ ih | refMut _ _ ih => exact ih
@@ -1139,6 +1140,7 @@ theorem defaultValOfHLLCTy_valHasType (prog : HLLC.Prog) (τ : HLLC.Ty) :
   | bool => exact .litBool false
   | int => exact .litInt 0
   | unit => exact .litUnit
+  | rawPtr _ => exact .rawPtr 0 0
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
   | sum _ _ ih₀ _ => exact .inl ih₀
   | fn _ _ _ ih_ret => exact .lam (.val ih_ret)
@@ -1156,15 +1158,15 @@ theorem mkTupleVal_valHasType (prog : HLLC.Prog) {vs : List HLLC.Val} {τs : Lis
       | cons _ _ => exact .pair hv ih
 
 theorem eraseReturnTy_eq_noPair (fd : FunDecl)
-    (hno : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false ∨ fd.regions = []) :
+    (hno : fd.hasMutSignature = Bool.false ∨ fd.regions = []) :
     eraseReturnTy fd = eraseTySharp fd.retTy := by
   rcases hno with hf | hemp
   · simp [eraseReturnTy, hf]
-  · by_cases hm : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = true <;>
+  · by_cases hm : fd.hasMutSignature = true <;>
       simp [eraseReturnTy, hm, hemp]
 
 theorem eraseReturnTy_eq_pair (fd : FunDecl)
-    (hmut : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = true) (hne : fd.regions ≠ []) :
+    (hmut : fd.hasMutSignature = true) (hne : fd.regions ≠ []) :
     eraseReturnTy fd = .pair (eraseTySharp fd.retTy) (mkTupleTy (fd.regions.map (fun ρ =>
       HLLC.Ty.fn (mkTupleTy (fd.retTy.mutBorrowTysAt ρ))
         (mkTupleTy ((fd.params.map Prod.snd).flatMap (fun τ => τ.mutBorrowTysAt ρ)))))) := by
@@ -1232,7 +1234,7 @@ def valAllBorrowShrResTys : Val → List (Loan × Ty)
   | .borrowShr ℓ τ | .borrowRes ℓ τ => [(ℓ, τ)]
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => valAllBorrowShrResTys v
   | .pair v₀ v₁ => valAllBorrowShrResTys v₀ ++ valAllBorrowShrResTys v₁
-  | .lit _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .sym _ _ | .ignored _ => []
 
 theorem valAllBorrowShrResTys_eq_nil_of_isPlainVal {v : Val}
     (h : v.isPlainVal = Bool.true) : valAllBorrowShrResTys v = [] := by
@@ -1253,6 +1255,8 @@ theorem EvalVal.valHasType (prog_hllc : HLLC.Prog) {Ω : State} {ρ : HLLCEnv}
     · exact .litBool _
     · exact .litInt _
     · exact .litUnit
+  | rawPtr bi off τ =>
+    cases hsome; exact .rawPtr bi off
   | sym σ τ =>
     exact hsym σ τ hv (by simp [valAllSymTys]) hsome.symm
   | @pair v₀ v₁ hv₀? hv₁? h₀ h₁ ih₀ ih₁ =>

@@ -28,6 +28,7 @@ def Val.toStr : Val → String
   | .borrowRes ℓ => s!"borrow^r ℓ{ℓ}"
   | .loc ℓ v => s!"loc ℓ{ℓ} ({v.toStr})"
   | .ptr ℓ => s!"ptr ℓ{ℓ}"
+  | .rawPtr bi off => s!"ptr({bi}, {off})"
 
 instance : ToString Val where
   toString := Val.toStr
@@ -122,6 +123,7 @@ def Ty.toStr : Ty → String
   | .sum τ₀ τ₁ => s!"({τ₀.toStr} + {τ₁.toStr})"
   | .ref ρ τ => s!"&'{ρ} {τ.toStr}"
   | .refMut ρ τ => s!"&'{ρ} mut {τ.toStr}"
+  | .rawPtr τ => s!"*mut {τ.toStr}"
 
 instance : ToString Ty where
   toString := Ty.toStr

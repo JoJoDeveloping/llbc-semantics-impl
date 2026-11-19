@@ -17,6 +17,8 @@ explicitly binding any fresh symbolic identifiers introduced in `v'`. -/
 inductive CopyValEnv (m : SymMode) : EnvState → Val → Val → HLLCEnv → Prop where
   | scalar (S : EnvState) (l : Lit) :
       CopyValEnv m S (.lit l) (.lit l) S.ρ
+  | rawPtr (S : EnvState) (bi off : Nat) (τ : Ty) :
+      CopyValEnv m S (.rawPtr bi off τ) (.rawPtr bi off τ) S.ρ
   | sharedBorrow (S : EnvState) (ℓ : Loan) (τ : Ty) :
       CopyValEnv m S (.borrowShr ℓ τ) (.borrowShr ℓ τ) S.ρ
   | sharedLoan {S : EnvState} {ℓ : Loan} {v v' : Val} {ρ' : HLLCEnv}
@@ -43,7 +45,7 @@ inductive CopyValEnv (m : SymMode) : EnvState → Val → Val → HLLCEnv → Pr
 theorem CopyValEnv.sizeof_eq {m : SymMode} {S : EnvState} {v v' : Val} {ρ' : HLLCEnv}
     (h : CopyValEnv m S v v' ρ') : v'.sizeof = v.sizeof := by
   induction h with
-  | scalar _ _ | sharedBorrow _ _ _ | sym _ _ _ => rfl
+  | scalar _ _ | rawPtr _ _ _ _ | sharedBorrow _ _ _ | sym _ _ _ => rfl
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih => simp [Val.sizeof, ih]
   | pair _ _ _ ih₀ ih₁ => simp [Val.sizeof, ih₀, ih₁]
@@ -552,7 +554,7 @@ def applyAssignHLLC (Ω : State) (p : Place) (rv : Rval) (v v_p : Val) (u : Unna
 def applyCallSymbolicHLLC (Ω : State) (dest : Place) (fnName : FunName) (args : List Operand)
     (fd : FunDecl) (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : HLLC.Expr) : HLLC.Expr :=
   let retTmp := tmpVar 0
-  let hasMut := fd.params.any (fun (_, τ) => τ.hasMutBorrows)
+  let hasMut := fd.hasMutSignature
   let backVars :=
     if hasMut then As.map (fun A => backVar A.absId)
     else []
@@ -640,8 +642,6 @@ inductive SymEvalStmtHLLC (prog : Prog) (prog_hllc : HLLC.Prog) :
       (hsize_v : v_out.sizeof = dest.ty.sizeof := by rfl)
       (htys_args : Ω₀.envTypesPreserved Ω_n = Bool.true := by decide)
       (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions := by decide)
-      (hret_noMut : fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false →
-        fd.retTy.hasMutBorrows = Bool.false := by decide)
       (hty_out : EqUpToRegions (stateValTy Ω_abs v_out) dest.ty := by first | exact .refl _ | decide | assumption)
       (hty_p : (v_p.isBot = Bool.false ∨ ∀ id, h ≠ .id id) →
         eraseTySharp (stateValTy Ω_abs v_p) = eraseTySharp dest.ty := by intro _; first | rfl | decide | assumption)
@@ -755,7 +755,7 @@ theorem SymEvalStmtHLLC.length_eq {prog : Prog} {prog_hllc : HLLC.Prog} {Ω : St
   | .brk _ _ _ => rfl
   | .cont _ _ _ => rfl
   | .loop _ hcont => (SymEvalLoopContHLLC.length_eq hcont).2
-  | .callSymbolic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl
+  | .callSymbolic _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => rfl
   | .join _ _ hlen _ _ => hlen
   | .loopFixpoint _ _ _ _ _ hcont => (SymEvalLoopContHLLC.length_eq hcont).2
   | .postReorg _ _ hlen _ _ => hlen
@@ -824,7 +824,7 @@ def finalContHLLC (fd : FunDecl) (absIds : List AbsId) : HLLC.Expr :=
   let e_ret :=
     if fd.retTy == .unit then HLLC.Expr.val (.lit .unit)
     else HLLC.Expr.var (progVar fd.retVar)
-  if fd.params.any (fun (_, τ) => τ.hasMutBorrows) then
+  if fd.hasMutSignature then
     let backExprs := absIds.map (fun id => HLLC.Expr.var (backVar id))
     match backExprs with
     | [] => e_ret
@@ -833,7 +833,7 @@ def finalContHLLC (fd : FunDecl) (absIds : List AbsId) : HLLC.Expr :=
 
 /-- Extract the erased pointee types of mutable borrows `&^ρ mut τ` at region `ρ` in type `τ`. -/
 def Ty.mutBorrowTysAt (ρ : RegionVar) : Ty → List HLLC.Ty
-  | .bool | .int | .unit => []
+  | .bool | .int | .unit | .rawPtr _ => []
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.mutBorrowTysAt ρ ++ τ₁.mutBorrowTysAt ρ
   | .ref _ τ => τ.mutBorrowTysAt ρ
   | .refMut ρ' τ =>
@@ -845,7 +845,7 @@ erased direct return type with the tuple of backward closure types `τ_in → τ
 region `ρ ∈ fd.regions` whenever `fd.params` contains mutable borrows. -/
 def eraseReturnTy (fd : FunDecl) : HLLC.Ty :=
   let retValTy := eraseTySharp fd.retTy
-  if fd.params.any (fun (_, τ) => τ.hasMutBorrows) then
+  if fd.hasMutSignature then
     let backTys := fd.regions.map (fun ρ =>
       HLLC.Ty.fn
         (mkTupleTy (fd.retTy.mutBorrowTysAt ρ))
@@ -1457,7 +1457,7 @@ theorem InitVarsEnv.preserves_rhoWF {S S' : EnvState} {vars : List (Var × Ty)}
 theorem CopyValEnv.noTmpVars {m : SymMode} {S : EnvState} {v v' : Val} {ρ' : HLLCEnv}
     (h : CopyValEnv m S v v' ρ') (hno : S.ρ.NoTmpVars) : ρ'.NoTmpVars := by
   induction h with
-  | scalar _ _ | sharedBorrow _ _ _ => exact hno
+  | scalar _ _ | rawPtr _ _ _ _ | sharedBorrow _ _ _ => exact hno
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => exact ih hno
   | pair _ _ _ ih₀ ih₁ => exact ih₁ (ih₀ hno)
   | sym _ _ _ => exact HLLCEnv.noTmpVars_set hno (symVar_ne_tmpVar _) _
@@ -1514,7 +1514,7 @@ theorem CopyValEnv.sym_bound_and_lookup {m : SymMode} {S : EnvState} {v v' : Val
     (∀ a, ρ'.lookup? (backVar a) = S.ρ.lookup? (backVar a)) ∧
     (∀ σ, v'.containsSym σ = Bool.true → ∃ hv, ρ'.lookup? (symVar σ) = some hv) := by
   induction h with
-  | scalar _ _ | sharedBorrow _ _ _ =>
+  | scalar _ _ | rawPtr _ _ _ _ | sharedBorrow _ _ _ =>
     exact ⟨fun _ h => h, fun _ => rfl, fun _ hc => by simp [Val.containsSym] at hc⟩
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih =>
@@ -1686,6 +1686,7 @@ theorem CopyValEnv.toCopyVal {m : SymMode} {S : EnvState} {v v' : Val} {ρ' : HL
     (h : CopyValEnv m S v v' ρ') : CopyVal m S.Ω v v' := by
   induction h with
   | scalar _ l => exact .scalar l
+  | rawPtr _ bi off τ => exact .rawPtr bi off τ
   | sharedBorrow _ ℓ τ => exact .sharedBorrow ℓ τ
   | sharedLoan _ ih => exact .sharedLoan ih
   | sumLeft _ ih => exact .sumLeft ih
@@ -1753,6 +1754,7 @@ theorem CopyVal.exists_env_of_sym {m : SymMode} {S : EnvState} {v v' : Val}
   generalize hΩ : S.Ω = Ω at h
   induction h generalizing S with
   | scalar l => exact ⟨S.ρ, .scalar S l⟩
+  | rawPtr bi off τ => exact ⟨S.ρ, .rawPtr S bi off τ⟩
   | sharedBorrow ℓ τ => exact ⟨S.ρ, .sharedBorrow S ℓ τ⟩
   | sharedLoan _ ih =>
     obtain ⟨ρ', h'⟩ := ih (fun σ hc => hsym σ (by simpa [Val.containsSym] using hc)) hΩ

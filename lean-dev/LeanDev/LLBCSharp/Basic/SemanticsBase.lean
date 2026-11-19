@@ -17,6 +17,10 @@ inductive CopyVal (m : SymMode) (Ω : State) : Val → Val → Prop where
   | scalar (l : Lit) :
       CopyVal m Ω (.lit l) (.lit l)
 
+  /-- `Copy-RawPtr`: raw pointers are `Copy` in Rust. -/
+  | rawPtr (bi off : Nat) (τ : Ty) :
+      CopyVal m Ω (.rawPtr bi off τ) (.rawPtr bi off τ)
+
   /-- `Copy-SharedBorrow`: `⊢ copy (borrow^s ℓ) = borrow^s ℓ`. -/
   | sharedBorrow (ℓ : Loan) (τ : Ty) :
       CopyVal m Ω (.borrowShr ℓ τ) (.borrowShr ℓ τ)
@@ -55,6 +59,7 @@ inductive CopyVal (m : SymMode) (Ω : State) : Val → Val → Prop where
 /-- Computable version of concrete `CopyVal` (`.llbc`). -/
 def Val.copy : Val → Option Val
   | .lit l => some (.lit l)
+  | .rawPtr bi off τ => some (.rawPtr bi off τ)
   | .borrowShr ℓ τ => some (.borrowShr ℓ τ)
   | .loanShr _ v => v.copy
   | .left v τ₁ => v.copy.map (fun v' => .left v' τ₁)
@@ -68,7 +73,7 @@ def Val.copy : Val → Option Val
 theorem Val.copy_containsSym_false {v v' : Val} :
     v.copy = some v' → ∀ σ : SymId, v'.containsSym σ = Bool.false := by
   induction v generalizing v' with
-  | lit _ | borrowShr _ _ =>
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ =>
     intro h _; simp [Val.copy] at h; subst h; rfl
   | loanShr _ _ ih =>
     intro h σ; simp [Val.copy] at h; exact ih h σ
@@ -88,7 +93,7 @@ theorem Val.copy_containsSym_false {v v' : Val} :
 theorem CopyVal.sizeof_eq {m : SymMode} {Ω : State} {v v' : Val}
     (h : CopyVal m Ω v v') : v'.sizeof = v.sizeof := by
   induction h with
-  | scalar _ | sharedBorrow _ _ | sym _ _ => rfl
+  | scalar _ | rawPtr _ _ _ | sharedBorrow _ _ | sym _ _ => rfl
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih => simp [Val.sizeof, ih]
   | pair _ _ _ ih₀ ih₁ => simp [Val.sizeof, ih₀, ih₁]
@@ -99,6 +104,7 @@ theorem CopyVal.llbc_iff_copy {Ω : State} {v v' : Val} :
   · intro h
     induction h with
     | scalar l => rfl
+    | rawPtr bi off τ => rfl
     | sharedBorrow ℓ τ => rfl
     | sharedLoan _ ih => exact ih
     | sumLeft _ ih => simp [Val.copy, ih]
@@ -108,6 +114,8 @@ theorem CopyVal.llbc_iff_copy {Ω : State} {v v' : Val} :
   · induction v generalizing v' with
     | lit l =>
       intro h; simp [Val.copy] at h; subst h; exact .scalar l
+    | rawPtr bi off τ =>
+      intro h; simp [Val.copy] at h; subst h; exact .rawPtr bi off τ
     | borrowShr ℓ τ =>
       intro h; simp [Val.copy] at h; subst h; exact .sharedBorrow ℓ τ
     | loanShr ℓ v ih =>
@@ -822,7 +830,7 @@ theorem resolvePlaceIn_stripSharedLoans {Ω : State} {k : Cap} {p : Place} {h : 
       have hp' : ResolvePlaceIn Ω .imm p (.step h .loanShr) := .sharedLoan hp hlook
       exact resolvePlaceIn_stripSharedLoans hp' v (by simp [State.lookup, hlook])
     · exact hp
-  | .lit _, _ | .left _ _, _ | .right _ _, _ | .pair _ _, _ | .bot _, _
+  | .lit _, _ | .rawPtr _ _ _, _ | .left _ _, _ | .right _ _, _ | .pair _ _, _ | .bot _, _
   | .loanMut _ _, _ | .borrowMut _ _, _ | .borrowShr _ _, _ | .borrowRes _ _, _
   | .sym _ _, _ | .ignored _, _ => hp
 

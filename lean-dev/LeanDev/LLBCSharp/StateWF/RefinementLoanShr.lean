@@ -75,7 +75,7 @@ theorem val_countLoanShr_substLoan (ℓ_new ℓ_old : Loan) (v : Val) (ℓ : Loa
       else if ℓ == ℓ_old then 0
       else v.countLoanShr ℓ := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.substLoan, Val.countLoanShr]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.substLoan, Val.countLoanShr] using ih
@@ -102,7 +102,7 @@ theorem val_countLoanShr_of_isAnonClearable {v : Val} (h : v.isAnonClearable = B
 theorem val_badInShared_and_clean_of_isPlainVal {v : Val} (h : v.isPlainVal = Bool.true) :
     v.badInShared = 0 ∧ v.badLoanShrClean = 0 := by
   induction v with
-  | lit _ | sym _ _ => exact ⟨rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | sym _ _ => exact ⟨rfl, rfl⟩
   | left _ _ ih | right _ _ ih => exact ih h
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.isPlainVal, Bool.and_eq_true] at h
@@ -113,7 +113,7 @@ theorem val_badInShared_and_clean_of_isPlainVal {v : Val} (h : v.isPlainVal = Bo
 theorem val_badLoanShrClean_of_isAnonClearable {v : Val} (h : v.isAnonClearable = Bool.true) :
     v.badLoanShrClean = 0 := by
   induction v with
-  | lit _ | bot _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ => rfl
   | left _ _ ih | right _ _ ih => exact ih h
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.isAnonClearable, Bool.and_eq_true] at h
@@ -126,7 +126,7 @@ theorem sharedReborrowVal_countLoanShr {Ω : State} {v v_k v_f : Val} {splits : 
     v_k.countLoanShr ℓ + v_f.countLoanShr ℓ =
       v.countLoanShr ℓ + (splits.map Prod.snd).count ℓ := by
   induction hpart with
-  | lit _ | borrowShr _ _ => simp [Val.countLoanShr]
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => simp [Val.countLoanShr]
   | sym _ _ _ _ => simp [Val.countLoanShr]
   | left _ _ ih | right _ _ ih => simpa [Val.countLoanShr] using ih
   | pair _ _ _ iha ihb =>
@@ -144,7 +144,7 @@ theorem sharedReborrowVal_clean {Ω : State} {v v_k v_f : Val} {splits : List (L
     v_k.badInShared = 0 ∧ v_k.badLoanShrClean = 0 ∧
     v_f.badInShared = 0 ∧ v_f.badLoanShrClean = 0 := by
   induction hpart with
-  | lit _ | borrowShr _ _ => exact ⟨rfl, rfl, rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨rfl, rfl, rfl, rfl⟩
   | sym hplain _ _ _ =>
     have hc := val_badInShared_and_clean_of_isPlainVal hplain
     exact ⟨hc.1, hc.2, rfl, rfl⟩
@@ -733,7 +733,7 @@ theorem Val.findSharedLoan?_substLoan {z : Val} {ℓ_new ℓ_old ℓ : Loan}
     (z.substLoan ℓ_new ℓ_old).findSharedLoan? (if ℓ == ℓ_old then ℓ_new else ℓ) =
       (z.findSharedLoan? ℓ).map (Val.substLoan ℓ_new ℓ_old) := by
   induction z with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.substLoan, Val.findSharedLoan?]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.substLoan, Val.findSharedLoan?, Val.countLoanShr] using ih hz

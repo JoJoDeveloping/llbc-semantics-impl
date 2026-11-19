@@ -13,14 +13,14 @@ namespace LeanDev.LLBCSharp
 /-- Count subvalues forbidden inside shared loans (`.bot`, `.loanMut`, `.borrowRes`, `.ignored`). -/
 def Val.badInShared : Val → Nat
   | .bot _ | .loanMut _ _ | .borrowRes _ _ | .ignored _ => 1
-  | .lit _ | .borrowShr _ _ | .sym _ _ => 0
+  | .lit _ | .rawPtr _ _ _ | .borrowShr _ _ | .sym _ _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.badInShared
   | .pair v₀ v₁ => v₀.badInShared + v₁.badInShared
 
 /-- Count shared loans whose payload violates `badInShared = 0`. -/
 def Val.badLoanShrClean : Val → Nat
   | .loanShr _ u => u.badInShared + u.badLoanShrClean
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
   | .left u _ | .right u _ | .borrowMut _ u => u.badLoanShrClean
   | .pair u₀ u₁ => u₀.badLoanShrClean + u₁.badLoanShrClean
 
@@ -35,7 +35,7 @@ def State.LoanShrClean (Ω : State) : Prop :=
 theorem Val.badInShared_eq_zero_iff_canTakeImmBor {v : Val} :
     v.badInShared = 0 ↔ v.canTakeImmBor = Bool.true := by
   induction v with
-  | lit _ | borrowShr _ _ | sym _ _ => simp [Val.badInShared, Val.canTakeImmBor]
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ => simp [Val.badInShared, Val.canTakeImmBor]
   | bot _ | loanMut _ _ | borrowRes _ _ | ignored _ => simp [Val.badInShared, Val.canTakeImmBor]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.badInShared, Val.canTakeImmBor] using ih
@@ -55,7 +55,7 @@ theorem Val.countLoanShr_eq_zero_of_containsLoanShr_false {v : Val} {ℓ : Loan}
 theorem Val.badLoanShrClean_eq_zero_of_no_loanShr {v : Val}
     (h : ∀ ℓ, v.containsLoanShr ℓ = Bool.false) : v.badLoanShrClean = 0 := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => rfl
   | loanShr ℓ _ => have := h ℓ; simp [Val.containsLoanShr] at this
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (fun ℓ => by simpa [Val.containsLoanShr] using h ℓ)
@@ -69,7 +69,7 @@ theorem Val.badLoanShrClean_eq_zero_of_no_loanShr {v : Val}
 theorem Val.containsLoanShr_false_of_canEndMutBor {v : Val} (ℓ : Loan)
     (h : v.canEndMutBor = Bool.true) : v.containsLoanShr ℓ = Bool.false := by
   induction v with
-  | lit _ | bot _ | borrowShr _ _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ => rfl
   | loanMut _ _ | loanShr _ _ | borrowRes _ _ | ignored _ => simp [Val.canEndMutBor] at h
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.canEndMutBor] using h)
@@ -80,7 +80,7 @@ theorem Val.containsLoanShr_false_of_canEndMutBor {v : Val} (ℓ : Loan)
 theorem Val.canEndMutBor_of_canTakeMutBor {v : Val}
     (h : v.canTakeMutBor = Bool.true) : v.canEndMutBor = Bool.true := by
   induction v with
-  | lit _ | borrowShr _ _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ => rfl
   | bot _ | loanMut _ _ | loanShr _ _ | borrowRes _ _ | ignored _ => simp [Val.canTakeMutBor] at h
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.canTakeMutBor] using h)
@@ -91,7 +91,7 @@ theorem Val.canEndMutBor_of_canTakeMutBor {v : Val}
 theorem Val.canTakeImmBor_of_canTakeMutBor {v : Val}
     (h : v.canTakeMutBor = Bool.true) : v.canTakeImmBor = Bool.true := by
   induction v with
-  | lit _ | borrowShr _ _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ => rfl
   | bot _ | loanMut _ _ | loanShr _ _ | borrowRes _ _ | ignored _ => simp [Val.canTakeMutBor] at h
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.canTakeMutBor] using h)
@@ -102,7 +102,7 @@ theorem Val.canTakeImmBor_of_canTakeMutBor {v : Val}
 theorem Val.canTakeMutBor_of_isPlainVal {v : Val}
     (h : v.isPlainVal = Bool.true) : v.canTakeMutBor = Bool.true := by
   induction v with
-  | lit _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | sym _ _ => rfl
   | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.isPlainVal] at h
   | left _ _ ih | right _ _ ih => exact ih (by simpa [Val.isPlainVal] using h)
@@ -113,7 +113,7 @@ theorem Val.canTakeMutBor_of_isPlainVal {v : Val}
 theorem Val.containsLoanShr_false_of_hasNoLoansOrBorrows {v : Val} (ℓ : Loan)
     (h : v.hasNoLoansOrBorrows = Bool.true) : v.containsLoanShr ℓ = Bool.false := by
   induction v with
-  | lit _ | bot _ | sym _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ => rfl
   | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ =>
     simp [Val.hasNoLoansOrBorrows] at h
   | left _ _ ih | right _ _ ih => exact ih (by simpa [Val.hasNoLoansOrBorrows] using h)
@@ -485,7 +485,7 @@ theorem Val.findSharedLoan?_eq_none_iff {v : Val} {ℓ : Loan} :
       simpa [hz₀] using ih₁
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.findSharedLoan?, Val.countLoanShr] using ih
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?, Val.countLoanShr]
 
 theorem Val.countLoanShr_pos_of_findSharedLoan? {v w : Val} {ℓ : Loan}
@@ -695,7 +695,7 @@ theorem Val.clean_of_findSharedLoan? {v w : Val} {ℓ : Loan}
     | none => rw [h₀] at hfind; exact ih₁ hfind (by omega)
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.findSharedLoan?] using hfind) (by simpa [Val.badLoanShrClean] using hz)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hfind
 
 theorem State.LoanShrClean.of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w : Val}

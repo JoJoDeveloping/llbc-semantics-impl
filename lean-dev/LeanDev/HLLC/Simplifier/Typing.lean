@@ -586,7 +586,7 @@ theorem simplifyHeadRecStep?_hasType {prog : Prog} {Γ : TyEnv} {e e' : Expr} {�
         cases he with
         | val hv => cases hv with
           | inr hv => exact .inr (.val hv)
-    | lit _ => simp [simplifyHeadRecStep?] at hstep
+    | lit _ | rawPtr _ _ => simp [simplifyHeadRecStep?] at hstep
   | .letIn x e₁ e₂ =>
     cases he with
     | letIn he₁ he₂ =>
@@ -923,6 +923,7 @@ theorem ValHasType.to_simplifyProg {prog : Prog} {v : Val} {τ : Ty}
   | .inl hv => exact .inl (ValHasType.to_simplifyProg hv)
   | .inr hv => exact .inr (ValHasType.to_simplifyProg hv)
   | .lam hbody => exact .lam (HasType.to_simplifyProg hbody)
+  | .rawPtr bi off => exact .rawPtr bi off
 
 theorem ArgsHaveType.to_simplifyProg {prog : Prog} {Γ : TyEnv} {es : List Expr} {τs : List Ty}
     (hes : ArgsHaveType prog Γ es τs) :
@@ -1055,7 +1056,7 @@ theorem hasNoMagic_simplifyHeadRecStep? {e e' : Expr}
       split at hstep
       · contradiction
       · simp only [Option.some.injEq] at hstep; subst hstep; exact he
-    | lit _ => simp [simplifyHeadRecStep?] at hstep
+    | lit _ | rawPtr _ _ => simp [simplifyHeadRecStep?] at hstep
   | .letIn x e₁ e₂ =>
     simp only [Expr.hasNoMagic_letIn, Bool.and_eq_true] at he
     simp only [simplifyHeadRecStep?] at hstep

@@ -617,7 +617,7 @@ theorem bindValSyms_hasVar_false (v : Val) (e k : HLLC.Expr) {z : LLBC.Var}
     exact ih _ k hem (hk.imp id fun ⟨σ, hm, h⟩ => ⟨σ, by simpa [Val.allSyms] using hm, h⟩)
   | borrowMut _ _ ih | loanShr _ _ ih =>
     exact ih e k he (hk.imp id fun ⟨σ, hm, h⟩ => ⟨σ, by simpa [Val.allSyms] using hm, h⟩)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     rcases hk with h | ⟨σ, hm, _⟩
     · exact h
     · simp [Val.allSyms] at hm
@@ -1216,13 +1216,14 @@ theorem lookup?_bindValSymsEnv_of_not_mem_allSyms (v : Val) (hv : HLLC.Val) (ρ 
     | _ => exact ih _ ρ hv'
   | borrowMut _ _ ih | loanShr _ _ ih =>
     exact ih hv ρ (fun σ h => hy σ (by simpa [Val.allSyms] using h))
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
 
 theorem valLiveAgree_of_evalVal {Ω : State} {ρ : HLLCEnv} {v : Val} {hv : HLLC.Val}
     (h : EvalVal Ω ρ v (some hv)) : ValLiveAgree v hv hv := by
   generalize hout : (some hv : Option HLLC.Val) = out at h
   induction h generalizing hv with
   | lit l => cases hout; exact .lit l _
+  | rawPtr bi off τ => cases hout; exact .rawPtr bi off τ _
   | sym σ τ => exact .sym σ τ hv
   | @pair v₀ v₁ hv₀? hv₁? _ _ ih₀ ih₁ =>
     cases hv₀? with
@@ -1324,7 +1325,7 @@ theorem wp_substMany_bindValSyms {v : Val} {hv : HLLC.Val} {e k : HLLC.Expr} {ρ
   | loanShr _ _ ih =>
     cases hshape with | loanShr _ hs =>
     exact ih he hs (fun σ h => hno_sym σ (by simpa [Val.allSyms] using h))
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
 
 theorem wp_substMany_bindValSyms_val {v : Val} {hv : HLLC.Val} {k : HLLC.Expr} {ρ : HLLCEnv}
     (hshape : ValLiveAgree v hv hv) (Φ : HLLC.Iris.Post GF) :
@@ -1639,7 +1640,7 @@ theorem wp_substMany_buildLoopExpr_inv {P : IProp GF} (Inv : List HLLC.Val → I
             simp [h99]
           rw [heq_exit]
           iapply HLLC.Iris.fupd_intro_wand
-        | lit _ | pair _ _ | lam _ _ => iintro Hfalse; iexfalso; iexact Hfalse
+        | lit _ | rawPtr _ _ | pair _ _ | lam _ _ => iintro Hfalse; iexfalso; iexact Hfalse
     · iexists vs₀
       isplitr
       · exact pure_intro hv₀

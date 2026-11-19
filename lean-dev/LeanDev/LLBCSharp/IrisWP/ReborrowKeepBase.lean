@@ -9,7 +9,7 @@ private theorem plain_keep_props {w : Val} (hp : w.isPlainVal = Bool.true) :
       w.containsBorrowMut ℓ = Bool.false) ∧
     absValNoNestedRef w = Bool.true ∧ activeLoanMutTys w = [] ∧ activeBorrowMutTys w = [] := by
   induction w with
-  | lit _ | sym _ _ => exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | sym _ _ => exact ⟨fun _ => ⟨rfl, rfl, rfl⟩, rfl, rfl, rfl⟩
   | left _ _ ih | right _ _ ih => exact ih hp
   | pair _ _ ih₀ ih₁ =>
     simp only [Val.isPlainVal, Bool.and_eq_true] at hp
@@ -32,7 +32,7 @@ private theorem srv_keep_props {Ω : State} {v v_k v_f : Val} {splits : List (Lo
     activeLoanMutTys v = [] ∧ activeLoanMutTys v_k = [] ∧
     activeBorrowMutTys v = [] ∧ activeBorrowMutTys v_k = [] ∧ v_k.ty = v.ty := by
   induction h with
-  | lit _ | borrowShr _ _ => exact ⟨fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨fun _ => ⟨rfl, rfl, rfl, rfl, rfl⟩, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   | @sym _ _ _ hplain _ _ _ =>
     obtain ⟨hm1, hm2, hm3, hm4⟩ := plain_keep_props hplain
     exact ⟨fun ℓ => ⟨rfl, (hm1 ℓ).2.1, (hm1 ℓ).2.1, (hm1 ℓ).2.2, (hm1 ℓ).2.2⟩,
@@ -59,7 +59,7 @@ private theorem rb_containsLoan_eq_or' (ℓ : Loan) (w : Val) :
     w.containsLoan ℓ = (w.containsLoanShr ℓ || w.containsLoanMut ℓ ||
       w.containsBorrowShrRes ℓ || w.containsBorrowMut ℓ) := by
   induction w with
-  | lit _ | bot _ | sym _ _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ =>
     simp [Val.containsLoan, Val.containsLoanShr, Val.containsLoanMut, Val.containsBorrowShrRes, Val.containsBorrowMut]
   | left _ _ ih | right _ _ ih =>
     simpa [Val.containsLoan, Val.containsLoanShr, Val.containsLoanMut, Val.containsBorrowShrRes, Val.containsBorrowMut] using ih
@@ -80,7 +80,7 @@ private theorem rb_containsLoan_eq_or' (ℓ : Loan) (w : Val) :
 private theorem rb_countLoanShr_zero' {w : Val} {ℓ : Loan} (h : w.containsLoanShr ℓ = Bool.false) :
     w.countLoanShr ℓ = 0 := by
   induction w with
-  | lit _ | bot _ | sym _ _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ => rfl
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih h
   | loanShr _ _ ih =>
     simp only [Val.containsLoanShr, Bool.or_eq_false_iff] at h
@@ -438,6 +438,15 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : HLLCEnv} {ℓ₀ �
       | sym _ _ _ _ => cases hr; exact .lit l
     · cases hs with
       | lit => cases hhv; cases hr; exact .lit l
+      | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
+  | rawPtr bi off τ =>
+    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
+    · cases hr; exact .rawPtr bi off τ
+    · cases hs with
+      | rawPtr => cases hr; exact .rawPtr bi off τ
+      | sym _ _ _ _ => cases hr; exact .rawPtr bi off τ
+    · cases hs with
+      | rawPtr => cases hhv; cases hr; exact .rawPtr bi off τ
       | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
   | sym σ' τ' =>
     have hnf : ¬ Ω_l.FreshSym σ' := hns σ' (by simp [Val.containsSym])

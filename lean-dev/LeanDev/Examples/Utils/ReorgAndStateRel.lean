@@ -32,6 +32,7 @@ private theorem withNatAux_eq {α : Type} (n acc : Nat) (k : Nat → α) :
 /-- Auxiliary helper for `copyVal?` threading a monotonically increasing fresh `SymId` counter. -/
 def copyValAux? (Ω : State) (σ' : SymId) : Val → Option (Val × SymId)
   | .lit l => some (.lit l, σ')
+  | .rawPtr bi off τ => some (.rawPtr bi off τ, σ')
   | .borrowShr ℓ τ => some (.borrowShr ℓ τ, σ')
   | .loanShr _ v => copyValAux? Ω σ' v
   | .left v τ₁ => (copyValAux? Ω σ' v).map (fun p => (.left p.1 τ₁, p.2))
@@ -61,6 +62,11 @@ private theorem copyValAux?_spec {Ω : State} {σ₀ σ₁ : SymId} {v v' : Val}
     simp only [copyValAux?, Option.some.injEq, Prod.mk.injEq] at h
     rcases h with ⟨rfl, rfl⟩
     exact ⟨.scalar l, Nat.le_refl _, fun σ hcon => by simp [Val.containsSym] at hcon⟩
+  | rawPtr bi off τ =>
+    intro h
+    simp only [copyValAux?, Option.some.injEq, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl⟩
+    exact ⟨.rawPtr bi off τ, Nat.le_refl _, fun σ hcon => by simp [Val.containsSym] at hcon⟩
   | borrowShr ℓ τ =>
     intro h
     simp only [copyValAux?, Option.some.injEq, Prod.mk.injEq] at h
@@ -147,7 +153,7 @@ def Val.nextLoanBound : Val → Nat
   | .borrowMut ℓ v | .loanShr ℓ v => max (ℓ + 1) v.nextLoanBound
   | .left v _ | .right v _ => v.nextLoanBound
   | .pair v₀ v₁ => max v₀.nextLoanBound v₁.nextLoanBound
-  | .lit _ | .bot _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .sym _ _ | .ignored _ => 0
 
 /-- Next fresh-candidate loan ID `ℓ` in `Ω`. -/
 def State.nextLoan (Ω : State) : Loan :=
@@ -160,7 +166,7 @@ def Val.nextSymBound : Val → Nat
   | .sym σ _ => σ + 1
   | .borrowMut _ v | .loanShr _ v | .left v _ | .right v _ => v.nextSymBound
   | .pair v₀ v₁ => max v₀.nextSymBound v₁.nextSymBound
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => 0
 
 /-- Next fresh-candidate symbolic value ID `σ` in `Ω`. -/
 def State.nextSym (Ω : State) : SymId :=
@@ -785,7 +791,7 @@ theorem mem_loanShr_of_findLoanShrVal? {ℓ : Loan} {vals : List Val} {v : Val}
 /-- Computable general `ToAbs` converter threading a monotonically increasing fresh `AbsId` counter. -/
 def toAbsAuto? (nextId : AbsId) (regions : List RegionVar := []) :
     Val → Option (List RegionAbs × AbsId)
-  | .lit _ | .bot _ | .sym _ _ | .ignored _ => some ([], nextId)
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .sym _ _ | .ignored _ => some ([], nextId)
   | .borrowRes _ _ => none
   | .borrowShr ℓ τ =>
     some ([{ absId := nextId, regions := regions, vals := [.borrowShr ℓ τ] }], nextId + 1)
@@ -820,6 +826,10 @@ theorem toAbsAuto?_spec {nextId₀ nextId₁ : AbsId} {regions : List RegionVar}
       (∀ id ∈ As.map RegionAbs.absId, nextId₀ ≤ id ∧ id < nextId₁) := by
   induction v generalizing nextId₀ nextId₁ As with
   | lit l =>
+    intro h; simp only [toAbsAuto?, Option.some.injEq, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl⟩
+    exact ⟨.empty rfl, Nat.le_refl _, by simp⟩
+  | rawPtr bi off τ =>
     intro h; simp only [toAbsAuto?, Option.some.injEq, Prod.mk.injEq] at h
     rcases h with ⟨rfl, rfl⟩
     exact ⟨.empty rfl, Nat.le_refl _, by simp⟩
@@ -952,6 +962,8 @@ def checkSharedReborrowVal (Ω : State) (v v_keep v_fresh : Val) (splitPairs : L
   asSym ||
   match v, v_keep, v_fresh, splitPairs with
   | .lit l, .lit l_k, .lit l_f, [] => l == l_k && l == l_f
+  | .rawPtr bi off τ, .rawPtr bi_k off_k τ_k, .rawPtr bi_f off_f τ_f, [] =>
+    bi == bi_k && bi == bi_f && off == off_k && off == off_f && τ == τ_k && τ == τ_f
   | .borrowShr ℓ τ, .borrowShr ℓ_k τ_k, .borrowShr ℓ_f τ_f, [] =>
     ℓ == ℓ_k && ℓ == ℓ_f && τ == τ_k && τ == τ_f
   | .left u τ, .left u_k τ_k, .left u_f τ_f, splits =>

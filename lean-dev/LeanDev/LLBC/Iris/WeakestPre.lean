@@ -184,6 +184,9 @@ variable {s : Stuckness} {E : CoPset} {Φ : PL.Iris.RtVal → IProp GF}
 @[simp] theorem valCells_borrowRes (addrof : Loan → PL.Addr) (a : PL.Addr) (ℓ : Loan) :
     valCells (GF := GF) addrof a (.borrowRes ℓ) = (a ↦cell .ptr (addrof ℓ)) := rfl
 
+@[simp] theorem valCells_rawPtr (addrof : Loan → PL.Addr) (a : PL.Addr) (bi off : Nat) :
+    valCells (GF := GF) addrof a (.rawPtr bi off) = (a ↦cell .ptr ⟨bi, off⟩) := rfl
+
 /-- Read-only hole focusing on `valCellsOpt` when `valHoleAddr? addrof v a_root vh = some a`. -/
 theorem valCellsOpt_lookup_self_acc {addrof : Loan → PL.Addr} {a_root : Option PL.Addr}
     {v u : Val} {a : PL.Addr} (vh : ValHole) (hlook : v.lookup vh = some u)
@@ -807,11 +810,12 @@ def HasValConcretizes : Val → PL.PLVal → IProp GF
   | .borrowMut ℓ _, vs => iprop(∃ a, ⌜vs = [.ptr a]⌝ ∗ (ℓ ↦addr a))
   | .borrowShr ℓ, vs => iprop(∃ a, ⌜vs = [.ptr a]⌝ ∗ (ℓ ↦addr a))
   | .borrowRes ℓ, vs => iprop(∃ a, ⌜vs = [.ptr a]⌝ ∗ (ℓ ↦addr a))
+  | .rawPtr bi off, vs => iprop(⌜vs = [.ptr ⟨bi, off⟩]⌝)
   | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => iprop(False)
 
 instance instTimelessHasValConcretizes :
     (v : Val) → (vs : PL.PLVal) → BI.Timeless (PROP := IProp GF) (HasValConcretizes v vs)
-  | .lit _, _ | .bot _, _ | .borrowMut _ _, _ | .borrowShr _, _ | .borrowRes _, _
+  | .lit _, _ | .bot _, _ | .borrowMut _ _, _ | .borrowShr _, _ | .borrowRes _, _ | .rawPtr _ _, _
   | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => by
     unfold HasValConcretizes; infer_instance
   | .pair v₀ v₁, _ => by
@@ -826,7 +830,7 @@ instance instTimelessHasValConcretizes :
 
 instance instPersistentHasValConcretizes :
     (v : Val) → (vs : PL.PLVal) → BI.Persistent (PROP := IProp GF) (HasValConcretizes v vs)
-  | .lit _, _ | .bot _, _ | .borrowMut _ _, _ | .borrowShr _, _ | .borrowRes _, _
+  | .lit _, _ | .bot _, _ | .borrowMut _ _, _ | .borrowShr _, _ | .borrowRes _, _ | .rawPtr _ _, _
   | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => by
     unfold HasValConcretizes; infer_instance
   | .pair v₀ v₁, _ => by
@@ -846,7 +850,7 @@ theorem hasValConcretizes_to_valConcretizes {m_addr : LoanMapF PL.Addr} {addrof 
     ⊢@{IProp GF} ownAddrMap m_addr -∗ HasValConcretizes v vs -∗
       ⌜ValConcretizes addrof v vs⌝ := by
   induction v generalizing vs with
-  | lit l | bot τ =>
+  | lit l | bot τ | rawPtr _ _ =>
     dsimp only [HasValConcretizes, ValConcretizes]
     iintro _ %h; ipureintro; exact h
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -881,7 +885,7 @@ theorem ownAddrMap_pin_valConcretizes {m_addr : LoanMapF PL.Addr} {addrof : Loan
         ownAddrMap m_addr' ∗
         HasValConcretizes v vs := by
   induction v generalizing vs m_addr with
-  | lit l | bot τ =>
+  | lit l | bot τ | rawPtr _ _ =>
     dsimp only [HasValConcretizes, ValConcretizes] at hc ⊢
     iintro Haddr; imodintro
     iexists m_addr; iframe Haddr
@@ -1080,6 +1084,7 @@ theorem _root_.LeanDev.LLBC.CopyVal.to_stripShrLoans {v v' : Val} (h : CopyVal v
   | scalar l => exact .scalar l
   | sharedBorrow ℓ => exact .sharedBorrow ℓ
   | ptr ℓ => exact .ptr ℓ
+  | rawPtr bi off => exact .rawPtr bi off
   | sharedLoan _ ih => exact ih
   | loc _ ih => exact .loc ih
   | sumLeft _ ih => exact .sumLeft ih
@@ -1101,6 +1106,15 @@ theorem shrValCells_copy_acc {q : Qp} {a : PL.Addr} {v v' : Val}
     iintro Hc
     iexists [.lit (PL.compileLit l)]
     rw [(PL.Iris.pointsToSlice_singleton a (.own q) (.lit (PL.compileLit l))).to_eq]
+    iframe Hc
+    isplit; · ipureintro; rfl
+    isplit; · ipureintro; rfl
+    iintro Hc; iexact Hc
+  | rawPtr bi off =>
+    dsimp only [shrValCells, HasValConcretizes]
+    iintro Hc
+    iexists [.ptr ⟨bi, off⟩]
+    rw [(PL.Iris.pointsToSlice_singleton a (.own q) (.ptr ⟨bi, off⟩)).to_eq]
     iframe Hc
     isplit; · ipureintro; rfl
     isplit; · ipureintro; rfl
@@ -3603,13 +3617,14 @@ def _root_.LeanDev.LLBC.Val.ty : Val → Ty
   | .right v τ₀ => .sum τ₀ v.ty
   | .borrowMut ℓ v => .refMut ℓ v.ty
   | .borrowShr ℓ | .borrowRes ℓ | .ptr ℓ => .ref ℓ .int
+  | .rawPtr _ _ => .rawPtr .int
   | .loanShr _ v | .loc _ v => v.ty
 
 @[simp]
 theorem _root_.LeanDev.LLBC.Val.ty_sizeof (v : Val) : v.ty.sizeof = v.sizeof := by
   induction v with
   | lit l => cases l <;> rfl
-  | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ | borrowRes _ | ptr _ => rfl
+  | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ | borrowRes _ | ptr _ | rawPtr _ _ => rfl
   | pair _ _ ih₀ ih₁ => simp [Val.ty, Ty.sizeof, Val.sizeof, ih₀, ih₁]
   | left _ _ ih | right _ _ ih | loanShr _ _ ih | loc _ _ ih =>
     simp [Val.ty, Ty.sizeof, Val.sizeof, ih]

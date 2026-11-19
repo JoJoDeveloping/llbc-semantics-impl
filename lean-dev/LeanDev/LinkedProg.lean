@@ -884,7 +884,7 @@ mutual
 
   private theorem noMagic_val_magicRetValid {P : HLLC.MagicName → HLLC.Ty → Prop} :
       ∀ v : HLLC.Val, v.hasNoMagic = Bool.true → HLLC.Val.MagicRetValid P v
-    | .lit _, _ => trivial
+    | .lit _, _ | .rawPtr _ _, _ => trivial
     | .pair v₀ v₁, h => by
       simp only [HLLC.Val.hasNoMagic, Bool.and_eq_true] at h
       exact ⟨noMagic_val_magicRetValid v₀ h.1, noMagic_val_magicRetValid v₁ h.2⟩
@@ -959,6 +959,10 @@ private theorem toLLBCTy_toSymbolicTy_eq (t : LLBC.Ty) :
     LLBCSharp.IrisWP.toLLBCTy (LLBCSharp.toSymbolicTy t) = t := by
   induction t <;> simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.toLLBCTy]
 
+private theorem hasMutBorrows_false_of_hasBorrows_false {τ : LLBCSharp.Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.hasMutBorrows = Bool.false := by
+  induction τ <;> simp_all [LLBCSharp.Ty.hasBorrows, LLBCSharp.Ty.hasMutBorrows]
+
 /-- Closed entry-point `HLLC` `wpWith` to `PL` `WP` transfer for any 0-arg function `sig`
     (safe or external) in a `LinkedProg`. -/
 theorem linkedProg_hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Stuckness} {E : CoPset}
@@ -990,10 +994,10 @@ theorem linkedProg_hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Stuckness} {E : CoPs
       HLLC.Iris.wpWith MSpecs E prog_hllc (.call sig.name []) (fun r => iprop(⌜φ r⌝)) -∗
       WP (PL.Iris.Expr.call sig.name []) @ st ; E {{ w,
         ⌜w = .eff .panic ∧ φ .panic⌝ ∨
-        (∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val) (r₂ : HLLC.Iris.RtVal),
+        (∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val) (backHVs : List HLLC.Val) (r₂ : HLLC.Iris.RtVal),
           ⌜w = .val vs_ret ∧ vs_ret.length = sig.retTy.sizeof ∧
             LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy sig.retTy) v_ret_llbc hv_ret ∧
-            HLLC.SimRtValStar (.val hv_ret) r₂ ∧ φ r₂⌝ ∗
+            HLLC.SimRtValStar (.val (if (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows && !sig.regions.isEmpty then hv_ret.pair (LLBCSharp.mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂⌝ ∗
           LLBC.Iris.HasValConcretizes v_ret_llbc vs_ret) }} := by
   letI : HLLC.Iris.HasMagicSpecs GF := ⟨MSpecs⟩
   have hret_sz : (LLBCSharp.toSymbolicTy sig.retTy).sizeof = sig.retTy.sizeof := by
@@ -1004,21 +1008,26 @@ theorem linkedProg_hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Stuckness} {E : CoPs
   have hex_sym : ∃ fd_sym : LLBCSharp.FunDecl,
       lp.toSymbolicProg.findFun? sig.name = some fd_sym ∧
       fd_sym.params = [] ∧
+      fd_sym.regions = sig.regions ∧
       fd_sym.retTy = LLBCSharp.toSymbolicTy sig.retTy := by
     rcases hcases with ⟨fd, _, hfind_safe, hsig_eq⟩ | ⟨ef, hef_mem, hef_eq⟩
-    · refine ⟨LLBCSharp.toSymbolicFunDecl fd, findFun?_toSymbolicProg_of_safe hfind_safe, ?_, ?_⟩
+    · refine ⟨LLBCSharp.toSymbolicFunDecl fd, findFun?_toSymbolicProg_of_safe hfind_safe, ?_, ?_, ?_⟩
       · have hps : fd.params = [] := by
           have := congrArg LLBC.FunSig.params hsig_eq
           simpa using this.trans hparams
         simp [LLBCSharp.toSymbolicFunDecl, hps]
+      · have hrg : fd.regions = sig.regions := by
+          have := congrArg LLBC.FunSig.regions hsig_eq
+          simpa using this
+        simp [LLBCSharp.toSymbolicFunDecl, hrg]
       · have hrt : fd.retTy = sig.retTy := by
           have := congrArg LLBC.FunSig.retTy hsig_eq
           simpa using this
         simp [LLBCSharp.toSymbolicFunDecl, hrt]
     · rw [← hef_eq] at hparams ⊢
-      refine ⟨ef.sig.toSymbolicStub, findFun?_toSymbolicProg_of_extern hnodup hef_mem, ?_, rfl⟩
+      refine ⟨ef.sig.toSymbolicStub, findFun?_toSymbolicProg_of_extern hnodup hef_mem, ?_, rfl, rfl⟩
       simp [LLBC.FunSig.toSymbolicStub, hparams]
-  obtain ⟨fd_sym, hfd_sym, hfd_params, hfd_retTy⟩ := hex_sym
+  obtain ⟨fd_sym, hfd_sym, hfd_params, hfd_regions, hfd_retTy⟩ := hex_sym
   let idx : LLBCSharp.IrisWP.FunSpecIdx (hlc := hlc) (GF := GF) lp.toSymbolicProg (lp.toHLLCProgRaw safeHLLCRaw) :=
     { fnName := sig.name
       fd := fd_sym
@@ -1046,12 +1055,13 @@ theorem linkedProg_hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Stuckness} {E : CoPs
   iapply (_root_.Iris.wp_mono (Φ := LLBCSharp.IrisWP.funSpecPost E idx))
   · intro w; cases w with
     | val vs_ret =>
-      unfold LLBCSharp.IrisWP.funSpecPost; dsimp only [idx]; rw [hfd_params, hfd_retTy]
-      simp only [List.any_nil, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
-      iintro ⟨%v_ret_llbc, %_, %hv_ret, %_, %_, ⟨%hlen_vs, %_, %_, %htm, %_, %_⟩, #Hvc, _, _, Hfupd, _⟩
+      unfold LLBCSharp.IrisWP.funSpecPost LLBCSharp.FunDecl.hasMutSignature; dsimp only [idx]
+      rw [hfd_params, hfd_regions, hfd_retTy]
+      simp only [List.any_nil, Bool.false_or]
+      iintro ⟨%v_ret_llbc, %_, %hv_ret, %backHVs, %_, ⟨%hlen_vs, %_, %_, %htm, %_, %_⟩, #Hvc, _, _, Hfupd, _⟩
       imod Hfupd with ⟨%r₂, %hsim, %hφ⟩
       imodintro; iright
-      iexists vs_ret, v_ret_llbc, hv_ret, r₂
+      iexists vs_ret, v_ret_llbc, hv_ret, backHVs, r₂
       isplitl []
       · ipureintro; exact ⟨rfl, hlen_vs.trans hret_sz, htm, hsim, hφ⟩
       · iexact Hvc
@@ -1071,7 +1081,7 @@ theorem linkedProg_hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Stuckness} {E : CoPs
 
 private theorem simVal_eq_of_noLam : ∀ {v₁ v₂ : HLLC.Val}, HLLC.SimVal v₁ v₂ →
     LLBCSharp.hllcValHasNoLam v₁ = Bool.true → v₁ = v₂
-  | _, _, .lit _, _ => rfl
+  | _, _, .lit _, _ | _, _, .rawPtr _ _, _ => rfl
   | _, _, .pair h₀ h₁, hno => by
     simp only [LLBCSharp.hllcValHasNoLam, Bool.and_eq_true] at hno
     rw [simVal_eq_of_noLam h₀ hno.1, simVal_eq_of_noLam h₁ hno.2]
@@ -1090,7 +1100,7 @@ private theorem ownPlainVal_hasNoLam {v_llbc : LLBC.Val} {hv : HLLC.Val}
     (h : LLBCSharp.IrisWP.OwnPlainVal v_llbc hv) :
     LLBCSharp.hllcValHasNoLam hv = Bool.true := by
   induction h with
-  | lit _ => rfl
+  | lit _ | rawPtr _ _ => rfl
   | pair _ _ ih₀ ih₁ => simp [LLBCSharp.hllcValHasNoLam, ih₀, ih₁]
   | left _ ih | right _ ih => exact ih
 
@@ -1099,7 +1109,7 @@ private theorem hasValConcretizes_to_valConcretizes {hlc : HasLC} {GF : BundledG
     (hp : LLBCSharp.IrisWP.OwnPlainVal v hv) (addrof : LLBC.Loan → PL.Addr) :
     LLBC.Iris.HasValConcretizes (GF := GF) v vs ⊢ ⌜LLBC.Iris.ValConcretizes addrof v vs⌝ := by
   induction hp generalizing vs with
-  | lit _ => exact .rfl
+  | lit _ | rawPtr _ _ => exact .rfl
   | pair h₀ h₁ ih₀ ih₁ =>
     dsimp only [LLBC.Iris.HasValConcretizes]
     iintro ⟨%vs₀, %vs₁, %heq, H₀, H₁⟩
@@ -1155,10 +1165,12 @@ theorem linkedProg_hllc_wpWith_to_pl_wp_plain {hlc : HasLC} {st : Stuckness} {E 
   iintro #Hinv #Hprog Hwp
   ihave Hwp_e := linkedProg_hllc_wpWith_to_pl_wp (st := st) hsub hnodup hext_wf hbc hext_sound
     hprog hfind_sig hparams hmagic hmagic_prog φ hext_wt $$ Hinv Hprog Hwp
+  have hnm := hasMutBorrows_false_of_hasBorrows_false hnb
   iapply (_root_.Iris.wp_mono (fun w => by
-    iintro (⟨_, %hφ⟩ | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %r₂, ⟨%hw, %hlen, %htm, %hsim, %hφ⟩, Hvc⟩)
+    iintro (⟨_, %hφ⟩ | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %backHVs, %r₂, ⟨%hw, %hlen, %htm, %hsim, %hφ⟩, Hvc⟩)
     · exact False.elim (hnot_panic hφ)
-    · have hp := htm.inv_plain hnb
+    · simp only [hnm, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hsim
+      have hp := htm.inv_plain hnb
       icases hasValConcretizes_to_valConcretizes hp.to_ownPlainVal (fun _ => default) $$ Hvc with %hvc
       cases hsim with
       | val hsv =>
@@ -1173,10 +1185,10 @@ abbrev initPLProgRtState (plProg : PL.Prog) : PL.Iris.RtState :=
 abbrev PLCallPostSig (sig : LLBC.FunSig) (φ : HLLC.Iris.RtVal → Prop) :
     PL.Iris.RtVal → Prop := fun w =>
   (w = .eff .panic ∧ φ .panic) ∨
-  ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val) (r₂ : HLLC.Iris.RtVal),
+  ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val) (backHVs : List HLLC.Val) (r₂ : HLLC.Iris.RtVal),
     w = .val vs_ret ∧ vs_ret.length = sig.retTy.sizeof ∧
     LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy sig.retTy) v_ret_llbc hv_ret ∧
-    HLLC.SimRtValStar (.val hv_ret) r₂ ∧ φ r₂
+    HLLC.SimRtValStar (.val (if (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows && !sig.regions.isEmpty then hv_ret.pair (LLBCSharp.mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂
 
 abbrev PLCallPostPlainSig (sig : LLBC.FunSig) (φ : HLLC.Iris.RtVal → Prop) :
     PL.Iris.RtVal → Prop := fun w =>
@@ -1266,9 +1278,9 @@ theorem pl_safe_of_linkedProg_wp_gen
   ihave Hwp_e := linkedProg_hllc_wpWith_to_pl_wp (st := .NotStuck) (E := ⊤) CoPset.subseteq_top
     hnodup hext_wf hbc hext_sound hprog hfind_sig hparams hmagic hmagic_prog φ hext_wt $$ Hinv Hprog Hwp_h
   iapply (_root_.Iris.wp_mono (fun w => by
-    iintro (%hp | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %r₂, %h, _⟩)
+    iintro (%hp | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %backHVs, %r₂, %h, _⟩)
     · ipureintro; exact .inl hp
-    · ipureintro; exact .inr ⟨vs_ret, v_ret_llbc, hv_ret, r₂, h⟩)) $$ Hwp_e
+    · ipureintro; exact .inr ⟨vs_ret, v_ret_llbc, hv_ret, backHVs, r₂, h⟩)) $$ Hwp_e
 
 /-- `pl_safe_of_linkedProg_wp_gen` specialized to plain return values (`PLCallPostPlainSig`)
     under arbitrary ghost functor bundle `GF`, concluding `PLSafeLinkedCall`. -/

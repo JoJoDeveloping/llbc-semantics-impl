@@ -21,7 +21,7 @@ def State.NoMixedLoans (Ω : State) : Prop :=
 /-- Number of occurrences of symbolic value `σ` anywhere in `v`. -/
 def Val.countSym (σ : SymId) : Val → Nat
   | .sym σ' _ => if σ == σ' then 1 else 0
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.countSym σ
   | .pair v₀ v₁ => v₀.countSym σ + v₁.countSym σ
 
@@ -33,7 +33,7 @@ theorem Val.containsSym_iff_countSym_pos {v : Val} {σ : SymId} :
     by_cases hEq : (σ == σ') = Bool.true
     · simp [hEq]
     · simp [hEq]
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.containsSym, Val.countSym]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsSym, Val.countSym] using ih
@@ -75,7 +75,7 @@ def State.UniqueSym (Ω : State) : Prop :=
 /-- Number of occurrences of `loan^m ℓ _` anywhere in `v`. -/
 def Val.countLoanMut (ℓ : Loan) : Val → Nat
   | .loanMut ℓ' _ => if ℓ == ℓ' then 1 else 0
-  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.countLoanMut ℓ
   | .pair v₀ v₁ => v₀.countLoanMut ℓ + v₁.countLoanMut ℓ
 
@@ -87,7 +87,7 @@ theorem Val.containsLoanMut_iff_countLoanMut_pos {v : Val} {ℓ : Loan} :
     by_cases hEq : (ℓ == ℓ') = Bool.true
     · simp [hEq]
     · simp [hEq]
-  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.containsLoanMut, Val.countLoanMut]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsLoanMut, Val.countLoanMut] using ih
@@ -552,7 +552,7 @@ theorem SharedReborrowVal.isEnvVal {Ω : State} {v v_k v_f : Val}
     {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits) :
     v_k.isEnvVal = Bool.true ∧ v_f.isEnvVal = Bool.true := by
   induction h with
-  | lit _ => exact ⟨rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ => exact ⟨rfl, rfl⟩
   | borrowShr _ _ => exact ⟨rfl, rfl⟩
   | sym hplain _ _ _ => exact ⟨Val.isEnvVal_of_isPlainVal hplain, rfl⟩
   | left _ _ ih => exact ⟨ih.1, ih.2⟩
@@ -838,7 +838,7 @@ theorem sharedReborrowVal_countSym {Ω : State} {v v_k v_f : Val} {splits : List
     v_f.countSym σ ≤ 1 ∧
     (1 ≤ v_f.countSym σ → Ω.FreshSym σ) := by
   induction hpart with
-  | lit _ | borrowShr _ _ =>
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ =>
     refine ⟨rfl, by simp [Val.countSym], fun h => by simp [Val.countSym] at h⟩
   | @sym w σ' τ _ hfresh _ _ =>
     refine ⟨rfl, ?_, ?_⟩
@@ -880,7 +880,7 @@ theorem sharedReborrowVal_countLoanMut_zero {Ω : State} {v v_k v_f : Val} {spli
     (hpart : SharedReborrowVal Ω v v_k v_f splits) (ℓ : Loan) :
     v.countLoanMut ℓ = 0 ∧ v_k.countLoanMut ℓ = 0 ∧ v_f.countLoanMut ℓ = 0 := by
   induction hpart with
-  | lit _ | borrowShr _ _ => simp [Val.countLoanMut]
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => simp [Val.countLoanMut]
   | @sym w _ _ hplain _ _ _ =>
     have hf : w.containsLoanMut ℓ = Bool.false := by
       cases hc : w.containsLoanMut ℓ with
@@ -906,7 +906,7 @@ theorem sharedReborrowVal_countBorrowMut_zero {Ω : State} {v v_k v_f : Val} {sp
     (hpart : SharedReborrowVal Ω v v_k v_f splits) (ℓ : Loan) :
     v.countBorrowMut ℓ = 0 ∧ v_k.countBorrowMut ℓ = 0 ∧ v_f.countBorrowMut ℓ = 0 := by
   induction hpart with
-  | lit _ | borrowShr _ _ => simp [Val.countBorrowMut]
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => simp [Val.countBorrowMut]
   | @sym w _ _ hplain _ _ _ =>
     have hf : w.containsBorrowMut ℓ = Bool.false := by
       cases hc : w.containsBorrowMut ℓ with
@@ -1038,7 +1038,7 @@ theorem val_countLoanMut_substLoan (ℓ_new ℓ_old : Loan) (v : Val) (ℓ : Loa
       · by_cases h₃ : ℓ = ℓ_old
         · subst h₃; simp [beq_false_of_ne (Ne.symm h₁), beq_false_of_ne h₂]
         · simp [beq_false_of_ne h₂, beq_false_of_ne h₃]
-  | lit _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.substLoan, Val.countLoanMut]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.substLoan, Val.countLoanMut] using ih
@@ -1075,7 +1075,7 @@ theorem val_countBorrowMut_substLoan (ℓ_new ℓ_old : Loan) (v : Val) (ℓ : L
       · by_cases h₃ : ℓ = ℓ_old
         · subst h₃; simp [beq_false_of_ne (Ne.symm h₁), beq_false_of_ne h₂]
         · simp [beq_false_of_ne h₂, beq_false_of_ne h₃]
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.substLoan, Val.countBorrowMut]
   | left _ _ ih | right _ _ ih | loanShr _ _ ih =>
     simpa [Val.substLoan, Val.countBorrowMut] using ih
@@ -1091,7 +1091,7 @@ theorem Val.noStackedLoanShr_of_treeSum_fLoanShr_zero {v : Val}
     (hz : ∀ ℓ, v.treeSum (fLoanShr ℓ) = 0) :
     v.outerLoanShr?.isNone = Bool.true ∧ v.noStackedLoanShr = Bool.true := by
   induction v with
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     exact ⟨rfl, rfl⟩
   | left u _ ih | right u _ ih | borrowMut _ u ih =>
     exact ⟨rfl, (ih (fun ℓ => by simpa [Val.treeSum, fLoanShr] using hz ℓ)).2⟩

@@ -27,7 +27,7 @@ open LeanDev.LLBC.Iris
 @[simp] theorem toLLBCTy_ofSymbolicTy (τ : LLBCSharp.Ty) :
     (ofSymbolicTy τ).sizeof = τ.sizeof := by
   induction τ with
-  | bool | int | unit => rfl
+  | bool | int | unit | rawPtr _ => rfl
   | pair τ₀ τ₁ ih₀ ih₁ => simp [ofSymbolicTy, LLBC.Ty.sizeof, LLBCSharp.Ty.sizeof, ih₀, ih₁]
   | sum τ₀ τ₁ ih₀ ih₁ => simp [ofSymbolicTy, LLBC.Ty.sizeof, LLBCSharp.Ty.sizeof, ih₀, ih₁]
   | ref _ τ _ | refMut _ τ _ => simp [ofSymbolicTy, LLBC.Ty.sizeof, LLBCSharp.Ty.sizeof]
@@ -53,6 +53,7 @@ theorem LLBC.CopyVal.copy_self_of_copyVal {v v' : LLBC.Val} (h : LLBC.CopyVal v 
     LLBC.CopyVal v' v' := by
   induction h with
   | scalar l => exact .scalar l
+  | rawPtr bi off => exact .rawPtr bi off
   | sharedBorrow ℓ => exact .sharedBorrow ℓ
   | ptr ℓ => exact .ptr ℓ
   | sharedLoan _ ih | loc _ ih => exact ih
@@ -63,7 +64,7 @@ theorem LLBC.CopyVal.copy_self_of_copyVal {v v' : LLBC.Val} (h : LLBC.CopyVal v 
 theorem LLBC.CopyVal.isLLBC_out {v v' : LLBC.Val} (hv : v.isLLBC = Bool.true)
     (h : LLBC.CopyVal v v') : v'.isLLBC = Bool.true := by
   induction h with
-  | scalar _ | sharedBorrow _ => rfl
+  | scalar _ | rawPtr _ _ | sharedBorrow _ => rfl
   | ptr _ | loc _ _ => simp [LLBC.Val.isLLBC] at hv
   | sharedLoan _ ih => exact ih hv
   | sumLeft _ ih | sumRight _ ih => exact ih hv
@@ -74,7 +75,7 @@ theorem LLBC.CopyVal.isLLBC_out {v v' : LLBC.Val} (hv : v.isLLBC = Bool.true)
 theorem LLBC.CopyVal.hasOuterLoan_false_out {v v' : LLBC.Val} (h : LLBC.CopyVal v v') :
     v'.hasOuterLoan = Bool.false := by
   induction h with
-  | scalar _ | sharedBorrow _ | ptr _ => rfl
+  | scalar _ | rawPtr _ _ | sharedBorrow _ | ptr _ => rfl
   | sharedLoan _ ih | loc _ ih | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ ih₀ ih₁ => simp [LLBC.Val.hasOuterLoan, ih₀, ih₁]
 

@@ -41,7 +41,7 @@ theorem SharedReborrowVal.eval_bound_split {Ω : State} {ρ ρ' : HLLCEnv} {v v_
       ((v_k.findSharedLoan? ℓ_a = some w_k ∧ v_f.findSharedLoan? ℓ_r = some w_f) ∨
        (v_f.findSharedLoan? ℓ_a = some w_f ∧ v_k.findSharedLoan? ℓ_r = some w_k)) := by
   induction h generalizing hv with
-  | lit _ => nomatch hmem
+  | lit _ | rawPtr _ _ _ => nomatch hmem
   | borrowShr _ _ => nomatch hmem
   | sym _ _ _ _ => nomatch hmem
   | left τ _ ih =>

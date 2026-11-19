@@ -445,7 +445,7 @@ theorem countBorrowShrRes_eq_zero_iff (v : Val) (ℓ : Loan) :
   | borrowShr ℓ' | borrowRes ℓ' =>
     simp only [countBorrowShrRes, containsBorrowShrRes]
     cases ℓ == ℓ' <;> decide
-  | lit _ | bot _ | loanMut _ _ | ptr _ =>
+  | lit _ | bot _ | loanMut _ _ | ptr _ | rawPtr _ _ =>
     simp [countBorrowShrRes, containsBorrowShrRes]
   | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih | loc _ v ih =>
     simpa [countBorrowShrRes, containsBorrowShrRes] using ih

@@ -98,6 +98,7 @@ def toSymbolicTy : LeanDev.LLBC.Ty → LeanDev.LLBCSharp.Ty
   | .sum τ₀ τ₁ => .sum (toSymbolicTy τ₀) (toSymbolicTy τ₁)
   | .ref ρ τ => .ref ρ (toSymbolicTy τ)
   | .refMut ρ τ => .refMut ρ (toSymbolicTy τ)
+  | .rawPtr τ => .rawPtr (toSymbolicTy τ)
 
 /-- OfSymbolic a type from `LeanDev.LLBCSharp` to `LeanDev.LLBC`. -/
 def ofSymbolicTy : LeanDev.LLBCSharp.Ty → LeanDev.LLBC.Ty
@@ -108,6 +109,7 @@ def ofSymbolicTy : LeanDev.LLBCSharp.Ty → LeanDev.LLBC.Ty
   | .sum τ₀ τ₁ => .sum (ofSymbolicTy τ₀) (ofSymbolicTy τ₁)
   | .ref ρ τ => .ref ρ (ofSymbolicTy τ)
   | .refMut ρ τ => .refMut ρ (ofSymbolicTy τ)
+  | .rawPtr τ => .rawPtr (ofSymbolicTy τ)
 
 @[simp]
 theorem ofSymbolicTy_toSymbolicTy (τ : LeanDev.LLBC.Ty) :

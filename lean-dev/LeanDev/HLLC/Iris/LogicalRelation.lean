@@ -389,6 +389,7 @@ def ValInterp (E : CoPset) (prog : Prog) : Ty → Val → IProp GF
   | .bool, v => iprop(<affine> ⌜∃ b : Bool, v = .lit (.bool b)⌝)
   | .int, v => iprop(<affine> ⌜∃ n : Int, v = .lit (.int n)⌝)
   | .unit, v => iprop(<affine> ⌜v = .lit .unit⌝)
+  | .rawPtr _, v => iprop(<affine> ⌜∃ bi off : Nat, v = .rawPtr bi off⌝)
   | .pair τ₀ τ₁, v =>
       iprop(∃ v₀ v₁, <affine> ⌜v = .pair v₀ v₁⌝ ∗ ValInterp E prog τ₀ v₀ ∗ ValInterp E prog τ₁ v₁)
   | .sum τ₀ τ₁, v =>
@@ -422,7 +423,7 @@ theorem ValInterp_fn (τ_arg τ_ret : Ty) (v : Val) :
 instance ValInterp.instPersistent (τ : Ty) (v : Val) :
     Persistent (ValInterp (GF := GF) E prog τ v) := by
   induction τ generalizing v with
-  | bool | int | unit => simp only [ValInterp]; infer_instance
+  | bool | int | unit | rawPtr _ => simp only [ValInterp]; infer_instance
   | pair τ₀ τ₁ ih₀ ih₁ => simp only [ValInterp]; infer_instance
   | sum τ₀ τ₁ ih₀ ih₁ => simp only [ValInterp]; infer_instance
   | fn τ_arg τ_ret _ _ => simp only [ValInterp]; infer_instance
@@ -430,7 +431,7 @@ instance ValInterp.instPersistent (τ : Ty) (v : Val) :
 instance ValInterp.instAffine (τ : Ty) (v : Val) :
     Affine (ValInterp (GF := GF) E prog τ v) := by
   induction τ generalizing v with
-  | bool | int | unit => simp only [ValInterp]; infer_instance
+  | bool | int | unit | rawPtr _ => simp only [ValInterp]; infer_instance
   | pair τ₀ τ₁ ih₀ ih₁ => simp only [ValInterp]; infer_instance
   | sum τ₀ τ₁ ih₀ ih₁ => simp only [ValInterp]; infer_instance
   | fn τ_arg τ_ret _ _ => simp only [ValInterp]; infer_instance
@@ -456,6 +457,9 @@ theorem valInterp_hasType (τ : Ty) (v : Val) :
   | unit =>
     simp only [ValInterp]
     iintro %h; ipureintro; subst h; exact .litUnit
+  | rawPtr _ =>
+    simp only [ValInterp]
+    iintro %h; ipureintro; obtain ⟨bi, off, rfl⟩ := h; exact .rawPtr bi off
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp only [ValInterp]
     iintro ⟨%v₀, %v₁, %h, H₀, H₁⟩
@@ -487,6 +491,9 @@ theorem valInterp_hasNoMagic (τ : Ty) (v : Val) :
   | unit =>
     simp only [ValInterp]
     iintro %h; ipureintro; subst h; rfl
+  | rawPtr _ =>
+    simp only [ValInterp]
+    iintro %h; ipureintro; obtain ⟨bi, off, rfl⟩ := h; rfl
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp only [ValInterp]
     iintro ⟨%v₀, %v₁, %h, H₀, H₁⟩
@@ -531,6 +538,10 @@ theorem valInterp_of_hasType (hprog : ProgWellTyped prog) {τ : Ty} {v : Val}
   | unit =>
     cases h
     simp only [ValInterp]; ipureintro; trivial
+  | rawPtr _ =>
+    cases h with
+    | rawPtr bi off =>
+      simp only [ValInterp]; ipureintro; exact ⟨bi, off, rfl⟩
   | pair τ₀ τ₁ ih₀ ih₁ =>
     obtain ⟨v₀, v₁, rfl, h₀, h₁⟩ := h.canonical_pair
     simp only [Val.hasNoMagic_pair, Bool.and_eq_true] at hno_v

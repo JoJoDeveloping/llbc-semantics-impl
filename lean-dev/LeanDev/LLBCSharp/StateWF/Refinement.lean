@@ -59,13 +59,13 @@ private theorem badBorrowShrResTy_of_findSharedLoan? {u z : Val} {ℓ ℓ' : Loa
     | none => rw [ha] at hf; exact ihb hf (by omega)
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.findSharedLoan?] using hf) (by simpa [Val.badBorrowShrResTy] using hz)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hf
 
 private theorem val_countLoanShr_of_hasNoLoansOrBorrows {v : Val}
     (hplain : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) : v.countLoanShr ℓ = 0 := by
   induction v with
-  | lit _ | bot _ | sym _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ => rfl
   | left _ _ ih | right _ _ ih => exact ih hplain
   | pair a b iha ihb =>
     simp only [Val.hasNoLoansOrBorrows, Bool.and_eq_true] at hplain
@@ -113,7 +113,7 @@ private theorem valCoherent_of_updateAbsVals_same_ρ {S_l : EnvState} {A : Regio
 private theorem val_countLoanShr_of_isPlainVal {v : Val}
     (hplain : v.isPlainVal = Bool.true) (ℓ : Loan) : v.countLoanShr ℓ = 0 ∧ v.isBot = Bool.false := by
   induction v with
-  | lit _ | sym _ _ => exact ⟨rfl, rfl⟩
+  | lit _ | rawPtr _ _ _ | sym _ _ => exact ⟨rfl, rfl⟩
   | left _ _ ih | right _ _ ih => exact ⟨(ih hplain).1, rfl⟩
   | pair a b iha ihb =>
     simp only [Val.isPlainVal, Bool.and_eq_true] at hplain
@@ -127,6 +127,7 @@ private theorem evalValDefault_of_isAnonClearable {Ω : State} {ρ : HLLCEnv} {v
     ∃ hv, hv? = some hv ∧ ∀ Ω', EvalValWithPrev Ω' ρ v (some hv) (some hv) := by
   induction v generalizing hv? with
   | lit l => cases heval; exact ⟨_, rfl, fun _ => .lit l _⟩
+  | rawPtr bi off τ => cases heval; exact ⟨_, rfl, fun _ => .rawPtr bi off τ _⟩
   | bot τ => cases heval; exact ⟨_, rfl, fun _ => .bot τ _⟩
   | left v τ ih =>
     cases heval with | left _ hv =>
@@ -152,6 +153,7 @@ private theorem EvalVal.substLoan {Ω : State} {ρ : HLLCEnv} {ℓ_new ℓ_old :
     EvalVal (Ω.substLoan ℓ_new ℓ_old) ρ (z.substLoan ℓ_new ℓ_old) out := by
   induction heval with
   | lit l => exact .lit l
+  | rawPtr bi off τ => exact .rawPtr bi off τ
   | sym σ τ => exact .sym σ τ
   | pair _ _ iha ihb => exact .pair iha ihb
   | left τ _ ih => exact .left τ ih
@@ -171,6 +173,7 @@ private theorem EvalValWithPrev.substLoan {Ω : State} {ρ : HLLCEnv} {ℓ_new �
     EvalValWithPrev (Ω.substLoan ℓ_new ℓ_old) ρ (z.substLoan ℓ_new ℓ_old) prev? out := by
   induction heval with
   | lit l p => exact .lit l p
+  | rawPtr bi off τ p => exact .rawPtr bi off τ p
   | sym σ τ p => exact .sym σ τ p
   | pair _ _ iha ihb => exact .pair iha ihb
   | left τ _ ih => exact .left τ ih
@@ -747,7 +750,7 @@ private theorem State.envBorrowsHaveLoan_of_hole_update {Ω Ω' : State} {h : Ho
 private theorem Val.treeSum_fLoanShr_eq_zero_of_canEndMutBor {v : Val}
     (h : v.canEndMutBor = Bool.true) (ℓ : Loan) : v.treeSum (fLoanShr ℓ) = 0 := by
   induction v with
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
   | left _ _ ih | right _ _ ih => exact ih h
   | borrowMut _ _ ih => simpa [Val.treeSum, fLoanShr] using ih h
   | pair _ _ iha ihb =>
@@ -1091,7 +1094,7 @@ private theorem SharedReborrowVal.containsBorrowShrRes_imp {Ω : State} {v v_k v
     (v_k.containsBorrowShrRes ℓ = Bool.true → v.containsBorrowShrRes ℓ = Bool.true) ∧
     (v_f.containsBorrowShrRes ℓ = Bool.true → v.containsBorrowShrRes ℓ = Bool.true) := by
   induction hpart with
-  | lit _ | borrowShr _ _ => exact ⟨id, id⟩
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ => exact ⟨id, id⟩
   | sym _ _ _ _ => exact ⟨id, fun h => by simp [Val.containsBorrowShrRes] at h⟩
   | left _ _ ih | right _ _ ih => simpa [Val.containsBorrowShrRes] using ih
   | pair _ _ _ iha ihb =>
@@ -1430,7 +1433,7 @@ theorem StateRelHLLC.preserves_envBorrowsHaveLoan {Ω_l Ω_r : State} {k_r k_l :
         (ℓ = ℓ_new ∧ u.containsBorrowShrRes ℓ_old = Bool.true) ∨
           (ℓ ≠ ℓ_old ∧ u.containsBorrowShrRes ℓ = Bool.true) := by
       intro u ℓ hu; induction u with
-      | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ => simp [Val.substLoan, Val.containsBorrowShrRes] at hu
+      | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ => simp [Val.substLoan, Val.containsBorrowShrRes] at hu
       | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
         simpa [Val.substLoan, Val.containsBorrowShrRes] using ih hu
       | pair _ _ iha ihb =>
@@ -1446,7 +1449,7 @@ theorem StateRelHLLC.preserves_envBorrowsHaveLoan {Ω_l Ω_r : State} {k_r k_l :
     have hls_map : ∀ (z : Val) ℓ, z.containsLoanShr ℓ = Bool.true →
         (z.substLoan ℓ_new ℓ_old).containsLoanShr (if ℓ == ℓ_old then ℓ_new else ℓ) = Bool.true := by
       intro z ℓ hz; induction z with
-      | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+      | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
         simp [Val.containsLoanShr] at hz
       | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
         simpa [Val.substLoan, Val.containsLoanShr] using ih hz
@@ -1525,7 +1528,7 @@ private theorem exists_lookup_loanShr_of_lookup_findSharedLoan? {Ω : State} {h�
   | borrowMut _ u ih =>
     exact ih (h₀ := .step h₀ .borrowMut) (by simp [State.lookup, hlook])
       (by simpa [Val.findSharedLoan?] using hf)
-  | lit _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hf
 
 private theorem State.findAbs?_of_mem_allUniqueAbs {Ω : State} (hall : Ω.AllUniqueAbs)
@@ -1721,7 +1724,7 @@ def Val.hasBorInLoanShr (ℓ : Loan) : Val → Bool
   | .loanShr _ w => w.containsBorrowShrRes ℓ
   | .pair a b => a.hasBorInLoanShr ℓ || b.hasBorInLoanShr ℓ
   | .left a _ | .right a _ | .borrowMut _ a => a.hasBorInLoanShr ℓ
-  | .lit _ | .sym _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ =>
+  | .lit _ | .rawPtr _ _ _ | .sym _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ =>
     Bool.false
 
 /-- Whether some root value in `Ω` (`Ω.env` or `Ω.abs`) has `hasBorInLoanShr ℓ = Bool.true`. -/
@@ -1743,7 +1746,7 @@ theorem Val.containsBorrowShrRes_of_hasBorInLoanShr {v : Val} {ℓ : Loan}
     exact h.imp iha ihb
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.hasBorInLoanShr, Val.containsBorrowShrRes] using ih h
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     cases h
 
 theorem State.containsBorrowShrRes_of_anyBorInLoanShr {Ω : State} {ℓ : Loan}
@@ -1770,7 +1773,7 @@ private theorem Val.hasBorInLoanShr_of_findSharedLoan? {z w_s : Val} {ℓ_s ℓ 
     | none => rw [ha] at hf; simp [Val.hasBorInLoanShr, ihb hf]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.findSharedLoan?] using hf)
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hf
 
 private theorem Val.exists_findSharedLoan?_of_hasBorInLoanShr {z : Val} {ℓ : Loan}
@@ -1798,7 +1801,7 @@ private theorem Val.exists_findSharedLoan?_of_hasBorInLoanShr {z : Val} {ℓ : L
     obtain ⟨ℓ_s, w_s, hfa, hbw⟩ := ih hz
     exact ⟨ℓ_s, w_s, fun hle => by
       simpa [Val.findSharedLoan?] using hfa (by simpa [Val.countLoanShr] using hle), hbw⟩
-  | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     cases hz
 
 theorem State.AllSharedLoansBorrowsHaveLoan.to_sharedLoansBorrowsHaveLoan {Ω : State}
@@ -2638,7 +2641,7 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {Ω_l Ω_r : Sta
         (ℓ = ℓ_new ∧ u.containsBorrowShrRes ℓ_old = Bool.true) ∨
           (ℓ ≠ ℓ_old ∧ u.containsBorrowShrRes ℓ = Bool.true) := by
       intro u ℓ hu; induction u with
-      | lit _ | sym _ _ | bot _ | loanMut _ _ | ignored _ => simp [Val.substLoan, Val.containsBorrowShrRes] at hu
+      | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ => simp [Val.substLoan, Val.containsBorrowShrRes] at hu
       | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
         simpa [Val.substLoan, Val.containsBorrowShrRes] using ih hu
       | pair _ _ iha ihb =>
@@ -2655,7 +2658,7 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {Ω_l Ω_r : Sta
         (ℓ = ℓ_new ∧ u.hasBorInLoanShr ℓ_old = Bool.true) ∨
           (ℓ ≠ ℓ_old ∧ u.hasBorInLoanShr ℓ = Bool.true) := by
       intro u ℓ hu; induction u with
-      | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+      | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
         simp [Val.substLoan, Val.hasBorInLoanShr] at hu
       | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
         simpa [Val.substLoan, Val.hasBorInLoanShr] using ih hu
@@ -2669,7 +2672,7 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {Ω_l Ω_r : Sta
     have hls_map : ∀ (z : Val) ℓ, z.containsLoanShr ℓ = Bool.true →
         (z.substLoan ℓ_new ℓ_old).containsLoanShr (if ℓ == ℓ_old then ℓ_new else ℓ) = Bool.true := by
       intro z ℓ hz; induction z with
-      | lit _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+      | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
         simp [Val.containsLoanShr] at hz
       | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
         simpa [Val.substLoan, Val.containsLoanShr] using ih hz
