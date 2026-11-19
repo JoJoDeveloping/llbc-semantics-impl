@@ -38,6 +38,7 @@ mutual
     | magic    (op : MagicName) (retTy : Ty) (args : List Expr)
     | loop     (e_init : Expr) (x_acc : Var) (e_body : Expr)
     | panic
+    | ub
     deriving Repr
 
   inductive Val where
@@ -76,6 +77,7 @@ mutual
     | .magic op₁ τ₁ as₁, .magic op₂ τ₂ as₂ => op₁ == op₂ && τ₁ == τ₂ && Expr.beqList as₁ as₂
     | .loop i₁ x₁ b₁, .loop i₂ x₂ b₂ => i₁.beq i₂ && x₁ == x₂ && b₁.beq b₂
     | .panic, .panic => true
+    | .ub, .ub => true
     | _, _ => false
 
   def Expr.beqList : List Expr → List Expr → Bool
@@ -149,6 +151,7 @@ mutual
     | .loop e_init x_acc e_body =>
         .loop (e_init.subst x v) x_acc (if x_acc == x then e_body else e_body.subst x v)
     | .panic => .panic
+    | .ub => .ub
 
   def Expr.substList (x : Var) (v : Val) : List Expr → List Expr
     | [] => []
@@ -158,6 +161,15 @@ end
 /-- Substitute multiple variable bindings sequentially from left to right. -/
 def Expr.substMany (e : Expr) (bs : List (Var × Val)) : Expr :=
   bs.foldl (fun acc (x, v) => acc.subst x v) e
+
+@[simp] theorem Expr.subst_ub (x : Var) (v : Val) : Expr.ub.subst x v = .ub := rfl
+
+@[simp] theorem Expr.substMany_ub (bs : List (Var × Val)) : Expr.ub.substMany bs = .ub := by
+  induction bs with
+  | nil => rfl
+  | cons p bs ih =>
+    rcases p with ⟨x, v⟩
+    simpa [Expr.substMany] using ih
 
 mutual
   /-- Syntactic free-variable containment check in an HLLC expression. -/
@@ -180,6 +192,7 @@ mutual
     | .magic _ _ args => Expr.hasVarList x args
     | .loop e_init x_acc e_body => e_init.hasVar x || (x_acc != x && e_body.hasVar x)
     | .panic => false
+    | .ub => false
 
   def Expr.hasVarList (x : Var) : List Expr → Bool
     | [] => false
@@ -200,9 +213,10 @@ abbrev Prog := List FunDecl
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
 
-/-! ## Magic-Free Predicates -/
+/-! ## Magic- & UB-Free Safe Fragment Predicates -/
 
 mutual
+  /-- Recognizes the safe total/panic-only HLLC syntactic fragment free of both `.magic` and `.ub`. -/
   def Expr.hasNoMagic : Expr → Bool
     | .val v => v.hasNoMagic
     | .var _ => true
@@ -222,6 +236,7 @@ mutual
     | .magic _ _ _ => false
     | .loop e_init _ e_body => e_init.hasNoMagic && e_body.hasNoMagic
     | .panic => true
+    | .ub => false
 
   def Expr.hasNoMagicList : List Expr → Bool
     | [] => true
@@ -271,6 +286,7 @@ def Prog.hasNoMagic (prog : Prog) : Bool :=
 @[simp] theorem Expr.hasNoMagic_loop (e_init : Expr) (x_acc : Var) (e_body : Expr) :
     (Expr.loop e_init x_acc e_body).hasNoMagic = (e_init.hasNoMagic && e_body.hasNoMagic) := rfl
 @[simp] theorem Expr.hasNoMagic_panic : Expr.panic.hasNoMagic = true := rfl
+@[simp] theorem Expr.hasNoMagic_ub : Expr.ub.hasNoMagic = false := rfl
 
 @[simp] theorem Expr.hasNoMagicList_nil : Expr.hasNoMagicList [] = true := rfl
 @[simp] theorem Expr.hasNoMagicList_cons (e : Expr) (es : List Expr) :
@@ -353,6 +369,7 @@ mutual
           · exact Expr.hasNoMagic_subst hv e_body
         rw [hb]
     | .panic => rfl
+    | .ub => rfl
 
   @[simp] theorem Expr.hasNoMagicList_substList {x : Var} {v : Val} (hv : v.hasNoMagic = true) :
       ∀ (es : List Expr), Expr.hasNoMagicList (Expr.substList x v es) = Expr.hasNoMagicList es

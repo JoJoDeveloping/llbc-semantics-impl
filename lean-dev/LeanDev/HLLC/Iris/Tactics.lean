@@ -175,7 +175,7 @@ def WpGoal.mkStep (wg : WpGoal) (lemma : Name) (args : Array (Option LExpr)) : M
 def exprConsts : List Name :=
   [``Expr.val, ``Expr.var, ``Expr.unop, ``Expr.binop, ``Expr.pair, ``Expr.fst, ``Expr.snd,
    ``Expr.inl, ``Expr.inr, ``Expr.matchSum, ``Expr.ite, ``Expr.letIn, ``Expr.lam, ``Expr.app,
-   ``Expr.call, ``Expr.magic, ``Expr.loop, ``Expr.panic]
+   ``Expr.call, ``Expr.magic, ``Expr.loop, ``Expr.panic, ``Expr.ub]
 
 /-- Head-normalise an HLLC expression term: unfold reducible abbreviations (`Expr.int`, `Expr.bool`,
     `Expr.unit`, `Expr.lit`) and the sugar `Expr.seq` / `Expr.assert_` / `Expr.letPair`. -/
@@ -390,7 +390,7 @@ def simplifySimpUnfold : Array Name :=
 
 /-- Unfolding lemmas of the simplifier `simplify` (and boolean / list bookkeeping). -/
 def simplifySimpLemmas : Array Name :=
-  #[``simplify_val, ``simplify_var, ``simplify_panic, ``simplify_unop, ``simplify_binop,
+  #[``simplify_val, ``simplify_var, ``simplify_panic, ``simplify_ub, ``simplify_unop, ``simplify_binop,
     ``simplify_pair, ``simplify_fst, ``simplify_snd, ``simplify_inl, ``simplify_inr,
     ``simplify_matchSum, ``simplify_ite, ``simplify_letIn, ``simplify_lam, ``simplify_app,
     ``simplify_call, ``simplify_magic, ``simplify_loop, ``simplifyHead_eq,
@@ -588,6 +588,7 @@ def headStep (wg : WpGoal) (r : LExpr) : MetaM (Except NoStep HeadStep) := do
   | some ``Expr.loop, 3 => return .error .loop
   | some ``Expr.var, 1 => return .error (.stuck m!"free variable {args[0]!}: the program is stuck")
   | some ``Expr.panic, 0 => return .error (.stuck m!"panic")
+  | some ``Expr.ub, 0 => return .error (.stuck m!"ub")
   | _, _ => return .error (.stuck m!"unrecognised expression {r}")
 
 /-- Rewrite the goal `wpWith MSpecs E prog (K[e]) Φ` into `wpWith MSpecs E prog (K[e'']) Φ` given a

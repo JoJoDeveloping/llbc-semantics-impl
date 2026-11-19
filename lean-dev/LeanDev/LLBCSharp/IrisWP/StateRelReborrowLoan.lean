@@ -392,7 +392,7 @@ theorem rblg_newAbs_entry [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc :
   have hnb' : RegionAbs.numBorrowsMut { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ τ, .loanShr ℓ₀ v_k] } = 0 := by
     rw [← regionAbsBorrowMutTys_length, hbor]; rfl
   iintro ⟨#Hag, HA⟩
-  dsimp only [OwnAbsEntry, InterpAbs]
+  dsimp only [OwnAbsEntry]
   isplitl []
   · iapply (TriplesAddrAgree.mono (R := valShrTriples (.loanShr ℓ₀ v_k)) fun ℓs p ℓ ⟨z, hz, hT⟩ => by
       simp only [List.mem_cons, List.not_mem_nil, or_false] at hz
@@ -413,7 +413,7 @@ theorem rblg_newAbs_entry [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc :
       subst this; right; simp
     · right; simp only [beq_iff_eq]; right; exact Val.mem_allLoansShr_iff.mp (hGk ℓ h)
   isplitl []; · dsimp only [rawShrTokBag]; ipureintro; trivial
-  isplitl []; · ipureintro; exact hcbr
+  iapply (InterpAbs.of_det ⟨_, _, rfl⟩ hcbr (fun _ => ⟨hnl, fun Ψ => wp_app_toAbsUnitClosure _ _ Ψ⟩))
   iintro %loanHVs %hlen
   have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by rw [hlen, hnl])
   subst hnil
@@ -2250,7 +2250,7 @@ theorem rblg_abs_frac_none_all [HLLC.Iris.HasMagicSpecs GF] {E : CoPset}
     have hnone : OwnAbsEntry (GF := GF) E prog_hllc L S ρ (FR A.absId) (FO A.absId) A ⊢
         ⌜∀ ℓ, P ℓ → FO A.absId ℓ = none⌝ := by
       unfold OwnAbsEntry InterpAbs
-      iintro ⟨_, %v_back, %rawHeld, _, _, %hfout, _⟩
+      iintro ⟨_, %v_back, %rawHeld, _, _, ⟨_, %hfout, _⟩, _⟩
       ipureintro
       intro ℓ hP
       have hfs := hfout ℓ

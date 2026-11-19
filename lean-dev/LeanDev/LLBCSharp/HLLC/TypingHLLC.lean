@@ -91,6 +91,7 @@ theorem HasType.weaken {prog_hllc : HLLC.Prog} {Γ₁ Γ₂ : TyEnv} {e : HLLC.E
   | .loop hinit hbody =>
     exact .loop (HasType.weaken hinit hsub) (HasType.weaken hbody (hsub.cons _ _))
   | .panic => exact .panic
+  | .ub => exact .ub
 
 /-- Context weakening for argument lists. -/
 theorem ArgsHaveType.weaken {prog_hllc : HLLC.Prog} {Γ₁ Γ₂ : TyEnv} {es : List HLLC.Expr} {τs : List HLLC.Ty}

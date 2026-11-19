@@ -104,27 +104,17 @@ theorem OwnAbsEntry.extract_abs_bound_or_fupd_false {hlc : HasLC} {GF : BundledG
         OwnAbsEntry E prog_hllc L S ρ q_req f_out A) ∨
       (|={E}=> False) := by
   dsimp only [OwnAbsEntry, InterpAbs]
-  iintro ⟨#HagA, %v_back, %rawHeld, ⟨%hlook, %hq⟩, Hraw, Hinterp⟩
-  by_cases hlam : ∃ x body, v_back = .lam x body
-  · obtain ⟨x, body, rfl⟩ := hlam
-    ileft
-    isplitl []
-    · ipureintro; exact ⟨x, body, hlook⟩
-    · isplitl []; · iexact HagA
-      iexists (.lam x body), rawHeld
-      isplitl []; · ipureintro; exact ⟨hlook, hq⟩
-      · iframe Hraw Hinterp
-  · have hnon : ∀ x body, v_back ≠ .lam x body := fun x body h => hlam ⟨x, body, h⟩
-    iright
-    icases Hinterp with ⟨_, Hcall⟩
-    let loanHVs : List HLLC.Val := List.replicate A.numLoansMut (HLLC.Val.lit .unit)
-    have hlen : loanHVs.length = A.numLoansMut := List.length_replicate
-    ispecialize Hcall $$ %loanHVs []
-    · ipureintro; exact hlen
-    icases Hcall with ⟨%retHVs, ⟨_, %hwp⟩, _⟩
-    iapply (wp_app_nonLam_false (E := E) (prog_hllc := prog_hllc) hnon)
-    rw [hwp (fun _ => iprop(⌜True⌝))]
-    imodintro; ipureintro; trivial
+  iintro ⟨#HagA, %v_back, %rawHeld, ⟨%hlook, %hq⟩, Hraw, ⟨%hlam, %hf, %hzero⟩, Hcall⟩
+  obtain ⟨x, body, rfl⟩ := hlam
+  ileft
+  isplitl []
+  · ipureintro; exact ⟨x, body, hlook⟩
+  · isplitl []; · iexact HagA
+    iexists (.lam x body), rawHeld
+    isplitl []; · ipureintro; exact ⟨hlook, hq⟩
+    isplitl [Hraw]; · iexact Hraw
+    isplitl []; · ipureintro; exact ⟨⟨x, body, rfl⟩, hf, hzero⟩
+    · iexact Hcall
 
 private theorem OwnAbsList.cons_iff {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
     {E : CoPset} {prog_hllc : HLLC.Prog} {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
@@ -6083,15 +6073,22 @@ def ConcreteAbsInterpG {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS h
     (E : CoPset) (prog_hllc : HLLC.Prog)
     (loansIn borrowsOut : List (LLBC.Loan × LLBCSharp.Ty))
     (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)) (v_back : HLLC.Val) : IProp GF :=
-  iprop(∀ loanHVs : List HLLC.Val,
-    ⌜loanHVs.length = loansIn.length⌝ -∗
-      ∃ retHVs : List HLLC.Val,
-        ⌜retHVs.length = borrowsOut.length ∧
-          ∀ Ψ : HLLC.Iris.Post GF,
-            HLLC.Iris.wpM E prog_hllc ((HLLC.Expr.val v_back).app (HLLC.Expr.val (mkTupleVal loanHVs))) Ψ =
-              iprop(|={E}=> Ψ (.val (mkTupleVal retHVs)))⌝ ∗
-        (absMutLoanInputs id loansIn loanHVs -∗ rawShrTokBag shrIn ={E}=∗
-          absMutBorrowOutputs id borrowsOut retHVs ∗ rawShrTokBag shrOut))
+  iprop(
+    ⌜(∃ x body, v_back = .lam x body) ∧
+      (borrowsOut = [] → loansIn = [] ∧
+        ∀ Ψ : HLLC.Iris.Post GF,
+          HLLC.Iris.wpM E prog_hllc ((HLLC.Expr.val v_back).app (HLLC.Expr.val (mkTupleVal []))) Ψ =
+            iprop(|={E}=> Ψ (.val (mkTupleVal []))))⌝ ∗
+    (∀ (loanHVs : List HLLC.Val) (Ψ : HLLC.Iris.Post GF),
+      ⌜loanHVs.length = loansIn.length⌝ -∗
+      HLLC.Iris.wpM E prog_hllc ((HLLC.Expr.val v_back).app (HLLC.Expr.val (mkTupleVal loanHVs))) Ψ -∗
+      absMutLoanInputs id loansIn loanHVs -∗
+      rawShrTokBag shrIn ={E}=∗
+        ∃ retHVs : List HLLC.Val,
+          ⌜retHVs.length = borrowsOut.length⌝ ∗
+          Ψ (.val (mkTupleVal retHVs)) ∗
+          absMutBorrowOutputs id borrowsOut retHVs ∗
+          rawShrTokBag shrOut))
 
 /-- Backward closure bound by `applyCallSymbolicHLLC` for a region of a call without mutable
     borrows in its parameters. -/
@@ -10653,21 +10650,25 @@ private theorem concreteAbsInterpG_to_ownAbsEntry {hlc : HasLC} {GF : BundledGFu
         (shrFold ((shrs.filter fun e => e.ρ == r).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)))
         (shrFold (inShrs.filter fun x => x.1 == r)) A := by
   dsimp only [OwnAbsEntry, InterpAbs, ConcreteAbsInterpG]
-  iintro Hconc
+  iintro ⟨⟨%hlam, %hzero_conc⟩, Hconc⟩
   isplitl []; · iapply (TriplesAddrAgree.of_noNested hnn)
   iexists v_back, []
   isplitl []; · ipureintro; exact ⟨hρ_back, hq_dom⟩
   isplitl []; · (dsimp only [rawShrTokBag]; ipureintro; trivial)
-  isplitl []; · ipureintro; exact hf_dom
-  iintro %loanHVs %hlen_l
+  isplitl []
+  · ipureintro; refine ⟨hlam, hf_dom, fun hnb0 => ?_⟩
+    have hbor_nil : borrowsOut = [] := by
+      refine List.eq_nil_of_length_eq_zero ?_
+      rw [← hbor_map, List.length_map, regionAbsBorrowMutTys_length]
+      exact hnb0
+    obtain ⟨hloans_nil, happ0⟩ := hzero_conc hbor_nil
+    refine ⟨?_, happ0⟩
+    rw [← regionAbsLoanMutTys_length, ← List.length_map (f := fun p : Loan × Ty => (L' p.1, p.2)),
+      hmut_map, hloans_nil]
+    rfl
+  iintro %loanHVs %Ψ %ls_in ⟨%hlen_l, %hnd_in, %hcov_in⟩ Hwp Hmut Hshr _
   have hlen_in : loanHVs.length = loansIn.length := by
     rw [← hmut_map, List.length_map, regionAbsLoanMutTys_length, hlen_l]
-  icases Hconc $$ %loanHVs %hlen_in with ⟨%retHVs, ⟨%hlen_ret, %hwp⟩, Hvs⟩
-  have hlen_bor : retHVs.length = A.numBorrowsMut := by
-    rw [← regionAbsBorrowMutTys_length, ← List.length_map (f := fun p : Loan × Ty => (L' p.1, p.2)), hbor_map, hlen_ret]
-  iexists retHVs
-  isplitl []; · ipureintro; exact ⟨hlen_bor, hwp⟩
-  iintro %ls_in ⟨%hnd_in, %hcov_in⟩ Hmut Hshr _
   let ls_req := dedupLoans (shrs.map RetShrLeaf.ℓ_out)
   have hcov_req : ∀ ℓ, (shrFold ((shrs.filter fun e => e.ρ == r).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)) ℓ).isSome =
       Bool.true → ℓ ∈ ls_req := fun ℓ hs => by
@@ -10685,8 +10686,11 @@ private theorem concreteAbsInterpG_to_ownAbsEntry {hlc : HasLC} {GF : BundledGFu
       fun e : RetShrLeaf => (e.ρ, e.ℓ_out, e.q, e.u_pl)) = fun e => (L' e.ℓ_out, e.q.toShrFrac, e.u_pl) from rfl,
     hshr_in]
   iintro Hraw_in
-  irevert Hvs; rw [← hmut_map, absMutLoanInputs_map]; iintro Hvs
-  imod Hvs $$ Hmut Hraw_in with ⟨Hbor_id, Hraw_out⟩
+  ihave Hmut_in : absMutLoanInputs id loansIn loanHVs $$ [Hmut]
+  · rw [← hmut_map, absMutLoanInputs_map]; iexact Hmut
+  imod Hconc $$ %loanHVs %Ψ %hlen_in Hwp Hmut_in Hraw_in with ⟨%retHVs, %hlen_ret, HΨ, Hbor_id, Hraw_out⟩
+  have hlen_bor : retHVs.length = A.numBorrowsMut := by
+    rw [← regionAbsBorrowMutTys_length, ← List.length_map (f := fun p : Loan × Ty => (L' p.1, p.2)), hbor_map, hlen_ret]
   irevert Hbor_id; rw [← hbor_map, absMutBorrowOutputs_map]; iintro Hbor_id
   irevert Hraw_out; rw [← hshr_out]; iintro Hraw_out
   let ls_out := dedupLoans (inShrs.map fun x => x.2.1)
@@ -10695,12 +10699,12 @@ private theorem concreteAbsInterpG_to_ownAbsEntry {hlc : HasLC} {GF : BundledGFu
       have hx' := (List.mem_filter.mp hx).1
       exact ⟨mem_dedupLoans.mpr (List.mem_map_of_mem (f := fun x => x.2.1) hx'), hS_out x hx'⟩)).mpr $$ Hraw_out
   imodintro
-  iexists ls_out
+  iexists retHVs, ls_out
   isplitl []
-  · ipureintro; refine ⟨dedupLoans_nodup _, fun ℓ hs => ?_⟩
+  · ipureintro; refine ⟨hlen_bor, dedupLoans_nodup _, fun ℓ hs => ?_⟩
     obtain ⟨x, hx, rfl⟩ := (shrFold_isSome_iff _ ℓ).mp hs
     exact mem_dedupLoans.mpr (List.mem_map_of_mem (f := fun x => x.2.1) (List.mem_filter.mp hx).1)
-  · iframe Hbor_id Hshr_out
+  · iframe HΨ Hbor_id Hshr_out
 
 private def overrideAbsFrac (base : AbsId → FracMap) (pairs : List (AbsId × FracMap)) (a : AbsId) :
     FracMap :=

@@ -194,6 +194,7 @@ mutual
     | .val v => iprop(|={E}=> Φ (.val v))
     | .lam x body => iprop(|={E}=> Φ (.val (.lam x body)))
     | .panic => iprop(|={E}=> Φ .panic)
+    | .ub => iprop(|={E}=> False)
     | .var _ => iprop(|={E}=> False)
     | .unop op e₀ =>
         wpStep MSpecs E prog k e₀ (bindVal Φ fun v =>
@@ -301,6 +302,9 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
 
 @[simp] theorem wpStep_panic (Φ : Post GF) :
     wpStep MSpecs E prog k .panic Φ = iprop(|={E}=> Φ .panic) := by rw [wpStep]
+
+@[simp] theorem wpStep_ub (Φ : Post GF) :
+    wpStep MSpecs E prog k .ub Φ = iprop(|={E}=> False) := by rw [wpStep]
 
 @[simp] theorem wpStep_var (x : Var) (Φ : Post GF) :
     wpStep MSpecs E prog k (.var x) Φ = iprop(|={E}=> False) := by rw [wpStep]
@@ -417,8 +421,8 @@ mutual
   theorem fupd_wpStep (e : Expr) (Φ : Post GF) :
       iprop(|={E}=> wpStep MSpecs E prog k e Φ) = wpStep MSpecs E prog k e Φ := by
     match e with
-    | .val _ | .lam _ _ | .panic | .var _ =>
-        simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_var, fupd_idem_eq]
+    | .val _ | .lam _ _ | .panic | .ub | .var _ =>
+        simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_ub, wpStep_var, fupd_idem_eq]
     | .unop _ e₀ => simp only [wpStep_unop]; exact fupd_wpStep e₀ _
     | .binop _ e₀ _ => simp only [wpStep_binop]; exact fupd_wpStep e₀ _
     | .pair e₀ _ => simp only [wpStep_pair]; exact fupd_wpStep e₀ _
@@ -484,6 +488,7 @@ mutual
     | .val v => simp only [wpStep_val]; exact BIFUpdate.ne.ne (hΦ (.val v))
     | .lam x body => simp only [wpStep_lam]; exact BIFUpdate.ne.ne (hΦ (.val (.lam x body)))
     | .panic => simp only [wpStep_panic]; exact BIFUpdate.ne.ne (hΦ .panic)
+    | .ub => simp only [wpStep_ub]; exact .rfl
     | .var _ => simp only [wpStep_var]; exact .rfl
     | .unop op e₀ =>
         simp only [wpStep_unop]
@@ -612,6 +617,8 @@ mutual
     | .panic =>
         simp only [wpStep_panic]
         iintro Hw H; iapply fupd_wand_fupd_wand $$ [Hw] H; iapply Hw
+    | .ub =>
+        simp only [wpStep_ub]; iintro _; exact fupd_false_wand
     | .var _ =>
         simp only [wpStep_var]; iintro _; exact fupd_false_wand
     | .unop op e₀ =>
@@ -830,6 +837,8 @@ mutual
     | .panic =>
         simp only [wpStep_panic]
         iintro Hw H; iapply fupd_wand_wand $$ [Hw] H; iapply Hw
+    | .ub =>
+        simp only [wpStep_ub]; iintro _; exact fupd_false_wand
     | .var _ =>
         simp only [wpStep_var]; iintro _; exact fupd_false_wand
     | .unop op e₀ =>
@@ -1026,8 +1035,8 @@ mutual
       (e : Expr) (Φ : Post GF) :
       ⊢ □ (∀ e' Ψ, k₁ e' Ψ -∗ k₂ e' Ψ) -∗ wpStep MSpecs E prog k₁ e Φ -∗ wpStep MSpecs E prog k₂ e Φ := by
     match e with
-    | .val _ | .lam _ _ | .panic | .var _ =>
-        simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_var]
+    | .val _ | .lam _ _ | .panic | .ub | .var _ =>
+        simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_ub, wpStep_var]
         iintro _ $
     | .unop op e₀ =>
         simp only [wpStep_unop]
@@ -1269,8 +1278,8 @@ mutual
       (e : Expr) (Φ : Post GF) :
       wpStep MSpecs E₁ prog k e Φ ⊢ wpStep MSpecs E₂ prog k e Φ := by
     match e with
-    | .val _ | .lam _ _ | .panic | .var _ =>
-        simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_var]; exact fupd_mask_mono hE
+    | .val _ | .lam _ _ | .panic | .ub | .var _ =>
+        simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_ub, wpStep_var]; exact fupd_mask_mono hE
     | .unop op e₀ =>
         simp only [wpStep_unop]
         refine (wpStep_mask_mono_same hE hk e₀ _).trans
@@ -1911,8 +1920,8 @@ mutual
       (e : Expr) (Φ : Post GF) :
       wpStep MagicSpecs.empty E prog k e Φ ⊢ wpStep MSpecs E prog k e Φ := by
     match e with
-    | .val _ | .lam _ _ | .panic | .var _ =>
-        simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_var]; exact .rfl
+    | .val _ | .lam _ _ | .panic | .ub | .var _ =>
+        simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_ub, wpStep_var]; exact .rfl
     | .unop op e₀ =>
         simp only [wpStep_unop]
         exact wpStep_empty_to_wpStep hk e₀ _
@@ -2079,6 +2088,14 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : Magi
 @[simp] theorem wp_panic (Φ : Post GF) :
     wp E prog .panic Φ = iprop(|={E}=> Φ .panic) :=
   wpWith_panic Φ
+
+@[simp] theorem wpWith_ub (Φ : Post GF) :
+    wpWith MSpecs E prog .ub Φ = iprop(|={E}=> False) := by
+  rw [wpWith_eq_wpStep, wpStep_ub]
+
+@[simp] theorem wp_ub (Φ : Post GF) :
+    wp E prog .ub Φ = iprop(|={E}=> False) :=
+  wpWith_ub Φ
 
 @[simp] theorem wpWith_var (x : Var) (Φ : Post GF) :
     wpWith MSpecs E prog (.var x) Φ = iprop(|={E}=> False) := by
@@ -2741,6 +2758,24 @@ theorem wp_bind (K : Ectx) (e : Expr) (Φ : Post GF) :
 @[simp] theorem wp_fill_panic (K : Ectx) (Φ : Post GF) :
     wp E prog (K.fill .panic) Φ = iprop(|={E}=> Φ .panic) :=
   wpWith_fill_panic K Φ
+
+/-- Undefined behavior `.ub` inside any single evaluation context item `Ki` reduces to `|={E}=> False`. -/
+@[simp] theorem wpWith_fillItem_ub (Ki : EctxItem) (Φ : Post GF) :
+    wpWith MSpecs E prog (Ki.fillItem .ub) Φ = iprop(|={E}=> False) := by
+  rw [wpWith_bind_fillItem, wpWith_ub]
+
+@[simp] theorem wp_fillItem_ub (Ki : EctxItem) (Φ : Post GF) :
+    wp E prog (Ki.fillItem .ub) Φ = iprop(|={E}=> False) :=
+  wpWith_fillItem_ub Ki Φ
+
+/-- Undefined behavior `.ub` inside any evaluation context `K : Ectx` reduces to `|={E}=> False`. -/
+@[simp] theorem wpWith_fill_ub (K : Ectx) (Φ : Post GF) :
+    wpWith MSpecs E prog (K.fill .ub) Φ = iprop(|={E}=> False) := by
+  rw [wpWith_bind_eq, wpWith_ub]
+
+@[simp] theorem wp_fill_ub (K : Ectx) (Φ : Post GF) :
+    wp E prog (K.fill .ub) Φ = iprop(|={E}=> False) :=
+  wpWith_fill_ub K Φ
 
 end WpBind
 

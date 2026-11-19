@@ -1,16 +1,5 @@
 import LeanDev.Examples.Utils
 
-/-
-The proofs in this file run the translator (`translateProgRaw?`, `translateFunDecl?`, ...) inside
-the elaborator: `by decide`, the `by rfl` side conditions of the `..._of_translate...?` lemmas, and
-`wp_call` all reduce it with `Meta.whnf`. With smart unfolding, `Meta.whnf` re-traverses the
-(unevaluated, heavily shared) arguments of every structurally recursive checker function it
-unfolds, without caching and without heartbeat checks (`Lean.Meta.smartUnfoldingReduce?`). On the
-join of the two branches of `dup_shared_borrow` this traversal is exponential and the elaborator
-allocates memory without bound. Plain unfolding reduces the same term in about 2s.
--/
-set_option smartUnfolding false
-
 namespace LeanDev.LLBC.SharedBorrowBug
 open LeanDev.LLBC Ergonomics
 
@@ -132,33 +121,21 @@ def mainDecl : FunDecl := {
 def prog : Prog := [freezeDecl, dupSharedBorrowDecl, mainDecl]
 
 def prog_hllc_raw : HLLC.Prog :=
-  (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
+  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
 
-theorem freezeDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic freezeDecl)
-      (prog_hllc_raw.get ⟨0, by decide⟩) :=
-  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
-
-theorem dupSharedBorrowDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic dupSharedBorrowDecl)
-      (prog_hllc_raw.get ⟨1, by decide⟩) :=
-  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
-
-theorem mainDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic mainDecl)
-      (prog_hllc_raw.get ⟨2, by decide⟩) :=
-  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+theorem prog_hllc_raw_eq :
+    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
+  kernel_rfl
 
 theorem prog_borrowChecksHLLC :
     ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_triple freezeDecl_borrowChecksHLLC dupSharedBorrowDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
+  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
 
-def prog_hllc : HLLC.Prog :=
-  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
 
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
 
 /-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
 

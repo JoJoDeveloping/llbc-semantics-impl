@@ -76,7 +76,7 @@ theorem Expr.toSimple?_isSome_eq_isSimple (e : Expr) : (e.toSimple?).isSome = e.
     simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
   | .unop _ _ | .binop _ _ _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic => rfl
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub => rfl
 
 theorem Expr.toSimple?_toExpr {e : Expr} {s : SimpleExpr} (h : e.toSimple? = some s) :
     s.toExpr = e := by
@@ -115,7 +115,7 @@ theorem Expr.toSimple?_toExpr {e : Expr} {s : SimpleExpr} (h : e.toSimple? = som
     simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
   | .unop _ _ | .binop _ _ _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [Expr.toSimple?] at h
 
 mutual
@@ -152,7 +152,7 @@ def Expr.canSubstSimpleExpr (e : Expr) (x : Var) (s : Expr) : Bool :=
       (if x_acc == x then true
        else if s.hasVar x_acc then !e_body.hasVar x
        else e_body.canSubstSimpleExpr x s)
-  | .panic => true
+  | .panic | .ub => true
 
 def Expr.canSubstSimpleExprList (es : List Expr) (x : Var) (s : Expr) : Bool :=
   match es with
@@ -190,6 +190,7 @@ def Expr.substSimpleExpr (e : Expr) (x : Var) (s : Expr) : Expr :=
       .loop (e_init.substSimpleExpr x s) x_acc
         (if x_acc == x then e_body else e_body.substSimpleExpr x s)
   | .panic => .panic
+  | .ub => .ub
 
 def Expr.substSimpleExprList (es : List Expr) (x : Var) (s : Expr) : List Expr :=
   match es with
@@ -201,7 +202,7 @@ mutual
 /-- Number of free occurrences of `.var x` in an expression (closure values `.val` are closed
 and contribute nothing). -/
 def Expr.varCount (x : Var) : Expr → Nat
-  | .val _ | .panic => 0
+  | .val _ | .panic | .ub => 0
   | .var z => if z == x then 1 else 0
   | .unop _ e | .fst e | .snd e | .inl e | .inr e => e.varCount x
   | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ => e₀.varCount x + e₁.varCount x
@@ -225,7 +226,7 @@ end
 mutual
 /-- `e.closedIn bound` holds when every free variable of `e` belongs to `bound`. -/
 def Expr.closedIn (bound : List Var) : Expr → Bool
-  | .val _ | .panic => true
+  | .val _ | .panic | .ub => true
   | .var y => bound.contains y
   | .unop _ e | .fst e | .snd e | .inl e | .inr e => e.closedIn bound
   | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ => e₀.closedIn bound && e₁.closedIn bound
@@ -263,7 +264,7 @@ theorem Expr.hasVar_false_of_closedIn {bound : List Var} {e : Expr} {u : Var}
     (hc : e.closedIn bound = true) (hnot : bound.contains u = false) :
     e.hasVar u = false := by
   match e with
-  | .val _ | .panic => rfl
+  | .val _ | .panic | .ub => rfl
   | .var y =>
     simp only [Expr.closedIn] at hc
     simp only [Expr.hasVar]
@@ -341,7 +342,7 @@ theorem Expr.eq_var_of_isVarOf {x : Var} {e : Expr} (h : e.isVarOf x = true) : e
     rw [beq_iff_eq.mp h]
   | .val _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _ | .inl _ | .inr _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .lam _ _ | .app _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic => simp [Expr.isVarOf] at h
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub => simp [Expr.isVarOf] at h
 
 /-! ## `redexWeight` and Structural Termination Measures -/
 
@@ -355,7 +356,7 @@ syntactic lambda `.lam x body`). Pair / sum values only weigh something when the
 such a closure value. Every `let`/`app` head reduction strictly decreases `redexWeight`. -/
 def Expr.redexWeight : Expr → Nat
   | .val v => v.redexWeight
-  | .var _ | .panic => 0
+  | .var _ | .panic | .ub => 0
   | .unop _ e | .fst e | .snd e | .inl e | .inr e | .lam _ e => e.redexWeight
   | .binop _ e₀ e₁ | .pair e₀ e₁ | .loop e₀ _ e₁ => e₀.redexWeight + e₁.redexWeight
   | .matchSum e _ e₀ _ e₁ | .ite e e₀ e₁ =>
@@ -384,7 +385,7 @@ mutual
 theorem Expr.redexWeight_substSimpleExpr (x : Var) (s e : Expr) :
     (e.substSimpleExpr x s).redexWeight = e.redexWeight + e.varCount x * s.redexWeight := by
   match e with
-  | .val _ | .panic => simp only [Expr.substSimpleExpr, Expr.varCount]; omega
+  | .val _ | .panic | .ub => simp only [Expr.substSimpleExpr, Expr.varCount]; omega
   | .var z =>
     simp only [Expr.substSimpleExpr, Expr.varCount]
     split <;> simp [Expr.redexWeight]
@@ -593,7 +594,7 @@ theorem simplifyHeadRecStep?_redexWeight_lt {e e' : Expr}
     | _ => simp [simplifyHeadRecStep?] at h
   | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [simplifyHeadRecStep?] at h
 
 theorem simplifyHeadProj_redexWeight_le (e : Expr) :
@@ -629,7 +630,7 @@ theorem simplifyHeadProj_redexWeight_le (e : Expr) :
     | _ => exact Nat.le_refl _
   | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
-  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     exact Nat.le_refl _
 
 theorem lex3_of_lt₁ {a₁ a₂ b₁ b₂ c₁ c₂ : Nat} (h : a₁ < a₂) :
@@ -762,6 +763,7 @@ def simplifyAux (e : Expr) : { e' : Expr // e'.redexWeight ≤ e.redexWeight } :
       ⟨r.1, Nat.le_trans r.2 hle⟩
   | .var x => ⟨.var x, Nat.le_refl _⟩
   | .panic => ⟨.panic, Nat.le_refl _⟩
+  | .ub => ⟨.ub, Nat.le_refl _⟩
 termination_by (e.redexWeight, 1, 2 * e.numNodes)
 decreasing_by
   all_goals
@@ -887,7 +889,7 @@ theorem simplifyHead_eq (e : Expr) :
     | _ => rfl
   | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     rfl
 
 @[simp] theorem simplify_val (v : Val) : simplify (.val v) = simplifyHead (.val v) := by
@@ -897,6 +899,9 @@ theorem simplifyHead_eq (e : Expr) :
   unfold simplify; conv => lhs; unfold simplifyAux
 
 @[simp] theorem simplify_panic : simplify .panic = .panic := by
+  unfold simplify; conv => lhs; unfold simplifyAux
+
+@[simp] theorem simplify_ub : simplify .ub = .ub := by
   unfold simplify; conv => lhs; unfold simplifyAux
 
 @[simp] theorem simplify_unop (op : UnOp) (e : Expr) :

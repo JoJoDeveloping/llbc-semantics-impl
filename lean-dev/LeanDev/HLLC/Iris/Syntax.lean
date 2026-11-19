@@ -78,13 +78,14 @@ instance instInvGpreS_InvGF : InvGpreS InvGF where
 
 mutual
   /-- Count of non-leaf expression formers in `Expr`.
-      Leaf expressions (`.val`, `.var`, `.lam`, `.panic`) have size `0`, so closed-value
+      Leaf expressions (`.val`, `.var`, `.lam`, `.panic`, `.ub`) have size `0`, so closed-value
       substitution `e.subst x v` preserves `synSize` identically. -/
   def synSize : Expr → Nat
     | .val _ => 0
     | .var _ => 0
     | .lam _ _ => 0
     | .panic => 0
+    | .ub => 0
     | .unop _ e => synSize e + 1
     | .binop _ e₀ e₁ => synSize e₀ + synSize e₁ + 1
     | .pair e₀ e₁ => synSize e₀ + synSize e₁ + 1
@@ -113,6 +114,7 @@ mutual
     | .var _ => by simp only [Expr.subst]; split <;> rfl
     | .lam _ _ => rfl
     | .panic => rfl
+    | .ub => rfl
     | .unop _ e => by simp [Expr.subst, synSize, synSize_subst x v e]
     | .binop _ e₀ e₁ => by
         simp [Expr.subst, synSize, synSize_subst x v e₀, synSize_subst x v e₁]
@@ -184,6 +186,7 @@ mutual
         dsimp only [Expr.hasVar, Expr.subst] at h ⊢
         rw [h]; rfl
     | .panic, _ => rfl
+    | .ub, _ => rfl
     | .unop op e, h => by
         dsimp only [Expr.hasVar, Expr.subst] at h ⊢
         rw [subst_of_hasVar_false x v e h]

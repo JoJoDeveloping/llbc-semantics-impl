@@ -30,6 +30,7 @@ import LeanDev.Examples.PostReorgLoop
 import LeanDev.Examples.PureValueLoop
 import LeanDev.Examples.SharedBorrowLoop
 import LeanDev.Examples.TwoPhaseBorrow
+import LeanDev.Examples.UnsafeCastSumToPair
 
 namespace LeanDev.LLBC
 
@@ -63,6 +64,7 @@ def example_post_reorg_loop : IO Unit := PostReorgLoop.example_post_reorg_loop
 def example_pure_value_loop : IO Unit := PureValueLoop.example_pure_value_loop
 def example_shared_borrow_loop : IO Unit := SharedBorrowLoop.example_shared_borrow_loop
 def example_two_phase_borrow : IO Unit := TwoPhaseBorrow.example_two_phase_borrow
+def example_unsafe_cast_sum_to_pair : IO Unit := UnsafeCastSumToPair.example_unsafe_cast_sum_to_pair
 
 def runAllExamples : IO Unit := do
   example1
@@ -95,10 +97,11 @@ def runAllExamples : IO Unit := do
   example_pure_value_loop
   example_shared_borrow_loop
   example_two_phase_borrow
+  example_unsafe_cast_sum_to_pair
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 30 example programs. -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 31 example programs. -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -159,7 +162,9 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState SharedBorrowLoop.prog) (fun v _ => v = .val [.lit .unit]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
-      (initPLRtState TwoPhaseBorrow.prog) (fun v _ => v = .val [.lit .unit]) :=
+      (initPLRtState TwoPhaseBorrow.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState UnsafeCastSumToPair.linkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -189,11 +194,12 @@ theorem all_examples_main_adequate :
    PostReorgLoop.main_adequate,
    PureValueLoop.main_adequate,
    SharedBorrowLoop.main_adequate,
-   TwoPhaseBorrow.main_adequate⟩
+   TwoPhaseBorrow.main_adequate,
+   UnsafeCastSumToPair.main_adequate⟩
 
 #print axioms all_examples_main_adequate
 
-/-- Combined well-typedness theorem across all 30 example programs in HLLC. -/
+/-- Combined well-typedness theorem across all 31 example programs in HLLC. -/
 theorem all_examples_prog_well_typed :
     HLLC.ProgWellTyped Example1.prog_hllc ∧
     HLLC.ProgWellTyped ExampleNestedBor1.prog_hllc ∧
@@ -224,7 +230,8 @@ theorem all_examples_prog_well_typed :
     HLLC.ProgWellTyped PostReorgLoop.prog_hllc ∧
     HLLC.ProgWellTyped PureValueLoop.prog_hllc ∧
     HLLC.ProgWellTyped SharedBorrowLoop.prog_hllc ∧
-    HLLC.ProgWellTyped TwoPhaseBorrow.prog_hllc :=
+    HLLC.ProgWellTyped TwoPhaseBorrow.prog_hllc ∧
+    HLLC.ProgWellTyped UnsafeCastSumToPair.prog_hllc :=
   ⟨Example1.prog_well_typed,
    ExampleNestedBor1.prog_well_typed,
    ExampleNestedBor2.prog_well_typed,
@@ -254,7 +261,8 @@ theorem all_examples_prog_well_typed :
    PostReorgLoop.prog_well_typed,
    PureValueLoop.prog_well_typed,
    SharedBorrowLoop.prog_well_typed,
-   TwoPhaseBorrow.prog_well_typed⟩
+   TwoPhaseBorrow.prog_well_typed,
+   UnsafeCastSumToPair.prog_well_typed⟩
 
 #print axioms all_examples_prog_well_typed
 

@@ -1,4 +1,5 @@
 import LeanDev.Examples.Utils.TranslateHLLC
+import LeanDev.Examples.Utils.Reflection
 import LeanDev.Examples.Utils.Ergonomics
 import LeanDev.Translation.Syntax
 import LeanDev.Adequacy
@@ -113,31 +114,24 @@ def prog : Prog := [loopDecl, mainDecl]
 
 /-- **The executable borrow checker accepts `shr_either_in_loop` and `main`.** -/
 theorem loopDecl_accepted : (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).isSome = Bool.true := by
-  decide
+  kernel_rfl
 
 def prog_hllc_raw : HLLC.Prog :=
-  (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
+  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
 
-theorem loopDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic loopDecl)
-      (prog_hllc_raw.get ⟨0, by decide⟩) :=
-  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
-
-theorem mainDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic mainDecl)
-      (prog_hllc_raw.get ⟨1, by decide⟩) :=
-  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+theorem prog_hllc_raw_eq :
+    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
+  kernel_rfl
 
 theorem prog_borrowChecksHLLC :
     ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_pair loopDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
+  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
 
-def prog_hllc : HLLC.Prog :=
-  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
 
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
 
 section WPSpecs
 open LeanDev.HLLC.Iris
@@ -439,7 +433,7 @@ def prog : Prog := [nestedDecl]
 set_option maxHeartbeats 2000000 in
 /-- **The executable borrow checker accepts `nested_shr_loop`.** -/
 theorem nestedDecl_accepted : (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).isSome = Bool.true := by
-  decide
+  kernel_rfl
 
 end LeanDev.Examples.SharedReborrowNeeded.Nested
 
@@ -657,7 +651,7 @@ set_option maxHeartbeats 2000000 in
 /-- **The executable borrow checker now accepts `nested_shr_loop2`** using nested `loanShr_fresh`
     shared reborrowing (which R1 would rule out). -/
 theorem nested2_accepted : (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog2)).isSome = Bool.true := by
-  decide
+  kernel_rfl
 
 end LeanDev.Examples.SharedReborrowNeeded.Nested
 

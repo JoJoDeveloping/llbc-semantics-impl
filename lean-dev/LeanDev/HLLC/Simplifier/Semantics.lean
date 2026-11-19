@@ -30,6 +30,7 @@ mutual
     | val {v₁ v₂ : Val} : SimVal v₁ v₂ → CongrExpr (.val v₁) (.val v₂)
     | var (x : Var) : CongrExpr (.var x) (.var x)
     | panic : CongrExpr .panic .panic
+    | ub : CongrExpr .ub .ub
     | unop (op : UnOp) {e₁ e₂ : Expr} : CongrExpr e₁ e₂ → CongrExpr (.unop op e₁) (.unop op e₂)
     | binop (op : BinOp) {e₁₀ e₁₁ e₂₀ e₂₁ : Expr} :
         CongrExpr e₁₀ e₂₀ → CongrExpr e₁₁ e₂₁ → CongrExpr (.binop op e₁₀ e₁₁) (.binop op e₂₀ e₂₁)
@@ -68,6 +69,7 @@ mutual
     | val {bound} {v₁ v₂ : Val} : SimVal v₁ v₂ → SimExpr bound (.val v₁) (.val v₂)
     | var {bound} (x : Var) : SimExpr bound (.var x) (.var x)
     | panic {bound} : SimExpr bound .panic .panic
+    | ub {bound} : SimExpr bound .ub .ub
     | unop {bound} (op : UnOp) {e₁ e₂ : Expr} :
         SimExpr bound e₁ e₂ → SimExpr bound (.unop op e₁) (.unop op e₂)
     | binop {bound} (op : BinOp) {e₁₀ e₁₁ e₂₀ e₂₁ : Expr} :
@@ -166,6 +168,7 @@ mutual
     | .val v => .val (SimVal.refl v)
     | .var x => .var x
     | .panic => .panic
+    | .ub => .ub
     | .unop op e => .unop op (SimExpr.refl e)
     | .binop op e₀ e₁ => .binop op (SimExpr.refl e₀) (SimExpr.refl e₁)
     | .pair e₀ e₁ => .pair (SimExpr.refl e₀) (SimExpr.refl e₁)
@@ -200,6 +203,7 @@ mutual
     | .val v => .val (SimVal.refl v)
     | .var x => .var x
     | .panic => .panic
+    | .ub => .ub
     | .unop op e => .unop op (CongrExpr.refl e)
     | .binop op e₀ e₁ => .binop op (CongrExpr.refl e₀) (CongrExpr.refl e₁)
     | .pair e₀ e₁ => .pair (CongrExpr.refl e₀) (CongrExpr.refl e₁)
@@ -229,6 +233,7 @@ mutual
     | .val hv => exact .val hv
     | .var x => exact .var x
     | .panic => exact .panic
+    | .ub => exact .ub
     | .unop op hc => exact .unop op hc.toSimExpr
     | .binop op hc₀ hc₁ => exact .binop op hc₀.toSimExpr hc₁.toSimExpr
     | .pair hc₀ hc₁ => exact .pair hc₀.toSimExpr hc₁.toSimExpr
@@ -339,7 +344,7 @@ theorem simExpr_of_simplifyHeadRecStep? {bound : List Var} {e e_red : Expr}
     | _ => simp [simplifyHeadRecStep?] at h
   | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [simplifyHeadRecStep?] at h
 
 theorem simExpr_of_simplifyHeadProj {bound : List Var} (e : Expr) :
@@ -377,7 +382,7 @@ theorem simExpr_of_simplifyHeadProj {bound : List Var} (e : Expr) :
     | _ => exact .refl _
   | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
-  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     exact .refl _
 
 /-! ## Magic Return-Type Validity & Preservation (`MagicRetValid`, `MagicRetPres`) -/
@@ -385,7 +390,7 @@ theorem simExpr_of_simplifyHeadProj {bound : List Var} (e : Expr) :
 mutual
   @[simp] def Expr.MagicRetValid (P : MagicName → Ty → Prop) : Expr → Prop
     | .val v => Val.MagicRetValid P v
-    | .var _ | .panic => True
+    | .var _ | .panic | .ub => True
     | .unop _ e | .fst e | .snd e | .inl e | .inr e => Expr.MagicRetValid P e
     | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ =>
       Expr.MagicRetValid P e₀ ∧ Expr.MagicRetValid P e₁
@@ -422,7 +427,7 @@ mutual
   theorem Expr.magicRetValid_top (e : Expr) : Expr.MagicRetValid (fun _ _ => True) e := by
     match e with
     | .val v => exact Val.magicRetValid_top v
-    | .var _ | .panic => trivial
+    | .var _ | .panic | .ub => trivial
     | .unop _ e | .fst e | .snd e | .inl e | .inr e | .lam _ e => exact Expr.magicRetValid_top e
     | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ | .letIn _ e₀ e₁ | .loop e₀ _ e₁ =>
       exact And.intro (Expr.magicRetValid_top e₀) (Expr.magicRetValid_top e₁)
@@ -459,7 +464,7 @@ mutual
       (he : Expr.MagicRetValid P e) (hv : Val.MagicRetValid P v) :
       Expr.MagicRetValid P (e.subst x v) := by
     match e with
-    | .val _ | .panic => exact he
+    | .val _ | .panic | .ub => exact he
     | .var y =>
       dsimp [Expr.subst]
       split
@@ -520,7 +525,7 @@ mutual
       (he : Expr.MagicRetValid P e) (hs : Expr.MagicRetValid P s) :
       Expr.MagicRetValid P (e.substSimpleExpr x s) := by
     match e with
-    | .val _ | .panic => exact he
+    | .val _ | .panic | .ub => exact he
     | .var y =>
       dsimp [Expr.substSimpleExpr]
       split
@@ -686,7 +691,7 @@ theorem simplifyHeadProj_magicRetValid (e : Expr) : MagicRetPres e (simplifyHead
     | _ => exact he
   | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
-  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     exact he
 
 theorem simplifyHeadRecStep?_magicRetValid {e e_red : Expr}
@@ -748,7 +753,7 @@ theorem simplifyHeadRecStep?_magicRetValid {e e_red : Expr}
     | _ => simp [simplifyHeadRecStep?] at h
   | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [simplifyHeadRecStep?] at h
 
 /-! ## Typing-Preserving Rewrites (`TyPres`, `TyPresArgs`) -/
@@ -765,6 +770,8 @@ def TyPresArgs (as₁ as₂ : List Expr) : Prop :=
 namespace TyPres
 
 theorem refl (e : Expr) : TyPres e e := fun _ _ _ h => h
+
+theorem ub : TyPres .ub .ub := refl .ub
 
 theorem unop (op : UnOp) {a b : Expr} (h : TyPres a b) : TyPres (.unop op a) (.unop op b) := by
   intro p Γ τ ht; cases ht with | unop he hop => exact .unop (h _ _ _ he) hop
@@ -1022,6 +1029,7 @@ mutual
       exact simExprN_simplifyHead (.val v)
     | .var x => simp only [simplify_var]; exact ⟨0, .zero (.var x)⟩
     | .panic => simp only [simplify_panic]; exact ⟨0, .zero .panic⟩
+    | .ub => simp only [simplify_ub]; exact ⟨0, .zero .ub⟩
     | .unop op e₁ =>
       have hle : (Expr.unop op (simplify e₁)).redexWeight ≤ (Expr.unop op e₁).redexWeight :=
         simplify_redexWeight_le e₁
@@ -1188,7 +1196,7 @@ end
 mutual
   theorem Expr.hasVar_subst_self (x : Var) (v : Val) (e : Expr) : (e.subst x v).hasVar x = false := by
     cases e with
-    | val _ | panic => rfl
+    | val _ | panic | ub => rfl
     | var y =>
       dsimp only [subst]
       cases hyx : (y == x) with
@@ -1253,7 +1261,7 @@ mutual
   theorem Expr.subst_of_hasVar_false (x : Var) (v : Val) (e : Expr) (h : e.hasVar x = false) :
       e.subst x v = e := by
     cases e with
-    | val _ | panic => rfl
+    | val _ | panic | ub => rfl
     | var y =>
       dsimp [hasVar] at h
       dsimp [subst]
@@ -1366,7 +1374,7 @@ mutual
     by_cases hxz : x = z
     · subst hxz; rw [e.hasVar_subst_self]
     · cases e with
-      | val _ | panic => rfl
+      | val _ | panic | ub => rfl
       | var y =>
         dsimp [subst, hasVar]
         split
@@ -1492,7 +1500,7 @@ mutual
   theorem Expr.subst_comm {x z : Var} {v₁ v₂ : Val} (hxz : x ≠ z) (e : Expr) :
       (e.subst x v₁).subst z v₂ = (e.subst z v₂).subst x v₁ := by
     cases e with
-    | val _ | panic => rfl
+    | val _ | panic | ub => rfl
     | var y => exact Expr.subst_comm_var hxz
     | unop op e =>
       dsimp [subst]; rw [e.subst_comm hxz]
@@ -1563,7 +1571,7 @@ theorem Expr.isSimple_subst {x : Var} {v : Val} {s : Expr}
     simp only [Expr.subst, Expr.isSimple, e.isSimple_subst hs]
   | .unop _ _ | .binop _ _ _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [Expr.isSimple] at hs
 
 private theorem canSubstSimpleExpr_binder_of_hasVar_false {x z : Var} {s b : Expr}
@@ -1581,7 +1589,7 @@ mutual
       (h : e.hasVar x = false) (s : Expr) :
       e.canSubstSimpleExpr x s = true := by
     match e with
-    | .val _ | .var _ | .panic => rfl
+    | .val _ | .var _ | .panic | .ub => rfl
     | .unop _ e | .fst e | .snd e | .inl e | .inr e =>
       simp only [hasVar] at h
       exact e.canSubstSimpleExpr_of_hasVar_false h s
@@ -1652,7 +1660,7 @@ mutual
       (hcan : e.canSubstSimpleExpr x s = true) :
       e.canSubstSimpleExpr x (s.subst x v) = true := by
     match e with
-    | .val _ | .var _ | .panic => rfl
+    | .val _ | .var _ | .panic | .ub => rfl
     | .unop _ e | .fst e | .snd e | .inl e | .inr e =>
       simp only [canSubstSimpleExpr] at hcan ⊢
       exact e.canSubstSimpleExpr_subst_self hcan
@@ -1719,7 +1727,7 @@ mutual
       (hcan : e.canSubstSimpleExpr x s = true) :
       (e.substSimpleExpr x s).subst x v = e.substSimpleExpr x (s.subst x v) := by
     match e with
-    | .val _ | .panic => rfl
+    | .val _ | .panic | .ub => rfl
     | .var z =>
       simp only [substSimpleExpr]
       cases hzx : (z == x)
@@ -1822,7 +1830,7 @@ mutual
       (hyx : y ≠ x) (hcan : e.canSubstSimpleExpr y s = true) :
       (e.subst x v).canSubstSimpleExpr y (s.subst x v) = true := by
     match e with
-    | .val _ | .panic => rfl
+    | .val _ | .panic | .ub => rfl
     | .var w =>
       simp only [subst]
       split <;> rfl
@@ -1909,7 +1917,7 @@ mutual
       (hyx : y ≠ x) (hcan : e.canSubstSimpleExpr y s = true) :
       (e.substSimpleExpr y s).subst x v = (e.subst x v).substSimpleExpr y (s.subst x v) := by
     match e with
-    | .val _ | .panic => rfl
+    | .val _ | .panic | .ub => rfl
     | .var w =>
       simp only [substSimpleExpr, subst]
       by_cases hwy : w = y
@@ -1990,7 +1998,7 @@ mutual
   theorem CongrExpr.hasVar_eq {e₁ e₂ : Expr} (x : Var) (hc : CongrExpr e₁ e₂) :
       e₁.hasVar x = e₂.hasVar x := by
     match hc with
-    | .val _ | .var _ | .panic => rfl
+    | .val _ | .var _ | .panic | .ub => rfl
     | .unop _ hc | .fst hc | .snd hc | .inl hc | .inr hc =>
       dsimp [Expr.hasVar]; exact hc.hasVar_eq x
     | .binop _ hc₀ hc₁ | .pair hc₀ hc₁ | .app hc₀ hc₁ =>
@@ -2030,6 +2038,7 @@ mutual
       · exact .var y
       · exact .val hv
     | .panic => exact .panic
+    | .ub => exact .ub
     | .unop op hc => exact .unop op (hc.subst x hv)
     | .binop op hc₀ hc₁ => exact .binop op (hc₀.subst x hv) (hc₁.subst x hv)
     | .pair hc₀ hc₁ => exact .pair (hc₀.subst x hv) (hc₁.subst x hv)
@@ -2093,6 +2102,7 @@ mutual
     | .val hw => exact .val hw
     | .var x => exact .var x
     | .panic => exact .panic
+    | .ub => exact .ub
     | .unop op he => exact .unop op (he.mono_bound hsub)
     | .binop op he₀ he₁ => exact .binop op (he₀.mono_bound hsub) (he₁.mono_bound hsub)
     | .pair he₀ he₁ => exact .pair (he₀.mono_bound hsub) (he₁.mono_bound hsub)
@@ -2153,6 +2163,7 @@ mutual
       · exact .var y
       · exact .val hv
     | .panic => exact .panic
+    | .ub => exact .ub
     | .unop op he => exact .unop op (he.subst x hx hv)
     | .binop op he₀ he₁ => exact .binop op (he₀.subst x hx hv) (he₁.subst x hx hv)
     | .pair he₀ he₁ => exact .pair (he₀.subst x hx hv) (he₁.subst x hx hv)
@@ -2469,6 +2480,7 @@ mutual
     match hc with
     | .val hw => exact .val hw
     | .panic => exact .panic
+    | .ub => exact .ub
     | .var y =>
       simp only [Expr.subst, Expr.substSimpleExpr]
       cases y == x
@@ -2656,6 +2668,7 @@ mutual
     | .loop hinit hbody =>
       exact .loop (HasType.of_simProg hprog hinit) (HasType.of_simProg hprog hbody)
     | .panic => exact .panic
+    | .ub => exact .ub
 
   theorem ValHasType.of_simProg {prog₁ prog₂ : Prog} (hprog : SimProg prog₁ prog₂)
       {v : Val} {τ : Ty} (hv : ValHasType prog₁ v τ) : ValHasType prog₂ v τ := by
@@ -2721,6 +2734,7 @@ mutual
     | .loop hinit hbody =>
       exact .loop (HasType.of_simProg_symm hprog hinit) (HasType.of_simProg_symm hprog hbody)
     | .panic => exact .panic
+    | .ub => exact .ub
 
   theorem ValHasType.of_simProg_symm {prog₁ prog₂ : Prog} (hprog : SimProg prog₁ prog₂)
       {v : Val} {τ : Ty} (hv : ValHasType prog₂ v τ) : ValHasType prog₁ v τ := by
@@ -2840,7 +2854,7 @@ theorem wpStep_of_evalSimple {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hl
       rw [wpStep_snd, wpStep_of_evalSimple MSpecs e he, bindVal_val, fupd_idem_eq]
     · contradiction
   | .var _ | .unop _ _ | .binop _ _ _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
-  | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [evalSimple] at h
 
 theorem wpWith_of_evalSimple {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
@@ -2949,7 +2963,7 @@ theorem evalSimple_of_congr_simple {prog : Prog} {s₁ s₂ : Expr} {τ : Ty}
         obtain ⟨v₀, v₁, rfl, _, ht₁⟩ := ValHasType.canonical_pair ht
         exact ⟨v₁, by simp [evalSimple, he], ht₁, fun hfree => .valSnd (hsv hfree)⟩
   | .unop _ _ | .binop _ _ _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [Expr.isSimple] at hs
 termination_by s₂.numNodes
 decreasing_by
@@ -3422,7 +3436,7 @@ theorem Val.magicRetValid_of_evalSimple {P : MagicName → Ty → Prop} {e : Exp
       exact (Val.magicRetValid_of_evalSimple (e := e') he he₀).2
     · contradiction
   | .var _ | .unop _ _ | .binop _ _ _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
-  | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [evalSimple] at hev
 
 theorem evalUnOp_magicRetValid {P : MagicName → Ty → Prop} {op : LeanDev.LLBC.UnOp} {v w : Val}
@@ -3553,6 +3567,8 @@ theorem wpStep_bwd {MSpecs : MagicSpecs GF} {prog₁ prog₂ : Prog}
   | .panic =>
     rw [wpStep_panic, wpWith_panic]; iintro #_ W H
     iapply (postBM_apply_fupd SimRtValTy.panic' trivial) $$ W H
+  | .ub =>
+    rw [wpStep_ub, wpWith_ub]; iintro #_ _ H; iexact H
   | .unop op hs =>
     cases hwt with
     | unop ha hop =>
@@ -4183,6 +4199,8 @@ theorem wpStep_fwd {MSpecs : MagicSpecs GF} {prog₁ prog₂ : Prog}
   | .panic =>
     rw [wpStep_panic, wpWith_panic]; iintro #_ W H
     iapply (postFM_apply_fupd SimRtValTy.panic' trivial) $$ W H
+  | .ub =>
+    rw [wpStep_ub, wpWith_ub]; iintro #_ _ H; iexact H
   | .unop op hs =>
     cases hwt with
     | unop ha hop =>

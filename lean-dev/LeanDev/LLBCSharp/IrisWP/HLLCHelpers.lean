@@ -44,6 +44,13 @@ theorem substMany_panic (bs : List (LLBC.Var × HLLC.Val)) :
   | nil => rfl
   | cons _ _ ih => exact ih
 
+@[simp]
+theorem substMany_ub (bs : List (LLBC.Var × HLLC.Val)) :
+    HLLC.Expr.ub.substMany bs = .ub := by
+  induction bs with
+  | nil => rfl
+  | cons _ _ ih => exact ih
+
 theorem substMany_var (x : LLBC.Var) (ρ : HLLCEnv) :
     (HLLC.Expr.var x).substMany ρ =
       match ρ.lookup? x with
@@ -310,6 +317,7 @@ theorem subst_comm {x y : LLBC.Var} (hne : x ≠ y) (v₁ v₂ : HLLC.Val) :
         · have h₁y' : (x₁ == y) = Bool.false := beq_false_of_ne h₁y
           simp [h₁x', h₁y', subst_comm hne v₁ v₂ e₁]
   | .panic => rfl
+  | .ub => rfl
 
 theorem substList_comm {x y : LLBC.Var} (hne : x ≠ y) (v₁ v₂ : HLLC.Val) :
     ∀ (es : List HLLC.Expr),
@@ -486,6 +494,7 @@ theorem substMany_congr_lookup {ρ₀ ρ₁ : HLLCEnv} :
       split; · rfl
       rename_i hne; exact h x (by simp [HLLC.Expr.hasVar, hx, bne_iff_ne, Ne.symm hne])
   | .panic, _ => by simp
+  | .ub, _ => by simp
 where
   substMany_list_congr :
       ∀ (es : List HLLC.Expr),
@@ -872,7 +881,7 @@ theorem wp_mkTupleExpr_bind (vs : List HLLC.Val) (e : HLLC.Expr) (rest : List HL
 mutual
 private theorem hasVar_subst_self (x : LLBC.Var) (v : HLLC.Val) :
     ∀ (e : HLLC.Expr), (e.subst x v).hasVar x = Bool.false
-  | .val _ | .panic => rfl
+  | .val _ | .panic | .ub => rfl
   | .var y => by
     dsimp [HLLC.Expr.subst, HLLC.Expr.hasVar]
     by_cases hyx : y = x
@@ -910,7 +919,7 @@ end
 mutual
 private theorem hasVar_subst_of_false (y : LLBC.Var) (v : HLLC.Val) {x : LLBC.Var} :
     ∀ (e : HLLC.Expr), e.hasVar x = Bool.false → (e.subst y v).hasVar x = Bool.false
-  | .val _, _ | .panic, _ => rfl
+  | .val _, _ | .panic, _ | .ub, _ => rfl
   | .var z, hz => by
     dsimp [HLLC.Expr.subst]
     by_cases hzy : z = y

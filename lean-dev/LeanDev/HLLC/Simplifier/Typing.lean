@@ -99,7 +99,7 @@ theorem Expr.substSimpleExpr_of_hasVar_false {x : Var} {s e : Expr}
       have hx' : (x_acc != x) = true := by simpa [bne] using hx
       simp only [hx', Bool.true_and] at hb
       exact substSimpleExpr_of_hasVar_false hb
-  | .panic => simp [substSimpleExpr]
+  | .panic | .ub => simp [substSimpleExpr]
 
 theorem Expr.substSimpleExprList_of_hasVarList_false {x : Var} {s : Expr} {es : List Expr}
     (h : Expr.hasVarList x es = false) :
@@ -208,6 +208,7 @@ theorem HasType.strengthen_hasVar_false {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x :
       simp only [hz', Bool.true_and] at hb
       exact HasType.strengthen_hasVar_false (Γ₁ := (z, τ_acc) :: Γ₁) hbody hb
   | .panic => exact .panic
+  | .ub => exact .ub
 
 theorem ArgsHaveType.strengthen_hasVar_false {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var} {τ_x : Ty}
     {es : List Expr} {τs : List Ty}
@@ -311,6 +312,7 @@ theorem HasType.weaken_hasVar_false {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var
       simp only [hz', Bool.true_and] at hb
       exact HasType.weaken_hasVar_false (Γ₁ := (z, τ_acc) :: Γ₁) hbody hb
   | .panic => exact .panic
+  | .ub => exact .ub
 
 theorem ArgsHaveType.weaken_hasVar_false {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var} {τ_x : Ty}
     {es : List Expr} {τs : List Ty}
@@ -372,6 +374,7 @@ theorem HasType.weaken_right {prog : Prog} {Δ : TyEnv} {e : Expr} {τ : Ty}
   | .loop hinit hbody =>
     exact .loop (HasType.weaken_right hinit Γ) (HasType.weaken_right hbody Γ)
   | .panic => exact .panic
+  | .ub => exact .ub
 
 theorem ArgsHaveType.weaken_right {prog : Prog} {Δ : TyEnv} {es : List Expr} {τs : List Ty}
     (hes : ArgsHaveType prog Δ es τs) (Γ : TyEnv) :
@@ -494,6 +497,7 @@ theorem substSimpleExpr_hasType_aux {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var
         substSimpleExpr_hasType_aux (Γ₁ := (z, τ_acc) :: Γ₁) (TyEnv.lookup?_cons_ne_none hzx hnone_x)
           (HasType.weaken_cons_of_hasVar_false hs_ty hsz) hbody hs)
   | .panic => simp only [Expr.substSimpleExpr]; exact .panic
+  | .ub => simp only [Expr.substSimpleExpr]; exact .ub
 
 theorem ArgsHaveType.substSimpleExpr_aux {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var} {s : Expr}
     {es : List Expr} {τ_x : Ty} {τs : List Ty}
@@ -619,7 +623,7 @@ theorem simplifyHeadRecStep?_hasType {prog : Prog} {Γ : TyEnv} {e e' : Expr} {�
     | _ => simp [simplifyHeadRecStep?] at hstep
   | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [simplifyHeadRecStep?] at hstep
 
 theorem simplifyHeadProj_hasType {prog : Prog} {Γ : TyEnv} {e : Expr} {τ : Ty}
@@ -668,7 +672,7 @@ theorem simplifyHeadProj_hasType {prog : Prog} {Γ : TyEnv} {e : Expr} {τ : Ty}
       | _ => exact .snd hinner
   | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
-  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     exact he
 
 /-! ## Mutual Recursive Simplifier Typing Preservation -/
@@ -827,6 +831,9 @@ theorem simplify_hasType {prog : Prog} {Γ : TyEnv} {e : Expr} {τ : Ty}
   | .panic =>
     cases he with
     | panic => simp only [simplify_panic]; exact .panic
+  | .ub =>
+    cases he with
+    | ub => simp only [simplify_ub]; exact .ub
 termination_by (e.redexWeight, 1, 2 * e.numNodes)
 decreasing_by
   all_goals
@@ -903,6 +910,7 @@ theorem HasType.to_simplifyProg {prog : Prog} {Γ : TyEnv} {e : Expr} {τ : Ty}
   | .loop hinit hbody =>
     exact .loop (HasType.to_simplifyProg hinit) (HasType.to_simplifyProg hbody)
   | .panic => exact .panic
+  | .ub => exact .ub
 
 theorem ValHasType.to_simplifyProg {prog : Prog} {v : Val} {τ : Ty}
     (hv : ValHasType prog v τ) :
@@ -986,7 +994,7 @@ mutual
     | .call _ args =>
       simp only [hasNoMagic] at he
       simp only [substSimpleExpr, hasNoMagic, Expr.hasNoMagicList_substSimpleExprList he hs]
-    | .magic _ _ _ => simp at he
+    | .magic _ _ _ | .ub => simp at he
     | .loop e_init x_acc e_body =>
       simp only [hasNoMagic, Bool.and_eq_true] at he
       simp only [substSimpleExpr, hasNoMagic, Expr.hasNoMagic_substSimpleExpr he.1 hs, Bool.true_and]
@@ -1071,7 +1079,7 @@ theorem hasNoMagic_simplifyHeadRecStep? {e e' : Expr}
     | _ => simp [simplifyHeadRecStep?] at hstep
   | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     simp [simplifyHeadRecStep?] at hstep
 
 theorem hasNoMagic_simplifyHeadProj {e : Expr} (he : e.hasNoMagic = true) :
@@ -1107,7 +1115,7 @@ theorem hasNoMagic_simplifyHeadProj {e : Expr} (he : e.hasNoMagic = true) :
     | _ => exact he
   | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
-  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
     exact he
 
 mutual
@@ -1221,7 +1229,7 @@ mutual
         simplify_redexWeightList_le args
       simp only [simplify_call]
       exact hasNoMagic_simplifyHead (hasNoMagicList_map_simplify he)
-    | .magic _ _ _ => simp at he
+    | .magic _ _ _ | .ub => simp at he
     | .loop e_init x_acc e_body =>
       simp only [Expr.hasNoMagic_loop, Bool.and_eq_true] at he
       have hle : (Expr.loop (simplify e_init) x_acc (simplify e_body)).redexWeight ≤

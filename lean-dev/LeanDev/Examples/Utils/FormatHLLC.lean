@@ -94,6 +94,7 @@ mutual
     | .loop e_init x_acc e_body =>
       s!"loop ({e_init.toStr indent}) (λ {prettyVar x_acc} =>\n{indent}  {e_body.toStr (indent ++ "  ")})"
     | .panic => "panic"
+    | .ub => "ub"
 end
 
 instance : ToString Val where

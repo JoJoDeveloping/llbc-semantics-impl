@@ -556,6 +556,61 @@ theorem wp_substMany_applyReorgEndAbs_mono {hlc : HasLC} {GF : BundledGFunctors}
     rw [wp_substMany_endAbs_foldr_alias pairs symHVs k_shr _ hfor Φ]
     iexact Hwp
 
+theorem wp_substMany_applyReorgEndAbs_elim {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {ρ : HLLCEnv}
+    (A : RegionAbs) (pairs : List (Unnamed × SymId × Ty)) (k_shr : HLLC.Expr)
+    {f_back : HLLC.Val} (hlook : ρ.lookup? (backVar A.absId) = some f_back)
+    (hnodup : (pairs.map fun p => p.2.1).Nodup)
+    (hk : ∀ j, 1 ≤ j → k_shr.hasVar (tmpVar j) = Bool.false)
+    (Φ : Post GF) :
+    HLLC.Iris.wpWith MSpecs E prog ((applyReorgEndAbs A pairs k_shr).substMany ρ) Φ ⊢
+      iprop(∃ Ψ_end : Post GF,
+        HLLC.Iris.wpWith MSpecs E prog (.app (.val f_back) (.val (mkTupleVal []))) Ψ_end ∗
+        (∀ symHVs : List HLLC.Val,
+          ⌜symHVs.length = pairs.length⌝ -∗
+          Ψ_end (.val (mkTupleVal symHVs)) -∗
+          HLLC.Iris.wpWith MSpecs E prog
+            (k_shr.substMany
+              (setList
+                (setList ρ ((pairs.map fun (_, σ, _) => symVar σ).zip symHVs))
+                ((pairs.map fun (u, _, _) => anonVar u).zip symHVs))) Φ)) := by
+  dsimp only [applyReorgEndAbs, mkTupleVal]
+  rw [wp_substMany_letTuple_bind]
+  simp only [substMany_app, substMany_var_of_lookup?_some hlook, substMany_val]
+  iintro Hwp
+  iexists (bindVal Φ fun v_tup =>
+    HLLC.Iris.wpWith MSpecs E prog
+      ((letTuple (pairs.map fun (_, σ, _) => symVar σ) (.val v_tup)
+        (pairs.foldr (fun (u, σ, _) acc =>
+          HLLC.Expr.letIn (anonVar u) (.var (symVar σ)) acc) k_shr) 1).substMany ρ) Φ)
+  iframe Hwp
+  iintro %symHVs %hlen
+  dsimp only [bindVal]
+  have hvars : ∀ x ∈ pairs.map (fun (_, σ, _) => symVar σ), ∀ j, 1 ≤ j → x ≠ tmpVar j := by
+    intro x hx j _
+    rcases List.mem_map.mp hx with ⟨⟨_, σ, _⟩, _, rfl⟩
+    exact symVar_ne_tmpVar σ j
+  have hk_alias : ∀ j, 1 ≤ j →
+      (pairs.foldr (fun (u, σ, _) acc =>
+        HLLC.Expr.letIn (anonVar u) (.var (symVar σ)) acc) k_shr).hasVar (tmpVar j) =
+          Bool.false :=
+    fun j hj => hasVar_tmpVar_foldr_endAbs_alias pairs k_shr j (hk j hj)
+  rw [wp_substMany_letTuple_val (by simp [hlen]) hvars hk_alias Φ]
+  have hnodup_sym : (pairs.map fun (_, σ, _) => symVar σ).Nodup := by
+    have hcomp : (pairs.map fun (_, σ, _) => symVar σ) = (pairs.map fun p => p.2.1).map symVar := by
+      simp [List.map_map, Function.comp_def]
+    rw [hcomp]
+    exact nodup_map_of_inj (fun _ _ h => symVar_inj.mp h) hnodup
+  have hfor : List.Forall₂ (fun p hv =>
+      (setList ρ ((pairs.map fun (_, σ, _) => symVar σ).zip symHVs)).lookup? (symVar p.2.1) =
+        some hv) pairs symHVs :=
+    forall₂_of_map_left
+      (forall₂_lookup?_setList_of_nodup ρ hnodup_sym (by simp [hlen]))
+      (fun _ _ hp => hp)
+  rw [wp_substMany_endAbs_foldr_alias pairs symHVs k_shr _ hfor Φ]
+  iintro HΨ
+  iexact HΨ
+
 theorem wp_substMany_applyReorgEndAbs {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {ρ : HLLCEnv}
     (A : RegionAbs) (pairs : List (Unnamed × SymId × Ty)) (k_shr : HLLC.Expr)
@@ -1501,6 +1556,192 @@ theorem wp_app_mergeAbsClosure_mono {hlc : HasLC} {GF : BundledGFunctors} [InvGS
           (forall₂_map_pair A.borrowsMutTyped (fun q _ => wp_substMany_lookupLoanVarExpr htab_m q)) Φ]
         iexact Hwp₀
 
+theorem wp_app_mergeAbsClosure_elim {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {ρ : HLLCEnv}
+    (A₀ A₁ A : RegionAbs) {f₁ f₀ : HLLC.Val} {inHVs : List HLLC.Val}
+    (hlook₁ : ρ.lookup? (backVar A₁.absId) = some f₁)
+    (hlook₀ : ρ.lookup? (backVar A₀.absId) = some f₀)
+    (hlen : inHVs.length = A.numLoansMut) (Φ : Post GF) :
+    let m := A.numLoansMut; let m₁ := A₁.numLoansMut
+    let n₀ := A₀.numBorrowsMut; let n₁ := A₁.numBorrowsMut
+    let inVars := (List.range m).map (fun i => tmpVar (1 + i))
+    let outVars₁ := (List.range n₁).map (fun i => tmpVar (1 + m + i))
+    let outVars₀ := (List.range n₀).map (fun i => tmpVar (1 + m + n₁ + i))
+    let inTable := A.loansMutTyped.zip inVars
+    let outTable₁ := A₁.borrowsMutTyped.zip outVars₁
+    let outTable₀ := A₀.borrowsMutTyped.zip outVars₀
+    let argsFor₁ := A₁.loansMutTyped.map (lookupLoanVarExpr inTable)
+    let argsFor₀ := A₀.loansMutTyped.map (lookupLoanVarExpr (outTable₁ ++ inTable))
+    let mergedOutExprs := A.borrowsMutTyped.map (lookupLoanVarExpr (outTable₀ ++ outTable₁))
+    let tmpScratch := 1 + m + m₁ + n₁ + n₀ + 1
+    let body := letTuple inVars (.var (tmpVar 0)) (letTuple outVars₁
+      (HLLC.Expr.app (.var (backVar A₁.absId)) (mkTupleExpr argsFor₁))
+      (letTuple outVars₀ (HLLC.Expr.app (.var (backVar A₀.absId)) (mkTupleExpr argsFor₀))
+        (mkTupleExpr mergedOutExprs) (tmpScratch + inVars.length + outVars₁.length))
+      (tmpScratch + inVars.length)) tmpScratch
+    let argsFor₁_vals := A₁.loansMutTyped.map (lookupLoanVal (A.loansMutTyped.zip inHVs))
+    HLLC.Iris.wpWith MSpecs E prog
+      (.app (.val (.lam (tmpVar 0) (body.substMany (ρ.erase (tmpVar 0)))))
+        (.val (mkTupleVal inHVs))) Φ ⊢
+      iprop(∃ Ψ₁ : Post GF,
+        HLLC.Iris.wpWith MSpecs E prog (.app (.val f₁) (.val (mkTupleVal argsFor₁_vals))) Ψ₁ ∗
+        (∀ outHVs₁ : List HLLC.Val,
+          ⌜outHVs₁.length = n₁⌝ -∗
+          Ψ₁ (.val (mkTupleVal outHVs₁)) -∗
+          ∃ Ψ₀ : Post GF,
+            HLLC.Iris.wpWith MSpecs E prog
+              (.app (.val f₀) (.val (mkTupleVal (A₀.loansMutTyped.map (lookupLoanVal
+                (A₁.borrowsMutTyped.zip outHVs₁ ++ A.loansMutTyped.zip inHVs)))))) Ψ₀ ∗
+            (∀ outHVs₀ : List HLLC.Val,
+              ⌜outHVs₀.length = n₀⌝ -∗
+              Ψ₀ (.val (mkTupleVal outHVs₀)) ={E}=∗
+              Φ (.val (mkTupleVal (A.borrowsMutTyped.map (lookupLoanVal
+                (A₀.borrowsMutTyped.zip outHVs₀ ++ A₁.borrowsMutTyped.zip outHVs₁)))))))) := by
+  dsimp only
+  rw [wpWith_app_val, subst_substMany_erase]
+  let m := A.numLoansMut; let m₁ := A₁.numLoansMut; let n₀ := A₀.numBorrowsMut; let n₁ := A₁.numBorrowsMut
+  let inVars := (List.range m).map (fun i => tmpVar (1 + i))
+  let outVars₁ := (List.range n₁).map (fun i => tmpVar (1 + m + i))
+  let outVars₀ := (List.range n₀).map (fun i => tmpVar (1 + m + n₁ + i))
+  let tmpScratch := 1 + m + m₁ + n₁ + n₀ + 1
+  let ρ₀ := ρ.set (tmpVar 0) (mkTupleVal inHVs)
+  have hvars_in : ∀ x ∈ inVars, ∀ j, tmpScratch ≤ j → x ≠ tmpVar j := by
+    intro x hx j hj; rcases List.mem_map.mp hx with ⟨i, hi, rfl⟩
+    rw [List.mem_range] at hi; exact mt tmpVar_inj.mp (by omega)
+  have hno := hasVar_tmpVar_ge_mergeAbs_inner A₀ A₁ A
+  have hlen_in : inVars.length = inHVs.length := by dsimp [inVars, m]; rw [List.length_map, List.length_range, hlen]
+  have hρ0 : ρ₀.lookup? (tmpVar 0) = some (mkTupleVal inHVs) := by simp [ρ₀]
+  rw [wp_substMany_letTuple_bind, substMany_var_of_lookup?_some hρ0, wpWith_val, bindVal_val, fupd_wpWith,
+    wp_substMany_letTuple_val hlen_in hvars_in (fun j hj => (hno j hj).2.2) Φ]
+  let ρ₁ := setList ρ₀ (inVars.zip inHVs)
+  have hback₁ : ρ₁.lookup? (backVar A₁.absId) = some f₁ := by
+    refine (lookup?_setList_of_not_mem _ _ (fun hm => by
+      rcases List.mem_map.mp hm with ⟨⟨x, _⟩, hz, rfl⟩
+      rcases List.mem_map.mp (List.of_mem_zip hz).1 with ⟨i, _, hi⟩
+      exact backVar_ne_tmpVar A₁.absId (1 + i) hi.symm)).trans ?_
+    simpa [ρ₀, backVar_ne_tmpVar A₁.absId 0] using hlook₁
+  have hback₀ : ρ₁.lookup? (backVar A₀.absId) = some f₀ := by
+    refine (lookup?_setList_of_not_mem _ _ (fun hm => by
+      rcases List.mem_map.mp hm with ⟨⟨x, _⟩, hz, rfl⟩
+      rcases List.mem_map.mp (List.of_mem_zip hz).1 with ⟨i, _, hi⟩
+      exact backVar_ne_tmpVar A₀.absId (1 + i) hi.symm)).trans ?_
+    simpa [ρ₀, backVar_ne_tmpVar A₀.absId 0] using hlook₀
+  have hfor_in : List.Forall₂ (fun x hv => ρ₁.lookup? x = some hv) inVars inHVs :=
+    forall₂_lookup?_setList_of_nodup ρ₀ (nodup_map_tmpVar_range 1 m) hlen_in
+  have hlen_lt : A.loansMutTyped.length = inVars.length := by
+    dsimp [inVars, m]; rw [List.length_map, List.length_range, loansMutTyped_length]
+  have htab_in := forall₂_zip_lookup ρ₁ A.loansMutTyped inVars inHVs hlen_lt
+    ((loansMutTyped_length A).trans hlen.symm) hfor_in
+  have harg₁_ev : ∀ Ψ : Post GF,
+      HLLC.Iris.wpWith MSpecs E prog ((mkTupleExpr (A₁.loansMutTyped.map
+        (lookupLoanVarExpr (A.loansMutTyped.zip inVars)))).substMany ρ₁) Ψ =
+        iprop(|={E}=> Ψ (.val (mkTupleVal (A₁.loansMutTyped.map
+          (lookupLoanVal (A.loansMutTyped.zip inHVs)))))) :=
+    fun Ψ => wp_substMany_mkTupleExpr_vals
+      (forall₂_map_pair A₁.loansMutTyped (fun q _ => wp_substMany_lookupLoanVarExpr htab_in q)) Ψ
+  rw [wp_substMany_letTuple_bind, substMany_app, substMany_var_of_lookup?_some hback₁,
+    wp_app_val_expr f₁ harg₁_ev]
+  iintro Hwp₁
+  iexists (bindVal Φ fun v₁ =>
+    HLLC.Iris.wpWith MSpecs E prog
+      ((letTuple outVars₁ (.val v₁)
+        (letTuple outVars₀
+          (HLLC.Expr.app (.var (backVar A₀.absId))
+            (mkTupleExpr (A₀.loansMutTyped.map (lookupLoanVarExpr
+              (A₁.borrowsMutTyped.zip outVars₁ ++ A.loansMutTyped.zip inVars)))))
+          (mkTupleExpr (A.borrowsMutTyped.map (lookupLoanVarExpr
+            (A₀.borrowsMutTyped.zip outVars₀ ++ A₁.borrowsMutTyped.zip outVars₁))))
+          (tmpScratch + inVars.length + outVars₁.length))
+        (tmpScratch + inVars.length)).substMany ρ₁) Φ)
+  iframe Hwp₁
+  iintro %outHVs₁ %hlen₁
+  dsimp only [bindVal]
+  have hlen_o1 : outVars₁.length = outHVs₁.length := by
+    dsimp [outVars₁, n₁]; rw [List.length_map, List.length_range, hlen₁]
+  have hvars_o1 : ∀ x ∈ outVars₁, ∀ j, tmpScratch + inVars.length ≤ j → x ≠ tmpVar j := by
+    intro x hx j hj; rcases List.mem_map.mp hx with ⟨i, hi, rfl⟩
+    rw [List.mem_range] at hi; exact mt tmpVar_inj.mp (by omega)
+  have hno_o1 : ∀ j, tmpScratch + inVars.length ≤ j →
+      (letTuple outVars₀
+        (HLLC.Expr.app (.var (backVar A₀.absId))
+          (mkTupleExpr (A₀.loansMutTyped.map (lookupLoanVarExpr
+            (A₁.borrowsMutTyped.zip outVars₁ ++ A.loansMutTyped.zip inVars)))))
+        (mkTupleExpr (A.borrowsMutTyped.map (lookupLoanVarExpr
+          (A₀.borrowsMutTyped.zip outVars₀ ++ A₁.borrowsMutTyped.zip outVars₁))))
+        (tmpScratch + inVars.length + outVars₁.length)).hasVar (tmpVar j) = Bool.false :=
+    fun j hj => (hno j (by omega)).2.1
+  rw [wp_substMany_letTuple_val hlen_o1 hvars_o1 hno_o1 Φ]
+  let ρ₂ := setList ρ₁ (outVars₁.zip outHVs₁)
+  have hback₀' : ρ₂.lookup? (backVar A₀.absId) = some f₀ := by
+    refine (lookup?_setList_of_not_mem _ _ (fun hm => by
+      rcases List.mem_map.mp hm with ⟨⟨x, _⟩, hz, rfl⟩
+      rcases List.mem_map.mp (List.of_mem_zip hz).1 with ⟨i, _, hi⟩
+      exact backVar_ne_tmpVar A₀.absId (1 + m + i) hi.symm)).trans hback₀
+  have hfor_in₂ := forall₂_lookup?_setList_preserve ρ₁ (vs₂ := outHVs₁)
+    (range_tmpVar_disj (b₁ := 1) (n₁ := m) (b₂ := 1 + m) (n₂ := n₁) (Nat.le_refl _)) hfor_in
+  have htab_in₂ := forall₂_zip_lookup ρ₂ A.loansMutTyped inVars inHVs hlen_lt
+    ((loansMutTyped_length A).trans hlen.symm) hfor_in₂
+  have hfor_o1 : List.Forall₂ (fun x hv => ρ₂.lookup? x = some hv) outVars₁ outHVs₁ :=
+    forall₂_lookup?_setList_of_nodup ρ₁ (nodup_map_tmpVar_range (1 + m) n₁) hlen_o1
+  have hlen_o1t : A₁.borrowsMutTyped.length = outVars₁.length := by
+    dsimp [outVars₁, n₁]; rw [List.length_map, List.length_range, borrowsMutTyped_length]
+  have hlen_o1h : A₁.borrowsMutTyped.length = outHVs₁.length := by
+    rw [borrowsMutTyped_length]; exact hlen₁.symm
+  have htab_o1 := forall₂_zip_lookup ρ₂ A₁.borrowsMutTyped outVars₁ outHVs₁ hlen_o1t hlen_o1h hfor_o1
+  have htab_0 :
+      List.Forall₂ (fun a b => a.1 = b.1 ∧ ρ₂.lookup? a.2 = some b.2)
+        (A₁.borrowsMutTyped.zip outVars₁ ++ A.loansMutTyped.zip inVars)
+        (A₁.borrowsMutTyped.zip outHVs₁ ++ A.loansMutTyped.zip inHVs) :=
+    List.Forall₂.append htab_o1 htab_in₂
+  have harg₀_ev : ∀ Ψ : Post GF,
+      HLLC.Iris.wpWith MSpecs E prog ((mkTupleExpr (A₀.loansMutTyped.map (lookupLoanVarExpr
+        (A₁.borrowsMutTyped.zip outVars₁ ++ A.loansMutTyped.zip inVars)))).substMany ρ₂) Ψ =
+        iprop(|={E}=> Ψ (.val (mkTupleVal (A₀.loansMutTyped.map (lookupLoanVal
+          (A₁.borrowsMutTyped.zip outHVs₁ ++ A.loansMutTyped.zip inHVs)))))) :=
+    fun Ψ => wp_substMany_mkTupleExpr_vals
+      (forall₂_map_pair A₀.loansMutTyped (fun q _ => wp_substMany_lookupLoanVarExpr htab_0 q)) Ψ
+  rw [wp_substMany_letTuple_bind, substMany_app, substMany_var_of_lookup?_some hback₀',
+    wp_app_val_expr f₀ harg₀_ev]
+  iintro HΨ₁
+  iexists (bindVal Φ fun v₀ =>
+    HLLC.Iris.wpWith MSpecs E prog
+      ((letTuple outVars₀ (.val v₀)
+        (mkTupleExpr (A.borrowsMutTyped.map (lookupLoanVarExpr
+          (A₀.borrowsMutTyped.zip outVars₀ ++ A₁.borrowsMutTyped.zip outVars₁))))
+        (tmpScratch + inVars.length + outVars₁.length)).substMany ρ₂) Φ)
+  iframe HΨ₁
+  iintro %outHVs₀ %hlen₀
+  dsimp only [bindVal]
+  have hlen_o0 : outVars₀.length = outHVs₀.length := by
+    dsimp [outVars₀, n₀]; rw [List.length_map, List.length_range, hlen₀]
+  have hvars_o0 : ∀ x ∈ outVars₀, ∀ j,
+      tmpScratch + inVars.length + outVars₁.length ≤ j → x ≠ tmpVar j := by
+    intro x hx j hj; rcases List.mem_map.mp hx with ⟨i, hi, rfl⟩
+    rw [List.mem_range] at hi; exact mt tmpVar_inj.mp (by omega)
+  have hno_o0 : ∀ j, tmpScratch + inVars.length + outVars₁.length ≤ j →
+      (mkTupleExpr (A.borrowsMutTyped.map (lookupLoanVarExpr
+        (A₀.borrowsMutTyped.zip outVars₀ ++ A₁.borrowsMutTyped.zip outVars₁)))).hasVar
+          (tmpVar j) = Bool.false :=
+    fun j hj => (hno j (by omega)).1
+  rw [wp_substMany_letTuple_val hlen_o0 hvars_o0 hno_o0 Φ]
+  let ρ₃ := setList ρ₂ (outVars₀.zip outHVs₀)
+  have hfor_o1' := forall₂_lookup?_setList_preserve ρ₂ (vs₂ := outHVs₀)
+    (range_tmpVar_disj (b₁ := 1 + m) (n₁ := n₁) (b₂ := 1 + m + n₁) (n₂ := n₀) (Nat.le_refl _))
+    hfor_o1
+  have htab_o1' := forall₂_zip_lookup ρ₃ A₁.borrowsMutTyped outVars₁ outHVs₁ hlen_o1t hlen_o1h hfor_o1'
+  have hfor_o0 : List.Forall₂ (fun x hv => ρ₃.lookup? x = some hv) outVars₀ outHVs₀ :=
+    forall₂_lookup?_setList_of_nodup ρ₂ (nodup_map_tmpVar_range (1 + m + n₁) n₀) hlen_o0
+  have hlen_o0t : A₀.borrowsMutTyped.length = outVars₀.length := by
+    dsimp [outVars₀, n₀]; rw [List.length_map, List.length_range, borrowsMutTyped_length]
+  have hlen_o0h : A₀.borrowsMutTyped.length = outHVs₀.length := by
+    rw [borrowsMutTyped_length]; exact hlen₀.symm
+  have htab_o0 := forall₂_zip_lookup ρ₃ A₀.borrowsMutTyped outVars₀ outHVs₀ hlen_o0t hlen_o0h hfor_o0
+  have htab_m := List.Forall₂.append htab_o0 htab_o1'
+  rw [wp_substMany_mkTupleExpr_vals
+    (forall₂_map_pair A.borrowsMutTyped (fun q _ => wp_substMany_lookupLoanVarExpr htab_m q)) Φ]
+  iintro HΨ₀
+  iexact HΨ₀
+
 theorem wp_app_mergeAbsClosure {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {ρ : HLLCEnv}
     (A₀ A₁ A : RegionAbs) {f₁ f₀ : HLLC.Val} {inHVs outHVs₁ outHVs₀ : List HLLC.Val}
@@ -1766,6 +2007,90 @@ theorem wp_app_absPermClosure_mono {hlc : HasLC} {GF : BundledGFunctors} [InvGS_
     rw [wp_substMany_mkTupleExpr_vals
       (forall₂_map_pair A'.borrowsMutTyped (fun q _ => wp_substMany_lookupLoanVarExpr htab_o q)) Φ]
     iexact Hwp
+
+theorem wp_app_absPermClosure_elim {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {ρ : HLLCEnv}
+    (A : RegionAbs) (vals' : List Val) {f_old : HLLC.Val} {inHVs : List HLLC.Val}
+    (hlook : ρ.lookup? (backVar A.absId) = some f_old)
+    (hlen : inHVs.length = ({ A with vals := vals' } : RegionAbs).loansMutTyped.length) (Φ : Post GF) :
+    let A' : RegionAbs := { A with vals := vals' }
+    let m' := A'.loansMutTyped.length; let n := A.borrowsMutTyped.length
+    let inVars' := (List.range m').map (fun i => tmpVar (1 + i))
+    let outVars := (List.range n).map (fun i => tmpVar (1 + m' + i))
+    let argsForA := A.loansMutTyped.map (lookupLoanVarExpr (A'.loansMutTyped.zip inVars'))
+    let outExprs' := A'.borrowsMutTyped.map (lookupLoanVarExpr (A.borrowsMutTyped.zip outVars))
+    let callA := HLLC.Expr.app (.var (backVar A.absId)) (mkTupleExpr argsForA)
+    let tmpScratch := 1 + m' + n + 1
+    let body := letTuple inVars' (.var (tmpVar 0))
+      (letTuple outVars callA (mkTupleExpr outExprs') (tmpScratch + inVars'.length)) tmpScratch
+    let argsA_vals := A.loansMutTyped.map (lookupLoanVal (A'.loansMutTyped.zip inHVs))
+    HLLC.Iris.wpWith MSpecs E prog
+      (.app (.val (.lam (tmpVar 0) (body.substMany (ρ.erase (tmpVar 0)))))
+        (.val (mkTupleVal inHVs))) Φ ⊢
+      iprop(∃ Ψ_mid : Post GF,
+        HLLC.Iris.wpWith MSpecs E prog (.app (.val f_old) (.val (mkTupleVal argsA_vals))) Ψ_mid ∗
+        (∀ outHVs : List HLLC.Val,
+          ⌜outHVs.length = n⌝ -∗
+          Ψ_mid (.val (mkTupleVal outHVs)) ={E}=∗
+          Φ (.val (mkTupleVal (A'.borrowsMutTyped.map (lookupLoanVal (A.borrowsMutTyped.zip outHVs))))))) := by
+  dsimp only
+  rw [wpWith_app_val, subst_substMany_erase]
+  let A' : RegionAbs := { A with vals := vals' }
+  let m' := A'.loansMutTyped.length; let n := A.borrowsMutTyped.length
+  let inVars' := (List.range m').map (fun i => tmpVar (1 + i))
+  let outVars := (List.range n).map (fun i => tmpVar (1 + m' + i))
+  let tmpScratch := 1 + m' + n + 1
+  let ρ₀ := ρ.set (tmpVar 0) (mkTupleVal inHVs)
+  have hvars_in : ∀ x ∈ inVars', ∀ j, tmpScratch ≤ j → x ≠ tmpVar j := by
+    intro x hx j hj; rcases List.mem_map.mp hx with ⟨i, hi, rfl⟩
+    rw [List.mem_range] at hi; exact mt tmpVar_inj.mp (by omega)
+  have hno := hasVar_tmpVar_ge_absPerm_inner A vals'
+  have hlen_in : inVars'.length = inHVs.length := by dsimp [inVars', m', A']; rw [List.length_map, List.length_range, hlen]
+  have hρ0 : ρ₀.lookup? (tmpVar 0) = some (mkTupleVal inHVs) := by simp [ρ₀]
+  rw [wp_substMany_letTuple_bind, substMany_var_of_lookup?_some hρ0, wpWith_val, bindVal_val, fupd_wpWith,
+    wp_substMany_letTuple_val hlen_in hvars_in (fun j hj => (hno j hj).2) Φ]
+  let ρ₁ := setList ρ₀ (inVars'.zip inHVs)
+  have hback : ρ₁.lookup? (backVar A.absId) = some f_old := by
+    refine (lookup?_setList_of_not_mem _ _ (fun hm => by
+      rcases List.mem_map.mp hm with ⟨⟨x, _⟩, hz, rfl⟩
+      rcases List.mem_map.mp (List.of_mem_zip hz).1 with ⟨i, _, hi⟩
+      exact backVar_ne_tmpVar A.absId (1 + i) hi.symm)).trans ?_
+    simpa [ρ₀, backVar_ne_tmpVar A.absId 0] using hlook
+  have hfor_in : List.Forall₂ (fun x hv => ρ₁.lookup? x = some hv) inVars' inHVs :=
+    forall₂_lookup?_setList_of_nodup ρ₀ (nodup_map_tmpVar_range 1 m') hlen_in
+  have hlen_lt : A'.loansMutTyped.length = inVars'.length := by dsimp [inVars', m']; rw [List.length_map, List.length_range]
+  have htab_in := forall₂_zip_lookup ρ₁ A'.loansMutTyped inVars' inHVs hlen_lt hlen.symm hfor_in
+  have harg_ev : ∀ Ψ : Post GF,
+      HLLC.Iris.wpWith MSpecs E prog ((mkTupleExpr (A.loansMutTyped.map
+        (lookupLoanVarExpr (A'.loansMutTyped.zip inVars')))).substMany ρ₁) Ψ =
+      iprop(|={E}=> Ψ (.val (mkTupleVal (A.loansMutTyped.map (lookupLoanVal (A'.loansMutTyped.zip inHVs)))))) :=
+    fun Ψ => wp_substMany_mkTupleExpr_vals
+      (forall₂_map_pair A.loansMutTyped (fun q _ => wp_substMany_lookupLoanVarExpr htab_in q)) Ψ
+  rw [wp_substMany_letTuple_bind, substMany_app, substMany_var_of_lookup?_some hback,
+    wp_app_val_expr f_old harg_ev]
+  iintro Hwp
+  iexists (bindVal Φ fun v_out =>
+    HLLC.Iris.wpWith MSpecs E prog
+      ((letTuple outVars (.val v_out)
+        (mkTupleExpr (A'.borrowsMutTyped.map (lookupLoanVarExpr (A.borrowsMutTyped.zip outVars))))
+        (tmpScratch + inVars'.length)).substMany ρ₁) Φ)
+  iframe Hwp
+  iintro %outHVs %hlen_out
+  dsimp only [bindVal]
+  have hlen_o : outVars.length = outHVs.length := by dsimp [outVars, n]; rw [List.length_map, List.length_range, hlen_out]
+  have hvars_o : ∀ x ∈ outVars, ∀ j, tmpScratch + inVars'.length ≤ j → x ≠ tmpVar j := by
+    intro x hx j hj; rcases List.mem_map.mp hx with ⟨i, hi, rfl⟩
+    rw [List.mem_range] at hi; exact mt tmpVar_inj.mp (by omega)
+  rw [wp_substMany_letTuple_val hlen_o hvars_o (fun j hj => (hno j (by omega)).1) Φ]
+  let ρ₂ := setList ρ₁ (outVars.zip outHVs)
+  have hfor_o : List.Forall₂ (fun x hv => ρ₂.lookup? x = some hv) outVars outHVs :=
+    forall₂_lookup?_setList_of_nodup ρ₁ (nodup_map_tmpVar_range (1 + m') n) hlen_o
+  have hlen_ot : A.borrowsMutTyped.length = outVars.length := by dsimp [outVars, n]; rw [List.length_map, List.length_range]
+  have htab_o := forall₂_zip_lookup ρ₂ A.borrowsMutTyped outVars outHVs hlen_ot hlen_out.symm hfor_o
+  rw [wp_substMany_mkTupleExpr_vals
+    (forall₂_map_pair A'.borrowsMutTyped (fun q _ => wp_substMany_lookupLoanVarExpr htab_o q)) Φ]
+  iintro HΨ
+  iexact HΨ
 
 theorem wp_app_absPermClosure {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF}
     {E : CoPset} {prog : HLLC.Prog} {ρ : HLLCEnv}

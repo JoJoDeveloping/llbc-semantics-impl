@@ -85,6 +85,9 @@ mutual
       exact hΦ _ hv hno_e
     | .var _, .var hlook => simp at hlook
     | .panic, .panic => refine ⟨?_⟩; rw [wpStep_panic]; exact hΦ _ trivial rfl
+    | .ub, .ub =>
+      simp only [Expr.hasNoMagic_ub] at hno_e
+      cases hno_e
     | .lam _ _, .lam hbody =>
       refine ⟨?_⟩; rw [wpStep_lam]
       simp only [Expr.hasNoMagic_lam] at hno_e
@@ -645,6 +648,9 @@ theorem substMany_panic (γ : List (Var × Val)) : Expr.panic.substMany γ = .pa
   induction γ with
   | nil => rfl
   | cons p γ ih => obtain ⟨z, u⟩ := p; simpa [Expr.subst] using ih
+
+theorem substMany_ub (γ : List (Var × Val)) : Expr.ub.substMany γ = .ub :=
+  Expr.substMany_ub γ
 
 theorem substMany_var (x : Var) (γ : List (Var × Val)) :
     (Expr.var x).substMany γ = match γ.lookup x with
@@ -1351,6 +1357,9 @@ mutual
       exact compat_loop (semTyped_of_hasType hprog hinit hno_prog hno_e.1)
         (semTyped_of_hasType hprog hbody hno_prog hno_e.2)
     | .panic => exact compat_panic
+    | .ub =>
+      simp only [Expr.hasNoMagic_ub] at hno_e
+      cases hno_e
 
   theorem semTypedArgs_of_argsHaveType (hprog : ProgWellTyped prog) {Γ : TyEnv} {es : List Expr}
       {τs : List Ty} (hes : ArgsHaveType prog Γ es τs)

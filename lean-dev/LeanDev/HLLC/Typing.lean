@@ -122,6 +122,9 @@ mutual
     | panic {Γ : TyEnv} {τ : Ty} :
         HasType prog Γ .panic τ
 
+    | ub {Γ : TyEnv} {τ : Ty} :
+        HasType prog Γ .ub τ
+
   inductive ValHasType (prog : Prog) : Val → Ty → Prop where
     | litBool (b : Bool) :
         ValHasType prog (.lit (.bool b)) .bool
@@ -304,6 +307,8 @@ theorem HasType.congr_ctx {prog : Prog} {Γ₁ Γ₂ : TyEnv} {e : Expr} {τ : T
       (HasType.congr_ctx hbody (TyEnv.lookup?_cons_congr h _ _))
   | .panic =>
     exact .panic
+  | .ub =>
+    exact .ub
 
 theorem ArgsHaveType.congr_ctx {prog : Prog} {Γ₁ Γ₂ : TyEnv} {es : List Expr} {τs : List Ty}
     (hes : ArgsHaveType prog Γ₁ es τs)
@@ -378,6 +383,7 @@ theorem HasType.subst_aux {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var} {τ_x : 
     · rename_i hy; have heq := eq_of_beq hy; subst heq; exact HasType.subst_shadow hbody
     · rename_i hy; exact HasType.subst_aux hbody (TyEnv.lookup?_cons_ne_none' hy hnone) hv
   | .panic => exact .panic
+  | .ub => exact .ub
 
 theorem ArgsHaveType.subst_aux {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var} {τ_x : Ty} {v : Val}
     {es : List Expr} {τs : List Ty}
@@ -505,6 +511,7 @@ def Expr.numNodes : Expr → Nat
   | .magic _ _ args => 1 + Expr.numNodesList args
   | .loop e_init _ e_body => 1 + e_init.numNodes + e_body.numNodes
   | .panic => 1
+  | .ub => 1
 
 def Expr.numNodesList : List Expr → Nat
   | [] => 0
@@ -580,6 +587,7 @@ theorem Expr.numNodes_subst (x : Var) (v : Val) (e : Expr) :
     · rfl
     · rw [numNodes_subst x v e_body]
   | .panic => rfl
+  | .ub => rfl
 
 theorem Expr.numNodesList_subst (x : Var) (v : Val) (es : List Expr) :
     Expr.numNodesList (Expr.substList x v es) = Expr.numNodesList es := by

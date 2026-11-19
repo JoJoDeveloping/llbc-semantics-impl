@@ -90,28 +90,21 @@ def mainDecl : FunDecl := {
 def prog : Prog := [branchJoinDecl, mainDecl]
 
 def prog_hllc_raw : HLLC.Prog :=
-  (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
+  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
 
-theorem branchJoinDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic branchJoinDecl)
-      (prog_hllc_raw.get ⟨0, by decide⟩) :=
-  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
-
-theorem mainDecl_borrowChecksHLLC :
-    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic mainDecl)
-      (prog_hllc_raw.get ⟨1, by decide⟩) :=
-  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+theorem prog_hllc_raw_eq :
+    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
+  kernel_rfl
 
 theorem prog_borrowChecksHLLC :
     ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_pair branchJoinDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
+  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
 
-def prog_hllc : HLLC.Prog :=
-  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
 
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
 
 /-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
 
