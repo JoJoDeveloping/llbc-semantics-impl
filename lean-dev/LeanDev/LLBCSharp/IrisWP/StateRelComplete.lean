@@ -14,7 +14,7 @@ open LeanDev.LLBCSharp
 
 /-- Complete, hook-free soundness of `StateRelHLLC` on `OwnStateFrameAt`. -/
 theorem stateRelHLLC_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
@@ -22,9 +22,9 @@ theorem stateRelHLLC_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hrel : StateRelHLLC Ω_l Ω_r k_r k_l) (hwf : ReorgWF Ω_l ρ)
     (hk_r : ∀ j, k_r.hasVar (tmpVar j) = Bool.false) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω_l ρ -∗
-      HLLC.Iris.wp E prog_hllc (k_l.substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc (k_l.substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω_r ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω_r ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k_r.substMany ρ') Φ := by
+        HLLC.Iris.wpM E prog_hllc (k_r.substMany ρ') Φ := by
   induction hrel generalizing ρ with
   | refl _ _ =>
     iintro Hfr Hwp; imodintro; iexists ρ; isplitl []; · ipureintro; exact hwf

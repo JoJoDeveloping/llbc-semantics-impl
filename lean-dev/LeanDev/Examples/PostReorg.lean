@@ -5,13 +5,7 @@ open LeanDev.LLBC Ergonomics
 
 /-!
 ## Example: Post-Statement Reorganization (`SymEvalStmt.postReorg`)
-Demonstrates post-statement reorganization at the end of a branch before `SymEvalStmt.join`:
-In the `if` statement, the `then` branch ends immediately after mutating a nested reborrow
-`tmp = &mut (*r); *tmp = *tmp + 1` (with no further statement inside the branch).
-Without `SymEvalStmt.postReorg`, `r` still contains the inner loan `.loanMut ℓ_tmp` at the end
-of the `then` branch and cannot be joined with the `else` branch via `JoinVal.mutBorrows`.
-With `SymEvalStmt.postReorg`, `postReorgForJoin` ends `tmp` after the branch finishes so `r` has
-no inner loan and is eagerly joined with the `else` branch before `*r = *r + 10`.
+Demonstrates post-statement reorganization at the end of a branch before `SymEvalStmt.join`.
 
 ```rust
 fn post_reorg_branch(b: bool) {
@@ -28,6 +22,11 @@ fn post_reorg_branch(b: bool) {
         *r = *r + 2;
     }
     *r = *r + 10;
+}
+
+fn main() {
+    post_reorg_branch(true);
+    post_reorg_branch(false);
 }
 ```
 -/
@@ -65,20 +64,43 @@ def postReorgBranchDecl : FunDecl := {
   ]
 }
 
-def prog : Prog := [postReorgBranchDecl]
+def CALL_RET : TypedVar := Var.of "call_ret" .unit
+def RET_MAIN : TypedVar := Var.of "ret" .unit
+
+def mainDecl : FunDecl := {
+  name := "main"
+  regions := []
+  params := []
+  locals := [CALL_RET.decl]
+  retVar := RET_MAIN
+  retTy := .unit
+  body := seq [
+    call CALL_RET "post_reorg_branch" [b true],
+    call CALL_RET "post_reorg_branch" [b false],
+    RET_MAIN.assign_to u,
+    ret
+  ]
+}
+
+def prog : Prog := [postReorgBranchDecl, mainDecl]
 
 def prog_hllc_raw : HLLC.Prog :=
   (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
 
 theorem postReorgBranchDecl_borrowChecksHLLC :
     LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic postReorgBranchDecl)
-      (prog_hllc_raw.head (by decide)) :=
+      (prog_hllc_raw.get ⟨0, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem mainDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic mainDecl)
+      (prog_hllc_raw.get ⟨1, by decide⟩) :=
   LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
 
 theorem prog_borrowChecksHLLC :
     ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
       LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_singleton postReorgBranchDecl_borrowChecksHLLC
+  LLBCSharp.borrowChecksProgHLLC_pair postReorgBranchDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
 
 def prog_hllc : HLLC.Prog :=
   (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
@@ -86,13 +108,30 @@ def prog_hllc : HLLC.Prog :=
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
-theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
-  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
+section WPSpecs
+open LeanDev.HLLC.Iris
+open _root_.Iris _root_.Iris.BI
 
-theorem prog_adequacy : ProgAdequate prog :=
-  progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
+theorem wp_post_reorg_branch {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (flag : Bool) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "post_reorg_branch" [.bool flag]) {{ r, ⌜r = .unit⌝ }} := by
+  wp_call
+  cases flag <;> wp_pures
 
-#print axioms prog_adequacy
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+  wp_call
+  wp_apply (wp_post_reorg_branch true)
+  wp_apply (wp_post_reorg_branch false)
+  wp_pures
+
+theorem main_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLRtState prog)
+      (fun v _ => v = .val [.lit .unit]) :=
+  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+
+end WPSpecs
 
 def example_post_reorg : IO Unit := printExample "post_reorg" prog prog_hllc
 

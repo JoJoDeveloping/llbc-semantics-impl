@@ -52,6 +52,7 @@ def example_loop_reborrow : IO Unit := LoopReborrow.example_loop_reborrow
 def example_nested_loop : IO Unit := NestedLoop.example_nested_loop
 def example_get_fst : IO Unit := GetFst.example_get_fst
 def example_id_shr : IO Unit := IdShr.example_id_shr
+def example_shr_either_in_loop : IO Unit := LeanDev.Examples.SharedReborrowNeeded.example_shr_either_in_loop
 def example_shared_borrow_bug : IO Unit := SharedBorrowBug.example_shared_borrow_bug
 def example_composite_borrow_loop : IO Unit := CompositeBorrowLoop.example_composite_borrow_loop
 def example_early_return_branch : IO Unit := EarlyReturnBranch.example_early_return_branch
@@ -83,6 +84,7 @@ def runAllExamples : IO Unit := do
   example_nested_loop
   example_get_fst
   example_id_shr
+  example_shr_either_in_loop
   example_shared_borrow_bug
   example_composite_borrow_loop
   example_early_return_branch
@@ -96,163 +98,102 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined adequacy theorem across all 29 example programs. -/
-theorem all_examples_adequate :
-    ProgAdequate Example1.prog ∧
-    ProgAdequate ExampleNestedBor1.prog ∧
-    ProgAdequate ExampleNestedBor2.prog ∧
-    ProgAdequate ExampleSelfRefBor.prog ∧
-    ProgAdequate RefIncr.prog ∧
-    ProgAdequate Choose.prog ∧
-    ProgAdequate CallChoose.prog ∧
-    ProgAdequate NestedMutBor.prog ∧
-    ProgAdequate SharedBorrows.prog ∧
-    ProgAdequate SharedBorrowMutate.prog ∧
-    ProgAdequate OptionMatch.prog ∧
-    ProgAdequate Swap.prog ∧
-    ProgAdequate PreciseReborrowShr.prog ∧
-    ProgAdequate PreciseReborrowMut.prog ∧
-    ProgAdequate BranchJoin.prog ∧
-    ProgAdequate LoopReborrow.prog ∧
-    ProgAdequate NestedLoop.prog ∧
-    ProgAdequate GetFst.prog ∧
-    ProgAdequate IdShr.prog ∧
-    ProgAdequate SharedBorrowBug.prog ∧
-    ProgAdequate CompositeBorrowLoop.prog ∧
-    ProgAdequate EarlyReturnBranch.prog ∧
-    ProgAdequate MultiContinueLoop.prog ∧
-    ProgAdequate MultiRegionSig.prog ∧
-    ProgAdequate PostReorg.prog ∧
-    ProgAdequate PostReorgLoop.prog ∧
-    ProgAdequate PureValueLoop.prog ∧
-    ProgAdequate SharedBorrowLoop.prog ∧
-    ProgAdequate TwoPhaseBorrow.prog :=
-  ⟨Example1.prog_adequacy,
-   ExampleNestedBor1.prog_adequacy,
-   ExampleNestedBor2.prog_adequacy,
-   ExampleSelfRefBor.prog_adequacy,
-   RefIncr.prog_adequacy,
-   Choose.prog_adequacy,
-   CallChoose.prog_adequacy,
-   NestedMutBor.prog_adequacy,
-   SharedBorrows.prog_adequacy,
-   SharedBorrowMutate.prog_adequacy,
-   OptionMatch.prog_adequacy,
-   Swap.prog_adequacy,
-   PreciseReborrowShr.prog_adequacy,
-   PreciseReborrowMut.prog_adequacy,
-   BranchJoin.prog_adequacy,
-   LoopReborrow.prog_adequacy,
-   NestedLoop.prog_adequacy,
-   GetFst.prog_adequacy,
-   IdShr.prog_adequacy,
-   SharedBorrowBug.prog_adequacy,
-   CompositeBorrowLoop.prog_adequacy,
-   EarlyReturnBranch.prog_adequacy,
-   MultiContinueLoop.prog_adequacy,
-   MultiRegionSig.prog_adequacy,
-   PostReorg.prog_adequacy,
-   PostReorgLoop.prog_adequacy,
-   PureValueLoop.prog_adequacy,
-   SharedBorrowLoop.prog_adequacy,
-   TwoPhaseBorrow.prog_adequacy⟩
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 30 example programs. -/
+theorem all_examples_main_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState ExampleNestedBor1.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState ExampleNestedBor2.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState ExampleSelfRefBor.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState RefIncr.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState Choose.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState CallChoose.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState NestedMutBor.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState SharedBorrows.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState SharedBorrowMutate.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState OptionMatch.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState Swap.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState PreciseReborrowShr.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState PreciseReborrowMut.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState BranchJoin.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState LoopReborrow.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState NestedLoop.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState GetFst.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState IdShr.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState LeanDev.Examples.SharedReborrowNeeded.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState SharedBorrowBug.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState CompositeBorrowLoop.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState EarlyReturnBranch.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState MultiContinueLoop.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState MultiRegionSig.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState PostReorg.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState PostReorgLoop.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState PureValueLoop.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState SharedBorrowLoop.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState TwoPhaseBorrow.prog) (fun v _ => v = .val [.lit .unit]) :=
+  ⟨Example1.main_adequate,
+   ExampleNestedBor1.main_adequate,
+   ExampleNestedBor2.main_adequate,
+   ExampleSelfRefBor.main_adequate,
+   RefIncr.main_adequate,
+   Choose.main_adequate,
+   CallChoose.main_adequate,
+   NestedMutBor.main_adequate,
+   SharedBorrows.main_adequate,
+   SharedBorrowMutate.main_adequate,
+   OptionMatch.main_adequate,
+   Swap.main_adequate,
+   PreciseReborrowShr.main_adequate,
+   PreciseReborrowMut.main_adequate,
+   BranchJoin.main_adequate,
+   LoopReborrow.main_adequate,
+   NestedLoop.main_adequate,
+   GetFst.main_adequate,
+   IdShr.main_adequate,
+   LeanDev.Examples.SharedReborrowNeeded.main_adequate,
+   SharedBorrowBug.main_adequate,
+   CompositeBorrowLoop.main_adequate,
+   EarlyReturnBranch.main_adequate,
+   MultiContinueLoop.main_adequate,
+   MultiRegionSig.main_adequate,
+   PostReorg.main_adequate,
+   PostReorgLoop.main_adequate,
+   PureValueLoop.main_adequate,
+   SharedBorrowLoop.main_adequate,
+   TwoPhaseBorrow.main_adequate⟩
 
-#print axioms all_examples_adequate
+#print axioms all_examples_main_adequate
 
-/-- Combined HLLC soundness theorem across all 29 example programs:
-for every function in every example, there exists a translated HLLC function that satisfies `BorrowChecksHLLC`. -/
-theorem all_examples_borrowChecksHLLC :
-    (∀ fd ∈ LLBCSharp.toSymbolic Example1.prog, ∃ fd_hllc ∈ Example1.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic Example1.prog) Example1.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic ExampleNestedBor1.prog, ∃ fd_hllc ∈ ExampleNestedBor1.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic ExampleNestedBor1.prog) ExampleNestedBor1.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic ExampleNestedBor2.prog, ∃ fd_hllc ∈ ExampleNestedBor2.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic ExampleNestedBor2.prog) ExampleNestedBor2.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic ExampleSelfRefBor.prog, ∃ fd_hllc ∈ ExampleSelfRefBor.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic ExampleSelfRefBor.prog) ExampleSelfRefBor.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic RefIncr.prog, ∃ fd_hllc ∈ RefIncr.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic RefIncr.prog) RefIncr.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic Choose.prog, ∃ fd_hllc ∈ Choose.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic Choose.prog) Choose.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic CallChoose.prog, ∃ fd_hllc ∈ CallChoose.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic CallChoose.prog) CallChoose.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic NestedMutBor.prog, ∃ fd_hllc ∈ NestedMutBor.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic NestedMutBor.prog) NestedMutBor.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrows.prog, ∃ fd_hllc ∈ SharedBorrows.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrows.prog) SharedBorrows.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowMutate.prog, ∃ fd_hllc ∈ SharedBorrowMutate.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowMutate.prog) SharedBorrowMutate.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic OptionMatch.prog, ∃ fd_hllc ∈ OptionMatch.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic OptionMatch.prog) OptionMatch.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic Swap.prog, ∃ fd_hllc ∈ Swap.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic Swap.prog) Swap.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PreciseReborrowShr.prog, ∃ fd_hllc ∈ PreciseReborrowShr.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PreciseReborrowShr.prog) PreciseReborrowShr.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PreciseReborrowMut.prog, ∃ fd_hllc ∈ PreciseReborrowMut.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PreciseReborrowMut.prog) PreciseReborrowMut.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic BranchJoin.prog, ∃ fd_hllc ∈ BranchJoin.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic BranchJoin.prog) BranchJoin.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic LoopReborrow.prog, ∃ fd_hllc ∈ LoopReborrow.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic LoopReborrow.prog) LoopReborrow.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic NestedLoop.prog, ∃ fd_hllc ∈ NestedLoop.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic NestedLoop.prog) NestedLoop.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic GetFst.prog, ∃ fd_hllc ∈ GetFst.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic GetFst.prog) GetFst.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic IdShr.prog, ∃ fd_hllc ∈ IdShr.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic IdShr.prog) IdShr.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowBug.prog, ∃ fd_hllc ∈ SharedBorrowBug.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowBug.prog) SharedBorrowBug.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic CompositeBorrowLoop.prog, ∃ fd_hllc ∈ CompositeBorrowLoop.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic CompositeBorrowLoop.prog) CompositeBorrowLoop.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic EarlyReturnBranch.prog, ∃ fd_hllc ∈ EarlyReturnBranch.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic EarlyReturnBranch.prog) EarlyReturnBranch.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic MultiContinueLoop.prog, ∃ fd_hllc ∈ MultiContinueLoop.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic MultiContinueLoop.prog) MultiContinueLoop.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic MultiRegionSig.prog, ∃ fd_hllc ∈ MultiRegionSig.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic MultiRegionSig.prog) MultiRegionSig.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PostReorg.prog, ∃ fd_hllc ∈ PostReorg.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PostReorg.prog) PostReorg.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PostReorgLoop.prog, ∃ fd_hllc ∈ PostReorgLoop.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PostReorgLoop.prog) PostReorgLoop.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic PureValueLoop.prog, ∃ fd_hllc ∈ PureValueLoop.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic PureValueLoop.prog) PureValueLoop.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic SharedBorrowLoop.prog, ∃ fd_hllc ∈ SharedBorrowLoop.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic SharedBorrowLoop.prog) SharedBorrowLoop.prog_hllc_raw fd fd_hllc) ∧
-    (∀ fd ∈ LLBCSharp.toSymbolic TwoPhaseBorrow.prog, ∃ fd_hllc ∈ TwoPhaseBorrow.prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic TwoPhaseBorrow.prog) TwoPhaseBorrow.prog_hllc_raw fd fd_hllc) :=
-  ⟨Example1.prog_borrowChecksHLLC,
-   ExampleNestedBor1.prog_borrowChecksHLLC,
-   ExampleNestedBor2.prog_borrowChecksHLLC,
-   ExampleSelfRefBor.prog_borrowChecksHLLC,
-   RefIncr.prog_borrowChecksHLLC,
-   Choose.prog_borrowChecksHLLC,
-   CallChoose.prog_borrowChecksHLLC,
-   NestedMutBor.prog_borrowChecksHLLC,
-   SharedBorrows.prog_borrowChecksHLLC,
-   SharedBorrowMutate.prog_borrowChecksHLLC,
-   OptionMatch.prog_borrowChecksHLLC,
-   Swap.prog_borrowChecksHLLC,
-   PreciseReborrowShr.prog_borrowChecksHLLC,
-   PreciseReborrowMut.prog_borrowChecksHLLC,
-   BranchJoin.prog_borrowChecksHLLC,
-   LoopReborrow.prog_borrowChecksHLLC,
-   NestedLoop.prog_borrowChecksHLLC,
-   GetFst.prog_borrowChecksHLLC,
-   IdShr.prog_borrowChecksHLLC,
-   SharedBorrowBug.prog_borrowChecksHLLC,
-   CompositeBorrowLoop.prog_borrowChecksHLLC,
-   EarlyReturnBranch.prog_borrowChecksHLLC,
-   MultiContinueLoop.prog_borrowChecksHLLC,
-   MultiRegionSig.prog_borrowChecksHLLC,
-   PostReorg.prog_borrowChecksHLLC,
-   PostReorgLoop.prog_borrowChecksHLLC,
-   PureValueLoop.prog_borrowChecksHLLC,
-   SharedBorrowLoop.prog_borrowChecksHLLC,
-   TwoPhaseBorrow.prog_borrowChecksHLLC⟩
-
-#print axioms all_examples_borrowChecksHLLC
-
-/-- Combined well-typedness theorem across all 29 example programs in HLLC. -/
+/-- Combined well-typedness theorem across all 30 example programs in HLLC. -/
 theorem all_examples_prog_well_typed :
     HLLC.ProgWellTyped Example1.prog_hllc ∧
     HLLC.ProgWellTyped ExampleNestedBor1.prog_hllc ∧
@@ -273,6 +214,7 @@ theorem all_examples_prog_well_typed :
     HLLC.ProgWellTyped NestedLoop.prog_hllc ∧
     HLLC.ProgWellTyped GetFst.prog_hllc ∧
     HLLC.ProgWellTyped IdShr.prog_hllc ∧
+    HLLC.ProgWellTyped LeanDev.Examples.SharedReborrowNeeded.prog_hllc ∧
     HLLC.ProgWellTyped SharedBorrowBug.prog_hllc ∧
     HLLC.ProgWellTyped CompositeBorrowLoop.prog_hllc ∧
     HLLC.ProgWellTyped EarlyReturnBranch.prog_hllc ∧
@@ -302,6 +244,7 @@ theorem all_examples_prog_well_typed :
    NestedLoop.prog_well_typed,
    GetFst.prog_well_typed,
    IdShr.prog_well_typed,
+   LeanDev.Examples.SharedReborrowNeeded.prog_well_typed,
    SharedBorrowBug.prog_well_typed,
    CompositeBorrowLoop.prog_well_typed,
    EarlyReturnBranch.prog_well_typed,
@@ -314,108 +257,5 @@ theorem all_examples_prog_well_typed :
    TwoPhaseBorrow.prog_well_typed⟩
 
 #print axioms all_examples_prog_well_typed
-
-/-- Combined HLLC adequacy theorem (`ProgAdequateHLLC`) across all 29 example programs. -/
-theorem all_examples_adequate_hllc :
-    ProgAdequateHLLC Example1.prog Example1.prog_hllc ∧
-    ProgAdequateHLLC ExampleNestedBor1.prog ExampleNestedBor1.prog_hllc ∧
-    ProgAdequateHLLC ExampleNestedBor2.prog ExampleNestedBor2.prog_hllc ∧
-    ProgAdequateHLLC ExampleSelfRefBor.prog ExampleSelfRefBor.prog_hllc ∧
-    ProgAdequateHLLC RefIncr.prog RefIncr.prog_hllc ∧
-    ProgAdequateHLLC Choose.prog Choose.prog_hllc ∧
-    ProgAdequateHLLC CallChoose.prog CallChoose.prog_hllc ∧
-    ProgAdequateHLLC NestedMutBor.prog NestedMutBor.prog_hllc ∧
-    ProgAdequateHLLC SharedBorrows.prog SharedBorrows.prog_hllc ∧
-    ProgAdequateHLLC SharedBorrowMutate.prog SharedBorrowMutate.prog_hllc ∧
-    ProgAdequateHLLC OptionMatch.prog OptionMatch.prog_hllc ∧
-    ProgAdequateHLLC Swap.prog Swap.prog_hllc ∧
-    ProgAdequateHLLC PreciseReborrowShr.prog PreciseReborrowShr.prog_hllc ∧
-    ProgAdequateHLLC PreciseReborrowMut.prog PreciseReborrowMut.prog_hllc ∧
-    ProgAdequateHLLC BranchJoin.prog BranchJoin.prog_hllc ∧
-    ProgAdequateHLLC LoopReborrow.prog LoopReborrow.prog_hllc ∧
-    ProgAdequateHLLC NestedLoop.prog NestedLoop.prog_hllc ∧
-    ProgAdequateHLLC GetFst.prog GetFst.prog_hllc ∧
-    ProgAdequateHLLC IdShr.prog IdShr.prog_hllc ∧
-    ProgAdequateHLLC SharedBorrowBug.prog SharedBorrowBug.prog_hllc ∧
-    ProgAdequateHLLC CompositeBorrowLoop.prog CompositeBorrowLoop.prog_hllc ∧
-    ProgAdequateHLLC EarlyReturnBranch.prog EarlyReturnBranch.prog_hllc ∧
-    ProgAdequateHLLC MultiContinueLoop.prog MultiContinueLoop.prog_hllc ∧
-    ProgAdequateHLLC MultiRegionSig.prog MultiRegionSig.prog_hllc ∧
-    ProgAdequateHLLC PostReorg.prog PostReorg.prog_hllc ∧
-    ProgAdequateHLLC PostReorgLoop.prog PostReorgLoop.prog_hllc ∧
-    ProgAdequateHLLC PureValueLoop.prog PureValueLoop.prog_hllc ∧
-    ProgAdequateHLLC SharedBorrowLoop.prog SharedBorrowLoop.prog_hllc ∧
-    ProgAdequateHLLC TwoPhaseBorrow.prog TwoPhaseBorrow.prog_hllc :=
-  ⟨Example1.prog_adequate_hllc,
-   ExampleNestedBor1.prog_adequate_hllc,
-   ExampleNestedBor2.prog_adequate_hllc,
-   ExampleSelfRefBor.prog_adequate_hllc,
-   RefIncr.prog_adequate_hllc,
-   Choose.prog_adequate_hllc,
-   CallChoose.prog_adequate_hllc,
-   NestedMutBor.prog_adequate_hllc,
-   SharedBorrows.prog_adequate_hllc,
-   SharedBorrowMutate.prog_adequate_hllc,
-   OptionMatch.prog_adequate_hllc,
-   Swap.prog_adequate_hllc,
-   PreciseReborrowShr.prog_adequate_hllc,
-   PreciseReborrowMut.prog_adequate_hllc,
-   BranchJoin.prog_adequate_hllc,
-   LoopReborrow.prog_adequate_hllc,
-   NestedLoop.prog_adequate_hllc,
-   GetFst.prog_adequate_hllc,
-   IdShr.prog_adequate_hllc,
-   SharedBorrowBug.prog_adequate_hllc,
-   CompositeBorrowLoop.prog_adequate_hllc,
-   EarlyReturnBranch.prog_adequate_hllc,
-   MultiContinueLoop.prog_adequate_hllc,
-   MultiRegionSig.prog_adequate_hllc,
-   PostReorg.prog_adequate_hllc,
-   PostReorgLoop.prog_adequate_hllc,
-   PureValueLoop.prog_adequate_hllc,
-   SharedBorrowLoop.prog_adequate_hllc,
-   TwoPhaseBorrow.prog_adequate_hllc⟩
-
-#print axioms all_examples_adequate_hllc
-#print axioms Choose.choose_prog_adequate_hllc
-
-#print axioms Choose.choose_main_never_panics
-#print axioms Choose.choose_end_to_end_safety
-
-/-- Combined absence-of-panic theorem across all 15 WP examples stated on the compiled `PL.Iris` level. -/
-theorem all_panic_examples_never_panic :
-    PLSafeCall Example1.prog Example1.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall IdShr.prog IdShr.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall Choose.prog Choose.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall BranchJoin.prog BranchJoin.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall CallChoose.prog CallChoose.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall GetFst.prog GetFst.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall NestedLoop.prog NestedLoop.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall NestedMutBor.prog NestedMutBor.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall OptionMatch.prog OptionMatch.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall PreciseReborrowMut.prog PreciseReborrowMut.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall PreciseReborrowShr.prog PreciseReborrowShr.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall RefIncr.prog RefIncr.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall SharedBorrowBug.prog SharedBorrowBug.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall SharedBorrowMutate.prog SharedBorrowMutate.mainDecl (fun r => r = .unit) ∧
-    PLSafeCall Swap.prog Swap.mainDecl (fun r => r = .unit) :=
-  ⟨Example1.main_never_panics,
-   IdShr.main_never_panics,
-   Choose.choose_main_never_panics,
-   BranchJoin.main_never_panics,
-   CallChoose.main_never_panics,
-   GetFst.main_never_panics,
-   NestedLoop.main_never_panics,
-   NestedMutBor.main_never_panics,
-   OptionMatch.main_never_panics,
-   PreciseReborrowMut.main_never_panics,
-   PreciseReborrowShr.main_never_panics,
-   RefIncr.main_never_panics,
-   SharedBorrowBug.main_never_panics,
-   SharedBorrowMutate.main_never_panics,
-   Swap.main_never_panics⟩
-
-#print axioms all_panic_examples_never_panic
-#print axioms RefIncr.main_end_to_end_safety
 
 end LeanDev.LLBC

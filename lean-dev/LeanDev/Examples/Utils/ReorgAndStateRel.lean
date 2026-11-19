@@ -1,5 +1,4 @@
 import LeanDev.LLBCSharp.Basic.Semantics
-import LeanDev.LLBCSharp.Basic.Simulation
 import LeanDev.LLBCSharp.Join.MarkedState
 
 namespace LeanDev.LLBCSharp
@@ -11,14 +10,24 @@ namespace LeanDev.LLBCSharp
     reduction, preventing large `State` terms inside `State.nextLoan`, `State.nextSym`,
     `State.nextUnnamed`, or `State.nextAbsId` from being captured as unevaluated thunks inside
     constructor arguments. -/
+def withNatAux {α : Type} : Nat → Nat → (Nat → α) → α
+  | 0, acc, k => k acc
+  | m + 1, acc, k => withNatAux m (Nat.succ acc) k
+
 def withNat {α : Type} (n : Nat) (k : Nat → α) : α :=
-  match n with
-  | 0 => k 0
-  | m + 1 => k (m + 1)
+  withNatAux n 0 k
+
+private theorem withNatAux_eq {α : Type} (n acc : Nat) (k : Nat → α) :
+    withNatAux n acc k = k (n + acc) := by
+  induction n generalizing acc with
+  | zero => simp [withNatAux]
+  | succ m ih =>
+    rw [withNatAux, ih]
+    exact congrArg k (by omega)
 
 @[simp] theorem withNat_eq {α : Type} (n : Nat) (k : Nat → α) :
     withNat n k = k n := by
-  cases n <;> rfl
+  rw [withNat, withNatAux_eq, Nat.add_zero]
 
 /-- Auxiliary helper for `copyVal?` threading a monotonically increasing fresh `SymId` counter. -/
 def copyValAux? (Ω : State) (σ' : SymId) : Val → Option (Val × SymId)
@@ -185,7 +194,8 @@ def evalOp? (Ω : State) (σ' : SymId := 100) : Operand → Option (Val × State
   | .pair op₀ op₁ =>
     match evalOp? Ω σ' op₀ with
     | some (v₀, Ω₁) =>
-      match evalOp? Ω₁ (max (σ' + 1) Ω₁.nextSym) op₁ with
+      withNat (max (σ' + 1) Ω₁.nextSym) fun σ₁ =>
+      match evalOp? Ω₁ σ₁ op₁ with
       | some (v₁, Ω₂) =>
         if v₀.disjointSym v₁ then some (.pair v₀ v₁, Ω₂) else none
       | none => none
@@ -225,7 +235,7 @@ theorem evalOp_of_evalOp? {Ω Ω' : State} {σ' : SymId} {op : Operand} {v : Val
     obtain ⟨⟨w, Ω₁⟩, heval, rfl, rfl⟩ := h
     exact .sumRight (ih heval)
   | pair op₀ op₁ ih₀ ih₁ =>
-    simp only [evalOp?] at h
+    simp only [evalOp?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i v₀ Ω₁ heval₀
     split at h <;> try contradiction
@@ -286,7 +296,7 @@ def evalRval? (Ω : State) (ℓ : Loan := 0) (σ' : SymId := 100) : Rval → Opt
   | .unop uop o =>
     match evalOp? Ω σ' o with
     | some (v₀, Ω₁) =>
-      let σ_res := max (σ' + 1) Ω₁.nextSym
+      withNat (max (σ' + 1) Ω₁.nextSym) fun σ_res =>
       match uop, v₀ with
       | .neg, .lit (.int n) => some (.int (-n), Ω₁)
       | .not, .lit (.bool b) => some (.lit (.bool (!b)), Ω₁)
@@ -299,10 +309,10 @@ def evalRval? (Ω : State) (ℓ : Loan := 0) (σ' : SymId := 100) : Rval → Opt
   | .binop bop o₀ o₁ =>
     match evalOp? Ω σ' o₀ with
     | some (v₀, Ω₁) =>
-      let σ₁ := max (σ' + 1) Ω₁.nextSym
+      withNat (max (σ' + 1) Ω₁.nextSym) fun σ₁ =>
       match evalOp? Ω₁ σ₁ o₁ with
       | some (v₁, Ω₂) =>
-        let σ₂ := max (σ₁ + 1) Ω₂.nextSym
+        withNat (max (σ₁ + 1) Ω₂.nextSym) fun σ₂ =>
         match bop, v₀, v₁ with
         | .add, .lit (.int n₀), .lit (.int n₁) => some (.int (n₀ + n₁), Ω₂)
         | .sub, .lit (.int n₀), .lit (.int n₁) => some (.int (n₀ - n₁), Ω₂)
@@ -403,7 +413,7 @@ theorem evalRval_of_evalRval? {Ω Ω' : State} {ℓ : Loan} {σ' : SymId} {rv : 
       intro ℓ₀ w₀ hEq
       exact hnotShr ℓ₀ w₀ hEq
   | unop uop o =>
-    simp only [evalRval?] at h
+    simp only [evalRval?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i v₀ Ω₁ heval₀
     have h₀ := evalOp_of_evalOp? heval₀
@@ -423,7 +433,7 @@ theorem evalRval_of_evalRval? {Ω Ω' : State} {ℓ : Loan} {σ' : SymId} {rv : 
       injection h with hEq; injection hEq with hv hΩ; subst hv hΩ
       exact .unOpNotSym (Or.inr rfl) h₀ (State.freshSym_of_hasSym_false hfresh)
   | binop bop o₀ o₁ =>
-    simp only [evalRval?] at h
+    simp only [evalRval?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i v₀ Ω₁ heval₀
     split at h <;> try contradiction
@@ -661,8 +671,8 @@ theorem State.substLoanFast_eq_substLoan (Ω : State) (ℓ_new ℓ_old : Loan) :
 def reorgExpandPair? (Ω : State) (h : Hole) : Option State :=
   match Ω.lookup h with
   | some (.sym _ (.pair τ₀ τ₁)) =>
-    let σ₀ := Ω.nextSym
-    let σ₁ := Ω.nextSym + 1
+    withNat Ω.nextSym fun σ₀ =>
+    withNat (σ₀ + 1) fun σ₁ =>
     if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ && decide (h.UniqueAbsIn Ω) then
       Ω.update h (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁))
     else none
@@ -891,6 +901,131 @@ theorem toAbsAuto?_spec {nextId₀ nextId₁ : AbsId} {regions : List RegionVar}
     · have h₂ := hcon_r id hid_r
       exact ⟨Nat.le_trans hle_l h₂.1, h₂.2⟩
 
+/-- Whether `v` is a `.loanShr` wrapper. -/
+def Val.isLoanShr : Val → Bool
+  | .loanShr _ _ => Bool.true
+  | _ => Bool.false
+
+/-- Whether `v` is a symbolic value `.sym`. -/
+def Val.isSym : Val → Bool
+  | .sym _ _ => Bool.true
+  | _ => Bool.false
+
+/-- Whether `h` ends with a `.loanShr` step. -/
+def Hole.isStepLoanShr : Hole → Bool
+  | .step _ .loanShr => Bool.true
+  | _ => Bool.false
+
+/-- Strip all `.loanShr` wrappers recursively from `v` (preserving pair/sum structure). -/
+def Val.stripLoansShr : Val → Val
+  | .loanShr _ v => v.stripLoansShr
+  | .pair v₀ v₁ => .pair v₀.stripLoansShr v₁.stripLoansShr
+  | .left v τ => .left v.stripLoansShr τ
+  | .right v τ => .right v.stripLoansShr τ
+  | v => v
+
+/-- Strip all `.loanShr` wrappers from `v` and freshen every `.sym` starting from `σ₀`. -/
+def Val.stripLoansShrAndFreshen (σ₀ : SymId) : Val → Val × SymId
+  | .lit l => (.lit l, σ₀)
+  | .sym _ τ => (.sym σ₀ τ, σ₀ + 1)
+  | .left v τ =>
+    let (v', σ₁) := v.stripLoansShrAndFreshen σ₀
+    (.left v' τ, σ₁)
+  | .right v τ =>
+    let (v', σ₁) := v.stripLoansShrAndFreshen σ₀
+    (.right v' τ, σ₁)
+  | .pair v₀ v₁ =>
+    let (v₀', σ₁) := v₀.stripLoansShrAndFreshen σ₀
+    let (v₁', σ₂) := v₁.stripLoansShrAndFreshen σ₁
+    (.pair v₀' v₁', σ₂)
+  | .loanShr _ v => v.stripLoansShrAndFreshen σ₀
+  | v => (v, σ₀)
+
+/-- Computable checker for `SharedReborrowVal Ω v v_keep v_fresh splitPairs`. -/
+def checkSharedReborrowVal (Ω : State) (v v_keep v_fresh : Val) (splitPairs : List (Loan × Loan)) : Bool :=
+  let asSym : Bool :=
+    match v_fresh, splitPairs with
+    | .sym σ τ, [] =>
+      v == v_keep && v.isPlainVal && !Ω.hasSym σ &&
+      decide (v.sizeof = τ.sizeof) && decide (v.ty = τ)
+    | _, _ => Bool.false
+  asSym ||
+  match v, v_keep, v_fresh, splitPairs with
+  | .lit l, .lit l_k, .lit l_f, [] => l == l_k && l == l_f
+  | .borrowShr ℓ τ, .borrowShr ℓ_k τ_k, .borrowShr ℓ_f τ_f, [] =>
+    ℓ == ℓ_k && ℓ == ℓ_f && τ == τ_k && τ == τ_f
+  | .left u τ, .left u_k τ_k, .left u_f τ_f, splits =>
+    τ == τ_k && τ == τ_f && checkSharedReborrowVal Ω u u_k u_f splits
+  | .right u τ, .right u_k τ_k, .right u_f τ_f, splits =>
+    τ == τ_k && τ == τ_f && checkSharedReborrowVal Ω u u_k u_f splits
+  | .pair a b, .pair a_k b_k, .pair a_f b_f, splits =>
+    a_f.disjointSym b_f &&
+    (List.range (splits.length + 1)).any fun k =>
+      checkSharedReborrowVal Ω a a_k a_f (splits.take k) &&
+      checkSharedReborrowVal Ω b b_k b_f (splits.drop k)
+  | .loanShr ℓ u, v_k, v_f, splits =>
+    (match v_k with
+     | .loanShr ℓ_k u_k => ℓ_k == ℓ && checkSharedReborrowVal Ω u u_k v_f splits
+     | _ => Bool.false) ||
+    (match v_f with
+     | .loanShr ℓ_f u_f => ℓ_f == ℓ && checkSharedReborrowVal Ω u v_k u_f splits
+     | _ => Bool.false) ||
+    (match v_k, v_f, splits with
+     | .loanShr ℓ_k u_k, .loanShr ℓ_f u_f, (ℓ_a, ℓ_r) :: rest =>
+       ((ℓ_k == ℓ && ℓ_a == ℓ && ℓ_r == ℓ_f) || (ℓ_f == ℓ && ℓ_a == ℓ && ℓ_r == ℓ_k)) &&
+       checkSharedReborrowVal Ω u u_k u_f rest
+     | _, _, _ => Bool.false)
+  | _, _, _, _ => Bool.false
+
+/-- Computable `RewriteBorrowShrRes ℓ₀ ℓ₁ Ω Ω'` over a list of target holes. -/
+def runRewriteBorrowShrRes? (ℓ₀ ℓ₁ : Loan) : State → List Hole → Option State
+  | Ω, [] => some Ω
+  | Ω, h :: hs =>
+    match Ω.lookup h with
+    | some (.borrowShr ℓ' τ) =>
+      if ℓ' == ℓ₀ && decide (h.UniqueAbsIn Ω) then
+        match Ω.update h (.borrowShr ℓ₁ τ) with
+        | some Ω' => runRewriteBorrowShrRes? ℓ₀ ℓ₁ Ω' hs
+        | none => none
+      else none
+    | some (.borrowRes ℓ' τ) =>
+      if ℓ' == ℓ₀ && decide (h.UniqueAbsIn Ω) then
+        match Ω.update h (.borrowRes ℓ₁ τ) with
+        | some Ω' => runRewriteBorrowShrRes? ℓ₀ ℓ₁ Ω' hs
+        | none => none
+      else none
+    | _ => none
+
+/-- Computable `RewriteBorrowShr ℓ₀ ℓ₁ Ω Ω'` over a list of target holes. -/
+def runRewriteBorrowShr? (ℓ₀ ℓ₁ : Loan) : State → List Hole → Option State
+  | Ω, [] => some Ω
+  | Ω, h :: hs =>
+    match Ω.lookup h with
+    | some (.borrowShr ℓ' τ) =>
+      if ℓ' == ℓ₀ && decide (h.UniqueAbsIn Ω) then
+        match Ω.update h (.borrowShr ℓ₁ τ) with
+        | some Ω' => runRewriteBorrowShr? ℓ₀ ℓ₁ Ω' hs
+        | none => none
+      else none
+    | _ => none
+
+/-- Computable `RewriteBorrowShrList` over `[(ℓ₀, ℓ₁, holes), ...]`. -/
+def runRewriteBorrowShrList? : State → List (Loan × Loan × List Hole) → Option State
+  | Ω, [] => some Ω
+  | Ω, (ℓ₀, ℓ₁, hs) :: rest =>
+    match runRewriteBorrowShr? ℓ₀ ℓ₁ Ω hs with
+    | some Ω₁ => runRewriteBorrowShrList? Ω₁ rest
+    | none => none
+
+/-- Computable uniqueness check for inner shared loans of `v` when `h_loan` is cleared. -/
+def checkUniqInnerShr (Ω : State) (h_loan : Hole) (v : Val) : Bool :=
+  v.allLoansShr.isEmpty ||
+  match Ω.update h_loan (.lit .unit) with
+  | some Ω_c =>
+    v.allLoansShr.all fun ℓ' =>
+      !Ω_c.hasLoanShr ℓ' && !Ω_c.hasLoanMut ℓ' && !Ω_c.hasBorrowMut ℓ'
+  | none => Bool.false
+
 /-- High-level `StateRel` step descriptor. -/
 inductive StateRelStep where
   | eraseAnon (u : Unnamed)
@@ -908,6 +1043,13 @@ inductive StateRelStep where
   | reborrowMutBorAbs (h : Hole) (ℓ_new : Loan) (absId : AbsId) (regions : List RegionVar := [])
   | reborrowMutLoanAbs (h : Hole) (ℓ_new : Loan) (absId : AbsId) (regions : List RegionVar := [])
   | freshMutLoanAbs (h : Hole) (ℓ_new : Loan) (absId : AbsId) (regions : List RegionVar := [])
+  | freshSharedLoan (h : Hole) (ℓ : Loan)
+  | reborrowSharedLoan (h_loan : Hole) (ℓ₁ : Loan) (v_keep v_fresh : Val)
+      (rewHoles : List Hole) (splits : List (Loan × Loan × List Hole))
+      (absId : AbsId) (regions : List RegionVar := [])
+  | reborrowSharedBorrow (h_loan : Hole) (ℓ₁ : Loan) (v_keep v_fresh : Val)
+      (rewHoles : List Hole) (splits : List (Loan × Loan × List Hole))
+      (absId : AbsId) (regions : List RegionVar := [])
   | mergeUnion (absId₀ absId₁ newAbsId : AbsId)
   | mergeMutCancel (absId₀ absId₁ newAbsId : AbsId) (ℓ : Loan) (τ : Ty := .int)
   | mergeShrCancel (absId₀ absId₁ newAbsId : AbsId) (ℓ : Loan)
@@ -1040,6 +1182,69 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         else none
       | none => none
     | none => none
+  | .freshSharedLoan h ℓ =>
+    match Ω.lookup h with
+    | some v =>
+      if !v.isLoanShr && !Ω.hasLoan ℓ && decide (h.UniqueAbsIn Ω) &&
+         !h.isStepLoanShr && v.canTakeImmBor && !h.insideSharedValue &&
+         !h.insideAbs && h.hasLLBCAddr then
+        Ω.update h (.loanShr ℓ v)
+      else none
+    | none => none
+  | .reborrowSharedLoan h_loan ℓ₁ v_keep v_fresh rewHoles splits absId regions =>
+    let splitPairs := splits.map (fun (a, b, _) => (a, b))
+    match Ω.lookup h_loan with
+    | some (.loanShr ℓ₀ v) =>
+      if checkSharedReborrowVal Ω v v_keep v_fresh splitPairs &&
+         !Ω.hasLoan ℓ₁ && !Ω.hasAbsId absId &&
+         v.allLoansShr.Nodup && checkUniqInnerShr Ω h_loan v &&
+         decide (h_loan.UniqueAbsIn Ω) &&
+         splitPairs.all (fun p => !Ω.hasLoan p.2) &&
+         splitPairs.all (fun p => p.2 != ℓ₁) &&
+         (splitPairs.map Prod.snd).Nodup then
+        match Ω.update h_loan (.loanShr ℓ₁ v_fresh) with
+        | some Ω₁ =>
+          if !Ω₁.hasLoanShr ℓ₀ then
+            match runRewriteBorrowShrRes? ℓ₀ ℓ₁ Ω₁ rewHoles with
+            | some Ω₂ =>
+              if rewHoles.isEmpty || Ω₂.hasBorrowShrRes ℓ₀ || !Ω₂.hasLoan ℓ₀ then
+                match runRewriteBorrowShrList? Ω₂ splits with
+                | some Ω₃ =>
+                  some (Ω₃.pushAbs
+                    { absId := absId, regions := regions
+                      vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] })
+                | none => none
+              else none
+            | none => none
+          else none
+        | none => none
+      else none
+    | _ => none
+  | .reborrowSharedBorrow h_loan ℓ₁ v_keep v_fresh rewHoles splits absId regions =>
+    let splitPairs := splits.map (fun (a, b, _) => (a, b))
+    match Ω.lookup h_loan with
+    | some (.loanShr ℓ₀ v) =>
+      if checkSharedReborrowVal Ω v v_keep v_fresh splitPairs &&
+         !Ω.hasLoan ℓ₁ && !Ω.hasAbsId absId &&
+         v.allLoansShr.Nodup && checkUniqInnerShr Ω h_loan v &&
+         decide (h_loan.UniqueAbsIn Ω) &&
+         splitPairs.all (fun p => !Ω.hasLoan p.2) &&
+         splitPairs.all (fun p => p.2 != ℓ₁) &&
+         (splitPairs.map Prod.snd).Nodup then
+        match Ω.update h_loan (.loanShr ℓ₀ v_keep) with
+        | some Ω₁ =>
+          match runRewriteBorrowShr? ℓ₀ ℓ₁ Ω₁ rewHoles with
+          | some Ω₂ =>
+            match runRewriteBorrowShrList? Ω₂ splits with
+            | some Ω_r =>
+              some (Ω_r.pushAbs
+                { absId := absId, regions := regions
+                  vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] })
+            | none => none
+          | none => none
+        | none => none
+      else none
+    | _ => none
   | .mergeUnion absId₀ absId₁ newAbsId =>
     match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
     | some A₀, some A₁ =>
@@ -1211,12 +1416,161 @@ def emitStep (Ω : State) (acc : List StateRelStep) (step : StateRelStep) :
   | some Ω' => (Ω', acc ++ [step])
   | none => (Ω, acc)
 
+private def allocFreshSym (Ω : State) (σ₀ : SymId) (used : List SymId) (pref? : Option SymId) :
+    SymId × SymId × List SymId :=
+  withNat (max σ₀ (used.foldr (fun s acc => max (s + 1) acc) Ω.nextSym)) fun nextFresh =>
+  match pref? with
+  | some σ_t =>
+    withNat σ_t fun σ_t' =>
+    if !Ω.hasSym σ_t' && !used.contains σ_t' then (σ_t', σ₀, σ_t' :: used)
+    else (nextFresh, Nat.succ nextFresh, nextFresh :: used)
+  | none => (nextFresh, Nat.succ nextFresh, nextFresh :: used)
+
+/-- Shared recursive synthesizer for `(v_keep, v_fresh)` satisfying `SharedReborrowVal Ω v_in v_keep v_fresh []`.
+    When `keepInner = false`, nested `.loanShr ℓ u` matching `.loanShr ℓ_t u_t` (`ℓ = ℓ_t`) uses `loanShr_fresh`;
+    when `keepInner = true`, all nested `.loanShr` wrappers stay in `v_keep` (`loanShr_keep`). -/
+def synthSharedReborrowAux? (keepInner : Bool) (Ω : State) (v_in w_t : Val)
+    (σ₀ : SymId) (used : List SymId) : Option (Val × Val × SymId × List SymId) :=
+  match v_in, w_t, σ₀, used with
+  | .loanShr ℓ u, .loanShr ℓ_t u_t, σ₀, used =>
+    if !keepInner && ℓ == ℓ_t then
+      (synthSharedReborrowAux? keepInner Ω u u_t σ₀ used).map fun (u_k, u_f, σ₁, used₁) =>
+        (u_k, Val.loanShr ℓ u_f, σ₁, used₁)
+    else
+      (synthSharedReborrowAux? keepInner Ω u (Val.loanShr ℓ_t u_t) σ₀ used).map fun (u_k, v_f, σ₁, used₁) =>
+        (Val.loanShr ℓ u_k, v_f, σ₁, used₁)
+  | .loanShr ℓ u, w_t, σ₀, used =>
+    (synthSharedReborrowAux? keepInner Ω u w_t σ₀ used).map fun (u_k, v_f, σ₁, used₁) =>
+      (Val.loanShr ℓ u_k, v_f, σ₁, used₁)
+  | .pair a b, .pair a_t b_t, σ₀, used =>
+    match synthSharedReborrowAux? keepInner Ω a a_t σ₀ used with
+    | some (a_k, a_f, σ₁, used₁) =>
+      match synthSharedReborrowAux? keepInner Ω b b_t σ₁ used₁ with
+      | some (b_k, b_f, σ₂, used₂) => some (Val.pair a_k b_k, Val.pair a_f b_f, σ₂, used₂)
+      | none => none
+    | none => none
+  | .pair a b, w_t, σ₀, used =>
+    if (Val.pair a b).isPlainVal then
+      let σ_pref? := match w_t with | .sym σ_t _ => some σ_t | _ => none
+      let (σ, σ₁, used₁) := allocFreshSym Ω σ₀ used σ_pref?
+      if !Ω.hasSym σ && !used.contains σ then
+        some (Val.pair a b, Val.sym σ (Val.pair a b).ty, σ₁, used₁)
+      else none
+    else
+      match synthSharedReborrowAux? keepInner Ω a (Val.sym σ₀ a.ty) σ₀ used with
+      | some (a_k, a_f, σ₁, used₁) =>
+        match synthSharedReborrowAux? keepInner Ω b (Val.sym σ₁ b.ty) σ₁ used₁ with
+        | some (b_k, b_f, σ₂, used₂) => some (Val.pair a_k b_k, Val.pair a_f b_f, σ₂, used₂)
+        | none => none
+      | none => none
+  | .left u τ, .left u_t τ_t, σ₀, used =>
+    if τ == τ_t then
+      (synthSharedReborrowAux? keepInner Ω u u_t σ₀ used).map fun (u_k, u_f, σ₁, used₁) =>
+        (Val.left u_k τ, Val.left u_f τ, σ₁, used₁)
+    else none
+  | .left u τ, w_t, σ₀, used =>
+    if (Val.left u τ).isPlainVal then
+      let σ_pref? := match w_t with | .sym σ_t _ => some σ_t | _ => none
+      let (σ, σ₁, used₁) := allocFreshSym Ω σ₀ used σ_pref?
+      if !Ω.hasSym σ && !used.contains σ then
+        some (Val.left u τ, Val.sym σ (Val.left u τ).ty, σ₁, used₁)
+      else none
+    else
+      (synthSharedReborrowAux? keepInner Ω u (Val.sym σ₀ u.ty) σ₀ used).map fun (u_k, u_f, σ₁, used₁) =>
+        (Val.left u_k τ, Val.left u_f τ, σ₁, used₁)
+  | .right u τ, .right u_t τ_t, σ₀, used =>
+    if τ == τ_t then
+      (synthSharedReborrowAux? keepInner Ω u u_t σ₀ used).map fun (u_k, u_f, σ₁, used₁) =>
+        (Val.right u_k τ, Val.right u_f τ, σ₁, used₁)
+    else none
+  | .right u τ, w_t, σ₀, used =>
+    if (Val.right u τ).isPlainVal then
+      let σ_pref? := match w_t with | .sym σ_t _ => some σ_t | _ => none
+      let (σ, σ₁, used₁) := allocFreshSym Ω σ₀ used σ_pref?
+      if !Ω.hasSym σ && !used.contains σ then
+        some (Val.right u τ, Val.sym σ (Val.right u τ).ty, σ₁, used₁)
+      else none
+    else
+      (synthSharedReborrowAux? keepInner Ω u (Val.sym σ₀ u.ty) σ₀ used).map fun (u_k, u_f, σ₁, used₁) =>
+        (Val.right u_k τ, Val.right u_f τ, σ₁, used₁)
+  | .lit l, .lit l_t, σ₀, used =>
+    if l == l_t then some (Val.lit l, Val.lit l, σ₀, used)
+    else
+      let (σ, σ₁, used₁) := allocFreshSym Ω σ₀ used none
+      if !Ω.hasSym σ && !used.contains σ then
+        some (Val.lit l, Val.sym σ (Val.lit l).ty, σ₁, used₁)
+      else none
+  | .borrowShr ℓ τ, .borrowShr ℓ_t τ_t, σ₀, used =>
+    if ℓ == ℓ_t && τ == τ_t then some (Val.borrowShr ℓ τ, Val.borrowShr ℓ τ, σ₀, used)
+    else none
+  | v, w_t, σ₀, used =>
+    if v.isPlainVal then
+      let σ_pref? := match w_t with | .sym σ_t _ => some σ_t | _ => none
+      let (σ, σ₁, used₁) := allocFreshSym Ω σ₀ used σ_pref?
+      if !Ω.hasSym σ && !used.contains σ then
+        some (v, Val.sym σ v.ty, σ₁, used₁)
+      else none
+    else none
+
+/-- Synthesize `(v_keep, v_fresh)` from `(v_in, w_t)` satisfying `SharedReborrowVal Ω v_in v_keep v_fresh []`,
+    using `loanShr_fresh` for nested loans matching `w_t` and `loanShr_keep` otherwise. -/
+def synthSharedReborrowVal? (Ω : State) (v_in w_t : Val) (σ₀ : SymId) (used : List SymId) :
+    Option (Val × Val × SymId × List SymId) :=
+  synthSharedReborrowAux? Bool.false Ω v_in w_t σ₀ used
+
+/-- Synthesize `(v_keep, v_fresh)` from `(v_in, w_t)` keeping all nested shared loans in `v_keep`
+    (`loanShr_keep`), used by `reborrowSharedBorrow`. -/
+def synthSharedReborrowKeepFresh? (Ω : State) (v_in w_t : Val) (σ₀ : SymId) (used : List SymId) :
+    Option (Val × Val × SymId × List SymId) :=
+  synthSharedReborrowAux? Bool.true Ω v_in w_t σ₀ used
+
+/-- Enumerate relative holes inside `v` pointing directly to `.loanShr` nodes (strictly below `base` when called on subvalues). -/
+private def valLoanShrHoles (base : Hole) : Val → List Hole
+  | .loanShr _ w => base :: valLoanShrHoles (.step base .loanShr) w
+  | .pair v₀ v₁ => valLoanShrHoles (.step base .fst) v₀ ++ valLoanShrHoles (.step base .snd) v₁
+  | .left v _ => valLoanShrHoles (.step base .left) v
+  | .right v _ => valLoanShrHoles (.step base .right) v
+  | .borrowMut _ v => valLoanShrHoles (.step base .borrowMut) v
+  | _ => []
+
+/-- Enumerate environment holes (outside `Ω.abs`) pointing directly to `.borrowShr` or `.borrowRes` leaves. -/
+private def valBorrowShrResHoles (base : Hole) : Val → List Hole
+  | .borrowShr _ _ | .borrowRes _ _ => [base]
+  | .loanShr _ w => valBorrowShrResHoles (.step base .loanShr) w
+  | .pair v₀ v₁ => valBorrowShrResHoles (.step base .fst) v₀ ++ valBorrowShrResHoles (.step base .snd) v₁
+  | .left v _ => valBorrowShrResHoles (.step base .left) v
+  | .right v _ => valBorrowShrResHoles (.step base .right) v
+  | .borrowMut _ v => valBorrowShrResHoles (.step base .borrowMut) v
+  | _ => []
+
+private def envBorrowShrResHoles (Ω : State) : List Hole :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).flatMap fun (id, v) =>
+    if v.hasNoBorrows then [] else valBorrowShrResHoles (.id id) v
+
+/-- If `ℓ_t` is currently held as an unborrowed `loan^s` inside a region abstraction of `Ω`,
+    end that abstraction loan (and clear its plain payload) so `ℓ_t` becomes fresh for reborrowing. -/
+private def freeUnusedAbsLoan (Ω : State) (acc : List StateRelStep) (ℓ_t : Loan) :
+    State × List StateRelStep :=
+  if Ω.hasLoan ℓ_t && !Ω.hasBorrowShrRes ℓ_t then
+    match Ω.findSharedLoanHole? ℓ_t with
+    | some h_abs =>
+      if h_abs.insideAbs then
+        let (Ω₁, acc₁) := emitStep Ω acc (.absEndSharedLoan h_abs)
+        match h_abs with
+        | .abs absId idx => emitStep Ω₁ acc₁ (.absClearValue absId idx)
+        | _ => (Ω₁, acc₁)
+      else (Ω, acc)
+    | none => (Ω, acc)
+  else (Ω, acc)
+
 /-- Recursively emit `.toSym`, `.reborrowMutBorAbs`, `.reborrowMutLoanAbs`, `.freshMutLoanAbs`,
-    or `.substLoan` steps to align `v` at `base` with `v_t`. -/
+    `.freshSharedLoan`, `.reborrowSharedLoan`, `.reborrowSharedBorrow`, or `.substLoan` steps
+    to align `v` at `base` with `v_t`. -/
 def alignValAtHoleSteps (Ω_target : State) :
     Nat → State → List StateRelStep → Hole → Val → Val → State × List StateRelStep
   | 0, Ω, acc, _, _, _ => (Ω, acc)
   | _ + 1, Ω, acc, base, v, .sym σ_t τ =>
+    withNat σ_t fun σ_t =>
     if v == .sym σ_t τ then (Ω, acc)
     else if v.isPlainVal then
       if !Ω.hasSym σ_t then
@@ -1226,8 +1580,10 @@ def alignValAtHoleSteps (Ω_target : State) :
         emitStep Ω acc (.toSym base σ_fresh τ)
     else (Ω, acc)
   | _ + 1, Ω, acc, base, v, .loanMut ℓ_t τ_t =>
+    withNat ℓ_t fun ℓ_t =>
     match v with
     | .loanMut ℓ _ =>
+      withNat ℓ fun ℓ =>
       if ℓ == ℓ_t then (Ω, acc)
       else if !Ω.hasLoan ℓ_t && Ω.validSubstLoanBool ℓ &&
               (Ω.abs.any (fun B => B.vals.contains (.borrowMut ℓ (.ignored τ_t))) ==
@@ -1242,6 +1598,8 @@ def alignValAtHoleSteps (Ω_target : State) :
         emitStep Ω acc (.freshMutLoanAbs base ℓ_t nextId [])
       else (Ω, acc)
   | fuel + 1, Ω, acc, base, .borrowMut ℓ v, .borrowMut ℓ_t v_t =>
+    withNat ℓ fun ℓ =>
+    withNat ℓ_t fun ℓ_t =>
     let (Ω₁, acc₁) := alignValAtHoleSteps Ω_target fuel Ω acc (.step base .borrowMut) v v_t
     if ℓ == ℓ_t then (Ω₁, acc₁)
     else if !Ω_target.hasLoan ℓ && !Ω₁.hasLoan ℓ_t && Ω₁.validSubstLoanBool ℓ &&
@@ -1251,8 +1609,10 @@ def alignValAtHoleSteps (Ω_target : State) :
     else
       withNat Ω₁.nextAbsId fun nextId =>
       emitStep Ω₁ acc₁ (.reborrowMutBorAbs base ℓ_t nextId [])
-  | fuel + 1, Ω, acc, _, .borrowShr ℓ_sub _, .borrowShr ℓ_t _ =>
-    let (Ω₁, acc₁) :=
+  | fuel + 1, Ω, acc, base, .borrowShr ℓ_sub _, .borrowShr ℓ_t _ =>
+    withNat ℓ_sub fun ℓ_sub =>
+    withNat ℓ_t fun ℓ_t =>
+    if ℓ_sub == ℓ_t then
       match Ω.findSharedLoanHole? ℓ_sub, Ω_target.findSharedLoanHole? ℓ_t with
       | some h_loan, some h_t_loan =>
         match Ω.lookup h_loan, Ω_target.lookup h_t_loan with
@@ -1260,8 +1620,44 @@ def alignValAtHoleSteps (Ω_target : State) :
           alignValAtHoleSteps Ω_target fuel Ω acc (.step h_loan .loanShr) v_shr v_t_shr
         | _, _ => (Ω, acc)
       | _, _ => (Ω, acc)
-    if ℓ_sub == ℓ_t then (Ω₁, acc₁)
-    else emitStep Ω₁ acc₁ (.substLoan ℓ_t ℓ_sub)
+    else if !Ω_target.hasLoan ℓ_sub && !Ω.hasLoan ℓ_t && Ω.validSubstLoanBool ℓ_sub then
+      let (Ω₁, acc₁) :=
+        match Ω.findSharedLoanHole? ℓ_sub, Ω_target.findSharedLoanHole? ℓ_t with
+        | some h_loan, some h_t_loan =>
+          match Ω.lookup h_loan, Ω_target.lookup h_t_loan with
+          | some (.loanShr _ v_shr), some (.loanShr _ v_t_shr) =>
+            alignValAtHoleSteps Ω_target fuel Ω acc (.step h_loan .loanShr) v_shr v_t_shr
+          | _, _ => (Ω, acc)
+        | _, _ => (Ω, acc)
+      emitStep Ω₁ acc₁ (.substLoan ℓ_t ℓ_sub)
+    else
+      let (Ω₀, acc₀) := freeUnusedAbsLoan Ω acc ℓ_t
+      match Ω₀.findSharedLoanHole? ℓ_sub with
+      | some h_loan =>
+        match Ω₀.lookup h_loan with
+        | some (.loanShr _ v_loan) =>
+          let w_t :=
+            match Ω_target.findSharedLoanHole? ℓ_t with
+            | some h_t_loan =>
+              match Ω_target.lookup h_t_loan with
+              | some (.loanShr _ w_t') => w_t'
+              | _ => v_loan.stripLoansShr
+            | none => v_loan.stripLoansShr
+          withNat (max Ω₀.nextSym Ω_target.nextSym) fun σ₀ =>
+          match synthSharedReborrowKeepFresh? Ω₀ v_loan w_t σ₀ [] with
+          | some (v_keep, v_fresh, _) =>
+            let rewHoles :=
+              let hs := (envBorrowShrResHoles Ω₀).filter fun h =>
+                match Ω₀.lookup h, Ω_target.lookup h with
+                | some (.borrowShr ℓ' _), some (.borrowShr ℓ'' _) => ℓ' == ℓ_sub && ℓ'' == ℓ_t
+                | _, _ => Bool.false
+              if hs.contains base then hs else base :: hs
+            withNat Ω₀.nextAbsId fun nextId =>
+            withNat ℓ_t fun ℓ_t' =>
+            emitStep Ω₀ acc₀ (.reborrowSharedBorrow h_loan ℓ_t' v_keep v_fresh rewHoles [] nextId [])
+          | none => (Ω₀, acc₀)
+        | _ => (Ω₀, acc₀)
+      | none => (Ω₀, acc₀)
   | fuel + 1, Ω, acc, base, .pair v₀ v₁, .pair w₀ w₁ =>
     let (Ω₁, acc₁) := alignValAtHoleSteps Ω_target fuel Ω acc (.step base .fst) v₀ w₀
     alignValAtHoleSteps Ω_target fuel Ω₁ acc₁ (.step base .snd) v₁ w₁
@@ -1269,15 +1665,69 @@ def alignValAtHoleSteps (Ω_target : State) :
     alignValAtHoleSteps Ω_target fuel Ω acc (.step base .left) v w
   | fuel + 1, Ω, acc, base, .right v _, .right w _ =>
     alignValAtHoleSteps Ω_target fuel Ω acc (.step base .right) v w
-  | fuel + 1, Ω, acc, base, .loanShr ℓ v, .loanShr ℓ_t w =>
-    let (Ω₁, acc₁) := alignValAtHoleSteps Ω_target fuel Ω acc (.step base .loanShr) v w
-    if ℓ == ℓ_t then (Ω₁, acc₁)
-    else emitStep Ω₁ acc₁ (.substLoan ℓ_t ℓ)
+  | fuel + 1, Ω, acc, base, v, .loanShr ℓ_t w_t =>
+    match v with
+    | .loanShr ℓ v_in =>
+      if ℓ == ℓ_t then
+        alignValAtHoleSteps Ω_target fuel Ω acc (.step base .loanShr) v_in w_t
+      else if Ω_target.abs.any (fun B => B.containsBorrowShrRes ℓ_t) then
+        withNat (max Ω.nextSym Ω_target.nextSym) fun σ₀ =>
+        match synthSharedReborrowVal? Ω v_in w_t σ₀ [] with
+        | some (v_keep, v_fresh, _) =>
+          let rewHoles := (envBorrowShrResHoles Ω).filter fun h =>
+            match Ω.lookup h, Ω_target.lookup h with
+            | some (.borrowShr ℓ' _), some (.borrowShr ℓ'' _) => ℓ' == ℓ && ℓ'' == ℓ_t
+            | some (.borrowRes ℓ' _), some (.borrowRes ℓ'' _) => ℓ' == ℓ && ℓ'' == ℓ_t
+            | _, _ => Bool.false
+          withNat Ω.nextAbsId fun nextId =>
+          withNat ℓ_t fun ℓ_t' =>
+          let step := StateRelStep.reborrowSharedLoan base ℓ_t' v_keep v_fresh rewHoles [] nextId []
+          match runStateRelStep? Ω step with
+          | some Ω' => (Ω', acc ++ [step])
+          | none =>
+            let step0 := StateRelStep.reborrowSharedLoan base ℓ_t' v_keep v_fresh [] [] nextId []
+            emitStep Ω acc step0
+        | none => (Ω, acc)
+      else
+        let (Ω₁, acc₁) := alignValAtHoleSteps Ω_target fuel Ω acc (.step base .loanShr) v_in w_t
+        withNat ℓ_t fun ℓ_t' =>
+        withNat ℓ fun ℓ' =>
+        emitStep Ω₁ acc₁ (.substLoan ℓ_t' ℓ')
+    | _ =>
+      if !v.isLoanShr && v.canTakeImmBor && !base.isStepLoanShr &&
+         !base.insideSharedValue && !base.insideAbs && base.hasLLBCAddr &&
+         decide (base.UniqueAbsIn Ω) then
+        if Ω_target.abs.any (fun B => B.containsBorrowShrRes ℓ_t) then
+          let candLoan? := Ω_target.abs.findSome? fun B =>
+            if B.containsBorrowShrRes ℓ_t then
+              B.vals.findSome? fun w =>
+                match w with
+                | .loanShr ℓ_c _ => if ℓ_c != ℓ_t && !Ω.hasLoan ℓ_c then some ℓ_c else none
+                | _ => none
+            else none
+          withNat (candLoan?.getD (max Ω.nextLoan Ω_target.nextLoan)) fun ℓ_mid =>
+          let (Ω₁, acc₁) := emitStep Ω acc (.freshSharedLoan base ℓ_mid)
+          match Ω₁.lookup base with
+          | some (.loanShr ℓ' v') =>
+            if ℓ' == ℓ_mid then
+              alignValAtHoleSteps Ω_target fuel Ω₁ acc₁ base (.loanShr ℓ' v') (.loanShr ℓ_t w_t)
+            else (Ω₁, acc₁)
+          | _ => (Ω₁, acc₁)
+        else
+          let (Ω₁, acc₁) := alignValAtHoleSteps Ω_target fuel Ω acc base v w_t
+          withNat ℓ_t fun ℓ_t' =>
+          emitStep Ω₁ acc₁ (.freshSharedLoan base ℓ_t')
+      else (Ω, acc)
   | _, Ω, acc, _, _, _ => (Ω, acc)
 
 /-- Try running `step` on `Ω`, returning `some (step, Ω')` if it succeeds. -/
 def tryStep? (Ω : State) (step : StateRelStep) : Option (StateRelStep × State) :=
   (runStateRelStep? Ω step).map (fun Ω' => (step, Ω'))
+
+/-- Count total occurrences of `.borrowShr ℓ _` across top-level values of `absList`. -/
+private def countAbsBorrowShr (absList : List RegionAbs) (ℓ : Loan) : Nat :=
+  absList.foldl (fun acc A =>
+    acc + (A.vals.filter (fun w => match w with | .borrowShr ℓ' _ => ℓ' == ℓ | _ => Bool.false)).length) 0
 
 /-- Find one simplification or merge step for region abstractions in `Ω` relative to `Ω_target`. -/
 def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :=
@@ -1303,15 +1753,20 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :
         else none
       | none => none
   deconstructStep?.orElse fun _ =>
-  let nestedEndShrLoanStep? := Ω.allHoles.findSome? fun h =>
-    if h.insideAbs then
-      match Ω.lookup h with
-      | some (.loanShr ℓ _) =>
-        if !Ω.hasBorrowShrRes ℓ && (!Ω_target.hasLoanShr ℓ || Ω_target.hasBorrowShrRes ℓ) then
-          tryStep? Ω (.absEndSharedLoan h)
-        else none
-      | _ => none
-    else none
+  let nestedEndShrLoanStep? := Ω.abs.findSome? fun (A : RegionAbs) =>
+    (List.range A.vals.length).findSome? fun idx =>
+      match (A.vals[idx]? : Option Val) with
+      | some v =>
+        if v.allLoansShr.isEmpty then none
+        else
+          (valLoanShrHoles (.abs A.absId idx) v).findSome? fun h =>
+            match Ω.lookup h with
+            | some (.loanShr ℓ _) =>
+              if !Ω.hasBorrowShrRes ℓ && (!Ω_target.hasLoanShr ℓ || Ω_target.hasBorrowShrRes ℓ) then
+                tryStep? Ω (.absEndSharedLoan h)
+              else none
+            | _ => none
+      | none => none
   nestedEndShrLoanStep?.orElse fun _ =>
   let dedupShrBorStep? := Ω.abs.findSome? fun A =>
     A.vals.findSome? fun v =>
@@ -1357,10 +1812,79 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :
           | _ => none
   cancelStep?.orElse fun _ =>
   let clearEmptyStep? := Ω.abs.findSome? fun A =>
-    if A.vals.isEmpty && !(Ω_target.abs.any (fun B => B.absId == A.absId && B.vals.isEmpty)) then
+    if A.vals.isEmpty &&
+       !(Ω_target.abs.any (fun B => B.absId == A.absId && B.vals.isEmpty)) &&
+       !(!A.regions.isEmpty && Ω_target.abs.any (fun B => B.regions == A.regions) &&
+         (Ω.abs.filter (fun A' => A'.regions == A.regions)).length == 1) then
       tryStep? Ω (.clearAbs A.absId)
     else none
   clearEmptyStep?.orElse fun _ =>
+  let alignAbsLoanShrStep? := Ω.abs.findSome? fun (A : RegionAbs) =>
+    (List.range A.vals.length).findSome? fun idx =>
+      match (A.vals[idx]? : Option Val) with
+      | some (.loanShr ℓ w) =>
+        let matchSame? := Ω_target.abs.findSome? fun B =>
+          if B.regions == A.regions || A.regions.isEmpty then
+            match findLoanShrVal? ℓ B.vals with
+            | some w_t => if w != w_t then some w_t else none
+            | none => none
+          else none
+        match matchSame? with
+        | some (.sym σ_t τ_t) =>
+          if w.isPlainVal && (!w.isSym || !Ω.hasSym σ_t) then
+            withNat (if !Ω.hasSym σ_t then σ_t else max Ω.nextSym Ω_target.nextSym) fun σ =>
+            tryStep? Ω (.toSym (.step (.abs A.absId idx) .loanShr) σ τ_t)
+          else none
+        | some w_t =>
+          let steps := (alignValAtHoleSteps Ω_target 4 Ω [] (.step (.abs A.absId idx) .loanShr) w w_t).2
+          match steps with
+          | step :: _ => tryStep? Ω step
+          | [] => none
+        | none =>
+          if !Ω_target.hasLoan ℓ && Ω.validSubstLoanBool ℓ then
+            Ω_target.abs.findSome? fun B =>
+              if B.regions == A.regions && A.vals.any (fun v => B.vals.contains v) then
+                B.vals.findSome? fun v_t =>
+                  match v_t with
+                  | .loanShr ℓ_t _ =>
+                    if !Ω.hasLoan ℓ_t then
+                      withNat ℓ_t fun ℓ_t' =>
+                      withNat ℓ fun ℓ' =>
+                      tryStep? Ω (.substLoan ℓ_t' ℓ')
+                    else none
+                  | _ => none
+              else none
+          else none
+      | _ => none
+  alignAbsLoanShrStep?.orElse fun _ =>
+  let introMissingShrBorStep? := Ω_target.abs.findSome? fun B =>
+    B.vals.findSome? fun v_t =>
+      match v_t with
+      | .borrowShr ℓ _ =>
+        if countAbsBorrowShr Ω.abs ℓ < countAbsBorrowShr Ω_target.abs ℓ then
+          match Ω.findSharedLoanHole? ℓ with
+          | some h_loan =>
+            match Ω.lookup h_loan with
+            | some (.loanShr _ v_loan) =>
+              withNat (max Ω.nextSym Ω_target.nextSym) fun σ₀ =>
+              match synthSharedReborrowKeepFresh? Ω v_loan v_loan.stripLoansShr σ₀ [] with
+              | some (v_keep, v_fresh, _) =>
+                withNat (max Ω.nextLoan Ω_target.nextLoan) fun ℓ_fresh =>
+                withNat Ω.nextAbsId fun nextId =>
+                tryStep? Ω (.reborrowSharedBorrow h_loan ℓ_fresh v_keep v_fresh [] [] nextId [])
+              | none => none
+            | _ => none
+          | none => none
+        else none
+      | _ => none
+  introMissingShrBorStep?.orElse fun _ =>
+  let introMissingRegionAbsStep? := Ω_target.abs.findSome? fun B =>
+    if !B.regions.isEmpty && !(Ω.abs.any (fun A => A.regions == B.regions)) then
+      (tryStep? Ω (.pushEmptyAbs B.absId B.regions)).orElse fun _ =>
+        withNat Ω.nextAbsId fun nextId =>
+        tryStep? Ω (.pushEmptyAbs nextId B.regions)
+    else none
+  introMissingRegionAbsStep?.orElse fun _ =>
   let unionSameRegionStep? := Ω.abs.findSome? fun A₀ =>
     Ω.abs.findSome? fun A₁ =>
       if A₀.absId == A₁.absId then none
@@ -1380,16 +1904,6 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :
               tryStep? Ω (.mergeUnion A₀.absId A₁.absId nextId)
         | none => none
   unionSameRegionStep?.orElse fun _ =>
-  let renameIdStep? := Ω.abs.findSome? fun A =>
-    if (Ω_target.findAbs? A.absId).isSome then none
-    else
-      match Ω_target.abs.find? (fun B =>
-        !(Ω.findAbs? B.absId).isSome && A.regions == B.regions &&
-        A.vals.length == B.vals.length && (A.vals.diff B.vals).isEmpty && (B.vals.diff A.vals).isEmpty) with
-      | some B =>
-        tryStep? Ω (.pushEmptyAbs B.absId B.regions)
-      | none => none
-  renameIdStep?.orElse fun _ =>
   let permStep? := Ω.abs.findSome? fun A =>
     match Ω_target.findAbs? A.absId with
     | some B =>
@@ -1422,7 +1936,7 @@ def simplifyAbsSteps (Ω_target : State) : Nat → State → List StateRelStep �
       | none => (Ω, acc)
 
 /-- Automatically synthesize a sequence of `StateRelStep`s transforming `Ω₀` into `Ω_target`. -/
-def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 12) : List StateRelStep :=
+def solveStateRelSteps (Ω₀ Ω_target : State) (fuel : Nat := 16) : List StateRelStep :=
   let targetVars := Iris.Std.FiniteMap.toList (M := StateF) Ω_target.env
   let plainBotVars : List (Var × Ty) :=
     targetVars.filterMap fun (id, v_t) =>

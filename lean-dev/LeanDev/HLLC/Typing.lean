@@ -1,5 +1,4 @@
 import LeanDev.HLLC.Syntax
-import LeanDev.HLLC.Semantics
 import LeanDev.LLBC.Syntax
 
 namespace LeanDev.HLLC
@@ -110,6 +109,10 @@ mutual
         (hfind : prog.findFun? fn = some fd)
         (hargs : ArgsHaveType prog Γ args (fd.params.map Prod.snd)) :
         HasType prog Γ (.call fn args) fd.retTy
+
+    | magic {Γ : TyEnv} {op : MagicName} {τs : List Ty} {τ_ret : Ty} {args : List Expr}
+        (hargs : ArgsHaveType prog Γ args τs) :
+        HasType prog Γ (.magic op τ_ret args) τ_ret
 
     | loop {Γ : TyEnv} {e_init e_body : Expr} {x_acc : Var} {τ_acc τ_out : Ty}
         (hinit : HasType prog Γ e_init τ_acc)
@@ -294,6 +297,8 @@ theorem HasType.congr_ctx {prog : Prog} {Γ₁ Γ₂ : TyEnv} {e : Expr} {τ : T
     exact .app (HasType.congr_ctx hef h) (HasType.congr_ctx hea h)
   | .call hfind hargs =>
     exact .call hfind (ArgsHaveType.congr_ctx hargs h)
+  | .magic hargs =>
+    exact .magic (ArgsHaveType.congr_ctx hargs h)
   | .loop hinit hbody =>
     exact .loop (HasType.congr_ctx hinit h)
       (HasType.congr_ctx hbody (TyEnv.lookup?_cons_congr h _ _))
@@ -367,6 +372,7 @@ theorem HasType.subst_aux {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var} {τ_x : 
     · rename_i hy; exact HasType.subst_aux hbody (TyEnv.lookup?_cons_ne_none' hy hnone) hv
   | .app hef hea => exact .app (HasType.subst_aux hef hnone hv) (HasType.subst_aux hea hnone hv)
   | .call hfind hargs => exact .call hfind (ArgsHaveType.subst_aux hargs hnone hv)
+  | .magic hargs => exact .magic (ArgsHaveType.subst_aux hargs hnone hv)
   | .loop (x_acc := y) (τ_acc := τ_acc) hinit hbody =>
     dsimp [Expr.subst]; apply HasType.loop (HasType.subst_aux hinit hnone hv); split
     · rename_i hy; have heq := eq_of_beq hy; subst heq; exact HasType.subst_shadow hbody
@@ -496,6 +502,7 @@ def Expr.numNodes : Expr → Nat
   | .lam _ body => 1 + body.numNodes
   | .app ef ea => 1 + ef.numNodes + ea.numNodes
   | .call _ args => 1 + Expr.numNodesList args
+  | .magic _ _ args => 1 + Expr.numNodesList args
   | .loop e_init _ e_body => 1 + e_init.numNodes + e_body.numNodes
   | .panic => 1
 
@@ -563,6 +570,9 @@ theorem Expr.numNodes_subst (x : Var) (v : Val) (e : Expr) :
   | .call fn args =>
     dsimp [subst, numNodes]
     rw [numNodesList_subst x v args]
+  | .magic op τ args =>
+    dsimp [subst, numNodes]
+    rw [numNodesList_subst x v args]
   | .loop e_init x_acc e_body =>
     dsimp [subst, numNodes]
     rw [numNodes_subst x v e_init]
@@ -604,24 +614,5 @@ theorem Prog.findFun?_mem {prog : Prog} {fn : FunName} {fd : FunDecl}
     (h : prog.findFun? fn = some fd) : fd ∈ prog := by
   dsimp [findFun?] at h
   exact List.mem_of_find?_eq_some h
-
-/-! ## Evaluation Result Typing -/
-
-/-- Typing judgment on evaluation results `prog ⊢ res : τ`. -/
-inductive ResultHasType (prog : Prog) : Result → Ty → Prop where
-  | val {v : Val} {τ : Ty} (hv : ValHasType prog v τ) :
-      ResultHasType prog (.val v) τ
-  | panic (τ : Ty) :
-      ResultHasType prog .panic τ
-  | div (τ : Ty) :
-      ResultHasType prog .div τ
-
-theorem ResultHasType.val_inv {prog : Prog} {v : Val} {τ : Ty}
-    (h : ResultHasType prog (.val v) τ) : ValHasType prog v τ := by
-  cases h with
-  | val hv => exact hv
-
-/-! Type safety w.r.t. `StepEval` (`HLLC.type_safety`, `HLLC.stepEval_valHasType`) is derived from
-    the coinductive `wp` type-safety theorem in `LeanDev/HLLC/Iris/LogicalRelation.lean`. -/
 
 end LeanDev.HLLC

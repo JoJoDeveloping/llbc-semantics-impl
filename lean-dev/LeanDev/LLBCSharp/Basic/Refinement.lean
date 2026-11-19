@@ -929,8 +929,7 @@ inductive StateRelEnv : EnvState → EnvState → Prop where
       (hsym : ∀ σ, ¬ Ω.FreshSym σ → ∃ hv, ρ₀.lookup? (symVar σ) = some hv ∧ ρ₁.lookup? (symVar σ) = some hv)
       (habs : ∀ A ∈ Ω.abs, ∃ x₀ b₀ x₁ b₁,
         ρ₀.lookup? (backVar A.absId) = some (.lam x₀ b₀) ∧
-        ρ₁.lookup? (backVar A.absId) = some (.lam x₁ b₁) ∧
-        ClosureEquiv (.lam x₀ b₀) (.lam x₁ b₁))
+        ρ₁.lookup? (backVar A.absId) = some (.lam x₁ b₁))
       (hlive : ∀ id w, Ω id = some w → w.isBot = Bool.false →
         ∃ hv₀ hv₁, ρ₀.lookup? (identToHLLC id) = some hv₀ ∧
           ρ₁.lookup? (identToHLLC id) = some hv₁ ∧ ValLiveAgree w hv₀ hv₁)
@@ -1361,7 +1360,7 @@ theorem StateRelEnv.preserves_rhoWF {S₀ S₁ : EnvState}
   | envEquiv hsym habs _ htmp =>
     exact {
       sym_bound := fun σ hnot => by obtain ⟨hv, _, h₁⟩ := hsym σ hnot; exact ⟨hv, h₁⟩
-      abs_bound := fun A hA => by obtain ⟨_, _, x₁, b₁, _, h₁, _⟩ := habs A hA; exact ⟨x₁, b₁, h₁⟩
+      abs_bound := fun A hA => by obtain ⟨_, _, x₁, b₁, _, h₁⟩ := habs A hA; exact ⟨x₁, b₁, h₁⟩
       no_tmp := fun idx => by rw [← htmp idx]; exact hwf.no_tmp idx
     }
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ hwf)
@@ -1660,8 +1659,7 @@ inductive StateRelMEnv : Nat → EnvState → EnvState → Prop where
       (hsym : ∀ σ, ¬ Ω.FreshSym σ → ∃ hv, ρ₀.lookup? (symVar σ) = some hv ∧ ρ₁.lookup? (symVar σ) = some hv)
       (habs : ∀ A ∈ Ω.abs, ∃ x₀ b₀ x₁ b₁,
         ρ₀.lookup? (backVar A.absId) = some (.lam x₀ b₀) ∧
-        ρ₁.lookup? (backVar A.absId) = some (.lam x₁ b₁) ∧
-        ClosureEquiv (.lam x₀ b₀) (.lam x₁ b₁))
+        ρ₁.lookup? (backVar A.absId) = some (.lam x₁ b₁))
       (hlive : ∀ id w, Ω id = some w → w.isBot = Bool.false →
         ∃ hv₀ hv₁, ρ₀.lookup? (identToHLLC id) = some hv₀ ∧
           ρ₁.lookup? (identToHLLC id) = some hv₁ ∧ ValLiveAgree w hv₀ hv₁)

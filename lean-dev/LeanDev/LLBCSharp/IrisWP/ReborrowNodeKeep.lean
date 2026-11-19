@@ -113,7 +113,8 @@ theorem rblb_abs_conv {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : H
   · rw [← hadd_g]; iexact Hcomb
 
 /-- Abstraction node `loan^s ℓ₀ v ↦ loan^s ℓ₀ v_k` (template `rblg_abs_node`). -/
-theorem rblb_abs_node {E : CoPset} {prog_hllc : HLLC.Prog} {L : Loan → LLBC.Loan} {S : ShrCtx}
+theorem rblb_abs_node [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    {L : Loan → LLBC.Loan} {S : ShrCtx}
     {ρ : HLLCEnv} {FR FO : AbsId → FracMap} {ℓ₀ : Loan}
     {Ω Ω' Ω_s : State} {h : Hole} {v v_k v_f : Val} {a₀ : PL.Addr}
     {u_s : LLBC.Val} {hv_s : HLLC.Val} {splits : List (Loan × Loan)}
@@ -516,7 +517,8 @@ theorem rblb_entry_node {E : CoPset} (hsub : ↑LLBC.Iris.llbcN ⊆ E) {L : Loan
       iframe Hpt'; simp only [beq_self_eq_true, ↓reduceIte]; rw [hfb]; iexact Hv'
 
 /-- Stage 1 of Wave 3B (template `rblg_node_update`). `Gf` = requirements of the fully-moved `v_f` loans. -/
-theorem rblb_node_update {E : CoPset} (hsub : ↑LLBC.Iris.llbcN ⊆ E) {prog_hllc : HLLC.Prog}
+theorem rblb_node_update [HLLC.Iris.HasMagicSpecs GF] {E : CoPset}
+    (hsub : ↑LLBC.Iris.llbcN ⊆ E) {prog_hllc : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
     {uMap : Unnamed → Option LLBC.Unnamed} {bMap : Var → Option PL.BlockId}
     {FE LE : Ident → FracMap} {FR FO : AbsId → FracMap} {ℓ₀ : Loan}

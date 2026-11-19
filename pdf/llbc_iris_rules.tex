@@ -1,0 +1,1001 @@
+\documentclass[10pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=1.35cm]{geometry}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{stmaryrd}
+\usepackage{mathpartir}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+
+% ------------------------------------------------------------------------------
+% Color & Typography Macros (matching pdf/rules.tex)
+% ------------------------------------------------------------------------------
+\definecolor{kwcolor}{RGB}{0, 51, 153}
+\definecolor{valcolor}{RGB}{128, 0, 128}
+\definecolor{iriscolor}{RGB}{0, 102, 51}
+\definecolor{rulenamecolor}{RGB}{60, 60, 60}
+\definecolor{boxbg}{RGB}{245, 245, 245}
+
+\newcommand{\kw}[1]{\textcolor{kwcolor}{\mathsf{#1}}}
+\newcommand{\vkw}[1]{\textcolor{valcolor}{\mathsf{#1}}}
+\newcommand{\ikw}[1]{\textcolor{iriscolor}{\mathsf{#1}}}
+
+\newcommand{\bigsep}{\mathop{\raisebox{-0.15ex}{\scalebox{1.35}{$\ast$}}}}
+
+% Types and Projections
+\newcommand{\tbool}{\kw{bool}}
+\newcommand{\tint}{\kw{int}}
+\newcommand{\tunit}{\kw{unit}}
+\newcommand{\tmut}{\kw{mut}}
+\newcommand{\fst}{\kw{fst}}
+\newcommand{\snd}{\kw{snd}}
+\newcommand{\pleft}{\kw{left}}
+\newcommand{\pright}{\kw{right}}
+\newcommand{\cLeft}{\mathsf{Left}}
+\newcommand{\cRight}{\mathsf{Right}}
+
+% Operands, Rvalues, Statements
+\newcommand{\opmove}{\kw{move}}
+\newcommand{\opcopy}{\kw{copy}}
+\newcommand{\littrue}{\kw{true}}
+\newcommand{\litfalse}{\kw{false}}
+\newcommand{\litunit}{()}
+\newcommand{\rvreserved}{\kw{reserved}}
+\newcommand{\stif}{\kw{if}}
+\newcommand{\stthen}{\kw{then}}
+\newcommand{\stelse}{\kw{else}}
+\newcommand{\stmatch}{\kw{match}}
+\newcommand{\stwith}{\kw{with}}
+\newcommand{\stoutput}{\kw{output}}
+\newcommand{\streturn}{\kw{return}}
+\newcommand{\stpanic}{\kw{panic}}
+\newcommand{\stloop}{\kw{loop}}
+\newcommand{\stbreak}{\kw{break}}
+\newcommand{\stcontinue}{\kw{continue}}
+
+% Loans, Borrows, and Symbolic Values
+\newcommand{\loan}{\vkw{loan}}
+\newcommand{\loanm}{\vkw{loan}^m}
+\newcommand{\loans}{\vkw{loan}^s}
+\newcommand{\loansm}{\vkw{loan}^{s,m}}
+\newcommand{\borrow}{\vkw{borrow}}
+\newcommand{\borrowm}{\vkw{borrow}^m}
+\newcommand{\borrows}{\vkw{borrow}^s}
+\newcommand{\borrowr}{\vkw{borrow}^r}
+\newcommand{\borrowsr}{\vkw{borrow}^{s,r}}
+\newcommand{\vsym}{\vkw{sym}}
+\newcommand{\vign}{\vkw{ign}}
+
+% Iris & Program Logic Macros
+\newcommand{\sep}{\mathrel{*}}
+\newcommand{\wand}{\mathrel{-\!\!*}}
+\newcommand{\bupd}{\mathrel{\mid\!\equiv\!\Rightarrow}}
+\newcommand{\fupd}[1]{\mathrel{\Rrightarrow_{#1}}}
+\newcommand{\later}{\triangleright}
+\newcommand{\pers}{\Box}
+\newcommand{\pure}[1]{\ulcorner #1 \urcorner}
+\newcommand{\inv}[2]{\smash{\overline{#2}}^{\,#1}}
+\newcommand{\llbcInv}{\ikw{LLBCInv}}
+\newcommand{\llbcInvBody}{\ikw{LLBCInvBody}}
+\newcommand{\llbcN}{\mathcal{N}_{\mathsf{llbc}}}
+\newcommand{\WP}[3]{\ikw{WP}\;#1\;@#2\;\{{#3}\}}
+\newcommand{\TWP}[3]{\ikw{TWP}\;#1\;@#2\;[{#3}]}
+\newcommand{\HWP}[3]{\ikw{HLLC.wp}_{#1}[#2]\;#3}
+
+% Points-to & Ghost Tokens
+\newcommand{\ptcell}[1]{\mapsto_{\mathsf{cell}}^{#1}}
+\newcommand{\ptslice}[1]{\mapsto_{\mathsf{slice}}^{#1}}
+\newcommand{\ptsz}{\mapsto_{\mathsf{sz}}}
+\newcommand{\ptfn}{\mapsto_{\mathsf{fn}}}
+\newcommand{\ptllbc}[1]{\mapsto_{\mathsf{llbc}}^{#1}}
+\newcommand{\ptvar}[1]{\mapsto_{\mathsf{var}}^{#1}}
+\newcommand{\ptanon}[1]{\mapsto_{\mathsf{anon}}^{#1}}
+\newcommand{\ptshr}[1]{\mapsto_{\mathsf{shr}}^{#1}}
+\newcommand{\ptshrf}[1]{\mapsto_{\mathsf{shrf}}^{#1}}
+\newcommand{\ptaddr}{\mapsto_{\mathsf{addr}}}
+\newcommand{\ptllbcfn}{\mapsto_{\mathsf{llbc\_fn}}}
+
+% Runtime compilation brackets
+\newcommand{\rt}[2]{\llbracket #1 \rrbracket_{#2}}
+\newcommand{\Some}{\mathsf{Some}}
+\newcommand{\None}{\mathsf{None}}
+
+\newcommand{\jbox}[1]{%
+  \setlength{\fboxsep}{4pt}%
+  \fcolorbox{black!50}{boxbg}{\ensuremath{#1}}%
+}
+
+\renewcommand{\TirNameStyle}[1]{\textsc{\small\textcolor{rulenamecolor}{#1}}}
+
+\begin{document}
+
+\begin{center}
+  {\LARGE \textbf{Iris Soundness for LLBC, LLBC$^{\#}$, and HLLC by Compilation to PL}}\\[4pt]
+  {\normalsize Mechanized Rules in \texttt{LeanDev/LLBC/Iris/}, \texttt{LeanDev/LLBCSharp/IrisWP/}, and \texttt{LeanDev/Adequacy.lean} (\texttt{0 sorry}, \texttt{0 hooks})}
+\end{center}
+\vspace{0.15em}
+
+% ==============================================================================
+% PART I: LLBC.Iris
+% ==============================================================================
+\noindent{\large \textbf{Part I.\; Concrete \texttt{LLBC.Iris} Program Logic over \texttt{PL.Iris} (\texttt{LeanDev/LLBC/Iris/})}}
+\vspace{0.1em}
+
+% ==============================================================================
+% FIGURE 1: COMPILATION TO RUNTIME PL EXPRESSIONS & GHOST RESOURCES
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\small
+
+\begin{flushleft}
+\textbf{1. Runtime Translation $\rt{\cdot}{\gamma}$ under Variable-to-Block Environment $\gamma : \mathit{Var} \rightharpoonup \mathit{BlockId}$}
+\end{flushleft}
+\[
+\begin{array}{@{}r@{\;\triangleq\;}l@{\qquad}r@{\;\triangleq\;}l@{}}
+\rt{x : \tau}{\gamma} &
+  \begin{cases}
+    \vkw{val}\;[\vkw{ptr}(b, 0)] & \text{if } \gamma(x) = \Some(b) \\
+    \kw{var}\;x & \text{if } \gamma(x) = \None
+  \end{cases}
+&
+\rt{\opcopy\ p}{\gamma},\;\rt{\opmove\ p}{\gamma} & \kw{load}\;\rt{p}{\gamma}\;|\tau_p| \\
+\rt{p.f}{\gamma} & \kw{proj}\;\rt{p}{\gamma}\;\mathsf{offset}(\tau_p, f)
+&
+\rt{\mathord{\&}\tmut\ p}{\gamma},\;\rt{\mathord{\&}p}{\gamma},\;\rt{\mathord{\&}\rvreserved\ p}{\gamma} & \kw{proj}\;\rt{p}{\gamma}\;0 \\
+\rt{*p}{\gamma} & \kw{load}\;\rt{p}{\gamma}\;1
+&
+\rt{p \coloneqq rv}{\gamma} & \kw{store}\;\rt{p}{\gamma}\;\rt{rv}{\gamma} \\
+\rt{\stmatch\ p\ (s_0, s_1)}{\gamma} &
+  \kw{ite}\;(\kw{load}\;\rt{p}{\gamma}\;1)\;\rt{s_1}{\gamma}\;\rt{s_0}{\gamma}
+&
+\rt{p \coloneqq f(\vec{op})}{\gamma} & \kw{store}\;\rt{p}{\gamma}\;(\kw{call}\;f\;\rt{\vec{op}}{\gamma})
+\end{array}
+\]
+
+\vspace{0.25em}
+\begin{flushleft}
+\textbf{2. Runtime Locations ($\mathit{RtLoc}$), Ghost State Maps, and Detached Fractional Shared-Loan Tokens}
+\end{flushleft}
+\[
+\begin{array}{@{}r@{\;\;}l@{}}
+\text{Runtime locations:} &
+  \mathit{loc} \in \mathit{RtLoc} ::= \mathsf{blk}(b) \mid \mathsf{anon}(\_u),
+  \qquad \mathrm{addr}?(\mathsf{blk}(b)) = \Some(b, 0),\;\; \mathrm{addr}?(\mathsf{anon}(\_u)) = \None \\[2pt]
+\text{Authoritative maps:} &
+  \Omega : \mathit{RtLoc} \rightharpoonup_{\mathrm{fin}} \mathit{Val},
+  \qquad m_{\mathsf{addr}} : \mathit{Loan} \rightharpoonup_{\mathrm{fin}} \mathit{Addr}
+  \quad (\text{the only two ghost maps in } \ikw{LLBCGS}) \\[2pt]
+\text{Location points-to:} &
+  \mathit{loc} \ptllbc{dq} v \;\triangleq\; \gamma_{\mathsf{loc}} \hookrightarrow_{\bigcirc}[\mathit{loc}]^{dq} v,
+  \qquad b \ptvar{dq} v \;\triangleq\; \mathsf{blk}(b) \ptllbc{dq} v,\;\;
+  \_u \ptanon{dq} v \;\triangleq\; \mathsf{anon}(\_u) \ptllbc{dq} v \\[2pt]
+\text{Loan target address:} &
+  \ell \ptaddr a \;\triangleq\; \gamma_{\mathsf{addr}} \hookrightarrow_{\bigcirc}[\ell]^{\Box} a,
+  \qquad \ikw{ownAddrMap}(m_{\mathsf{addr}}) \;\triangleq\; (\gamma_{\mathsf{addr}} \hookrightarrow_{\bullet} m_{\mathsf{addr}}) \sep \bigsep_{(\ell,a)\in m_{\mathsf{addr}}} (\ell \ptaddr a) \\[2pt]
+\text{Detached shared loan:} &
+  \ell \ptshr{q} v \;\triangleq\; \exists a,\; (\ell \ptaddr a) \sep \ikw{shrValCells}_q(a, v)\;\;
+  \bigl(q \in \mathbb{Q}_+,\; \ell \ptshr{} v \equiv \ell \ptshr{1} v;\;
+  \text{fractional in } q\bigr) \\[2pt]
+\text{Program table:} &
+  f \ptllbcfn \mathit{fd} \;\triangleq\; f \ptfn \mathsf{compileFunDecl}(\mathit{fd}),
+  \qquad \ikw{ownLLBCProg}(\mathit{prog}) \;\triangleq\; \bigsep_{(f,\mathit{fd}) \in \mathit{prog}} (f \ptllbcfn \mathit{fd})
+\end{array}
+\]
+
+\vspace{0.25em}
+\begin{flushleft}
+\textbf{3. Persistent Hole-Address Witnesses ($\ikw{HasHoleAddr}$, $\ikw{HasShrHoleAddr}$) and Value Concretization ($\ikw{HasValConcretizes}$)}
+\end{flushleft}
+\[
+\begin{array}{@{}r@{\;\triangleq\;}l@{}}
+\ikw{HasHoleAddr}(\mathit{loc}, v, \mathsf{here}, a) &
+  \pure{\mathrm{addr}?(\mathit{loc}) = \Some(a)},
+  \qquad \ikw{HasShrHoleAddr}(a_r, v_r, \mathsf{here}, a) \;\triangleq\; \pure{a = a_r} \\[1pt]
+\ikw{HasHoleAddr}(\mathit{loc}, v, \mathit{vh}.\{\fst,\loans\}, a) &
+  \ikw{HasHoleAddr}(\mathit{loc}, v, \mathit{vh}, a)
+  \quad (\text{and } \ikw{HasShrHoleAddr} \text{ steps analogously on } (a_r, v_r)) \\[1pt]
+\ikw{HasHoleAddr}(\mathit{loc}, v, \mathit{vh}.\snd, a) &
+  \exists a_0,\; \ikw{HasHoleAddr}(\mathit{loc}, v, \mathit{vh}, a_0) \sep \pure{a = a_0 + |v_0|}
+  \quad (a = a_0 + 1 \text{ at } \mathit{vh}.\{\pleft,\pright\}) \\[1pt]
+\ikw{HasHoleAddr}(\mathit{loc}, v, \mathit{vh}.\borrowm, a) &
+  \ell \ptaddr a \;\; (\text{when } v(\mathit{vh}) = \Some(\borrowm\;\ell\;u)) \\[1pt]
+\ikw{HasValConcretizes}(\borrowsr\;\ell, \mathit{vs}) &
+  \exists a,\; \pure{\mathit{vs} = [\vkw{ptr}\;a]} \sep (\ell \ptaddr a)
+  \quad (\text{and inductively for } \vkw{lit}, \bot, (\cdot,\cdot), \cLeft/\cRight, \borrowm)
+\end{array}
+\]
+\caption{Runtime compilation $\rt{\cdot}{\gamma}$, ghost state, detached fractional shared-loan tokens $\ell \ptshr{q} v$, and persistent witnesses.}
+\label{fig:resources}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 2: SEPARATING CELL OWNERSHIP & THE BIG INVARIANT (LLBCInv)
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\small
+
+\begin{flushleft}
+\textbf{1. Owned Physical Cells ($\ikw{valCells}_\alpha(a, v)$, for $\alpha \equiv \mathsf{addrof}$) vs.\ Detached Fractional Shared Cells ($\ikw{shrValCells}_q(a, v)$)}
+\end{flushleft}
+\[
+\begin{array}{@{}r@{\;\triangleq\;}l@{\;\;}r@{\;\triangleq\;}l@{}}
+\ikw{valCells}_\alpha(a, \vkw{lit}\;l) & a \ptcell{1} \vkw{lit}(\mathsf{compile}(l))
+&
+\ikw{shrValCells}_q(a, \vkw{lit}\;l) & a \ptcell{q} \vkw{lit}(\mathsf{compile}(l)) \\[2pt]
+\ikw{valCells}_\alpha(a, \bot_\tau) & \exists \mathit{vs},\; \pure{|\mathit{vs}| = |\tau|} \sep (a \ptslice{1} \mathit{vs})
+&
+\ikw{shrValCells}_q(a, \bot_\tau) & \exists \mathit{vs},\; \pure{|\mathit{vs}| = |\tau|} \sep (a \ptslice{q} \mathit{vs}) \\[2pt]
+\ikw{valCells}_\alpha(a, (v_0, v_1)) &
+  \ikw{valCells}_\alpha(a, v_0)
+&
+\ikw{shrValCells}_q(a, (v_0, v_1)) &
+  \ikw{shrValCells}_q(a, v_0) \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \sep \ikw{valCells}_\alpha(a + |v_0|, v_1)
+&
+\multicolumn{1}{r@{\;\;\;\;}}{} & \quad \sep \ikw{shrValCells}_q(a + |v_0|, v_1) \\[2pt]
+\ikw{valCells}_\alpha(a, \cLeft_{\tau_1}\;v) &
+  (a \ptcell{1} \vkw{false}) \sep \ikw{pad}_1(a, v, \tau_1)
+&
+\ikw{shrValCells}_q(a, \cLeft_{\tau_1}\;v) &
+  (a \ptcell{q} \vkw{false}) \sep \ikw{pad}_q(a, v, \tau_1) \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \sep \ikw{valCells}_\alpha(a + 1, v)
+&
+\multicolumn{1}{r@{\;\;\;\;}}{} & \quad \sep \ikw{shrValCells}_q(a + 1, v) \\[2pt]
+\ikw{valCells}_\alpha(a, \loansm\;\ell\;\cdots) &
+  \pure{\alpha(\ell) = a}\;\;\text{(\textbf{0 cells} in $\llbcInv$!)}
+&
+\ikw{shrValCells}_q(a, \loansm\;\ell\;\cdots) &
+  \ell \ptaddr a \\[2pt]
+\ikw{valCells}_\alpha(a, \borrowm\;\ell\;v) &
+  (a \ptcell{1} \vkw{ptr}(\alpha(\ell)))
+&
+\ikw{shrValCells}_q(a, \borrowm\;\ell\;v) &
+  \exists a',\; (\ell \ptaddr a') \sep (a \ptcell{q} \vkw{ptr}\;a') \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \sep \ikw{valCells}_\alpha(\alpha(\ell), v)
+&
+\multicolumn{1}{r@{\;\;\;\;}}{} & \quad \sep \ikw{shrValCells}_q(a', v) \\[2pt]
+\ikw{valCells}_\alpha(a, \borrowsr\;\ell) &
+  a \ptcell{1} \vkw{ptr}(\alpha(\ell))
+&
+\ikw{shrValCells}_q(a, \borrowsr\;\ell) &
+  \exists a',\; (\ell \ptaddr a') \sep (a \ptcell{q} \vkw{ptr}\;a')
+\end{array}
+\]
+\begin{flushleft}\footnotesize
+where $\ikw{pad}_q(a, v, \tau) \triangleq \exists \mathit{pad},\; \pure{|\mathit{pad}| = |\tau| - |v|} \sep (a + 1 + |v| \ptslice{q} \mathit{pad})$ (and symmetrically for $\cRight_{\tau_0}\;v$ with tag $\vkw{true}$); for $\mathit{loc} = \mathsf{anon}(\_u)$ ($a = \None$), $\ikw{valCellsNoAddr}_\alpha(v)$ owns $\ikw{valCells}_\alpha(\alpha(\ell), w)$ at each outer $\borrowm\;\ell\;w$, $\mathsf{True}$ at $\vkw{lit}/\bot/\borrowsr$, and $\mathsf{False}$ at $\loansm$.
+\end{flushleft}
+
+\vspace{0.25em}
+\begin{flushleft}
+\textbf{2. Hole Focusing Outside Shared Loans and The Big Invariant ($\llbcInv \triangleq \inv{\llbcN}{\llbcInvBody}$)}
+\end{flushleft}
+\[
+\begin{aligned}
+&\textbf{Hole Focusing:}\;\;
+  \text{for } v_{\mathsf{root}}(\mathit{vh}) = \Some(u),\;\; \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false},\;\; a_u = \mathsf{valHoleAddr}?_\alpha(v_{\mathsf{root}}, a_{\mathsf{root}}, \mathit{vh}), \\[-1pt]
+&\quad \ikw{valCellsOpt}_\alpha(a_{\mathsf{root}}, v_{\mathsf{root}}) \;\vdash\;
+  \ikw{valCellsOpt}_\alpha(a_u, u) \;\sep \\[-1pt]
+&\qquad \bigl(\forall w, v'_{\mathsf{root}},\; \pure{|w| = |u| \land v_{\mathsf{root}}[\mathit{vh} \leftarrow w] = \Some(v'_{\mathsf{root}})} \wand
+    \ikw{valCellsOpt}_\alpha(a_u, w) \wand \ikw{valCellsOpt}_\alpha(a_{\mathsf{root}}, v'_{\mathsf{root}})\bigr) \\[3pt]
+&\ikw{locCells}_\alpha(\mathit{loc}, v) \;\triangleq\;
+  \ikw{locSizeTok}(\mathit{loc}, |v|) \sep \ikw{valCellsOpt}_\alpha(\mathrm{addr}?(\mathit{loc}), v),
+  \qquad
+  \ikw{ownStateCells}_\alpha(\Omega) \;\triangleq\;
+  \bigsep_{(\mathit{loc}, v) \in \Omega} \ikw{locCells}_\alpha(\mathit{loc}, v) \\[2pt]
+&\mathsf{LLBCInvWF}(\Omega, m_{\mathsf{addr}}, \alpha) \;\triangleq\;
+  \bigl(\forall (\mathit{loc}, v) \in \Omega,\; \mathsf{isLLBC}(v)\bigr) \;\land\;
+  \bigl(\forall (\ell, a) \in m_{\mathsf{addr}},\; \alpha(\ell) = a\bigr) \\[2pt]
+&\llbcInvBody \;\triangleq\;
+  \exists \Omega, m_{\mathsf{addr}}, \alpha,\;
+  \pure{\mathsf{LLBCInvWF}(\Omega, m_{\mathsf{addr}}, \alpha)} \sep
+  (\gamma_{\mathsf{loc}} \hookrightarrow_{\bullet} \Omega) \sep
+  \ikw{ownAddrMap}(m_{\mathsf{addr}}) \sep
+  \ikw{ownStateCells}_\alpha(\Omega)
+\end{aligned}
+\]
+\caption{Physical cell ownership ($\loans\;\ell\;v$ holds 0 cells inside $\llbcInv$; its cells live in detached $\ell \ptshr{q} v$) and $\llbcInv$.}
+\label{fig:invariant}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 3: GHOST UPDATES ON LLBCInv (REORGS, BORROWS, IN-LOAN UPDATES, FRAMES)
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\small
+
+\begin{flushleft}
+\textbf{1. State Reorganizations as Local Ghost Updates ($\fupd{E}$, where $\llbcN \subseteq E$ and $\mathsf{insideSharedValue}(\mathit{vh}_*) = \mathsf{false}$)}\hfill
+\jbox{\llbcInv \sep P \fupd{E} Q}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[Reorg-End-MutBorrow]{
+  v_{\mathrm{loan}}(\mathit{vh}_{\mathrm{loan}}) = \Some(\loanm\;\ell\;\tau) \\
+  v_{\mathrm{bor}}(\mathit{vh}_{\mathrm{bor}}) = \Some(\borrowm\;\ell\;v) \\\\
+  v_{\mathrm{loan}}[\mathit{vh}_{\mathrm{loan}} \leftarrow v] = \Some(v'_{\mathrm{loan}}) \\
+  v_{\mathrm{bor}}[\mathit{vh}_{\mathrm{bor}} \leftarrow \bot_{\tau_{\mathrm{bor}}}] = \Some(v'_{\mathrm{bor}}) \\
+  |v| = |\tau| \\
+  |\tau_{\mathrm{bor}}| = 1
+}{
+  \llbcInv \sep (\mathit{loc}_{\mathrm{loan}} \ptllbc{} v_{\mathrm{loan}}) \sep (\mathit{loc}_{\mathrm{bor}} \ptllbc{} v_{\mathrm{bor}})
+  \;\fupd{E}\;
+  (\mathit{loc}_{\mathrm{loan}} \ptllbc{} v'_{\mathrm{loan}}) \sep (\mathit{loc}_{\mathrm{bor}} \ptllbc{} v'_{\mathrm{bor}})
+}
+
+\inferrule[Reorg-End-SharedReservedBorrow]{
+  v_{\mathrm{bor}}(\mathit{vh}_{\mathrm{bor}}) = \Some(\borrowsr\;\ell) \\
+  v_{\mathrm{bor}}[\mathit{vh}_{\mathrm{bor}} \leftarrow \bot_{\tau_{\mathrm{bor}}}] = \Some(v'_{\mathrm{bor}}) \\
+  |\tau_{\mathrm{bor}}| = 1
+}{
+  \llbcInv \sep (\mathit{loc}_{\mathrm{bor}} \ptllbc{} v_{\mathrm{bor}})
+  \;\fupd{E}\;
+  (\mathit{loc}_{\mathrm{bor}} \ptllbc{} v'_{\mathrm{bor}})
+}
+
+\inferrule[Reorg-End-SharedLoan]{
+  v_{\mathit{loc}}(\mathit{vh}) = \Some(\loans\;\ell\;v) \\
+  v_{\mathit{loc}}[\mathit{vh} \leftarrow v] = \Some(v'_{\mathit{loc}})
+}{
+  \llbcInv \sep (\mathit{loc} \ptllbc{} v_{\mathit{loc}}) \sep (\ell \ptshr{} v)
+  \;\fupd{E}\;
+  (\mathit{loc} \ptllbc{} v'_{\mathit{loc}})
+}
+
+\inferrule[Reorg-Activate-Reserved]{
+  v_{\mathrm{loan}}(\mathit{vh}_{\mathrm{loan}}) = \Some(\loans\;\ell\;v) \\
+  v_{\mathrm{bor}}(\mathit{vh}_{\mathrm{bor}}) = \Some(\borrowr\;\ell) \\\\
+  v_{\mathrm{loan}}[\mathit{vh}_{\mathrm{loan}} \leftarrow \loanm\;\ell\;\tau] = \Some(v'_{\mathrm{loan}}) \\
+  v_{\mathrm{bor}}[\mathit{vh}_{\mathrm{bor}} \leftarrow \borrowm\;\ell\;v] = \Some(v'_{\mathrm{bor}}) \\
+  |v| = |\tau|
+}{
+  \llbcInv \sep (\mathit{loc}_{\mathrm{loan}} \ptllbc{} v_{\mathrm{loan}}) \sep (\mathit{loc}_{\mathrm{bor}} \ptllbc{} v_{\mathrm{bor}}) \sep (\ell \ptshr{} v)
+  \;\fupd{E}\;
+  (\mathit{loc}_{\mathrm{loan}} \ptllbc{} v'_{\mathrm{loan}}) \sep (\mathit{loc}_{\mathrm{bor}} \ptllbc{} v'_{\mathrm{bor}})
+}
+\end{mathpar}
+\begin{flushleft}\footnotesize
+(Single-location variants \textsc{Reorg-End-MutBorrow-Same} and \textsc{Reorg-Activate-Reserved-Same} hold when $\mathit{loc}_{\mathrm{loan}} = \mathit{loc}_{\mathrm{bor}}$ and $\mathit{vh}_{\mathrm{loan}} \perp \mathit{vh}_{\mathrm{bor}}$.)
+\end{flushleft}
+
+\vspace{0.25em}
+\begin{flushleft}
+\textbf{2. Borrow Creation, 0-Cell In-Loan Updates, and Call-Frame Block Registration Ghost Updates}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[Ghost-MutBorrow]{
+  v_{\mathit{loc}}(\mathit{vh}) = \Some(u) \\
+  |u| = |\tau| \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep \ikw{HasHoleAddr}(\mathit{loc}, v_{\mathit{loc}}, \mathit{vh}, a) \sep (\mathit{loc} \ptllbc{} v_{\mathit{loc}}) \;\fupd{E}\;
+   \exists \ell, \_u, v'_{\mathit{loc}},\;
+   \pure{v_{\mathit{loc}}[\mathit{vh} \leftarrow \loanm\;\ell\;\tau] = \Some(v'_{\mathit{loc}})} \sep \\
+  &\quad (\mathit{loc} \ptllbc{} v'_{\mathit{loc}}) \sep (\_u \ptanon{} \borrowm\;\ell\;u)
+   \sep (\ell \ptaddr a) \sep
+   \ikw{HasValConcretizes}(\borrowm\;\ell\;u, [\vkw{ptr}\;a])
+  \end{aligned}}
+}
+
+\inferrule[Ghost-SharedReservedBorrow]{
+  v_{\mathit{loc}}(\mathit{vh}) = \Some(u) \\
+  v_{\mathrm{b}}(\ell) \in \{\borrows\;\ell, \borrowr\;\ell\} \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep \ikw{HasHoleAddr}(\mathit{loc}, v_{\mathit{loc}}, \mathit{vh}, a) \sep (\mathit{loc} \ptllbc{} v_{\mathit{loc}}) \;\fupd{E}\;
+   \exists \ell, \_u, v'_{\mathit{loc}},\;
+   \pure{v_{\mathit{loc}}[\mathit{vh} \leftarrow \loans\;\ell\;u] = \Some(v'_{\mathit{loc}})} \sep \\
+  &\quad (\mathit{loc} \ptllbc{} v'_{\mathit{loc}}) \sep (\ell \ptshr{} u) \sep (\_u \ptanon{} v_{\mathrm{b}}(\ell))
+   \sep (\ell \ptaddr a) \sep
+   \ikw{HasValConcretizes}(v_{\mathrm{b}}(\ell), [\vkw{ptr}\;a])
+  \end{aligned}}
+}
+
+\inferrule[Ghost-SharedReservedBorrow-Reuse]{
+  v_{\mathit{loc}}(\mathit{vh}) = \Some(\loans\;\ell\;u_0) \\
+  v_{\mathrm{b}}(\ell) \in \{\borrows\;\ell, \borrowr\;\ell\} \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep \ikw{HasHoleAddr}(\mathit{loc}, v_{\mathit{loc}}, \mathit{vh}, a) \sep (\mathit{loc} \ptllbc{dq} v_{\mathit{loc}}) \;\fupd{E}\; \\
+  &\quad \exists \_u,\; (\mathit{loc} \ptllbc{dq} v_{\mathit{loc}}) \sep (\_u \ptanon{} v_{\mathrm{b}}(\ell)) \sep (\ell \ptaddr a) \sep \ikw{HasValConcretizes}(v_{\mathrm{b}}(\ell), [\vkw{ptr}\;a])
+  \end{aligned}}
+}
+
+\inferrule[Ghost-Update-Inside-LoanShr]{
+  v_{\mathit{loc}}(\mathit{vh}) = \Some(\loans\;\ell\;v) \\
+  v_{\mathit{loc}}[\mathit{vh} \leftarrow \loans\;\ell\;v'] = \Some(v'_{\mathit{loc}}) \\
+  \mathsf{isLLBC}(v') \\
+  |v'| = |v| \\
+  (\text{arbitrary } \mathit{vh}, \text{ even inside outer } \loans!)
+}{
+  \llbcInv \sep (\mathit{loc} \ptllbc{} v_{\mathit{loc}})
+  \;\fupd{E}\;
+  (\mathit{loc} \ptllbc{} v'_{\mathit{loc}})
+}
+
+\inferrule[Ghost-Reg-Block-Anon]{
+  \mathsf{hasOuterLoan}(v) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep \ikw{HasValConcretizes}(v, \mathit{vs}) \sep (b \ptsz |\mathit{vs}|) \sep ((b, 0) \ptslice{1} \mathit{vs}) \sep (\_u \ptanon{} v) \\
+  &\quad \fupd{E}\; (b \ptvar{} v) \sep (\_u \ptanon{} \bot_{\tau_v})
+  \end{aligned}}
+}
+
+\inferrule[Ghost-Unreg-Block]{
+  \mathsf{hasOuterLoan}(v) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep (b \ptvar{} v) \;\fupd{E}\;
+  \exists \mathit{vs}, \_u,\;
+  \pure{|\mathit{vs}| = |v|} \sep \ikw{HasValConcretizes}(v, \mathit{vs}) \sep \\
+  &\quad (b \ptsz |v|) \sep ((b, 0) \ptslice{1} \mathit{vs}) \sep (\_u \ptanon{} v)
+  \end{aligned}}
+}
+\end{mathpar}
+\caption{Ghost updates proved on $\llbcInv$ (\texttt{LLBC/Iris/Reorg.lean} and \texttt{LLBC/Iris/WeakestPre.lean}).}
+\label{fig:ghost-updates}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 4: WEAKEST PRECONDITION RULES FOR OWNED & SHARED PLACES / OPERANDS / RVALUES
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\small
+
+\begin{flushleft}
+\textbf{1. Owned \& Fractional Shared-Loan Places $\rt{p}{\gamma}$}\hfill
+\jbox{\WP{\rt{p}{\gamma}}{s; E}{w,\; \Phi(w)}}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[WP-Place-Var]{
+  \gamma(x) = \Some(b)
+}{
+  \Phi(\vkw{val}\;[\vkw{ptr}(b, 0)]) \;\vdash\; \WP{\rt{x : \tau}{\gamma}}{s; E}{\Phi}
+}
+
+\inferrule[WP-Place-Proj]{
+}{
+  \WP{\rt{p}{\gamma}}{s; E}{w,\; \pure{w = \vkw{val}\;[\vkw{ptr}\;a]} \sep \later \Phi(\vkw{val}\;[\vkw{ptr}(a + \mathsf{offset}(\tau_p, f))])}
+  \;\vdash\;
+  \WP{\rt{p.f}{\gamma}}{s; E}{\Phi}
+}
+
+\inferrule[WP-Place-Deref]{
+  \llbcN \subseteq E \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false} \\
+  v_{\mathit{loc}}(\mathit{vh}) \in \{\Some(\borrowm\;\ell\;v),\; \Some(\borrows\;\ell)\}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep \ikw{HasHoleAddr}(\mathit{loc}, v_{\mathit{loc}}, \mathit{vh}, a) \sep (\mathit{loc} \ptllbc{dq} v_{\mathit{loc}}) \sep \\
+  &\WP{\rt{p}{\gamma}}{s; E}{w,\; \pure{w = \vkw{val}\;[\vkw{ptr}\;a]} \sep
+    \later \forall a',\; (\mathit{loc} \ptllbc{dq} v_{\mathit{loc}}) \wand (\ell \ptaddr a') \wand \Phi(\vkw{val}\;[\vkw{ptr}\;a'])}
+  \;\vdash\;
+  \WP{\rt{*p}{\gamma}}{s; E}{\Phi}
+  \end{aligned}}
+}
+
+\inferrule[WP-Shr-Place-Deref]{
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false} \\
+  v_r(\mathit{vh}) \in \{\Some(\borrowm\;\ell\;v),\; \Some(\borrows\;\ell)\}
+}{
+  {\begin{aligned}
+  &(\ell_r \ptaddr a_r) \sep \ikw{HasShrHoleAddr}(a_r, v_r, \mathit{vh}, a) \sep (\ell_r \ptshr{q} v_r) \sep \\
+  &\WP{\rt{p}{\gamma}}{s; E}{w,\; \pure{w = \vkw{val}\;[\vkw{ptr}\;a]} \sep
+    \later \forall a',\; (\ell_r \ptshr{q} v_r) \wand (\ell \ptaddr a') \wand \Phi(\vkw{val}\;[\vkw{ptr}\;a'])}
+  \;\vdash\;
+  \WP{\rt{*p}{\gamma}}{s; E}{\Phi}
+  \end{aligned}}
+}
+\end{mathpar}
+
+\vspace{0.25em}
+\begin{flushleft}
+\textbf{2. Owned \& Fractional Shared-Loan Operands $\rt{op}{\gamma}$ and Rvalues $\rt{rv}{\gamma}$}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[WP-Op-Copy]{
+  \llbcN \subseteq E \\
+  v_{\mathit{loc}}(\mathit{vh}) = \Some(u) \\
+  \mathsf{CopyVal}(u, u') \\
+  |u| = |\tau_p| \\
+  \mathsf{hasNoLoanShr}(u) \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep \ikw{HasHoleAddr}(\mathit{loc}, v_{\mathit{loc}}, \mathit{vh}, a) \sep (\mathit{loc} \ptllbc{dq} v_{\mathit{loc}}) \sep \\
+  &\ikw{WP}\;\rt{p}{\gamma}\;@s; E\;\bigl\{\, w,\; \pure{w = \vkw{val}\;[\vkw{ptr}\;a]} \sep
+    \later \forall \mathit{vs},\; \pure{|\mathit{vs}| = |\tau_p|} \wand (\mathit{loc} \ptllbc{dq} v_{\mathit{loc}}) \wand
+      \ikw{HasValConcretizes}(u', \mathit{vs}) \wand \Phi(\vkw{val}\;\mathit{vs}) \,\bigr\} \\
+  &\quad \vdash\; \WP{\rt{\opcopy\ p}{\gamma}}{s; E}{\Phi}
+  \end{aligned}}
+}
+
+\inferrule[WP-Shr-Op-Copy]{
+  v_r(\mathit{vh}) = \Some(u) \\
+  \mathsf{CopyVal}(u, u') \\
+  |u| = |\tau_p| \\
+  \mathsf{hasNoLoanShr}(u) \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &(\ell \ptaddr a_r) \sep \ikw{HasShrHoleAddr}(a_r, v_r, \mathit{vh}, a) \sep (\ell \ptshr{q} v_r) \sep \\
+  &\ikw{WP}\;\rt{p}{\gamma}\;@s; E\;\bigl\{\, w,\; \pure{w = \vkw{val}\;[\vkw{ptr}\;a]} \sep
+    \later \forall \mathit{vs},\; \pure{|\mathit{vs}| = |\tau_p|} \wand (\ell \ptshr{q} v_r) \wand
+      \ikw{HasValConcretizes}(u', \mathit{vs}) \wand \Phi(\vkw{val}\;\mathit{vs}) \,\bigr\} \\
+  &\quad \vdash\; \WP{\rt{\opcopy\ p}{\gamma}}{s; E}{\Phi}
+  \end{aligned}}
+}
+
+\inferrule[WP-Op-Move]{
+  \llbcN \subseteq E \\
+  v_{\mathit{loc}}(\mathit{vh}) = \Some(u) \\
+  \mathsf{hasOuterLoan}(u) = \mathsf{false} \\
+  v_{\mathit{loc}}[\mathit{vh} \leftarrow \bot_{\tau_p}] = \Some(v'_{\mathit{loc}}) \\
+  |u| = |\tau_p| \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep \ikw{HasHoleAddr}(\mathit{loc}, v_{\mathit{loc}}, \mathit{vh}, a) \sep (\mathit{loc} \ptllbc{} v_{\mathit{loc}}) \sep \\
+  &\ikw{WP}\;\rt{p}{\gamma}\;@s; E\;\bigl\{\, w,\; \pure{w = \vkw{val}\;[\vkw{ptr}\;a]} \sep
+    \later \forall \mathit{vs}, \_u,\; \pure{|\mathit{vs}| = |\tau_p|} \wand
+      (\mathit{loc} \ptllbc{} v'_{\mathit{loc}}) \wand (\_u \ptanon{} u) \wand \\
+  &\quad \ikw{HasValConcretizes}(u, \mathit{vs}) \wand \Phi(\vkw{val}\;\mathit{vs}) \,\bigr\}
+  \;\vdash\;
+  \WP{\rt{\opmove\ p}{\gamma}}{s; E}{\Phi}
+  \end{aligned}}
+}
+
+\inferrule[WP-Rval-SharedBorrow]{
+  \llbcN \subseteq E \\
+  v_{\mathit{loc}}(\mathit{vh}) = \Some(u) \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep \ikw{HasHoleAddr}(\mathit{loc}, v_{\mathit{loc}}, \mathit{vh}, a) \sep (\mathit{loc} \ptllbc{} v_{\mathit{loc}}) \sep \\
+  &\ikw{WP}\;\rt{p}{\gamma}\;@s; E\;\bigl\{\, w,\; \pure{w = \vkw{val}\;[\vkw{ptr}\;a]} \sep
+    \later \forall \ell, \_u, v'_{\mathit{loc}},\;
+      \pure{v_{\mathit{loc}}[\mathit{vh} \leftarrow \loans\;\ell\;u] = \Some(v'_{\mathit{loc}})} \wand \\
+  &\quad (\mathit{loc} \ptllbc{} v'_{\mathit{loc}}) \wand (\ell \ptshr{} u) \wand (\_u \ptanon{} \borrows\;\ell) \wand
+      (\ell \ptaddr a) \wand \ikw{HasValConcretizes}(\borrows\;\ell, [\vkw{ptr}\;a]) \wand \Phi(\vkw{val}\;[\vkw{ptr}\;a]) \,\bigr\} \\
+  &\quad \vdash\; \WP{\rt{\mathord{\&}p}{\gamma}}{s; E}{\Phi}
+  \end{aligned}}
+}
+\end{mathpar}
+\caption{\texttt{LLBC.Iris} $\ikw{WP}$ rules for owned and shared places, operands, and rvalues (analogous $\ikw{TWP}$ rules hold without $\later$).}
+\label{fig:wp-expr}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 5: STATEMENT RULES, MUTUAL FUNCTION VERIFICATION, AND ADEQUACY
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\small
+
+\begin{flushleft}
+\textbf{1. Statements $\rt{\mathit{stmt}}{\gamma}$, Löb Mutual Function Verification (\texttt{wp\_prog\_specs}), and Program Adequacy}
+\end{flushleft}
+
+\begin{mathpar}
+\inferrule[WP-Assign-From-Anon]{
+  \llbcN \subseteq E \\
+  v_{\mathit{loc}}(\mathit{vh}) = \Some(v_{\mathrm{old}}) \\
+  \mathsf{hasOuterLoan}(v_{\mathrm{old}}) = \mathsf{false} \\
+  v_{\mathit{loc}}[\mathit{vh} \leftarrow v_{\mathrm{new}}] = \Some(v'_{\mathit{loc}}) \\
+  |v_{\mathrm{new}}| = |v_{\mathrm{old}}| \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &\llbcInv \sep
+  \ikw{WP}\;\rt{rv}{\gamma}\;@s; E\;\bigl\{\, w_{\mathrm{rv}},\; \exists \mathit{vs}, \_u_{\mathrm{src}},\;
+    \pure{w_{\mathrm{rv}} = \vkw{val}\;\mathit{vs}} \sep \ikw{HasValConcretizes}(v_{\mathrm{new}}, \mathit{vs}) \sep (\_u_{\mathrm{src}} \ptanon{} v_{\mathrm{new}}) \sep \\
+  &\quad \ikw{WP}\;\rt{p}{\gamma}\;@s; E\;\bigl\{\, w_p,\; \pure{w_p = \vkw{val}\;[\vkw{ptr}\;a]} \sep
+      \ikw{HasHoleAddr}(\mathit{loc}, v_{\mathit{loc}}, \mathit{vh}, a) \sep (\mathit{loc} \ptllbc{} v_{\mathit{loc}}) \sep \\
+  &\qquad \later\bigl((\mathit{loc} \ptllbc{} v'_{\mathit{loc}}) \wand (\_u_{\mathrm{src}} \ptanon{} v_{\mathrm{old}}) \wand \Phi(\vkw{unit})\bigr) \,\bigr\} \,\bigr\}
+  \;\vdash\; \WP{\rt{p \coloneqq rv}{\gamma}}{s; E}{\Phi}
+  \end{aligned}}
+}
+
+\inferrule[WP-Shr-MatchSum-Left]{
+  v_r(\mathit{vh}) = \Some(\cLeft_{\tau_1}\;v_0) \\
+  \mathsf{insideSharedValue}(\mathit{vh}) = \mathsf{false}
+}{
+  {\begin{aligned}
+  &(\ell \ptaddr a_r) \sep \ikw{HasShrHoleAddr}(a_r, v_r, \mathit{vh}, a) \sep (\ell \ptshr{q} v_r) \sep \\
+  &\WP{\rt{p}{\gamma}}{s; E}{w,\; \pure{w = \vkw{val}\;[\vkw{ptr}\;a]} \sep
+    \later\bigl((\ell \ptshr{q} v_r) \wand \later \WP{\rt{s_0}{\gamma}}{s; E}{\Phi}\bigr)}
+  \;\vdash\;
+  \WP{\rt{\stmatch\ p\ (s_0, s_1)}{\gamma}}{s; E}{\Phi}
+  \end{aligned}}
+}
+
+\inferrule[WP-Prog-Specs]{
+  \forall i \in \iota,\; \exists \mathit{fd},\;
+  \mathit{prog}.\mathsf{findFun}?(\mathit{fn}(i)) = \Some(\mathit{fd}) \;\land\;
+  |\mathit{fd}.\mathsf{params}| = |\mathit{args}(i)| \;\land\;
+  \mathsf{Nodup}(\mathit{fd}.\mathsf{vars}) \\\\
+  {\begin{aligned}
+  &\llbcInv \sep \ikw{ownLLBCProg}(\mathit{prog}) \sep \pers \ikw{AllFnSpecs}_{s,E}(\mathit{fn}, \mathit{args}, \mathit{Pre}, \mathit{Post}) \sep \mathit{Pre}(i) \;\vdash\; \\
+  &\quad \forall \gamma_{\mathrm{cal}}, \vec{b}_{\mathrm{p}}, \vec{b}_{\mathrm{l}}, b_{\mathrm{ret}},\;
+  \ikw{FrameInit}(\mathit{fd}, \mathit{args}(i), \gamma_{\mathrm{cal}}, \vec{b}_{\mathrm{p}}, \vec{b}_{\mathrm{l}}, b_{\mathrm{ret}}) \wand
+  \WP{\kw{callWrap}\;(\vec{b}_{\mathrm{p}} \mathbin{+\!\!+} \vec{b}_{\mathrm{l}})\;b_{\mathrm{ret}}\;|\tau_{\mathrm{ret}}|\;\rt{\mathit{fd}.\mathsf{body}}{\gamma_{\mathrm{cal}}}}{s; E}{\mathit{Post}(i)}
+  \end{aligned}}
+}{
+  \llbcInv \sep \ikw{ownLLBCProg}(\mathit{prog}) \;\vdash\; \pers \ikw{AllFnSpecs}_{s,E}(\mathit{fn}, \mathit{args}, \mathit{Pre}, \mathit{Post})
+}
+
+\inferrule[LLBC-Adequacy-Prog]{
+  \forall [\ikw{LLBCGS}\;\mathsf{LLBCS}],\;
+  \llbcInv \sep \ikw{ownLLBCProg}(\mathit{prog}) \;\vdash\; \WP{e}{\mathsf{NotStuck}; \top}{v,\; \pure{\varphi(v)}}
+}{
+  \mathsf{adequate}\;\mathsf{NotStuck}\;e\;\bigl\{\mathsf{fns} := \mathsf{toFnEnv}(\mathsf{compileProg}(\mathit{prog})),\; \mathsf{heap} := \varnothing\bigr\}\;(\lambda v, \sigma.\; \varphi(v))
+}
+\end{mathpar}
+\caption{\texttt{LLBC.Iris} statement rules, Löb mutual function verification ($\pers\ikw{AllFnSpecs}$ without $\later$ inside body), and adequacy.}
+\label{fig:wp-stmt}
+\end{figure}
+
+\clearpage
+% ==============================================================================
+% PART II: LLBCSharp.IrisWP (Option A Soundness)
+% ==============================================================================
+\noindent{\large \textbf{Part II.\; Symbolic \texttt{LLBC$^{\#}$} $\leftrightarrow$ \texttt{HLLC} $\leftrightarrow$ \texttt{LLBC.Iris} Soundness (\texttt{LeanDev/LLBCSharp/IrisWP/})}}
+\vspace{0.1em}
+
+% ==============================================================================
+% FIGURE 6: THREE-TIER FRACTION VECTORS & VALUE OWNERSHIP (OwnVal.lean)
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\small
+
+\begin{flushleft}
+\textbf{1. Three-Tier Per-Cell Path-Indexed Fraction Vectors ($\mathsf{NFrac}$, $\mathsf{ShrFrac}$, $\mathsf{PosFrac}$) and $\ikw{shrValCellsN}_F(a, u)$}
+\end{flushleft}
+\[
+\begin{array}{@{}r@{\;\triangleq\;}l@{}}
+\mathsf{NFrac} &
+  \bigl\{\, F : \mathsf{List}\;\mathit{ValStep} \to \mathbb{Q}_{\ge 0} \;\big|\; \exists S : \mathsf{List}\;\mathbb{Q}_{\ge 0},\; \forall p,\; F(p) \in S \,\bigr\},
+  \quad F.\mathsf{here} \triangleq F([]),\;\; (F.\mathsf{step}\;\delta)(p) \triangleq F(\delta :: p) \\[2pt]
+\mathsf{ShrFrac} &
+  \bigl\{\, F \in \mathsf{NFrac} \;\big|\; \exists p,\; F(p) > 0 \,\bigr\},\;\;
+  \mathsf{Option}\;\mathsf{ShrFrac} \cong \mathsf{NFrac},\;\;
+  \mathsf{FracMap} \triangleq \mathit{Loan}^{\#} \to \mathsf{Option}\;\mathsf{ShrFrac}\;(\oplus, \ominus, \le) \\[2pt]
+\mathsf{PosFrac} &
+  \bigl\{\, F \in \mathsf{NFrac} \;\big|\; \forall p,\; F(p) > 0 \,\bigr\}
+  \quad (\text{finite range } \Rightarrow \exists m \in \mathbb{Q}_+,\; \forall p,\; m \le F(p)) \\[2pt]
+\ell_{\mathrm{pl}} \ptshrf{f} u &
+  \exists a,\; (\ell_{\mathrm{pl}} \ptaddr a) \sep \ikw{shrValCellsN}_f(a, u)
+  \quad (\text{where } \ikw{shrValCellsN}_F(a, u) \text{ generalizes } \ikw{shrValCells}_q \text{ to } F \in \mathsf{NFrac})
+\end{array}
+\]
+\begin{flushleft}\footnotesize
+Key laws: $\ikw{shrValCellsN}_0(a, u) \dashv\vdash \mathsf{emp}$; $\ikw{shrValCellsN}_{F_1 + F_2}(a, u) \dashv\vdash \ikw{shrValCellsN}_{F_1}(a, u) \sep \ikw{shrValCellsN}_{F_2}(a, u)$; $\ikw{shrValCellsN}_{\mathsf{const}(q)}(a, u) \dashv\vdash \ikw{shrValCells}_q(a, u)$.
+For $L : \mathit{Loan}^{\#} \to \mathit{Loan}$, $S : \mathit{Loan}^{\#} \rightharpoonup \mathit{Val}_{\mathrm{llbc}} \times \mathit{Val}_{\mathrm{hllc}}$, and $f : \mathsf{FracMap}$, $\ikw{optShrTok}_{L,S}(\ell, \Some\;q) \triangleq \exists (u_{\mathrm{pl}}, \mathit{hv}),\; \pure{S(\ell) = \Some(u_{\mathrm{pl}}, \mathit{hv})} \sep (\ell_{\mathrm{pl}} \ptshrf{q} u_{\mathrm{pl}})$ (for $\ell_{\mathrm{pl}} = L(\ell)$), $\ikw{optShrTok}_{L,S}(\ell, \None) \triangleq \mathsf{emp}$, and $\ikw{shrTokBag}_{L,S}(f, \mathit{ls}) \triangleq \bigsep_{\ell \in \mathit{ls}} \ikw{optShrTok}_{L,S}(\ell, f(\ell))$.
+\end{flushleft}
+
+\vspace{0.25em}
+\begin{flushleft}
+\textbf{2. Three-Way Value Ownership: Shared Payload $\ikw{OSP} \equiv \ikw{OwnShrPayload}_{L,S,\rho}(q_{\mathrm{amb}}, a, f_{\mathrm{bor}}, f_{\mathrm{loan}}, v, v_{\mathrm{llbc}}, \mathit{hv})$ and $\ikw{OwnValLoanFrac}$}
+\end{flushleft}
+\[
+\begin{array}{@{}r@{\;\triangleq\;}l@{}}
+\ikw{OSP}(q, a, f_b, f_l, \vkw{lit}\;c, v_{\mathrm{llbc}}, \mathit{hv}) &
+  \pure{v_{\mathrm{llbc}} = \vkw{lit}\;c = \mathit{hv} \land f_b = f_l = \varnothing} \sep \ikw{shrValCellsN}_q(a, v_{\mathrm{llbc}}) \\[2pt]
+\ikw{OSP}(q, a, f_b, f_l, (v_0, v_1), (u_0, u_1), (\mathit{hv}_0, \mathit{hv}_1)) &
+  \exists f_{b0}, f_{b1}, f_{l0}, f_{l1},\; \pure{f_b = f_{b0} \oplus f_{b1} \land f_l = f_{l0} \oplus f_{l1}} \sep \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \ikw{OSP}(q.\mathsf{step}\;\fst, a, f_{b0}, f_{l0}, v_0, u_0, \mathit{hv}_0) \sep \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \ikw{OSP}(q.\mathsf{step}\;\snd, a + |u_0|, f_{b1}, f_{l1}, v_1, u_1, \mathit{hv}_1) \\[2pt]
+\ikw{OSP}(q, a, f_b, f_l, \cLeft_{\tau_1}\;v, \cLeft_{\tau'_1}\;u, \mathsf{inl}\;\mathit{hv}_0) &
+  \pure{|\tau'_1| = |\tau_1|} \sep (a \ptcell{q.\mathsf{here}} \vkw{false}) \sep \ikw{pad}_{q.\mathsf{here}}(a, u, \tau'_1) \sep \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \ikw{OSP}(q.\mathsf{step}\;\pleft, a + 1, f_b, f_l, v, u, \mathit{hv}_0) \\[2pt]
+\ikw{OSP}(q, a, f_b, f_l, \borrowm\;\ell\;v, \borrowm\;L(\ell)\;u, \mathit{hv}) &
+  \exists a',\; (L(\ell) \ptaddr a') \sep (a \ptcell{q.\mathsf{here}} \vkw{ptr}\;a') \sep \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \ikw{OSP}(q.\mathsf{step}\;\borrowm, a', f_b, f_l, v, u, \mathit{hv}) \\[2pt]
+\ikw{OSP}(q, a, f_b, f_l, \loans\;\ell\;v, \loans\;L(\ell)\;u, \mathit{hv}) &
+  \exists (q_{\mathrm{keep}}, q_{\mathrm{out}} : \mathsf{PosFrac}), f_{l,\mathrm{in}},\;
+  \pure{q = q_{\mathrm{keep}} + q_{\mathrm{out}} \land f_l = [\ell \mapsto q_{\mathrm{out}}] \oplus f_{l,\mathrm{in}}} \sep \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \pure{S(\ell) = \Some(\mathsf{stripShrLoans}(u), \mathit{hv})} \sep (L(\ell) \ptaddr a) \sep \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \ikw{OSP}(q_{\mathrm{keep}}, a, f_b, f_{l,\mathrm{in}}, v, u, \mathit{hv}) \\[2pt]
+\ikw{OSP}(q, a, f_b, f_l, \borrowsr\;\ell\;\tau, \borrowsr\;L(\ell), \mathit{hv}) &
+  \exists (q_b : \mathsf{PosFrac}), a_{\mathrm{pl}}, u_{\mathrm{pl}},\;
+  \pure{S(\ell) = \Some(u_{\mathrm{pl}}, \mathit{hv}) \land f_b = [\ell \mapsto q_b] \land f_l = \varnothing} \sep \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad (L(\ell) \ptshrf{q_b} u_{\mathrm{pl}}) \sep (L(\ell) \ptaddr a_{\mathrm{pl}}) \sep \ikw{shrValCellsN}_q(a, \borrowsr\;L(\ell)) \\[2pt]
+\ikw{OSP}(q, a, f_b, f_l, \vsym\;\sigma\;\tau, v_{\mathrm{llbc}}, \mathit{hv}) &
+  \pure{\rho(\sigma) = \Some(\mathit{hv}) \land \mathsf{OwnPlainValTy}(\tau, v_{\mathrm{llbc}}, \mathit{hv}) \land |v_{\mathrm{llbc}}| = |\tau|} \sep \\[-1pt]
+\multicolumn{1}{@{}r@{\;\;\;\;}}{} & \quad \pure{f_b = f_l = \varnothing} \sep \ikw{shrValCellsN}_q(a, v_{\mathrm{llbc}})
+\end{array}
+\]
+\begin{flushleft}\footnotesize
+Owned value relation $\ikw{OwnValLoanFrac}_{L,S,\rho}(f_b, f_l, v, v_{\mathrm{llbc}}, \mathit{hv})$ mirrors $\ikw{OwnShrPayload}$ without physical cells (which reside in $\llbcInv$), except at outer $\loans\;\ell\;v$ where it owns the detached payload starting at full ambient fraction $1 = q_{\mathrm{keep}} + q_{\mathrm{out}}$:
+$\exists q_{\mathrm{keep}}, q_{\mathrm{out}}, a, u, f_{l,\mathrm{in}},\; \pure{1 = q_{\mathrm{keep}} + q_{\mathrm{out}} \land v_{\mathrm{llbc}} = \loans\;L(\ell)\;u \land S(\ell) = \Some(\mathsf{stripShrLoans}(u), \mathit{hv}) \land f_l = [\ell \mapsto q_{\mathrm{out}}] \oplus f_{l,\mathrm{in}}} \sep (L(\ell) \ptaddr a) \sep \ikw{OwnShrPayload}_{L,S,\rho}(q_{\mathrm{keep}}, a, f_b, f_{l,\mathrm{in}}, v, u, \mathit{hv})$.
+\end{flushleft}
+\caption{Three-tier path-indexed fraction vectors and value ownership (\texttt{OwnVal.lean}).}
+\label{fig:ownval}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 7: REGION ABSTRACTIONS & WHOLE-STATE INTERPRETATION (OwnState.lean)
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\small
+
+\begin{flushleft}
+\textbf{1. Region-Abstraction View-Shift Interpretation ($\ikw{InterpAbs}$, $\ikw{OwnAbsEntry}$)}
+\end{flushleft}
+\[
+\begin{aligned}
+&\ikw{absMutLoanInputs}_L(\vec{\ell\tau}_{\mathrm{in}}, \vec{\mathit{hv}}_{\mathrm{in}}) \;\triangleq\; \\[-1pt]
+&\quad \bigsep_{((\ell,\tau), \mathit{hv}) \in \vec{\ell\tau}_{\mathrm{in}} \times \vec{\mathit{hv}}_{\mathrm{in}}}
+  \bigl(\exists \_u_{\mathrm{pl}}, v_{\mathrm{in}},\; (\_u_{\mathrm{pl}} \ptanon{} \borrowm\;L(\ell)\;v_{\mathrm{in}}) \sep \pure{\mathsf{OwnPlainValTy}(\tau, v_{\mathrm{in}}, \mathit{hv})}\bigr) \\[1pt]
+&\ikw{InterpAbs}_{E,\mathit{prog}_{\mathrm{hllc}},L,S}(A, v_{\mathrm{back}}, q_{\mathrm{req}}, \mathit{rawHeld}, f_{\mathrm{out}}) \;\triangleq\;
+  \pure{\forall \ell,\; \mathsf{isSome}(f_{\mathrm{out}}(\ell)) = A.\mathsf{containsBorrowShrRes}(\ell)} \;\sep \\[-1pt]
+&\quad \forall \vec{\mathit{hv}}_{\mathrm{in}},\; \pure{|\vec{\mathit{hv}}_{\mathrm{in}}| = A.\mathsf{numLoansMut}} \wand \exists \vec{\mathit{hv}}_{\mathrm{out}},\;
+  \pure{|\vec{\mathit{hv}}_{\mathrm{out}}| = A.\mathsf{numBorrowsMut}} \;\sep \\[-1pt]
+&\quad \pure{\forall \Psi,\; \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(v_{\mathrm{back}}\;\mathsf{tuple}(\vec{\mathit{hv}}_{\mathrm{in}}))\;\Psi} = (\bupd_E \Psi(\vkw{val}\;\mathsf{tuple}(\vec{\mathit{hv}}_{\mathrm{out}})))} \;\sep \\[-1pt]
+&\quad \Bigl(\forall \mathit{ls}_{\mathrm{in}},\; \pure{\mathsf{covers}(\mathit{ls}_{\mathrm{in}}, q_{\mathrm{req}})} \wand
+  \ikw{absMutLoanInputs}_L(A.\mathsf{loanMutTys}, \vec{\mathit{hv}}_{\mathrm{in}}) \wand
+  \ikw{shrTokBag}_{L,S}(q_{\mathrm{req}}, \mathit{ls}_{\mathrm{in}}) \wand \\[-1pt]
+&\qquad \ikw{rawShrTokBag}(\mathit{rawHeld}) \;\fupd{E}\;
+  \exists \mathit{ls}_{\mathrm{out}},\; \pure{\mathsf{covers}(\mathit{ls}_{\mathrm{out}}, f_{\mathrm{out}})} \;\sep \\[-1pt]
+&\qquad\quad \ikw{absMutBorrowOutputs}_L(A.\mathsf{borrowMutTys}, \vec{\mathit{hv}}_{\mathrm{out}}) \sep \ikw{shrTokBag}_{L,S}(f_{\mathrm{out}}, \mathit{ls}_{\mathrm{out}})\Bigr) \\[2pt]
+&\ikw{OwnAbsEntry}_{E,\mathit{prog}_{\mathrm{hllc}},L,S,\rho}(q_{\mathrm{req}}, f_{\mathrm{out}}, A) \;\triangleq\;
+  \ikw{TriplesAddrAgree}_{L,S}(A.\mathsf{vals}) \;\sep \\[-1pt]
+&\quad \exists v_{\mathrm{back}}, \mathit{rawHeld},\;
+  \pure{\rho(\mathsf{backVar}(A)) = \Some(v_{\mathrm{back}}) \land \mathrm{dom}(q_{\mathrm{req}}) \subseteq A.\mathsf{loansShr}} \;\sep \\[-1pt]
+&\quad \ikw{rawShrTokBag}(\mathit{rawHeld}) \sep \ikw{InterpAbs}_{E,\mathit{prog}_{\mathrm{hllc}},L,S}(A, v_{\mathrm{back}}, q_{\mathrm{req}}, \mathit{rawHeld}, f_{\mathrm{out}})
+\end{aligned}
+\]
+
+\vspace{0.2em}
+\begin{flushleft}
+\textbf{2. Whole-State Ownership ($\ikw{OwnStateWith}$, $\ikw{OwnStateFrameAt}$) and Global Fraction Conservation}
+\end{flushleft}
+\[
+\begin{aligned}
+&\ikw{OwnVarEntry}_{L,S,\rho,\gamma}(f_b, f_l, x, v) \;\triangleq\;
+  \exists b, v_{\mathrm{llbc}}, \mathit{hv},\;
+  \pure{\gamma(x) = \Some(b) \land (\neg\mathsf{isBot}(v) \Rightarrow \rho(x) = \Some(\mathit{hv}))} \;\sep \\[-1pt]
+&\quad (b \ptvar{} v_{\mathrm{llbc}}) \sep \ikw{OwnValLoanFrac}_{L,S,\rho}(f_b, f_l, v, v_{\mathrm{llbc}}, \mathit{hv}) \\[1pt]
+&\ikw{OwnStateFrameAt}_{E,\mathit{prog}_{\mathrm{hllc}}}(\gamma, q_{\mathrm{tgt}}, L_{\mathrm{ext}}, S_{\mathrm{ext}}, \Omega, \rho) \;\triangleq\;
+  \exists L, S, u_{\mathrm{map}}, f_{\mathrm{env}}, f_{\mathrm{loan}}, q_{\mathrm{req}}, f_{\mathrm{out}}, f_{\mathrm{pool}}, \mathit{ls}_{\mathrm{pool}}, \\[-1pt]
+&\quad \pure{\mathsf{StateFracConservation}(L, S, f_{\mathrm{env}}, f_{\mathrm{loan}}, q_{\mathrm{req}}, f_{\mathrm{out}}, f_{\mathrm{pool}}, q_{\mathrm{tgt}}, L_{\mathrm{ext}}, S_{\mathrm{ext}}, \Omega, \rho)} \;\sep \\[-1pt]
+&\quad \llbcInv \sep
+  \Bigl(\bigsep_{(\mathit{id}, v) \in \Omega.\mathsf{env}} \ikw{OwnIdEntry}_{L,S,\rho,u_{\mathrm{map}},\gamma}(f_{\mathrm{env}}, f_{\mathrm{loan}}, \mathit{id}, v)\Bigr) \;\sep \\[-1pt]
+&\quad \Bigl(\bigsep_{A \in \Omega.\mathsf{abs}} \ikw{OwnAbsEntry}_{E,\mathit{prog}_{\mathrm{hllc}},L,S,\rho}(q_{\mathrm{req}}(A), f_{\mathrm{out}}(A), A)\Bigr) \sep
+  \ikw{shrTokBag}_{L,S}(f_{\mathrm{pool}}, \mathit{ls}_{\mathrm{pool}})
+\end{aligned}
+\]
+\begin{flushleft}\footnotesize
+where for $f_{\mathrm{total}} \triangleq f_{\mathrm{pool}} \oplus \bigoplus_{\mathit{id}\in\Omega.\mathsf{env}} f_{\mathrm{env}}(\mathit{id}) \oplus \bigoplus_{A\in\Omega.\mathsf{abs}} f_{\mathrm{out}}(A)$, $\mathsf{StateFracConservation}$ enforces:
+(i) \emph{active pool positivity}: $\Omega.\mathsf{containsLoanShr}(\ell) \Rightarrow \mathsf{IsPos}(f_{\mathrm{pool}}(\ell))$;
+(ii) \emph{exact env conservation}: $\ell \in_{\mathsf{shr}} \Omega.\mathsf{env} \Rightarrow f_{\mathrm{total}}(\ell) = (\bigoplus_{\mathit{id}} f_{\mathrm{loan}}(\mathit{id}))(\ell)$;
+(iii) \emph{abstraction requirement bound}: $\ell \in_{\mathsf{shr}} A \in \Omega.\mathsf{abs} \Rightarrow q_{\mathrm{req}}(A)(\ell) \le f_{\mathrm{total}}(\ell)$;
+(iv) \emph{caller shared-loan pins}: $q_{\mathrm{tgt}}(\ell) = \Some(q) \Rightarrow \Omega.\mathsf{containsBorrowShrRes}(\ell) \land \neg\Omega.\mathsf{containsLoanShr}(\ell) \land f_{\mathrm{total}}(\ell) = \Some(q)$, plus $(L_{\mathrm{ext}}, S_{\mathrm{ext}})$ agreement.
+\end{flushleft}
+\caption{Region-abstraction view shifts and whole-state fractional conservation (\texttt{OwnState.lean}, \texttt{ReorgSound.lean}).}
+\label{fig:ownstate}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 8: UNRESTRICTED SHARED-REBORROW SOUNDNESS (Wave 3)
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\small
+
+\begin{flushleft}
+\textbf{1. Multi-Loan Path Embedding $\mathsf{embedLoans}(F, w)$ and Multi-Loan Cell Equivalence (\texttt{SharedReborrowBase.lean})}
+\end{flushleft}
+\[
+\begin{aligned}
+&\mathsf{embedLoans}(F, \vkw{lit}/\bot/\loanm/\borrowsr/\vsym/\vign) \;\triangleq\; 0,
+\quad
+\mathsf{embedLoans}(F, \loans\;\ell\;w) \;\triangleq\; \mathsf{optToNFrac}(F(\ell)) + \mathsf{embedLoans}(F, w), \\[-1pt]
+&\mathsf{embedLoans}(F, (w_0, w_1)) \;\triangleq\; \mathsf{embedStep}(\fst, \mathsf{embedLoans}(F, w_0)) + \mathsf{embedStep}(\snd, \mathsf{embedLoans}(F, w_1)), \\[-1pt]
+&\mathsf{embedLoans}(F, \cLeft\;w\;\mid\;\cRight\;w\;\mid\;\borrowm\;\ell\;w) \;\triangleq\; \mathsf{embedStep}(\{\pleft,\pright,\borrowm\}, \mathsf{embedLoans}(F, w)), \\[2pt]
+&\textbf{Multi-Loan Cell Equivalence:}\;\;
+\ikw{NodesAddrAgree}_L(a, u, w) \;\vdash\; \\[-1pt]
+&\quad \ikw{shrValCellsN}_{\mathsf{embedLoans}(F, w)}(a, u) \;\dashv\vdash\;
+\bigsep_{\ell \in \mathsf{allLoansShr}(w)} \ikw{optShrTok}_{L,S}(\ell, F(\ell))
+\end{aligned}
+\]
+
+\vspace{0.2em}
+\begin{flushleft}
+\textbf{2. Payload Carving \& Split-Shift Lemmas (\texttt{ReborrowPayloadFresh/Keep/Shift.lean})}
+\end{flushleft}
+\begin{mathpar}
+\inferrule[Payload-SrvFresh]{
+  \mathsf{SharedReborrowVal}\;\Omega\;v\;v_k\;v_f\;\mathit{splits} \\
+  \mathsf{SrvBound}\;\rho\;v_f\;\mathit{hv} \\\\
+  \forall (\ell_a, \ell_r) \in \mathit{splits},\; L(\ell_r) = L(\ell_a) \land S(\ell_r) = S(\ell_a) \\
+  \forall \ell \in \mathsf{allLoansShr}(v),\; f_l(\ell) = G(\ell)
+}{
+  {\begin{aligned}
+  &\ikw{OwnShrPayload}_{L,S,\rho}(q, a, f_b, f_l, v, u, \mathit{hv}) \;\vdash\;
+   \exists (q' : \mathsf{PosFrac}), f'_l, u',\;
+   \pure{q = q' + \mathsf{embedLoans}(\mathsf{movedOnly}(v_f, \mathit{splits}, G), v_k)} \;\sep \\
+  &\quad \pure{\forall \ell,\; f'_l(\ell) = \text{if } \ell \in_{\mathsf{shr}} v_f \text{ then } G(\mathsf{splitRen}(\mathit{splits}, \ell)) \text{ else } \None} \;\sep \\
+  &\quad \pure{\mathsf{stripShrLoans}(u') = \mathsf{stripShrLoans}(u) \land |u'| = |u|} \sep
+   \ikw{OwnShrPayload}_{L,S,\rho}(q', a, f_b, f'_l, v_f, u', \mathit{hv})
+  \end{aligned}}
+}
+
+\inferrule[Payload-ShiftIssued]{
+  \mathsf{Nodup}(\mathsf{allLoansShr}(w)) \\
+  \forall \ell \in \mathsf{allLoansShr}(w),\; f_l(\ell) = G(\ell) \;\land\; \bigl(X(\ell) = \Some(x) \Rightarrow \exists g,\; G(\ell) = \Some(g) \land \forall p,\; x(p) < g(p)\bigr)
+}{
+  {\begin{aligned}
+  &\ikw{OwnShrPayload}_{L,S,\rho}(q, a, f_b, f_l, w, u, \mathit{hv}) \;\vdash\; \\
+  &\quad \exists (q' : \mathsf{PosFrac}), f'_l,\;
+   \pure{q = q' + \mathsf{embedLoans}(X, w) \land f'_l = (G \ominus X)|_{w}} \sep
+   \ikw{OwnShrPayload}_{L,S,\rho}(q', a, f_b, f'_l, w, u, \mathit{hv})
+  \end{aligned}}
+}
+\end{mathpar}
+
+\vspace{0.2em}
+\begin{flushleft}
+\textbf{3. Unrestricted Shared-Reborrow Rules (\texttt{StateRelReborrowLoan.lean}, \texttt{StateRelReborrowBorrow.lean})}
+\end{flushleft}
+\begin{mathpar}
+\inferrule[SR-Reborrow-SharedLoan-General]{
+  \llbcN \subseteq E \\
+  \mathsf{ReorgWF}(\Omega_l, \rho) \\
+  \Omega_l(h_{\mathrm{loan}}) = \Some(\loans\;\ell_0\;v) \\
+  \mathsf{SharedReborrowVal}\;\Omega_l\;v\;v_{\mathrm{keep}}\;v_{\mathrm{fresh}}\;\mathit{splits} \\\\
+  \Omega_l[h_{\mathrm{loan}} \leftarrow \loans\;\ell_1\;v_{\mathrm{fresh}}] = \Some(\Omega_1) \\
+  \mathsf{RewriteBorrowShrRes}\;\ell_0\;\ell_1\;\Omega_1\;\Omega_2 \\
+  \mathsf{RewriteBorrowShrList}\;\mathit{splits}\;\Omega_2\;\Omega_3 \\\\
+  \Omega_r = \Omega_3.\mathsf{pushAbs}\bigl\{A:\; [\borrows\;\ell_1\;\tau_f,\; \loans\;\ell_0\;v_{\mathrm{keep}}]\bigr\}
+}{
+  {\begin{aligned}
+  &\ikw{OwnStateFrameAt}_E(\dots, \Omega_l, \rho) \sep \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(k_l[\rho])\;\Phi} \;\fupd{E}\; \\
+  &\quad \exists \rho',\; \pure{\mathsf{ReorgWF}(\Omega_r, \rho')} \sep \ikw{OwnStateFrameAt}_E(\dots, \Omega_r, \rho') \sep \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(k_r[\rho'])\;\Phi}
+  \end{aligned}}
+}
+
+\inferrule[SR-Reborrow-SharedBorrow-General]{
+  \llbcN \subseteq E \\
+  \mathsf{ReorgWF}(\Omega_l, \rho) \\
+  \Omega_l(h_{\mathrm{loan}}) = \Some(\loans\;\ell_0\;v) \\
+  \mathsf{SharedReborrowVal}\;\Omega_l\;v\;v_{\mathrm{keep}}\;v_{\mathrm{fresh}}\;\mathit{splits} \\\\
+  \Omega_l[h_{\mathrm{loan}} \leftarrow \loans\;\ell_0\;v_{\mathrm{keep}}] = \Some(\Omega_1) \\
+  \mathsf{RewriteBorrowShr}\;\ell_0\;\ell_1\;\Omega_1\;\Omega_2 \\
+  \mathsf{RewriteBorrowShrList}\;\mathit{splits}\;\Omega_2\;\Omega_3 \\\\
+  \Omega_{\mathrm{out}} = \Omega_3.\mathsf{pushAbs}\bigl\{A:\; [\borrows\;\ell_0\;\tau_k,\; \loans\;\ell_1\;v_{\mathrm{fresh}}]\bigr\}
+}{
+  {\begin{aligned}
+  &\ikw{OwnStateFrameAt}_E(\dots, \Omega_l, \rho) \sep \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(k_l[\rho])\;\Phi} \;\fupd{E}\; \\
+  &\quad \exists \rho',\; \pure{\mathsf{ReorgWF}(\Omega_{\mathrm{out}}, \rho')} \sep \ikw{OwnStateFrameAt}_E(\dots, \Omega_{\mathrm{out}}, \rho') \sep \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(k_r[\rho'])\;\Phi}
+  \end{aligned}}
+}
+\end{mathpar}
+\begin{flushleft}\footnotesize
+Aliased split map $L'(\ell_r) \triangleq L(\ell_a),\; S'(\ell_r) \triangleq S(\ell_a)$ for $(\ell_a, \ell_r) \in (\ell_0, \ell_1) :: \mathit{splits}$ avoids minting subloans in $\llbcInv$: Stage 1 carves moved loans via \textsc{Payload-SrvFresh}/\textsc{SrvKeep} (+ \textsc{Ghost-Update-Inside-LoanShr} if $h_{\mathrm{loan}} \in \Omega_l.\mathsf{env}$); Stage 2 rewrites borrows across $\Omega_1 \to \Omega_3$; Stage 3 shifts split deficits via \textsc{Payload-ShiftIssued} (or \texttt{rblg\_abs\_rebalance}) and builds $A$ via \textbf{Multi-Loan Cell Equivalence}.
+\end{flushleft}
+\caption{Unrestricted shared-reborrow soundness with nested $\loans$ wrappers and loan splits.}
+\label{fig:reborrow}
+\end{figure}
+
+% ==============================================================================
+% FIGURE 9: REORG, STATEREL, SYMBOLIC STMT/CALL, AND END-TO-END ADEQUACY
+% ==============================================================================
+\begin{figure}[!htbp]
+\centering
+\small
+
+\begin{flushleft}
+\textbf{1. Unconditional Reorganization (\texttt{reorgHLLCM\_sound}) and State-Refinement Soundness (\texttt{stateRelHLLC\_sound})}
+\end{flushleft}
+\begin{mathpar}
+\inferrule[ReorgHLLC-Sound]{
+  \llbcN \subseteq E \\
+  \mathsf{ReorgHLLCM}\;m\;\Omega\;\Omega'\;k\;e \\
+  \mathsf{ReorgWF}(\Omega, \rho) \\
+  \mathsf{noTmpVars}(k)
+}{
+  {\begin{aligned}
+  &\ikw{OwnStateFrameAt}_{E,\mathit{prog}_{\mathrm{hllc}}}(\gamma, q_{\mathrm{tgt}}, L_{\mathrm{ext}}, S_{\mathrm{ext}}, \Omega, \rho) \sep \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(e[\rho])\;\Phi} \;\fupd{E}\; \\
+  &\quad \exists \rho',\; \pure{\mathsf{ReorgWF}(\Omega', \rho')} \sep
+   \ikw{OwnStateFrameAt}_{E,\mathit{prog}_{\mathrm{hllc}}}(\gamma, q_{\mathrm{tgt}}, L_{\mathrm{ext}}, S_{\mathrm{ext}}, \Omega', \rho') \sep
+   \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(k[\rho'])\;\Phi}
+  \end{aligned}}
+}
+
+\inferrule[StateRelHLLC-Sound]{
+  \llbcN \subseteq E \\
+  \mathsf{StateRelHLLC}\;\Omega_l\;\Omega_r\;k_r\;k_l \\
+  \mathsf{ReorgWF}(\Omega_l, \rho) \\
+  \mathsf{noTmpVars}(k_r)
+}{
+  {\begin{aligned}
+  &\ikw{OwnStateFrameAt}_{E,\mathit{prog}_{\mathrm{hllc}}}(\gamma, q_{\mathrm{tgt}}, L_{\mathrm{ext}}, S_{\mathrm{ext}}, \Omega_l, \rho) \sep \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(k_l[\rho])\;\Phi} \;\fupd{E}\; \\
+  &\quad \exists \rho',\; \pure{\mathsf{ReorgWF}(\Omega_r, \rho')} \sep
+   \ikw{OwnStateFrameAt}_{E,\mathit{prog}_{\mathrm{hllc}}}(\gamma, q_{\mathrm{tgt}}, L_{\mathrm{ext}}, S_{\mathrm{ext}}, \Omega_r, \rho') \sep
+   \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(k_r[\rho'])\;\Phi}
+  \end{aligned}}
+}
+\end{mathpar}
+
+\vspace{0.2em}
+\begin{flushleft}
+\textbf{2. Symbolic Statement, Loop Fixpoint, and Mutual Function Soundness (\texttt{StmtSound.lean}, \texttt{FnSound.lean})}
+\end{flushleft}
+\begin{mathpar}
+\inferrule[SymEvalStmtHLLC-Sound]{
+  \llbcN \subseteq E \\
+  \mathsf{SymEvalStmtHLLC}\;\mathit{prog}^{\#}\;\mathit{prog}_{\mathrm{hllc}}\;\Omega\;s\;S\;K\;e \\
+  \mathsf{EnvMatchesBMap}(\gamma, \mathit{env}) \\
+  \mathsf{ReorgWF}(\Omega, \rho) \\
+  \forall k \in K,\; \mathsf{noTmpVars}(k)
+}{
+  {\begin{aligned}
+  &\pers \ikw{ProgFnSpecs}_{st,E}(\mathit{prog}^{\#}, \mathit{prog}_{\mathrm{hllc}}) \sep
+  \ikw{OwnStateFrameAt}_{E,\mathit{prog}_{\mathrm{hllc}}}(\gamma, q_{\mathrm{tgt}}, L_{\mathrm{ext}}, S_{\mathrm{ext}}, \Omega, \rho) \sep
+  \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(e[\rho])\;\Psi} \\
+  &\vdash\;
+  \ikw{WP}\;\rt{\mathsf{ofSymbolic}(s)}{\mathit{env}}\;@st; E\;\Bigl\{\, w,\;
+    \bigl(\pure{w = \vkw{eff}\;\stpanic} \sep \Psi(\stpanic)\bigr) \;\lor\; \\
+  &\qquad \exists i, \rho',\;
+      \pure{w = \mathsf{toRtVal}(S_i.1) \land S_i.1 \neq \stpanic \land \mathsf{ReorgWF}(S_i.2, \rho')} \;\sep \\
+  &\qquad\quad \ikw{OwnStateFrameAt}_{E,\mathit{prog}_{\mathrm{hllc}}}(\gamma, q_{\mathrm{tgt}}, L_{\mathrm{ext}}, S_{\mathrm{ext}}, S_i.2, \rho') \sep
+      \HWP{E}{\mathit{prog}_{\mathrm{hllc}}}{(K_i[\rho'])\;\Psi} \,\Bigr\}
+  \end{aligned}}
+}
+
+\inferrule[Prog-FnSpecs-Sound]{
+  \llbcN \subseteq E \\
+  \mathsf{Forall}_2\;\bigl(\mathsf{BorrowChecksHLLC}\;\mathsf{toSymbolic}(\mathit{prog})\;\mathit{prog}_{\mathrm{hllc}}^{\mathrm{raw}}\bigr)\;\mathsf{toSymbolic}(\mathit{prog})\;\mathit{prog}_{\mathrm{hllc}}^{\mathrm{raw}}
+}{
+  \llbcInv \sep \ikw{ownLLBCProg}(\mathit{prog}) \;\vdash\; \pers \ikw{ProgFnSpecs}_{st,E}\bigl(\mathsf{toSymbolic}(\mathit{prog}), \mathit{prog}_{\mathrm{hllc}}^{\mathrm{raw}}\bigr)
+}
+\end{mathpar}
+
+\vspace{0.2em}
+\begin{flushleft}
+\textbf{3. End-to-End \texttt{HLLC} $\ikw{WP}$ $\to$ Compiled \texttt{PL} Adequacy, Stuck-Freedom, and Panic-Freedom (\texttt{FnSound.lean}, \texttt{Adequacy.lean})}
+\end{flushleft}
+\begin{mathpar}
+\inferrule[PL-Safe-Of-BorrowChecksHLLC-WP]{
+  \mathsf{Forall}_2\;(\mathsf{BorrowChecksHLLC}\;\dots)\;\mathsf{toSymbolic}(\mathit{prog})\;\mathit{prog}_{\mathrm{hllc}}^{\mathrm{raw}} \\
+  \mathit{prog}_{\mathrm{hllc}} \in \bigl\{\mathit{prog}_{\mathrm{hllc}}^{\mathrm{raw}},\; \mathsf{simplifyProg}(\mathit{prog}_{\mathrm{hllc}}^{\mathrm{raw}})\bigr\} \\\\
+  \mathit{prog}.\mathsf{findFun}?(f) = \Some(\mathit{fd}) \\
+  \mathit{fd}.\mathsf{params} = [] \\
+  \mathsf{hasBorrows}(\mathit{fd}.\mathsf{retTy}) = \mathsf{false} \\
+  \neg \varphi(\stpanic) \\
+  \forall [\ikw{InvGS}],\; \vdash \HWP{\top}{\mathit{prog}_{\mathrm{hllc}}}{(\kw{call}\;f\;[])\;\{r,\; \pure{\varphi(r)}\}}
+}{
+  {\begin{aligned}
+  &\mathsf{adequate}\;\mathsf{NotStuck}\;(\kw{call}\;f\;[])\;\sigma_0\;(\lambda v, \_.\; \mathsf{PostPlain}(\mathit{fd}, \varphi, v)) \;\land \\
+  &\bigl(\forall n, \Omega'_{\mathrm{pl}},\; \neg \mathsf{PL.StepEvalStmt}(\mathsf{compile}(\mathit{prog}), n, \varnothing, \kw{call}\;d\;f\;[], \mathsf{done}\;\stpanic\;\Omega'_{\mathrm{pl}})\bigr) \;\land \\
+  &\Bigl(\forall k, e', \sigma',\; (\kw{call}\;f\;[], \sigma_0) \longrightarrow_{\mathsf{PL}}^k (e', \sigma') \;\Rightarrow\;
+    \bigl(\forall v,\; e' = \vkw{val}\;v \Rightarrow \mathsf{PostPlain}(\mathit{fd}, \varphi, v)\bigr) \land
+    e' \neq \vkw{val}(\vkw{eff}\;\stpanic) \land \mathsf{canStepOrVal}(e', \sigma')\Bigr)
+  \end{aligned}}
+}
+\end{mathpar}
+\begin{flushleft}\footnotesize
+where $\sigma_0 \triangleq \{\mathsf{fns} := \mathsf{toFnEnv}(\mathsf{compileProg}(\mathit{prog})),\; \mathsf{heap} := \varnothing\}$ and $\mathsf{PostPlain}(\mathit{fd}, \varphi, w) \triangleq \exists \mathit{vs}_{\mathrm{ret}}, v_{\mathrm{llbc}}, \mathit{hv}_{\mathrm{ret}},\; w = \vkw{val}\;\mathit{vs}_{\mathrm{ret}} \land |\mathit{vs}_{\mathrm{ret}}| = |\mathit{fd}.\mathsf{retTy}| \land \mathsf{OwnPlainValTy}(\mathit{fd}.\mathsf{retTy}, v_{\mathrm{llbc}}, \mathit{hv}_{\mathrm{ret}}) \land \mathsf{ValConcretizes}(v_{\mathrm{llbc}}, \mathit{vs}_{\mathrm{ret}}) \land \varphi(\vkw{val}\;\mathit{hv}_{\mathrm{ret}})$.
+\end{flushleft}
+\caption{Unconditional soundness of \texttt{LLBC$^{\#}$} borrow-checking and end-to-end adequacy with respect to compiled \texttt{PL} (\texttt{0 sorry}, \texttt{0 hooks}).}
+\label{fig:adequacy}
+\end{figure}
+
+\end{document}

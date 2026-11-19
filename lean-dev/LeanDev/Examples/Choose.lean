@@ -106,15 +106,6 @@ def prog_hllc : HLLC.Prog :=
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
-theorem choose_prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
-  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
-
-abbrev prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
-  choose_prog_adequate_hllc
-
-theorem prog_adequacy : ProgAdequate prog :=
-  progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
-
 /-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
 
 section WPSpecs
@@ -151,19 +142,13 @@ theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
   wp_apply (hback 1)
   wp_pures
 
-/-- **Litmus test**: absence of panics in compiled PL execution of `mainDecl`, derived from the
-    weakest-precondition specification `wp_main` (no executable evaluator, no HLLC determinism). -/
-theorem choose_main_never_panics :
-    PLSafeCall prog mainDecl (fun r => r = .unit) :=
-  pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
-
-abbrev main_never_panics := choose_main_never_panics
-
-/-- End-to-end soundness and safety for `choose`:
-    `prog` is safe, and compiled `PL` execution of `main` is adequate, stuck-free, and never panics. -/
-theorem choose_end_to_end_safety :
-    ProgSafe prog ∧ PLSafeCall prog mainDecl (fun r => r = .unit) :=
-  end_to_end_hllc_wp_to_pl_safety prog_adequate_hllc (by simp [prog]) rfl wp_main
+/-- End-to-end Iris adequacy for `main` in compiled `PL`. -/
+theorem main_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLRtState prog)
+      (fun v _ => v = .val [.lit .unit]) :=
+  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
 
 end WPSpecs
 

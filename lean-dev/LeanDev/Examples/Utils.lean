@@ -1,5 +1,4 @@
 import LeanDev.LLBC.Syntax
-import LeanDev.LLBC.Semantics
 import LeanDev.LLBC.Compilation
 import LeanDev.PL.Syntax
 import LeanDev.PL.Semantics
@@ -17,5 +16,3 @@ import LeanDev.Examples.Utils.BorrowCheck
 import LeanDev.Examples.Utils.Adequacy
 import LeanDev.Examples.Utils.StateRelHLLC
 import LeanDev.Examples.Utils.TranslateHLLC
-
-open LeanDev (ProgAdequate)

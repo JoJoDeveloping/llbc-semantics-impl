@@ -27,14 +27,6 @@ private def liveShrLoanVal? (Ω : State) (ℓ : Loan) : Option Val :=
 
 /-! ## Computable Value Join (`joinValAuto?`) and State Join (`joinStateAuto?`) -/
 
-def Val.isLoanShr : Val → Bool
-  | .loanShr _ _ => Bool.true
-  | _ => Bool.false
-
-def Hole.isStepLoanShr : Hole → Bool
-  | .step _ .loanShr => Bool.true
-  | _ => Bool.false
-
 private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
     Option (Val × List MarkedRegionAbs) :=
   (if v₀ == v₁ && v₀.isPlainVal then some (v₀, []) else none) <|>
@@ -68,13 +60,16 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
    | .borrowShr ℓ₀ τ_b₀, .borrowShr ℓ₁ τ_b₁ =>
      match Ω_l.findSharedLoanHole? ℓ₀, Ω_r.findSharedLoanHole? ℓ₁ with
      | some h_loan₀, some h_loan₁ =>
+       if ℓ₀ == ℓ₁ && !h_loan₀.insideAbs && !h_loan₁.insideAbs && decide (EqUpToRegions τ_b₁ τ_b₀) then
+         some (.borrowShr ℓ₀ τ_b₀, [])
+       else
        match Ω_l.lookup h_loan₀, Ω_r.lookup h_loan₁ with
        | some (.loanShr ℓ₀' w₀), some (.loanShr ℓ₁' w₁) =>
          withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ₂ =>
          withNat Ω_l.nextSym fun σ₀ =>
          withNat Ω_r.nextSym fun σ₁ =>
          withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun absId₀ =>
-         let absId₁ := absId₀ + 1
+         withNat (absId₀ + 1) fun absId₁ =>
          let τ₀ := w₀.ty
          let τ₁ := w₁.ty
          if ℓ₀' == ℓ₀ && ℓ₁' == ℓ₁ && w₀.isPlainVal && w₁.isPlainVal &&
@@ -90,6 +85,23 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
                 vals := [MarkedVal.left (.borrowShr ℓ₀ τ₀), MarkedVal.left (.loanShr ℓ₂ (.sym σ₀ τ₀))] },
               { absId := absId₁, regions := [],
                 vals := [MarkedVal.right (.borrowShr ℓ₁ τ₁), MarkedVal.right (.loanShr ℓ₂ (.sym σ₁ τ₁))] }])
+         else if ℓ₀' == ℓ₀ && ℓ₁' == ℓ₁ &&
+                 w₀.stripLoansShr.isPlainVal && w₁.stripLoansShr.isPlainVal &&
+                 w₀.allLoansShr.Nodup && w₁.allLoansShr.Nodup &&
+                 checkUniqInnerShr Ω_l h_loan₀ w₀ && checkUniqInnerShr Ω_r h_loan₁ w₁ &&
+                 !Ω_l.hasLoan ℓ₂ && !Ω_r.hasLoan ℓ₂ &&
+                 !Ω_l.hasAbsId absId₀ && !Ω_r.hasAbsId absId₀ &&
+                 !Ω_l.hasAbsId absId₁ && !Ω_r.hasAbsId absId₁ &&
+                 decide (w₀.sizeof = τ₀.sizeof) && decide (w₁.sizeof = τ₁.sizeof) &&
+                 decide (h_loan₀.UniqueAbsIn Ω_l) && decide (h_loan₁.UniqueAbsIn Ω_r) &&
+                 decide (EqUpToRegions τ_b₁ τ_b₀) then
+           let (vf₀, _) := w₀.stripLoansShrAndFreshen σ₀
+           let (vf₁, _) := w₁.stripLoansShrAndFreshen σ₁
+           some (.borrowShr ℓ₂ τ_b₀,
+             [{ absId := absId₀, regions := [],
+                vals := [MarkedVal.left (.borrowShr ℓ₀ τ₀), MarkedVal.left (.loanShr ℓ₂ vf₀)] },
+              { absId := absId₁, regions := [],
+                vals := [MarkedVal.right (.borrowShr ℓ₁ τ₁), MarkedVal.right (.loanShr ℓ₂ vf₁)] }])
          else none
        | _, _ => none
      | _, _ => none
@@ -106,6 +118,9 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
                      MarkedVal.right (.loanMut ℓ₁ τ₀)] }])
      else none
    | .loanShr ℓ₀ w₀, .loanShr ℓ₁ w₁ =>
+     if ℓ₀ == ℓ₁ && w₀ == w₁ then
+       some (.loanShr ℓ₀ w₀, [])
+     else
      withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ₂ =>
      withNat (max Ω_l.nextSym Ω_r.nextSym) fun σ =>
      withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun absId =>
@@ -133,7 +148,7 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
      | some (As, _) =>
        withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ₁ =>
        withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun absId₀ =>
-       let absId₁ := absId₀ + 1
+       withNat (absId₀ + 1) fun absId₁ =>
        if v₁.hasNoBorrowsOrBot && !h.insideSharedValue &&
           !Ω_l.hasLoan ℓ₁ && !Ω_r.hasLoan ℓ₁ &&
           !Ω_l.hasAbsId absId₀ && !Ω_r.hasAbsId absId₀ &&
@@ -154,7 +169,7 @@ private def joinValLeaf? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) :
      | some (As, _) =>
        withNat (max Ω_l.nextLoan Ω_r.nextLoan) fun ℓ₁ =>
        withNat (max Ω_l.nextAbsId Ω_r.nextAbsId) fun absId₀ =>
-       let absId₁ := absId₀ + 1
+       withNat (absId₀ + 1) fun absId₁ =>
        if v₀.hasNoBorrowsOrBot && !h.insideSharedValue &&
           !Ω_l.hasLoan ℓ₁ && !Ω_r.hasLoan ℓ₁ &&
           !Ω_l.hasAbsId absId₀ && !Ω_r.hasAbsId absId₀ &&
@@ -242,6 +257,37 @@ def joinValAuto? (Ω_l Ω_r : State) (h : Hole) (v₀ v₁ : Val) (fuel : Nat :=
        if ℓ₀ == ℓ₁ && w₀.canTakeImmBor && w₁.canTakeImmBor then
          match joinValAuto? Ω_l Ω_r (h.step .loanShr) w₀ w₁ fuel' with
          | some (w₂, As) => some (.loanShr ℓ₀ w₂, As)
+         | none => none
+       else if w₀.canTakeImmBor && w₁.canTakeImmBor then
+         match joinValAuto? Ω_l Ω_r (h.step .loanShr) w₀ w₁ fuel' with
+         | some (w_joined, As_inner) =>
+           let w₀_keep := w₀.stripLoansShr
+           let w₁_keep := w₁.stripLoansShr
+           match Ω_l.update (h.step .loanShr) w_joined, Ω_r.update (h.step .loanShr) w_joined with
+           | some Ω'_l₀, some Ω'_r₀ =>
+             let Ω'_l := Ω'_l₀.pushAbsList (As_inner.map (MarkedRegionAbs.projMarked .left))
+             let Ω'_r := Ω'_r₀.pushAbsList (As_inner.map (MarkedRegionAbs.projMarked .right))
+             withNat (max Ω'_l.nextLoan Ω'_r.nextLoan) fun ℓ₂ =>
+             withNat (max Ω'_l.nextAbsId Ω'_r.nextAbsId) fun absId =>
+             match Ω'_l.update h (.loanShr ℓ₂ w_joined), Ω'_r.update h (.loanShr ℓ₂ w_joined) with
+             | some Ω''_l, some Ω''_r =>
+               if w₀_keep.isPlainVal && w₁_keep.isPlainVal &&
+                  !Ω'_l.hasLoan ℓ₂ && !Ω'_r.hasLoan ℓ₂ &&
+                  !Ω'_l.hasAbsId absId && !Ω'_r.hasAbsId absId &&
+                  !Ω''_l.hasLoanShr ℓ₀ && !Ω''_r.hasLoanShr ℓ₁ &&
+                  decide (w_joined.sizeof = w₀.ty.sizeof) &&
+                  decide (w₀_keep.sizeof = w₀.ty.sizeof) &&
+                  decide (w₁_keep.sizeof = w₀.ty.sizeof) &&
+                  decide (w_joined.ty = w₀.ty) && decide (w₁.ty = w₀.ty) then
+                 some (.loanShr ℓ₂ w_joined,
+                   As_inner ++
+                   [{ absId := absId, regions := [],
+                      vals := [MarkedVal.unmarked (.borrowShr ℓ₂ w_joined.ty),
+                               MarkedVal.left (.loanShr ℓ₀ w₀_keep),
+                               MarkedVal.right (.loanShr ℓ₁ w₁_keep)] }])
+               else none
+             | _, _ => none
+           | _, _ => none
          | none => none
        else none
      | _, _ => none) <|>

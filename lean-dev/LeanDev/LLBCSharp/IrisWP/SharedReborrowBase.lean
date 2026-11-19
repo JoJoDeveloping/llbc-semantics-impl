@@ -1679,6 +1679,7 @@ inductive rbAcctList : List (Loan × Loan) → FracMap → FracMap → Prop wher
       rbAcct ℓ_a ℓ_r T₀ T₁ → rbAcctList rest T₁ T₂ → rbAcctList ((ℓ_a, ℓ_r) :: rest) T₀ T₂
 
 theorem rb_rewrite_list_steps {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [HLLC.Iris.HasMagicSpecs GF]
     {E : CoPset} {prog_hllc : HLLC.Prog} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
     {uMap : Unnamed → Option LLBC.Unnamed} {bMap : Var → Option PL.BlockId}
     {LE : Ident → FracMap} {FR : AbsId → FracMap}

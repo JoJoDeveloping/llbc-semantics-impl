@@ -55,6 +55,132 @@ theorem fupd_false_wand {P : IProp GF} :
 
 end FUpdHelpers
 
+/-! ## 0b. Magic-Primitive Iris Specifications (`MagicSpecs`, `HoareMagicSpec`, `HasMagicSpecs`) -/
+
+section MagicSpecsDef
+
+/-- General Iris WP-transformer table for `HLLC.Expr.magic`.
+    Each magic operation `op : MagicName` is interpreted at mask `E : CoPset` and argument
+    values `vs : List Val` as a predicate transformer `Post GF → IProp GF` satisfying
+    non-expansiveness, fancy-update wand, fancy-update absorption, and mask monotonicity. -/
+structure MagicSpecs {hlc : HasLC} (GF : BundledGFunctors) [InvGS_gen hlc GF] where
+  run : MagicName → CoPset → List Val → Post GF → IProp GF
+  ne : ∀ (op : MagicName) (E : CoPset) (vs : List Val) (n : Nat) {Φ₁ Φ₂ : Post GF},
+    (∀ r, Φ₁ r ≡{n}≡ Φ₂ r) → run op E vs Φ₁ ≡{n}≡ run op E vs Φ₂
+  wand_fupd : ∀ (op : MagicName) (E : CoPset) (vs : List Val) (Φ Ψ : Post GF),
+    ⊢ (∀ r, Φ r ={E}=∗ Ψ r) -∗ run op E vs Φ ={E}=∗ run op E vs Ψ
+  fupd_absorb : ∀ (op : MagicName) (E : CoPset) (vs : List Val) (Φ : Post GF),
+    iprop(|={E}=> run op E vs Φ) ⊢ run op E vs Φ
+  mask_mono : ∀ (op : MagicName) {E₁ E₂ : CoPset}, E₁ ⊆ E₂ → ∀ (vs : List Val) (Φ : Post GF),
+    run op E₁ vs Φ ⊢ run op E₂ vs Φ
+
+namespace MagicSpecs
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+
+theorem wand (MSpecs : MagicSpecs GF) (op : MagicName) (E : CoPset)
+    (vs : List Val) (Φ Ψ : Post GF) :
+    ⊢ (∀ r, Φ r -∗ Ψ r) -∗ MSpecs.run op E vs Φ -∗ MSpecs.run op E vs Ψ := by
+  iintro Hw H
+  ihave H' : (|={E}=> MSpecs.run op E vs Ψ) $$ [Hw H]
+  · iapply (MSpecs.wand_fupd op E vs Φ Ψ) $$ [Hw] H
+    iintro %r Hr
+    iapply fupd_intro_wand
+    iapply Hw $$ Hr
+  exact MSpecs.fupd_absorb op E vs Ψ
+
+theorem fupd_absorb_eq (MSpecs : MagicSpecs GF) (op : MagicName) (E : CoPset)
+    (vs : List Val) (Φ : Post GF) :
+    iprop(|={E}=> MSpecs.run op E vs Φ) = MSpecs.run op E vs Φ :=
+  BIBase.BiEntails.to_eq ⟨MSpecs.fupd_absorb op E vs Φ, fupd_intro⟩
+
+/-- Empty magic specification table: any magic call reduces to `|={E}=> False`. -/
+def empty : MagicSpecs GF where
+  run _ E _ _ := iprop(|={E}=> False)
+  ne _ _ _ _ _ _ _ := .rfl
+  wand_fupd _ _ _ _ _ := wand_intro (sep_elim_right.trans (wand_intro (sep_elim_right.trans fupd_intro)))
+  fupd_absorb _ _ _ _ := by rw [fupd_idem_eq]
+  mask_mono _ _ _ hsub _ _ := fupd_mask_mono hsub
+
+instance : Inhabited (MagicSpecs GF) := ⟨MagicSpecs.empty⟩
+
+end MagicSpecs
+
+/-- Hoare-pair specification of a single magic primitive, quantified over an index `Idx`. -/
+structure HoareMagicSpec (GF : BundledGFunctors) where
+  Idx  : Type
+  Pre  : Idx → List Val → IProp GF
+  Post : Idx → List Val → RtVal → IProp GF
+
+namespace HoareMagicSpec
+
+/-- Non-indexed Hoare-pair specification. -/
+def mkSimple {GF : BundledGFunctors}
+    (Pre : List Val → IProp GF) (Post : List Val → RtVal → IProp GF) : HoareMagicSpec GF where
+  Idx := Unit
+  Pre _ := Pre
+  Post _ := Post
+
+/-- Pure non-indexed Hoare-pair specification. -/
+def mkPure {GF : BundledGFunctors}
+    (pre : List Val → Prop) (post : List Val → RtVal → Prop) : HoareMagicSpec GF :=
+  mkSimple (fun vs => iprop(⌜pre vs⌝)) (fun vs r => iprop(⌜post vs r⌝))
+
+end HoareMagicSpec
+
+namespace MagicSpecs
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+
+/-- Build a `MagicSpecs` table from a map of `HoareMagicSpec`s (unmapped ops get `|={E}=> False`). -/
+def ofHoareTable (tbl : MagicName → Option (HoareMagicSpec GF)) : MagicSpecs GF where
+  run op E vs Φ :=
+    match tbl op with
+    | some s => iprop(|={E}=> ∃ i : s.Idx, s.Pre i vs ∗ (∀ r, s.Post i vs r ={E}=∗ Φ r))
+    | none => iprop(|={E}=> False)
+  ne op E vs n Φ₁ Φ₂ hΦ := by
+    cases tbl op with
+    | none => exact .rfl
+    | some s =>
+      refine BIFUpdate.ne.ne (exists_ne fun i => sep_ne.ne .rfl ?_)
+      exact forall_ne fun r => wand_ne.ne .rfl (BIFUpdate.ne.ne (hΦ r))
+  wand_fupd op E vs Φ Ψ := by
+    cases tbl op with
+    | none => exact wand_intro (sep_elim_right.trans (wand_intro (sep_elim_right.trans fupd_intro)))
+    | some s =>
+      iintro Hw H
+      imod H
+      icases H with ⟨%i, HPre, HPost⟩
+      imodintro
+      imodintro
+      iexists i
+      isplitl [HPre]
+      · iexact HPre
+      · iintro %r HP
+        ihave Hr := HPost $$ %r HP
+        imod Hr
+        iapply Hw $$ Hr
+  fupd_absorb op E vs Φ := by
+    cases tbl op <;> simp only [fupd_idem_eq] <;> exact .rfl
+  mask_mono op {E₁ E₂} hsub vs Φ := by
+    cases tbl op with
+    | none => exact fupd_mask_mono hsub
+    | some s =>
+      refine (fupd_mask_mono hsub).trans (fupd_mono (exists_mono fun i => sep_mono_right ?_))
+      exact forall_mono fun r => wand_mono_right (fupd_mask_mono hsub)
+
+/-- `MagicSpecs` containing a single named `HoareMagicSpec`. -/
+def single (op : MagicName) (s : HoareMagicSpec GF) : MagicSpecs GF :=
+  ofHoareTable (fun op' => if op' == op then some s else none)
+
+end MagicSpecs
+
+/-- Carrier typeclass for ambient `MagicSpecs` (intentionally has NO global instance). -/
+class HasMagicSpecs {hlc : HasLC} (GF : BundledGFunctors) [InvGS_gen hlc GF] where
+  mspecs : MagicSpecs GF
+
+end MagicSpecsDef
+
 /-! ## 1. Syntactic Recursion Layer (`wpStep` and `wpStepArgs`) -/
 
 mutual
@@ -62,6 +188,7 @@ mutual
       Recursively reduces all non-jumping expression formers by substitution and `bindVal`,
       wrapping every leaf outcome and continuation jump (`app`, `call`, `loop`) in `|={E}=>`. -/
   def wpStep {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+      (MSpecs : MagicSpecs GF)
       (E : CoPset) (prog : Prog) (k : Cont GF) (e : Expr) (Φ : Post GF) : IProp GF :=
     match e with
     | .val v => iprop(|={E}=> Φ (.val v))
@@ -69,57 +196,57 @@ mutual
     | .panic => iprop(|={E}=> Φ .panic)
     | .var _ => iprop(|={E}=> False)
     | .unop op e₀ =>
-        wpStep E prog k e₀ (bindVal Φ fun v =>
+        wpStep MSpecs E prog k e₀ (bindVal Φ fun v =>
           match evalUnOp op v with
           | some v' => iprop(|={E}=> Φ (.val v'))
           | none => iprop(|={E}=> False))
     | .binop op e₀ e₁ =>
-        wpStep E prog k e₀ (bindVal Φ fun v₀ =>
-          wpStep E prog k e₁ (bindVal Φ fun v₁ =>
+        wpStep MSpecs E prog k e₀ (bindVal Φ fun v₀ =>
+          wpStep MSpecs E prog k e₁ (bindVal Φ fun v₁ =>
             match evalBinOp op v₀ v₁ with
             | some v' => iprop(|={E}=> Φ (.val v'))
             | none => iprop(|={E}=> False)))
     | .pair e₀ e₁ =>
-        wpStep E prog k e₀ (bindVal Φ fun v₀ =>
-          wpStep E prog k e₁ (bindVal Φ fun v₁ =>
+        wpStep MSpecs E prog k e₀ (bindVal Φ fun v₀ =>
+          wpStep MSpecs E prog k e₁ (bindVal Φ fun v₁ =>
             iprop(|={E}=> Φ (.val (.pair v₀ v₁)))))
     | .fst e₀ =>
-        wpStep E prog k e₀ (bindVal Φ fun v =>
+        wpStep MSpecs E prog k e₀ (bindVal Φ fun v =>
           match v with
           | .pair v₀ _ => iprop(|={E}=> Φ (.val v₀))
           | _ => iprop(|={E}=> False))
     | .snd e₀ =>
-        wpStep E prog k e₀ (bindVal Φ fun v =>
+        wpStep MSpecs E prog k e₀ (bindVal Φ fun v =>
           match v with
           | .pair _ v₁ => iprop(|={E}=> Φ (.val v₁))
           | _ => iprop(|={E}=> False))
     | .inl e₀ =>
-        wpStep E prog k e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inl v))))
+        wpStep MSpecs E prog k e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inl v))))
     | .inr e₀ =>
-        wpStep E prog k e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inr v))))
+        wpStep MSpecs E prog k e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inr v))))
     | .matchSum e₀ x₀ e_inl x₁ e_inr =>
-        wpStep E prog k e₀ (bindVal Φ fun v =>
+        wpStep MSpecs E prog k e₀ (bindVal Φ fun v =>
           match v with
-          | .inl v₀ => wpStep E prog k (e_inl.subst x₀ v₀) Φ
-          | .inr v₁ => wpStep E prog k (e_inr.subst x₁ v₁) Φ
+          | .inl v₀ => wpStep MSpecs E prog k (e_inl.subst x₀ v₀) Φ
+          | .inr v₁ => wpStep MSpecs E prog k (e_inr.subst x₁ v₁) Φ
           | _ => iprop(|={E}=> False))
     | .ite ec et ee =>
-        wpStep E prog k ec (bindVal Φ fun v =>
+        wpStep MSpecs E prog k ec (bindVal Φ fun v =>
           match v with
-          | .lit (.bool Bool.true) => wpStep E prog k et Φ
-          | .lit (.bool Bool.false) => wpStep E prog k ee Φ
+          | .lit (.bool Bool.true) => wpStep MSpecs E prog k et Φ
+          | .lit (.bool Bool.false) => wpStep MSpecs E prog k ee Φ
           | _ => iprop(|={E}=> False))
     | .letIn x e₁ e₂ =>
-        wpStep E prog k e₁ (bindVal Φ fun v₁ =>
-          wpStep E prog k (e₂.subst x v₁) Φ)
+        wpStep MSpecs E prog k e₁ (bindVal Φ fun v₁ =>
+          wpStep MSpecs E prog k (e₂.subst x v₁) Φ)
     | .app ef ea =>
-        wpStep E prog k ef (bindVal Φ fun vf =>
-          wpStep E prog k ea (bindVal Φ fun va =>
+        wpStep MSpecs E prog k ef (bindVal Φ fun vf =>
+          wpStep MSpecs E prog k ea (bindVal Φ fun va =>
             match vf with
             | .lam x body => iprop(|={E}=> k (body.subst x va) Φ)
             | _ => iprop(|={E}=> False)))
     | .call fn args =>
-        wpStepArgs E prog k args Φ fun vs =>
+        wpStepArgs MSpecs E prog k args Φ fun vs =>
           match prog.findFun? fn with
           | some fd =>
               if fd.params.length = vs.length then
@@ -127,9 +254,11 @@ mutual
               else
                 iprop(|={E}=> False)
           | none => iprop(|={E}=> False)
+    | .magic op _ args =>
+        wpStepArgs MSpecs E prog k args Φ (fun vs => iprop(|={E}=> MSpecs.run op E vs Φ))
     | .loop e_init x_acc e_body =>
-        wpStep E prog k e_init (bindVal Φ fun v_init =>
-          wpStep E prog k (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
+        wpStep MSpecs E prog k e_init (bindVal Φ fun v_init =>
+          wpStep MSpecs E prog k (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
             match v_step with
             | .inr v_out => iprop(|={E}=> Φ (.val v_out))
             | .inl v_next => iprop(|={E}=> k (.loop (.val v_next) x_acc e_body) Φ)
@@ -144,13 +273,14 @@ mutual
 
   /-- Left-to-right syntactic evaluation of call argument lists at mask `E : CoPset`. -/
   def wpStepArgs {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+      (MSpecs : MagicSpecs GF)
       (E : CoPset) (prog : Prog) (k : Cont GF) (es : List Expr)
       (Φ_panic : Post GF) (K_vals : List Val → IProp GF) : IProp GF :=
     match es with
     | [] => iprop(|={E}=> K_vals [])
     | e :: rest =>
-        wpStep E prog k e (bindVal Φ_panic fun v =>
-          wpStepArgs E prog k rest Φ_panic fun vs => K_vals (v :: vs))
+        wpStep MSpecs E prog k e (bindVal Φ_panic fun v =>
+          wpStepArgs MSpecs E prog k rest Φ_panic fun vs => K_vals (v :: vs))
   termination_by synSizeList es
   decreasing_by
     all_goals simp_wf; simp only [synSizeList]; omega
@@ -161,96 +291,96 @@ end
 section WpStepEquations
 
 variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-  {E : CoPset} {prog : Prog} {k : Cont GF}
+  {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {k : Cont GF}
 
 @[simp] theorem wpStep_val (v : Val) (Φ : Post GF) :
-    wpStep E prog k (.val v) Φ = iprop(|={E}=> Φ (.val v)) := by rw [wpStep]
+    wpStep MSpecs E prog k (.val v) Φ = iprop(|={E}=> Φ (.val v)) := by rw [wpStep]
 
 @[simp] theorem wpStep_lam (x : Var) (body : Expr) (Φ : Post GF) :
-    wpStep E prog k (.lam x body) Φ = iprop(|={E}=> Φ (.val (.lam x body))) := by rw [wpStep]
+    wpStep MSpecs E prog k (.lam x body) Φ = iprop(|={E}=> Φ (.val (.lam x body))) := by rw [wpStep]
 
 @[simp] theorem wpStep_panic (Φ : Post GF) :
-    wpStep E prog k .panic Φ = iprop(|={E}=> Φ .panic) := by rw [wpStep]
+    wpStep MSpecs E prog k .panic Φ = iprop(|={E}=> Φ .panic) := by rw [wpStep]
 
 @[simp] theorem wpStep_var (x : Var) (Φ : Post GF) :
-    wpStep E prog k (.var x) Φ = iprop(|={E}=> False) := by rw [wpStep]
+    wpStep MSpecs E prog k (.var x) Φ = iprop(|={E}=> False) := by rw [wpStep]
 
 @[simp] theorem wpStep_unop (op : UnOp) (e₀ : Expr) (Φ : Post GF) :
-    wpStep E prog k (.unop op e₀) Φ =
-      wpStep E prog k e₀ (bindVal Φ fun v =>
+    wpStep MSpecs E prog k (.unop op e₀) Φ =
+      wpStep MSpecs E prog k e₀ (bindVal Φ fun v =>
         match evalUnOp op v with
         | some v' => iprop(|={E}=> Φ (.val v'))
         | none => iprop(|={E}=> False)) := by rw [wpStep]
 
 @[simp] theorem wpStep_binop (op : BinOp) (e₀ e₁ : Expr) (Φ : Post GF) :
-    wpStep E prog k (.binop op e₀ e₁) Φ =
-      wpStep E prog k e₀ (bindVal Φ fun v₀ =>
-        wpStep E prog k e₁ (bindVal Φ fun v₁ =>
+    wpStep MSpecs E prog k (.binop op e₀ e₁) Φ =
+      wpStep MSpecs E prog k e₀ (bindVal Φ fun v₀ =>
+        wpStep MSpecs E prog k e₁ (bindVal Φ fun v₁ =>
           match evalBinOp op v₀ v₁ with
           | some v' => iprop(|={E}=> Φ (.val v'))
           | none => iprop(|={E}=> False))) := by rw [wpStep]
 
 @[simp] theorem wpStep_pair (e₀ e₁ : Expr) (Φ : Post GF) :
-    wpStep E prog k (.pair e₀ e₁) Φ =
-      wpStep E prog k e₀ (bindVal Φ fun v₀ =>
-        wpStep E prog k e₁ (bindVal Φ fun v₁ =>
+    wpStep MSpecs E prog k (.pair e₀ e₁) Φ =
+      wpStep MSpecs E prog k e₀ (bindVal Φ fun v₀ =>
+        wpStep MSpecs E prog k e₁ (bindVal Φ fun v₁ =>
           iprop(|={E}=> Φ (.val (.pair v₀ v₁))))) := by rw [wpStep]
 
 @[simp] theorem wpStep_fst (e₀ : Expr) (Φ : Post GF) :
-    wpStep E prog k (.fst e₀) Φ =
-      wpStep E prog k e₀ (bindVal Φ fun v =>
+    wpStep MSpecs E prog k (.fst e₀) Φ =
+      wpStep MSpecs E prog k e₀ (bindVal Φ fun v =>
         match v with
         | .pair v₀ _ => iprop(|={E}=> Φ (.val v₀))
         | _ => iprop(|={E}=> False)) := by rw [wpStep]
 
 @[simp] theorem wpStep_snd (e₀ : Expr) (Φ : Post GF) :
-    wpStep E prog k (.snd e₀) Φ =
-      wpStep E prog k e₀ (bindVal Φ fun v =>
+    wpStep MSpecs E prog k (.snd e₀) Φ =
+      wpStep MSpecs E prog k e₀ (bindVal Φ fun v =>
         match v with
         | .pair _ v₁ => iprop(|={E}=> Φ (.val v₁))
         | _ => iprop(|={E}=> False)) := by rw [wpStep]
 
 @[simp] theorem wpStep_inl (e₀ : Expr) (Φ : Post GF) :
-    wpStep E prog k (.inl e₀) Φ =
-      wpStep E prog k e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inl v)))) := by rw [wpStep]
+    wpStep MSpecs E prog k (.inl e₀) Φ =
+      wpStep MSpecs E prog k e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inl v)))) := by rw [wpStep]
 
 @[simp] theorem wpStep_inr (e₀ : Expr) (Φ : Post GF) :
-    wpStep E prog k (.inr e₀) Φ =
-      wpStep E prog k e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inr v)))) := by rw [wpStep]
+    wpStep MSpecs E prog k (.inr e₀) Φ =
+      wpStep MSpecs E prog k e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inr v)))) := by rw [wpStep]
 
 @[simp] theorem wpStep_matchSum (e₀ : Expr) (x₀ : Var) (e_inl : Expr) (x₁ : Var) (e_inr : Expr)
     (Φ : Post GF) :
-    wpStep E prog k (.matchSum e₀ x₀ e_inl x₁ e_inr) Φ =
-      wpStep E prog k e₀ (bindVal Φ fun v =>
+    wpStep MSpecs E prog k (.matchSum e₀ x₀ e_inl x₁ e_inr) Φ =
+      wpStep MSpecs E prog k e₀ (bindVal Φ fun v =>
         match v with
-        | .inl v₀ => wpStep E prog k (e_inl.subst x₀ v₀) Φ
-        | .inr v₁ => wpStep E prog k (e_inr.subst x₁ v₁) Φ
+        | .inl v₀ => wpStep MSpecs E prog k (e_inl.subst x₀ v₀) Φ
+        | .inr v₁ => wpStep MSpecs E prog k (e_inr.subst x₁ v₁) Φ
         | _ => iprop(|={E}=> False)) := by rw [wpStep]
 
 @[simp] theorem wpStep_ite (ec et ee : Expr) (Φ : Post GF) :
-    wpStep E prog k (.ite ec et ee) Φ =
-      wpStep E prog k ec (bindVal Φ fun v =>
+    wpStep MSpecs E prog k (.ite ec et ee) Φ =
+      wpStep MSpecs E prog k ec (bindVal Φ fun v =>
         match v with
-        | .lit (.bool Bool.true) => wpStep E prog k et Φ
-        | .lit (.bool Bool.false) => wpStep E prog k ee Φ
+        | .lit (.bool Bool.true) => wpStep MSpecs E prog k et Φ
+        | .lit (.bool Bool.false) => wpStep MSpecs E prog k ee Φ
         | _ => iprop(|={E}=> False)) := by rw [wpStep]
 
 @[simp] theorem wpStep_letIn (x : Var) (e₁ e₂ : Expr) (Φ : Post GF) :
-    wpStep E prog k (.letIn x e₁ e₂) Φ =
-      wpStep E prog k e₁ (bindVal Φ fun v₁ =>
-        wpStep E prog k (e₂.subst x v₁) Φ) := by rw [wpStep]
+    wpStep MSpecs E prog k (.letIn x e₁ e₂) Φ =
+      wpStep MSpecs E prog k e₁ (bindVal Φ fun v₁ =>
+        wpStep MSpecs E prog k (e₂.subst x v₁) Φ) := by rw [wpStep]
 
 @[simp] theorem wpStep_app (ef ea : Expr) (Φ : Post GF) :
-    wpStep E prog k (.app ef ea) Φ =
-      wpStep E prog k ef (bindVal Φ fun vf =>
-        wpStep E prog k ea (bindVal Φ fun va =>
+    wpStep MSpecs E prog k (.app ef ea) Φ =
+      wpStep MSpecs E prog k ef (bindVal Φ fun vf =>
+        wpStep MSpecs E prog k ea (bindVal Φ fun va =>
           match vf with
           | .lam x body => iprop(|={E}=> k (body.subst x va) Φ)
           | _ => iprop(|={E}=> False))) := by rw [wpStep]
 
 @[simp] theorem wpStep_call (fn : FunName) (args : List Expr) (Φ : Post GF) :
-    wpStep E prog k (.call fn args) Φ =
-      wpStepArgs E prog k args Φ (fun vs =>
+    wpStep MSpecs E prog k (.call fn args) Φ =
+      wpStepArgs MSpecs E prog k args Φ (fun vs =>
         match prog.findFun? fn with
         | some fd =>
             if fd.params.length = vs.length then
@@ -259,28 +389,33 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
               iprop(|={E}=> False)
         | none => iprop(|={E}=> False)) := by rw [wpStep]
 
+@[simp] theorem wpStep_magic (op : MagicName) (retTy : Ty) (args : List Expr) (Φ : Post GF) :
+    wpStep MSpecs E prog k (.magic op retTy args) Φ =
+      wpStepArgs MSpecs E prog k args Φ (fun vs => iprop(|={E}=> MSpecs.run op E vs Φ)) := by
+  rw [wpStep]
+
 @[simp] theorem wpStep_loop (e_init : Expr) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
-    wpStep E prog k (.loop e_init x_acc e_body) Φ =
-      wpStep E prog k e_init (bindVal Φ fun v_init =>
-        wpStep E prog k (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
+    wpStep MSpecs E prog k (.loop e_init x_acc e_body) Φ =
+      wpStep MSpecs E prog k e_init (bindVal Φ fun v_init =>
+        wpStep MSpecs E prog k (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
           match v_step with
           | .inr v_out => iprop(|={E}=> Φ (.val v_out))
           | .inl v_next => iprop(|={E}=> k (.loop (.val v_next) x_acc e_body) Φ)
           | _ => iprop(|={E}=> False))) := by rw [wpStep]
 
 @[simp] theorem wpStepArgs_nil (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
-    wpStepArgs E prog k [] Φ_panic K_vals = iprop(|={E}=> K_vals []) := by rw [wpStepArgs]
+    wpStepArgs MSpecs E prog k [] Φ_panic K_vals = iprop(|={E}=> K_vals []) := by rw [wpStepArgs]
 
 @[simp] theorem wpStepArgs_cons (e : Expr) (rest : List Expr)
     (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
-    wpStepArgs E prog k (e :: rest) Φ_panic K_vals =
-      wpStep E prog k e (bindVal Φ_panic fun v =>
-        wpStepArgs E prog k rest Φ_panic fun vs => K_vals (v :: vs)) := by rw [wpStepArgs]
+    wpStepArgs MSpecs E prog k (e :: rest) Φ_panic K_vals =
+      wpStep MSpecs E prog k e (bindVal Φ_panic fun v =>
+        wpStepArgs MSpecs E prog k rest Φ_panic fun vs => K_vals (v :: vs)) := by rw [wpStepArgs]
 
 mutual
-  /-- Every outcome leaf of `wpStep E` is wrapped in `|={E}=>`, so `|={E}=>` absorbs into `wpStep E`. -/
+  /-- Every outcome leaf of `wpStep MSpecs E` is wrapped in `|={E}=>`, so `|={E}=>` absorbs into `wpStep MSpecs E`. -/
   theorem fupd_wpStep (e : Expr) (Φ : Post GF) :
-      iprop(|={E}=> wpStep E prog k e Φ) = wpStep E prog k e Φ := by
+      iprop(|={E}=> wpStep MSpecs E prog k e Φ) = wpStep MSpecs E prog k e Φ := by
     match e with
     | .val _ | .lam _ _ | .panic | .var _ =>
         simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_var, fupd_idem_eq]
@@ -296,15 +431,16 @@ mutual
     | .letIn _ e₁ _ => simp only [wpStep_letIn]; exact fupd_wpStep e₁ _
     | .app ef _ => simp only [wpStep_app]; exact fupd_wpStep ef _
     | .call _ args => simp only [wpStep_call]; exact fupd_wpStepArgs args Φ _
+    | .magic _ _ args => simp only [wpStep_magic]; exact fupd_wpStepArgs args Φ _
     | .loop e_init _ _ => simp only [wpStep_loop]; exact fupd_wpStep e_init _
   termination_by synSize e
   decreasing_by
     all_goals simp_wf; simp only [synSize]; omega
 
-  /-- Fancy-update absorption for `wpStepArgs E`. -/
+  /-- Fancy-update absorption for `wpStepArgs MSpecs E`. -/
   theorem fupd_wpStepArgs (es : List Expr) (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
-      iprop(|={E}=> wpStepArgs E prog k es Φ_panic K_vals) =
-        wpStepArgs E prog k es Φ_panic K_vals := by
+      iprop(|={E}=> wpStepArgs MSpecs E prog k es Φ_panic K_vals) =
+        wpStepArgs MSpecs E prog k es Φ_panic K_vals := by
     match es with
     | [] => simp only [wpStepArgs_nil, fupd_idem_eq]
     | e :: _ => simp only [wpStepArgs_cons]; exact fupd_wpStep e _
@@ -317,7 +453,7 @@ attribute [simp] fupd_wpStep fupd_wpStepArgs
 
 @[simp] theorem wpStepArgs_valExprs (vs : List Val)
     (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
-    wpStepArgs E prog k (EctxItem.valExprs vs) Φ_panic K_vals = iprop(|={E}=> K_vals vs) := by
+    wpStepArgs MSpecs E prog k (EctxItem.valExprs vs) Φ_panic K_vals = iprop(|={E}=> K_vals vs) := by
   induction vs generalizing K_vals with
   | nil => simp
   | cons v vs ih => simp [ih, fupd_idem_eq]
@@ -338,12 +474,12 @@ theorem bindVal_ne {n : Nat} {Φ₁ Φ₂ : Post GF} {f₁ f₂ : Val → IProp 
   | val v => exact hf v
 
 mutual
-  theorem wpStep_ne {E : CoPset} {prog : Prog} {n : Nat} {k₁ k₂ : Cont GF}
+  theorem wpStep_ne {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {n : Nat} {k₁ k₂ : Cont GF}
       (hk : ∀ (e : Expr) {Φ₁ Φ₂ : Post GF},
         (∀ r, Φ₁ r ≡{n}≡ Φ₂ r) → k₁ e Φ₁ ≡{n}≡ k₂ e Φ₂)
       (e : Expr) {Φ₁ Φ₂ : Post GF}
       (hΦ : ∀ r, Φ₁ r ≡{n}≡ Φ₂ r) :
-      wpStep E prog k₁ e Φ₁ ≡{n}≡ wpStep E prog k₂ e Φ₂ := by
+      wpStep MSpecs E prog k₁ e Φ₁ ≡{n}≡ wpStep MSpecs E prog k₂ e Φ₂ := by
     match e with
     | .val v => simp only [wpStep_val]; exact BIFUpdate.ne.ne (hΦ (.val v))
     | .lam x body => simp only [wpStep_lam]; exact BIFUpdate.ne.ne (hΦ (.val (.lam x body)))
@@ -423,6 +559,10 @@ mutual
           by_cases hlen : fd.params.length = vs.length <;> simp only [hlen, ↓reduceIte]
           · exact BIFUpdate.ne.ne (hk _ hΦ)
           · exact .rfl
+    | .magic op _ args =>
+        simp only [wpStep_magic]
+        refine wpStepArgs_ne hk args hΦ fun vs => ?_
+        exact BIFUpdate.ne.ne (MSpecs.ne op E vs n hΦ)
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         refine wpStep_ne hk e_init (bindVal_ne hΦ fun v_init => ?_)
@@ -439,12 +579,12 @@ mutual
       simp only [synSize]
       omega
 
-  theorem wpStepArgs_ne {E : CoPset} {prog : Prog} {n : Nat} {k₁ k₂ : Cont GF}
+  theorem wpStepArgs_ne {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {n : Nat} {k₁ k₂ : Cont GF}
       (hk : ∀ (e : Expr) {Φ₁ Φ₂ : Post GF},
         (∀ r, Φ₁ r ≡{n}≡ Φ₂ r) → k₁ e Φ₁ ≡{n}≡ k₂ e Φ₂)
       (es : List Expr) {Φ₁ Φ₂ : Post GF} {K₁ K₂ : List Val → IProp GF}
       (hΦ : ∀ r, Φ₁ r ≡{n}≡ Φ₂ r) (hK : ∀ vs, K₁ vs ≡{n}≡ K₂ vs) :
-      wpStepArgs E prog k₁ es Φ₁ K₁ ≡{n}≡ wpStepArgs E prog k₂ es Φ₂ K₂ := by
+      wpStepArgs MSpecs E prog k₁ es Φ₁ K₁ ≡{n}≡ wpStepArgs MSpecs E prog k₂ es Φ₂ K₂ := by
     match es with
     | [] => simp only [wpStepArgs_nil]; exact BIFUpdate.ne.ne (hK [])
     | e :: rest =>
@@ -457,11 +597,11 @@ mutual
 end
 
 mutual
-  /-- If `k` satisfies fancy-update wand `wand_fupd`, then `wpStep E prog k` satisfies `wand_fupd`. -/
-  theorem wpStep_wand_fupd {E : CoPset} {prog : Prog} {k : Cont GF}
+  /-- If `k` satisfies fancy-update wand `wand_fupd`, then `wpStep MSpecs E prog k` satisfies `wand_fupd`. -/
+  theorem wpStep_wand_fupd {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {k : Cont GF}
       (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
       (e : Expr) (Φ₁ Φ₂ : Post GF) :
-      ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ wpStep E prog k e Φ₁ -∗ wpStep E prog k e Φ₂ := by
+      ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ wpStep MSpecs E prog k e Φ₁ -∗ wpStep MSpecs E prog k e Φ₂ := by
     match e with
     | .val v =>
         simp only [wpStep_val]
@@ -610,6 +750,16 @@ mutual
             dsimp only []; split
             · rw [fupd_idem_eq]; iapply fupd_wand_wand; iapply (hk _ Φ₁ Φ₂) $$ Hw
             · rw [fupd_idem_eq]; exact fupd_false_wand
+    | .magic op _ args =>
+        simp only [wpStep_magic]
+        iintro Hw H; iapply (wpStepArgs_wand_fupd hk args) $$ [Hw] H
+        iintro %o; cases o with
+        | none => dsimp only []; iapply Hw
+        | some vs =>
+          dsimp only []
+          rw [fupd_idem_eq]
+          iapply fupd_wand_fupd_wand
+          iapply (MSpecs.wand_fupd op E vs Φ₁ Φ₂) $$ Hw
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         iintro Hw H; iapply (wpStep_wand_fupd hk e_init) $$ [Hw] H
@@ -636,14 +786,14 @@ mutual
       simp only [synSize]
       omega
 
-  theorem wpStepArgs_wand_fupd {E : CoPset} {prog : Prog} {k : Cont GF}
+  theorem wpStepArgs_wand_fupd {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {k : Cont GF}
       (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
       (es : List Expr) (Φ₁ Φ₂ : Post GF) (K₁ K₂ : List Val → IProp GF) :
       ⊢ (∀ o : Option (List Val),
           match o with
           | none => Φ₁ .panic ={E}=∗ Φ₂ .panic
           | some vs => K₁ vs ={E}=∗ K₂ vs) -∗
-        wpStepArgs E prog k es Φ₁ K₁ -∗ wpStepArgs E prog k es Φ₂ K₂ := by
+        wpStepArgs MSpecs E prog k es Φ₁ K₁ -∗ wpStepArgs MSpecs E prog k es Φ₂ K₂ := by
     match es with
     | [] =>
         simp only [wpStepArgs_nil]
@@ -665,11 +815,11 @@ mutual
 end
 
 mutual
-  /-- If `k` satisfies `wand`, then `wpStep E prog k` satisfies `wand` (linearly in the wand). -/
-  theorem wpStep_wand {E : CoPset} {prog : Prog} {k : Cont GF}
+  /-- If `k` satisfies `wand`, then `wpStep MSpecs E prog k` satisfies `wand` (linearly in the wand). -/
+  theorem wpStep_wand {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {k : Cont GF}
       (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
       (e : Expr) (Φ₁ Φ₂ : Post GF) :
-      ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ wpStep E prog k e Φ₁ -∗ wpStep E prog k e Φ₂ := by
+      ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ wpStep MSpecs E prog k e Φ₁ -∗ wpStep MSpecs E prog k e Φ₂ := by
     match e with
     | .val v =>
         simp only [wpStep_val]
@@ -808,6 +958,15 @@ mutual
             dsimp only []; split
             · iapply fupd_wand_wand; iapply (hk _ Φ₁ Φ₂) $$ Hw
             · exact fupd_false_wand
+    | .magic op _ args =>
+        simp only [wpStep_magic]
+        iintro Hw H; iapply (wpStepArgs_wand hk args) $$ [Hw] H
+        iintro %o; cases o with
+        | none => dsimp only []; iapply Hw
+        | some vs =>
+          dsimp only []
+          iapply fupd_wand_wand
+          iapply (MSpecs.wand op E vs Φ₁ Φ₂) $$ Hw
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         iintro Hw H; iapply (wpStep_wand hk e_init) $$ [Hw] H
@@ -833,14 +992,14 @@ mutual
       simp only [synSize]
       omega
 
-  theorem wpStepArgs_wand {E : CoPset} {prog : Prog} {k : Cont GF}
+  theorem wpStepArgs_wand {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {k : Cont GF}
       (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
       (es : List Expr) (Φ₁ Φ₂ : Post GF) (K₁ K₂ : List Val → IProp GF) :
       ⊢ (∀ o : Option (List Val),
           match o with
           | none => Φ₁ .panic -∗ Φ₂ .panic
           | some vs => K₁ vs -∗ K₂ vs) -∗
-        wpStepArgs E prog k es Φ₁ K₁ -∗ wpStepArgs E prog k es Φ₂ K₂ := by
+        wpStepArgs MSpecs E prog k es Φ₁ K₁ -∗ wpStepArgs MSpecs E prog k es Φ₂ K₂ := by
     match es with
     | [] =>
         simp only [wpStepArgs_nil]
@@ -861,11 +1020,11 @@ mutual
 end
 
 mutual
-  /-- Monotonicity of `wpStep E` in the continuation `k`, assuming `k₂` satisfies `wand`. -/
-  theorem wpStep_mono_cont {E : CoPset} {prog : Prog} {k₁ k₂ : Cont GF}
+  /-- Monotonicity of `wpStep MSpecs E` in the continuation `k`, assuming `k₂` satisfies `wand`. -/
+  theorem wpStep_mono_cont {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {k₁ k₂ : Cont GF}
       (hk₂ : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k₂ e Φ₁ -∗ k₂ e Φ₂)
       (e : Expr) (Φ : Post GF) :
-      ⊢ □ (∀ e' Ψ, k₁ e' Ψ -∗ k₂ e' Ψ) -∗ wpStep E prog k₁ e Φ -∗ wpStep E prog k₂ e Φ := by
+      ⊢ □ (∀ e' Ψ, k₁ e' Ψ -∗ k₂ e' Ψ) -∗ wpStep MSpecs E prog k₁ e Φ -∗ wpStep MSpecs E prog k₂ e Φ := by
     match e with
     | .val _ | .lam _ _ | .panic | .var _ =>
         simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_var]
@@ -876,8 +1035,8 @@ mutual
     | .binop op e₀ e₁ =>
         simp only [wpStep_binop]
         iintro #Hm H
-        ihave H' : wpStep E prog k₂ e₀ (bindVal Φ fun v₀ =>
-            wpStep E prog k₁ e₁ (bindVal Φ fun v₁ =>
+        ihave H' : wpStep MSpecs E prog k₂ e₀ (bindVal Φ fun v₀ =>
+            wpStep MSpecs E prog k₁ e₁ (bindVal Φ fun v₁ =>
               match evalBinOp op v₀ v₁ with
               | some v' => iprop(|={E}=> Φ (.val v'))
               | none => iprop(|={E}=> False))) $$ [H]
@@ -889,8 +1048,8 @@ mutual
     | .pair e₀ e₁ =>
         simp only [wpStep_pair]
         iintro #Hm H
-        ihave H' : wpStep E prog k₂ e₀ (bindVal Φ fun v₀ =>
-            wpStep E prog k₁ e₁ (bindVal Φ fun v₁ => iprop(|={E}=> Φ (.val (.pair v₀ v₁))))) $$ [H]
+        ihave H' : wpStep MSpecs E prog k₂ e₀ (bindVal Φ fun v₀ =>
+            wpStep MSpecs E prog k₁ e₁ (bindVal Φ fun v₁ => iprop(|={E}=> Φ (.val (.pair v₀ v₁))))) $$ [H]
         · iapply (wpStep_mono_cont hk₂ e₀) $$ Hm H
         iapply (wpStep_wand hk₂ e₀) $$ [] H'
         iintro %r₀; cases r₀ with
@@ -907,10 +1066,10 @@ mutual
     | .matchSum e₀ x₀ e_inl x₁ e_inr =>
         simp only [wpStep_matchSum]
         iintro #Hm H
-        ihave H' : wpStep E prog k₂ e₀ (bindVal Φ fun v =>
+        ihave H' : wpStep MSpecs E prog k₂ e₀ (bindVal Φ fun v =>
             match v with
-            | .inl v₀ => wpStep E prog k₁ (e_inl.subst x₀ v₀) Φ
-            | .inr v₁ => wpStep E prog k₁ (e_inr.subst x₁ v₁) Φ
+            | .inl v₀ => wpStep MSpecs E prog k₁ (e_inl.subst x₀ v₀) Φ
+            | .inr v₁ => wpStep MSpecs E prog k₁ (e_inr.subst x₁ v₁) Φ
             | _ => iprop(|={E}=> False)) $$ [H]
         · iapply (wpStep_mono_cont hk₂ e₀) $$ Hm H
         iapply (wpStep_wand hk₂ e₀) $$ [] H'
@@ -925,10 +1084,10 @@ mutual
     | .ite ec et ee =>
         simp only [wpStep_ite]
         iintro #Hm H
-        ihave H' : wpStep E prog k₂ ec (bindVal Φ fun v =>
+        ihave H' : wpStep MSpecs E prog k₂ ec (bindVal Φ fun v =>
             match v with
-            | .lit (.bool Bool.true) => wpStep E prog k₁ et Φ
-            | .lit (.bool Bool.false) => wpStep E prog k₁ ee Φ
+            | .lit (.bool Bool.true) => wpStep MSpecs E prog k₁ et Φ
+            | .lit (.bool Bool.false) => wpStep MSpecs E prog k₁ ee Φ
             | _ => iprop(|={E}=> False)) $$ [H]
         · iapply (wpStep_mono_cont hk₂ ec) $$ Hm H
         iapply (wpStep_wand hk₂ ec) $$ [] H'
@@ -948,8 +1107,8 @@ mutual
     | .letIn x e₁ e₂ =>
         simp only [wpStep_letIn]
         iintro #Hm H
-        ihave H' : wpStep E prog k₂ e₁ (bindVal Φ fun v₁ =>
-            wpStep E prog k₁ (e₂.subst x v₁) Φ) $$ [H]
+        ihave H' : wpStep MSpecs E prog k₂ e₁ (bindVal Φ fun v₁ =>
+            wpStep MSpecs E prog k₁ (e₂.subst x v₁) Φ) $$ [H]
         · iapply (wpStep_mono_cont hk₂ e₁) $$ Hm H
         iapply (wpStep_wand hk₂ e₁) $$ [] H'
         iintro %r₁; cases r₁ with
@@ -958,8 +1117,8 @@ mutual
     | .app ef ea =>
         simp only [wpStep_app]
         iintro #Hm H
-        ihave H' : wpStep E prog k₂ ef (bindVal Φ fun vf =>
-            wpStep E prog k₁ ea (bindVal Φ fun va =>
+        ihave H' : wpStep MSpecs E prog k₂ ef (bindVal Φ fun vf =>
+            wpStep MSpecs E prog k₁ ea (bindVal Φ fun va =>
               match vf with
               | .lam x body => iprop(|={E}=> k₁ (body.subst x va) Φ)
               | _ => iprop(|={E}=> False))) $$ [H]
@@ -970,7 +1129,7 @@ mutual
         | val vf =>
           dsimp only [bindVal]
           iintro Hea
-          ihave Hea₂ : wpStep E prog k₂ ea (bindVal Φ fun va =>
+          ihave Hea₂ : wpStep MSpecs E prog k₂ ea (bindVal Φ fun va =>
               match vf with
               | .lam x body => iprop(|={E}=> k₁ (body.subst x va) Φ)
               | _ => iprop(|={E}=> False)) $$ [Hea]
@@ -986,7 +1145,7 @@ mutual
     | .call fn args =>
         simp only [wpStep_call]
         iintro #Hm H
-        ihave H' : wpStepArgs E prog k₂ args Φ (fun vs =>
+        ihave H' : wpStepArgs MSpecs E prog k₂ args Φ (fun vs =>
             match prog.findFun? fn with
             | some fd =>
                 if fd.params.length = vs.length then
@@ -1005,11 +1164,15 @@ mutual
             dsimp only []; split
             · iapply fupd_wand_wand; iapply Hm
             · iintro $
+    | .magic op _ args =>
+        simp only [wpStep_magic]
+        iintro #Hm H
+        iapply (wpStepArgs_mono_cont hk₂ args) $$ Hm H
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         iintro #Hm H
-        ihave H' : wpStep E prog k₂ e_init (bindVal Φ fun v_init =>
-            wpStep E prog k₁ (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
+        ihave H' : wpStep MSpecs E prog k₂ e_init (bindVal Φ fun v_init =>
+            wpStep MSpecs E prog k₁ (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
               match v_step with
               | .inr v_out => iprop(|={E}=> Φ (.val v_out))
               | .inl v_next => iprop(|={E}=> k₁ (.loop (.val v_next) x_acc e_body) Φ)
@@ -1021,7 +1184,7 @@ mutual
         | val v_init =>
           dsimp only [bindVal]
           iintro Hbody₁
-          ihave Hbody₂ : wpStep E prog k₂ (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
+          ihave Hbody₂ : wpStep MSpecs E prog k₂ (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
               match v_step with
               | .inr v_out => iprop(|={E}=> Φ (.val v_out))
               | .inl v_next => iprop(|={E}=> k₁ (.loop (.val v_next) x_acc e_body) Φ)
@@ -1044,18 +1207,18 @@ mutual
       simp only [synSize]
       omega
 
-  theorem wpStepArgs_mono_cont {E : CoPset} {prog : Prog} {k₁ k₂ : Cont GF}
+  theorem wpStepArgs_mono_cont {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {k₁ k₂ : Cont GF}
       (hk₂ : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k₂ e Φ₁ -∗ k₂ e Φ₂)
       (es : List Expr) (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
       ⊢ □ (∀ e' Ψ, k₁ e' Ψ -∗ k₂ e' Ψ) -∗
-        wpStepArgs E prog k₁ es Φ_panic K_vals -∗ wpStepArgs E prog k₂ es Φ_panic K_vals := by
+        wpStepArgs MSpecs E prog k₁ es Φ_panic K_vals -∗ wpStepArgs MSpecs E prog k₂ es Φ_panic K_vals := by
     match es with
     | [] => simp only [wpStepArgs_nil]; iintro _ $
     | e :: rest =>
         simp only [wpStepArgs_cons]
         iintro #Hm H
-        ihave H' : wpStep E prog k₂ e (bindVal Φ_panic fun v =>
-            wpStepArgs E prog k₁ rest Φ_panic fun vs => K_vals (v :: vs)) $$ [H]
+        ihave H' : wpStep MSpecs E prog k₂ e (bindVal Φ_panic fun v =>
+            wpStepArgs MSpecs E prog k₁ rest Φ_panic fun vs => K_vals (v :: vs)) $$ [H]
         · iapply (wpStep_mono_cont hk₂ e) $$ Hm H
         iapply (wpStep_wand hk₂ e) $$ [] H'
         iintro %r; cases r with
@@ -1073,17 +1236,17 @@ private theorem bindVal_mono {Φ₁ Φ₂ : Post GF} {f₁ f₂ : Val → IProp 
   | panic => exact hΦ
   | val v => exact hf v
 
-theorem wpStep_mono_post {E : CoPset} {prog : Prog} {k : Cont GF}
+theorem wpStep_mono_post {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {k : Cont GF}
     (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
     (e : Expr) {Φ₁ Φ₂ : Post GF} (hΦ : ∀ r, Φ₁ r ⊢ Φ₂ r) :
-    wpStep E prog k e Φ₁ ⊢ wpStep E prog k e Φ₂ := by
+    wpStep MSpecs E prog k e Φ₁ ⊢ wpStep MSpecs E prog k e Φ₂ := by
   iintro H; iapply (wpStep_wand hk e) $$ [] H; iintro %r Hr; exact hΦ r
 
-theorem wpStepArgs_mono_post {E : CoPset} {prog : Prog} {k : Cont GF}
+theorem wpStepArgs_mono_post {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {k : Cont GF}
     (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
     (es : List Expr) {Φ₁ Φ₂ : Post GF} {K₁ K₂ : List Val → IProp GF}
     (hΦ : Φ₁ .panic ⊢ Φ₂ .panic) (hK : ∀ vs, K₁ vs ⊢ K₂ vs) :
-    wpStepArgs E prog k es Φ₁ K₁ ⊢ wpStepArgs E prog k es Φ₂ K₂ := by
+    wpStepArgs MSpecs E prog k es Φ₁ K₁ ⊢ wpStepArgs MSpecs E prog k es Φ₂ K₂ := by
   iintro H; iapply (wpStepArgs_wand hk es) $$ [] H
   iintro %o; cases o with
   | none => dsimp only []; iintro Hr; exact hΦ
@@ -1100,11 +1263,11 @@ private theorem cont_wand_of_wand_fupd {E : CoPset} {k : Cont GF}
   exact fupd_intro
 
 mutual
-  theorem wpStep_mask_mono_same {E₁ E₂ : CoPset} {prog : Prog} {k : Cont GF}
+  theorem wpStep_mask_mono_same {MSpecs : MagicSpecs GF} {E₁ E₂ : CoPset} {prog : Prog} {k : Cont GF}
       (hE : E₁ ⊆ E₂)
       (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
       (e : Expr) (Φ : Post GF) :
-      wpStep E₁ prog k e Φ ⊢ wpStep E₂ prog k e Φ := by
+      wpStep MSpecs E₁ prog k e Φ ⊢ wpStep MSpecs E₂ prog k e Φ := by
     match e with
     | .val _ | .lam _ _ | .panic | .var _ =>
         simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_var]; exact fupd_mask_mono hE
@@ -1186,6 +1349,11 @@ mutual
         | some fd =>
           by_cases hlen : fd.params.length = vs.length <;>
             simp only [hlen, ↓reduceIte] <;> exact fupd_mask_mono hE
+    | .magic op _ args =>
+        simp only [wpStep_magic]
+        refine (wpStepArgs_mask_mono_same hE hk args _ _).trans
+          (wpStepArgs_mono_post hk args .rfl fun vs => ?_)
+        exact (fupd_mask_mono hE).trans (fupd_mono (MSpecs.mask_mono op hE vs Φ))
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         refine (wpStep_mask_mono_same hE hk e_init _).trans
@@ -1201,11 +1369,11 @@ mutual
       simp only [synSize]
       omega
 
-  theorem wpStepArgs_mask_mono_same {E₁ E₂ : CoPset} {prog : Prog} {k : Cont GF}
+  theorem wpStepArgs_mask_mono_same {MSpecs : MagicSpecs GF} {E₁ E₂ : CoPset} {prog : Prog} {k : Cont GF}
       (hE : E₁ ⊆ E₂)
       (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
       (es : List Expr) (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
-      wpStepArgs E₁ prog k es Φ_panic K_vals ⊢ wpStepArgs E₂ prog k es Φ_panic K_vals := by
+      wpStepArgs MSpecs E₁ prog k es Φ_panic K_vals ⊢ wpStepArgs MSpecs E₂ prog k es Φ_panic K_vals := by
     match es with
     | [] => simp only [wpStepArgs_nil]; exact fupd_mask_mono hE
     | e :: rest =>
@@ -1219,13 +1387,13 @@ mutual
 end
 
 /-- Combined mask (`E₁ ⊆ E₂`) and continuation (`k₁ → k₂`) monotonicity of `wpStep`. -/
-theorem wpStep_mask_mono {E₁ E₂ : CoPset} {prog : Prog} {k₁ k₂ : Cont GF}
+theorem wpStep_mask_mono {MSpecs : MagicSpecs GF} {E₁ E₂ : CoPset} {prog : Prog} {k₁ k₂ : Cont GF}
     (hE : E₁ ⊆ E₂)
     (hk₂ : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r ={E₂}=∗ Φ₂ r) -∗ k₂ e Φ₁ -∗ k₂ e Φ₂)
     (e : Expr) (Φ : Post GF) :
-    ⊢ □ (∀ e' Ψ, k₁ e' Ψ -∗ k₂ e' Ψ) -∗ wpStep E₁ prog k₁ e Φ -∗ wpStep E₂ prog k₂ e Φ := by
+    ⊢ □ (∀ e' Ψ, k₁ e' Ψ -∗ k₂ e' Ψ) -∗ wpStep MSpecs E₁ prog k₁ e Φ -∗ wpStep MSpecs E₂ prog k₂ e Φ := by
   iintro #Hm H₁
-  ihave H₂ : wpStep E₁ prog k₂ e Φ $$ [H₁]
+  ihave H₂ : wpStep MSpecs E₁ prog k₂ e Φ $$ [H₁]
   · iapply (wpStep_mono_cont (cont_wand_of_wand_fupd hk₂) e Φ) $$ Hm H₁
   exact sep_elim_right.trans (wpStep_mask_mono_same hE (cont_wand_of_wand_fupd hk₂) e Φ)
 
@@ -1307,16 +1475,19 @@ end CallKLemmas
 /-- Pre-fixpoint functor for `HLLC`'s syntactic weakest precondition in `IProp GF`. -/
 @[implicit_reducible]
 def wpPre {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    (E : CoPset) (prog : Prog) (X : WpArgs GF → IProp GF) : WpArgs GF → IProp GF
-  | (e, Φ) => wpStep E prog (callK E X) e Φ
+    (MSpecs : MagicSpecs GF) (E : CoPset) (prog : Prog)
+    (X : WpArgs GF → IProp GF) : WpArgs GF → IProp GF
+  | (e, Φ) => wpStep MSpecs E prog (callK E X) e Φ
 
 instance instNonExpansiveWpPre {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    (E : CoPset) (prog : Prog) : OFE.NonExpansive (wpPre (GF := GF) E prog) where
+    (MSpecs : MagicSpecs GF) (E : CoPset) (prog : Prog) :
+    OFE.NonExpansive (wpPre (GF := GF) MSpecs E prog) where
   ne {_ _ _} hX := fun ⟨e, _⟩ =>
     wpStep_ne (fun e' {_ _} hΨ => callK_ne₂ hX e' hΨ) e (fun _ => .rfl)
 
 instance instBIMonoPredWpPre {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    (E : CoPset) (prog : Prog) : BIMonoPred (wpPre (GF := GF) E prog) where
+    (MSpecs : MagicSpecs GF) (E : CoPset) (prog : Prog) :
+    BIMonoPred (wpPre (GF := GF) MSpecs E prog) where
   mono_pred {X Y _ _} := by
     iintro #HXY %a HX
     rcases a with ⟨e, Φ⟩
@@ -1328,57 +1499,99 @@ instance instBIMonoPredWpPre {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hl
         obtain rfl : e₁ = e₂ := he
         exact wpStep_ne (fun e' {_ _} hΨ => callK_ne X e' hΨ) e₁ hΦ }
 
-/-- **Syntactic Greatest-Fixpoint Weakest Precondition (`wp`) for `HLLC` in `IProp GF`**,
-    supporting non-mask-changing fancy updates `|={E}=>` before and after every step. -/
-def wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    (E : CoPset) (prog : Prog) (e : Expr) (Φ : Post GF) : IProp GF :=
-  bi_greatest_fixpoint (wpPre E prog) (e, Φ)
+/-- **Parameterized Greatest-Fixpoint Weakest Precondition (`wpWith`) for `HLLC` in `IProp GF`**,
+    parameterized by a magic-primitive specification table `MSpecs : MagicSpecs GF`. -/
+def wpWith {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (MSpecs : MagicSpecs GF) (E : CoPset) (prog : Prog) (e : Expr) (Φ : Post GF) : IProp GF :=
+  bi_greatest_fixpoint (wpPre MSpecs E prog) (e, Φ)
 
-/-- `wp E prog e` is non-expansive in its postcondition `Φ : Post GF`. -/
-instance instNonExpansiveWp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    (E : CoPset) (prog : Prog) (e : Expr) : OFE.NonExpansive (wp (GF := GF) E prog e) where
+/-- `wpWith MSpecs E prog e` is non-expansive in its postcondition `Φ : Post GF`. -/
+instance instNonExpansiveWpWith {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (MSpecs : MagicSpecs GF) (E : CoPset) (prog : Prog) (e : Expr) :
+    OFE.NonExpansive (wpWith (GF := GF) MSpecs E prog e) where
   ne {_ _ _} hΦ :=
-    (inferInstance : OFE.NonExpansive (bi_greatest_fixpoint (wpPre (GF := GF) E prog))).ne ⟨rfl, hΦ⟩
+    (inferInstance : OFE.NonExpansive (bi_greatest_fixpoint (wpPre (GF := GF) MSpecs E prog))).ne ⟨rfl, hΦ⟩
+
+/-- Left-to-right argument-list weakest precondition accompanying `wpWith`. -/
+def wpArgsWith {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (MSpecs : MagicSpecs GF) (E : CoPset) (prog : Prog) (es : List Expr)
+    (Φ_panic : Post GF) (K_vals : List Val → IProp GF) : IProp GF :=
+  wpStepArgs MSpecs E prog (wpWith MSpecs E prog) es Φ_panic K_vals
+
+theorem wpArgsWith_ne {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} (es : List Expr)
+    {n : Nat} {Φ₁ Φ₂ : Post GF} {K₁ K₂ : List Val → IProp GF}
+    (hΦ : ∀ r, Φ₁ r ≡{n}≡ Φ₂ r) (hK : ∀ vs, K₁ vs ≡{n}≡ K₂ vs) :
+    wpArgsWith MSpecs E prog es Φ₁ K₁ ≡{n}≡ wpArgsWith MSpecs E prog es Φ₂ K₂ :=
+  wpStepArgs_ne (fun e' {_ _} hΨ => (instNonExpansiveWpWith MSpecs E prog e').ne hΨ) es hΦ hK
+
+/-- **Syntactic Greatest-Fixpoint Weakest Precondition (`wp`) for `HLLC` in `IProp GF`**
+    with the empty magic table (`MagicSpecs.empty`), supporting non-mask-changing fancy updates
+    `|={E}=>` before and after every step. -/
+abbrev wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (E : CoPset) (prog : Prog) (e : Expr) (Φ : Post GF) : IProp GF :=
+  wpWith MagicSpecs.empty E prog e Φ
 
 /-- Left-to-right argument-list weakest precondition accompanying `wp`. -/
-def wpArgs {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+abbrev wpArgs {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     (E : CoPset) (prog : Prog) (es : List Expr)
     (Φ_panic : Post GF) (K_vals : List Val → IProp GF) : IProp GF :=
-  wpStepArgs E prog (wp E prog) es Φ_panic K_vals
+  wpArgsWith MagicSpecs.empty E prog es Φ_panic K_vals
+
+/-- Weakest precondition using an ambient `[HasMagicSpecs GF]` instance. -/
+abbrev wpM {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] [HasMagicSpecs GF]
+    (E : CoPset) (prog : Prog) (e : Expr) (Φ : Post GF) : IProp GF :=
+  wpWith HasMagicSpecs.mspecs E prog e Φ
+
+/-- Left-to-right argument-list weakest precondition accompanying `wpM`. -/
+abbrev wpArgsM {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] [HasMagicSpecs GF]
+    (E : CoPset) (prog : Prog) (es : List Expr)
+    (Φ_panic : Post GF) (K_vals : List Val → IProp GF) : IProp GF :=
+  wpArgsWith HasMagicSpecs.mspecs E prog es Φ_panic K_vals
 
 theorem wpArgs_ne {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : CoPset} {prog : Prog} (es : List Expr)
     {n : Nat} {Φ₁ Φ₂ : Post GF} {K₁ K₂ : List Val → IProp GF}
     (hΦ : ∀ r, Φ₁ r ≡{n}≡ Φ₂ r) (hK : ∀ vs, K₁ vs ≡{n}≡ K₂ vs) :
     wpArgs E prog es Φ₁ K₁ ≡{n}≡ wpArgs E prog es Φ₂ K₂ :=
-  wpStepArgs_ne (fun e' {_ _} hΨ => (instNonExpansiveWp E prog e').ne hΨ) es hΦ hK
+  wpArgsWith_ne es hΦ hK
 
-instance fromAssumption_greatest_fixpoint_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {E : CoPset} {prog : Prog} {e : Expr} {Φ : Post GF} (p : Bool) :
-    FromAssumption p .in (bi_greatest_fixpoint (wpPre E prog) (e, Φ)) (wp E prog e Φ) where
+instance fromAssumption_greatest_fixpoint_wpWith {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {e : Expr} {Φ : Post GF} (p : Bool) :
+    FromAssumption p .in (bi_greatest_fixpoint (wpPre MSpecs E prog) (e, Φ))
+      (wpWith MSpecs E prog e Φ) where
   from_assumption := intuitionisticallyIf_elim
 
-instance intoWand_greatest_fixpoint_wp {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {E : CoPset} {prog : Prog} {e : Expr} {Φ : Post GF}
+instance intoWand_greatest_fixpoint_wpWith {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {e : Expr} {Φ : Post GF}
     (p q : Bool) (P P' : IProp GF) [h : FromAssumption q (WandMode.matching .result).argIO P P'] :
-    IntoWand p q iprop(P' -∗ bi_greatest_fixpoint (wpPre E prog) (e, Φ))
-      (WandMode.matching .result) P (wp E prog e Φ) where
+    IntoWand p q iprop(P' -∗ bi_greatest_fixpoint (wpPre MSpecs E prog) (e, Φ))
+      (WandMode.matching .result) P (wpWith MSpecs E prog e Φ) where
   into_wand :=
     intuitionisticallyIf_elim.trans <|
       wand_intro <| (sep_mono_right h.from_assumption).trans wand_elim_left
 
 /-- Notations `HLLC_WP[prog] e @ E {{ r, Q }}`, `HLLC_WP[prog] e @ E {{ Φ }}`,
-    `HLLC_WP[prog] e {{ r, Q }}`, and `HLLC_WP[prog] e {{ Φ }}` (mask defaults to `⊤`). -/
+    `HLLC_WP[prog] e {{ r, Q }}`, and `HLLC_WP[prog] e {{ Φ }}` (mask defaults to `⊤`),
+    as well as `HLLC_WP[prog; MSpecs] ...` for explicit `MagicSpecs`. -/
 scoped syntax "HLLC_WP[" term "] " term:max " @ " term " {{ " ident ", " term " }}" : term
 scoped syntax "HLLC_WP[" term "] " term:max " @ " term " {{ " term " }}" : term
 scoped syntax "HLLC_WP[" term "] " term:max " {{ " ident ", " term " }}" : term
 scoped syntax "HLLC_WP[" term "] " term:max " {{ " term " }}" : term
+scoped syntax "HLLC_WP[" term "; " term "] " term:max " @ " term " {{ " ident ", " term " }}" : term
+scoped syntax "HLLC_WP[" term "; " term "] " term:max " @ " term " {{ " term " }}" : term
+scoped syntax "HLLC_WP[" term "; " term "] " term:max " {{ " ident ", " term " }}" : term
+scoped syntax "HLLC_WP[" term "; " term "] " term:max " {{ " term " }}" : term
 
 macro_rules
   | `(HLLC_WP[$prog] $e @ $E {{ $r:ident, $Q }}) => ``(wp $E $prog $e (fun $r => iprop($Q)))
   | `(HLLC_WP[$prog] $e @ $E {{ $Φ }}) => ``(wp $E $prog $e $Φ)
   | `(HLLC_WP[$prog] $e {{ $r:ident, $Q }}) => ``(wp ⊤ $prog $e (fun $r => iprop($Q)))
   | `(HLLC_WP[$prog] $e {{ $Φ }}) => ``(wp ⊤ $prog $e $Φ)
+  | `(HLLC_WP[$prog; $ms] $e @ $E {{ $r:ident, $Q }}) => ``(wpWith $ms $E $prog $e (fun $r => iprop($Q)))
+  | `(HLLC_WP[$prog; $ms] $e @ $E {{ $Φ }}) => ``(wpWith $ms $E $prog $e $Φ)
+  | `(HLLC_WP[$prog; $ms] $e {{ $r:ident, $Q }}) => ``(wpWith $ms ⊤ $prog $e (fun $r => iprop($Q)))
+  | `(HLLC_WP[$prog; $ms] $e {{ $Φ }}) => ``(wpWith $ms ⊤ $prog $e $Φ)
 
 /-! ## 4. Core Structural Rules, `fupd` Absorption, Mask Monotonicity, and ProofMode Instances -/
 
@@ -1386,166 +1599,232 @@ section StructuralRules
 
 section SameMask
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset} {prog : Prog}
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+  {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog}
 
-/-- Unfolding `wp` once to `wpStep E prog (callK E ...)`. -/
+/-- Unfolding `wpWith` once to `wpStep MSpecs E prog (callK E ...)`. -/
+theorem wpWith_unfold_callK (e : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog e Φ =
+      wpStep MSpecs E prog (callK E (fun a => wpWith MSpecs E prog a.1 a.2)) e Φ :=
+  greatest_fixpoint_unfold (F := wpPre MSpecs E prog) (x := (e, Φ))
+
 theorem wp_unfold_callK (e : Expr) (Φ : Post GF) :
-    wp E prog e Φ = wpStep E prog (callK E (fun a => wp E prog a.1 a.2)) e Φ :=
-  greatest_fixpoint_unfold (F := wpPre E prog) (x := (e, Φ))
+    wp E prog e Φ = wpStep MagicSpecs.empty E prog (callK E (fun a => wp E prog a.1 a.2)) e Φ :=
+  wpWith_unfold_callK e Φ
 
 /-- **`WP-wand-fupd`**: postcondition weakening with fancy update `Φ₁ r ={E}=∗ Φ₂ r`. -/
-theorem wp_wand_fupd {e : Expr} {Φ₁ Φ₂ : Post GF} :
-    ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ wp E prog e Φ₁ -∗ wp E prog e Φ₂ := by
-  rw [wp_unfold_callK e Φ₁, wp_unfold_callK e Φ₂]
+theorem wpWith_wand_fupd {e : Expr} {Φ₁ Φ₂ : Post GF} :
+    ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ wpWith MSpecs E prog e Φ₁ -∗ wpWith MSpecs E prog e Φ₂ := by
+  rw [wpWith_unfold_callK e Φ₁, wpWith_unfold_callK e Φ₂]
   exact wpStep_wand_fupd (callK_wand_fupd _) e Φ₁ Φ₂
 
+theorem wp_wand_fupd {e : Expr} {Φ₁ Φ₂ : Post GF} :
+    ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ wp E prog e Φ₁ -∗ wp E prog e Φ₂ :=
+  wpWith_wand_fupd
+
 /-- **`WP-wand`**: postcondition weakening via a separating magic wand. -/
+theorem wpWith_wand {e : Expr} {Φ₁ Φ₂ : Post GF} :
+    ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ wpWith MSpecs E prog e Φ₁ -∗ wpWith MSpecs E prog e Φ₂ :=
+  cont_wand_of_wand_fupd (fun _ _ _ => wpWith_wand_fupd) e Φ₁ Φ₂
+
 theorem wp_wand {e : Expr} {Φ₁ Φ₂ : Post GF} :
     ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ wp E prog e Φ₁ -∗ wp E prog e Φ₂ :=
-  cont_wand_of_wand_fupd (fun _ _ _ => wp_wand_fupd) e Φ₁ Φ₂
+  wpWith_wand
 
-/-- Swapped **`WP-wand`** (`wp` first, wand second), matching Iris's `wp_wand`. -/
+/-- Swapped **`WP-wand`** (`wpWith` first, wand second), matching Iris's `wp_wand`. -/
+theorem wpWith_wand' {e : Expr} {Φ₁ Φ₂ : Post GF} :
+    wpWith MSpecs E prog e Φ₁ ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ wpWith MSpecs E prog e Φ₂ := by
+  iintro Hwp Hw
+  iapply wpWith_wand $$ Hw Hwp
+
 theorem wp_wand' {e : Expr} {Φ₁ Φ₂ : Post GF} :
-    wp E prog e Φ₁ ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ wp E prog e Φ₂ := by
-  iintro Hwp Hw
-  iapply wp_wand $$ Hw Hwp
+    wp E prog e Φ₁ ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ wp E prog e Φ₂ :=
+  wpWith_wand'
 
-/-- Swapped **`WP-wand-fupd`** (`wp` first, wand second). -/
+/-- Swapped **`WP-wand-fupd`** (`wpWith` first, wand second). -/
+theorem wpWith_wand_fupd' {e : Expr} {Φ₁ Φ₂ : Post GF} :
+    wpWith MSpecs E prog e Φ₁ ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ wpWith MSpecs E prog e Φ₂ := by
+  iintro Hwp Hw
+  iapply wpWith_wand_fupd $$ Hw Hwp
+
 theorem wp_wand_fupd' {e : Expr} {Φ₁ Φ₂ : Post GF} :
-    wp E prog e Φ₁ ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ wp E prog e Φ₂ := by
-  iintro Hwp Hw
-  iapply wp_wand_fupd $$ Hw Hwp
+    wp E prog e Φ₁ ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ wp E prog e Φ₂ :=
+  wpWith_wand_fupd'
 
-/-- Meta-level postcondition monotonicity of `wp`. -/
+/-- Meta-level postcondition monotonicity of `wpWith`. -/
+theorem wpWith_mono {e : Expr} {Φ₁ Φ₂ : Post GF} (h : ∀ r, Φ₁ r ⊢ Φ₂ r) :
+    wpWith MSpecs E prog e Φ₁ ⊢ wpWith MSpecs E prog e Φ₂ := by
+  iintro Hwp
+  iapply wpWith_wand $$ [] Hwp
+  iintro %r Hr
+  exact h r
+
 theorem wp_mono {e : Expr} {Φ₁ Φ₂ : Post GF} (h : ∀ r, Φ₁ r ⊢ Φ₂ r) :
-    wp E prog e Φ₁ ⊢ wp E prog e Φ₂ := by
+    wp E prog e Φ₁ ⊢ wp E prog e Φ₂ :=
+  wpWith_mono h
+
+/-- Meta-level fancy-update postcondition monotonicity of `wpWith`. -/
+theorem wpWith_mono_fupd {e : Expr} {Φ₁ Φ₂ : Post GF} (h : ∀ r, Φ₁ r ⊢ |={E}=> Φ₂ r) :
+    wpWith MSpecs E prog e Φ₁ ⊢ wpWith MSpecs E prog e Φ₂ := by
   iintro Hwp
-  iapply wp_wand $$ [] Hwp
+  iapply wpWith_wand_fupd $$ [] Hwp
   iintro %r Hr
   exact h r
 
-/-- Meta-level fancy-update postcondition monotonicity of `wp`. -/
 theorem wp_mono_fupd {e : Expr} {Φ₁ Φ₂ : Post GF} (h : ∀ r, Φ₁ r ⊢ |={E}=> Φ₂ r) :
-    wp E prog e Φ₁ ⊢ wp E prog e Φ₂ := by
-  iintro Hwp
-  iapply wp_wand_fupd $$ [] Hwp
-  iintro %r Hr
-  exact h r
+    wp E prog e Φ₁ ⊢ wp E prog e Φ₂ :=
+  wpWith_mono_fupd h
 
 /-- **`WP-frame-l`**: framing a spatial resource `P` on the left. -/
-theorem wp_frame_l {P : IProp GF} {e : Expr} {Φ : Post GF} :
-    P ∗ wp E prog e Φ ⊢ wp E prog e (fun r => iprop(P ∗ Φ r)) := by
+theorem wpWith_frame_l {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    P ∗ wpWith MSpecs E prog e Φ ⊢ wpWith MSpecs E prog e (fun r => iprop(P ∗ Φ r)) := by
   iintro ⟨HP, Hwp⟩
-  iapply wp_wand $$ [HP] Hwp
+  iapply wpWith_wand $$ [HP] Hwp
   iintro %r HΦ
   iframe HP HΦ
 
+theorem wp_frame_l {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    P ∗ wp E prog e Φ ⊢ wp E prog e (fun r => iprop(P ∗ Φ r)) :=
+  wpWith_frame_l
+
 /-- **`WP-frame-r`**: framing a spatial resource `P` on the right. -/
-theorem wp_frame_r {P : IProp GF} {e : Expr} {Φ : Post GF} :
-    wp E prog e Φ ∗ P ⊢ wp E prog e (fun r => iprop(Φ r ∗ P)) := by
+theorem wpWith_frame_r {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    wpWith MSpecs E prog e Φ ∗ P ⊢ wpWith MSpecs E prog e (fun r => iprop(Φ r ∗ P)) := by
   iintro ⟨Hwp, HP⟩
-  iapply wp_wand $$ [HP] Hwp
+  iapply wpWith_wand $$ [HP] Hwp
   iintro %r HΦ
   iframe HΦ HP
 
-/-- Because `wp` satisfies `wp_wand_fupd`, the Coyoneda wrapper `callK E` collapses to `wp E`. -/
-theorem callK_wp_eq :
-    callK (GF := GF) E (fun a => wp E prog a.1 a.2) = wp E prog := by
+theorem wp_frame_r {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    wp E prog e Φ ∗ P ⊢ wp E prog e (fun r => iprop(Φ r ∗ P)) :=
+  wpWith_frame_r
+
+/-- Because `wpWith` satisfies `wpWith_wand_fupd`, the Coyoneda wrapper `callK E` collapses to `wpWith MSpecs E`. -/
+theorem callK_wpWith_eq :
+    callK (GF := GF) E (fun a => wpWith MSpecs E prog a.1 a.2) = wpWith MSpecs E prog := by
   funext e Φ
   apply BIBase.BiEntails.to_eq
   constructor
   · dsimp only [callK]
     iintro ⟨%Ψ, Hwp, Hw⟩
-    iapply wp_wand_fupd $$ Hw Hwp
+    iapply wpWith_wand_fupd $$ Hw Hwp
   · dsimp only [callK]
     iintro Hwp
     iexists Φ; iframe Hwp
     iintro %_ Hr
     exact fupd_intro
 
-/-- **Master Fixed-Point Equation**: `wp E prog` is an exact fixed point of `wpStep E prog`. -/
+theorem callK_wp_eq :
+    callK (GF := GF) E (fun a => wp E prog a.1 a.2) = wp E prog :=
+  callK_wpWith_eq
+
+/-- **Master Fixed-Point Equation**: `wpWith MSpecs E prog` is an exact fixed point of `wpStep MSpecs E prog`. -/
+theorem wpWith_eq_wpStep (e : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog e Φ = wpStep MSpecs E prog (wpWith MSpecs E prog) e Φ := by
+  rw [wpWith_unfold_callK, callK_wpWith_eq]
+
 theorem wp_eq_wpStep (e : Expr) (Φ : Post GF) :
-    wp E prog e Φ = wpStep E prog (wp E prog) e Φ := by
-  rw [wp_unfold_callK, callK_wp_eq]
+    wp E prog e Φ = wpStep MagicSpecs.empty E prog (wp E prog) e Φ :=
+  wpWith_eq_wpStep e Φ
 
-/-- **Fancy-Update Absorption Before `wp`**: `(|={E}=> wp E prog e Φ) = wp E prog e Φ`. -/
+/-- **Fancy-Update Absorption Before `wpWith`**: `(|={E}=> wpWith MSpecs E prog e Φ) = wpWith MSpecs E prog e Φ`. -/
+@[simp] theorem fupd_wpWith (e : Expr) (Φ : Post GF) :
+    iprop(|={E}=> wpWith MSpecs E prog e Φ) = wpWith MSpecs E prog e Φ := by
+  rw [wpWith_eq_wpStep, fupd_wpStep]
+
 @[simp] theorem fupd_wp (e : Expr) (Φ : Post GF) :
-    iprop(|={E}=> wp E prog e Φ) = wp E prog e Φ := by
-  rw [wp_eq_wpStep, fupd_wpStep]
+    iprop(|={E}=> wp E prog e Φ) = wp E prog e Φ :=
+  fupd_wpWith e Φ
 
-/-- **Fancy-Update Absorption Before `wpArgs`**: `(|={E}=> wpArgs E prog es Φ K) = wpArgs E prog es Φ K`. -/
-@[simp] theorem fupd_wpArgs (es : List Expr) (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
-    iprop(|={E}=> wpArgs E prog es Φ_panic K_vals) = wpArgs E prog es Φ_panic K_vals :=
+/-- **Fancy-Update Absorption Before `wpArgsWith`**: `(|={E}=> wpArgsWith MSpecs E prog es Φ K) = wpArgsWith MSpecs E prog es Φ K`. -/
+@[simp] theorem fupd_wpArgsWith (es : List Expr) (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
+    iprop(|={E}=> wpArgsWith MSpecs E prog es Φ_panic K_vals) =
+      wpArgsWith MSpecs E prog es Φ_panic K_vals :=
   fupd_wpStepArgs es Φ_panic K_vals
 
+@[simp] theorem fupd_wpArgs (es : List Expr) (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
+    iprop(|={E}=> wpArgs E prog es Φ_panic K_vals) = wpArgs E prog es Φ_panic K_vals :=
+  fupd_wpArgsWith es Φ_panic K_vals
+
 /-- **Postcondition Congruence Modulo `|={E}=>`**: if `(|={E}=> Φ₁ r) = (|={E}=> Φ₂ r)` for all `r`,
-    then `wp E prog e Φ₁ = wp E prog e Φ₂`. -/
-theorem wp_congr_fupd {e : Expr} {Φ₁ Φ₂ : Post GF}
+    then `wpWith MSpecs E prog e Φ₁ = wpWith MSpecs E prog e Φ₂`. -/
+theorem wpWith_congr_fupd {e : Expr} {Φ₁ Φ₂ : Post GF}
     (hΦ : ∀ r, iprop(|={E}=> Φ₁ r) = iprop(|={E}=> Φ₂ r)) :
-    wp E prog e Φ₁ = wp E prog e Φ₂ := by
+    wpWith MSpecs E prog e Φ₁ = wpWith MSpecs E prog e Φ₂ := by
   apply BIBase.BiEntails.to_eq
   constructor
-  · exact wp_mono_fupd fun r => by rw [← hΦ r]; exact fupd_intro
-  · exact wp_mono_fupd fun r => by rw [hΦ r]; exact fupd_intro
+  · exact wpWith_mono_fupd fun r => by rw [← hΦ r]; exact fupd_intro
+  · exact wpWith_mono_fupd fun r => by rw [hΦ r]; exact fupd_intro
 
-/-- **Fancy-Update Absorption in Postcondition**: `wp E prog e (fun r => |={E}=> Φ r) = wp E prog e Φ`. -/
+theorem wp_congr_fupd {e : Expr} {Φ₁ Φ₂ : Post GF}
+    (hΦ : ∀ r, iprop(|={E}=> Φ₁ r) = iprop(|={E}=> Φ₂ r)) :
+    wp E prog e Φ₁ = wp E prog e Φ₂ :=
+  wpWith_congr_fupd hΦ
+
+/-- **Fancy-Update Absorption in Postcondition**: `wpWith MSpecs E prog e (fun r => |={E}=> Φ r) = wpWith MSpecs E prog e Φ`. -/
+@[simp] theorem wpWith_fupd (e : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog e (fun r => iprop(|={E}=> Φ r)) = wpWith MSpecs E prog e Φ :=
+  wpWith_congr_fupd fun _ => fupd_idem_eq
+
 @[simp] theorem wp_fupd (e : Expr) (Φ : Post GF) :
     wp E prog e (fun r => iprop(|={E}=> Φ r)) = wp E prog e Φ :=
-  wp_congr_fupd fun _ => fupd_idem_eq
+  wpWith_fupd e Φ
 
-/-- ProofMode `Frame` instance so `iframe` frames directly into `wp E prog e Φ`. -/
-instance frameWp {p : Bool} {R : IProp GF} {e : Expr} {Φ Ψ : Post GF}
+/-- ProofMode `Frame` instance so `iframe` frames directly into `wpWith MSpecs E prog e Φ` (and `wp`, `wpM`). -/
+instance frameWpWith {p : Bool} {R : IProp GF} {e : Expr} {Φ Ψ : Post GF}
     [H : ∀ r, FrameInstantiateExistDisabled p R (Φ r) (Ψ r)] :
-    Frame p R (wp E prog e Φ) (wp E prog e Ψ) where
+    Frame p R (wpWith MSpecs E prog e Φ) (wpWith MSpecs E prog e Ψ) where
   frame :=
-    wp_frame_l.trans (wp_mono fun r => (H r).frame_instantiatiate_exist_disabled.frame)
+    wpWith_frame_l.trans (wpWith_mono fun r => (H r).frame_instantiatiate_exist_disabled.frame)
 
-/-- ProofMode `ElimModal` instance so `imod` eliminates `|={E}=> P` directly into `wp E prog e Φ`. -/
-instance (priority := default + 10) elimModalFupdWp {p : Bool} {io : InOut}
+/-- ProofMode `ElimModal` instance so `imod` eliminates `|={E}=> P` directly into `wpWith MSpecs E prog e Φ`. -/
+instance (priority := default + 10) elimModalFupdWpWith {p : Bool} {io : InOut}
     {P : IProp GF} {e : Expr} {Φ : Post GF} :
-    ElimModal True p io false iprop(|={E}=> P) P (wp E prog e Φ) (wp E prog e Φ) where
+    ElimModal True p io false iprop(|={E}=> P) P
+      (wpWith MSpecs E prog e Φ) (wpWith MSpecs E prog e Φ) where
   elim_modal _ := by
     calc
-      iprop(□?p (|={E}=> P) ∗ (P -∗ wp E prog e Φ))
-        ⊢ (|={E}=> P) ∗ (P -∗ wp E prog e Φ) := sep_mono_left intuitionisticallyIf_elim
-      _ ⊢ |={E}=> wp E prog e Φ := fupd_wand_right
-      _ ⊢ wp E prog e Φ := by rw [fupd_wp]
+      iprop(□?p (|={E}=> P) ∗ (P -∗ wpWith MSpecs E prog e Φ))
+        ⊢ (|={E}=> P) ∗ (P -∗ wpWith MSpecs E prog e Φ) := sep_mono_left intuitionisticallyIf_elim
+      _ ⊢ |={E}=> wpWith MSpecs E prog e Φ := fupd_wand_right
+      _ ⊢ wpWith MSpecs E prog e Φ := by rw [fupd_wpWith]
 
-/-- ProofMode `ElimModal` instance eliminating basic updates `|==> P` into `wp E prog e Φ`. -/
-instance (priority := default + 10) elimModalBupdWp {p : Bool} {io : InOut}
+/-- ProofMode `ElimModal` instance eliminating basic updates `|==> P` into `wpWith MSpecs E prog e Φ`. -/
+instance (priority := default + 10) elimModalBupdWpWith {p : Bool} {io : InOut}
     {P : IProp GF} {e : Expr} {Φ : Post GF} :
-    ElimModal True p io false iprop(|==> P) P (wp E prog e Φ) (wp E prog e Φ) where
+    ElimModal True p io false iprop(|==> P) P
+      (wpWith MSpecs E prog e Φ) (wpWith MSpecs E prog e Φ) where
   elim_modal _ :=
     (sep_mono_left (intuitionisticallyIf_mono (BIUpdateFUpdate.fupd_of_bupd (E := E)))).trans
-      ((elimModalFupdWp (io := io)).elim_modal trivial)
+      ((elimModalFupdWpWith (MSpecs := MSpecs) (io := io)).elim_modal trivial)
 
-/-- ProofMode `AddModal` instance for `wp E prog e Φ` (used by `ispecialize` subgoals). -/
-instance addModalFupdWp {P : IProp GF} {e : Expr} {Φ : Post GF} :
-    AddModal iprop(|={E}=> P) P (wp E prog e Φ) where
+/-- ProofMode `AddModal` instance for `wpWith MSpecs E prog e Φ` (used by `ispecialize` subgoals). -/
+instance addModalFupdWpWith {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    AddModal iprop(|={E}=> P) P (wpWith MSpecs E prog e Φ) where
   add_modal := by
     refine fupd_wand_right.trans ?_
-    rw [fupd_wp]
+    rw [fupd_wpWith]
 
-/-- ProofMode `IsExcept0` instance on `wp E prog e Φ` (strips `◇` / timeless `▷`). -/
-instance isExcept0Wp {e : Expr} {Φ : Post GF} :
-    IsExcept0 (wp E prog e Φ) where
+/-- ProofMode `IsExcept0` instance on `wpWith MSpecs E prog e Φ` (strips `◇` / timeless `▷`). -/
+instance isExcept0WpWith {e : Expr} {Φ : Post GF} :
+    IsExcept0 (wpWith MSpecs E prog e Φ) where
   is_except0 := by
     calc
-      iprop(◇ wp E prog e Φ)
-        ⊢ ◇ |={E}=> wp E prog e Φ := except0_mono fupd_intro
-      _ ⊢ |={E}=> wp E prog e Φ := BIFUpdate.except0
-      _ ⊢ wp E prog e Φ := by rw [fupd_wp]
+      iprop(◇ wpWith MSpecs E prog e Φ)
+        ⊢ ◇ |={E}=> wpWith MSpecs E prog e Φ := except0_mono fupd_intro
+      _ ⊢ |={E}=> wpWith MSpecs E prog e Φ := BIFUpdate.except0
+      _ ⊢ wpWith MSpecs E prog e Φ := by rw [fupd_wpWith]
 
-/-- ProofMode `ElimAcc` instance on `wp E prog e Φ` for opening non-mask-changing accessors. -/
-instance elimAccWp {X : Type _} (α β : X → IProp GF) (γ : X → Option (IProp GF))
+/-- ProofMode `ElimAcc` instance on `wpWith MSpecs E prog e Φ` for opening non-mask-changing accessors. -/
+instance elimAccWpWith {X : Type _} (α β : X → IProp GF) (γ : X → Option (IProp GF))
     {e : Expr} {Φ : Post GF} :
-    ElimAcc True (fupd E E) (fupd E E) α β γ (wp E prog e Φ)
-      (fun x => wp E prog e (fun r => iprop(|={E}=> β x ∗ (γ x -∗? Φ r)))) where
+    ElimAcc True (fupd E E) (fupd E E) α β γ (wpWith MSpecs E prog e Φ)
+      (fun x => wpWith MSpecs E prog e (fun r => iprop(|={E}=> β x ∗ (γ x -∗? Φ r)))) where
   elim_acc := by
     dsimp only [accessor, BIBase.wandM, Option.getD]
     iintro %_ Hinner >⟨%x, Hα, Hclose⟩
-    rw [← wp_fupd (E := E) (prog := prog) e Φ]
-    iapply wp_wand' $$ [Hinner Hα]
+    rw [← wpWith_fupd (MSpecs := MSpecs) (E := E) (prog := prog) e Φ]
+    iapply wpWith_wand' $$ [Hinner Hα]
     · iapply Hinner $$ Hα
     · iintro %r >⟨Hβ, HΦ⟩
       ispecialize Hclose $$ Hβ
@@ -1555,18 +1834,197 @@ instance elimAccWp {X : Type _} (α β : X → IProp GF) (γ : X → Option (IPr
       | none => iexact HΦ
       | some R => iapply HΦ $$ Hclose
 
+/-- ProofMode `Frame` instance so `iframe` frames directly into `wp` without unfolding `wp` to `wpWith`. -/
+instance (priority := default + 20) frameWp {p : Bool} {R : IProp GF} {e : Expr} {Φ Ψ : Post GF}
+    [H : ∀ r, FrameInstantiateExistDisabled p R (Φ r) (Ψ r)] :
+    Frame p R (wp E prog e Φ) (wp E prog e Ψ) :=
+  frameWpWith
+
+/-- ProofMode `ElimModal` instance so `imod` eliminates `|={E}=> P` into `wp` without unfolding `wp`. -/
+instance (priority := default + 20) elimModalFupdWp {p : Bool} {io : InOut}
+    {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    ElimModal True p io false iprop(|={E}=> P) P (wp E prog e Φ) (wp E prog e Φ) :=
+  elimModalFupdWpWith
+
+/-- ProofMode `ElimModal` instance eliminating `|==> P` into `wp` without unfolding `wp`. -/
+instance (priority := default + 20) elimModalBupdWp {p : Bool} {io : InOut}
+    {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    ElimModal True p io false iprop(|==> P) P (wp E prog e Φ) (wp E prog e Φ) :=
+  elimModalBupdWpWith
+
+/-- ProofMode `AddModal` instance for `wp` without unfolding `wp`. -/
+instance (priority := default + 20) addModalFupdWp {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    AddModal iprop(|={E}=> P) P (wp E prog e Φ) :=
+  addModalFupdWpWith
+
+/-- ProofMode `IsExcept0` instance on `wp` without unfolding `wp`. -/
+instance (priority := default + 20) isExcept0Wp {e : Expr} {Φ : Post GF} :
+    IsExcept0 (wp E prog e Φ) :=
+  isExcept0WpWith
+
+/-- ProofMode `ElimAcc` instance on `wp` without unfolding `wp`. -/
+instance (priority := default + 20) elimAccWp {X : Type _} (α β : X → IProp GF)
+    (γ : X → Option (IProp GF)) {e : Expr} {Φ : Post GF} :
+    ElimAcc True (fupd E E) (fupd E E) α β γ (wp E prog e Φ)
+      (fun x => wp E prog e (fun r => iprop(|={E}=> β x ∗ (γ x -∗? Φ r)))) :=
+  elimAccWpWith α β γ
+
+/-- ProofMode `Frame` instance for `wpM` without unfolding `wpM`. -/
+instance (priority := default + 20) frameWpM [HasMagicSpecs GF] {p : Bool} {R : IProp GF}
+    {e : Expr} {Φ Ψ : Post GF} [H : ∀ r, FrameInstantiateExistDisabled p R (Φ r) (Ψ r)] :
+    Frame p R (wpM E prog e Φ) (wpM E prog e Ψ) :=
+  frameWpWith
+
+/-- ProofMode `ElimModal` instance eliminating `|={E}=> P` into `wpM` without unfolding `wpM`. -/
+instance (priority := default + 20) elimModalFupdWpM [HasMagicSpecs GF] {p : Bool} {io : InOut}
+    {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    ElimModal True p io false iprop(|={E}=> P) P (wpM E prog e Φ) (wpM E prog e Φ) :=
+  elimModalFupdWpWith
+
+/-- ProofMode `ElimModal` instance eliminating `|==> P` into `wpM` without unfolding `wpM`. -/
+instance (priority := default + 20) elimModalBupdWpM [HasMagicSpecs GF] {p : Bool} {io : InOut}
+    {P : IProp GF} {e : Expr} {Φ : Post GF} :
+    ElimModal True p io false iprop(|==> P) P (wpM E prog e Φ) (wpM E prog e Φ) :=
+  elimModalBupdWpWith
+
+/-- ProofMode `AddModal` instance for `wpM` without unfolding `wpM`. -/
+instance (priority := default + 20) addModalFupdWpM [HasMagicSpecs GF] {P : IProp GF}
+    {e : Expr} {Φ : Post GF} :
+    AddModal iprop(|={E}=> P) P (wpM E prog e Φ) :=
+  addModalFupdWpWith
+
+/-- ProofMode `IsExcept0` instance on `wpM` without unfolding `wpM`. -/
+instance (priority := default + 20) isExcept0WpM [HasMagicSpecs GF] {e : Expr} {Φ : Post GF} :
+    IsExcept0 (wpM E prog e Φ) :=
+  isExcept0WpWith
+
+/-- ProofMode `ElimAcc` instance on `wpM` without unfolding `wpM`. -/
+instance (priority := default + 20) elimAccWpM [HasMagicSpecs GF] {X : Type _}
+    (α β : X → IProp GF) (γ : X → Option (IProp GF)) {e : Expr} {Φ : Post GF} :
+    ElimAcc True (fupd E E) (fupd E E) α β γ (wpM E prog e Φ)
+      (fun x => wpM E prog e (fun r => iprop(|={E}=> β x ∗ (γ x -∗? Φ r)))) :=
+  elimAccWpWith α β γ
+
+mutual
+  private theorem wpStep_empty_to_wpStep {k : Cont GF}
+      (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
+      (e : Expr) (Φ : Post GF) :
+      wpStep MagicSpecs.empty E prog k e Φ ⊢ wpStep MSpecs E prog k e Φ := by
+    match e with
+    | .val _ | .lam _ _ | .panic | .var _ =>
+        simp only [wpStep_val, wpStep_lam, wpStep_panic, wpStep_var]; exact .rfl
+    | .unop op e₀ =>
+        simp only [wpStep_unop]
+        exact wpStep_empty_to_wpStep hk e₀ _
+    | .binop op e₀ e₁ =>
+        simp only [wpStep_binop]
+        exact (wpStep_empty_to_wpStep hk e₀ _).trans
+          (wpStep_mono_post hk e₀ (bindVal_mono .rfl fun _ => wpStep_empty_to_wpStep hk e₁ _))
+    | .pair e₀ e₁ =>
+        simp only [wpStep_pair]
+        exact (wpStep_empty_to_wpStep hk e₀ _).trans
+          (wpStep_mono_post hk e₀ (bindVal_mono .rfl fun _ => wpStep_empty_to_wpStep hk e₁ _))
+    | .fst e₀ =>
+        simp only [wpStep_fst]; exact wpStep_empty_to_wpStep hk e₀ _
+    | .snd e₀ =>
+        simp only [wpStep_snd]; exact wpStep_empty_to_wpStep hk e₀ _
+    | .inl e₀ =>
+        simp only [wpStep_inl]; exact wpStep_empty_to_wpStep hk e₀ _
+    | .inr e₀ =>
+        simp only [wpStep_inr]; exact wpStep_empty_to_wpStep hk e₀ _
+    | .matchSum e₀ x₀ e_inl x₁ e_inr =>
+        simp only [wpStep_matchSum]
+        refine (wpStep_empty_to_wpStep hk e₀ _).trans
+          (wpStep_mono_post hk e₀ (bindVal_mono .rfl fun v => ?_))
+        cases v with
+        | inl v₀ => exact wpStep_empty_to_wpStep hk (e_inl.subst x₀ v₀) Φ
+        | inr v₁ => exact wpStep_empty_to_wpStep hk (e_inr.subst x₁ v₁) Φ
+        | _ => exact .rfl
+    | .ite ec et ee =>
+        simp only [wpStep_ite]
+        refine (wpStep_empty_to_wpStep hk ec _).trans
+          (wpStep_mono_post hk ec (bindVal_mono .rfl fun v => ?_))
+        cases v with
+        | lit l =>
+          cases l with
+          | bool b =>
+            cases b with
+            | true => exact wpStep_empty_to_wpStep hk et Φ
+            | false => exact wpStep_empty_to_wpStep hk ee Φ
+          | _ => exact .rfl
+        | _ => exact .rfl
+    | .letIn x e₁ e₂ =>
+        simp only [wpStep_letIn]
+        exact (wpStep_empty_to_wpStep hk e₁ _).trans
+          (wpStep_mono_post hk e₁
+            (bindVal_mono .rfl fun v₁ => wpStep_empty_to_wpStep hk (e₂.subst x v₁) Φ))
+    | .app ef ea =>
+        simp only [wpStep_app]
+        exact (wpStep_empty_to_wpStep hk ef _).trans
+          (wpStep_mono_post hk ef (bindVal_mono .rfl fun _ => wpStep_empty_to_wpStep hk ea _))
+    | .call fn args =>
+        simp only [wpStep_call]
+        exact wpStepArgs_empty_to_wpStepArgs hk args _ _
+    | .magic op _ args =>
+        simp only [wpStep_magic]
+        refine (wpStepArgs_empty_to_wpStepArgs hk args _ _).trans
+          (wpStepArgs_mono_post hk args .rfl fun vs => fupd_mono ?_)
+        dsimp only [MagicSpecs.empty]
+        exact (fupd_mono (pure_elim False .rfl nofun)).trans (MSpecs.fupd_absorb op E vs Φ)
+    | .loop e_init x_acc e_body =>
+        simp only [wpStep_loop]
+        exact (wpStep_empty_to_wpStep hk e_init _).trans
+          (wpStep_mono_post hk e_init
+            (bindVal_mono .rfl fun v_init => wpStep_empty_to_wpStep hk (e_body.subst x_acc v_init) _))
+  termination_by synSize e
+  decreasing_by
+    all_goals
+      simp_wf
+      try simp only [synSize_subst]
+      simp only [synSize]
+      omega
+
+  private theorem wpStepArgs_empty_to_wpStepArgs {k : Cont GF}
+      (hk : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r -∗ Φ₂ r) -∗ k e Φ₁ -∗ k e Φ₂)
+      (es : List Expr) (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
+      wpStepArgs MagicSpecs.empty E prog k es Φ_panic K_vals ⊢
+        wpStepArgs MSpecs E prog k es Φ_panic K_vals := by
+    match es with
+    | [] => simp only [wpStepArgs_nil]; exact .rfl
+    | e :: rest =>
+        simp only [wpStepArgs_cons]
+        exact (wpStep_empty_to_wpStep hk e _).trans
+          (wpStep_mono_post hk e
+            (bindVal_mono .rfl fun _ => wpStepArgs_empty_to_wpStepArgs hk rest _ _))
+  termination_by synSizeList es
+  decreasing_by
+    all_goals simp_wf; simp only [synSizeList]; omega
+end
+
+/-- Lifting a magic-free specification (`wp`) to any `MagicSpecs` table (`wpWith MSpecs`). -/
+theorem wp_to_wpWith {e : Expr} {Φ : Post GF} :
+    wp E prog e Φ ⊢ wpWith MSpecs E prog e Φ := by
+  dsimp only [wp, wpWith]
+  iintro Hwp
+  iapply (greatest_fixpoint_strong_mono (wpPre MagicSpecs.empty E prog) (wpPre MSpecs E prog))
+    $$ [] %(e, Φ) Hwp
+  iintro !> %X %a Hpre
+  rcases a with ⟨e', Φ'⟩
+  dsimp only [wpPre]
+  exact wpStep_empty_to_wpStep (callK_wand X) e' Φ'
+
 end SameMask
 
 section MaskMono
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {prog : Prog}
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : MagicSpecs GF} {prog : Prog}
 
-/-- **Mask Monotonicity of `wp`**: if `E₁ ⊆ E₂`, then `wp E₁ prog e Φ ⊢ wp E₂ prog e Φ`. -/
-theorem wp_mask_mono {E₁ E₂ : CoPset} {e : Expr} {Φ : Post GF} (hE : E₁ ⊆ E₂) :
-    wp E₁ prog e Φ ⊢ wp E₂ prog e Φ := by
-  dsimp only [wp]
+/-- **Mask Monotonicity of `wpWith`**: if `E₁ ⊆ E₂`, then `wpWith MSpecs E₁ prog e Φ ⊢ wpWith MSpecs E₂ prog e Φ`. -/
+theorem wpWith_mask_mono {E₁ E₂ : CoPset} {e : Expr} {Φ : Post GF} (hE : E₁ ⊆ E₂) :
+    wpWith MSpecs E₁ prog e Φ ⊢ wpWith MSpecs E₂ prog e Φ := by
+  dsimp only [wpWith]
   iintro Hwp
-  iapply (greatest_fixpoint_strong_mono (wpPre E₁ prog) (wpPre E₂ prog)) $$ [] %(e, Φ) Hwp
+  iapply (greatest_fixpoint_strong_mono (wpPre MSpecs E₁ prog) (wpPre MSpecs E₂ prog)) $$ [] %(e, Φ) Hwp
   iintro !> %X %a Hpre
   rcases a with ⟨e', Φ'⟩
   dsimp only [wpPre]
@@ -1574,10 +2032,18 @@ theorem wp_mask_mono {E₁ E₂ : CoPset} {e : Expr} {Φ : Post GF} (hE : E₁ �
   iintro !> %e'' %Ψ Hk
   exact callK_mask_mono hE X e'' Ψ
 
-/-- Lift a specification `⊢ wp E₁ prog e Ψ` to mask `E₂` when `E₁ ⊆ E₂`. -/
+theorem wp_mask_mono {E₁ E₂ : CoPset} {e : Expr} {Φ : Post GF} (hE : E₁ ⊆ E₂) :
+    wp E₁ prog e Φ ⊢ wp E₂ prog e Φ :=
+  wpWith_mask_mono hE
+
+/-- Lift a specification `⊢ wpWith MSpecs E₁ prog e Ψ` to mask `E₂` when `E₁ ⊆ E₂`. -/
+theorem wpWith_spec_mask_mono {E₁ E₂ : CoPset} {e : Expr} {Ψ : Post GF}
+    (hE : E₁ ⊆ E₂) (h : ⊢ wpWith MSpecs E₁ prog e Ψ) : ⊢ wpWith MSpecs E₂ prog e Ψ :=
+  h.trans (wpWith_mask_mono hE)
+
 theorem wp_spec_mask_mono {E₁ E₂ : CoPset} {e : Expr} {Ψ : Post GF}
     (hE : E₁ ⊆ E₂) (h : ⊢ wp E₁ prog e Ψ) : ⊢ wp E₂ prog e Ψ :=
-  h.trans (wp_mask_mono hE)
+  wpWith_spec_mask_mono hE h
 
 end MaskMono
 
@@ -1587,36 +2053,78 @@ end StructuralRules
 
 section WpUnfold
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset} {prog : Prog}
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : MagicSpecs GF}
+  {E : CoPset} {prog : Prog}
+
+@[simp] theorem wpWith_val (v : Val) (Φ : Post GF) :
+    wpWith MSpecs E prog (.val v) Φ = iprop(|={E}=> Φ (.val v)) := by
+  rw [wpWith_eq_wpStep, wpStep_val]
 
 @[simp] theorem wp_val (v : Val) (Φ : Post GF) :
-    wp E prog (.val v) Φ = iprop(|={E}=> Φ (.val v)) := by
-  rw [wp_eq_wpStep, wpStep_val]
+    wp E prog (.val v) Φ = iprop(|={E}=> Φ (.val v)) :=
+  wpWith_val v Φ
+
+@[simp] theorem wpWith_lam (x : Var) (body : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.lam x body) Φ = iprop(|={E}=> Φ (.val (.lam x body))) := by
+  rw [wpWith_eq_wpStep, wpStep_lam]
 
 @[simp] theorem wp_lam (x : Var) (body : Expr) (Φ : Post GF) :
-    wp E prog (.lam x body) Φ = iprop(|={E}=> Φ (.val (.lam x body))) := by
-  rw [wp_eq_wpStep, wpStep_lam]
+    wp E prog (.lam x body) Φ = iprop(|={E}=> Φ (.val (.lam x body))) :=
+  wpWith_lam x body Φ
+
+@[simp] theorem wpWith_panic (Φ : Post GF) :
+    wpWith MSpecs E prog .panic Φ = iprop(|={E}=> Φ .panic) := by
+  rw [wpWith_eq_wpStep, wpStep_panic]
 
 @[simp] theorem wp_panic (Φ : Post GF) :
-    wp E prog .panic Φ = iprop(|={E}=> Φ .panic) := by
-  rw [wp_eq_wpStep, wpStep_panic]
+    wp E prog .panic Φ = iprop(|={E}=> Φ .panic) :=
+  wpWith_panic Φ
+
+@[simp] theorem wpWith_var (x : Var) (Φ : Post GF) :
+    wpWith MSpecs E prog (.var x) Φ = iprop(|={E}=> False) := by
+  rw [wpWith_eq_wpStep, wpStep_var]
 
 @[simp] theorem wp_var (x : Var) (Φ : Post GF) :
-    wp E prog (.var x) Φ = iprop(|={E}=> False) := by
-  rw [wp_eq_wpStep, wpStep_var]
+    wp E prog (.var x) Φ = iprop(|={E}=> False) :=
+  wpWith_var x Φ
+
+theorem wpWith_unop (op : UnOp) (e₀ : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.unop op e₀) Φ =
+      wpWith MSpecs E prog e₀ (bindVal Φ fun v =>
+        match evalUnOp op v with
+        | some v' => iprop(|={E}=> Φ (.val v'))
+        | none => iprop(|={E}=> False)) := by
+  rw [wpWith_eq_wpStep, wpStep_unop, ← wpWith_eq_wpStep]
 
 theorem wp_unop (op : UnOp) (e₀ : Expr) (Φ : Post GF) :
     wp E prog (.unop op e₀) Φ =
       wp E prog e₀ (bindVal Φ fun v =>
         match evalUnOp op v with
         | some v' => iprop(|={E}=> Φ (.val v'))
-        | none => iprop(|={E}=> False)) := by
-  rw [wp_eq_wpStep, wpStep_unop, ← wp_eq_wpStep]
+        | none => iprop(|={E}=> False)) :=
+  wpWith_unop op e₀ Φ
+
+@[simp] theorem wpWith_unop_val {op : UnOp} {v v' : Val} (hop : evalUnOp op v = some v')
+    (Φ : Post GF) :
+    wpWith MSpecs E prog (.unop op (.val v)) Φ = iprop(|={E}=> Φ (.val v')) := by
+  simp [wpWith_unop, hop, fupd_idem_eq]
 
 @[simp] theorem wp_unop_val {op : UnOp} {v v' : Val} (hop : evalUnOp op v = some v')
     (Φ : Post GF) :
-    wp E prog (.unop op (.val v)) Φ = iprop(|={E}=> Φ (.val v')) := by
-  simp [wp_unop, hop, fupd_idem_eq]
+    wp E prog (.unop op (.val v)) Φ = iprop(|={E}=> Φ (.val v')) :=
+  wpWith_unop_val hop Φ
+
+theorem wpWith_binop (op : BinOp) (e₀ e₁ : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.binop op e₀ e₁) Φ =
+      wpWith MSpecs E prog e₀ (bindVal Φ fun v₀ =>
+        wpWith MSpecs E prog e₁ (bindVal Φ fun v₁ =>
+          match evalBinOp op v₀ v₁ with
+          | some v' => iprop(|={E}=> Φ (.val v'))
+          | none => iprop(|={E}=> False))) := by
+  rw [wpWith_eq_wpStep, wpStep_binop, ← wpWith_eq_wpStep]
+  congr 1; funext r₀; cases r₀ with
+  | panic => rfl
+  | val v₀ => simp only [bindVal_val, ← wpWith_eq_wpStep]
 
 theorem wp_binop (op : BinOp) (e₀ e₁ : Expr) (Φ : Post GF) :
     wp E prog (.binop op e₀ e₁) Φ =
@@ -1624,72 +2132,140 @@ theorem wp_binop (op : BinOp) (e₀ e₁ : Expr) (Φ : Post GF) :
         wp E prog e₁ (bindVal Φ fun v₁ =>
           match evalBinOp op v₀ v₁ with
           | some v' => iprop(|={E}=> Φ (.val v'))
-          | none => iprop(|={E}=> False))) := by
-  rw [wp_eq_wpStep, wpStep_binop, ← wp_eq_wpStep]
-  congr 1; funext r₀; cases r₀ with
-  | panic => rfl
-  | val v₀ => simp only [bindVal_val, ← wp_eq_wpStep]
+          | none => iprop(|={E}=> False))) :=
+  wpWith_binop op e₀ e₁ Φ
+
+@[simp] theorem wpWith_binop_val {op : BinOp} {v₀ v₁ v' : Val}
+    (hop : evalBinOp op v₀ v₁ = some v') (Φ : Post GF) :
+    wpWith MSpecs E prog (.binop op (.val v₀) (.val v₁)) Φ = iprop(|={E}=> Φ (.val v')) := by
+  simp [wpWith_binop, hop, fupd_idem_eq]
 
 @[simp] theorem wp_binop_val {op : BinOp} {v₀ v₁ v' : Val}
     (hop : evalBinOp op v₀ v₁ = some v') (Φ : Post GF) :
-    wp E prog (.binop op (.val v₀) (.val v₁)) Φ = iprop(|={E}=> Φ (.val v')) := by
-  simp [wp_binop, hop, fupd_idem_eq]
+    wp E prog (.binop op (.val v₀) (.val v₁)) Φ = iprop(|={E}=> Φ (.val v')) :=
+  wpWith_binop_val hop Φ
+
+theorem wpWith_pair (e₀ e₁ : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.pair e₀ e₁) Φ =
+      wpWith MSpecs E prog e₀ (bindVal Φ fun v₀ =>
+        wpWith MSpecs E prog e₁ (bindVal Φ fun v₁ =>
+          iprop(|={E}=> Φ (.val (.pair v₀ v₁))))) := by
+  rw [wpWith_eq_wpStep, wpStep_pair, ← wpWith_eq_wpStep]
+  congr 1; funext r₀; cases r₀ with
+  | panic => rfl
+  | val v₀ => simp only [bindVal_val, ← wpWith_eq_wpStep]
 
 theorem wp_pair (e₀ e₁ : Expr) (Φ : Post GF) :
     wp E prog (.pair e₀ e₁) Φ =
       wp E prog e₀ (bindVal Φ fun v₀ =>
         wp E prog e₁ (bindVal Φ fun v₁ =>
-          iprop(|={E}=> Φ (.val (.pair v₀ v₁))))) := by
-  rw [wp_eq_wpStep, wpStep_pair, ← wp_eq_wpStep]
-  congr 1; funext r₀; cases r₀ with
-  | panic => rfl
-  | val v₀ => simp only [bindVal_val, ← wp_eq_wpStep]
+          iprop(|={E}=> Φ (.val (.pair v₀ v₁))))) :=
+  wpWith_pair e₀ e₁ Φ
+
+@[simp] theorem wpWith_pair_val (v₀ v₁ : Val) (Φ : Post GF) :
+    wpWith MSpecs E prog (.pair (.val v₀) (.val v₁)) Φ = iprop(|={E}=> Φ (.val (.pair v₀ v₁))) := by
+  simp [wpWith_pair, fupd_idem_eq]
 
 @[simp] theorem wp_pair_val (v₀ v₁ : Val) (Φ : Post GF) :
-    wp E prog (.pair (.val v₀) (.val v₁)) Φ = iprop(|={E}=> Φ (.val (.pair v₀ v₁))) := by
-  simp [wp_pair, fupd_idem_eq]
+    wp E prog (.pair (.val v₀) (.val v₁)) Φ = iprop(|={E}=> Φ (.val (.pair v₀ v₁))) :=
+  wpWith_pair_val v₀ v₁ Φ
+
+theorem wpWith_fst (e₀ : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.fst e₀) Φ =
+      wpWith MSpecs E prog e₀ (bindVal Φ fun v =>
+        match v with
+        | .pair v₀ _ => iprop(|={E}=> Φ (.val v₀))
+        | _ => iprop(|={E}=> False)) := by
+  rw [wpWith_eq_wpStep, wpStep_fst, ← wpWith_eq_wpStep]
 
 theorem wp_fst (e₀ : Expr) (Φ : Post GF) :
     wp E prog (.fst e₀) Φ =
       wp E prog e₀ (bindVal Φ fun v =>
         match v with
         | .pair v₀ _ => iprop(|={E}=> Φ (.val v₀))
-        | _ => iprop(|={E}=> False)) := by
-  rw [wp_eq_wpStep, wpStep_fst, ← wp_eq_wpStep]
+        | _ => iprop(|={E}=> False)) :=
+  wpWith_fst e₀ Φ
+
+@[simp] theorem wpWith_fst_val (v₀ v₁ : Val) (Φ : Post GF) :
+    wpWith MSpecs E prog (.fst (.val (.pair v₀ v₁))) Φ = iprop(|={E}=> Φ (.val v₀)) := by
+  simp [wpWith_fst, fupd_idem_eq]
 
 @[simp] theorem wp_fst_val (v₀ v₁ : Val) (Φ : Post GF) :
-    wp E prog (.fst (.val (.pair v₀ v₁))) Φ = iprop(|={E}=> Φ (.val v₀)) := by
-  simp [wp_fst, fupd_idem_eq]
+    wp E prog (.fst (.val (.pair v₀ v₁))) Φ = iprop(|={E}=> Φ (.val v₀)) :=
+  wpWith_fst_val v₀ v₁ Φ
+
+theorem wpWith_snd (e₀ : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.snd e₀) Φ =
+      wpWith MSpecs E prog e₀ (bindVal Φ fun v =>
+        match v with
+        | .pair _ v₁ => iprop(|={E}=> Φ (.val v₁))
+        | _ => iprop(|={E}=> False)) := by
+  rw [wpWith_eq_wpStep, wpStep_snd, ← wpWith_eq_wpStep]
 
 theorem wp_snd (e₀ : Expr) (Φ : Post GF) :
     wp E prog (.snd e₀) Φ =
       wp E prog e₀ (bindVal Φ fun v =>
         match v with
         | .pair _ v₁ => iprop(|={E}=> Φ (.val v₁))
-        | _ => iprop(|={E}=> False)) := by
-  rw [wp_eq_wpStep, wpStep_snd, ← wp_eq_wpStep]
+        | _ => iprop(|={E}=> False)) :=
+  wpWith_snd e₀ Φ
+
+@[simp] theorem wpWith_snd_val (v₀ v₁ : Val) (Φ : Post GF) :
+    wpWith MSpecs E prog (.snd (.val (.pair v₀ v₁))) Φ = iprop(|={E}=> Φ (.val v₁)) := by
+  simp [wpWith_snd, fupd_idem_eq]
 
 @[simp] theorem wp_snd_val (v₀ v₁ : Val) (Φ : Post GF) :
-    wp E prog (.snd (.val (.pair v₀ v₁))) Φ = iprop(|={E}=> Φ (.val v₁)) := by
-  simp [wp_snd, fupd_idem_eq]
+    wp E prog (.snd (.val (.pair v₀ v₁))) Φ = iprop(|={E}=> Φ (.val v₁)) :=
+  wpWith_snd_val v₀ v₁ Φ
+
+theorem wpWith_inl (e₀ : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.inl e₀) Φ =
+      wpWith MSpecs E prog e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inl v)))) := by
+  rw [wpWith_eq_wpStep, wpStep_inl, ← wpWith_eq_wpStep]
 
 theorem wp_inl (e₀ : Expr) (Φ : Post GF) :
     wp E prog (.inl e₀) Φ =
-      wp E prog e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inl v)))) := by
-  rw [wp_eq_wpStep, wpStep_inl, ← wp_eq_wpStep]
+      wp E prog e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inl v)))) :=
+  wpWith_inl e₀ Φ
+
+@[simp] theorem wpWith_inl_val (v : Val) (Φ : Post GF) :
+    wpWith MSpecs E prog (.inl (.val v)) Φ = iprop(|={E}=> Φ (.val (.inl v))) := by
+  simp [wpWith_inl, fupd_idem_eq]
 
 @[simp] theorem wp_inl_val (v : Val) (Φ : Post GF) :
-    wp E prog (.inl (.val v)) Φ = iprop(|={E}=> Φ (.val (.inl v))) := by
-  simp [wp_inl, fupd_idem_eq]
+    wp E prog (.inl (.val v)) Φ = iprop(|={E}=> Φ (.val (.inl v))) :=
+  wpWith_inl_val v Φ
+
+theorem wpWith_inr (e₀ : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.inr e₀) Φ =
+      wpWith MSpecs E prog e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inr v)))) := by
+  rw [wpWith_eq_wpStep, wpStep_inr, ← wpWith_eq_wpStep]
 
 theorem wp_inr (e₀ : Expr) (Φ : Post GF) :
     wp E prog (.inr e₀) Φ =
-      wp E prog e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inr v)))) := by
-  rw [wp_eq_wpStep, wpStep_inr, ← wp_eq_wpStep]
+      wp E prog e₀ (bindVal Φ fun v => iprop(|={E}=> Φ (.val (.inr v)))) :=
+  wpWith_inr e₀ Φ
+
+@[simp] theorem wpWith_inr_val (v : Val) (Φ : Post GF) :
+    wpWith MSpecs E prog (.inr (.val v)) Φ = iprop(|={E}=> Φ (.val (.inr v))) := by
+  simp [wpWith_inr, fupd_idem_eq]
 
 @[simp] theorem wp_inr_val (v : Val) (Φ : Post GF) :
-    wp E prog (.inr (.val v)) Φ = iprop(|={E}=> Φ (.val (.inr v))) := by
-  simp [wp_inr, fupd_idem_eq]
+    wp E prog (.inr (.val v)) Φ = iprop(|={E}=> Φ (.val (.inr v))) :=
+  wpWith_inr_val v Φ
+
+theorem wpWith_matchSum (e₀ : Expr) (x₀ : Var) (e_inl : Expr) (x₁ : Var) (e_inr : Expr)
+    (Φ : Post GF) :
+    wpWith MSpecs E prog (.matchSum e₀ x₀ e_inl x₁ e_inr) Φ =
+      wpWith MSpecs E prog e₀ (bindVal Φ fun v =>
+        match v with
+        | .inl v₀ => wpWith MSpecs E prog (e_inl.subst x₀ v₀) Φ
+        | .inr v₁ => wpWith MSpecs E prog (e_inr.subst x₁ v₁) Φ
+        | _ => iprop(|={E}=> False)) := by
+  rw [wpWith_eq_wpStep, wpStep_matchSum, ← wpWith_eq_wpStep]
+  congr 1; funext r; cases r with
+  | panic => rfl
+  | val v => cases v <;> simp only [bindVal_val, ← wpWith_eq_wpStep]
 
 theorem wp_matchSum (e₀ : Expr) (x₀ : Var) (e_inl : Expr) (x₁ : Var) (e_inr : Expr)
     (Φ : Post GF) :
@@ -1698,23 +2274,50 @@ theorem wp_matchSum (e₀ : Expr) (x₀ : Var) (e_inl : Expr) (x₁ : Var) (e_in
         match v with
         | .inl v₀ => wp E prog (e_inl.subst x₀ v₀) Φ
         | .inr v₁ => wp E prog (e_inr.subst x₁ v₁) Φ
-        | _ => iprop(|={E}=> False)) := by
-  rw [wp_eq_wpStep, wpStep_matchSum, ← wp_eq_wpStep]
-  congr 1; funext r; cases r with
-  | panic => rfl
-  | val v => cases v <;> simp only [bindVal_val, ← wp_eq_wpStep]
+        | _ => iprop(|={E}=> False)) :=
+  wpWith_matchSum e₀ x₀ e_inl x₁ e_inr Φ
+
+@[simp] theorem wpWith_matchSum_inl (v₀ : Val) (x₀ : Var) (e_inl : Expr) (x₁ : Var) (e_inr : Expr)
+    (Φ : Post GF) :
+    wpWith MSpecs E prog (.matchSum (.val (.inl v₀)) x₀ e_inl x₁ e_inr) Φ =
+      wpWith MSpecs E prog (e_inl.subst x₀ v₀) Φ := by
+  simp [wpWith_matchSum]
 
 @[simp] theorem wp_matchSum_inl (v₀ : Val) (x₀ : Var) (e_inl : Expr) (x₁ : Var) (e_inr : Expr)
     (Φ : Post GF) :
     wp E prog (.matchSum (.val (.inl v₀)) x₀ e_inl x₁ e_inr) Φ =
-      wp E prog (e_inl.subst x₀ v₀) Φ := by
-  simp [wp_matchSum]
+      wp E prog (e_inl.subst x₀ v₀) Φ :=
+  wpWith_matchSum_inl v₀ x₀ e_inl x₁ e_inr Φ
+
+@[simp] theorem wpWith_matchSum_inr (v₁ : Val) (x₀ : Var) (e_inl : Expr) (x₁ : Var) (e_inr : Expr)
+    (Φ : Post GF) :
+    wpWith MSpecs E prog (.matchSum (.val (.inr v₁)) x₀ e_inl x₁ e_inr) Φ =
+      wpWith MSpecs E prog (e_inr.subst x₁ v₁) Φ := by
+  simp [wpWith_matchSum]
 
 @[simp] theorem wp_matchSum_inr (v₁ : Val) (x₀ : Var) (e_inl : Expr) (x₁ : Var) (e_inr : Expr)
     (Φ : Post GF) :
     wp E prog (.matchSum (.val (.inr v₁)) x₀ e_inl x₁ e_inr) Φ =
-      wp E prog (e_inr.subst x₁ v₁) Φ := by
-  simp [wp_matchSum]
+      wp E prog (e_inr.subst x₁ v₁) Φ :=
+  wpWith_matchSum_inr v₁ x₀ e_inl x₁ e_inr Φ
+
+theorem wpWith_ite (ec et ee : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.ite ec et ee) Φ =
+      wpWith MSpecs E prog ec (bindVal Φ fun v =>
+        match v with
+        | .lit (.bool Bool.true) => wpWith MSpecs E prog et Φ
+        | .lit (.bool Bool.false) => wpWith MSpecs E prog ee Φ
+        | _ => iprop(|={E}=> False)) := by
+  rw [wpWith_eq_wpStep, wpStep_ite, ← wpWith_eq_wpStep]
+  congr 1; funext r; cases r with
+  | panic => rfl
+  | val v =>
+    cases v with
+    | lit l =>
+      cases l with
+      | bool b => cases b <;> simp only [bindVal_val, ← wpWith_eq_wpStep]
+      | _ => rfl
+    | _ => rfl
 
 theorem wp_ite (ec et ee : Expr) (Φ : Post GF) :
     wp E prog (.ite ec et ee) Φ =
@@ -1722,53 +2325,91 @@ theorem wp_ite (ec et ee : Expr) (Φ : Post GF) :
         match v with
         | .lit (.bool Bool.true) => wp E prog et Φ
         | .lit (.bool Bool.false) => wp E prog ee Φ
-        | _ => iprop(|={E}=> False)) := by
-  rw [wp_eq_wpStep, wpStep_ite, ← wp_eq_wpStep]
-  congr 1; funext r; cases r with
-  | panic => rfl
-  | val v =>
-    cases v with
-    | lit l =>
-      cases l with
-      | bool b => cases b <;> simp only [bindVal_val, ← wp_eq_wpStep]
-      | _ => rfl
-    | _ => rfl
+        | _ => iprop(|={E}=> False)) :=
+  wpWith_ite ec et ee Φ
+
+@[simp] theorem wpWith_ite_true (et ee : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.ite (.bool Bool.true) et ee) Φ = wpWith MSpecs E prog et Φ := by
+  simp [wpWith_ite]
 
 @[simp] theorem wp_ite_true (et ee : Expr) (Φ : Post GF) :
-    wp E prog (.ite (.bool Bool.true) et ee) Φ = wp E prog et Φ := by
-  simp [wp_ite]
+    wp E prog (.ite (.bool Bool.true) et ee) Φ = wp E prog et Φ :=
+  wpWith_ite_true et ee Φ
+
+@[simp] theorem wpWith_ite_false (et ee : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.ite (.bool Bool.false) et ee) Φ = wpWith MSpecs E prog ee Φ := by
+  simp [wpWith_ite]
 
 @[simp] theorem wp_ite_false (et ee : Expr) (Φ : Post GF) :
-    wp E prog (.ite (.bool Bool.false) et ee) Φ = wp E prog ee Φ := by
-  simp [wp_ite]
+    wp E prog (.ite (.bool Bool.false) et ee) Φ = wp E prog ee Φ :=
+  wpWith_ite_false et ee Φ
+
+theorem wpWith_letIn (x : Var) (e₁ e₂ : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.letIn x e₁ e₂) Φ =
+      wpWith MSpecs E prog e₁ (bindVal Φ fun v₁ =>
+        wpWith MSpecs E prog (e₂.subst x v₁) Φ) := by
+  rw [wpWith_eq_wpStep, wpStep_letIn, ← wpWith_eq_wpStep]
+  congr 1; funext r₁; cases r₁ with
+  | panic => rfl
+  | val v₁ => simp only [bindVal_val, ← wpWith_eq_wpStep]
 
 theorem wp_letIn (x : Var) (e₁ e₂ : Expr) (Φ : Post GF) :
     wp E prog (.letIn x e₁ e₂) Φ =
       wp E prog e₁ (bindVal Φ fun v₁ =>
-        wp E prog (e₂.subst x v₁) Φ) := by
-  rw [wp_eq_wpStep, wpStep_letIn, ← wp_eq_wpStep]
-  congr 1; funext r₁; cases r₁ with
-  | panic => rfl
-  | val v₁ => simp only [bindVal_val, ← wp_eq_wpStep]
+        wp E prog (e₂.subst x v₁) Φ) :=
+  wpWith_letIn x e₁ e₂ Φ
+
+@[simp] theorem wpWith_letIn_val (x : Var) (v₁ : Val) (e₂ : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.letIn x (.val v₁) e₂) Φ = wpWith MSpecs E prog (e₂.subst x v₁) Φ := by
+  simp [wpWith_letIn]
 
 @[simp] theorem wp_letIn_val (x : Var) (v₁ : Val) (e₂ : Expr) (Φ : Post GF) :
-    wp E prog (.letIn x (.val v₁) e₂) Φ = wp E prog (e₂.subst x v₁) Φ := by
-  simp [wp_letIn]
+    wp E prog (.letIn x (.val v₁) e₂) Φ = wp E prog (e₂.subst x v₁) Φ :=
+  wpWith_letIn_val x v₁ e₂ Φ
+
+theorem wpWith_seq (e₁ e₂ : Expr) (he₂ : e₂.hasVar "_" = Bool.false) (Φ : Post GF) :
+    wpWith MSpecs E prog (.seq e₁ e₂) Φ =
+      wpWith MSpecs E prog e₁ (bindVal Φ fun _ => wpWith MSpecs E prog e₂ Φ) := by
+  have hsub : ∀ v : Val, e₂.subst "_" v = e₂ := fun v =>
+    subst_of_hasVar_false "_" v e₂ he₂
+  simp [Expr.seq, wpWith_letIn, hsub]
 
 theorem wp_seq (e₁ e₂ : Expr) (he₂ : e₂.hasVar "_" = Bool.false) (Φ : Post GF) :
     wp E prog (.seq e₁ e₂) Φ =
-      wp E prog e₁ (bindVal Φ fun _ => wp E prog e₂ Φ) := by
-  have hsub : ∀ v : Val, e₂.subst "_" v = e₂ := fun v =>
-    subst_of_hasVar_false "_" v e₂ he₂
-  simp [Expr.seq, wp_letIn, hsub]
+      wp E prog e₁ (bindVal Φ fun _ => wp E prog e₂ Φ) :=
+  wpWith_seq e₁ e₂ he₂ Φ
+
+@[simp] theorem wpWith_assert_true (Φ : Post GF) :
+    wpWith MSpecs E prog (.assert_ (.bool Bool.true)) Φ = iprop(|={E}=> Φ .unit) := by
+  simp [Expr.assert_]
 
 @[simp] theorem wp_assert_true (Φ : Post GF) :
-    wp E prog (.assert_ (.bool Bool.true)) Φ = iprop(|={E}=> Φ .unit) := by
+    wp E prog (.assert_ (.bool Bool.true)) Φ = iprop(|={E}=> Φ .unit) :=
+  wpWith_assert_true Φ
+
+@[simp] theorem wpWith_assert_false (Φ : Post GF) :
+    wpWith MSpecs E prog (.assert_ (.bool Bool.false)) Φ = iprop(|={E}=> Φ .panic) := by
   simp [Expr.assert_]
 
 @[simp] theorem wp_assert_false (Φ : Post GF) :
-    wp E prog (.assert_ (.bool Bool.false)) Φ = iprop(|={E}=> Φ .panic) := by
-  simp [Expr.assert_]
+    wp E prog (.assert_ (.bool Bool.false)) Φ = iprop(|={E}=> Φ .panic) :=
+  wpWith_assert_false Φ
+
+theorem wpWith_app (ef ea : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.app ef ea) Φ =
+      wpWith MSpecs E prog ef (bindVal Φ fun vf =>
+        wpWith MSpecs E prog ea (bindVal Φ fun va =>
+          match vf with
+          | .lam x body => wpWith MSpecs E prog (body.subst x va) Φ
+          | _ => iprop(|={E}=> False))) := by
+  rw [wpWith_eq_wpStep, wpStep_app, ← wpWith_eq_wpStep]
+  congr 1; funext rf; cases rf with
+  | panic => rfl
+  | val vf =>
+    simp only [bindVal_val, ← wpWith_eq_wpStep]
+    congr 1; funext ra; cases ra with
+    | panic => rfl
+    | val va => cases vf <;> simp only [bindVal_val, fupd_wpWith]
 
 theorem wp_app (ef ea : Expr) (Φ : Post GF) :
     wp E prog (.app ef ea) Φ =
@@ -1776,51 +2417,89 @@ theorem wp_app (ef ea : Expr) (Φ : Post GF) :
         wp E prog ea (bindVal Φ fun va =>
           match vf with
           | .lam x body => wp E prog (body.subst x va) Φ
-          | _ => iprop(|={E}=> False))) := by
-  rw [wp_eq_wpStep, wpStep_app, ← wp_eq_wpStep]
-  congr 1; funext rf; cases rf with
-  | panic => rfl
-  | val vf =>
-    simp only [bindVal_val, ← wp_eq_wpStep]
-    congr 1; funext ra; cases ra with
-    | panic => rfl
-    | val va => cases vf <;> simp only [bindVal_val, fupd_wp]
+          | _ => iprop(|={E}=> False))) :=
+  wpWith_app ef ea Φ
+
+@[simp] theorem wpWith_app_val (x : Var) (body : Expr) (va : Val) (Φ : Post GF) :
+    wpWith MSpecs E prog (.app (.val (.lam x body)) (.val va)) Φ =
+      wpWith MSpecs E prog (body.subst x va) Φ := by
+  simp [wpWith_app]
 
 @[simp] theorem wp_app_val (x : Var) (body : Expr) (va : Val) (Φ : Post GF) :
     wp E prog (.app (.val (.lam x body)) (.val va)) Φ =
-      wp E prog (body.subst x va) Φ := by
-  simp [wp_app]
+      wp E prog (body.subst x va) Φ :=
+  wpWith_app_val x body va Φ
+
+@[simp] theorem wpArgsWith_nil (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
+    wpArgsWith MSpecs E prog [] Φ_panic K_vals = iprop(|={E}=> K_vals []) := by
+  simp [wpArgsWith]
 
 @[simp] theorem wpArgs_nil (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
-    wpArgs E prog [] Φ_panic K_vals = iprop(|={E}=> K_vals []) := by
-  simp [wpArgs]
+    wpArgs E prog [] Φ_panic K_vals = iprop(|={E}=> K_vals []) :=
+  wpArgsWith_nil Φ_panic K_vals
+
+@[simp] theorem wpArgsWith_cons (e : Expr) (rest : List Expr)
+    (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
+    wpArgsWith MSpecs E prog (e :: rest) Φ_panic K_vals =
+      wpWith MSpecs E prog e (bindVal Φ_panic fun v =>
+        wpArgsWith MSpecs E prog rest Φ_panic fun vs => K_vals (v :: vs)) := by
+  dsimp only [wpArgsWith]
+  rw [wpStepArgs_cons, ← wpWith_eq_wpStep]
 
 @[simp] theorem wpArgs_cons (e : Expr) (rest : List Expr)
     (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
     wpArgs E prog (e :: rest) Φ_panic K_vals =
       wp E prog e (bindVal Φ_panic fun v =>
-        wpArgs E prog rest Φ_panic fun vs => K_vals (v :: vs)) := by
-  dsimp only [wpArgs]
-  rw [wpStepArgs_cons, ← wp_eq_wpStep]
+        wpArgs E prog rest Φ_panic fun vs => K_vals (v :: vs)) :=
+  wpArgsWith_cons e rest Φ_panic K_vals
+
+@[simp] theorem wpArgsWith_valExprs (vs : List Val)
+    (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
+    wpArgsWith MSpecs E prog (EctxItem.valExprs vs) Φ_panic K_vals = iprop(|={E}=> K_vals vs) := by
+  simp [wpArgsWith]
 
 @[simp] theorem wpArgs_valExprs (vs : List Val)
     (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
-    wpArgs E prog (EctxItem.valExprs vs) Φ_panic K_vals = iprop(|={E}=> K_vals vs) := by
-  simp [wpArgs]
+    wpArgs E prog (EctxItem.valExprs vs) Φ_panic K_vals = iprop(|={E}=> K_vals vs) :=
+  wpArgsWith_valExprs vs Φ_panic K_vals
+
+theorem wpArgsWith_append (es₁ es₂ : List Expr)
+    (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
+    wpArgsWith MSpecs E prog (es₁ ++ es₂) Φ_panic K_vals =
+      wpArgsWith MSpecs E prog es₁ Φ_panic (fun vs₁ =>
+        wpArgsWith MSpecs E prog es₂ Φ_panic (fun vs₂ => K_vals (vs₁ ++ vs₂))) := by
+  induction es₁ generalizing K_vals with
+  | nil =>
+      simp only [List.nil_append, wpArgsWith_nil, fupd_wpArgsWith]
+  | cons e rest ih =>
+      simp only [List.cons_append, wpArgsWith_cons]
+      congr 1; funext r; cases r with
+      | panic => rfl
+      | val v => simp only [bindVal_val, ih]
 
 theorem wpArgs_append (es₁ es₂ : List Expr)
     (Φ_panic : Post GF) (K_vals : List Val → IProp GF) :
     wpArgs E prog (es₁ ++ es₂) Φ_panic K_vals =
       wpArgs E prog es₁ Φ_panic (fun vs₁ =>
-        wpArgs E prog es₂ Φ_panic (fun vs₂ => K_vals (vs₁ ++ vs₂))) := by
-  induction es₁ generalizing K_vals with
-  | nil =>
-      simp only [List.nil_append, wpArgs_nil, fupd_wpArgs]
-  | cons e rest ih =>
-      simp only [List.cons_append, wpArgs_cons]
-      congr 1; funext r; cases r with
-      | panic => rfl
-      | val v => simp only [bindVal_val, ih]
+        wpArgs E prog es₂ Φ_panic (fun vs₂ => K_vals (vs₁ ++ vs₂))) :=
+  wpArgsWith_append es₁ es₂ Φ_panic K_vals
+
+theorem wpWith_call (fn : FunName) (args : List Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.call fn args) Φ =
+      wpArgsWith MSpecs E prog args Φ (fun vs =>
+        match prog.findFun? fn with
+        | some fd =>
+            if fd.params.length = vs.length then
+              wpWith MSpecs E prog (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Φ
+            else
+              iprop(|={E}=> False)
+        | none => iprop(|={E}=> False)) := by
+  rw [wpWith_eq_wpStep, wpStep_call]
+  dsimp only [wpArgsWith]
+  congr 1; funext vs
+  cases prog.findFun? fn with
+  | none => rfl
+  | some fd => by_cases hlen : fd.params.length = vs.length <;> simp only [hlen, ↓reduceIte, fupd_wpWith]
 
 theorem wp_call (fn : FunName) (args : List Expr) (Φ : Post GF) :
     wp E prog (.call fn args) Φ =
@@ -1831,19 +2510,73 @@ theorem wp_call (fn : FunName) (args : List Expr) (Φ : Post GF) :
               wp E prog (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Φ
             else
               iprop(|={E}=> False)
-        | none => iprop(|={E}=> False)) := by
-  rw [wp_eq_wpStep, wpStep_call]
-  dsimp only [wpArgs]
-  congr 1; funext vs
-  cases prog.findFun? fn with
-  | none => rfl
-  | some fd => by_cases hlen : fd.params.length = vs.length <;> simp only [hlen, ↓reduceIte, fupd_wp]
+        | none => iprop(|={E}=> False)) :=
+  wpWith_call fn args Φ
+
+theorem wpWith_call_vals {fn : FunName} {fd : FunDecl} {vs : List Val}
+    (hfind : prog.findFun? fn = some fd) (hlen : fd.params.length = vs.length) (Φ : Post GF) :
+    wpWith MSpecs E prog (.call fn (EctxItem.valExprs vs)) Φ =
+      wpWith MSpecs E prog (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Φ := by
+  simp [wpWith_call, hfind, hlen]
 
 theorem wp_call_vals {fn : FunName} {fd : FunDecl} {vs : List Val}
     (hfind : prog.findFun? fn = some fd) (hlen : fd.params.length = vs.length) (Φ : Post GF) :
     wp E prog (.call fn (EctxItem.valExprs vs)) Φ =
-      wp E prog (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Φ := by
-  simp [wp_call, hfind, hlen]
+      wp E prog (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Φ :=
+  wpWith_call_vals hfind hlen Φ
+
+/-- Unfolding `wpWith` on `.magic op retTy args`: evaluate arguments left-to-right, then apply
+    `MSpecs.run op E vs Φ`. -/
+theorem wpWith_magic (op : MagicName) (retTy : Ty) (args : List Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.magic op retTy args) Φ =
+      wpArgsWith MSpecs E prog args Φ (fun vs => iprop(|={E}=> MSpecs.run op E vs Φ)) := by
+  rw [wpWith_eq_wpStep, wpStep_magic]
+  rfl
+
+/-- Unfolding `wpWith` on `.magic op retTy (valExprs vs)`: directly `MSpecs.run op E vs Φ`. -/
+@[simp] theorem wpWith_magic_valExprs (op : MagicName) (retTy : Ty) (vs : List Val) (Φ : Post GF) :
+    wpWith MSpecs E prog (.magic op retTy (EctxItem.valExprs vs)) Φ =
+      MSpecs.run op E vs Φ := by
+  rw [wpWith_magic, wpArgsWith_valExprs, fupd_idem_eq, MSpecs.fupd_absorb_eq]
+
+/-- Exact unfolding of a `MagicSpecs.ofHoareTable` magic primitive on evaluated arguments. -/
+theorem wpWith_magic_hoare_eq {tbl : MagicName → Option (HoareMagicSpec GF)}
+    {op : MagicName} {retTy : Ty} {s : HoareMagicSpec GF}
+    (hfind : tbl op = some s) (vs : List Val) (Φ : Post GF) :
+    wpWith (MagicSpecs.ofHoareTable tbl) E prog (.magic op retTy (EctxItem.valExprs vs)) Φ =
+      iprop(|={E}=> ∃ i : s.Idx, s.Pre i vs ∗ (∀ r, s.Post i vs r ={E}=∗ Φ r)) := by
+  rw [wpWith_magic_valExprs]
+  dsimp only [MagicSpecs.ofHoareTable]
+  rw [hfind]
+
+/-- Hoare-triple introduction rule for a `MagicSpecs.ofHoareTable` magic primitive. -/
+theorem wpWith_magic_hoare {tbl : MagicName → Option (HoareMagicSpec GF)}
+    {op : MagicName} {retTy : Ty} {s : HoareMagicSpec GF}
+    (hfind : tbl op = some s) (vs : List Val) (i : s.Idx) (Φ : Post GF) :
+    s.Pre i vs ∗ (∀ r, s.Post i vs r ={E}=∗ Φ r) ⊢
+      wpWith (MagicSpecs.ofHoareTable tbl) E prog (.magic op retTy (EctxItem.valExprs vs)) Φ := by
+  rw [wpWith_magic_hoare_eq hfind]
+  iintro ⟨Hpre, Hpost⟩
+  imodintro
+  iexists i
+  iframe Hpre Hpost
+
+theorem wpWith_loop (e_init : Expr) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.loop e_init x_acc e_body) Φ =
+      wpWith MSpecs E prog e_init (bindVal Φ fun v_init =>
+        wpWith MSpecs E prog (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
+          match v_step with
+          | .inr v_out => iprop(|={E}=> Φ (.val v_out))
+          | .inl v_next => wpWith MSpecs E prog (.loop (.val v_next) x_acc e_body) Φ
+          | _ => iprop(|={E}=> False))) := by
+  rw [wpWith_eq_wpStep, wpStep_loop, ← wpWith_eq_wpStep]
+  congr 1; funext r_init; cases r_init with
+  | panic => rfl
+  | val v_init =>
+    simp only [bindVal_val, ← wpWith_eq_wpStep]
+    congr 1; funext r_step; cases r_step with
+    | panic => rfl
+    | val v_step => cases v_step <;> simp only [bindVal_val, fupd_wpWith]
 
 theorem wp_loop (e_init : Expr) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
     wp E prog (.loop e_init x_acc e_body) Φ =
@@ -1852,15 +2585,17 @@ theorem wp_loop (e_init : Expr) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
           match v_step with
           | .inr v_out => iprop(|={E}=> Φ (.val v_out))
           | .inl v_next => wp E prog (.loop (.val v_next) x_acc e_body) Φ
-          | _ => iprop(|={E}=> False))) := by
-  rw [wp_eq_wpStep, wpStep_loop, ← wp_eq_wpStep]
-  congr 1; funext r_init; cases r_init with
-  | panic => rfl
-  | val v_init =>
-    simp only [bindVal_val, ← wp_eq_wpStep]
-    congr 1; funext r_step; cases r_step with
-    | panic => rfl
-    | val v_step => cases v_step <;> simp only [bindVal_val, fupd_wp]
+          | _ => iprop(|={E}=> False))) :=
+  wpWith_loop e_init x_acc e_body Φ
+
+theorem wpWith_loop_val (v_init : Val) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (.loop (.val v_init) x_acc e_body) Φ =
+      wpWith MSpecs E prog (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
+        match v_step with
+        | .inr v_out => iprop(|={E}=> Φ (.val v_out))
+        | .inl v_next => wpWith MSpecs E prog (.loop (.val v_next) x_acc e_body) Φ
+        | _ => iprop(|={E}=> False)) := by
+  rw [wpWith_loop, wpWith_val, bindVal_val, fupd_wpWith]
 
 theorem wp_loop_val (v_init : Val) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
     wp E prog (.loop (.val v_init) x_acc e_body) Φ =
@@ -1868,8 +2603,8 @@ theorem wp_loop_val (v_init : Val) (x_acc : Var) (e_body : Expr) (Φ : Post GF) 
         match v_step with
         | .inr v_out => iprop(|={E}=> Φ (.val v_out))
         | .inl v_next => wp E prog (.loop (.val v_next) x_acc e_body) Φ
-        | _ => iprop(|={E}=> False)) := by
-  rw [wp_loop, wp_val, bindVal_val, fupd_wp]
+        | _ => iprop(|={E}=> False)) :=
+  wpWith_loop_val v_init x_acc e_body Φ
 
 end WpUnfold
 
@@ -1877,108 +2612,135 @@ end WpUnfold
 
 section WpBind
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset} {prog : Prog}
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : MagicSpecs GF}
+  {E : CoPset} {prog : Prog}
 
 /-- **`WP-bind` for a single `EctxItem`** (holds as an exact equality `=`!). -/
-theorem wp_bind_fillItem (Ki : EctxItem) (e : Expr) (Φ : Post GF) :
-    wp E prog (Ki.fillItem e) Φ =
-      wp E prog e (bindVal Φ fun v => wp E prog (Ki.fillItem (.val v)) Φ) := by
+theorem wpWith_bind_fillItem (Ki : EctxItem) (e : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (Ki.fillItem e) Φ =
+      wpWith MSpecs E prog e (bindVal Φ fun v => wpWith MSpecs E prog (Ki.fillItem (.val v)) Φ) := by
   cases Ki with
   | unop op =>
-      simp only [EctxItem.fillItem, wp_unop, wp_val, bindVal_val]
+      simp only [EctxItem.fillItem, wpWith_unop, wpWith_val, bindVal_val]
       congr 1; funext r; cases r with
       | panic => rfl
       | val v => cases h : evalUnOp op v <;> simp only [bindVal_val, h, fupd_idem_eq]
   | binopL op e₁ =>
-      simp only [EctxItem.fillItem, wp_binop, wp_val, bindVal_val, fupd_wp]
+      simp only [EctxItem.fillItem, wpWith_binop, wpWith_val, bindVal_val, fupd_wpWith]
   | binopR op v₀ =>
-      simp only [EctxItem.fillItem, wp_binop, wp_val, bindVal_val, fupd_wp]
+      simp only [EctxItem.fillItem, wpWith_binop, wpWith_val, bindVal_val, fupd_wpWith]
       congr 1; funext r; cases r with
       | panic => rfl
       | val v₁ => cases h : evalBinOp op v₀ v₁ <;> simp only [bindVal_val, h, fupd_idem_eq]
   | pairL e₁ =>
-      simp only [EctxItem.fillItem, wp_pair, wp_val, bindVal_val, fupd_wp]
+      simp only [EctxItem.fillItem, wpWith_pair, wpWith_val, bindVal_val, fupd_wpWith]
   | pairR v₀ =>
-      simp only [EctxItem.fillItem, wp_pair, wp_val, bindVal_val, fupd_wp, fupd_idem_eq]
+      simp only [EctxItem.fillItem, wpWith_pair, wpWith_val, bindVal_val, fupd_wpWith, fupd_idem_eq]
   | fst =>
-      simp only [EctxItem.fillItem, wp_fst, wp_val, bindVal_val]
+      simp only [EctxItem.fillItem, wpWith_fst, wpWith_val, bindVal_val]
       congr 1; funext r; cases r with
       | panic => rfl
       | val v => cases v <;> simp only [bindVal_val, fupd_idem_eq]
   | snd =>
-      simp only [EctxItem.fillItem, wp_snd, wp_val, bindVal_val]
+      simp only [EctxItem.fillItem, wpWith_snd, wpWith_val, bindVal_val]
       congr 1; funext r; cases r with
       | panic => rfl
       | val v => cases v <;> simp only [bindVal_val, fupd_idem_eq]
   | inl =>
-      simp only [EctxItem.fillItem, wp_inl, wp_val, bindVal_val, fupd_idem_eq]
+      simp only [EctxItem.fillItem, wpWith_inl, wpWith_val, bindVal_val, fupd_idem_eq]
   | inr =>
-      simp only [EctxItem.fillItem, wp_inr, wp_val, bindVal_val, fupd_idem_eq]
+      simp only [EctxItem.fillItem, wpWith_inr, wpWith_val, bindVal_val, fupd_idem_eq]
   | matchSum x₀ e₀ x₁ e₁ =>
-      simp only [EctxItem.fillItem, wp_matchSum, wp_val, bindVal_val]
+      simp only [EctxItem.fillItem, wpWith_matchSum, wpWith_val, bindVal_val]
       congr 1; funext r; cases r with
       | panic => rfl
-      | val v => cases v <;> simp only [bindVal_val, fupd_wp, fupd_idem_eq]
+      | val v => cases v <;> simp only [bindVal_val, fupd_wpWith, fupd_idem_eq]
   | ite et ee =>
-      simp only [EctxItem.fillItem, wp_ite, wp_val, bindVal_val]
+      simp only [EctxItem.fillItem, wpWith_ite, wpWith_val, bindVal_val]
       congr 1; funext r; cases r with
       | panic => rfl
       | val v =>
         cases v with
         | lit l =>
           cases l with
-          | bool b => cases b <;> simp only [bindVal_val, fupd_wp]
+          | bool b => cases b <;> simp only [bindVal_val, fupd_wpWith]
           | _ => simp only [bindVal_val, fupd_idem_eq]
         | _ => simp only [bindVal_val, fupd_idem_eq]
   | letIn x e₂ =>
-      simp only [EctxItem.fillItem, wp_letIn, wp_val, bindVal_val, fupd_wp]
+      simp only [EctxItem.fillItem, wpWith_letIn, wpWith_val, bindVal_val, fupd_wpWith]
   | appL ea =>
-      simp only [EctxItem.fillItem, wp_app, wp_val, bindVal_val, fupd_wp]
+      simp only [EctxItem.fillItem, wpWith_app, wpWith_val, bindVal_val, fupd_wpWith]
   | appR vf =>
-      simp only [EctxItem.fillItem, wp_app, wp_val, bindVal_val, fupd_wp]
+      simp only [EctxItem.fillItem, wpWith_app, wpWith_val, bindVal_val, fupd_wpWith]
       congr 1; funext r; cases r with
       | panic => rfl
-      | val va => cases vf <;> simp only [bindVal_val, fupd_wp, fupd_idem_eq]
+      | val va => cases vf <;> simp only [bindVal_val, fupd_wpWith, fupd_idem_eq]
   | callArg fn before after =>
-      simp only [EctxItem.fillItem, wp_call, wpArgs_append, wpArgs_valExprs,
-        wpArgs_cons, wp_val, bindVal_val, fupd_wp, fupd_wpArgs]
+      simp only [EctxItem.fillItem, wpWith_call, wpArgsWith_append, wpArgsWith_valExprs,
+        wpArgsWith_cons, wpWith_val, bindVal_val, fupd_wpWith, fupd_wpArgsWith]
+  | magicArg op retTy before after =>
+      simp only [EctxItem.fillItem, wpWith_magic, wpArgsWith_append, wpArgsWith_valExprs,
+        wpArgsWith_cons, wpWith_val, bindVal_val, fupd_wpWith, fupd_wpArgsWith]
   | loopInit x_acc e_body =>
       dsimp only [EctxItem.fillItem]
-      rw [wp_loop]
+      rw [wpWith_loop]
       congr 1; funext r; cases r with
       | panic => rfl
-      | val v => dsimp only [bindVal]; rw [wp_loop_val]
+      | val v => dsimp only [bindVal]; rw [wpWith_loop_val]
+
+theorem wp_bind_fillItem (Ki : EctxItem) (e : Expr) (Φ : Post GF) :
+    wp E prog (Ki.fillItem e) Φ =
+      wp E prog e (bindVal Φ fun v => wp E prog (Ki.fillItem (.val v)) Φ) :=
+  wpWith_bind_fillItem Ki e Φ
 
 /-- **`WP-bind` for arbitrary multi-frame evaluation contexts `K : Ectx`** (as equality `=`). -/
-theorem wp_bind_eq (K : Ectx) (e : Expr) (Φ : Post GF) :
-    wp E prog (K.fill e) Φ =
-      wp E prog e (bindVal Φ fun v => wp E prog (K.fill (.val v)) Φ) := by
+theorem wpWith_bind_eq (K : Ectx) (e : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (K.fill e) Φ =
+      wpWith MSpecs E prog e (bindVal Φ fun v => wpWith MSpecs E prog (K.fill (.val v)) Φ) := by
   induction K generalizing e with
   | nil =>
-    simp only [Ectx.fill_nil, wp_val]
-    refine (wp_congr_fupd fun r => ?_).symm
+    simp only [Ectx.fill_nil, wpWith_val]
+    refine (wpWith_congr_fupd fun r => ?_).symm
     cases r <;> simp [fupd_idem_eq]
   | cons Ki rest ih =>
-    rw [Ectx.fill_cons, ih, wp_bind_fillItem]
+    rw [Ectx.fill_cons, ih, wpWith_bind_fillItem]
     congr 1; funext r; cases r with
     | panic => rfl
     | val v => dsimp only [bindVal, Ectx.fill_cons]; exact (ih (Ki.fillItem (.val v))).symm
 
+theorem wp_bind_eq (K : Ectx) (e : Expr) (Φ : Post GF) :
+    wp E prog (K.fill e) Φ =
+      wp E prog e (bindVal Φ fun v => wp E prog (K.fill (.val v)) Φ) :=
+  wpWith_bind_eq K e Φ
+
 /-- **`WP-bind` bi-entailment** matching Iris's `BindAbstractWP.wp_bind`. -/
+theorem wpWith_bind (K : Ectx) (e : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog e (bindVal Φ fun v => wpWith MSpecs E prog (K.fill (.val v)) Φ) ⊣⊢
+      wpWith MSpecs E prog (K.fill e) Φ :=
+  BI.equiv_iff.mp (wpWith_bind_eq K e Φ).symm
+
 theorem wp_bind (K : Ectx) (e : Expr) (Φ : Post GF) :
     wp E prog e (bindVal Φ fun v => wp E prog (K.fill (.val v)) Φ) ⊣⊢
       wp E prog (K.fill e) Φ :=
-  BI.equiv_iff.mp (wp_bind_eq K e Φ).symm
+  wpWith_bind K e Φ
 
 /-- Panic immediately bubbles out of any single evaluation context item `Ki`. -/
+@[simp] theorem wpWith_fillItem_panic (Ki : EctxItem) (Φ : Post GF) :
+    wpWith MSpecs E prog (Ki.fillItem .panic) Φ = iprop(|={E}=> Φ .panic) := by
+  rw [wpWith_bind_fillItem, wpWith_panic, bindVal_panic]
+
 @[simp] theorem wp_fillItem_panic (Ki : EctxItem) (Φ : Post GF) :
-    wp E prog (Ki.fillItem .panic) Φ = iprop(|={E}=> Φ .panic) := by
-  rw [wp_bind_fillItem, wp_panic, bindVal_panic]
+    wp E prog (Ki.fillItem .panic) Φ = iprop(|={E}=> Φ .panic) :=
+  wpWith_fillItem_panic Ki Φ
 
 /-- Panic immediately bubbles out of any evaluation context `K : Ectx`. -/
+@[simp] theorem wpWith_fill_panic (K : Ectx) (Φ : Post GF) :
+    wpWith MSpecs E prog (K.fill .panic) Φ = iprop(|={E}=> Φ .panic) := by
+  rw [wpWith_bind_eq, wpWith_panic, bindVal_panic]
+
 @[simp] theorem wp_fill_panic (K : Ectx) (Φ : Post GF) :
-    wp E prog (K.fill .panic) Φ = iprop(|={E}=> Φ .panic) := by
-  rw [wp_bind_eq, wp_panic, bindVal_panic]
+    wp E prog (K.fill .panic) Φ = iprop(|={E}=> Φ .panic) :=
+  wpWith_fill_panic K Φ
 
 end WpBind
 
@@ -1986,19 +2748,20 @@ end WpBind
 
 section WpCoind
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset} {prog : Prog}
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : MagicSpecs GF}
+  {E : CoPset} {prog : Prog}
 
-/-- **General Indexed Coinduction Principle (`wp_coind_indexed`)**:
-    proves `Pre i -∗ wp E prog (target i) (PostSpec i)` simultaneously for a family `i : ι`
+/-- **General Indexed Coinduction Principle (`wpWith_coind_indexed`)**:
+    proves `Pre i -∗ wpWith MSpecs E prog (target i) (PostSpec i)` simultaneously for a family `i : ι`
     without needing `▷` (later) or `[NonExpansive]` side conditions on `Pre` / `PostSpec`. -/
-theorem wp_coind_indexed {ι : Type _}
+theorem wpWith_coind_indexed {ι : Type _}
     (target : ι → Expr) (Pre : ι → IProp GF) (PostSpec : ι → Post GF) :
     ⊢ □ (∀ (rec_k : Cont GF)
           (_ : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ rec_k e Φ₁ -∗ rec_k e Φ₂),
-          □ (∀ e Φ, wp E prog e Φ -∗ rec_k e Φ) -∗
+          □ (∀ e Φ, wpWith MSpecs E prog e Φ -∗ rec_k e Φ) -∗
           □ (∀ j Φ, Pre j -∗ (∀ r, PostSpec j r ={E}=∗ Φ r) -∗ rec_k (target j) Φ) -∗
-          ∀ i, Pre i -∗ wpStep E prog rec_k (target i) (PostSpec i)) -∗
-      ∀ i, Pre i -∗ wp E prog (target i) (PostSpec i) := by
+          ∀ i, Pre i -∗ wpStep MSpecs E prog rec_k (target i) (PostSpec i)) -∗
+      ∀ i, Pre i -∗ wpWith MSpecs E prog (target i) (PostSpec i) := by
   let Ψ_inv : WpArgs GF → IProp GF := fun (e, Ψ) =>
     iprop(∃ (i : ι) (_ : e = target i), Pre i ∗ (∀ r, PostSpec i r ={E}=∗ Ψ r))
   letI instNeΨ : NonExpansive Ψ_inv := by
@@ -2007,31 +2770,31 @@ theorem wp_coind_indexed {ι : Type _}
     refine exists_ne fun i => exists_ne fun _ => sep_ne.ne .rfl ?_
     exact forall_ne fun r => wand_ne.ne .rfl (BIFUpdate.ne.ne (hΨ r))
   let pacoF : (WpArgs GF → IProp GF) → (WpArgs GF → IProp GF) :=
-    fun X a => iprop(Ψ_inv a ∨ wpPre E prog X a)
+    fun X a => iprop(Ψ_inv a ∨ wpPre MSpecs E prog X a)
   letI instMonoPaco : BIMonoPred pacoF := by
     refine ⟨?_, ?_⟩
     · intro X Y _ _
       iintro #HXY %a ⟨HΨ | HX⟩
       · ileft; iexact HΨ
       · iright
-        iapply (mono_pred (F := wpPre E prog) (Φ := X)) $$ HXY HX
+        iapply (mono_pred (F := wpPre MSpecs E prog) (Φ := X)) $$ HXY HX
     · intro X _
       refine ⟨fun {n} a₁ a₂ ha => ?_⟩
-      exact or_ne.ne (instNeΨ.ne ha) ((mono_pred_ne (F := wpPre E prog) (Φ := X)).ne ha)
+      exact or_ne.ne (instNeΨ.ne ha) ((mono_pred_ne (F := wpPre MSpecs E prog) (Φ := X)).ne ha)
   let G : WpArgs GF → IProp GF := bi_greatest_fixpoint pacoF
   iintro #Hstep %i₀ HPre₀
-  ihave Hpaco : (∀ a, Ψ_inv a -∗ bi_greatest_fixpoint (wpPre E prog) a) $$ []
-  · iapply (greatest_fixpoint_paco (wpPre E prog) Ψ_inv)
+  ihave Hpaco : (∀ a, Ψ_inv a -∗ bi_greatest_fixpoint (wpPre MSpecs E prog) a) $$ []
+  · iapply (greatest_fixpoint_paco (wpPre MSpecs E prog) Ψ_inv)
     iintro !> %a HΨ
     rcases a with ⟨e, Ψ⟩
     icases HΨ with ⟨%i, %he, HPre, Hpost⟩
     subst he
-    ihave Hwp_to_G : □ (∀ e' Φ', wp E prog e' Φ' -∗ callK E G e' Φ') $$ []
-    · dsimp only [wp, callK, G]
+    ihave Hwp_to_G : □ (∀ e' Φ', wpWith MSpecs E prog e' Φ' -∗ callK E G e' Φ') $$ []
+    · dsimp only [wpWith, callK, G]
       iintro !> %e' %Φ' Hwp
       iexists Φ'
       isplitl [Hwp]
-      · iapply (greatest_fixpoint_strong_mono (wpPre E prog) pacoF) $$ [] %(e', Φ') Hwp
+      · iapply (greatest_fixpoint_strong_mono (wpPre MSpecs E prog) pacoF) $$ [] %(e', Φ') Hwp
         iintro !> %_ %_ Hpre; iright; iexact Hpre
       · iintro %_; iapply fupd_intro_wand
     icases Hwp_to_G with #Hwp_to_G
@@ -2047,51 +2810,58 @@ theorem wp_coind_indexed {ι : Type _}
         iframe HPre_j Hpost_j
       · iintro %_; iapply fupd_intro_wand
     icases Hrec_G with #Hrec_G
-    ihave Hbody : wpStep E prog (callK E G) (target i) (PostSpec i) $$ [HPre]
+    ihave Hbody : wpStep MSpecs E prog (callK E G) (target i) (PostSpec i) $$ [HPre]
     · iapply Hstep $$ %(callK E G) %(callK_wand_fupd G) [] [] %i HPre
       · iintro !>; iexact Hwp_to_G
       · iintro !>; iexact Hrec_G
     have hpre :
-        wpPre E prog (bi_greatest_fixpoint fun Ψ a => iprop(Ψ_inv a ∨ wpPre E prog Ψ a)) (target i, Ψ) =
-          wpStep E prog (callK E G) (target i) Ψ := rfl
+        wpPre MSpecs E prog (bi_greatest_fixpoint fun Ψ a => iprop(Ψ_inv a ∨ wpPre MSpecs E prog Ψ a)) (target i, Ψ) =
+          wpStep MSpecs E prog (callK E G) (target i) Ψ := rfl
     rw [hpre]
     iapply (wpStep_wand_fupd (callK_wand_fupd G) (target i)) $$ [Hpost] Hbody
     iexact Hpost
-  dsimp only [wp]
+  dsimp only [wpWith]
   iapply Hpaco $$ %(target i₀, PostSpec i₀)
   dsimp only [Ψ_inv]
   iexists i₀, rfl
   iframe HPre₀
   iintro %_; iapply fupd_intro_wand
 
-/-- **Loop Invariant Rule (`wp_loop_inv`, no `▷` needed, with `|={E}=>` allowed on branches)**:
-    if `Inv v` implies `wp E prog (e_body.subst x_acc v)` re-establishes `|={E}=> Inv v_next` on
-    `.inl v_next` and `|={E}=> Φ (.val v_out)` on `.inr v_out` (with `Φ .panic` on `.panic`), then
-    `Inv v₀` entails `wp E prog (.loop (.val v₀) x_acc e_body) Φ`. -/
-theorem wp_loop_inv (Inv : Val → IProp GF) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
+theorem wp_coind_indexed {ι : Type _}
+    (target : ι → Expr) (Pre : ι → IProp GF) (PostSpec : ι → Post GF) :
+    ⊢ □ (∀ (rec_k : Cont GF)
+          (_ : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ rec_k e Φ₁ -∗ rec_k e Φ₂),
+          □ (∀ e Φ, wp E prog e Φ -∗ rec_k e Φ) -∗
+          □ (∀ j Φ, Pre j -∗ (∀ r, PostSpec j r ={E}=∗ Φ r) -∗ rec_k (target j) Φ) -∗
+          ∀ i, Pre i -∗ wpStep MagicSpecs.empty E prog rec_k (target i) (PostSpec i)) -∗
+      ∀ i, Pre i -∗ wp E prog (target i) (PostSpec i) :=
+  wpWith_coind_indexed target Pre PostSpec
+
+/-- **Loop Invariant Rule (`wpWith_loop_inv`, no `▷` needed, with `|={E}=>` allowed on branches)**. -/
+theorem wpWith_loop_inv (Inv : Val → IProp GF) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
     ⊢ □ (∀ v : Val, Inv v -∗
-          wp E prog (e_body.subst x_acc v) (bindVal Φ fun v_step =>
+          wpWith MSpecs E prog (e_body.subst x_acc v) (bindVal Φ fun v_step =>
             match v_step with
             | .inr v_out => iprop(|={E}=> Φ (.val v_out))
             | .inl v_next => iprop(|={E}=> Inv v_next)
             | _ => iprop(|={E}=> False))) -∗
-      ∀ v₀ : Val, Inv v₀ -∗ wp E prog (.loop (.val v₀) x_acc e_body) Φ := by
+      ∀ v₀ : Val, Inv v₀ -∗ wpWith MSpecs E prog (.loop (.val v₀) x_acc e_body) Φ := by
   iintro #Hbody %v₀ HInv₀
-  ihave Hcoind : (∀ v : Val, Inv v -∗ wp E prog (.loop (.val v) x_acc e_body) Φ) $$ []
-  · iapply wp_coind_indexed (ι := Val)
+  ihave Hcoind : (∀ v : Val, Inv v -∗ wpWith MSpecs E prog (.loop (.val v) x_acc e_body) Φ) $$ []
+  · iapply wpWith_coind_indexed (ι := Val)
       (target := fun v => .loop (.val v) x_acc e_body)
       (Pre := Inv)
       (PostSpec := fun _ => Φ)
     iintro !> %rec_k %hrec_wand #Hlift #Hrec %v HInv
     simp only [wpStep_loop, wpStep_val, bindVal_val, fupd_wpStep]
-    ihave Hb : wpStep E prog (wp E prog) (e_body.subst x_acc v) (bindVal Φ fun v_step =>
+    ihave Hb : wpStep MSpecs E prog (wpWith MSpecs E prog) (e_body.subst x_acc v) (bindVal Φ fun v_step =>
         match v_step with
         | .inr v_out => iprop(|={E}=> Φ (.val v_out))
         | .inl v_next => iprop(|={E}=> Inv v_next)
         | _ => iprop(|={E}=> False)) $$ [HInv]
-    · rw [← wp_eq_wpStep]
+    · rw [← wpWith_eq_wpStep]
       iapply Hbody $$ %v HInv
-    ihave Hb' : wpStep E prog rec_k (e_body.subst x_acc v) (bindVal Φ fun v_step =>
+    ihave Hb' : wpStep MSpecs E prog rec_k (e_body.subst x_acc v) (bindVal Φ fun v_step =>
         match v_step with
         | .inr v_out => iprop(|={E}=> Φ (.val v_out))
         | .inl v_next => iprop(|={E}=> Inv v_next)
@@ -2114,8 +2884,34 @@ theorem wp_loop_inv (Inv : Val → IProp GF) (x_acc : Var) (e_body : Expr) (Φ :
       | _ => rw [fupd_idem_eq]; iintro H; iexact H
   iapply Hcoind $$ %v₀ HInv₀
 
-/-- **Loop Invariant Rule (`wp_loop_inv'`, direct postcondition branches without explicit `|={E}=>`)**:
-    note that `wp_val` already introduces `|={E}=>` when evaluating `.val (.inl v_next)` / `.val (.inr v_out)`. -/
+theorem wp_loop_inv (Inv : Val → IProp GF) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
+    ⊢ □ (∀ v : Val, Inv v -∗
+          wp E prog (e_body.subst x_acc v) (bindVal Φ fun v_step =>
+            match v_step with
+            | .inr v_out => iprop(|={E}=> Φ (.val v_out))
+            | .inl v_next => iprop(|={E}=> Inv v_next)
+            | _ => iprop(|={E}=> False))) -∗
+      ∀ v₀ : Val, Inv v₀ -∗ wp E prog (.loop (.val v₀) x_acc e_body) Φ :=
+  wpWith_loop_inv Inv x_acc e_body Φ
+
+/-- **Loop Invariant Rule (`wpWith_loop_inv'`, direct postcondition branches without explicit `|={E}=>`)**. -/
+theorem wpWith_loop_inv' (Inv : Val → IProp GF) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
+    ⊢ □ (∀ v : Val, Inv v -∗
+          wpWith MSpecs E prog (e_body.subst x_acc v) (bindVal Φ fun v_step =>
+            match v_step with
+            | .inr v_out => Φ (.val v_out)
+            | .inl v_next => Inv v_next
+            | _ => iprop(False))) -∗
+      ∀ v₀ : Val, Inv v₀ -∗ wpWith MSpecs E prog (.loop (.val v₀) x_acc e_body) Φ := by
+  iintro #Hbody %v₀ HInv₀
+  iapply wpWith_loop_inv Inv x_acc e_body Φ $$ [] %v₀ HInv₀
+  iintro !> %v HInv
+  ihave Hb := Hbody $$ %v HInv
+  iapply wpWith_wand $$ [] Hb
+  iintro %r; cases r with
+  | panic => dsimp only [bindVal]; iintro H; iexact H
+  | val v_step => dsimp only [bindVal]; cases v_step <;> iapply fupd_intro_wand
+
 theorem wp_loop_inv' (Inv : Val → IProp GF) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
     ⊢ □ (∀ v : Val, Inv v -∗
           wp E prog (e_body.subst x_acc v) (bindVal Φ fun v_step =>
@@ -2123,19 +2919,42 @@ theorem wp_loop_inv' (Inv : Val → IProp GF) (x_acc : Var) (e_body : Expr) (Φ 
             | .inr v_out => Φ (.val v_out)
             | .inl v_next => Inv v_next
             | _ => iprop(False))) -∗
-      ∀ v₀ : Val, Inv v₀ -∗ wp E prog (.loop (.val v₀) x_acc e_body) Φ := by
-  iintro #Hbody %v₀ HInv₀
-  iapply wp_loop_inv Inv x_acc e_body Φ $$ [] %v₀ HInv₀
-  iintro !> %v HInv
-  ihave Hb := Hbody $$ %v HInv
-  iapply wp_wand $$ [] Hb
-  iintro %r; cases r with
-  | panic => dsimp only [bindVal]; iintro H; iexact H
-  | val v_step => dsimp only [bindVal]; cases v_step <;> iapply fupd_intro_wand
+      ∀ v₀ : Val, Inv v₀ -∗ wp E prog (.loop (.val v₀) x_acc e_body) Φ :=
+  wpWith_loop_inv' Inv x_acc e_body Φ
 
-/-- **Recursive Function Coinduction Rule (`wp_call_coind`, no `▷` needed)**:
-    proves `Pre vs -∗ wp E prog (.call fn (valExprs vs)) (PostSpec vs)` for all `vs` of matching
-    arity by verifying `fd.body.substMany ...` under a coinductive call assumption `rec_k`. -/
+/-- **Recursive Function Coinduction Rule (`wpWith_call_coind`, no `▷` needed)**. -/
+theorem wpWith_call_coind {fn : FunName} {fd : FunDecl}
+    (hfind : prog.findFun? fn = some fd)
+    (Pre : List Val → IProp GF) (PostSpec : List Val → Post GF) :
+    ⊢ □ (∀ (rec_k : Cont GF)
+          (_ : ∀ e (Φ₁ Φ₂ : Post GF), ⊢ (∀ r, Φ₁ r ={E}=∗ Φ₂ r) -∗ rec_k e Φ₁ -∗ rec_k e Φ₂),
+          □ (∀ e Φ, wpWith MSpecs E prog e Φ -∗ rec_k e Φ) -∗
+          □ (∀ (vs : List Val) (_ : fd.params.length = vs.length) (Φ : Post GF),
+              Pre vs -∗ (∀ r, PostSpec vs r ={E}=∗ Φ r) -∗
+              rec_k (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Φ) -∗
+          ∀ (vs : List Val) (_ : fd.params.length = vs.length),
+            Pre vs -∗
+            wpStep MSpecs E prog rec_k (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) (PostSpec vs)) -∗
+      ∀ (vs : List Val) (_ : fd.params.length = vs.length),
+        Pre vs -∗
+        wpWith MSpecs E prog (.call fn (EctxItem.valExprs vs)) (PostSpec vs) := by
+  let ArgIdx := { vs : List Val // fd.params.length = vs.length }
+  iintro #Hstep %vs₀ %hlen₀ HPre₀
+  rw [wpWith_call_vals hfind hlen₀]
+  ihave Hcoind : (∀ idx : ArgIdx,
+      Pre idx.val -∗
+        wpWith MSpecs E prog (fd.body.substMany ((fd.params.map Prod.fst).zip idx.val)) (PostSpec idx.val)) $$ []
+  · iapply wpWith_coind_indexed (ι := ArgIdx)
+      (target := fun idx => fd.body.substMany ((fd.params.map Prod.fst).zip idx.val))
+      (Pre := fun idx => Pre idx.val)
+      (PostSpec := fun idx => PostSpec idx.val)
+    iintro !> %rec_k %hrec_wand #Hlift #Hrec %idx HPre
+    rcases idx with ⟨vs, hlen⟩
+    iapply Hstep $$ %rec_k %hrec_wand Hlift [] %vs %hlen HPre
+    iintro !> %vs' %hlen' %Φ' HPre' Hpost'
+    iapply Hrec $$ %(⟨vs', hlen'⟩ : ArgIdx) %Φ' HPre' Hpost'
+  iapply Hcoind $$ %(⟨vs₀, hlen₀⟩ : ArgIdx) HPre₀
+
 theorem wp_call_coind {fn : FunName} {fd : FunDecl}
     (hfind : prog.findFun? fn = some fd)
     (Pre : List Val → IProp GF) (PostSpec : List Val → Post GF) :
@@ -2147,26 +2966,11 @@ theorem wp_call_coind {fn : FunName} {fd : FunDecl}
               rec_k (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Φ) -∗
           ∀ (vs : List Val) (_ : fd.params.length = vs.length),
             Pre vs -∗
-            wpStep E prog rec_k (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) (PostSpec vs)) -∗
+            wpStep MagicSpecs.empty E prog rec_k (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) (PostSpec vs)) -∗
       ∀ (vs : List Val) (_ : fd.params.length = vs.length),
         Pre vs -∗
-        wp E prog (.call fn (EctxItem.valExprs vs)) (PostSpec vs) := by
-  let ArgIdx := { vs : List Val // fd.params.length = vs.length }
-  iintro #Hstep %vs₀ %hlen₀ HPre₀
-  rw [wp_call_vals hfind hlen₀]
-  ihave Hcoind : (∀ idx : ArgIdx,
-      Pre idx.val -∗
-        wp E prog (fd.body.substMany ((fd.params.map Prod.fst).zip idx.val)) (PostSpec idx.val)) $$ []
-  · iapply wp_coind_indexed (ι := ArgIdx)
-      (target := fun idx => fd.body.substMany ((fd.params.map Prod.fst).zip idx.val))
-      (Pre := fun idx => Pre idx.val)
-      (PostSpec := fun idx => PostSpec idx.val)
-    iintro !> %rec_k %hrec_wand #Hlift #Hrec %idx HPre
-    rcases idx with ⟨vs, hlen⟩
-    iapply Hstep $$ %rec_k %hrec_wand Hlift [] %vs %hlen HPre
-    iintro !> %vs' %hlen' %Φ' HPre' Hpost'
-    iapply Hrec $$ %(⟨vs', hlen'⟩ : ArgIdx) %Φ' HPre' Hpost'
-  iapply Hcoind $$ %(⟨vs₀, hlen₀⟩ : ArgIdx) HPre₀
+        wp E prog (.call fn (EctxItem.valExprs vs)) (PostSpec vs) :=
+  wpWith_call_coind hfind Pre PostSpec
 
 end WpCoind
 
@@ -2174,103 +2978,195 @@ end WpCoind
 
 section WpPureSteps
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset} {prog : Prog}
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : MagicSpecs GF}
+  {E : CoPset} {prog : Prog}
 
-/-- Congruence of `wp` under an evaluation context `K` for any postcondition-uniform
-    equation `∀ Ψ, wp E prog e Ψ = wp E prog e' Ψ` (e.g. a pure reduction step `e ↦ e'`). -/
+/-- Congruence of `wpWith` under an evaluation context `K` for any postcondition-uniform
+    equation `∀ Ψ, wpWith MSpecs E prog e Ψ = wpWith MSpecs E prog e' Ψ` (e.g. a pure reduction step `e ↦ e'`). -/
+theorem wpWith_ctx_congr (K : Ectx) {e e' : Expr}
+    (h : ∀ Ψ : Post GF, wpWith MSpecs E prog e Ψ = wpWith MSpecs E prog e' Ψ) (Φ : Post GF) :
+    wpWith MSpecs E prog (K.fill e) Φ = wpWith MSpecs E prog (K.fill e') Φ := by
+  rw [wpWith_bind_eq, h, ← wpWith_bind_eq]
+
 theorem wp_ctx_congr (K : Ectx) {e e' : Expr}
     (h : ∀ Ψ : Post GF, wp E prog e Ψ = wp E prog e' Ψ) (Φ : Post GF) :
-    wp E prog (K.fill e) Φ = wp E prog (K.fill e') Φ := by
-  rw [wp_bind_eq, h, ← wp_bind_eq]
+    wp E prog (K.fill e) Φ = wp E prog (K.fill e') Φ :=
+  wpWith_ctx_congr K h Φ
 
-/-- `wp_ctx_congr` composed with a syntactic normalisation `e' = e''` of the reduct
-    (e.g. computing a substitution). -/
+/-- `wpWith_ctx_congr` composed with a syntactic normalisation `e' = e''` of the reduct. -/
+theorem wpWith_pure_step (K : Ectx) {e e' e'' : Expr}
+    (h : ∀ Ψ : Post GF, wpWith MSpecs E prog e Ψ = wpWith MSpecs E prog e' Ψ)
+    (h' : e' = e'') (Φ : Post GF) :
+    wpWith MSpecs E prog (K.fill e) Φ = wpWith MSpecs E prog (K.fill e'') Φ := by
+  subst h'; exact wpWith_ctx_congr K h Φ
+
 theorem wp_pure_step (K : Ectx) {e e' e'' : Expr}
     (h : ∀ Ψ : Post GF, wp E prog e Ψ = wp E prog e' Ψ) (h' : e' = e'') (Φ : Post GF) :
-    wp E prog (K.fill e) Φ = wp E prog (K.fill e'') Φ := by
-  subst h'; exact wp_ctx_congr K h Φ
+    wp E prog (K.fill e) Φ = wp E prog (K.fill e'') Φ :=
+  wpWith_pure_step K h h' Φ
+
+theorem wpWith_step_lam (x : Var) (body : Expr) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.lam x body) Ψ = wpWith MSpecs E prog (.val (.lam x body)) Ψ := by
+  rw [wpWith_lam, wpWith_val]
 
 theorem wp_step_lam (x : Var) (body : Expr) (Ψ : Post GF) :
-    wp E prog (.lam x body) Ψ = wp E prog (.val (.lam x body)) Ψ := by
-  rw [wp_lam, wp_val]
+    wp E prog (.lam x body) Ψ = wp E prog (.val (.lam x body)) Ψ :=
+  wpWith_step_lam x body Ψ
+
+theorem wpWith_step_unop {op : UnOp} {v v' : Val} (hop : evalUnOp op v = some v') (Ψ : Post GF) :
+    wpWith MSpecs E prog (.unop op (.val v)) Ψ = wpWith MSpecs E prog (.val v') Ψ := by
+  rw [wpWith_unop_val hop, wpWith_val]
 
 theorem wp_step_unop {op : UnOp} {v v' : Val} (hop : evalUnOp op v = some v') (Ψ : Post GF) :
-    wp E prog (.unop op (.val v)) Ψ = wp E prog (.val v') Ψ := by
-  rw [wp_unop_val hop, wp_val]
+    wp E prog (.unop op (.val v)) Ψ = wp E prog (.val v') Ψ :=
+  wpWith_step_unop hop Ψ
+
+theorem wpWith_step_binop {op : BinOp} {v₀ v₁ v' : Val} (hop : evalBinOp op v₀ v₁ = some v')
+    (Ψ : Post GF) :
+    wpWith MSpecs E prog (.binop op (.val v₀) (.val v₁)) Ψ = wpWith MSpecs E prog (.val v') Ψ := by
+  rw [wpWith_binop_val hop, wpWith_val]
 
 theorem wp_step_binop {op : BinOp} {v₀ v₁ v' : Val} (hop : evalBinOp op v₀ v₁ = some v')
     (Ψ : Post GF) :
-    wp E prog (.binop op (.val v₀) (.val v₁)) Ψ = wp E prog (.val v') Ψ := by
-  rw [wp_binop_val hop, wp_val]
+    wp E prog (.binop op (.val v₀) (.val v₁)) Ψ = wp E prog (.val v') Ψ :=
+  wpWith_step_binop hop Ψ
+
+theorem wpWith_step_pair (v₀ v₁ : Val) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.pair (.val v₀) (.val v₁)) Ψ =
+      wpWith MSpecs E prog (.val (.pair v₀ v₁)) Ψ := by
+  rw [wpWith_pair_val, wpWith_val]
 
 theorem wp_step_pair (v₀ v₁ : Val) (Ψ : Post GF) :
-    wp E prog (.pair (.val v₀) (.val v₁)) Ψ = wp E prog (.val (.pair v₀ v₁)) Ψ := by
-  rw [wp_pair_val, wp_val]
+    wp E prog (.pair (.val v₀) (.val v₁)) Ψ = wp E prog (.val (.pair v₀ v₁)) Ψ :=
+  wpWith_step_pair v₀ v₁ Ψ
+
+theorem wpWith_step_fst (v₀ v₁ : Val) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.fst (.val (.pair v₀ v₁))) Ψ = wpWith MSpecs E prog (.val v₀) Ψ := by
+  rw [wpWith_fst_val, wpWith_val]
 
 theorem wp_step_fst (v₀ v₁ : Val) (Ψ : Post GF) :
-    wp E prog (.fst (.val (.pair v₀ v₁))) Ψ = wp E prog (.val v₀) Ψ := by
-  rw [wp_fst_val, wp_val]
+    wp E prog (.fst (.val (.pair v₀ v₁))) Ψ = wp E prog (.val v₀) Ψ :=
+  wpWith_step_fst v₀ v₁ Ψ
+
+theorem wpWith_step_snd (v₀ v₁ : Val) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.snd (.val (.pair v₀ v₁))) Ψ = wpWith MSpecs E prog (.val v₁) Ψ := by
+  rw [wpWith_snd_val, wpWith_val]
 
 theorem wp_step_snd (v₀ v₁ : Val) (Ψ : Post GF) :
-    wp E prog (.snd (.val (.pair v₀ v₁))) Ψ = wp E prog (.val v₁) Ψ := by
-  rw [wp_snd_val, wp_val]
+    wp E prog (.snd (.val (.pair v₀ v₁))) Ψ = wp E prog (.val v₁) Ψ :=
+  wpWith_step_snd v₀ v₁ Ψ
+
+theorem wpWith_step_inl (v : Val) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.inl (.val v)) Ψ = wpWith MSpecs E prog (.val (.inl v)) Ψ := by
+  rw [wpWith_inl_val, wpWith_val]
 
 theorem wp_step_inl (v : Val) (Ψ : Post GF) :
-    wp E prog (.inl (.val v)) Ψ = wp E prog (.val (.inl v)) Ψ := by
-  rw [wp_inl_val, wp_val]
+    wp E prog (.inl (.val v)) Ψ = wp E prog (.val (.inl v)) Ψ :=
+  wpWith_step_inl v Ψ
+
+theorem wpWith_step_inr (v : Val) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.inr (.val v)) Ψ = wpWith MSpecs E prog (.val (.inr v)) Ψ := by
+  rw [wpWith_inr_val, wpWith_val]
 
 theorem wp_step_inr (v : Val) (Ψ : Post GF) :
-    wp E prog (.inr (.val v)) Ψ = wp E prog (.val (.inr v)) Ψ := by
-  rw [wp_inr_val, wp_val]
+    wp E prog (.inr (.val v)) Ψ = wp E prog (.val (.inr v)) Ψ :=
+  wpWith_step_inr v Ψ
+
+theorem wpWith_step_matchSum_inl (v₀ : Val) (x₀ : Var) (e₀ : Expr) (x₁ : Var) (e₁ : Expr)
+    (Ψ : Post GF) :
+    wpWith MSpecs E prog (.matchSum (.val (.inl v₀)) x₀ e₀ x₁ e₁) Ψ =
+      wpWith MSpecs E prog (e₀.subst x₀ v₀) Ψ :=
+  wpWith_matchSum_inl v₀ x₀ e₀ x₁ e₁ Ψ
 
 theorem wp_step_matchSum_inl (v₀ : Val) (x₀ : Var) (e₀ : Expr) (x₁ : Var) (e₁ : Expr)
     (Ψ : Post GF) :
     wp E prog (.matchSum (.val (.inl v₀)) x₀ e₀ x₁ e₁) Ψ = wp E prog (e₀.subst x₀ v₀) Ψ :=
-  wp_matchSum_inl v₀ x₀ e₀ x₁ e₁ Ψ
+  wpWith_step_matchSum_inl v₀ x₀ e₀ x₁ e₁ Ψ
+
+theorem wpWith_step_matchSum_inr (v₁ : Val) (x₀ : Var) (e₀ : Expr) (x₁ : Var) (e₁ : Expr)
+    (Ψ : Post GF) :
+    wpWith MSpecs E prog (.matchSum (.val (.inr v₁)) x₀ e₀ x₁ e₁) Ψ =
+      wpWith MSpecs E prog (e₁.subst x₁ v₁) Ψ :=
+  wpWith_matchSum_inr v₁ x₀ e₀ x₁ e₁ Ψ
 
 theorem wp_step_matchSum_inr (v₁ : Val) (x₀ : Var) (e₀ : Expr) (x₁ : Var) (e₁ : Expr)
     (Ψ : Post GF) :
     wp E prog (.matchSum (.val (.inr v₁)) x₀ e₀ x₁ e₁) Ψ = wp E prog (e₁.subst x₁ v₁) Ψ :=
-  wp_matchSum_inr v₁ x₀ e₀ x₁ e₁ Ψ
+  wpWith_step_matchSum_inr v₁ x₀ e₀ x₁ e₁ Ψ
+
+theorem wpWith_step_ite_true {b : Bool} (hb : b = Bool.true) (et ee : Expr) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.ite (.val (.lit (.bool b))) et ee) Ψ = wpWith MSpecs E prog et Ψ := by
+  subst hb; exact wpWith_ite_true et ee Ψ
 
 theorem wp_step_ite_true {b : Bool} (hb : b = Bool.true) (et ee : Expr) (Ψ : Post GF) :
-    wp E prog (.ite (.val (.lit (.bool b))) et ee) Ψ = wp E prog et Ψ := by
-  subst hb; exact wp_ite_true et ee Ψ
+    wp E prog (.ite (.val (.lit (.bool b))) et ee) Ψ = wp E prog et Ψ :=
+  wpWith_step_ite_true hb et ee Ψ
+
+theorem wpWith_step_ite_false {b : Bool} (hb : b = Bool.false) (et ee : Expr) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.ite (.val (.lit (.bool b))) et ee) Ψ = wpWith MSpecs E prog ee Ψ := by
+  subst hb; exact wpWith_ite_false et ee Ψ
 
 theorem wp_step_ite_false {b : Bool} (hb : b = Bool.false) (et ee : Expr) (Ψ : Post GF) :
-    wp E prog (.ite (.val (.lit (.bool b))) et ee) Ψ = wp E prog ee Ψ := by
-  subst hb; exact wp_ite_false et ee Ψ
+    wp E prog (.ite (.val (.lit (.bool b))) et ee) Ψ = wp E prog ee Ψ :=
+  wpWith_step_ite_false hb et ee Ψ
+
+theorem wpWith_step_letIn (x : Var) (v : Val) (e₂ : Expr) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.letIn x (.val v) e₂) Ψ = wpWith MSpecs E prog (e₂.subst x v) Ψ :=
+  wpWith_letIn_val x v e₂ Ψ
 
 theorem wp_step_letIn (x : Var) (v : Val) (e₂ : Expr) (Ψ : Post GF) :
     wp E prog (.letIn x (.val v) e₂) Ψ = wp E prog (e₂.subst x v) Ψ :=
-  wp_letIn_val x v e₂ Ψ
+  wpWith_step_letIn x v e₂ Ψ
+
+theorem wpWith_step_app (x : Var) (body : Expr) (va : Val) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.app (.val (.lam x body)) (.val va)) Ψ =
+      wpWith MSpecs E prog (body.subst x va) Ψ :=
+  wpWith_app_val x body va Ψ
 
 theorem wp_step_app (x : Var) (body : Expr) (va : Val) (Ψ : Post GF) :
     wp E prog (.app (.val (.lam x body)) (.val va)) Ψ = wp E prog (body.subst x va) Ψ :=
-  wp_app_val x body va Ψ
+  wpWith_step_app x body va Ψ
+
+theorem wpWith_step_call {fn : FunName} {fd : FunDecl} {vs : List Val}
+    (hfind : prog.findFun? fn = some fd) (hlen : fd.params.length = vs.length) (Ψ : Post GF) :
+    wpWith MSpecs E prog (.call fn (EctxItem.valExprs vs)) Ψ =
+      wpWith MSpecs E prog (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Ψ :=
+  wpWith_call_vals hfind hlen Ψ
 
 theorem wp_step_call {fn : FunName} {fd : FunDecl} {vs : List Val}
     (hfind : prog.findFun? fn = some fd) (hlen : fd.params.length = vs.length) (Ψ : Post GF) :
     wp E prog (.call fn (EctxItem.valExprs vs)) Ψ =
       wp E prog (fd.body.substMany ((fd.params.map Prod.fst).zip vs)) Ψ :=
-  wp_call_vals hfind hlen Ψ
+  wpWith_step_call hfind hlen Ψ
+
+theorem wpWith_step_loop {v_init : Val} {x_acc : Var} {e_body e_body' : Expr}
+    (hsub : e_body.subst x_acc v_init = e_body') (Ψ : Post GF) :
+    wpWith MSpecs E prog (.loop (.val v_init) x_acc e_body) Ψ =
+      wpWith MSpecs E prog (.matchSum e_body'
+        x_acc (.loop (.var x_acc) x_acc e_body)
+        x_acc (.var x_acc)) Ψ := by
+  subst hsub
+  rw [wpWith_loop_val, wpWith_matchSum]
+  congr 1; funext r; cases r with
+  | panic => rfl
+  | val v => cases v <;> simp [Expr.subst, wpWith_val]
 
 theorem wp_step_loop {v_init : Val} {x_acc : Var} {e_body e_body' : Expr}
     (hsub : e_body.subst x_acc v_init = e_body') (Ψ : Post GF) :
     wp E prog (.loop (.val v_init) x_acc e_body) Ψ =
       wp E prog (.matchSum e_body'
         x_acc (.loop (.var x_acc) x_acc e_body)
-        x_acc (.var x_acc)) Ψ := by
-  subst hsub
-  rw [wp_loop_val, wp_matchSum]
-  congr 1; funext r; cases r with
-  | panic => rfl
-  | val v => cases v <;> simp [Expr.subst, wp_val]
+        x_acc (.var x_acc)) Ψ :=
+  wpWith_step_loop hsub Ψ
 
 /-- A `panic` inside any evaluation context bubbles up to the root in one step. -/
+theorem wpWith_step_panic_ctx (K : Ectx) (Φ : Post GF) :
+    wpWith MSpecs E prog (K.fill .panic) Φ = wpWith MSpecs E prog .panic Φ := by
+  rw [wpWith_fill_panic, wpWith_panic]
+
 theorem wp_step_panic_ctx (K : Ectx) (Φ : Post GF) :
-    wp E prog (K.fill .panic) Φ = wp E prog .panic Φ := by
-  rw [wp_fill_panic, wp_panic]
+    wp E prog (K.fill .panic) Φ = wp E prog .panic Φ :=
+  wpWith_step_panic_ctx K Φ
 
 end WpPureSteps
 
@@ -2286,36 +3182,57 @@ theorem subst_loop_self (x : Var) (v : Val) (e_body : Expr) :
 
 section WpBindCtx
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset} {prog : Prog}
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : MagicSpecs GF}
+  {E : CoPset} {prog : Prog}
 
 /-- **`WP-bind` for function-level evaluation contexts** (exact equality `=`). -/
-theorem wp_bind_ctx_eq (K : Expr → Expr) [h : IsEctx K] (e : Expr) (Φ : Post GF) :
-    wp E prog (K e) Φ = wp E prog e (bindVal Φ fun v => wp E prog (K (.val v)) Φ) := by
-  rw [h.fill_eq e, wp_bind_eq]
+theorem wpWith_bind_ctx_eq (K : Expr → Expr) [h : IsEctx K] (e : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (K e) Φ =
+      wpWith MSpecs E prog e (bindVal Φ fun v => wpWith MSpecs E prog (K (.val v)) Φ) := by
+  rw [h.fill_eq e, wpWith_bind_eq]
   congr 1; funext r; cases r with
   | panic => rfl
   | val v => simp only [bindVal_val, h.fill_eq]
 
+theorem wp_bind_ctx_eq (K : Expr → Expr) [h : IsEctx K] (e : Expr) (Φ : Post GF) :
+    wp E prog (K e) Φ = wp E prog e (bindVal Φ fun v => wp E prog (K (.val v)) Φ) :=
+  wpWith_bind_ctx_eq K e Φ
+
 /-- **`WP-bind` for function-level evaluation contexts** as a bi-entailment. -/
+theorem wpWith_bind_ctx (K : Expr → Expr) [IsEctx K] (e : Expr) (Φ : Post GF) :
+    wpWith MSpecs E prog (K e) Φ ⊣⊢
+      wpWith MSpecs E prog e (bindVal Φ fun v => wpWith MSpecs E prog (K (.val v)) Φ) :=
+  BI.equiv_iff.mp (wpWith_bind_ctx_eq K e Φ)
+
 theorem wp_bind_ctx (K : Expr → Expr) [IsEctx K] (e : Expr) (Φ : Post GF) :
     wp E prog (K e) Φ ⊣⊢ wp E prog e (bindVal Φ fun v => wp E prog (K (.val v)) Φ) :=
-  BI.equiv_iff.mp (wp_bind_ctx_eq K e Φ)
+  wpWith_bind_ctx K e Φ
 
 /-- **`WP-bind` with a single result continuation under fancy update `|={E}=>`**. -/
+theorem wpWith_bind_wand_result_fupd (K : Expr → Expr) [IsEctx K] {e : Expr} {Φ Ψ : Post GF} :
+    wpWith MSpecs E prog e Ψ ∗ (∀ r, Ψ r ={E}=∗ bindVal Φ (fun v => wpWith MSpecs E prog (K (.val v)) Φ) r) ⊢
+      wpWith MSpecs E prog (K e) Φ := by
+  rw [wpWith_bind_ctx_eq K]
+  iintro ⟨Hwp, Hk⟩
+  iapply wpWith_wand_fupd $$ Hk Hwp
+
 theorem wp_bind_wand_result_fupd (K : Expr → Expr) [IsEctx K] {e : Expr} {Φ Ψ : Post GF} :
     wp E prog e Ψ ∗ (∀ r, Ψ r ={E}=∗ bindVal Φ (fun v => wp E prog (K (.val v)) Φ) r) ⊢
-      wp E prog (K e) Φ := by
-  rw [wp_bind_ctx_eq K]
-  iintro ⟨Hwp, Hk⟩
-  iapply wp_wand_fupd $$ Hk Hwp
+      wp E prog (K e) Φ :=
+  wpWith_bind_wand_result_fupd K
 
 /-- **`WP-bind` with a single result continuation**. -/
+theorem wpWith_bind_wand_result (K : Expr → Expr) [IsEctx K] {e : Expr} {Φ Ψ : Post GF} :
+    wpWith MSpecs E prog e Ψ ∗ (∀ r, Ψ r -∗ bindVal Φ (fun v => wpWith MSpecs E prog (K (.val v)) Φ) r) ⊢
+      wpWith MSpecs E prog (K e) Φ := by
+  rw [wpWith_bind_ctx_eq K]
+  iintro ⟨Hwp, Hk⟩
+  iapply wpWith_wand $$ Hk Hwp
+
 theorem wp_bind_wand_result (K : Expr → Expr) [IsEctx K] {e : Expr} {Φ Ψ : Post GF} :
     wp E prog e Ψ ∗ (∀ r, Ψ r -∗ bindVal Φ (fun v => wp E prog (K (.val v)) Φ) r) ⊢
-      wp E prog (K e) Φ := by
-  rw [wp_bind_ctx_eq K]
-  iintro ⟨Hwp, Hk⟩
-  iapply wp_wand $$ Hk Hwp
+      wp E prog (K e) Φ :=
+  wpWith_bind_wand_result K
 
 end WpBindCtx
 
@@ -2323,134 +3240,226 @@ end WpBindCtx
 
 section SpecChaining
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset} {prog : Prog}
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : MagicSpecs GF}
+  {E : CoPset} {prog : Prog}
 
 /-- **Core pure-spec chaining**: a spec with a *pure* postcondition `⌜φ r⌝`
     can be used in any context `P`: it suffices to establish `Ψ r` from `P` for every `r` with `φ r`. -/
+theorem wpWith_pure_spec_entails {P : IProp GF} {e : Expr} {φ : RtVal → Prop} {Ψ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e (fun r => iprop(⌜φ r⌝)))
+    (hcont : ∀ r, φ r → (P ⊢ Ψ r)) :
+    P ⊢ wpWith MSpecs E prog e Ψ := by
+  refine emp_sep.2.trans ((sep_mono_left hwp).trans (wpWith_frame_r.trans (wpWith_mono fun r => ?_)))
+  exact pure_elim (φ r) sep_elim_left fun h => sep_elim_right.trans (hcont r h)
+
 theorem wp_pure_spec_entails {P : IProp GF} {e : Expr} {φ : RtVal → Prop} {Ψ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e (fun r => iprop(⌜φ r⌝)))
     (hcont : ∀ r, φ r → (P ⊢ Ψ r)) :
-    P ⊢ wp E prog e Ψ := by
-  refine emp_sep.2.trans ((sep_mono_left hwp).trans (wp_frame_r.trans (wp_mono fun r => ?_)))
-  exact pure_elim (φ r) sep_elim_left fun h => sep_elim_right.trans (hcont r h)
+    P ⊢ wp E prog e Ψ :=
+  wpWith_pure_spec_entails hwp hcont
 
 /-- **Core pure-spec chaining with fancy update `|={E}=>` in continuation** (`P ⊢ |={E}=> Ψ r`). -/
+theorem wpWith_pure_spec_entails_fupd {P : IProp GF} {e : Expr} {φ : RtVal → Prop} {Ψ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e (fun r => iprop(⌜φ r⌝)))
+    (hcont : ∀ r, φ r → (P ⊢ |={E}=> Ψ r)) :
+    P ⊢ wpWith MSpecs E prog e Ψ := by
+  rw [← wpWith_fupd (MSpecs := MSpecs) (E := E) (prog := prog) e Ψ]
+  exact wpWith_pure_spec_entails hwp hcont
+
 theorem wp_pure_spec_entails_fupd {P : IProp GF} {e : Expr} {φ : RtVal → Prop} {Ψ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e (fun r => iprop(⌜φ r⌝)))
     (hcont : ∀ r, φ r → (P ⊢ |={E}=> Ψ r)) :
-    P ⊢ wp E prog e Ψ := by
-  rw [← wp_fupd (E := E) (prog := prog) e Ψ]
-  exact wp_pure_spec_entails hwp hcont
+    P ⊢ wp E prog e Ψ :=
+  wpWith_pure_spec_entails_fupd hwp hcont
 
-/-- **`WP-bind` with explicit continuation wands**: evaluate `e` under `Ψ`, continue with
-    `K (.val v)` on normal results, and transfer `Ψ .panic` into `|={E}=> Φ .panic` on panics. -/
-theorem wp_bind_wand (K : Expr → Expr) [IsEctx K] {e : Expr} {Φ Ψ : Post GF} :
-    wp E prog e Ψ ∗ (∀ v, Ψ (.val v) -∗ wp E prog (K (.val v)) Φ) ∗
-      (Ψ .panic ={E}=∗ Φ .panic) ⊢ wp E prog (K e) Φ := by
-  refine (sep_mono_right (forall_intro fun r => ?_)).trans (wp_bind_wand_result_fupd K)
+/-- **`WP-bind` with explicit continuation wands**. -/
+theorem wpWith_bind_wand (K : Expr → Expr) [IsEctx K] {e : Expr} {Φ Ψ : Post GF} :
+    wpWith MSpecs E prog e Ψ ∗ (∀ v, Ψ (.val v) -∗ wpWith MSpecs E prog (K (.val v)) Φ) ∗
+      (Ψ .panic ={E}=∗ Φ .panic) ⊢ wpWith MSpecs E prog (K e) Φ := by
+  refine (sep_mono_right (forall_intro fun r => ?_)).trans (wpWith_bind_wand_result_fupd K)
   rcases r with v | _
-  · dsimp only [bindVal]; rw [fupd_wp]; exact sep_elim_left.trans (forall_elim v)
+  · dsimp only [bindVal]; rw [fupd_wpWith]; exact sep_elim_left.trans (forall_elim v)
   · exact sep_elim_right
 
-/-- Chain an arbitrary (possibly spatial) specification `⊢ wp E prog e Ψ` into an evaluation
-    context `K`: the continuation receives `Ψ (.val v)`, and panics transfer into `|={E}=> Φ .panic`. -/
-theorem wp_bind_spec (K : Expr → Expr) [IsEctx K] {P : IProp GF} {e : Expr} {Φ Ψ : Post GF}
-    (hspec : ⊢ wp E prog e Ψ)
-    (hcont : P ⊢ ∀ v, Ψ (.val v) -∗ wp E prog (K (.val v)) Φ)
+theorem wp_bind_wand (K : Expr → Expr) [IsEctx K] {e : Expr} {Φ Ψ : Post GF} :
+    wp E prog e Ψ ∗ (∀ v, Ψ (.val v) -∗ wp E prog (K (.val v)) Φ) ∗
+      (Ψ .panic ={E}=∗ Φ .panic) ⊢ wp E prog (K e) Φ :=
+  wpWith_bind_wand K
+
+/-- Chain an arbitrary (possibly spatial) specification `⊢ wpWith MSpecs E prog e Ψ` into an
+    evaluation context `K`. -/
+theorem wpWith_bind_spec (K : Expr → Expr) [IsEctx K] {P : IProp GF} {e : Expr} {Φ Ψ : Post GF}
+    (hspec : ⊢ wpWith MSpecs E prog e Ψ)
+    (hcont : P ⊢ ∀ v, Ψ (.val v) -∗ wpWith MSpecs E prog (K (.val v)) Φ)
     (hpanic : Ψ .panic ⊢ |={E}=> Φ .panic) :
-    P ⊢ wp E prog (K e) Φ := by
-  refine .trans ?_ (wp_bind_wand K (Ψ := Ψ))
+    P ⊢ wpWith MSpecs E prog (K e) Φ := by
+  refine .trans ?_ (wpWith_bind_wand K (Ψ := Ψ))
   refine emp_sep.2.trans (sep_mono hspec ?_)
   refine .trans ?_ (sep_mono hcont (entails_wand_emp hpanic))
   exact sep_emp.2
 
-/-- Chain an arbitrary specification `⊢ wp E prog e₁ Ψ` into `let x = e₁ in e₂`. -/
+theorem wp_bind_spec (K : Expr → Expr) [IsEctx K] {P : IProp GF} {e : Expr} {Φ Ψ : Post GF}
+    (hspec : ⊢ wp E prog e Ψ)
+    (hcont : P ⊢ ∀ v, Ψ (.val v) -∗ wp E prog (K (.val v)) Φ)
+    (hpanic : Ψ .panic ⊢ |={E}=> Φ .panic) :
+    P ⊢ wp E prog (K e) Φ :=
+  wpWith_bind_spec K hspec hcont hpanic
+
+/-- Chain an arbitrary specification `⊢ wpWith MSpecs E prog e₁ Ψ` into `let x = e₁ in e₂`. -/
+theorem wpWith_letIn_spec {P : IProp GF} {x : Var} {e₁ e₂ : Expr} {Φ Ψ : Post GF}
+    (hspec : ⊢ wpWith MSpecs E prog e₁ Ψ)
+    (hcont : P ⊢ ∀ v, Ψ (.val v) -∗ wpWith MSpecs E prog (e₂.subst x v) Φ)
+    (hpanic : Ψ .panic ⊢ |={E}=> Φ .panic) :
+    P ⊢ wpWith MSpecs E prog (.letIn x e₁ e₂) Φ := by
+  refine wpWith_bind_spec (fun e => Expr.letIn x e e₂) hspec ?_ hpanic
+  simp only [wpWith_letIn_val]
+  exact hcont
+
 theorem wp_letIn_spec {P : IProp GF} {x : Var} {e₁ e₂ : Expr} {Φ Ψ : Post GF}
     (hspec : ⊢ wp E prog e₁ Ψ)
     (hcont : P ⊢ ∀ v, Ψ (.val v) -∗ wp E prog (e₂.subst x v) Φ)
     (hpanic : Ψ .panic ⊢ |={E}=> Φ .panic) :
-    P ⊢ wp E prog (.letIn x e₁ e₂) Φ := by
-  refine wp_bind_spec (fun e => Expr.letIn x e e₂) hspec ?_ hpanic
-  simp only [wp_letIn_val]
-  exact hcont
+    P ⊢ wp E prog (.letIn x e₁ e₂) Φ :=
+  wpWith_letIn_spec hspec hcont hpanic
 
 /-- Pure spec chaining under a function-level evaluation context, in context `P`. -/
+theorem wpWith_bind_pure_entails (K : Expr → Expr) [IsEctx K] {P : IProp GF} {e : Expr}
+    {φ : RtVal → Prop} {Φ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic)
+    (hcont : ∀ v, φ (.val v) → (P ⊢ wpWith MSpecs E prog (K (.val v)) Φ)) :
+    P ⊢ wpWith MSpecs E prog (K e) Φ := by
+  rw [wpWith_bind_ctx_eq K]
+  refine wpWith_pure_spec_entails hwp fun r hr => ?_
+  cases r with
+  | panic => exact (hnot_panic hr).elim
+  | val v => exact hcont v hr
+
 theorem wp_bind_pure_entails (K : Expr → Expr) [IsEctx K] {P : IProp GF} {e : Expr}
     {φ : RtVal → Prop} {Φ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e (fun r => iprop(⌜φ r⌝)))
     (hnot_panic : ¬ φ .panic)
     (hcont : ∀ v, φ (.val v) → (P ⊢ wp E prog (K (.val v)) Φ)) :
-    P ⊢ wp E prog (K e) Φ := by
-  rw [wp_bind_ctx_eq K]
-  refine wp_pure_spec_entails hwp fun r hr => ?_
-  cases r with
-  | panic => exact (hnot_panic hr).elim
-  | val v => exact hcont v hr
+    P ⊢ wp E prog (K e) Φ :=
+  wpWith_bind_pure_entails K hwp hnot_panic hcont
 
 /-- **Pure spec chaining** under a function-level evaluation context `K`. -/
+theorem wpWith_bind_pure {K : Expr → Expr} [IsEctx K] {e : Expr}
+    {φ : RtVal → Prop} {Φ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic)
+    (hcont : ∀ v, φ (.val v) → (⊢@{IProp GF} wpWith MSpecs E prog (K (.val v)) Φ)) :
+    ⊢@{IProp GF} wpWith MSpecs E prog (K e) Φ :=
+  wpWith_bind_pure_entails K hwp hnot_panic hcont
+
 theorem wp_bind_pure {K : Expr → Expr} [IsEctx K] {e : Expr}
     {φ : RtVal → Prop} {Φ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e (fun r => iprop(⌜φ r⌝)))
     (hnot_panic : ¬ φ .panic)
     (hcont : ∀ v, φ (.val v) → (⊢@{IProp GF} wp E prog (K (.val v)) Φ)) :
     ⊢@{IProp GF} wp E prog (K e) Φ :=
-  wp_bind_pure_entails K hwp hnot_panic hcont
+  wpWith_bind_pure hwp hnot_panic hcont
 
 /-- Exact-value spec chaining under a function-level evaluation context, in context `P`. -/
+theorem wpWith_bind_eq_val_entails (K : Expr → Expr) [IsEctx K] {P : IProp GF} {e : Expr} {v : Val}
+    {Φ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e (fun r => iprop(⌜r = .val v⌝)))
+    (hcont : P ⊢ wpWith MSpecs E prog (K (.val v)) Φ) :
+    P ⊢ wpWith MSpecs E prog (K e) Φ :=
+  wpWith_bind_pure_entails K hwp nofun fun _ hv => by cases hv; exact hcont
+
 theorem wp_bind_eq_val_entails (K : Expr → Expr) [IsEctx K] {P : IProp GF} {e : Expr} {v : Val}
     {Φ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e (fun r => iprop(⌜r = .val v⌝)))
     (hcont : P ⊢ wp E prog (K (.val v)) Φ) :
     P ⊢ wp E prog (K e) Φ :=
-  wp_bind_pure_entails K hwp nofun fun _ hv => by cases hv; exact hcont
+  wpWith_bind_eq_val_entails K hwp hcont
 
 /-- **Exact-value spec chaining** under a function-level evaluation context `K`. -/
+theorem wpWith_bind_eq_val {K : Expr → Expr} [IsEctx K] {e : Expr} {v : Val}
+    {Φ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e (fun r => iprop(⌜r = .val v⌝)))
+    (hcont : ⊢@{IProp GF} wpWith MSpecs E prog (K (.val v)) Φ) :
+    ⊢@{IProp GF} wpWith MSpecs E prog (K e) Φ :=
+  wpWith_bind_eq_val_entails K hwp hcont
+
 theorem wp_bind_eq_val {K : Expr → Expr} [IsEctx K] {e : Expr} {v : Val}
     {Φ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e (fun r => iprop(⌜r = .val v⌝)))
     (hcont : ⊢@{IProp GF} wp E prog (K (.val v)) Φ) :
     ⊢@{IProp GF} wp E prog (K e) Φ :=
-  wp_bind_eq_val_entails K hwp hcont
+  wpWith_bind_eq_val hwp hcont
 
 /-- Pure spec chaining through `let x = e₁ in e₂`, in context `P`. -/
+theorem wpWith_letIn_pure_entails {P : IProp GF} {x : Var} {e₁ e₂ : Expr} {φ : RtVal → Prop}
+    {Φ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e₁ (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic)
+    (hcont : ∀ v, φ (.val v) → (P ⊢ wpWith MSpecs E prog (e₂.subst x v) Φ)) :
+    P ⊢ wpWith MSpecs E prog (.letIn x e₁ e₂) Φ := by
+  rw [wpWith_letIn]
+  refine wpWith_pure_spec_entails hwp fun r hr => ?_
+  cases r with
+  | panic => exact (hnot_panic hr).elim
+  | val v => exact hcont v hr
+
 theorem wp_letIn_pure_entails {P : IProp GF} {x : Var} {e₁ e₂ : Expr} {φ : RtVal → Prop}
     {Φ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e₁ (fun r => iprop(⌜φ r⌝)))
     (hnot_panic : ¬ φ .panic)
     (hcont : ∀ v, φ (.val v) → (P ⊢ wp E prog (e₂.subst x v) Φ)) :
-    P ⊢ wp E prog (.letIn x e₁ e₂) Φ := by
-  rw [wp_letIn]
-  refine wp_pure_spec_entails hwp fun r hr => ?_
-  cases r with
-  | panic => exact (hnot_panic hr).elim
-  | val v => exact hcont v hr
+    P ⊢ wp E prog (.letIn x e₁ e₂) Φ :=
+  wpWith_letIn_pure_entails hwp hnot_panic hcont
 
 /-- **Pure spec chaining through `let`**: the pervasive sequencing construct of HLLC programs. -/
+theorem wpWith_letIn_pure {x : Var} {e₁ e₂ : Expr} {φ : RtVal → Prop} {Φ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e₁ (fun r => iprop(⌜φ r⌝)))
+    (hnot_panic : ¬ φ .panic := by nofun)
+    (hcont : ∀ v, φ (.val v) → (⊢@{IProp GF} wpWith MSpecs E prog (e₂.subst x v) Φ)) :
+    ⊢@{IProp GF} wpWith MSpecs E prog (.letIn x e₁ e₂) Φ :=
+  wpWith_letIn_pure_entails hwp hnot_panic hcont
+
 theorem wp_letIn_pure {x : Var} {e₁ e₂ : Expr} {φ : RtVal → Prop} {Φ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e₁ (fun r => iprop(⌜φ r⌝)))
     (hnot_panic : ¬ φ .panic := by nofun)
     (hcont : ∀ v, φ (.val v) → (⊢@{IProp GF} wp E prog (e₂.subst x v) Φ)) :
     ⊢@{IProp GF} wp E prog (.letIn x e₁ e₂) Φ :=
-  wp_letIn_pure_entails hwp hnot_panic hcont
+  wpWith_letIn_pure hwp hnot_panic hcont
 
 /-- Exact-value spec chaining through `let x = e₁ in e₂`, in context `P`. -/
+theorem wpWith_letIn_eq_val_entails {P : IProp GF} {x : Var} {e₁ e₂ : Expr} {v : Val} {Φ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e₁ (fun r => iprop(⌜r = .val v⌝)))
+    (hcont : P ⊢ wpWith MSpecs E prog (e₂.subst x v) Φ) :
+    P ⊢ wpWith MSpecs E prog (.letIn x e₁ e₂) Φ :=
+  wpWith_letIn_pure_entails hwp nofun fun _ hv => by cases hv; exact hcont
+
 theorem wp_letIn_eq_val_entails {P : IProp GF} {x : Var} {e₁ e₂ : Expr} {v : Val} {Φ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e₁ (fun r => iprop(⌜r = .val v⌝)))
     (hcont : P ⊢ wp E prog (e₂.subst x v) Φ) :
     P ⊢ wp E prog (.letIn x e₁ e₂) Φ :=
-  wp_letIn_pure_entails hwp nofun fun _ hv => by cases hv; exact hcont
+  wpWith_letIn_eq_val_entails hwp hcont
 
 /-- **Exact-value spec chaining through `let`**. -/
+theorem wpWith_letIn_eq_val {x : Var} {e₁ e₂ : Expr} {v : Val} {Φ : Post GF}
+    (hwp : ⊢@{IProp GF} wpWith MSpecs E prog e₁ (fun r => iprop(⌜r = .val v⌝)))
+    (hcont : ⊢@{IProp GF} wpWith MSpecs E prog (e₂.subst x v) Φ) :
+    ⊢@{IProp GF} wpWith MSpecs E prog (.letIn x e₁ e₂) Φ :=
+  wpWith_letIn_eq_val_entails hwp hcont
+
 theorem wp_letIn_eq_val {x : Var} {e₁ e₂ : Expr} {v : Val} {Φ : Post GF}
     (hwp : ⊢@{IProp GF} wp E prog e₁ (fun r => iprop(⌜r = .val v⌝)))
     (hcont : ⊢@{IProp GF} wp E prog (e₂.subst x v) Φ) :
     ⊢@{IProp GF} wp E prog (.letIn x e₁ e₂) Φ :=
-  wp_letIn_eq_val_entails hwp hcont
+  wpWith_letIn_eq_val hwp hcont
 
 /-- Finishing a value goal with a pure postcondition. -/
+theorem wpWith_val_pure {P : IProp GF} {v : Val} {φ : RtVal → Prop} (h : φ (.val v)) :
+    P ⊢ wpWith MSpecs E prog (.val v) (fun r => iprop(⌜φ r⌝)) := by
+  rw [wpWith_val]; exact (pure_intro h).trans fupd_intro
+
 theorem wp_val_pure {P : IProp GF} {v : Val} {φ : RtVal → Prop} (h : φ (.val v)) :
-    P ⊢ wp E prog (.val v) (fun r => iprop(⌜φ r⌝)) := by
-  rw [wp_val]; exact (pure_intro h).trans fupd_intro
+    P ⊢ wp E prog (.val v) (fun r => iprop(⌜φ r⌝)) :=
+  wpWith_val_pure h
 
 end SpecChaining
 
@@ -2538,45 +3547,68 @@ theorem LoopPostVal_imp_LoopPost (Inv : Val → Prop) (ψ : Val → Prop) (r : R
 
 section PureLoops
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset} {prog : Prog}
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : MagicSpecs GF}
+  {E : CoPset} {prog : Prog}
 
 /-- **Pure loop invariant rule (arbitrary postcondition `Φ`)**: if `Inv v₀` holds and
     every body iteration from an `Inv`-state satisfies `loopPost Inv Φ`, then the loop satisfies `Φ`. -/
-theorem wp_loop_inv_pure (Inv : Val → Prop) {x_acc : Var} {e_body : Expr} {v₀ : Val}
+theorem wpWith_loop_inv_pure (Inv : Val → Prop) {x_acc : Var} {e_body : Expr} {v₀ : Val}
     {Φ : Post GF} (hinit : Inv v₀)
-    (hbody : ∀ v, Inv v → ⊢ wp E prog (e_body.subst x_acc v) (loopPost Inv Φ)) :
-    ⊢ wp E prog (.loop (.val v₀) x_acc e_body) Φ := by
-  iapply (wp_loop_inv' (E := E) (prog := prog) (fun v => iprop(⌜Inv v⌝)) x_acc e_body Φ) $$ [] %v₀
+    (hbody : ∀ v, Inv v → ⊢ wpWith MSpecs E prog (e_body.subst x_acc v) (loopPost Inv Φ)) :
+    ⊢ wpWith MSpecs E prog (.loop (.val v₀) x_acc e_body) Φ := by
+  iapply (wpWith_loop_inv' (MSpecs := MSpecs) (E := E) (prog := prog)
+      (fun v => iprop(⌜Inv v⌝)) x_acc e_body Φ) $$ [] %v₀
   · iintro !> %v %hv
-    refine affine.trans ((hbody v hv).trans (wp_mono fun r => ?_))
+    refine affine.trans ((hbody v hv).trans (wpWith_mono fun r => ?_))
     rcases r with w | _
     · cases w <;> exact .rfl
     · exact .rfl
   · exact pure_intro hinit
 
+theorem wp_loop_inv_pure (Inv : Val → Prop) {x_acc : Var} {e_body : Expr} {v₀ : Val}
+    {Φ : Post GF} (hinit : Inv v₀)
+    (hbody : ∀ v, Inv v → ⊢ wp E prog (e_body.subst x_acc v) (loopPost Inv Φ)) :
+    ⊢ wp E prog (.loop (.val v₀) x_acc e_body) Φ :=
+  wpWith_loop_inv_pure Inv hinit hbody
+
 /-- **Pure loop invariant rule for pure postconditions `⌜φ r⌝`**. -/
+theorem wpWith_loop_pure_inv (Inv : Val → Prop) {x_acc : Var} {e_body : Expr} {v₀ : Val}
+    {φ : RtVal → Prop} (hinit : Inv v₀)
+    (hbody : ∀ v, Inv v →
+      ⊢@{IProp GF} wpWith MSpecs E prog (e_body.subst x_acc v) (fun r => iprop(⌜LoopPost Inv φ r⌝))) :
+    ⊢@{IProp GF} wpWith MSpecs E prog (.loop (.val v₀) x_acc e_body) (fun r => iprop(⌜φ r⌝)) :=
+  wpWith_loop_inv_pure Inv hinit fun v hv =>
+    (hbody v hv).trans (wpWith_mono fun r => loopPost_of_LoopPost Inv φ r)
+
 theorem wp_loop_pure_inv (Inv : Val → Prop) {x_acc : Var} {e_body : Expr} {v₀ : Val}
     {φ : RtVal → Prop} (hinit : Inv v₀)
     (hbody : ∀ v, Inv v →
       ⊢@{IProp GF} wp E prog (e_body.subst x_acc v) (fun r => iprop(⌜LoopPost Inv φ r⌝))) :
     ⊢@{IProp GF} wp E prog (.loop (.val v₀) x_acc e_body) (fun r => iprop(⌜φ r⌝)) :=
-  wp_loop_inv_pure Inv hinit fun v hv =>
-    (hbody v hv).trans (wp_mono fun r => loopPost_of_LoopPost Inv φ r)
+  wpWith_loop_pure_inv Inv hinit hbody
 
 /-- **Pure loop invariant rule for `let x = loop (val v₀) (x_acc => e_body) in e₂`**. -/
+theorem wpWith_letIn_loop_inv {P : IProp GF} {x x_acc : Var} {e_body e₂ : Expr} {v₀ : Val}
+    {Φ : Post GF} (Inv : Val → Prop) (ψ : Val → Prop) (hinit : Inv v₀)
+    (hbody : ∀ v, Inv v →
+      ⊢@{IProp GF} wpWith MSpecs E prog (e_body.subst x_acc v) (fun r => iprop(⌜LoopPostVal Inv ψ r⌝)))
+    (hcont : ∀ v_out, ψ v_out → (P ⊢ wpWith MSpecs E prog (e₂.subst x v_out) Φ)) :
+    P ⊢ wpWith MSpecs E prog (.letIn x (.loop (.val v₀) x_acc e_body) e₂) Φ := by
+  refine wpWith_letIn_pure_entails (φ := fun r => ∃ v, r = .val v ∧ ψ v) ?_ (by nofun) ?_
+  · exact wpWith_loop_pure_inv Inv hinit fun v hv =>
+      (hbody v hv).trans (wpWith_mono fun r => pure_mono (LoopPostVal_imp_LoopPost Inv ψ r))
+  · intro v hv
+    obtain ⟨v', hv', hψ⟩ := hv
+    cases hv'
+    exact hcont _ hψ
+
 theorem wp_letIn_loop_inv {P : IProp GF} {x x_acc : Var} {e_body e₂ : Expr} {v₀ : Val} {Φ : Post GF}
     (Inv : Val → Prop) (ψ : Val → Prop) (hinit : Inv v₀)
     (hbody : ∀ v, Inv v →
       ⊢@{IProp GF} wp E prog (e_body.subst x_acc v) (fun r => iprop(⌜LoopPostVal Inv ψ r⌝)))
     (hcont : ∀ v_out, ψ v_out → (P ⊢ wp E prog (e₂.subst x v_out) Φ)) :
-    P ⊢ wp E prog (.letIn x (.loop (.val v₀) x_acc e_body) e₂) Φ := by
-  refine wp_letIn_pure_entails (φ := fun r => ∃ v, r = .val v ∧ ψ v) ?_ (by nofun) ?_
-  · exact wp_loop_pure_inv Inv hinit fun v hv =>
-      (hbody v hv).trans (wp_mono fun r => pure_mono (LoopPostVal_imp_LoopPost Inv ψ r))
-  · intro v hv
-    obtain ⟨v', hv', hψ⟩ := hv
-    cases hv'
-    exact hcont _ hψ
+    P ⊢ wp E prog (.letIn x (.loop (.val v₀) x_acc e_body) e₂) Φ :=
+  wpWith_letIn_loop_inv Inv ψ hinit hbody hcont
 
 -- ProofMode regression check: `imod` on `|={E}=> P` and `|==> R`, plus `iframe` directly on `wp`.
 example {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {prog : Prog}
@@ -2587,6 +3619,34 @@ example {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {prog : Prog}
   imod HR
   iframe HP HR
   rw [wp_val]
+  exact (pure_intro rfl).trans fupd_intro
+
+-- ProofMode regression check: `wpWith` + `wpWith_magic_hoare` + `HLLC_WP[prog; MSpecs]`.
+example {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {prog : Prog}
+    (E : CoPset) (P : IProp GF) (Q : RtVal → IProp GF) :
+    let spec : HoareMagicSpec GF := HoareMagicSpec.mkSimple (fun _ => P) (fun _ r => Q r)
+    let MSpecs := MagicSpecs.single "oracle" spec
+    iprop(P ⊢ HLLC_WP[prog; MSpecs] (.magic "oracle" .int []) @ E {{ r, Q r }}) := by
+  intro spec MSpecs
+  dsimp only [MSpecs, MagicSpecs.single]
+  have h : (EctxItem.valExprs [] : List Expr) = [] := rfl
+  rw [← h]
+  iintro HP
+  iapply (wpWith_magic_hoare (tbl := fun op' => if op' == "oracle" then some spec else none)
+    (op := "oracle") (retTy := .int) (s := spec) rfl [] () (fun r => Q r))
+  isplitl [HP]
+  · dsimp only [spec, HoareMagicSpec.mkSimple]; iexact HP
+  · iintro %r HQ; imodintro; dsimp only [spec, HoareMagicSpec.mkSimple]; iexact HQ
+
+-- ProofMode regression check: `imod` and `iframe` directly on `wpM` without unfolding `wpM`.
+example {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] [HasMagicSpecs GF]
+    {prog : Prog} (E : CoPset) (P R : IProp GF) (v : Val) :
+    iprop((|={E}=> P) ∗ (|==> R) ⊢ wpM E prog (.val v) (fun r => iprop(P ∗ R ∗ ⌜r = .val v⌝))) := by
+  iintro ⟨HP, HR⟩
+  imod HP
+  imod HR
+  iframe HP HR
+  rw [wpM, wpWith_val]
   exact (pure_intro rfl).trans fupd_intro
 
 end PureLoops

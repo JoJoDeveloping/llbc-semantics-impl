@@ -3,7 +3,7 @@
   and Statements of Preservation Across Refinement and Operational Semantics.
 -/
 import LeanDev.LLBCSharp.StateWF.CountingBase
-import LeanDev.LLBCSharp.Basic.Simulation
+import LeanDev.LLBCSharp.Basic.Semantics
 
 namespace LeanDev.LLBCSharp
 

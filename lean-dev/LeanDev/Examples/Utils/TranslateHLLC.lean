@@ -96,9 +96,10 @@ def stepCallHLLC? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName
     match evalArgs? Ω₀ args with
     | some (argVals, Ω_n) =>
       let paramTys := fd.params.map Prod.snd
-      let absIds := List.range' Ω_n.nextAbsId fd.regions.length
-      let σ₀ := Ω_n.nextSym
-      let ℓ₀ := argVals.foldr (fun v acc => max v.nextLoanBound acc) Ω_n.nextLoan
+      withNat Ω_n.nextAbsId fun baseAbsId =>
+      withNat Ω_n.nextSym fun σ₀ =>
+      withNat (argVals.foldr (fun v acc => max v.nextLoanBound acc) Ω_n.nextLoan) fun ℓ₀ =>
+      let absIds := List.range' baseAbsId fd.regions.length
       match projOutputVal? Ω_n σ₀ ℓ₀ fd.retTy with
       | some v_out =>
         if absIds.all (fun id => !Ω_n.hasAbsId id) &&
@@ -120,7 +121,7 @@ def stepCallHLLC? (prog : Prog) (Ω₀ : State) (dest : Place) (fnName : FunName
           | some h =>
             match Ω_abs.lookup h, Ω_abs.update h v_out with
             | some v_p, some Ω' =>
-              let u := Ω'.nextUnnamed
+              withNat Ω'.nextUnnamed fun u =>
               if v_p.canOverwriteInAssign && (Ω' (.unnamed u)).isNone &&
                  decide (v_p.sizeof = dest.ty.sizeof) && decide (v_out.sizeof = dest.ty.sizeof) &&
                  decide (EqUpToRegions (stateValTy Ω_abs v_out) dest.ty) &&
@@ -148,7 +149,7 @@ theorem symEvalStmtHLLC_call_of_stepCallHLLC? {prog : Prog} {prog_hllc : HLLC.Pr
     {dest : Place} {fnName : FunName} {args : List Operand} {K : ContT}
     (h : stepCallHLLC? prog Ω₀ dest fnName args = some (Ω_post, K)) (k : HLLC.Expr) :
     SymEvalStmtHLLC prog prog_hllc Ω₀ (.call dest fnName args) [(.unit, Ω_post)] [k] (K k) := by
-  simp only [stepCallHLLC?] at h
+  simp only [stepCallHLLC?, withNat_eq] at h
   split at h <;> try contradiction
   rename_i fd hfd
   split at h <;> try contradiction
@@ -878,7 +879,8 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
           | none => none
         | none => none
     | .ite cond s₀ s₁ =>
-      match evalOp? Ω Ω.nextSym cond with
+      withNat Ω.nextSym fun σ_next =>
+      match evalOp? Ω σ_next cond with
       | some (v, Ω') =>
         if Ω.envTypesPreserved Ω' then
           match v with
@@ -887,6 +889,7 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
           | _ =>
             match v.stripLoans with
             | .sym σ .bool =>
+              withNat σ fun σ =>
               match evalStmtAutoHLLC? fixedAbs fuel prog (Ω'.substSymFast σ .true) s₀ retVar,
                     evalStmtAutoHLLC? fixedAbs fuel prog (Ω'.substSymFast σ .false) s₁ retVar with
               | some (S₀, F₀), some (S₁, F₁) =>
@@ -914,8 +917,9 @@ def evalStmtAutoHLLC? (fixedAbs : List AbsId) :
         | .left _ _ => evalStmtAutoHLLC? fixedAbs fuel prog Ω s₀ retVar
         | .right _ _ => evalStmtAutoHLLC? fixedAbs fuel prog Ω s₁ retVar
         | .sym σ (.sum τ₀ τ₁) =>
-          let σ₀ := Ω.nextSym
-          let σ₁ := Ω.nextSym + 1
+          withNat σ fun σ =>
+          withNat Ω.nextSym fun σ₀ =>
+          withNat (σ₀ + 1) fun σ₁ =>
           if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ then
             match evalStmtAutoHLLC? fixedAbs fuel prog (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar,
                   evalStmtAutoHLLC? fixedAbs fuel prog (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar with
@@ -1005,7 +1009,7 @@ theorem symEvalStmtHLLC_reorgCont {prog : Prog} {prog_hllc : HLLC.Prog} {Ω Ω�
 theorem symEvalStmtHLLC_output_of_stepOutput? {prog : Prog} {prog_hllc : HLLC.Prog}
     {Ω Ω' : State} {p : Place} (h : stepOutput? Ω p = some Ω') (k : HLLC.Expr) :
     SymEvalStmtHLLC prog prog_hllc Ω (.output p) [(.unit, Ω')] [k] k := by
-  simp only [stepOutput?] at h
+  simp only [stepOutput?, withNat_eq] at h
   split at h <;> try contradiction
   rename_i v hrd
   split at h <;> try contradiction
@@ -1142,7 +1146,7 @@ theorem symEvalStmtHLLC_of_evalStmtAutoHLLC? {fixedAbs : List AbsId} {fuel : Nat
         injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
         exact symEvalStmtHLLC_reorgCont hreorg (fun e' he' => ih hnext he') hF
     | ite cond s₀ s₁ =>
-      simp only [evalStmtAutoHLLC?] at h
+      simp only [evalStmtAutoHLLC?, withNat_eq] at h
       split at h
       · rename_i v Ω' hcond
         split at h <;> try contradiction
@@ -1172,7 +1176,7 @@ theorem symEvalStmtHLLC_of_evalStmtAutoHLLC? {fixedAbs : List AbsId} {fuel : Nat
         injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
         exact symEvalStmtHLLC_reorgCont hreorg (fun e' he' => ih hnext he') hF
     | matchSum p s₀ s₁ =>
-      simp only [evalStmtAutoHLLC?] at h
+      simp only [evalStmtAutoHLLC?, withNat_eq] at h
       split at h
       · rename_i v hrd
         split at h
@@ -1252,8 +1256,8 @@ the `StateRel` steps found by `solveStateRelSteps` from `Ω'` to the final targe
 def checkBranchHLLC? (fd : FunDecl) (Ω₀ : State) : Outcome × State → Option HLLC.Expr
   | (.panic, _) => some .panic
   | (.ret, Ω') =>
-    let σ₀ := max Ω₀.nextSym Ω'.nextSym
-    let ℓ₀ := max Ω₀.nextLoan Ω'.nextLoan
+    withNat (max Ω₀.nextSym Ω'.nextSym) fun σ₀ =>
+    withNat (max Ω₀.nextLoan Ω'.nextLoan) fun ℓ₀ =>
     match projOutputVal? Ω₀ σ₀ ℓ₀ fd.retTy, projOutputVal? Ω' σ₀ ℓ₀ fd.retTy with
     | some v_out, some v_out' =>
       if v_out == v_out' then
@@ -1281,7 +1285,7 @@ theorem branch_ok_of_checkBranchHLLC? {fd : FunDecl} {Ω₀ : State} {res : Outc
     simp only [checkBranchHLLC?, Option.some.injEq] at h
     exact Or.inl ⟨Ω', rfl, h.symm⟩
   | ret =>
-    simp only [checkBranchHLLC?] at h
+    simp only [checkBranchHLLC?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i v_out v_out' hout₀ hout'
     split at h <;> try contradiction

@@ -76,7 +76,7 @@ theorem Expr.toSimple?_isSome_eq_isSimple (e : Expr) : (e.toSimple?).isSome = e.
     simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
   | .unop _ _ | .binop _ _ _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .loop _ _ _ | .panic => rfl
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic => rfl
 
 theorem Expr.toSimple?_toExpr {e : Expr} {s : SimpleExpr} (h : e.toSimple? = some s) :
     s.toExpr = e := by
@@ -115,7 +115,7 @@ theorem Expr.toSimple?_toExpr {e : Expr} {s : SimpleExpr} (h : e.toSimple? = som
     simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
   | .unop _ _ | .binop _ _ _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
     simp [Expr.toSimple?] at h
 
 mutual
@@ -146,6 +146,7 @@ def Expr.canSubstSimpleExpr (e : Expr) (x : Var) (s : Expr) : Bool :=
       ec.canSubstSimpleExpr x s && et.canSubstSimpleExpr x s && ee.canSubstSimpleExpr x s
   | .app ef ea => ef.canSubstSimpleExpr x s && ea.canSubstSimpleExpr x s
   | .call _ args => Expr.canSubstSimpleExprList args x s
+  | .magic _ _ args => Expr.canSubstSimpleExprList args x s
   | .loop e_init x_acc e_body =>
       e_init.canSubstSimpleExpr x s &&
       (if x_acc == x then true
@@ -184,6 +185,7 @@ def Expr.substSimpleExpr (e : Expr) (x : Var) (s : Expr) : Expr :=
       .lam z (if z == x then body else body.substSimpleExpr x s)
   | .app ef ea => .app (ef.substSimpleExpr x s) (ea.substSimpleExpr x s)
   | .call fn args => .call fn (Expr.substSimpleExprList args x s)
+  | .magic op retTy args => .magic op retTy (Expr.substSimpleExprList args x s)
   | .loop e_init x_acc e_body =>
       .loop (e_init.substSimpleExpr x s) x_acc
         (if x_acc == x then e_body else e_body.substSimpleExpr x s)
@@ -210,6 +212,7 @@ def Expr.varCount (x : Var) : Expr → Nat
   | .letIn z e₁ e₂ => e₁.varCount x + (if z == x then 0 else e₂.varCount x)
   | .lam z body => if z == x then 0 else body.varCount x
   | .call _ args => Expr.varCountList x args
+  | .magic _ _ args => Expr.varCountList x args
   | .loop ei z eb => ei.varCount x + (if z == x then 0 else eb.varCount x)
 
 def Expr.varCountList (x : Var) : List Expr → Nat
@@ -232,6 +235,7 @@ def Expr.closedIn (bound : List Var) : Expr → Bool
   | .letIn z e₁ e₂ => e₁.closedIn bound && e₂.closedIn (z :: bound)
   | .lam z body => body.closedIn (z :: bound)
   | .call _ args => Expr.closedInList bound args
+  | .magic _ _ args => Expr.closedInList bound args
   | .loop ei z eb => ei.closedIn bound && eb.closedIn (z :: bound)
 
 def Expr.closedInList (bound : List Var) : List Expr → Bool
@@ -298,6 +302,10 @@ theorem Expr.hasVar_false_of_closedIn {bound : List Var} {e : Expr} {u : Var}
     simp only [Expr.closedIn] at hc
     simp only [Expr.hasVar]
     exact Expr.hasVarList_false_of_closedInList hc hnot
+  | .magic _ _ args =>
+    simp only [Expr.closedIn] at hc
+    simp only [Expr.hasVar]
+    exact Expr.hasVarList_false_of_closedInList hc hnot
   | .loop ei z eb =>
     simp only [Expr.closedIn, Bool.and_eq_true] at hc
     simp only [Expr.hasVar, Bool.or_eq_false_iff]
@@ -333,7 +341,7 @@ theorem Expr.eq_var_of_isVarOf {x : Var} {e : Expr} (h : e.isVarOf x = true) : e
     rw [beq_iff_eq.mp h]
   | .val _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _ | .inl _ | .inr _
   | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .lam _ _ | .app _ _
-  | .call _ _ | .loop _ _ _ | .panic => simp [Expr.isVarOf] at h
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic => simp [Expr.isVarOf] at h
 
 /-! ## `redexWeight` and Structural Termination Measures -/
 
@@ -355,6 +363,7 @@ def Expr.redexWeight : Expr → Nat
   | .letIn _ e₁ e₂ => 1 + e₁.redexWeight + e₂.redexWeight
   | .app ef ea => 2 + ef.redexWeight + ea.redexWeight
   | .call _ args => Expr.redexWeightList args
+  | .magic _ _ args => Expr.redexWeightList args
 
 def Expr.redexWeightList : List Expr → Nat
   | [] => 0
@@ -413,6 +422,9 @@ theorem Expr.redexWeight_substSimpleExpr (x : Var) (s e : Expr) :
     have hb := Expr.redexWeight_substSimpleExpr x s body
     split <;> simp only [hb, Nat.zero_mul] <;> omega
   | .call _ args =>
+    simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount,
+      Expr.redexWeightList_substSimpleExprList x s args]
+  | .magic _ _ args =>
     simp only [Expr.substSimpleExpr, Expr.redexWeight, Expr.varCount,
       Expr.redexWeightList_substSimpleExprList x s args]
 
@@ -581,7 +593,7 @@ theorem simplifyHeadRecStep?_redexWeight_lt {e e' : Expr}
     | _ => simp [simplifyHeadRecStep?] at h
   | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
-  | .call _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
     simp [simplifyHeadRecStep?] at h
 
 theorem simplifyHeadProj_redexWeight_le (e : Expr) :
@@ -617,7 +629,7 @@ theorem simplifyHeadProj_redexWeight_le (e : Expr) :
     | _ => exact Nat.le_refl _
   | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
-  | .lam _ _ | .app _ _ | .call _ _ | .loop _ _ _ | .panic =>
+  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
     exact Nat.le_refl _
 
 theorem lex3_of_lt₁ {a₁ a₂ b₁ b₂ c₁ c₂ : Nat} (h : a₁ < a₂) :
@@ -730,6 +742,12 @@ def simplifyAux (e : Expr) : { e' : Expr // e'.redexWeight ≤ e.redexWeight } :
       let r_args := simplifyArgsAux args
       have hle : (Expr.call fn r_args.1).redexWeight ≤ (Expr.call fn args).redexWeight := r_args.2
       let r := simplifyHeadAux (.call fn r_args.1)
+      ⟨r.1, Nat.le_trans r.2 hle⟩
+  | .magic op retTy args =>
+      let r_args := simplifyArgsAux args
+      have hle : (Expr.magic op retTy r_args.1).redexWeight ≤ (Expr.magic op retTy args).redexWeight :=
+        r_args.2
+      let r := simplifyHeadAux (.magic op retTy r_args.1)
       ⟨r.1, Nat.le_trans r.2 hle⟩
   | .loop e_init x_acc e_body =>
       let ri := simplifyAux e_init
@@ -869,7 +887,7 @@ theorem simplifyHead_eq (e : Expr) :
     | _ => rfl
   | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
-  | .call _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
     rfl
 
 @[simp] theorem simplify_val (v : Val) : simplify (.val v) = simplifyHead (.val v) := by
@@ -932,6 +950,14 @@ theorem simplifyHead_eq (e : Expr) :
 
 @[simp] theorem simplify_call (fn : FunName) (args : List Expr) :
     simplify (.call fn args) = simplifyHead (.call fn (args.map simplify)) := by
+  unfold simplify simplifyHead
+  conv => lhs; unfold simplifyAux
+  dsimp only
+  rw [simplifyArgsAux_val]
+  rfl
+
+@[simp] theorem simplify_magic (op : MagicName) (retTy : Ty) (args : List Expr) :
+    simplify (.magic op retTy args) = simplifyHead (.magic op retTy (args.map simplify)) := by
   unfold simplify simplifyHead
   conv => lhs; unfold simplifyAux
   dsimp only

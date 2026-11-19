@@ -3,11 +3,8 @@ import LeanDev.LLBCSharp.Basic.Val
 import LeanDev.LLBCSharp.Basic.State
 import LeanDev.LLBCSharp.Basic.Holes
 import LeanDev.LLBCSharp.Basic.Semantics
-import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
 import LeanDev.HLLC.Syntax
-import LeanDev.HLLC.Semantics
 import LeanDev.HLLC.Typing
-import LeanDev.HLLC.Determinism
 
 namespace LeanDev.LLBCSharp
 open LeanDev.HLLC (TyEnv HasType ValHasType ArgsHaveType FunWellTyped ProgWellTyped)
@@ -89,6 +86,8 @@ theorem HasType.weaken {prog_hllc : HLLC.Prog} {Γ₁ Γ₂ : TyEnv} {e : HLLC.E
     exact .app (HasType.weaken hef hsub) (HasType.weaken hea hsub)
   | .call hfind hargs =>
     exact .call hfind (ArgsHaveType.weaken hargs hsub)
+  | .magic hargs =>
+    exact .magic (ArgsHaveType.weaken hargs hsub)
   | .loop hinit hbody =>
     exact .loop (HasType.weaken hinit hsub) (HasType.weaken hbody (hsub.cons _ _))
   | .panic => exact .panic

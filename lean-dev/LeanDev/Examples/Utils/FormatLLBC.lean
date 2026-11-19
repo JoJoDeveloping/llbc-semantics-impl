@@ -1,5 +1,4 @@
 import LeanDev.LLBC.Syntax
-import LeanDev.LLBC.Semantics
 
 namespace LeanDev.LLBC
 
@@ -32,16 +31,6 @@ def Val.toStr : Val → String
 
 instance : ToString Val where
   toString := Val.toStr
-
-def State.toStr (Ω : State) : String :=
-  let entries := (Iris.Std.FiniteMap.toList (M := StateF) Ω).filterMap fun (id, v) =>
-    match id, v with
-    | .unnamed _, .bot _ => none
-    | _, _ => some s!"  {id} ↦ {v}\n"
-  "State:\n" ++ String.join entries ++ "Stack: []"
-
-instance : ToString State where
-  toString := State.toStr
 
 def Field.toStr : Field → String
   | .fst => "fst"

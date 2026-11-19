@@ -49,7 +49,8 @@ theorem eqUpToRegions_of_checkAssignTyBor {h : Hole} {v v_p : Val}
 def stepOutput? (Ω : State) (p : Place) : Option State :=
   match readPlace? Ω .imm p with
   | some v =>
-    match copyVal? Ω Ω.nextSym v with
+    withNat Ω.nextSym fun σ_next =>
+    match copyVal? Ω σ_next v with
     | some _ => some Ω
     | none => none
   | none => none
@@ -58,7 +59,8 @@ def stepOutput? (Ω : State) (p : Place) : Option State :=
 def evalArgs? (Ω : State) : List Operand → Option (List Val × State)
   | [] => some ([], Ω)
   | op :: ops =>
-    match evalOp? Ω Ω.nextSym op with
+    withNat Ω.nextSym fun σ_next =>
+    match evalOp? Ω σ_next op with
     | some (v, Ω₁) =>
       match evalArgs? Ω₁ ops with
       | some (vs, Ω₂) => some (v :: vs, Ω₂)
@@ -73,7 +75,7 @@ theorem evalArgs_of_evalArgs? {Ω Ω' : State} {ops : List Operand} {vs : List V
     rcases h with ⟨rfl, rfl⟩
     exact .nil Ω
   | cons op ops ih =>
-    simp only [evalArgs?] at h
+    simp only [evalArgs?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i v Ω₁ hop
     split at h <;> try contradiction
@@ -734,6 +736,13 @@ def Val.firstLoan? : Val → Option Loan
   | .pair v₀ v₁ => v₀.firstLoan?.orElse (fun _ => v₁.firstLoan?)
   | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
 
+/-- Find the first mutable loan (`loan^m`) occurring in a value `v`. -/
+def Val.firstMutLoan? : Val → Option Loan
+  | .loanMut ℓ _ => some ℓ
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.firstMutLoan?
+  | .pair v₀ v₁ => v₀.firstMutLoan?.orElse (fun _ => v₁.firstMutLoan?)
+  | .lit _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
+
 /-- Find the first loan (`loan^m` or `loan^s`) occurring in `v` that is not in `skip`. -/
 def Val.firstLoanExcept? (skip : List Loan) : Val → Option Loan
   | .loanMut ℓ _ => if skip.contains ℓ then none else some ℓ
@@ -942,7 +951,7 @@ def findBlockingLoanForPlace? (Ω : State) (k : Cap) (p : Place) : Option Loan :
   | some (.inr ℓ) => some ℓ
   | some (.inl h) =>
     match Ω.lookup h with
-    | some v => v.firstLoan?
+    | some v => if k == .imm then v.firstMutLoan? else v.firstLoan?
     | none => none
   | none => none
 
@@ -1088,14 +1097,14 @@ def pickLoopInvariant (fixedAbs : List AbsId) (Ω : State) (p : Var) (ℓ_cur : 
     if v₀ == .sym 0 τ then
       (A.absId, ℓ_cur, [])
     else
-      let ℓ := Ω.nextLoan
-      let a := Ω.nextAbsId
+      withNat Ω.nextLoan fun ℓ =>
+      withNat Ω.nextAbsId fun a =>
       (a, ℓ, [.eraseAllAnons,
               .reborrowMutBorAbs (.id (.var p)) ℓ a,
               .toSym (.step (.id (.var p)) .borrowMut) 0 τ])
   | none =>
-    let ℓ := Ω.nextLoan
-    let a := Ω.nextAbsId
+    withNat Ω.nextLoan fun ℓ =>
+    withNat Ω.nextAbsId fun a =>
     (a, ℓ, [.eraseAllAnons,
             .reborrowMutBorAbs (.id (.var p)) ℓ a,
             .toSym (.step (.id (.var p)) .borrowMut) 0 τ])
@@ -1245,10 +1254,10 @@ def fastLoopContSteps (fixedAbs : List AbsId) (Ω Ω_inv Ω_body : State) : List
     let invInfo := pickLoopInvariant fixedAbs Ω p ℓ_cur v₀
     let abs_inv := invInfo.1
     let ℓ_inv := invInfo.2.1
-    let abs_tmp := Ω_inv.nextAbsId
-    let ℓ_step := match Ω_body (.var p) with
+    withNat Ω_inv.nextAbsId fun abs_tmp =>
+    withNat (match Ω_body (.var p) with
       | some (.borrowMut ℓ' _) => ℓ'
-      | _ => ℓ_inv + 1
+      | _ => ℓ_inv + 1) fun ℓ_step =>
     let clearSteps : List StateRelStep :=
       (Iris.Std.FiniteMap.toList (M := StateF) Ω_inv.env).filterMap (fun (id, v) =>
         match id, v with

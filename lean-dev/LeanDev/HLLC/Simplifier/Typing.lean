@@ -85,6 +85,9 @@ theorem Expr.substSimpleExpr_of_hasVar_false {x : Var} {s e : Expr}
   | .call fn args =>
     simp only [hasVar] at h
     simp only [substSimpleExpr, substSimpleExprList_of_hasVarList_false h]
+  | .magic op retTy args =>
+    simp only [hasVar] at h
+    simp only [substSimpleExpr, substSimpleExprList_of_hasVarList_false h]
   | .loop e_init x_acc e_body =>
     simp only [hasVar, Bool.or_eq_false_iff] at h
     obtain ⟨hi, hb⟩ := h
@@ -192,6 +195,9 @@ theorem HasType.strengthen_hasVar_false {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x :
   | .call hfind hargs =>
     simp only [Expr.hasVar] at h
     exact .call hfind (ArgsHaveType.strengthen_hasVar_false hargs h)
+  | .magic hargs =>
+    simp only [Expr.hasVar] at h
+    exact .magic (ArgsHaveType.strengthen_hasVar_false hargs h)
   | .loop (x_acc := z) (τ_acc := τ_acc) hinit hbody =>
     simp only [Expr.hasVar, Bool.or_eq_false_iff] at h
     obtain ⟨hi, hb⟩ := h
@@ -292,6 +298,9 @@ theorem HasType.weaken_hasVar_false {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var
   | .call hfind hargs =>
     simp only [Expr.hasVar] at h
     exact .call hfind (ArgsHaveType.weaken_hasVar_false hargs h)
+  | .magic hargs =>
+    simp only [Expr.hasVar] at h
+    exact .magic (ArgsHaveType.weaken_hasVar_false hargs h)
   | .loop (x_acc := z) (τ_acc := τ_acc) hinit hbody =>
     simp only [Expr.hasVar, Bool.or_eq_false_iff] at h
     obtain ⟨hi, hb⟩ := h
@@ -359,6 +368,7 @@ theorem HasType.weaken_right {prog : Prog} {Δ : TyEnv} {e : Expr} {τ : Ty}
   | .lam hbody => exact .lam (HasType.weaken_right hbody Γ)
   | .app hef hea => exact .app (HasType.weaken_right hef Γ) (HasType.weaken_right hea Γ)
   | .call hfind hargs => exact .call hfind (ArgsHaveType.weaken_right hargs Γ)
+  | .magic hargs => exact .magic (ArgsHaveType.weaken_right hargs Γ)
   | .loop hinit hbody =>
     exact .loop (HasType.weaken_right hinit Γ) (HasType.weaken_right hbody Γ)
   | .panic => exact .panic
@@ -474,6 +484,9 @@ theorem substSimpleExpr_hasType_aux {prog : Prog} {Γ₁ Γ₂ : TyEnv} {x : Var
   | .call hfind hargs =>
     simp only [Expr.canSubstSimpleExpr] at hsafe; simp only [Expr.substSimpleExpr]
     exact .call hfind (ArgsHaveType.substSimpleExpr_aux hnone_x hs_ty hargs hsafe)
+  | .magic hargs =>
+    simp only [Expr.canSubstSimpleExpr] at hsafe; simp only [Expr.substSimpleExpr]
+    exact .magic (ArgsHaveType.substSimpleExpr_aux hnone_x hs_ty hargs hsafe)
   | .loop (x_acc := z) (τ_acc := τ_acc) hinit hbody =>
     simp only [Expr.canSubstSimpleExpr, Bool.and_eq_true] at hsafe; simp only [Expr.substSimpleExpr]
     exact .loop (substSimpleExpr_hasType_aux hnone_x hs_ty hinit hsafe.1)
@@ -606,7 +619,7 @@ theorem simplifyHeadRecStep?_hasType {prog : Prog} {Γ : TyEnv} {e e' : Expr} {�
     | _ => simp [simplifyHeadRecStep?] at hstep
   | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
-  | .call _ _ | .loop _ _ _ | .panic =>
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
     simp [simplifyHeadRecStep?] at hstep
 
 theorem simplifyHeadProj_hasType {prog : Prog} {Γ : TyEnv} {e : Expr} {τ : Ty}
@@ -655,7 +668,7 @@ theorem simplifyHeadProj_hasType {prog : Prog} {Γ : TyEnv} {e : Expr} {τ : Ty}
       | _ => exact .snd hinner
   | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
   | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
-  | .lam _ _ | .app _ _ | .call _ _ | .loop _ _ _ | .panic =>
+  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
     exact he
 
 /-! ## Mutual Recursive Simplifier Typing Preservation -/
@@ -794,6 +807,14 @@ theorem simplify_hasType {prog : Prog} {Γ : TyEnv} {e : Expr} {τ : Ty}
         simplify_redexWeightList_le args
       simp only [simplify_call]
       exact simplifyHead_hasType (.call hfind (ArgsHaveType.simplify_args hargs))
+  | .magic op retTy args =>
+    have hle : (Expr.magic op retTy (args.map simplify)).redexWeight ≤
+        (Expr.magic op retTy args).redexWeight :=
+      simplify_redexWeightList_le args
+    cases he with
+    | magic hargs =>
+      simp only [simplify_magic]
+      exact simplifyHead_hasType (.magic (ArgsHaveType.simplify_args hargs))
   | .loop e_init x_acc e_body =>
     cases he with
     | loop hinit hbody =>
@@ -878,6 +899,7 @@ theorem HasType.to_simplifyProg {prog : Prog} {Γ : TyEnv} {e : Expr} {τ : Ty}
   | .call (fd := fd) hfind hargs =>
     exact HasType.call (fd := simplifyFunDecl fd)
       (Prog.findFun?_simplifyProg hfind) (ArgsHaveType.to_simplifyProg hargs)
+  | .magic hargs => exact .magic (ArgsHaveType.to_simplifyProg hargs)
   | .loop hinit hbody =>
     exact .loop (HasType.to_simplifyProg hinit) (HasType.to_simplifyProg hbody)
   | .panic => exact .panic
@@ -909,5 +931,339 @@ theorem simplifyProg_wellTyped {prog : Prog}
   simp only [simplifyProg, List.mem_map] at hmem
   obtain ⟨fd, hfd, rfl⟩ := hmem
   exact (simplifyFunDecl_wellTyped (h fd hfd)).to_simplifyProg
+
+/-! ## Preservation of `hasNoMagic` under Simplification -/
+
+mutual
+  theorem Expr.hasNoMagic_substSimpleExpr {x : Var} {s e : Expr}
+      (he : e.hasNoMagic = true) (hs : s.hasNoMagic = true) :
+      (e.substSimpleExpr x s).hasNoMagic = true := by
+    match e with
+    | .val _ => simp only [substSimpleExpr, hasNoMagic] at he ⊢; exact he
+    | .panic => simp [substSimpleExpr]
+    | .var z =>
+      dsimp only [substSimpleExpr]
+      split
+      · exact hs
+      · rfl
+    | .unop _ e | .fst e | .snd e | .inl e | .inr e =>
+      simp only [hasNoMagic] at he
+      simp only [substSimpleExpr, hasNoMagic, Expr.hasNoMagic_substSimpleExpr he hs]
+    | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ =>
+      simp only [hasNoMagic, Bool.and_eq_true] at he
+      simp only [substSimpleExpr, hasNoMagic, Expr.hasNoMagic_substSimpleExpr he.1 hs,
+        Expr.hasNoMagic_substSimpleExpr he.2 hs, Bool.and_self]
+    | .ite ec et ee =>
+      simp only [hasNoMagic, Bool.and_eq_true] at he
+      simp only [substSimpleExpr, hasNoMagic, Expr.hasNoMagic_substSimpleExpr he.1.1 hs,
+        Expr.hasNoMagic_substSimpleExpr he.1.2 hs, Expr.hasNoMagic_substSimpleExpr he.2 hs,
+        Bool.and_self]
+    | .matchSum e x₀ e₀ x₁ e₁ =>
+      simp only [hasNoMagic, Bool.and_eq_true] at he
+      simp only [substSimpleExpr, hasNoMagic, Expr.hasNoMagic_substSimpleExpr he.1.1 hs, Bool.true_and]
+      have h₀ : (if x₀ == x then e₀ else e₀.substSimpleExpr x s).hasNoMagic = true := by
+        split
+        · exact he.1.2
+        · exact Expr.hasNoMagic_substSimpleExpr he.1.2 hs
+      have h₁ : (if x₁ == x then e₁ else e₁.substSimpleExpr x s).hasNoMagic = true := by
+        split
+        · exact he.2
+        · exact Expr.hasNoMagic_substSimpleExpr he.2 hs
+      rw [h₀, h₁]
+      rfl
+    | .letIn z e₁ e₂ =>
+      simp only [hasNoMagic, Bool.and_eq_true] at he
+      simp only [substSimpleExpr, hasNoMagic, Expr.hasNoMagic_substSimpleExpr he.1 hs, Bool.true_and]
+      split
+      · exact he.2
+      · exact Expr.hasNoMagic_substSimpleExpr he.2 hs
+    | .lam z body =>
+      simp only [hasNoMagic] at he
+      simp only [substSimpleExpr, hasNoMagic]
+      split
+      · exact he
+      · exact Expr.hasNoMagic_substSimpleExpr he hs
+    | .call _ args =>
+      simp only [hasNoMagic] at he
+      simp only [substSimpleExpr, hasNoMagic, Expr.hasNoMagicList_substSimpleExprList he hs]
+    | .magic _ _ _ => simp at he
+    | .loop e_init x_acc e_body =>
+      simp only [hasNoMagic, Bool.and_eq_true] at he
+      simp only [substSimpleExpr, hasNoMagic, Expr.hasNoMagic_substSimpleExpr he.1 hs, Bool.true_and]
+      split
+      · exact he.2
+      · exact Expr.hasNoMagic_substSimpleExpr he.2 hs
+
+  theorem Expr.hasNoMagicList_substSimpleExprList {x : Var} {s : Expr} {es : List Expr}
+      (hes : Expr.hasNoMagicList es = true) (hs : s.hasNoMagic = true) :
+      Expr.hasNoMagicList (Expr.substSimpleExprList es x s) = true := by
+    match es with
+    | [] => rfl
+    | e :: es =>
+      simp only [hasNoMagicList, Bool.and_eq_true] at hes
+      simp only [substSimpleExprList, hasNoMagicList,
+        Expr.hasNoMagic_substSimpleExpr hes.1 hs,
+        Expr.hasNoMagicList_substSimpleExprList hes.2 hs, Bool.and_self]
+end
+
+theorem Expr.hasNoMagic_substSimple {x : Var} {e₁ e₂ e' : Expr}
+    (h1 : e₁.hasNoMagic = true) (h2 : e₂.hasNoMagic = true)
+    (hsub : Expr.substSimple x e₁ e₂ = some e') :
+    e'.hasNoMagic = true := by
+  obtain ⟨_, rfl⟩ := Expr.substSimple_some_iff.mp hsub
+  exact Expr.hasNoMagic_substSimpleExpr h2 h1
+
+theorem hasNoMagic_betaStep {x : Var} {body ea : Expr}
+    (hb : body.hasNoMagic = true) (hea : ea.hasNoMagic = true) :
+    (betaStep x body ea).hasNoMagic = true := by
+  unfold betaStep
+  split
+  · exact hea
+  · split
+    · split
+      · rename_i hsub
+        exact Expr.hasNoMagic_substSimple hea hb hsub
+      · simp [hb, hea]
+    · simp [hb, hea]
+
+theorem hasNoMagic_simplifyHeadRecStep? {e e' : Expr}
+    (he : e.hasNoMagic = true) (hstep : simplifyHeadRecStep? e = some e') :
+    e'.hasNoMagic = true := by
+  match e with
+  | .val v =>
+    cases v with
+    | lam x body =>
+      simp only [simplifyHeadRecStep?] at hstep
+      split at hstep
+      · simp only [Option.some.injEq] at hstep; subst hstep; exact he
+      · contradiction
+    | pair v₀ v₁ =>
+      simp only [simplifyHeadRecStep?] at hstep
+      split at hstep
+      · contradiction
+      · simp only [Option.some.injEq] at hstep; subst hstep; exact he
+    | inl v | inr v =>
+      simp only [simplifyHeadRecStep?] at hstep
+      split at hstep
+      · contradiction
+      · simp only [Option.some.injEq] at hstep; subst hstep; exact he
+    | lit _ => simp [simplifyHeadRecStep?] at hstep
+  | .letIn x e₁ e₂ =>
+    simp only [Expr.hasNoMagic_letIn, Bool.and_eq_true] at he
+    simp only [simplifyHeadRecStep?] at hstep
+    split at hstep
+    · simp only [Option.some.injEq] at hstep; subst hstep; exact he.1
+    · exact Expr.hasNoMagic_substSimple he.1 he.2 hstep
+  | .app ef ea =>
+    simp only [Expr.hasNoMagic_app, Bool.and_eq_true] at he
+    cases ef with
+    | lam x body =>
+      simp only [simplifyHeadRecStep?, Option.some.injEq] at hstep
+      subst hstep; exact hasNoMagic_betaStep he.1 he.2
+    | val v =>
+      cases v with
+      | lam x body =>
+        simp only [simplifyHeadRecStep?] at hstep
+        split at hstep
+        · simp only [Option.some.injEq] at hstep; subst hstep; simpa using he
+        · contradiction
+      | _ => simp [simplifyHeadRecStep?] at hstep
+    | _ => simp [simplifyHeadRecStep?] at hstep
+  | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _ | .fst _ | .snd _
+  | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .lam _ _
+  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+    simp [simplifyHeadRecStep?] at hstep
+
+theorem hasNoMagic_simplifyHeadProj {e : Expr} (he : e.hasNoMagic = true) :
+    (simplifyHeadProj e).hasNoMagic = true := by
+  match e with
+  | .fst inner =>
+    cases inner with
+    | pair e₀ e₁ =>
+      simp only [Expr.hasNoMagic_fst, Expr.hasNoMagic_pair, Bool.and_eq_true] at he
+      simp only [simplifyHeadProj]
+      split <;> simp [he.1, he.2]
+    | val v =>
+      cases v with
+      | pair v₀ v₁ =>
+        simp only [Expr.hasNoMagic_fst, Expr.hasNoMagic_val, Val.hasNoMagic_pair,
+          Bool.and_eq_true] at he
+        exact he.1
+      | _ => exact he
+    | _ => exact he
+  | .snd inner =>
+    cases inner with
+    | pair e₀ e₁ =>
+      simp only [Expr.hasNoMagic_snd, Expr.hasNoMagic_pair, Bool.and_eq_true] at he
+      simp only [simplifyHeadProj]
+      split <;> simp [he.1, he.2]
+    | val v =>
+      cases v with
+      | pair v₀ v₁ =>
+        simp only [Expr.hasNoMagic_snd, Expr.hasNoMagic_val, Val.hasNoMagic_pair,
+          Bool.and_eq_true] at he
+        exact he.2
+      | _ => exact he
+    | _ => exact he
+  | .val _ | .var _ | .unop _ _ | .binop _ _ _ | .pair _ _
+  | .inl _ | .inr _ | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _
+  | .lam _ _ | .app _ _ | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic =>
+    exact he
+
+mutual
+  theorem hasNoMagic_simplifyHead {e : Expr} (he : e.hasNoMagic = true) :
+      (simplifyHead e).hasNoMagic = true := by
+    rw [simplifyHead_eq_step]
+    cases h : simplifyHeadRecStep? e with
+    | none => exact hasNoMagic_simplifyHeadProj he
+    | some e_red =>
+      have hlt : e_red.redexWeight < e.redexWeight := simplifyHeadRecStep?_redexWeight_lt h
+      exact hasNoMagic_simplify (hasNoMagic_simplifyHeadRecStep? he h)
+  termination_by (e.redexWeight, 0, 0)
+  decreasing_by
+    exact lex3_of_lt₁ hlt
+
+  theorem hasNoMagic_simplify {e : Expr} (he : e.hasNoMagic = true) :
+      (simplify e).hasNoMagic = true := by
+    match e with
+    | .val v =>
+      have hle : (Expr.val v).redexWeight ≤ (Expr.val v).redexWeight := Nat.le_refl _
+      simp only [simplify_val]
+      exact hasNoMagic_simplifyHead he
+    | .var _ => simp only [simplify_var]; exact he
+    | .panic => simp only [simplify_panic]; exact he
+    | .unop op e₁ =>
+      have hle : (Expr.unop op (simplify e₁)).redexWeight ≤ (Expr.unop op e₁).redexWeight :=
+        simplify_redexWeight_le e₁
+      simp only [simplify_unop]
+      exact hasNoMagic_simplifyHead (hasNoMagic_simplify he)
+    | .binop op e₀ e₁ =>
+      simp only [Expr.hasNoMagic_binop, Bool.and_eq_true] at he
+      have hle : (Expr.binop op (simplify e₀) (simplify e₁)).redexWeight ≤
+          (Expr.binop op e₀ e₁).redexWeight := by
+        have := simplify_redexWeight_le e₀; have := simplify_redexWeight_le e₁
+        simp only [Expr.redexWeight]; omega
+      simp only [simplify_binop]
+      exact hasNoMagic_simplifyHead (by simp [hasNoMagic_simplify he.1, hasNoMagic_simplify he.2])
+    | .pair e₀ e₁ =>
+      simp only [Expr.hasNoMagic_pair, Bool.and_eq_true] at he
+      have hle : (Expr.pair (simplify e₀) (simplify e₁)).redexWeight ≤
+          (Expr.pair e₀ e₁).redexWeight := by
+        have := simplify_redexWeight_le e₀; have := simplify_redexWeight_le e₁
+        simp only [Expr.redexWeight]; omega
+      simp only [simplify_pair]
+      exact hasNoMagic_simplifyHead (by simp [hasNoMagic_simplify he.1, hasNoMagic_simplify he.2])
+    | .fst e₁ =>
+      have hle : (Expr.fst (simplify e₁)).redexWeight ≤ (Expr.fst e₁).redexWeight :=
+        simplify_redexWeight_le e₁
+      simp only [simplify_fst]
+      exact hasNoMagic_simplifyHead (hasNoMagic_simplify he)
+    | .snd e₁ =>
+      have hle : (Expr.snd (simplify e₁)).redexWeight ≤ (Expr.snd e₁).redexWeight :=
+        simplify_redexWeight_le e₁
+      simp only [simplify_snd]
+      exact hasNoMagic_simplifyHead (hasNoMagic_simplify he)
+    | .inl e₁ =>
+      have hle : (Expr.inl (simplify e₁)).redexWeight ≤ (Expr.inl e₁).redexWeight :=
+        simplify_redexWeight_le e₁
+      simp only [simplify_inl]
+      exact hasNoMagic_simplifyHead (hasNoMagic_simplify he)
+    | .inr e₁ =>
+      have hle : (Expr.inr (simplify e₁)).redexWeight ≤ (Expr.inr e₁).redexWeight :=
+        simplify_redexWeight_le e₁
+      simp only [simplify_inr]
+      exact hasNoMagic_simplifyHead (hasNoMagic_simplify he)
+    | .matchSum e_s x₀ e₀ x₁ e₁ =>
+      simp only [Expr.hasNoMagic_matchSum, Bool.and_eq_true] at he
+      have hle : (Expr.matchSum (simplify e_s) x₀ (simplify e₀) x₁ (simplify e₁)).redexWeight ≤
+          (Expr.matchSum e_s x₀ e₀ x₁ e₁).redexWeight := by
+        have := simplify_redexWeight_le e_s
+        have := simplify_redexWeight_le e₀
+        have := simplify_redexWeight_le e₁
+        simp only [Expr.redexWeight]; omega
+      simp only [simplify_matchSum]
+      exact hasNoMagic_simplifyHead (by
+        simp [hasNoMagic_simplify he.1.1, hasNoMagic_simplify he.1.2, hasNoMagic_simplify he.2])
+    | .ite ec et ee =>
+      simp only [Expr.hasNoMagic_ite, Bool.and_eq_true] at he
+      have hle : (Expr.ite (simplify ec) (simplify et) (simplify ee)).redexWeight ≤
+          (Expr.ite ec et ee).redexWeight := by
+        have := simplify_redexWeight_le ec
+        have := simplify_redexWeight_le et
+        have := simplify_redexWeight_le ee
+        simp only [Expr.redexWeight]; omega
+      simp only [simplify_ite]
+      exact hasNoMagic_simplifyHead (by
+        simp [hasNoMagic_simplify he.1.1, hasNoMagic_simplify he.1.2, hasNoMagic_simplify he.2])
+    | .letIn x e₁ e₂ =>
+      simp only [Expr.hasNoMagic_letIn, Bool.and_eq_true] at he
+      have hle : (Expr.letIn x (simplify e₁) (simplify e₂)).redexWeight ≤
+          (Expr.letIn x e₁ e₂).redexWeight := by
+        have := simplify_redexWeight_le e₁; have := simplify_redexWeight_le e₂
+        simp only [Expr.redexWeight]; omega
+      simp only [simplify_letIn]
+      exact hasNoMagic_simplifyHead (by simp [hasNoMagic_simplify he.1, hasNoMagic_simplify he.2])
+    | .lam x body =>
+      have hle : (Expr.lam x (simplify body)).redexWeight ≤ (Expr.lam x body).redexWeight :=
+        simplify_redexWeight_le body
+      simp only [simplify_lam]
+      exact hasNoMagic_simplifyHead (hasNoMagic_simplify he)
+    | .app ef ea =>
+      simp only [Expr.hasNoMagic_app, Bool.and_eq_true] at he
+      have hle : (Expr.app (simplify ef) (simplify ea)).redexWeight ≤
+          (Expr.app ef ea).redexWeight := by
+        have := simplify_redexWeight_le ef; have := simplify_redexWeight_le ea
+        simp only [Expr.redexWeight]; omega
+      simp only [simplify_app]
+      exact hasNoMagic_simplifyHead (by simp [hasNoMagic_simplify he.1, hasNoMagic_simplify he.2])
+    | .call fn args =>
+      have hle : (Expr.call fn (args.map simplify)).redexWeight ≤ (Expr.call fn args).redexWeight :=
+        simplify_redexWeightList_le args
+      simp only [simplify_call]
+      exact hasNoMagic_simplifyHead (hasNoMagicList_map_simplify he)
+    | .magic _ _ _ => simp at he
+    | .loop e_init x_acc e_body =>
+      simp only [Expr.hasNoMagic_loop, Bool.and_eq_true] at he
+      have hle : (Expr.loop (simplify e_init) x_acc (simplify e_body)).redexWeight ≤
+          (Expr.loop e_init x_acc e_body).redexWeight := by
+        have := simplify_redexWeight_le e_init; have := simplify_redexWeight_le e_body
+        simp only [Expr.redexWeight]; omega
+      simp only [simplify_loop]
+      exact hasNoMagic_simplifyHead (by simp [hasNoMagic_simplify he.1, hasNoMagic_simplify he.2])
+  termination_by (e.redexWeight, 1, 2 * e.numNodes)
+  decreasing_by
+    all_goals
+      first
+      | exact lex3_of_le₁_lt₂ hle (by omega)
+      | exact lex3_of_le₁_eq₂_lt₃ (by simp only [Expr.redexWeight]; omega)
+          (by simp only [Expr.numNodes]; omega)
+
+  theorem hasNoMagicList_map_simplify {es : List Expr}
+      (hes : Expr.hasNoMagicList es = true) :
+      Expr.hasNoMagicList (es.map simplify) = true := by
+    match es with
+    | [] => rfl
+    | e :: es' =>
+      have hpos : 0 < e.numNodes := e.numNodes_pos
+      simp only [Expr.hasNoMagicList_cons, Bool.and_eq_true] at hes
+      simp only [List.map_cons, Expr.hasNoMagicList_cons,
+        hasNoMagic_simplify hes.1, hasNoMagicList_map_simplify hes.2, Bool.and_self]
+  termination_by (Expr.redexWeightList es, 1, 2 * Expr.numNodesList es + 1)
+  decreasing_by
+    · exact lex3_of_le₁_eq₂_lt₃ (by simp only [Expr.redexWeightList]; omega)
+        (by simp only [Expr.numNodesList]; omega)
+    · exact lex3_of_le₁_eq₂_lt₃ (by simp only [Expr.redexWeightList]; omega)
+        (by simp only [Expr.numNodesList]; omega)
+end
+
+theorem hasNoMagic_simplifyFunDecl {fd : FunDecl} (h : fd.hasNoMagic = true) :
+    (simplifyFunDecl fd).hasNoMagic = true :=
+  hasNoMagic_simplify h
+
+theorem hasNoMagic_simplifyProg {prog : Prog} (h : prog.hasNoMagic = true) :
+    (simplifyProg prog).hasNoMagic = true := by
+  simp only [Prog.hasNoMagic, simplifyProg, List.all_map, List.all_eq_true] at h ⊢
+  intro fd hmem
+  exact hasNoMagic_simplifyFunDecl (h fd hmem)
 
 end LeanDev.HLLC

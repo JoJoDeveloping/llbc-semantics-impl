@@ -20,7 +20,7 @@ open LeanDev.LLBCSharp
 
 section Invariants
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
 
 /-- Whole-state ownership parameterized by `(bMap, qTargets, L_ext, S_ext)` so callers (such as
     `StmtSound` carrying `EnvMatchesBMap env bMap` and external borrow pins) preserve frame and
@@ -1017,7 +1017,7 @@ theorem holeToExprStateHLLC_ne_none_borrowMut {Ω : State} {h : Hole} {ℓ : Loa
   | _ => exact ⟨eh, heh⟩
 
 theorem wp_substMany_holeToExprStateHLLC_borrowMut {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog : HLLC.Prog}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {Ω : State} {ρ : HLLCEnv}
     {h : Hole} {id : Ident} {ℓ : Loan} {v : Val} {f_v : FracMap}
     {v_in_llbc : LLBC.Val} {hv_root hv_v : HLLC.Val} {e_v : HLLC.Expr}
@@ -1027,7 +1027,7 @@ theorem wp_substMany_holeToExprStateHLLC_borrowMut {hlc : HasLC} {GF : BundledGF
     (hlk_hv : hllcValLookup? hv_root (holeToValHole h) = some hv_v) :
     OwnValFrac (GF := GF) L S ρ f_v v v_in_llbc hv_v ⊢
       ⌜∀ Φ : HLLC.Iris.Post GF,
-        HLLC.Iris.wp E prog (e_v.substMany ρ) Φ = iprop(|={E}=> Φ (.val hv_v))⌝ := by
+        HLLC.Iris.wpM E prog (e_v.substMany ρ) Φ = iprop(|={E}=> Φ (.val hv_v))⌝ := by
   have hprev : evalHolePrev? ρ h = some hv_v :=
     (evalHolePrev?_eq_hllcValLookup? hr hρ).trans hlk_hv
   have hmap : (Ω.lookup h).map Val.stripLoans = some (.borrowMut ℓ v) := by
@@ -1984,7 +1984,7 @@ theorem containsLoanMut_of_val_update {v w v' : Val} {vh : ValHole} {ℓ : Loan}
     · rw [Val.update_prepend] at hupd; cases δ₀ <;> simp only at hupd <;> cases hupd
 
 theorem reorg_endSharedReservedBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     (hsub : ↑LLBC.Iris.llbcN ⊆ E) {Ω Ω' : State} {ρ : HLLCEnv}
@@ -2742,7 +2742,7 @@ theorem OwnIdEntry.bigSepM_loanFrac_eq_none {hlc : HasLC} {GF : BundledGFunctors
   iframe Hq H'
 
 theorem OwnAbsList.bigSepL_frac_eq_none {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
     {fracsReq fracsOut : AbsId → FracMap} {abs : List RegionAbs} {ℓ : Loan}
     (hn : ∀ A ∈ abs, A.containsBorrowShrRes ℓ = Bool.false) :
@@ -3075,7 +3075,7 @@ private theorem activateReserved_containsBorrowShrRes_fwd {Ω Ω₃ Ω' : State}
     · exact .inr ⟨B, by simpa [State.set] using hB, hc⟩
 
 private theorem activateReserved_finish {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {uMap : Unnamed → Option LLBC.Unnamed}
     {bMap : Var → Option PL.BlockId} {fracsEnv fracsEnv' loanFracsEnv loanFracsEnv' : Ident → FracMap}
     {fracsReq fracsOut : AbsId → FracMap} {f_pool qTargets : FracMap} {ls_pool : List Loan}
@@ -3275,7 +3275,7 @@ private theorem Val.isBot_false_of_lookup_ne_bot {v u : Val} {vh : ValHole}
     | _ => rfl
 
 private theorem OwnStateFrameAt.destr {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {Ω : State} {ρ : HLLCEnv} :
     OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ ⊢
@@ -3440,7 +3440,7 @@ private theorem containsLoanShr_false_of_valHasNoLoanShr {v : Val}
   | _ => simp [Val.containsLoanShr]
 
 private theorem activateReserved_same_id_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {Ω Ω₃ Ω' : State} {ρ : HLLCEnv} {h_loan h_borrow : Hole}
@@ -3790,7 +3790,7 @@ private theorem bigSepM_insert2_delete2 {GF : BundledGFunctors} (P : Ident → V
   rw [env_delete_comm]; iexact Hrest
 
 private theorem activateReserved_diff_id_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {Ω Ω₃ Ω' : State} {ρ : HLLCEnv} {h_loan h_borrow : Hole}
@@ -4063,7 +4063,7 @@ private theorem activateReserved_diff_id_sound {hlc : HasLC} {GF : BundledGFunct
   · iframe Habs Hpool'
 
 theorem reorg_activateReserved_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {Ω Ω₁ Ω₂ Ω₃ Ω' : State} {ρ : HLLCEnv} {h_loan h_borrow : Hole}
@@ -4578,7 +4578,7 @@ private theorem Val.expandPair_loan_props {σ σ₀ σ₁ : SymId} {τ₀ τ₁ 
     · rw [Val.lookup_prepend] at hlk; cases δ₀ <;> cases hlk
 
 private theorem expandPair_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     {m : SymMode} {Ω Ω' : State} {ρ : HLLCEnv}
@@ -4980,7 +4980,7 @@ private theorem OwnValLoanFrac.expandPair_at_hole {hlc : HasLC} {GF : BundledGFu
     · rw [Val.lookup_prepend] at hlk; cases δ₀ <;> cases hlk
 
 private theorem expandPair_nonAbs_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     {m : SymMode} {Ω Ω' : State} {ρ : HLLCEnv}
@@ -5123,7 +5123,7 @@ private theorem expandPair_nonAbs_sound {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [OwnStateFrameAt]; iexists L, S, uMap, _, _, fracsReq, fracsOut, f_pool, ls_pool; iexact Hout
 
 theorem reorg_expandPair_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     {m : SymMode} {Ω Ω' : State} {ρ : HLLCEnv}
@@ -5135,9 +5135,9 @@ theorem reorg_expandPair_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hupd : Ω.update h (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)) = some Ω')
     (huniq : h.UniqueAbsIn Ω) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-      HLLC.Iris.wp E prog_hllc ((applyReorgExpandPair Ω h σ₀ σ₁ k).substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc ((applyReorgExpandPair Ω h σ₀ σ₁ k).substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ := by
+        HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ := by
   have hsym_σ := hwf.symWT σ (.pair τ₀ τ₁)
     (stateContainsSymWithTy_of_lookup hlook (by simp [valContainsSymWithTy]))
   obtain ⟨hv, hρ_σ, hwt⟩ := hsym_σ
@@ -5157,14 +5157,16 @@ theorem reorg_expandPair_sound {hlc : HasLC} {GF : BundledGFunctors}
     have hhasVar : ((holeToExprStateHLLC Ω h).getD (.val (.lit .unit))).hasVar (symVar σ₀) = Bool.false := by
       simp [he_getD, HLLC.Expr.hasVar, mt symVar_inj.mp hne_σ]
     have hwp_hole : ∀ Ψ : HLLC.Iris.Post GF,
-        HLLC.Iris.wp E prog_hllc (((holeToExprStateHLLC Ω h).getD (.val (.lit .unit))).substMany ρ) Ψ =
+        HLLC.Iris.wpM E prog_hllc (((holeToExprStateHLLC Ω h).getD (.val (.lit .unit))).substMany ρ) Ψ =
           iprop(|={E}=> Ψ (.val (hv₀.pair hv₁))) := fun Ψ => by
       rw [he_getD]
       exact wp_substMany_holeToExprStateHLLC he_tr
         (fun σ' τ' hs => by simp [hlook, Val.stripLoans] at hs; rcases hs with ⟨rfl, rfl⟩; exact hρ_σ)
         (fun _ _ _ hs => by simp [hlook, Val.stripLoans] at hs)
         (fun hn _ => False.elim (hn σ (.pair τ₀ τ₁) (by simp [hlook, Val.stripLoans]))) Ψ
-    have hwp_eq := wp_substMany_applyReorgExpandPair (E := E) (prog := prog_hllc) (σ₁ := σ₁) (k := k) hwp_hole hhasVar Φ
+    have hwp_eq : HLLC.Iris.wpM E prog_hllc ((applyReorgExpandPair Ω h σ₀ σ₁ k).substMany ρ) Φ =
+        HLLC.Iris.wpM E prog_hllc (k.substMany ((ρ.set (symVar σ₀) hv₀).set (symVar σ₁) hv₁)) Φ :=
+      wp_substMany_applyReorgExpandPair (E := E) (prog := prog_hllc) (σ₁ := σ₁) (k := k) hwp_hole hhasVar Φ
     iintro Hframe Hwp
     rw [hwp_eq]
     cases hia : h.insideAbs with
@@ -5186,7 +5188,7 @@ theorem reorg_expandPair_sound {hlc : HasLC} {GF : BundledGFunctors}
       iframe Hframe' Hwp
 
 private theorem wp_substMany_holeToExprStateHLLC_borrowMut_keep {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {Ω : State} {ρ : HLLCEnv}
     {h : Hole} {id : Ident} {ℓ : Loan} {v : Val} {f_v fl_v : FracMap}
     {v_in_llbc : LLBC.Val} {hv_root hv_v : HLLC.Val} {e_v : HLLC.Expr}
@@ -5196,7 +5198,7 @@ private theorem wp_substMany_holeToExprStateHLLC_borrowMut_keep {hlc : HasLC} {G
     (hlk_hv : hllcValLookup? hv_root (holeToValHole h) = some hv_v) :
     OwnValLoanFrac (GF := GF) L S ρ f_v fl_v v v_in_llbc hv_v ⊢
       ⌜∀ Φ : HLLC.Iris.Post GF,
-        HLLC.Iris.wp E prog (e_v.substMany ρ) Φ = iprop(|={E}=> Φ (.val hv_v))⌝ ∗
+        HLLC.Iris.wpM E prog (e_v.substMany ρ) Φ = iprop(|={E}=> Φ (.val hv_v))⌝ ∗
       OwnValLoanFrac (GF := GF) L S ρ f_v fl_v v v_in_llbc hv_v := by
   have hprev : evalHolePrev? ρ h = some hv_v := (evalHolePrev?_eq_hllcValLookup? hr hρ).trans hlk_hv
   have hmap : (Ω.lookup h).map Val.stripLoans = some (.borrowMut ℓ v) := by simp [hbor, Val.stripLoans]
@@ -5644,7 +5646,7 @@ private theorem endMutBorrow_containsLoanMut_back {Ω Ω₁ Ω' : State} {h_loan
   · exact .inr ⟨B, by simpa [State.set] using hB, hc⟩
 
 private theorem endMutBorrow_nonAbs_same_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {Ω Ω₁ Ω' : State} {ρ : HLLCEnv} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
@@ -5657,9 +5659,9 @@ private theorem endMutBorrow_nonAbs_same_sound {hlc : HasLC} {GF : BundledGFunct
     (hsize : v.sizeof = τ.sizeof) (huniq : h_loan.UniqueAbsIn Ω) (hty : EqUpToRegions (stateValTy Ω v) τ)
     (hr_eq : h_loan.root = h_borrow.root) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-      HLLC.Iris.wp E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ := by
+        HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ := by
   have hdisj : h_loan.Disjoint h_borrow := by
     rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
     · exfalso; rcases Hole.ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
@@ -5747,7 +5749,9 @@ private theorem endMutBorrow_nonAbs_same_sound {hlc : HasLC} {GF : BundledGFunct
     let ρ' := ρ.set (identToHLLC id₀) hv_upd
     have hno_abs_loan : ∀ absId idx, h_loan.root ≠ HoleRoot.abs absId idx := fun a i h => by rw [hr_l] at h; cases h
     have hupd_val : holeUpdateVal? ρ h_loan hv_v = some (id₀, hv_upd) := holeUpdateVal?_eq_hllcValUpdate? hr_l hρ_rb hhv_l hvu_l_hv
-    have hwp_eq := wp_substMany_applyReorgEndMut_nonAbs (k := k) he_tr hno_abs_loan hu_expr hupd_val he_v_wp Φ
+    have hwp_eq : HLLC.Iris.wpM E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ =
+        HLLC.Iris.wpM E prog_hllc (k.substMany (ρ.set (identToHLLC id₀) hv_upd)) Φ :=
+      wp_substMany_applyReorgEndMut_nonAbs (k := k) he_tr hno_abs_loan hu_expr hupd_val he_v_wp Φ
     have hsym_ρ : ∀ σ, ρ.lookup? (symVar σ) = ρ'.lookup? (symVar σ) := fun σ => by
       simp [ρ', HLLCEnv.lookup?_set, (identToHLLC_ne_symVar _ _).symm]
     have hwf' := hwf.preserves_endMutBorrow (k := k) hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize
@@ -5835,7 +5839,7 @@ private theorem endMutBorrow_nonAbs_same_sound {hlc : HasLC} {GF : BundledGFunct
     · iexact Hwp
 
 private theorem endMutBorrow_nonAbs_diff_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {Ω Ω₁ Ω' : State} {ρ : HLLCEnv} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
@@ -5848,9 +5852,9 @@ private theorem endMutBorrow_nonAbs_diff_sound {hlc : HasLC} {GF : BundledGFunct
     (hsize : v.sizeof = τ.sizeof) (huniq : h_loan.UniqueAbsIn Ω) (hty : EqUpToRegions (stateValTy Ω v) τ)
     (hr_neq : h_loan.root ≠ h_borrow.root) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-      HLLC.Iris.wp E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ := by
+        HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ := by
   obtain ⟨hlook₁, _, _, hu', hz', hfind₁, hfind₂⟩ := reorg_endMutBorrow_loanShr hwf.wf.allUniqueAbs
     hwf.uniqueLoanShr hwf.loanShrClean hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ huniq
   have hns_bor : h_borrow.insideSharedValue = Bool.false := insideSharedValue_of_insideBorrowedValue_false hnotInBor
@@ -5930,7 +5934,9 @@ private theorem endMutBorrow_nonAbs_diff_sound {hlc : HasLC} {GF : BundledGFunct
         if (id' == id_l) = Bool.true then f_bor.add f_ctx_l else if (id' == id_b) = Bool.true then FracMap.empty.add f_ctx_b else fracsEnv id'
       have hno_abs_loan : ∀ absId idx, h_loan.root ≠ HoleRoot.abs absId idx := fun a i h => by rw [hr_l] at h; cases h
       have hupd_val : holeUpdateVal? ρ h_loan hv_v = some (id_l, hv_upd) := holeUpdateVal?_eq_hllcValUpdate? hr_l hρ_rl hhv_l hvu_l_hv
-      have hwp_eq := wp_substMany_applyReorgEndMut_nonAbs (k := k) he_tr hno_abs_loan hu_expr hupd_val he_v_wp Φ
+      have hwp_eq : HLLC.Iris.wpM E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ =
+          HLLC.Iris.wpM E prog_hllc (k.substMany (ρ.set (identToHLLC id_l) hv_upd)) Φ :=
+        wp_substMany_applyReorgEndMut_nonAbs (k := k) he_tr hno_abs_loan hu_expr hupd_val he_v_wp Φ
       have hsym_ρ : ∀ σ, ρ.lookup? (symVar σ) = ρ'.lookup? (symVar σ) := fun σ => by
         simp [ρ', HLLCEnv.lookup?_set, (identToHLLC_ne_symVar _ _).symm]
       have hwf' := hwf.preserves_endMutBorrow (k := k) hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ hsize
@@ -6033,7 +6039,7 @@ private theorem endMutBorrow_nonAbs_diff_sound {hlc : HasLC} {GF : BundledGFunct
       · iexact Hwp
 
 private theorem endMutBorrow_nonAbs_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {Ω Ω₁ Ω' : State} {ρ : HLLCEnv} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
@@ -6045,9 +6051,9 @@ private theorem endMutBorrow_nonAbs_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hupd₁ : Ω.update h_borrow (.bot (.refMut 0 v.ty)) = some Ω₁) (hupd₂ : Ω₁.update h_loan v = some Ω')
     (hsize : v.sizeof = τ.sizeof) (huniq : h_loan.UniqueAbsIn Ω) (hty : EqUpToRegions (stateValTy Ω v) τ) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-      HLLC.Iris.wp E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ := by
+        HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ := by
   by_cases hr_eq : h_loan.root = h_borrow.root
   · exact endMutBorrow_nonAbs_same_sound hsub hwf hloan hbor hnotInBor hnotInAbs hna_loan hvalid hupd₁ hupd₂ hsize huniq hty hr_eq
   · exact endMutBorrow_nonAbs_diff_sound hsub hwf hloan hbor hnotInBor hnotInAbs hna_loan hvalid hupd₁ hupd₂ hsize huniq hty hr_eq
@@ -6226,7 +6232,7 @@ private theorem absMutLoanInputs_append {hlc : HasLC} {GF : BundledGFunctors}
       · iintro ⟨⟨H0, H1⟩, H2⟩; iframe H0; iapply (ih hl).2; iframe H1 H2
 
 private theorem endMutBorrow_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {Ω Ω₁ Ω' : State} {ρ : HLLCEnv} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
@@ -6239,9 +6245,9 @@ private theorem endMutBorrow_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hsize : v.sizeof = τ.sizeof) (hplain : v.hasPlainTy τ = Bool.true)
     (huniq : h_loan.UniqueAbsIn Ω) (hty : EqUpToRegions (stateValTy Ω v) τ) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-      HLLC.Iris.wp E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ := by
+        HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ := by
   obtain ⟨hlook₁, _, _, hu', hz', hfind₁, hfind₂⟩ := reorg_endMutBorrow_loanShr hwf.wf.allUniqueAbs
     hwf.uniqueLoanShr hwf.loanShrClean hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ huniq
   have hns_bor : h_borrow.insideSharedValue = Bool.false := insideSharedValue_of_insideBorrowedValue_false hnotInBor
@@ -6274,8 +6280,11 @@ private theorem endMutBorrow_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
   obtain ⟨e_v, he_tr⟩ := holeToExprStateHLLC_ne_none_borrowMut hnotInAbs hbor
   let newClosure : HLLC.Val := .lam (tmpVar 0) ((mkReorgEndMutClosureBody absId A A' ℓ τ e_v).substMany (ρ.erase (tmpVar 0)))
   let ρ' := ρ.set (backVar absId) newClosure
-  have hwp_eq := wp_substMany_applyReorgEndMut_abs (E := E) (prog := prog_hllc) (ρ := ρ) (k := k)
-    he_tr hr_l hfind_A hloan hbor hupd₁ hupd₂ hfind_A' Φ
+  have hwp_eq : HLLC.Iris.wpM E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ =
+      HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ :=
+    wp_substMany_applyReorgEndMut_abs (MSpecs := HLLC.Iris.HasMagicSpecs.mspecs)
+      (E := E) (prog := prog_hllc) (ρ := ρ) (k := k)
+      he_tr hr_l hfind_A hloan hbor hupd₁ hupd₂ hfind_A' Φ
   iintro Hframe Hwp
   icases OwnStateFrameAt.destr $$ Hframe with
     ⟨%L, %S, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool,
@@ -6349,7 +6358,7 @@ private theorem endMutBorrow_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
     ihave Hinterp_u : (⌜∀ ℓ', (fracsOut A.absId ℓ').isSome = A.containsBorrowShrRes ℓ'⌝ ∗
         ∀ loanHVs, ⌜loanHVs.length = A.numLoansMut⌝ -∗
           ∃ retHVs, ⌜retHVs.length = A.numBorrowsMut ∧
-            ∀ (Ψ : HLLC.Iris.Post GF), HLLC.Iris.wp E prog_hllc
+            ∀ (Ψ : HLLC.Iris.Post GF), HLLC.Iris.wpM E prog_hllc
               ((HLLC.Expr.val oldClosure).app (HLLC.Expr.val (mkTupleVal loanHVs))) Ψ =
               iprop(|={E}=> Ψ (HLLC.Iris.RtVal.val (mkTupleVal retHVs)))⌝ ∗
           ∀ ls_in, ⌜ls_in.Nodup ∧ ∀ ℓ', (fracsReq A.absId ℓ').isSome = Bool.true → ℓ' ∈ ls_in⌝ -∗
@@ -6423,7 +6432,7 @@ private theorem endMutBorrow_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
         have hhead : lookupLoanVal fullTable (ℓ, eraseTySharp τ) = hv_v := by simp [lookupLoanVal, fullTable]
         simp only [fullHVs, hM_A, List.map_append, List.map_cons, List.map_nil, hm1, hm2, hhead]
       ihave Hret : (∃ retHVs, ⌜retHVs.length = A.numBorrowsMut ∧
-          ∀ (Ψ : HLLC.Iris.Post GF), HLLC.Iris.wp E prog_hllc
+          ∀ (Ψ : HLLC.Iris.Post GF), HLLC.Iris.wpM E prog_hllc
             ((HLLC.Expr.val oldClosure).app (HLLC.Expr.val (mkTupleVal fullHVs))) Ψ =
             iprop(|={E}=> Ψ (HLLC.Iris.RtVal.val (mkTupleVal retHVs)))⌝ ∗
           ∀ ls_in, ⌜ls_in.Nodup ∧ ∀ ℓ', (fracsReq A.absId ℓ').isSome = Bool.true → ℓ' ∈ ls_in⌝ -∗
@@ -6437,6 +6446,7 @@ private theorem endMutBorrow_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
       icases Hret with ⟨%retHVs, ⟨%hret_len, %hret_wp⟩, Hvs_out⟩
       iexists retHVs; isplitl []
       · ipureintro; refine ⟨hret_len.trans hA'_nb.symm, fun Ψ => ?_⟩
+        dsimp only [HLLC.Iris.wpM, newClosure]
         rw [wp_app_endMutClosure absId A A' ℓ τ (hAid ▸ hv_back) he_v_wp
           (hasVar_tmpVar_holeToExprStateHLLC_false he_tr) hrem Ψ]
         exact hret_wp Ψ
@@ -6564,7 +6574,7 @@ private theorem endMutBorrow_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
     · iexact Hwp
 
 theorem reorg_endMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {Ω Ω₁ Ω' : State} {ρ : HLLCEnv} {h_loan h_borrow : Hole} {ℓ : Loan} {τ : Ty} {v : Val}
@@ -6577,9 +6587,9 @@ theorem reorg_endMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hsize : v.sizeof = τ.sizeof) (hplain_abs : h_loan.insideAbs = Bool.true → v.hasPlainTy τ = Bool.true)
     (huniq : h_loan.UniqueAbsIn Ω) (hty : EqUpToRegions (stateValTy Ω v) τ) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-      HLLC.Iris.wp E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc ((applyReorgEndMut Ω h_loan h_borrow k).substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ := by
+        HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ := by
   cases hia : h_loan.insideAbs with
   | true =>
     exact endMutBorrow_abs_sound hsub hwf hloan hbor hnotInBor hnotInAbs hia hvalid hupd₁ hupd₂
@@ -6802,7 +6812,7 @@ private theorem OwnValLoanFrac.of_optShrTok {hlc : HasLC} {GF : BundledGFunctors
   iexists q, a_pl, u_pl, hv; iframe Hshr Haddr; ipureintro; exact ⟨rfl, hSℓ, rfl, rfl, rfl⟩
 
 private theorem OwnStateWith.insert_shr_borrow {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx}
     {uMap : Unnamed → Option LLBC.Unnamed} {bMap : Var → Option PL.BlockId}
     {fracsEnv loanFracsEnv : Ident → FracMap} {fracsAbsReq fracsAbsOut : AbsId → FracMap}
@@ -6948,7 +6958,7 @@ private theorem OwnStateWith.insert_shr_borrow {hlc : HasLC} {GF : BundledGFunct
   · iframe Habs Hbag'
 
 private theorem OwnStateWith.insert_mut_borrow_sym {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx}
     {uMap : Unnamed → Option LLBC.Unnamed} {bMap : Var → Option PL.BlockId}
     {fracsEnv loanFracsEnv : Ident → FracMap} {fracsAbsReq fracsAbsOut : AbsId → FracMap}
@@ -7050,7 +7060,7 @@ private theorem OwnStateWith.insert_mut_borrow_sym {hlc : HasLC} {GF : BundledGF
     iapply (OwnValLoanFrac.of_sym hρ_sym hpl)
 
 private theorem releaseAbsVals_insert_loop {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {bMap : Var → Option PL.BlockId}
     {fracsAbsReq fracsAbsOut : AbsId → FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
@@ -7288,7 +7298,7 @@ private theorem ReleaseAbsValsHLLC.containsLoan_mono
   · exact Or.inr ⟨B, (ReleaseAbsValsHLLC.abs_eq hrel).symm ▸ hB, hBs⟩
 
 private theorem OwnStateWith.weaken_L_ext {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {uMap : Unnamed → Option LLBC.Unnamed}
     {bMap : Var → Option PL.BlockId} {fracsEnv loanFracsEnv : Ident → FracMap}
     {fracsAbsReq fracsAbsOut : AbsId → FracMap} {f_pool qTargets : FracMap}
@@ -7305,7 +7315,7 @@ private theorem OwnStateWith.weaken_L_ext {hlc : HasLC} {GF : BundledGFunctors}
   iframe Henv Habs Hpool
 
 private theorem OwnStateWith.restore_L_ext {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {uMap : Unnamed → Option LLBC.Unnamed}
     {bMap : Var → Option PL.BlockId} {fracsEnv loanFracsEnv : Ident → FracMap}
     {fracsAbsReq fracsAbsOut : AbsId → FracMap} {f_pool qTargets : FracMap}
@@ -7324,7 +7334,7 @@ private theorem OwnStateWith.restore_L_ext {hlc : HasLC} {GF : BundledGFunctors}
   iframe Henv Habs Hpool
 
 theorem reorg_endAbstraction_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {m : SymMode}
     {Ω Ω' : State} {ρ : HLLCEnv} {A : RegionAbs}
@@ -7337,9 +7347,9 @@ theorem reorg_endAbstraction_sound {hlc : HasLC} {GF : BundledGFunctors}
     (huniq : Ω.UniqueAbsAt A.absId)
     (hk : ∀ j, k.hasVar (tmpVar j) = Bool.false) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-      HLLC.Iris.wp E prog_hllc ((applyReorgEndAbs A pairs k_shr).substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc ((applyReorgEndAbs A pairs k_shr).substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ := by
+        HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ := by
   have hmemA : A ∈ Ω.abs := List.mem_of_find?_eq_some hA
   obtain ⟨hnd_u_all, hnd_sym, hp_props, hq_props⟩ := ReleaseAbsValsHLLC.props hrel
   have hnd_u : (pairs.map Prod.fst).Nodup := (List.nodup_append.mp hnd_u_all).1
@@ -7372,7 +7382,7 @@ theorem reorg_endAbstraction_sound {hlc : HasLC} {GF : BundledGFunctors}
   ihave Hret : (∃ retHVs : List HLLC.Val,
       ⌜retHVs.length = A.numBorrowsMut ∧
         ∀ (Ψ : HLLC.Iris.Post GF),
-          HLLC.Iris.wp E prog_hllc ((HLLC.Expr.val v_back).app (HLLC.Expr.val (mkTupleVal []))) Ψ =
+          HLLC.Iris.wpM E prog_hllc ((HLLC.Expr.val v_back).app (HLLC.Expr.val (mkTupleVal []))) Ψ =
             iprop(|={E}=> Ψ (HLLC.Iris.RtVal.val (mkTupleVal retHVs)))⌝ ∗
       ∀ ls_in, ⌜ls_in.Nodup ∧ ∀ ℓ, (fracsReq A.absId ℓ).isSome = Bool.true → ℓ ∈ ls_in⌝ -∗
         absMutLoanInputs L (regionAbsLoanMutTys A) [] -∗
@@ -7491,10 +7501,11 @@ theorem reorg_endAbstraction_sound {hlc : HasLC} {GF : BundledGFunctors}
     obtain ⟨ρ_out, hbind_env, hsym_out, hunk_out, hmem_out⟩ := BindShrReleasesEnv.exists_of_eval hnd_shr_u
       fun q hq => let ⟨_, _, hv_s, _, hev⟩ := hshr_ev q hq; ⟨hv_s, hev⟩
     irevert Hwp
-    rw [wp_substMany_applyReorgEndAbs A pairs k_shr hback_look hnd_sym hlen_pairs
+    dsimp only [HLLC.Iris.wpM]
+    rw [wp_substMany_applyReorgEndAbs (MSpecs := HLLC.Iris.HasMagicSpecs.mspecs) A pairs k_shr hback_look hnd_sym hlen_pairs
       (fun j _ => BindShrReleasesHLLC.hasVar_tmpVar_false hshr (hk j))
       (fun Ψ => by simpa [mkTupleVal] using hback_wp Ψ) Φ]
-    rw [wp_substMany_bindShrReleasesHLLC hshr hbind_env
+    rw [wp_substMany_bindShrReleasesHLLC (MSpecs := HLLC.Iris.HasMagicSpecs.mspecs) hshr hbind_env
       (fun u ℓ τ hm => let ⟨_, _, hv_s, _, hev⟩ := hshr_ev (u, ℓ, τ) hm; ⟨hv_s, hev⟩) Φ]
     iintro Hwp
     have hnoTmp_out : ρ_out.NoTmpVars := fun j =>
@@ -8201,7 +8212,7 @@ private theorem endShrLoan_L_ext {Ω Ω' : State} {h : Hole} {ℓ ℓ' : Loan} {
   exact ⟨hcl', fun hc => hncs ((hfacts.containsLoanShrNe ℓ' hne).mp hc), hncm', heq⟩
 
 private theorem endSharedLoan_finish {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {uMap : Unnamed → Option LLBC.Unnamed}
     {bMap : Var → Option PL.BlockId} {fracsEnv loanFracsEnv loanFracsEnv' : Ident → FracMap}
     {fracsReq' fracsOut : AbsId → FracMap} {f_pool qTargets : FracMap} {ls_pool : List Loan}
@@ -8331,7 +8342,7 @@ private theorem list_any_set_eq {α : Type _} (p : α → Bool) :
   | hd :: tl, i + 1, _, _, h, hp => by simp [List.set_cons_succ, list_any_set_eq p tl i h hp]
 
 private theorem endSharedLoan_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     {Ω Ω' : State} {ρ : HLLCEnv} {h : Hole} {ℓ : Loan} {v : Val}
@@ -8442,7 +8453,7 @@ private theorem endSharedLoan_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
   iframe Hinv Henv Habs' Hpool'
 
 private theorem endSharedLoan_env_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
@@ -8599,7 +8610,7 @@ private theorem endSharedLoan_env_sound {hlc : HasLC} {GF : BundledGFunctors}
     and nested shared loans uniformly in variables (`insideAbs = false`) and region abstractions
     (`insideAbs = true`). -/
 theorem reorg_endSharedLoan_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
@@ -8620,7 +8631,7 @@ end ReorgConstructors
 section ReorgCombinator
 
 theorem reorgHLLCM_sound_with_endShr {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
@@ -8629,16 +8640,16 @@ theorem reorgHLLCM_sound_with_endShr {hlc : HasLC} {GF : BundledGFunctors}
       ReorgWF Ω ρ → Ω.lookup h = some (.loanShr ℓ v) → ¬Ω.containsBorrowShrRes ℓ →
       Ω.update h v = some Ω' → (h.insideAbs = Bool.true → Ω'.FreshLoan ℓ) → h.UniqueAbsIn Ω →
       ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-        HLLC.Iris.wp E prog_hllc ((applyReorgEndShrLoan Ω h k).substMany ρ) Φ ={E}=∗
+        HLLC.Iris.wpM E prog_hllc ((applyReorgEndShrLoan Ω h k).substMany ρ) Φ ={E}=∗
         ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-          HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ)
+          HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ)
     {m : SymMode} {Ω Ω' : State} {ρ : HLLCEnv} {k e : HLLC.Expr} {Φ : HLLC.Iris.Post GF}
     (hwf : ReorgWF Ω ρ) (hk : ∀ j, k.hasVar (tmpVar j) = Bool.false)
     (hreorg : ReorgHLLCM m Ω Ω' k e) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-      HLLC.Iris.wp E prog_hllc (e.substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc (e.substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ := by
+        HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ := by
   induction hreorg generalizing ρ with
   | none =>
     iintro Hst Hwp; imodintro; iexists ρ; isplitl []; · ipureintro; exact hwf
@@ -8647,7 +8658,7 @@ theorem reorgHLLCM_sound_with_endShr {hlc : HasLC} {GF : BundledGFunctors}
     iintro Hst Hwp
     have he₁ := ReorgHLLCM.hasVar_tmpVar_false h₂ hk
     ihave Hmid : (|={E}=> ∃ ρ₁, ⌜ReorgWF Ω₁ ρ₁⌝ ∗ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω₁ ρ₁ ∗
-        HLLC.Iris.wp E prog_hllc (e₁.substMany ρ₁) Φ) $$ [Hst Hwp]
+        HLLC.Iris.wpM E prog_hllc (e₁.substMany ρ₁) Φ) $$ [Hst Hwp]
     · iapply (ih₁ hwf he₁) $$ Hst; iexact Hwp
     imod Hmid with ⟨%ρ₁, %hwf₁, Hst₁, Hwp₁⟩
     iapply (ih₂ hwf₁ hk) $$ Hst₁; iexact Hwp₁
@@ -8681,7 +8692,7 @@ theorem reorgHLLCM_sound_with_endShr {hlc : HasLC} {GF : BundledGFunctors}
 
 /-- Unconditional Option A soundness of `ReorgHLLCM` (`0` hooks!). -/
 theorem reorgHLLCM_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx}
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
@@ -8689,9 +8700,9 @@ theorem reorgHLLCM_sound {hlc : HasLC} {GF : BundledGFunctors}
     (hwf : ReorgWF Ω ρ) (hk : ∀ j, k.hasVar (tmpVar j) = Bool.false)
     (hreorg : ReorgHLLCM m Ω Ω' k e) :
     ⊢ OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ -∗
-      HLLC.Iris.wp E prog_hllc (e.substMany ρ) Φ ={E}=∗
+      HLLC.Iris.wpM E prog_hllc (e.substMany ρ) Φ ={E}=∗
       ∃ ρ', ⌜ReorgWF Ω' ρ'⌝ ∗ OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω' ρ' ∗
-        HLLC.Iris.wp E prog_hllc (k.substMany ρ') Φ :=
+        HLLC.Iris.wpM E prog_hllc (k.substMany ρ') Φ :=
   reorgHLLCM_sound_with_endShr hsub
     (fun hwf₀ hlook hnoBor hupd _ huniq => by
       dsimp only [applyReorgEndShrLoan]

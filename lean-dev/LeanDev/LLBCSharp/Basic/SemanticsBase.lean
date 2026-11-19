@@ -2,7 +2,7 @@
   Static/Symbolic Sub-Judgments and Pure-`State` Helpers for LLBC, LLBC+, and LLBC#:
   - Copy (`CopyVal`), Operand (`EvalOp`), and Rvalue (`EvalRval`) Evaluation
   - `MatchBranch`, Signature Projections (`ProjInput`, `ProjOutput`, `InitExtern`, `InstSig`), `EvalArgs`
-  - Decidable State/Branch Equality, Freshness & Hole Helpers, `InitSym`, `FinalSym`, `FunBorrowSpec`
+  - Decidable State/Branch Equality, Freshness & Hole Helpers, `InitSym`, `FinalSym`
 -/
 import LeanDev.LLBCSharp.Basic.RefinementBase
 
@@ -1039,14 +1039,5 @@ inductive FinalSym (fd : FunDecl) (absIds : List AbsId) (A_ext : RegionVar → L
       (hA_sig : A_sig = (absIds.zip fd.regions).map (fun (id, ρ) =>
         { absId := id, regions := [ρ], vals := A_out_ret ρ ++ A_ext ρ })) :
       FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
-
-/-- Initial, branch post-state, and target final symbolic states `(Ω₀#, Ω#, Ω₁#)` for borrow-checking
-    a returning branch of function `fd` (`Init` and `Final` in Figures 10 & 44 of arXiv:2404.02680). -/
-inductive FunBorrowSpec (fd : FunDecl) : State → State → State → Prop where
-  | mk {absIds : List AbsId} {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ Ω' Ω₁ : State}
-      (hinit : InitSym fd absIds A_ext paramVals Ω₀)
-      (hfinal : FinalSym fd absIds A_ext Ω₀ Ω' Ω₁) :
-      FunBorrowSpec fd Ω₀ Ω' Ω₁
-
 
 end LeanDev.LLBCSharp

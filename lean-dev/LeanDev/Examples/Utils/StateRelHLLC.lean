@@ -504,7 +504,7 @@ def clearVarStepHLLC? (Ω : State) (x : Var) (τ : Ty) : Option (State × ContT)
       if decide (EqUpToRegions τ' τ) then some (Ω.set (.var x) (.bot τ), fun k => k) else none
     | _ =>
       let Ω₁ := Ω.set (.var x) (.bot τ)
-      let u := Ω₁.nextUnnamed
+      withNat Ω₁.nextUnnamed fun u =>
       if !v.hasOuterLoan && v.hasNoLoansOrBorrows && decide (v.sizeof = τ.sizeof) &&
          (Ω₁ (.unnamed u)).isNone && decide (EqUpToRegions (stateValTy Ω v) τ) then
         (holeOrValToExprHLLC? Ω (.id (.var x)) v).map (fun e_v => (Ω₁, fun k => .letIn (anonVar u) e_v k))
@@ -613,7 +613,7 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
     | some (.borrowMut ℓ₀ v) =>
       match Ω.update h (.borrowMut ℓ_new v) with
       | some Ω₁ =>
-        let u := Ω₁.nextUnnamed
+        withNat Ω₁.nextUnnamed fun u =>
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            decide (h.UniqueAbsIn Ω) && !h.insideSharedValue && !h.insideAbs then
           (holeOrValToExprHLLC? Ω h v).map (fun e_v =>
@@ -628,7 +628,7 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
     | some (.loanMut ℓ₀ τ) =>
       match Ω.update h (.loanMut ℓ_new τ) with
       | some Ω₁ =>
-        let u := Ω₁.nextUnnamed
+        withNat Ω₁.nextUnnamed fun u =>
         if !Ω.hasLoan ℓ_new && (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr then
           (holeOrValToExprHLLC? Ω h (.loanMut ℓ₀ τ)).map (fun e_v =>
@@ -644,7 +644,7 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
     | some v =>
       match Ω.update h (.loanMut ℓ_new v.ty) with
       | some Ω₁ =>
-        let u := Ω₁.nextUnnamed
+        withNat Ω₁.nextUnnamed fun u =>
         if v.hasNoLoansOrBorrows && v.hasNoBorrowsOrBot && !Ω.hasLoan ℓ_new &&
            (Ω₁ (.unnamed u)).isNone && !Ω₁.hasAbsId absId &&
            !h.insideSharedValue && !h.insideAbs && h.hasLLBCAddr then
@@ -724,15 +724,73 @@ def runStateRelStepHLLC? (Ω : State) : StateRelStep → Option (State × ContT)
     | none => none
   | .pushEmptyAbs absId regions =>
     if !Ω.hasAbsId absId then
-      let u := Ω.nextUnnamed
+      withNat Ω.nextUnnamed fun u =>
       some (Ω.pushAbs { absId := absId, regions := regions, vals := [] },
         fun k => .letIn (anonVar u) (.val (.lit .unit)) (unitBackCont absId 0 k))
     else none
+  | .reborrowSharedLoan h_loan ℓ₁ v_keep v_fresh rewHoles splits absId regions =>
+    let splitPairs := splits.map (fun (a, b, _) => (a, b))
+    match Ω.lookup h_loan with
+    | some (.loanShr ℓ₀ v) =>
+      if checkSharedReborrowVal Ω v v_keep v_fresh splitPairs &&
+         !Ω.hasLoan ℓ₁ && !Ω.hasAbsId absId &&
+         v.allLoansShr.Nodup && checkUniqInnerShr Ω h_loan v &&
+         decide (h_loan.UniqueAbsIn Ω) &&
+         splitPairs.all (fun p => !Ω.hasLoan p.2) &&
+         splitPairs.all (fun p => p.2 != ℓ₁) &&
+         (splitPairs.map Prod.snd).Nodup then
+        match Ω.update h_loan (.loanShr ℓ₁ v_fresh) with
+        | some Ω₁ =>
+          if !Ω₁.hasLoanShr ℓ₀ then
+            match runRewriteBorrowShrRes? ℓ₀ ℓ₁ Ω₁ rewHoles with
+            | some Ω₂ =>
+              if rewHoles.isEmpty || Ω₂.hasBorrowShrRes ℓ₀ || !Ω₂.hasLoan ℓ₀ then
+                match runRewriteBorrowShrList? Ω₂ splits with
+                | some Ω₃ =>
+                  (holeOrValToExprHLLC? Ω h_loan v).map fun e_v =>
+                    (Ω₃.pushAbs
+                      { absId := absId, regions := regions
+                        vals := [.borrowShr ℓ₁ v_fresh.ty, .loanShr ℓ₀ v_keep] },
+                     fun k => bindValSyms v_fresh e_v (unitBackCont absId 0 k))
+                | none => none
+              else none
+            | none => none
+          else none
+        | none => none
+      else none
+    | _ => none
+  | .reborrowSharedBorrow h_loan ℓ₁ v_keep v_fresh rewHoles splits absId regions =>
+    let splitPairs := splits.map (fun (a, b, _) => (a, b))
+    match Ω.lookup h_loan with
+    | some (.loanShr ℓ₀ v) =>
+      if checkSharedReborrowVal Ω v v_keep v_fresh splitPairs &&
+         !Ω.hasLoan ℓ₁ && !Ω.hasAbsId absId &&
+         v.allLoansShr.Nodup && checkUniqInnerShr Ω h_loan v &&
+         decide (h_loan.UniqueAbsIn Ω) &&
+         splitPairs.all (fun p => !Ω.hasLoan p.2) &&
+         splitPairs.all (fun p => p.2 != ℓ₁) &&
+         (splitPairs.map Prod.snd).Nodup then
+        match Ω.update h_loan (.loanShr ℓ₀ v_keep) with
+        | some Ω₁ =>
+          match runRewriteBorrowShr? ℓ₀ ℓ₁ Ω₁ rewHoles with
+          | some Ω₂ =>
+            match runRewriteBorrowShrList? Ω₂ splits with
+            | some Ω_r =>
+              (holeOrValToExprHLLC? Ω h_loan v).map fun e_v =>
+                (Ω_r.pushAbs
+                  { absId := absId, regions := regions
+                    vals := [.borrowShr ℓ₀ v_keep.ty, .loanShr ℓ₁ v_fresh] },
+                 fun k => bindValSyms v_fresh e_v (unitBackCont absId 0 k))
+            | none => none
+          | none => none
+        | none => none
+      else none
+    | _ => none
   | step => (runStateRelStep? Ω step).map (fun Ω' => (Ω', fun k => k))
 
 theorem stateRelHLLC_of_clearVarStepHLLC? {Ω Ω' : State} {x : Var} {τ : Ty} {K : ContT}
     (h : clearVarStepHLLC? Ω x τ = some (Ω', K)) (k : HLLC.Expr) : StateRelHLLC Ω Ω' k (K k) := by
-  simp only [clearVarStepHLLC?] at h
+  simp only [clearVarStepHLLC?, withNat_eq] at h
   split at h <;> try contradiction
   rename_i v hlook
   split at h
@@ -829,6 +887,211 @@ private theorem noUncancMut_of_loansMut_any_false {A₀ A₁ A : RegionAbs}
   cases hA : A.containsLoanMut ℓ
   · rfl
   · simp [h₁, hA] at hf
+
+theorem State.containsBorrowShrRes_of_hasBorrowShrRes_true {Ω : State} {ℓ : Loan}
+    (h : Ω.hasBorrowShrRes ℓ = Bool.true) : Ω.containsBorrowShrRes ℓ := by
+  simp only [State.hasBorrowShrRes, Bool.or_eq_true, List.any_eq_true] at h
+  rcases h with ⟨⟨id, v⟩, hmem, hb⟩ | ⟨A, hA, hb⟩
+  · have hget : Ω id = some v :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mp hmem
+    exact Or.inl ⟨id, v, hget, hb⟩
+  · exact Or.inr ⟨A, hA, hb⟩
+
+private theorem sharedReborrowVal_of_asSym {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
+    (h : (match v_f, splits with
+          | .sym σ τ, [] =>
+            v == v_k && v.isPlainVal && !Ω.hasSym σ &&
+            decide (v.sizeof = τ.sizeof) && decide (v.ty = τ)
+          | _, _ => Bool.false) = Bool.true) :
+    SharedReborrowVal Ω v v_k v_f splits := by
+  cases v_f <;> cases splits <;> try contradiction
+  rename_i σ τ
+  simp only [Bool.and_eq_true, beq_iff_eq, Bool.not_eq_true', decide_eq_true_eq] at h
+  rcases h with ⟨⟨⟨⟨rfl, hp⟩, hf⟩, hsz⟩, hty⟩
+  exact .sym hp (State.freshSym_of_hasSym_false hf) hsz hty
+
+/-- Soundness of `checkSharedReborrowVal` against `SharedReborrowVal`. -/
+theorem sharedReborrowVal_of_checkSharedReborrowVal {Ω : State} {v v_k v_f : Val}
+    {splits : List (Loan × Loan)}
+    (h : checkSharedReborrowVal Ω v v_k v_f splits = Bool.true) :
+    SharedReborrowVal Ω v v_k v_f splits := by
+  induction v generalizing v_k v_f splits with
+  | lit l =>
+    unfold checkSharedReborrowVal at h
+    simp only [Bool.or_eq_true] at h
+    rcases h with hsym | hrest
+    · exact sharedReborrowVal_of_asSym hsym
+    · cases v_k <;> cases v_f <;> cases splits <;> try contradiction
+      simp only [Bool.and_eq_true, beq_iff_eq] at hrest
+      rcases hrest with ⟨rfl, rfl⟩
+      exact .lit l
+  | borrowShr ℓ τ =>
+    unfold checkSharedReborrowVal at h
+    simp only [Bool.or_eq_true] at h
+    rcases h with hsym | hrest
+    · exact sharedReborrowVal_of_asSym hsym
+    · cases v_k <;> cases v_f <;> cases splits <;> try contradiction
+      simp only [Bool.and_eq_true, beq_iff_eq] at hrest
+      rcases hrest with ⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩
+      exact .borrowShr ℓ τ
+  | bot _ | loanMut _ _ | borrowMut _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+    unfold checkSharedReborrowVal at h
+    simp only [Bool.or_eq_true] at h
+    rcases h with hsym | hrest
+    · exact sharedReborrowVal_of_asSym hsym
+    · simp at hrest
+  | left u τ ih =>
+    unfold checkSharedReborrowVal at h
+    simp only [Bool.or_eq_true] at h
+    rcases h with hsym | hrest
+    · exact sharedReborrowVal_of_asSym hsym
+    · cases v_k <;> cases v_f <;> try contradiction
+      rename_i u_k τ_k u_f τ_f
+      simp only [Bool.and_eq_true, beq_iff_eq] at hrest
+      rcases hrest with ⟨⟨rfl, rfl⟩, hinner⟩
+      exact .left τ (ih hinner)
+  | right u τ ih =>
+    unfold checkSharedReborrowVal at h
+    simp only [Bool.or_eq_true] at h
+    rcases h with hsym | hrest
+    · exact sharedReborrowVal_of_asSym hsym
+    · cases v_k <;> cases v_f <;> try contradiction
+      rename_i u_k τ_k u_f τ_f
+      simp only [Bool.and_eq_true, beq_iff_eq] at hrest
+      rcases hrest with ⟨⟨rfl, rfl⟩, hinner⟩
+      exact .right τ (ih hinner)
+  | pair a b iha ihb =>
+    unfold checkSharedReborrowVal at h
+    simp only [Bool.or_eq_true] at h
+    rcases h with hsym | hrest
+    · exact sharedReborrowVal_of_asSym hsym
+    · cases v_k <;> cases v_f <;> try contradiction
+      rename_i a_k b_k a_f b_f
+      simp only [Bool.and_eq_true, List.any_eq_true] at hrest
+      rcases hrest with ⟨hdisj, k, _, hk⟩
+      rw [← List.take_append_drop k splits]
+      refine .pair (iha hk.1) (ihb hk.2) fun σ => ?_
+      cases ha : a_f.containsSym σ with
+      | false => exact Or.inl rfl
+      | true => exact Or.inr (Val.containsSym_false_of_disjointSym hdisj ha)
+  | loanShr ℓ u ih =>
+    unfold checkSharedReborrowVal at h
+    simp only [Bool.or_eq_true] at h
+    rcases h with hsym | ((hkeep | hfresh) | hsplit)
+    · exact sharedReborrowVal_of_asSym hsym
+    · cases v_k <;> try contradiction
+      rename_i ℓ_k u_k
+      simp only [Bool.and_eq_true, beq_iff_eq] at hkeep
+      rcases hkeep with ⟨rfl, hinner⟩
+      exact .loanShr_keep (ih hinner)
+    · cases v_f <;> try contradiction
+      rename_i ℓ_f u_f
+      simp only [Bool.and_eq_true, beq_iff_eq] at hfresh
+      rcases hfresh with ⟨rfl, hinner⟩
+      exact .loanShr_fresh (ih hinner)
+    · cases v_k <;> cases v_f <;> cases splits <;> try contradiction
+      rename_i ℓ_k u_k ℓ_f u_f hd rest
+      rcases hd with ⟨ℓ_a, ℓ_r⟩
+      simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq] at hsplit
+      rcases hsplit with ⟨(⟨⟨rfl, rfl⟩, rfl⟩ | ⟨⟨rfl, rfl⟩, rfl⟩), hinner⟩
+      · exact .loanShr_split_keep (ih hinner)
+      · exact .loanShr_split_fresh (ih hinner)
+
+private theorem rewriteBorrowShrRes_of_runRewriteBorrowShrRes?_aux {ℓ₀ ℓ₁ : Loan}
+    {hs : List Hole} {Ω₀ Ω Ω' : State}
+    (hprev : RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₀ Ω)
+    (hrun : runRewriteBorrowShrRes? ℓ₀ ℓ₁ Ω hs = some Ω') :
+    RewriteBorrowShrRes ℓ₀ ℓ₁ Ω₀ Ω' := by
+  induction hs generalizing Ω with
+  | nil =>
+    simp only [runRewriteBorrowShrRes?, Option.some.injEq] at hrun
+    subst hrun; exact hprev
+  | cons hd tl ih =>
+    simp only [runRewriteBorrowShrRes?] at hrun
+    split at hrun <;> try contradiction
+    · rename_i ℓ' τ hlook
+      split at hrun <;> try contradiction
+      rename_i hcond
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
+      rcases hcond with ⟨rfl, huniq⟩
+      split at hrun <;> try contradiction
+      rename_i Ω₁ hupd
+      exact ih (.stepShr hprev hlook hupd huniq) hrun
+    · rename_i ℓ' τ hlook
+      split at hrun <;> try contradiction
+      rename_i hcond
+      simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
+      rcases hcond with ⟨rfl, huniq⟩
+      split at hrun <;> try contradiction
+      rename_i Ω₁ hupd
+      exact ih (.stepRes hprev hlook hupd huniq) hrun
+
+/-- Soundness of `runRewriteBorrowShrRes?` against `RewriteBorrowShrRes`. -/
+theorem rewriteBorrowShrRes_of_runRewriteBorrowShrRes? {ℓ₀ ℓ₁ : Loan} {hs : List Hole}
+    {Ω Ω' : State} (hrun : runRewriteBorrowShrRes? ℓ₀ ℓ₁ Ω hs = some Ω') :
+    RewriteBorrowShrRes ℓ₀ ℓ₁ Ω Ω' :=
+  rewriteBorrowShrRes_of_runRewriteBorrowShrRes?_aux (.refl Ω) hrun
+
+private theorem rewriteBorrowShr_of_runRewriteBorrowShr?_aux {ℓ₀ ℓ₁ : Loan}
+    {hs : List Hole} {Ω₀ Ω Ω' : State}
+    (hprev : RewriteBorrowShr ℓ₀ ℓ₁ Ω₀ Ω)
+    (hrun : runRewriteBorrowShr? ℓ₀ ℓ₁ Ω hs = some Ω') :
+    RewriteBorrowShr ℓ₀ ℓ₁ Ω₀ Ω' := by
+  induction hs generalizing Ω with
+  | nil =>
+    simp only [runRewriteBorrowShr?, Option.some.injEq] at hrun
+    subst hrun; exact hprev
+  | cons hd tl ih =>
+    simp only [runRewriteBorrowShr?] at hrun
+    split at hrun <;> try contradiction
+    rename_i ℓ' τ hlook
+    split at hrun <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
+    rcases hcond with ⟨rfl, huniq⟩
+    split at hrun <;> try contradiction
+    rename_i Ω₁ hupd
+    exact ih (.step hprev hlook hupd huniq) hrun
+
+/-- Soundness of `runRewriteBorrowShr?` against `RewriteBorrowShr`. -/
+theorem rewriteBorrowShr_of_runRewriteBorrowShr? {ℓ₀ ℓ₁ : Loan} {hs : List Hole}
+    {Ω Ω' : State} (hrun : runRewriteBorrowShr? ℓ₀ ℓ₁ Ω hs = some Ω') :
+    RewriteBorrowShr ℓ₀ ℓ₁ Ω Ω' :=
+  rewriteBorrowShr_of_runRewriteBorrowShr?_aux (.refl Ω) hrun
+
+/-- Soundness of `runRewriteBorrowShrList?` against `RewriteBorrowShrList`. -/
+theorem rewriteBorrowShrList_of_runRewriteBorrowShrList?
+    {splits : List (Loan × Loan × List Hole)} {Ω Ω' : State}
+    (hrun : runRewriteBorrowShrList? Ω splits = some Ω') :
+    RewriteBorrowShrList (splits.map (fun (a, b, _) => (a, b))) Ω Ω' := by
+  induction splits generalizing Ω with
+  | nil =>
+    simp only [runRewriteBorrowShrList?, Option.some.injEq] at hrun
+    subst hrun; exact .nil Ω
+  | cons hd tl ih =>
+    rcases hd with ⟨ℓ₀, ℓ₁, hs⟩
+    simp only [runRewriteBorrowShrList?] at hrun
+    split at hrun <;> try contradiction
+    rename_i Ω₁ h₁
+    exact .cons (rewriteBorrowShr_of_runRewriteBorrowShr? h₁) (ih hrun)
+
+/-- Soundness of `checkUniqInnerShr`. -/
+theorem uniqInner_of_checkUniqInnerShr {Ω : State} {h_loan : Hole} {v : Val}
+    (h : checkUniqInnerShr Ω h_loan v = Bool.true) :
+    ∀ Ω_c, Ω.update h_loan (.lit .unit) = some Ω_c →
+      ∀ ℓ' ∈ v.allLoansShr,
+        ¬ Ω_c.containsLoanShr ℓ' ∧ ¬ Ω_c.containsLoanMut ℓ' ∧ ¬ Ω_c.containsBorrowMut ℓ' := by
+  intro Ω_c hupd ℓ' hmem
+  unfold checkUniqInnerShr at h
+  simp only [Bool.or_eq_true] at h
+  rcases h with hemp | hrest
+  · rw [List.isEmpty_iff.mp hemp] at hmem; cases hmem
+  · rw [hupd] at hrest
+    simp only [List.all_eq_true, Bool.and_eq_true, Bool.not_eq_true'] at hrest
+    obtain ⟨⟨h₁, h₂⟩, h₃⟩ := hrest ℓ' hmem
+    exact ⟨State.not_containsLoanShr_of_hasLoanShr_false h₁,
+      State.not_containsLoanMut_of_hasLoanMut_false h₂,
+      State.not_containsBorrowMut_of_hasBorrowMut_false h₃⟩
 
 /-- Soundness of `runStateRelStepHLLC?` against `StateRelHLLC`. -/
 theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelStep} {K : ContT}
@@ -961,7 +1224,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
     exact .toAbs hlook htoAbs htoAbs.nodup_absId
       (by intro A hA; simp at hA; subst hA; exact State.freshAbsId_of_hasAbsId_false hfreshAbs)
   | reborrowMutBorAbs h_hole ℓ_new absId regions =>
-    simp only [runStateRelStepHLLC?] at h
+    simp only [runStateRelStepHLLC?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i ℓ₀ v hlook
     split at h <;> try contradiction
@@ -980,7 +1243,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
       (holeOrValToExprHLLC_of_holeOrValToExprHLLC? he_v) v.sizeof_ty.symm huniq
       (eqUpToRegions_stateValTy_of_ty_eq Ω rfl) hnotInShr hnotInAbs
   | reborrowMutLoanAbs h_hole ℓ_new absId regions =>
-    simp only [runStateRelStepHLLC?] at h
+    simp only [runStateRelStepHLLC?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i ℓ₀ τ hlook
     split at h <;> try contradiction
@@ -998,7 +1261,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
       (State.freshAbsId_of_hasAbsId_false hfreshAbs)
       (holeOrValToExprHLLC_of_holeOrValToExprHLLC? he_v) hnotInShr hnotInAbs hhasAddr
   | freshMutLoanAbs h_hole ℓ_new absId regions =>
-    simp only [runStateRelStepHLLC?] at h
+    simp only [runStateRelStepHLLC?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i v hlook
     split at h <;> try contradiction
@@ -1215,7 +1478,7 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
     injection h₁ with hEq; subst hEq
     exact .clearAbs hA hempty huniq
   | pushEmptyAbs absId regions =>
-    simp only [runStateRelStepHLLC?] at h
+    simp only [runStateRelStepHLLC?, withNat_eq] at h
     split at h <;> try contradiction
     rename_i hf; simp only [Bool.not_eq_true'] at hf
     injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
@@ -1232,6 +1495,95 @@ theorem stateRelHLLC_of_runStateRelStepHLLC? {Ω Ω' : State} {step : StateRelSt
     rw [State.substLoanFast_eq_substLoan]
     exact .substLoan (State.freshLoan_of_hasLoan_false hcond.1)
       (State.validSubstLoan_of_validSubstLoanBool hcond.2)
+  | freshSharedLoan h_hole ℓ =>
+    simp only [runStateRelStepHLLC?, runStateRelStep?, Option.map_eq_some_iff] at h
+    obtain ⟨Ω₁, h₁, hEq⟩ := h
+    injection hEq with hΩ hK; subst hΩ; subst hK
+    split at h₁ <;> try contradiction
+    rename_i v hlook
+    split at h₁ <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨hnotLoan, hfresh⟩, huniq⟩, hnotStep⟩, hcan⟩, hnotShr⟩, hnotAbs⟩, haddr⟩
+    refine .freshSharedLoan hlook (State.freshLoan_of_hasLoan_false hfresh) h₁ ?_ huniq ?_ hcan hnotShr hnotAbs haddr
+    · intro ℓ₀ w hEq; subst hEq; simp [Val.isLoanShr] at hnotLoan
+    · intro h' hEq; subst hEq; simp [Hole.isStepLoanShr] at hnotStep
+  | reborrowSharedLoan h_loan ℓ₁ v_keep v_fresh rewHoles splits absId regions =>
+    simp only [runStateRelStepHLLC?] at h
+    split at h <;> try contradiction
+    rename_i ℓ₀ v hlook
+    split at h <;> try contradiction
+    rename_i hcond₁
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond₁
+    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨hpart, hfreshLoan⟩, hfreshAbs⟩, hnodupInner⟩, huniqInner⟩, huniq⟩, hfreshSplits⟩, hneSplits⟩, hnodupSplits⟩
+    split at h <;> try contradiction
+    rename_i Ω₁ hupd
+    split at h <;> try contradiction
+    rename_i hnoLoanShr
+    simp only [Bool.not_eq_true'] at hnoLoanShr
+    split at h <;> try contradiction
+    rename_i Ω₂ hrew
+    split at h <;> try contradiction
+    rename_i hnoMut
+    split at h <;> try contradiction
+    rename_i Ω₃ hrewSplits
+    simp only [Option.map_eq_some_iff] at h
+    obtain ⟨e_v, he_v, hEq⟩ := h
+    injection hEq with hΩ hK; subst hΩ; subst hK
+    have hnoMut' : Ω₁ = Ω₂ ∨ (¬ Ω₂.containsBorrowShrRes ℓ₀ → Ω₂.FreshLoan ℓ₀) := by
+      simp only [Bool.or_eq_true, List.isEmpty_iff, Bool.not_eq_true'] at hnoMut
+      rcases hnoMut with (rfl | hhasBor) | hnoLoan
+      · simp [runRewriteBorrowShrRes?] at hrew; exact Or.inl hrew
+      · exact Or.inr fun hcon => False.elim (hcon (State.containsBorrowShrRes_of_hasBorrowShrRes_true hhasBor))
+      · exact Or.inr fun _ => State.freshLoan_of_hasLoan_false hnoLoan
+    have hfreshSplits' : ∀ p ∈ splits.map (fun (a, b, _) => (a, b)), Ω.FreshLoan p.2 := by
+      intro p hp
+      have hf := List.all_eq_true.mp hfreshSplits p hp
+      simp only [Bool.not_eq_true'] at hf
+      exact State.freshLoan_of_hasLoan_false hf
+    have hneSplits' : ∀ p ∈ splits.map (fun (a, b, _) => (a, b)), p.2 ≠ ℓ₁ := by
+      intro p hp
+      exact bne_iff_ne.mp (List.all_eq_true.mp hneSplits p hp)
+    exact .reborrowSharedLoan hlook (sharedReborrowVal_of_checkSharedReborrowVal hpart)
+      (State.freshLoan_of_hasLoan_false hfreshLoan)
+      (State.freshAbsId_of_hasAbsId_false hfreshAbs)
+      hupd (State.not_containsLoanShr_of_hasLoanShr_false hnoLoanShr)
+      (rewriteBorrowShrRes_of_runRewriteBorrowShrRes? hrew)
+      (holeOrValToExprHLLC_of_holeOrValToExprHLLC? he_v)
+      hnoMut' hnodupInner (uniqInner_of_checkUniqInnerShr huniqInner) huniq
+      hfreshSplits' hneSplits' hnodupSplits (rewriteBorrowShrList_of_runRewriteBorrowShrList? hrewSplits)
+  | reborrowSharedBorrow h_loan ℓ₁ v_keep v_fresh rewHoles splits absId regions =>
+    simp only [runStateRelStepHLLC?] at h
+    split at h <;> try contradiction
+    rename_i ℓ₀ v hlook
+    split at h <;> try contradiction
+    rename_i hcond₁
+    simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond₁
+    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨hpart, hfreshLoan⟩, hfreshAbs⟩, hnodupInner⟩, huniqInner⟩, huniq⟩, hfreshSplits⟩, hneSplits⟩, hnodupSplits⟩
+    split at h <;> try contradiction
+    rename_i Ω₁ hupd
+    split at h <;> try contradiction
+    rename_i Ω₂ hrew
+    split at h <;> try contradiction
+    rename_i Ω_r hrewSplits
+    simp only [Option.map_eq_some_iff] at h
+    obtain ⟨e_v, he_v, hEq⟩ := h
+    injection hEq with hΩ hK; subst hΩ; subst hK
+    have hfreshSplits' : ∀ p ∈ splits.map (fun (a, b, _) => (a, b)), Ω.FreshLoan p.2 := by
+      intro p hp
+      have hf := List.all_eq_true.mp hfreshSplits p hp
+      simp only [Bool.not_eq_true'] at hf
+      exact State.freshLoan_of_hasLoan_false hf
+    have hneSplits' : ∀ p ∈ splits.map (fun (a, b, _) => (a, b)), p.2 ≠ ℓ₁ := by
+      intro p hp
+      exact bne_iff_ne.mp (List.all_eq_true.mp hneSplits p hp)
+    exact .reborrowSharedBorrow hlook (sharedReborrowVal_of_checkSharedReborrowVal hpart)
+      (State.freshLoan_of_hasLoan_false hfreshLoan)
+      (State.freshAbsId_of_hasAbsId_false hfreshAbs)
+      hupd (rewriteBorrowShr_of_runRewriteBorrowShr? hrew)
+      (holeOrValToExprHLLC_of_holeOrValToExprHLLC? he_v)
+      hnodupInner (uniqInner_of_checkUniqInnerShr huniqInner) huniq
+      hfreshSplits' hneSplits' hnodupSplits (rewriteBorrowShrList_of_runRewriteBorrowShrList? hrewSplits)
 
 /-- HLLC-tracking interpretation of a list of `StateRelStep`s. -/
 def runStateRelStepsHLLC? (Ω : State) : List StateRelStep → Option (State × ContT)
@@ -1291,14 +1643,14 @@ def releaseAbsValsHLLC? (Ω : State) :
       releaseAbsValsHLLC? Ω vs
     else match v with
     | .borrowShr ℓ τ =>
-      let u := Ω.nextUnnamed
+      withNat Ω.nextUnnamed fun u =>
       if (Ω (.unnamed u)).isNone then
         (releaseAbsValsHLLC? (Ω.set (.unnamed u) (.borrowShr ℓ τ)) vs).map
           (fun (Ω', pairs, shrPairs) => (Ω', pairs, (u, ℓ, τ) :: shrPairs))
       else none
     | .borrowMut ℓ v' =>
-      let u := Ω.nextUnnamed
-      let σ := Ω.nextSym
+      withNat Ω.nextUnnamed fun u =>
+      withNat Ω.nextSym fun σ =>
       if v'.isPlainOrIgnored && (Ω (.unnamed u)).isNone && !Ω.hasSym σ then
         (releaseAbsValsHLLC? (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ v'.ty))) vs).map
           (fun (Ω', pairs, shrPairs) => (Ω', (u, σ, v'.ty) :: pairs, shrPairs))
@@ -1315,7 +1667,7 @@ theorem releaseAbsValsHLLC_of_releaseAbsValsHLLC? {Ω Ω' : State} {vals : List 
     obtain ⟨rfl, rfl, rfl⟩ := h
     exact .nil Ω
   | cons v vs ih =>
-    simp only [releaseAbsValsHLLC?] at h
+    simp only [releaseAbsValsHLLC?, withNat_eq] at h
     split at h
     · rename_i hplain
       exact .plain hplain (ih h)
@@ -1480,7 +1832,7 @@ theorem reorgHLLC_of_reorgEndShrLoanHole? {Ω Ω' : State} {h_loan : Hole}
 theorem reorgHLLC_of_reorgExpandPair? {Ω Ω' : State} {h : Hole}
     (hr : reorgExpandPair? Ω h = some Ω') (k : HLLC.Expr) :
     ReorgHLLC Ω Ω' k (applyReorgExpandPair Ω h Ω.nextSym (Ω.nextSym + 1) k) := by
-  simp only [reorgExpandPair?] at hr
+  simp only [reorgExpandPair?, withNat_eq] at hr
   split at hr <;> try contradiction
   rename_i σ τ₀ τ₁ hlook
   split at hr <;> try contradiction
@@ -1517,7 +1869,9 @@ def runReorgStepHLLC? (Ω : State) : ReorgStep → Option (State × ContT)
     | _, _ => none
   | .endAbs absId => reorgEndAbsHLLC? Ω absId
   | .expandPair h =>
-    (reorgExpandPair? Ω h).map (fun Ω' => (Ω', fun k => applyReorgExpandPair Ω h Ω.nextSym (Ω.nextSym + 1) k))
+    withNat Ω.nextSym fun σ₀ =>
+    withNat (σ₀ + 1) fun σ₁ =>
+    (reorgExpandPair? Ω h).map (fun Ω' => (Ω', fun k => applyReorgExpandPair Ω h σ₀ σ₁ k))
 
 theorem reorgHLLC_of_runReorgStepHLLC? {Ω Ω' : State} {step : ReorgStep} {K : ContT}
     (h : runReorgStepHLLC? Ω step = some (Ω', K)) (k : HLLC.Expr) : ReorgHLLC Ω Ω' k (K k) := by
@@ -1562,7 +1916,7 @@ theorem reorgHLLC_of_runReorgStepHLLC? {Ω Ω' : State} {step : ReorgStep} {K : 
     exact reorgHLLC_of_reorgActivateReservedHole? h₁ k
   | endAbs absId => exact reorgHLLC_of_reorgEndAbsHLLC? h k
   | expandPair h_hole =>
-    simp only [runReorgStepHLLC?, Option.map_eq_some_iff] at h
+    simp only [runReorgStepHLLC?, withNat_eq, Option.map_eq_some_iff] at h
     obtain ⟨Ω₁, h₁, hEq⟩ := h
     injection hEq with hΩ hK; subst hΩ; subst hK
     exact reorgHLLC_of_reorgExpandPair? h₁ k

@@ -1,5 +1,16 @@
 import LeanDev.Examples.Utils
 
+/-
+The proofs in this file run the translator (`translateProgRaw?`, `translateFunDecl?`, ...) inside
+the elaborator: `by decide`, the `by rfl` side conditions of the `..._of_translate...?` lemmas, and
+`wp_call` all reduce it with `Meta.whnf`. With smart unfolding, `Meta.whnf` re-traverses the
+(unevaluated, heavily shared) arguments of every structurally recursive checker function it
+unfolds, without caching and without heartbeat checks (`Lean.Meta.smartUnfoldingReduce?`). On the
+join of the two branches of `dup_shared_borrow` this traversal is exponential and the elaborator
+allocates memory without bound. Plain unfolding reduces the same term in about 2s.
+-/
+set_option smartUnfolding false
+
 namespace LeanDev.LLBC.SharedBorrowBug
 open LeanDev.LLBC Ergonomics
 
@@ -149,12 +160,6 @@ def prog_hllc : HLLC.Prog :=
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
-theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
-  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
-
-theorem prog_adequacy : ProgAdequate prog :=
-  progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
-
 /-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
 
 section WPSpecs
@@ -194,12 +199,13 @@ theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
   wp_apply (wp_dup_shared_borrow false)
   wp_pures
 
-/-- Litmus test: absence of panics in compiled `PL` execution of `mainDecl`, derived from the
-    weakest-precondition specification `wp_main` of the HLLC model via `HLLC.Iris.wp_adequacy` and
-    the end-to-end simulation. -/
-theorem main_never_panics :
-    PLSafeCall prog mainDecl (fun r => r = .unit) :=
-  pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
+/-- End-to-end Iris adequacy for `main` in compiled `PL`. -/
+theorem main_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLRtState prog)
+      (fun v _ => v = .val [.lit .unit]) :=
+  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
 
 end WPSpecs
 

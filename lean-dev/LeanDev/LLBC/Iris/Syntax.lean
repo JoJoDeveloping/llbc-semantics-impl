@@ -3,10 +3,9 @@
   `toRuntimeStmt`), Runtime Location Domain (`RtLoc`), Runtime State (`RtStateLLBC`),
   Holes (`ValHole`, `RtHole`), and Shared/Reserved Borrow Counting for `LLBC.Iris`.
 -/
-import LeanDev.LLBC.Validity
 import LeanDev.PL.Compilation
 import LeanDev.PL.Iris.Syntax
-import LeanDev.Simulations.HoleLemmas
+import LeanDev.LLBC.HoleLemmas
 
 namespace LeanDev.LLBC.Iris
 
@@ -355,6 +354,29 @@ theorem hole_id_append_disjoint_iff (id : Ident) (vh₁ vh₂ : ValHole) :
     ((Hole.id id).append vh₁).Disjoint ((Hole.id id).append vh₂) ↔ vh₁.Disjoint vh₂ := by
   simp [Hole.Disjoint, Disjoint, hole_id_append_isPrefixOf_iff]
 
+theorem disjoint_cases {vh₁ vh₂ : ValHole} (hdisj : vh₁.Disjoint vh₂) :
+    ∃ (vh₀ : ValHole) (δ₁ δ₂ : ValStep) (vh₁' vh₂' : ValHole), δ₁ ≠ δ₂ ∧
+      vh₁ = (vh₀.step δ₁).append vh₁' ∧ vh₂ = (vh₀.step δ₂).append vh₂' := by
+  have hdisj_h : ((Hole.id (.unnamed 0)).append vh₁).Disjoint ((Hole.id (.unnamed 0)).append vh₂) :=
+    (hole_id_append_disjoint_iff (.unnamed 0) vh₁ vh₂).mpr hdisj
+  rcases Hole.disjoint_cases hdisj_h with hbase | ⟨h₀, δ₁, δ₂, vh₁', vh₂', hne, h₁_eq, h₂_eq⟩
+  · simp [Hole.base_append] at hbase
+  · obtain ⟨vh₀, h₀_eq⟩ := Hole.exists_id_append h₀
+    have hbase : h₀.base = .unnamed 0 := by
+      have := congrArg Hole.base h₁_eq
+      simpa [Hole.base_append, Hole.base] using this.symm
+    rw [hbase] at h₀_eq
+    rw [h₀_eq] at h₁_eq h₂_eq
+    have h₁_eq' : (Hole.id (.unnamed 0)).append vh₁ =
+        (Hole.id (.unnamed 0)).append ((vh₀.step δ₁).append vh₁') := by
+      simpa only [← Hole.append_step, Hole.append_assoc] using h₁_eq
+    have h₂_eq' : (Hole.id (.unnamed 0)).append vh₂ =
+        (Hole.id (.unnamed 0)).append ((vh₀.step δ₂).append vh₂') := by
+      simpa only [← Hole.append_step, Hole.append_assoc] using h₂_eq
+    exact ⟨vh₀, δ₁, δ₂, vh₁', vh₂', hne,
+      hole_append_inj (.id (.unnamed 0)) h₁_eq',
+      hole_append_inj (.id (.unnamed 0)) h₂_eq'⟩
+
 end LeanDev.LLBC.ValHole
 
 namespace LeanDev.LLBC.Val
@@ -363,19 +385,17 @@ namespace LeanDev.LLBC.Val
 theorem lookup_of_update_disjoint {v v₁ w₁ : Val} {vh₁ vh₂ : ValHole}
     (hdisj : vh₁.Disjoint vh₂) (hupd : v.update vh₁ w₁ = some v₁) :
     v₁.lookup vh₂ = v.lookup vh₂ := by
-  let id₀ : Ident := .unnamed 0
-  let Ω₀ : State := State.empty.set id₀ v
-  let Ω₁ : State := State.empty.set id₀ v₁
-  have hlook₀ : Ω₀.lookup (.id id₀) = some v := by simp [Ω₀, State.lookup]
-  have hlook₁ : Ω₁.lookup (.id id₀) = some v₁ := by simp [Ω₁, State.lookup]
-  have hupd_state : Ω₀.update ((Hole.id id₀).append vh₁) w₁ = some Ω₁ := by
-    rw [State.update_append hlook₀ vh₁ hupd]
-    simp [Ω₀, Ω₁, State.update, State.set_set_self]
-  have hdisj_hole : ((Hole.id id₀).append vh₁).Disjoint ((Hole.id id₀).append vh₂) :=
-    (ValHole.hole_id_append_disjoint_iff id₀ vh₁ vh₂).mpr hdisj
-  have h_eq := State.lookup_of_update_disjoint hdisj_hole hupd_state
-  rw [State.lookup_append hlook₁ vh₂, State.lookup_append hlook₀ vh₂] at h_eq
-  exact h_eq
+  obtain ⟨vh₀, δ₁, δ₂, vh₁', vh₂', hne, rfl, rfl⟩ := ValHole.disjoint_cases hdisj
+  obtain ⟨u₁, hlook₁⟩ := lookup_step_isSome_of_update_append hupd
+  obtain ⟨u₁', _, hupd_step⟩ := update_append_inv hlook₁ vh₁' hupd
+  have hstep₂ := lookup_step_of_update_step_ne hne hupd_step
+  cases hlook₂ : v.lookup (vh₀.step δ₂) with
+  | some u₂ =>
+    have hlook₂' : v₁.lookup (vh₀.step δ₂) = some u₂ := by rw [hstep₂, hlook₂]
+    rw [lookup_append v₁ hlook₂' vh₂', lookup_append v hlook₂ vh₂']
+  | none =>
+    have hlook₂' : v₁.lookup (vh₀.step δ₂) = none := by rw [hstep₂, hlook₂]
+    rw [lookup_append_none hlook₂' vh₂', lookup_append_none hlook₂ vh₂']
 
 /-- Updates at disjoint `ValHole`s `vh₁` and `vh₂` commute. -/
 theorem update_comm_of_disjoint {v v₁ v₂ w₁ w₂ : Val} {vh₁ vh₂ : ValHole}
@@ -383,28 +403,18 @@ theorem update_comm_of_disjoint {v v₁ v₂ w₁ w₂ : Val} {vh₁ vh₂ : Val
     (hupd₁ : v.update vh₁ w₁ = some v₁)
     (hupd₂ : v.update vh₂ w₂ = some v₂) :
     ∃ v₁₂, v₁.update vh₂ w₂ = some v₁₂ ∧ v₂.update vh₁ w₁ = some v₁₂ := by
-  let id₀ : Ident := .unnamed 0
-  let Ω₀ : State := State.empty.set id₀ v
-  let Ω₁ : State := State.empty.set id₀ v₁
-  let Ω₂ : State := State.empty.set id₀ v₂
-  have hlook₀ : Ω₀.lookup (.id id₀) = some v := by simp [Ω₀, State.lookup]
-  have hlook₁ : Ω₁.lookup (.id id₀) = some v₁ := by simp [Ω₁, State.lookup]
-  have hlook₂ : Ω₂.lookup (.id id₀) = some v₂ := by simp [Ω₂, State.lookup]
-  have hupd_s₁ : Ω₀.update ((Hole.id id₀).append vh₁) w₁ = some Ω₁ := by
-    rw [State.update_append hlook₀ vh₁ hupd₁]; simp [Ω₀, Ω₁, State.update, State.set_set_self]
-  have hupd_s₂ : Ω₀.update ((Hole.id id₀).append vh₂) w₂ = some Ω₂ := by
-    rw [State.update_append hlook₀ vh₂ hupd₂]; simp [Ω₀, Ω₂, State.update, State.set_set_self]
-  have hdisj_hole : ((Hole.id id₀).append vh₁).Disjoint ((Hole.id id₀).append vh₂) :=
-    (ValHole.hole_id_append_disjoint_iff id₀ vh₁ vh₂).mpr hdisj
-  obtain ⟨Ω₁₂, hcomm₁, hcomm₂⟩ := State.update_comm_of_disjoint hdisj_hole hupd_s₁ hupd_s₂
-  obtain ⟨v₁₂, hv₁₂, hset₁⟩ := State.update_append_inv hlook₁ vh₂ hcomm₁
-  obtain ⟨v₂₁, hv₂₁, hset₂⟩ := State.update_append_inv hlook₂ vh₁ hcomm₂
-  have heq : v₁₂ = v₂₁ := by
-    simp only [State.update, Option.some.injEq] at hset₁ hset₂
-    have h_app := congrArg (fun Ω : State => Ω id₀) (hset₁.trans hset₂.symm)
-    simpa [State.set_self] using h_app
-  subst heq
-  exact ⟨v₁₂, hv₁₂, hv₂₁⟩
+  obtain ⟨vh₀, δ₁, δ₂, vh₁', vh₂', hne, rfl, rfl⟩ := ValHole.disjoint_cases hdisj
+  obtain ⟨u₁, hlook₁⟩ := lookup_step_isSome_of_update_append hupd₁
+  obtain ⟨u₂, hlook₂⟩ := lookup_step_isSome_of_update_append hupd₂
+  obtain ⟨u₁', hval₁, hupd_step₁⟩ := update_append_inv hlook₁ vh₁' hupd₁
+  obtain ⟨u₂', hval₂, hupd_step₂⟩ := update_append_inv hlook₂ vh₂' hupd₂
+  obtain ⟨v₁₂, hcomm₁, hcomm₂⟩ := update_step_comm_of_ne hne hupd_step₁ hupd_step₂
+  have hlook₁_in_v₂ : v₂.lookup (vh₀.step δ₁) = some u₁ := by
+    rw [lookup_step_of_update_step_ne (Ne.symm hne) hupd_step₂, hlook₁]
+  have hlook₂_in_v₁ : v₁.lookup (vh₀.step δ₂) = some u₂ := by
+    rw [lookup_step_of_update_step_ne hne hupd_step₁, hlook₂]
+  exact ⟨v₁₂, by rw [update_append hlook₂_in_v₁ vh₂' hval₂, hcomm₁],
+    by rw [update_append hlook₁_in_v₂ vh₁' hval₁, hcomm₂]⟩
 
 theorem lookup_isLLBC {v u : Val} (hv : v.isLLBC = Bool.true)
     {vh : ValHole} (hlook : v.lookup vh = some u) :

@@ -1,26 +1,24 @@
 import LeanDev.Examples.Utils.TranslateHLLC
 import LeanDev.Examples.Utils.Ergonomics
 import LeanDev.Translation.Syntax
+import LeanDev.Adequacy
 
 /-!
 # Where `Le-Reborrow-SharedLoan` (`StateRelHLLC.reborrowSharedLoan`) is needed
 
 The executable HLLC borrow checker (`Examples/Utils/{ReorgAndStateRel,StateRelHLLC,TranslateHLLC}`)
-synthesizes `StateRelHLLC` derivations from the step language `StateRelStep`, which has
-`reborrowMutBorAbs` / `reborrowMutLoanAbs` but **no shared-reborrow step**. For shared borrows,
-`solveStateRelSteps` only renames loans (`.substLoan`). The join algorithm `joinValAuto?`
-(`JoinCollapse.lean`), however, *does* produce reborrow-shaped abstractions for shared loans:
+synthesizes `StateRelHLLC` derivations from the step language `StateRelStep`, using
+`reborrowSharedLoan` / `reborrowSharedBorrow` alongside `reborrowMutBorAbs` / `reborrowMutLoanAbs`
+to match the reborrow-shaped abstractions produced by `joinValAuto?` (`JoinCollapse.lean`):
 
 * `loan^s ℓ₀ w₀` vs `loan^s ℓ₁ w₁` becomes `loan^s ℓ₂ σ` with `A{borrow^s ℓ₂, loan^s ℓ₀ w₀ | loan^s ℓ₁ w₁}`.
-  On each side this is exactly `Le-Reborrow-SharedLoan`.
+  On each side this is `Le-Reborrow-SharedLoan`.
 * `borrow^s ℓ₀` vs `borrow^s ℓ₁` becomes `borrow^s ℓ₂` with `A{borrow^s ℓᵢ, loan^s ℓ₂ σᵢ}`.
-  On each side this is exactly `Le-Reborrow-SharedBorrow`.
+  On each side this is `Le-Reborrow-SharedBorrow`.
 
-Branch joins (`joinBranchesHLLC`) silently fall back to *not joining* when the `StateRelHLLC`
-search fails, so straight-line `if`s still translate (with a duplicated continuation). Loops have no
-fallback: the loop invariant must relate the loop-entry state, so the program below is
-**rejected** (`translateProgRaw? = none`). The missing derivation is exactly
-`StateRelHLLC.reborrowSharedLoan` (§2–§3).
+In loops, the loop invariant must relate the loop-entry state, so `shr_either_in_loop` below
+genuinely requires `StateRelHLLC.reborrowSharedLoan` (§2–§3) and is now **accepted** by the
+executable checker and proven end-to-end Iris `.NotStuck`-adequate via `main` (§1).
 
 ```rust
 fn shr_either_in_loop(b: bool) -> i32 {
@@ -36,19 +34,19 @@ fn shr_either_in_loop(b: bool) -> i32 {
 }
 ```
 
-The mutable analogue (`p = &mut x` / `p = &mut y`, see `MultiContinueLoop.lean`) is accepted,
-because `JoinVal.mutBorrows` + `reborrowMut*` steps are implemented.
-
-§4 gives a nested-shared-loan variant (`q = &x.0; p = &x;` before the loop). There the
-reborrowed value contains a nested loan (`v.allLoansShr ≠ []`), and `joinAndCollapse?` itself fails.
-§5 lists the one-step nested `StateRelHLLC.reborrowSharedLoan` derivations (nested loan kept with
-the physical location, moved into the abstraction, split, and the sibling keep/fresh case).
+§4 and §6 give nested-shared-loan variants (`q = &x.0; p = &x;` before the loop), where the
+reborrowed value contains a nested loan (`v.allLoansShr ≠ []`) — also accepted by the checker via
+nested `loanShr_fresh` joining. §5 lists all four one-step nested `StateRelHLLC.reborrowSharedLoan`
+derivations (nested loan kept at the physical location, moved into the abstraction, split, and the
+sibling keep/fresh case).
 -/
 
 namespace LeanDev.Examples.SharedReborrowNeeded
 open LeanDev LeanDev.LLBC Ergonomics
 
-/-! ## §1 The program and the checker's verdict -/
+set_option maxHeartbeats 2000000
+
+/-! ## §1 The program, the checker's verdict, and `main` adequacy -/
 
 def B : TypedVar := Var.of "b" .bool
 def X : TypedVar := Var.of "x" .int
@@ -86,21 +84,124 @@ def loopDecl : FunDecl := {
   body := seq [prefixL, looping bodyL, RET_V.assign_to (.op P.deref.copied), ret]
 }
 
-def prog : Prog := [loopDecl]
+def R1_MAIN : TypedVar := Var.of "r1" .int
+def R2_MAIN : TypedVar := Var.of "r2" .int
+def C1_MAIN : TypedVar := Var.of "c1" .bool
+def C2_MAIN : TypedVar := Var.of "c2" .bool
+def RET_MAIN : TypedVar := Var.of "ret" .unit
 
-/-- **The executable borrow checker rejects `shr_either_in_loop`.** -/
-theorem loopDecl_rejected : LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) = none := by
+def mainDecl : FunDecl := {
+  name := "main"
+  regions := []
+  params := []
+  locals := [R1_MAIN.decl, R2_MAIN.decl, C1_MAIN.decl, C2_MAIN.decl]
+  retVar := RET_MAIN
+  retTy := .unit
+  body := seq [
+    call R1_MAIN "shr_either_in_loop" [b true],
+    call R2_MAIN "shr_either_in_loop" [b false],
+    C1_MAIN.assign_to (R1_MAIN.copied.eq (i 0)),
+    assert_ C1_MAIN.copied,
+    C2_MAIN.assign_to (R2_MAIN.copied.eq (i 1)),
+    assert_ C2_MAIN.copied,
+    RET_MAIN.assign_to u,
+    ret
+  ]
+}
+
+def prog : Prog := [loopDecl, mainDecl]
+
+/-- **The executable borrow checker accepts `shr_either_in_loop` and `main`.** -/
+theorem loopDecl_accepted : (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).isSome = Bool.true := by
   decide
+
+def prog_hllc_raw : HLLC.Prog :=
+  (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog)).get (by decide)
+
+theorem loopDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic loopDecl)
+      (prog_hllc_raw.get ⟨0, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem mainDecl_borrowChecksHLLC :
+    LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw (LLBCSharp.toSymbolic mainDecl)
+      (prog_hllc_raw.get ⟨1, by decide⟩) :=
+  LLBCSharp.borrowChecksHLLC_of_translateFunDecl?
+
+theorem prog_borrowChecksHLLC :
+    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
+      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
+  LLBCSharp.borrowChecksProgHLLC_pair loopDecl_borrowChecksHLLC mainDecl_borrowChecksHLLC
+
+def prog_hllc : HLLC.Prog :=
+  (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).get (by decide)
+
+theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
+  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
+
+section WPSpecs
+open LeanDev.HLLC.Iris
+open _root_.Iris _root_.Iris.BI
+
+theorem wp_shr_either_in_loop {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (flag : Bool) :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "shr_either_in_loop" [.bool flag]) {{ r,
+      ⌜r = .int (if flag then 0 else 1)⌝ }} := by
+  wp_call
+  cases flag
+  · wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+  · wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+    wp_loop; wp_pures
+
+theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
+  wp_call
+  wp_apply (wp_shr_either_in_loop true)
+  wp_pures
+  wp_apply (wp_shr_either_in_loop false)
+  wp_pures
+
+theorem main_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLRtState prog)
+      (fun v _ => v = .val [.lit .unit]) :=
+  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+
+end WPSpecs
+
+def example_shr_either_in_loop : IO Unit := printExample "shr_either_in_loop" prog prog_hllc
 
 end LeanDev.Examples.SharedReborrowNeeded
 
 namespace LeanDev.Examples.SharedReborrowNeeded.Sharp
 open LeanDev LeanDev.LLBCSharp
 
-/-! ## §2 Loop-head state, the checker's candidate invariant, and the failing `StateRel` search -/
+/-! ## §2 Loop-head state, the checker's candidate invariant, and `StateRel` search -/
 
 def sDecl : LLBCSharp.FunDecl := LLBCSharp.toSymbolic loopDecl
-def sProg : LLBCSharp.Prog := LLBCSharp.toSymbolic prog
+def sProg : LLBCSharp.Prog := LLBCSharp.toSymbolic [loopDecl]
 
 /-- The state reached by the checker at the loop head (after `x = 0; y = 1; p = &x; c = 0;`). -/
 def Ω_head : State :=
@@ -132,8 +233,24 @@ def contStates : List State :=
 def Ω_joinCand : Option State :=
   joinStateList? (widenStatePlainList Ω_start contStates).1 contStates
 
-/-- Readable candidate invariant: fresh shared loans `5` on `x` and `7` on `y`, both borrowed by one loop
-    abstraction `A7`, which in turn lends `loan^s 3` (borrowed by `p`) and `loan^s 1`. -/
+/-- Candidate invariant computed by `joinStateList?`: fresh shared loans `4` on `x` and `6` on `y`,
+    both borrowed by loop abstraction `A2`, which lends `loan^s 2` (borrowed by `p`). -/
+def A2 : RegionAbs :=
+  { absId := 2, regions := [],
+    vals := [.borrowShr 4 .int, .loanShr 2 (.sym 4 .int), .borrowShr 6 .int] }
+
+def Ω_Jc : State :=
+  (((((((State.empty.set (.var "b") (.sym 0 .bool)).set (.var "c") (.sym 3 .int)).set (.var "cond")
+    (.bot .bool)).set (.var "p") (.borrowShr 2 .int)).set (.var "ret") (.bot .int)).set (.var "x")
+    (.loanShr 4 (.sym 5 .int))).set (.var "y") (.loanShr 6 (.sym 6 .int))).pushAbs A2
+
+theorem Ω_joinCand_eq : Ω_joinCand.map (·.stateBeq Ω_Jc) = some Bool.true := by decide
+
+/-- **The checker's `StateRel` search now relates the loop head to the invariant** using
+    `reborrowSharedLoan` in `StateRelStep`. -/
+theorem stateRel_search_succeeds : (stateRelWithJoinHLLC? Ω_start Ω_Jc).isSome = Bool.true := by decide
+
+/-- Explicit target invariant used for the step-by-step manual derivation in §3. -/
 def A7 : RegionAbs :=
   { absId := 7, regions := [],
     vals := [.borrowShr 7 .int, .loanShr 1 (.sym 9 .int), .borrowShr 5 .int, .loanShr 3 (.sym 6 .int)] }
@@ -142,12 +259,6 @@ def Ω_J : State :=
   (((((((State.empty.set (.var "b") (.sym 0 .bool)).set (.var "c") (.sym 5 .int)).set (.var "cond")
     (.bot .bool)).set (.var "p") (.borrowShr 3 .int)).set (.var "ret") (.bot .int)).set (.var "x")
     (.loanShr 5 (.sym 7 .int))).set (.var "y") (.loanShr 7 (.sym 8 .int))).pushAbs A7
-
-theorem Ω_joinCand_eq : Ω_joinCand.map (·.stateBeq Ω_J) = some Bool.true := by decide
-
-/-- **The checker's `StateRel` search cannot relate the loop head to the invariant**: its step language
-    has no shared reborrow, so the only candidate it tries is renaming loans. -/
-theorem stateRel_search_fails : stateRelWithJoinHLLC? Ω_start Ω_J = none := by decide
 
 /-! ## §3 An explicit `StateRelHLLC Ω_start Ω_J` derivation (needs `reborrowSharedLoan` twice)
 
@@ -325,8 +436,9 @@ def nestedDecl : FunDecl := {
 
 def prog : Prog := [nestedDecl]
 
-/-- **The executable borrow checker rejects `nested_shr_loop`.** -/
-theorem nestedDecl_rejected : LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) = none := by
+set_option maxHeartbeats 2000000 in
+/-- **The executable borrow checker accepts `nested_shr_loop`.** -/
+theorem nestedDecl_accepted : (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog)).isSome = Bool.true := by
   decide
 
 end LeanDev.Examples.SharedReborrowNeeded.Nested
@@ -355,8 +467,9 @@ def contStates : List State :=
       (fun p => clearVarsToTargetBot Ω_head (postReorgLoopBranchHLLC [] Ω_head p.1 p.2).1)
   | none => []
 
-/-- **The checker cannot even compute a joined invariant** for the nested variant. -/
-theorem nested_join_fails : joinStateList? (widenStatePlainList Ω_head contStates).1 contStates = none := by
+/-- **The checker computes a joined invariant** for the nested variant via recursive `loanShr` joining. -/
+theorem nested_join_succeeds :
+    (joinStateList? (widenStatePlainList Ω_head contStates).1 contStates).isSome = Bool.true := by
   decide
 
 end LeanDev.Examples.SharedReborrowNeeded.Nested.Sharp
@@ -540,9 +653,10 @@ def decl2 : FunDecl := {
 
 def prog2 : Prog := [decl2]
 
-/-- **The executable borrow checker rejects `nested_shr_loop2`.** (The same program without the loop is
-    accepted.) -/
-theorem nested2_rejected : LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog2) = none := by
+set_option maxHeartbeats 2000000 in
+/-- **The executable borrow checker now accepts `nested_shr_loop2`** using nested `loanShr_fresh`
+    shared reborrowing (which R1 would rule out). -/
+theorem nested2_accepted : (LLBCSharp.translateProg? (LLBCSharp.toSymbolic prog2)).isSome = Bool.true := by
   decide
 
 end LeanDev.Examples.SharedReborrowNeeded.Nested

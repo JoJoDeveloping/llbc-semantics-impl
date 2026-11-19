@@ -85,12 +85,6 @@ def prog_hllc : HLLC.Prog :=
 theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
   LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog)
 
-theorem prog_adequate_hllc : ProgAdequateHLLC prog prog_hllc :=
-  progAdequateHLLC_of_borrowChecksHLLC prog_borrowChecksHLLC
-
-theorem prog_adequacy : ProgAdequate prog :=
-  progAdequate_of_borrowChecksHLLC prog_borrowChecksHLLC
-
 section WPSpecs
 open LeanDev.HLLC.Iris
 open _root_.Iris _root_.Iris.BI
@@ -108,9 +102,12 @@ theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
   wp_apply (wp_id_shr 1 2)
   wp_pures
 
-theorem main_never_panics :
-    PLSafeCall prog mainDecl (fun r => r = .unit) :=
-  pl_not_panic_of_hllc_wp prog_adequate_hllc (by simp [prog]) wp_main
+theorem main_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main" [])
+      (initPLRtState prog)
+      (fun v _ => v = .val [.lit .unit]) :=
+  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
 
 end WPSpecs
 

@@ -147,6 +147,19 @@ theorem substMany_call (fn : LLBC.FunName) (args : List HLLC.Expr) (ρ : HLLCEnv
     rfl
 
 @[simp]
+theorem substMany_magic (op : HLLC.MagicName) (τ : HLLC.Ty) (args : List HLLC.Expr) (ρ : HLLCEnv) :
+    (HLLC.Expr.magic op τ args).substMany ρ = .magic op τ (args.map (fun e => e.substMany ρ)) := by
+  induction ρ generalizing args with
+  | nil =>
+    change HLLC.Expr.magic op τ args = HLLC.Expr.magic op τ (args.map id)
+    rw [List.map_id]
+  | cons hd _ ih =>
+    rcases hd with ⟨k, v⟩
+    simp only [substMany_cons, HLLC.Expr.subst, substList_eq_map]
+    rw [ih (args.map (fun e => e.subst k v)), List.map_map]
+    rfl
+
+@[simp]
 theorem substMany_letIn (x : LLBC.Var) (e₁ e₂ : HLLC.Expr) (ρ : HLLCEnv) :
     (HLLC.Expr.letIn x e₁ e₂).substMany ρ =
       .letIn x (e₁.substMany ρ) (e₂.substMany (ρ.erase x)) := by
@@ -241,6 +254,7 @@ theorem subst_comm {x y : LLBC.Var} (hne : x ≠ y) (v₁ v₂ : HLLC.Val) :
   | .app ef ea => by
     simp [HLLC.Expr.subst, subst_comm hne v₁ v₂ ef, subst_comm hne v₁ v₂ ea]
   | .call fn args => by simp [HLLC.Expr.subst, substList_comm hne v₁ v₂ args]
+  | .magic op τ args => by simp [HLLC.Expr.subst, substList_comm hne v₁ v₂ args]
   | .letIn z e₁ e₂ => by
     simp only [HLLC.Expr.subst, subst_comm hne v₁ v₂ e₁]
     by_cases hzx : z = x
@@ -424,6 +438,10 @@ theorem substMany_congr_lookup {ρ₀ ρ₁ : HLLCEnv} :
       substMany_congr_lookup (e := ea) (fun x hx => h x (by simp [HLLC.Expr.hasVar, hx]))]
   | .call fn args, h => by
     simp only [substMany_call]
+    congr 1
+    exact substMany_list_congr args h
+  | .magic op τ args, h => by
+    simp only [substMany_magic]
     congr 1
     exact substMany_list_congr args h
   | .letIn y e₁ e₂, h => by
@@ -748,30 +766,30 @@ theorem matchExit_hasVar_false :
 
 section WpHelpers
 
-variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF}
   {E : CoPset} {prog : HLLC.Prog}
 
 theorem wp_letIn_bind (x : LLBC.Var) (e₁ e₂ : HLLC.Expr) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (.letIn x e₁ e₂) Φ =
-      HLLC.Iris.wp E prog e₁ (HLLC.Iris.bindVal Φ fun v₁ =>
-        HLLC.Iris.wp E prog (.letIn x (.val v₁) e₂) Φ) := by
-  rw [HLLC.Iris.wp_letIn]
+    HLLC.Iris.wpWith MSpecs E prog (.letIn x e₁ e₂) Φ =
+      HLLC.Iris.wpWith MSpecs E prog e₁ (HLLC.Iris.bindVal Φ fun v₁ =>
+        HLLC.Iris.wpWith MSpecs E prog (.letIn x (.val v₁) e₂) Φ) := by
+  rw [HLLC.Iris.wpWith_letIn]
   congr 1; funext r; cases r with
   | panic => rfl
   | val v₁ => simp
 
 theorem wp_substMany_letIn_val (x : LLBC.Var) (v₁ : HLLC.Val) (e₂ : HLLC.Expr)
     (ρ : HLLCEnv) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((HLLC.Expr.letIn x (.val v₁) e₂).substMany ρ) Φ =
-      HLLC.Iris.wp E prog (e₂.substMany (ρ.set x v₁)) Φ := by
-  rw [substMany_letIn, substMany_val, HLLC.Iris.wp_letIn_val, subst_substMany_erase]
+    HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.letIn x (.val v₁) e₂).substMany ρ) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (e₂.substMany (ρ.set x v₁)) Φ := by
+  rw [substMany_letIn, substMany_val, HLLC.Iris.wpWith_letIn_val, subst_substMany_erase]
 
 theorem wp_substMany_letIn_bind (x : LLBC.Var) (e₁ e₂ : HLLC.Expr)
     (ρ : HLLCEnv) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((HLLC.Expr.letIn x e₁ e₂).substMany ρ) Φ =
-      HLLC.Iris.wp E prog (e₁.substMany ρ) (HLLC.Iris.bindVal Φ fun v₁ =>
-        HLLC.Iris.wp E prog (e₂.substMany (ρ.set x v₁)) Φ) := by
-  rw [substMany_letIn, HLLC.Iris.wp_letIn]
+    HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.letIn x e₁ e₂).substMany ρ) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (e₁.substMany ρ) (HLLC.Iris.bindVal Φ fun v₁ =>
+        HLLC.Iris.wpWith MSpecs E prog (e₂.substMany (ρ.set x v₁)) Φ) := by
+  rw [substMany_letIn, HLLC.Iris.wpWith_letIn]
   congr 1; funext r; cases r with
   | panic => rfl
   | val v₁ => simp [subst_substMany_erase]
@@ -780,13 +798,13 @@ private theorem wpArgs_congr (es : List HLLC.Expr) {Φ₁ Φ₂ : HLLC.Iris.Post
     {K₁ K₂ : List HLLC.Val → IProp GF}
     (hΦ : Φ₁ .panic = Φ₂ .panic)
     (hK : ∀ vs, vs.length = es.length → iprop(|={E}=> K₁ vs) = iprop(|={E}=> K₂ vs)) :
-    HLLC.Iris.wpArgs E prog es Φ₁ K₁ = HLLC.Iris.wpArgs E prog es Φ₂ K₂ := by
+    HLLC.Iris.wpArgsWith MSpecs E prog es Φ₁ K₁ = HLLC.Iris.wpArgsWith MSpecs E prog es Φ₂ K₂ := by
   induction es generalizing K₁ K₂ with
   | nil =>
-    simp only [HLLC.Iris.wpArgs_nil]
+    simp only [HLLC.Iris.wpArgsWith_nil]
     exact hK [] rfl
   | cons e rest ih =>
-    simp only [HLLC.Iris.wpArgs_cons]
+    simp only [HLLC.Iris.wpArgsWith_cons]
     congr 1; funext r; cases r with
     | panic => exact hΦ
     | val v =>
@@ -794,22 +812,22 @@ private theorem wpArgs_congr (es : List HLLC.Expr) {Φ₁ Φ₂ : HLLC.Iris.Post
       exact ih (fun vs hlen => hK (v :: vs) (by simp [hlen]))
 
 theorem wp_mkTupleExpr_eq_wpArgs (es : List HLLC.Expr) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (mkTupleExpr es) Φ =
-      HLLC.Iris.wpArgs E prog es Φ (fun vs => iprop(|={E}=> Φ (.val (mkTupleVal vs)))) := by
+    HLLC.Iris.wpWith MSpecs E prog (mkTupleExpr es) Φ =
+      HLLC.Iris.wpArgsWith MSpecs E prog es Φ (fun vs => iprop(|={E}=> Φ (.val (mkTupleVal vs)))) := by
   induction es generalizing Φ with
   | nil =>
     simp [mkTupleExpr, mkTupleVal, HLLC.Iris.fupd_idem_eq]
   | cons e rest ih =>
     cases rest with
     | nil =>
-      simp only [mkTupleExpr, HLLC.Iris.wpArgs_cons, HLLC.Iris.wpArgs_nil]
-      refine HLLC.Iris.wp_congr_fupd fun r => ?_
+      simp only [mkTupleExpr, HLLC.Iris.wpArgsWith_cons, HLLC.Iris.wpArgsWith_nil]
+      refine HLLC.Iris.wpWith_congr_fupd fun r => ?_
       cases r with
       | panic => rfl
       | val v => simp [mkTupleVal, HLLC.Iris.fupd_idem_eq]
     | cons e₁ tl =>
       dsimp only [mkTupleExpr]
-      rw [HLLC.Iris.wp_pair, HLLC.Iris.wpArgs_cons]
+      rw [HLLC.Iris.wpWith_pair, HLLC.Iris.wpArgsWith_cons]
       congr 1; funext r; cases r with
       | panic => rfl
       | val v₀ =>
@@ -823,32 +841,32 @@ theorem wp_mkTupleExpr_eq_wpArgs (es : List HLLC.Expr) (Φ : HLLC.Iris.Post GF) 
 
 @[simp]
 theorem wp_mkTupleExpr_vals (vs : List HLLC.Val) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (mkTupleExpr (vs.map HLLC.Expr.val)) Φ =
+    HLLC.Iris.wpWith MSpecs E prog (mkTupleExpr (vs.map HLLC.Expr.val)) Φ =
       iprop(|={E}=> Φ (.val (mkTupleVal vs))) := by
   rw [wp_mkTupleExpr_eq_wpArgs]
-  change HLLC.Iris.wpArgs E prog (HLLC.Iris.EctxItem.valExprs vs) Φ _ = _
+  change HLLC.Iris.wpArgsWith MSpecs E prog (HLLC.Iris.EctxItem.valExprs vs) Φ _ = _
   simp [HLLC.Iris.fupd_idem_eq]
 
 theorem wp_mkTupleExpr_vals_eq (vs : List HLLC.Val) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (mkTupleExpr (vs.map HLLC.Expr.val)) Φ =
-      HLLC.Iris.wp E prog (.val (mkTupleVal vs)) Φ := by
+    HLLC.Iris.wpWith MSpecs E prog (mkTupleExpr (vs.map HLLC.Expr.val)) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (.val (mkTupleVal vs)) Φ := by
   simp
 
 theorem wp_mkTupleExpr_bind (vs : List HLLC.Val) (e : HLLC.Expr) (rest : List HLLC.Expr)
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (mkTupleExpr (vs.map HLLC.Expr.val ++ e :: rest)) Φ =
-      HLLC.Iris.wp E prog e (HLLC.Iris.bindVal Φ fun v =>
-        HLLC.Iris.wp E prog (mkTupleExpr ((vs ++ [v]).map HLLC.Expr.val ++ rest)) Φ) := by
-  simp only [wp_mkTupleExpr_eq_wpArgs, HLLC.Iris.wpArgs_append]
+    HLLC.Iris.wpWith MSpecs E prog (mkTupleExpr (vs.map HLLC.Expr.val ++ e :: rest)) Φ =
+      HLLC.Iris.wpWith MSpecs E prog e (HLLC.Iris.bindVal Φ fun v =>
+        HLLC.Iris.wpWith MSpecs E prog (mkTupleExpr ((vs ++ [v]).map HLLC.Expr.val ++ rest)) Φ) := by
+  simp only [wp_mkTupleExpr_eq_wpArgs, HLLC.Iris.wpArgsWith_append]
   have hL : List.map HLLC.Expr.val vs = HLLC.Iris.EctxItem.valExprs vs := rfl
-  rw [hL, HLLC.Iris.wpArgs_valExprs, HLLC.Iris.fupd_wpArgs, HLLC.Iris.wpArgs_cons]
+  rw [hL, HLLC.Iris.wpArgsWith_valExprs, HLLC.Iris.fupd_wpArgsWith, HLLC.Iris.wpArgsWith_cons]
   congr 1; funext r; cases r with
   | panic => rfl
   | val v =>
     have hR : List.map HLLC.Expr.val (vs ++ [v]) =
         HLLC.Iris.EctxItem.valExprs (vs ++ [v]) := rfl
     dsimp only [HLLC.Iris.bindVal]
-    rw [hR, HLLC.Iris.wpArgs_valExprs, HLLC.Iris.fupd_wpArgs]
+    rw [hR, HLLC.Iris.wpArgsWith_valExprs, HLLC.Iris.fupd_wpArgsWith]
     simp
 
 mutual
@@ -879,7 +897,7 @@ private theorem hasVar_subst_self (x : LLBC.Var) (v : HLLC.Val) :
   | .lam z body => by
     simp only [HLLC.Expr.subst, HLLC.Expr.hasVar]
     by_cases hz : z = x <;> simp [hz, hasVar_subst_self x v body]
-  | .call _ args => hasVarList_substList_self x v args
+  | .call _ args | .magic _ _ args => hasVarList_substList_self x v args
 
 private theorem hasVarList_substList_self (x : LLBC.Var) (v : HLLC.Val) :
     ∀ (es : List HLLC.Expr), HLLC.Expr.hasVarList x (HLLC.Expr.substList x v es) = Bool.false
@@ -935,7 +953,7 @@ private theorem hasVar_subst_of_false (y : LLBC.Var) (v : HLLC.Val) {x : LLBC.Va
     · by_cases hz_x : z = x
       · subst hz_x; simp
       · simp [hz_y, hz_x] at hz ⊢; exact hasVar_subst_of_false y v body hz
-  | .call _ args, hz => by
+  | .call _ args, hz | .magic _ _ args, hz => by
     simpa [HLLC.Expr.subst, HLLC.Expr.hasVar] using hasVarList_substList_of_false y v args hz
 
 private theorem hasVarList_substList_of_false (y : LLBC.Var) (v : HLLC.Val) {x : LLBC.Var} :
@@ -967,13 +985,13 @@ private theorem hasVar_substMany_of_mem {bs : HLLCEnv} {x : LLBC.Var} {v : HLLC.
 
 private theorem wpArgs_eq_vals {es : List HLLC.Expr} {vs : List HLLC.Val}
     (h : List.Forall₂ (fun e hv =>
-      ∀ Ψ : HLLC.Iris.Post GF, HLLC.Iris.wp E prog e Ψ = iprop(|={E}=> Ψ (.val hv))) es vs)
+      ∀ Ψ : HLLC.Iris.Post GF, HLLC.Iris.wpWith MSpecs E prog e Ψ = iprop(|={E}=> Ψ (.val hv))) es vs)
     (Φ_panic : HLLC.Iris.Post GF) (K : List HLLC.Val → IProp GF) :
-    HLLC.Iris.wpArgs E prog es Φ_panic K = iprop(|={E}=> K vs) := by
+    HLLC.Iris.wpArgsWith MSpecs E prog es Φ_panic K = iprop(|={E}=> K vs) := by
   induction h generalizing K with
   | nil => simp
   | @cons e hv rest vs he _ ih =>
-    simp only [HLLC.Iris.wpArgs_cons, he, HLLC.Iris.bindVal_val, ih, HLLC.Iris.fupd_idem_eq]
+    simp only [HLLC.Iris.wpArgsWith_cons, he, HLLC.Iris.bindVal_val, ih, HLLC.Iris.fupd_idem_eq]
 
 private theorem forall₂_map_left {α β γ : Type _} {R : β → γ → Prop} {f : α → β}
     {xs : List α} {ys : List γ} (h : List.Forall₂ (fun a c => R (f a) c) xs ys) :
@@ -985,9 +1003,9 @@ private theorem forall₂_map_left {α β γ : Type _} {R : β → γ → Prop} 
 theorem wp_substMany_mkTupleExpr_vals {es : List HLLC.Expr} {vs : List HLLC.Val} {ρ : HLLCEnv}
     (h : List.Forall₂ (fun e hv =>
       ∀ Ψ : HLLC.Iris.Post GF,
-        HLLC.Iris.wp E prog (e.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv))) es vs)
+        HLLC.Iris.wpWith MSpecs E prog (e.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv))) es vs)
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((mkTupleExpr es).substMany ρ) Φ =
+    HLLC.Iris.wpWith MSpecs E prog ((mkTupleExpr es).substMany ρ) Φ =
       iprop(|={E}=> Φ (.val (mkTupleVal vs))) := by
   rw [substMany_mkTupleExpr, wp_mkTupleExpr_eq_wpArgs]
   rw [wpArgs_eq_vals (forall₂_map_left h), HLLC.Iris.fupd_idem_eq]
@@ -995,18 +1013,18 @@ theorem wp_substMany_mkTupleExpr_vals {es : List HLLC.Expr} {vs : List HLLC.Val}
 theorem wp_accTupleExpr_substMany {xs : List LLBC.Var} {vs : List HLLC.Val} {ρ : HLLCEnv}
     (h : List.Forall₂ (fun x hv => ρ.lookup? x = some hv) xs vs)
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((accTupleExpr xs).substMany ρ) Φ =
+    HLLC.Iris.wpWith MSpecs E prog ((accTupleExpr xs).substMany ρ) Φ =
       iprop(|={E}=> Φ (.val (mkTupleVal vs))) := by
   unfold accTupleExpr
   refine wp_substMany_mkTupleExpr_vals ?_ Φ
   refine forall₂_map_left (h.imp (fun hx Ψ => ?_))
-  rw [substMany_var_of_lookup?_some hx, HLLC.Iris.wp_val]
+  rw [substMany_var_of_lookup?_some hx, HLLC.Iris.wpWith_val]
 
 theorem wp_letTuple_bind (xs : List LLBC.Var) (e_tup body : HLLC.Expr) (tmpBase : Nat)
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (letTuple xs e_tup body tmpBase) Φ =
-      HLLC.Iris.wp E prog e_tup (HLLC.Iris.bindVal Φ fun v_tup =>
-        HLLC.Iris.wp E prog (letTuple xs (.val v_tup) body tmpBase) Φ) := by
+    HLLC.Iris.wpWith MSpecs E prog (letTuple xs e_tup body tmpBase) Φ =
+      HLLC.Iris.wpWith MSpecs E prog e_tup (HLLC.Iris.bindVal Φ fun v_tup =>
+        HLLC.Iris.wpWith MSpecs E prog (letTuple xs (.val v_tup) body tmpBase) Φ) := by
   cases xs with
   | nil => exact wp_letIn_bind (tmpVar tmpBase) e_tup body Φ
   | cons x rest =>
@@ -1016,9 +1034,9 @@ theorem wp_letTuple_bind (xs : List LLBC.Var) (e_tup body : HLLC.Expr) (tmpBase 
 
 private theorem wp_substMany_letIn_bind_val (x : LLBC.Var) (e₁ e₂ : HLLC.Expr)
     (ρ : HLLCEnv) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((HLLC.Expr.letIn x e₁ e₂).substMany ρ) Φ =
-      HLLC.Iris.wp E prog (e₁.substMany ρ) (HLLC.Iris.bindVal Φ fun v₁ =>
-        HLLC.Iris.wp E prog ((HLLC.Expr.letIn x (.val v₁) e₂).substMany ρ) Φ) := by
+    HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.letIn x e₁ e₂).substMany ρ) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (e₁.substMany ρ) (HLLC.Iris.bindVal Φ fun v₁ =>
+        HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.letIn x (.val v₁) e₂).substMany ρ) Φ) := by
   rw [wp_substMany_letIn_bind]
   congr 1; funext r; cases r with
   | panic => rfl
@@ -1026,9 +1044,9 @@ private theorem wp_substMany_letIn_bind_val (x : LLBC.Var) (e₁ e₂ : HLLC.Exp
 
 theorem wp_substMany_letTuple_bind (xs : List LLBC.Var) (e_tup body : HLLC.Expr)
     (tmpBase : Nat) (ρ : HLLCEnv) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((letTuple xs e_tup body tmpBase).substMany ρ) Φ =
-      HLLC.Iris.wp E prog (e_tup.substMany ρ) (HLLC.Iris.bindVal Φ fun v_tup =>
-        HLLC.Iris.wp E prog ((letTuple xs (.val v_tup) body tmpBase).substMany ρ) Φ) := by
+    HLLC.Iris.wpWith MSpecs E prog ((letTuple xs e_tup body tmpBase).substMany ρ) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (e_tup.substMany ρ) (HLLC.Iris.bindVal Φ fun v_tup =>
+        HLLC.Iris.wpWith MSpecs E prog ((letTuple xs (.val v_tup) body tmpBase).substMany ρ) Φ) := by
   cases xs with
   | nil => exact wp_substMany_letIn_bind_val (tmpVar tmpBase) e_tup body ρ Φ
   | cons x rest =>
@@ -1053,12 +1071,12 @@ theorem wp_letTuple_val :
       (∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j) →
       (∀ j, tmpBase ≤ j → body.hasVar (tmpVar j) = Bool.false) →
       ∀ (Φ : HLLC.Iris.Post GF),
-        HLLC.Iris.wp E prog (letTuple xs (.val (mkTupleVal vs)) body tmpBase) Φ =
-          HLLC.Iris.wp E prog (body.substMany (xs.zip vs).reverse) Φ
+        HLLC.Iris.wpWith MSpecs E prog (letTuple xs (.val (mkTupleVal vs)) body tmpBase) Φ =
+          HLLC.Iris.wpWith MSpecs E prog (body.substMany (xs.zip vs).reverse) Φ
   | [], [], body, tmpBase, _, _, hbody, Φ => by
-    simp [letTuple, HLLC.Iris.wp_letIn_val, subst_of_hasVar_false (hbody tmpBase (Nat.le_refl _))]
+    simp [letTuple, HLLC.Iris.wpWith_letIn_val, subst_of_hasVar_false (hbody tmpBase (Nat.le_refl _))]
   | [x], [v], body, _, _, _, _, Φ => by
-    simp [letTuple, mkTupleVal, HLLC.Iris.wp_letIn_val]
+    simp [letTuple, mkTupleVal, HLLC.Iris.wpWith_letIn_val]
   | x :: x₁ :: rx, v :: v₁ :: rv, body, tmpBase, hlen, hxs, hbody, Φ => by
     let v_tl := mkTupleVal (v₁ :: rv)
     have htx : (x == tmpVar tmpBase) = Bool.false :=
@@ -1069,19 +1087,19 @@ theorem wp_letTuple_val :
       have : tmpBase = j := tmpVar_inj.mp heq
       omega
     dsimp [letTuple, mkTupleVal]
-    rw [HLLC.Iris.wp_letIn_val]
+    rw [HLLC.Iris.wpWith_letIn_val]
     simp only [HLLC.Expr.subst, htx, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true]
     rw [letTuple_subst_of_not_mem (x₁ :: rx) (.snd (.var (tmpVar tmpBase))) body (tmpBase + 1)
       (.pair v v_tl) ht_not ht_lt]
     simp only [HLLC.Expr.subst, beq_self_eq_true, ↓reduceIte,
       subst_of_hasVar_false (hbody tmpBase (Nat.le_refl _)) (.pair v v_tl)]
-    rw [HLLC.Iris.wp_letIn, HLLC.Iris.wp_fst_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+    rw [HLLC.Iris.wpWith_letIn, HLLC.Iris.wpWith_fst_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
     have hx_lt : ∀ j, tmpBase + 1 ≤ j → x ≠ tmpVar j :=
       fun j hj => hxs x (.head _) j (by omega)
     by_cases hmem : x ∈ x₁ :: rx
     · rw [letTuple_subst_of_mem (x₁ :: rx) _ body (tmpBase + 1) v hmem hx_lt]
       simp only [HLLC.Expr.subst]
-      rw [wp_letTuple_bind, HLLC.Iris.wp_snd_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+      rw [wp_letTuple_bind, HLLC.Iris.wpWith_snd_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
       rw [wp_letTuple_val (Nat.succ.inj hlen)
         (fun y hy j hj => hxs y (.tail _ hy) j (by omega))
         (fun j hj => hbody j (by omega))]
@@ -1096,7 +1114,7 @@ theorem wp_letTuple_val :
       rw [hsub']
     · rw [letTuple_subst_of_not_mem (x₁ :: rx) _ body (tmpBase + 1) v hmem hx_lt]
       simp only [HLLC.Expr.subst]
-      rw [wp_letTuple_bind, HLLC.Iris.wp_snd_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+      rw [wp_letTuple_bind, HLLC.Iris.wpWith_snd_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
       rw [wp_letTuple_val (Nat.succ.inj hlen)
         (fun y hy j hj => hxs y (.tail _ hy) j (by omega))
         (fun j hj => hasVar_subst_of_false x v body (hbody j (by omega)))]
@@ -1115,8 +1133,8 @@ theorem wp_letTuple_val_of_nodup {xs : List LLBC.Var} {vs : List HLLC.Val}
     (hxs : ∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j)
     (hbody : ∀ j, tmpBase ≤ j → body.hasVar (tmpVar j) = Bool.false)
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (letTuple xs (.val (mkTupleVal vs)) body tmpBase) Φ =
-      HLLC.Iris.wp E prog (body.substMany (xs.zip vs)) Φ := by
+    HLLC.Iris.wpWith MSpecs E prog (letTuple xs (.val (mkTupleVal vs)) body tmpBase) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (body.substMany (xs.zip vs)) Φ := by
   rw [wp_letTuple_val hlen hxs hbody, substMany_reverse_eq_of_nodup hlen hnodup]
 
 theorem wp_substMany_letTuple_val :
@@ -1125,8 +1143,8 @@ theorem wp_substMany_letTuple_val :
       (∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j) →
       (∀ j, tmpBase ≤ j → body.hasVar (tmpVar j) = Bool.false) →
       ∀ (Φ : HLLC.Iris.Post GF),
-        HLLC.Iris.wp E prog ((letTuple xs (.val (mkTupleVal vs)) body tmpBase).substMany ρ) Φ =
-          HLLC.Iris.wp E prog (body.substMany (setList ρ (xs.zip vs))) Φ
+        HLLC.Iris.wpWith MSpecs E prog ((letTuple xs (.val (mkTupleVal vs)) body tmpBase).substMany ρ) Φ =
+          HLLC.Iris.wpWith MSpecs E prog (body.substMany (setList ρ (xs.zip vs))) Φ
   | [], [], body, ρ, tmpBase, _, _, hbody, Φ => by
     dsimp [letTuple, mkTupleVal]
     rw [wp_substMany_letIn_val, substMany_set_of_hasVar_false (hbody tmpBase (Nat.le_refl _))]
@@ -1142,12 +1160,12 @@ theorem wp_substMany_letTuple_val :
     rw [wp_substMany_letIn_val, wp_substMany_letIn_bind]
     have hfst_eq : (HLLC.Expr.fst (.var t)).substMany ρ₁ = .fst (.val (.pair v v_tl)) := by
       rw [substMany_fst, substMany_var_of_lookup?_some (hv := .pair v v_tl) (by simp [ρ₁])]
-    rw [hfst_eq, HLLC.Iris.wp_fst_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+    rw [hfst_eq, HLLC.Iris.wpWith_fst_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
     rw [wp_substMany_letTuple_bind]
     have hxt : t ≠ x := (hxs x (.head _) tmpBase (Nat.le_refl _)).symm
     have hsnd_eq : (HLLC.Expr.snd (.var t)).substMany ρ₂ = .snd (.val (.pair v v_tl)) := by
       rw [substMany_snd, substMany_var_of_lookup?_some (hv := .pair v v_tl) (by simp [ρ₂, ρ₁, hxt])]
-    rw [hsnd_eq, HLLC.Iris.wp_snd_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+    rw [hsnd_eq, HLLC.Iris.wpWith_snd_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
     rw [wp_substMany_letTuple_val (Nat.succ.inj hlen)
       (fun y hy j hj => hxs y (.tail _ hy) j (by omega))
       (fun j hj => hbody j (by omega))]
@@ -1229,12 +1247,12 @@ theorem valLiveAgree_of_evalVal {Ω : State} {ρ : HLLCEnv} {v : Val} {hv : HLLC
 
 theorem wp_substMany_bindValSyms {v : Val} {hv : HLLC.Val} {e k : HLLC.Expr} {ρ : HLLCEnv}
     (he : ∀ Ψ : HLLC.Iris.Post GF,
-      HLLC.Iris.wp E prog (e.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv)))
+      HLLC.Iris.wpWith MSpecs E prog (e.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv)))
     (hshape : ValLiveAgree v hv hv)
     (hno_sym : ∀ σ ∈ v.allSyms, e.hasVar (symVar σ) = Bool.false)
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((bindValSyms v e k).substMany ρ) Φ =
-      HLLC.Iris.wp E prog (k.substMany (bindValSymsEnv v hv ρ)) Φ := by
+    HLLC.Iris.wpWith MSpecs E prog ((bindValSyms v e k).substMany ρ) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (k.substMany (bindValSymsEnv v hv ρ)) Φ := by
   induction v generalizing hv e k ρ with
   | sym σ _ =>
     dsimp [bindValSyms, bindValSymsEnv]
@@ -1244,9 +1262,9 @@ theorem wp_substMany_bindValSyms {v : Val} {hv : HLLC.Val} {e k : HLLC.Expr} {ρ
     cases hshape with | @pair _ _ hv₀ hv₁ _ _ hs₀ hs₁ =>
     dsimp [bindValSyms, bindValSymsEnv]
     have he₀ : ∀ Ψ : HLLC.Iris.Post GF,
-        HLLC.Iris.wp E prog ((HLLC.Expr.fst e).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv₀)) := by
+        HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.fst e).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv₀)) := by
       intro Ψ
-      rw [substMany_fst, HLLC.Iris.wp_fst, he]
+      rw [substMany_fst, HLLC.Iris.wpWith_fst, he]
       simp [HLLC.Iris.fupd_idem_eq]
     rw [ih₀ he₀ hs₀ (fun σ h => hno_sym σ (by simp [Val.allSyms, h]))]
     let ρ₀ := bindValSymsEnv v₀ hv₀ ρ
@@ -1256,9 +1274,9 @@ theorem wp_substMany_bindValSyms {v : Val} {hv : HLLC.Val} {e k : HLLC.Expr} {ρ
       subst heq
       rw [hno_sym σ (by simp [Val.allSyms, hσ])] at hy; cases hy
     have he₁ : ∀ Ψ : HLLC.Iris.Post GF,
-        HLLC.Iris.wp E prog ((HLLC.Expr.snd e).substMany ρ₀) Ψ = iprop(|={E}=> Ψ (.val hv₁)) := by
+        HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.snd e).substMany ρ₀) Ψ = iprop(|={E}=> Ψ (.val hv₁)) := by
       intro Ψ
-      rw [substMany_snd, he_eq, HLLC.Iris.wp_snd, he]
+      rw [substMany_snd, he_eq, HLLC.Iris.wpWith_snd, he]
       simp [HLLC.Iris.fupd_idem_eq]
     exact ih₁ he₁ hs₁ (fun σ h => hno_sym σ (by simp [Val.allSyms, h]))
   | left v _ ih =>
@@ -1266,11 +1284,11 @@ theorem wp_substMany_bindValSyms {v : Val} {hv : HLLC.Val} {e k : HLLC.Expr} {ρ
     dsimp [bindValSyms, bindValSymsEnv]
     let em := HLLC.Expr.matchSum e (tmpVar 0) (.var (tmpVar 0)) (tmpVar 0) .panic
     have hem : ∀ Ψ : HLLC.Iris.Post GF,
-        HLLC.Iris.wp E prog (em.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv₀)) := by
+        HLLC.Iris.wpWith MSpecs E prog (em.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv₀)) := by
       intro Ψ
       simp only [em, substMany_matchSum, substMany_panic,
         substMany_var_of_lookup?_none (by simp : (ρ.erase (tmpVar 0)).lookup? (tmpVar 0) = none)]
-      rw [HLLC.Iris.wp_matchSum, he]
+      rw [HLLC.Iris.wpWith_matchSum, he]
       simp [HLLC.Expr.subst, HLLC.Iris.fupd_idem_eq]
     refine ih hem hs (fun σ h => ?_)
     have hs₀ := hno_sym σ (by simpa [Val.allSyms] using h)
@@ -1281,11 +1299,11 @@ theorem wp_substMany_bindValSyms {v : Val} {hv : HLLC.Val} {e k : HLLC.Expr} {ρ
     dsimp [bindValSyms, bindValSymsEnv]
     let em := HLLC.Expr.matchSum e (tmpVar 0) .panic (tmpVar 0) (.var (tmpVar 0))
     have hem : ∀ Ψ : HLLC.Iris.Post GF,
-        HLLC.Iris.wp E prog (em.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv₀)) := by
+        HLLC.Iris.wpWith MSpecs E prog (em.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv₀)) := by
       intro Ψ
       simp only [em, substMany_matchSum, substMany_panic,
         substMany_var_of_lookup?_none (by simp : (ρ.erase (tmpVar 0)).lookup? (tmpVar 0) = none)]
-      rw [HLLC.Iris.wp_matchSum, he]
+      rw [HLLC.Iris.wpWith_matchSum, he]
       simp [HLLC.Expr.subst, HLLC.Iris.fupd_idem_eq]
     refine ih hem hs (fun σ h => ?_)
     have hs₀ := hno_sym σ (by simpa [Val.allSyms] using h)
@@ -1301,14 +1319,14 @@ theorem wp_substMany_bindValSyms {v : Val} {hv : HLLC.Val} {e k : HLLC.Expr} {ρ
 
 theorem wp_substMany_bindValSyms_val {v : Val} {hv : HLLC.Val} {k : HLLC.Expr} {ρ : HLLCEnv}
     (hshape : ValLiveAgree v hv hv) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((bindValSyms v (.val hv) k).substMany ρ) Φ =
-      HLLC.Iris.wp E prog (k.substMany (bindValSymsEnv v hv ρ)) Φ :=
+    HLLC.Iris.wpWith MSpecs E prog ((bindValSyms v (.val hv) k).substMany ρ) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (k.substMany (bindValSymsEnv v hv ρ)) Φ :=
   wp_substMany_bindValSyms (fun _ => by simp) hshape (fun _ _ => rfl) Φ
 
 theorem wp_bindValSyms_val {v : Val} {hv : HLLC.Val} {k : HLLC.Expr}
     (hshape : ValLiveAgree v hv hv) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (bindValSyms v (.val hv) k) Φ =
-      HLLC.Iris.wp E prog (k.substMany (bindValSymsEnv v hv [])) Φ := by
+    HLLC.Iris.wpWith MSpecs E prog (bindValSyms v (.val hv) k) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (k.substMany (bindValSymsEnv v hv [])) Φ := by
   simpa using wp_substMany_bindValSyms_val (ρ := []) hshape Φ
 
 /-! ## 4. Loop Combinators (`valInj`, `sumInj`, `matchExit`, `bindExitVars`, `buildLoopExpr`) -/
@@ -1337,48 +1355,48 @@ theorem valInj_succ {j m : Nat} (hm : 1 < m) (v : HLLC.Val) :
   split <;> first | omega | rfl
 
 theorem wp_sumInj (j m : Nat) (e : HLLC.Expr) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (sumInj j m e) Φ =
-      HLLC.Iris.wp E prog e (HLLC.Iris.bindVal Φ fun v =>
+    HLLC.Iris.wpWith MSpecs E prog (sumInj j m e) Φ =
+      HLLC.Iris.wpWith MSpecs E prog e (HLLC.Iris.bindVal Φ fun v =>
         iprop(|={E}=> Φ (.val (valInj j m v)))) := by
   induction j generalizing m Φ with
   | zero =>
     unfold sumInj
     by_cases hm : m ≤ 1
     · simp only [hm, ↓reduceIte, valInj_of_le_one hm]
-      refine HLLC.Iris.wp_congr_fupd fun r => ?_
+      refine HLLC.Iris.wpWith_congr_fupd fun r => ?_
       cases r <;> simp [HLLC.Iris.fupd_idem_eq]
     · have hlt : 1 < m := by omega
-      simp only [hm, ↓reduceIte, HLLC.Iris.wp_inl, valInj_zero hlt]
+      simp only [hm, ↓reduceIte, HLLC.Iris.wpWith_inl, valInj_zero hlt]
   | succ j ih =>
     unfold sumInj
     by_cases hm : m ≤ 1
     · simp only [hm, ↓reduceIte, valInj_of_le_one hm]
-      refine HLLC.Iris.wp_congr_fupd fun r => ?_
+      refine HLLC.Iris.wpWith_congr_fupd fun r => ?_
       cases r <;> simp [HLLC.Iris.fupd_idem_eq]
     · have hlt : 1 < m := by omega
-      simp only [hm, ↓reduceIte, HLLC.Iris.wp_inr, valInj_succ hlt]
+      simp only [hm, ↓reduceIte, HLLC.Iris.wpWith_inr, valInj_succ hlt]
       rw [ih (m - 1) _]
-      refine HLLC.Iris.wp_congr_fupd fun r => ?_
+      refine HLLC.Iris.wpWith_congr_fupd fun r => ?_
       cases r <;> simp [HLLC.Iris.fupd_idem_eq]
 
 @[simp]
 theorem wp_sumInj_val (j m : Nat) (v : HLLC.Val) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (sumInj j m (.val v)) Φ =
+    HLLC.Iris.wpWith MSpecs E prog (sumInj j m (.val v)) Φ =
       iprop(|={E}=> Φ (.val (valInj j m v))) := by
-  rw [wp_sumInj, HLLC.Iris.wp_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_idem_eq]
+  rw [wp_sumInj, HLLC.Iris.wpWith_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_idem_eq]
 
 theorem wp_matchExit_valInj_gen :
     ∀ (K : List HLLC.Expr) (d j : Nat) (hj : j < K.length)
       (e_exit : HLLC.Expr) (ρ₀ ρ : HLLCEnv) (v : HLLC.Val),
       (∀ Ψ : HLLC.Iris.Post GF,
-        HLLC.Iris.wp E prog (e_exit.substMany ρ) Ψ =
+        HLLC.Iris.wpWith MSpecs E prog (e_exit.substMany ρ) Ψ =
           iprop(|={E}=> Ψ (.val (valInj j K.length v)))) →
       (∀ idx, 100 + 2 * d ≤ idx → ρ.lookup? (tmpVar idx) = none) →
       (∀ idx, 100 + 2 * d ≤ idx → (K[j]'hj).hasVar (tmpVar idx) = Bool.false) →
       (∀ y, (K[j]'hj).hasVar y = Bool.true → ρ.lookup? y = ρ₀.lookup? y) →
       ∀ (Φ : HLLC.Iris.Post GF),
-        HLLC.Iris.wp E prog ((matchExit e_exit K d).substMany ρ) Φ =
-          HLLC.Iris.wp E prog ((K[j]'hj).substMany ρ₀) Φ
+        HLLC.Iris.wpWith MSpecs E prog ((matchExit e_exit K d).substMany ρ) Φ =
+          HLLC.Iris.wpWith MSpecs E prog ((K[j]'hj).substMany ρ₀) Φ
   | [], _, _, hj, _, _, _, _, _, _, _, _, _ => by cases hj
   | [k], d, j, hj, e_exit, ρ₀, ρ, v, _, _, _, hagree, Φ => by
     have hj0 : j = 0 := by simp at hj; omega
@@ -1389,11 +1407,11 @@ theorem wp_matchExit_valInj_gen :
     let x₀ := tmpVar (100 + 2 * d)
     let x₁ := tmpVar (100 + 2 * d + 1)
     dsimp [matchExit]
-    rw [substMany_matchSum, HLLC.Iris.wp_matchSum, he]
+    rw [substMany_matchSum, HLLC.Iris.wpWith_matchSum, he]
     cases j with
     | zero =>
       simp only [valInj_zero (by simp : 1 < (k₀ :: k₁ :: ks).length),
-        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp, subst_substMany_erase]
+        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith, subst_substMany_erase]
       dsimp only [List.getElem_cons_zero] at htmp hagree ⊢
       rw [substMany_set_of_hasVar_false (htmp (100 + 2 * d) (Nat.le_refl _))]
       rw [substMany_congr_lookup hagree]
@@ -1401,10 +1419,10 @@ theorem wp_matchExit_valInj_gen :
       have hj' : j' < (k₁ :: ks).length := Nat.lt_of_succ_lt_succ hj
       let v' := valInj j' (k₁ :: ks).length v
       simp only [valInj_succ (by simp : 1 < (k₀ :: k₁ :: ks).length),
-        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp, subst_substMany_erase]
+        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith, subst_substMany_erase]
       refine wp_matchExit_valInj_gen (k₁ :: ks) (d + 1) j' hj' (.var x₁) ρ₀ (ρ.set x₁ v') v
         (fun Ψ => by
-          rw [substMany_var_of_lookup?_some (hv := v') (by simp [x₁]), HLLC.Iris.wp_val])
+          rw [substMany_var_of_lookup?_some (hv := v') (by simp [x₁]), HLLC.Iris.wpWith_val])
         (fun idx hidx => by
           have hne : tmpVar idx ≠ x₁ := fun h => by
             have := tmpVar_inj.mp h; omega
@@ -1424,8 +1442,8 @@ theorem wp_substMany_matchExit_valInj {K : List HLLC.Expr} {d j : Nat} (hj : j <
     (hρ : ∀ idx, 100 + 2 * d ≤ idx → ρ.lookup? (tmpVar idx) = none)
     (htmp : ∀ idx, 100 + 2 * d ≤ idx → (K[j]'hj).hasVar (tmpVar idx) = Bool.false)
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((matchExit (.val (valInj j K.length v)) K d).substMany ρ) Φ =
-      HLLC.Iris.wp E prog ((K[j]'hj).substMany ρ) Φ :=
+    HLLC.Iris.wpWith MSpecs E prog ((matchExit (.val (valInj j K.length v)) K d).substMany ρ) Φ =
+      HLLC.Iris.wpWith MSpecs E prog ((K[j]'hj).substMany ρ) Φ :=
   wp_matchExit_valInj_gen K d j hj (.val (valInj j K.length v)) ρ ρ v
     (fun _ => by simp) hρ htmp (fun _ _ => rfl) Φ
 
@@ -1433,16 +1451,16 @@ theorem wp_matchExit_valInj {K : List HLLC.Expr} {j : Nat} (hj : j < K.length)
     (v : HLLC.Val)
     (htmp : ∀ idx, 100 ≤ idx → (K[j]'hj).hasVar (tmpVar idx) = Bool.false)
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (matchExit (.val (valInj j K.length v)) K) Φ =
-      HLLC.Iris.wp E prog (K[j]'hj) Φ := by
+    HLLC.Iris.wpWith MSpecs E prog (matchExit (.val (valInj j K.length v)) K) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (K[j]'hj) Φ := by
   simpa using wp_substMany_matchExit_valInj (d := 0) (ρ := []) hj v (fun _ _ => rfl) htmp Φ
 
 theorem wp_matchExit_valInj_bang {K : List HLLC.Expr} {j : Nat} (hj : j < K.length)
     (v : HLLC.Val)
     (htmp : ∀ idx, 100 ≤ idx → (K[j]! : HLLC.Expr).hasVar (tmpVar idx) = Bool.false)
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog (matchExit (.val (valInj j K.length v)) K) Φ =
-      HLLC.Iris.wp E prog (K[j]!) Φ := by
+    HLLC.Iris.wpWith MSpecs E prog (matchExit (.val (valInj j K.length v)) K) Φ =
+      HLLC.Iris.wpWith MSpecs E prog (K[j]!) Φ := by
   have hbang : K[j]! = K[j]'hj := getElem!_pos K j hj
   rw [hbang] at htmp ⊢
   exact wp_matchExit_valInj hj v htmp Φ
@@ -1456,10 +1474,10 @@ theorem wp_substMany_matchExit_bindExitVars_valInj :
       (∀ x ∈ exitVarsList[j]'(by omega), ∀ idx, 1 ≤ idx → x ≠ tmpVar idx) →
       (∀ idx, 1 ≤ idx → (K_exit[j]'hj).hasVar (tmpVar idx) = Bool.false) →
       ∀ (Φ : HLLC.Iris.Post GF),
-        HLLC.Iris.wp E prog
+        HLLC.Iris.wpWith MSpecs E prog
           ((matchExit (.var (exitScrutVar d)) (bindExitVars exitVarsList K_exit d) d).substMany ρ)
           Φ =
-          HLLC.Iris.wp E prog
+          HLLC.Iris.wpWith MSpecs E prog
             ((K_exit[j]'hj).substMany (setList ρ ((exitVarsList[j]'(by omega)).zip vs))) Φ
   | [], _, _, _, hj, _, _, _, _, _, _, _, _ => by cases hj
   | [k], exitVarsList, d, j, hj, hlen, ρ, vs, hscrut, hvs, hvars, hnotmp, Φ => by
@@ -1469,7 +1487,7 @@ theorem wp_substMany_matchExit_bindExitVars_valInj :
     dsimp [bindExitVars, matchExit] at hscrut hvs hvars hnotmp ⊢
     rw [wp_substMany_letTuple_bind,
       substMany_var_of_lookup?_some (by simpa [valInj] using hscrut),
-      HLLC.Iris.wp_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+      HLLC.Iris.wpWith_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
     exact wp_substMany_letTuple_val hvs hvars hnotmp Φ
   | k₀ :: k₁ :: ks, exitVarsList, d, j, hj, hlen, ρ, vs, hscrut, hvs, hvars, hnotmp, Φ => by
     rcases exitVarsList with _ | ⟨ev₀, _ | ⟨ev₁, evs⟩⟩ <;> try (simp at hlen)
@@ -1489,17 +1507,17 @@ theorem wp_substMany_matchExit_bindExitVars_valInj :
       cases hbd : bindExitVars (ev₁ :: evs) (k₁ :: ks) (d + 1) with
       | nil => exact False.elim (hne_b hbd)
       | cons _ _ => rfl
-    rw [hmatch, substMany_matchSum, HLLC.Iris.wp_matchSum,
-      substMany_var_of_lookup?_some hscrut, HLLC.Iris.wp_val]
+    rw [hmatch, substMany_matchSum, HLLC.Iris.wpWith_matchSum,
+      substMany_var_of_lookup?_some hscrut, HLLC.Iris.wpWith_val]
     cases j with
     | zero =>
       simp only [valInj_zero (by simp : 1 < (k₀ :: k₁ :: ks).length),
-        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp, subst_substMany_erase]
+        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith, subst_substMany_erase]
       dsimp only [List.getElem_cons_zero] at hvs hvars hnotmp ⊢
       let x₀ := tmpVar (100 + 2 * d)
       rw [wp_substMany_letTuple_bind,
         substMany_var_of_lookup?_some (hv := mkTupleVal vs) (by simp),
-        HLLC.Iris.wp_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp,
+        HLLC.Iris.wpWith_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith,
         wp_substMany_letTuple_val hvs hvars hnotmp]
       congr 1
       refine substMany_congr_lookup fun y hy => lookup?_setList_congr ?_
@@ -1509,8 +1527,8 @@ theorem wp_substMany_matchExit_bindExitVars_valInj :
     | succ j' =>
       have hj' : j' < (k₁ :: ks).length := Nat.lt_of_succ_lt_succ hj
       simp only [valInj_succ (by simp : 1 < (k₀ :: k₁ :: ks).length),
-        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp, subst_substMany_erase]
-      change HLLC.Iris.wp E prog
+        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith, subst_substMany_erase]
+      change HLLC.Iris.wpWith MSpecs E prog
         ((matchExit (.var (exitScrutVar (d + 1))) (bindExitVars (ev₁ :: evs) (k₁ :: ks) (d + 1)) (d + 1)).substMany
           (ρ.set (exitScrutVar (d + 1)) (valInj j' (k₁ :: ks).length (mkTupleVal vs)))) Φ = _
       rw [wp_substMany_matchExit_bindExitVars_valInj (k₁ :: ks) (ev₁ :: evs) (d + 1) j' hj'
@@ -1535,11 +1553,11 @@ theorem wp_substMany_buildLoopExpr_inv {P : IProp GF} (Inv : List HLLC.Val → I
       ∀ x ∈ exitVarsList[j]'hj, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
     (hK_tmp : ∀ j (hj : j < K_exit.length),
       ∀ idx, 1 ≤ idx → (K_exit[j]'hj).hasVar (tmpVar idx) = Bool.false)
-    (hinit : P ⊢ HLLC.Iris.wp E prog ((accTupleExpr accVars).substMany ρ)
+    (hinit : P ⊢ HLLC.Iris.wpWith MSpecs E prog ((accTupleExpr accVars).substMany ρ)
       (HLLC.Iris.bindVal Φ fun v₀ =>
         iprop(∃ vs₀ : List HLLC.Val, ⌜v₀ = mkTupleVal vs₀ ∧ accVars.length = vs₀.length⌝ ∗ Inv vs₀)))
     (hstep : ⊢ □ (∀ vs : List HLLC.Val, ⌜accVars.length = vs.length⌝ -∗ Inv vs -∗
-      HLLC.Iris.wp E prog (e_body.substMany (setList ρ (accVars.zip vs)))
+      HLLC.Iris.wpWith MSpecs E prog (e_body.substMany (setList ρ (accVars.zip vs)))
         (HLLC.Iris.bindVal Φ fun v_step =>
           match v_step with
           | .inl v_next =>
@@ -1549,32 +1567,32 @@ theorem wp_substMany_buildLoopExpr_inv {P : IProp GF} (Inv : List HLLC.Val → I
             iprop(∃ (j : Nat) (hj : j < K_exit.length) (vs_exit : List HLLC.Val),
               ⌜v_out = valInj j K_exit.length (mkTupleVal vs_exit) ∧
                 (exitVarsList[j]'(by omega)).length = vs_exit.length⌝ ∗
-              HLLC.Iris.wp E prog
+              HLLC.Iris.wpWith MSpecs E prog
                 ((K_exit[j]'hj).substMany (setList ρ ((exitVarsList[j]'(by omega)).zip vs_exit))) Φ)
           | _ => iprop(False)))) :
-    P ⊢ HLLC.Iris.wp E prog ((buildLoopExpr accVars exitVarsList e_body K_exit).substMany ρ) Φ := by
+    P ⊢ HLLC.Iris.wpWith MSpecs E prog ((buildLoopExpr accVars exitVarsList e_body K_exit).substMany ρ) Φ := by
   let k_exit := matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0
   let eb_loop := (letTuple accVars (.var (tmpVar 0)) e_body 1).substMany (ρ.erase (tmpVar 0))
   let Ψ_exit : HLLC.Iris.Post GF :=
-    HLLC.Iris.bindVal Φ fun v_exit => HLLC.Iris.wp E prog (k_exit.substMany (ρ.set (tmpVar 99) v_exit)) Φ
+    HLLC.Iris.bindVal Φ fun v_exit => HLLC.Iris.wpWith MSpecs E prog (k_exit.substMany (ρ.set (tmpVar 99) v_exit)) Φ
   let InvVal : HLLC.Val → IProp GF := fun w =>
     iprop(∃ vs : List HLLC.Val, ⌜w = mkTupleVal vs ∧ accVars.length = vs.length⌝ ∗ Inv vs)
   unfold buildLoopExpr
   rw [wp_substMany_letIn_bind, substMany_loop,
-    HLLC.Iris.wp_bind_ctx_eq (fun e => HLLC.Expr.loop e (tmpVar 0) eb_loop)]
-  refine hinit.trans ((HLLC.Iris.wp_mono fun r => ?_).trans .rfl)
+    HLLC.Iris.wpWith_bind_ctx_eq (fun e => HLLC.Expr.loop e (tmpVar 0) eb_loop)]
+  refine hinit.trans ((HLLC.Iris.wpWith_mono fun r => ?_).trans .rfl)
   cases r with
   | panic => exact .rfl
   | val v₀ =>
     dsimp only [HLLC.Iris.bindVal]
     iintro ⟨%vs₀, %hv₀, HInv₀⟩
-    iapply (HLLC.Iris.wp_loop_inv InvVal (tmpVar 0) eb_loop Ψ_exit)
+    iapply (HLLC.Iris.wpWith_loop_inv InvVal (tmpVar 0) eb_loop Ψ_exit)
     · iintro !> %v ⟨%vs, %hv, HInv⟩
       rcases hv with ⟨rfl, hlen_vs⟩
       dsimp only [eb_loop]
       rw [subst_substMany_erase, wp_substMany_letTuple_bind,
         substMany_var_of_lookup?_some (hv := mkTupleVal vs) (by simp),
-        HLLC.Iris.wp_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp,
+        HLLC.Iris.wpWith_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith,
         wp_substMany_letTuple_val hlen_vs hacc_vars (fun j _ => he_body_tmp j)]
       have heq_eb : e_body.substMany (setList (ρ.set (tmpVar 0) (mkTupleVal vs)) (accVars.zip vs)) =
           e_body.substMany (setList ρ (accVars.zip vs)) := by
@@ -1584,7 +1602,7 @@ theorem wp_substMany_buildLoopExpr_inv {P : IProp GF} (Inv : List HLLC.Val → I
       rw [heq_eb]
       ihave Hstep := hstep
       ispecialize Hstep $$ %vs %hlen_vs HInv
-      iapply HLLC.Iris.wp_wand $$ [] Hstep
+      iapply HLLC.Iris.wpWith_wand $$ [] Hstep
       iintro %r_step; cases r_step with
       | panic => dsimp only [HLLC.Iris.bindVal, Ψ_exit]; iintro H; iexact H
       | val v_step =>
@@ -1597,7 +1615,7 @@ theorem wp_substMany_buildLoopExpr_inv {P : IProp GF} (Inv : List HLLC.Val → I
           rcases hv_out with ⟨rfl, hlen_exit_j⟩
           dsimp only [Ψ_exit, k_exit]
           rw [HLLC.Iris.bindVal_val]
-          change _ ⊢ |={E}=> HLLC.Iris.wp E prog
+          change _ ⊢ |={E}=> HLLC.Iris.wpWith MSpecs E prog
             ((matchExit (.var (exitScrutVar 0)) (bindExitVars exitVarsList K_exit 0) 0).substMany
               (ρ.set (tmpVar 99) (valInj j K_exit.length (mkTupleVal vs_exit)))) Φ
           rw [wp_substMany_matchExit_bindExitVars_valInj K_exit exitVarsList 0 j hj hlen_exit _
@@ -1643,52 +1661,52 @@ private theorem applyAssignHLLC_eq (Ω : State) (p : Place) (rv : Rval) (v v_p :
 private theorem wp_substMany_applyAssignHLLC_eval {Ω : State} {p : Place} {rv : Rval} {v : Val}
     {k : HLLC.Expr} {tmpIdx : Nat} {ρ : HLLCEnv} {hv_rv hv_upd : HLLC.Val}
     (hrval : ∀ Ψ : HLLC.Iris.Post GF,
-      HLLC.Iris.wp E prog ((translateRval Ω rv).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv_rv)))
+      HLLC.Iris.wpWith MSpecs E prog ((translateRval Ω rv).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv_rv)))
     (hshape : rvalBindsSyms rv = Bool.true → ValLiveAgree v hv_rv hv_rv)
     (hupd : ∀ Ψ : HLLC.Iris.Post GF,
-      HLLC.Iris.wp E prog
+      HLLC.Iris.wpWith MSpecs E prog
         ((translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))).substMany
           (applyAssignHLLCSymEnv rv v hv_rv (ρ.set (tmpAssnVar tmpIdx) hv_rv))) Ψ =
         iprop(|={E}=> Ψ (.val hv_upd)))
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog
+    HLLC.Iris.wpWith MSpecs E prog
       ((HLLC.Expr.letIn (tmpAssnVar tmpIdx) (translateRval Ω rv)
         (applyAssignHLLCSymExpr rv v (.var (tmpAssnVar tmpIdx))
           (.letIn (progVar p.rootVar) (translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))) k))).substMany ρ)
       Φ =
-      HLLC.Iris.wp E prog
+      HLLC.Iris.wpWith MSpecs E prog
         (k.substMany
           ((applyAssignHLLCSymEnv rv v hv_rv (ρ.set (tmpAssnVar tmpIdx) hv_rv)).set
             (progVar p.rootVar) hv_upd))
         Φ := by
-  rw [wp_substMany_letIn_bind, hrval, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+  rw [wp_substMany_letIn_bind, hrval, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
   cases rv with
   | op _ | unop _ _ | binop _ _ _ =>
     simp only [applyAssignHLLCSymExpr, applyAssignHLLCSymEnv, rvalBindsSyms, ↓reduceIte] at hupd ⊢
     rw [wp_substMany_bindValSyms (v := v) (hv := hv_rv)
-      (fun Ψ => by rw [substMany_var_of_lookup?_some (hv := hv_rv) (by simp), HLLC.Iris.wp_val])
+      (fun Ψ => by rw [substMany_var_of_lookup?_some (hv := hv_rv) (by simp), HLLC.Iris.wpWith_val])
       (hshape rfl) (fun σ _ => by
         simp [HLLC.Expr.hasVar, beq_false_of_ne (symVar_ne_tmpAssnVar σ tmpIdx).symm])]
-    rw [wp_substMany_letIn_bind, hupd, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+    rw [wp_substMany_letIn_bind, hupd, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
   | mutBorrow _ | sharedBorrow _ | reservedBorrow _ | rawPtr _ =>
     simp only [applyAssignHLLCSymExpr, applyAssignHLLCSymEnv, rvalBindsSyms,
       Bool.false_eq_true, ↓reduceIte] at hupd ⊢
-    rw [wp_substMany_letIn_bind, hupd, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+    rw [wp_substMany_letIn_bind, hupd, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
 
 theorem wp_substMany_applyAssignHLLC_isBot {Ω : State} {p : Place} {rv : Rval} {v v_p : Val}
     {u : Unnamed} {k : HLLC.Expr} {tmpIdx : Nat} {ρ : HLLCEnv} {hv_rv hv_upd : HLLC.Val}
     (hbot : v_p.isBot = Bool.true)
     (hrval : ∀ Ψ : HLLC.Iris.Post GF,
-      HLLC.Iris.wp E prog ((translateRval Ω rv).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv_rv)))
+      HLLC.Iris.wpWith MSpecs E prog ((translateRval Ω rv).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv_rv)))
     (hshape : rvalBindsSyms rv = Bool.true → ValLiveAgree v hv_rv hv_rv)
     (hupd : ∀ Ψ : HLLC.Iris.Post GF,
-      HLLC.Iris.wp E prog
+      HLLC.Iris.wpWith MSpecs E prog
         ((translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))).substMany
           (applyAssignHLLCSymEnv rv v hv_rv (ρ.set (tmpAssnVar tmpIdx) hv_rv))) Ψ =
         iprop(|={E}=> Ψ (.val hv_upd)))
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((applyAssignHLLC Ω p rv v v_p u k tmpIdx).substMany ρ) Φ =
-      HLLC.Iris.wp E prog
+    HLLC.Iris.wpWith MSpecs E prog ((applyAssignHLLC Ω p rv v v_p u k tmpIdx).substMany ρ) Φ =
+      HLLC.Iris.wpWith MSpecs E prog
         (k.substMany
           ((applyAssignHLLCSymEnv rv v hv_rv (ρ.set (tmpAssnVar tmpIdx) hv_rv)).set
             (progVar p.rootVar) hv_upd))
@@ -1701,19 +1719,19 @@ theorem wp_substMany_applyAssignHLLC_notBot {Ω : State} {p : Place} {rv : Rval}
     {u : Unnamed} {k : HLLC.Expr} {tmpIdx : Nat} {ρ : HLLCEnv} {hv_p hv_rv hv_upd : HLLC.Val}
     (hnotBot : v_p.isBot = Bool.false)
     (hplace : ∀ Ψ : HLLC.Iris.Post GF,
-      HLLC.Iris.wp E prog ((translatePlace Ω p).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv_p)))
+      HLLC.Iris.wpWith MSpecs E prog ((translatePlace Ω p).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv_p)))
     (hrval : ∀ Ψ : HLLC.Iris.Post GF,
-      HLLC.Iris.wp E prog ((translateRval Ω rv).substMany (ρ.set (anonVar u) hv_p)) Ψ =
+      HLLC.Iris.wpWith MSpecs E prog ((translateRval Ω rv).substMany (ρ.set (anonVar u) hv_p)) Ψ =
         iprop(|={E}=> Ψ (.val hv_rv)))
     (hshape : rvalBindsSyms rv = Bool.true → ValLiveAgree v hv_rv hv_rv)
     (hupd : ∀ Ψ : HLLC.Iris.Post GF,
-      HLLC.Iris.wp E prog
+      HLLC.Iris.wpWith MSpecs E prog
         ((translatePlaceUpdate Ω p (.var (tmpAssnVar tmpIdx))).substMany
           (applyAssignHLLCSymEnv rv v hv_rv ((ρ.set (anonVar u) hv_p).set (tmpAssnVar tmpIdx) hv_rv))) Ψ =
         iprop(|={E}=> Ψ (.val hv_upd)))
     (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wp E prog ((applyAssignHLLC Ω p rv v v_p u k tmpIdx).substMany ρ) Φ =
-      HLLC.Iris.wp E prog
+    HLLC.Iris.wpWith MSpecs E prog ((applyAssignHLLC Ω p rv v v_p u k tmpIdx).substMany ρ) Φ =
+      HLLC.Iris.wpWith MSpecs E prog
         (k.substMany
           ((applyAssignHLLCSymEnv rv v hv_rv
             ((ρ.set (anonVar u) hv_p).set (tmpAssnVar tmpIdx) hv_rv)).set
@@ -1721,7 +1739,7 @@ theorem wp_substMany_applyAssignHLLC_notBot {Ω : State} {p : Place} {rv : Rval}
         Φ := by
   rw [applyAssignHLLC_eq]
   simp only [hnotBot, Bool.false_eq_true, ↓reduceIte]
-  rw [wp_substMany_letIn_bind, hplace, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wp]
+  rw [wp_substMany_letIn_bind, hplace, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
   exact wp_substMany_applyAssignHLLC_eval hrval hshape hupd Φ
 
 end WpHelpers

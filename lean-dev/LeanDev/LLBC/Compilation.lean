@@ -2,7 +2,7 @@
   Compilation / Erasure from `LLBC` to `HLPL` (`LeanDev.LLBC`)
   (Section 3.3 and Appendix A of arXiv:2404.02680).
 -/
-import LeanDev.LLBC.Semantics
+import LeanDev.LLBC.Syntax
 
 namespace LeanDev.LLBC
 
@@ -46,13 +46,5 @@ def compileToHLPLProg (prog : Prog) : Prog :=
 theorem compileToHLPLProg_findFun? (prog : Prog) (f : FunName) :
     (compileToHLPLProg prog).findFun? f = (prog.findFun? f).map compileToHLPLFunDecl := by
   simp [compileToHLPLProg, Prog.findFun?, List.find?_map, Function.comp_def, compileToHLPLFunDecl]
-
-/-! ## Syntactic Refinement Lemmas (`compileToHLPL* ≤ id`) -/
-
-theorem RvalRel.compileToHLPLRval (rv : Rval) : RvalRel (LLBC.compileToHLPLRval rv) rv := by
-  cases rv <;> constructor
-
-theorem StmtRel.compileToHLPLStmt (s : Stmt) : StmtRel (LLBC.compileToHLPLStmt s) s := by
-  induction s <;> constructor <;> first | assumption | apply RvalRel.compileToHLPLRval
 
 end LeanDev.LLBC

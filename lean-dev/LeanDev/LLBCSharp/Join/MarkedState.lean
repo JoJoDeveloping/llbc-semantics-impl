@@ -10,7 +10,7 @@
     Lemma E.3 (`MergeMarkedAbs.projMarked`, `collapse_merge_abs_le`), and Lemma E.4 (`Collapse.preserves_rel`, `collapse_le`)
   - Theorem 5.1 (`join_collapse_le`)
 -/
-import LeanDev.LLBCSharp.Basic.Simulation
+import LeanDev.LLBCSharp.Basic.Semantics
 import LeanDev.LLBCSharp.StateWF.Refinement
 
 namespace LeanDev.LLBCSharp

@@ -3,6 +3,8 @@ import LeanDev.LLBC.Syntax
 namespace LeanDev.HLLC
 open LeanDev.LLBC (Var FunName Lit UnOp BinOp)
 
+abbrev MagicName := String
+
 /-! ## Types -/
 
 inductive Ty where
@@ -33,6 +35,7 @@ mutual
     | lam      (x : Var) (body : Expr)
     | app      (e_fn e_arg : Expr)
     | call     (fn : FunName) (args : List Expr)
+    | magic    (op : MagicName) (retTy : Ty) (args : List Expr)
     | loop     (e_init : Expr) (x_acc : Var) (e_body : Expr)
     | panic
     deriving Repr
@@ -70,6 +73,7 @@ mutual
     | .lam x₁ b₁, .lam x₂ b₂ => x₁ == x₂ && b₁.beq b₂
     | .app f₁ a₁, .app f₂ a₂ => f₁.beq f₂ && a₁.beq a₂
     | .call f₁ as₁, .call f₂ as₂ => f₁ == f₂ && Expr.beqList as₁ as₂
+    | .magic op₁ τ₁ as₁, .magic op₂ τ₂ as₂ => op₁ == op₂ && τ₁ == τ₂ && Expr.beqList as₁ as₂
     | .loop i₁ x₁ b₁, .loop i₂ x₂ b₂ => i₁.beq i₂ && x₁ == x₂ && b₁.beq b₂
     | .panic, .panic => true
     | _, _ => false
@@ -141,6 +145,7 @@ mutual
         .lam y (if y == x then body else body.subst x v)
     | .app ef ea => .app (ef.subst x v) (ea.subst x v)
     | .call fn args => .call fn (Expr.substList x v args)
+    | .magic op τ args => .magic op τ (Expr.substList x v args)
     | .loop e_init x_acc e_body =>
         .loop (e_init.subst x v) x_acc (if x_acc == x then e_body else e_body.subst x v)
     | .panic => .panic
@@ -172,6 +177,7 @@ mutual
     | .lam y body => y != x && body.hasVar x
     | .app ef ea => ef.hasVar x || ea.hasVar x
     | .call _ args => Expr.hasVarList x args
+    | .magic _ _ args => Expr.hasVarList x args
     | .loop e_init x_acc e_body => e_init.hasVar x || (x_acc != x && e_body.hasVar x)
     | .panic => false
 
@@ -193,5 +199,206 @@ abbrev Prog := List FunDecl
 
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
+
+/-! ## Magic-Free Predicates -/
+
+mutual
+  def Expr.hasNoMagic : Expr → Bool
+    | .val v => v.hasNoMagic
+    | .var _ => true
+    | .unop _ e => e.hasNoMagic
+    | .binop _ e₀ e₁ => e₀.hasNoMagic && e₁.hasNoMagic
+    | .pair e₀ e₁ => e₀.hasNoMagic && e₁.hasNoMagic
+    | .fst e => e.hasNoMagic
+    | .snd e => e.hasNoMagic
+    | .inl e => e.hasNoMagic
+    | .inr e => e.hasNoMagic
+    | .matchSum e _ e₀ _ e₁ => e.hasNoMagic && e₀.hasNoMagic && e₁.hasNoMagic
+    | .ite ec et ee => ec.hasNoMagic && et.hasNoMagic && ee.hasNoMagic
+    | .letIn _ e₁ e₂ => e₁.hasNoMagic && e₂.hasNoMagic
+    | .lam _ body => body.hasNoMagic
+    | .app ef ea => ef.hasNoMagic && ea.hasNoMagic
+    | .call _ args => Expr.hasNoMagicList args
+    | .magic _ _ _ => false
+    | .loop e_init _ e_body => e_init.hasNoMagic && e_body.hasNoMagic
+    | .panic => true
+
+  def Expr.hasNoMagicList : List Expr → Bool
+    | [] => true
+    | e :: es => e.hasNoMagic && Expr.hasNoMagicList es
+
+  def Val.hasNoMagic : Val → Bool
+    | .lit _ => true
+    | .pair v₀ v₁ => v₀.hasNoMagic && v₁.hasNoMagic
+    | .inl v => v.hasNoMagic
+    | .inr v => v.hasNoMagic
+    | .lam _ body => body.hasNoMagic
+end
+
+def FunDecl.hasNoMagic (fd : FunDecl) : Bool :=
+  fd.body.hasNoMagic
+
+def Prog.hasNoMagic (prog : Prog) : Bool :=
+  prog.all FunDecl.hasNoMagic
+
+@[simp] theorem Expr.hasNoMagic_val (v : Val) : (Expr.val v).hasNoMagic = v.hasNoMagic := rfl
+@[simp] theorem Expr.hasNoMagic_var (x : Var) : (Expr.var x).hasNoMagic = true := rfl
+@[simp] theorem Expr.hasNoMagic_unop (op : UnOp) (e : Expr) :
+    (Expr.unop op e).hasNoMagic = e.hasNoMagic := rfl
+@[simp] theorem Expr.hasNoMagic_binop (op : BinOp) (e₀ e₁ : Expr) :
+    (Expr.binop op e₀ e₁).hasNoMagic = (e₀.hasNoMagic && e₁.hasNoMagic) := rfl
+@[simp] theorem Expr.hasNoMagic_pair (e₀ e₁ : Expr) :
+    (Expr.pair e₀ e₁).hasNoMagic = (e₀.hasNoMagic && e₁.hasNoMagic) := rfl
+@[simp] theorem Expr.hasNoMagic_fst (e : Expr) : (Expr.fst e).hasNoMagic = e.hasNoMagic := rfl
+@[simp] theorem Expr.hasNoMagic_snd (e : Expr) : (Expr.snd e).hasNoMagic = e.hasNoMagic := rfl
+@[simp] theorem Expr.hasNoMagic_inl (e : Expr) : (Expr.inl e).hasNoMagic = e.hasNoMagic := rfl
+@[simp] theorem Expr.hasNoMagic_inr (e : Expr) : (Expr.inr e).hasNoMagic = e.hasNoMagic := rfl
+@[simp] theorem Expr.hasNoMagic_matchSum (e : Expr) (x₀ : Var) (e₀ : Expr) (x₁ : Var) (e₁ : Expr) :
+    (Expr.matchSum e x₀ e₀ x₁ e₁).hasNoMagic =
+      (e.hasNoMagic && e₀.hasNoMagic && e₁.hasNoMagic) := rfl
+@[simp] theorem Expr.hasNoMagic_ite (ec et ee : Expr) :
+    (Expr.ite ec et ee).hasNoMagic = (ec.hasNoMagic && et.hasNoMagic && ee.hasNoMagic) := rfl
+@[simp] theorem Expr.hasNoMagic_letIn (x : Var) (e₁ e₂ : Expr) :
+    (Expr.letIn x e₁ e₂).hasNoMagic = (e₁.hasNoMagic && e₂.hasNoMagic) := rfl
+@[simp] theorem Expr.hasNoMagic_lam (x : Var) (body : Expr) :
+    (Expr.lam x body).hasNoMagic = body.hasNoMagic := rfl
+@[simp] theorem Expr.hasNoMagic_app (ef ea : Expr) :
+    (Expr.app ef ea).hasNoMagic = (ef.hasNoMagic && ea.hasNoMagic) := rfl
+@[simp] theorem Expr.hasNoMagic_call (fn : FunName) (args : List Expr) :
+    (Expr.call fn args).hasNoMagic = Expr.hasNoMagicList args := rfl
+@[simp] theorem Expr.hasNoMagic_magic (op : MagicName) (τ : Ty) (args : List Expr) :
+    (Expr.magic op τ args).hasNoMagic = false := rfl
+@[simp] theorem Expr.hasNoMagic_loop (e_init : Expr) (x_acc : Var) (e_body : Expr) :
+    (Expr.loop e_init x_acc e_body).hasNoMagic = (e_init.hasNoMagic && e_body.hasNoMagic) := rfl
+@[simp] theorem Expr.hasNoMagic_panic : Expr.panic.hasNoMagic = true := rfl
+
+@[simp] theorem Expr.hasNoMagicList_nil : Expr.hasNoMagicList [] = true := rfl
+@[simp] theorem Expr.hasNoMagicList_cons (e : Expr) (es : List Expr) :
+    Expr.hasNoMagicList (e :: es) = (e.hasNoMagic && Expr.hasNoMagicList es) := rfl
+
+@[simp] theorem Val.hasNoMagic_lit (l : Lit) : (Val.lit l).hasNoMagic = true := rfl
+@[simp] theorem Val.hasNoMagic_pair (v₀ v₁ : Val) :
+    (Val.pair v₀ v₁).hasNoMagic = (v₀.hasNoMagic && v₁.hasNoMagic) := rfl
+@[simp] theorem Val.hasNoMagic_inl (v : Val) : (Val.inl v).hasNoMagic = v.hasNoMagic := rfl
+@[simp] theorem Val.hasNoMagic_inr (v : Val) : (Val.inr v).hasNoMagic = v.hasNoMagic := rfl
+@[simp] theorem Val.hasNoMagic_lam (x : Var) (body : Expr) :
+    (Val.lam x body).hasNoMagic = body.hasNoMagic := rfl
+
+theorem Expr.hasNoMagicList_mem {e : Expr} {es : List Expr}
+    (hes : Expr.hasNoMagicList es = true) (he : e ∈ es) : e.hasNoMagic = true := by
+  induction es with
+  | nil => contradiction
+  | cons a rest ih =>
+    simp only [hasNoMagicList_cons, Bool.and_eq_true] at hes
+    rcases List.mem_cons.mp he with rfl | hmem
+    · exact hes.1
+    · exact ih hes.2 hmem
+
+mutual
+  @[simp] theorem Expr.hasNoMagic_subst {x : Var} {v : Val} (hv : v.hasNoMagic = true) :
+      ∀ (e : Expr), (e.subst x v).hasNoMagic = e.hasNoMagic
+    | .val _ => rfl
+    | .var y => by
+        dsimp only [Expr.subst, Expr.hasNoMagic]
+        split <;> simp [hv]
+    | .unop _ e => by simp [Expr.subst, Expr.hasNoMagic_subst hv e]
+    | .binop _ e₀ e₁ => by
+        simp [Expr.subst, Expr.hasNoMagic_subst hv e₀, Expr.hasNoMagic_subst hv e₁]
+    | .pair e₀ e₁ => by
+        simp [Expr.subst, Expr.hasNoMagic_subst hv e₀, Expr.hasNoMagic_subst hv e₁]
+    | .fst e => by simp [Expr.subst, Expr.hasNoMagic_subst hv e]
+    | .snd e => by simp [Expr.subst, Expr.hasNoMagic_subst hv e]
+    | .inl e => by simp [Expr.subst, Expr.hasNoMagic_subst hv e]
+    | .inr e => by simp [Expr.subst, Expr.hasNoMagic_subst hv e]
+    | .matchSum e x₀ e₀ x₁ e₁ => by
+        dsimp only [Expr.subst]
+        simp only [Expr.hasNoMagic_matchSum, Expr.hasNoMagic_subst hv e]
+        have h₀ : (if x₀ == x then e₀ else e₀.subst x v).hasNoMagic = e₀.hasNoMagic := by
+          split
+          · rfl
+          · exact Expr.hasNoMagic_subst hv e₀
+        have h₁ : (if x₁ == x then e₁ else e₁.subst x v).hasNoMagic = e₁.hasNoMagic := by
+          split
+          · rfl
+          · exact Expr.hasNoMagic_subst hv e₁
+        rw [h₀, h₁]
+    | .ite ec et ee => by
+        simp [Expr.subst, Expr.hasNoMagic_subst hv ec, Expr.hasNoMagic_subst hv et,
+          Expr.hasNoMagic_subst hv ee]
+    | .letIn y e₁ e₂ => by
+        dsimp only [Expr.subst]
+        simp only [Expr.hasNoMagic_letIn, Expr.hasNoMagic_subst hv e₁]
+        have h₂ : (if y == x then e₂ else e₂.subst x v).hasNoMagic = e₂.hasNoMagic := by
+          split
+          · rfl
+          · exact Expr.hasNoMagic_subst hv e₂
+        rw [h₂]
+    | .lam y body => by
+        dsimp only [Expr.subst]
+        simp only [Expr.hasNoMagic_lam]
+        split
+        · rfl
+        · exact Expr.hasNoMagic_subst hv body
+    | .app ef ea => by
+        simp [Expr.subst, Expr.hasNoMagic_subst hv ef, Expr.hasNoMagic_subst hv ea]
+    | .call _ args => by
+        simp [Expr.subst, Expr.hasNoMagicList_substList hv args]
+    | .magic _ _ _ => rfl
+    | .loop e_init x_acc e_body => by
+        dsimp only [Expr.subst]
+        simp only [Expr.hasNoMagic_loop, Expr.hasNoMagic_subst hv e_init]
+        have hb : (if x_acc == x then e_body else e_body.subst x v).hasNoMagic = e_body.hasNoMagic := by
+          split
+          · rfl
+          · exact Expr.hasNoMagic_subst hv e_body
+        rw [hb]
+    | .panic => rfl
+
+  @[simp] theorem Expr.hasNoMagicList_substList {x : Var} {v : Val} (hv : v.hasNoMagic = true) :
+      ∀ (es : List Expr), Expr.hasNoMagicList (Expr.substList x v es) = Expr.hasNoMagicList es
+    | [] => rfl
+    | e :: es => by
+        simp [Expr.substList, Expr.hasNoMagic_subst hv e, Expr.hasNoMagicList_substList hv es]
+end
+
+@[simp] theorem Expr.hasNoMagic_substMany (e : Expr) (bs : List (Var × Val))
+    (hbs : ∀ p ∈ bs, p.2.hasNoMagic = true) :
+    (e.substMany bs).hasNoMagic = e.hasNoMagic := by
+  induction bs generalizing e with
+  | nil => rfl
+  | cons b bs ih =>
+    rcases b with ⟨x, v⟩
+    have hv : v.hasNoMagic = true := hbs (x, v) List.mem_cons_self
+    have hrest : ∀ p ∈ bs, p.2.hasNoMagic = true := fun p hp => hbs p (List.mem_cons_of_mem _ hp)
+    simpa [Expr.substMany, Expr.hasNoMagic_subst hv] using ih (e.subst x v) hrest
+
+theorem Expr.hasNoMagic_substMany_zip (e : Expr) (xs : List Var) (vs : List Val)
+    (hvs : ∀ v ∈ vs, v.hasNoMagic = true) :
+    (e.substMany (xs.zip vs)).hasNoMagic = e.hasNoMagic := by
+  apply Expr.hasNoMagic_substMany
+  intro p hp
+  exact hvs p.2 (List.of_mem_zip hp).2
+
+theorem Prog.hasNoMagic_findFun? {prog : Prog} {fn : FunName} {fd : FunDecl}
+    (hprog : prog.hasNoMagic = true) (hfind : prog.findFun? fn = some fd) :
+    fd.body.hasNoMagic = true := by
+  have hmem : fd ∈ prog := List.mem_of_find?_eq_some hfind
+  simp only [Prog.hasNoMagic, List.all_eq_true] at hprog
+  exact hprog fd hmem
+
+/-! ## Pure Literal Operator Evaluation -/
+
+def evalUnOp : UnOp → Val → Option Val
+  | .neg, .lit (.int n) => some (.lit (.int (-n)))
+  | .not, .lit (.bool b) => some (.lit (.bool (!b)))
+  | _, _ => none
+
+def evalBinOp : BinOp → Val → Val → Option Val
+  | .add, .lit (.int n₀), .lit (.int n₁) => some (.lit (.int (n₀ + n₁)))
+  | .sub, .lit (.int n₀), .lit (.int n₁) => some (.lit (.int (n₀ - n₁)))
+  | .mul, .lit (.int n₀), .lit (.int n₁) => some (.lit (.int (n₀ * n₁)))
+  | .le,  .lit (.int n₀), .lit (.int n₁) => some (.lit (.bool (decide (n₀ ≤ n₁))))
+  | .eq,  .lit (.int n₀), .lit (.int n₁) => some (.lit (.bool (decide (n₀ = n₁))))
+  | _, _, _ => none
 
 end LeanDev.HLLC

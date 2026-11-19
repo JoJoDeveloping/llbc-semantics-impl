@@ -1,9 +1,7 @@
 import LeanDev.LLBCSharp.Basic.Syntax
 import LeanDev.LLBCSharp.Basic.Holes
 import LeanDev.HLLC.Syntax
-import LeanDev.HLLC.Semantics
 import LeanDev.HLLC.Typing
-import LeanDev.HLLC.Determinism
 
 /-!
 # HLLC-Instrumented LLBC# State (`EnvState`)
@@ -541,52 +539,8 @@ private theorem exists_mem_of_findSome? {α β : Type} {f : α → Option β} {x
     | some b' => rw [hx] at h; cases h; exact ⟨x, .head _, hx⟩
     | none => rw [hx] at h; obtain ⟨a, ha, hfa⟩ := ih h; exact ⟨a, .tail _ ha, hfa⟩
 
-/-! ## Pure Closure Evaluation and Semantic Equivalences (`EvalPureHLLC`, `ClosureEquiv`) -/
-
-/-- Fuel-free pure evaluation of closed HLLC expressions backed directly by `HLLC.StepEval []`. -/
-inductive EvalPureHLLC (e : HLLC.Expr) : Option HLLC.Val → Prop where
-  | val {n : Nat} {v : HLLC.Val} (heval : HLLC.StepEval [] n e (.val v)) :
-      EvalPureHLLC e (some v)
-  | fail (hnone : ∀ n v, ¬ HLLC.StepEval [] n e (.val v)) :
-      EvalPureHLLC e none
-
-theorem EvalPureHLLC.exists (e : HLLC.Expr) : ∃ hv?, EvalPureHLLC e hv? := by
-  by_cases hex : ∃ n v, HLLC.StepEval [] n e (.val v)
-  · obtain ⟨n, v, heval⟩ := hex
-    exact ⟨some v, .val heval⟩
-  · exact ⟨none, .fail (fun n v h => hex ⟨n, v, h⟩)⟩
-
-theorem EvalPureHLLC.det {e : HLLC.Expr} {hv₀? hv₁? : Option HLLC.Val}
-    (h₀ : EvalPureHLLC e hv₀?) (h₁ : EvalPureHLLC e hv₁?) : hv₀? = hv₁? := by
-  cases h₀ with
-  | @val n₀ v₀ heval₀ =>
-    cases h₁ with
-    | @val n₁ v₁ heval₁ =>
-      have hm₀ := HLLC.StepEval.mono_fuel (Nat.le_max_left n₀ n₁) heval₀ nofun
-      have hm₁ := HLLC.StepEval.mono_fuel (Nat.le_max_right n₀ n₁) heval₁ nofun
-      have heq := HLLC.StepEval.deterministic hm₀ hm₁
-      cases heq; rfl
-    | fail hnone₁ => exact False.elim (hnone₁ n₀ v₀ heval₀)
-  | fail hnone₀ =>
-    cases h₁ with
-    | @val n₁ v₁ heval₁ => exact False.elim (hnone₀ n₁ v₁ heval₁)
-    | fail _ => rfl
-
--- TODO: a logical relation would be more principled, but we do not (yet) need to care about higher-order functions.
-def ClosureEquiv (f₁ f₂ : HLLC.Val) : Prop :=
-  ∀ (arg : HLLC.Val) (out : Option HLLC.Val),
-    EvalPureHLLC (.app (.val f₁) (.val arg)) out ↔
-    EvalPureHLLC (.app (.val f₂) (.val arg)) out
-
-theorem ClosureEquiv.refl (f : HLLC.Val) : ClosureEquiv f f :=
-  fun _ _ => Iff.rfl
-
-theorem ClosureEquiv.symm {f₁ f₂ : HLLC.Val} (h : ClosureEquiv f₁ f₂) : ClosureEquiv f₂ f₁ :=
-  fun arg out => (h arg out).symm
-
-theorem ClosureEquiv.trans {f₁ f₂ f₃ : HLLC.Val}
-    (h₁ : ClosureEquiv f₁ f₂) (h₂ : ClosureEquiv f₂ f₃) : ClosureEquiv f₁ f₃ :=
-  fun arg out => (h₁ arg out).trans (h₂ arg out)
+/-! ## Pure Closure Evaluation and Semantic Equivalences -/
+-- (`EvalPureHLLC` and `ClosureEquiv` removed with `HLLC.Semantics`.)
 
 /-- Whether an HLLC value contains no `.lam` closures anywhere in its tree. -/
 def hllcValHasNoLam : HLLC.Val → Bool

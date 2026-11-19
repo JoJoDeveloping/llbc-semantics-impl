@@ -4,7 +4,7 @@
 -/
 import LeanDev.LLBCSharp.StateWF.BasicBase
 import LeanDev.LLBCSharp.StateWF.Counting
-import LeanDev.LLBCSharp.Basic.Simulation
+import LeanDev.LLBCSharp.Basic.Semantics
 
 namespace LeanDev.LLBCSharp
 

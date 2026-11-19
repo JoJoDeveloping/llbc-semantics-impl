@@ -1,216 +1,14 @@
 /-
-  Algebraic and Preservation Lemmas for Holes, State Lookup, and State Update.
+  Algebraic and Preservation Lemmas for `Hole`, `ValHole`, `Val.lookup`, and `Val.update`.
 -/
-import LeanDev.LLBC.Semantics
+import LeanDev.LLBC.Holes
 
 namespace LeanDev.LLBC
-
-namespace State
-
-theorem set_set_self (Ω : State) (id : Ident) (w₁ w₂ : Val) :
-    (Ω.set id w₁).set id w₂ = Ω.set id w₂ := by
-  ext id'
-  simp only [State.set_apply]
-  split <;> rfl
-
-theorem set_set_comm (Ω : State) {id₁ id₂ : Ident} (w₁ w₂ : Val) (hne : id₁ ≠ id₂) :
-    (Ω.set id₁ w₁).set id₂ w₂ = (Ω.set id₂ w₂).set id₁ w₁ := by
-  ext id'
-  simp only [State.set_apply]
-  by_cases h₁ : id' == id₁ <;> by_cases h₂ : id' == id₂ <;> simp [h₁, h₂]
-  exact False.elim (hne ((LawfulBEq.eq_of_beq h₁).symm.trans (LawfulBEq.eq_of_beq h₂)))
-
-theorem set_self_of_eq {Ω : State} {id : Ident} {v : Val} (h : Ω id = some v) :
-    Ω.set id v = Ω := by
-  apply State.ext; intro id'
-  simp only [State.set_apply]
-  split
-  · rename_i heq; cases LawfulBEq.eq_of_beq heq; exact h.symm
-  · rfl
-
-/-- If `Ω[h ← w] = some Ω'`, then `Ω'(h) = some w`. -/
-theorem lookup_of_update {Ω Ω' : State} {h : Hole} {w : Val} (hupd : Ω.update h w = some Ω') :
-    Ω'.lookup h = some w := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd; subst hupd; simp [lookup, set]
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals simp [lookup, ih hupd]
-
-/-- Updating a hole `h` twice overwrites the first update: if `Ω[h ← w₁] = some Ω₁`,
-    then `Ω₁[h ← w₂] = Ω[h ← w₂]`. -/
-theorem update_idem {Ω Ω₁ : State} {h : Hole} {w₁ : Val} (hupd : Ω.update h w₁ = some Ω₁) (w₂ : Val) :
-    Ω₁.update h w₂ = Ω.update h w₂ := by
-  induction h generalizing w₁ w₂ Ω₁ with
-  | id i =>
-    simp [update] at hupd; subst hupd; simp [update, set_set_self]
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd ⊢ <;> split at hupd <;> try contradiction
-    all_goals simp [lookup_of_update hupd, ih hupd]
-
-/-- Updating a hole with the value it already holds leaves the state unchanged. -/
-theorem update_self_of_lookup {Ω : State} {h : Hole} {v : Val} (hlook : Ω.lookup h = some v) :
-    Ω.update h v = some Ω := by
-  induction h generalizing v with
-  | id i =>
-    simp [lookup] at hlook
-    simp [update, set_self_of_eq hlook]
-  | step h δ ih =>
-    cases δ <;> simp only [lookup] at hlook <;> simp only [update] <;>
-      split at hlook <;> try contradiction
-    all_goals cases hlook; exact ih ‹_›
-
-/-- If `Ω(h)` is defined, then `h.base` is in the domain of `Ω`. -/
-theorem lookup_base_isSome {Ω : State} {h : Hole} {v : Val} (hlook : Ω.lookup h = some v) :
-    ∃ v₀, Ω h.base = some v₀ := by
-  induction h generalizing v with
-  | id i => exact ⟨v, hlook⟩
-  | step h δ ih =>
-    cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-    all_goals exact ih ‹_›
-
-/-- Updating `h` does not change bindings at `id ≠ h.base`. -/
-theorem update_apply_ne_base {Ω Ω' : State} {h : Hole} {w : Val} {id : Ident}
-    (hupd : Ω.update h w = some Ω') (hne : id ≠ h.base) :
-    Ω' id = Ω id := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd; subst hupd; exact set_ne Ω w hne
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals exact ih hupd hne
-
-/-- Updating `h` produces a `some` binding at `h.base`. -/
-theorem update_base_isSome {Ω Ω' : State} {h : Hole} {w : Val} (hupd : Ω.update h w = some Ω') :
-    ∃ v₀, Ω' h.base = some v₀ := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd; subst hupd; exact ⟨w, set_self Ω i w⟩
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals exact ih hupd
-
-/-- Updating an existing hole `h` in `Ω` preserves which identifiers are `none`. -/
-theorem update_eq_none_iff {Ω Ω' : State} {h : Hole} {v w : Val}
-    (hlook : Ω.lookup h = some v) (hupd : Ω.update h w = some Ω') (id : Ident) :
-    Ω' id = none ↔ Ω id = none := by
-  by_cases heq : id = h.base
-  · subst heq
-    obtain ⟨v₁, hv₁⟩ := lookup_base_isSome hlook
-    obtain ⟨v₂, hv₂⟩ := update_base_isSome hupd
-    simp [hv₁, hv₂]
-  · rw [update_apply_ne_base hupd heq]
-
-/-- Setting an identifier `id ≠ h.base` does not affect `lookup h`. -/
-theorem lookup_set_ne_base (Ω : State) {h : Hole} {id : Ident} (v₀ : Val) (hne : h.base ≠ id) :
-    (Ω.set id v₀).lookup h = Ω.lookup h := by
-  induction h with
-  | id i =>
-    simp [Hole.base] at hne
-    simp [lookup, set_ne _ _ hne]
-  | step h δ ih =>
-    have hne' : h.base ≠ id := hne
-    cases δ <;> simp [lookup, ih hne']
-
-/-- Setting an identifier `id ≠ h.base` commutes with `update h`. -/
-theorem update_set_ne_base (Ω : State) {h : Hole} {id : Ident} (v₀ w : Val) (hne : h.base ≠ id) :
-    (Ω.set id v₀).update h w = (Ω.update h w).map (fun Ω' => Ω'.set id v₀) := by
-  induction h generalizing w with
-  | id i =>
-    simp [Hole.base] at hne
-    simp [update, set_set_comm _ _ _ (Ne.symm hne)]
-  | step h δ ih =>
-    have hne' : h.base ≠ id := hne
-    cases δ <;> simp only [update, lookup_set_ne_base Ω v₀ hne'] <;> split <;> simp [ih _ hne']
-
-/-! ## Loan / Borrow Containment and Freshness Preservation -/
-
-theorem lookup_not_containsLoan {Ω : State} {ℓ : Loan} (hfresh : Ω.FreshLoan ℓ)
-    {h : Hole} {v : Val} (hlook : Ω.lookup h = some v) :
-    v.containsLoan ℓ = Bool.false := by
-  induction h generalizing v with
-  | id i =>
-    cases hcon : v.containsLoan ℓ with
-    | false => rfl
-    | true => exact False.elim (hfresh ⟨i, v, hlook, hcon⟩)
-  | step h δ ih =>
-    cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-    all_goals cases hlook; have hp := ih ‹_›; simp_all [Val.containsLoan]
-
-theorem set_freshLoan {Ω : State} {ℓ : Loan} (hfresh : Ω.FreshLoan ℓ)
-    (id : Ident) {w : Val} (hw : w.containsLoan ℓ = Bool.false) :
-    (Ω.set id w).FreshLoan ℓ := by
-  rintro ⟨id', v, hset, hv⟩
-  simp only [set_apply] at hset
-  split at hset
-  · cases hset; rw [hw] at hv; contradiction
-  · exact hfresh ⟨id', v, hset, hv⟩
-
-theorem update_freshLoan {Ω Ω' : State} {ℓ : Loan} (hfresh : Ω.FreshLoan ℓ)
-    {h : Hole} {w : Val} (hw : w.containsLoan ℓ = Bool.false)
-    (hupd : Ω.update h w = some Ω') :
-    Ω'.FreshLoan ℓ := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd; subst hupd; exact set_freshLoan hfresh i hw
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals
-      have hp := lookup_not_containsLoan hfresh ‹_›
-      simp only [Val.containsLoan, Bool.or_eq_false_iff] at hp
-      exact ih (by simp [Val.containsLoan, hw, hp]) hupd
-
-theorem lookup_not_containsBorrowShrRes {Ω : State} {ℓ : Loan}
-    (hnoBor : ¬ Ω.containsBorrowShrRes ℓ) {h : Hole} {v : Val}
-    (hlook : Ω.lookup h = some v) :
-    v.containsBorrowShrRes ℓ = Bool.false := by
-  induction h generalizing v with
-  | id i =>
-    cases hcon : v.containsBorrowShrRes ℓ with
-    | false => rfl
-    | true => exact False.elim (hnoBor ⟨i, v, hlook, hcon⟩)
-  | step h δ ih =>
-    cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-    all_goals cases hlook; have hp := ih ‹_›; simp_all [Val.containsBorrowShrRes]
-
-theorem set_not_containsBorrowShrRes {Ω : State} {ℓ : Loan}
-    (hnoBor : ¬ Ω.containsBorrowShrRes ℓ) (id : Ident) {w : Val}
-    (hw : w.containsBorrowShrRes ℓ = Bool.false) :
-    ¬ (Ω.set id w).containsBorrowShrRes ℓ := by
-  rintro ⟨id', v, hset, hv⟩
-  simp only [set_apply] at hset
-  split at hset
-  · cases hset; rw [hw] at hv; contradiction
-  · exact hnoBor ⟨id', v, hset, hv⟩
-
-theorem update_not_containsBorrowShrRes {Ω Ω' : State} {ℓ : Loan}
-    (hnoBor : ¬ Ω.containsBorrowShrRes ℓ) {h : Hole} {w : Val}
-    (hw : w.containsBorrowShrRes ℓ = Bool.false) (hupd : Ω.update h w = some Ω') :
-    ¬ Ω'.containsBorrowShrRes ℓ := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd; subst hupd; exact set_not_containsBorrowShrRes hnoBor i hw
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals
-      have hp := lookup_not_containsBorrowShrRes hnoBor ‹_›
-      simp only [Val.containsBorrowShrRes, Bool.or_eq_false_iff] at hp
-      exact ih (by simp [Val.containsBorrowShrRes, hw, hp]) hupd
-
-end State
 
 theorem Val.not_containsBorrowShrRes_of_not_containsLoan {v : Val} {ℓ : Loan}
     (h : v.containsLoan ℓ = Bool.false) :
     v.containsBorrowShrRes ℓ = Bool.false := by
   induction v <;> simp_all [Val.containsLoan, Val.containsBorrowShrRes]
-
-theorem State.not_containsBorrowShrRes_of_freshLoan {Ω : State} {ℓ : Loan}
-    (hfresh : Ω.FreshLoan ℓ) : ¬ Ω.containsBorrowShrRes ℓ := by
-  rintro ⟨id, v, hlook, hbor⟩
-  rw [Val.not_containsBorrowShrRes_of_not_containsLoan
-    (Ω.lookup_not_containsLoan hfresh (h := .id id) hlook)] at hbor
-  contradiction
 
 /-! ## Value Holes (`ValHole`), `Hole.append`, and Prefix / Disjointness Algebra -/
 
@@ -453,238 +251,7 @@ theorem disjoint_cases {h₁ h₂ : Hole} (hdisj : h₁.Disjoint h₂) :
 
 end Hole
 
-namespace State
-
-theorem lookup_append {Ω : State} {h : Hole} {v : Val}
-    (hlook : Ω.lookup h = some v) (vh : ValHole) :
-    Ω.lookup (h.append vh) = v.lookup vh := by
-  induction vh with
-  | here => exact hlook
-  | step vh δ ih =>
-    cases δ <;> simp only [Hole.append, lookup, Val.lookup, ih] <;>
-      rcases v.lookup vh with _ | ⟨⟩ <;> rfl
-
-theorem lookup_append_none {Ω : State} {h : Hole}
-    (hlook : Ω.lookup h = none) (vh : ValHole) :
-    Ω.lookup (h.append vh) = none := by
-  induction vh with
-  | here => exact hlook
-  | step vh δ ih =>
-    cases δ <;> simp [Hole.append, lookup, ih]
-
-theorem update_append {Ω : State} {h : Hole} {v v' : Val}
-    (hlook : Ω.lookup h = some v) (vh : ValHole) {w : Val}
-    (hupd : v.update vh w = some v') :
-    Ω.update (h.append vh) w = Ω.update h v' := by
-  induction vh generalizing w v' with
-  | here =>
-    simp [Val.update] at hupd; subst hupd; rfl
-  | step vh δ ih =>
-    cases δ <;> simp only [Val.update] at hupd <;>
-      simp only [Hole.append, update, lookup_append hlook vh] <;>
-      split at hupd <;> try contradiction
-    all_goals rename_i hmatch; simp [hmatch, ih hupd]
-
-theorem update_append_inv {Ω Ω' : State} {h : Hole} {v : Val}
-    (hlook : Ω.lookup h = some v) (vh : ValHole) {w : Val}
-    (hupd : Ω.update (h.append vh) w = some Ω') :
-    ∃ v', v.update vh w = some v' ∧ Ω.update h v' = some Ω' := by
-  induction vh generalizing w Ω' with
-  | here => exact ⟨w, rfl, hupd⟩
-  | step vh δ ih =>
-    cases δ <;> simp only [Hole.append, update, lookup_append hlook vh] at hupd <;>
-      simp only [Val.update] <;> split at hupd <;> try contradiction
-    all_goals rename_i hmatch; simp [hmatch]; exact ih hupd
-
-/-- Any successful hole update `Ω.update h w = some Ω'` is a top-level `Ω.set h.base v_root`. -/
-theorem update_eq_set_base {Ω Ω' : State} {h : Hole} {w : Val}
-    (hupd : Ω.update h w = some Ω') :
-    ∃ v_root, Ω' = Ω.set h.base v_root := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd; exact ⟨w, hupd.symm⟩
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals exact ih hupd
-
-/-- If `Ω.update (h.append vh) w = some Ω'` and `h` is a `.step` hole, then `Ω.lookup h` is `some`. -/
-theorem lookup_step_isSome_of_update_append {Ω Ω' : State} {h₀ : Hole} {δ : ValStep}
-    {vh : ValHole} {w : Val} (hupd : Ω.update ((Hole.step h₀ δ).append vh) w = some Ω') :
-    ∃ u, Ω.lookup (Hole.step h₀ δ) = some u := by
-  cases hlook : Ω.lookup (Hole.step h₀ δ) with
-  | some u => exact ⟨u, rfl⟩
-  | none =>
-    cases vh with
-    | here =>
-      cases δ <;> simp only [lookup] at hlook <;> simp only [Hole.append, update] at hupd <;>
-        split at hupd <;> try contradiction
-      all_goals rename_i hmatch; simp [hmatch] at hlook
-    | step vh' δ' =>
-      have hnone := lookup_append_none hlook vh'
-      cases δ' <;> simp [Hole.append, update, hnone] at hupd
-
-/-- Updating `Hole.step h₀ δ₁` does not affect `lookup (Hole.step h₀ δ₂)` when `δ₁ ≠ δ₂`. -/
-theorem lookup_step_of_update_step_ne {Ω Ω₁ : State} {h₀ : Hole} {δ₁ δ₂ : ValStep} {u₁' : Val}
-    (hne : δ₁ ≠ δ₂) (hupd : Ω.update (Hole.step h₀ δ₁) u₁' = some Ω₁) :
-    Ω₁.lookup (Hole.step h₀ δ₂) = Ω.lookup (Hole.step h₀ δ₂) := by
-  cases δ₁ <;> cases δ₂ <;> try (exact False.elim (hne rfl))
-  all_goals
-    simp only [update] at hupd
-    split at hupd <;> try contradiction
-    rename_i hmatch
-    simp [lookup, hmatch, lookup_of_update hupd]
-
-/-- Updating a hole `h₁` does not affect `lookup h₂` when `h₁` and `h₂` are disjoint. -/
-theorem lookup_of_update_disjoint {Ω Ω₁ : State} {h₁ h₂ : Hole} {w₁ : Val}
-    (hdisj : h₁.Disjoint h₂) (hupd : Ω.update h₁ w₁ = some Ω₁) :
-    Ω₁.lookup h₂ = Ω.lookup h₂ := by
-  rcases Hole.disjoint_cases hdisj with hbase | ⟨h₀, δ₁, δ₂, vh₁, vh₂, hne, rfl, rfl⟩
-  · obtain ⟨v_root, rfl⟩ := update_eq_set_base hupd
-    exact lookup_set_ne_base Ω v_root (Ne.symm hbase)
-  · obtain ⟨u₁, hlook₁⟩ := lookup_step_isSome_of_update_append hupd
-    obtain ⟨u₁', _, hupd_step⟩ := update_append_inv hlook₁ vh₁ hupd
-    have hstep₂ := lookup_step_of_update_step_ne hne hupd_step
-    cases hlook₂ : Ω.lookup (Hole.step h₀ δ₂) with
-    | some u₂ =>
-      have hlook₂' : Ω₁.lookup (Hole.step h₀ δ₂) = some u₂ := by rw [hstep₂, hlook₂]
-      rw [lookup_append hlook₂' vh₂, lookup_append hlook₂ vh₂]
-    | none =>
-      have hlook₂' : Ω₁.lookup (Hole.step h₀ δ₂) = none := by rw [hstep₂, hlook₂]
-      rw [lookup_append_none hlook₂' vh₂, lookup_append_none hlook₂ vh₂]
-
-/-- Commutativity of updates at `Hole.step h₀ δ₁` and `Hole.step h₀ δ₂` when `δ₁ ≠ δ₂`. -/
-theorem update_step_comm_of_ne {Ω Ω₁ Ω₂ : State} {h₀ : Hole} {δ₁ δ₂ : ValStep} {u₁' u₂' : Val}
-    (hne : δ₁ ≠ δ₂)
-    (hupd₁ : Ω.update (Hole.step h₀ δ₁) u₁' = some Ω₁)
-    (hupd₂ : Ω.update (Hole.step h₀ δ₂) u₂' = some Ω₂) :
-    ∃ Ω₁₂, Ω₁.update (Hole.step h₀ δ₂) u₂' = some Ω₁₂ ∧
-      Ω₂.update (Hole.step h₀ δ₁) u₁' = some Ω₁₂ := by
-  cases δ₁ <;> cases δ₂ <;> try (exact False.elim (hne rfl))
-  all_goals
-    simp only [update] at hupd₁ hupd₂
-    split at hupd₁ <;> try contradiction
-    rename_i hmatch₁
-    rw [hmatch₁] at hupd₂
-    try contradiction
-  · obtain ⟨Ω₁₂, h₁₂, _⟩ := update_lookup_self hmatch₁ (.pair u₁' u₂')
-    exact ⟨Ω₁₂, by simp [update, lookup_of_update hupd₁, update_idem hupd₁, h₁₂],
-      by simp [update, lookup_of_update hupd₂, update_idem hupd₂, h₁₂]⟩
-  · obtain ⟨Ω₁₂, h₁₂, _⟩ := update_lookup_self hmatch₁ (.pair u₂' u₁')
-    exact ⟨Ω₁₂, by simp [update, lookup_of_update hupd₁, update_idem hupd₁, h₁₂],
-      by simp [update, lookup_of_update hupd₂, update_idem hupd₂, h₁₂]⟩
-
-/-- Updates at disjoint holes `h₁` and `h₂` commute. -/
-theorem update_comm_of_disjoint {Ω Ω₁ Ω₂ : State} {h₁ h₂ : Hole} {w₁ w₂ : Val}
-    (hdisj : h₁.Disjoint h₂)
-    (hupd₁ : Ω.update h₁ w₁ = some Ω₁)
-    (hupd₂ : Ω.update h₂ w₂ = some Ω₂) :
-    ∃ Ω₁₂, Ω₁.update h₂ w₂ = some Ω₁₂ ∧ Ω₂.update h₁ w₁ = some Ω₁₂ := by
-  rcases Hole.disjoint_cases hdisj with hbase | ⟨h₀, δ₁, δ₂, vh₁, vh₂, hne, rfl, rfl⟩
-  · obtain ⟨v_root₁, hset₁⟩ := update_eq_set_base hupd₁
-    obtain ⟨v_root₂, hset₂⟩ := update_eq_set_base hupd₂
-    refine ⟨(Ω.set h₁.base v_root₁).set h₂.base v_root₂, ?_, ?_⟩
-    · rw [hset₁, update_set_ne_base Ω v_root₁ w₂ (Ne.symm hbase), hupd₂, Option.map, hset₂,
-          set_set_comm Ω v_root₂ v_root₁ (Ne.symm hbase)]
-    · rw [hset₂, update_set_ne_base Ω v_root₂ w₁ hbase, hupd₁, Option.map, hset₁]
-  · obtain ⟨u₁, hlook₁⟩ := lookup_step_isSome_of_update_append hupd₁
-    obtain ⟨u₂, hlook₂⟩ := lookup_step_isSome_of_update_append hupd₂
-    obtain ⟨u₁', hval₁, hupd_step₁⟩ := update_append_inv hlook₁ vh₁ hupd₁
-    obtain ⟨u₂', hval₂, hupd_step₂⟩ := update_append_inv hlook₂ vh₂ hupd₂
-    obtain ⟨Ω₁₂, hcomm₁, hcomm₂⟩ := update_step_comm_of_ne hne hupd_step₁ hupd_step₂
-    have hlook₁_in_Ω₂ : Ω₂.lookup (Hole.step h₀ δ₁) = some u₁ := by
-      rw [lookup_step_of_update_step_ne (Ne.symm hne) hupd_step₂, hlook₁]
-    have hlook₂_in_Ω₁ : Ω₁.lookup (Hole.step h₀ δ₂) = some u₂ := by
-      rw [lookup_step_of_update_step_ne hne hupd_step₁, hlook₂]
-    exact ⟨Ω₁₂, by rw [update_append hlook₂_in_Ω₁ vh₂ hval₂, hcomm₁],
-      by rw [update_append hlook₁_in_Ω₂ vh₁ hval₁, hcomm₂]⟩
-
-/-! ## `State.erase` Lemmas -/
-
-@[simp]
-theorem erase_self (Ω : State) (id : Ident) : (Ω.erase id) id = none := by
-  simp [erase]
-
-theorem erase_ne (Ω : State) {id id' : Ident} (hne : id' ≠ id) :
-    (Ω.erase id) id' = Ω id' := by
-  simp [erase, beq_false_of_ne hne]
-
-theorem lookup_erase_ne_base (Ω : State) {h : Hole} {id : Ident} (hne : h.base ≠ id) :
-    (Ω.erase id).lookup h = Ω.lookup h := by
-  induction h with
-  | id i =>
-    simp [Hole.base] at hne
-    simp [lookup, erase_ne Ω hne]
-  | step h δ ih =>
-    have hne' : h.base ≠ id := hne
-    cases δ <;> simp [lookup, ih hne']
-
-theorem erase_set_ne (Ω : State) {id₁ id₂ : Ident} (w : Val) (hne : id₁ ≠ id₂) :
-    (Ω.set id₁ w).erase id₂ = (Ω.erase id₂).set id₁ w := by
-  ext id'
-  simp only [set_apply, erase_apply]
-  by_cases h₁ : id' == id₁ <;> by_cases h₂ : id' == id₂ <;> simp [h₁, h₂]
-  exact False.elim (hne ((LawfulBEq.eq_of_beq h₁).symm.trans (LawfulBEq.eq_of_beq h₂)))
-
-theorem erase_set_self (Ω : State) (id : Ident) (w : Val) :
-    (Ω.set id w).erase id = Ω.erase id := by
-  ext id'; simp only [set_apply, erase_apply]; split <;> rfl
-
-theorem erase_set_eq_of_eq_none {Ω : State} {id : Ident} (hnone : Ω id = none) (w : Val) :
-    (Ω.set id w).erase id = Ω := by
-  apply State.ext; intro id'
-  simp only [set_apply, erase_apply]
-  split
-  · rename_i heq; cases LawfulBEq.eq_of_beq heq; exact hnone.symm
-  · rfl
-
-theorem update_erase_ne_base (Ω : State) {h : Hole} {id : Ident} (w : Val) (hne : h.base ≠ id) :
-    (Ω.erase id).update h w = (Ω.update h w).map (fun Ω' => Ω'.erase id) := by
-  induction h generalizing w with
-  | id i =>
-    simp [Hole.base] at hne
-    simp [update, erase_set_ne Ω w hne]
-  | step h δ ih =>
-    have hne' : h.base ≠ id := hne
-    cases δ <;> simp only [update, lookup_erase_ne_base Ω hne'] <;> split <;> simp [ih _ hne']
-
-theorem erase_freshLoan {Ω : State} {ℓ : Loan} (hfresh : Ω.FreshLoan ℓ) (id : Ident) :
-    (Ω.erase id).FreshLoan ℓ := by
-  rintro ⟨id', v, hlook, hcon⟩
-  simp only [erase_apply] at hlook
-  split at hlook
-  · contradiction
-  · exact hfresh ⟨id', v, hlook, hcon⟩
-
-theorem erase_not_containsBorrowShrRes {Ω : State} {ℓ : Loan}
-    (hno : ¬ Ω.containsBorrowShrRes ℓ) (id : Ident) :
-    ¬ (Ω.erase id).containsBorrowShrRes ℓ := by
-  rintro ⟨id', v, hlook, hcon⟩
-  simp only [erase_apply] at hlook
-  split at hlook
-  · contradiction
-  · exact hno ⟨id', v, hlook, hcon⟩
-
-theorem erase_not_containsPtr {Ω : State} {ℓ : Loan}
-    (hno : ¬ Ω.containsPtr ℓ) (id : Ident) :
-    ¬ (Ω.erase id).containsPtr ℓ := by
-  rintro ⟨id', v, hlook, hcon⟩
-  simp only [erase_apply] at hlook
-  split at hlook
-  · contradiction
-  · exact hno ⟨id', v, hlook, hcon⟩
-
-theorem erase_not_containsNonPtrLoan {Ω : State} {ℓ : Loan}
-    (hno : ¬ Ω.containsNonPtrLoan ℓ) (id : Ident) :
-    ¬ (Ω.erase id).containsNonPtrLoan ℓ := by
-  rintro ⟨id', v, hlook, hcon⟩
-  simp only [erase_apply] at hlook
-  split at hlook
-  · contradiction
-  · exact hno ⟨id', v, hlook, hcon⟩
-
-end State
-
-/-! ## `Val.substLoan` and `State.substLoan` Lemmas -/
+/-! ## `Val.substLoan` Lemmas -/
 
 namespace Val
 
@@ -778,132 +345,6 @@ theorem CopyVal.substLoan {v v' : Val} (h : CopyVal v v') (ℓ_new ℓ_old : Loa
   | sumRight _ ih => exact .sumRight ih
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
 
-namespace State
-
-theorem lookup_substLoan (Ω : State) (h : Hole) (ℓ_new ℓ_old : Loan) :
-    (Ω.substLoan ℓ_new ℓ_old).lookup h = (Ω.lookup h).map (Val.substLoan ℓ_new ℓ_old) := by
-  induction h with
-  | id i => simp [lookup]
-  | step h δ ih =>
-    cases δ <;> simp only [lookup, ih] <;>
-      cases Ω.lookup h with
-      | none => rfl
-      | some v => cases v <;> rfl
-
-theorem set_substLoan (Ω : State) (id : Ident) (w : Val) (ℓ_new ℓ_old : Loan) :
-    (Ω.set id w).substLoan ℓ_new ℓ_old = (Ω.substLoan ℓ_new ℓ_old).set id (w.substLoan ℓ_new ℓ_old) := by
-  ext id'; simp only [substLoan_apply, set_apply]; split <;> rfl
-
-theorem update_substLoan {Ω Ω' : State} {h : Hole} {w : Val}
-    (hupd : Ω.update h w = some Ω') (ℓ_new ℓ_old : Loan) :
-    (Ω.substLoan ℓ_new ℓ_old).update h (w.substLoan ℓ_new ℓ_old) =
-      some (Ω'.substLoan ℓ_new ℓ_old) := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd; subst hupd; simp [update, set_substLoan]
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> simp only [update, lookup_substLoan] <;>
-      split at hupd <;> try contradiction
-    all_goals rename_i hmatch; simp [hmatch]; exact ih hupd
-
-theorem substLoan_eq_self_of_freshLoan {Ω : State} {ℓ_new ℓ_old : Loan}
-    (hfresh : Ω.FreshLoan ℓ_old) :
-    Ω.substLoan ℓ_new ℓ_old = Ω := by
-  apply State.ext; intro id
-  simp only [substLoan_apply]
-  cases h : Ω id with
-  | none => rfl
-  | some v =>
-    simp [Val.substLoan_eq_self_of_not_containsLoan (Ω.lookup_not_containsLoan hfresh (h := .id id) h)]
-
-@[simp]
-theorem inDom_substLoan (Ω : State) (x : Var) (ℓ_new ℓ_old : Loan) :
-    (Ω.substLoan ℓ_new ℓ_old).inDom x ↔ Ω.inDom x := by
-  simp [inDom]
-
-@[simp]
-theorem substLoan_eq_none_iff (Ω : State) (id : Ident) (ℓ_new ℓ_old : Loan) :
-    (Ω.substLoan ℓ_new ℓ_old) id = none ↔ Ω id = none := by
-  simp
-
-/-! ## Additional Containment Lemmas (`containsPtr`, `containsNonPtrLoan`, `substLoan`) -/
-
-theorem lookup_not_containsPtr {Ω : State} {ℓ : Loan}
-    (hnoPtr : ¬ Ω.containsPtr ℓ) {h : Hole} {v : Val}
-    (hlook : Ω.lookup h = some v) :
-    v.containsPtr ℓ = Bool.false := by
-  induction h generalizing v with
-  | id i =>
-    cases hcon : v.containsPtr ℓ with
-    | false => rfl
-    | true => exact False.elim (hnoPtr ⟨i, v, hlook, hcon⟩)
-  | step h δ ih =>
-    cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-    all_goals cases hlook; have hp := ih ‹_›; simp_all [Val.containsPtr]
-
-theorem set_not_containsPtr {Ω : State} {ℓ : Loan}
-    (hnoPtr : ¬ Ω.containsPtr ℓ) (id : Ident) {w : Val}
-    (hw : w.containsPtr ℓ = Bool.false) :
-    ¬ (Ω.set id w).containsPtr ℓ := by
-  rintro ⟨id', v, hset, hv⟩
-  simp only [set_apply] at hset
-  split at hset
-  · cases hset; rw [hw] at hv; contradiction
-  · exact hnoPtr ⟨id', v, hset, hv⟩
-
-theorem update_not_containsPtr {Ω Ω' : State} {ℓ : Loan}
-    (hnoPtr : ¬ Ω.containsPtr ℓ) {h : Hole} {w : Val}
-    (hw : w.containsPtr ℓ = Bool.false) (hupd : Ω.update h w = some Ω') :
-    ¬ Ω'.containsPtr ℓ := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd; subst hupd; exact set_not_containsPtr hnoPtr i hw
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals
-      have hp := lookup_not_containsPtr hnoPtr ‹_›
-      simp only [Val.containsPtr, Bool.or_eq_false_iff] at hp
-      exact ih (by simp [Val.containsPtr, hw, hp]) hupd
-
-theorem lookup_not_containsNonPtrLoan {Ω : State} {ℓ : Loan}
-    (hno : ¬ Ω.containsNonPtrLoan ℓ) {h : Hole} {v : Val}
-    (hlook : Ω.lookup h = some v) :
-    v.containsNonPtrLoan ℓ = Bool.false := by
-  induction h generalizing v with
-  | id i =>
-    cases hcon : v.containsNonPtrLoan ℓ with
-    | false => rfl
-    | true => exact False.elim (hno ⟨i, v, hlook, hcon⟩)
-  | step h δ ih =>
-    cases δ <;> simp only [lookup] at hlook <;> split at hlook <;> try contradiction
-    all_goals cases hlook; have hp := ih ‹_›; simp_all [Val.containsNonPtrLoan]
-
-theorem set_not_containsNonPtrLoan {Ω : State} {ℓ : Loan}
-    (hno : ¬ Ω.containsNonPtrLoan ℓ) (id : Ident) {w : Val}
-    (hw : w.containsNonPtrLoan ℓ = Bool.false) :
-    ¬ (Ω.set id w).containsNonPtrLoan ℓ := by
-  rintro ⟨id', v, hset, hv⟩
-  simp only [set_apply] at hset
-  split at hset
-  · cases hset; rw [hw] at hv; contradiction
-  · exact hno ⟨id', v, hset, hv⟩
-
-theorem update_not_containsNonPtrLoan {Ω Ω' : State} {ℓ : Loan}
-    (hno : ¬ Ω.containsNonPtrLoan ℓ) {h : Hole} {w : Val}
-    (hw : w.containsNonPtrLoan ℓ = Bool.false) (hupd : Ω.update h w = some Ω') :
-    ¬ Ω'.containsNonPtrLoan ℓ := by
-  induction h generalizing w Ω' with
-  | id i =>
-    simp [update] at hupd; subst hupd; exact set_not_containsNonPtrLoan hno i hw
-  | step h δ ih =>
-    cases δ <;> simp only [update] at hupd <;> split at hupd <;> try contradiction
-    all_goals
-      have hp := lookup_not_containsNonPtrLoan hno ‹_›
-      simp only [Val.containsNonPtrLoan, Bool.or_eq_false_iff] at hp
-      exact ih (by simp [Val.containsNonPtrLoan, hw, hp]) hupd
-
-end State
-
 namespace Val
 
 theorem containsLoan_eq_or (v : Val) (ℓ : Loan) :
@@ -917,11 +358,7 @@ theorem not_containsNonPtrLoan_of_not_containsLoan {v : Val} {ℓ : Loan}
 
 end Val
 
-namespace State
-
-end State
-
-/-! ## Atomic Values and Hole Trichotomy Lemmas -/
+/-! ## Atomic Values -/
 
 namespace Val
 
@@ -969,51 +406,6 @@ theorem lookup_eq_of_isAtomic {v u : Val} (hatom : v.IsAtomic) {vh : ValHole}
     contradiction
 
 end Val
-
-namespace Hole
-
-/-- If `Ω.lookup h₀ = some v₀` with `v₀.IsAtomic`, then no valid hole `h` in `Ω` can have `h₀`
-    as a strict prefix: either `h` is a prefix of `h₀` (`h₀ = h.append vh`) or `h₀.Disjoint h`. -/
-theorem trichotomy_of_lookup_isAtomic {Ω : State} {h₀ h : Hole} {v₀ v : Val}
-    (hlook₀ : Ω.lookup h₀ = some v₀) (hatom : v₀.IsAtomic)
-    (hlook : Ω.lookup h = some v) :
-    (∃ vh : ValHole, h₀ = h.append vh) ∨ h₀.Disjoint h := by
-  by_cases hp : h.IsPrefixOf h₀
-  · exact Or.inl (isPrefixOf_iff_append.mp hp)
-  · right
-    refine ⟨?_, hp⟩
-    intro hp₀
-    obtain ⟨vh, rfl⟩ := isPrefixOf_iff_append.mp hp₀
-    rw [State.lookup_append hlook₀ vh] at hlook
-    obtain ⟨rfl, _⟩ := Val.lookup_eq_of_isAtomic hatom hlook
-    exact hp (isPrefixOf_refl h₀)
-
-/-- If `Ω.lookup h₀ = some v₀` where `v₀` only admits step `δ₀` (such as `.borrowMut`, `.loanShr`, `.loc`),
-    then for any valid hole `h` in `Ω`:
-    either `h` is a prefix of `h₀` (`h₀ = h.append vh`),
-    or `h` is strictly inside `h₀` (`h = (h₀.step δ₀).append vh`),
-    or `h₀.Disjoint h`. -/
-theorem trichotomy_of_lookup_unary {Ω : State} {h₀ h : Hole} {v₀ v : Val} {δ₀ : ValStep}
-    (hlook₀ : Ω.lookup h₀ = some v₀)
-    (hunary : ∀ δ, δ ≠ δ₀ → v₀.lookup (.step .here δ) = none)
-    (hlook : Ω.lookup h = some v) :
-    (∃ vh : ValHole, h₀ = h.append vh) ∨
-    (∃ vh : ValHole, h = (h₀.step δ₀).append vh) ∨
-    h₀.Disjoint h := by
-  by_cases hp : h.IsPrefixOf h₀
-  · exact Or.inl (isPrefixOf_iff_append.mp hp)
-  · by_cases hp₀ : h₀.IsPrefixOf h
-    · obtain ⟨vh, rfl⟩ := isPrefixOf_iff_append.mp hp₀
-      rcases ValHole.cases_head vh with rfl | ⟨δ, vh', rfl⟩
-      · exact False.elim (hp (isPrefixOf_refl h₀))
-      · by_cases hδ : δ = δ₀
-        · subst hδ
-          exact Or.inr (Or.inl ⟨vh', by rw [append_prepend]⟩)
-        · rw [State.lookup_append hlook₀, Val.lookup_prepend, hunary δ hδ] at hlook
-          contradiction
-    · exact Or.inr (Or.inr ⟨hp₀, hp⟩)
-
-end Hole
 
 /-- Append two `ValHole` paths. -/
 def ValHole.append (vh₁ : ValHole) : ValHole → ValHole
@@ -1088,6 +480,86 @@ theorem lookup_append (v : Val) {vh₁ : ValHole} {u : Val}
   | here => simpa [ValHole.append, lookup] using hlook
   | step vh₂ δ ih =>
     cases δ <;> simp only [ValHole.append, lookup, ih]
+
+theorem lookup_append_none {v : Val} {vh₁ : ValHole}
+    (hlook : v.lookup vh₁ = none) (vh₂ : ValHole) :
+    v.lookup (vh₁.append vh₂) = none := by
+  induction vh₂ with
+  | here => exact hlook
+  | step vh₂ δ ih =>
+    cases δ <;> simp [ValHole.append, lookup, ih]
+
+theorem update_append {v : Val} {vh₁ : ValHole} {u u' : Val}
+    (hlook : v.lookup vh₁ = some u) (vh₂ : ValHole) {w : Val}
+    (hupd : u.update vh₂ w = some u') :
+    v.update (vh₁.append vh₂) w = v.update vh₁ u' := by
+  induction vh₂ generalizing w u' with
+  | here =>
+    simp [update] at hupd; subst hupd; rfl
+  | step vh₂ δ ih =>
+    cases δ <;> simp only [update] at hupd <;>
+      simp only [ValHole.append, update, lookup_append v hlook vh₂] <;>
+      split at hupd <;> try contradiction
+    all_goals rename_i hmatch; simp [ih hupd]
+
+theorem update_append_inv {v v' u w : Val} {vh₁ : ValHole}
+    (hlook : v.lookup vh₁ = some u) (vh₂ : ValHole)
+    (hupd : v.update (vh₁.append vh₂) w = some v') :
+    ∃ u', u.update vh₂ w = some u' ∧ v.update vh₁ u' = some v' := by
+  induction vh₂ generalizing w v' with
+  | here => exact ⟨w, rfl, hupd⟩
+  | step vh₂ δ ih =>
+    cases δ <;> simp only [ValHole.append, update, lookup_append v hlook vh₂] at hupd <;>
+      simp only [update] <;> split at hupd <;> try contradiction
+    all_goals
+      rename_i hmatch
+      obtain ⟨u', hu', hv'⟩ := ih hupd
+      exact ⟨u', by simp [hu'], hv'⟩
+
+theorem lookup_step_isSome_of_update_append {v v' : Val} {vh₀ : ValHole} {δ : ValStep}
+    {vh : ValHole} {w : Val} (hupd : v.update ((vh₀.step δ).append vh) w = some v') :
+    ∃ u, v.lookup (vh₀.step δ) = some u := by
+  cases hlook : v.lookup (vh₀.step δ) with
+  | some u => exact ⟨u, rfl⟩
+  | none =>
+    cases vh with
+    | here =>
+      cases δ <;> simp only [lookup] at hlook <;> simp only [ValHole.append, update] at hupd <;>
+        split at hupd <;> try contradiction
+      all_goals rename_i hmatch; simp [hmatch] at hlook
+    | step vh' δ' =>
+      have hnone := lookup_append_none hlook vh'
+      cases δ' <;> simp [ValHole.append, update, hnone] at hupd
+
+theorem lookup_step_of_update_step_ne {v v₁ : Val} {vh₀ : ValHole} {δ₁ δ₂ : ValStep} {u₁' : Val}
+    (hne : δ₁ ≠ δ₂) (hupd : v.update (vh₀.step δ₁) u₁' = some v₁) :
+    v₁.lookup (vh₀.step δ₂) = v.lookup (vh₀.step δ₂) := by
+  cases δ₁ <;> cases δ₂ <;> try (exact False.elim (hne rfl))
+  all_goals
+    simp only [update] at hupd
+    split at hupd <;> try contradiction
+    rename_i hmatch
+    simp [lookup, hmatch, lookup_of_update hupd]
+
+theorem update_step_comm_of_ne {v v₁ v₂ : Val} {vh₀ : ValHole} {δ₁ δ₂ : ValStep} {u₁' u₂' : Val}
+    (hne : δ₁ ≠ δ₂)
+    (hupd₁ : v.update (vh₀.step δ₁) u₁' = some v₁)
+    (hupd₂ : v.update (vh₀.step δ₂) u₂' = some v₂) :
+    ∃ v₁₂, v₁.update (vh₀.step δ₂) u₂' = some v₁₂ ∧
+      v₂.update (vh₀.step δ₁) u₁' = some v₁₂ := by
+  cases δ₁ <;> cases δ₂ <;> try (exact False.elim (hne rfl))
+  all_goals
+    simp only [update] at hupd₁ hupd₂
+    split at hupd₁ <;> try contradiction
+    rename_i hmatch₁
+    rw [hmatch₁] at hupd₂
+    try contradiction
+  · obtain ⟨v₁₂, h₁₂, _⟩ := update_lookup_self v vh₀ hmatch₁ (.pair u₁' u₂')
+    exact ⟨v₁₂, by simp [update, lookup_of_update hupd₁, update_idem hupd₁, h₁₂],
+      by simp [update, lookup_of_update hupd₂, update_idem hupd₂, h₁₂]⟩
+  · obtain ⟨v₁₂, h₁₂, _⟩ := update_lookup_self v vh₀ hmatch₁ (.pair u₂' u₁')
+    exact ⟨v₁₂, by simp [update, lookup_of_update hupd₁, update_idem hupd₁, h₁₂],
+      by simp [update, lookup_of_update hupd₂, update_idem hupd₂, h₁₂]⟩
 
 theorem update_self_of_lookup {v u : Val} {vh : ValHole} (hlook : v.lookup vh = some u) :
     v.update vh u = some v := by
@@ -1211,56 +683,6 @@ theorem update_canOverwriteInAssign_hlplPlus {v v' u w : Val} {vh : ValHole}
       simp_all [canOverwriteInAssign, hasOuterLoan, hasOuterLoc]
 
 end Val
-
-theorem ResolvePlace.llbc_mut_not_insideSharedValue {Ω : State} {p : Place} {h : Hole}
-    (hres : ResolvePlace .llbc Ω .mut p h) :
-    h.insideSharedValue = Bool.false := by
-  refine (@ResolvePlace.rec .llbc Ω
-    (fun k _ h _ => k ≠ .imm → h.insideSharedValue = Bool.false)
-    (fun k _ h _ => k ≠ .imm → h.insideSharedValue = Bool.false)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ .mut p h hres) (by decide) <;>
-    intros <;> simp_all [Hole.insideSharedValue, ValStep.isShared]
-
-theorem ResolvePlace.substLoan {m : LangMode} {Ω : State} {k : Cap} {p : Place} {h : Hole}
-    (hres : ResolvePlace m Ω k p h) (ℓ_new ℓ_old : Loan) :
-    ResolvePlace m (Ω.substLoan ℓ_new ℓ_old) k p h := by
-  refine @ResolvePlace.rec m Ω
-    (fun k p h _ => ResolvePlace m (Ω.substLoan ℓ_new ℓ_old) k p h)
-    (fun k p h _ => ResolvePlaceIn m (Ω.substLoan ℓ_new ℓ_old) k p h)
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ k p h hres
-  · intro k x τ hdom
-    exact .base ((State.inDom_substLoan Ω x ℓ_new ℓ_old).mpr hdom)
-  · intro k p h v₀ v₁ _ hlook ih
-    exact .projPairFst ih (by rw [State.lookup_substLoan, hlook]; rfl)
-  · intro k p h v₀ v₁ _ hlook hfst ih
-    exact .projPairSnd ih (by rw [State.lookup_substLoan, hlook]; rfl) (by simpa using hfst)
-  · intro k p h v τ₁ _ hlook ih
-    exact .projSumLeft ih (by rw [State.lookup_substLoan, hlook]; rfl)
-  · intro k p h v τ₀ _ hlook ih
-    exact .projSumRight ih (by rw [State.lookup_substLoan, hlook]; rfl)
-  · intro k p h ℓ v hm hk _ hlook ih
-    exact .derefMutBorrow hm hk ih (by rw [State.lookup_substLoan, hlook]; rfl)
-  · intro p h h_loan ℓ v hm _ hlook hloan ih
-    exact .derefSharedBorrow hm ih
-      (by rw [State.lookup_substLoan, hlook]; rfl)
-      (by rw [State.lookup_substLoan, hloan]; rfl)
-  · intro k p h h_loc ℓ v hm hk _ hlook hloc ih
-    exact .derefPtrLocVal hm hk ih
-      (by rw [State.lookup_substLoan, hlook]; rfl)
-      (by rw [State.lookup_substLoan, hloc]; rfl)
-  · intro k p h h_loc ℓ v hm hk _ hlook hloc ih
-    exact .derefPtrLoc hm hk ih
-      (by rw [State.lookup_substLoan, hlook]; rfl)
-      (by rw [State.lookup_substLoan, hloc]; rfl)
-  · intro p h h_loan ℓ v hm _ hlook hloan ih
-    exact .derefPtrSharedLoan hm ih
-      (by rw [State.lookup_substLoan, hlook]; rfl)
-      (by rw [State.lookup_substLoan, hloan]; rfl)
-  · intro k p h _ ih; exact .sub ih
-  · intro p h ℓ v hm _ hlook ih
-    exact .sharedLoan hm ih (by rw [State.lookup_substLoan, hlook]; rfl)
-  · intro p h ℓ v hm _ hlook ih
-    exact .loc hm ih (by rw [State.lookup_substLoan, hlook]; rfl)
 
 /-! ## Hole Path Transformations (`replaceStepAt`, `unwrapStepAt`, `moveMutBorAt`) -/
 

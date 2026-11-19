@@ -134,6 +134,6 @@ def printExample (name : String) (prog : Prog) (prog_hllc : HLLC.Prog) : IO Unit
   IO.println s!"=== {name} ==="
   IO.println s!"LLBC:\n{Prog.toStr prog}\n"
   IO.println s!"Translated HLLC:\n{HLLC.Prog.toStr prog_hllc}\n"
-  IO.println s!"Compiled PL:\n{PL.Prog.toStr (PL.compileLLBCToPLProg prog)}\n"
+  IO.println s!"Compiled PL:\n{PL.Prog.toStr (PL.compileProg prog)}\n"
 
 end LeanDev.LLBC.Ergonomics

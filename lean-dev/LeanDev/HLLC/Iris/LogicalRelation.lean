@@ -4,18 +4,15 @@
 
   1. **Syntactic type safety via `wp` (`wp_of_hasType`)**: every closed well-typed expression of a
      well-typed program satisfies `wp E prog e (fun r => <affine> ⌜RtValHasType prog r τ⌝)` in
-     `IProp GF` (`[InvGS_gen hlc GF]`). The proof uses no fuel and no `StepEval`: a one-epoch
-     structural lemma (`wpStep_of_hasType`, by recursion on `synSize`) handles all non-jumping
-     constructs, and the recursive jumps (`app`, `call`, `loop` back-edges) are closed by
-     `wp_coind_indexed` over the index type `TypedExpr prog` of closed well-typed expressions.
-  2. **Big-step corollaries (`HLLC.type_safety`, `HLLC.stepEval_valHasType`)**, obtained from
-     `wp_of_hasType` (at `GF := InvGF`, `E := ⊤`) via `wp_adequacy`.
-  3. **Unary semantic logical relation** (`ValInterp`, `RtValInterp`, `ExprInterp`, `EnvInterp`),
+     `IProp GF` (`[InvGS_gen hlc GF]`). A one-epoch structural lemma (`wpStep_of_hasType`, by
+     recursion on `synSize`) handles all non-jumping constructs, and the recursive jumps (`app`,
+     `call`, `loop` back-edges) are closed by `wp_coind_indexed` over the index type
+     `TypedExpr prog` of closed well-typed expressions.
+  2. **Unary semantic logical relation** (`ValInterp`, `RtValInterp`, `ExprInterp`, `EnvInterp`),
      its agreement with syntactic value typing, the semantic compatibility lemmas, and the
      fundamental theorem (`hasType_fundamental`, `hasType_fundamental_closed`).
 -/
 import LeanDev.HLLC.Typing
-import LeanDev.HLLC.Iris.Adequacy
 import LeanDev.HLLC.Simplifier.Semantics
 
 namespace LeanDev.HLLC.Iris
@@ -36,8 +33,31 @@ def RtValHasType (prog : Prog) : RtVal → Ty → Prop
 @[simp] theorem RtValHasType_panic {prog : Prog} {τ : Ty} :
     RtValHasType prog .panic τ = True := rfl
 
+/-- Magic-free predicate for runtime outcomes. -/
+def RtVal.hasNoMagic : RtVal → Bool
+  | .val v => v.hasNoMagic
+  | .panic => true
+
+@[simp] theorem RtVal.hasNoMagic_val (v : Val) : (RtVal.val v).hasNoMagic = v.hasNoMagic := rfl
+@[simp] theorem RtVal.hasNoMagic_panic : RtVal.panic.hasNoMagic = true := rfl
+
+private theorem evalUnOp_hasNoMagic {op : UnOp} {v v' : Val} (h : evalUnOp op v = some v') :
+    v'.hasNoMagic = true := by
+  unfold evalUnOp at h
+  split at h <;> cases h <;> rfl
+
+private theorem evalBinOp_hasNoMagic {op : BinOp} {v₀ v₁ v' : Val}
+    (h : evalBinOp op v₀ v₁ = some v') :
+    v'.hasNoMagic = true := by
+  unfold evalBinOp at h
+  split at h <;> cases h <;> rfl
+
 /-- Index type of the type-safety coinduction: closed well-typed expressions. -/
 abbrev TypedExpr (prog : Prog) := { p : Expr × Ty // HasType prog [] p.1 p.2 }
+
+/-- Index type for magic-free type-safety coinduction. -/
+private abbrev TypedNoMagicExpr (prog : Prog) :=
+  { p : Expr × Ty // HasType prog [] p.1 p.2 ∧ p.1.hasNoMagic = true }
 
 /-! ## 2. One-Epoch Structural Type Safety (`wpStep_of_hasType`) -/
 
@@ -51,146 +71,193 @@ private structure HoldTS (P Q : IProp GF) : Prop where
   out : P ⊢ Q
 
 mutual
-  private theorem wpStep_of_hasType_aux (hprog : ProgWellTyped prog) {k : Cont GF} {P : IProp GF}
-      (hk : ∀ {e : Expr} {τ : Ty} {Φ : Post GF}, HasType prog [] e τ →
-        (∀ r, RtValHasType prog r τ → P ⊢ |={E}=> Φ r) → P ⊢ k e Φ)
-      {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) {Φ : Post GF}
-      (hΦ : ∀ r, RtValHasType prog r τ → P ⊢ |={E}=> Φ r) :
-      HoldTS P (wpStep E prog k e Φ) := by
+  private theorem wpStep_of_hasType_aux (hprog : ProgWellTyped prog) (hno_prog : prog.hasNoMagic = true)
+      {k : Cont GF} {P : IProp GF}
+      (hk : ∀ {e : Expr} {τ : Ty} {Φ : Post GF}, HasType prog [] e τ → e.hasNoMagic = true →
+        (∀ r, RtValHasType prog r τ → r.hasNoMagic = true → P ⊢ |={E}=> Φ r) → P ⊢ k e Φ)
+      {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) (hno_e : e.hasNoMagic = true) {Φ : Post GF}
+      (hΦ : ∀ r, RtValHasType prog r τ → r.hasNoMagic = true → P ⊢ |={E}=> Φ r) :
+      HoldTS P (wpStep MagicSpecs.empty E prog k e Φ) := by
     match e, ht with
-    | .val v, .val hv => refine ⟨?_⟩; rw [wpStep_val]; exact hΦ _ hv
+    | .val v, .val hv =>
+      refine ⟨?_⟩; rw [wpStep_val]
+      simp only [Expr.hasNoMagic_val] at hno_e
+      exact hΦ _ hv hno_e
     | .var _, .var hlook => simp at hlook
-    | .panic, .panic => refine ⟨?_⟩; rw [wpStep_panic]; exact hΦ _ trivial
-    | .lam _ _, .lam hbody => refine ⟨?_⟩; rw [wpStep_lam]; exact hΦ _ (.lam hbody)
+    | .panic, .panic => refine ⟨?_⟩; rw [wpStep_panic]; exact hΦ _ trivial rfl
+    | .lam _ _, .lam hbody =>
+      refine ⟨?_⟩; rw [wpStep_lam]
+      simp only [Expr.hasNoMagic_lam] at hno_e
+      exact hΦ _ (.lam hbody) hno_e
     | .unop op e₀, .unop he hop =>
+      simp only [Expr.hasNoMagic_unop] at hno_e
       refine ⟨?_⟩; rw [wpStep_unop]
-      refine (wpStep_of_hasType_aux hprog hk he fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he hno_e fun r hr _ => ?_).out
       cases r with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val v =>
         obtain ⟨v', hev, hv'⟩ := UnOpHasType.eval_sound hop hr
-        simp only [bindVal_val, hev, fupd_idem_eq]; exact hΦ _ hv'
+        simp only [bindVal_val, hev, fupd_idem_eq]
+        exact hΦ _ hv' (evalUnOp_hasNoMagic hev)
     | .binop op e₀ e₁, .binop he₀ he₁ hop =>
+      simp only [Expr.hasNoMagic_binop, Bool.and_eq_true] at hno_e
       refine ⟨?_⟩; rw [wpStep_binop]
-      refine (wpStep_of_hasType_aux hprog hk he₀ fun r₀ hr₀ => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he₀ hno_e.1 fun r₀ hr₀ _ => ?_).out
       cases r₀ with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val v₀ =>
         simp only [bindVal_val, fupd_wpStep]
-        refine (wpStep_of_hasType_aux hprog hk he₁ fun r₁ hr₁ => ?_).out
+        refine (wpStep_of_hasType_aux hprog hno_prog hk he₁ hno_e.2 fun r₁ hr₁ _ => ?_).out
         cases r₁ with
-        | panic => exact hΦ .panic trivial
+        | panic => exact hΦ .panic trivial rfl
         | val v₁ =>
           obtain ⟨v', hev, hv'⟩ := BinOpHasType.eval_sound hop hr₀ hr₁
-          simp only [bindVal_val, hev, fupd_idem_eq]; exact hΦ _ hv'
+          simp only [bindVal_val, hev, fupd_idem_eq]
+          exact hΦ _ hv' (evalBinOp_hasNoMagic hev)
     | .pair e₀ e₁, .pair he₀ he₁ =>
+      simp only [Expr.hasNoMagic_pair, Bool.and_eq_true] at hno_e
       refine ⟨?_⟩; rw [wpStep_pair]
-      refine (wpStep_of_hasType_aux hprog hk he₀ fun r₀ hr₀ => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he₀ hno_e.1 fun r₀ hr₀ hno₀ => ?_).out
       cases r₀ with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val v₀ =>
         simp only [bindVal_val, fupd_wpStep]
-        refine (wpStep_of_hasType_aux hprog hk he₁ fun r₁ hr₁ => ?_).out
+        refine (wpStep_of_hasType_aux hprog hno_prog hk he₁ hno_e.2 fun r₁ hr₁ hno₁ => ?_).out
         cases r₁ with
-        | panic => exact hΦ .panic trivial
+        | panic => exact hΦ .panic trivial rfl
         | val v₁ =>
-          simp only [bindVal_val, fupd_idem_eq]; exact hΦ _ (.pair hr₀ hr₁)
+          simp only [RtVal.hasNoMagic_val] at hno₀ hno₁
+          simp only [bindVal_val, fupd_idem_eq]
+          exact hΦ _ (.pair hr₀ hr₁) (by simp [Val.hasNoMagic_pair, hno₀, hno₁])
     | .fst e₀, .fst he =>
+      simp only [Expr.hasNoMagic_fst] at hno_e
       refine ⟨?_⟩; rw [wpStep_fst]
-      refine (wpStep_of_hasType_aux hprog hk he fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he hno_e fun r hr hno_r => ?_).out
       cases r with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val v =>
         obtain ⟨v₀, v₁, rfl, hv₀, _⟩ := ValHasType.canonical_pair hr
-        simp only [bindVal_val, fupd_idem_eq]; exact hΦ _ hv₀
+        simp only [RtVal.hasNoMagic_val, Val.hasNoMagic_pair, Bool.and_eq_true] at hno_r
+        simp only [bindVal_val, fupd_idem_eq]; exact hΦ _ hv₀ hno_r.1
     | .snd e₀, .snd he =>
+      simp only [Expr.hasNoMagic_snd] at hno_e
       refine ⟨?_⟩; rw [wpStep_snd]
-      refine (wpStep_of_hasType_aux hprog hk he fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he hno_e fun r hr hno_r => ?_).out
       cases r with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val v =>
         obtain ⟨v₀, v₁, rfl, _, hv₁⟩ := ValHasType.canonical_pair hr
-        simp only [bindVal_val, fupd_idem_eq]; exact hΦ _ hv₁
+        simp only [RtVal.hasNoMagic_val, Val.hasNoMagic_pair, Bool.and_eq_true] at hno_r
+        simp only [bindVal_val, fupd_idem_eq]; exact hΦ _ hv₁ hno_r.2
     | .inl e₀, .inl he =>
+      simp only [Expr.hasNoMagic_inl] at hno_e
       refine ⟨?_⟩; rw [wpStep_inl]
-      refine (wpStep_of_hasType_aux hprog hk he fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he hno_e fun r hr hno_r => ?_).out
       cases r with
-      | panic => exact hΦ .panic trivial
-      | val v => simp only [bindVal_val, fupd_idem_eq]; exact hΦ _ (.inl hr)
+      | panic => exact hΦ .panic trivial rfl
+      | val v => simp only [bindVal_val, fupd_idem_eq]; exact hΦ _ (.inl hr) hno_r
     | .inr e₀, .inr he =>
+      simp only [Expr.hasNoMagic_inr] at hno_e
       refine ⟨?_⟩; rw [wpStep_inr]
-      refine (wpStep_of_hasType_aux hprog hk he fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he hno_e fun r hr hno_r => ?_).out
       cases r with
-      | panic => exact hΦ .panic trivial
-      | val v => simp only [bindVal_val, fupd_idem_eq]; exact hΦ _ (.inr hr)
+      | panic => exact hΦ .panic trivial rfl
+      | val v => simp only [bindVal_val, fupd_idem_eq]; exact hΦ _ (.inr hr) hno_r
     | .matchSum e₀ x₀ e_inl x₁ e_inr, .matchSum he he₀ he₁ =>
+      simp only [Expr.hasNoMagic_matchSum, Bool.and_eq_true] at hno_e
       refine ⟨?_⟩; rw [wpStep_matchSum]
-      refine (wpStep_of_hasType_aux hprog hk he fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he hno_e.1.1 fun r hr hno_r => ?_).out
       cases r with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val v =>
         rcases ValHasType.canonical_sum hr with ⟨v₀, rfl, hv₀⟩ | ⟨v₁, rfl, hv₁⟩
-        · simp only [bindVal_val, fupd_wpStep]
-          exact (wpStep_of_hasType_aux hprog hk (HasType.subst he₀ hv₀) hΦ).out
-        · simp only [bindVal_val, fupd_wpStep]
-          exact (wpStep_of_hasType_aux hprog hk (HasType.subst he₁ hv₁) hΦ).out
+        · simp only [RtVal.hasNoMagic_val, Val.hasNoMagic_inl] at hno_r
+          simp only [bindVal_val, fupd_wpStep]
+          exact (wpStep_of_hasType_aux hprog hno_prog hk (HasType.subst he₀ hv₀)
+            (by simp [Expr.hasNoMagic_subst hno_r, hno_e.1.2]) hΦ).out
+        · simp only [RtVal.hasNoMagic_val, Val.hasNoMagic_inr] at hno_r
+          simp only [bindVal_val, fupd_wpStep]
+          exact (wpStep_of_hasType_aux hprog hno_prog hk (HasType.subst he₁ hv₁)
+            (by simp [Expr.hasNoMagic_subst hno_r, hno_e.2]) hΦ).out
     | .ite ec et ee, .ite hc ht' he' =>
+      simp only [Expr.hasNoMagic_ite, Bool.and_eq_true] at hno_e
       refine ⟨?_⟩; rw [wpStep_ite]
-      refine (wpStep_of_hasType_aux hprog hk hc fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk hc hno_e.1.1 fun r hr _ => ?_).out
       cases r with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val v =>
         obtain ⟨b, rfl⟩ := ValHasType.canonical_bool hr
         cases b
-        · simp only [bindVal_val, fupd_wpStep]; exact (wpStep_of_hasType_aux hprog hk he' hΦ).out
-        · simp only [bindVal_val, fupd_wpStep]; exact (wpStep_of_hasType_aux hprog hk ht' hΦ).out
+        · simp only [bindVal_val, fupd_wpStep]
+          exact (wpStep_of_hasType_aux hprog hno_prog hk he' hno_e.2 hΦ).out
+        · simp only [bindVal_val, fupd_wpStep]
+          exact (wpStep_of_hasType_aux hprog hno_prog hk ht' hno_e.1.2 hΦ).out
     | .letIn x e₁ e₂, .letIn he₁ he₂ =>
+      simp only [Expr.hasNoMagic_letIn, Bool.and_eq_true] at hno_e
       refine ⟨?_⟩; rw [wpStep_letIn]
-      refine (wpStep_of_hasType_aux hprog hk he₁ fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he₁ hno_e.1 fun r hr hno_r => ?_).out
       cases r with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val v =>
+        simp only [RtVal.hasNoMagic_val] at hno_r
         simp only [bindVal_val, fupd_wpStep]
-        exact (wpStep_of_hasType_aux hprog hk (HasType.subst he₂ hr) hΦ).out
+        exact (wpStep_of_hasType_aux hprog hno_prog hk (HasType.subst he₂ hr)
+          (by simp [Expr.hasNoMagic_subst hno_r, hno_e.2]) hΦ).out
     | .app ef ea, .app hef hea =>
+      simp only [Expr.hasNoMagic_app, Bool.and_eq_true] at hno_e
       refine ⟨?_⟩; rw [wpStep_app]
-      refine (wpStep_of_hasType_aux hprog hk hef fun rf hrf => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk hef hno_e.1 fun rf hrf hno_f => ?_).out
       cases rf with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val vf =>
         simp only [bindVal_val, fupd_wpStep]
-        refine (wpStep_of_hasType_aux hprog hk hea fun ra hra => ?_).out
+        refine (wpStep_of_hasType_aux hprog hno_prog hk hea hno_e.2 fun ra hra hno_a => ?_).out
         cases ra with
-        | panic => exact hΦ .panic trivial
+        | panic => exact hΦ .panic trivial rfl
         | val va =>
           obtain ⟨x, body, rfl, hbody⟩ := ValHasType.canonical_fn hrf
+          simp only [RtVal.hasNoMagic_val, Val.hasNoMagic_lam] at hno_f hno_a
           simp only [bindVal_val, fupd_idem_eq]
-          exact (hk (HasType.subst hbody hra) hΦ).trans fupd_intro
+          exact (hk (HasType.subst hbody hra)
+            (by simp [Expr.hasNoMagic_subst hno_a, hno_f]) hΦ).trans fupd_intro
     | .call fn args, .call (fd := fd) hfind hargs =>
+      simp only [Expr.hasNoMagic_call] at hno_e
       refine ⟨?_⟩; rw [wpStep_call]
-      refine (wpStepArgs_of_argsHaveType_aux hprog hk hargs (hΦ .panic trivial) fun vs hvs => ?_).out
+      refine (wpStepArgs_of_argsHaveType_aux hprog hno_prog hk hargs hno_e
+        (hΦ .panic trivial rfl) fun vs hvs hvs_no => ?_).out
       have hlen : fd.params.length = vs.length := by
         have := hvs.length_eq; simp only [List.length_map] at this; omega
       simp only [hfind, hlen, ↓reduceIte, fupd_idem_eq]
       have hwt : HasType prog (fd.params ++ []) fd.body fd.retTy := by
         rw [List.append_nil]; exact hprog fd (Prog.findFun?_mem hfind)
-      exact (hk (HasType.substMany hwt hvs) hΦ).trans fupd_intro
+      have hfd_no := Prog.hasNoMagic_findFun? hno_prog hfind
+      exact (hk (HasType.substMany hwt hvs)
+        (by rw [Expr.hasNoMagic_substMany_zip _ _ _ hvs_no]; exact hfd_no) hΦ).trans fupd_intro
+    | .magic _ _ _, .magic _ =>
+      simp only [Expr.hasNoMagic_magic] at hno_e
+      cases hno_e
     | .loop e_init x_acc e_body, .loop hinit hbody =>
+      simp only [Expr.hasNoMagic_loop, Bool.and_eq_true] at hno_e
       refine ⟨?_⟩; rw [wpStep_loop]
-      refine (wpStep_of_hasType_aux hprog hk hinit fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk hinit hno_e.1 fun r hr hno_i => ?_).out
       cases r with
-      | panic => exact hΦ .panic trivial
+      | panic => exact hΦ .panic trivial rfl
       | val v_init =>
+        simp only [RtVal.hasNoMagic_val] at hno_i
         simp only [bindVal_val, fupd_wpStep]
-        refine (wpStep_of_hasType_aux hprog hk (HasType.subst hbody hr) fun r' hr' => ?_).out
+        refine (wpStep_of_hasType_aux hprog hno_prog hk (HasType.subst hbody hr)
+          (by simp [Expr.hasNoMagic_subst hno_i, hno_e.2]) fun r' hr' hno_s => ?_).out
         cases r' with
-        | panic => exact hΦ .panic trivial
+        | panic => exact hΦ .panic trivial rfl
         | val v_step =>
           rcases ValHasType.canonical_sum hr' with ⟨v_next, rfl, hv_next⟩ | ⟨v_out, rfl, hv_out⟩
-          · simp only [bindVal_val, fupd_idem_eq]
-            exact (hk (HasType.loop (HasType.val hv_next) hbody) hΦ).trans fupd_intro
-          · simp only [bindVal_val, fupd_idem_eq]
-            exact hΦ _ hv_out
+          · simp only [RtVal.hasNoMagic_val, Val.hasNoMagic_inl] at hno_s
+            simp only [bindVal_val, fupd_idem_eq]
+            exact (hk (HasType.loop (HasType.val hv_next) hbody)
+              (by simp [Expr.hasNoMagic_loop, hno_s, hno_e.2]) hΦ).trans fupd_intro
+          · simp only [RtVal.hasNoMagic_val, Val.hasNoMagic_inr] at hno_s
+            simp only [bindVal_val, fupd_idem_eq]
+            exact hΦ _ hv_out hno_s
   termination_by synSize e
   decreasing_by
     all_goals
@@ -200,87 +267,106 @@ mutual
       omega
 
   private theorem wpStepArgs_of_argsHaveType_aux (hprog : ProgWellTyped prog)
+      (hno_prog : prog.hasNoMagic = true)
       {k : Cont GF} {P : IProp GF}
-      (hk : ∀ {e : Expr} {τ : Ty} {Φ : Post GF}, HasType prog [] e τ →
-        (∀ r, RtValHasType prog r τ → P ⊢ |={E}=> Φ r) → P ⊢ k e Φ)
+      (hk : ∀ {e : Expr} {τ : Ty} {Φ : Post GF}, HasType prog [] e τ → e.hasNoMagic = true →
+        (∀ r, RtValHasType prog r τ → r.hasNoMagic = true → P ⊢ |={E}=> Φ r) → P ⊢ k e Φ)
       {es : List Expr} {τs : List Ty} (hes : ArgsHaveType prog [] es τs)
+      (hno_es : Expr.hasNoMagicList es = true)
       {Φ : Post GF} {K : List Val → IProp GF}
       (hΦ : P ⊢ |={E}=> Φ .panic)
-      (hK : ∀ vs, HLLC.List.Forall₂ (ValHasType prog) vs τs → P ⊢ |={E}=> K vs) :
-      HoldTS P (wpStepArgs E prog k es Φ K) := by
+      (hK : ∀ vs, HLLC.List.Forall₂ (ValHasType prog) vs τs →
+        (∀ v ∈ vs, v.hasNoMagic = true) → P ⊢ |={E}=> K vs) :
+      HoldTS P (wpStepArgs MagicSpecs.empty E prog k es Φ K) := by
     match es, hes with
-    | [], .nil => refine ⟨?_⟩; rw [wpStepArgs_nil]; exact hK [] .nil
+    | [], .nil =>
+      refine ⟨?_⟩; rw [wpStepArgs_nil]
+      exact hK [] .nil (fun _ hmem => by cases hmem)
     | _ :: _, .cons he hrest =>
+      simp only [Expr.hasNoMagicList_cons, Bool.and_eq_true] at hno_es
       refine ⟨?_⟩; rw [wpStepArgs_cons]
-      refine (wpStep_of_hasType_aux hprog hk he fun r hr => ?_).out
+      refine (wpStep_of_hasType_aux hprog hno_prog hk he hno_es.1 fun r hr hno_r => ?_).out
       cases r with
       | panic => exact hΦ
       | val v =>
+        simp only [RtVal.hasNoMagic_val] at hno_r
         simp only [bindVal_val, fupd_wpStepArgs]
-        exact (wpStepArgs_of_argsHaveType_aux hprog hk hrest hΦ
-          fun vs hvs => hK (v :: vs) (.cons hr hvs)).out
+        exact (wpStepArgs_of_argsHaveType_aux hprog hno_prog hk hrest hno_es.2 hΦ
+          fun vs hvs hvs_no => hK (v :: vs) (.cons hr hvs) fun w hw => by
+            rcases List.mem_cons.mp hw with rfl | hmem
+            · exact hno_r
+            · exact hvs_no w hmem).out
   termination_by synSizeList es
   decreasing_by
     all_goals simp_wf; simp only [synSizeList]; omega
 end
 
 /-- **One-epoch type safety**: for any continuation `k` that is type-safe from context `P`
-    (`hk`), every closed well-typed `e : τ` satisfies `wpStep E prog k e Φ` from `P`, provided
-    `P` proves `|={E}=> Φ r` for every outcome `r` of type `τ`. -/
+    (`hk`), every magic-free closed well-typed `e : τ` in a magic-free well-typed program
+    satisfies `wpStep MagicSpecs.empty E prog k e Φ` from `P`. -/
 theorem wpStep_of_hasType (hprog : ProgWellTyped prog) {k : Cont GF} {P : IProp GF}
-    (hk : ∀ {e : Expr} {τ : Ty} {Φ : Post GF}, HasType prog [] e τ →
-      (∀ r, RtValHasType prog r τ → P ⊢ |={E}=> Φ r) → P ⊢ k e Φ)
+    (hk : ∀ {e : Expr} {τ : Ty} {Φ : Post GF}, HasType prog [] e τ → e.hasNoMagic = true →
+      (∀ r, RtValHasType prog r τ → r.hasNoMagic = true → P ⊢ |={E}=> Φ r) → P ⊢ k e Φ)
     {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) {Φ : Post GF}
-    (hΦ : ∀ r, RtValHasType prog r τ → P ⊢ |={E}=> Φ r) :
-    P ⊢ wpStep E prog k e Φ :=
-  (wpStep_of_hasType_aux hprog hk ht hΦ).out
+    (hΦ : ∀ r, RtValHasType prog r τ → r.hasNoMagic = true → P ⊢ |={E}=> Φ r)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+    (hno_e : e.hasNoMagic = Bool.true := by first | rfl | decide) :
+    P ⊢ wpStep MagicSpecs.empty E prog k e Φ :=
+  (wpStep_of_hasType_aux hprog hno_prog hk ht hno_e hΦ).out
 
 /-- Argument-list companion of `wpStep_of_hasType`. -/
 theorem wpStepArgs_of_argsHaveType (hprog : ProgWellTyped prog) {k : Cont GF} {P : IProp GF}
-    (hk : ∀ {e : Expr} {τ : Ty} {Φ : Post GF}, HasType prog [] e τ →
-      (∀ r, RtValHasType prog r τ → P ⊢ |={E}=> Φ r) → P ⊢ k e Φ)
+    (hk : ∀ {e : Expr} {τ : Ty} {Φ : Post GF}, HasType prog [] e τ → e.hasNoMagic = true →
+      (∀ r, RtValHasType prog r τ → r.hasNoMagic = true → P ⊢ |={E}=> Φ r) → P ⊢ k e Φ)
     {es : List Expr} {τs : List Ty} (hes : ArgsHaveType prog [] es τs)
     {Φ : Post GF} {K : List Val → IProp GF}
     (hΦ : P ⊢ |={E}=> Φ .panic)
-    (hK : ∀ vs, HLLC.List.Forall₂ (ValHasType prog) vs τs → P ⊢ |={E}=> K vs) :
-    P ⊢ wpStepArgs E prog k es Φ K :=
-  (wpStepArgs_of_argsHaveType_aux hprog hk hes hΦ hK).out
+    (hK : ∀ vs, HLLC.List.Forall₂ (ValHasType prog) vs τs →
+      (∀ v ∈ vs, v.hasNoMagic = true) → P ⊢ |={E}=> K vs)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+    (hno_es : Expr.hasNoMagicList es = Bool.true := by first | rfl | decide) :
+    P ⊢ wpStepArgs MagicSpecs.empty E prog k es Φ K :=
+  (wpStepArgs_of_argsHaveType_aux hprog hno_prog hk hes hno_es hΦ hK).out
 
-/-- The coinductive hypothesis of the type-safety knot: `rec_k` is type-safe on every closed
-    well-typed expression. -/
+/-- The coinductive hypothesis of the type-safety knot: `rec_k` is type-safe on every magic-free
+    closed well-typed expression. -/
 private abbrev RecSpec (E : CoPset) (prog : Prog) (rec_k : Cont GF) : IProp GF :=
-  iprop(∀ (j : TypedExpr prog) (Φ : Post GF),
-    emp -∗ (∀ r, <affine> ⌜RtValHasType prog r j.1.2⌝ ={E}=∗ Φ r) -∗ rec_k j.1.1 Φ)
+  iprop(∀ (j : TypedNoMagicExpr prog) (Φ : Post GF),
+    emp -∗ (∀ r, <affine> ⌜RtValHasType prog r j.1.2 ∧ r.hasNoMagic = true⌝ ={E}=∗ Φ r) -∗
+      rec_k j.1.1 Φ)
 
-/-- One coinduction epoch: under the (persistent) coinductive hypothesis, every closed well-typed
-    expression satisfies `wpStep E prog rec_k`. -/
-private theorem wpStep_of_hasType_rec (hprog : ProgWellTyped prog) (rec_k : Cont GF)
-    {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) :
+/-- One coinduction epoch: under the (persistent) coinductive hypothesis, every magic-free closed
+    well-typed expression satisfies `wpStep MagicSpecs.empty E prog rec_k`. -/
+private theorem wpStep_of_hasType_rec (hprog : ProgWellTyped prog) (hno_prog : prog.hasNoMagic = true)
+    (rec_k : Cont GF) {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) (hno_e : e.hasNoMagic = true) :
     iprop(□ RecSpec E prog rec_k) ⊢
-      wpStep E prog rec_k e (fun r => iprop(<affine> ⌜RtValHasType prog r τ⌝)) := by
-  refine wpStep_of_hasType hprog (fun {e' τ' Φ} ht' hΦ => ?_) ht fun r hr => ?_
+      wpStep MagicSpecs.empty E prog rec_k e
+        (fun r => iprop(<affine> ⌜RtValHasType prog r τ ∧ r.hasNoMagic = true⌝)) := by
+  refine wpStep_of_hasType hprog (fun {e' τ' Φ} ht' hno' hΦ => ?_) ht (fun r hr hno_r => ?_)
+    hno_prog hno_e
   · iintro #H
-    iapply H $$ %(⟨(e', τ'), ht'⟩ : TypedExpr prog) %Φ
+    iapply H $$ %(⟨(e', τ'), ht', hno'⟩ : TypedNoMagicExpr prog) %Φ
     · iempintro
-    · iintro %r %hr
-      iapply (hΦ r hr)
+    · iintro %r ⟨%hr, %hno_r⟩
+      iapply (hΦ r hr hno_r)
       iintro !>
       iexact H
   · iintro #_
     imodintro
     ipureintro
-    exact hr
+    exact ⟨hr, hno_r⟩
 
 /-- **Pure-postcondition type safety** (internal): closes the coinductive knot of
-    `wpStep_of_hasType` with `wp_coind_indexed` over `TypedExpr prog`. -/
-private theorem wp_of_hasType_pure (hprog : ProgWellTyped prog)
-    {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) :
-    ⊢@{IProp GF} wp E prog e (fun r => iprop(<affine> ⌜RtValHasType prog r τ⌝)) := by
-  iapply (wp_coind_indexed (GF := GF) (E := E) (prog := prog) (ι := TypedExpr prog)
+    `wpStep_of_hasType` with `wp_coind_indexed` over `TypedNoMagicExpr prog`. -/
+private theorem wp_of_hasType_pure (hprog : ProgWellTyped prog) (hno_prog : prog.hasNoMagic = true)
+    {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) (hno_e : e.hasNoMagic = true) :
+    ⊢@{IProp GF} wp E prog e (fun r => iprop(<affine> ⌜RtValHasType prog r τ ∧ r.hasNoMagic = true⌝)) := by
+  iapply (wp_coind_indexed (GF := GF) (E := E) (prog := prog) (ι := TypedNoMagicExpr prog)
     (fun i => i.1.1) (fun _ => iprop(emp))
-    (fun i r => iprop(<affine> ⌜RtValHasType prog r i.1.2⌝))) $$ [] %(⟨(e, τ), ht⟩ : TypedExpr prog)
+    (fun i r => iprop(<affine> ⌜RtValHasType prog r i.1.2 ∧ r.hasNoMagic = true⌝)))
+    $$ [] %(⟨(e, τ), ht, hno_e⟩ : TypedNoMagicExpr prog)
   · iintro !> %rec_k %_ #_ #Hrec %i -
-    iapply (wpStep_of_hasType_rec hprog rec_k i.2)
+    iapply (wpStep_of_hasType_rec hprog hno_prog rec_k i.2.1 i.2.2)
     iintro !>
     iexact Hrec
   · iempintro
@@ -294,8 +380,8 @@ section LogicalRelation
 variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : CoPset} {prog : Prog}
 
 /-- **Semantic value interpretation** `⟦τ⟧ : Val → IProp GF`, by structural recursion on `τ`.
-    Function values must be (syntactically typed) lambdas whose body, after substituting any
-    semantically well-typed argument, satisfies `wp E` with the result interpretation. -/
+    Function values must be (syntactically typed, magic-free) lambdas whose body, after substituting
+    any semantically well-typed argument, satisfies `wp E` with the result interpretation. -/
 def ValInterp (E : CoPset) (prog : Prog) : Ty → Val → IProp GF
   | .bool, v => iprop(<affine> ⌜∃ b : Bool, v = .lit (.bool b)⌝)
   | .int, v => iprop(<affine> ⌜∃ n : Int, v = .lit (.int n)⌝)
@@ -306,7 +392,7 @@ def ValInterp (E : CoPset) (prog : Prog) : Ty → Val → IProp GF
       iprop((∃ v₀, <affine> ⌜v = .inl v₀⌝ ∗ ValInterp E prog τ₀ v₀) ∨
             (∃ v₁, <affine> ⌜v = .inr v₁⌝ ∗ ValInterp E prog τ₁ v₁))
   | .fn τ_arg τ_ret, v =>
-      iprop(∃ x body, <affine> ⌜v = .lam x body ∧ HasType prog [(x, τ_arg)] body τ_ret⌝ ∗
+      iprop(∃ x body, <affine> ⌜v = .lam x body ∧ HasType prog [(x, τ_arg)] body τ_ret ∧ body.hasNoMagic = true⌝ ∗
         □ ∀ va, ValInterp E prog τ_arg va -∗
           wp E prog (body.subst x va) (bindVal (fun _ => iprop(<affine> ⌜True⌝)) (ValInterp E prog τ_ret)))
 
@@ -326,7 +412,7 @@ abbrev ExprInterp (E : CoPset) (prog : Prog) (τ : Ty) (e : Expr) : IProp GF :=
 
 theorem ValInterp_fn (τ_arg τ_ret : Ty) (v : Val) :
     ValInterp (GF := GF) E prog (.fn τ_arg τ_ret) v =
-      iprop(∃ x body, <affine> ⌜v = .lam x body ∧ HasType prog [(x, τ_arg)] body τ_ret⌝ ∗
+      iprop(∃ x body, <affine> ⌜v = .lam x body ∧ HasType prog [(x, τ_arg)] body τ_ret ∧ body.hasNoMagic = true⌝ ∗
         □ ∀ va, ValInterp E prog τ_arg va -∗ ExprInterp E prog τ_ret (body.subst x va)) := by
   simp only [ValInterp]
 
@@ -383,20 +469,55 @@ theorem valInterp_hasType (τ : Ty) (v : Val) :
   | fn τ_arg τ_ret _ _ =>
     simp only [ValInterp]
     iintro ⟨%x, %body, %h, -⟩
-    ipureintro; obtain ⟨rfl, hb⟩ := h; exact .lam hb
+    ipureintro; obtain ⟨rfl, hb, _⟩ := h; exact .lam hb
+
+/-- Semantically well-typed values are magic-free. -/
+theorem valInterp_hasNoMagic (τ : Ty) (v : Val) :
+    ValInterp (GF := GF) E prog τ v ⊢ <affine> ⌜v.hasNoMagic = true⌝ := by
+  induction τ generalizing v with
+  | bool =>
+    simp only [ValInterp]
+    iintro %h; ipureintro; obtain ⟨b, rfl⟩ := h; rfl
+  | int =>
+    simp only [ValInterp]
+    iintro %h; ipureintro; obtain ⟨n, rfl⟩ := h; rfl
+  | unit =>
+    simp only [ValInterp]
+    iintro %h; ipureintro; subst h; rfl
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [ValInterp]
+    iintro ⟨%v₀, %v₁, %h, H₀, H₁⟩
+    ihave %h₀ := ih₀ v₀ $$ H₀
+    ihave %h₁ := ih₁ v₁ $$ H₁
+    ipureintro; subst h; simp [Val.hasNoMagic, h₀, h₁]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    simp only [ValInterp]
+    iintro (⟨%v₀, %h, H⟩ | ⟨%v₁, %h, H⟩)
+    · ihave %h' := ih₀ v₀ $$ H
+      ipureintro; subst h; exact h'
+    · ihave %h' := ih₁ v₁ $$ H
+      ipureintro; subst h; exact h'
+  | fn τ_arg τ_ret _ _ =>
+    simp only [ValInterp]
+    iintro ⟨%x, %body, %h, -⟩
+    ipureintro; obtain ⟨rfl, _, hno⟩ := h; exact hno
 
 /-- Pure outcome typing implies the semantic outcome interpretation, given that pure value typing
     implies the semantic value interpretation at `τ`. -/
 private theorem rtValInterp_of_affine {τ : Ty}
-    (ih : ∀ {w : Val}, ValHasType prog w τ → ⊢@{IProp GF} ValInterp E prog τ w) (r : RtVal) :
-    iprop(<affine> ⌜RtValHasType prog r τ⌝) ⊢@{IProp GF} RtValInterp E prog τ r := by
+    (ih : ∀ {w : Val}, ValHasType prog w τ → w.hasNoMagic = true → ⊢@{IProp GF} ValInterp E prog τ w)
+    (r : RtVal) :
+    iprop(<affine> ⌜RtValHasType prog r τ ∧ r.hasNoMagic = true⌝) ⊢@{IProp GF} RtValInterp E prog τ r := by
   cases r with
-  | panic => exact .rfl
-  | val w => rw [RtValInterp_val]; iintro %hw; iapply (ih hw)
+  | panic => simp only [RtValInterp, bindVal]; iintro -; ipureintro; trivial
+  | val w => rw [RtValInterp_val]; iintro ⟨%hw, %hno⟩; iapply (ih hw hno)
 
-/-- Syntactically well-typed values are semantically well-typed (in a well-typed program). -/
+/-- Syntactically well-typed magic-free values are semantically well-typed (in a magic-free well-typed program). -/
 theorem valInterp_of_hasType (hprog : ProgWellTyped prog) {τ : Ty} {v : Val}
-    (h : ValHasType prog v τ) : ⊢@{IProp GF} ValInterp E prog τ v := by
+    (h : ValHasType prog v τ)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+    (hno_v : v.hasNoMagic = Bool.true := by first | rfl | decide) :
+    ⊢@{IProp GF} ValInterp E prog τ v := by
   induction τ generalizing v with
   | bool =>
     obtain ⟨b, rfl⟩ := h.canonical_bool
@@ -409,9 +530,10 @@ theorem valInterp_of_hasType (hprog : ProgWellTyped prog) {τ : Ty} {v : Val}
     simp only [ValInterp]; ipureintro; trivial
   | pair τ₀ τ₁ ih₀ ih₁ =>
     obtain ⟨v₀, v₁, rfl, h₀, h₁⟩ := h.canonical_pair
+    simp only [Val.hasNoMagic_pair, Bool.and_eq_true] at hno_v
     simp only [ValInterp]
-    ihave H₀ := ih₀ h₀
-    ihave H₁ := ih₁ h₁
+    ihave H₀ := ih₀ h₀ hno_v.1
+    ihave H₁ := ih₁ h₁ hno_v.2
     iexists v₀, v₁
     isplitr [H₀ H₁]
     · ipureintro; rfl
@@ -421,99 +543,70 @@ theorem valInterp_of_hasType (hprog : ProgWellTyped prog) {τ : Ty} {v : Val}
   | sum τ₀ τ₁ ih₀ ih₁ =>
     simp only [ValInterp]
     rcases h.canonical_sum with ⟨v₀, rfl, h₀⟩ | ⟨v₁, rfl, h₀⟩
-    · ihave H := ih₀ h₀
+    · simp only [Val.hasNoMagic_inl] at hno_v
+      ihave H := ih₀ h₀ hno_v
       ileft; iexists v₀
       isplitr [H]
       · ipureintro; rfl
       · iexact H
-    · ihave H := ih₁ h₀
+    · simp only [Val.hasNoMagic_inr] at hno_v
+      ihave H := ih₁ h₀ hno_v
       iright; iexists v₁
       isplitr [H]
       · ipureintro; rfl
       · iexact H
   | fn τ_arg τ_ret _ ih_ret =>
     obtain ⟨x, body, rfl, hb⟩ := h.canonical_fn
+    simp only [Val.hasNoMagic_lam] at hno_v
     simp only [ValInterp]
     iexists x, body
     isplitr []
-    · ipureintro; exact ⟨rfl, hb⟩
-    iintro !> %va Hva
+    · ipureintro; exact ⟨rfl, hb, hno_v⟩
+    iintro !> %va #Hva
     ihave %hva := valInterp_hasType (E := E) τ_arg va $$ Hva
-    iapply (wp_mono (rtValInterp_of_affine ih_ret))
-    iapply (wp_of_hasType_pure hprog (HasType.subst hb hva))
+    ihave %hva_no := valInterp_hasNoMagic (E := E) τ_arg va $$ Hva
+    iapply (wp_mono (rtValInterp_of_affine fun hw hno_w => ih_ret hw hno_w))
+    iapply (wp_of_hasType_pure hprog hno_prog (HasType.subst hb hva)
+      (by simp [Expr.hasNoMagic_subst hva_no, hno_v]))
 
-/-- **Semantic and syntactic value typing agree** (in a well-typed program). -/
-theorem valInterp_iff (hprog : ProgWellTyped prog) (τ : Ty) (v : Val) :
+/-- **Semantic and syntactic value typing agree** (in a magic-free well-typed program, for magic-free values). -/
+theorem valInterp_iff (hprog : ProgWellTyped prog) (τ : Ty) (v : Val)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+    (hno_v : v.hasNoMagic = Bool.true := by first | rfl | decide) :
     ValInterp (GF := GF) E prog τ v ⊣⊢ <affine> ⌜ValHasType prog v τ⌝ :=
-  ⟨valInterp_hasType τ v, by iintro %h; iapply (valInterp_of_hasType hprog h)⟩
+  ⟨valInterp_hasType τ v, by iintro %h; iapply (valInterp_of_hasType hprog h hno_prog hno_v)⟩
 
-/-- **Semantic and syntactic outcome typing agree** (in a well-typed program). -/
-theorem rtValInterp_iff (hprog : ProgWellTyped prog) (τ : Ty) (r : RtVal) :
+/-- **Semantic and syntactic outcome typing agree** (in a magic-free well-typed program, for magic-free outcomes). -/
+theorem rtValInterp_iff (hprog : ProgWellTyped prog) (τ : Ty) (r : RtVal)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+    (hno_r : r.hasNoMagic = Bool.true := by first | rfl | decide) :
     RtValInterp (GF := GF) E prog τ r ⊣⊢ <affine> ⌜RtValHasType prog r τ⌝ := by
   cases r with
   | panic => exact ⟨.rfl, .rfl⟩
-  | val v => exact valInterp_iff hprog τ v
+  | val v => exact valInterp_iff hprog τ v hno_prog hno_r
 
-/-- **Type safety in Iris (`wp_of_hasType`)**: every closed well-typed expression of a well-typed
-    program is in the expression interpretation of its type, in `IProp GF`. Proved by a
-    direct coinduction on `wp` (no fuel, no `StepEval`). -/
+/-- **Type safety in Iris (`wp_of_hasType`)**: every magic-free closed well-typed expression of a
+    magic-free well-typed program is in the expression interpretation of its type, in `IProp GF`.
+    Proved by a direct coinduction on `wp` (no fuel, no `StepEval`). -/
 theorem wp_of_hasType (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
-    (ht : HasType prog [] e τ) :
+    (ht : HasType prog [] e τ)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+    (hno_e : e.hasNoMagic = Bool.true := by first | rfl | decide) :
     ⊢@{IProp GF} wp E prog e (RtValInterp E prog τ) :=
-  (wp_of_hasType_pure hprog ht).trans (wp_mono fun r => (rtValInterp_iff hprog τ r).mpr)
+  (wp_of_hasType_pure hprog hno_prog ht hno_e).trans
+    (wp_mono fun _ => rtValInterp_of_affine (fun hw hno_w => valInterp_of_hasType hprog hw hno_prog hno_w) _)
 
 /-- `wp_of_hasType`, phrased with `ExprInterp`. -/
 theorem exprInterp_of_hasType (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
-    (ht : HasType prog [] e τ) :
+    (ht : HasType prog [] e τ)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+    (hno_e : e.hasNoMagic = Bool.true := by first | rfl | decide) :
     ⊢@{IProp GF} ExprInterp E prog τ e :=
-  wp_of_hasType hprog ht
+  wp_of_hasType hprog ht hno_prog hno_e
 
 end LogicalRelation
 
-end LeanDev.HLLC.Iris
-
-/-! ## 4. Big-Step Corollaries via Adequacy -/
-
-namespace LeanDev.HLLC
-
-open _root_.Iris _root_.Iris.Std _root_.Iris.BI LeanDev.HLLC.Iris
-
-/-- `wp_of_hasType` with a pure postcondition, in `IProp GF`. -/
-private theorem wp_of_hasType_iprop {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {E : CoPset} {prog : Prog} (hprog : ProgWellTyped prog)
-    {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) :
-    ⊢@{IProp GF} wp E prog e (fun r => iprop(⌜RtValHasType prog r τ⌝)) :=
-  (wp_of_hasType (E := E) hprog ht).trans
-    (wp_mono fun r => (rtValInterp_iff hprog τ r).mp.trans affinely_elim)
-
-/-- **Type safety w.r.t. `StepEval`** (corollary of `wp_of_hasType` + adequacy): at every fuel `n`,
-    a closed well-typed expression evaluates to a well-typed result. -/
-theorem type_safety {prog : Prog} (hprog : ProgWellTyped prog)
-    (n : Nat) {e : Expr} {τ : Ty} (ht : HasType prog [] e τ) :
-    ∃ res : Result, StepEval prog n e res ∧ ResultHasType prog res τ := by
-  have had := wp_adequacy fun [_] => wp_of_hasType_iprop (E := ⊤) hprog ht
-  obtain ⟨res, hres⟩ := had.1 n
-  refine ⟨res, hres, ?_⟩
-  cases res with
-  | div => exact .div τ
-  | panic => exact .panic τ
-  | val v => exact .val (had.2 hres (r := .val v) rfl)
-
-/-- **Type preservation for `StepEval`** (corollary of `wp_of_hasType` + adequacy). -/
-theorem stepEval_valHasType {prog : Prog} (hprog : ProgWellTyped prog)
-    {n : Nat} {e : Expr} {v : Val} {τ : Ty}
-    (ht : HasType prog [] e τ) (hev : StepEval prog n e (.val v)) :
-    ValHasType prog v τ :=
-  (wp_adequacy fun [_] => wp_of_hasType_iprop (E := ⊤) hprog ht).2 hev (r := .val v) rfl
-
-end LeanDev.HLLC
-
-namespace LeanDev.HLLC.Iris
-
-open LeanDev.LLBC (Var FunName Lit UnOp BinOp)
-open _root_.Iris _root_.Iris.Std _root_.Iris.Algebra _root_.Iris.BI _root_.Iris.ProofMode
-
-/-! ## 5. Closing Substitutions -/
+/-! ## 4. Closing Substitutions -/
 
 section ClosingSubst
 
@@ -526,6 +619,11 @@ def envDrop (y : Var) (γ : List (Var × Val)) : List (Var × Val) :=
 theorem envDrop_cons (y z : Var) (w : Val) (γ : List (Var × Val)) :
     envDrop y ((z, w) :: γ) = if y == z then envDrop y γ else (z, w) :: envDrop y γ := by
   by_cases h : y = z <;> simp [envDrop, h]
+
+theorem envDrop_mem {y : Var} {γ : List (Var × Val)} {p : Var × Val}
+    (hp : p ∈ envDrop y γ) : p ∈ γ := by
+  simp only [envDrop, List.mem_filter] at hp
+  exact hp.1
 
 @[simp] theorem substMany_nil (e : Expr) : e.substMany [] = e := rfl
 
@@ -617,6 +715,12 @@ theorem substMany_app (ef ea : Expr) (γ : List (Var × Val)) :
 
 theorem substMany_call (fn : FunName) (args : List Expr) (γ : List (Var × Val)) :
     (Expr.call fn args).substMany γ = .call fn (args.map (·.substMany γ)) := by
+  induction γ generalizing args with
+  | nil => simp
+  | cons p γ ih => obtain ⟨z, u⟩ := p; simp [Expr.subst, substList_eq_map, ih]
+
+theorem substMany_magic (op : MagicName) (τ : Ty) (args : List Expr) (γ : List (Var × Val)) :
+    (Expr.magic op τ args).substMany γ = .magic op τ (args.map (·.substMany γ)) := by
   induction γ generalizing args with
   | nil => simp
   | cons p γ ih => obtain ⟨z, u⟩ := p; simp [Expr.subst, substList_eq_map, ih]
@@ -788,6 +892,30 @@ theorem envInterp_envTyped (Γ : TyEnv) (γ : List (Var × Val)) :
       ipureintro
       exact ⟨hxy, hv, hΓ⟩
 
+/-- Semantically closing substitutions contain only magic-free values. -/
+theorem envInterp_hasNoMagic (Γ : TyEnv) (γ : List (Var × Val)) :
+    EnvInterp (GF := GF) E prog Γ γ ⊢ <affine> ⌜∀ p ∈ γ, p.2.hasNoMagic = true⌝ := by
+  induction Γ generalizing γ with
+  | nil =>
+    cases γ with
+    | nil => simp only [EnvInterp]; iintro -; ipureintro; intro p hp; cases hp
+    | cons _ _ => simp only [EnvInterp]; iintro %h; exact h.elim
+  | cons p Γ ih =>
+    obtain ⟨x, τ⟩ := p
+    cases γ with
+    | nil => simp only [EnvInterp]; iintro %h; exact h.elim
+    | cons q γ =>
+      obtain ⟨y, v⟩ := q
+      simp only [EnvInterp]
+      iintro ⟨_, Hv, HΓ⟩
+      ihave %hv := valInterp_hasNoMagic (E := E) τ v $$ Hv
+      ihave %hΓ := ih γ $$ HΓ
+      ipureintro
+      intro r hr
+      rcases List.mem_cons.mp hr with rfl | hmem
+      · exact hv
+      · exact hΓ r hmem
+
 /-- Looking up a variable in a semantically closing substitution. -/
 theorem envInterp_lookup {Γ : TyEnv} {x : Var} {τ : Ty} (hlook : TyEnv.lookup? Γ x = some τ)
     (γ : List (Var × Val)) :
@@ -881,7 +1009,8 @@ theorem compat_panic {Γ : TyEnv} {τ : Ty} : SemTyped (GF := GF) E prog Γ .pan
   exact drop_true.trans fupd_intro
 
 theorem compat_unop (hprog : ProgWellTyped prog) {Γ : TyEnv} {op : UnOp} {e : Expr}
-    {τ_in τ : Ty} (he : SemTyped (GF := GF) E prog Γ e τ_in) (hop : UnOpHasType op τ_in τ) :
+    {τ_in τ : Ty} (he : SemTyped (GF := GF) E prog Γ e τ_in) (hop : UnOpHasType op τ_in τ)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide) :
     SemTyped (GF := GF) E prog Γ (.unop op e) τ := by
   intro γ
   rw [substMany_unop, wp_unop]
@@ -891,11 +1020,12 @@ theorem compat_unop (hprog : ProgWellTyped prog) {Γ : TyEnv} {op : UnOp} {e : E
   obtain ⟨v', hev, hv'⟩ := UnOpHasType.eval_sound hop hv
   simp only [bindVal_val, hev]
   imodintro
-  iapply (valInterp_of_hasType hprog hv')
+  iapply (valInterp_of_hasType hprog hv' hno_prog (evalUnOp_hasNoMagic hev))
 
 theorem compat_binop (hprog : ProgWellTyped prog) {Γ : TyEnv} {op : BinOp} {e₀ e₁ : Expr}
     {τ₀ τ₁ τ : Ty} (he₀ : SemTyped (GF := GF) E prog Γ e₀ τ₀)
-    (he₁ : SemTyped (GF := GF) E prog Γ e₁ τ₁) (hop : BinOpHasType op τ₀ τ₁ τ) :
+    (he₁ : SemTyped (GF := GF) E prog Γ e₁ τ₁) (hop : BinOpHasType op τ₀ τ₁ τ)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide) :
     SemTyped (GF := GF) E prog Γ (.binop op e₀ e₁) τ := by
   intro γ
   rw [substMany_binop, wp_binop]
@@ -908,7 +1038,7 @@ theorem compat_binop (hprog : ProgWellTyped prog) {Γ : TyEnv} {op : BinOp} {e�
   obtain ⟨v', hev, hv'⟩ := BinOpHasType.eval_sound hop hv₀ hv₁
   simp only [bindVal_val, hev]
   imodintro
-  iapply (valInterp_of_hasType hprog hv')
+  iapply (valInterp_of_hasType hprog hv' hno_prog (evalBinOp_hasNoMagic hev))
 
 theorem compat_pair {Γ : TyEnv} {e₀ e₁ : Expr} {τ₀ τ₁ : Ty}
     (he₀ : SemTyped (GF := GF) E prog Γ e₀ τ₀) (he₁ : SemTyped (GF := GF) E prog Γ e₁ τ₁) :
@@ -1033,16 +1163,21 @@ theorem compat_letIn {Γ : TyEnv} {x : Var} {e₁ e₂ : Expr} {τ₁ τ₂ : Ty
 
 theorem compat_lam {Γ : TyEnv} {x : Var} {body : Expr} {τ_arg τ_ret : Ty}
     (hbody_ty : HasType prog ((x, τ_arg) :: Γ) body τ_ret)
-    (hbody : SemTyped (GF := GF) E prog ((x, τ_arg) :: Γ) body τ_ret) :
+    (hbody : SemTyped (GF := GF) E prog ((x, τ_arg) :: Γ) body τ_ret)
+    (hno_body : body.hasNoMagic = Bool.true := by first | rfl | decide) :
     SemTyped (GF := GF) E prog Γ (.lam x body) (.fn τ_arg τ_ret) := by
   intro γ
   rw [substMany_lam, wp_lam, RtValInterp_val, ValInterp_fn]
   iintro #HΓ
   ihave %hγ := envInterp_envTyped (E := E) Γ γ $$ HΓ
+  ihave %hγ_no := envInterp_hasNoMagic (E := E) Γ γ $$ HΓ
   imodintro
   iexists x, (body.substMany (envDrop x γ))
   isplitr []
-  · ipureintro; exact ⟨rfl, hasType_substMany_envDrop hbody_ty hγ⟩
+  · ipureintro
+    refine ⟨rfl, hasType_substMany_envDrop hbody_ty hγ, ?_⟩
+    rw [Expr.hasNoMagic_substMany _ _ fun p hp => hγ_no p (envDrop_mem hp)]
+    exact hno_body
   · iintro !> %va #Hva
     rw [subst_substMany_envDrop]
     iapply (envInterp_cons_intro.trans (hbody ((x, va) :: γ)))
@@ -1108,84 +1243,143 @@ theorem wpArgs_of_semTyped {Γ : TyEnv} {γ : List (Var × Val)} :
     ∀ {args : List Expr} {τs : List Ty}, SemTypedArgs GF E prog Γ args τs →
     ∀ {Φ : Post GF} {K : List Val → IProp GF},
       (EnvInterp E prog Γ γ ⊢ Φ .panic) →
-      (∀ vs, HLLC.List.Forall₂ (ValHasType prog) vs τs → EnvInterp E prog Γ γ ⊢ |={E}=> K vs) →
+      (∀ vs, HLLC.List.Forall₂ (ValHasType prog) vs τs → (∀ v ∈ vs, v.hasNoMagic = true) →
+        EnvInterp E prog Γ γ ⊢ |={E}=> K vs) →
       EnvInterp E prog Γ γ ⊢ wpArgs E prog (args.map (·.substMany γ)) Φ K
   | [], [], .nil, _, _, _, hK => by
-    rw [List.map_nil, wpArgs_nil]; exact hK [] .nil
+    rw [List.map_nil, wpArgs_nil]; exact hK [] .nil (fun _ h => by cases h)
   | _ :: _, _ :: _, .cons (τ := τ) he hes, _, K, hΦ, hK => by
     rw [List.map_cons, wpArgs_cons]
     refine wp_sem_bind (he γ) hΦ fun v => ?_
     simp only [bindVal_val]
     iintro ⟨#HΓ, Hv⟩
     ihave %hv := valInterp_hasType (E := E) τ v $$ Hv
-    iapply (wpArgs_of_semTyped hes hΦ fun vs hvs => hK (v :: vs) (.cons hv hvs))
+    ihave %hv_no := valInterp_hasNoMagic (E := E) τ v $$ Hv
+    iapply (wpArgs_of_semTyped hes hΦ fun vs hvs hvs_no => hK (v :: vs) (.cons hv hvs) fun w hw => by
+      rcases List.mem_cons.mp hw with rfl | hmem
+      · exact hv_no
+      · exact hvs_no w hmem)
     iexact HΓ
 
 /-- Calls: the arguments are evaluated semantically; the (possibly recursive) function body is
     handled by the coinductive type-safety theorem `wp_of_hasType`. -/
 theorem compat_call (hprog : ProgWellTyped prog) {Γ : TyEnv} {fn : FunName} {args : List Expr}
     {fd : FunDecl} (hfind : prog.findFun? fn = some fd)
-    (hargs : SemTypedArgs GF E prog Γ args (fd.params.map Prod.snd)) :
+    (hargs : SemTypedArgs GF E prog Γ args (fd.params.map Prod.snd))
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide) :
     SemTyped (GF := GF) E prog Γ (.call fn args) fd.retTy := by
   intro γ
   rw [substMany_call, wp_call]
-  refine wpArgs_of_semTyped hargs drop_true fun vs hvs => ?_
+  refine wpArgs_of_semTyped hargs drop_true fun vs hvs hvs_no => ?_
   have hlen : fd.params.length = vs.length := by
     have := hvs.length_eq; simp only [List.length_map] at this; omega
   simp only [hfind, hlen, ↓reduceIte, fupd_wp]
   have hwt : HasType prog (fd.params ++ []) fd.body fd.retTy := by
     rw [List.append_nil]; exact hprog fd (Prog.findFun?_mem hfind)
-  exact affine.trans (wp_of_hasType hprog (HasType.substMany hwt hvs))
+  have hfd_no := Prog.hasNoMagic_findFun? hno_prog hfind
+  exact affine.trans (wp_of_hasType hprog (HasType.substMany hwt hvs) hno_prog
+    (by rw [Expr.hasNoMagic_substMany_zip _ _ _ hvs_no]; exact hfd_no))
 
 /-! ## 8. The Fundamental Theorem of the Logical Relation -/
 
 mutual
-  /-- Syntactic typing implies semantic typing (`Γ ⊢ e : τ → Γ ⊨ e : τ`). -/
+  /-- Syntactic typing implies semantic typing (`Γ ⊢ e : τ → Γ ⊨ e : τ`) for magic-free
+      programs and expressions. -/
   theorem semTyped_of_hasType (hprog : ProgWellTyped prog) {Γ : TyEnv} {e : Expr} {τ : Ty}
-      (ht : HasType prog Γ e τ) : SemTyped (GF := GF) E prog Γ e τ := by
+      (ht : HasType prog Γ e τ)
+      (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+      (hno_e : e.hasNoMagic = Bool.true := by first | rfl | decide) :
+      SemTyped (GF := GF) E prog Γ e τ := by
     match ht with
-    | .val hv => exact compat_val (valInterp_of_hasType hprog hv)
+    | .val hv =>
+      simp only [Expr.hasNoMagic_val] at hno_e
+      exact compat_val (valInterp_of_hasType hprog hv hno_prog hno_e)
     | .var hlook => exact compat_var hlook
-    | .unop he hop => exact compat_unop hprog (semTyped_of_hasType hprog he) hop
+    | .unop he hop =>
+      simp only [Expr.hasNoMagic_unop] at hno_e
+      exact compat_unop hprog (semTyped_of_hasType hprog he hno_prog hno_e) hop hno_prog
     | .binop he₀ he₁ hop =>
-      exact compat_binop hprog (semTyped_of_hasType hprog he₀) (semTyped_of_hasType hprog he₁) hop
-    | .pair he₀ he₁ => exact compat_pair (semTyped_of_hasType hprog he₀) (semTyped_of_hasType hprog he₁)
-    | .fst he => exact compat_fst (semTyped_of_hasType hprog he)
-    | .snd he => exact compat_snd (semTyped_of_hasType hprog he)
-    | .inl he => exact compat_inl (semTyped_of_hasType hprog he)
-    | .inr he => exact compat_inr (semTyped_of_hasType hprog he)
+      simp only [Expr.hasNoMagic_binop, Bool.and_eq_true] at hno_e
+      exact compat_binop hprog (semTyped_of_hasType hprog he₀ hno_prog hno_e.1)
+        (semTyped_of_hasType hprog he₁ hno_prog hno_e.2) hop hno_prog
+    | .pair he₀ he₁ =>
+      simp only [Expr.hasNoMagic_pair, Bool.and_eq_true] at hno_e
+      exact compat_pair (semTyped_of_hasType hprog he₀ hno_prog hno_e.1)
+        (semTyped_of_hasType hprog he₁ hno_prog hno_e.2)
+    | .fst he =>
+      simp only [Expr.hasNoMagic_fst] at hno_e
+      exact compat_fst (semTyped_of_hasType hprog he hno_prog hno_e)
+    | .snd he =>
+      simp only [Expr.hasNoMagic_snd] at hno_e
+      exact compat_snd (semTyped_of_hasType hprog he hno_prog hno_e)
+    | .inl he =>
+      simp only [Expr.hasNoMagic_inl] at hno_e
+      exact compat_inl (semTyped_of_hasType hprog he hno_prog hno_e)
+    | .inr he =>
+      simp only [Expr.hasNoMagic_inr] at hno_e
+      exact compat_inr (semTyped_of_hasType hprog he hno_prog hno_e)
     | .matchSum he he₀ he₁ =>
-      exact compat_matchSum (semTyped_of_hasType hprog he) (semTyped_of_hasType hprog he₀)
-        (semTyped_of_hasType hprog he₁)
+      simp only [Expr.hasNoMagic_matchSum, Bool.and_eq_true] at hno_e
+      exact compat_matchSum (semTyped_of_hasType hprog he hno_prog hno_e.1.1)
+        (semTyped_of_hasType hprog he₀ hno_prog hno_e.1.2)
+        (semTyped_of_hasType hprog he₁ hno_prog hno_e.2)
     | .ite hc ht' he' =>
-      exact compat_ite (semTyped_of_hasType hprog hc) (semTyped_of_hasType hprog ht')
-        (semTyped_of_hasType hprog he')
-    | .letIn he₁ he₂ => exact compat_letIn (semTyped_of_hasType hprog he₁) (semTyped_of_hasType hprog he₂)
-    | .lam hbody => exact compat_lam hbody (semTyped_of_hasType hprog hbody)
-    | .app hef hea => exact compat_app (semTyped_of_hasType hprog hef) (semTyped_of_hasType hprog hea)
-    | .call hfind hargs => exact compat_call hprog hfind (semTypedArgs_of_argsHaveType hprog hargs)
+      simp only [Expr.hasNoMagic_ite, Bool.and_eq_true] at hno_e
+      exact compat_ite (semTyped_of_hasType hprog hc hno_prog hno_e.1.1)
+        (semTyped_of_hasType hprog ht' hno_prog hno_e.1.2)
+        (semTyped_of_hasType hprog he' hno_prog hno_e.2)
+    | .letIn he₁ he₂ =>
+      simp only [Expr.hasNoMagic_letIn, Bool.and_eq_true] at hno_e
+      exact compat_letIn (semTyped_of_hasType hprog he₁ hno_prog hno_e.1)
+        (semTyped_of_hasType hprog he₂ hno_prog hno_e.2)
+    | .lam hbody =>
+      simp only [Expr.hasNoMagic_lam] at hno_e
+      exact compat_lam hbody (semTyped_of_hasType hprog hbody hno_prog hno_e) hno_e
+    | .app hef hea =>
+      simp only [Expr.hasNoMagic_app, Bool.and_eq_true] at hno_e
+      exact compat_app (semTyped_of_hasType hprog hef hno_prog hno_e.1)
+        (semTyped_of_hasType hprog hea hno_prog hno_e.2)
+    | .call hfind hargs =>
+      simp only [Expr.hasNoMagic_call] at hno_e
+      exact compat_call hprog hfind
+        (semTypedArgs_of_argsHaveType hprog hargs hno_prog hno_e) hno_prog
+    | .magic _ =>
+      simp only [Expr.hasNoMagic_magic] at hno_e
+      cases hno_e
     | .loop hinit hbody =>
-      exact compat_loop (semTyped_of_hasType hprog hinit) (semTyped_of_hasType hprog hbody)
+      simp only [Expr.hasNoMagic_loop, Bool.and_eq_true] at hno_e
+      exact compat_loop (semTyped_of_hasType hprog hinit hno_prog hno_e.1)
+        (semTyped_of_hasType hprog hbody hno_prog hno_e.2)
     | .panic => exact compat_panic
 
   theorem semTypedArgs_of_argsHaveType (hprog : ProgWellTyped prog) {Γ : TyEnv} {es : List Expr}
-      {τs : List Ty} (hes : ArgsHaveType prog Γ es τs) : SemTypedArgs GF E prog Γ es τs := by
+      {τs : List Ty} (hes : ArgsHaveType prog Γ es τs)
+      (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+      (hno_es : Expr.hasNoMagicList es = Bool.true := by first | rfl | decide) :
+      SemTypedArgs GF E prog Γ es τs := by
     match hes with
     | .nil => exact .nil
-    | .cons he hes => exact .cons (semTyped_of_hasType hprog he) (semTypedArgs_of_argsHaveType hprog hes)
+    | .cons he hes =>
+      simp only [Expr.hasNoMagicList_cons, Bool.and_eq_true] at hno_es
+      exact .cons (semTyped_of_hasType hprog he hno_prog hno_es.1)
+        (semTypedArgs_of_argsHaveType hprog hes hno_prog hno_es.2)
 end
 
 /-- **Fundamental Theorem of the Logical Relation (open terms)**. -/
 theorem hasType_fundamental (hprog : ProgWellTyped prog) {Γ : TyEnv} {e : Expr} {τ : Ty}
-    (ht : HasType prog Γ e τ) (γ : List (Var × Val)) :
+    (ht : HasType prog Γ e τ) (γ : List (Var × Val))
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+    (hno_e : e.hasNoMagic = Bool.true := by first | rfl | decide) :
     EnvInterp E prog Γ γ ⊢@{IProp GF} wp E prog (e.substMany γ) (RtValInterp E prog τ) :=
-  semTyped_of_hasType hprog ht γ
+  semTyped_of_hasType hprog ht hno_prog hno_e γ
 
 /-- **Fundamental Theorem of the Logical Relation (closed terms)**. -/
 theorem hasType_fundamental_closed (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
-    (ht : HasType prog [] e τ) :
+    (ht : HasType prog [] e τ)
+    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
+    (hno_e : e.hasNoMagic = Bool.true := by first | rfl | decide) :
     ⊢@{IProp GF} wp E prog e (RtValInterp E prog τ) :=
-  hasType_fundamental hprog ht []
+  hasType_fundamental hprog ht [] hno_prog hno_e
 
 end SemanticTyping
 

@@ -115,24 +115,8 @@ theorem isPrefixOf_iff_append {vh₁ vh₂ : ValHole} :
 theorem update_append_inv {v v' u w : Val} {vh₁ : ValHole}
     (hlook : v.lookup vh₁ = some u) (vh₂ : ValHole)
     (hupd : v.update (vh₁.append vh₂) w = some v') :
-    ∃ u', u.update vh₂ w = some u' ∧ v.update vh₁ u' = some v' := by
-  let id₀ : Ident := .unnamed 0
-  let Ω₀ : State := State.empty.set id₀ v
-  let Ω' : State := State.empty.set id₀ v'
-  have hlook₀ : Ω₀.lookup (.id id₀) = some v := by simp [Ω₀, State.lookup]
-  have hlook_h₁ : Ω₀.lookup ((Hole.id id₀).append vh₁) = some u := by
-    rw [State.lookup_append hlook₀ vh₁, hlook]
-  have hupd_s : Ω₀.update (((Hole.id id₀).append vh₁).append vh₂) w = some Ω' := by
-    rw [Hole.append_assoc, State.update_append hlook₀ (vh₁.append vh₂) hupd]
-    simp [Ω₀, Ω', State.update, State.set_set_self]
-  obtain ⟨u', hu', hupd_h₁⟩ := State.update_append_inv hlook_h₁ vh₂ hupd_s
-  obtain ⟨v'', hv'', hset⟩ := State.update_append_inv hlook₀ vh₁ hupd_h₁
-  have heq : v'' = v' := by
-    simp only [State.update, Option.some.injEq] at hset
-    have h_app := congrArg (fun Ω : State => Ω id₀) hset
-    simpa [Ω', State.set_self] using h_app
-  subst heq
-  exact ⟨u', hu', hv''⟩
+    ∃ u', u.update vh₂ w = some u' ∧ v.update vh₁ u' = some v' :=
+  Val.update_append_inv hlook vh₂ hupd
 
 theorem lookup_fstSizeOpt_borrowMutLoanOpt_of_not_isPrefixOf
     {v v' u₁ w₁ : Val} {vh₁ vh : ValHole}
@@ -149,12 +133,8 @@ theorem lookup_fstSizeOpt_borrowMutLoanOpt_of_not_isPrefixOf
     | step vh_sub δ =>
       cases hlook_vh : v.lookup vh with
       | none =>
-        have hlook_app := State.lookup_append_none
-          (Ω := State.empty.set (.unnamed 0) v) (h := (Hole.id (.unnamed 0)).append vh)
-        have hlook₀ : (State.empty.set (.unnamed 0) v).lookup (.id (.unnamed 0)) = some v := by
-          simp [State.lookup]
-        have hnone := hlook_app (by rw [State.lookup_append hlook₀, hlook_vh]) (.step vh_sub δ)
-        rw [Hole.append_assoc, State.lookup_append hlook₀, hlook] at hnone
+        have hnone := Val.lookup_append_none hlook_vh (.step vh_sub δ)
+        rw [hlook] at hnone
         cases hnone
       | some u =>
         have hlook_sub : u.lookup (.step vh_sub δ) = some u₁ := by

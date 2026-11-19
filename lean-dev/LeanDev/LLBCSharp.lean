@@ -7,7 +7,6 @@ import LeanDev.LLBCSharp.Basic.RefinementBase
 import LeanDev.LLBCSharp.Basic.Refinement
 import LeanDev.LLBCSharp.Basic.SemanticsBase
 import LeanDev.LLBCSharp.Basic.Semantics
-import LeanDev.LLBCSharp.Basic.Simulation
 import LeanDev.LLBCSharp.StateWF.CountingBase
 import LeanDev.LLBCSharp.StateWF.Counting
 import LeanDev.LLBCSharp.StateWF.BasicBase
@@ -20,7 +19,6 @@ import LeanDev.LLBCSharp.StateWF.Refinement
 import LeanDev.LLBCSharp.StateWF.SemanticsBase
 import LeanDev.LLBCSharp.StateWF.SemanticsLoanShr
 import LeanDev.LLBCSharp.Join.MarkedState
-import LeanDev.LLBCSharp.HLLC.SimulationHLLCCont
 import LeanDev.LLBCSharp.HLLC.TypingHLLC
 import LeanDev.LLBCSharp.IrisWP.HLLCHelpers
 import LeanDev.LLBCSharp.IrisWP.HLLCEvalRules
@@ -49,3 +47,4 @@ import LeanDev.LLBCSharp.IrisWP.StateRelReborrowBorrow
 import LeanDev.LLBCSharp.IrisWP.StateRelComplete
 import LeanDev.LLBCSharp.IrisWP.StmtSound
 import LeanDev.LLBCSharp.IrisWP.FnSound
+import LeanDev.LLBCSharp.Extern

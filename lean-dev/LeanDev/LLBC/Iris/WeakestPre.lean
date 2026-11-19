@@ -4539,4 +4539,257 @@ theorem llbc_twp_adequacy_prog (prog : LLBC.Prog) (e : PL.Iris.Expr) (φ : PL.Ir
 
 end Adequacy
 
+/-! ## Section 7: `PL`-Level Program Ownership, Mutual Verification, and Adequacy -/
+
+section PLProgSpecs
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [LLBCGS hlc GF]
+variable {s : Stuckness} {E : CoPset} {Φ : PL.Iris.RtVal → IProp GF}
+
+/-- **Persistent `PL` program function-table ownership** `ownPLProg plProg`:
+    owns persistent `fd.name ↦fn fd` points-tos for every function declaration `fd` in `plProg`. -/
+def ownPLProg (plProg : PL.Prog) : IProp GF :=
+  [∗list] fd ∈ plProg, (fd.name ↦fn fd)
+
+instance instTimelessOwnPLProg (plProg : PL.Prog) :
+    BI.Timeless (PROP := IProp GF) (ownPLProg plProg) := by
+  unfold ownPLProg; infer_instance
+
+instance instPersistentOwnPLProg (plProg : PL.Prog) :
+    BI.Persistent (PROP := IProp GF) (ownPLProg plProg) := by
+  unfold ownPLProg; infer_instance
+
+theorem ownPLProg_nil :
+    (ownPLProg ([] : PL.Prog) : IProp GF) ⊣⊢ emp := by
+  unfold ownPLProg
+  exact BI.BigSepL.bigSepL_nil (Φ := fun _ (fd : PL.FunDecl) => (fd.name ↦fn fd))
+
+theorem ownPLProg_cons (fd : PL.FunDecl) (rest : PL.Prog) :
+    (ownPLProg (fd :: rest) : IProp GF) ⊣⊢ (fd.name ↦fn fd) ∗ ownPLProg rest := by
+  unfold ownPLProg
+  exact BI.BigSepL.bigSepL_cons (Φ := fun _ (fd : PL.FunDecl) => (fd.name ↦fn fd))
+
+theorem ownPLProg_append (p₁ p₂ : PL.Prog) :
+    (ownPLProg (p₁ ++ p₂) : IProp GF) ⊣⊢ ownPLProg p₁ ∗ ownPLProg p₂ := by
+  unfold ownPLProg
+  exact BI.BigSepL.bigSepL_append (Φ := fun _ (fd : PL.FunDecl) => (fd.name ↦fn fd))
+
+/-- Look up any function `plProg.findFun? fn = some plFd` inside `ownPLProg plProg`
+    to obtain `fn ↦fn plFd`. -/
+theorem ownPLProg_lookup {plProg : PL.Prog} {fn : FunName} {plFd : PL.FunDecl}
+    (hfind : plProg.findFun? fn = some plFd) :
+    ownPLProg plProg ⊢@{IProp GF} (fn ↦fn plFd) := by
+  induction plProg with
+  | nil => simp [PL.Prog.findFun?] at hfind
+  | cons d ds ih =>
+    simp only [PL.Prog.findFun?, List.find?_cons] at hfind
+    cases hd : d.name == fn with
+    | true =>
+      rw [hd] at hfind
+      injection hfind with hdeq
+      subst hdeq
+      have hname : d.name = fn := beq_iff_eq.mp hd
+      rw [← hname]
+      iintro H
+      icases (ownPLProg_cons d ds).1 $$ H with ⟨Hfn, _⟩
+      iexact Hfn
+    | false =>
+      rw [hd] at hfind
+      iintro H
+      icases (ownPLProg_cons d ds).1 $$ H with ⟨_, Hrest⟩
+      iapply ih hfind $$ Hrest
+
+/-- Unconditional entailment from `ownPLProg (PL.compileProg prog)` to `ownLLBCProg prog`. -/
+theorem ownPLProg_compileProg_to_llbc (prog : LLBC.Prog) :
+    ownPLProg (PL.compileProg prog) ⊢@{IProp GF} ownLLBCProg prog := by
+  unfold ownLLBCProg
+  iintro #Hprog
+  iapply BigSepM.bigSepM_forall.2
+  iintro %f %plFd %hget
+  rw [PL.Iris.Prog.get?_toFnEnv] at hget
+  iapply (ownPLProg_lookup hget) $$ Hprog
+
+private theorem plProg_findFun?_of_mem_of_nodup {plProg : PL.Prog}
+    (hnodup : (plProg.map PL.FunDecl.name).Nodup) {plFd : PL.FunDecl} (hmem : plFd ∈ plProg) :
+    plProg.findFun? plFd.name = some plFd := by
+  induction plProg with
+  | nil => simp at hmem
+  | cons d ds ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnodup
+    rcases hnodup with ⟨hnotmem, hnodup_ds⟩
+    rcases List.mem_cons.mp hmem with rfl | hmem_ds
+    · simp [PL.Prog.findFun?]
+    · have hne : d.name ≠ plFd.name := fun heq => hnotmem (heq ▸ List.mem_map_of_mem hmem_ds)
+      simp only [PL.Prog.findFun?, List.find?_cons, beq_false_of_ne hne]
+      exact ih hnodup_ds hmem_ds
+
+private theorem ownPLProg_of_fnEnvMap_aux {fns : PL.Iris.FnEnv} {plProg : PL.Prog}
+    (hsub : ∀ plFd ∈ plProg,
+      Iris.Std.PartialMap.get? (M := PL.Iris.FnEnvF) fns plFd.name = some plFd) :
+    ([∗map] f ↦ fd ∈ fns, (f ↦fn fd)) ⊢@{IProp GF} ownPLProg plProg := by
+  induction plProg with
+  | nil =>
+    iintro _
+    iapply ownPLProg_nil.2
+    itrivial
+  | cons plFd rest ih =>
+    iintro #Hmap
+    have hget := hsub plFd (List.mem_cons_self ..)
+    ihave #Hfd := BigSepM.bigSepM_lookup (M := PL.Iris.FnEnvF) hget $$ Hmap
+    ihave #Hrest := ih (fun d hd => hsub d (List.mem_cons_of_mem _ hd)) $$ Hmap
+    iapply (ownPLProg_cons plFd rest).2
+    iframe Hfd Hrest
+
+private theorem ownPLProg_of_fnEnvMap {plProg : PL.Prog}
+    (hnodup : (plProg.map PL.FunDecl.name).Nodup) :
+    ([∗map] f ↦ fd ∈ PL.Iris.Prog.toFnEnv plProg, (f ↦fn fd)) ⊢@{IProp GF} ownPLProg plProg := by
+  refine ownPLProg_of_fnEnvMap_aux fun plFd hmem => ?_
+  rw [PL.Iris.Prog.get?_toFnEnv]
+  exact plProg_findFun?_of_mem_of_nodup hnodup hmem
+
+/-- Equivalence between `ownPLProg (PL.compileProg prog)` and `ownLLBCProg prog`
+    when `prog`'s function names are duplicate-free. -/
+theorem ownPLProg_compileProg {prog : LLBC.Prog}
+    (hnodup : (prog.map FunDecl.name).Nodup) :
+    ownPLProg (PL.compileProg prog) ⊣⊢@{IProp GF} ownLLBCProg prog := by
+  refine ⟨ownPLProg_compileProg_to_llbc prog, ?_⟩
+  have hnodup_pl : ((PL.compileProg prog).map PL.FunDecl.name).Nodup := by
+    simpa [PL.compileProg, List.map_map, Function.comp_def, PL.compileFunDecl] using hnodup
+  exact ownPLProg_of_fnEnvMap hnodup_pl
+
+/-- General `PL`-level function call invocation (`WP`): given `fnName ↦fn plFd`, allocates the call frame,
+    steps `.call fnName (valExprs argVals)` to `.callWrap`, and provides the `calleeEnv`
+    characterization via `PL.lookupVarBlock`. -/
+theorem wp_pl_call_invoke {fnName : FunName} {plFd : PL.FunDecl} {argVals : List PL.PLVal}
+    (hlen : plFd.params.length = argVals.length)
+    (hnodup : (plFd.params ++ plFd.retVar :: plFd.locals.map Prod.fst).Nodup) :
+    (fnName ↦fn plFd) -∗
+    ▷ (∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
+      ⌜paramBlocks.length = argVals.length ∧
+        localBlocks'.length = plFd.locals.length ∧
+        (∀ x, calleeEnv x =
+          PL.lookupVarBlock
+            (plFd.params.zip paramBlocks ++
+              (plFd.retVar, retBlock) ::
+                (plFd.locals.map Prod.fst).zip localBlocks') x)⌝ -∗
+      (retBlock ↦sz plFd.retSz) -∗
+      (⟨retBlock, 0⟩ ↦slice (List.replicate plFd.retSz .bot)) -∗
+      PL.Iris.ownBlocks (paramBlocks.zip argVals ++
+        localBlocks'.zip (plFd.locals.map (fun p => List.replicate p.2 .bot))) -∗
+      WP (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock plFd.retSz
+          (PL.Iris.toRuntimeStmt calleeEnv plFd.body)) @ s; E {{ Φ }}) -∗
+    WP (PL.Iris.Expr.call fnName (PL.Iris.EctxItem.valExprs argVals)) @ s; E {{ Φ }} := by
+  iintro Hfn Hcont
+  iapply wp_lift_step rfl
+  iintro %σ₁ %ns %obs %obs' %nt Hσ
+  icases PL.Iris.plStateInterp_fn_lookup $$ Hσ Hfn with %hfd
+  obtain ⟨calleeEnv, heap', localBlocks, retBlock, hinit⟩ :=
+    PL.Iris.initCallFrame_isSome_of_nodup σ₁.heap plFd argVals hlen hnodup
+  have Hred : BaseStep.Reducible (PL.Iris.Expr.call fnName (PL.Iris.EctxItem.valExprs argVals), σ₁) :=
+    ⟨[], .callWrap localBlocks retBlock plFd.retSz
+      (PL.Iris.toRuntimeStmt calleeEnv plFd.body),
+      { σ₁ with heap := heap' }, [], .callS rfl hfd hinit⟩
+  iapply fupd_mask_intro Std.LawfulSet.empty_subset
+  iintro Hclose
+  isplit
+  · ipureintro
+    cases s with
+    | NotStuck => exact EctxLanguage.primStep_reducible_of_baseStep_reducible Hred
+    | MaybeStuck => trivial
+  iintro !> %e₂ %σ₂ %efs %hprim _
+  have hstep := EctxLanguage.baseStep_of_primStep_of_baseStep_reducible Hred hprim
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := (PL.Iris.HeadStep.callS rfl hfd hinit).deterministic hstep
+  imod Hclose with -
+  imod PL.Iris.plStateInterp_initCallFrame hinit $$ Hσ
+    with ⟨%paramBlocks, %localBlocks', %hinfo, Hσ', Hret_sz, Hret_sl, Hbvs⟩
+  rcases hinfo with ⟨rfl, hlen_p, hlen_l⟩
+  have henv := initCallFrame_calleeEnv hinit hlen_p
+  imodintro
+  simp only [List.length_nil, Nat.add_zero, Algebra.BigOpL.bigOpL_nil]
+  iframe Hσ'
+  iapply sep_emp.mpr
+  iapply Hcont $$ %calleeEnv %paramBlocks %localBlocks' %retBlock
+    %(⟨hlen_p, hlen_l, henv⟩) Hret_sz Hret_sl Hbvs
+
+/-- **`PL`-Level Mutual Function Verification (`wp_pl_prog_specs`)**:
+    verifies an arbitrary family of (possibly mutually recursive) function specifications `i : ι`
+    in an arbitrary `plProg : PL.Prog` simultaneously via Löb induction. -/
+theorem wp_pl_prog_specs {plProg : PL.Prog} {s : Stuckness} {E : CoPset} {ι : Type}
+    {fnOf : ι → FunName} {argsOf : ι → List PL.PLVal}
+    {Pre : ι → IProp GF} {Post : ι → PL.Iris.RtVal → IProp GF}
+    (Hspecs : ∀ i : ι, ∃ plFd : PL.FunDecl,
+      plProg.findFun? (fnOf i) = some plFd ∧
+      plFd.params.length = (argsOf i).length ∧
+      (plFd.params ++ plFd.retVar :: plFd.locals.map Prod.fst).Nodup ∧
+      (⊢@{IProp GF}
+        LLBCInv -∗
+        ownPLProg plProg -∗
+        □ AllFnSpecs s E fnOf argsOf Pre Post -∗
+        Pre i -∗
+        ∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
+          ⌜paramBlocks.length = (argsOf i).length ∧
+            localBlocks'.length = plFd.locals.length ∧
+            (∀ x, calleeEnv x =
+              PL.lookupVarBlock
+                (plFd.params.zip paramBlocks ++
+                  (plFd.retVar, retBlock) ::
+                    (plFd.locals.map Prod.fst).zip localBlocks') x)⌝ -∗
+          (retBlock ↦sz plFd.retSz) -∗
+          (⟨retBlock, 0⟩ ↦slice (List.replicate plFd.retSz .bot)) -∗
+          PL.Iris.ownBlocks (paramBlocks.zip (argsOf i) ++
+            localBlocks'.zip (plFd.locals.map (fun p => List.replicate p.2 .bot))) -∗
+          WP (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock plFd.retSz
+              (PL.Iris.toRuntimeStmt calleeEnv plFd.body)) @ s; E {{ Post i }})) :
+    ⊢@{IProp GF} LLBCInv -∗ ownPLProg plProg -∗ □ AllFnSpecs s E fnOf argsOf Pre Post := by
+  iintro #Hinv #Hprog
+  iloeb as IH
+  iintro !>
+  unfold AllFnSpecs
+  iintro %i Hpre
+  obtain ⟨plFd, hfind, hlen, hnodup, hbody⟩ := Hspecs i
+  unfold AllFnSpecs at hbody
+  ihave #Hfn := ownPLProg_lookup hfind $$ Hprog
+  iapply (wp_pl_call_invoke hlen hnodup) $$ Hfn
+  iintro !> %calleeEnv %paramBlocks %localBlocks' %retBlock %hframe Hret_sz Hret_sl Hbvs
+  iapply hbody $$ Hinv Hprog IH Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
+    [//] Hret_sz Hret_sl Hbvs
+
+end PLProgSpecs
+
+section PLProgAdequacy
+
+/-- **Partial Adequacy for an arbitrary `PL.Prog`** (`WP`):
+    given `(plProg.map PL.FunDecl.name).Nodup` and `LLBCInv -∗ ownPLProg plProg -∗ WP e {{ v, ⌜φ v⌝ }}`,
+    concludes `.NotStuck` adequacy of `e` in `{ fns := PL.Iris.Prog.toFnEnv plProg, heap := ∅ }`. -/
+theorem llbc_adequacy_plProg (plProg : PL.Prog)
+    (hnodup : (plProg.map PL.FunDecl.name).Nodup)
+    (e : PL.Iris.Expr) (φ : PL.Iris.RtVal → Prop)
+    (Hwp : ∀ [LLBCGS .hasLC LLBCS],
+      ⊢@{IProp LLBCS} LLBCInv -∗ ownPLProg plProg -∗ WP e {{ v, ⌜φ v⌝ }}) :
+    adequate .NotStuck e
+      { fns := PL.Iris.Prog.toFnEnv plProg, heap := (∅ : PL.Mem) }
+      (fun v _ => φ v) := by
+  refine llbc_adequacy (PL.Iris.Prog.toFnEnv plProg) e φ (fun [LLBCGS .hasLC LLBCS] => ?_)
+  iintro #Hinv #Hfns
+  ihave #Hprog := ownPLProg_of_fnEnvMap hnodup $$ Hfns
+  iapply Hwp $$ Hinv Hprog
+
+/-- **Single-thread `Steps` adequacy for an arbitrary `PL.Prog`** (`WP`). -/
+theorem llbc_adequacy_plProg_steps (plProg : PL.Prog)
+    (hnodup : (plProg.map PL.FunDecl.name).Nodup)
+    (e : PL.Iris.Expr) (φ : PL.Iris.RtVal → Prop)
+    (Hwp : ∀ [LLBCGS .hasLC LLBCS],
+      ⊢@{IProp LLBCS} LLBCInv -∗ ownPLProg plProg -∗ WP e {{ v, ⌜φ v⌝ }})
+    {k : Nat} {e' : PL.Iris.Expr} {σ' : PL.Iris.RtState}
+    (hsteps : PL.Iris.Steps k e
+      { fns := PL.Iris.Prog.toFnEnv plProg, heap := (∅ : PL.Mem) } e' σ') :
+    (∀ v, e' = .val v → φ v) ∧
+    ((∃ v, e' = .val v) ∨ ∃ e'' σ'', PL.Iris.Step e' σ' e'' σ'') := by
+  refine llbc_adequacy_steps (PL.Iris.Prog.toFnEnv plProg) e φ (fun [LLBCGS .hasLC LLBCS] => ?_) hsteps
+  iintro #Hinv #Hfns
+  ihave #Hprog := ownPLProg_of_fnEnvMap hnodup $$ Hfns
+  iapply Hwp $$ Hinv Hprog
+
+end PLProgAdequacy
+
 end LeanDev.LLBC.Iris

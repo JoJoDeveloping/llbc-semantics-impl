@@ -3,8 +3,10 @@
   (`LeanDev/HLLC/Iris/Tactics.lean`).
 
   All tactics are `scoped` in `LeanDev.HLLC.Iris` and act on goals of the form
-  `⊢ wp E prog e Φ`, `P ⊢ wp E prog e Φ`, or an Iris proof-mode goal `Δ ⊢ wp E prog e Φ`
-  (also via the notations `HLLC_WP[prog] e {{ r, Q }}` and `HLLC_WP[prog] e @ E {{ r, Q }}`):
+  `⊢ wp E prog e Φ`, `P ⊢ wp E prog e Φ`, `… ⊢ wpWith MSpecs E prog e Φ`, or an Iris proof-mode
+  goal `Δ ⊢ wpWith MSpecs E prog e Φ` (also via the notations `HLLC_WP[prog] e {{ r, Q }}`,
+  `HLLC_WP[prog] e @ E {{ r, Q }}`, `HLLC_WP[prog; MSpecs] e {{ r, Q }}`, and
+  `HLLC_WP[prog; MSpecs] e @ E {{ r, Q }}`):
 
   - `wp_val`        : `wp E prog (.val v) Φ` ↦ `|={E}=> Φ (.val v)` (collapsing directly to
                       `wp E prog e' Φ'` via `fupd_wp` when exiting `wp_bind`; also `.lam` / `.panic`)
@@ -91,20 +93,21 @@ partial def deepReduce (e : LExpr) : MetaM LExpr := do
 
 /-! ## 2. Goal Recognition -/
 
-/-- A recognised weakest-precondition goal `… ⊢ wp E prog e Φ` (arity 7:
-    `hlc`, `GF`, `instInv`, `E`, `prog`, `e`, `Φ`). -/
+/-- A recognised weakest-precondition goal `… ⊢ wpWith MSpecs E prog e Φ` (arity 8:
+    `hlc`, `GF`, `instInv`, `MSpecs`, `E`, `prog`, `e`, `Φ`). -/
 structure WpGoal where
   /-- The goal metavariable. -/
   mvar : MVarId
   /-- The wrapper around the conclusion (`Entails' PROP bi Δ`, `Entails PROP inst Δ`, or
       `EmpValid PROP inst`), as a function of the conclusion. -/
   wrap : LExpr → LExpr
-  /-- Universe levels of `wp`. -/
+  /-- Universe levels of `wpWith`. -/
   lvls : List Level
   hlc : LExpr
   GF : LExpr
   /-- The `InvGS_gen hlc GF` instance. -/
   instInv : LExpr
+  MSpecs : LExpr
   E : LExpr
   prog : LExpr
   e : LExpr
@@ -125,23 +128,24 @@ def getConclusion? (target : LExpr) : Option ((LExpr → LExpr) × LExpr) :=
     some (fun G => mkApp t.appFn! G, t.appArg!)
   else none
 
-/-- Parse the main goal as a `WpGoal` (`… ⊢ wp E prog e Φ`). -/
+/-- Parse the main goal as a `WpGoal` (`… ⊢ wpWith MSpecs E prog e Φ` or `… ⊢ wp E prog e Φ`). -/
 def getWpGoal (tacName : String) : TacticM WpGoal := do
   let g ← getMainGoal
   g.withContext do
     let target ← instantiateMVars (← g.getType)
     let some (wrap, concl) := getConclusion? target
-      | throwError "{tacName}: the goal is not an entailment `… ⊢ wp E prog e Φ`:{indentExpr target}"
+      | throwError "{tacName}: the goal is not an entailment `… ⊢ wpWith MSpecs E prog e Φ`:{indentExpr target}"
     let concl := concl.consumeMData
-    let conclW ← if concl.isAppOfArity ``wp 7 then pure concl else whnfR concl
-    unless conclW.isAppOfArity ``wp 7 do
-      throwError "{tacName}: the conclusion is not a weakest precondition `wp E prog e Φ`:{indentExpr concl}"
+    let conclW ← if concl.isAppOfArity ``wpWith 8 then pure concl else whnfR concl
+    unless conclW.isAppOfArity ``wpWith 8 do
+      throwError "{tacName}: the conclusion is not a weakest precondition `wpWith MSpecs E prog e Φ`:{indentExpr concl}"
     let .const _ lvls := conclW.getAppFn
-      | throwError "{tacName}: unexpected head in `wp`"
+      | throwError "{tacName}: unexpected head in `wpWith`"
     let args := conclW.getAppArgs
     return { mvar := g, wrap, lvls,
              hlc := args[0]!, GF := args[1]!, instInv := args[2]!,
-             E := args[3]!, prog := args[4]!, e := args[5]!, Φ := args[6]!, concl }
+             MSpecs := args[3]!, E := args[4]!, prog := args[5]!, e := args[6]!, Φ := args[7]!,
+             concl }
 
 /-- Replace the conclusion `oldConcl` of the goal by `newConcl` using `h : oldConcl = newConcl`
     (preserving the Iris proof-mode wrapper), returning the new goal. -/
@@ -156,21 +160,22 @@ def WpGoal.replaceConcl (wg : WpGoal) (newConcl : LExpr) (h : LExpr) : MetaM MVa
     let eqPf ← mkExpectedTypeHint eqPf (← mkEq target (mkApp wrapFn newConcl))
     wg.mvar.replaceTargetEq (mkApp wrapFn newConcl) eqPf
 
-/-- Build `wp wg.E wg.prog e Φ` with the same `hlc`, `GF`, `instInv`, `E`, `prog`. -/
+/-- Build `wpWith wg.MSpecs wg.E wg.prog e Φ` with the same `hlc`, `GF`, `instInv`, `MSpecs`, `E`, `prog`. -/
 def WpGoal.mkWp (wg : WpGoal) (e : LExpr) (Φ : LExpr := wg.Φ) : LExpr :=
-  mkAppN (mkConst ``wp wg.lvls) #[wg.hlc, wg.GF, wg.instInv, wg.E, wg.prog, e, Φ]
+  mkAppN (mkConst ``wpWith wg.lvls) #[wg.hlc, wg.GF, wg.instInv, wg.MSpecs, wg.E, wg.prog, e, Φ]
 
-/-- Apply a `wp_*` lemma whose first five parameters are
-    `{hlc} {GF} [InvGS_gen hlc GF] {E} {prog}` to the remaining arguments. -/
+/-- Apply a `wpWith_*` lemma whose first six parameters are
+    `{hlc} {GF} [InvGS_gen hlc GF] {MSpecs} {E} {prog}` to the remaining arguments. -/
 def WpGoal.mkStep (wg : WpGoal) (lemma : Name) (args : Array (Option LExpr)) : MetaM LExpr :=
-  mkAppOptM lemma (#[some wg.hlc, some wg.GF, some wg.instInv, some wg.E, some wg.prog] ++ args)
+  mkAppOptM lemma
+    (#[some wg.hlc, some wg.GF, some wg.instInv, some wg.MSpecs, some wg.E, some wg.prog] ++ args)
 
 /-! ## 3. HLLC Syntax Inspection -/
 
 def exprConsts : List Name :=
   [``Expr.val, ``Expr.var, ``Expr.unop, ``Expr.binop, ``Expr.pair, ``Expr.fst, ``Expr.snd,
    ``Expr.inl, ``Expr.inr, ``Expr.matchSum, ``Expr.ite, ``Expr.letIn, ``Expr.lam, ``Expr.app,
-   ``Expr.call, ``Expr.loop, ``Expr.panic]
+   ``Expr.call, ``Expr.magic, ``Expr.loop, ``Expr.panic]
 
 /-- Head-normalise an HLLC expression term: unfold reducible abbreviations (`Expr.int`, `Expr.bool`,
     `Expr.unit`, `Expr.lit`) and the sugar `Expr.seq` / `Expr.assert_` / `Expr.letPair`. -/
@@ -329,6 +334,23 @@ where
           return ← go a (push item plug)
         i := i + 1
       return .redex K e
+    | some ``Expr.magic, 3 =>
+      let op := args[0]!; let retTy := args[1]!
+      let some argList ← listLit? args[2]!
+        | return .redex K e
+      let mut before : Array LExpr := #[]
+      let mut i := 0
+      for a in argList do
+        match ← getVal? a with
+        | some va => before := before.push va
+        | none =>
+          let after := argList.extract (i + 1) argList.size
+          let item := mkApp4 (mkConst ``EctxItem.magicArg) op retTy (mkValList before) (mkExprList after)
+          let plug := fun h => mkApp3 (mkConst ``Expr.magic) op retTy
+            (mkExprList (argList.extract 0 i ++ #[h] ++ after))
+          return ← go a (push item plug)
+        i := i + 1
+      return .redex K e
     | some ``Expr.loop, 3 =>
       let a := args[0]!
       if (← getVal? a).isSome then return .redex K e
@@ -371,7 +393,7 @@ def simplifySimpLemmas : Array Name :=
   #[``simplify_val, ``simplify_var, ``simplify_panic, ``simplify_unop, ``simplify_binop,
     ``simplify_pair, ``simplify_fst, ``simplify_snd, ``simplify_inl, ``simplify_inr,
     ``simplify_matchSum, ``simplify_ite, ``simplify_letIn, ``simplify_lam, ``simplify_app,
-    ``simplify_call, ``simplify_loop, ``simplifyHead_eq,
+    ``simplify_call, ``simplify_magic, ``simplify_loop, ``simplifyHead_eq,
     ``Bool.and_true, ``Bool.true_and, ``Bool.and_false, ``Bool.false_and, ``Bool.or_true,
     ``Bool.true_or, ``Bool.or_false, ``Bool.false_or,
     ``List.contains_cons, ``List.contains_nil, ``List.elem_cons, ``List.elem_nil,
@@ -463,6 +485,7 @@ structure HeadStep where
 /-- Why the active redex cannot be reduced by a pure step. -/
 inductive NoStep where
   | call (fnName : LExpr)
+  | magic (op : LExpr)
   | loop
   | stuck (msg : MessageData)
 
@@ -474,14 +497,14 @@ def headStep (wg : WpGoal) (r : LExpr) : MetaM (Except NoStep HeadStep) := do
   match fn.constName?, args.size with
   | some ``Expr.lam, 2 =>
     let x := args[0]!; let body := args[1]!
-    let h ← wg.mkStep ``wp_step_lam #[x, body]
+    let h ← wg.mkStep ``wpWith_step_lam #[x, body]
     return .ok { e' := mkVal (mkApp2 (mkConst ``Val.lam) x body), h }
   | some ``Expr.unop, 2 =>
     let op := args[0]!
     let some v ← getVal? args[1]! | return .error (.stuck m!"unop argument is not a value")
     let some (v', hop) ← evalPrim? (mkApp2 (mkConst ``evalUnOp) op v)
       | return .error (.stuck m!"cannot evaluate `evalUnOp {op} {v}`")
-    let h ← wg.mkStep ``wp_step_unop #[none, none, none, hop]
+    let h ← wg.mkStep ``wpWith_step_unop #[none, none, none, hop]
     return .ok { e' := mkVal v', h }
   | some ``Expr.binop, 3 =>
     let op := args[0]!
@@ -489,42 +512,42 @@ def headStep (wg : WpGoal) (r : LExpr) : MetaM (Except NoStep HeadStep) := do
     let some v₁ ← getVal? args[2]! | return .error (.stuck m!"binop argument is not a value")
     let some (v', hop) ← evalPrim? (mkApp3 (mkConst ``evalBinOp) op v₀ v₁)
       | return .error (.stuck m!"cannot evaluate `evalBinOp {op} {v₀} {v₁}`")
-    let h ← wg.mkStep ``wp_step_binop #[none, none, none, none, hop]
+    let h ← wg.mkStep ``wpWith_step_binop #[none, none, none, none, hop]
     return .ok { e' := mkVal v', h }
   | some ``Expr.pair, 2 =>
     let some v₀ ← getVal? args[0]! | return .error (.stuck m!"pair component is not a value")
     let some v₁ ← getVal? args[1]! | return .error (.stuck m!"pair component is not a value")
-    let h ← wg.mkStep ``wp_step_pair #[v₀, v₁]
+    let h ← wg.mkStep ``wpWith_step_pair #[v₀, v₁]
     return .ok { e' := mkVal (mkApp2 (mkConst ``Val.pair) v₀ v₁), h }
   | some ``Expr.fst, 1 =>
     let some v ← getVal? args[0]! | return .error (.stuck m!"fst argument is not a value")
     let v ← headNormVal v
     unless v.isAppOfArity ``Val.pair 2 do return .error (.stuck m!"fst of a non-pair value {v}")
-    let h ← wg.mkStep ``wp_step_fst #[v.getArg! 0, v.getArg! 1]
+    let h ← wg.mkStep ``wpWith_step_fst #[v.getArg! 0, v.getArg! 1]
     return .ok { e' := mkVal (v.getArg! 0), h }
   | some ``Expr.snd, 1 =>
     let some v ← getVal? args[0]! | return .error (.stuck m!"snd argument is not a value")
     let v ← headNormVal v
     unless v.isAppOfArity ``Val.pair 2 do return .error (.stuck m!"snd of a non-pair value {v}")
-    let h ← wg.mkStep ``wp_step_snd #[v.getArg! 0, v.getArg! 1]
+    let h ← wg.mkStep ``wpWith_step_snd #[v.getArg! 0, v.getArg! 1]
     return .ok { e' := mkVal (v.getArg! 1), h }
   | some ``Expr.inl, 1 =>
     let some v ← getVal? args[0]! | return .error (.stuck m!"inl argument is not a value")
-    let h ← wg.mkStep ``wp_step_inl #[v]
+    let h ← wg.mkStep ``wpWith_step_inl #[v]
     return .ok { e' := mkVal (mkApp (mkConst ``Val.inl) v), h }
   | some ``Expr.inr, 1 =>
     let some v ← getVal? args[0]! | return .error (.stuck m!"inr argument is not a value")
-    let h ← wg.mkStep ``wp_step_inr #[v]
+    let h ← wg.mkStep ``wpWith_step_inr #[v]
     return .ok { e' := mkVal (mkApp (mkConst ``Val.inr) v), h }
   | some ``Expr.matchSum, 5 =>
     let some v ← getVal? args[0]! | return .error (.stuck m!"match scrutinee is not a value")
     let v ← headNormVal v
     let x₀ := args[1]!; let e₀ := args[2]!; let x₁ := args[3]!; let e₁ := args[4]!
     if v.isAppOfArity ``Val.inl 1 then
-      let h ← wg.mkStep ``wp_step_matchSum_inl #[v.appArg!, x₀, e₀, x₁, e₁]
+      let h ← wg.mkStep ``wpWith_step_matchSum_inl #[v.appArg!, x₀, e₀, x₁, e₁]
       return .ok { e' := mkApp3 (mkConst ``Expr.subst) x₀ v.appArg! e₀, h }
     else if v.isAppOfArity ``Val.inr 1 then
-      let h ← wg.mkStep ``wp_step_matchSum_inr #[v.appArg!, x₀, e₀, x₁, e₁]
+      let h ← wg.mkStep ``wpWith_step_matchSum_inr #[v.appArg!, x₀, e₀, x₁, e₁]
       return .ok { e' := mkApp3 (mkConst ``Expr.subst) x₁ v.appArg! e₁, h }
     else return .error (.stuck m!"match scrutinee is not a sum value: {v}")
   | some ``Expr.ite, 3 =>
@@ -540,17 +563,17 @@ def headStep (wg : WpGoal) (r : LExpr) : MetaM (Except NoStep HeadStep) := do
     let et := args[1]!; let ee := args[2]!
     if b'.isConstOf ``Bool.true then
       let hb ← mkExpectedTypeHint (← rb.getProof) (← mkEq b (mkConst ``Bool.true))
-      let h ← wg.mkStep ``wp_step_ite_true #[none, hb, et, ee]
+      let h ← wg.mkStep ``wpWith_step_ite_true #[none, hb, et, ee]
       return .ok { e' := et, h }
     else if b'.isConstOf ``Bool.false then
       let hb ← mkExpectedTypeHint (← rb.getProof) (← mkEq b (mkConst ``Bool.false))
-      let h ← wg.mkStep ``wp_step_ite_false #[none, hb, et, ee]
+      let h ← wg.mkStep ``wpWith_step_ite_false #[none, hb, et, ee]
       return .ok { e' := ee, h }
     else return .error (.stuck m!"if-condition `{b}` is not a boolean literal (case split on it first)")
   | some ``Expr.letIn, 3 =>
     let x := args[0]!; let e₂ := args[2]!
     let some v ← getVal? args[1]! | return .error (.stuck m!"let-bound expression is not a value")
-    let h ← wg.mkStep ``wp_step_letIn #[x, v, e₂]
+    let h ← wg.mkStep ``wpWith_step_letIn #[x, v, e₂]
     return .ok { e' := mkApp3 (mkConst ``Expr.subst) x v e₂, h }
   | some ``Expr.app, 2 =>
     let some vf ← getVal? args[0]! | return .error (.stuck m!"applied function is not a value")
@@ -558,20 +581,21 @@ def headStep (wg : WpGoal) (r : LExpr) : MetaM (Except NoStep HeadStep) := do
     let vf ← headNormVal vf
     unless vf.isAppOfArity ``Val.lam 2 do return .error (.stuck m!"applying a non-lambda value {vf}")
     let x := vf.getArg! 0; let body := vf.getArg! 1
-    let h ← wg.mkStep ``wp_step_app #[x, body, va]
+    let h ← wg.mkStep ``wpWith_step_app #[x, body, va]
     return .ok { e' := mkApp3 (mkConst ``Expr.subst) x va body, h }
   | some ``Expr.call, 2 => return .error (.call args[0]!)
+  | some ``Expr.magic, 3 => return .error (.magic args[0]!)
   | some ``Expr.loop, 3 => return .error .loop
   | some ``Expr.var, 1 => return .error (.stuck m!"free variable {args[0]!}: the program is stuck")
   | some ``Expr.panic, 0 => return .error (.stuck m!"panic")
   | _, _ => return .error (.stuck m!"unrecognised expression {r}")
 
-/-- Rewrite the goal `wp E prog (K[e]) Φ` into `wp E prog (K[e'']) Φ` given a head step `e ↦ e'`
-    with `e'` normalising to `e''`. -/
+/-- Rewrite the goal `wpWith MSpecs E prog (K[e]) Φ` into `wpWith MSpecs E prog (K[e'']) Φ` given a
+    head step `e ↦ e'` with `e'` normalising to `e''`. -/
 def WpGoal.applyStep (wg : WpGoal) (K : Frames) (step : HeadStep) : TacticM Unit := do
   let (e'', hnorm) ← normalizeExpr step.e'
   let Klist := framesToEctx K
-  let eq ← wg.mkStep ``wp_pure_step #[Klist, none, none, none, step.h, hnorm, wg.Φ]
+  let eq ← wg.mkStep ``wpWith_pure_step #[Klist, none, none, none, step.h, hnorm, wg.Φ]
   let newE := plugFrames K e''
   let newConcl := wg.mkWp newE
   let eq ← mkExpectedTypeHint eq (← mkEq wg.concl newConcl)
@@ -579,7 +603,7 @@ def WpGoal.applyStep (wg : WpGoal) (K : Frames) (step : HeadStep) : TacticM Unit
   replaceMainGoal [g']
 
 /-- Perform one pure step; returns `false` (without failing) if the active redex cannot be reduced
-    purely because it is a value, a call, or a loop; throws on genuinely stuck programs. -/
+    purely because it is a value, a call, a magic primitive, or a loop; throws on genuinely stuck programs. -/
 def wpPureCore (wg : WpGoal) (tacName : String) : TacticM Bool := wg.mvar.withContext do
   match ← decompose wg.e with
   | .value _ => return false
@@ -587,7 +611,7 @@ def wpPureCore (wg : WpGoal) (tacName : String) : TacticM Bool := wg.mvar.withCo
     if r.isConstOf ``Expr.panic then
       if K.isEmpty then return false
       -- bubble the panic to the root
-      let eq ← wg.mkStep ``wp_step_panic_ctx #[framesToEctx K, wg.Φ]
+      let eq ← wg.mkStep ``wpWith_step_panic_ctx #[framesToEctx K, wg.Φ]
       let newConcl := wg.mkWp (mkConst ``Expr.panic)
       let eq ← mkExpectedTypeHint eq (← mkEq wg.concl newConcl)
       let g' ← wg.replaceConcl newConcl eq
@@ -596,6 +620,7 @@ def wpPureCore (wg : WpGoal) (tacName : String) : TacticM Bool := wg.mvar.withCo
     match ← headStep wg r with
     | .ok step => wg.applyStep K step; return true
     | .error (.call _) => return false
+    | .error (.magic _) => return false
     | .error .loop => return false
     | .error (.stuck msg) => throwError "{tacName}: cannot reduce the active redex{indentExpr r}\n{msg}"
 
@@ -617,9 +642,9 @@ def isPurePost (post : LExpr) : Bool :=
   let p := post.consumeMData
   p.isAppOfArity ``_root_.Iris.BI.BIBase.pure 3 || p.isAppOf ``loopPost
 
-/-- Turn `wp E prog (.val v) Φ` (or `.lam` / `.panic`) into `some false` when collapsing directly
-    to `wp E prog e' Φ'` (via `fupd_wp` when exiting `wp_bind`), `some isPure` when rewriting to
-    `iprop(|={E}=> post)`, and `none` if `wg.e` is not a value/panic. -/
+/-- Turn `wpWith MSpecs E prog (.val v) Φ` (or `.lam` / `.panic`) into `some false` when collapsing directly
+    to `wpWith MSpecs E prog e' Φ'` (via `fupd_wpWith` when exiting `wp_bind`), `some isPure` when
+    rewriting to `iprop(|={E}=> post)`, and `none` if `wg.e` is not a value/panic. -/
 def wpValCore (wg : WpGoal) : TacticM (Option Bool) := wg.mvar.withContext do
   let e ← headNorm wg.e
   let fn := e.getAppFn
@@ -627,25 +652,26 @@ def wpValCore (wg : WpGoal) : TacticM (Option Bool) := wg.mvar.withContext do
   let (eq, r) ←
     match fn.constName?, args.size with
     | some ``Expr.val, 1 =>
-      pure (← wg.mkStep ``wp_val #[args[0]!, wg.Φ], mkApp (mkConst ``RtVal.val) args[0]!)
+      pure (← wg.mkStep ``wpWith_val #[args[0]!, wg.Φ], mkApp (mkConst ``RtVal.val) args[0]!)
     | some ``Expr.lam, 2 =>
-      pure (← wg.mkStep ``wp_lam #[args[0]!, args[1]!, wg.Φ],
+      pure (← wg.mkStep ``wpWith_lam #[args[0]!, args[1]!, wg.Φ],
         mkApp (mkConst ``RtVal.val) (mkApp2 (mkConst ``Val.lam) args[0]! args[1]!))
     | some ``Expr.panic, 0 =>
-      pure (← wg.mkStep ``wp_panic #[wg.Φ], mkConst ``RtVal.panic)
+      pure (← wg.mkStep ``wpWith_panic #[wg.Φ], mkConst ``RtVal.panic)
     | _, _ => return none
   let post ← reduceBindVal (mkApp wg.Φ r).headBeta
   let eqTy ← instantiateMVars (← inferType eq)
   let fupdHead := eqTy.appArg!.appFn!
   let fupdPost := mkApp fupdHead post
   let postC := post.consumeMData
-  if postC.isAppOfArity ``wp 7 then
-    let pArgs := postC.getAppArgs
-    if ← withReducible (isDefEq pArgs[1]! wg.GF <&&> isDefEq pArgs[3]! wg.E) then
+  let postW ← if postC.isAppOfArity ``wpWith 8 then pure postC else whnfR postC
+  if postW.isAppOfArity ``wpWith 8 then
+    let pArgs := postW.getAppArgs
+    if ← withReducible (isDefEq pArgs[1]! wg.GF <&&> isDefEq pArgs[3]! wg.MSpecs <&&> isDefEq pArgs[4]! wg.E) then
       let eq₁ ← mkExpectedTypeHint eq (← mkEq wg.concl fupdPost)
-      let hAbs ← mkAppOptM ``fupd_wp
+      let hAbs ← mkAppOptM ``fupd_wpWith
         #[some pArgs[0]!, some pArgs[1]!, some pArgs[2]!, some pArgs[3]!,
-          some pArgs[4]!, some pArgs[5]!, some pArgs[6]!]
+          some pArgs[4]!, some pArgs[5]!, some pArgs[6]!, some pArgs[7]!]
       let eq₂ ← mkExpectedTypeHint hAbs (← mkEq fupdPost post)
       let g' ← wg.replaceConcl post (← mkEqTrans eq₁ eq₂)
       replaceMainGoal [g']
@@ -737,7 +763,7 @@ scoped elab "wp_pures" : tactic => do
 def WpGoal.bindAt (wg : WpGoal) (K : Frames) (redex : LExpr) : TacticM Unit := do
   if K.isEmpty then throwError "wp_bind: the expression is already the active redex"
   let Klist := framesToEctx K
-  let eq ← wg.mkStep ``wp_bind_eq #[Klist, redex, wg.Φ]
+  let eq ← wg.mkStep ``wpWith_bind_eq #[Klist, redex, wg.Φ]
   let Φ' ← withLocalDeclD `v (mkConst ``Val) fun v =>
     mkLambdaFVars #[v] (wg.mkWp (plugFrames K (mkApp (mkConst ``Expr.val) v)))
   let bindPost ← mkAppOptM ``bindVal #[none, some wg.Φ, some Φ']
@@ -842,7 +868,7 @@ def wpCallCore (wg : WpGoal) (hyp? : Option LExpr) : TacticM Unit := wg.mvar.wit
       let m ← mkFreshExprSyntheticOpaqueMVar (← mkEq lenL lenR) (tag := `hlen)
       sideGoals := sideGoals.push m.mvarId!
       pure m
-  let h ← wg.mkStep ``wp_step_call #[none, none, none, hfind, hlen]
+  let h ← wg.mkStep ``wpWith_step_call #[none, none, none, hfind, hlen]
   -- the unfolded body `fd.body.substMany ((fd.params.map Prod.fst).zip vs)`
   let fst ← mkAppOptM ``Prod.fst #[some (mkConst ``Var), some (mkConst ``Ty)]
   let names ← mkAppM ``List.map #[fst, params]
@@ -876,12 +902,12 @@ def wpLoopCore (wg : WpGoal) : TacticM Unit := wg.mvar.withContext do
   let e_body := r.getArg! 2
   let bodySub := mkApp3 (mkConst ``Expr.subst) x_acc v_init e_body
   let (e_body', hsub) ← normalizeExpr bodySub
-  let h ← wg.mkStep ``wp_step_loop #[v_init, x_acc, e_body, e_body', hsub]
+  let h ← wg.mkStep ``wpWith_step_loop #[v_init, x_acc, e_body, e_body', hsub]
   let varAcc := mkApp (mkConst ``Expr.var) x_acc
   let loopCont := mkApp3 (mkConst ``Expr.loop) varAcc x_acc e_body
   let e'' := mkApp5 (mkConst ``Expr.matchSum) e_body' x_acc loopCont x_acc varAcc
   let Klist := framesToEctx K
-  let eq ← wg.mkStep ``wp_ctx_congr #[Klist, none, none, h, wg.Φ]
+  let eq ← wg.mkStep ``wpWith_ctx_congr #[Klist, none, none, h, wg.Φ]
   let newE := plugFrames K e''
   let newConcl := wg.mkWp newE
   let eq ← mkExpectedTypeHint eq (← mkEq wg.concl newConcl)
@@ -964,6 +990,11 @@ theorem panic_sep_r {PROP : Type u} [BI PROP] {P₁ P₂ Q : PROP}
 theorem panic_elim_exists {PROP : Type u} [BI PROP] {α : Sort v} {Φ : α → PROP} {Q : PROP}
     (h : ∀ x, Φ x ⊢ Q) : iprop(∃ x, Φ x) ⊢ Q :=
   exists_elim h
+
+theorem wp_spec_to_wpWith {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {MSpecs : MagicSpecs GF} {E : CoPset} {prog : Prog} {e : Expr} {Ψ : Post GF}
+    (h : ⊢ wp E prog e Ψ) : ⊢ wpWith MSpecs E prog e Ψ :=
+  h.trans wp_to_wpWith
 
 end SpecLift
 
@@ -1082,8 +1113,9 @@ def finishContGoal (wg : WpGoal) (g : MVarId) (introNames : List Name) : TacticM
     | [g''] => return g''
     | _ => return g'
 
-/-- Elaborate a specification term and expose `⊢ wp wg.E wg.prog e Ψ` (automatically lifting
-    smaller masks `E_spec ⊆ wg.E`, such as `∅ ⊆ wg.E` or `E_spec ⊆ ⊤`, via `wp_spec_mask_mono`);
+/-- Elaborate a specification term and expose `⊢ wpWith wg.MSpecs wg.E wg.prog e Ψ`
+    (lifting magic-free `wp` specifications to `wg.MSpecs` via `wp_spec_to_wpWith` and lifting
+    smaller masks `E_spec ⊆ wg.E`, such as `∅ ⊆ wg.E` or `E_spec ⊆ ⊤`, via `wpWith_spec_mask_mono`);
     returns `(hspec, mvars, e, Ψ)`. -/
 def elabSpec (wg : WpGoal) (stx : Syntax) : TacticM (LExpr × Array LExpr × LExpr × LExpr) :=
   wg.mvar.withContext do
@@ -1094,42 +1126,52 @@ def elabSpec (wg : WpGoal) (stx : Syntax) : TacticM (LExpr × Array LExpr × LEx
     let (mvars, _, body) ← forallMetaTelescope ty
     let body ← instantiateMVars body
     let some (_, concl) := getConclusion? body
-      | throwError "wp_apply: the specification does not have the form `⊢ wp E prog e Ψ`:{indentExpr ty}"
+      | throwError "wp_apply: the specification does not have the form `⊢ wpWith MSpecs E prog e Ψ`:{indentExpr ty}"
     let concl := concl.consumeMData
-    let conclW ← if concl.isAppOfArity ``wp 7 then pure concl else whnfR concl
-    unless conclW.isAppOfArity ``wp 7 do
-      throwError "wp_apply: the specification does not have the form `⊢ wp E prog e Ψ`:{indentExpr ty}"
+    let conclW ← if concl.isAppOfArity ``wpWith 8 then pure concl else whnfR concl
+    unless conclW.isAppOfArity ``wpWith 8 do
+      throwError "wp_apply: the specification does not have the form `⊢ wpWith MSpecs E prog e Ψ`:{indentExpr ty}"
     unless ← isDefEq (conclW.getArg! 1) wg.GF do
       throwError "wp_apply: the specification uses ghost functors{indentExpr (conclW.getArg! 1)}\nbut the goal uses{indentExpr wg.GF}"
     unless ← isDefEq (conclW.getArg! 0) wg.hlc do
       throwError "wp_apply: the specification uses `HasLC`{indentExpr (conclW.getArg! 0)}\nbut the goal uses{indentExpr wg.hlc}"
     discard <| isDefEq (conclW.getArg! 2) wg.instInv
-    unless ← isDefEq (conclW.getArg! 4) wg.prog do
-      throwError "wp_apply: the specification is about program{indentExpr (conclW.getArg! 4)}\nbut the goal is about{indentExpr wg.prog}"
-    let specE ← instantiateMVars (conclW.getArg! 3)
-    if ← isDefEq specE wg.E then
-      Term.synthesizeSyntheticMVarsNoPostponing
-      let h ← instantiateMVars h
-      return (mkAppN h mvars, mvars,
-        ← instantiateMVars (conclW.getArg! 5),
-        ← instantiateMVars (conclW.getArg! 6))
+    unless ← isDefEq (conclW.getArg! 5) wg.prog do
+      throwError "wp_apply: the specification is about program{indentExpr (conclW.getArg! 5)}\nbut the goal is about{indentExpr wg.prog}"
+    let specMSpecs ← instantiateMVars (conclW.getArg! 3)
+    let mut specTerm := mkAppN h mvars
+    let mut needsSpecLift := false
+    if !(← isDefEq specMSpecs wg.MSpecs) then
+      let emptyMSpecs ← mkAppOptM ``MagicSpecs.empty #[some wg.hlc, some wg.GF, some wg.instInv]
+      unless ← isDefEq specMSpecs emptyMSpecs do
+        throwError "wp_apply: the specification uses MagicSpecs{indentExpr specMSpecs}\nbut the goal uses{indentExpr wg.MSpecs}"
+      needsSpecLift := true
+    let specE ← instantiateMVars (conclW.getArg! 4)
+    let sameMask ← isDefEq specE wg.E
     Term.synthesizeSyntheticMVarsNoPostponing
     let h ← instantiateMVars h
-    let specE ← instantiateMVars (conclW.getArg! 3)
-    let e₁ ← instantiateMVars (conclW.getArg! 5)
-    let Ψ ← instantiateMVars (conclW.getArg! 6)
+    specTerm := mkAppN h mvars
+    let specE ← instantiateMVars (conclW.getArg! 4)
+    let e₁ ← instantiateMVars (conclW.getArg! 6)
+    let Ψ ← instantiateMVars (conclW.getArg! 7)
+    if needsSpecLift then
+      specTerm ← mkAppOptM ``wp_spec_to_wpWith
+        #[some wg.hlc, some wg.GF, some wg.instInv, some wg.MSpecs,
+          some specE, some wg.prog, some e₁, some Ψ, some specTerm]
+    if sameMask then
+      return (specTerm, mvars, e₁, Ψ)
     let subTy ← mkAppOptM ``HasSubset.Subset
       #[some (mkConst ``_root_.CoPset), none, some specE, some wg.E]
     let mSub ← mkFreshExprSyntheticOpaqueMVar subTy (tag := `hmask)
     unless ← tryCloseMaskSubset mSub.mvarId! do
       throwError "wp_apply: the specification has mask{indentExpr specE}\nwhich is not automatically a subset of goal mask{indentExpr wg.E}"
     let hSub ← instantiateMVars mSub
-    let hLifted ← mkAppOptM ``wp_spec_mask_mono
-      #[some wg.hlc, some wg.GF, some wg.instInv, some wg.prog,
-        some specE, some wg.E, some e₁, some Ψ, some hSub, some (mkAppN h mvars)]
+    let hLifted ← mkAppOptM ``wpWith_spec_mask_mono
+      #[some wg.hlc, some wg.GF, some wg.instInv, some wg.MSpecs, some wg.prog,
+        some specE, some wg.E, some e₁, some Ψ, some hSub, some specTerm]
     return (hLifted, mvars, e₁, Ψ)
 
-/-- Core of `wp_apply`: chain `hspec : ⊢ wp wg.E wg.prog e₁ Ψ` into the goal. -/
+/-- Core of `wp_apply`: chain `hspec : ⊢ wpWith wg.MSpecs wg.E wg.prog e₁ Ψ` into the goal. -/
 def wpApplyCore (wg : WpGoal) (stx : Syntax) : TacticM Unit := wg.mvar.withContext do
   let (hspec, specMVars, e₁, Ψ) ← elabSpec wg stx
   -- locate `e₁` inside the goal expression along the active evaluation path
@@ -1140,16 +1182,17 @@ def wpApplyCore (wg : WpGoal) (stx : Syntax) : TacticM Unit := wg.mvar.withConte
   -- choose the chaining lemma
   let lemmaName :=
     match shape, isLet with
-    | .eqVal _, true => ``wp_letIn_eq_val_entails
-    | .pure _, true => ``wp_letIn_pure_entails
-    | .general, true => ``wp_letIn_spec
-    | .eqVal _, false => ``wp_bind_eq_val_entails
-    | .pure _, false => ``wp_bind_pure_entails
-    | .general, false => ``wp_bind_spec
+    | .eqVal _, true => ``wpWith_letIn_eq_val_entails
+    | .pure _, true => ``wpWith_letIn_pure_entails
+    | .general, true => ``wpWith_letIn_spec
+    | .eqVal _, false => ``wpWith_bind_eq_val_entails
+    | .pure _, false => ``wpWith_bind_pure_entails
+    | .general, false => ``wpWith_bind_spec
   let (pf, infos, concl) ← instantiateLemma lemmaName
-  -- fix hlc / GF / E / prog and InvGS_gen instance first
+  -- fix hlc / GF / MSpecs / E / prog and InvGS_gen instance first
   unless ← isDefEq (← lookupArg infos `hlc) wg.hlc do throwError "wp_apply: HasLC mismatch"
   unless ← isDefEq (← lookupArg infos `GF) wg.GF do throwError "wp_apply: GF mismatch"
+  unless ← isDefEq (← lookupArg infos `MSpecs) wg.MSpecs do throwError "wp_apply: MagicSpecs mismatch"
   unless ← isDefEq (← lookupArg infos `E) wg.E do throwError "wp_apply: mask mismatch"
   unless ← isDefEq (← lookupArg infos `prog) wg.prog do throwError "wp_apply: program mismatch"
   for (_, m, bi) in infos do
@@ -1293,6 +1336,78 @@ example {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
   cases heq
   wp_pures
   imodintro
+  iframe HP
+  ipureintro
+  rfl
+
+-- 5. `wpWith` (`HLLC_WP[prog; MSpecs]`): pure stepping into `.magic` arguments, `wp_bind`,
+--    `wp_apply` lifting a magic-free `wp` spec into `wpWith MSpecs`, and `wpWith_magic_hoare`.
+example {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (E : CoPset) (prog : Prog) (P : IProp GF) :
+    let spec : HoareMagicSpec GF :=
+      HoareMagicSpec.mkSimple (fun vs => iprop(P ∗ ⌜vs = [Val.int 15]⌝))
+        (fun _ r => iprop(⌜r = .int 100⌝))
+    let MSpecs := MagicSpecs.single "oracle" spec
+    iprop(P ⊢ HLLC_WP[prog; MSpecs]
+      (.letIn "a" (.magic "oracle" .int [.letIn "y" (.binop .add (.int 10) (.int 5)) (.var "y")])
+        (.binop .add (.var "a") (.int 1))) @ E
+      {{ r, ⌜r = .int 101⌝ }}) := by
+  intro spec MSpecs
+  iintro HP
+  wp_bind
+  wp_apply (ex_empty_mask_spec prog)
+  wp_pures
+  wp_pures
+  wp_bind
+  dsimp only [MSpecs, MagicSpecs.single]
+  have h : ([Expr.val (.int 15)] : List Expr) = EctxItem.valExprs [Val.int 15] := rfl
+  rw [h]
+  iapply (wpWith_wand (Φ₁ := fun r => iprop(⌜r = .int 100⌝))) $$ [] [HP]
+  · iintro %r %hr
+    cases hr
+    dsimp only [bindVal]
+    wp_pures
+  · iapply (wpWith_magic_hoare (tbl := fun op' => if op' == "oracle" then some spec else none)
+      (op := "oracle") (retTy := .int) (s := spec) rfl [Val.int 15] ()
+      (fun r => iprop(⌜r = .int 100⌝)))
+    isplitl [HP]
+    · dsimp only [spec, HoareMagicSpec.mkSimple]
+      isplitl [HP]
+      · iexact HP
+      · ipureintro; rfl
+    · iintro %r; dsimp only [spec, HoareMagicSpec.mkSimple]; iintro %hr; imodintro; ipureintro; exact hr
+
+-- 6. `wpM` (`[HasMagicSpecs GF]`): full ProofMode (`imod`, `iframe`) and tactic (`wp_bind`,
+--    `wp_apply`, `wp_pures`, `wp_call`) parity without unfolding `wpM`.
+private def doubleProg : Prog :=
+  [{ name := "inc", params := [("x", .int)], retTy := .int,
+     body := .binop .add (.var "x") (.int 1) }]
+
+example {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] [HasMagicSpecs GF]
+    (E : CoPset) (P R : IProp GF) :
+    iprop((|={E}=> P) ∗ (|==> R) ⊢ wpM E doubleProg
+      (.letIn "a" (.call "inc" [.binop .add (.int 10) (.int 5)])
+        (.binop .add (.var "a") (.int 1)))
+      (fun r => iprop(P ∗ R ∗ ⌜r = .int 17⌝))) := by
+  iintro ⟨HP, HR⟩
+  imod HP
+  imod HR
+  wp_bind
+  wp_pures
+  wp_call
+  wp_pures
+  iframe HP HR
+  ipureintro
+  rfl
+
+example {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] [HasMagicSpecs GF]
+    (E : CoPset) (P : IProp GF) (prog : Prog) :
+    iprop(P ⊢ wpM E prog
+      (.letIn "y" (.binop .add (.int 10) (.int 5)) (.binop .add (.var "y") (.int 1)))
+      (fun r => iprop(P ∗ ⌜r = .int 16⌝))) := by
+  iintro HP
+  wp_apply (ex_empty_mask_spec prog)
+  wp_pures
   iframe HP
   ipureintro
   rfl

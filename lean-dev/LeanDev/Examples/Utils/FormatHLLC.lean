@@ -90,6 +90,7 @@ mutual
         s!"(λ {prettyVar x} => {body.toStr indent})"
     | .app ef ea => s!"({ef.toStr indent} {ea.toStr indent})"
     | .call fn args => s!"{fn}({String.intercalate ", " (args.map (fun a => a.toStr indent))})"
+    | .magic op _ args => s!"magic! {op}({String.intercalate ", " (args.map (fun a => a.toStr indent))})"
     | .loop e_init x_acc e_body =>
       s!"loop ({e_init.toStr indent}) (λ {prettyVar x_acc} =>\n{indent}  {e_body.toStr (indent ++ "  ")})"
     | .panic => "panic"

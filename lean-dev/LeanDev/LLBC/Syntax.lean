@@ -571,6 +571,84 @@ theorem sizeof_substLoan (ℓ_new ℓ_old : Loan) (v : Val) :
     (v.substLoan ℓ_new ℓ_old).sizeof = v.sizeof := by
   induction v <;> simp_all [substLoan, sizeof]
 
+/-- Computable copy of a `Val` (strips shared loans and locations; fails on `⊥`, `loan^m`, `borrow^m`, `borrow^r`). -/
+def copy : Val → Option Val
+  | .lit l => some (.lit l)
+  | .borrowShr ℓ => some (.borrowShr ℓ)
+  | .ptr ℓ => some (.ptr ℓ)
+  | .loanShr _ v => v.copy
+  | .loc _ v => v.copy
+  | .left v τ₁ => v.copy.map (fun v' => .left v' τ₁)
+  | .right v τ₀ => v.copy.map (fun v' => .right v' τ₀)
+  | .pair v₀ v₁ =>
+    match v₀.copy, v₁.copy with
+    | some v'₀, some v'₁ => some (.pair v'₀ v'₁)
+    | _, _ => none
+  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ => none
+
+/-- Number of occurrences of `borrow^s ℓ` or `borrow^r ℓ` in `v`. -/
+def countBorrowShrRes (ℓ : Loan) : Val → Nat
+  | .borrowShr ℓ' | .borrowRes ℓ' => if ℓ == ℓ' then 1 else 0
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v | .loc _ v => v.countBorrowShrRes ℓ
+  | .pair v₀ v₁ => v₀.countBorrowShrRes ℓ + v₁.countBorrowShrRes ℓ
+  | .lit _ | .bot _ | .loanMut _ _ | .ptr _ => 0
+
 end Val
+
+/-- Copy judgment `⊢ copy v = v'`
+    (Figure 3 of `pdf/rules.pdf` and `Copy-Loc`, `Copy-Ptr` in Figure 21 of arXiv:2404.02680). -/
+inductive CopyVal : Val → Val → Prop where
+  /-- `Copy-Scalar`: `v` is a literal value (boolean, integer, unit). -/
+  | scalar (l : Lit) :
+      CopyVal (.lit l) (.lit l)
+
+  /-- `Copy-SharedBorrow`: `⊢ copy (borrow^s ℓ) = borrow^s ℓ`. -/
+  | sharedBorrow (ℓ : Loan) :
+      CopyVal (.borrowShr ℓ) (.borrowShr ℓ)
+
+  /-- `Copy-Ptr`: `⊢ copy (ptr ℓ) = ptr ℓ` (HLPL / HLPL+). -/
+  | ptr (ℓ : Loan) :
+      CopyVal (.ptr ℓ) (.ptr ℓ)
+
+  /-- `Copy-SharedLoan`: `⊢ copy v = v'` implies `⊢ copy (loan^s ℓ v) = v'`. -/
+  | sharedLoan {ℓ : Loan} {v v' : Val}
+      (hcopy : CopyVal v v') :
+      CopyVal (.loanShr ℓ v) v'
+
+  /-- `Copy-Loc`: `⊢ copy v = v'` implies `⊢ copy (loc ℓ v) = v'` (HLPL / HLPL+). -/
+  | loc {ℓ : Loan} {v v' : Val}
+      (hcopy : CopyVal v v') :
+      CopyVal (.loc ℓ v) v'
+
+  /-- `Copy-Sum` (`Left` case): `⊢ copy v = v'` implies `⊢ copy (Left v) = Left v'`. -/
+  | sumLeft {v v' : Val} {τ₁ : Ty}
+      (hcopy : CopyVal v v') :
+      CopyVal (.left v τ₁) (.left v' τ₁)
+
+  /-- `Copy-Sum` (`Right` case): `⊢ copy v = v'` implies `⊢ copy (Right v) = Right v'`. -/
+  | sumRight {v v' : Val} {τ₀ : Ty}
+      (hcopy : CopyVal v v') :
+      CopyVal (.right v τ₀) (.right v' τ₀)
+
+  /-- `Copy-Pair`: `⊢ copy v₀ = v'₀` and `⊢ copy v₁ = v'₁` implies `⊢ copy (v₀, v₁) = (v'₀, v'₁)`. -/
+  | pair {v₀ v'₀ v₁ v'₁ : Val}
+      (hcopy₀ : CopyVal v₀ v'₀)
+      (hcopy₁ : CopyVal v₁ v'₁) :
+      CopyVal (.pair v₀ v₁) (.pair v'₀ v'₁)
+
+theorem CopyVal.sizeof_eq {v v' : Val} (h : CopyVal v v') : v'.sizeof = v.sizeof := by
+  induction h <;> simp_all [Val.sizeof]
+
+theorem CopyVal.iff_copy {v v' : Val} : CopyVal v v' ↔ v.copy = some v' := by
+  refine ⟨fun h => by induction h <;> simp_all [Val.copy], ?_⟩
+  induction v generalizing v' <;> simp [Val.copy]
+  · rintro rfl; exact .scalar _
+  · rintro w hw rfl; exact .sumLeft (by solve_by_elim)
+  · rintro w hw rfl; exact .sumRight (by solve_by_elim)
+  · intro h; split at h <;> simp at h; subst h; exact .pair (by solve_by_elim) (by solve_by_elim)
+  · intro h; exact .sharedLoan (by solve_by_elim)
+  · rintro rfl; exact .sharedBorrow _
+  · intro h; exact .loc (by solve_by_elim)
+  · rintro rfl; exact .ptr _
 
 end LeanDev.LLBC

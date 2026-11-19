@@ -3,16 +3,9 @@
   `LeanDev.LLBC` (mode `.llbc`) and `LeanDev.LLBCSharp` (mode `.llbc`).
 
   This module provides:
-  1. Syntax conversion to symbolic functions (`toSymbolicTy`, `toSymbolicField`, `toSymbolicPlace`,
-     `toSymbolicOperand`, `toSymbolicRval`, `toSymbolicStmt`, `toSymbolicFunDecl`, `toSymbolicProg`)
-     and their exact inverses (`ofSymbolic*`), with round-trip identity theorems.
-  2. Value, hole, and state translations (`toSymbolicVal`, `ofSymbolicVal`, `toSymbolicVal?`,
-     `ofSymbolicVal?`, `toSymbolicState`, `ofSymbolicState`, `toSymbolicEnvState`,
-     `ofSymbolicEnvState`, `toSymbolicState?`, `ofSymbolicState?`) between pure `LLBC` states
-     in `LeanDev.LLBC` and concrete states / bundled `EnvState`s in `LeanDev.LLBCSharp`.
-  3. Full semantic coincidence theorems between `LeanDev.LLBC` (in `.llbc` mode) and
-     `LeanDev.LLBCSharp` (in `.llbc` mode) for `ResolvePlace`, `ReadPlace`, `CopyValEnv`,
-     `EvalOpEnv`, `EvalRvalEnv`, `ReorgEnv`, `StepEvalStmtEnv`, and `DivergesEnv`.
+  - Syntax conversion to symbolic functions (`toSymbolicTy`, `toSymbolicField`, `toSymbolicPlace`,
+    `toSymbolicOperand`, `toSymbolicRval`, `toSymbolicStmt`, `toSymbolicFunDecl`, `toSymbolicProg`)
+    and their exact inverses (`ofSymbolic*`), with round-trip identity theorems.
 -/
 import LeanDev.LLBC.Holes
 import LeanDev.LLBCSharp.Basic.Holes

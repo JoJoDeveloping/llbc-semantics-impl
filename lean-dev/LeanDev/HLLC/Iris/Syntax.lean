@@ -4,7 +4,6 @@
   for the Syntactic Iris WP of `HLLC`.
 -/
 import LeanDev.HLLC.Syntax
-import LeanDev.HLLC.Semantics
 import Iris.BI
 import Iris.Std.CoPset
 import Iris.Instances.IProp
@@ -30,33 +29,6 @@ namespace RtVal
 @[match_pattern] abbrev bool (b : Bool) : RtVal := .val (.bool b)
 @[match_pattern] abbrev int (n : Int) : RtVal := .val (.int n)
 @[match_pattern] abbrev unit : RtVal := .val .unit
-
-/-- Convert an `RtVal` into the corresponding terminating `HLLC.Result`. -/
-def toResult : RtVal → Result
-  | .val v => .val v
-  | .panic => .panic
-
-@[simp] theorem toResult_val (v : Val) : (RtVal.val v).toResult = .val v := rfl
-@[simp] theorem toResult_panic : RtVal.panic.toResult = .panic := rfl
-
-theorem toResult_ne_div (r : RtVal) : r.toResult ≠ .div := by
-  cases r <;> nofun
-
-theorem toResult_inj {r₁ r₂ : RtVal} (h : r₁.toResult = r₂.toResult) : r₁ = r₂ := by
-  cases r₁ <;> cases r₂ <;> cases h <;> rfl
-
-/-- Convert an `HLLC.Result` to `Option RtVal` (`none` on `.div`). -/
-def ofResult? : Result → Option RtVal
-  | .val v => some (.val v)
-  | .panic => some .panic
-  | .div => none
-
-@[simp] theorem ofResult?_toResult (r : RtVal) : ofResult? r.toResult = some r := by
-  cases r <;> rfl
-
-theorem ofResult?_eq_some_iff {res : Result} {r : RtVal} :
-    ofResult? res = some r ↔ res = r.toResult := by
-  cases res <;> cases r <;> simp [ofResult?, toResult]
 
 end RtVal
 
@@ -125,6 +97,7 @@ mutual
     | .letIn _ e₁ e₂ => synSize e₁ + synSize e₂ + 1
     | .app ef ea => synSize ef + synSize ea + 1
     | .call _ args => synSizeList args + 1
+    | .magic _ _ args => synSizeList args + 1
     | .loop e_init _ e_body => synSize e_init + synSize e_body + 1
 
   /-- Syntactic size of an argument expression list. -/
@@ -173,6 +146,8 @@ mutual
     | .app ef ea => by
         simp [Expr.subst, synSize, synSize_subst x v ef, synSize_subst x v ea]
     | .call _ args => by
+        simp [Expr.subst, synSize, synSizeList_substList x v args]
+    | .magic _ _ args => by
         simp [Expr.subst, synSize, synSizeList_substList x v args]
     | .loop e_init x_acc e_body => by
         have hi := synSize_subst x v e_init
@@ -281,6 +256,9 @@ mutual
     | .call fn args, h => by
         dsimp only [Expr.hasVar, Expr.subst] at h ⊢
         rw [substList_of_hasVarList_false x v args h]
+    | .magic op τ args, h => by
+        dsimp only [Expr.hasVar, Expr.subst] at h ⊢
+        rw [substList_of_hasVarList_false x v args h]
     | .loop e_init x_acc e_body, h => by
         simp only [Expr.hasVar, Bool.or_eq_false_iff] at h
         rcases h with ⟨hi, hb⟩
@@ -321,6 +299,7 @@ inductive EctxItem where
   | appL     (e_arg : Expr)
   | appR     (v_fn : Val)
   | callArg  (fn : FunName) (before : List Val) (after : List Expr)
+  | magicArg (op : MagicName) (retTy : Ty) (before : List Val) (after : List Expr)
   | loopInit (x_acc : Var) (e_body : Expr)
   deriving Repr
 
@@ -354,6 +333,7 @@ def fillItem (Ki : EctxItem) (e : Expr) : Expr :=
   | .appL ea => .app e ea
   | .appR vf => .app (.val vf) e
   | .callArg fn before after => .call fn (valExprs before ++ e :: after)
+  | .magicArg op retTy before after => .magic op retTy (valExprs before ++ e :: after)
   | .loopInit x_acc e_body => .loop e x_acc e_body
 
 end EctxItem
@@ -512,6 +492,39 @@ instance instCall3M (fn : FunName) (v₀ : Val) (K : Expr → Expr) [h : IsEctx 
 instance instCall3R (fn : FunName) (v₀ v₁ : Val) (K : Expr → Expr) [h : IsEctx K] :
     IsEctx (fun e => .call fn [.val v₀, .val v₁, K e]) :=
   snoc h (.callArg fn [v₀, v₁] [])
+
+/-- General magic-argument position: values `before` already evaluated, `after` still pending. -/
+instance instMagicArg (op : MagicName) (retTy : Ty) (before : List Val) (K : Expr → Expr)
+    [h : IsEctx K] (after : List Expr) :
+    IsEctx (fun e => .magic op retTy (EctxItem.valExprs before ++ K e :: after)) :=
+  snoc h (.magicArg op retTy before after)
+
+instance instMagic1 (op : MagicName) (retTy : Ty) (K : Expr → Expr) [h : IsEctx K] :
+    IsEctx (fun e => .magic op retTy [K e]) :=
+  snoc h (.magicArg op retTy [] [])
+
+instance instMagic2L (op : MagicName) (retTy : Ty) (K : Expr → Expr) [h : IsEctx K] (e₁ : Expr) :
+    IsEctx (fun e => .magic op retTy [K e, e₁]) :=
+  snoc h (.magicArg op retTy [] [e₁])
+
+instance instMagic2R (op : MagicName) (retTy : Ty) (v₀ : Val) (K : Expr → Expr) [h : IsEctx K] :
+    IsEctx (fun e => .magic op retTy [.val v₀, K e]) :=
+  snoc h (.magicArg op retTy [v₀] [])
+
+instance instMagic3L (op : MagicName) (retTy : Ty) (K : Expr → Expr) [h : IsEctx K]
+    (e₁ e₂ : Expr) :
+    IsEctx (fun e => .magic op retTy [K e, e₁, e₂]) :=
+  snoc h (.magicArg op retTy [] [e₁, e₂])
+
+instance instMagic3M (op : MagicName) (retTy : Ty) (v₀ : Val) (K : Expr → Expr) [h : IsEctx K]
+    (e₂ : Expr) :
+    IsEctx (fun e => .magic op retTy [.val v₀, K e, e₂]) :=
+  snoc h (.magicArg op retTy [v₀] [e₂])
+
+instance instMagic3R (op : MagicName) (retTy : Ty) (v₀ v₁ : Val) (K : Expr → Expr)
+    [h : IsEctx K] :
+    IsEctx (fun e => .magic op retTy [.val v₀, .val v₁, K e]) :=
+  snoc h (.magicArg op retTy [v₀, v₁] [])
 
 end IsEctx
 
