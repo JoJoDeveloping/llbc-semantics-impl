@@ -203,23 +203,4 @@ instance instPLEctxItemLanguage : EctxItemLanguage Expr EctxItem RtState Unit Rt
 
 /-! ## Single-Thread Reduction (`Step`), Multi-Step Reduction (`Steps`), and Divergence -/
 
-/-- Single-thread small-step reduction `(e, σ) ---> (e', σ')`
-    (i.e., `PrimStep` with `obs = []` and `efs = []`). -/
-abbrev Step (e : Expr) (σ : RtState) (e' : Expr) (σ' : RtState) : Prop :=
-  (e, σ) -<([] : List Unit)>-> (e', σ', ([] : List Expr))
-
-/-- Step-indexed multi-step reduction `(e, σ) --->^n (e', σ')`. -/
-inductive Steps : Nat → Expr → RtState → Expr → RtState → Prop where
-  | refl (e : Expr) (σ : RtState) :
-      Steps 0 e σ e σ
-  | step {n : Nat} {e₁ e₂ e₃ : Expr} {σ₁ σ₂ σ₃ : RtState}
-      (h₁ : Step e₁ σ₁ e₂ σ₂)
-      (h₂ : Steps n e₂ σ₂ e₃ σ₃) :
-      Steps (n + 1) e₁ σ₁ e₃ σ₃
-
-/-- An expression `(e, σ)` diverges in the small-step semantics (`SmallStepDiverges e σ`)
-    if for every `k : Nat`, there exists a `k`-step reduction from `(e, σ)`. -/
-def SmallStepDiverges (e : Expr) (σ : RtState) : Prop :=
-  ∀ k : Nat, ∃ e' σ', Steps k e σ e' σ'
-
 end LeanDev.PL.Iris

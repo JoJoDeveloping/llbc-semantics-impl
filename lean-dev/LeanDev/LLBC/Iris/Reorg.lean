@@ -380,30 +380,6 @@ theorem reorg_endSharedReservedBorrow {E : CoPset} (hsub : ↑llbcN ⊆ E)
   llbcInv_open hsub
     (reorg_endSharedReservedBorrow_body hlook_bor hv_b hupd_bor hsize_bor hnotShr_bor)
 
-/-- Specialized ghost update (`={E}=∗`) for ending a shared borrow `.borrowShr ℓ`. -/
-theorem reorg_endSharedBorrow {E : CoPset} (hsub : ↑llbcN ⊆ E)
-    {loc_bor : RtLoc} {v_bor v_bor' : Val}
-    {vh_bor : ValHole} {ℓ : Loan} {τ_bor : Ty}
-    (hlook_bor : v_bor.lookup vh_bor = some (.borrowShr ℓ))
-    (hupd_bor : v_bor.update vh_bor (.bot τ_bor) = some v_bor')
-    (hsize_bor : τ_bor.sizeof = 1 := by rfl)
-    (hnotShr_bor : vh_bor.insideSharedValue = Bool.false := by rfl) :
-    ⊢@{IProp GF} LLBCInv -∗ (loc_bor ↦llbc v_bor) ={E}=∗
-      (loc_bor ↦llbc v_bor') :=
-  reorg_endSharedReservedBorrow hsub hlook_bor (Or.inl rfl) hupd_bor hsize_bor hnotShr_bor
-
-/-- Specialized ghost update (`={E}=∗`) for ending a reserved borrow `.borrowRes ℓ`. -/
-theorem reorg_endReservedBorrow {E : CoPset} (hsub : ↑llbcN ⊆ E)
-    {loc_bor : RtLoc} {v_bor v_bor' : Val}
-    {vh_bor : ValHole} {ℓ : Loan} {τ_bor : Ty}
-    (hlook_bor : v_bor.lookup vh_bor = some (.borrowRes ℓ))
-    (hupd_bor : v_bor.update vh_bor (.bot τ_bor) = some v_bor')
-    (hsize_bor : τ_bor.sizeof = 1 := by rfl)
-    (hnotShr_bor : vh_bor.insideSharedValue = Bool.false := by rfl) :
-    ⊢@{IProp GF} LLBCInv -∗ (loc_bor ↦llbc v_bor) ={E}=∗
-      (loc_bor ↦llbc v_bor') :=
-  reorg_endSharedReservedBorrow hsub hlook_bor (Or.inr rfl) hupd_bor hsize_bor hnotShr_bor
-
 end ReorgEndSharedReservedBorrow
 
 /-! ## Section 5: Rule 3 — `Reorg-End-SharedLoan` (`reorg_endSharedLoan`) -/

@@ -98,10 +98,6 @@ abbrev PLCallPostPlain (fd : LLBC.FunDecl) (φ : HLLC.Iris.RtVal → Prop) : PL.
     LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret ∧
     φ (.val hv_ret)
 
-abbrev PLSafeCall (prog : LLBC.Prog) (fd : LLBC.FunDecl) (φ : HLLC.Iris.RtVal → Prop) : Prop :=
-  _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name []) (initPLRtState prog)
-    (fun v _ => PLCallPostPlain fd φ v)
-
 theorem adequate_mono {s : _root_.Iris.Stuckness}
     {e₁ : PL.Iris.Expr} {σ₁ : PL.Iris.RtState} {φ ψ : PL.Iris.RtVal → PL.Iris.RtState → Prop}
     (had : _root_.Iris.ProgramLogic.adequate s e₁ σ₁ φ)

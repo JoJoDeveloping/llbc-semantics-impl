@@ -6,33 +6,6 @@ open LeanDev.LLBC (Var FunName UnOp BinOp)
 
 /-! ## Syntactic Simple Expressions and Capture-Avoiding Substitution -/
 
-/-- Syntactic subset of HLLC expressions that are pure and cheap/safe to substitute on the RHS
-of `let`-bindings and in beta-reduction: closed values (including literals), variables, lambdas
-(which are syntactic values in call-by-value HLLC, whatever their body), and pairs / sum
-injections of simple expressions. Simple expressions always evaluate to a value in one
-"structural" pass and never panic. -/
-inductive SimpleExpr where
-  | val  (v : Val)
-  | var  (x : Var)
-  | lam  (x : Var) (body : Expr)
-  | pair (e₀ e₁ : SimpleExpr)
-  | inl  (e : SimpleExpr)
-  | inr  (e : SimpleExpr)
-  | fst  (e : SimpleExpr)
-  | snd  (e : SimpleExpr)
-  deriving Repr
-
-/-- Embed a `SimpleExpr` back into `Expr`. -/
-def SimpleExpr.toExpr : SimpleExpr → Expr
-  | .val v => .val v
-  | .var x => .var x
-  | .lam x body => .lam x body
-  | .pair e₀ e₁ => .pair e₀.toExpr e₁.toExpr
-  | .inl e => .inl e.toExpr
-  | .inr e => .inr e.toExpr
-  | .fst e => .fst e.toExpr
-  | .snd e => .snd e.toExpr
-
 /-- Boolean predicate recognizing simple expressions (`SimpleExpr`). -/
 def Expr.isSimple : Expr → Bool
   | .val _ => true
@@ -42,81 +15,6 @@ def Expr.isSimple : Expr → Bool
   | .inl e | .inr e => e.isSimple
   | .fst e | .snd e => e.isSimple
   | _ => false
-
-/-- Parse an `Expr` into a `SimpleExpr` when it belongs to the simple syntactic fragment. -/
-def Expr.toSimple? : Expr → Option SimpleExpr
-  | .val v => some (.val v)
-  | .var x => some (.var x)
-  | .lam x body => some (.lam x body)
-  | .pair e₀ e₁ =>
-      match e₀.toSimple?, e₁.toSimple? with
-      | some s₀, some s₁ => some (.pair s₀ s₁)
-      | _, _ => none
-  | .inl e => (e.toSimple?).map .inl
-  | .inr e => (e.toSimple?).map .inr
-  | .fst e => (e.toSimple?).map .fst
-  | .snd e => (e.toSimple?).map .snd
-  | _ => none
-
-theorem Expr.toSimple?_isSome_eq_isSimple (e : Expr) : (e.toSimple?).isSome = e.isSimple := by
-  match e with
-  | .val _ | .var _ | .lam _ _ => rfl
-  | .pair e₀ e₁ =>
-    have ih₀ := e₀.toSimple?_isSome_eq_isSimple
-    have ih₁ := e₁.toSimple?_isSome_eq_isSimple
-    simp only [Expr.toSimple?, Expr.isSimple, ← ih₀, ← ih₁]
-    cases e₀.toSimple? <;> cases e₁.toSimple? <;> rfl
-  | .inl e =>
-    simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
-  | .inr e =>
-    simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
-  | .fst e =>
-    simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
-  | .snd e =>
-    simp only [Expr.toSimple?, Expr.isSimple, Option.isSome_map, e.toSimple?_isSome_eq_isSimple]
-  | .unop _ _ | .binop _ _ _
-  | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub => rfl
-
-theorem Expr.toSimple?_toExpr {e : Expr} {s : SimpleExpr} (h : e.toSimple? = some s) :
-    s.toExpr = e := by
-  match e with
-  | .val v =>
-    simp only [Expr.toSimple?, Option.some.injEq] at h
-    subst h; rfl
-  | .var x =>
-    simp only [Expr.toSimple?, Option.some.injEq] at h
-    subst h; rfl
-  | .lam x body =>
-    simp only [Expr.toSimple?, Option.some.injEq] at h
-    subst h; rfl
-  | .pair e₀ e₁ =>
-    simp only [Expr.toSimple?] at h
-    split at h <;> try contradiction
-    rename_i s₀ s₁ hs₀ hs₁
-    simp only [Option.some.injEq] at h
-    subst h
-    simp only [SimpleExpr.toExpr, e₀.toSimple?_toExpr hs₀, e₁.toSimple?_toExpr hs₁]
-  | .inl e =>
-    simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
-    obtain ⟨se, hse, rfl⟩ := h
-    simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
-  | .inr e =>
-    simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
-    obtain ⟨se, hse, rfl⟩ := h
-    simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
-  | .fst e =>
-    simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
-    obtain ⟨se, hse, rfl⟩ := h
-    simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
-  | .snd e =>
-    simp only [Expr.toSimple?, Option.map_eq_some_iff] at h
-    obtain ⟨se, hse, rfl⟩ := h
-    simp only [SimpleExpr.toExpr, e.toSimple?_toExpr hse]
-  | .unop _ _ | .binop _ _ _
-  | .matchSum _ _ _ _ _ | .ite _ _ _ | .letIn _ _ _ | .app _ _
-  | .call _ _ | .magic _ _ _ | .loop _ _ _ | .panic | .ub =>
-    simp [Expr.toSimple?] at h
 
 mutual
 /-- Shadow-safe check ensuring that replacing free occurrences of `x` with `s` does not

@@ -449,67 +449,6 @@ theorem SharedReborrowVal.treeSum_pos_imp {f : Val → Nat} {Ω : State} {v v_k 
       · omega
       · have := ih (Or.inr h₁) hsplit'; omega
 
-theorem SharedReborrowVal.split_has_loanShr {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
-    (hpart : SharedReborrowVal Ω v v_k v_f splits) {p : Loan × Loan} (hp : p ∈ splits) :
-    1 ≤ v_k.treeSum (fLoanShr p.2) ∨ 1 ≤ v_f.treeSum (fLoanShr p.2) := by
-  induction hpart with
-  | lit | rawPtr | borrowShr | sym => cases hp
-  | left _ _ ih | right _ _ ih => exact ih hp
-  | pair _ _ _ ih₁ ih₂ =>
-    rcases List.mem_append.mp hp with hp₁ | hp₂
-    · rcases ih₁ hp₁ with h | h
-      · left; simp only [Val.treeSum]; omega
-      · right; simp only [Val.treeSum]; omega
-    · rcases ih₂ hp₂ with h | h
-      · left; simp only [Val.treeSum]; omega
-      · right; simp only [Val.treeSum]; omega
-  | loanShr_keep _ ih =>
-    rcases ih hp with h | h
-    · left; simp only [Val.treeSum]; omega
-    · right; exact h
-  | loanShr_fresh _ ih =>
-    rcases ih hp with h | h
-    · left; exact h
-    · right; simp only [Val.treeSum]; omega
-  | @loanShr_split_keep ℓ_a ℓ_r w wk wf splits' _ ih =>
-    cases hp with
-    | head =>
-      right
-      change 1 ≤ fLoanShr ℓ_r (.loanShr ℓ_r .unit) + wf.treeSum (fLoanShr ℓ_r)
-      simp [fLoanShr]
-    | tail _ hp' =>
-      rcases ih hp' with h | h
-      · left; simp only [Val.treeSum]; omega
-      · right; simp only [Val.treeSum]; omega
-  | @loanShr_split_fresh ℓ_a ℓ_r w wk wf splits' _ ih =>
-    cases hp with
-    | head =>
-      left
-      change 1 ≤ fLoanShr ℓ_r (.loanShr ℓ_r .unit) + wk.treeSum (fLoanShr ℓ_r)
-      simp [fLoanShr]
-    | tail _ hp' =>
-      rcases ih hp' with h | h
-      · left; simp only [Val.treeSum]; omega
-      · right; simp only [Val.treeSum]; omega
-
-theorem Val.treeSum_zero_of_hasNoLoansOrBorrows {f : Val → Nat}
-    (h0 : (∀ l, f (.lit l) = 0) ∧ (∀ τ, f (.bot τ) = 0) ∧
-      (∀ σ τ, f (.sym σ τ) = 0) ∧ (∀ τ, f (.ignored τ) = 0))
-    {v : Val} (hv : v.hasNoLoansOrBorrows = Bool.true) :
-    v.treeSum f = 0 := by
-  induction v with
-  | lit l => exact h0.1 l
-  | rawPtr _ _ _ => rfl
-  | bot τ => exact h0.2.1 τ
-  | sym σ τ => exact h0.2.2.1 σ τ
-  | ignored τ => exact h0.2.2.2 τ
-  | left v _ ih | right v _ ih =>
-    simp [Val.hasNoLoansOrBorrows] at hv; simpa [Val.treeSum] using ih hv
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [Val.hasNoLoansOrBorrows] at hv; simp [Val.treeSum, ih₀ hv.1, ih₁ hv.2]
-  | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ =>
-    simp [Val.hasNoLoansOrBorrows] at hv
-
 theorem State.AnyValTree.of_updateAbsVals {f : Val → Nat} {Ω : State} {A : RegionAbs} {vals' : List Val}
     (hA : Ω.findAbs? A.absId = some A)
     (hsub : ∀ u ∈ vals', 1 ≤ u.treeSum f → ∃ w ∈ A.vals, 1 ≤ w.treeSum f)
@@ -1431,36 +1370,6 @@ theorem IsZeroOf.iff_of_update_eq {cnt : Val → Nat} (hadd : ValHoleAdditive cn
     · rintro ⟨h1, h2⟩; exact ⟨fun id v hg => h1 id v (by rwa [hget]), by omega⟩
     · rintro ⟨h1, h2⟩; exact ⟨fun id v hg => h1 id v (by rwa [← hget]), by omega⟩
 
-theorem IsZeroOf.iff_of_relocate_disjoint {cnt : Val → Nat} (hadd : ValHoleAdditive cnt)
-    {Ω Ω_mid Ω' : State} {h_src h_dst : Hole} {u_src w_src u_dst w_dst : Val}
-    (hdisj : h_dst.Disjoint h_src)
-    (hlook_src : Ω.lookup h_src = some u_src)
-    (hlook_dst : Ω.lookup h_dst = some u_dst)
-    (hupd₁ : Ω.update h_dst w_dst = some Ω_mid)
-    (hupd₂ : Ω_mid.update h_src w_src = some Ω')
-    (huniq_src : h_src.UniqueAbsIn Ω)
-    (huniq_dst : h_dst.UniqueAbsIn Ω)
-    (hw_src : cnt w_src = 0)
-    (hu_dst : cnt u_dst = 0)
-    (hw_dst : cnt w_dst = cnt u_src) :
-    IsZeroOf cnt Ω' ↔ IsZeroOf cnt Ω := by
-  obtain ⟨Ω_s, hupd_s, _⟩ := State.update_lookup_self hlook_src w_src
-  obtain ⟨Ω_end, hc₁, hc₂⟩ := State.update_comm_of_disjoint hdisj hupd₁ hupd_s
-  rw [hupd₂] at hc₁; injection hc₁ with hEq; subst hEq
-  have hlook_dst_s : Ω_s.lookup h_dst = some u_dst := by
-    rw [State.lookup_of_update_disjoint hdisj.symm hupd_s, hlook_dst]
-  cases hcu : cnt u_src with
-  | zero =>
-    have h1 := IsZeroOf.iff_of_update_eq hadd hlook_src hupd_s huniq_src (by omega)
-    have h2 := IsZeroOf.iff_of_update_eq hadd hlook_dst_s hc₂ (huniq_dst.of_update hupd_s) (by omega)
-    exact h2.trans h1
-  | succ n =>
-    have hno_Ω : ¬ IsZeroOf cnt Ω := IsZeroOf.not_of_lookup_pos hadd hlook_src huniq_src (by omega)
-    have hno_Ω' : ¬ IsZeroOf cnt Ω' :=
-      IsZeroOf.not_of_lookup_pos hadd (State.lookup_of_update hc₂)
-        ((huniq_dst.of_update hupd_s).of_update hc₂) (by omega)
-    exact ⟨fun h => False.elim (hno_Ω' h), fun h => False.elim (hno_Ω h)⟩
-
 theorem Val.containsLoanShr_iff_countLoanShr_pos {v : Val} {ℓ : Loan} :
     v.containsLoanShr ℓ = Bool.true ↔ 1 ≤ v.countLoanShr ℓ := by
   induction v with
@@ -1521,8 +1430,6 @@ theorem isZeroOf_countBorrowMut_iff {Ω : State} {ℓ : Loan} :
 theorem isZeroOf_countLoanShr_iff {Ω : State} {ℓ : Loan} :
     IsZeroOf (Val.countLoanShr ℓ) Ω ↔ ¬ Ω.containsLoanShr ℓ :=
   isZeroOf_iff_not_exists (fun _ => Val.containsLoanShr_iff_countLoanShr_pos)
-
-alias isZeroOf_countLoanShr_iff_freshLoan := isZeroOf_countLoanShr_iff
 
 theorem isZeroOf_countBorrowShrRes_iff {Ω : State} {ℓ : Loan} :
     IsZeroOf (Val.countBorrowShrRes ℓ) Ω ↔ ¬ Ω.containsBorrowShrRes ℓ :=

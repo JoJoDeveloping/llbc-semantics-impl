@@ -446,20 +446,6 @@ theorem ReorgHLLCM.preserves_loanShr {m : SymMode} {Ω Ω' : State} {k e : HLLC.
   | none => exact ⟨hall, hu, hz⟩
 
 
-theorem ReorgEnv.preserves_loanShr {m : SymMode} {S S' : EnvState}
-    (hreorg : ReorgEnv m S S') (hall : S.Ω.AllUniqueAbs)
-    (hu : S.Ω.UniqueLoanShr) (hz : S.Ω.LoanShrClean) :
-    S'.Ω.AllUniqueAbs ∧ S'.Ω.UniqueLoanShr ∧ S'.Ω.LoanShrClean :=
-  let ⟨_, hh⟩ := hreorg.exists_hllc (.val (.lit .unit))
-  hh.preserves_loanShr hall hu hz
-
-theorem ReorgEnv.preserves_borrowsHaveLoan {m : SymMode} {S S' : EnvState}
-    (hreorg : ReorgEnv m S S') (hu : S.Ω.UniqueLoanShr)
-    (hno : S.Ω.EnvBorrowsHaveLoan) (hshr : S.Ω.SharedLoansBorrowsHaveLoan) :
-    S'.Ω.EnvBorrowsHaveLoan ∧ S'.Ω.SharedLoansBorrowsHaveLoan :=
-  let ⟨_, hh⟩ := hreorg.exists_hllc (.val (.lit .unit))
-  hh.preserves_borrowsHaveLoan hu hno hshr
-
 /-! ## 4. `EnvBorrowsHaveLoan` and `SharedLoansBorrowsHaveLoan` Across `EvalOp`, `EvalArgs`, `EvalRval`, `InstSig`, and Writes -/
 
 private theorem sem_containsLoanShr_of_hole_update {Ω Ω' : State} {h : Hole} {u w : Val}
@@ -562,25 +548,6 @@ private theorem ResolvePlace.borrowShrRes_has_loanShr_of_all {Ω : State}
     exact hshr ℓ (State.anyBorInLoanShr_of_lookup_loanShr hl hb)
   · exact sem_containsLoanShr_of_lookup_borrowShrRes hna hlook hb hno
   · exact hshr ℓ (State.anyBorInLoanShr_of_lookup_insideSharedValue hns hlook hb)
-
-theorem ResolvePlace.borrowShrRes_has_loanShr {Ω : State} {k : Cap} {p : Place}
-    {h : Hole} {v : Val} {ℓ : Loan}
-    (hres : ResolvePlace Ω k p h) (hlook : Ω.lookup h = some v)
-    (hu : Ω.UniqueLoanShr) (hno : Ω.EnvBorrowsHaveLoan)
-    (hshr : Ω.SharedLoansBorrowsHaveLoan)
-    (hb : v.containsBorrowShrRes ℓ = Bool.true) :
-    Ω.containsLoanShr ℓ :=
-  hres.borrowShrRes_has_loanShr_of_all hlook hno (hshr.to_all hu) hb
-
-theorem ReadPlace.borrowShrRes_has_loanShr {Ω : State} {k : Cap} {p : Place}
-    {v : Val} {ℓ : Loan}
-    (hread : ReadPlace Ω k p v)
-    (hu : Ω.UniqueLoanShr) (hno : Ω.EnvBorrowsHaveLoan)
-    (hshr : Ω.SharedLoansBorrowsHaveLoan)
-    (hb : v.containsBorrowShrRes ℓ = Bool.true) :
-    Ω.containsLoanShr ℓ := by
-  cases hread with
-  | mk hres hlook _ => exact hres.borrowShrRes_has_loanShr hlook hu hno hshr hb
 
 private theorem EvalOp.preserves_allBorrowsHaveLoan {m : SymMode} {Ω Ω' : State}
     {op : Operand} {v : Val} (heval : EvalOp m Ω op v Ω')
@@ -770,20 +737,6 @@ private theorem ProjInputs.flatten_no_loanShr {ρ : RegionVar} {vs vs' : List Va
     · exact hhd.flatten_no_loanShr h₀
     · exact ih h₁
 
-private theorem ProjOutput.abs_hasBorInLoanShr_false {Ω : State} {τ : Ty} {v : Val}
-    {A : RegionVar → List Val} (hproj : ProjOutput Ω τ v A) {ρ : RegionVar} {z : Val}
-    (hz : z ∈ A ρ) (ℓ : Loan) : z.hasBorInLoanShr ℓ = Bool.false := by
-  induction hproj with
-  | symbolic _ _ => cases hz
-  | «mut» _ _ _ | shared _ _ _ =>
-    dsimp only at hz; split at hz
-    · rw [List.mem_singleton.mp hz]; rfl
-    · cases hz
-  | pair _ _ _ ih₀ ih₁ =>
-    rcases List.mem_append.mp hz with h₀ | h₁
-    · exact ih₀ h₀
-    · exact ih₁ h₁
-
 private theorem sem_projOutput_borrowShrRes_has_loanShr {Ω : State} {τ : Ty} {v : Val}
     {A : RegionVar → List Val} (hproj : ProjOutput Ω τ v A) {ℓ : Loan}
     (hb : v.containsBorrowShrRes ℓ = Bool.true) :
@@ -877,29 +830,6 @@ theorem InstSig.preserves_borrowsHaveLoan {Ω : State} {regions : List RegionVar
     · refine List.mem_append_right _ (List.mem_map.mpr ?_)
       exact ⟨(aid, regions[i]), List.mem_iff_getElem.mpr ⟨i, by simp [hlen, hi], by simp [aid]⟩, rfl⟩
     · exact List.any_eq_true.mpr ⟨u, List.mem_append_right _ hu, hls⟩
-
-theorem InstSig.preserves_allSharedLoansBorrowsHaveLoan {Ω : State} {regions : List RegionVar}
-    {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
-    {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy As v_out)
-    (hshr : Ω.AllSharedLoansBorrowsHaveLoan) :
-    (Ω.pushAbsList As).AllSharedLoansBorrowsHaveLoan := by
-  cases hinst with
-  | @mk A_in A_out absIds _ _ _ _ _ hin hout _ _ =>
-    intro ℓ hany
-    have hany_Ω : Ω.AnyBorInLoanShr ℓ := by
-      rcases hany with hE | ⟨B, hB, z, hzm, hzb⟩
-      · exact .inl hE
-      · rcases List.mem_append.mp hB with hold | hnew
-        · exact .inr ⟨B, hold, z, hzm, hzb⟩
-        · obtain ⟨⟨aid, ρ⟩, hp_mem, rfl⟩ := List.mem_map.mp hnew
-          have hρ : ρ ∈ regions := (List.of_mem_zip hp_mem).2
-          rcases List.mem_append.mp hzm with hin_m | hout_m
-          · rw [((hin ρ hρ).flatten_no_loanShr hin_m).2 ℓ] at hzb; cases hzb
-          · rw [hout.abs_hasBorInLoanShr_false hout_m ℓ] at hzb; cases hzb
-    rcases hshr ℓ hany_Ω with hE | ⟨B, hB, hc⟩
-    · exact .inl hE
-    · exact .inr ⟨B, List.mem_append_left _ hB, hc⟩
 
 theorem assign_write_borrowsHaveLoan_of_all {Ω' Ω'' : State} {h : Hole} {v v_p : Val}
     {u : Unnamed}

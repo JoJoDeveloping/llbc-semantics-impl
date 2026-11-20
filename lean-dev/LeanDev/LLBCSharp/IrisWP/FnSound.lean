@@ -55,14 +55,6 @@ theorem TyMatchesLLBC.sizeof_eq {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
   | pair _ _ ih₀ ih₁ => simp [LLBC.Val.sizeof, Ty.sizeof, ih₀, ih₁]
   | «mut» _ _ | shr _ => rfl
 
-theorem TyMatchesLLBC.isLLBC {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
-    (h : TyMatchesLLBC τ v_llbc hv) : v_llbc.isLLBC = Bool.true := by
-  induction h with
-  | plain _ hp => exact hp.to_ownPlainVal.isLLBC
-  | pair _ _ ih₀ ih₁ => simp [LLBC.Val.isLLBC, ih₀, ih₁]
-  | «mut» _ hp => exact hp.to_ownPlainVal.isLLBC
-  | shr _ => rfl
-
 theorem llbcShrLeaves_eq_nil_of_hasBorrows_false' {τ : Ty} (h : τ.hasBorrows = Bool.false) :
     ∀ (v_llbc : LLBC.Val) (hv : HLLC.Val), llbcShrLeaves τ v_llbc hv = [] := by
   induction τ with
@@ -1019,71 +1011,6 @@ theorem retProjOutput_extract {hlc : HasLC} {GF : BundledGFunctors}
     · rw [List.map_append]; iapply (rawShrTokBag_append _ _).mpr; iframe Hraw₀ Hraw₁
 
 /-! ## Section 2: `InitSym` Well-Formedness & Callee Entry Ownership -/
-
-private theorem partialWF_set_bot {Ω : State} (hwf : PartialStateWF Ω)
-    (hu : Ω.UniqueLoanShr) (hclean : Ω.LoanShrClean) (id : Ident) (τ : Ty) :
-    PartialStateWF (Ω.set id (.bot τ)) ∧
-    (Ω.set id (.bot τ)).UniqueLoanShr ∧
-    (Ω.set id (.bot τ)).LoanShrClean := by
-  have hnl : ∀ ℓ, ¬ (∃ id' v, (Ω.set id (.bot τ)) id' = some v ∧ v.containsLoan ℓ = Bool.true ∧ ¬ Ω id' = some v) := by
-    rintro ℓ ⟨id', v, hg, hc, hne_g⟩
-    by_cases he : id' = id
-    · subst he; rw [State.set_self] at hg; cases hg; simp [Val.containsLoan] at hc
-    · rw [State.set_ne _ _ he] at hg; exact hne_g hg
-  have hsub_ls : ∀ ℓ, (Ω.set id (.bot τ)).containsLoanShr ℓ → Ω.containsLoanShr ℓ := by
-    rintro ℓ (⟨id', v, hg, hc⟩ | hA)
-    · by_cases he : id' = id
-      · subst he; rw [State.set_self] at hg; cases hg; simp [Val.containsLoanShr] at hc
-      · rw [State.set_ne _ _ he] at hg; exact .inl ⟨id', v, hg, hc⟩
-    · exact .inr hA
-  refine ⟨⟨hwf.allUniqueAbs, ?_, ?_, ?_, ?_, hwf.noStackedLoanShr.set id rfl, ?_, ?_⟩,
-    fun ℓ => (hu ℓ).of_set_zero_general id rfl,
-    ⟨fun id' v hg => ?_, hclean.2⟩⟩
-  · intro ℓ hshr
-    obtain ⟨hlm, hbm⟩ := hwf.noMixedLoans ℓ (hsub_ls ℓ hshr)
-    refine ⟨?_, ?_⟩
-    · rintro (⟨id', v, hg, hc⟩ | hA)
-      · by_cases he : id' = id
-        · subst he; rw [State.set_self] at hg; cases hg; simp [Val.containsLoanMut] at hc
-        · rw [State.set_ne _ _ he] at hg; exact hlm (.inl ⟨id', v, hg, hc⟩)
-      · exact hlm (.inr hA)
-    · rintro (⟨id', v, hg, hc⟩ | hA)
-      · by_cases he : id' = id
-        · subst he; rw [State.set_self] at hg; cases hg; simp [Val.containsBorrowMut] at hc
-        · rw [State.set_ne _ _ he] at hg; exact hbm (.inl ⟨id', v, hg, hc⟩)
-      · exact hbm (.inr hA)
-  · intro σ; rw [atMostOneSym_iff]
-    exact ((atMostOneSym_iff).mp (hwf.uniqueSym σ)).of_set_zero_general id rfl
-  · intro ℓ; rw [atMostOneLoanMut_iff]
-    exact ((atMostOneLoanMut_iff).mp (hwf.uniqueLoanMut ℓ)).of_set_zero_general id rfl
-  · intro ℓ; rw [atMostOneBorrowMut_iff]
-    exact ((atMostOneBorrowMut_iff).mp (hwf.uniqueBorrowMut ℓ)).of_set_zero_general id rfl
-  · intro id' v hg
-    by_cases he : id' = id
-    · subst he; rw [State.set_self] at hg; cases hg; rfl
-    · rw [State.set_ne _ _ he] at hg; exact hwf.envIsEnvVal id' v hg
-  · intro ℓ; obtain ⟨τ_ref, hzl, hzb⟩ := hwf.sharedLoansTyped ℓ
-    refine ⟨τ_ref, ⟨fun id' v hg => ?_, hzl.2⟩, ⟨fun id' v hg => ?_, hzb.2⟩⟩
-    · by_cases he : id' = id
-      · subst he; rw [State.set_self] at hg; cases hg; rfl
-      · rw [State.set_ne _ _ he] at hg; exact hzl.1 id' v hg
-    · by_cases he : id' = id
-      · subst he; rw [State.set_self] at hg; cases hg; rfl
-      · rw [State.set_ne _ _ he] at hg; exact hzb.1 id' v hg
-  · by_cases he : id' = id
-    · subst he; rw [State.set_self] at hg; cases hg; rfl
-    · rw [State.set_ne _ _ he] at hg; exact hclean.1 id' v hg
-
-private theorem partialWF_bindBotVars {Ω : State} (hwf : PartialStateWF Ω)
-    (hu : Ω.UniqueLoanShr) (hclean : Ω.LoanShrClean) (ls : List (Var × Ty)) :
-    PartialStateWF (Ω.bindBotVars ls) ∧
-    (Ω.bindBotVars ls).UniqueLoanShr ∧
-    (Ω.bindBotVars ls).LoanShrClean := by
-  induction ls generalizing Ω with
-  | nil => exact ⟨hwf, hu, hclean⟩
-  | cons p rest ih =>
-    obtain ⟨h1, h2, h3⟩ := partialWF_set_bot hwf hu hclean (.var p.1) p.2
-    exact ih h1 h2 h3
 
 private theorem sum_regions_nodup_ite {regions : List RegionVar} (hnd : regions.Nodup)
     (ρ₀ : RegionVar) (c : Nat) (hc : c ≤ 1) :
@@ -4301,18 +4228,6 @@ private theorem ownAbsList_extract_fout_dom {hlc : HasLC} {GF : BundledGFunctors
     isplitl [Ha Htl]; · iapply BI.BigSepL.bigSepL_cons.mpr; iframe Ha Htl
     · ipureintro; intro B hB; exact (List.mem_cons.mp hB).elim (fun h => h ▸ hf₀) (hf_tl B)
 
-private theorem projOutput_freshLoan {Ω : State} {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val}
-    (h : ProjOutput Ω τ v_out A_out) {ℓ : Loan} (hc : AbsMap.containsLoan A_out ℓ) :
-    Ω.FreshLoan ℓ := by
-  have hv := (ProjOutput.containsLoan_abs_iff h ℓ).mp hc
-  clear hc
-  induction h with
-  | symbolic _ _ => simp [Val.containsLoan] at hv
-  | shared _ _ hfr | «mut» _ _ hfr =>
-    simp only [Val.containsLoan, Bool.or_false, beq_iff_eq] at hv; exact hv ▸ hfr
-  | pair _ _ _ ih₀ ih₁ =>
-    simp only [Val.containsLoan, Bool.or_eq_true] at hv; exact hv.elim ih₀ ih₁
-
 private theorem llbcLoansAt_eq_nil_of_hasMutBorrows_false {τ : Ty}
     (h : τ.hasMutBorrows = Bool.false) (r : RegionVar) (v_l : LLBC.Val) :
     llbcLoansAt r τ v_l = [] := by
@@ -5045,20 +4960,6 @@ theorem hllc_wpWith_call_nil_to_raw {hlc : HasLC} {GF : BundledGFunctors}
       (by simp) φ
     rwa [hsimp_call] at h
 
-theorem hllc_wp_call_nil_to_raw {hlc : HasLC} {GF : BundledGFunctors}
-    [_root_.Iris.InvGS_gen hlc GF] {E : CoPset}
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw)
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
-    (hfind : prog.findFun? fd.name = some fd)
-    (hparams : fd.params = [])
-    (φ : HLLC.Iris.RtVal → Prop) :
-    HLLC.Iris.wp (GF := GF) E prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)) ⊢
-      HLLC.Iris.wp E prog_hllc_raw (.call fd.name [])
-        (fun r₁ => iprop(⌜∃ r₂, HLLC.SimRtValStar r₁ r₂ ∧ φ r₂⌝)) :=
-  hllc_wpWith_call_nil_to_raw hfa hprog hfind hparams
-    (HLLC.Iris.MagicSpecs.SimCompatible.empty prog_hllc_raw) (fun fd _ => fd.body.magicRetValid_top) φ
-
 private theorem hasMutBorrows_false_of_hasBorrows_false {τ : Ty}
     (h : τ.hasBorrows = Bool.false) : τ.hasMutBorrows = Bool.false := by
   induction τ <;> simp_all [Ty.hasBorrows, Ty.hasMutBorrows]
@@ -5139,29 +5040,6 @@ theorem hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
     irevert Hall; unfold ProgFnSpecs LLBC.Iris.AllFnSpecs; iintro #Hall
     iapply Hall $$ %idx Hpre
 
-theorem hllc_wp_to_pl_wp {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    (hsub : ↑LLBC.Iris.llbcN ⊆ E)
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw)
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
-    {fd : LLBC.FunDecl} (hfind : prog.findFun? fd.name = some fd)
-    (hparams : fd.params = [])
-    (φ : HLLC.Iris.RtVal → Prop) :
-    ⊢@{IProp GF}
-      LLBC.Iris.LLBCInv -∗
-      LLBC.Iris.ownLLBCProg prog -∗
-      HLLC.Iris.wp E prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)) -∗
-      WP (PL.Iris.Expr.call fd.name []) @ st ; E {{ w,
-        ⌜w = .eff .panic ∧ φ .panic⌝ ∨
-        (∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val) (backHVs : List HLLC.Val) (r₂ : HLLC.Iris.RtVal),
-          ⌜w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
-            TyMatchesLLBC (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
-            HLLC.SimRtValStar (.val (if (toSymbolicTy fd.retTy).hasMutBorrows && !fd.regions.isEmpty then hv_ret.pair (mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂⌝ ∗
-          LLBC.Iris.HasValConcretizes v_ret_llbc vs_ret) }} :=
-  hllc_wpWith_to_pl_wp (st := st) hsub hfa hprog hfind hparams
-    (HLLC.Iris.MagicSpecs.SimCompatible.empty prog_hllc_raw) (fun fd _ => fd.body.magicRetValid_top) φ
-
 private theorem ownPlainVal_hasNoLam {v_llbc : LLBC.Val} {hv : HLLC.Val}
     (h : OwnPlainVal v_llbc hv) : hllcValHasNoLam hv = Bool.true := by
   induction h with
@@ -5231,41 +5109,6 @@ theorem hllc_wp_to_pl_wp_plain {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
   hllc_wpWith_to_pl_wp_plain (st := st) hsub hfa hprog hfind hparams hnb
     (HLLC.Iris.MagicSpecs.SimCompatible.empty prog_hllc_raw) (fun fd _ => fd.body.magicRetValid_top)
     φ hnot_panic
-
-theorem pl_safe_of_borrowChecksHLLC_wp
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw)
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
-    {fd : LLBC.FunDecl} (hfind : prog.findFun? fd.name = some fd)
-    (hparams : fd.params = [])
-    (φ : HLLC.Iris.RtVal → Prop)
-    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
-      ⊢@{IProp LLBC.Iris.LLBCS}
-        HLLC.Iris.wp ⊤ prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝))) :
-    let postPL : PL.Iris.RtVal → Prop := fun w =>
-      (w = .eff .panic ∧ φ .panic) ∨
-      ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val) (backHVs : List HLLC.Val) (r₂ : HLLC.Iris.RtVal),
-        w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
-        TyMatchesLLBC (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
-        HLLC.SimRtValStar (.val (if (toSymbolicTy fd.retTy).hasMutBorrows && !fd.regions.isEmpty then hv_ret.pair (mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂
-    let σ₀ : PL.Iris.RtState :=
-      { fns := PL.Iris.Prog.toFnEnv (PL.compileProg prog), heap := (∅ : PL.Mem) }
-    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name []) σ₀ (fun v _ => postPL v) := by
-  intro postPL σ₀
-  have Hwp_pl : ∀ [LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS],
-      ⊢@{IProp LLBC.Iris.LLBCS}
-        LLBC.Iris.LLBCInv -∗ LLBC.Iris.ownLLBCProg prog -∗
-        WP (PL.Iris.Expr.call fd.name []) {{ v, ⌜postPL v⌝ }} := by
-    intro inst
-    iintro #Hinv #Hprog
-    ihave Hwp_h := @hwp inferInstance
-    ihave Hwp_e := hllc_wp_to_pl_wp (st := .NotStuck) (E := ⊤) CoPset.subseteq_top
-      hfa hprog hfind hparams φ $$ Hinv Hprog Hwp_h
-    iapply (_root_.Iris.wp_mono (fun w => by
-      iintro (%hp | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %backHVs, %r₂, %h, _⟩)
-      · ipureintro; exact .inl hp
-      · ipureintro; exact .inr ⟨vs_ret, v_ret_llbc, hv_ret, backHVs, r₂, h⟩)) $$ Hwp_e
-  exact LLBC.Iris.llbc_adequacy_prog prog (.call fd.name []) postPL Hwp_pl
 
 theorem pl_safe_of_borrowChecksHLLC_wp_plain
     {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}

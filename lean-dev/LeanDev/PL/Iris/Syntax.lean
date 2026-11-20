@@ -3,7 +3,6 @@
   `toRuntimeExpr` Translation for the Small-Step Semantics of `PL`.
 -/
 import LeanDev.PL.Syntax
-import LeanDev.PL.Semantics
 import Iris.ProgramLogic.Language
 import Iris.ProgramLogic.EctxiLanguage
 
@@ -142,23 +141,6 @@ namespace RtVal
 
 /-- The continue effect value `.eff (.cont i)`. -/
 @[match_pattern] abbrev cont (i : Nat) : RtVal := .eff (.cont i)
-
-/-- Convert a `PL.Outcome` into the corresponding `RtVal`. -/
-def ofOutcome : Outcome → RtVal
-  | .unit => .unit
-  | .ret => .ret
-  | .panic => .panic
-  | .brk i => .brk i
-  | .cont i => .cont i
-
-@[simp] theorem ofOutcome_unit : ofOutcome .unit = .unit := rfl
-@[simp] theorem ofOutcome_ret : ofOutcome .ret = .eff .ret := rfl
-@[simp] theorem ofOutcome_panic : ofOutcome .panic = .eff .panic := rfl
-@[simp] theorem ofOutcome_brk (i : Nat) : ofOutcome (.brk i) = .eff (.brk i) := rfl
-@[simp] theorem ofOutcome_cont (i : Nat) : ofOutcome (.cont i) = .eff (.cont i) := rfl
-
-theorem ofOutcome_inj {r₁ r₂ : Outcome} (h : ofOutcome r₁ = ofOutcome r₂) : r₁ = r₂ := by
-  cases r₁ <;> cases r₂ <;> simp [ofOutcome] at h <;> subst_vars <;> rfl
 
 end RtVal
 
@@ -388,27 +370,6 @@ def toRuntimeStmt (env : VarEnv) : Stmt → Expr
   | .call dest fnName args =>
     .store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env)))
 
-/-- Unified typeclass for translating `PL` syntactic constructs (`Place`, `Operand`, `Rval`, `Stmt`)
-    into the single runtime syntactic category `Expr`. -/
-class ToRuntimeExpr (α : Type) where
-  toRuntimeExpr : VarEnv → α → Expr
-
-export ToRuntimeExpr (toRuntimeExpr)
-
-instance : ToRuntimeExpr Place := ⟨toRuntimePlace⟩
-instance : ToRuntimeExpr Operand := ⟨toRuntimeOperand⟩
-instance : ToRuntimeExpr Rval := ⟨toRuntimeRval⟩
-instance : ToRuntimeExpr Stmt := ⟨toRuntimeStmt⟩
-
-@[simp] theorem toRuntimeExpr_place (env : VarEnv) (p : Place) :
-    toRuntimeExpr env p = toRuntimePlace env p := rfl
-@[simp] theorem toRuntimeExpr_operand (env : VarEnv) (o : Operand) :
-    toRuntimeExpr env o = toRuntimeOperand env o := rfl
-@[simp] theorem toRuntimeExpr_rval (env : VarEnv) (rv : Rval) :
-    toRuntimeExpr env rv = toRuntimeRval env rv := rfl
-@[simp] theorem toRuntimeExpr_stmt (env : VarEnv) (s : Stmt) :
-    toRuntimeExpr env s = toRuntimeStmt env s := rfl
-
 /-! ## Runtime State (`RtState`) and Memory Operations -/
 
 /-- Runtime state in `PL.Iris`: a pair `(fns, heap)` where `fns : FnEnv` is the
@@ -487,21 +448,6 @@ theorem get?_erase (heap : Mem) (bi bi' : BlockId) :
 theorem ext {h₁ h₂ : Mem} (h : ∀ bi, Mem.get? h₁ bi = Mem.get? h₂ bi) : h₁ = h₂ :=
   (Iris.Std.LawfulPartialMap.equiv_iff_eq (M := MemF)).mp h
 
-/-- Agreement between `Mem.readSlice` and `PL.State.readSlice`. -/
-@[simp]
-theorem readSlice_eq_state_readSlice (Ω : PL.State) (addr : Addr) (sz : Nat) :
-    Mem.readSlice Ω.mem addr sz = Ω.readSlice addr sz := rfl
-
-/-- Agreement between `Mem.writeSlice` and `PL.State.writeSlice`. -/
-theorem writeSlice_eq_state_writeSlice (Ω : PL.State) (addr : Addr) (w : PLVal) :
-    Mem.writeSlice Ω.mem addr w = (Ω.writeSlice addr w).map PL.State.mem := by
-  simp only [Mem.writeSlice, PL.State.writeSlice, Mem.get?, PL.State.getMem?]
-  cases h : Iris.Std.PartialMap.get? (M := MemF) Ω.mem addr.blockId with
-  | none => rfl
-  | some cells =>
-    simp only []
-    cases PLVal.setSlice cells addr.offset w <;> rfl
-
 @[simp]
 theorem freshBlock_eq_state_freshBlock (Ω : PL.State) :
     Mem.freshBlock Ω.mem = Ω.freshBlock := rfl
@@ -510,19 +456,9 @@ end Mem
 
 namespace RtState
 
-/-- Construct a runtime state from a `PL.Prog` and a `PL.State`. -/
-def ofProgState (prog : Prog) (Ω : PL.State) : RtState where
-  fns := Prog.toFnEnv prog
-  heap := Ω.mem
-
 /-- Look up a function declaration in `σ.fns`. -/
 def findFun? (σ : RtState) (f : FunName) : Option FunDecl :=
   Iris.Std.PartialMap.get? (M := FnEnvF) σ.fns f
-
-@[simp]
-theorem findFun?_ofProgState (prog : Prog) (Ω : PL.State) (f : FunName) :
-    (ofProgState prog Ω).findFun? f = prog.findFun? f :=
-  Prog.get?_toFnEnv prog f
 
 /-- Read a slice of `sz` cells at `addr` in `σ.heap`. -/
 def readSlice (σ : RtState) (addr : Addr) (sz : Nat) : Option PLVal :=

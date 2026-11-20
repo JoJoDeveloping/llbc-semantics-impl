@@ -11,16 +11,6 @@ open LeanDev.HLLC (TyEnv HasType ValHasType ArgsHaveType FunWellTyped ProgWellTy
 
 /-! ## 1. Typing Context Helpers, Default Values, Lookup Tables, and Tuples -/
 
-/-- Root type of a place `p`, which is the declared type of its base variable `Place.var x τ`. -/
-def Place.rootTy : Place → Ty
-  | .var _ τ => τ
-  | .deref p => p.rootTy
-  | .proj p _ => p.rootTy
-
-@[simp] theorem Place.rootTy_var (x : Var) (τ : Ty) : (Place.var x τ).rootTy = τ := rfl
-@[simp] theorem Place.rootTy_deref (p : Place) : (Place.deref p).rootTy = p.rootTy := rfl
-@[simp] theorem Place.rootTy_proj (p : Place) (f : Field) : (Place.proj p f).rootTy = p.rootTy := rfl
-
 @[simp] theorem eraseTySharp_bool : eraseTySharp .bool = .bool := rfl
 @[simp] theorem eraseTySharp_int : eraseTySharp .int = .int := rfl
 @[simp] theorem eraseTySharp_unit : eraseTySharp .unit = .unit := rfl
@@ -39,70 +29,6 @@ def Place.rootTy : Place → Ty
     has the same type in `Γ₂`. -/
 def TyEnv.Sub (Γ₁ Γ₂ : TyEnv) : Prop :=
   ∀ x τ, TyEnv.lookup? Γ₁ x = some τ → TyEnv.lookup? Γ₂ x = some τ
-
-theorem TyEnv.Sub.refl (Γ : TyEnv) : TyEnv.Sub Γ Γ :=
-  fun _ _ h => h
-
-theorem TyEnv.Sub.trans {Γ₁ Γ₂ Γ₃ : TyEnv} (h₁₂ : TyEnv.Sub Γ₁ Γ₂) (h₂₃ : TyEnv.Sub Γ₂ Γ₃) :
-    TyEnv.Sub Γ₁ Γ₃ :=
-  fun x τ h => h₂₃ x τ (h₁₂ x τ h)
-
-theorem TyEnv.Sub.cons {Γ₁ Γ₂ : TyEnv} (h : TyEnv.Sub Γ₁ Γ₂) (y : Var) (τ : HLLC.Ty) :
-    TyEnv.Sub ((y, τ) :: Γ₁) ((y, τ) :: Γ₂) := by
-  intro x τ' hlook
-  simp only [TyEnv.lookup?] at hlook ⊢
-  split at hlook
-  · rename_i hy
-    simp only [hy]
-    exact hlook
-  · rename_i hne
-    simp only [hne]
-    exact h x τ' hlook
-
-mutual
-/-- Context weakening: an expression well-typed in `Γ₁` is well-typed in any larger `Γ₂`. -/
-theorem HasType.weaken {prog_hllc : HLLC.Prog} {Γ₁ Γ₂ : TyEnv} {e : HLLC.Expr} {τ : HLLC.Ty}
-    (he : HasType prog_hllc Γ₁ e τ) (hsub : TyEnv.Sub Γ₁ Γ₂) :
-    HasType prog_hllc Γ₂ e τ := by
-  match he with
-  | .val hv => exact .val hv
-  | .var hlook => exact .var (hsub _ _ hlook)
-  | .unop he hop => exact .unop (HasType.weaken he hsub) hop
-  | .binop he₀ he₁ hop => exact .binop (HasType.weaken he₀ hsub) (HasType.weaken he₁ hsub) hop
-  | .pair he₀ he₁ => exact .pair (HasType.weaken he₀ hsub) (HasType.weaken he₁ hsub)
-  | .fst he => exact .fst (HasType.weaken he hsub)
-  | .snd he => exact .snd (HasType.weaken he hsub)
-  | .inl he => exact .inl (HasType.weaken he hsub)
-  | .inr he => exact .inr (HasType.weaken he hsub)
-  | .matchSum he he₀ he₁ =>
-    exact .matchSum (HasType.weaken he hsub)
-      (HasType.weaken he₀ (hsub.cons _ _))
-      (HasType.weaken he₁ (hsub.cons _ _))
-  | .ite hc ht he =>
-    exact .ite (HasType.weaken hc hsub) (HasType.weaken ht hsub) (HasType.weaken he hsub)
-  | .letIn he₁ he₂ =>
-    exact .letIn (HasType.weaken he₁ hsub) (HasType.weaken he₂ (hsub.cons _ _))
-  | .lam hbody =>
-    exact .lam (HasType.weaken hbody (hsub.cons _ _))
-  | .app hef hea =>
-    exact .app (HasType.weaken hef hsub) (HasType.weaken hea hsub)
-  | .call hfind hargs =>
-    exact .call hfind (ArgsHaveType.weaken hargs hsub)
-  | .magic hargs =>
-    exact .magic (ArgsHaveType.weaken hargs hsub)
-  | .loop hinit hbody =>
-    exact .loop (HasType.weaken hinit hsub) (HasType.weaken hbody (hsub.cons _ _))
-  | .panic => exact .panic
-  | .ub => exact .ub
-
-/-- Context weakening for argument lists. -/
-theorem ArgsHaveType.weaken {prog_hllc : HLLC.Prog} {Γ₁ Γ₂ : TyEnv} {es : List HLLC.Expr} {τs : List HLLC.Ty}
-    (hes : ArgsHaveType prog_hllc Γ₁ es τs) (hsub : TyEnv.Sub Γ₁ Γ₂) :
-    ArgsHaveType prog_hllc Γ₂ es τs := by
-  match hes with
-  | .nil => exact .nil
-  | .cons he hes => exact .cons (HasType.weaken he hsub) (ArgsHaveType.weaken hes hsub)
-end
 
 theorem defaultHLLCVal_hasType (prog_hllc : HLLC.Prog) (τ : Ty) :
     ValHasType prog_hllc (defaultHLLCVal τ) (eraseTySharp τ) := by
@@ -1168,10 +1094,6 @@ private theorem Val.containsLoanShr_false_of_hasNoLoansOrBorrows {v : Val}
     (h : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) : v.containsLoanShr ℓ = Bool.false := by
   induction v <;> simp_all [Val.hasNoLoansOrBorrows, Val.containsLoanShr]
 
-theorem Val.containsBorrowShrRes_false_of_hasNoLoansOrBorrows {v : Val}
-    (h : v.hasNoLoansOrBorrows = Bool.true) (ℓ : Loan) : v.containsBorrowShrRes ℓ = Bool.false := by
-  induction v <;> simp_all [Val.hasNoLoansOrBorrows, Val.containsBorrowShrRes]
-
 theorem Val.containsLoanShr_false_of_isPlainVal {v : Val}
     (h : v.isPlainVal = Bool.true) (ℓ : Loan) : v.containsLoanShr ℓ = Bool.false := by
   induction v <;> simp_all [Val.isPlainVal, Val.containsLoanShr]
@@ -1180,27 +1102,6 @@ theorem Val.containsLoanShrWithVal_false_of_isPlainVal {v : Val}
     (h : v.isPlainVal = Bool.true) (ℓ : Loan) (w : Val) :
     v.containsLoanShrWithVal ℓ w = Bool.false := by
   induction v <;> simp_all [Val.isPlainVal, Val.containsLoanShrWithVal]
-
-theorem Val.containsBorrowShrRes_false_of_isPlainVal {v : Val}
-    (h : v.isPlainVal = Bool.true) (ℓ : Loan) : v.containsBorrowShrRes ℓ = Bool.false := by
-  induction v <;> simp_all [Val.isPlainVal, Val.containsBorrowShrRes]
-
-theorem Val.isBot_false_of_canTakeMutBor {v : Val} (h : v.canTakeMutBor = Bool.true) :
-    v.isBot = Bool.false := by
-  cases v <;> simp_all [Val.canTakeMutBor, Val.isBot]
-
-theorem CopyVal.isBot_false {m : SymMode} {Ω : State} {v v' : Val}
-    (h : CopyVal m Ω v v') : v.isBot = Bool.false := by
-  cases h <;> rfl
-
-theorem CopyVal.valHLLCTy_eq {m : SymMode} {Ω : State} {v v' : Val}
-    (h : CopyVal m Ω v v') (L : Loan → HLLC.Ty) :
-    valHLLCTy L v' = valHLLCTy L v := by
-  induction h with
-  | scalar _ | rawPtr _ _ _ | sharedBorrow _ _ | sym _ _ => rfl
-  | sharedLoan _ ih => exact ih
-  | sumLeft _ ih | sumRight _ ih => simp [valHLLCTy, ih]
-  | pair _ _ _ ih₀ ih₁ => simp [valHLLCTy, ih₀, ih₁]
 
 /-- Hole-injectivity of `stateValTy`: if `Ω₁.envTypesPreserved Ω₂ = true`, then any environment hole
     `h` (`h.insideAbs = false`) present in both `Ω₁` and `Ω₂` has identical `stateValTy`. -/
@@ -1311,14 +1212,6 @@ theorem ValReplaced.valHLLCTy_eq {v_old w_new u u' : Val} {b : Bool}
   | borrowMut _ ih | loanShr _ ih =>
     exact ih hL
 
-theorem ValReplaced.ty_eq {v_old w_new u u' : Val} {b : Bool}
-    (h : ValReplaced v_old w_new b u u') (hty : w_new.ty = v_old.ty) :
-    u'.ty = u.ty := by
-  induction h with
-  | here => exact hty
-  | fst _ ih | snd _ ih | left _ ih | right _ ih | borrowMut _ ih => simp [Val.ty, ih]
-  | loanShr _ ih => exact ih
-
 theorem ValReplaced.activeLoansMutTyped_eq {v_old w_new u u' : Val} {b : Bool}
     (h : ValReplaced v_old w_new b u u')
     (hl : w_new.activeLoansMutTyped = v_old.activeLoansMutTyped) :
@@ -1366,47 +1259,6 @@ theorem ValReplaced.containsSymWithTy {v_old w_new u u' : Val} {b : Bool}
     · exact Or.inl (Or.inl h₀)
     · exact (ih h₁).imp Or.inr id
   | left _ ih | right _ ih | borrowMut _ ih | loanShr _ ih => exact ih hsym
-
-theorem ValReplaced.containsBorrowShrRes {v_old w_new u u' : Val} {b : Bool}
-    (h : ValReplaced v_old w_new b u u') {ℓ : Loan}
-    (hbor : u'.containsBorrowShrRes ℓ = Bool.true) :
-    u.containsBorrowShrRes ℓ = Bool.true ∨ w_new.containsBorrowShrRes ℓ = Bool.true := by
-  induction h with
-  | here => exact Or.inr hbor
-  | fst _ ih =>
-    simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at hbor ⊢
-    rcases hbor with h₀ | h₁
-    · exact (ih h₀).imp Or.inl id
-    · exact Or.inl (Or.inr h₁)
-  | snd _ ih =>
-    simp only [Val.containsBorrowShrRes, Bool.or_eq_true] at hbor ⊢
-    rcases hbor with h₀ | h₁
-    · exact Or.inl (Or.inl h₀)
-    · exact (ih h₁).imp Or.inr id
-  | left _ ih | right _ ih | borrowMut _ ih | loanShr _ ih => exact ih hbor
-
-theorem ValReplaced.containsLoanShr {v_old w_new u u' : Val} {b : Bool}
-    (h : ValReplaced v_old w_new b u u') {ℓ : Loan}
-    (hls : u'.containsLoanShr ℓ = Bool.true) :
-    u.containsLoanShr ℓ = Bool.true ∨ w_new.containsLoanShr ℓ = Bool.true := by
-  induction h with
-  | here => exact Or.inr hls
-  | fst _ ih =>
-    simp only [Val.containsLoanShr, Bool.or_eq_true] at hls ⊢
-    rcases hls with h₀ | h₁
-    · exact (ih h₀).imp Or.inl id
-    · exact Or.inl (Or.inr h₁)
-  | snd _ ih =>
-    simp only [Val.containsLoanShr, Bool.or_eq_true] at hls ⊢
-    rcases hls with h₀ | h₁
-    · exact Or.inl (Or.inl h₀)
-    · exact (ih h₁).imp Or.inr id
-  | left _ ih | right _ ih | borrowMut _ ih => exact ih hls
-  | loanShr _ ih =>
-    simp only [Val.containsLoanShr, Bool.or_eq_true] at hls ⊢
-    rcases hls with hEq | hsub
-    · exact Or.inl (Or.inl hEq)
-    · exact (ih hsub).imp Or.inr id
 
 theorem ValReplaced.containsLoanShrWithVal {v_old w_new u u' : Val} {b : Bool}
     (h : ValReplaced v_old w_new b u u') {ℓ : Loan} {w : Val}

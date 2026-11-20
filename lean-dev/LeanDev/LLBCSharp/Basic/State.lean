@@ -39,14 +39,6 @@ theorem ext {Ω₁ Ω₂ : State} (henv : ∀ id, Ω₁ id = Ω₂ id) (habs : �
 def empty : State :=
   { env := Iris.Std.PartialMap.empty (M := StateF), abs := [] }
 
-/-- Construct a concrete/environment-only state from `env : Env`. -/
-def ofEnv (env : Env) : State :=
-  { env := env, abs := [] }
-
-/-- Pure concrete LLBC state: no region abstractions (`abs = []`) and all bound values are concrete. -/
-def isConcrete (Ω : State) : Prop :=
-  Ω.abs = [] ∧ ∀ id v, Ω id = some v → v.isConcrete = Bool.true
-
 /-- Update environment binding `Ω[id ↦ w]`. -/
 def set (Ω : State) (id : Ident) (w : Val) : State :=
   { Ω with env := Iris.Std.PartialMap.insert (M := StateF) Ω.env id w }
@@ -96,9 +88,6 @@ theorem empty_apply (id : Ident) : State.empty id = none :=
 
 @[simp]
 theorem empty_abs : State.empty.abs = [] := rfl
-
-@[simp]
-theorem ofEnv_abs (env : Env) : (State.ofEnv env).abs = [] := rfl
 
 @[simp]
 theorem set_abs (Ω : State) (id : Ident) (w : Val) : (Ω.set id w).abs = Ω.abs := rfl
@@ -257,114 +246,6 @@ theorem containsLoan_of_validSubstLoan {Ω : State} {ℓ : Loan}
   · exact containsLoan_of_containsLoanMut hlm
   · exact containsLoan_of_containsLoanShr hls
 
-/-- Whether any borrow (`borrow^m`, `borrow^s`, or `borrow^r`) appears anywhere in `Ω` (in `env` or in `abs`). -/
-def containsAnyBorrow (Ω : State) : Prop :=
-  (∃ id v, Ω id = some v ∧ v.hasNoBorrows = Bool.false) ∨
-  (∃ A ∈ Ω.abs, ∃ v ∈ A.vals, v.hasNoBorrows = Bool.false)
-
-/-- Upper bound contribution of an identifier `id` for variable shifting:
-    `x.toList.length + 1` for `.var x`, and `0` for `.unnamed _`. -/
-def _root_.LeanDev.LLBCSharp.Ident.varShiftBound : Ident → Nat
-  | .var x => x.toList.length + 1
-  | .unnamed _ => 0
-
-/-- Canonical shift amount `k` such that `shiftVar k x` is fresh in `Ω` for every variable `x`
-    whenever `Ω` has at least one bound program variable, and `0` when `Ω` has no bound program variables. -/
-def freshVarShift (Ω : State) : Nat :=
-  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun p acc => max p.1.varShiftBound acc) 0
-
-private theorem foldr_varShiftBound_le_iff (xs : List (Ident × Val)) (k : Nat) :
-    xs.foldr (fun p acc => max p.1.varShiftBound acc) 0 ≤ k ↔
-      ∀ p ∈ xs, p.1.varShiftBound ≤ k := by
-  induction xs with
-  | nil => simp
-  | cons hd tl ih =>
-    simp only [List.foldr_cons, Nat.max_le, ih, List.mem_cons, forall_eq_or_imp]
-
-theorem freshVarShift_le_iff (Ω : State) (k : Nat) :
-    Ω.freshVarShift ≤ k ↔ ∀ x : Var, (Ω (.var x)).isSome → x.toList.length + 1 ≤ k := by
-  simp only [freshVarShift, foldr_varShiftBound_le_iff]
-  constructor
-  · intro h x hx
-    obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp hx
-    have hmem : (Ident.var x, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := .var x) (v := v)).mpr hv
-    exact h (Ident.var x, v) hmem
-  · intro h ⟨id, v⟩ hmem
-    have hv : Ω id = some v :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mp hmem
-    cases id with
-    | unnamed _ => exact Nat.zero_le k
-    | var x =>
-      exact h x (by simp [hv])
-
-theorem freshVarShift_eq_of_var_dom_iff {Ω₁ Ω₂ : State}
-    (hdom : ∀ x : Var, (Ω₁ (.var x)).isSome ↔ (Ω₂ (.var x)).isSome) :
-    Ω₁.freshVarShift = Ω₂.freshVarShift := by
-  apply Nat.le_antisymm
-  · rw [freshVarShift_le_iff]
-    intro x hx
-    exact (freshVarShift_le_iff Ω₂ Ω₂.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mp hx)
-  · rw [freshVarShift_le_iff]
-    intro x hx
-    exact (freshVarShift_le_iff Ω₁ Ω₁.freshVarShift).mp (Nat.le_refl _) x ((hdom x).mpr hx)
-
-@[simp]
-theorem freshVarShift_empty : State.empty.freshVarShift = 0 := by
-  rw [← Nat.le_zero, freshVarShift_le_iff]
-  intro x hx
-  simp at hx
-
-@[simp]
-theorem freshVarShift_set_unnamed (Ω : State) (u : Unnamed) (v : Val) :
-    (Ω.set (.unnamed u) v).freshVarShift = Ω.freshVarShift := by
-  apply freshVarShift_eq_of_var_dom_iff
-  intro x
-  simp
-
-@[simp]
-theorem freshVarShift_erase_unnamed (Ω : State) (u : Unnamed) :
-    (Ω.erase (.unnamed u)).freshVarShift = Ω.freshVarShift := by
-  apply freshVarShift_eq_of_var_dom_iff
-  intro x
-  simp
-
-@[simp]
-theorem freshVarShift_pushAbs (Ω : State) (A : RegionAbs) :
-    (Ω.pushAbs A).freshVarShift = Ω.freshVarShift := rfl
-
-@[simp]
-theorem freshVarShift_pushAbsList (Ω : State) (As : List RegionAbs) :
-    (Ω.pushAbsList As).freshVarShift = Ω.freshVarShift := rfl
-
-@[simp]
-theorem freshVarShift_removeAbs (Ω : State) (absId : AbsId) :
-    (Ω.removeAbs absId).freshVarShift = Ω.freshVarShift := rfl
-
-@[simp]
-theorem freshVarShift_substLoan (Ω : State) (ℓ_new ℓ_old : Loan) :
-    (Ω.substLoan ℓ_new ℓ_old).freshVarShift = Ω.freshVarShift := by
-  apply freshVarShift_eq_of_var_dom_iff
-  intro x
-  simp
-
-@[simp]
-theorem freshVarShift_substSym (Ω : State) (σ : SymId) (w : Val) :
-    (Ω.substSym σ w).freshVarShift = Ω.freshVarShift := by
-  apply freshVarShift_eq_of_var_dom_iff
-  intro x
-  simp
-
-theorem freshVarShift_fresh (Ω : State) (x : Var) :
-    Ω (.var (shiftVar Ω.freshVarShift x)) = none := by
-  cases h : Ω (.var (shiftVar Ω.freshVarShift x)) with
-  | none => rfl
-  | some v =>
-    have hle := (freshVarShift_le_iff Ω Ω.freshVarShift).mp (Nat.le_refl _)
-      (shiftVar Ω.freshVarShift x) (by simp [h])
-    rw [shiftVar_length] at hle
-    omega
-
 end State
 
 namespace State
@@ -376,48 +257,6 @@ theorem set_self (Ω : State) (id : Ident) (w : Val) :
 theorem set_ne (Ω : State) {id id' : Ident} (w : Val) (hne : id' ≠ id) :
     (Ω.set id w) id' = Ω id' := by
   simp [hne]
-
-/-- Any valid index `idx` in `l₁` has a corresponding index `idx'` in any permutation `l₂`
-    with `l₂[idx']? = some v` and preserving permutation under `List.set`. -/
-theorem perm_exists_index_of_getElem? {α : Type _} {l₁ l₂ : List α} (hperm : l₁.Perm l₂) :
-    ∀ {idx : Nat} {v : α}, l₁[idx]? = some v →
-      ∃ idx' : Nat, l₂[idx']? = some v ∧ ∀ w : α, (l₁.set idx w).Perm (l₂.set idx' w) := by
-  induction hperm with
-  | nil =>
-    intro idx v h
-    simp at h
-  | cons x hperm ih =>
-    intro idx v h
-    cases idx with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
-      subst h
-      exact ⟨0, rfl, fun w => .cons w hperm⟩
-    | succ i =>
-      simp only [List.getElem?_cons_succ] at h
-      obtain ⟨i', hi', hset⟩ := ih h
-      exact ⟨i' + 1, hi', fun w => .cons x (hset w)⟩
-  | swap x y l =>
-    intro idx v h
-    cases idx with
-    | zero =>
-      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
-      subst h
-      exact ⟨1, rfl, fun w => .swap x w l⟩
-    | succ i =>
-      cases i with
-      | zero =>
-        simp only [List.getElem?_cons_succ, List.getElem?_cons_zero, Option.some.injEq] at h
-        subst h
-        exact ⟨0, rfl, fun w => .swap w y l⟩
-      | succ j =>
-        simp only [List.getElem?_cons_succ] at h
-        exact ⟨j + 2, h, fun w => .swap x y (l.set j w)⟩
-  | trans _ _ ih₁ ih₂ =>
-    intro idx v h
-    obtain ⟨idx₁, h₁, hset₁⟩ := ih₁ h
-    obtain ⟨idx₂, h₂, hset₂⟩ := ih₂ h₁
-    exact ⟨idx₂, h₂, fun w => (hset₁ w).trans (hset₂ w)⟩
 
 @[simp]
 theorem findAbs?_set (Ω : State) (id : Ident) (w : Val) (absId : AbsId) :
@@ -494,150 +333,6 @@ end State
 
 /-! ## Finite-Domain Freshness Existence (`FreshLoan`, `FreshSym`, `FreshAbsId`, `Unnamed`) -/
 
-/-- Maximum loan identifier occurring anywhere in `Ω` (or `0` if none). -/
-def State.maxLoan (Ω : State) : Nat :=
-  max
-    ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun kv acc => max kv.2.maxLoan acc) 0)
-    (Ω.abs.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxLoan acc') 0) acc) 0)
-
-theorem foldr_val_maxLoan_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
-    v.maxLoan ≤ vs.foldr (fun v acc => max v.maxLoan acc) 0 := by
-  induction vs with
-  | nil => nomatch hv
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hv with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem foldr_abs_maxLoan_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
-    (hA : A ∈ As) (hv : v ∈ A.vals) :
-    v.maxLoan ≤ As.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxLoan acc') 0) acc) 0 := by
-  induction As with
-  | nil => nomatch hA
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hA with rfl | htl
-    · exact Nat.le_trans (foldr_val_maxLoan_le hv) (Nat.le_max_left _ _)
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem foldr_env_maxLoan_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
-    (hmem : (id, v) ∈ xs) :
-    v.maxLoan ≤ xs.foldr (fun kv acc => max kv.2.maxLoan acc) 0 := by
-  induction xs with
-  | nil => nomatch hmem
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hmem with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem State.le_maxLoan_of_containsLoan {Ω : State} {ℓ : Loan}
-    (h : Ω.containsLoan ℓ) :
-    ℓ ≤ Ω.maxLoan := by
-  rcases h with ⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩
-  · have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hlook
-    exact Nat.le_trans (Val.le_maxLoan_of_containsLoan hcon)
-      (Nat.le_trans (foldr_env_maxLoan_le hmem) (Nat.le_max_left _ _))
-  · simp only [RegionAbs.containsLoan, List.any_eq_true] at hcon
-    obtain ⟨v, hv, hcon_v⟩ := hcon
-    exact Nat.le_trans (Val.le_maxLoan_of_containsLoan hcon_v)
-      (Nat.le_trans (foldr_abs_maxLoan_le hA hv) (Nat.le_max_right _ _))
-
-theorem State.freshLoan_of_maxLoan_lt {Ω : State} {ℓ : Loan}
-    (h : Ω.maxLoan < ℓ) :
-    Ω.FreshLoan ℓ := by
-  intro hcon
-  exact Nat.not_lt_of_ge (State.le_maxLoan_of_containsLoan hcon) h
-
-/-- For any `bound : Nat`, there exists a loan `ℓ > bound` that is fresh in `Ω` (both `env` and `abs`). -/
-theorem State.exists_fresh_loan_gt (Ω : State) (bound : Nat) :
-    ∃ ℓ : Loan, bound < ℓ ∧ Ω.FreshLoan ℓ :=
-  ⟨max bound Ω.maxLoan + 1, by omega, State.freshLoan_of_maxLoan_lt (by omega)⟩
-
-/-- Maximum symbolic ID occurring anywhere in `Ω` (or `0` if none). -/
-def State.maxSym (Ω : State) : Nat :=
-  max
-    ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).foldr (fun kv acc => max kv.2.maxSym acc) 0)
-    (Ω.abs.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxSym acc') 0) acc) 0)
-
-theorem foldr_val_maxSym_le {vs : List Val} {v : Val} (hv : v ∈ vs) :
-    v.maxSym ≤ vs.foldr (fun v acc => max v.maxSym acc) 0 := by
-  induction vs with
-  | nil => nomatch hv
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hv with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem foldr_abs_maxSym_le {As : List RegionAbs} {A : RegionAbs} {v : Val}
-    (hA : A ∈ As) (hv : v ∈ A.vals) :
-    v.maxSym ≤ As.foldr (fun A acc => max (A.vals.foldr (fun v acc' => max v.maxSym acc') 0) acc) 0 := by
-  induction As with
-  | nil => nomatch hA
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hA with rfl | htl
-    · exact Nat.le_trans (foldr_val_maxSym_le hv) (Nat.le_max_left _ _)
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem foldr_env_maxSym_le {xs : List (Ident × Val)} {id : Ident} {v : Val}
-    (hmem : (id, v) ∈ xs) :
-    v.maxSym ≤ xs.foldr (fun kv acc => max kv.2.maxSym acc) 0 := by
-  induction xs with
-  | nil => nomatch hmem
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hmem with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem State.le_maxSym_of_containsSym {Ω : State} {σ : SymId}
-    (h : Ω.containsSym σ) :
-    σ ≤ Ω.maxSym := by
-  rcases h with ⟨id, v, hlook, hcon⟩ | ⟨A, hA, hcon⟩
-  · have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
-      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hlook
-    exact Nat.le_trans (Val.le_maxSym_of_containsSym hcon)
-      (Nat.le_trans (foldr_env_maxSym_le hmem) (Nat.le_max_left _ _))
-  · simp only [RegionAbs.containsSym, List.any_eq_true] at hcon
-    obtain ⟨v, hv, hcon_v⟩ := hcon
-    exact Nat.le_trans (Val.le_maxSym_of_containsSym hcon_v)
-      (Nat.le_trans (foldr_abs_maxSym_le hA hv) (Nat.le_max_right _ _))
-
-theorem State.freshSym_of_maxSym_lt {Ω : State} {σ : SymId}
-    (h : Ω.maxSym < σ) :
-    Ω.FreshSym σ := by
-  intro hcon
-  exact Nat.not_lt_of_ge (State.le_maxSym_of_containsSym hcon) h
-
-/-- For any `bound : Nat`, there exists a symbolic ID `σ > bound` that is fresh in `Ω`. -/
-theorem State.exists_fresh_sym_gt (Ω : State) (bound : Nat) :
-    ∃ σ : SymId, bound < σ ∧ Ω.FreshSym σ :=
-  ⟨max bound Ω.maxSym + 1, by omega, State.freshSym_of_maxSym_lt (by omega)⟩
-
-/-- Maximum region abstraction ID occurring in `Ω.abs` (or `0` if none). -/
-def State.maxAbsId (Ω : State) : Nat :=
-  Ω.abs.foldr (fun A acc => max A.absId acc) 0
-
-theorem foldr_abs_maxAbsId_le {As : List RegionAbs} {A : RegionAbs}
-    (hA : A ∈ As) :
-    A.absId ≤ As.foldr (fun A acc => max A.absId acc) 0 := by
-  induction As with
-  | nil => nomatch hA
-  | cons hd tl ih =>
-    rcases List.mem_cons.mp hA with rfl | htl
-    · exact Nat.le_max_left _ _
-    · exact Nat.le_trans (ih htl) (Nat.le_max_right _ _)
-
-theorem State.le_maxAbsId_of_containsAbsId {Ω : State} {absId : AbsId}
-    (h : Ω.containsAbsId absId) :
-    absId ≤ Ω.maxAbsId := by
-  obtain ⟨A, hA, rfl⟩ := h
-  exact foldr_abs_maxAbsId_le hA
-
-theorem State.freshAbsId_of_maxAbsId_lt {Ω : State} {absId : AbsId}
-    (h : Ω.maxAbsId < absId) :
-    Ω.FreshAbsId absId := by
-  intro hcon
-  exact Nat.not_lt_of_ge (State.le_maxAbsId_of_containsAbsId hcon) h
-
 private def listMaxUnnamed : List (Ident × Val) → Nat
   | [] => 0
   | (.unnamed u, _) :: xs => max u (listMaxUnnamed xs)
@@ -675,16 +370,6 @@ theorem State.unnamed_eq_none_of_maxUnnamed_lt {Ω : State} {u : Unnamed}
     have hle : u ≤ Ω.maxUnnamed := le_listMaxUnnamed hmem
     exact False.elim (Nat.not_lt_of_ge hle h)
 
-theorem State.le_maxUnnamed_of_isSome {Ω : State} {u : Unnamed}
-    (h : (Ω (.unnamed u)).isSome = Bool.true) :
-    u ≤ Ω.maxUnnamed := by
-  cases hle : Nat.decLe u Ω.maxUnnamed with
-  | isTrue hle' => exact hle'
-  | isFalse hgt =>
-    have hlt : Ω.maxUnnamed < u := Nat.lt_of_not_le hgt
-    rw [Ω.unnamed_eq_none_of_maxUnnamed_lt hlt] at h
-    contradiction
-
 /-- For any `bound : Nat`, there exists a fresh anonymous variable `u > bound` with `Ω (.unnamed u) = none`. -/
 theorem State.exists_fresh_unnamed_gt (Ω : State) (bound : Nat) :
     ∃ u : Unnamed, bound < u ∧ Ω (.unnamed u) = none :=
@@ -695,13 +380,6 @@ theorem State.exists_fresh_unnamed (Ω : State) :
     ∃ u : Unnamed, Ω (.unnamed u) = none := by
   obtain ⟨u, _, hu⟩ := Ω.exists_fresh_unnamed_gt 0
   exact ⟨u, hu⟩
-
-/-- Given two states `Ω₁` and `Ω₂`, there exists a fresh `u : Unnamed` unbound in both. -/
-theorem State.exists_common_fresh_unnamed (Ω₁ Ω₂ : State) :
-    ∃ u : Unnamed, Ω₁ (.unnamed u) = none ∧ Ω₂ (.unnamed u) = none :=
-  ⟨max Ω₁.maxUnnamed Ω₂.maxUnnamed + 1,
-    Ω₁.unnamed_eq_none_of_maxUnnamed_lt (by omega),
-    Ω₂.unnamed_eq_none_of_maxUnnamed_lt (by omega)⟩
 
 /-! ## Additional Pure `State` and `RegionAbs` Helpers -/
 
@@ -731,21 +409,6 @@ theorem State.findAbs?_removeAbs_ne (Ω : State) {absId₁ absId₂ : AbsId}
           simp [bne_iff_ne, hEq, hne]
         simp [h₁, h₂]
       · by_cases h₂ : B.absId != absId₂ <;> simp [h₁, h₂, ih]
-
-theorem State.findAbs?_removeAbs_self (Ω : State) (absId : AbsId) :
-    (Ω.removeAbs absId).findAbs? absId = none := by
-  cases Ω with
-  | mk env abs =>
-    simp only [State.removeAbs, State.findAbs?]
-    induction abs with
-    | nil => rfl
-    | cons B Bs ih =>
-      simp only [List.filter_cons]
-      by_cases h : B.absId != absId
-      · have hfalse : (B.absId == absId) = Bool.false := by
-          simpa [bne] using h
-        simp [h, hfalse, ih]
-      · simp [h, ih]
 
 theorem State.FreshAbsId.of_abs_map_eq {Ω₁ Ω₂ : State} {a : AbsId}
     (heq : Ω₂.abs.map RegionAbs.absId = Ω₁.abs.map RegionAbs.absId)
@@ -834,15 +497,6 @@ theorem State.substLoan_containsBorrowMut_imp {Ω : State} {ℓ_new ℓ_old ℓ 
     · exact Or.inl ⟨rfl, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
     · exact Or.inr ⟨hne, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
 
-theorem State.updateAbsVals_pushAbs_ne (Ω : State) (A : RegionAbs) (a : AbsId) (vals' : List Val)
-    (hne : a ≠ A.absId) :
-    (Ω.pushAbs A).updateAbsVals a vals' = (Ω.updateAbsVals a vals').pushAbs A := by
-  simp only [State.updateAbsVals, State.pushAbs]
-  congr 1
-  simp only [List.map_append, List.map_singleton]
-  have : (A.absId == a) = Bool.false := beq_false_of_ne hne.symm
-  simp [this]
-
 theorem State.updateAbsVals_pushAbs_self {Ω : State} (A : RegionAbs) (vals' : List Val)
     (hfresh : Ω.FreshAbsId A.absId) :
     (Ω.pushAbs A).updateAbsVals A.absId vals' = Ω.pushAbs { A with vals := vals' } := by
@@ -858,198 +512,6 @@ theorem State.updateAbsVals_pushAbs_self {Ω : State} (A : RegionAbs) (vals' : L
       have hfresh' : (State.mk env Bs).FreshAbsId A.absId :=
         fun ⟨C, hC, hEq⟩ => hfresh ⟨C, List.mem_cons_of_mem B hC, hEq⟩
       simp only [List.map_cons, hne, Bool.false_eq_true, ↓reduceIte, ih hfresh']
-
-alias State.updateAbsVals_pushAbs_self_local := State.updateAbsVals_pushAbs_self
-
-theorem State.mem_abs_of_findAbs? {Ω : State} {absId : AbsId} {A : RegionAbs}
-    (hA : Ω.findAbs? absId = some A) : A ∈ Ω.abs ∧ A.absId = absId := by
-  simp only [State.findAbs?] at hA
-  exact ⟨List.mem_of_find?_eq_some hA,
-    eq_of_beq (List.find?_some (p := fun (B : RegionAbs) => B.absId == absId) hA)⟩
-
-theorem State.findAbs?_pushAbs_ne (Ω : State) {A : RegionAbs} {absId : AbsId}
-    (hne : absId ≠ A.absId) :
-    (Ω.pushAbs A).findAbs? absId = Ω.findAbs? absId := by
-  cases Ω with
-  | mk env abs =>
-    simp only [State.pushAbs, State.findAbs?]
-    induction abs with
-    | nil =>
-      have hfalse : (A.absId == absId) = Bool.false := beq_false_of_ne hne.symm
-      simp [hfalse]
-    | cons B Bs ih =>
-      simp only [List.cons_append, List.find?_cons]
-      split <;> simp [ih]
-
-theorem State.uniqueAbsAt_of_pushAbs {Ω : State} {A : RegionAbs} {a : AbsId}
-    (h : (Ω.pushAbs A).UniqueAbsAt a) : Ω.UniqueAbsAt a := by
-  simp only [State.UniqueAbsAt, State.pushAbs] at h ⊢
-  rw [List.countP_append] at h
-  exact Nat.le_trans (Nat.le_add_right _ _) h
-
-theorem State.findAbs?_pushAbsList_mem_or_old {Ω : State} {As : List RegionAbs}
-    {absId : AbsId} {A : RegionAbs}
-    (hfind : (Ω.pushAbsList As).findAbs? absId = some A) :
-    A ∈ As ∨ Ω.findAbs? absId = some A := by
-  simp only [State.findAbs?, State.pushAbsList, List.find?_append] at hfind
-  cases h : Ω.abs.find? (fun B => B.absId == absId) with
-  | some A' =>
-    rw [h] at hfind
-    injection hfind with hEq
-    subst hEq
-    exact Or.inr h
-  | none =>
-    rw [h] at hfind
-    exact Or.inl (List.mem_of_find?_eq_some hfind)
-
-theorem State.findAbs?_pushAbs_eq_or_old {Ω : State} {A₀ : RegionAbs}
-    {absId : AbsId} {A : RegionAbs}
-    (hfind : (Ω.pushAbs A₀).findAbs? absId = some A) :
-    A = A₀ ∨ Ω.findAbs? absId = some A := by
-  rcases State.findAbs?_pushAbsList_mem_or_old (As := [A₀]) hfind with hmem | hold
-  · exact Or.inl (List.mem_singleton.mp hmem)
-  · exact Or.inr hold
-
-theorem State.findAbs?_pushAbsList_of_ne {Ω : State} {As : List RegionAbs}
-    {absId : AbsId} (hne : ∀ B ∈ As, absId ≠ B.absId) :
-    (Ω.pushAbsList As).findAbs? absId = Ω.findAbs? absId := by
-  simp only [State.findAbs?, State.pushAbsList, List.find?_append]
-  cases h : Ω.abs.find? (fun B => B.absId == absId) with
-  | some A => rfl
-  | none =>
-    simp only [Option.none_or]
-    rw [List.find?_eq_none]
-    intro B hB hEq
-    exact hne B hB (eq_of_beq hEq).symm
-
-theorem State.updateAbsVals_pushAbsList_of_ne {Ω : State} {As : List RegionAbs}
-    {absId : AbsId} (hne : ∀ B ∈ As, absId ≠ B.absId) (vals' : List Val) :
-    (Ω.pushAbsList As).updateAbsVals absId vals' = (Ω.updateAbsVals absId vals').pushAbsList As := by
-  apply State.ext
-  · intro _; rfl
-  · simp only [State.updateAbsVals, State.pushAbsList, List.map_append]
-    congr 1
-    have hmap : As.map (fun A => if A.absId == absId then { A with vals := vals' } else A) = As := by
-      induction As with
-      | nil => rfl
-      | cons B Bs ih =>
-        have hne_B : (B.absId == absId) = false := beq_false_of_ne (fun h => hne B (List.mem_cons.mpr (Or.inl rfl)) h.symm)
-        simp only [List.map_cons, hne_B, List.cons.injEq]
-        exact ⟨rfl, ih (fun C hC => hne C (List.mem_cons_of_mem _ hC))⟩
-    rw [hmap]
-
-theorem State.uniqueAbsAt_pushAbsList_of_ne {Ω : State} {As : List RegionAbs}
-    {a : AbsId} (hne : ∀ B ∈ As, a ≠ B.absId) :
-    (Ω.pushAbsList As).UniqueAbsAt a ↔ Ω.UniqueAbsAt a := by
-  simp only [State.UniqueAbsAt, State.pushAbsList, List.countP_append]
-  have hzero : As.countP (fun B => B.absId == a) = 0 := by
-    rw [List.countP_eq_zero]
-    intro B hB
-    simp only [Bool.not_eq_true]
-    exact beq_false_of_ne (fun h => hne B hB h.symm)
-  rw [hzero, Nat.add_zero]
-
-theorem State.UniqueAbsAt.eq_of_findAbs? {Ω : State} {absId : AbsId} {A : RegionAbs}
-    (huniq : Ω.UniqueAbsAt absId) (hf : Ω.findAbs? absId = some A) :
-    ∀ B ∈ Ω.abs, (B.absId == absId) = Bool.true → B = A := by
-  simp only [State.UniqueAbsAt, State.findAbs?] at huniq hf
-  generalize Ω.abs = As at huniq hf
-  induction As with
-  | nil => simp at hf
-  | cons C As ih =>
-    simp only [List.find?] at hf
-    cases hc : C.absId == absId
-    · rw [hc] at hf
-      have huniq' : As.countP (fun B => B.absId == absId) ≤ 1 := by
-        simpa [List.countP_cons, hc] using huniq
-      intro B hB hBeq
-      rcases List.mem_cons.mp hB with rfl | hB_tl
-      · rw [hc] at hBeq; cases hBeq
-      · exact ih huniq' hf B hB_tl hBeq
-    · rw [hc] at hf; simp only [Option.some.injEq] at hf; subst hf
-      have hzero : As.countP (fun B => B.absId == absId) = 0 := by
-        simp only [List.countP_cons, hc, ↓reduceIte] at huniq; omega
-      intro B hB hBeq
-      rcases List.mem_cons.mp hB with rfl | hB_tl
-      · rfl
-      · exfalso
-        have hnone := List.countP_eq_zero.mp hzero B hB_tl
-        exact hnone hBeq
-
-theorem eq_of_findAbs?_local {Ω : State} {absId : AbsId} {A : RegionAbs}
-    (huniq : Ω.UniqueAbsAt absId) (hf : Ω.findAbs? absId = some A) :
-    ∀ B ∈ Ω.abs, B.absId = absId → B = A :=
-  fun B hB hEq => State.UniqueAbsAt.eq_of_findAbs? huniq hf B hB (beq_iff_eq.mpr hEq)
-
-alias uniqueAbsAt_eq_of_findAbs := eq_of_findAbs?_local
-
-theorem eq_of_findAbs?_of_uniqueAbsAt {Ω : State} {a : AbsId} {A B : RegionAbs}
-    (hfind : Ω.findAbs? a = some A) (huniq : Ω.UniqueAbsAt a)
-    (hB : B ∈ Ω.abs) (hEq : B.absId = a) : B = A :=
-  eq_of_findAbs?_local huniq hfind B hB hEq
-
-theorem State.updateAbsVals_self_of_findAbs? {Ω : State} {A : RegionAbs}
-    (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId) :
-    Ω.updateAbsVals A.absId A.vals = Ω := by
-  apply State.ext
-  · intro _; rfl
-  · simp only [State.updateAbsVals]
-    have hBeq := State.UniqueAbsAt.eq_of_findAbs? huniq hA
-    generalize Ω.abs = As at hBeq
-    induction As with
-    | nil => rfl
-    | cons B Bs ih =>
-      simp only [List.map_cons, List.cons.injEq]
-      have hB_mem : B ∈ B :: Bs := by simp
-      have ih' := ih (fun C hC => hBeq C (List.mem_cons_of_mem _ hC))
-      refine ⟨?_, ih'⟩
-      cases hc : B.absId == A.absId
-      · rfl
-      · have hB_eq : B = A := hBeq B hB_mem hc
-        rw [hB_eq]
-        simp
-
-theorem State.findAbs?_pushAbsList_of_mem {Ω : State} {As : List RegionAbs} {B : RegionAbs}
-    (hfresh : Ω.FreshAbsId B.absId) (hnodup : (As.map RegionAbs.absId).Nodup) (hB : B ∈ As) :
-    (Ω.pushAbsList As).findAbs? B.absId = some B := by
-  simp only [State.findAbs?, State.pushAbsList, List.find?_append]
-  have hnone : Ω.abs.find? (fun C => C.absId == B.absId) = none :=
-    List.find?_eq_none.mpr fun C hC hEq => hfresh ⟨C, hC, eq_of_beq hEq⟩
-  rw [hnone, Option.none_or]
-  induction As with
-  | nil => nomatch hB
-  | cons A As ih =>
-    simp only [List.map_cons, List.nodup_cons] at hnodup
-    rcases List.mem_cons.mp hB with rfl | hB_tl
-    · simp [List.find?]
-    · have hne : (A.absId == B.absId) = Bool.false :=
-        beq_false_of_ne fun e => hnodup.1 (e ▸ List.mem_map_of_mem hB_tl)
-      simp [List.find?, hne, ih hnodup.2 hB_tl]
-
-theorem findAbs?_pushAbsList_of_mem {Ω : State} {As : List RegionAbs} {B : RegionAbs}
-    (hfresh : ∀ A ∈ As, Ω.FreshAbsId A.absId)
-    (hnodup : (As.map RegionAbs.absId).Nodup)
-    (hB : B ∈ As) :
-    (Ω.pushAbsList As).findAbs? B.absId = some B :=
-  State.findAbs?_pushAbsList_of_mem (hfresh B hB) hnodup hB
-
-theorem State.updateAbsVals_pushAbsList_of_fresh {Ω : State} {As : List RegionAbs}
-    {absId : AbsId} (hfresh : Ω.FreshAbsId absId) (vals' : List Val) :
-    (Ω.pushAbsList As).updateAbsVals absId vals' =
-      Ω.pushAbsList (As.map (fun C => if C.absId == absId then { C with vals := vals' } else C)) := by
-  apply State.ext
-  · intro _; rfl
-  · simp only [State.updateAbsVals, State.pushAbsList, List.map_append]
-    congr 1
-    exact RegionAbs.map_set_vals_eq_self fun hm =>
-      let ⟨C, hC, hid⟩ := List.mem_map.mp hm
-      hfresh ⟨C, hC, hid⟩
-
-theorem updateAbsVals_pushAbsList_of_fresh {Ω : State} (As : List RegionAbs) {a : AbsId}
-    (vals' : List Val) (hfresh : Ω.FreshAbsId a) :
-    (Ω.pushAbsList As).updateAbsVals a vals' =
-      Ω.pushAbsList (As.map (fun C => if C.absId == a then { C with vals := vals' } else C)) :=
-  State.updateAbsVals_pushAbsList_of_fresh hfresh vals'
 
 /-! ## Pure-LLBC# Type Compatibility (`EqUpToRegions`, `Ty.eraseRegions`, `Ty.stripRefs`) -/
 
@@ -1068,8 +530,6 @@ inductive EqUpToRegions : Ty → Ty → Prop where
       EqUpToRegions (.refMut ρ τ) (.refMut ρ' τ')
   | rawPtr {τ τ' : Ty} (h : EqUpToRegions τ τ') :
       EqUpToRegions (.rawPtr τ) (.rawPtr τ')
-
-abbrev Ty.EqUpToRegions : Ty → Ty → Prop := LeanDev.LLBCSharp.EqUpToRegions
 
 /-- Structural decision procedure for `EqUpToRegions`. -/
 def decEqUpToRegions : (τ₁ τ₂ : Ty) → Decidable (EqUpToRegions τ₁ τ₂)

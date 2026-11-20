@@ -21,36 +21,6 @@ open LeanDev.HLLC.Iris
 
 /-! ## 1. Pure Hygiene & `EvalVal` Helpers -/
 
-theorem TranslateValHLLC_hasVar_false_of_ne_symVar {Ω : State} {v : Val} {e : HLLC.Expr}
-    (htr : TranslateValHLLC Ω v e) {y : Var} (hy : ∀ σ : SymId, y ≠ symVar σ) :
-    e.hasVar y = Bool.false := by
-  induction htr with
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | ignored _ => rfl
-  | sym σ _ => exact beq_false_of_ne (hy σ).symm
-  | pair _ _ ih₀ ih₁ => simp only [HLLC.Expr.hasVar, ih₀, ih₁, Bool.or_self]
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih
-  | borrowShr _ _ _ ih | borrowRes _ _ _ ih => exact ih
-
-theorem TranslateValHLLC_hasVar_tmpVar_false {Ω : State} {v : Val} {e : HLLC.Expr}
-    (htr : TranslateValHLLC Ω v e) (idx : Nat) :
-    e.hasVar (tmpVar idx) = Bool.false :=
-  TranslateValHLLC_hasVar_false_of_ne_symVar htr fun σ => (symVar_ne_tmpVar σ idx).symm
-
-theorem TranslateValHLLC_hasVar_anonVar_false {Ω : State} {v : Val} {e : HLLC.Expr}
-    (htr : TranslateValHLLC Ω v e) (u : Unnamed) :
-    e.hasVar (anonVar u) = Bool.false :=
-  TranslateValHLLC_hasVar_false_of_ne_symVar htr fun σ => (anonVar_ne_symVar u σ)
-
-theorem TranslateValHLLC_hasVar_progVar_false {Ω : State} {v : Val} {e : HLLC.Expr}
-    (htr : TranslateValHLLC Ω v e) (x : LLBC.Var) :
-    e.hasVar (progVar x) = Bool.false :=
-  TranslateValHLLC_hasVar_false_of_ne_symVar htr fun σ => (progVar_ne_symVar x σ)
-
-theorem TranslateValHLLC_hasVar_backVar_false {Ω : State} {v : Val} {e : HLLC.Expr}
-    (htr : TranslateValHLLC Ω v e) (b : AbsId) :
-    e.hasVar (backVar b) = Bool.false :=
-  TranslateValHLLC_hasVar_false_of_ne_symVar htr fun σ => (symVar_ne_backVar σ b).symm
-
 theorem hasVar_tmpVar_translatePlace (Ω : State) (p : Place) (idx : Nat) :
     (translatePlace Ω p).hasVar (tmpVar idx) = Bool.false := by
   induction p with
@@ -175,85 +145,6 @@ theorem EvalVal.toEvalValDefault {Ω : State} {ρ : HLLCEnv} {v : Val} {hv : HLL
   | borrowShr τ hfind _ ih => exact .borrowShr τ hfind (ih w hopt)
   | borrowRes τ hfind _ ih => exact .borrowRes τ hfind (ih w hopt)
   | bot _ | loanMut _ _ | ignored _ => cases hopt
-
-theorem EvalVal.toEvalValWithPrev {Ω : State} {ρ : HLLCEnv} {v : Val} {hv : HLLC.Val}
-    (hev : EvalVal Ω ρ v (some hv)) (prev? : Option HLLC.Val) :
-    EvalValWithPrev Ω ρ v prev? (some hv) := by
-  suffices h : ∀ hv?, EvalVal Ω ρ v hv? →
-      ∀ prev? w, hv? = some w → EvalValWithPrev Ω ρ v prev? hv? from
-    h (some hv) hev prev? hv rfl
-  clear hev
-  intro hv? hev prev? w hopt
-  induction hev generalizing prev? w with
-  | lit l => exact .lit l prev?
-  | rawPtr bi off τ => exact .rawPtr bi off τ prev?
-  | sym σ τ => exact .sym σ τ prev?
-  | pair _ _ ih₀ ih₁ =>
-    rcases eq_some_of_pairHLLCOpt hopt with ⟨⟨va, rfl⟩, ⟨vb, rfl⟩⟩
-    exact .pair (ih₀ (fstHLLCOpt prev?) va rfl) (ih₁ (sndHLLCOpt prev?) vb rfl)
-  | left τ _ ih =>
-    rcases eq_some_of_map_some hopt with ⟨va, rfl⟩
-    exact .left τ (ih (inlPrevHLLCOpt prev?) va rfl)
-  | right τ _ ih =>
-    rcases eq_some_of_map_some hopt with ⟨va, rfl⟩
-    exact .right τ (ih (inrPrevHLLCOpt prev?) va rfl)
-  | borrowMut ℓ _ ih => exact .borrowMut ℓ (ih prev? w hopt)
-  | loanShr ℓ _ ih => exact .loanShr ℓ (ih prev? w hopt)
-  | borrowShr τ hfind hw _ => exact .borrowShr τ prev? hfind hw
-  | borrowRes τ hfind hw _ => exact .borrowRes τ prev? hfind hw
-  | bot _ | loanMut _ _ | ignored _ => cases hopt
-
-theorem lookup?_symVar_of_evalValWithPrev_stripLoans_sym {Ω : State} {ρ : HLLCEnv} {w : Val}
-    {prev? hv? : Option HLLC.Val} {σ : SymId} {τ : Ty}
-    (hstrip : w.stripLoans = .sym σ τ) (hev : EvalValWithPrev Ω ρ w prev? hv?) :
-    ρ.lookup? (symVar σ) = hv? := by
-  induction w with
-  | loanShr _ _ ih =>
-    simp only [Val.stripLoans] at hstrip
-    cases hev with
-    | loanShr _ hsub => exact ih hstrip hsub
-  | sym σ' τ' =>
-    simp only [Val.stripLoans, Val.sym.injEq] at hstrip
-    rcases hstrip with ⟨rfl, rfl⟩
-    cases hev; rfl
-  | lit _ | rawPtr _ _ _ | pair _ _ | left _ _ | right _ _ | bot _ | loanMut _ _ | borrowMut _ _
-  | borrowShr _ _ | borrowRes _ _ | ignored _ =>
-    simp [Val.stripLoans] at hstrip
-
-theorem lookup?_symVar_of_evalValWithPrev_stripLoans_borrowMut_sym {Ω : State} {ρ : HLLCEnv}
-    {w : Val} {prev? hv? : Option HLLC.Val} {ℓ : Loan} {σ : SymId} {τ : Ty}
-    (hstrip : w.stripLoans = .borrowMut ℓ (.sym σ τ)) (hev : EvalValWithPrev Ω ρ w prev? hv?) :
-    ρ.lookup? (symVar σ) = hv? := by
-  induction w with
-  | loanShr _ _ ih =>
-    simp only [Val.stripLoans] at hstrip
-    cases hev with
-    | loanShr _ hsub => exact ih hstrip hsub
-  | borrowMut ℓ' v =>
-    simp only [Val.stripLoans, Val.borrowMut.injEq] at hstrip
-    rcases hstrip with ⟨rfl, rfl⟩
-    cases hev with
-    | borrowMut _ hsub => cases hsub; rfl
-  | lit _ | rawPtr _ _ _ | sym _ _ | pair _ _ | left _ _ | right _ _ | bot _ | loanMut _ _
-  | borrowShr _ _ | borrowRes _ _ | ignored _ =>
-    simp [Val.stripLoans] at hstrip
-
-theorem lookup?_symVar_of_evalVal_stripLoans_sym {Ω : State} {ρ : HLLCEnv} {w : Val}
-    {hv? : Option HLLC.Val} {σ : SymId} {τ : Ty}
-    (hstrip : w.stripLoans = .sym σ τ) (hev : EvalVal Ω ρ w hv?) :
-    ρ.lookup? (symVar σ) = hv? := by
-  induction w with
-  | loanShr _ _ ih =>
-    simp only [Val.stripLoans] at hstrip
-    cases hev with
-    | loanShr _ hsub => exact ih hstrip hsub
-  | sym σ' τ' =>
-    simp only [Val.stripLoans, Val.sym.injEq] at hstrip
-    rcases hstrip with ⟨rfl, rfl⟩
-    cases hev; rfl
-  | lit _ | rawPtr _ _ _ | pair _ _ | left _ _ | right _ _ | bot _ | loanMut _ _ | borrowMut _ _
-  | borrowShr _ _ | borrowRes _ _ | ignored _ =>
-    simp [Val.stripLoans] at hstrip
 
 /-! ## 2. Value & Hole Translation `wp` Rules -/
 
@@ -459,48 +350,6 @@ theorem wp_substMany_holeToExprStateHLLC {hlc : HasLC} {GF : BundledGFunctors} [
       exact wp_substMany_holeToExprHLLC htr
         (hprev (fun _ _ => by simp [hm]) (fun _ _ _ => by simp [hm])) Φ
 
-theorem wp_substMany_holeToExprStateHLLC_of_evalValWithPrev {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv} {h : Hole}
-    {w : Val} {e : HLLC.Expr} {hv : HLLC.Val} (hlook : Ω.lookup h = some w)
-    (htr : holeToExprStateHLLC Ω h = some e)
-    (hev : EvalValWithPrev Ω ρ w (evalHolePrev? ρ h) (some hv))
-    (hprev : (∀ σ τ, w.stripLoans ≠ .sym σ τ) →
-      (∀ ℓ σ τ, w.stripLoans ≠ .borrowMut ℓ (.sym σ τ)) →
-      evalHolePrev? ρ h = some hv)
-    (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (e.substMany ρ) Φ = iprop(|={E}=> Φ (.val hv)) := by
-  refine wp_substMany_holeToExprStateHLLC htr ?_ ?_ ?_ Φ
-  · intro σ τ hmap
-    simp only [hlook, Option.map_some, Option.some.injEq] at hmap
-    exact lookup?_symVar_of_evalValWithPrev_stripLoans_sym hmap hev
-  · intro ℓ σ τ hmap
-    simp only [hlook, Option.map_some, Option.some.injEq] at hmap
-    exact lookup?_symVar_of_evalValWithPrev_stripLoans_borrowMut_sym hmap hev
-  · intro hns hnb
-    exact hprev (fun σ τ hs => hns σ τ (by simp [hlook, hs]))
-      (fun ℓ σ τ hb => hnb ℓ σ τ (by simp [hlook, hb]))
-
-theorem wp_substMany_holeOrValToExprHLLC {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv} {h : Hole}
-    {v : Val} {e : HLLC.Expr} {hv : HLLC.Val}
-    (htr : HoleOrValToExprHLLC Ω h v e) (hevh : EvalHoleOrVal Ω ρ h v (some hv))
-    (hlook : holeToExprStateHLLC Ω h = some e → Ω.lookup h = some v)
-    (hprev : holeToExprStateHLLC Ω h = some e → (∀ σ τ, v.stripLoans ≠ .sym σ τ) →
-      (∀ ℓ σ τ, v.stripLoans ≠ .borrowMut ℓ (.sym σ τ)) → evalHolePrev? ρ h = some hv)
-    (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (e.substMany ρ) Φ = iprop(|={E}=> Φ (.val hv)) := by
-  cases htr with
-  | someHole hsome =>
-    cases hevh with
-    | someHole _ hev_v =>
-      exact wp_substMany_holeToExprStateHLLC_of_evalValWithPrev
-        (hlook hsome) hsome hev_v (hprev hsome) Φ
-    | noneHole hnone _ => rw [hsome] at hnone; cases hnone
-  | noneHole hnone htr_v =>
-    cases hevh with
-    | someHole hsome _ => rw [hsome] at hnone; cases hnone
-    | noneHole _ hev_v => exact wp_substMany_translateValDefault htr_v hev_v Φ
-
 /-! ## 3. `Place`, `PlaceUpdate`, `Operand`, & `Rval` Translation `wp` Rules -/
 
 theorem wp_substMany_translatePlace_var {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF}
@@ -539,24 +388,6 @@ theorem wp_substMany_translatePlace_proj_snd {hlc : HasLC} {GF : BundledGFunctor
       iprop(|={E}=> Φ (.val hv₁)) := by
   simp only [translatePlace, substMany_snd, wpWith_snd]
   rw [hp, bindVal_val, fupd_idem_eq]
-
-theorem wp_substMany_translatePlace_proj_left_shortcut {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv} {p : Place}
-    {v : Val} {σ : SymId} {τ : Ty} {hv : HLLC.Val}
-    (hrd : readPlace? Ω .imm (.proj p .left) = some v) (hstrip : v.stripLoans = .sym σ τ)
-    (hlook : ρ.lookup? (symVar σ) = some hv) (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((translatePlace Ω (.proj p .left)).substMany ρ) Φ =
-      iprop(|={E}=> Φ (.val hv)) := by
-  simp only [translatePlace, hrd, hstrip, substMany_var_of_lookup?_some hlook, wpWith_val]
-
-theorem wp_substMany_translatePlace_proj_right_shortcut {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv} {p : Place}
-    {v : Val} {σ : SymId} {τ : Ty} {hv : HLLC.Val}
-    (hrd : readPlace? Ω .imm (.proj p .right) = some v) (hstrip : v.stripLoans = .sym σ τ)
-    (hlook : ρ.lookup? (symVar σ) = some hv) (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((translatePlace Ω (.proj p .right)).substMany ρ) Φ =
-      iprop(|={E}=> Φ (.val hv)) := by
-  simp only [translatePlace, hrd, hstrip, substMany_var_of_lookup?_some hlook, wpWith_val]
 
 theorem wp_substMany_translatePlace_proj_left {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv} {p : Place}
@@ -801,16 +632,6 @@ theorem wp_substMany_translateRval_unop {hlc : HasLC} {GF : BundledGFunctors}
       iprop(|={E}=> Φ (.val hv')) := by
   simp only [translateRval, substMany_unop, wpWith_unop, ho, bindVal_val, hop, fupd_idem_eq]
 
-theorem wp_substMany_translateRval_unop_bind {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {uop : UnOp} {op : Operand} (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((translateRval Ω (.unop uop op)).substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op).substMany ρ) (bindVal Φ fun v =>
-        match HLLC.evalUnOp (translateUnOp uop) v with
-        | some v' => iprop(|={E}=> Φ (.val v'))
-        | none => iprop(|={E}=> False)) := by
-  simp only [translateRval, substMany_unop, wpWith_unop]; rfl
-
 theorem wp_substMany_translateRval_binop {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
     {bop : BinOp} {op₀ op₁ : Operand} {hv₀ hv₁ hv' : HLLC.Val}
@@ -823,39 +644,10 @@ theorem wp_substMany_translateRval_binop {hlc : HasLC} {GF : BundledGFunctors}
       iprop(|={E}=> Φ (.val hv')) := by
   simp only [translateRval, substMany_binop, wpWith_binop, ho₀, bindVal_val, ho₁, hop, fupd_idem_eq]
 
-theorem wp_substMany_translateRval_binop_bind {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {bop : BinOp} {op₀ op₁ : Operand} (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((translateRval Ω (.binop bop op₀ op₁)).substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op₀).substMany ρ) (bindVal Φ fun v₀ =>
-        HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op₁).substMany ρ) (bindVal Φ fun v₁ =>
-          match HLLC.evalBinOp (translateBinOp bop) v₀ v₁ with
-          | some v' => iprop(|={E}=> Φ (.val v'))
-          | none => iprop(|={E}=> False))) := by
-  simp only [translateRval, substMany_binop, wpWith_binop]; rfl
-
 theorem wp_substMany_translateRval_mutBorrow {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
     {p : Place} (Φ : Post GF) :
     HLLC.Iris.wpWith MSpecs E prog ((translateRval Ω (.mutBorrow p)).substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog ((translatePlace Ω p).substMany ρ) Φ := rfl
-
-theorem wp_substMany_translateRval_sharedBorrow {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {p : Place} (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((translateRval Ω (.sharedBorrow p)).substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog ((translatePlace Ω p).substMany ρ) Φ := rfl
-
-theorem wp_substMany_translateRval_reservedBorrow {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {p : Place} (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((translateRval Ω (.reservedBorrow p)).substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog ((translatePlace Ω p).substMany ρ) Φ := rfl
-
-theorem wp_substMany_translateRval_rawPtr {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {p : Place} (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((translateRval Ω (.rawPtr p)).substMany ρ) Φ =
       HLLC.Iris.wpWith MSpecs E prog ((translatePlace Ω p).substMany ρ) Φ := rfl
 
 /-! ## 4. Reorg & Symbolic Call `wp` Helpers -/
@@ -896,26 +688,6 @@ theorem EvalVal.set_anonVar {Ω : State} {ρ : HLLCEnv} {u : Unnamed} {hv_u : HL
   | loanMut ℓ τ => exact .loanMut ℓ τ
   | ignored τ => exact .ignored τ
 
-theorem EvalValDefault.set_anonVar {Ω : State} {ρ : HLLCEnv} {u : Unnamed} {hv_u : HLLC.Val}
-    {v : Val} {hv? : Option HLLC.Val} (hev : EvalValDefault Ω ρ v hv?) :
-    EvalValDefault Ω (ρ.set (anonVar u) hv_u) v hv? := by
-  induction hev with
-  | lit l => exact .lit l
-  | rawPtr bi off τ => exact .rawPtr bi off τ
-  | sym σ τ =>
-    simpa [HLLCEnv.lookup?_set, (anonVar_ne_symVar u σ).symm] using
-      (EvalValDefault.sym (Ω := Ω) (ρ := ρ.set (anonVar u) hv_u) σ τ)
-  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
-  | left τ _ ih => exact .left τ ih
-  | right τ _ ih => exact .right τ ih
-  | borrowMut ℓ _ ih => exact .borrowMut ℓ ih
-  | loanShr ℓ _ ih => exact .loanShr ℓ ih
-  | borrowShr τ hfind _ ih => exact .borrowShr τ hfind ih
-  | borrowRes τ hfind _ ih => exact .borrowRes τ hfind ih
-  | bot τ => exact .bot τ
-  | loanMut ℓ τ => exact .loanMut ℓ τ
-  | ignored τ => exact .ignored τ
-
 theorem wp_substMany_bindShrReleasesHLLC_step {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω_rem : State} {ρ : HLLCEnv}
     {u : Unnamed} {ℓ : Loan} {τ : Ty} {e_shr k_rest : HLLC.Expr} {hv : HLLC.Val}
@@ -924,24 +696,6 @@ theorem wp_substMany_bindShrReleasesHLLC_step {hlc : HasLC} {GF : BundledGFuncto
     HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.letIn (anonVar u) e_shr k_rest).substMany ρ) Φ =
       HLLC.Iris.wpWith MSpecs E prog (k_rest.substMany (ρ.set (anonVar u) hv)) Φ := by
   rw [wp_substMany_letIn_bind, wp_substMany_translateValDefault htr hev, bindVal_val, fupd_wpWith]
-
-theorem wp_substMany_bindShrReleasesHLLC_default {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω_rem : State}
-    {shrPairs : List (Unnamed × Loan × Ty)} {k k_shr : HLLC.Expr} {ρ : HLLCEnv}
-    {hvs : List HLLC.Val}
-    (hrel : BindShrReleasesHLLC Ω_rem shrPairs k k_shr)
-    (hev : List.Forall₂
-      (fun p hv => EvalValDefault Ω_rem ρ (.borrowShr p.2.1 p.2.2) (some hv)) shrPairs hvs)
-    (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (k_shr.substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (k.substMany (setList ρ ((shrPairs.map fun p => anonVar p.1).zip hvs))) Φ := by
-  induction hrel generalizing ρ hvs Φ with
-  | nil _ => cases hev; rfl
-  | cons htr_shr hrest ih =>
-    cases hev with
-    | cons hev_hd hev_tl =>
-      rw [wp_substMany_bindShrReleasesHLLC_step htr_shr hev_hd]
-      exact ih (List.Forall₂.imp (fun h => EvalValDefault.set_anonVar h) hev_tl) Φ
 
 theorem wp_substMany_bindShrReleasesHLLC {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω_rem : State}
@@ -993,52 +747,6 @@ theorem wp_substMany_buildCallExpr_eq {hlc : HasLC} {GF : BundledGFunctors} [Inv
   dsimp only [buildCallExpr]
   rw [wp_substMany_letTuple_bind, wp_substMany_call_map_translateOperand fnName hargs]
 
-theorem wp_substMany_buildCallExpr_mono {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF}
-    {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {dest : Var} {fnName : FunName} {args : List Operand} {args_hv : List HLLC.Val}
-    {backVars : List Var} {k : HLLC.Expr}
-    (hargs : List.Forall₂ (fun op hv => ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op).substMany ρ) Ψ =
-        iprop(|={E}=> Ψ (.val hv))) args args_hv)
-    (hvars : ∀ x ∈ dest :: backVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hk : ∀ j, 1 ≤ j → k.hasVar (tmpVar j) = Bool.false)
-    (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (.call fnName (args_hv.map HLLC.Expr.val))
-      (bindVal Φ fun v_tup => iprop(
-        ∃ vs : List HLLC.Val,
-          ⌜v_tup = mkTupleVal vs ∧ (dest :: backVars).length = vs.length⌝ ∗
-          HLLC.Iris.wpWith MSpecs E prog (k.substMany (setList ρ ((dest :: backVars).zip vs))) Φ)) ⊢
-      HLLC.Iris.wpWith MSpecs E prog ((buildCallExpr Ω dest fnName args backVars k).substMany ρ) Φ := by
-  rw [wp_substMany_buildCallExpr_eq dest fnName backVars k hargs Φ]
-  refine wpWith_mono (fun r => ?_)
-  cases r with
-  | panic => exact .rfl
-  | val v_tup =>
-    simp only [bindVal_val]
-    iintro ⟨%vs, %hvtup, Hwp⟩
-    rcases hvtup with ⟨rfl, hlen⟩
-    rw [wp_substMany_letTuple_val hlen hvars hk Φ]
-    iexact Hwp
-
-theorem wp_substMany_buildCallExpr {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF}
-    {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {dest : Var} {fnName : FunName} {args : List Operand} {args_hv vs : List HLLC.Val}
-    {backVars : List Var} {k : HLLC.Expr}
-    (hargs : List.Forall₂ (fun op hv => ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op).substMany ρ) Ψ =
-        iprop(|={E}=> Ψ (.val hv))) args args_hv)
-    (hlen : (dest :: backVars).length = vs.length)
-    (hvars : ∀ x ∈ dest :: backVars, ∀ j, 1 ≤ j → x ≠ tmpVar j)
-    (hk : ∀ j, 1 ≤ j → k.hasVar (tmpVar j) = Bool.false)
-    (hcall : ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog (.call fnName (args_hv.map HLLC.Expr.val)) Ψ =
-        iprop(|={E}=> Ψ (.val (mkTupleVal vs))))
-    (Φ : Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((buildCallExpr Ω dest fnName args backVars k).substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (k.substMany (setList ρ ((dest :: backVars).zip vs))) Φ := by
-  rw [wp_substMany_buildCallExpr_eq dest fnName backVars k hargs Φ, hcall, bindVal_val, fupd_wpWith]
-  exact wp_substMany_letTuple_val hlen hvars hk Φ
-
 theorem hasVar_tmpVar_foldr_defaultBackClosures (As : List RegionAbs) (k : HLLC.Expr) (idx : Nat)
     (hk : k.hasVar (tmpVar idx) = Bool.false) :
     (As.foldr (fun A acc =>
@@ -1068,316 +776,5 @@ theorem wp_substMany_foldr_defaultBackClosures {hlc : HasLC} {GF : BundledGFunct
   | cons A rest ih =>
     rw [List.foldr_cons, wp_substMany_letIn_val]
     exact ih _
-
-private theorem lookup?_tmpVar0_bindValSymsEnv_setList (v : Val) (hv : HLLC.Val)
-    (ρ : HLLCEnv) (As : List RegionAbs) (hasMut : Bool) (hv_ret : HLLC.Val)
-    (backHVs : List HLLC.Val) :
-    (bindValSymsEnv v hv
-      (setList ρ (((tmpVar 0) :: (if hasMut then As.map fun A => backVar A.absId else [])).zip
-        (hv_ret :: backHVs)))).lookup? (tmpVar 0) = some hv_ret := by
-  rw [lookup?_bindValSymsEnv_of_not_mem_allSyms _ _ _ (fun σ _ => (symVar_ne_tmpVar σ 0).symm)]
-  simp only [List.zip_cons_cons, setList_cons]
-  refine (lookup?_setList_of_not_mem _ _ ?_).trans (by simp)
-  intro hmem
-  rcases List.mem_map.mp hmem with ⟨⟨x, _⟩, hzip, rfl⟩
-  have hx := (List.of_mem_zip hzip).1
-  by_cases hm : hasMut = true <;> simp only [hm, ↓reduceIte] at hx
-  · rcases List.mem_map.mp hx with ⟨A, _, hbk⟩
-    exact backVar_ne_tmpVar A.absId 0 hbk
-  · simp at hx
-
-private theorem hasVar_tmpVar_succ_applyCallUpd (dest : Place) (As : List RegionAbs)
-    (v_out : Val) (hasMut : Bool) (k : HLLC.Expr) (j : Nat) (hj : 1 ≤ j)
-    (hk : k.hasVar (tmpVar j) = Bool.false) :
-    (bindValSyms (v_out.expandShrLoans As) (.var (tmpVar 0))
-      (HLLC.Expr.letIn (progVar dest.rootVar)
-        (translatePlaceUpdate Ω dest (.var (tmpVar 0)))
-        (if hasMut = true then k
-        else As.foldr (fun A acc =>
-          HLLC.Expr.letIn (backVar A.absId)
-            (.val (.lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))) acc)
-          k))).hasVar (tmpVar j) = Bool.false := by
-  have hne0 : tmpVar 0 ≠ tmpVar j := mt tmpVar_inj.mp (by omega)
-  have he0 : (HLLC.Expr.var (tmpVar 0)).hasVar (tmpVar j) = Bool.false := beq_false_of_ne hne0
-  refine bindValSyms_hasVar_tmpVar_false _ _ _ j he0 ?_
-  have hk_backs :
-      (if hasMut = true then k
-      else As.foldr (fun A acc =>
-        HLLC.Expr.letIn (backVar A.absId)
-          (.val (.lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))) acc)
-        k).hasVar (tmpVar j) = Bool.false := by
-    cases hasMut <;> simp [hk, hasVar_tmpVar_foldr_defaultBackClosures As k j hk]
-  simp [HLLC.Expr.hasVar, hasVar_tmpVar_translatePlaceUpdate Ω dest he0, hk_backs]
-
-private theorem wpArgs_translateOperand_set_anonVar {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {args : List Operand} {args_hv : List HLLC.Val} (u : Unnamed) (hv_p : HLLC.Val)
-    (hargs : List.Forall₂ (fun op hv => ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op).substMany ρ) Ψ =
-        iprop(|={E}=> Ψ (.val hv))) args args_hv) :
-    List.Forall₂ (fun op hv => ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op).substMany (ρ.set (anonVar u) hv_p)) Ψ =
-        iprop(|={E}=> Ψ (.val hv))) args args_hv :=
-  List.Forall₂.imp (fun {op _} h Ψ => by
-    rw [substMany_set_of_hasVar_false (hasVar_anonVar_translateOperand Ω op u)]
-    exact h Ψ) hargs
-
-private theorem wp_substMany_applyCallUpd_eq {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ_pre : HLLCEnv}
-    {dest : Place} {As : List RegionAbs} {v_out : Val} {hasMut : Bool} {k : HLLC.Expr}
-    {hv_ret hv_root : HLLC.Val} {backHVs : List HLLC.Val}
-    (hagree : ValLiveAgree (v_out.expandShrLoans As) hv_ret hv_ret)
-    (hupd : ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translatePlaceUpdate Ω dest (.var (tmpVar 0))).substMany
-        (bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-          (setList ρ_pre (((tmpVar 0) :: (if hasMut then As.map fun A => backVar A.absId else [])).zip
-            (hv_ret :: backHVs))))) Ψ =
-        iprop(|={E}=> Ψ (.val hv_root)))
-    (Φ : Post GF) :
-    let backVars := if hasMut then As.map fun A => backVar A.absId else []
-    let k_backs := if hasMut then k
-      else As.foldr (fun A acc =>
-        HLLC.Expr.letIn (backVar A.absId)
-          (.val (.lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))) acc)
-        k
-    let k_upd := bindValSyms (v_out.expandShrLoans As) (.var (tmpVar 0))
-      (HLLC.Expr.letIn (progVar dest.rootVar) (translatePlaceUpdate Ω dest (.var (tmpVar 0))) k_backs)
-    let ρ₂ := bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-      (setList ρ_pre ((tmpVar 0 :: backVars).zip (hv_ret :: backHVs)))
-    let ρ₃ := ρ₂.set (progVar dest.rootVar) hv_root
-    let ρ_fin := if hasMut then ρ₃
-      else setList ρ₃ (As.map fun A =>
-        (backVar A.absId, .lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys)))))
-    HLLC.Iris.wpWith MSpecs E prog
-        (k_upd.substMany (setList ρ_pre ((tmpVar 0 :: backVars).zip (hv_ret :: backHVs)))) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (k.substMany ρ_fin) Φ := by
-  dsimp only
-  have htmp :
-      ∀ Ψ : Post GF,
-        HLLC.Iris.wpWith MSpecs E prog
-            ((HLLC.Expr.var (tmpVar 0)).substMany
-              (setList ρ_pre (((tmpVar 0) :: (if hasMut then As.map fun A => backVar A.absId else [])).zip
-                (hv_ret :: backHVs)))) Ψ =
-          iprop(|={E}=> Ψ (.val hv_ret)) := by
-    intro Ψ
-    have hl :
-        (setList ρ_pre (((tmpVar 0) :: (if hasMut then As.map fun A => backVar A.absId else [])).zip
-          (hv_ret :: backHVs))).lookup? (tmpVar 0) = some hv_ret := by
-      simp only [List.zip_cons_cons, setList_cons]
-      refine (lookup?_setList_of_not_mem _ _ ?_).trans (by simp)
-      intro hmem
-      rcases List.mem_map.mp hmem with ⟨⟨x, _⟩, hzip, rfl⟩
-      have hx := (List.of_mem_zip hzip).1
-      cases hasMut <;> simp at hx
-      · rcases hx with ⟨A, _, hbk⟩
-        exact backVar_ne_tmpVar A.absId 0 hbk
-    simp only [substMany_var_of_lookup?_some hl, wpWith_val]
-  have hno : ∀ σ ∈ (v_out.expandShrLoans As).allSyms,
-      (HLLC.Expr.var (tmpVar 0)).hasVar (symVar σ) = Bool.false :=
-    fun σ _ => beq_false_of_ne (symVar_ne_tmpVar σ 0).symm
-  rw [wp_substMany_bindValSyms htmp hagree hno, wp_substMany_letIn_bind, hupd, bindVal_val, fupd_wpWith]
-  cases hasMut
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    exact wp_substMany_foldr_defaultBackClosures As k _ Φ
-  · rfl
-
-private theorem wp_substMany_applyCallCore_mono {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} (ρ_pre : HLLCEnv)
-    {dest : Place} {fnName : FunName} {args : List Operand} {args_hv : List HLLC.Val}
-    {As : List RegionAbs} {v_out : Val} {hasMut : Bool} {k : HLLC.Expr}
-    (hargs : List.Forall₂ (fun op hv => ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op).substMany ρ_pre) Ψ =
-        iprop(|={E}=> Ψ (.val hv))) args args_hv)
-    (hk : ∀ j, 1 ≤ j → k.hasVar (tmpVar j) = Bool.false) (Φ : Post GF) :
-    let backVars := if hasMut then As.map fun A => backVar A.absId else []
-    let k_backs := if hasMut then k
-      else As.foldr (fun A acc =>
-        HLLC.Expr.letIn (backVar A.absId)
-          (.val (.lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))) acc)
-        k
-    let k_upd := bindValSyms (v_out.expandShrLoans As) (.var (tmpVar 0))
-      (HLLC.Expr.letIn (progVar dest.rootVar) (translatePlaceUpdate Ω dest (.var (tmpVar 0))) k_backs)
-    HLLC.Iris.wpWith MSpecs E prog (.call fnName (args_hv.map HLLC.Expr.val))
-      (bindVal Φ fun v_tup => iprop(
-        ∃ (hv_ret : HLLC.Val) (backHVs : List HLLC.Val) (hv_root : HLLC.Val),
-          ⌜v_tup = mkTupleVal (hv_ret :: backHVs) ∧ backHVs.length = backVars.length ∧
-            ValLiveAgree (v_out.expandShrLoans As) hv_ret hv_ret ∧
-            (∀ Ψ : Post GF,
-              HLLC.Iris.wpWith MSpecs E prog ((translatePlaceUpdate Ω dest (.var (tmpVar 0))).substMany
-                (bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-                  (setList ρ_pre ((tmpVar 0 :: backVars).zip (hv_ret :: backHVs))))) Ψ =
-                iprop(|={E}=> Ψ (.val hv_root)))⌝ ∗
-          HLLC.Iris.wpWith MSpecs E prog (k.substMany
-            (let ρ₃ := (bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-              (setList ρ_pre ((tmpVar 0 :: backVars).zip (hv_ret :: backHVs)))).set
-                (progVar dest.rootVar) hv_root
-            if hasMut then ρ₃
-            else setList ρ₃ (As.map fun A =>
-              (backVar A.absId, .lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))))) Φ)) ⊢
-      HLLC.Iris.wpWith MSpecs E prog ((buildCallExpr Ω (tmpVar 0) fnName args backVars k_upd).substMany ρ_pre) Φ := by
-  have hvars : ∀ x ∈ (tmpVar 0) :: (if hasMut then As.map fun A => backVar A.absId else []),
-      ∀ j, 1 ≤ j → x ≠ tmpVar j := by
-    intro x hx j hj
-    rcases List.mem_cons.mp hx with rfl | hrest
-    · exact mt tmpVar_inj.mp (by omega)
-    · split at hrest
-      · rcases List.mem_map.mp hrest with ⟨A, _, rfl⟩; exact backVar_ne_tmpVar A.absId j
-      · cases hrest
-  have hk_upd := hasVar_tmpVar_succ_applyCallUpd (Ω := Ω) dest As v_out hasMut k
-  refine (wpWith_mono (fun r => ?_)).trans
-    (wp_substMany_buildCallExpr_mono hargs hvars (fun j hj => hk_upd j hj (hk j hj)) Φ)
-  cases r with
-  | panic => exact .rfl
-  | val v_tup =>
-    simp only [bindVal_val]
-    iintro ⟨%hv_ret, %backHVs, %hv_root, %hspec, Hwp⟩
-    rcases hspec with ⟨rfl, hlen, hagree, hupd⟩
-    iexists (hv_ret :: backHVs)
-    have hlen' : ((tmpVar 0) :: (if hasMut then As.map fun A => backVar A.absId else [])).length =
-        (hv_ret :: backHVs).length := by simp [hlen]
-    rw [wp_substMany_applyCallUpd_eq hagree hupd Φ]
-    isplitl []
-    · exact BI.pure_intro ⟨rfl, hlen'⟩
-    · iexact Hwp
-
-theorem wp_substMany_applyCallSymbolicHLLC_mono {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {dest : Place} {fnName : FunName} {args : List Operand} {args_hv : List HLLC.Val}
-    {fd : FunDecl} {As : List RegionAbs} {v_out v_p : Val} {u : Unnamed} {k : HLLC.Expr}
-    {hv_p : HLLC.Val}
-    (hp : v_p.isBot = Bool.false → ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translatePlace Ω dest).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv_p)))
-    (hargs : List.Forall₂ (fun op hv => ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op).substMany ρ) Ψ =
-        iprop(|={E}=> Ψ (.val hv))) args args_hv)
-    (hk : ∀ j, 1 ≤ j → k.hasVar (tmpVar j) = Bool.false)
-    (Φ : Post GF) :
-    let hasMut := fd.hasMutSignature
-    let backVars := if hasMut then As.map fun A => backVar A.absId else []
-    let ρ_pre := if v_p.isBot then ρ else ρ.set (anonVar u) hv_p
-    HLLC.Iris.wpWith MSpecs E prog (.call fnName (args_hv.map HLLC.Expr.val))
-      (bindVal Φ fun v_tup => iprop(
-        ∃ (hv_ret : HLLC.Val) (backHVs : List HLLC.Val) (hv_root : HLLC.Val),
-          ⌜v_tup = mkTupleVal (hv_ret :: backHVs) ∧ backHVs.length = backVars.length ∧
-            ValLiveAgree (v_out.expandShrLoans As) hv_ret hv_ret ∧
-            (∀ Ψ : Post GF,
-              HLLC.Iris.wpWith MSpecs E prog ((translatePlaceUpdate Ω dest (.var (tmpVar 0))).substMany
-                (bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-                  (setList ρ_pre ((tmpVar 0 :: backVars).zip (hv_ret :: backHVs))))) Ψ =
-                iprop(|={E}=> Ψ (.val hv_root)))⌝ ∗
-          HLLC.Iris.wpWith MSpecs E prog (k.substMany
-            (let ρ₃ := (bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-              (setList ρ_pre ((tmpVar 0 :: backVars).zip (hv_ret :: backHVs)))).set
-                (progVar dest.rootVar) hv_root
-            if hasMut then ρ₃
-            else setList ρ₃ (As.map fun A =>
-              (backVar A.absId, .lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))))) Φ)) ⊢
-      HLLC.Iris.wpWith MSpecs E prog ((applyCallSymbolicHLLC Ω dest fnName args fd As v_out v_p u k).substMany ρ) Φ := by
-  dsimp only [applyCallSymbolicHLLC]
-  cases hbot : v_p.isBot
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    rw [wp_substMany_letIn_bind, hp hbot, bindVal_val, fupd_wpWith]
-    exact wp_substMany_applyCallCore_mono (ρ.set (anonVar u) hv_p)
-      (wpArgs_translateOperand_set_anonVar u hv_p hargs) hk Φ
-  · simp only [↓reduceIte]
-    exact wp_substMany_applyCallCore_mono ρ hargs hk Φ
-
-private theorem wp_substMany_applyCallCore {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} (ρ_pre : HLLCEnv)
-    {dest : Place} {fnName : FunName} {args : List Operand} {args_hv : List HLLC.Val}
-    {As : List RegionAbs} {v_out : Val} {hasMut : Bool} {k : HLLC.Expr}
-    {hv_ret hv_root : HLLC.Val} {backHVs : List HLLC.Val}
-    (hargs : List.Forall₂ (fun op hv => ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op).substMany ρ_pre) Ψ =
-        iprop(|={E}=> Ψ (.val hv))) args args_hv)
-    (hlen : backHVs.length = (if hasMut then As.map fun A => backVar A.absId else []).length)
-    (hk : ∀ j, 1 ≤ j → k.hasVar (tmpVar j) = Bool.false)
-    (hcall : ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog (.call fnName (args_hv.map HLLC.Expr.val)) Ψ =
-        iprop(|={E}=> Ψ (.val (mkTupleVal (hv_ret :: backHVs)))))
-    (hagree : ValLiveAgree (v_out.expandShrLoans As) hv_ret hv_ret)
-    (hupd : ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translatePlaceUpdate Ω dest (.var (tmpVar 0))).substMany
-        (bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-          (setList ρ_pre (((tmpVar 0) :: (if hasMut then As.map fun A => backVar A.absId else [])).zip
-            (hv_ret :: backHVs))))) Ψ =
-        iprop(|={E}=> Ψ (.val hv_root)))
-    (Φ : Post GF) :
-    let backVars := if hasMut then As.map fun A => backVar A.absId else []
-    let k_backs := if hasMut then k
-      else As.foldr (fun A acc =>
-        HLLC.Expr.letIn (backVar A.absId)
-          (.val (.lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys))))) acc)
-        k
-    let k_upd := bindValSyms (v_out.expandShrLoans As) (.var (tmpVar 0))
-      (HLLC.Expr.letIn (progVar dest.rootVar) (translatePlaceUpdate Ω dest (.var (tmpVar 0))) k_backs)
-    let ρ₃ := (bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-      (setList ρ_pre ((tmpVar 0 :: backVars).zip (hv_ret :: backHVs)))).set
-        (progVar dest.rootVar) hv_root
-    let ρ_fin := if hasMut then ρ₃
-      else setList ρ₃ (As.map fun A =>
-        (backVar A.absId, .lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys)))))
-    HLLC.Iris.wpWith MSpecs E prog ((buildCallExpr Ω (tmpVar 0) fnName args backVars k_upd).substMany ρ_pre) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (k.substMany ρ_fin) Φ := by
-  have hvars : ∀ x ∈ (tmpVar 0) :: (if hasMut then As.map fun A => backVar A.absId else []),
-      ∀ j, 1 ≤ j → x ≠ tmpVar j := by
-    intro x hx j hj
-    rcases List.mem_cons.mp hx with rfl | hrest
-    · exact mt tmpVar_inj.mp (by omega)
-    · split at hrest
-      · rcases List.mem_map.mp hrest with ⟨A, _, rfl⟩; exact backVar_ne_tmpVar A.absId j
-      · cases hrest
-  have hlen' : ((tmpVar 0) :: (if hasMut then As.map fun A => backVar A.absId else [])).length =
-      (hv_ret :: backHVs).length := by simp [hlen]
-  have hk_upd := hasVar_tmpVar_succ_applyCallUpd (Ω := Ω) dest As v_out hasMut k
-  dsimp only
-  rw [wp_substMany_buildCallExpr hargs hlen' hvars (fun j hj => hk_upd j hj (hk j hj)) hcall Φ]
-  exact wp_substMany_applyCallUpd_eq hagree hupd Φ
-
-theorem wp_substMany_applyCallSymbolicHLLC {hlc : HasLC} {GF : BundledGFunctors}
-    [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset} {prog : HLLC.Prog} {Ω : State} {ρ : HLLCEnv}
-    {dest : Place} {fnName : FunName} {args : List Operand} {args_hv : List HLLC.Val}
-    {fd : FunDecl} {As : List RegionAbs} {v_out v_p : Val} {u : Unnamed} {k : HLLC.Expr}
-    {hv_p hv_ret hv_root : HLLC.Val} {backHVs : List HLLC.Val}
-    (hp : v_p.isBot = Bool.false → ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translatePlace Ω dest).substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv_p)))
-    (hargs : List.Forall₂ (fun op hv => ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translateOperand Ω op).substMany ρ) Ψ =
-        iprop(|={E}=> Ψ (.val hv))) args args_hv)
-    (hlen : backHVs.length =
-      (if fd.hasMutSignature then As.map fun A => backVar A.absId else []).length)
-    (hk : ∀ j, 1 ≤ j → k.hasVar (tmpVar j) = Bool.false)
-    (hcall : ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog (.call fnName (args_hv.map HLLC.Expr.val)) Ψ =
-        iprop(|={E}=> Ψ (.val (mkTupleVal (hv_ret :: backHVs)))))
-    (hagree : ValLiveAgree (v_out.expandShrLoans As) hv_ret hv_ret)
-    (hupd : ∀ Ψ : Post GF,
-      HLLC.Iris.wpWith MSpecs E prog ((translatePlaceUpdate Ω dest (.var (tmpVar 0))).substMany
-        (bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-          (setList (if v_p.isBot then ρ else ρ.set (anonVar u) hv_p)
-            (((tmpVar 0) :: (if fd.hasMutSignature then
-              As.map fun A => backVar A.absId else [])).zip (hv_ret :: backHVs))))) Ψ =
-        iprop(|={E}=> Ψ (.val hv_root)))
-    (Φ : Post GF) :
-    let hasMut := fd.hasMutSignature
-    let backVars := if hasMut then As.map fun A => backVar A.absId else []
-    let ρ_pre := if v_p.isBot then ρ else ρ.set (anonVar u) hv_p
-    let ρ₃ := (bindValSymsEnv (v_out.expandShrLoans As) hv_ret
-      (setList ρ_pre ((tmpVar 0 :: backVars).zip (hv_ret :: backHVs)))).set
-        (progVar dest.rootVar) hv_root
-    let ρ_fin := if hasMut then ρ₃
-      else setList ρ₃ (As.map fun A =>
-        (backVar A.absId, .lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys)))))
-    HLLC.Iris.wpWith MSpecs E prog ((applyCallSymbolicHLLC Ω dest fnName args fd As v_out v_p u k).substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (k.substMany ρ_fin) Φ := by
-  dsimp only [applyCallSymbolicHLLC]
-  cases hbot : v_p.isBot
-  · simp only [Bool.false_eq_true, ↓reduceIte]
-    rw [wp_substMany_letIn_bind, hp hbot, bindVal_val, fupd_wpWith]
-    exact wp_substMany_applyCallCore (ρ.set (anonVar u) hv_p)
-      (wpArgs_translateOperand_set_anonVar u hv_p hargs) hlen hk hcall hagree
-      (by simpa [hbot] using hupd) Φ
-  · simp only [↓reduceIte]
-    exact wp_substMany_applyCallCore ρ hargs hlen hk hcall hagree (by simpa [hbot] using hupd) Φ
 
 end LeanDev.LLBCSharp.IrisWP

@@ -43,14 +43,6 @@ def sizeof : Val → Nat
   | .right v τ₀ => 1 + max τ₀.sizeof v.sizeof
   | .loanShr _ v => v.sizeof
 
-theorem sizeof_pos (v : Val) : 1 ≤ v.sizeof := by
-  induction v with
-  | lit _ | rawPtr _ _ _ | borrowMut _ _ | borrowShr _ _ | borrowRes _ _ => simp [sizeof]
-  | bot τ | loanMut _ τ | sym _ τ | ignored τ => exact τ.sizeof_pos
-  | pair v₀ v₁ ih₀ ih₁ => simp only [sizeof]; omega
-  | left v τ₁ _ | right v τ₀ _ => simp only [sizeof]; omega
-  | loanShr _ v ih => exact ih
-
 /-- Pure concrete LLBC value: contains no symbolic values `sym` and no `ignored` placeholders `_`. -/
 def isConcrete : Val → Bool
   | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ => Bool.true
@@ -74,13 +66,6 @@ def canTakeMutBor : Val → Bool
 
 /-- Alias for `canTakeMutBor` used in `E-Move`. -/
 abbrev canMove : Val → Bool := canTakeMutBor
-
-/-- `⊥, loan^{s,m}, ignored ∉ v`: condition for rvalue/stack values (`AssignWrite` / `AssignSwapVar`). -/
-def canBeRval : Val → Bool
-  | .bot _ | .loanMut _ _ | .loanShr _ _ | .ignored _ => Bool.false
-  | .lit _ | .rawPtr _ _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ => Bool.true
-  | .left v _ | .right v _ | .borrowMut _ v => v.canBeRval
-  | .pair v₀ v₁ => v₀.canBeRval && v₁.canBeRval
 
 /-- `⊥, loan^m, borrow^r ∉ v`: condition for `E-SharedBorrow` and `E-ReservedBorrow`. -/
 def canTakeImmBor : Val → Bool
@@ -155,13 +140,6 @@ theorem hasNoLoansOrBorrows_of_isPlainOrIgnored {v : Val}
   | ignored _ => rfl
   | _ => exact hp _ h
 
-theorem isPlainVal_of_isPlainOrIgnored_of_isEnvVal {v : Val}
-    (h : v.isPlainOrIgnored = Bool.true) (henv : v.isEnvVal = Bool.true) :
-    v.isPlainVal = Bool.true := by
-  cases v with
-  | ignored _ => simp [isEnvVal] at henv
-  | _ => exact h
-
 /-- Extract the outermost shared loan identifier, if `v` is a `.loanShr`. -/
 def outerLoanShr? : Val → Option Loan
   | .loanShr ℓ _ => some ℓ
@@ -174,10 +152,6 @@ def noStackedLoanShr : Val → Bool
   | .left v _ | .right v _ | .borrowMut _ v => v.noStackedLoanShr
   | .pair v₀ v₁ => v₀.noStackedLoanShr && v₁.noStackedLoanShr
   | .loanShr _ v => v.outerLoanShr?.isNone && v.noStackedLoanShr
-
-theorem outerLoanShr?_eq_none_iff {v : Val} :
-    v.outerLoanShr? = none ↔ ∀ ℓ w, v ≠ .loanShr ℓ w := by
-  cases v <;> simp [outerLoanShr?]
 
 theorem outerLoanShr?_isNone_iff {v : Val} :
     v.outerLoanShr?.isNone = Bool.true ↔ ∀ ℓ w, v ≠ .loanShr ℓ w := by
@@ -254,10 +228,6 @@ theorem hasPlainTy_iff {v : Val} {τ : Ty} :
 theorem isPlainVal_of_hasPlainTy {v : Val} {τ : Ty} (h : v.hasPlainTy τ = Bool.true) :
     v.isPlainVal = Bool.true :=
   (hasPlainTy_iff.mp h).1
-
-theorem ty_eq_of_hasPlainTy {v : Val} {τ : Ty} (h : v.hasPlainTy τ = Bool.true) :
-    v.ty = τ :=
-  (hasPlainTy_iff.mp h).2
 
 /-- `no symbolic values, borrows, loans ∈ v` (used in `Le-AnonValue`, Figure 37). -/
 def isAnonClearable : Val → Bool
@@ -416,10 +386,6 @@ def containsSym (σ : SymId) : Val → Bool
   | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => Bool.false
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsSym σ
   | .pair v₀ v₁ => v₀.containsSym σ || v₁.containsSym σ
-
-theorem containsSym_eq_false_of_isConcrete {v : Val} (hv : v.isConcrete = Bool.true) (σ : SymId) :
-    v.containsSym σ = Bool.false := by
-  induction v <;> simp_all [isConcrete, containsSym]
 
 /-- All symbolic value identifiers occurring anywhere in `v`. -/
 def allSyms : Val → List SymId
@@ -797,134 +763,5 @@ theorem Val.substLoan_containsBorrowMut_imp {v : Val} {ℓ_new ℓ_old ℓ : Loa
     · rcases ih htail with ⟨rfl, h⟩ | ⟨hne, h⟩
       · exact Or.inl ⟨rfl, by simp [Val.containsBorrowMut, h]⟩
       · exact Or.inr ⟨hne, by simp [Val.containsBorrowMut, h]⟩
-
-/-- Maximum loan identifier occurring anywhere in a value `v` (or `0` if none). -/
-def Val.maxLoan : Val → Nat
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .sym _ _ | .ignored _ => 0
-  | .left v _ | .right v _ => v.maxLoan
-  | .pair v₀ v₁ => max v₀.maxLoan v₁.maxLoan
-  | .loanMut ℓ _ | .borrowShr ℓ _ | .borrowRes ℓ _ => ℓ
-  | .borrowMut ℓ v | .loanShr ℓ v => max ℓ v.maxLoan
-
-theorem Val.containsLoan_false_of_maxLoan_lt {v : Val} {ℓ₀ : Loan}
-    (h : v.maxLoan < ℓ₀) :
-    v.containsLoan ℓ₀ = Bool.false := by
-  induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ => rfl
-  | left v _ ih | right v _ ih => exact ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.maxLoan, Nat.max_lt] at h
-    simp [Val.containsLoan, ih₀ h.1, ih₁ h.2]
-  | loanMut ℓ _ | borrowShr ℓ _ | borrowRes ℓ _ =>
-    simp only [Val.maxLoan] at h
-    exact beq_false_of_ne (Nat.ne_of_gt h)
-  | borrowMut ℓ v ih | loanShr ℓ v ih =>
-    simp only [Val.maxLoan, Nat.max_lt] at h
-    have hne : (ℓ₀ == ℓ) = Bool.false := beq_false_of_ne (Nat.ne_of_gt h.1)
-    simp [Val.containsLoan, hne, ih h.2]
-
-theorem Val.le_maxLoan_of_containsLoan {v : Val} {ℓ : Loan}
-    (h : v.containsLoan ℓ = Bool.true) :
-    ℓ ≤ v.maxLoan := by
-  cases hle : Nat.decLe ℓ v.maxLoan with
-  | isTrue hle' => exact hle'
-  | isFalse hgt =>
-    have hlt : v.maxLoan < ℓ := Nat.lt_of_not_le hgt
-    rw [Val.containsLoan_false_of_maxLoan_lt hlt] at h
-    contradiction
-
-/-- Maximum symbolic value ID occurring anywhere in a value `v` (or `0` if none). -/
-def Val.maxSym : Val → Nat
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => 0
-  | .sym σ _ => σ
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.maxSym
-  | .pair v₀ v₁ => max v₀.maxSym v₁.maxSym
-
-theorem Val.containsSym_false_of_maxSym_lt {v : Val} {σ₀ : SymId}
-    (h : v.maxSym < σ₀) :
-    v.containsSym σ₀ = Bool.false := by
-  induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
-  | sym σ _ =>
-    simp only [Val.maxSym] at h
-    exact beq_false_of_ne (Nat.ne_of_gt h)
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih =>
-    exact ih h
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.maxSym, Nat.max_lt] at h
-    simp [Val.containsSym, ih₀ h.1, ih₁ h.2]
-
-theorem Val.le_maxSym_of_containsSym {v : Val} {σ : SymId}
-    (h : v.containsSym σ = Bool.true) :
-    σ ≤ v.maxSym := by
-  cases hle : Nat.decLe σ v.maxSym with
-  | isTrue hle' => exact hle'
-  | isFalse hgt =>
-    have hlt : v.maxSym < σ := Nat.lt_of_not_le hgt
-    rw [Val.containsSym_false_of_maxSym_lt hlt] at h
-    contradiction
-
-theorem RegionAbs.map_set_vals_eq_self {As : List RegionAbs} {absId : AbsId} {vals' : List Val}
-    (hnotMem : absId ∉ As.map RegionAbs.absId) :
-    As.map (fun C => if C.absId == absId then { C with vals := vals' } else C) = As := by
-  induction As with
-  | nil => rfl
-  | cons A As ih =>
-    simp only [List.map_cons, List.mem_cons, not_or] at hnotMem ⊢
-    have hne : (A.absId == absId) = Bool.false := beq_false_of_ne (Ne.symm hnotMem.1)
-    rw [hne, ih hnotMem.2]
-    rfl
-
-theorem map_updateAbs_eq_self {As : List RegionAbs} {a : AbsId} (vals' : List Val)
-    (hne : ∀ C ∈ As, C.absId ≠ a) :
-    As.map (fun C => if C.absId == a then { C with vals := vals' } else C) = As :=
-  RegionAbs.map_set_vals_eq_self (fun hm => let ⟨C, hC, hEq⟩ := List.mem_map.mp hm; hne C hC hEq)
-
-theorem RegionAbs.map_absId_set_vals (As : List RegionAbs) (absId : AbsId) (vals' : List Val) :
-    (As.map (fun C => if C.absId == absId then { C with vals := vals' } else C)).map RegionAbs.absId =
-      As.map RegionAbs.absId := by
-  induction As with
-  | nil => rfl
-  | cons A As ih =>
-    simp only [List.map_cons, ih]
-    split <;> rfl
-
-alias map_updateAbs_absId := RegionAbs.map_absId_set_vals
-
-theorem RegionAbs.flatMap_vals_getElem?_set {As : List RegionAbs}
-    (hnodup : (As.map RegionAbs.absId).Nodup)
-    {idx : Nat} {u : Val} (hget : (As.flatMap RegionAbs.vals)[idx]? = some u) (u' : Val) :
-    ∃ B ∈ As, ∃ j, B.vals[j]? = some u ∧
-      (As.map (fun C => if C.absId == B.absId then { C with vals := B.vals.set j u' } else C)).flatMap RegionAbs.vals =
-        (As.flatMap RegionAbs.vals).set idx u' := by
-  induction As generalizing idx with
-  | nil => simp at hget
-  | cons A As ih =>
-    simp only [List.map_cons, List.nodup_cons] at hnodup
-    simp only [List.flatMap_cons] at hget ⊢
-    by_cases hlt : idx < A.vals.length
-    · refine ⟨A, List.mem_cons_self .., idx, ?_, ?_⟩
-      · rwa [List.getElem?_append_left hlt] at hget
-      · simp only [List.map_cons, beq_self_eq_true, ↓reduceIte,
-          RegionAbs.map_set_vals_eq_self hnodup.1, List.flatMap_cons]
-        exact (List.set_append_left idx u' (s := A.vals) (t := As.flatMap RegionAbs.vals) hlt).symm
-    · have hle : A.vals.length ≤ idx := by omega
-      rw [List.getElem?_append_right hle] at hget
-      obtain ⟨B, hB_mem, j, hBj, hset_tl⟩ := ih hnodup.2 hget
-      have hne_AB : (A.absId == B.absId) = Bool.false :=
-        beq_false_of_ne (fun hEq => hnodup.1 (hEq ▸ List.mem_map_of_mem hB_mem))
-      refine ⟨B, List.mem_cons_of_mem _ hB_mem, j, hBj, ?_⟩
-      simp only [List.map_cons, hne_AB, Bool.false_eq_true, ↓reduceIte, List.flatMap_cons, hset_tl]
-      exact (List.set_append_right idx u' (s := A.vals) (t := As.flatMap RegionAbs.vals) hle).symm
-
-theorem flatMap_vals_getElem?_set_of_nodup {As : List RegionAbs} {idx : Nat} {w : Val}
-    (hnodup : (As.map RegionAbs.absId).Nodup)
-    (hget : (As.flatMap RegionAbs.vals)[idx]? = some w) (w' : Val) :
-    ∃ B ∈ As, ∃ idx_B, B.vals[idx_B]? = some w ∧
-      (As.flatMap RegionAbs.vals).set idx w' =
-        (As.map (fun C => if C.absId == B.absId then { C with vals := B.vals.set idx_B w' } else C)).flatMap
-          RegionAbs.vals := by
-  obtain ⟨B, hB, idx_B, hgetB, hset⟩ := RegionAbs.flatMap_vals_getElem?_set hnodup hget w'
-  exact ⟨B, hB, idx_B, hgetB, hset.symm⟩
 
 end LeanDev.LLBCSharp

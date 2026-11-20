@@ -5,16 +5,6 @@
 
 namespace LeanDev.LLBC
 
-/-- Language mode selector for the unified semantics:
-    - `llbc`: Low-Level Borrow Calculus (`pdf/rules.pdf`)
-    - `hlpl`: High-Level Pointer Language (Appendix A of arXiv:2404.02680)
-    - `hlplPlus`: Hybrid superset language `HLPL+` used in the simulation proof -/
-inductive LangMode where
-  | llbc
-  | hlpl
-  | hlplPlus
-  deriving DecidableEq, Repr, Inhabited
-
 /-- Program variable identifier (`x ∈ Var`). -/
 abbrev Var := String
 
@@ -29,28 +19,6 @@ structure ScopedVar where
   deriving DecidableEq, Repr, Inhabited
 
 namespace ScopedVar
-
-def shiftFrame (δ : Int) (v : ScopedVar) : ScopedVar :=
-  ⟨v.frame + δ, v.name⟩
-
-@[simp] theorem shiftFrame_zero (v : ScopedVar) : v.shiftFrame 0 = v := by
-  cases v; simp [shiftFrame]
-
-@[simp] theorem shiftFrame_shiftFrame (δ₁ δ₂ : Int) (v : ScopedVar) :
-    (v.shiftFrame δ₁).shiftFrame δ₂ = v.shiftFrame (δ₁ + δ₂) := by
-  cases v; simp [shiftFrame, Int.add_assoc]
-
-@[simp] theorem shiftFrame_neg_cancel (δ : Int) (v : ScopedVar) :
-    (v.shiftFrame δ).shiftFrame (-δ) = v := by
-  rw [shiftFrame_shiftFrame, Int.add_right_neg, shiftFrame_zero]
-
-@[simp] theorem shiftFrame_neg_cancel_left (δ : Int) (v : ScopedVar) :
-    (v.shiftFrame (-δ)).shiftFrame δ = v := by
-  rw [shiftFrame_shiftFrame, Int.add_left_neg, shiftFrame_zero]
-
-theorem shiftFrame_inj (δ : Int) {v₁ v₂ : ScopedVar} :
-    v₁.shiftFrame δ = v₂.shiftFrame δ ↔ v₁ = v₂ := by
-  cases v₁; cases v₂; simp [shiftFrame]
 
 instance : Ord ScopedVar where
   compare a b :=
@@ -142,66 +110,6 @@ instance : Std.LawfulEqOrd Ident where
     · exact Nat.instLawfulEqOrd.eq_of_compare h
 
 namespace Ident
-
-/-- Active frame program variable (`frame = 0`). -/
-abbrev var (x : Var) : Ident := .scoped ⟨0, x⟩
-
-/-- Callee staging frame variable (`frame = -1`). -/
-abbrev calleeVar (x : Var) : Ident := .scoped ⟨-1, x⟩
-
-/-- Shift frame index of a scoped identifier by `δ` (identity on anonymous variables). -/
-def shiftFrame (δ : Int) : Ident → Ident
-  | .scoped v => .scoped (v.shiftFrame δ)
-  | .unnamed i => .unnamed i
-
-@[simp] theorem shiftFrame_zero (id : Ident) : id.shiftFrame 0 = id := by
-  cases id <;> simp [shiftFrame]
-
-@[simp] theorem shiftFrame_shiftFrame (δ₁ δ₂ : Int) (id : Ident) :
-    (id.shiftFrame δ₁).shiftFrame δ₂ = id.shiftFrame (δ₁ + δ₂) := by
-  cases id <;> simp [shiftFrame, ScopedVar.shiftFrame_shiftFrame]
-
-@[simp] theorem shiftFrame_neg_cancel (δ : Int) (id : Ident) :
-    (id.shiftFrame δ).shiftFrame (-δ) = id := by
-  cases id <;> simp [shiftFrame, Int.add_right_neg]
-
-@[simp] theorem shiftFrame_neg_cancel_left (δ : Int) (id : Ident) :
-    (id.shiftFrame (-δ)).shiftFrame δ = id := by
-  cases id <;> simp [shiftFrame, Int.add_left_neg]
-
-@[simp] theorem shiftFrame_add_neg (δ : Int) (id : Ident) :
-    id.shiftFrame (δ + -δ) = id := by
-  rw [Int.add_right_neg, shiftFrame_zero]
-
-@[simp] theorem shiftFrame_neg_add (δ : Int) (id : Ident) :
-    id.shiftFrame (-δ + δ) = id := by
-  rw [Int.add_left_neg, shiftFrame_zero]
-
-theorem shiftFrame_inj (δ : Int) {id₁ id₂ : Ident} :
-    id₁.shiftFrame δ = id₂.shiftFrame δ ↔ id₁ = id₂ := by
-  cases id₁ <;> cases id₂ <;> simp [shiftFrame, ScopedVar.shiftFrame_inj]
-
-@[simp] theorem shiftFrame_unnamed (δ : Int) (i : Unnamed) :
-    (Ident.unnamed i).shiftFrame δ = Ident.unnamed i := rfl
-
-@[simp] theorem shiftFrame_scoped (δ : Int) (v : ScopedVar) :
-    (Ident.scoped v).shiftFrame δ = Ident.scoped (v.shiftFrame δ) := rfl
-
-@[simp] theorem shiftFrame_calleeVar (x : Var) :
-    (Ident.calleeVar x).shiftFrame 1 = Ident.var x := by
-  simp [shiftFrame, ScopedVar.shiftFrame]
-
-@[simp] theorem shiftFrame_var_neg_one (x : Var) :
-    (Ident.var x).shiftFrame (-1) = Ident.calleeVar x := by
-  simp [shiftFrame, ScopedVar.shiftFrame]
-
-@[simp] theorem var_inj (x y : Var) :
-    Ident.var x = Ident.var y ↔ x = y := by
-  simp [Ident.var]
-
-@[simp] theorem calleeVar_inj (x y : Var) :
-    Ident.calleeVar x = Ident.calleeVar y ↔ x = y := by
-  simp [Ident.calleeVar]
 
 end Ident
 
@@ -301,8 +209,6 @@ inductive Operand where
   | pair (op₀ op₁ : Operand)
   deriving DecidableEq, Repr, Inhabited
 
-@[match_pattern] abbrev Operand.true : Operand := .lit (.bool Bool.true)
-@[match_pattern] abbrev Operand.false : Operand := .lit (.bool Bool.false)
 @[match_pattern] abbrev Operand.unit : Operand := .lit .unit
 @[match_pattern] abbrev Operand.int (n : Int) : Operand := .lit (.int n)
 
@@ -372,15 +278,6 @@ abbrev Prog := List FunDecl
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
 
-/-- Statement evaluation outcomes (`r ::= () | return | panic | break i | continue i`). -/
-inductive Outcome where
-  | unit
-  | ret
-  | panic
-  | brk (i : Nat)
-  | cont (i : Nat)
-  deriving DecidableEq, Repr, Inhabited
-
 /-- Unified runtime values (`v` in LLBC / HLPL / HLPL+):
     - LLBC constructs: `loanMut`, `borrowMut`, `loanShr`, `borrowShr`, `borrowRes`
     - HLPL constructs: `loc` (`loc ℓ v`), `ptr` (`ptr ℓ`) -/
@@ -399,11 +296,6 @@ inductive Val where
   | ptr (ℓ : Loan)
   | rawPtr (bi : Nat) (off : Nat)
   deriving DecidableEq, Repr, Inhabited
-
-@[match_pattern] abbrev Val.true : Val := .lit (.bool Bool.true)
-@[match_pattern] abbrev Val.false : Val := .lit (.bool Bool.false)
-@[match_pattern] abbrev Val.unit : Val := .lit .unit
-@[match_pattern] abbrev Val.int (n : Int) : Val := .lit (.int n)
 
 namespace Val
 
@@ -426,56 +318,6 @@ def isLLBC : Val → Bool
   | .pair v₀ v₁ => v₀.isLLBC && v₁.isLLBC
   | .loc _ _ | .ptr _ => Bool.false
 
-/-- Pure HLPL value: contains no loans or borrows (`loan^{s,m}`, `borrow^{s,m,r}`). -/
-def isHLPL : Val → Bool
-  | .lit _ | .bot _ | .ptr _ | .rawPtr _ _ => Bool.true
-  | .left v _ | .right v _ | .loc _ v => v.isHLPL
-  | .pair v₀ v₁ => v₀.isHLPL && v₁.isHLPL
-  | .loanMut _ _ | .borrowMut _ _ | .loanShr _ _ | .borrowShr _ | .borrowRes _ => Bool.false
-
-/-- `⊥, loan^{s,m}, borrow^r ∉ v`: LLBC condition for `E-Move` and `E-MutBorrow`. -/
-def canTakeMutBor : Val → Bool
-  | .bot _ | .loanMut _ _ | .loanShr _ _ | .borrowRes _ => Bool.false
-  | .lit _ | .borrowShr _ | .ptr _ | .rawPtr _ _ => Bool.true
-  | .left v _ | .right v _ | .borrowMut _ v | .loc _ v => v.canTakeMutBor
-  | .pair v₀ v₁ => v₀.canTakeMutBor && v₁.canTakeMutBor
-
-/-- `⊥, loc ∉ v`: HLPL condition for `HLPL-E-Move`. -/
-def canMoveHLPL : Val → Bool
-  | .bot _ | .loc _ _ => Bool.false
-  | .lit _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ | .rawPtr _ _ => Bool.true
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.canMoveHLPL
-  | .pair v₀ v₁ => v₀.canMoveHLPL && v₁.canMoveHLPL
-
-/-- `⊥, loan^{s,m}, borrow^r, loc ∉ v`: HLPL+ condition for `HLPL+-E-Move`. -/
-def canMoveHLPLPlus : Val → Bool
-  | .bot _ | .loanMut _ _ | .loanShr _ _ | .borrowRes _ | .loc _ _ => Bool.false
-  | .lit _ | .borrowShr _ | .ptr _ | .rawPtr _ _ => Bool.true
-  | .left v _ | .right v _ | .borrowMut _ v => v.canMoveHLPLPlus
-  | .pair v₀ v₁ => v₀.canMoveHLPLPlus && v₁.canMoveHLPLPlus
-
-/-- Mode-indexed move validity predicate (`E-Move` / `HLPL-E-Move` / `HLPL+-E-Move`). -/
-def canMove : LangMode → Val → Bool
-  | .llbc => canTakeMutBor
-  | .hlpl => canMoveHLPL
-  | .hlplPlus => canMoveHLPLPlus
-
-/-- `⊥, loan^m, borrow^r ∉ v`: value can be shared-borrowed or reserved-borrowed
-    (`E-SharedBorrow`, `E-ReservedBorrow`). -/
-def canTakeImmBor : Val → Bool
-  | .bot _ | .loanMut _ _ | .borrowRes _ => Bool.false
-  | .lit _ | .borrowShr _ | .ptr _ | .rawPtr _ _ => Bool.true
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v | .loc _ v => v.canTakeImmBor
-  | .pair v₀ v₁ => v₀.canTakeImmBor && v₁.canTakeImmBor
-
-/-- `loan^{s,m}, borrow^r ∉ v`: value inside a mutable borrow can be ended or activated
-    (`Reorg-End-MutBorrow`, `Reorg-Activate-Reserved`). -/
-def canEndMutBor : Val → Bool
-  | .loanMut _ _ | .loanShr _ _ | .borrowRes _ => Bool.false
-  | .lit _ | .bot _ | .borrowShr _ | .ptr _ | .rawPtr _ _ => Bool.true
-  | .left v _ | .right v _ | .borrowMut _ v | .loc _ v => v.canEndMutBor
-  | .pair v₀ v₁ => v₀.canEndMutBor && v₁.canEndMutBor
-
 /-- Whether `v` has an outer `loan^{s,m}` (a loan not nested under `borrow^m`),
     used in `E-Assign` and `HLPL+-E-Assign`. -/
 def hasOuterLoan : Val → Bool
@@ -484,28 +326,6 @@ def hasOuterLoan : Val → Bool
   | .pair v₀ v₁ => v₀.hasOuterLoan || v₁.hasOuterLoan
   | .lit _ | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ | .rawPtr _ _ => Bool.false
 
-/-- Whether `v` contains any `loc ℓ v'` subvalue, used in `HLPL-E-Assign`. -/
-def containsLoc : Val → Bool
-  | .loc _ _ => Bool.true
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ | .rawPtr _ _ => Bool.false
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsLoc
-  | .pair v₀ v₁ => v₀.containsLoc || v₁.containsLoc
-
-/-- Whether `v` has an outer `loc ℓ v'` (a location not nested under `borrow^m`),
-    used in `HLPL+-E-Assign`. On pure `HLPL` values (which contain no `borrow^m`),
-    this coincides with `containsLoc`. -/
-def hasOuterLoc : Val → Bool
-  | .loc _ _ => Bool.true
-  | .left v _ | .right v _ | .loanShr _ v => v.hasOuterLoc
-  | .pair v₀ v₁ => v₀.hasOuterLoc || v₁.hasOuterLoc
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ | .rawPtr _ _ => Bool.false
-
-/-- Mode-indexed condition for overwriting `v_p` in `E-Assign` / `HLPL-E-Assign` / `HLPL+-E-Assign`. -/
-def canOverwriteInAssign : LangMode → Val → Bool
-  | .llbc, v => !v.hasOuterLoan
-  | .hlpl, v => !v.containsLoc
-  | .hlplPlus, v => !v.hasOuterLoan && !v.hasOuterLoc
-
 /-- Whether identifier `ℓ` appears anywhere in `v` (in any loan, borrow, loc, or ptr construct). -/
 def containsLoan (ℓ : Loan) : Val → Bool
   | .lit _ | .bot _ | .rawPtr _ _ => Bool.false
@@ -513,89 +333,6 @@ def containsLoan (ℓ : Loan) : Val → Bool
   | .borrowMut ℓ' v | .loanShr ℓ' v | .loc ℓ' v => (ℓ == ℓ') || v.containsLoan ℓ
   | .left v _ | .right v _ => v.containsLoan ℓ
   | .pair v₀ v₁ => v₀.containsLoan ℓ || v₁.containsLoan ℓ
-
-/-- Whether `borrow^s ℓ` or `borrow^r ℓ` appears anywhere in `v`. -/
-def containsBorrowShrRes (ℓ : Loan) : Val → Bool
-  | .borrowShr ℓ' | .borrowRes ℓ' => ℓ == ℓ'
-  | .lit _ | .bot _ | .loanMut _ _ | .ptr _ | .rawPtr _ _ => Bool.false
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v | .loc _ v => v.containsBorrowShrRes ℓ
-  | .pair v₀ v₁ => v₀.containsBorrowShrRes ℓ || v₁.containsBorrowShrRes ℓ
-
-/-- Whether `ptr ℓ` appears anywhere in `v`. -/
-def containsPtr (ℓ : Loan) : Val → Bool
-  | .ptr ℓ' => ℓ == ℓ'
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .rawPtr _ _ => Bool.false
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v | .loc _ v => v.containsPtr ℓ
-  | .pair v₀ v₁ => v₀.containsPtr ℓ || v₁.containsPtr ℓ
-
-/-- Whether `loc ℓ v'` (for some `v'`) appears anywhere in `v`. -/
-def containsLocId (ℓ : Loan) : Val → Bool
-  | .loc ℓ' v => (ℓ == ℓ') || v.containsLocId ℓ
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ | .rawPtr _ _ => Bool.false
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.containsLocId ℓ
-  | .pair v₀ v₁ => v₀.containsLocId ℓ || v₁.containsLocId ℓ
-
-/-- Whether identifier `ℓ` appears in any loan, borrow, or location in `v` (excluding `ptr ℓ`). -/
-def containsNonPtrLoan (ℓ : Loan) : Val → Bool
-  | .lit _ | .bot _ | .ptr _ | .rawPtr _ _ => Bool.false
-  | .loanMut ℓ' _ | .borrowShr ℓ' | .borrowRes ℓ' => ℓ == ℓ'
-  | .borrowMut ℓ' v | .loanShr ℓ' v | .loc ℓ' v => (ℓ == ℓ') || v.containsNonPtrLoan ℓ
-  | .left v _ | .right v _ => v.containsNonPtrLoan ℓ
-  | .pair v₀ v₁ => v₀.containsNonPtrLoan ℓ || v₁.containsNonPtrLoan ℓ
-
-/-- Strip outer `loan^s` and `loc` wrappers (used in `E-Match`). -/
-def stripLoansAndLocs : Val → Val
-  | .loanShr _ v | .loc _ v => v.stripLoansAndLocs
-  | v => v
-
-@[simp]
-theorem sizeof_stripLoansAndLocs (v : Val) :
-    v.stripLoansAndLocs.sizeof = v.sizeof := by
-  induction v <;> simp_all [stripLoansAndLocs, sizeof]
-
-/-- Substitute identifier `ℓ_new` for `ℓ_old` (`[ℓ_new / ℓ_old] v`, used in `Le-Merge-Locs`). -/
-def substLoan (ℓ_new ℓ_old : Loan) : Val → Val
-  | .lit l => .lit l
-  | .bot τ => .bot τ
-  | .left v τ₁ => .left (v.substLoan ℓ_new ℓ_old) τ₁
-  | .right v τ₀ => .right (v.substLoan ℓ_new ℓ_old) τ₀
-  | .pair v₀ v₁ => .pair (v₀.substLoan ℓ_new ℓ_old) (v₁.substLoan ℓ_new ℓ_old)
-  | .loanMut ℓ τ => .loanMut (if ℓ == ℓ_old then ℓ_new else ℓ) τ
-  | .borrowMut ℓ v => .borrowMut (if ℓ == ℓ_old then ℓ_new else ℓ) (v.substLoan ℓ_new ℓ_old)
-  | .loanShr ℓ v => .loanShr (if ℓ == ℓ_old then ℓ_new else ℓ) (v.substLoan ℓ_new ℓ_old)
-  | .borrowShr ℓ => .borrowShr (if ℓ == ℓ_old then ℓ_new else ℓ)
-  | .borrowRes ℓ => .borrowRes (if ℓ == ℓ_old then ℓ_new else ℓ)
-  | .loc ℓ v => .loc (if ℓ == ℓ_old then ℓ_new else ℓ) (v.substLoan ℓ_new ℓ_old)
-  | .ptr ℓ => .ptr (if ℓ == ℓ_old then ℓ_new else ℓ)
-  | .rawPtr bi off => .rawPtr bi off
-
-@[simp]
-theorem sizeof_substLoan (ℓ_new ℓ_old : Loan) (v : Val) :
-    (v.substLoan ℓ_new ℓ_old).sizeof = v.sizeof := by
-  induction v <;> simp_all [substLoan, sizeof]
-
-/-- Computable copy of a `Val` (strips shared loans and locations; fails on `⊥`, `loan^m`, `borrow^m`, `borrow^r`). -/
-def copy : Val → Option Val
-  | .lit l => some (.lit l)
-  | .borrowShr ℓ => some (.borrowShr ℓ)
-  | .ptr ℓ => some (.ptr ℓ)
-  | .rawPtr bi off => some (.rawPtr bi off)
-  | .loanShr _ v => v.copy
-  | .loc _ v => v.copy
-  | .left v τ₁ => v.copy.map (fun v' => .left v' τ₁)
-  | .right v τ₀ => v.copy.map (fun v' => .right v' τ₀)
-  | .pair v₀ v₁ =>
-    match v₀.copy, v₁.copy with
-    | some v'₀, some v'₁ => some (.pair v'₀ v'₁)
-    | _, _ => none
-  | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ => none
-
-/-- Number of occurrences of `borrow^s ℓ` or `borrow^r ℓ` in `v`. -/
-def countBorrowShrRes (ℓ : Loan) : Val → Nat
-  | .borrowShr ℓ' | .borrowRes ℓ' => if ℓ == ℓ' then 1 else 0
-  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v | .loc _ v => v.countBorrowShrRes ℓ
-  | .pair v₀ v₁ => v₀.countBorrowShrRes ℓ + v₁.countBorrowShrRes ℓ
-  | .lit _ | .bot _ | .loanMut _ _ | .ptr _ | .rawPtr _ _ => 0
 
 end Val
 
@@ -646,18 +383,5 @@ inductive CopyVal : Val → Val → Prop where
 
 theorem CopyVal.sizeof_eq {v v' : Val} (h : CopyVal v v') : v'.sizeof = v.sizeof := by
   induction h <;> simp_all [Val.sizeof]
-
-theorem CopyVal.iff_copy {v v' : Val} : CopyVal v v' ↔ v.copy = some v' := by
-  refine ⟨fun h => by induction h <;> simp_all [Val.copy], ?_⟩
-  induction v generalizing v' <;> simp [Val.copy]
-  · rintro rfl; exact .scalar _
-  · rintro w hw rfl; exact .sumLeft (by solve_by_elim)
-  · rintro w hw rfl; exact .sumRight (by solve_by_elim)
-  · intro h; split at h <;> simp at h; subst h; exact .pair (by solve_by_elim) (by solve_by_elim)
-  · intro h; exact .sharedLoan (by solve_by_elim)
-  · rintro rfl; exact .sharedBorrow _
-  · intro h; exact .loc (by solve_by_elim)
-  · rintro rfl; exact .ptr _
-  · rintro rfl; exact .rawPtr _ _
 
 end LeanDev.LLBC

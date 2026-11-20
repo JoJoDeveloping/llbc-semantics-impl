@@ -2,7 +2,7 @@
   Compilation from `LLBC` / `HLPL` (`LeanDev.LLBC`) to the Pointer Language `PL` (`LeanDev.PL`)
   (Section 3.3 and Appendix B of arXiv:2404.02680).
 -/
-import LeanDev.LLBC.Compilation
+import LeanDev.LLBC.Syntax
 import LeanDev.PL.Syntax
 
 namespace LeanDev.PL
@@ -100,47 +100,5 @@ theorem compileProg_findFun? (prog : LLBC.Prog) (f : FunName) :
     cases d.name == f <;> first | exact ih | rfl
 
 /-! ## End-to-End Composed Compilation (`LLBC → HLPL → PL`) -/
-
-/-- End-to-end compilation of an `LLBC` rvalue to `PL`, defined as the composition of
-    `LLBC.compileToHLPLRval` (`LLBC → HLPL`) and `PL.compileRval` (`HLPL → PL`). -/
-def compileLLBCToPLRval : LLBC.Rval → PL.Rval :=
-  compileRval ∘ LLBC.compileToHLPLRval
-
-/-- End-to-end compilation of an `LLBC` statement to `PL`, defined as the composition of
-    `LLBC.compileToHLPLStmt` (`LLBC → HLPL`) and `PL.compileStmt` (`HLPL → PL`). -/
-def compileLLBCToPLStmt : LLBC.Stmt → PL.Stmt :=
-  compileStmt ∘ LLBC.compileToHLPLStmt
-
-/-- End-to-end compilation of an `LLBC` function declaration to `PL`, defined as the composition of
-    `LLBC.compileToHLPLFunDecl` (`LLBC → HLPL`) and `PL.compileFunDecl` (`HLPL → PL`). -/
-def compileLLBCToPLFunDecl : LLBC.FunDecl → PL.FunDecl :=
-  compileFunDecl ∘ LLBC.compileToHLPLFunDecl
-
-/-- End-to-end compilation of an `LLBC` program to `PL`, defined as the composition of
-    `LLBC.compileToHLPLProg` (`LLBC → HLPL`) and `PL.compileProg` (`HLPL → PL`). -/
-def compileLLBCToPLProg : LLBC.Prog → PL.Prog :=
-  compileProg ∘ LLBC.compileToHLPLProg
-
-@[simp]
-theorem compileLLBCToPLStmt_apply (s : LLBC.Stmt) :
-    compileLLBCToPLStmt s = compileStmt (LLBC.compileToHLPLStmt s) := rfl
-
-/-- Compile an `LLBC` statement outcome to a `PL` statement outcome. -/
-def compileOutcome : LLBC.Outcome → PL.Outcome
-  | .unit => .unit
-  | .ret => .ret
-  | .panic => .panic
-  | .brk i => .brk i
-  | .cont i => .cont i
-
-@[simp]
-theorem compileOutcome_inj {r₁ r₂ : LLBC.Outcome} :
-    compileOutcome r₁ = compileOutcome r₂ ↔ r₁ = r₂ := by
-  cases r₁ <;> cases r₂ <;> simp [compileOutcome]
-
-@[simp]
-theorem compileOutcome_ne_unit_iff {r : LLBC.Outcome} :
-    compileOutcome r ≠ .unit ↔ r ≠ .unit := by
-  cases r <;> simp [compileOutcome]
 
 end LeanDev.PL

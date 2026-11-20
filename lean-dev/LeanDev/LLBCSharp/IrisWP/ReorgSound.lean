@@ -37,87 +37,6 @@ def OwnStateFrameAt (E : CoPset) (prog_hllc : HLLC.Prog)
     OwnStateWith E prog_hllc L S uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
       f_pool qTargets ls_pool L_ext S_ext Ω ρ)
 
-/-- Closed-call abbreviation of `OwnStateFrameAt` with empty `(L_ext, S_ext)` pins. -/
-abbrev OwnStateFrame (E : CoPset) (prog_hllc : HLLC.Prog)
-    (bMap : LLBCSharp.Var → Option PL.BlockId) (qTargets : FracMap)
-    (Ω : State) (ρ : HLLCEnv) : IProp GF :=
-  OwnStateFrameAt E prog_hllc bMap qTargets (fun _ => none) ShrCtx.empty Ω ρ
-
-theorem OwnStateFrameAt.to_ownStateAt {E : CoPset} {prog_hllc : HLLC.Prog}
-    {bMap : LLBCSharp.Var → Option PL.BlockId} {qTargets : FracMap}
-    {L_ext : LLBCSharp.Loan → Option LLBC.Loan} {S_ext : ShrCtx}
-    {Ω : State} {ρ : HLLCEnv} :
-    OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ ⊢
-      OwnStateAt E prog_hllc qTargets L_ext S_ext Ω ρ := by
-  unfold OwnStateFrameAt OwnStateAt
-  iintro ⟨%L, %S, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, H⟩
-  iexists L, S, uMap, bMap, fracsEnv, loanFracsEnv, fracsReq, fracsOut, f_pool, ls_pool
-  iexact H
-
-theorem OwnStateFrame.to_ownState {E : CoPset} {prog_hllc : HLLC.Prog}
-    {bMap : LLBCSharp.Var → Option PL.BlockId} {Ω : State} {ρ : HLLCEnv} :
-    OwnStateFrame (GF := GF) E prog_hllc bMap FracMap.empty Ω ρ ⊢ OwnState E prog_hllc Ω ρ :=
-  OwnStateFrameAt.to_ownStateAt
-
-theorem OwnStateAt.exists_frame {E : CoPset} {prog_hllc : HLLC.Prog}
-    {qTargets : FracMap} {L_ext : LLBCSharp.Loan → Option LLBC.Loan} {S_ext : ShrCtx}
-    {Ω : State} {ρ : HLLCEnv} :
-    OwnStateAt (GF := GF) E prog_hllc qTargets L_ext S_ext Ω ρ ⊢
-      ∃ bMap, OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω ρ := by
-  unfold OwnStateAt OwnStateFrameAt
-  iintro ⟨%L, %S, %uMap, %bMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, H⟩
-  iexists bMap, L, S, uMap, fracsEnv, loanFracsEnv, fracsReq, fracsOut, f_pool, ls_pool
-  iexact H
-
-theorem OwnState.exists_frame {E : CoPset} {prog_hllc : HLLC.Prog}
-    {Ω : State} {ρ : HLLCEnv} :
-    OwnState (GF := GF) E prog_hllc Ω ρ ⊢
-      ∃ bMap, OwnStateFrame E prog_hllc bMap FracMap.empty Ω ρ :=
-  OwnStateAt.exists_frame
-
-theorem OwnStateFrameAt.llbcInv {E : CoPset} {prog_hllc : HLLC.Prog}
-    {bMap : LLBCSharp.Var → Option PL.BlockId} {qTargets : FracMap}
-    {L_ext : LLBCSharp.Loan → Option LLBC.Loan} {S_ext : ShrCtx}
-    {Ω : State} {ρ : HLLCEnv} :
-    OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ ⊢ LLBC.Iris.LLBCInv := by
-  unfold OwnStateFrameAt
-  iintro ⟨%L, %S, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, H⟩
-  iapply OwnStateWith.llbcInv; iexact H
-
-theorem OwnStateFrame.llbcInv {E : CoPset} {prog_hllc : HLLC.Prog}
-    {bMap : LLBCSharp.Var → Option PL.BlockId} {qTargets : FracMap}
-    {Ω : State} {ρ : HLLCEnv} :
-    OwnStateFrame (GF := GF) E prog_hllc bMap qTargets Ω ρ ⊢ LLBC.Iris.LLBCInv :=
-  OwnStateFrameAt.llbcInv
-
-theorem OwnStateFrameAt.congr_env {E : CoPset} {prog_hllc : HLLC.Prog}
-    {bMap : LLBCSharp.Var → Option PL.BlockId} {qTargets : FracMap}
-    {L_ext : LLBCSharp.Loan → Option LLBC.Loan} {S_ext : ShrCtx}
-    {Ω : State} {ρ ρ' : HLLCEnv}
-    (hnoTmp : ρ'.NoTmpVars)
-    (hsym : ∀ σ, ¬ Ω.FreshSym σ → ρ'.lookup? (symVar σ) = ρ.lookup? (symVar σ))
-    (hid : ∀ id v, Ω id = some v → v.isBot = Bool.false →
-      ρ'.lookup? (identToHLLC id) = ρ.lookup? (identToHLLC id))
-    (hback : ∀ A ∈ Ω.abs, ρ'.lookup? (backVar A.absId) = ρ.lookup? (backVar A.absId)) :
-    OwnStateFrameAt (GF := GF) E prog_hllc bMap qTargets L_ext S_ext Ω ρ ⊢
-      OwnStateFrameAt E prog_hllc bMap qTargets L_ext S_ext Ω ρ' := by
-  unfold OwnStateFrameAt
-  iintro ⟨%L, %S, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool, H⟩
-  iexists L, S, uMap, fracsEnv, loanFracsEnv, fracsReq, fracsOut, f_pool, ls_pool
-  iapply (OwnStateWith.congr_env hnoTmp hsym hid hback) $$ H
-
-theorem OwnStateFrame.congr_env {E : CoPset} {prog_hllc : HLLC.Prog}
-    {bMap : LLBCSharp.Var → Option PL.BlockId} {qTargets : FracMap}
-    {Ω : State} {ρ ρ' : HLLCEnv}
-    (hnoTmp : ρ'.NoTmpVars)
-    (hsym : ∀ σ, ¬ Ω.FreshSym σ → ρ'.lookup? (symVar σ) = ρ.lookup? (symVar σ))
-    (hid : ∀ id v, Ω id = some v → v.isBot = Bool.false →
-      ρ'.lookup? (identToHLLC id) = ρ.lookup? (identToHLLC id))
-    (hback : ∀ A ∈ Ω.abs, ρ'.lookup? (backVar A.absId) = ρ.lookup? (backVar A.absId)) :
-    OwnStateFrame (GF := GF) E prog_hllc bMap qTargets Ω ρ ⊢
-      OwnStateFrame E prog_hllc bMap qTargets Ω ρ' :=
-  OwnStateFrameAt.congr_env hnoTmp hsym hid hback
-
 end Invariants
 
 /-- Whether `.sym σ τ` occurs anywhere inside `v`. -/
@@ -177,11 +96,6 @@ structure PartialStateWF (Ω : State) : Prop where
   noStackedLoanShr : Ω.NoStackedLoanShr
   envIsEnvVal : Ω.EnvIsEnvVal
   sharedLoansTyped : Ω.SharedLoansTyped
-
-theorem _root_.LeanDev.LLBCSharp.State.WF.to_partial {Ω : State} (hwf : Ω.WF) :
-    PartialStateWF Ω :=
-  ⟨hwf.allUniqueAbs, hwf.noMixedLoans, hwf.uniqueSym, hwf.uniqueLoanMut, hwf.uniqueBorrowMut,
-   hwf.noStackedLoanShr, hwf.envIsEnvVal, hwf.sharedLoansTyped⟩
 
 /-- Combined pure reorganization invariant on `(Ω, ρ)`. -/
 structure ReorgWF (Ω : State) (ρ : HLLCEnv) : Prop where
@@ -399,13 +313,6 @@ theorem absBorrowMutPayloadOK_of_isPlainVal {v : Val}
   | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
     simp [Val.isPlainVal] at hp
 
-theorem absBorrowMutPayloadOK_of_isPlainOrIgnored {v : Val}
-    (hp : v.isPlainOrIgnored = Bool.true) :
-    absBorrowMutPayloadOK v = Bool.true := by
-  cases v with
-  | ignored _ => rfl
-  | _ => exact absBorrowMutPayloadOK_of_isPlainVal (by simpa [Val.isPlainOrIgnored] using hp)
-
 theorem absValNoNestedRef_of_absBorrowMutPayloadOK {v : Val}
     (hv : absBorrowMutPayloadOK v = Bool.true) :
     absValNoNestedRef v = Bool.true := by
@@ -432,26 +339,6 @@ theorem absBorrowMutPayloadOK_substLoan {v : Val} (ℓ_new ℓ_old : Loan) :
     simpa [Val.substLoan, absBorrowMutPayloadOK] using ih
   | pair _ _ ih₀ ih₁ =>
     simp [Val.substLoan, absBorrowMutPayloadOK, ih₀, ih₁]
-
-theorem absBorrowMutPayloadOK_substSym {v w : Val} {σ : SymId}
-    (hw : absBorrowMutPayloadOK w = Bool.true)
-    (hv : absBorrowMutPayloadOK v = Bool.true) :
-    absBorrowMutPayloadOK (Val.substSym σ w v) = Bool.true := by
-  induction v with
-  | sym _ _ =>
-    simp only [Val.substSym]
-    split
-    · exact hw
-    · exact hv
-  | lit _ | rawPtr _ _ _ | ignored _ => rfl
-  | left _ _ ih | right _ _ ih | loanShr _ _ ih =>
-    simp only [absBorrowMutPayloadOK] at hv
-    simpa [Val.substSym, absBorrowMutPayloadOK] using ih hv
-  | pair _ _ ih₀ ih₁ =>
-    simp only [absBorrowMutPayloadOK, Bool.and_eq_true] at hv
-    simp [Val.substSym, absBorrowMutPayloadOK, ih₀ hv.1, ih₁ hv.2]
-  | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ _ | borrowRes _ _ =>
-    simp [absBorrowMutPayloadOK] at hv
 
 theorem absBorrowMutPayloadOK_of_lookup {v u : Val} {vh : ValHole}
     (hv : absBorrowMutPayloadOK v = Bool.true) (hlook : v.lookup vh = some u) :
@@ -504,36 +391,6 @@ theorem absBorrowMutPayloadOK_of_update {v w v' : Val} {vh : ValHole}
   | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ _ | borrowRes _ _ =>
     simp [absBorrowMutPayloadOK] at hv
 
-theorem plain_hasBorrows_false_props {v : Val}
-    (hp : v.isPlainVal = Bool.true) (_hnb : v.ty.hasBorrows = Bool.false) :
-    absValNoNestedRef v = Bool.true ∧ valSymHasNoBorrows v = Bool.true :=
-  ⟨absValNoNestedRef_of_isPlainVal hp, rfl⟩
-
-theorem plain_lookup_isPlainVal {v u : Val} {vh : ValHole}
-    (hp : v.isPlainVal = Bool.true) (hlook : v.lookup vh = some u) :
-    u.isPlainVal = Bool.true := by
-  induction v generalizing vh with
-  | pair v₀ v₁ ih₀ ih₁ =>
-    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-    · simp only [Val.lookup, Option.some.injEq] at hlook; subst hlook; exact hp
-    · rw [Val.lookup_prepend] at hlook
-      simp only [Val.isPlainVal, Bool.and_eq_true] at hp
-      cases δ₀ <;> simp only [Val.lookup, Option.bind_some, Option.bind_none] at hlook <;> try contradiction
-      · exact ih₀ hp.1 hlook
-      · exact ih₁ hp.2 hlook
-  | left v₀ _ ih | right v₀ _ ih =>
-    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-    · simp only [Val.lookup, Option.some.injEq] at hlook; subst hlook; exact hp
-    · rw [Val.lookup_prepend] at hlook
-      cases δ₀ <;> simp only [Val.lookup, Option.bind_some, Option.bind_none] at hlook <;> try contradiction
-      exact ih hp hlook
-  | lit _ | rawPtr _ _ _ | sym _ _ =>
-    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-    · simp only [Val.lookup, Option.some.injEq] at hlook; subst hlook; exact hp
-    · rw [Val.lookup_prepend] at hlook; cases δ₀ <;> cases hlook
-  | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
-    simp [Val.isPlainVal] at hp
-
 theorem absValNoNestedRef_of_lookup {v u : Val} {vh : ValHole}
     (hv : absValNoNestedRef v = Bool.true) (hlook : v.lookup vh = some u) :
     absValNoNestedRef u = Bool.true := by
@@ -563,32 +420,6 @@ theorem absValNoNestedRef_of_lookup {v u : Val} {vh : ValHole}
     rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
     · simp only [Val.lookup, Option.some.injEq] at hlook; subst hlook; exact hv
     · rw [Val.lookup_prepend] at hlook; cases δ₀ <;> cases hlook
-
-theorem plain_update_isPlainVal {v w v' : Val} {vh : ValHole}
-    (hp : v.isPlainVal = Bool.true) (hw_p : w.isPlainVal = Bool.true)
-    (hupd : v.update vh w = some v') :
-    v'.isPlainVal = Bool.true := by
-  induction v generalizing vh v' with
-  | pair v₀ v₁ ih₀ ih₁ =>
-    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-    · simp only [Val.update, Option.some.injEq] at hupd; subst hupd; exact hw_p
-    · rw [Val.update_prepend] at hupd
-      simp only [Val.isPlainVal, Bool.and_eq_true] at hp
-      cases δ₀ <;> simp only [Option.map_eq_some_iff] at hupd <;> try (cases hupd; done)
-      · obtain ⟨v₀', hupd₀, rfl⟩ := hupd; simp [Val.isPlainVal, ih₀ hp.1 hupd₀, hp.2]
-      · obtain ⟨v₁', hupd₁, rfl⟩ := hupd; simp [Val.isPlainVal, hp.1, ih₁ hp.2 hupd₁]
-  | left v₀ _ ih | right v₀ _ ih =>
-    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-    · simp only [Val.update, Option.some.injEq] at hupd; subst hupd; exact hw_p
-    · rw [Val.update_prepend] at hupd
-      cases δ₀ <;> simp only [Option.map_eq_some_iff] at hupd <;> try (cases hupd; done)
-      obtain ⟨v₀', hupd₀, rfl⟩ := hupd; simpa [Val.isPlainVal] using ih hp hupd₀
-  | lit _ | rawPtr _ _ _ | sym _ _ =>
-    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-    · simp only [Val.update, Option.some.injEq] at hupd; subst hupd; exact hw_p
-    · rw [Val.update_prepend] at hupd; cases δ₀ <;> simp only at hupd <;> cases hupd
-  | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
-    simp [Val.isPlainVal] at hp
 
 theorem absValNoNestedRef_of_update {v w v' : Val} {vh : ValHole}
     (hv : absValNoNestedRef v = Bool.true) (hw : absValNoNestedRef w = Bool.true)
@@ -1015,39 +846,6 @@ theorem holeToExprStateHLLC_ne_none_borrowMut {Ω : State} {h : Hole} {ℓ : Loa
   cases v with
   | sym σ _ => exact ⟨_, rfl⟩
   | _ => exact ⟨eh, heh⟩
-
-theorem wp_substMany_holeToExprStateHLLC_borrowMut {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog : HLLC.Prog}
-    {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {Ω : State} {ρ : HLLCEnv}
-    {h : Hole} {id : Ident} {ℓ : Loan} {v : Val} {f_v : FracMap}
-    {v_in_llbc : LLBC.Val} {hv_root hv_v : HLLC.Val} {e_v : HLLC.Expr}
-    (hr : h.root = .id id) (hbor : Ω.lookup h = some (.borrowMut ℓ v))
-    (htr : holeToExprStateHLLC Ω h = some e_v)
-    (hρ : ρ.lookup? (identToHLLC id) = some hv_root)
-    (hlk_hv : hllcValLookup? hv_root (holeToValHole h) = some hv_v) :
-    OwnValFrac (GF := GF) L S ρ f_v v v_in_llbc hv_v ⊢
-      ⌜∀ Φ : HLLC.Iris.Post GF,
-        HLLC.Iris.wpM E prog (e_v.substMany ρ) Φ = iprop(|={E}=> Φ (.val hv_v))⌝ := by
-  have hprev : evalHolePrev? ρ h = some hv_v :=
-    (evalHolePrev?_eq_hllcValLookup? hr hρ).trans hlk_hv
-  have hmap : (Ω.lookup h).map Val.stripLoans = some (.borrowMut ℓ v) := by
-    simp [hbor, Val.stripLoans]
-  cases v with
-  | sym σ τ =>
-    dsimp only [OwnValFrac, OwnValLoanFrac]
-    iintro ⟨%_, %hσ, %_⟩
-    ipureintro; intro Φ
-    refine wp_substMany_holeToExprStateHLLC htr
-      (fun _ _ hs => by rw [hmap] at hs; cases hs)
-      (fun _ σ' _ hb => by rw [hmap] at hb; cases hb; exact hσ)
-      (fun _ _ => hprev) Φ
-  | _ =>
-    iintro _
-    ipureintro; intro Φ
-    refine wp_substMany_holeToExprStateHLLC htr
-      (fun _ _ hs => by rw [hmap] at hs; cases hs)
-      (fun _ _ _ hb => by rw [hmap] at hb; cases hb)
-      (fun _ _ => hprev) Φ
 
 theorem llbcInvBody_move_borrowMut_to_anon {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF]
@@ -1746,18 +1544,6 @@ theorem fracTotal_move_id_to_pool {Ω : State} {fracsEnv : Ident → FracMap}
   rw [hfold_orig]
   simp only [FracMap.add_assoc, FracMap.add_comm f_u]
 
-theorem fracTotal_swap_id {Ω : State} {fracsEnv : Ident → FracMap}
-    {id : Ident} {v w : Val} {f_ctx f_w f_pool F_abs : FracMap}
-    (hget : Ω id = some v) :
-    FracMap.add f_pool
-      (FracMap.add (foldEnvFrac (Ω.set id w).env (fun id' => if id' == id then FracMap.add f_w f_ctx else fracsEnv id')) F_abs) =
-    FracMap.add f_pool
-      (FracMap.add f_w (FracMap.add (foldEnvFrac (Ω.set id w).env (fun id' => if id' == id then f_ctx else fracsEnv id')) F_abs)) := by
-  dsimp only [State.set]
-  rw [foldEnvFrac_set_of_some fracsEnv (FracMap.add f_w f_ctx) hget,
-      foldEnvFrac_set_of_some fracsEnv f_ctx hget]
-  simp only [FracMap.add_assoc]
-
 theorem valHasNoBorrowMutAndLoans_of_lookup {v u : Val} {vh : ValHole}
     (hv : valHasNoBorrowMutAndLoans v = Bool.true) (hlook : v.lookup vh = some u) :
     valHasNoBorrowMutAndLoans u = Bool.true := by
@@ -2251,32 +2037,6 @@ theorem valContainsBorrowShrRes_eq_containsBorrowShrRes (ℓ : Loan) (v : Val) :
     rw [Bool.eq_iff_iff, beq_iff_eq, beq_iff_eq]; exact eq_comm
   | _ => simp_all [valContainsBorrowShrRes, Val.containsBorrowShrRes]
 
-theorem valContainsBorrowShrRes_of_val_update {v w v' : Val} {vh : ValHole} {ℓ : Loan}
-    (hupd : v.update vh w = some v') (hc : valContainsBorrowShrRes ℓ v' = Bool.true) :
-    valContainsBorrowShrRes ℓ v = Bool.true ∨ valContainsBorrowShrRes ℓ w = Bool.true := by
-  induction v generalizing vh v' with
-  | pair v₀ v₁ ih₀ ih₁ =>
-    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-    · simp only [Val.update, Option.some.injEq] at hupd; subst hupd; exact Or.inr hc
-    · rw [Val.update_prepend] at hupd
-      cases δ₀ <;> simp only [Option.map_eq_some_iff] at hupd <;> try (cases hupd; done)
-      · obtain ⟨v₀', h₀, rfl⟩ := hupd
-        simp only [valContainsBorrowShrRes, Bool.or_eq_true] at hc ⊢
-        exact hc.elim (fun h => (ih₀ h₀ h).imp_left Or.inl) (fun h => Or.inl (Or.inr h))
-      · obtain ⟨v₁', h₁, rfl⟩ := hupd
-        simp only [valContainsBorrowShrRes, Bool.or_eq_true] at hc ⊢
-        exact hc.elim (fun h => Or.inl (Or.inl h)) (fun h => (ih₁ h₁ h).imp_left Or.inr)
-  | left v₀ _ ih | right v₀ _ ih | borrowMut _ v₀ ih | loanShr _ v₀ ih =>
-    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-    · simp only [Val.update, Option.some.injEq] at hupd; subst hupd; exact Or.inr hc
-    · rw [Val.update_prepend] at hupd
-      cases δ₀ <;> simp only [Option.map_eq_some_iff] at hupd <;> try (cases hupd; done)
-      obtain ⟨v₀', h₀, rfl⟩ := hupd; exact ih h₀ hc
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
-    rcases Hole.ValHole.cases_head vh with rfl | ⟨δ₀, vh', rfl⟩
-    · simp only [Val.update, Option.some.injEq] at hupd; subst hupd; exact Or.inr hc
-    · rw [Val.update_prepend] at hupd; cases δ₀ <;> simp only at hupd <;> cases hupd
-
 theorem Val.containsLoan_of_findSharedLoan? {z w : Val} {ℓ' ℓ : Loan}
     (hfind : z.findSharedLoan? ℓ' = some w) (hc : w.containsLoan ℓ = Bool.true) :
     z.containsLoan ℓ = Bool.true := by
@@ -2301,17 +2061,6 @@ theorem Val.containsLoan_of_findSharedLoan? {z w : Val} {ℓ' ℓ : Loan}
     exact Or.inr (ih hfind)
   | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hfind
-
-theorem State.abs_of_update_insideAbs_false {Ω Ω' : State} {h : Hole} {w : Val}
-    (hna : h.insideAbs = Bool.false) (hupd : Ω.update h w = some Ω') : Ω'.abs = Ω.abs := by
-  rcases State.update_eq_root_cases hupd with ⟨i, _, _, rfl⟩ | ⟨v_r, v_r', _, _, hru⟩
-  · rfl
-  · cases hr : h.root with
-    | abs absId idx =>
-      have hf := insideAbs_true_of_root_abs hr; rw [hna] at hf; cases hf
-    | id id =>
-      simp only [Hole.ofRoot, hr, State.update, Option.some.injEq] at hru
-      subst hru; rfl
 
 theorem State.findSharedLoanVal?_eq_none_of_no_loanShr {Ω : State} {ℓ : Loan}
     (henv : ∀ id w, Ω id = some w → w.containsLoanShr ℓ = Bool.false)
@@ -4115,14 +3864,6 @@ private theorem Val.countLoanShr_expandPair {σ σ₀ σ₁ : SymId} {τ₀ τ�
   have ts := Val.treeSum_update_add (fLoanShr ℓ) hlook hupd
   simp only [Val.treeSum, fLoanShr] at ts; omega
 
-private theorem Val.containsLoanShr_expandPair {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
-    {z z' : Val} {vh : ValHole} (ℓ : Loan)
-    (hlook : z.lookup vh = some (.sym σ (.pair τ₀ τ₁)))
-    (hupd : z.update vh (.pair (.sym σ₀ τ₀) (.sym σ₁ τ₁)) = some z') :
-    z'.containsLoanShr ℓ = z.containsLoanShr ℓ := by
-  rw [Bool.eq_iff_iff, Val.containsLoanShr_iff_countLoanShr_pos, Val.containsLoanShr_iff_countLoanShr_pos,
-      Val.countLoanShr_expandPair ℓ hlook hupd]
-
 private theorem Val.findSharedLoan?_expandPair {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
     {z z' w : Val} {vh : ValHole} {ℓ : Loan}
     (hlook : z.lookup vh = some (.sym σ (.pair τ₀ τ₁)))
@@ -4786,15 +4527,6 @@ private theorem expandPair_abs_sound {hlc : HasLC} {GF : BundledGFunctors}
         · simp [beq_false_of_ne hBid, hc]
     · rw [hA'_ls]; exact Bool.eq_false_iff.mpr fun hc => hnls (.inr ⟨A, hA, hc⟩)
     · rw [hA'_cm]; exact Bool.eq_false_iff.mpr fun hc => hnlm (.inr ⟨A, hA, hc⟩)
-
-private theorem llbcVal_update_self_of_lookup {v u : LLBC.Val} {vh : LLBC.ValHole}
-    (hlook : v.lookup vh = some u) : v.update vh u = some v := by
-  induction vh generalizing u with
-  | here => simp [LLBC.Val.lookup] at hlook; simp [LLBC.Val.update, hlook]
-  | step vh δ ih =>
-    cases δ <;> simp only [LLBC.Val.lookup] at hlook <;> simp only [LLBC.Val.update] <;>
-      split at hlook <;> try contradiction
-    all_goals cases hlook; exact ih ‹_›
 
 private theorem OwnShrPayload.expandPair_at_hole {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ' : HLLCEnv}
@@ -6075,10 +5807,6 @@ private theorem val_activeLoansMutTyped_eq (v : Val) :
 private theorem val_activeLoansMut_eq (v : Val) :
     v.activeLoansMut = (activeLoanMutTys v).map Prod.fst := by
   induction v <;> simp [Val.activeLoansMut, activeLoanMutTys, List.map_append] <;> simp [*]
-
-private theorem val_activeBorrowsMut_length (v : Val) :
-    v.activeBorrowsMut.length = (activeBorrowMutTys v).length := by
-  induction v <;> simp [Val.activeBorrowsMut, activeBorrowMutTys, *]
 
 private theorem val_countLoanMut_eq (ℓ : Loan) (v : Val) :
     v.countLoanMut ℓ = ((activeLoanMutTys v).map Prod.fst).count ℓ := by
@@ -7670,15 +7398,6 @@ private theorem val_containsLoanShr_of_lookup_sub {v u : Val} {vh : ValHole} {�
     cases δ <;> simp only [Val.lookup] at hlook <;> split at hlook <;> try contradiction
     all_goals cases hlook; exact ih ‹_› (by simp [Val.containsLoanShr, hc])
 
-private theorem endShrLoan_topLevel_findNe {Ω Ω' : State} {ρ : HLLCEnv}
-    {h : Hole} {ℓ : Loan} {v : Val}
-    (hwf : ReorgWF Ω ρ) (hnotInShr : h.insideSharedValue = Bool.false)
-    (hlook : Ω.lookup h = some (.loanShr ℓ v)) (hupd : Ω.update h v = some Ω')
-    (ℓ' : Loan) (hne : ℓ' ≠ ℓ) :
-    Ω'.findSharedLoanVal? ℓ' = Ω.findSharedLoanVal? ℓ' :=
-  update_preserves_findSharedLoanVal?_of_find_eq hwf.wf.allUniqueAbs hwf.uniqueLoanShr hnotInShr
-    hlook hupd (by simp [Val.countLoanShr, hne]) (by simp [Val.findSharedLoan?, hne.symm])
-
 private theorem Val.endShrLoan_abs_props {v_r v_r' u w : Val} {vh : ValHole} {ℓ : Loan}
     (hvl : v_r.lookup vh = some u) (hvu : v_r.update vh w = some v_r')
     (hty : w.ty = u.ty)
@@ -7818,36 +7537,6 @@ private theorem valInlineShr_eq_of_update_gen {ℓ : Loan} :
       have hqv := val_countLoanShr_le_of_lookup (ℓ := ℓ) hq
       rw [valInline_step_head δ hl (by omega), Option.bind_some] at hu
       exact valInlineShr_eq_of_update_gen hq hu (by omega)
-
-private theorem valInlineShr_containsLoanShr_ne {ℓ ℓ' : Loan} (hne : ℓ' ≠ ℓ) :
-    ∀ v : Val, (valInlineShr ℓ v).containsLoanShr ℓ' = v.containsLoanShr ℓ'
-  | .loanShr ℓ'' x => by
-    have ih := valInlineShr_containsLoanShr_ne hne x
-    by_cases h : ℓ'' = ℓ
-    · subst h
-      have : (ℓ' == ℓ'') = Bool.false := beq_false_of_ne hne
-      simp [valInlineShr, Val.containsLoanShr, ih, this]
-    · simp [valInlineShr, Val.containsLoanShr, h, ih]
-  | .pair a b => by
-    simp [valInlineShr, Val.containsLoanShr, valInlineShr_containsLoanShr_ne hne a,
-      valInlineShr_containsLoanShr_ne hne b]
-  | .left a _ | .right a _ | .borrowMut _ a => by
-    simpa [valInlineShr, Val.containsLoanShr] using valInlineShr_containsLoanShr_ne hne a
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => rfl
-
-private theorem valInlineShr_containsBorrowShrRes {ℓ ℓ' : Loan} :
-    ∀ v : Val, (valInlineShr ℓ v).containsBorrowShrRes ℓ' = v.containsBorrowShrRes ℓ'
-  | .loanShr ℓ'' x => by
-    have ih := valInlineShr_containsBorrowShrRes (ℓ := ℓ) (ℓ' := ℓ') x
-    by_cases h : ℓ'' = ℓ
-    · subst h; simp [valInlineShr, Val.containsBorrowShrRes, ih]
-    · simp [valInlineShr, Val.containsBorrowShrRes, h, ih]
-  | .pair a b => by
-    simp [valInlineShr, Val.containsBorrowShrRes, valInlineShr_containsBorrowShrRes (ℓ := ℓ) (ℓ' := ℓ') a,
-      valInlineShr_containsBorrowShrRes (ℓ := ℓ) (ℓ' := ℓ') b]
-  | .left a _ | .right a _ | .borrowMut _ a => by
-    simpa [valInlineShr, Val.containsBorrowShrRes] using valInlineShr_containsBorrowShrRes (ℓ := ℓ) (ℓ' := ℓ') a
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => rfl
 
 private theorem valMatches_inline {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv} {ℓ : Loan} :
     ∀ {v : Val} {u : LLBC.Val} {hv : HLLC.Val},

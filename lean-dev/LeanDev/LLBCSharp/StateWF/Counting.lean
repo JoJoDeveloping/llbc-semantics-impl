@@ -88,28 +88,6 @@ theorem Val.canEndMutBor_of_canTakeMutBor {v : Val}
     simp only [Val.canTakeMutBor, Bool.and_eq_true] at h
     simp [Val.canEndMutBor, ih₀ h.1, ih₁ h.2]
 
-theorem Val.canTakeImmBor_of_canTakeMutBor {v : Val}
-    (h : v.canTakeMutBor = Bool.true) : v.canTakeImmBor = Bool.true := by
-  induction v with
-  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ => rfl
-  | bot _ | loanMut _ _ | loanShr _ _ | borrowRes _ _ | ignored _ => simp [Val.canTakeMutBor] at h
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
-    exact ih (by simpa [Val.canTakeMutBor] using h)
-  | pair _ _ ih₀ ih₁ =>
-    simp only [Val.canTakeMutBor, Bool.and_eq_true] at h
-    simp [Val.canTakeImmBor, ih₀ h.1, ih₁ h.2]
-
-theorem Val.canTakeMutBor_of_isPlainVal {v : Val}
-    (h : v.isPlainVal = Bool.true) : v.canTakeMutBor = Bool.true := by
-  induction v with
-  | lit _ | rawPtr _ _ _ | sym _ _ => rfl
-  | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
-    simp [Val.isPlainVal] at h
-  | left _ _ ih | right _ _ ih => exact ih (by simpa [Val.isPlainVal] using h)
-  | pair _ _ ih₀ ih₁ =>
-    simp only [Val.isPlainVal, Bool.and_eq_true] at h
-    simp [Val.canTakeMutBor, ih₀ h.1, ih₁ h.2]
-
 theorem Val.containsLoanShr_false_of_hasNoLoansOrBorrows {v : Val} (ℓ : Loan)
     (h : v.hasNoLoansOrBorrows = Bool.true) : v.containsLoanShr ℓ = Bool.false := by
   induction v with
@@ -678,46 +656,6 @@ theorem State.findSharedLoanVal?_of_lookup_loanShr {Ω : State} {h : Hole} {w : 
     (huniq : h.UniqueAbsIn Ω) :
     Ω.findSharedLoanVal? ℓ = some w :=
   State.findSharedLoanVal?_of_lookup hamo hlook huniq (by simp [Val.findSharedLoan?])
-
-theorem Val.clean_of_findSharedLoan? {v w : Val} {ℓ : Loan}
-    (hfind : v.findSharedLoan? ℓ = some w) (hz : v.badLoanShrClean = 0) :
-    w.badInShared = 0 ∧ w.badLoanShrClean = 0 := by
-  induction v with
-  | loanShr ℓ' u ih =>
-    simp only [Val.findSharedLoan?, Val.badLoanShrClean] at hfind hz
-    by_cases h : ℓ' == ℓ
-    · simp [h] at hfind; subst hfind; omega
-    · simp only [h] at hfind; exact ih hfind (by omega)
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.findSharedLoan?, Val.badLoanShrClean, HOrElse.hOrElse, OrElse.orElse] at hfind hz
-    cases h₀ : v₀.findSharedLoan? ℓ with
-    | some _ => rw [h₀] at hfind; injection hfind with hw; subst hw; exact ih₀ h₀ (by omega)
-    | none => rw [h₀] at hfind; exact ih₁ hfind (by omega)
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
-    exact ih (by simpa [Val.findSharedLoan?] using hfind) (by simpa [Val.badLoanShrClean] using hz)
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
-    simp [Val.findSharedLoan?] at hfind
-
-theorem State.LoanShrClean.of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w : Val}
-    (hz : Ω.LoanShrClean) (hfind : Ω.findSharedLoanVal? ℓ = some w) :
-    w.badInShared = 0 ∧ w.badLoanShrClean = 0 := by
-  unfold State.findSharedLoanVal? at hfind
-  cases henv : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.findSharedLoan? ℓ) with
-  | some _ =>
-    rw [henv] at hfind; injection hfind with hw; subst hw
-    obtain ⟨⟨id, z⟩, hmem, hfz⟩ := exists_mem_of_findSome?' henv
-    exact Val.clean_of_findSharedLoan? hfz
-      (hz.1 id z ((Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := z)).mp hmem))
-  | none =>
-    rw [henv] at hfind
-    change Ω.abs.findSome? (fun A => A.vals.findSome? (fun v => v.findSharedLoan? ℓ)) = some w at hfind
-    obtain ⟨A, hA, hvals⟩ := exists_mem_of_findSome?' hfind
-    obtain ⟨z, hz_mem, hfz⟩ := exists_mem_of_findSome?' hvals
-    have hAz : listSumCnt Val.badLoanShrClean A.vals = 0 :=
-      list_sum_eq_zero_iff.mp hz.2 _ (List.mem_map_of_mem hA)
-    have hzz : z.badLoanShrClean = 0 :=
-      list_sum_eq_zero_iff.mp hAz _ (List.mem_map_of_mem hz_mem)
-    exact Val.clean_of_findSharedLoan? hfz hzz
 
 theorem State.exists_findSharedLoanVal?_of_containsLoanShr {Ω : State} {ℓ : Loan}
     (hamo : AtMostOneOf (Val.countLoanShr ℓ) Ω) (hcon : Ω.containsLoanShr ℓ) :

@@ -52,9 +52,6 @@ private theorem evalBinOp_hasNoMagic {op : BinOp} {v₀ v₁ v' : Val}
   unfold evalBinOp at h
   split at h <;> cases h <;> rfl
 
-/-- Index type of the type-safety coinduction: closed well-typed expressions. -/
-abbrev TypedExpr (prog : Prog) := { p : Expr × Ty // HasType prog [] p.1 p.2 }
-
 /-- Index type for magic-free type-safety coinduction. -/
 private abbrev TypedNoMagicExpr (prog : Prog) :=
   { p : Expr × Ty // HasType prog [] p.1 p.2 ∧ p.1.hasNoMagic = true }
@@ -317,20 +314,6 @@ theorem wpStep_of_hasType (hprog : ProgWellTyped prog) {k : Cont GF} {P : IProp 
     P ⊢ wpStep MagicSpecs.empty E prog k e Φ :=
   (wpStep_of_hasType_aux hprog hno_prog hk ht hno_e hΦ).out
 
-/-- Argument-list companion of `wpStep_of_hasType`. -/
-theorem wpStepArgs_of_argsHaveType (hprog : ProgWellTyped prog) {k : Cont GF} {P : IProp GF}
-    (hk : ∀ {e : Expr} {τ : Ty} {Φ : Post GF}, HasType prog [] e τ → e.hasNoMagic = true →
-      (∀ r, RtValHasType prog r τ → r.hasNoMagic = true → P ⊢ |={E}=> Φ r) → P ⊢ k e Φ)
-    {es : List Expr} {τs : List Ty} (hes : ArgsHaveType prog [] es τs)
-    {Φ : Post GF} {K : List Val → IProp GF}
-    (hΦ : P ⊢ |={E}=> Φ .panic)
-    (hK : ∀ vs, HLLC.List.Forall₂ (ValHasType prog) vs τs →
-      (∀ v ∈ vs, v.hasNoMagic = true) → P ⊢ |={E}=> K vs)
-    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
-    (hno_es : Expr.hasNoMagicList es = Bool.true := by first | rfl | decide) :
-    P ⊢ wpStepArgs MagicSpecs.empty E prog k es Φ K :=
-  (wpStepArgs_of_argsHaveType_aux hprog hno_prog hk hes hno_es hΦ hK).out
-
 /-- The coinductive hypothesis of the type-safety knot: `rec_k` is type-safe on every magic-free
     closed well-typed expression. -/
 private abbrev RecSpec (E : CoPset) (prog : Prog) (rec_k : Cont GF) : IProp GF :=
@@ -583,22 +566,6 @@ theorem valInterp_of_hasType (hprog : ProgWellTyped prog) {τ : Ty} {v : Val}
     iapply (wp_of_hasType_pure hprog hno_prog (HasType.subst hb hva)
       (by simp [Expr.hasNoMagic_subst hva_no, hno_v]))
 
-/-- **Semantic and syntactic value typing agree** (in a magic-free well-typed program, for magic-free values). -/
-theorem valInterp_iff (hprog : ProgWellTyped prog) (τ : Ty) (v : Val)
-    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
-    (hno_v : v.hasNoMagic = Bool.true := by first | rfl | decide) :
-    ValInterp (GF := GF) E prog τ v ⊣⊢ <affine> ⌜ValHasType prog v τ⌝ :=
-  ⟨valInterp_hasType τ v, by iintro %h; iapply (valInterp_of_hasType hprog h hno_prog hno_v)⟩
-
-/-- **Semantic and syntactic outcome typing agree** (in a magic-free well-typed program, for magic-free outcomes). -/
-theorem rtValInterp_iff (hprog : ProgWellTyped prog) (τ : Ty) (r : RtVal)
-    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
-    (hno_r : r.hasNoMagic = Bool.true := by first | rfl | decide) :
-    RtValInterp (GF := GF) E prog τ r ⊣⊢ <affine> ⌜RtValHasType prog r τ⌝ := by
-  cases r with
-  | panic => exact ⟨.rfl, .rfl⟩
-  | val v => exact valInterp_iff hprog τ v hno_prog hno_r
-
 /-- **Type safety in Iris (`wp_of_hasType`)**: every magic-free closed well-typed expression of a
     magic-free well-typed program is in the expression interpretation of its type, in `IProp GF`.
     Proved by a direct coinduction on `wp` (no fuel, no `StepEval`). -/
@@ -609,14 +576,6 @@ theorem wp_of_hasType (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
     ⊢@{IProp GF} wp E prog e (RtValInterp E prog τ) :=
   (wp_of_hasType_pure hprog hno_prog ht hno_e).trans
     (wp_mono fun _ => rtValInterp_of_affine (fun hw hno_w => valInterp_of_hasType hprog hw hno_prog hno_w) _)
-
-/-- `wp_of_hasType`, phrased with `ExprInterp`. -/
-theorem exprInterp_of_hasType (hprog : ProgWellTyped prog) {e : Expr} {τ : Ty}
-    (ht : HasType prog [] e τ)
-    (hno_prog : prog.hasNoMagic = Bool.true := by first | rfl | decide)
-    (hno_e : e.hasNoMagic = Bool.true := by first | rfl | decide) :
-    ⊢@{IProp GF} ExprInterp E prog τ e :=
-  wp_of_hasType hprog ht hno_prog hno_e
 
 end LogicalRelation
 
@@ -659,9 +618,6 @@ theorem substMany_panic (γ : List (Var × Val)) : Expr.panic.substMany γ = .pa
   induction γ with
   | nil => rfl
   | cons p γ ih => obtain ⟨z, u⟩ := p; simpa [Expr.subst] using ih
-
-theorem substMany_ub (γ : List (Var × Val)) : Expr.ub.substMany γ = .ub :=
-  Expr.substMany_ub γ
 
 theorem substMany_var (x : Var) (γ : List (Var × Val)) :
     (Expr.var x).substMany γ = match γ.lookup x with
@@ -732,12 +688,6 @@ theorem substMany_app (ef ea : Expr) (γ : List (Var × Val)) :
 
 theorem substMany_call (fn : FunName) (args : List Expr) (γ : List (Var × Val)) :
     (Expr.call fn args).substMany γ = .call fn (args.map (·.substMany γ)) := by
-  induction γ generalizing args with
-  | nil => simp
-  | cons p γ ih => obtain ⟨z, u⟩ := p; simp [Expr.subst, substList_eq_map, ih]
-
-theorem substMany_magic (op : MagicName) (τ : Ty) (args : List Expr) (γ : List (Var × Val)) :
-    (Expr.magic op τ args).substMany γ = .magic op τ (args.map (·.substMany γ)) := by
   induction γ generalizing args with
   | nil => simp
   | cons p γ ih => obtain ⟨z, u⟩ := p; simp [Expr.subst, substList_eq_map, ih]

@@ -77,16 +77,6 @@ theorem getSlice_zero_eq_some_iff {xs : List Cell} {off : Nat} :
       simp only [getSlice, List.length_cons, Nat.succ_le_succ_iff]
       exact ih
 
-theorem setSlice_nil_of_le {xs : List Cell} {off : Nat} (hle : off ≤ xs.length) :
-    setSlice xs off [] = some xs := by
-  induction off generalizing xs with
-  | zero => rfl
-  | succ off ih =>
-    cases xs with
-    | nil => simp at hle
-    | cons x xs =>
-      simp only [setSlice, ih (Nat.le_of_succ_le_succ hle), Option.map_some]
-
 theorem setSlice_singleton_of_getElem? {xs : List Cell} {off : Nat} {c₀ : Cell}
     (hget : xs[off]? = some c₀) (c' : Cell) :
     setSlice xs off [c'] = some (xs.set off c') := by
@@ -180,27 +170,6 @@ theorem writeSlice_cons (σ : RtState) (addr : Addr) (c : Cell) (rest : List Cel
         intro bi
         simp only [Mem.get?_set]
         by_cases hbi : bi == addr.blockId <;> simp [hbi]
-
-theorem writeSlice_nil_of_readSlice_one {σ : RtState} {addr : Addr} {c : Cell}
-    (hread : σ.readSlice addr 1 = some [c]) :
-    σ.writeSlice (addr.shift 1) [] = some σ := by
-  simp only [RtState.readSlice, Mem.readSlice] at hread
-  cases hget : Mem.get? σ.heap addr.blockId with
-  | none => simp [hget] at hread
-  | some xs =>
-    rw [hget] at hread
-    have hbounds : addr.offset + 1 ≤ xs.length := PLVal.getSlice_bounds hread
-    simp only [RtState.writeSlice, Mem.writeSlice, Addr.shift_blockId, Addr.shift_offset,
-      hget, PLVal.setSlice_nil_of_le hbounds, Option.map_some]
-    congr 1
-    cases σ
-    congr 1
-    apply Mem.ext
-    intro bi
-    simp only [Mem.get?_set]
-    by_cases hbi : bi = addr.blockId
-    · subst hbi; simp [hget]
-    · simp [beq_false_of_ne hbi]
 
 end RtState
 
@@ -485,30 +454,6 @@ class PLGS (hlc : outParam HasLC) (GF : BundledGFunctors) extends PLGpreS hlc GF
   sizeName : GName
   cellName : GName
 
-/-- Canonical `BundledGFunctors` bundle for `PL.Iris`. -/
-def PLS : BundledGFunctors
-  | 0 => ⟨InvMapF⟩
-  | 1 => ⟨constOF CoPsetDisjL⟩
-  | 2 => ⟨constOF (DisjointLeibnizSet PosSet)⟩
-  | 3 => ⟨Auth.AuthURF (constOF Credit)⟩
-  | 4 => ⟨constOF (HeapView FunName (Agree (DiscreteO FunDecl)) FnEnvF)⟩
-  | 5 => ⟨constOF (HeapView BlockId (Agree (DiscreteO Nat)) MemF)⟩
-  | 6 => ⟨constOF (HeapView Addr (Agree (DiscreteO Cell)) AddrMapF)⟩
-  | _ => ⟨constOF Unit⟩
-
-instance instPLGpreS_PLS : PLGpreS HasLC.hasLC PLS where
-  toWsatGpreS := by
-    constructor
-    · exists 0
-    · exists 1
-    · exists 2
-  toLcGpreS := by
-    constructor
-    · exists 3
-  fn_pre := ⟨⟨4, rfl⟩⟩
-  size_pre := ⟨⟨5, rfl⟩⟩
-  cell_pre := ⟨⟨6, rfl⟩⟩
-
 /-! ## Section 4: Ghost Resources (`f ↦fn fd`, `bi ↦sz{dq} sz`, `addr ↦cell{dq} c`, `addr ↦slice{dq} vs`) -/
 
 section Resources
@@ -571,11 +516,6 @@ instance instPersistentPointsToFn (f : FunName) (fd : FunDecl) :
     BI.Persistent (PROP := IProp GF) (f ↦fn fd) := by
   unfold pointsToFn; infer_instance
 
-theorem pointsToFn_agree {f : FunName} {fd₁ fd₂ : FunDecl} :
-    (f ↦fn fd₁) ∗ (f ↦fn fd₂) ⊢@{IProp GF} ⌜fd₁ = fd₂⌝ := by
-  unfold pointsToFn
-  iapply ghost_map_elem_agree
-
 instance instTimelessBlockSize (bi : BlockId) (dq : DFrac) (sz : Nat) :
     BI.Timeless (PROP := IProp GF) (bi ↦sz{dq} sz) := by
   unfold blockSize; infer_instance
@@ -598,26 +538,10 @@ instance (priority := high) instFrameBlockSize (p : Bool) (bi : BlockId) (sz : N
     Frame (PROP := IProp GF) p (bi ↦sz{.own q₁} sz) (bi ↦sz{.own q₂} sz) (bi ↦sz{.own r} sz) :=
   frame_fractional (fun q => bi ↦sz{.own q} sz) q₁ q₂ r
 
-theorem blockSize_agree {bi : BlockId} {dq₁ dq₂ : DFrac} {sz₁ sz₂ : Nat} :
-    (bi ↦sz{dq₁} sz₁) ∗ (bi ↦sz{dq₂} sz₂) ⊢@{IProp GF} ⌜sz₁ = sz₂⌝ := by
-  unfold blockSize
-  iapply ghost_map_elem_agree
-
-theorem blockSize_combine {bi : BlockId} {dq₁ dq₂ : DFrac} {sz₁ sz₂ : Nat} :
-    ⊢@{IProp GF} (bi ↦sz{dq₁} sz₁) -∗ (bi ↦sz{dq₂} sz₂) -∗
-      (bi ↦sz{dq₁ • dq₂} sz₁) ∗ ⌜sz₁ = sz₂⌝ := by
-  unfold blockSize
-  iapply ghost_map_elem_combine
-
 theorem blockSize_ne {bi₁ bi₂ : BlockId} {dq : DFrac} {sz₁ sz₂ : Nat} :
     ⊢@{IProp GF} (bi₁ ↦sz sz₁) -∗ (bi₂ ↦sz{dq} sz₂) -∗ ⌜bi₁ ≠ bi₂⌝ := by
   unfold blockSize
   iapply ghost_map_elem_ne
-
-theorem blockSize_persist {bi : BlockId} {dq : DFrac} {sz : Nat} :
-    ⊢@{IProp GF} (bi ↦sz{dq} sz) ==∗ (bi ↦sz{.discard} sz) := by
-  unfold blockSize
-  iapply ghost_map_elem_persist
 
 instance instTimelessPointsToCell (addr : Addr) (dq : DFrac) (c : Cell) :
     BI.Timeless (PROP := IProp GF) (addr ↦cell{dq} c) := by
@@ -645,22 +569,6 @@ theorem pointsToCell_agree {addr : Addr} {dq₁ dq₂ : DFrac} {c₁ c₂ : Cell
     (addr ↦cell{dq₁} c₁) ∗ (addr ↦cell{dq₂} c₂) ⊢@{IProp GF} ⌜c₁ = c₂⌝ := by
   unfold pointsToCell
   iapply ghost_map_elem_agree
-
-theorem pointsToCell_combine {addr : Addr} {dq₁ dq₂ : DFrac} {c₁ c₂ : Cell} :
-    ⊢@{IProp GF} (addr ↦cell{dq₁} c₁) -∗ (addr ↦cell{dq₂} c₂) -∗
-      (addr ↦cell{dq₁ • dq₂} c₁) ∗ ⌜c₁ = c₂⌝ := by
-  unfold pointsToCell
-  iapply ghost_map_elem_combine
-
-theorem pointsToCell_ne {addr₁ addr₂ : Addr} {dq : DFrac} {c₁ c₂ : Cell} :
-    ⊢@{IProp GF} (addr₁ ↦cell c₁) -∗ (addr₂ ↦cell{dq} c₂) -∗ ⌜addr₁ ≠ addr₂⌝ := by
-  unfold pointsToCell
-  iapply ghost_map_elem_ne
-
-theorem pointsToCell_persist {addr : Addr} {dq : DFrac} {c : Cell} :
-    ⊢@{IProp GF} (addr ↦cell{dq} c) ==∗ (addr ↦cell{.discard} c) := by
-  unfold pointsToCell
-  iapply ghost_map_elem_persist
 
 @[simp]
 theorem pointsToSlice_nil (addr : Addr) (dq : DFrac) :
@@ -1232,23 +1140,6 @@ theorem plGhost_init_empty_names [PLGpreS hlc GF] [inst : InvGS_gen hlc GF] (fns
   iframe Hfn_auth_p Hsz_auth Hcell_auth
   ipureintro
   exact HeapConsistent.empty
-
-/-- Allocate ghost state for an initial runtime state `σ : RtState` when `σ.heap = ∅`,
-    yielding `PLGS hlc GF`, `PLStateInterp σ`, and persistent `f ↦fn fd` for all `(f, fd) ∈ σ.fns`. -/
-theorem plGhost_init_empty [PLGpreS hlc GF] [InvGS_gen hlc GF] (fns : FnEnv) :
-    ⊢@{IProp GF} |==> ∃ (_ : PLGS hlc GF),
-      PLStateInterp { fns := fns, heap := (∅ : Mem) } ∗
-      [∗map] f ↦ fd ∈ fns, (f ↦fn fd) := by
-  imod plGhost_init_empty_names (GF := GF) fns with ⟨%γfn, %γsz, %γcell, Hσ, Hfns⟩
-  imodintro
-  letI instPLGS : PLGS hlc GF :=
-    { toPLGpreS := inferInstance
-      invGS := inferInstance
-      fnName := γfn
-      sizeName := γsz
-      cellName := γcell }
-  iexists instPLGS
-  iframe Hσ Hfns
 
 end Initialization
 

@@ -16,24 +16,6 @@ namespace LeanDev.LLBC.Iris
 
 /-! ## Section 1: Hole Address Resolution (`holeAddr?`, `valHoleAddr?`) -/
 
-/-- Resolve the physical `PL.Addr` (if any) of an `RtHole` in `Ω : RtStateLLBC` under `addrof`. -/
-def holeAddr? (addrof : Loan → PL.Addr) (Ω : RtStateLLBC) : RtHole → Option PL.Addr
-  | .id (.block bi) => some ⟨bi, 0⟩
-  | .id (.anon _) => none
-  | .step h .fst => holeAddr? addrof Ω h
-  | .step h .snd =>
-    match Ω.lookup h with
-    | some (.pair v₀ _) => (holeAddr? addrof Ω h).map (·.shift v₀.sizeof)
-    | _ => none
-  | .step h .left => (holeAddr? addrof Ω h).map (·.shift 1)
-  | .step h .right => (holeAddr? addrof Ω h).map (·.shift 1)
-  | .step h .borrowMut =>
-    match Ω.lookup h with
-    | some (.borrowMut ℓ _) => some (addrof ℓ)
-    | _ => none
-  | .step h .loanShr => holeAddr? addrof Ω h
-  | .step h .loc => holeAddr? addrof Ω h
-
 /-- Resolve the physical `PL.Addr` (if any) of a relative `ValHole` inside `v : Val`
     starting from root address `a_root : Option PL.Addr`. -/
 def valHoleAddr? (addrof : Loan → PL.Addr) (v : Val) (a_root : Option PL.Addr) :
@@ -53,155 +35,7 @@ def valHoleAddr? (addrof : Loan → PL.Addr) (v : Val) (a_root : Option PL.Addr)
   | .step vh .loanShr => valHoleAddr? addrof v a_root vh
   | .step vh .loc => valHoleAddr? addrof v a_root vh
 
-/-- Agreement between `holeAddr?` on `(RtHole.id loc).append vh` and `valHoleAddr?` on `v`. -/
-theorem holeAddr?_id_append {addrof : Loan → PL.Addr} {Ω : RtStateLLBC} {loc : RtLoc} {v : Val}
-    (hlook : Ω loc = some v) (vh : ValHole) :
-    holeAddr? addrof Ω ((RtHole.id loc).append vh) = valHoleAddr? addrof v loc.toAddr? vh := by
-  have hbase : Ω.lookup (.id loc) = some v := hlook
-  induction vh with
-  | here => cases loc <;> rfl
-  | step vh δ ih =>
-    cases δ <;>
-      simp [RtHole.append, holeAddr?, valHoleAddr?, RtStateLLBC.lookup_append hbase vh, ih]
-
 /-! ### Stability of `valHoleAddr?` Under Non-Prefix / Disjoint Updates -/
-
-/-- Size of the first component of a pair value (`none` if not a pair). -/
-def _root_.LeanDev.LLBC.Val.fstSizeOpt : Val → Option Nat
-  | .pair v₀ _ => some v₀.sizeof
-  | _ => none
-
-/-- Loan identifier of a `.borrowMut` value (`none` if not a `.borrowMut`). -/
-def _root_.LeanDev.LLBC.Val.borrowMutLoanOpt : Val → Option Loan
-  | .borrowMut ℓ _ => some ℓ
-  | _ => none
-
-theorem fstSizeOpt_borrowMutLoanOpt_of_update_step {u u' u₁ w₁ : Val} {vh : ValHole} {δ : ValStep}
-    (hlook : u.lookup (.step vh δ) = some u₁)
-    (hupd : u.update (.step vh δ) w₁ = some u')
-    (hsize : w₁.sizeof = u₁.sizeof) :
-    u'.fstSizeOpt = u.fstSizeOpt ∧ u'.borrowMutLoanOpt = u.borrowMutLoanOpt := by
-  induction vh generalizing δ u₁ w₁ u' with
-  | here =>
-    cases δ <;> simp only [Val.lookup] at hlook <;> simp only [Val.update] at hupd <;>
-      split at hlook <;> try contradiction
-    all_goals
-      rename_i hmatch
-      simp only [Option.some.injEq] at hmatch
-      subst hmatch
-      cases hlook
-      simp only [Val.lookup, Option.some.injEq] at hupd
-      subst hupd
-      simp [Val.fstSizeOpt, Val.borrowMutLoanOpt, hsize]
-  | step vh₀ δ₀ ih =>
-    cases δ <;> simp only [Val.lookup] at hlook <;> simp only [Val.update] at hupd <;>
-      split at hlook <;> try contradiction
-    all_goals
-      rename_i hmatch
-      cases hlook
-      rw [hmatch] at hupd
-      exact ih hmatch hupd (by simp [Val.sizeof, hsize])
-
-theorem isPrefixOf_iff_append {vh₁ vh₂ : ValHole} :
-    vh₁.IsPrefixOf vh₂ ↔ ∃ vh : ValHole, vh₂ = vh₁.append vh := by
-  rw [← ValHole.hole_id_append_isPrefixOf_iff (.unnamed 0), Hole.isPrefixOf_iff_append]
-  constructor
-  · rintro ⟨vh, heq⟩
-    rw [Hole.append_assoc] at heq
-    exact ⟨vh, ValHole.hole_append_inj (.id (.unnamed 0)) heq⟩
-  · rintro ⟨vh, rfl⟩
-    exact ⟨vh, (Hole.append_assoc (.id (.unnamed 0)) vh₁ vh).symm⟩
-
-theorem update_append_inv {v v' u w : Val} {vh₁ : ValHole}
-    (hlook : v.lookup vh₁ = some u) (vh₂ : ValHole)
-    (hupd : v.update (vh₁.append vh₂) w = some v') :
-    ∃ u', u.update vh₂ w = some u' ∧ v.update vh₁ u' = some v' :=
-  Val.update_append_inv hlook vh₂ hupd
-
-theorem lookup_fstSizeOpt_borrowMutLoanOpt_of_not_isPrefixOf
-    {v v' u₁ w₁ : Val} {vh₁ vh : ValHole}
-    (hnot : ¬ vh₁.IsPrefixOf vh)
-    (hlook : v.lookup vh₁ = some u₁)
-    (hupd : v.update vh₁ w₁ = some v')
-    (hsize : w₁.sizeof = u₁.sizeof) :
-    (v'.lookup vh).bind Val.fstSizeOpt = (v.lookup vh).bind Val.fstSizeOpt ∧
-    (v'.lookup vh).bind Val.borrowMutLoanOpt = (v.lookup vh).bind Val.borrowMutLoanOpt := by
-  by_cases hp : vh.IsPrefixOf vh₁
-  · obtain ⟨vh_rem, rfl⟩ := isPrefixOf_iff_append.mp hp
-    cases vh_rem with
-    | here => exact False.elim (hnot (ValHole.isPrefixOf_refl vh))
-    | step vh_sub δ =>
-      cases hlook_vh : v.lookup vh with
-      | none =>
-        have hnone := Val.lookup_append_none hlook_vh (.step vh_sub δ)
-        rw [hlook] at hnone
-        cases hnone
-      | some u =>
-        have hlook_sub : u.lookup (.step vh_sub δ) = some u₁ := by
-          rw [← Val.lookup_append v hlook_vh (.step vh_sub δ)]; exact hlook
-        obtain ⟨u', hu', hv'⟩ := update_append_inv hlook_vh (.step vh_sub δ) hupd
-        have hlook_v' : v'.lookup vh = some u' := Val.lookup_of_update hv'
-        obtain ⟨hfst, hbor⟩ := fstSizeOpt_borrowMutLoanOpt_of_update_step hlook_sub hu' hsize
-        rw [hlook_v']
-        exact ⟨hfst, hbor⟩
-  · have hdisj : vh₁.Disjoint vh := ⟨hnot, hp⟩
-    rw [Val.lookup_of_update_disjoint hdisj hupd]
-    exact ⟨rfl, rfl⟩
-
-/-- Updating `v` at `vh₁` with `w₁.sizeof = u₁.sizeof` preserves `valHoleAddr?` at any `vh₂`
-    for which `¬ vh₁.IsPrefixOf vh₂`. -/
-theorem valHoleAddr?_of_update_not_isPrefixOf
-    {addrof : Loan → PL.Addr} {a_root : Option PL.Addr}
-    {v v' u₁ w₁ : Val} {vh₁ vh₂ : ValHole}
-    (hnot : ¬ vh₁.IsPrefixOf vh₂)
-    (hlook : v.lookup vh₁ = some u₁)
-    (hupd : v.update vh₁ w₁ = some v')
-    (hsize : w₁.sizeof = u₁.sizeof) :
-    valHoleAddr? addrof v' a_root vh₂ = valHoleAddr? addrof v a_root vh₂ := by
-  induction vh₂ with
-  | here => rfl
-  | step vh δ ih =>
-    have hnot_vh : ¬ vh₁.IsPrefixOf vh := fun hp => hnot (Or.inr hp)
-    have h_ih := ih hnot_vh
-    obtain ⟨hfst, hbor⟩ := lookup_fstSizeOpt_borrowMutLoanOpt_of_not_isPrefixOf hnot_vh hlook hupd hsize
-    cases δ with
-    | fst | left | right | loanShr | loc =>
-      simp [valHoleAddr?, h_ih]
-    | snd =>
-      have h_snd : ∀ w : Val,
-          (match w.lookup vh with
-           | some (.pair v₀ _) => (valHoleAddr? addrof w a_root vh).map (·.shift v₀.sizeof)
-           | _ => none) =
-          ((w.lookup vh).bind Val.fstSizeOpt).bind
-            (fun sz => (valHoleAddr? addrof w a_root vh).map (·.shift sz)) := by
-        intro w
-        cases w.lookup vh with
-        | none => rfl
-        | some u => cases u <;> rfl
-      dsimp only [valHoleAddr?]
-      rw [h_snd v', h_snd v, hfst, h_ih]
-    | borrowMut =>
-      have h_bor : ∀ w : Val,
-          (match w.lookup vh with
-           | some (.borrowMut ℓ _) => some (addrof ℓ)
-           | _ => none) =
-          ((w.lookup vh).bind Val.borrowMutLoanOpt).map addrof := by
-        intro w
-        cases w.lookup vh with
-        | none => rfl
-        | some u => cases u <;> rfl
-      dsimp only [valHoleAddr?]
-      rw [h_bor v', h_bor v, hbor]
-
-theorem valHoleAddr?_of_update_disjoint
-    {addrof : Loan → PL.Addr} {a_root : Option PL.Addr}
-    {v v' u₁ w₁ : Val} {vh₁ vh₂ : ValHole}
-    (hdisj : vh₁.Disjoint vh₂)
-    (hlook : v.lookup vh₁ = some u₁)
-    (hupd : v.update vh₁ w₁ = some v')
-    (hsize : w₁.sizeof = u₁.sizeof) :
-    valHoleAddr? addrof v' a_root vh₂ = valHoleAddr? addrof v a_root vh₂ :=
-  valHoleAddr?_of_update_not_isPrefixOf hdisj.1 hlook hupd hsize
 
 /-! ## Section 3: `LoanMapF` -/
 
@@ -317,22 +151,9 @@ instance (priority := high) instFramePointsToLoc (p : Bool) (loc : RtLoc) (v : L
     Frame (PROP := IProp GF) p (loc ↦llbc{.own q₁} v) (loc ↦llbc{.own q₂} v) (loc ↦llbc{.own r} v) :=
   frame_fractional (fun q => loc ↦llbc{.own q} v) q₁ q₂ r
 
-theorem pointsToLoc_agree {loc : RtLoc} {dq₁ dq₂ : DFrac} {v₁ v₂ : LLBC.Val} :
-    (loc ↦llbc{dq₁} v₁) ∗ (loc ↦llbc{dq₂} v₂) ⊢@{IProp GF} ⌜v₁ = v₂⌝ := by
-  unfold pointsToLoc; iapply ghost_map_elem_agree
-
-theorem pointsToLoc_combine {loc : RtLoc} {dq₁ dq₂ : DFrac} {v₁ v₂ : LLBC.Val} :
-    ⊢@{IProp GF} (loc ↦llbc{dq₁} v₁) -∗ (loc ↦llbc{dq₂} v₂) -∗
-      (loc ↦llbc{dq₁ • dq₂} v₁) ∗ ⌜v₁ = v₂⌝ := by
-  unfold pointsToLoc; iapply ghost_map_elem_combine
-
 theorem pointsToLoc_ne {loc₁ loc₂ : RtLoc} {dq : DFrac} {v₁ v₂ : LLBC.Val} :
     ⊢@{IProp GF} (loc₁ ↦llbc v₁) -∗ (loc₂ ↦llbc{dq} v₂) -∗ ⌜loc₁ ≠ loc₂⌝ := by
   unfold pointsToLoc; iapply ghost_map_elem_ne
-
-theorem pointsToLoc_persist {loc : RtLoc} {dq : DFrac} {v : LLBC.Val} :
-    ⊢@{IProp GF} (loc ↦llbc{dq} v) ==∗ (loc ↦llbc{.discard} v) := by
-  unfold pointsToLoc; iapply ghost_map_elem_persist
 
 instance instTimelessPointsToVar (bi : PL.BlockId) (dq : DFrac) (v : LLBC.Val) :
     BI.Timeless (PROP := IProp GF) (bi ↦var{dq} v) := by
@@ -357,27 +178,6 @@ instance (priority := high) instFramePointsToVar (p : Bool) (bi : PL.BlockId) (v
     Frame (PROP := IProp GF) p (bi ↦var{.own q₁} v) (bi ↦var{.own q₂} v) (bi ↦var{.own r} v) :=
   frame_fractional (fun q => bi ↦var{.own q} v) q₁ q₂ r
 
-theorem pointsToVar_agree {bi : PL.BlockId} {dq₁ dq₂ : DFrac} {v₁ v₂ : LLBC.Val} :
-    (bi ↦var{dq₁} v₁) ∗ (bi ↦var{dq₂} v₂) ⊢@{IProp GF} ⌜v₁ = v₂⌝ :=
-  pointsToLoc_agree
-
-theorem pointsToVar_combine {bi : PL.BlockId} {dq₁ dq₂ : DFrac} {v₁ v₂ : LLBC.Val} :
-    ⊢@{IProp GF} (bi ↦var{dq₁} v₁) -∗ (bi ↦var{dq₂} v₂) -∗
-      (bi ↦var{dq₁ • dq₂} v₁) ∗ ⌜v₁ = v₂⌝ :=
-  pointsToLoc_combine
-
-theorem pointsToVar_ne {bi₁ bi₂ : PL.BlockId} {dq : DFrac} {v₁ v₂ : LLBC.Val} :
-    ⊢@{IProp GF} (bi₁ ↦var v₁) -∗ (bi₂ ↦var{dq} v₂) -∗ ⌜bi₁ ≠ bi₂⌝ := by
-  unfold pointsToVar
-  iintro H₁ H₂
-  icases pointsToLoc_ne $$ H₁ H₂ with %hne
-  ipureintro
-  exact fun h => hne (congrArg RtLoc.block h)
-
-theorem pointsToVar_persist {bi : PL.BlockId} {dq : DFrac} {v : LLBC.Val} :
-    ⊢@{IProp GF} (bi ↦var{dq} v) ==∗ (bi ↦var{.discard} v) :=
-  pointsToLoc_persist
-
 instance instTimelessPointsToAnon (u : LLBC.Unnamed) (dq : DFrac) (v : LLBC.Val) :
     BI.Timeless (PROP := IProp GF) (u ↦anon{dq} v) := by
   unfold pointsToAnon; infer_instance
@@ -400,27 +200,6 @@ instance (priority := high) instFramePointsToAnon (p : Bool) (u : LLBC.Unnamed) 
     (q₁ q₂ r : Qp) [FrameFractionalQp q₁ q₂ r] :
     Frame (PROP := IProp GF) p (u ↦anon{.own q₁} v) (u ↦anon{.own q₂} v) (u ↦anon{.own r} v) :=
   frame_fractional (fun q => u ↦anon{.own q} v) q₁ q₂ r
-
-theorem pointsToAnon_agree {u : LLBC.Unnamed} {dq₁ dq₂ : DFrac} {v₁ v₂ : LLBC.Val} :
-    (u ↦anon{dq₁} v₁) ∗ (u ↦anon{dq₂} v₂) ⊢@{IProp GF} ⌜v₁ = v₂⌝ :=
-  pointsToLoc_agree
-
-theorem pointsToAnon_combine {u : LLBC.Unnamed} {dq₁ dq₂ : DFrac} {v₁ v₂ : LLBC.Val} :
-    ⊢@{IProp GF} (u ↦anon{dq₁} v₁) -∗ (u ↦anon{dq₂} v₂) -∗
-      (u ↦anon{dq₁ • dq₂} v₁) ∗ ⌜v₁ = v₂⌝ :=
-  pointsToLoc_combine
-
-theorem pointsToAnon_ne {u₁ u₂ : LLBC.Unnamed} {dq : DFrac} {v₁ v₂ : LLBC.Val} :
-    ⊢@{IProp GF} (u₁ ↦anon v₁) -∗ (u₂ ↦anon{dq} v₂) -∗ ⌜u₁ ≠ u₂⌝ := by
-  unfold pointsToAnon
-  iintro H₁ H₂
-  icases pointsToLoc_ne $$ H₁ H₂ with %hne
-  ipureintro
-  exact fun h => hne (congrArg RtLoc.anon h)
-
-theorem pointsToAnon_persist {u : LLBC.Unnamed} {dq : DFrac} {v : LLBC.Val} :
-    ⊢@{IProp GF} (u ↦anon{dq} v) ==∗ (u ↦anon{.discard} v) :=
-  pointsToLoc_persist
 
 instance instTimelessPointsToLLBCFn (f : LLBC.FunName) (fd : LLBC.FunDecl) :
     BI.Timeless (PROP := IProp GF) (f ↦llbc_fn fd) := by
@@ -1126,15 +905,6 @@ theorem valCells_join_concretizes {addrof : Loan → PL.Addr} {a : PL.Addr} {v :
     iintro ⟨Hptr, _⟩; iexact Hptr
   | loanMut _ _ | loanShr _ _ | loc _ _ | ptr _ => exact False.elim hc
 
-theorem valCells_iff_concretizes {addrof : Loan → PL.Addr} {a : PL.Addr} {v : LLBC.Val}
-    (hloan : v.hasOuterLoan = Bool.false) :
-    valCells addrof a v ⊣⊢@{IProp GF}
-      (∃ vs, ⌜ValConcretizes addrof v vs⌝ ∗ (a ↦slice vs)) ∗ valCellsNoAddr addrof v := by
-  refine ⟨valCells_split_concretizes hloan, ?_⟩
-  iintro ⟨⟨%vs, %hc, Hsl⟩, Hno⟩
-  iapply valCells_join_concretizes hc
-  iframe Hsl Hno
-
 theorem valCellsNoAddr_of_copyVal {addrof : Loan → PL.Addr} {v v' : LLBC.Val}
     (hv : v.isLLBC = Bool.true) (hcopy : CopyVal v v') :
     ⊢@{IProp GF} valCellsNoAddr addrof v' := by
@@ -1552,31 +1322,6 @@ theorem pointsToLoc_lookup {Ω : RtStateLLBC} {loc : RtLoc} {dq : DFrac} {v : LL
   unfold pointsToLoc RtStateLLBC.get?
   iapply ghost_map_lookup
 
-/-- Look up `loc ↦llbc{dq} v` in `LLBCInvBody` (for any fraction `dq : DFrac`). -/
-theorem llbcInv_loc_lookup {loc : RtLoc} {dq : DFrac} {v : LLBC.Val} :
-    ⊢@{IProp GF} LLBCInvBody -∗ (loc ↦llbc{dq} v) -∗
-      ⌜∃ (Ω : RtStateLLBC) (m_addr : LoanMapF PL.Addr) (addrof : LLBC.Loan → PL.Addr),
-        LLBCInvWF Ω m_addr addrof ∧ Ω loc = some v ∧ v.isLLBC = Bool.true⌝ := by
-  unfold LLBCInvBody
-  iintro ⟨%Ω, %m_addr, %addrof, %hwf, Hloc, _, _⟩ Hpt
-  icases pointsToLoc_lookup $$ Hloc Hpt with %hget
-  ipureintro
-  exact ⟨Ω, m_addr, addrof, hwf, hget, hwf.loc_isLLBC loc v hget⟩
-
-/-- Look up `bi ↦var{dq} v` in `LLBCInvBody` (for any fraction `dq : DFrac`). -/
-theorem llbcInv_var_lookup {bi : PL.BlockId} {dq : DFrac} {v : LLBC.Val} :
-    ⊢@{IProp GF} LLBCInvBody -∗ (bi ↦var{dq} v) -∗
-      ⌜∃ (Ω : RtStateLLBC) (m_addr : LoanMapF PL.Addr) (addrof : LLBC.Loan → PL.Addr),
-        LLBCInvWF Ω m_addr addrof ∧ Ω (.block bi) = some v ∧ v.isLLBC = Bool.true⌝ :=
-  llbcInv_loc_lookup
-
-/-- Look up `u ↦anon{dq} v` in `LLBCInvBody` (for any fraction `dq : DFrac`). -/
-theorem llbcInv_anon_lookup {u : LLBC.Unnamed} {dq : DFrac} {v : LLBC.Val} :
-    ⊢@{IProp GF} LLBCInvBody -∗ (u ↦anon{dq} v) -∗
-      ⌜∃ (Ω : RtStateLLBC) (m_addr : LoanMapF PL.Addr) (addrof : LLBC.Loan → PL.Addr),
-        LLBCInvWF Ω m_addr addrof ∧ Ω (.anon u) = some v ∧ v.isLLBC = Bool.true⌝ :=
-  llbcInv_loc_lookup
-
 /-! ### Detached Fractional Shared Value Cells (`shrValCells`) and `shrLoanTok` (`ℓ ↦shr{q} v`) -/
 
 /-- Equal-length slices at the same address agree on their cell contents. -/
@@ -1786,15 +1531,6 @@ instance (priority := high) instFrameShrLoanTok (p : Bool) (ℓ : LLBC.Loan) (v 
     Frame (PROP := IProp GF) p (ℓ ↦shr{q₁} v) (ℓ ↦shr{q₂} v) (ℓ ↦shr{r} v) :=
   frame_fractional (fun q => ℓ ↦shr{q} v) q₁ q₂ r
 
-theorem shrLoanTok_split {ℓ : LLBC.Loan} {q₁ q₂ : Qp} {v : LLBC.Val} :
-    (ℓ ↦shr{q₁ + q₂} v) ⊣⊢@{IProp GF} (ℓ ↦shr{q₁} v) ∗ (ℓ ↦shr{q₂} v) :=
-  Fractional.fractional (Φ := fun q => ℓ ↦shr{q} v) q₁ q₂
-
-theorem shrLoanTok_half {ℓ : LLBC.Loan} {q : Qp} {v : LLBC.Val} :
-    (ℓ ↦shr{q} v) ⊣⊢@{IProp GF} (ℓ ↦shr{q.half} v) ∗ (ℓ ↦shr{q.half} v) := by
-  have h := shrLoanTok_split (GF := GF) (ℓ := ℓ) (q₁ := q.half) (q₂ := q.half) (v := v)
-  rwa [Qp.half_add_half q] at h
-
 theorem shrLoanTok_addr_equiv {ℓ : LLBC.Loan} {q : Qp} {a : PL.Addr} {v : LLBC.Val} :
     (ℓ ↦addr a) ∗ (ℓ ↦shr{q} v) ⊣⊢@{IProp GF} (ℓ ↦addr a) ∗ shrValCells q a v := by
   unfold shrLoanTok
@@ -1895,48 +1631,6 @@ theorem hasShrHoleAddr_agree {a_root : PL.Addr} {v_root : LLBC.Val} {vh : ValHol
         | borrowMut ℓ v => exact loanAddrTok_agree_wand
         | _ => iintro H _; iexfalso; iexact H
 
-theorem hasShrHoleAddr_valHoleAddr? {m_addr : LoanMapF PL.Addr} {addrof : Loan → PL.Addr}
-    (haddr : ∀ ℓ a, Iris.Std.PartialMap.get? (M := LoanMapF) m_addr ℓ = some a → addrof ℓ = a)
-    {a_root : PL.Addr} {v_root : LLBC.Val} {vh : ValHole} {a : PL.Addr} :
-    ⊢@{IProp GF} ((LLBCGS.addrName GF) ↪●MAP m_addr) -∗
-      HasShrHoleAddr a_root v_root vh a -∗
-      ⌜valHoleAddr? addrof v_root (some a_root) vh = some a⌝ := by
-  induction vh generalizing a with
-  | here =>
-    dsimp only [HasShrHoleAddr, valHoleAddr?]
-    iintro _ %ha; ipureintro; rw [ha]
-  | step vh δ ih =>
-    cases δ with
-    | fst | loanShr | loc =>
-      dsimp only [HasShrHoleAddr, valHoleAddr?]; exact ih
-    | snd =>
-      dsimp only [HasShrHoleAddr, valHoleAddr?]
-      cases v_root.lookup vh with
-      | none => iintro _ H; iexfalso; iexact H
-      | some u =>
-        cases u with
-        | pair v₀ v₁ =>
-          iintro Hauth ⟨%a₀, H₀, %ha⟩
-          icases ih $$ Hauth H₀ with %h₀
-          ipureintro; simp [h₀, ha]
-        | _ => iintro _ H; iexfalso; iexact H
-    | left | right =>
-      dsimp only [HasShrHoleAddr, valHoleAddr?]
-      iintro Hauth ⟨%a₀, H₀, %ha⟩
-      icases ih $$ Hauth H₀ with %h₀
-      ipureintro; simp [h₀, ha]
-    | borrowMut =>
-      dsimp only [HasShrHoleAddr, valHoleAddr?]
-      cases v_root.lookup vh with
-      | none => iintro _ H; iexfalso; iexact H
-      | some u =>
-        cases u with
-        | borrowMut ℓ v =>
-          iintro Hauth Htok
-          icases loanAddrTok_lookup $$ Hauth Htok with %hget
-          ipureintro; simp [haddr ℓ a hget]
-        | _ => iintro _ H; iexfalso; iexact H
-
 theorem HasShrHoleAddr.here {a_root : PL.Addr} {v_root : LLBC.Val} :
     ⊢@{IProp GF} HasShrHoleAddr a_root v_root .here a_root := by
   dsimp only [HasShrHoleAddr]; ipureintro; rfl
@@ -1966,10 +1660,6 @@ theorem HasShrHoleAddr.step_borrowMut {a_root a : PL.Addr} {v_root v : LLBC.Val}
     (hlook : v_root.lookup vh = some (.borrowMut ℓ v)) :
     ⊢@{IProp GF} (ℓ ↦addr a) -∗ HasShrHoleAddr a_root v_root (.step vh .borrowMut) a := by
   dsimp only [HasShrHoleAddr]; rw [hlook]; iintro $
-
-theorem HasShrHoleAddr.step_loanShr {a_root a : PL.Addr} {v_root : LLBC.Val} {vh : ValHole} :
-    ⊢@{IProp GF} HasShrHoleAddr a_root v_root vh a -∗ HasShrHoleAddr a_root v_root (.step vh .loanShr) a := by
-  dsimp only [HasShrHoleAddr]; iintro $
 
 /-- **Hole focusing on `shrValCells` (`shrValCells_lookup_acc`)**:
     from `shrValCells q a_root v_root` and `v_root.lookup vh = some u` (for `vh.insideSharedValue = false`),
@@ -2117,120 +1807,6 @@ theorem shrValCells_lookup_self_acc_at {q : Qp} {a_root a : PL.Addr} {v_root u :
   icases hasShrHoleAddr_agree $$ Hha Hha' with %heq
   subst heq
   iframe Hu Hclose
-
-private theorem valHole_depth_append (vh₁ vh₂ : ValHole) :
-    (vh₁.append vh₂).depth = vh₁.depth + vh₂.depth := by
-  induction vh₂ with
-  | here => rfl
-  | step _ _ ih => simp [ValHole.append, ValHole.depth, ih]; omega
-
-private theorem valHole_depth_le_of_isPrefixOf {vh₁ vh₂ : ValHole} (hp : vh₁.IsPrefixOf vh₂) :
-    vh₁.depth ≤ vh₂.depth := by
-  obtain ⟨vh_rem, rfl⟩ := isPrefixOf_iff_append.mp hp
-  rw [valHole_depth_append]; omega
-
-theorem hasShrHoleAddr_of_update_depth_le {a_root : PL.Addr}
-    {v v' u₁ w₁ : LLBC.Val} {vh₁ vh₂ : ValHole}
-    (hle : vh₂.depth ≤ vh₁.depth)
-    (hlook : v.lookup vh₁ = some u₁)
-    (hupd : v.update vh₁ w₁ = some v')
-    (hsz : w₁.sizeof = u₁.sizeof) (a : PL.Addr) :
-    HasShrHoleAddr (GF := GF) a_root v' vh₂ a = HasShrHoleAddr a_root v vh₂ a := by
-  induction vh₂ generalizing a with
-  | here => rfl
-  | step vh₀ δ ih =>
-    simp only [ValHole.depth] at hle
-    have hnot₀ : ¬ vh₁.IsPrefixOf vh₀ := fun hp => by
-      have := valHole_depth_le_of_isPrefixOf hp; omega
-    obtain ⟨hfst, hbor⟩ := lookup_fstSizeOpt_borrowMutLoanOpt_of_not_isPrefixOf hnot₀ hlook hupd hsz
-    have ih₀ := ih (by omega)
-    cases δ with
-    | fst | loanShr | loc => exact ih₀ a
-    | left | right => simp only [HasShrHoleAddr]; congr 1; funext a₀; rw [ih₀ a₀]
-    | snd =>
-      have h_snd : ∀ w : LLBC.Val,
-          HasShrHoleAddr (GF := GF) a_root w (.step vh₀ .snd) a =
-          match (w.lookup vh₀).bind Val.fstSizeOpt with
-          | some sz => iprop(∃ a₀, HasShrHoleAddr a_root w vh₀ a₀ ∗ ⌜a = a₀.shift sz⌝)
-          | none => iprop(False) := by
-        intro w; dsimp only [HasShrHoleAddr]
-        cases w.lookup vh₀ with | none => rfl | some u => cases u <;> rfl
-      rw [h_snd v', h_snd v, hfst]
-      cases (v.lookup vh₀).bind Val.fstSizeOpt with
-      | none => rfl
-      | some sz => dsimp only []; congr 1; funext a₀; rw [ih₀ a₀]
-    | borrowMut =>
-      have h_bor : ∀ w : LLBC.Val,
-          HasShrHoleAddr (GF := GF) a_root w (.step vh₀ .borrowMut) a =
-          match (w.lookup vh₀).bind Val.borrowMutLoanOpt with
-          | some ℓ => iprop(ℓ ↦addr a)
-          | none => iprop(False) := by
-        intro w; dsimp only [HasShrHoleAddr]
-        cases w.lookup vh₀ with | none => rfl | some u => cases u <;> rfl
-      rw [h_bor v', h_bor v, hbor]
-
-/-- Pure fractional inlining/outlining of a nested shared loan `.loanShr ℓ₀ w₀` inside `shrValCells`. -/
-theorem shrValCells_inline_loanShr {q : Qp} {a_root : PL.Addr}
-    {v_root v_inlined w₀ w : LLBC.Val} {vh : ValHole} {ℓ₀ : Loan}
-    (hlook : v_root.lookup vh = some (.loanShr ℓ₀ w₀))
-    (hupd : v_root.update vh w = some v_inlined)
-    (hsz : w.sizeof = w₀.sizeof := by rfl)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
-    shrValCells q a_root v_root ∗ (ℓ₀ ↦shr{q} w) ⊣⊢@{IProp GF}
-      ∃ a_sub, (ℓ₀ ↦addr a_sub) ∗ HasShrHoleAddr a_root v_root vh a_sub ∗
-        shrValCells q a_root v_inlined := by
-  refine ⟨?_, ?_⟩
-  · have hacc := shrValCells_lookup_acc (GF := GF) (q := q) (a_root := a_root) vh hlook hnotShr
-    dsimp only [shrValCells] at hacc
-    iintro ⟨Hroot, Hshr⟩
-    icases hacc $$ Hroot with ⟨%a_sub, #Hha, #Htok, Hclose⟩
-    icases (shrLoanTok_addr_equiv (a := a_sub)).mp $$ [Hshr] with ⟨_, Hw⟩
-    · iframe Htok Hshr
-    iexists a_sub
-    iframe Htok Hha
-    iapply Hclose $$ %w %v_inlined [] Hw
-    ipureintro; exact ⟨by simpa [Val.sizeof] using hsz, hupd⟩
-  · have hlook_in : v_inlined.lookup vh = some w := Val.lookup_of_update hupd
-    have hupd_back : v_inlined.update vh (.loanShr ℓ₀ w₀) = some v_root := by
-      rw [Val.update_idem hupd, Val.update_self_of_lookup hlook]
-    have hha_eq := hasShrHoleAddr_of_update_depth_le (GF := GF) (a_root := a_root)
-      (Nat.le_refl vh.depth) hlook hupd (by simpa [Val.sizeof] using hsz)
-    iintro ⟨%a_sub, #Htok, #Hha, Hin⟩
-    icases shrValCells_lookup_acc vh hlook_in hnotShr $$ Hin with ⟨%a_sub', #Hha', Hw, Hclose⟩
-    ihave #Hha_in := (BIBase.BiEntails.of_eq (hha_eq a_sub).symm) $$ Hha
-    icases hasShrHoleAddr_agree $$ Hha_in Hha' with %heq
-    subst heq
-    isplitr [Hw]
-    · iapply Hclose $$ %(.loanShr ℓ₀ w₀) %v_root []
-      · ipureintro; exact ⟨by simp [Val.sizeof, hsz], hupd_back⟩
-      · dsimp only [shrValCells]; iexact Htok
-    · unfold shrLoanTok; iexists a_sub; iframe Htok Hw
-
-/-- Token-level fractional inlining/outlining of a nested `.loanShr ℓ₀ w₀` inside `ℓ ↦shr{q} v_root`. -/
-theorem shrLoanTok_inline_loanShr {q : Qp}
-    {v_root v_inlined w₀ w : LLBC.Val} {vh : ValHole} {ℓ ℓ₀ : Loan}
-    (hlook : v_root.lookup vh = some (.loanShr ℓ₀ w₀))
-    (hupd : v_root.update vh w = some v_inlined)
-    (hsz : w.sizeof = w₀.sizeof := by rfl)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
-    (ℓ ↦shr{q} v_root) ∗ (ℓ₀ ↦shr{q} w) ⊣⊢@{IProp GF}
-      ∃ a_root a_sub, (ℓ ↦addr a_root) ∗ (ℓ₀ ↦addr a_sub) ∗
-        HasShrHoleAddr a_root v_root vh a_sub ∗ (ℓ ↦shr{q} v_inlined) := by
-  refine ⟨?_, ?_⟩
-  · rw [show (ℓ ↦shr{q} v_root) = iprop(∃ a_root, (ℓ ↦addr a_root) ∗ shrValCells q a_root v_root) from rfl]
-    iintro ⟨⟨%a_root, #Hroot, Hv⟩, Hshr₀⟩
-    icases (shrValCells_inline_loanShr hlook hupd hsz hnotShr).mp $$ [Hv Hshr₀]
-      with ⟨%a_sub, #Hsub, #Hha, Hin⟩
-    · iframe Hv Hshr₀
-    iexists a_root, a_sub; iframe Hroot Hsub Hha
-    unfold shrLoanTok; iexists a_root; iframe Hroot Hin
-  · iintro ⟨%a_root, %a_sub, #Hroot, #Hsub, #Hha, Hshr_in⟩
-    icases (shrLoanTok_addr_equiv (a := a_root)).mp $$ [Hshr_in] with ⟨_, Hin⟩
-    · iframe Hroot Hshr_in
-    icases (shrValCells_inline_loanShr hlook hupd hsz hnotShr).mpr $$ [Hin] with ⟨Hv, Hshr₀⟩
-    · iexists a_sub; iframe Hsub Hha Hin
-    iframe Hshr₀
-    unfold shrLoanTok; iexists a_root; iframe Hroot Hv
 
 /-! ### Bridge Between `valCells addrof a v` and `shrValCells 1 a v` -/
 
@@ -2558,26 +2134,6 @@ theorem llbcGhost_init_empty_names [LLBCGpreS hlc GF] [instPL : PL.Iris.PLGS hlc
   dsimp only [RtStateLLBC.empty]
   iframe Hloc_auth Haddr_auth
   ipureintro; exact LLBCInvWF.empty
-
-/-- Allocate `LLBCGS` and the persistent invariant `LLBCInv` on an empty heap. -/
-theorem llbcInv_alloc_empty [LLBCGpreS hlc GF] [instPL : PL.Iris.PLGS hlc GF] (E : CoPset) :
-    ⊢@{IProp GF} |={E}=> ∃ (_ : LLBCGS hlc GF), LLBCInv := by
-  letI := instPL.invGS
-  imod llbcGhost_init_empty_names (GF := GF) with ⟨%γloc, %γaddr, Hbody⟩
-  letI instLLBC : LLBCGS hlc GF :=
-    { toLLBCGpreS := inferInstance
-      invGS := instPL.invGS
-      fnName := instPL.fnName
-      sizeName := instPL.sizeName
-      cellName := instPL.cellName
-      locName := γloc
-      addrName := γaddr }
-  imod (inv_alloc llbcN E LLBCInvBody) $$ [Hbody] with #Hinv
-  · inext; iexact Hbody
-  imodintro
-  iexists instLLBC
-  unfold LLBCInv
-  iexact Hinv
 
 end Initialization
 

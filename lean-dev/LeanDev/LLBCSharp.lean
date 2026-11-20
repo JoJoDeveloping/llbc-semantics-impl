@@ -10,7 +10,6 @@ import LeanDev.LLBCSharp.Basic.Semantics
 import LeanDev.LLBCSharp.StateWF.CountingBase
 import LeanDev.LLBCSharp.StateWF.Counting
 import LeanDev.LLBCSharp.StateWF.BasicBase
-import LeanDev.LLBCSharp.StateWF.Basic
 import LeanDev.LLBCSharp.StateWF.EvalCoherent
 import LeanDev.LLBCSharp.StateWF.RefinementBase
 import LeanDev.LLBCSharp.StateWF.RefinementLoanShr

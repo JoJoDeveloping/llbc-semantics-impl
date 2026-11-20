@@ -21,47 +21,6 @@ open LeanDev.LLBCSharp
 
 /-! ## Section 1: `NFrac`, `PosFrac`, and `optQp` Helpers -/
 
-theorem optQp_split_le_add {q x y : Option ShrFrac} (hle : optQpLe q (optQpAdd x y)) :
-    ∃ q₁ q₂ : Option ShrFrac, optQpLe q₁ x ∧ optQpLe q₂ y ∧ optQpAdd q₁ q₂ = q := by
-  let Q := optToNFrac q
-  let X := optToNFrac x
-  let Y := optToNFrac y
-  have hQXY : Q.le (X + Y) := by
-    have := (optQpLe_iff_nfrac q (optQpAdd x y)).mp hle
-    simpa only [optToNFrac_add] using this
-  let Q₁ : NFrac :=
-    { fn := fun p => if (Q.fn p).val ≤ (X.fn p).val then Q.fn p else X.fn p
-      finite_range := by
-        obtain ⟨SQ, hSQ⟩ := Q.finite_range
-        obtain ⟨SX, hSX⟩ := X.finite_range
-        refine ⟨SQ ++ SX, fun p => ?_⟩
-        split
-        · exact List.mem_append_left _ (hSQ p)
-        · exact List.mem_append_right _ (hSX p) }
-  let Q₂ : NFrac := NFrac.sub Q Q₁
-  have hQ₁Q : Q₁.le Q := fun p => by
-    dsimp only [Q₁]; split
-    · exact Rat.le_refl
-    · grind
-  have hQ₁X : Q₁.le X := fun p => by
-    dsimp only [Q₁]; split
-    · assumption
-    · exact Rat.le_refl
-  have hQ₂Y : Q₂.le Y := fun p => by
-    have hxy := hQXY p
-    simp only [NFrac.add_fn, Qnn.add_val] at hxy
-    simp only [Q₂, NFrac.sub_fn]
-    unfold Qnn.sub
-    split
-    · dsimp only [Q₁] at *; split at * <;> grind
-    · exact (Y.fn p).property
-  refine ⟨nfracToOpt Q₁, nfracToOpt Q₂, ?_, ?_, ?_⟩
-  · exact (optQpLe_iff_nfrac _ _).mpr (by simpa only [optToNFrac_nfracToOpt] using hQ₁X)
-  · exact (optQpLe_iff_nfrac _ _).mpr (by simpa only [optToNFrac_nfracToOpt] using hQ₂Y)
-  · apply optToNFrac_inj
-    simp only [optToNFrac_add, optToNFrac_nfracToOpt]
-    exact NFrac.add_sub_cancel hQ₁Q
-
 namespace PosFrac
 
 /-- Subtract a strictly smaller `NFrac` from a `PosFrac`. -/
@@ -83,10 +42,6 @@ theorem subOf_step (q : PosFrac) (D : NFrac) (h : ∀ p, (D.fn p).val < (q.val.f
 
 @[simp] theorem addNFrac_here (q : PosFrac) (G : NFrac) :
     (q.addNFrac G).here.val = q.here.val + G.here.val := rfl
-
-@[simp] theorem addNFrac_step (q : PosFrac) (G : NFrac) (δ : LLBC.ValStep) :
-    (q.addNFrac G).step δ = (q.step δ).addNFrac (G.step δ) := by
-  apply Subtype.ext; ext p; rfl
 
 end PosFrac
 
@@ -118,9 +73,6 @@ theorem le_add_mono {F₁ F₂ G₁ G₂ : NFrac} (h₁ : F₁.le G₁) (h₂ : 
     (F₁ + F₂).le (G₁ + G₂) := fun p => by
   have a := h₁ p; have b := h₂ p
   simp only [add_fn, Qnn.add_val]; grind
-
-theorem add_sub_cancel' {F R : NFrac} (h : R.le F) : sub F R + R = F := by
-  rw [add_comm]; exact add_sub_cancel h
 
 end NFrac
 
@@ -348,10 +300,6 @@ theorem SharedReborrowVal.borrows {Ω : State} {v v_k v_f : Val} {splits : List 
   have gp := srv_general_props h
   exact fun ℓ => ⟨gp.1 ℓ, gp.2.1 ℓ⟩
 
-theorem SharedReborrowVal.keepSyms {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
-    (h : SharedReborrowVal Ω v v_k v_f splits) : ∀ σ, v_k.containsSym σ = v.containsSym σ :=
-  (srv_general_props h).2.2.2.2.2.2.1
-
 /-- Whether `w : Val` has no `.borrowMut` constructor anywhere in its tree. -/
 def valNoBorrowMutNode : Val → Bool
   | .borrowMut _ _ => Bool.false
@@ -478,258 +426,6 @@ theorem srv_loansShr_characterization {Ω : State} {v v_k v_f : Val} {splits : L
       rcases hc with rfl | hc
       · exact .inl List.mem_cons_self
       · exact (i3 ℓ hc).imp (List.mem_cons_of_mem _) (List.mem_cons_of_mem _)
-
-/-- Sub-loan lookup across `SharedReborrowVal` (covering keep, fresh, and both split cases). -/
-theorem SharedReborrowVal.findSharedLoan_sub {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
-    (h : SharedReborrowVal Ω v v_k v_f splits)
-    (hnd_v : v.allLoansShr.Nodup) (hnd_sp : (splits.map Prod.snd).Nodup)
-    (hdisj_sp : ∀ p ∈ splits, p.2 ∉ v.allLoansShr)
-    {ℓ : Loan} {w : Val} (hf : v.findSharedLoan? ℓ = some w) :
-    ∃ w_k w_f sp, SharedReborrowVal Ω w w_k w_f sp ∧ (∀ q ∈ sp, q ∈ splits) ∧
-      ((v_k.findSharedLoan? ℓ = some w_k ∧ v_f.findSharedLoan? ℓ = none) ∨
-       (v_f.findSharedLoan? ℓ = some w_f ∧ v_k.findSharedLoan? ℓ = none) ∨
-       (∃ ℓ_r, (ℓ, ℓ_r) ∈ splits ∧ v_k.findSharedLoan? ℓ = some w_k ∧ v_f.findSharedLoan? ℓ_r = some w_f ∧
-         v_f.findSharedLoan? ℓ = none ∧ v_k.findSharedLoan? ℓ_r = none) ∨
-       (∃ ℓ_r, (ℓ, ℓ_r) ∈ splits ∧ v_f.findSharedLoan? ℓ = some w_f ∧ v_k.findSharedLoan? ℓ_r = some w_k ∧
-         v_k.findSharedLoan? ℓ = none ∧ v_f.findSharedLoan? ℓ_r = none)) := by
-  have hmem_ℓ : ℓ ∈ v.allLoansShr :=
-    Val.mem_allLoansShr_iff.mpr (val_containsLoanShr_of_findSharedLoan? hf)
-  have hnot_sp_snd : ℓ ∉ splits.map Prod.snd := fun hm => by
-    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm; exact hdisj_sp p hp hmem_ℓ
-  have hnone_sub : ∀ {x x_k x_f sp_x}, SharedReborrowVal Ω x x_k x_f sp_x →
-      ∀ {ℓ'}, ℓ' ∉ x.allLoansShr → ℓ' ∉ sp_x.map Prod.snd →
-        x_k.findSharedLoan? ℓ' = none ∧ x_f.findSharedLoan? ℓ' = none := by
-    intro x x_k x_f sp_x hx ℓ' hnx hnsp
-    have hc := srv_loansShr_characterization hx
-    refine ⟨rb_findSharedLoan?_none ?_, rb_findSharedLoan?_none ?_⟩
-    · cases hcs : x_k.containsLoanShr ℓ' with
-      | false => rfl
-      | true =>
-        rcases hc.2.1 ℓ' hcs with h1 | h2
-        · exact absurd h1 hnx
-        · exact absurd h2 hnsp
-    · cases hcs : x_f.containsLoanShr ℓ' with
-      | false => rfl
-      | true =>
-        rcases hc.2.2.1 ℓ' hcs with h1 | h2
-        · exact absurd h1 hnx
-        · exact absurd h2 hnsp
-  induction h with
-  | lit _ | rawPtr _ _ _ | borrowShr _ _ => simp [Val.findSharedLoan?] at hf
-  | @sym u _ _ hplain _ _ _ =>
-    have hnone : u.containsLoanShr ℓ = Bool.false := by
-      cases hcs : u.containsLoanShr ℓ with
-      | false => rfl
-      | true =>
-        have ht := Val.containsLoan_of_containsLoanShr hcs
-        rw [(rb_plain_props hplain).2 ℓ] at ht; cases ht
-    rw [val_containsLoanShr_of_findSharedLoan? hf] at hnone; cases hnone
-  | left _ _ ih | right _ _ ih =>
-    simpa only [Val.findSharedLoan?] using ih hnd_v hnd_sp hdisj_sp hf hmem_ℓ hnot_sp_snd
-  | @pair a a_k a_f b b_k b_f sp_a sp_b ha hb _ iha ihb =>
-    simp only [Val.allLoansShr, List.nodup_append] at hnd_v
-    simp only [List.map_append, List.nodup_append] at hnd_sp
-    have hda : ∀ p ∈ sp_a, p.2 ∉ a.allLoansShr := fun p hp hm =>
-      hdisj_sp p (List.mem_append_left _ hp) (by simp [Val.allLoansShr, hm])
-    have hdb : ∀ p ∈ sp_b, p.2 ∉ b.allLoansShr := fun p hp hm =>
-      hdisj_sp p (List.mem_append_right _ hp) (by simp [Val.allLoansShr, hm])
-    simp only [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse] at hf
-    cases hfa : a.findSharedLoan? ℓ with
-    | some wa =>
-      rw [hfa] at hf; cases hf
-      have hma : ℓ ∈ a.allLoansShr := Val.mem_allLoansShr_iff.mpr (val_containsLoanShr_of_findSharedLoan? hfa)
-      have hnspa : ℓ ∉ sp_a.map Prod.snd := fun hm => hnot_sp_snd (by rw [List.map_append]; exact List.mem_append_left _ hm)
-      have hnb_ℓ := hnone_sub hb (fun hm => hnd_v.2.2 ℓ hma ℓ hm rfl) (fun hm => hnot_sp_snd (by rw [List.map_append]; exact List.mem_append_right _ hm))
-      obtain ⟨wk, wf, sp, hsub, hmem_sp, hcases⟩ := iha hnd_v.1 hnd_sp.1 hda hfa hma hnspa
-      refine ⟨wk, wf, sp, hsub, fun q hq => List.mem_append_left _ (hmem_sp q hq), ?_⟩
-      rcases hcases with ⟨hk, hf'⟩ | ⟨hf', hk⟩ | ⟨ℓ_r, hm_r, hk, hfr, hf', hkr⟩ | ⟨ℓ_r, hm_r, hf', hkr, hk, hfr⟩
-      · exact .inl ⟨by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hk],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hf', hnb_ℓ.2]⟩
-      · exact .inr (.inl ⟨by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hf'],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hk, hnb_ℓ.1]⟩)
-      · have hnr_b : ℓ_r ∉ b.allLoansShr := fun hm => hdisj_sp _ (List.mem_append_left _ hm_r) (by simp [Val.allLoansShr, hm])
-        have hnr_sp_b : ℓ_r ∉ sp_b.map Prod.snd := fun hm =>
-          hnd_sp.2.2 ℓ_r (List.mem_map.mpr ⟨_, hm_r, rfl⟩) ℓ_r hm rfl
-        have hnb_r := hnone_sub hb hnr_b hnr_sp_b
-        exact .inr (.inr (.inl ⟨ℓ_r, List.mem_append_left _ hm_r,
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hk],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hfr],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hf', hnb_ℓ.2],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hkr, hnb_r.1]⟩))
-      · have hnr_b : ℓ_r ∉ b.allLoansShr := fun hm => hdisj_sp _ (List.mem_append_left _ hm_r) (by simp [Val.allLoansShr, hm])
-        have hnr_sp_b : ℓ_r ∉ sp_b.map Prod.snd := fun hm =>
-          hnd_sp.2.2 ℓ_r (List.mem_map.mpr ⟨_, hm_r, rfl⟩) ℓ_r hm rfl
-        have hnb_r := hnone_sub hb hnr_b hnr_sp_b
-        exact .inr (.inr (.inr ⟨ℓ_r, List.mem_append_left _ hm_r,
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hf'],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hkr],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hk, hnb_ℓ.1],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hfr, hnb_r.2]⟩))
-    | none =>
-      rw [hfa] at hf
-      have hmb : ℓ ∈ b.allLoansShr := Val.mem_allLoansShr_iff.mpr (val_containsLoanShr_of_findSharedLoan? hf)
-      have hnspb : ℓ ∉ sp_b.map Prod.snd := fun hm => hnot_sp_snd (by rw [List.map_append]; exact List.mem_append_right _ hm)
-      have hna_ℓ := hnone_sub ha (fun hm => hnd_v.2.2 ℓ hm ℓ hmb rfl) (fun hm => hnot_sp_snd (by rw [List.map_append]; exact List.mem_append_left _ hm))
-      obtain ⟨wk, wf, sp, hsub, hmem_sp, hcases⟩ := ihb hnd_v.2.1 hnd_sp.2.1 hdb hf hmb hnspb
-      refine ⟨wk, wf, sp, hsub, fun q hq => List.mem_append_right _ (hmem_sp q hq), ?_⟩
-      rcases hcases with ⟨hk, hf'⟩ | ⟨hf', hk⟩ | ⟨ℓ_r, hm_r, hk, hfr, hf', hkr⟩ | ⟨ℓ_r, hm_r, hf', hkr, hk, hfr⟩
-      · exact .inl ⟨by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_ℓ.1, hk],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_ℓ.2, hf']⟩
-      · exact .inr (.inl ⟨by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_ℓ.2, hf'],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_ℓ.1, hk]⟩)
-      · have hnr_a : ℓ_r ∉ a.allLoansShr := fun hm => hdisj_sp _ (List.mem_append_right _ hm_r) (by simp [Val.allLoansShr, hm])
-        have hnr_sp_a : ℓ_r ∉ sp_a.map Prod.snd := fun hm =>
-          hnd_sp.2.2 ℓ_r hm ℓ_r (List.mem_map.mpr ⟨_, hm_r, rfl⟩) rfl
-        have hna_r := hnone_sub ha hnr_a hnr_sp_a
-        exact .inr (.inr (.inl ⟨ℓ_r, List.mem_append_right _ hm_r,
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_ℓ.1, hk],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_r.2, hfr],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_ℓ.2, hf'],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_r.1, hkr]⟩))
-      · have hnr_a : ℓ_r ∉ a.allLoansShr := fun hm => hdisj_sp _ (List.mem_append_right _ hm_r) (by simp [Val.allLoansShr, hm])
-        have hnr_sp_a : ℓ_r ∉ sp_a.map Prod.snd := fun hm =>
-          hnd_sp.2.2 ℓ_r hm ℓ_r (List.mem_map.mpr ⟨_, hm_r, rfl⟩) rfl
-        have hna_r := hnone_sub ha hnr_a hnr_sp_a
-        exact .inr (.inr (.inr ⟨ℓ_r, List.mem_append_right _ hm_r,
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_ℓ.2, hf'],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_r.1, hkr],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_ℓ.1, hk],
-          by simp [Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse, hna_r.2, hfr]⟩))
-  | @loanShr_keep ℓ' w' wk' wf' sp' hinner ih =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnd_v
-    simp only [Val.findSharedLoan?] at hf
-    by_cases he : ℓ' = ℓ
-    · subst he; simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hf; subst hf
-      have hnf := (hnone_sub hinner hnd_v.1 hnot_sp_snd).2
-      exact ⟨wk', wf', sp', hinner, fun _ hq => hq,
-        .inl ⟨by simp [Val.findSharedLoan?], hnf⟩⟩
-    · simp only [beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte] at hf
-      have hdv' : w'.allLoansShr.Nodup := hnd_v.2
-      have hdj' : ∀ p ∈ sp', p.2 ∉ w'.allLoansShr := fun p hp hm =>
-        hdisj_sp p hp (by simp [Val.allLoansShr, hm])
-      have hm' : ℓ ∈ w'.allLoansShr := Val.mem_allLoansShr_iff.mpr (val_containsLoanShr_of_findSharedLoan? hf)
-      obtain ⟨wk, wf, sp, hsub, hmem_sp, hcases⟩ := ih hdv' hnd_sp hdj' hf hm' hnot_sp_snd
-      refine ⟨wk, wf, sp, hsub, hmem_sp, ?_⟩
-      rcases hcases with ⟨hk, hf'⟩ | ⟨hf', hk⟩ | ⟨ℓ_r, hm_r, hk, hfr, hf', hkr⟩ | ⟨ℓ_r, hm_r, hf', hkr, hk, hfr⟩
-      · exact .inl ⟨by simp [Val.findSharedLoan?, beq_false_of_ne he, hk], hf'⟩
-      · exact .inr (.inl ⟨hf', by simp [Val.findSharedLoan?, beq_false_of_ne he, hk]⟩)
-      · have hne_r : ℓ' ≠ ℓ_r := fun hr => hdisj_sp _ hm_r (hr ▸ by simp [Val.allLoansShr])
-        exact .inr (.inr (.inl ⟨ℓ_r, hm_r,
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hk], hfr, hf',
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_r, hkr]⟩))
-      · have hne_r : ℓ' ≠ ℓ_r := fun hr => hdisj_sp _ hm_r (hr ▸ by simp [Val.allLoansShr])
-        exact .inr (.inr (.inr ⟨ℓ_r, hm_r, hf',
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_r, hkr],
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hk], hfr⟩))
-  | @loanShr_fresh ℓ' w' wk' wf' sp' hinner ih =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnd_v
-    simp only [Val.findSharedLoan?] at hf
-    by_cases he : ℓ' = ℓ
-    · subst he; simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hf; subst hf
-      have hnk := (hnone_sub hinner hnd_v.1 hnot_sp_snd).1
-      exact ⟨wk', wf', sp', hinner, fun _ hq => hq,
-        .inr (.inl ⟨by simp [Val.findSharedLoan?], hnk⟩)⟩
-    · simp only [beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte] at hf
-      have hdj' : ∀ p ∈ sp', p.2 ∉ w'.allLoansShr := fun p hp hm =>
-        hdisj_sp p hp (by simp [Val.allLoansShr, hm])
-      have hm' : ℓ ∈ w'.allLoansShr := Val.mem_allLoansShr_iff.mpr (val_containsLoanShr_of_findSharedLoan? hf)
-      obtain ⟨wk, wf, sp, hsub, hmem_sp, hcases⟩ := ih hnd_v.2 hnd_sp hdj' hf hm' hnot_sp_snd
-      refine ⟨wk, wf, sp, hsub, hmem_sp, ?_⟩
-      rcases hcases with ⟨hk, hf'⟩ | ⟨hf', hk⟩ | ⟨ℓ_r, hm_r, hk, hfr, hf', hkr⟩ | ⟨ℓ_r, hm_r, hf', hkr, hk, hfr⟩
-      · exact .inl ⟨hk, by simp [Val.findSharedLoan?, beq_false_of_ne he, hf']⟩
-      · exact .inr (.inl ⟨by simp [Val.findSharedLoan?, beq_false_of_ne he, hf'], hk⟩)
-      · have hne_r : ℓ' ≠ ℓ_r := fun hr => hdisj_sp _ hm_r (hr ▸ by simp [Val.allLoansShr])
-        exact .inr (.inr (.inl ⟨ℓ_r, hm_r, hk,
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_r, hfr],
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hf'], hkr⟩))
-      · have hne_r : ℓ' ≠ ℓ_r := fun hr => hdisj_sp _ hm_r (hr ▸ by simp [Val.allLoansShr])
-        exact .inr (.inr (.inr ⟨ℓ_r, hm_r,
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hf'], hkr, hk,
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_r, hfr]⟩))
-  | @loanShr_split_keep ℓ_a ℓ_r w' wk' wf' sp' hinner ih =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnd_v
-    simp only [List.map_cons, List.nodup_cons] at hnd_sp
-    simp only [List.map_cons, List.mem_cons, not_or] at hnot_sp_snd
-    simp only [Val.findSharedLoan?] at hf
-    by_cases he : ℓ_a = ℓ
-    · subst he; simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hf; subst hf
-      have hne_ar : ℓ_a ≠ ℓ_r := hnot_sp_snd.1
-      have hnr_w : ℓ_r ∉ w'.allLoansShr := fun hm => hdisj_sp _ List.mem_cons_self (by simp [Val.allLoansShr, hm])
-      have hn_a := hnone_sub hinner hnd_v.1 hnot_sp_snd.2
-      have hn_r := hnone_sub hinner hnr_w hnd_sp.1
-      exact ⟨wk', wf', sp', hinner, fun _ hq => List.mem_cons_of_mem _ hq,
-        .inr (.inr (.inl ⟨ℓ_r, List.mem_cons_self,
-          by simp [Val.findSharedLoan?], by simp [Val.findSharedLoan?],
-          by simp [Val.findSharedLoan?, beq_false_of_ne (Ne.symm hne_ar), hn_a.2],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_ar, hn_r.1]⟩))⟩
-    · simp only [beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte] at hf
-      have hdj' : ∀ p ∈ sp', p.2 ∉ w'.allLoansShr := fun p hp hm =>
-        hdisj_sp p (List.mem_cons_of_mem _ hp) (by simp [Val.allLoansShr, hm])
-      have hm' : ℓ ∈ w'.allLoansShr := Val.mem_allLoansShr_iff.mpr (val_containsLoanShr_of_findSharedLoan? hf)
-      obtain ⟨wk, wf, sp, hsub, hmem_sp, hcases⟩ := ih hnd_v.2 hnd_sp.2 hdj' hf hm' hnot_sp_snd.2
-      refine ⟨wk, wf, sp, hsub, fun q hq => List.mem_cons_of_mem _ (hmem_sp q hq), ?_⟩
-      have hne_rℓ : ℓ_r ≠ ℓ := Ne.symm hnot_sp_snd.1
-      rcases hcases with ⟨hk, hf'⟩ | ⟨hf', hk⟩ | ⟨ℓ_s, hm_s, hk, hfr, hf', hkr⟩ | ⟨ℓ_s, hm_s, hf', hkr, hk, hfr⟩
-      · exact .inl ⟨by simp [Val.findSharedLoan?, beq_false_of_ne he, hk],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rℓ, hf']⟩
-      · exact .inr (.inl ⟨by simp [Val.findSharedLoan?, beq_false_of_ne hne_rℓ, hf'],
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hk]⟩)
-      · have hne_as : ℓ_a ≠ ℓ_s := fun h => hdisj_sp _ (List.mem_cons_of_mem _ hm_s) (h ▸ by simp [Val.allLoansShr])
-        have hne_rs : ℓ_r ≠ ℓ_s := fun h => hnd_sp.1 (h ▸ List.mem_map.mpr ⟨_, hm_s, rfl⟩)
-        exact .inr (.inr (.inl ⟨ℓ_s, List.mem_cons_of_mem _ hm_s,
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hk],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rs, hfr],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rℓ, hf'],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_as, hkr]⟩))
-      · have hne_as : ℓ_a ≠ ℓ_s := fun h => hdisj_sp _ (List.mem_cons_of_mem _ hm_s) (h ▸ by simp [Val.allLoansShr])
-        have hne_rs : ℓ_r ≠ ℓ_s := fun h => hnd_sp.1 (h ▸ List.mem_map.mpr ⟨_, hm_s, rfl⟩)
-        exact .inr (.inr (.inr ⟨ℓ_s, List.mem_cons_of_mem _ hm_s,
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rℓ, hf'],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_as, hkr],
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hk],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rs, hfr]⟩))
-  | @loanShr_split_fresh ℓ_a ℓ_r w' wk' wf' sp' hinner ih =>
-    simp only [Val.allLoansShr, List.nodup_cons] at hnd_v
-    simp only [List.map_cons, List.nodup_cons] at hnd_sp
-    simp only [List.map_cons, List.mem_cons, not_or] at hnot_sp_snd
-    simp only [Val.findSharedLoan?] at hf
-    by_cases he : ℓ_a = ℓ
-    · subst he; simp only [beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hf; subst hf
-      have hne_ar : ℓ_a ≠ ℓ_r := hnot_sp_snd.1
-      have hnr_w : ℓ_r ∉ w'.allLoansShr := fun hm => hdisj_sp _ List.mem_cons_self (by simp [Val.allLoansShr, hm])
-      have hn_a := hnone_sub hinner hnd_v.1 hnot_sp_snd.2
-      have hn_r := hnone_sub hinner hnr_w hnd_sp.1
-      exact ⟨wk', wf', sp', hinner, fun _ hq => List.mem_cons_of_mem _ hq,
-        .inr (.inr (.inr ⟨ℓ_r, List.mem_cons_self,
-          by simp [Val.findSharedLoan?], by simp [Val.findSharedLoan?],
-          by simp [Val.findSharedLoan?, beq_false_of_ne (Ne.symm hne_ar), hn_a.1],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_ar, hn_r.2]⟩))⟩
-    · simp only [beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte] at hf
-      have hdj' : ∀ p ∈ sp', p.2 ∉ w'.allLoansShr := fun p hp hm =>
-        hdisj_sp p (List.mem_cons_of_mem _ hp) (by simp [Val.allLoansShr, hm])
-      have hm' : ℓ ∈ w'.allLoansShr := Val.mem_allLoansShr_iff.mpr (val_containsLoanShr_of_findSharedLoan? hf)
-      obtain ⟨wk, wf, sp, hsub, hmem_sp, hcases⟩ := ih hnd_v.2 hnd_sp.2 hdj' hf hm' hnot_sp_snd.2
-      refine ⟨wk, wf, sp, hsub, fun q hq => List.mem_cons_of_mem _ (hmem_sp q hq), ?_⟩
-      have hne_rℓ : ℓ_r ≠ ℓ := Ne.symm hnot_sp_snd.1
-      rcases hcases with ⟨hk, hf'⟩ | ⟨hf', hk⟩ | ⟨ℓ_s, hm_s, hk, hfr, hf', hkr⟩ | ⟨ℓ_s, hm_s, hf', hkr, hk, hfr⟩
-      · exact .inl ⟨by simp [Val.findSharedLoan?, beq_false_of_ne hne_rℓ, hk],
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hf']⟩
-      · exact .inr (.inl ⟨by simp [Val.findSharedLoan?, beq_false_of_ne he, hf'],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rℓ, hk]⟩)
-      · have hne_as : ℓ_a ≠ ℓ_s := fun h => hdisj_sp _ (List.mem_cons_of_mem _ hm_s) (h ▸ by simp [Val.allLoansShr])
-        have hne_rs : ℓ_r ≠ ℓ_s := fun h => hnd_sp.1 (h ▸ List.mem_map.mpr ⟨_, hm_s, rfl⟩)
-        exact .inr (.inr (.inl ⟨ℓ_s, List.mem_cons_of_mem _ hm_s,
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rℓ, hk],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_as, hfr],
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hf'],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rs, hkr]⟩))
-      · have hne_as : ℓ_a ≠ ℓ_s := fun h => hdisj_sp _ (List.mem_cons_of_mem _ hm_s) (h ▸ by simp [Val.allLoansShr])
-        have hne_rs : ℓ_r ≠ ℓ_s := fun h => hnd_sp.1 (h ▸ List.mem_map.mpr ⟨_, hm_s, rfl⟩)
-        exact .inr (.inr (.inr ⟨ℓ_s, List.mem_cons_of_mem _ hm_s,
-          by simp [Val.findSharedLoan?, beq_false_of_ne he, hf'],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rs, hkr],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_rℓ, hk],
-          by simp [Val.findSharedLoan?, beq_false_of_ne hne_as, hfr]⟩))
 
 theorem embedLoans_eq_of_splits {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
     (h : SharedReborrowVal Ω v v_k v_f splits) (hnd_v : v.allLoansShr.Nodup)
@@ -949,45 +645,6 @@ theorem ValMatchesLLBC.of_valRewrites {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ 
     rcases hm with ⟨u_s, rfl, hS⟩
     obtain ⟨hL, hS'⟩ := hp _ hmem
     exact ⟨u_s, by rw [hL], by rw [hS']; exact hS⟩
-
-theorem ValMatchesLLBC.nested {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv} :
-    ∀ {w : Val} {ℓ : Loan} {p : LLBC.ValHole} {u : LLBC.Val} {hv : HLLC.Val},
-      valShrNodes w ℓ p → ValMatchesLLBC L S ρ w u hv →
-      ∃ u' hv', u.lookup p = some u' ∧ S ℓ = some (u', hv')
-  | .loanShr ℓ₀ w₀, ℓ, p, u, hv, hn, hm => by
-    rcases hn with ⟨rfl, rfl⟩ | hn
-    · exact ⟨u, hv, rfl, hm.1⟩
-    · exact ValMatchesLLBC.nested hn hm.2
-  | .pair a b, ℓ, p, u, hv, hn, hm => by
-    rcases hm with ⟨u₀, u₁, hv₀, hv₁, rfl, _, hm₀, hm₁⟩
-    rcases hn with ⟨q, rfl, hq⟩ | ⟨q, rfl, hq⟩
-    · have hlk : (LLBC.Val.pair u₀ u₁).lookup (LLBC.ValHole.here.step .fst) = some u₀ := rfl
-      rw [agPrepend, llbc_lookup_append hlk q]
-      exact ValMatchesLLBC.nested hq hm₀
-    · have hlk : (LLBC.Val.pair u₀ u₁).lookup (LLBC.ValHole.here.step .snd) = some u₁ := rfl
-      rw [agPrepend, llbc_lookup_append hlk q]
-      exact ValMatchesLLBC.nested hq hm₁
-  | .left a τ₁, ℓ, p, u, hv, hn, hm => by
-    rcases hm with ⟨u₀, τ_llbc, _, rfl, _, _, hm₀⟩
-    obtain ⟨q, rfl, hq⟩ := hn
-    have hlk : (LLBC.Val.left u₀ τ_llbc).lookup (LLBC.ValHole.here.step .left) = some u₀ := rfl
-    rw [agPrepend, llbc_lookup_append hlk q]
-    exact ValMatchesLLBC.nested hq hm₀
-  | .right a τ₀, ℓ, p, u, hv, hn, hm => by
-    rcases hm with ⟨u₀, τ_llbc, _, rfl, _, _, hm₀⟩
-    obtain ⟨q, rfl, hq⟩ := hn
-    have hlk : (LLBC.Val.right u₀ τ_llbc).lookup (LLBC.ValHole.here.step .right) = some u₀ := rfl
-    rw [agPrepend, llbc_lookup_append hlk q]
-    exact ValMatchesLLBC.nested hq hm₀
-  | .borrowMut ℓ' a, ℓ, p, u, hv, hn, hm => by
-    rcases hm with ⟨u₀, rfl, hm₀⟩
-    obtain ⟨q, rfl, hq⟩ := hn
-    have hlk : (LLBC.Val.borrowMut (L ℓ') u₀).lookup (LLBC.ValHole.here.step .borrowMut) = some u₀ := rfl
-    rw [agPrepend, llbc_lookup_append hlk q]
-    exact ValMatchesLLBC.nested hq hm₀
-  | .lit _, _, _, _, _, hn, _ | .rawPtr _ _ _, _, _, _, _, hn, _ | .bot _, _, _, _, _, hn, _ | .loanMut _ _, _, _, _, _, hn, _
-  | .borrowShr _ _, _, _, _, _, hn, _ | .borrowRes _ _, _, _, _, _, hn, _
-  | .sym _ _, _, _, _, _, hn, _ | .ignored _, _, _, _, _, hn, _ => by cases hn
 
 theorem srv_valMatches_both {Ω : State} {L L' : Loan → LLBC.Loan} {S S' : ShrCtx} {ρ ρ' : HLLCEnv}
     {v v_k v_f : Val} {splits : List (Loan × Loan)} {u_pl : LLBC.Val} {hv : HLLC.Val}
@@ -1229,19 +886,6 @@ theorem shrSkelLeR_of_srv_gen {Ω : State} {r : Loan → Loan} {v v_k v_f : Val}
     · rcases h with ⟨rfl, hn⟩ | h
       · exact .inl ⟨ha, hnf _ _ hn⟩
       · exact .inr (htf _ _ _ h)
-theorem shrSkelLeR_of_srv {Ω : State} {ℓ₀ ℓ₁ : Loan} {v v_k v_f : Val} {splits : List (Loan × Loan)}
-    (h : SharedReborrowVal Ω v v_k v_f splits)
-    (hnd_sp : (splits.map Prod.snd).Nodup)
-    (hfresh₁ : Ω.FreshLoan ℓ₁) (hfresh_sp : ∀ p ∈ splits, Ω.FreshLoan p.2)
-    (hne_sp : ∀ p ∈ splits, p.2 ≠ ℓ₁)
-    (hnot_fresh_v : ∀ ℓ ∈ v.allLoansShr, ¬ Ω.FreshLoan ℓ) :
-    ShrSkelLeR (origLoan ℓ₀ ℓ₁ splits) v_k v ∧
-    ShrSkelLeR (origLoan ℓ₀ ℓ₁ splits) v_f v :=
-  shrSkelLeR_of_srv_gen h
-    (fun ℓ hm => origLoan_eq_self_of_not_fresh hfresh₁ hfresh_sp (hnot_fresh_v ℓ hm))
-    (fun ⟨ℓ_a, ℓ_r⟩ hp => by
-      simp only [origLoan, beq_false_of_ne (hne_sp _ hp), Bool.false_eq_true, ↓reduceIte]
-      exact origSplit_eq_of_mem hnd_sp hp)
 
 theorem SharedReborrowVal.shrSkel {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
     (h : SharedReborrowVal Ω v v_k v_f splits)
@@ -1252,48 +896,6 @@ theorem SharedReborrowVal.shrSkel {Ω : State} {v v_k v_f : Val} {splits : List 
     (fun ℓ hm => origSplit_eq_self_of_not_mem fun hsp => by
       obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hsp; exact hdisj_sp p hp hm)
     (fun ⟨_, _⟩ hp => origSplit_eq_of_mem hnd_sp hp)).symm
-
-theorem shrSkelLeR_of_valRewrites {pairs : List (Loan × Loan)} {w w' : Val}
-    (hr : ValRewrites pairs w w') : ShrSkelLeR id w' w := by
-  have hnod : ∀ {a b}, ValRewrites pairs a b → ∀ ℓ p, valShrNodes b ℓ p → valShrNodes a ℓ p := by
-    intro a b hab
-    induction hab with
-    | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _
-    | borrowShr_keep _ _ | borrowRes_keep _ _ | borrowShr_rew _ _ | borrowRes_rew _ _ =>
-      intro ℓ p hn; cases hn
-    | pair _ _ iha ihb =>
-      intro ℓ p hn
-      rcases hn with ⟨q, rfl, h⟩ | ⟨q, rfl, h⟩
-      · exact .inl ⟨q, rfl, iha _ _ h⟩
-      · exact .inr ⟨q, rfl, ihb _ _ h⟩
-    | left _ _ ih =>
-      intro ℓ p hn; obtain ⟨q, rfl, h⟩ := hn; exact ⟨q, rfl, ih _ _ h⟩
-    | right _ _ ih =>
-      intro ℓ p hn; obtain ⟨q, rfl, h⟩ := hn; exact ⟨q, rfl, ih _ _ h⟩
-    | borrowMut _ _ ih =>
-      intro ℓ p hn; obtain ⟨q, rfl, h⟩ := hn; exact ⟨q, rfl, ih _ _ h⟩
-    | loanShr _ _ ih =>
-      intro ℓ p hn
-      rcases hn with ⟨rfl, rfl⟩ | h
-      · exact .inl ⟨rfl, rfl⟩
-      · exact .inr (ih _ _ h)
-  refine ⟨hnod hr, ?_⟩
-  induction hr with
-  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _
-  | borrowShr_keep _ _ | borrowRes_keep _ _ | borrowShr_rew _ _ | borrowRes_rew _ _ =>
-    intro ℓs p ℓ ht; cases ht
-  | pair _ _ iha ihb =>
-    intro ℓs p ℓ ht
-    rcases ht with h | h
-    · exact .inl (iha _ _ _ h)
-    · exact .inr (ihb _ _ _ h)
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
-    intro ℓs p ℓ ht; exact ih _ _ _ ht
-  | loanShr _ h₀ ih =>
-    intro ℓs p ℓ ht
-    rcases ht with ⟨rfl, hn⟩ | h
-    · exact .inl ⟨rfl, hnod h₀ _ _ hn⟩
-    · exact .inr (ih _ _ _ h)
 
 theorem SharedReborrowVal.valMatches_fresh {Ω : State} {L L' : Loan → LLBC.Loan} {S S' : ShrCtx}
     {ρ ρ' : HLLCEnv} {v v_k v_f : Val} {splits : List (Loan × Loan)} {u_pl : LLBC.Val} {hv : HLLC.Val}
@@ -1487,49 +1089,6 @@ theorem TriplesAddrAgree.at_root {L : Loan → LLBC.Loan} {S : ShrCtx}
   iintro ⟨#HT, #Ha⟩; imodintro; iintro %ℓ %p %a' %hR #Hh
   iapply HT $$ %ℓ₀ %ℓ %p %a %a' %u %hv [] Ha Hh
   ipureintro; exact ⟨hR, hS⟩
-
-def noBorrowMutStep : LLBC.ValHole → Bool
-  | .here => Bool.true
-  | .step _ .borrowMut => Bool.false
-  | .step q _ => noBorrowMutStep q
-
-theorem hasShrHoleAddr_exists_of_noBorrowMut {a : PL.Addr} {u u' : LLBC.Val} {p : LLBC.ValHole}
-    (hlook : u.lookup p = some u') (hnb : noBorrowMutStep p = Bool.true) :
-    ⊢@{IProp GF} ∃ a', LLBC.Iris.HasShrHoleAddr a u p a' ∗ HasShrHoleAddrs a u p a' := by
-  induction p generalizing u' with
-  | here =>
-    iexists a; isplit <;> (dsimp only [LLBC.Iris.HasShrHoleAddr, HasShrHoleAddrs]; ipureintro; rfl)
-  | step q δ ih =>
-    cases δ with
-    | borrowMut => simp [noBorrowMutStep] at hnb
-    | fst | loanShr | loc =>
-      simp only [LLBC.Val.lookup] at hlook; split at hlook <;> try contradiction
-      exact ih ‹_› hnb
-    | snd =>
-      simp only [LLBC.Val.lookup] at hlook
-      cases hq : u.lookup q with
-      | none => rw [hq] at hlook; cases hlook
-      | some w =>
-        cases w with
-        | pair v₀ v₁ =>
-          rw [hq] at hlook; cases hlook
-          icases ih hq hnb with ⟨%a₀, #H1, #H2⟩
-          iexists (a₀.shift v₀.sizeof)
-          isplit
-          · dsimp only [LLBC.Iris.HasShrHoleAddr]; rw [hq]; iexists a₀; isplit; · iexact H1
-            · ipureintro; rfl
-          · dsimp only [HasShrHoleAddrs]; rw [hq]; iexists a₀; isplit; · iexact H2
-            · ipureintro; rfl
-        | _ => rw [hq] at hlook; cases hlook
-    | left | right =>
-      simp only [LLBC.Val.lookup] at hlook; split at hlook <;> try contradiction
-      icases ih ‹_› hnb with ⟨%a₀, #H1, #H2⟩
-      iexists (a₀.shift 1)
-      isplit
-      · dsimp only [LLBC.Iris.HasShrHoleAddr]; iexists a₀; isplit; · iexact H1
-        · ipureintro; rfl
-      · dsimp only [HasShrHoleAddrs]; iexists a₀; isplit; · iexact H2
-        · ipureintro; rfl
 
 /-- **Lemma B2 (`shrValCellsN_embedLoans_equiv`)**: for any borrowMut-free `w` matching `(u, hv)`,
     given `NodesAddrAgree L a u (valShrNodes w)`, the embedded fractional cells `embedLoans F w` at
@@ -1755,188 +1314,6 @@ theorem rbAcctList_disjoint {splits : List (Loan × Loan)} {T₀ T_end : FracMap
         rw [ih1 p hp', hstep.1 p.1 hp1a hp1r]
     · simp only [List.map_cons, List.mem_cons, not_or] at hf hs
       rw [ih2 ℓ hf.2 hs.2, hstep.1 ℓ hf.1 hs.1]
-
-theorem srv_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : HLLCEnv} {pairs : List (Loan × Loan)}
-    (hfind : ∀ {ℓ_s ℓ_d : Loan} {w : Val} {hv? : Option HLLC.Val},
-      (ℓ_d = ℓ_s ∨ (ℓ_s, ℓ_d) ∈ pairs) →
-      Ω_l.findSharedLoanVal? ℓ_s = some w →
-      EvalVal Ω_l ρ w hv? →
-      ∃ w_d, Ω_o.findSharedLoanVal? ℓ_d = some w_d ∧
-        (ValRewrites pairs w w_d ∨
-         ∃ w_k w_f sp, SharedReborrowVal Ω_l w w_k w_f sp ∧
-           (ValRewrites pairs w_k w_d ∨
-            (∃ hv, hv? = some hv ∧ SrvBound ρ' w_f hv ∧ ValRewrites pairs w_f w_d))))
-    (hρ : ∀ σ, ¬ Ω_l.FreshSym σ → ρ'.lookup? (symVar σ) = ρ.lookup? (symVar σ)) :
-    ∀ {z : Val} {hv? : Option HLLC.Val}, (∀ σ, z.containsSym σ = Bool.true → ¬ Ω_l.FreshSym σ) →
-      EvalVal Ω_l ρ z hv? →
-      (∀ z', ValRewrites pairs z z' → EvalVal Ω_o ρ' z' hv?) ∧
-      (∀ z_k z_f sp, SharedReborrowVal Ω_l z z_k z_f sp →
-        (∀ z_k', ValRewrites pairs z_k z_k' → EvalVal Ω_o ρ' z_k' hv?) ∧
-        (∀ hv, hv? = some hv → SrvBound ρ' z_f hv →
-          ∀ z_f', ValRewrites pairs z_f z_f' → EvalVal Ω_o ρ' z_f' (some hv))) := by
-  intro z hv? hns hev
-  induction hev with
-  | lit l =>
-    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
-    · cases hr; exact .lit l
-    · cases hs with
-      | lit => cases hr; exact .lit l
-      | sym hplain _ _ _ =>
-        cases hr; exact .lit l
-    · cases hs with
-      | lit => cases hhv; cases hr; exact .lit l
-      | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
-  | rawPtr bi off τ =>
-    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
-    · cases hr; exact .rawPtr bi off τ
-    · cases hs with
-      | rawPtr => cases hr; exact .rawPtr bi off τ
-      | sym _ _ _ _ => cases hr; exact .rawPtr bi off τ
-    · cases hs with
-      | rawPtr => cases hhv; cases hr; exact .rawPtr bi off τ
-      | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
-  | sym σ' τ' =>
-    have hnf : ¬ Ω_l.FreshSym σ' := hns σ' (by simp [Val.containsSym])
-    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
-    · cases hr; rw [← hρ σ' hnf]; exact .sym σ' τ'
-    · cases hs with | sym _ _ _ _ => cases hr; rw [← hρ σ' hnf]; exact .sym σ' τ'
-    · cases hs with | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
-  | bot τ | loanMut _ τ | ignored τ =>
-    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
-    · cases hr <;> constructor
-    · cases hs with | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
-    · cases hhv
-  | @pair z₀ z₁ hv₀? hv₁? _ _ ih₀ ih₁ =>
-    obtain ⟨ih0a, ih0b⟩ := ih₀ fun σ hc => hns σ (by simp [Val.containsSym, hc])
-    obtain ⟨ih1a, ih1b⟩ := ih₁ fun σ hc => hns σ (by simp [Val.containsSym, hc])
-    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
-    · cases hr with | pair r₀ r₁ => exact .pair (ih0a _ r₀) (ih1a _ r₁)
-    · cases hs with
-      | pair hs₀ hs₁ _ =>
-        cases hr with | pair r₀ r₁ => exact .pair ((ih0b _ _ _ hs₀).1 _ r₀) ((ih1b _ _ _ hs₁).1 _ r₁)
-      | sym hplain _ _ _ =>
-        cases hr with | pair r₀ r₁ => exact .pair (ih0a _ r₀) (ih1a _ r₁)
-    · cases hs with
-      | pair hs₀ hs₁ _ =>
-        cases hb with | pair hb₀ hb₁ =>
-          cases hv₀? with
-          | none => simp [pairHLLCOpt] at hhv
-          | some a =>
-            cases hv₁? with
-            | none => simp [pairHLLCOpt] at hhv
-            | some b =>
-              simp only [pairHLLCOpt, Option.some.injEq, HLLC.Val.pair.injEq] at hhv
-              obtain ⟨rfl, rfl⟩ := hhv
-              cases hr with | pair r₀ r₁ =>
-                exact .pair ((ih0b _ _ _ hs₀).2 _ rfl hb₀ _ r₀) ((ih1b _ _ _ hs₁).2 _ rfl hb₁ _ r₁)
-      | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
-  | @left w τ hv? _ ih =>
-    obtain ⟨iha, ihb⟩ := ih fun σ hc => hns σ (by simpa [Val.containsSym] using hc)
-    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
-    · cases hr with | left _ r => exact .left τ (iha _ r)
-    · cases hs with
-      | left _ hs₀ => cases hr with | left _ r => exact .left τ ((ihb _ _ _ hs₀).1 _ r)
-      | sym _ _ _ _ => cases hr with | left _ r => exact .left τ (iha _ r)
-    · cases hs with
-      | left _ hs₀ =>
-        cases hb with | left _ hb₀ =>
-          cases hv? with
-          | none => cases hhv
-          | some a =>
-            simp only [Option.map_some, Option.some.injEq, HLLC.Val.inl.injEq] at hhv; subst hhv
-            cases hr with | left _ r => exact .left τ ((ihb _ _ _ hs₀).2 _ rfl hb₀ _ r)
-      | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
-  | @right w τ hv? _ ih =>
-    obtain ⟨iha, ihb⟩ := ih fun σ hc => hns σ (by simpa [Val.containsSym] using hc)
-    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
-    · cases hr with | right _ r => exact .right τ (iha _ r)
-    · cases hs with
-      | right _ hs₀ => cases hr with | right _ r => exact .right τ ((ihb _ _ _ hs₀).1 _ r)
-      | sym _ _ _ _ => cases hr with | right _ r => exact .right τ (iha _ r)
-    · cases hs with
-      | right _ hs₀ =>
-        cases hb with | right _ hb₀ =>
-          cases hv? with
-          | none => cases hhv
-          | some a =>
-            simp only [Option.map_some, Option.some.injEq, HLLC.Val.inr.injEq] at hhv; subst hhv
-            cases hr with | right _ r => exact .right τ ((ihb _ _ _ hs₀).2 _ rfl hb₀ _ r)
-      | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
-  | @borrowMut ℓ' w hv? _ ih =>
-    obtain ⟨iha, _⟩ := ih fun σ hc => hns σ (by simpa [Val.containsSym] using hc)
-    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun _ _ _ _ _ => ?_⟩⟩
-    · cases hr with | borrowMut _ r => exact .borrowMut ℓ' (iha _ r)
-    · cases hs with | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
-    · cases hs with | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
-  | @loanShr ℓ' w hv? _ ih =>
-    obtain ⟨iha, ihb⟩ := ih fun σ hc => hns σ (by simpa [Val.containsSym] using hc)
-    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
-    · cases hr with | loanShr _ r => exact .loanShr ℓ' (iha _ r)
-    · cases hs with
-      | sym hplain _ _ _ => cases hr with | loanShr _ r => exact .loanShr ℓ' (iha _ r)
-      | loanShr_keep hs₀ =>
-        cases hr with | loanShr _ r => exact .loanShr _ ((ihb _ _ _ hs₀).1 _ r)
-      | loanShr_fresh hs₀ => exact (ihb _ _ _ hs₀).1 _ hr
-      | @loanShr_split_keep ℓ_a _ _ _ _ _ hs₀ =>
-        cases hr with | loanShr _ r => exact .loanShr _ ((ihb _ _ _ hs₀).1 _ r)
-      | @loanShr_split_fresh ℓ_a ℓ_r _ _ _ _ hs₀ =>
-        cases hr with | loanShr _ r => exact .loanShr _ ((ihb _ _ _ hs₀).1 _ r)
-    · cases hs with
-      | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
-      | loanShr_keep hs₀ => exact (ihb _ _ _ hs₀).2 _ hhv hb _ hr
-      | loanShr_fresh hs₀ =>
-        cases hb with | loanShr _ hb₀ =>
-          cases hr with | loanShr _ r => exact .loanShr _ ((ihb _ _ _ hs₀).2 _ hhv hb₀ _ r)
-      | loanShr_split_keep hs₀ =>
-        cases hb with | loanShr _ hb₀ =>
-          cases hr with | loanShr _ r => exact .loanShr _ ((ihb _ _ _ hs₀).2 _ hhv hb₀ _ r)
-      | loanShr_split_fresh hs₀ =>
-        cases hb with | loanShr _ hb₀ =>
-          cases hr with | loanShr _ r => exact .loanShr _ ((ihb _ _ _ hs₀).2 _ hhv hb₀ _ r)
-  | @borrowShr ℓ' τ' w hv? hf hew ih =>
-    obtain ⟨iha, ihb⟩ := ih fun σ hc hfr => hfr (EnvState.containsSym_of_findSharedLoanVal? hf hc)
-    have part1 : ∀ z', ValRewrites pairs (.borrowShr ℓ' τ') z' → EvalVal Ω_o ρ' z' hv? := by
-      intro z' hr
-      have step : ∀ {ℓ_d : Loan}, (ℓ_d = ℓ' ∨ (ℓ', ℓ_d) ∈ pairs) →
-          EvalVal Ω_o ρ' (.borrowShr ℓ_d τ') hv? := fun h_or => by
-        obtain ⟨w_d, hf_d, hcases⟩ := hfind h_or hf hew
-        refine .borrowShr τ' hf_d ?_
-        rcases hcases with hr_w | ⟨w_k, w_f, sp, hsrv, h_or2⟩
-        · exact iha _ hr_w
-        · rcases h_or2 with hr_k | ⟨hv, rfl, hb_f, hr_f⟩
-          · exact (ihb _ _ _ hsrv).1 _ hr_k
-          · exact (ihb _ _ _ hsrv).2 _ rfl hb_f _ hr_f
-      cases hr with
-      | borrowShr_keep _ _ => exact step (.inl rfl)
-      | borrowShr_rew _ hm => exact step (.inr hm)
-    refine ⟨part1, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv _ z_f' hr => ?_⟩⟩
-    · cases hs with
-      | borrowShr _ _ => exact part1 _ hr
-      | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
-    · cases hs with
-      | borrowShr _ _ => rw [← hhv]; exact part1 _ hr
-      | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
-  | @borrowRes ℓ' τ' w hv? hf hew ih =>
-    obtain ⟨iha, ihb⟩ := ih fun σ hc hfr => hfr (EnvState.containsSym_of_findSharedLoanVal? hf hc)
-    have part1 : ∀ z', ValRewrites pairs (.borrowRes ℓ' τ') z' → EvalVal Ω_o ρ' z' hv? := by
-      intro z' hr
-      have step : ∀ {ℓ_d : Loan}, (ℓ_d = ℓ' ∨ (ℓ', ℓ_d) ∈ pairs) →
-          EvalVal Ω_o ρ' (.borrowRes ℓ_d τ') hv? := fun h_or => by
-        obtain ⟨w_d, hf_d, hcases⟩ := hfind h_or hf hew
-        refine .borrowRes τ' hf_d ?_
-        rcases hcases with hr_w | ⟨w_k, w_f, sp, hsrv, h_or2⟩
-        · exact iha _ hr_w
-        · rcases h_or2 with hr_k | ⟨hv, rfl, hb_f, hr_f⟩
-          · exact (ihb _ _ _ hsrv).1 _ hr_k
-          · exact (ihb _ _ _ hsrv).2 _ rfl hb_f _ hr_f
-      cases hr with
-      | borrowRes_keep _ _ => exact step (.inl rfl)
-      | borrowRes_rew _ hm => exact step (.inr hm)
-    refine ⟨part1, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun _ _ _ _ _ => ?_⟩⟩
-    · cases hs with
-      | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
-    · cases hs with
-      | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
 
 private theorem srv_findSharedLoan_none {Ω : State} {x x_k x_f : Val} {sp_x : List (Loan × Loan)}
     (hx : SharedReborrowVal Ω x x_k x_f sp_x) {ℓ' : Loan}

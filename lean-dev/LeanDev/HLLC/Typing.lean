@@ -459,12 +459,6 @@ theorem ValHasType.canonical_fn {prog : Prog} {v : Val} {τ_arg τ_ret : Ty}
   cases hv with
   | lam hbody => exact ⟨_, _, rfl, hbody⟩
 
-theorem ValHasType.canonical_ptr {prog : Prog} {v : Val}
-    (hv : ValHasType prog v .ptr) :
-    ∃ bi off : Nat, v = .rawPtr bi off := by
-  cases hv with
-  | rawPtr bi off => exact ⟨bi, off, rfl⟩
-
 theorem UnOpHasType.eval_sound {prog : Prog} {op : UnOp} {τ_in τ_out : Ty} {v : Val}
     (hop : UnOpHasType op τ_in τ_out) (hv : ValHasType prog v τ_in) :
     ∃ v', evalUnOp op v = some v' ∧ ValHasType prog v' τ_out := by
@@ -610,20 +604,6 @@ theorem Expr.numNodesList_subst (x : Var) (v : Val) (es : List Expr) :
     dsimp [substList, numNodesList]
     rw [numNodes_subst x v e, numNodesList_subst x v es]
 end
-
-theorem Expr.numNodesList_mem {e : Expr} {es : List Expr} (h : e ∈ es) :
-    e.numNodes ≤ Expr.numNodesList es := by
-  induction es with
-  | nil => contradiction
-  | cons head tail ih =>
-    cases h with
-    | head =>
-      dsimp [Expr.numNodesList]
-      omega
-    | tail _ hmem =>
-      dsimp [Expr.numNodesList]
-      have := ih hmem
-      omega
 
 theorem List.Forall₂.length_eq {α β : Type _} {R : α → β → Prop} {xs : List α} {ys : List β}
     (h : List.Forall₂ R xs ys) : xs.length = ys.length := by

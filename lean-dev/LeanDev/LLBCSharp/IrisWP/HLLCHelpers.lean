@@ -20,10 +20,6 @@ theorem substMany_cons (e : HLLC.Expr) (x : LLBC.Var) (v : HLLC.Val)
     (bs : List (LLBC.Var × HLLC.Val)) :
     e.substMany ((x, v) :: bs) = (e.subst x v).substMany bs := rfl
 
-theorem substMany_append (e : HLLC.Expr) (bs₁ bs₂ : List (LLBC.Var × HLLC.Val)) :
-    e.substMany (bs₁ ++ bs₂) = (e.substMany bs₁).substMany bs₂ :=
-  List.foldl_append
-
 theorem substList_eq_map (x : LLBC.Var) (v : HLLC.Val) (es : List HLLC.Expr) :
     HLLC.Expr.substList x v es = es.map (fun e => e.subst x v) := by
   induction es with
@@ -40,13 +36,6 @@ theorem substMany_val (v : HLLC.Val) (bs : List (LLBC.Var × HLLC.Val)) :
 @[simp]
 theorem substMany_panic (bs : List (LLBC.Var × HLLC.Val)) :
     HLLC.Expr.panic.substMany bs = .panic := by
-  induction bs with
-  | nil => rfl
-  | cons _ _ ih => exact ih
-
-@[simp]
-theorem substMany_ub (bs : List (LLBC.Var × HLLC.Val)) :
-    HLLC.Expr.ub.substMany bs = .ub := by
   induction bs with
   | nil => rfl
   | cons _ _ ih => exact ih
@@ -359,25 +348,6 @@ theorem subst_substMany_erase (k : HLLC.Expr) (ρ : HLLCEnv) (x : LLBC.Var) (hv 
   rw [HLLCEnv.set, substMany_cons]
   exact subst_substMany_of_not_mem hv (fun _ _ hm => mem_erase_ne hm) k
 
-theorem substMany_reverse_eq_of_nodup {xs : List LLBC.Var} {vs : List HLLC.Val}
-    (hlen : xs.length = vs.length) (hnodup : xs.Nodup) (e : HLLC.Expr) :
-    e.substMany (xs.zip vs).reverse = e.substMany (xs.zip vs) := by
-  induction xs generalizing vs e with
-  | nil => cases vs <;> simp at hlen ⊢
-  | cons x xs ih =>
-    cases vs with
-    | nil => simp at hlen
-    | cons v vs =>
-      simp only [List.zip_cons_cons, List.reverse_cons, substMany_append,
-        substMany_cons, substMany_nil]
-      have hx_not : x ∉ xs := (List.nodup_cons.mp hnodup).1
-      have hnot : ∀ k w, (k, w) ∈ (xs.zip vs).reverse → k ≠ x := by
-        intro k w hm hk
-        subst hk
-        exact hx_not (List.of_mem_zip (List.mem_reverse.mp hm)).1
-      rw [subst_substMany_of_not_mem v hnot e]
-      exact ih (Nat.succ.inj hlen) (List.nodup_cons.mp hnodup).2 (e.subst x v)
-
 /-- Sequentially set a list of `(Var, HLLC.Val)` bindings in `ρ` from left to right. -/
 def setList (ρ : HLLCEnv) : List (LLBC.Var × HLLC.Val) → HLLCEnv
   | [] => ρ
@@ -506,30 +476,12 @@ where
       rw [substMany_congr_lookup (fun x hx => h x (by simp [HLLC.Expr.hasVarList, hx])),
         substMany_list_congr es (fun x hx => h x (by simp [HLLC.Expr.hasVarList, hx]))]
 
-theorem substMany_erase_of_lookup?_none {ρ : HLLCEnv} {x : LLBC.Var}
-    (h : ρ.lookup? x = none) (e : HLLC.Expr) :
-    e.substMany (ρ.erase x) = e.substMany ρ := by
-  refine substMany_congr_lookup (fun y _ => ?_)
-  rw [HLLCEnv.lookup?_erase]
-  split
-  · rename_i heq; subst heq; exact h.symm
-  · rfl
-
-theorem substMany_erase_tmpVar {ρ : HLLCEnv} (hno : ρ.NoTmpVars) (idx : Nat) (e : HLLC.Expr) :
-    e.substMany (ρ.erase (tmpVar idx)) = e.substMany ρ :=
-  substMany_erase_of_lookup?_none (hno idx) e
-
 theorem substMany_set_of_hasVar_false {e : HLLC.Expr} {x : LLBC.Var}
     (hx : e.hasVar x = Bool.false) (ρ : HLLCEnv) (hv : HLLC.Val) :
     e.substMany (ρ.set x hv) = e.substMany ρ := by
   refine substMany_congr_lookup (fun y hy => ?_)
   have hne : y ≠ x := fun h => by subst h; rw [hx] at hy; cases hy
   simp [hne]
-
-theorem subst_of_hasVar_false {e : HLLC.Expr} {x : LLBC.Var}
-    (hx : e.hasVar x = Bool.false) (hv : HLLC.Val) :
-    e.subst x hv = e :=
-  HLLC.Iris.subst_of_hasVar_false x hv e hx
 
 @[simp]
 theorem substMany_mkTupleExpr (es : List HLLC.Expr) (ρ : HLLCEnv) :
@@ -540,14 +492,6 @@ theorem substMany_mkTupleExpr (es : List HLLC.Expr) (ρ : HLLCEnv) :
     cases es with
     | nil => simp [mkTupleExpr]
     | cons _ _ => simp [mkTupleExpr, ih]
-
-@[simp]
-theorem substMany_accTupleExpr (xs : List LLBC.Var) (ρ : HLLCEnv) :
-    (accTupleExpr xs).substMany ρ =
-      mkTupleExpr (xs.map (fun x => (HLLC.Expr.var x).substMany ρ)) := by
-  unfold accTupleExpr
-  rw [substMany_mkTupleExpr, List.map_map]
-  rfl
 
 @[simp]
 theorem substMany_sumInj (j m : Nat) (e : HLLC.Expr) (ρ : HLLCEnv) :
@@ -627,21 +571,6 @@ theorem bindValSyms_hasVar_tmpVar_false (v : Val) (e k : HLLC.Expr) (idx : Nat)
     (bindValSyms v e k).hasVar (tmpVar idx) = Bool.false :=
   bindValSyms_hasVar_false v e k he (.inl hk)
 
-theorem bindValSyms_hasVar_imp (v : Val) (e k : HLLC.Expr) {z : LLBC.Var}
-    (h : (bindValSyms v e k).hasVar z = Bool.true) :
-    e.hasVar z = Bool.true ∨ (k.hasVar z = Bool.true ∧ ∀ σ ∈ v.allSyms, z ≠ symVar σ) := by
-  by_cases he : e.hasVar z = Bool.true
-  · exact .inl he
-  · have he_f : e.hasVar z = Bool.false := Bool.eq_false_iff.mpr he
-    right
-    by_cases hk : k.hasVar z = Bool.true
-    · refine ⟨hk, fun σ hσ hz => ?_⟩
-      rw [bindValSyms_hasVar_false v e k he_f (.inr ⟨σ, hσ, hz⟩)] at h
-      cases h
-    · have hk_f : k.hasVar z = Bool.false := Bool.eq_false_iff.mpr hk
-      rw [bindValSyms_hasVar_false v e k he_f (.inl hk_f)] at h
-      cases h
-
 theorem letTuple_hasVar_false (xs : List LLBC.Var) :
     ∀ (e_tup body : HLLC.Expr) (tmpBase : Nat) {z : LLBC.Var},
       e_tup.hasVar z = Bool.false → (z ∈ xs ∨ body.hasVar z = Bool.false) →
@@ -708,84 +637,12 @@ theorem letTuple_hasVar_imp :
           · exact hne_x rfl
           · exact hnot hm'⟩
 
-theorem letTuple_subst_of_not_mem :
-    ∀ (xs : List LLBC.Var) (e_tup body : HLLC.Expr) (tmpBase : Nat) {y : LLBC.Var} (v : HLLC.Val),
-      y ∉ xs → (∀ j, tmpBase ≤ j → y ≠ tmpVar j) →
-      (letTuple xs e_tup body tmpBase).subst y v =
-        letTuple xs (e_tup.subst y v) (body.subst y v) tmpBase
-  | [], e_tup, body, tmpBase, y, v, _, hy_tmp => by
-    have hne : (tmpVar tmpBase == y) = Bool.false :=
-      beq_false_of_ne (hy_tmp tmpBase (Nat.le_refl _)).symm
-    simp [letTuple, HLLC.Expr.subst, hne]
-  | [x], e_tup, body, tmpBase, y, v, hy_xs, _ => by
-    have hne : (x == y) = Bool.false :=
-      beq_false_of_ne fun h => hy_xs (h ▸ List.mem_singleton_self _)
-    simp [letTuple, HLLC.Expr.subst, hne]
-  | x :: x₁ :: rx, e_tup, body, tmpBase, y, v, hy_xs, hy_tmp => by
-    have hne_t : (tmpVar tmpBase == y) = Bool.false :=
-      beq_false_of_ne (hy_tmp tmpBase (Nat.le_refl _)).symm
-    have hne_x : (x == y) = Bool.false :=
-      beq_false_of_ne fun h => hy_xs (h ▸ List.mem_cons_self ..)
-    have hne_tl : y ∉ x₁ :: rx := fun hm => hy_xs (List.mem_cons_of_mem _ hm)
-    have ih := letTuple_subst_of_not_mem (x₁ :: rx) (.snd (.var (tmpVar tmpBase))) body
-      (tmpBase + 1) v hne_tl (fun j hj => hy_tmp j (by omega))
-    simp only [letTuple, HLLC.Expr.subst, hne_t, Bool.false_eq_true, ↓reduceIte, hne_x, ih]
-
-theorem letTuple_subst_of_mem :
-    ∀ (xs : List LLBC.Var) (e_tup body : HLLC.Expr) (tmpBase : Nat) {y : LLBC.Var} (v : HLLC.Val),
-      y ∈ xs → (∀ j, tmpBase ≤ j → y ≠ tmpVar j) →
-      (letTuple xs e_tup body tmpBase).subst y v =
-        letTuple xs (e_tup.subst y v) body tmpBase
-  | [], _, _, _, _, _, hy_xs, _ => by cases hy_xs
-  | [x], e_tup, body, tmpBase, y, v, hy_xs, _ => by
-    rcases List.mem_singleton.mp hy_xs with rfl
-    simp [letTuple, HLLC.Expr.subst]
-  | x :: x₁ :: rx, e_tup, body, tmpBase, y, v, hy_xs, hy_tmp => by
-    have hne_t : (tmpVar tmpBase == y) = Bool.false :=
-      beq_false_of_ne (hy_tmp tmpBase (Nat.le_refl _)).symm
-    by_cases hyx : y = x
-    · subst hyx
-      simp [letTuple, HLLC.Expr.subst, hne_t]
-    · have hne_x : (x == y) = Bool.false := beq_false_of_ne (Ne.symm hyx)
-      have hy_tl : y ∈ x₁ :: rx := by
-        rcases List.mem_cons.mp hy_xs with rfl | hm
-        · exact False.elim (hyx rfl)
-        · exact hm
-      have ih := letTuple_subst_of_mem (x₁ :: rx) (.snd (.var (tmpVar tmpBase))) body
-        (tmpBase + 1) v hy_tl (fun j hj => hy_tmp j (by omega))
-      simp only [letTuple, HLLC.Expr.subst, hne_t, Bool.false_eq_true, ↓reduceIte, hne_x, ih]
-
-theorem matchExit_hasVar_false :
-    ∀ (e_exit : HLLC.Expr) (K : List HLLC.Expr) (d : Nat) {z : LLBC.Var},
-      e_exit.hasVar z = Bool.false → (∀ k ∈ K, k.hasVar z = Bool.false) →
-      (matchExit e_exit K d).hasVar z = Bool.false
-  | _, [], _, _, _, _ => rfl
-  | _, [k], _, _, _, hk => hk k (.head _)
-  | e_exit, k :: k₁ :: ks, d, z, he, hk => by
-    dsimp [matchExit]
-    have ih := matchExit_hasVar_false (.var (tmpVar (100 + 2 * d + 1))) (k₁ :: ks) (d + 1) (z := z)
-    by_cases hz : z = tmpVar (100 + 2 * d + 1)
-    · subst hz; simp [HLLC.Expr.hasVar, he, hk k (.head _)]
-    · have hvar : (HLLC.Expr.var (tmpVar (100 + 2 * d + 1))).hasVar z = Bool.false :=
-        beq_false_of_ne (Ne.symm hz)
-      have hrest := ih hvar (fun k' hm => hk k' (.tail _ hm))
-      simp [HLLC.Expr.hasVar, he, hk k (.head _), hrest]
-
 /-! ## 2. Convenience, Tuple, and `letTuple` `wp` Rules -/
 
 section WpHelpers
 
 variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF}
   {E : CoPset} {prog : HLLC.Prog}
-
-theorem wp_letIn_bind (x : LLBC.Var) (e₁ e₂ : HLLC.Expr) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (.letIn x e₁ e₂) Φ =
-      HLLC.Iris.wpWith MSpecs E prog e₁ (HLLC.Iris.bindVal Φ fun v₁ =>
-        HLLC.Iris.wpWith MSpecs E prog (.letIn x (.val v₁) e₂) Φ) := by
-  rw [HLLC.Iris.wpWith_letIn]
-  congr 1; funext r; cases r with
-  | panic => rfl
-  | val v₁ => simp
 
 theorem wp_substMany_letIn_val (x : LLBC.Var) (v₁ : HLLC.Val) (e₂ : HLLC.Expr)
     (ρ : HLLCEnv) (Φ : HLLC.Iris.Post GF) :
@@ -848,150 +705,6 @@ theorem wp_mkTupleExpr_eq_wpArgs (es : List HLLC.Expr) (Φ : HLLC.Iris.Post GF) 
         | cons v₁ rest_vs =>
           simp [mkTupleVal, HLLC.Iris.fupd_idem_eq]
 
-@[simp]
-theorem wp_mkTupleExpr_vals (vs : List HLLC.Val) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (mkTupleExpr (vs.map HLLC.Expr.val)) Φ =
-      iprop(|={E}=> Φ (.val (mkTupleVal vs))) := by
-  rw [wp_mkTupleExpr_eq_wpArgs]
-  change HLLC.Iris.wpArgsWith MSpecs E prog (HLLC.Iris.EctxItem.valExprs vs) Φ _ = _
-  simp [HLLC.Iris.fupd_idem_eq]
-
-theorem wp_mkTupleExpr_vals_eq (vs : List HLLC.Val) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (mkTupleExpr (vs.map HLLC.Expr.val)) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (.val (mkTupleVal vs)) Φ := by
-  simp
-
-theorem wp_mkTupleExpr_bind (vs : List HLLC.Val) (e : HLLC.Expr) (rest : List HLLC.Expr)
-    (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (mkTupleExpr (vs.map HLLC.Expr.val ++ e :: rest)) Φ =
-      HLLC.Iris.wpWith MSpecs E prog e (HLLC.Iris.bindVal Φ fun v =>
-        HLLC.Iris.wpWith MSpecs E prog (mkTupleExpr ((vs ++ [v]).map HLLC.Expr.val ++ rest)) Φ) := by
-  simp only [wp_mkTupleExpr_eq_wpArgs, HLLC.Iris.wpArgsWith_append]
-  have hL : List.map HLLC.Expr.val vs = HLLC.Iris.EctxItem.valExprs vs := rfl
-  rw [hL, HLLC.Iris.wpArgsWith_valExprs, HLLC.Iris.fupd_wpArgsWith, HLLC.Iris.wpArgsWith_cons]
-  congr 1; funext r; cases r with
-  | panic => rfl
-  | val v =>
-    have hR : List.map HLLC.Expr.val (vs ++ [v]) =
-        HLLC.Iris.EctxItem.valExprs (vs ++ [v]) := rfl
-    dsimp only [HLLC.Iris.bindVal]
-    rw [hR, HLLC.Iris.wpArgsWith_valExprs, HLLC.Iris.fupd_wpArgsWith]
-    simp
-
-mutual
-private theorem hasVar_subst_self (x : LLBC.Var) (v : HLLC.Val) :
-    ∀ (e : HLLC.Expr), (e.subst x v).hasVar x = Bool.false
-  | .val _ | .panic | .ub => rfl
-  | .var y => by
-    dsimp [HLLC.Expr.subst, HLLC.Expr.hasVar]
-    by_cases hyx : y = x
-    · subst hyx; simp [HLLC.Expr.hasVar]
-    · simp [HLLC.Expr.hasVar, beq_false_of_ne hyx]
-  | .unop _ e | .fst e | .snd e | .inl e | .inr e => by
-    simpa [HLLC.Expr.subst, HLLC.Expr.hasVar] using hasVar_subst_self x v e
-  | .binop _ e₀ e₁ | .pair e₀ e₁ | .app e₀ e₁ => by
-    simp [HLLC.Expr.subst, HLLC.Expr.hasVar, hasVar_subst_self x v e₀, hasVar_subst_self x v e₁]
-  | .ite ec et ee => by
-    simp [HLLC.Expr.subst, HLLC.Expr.hasVar,
-      hasVar_subst_self x v ec, hasVar_subst_self x v et, hasVar_subst_self x v ee]
-  | .matchSum e x₀ e₀ x₁ e₁ => by
-    simp only [HLLC.Expr.subst, HLLC.Expr.hasVar, hasVar_subst_self x v e,
-      Bool.false_or, Bool.or_eq_false_iff]
-    constructor
-    · by_cases h₀ : x₀ = x <;> simp [h₀, hasVar_subst_self x v e₀]
-    · by_cases h₁ : x₁ = x <;> simp [h₁, hasVar_subst_self x v e₁]
-  | .letIn z e₁ e₂ | .loop e₁ z e₂ => by
-    simp only [HLLC.Expr.subst, HLLC.Expr.hasVar, hasVar_subst_self x v e₁, Bool.false_or]
-    by_cases hz : z = x <;> simp [hz, hasVar_subst_self x v e₂]
-  | .lam z body => by
-    simp only [HLLC.Expr.subst, HLLC.Expr.hasVar]
-    by_cases hz : z = x <;> simp [hz, hasVar_subst_self x v body]
-  | .call _ args | .magic _ _ args => hasVarList_substList_self x v args
-
-private theorem hasVarList_substList_self (x : LLBC.Var) (v : HLLC.Val) :
-    ∀ (es : List HLLC.Expr), HLLC.Expr.hasVarList x (HLLC.Expr.substList x v es) = Bool.false
-  | [] => rfl
-  | e :: es => by
-    simp [HLLC.Expr.substList, HLLC.Expr.hasVarList,
-      hasVar_subst_self x v e, hasVarList_substList_self x v es]
-end
-
-mutual
-private theorem hasVar_subst_of_false (y : LLBC.Var) (v : HLLC.Val) {x : LLBC.Var} :
-    ∀ (e : HLLC.Expr), e.hasVar x = Bool.false → (e.subst y v).hasVar x = Bool.false
-  | .val _, _ | .panic, _ | .ub, _ => rfl
-  | .var z, hz => by
-    dsimp [HLLC.Expr.subst]
-    by_cases hzy : z = y
-    · subst hzy; simp [HLLC.Expr.hasVar]
-    · simp [hzy, hz]
-  | .unop _ e, hz | .fst e, hz | .snd e, hz | .inl e, hz | .inr e, hz => by
-    simpa [HLLC.Expr.subst, HLLC.Expr.hasVar] using hasVar_subst_of_false y v e hz
-  | .binop _ e₀ e₁, hz | .pair e₀ e₁, hz | .app e₀ e₁, hz => by
-    simp only [HLLC.Expr.subst, HLLC.Expr.hasVar, Bool.or_eq_false_iff] at hz ⊢
-    exact ⟨hasVar_subst_of_false y v e₀ hz.1, hasVar_subst_of_false y v e₁ hz.2⟩
-  | .ite ec et ee, hz => by
-    simp only [HLLC.Expr.subst, HLLC.Expr.hasVar, Bool.or_eq_false_iff] at hz ⊢
-    exact ⟨⟨hasVar_subst_of_false y v ec hz.1.1, hasVar_subst_of_false y v et hz.1.2⟩,
-      hasVar_subst_of_false y v ee hz.2⟩
-  | .matchSum e x₀ e₀ x₁ e₁, hz => by
-    simp only [HLLC.Expr.subst, HLLC.Expr.hasVar, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hz ⊢
-    refine ⟨⟨hasVar_subst_of_false y v e hz.1.1, ?_⟩, ?_⟩
-    · by_cases h₀ : x₀ = y
-      · subst h₀; simpa using hz.1.2
-      · by_cases hx₀ : x₀ = x
-        · subst hx₀; simp
-        · simp [h₀, hx₀] at hz ⊢; exact hasVar_subst_of_false y v e₀ hz.1.2
-    · by_cases h₁ : x₁ = y
-      · subst h₁; simpa using hz.2
-      · by_cases hx₁ : x₁ = x
-        · subst hx₁; simp
-        · simp [h₁, hx₁] at hz ⊢; exact hasVar_subst_of_false y v e₁ hz.2
-  | .letIn z e₁ e₂, hz | .loop e₁ z e₂, hz => by
-    simp only [HLLC.Expr.subst, HLLC.Expr.hasVar, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at hz ⊢
-    refine ⟨hasVar_subst_of_false y v e₁ hz.1, ?_⟩
-    by_cases hz_y : z = y
-    · subst hz_y; simpa using hz.2
-    · by_cases hz_x : z = x
-      · subst hz_x; simp
-      · simp [hz_y, hz_x] at hz ⊢; exact hasVar_subst_of_false y v e₂ hz.2
-  | .lam z body, hz => by
-    simp only [HLLC.Expr.subst, HLLC.Expr.hasVar, Bool.and_eq_false_iff] at hz ⊢
-    by_cases hz_y : z = y
-    · subst hz_y; simpa using hz
-    · by_cases hz_x : z = x
-      · subst hz_x; simp
-      · simp [hz_y, hz_x] at hz ⊢; exact hasVar_subst_of_false y v body hz
-  | .call _ args, hz | .magic _ _ args, hz => by
-    simpa [HLLC.Expr.subst, HLLC.Expr.hasVar] using hasVarList_substList_of_false y v args hz
-
-private theorem hasVarList_substList_of_false (y : LLBC.Var) (v : HLLC.Val) {x : LLBC.Var} :
-    ∀ (es : List HLLC.Expr), HLLC.Expr.hasVarList x es = Bool.false →
-      HLLC.Expr.hasVarList x (HLLC.Expr.substList y v es) = Bool.false
-  | [], _ => rfl
-  | e :: es, hz => by
-    simp only [HLLC.Expr.substList, HLLC.Expr.hasVarList, Bool.or_eq_false_iff] at hz ⊢
-    exact ⟨hasVar_subst_of_false y v e hz.1, hasVarList_substList_of_false y v es hz.2⟩
-end
-
-private theorem hasVar_substMany_of_false {x : LLBC.Var} (bs : HLLCEnv) :
-    ∀ {e : HLLC.Expr}, e.hasVar x = Bool.false → (e.substMany bs).hasVar x = Bool.false := by
-  induction bs with
-  | nil => intro _ h; exact h
-  | cons hd _ ih =>
-    intro e h; exact ih (hasVar_subst_of_false hd.1 hd.2 e h)
-
-private theorem hasVar_substMany_of_mem {bs : HLLCEnv} {x : LLBC.Var} {v : HLLC.Val}
-    (hm : (x, v) ∈ bs) (e : HLLC.Expr) : (e.substMany bs).hasVar x = Bool.false := by
-  induction bs generalizing e with
-  | nil => cases hm
-  | cons hd tail ih =>
-    rcases hd with ⟨y, w⟩
-    rcases List.mem_cons.mp hm with heq | htl
-    · cases heq
-      exact hasVar_substMany_of_false tail (hasVar_subst_self x v e)
-    · exact ih htl (e.subst y w)
-
 private theorem wpArgs_eq_vals {es : List HLLC.Expr} {vs : List HLLC.Val}
     (h : List.Forall₂ (fun e hv =>
       ∀ Ψ : HLLC.Iris.Post GF, HLLC.Iris.wpWith MSpecs E prog e Ψ = iprop(|={E}=> Ψ (.val hv))) es vs)
@@ -1029,18 +742,6 @@ theorem wp_accTupleExpr_substMany {xs : List LLBC.Var} {vs : List HLLC.Val} {ρ 
   refine forall₂_map_left (h.imp (fun hx Ψ => ?_))
   rw [substMany_var_of_lookup?_some hx, HLLC.Iris.wpWith_val]
 
-theorem wp_letTuple_bind (xs : List LLBC.Var) (e_tup body : HLLC.Expr) (tmpBase : Nat)
-    (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (letTuple xs e_tup body tmpBase) Φ =
-      HLLC.Iris.wpWith MSpecs E prog e_tup (HLLC.Iris.bindVal Φ fun v_tup =>
-        HLLC.Iris.wpWith MSpecs E prog (letTuple xs (.val v_tup) body tmpBase) Φ) := by
-  cases xs with
-  | nil => exact wp_letIn_bind (tmpVar tmpBase) e_tup body Φ
-  | cons x rest =>
-    cases rest with
-    | nil => exact wp_letIn_bind x e_tup body Φ
-    | cons _ _ => exact wp_letIn_bind (tmpVar tmpBase) e_tup _ Φ
-
 private theorem wp_substMany_letIn_bind_val (x : LLBC.Var) (e₁ e₂ : HLLC.Expr)
     (ρ : HLLCEnv) (Φ : HLLC.Iris.Post GF) :
     HLLC.Iris.wpWith MSpecs E prog ((HLLC.Expr.letIn x e₁ e₂).substMany ρ) Φ =
@@ -1062,89 +763,6 @@ theorem wp_substMany_letTuple_bind (xs : List LLBC.Var) (e_tup body : HLLC.Expr)
     cases rest with
     | nil => exact wp_substMany_letIn_bind_val x e_tup body ρ Φ
     | cons _ _ => exact wp_substMany_letIn_bind_val (tmpVar tmpBase) e_tup _ ρ Φ
-
-private theorem exists_mem_zip_of_mem {α β : Type _} :
-    ∀ {xs : List α} {ys : List β} {x : α},
-      xs.length = ys.length → x ∈ xs → ∃ y, (x, y) ∈ xs.zip ys
-  | [], _, _, _, hx => by cases hx
-  | _ :: _, [], _, hlen, _ => by simp at hlen
-  | a :: xs, b :: ys, x, hlen, hx => by
-    rcases List.mem_cons.mp hx with rfl | htl
-    · exact ⟨b, .head _⟩
-    · obtain ⟨y, hy⟩ := exists_mem_zip_of_mem (Nat.succ.inj hlen) htl
-      exact ⟨y, .tail _ hy⟩
-
-theorem wp_letTuple_val :
-    ∀ {xs : List LLBC.Var} {vs : List HLLC.Val} {body : HLLC.Expr} {tmpBase : Nat},
-      xs.length = vs.length →
-      (∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j) →
-      (∀ j, tmpBase ≤ j → body.hasVar (tmpVar j) = Bool.false) →
-      ∀ (Φ : HLLC.Iris.Post GF),
-        HLLC.Iris.wpWith MSpecs E prog (letTuple xs (.val (mkTupleVal vs)) body tmpBase) Φ =
-          HLLC.Iris.wpWith MSpecs E prog (body.substMany (xs.zip vs).reverse) Φ
-  | [], [], body, tmpBase, _, _, hbody, Φ => by
-    simp [letTuple, HLLC.Iris.wpWith_letIn_val, subst_of_hasVar_false (hbody tmpBase (Nat.le_refl _))]
-  | [x], [v], body, _, _, _, _, Φ => by
-    simp [letTuple, mkTupleVal, HLLC.Iris.wpWith_letIn_val]
-  | x :: x₁ :: rx, v :: v₁ :: rv, body, tmpBase, hlen, hxs, hbody, Φ => by
-    let v_tl := mkTupleVal (v₁ :: rv)
-    have htx : (x == tmpVar tmpBase) = Bool.false :=
-      beq_false_of_ne (hxs x (.head _) tmpBase (Nat.le_refl _))
-    have ht_not : tmpVar tmpBase ∉ x₁ :: rx := fun hm =>
-      (hxs (tmpVar tmpBase) (.tail _ hm) tmpBase (Nat.le_refl _)) rfl
-    have ht_lt : ∀ j, tmpBase + 1 ≤ j → tmpVar tmpBase ≠ tmpVar j := fun j hj heq => by
-      have : tmpBase = j := tmpVar_inj.mp heq
-      omega
-    dsimp [letTuple, mkTupleVal]
-    rw [HLLC.Iris.wpWith_letIn_val]
-    simp only [HLLC.Expr.subst, htx, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true]
-    rw [letTuple_subst_of_not_mem (x₁ :: rx) (.snd (.var (tmpVar tmpBase))) body (tmpBase + 1)
-      (.pair v v_tl) ht_not ht_lt]
-    simp only [HLLC.Expr.subst, beq_self_eq_true, ↓reduceIte,
-      subst_of_hasVar_false (hbody tmpBase (Nat.le_refl _)) (.pair v v_tl)]
-    rw [HLLC.Iris.wpWith_letIn, HLLC.Iris.wpWith_fst_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
-    have hx_lt : ∀ j, tmpBase + 1 ≤ j → x ≠ tmpVar j :=
-      fun j hj => hxs x (.head _) j (by omega)
-    by_cases hmem : x ∈ x₁ :: rx
-    · rw [letTuple_subst_of_mem (x₁ :: rx) _ body (tmpBase + 1) v hmem hx_lt]
-      simp only [HLLC.Expr.subst]
-      rw [wp_letTuple_bind, HLLC.Iris.wpWith_snd_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
-      rw [wp_letTuple_val (Nat.succ.inj hlen)
-        (fun y hy j hj => hxs y (.tail _ hy) j (by omega))
-        (fun j hj => hbody j (by omega))]
-      obtain ⟨w, hw⟩ := exists_mem_zip_of_mem (Nat.succ.inj hlen) hmem
-      have hsub : (body.substMany ((x₁ :: rx).zip (v₁ :: rv)).reverse).subst x v =
-          body.substMany ((x₁ :: rx).zip (v₁ :: rv)).reverse :=
-        subst_of_hasVar_false (hasVar_substMany_of_mem (List.mem_reverse.mpr hw) body) v
-      have hsub' : body.substMany (((x, v) :: (x₁, v₁) :: rx.zip rv).reverse) =
-          body.substMany ((x₁ :: rx).zip (v₁ :: rv)).reverse := by
-        change body.substMany (((x, v) :: ((x₁ :: rx).zip (v₁ :: rv))).reverse) = _
-        rw [List.reverse_cons, substMany_append, substMany_cons, substMany_nil, hsub]
-      rw [hsub']
-    · rw [letTuple_subst_of_not_mem (x₁ :: rx) _ body (tmpBase + 1) v hmem hx_lt]
-      simp only [HLLC.Expr.subst]
-      rw [wp_letTuple_bind, HLLC.Iris.wpWith_snd_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith]
-      rw [wp_letTuple_val (Nat.succ.inj hlen)
-        (fun y hy j hj => hxs y (.tail _ hy) j (by omega))
-        (fun j hj => hasVar_subst_of_false x v body (hbody j (by omega)))]
-      have hnot : ∀ k w, (k, w) ∈ ((x₁ :: rx).zip (v₁ :: rv)).reverse → k ≠ x := by
-        intro k w hm hk; subst hk
-        exact hmem (List.of_mem_zip (List.mem_reverse.mp hm)).1
-      rw [← subst_substMany_of_not_mem v hnot body]
-      simp [List.zip_cons_cons, List.reverse_cons, substMany_append]
-  | [], _ :: _, _, _, hlen, _, _, _ | _ :: _, [], _, _, hlen, _, _, _
-  | [_], _ :: _ :: _, _, _, hlen, _, _, _ | _ :: _ :: _, [_], _, _, hlen, _, _, _ => by
-    simp at hlen
-
-theorem wp_letTuple_val_of_nodup {xs : List LLBC.Var} {vs : List HLLC.Val}
-    {body : HLLC.Expr} {tmpBase : Nat}
-    (hlen : xs.length = vs.length) (hnodup : xs.Nodup)
-    (hxs : ∀ x ∈ xs, ∀ j, tmpBase ≤ j → x ≠ tmpVar j)
-    (hbody : ∀ j, tmpBase ≤ j → body.hasVar (tmpVar j) = Bool.false)
-    (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (letTuple xs (.val (mkTupleVal vs)) body tmpBase) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (body.substMany (xs.zip vs)) Φ := by
-  rw [wp_letTuple_val hlen hxs hbody, substMany_reverse_eq_of_nodup hlen hnodup]
 
 theorem wp_substMany_letTuple_val :
     ∀ {xs : List LLBC.Var} {vs : List HLLC.Val} {body : HLLC.Expr} {ρ : HLLCEnv} {tmpBase : Nat},
@@ -1218,43 +836,6 @@ theorem lookup?_bindValSymsEnv_of_not_mem_allSyms (v : Val) (hv : HLLC.Val) (ρ 
     exact ih hv ρ (fun σ h => hy σ (by simpa [Val.allSyms] using h))
   | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
 
-theorem valLiveAgree_of_evalVal {Ω : State} {ρ : HLLCEnv} {v : Val} {hv : HLLC.Val}
-    (h : EvalVal Ω ρ v (some hv)) : ValLiveAgree v hv hv := by
-  generalize hout : (some hv : Option HLLC.Val) = out at h
-  induction h generalizing hv with
-  | lit l => cases hout; exact .lit l _
-  | rawPtr bi off τ => cases hout; exact .rawPtr bi off τ _
-  | sym σ τ => exact .sym σ τ hv
-  | @pair v₀ v₁ hv₀? hv₁? _ _ ih₀ ih₁ =>
-    cases hv₀? with
-    | none => simp [pairHLLCOpt] at hout
-    | some w₀ =>
-      cases hv₁? with
-      | none => simp [pairHLLCOpt] at hout
-      | some w₁ =>
-        simp only [pairHLLCOpt_some_some, Option.some.injEq] at hout
-        subst hout
-        exact .pair (ih₀ rfl) (ih₁ rfl)
-  | @left v τ hv? _ ih =>
-    cases hv? with
-    | none => simp at hout
-    | some w =>
-      simp only [Option.map_some, Option.some.injEq] at hout
-      subst hout
-      exact .left τ (ih rfl)
-  | @right v τ hv? _ ih =>
-    cases hv? with
-    | none => simp at hout
-    | some w =>
-      simp only [Option.map_some, Option.some.injEq] at hout
-      subst hout
-      exact .right τ (ih rfl)
-  | borrowMut ℓ _ ih => exact .borrowMut ℓ (ih hout)
-  | loanShr ℓ _ ih => exact .loanShr ℓ (ih hout)
-  | borrowShr τ _ _ => exact .borrowShr _ τ hv
-  | borrowRes τ _ _ => exact .borrowRes _ τ hv
-  | bot _ | loanMut _ _ | ignored _ => cases hout
-
 theorem wp_substMany_bindValSyms {v : Val} {hv : HLLC.Val} {e k : HLLC.Expr} {ρ : HLLCEnv}
     (he : ∀ Ψ : HLLC.Iris.Post GF,
       HLLC.Iris.wpWith MSpecs E prog (e.substMany ρ) Ψ = iprop(|={E}=> Ψ (.val hv)))
@@ -1327,18 +908,6 @@ theorem wp_substMany_bindValSyms {v : Val} {hv : HLLC.Val} {e k : HLLC.Expr} {ρ
     exact ih he hs (fun σ h => hno_sym σ (by simpa [Val.allSyms] using h))
   | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ => rfl
 
-theorem wp_substMany_bindValSyms_val {v : Val} {hv : HLLC.Val} {k : HLLC.Expr} {ρ : HLLCEnv}
-    (hshape : ValLiveAgree v hv hv) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((bindValSyms v (.val hv) k).substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (k.substMany (bindValSymsEnv v hv ρ)) Φ :=
-  wp_substMany_bindValSyms (fun _ => by simp) hshape (fun _ _ => rfl) Φ
-
-theorem wp_bindValSyms_val {v : Val} {hv : HLLC.Val} {k : HLLC.Expr}
-    (hshape : ValLiveAgree v hv hv) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (bindValSyms v (.val hv) k) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (k.substMany (bindValSymsEnv v hv [])) Φ := by
-  simpa using wp_substMany_bindValSyms_val (ρ := []) hshape Φ
-
 /-! ## 4. Loop Combinators (`valInj`, `sumInj`, `matchExit`, `bindExitVars`, `buildLoopExpr`) -/
 
 /-- Value counterpart to `sumInj`. -/
@@ -1388,92 +957,6 @@ theorem wp_sumInj (j m : Nat) (e : HLLC.Expr) (Φ : HLLC.Iris.Post GF) :
       rw [ih (m - 1) _]
       refine HLLC.Iris.wpWith_congr_fupd fun r => ?_
       cases r <;> simp [HLLC.Iris.fupd_idem_eq]
-
-@[simp]
-theorem wp_sumInj_val (j m : Nat) (v : HLLC.Val) (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (sumInj j m (.val v)) Φ =
-      iprop(|={E}=> Φ (.val (valInj j m v))) := by
-  rw [wp_sumInj, HLLC.Iris.wpWith_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_idem_eq]
-
-theorem wp_matchExit_valInj_gen :
-    ∀ (K : List HLLC.Expr) (d j : Nat) (hj : j < K.length)
-      (e_exit : HLLC.Expr) (ρ₀ ρ : HLLCEnv) (v : HLLC.Val),
-      (∀ Ψ : HLLC.Iris.Post GF,
-        HLLC.Iris.wpWith MSpecs E prog (e_exit.substMany ρ) Ψ =
-          iprop(|={E}=> Ψ (.val (valInj j K.length v)))) →
-      (∀ idx, 100 + 2 * d ≤ idx → ρ.lookup? (tmpVar idx) = none) →
-      (∀ idx, 100 + 2 * d ≤ idx → (K[j]'hj).hasVar (tmpVar idx) = Bool.false) →
-      (∀ y, (K[j]'hj).hasVar y = Bool.true → ρ.lookup? y = ρ₀.lookup? y) →
-      ∀ (Φ : HLLC.Iris.Post GF),
-        HLLC.Iris.wpWith MSpecs E prog ((matchExit e_exit K d).substMany ρ) Φ =
-          HLLC.Iris.wpWith MSpecs E prog ((K[j]'hj).substMany ρ₀) Φ
-  | [], _, _, hj, _, _, _, _, _, _, _, _, _ => by cases hj
-  | [k], d, j, hj, e_exit, ρ₀, ρ, v, _, _, _, hagree, Φ => by
-    have hj0 : j = 0 := by simp at hj; omega
-    subst hj0
-    dsimp [matchExit] at hagree ⊢
-    rw [substMany_congr_lookup hagree]
-  | k₀ :: k₁ :: ks, d, j, hj, e_exit, ρ₀, ρ, v, he, hρ, htmp, hagree, Φ => by
-    let x₀ := tmpVar (100 + 2 * d)
-    let x₁ := tmpVar (100 + 2 * d + 1)
-    dsimp [matchExit]
-    rw [substMany_matchSum, HLLC.Iris.wpWith_matchSum, he]
-    cases j with
-    | zero =>
-      simp only [valInj_zero (by simp : 1 < (k₀ :: k₁ :: ks).length),
-        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith, subst_substMany_erase]
-      dsimp only [List.getElem_cons_zero] at htmp hagree ⊢
-      rw [substMany_set_of_hasVar_false (htmp (100 + 2 * d) (Nat.le_refl _))]
-      rw [substMany_congr_lookup hagree]
-    | succ j' =>
-      have hj' : j' < (k₁ :: ks).length := Nat.lt_of_succ_lt_succ hj
-      let v' := valInj j' (k₁ :: ks).length v
-      simp only [valInj_succ (by simp : 1 < (k₀ :: k₁ :: ks).length),
-        HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith, subst_substMany_erase]
-      refine wp_matchExit_valInj_gen (k₁ :: ks) (d + 1) j' hj' (.var x₁) ρ₀ (ρ.set x₁ v') v
-        (fun Ψ => by
-          rw [substMany_var_of_lookup?_some (hv := v') (by simp [x₁]), HLLC.Iris.wpWith_val])
-        (fun idx hidx => by
-          have hne : tmpVar idx ≠ x₁ := fun h => by
-            have := tmpVar_inj.mp h; omega
-          simp [HLLCEnv.lookup?_set, hne, hρ idx (by omega)])
-        (fun idx hidx => htmp idx (by omega))
-        (fun y hy => by
-          have hne : y ≠ x₁ := fun h => by
-            subst h
-            have h1 := htmp (100 + 2 * d + 1) (by omega)
-            simp only [List.getElem_cons_succ] at h1
-            rw [h1] at hy; cases hy
-          simp [HLLCEnv.lookup?_set, hne, hagree y hy])
-        Φ
-
-theorem wp_substMany_matchExit_valInj {K : List HLLC.Expr} {d j : Nat} (hj : j < K.length)
-    (v : HLLC.Val) {ρ : HLLCEnv}
-    (hρ : ∀ idx, 100 + 2 * d ≤ idx → ρ.lookup? (tmpVar idx) = none)
-    (htmp : ∀ idx, 100 + 2 * d ≤ idx → (K[j]'hj).hasVar (tmpVar idx) = Bool.false)
-    (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog ((matchExit (.val (valInj j K.length v)) K d).substMany ρ) Φ =
-      HLLC.Iris.wpWith MSpecs E prog ((K[j]'hj).substMany ρ) Φ :=
-  wp_matchExit_valInj_gen K d j hj (.val (valInj j K.length v)) ρ ρ v
-    (fun _ => by simp) hρ htmp (fun _ _ => rfl) Φ
-
-theorem wp_matchExit_valInj {K : List HLLC.Expr} {j : Nat} (hj : j < K.length)
-    (v : HLLC.Val)
-    (htmp : ∀ idx, 100 ≤ idx → (K[j]'hj).hasVar (tmpVar idx) = Bool.false)
-    (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (matchExit (.val (valInj j K.length v)) K) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (K[j]'hj) Φ := by
-  simpa using wp_substMany_matchExit_valInj (d := 0) (ρ := []) hj v (fun _ _ => rfl) htmp Φ
-
-theorem wp_matchExit_valInj_bang {K : List HLLC.Expr} {j : Nat} (hj : j < K.length)
-    (v : HLLC.Val)
-    (htmp : ∀ idx, 100 ≤ idx → (K[j]! : HLLC.Expr).hasVar (tmpVar idx) = Bool.false)
-    (Φ : HLLC.Iris.Post GF) :
-    HLLC.Iris.wpWith MSpecs E prog (matchExit (.val (valInj j K.length v)) K) Φ =
-      HLLC.Iris.wpWith MSpecs E prog (K[j]!) Φ := by
-  have hbang : K[j]! = K[j]'hj := getElem!_pos K j hj
-  rw [hbang] at htmp ⊢
-  exact wp_matchExit_valInj hj v htmp Φ
 
 theorem wp_substMany_matchExit_bindExitVars_valInj :
     ∀ (K_exit : List HLLC.Expr) (exitVarsList : List (List LLBC.Var)) (d j : Nat)
@@ -1552,99 +1035,6 @@ theorem wp_substMany_matchExit_bindExitVars_valInj :
         dsimp [exitScrutVar] at hy
         rw [h1] at hy; cases hy
       simp [hne]
-
-theorem wp_substMany_buildLoopExpr_inv {P : IProp GF} (Inv : List HLLC.Val → IProp GF)
-    {accVars : List LLBC.Var} {exitVarsList : List (List LLBC.Var)}
-    {e_body : HLLC.Expr} {K_exit : List HLLC.Expr} {ρ : HLLCEnv} {Φ : HLLC.Iris.Post GF}
-    (hacc_vars : ∀ x ∈ accVars, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (he_body_tmp : ∀ idx, e_body.hasVar (tmpVar idx) = Bool.false)
-    (hlen_exit : exitVarsList.length = K_exit.length)
-    (hexit_vars : ∀ j (hj : j < exitVarsList.length),
-      ∀ x ∈ exitVarsList[j]'hj, ∀ idx, 1 ≤ idx → x ≠ tmpVar idx)
-    (hK_tmp : ∀ j (hj : j < K_exit.length),
-      ∀ idx, 1 ≤ idx → (K_exit[j]'hj).hasVar (tmpVar idx) = Bool.false)
-    (hinit : P ⊢ HLLC.Iris.wpWith MSpecs E prog ((accTupleExpr accVars).substMany ρ)
-      (HLLC.Iris.bindVal Φ fun v₀ =>
-        iprop(∃ vs₀ : List HLLC.Val, ⌜v₀ = mkTupleVal vs₀ ∧ accVars.length = vs₀.length⌝ ∗ Inv vs₀)))
-    (hstep : ⊢ □ (∀ vs : List HLLC.Val, ⌜accVars.length = vs.length⌝ -∗ Inv vs -∗
-      HLLC.Iris.wpWith MSpecs E prog (e_body.substMany (setList ρ (accVars.zip vs)))
-        (HLLC.Iris.bindVal Φ fun v_step =>
-          match v_step with
-          | .inl v_next =>
-            iprop(∃ vs' : List HLLC.Val,
-              ⌜v_next = mkTupleVal vs' ∧ accVars.length = vs'.length⌝ ∗ Inv vs')
-          | .inr v_out =>
-            iprop(∃ (j : Nat) (hj : j < K_exit.length) (vs_exit : List HLLC.Val),
-              ⌜v_out = valInj j K_exit.length (mkTupleVal vs_exit) ∧
-                (exitVarsList[j]'(by omega)).length = vs_exit.length⌝ ∗
-              HLLC.Iris.wpWith MSpecs E prog
-                ((K_exit[j]'hj).substMany (setList ρ ((exitVarsList[j]'(by omega)).zip vs_exit))) Φ)
-          | _ => iprop(False)))) :
-    P ⊢ HLLC.Iris.wpWith MSpecs E prog ((buildLoopExpr accVars exitVarsList e_body K_exit).substMany ρ) Φ := by
-  let k_exit := matchExit (.var (tmpVar 99)) (bindExitVars exitVarsList K_exit 0) 0
-  let eb_loop := (letTuple accVars (.var (tmpVar 0)) e_body 1).substMany (ρ.erase (tmpVar 0))
-  let Ψ_exit : HLLC.Iris.Post GF :=
-    HLLC.Iris.bindVal Φ fun v_exit => HLLC.Iris.wpWith MSpecs E prog (k_exit.substMany (ρ.set (tmpVar 99) v_exit)) Φ
-  let InvVal : HLLC.Val → IProp GF := fun w =>
-    iprop(∃ vs : List HLLC.Val, ⌜w = mkTupleVal vs ∧ accVars.length = vs.length⌝ ∗ Inv vs)
-  unfold buildLoopExpr
-  rw [wp_substMany_letIn_bind, substMany_loop,
-    HLLC.Iris.wpWith_bind_ctx_eq (fun e => HLLC.Expr.loop e (tmpVar 0) eb_loop)]
-  refine hinit.trans ((HLLC.Iris.wpWith_mono fun r => ?_).trans .rfl)
-  cases r with
-  | panic => exact .rfl
-  | val v₀ =>
-    dsimp only [HLLC.Iris.bindVal]
-    iintro ⟨%vs₀, %hv₀, HInv₀⟩
-    iapply (HLLC.Iris.wpWith_loop_inv InvVal (tmpVar 0) eb_loop Ψ_exit)
-    · iintro !> %v ⟨%vs, %hv, HInv⟩
-      rcases hv with ⟨rfl, hlen_vs⟩
-      dsimp only [eb_loop]
-      rw [subst_substMany_erase, wp_substMany_letTuple_bind,
-        substMany_var_of_lookup?_some (hv := mkTupleVal vs) (by simp),
-        HLLC.Iris.wpWith_val, HLLC.Iris.bindVal_val, HLLC.Iris.fupd_wpWith,
-        wp_substMany_letTuple_val hlen_vs hacc_vars (fun j _ => he_body_tmp j)]
-      have heq_eb : e_body.substMany (setList (ρ.set (tmpVar 0) (mkTupleVal vs)) (accVars.zip vs)) =
-          e_body.substMany (setList ρ (accVars.zip vs)) := by
-        refine substMany_congr_lookup fun y hy => lookup?_setList_congr ?_
-        have h0 : y ≠ tmpVar 0 := fun h => by subst h; rw [he_body_tmp 0] at hy; cases hy
-        simp [HLLCEnv.lookup?_set, h0]
-      rw [heq_eb]
-      ihave Hstep := hstep
-      ispecialize Hstep $$ %vs %hlen_vs HInv
-      iapply HLLC.Iris.wpWith_wand $$ [] Hstep
-      iintro %r_step; cases r_step with
-      | panic => dsimp only [HLLC.Iris.bindVal, Ψ_exit]; iintro H; iexact H
-      | val v_step =>
-        dsimp only [HLLC.Iris.bindVal]
-        cases v_step with
-        | inl v_next =>
-          iintro Hn; iapply HLLC.Iris.fupd_intro_wand; iexact Hn
-        | inr v_out =>
-          iintro ⟨%j, %hj, %vs_exit, %hv_out, Hwp⟩
-          rcases hv_out with ⟨rfl, hlen_exit_j⟩
-          dsimp only [Ψ_exit, k_exit]
-          rw [HLLC.Iris.bindVal_val]
-          change _ ⊢ |={E}=> HLLC.Iris.wpWith MSpecs E prog
-            ((matchExit (.var (exitScrutVar 0)) (bindExitVars exitVarsList K_exit 0) 0).substMany
-              (ρ.set (tmpVar 99) (valInj j K_exit.length (mkTupleVal vs_exit)))) Φ
-          rw [wp_substMany_matchExit_bindExitVars_valInj K_exit exitVarsList 0 j hj hlen_exit _
-            vs_exit (by simp [exitScrutVar]) hlen_exit_j (hexit_vars j (by omega)) (hK_tmp j hj)]
-          have heq_exit : (K_exit[j]'hj).substMany
-                (setList (ρ.set (tmpVar 99) (valInj j K_exit.length (mkTupleVal vs_exit)))
-                  ((exitVarsList[j]'(by omega)).zip vs_exit)) =
-              (K_exit[j]'hj).substMany (setList ρ ((exitVarsList[j]'(by omega)).zip vs_exit)) := by
-            refine substMany_congr_lookup fun y hy => lookup?_setList_congr ?_
-            have h99 : y ≠ tmpVar 99 := fun h => by
-              subst h; rw [hK_tmp j hj 99 (by omega)] at hy; cases hy
-            simp [h99]
-          rw [heq_exit]
-          iapply HLLC.Iris.fupd_intro_wand
-        | lit _ | rawPtr _ _ | pair _ _ | lam _ _ => iintro Hfalse; iexfalso; iexact Hfalse
-    · iexists vs₀
-      isplitr
-      · exact pure_intro hv₀
-      · iexact HInv₀
 
 /-- Whether `rv` may introduce symbolic subvalues bound by `bindValSyms` in `applyAssignHLLC`. -/
 def rvalBindsSyms : Rval → Bool

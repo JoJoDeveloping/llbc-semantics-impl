@@ -183,10 +183,4 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
 instance : Iris.ProgramLogic.BaseStep Expr RtState Unit where
   baseStep | (e, σ), obs, (e', σ', efs) => HeadStep e σ obs e' σ' efs
 
-/-- Convenience constructor for `bubbleEff` when `e` is syntactically `Ki.fillItem (.val (.eff eff))`. -/
-theorem HeadStep.bubbleEff' {Ki : EctxItem} {eff : Effect} {σ : RtState}
-    (hKi : Ki.isBubbleCtx = true) :
-    HeadStep (Ki.fillItem (.val (.eff eff))) σ [] (.val (.eff eff)) σ [] :=
-  .bubbleEff hKi rfl
-
 end LeanDev.PL.Iris

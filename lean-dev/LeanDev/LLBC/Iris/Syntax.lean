@@ -27,23 +27,6 @@ def toRuntimeRval (env : PL.Iris.VarEnv) (rv : LLBC.Rval) : PL.Iris.Expr :=
 def toRuntimeStmt (env : PL.Iris.VarEnv) (s : LLBC.Stmt) : PL.Iris.Expr :=
   PL.Iris.toRuntimeStmt env (PL.compileStmt s)
 
-instance : PL.Iris.ToRuntimeExpr LLBC.Place := ⟨toRuntimePlace⟩
-instance : PL.Iris.ToRuntimeExpr LLBC.Operand := ⟨toRuntimeOperand⟩
-instance : PL.Iris.ToRuntimeExpr LLBC.Rval := ⟨toRuntimeRval⟩
-instance : PL.Iris.ToRuntimeExpr LLBC.Stmt := ⟨toRuntimeStmt⟩
-
-@[simp] theorem toRuntimeExpr_place (env : PL.Iris.VarEnv) (p : LLBC.Place) :
-    PL.Iris.toRuntimeExpr env p = toRuntimePlace env p := rfl
-
-@[simp] theorem toRuntimeExpr_operand (env : PL.Iris.VarEnv) (op : LLBC.Operand) :
-    PL.Iris.toRuntimeExpr env op = toRuntimeOperand env op := rfl
-
-@[simp] theorem toRuntimeExpr_rval (env : PL.Iris.VarEnv) (rv : LLBC.Rval) :
-    PL.Iris.toRuntimeExpr env rv = toRuntimeRval env rv := rfl
-
-@[simp] theorem toRuntimeExpr_stmt (env : PL.Iris.VarEnv) (s : LLBC.Stmt) :
-    PL.Iris.toRuntimeExpr env s = toRuntimeStmt env s := rfl
-
 /-! ### `@[simp]` Unfolding Lemmas for `toRuntimePlace` -/
 
 @[simp] theorem toRuntimePlace_var (env : PL.Iris.VarEnv) (x : Var) (τ : Ty) :
@@ -250,24 +233,9 @@ theorem set_apply (Ω : RtStateLLBC) (loc loc' : RtLoc) (w : Val) :
     (Ω.set loc w) loc' = if loc' == loc then some w else Ω loc' :=
   get?_insert Ω loc loc' w
 
-theorem set_self (Ω : RtStateLLBC) (loc : RtLoc) (w : Val) :
-    (Ω.set loc w) loc = some w := by
-  simp
-
 theorem set_ne (Ω : RtStateLLBC) {loc loc' : RtLoc} (w : Val) (hne : loc' ≠ loc) :
     (Ω.set loc w) loc' = Ω loc' := by
   simp [hne]
-
-theorem set_set_self (Ω : RtStateLLBC) (loc : RtLoc) (w₁ w₂ : Val) :
-    (Ω.set loc w₁).set loc w₂ = Ω.set loc w₂ := by
-  ext loc'; simp only [set_apply]; split <;> rfl
-
-theorem set_set_comm (Ω : RtStateLLBC) {loc₁ loc₂ : RtLoc} (w₁ w₂ : Val) (hne : loc₁ ≠ loc₂) :
-    (Ω.set loc₁ w₁).set loc₂ w₂ = (Ω.set loc₂ w₂).set loc₁ w₁ := by
-  ext loc'
-  simp only [set_apply]
-  by_cases h₁ : loc' == loc₁ <;> by_cases h₂ : loc' == loc₂ <;> simp [h₁, h₂]
-  exact False.elim (hne ((LawfulBEq.eq_of_beq h₁).symm.trans (LawfulBEq.eq_of_beq h₂)))
 
 @[simp]
 theorem get?_delete (Ω : RtStateLLBC) (loc loc' : RtLoc) :
@@ -307,14 +275,6 @@ def IsPrefixOf (vh₁ : ValHole) : ValHole → Prop
 /-- Two `ValHole`s are disjoint if neither is a prefix of the other. -/
 def Disjoint (vh₁ vh₂ : ValHole) : Prop :=
   ¬ vh₁.IsPrefixOf vh₂ ∧ ¬ vh₂.IsPrefixOf vh₁
-
-theorem isPrefixOf_refl (vh : ValHole) : vh.IsPrefixOf vh := by
-  cases vh with
-  | here => rfl
-  | step _ _ => exact Or.inl rfl
-
-theorem disjoint_symm {vh₁ vh₂ : ValHole} : vh₁.Disjoint vh₂ ↔ vh₂.Disjoint vh₁ :=
-  ⟨fun ⟨h₁, h₂⟩ => ⟨h₂, h₁⟩, fun ⟨h₂, h₁⟩ => ⟨h₁, h₂⟩⟩
 
 theorem hole_append_inj (h : Hole) {vh₁ vh₂ : ValHole}
     (heq : h.append vh₁ = h.append vh₂) : vh₁ = vh₂ := by
@@ -438,254 +398,21 @@ theorem update_isLLBC {v v' w : Val} (hv : v.isLLBC = Bool.true)
       simp only [isLLBC, Bool.and_eq_true] at hp
       first | contradiction | exact ih (by simp [isLLBC, hw, hp]) hupd
 
-@[simp]
-theorem countBorrowShrRes_eq_zero_iff (v : Val) (ℓ : Loan) :
-    v.countBorrowShrRes ℓ = 0 ↔ v.containsBorrowShrRes ℓ = Bool.false := by
-  induction v with
-  | borrowShr ℓ' | borrowRes ℓ' =>
-    simp only [countBorrowShrRes, containsBorrowShrRes]
-    cases ℓ == ℓ' <;> decide
-  | lit _ | bot _ | loanMut _ _ | ptr _ | rawPtr _ _ =>
-    simp [countBorrowShrRes, containsBorrowShrRes]
-  | left v _ ih | right v _ ih | borrowMut _ v ih | loanShr _ v ih | loc _ v ih =>
-    simpa [countBorrowShrRes, containsBorrowShrRes] using ih
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp [countBorrowShrRes, containsBorrowShrRes, Nat.add_eq_zero_iff, Bool.or_eq_false_iff,
-      ih₀, ih₁]
-
-/-- Additive conservation law for `countBorrowShrRes` across any `ValHole` update. -/
-theorem countBorrowShrRes_update {v v' u w : Val} {vh : ValHole}
-    (hlook : v.lookup vh = some u) (hupd : v.update vh w = some v') (ℓ : Loan) :
-    v'.countBorrowShrRes ℓ + u.countBorrowShrRes ℓ =
-      v.countBorrowShrRes ℓ + w.countBorrowShrRes ℓ := by
-  induction vh generalizing u w v' with
-  | here =>
-    simp [lookup, update] at hlook hupd
-    subst hlook hupd
-    exact Nat.add_comm _ _
-  | step vh δ ih =>
-    cases δ <;> simp only [lookup] at hlook <;> simp only [update] at hupd <;>
-      split at hlook <;> try contradiction
-    all_goals
-      rename_i hmatch
-      cases hlook; rw [hmatch] at hupd
-      have h_ih := ih hmatch hupd
-      simp only [countBorrowShrRes] at h_ih
-      omega
-
 end LeanDev.LLBC.Val
 
 namespace LeanDev.LLBC.Iris
 
-/-- Runtime holes in `RtStateLLBC`: rooted at `loc : RtLoc` followed by `ValStep`s. -/
-inductive RtHole where
-  | id (loc : RtLoc)
-  | step (h : RtHole) (δ : ValStep)
-  deriving DecidableEq, Repr, Inhabited
-
 namespace RtHole
-
-/-- Root location of an `RtHole`. -/
-def base : RtHole → RtLoc
-  | .id loc => loc
-  | .step h _ => h.base
-
-/-- Append a relative `ValHole` path to an `RtHole`. -/
-def append (h : RtHole) : ValHole → RtHole
-  | .here => h
-  | .step vh δ => .step (h.append vh) δ
-
-@[simp] theorem append_here (h : RtHole) : h.append .here = h := rfl
-@[simp] theorem append_step (h : RtHole) (vh : ValHole) (δ : ValStep) :
-    h.append (.step vh δ) = .step (h.append vh) δ := rfl
-
-@[simp] theorem base_append (h : RtHole) (vh : ValHole) : (h.append vh).base = h.base := by
-  induction vh with
-  | here => rfl
-  | step _ _ ih => exact ih
-
-/-- Whether an `RtHole` steps inside a borrowed value (`borrow^m` or `loan^s`). -/
-def insideBorrowedValue : RtHole → Bool
-  | .id _ => Bool.false
-  | .step h δ => δ.isBorrowed || h.insideBorrowedValue
-
-/-- Whether an `RtHole` steps inside a shared value (`loan^s`). -/
-def insideSharedValue : RtHole → Bool
-  | .id _ => Bool.false
-  | .step h δ => δ.isShared || h.insideSharedValue
 
 end RtHole
 
 namespace RtStateLLBC
-
-/-- Look up an `RtHole` in `Ω : RtStateLLBC`. -/
-def lookup (Ω : RtStateLLBC) : RtHole → Option Val
-  | .id loc => Ω loc
-  | .step h .fst =>
-    match Ω.lookup h with
-    | some (.pair v₀ _) => some v₀
-    | _ => none
-  | .step h .snd =>
-    match Ω.lookup h with
-    | some (.pair _ v₁) => some v₁
-    | _ => none
-  | .step h .left =>
-    match Ω.lookup h with
-    | some (.left v _) => some v
-    | _ => none
-  | .step h .right =>
-    match Ω.lookup h with
-    | some (.right v _) => some v
-    | _ => none
-  | .step h .borrowMut =>
-    match Ω.lookup h with
-    | some (.borrowMut _ v) => some v
-    | _ => none
-  | .step h .loanShr =>
-    match Ω.lookup h with
-    | some (.loanShr _ v) => some v
-    | _ => none
-  | .step h .loc =>
-    match Ω.lookup h with
-    | some (.loc _ v) => some v
-    | _ => none
-
-/-- Update an `RtHole` in `Ω : RtStateLLBC`. -/
-def update (Ω : RtStateLLBC) : RtHole → Val → Option RtStateLLBC
-  | .id loc, w => some (Ω.set loc w)
-  | .step h .fst, w =>
-    match Ω.lookup h with
-    | some (.pair _ v₁) => Ω.update h (.pair w v₁)
-    | _ => none
-  | .step h .snd, w =>
-    match Ω.lookup h with
-    | some (.pair v₀ _) => Ω.update h (.pair v₀ w)
-    | _ => none
-  | .step h .left, w =>
-    match Ω.lookup h with
-    | some (.left _ τ₁) => Ω.update h (.left w τ₁)
-    | _ => none
-  | .step h .right, w =>
-    match Ω.lookup h with
-    | some (.right _ τ₀) => Ω.update h (.right w τ₀)
-    | _ => none
-  | .step h .borrowMut, w =>
-    match Ω.lookup h with
-    | some (.borrowMut ℓ _) => Ω.update h (.borrowMut ℓ w)
-    | _ => none
-  | .step h .loanShr, w =>
-    match Ω.lookup h with
-    | some (.loanShr ℓ _) => Ω.update h (.loanShr ℓ w)
-    | _ => none
-  | .step h .loc, w =>
-    match Ω.lookup h with
-    | some (.loc ℓ _) => Ω.update h (.loc ℓ w)
-    | _ => none
-
-theorem lookup_append {Ω : RtStateLLBC} {h : RtHole} {v : Val}
-    (hlook : Ω.lookup h = some v) (vh : ValHole) :
-    Ω.lookup (h.append vh) = v.lookup vh := by
-  induction vh with
-  | here => exact hlook
-  | step vh δ ih =>
-    cases δ <;> simp only [RtHole.append, lookup, Val.lookup, ih] <;>
-      rcases v.lookup vh with _ | ⟨⟩ <;> rfl
-
-theorem update_append {Ω : RtStateLLBC} {h : RtHole} {v v' : Val}
-    (hlook : Ω.lookup h = some v) (vh : ValHole) {w : Val}
-    (hupd : v.update vh w = some v') :
-    Ω.update (h.append vh) w = Ω.update h v' := by
-  induction vh generalizing w v' with
-  | here =>
-    simp [Val.update] at hupd; subst hupd; rfl
-  | step vh δ ih =>
-    cases δ <;> simp only [Val.update] at hupd <;>
-      simp only [RtHole.append, update, lookup_append hlook vh] <;>
-      split at hupd <;> try contradiction
-    all_goals rename_i hmatch; simp [hmatch, ih hupd]
 
 end RtStateLLBC
 
 /-! ## Section 4: Counting Shared / Reserved Borrows (`countBorrowShrRes`) -/
 
 namespace RtStateLLBC
-
-/-- Whether `.borrowShr ℓ` or `.borrowRes ℓ` appears anywhere in `Ω : RtStateLLBC`. -/
-def containsBorrowShrRes (Ω : RtStateLLBC) (ℓ : Loan) : Prop :=
-  ∃ loc v, Ω loc = some v ∧ v.containsBorrowShrRes ℓ = Bool.true
-
-/-- Sum `Val.countBorrowShrRes ℓ` across an association list `List (RtLoc × Val)`. -/
-def listCountBorrowShrRes (ℓ : Loan) : List (RtLoc × Val) → Nat
-  | [] => 0
-  | (_, v) :: rest => v.countBorrowShrRes ℓ + listCountBorrowShrRes ℓ rest
-
-theorem listCountBorrowShrRes_perm {ℓ : Loan} {l₁ l₂ : List (RtLoc × Val)}
-    (hperm : l₁.Perm l₂) :
-    listCountBorrowShrRes ℓ l₁ = listCountBorrowShrRes ℓ l₂ := by
-  induction hperm with
-  | nil => rfl
-  | cons _ _ ih => simp [listCountBorrowShrRes, ih]
-  | swap x y l => simp [listCountBorrowShrRes]; omega
-  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
-
-theorem listCountBorrowShrRes_eq_zero_iff (ℓ : Loan) (l : List (RtLoc × Val)) :
-    listCountBorrowShrRes ℓ l = 0 ↔ ∀ loc v, (loc, v) ∈ l → v.countBorrowShrRes ℓ = 0 := by
-  induction l with
-  | nil => simp [listCountBorrowShrRes]
-  | cons hd tl ih =>
-    rcases hd with ⟨loc₀, v₀⟩
-    simp only [listCountBorrowShrRes, Nat.add_eq_zero_iff, ih, List.mem_cons, Prod.mk.injEq]
-    constructor
-    · rintro ⟨hv₀, htl⟩ loc v (⟨rfl, rfl⟩ | hmem)
-      · exact hv₀
-      · exact htl loc v hmem
-    · intro hall
-      exact ⟨hall loc₀ v₀ (Or.inl ⟨rfl, rfl⟩), fun loc v hmem => hall loc v (Or.inr hmem)⟩
-
-/-- Total number of `.borrowShr ℓ` and `.borrowRes ℓ` occurrences across all locations in `Ω`. -/
-def countBorrowShrRes (Ω : RtStateLLBC) (ℓ : Loan) : Nat :=
-  listCountBorrowShrRes ℓ (Iris.Std.FiniteMap.toList (M := RtStateF) Ω)
-
-@[simp]
-theorem countBorrowShrRes_empty (ℓ : Loan) :
-    RtStateLLBC.empty.countBorrowShrRes ℓ = 0 := rfl
-
-/-- `Ω.countBorrowShrRes ℓ = 0` holds iff `¬ Ω.containsBorrowShrRes ℓ`. -/
-theorem countBorrowShrRes_eq_zero_iff (Ω : RtStateLLBC) (ℓ : Loan) :
-    Ω.countBorrowShrRes ℓ = 0 ↔ ¬ Ω.containsBorrowShrRes ℓ := by
-  rw [countBorrowShrRes, listCountBorrowShrRes_eq_zero_iff]
-  simp only [containsBorrowShrRes, not_exists, not_and, Bool.not_eq_true,
-    ← Val.countBorrowShrRes_eq_zero_iff]
-  constructor
-  · intro h loc v hget
-    exact h loc v ((Iris.Std.LawfulFiniteMap.toList_get (M := RtStateF)).mpr hget)
-  · intro h loc v hmem
-    exact h loc v ((Iris.Std.LawfulFiniteMap.toList_get (M := RtStateF)).mp hmem)
-
-/-- Decomposition of `countBorrowShrRes` at an existing location `Ω loc = some v`. -/
-theorem countBorrowShrRes_eq_add_erase {Ω : RtStateLLBC} {loc : RtLoc} {v : Val}
-    (hget : Ω loc = some v) (ℓ : Loan) :
-    Ω.countBorrowShrRes ℓ = v.countBorrowShrRes ℓ + (Ω.erase loc).countBorrowShrRes ℓ := by
-  exact listCountBorrowShrRes_perm (ℓ := ℓ)
-    (Iris.Std.LawfulFiniteMap.toList_delete (M := RtStateF) (m := Ω) hget)
-
-/-- Decomposition of `countBorrowShrRes` when inserting at a fresh location `Ω loc = none`. -/
-theorem countBorrowShrRes_set_of_none {Ω : RtStateLLBC} {loc : RtLoc}
-    (hnone : Ω loc = none) (w : Val) (ℓ : Loan) :
-    (Ω.set loc w).countBorrowShrRes ℓ = w.countBorrowShrRes ℓ + Ω.countBorrowShrRes ℓ := by
-  exact listCountBorrowShrRes_perm (ℓ := ℓ)
-    (Iris.Std.LawfulFiniteMap.toList_insert (M := RtStateF) (m := Ω) (v := w) hnone)
-
-/-- Conservation of `countBorrowShrRes` when updating `Ω loc = some v` to `w`. -/
-theorem countBorrowShrRes_set {Ω : RtStateLLBC} {loc : RtLoc} {v : Val}
-    (hget : Ω loc = some v) (w : Val) (ℓ : Loan) :
-    (Ω.set loc w).countBorrowShrRes ℓ + v.countBorrowShrRes ℓ =
-      Ω.countBorrowShrRes ℓ + w.countBorrowShrRes ℓ := by
-  have heq : Ω.set loc w = (Ω.erase loc).set loc w := by
-    ext loc'; simp only [set_apply, erase_apply]; split <;> rfl
-  rw [heq, countBorrowShrRes_set_of_none (erase_self Ω loc) w ℓ,
-      countBorrowShrRes_eq_add_erase hget ℓ]
-  omega
 
 end RtStateLLBC
 

@@ -40,13 +40,4 @@ def FunDecl.MatchesLLBCSig (plFd : FunDecl) (sig : LLBC.FunSig) : Prop :=
   plFd.retSz = sig.retTy.sizeof ∧
   (plFd.params ++ plFd.retVar :: plFd.locals.map Prod.fst).Nodup
 
-/-- Compiling an `LLBC.FunDecl` whose variable names are duplicate-free produces a
-    `PL.FunDecl` matching `fd.sig`. -/
-theorem compileFunDecl_matchesLLBCSig (fd : LLBC.FunDecl)
-    (hnodup : (fd.params.map Prod.fst ++ fd.retVar :: fd.locals.map Prod.fst).Nodup) :
-    (compileFunDecl fd).MatchesLLBCSig fd.sig := by
-  refine ⟨rfl, ?_, rfl, ?_⟩
-  · simp [compileFunDecl]
-  · simpa [compileFunDecl, compileVarDecl, List.map_map, Function.comp_def] using hnodup
-
 end LeanDev.PL

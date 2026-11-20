@@ -108,7 +108,6 @@ instance : BEq Val where
 @[match_pattern] abbrev Val.bool (b : Bool) : Val := .lit (.bool b)
 @[match_pattern] abbrev Val.int (n : Int) : Val := .lit (.int n)
 @[match_pattern] abbrev Val.unit : Val := .lit .unit
-@[match_pattern] abbrev Val.ptr (bi off : Nat) : Val := .rawPtr bi off
 
 @[match_pattern] abbrev Expr.lit (l : Lit) : Expr := .val (.lit l)
 @[match_pattern] abbrev Expr.bool (b : Bool) : Expr := .lit (.bool b)
@@ -305,16 +304,6 @@ def Prog.hasNoMagic (prog : Prog) : Bool :=
     (Val.lam x body).hasNoMagic = body.hasNoMagic := rfl
 @[simp] theorem Val.hasNoMagic_rawPtr (bi off : Nat) :
     (Val.rawPtr bi off).hasNoMagic = true := rfl
-
-theorem Expr.hasNoMagicList_mem {e : Expr} {es : List Expr}
-    (hes : Expr.hasNoMagicList es = true) (he : e ∈ es) : e.hasNoMagic = true := by
-  induction es with
-  | nil => contradiction
-  | cons a rest ih =>
-    simp only [hasNoMagicList_cons, Bool.and_eq_true] at hes
-    rcases List.mem_cons.mp he with rfl | hmem
-    · exact hes.1
-    · exact ih hes.2 hmem
 
 mutual
   @[simp] theorem Expr.hasNoMagic_subst {x : Var} {v : Val} (hv : v.hasNoMagic = true) :

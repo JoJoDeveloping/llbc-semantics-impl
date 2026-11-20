@@ -584,32 +584,6 @@ theorem findSharedLoanVal?_clearAbs {Ω : State} {A : RegionAbs}
       subst hBA; simp [hempty] at hz
     · exact .inr ⟨B, List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr he]⟩, z, hz, hf⟩
 
-theorem findSharedLoanVal?_updateAbsVals {Ω : State} {A : RegionAbs} {vals' : List Val}
-    (hu : Ω.UniqueLoanShr) (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId)
-    {ℓ : Loan} (hle : listSumCnt (Val.countLoanShr ℓ) vals' ≤ listSumCnt (Val.countLoanShr ℓ) A.vals)
-    (hiff : ∀ w, (∃ z ∈ vals', z.findSharedLoan? ℓ = some w) ↔ (∃ z ∈ A.vals, z.findSharedLoan? ℓ = some w)) :
-    (Ω.updateAbsVals A.absId vals').findSharedLoanVal? ℓ = Ω.findSharedLoanVal? ℓ := by
-  have hamo := hu ℓ; have hamo' := hamo.of_updateAbsVals_le hA huniq hle
-  apply Option.ext; intro w
-  rw [State.findSharedLoanVal?_eq_some_iff hamo', State.findSharedLoanVal?_eq_some_iff hamo]
-  constructor
-  · rintro (hE | ⟨B', hB', z, hz, hf⟩)
-    · exact .inl hE
-    · obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hB'
-      by_cases he : (B.absId == A.absId) = Bool.true
-      · simp only [he, ↓reduceIte] at hz
-        obtain ⟨z₀, hz₀, hf₀⟩ := (hiff w).mp ⟨z, hz, hf⟩
-        exact .inr ⟨A, List.mem_of_find?_eq_some hA, z₀, hz₀, hf₀⟩
-      · simp only [Bool.eq_false_iff.mpr he, Bool.false_eq_true, ↓reduceIte] at hz
-        exact .inr ⟨B, hB, z, hz, hf⟩
-  · rintro (hE | ⟨B, hB, z, hz, hf⟩)
-    · exact .inl hE
-    · by_cases he : (B.absId == A.absId) = Bool.true
-      · have hBA := eq_of_find?_of_countP_le_one hA huniq hB he; subst hBA
-        obtain ⟨z', hz', hf'⟩ := (hiff w).mpr ⟨z, hz, hf⟩
-        refine .inr ⟨{ B with vals := vals' }, List.mem_map.mpr ⟨B, hB, by simp⟩, z', hz', hf'⟩
-      · refine .inr ⟨B, List.mem_map.mpr ⟨B, hB, by simp [Bool.eq_false_iff.mpr he]⟩, z, hz, hf⟩
-
 theorem update_preserves_findSharedLoanVal?_of_find_eq {Ω Ω₁ : State} {h : Hole} {u w_h : Val}
     {ℓ : Loan} (hall : Ω.AllUniqueAbs) (hu : Ω.UniqueLoanShr)
     (hnotShr : h.insideSharedValue = Bool.false)
@@ -728,52 +702,6 @@ theorem findSharedLoanVal?_hole_relocate {Ω Ω₁ : State} {h : Hole} {u w_h v_
       rw [State.findSharedLoanVal?_of_lookup (hu ℓ) hlook (hall.uniqueAbsIn h) hfu]
       exact (State.findSharedLoanVal?_eq_some_iff hamo_r).mpr (.inl ⟨id, v_new, State.set_self .., hv_find.trans hfu⟩)
 
-theorem Val.findSharedLoan?_substLoan {z : Val} {ℓ_new ℓ_old ℓ : Loan}
-    (hz : z.countLoanShr ℓ_new = 0) (hne : ℓ ≠ ℓ_new) :
-    (z.substLoan ℓ_new ℓ_old).findSharedLoan? (if ℓ == ℓ_old then ℓ_new else ℓ) =
-      (z.findSharedLoan? ℓ).map (Val.substLoan ℓ_new ℓ_old) := by
-  induction z with
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
-    simp [Val.substLoan, Val.findSharedLoan?]
-  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
-    simpa [Val.substLoan, Val.findSharedLoan?, Val.countLoanShr] using ih hz
-  | pair v₀ v₁ ih₀ ih₁ =>
-    simp only [Val.countLoanShr] at hz
-    simp only [Val.substLoan, Val.findSharedLoan?, HOrElse.hOrElse, OrElse.orElse]
-    rw [ih₀ (by omega), ih₁ (by omega)]
-    cases v₀.findSharedLoan? ℓ <;> rfl
-  | loanShr ℓ' v ih =>
-    simp only [Val.countLoanShr] at hz
-    have hℓ' : ℓ' ≠ ℓ_new := fun he => by subst he; simp at hz
-    have hne' : ℓ_new ≠ ℓ := Ne.symm hne
-    have hv := ih (by omega)
-    simp only [Val.substLoan, Val.findSharedLoan?]
-    by_cases heq : ℓ' = ℓ
-    · subst heq; simp
-    · by_cases h₁ : ℓ' = ℓ_old <;> by_cases h₂ : ℓ = ℓ_old <;> subst_vars <;>
-        simp_all [beq_false_of_ne]
-
-theorem findSharedLoanVal?_substLoan {Ω : State} {ℓ_new ℓ_old ℓ : Loan} {w : Val}
-    (hu : Ω.UniqueLoanShr) (hu' : (Ω.substLoan ℓ_new ℓ_old).UniqueLoanShr)
-    (hfresh : Ω.FreshLoan ℓ_new) (hfind : Ω.findSharedLoanVal? ℓ = some w) :
-    (Ω.substLoan ℓ_new ℓ_old).findSharedLoanVal? (if ℓ == ℓ_old then ℓ_new else ℓ) =
-      some (w.substLoan ℓ_new ℓ_old) := by
-  have hz := isZeroOf_countLoanShr_of_freshLoan hfresh
-  have hne : ℓ ≠ ℓ_new := by
-    intro rfl
-    rcases (State.findSharedLoanVal?_eq_some_iff (hu ℓ)).mp hfind with ⟨id, z, hg, hf⟩ | ⟨A, hA, z, hzm, hf⟩
-    · have := Val.countLoanShr_pos_of_findSharedLoan? hf; have := hz.1 id z hg; omega
-    · have := Val.countLoanShr_pos_of_findSharedLoan? hf
-      have hAz := list_sum_eq_zero_iff.mp (list_sum_eq_zero_iff.mp hz.2 _ (List.mem_map_of_mem hA)) _ (List.mem_map_of_mem hzm)
-      omega
-  rw [State.findSharedLoanVal?_eq_some_iff (hu' _)]
-  rcases (State.findSharedLoanVal?_eq_some_iff (hu ℓ)).mp hfind with ⟨id, z, hg, hf⟩ | ⟨A, hA, z, hzm, hf⟩
-  · refine .inl ⟨id, z.substLoan ℓ_new ℓ_old, by simp [State.substLoan_apply, hg], ?_⟩
-    rw [Val.findSharedLoan?_substLoan (hz.1 id z hg) hne, hf]; rfl
-  · refine .inr ⟨A.substLoan ℓ_new ℓ_old, List.mem_map_of_mem hA, z.substLoan ℓ_new ℓ_old, List.mem_map_of_mem hzm, ?_⟩
-    have hzz := list_sum_eq_zero_iff.mp (list_sum_eq_zero_iff.mp hz.2 _ (List.mem_map_of_mem hA)) _ (List.mem_map_of_mem hzm)
-    rw [Val.findSharedLoan?_substLoan hzz hne, hf]; rfl
-
 
 theorem StateRelHLLC.preserves_loanShrClean {Ω_l Ω_r : State} {k e : HLLC.Expr}
     (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hz : Ω_l.LoanShrClean) :
@@ -783,16 +711,6 @@ theorem StateRelHLLC.preserves_loanShrClean {Ω_l Ω_r : State} {k e : HLLC.Expr
 theorem StateRelHLLC.preserves_uniqueLoanShr {Ω_l Ω_r : State} {k e : HLLC.Expr}
     (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hu : Ω_l.UniqueLoanShr) :
     Ω_r.UniqueLoanShr :=
-  hrel.toCore.preserves_uniqueLoanShr hall hu
-
-theorem StateRelEnv.preserves_loanShrClean {S_l S_r : EnvState}
-    (hrel : StateRelEnv S_l S_r) (hall : S_l.Ω.AllUniqueAbs) (hz : S_l.Ω.LoanShrClean) :
-    S_r.Ω.LoanShrClean :=
-  hrel.toCore.preserves_loanShrClean hall hz
-
-theorem StateRelEnv.preserves_uniqueLoanShr {S_l S_r : EnvState}
-    (hrel : StateRelEnv S_l S_r) (hall : S_l.Ω.AllUniqueAbs) (hu : S_l.Ω.UniqueLoanShr) :
-    S_r.Ω.UniqueLoanShr :=
   hrel.toCore.preserves_uniqueLoanShr hall hu
 
 end LeanDev.LLBCSharp

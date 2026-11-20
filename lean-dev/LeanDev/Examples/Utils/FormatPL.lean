@@ -1,5 +1,4 @@
 import LeanDev.PL.Syntax
-import LeanDev.PL.Semantics
 import LeanDev.Examples.Utils.FormatLLBC
 
 namespace LeanDev.PL
