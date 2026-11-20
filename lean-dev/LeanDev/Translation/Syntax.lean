@@ -405,10 +405,12 @@ theorem ofSymbolicFunDecl_toSymbolicFunDecl (fd : LeanDev.LLBC.FunDecl) :
   cases fd
   simp [toSymbolicFunDecl, ofSymbolicFunDecl, List.map_map, Function.comp_def]
 
-@[simp]
-theorem toSymbolicFunDecl_ofSymbolicFunDecl (fd : LeanDev.LLBCSharp.FunDecl) :
+theorem toSymbolicFunDecl_ofSymbolicFunDecl (fd : LeanDev.LLBCSharp.FunDecl)
+    (h : fd.emitBack = Bool.false) :
     toSymbolicFunDecl (ofSymbolicFunDecl fd) = fd := by
   cases fd
+  dsimp only at h
+  subst h
   simp [toSymbolicFunDecl, ofSymbolicFunDecl, List.map_map, Function.comp_def]
 
 /-- ToSymbolic an `LLBC` program (`List FunDecl`) to an `LLBC#` program (for borrow checking). -/
@@ -424,10 +426,15 @@ theorem ofSymbolicProg_toSymbolicProg (prog : LeanDev.LLBC.Prog) :
     ofSymbolicProg (toSymbolicProg prog) = prog := by
   simp [toSymbolicProg, ofSymbolicProg, List.map_map, Function.comp_def]
 
-@[simp]
-theorem toSymbolicProg_ofSymbolicProg (prog : LeanDev.LLBCSharp.Prog) :
+theorem toSymbolicProg_ofSymbolicProg (prog : LeanDev.LLBCSharp.Prog)
+    (h : ∀ fd ∈ prog, fd.emitBack = Bool.false) :
     toSymbolicProg (ofSymbolicProg prog) = prog := by
-  simp [toSymbolicProg, ofSymbolicProg, List.map_map, Function.comp_def]
+  induction prog with
+  | nil => rfl
+  | cons fd tl ih =>
+    simp only [toSymbolicProg, ofSymbolicProg, List.map_cons, List.cons.injEq]
+    exact ⟨toSymbolicFunDecl_ofSymbolicFunDecl fd (h fd (.head _)),
+      ih fun d hd => h d (.tail _ hd)⟩
 
 @[simp]
 theorem toSymbolicProg_findFun? (prog : LeanDev.LLBC.Prog) (f : FunName) :

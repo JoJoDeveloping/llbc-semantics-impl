@@ -6073,10 +6073,11 @@ def ShrTokMatch (xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
 def ConcreteAbsInterpG {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
     (E : CoPset) (prog_hllc : HLLC.Prog)
     (loansIn borrowsOut : List (LLBC.Loan × LLBCSharp.Ty))
-    (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)) (v_back : HLLC.Val) : IProp GF :=
+    (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)) (v_back : HLLC.Val)
+    (pureShr : Bool := Bool.true) : IProp GF :=
   iprop(
     ⌜∃ x body, v_back = .lam x body⌝ ∗
-    ((rawShrTokBag shrIn ={E}=∗ rawShrTokBag shrOut) ∧
+    ((⌜pureShr = Bool.true⌝ -∗ rawShrTokBag shrIn ={E}=∗ rawShrTokBag shrOut) ∧
      (∀ (loanHVs : List HLLC.Val) (Ψ : HLLC.Iris.Post GF),
         ⌜loanHVs.length = loansIn.length⌝ -∗
         HLLC.Iris.wpM E prog_hllc ((HLLC.Expr.val v_back).app (HLLC.Expr.val (mkTupleVal loanHVs))) Ψ -∗
@@ -6149,7 +6150,7 @@ def funSpecPost {hlc : HasLC} (E : CoPset) {GF : BundledGFunctors} [LLBC.Iris.LL
         ConcreteAbsInterpG E prog_hllc
           (llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
           ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
-          (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2))
+          (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)))
   | .eff .panic => iprop(|={E}=> i.Ψ_hllc .panic)
   | _ => iprop(False)
 
@@ -10646,8 +10647,10 @@ private theorem concreteAbsInterpG_to_ownAbsEntry {hlc : HasLC} {GF : BundledGFu
     (hf_dom : ∀ ℓ, (shrFold (inShrs.filter fun x => x.1 == r) ℓ).isSome = A.containsBorrowShrRes ℓ)
     (hS_in : ∀ e ∈ shrs, S' e.ℓ_out = some (e.u_pl, e.hv))
     (hS_out : ∀ x ∈ inShrs, ∃ hv_s, S' x.2.1 = some (x.2.2.2, hv_s))
-    (hnn : ∀ w ∈ A.vals, valNoNestedLoanShr w = Bool.true) :
-    ConcreteAbsInterpG (GF := GF) E prog_hllc loansIn borrowsOut shrIn shrOut v_back ⊢
+    (hnn : ∀ w ∈ A.vals, valNoNestedLoanShr w = Bool.true)
+    {calleePureShr : Bool}
+    (hpure : HLLC.Iris.pureShrM GF = Bool.true → calleePureShr = Bool.true) :
+    ConcreteAbsInterpG (GF := GF) E prog_hllc loansIn borrowsOut shrIn shrOut v_back calleePureShr ⊢
       OwnAbsEntry E prog_hllc L' S' ρ_abs
         (shrFold ((shrs.filter fun e => e.ρ == r).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)))
         (shrFold (inShrs.filter fun x => x.1 == r)) A := by
@@ -10667,7 +10670,7 @@ private theorem concreteAbsInterpG_to_ownAbsEntry {hlc : HasLC} {GF : BundledGFu
   let ls_out := dedupLoans (inShrs.map fun x => x.2.1)
   isplit
   · icases BI.and_elim_l $$ Hconc_both with Hrel
-    iintro %ls_in ⟨%hnd_in, %hcov_in⟩ Hshr _
+    iintro %hp %ls_in ⟨%hnd_in, %hcov_in⟩ Hshr _
     ihave Hshr_rel := (shrTokBag_relist (GF := GF) (L := L') (S := S') hnd_in (dedupLoans_nodup _) hcov_in hcov_req).1 $$ Hshr
     ihave Hraw_in := (shrTokBag_shrFold_iff_rawShrTokBag (GF := GF) (L := L') (S := S')
       (dedupLoans_nodup _) _ (fun x hx => by
@@ -10679,7 +10682,7 @@ private theorem concreteAbsInterpG_to_ownAbsEntry {hlc : HasLC} {GF : BundledGFu
         fun e : RetShrLeaf => (e.ρ, e.ℓ_out, e.q, e.u_pl)) = fun e => (L' e.ℓ_out, e.q.toShrFrac, e.u_pl) from rfl,
       hshr_in]
     iintro Hraw_in
-    imod Hrel $$ Hraw_in with Hraw_out
+    imod Hrel $$ %(hpure hp) Hraw_in with Hraw_out
     irevert Hraw_out; rw [← hshr_out]; iintro Hraw_out
     ihave Hshr_out := (shrTokBag_shrFold_iff_rawShrTokBag (GF := GF) (L := L') (S := S')
       (dedupLoans_nodup _) (inShrs.filter fun x => x.1 == r) (fun x hx => by
@@ -10836,7 +10839,9 @@ private theorem concreteAbsInterpG_list_to_ownAbsList {hlc : HasLC} {GF : Bundle
     {A_in A_out : RegionVar → List Val}
     {shrs : List RetShrLeaf} {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
     (hS_in : ∀ e ∈ shrs, S' e.ℓ_out = some (e.u_pl, e.hv))
-    (hS_out : ∀ x ∈ inShrs, ∃ hv_s, S' x.2.1 = some (x.2.2.2, hv_s)) :
+    (hS_out : ∀ x ∈ inShrs, ∃ hv_s, S' x.2.1 = some (x.2.2.2, hv_s))
+    {calleePureShr : Bool}
+    (hpure : HLLC.Iris.pureShrM GF = Bool.true → calleePureShr = Bool.true) :
     ∀ {absIds : List AbsId} {regions : List RegionVar} {v_backs : List HLLC.Val},
       absIds.length = regions.length → v_backs.length = regions.length →
       (∀ p ∈ absIds.zip regions, fracsReq' p.1 =
@@ -10859,12 +10864,12 @@ private theorem concreteAbsInterpG_list_to_ownAbsList {hlc : HasLC} {GF : Bundle
         regions.foldr (fun r acc => FracMap.add (shrFold (inShrs.filter fun x => x.1 == r)) acc) FracMap.empty ∧
       (([∗list] p ∈ regions.zip v_backs,
         ConcreteAbsInterpG (GF := GF) E prog_hllc (loansInFn p.1) (borrowsOutFn p.1)
-          (shrInFn p.1) (shrOutFn p.1) p.2) ⊢
+          (shrInFn p.1) (shrOutFn p.1) p.2 calleePureShr) ⊢
         OwnAbsList E prog_hllc L' S' ρ_abs fracsReq' fracsOut' As)
   | [], [], [], _, _, _, _, _ => ⟨rfl, .rfl⟩
   | id :: ids, r :: rs, vb :: vbs, hla, hlv, hreq, hout, hspec => by
     obtain ⟨hfold_tl, hown_tl⟩ := concreteAbsInterpG_list_to_ownAbsList
-      (GF := GF) (E := E) (prog_hllc := prog_hllc) hS_in hS_out
+      (GF := GF) (E := E) (prog_hllc := prog_hllc) hS_in hS_out hpure
       (Nat.succ.inj hla) (Nat.succ.inj hlv)
       (fun p hp => hreq p (.tail _ hp)) (fun p hp => hout p (.tail _ hp))
       (fun q hq => hspec q (.tail _ hq))
@@ -10879,7 +10884,7 @@ private theorem concreteAbsInterpG_list_to_ownAbsList {hlc : HasLC} {GF : Bundle
     iintro ⟨Hhd, Htl⟩
     isplitl [Hhd]
     · dsimp only; rw [hreq0, hout0]
-      iapply (concreteAbsInterpG_to_ownAbsEntry hρ hm hb hsi hso hqd hfd hS_in hS_out hnn) $$ Hhd
+      iapply (concreteAbsInterpG_to_ownAbsEntry hρ hm hb hsi hso hqd hfd hS_in hS_out hnn hpure) $$ Hhd
     · iapply hown_tl $$ Htl
   | [], _ :: _, _, h, _, _, _, _ | _ :: _, [], _, h, _, _, _, _ => by simp at h
   | _, _ :: _, [], _, h, _, _, _ | _, [], _ :: _, _, h, _, _, _ => by simp at h
@@ -11544,7 +11549,7 @@ private theorem callSymbolic_effBackHVs_eq {Ω_n : LLBCSharp.State} {fd : FunDec
   cases hm : fd.hasMutSignature
   · simp only [Bool.false_eq_true, ↓reduceIte]
     have hm_params : fd.params.any (fun p => p.2.hasMutBorrows) = Bool.false := by
-      simp only [FunDecl.hasMutSignature, Bool.or_eq_false_iff] at hm; exact hm.1
+      simp only [FunDecl.hasMutSignature, Bool.or_eq_false_iff] at hm; exact hm.1.2
     have hnil := callSymbolic_borrowMutTys_eq_nil_of_hasMut_false hinst hm_params
     obtain ⟨absIds, _, _, hlen_a, _, _, _, _, _, _, rfl⟩ := InstSig.abs_spec hinst
     have h1 : ∀ l : List RegionAbs, (∀ A ∈ l, A.borrowMutTys = []) →
@@ -11663,7 +11668,8 @@ private theorem callSymbolic_push_abs_and_synth {hlc : HasLC} {E : CoPset}
         ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
     (hin_mem : ∀ x ∈ inShrs, x.1 ∈ fd.regions ∧ Ω_n.containsLoanShr x.2.1 ∧
       ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s))
-    (hlen_b : backHVs.length = (if fd.hasMutSignature then fd.regions.length else 0)) :
+    (hlen_b : backHVs.length = (if fd.hasMutSignature then fd.regions.length else 0))
+    (hpure : HLLC.Iris.pureShrM GF = Bool.true → (!fd.emitBack) = Bool.true) :
     let hasMut := fd.hasMutSignature
     let effBackHVs := if hasMut then backHVs else As.map fun A =>
       .lam (tmpVar 0) (.val (defaultValOfHLLCTy (mkTupleTy A.borrowMutTys)))
@@ -11675,7 +11681,7 @@ private theorem callSymbolic_push_abs_and_synth {hlc : HasLC} {E : CoPset}
       ([∗list] p ∈ fd.regions.zip (if hasMut then backHVs else fd.regions.map fun _ => unitBackHV),
         ConcreteAbsInterpG E prog_hllc (llbcLoansAt p.1 fd.retTy v_ret_llbc)
           ((fd.params.zip arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
-          (shrTokAt p.1 shrRets) (shrTokAt p.1 (inShrs.map fun x => (x.1, L x.2.1, x.2.2))) p.2) -∗
+          (shrTokAt p.1 shrRets) (shrTokAt p.1 (inShrs.map fun x => (x.1, L x.2.1, x.2.2))) p.2 (!fd.emitBack)) -∗
       ∃ (L' : Loan → LLBC.Loan) (S' : ShrCtx) (fracsReq' fracsOut' : AbsId → FracMap)
         (f_pool_abs f_half : FracMap) (ls_pool' : List Loan) (shrs : List RetShrLeaf),
         ⌜(ρ_abs.lookup? (progVar dest.rootVar) = ρ₀.lookup? (progVar dest.rootVar)) ∧
@@ -11767,7 +11773,7 @@ private theorem callSymbolic_push_abs_and_synth {hlc : HasLC} {E : CoPset}
     (shrInFn := fun r => shrTokAt r shrRets)
     (shrOutFn := fun r => shrTokAt r (inShrs.map fun x => (x.1, L x.2.1, x.2.2)))
     (A_in := A_in) (A_out := A_out) hS_e
-    (fun x hx => by rw [(hLS_in x hx).2]; exact (hin_mem x hx).2.2)
+    (fun x hx => by rw [(hLS_in x hx).2]; exact (hin_mem x hx).2.2) hpure
     hlen_a hlen_eff
     (fun p hp => overrideAbsFrac_mem hreq_nd (List.mem_map_of_mem hp))
     (fun p hp => overrideAbsFrac_mem hout_nd (List.mem_map_of_mem hp))
@@ -11891,7 +11897,8 @@ private theorem callSymbolic_post_assign {hlc : HasLC} {st : Iris.Stuckness} {E 
     (hp_pre : ρ_pre = if v_p.isBot = Bool.true then ρ₀ else ρ₀.set (anonVar u) hv_p)
     (hpeek_lu : v_p.isBot = Bool.false → ∃ hv_r, ρ₀.lookup? (progVar dest.rootVar) = some hv_r ∧
       hllcValLookup? hv_r (holeToValHole h) = some hv_p)
-    (hno_tmp_k : ∀ idx, k.hasVar (tmpVar idx) = Bool.false) :
+    (hno_tmp_k : ∀ idx, k.hasVar (tmpVar idx) = Bool.false)
+    (hpure : HLLC.Iris.pureShrM GF = Bool.true → (!fd.emitBack) = Bool.true) :
     let hasMut := fd.hasMutSignature
     let backVars := if hasMut then As.map (fun A => backVar A.absId) else []
     let k_backs := if hasMut then k else As.foldr (fun A acc =>
@@ -11909,7 +11916,7 @@ private theorem callSymbolic_post_assign {hlc : HasLC} {st : Iris.Stuckness} {E 
       ([∗list] p ∈ fd.regions.zip (if hasMut then backHVs else fd.regions.map fun _ => unitBackHV),
         ConcreteAbsInterpG E prog_hllc (llbcLoansAt p.1 fd.retTy v_ret_llbc)
           ((fd.params.zip arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
-          (shrTokAt p.1 shrRets) (shrTokAt p.1 (inShrs.map fun x => (x.1, L x.2.1, x.2.2))) p.2) -∗
+          (shrTokAt p.1 shrRets) (shrTokAt p.1 (inShrs.map fun x => (x.1, L x.2.1, x.2.2))) p.2 (!fd.emitBack)) -∗
       WP ((LLBC.Iris.toRuntimePlace env (ofSymbolicPlace dest)).store (.val (.val vs_ret))) @ st ; E
         {{ w, |={E}=> BranchPost E prog_hllc bMap qTargets L_ext S_ext [(.unit, Ω'.set (.unnamed u) v_p)] [k] Ψ w }} := by
   intro hasMut backVars k_backs k_upd Ψ_hllc
@@ -11950,7 +11957,7 @@ private theorem callSymbolic_post_assign {hlc : HasLC} {st : Iris.Stuckness} {E 
     (setList ρ_n ((As.map fun A => backVar A.absId).zip effBackHVs))
   iintro Hint #Hvc_ret Hanon_ret Hraw Hfupd_tup Habs_conc
   icases (callSymbolic_push_abs_and_synth (dest := dest) hrho₀ hargs hchg_n hρ_ne_n hinst hnodupR
-    hret_regs habs hL_ext_dom0 hty_ret hsm_ret hfa_pi hin_bshr hin_mem hlen_b) $$
+    hret_regs habs hL_ext_dom0 hty_ret hsm_ret hfa_pi hin_bshr hin_mem hlen_b hpure) $$
     Hint Hraw Habs_conc with ⟨%L', %S', %fracsReq', %fracsOut', %f_pool_abs, %f_half, %ls_pool', %shrs,
       ⟨%hρ_abs_dest, %hρ_abs_nf, %hv_exp_sym, %hAs_ls_inv, %hfsl_inv, %he_sym⟩, Hv_out, Hint_abs⟩
   have hAs_sym_exp : ∀ A ∈ As, ∀ w ∈ A.vals, ∀ σ, w.containsSym σ = Bool.true →
@@ -12052,7 +12059,8 @@ private theorem case_callSymbolic {hlc : HasLC} {st : Iris.Stuckness} {E : CoPse
     (hlook : Ω_abs.lookup h = some v_p) (hoverwrite : v_p.canOverwriteInAssign = Bool.true)
     (hupd : Ω_abs.update h v_out = some Ω') (hfresh : Ω' (.unnamed u) = none)
     (hsize_p : v_p.sizeof = dest.ty.sizeof) (hsize_v : v_out.sizeof = dest.ty.sizeof)
-    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) :
+    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hpure : HLLC.Iris.pureShrM GF = Bool.true → (!fd.emitBack) = Bool.true) :
     ⊢ StmtGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext Ω₀
         (.call dest fnName args) [(.unit, Ω'.set (.unnamed u) v_p)] [k]
         (applyCallSymbolicHLLC Ω₀ dest fnName args fd As v_out v_p u k) := by
@@ -12179,7 +12187,7 @@ private theorem case_callSymbolic {hlc : HasLC} {st : Iris.Stuckness} {E : CoPse
       · iapply (callSymbolic_post_assign hsub henv hwf₀ hrho₀.no_tmp hargs hstep_n habs_n_eq hchg_n
           hρ_ne_n hinst (hregions fnName fd hfd) hret_regs habs hres hlook hoverwrite hupd hfresh
           hsize_p hsize_v hL_ext_dom0 hty_ret hsm_ret hfa_pi hin_bshr hin_mem hlen_b hp_pre
-          (fun hnb => (hpeek' hnb).1) hno_tmp_k) $$
+          (fun hnb => (hpeek' hnb).1) hno_tmp_k hpure) $$
           Hown_n Hvc_ret Hanon_ret Hraw_ret Hfupd_tup Habs_conc
   · imod Hfalse; icases Hfalse with %hf; exact False.elim hf
 
@@ -12189,35 +12197,54 @@ section StmtSoundScaffold
 
 local macro "solve_sym_rec_cases" hsub:term "," hregions:term "," henv:term : tactic =>
   `(tactic| (
-    · exact fun hr he ih => case_reorg $hsub hr he ih
-    · exact fun Ω k => case_skip Ω k
-    · exact fun _ hc ih₀ ihc => case_seq hc ih₀ ihc
-    · exact fun hcond _ _ ih => by istart; iapply (case_ifTrue $hsub $henv hcond); exact ih
-    · exact fun hcond _ _ ih => by istart; iapply (case_ifFalse $hsub $henv hcond); exact ih
-    · exact fun hcond hsym he₀ _ _ ih₀ ih₁ => by istart; iapply (case_ifSymbolic $hsub $henv hcond hsym he₀); exact ih₀; exact ih₁
-    · exact fun hr hb _ ih => by istart; iapply (case_matchSum $hsub $henv hr hb); exact ih
-    · exact fun hr hsym hf₀ hf₁ he₀ _ ih₀ ih₁ => by istart; iapply (case_matchSymbolic $hsub $henv hr hsym hf₀ hf₁ he₀); exact ih₀; exact ih₁
-    · exact fun hr hc => case_output $hsub $henv hr hc
-    · exact fun hrv hres hl how hu hfr hsp hsv _ _ _ _ => case_assign $hsub $henv hrv hres hl how hu hfr hsp hsv
-    · exact fun Ω k => case_ret Ω k
-    · exact fun Ω k => case_panic Ω k
-    · exact fun Ω i k => case_brk Ω i k
-    · exact fun Ω i k => case_cont Ω i k
-    · exact fun _ hc ihb ihc => case_loop hc ihb ihc
-    · exact fun hfd ha hi habs hr hl how hu hfr hsp hsv _ hrr _ _ _ => case_callSymbolic $hsub $hregions $henv hfd ha hi habs hr hl how hu hfr hsp hsv hrr
-    · exact fun _ hl₀ hl hj _ ih => case_join $hsub hl₀ hl hj ih
-    · exact fun hinit hb hlb hinv _ hc ihb ihc => case_loopFixpoint $hsub hinit hb hlb hinv hc ihb ihc
-    · exact fun _ hl₀ hl hr _ ih => case_postReorg $hsub hl₀ hl hr ih
-    · exact fun s₁ => case_cont_nil s₁
-    · exact fun h1 _ ih1 ihr => case_cont_consUnit h1 ih1 ihr
-    · exact fun hne _ ihr => case_cont_consNonUnit hne ihr
-    · exact fun s => case_loopCont_nil s
-    · exact fun _ ihr => case_loopCont_cons_single ihr (fun _ _ => ⟨rfl, fun h => by cases h⟩)
-    · exact fun _ ihr => case_loopCont_cons_single ihr (fun _ _ => ⟨rfl, fun h => by cases h⟩)
-    · exact fun hloop _ ihl ihr => case_loopCont_consContinueInner hloop ihl ihr
-    · exact fun _ ihr => case_loopCont_cons_single ihr (fun _ _ => ⟨rfl, fun h => by cases h⟩)
-    · exact fun _ ihr => case_loopCont_cons_single ihr (fun _ hnp => False.elim (hnp rfl))
-    · exact fun _ ihr => case_loopCont_cons_single ihr (fun _ _ => ⟨rfl, fun h => by cases h⟩)
+    · exact fun hr he ih hs => case_reorg $hsub hr he (ih hs)
+    · exact fun Ω k _ => case_skip Ω k
+    · exact fun _ hc ih₀ ihc hs => case_seq hc
+        (ih₀ fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.1)
+        (ihc fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.2)
+    · exact fun hcond _ _ ih hs => by
+        istart; iapply (case_ifTrue $hsub $henv hcond)
+        exact ih fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.1
+    · exact fun hcond _ _ ih hs => by
+        istart; iapply (case_ifFalse $hsub $henv hcond)
+        exact ih fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.2
+    · exact fun hcond hsym he₀ _ _ ih₀ ih₁ hs => by
+        istart; iapply (case_ifSymbolic $hsub $henv hcond hsym he₀)
+        · exact ih₀ fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.1
+        · exact ih₁ fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.2
+    · exact fun hr hb _ ih hs => by
+        istart; iapply (case_matchSum $hsub $henv hr hb)
+        exact ih fun hp => by
+          rcases hb with ⟨_, _, _, hs_eq⟩ | ⟨_, _, _, hs_eq⟩
+          · rw [hs_eq]; exact (Bool.and_eq_true _ _).mp (hs hp) |>.1
+          · rw [hs_eq]; exact (Bool.and_eq_true _ _).mp (hs hp) |>.2
+    · exact fun hr hsym hf₀ hf₁ he₀ _ ih₀ ih₁ hs => by
+        istart; iapply (case_matchSymbolic $hsub $henv hr hsym hf₀ hf₁ he₀)
+        · exact ih₀ fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.1
+        · exact ih₁ fun hp => (Bool.and_eq_true _ _).mp (hs hp) |>.2
+    · exact fun hr hc _ => case_output $hsub $henv hr hc
+    · exact fun hrv hres hl how hu hfr hsp hsv _ _ _ _ _ => case_assign $hsub $henv hrv hres hl how hu hfr hsp hsv
+    · exact fun Ω k _ => case_ret Ω k
+    · exact fun Ω k _ => case_panic Ω k
+    · exact fun Ω i k _ => case_brk Ω i k
+    · exact fun Ω i k _ => case_cont Ω i k
+    · exact fun _ hc ihb ihc hs => case_loop hc (ihb hs) (ihc hs)
+    · exact fun hfd ha hi habs hr hl how hu hfr hsp hsv _ hrr _ _ _ hs =>
+        case_callSymbolic $hsub $hregions $henv hfd ha hi habs hr hl how hu hfr hsp hsv hrr
+          (fun hp => by have h := hs hp; simpa [Stmt.noEmitBackCalls, hfd] using h)
+    · exact fun _ hl₀ hl hj _ ih hs => case_join $hsub hl₀ hl hj (ih hs)
+    · exact fun hinit hb hlb hinv _ hc ihb ihc hs => case_loopFixpoint $hsub hinit hb hlb hinv hc (ihb hs) (ihc hs)
+    · exact fun _ hl₀ hl hr _ ih hs => case_postReorg $hsub hl₀ hl hr (ih hs)
+    · exact fun s₁ _ => case_cont_nil s₁
+    · exact fun h1 _ ih1 ihr hs => case_cont_consUnit h1 (ih1 hs) (ihr hs)
+    · exact fun hne _ ihr hs => case_cont_consNonUnit hne (ihr hs)
+    · exact fun s _ => case_loopCont_nil s
+    · exact fun _ ihr hs => case_loopCont_cons_single (ihr hs) (fun _ _ => ⟨rfl, fun h => by cases h⟩)
+    · exact fun _ ihr hs => case_loopCont_cons_single (ihr hs) (fun _ _ => ⟨rfl, fun h => by cases h⟩)
+    · exact fun hloop _ ihl ihr hs => case_loopCont_consContinueInner hloop (ihl hs) (ihr hs)
+    · exact fun _ ihr hs => case_loopCont_cons_single (ihr hs) (fun _ _ => ⟨rfl, fun h => by cases h⟩)
+    · exact fun _ ihr hs => case_loopCont_cons_single (ihr hs) (fun _ hnp => False.elim (hnp rfl))
+    · exact fun _ ihr hs => case_loopCont_cons_single (ihr hs) (fun _ _ => ⟨rfl, fun h => by cases h⟩)
   ))
 
 theorem stmt_sound_mutual {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset} {GF : BundledGFunctors}
@@ -12228,30 +12255,42 @@ theorem stmt_sound_mutual {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset} {GF :
     (hregions : ∀ fn fd, prog.findFun? fn = some fd → fd.regions.Nodup)
     (henv : EnvMatchesBMap bMap env) :
     (∀ {Ω s S K e}, SymEvalStmtHLLC prog prog_hllc Ω s S K e →
+      (HLLC.Iris.pureShrM GF = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ StmtGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext Ω s S K e) ∧
     (∀ {S₀ s₁ S K K₀}, SymEvalContHLLC prog prog_hllc S₀ s₁ S K K₀ →
+      (HLLC.Iris.pureShrM GF = Bool.true → s₁.noEmitBackCalls prog = Bool.true) →
       ⊢ ContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S₀ s₁ S K K₀) ∧
     (∀ {S_body s S K K_exit}, SymEvalLoopContHLLC prog prog_hllc S_body s S K K_exit →
+      (HLLC.Iris.pureShrM GF = Bool.true → s.noEmitBackCalls prog = Bool.true) →
       ⊢ LoopContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S_body s S K K_exit) := by
   refine ⟨fun h => ?_, fun h => ?_, fun h => ?_⟩
   · refine @SymEvalStmtHLLC.rec prog prog_hllc
-      (fun Ω s S K e _ => ⊢ StmtGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext Ω s S K e)
-      (fun S₀ s₁ S K K₀ _ => ⊢ ContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S₀ s₁ S K K₀)
-      (fun S_body s S K K_exit _ => ⊢ LoopContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S_body s S K K_exit)
+      (fun Ω s S K e _ => (HLLC.Iris.pureShrM GF = Bool.true → s.noEmitBackCalls prog = Bool.true) →
+        ⊢ StmtGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext Ω s S K e)
+      (fun S₀ s₁ S K K₀ _ => (HLLC.Iris.pureShrM GF = Bool.true → s₁.noEmitBackCalls prog = Bool.true) →
+        ⊢ ContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S₀ s₁ S K K₀)
+      (fun S_body s S K K_exit _ => (HLLC.Iris.pureShrM GF = Bool.true → s.noEmitBackCalls prog = Bool.true) →
+        ⊢ LoopContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S_body s S K K_exit)
       ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
       ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ _ _ h
     solve_sym_rec_cases hsub, hregions, henv
   · refine @SymEvalContHLLC.rec prog prog_hllc
-      (fun Ω s S K e _ => ⊢ StmtGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext Ω s S K e)
-      (fun S₀ s₁ S K K₀ _ => ⊢ ContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S₀ s₁ S K K₀)
-      (fun S_body s S K K_exit _ => ⊢ LoopContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S_body s S K K_exit)
+      (fun Ω s S K e _ => (HLLC.Iris.pureShrM GF = Bool.true → s.noEmitBackCalls prog = Bool.true) →
+        ⊢ StmtGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext Ω s S K e)
+      (fun S₀ s₁ S K K₀ _ => (HLLC.Iris.pureShrM GF = Bool.true → s₁.noEmitBackCalls prog = Bool.true) →
+        ⊢ ContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S₀ s₁ S K K₀)
+      (fun S_body s S K K_exit _ => (HLLC.Iris.pureShrM GF = Bool.true → s.noEmitBackCalls prog = Bool.true) →
+        ⊢ LoopContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S_body s S K K_exit)
       ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
       ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ _ _ h
     solve_sym_rec_cases hsub, hregions, henv
   · refine @SymEvalLoopContHLLC.rec prog prog_hllc
-      (fun Ω s S K e _ => ⊢ StmtGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext Ω s S K e)
-      (fun S₀ s₁ S K K₀ _ => ⊢ ContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S₀ s₁ S K K₀)
-      (fun S_body s S K K_exit _ => ⊢ LoopContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S_body s S K K_exit)
+      (fun Ω s S K e _ => (HLLC.Iris.pureShrM GF = Bool.true → s.noEmitBackCalls prog = Bool.true) →
+        ⊢ StmtGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext Ω s S K e)
+      (fun S₀ s₁ S K K₀ _ => (HLLC.Iris.pureShrM GF = Bool.true → s₁.noEmitBackCalls prog = Bool.true) →
+        ⊢ ContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S₀ s₁ S K K₀)
+      (fun S_body s S K K_exit _ => (HLLC.Iris.pureShrM GF = Bool.true → s.noEmitBackCalls prog = Bool.true) →
+        ⊢ LoopContGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext S_body s S K K_exit)
       ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_
       ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ _ _ _ _ _ h
     solve_sym_rec_cases hsub, hregions, henv
@@ -12264,9 +12303,10 @@ theorem stmt_sound {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset} {GF : Bundle
     (hregions : ∀ fn fd, prog.findFun? fn = some fd → fd.regions.Nodup)
     (henv : EnvMatchesBMap bMap env) {Ω : LLBCSharp.State} {s : Stmt}
     {S : List (Outcome × LLBCSharp.State)} {K : List HLLC.Expr} {e : HLLC.Expr}
-    (h : SymEvalStmtHLLC prog prog_hllc Ω s S K e) :
+    (h : SymEvalStmtHLLC prog prog_hllc Ω s S K e)
+    (hs : HLLC.Iris.pureShrM GF = Bool.true → s.noEmitBackCalls prog = Bool.true) :
     ⊢ StmtGoal (st := st) (E := E) (GF := GF) prog prog_hllc env bMap qTargets L_ext S_ext Ω s S K e :=
-  (stmt_sound_mutual hsub hregions henv).1 h
+  (stmt_sound_mutual hsub hregions henv).1 h hs
 
 end StmtSoundScaffold
 

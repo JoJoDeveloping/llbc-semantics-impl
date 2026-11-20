@@ -1335,7 +1335,8 @@ def synthesizeFunDeclHLLC? (prog : Prog) (fd : FunDecl) (fuel : Nat := 200) : Op
   match fd.initStateAuto? with
   | some (paramVals, Ω₀) =>
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
-       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) then
+       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
+       (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
       match evalStmtAutoHLLC? fd.regions fuel prog Ω₀ fd.body fd.retVar with
       | some (S, F) =>
         match finalContsHLLC? fd Ω₀ S with
@@ -1361,7 +1362,7 @@ theorem borrowChecksHLLC_of_synthesizeFunDeclHLLC? {prog : Prog} {prog_hllc : HL
   rename_i paramVals Ω₀ hinit
   split at h <;> try contradiction
   rename_i hregs
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hregs
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hregs
   split at h <;> try contradiction
   rename_i S F heval
   split at h <;> try contradiction
@@ -1373,7 +1374,8 @@ theorem borrowChecksHLLC_of_synthesizeFunDeclHLLC? {prog : Prog} {prog_hllc : HL
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAuto? hinit,
     symEvalStmtHLLC_of_evalStmtAutoHLLC? heval hF,
-    hlen, hregs.1, hregs.2, rfl, rfl, rfl, rfl, hbranches⟩
+    hlen, hregs.1.1, hregs.1.2, rfl, rfl, rfl, rfl, hbranches,
+    fun hs => hregs.2.elim (fun h1 => by simp [hs] at h1) id⟩
 
 /-- Translate a single function declaration (the `_prog_hllc` argument is only a placeholder for
 the program environment of the `BorrowChecksHLLC` judgment; the translation does not depend on it). -/

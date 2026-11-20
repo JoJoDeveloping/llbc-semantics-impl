@@ -450,7 +450,7 @@ theorem linkedProg_progWellTyped (lp : LinkedProg) (safeHLLCRaw : HLLC.Prog)
 def ExternFnBodySound {hlc : HasLC} (st : Stuckness) (E : CoPset) {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] (lp : LinkedProg) (prog_hllc_raw : HLLC.Prog)
     (MSpecs : HLLC.Iris.MagicSpecs GF) (ef : ExternFun) : Prop :=
-  letI : HLLC.Iris.HasMagicSpecs GF := ⟨MSpecs⟩
+  letI : HLLC.Iris.HasMagicSpecs GF := { mspecs := MSpecs }
   ∀ (i : LLBCSharp.IrisWP.FunSpecIdx (hlc := hlc) (GF := GF) lp.toSymbolicProg prog_hllc_raw),
     i.fnName = ef.sig.name →
     i.fd = ef.sig.toSymbolicStub →
@@ -512,7 +512,7 @@ private theorem wpWith_call_magicDecl {hlc : HasLC} {GF : BundledGFunctors} [_ro
     (hnd : (sig.params.map Prod.fst).Nodup)
     (hlen : sig.params.length = vs.length) :
     HLLC.Iris.wpWith MSpecs E prog_hllc (.call sig.name (vs.map HLLC.Expr.val)) Φ =
-      MSpecs.run magicOp E vs Φ := by
+      MSpecs.run magicOp (LLBCSharp.eraseReturnTy sig.toSymbolicStub) E vs Φ := by
   have hparams_len : (sig.toHLLCMagicDecl magicOp).params.length = vs.length := by
     simpa [LLBC.FunSig.toHLLCMagicDecl] using hlen
   have hval_exprs : vs.map HLLC.Expr.val = HLLC.Iris.EctxItem.valExprs vs := rfl
@@ -552,7 +552,9 @@ private theorem wpWith_call_magicDecl {hlc : HasLC} {GF : BundledGFunctors} [_ro
 
 /-- Ergonomic constructor for `ExternFnBodySound`: automatically unfolds the `HLLC` `.call`
     in `funSpecPre E i` one step through `ef.sig.toHLLCMagicDecl ef.magicOp` so the `PL`
-    implementation proof receives `MSpecs.run ef.magicOp E i.arg_hvs i.Ψ_hllc` directly. -/
+    implementation proof receives
+    `MSpecs.run ef.magicOp (LLBCSharp.eraseReturnTy ef.sig.toSymbolicStub) E i.arg_hvs i.Ψ_hllc`
+    directly. -/
 theorem externFnBodySound_of_magic {hlc : HasLC} {st : Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     {lp : LinkedProg} {prog_hllc_raw : HLLC.Prog} {MSpecs : HLLC.Iris.MagicSpecs GF}
@@ -574,11 +576,11 @@ theorem externFnBodySound_of_magic {hlc : HasLC} {st : Stuckness} {E : CoPset}
         ⊢@{IProp GF}
           LLBC.Iris.LLBCInv -∗
           LLBC.Iris.ownPLProg lp.toPLProg -∗
-          □ @LLBCSharp.IrisWP.ProgFnSpecs hlc st E GF _ ⟨MSpecs⟩ lp.toSymbolicProg prog_hllc_raw -∗
+          □ @LLBCSharp.IrisWP.ProgFnSpecs hlc st E GF _ { mspecs := MSpecs } lp.toSymbolicProg prog_hllc_raw -∗
           ([∗list] p ∈ i.arg_pls.zip (i.arg_llbcs.zip u_anons),
             LLBC.Iris.HasValConcretizes p.2.1 p.1 ∗ (p.2.2 ↦anon p.2.1)) -∗
           LLBCSharp.IrisWP.rawShrTokBag (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) -∗
-          MSpecs.run ef.magicOp E i.arg_hvs i.Ψ_hllc -∗
+          MSpecs.run ef.magicOp (LLBCSharp.eraseReturnTy ef.sig.toSymbolicStub) E i.arg_hvs i.Ψ_hllc -∗
           ∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
             ⌜paramBlocks.length = i.arg_pls.length ∧
               localBlocks'.length = ef.plDecl.locals.length ∧
@@ -593,9 +595,9 @@ theorem externFnBodySound_of_magic {hlc : HasLC} {st : Stuckness} {E : CoPset}
               localBlocks'.zip (ef.plDecl.locals.map (fun p => List.replicate p.2 .bot))) -∗
             WP (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock ef.plDecl.retSz
                 (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body)) @ st ; E
-              {{ @LLBCSharp.IrisWP.funSpecPost hlc E GF _ ⟨MSpecs⟩ lp.toSymbolicProg prog_hllc_raw i }}) :
+              {{ @LLBCSharp.IrisWP.funSpecPost hlc E GF _ { mspecs := MSpecs } lp.toSymbolicProg prog_hllc_raw i }}) :
     ExternFnBodySound st E lp prog_hllc_raw MSpecs ef := by
-  letI : HLLC.Iris.HasMagicSpecs GF := ⟨MSpecs⟩
+  letI : HLLC.Iris.HasMagicSpecs GF := { mspecs := MSpecs }
   intro i hi_fn hi_fd
   iintro #Hinv #Hprog #Hall Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
     %hframe Hret_sz Hret_sl Hblocks
@@ -637,11 +639,11 @@ theorem externFnBodySound_of_hllcBody {hlc : HasLC} {st : Stuckness} {E : CoPset
         ⊢@{IProp GF}
           LLBC.Iris.LLBCInv -∗
           LLBC.Iris.ownPLProg lp.toPLProg -∗
-          □ @LLBCSharp.IrisWP.ProgFnSpecs hlc st E GF _ ⟨MSpecs⟩ lp.toSymbolicProg prog_hllc_raw -∗
+          □ @LLBCSharp.IrisWP.ProgFnSpecs hlc st E GF _ { mspecs := MSpecs } lp.toSymbolicProg prog_hllc_raw -∗
           ([∗list] p ∈ i.arg_pls.zip (i.arg_llbcs.zip u_anons),
             LLBC.Iris.HasValConcretizes p.2.1 p.1 ∗ (p.2.2 ↦anon p.2.1)) -∗
           LLBCSharp.IrisWP.rawShrTokBag (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) -∗
-          @HLLC.Iris.wpM hlc GF _ ⟨MSpecs⟩ E prog_hllc_raw
+          @HLLC.Iris.wpM hlc GF _ { mspecs := MSpecs } E prog_hllc_raw
             (body.substMany ((ef.sig.toHLLCDecl body).params.map Prod.fst |>.zip i.arg_hvs))
             i.Ψ_hllc -∗
           ∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
@@ -658,9 +660,9 @@ theorem externFnBodySound_of_hllcBody {hlc : HasLC} {st : Stuckness} {E : CoPset
               localBlocks'.zip (ef.plDecl.locals.map (fun p => List.replicate p.2 .bot))) -∗
             WP (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock ef.plDecl.retSz
                 (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body)) @ st ; E
-              {{ @LLBCSharp.IrisWP.funSpecPost hlc E GF _ ⟨MSpecs⟩ lp.toSymbolicProg prog_hllc_raw i }}) :
+              {{ @LLBCSharp.IrisWP.funSpecPost hlc E GF _ { mspecs := MSpecs } lp.toSymbolicProg prog_hllc_raw i }}) :
     ExternFnBodySound st E lp prog_hllc_raw MSpecs ef := by
-  letI : HLLC.Iris.HasMagicSpecs GF := ⟨MSpecs⟩
+  letI : HLLC.Iris.HasMagicSpecs GF := { mspecs := MSpecs }
   intro i hi_fn hi_fd
   iintro #Hinv #Hprog #Hall Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
     %hframe Hret_sz Hret_sl Hblocks
@@ -700,8 +702,8 @@ theorem linkedProg_fnSpecs_sound {hlc : HasLC} {st : Stuckness} {E : CoPset}
     ⊢@{IProp GF}
       LLBC.Iris.LLBCInv -∗
       LLBC.Iris.ownPLProg lp.toPLProg -∗
-      □ @LLBCSharp.IrisWP.ProgFnSpecs hlc st E GF _ ⟨MSpecs⟩ lp.toSymbolicProg (lp.toHLLCProgRaw safeHLLCRaw) := by
-  letI : HLLC.Iris.HasMagicSpecs GF := ⟨MSpecs⟩
+      □ @LLBCSharp.IrisWP.ProgFnSpecs hlc st E GF _ { mspecs := MSpecs } lp.toSymbolicProg (lp.toHLLCProgRaw safeHLLCRaw) := by
+  letI : HLLC.Iris.HasMagicSpecs GF := { mspecs := MSpecs }
   have hnd_all := hnodup
   rw [allSigs_map_name] at hnd_all
   have hregions : ∀ fn fd_s, lp.toSymbolicProg.findFun? fn = some fd_s → fd_s.regions.Nodup := by
@@ -997,9 +999,9 @@ theorem linkedProg_hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Stuckness} {E : CoPs
         (∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val) (backHVs : List HLLC.Val) (r₂ : HLLC.Iris.RtVal),
           ⌜w = .val vs_ret ∧ vs_ret.length = sig.retTy.sizeof ∧
             LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy sig.retTy) v_ret_llbc hv_ret ∧
-            HLLC.SimRtValStar (.val (if (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows && !sig.regions.isEmpty then hv_ret.pair (LLBCSharp.mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂⌝ ∗
+            HLLC.SimRtValStar (.val (if (sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows) && !sig.regions.isEmpty then hv_ret.pair (LLBCSharp.mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂⌝ ∗
           LLBC.Iris.HasValConcretizes v_ret_llbc vs_ret) }} := by
-  letI : HLLC.Iris.HasMagicSpecs GF := ⟨MSpecs⟩
+  letI : HLLC.Iris.HasMagicSpecs GF := { mspecs := MSpecs }
   have hret_sz : (LLBCSharp.toSymbolicTy sig.retTy).sizeof = sig.retTy.sizeof := by
     have := LLBCSharp.IrisWP.sizeof_toLLBCTy (LLBCSharp.toSymbolicTy sig.retTy)
     rw [toLLBCTy_toSymbolicTy_eq sig.retTy] at this
@@ -1009,9 +1011,10 @@ theorem linkedProg_hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Stuckness} {E : CoPs
       lp.toSymbolicProg.findFun? sig.name = some fd_sym ∧
       fd_sym.params = [] ∧
       fd_sym.regions = sig.regions ∧
-      fd_sym.retTy = LLBCSharp.toSymbolicTy sig.retTy := by
+      fd_sym.retTy = LLBCSharp.toSymbolicTy sig.retTy ∧
+      fd_sym.emitBack = sig.emitBack := by
     rcases hcases with ⟨fd, _, hfind_safe, hsig_eq⟩ | ⟨ef, hef_mem, hef_eq⟩
-    · refine ⟨LLBCSharp.toSymbolicFunDecl fd, findFun?_toSymbolicProg_of_safe hfind_safe, ?_, ?_, ?_⟩
+    · refine ⟨LLBCSharp.toSymbolicFunDecl fd, findFun?_toSymbolicProg_of_safe hfind_safe, ?_, ?_, ?_, ?_⟩
       · have hps : fd.params = [] := by
           have := congrArg LLBC.FunSig.params hsig_eq
           simpa using this.trans hparams
@@ -1024,10 +1027,14 @@ theorem linkedProg_hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Stuckness} {E : CoPs
           have := congrArg LLBC.FunSig.retTy hsig_eq
           simpa using this
         simp [LLBCSharp.toSymbolicFunDecl, hrt]
+      · have heb : Bool.false = sig.emitBack := by
+          have := congrArg LLBC.FunSig.emitBack hsig_eq
+          simpa using this
+        simpa [LLBCSharp.toSymbolicFunDecl] using heb
     · rw [← hef_eq] at hparams ⊢
-      refine ⟨ef.sig.toSymbolicStub, findFun?_toSymbolicProg_of_extern hnodup hef_mem, ?_, rfl, rfl⟩
+      refine ⟨ef.sig.toSymbolicStub, findFun?_toSymbolicProg_of_extern hnodup hef_mem, ?_, rfl, rfl, rfl⟩
       simp [LLBC.FunSig.toSymbolicStub, hparams]
-  obtain ⟨fd_sym, hfd_sym, hfd_params, hfd_regions, hfd_retTy⟩ := hex_sym
+  obtain ⟨fd_sym, hfd_sym, hfd_params, hfd_regions, hfd_retTy, hfd_emitBack⟩ := hex_sym
   let idx : LLBCSharp.IrisWP.FunSpecIdx (hlc := hlc) (GF := GF) lp.toSymbolicProg (lp.toHLLCProgRaw safeHLLCRaw) :=
     { fnName := sig.name
       fd := fd_sym
@@ -1056,8 +1063,8 @@ theorem linkedProg_hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Stuckness} {E : CoPs
   · intro w; cases w with
     | val vs_ret =>
       unfold LLBCSharp.IrisWP.funSpecPost LLBCSharp.FunDecl.hasMutSignature; dsimp only [idx]
-      rw [hfd_params, hfd_regions, hfd_retTy]
-      simp only [List.any_nil, Bool.false_or]
+      rw [hfd_params, hfd_regions, hfd_retTy, hfd_emitBack]
+      simp only [List.any_nil, Bool.or_false]
       iintro ⟨%v_ret_llbc, %_, %hv_ret, %backHVs, %_, ⟨%hlen_vs, %_, %_, %htm, %_, %_⟩, #Hvc, _, _, Hfupd, _⟩
       imod Hfupd with ⟨%r₂, %hsim, %hφ⟩
       imodintro; iright
@@ -1151,7 +1158,8 @@ theorem linkedProg_hllc_wpWith_to_pl_wp_plain {hlc : HasLC} {st : Stuckness} {E 
         body (ef.sig.toHLLCDecl body).retTy := by
       intro ef hef body hb
       repeat (cases hef with | head => cases hb | tail _ hef => ?_)
-      cases hef) :
+      cases hef)
+    (hno_emit : sig.emitBack = Bool.false := by rfl) :
     ⊢@{IProp GF}
       LLBC.Iris.LLBCInv -∗
       LLBC.Iris.ownPLProg lp.toPLProg -∗
@@ -1169,7 +1177,7 @@ theorem linkedProg_hllc_wpWith_to_pl_wp_plain {hlc : HasLC} {st : Stuckness} {E 
   iapply (_root_.Iris.wp_mono (fun w => by
     iintro (⟨_, %hφ⟩ | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %backHVs, %r₂, ⟨%hw, %hlen, %htm, %hsim, %hφ⟩, Hvc⟩)
     · exact False.elim (hnot_panic hφ)
-    · simp only [hnm, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hsim
+    · simp only [hno_emit, hnm, Bool.or_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hsim
       have hp := htm.inv_plain hnb
       icases hasValConcretizes_to_valConcretizes hp.to_ownPlainVal (fun _ => default) $$ Hvc with %hvc
       cases hsim with
@@ -1188,7 +1196,7 @@ abbrev PLCallPostSig (sig : LLBC.FunSig) (φ : HLLC.Iris.RtVal → Prop) :
   ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val) (backHVs : List HLLC.Val) (r₂ : HLLC.Iris.RtVal),
     w = .val vs_ret ∧ vs_ret.length = sig.retTy.sizeof ∧
     LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy sig.retTy) v_ret_llbc hv_ret ∧
-    HLLC.SimRtValStar (.val (if (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows && !sig.regions.isEmpty then hv_ret.pair (LLBCSharp.mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂
+    HLLC.SimRtValStar (.val (if (sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows) && !sig.regions.isEmpty then hv_ret.pair (LLBCSharp.mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂
 
 abbrev PLCallPostPlainSig (sig : LLBC.FunSig) (φ : HLLC.Iris.RtVal → Prop) :
     PL.Iris.RtVal → Prop := fun w =>
@@ -1311,7 +1319,8 @@ theorem pl_safe_of_linkedProg_wp_plain_gen
         body (ef.sig.toHLLCDecl body).retTy := by
       intro ef hef body hb
       repeat (cases hef with | head => cases hb | tail _ hef => ?_)
-      cases hef) :
+      cases hef)
+    (hno_emit : sig.emitBack = Bool.false := by rfl) :
     PLSafeLinkedCall lp sig φ := by
   have hnd_pl := toPLProg_nodup lp hnodup (fun ef he => (hext_wf ef he).1.1)
   refine LLBC.Iris.llbc_adequacy_empty (GF := GF) (PL.Iris.Prog.toFnEnv lp.toPLProg)
@@ -1323,7 +1332,7 @@ theorem pl_safe_of_linkedProg_wp_plain_gen
   imodintro
   iapply linkedProg_hllc_wpWith_to_pl_wp_plain (st := .NotStuck) (E := ⊤) CoPset.subseteq_top
     hnodup hext_wf hbc hext_sound hprog hfind_sig hparams hnb hmagic hmagic_prog φ hnot_panic
-    hext_wt $$ Hinv Hprog Hwp_h
+    hext_wt hno_emit $$ Hinv Hprog Hwp_h
 
 /-- Stateless / `LLBCS` end-to-end adequacy theorem for linked programs: concludes `.NotStuck`
     adequacy, small-step panic-freedom, and `PLCallPostPlainSig sig φ`. -/
@@ -1356,10 +1365,11 @@ theorem pl_not_panic_of_linked_hllc_wp
         body (ef.sig.toHLLCDecl body).retTy := by
       intro ef hef body hb
       repeat (cases hef with | head => cases hb | tail _ hef => ?_)
-      cases hef) :
+      cases hef)
+    (hno_emit : sig.emitBack = Bool.false := by rfl) :
     PLSafeLinkedCall lp sig φ := by
   refine pl_safe_of_linkedProg_wp_plain_gen (GF := LLBC.Iris.LLBCS)
-    hnodup hext_wf hbc hprog hfind_sig hparams hnb φ hnot_panic (fun [LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS] => ?_) hext_wt
+    hnodup hext_wf hbc hprog hfind_sig hparams hnb φ hnot_panic (fun [LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS] => ?_) hext_wt hno_emit
   iintro _
   imodintro
   iexists (@MSpecs inferInstance), (@hmagic inferInstance)
@@ -1393,13 +1403,14 @@ theorem pl_adequate_lit_of_linkedProg_wp_gen
         body (ef.sig.toHLLCDecl body).retTy := by
       intro ef hef body hb
       repeat (cases hef with | head => cases hb | tail _ hef => ?_)
-      cases hef) :
+      cases hef)
+    (hno_emit : sig.emitBack = Bool.false := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
       (fun v _ => v = .val [.lit (PL.compileLit l)]) := by
   have had := pl_safe_of_linkedProg_wp_plain_gen (GF := GF) hnodup hext_wf hbc hprog hfind_sig
-    hparams hnb (fun r => r = .val (.lit l)) (by nofun) Hinit hext_wt
+    hparams hnb (fun r => r = .val (.lit l)) (by nofun) Hinit hext_wt hno_emit
   exact adequate_mono had fun v _ ⟨vs_ret, v_ret_llbc, hv_ret, hw, _, hp, hvc, hφ⟩ =>
     plCallPostPlain_eq_lit hw hp hvc (HLLC.Iris.RtVal.val.inj hφ)
 
@@ -1429,13 +1440,14 @@ theorem pl_adequate_unit_of_linkedProg_wp_gen
         body (ef.sig.toHLLCDecl body).retTy := by
       intro ef hef body hb
       repeat (cases hef with | head => cases hb | tail _ hef => ?_)
-      cases hef) :
+      cases hef)
+    (hno_emit : sig.emitBack = Bool.false := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
       (fun v _ => v = .val [.lit .unit]) :=
   pl_adequate_lit_of_linkedProg_wp_gen (GF := GF) hnodup hext_wf hbc hprog .unit hfind_sig
-    hparams hnb Hinit hext_wt
+    hparams hnb Hinit hext_wt hno_emit
 
 /-- Stateless (`LLBCS`) Iris `.NotStuck` adequacy for a `()`-returning entry point in a `LinkedProg`. -/
 theorem pl_adequate_unit_of_linked_hllc_wp
@@ -1465,13 +1477,14 @@ theorem pl_adequate_unit_of_linked_hllc_wp
         body (ef.sig.toHLLCDecl body).retTy := by
       intro ef hef body hb
       repeat (cases hef with | head => cases hb | tail _ hef => ?_)
-      cases hef) :
+      cases hef)
+    (hno_emit : sig.emitBack = Bool.false := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
       (fun v _ => v = .val [.lit .unit]) := by
   have had := pl_not_panic_of_linked_hllc_wp hnodup hext_wf hbc hprog MSpecs
-    hext_sound hmagic hmagic_prog hfind_sig hparams hnb (by nofun) hwp hext_wt
+    hext_sound hmagic hmagic_prog hfind_sig hparams hnb (by nofun) hwp hext_wt hno_emit
   exact adequate_mono had fun v _ ⟨vs_ret, v_ret_llbc, hv_ret, hw, _, hp, hvc, hφ⟩ =>
     plCallPostPlain_eq_lit hw hp hvc (HLLC.Iris.RtVal.val.inj hφ)
 
@@ -1501,7 +1514,8 @@ theorem pl_adequate_unit_of_linked_pure_hllc_wp
     (hnb : (LLBCSharp.toSymbolicTy sig.retTy).hasBorrows = Bool.false := by rfl)
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS}
-        HLLC.Iris.wp ⊤ prog_hllc (.call sig.name []) (fun r => iprop(⌜r = .unit⌝))) :
+        HLLC.Iris.wp ⊤ prog_hllc (.call sig.name []) (fun r => iprop(⌜r = .unit⌝)))
+    (hno_emit : sig.emitBack = Bool.false := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
@@ -1511,6 +1525,6 @@ theorem pl_adequate_unit_of_linked_pure_hllc_wp
     hext_sound
     (fun [_] => HLLC.Iris.MagicSpecs.SimCompatible.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) _)
     (fun [_] fd _ => fd.body.magicRetValid_top)
-    hfind_sig hparams hnb hwp hext_wt
+    hfind_sig hparams hnb hwp hext_wt hno_emit
 
 end LeanDev

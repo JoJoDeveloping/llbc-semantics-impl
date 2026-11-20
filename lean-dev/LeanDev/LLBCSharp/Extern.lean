@@ -10,13 +10,14 @@ namespace LeanDev.LLBC
 /-- Convert a bodyless `LLBC.FunSig` into a symbolic `LLBCSharp.FunDecl` stub
     for borrow checking calls against external functions. -/
 def FunSig.toSymbolicStub (sig : FunSig) : LLBCSharp.FunDecl :=
-  { name    := sig.name
-    regions := sig.regions
-    params  := sig.params.map (fun (x, τ) => (x, LLBCSharp.toSymbolicTy τ))
-    locals  := []
-    retVar  := "_extern_ret"
-    retTy   := LLBCSharp.toSymbolicTy sig.retTy
-    body    := .panic }
+  { name     := sig.name
+    regions  := sig.regions
+    params   := sig.params.map (fun (x, τ) => (x, LLBCSharp.toSymbolicTy τ))
+    locals   := []
+    retVar   := "_extern_ret"
+    retTy    := LLBCSharp.toSymbolicTy sig.retTy
+    body     := .panic
+    emitBack := sig.emitBack }
 
 namespace FunSig
 
@@ -37,6 +38,10 @@ theorem toSymbolicStub_retTy (sig : FunSig) :
     sig.toSymbolicStub.retTy = LLBCSharp.toSymbolicTy sig.retTy := rfl
 
 @[simp]
+theorem toSymbolicStub_emitBack (sig : FunSig) :
+    sig.toSymbolicStub.emitBack = sig.emitBack := rfl
+
+@[simp]
 theorem toSymbolicFunDecl_name_eq_stub (fd : FunDecl) :
     (LLBCSharp.toSymbolicFunDecl fd).name = fd.sig.toSymbolicStub.name := rfl
 
@@ -53,6 +58,10 @@ theorem toSymbolicFunDecl_params_eq_stub (fd : FunDecl) :
 @[simp]
 theorem toSymbolicFunDecl_retTy_eq_stub (fd : FunDecl) :
     (LLBCSharp.toSymbolicFunDecl fd).retTy = fd.sig.toSymbolicStub.retTy := rfl
+
+@[simp]
+theorem toSymbolicFunDecl_emitBack_eq_stub (fd : FunDecl) :
+    (LLBCSharp.toSymbolicFunDecl fd).emitBack = fd.sig.toSymbolicStub.emitBack := rfl
 
 end FunSig
 

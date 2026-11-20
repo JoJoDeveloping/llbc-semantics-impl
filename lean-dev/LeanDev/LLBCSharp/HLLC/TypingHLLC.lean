@@ -33,7 +33,7 @@ def Place.rootTy : Place → Ty
 @[simp] theorem eraseTySharp_refMut (ρ : RegionVar) (τ : Ty) :
     eraseTySharp (.refMut ρ τ) = eraseTySharp τ := rfl
 @[simp] theorem eraseTySharp_rawPtr (τ : Ty) :
-    eraseTySharp (.rawPtr τ) = .rawPtr (eraseTySharp τ) := rfl
+    eraseTySharp (.rawPtr τ) = .ptr := rfl
 
 /-- Subtyping / inclusion between typing environments: every variable typed in `Γ₁`
     has the same type in `Γ₂`. -/
@@ -124,7 +124,7 @@ theorem defaultValOfHLLCTy_hasType (prog_hllc : HLLC.Prog) (τ : HLLC.Ty) :
   | pair τ₀ τ₁ ih₀ ih₁ => exact .pair ih₀ ih₁
   | sum τ₀ τ₁ ih₀ _ => exact .inl ih₀
   | fn τ_arg τ_ret _ ih_ret => exact .lam (.val ih_ret)
-  | rawPtr _ => exact .rawPtr 0 0
+  | ptr => exact .rawPtr 0 0
 
 theorem lookupLoanExpr_hasType {prog_hllc : HLLC.Prog} {Γ : TyEnv}
     {table : List ((Loan × HLLC.Ty) × HLLC.Expr)}
@@ -372,7 +372,7 @@ def valHLLCTy (_L : Loan → HLLC.Ty) : Val → HLLC.Ty
   | .lit (.bool _) => .bool
   | .lit (.int _) => .int
   | .lit .unit => .unit
-  | .rawPtr _ _ τ => .rawPtr (eraseTySharp τ)
+  | .rawPtr _ _ _ => .ptr
   | .pair v₀ v₁ => .pair (valHLLCTy _L v₀) (valHLLCTy _L v₁)
   | .left v τ₁ => .sum (valHLLCTy _L v) (eraseTySharp τ₁)
   | .right v τ₀ => .sum (eraseTySharp τ₀) (valHLLCTy _L v)
@@ -8342,7 +8342,7 @@ private theorem InstSig.sig_props {Ω_n : State} {Γ : TyEnv} {L : Loan → HLLC
       obtain ⟨hl_in, _, _⟩ := (hin ρ (List.of_mem_zip hmem).2).props htyped
       simp [RegionAbs.loanMutTys, RegionAbs.loansMutTyped, hl_in, (hm_out ρ).2,
         Ty.mutBorrowTysAt_eq_nil_of_hasMutBorrows_false ρ
-          ((FunDecl.hasMutSignature_eq_false_iff fd).mp hfalse).2]
+          ((FunDecl.hasMutSignature_eq_false_iff fd).mp hfalse).2.2]
 
 private theorem InstSig.pushAbsList_wt {Ω_n : State} {Γ_n : TyEnv} {L : Loan → HLLC.Ty} {rank : Loan → Nat}
     {fd : FunDecl} {argVals : List Val} {As : List RegionAbs} {v_out : Val}
@@ -9742,7 +9742,7 @@ theorem borrowChecksHLLC_funWellTyped {prog : Prog} {prog_hllc : HLLC.Prog}
     (hbc : BorrowChecksHLLC prog prog_hllc fd fd_hllc) :
     HLLC.FunWellTyped prog_hllc fd_hllc := by
   obtain ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen,
-    hparams_regs, hret_regs, hbody_eq, _, hparams_eq, hret_eq, hpost⟩ := hbc
+    hparams_regs, hret_regs, hbody_eq, _, hparams_eq, hret_eq, hpost, _⟩ := hbc
   unfold HLLC.FunWellTyped
   rw [hbody_eq, hret_eq]
   have ⟨hlenAbs, hext⟩ : absIds.length = fd.regions.length ∧

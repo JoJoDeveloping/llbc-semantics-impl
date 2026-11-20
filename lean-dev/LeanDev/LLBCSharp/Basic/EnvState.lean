@@ -210,7 +210,7 @@ def eraseTySharp : Ty → HLLC.Ty
   | .sum τ₀ τ₁ => .sum (eraseTySharp τ₀) (eraseTySharp τ₁)
   | .ref _ τ => eraseTySharp τ
   | .refMut _ τ => eraseTySharp τ
-  | .rawPtr τ => .rawPtr (eraseTySharp τ)
+  | .rawPtr _ => .ptr
 
 @[simp]
 theorem eraseTySharp_eraseRegions (τ : Ty) :
@@ -239,7 +239,7 @@ def defaultValOfHLLCTy : HLLC.Ty → HLLC.Val
   | .pair τ₀ τ₁ => .pair (defaultValOfHLLCTy τ₀) (defaultValOfHLLCTy τ₁)
   | .sum τ₀ _ => .inl (defaultValOfHLLCTy τ₀)
   | .fn _ τ_ret => .lam (tmpVar 0) (.val (defaultValOfHLLCTy τ_ret))
-  | .rawPtr _ => .rawPtr 0 0
+  | .ptr => .rawPtr 0 0
 
 /-- Look up an HLLC expression for a typed loan `(ℓ, τ)` in `table`, falling back to `defaultValOfHLLCTy τ`. -/
 def lookupLoanExpr (table : List ((Loan × HLLC.Ty) × HLLC.Expr)) (p : Loan × HLLC.Ty) : HLLC.Expr :=

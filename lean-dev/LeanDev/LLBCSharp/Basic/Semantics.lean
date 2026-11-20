@@ -875,7 +875,9 @@ def BorrowChecksHLLC (prog : Prog) (prog_hllc : HLLC.Prog) (fd : FunDecl) (fd_hl
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = .panic) ∨
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧
-          StateRelHLLC Ω' Ω₁ (finalContHLLC fd absIds) (K[i]'(by omega))))
+          StateRelHLLC Ω' Ω₁ (finalContHLLC fd absIds) (K[i]'(by omega)))) ∧
+      (fd.params.any (fun (_, τ) => τ.hasShrBorrows) = Bool.true →
+        Stmt.noEmitBackCalls prog fd.body = Bool.true)
 
 
 /-! ## Bundled `EnvState` Operational and Symbolic Judgments -/

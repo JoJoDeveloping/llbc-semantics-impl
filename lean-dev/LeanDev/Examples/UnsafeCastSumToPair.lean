@@ -472,15 +472,15 @@ private theorem castBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
     (hsub : ↑LLBC.Iris.llbcN ⊆ E) (prog_raw : HLLC.Prog) (ℓ_pl : LLBC.Loan) :
     ⊢@{IProp GF}
       LLBC.Iris.LLBCInv -∗
-      @LLBCSharp.IrisWP.ConcreteAbsInterpG hlc GF _ ⟨HLLC.Iris.MagicSpecs.empty⟩ E prog_raw
-        [(ℓ_pl, .pair .int .int)] [(ℓ_pl, .sum .int .int)] [] [] castBackVal := by
-  letI : HLLC.Iris.HasMagicSpecs GF := ⟨HLLC.Iris.MagicSpecs.empty⟩
+      @LLBCSharp.IrisWP.ConcreteAbsInterpG hlc GF _ { mspecs := HLLC.Iris.MagicSpecs.empty } E prog_raw
+        [(ℓ_pl, .pair .int .int)] [(ℓ_pl, .sum .int .int)] [] [] castBackVal Bool.true := by
+  letI : HLLC.Iris.HasMagicSpecs GF := { mspecs := HLLC.Iris.MagicSpecs.empty }
   iintro #Hinv
   dsimp only [LLBCSharp.IrisWP.ConcreteAbsInterpG]
   isplitl []
   · ipureintro; exact ⟨"pair_out", _, rfl⟩
   isplit
-  · iintro Hraw; imodintro; iexact Hraw
+  · iintro _ Hraw; imodintro; iexact Hraw
   iintro %loanHVs %Ψ %hlen_l Hwp Hmut _
   obtain ⟨hv_loan, rfl⟩ : ∃ hv_loan, loanHVs = [hv_loan] := by
     rcases loanHVs with _ | ⟨hv, _ | _⟩ <;> simp_all
@@ -550,7 +550,7 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness} {E : CoPs
     ExternFnBodySound st E linkedProg (linkedProg.toHLLCProgRaw safeHLLCRaw)
       (HLLC.Iris.MagicSpecs.empty (GF := GF)) castSumToPairExtern := by
   refine externFnBodySound_of_hllcBody (body := castSumToPairHLLCBody) rfl ?_
-  letI : HLLC.Iris.HasMagicSpecs GF := ⟨HLLC.Iris.MagicSpecs.empty⟩
+  letI : HLLC.Iris.HasMagicSpecs GF := { mspecs := HLLC.Iris.MagicSpecs.empty }
   intro i hi_fn hi_fd u_anons hl_llbc hl_hvs hl_u htm hshr
   have hlen_pls : i.arg_pls.length = 1 := by
     have h := i.hlen_pls
@@ -650,6 +650,7 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness} {E : CoPs
                   [("p", Ty.refMut 0 (Ty.int.sum Ty.int))]).zip
                   [Val.borrowMut ℓ_pl _]) = [(ℓ_pl, .sum .int .int)] from rfl,
               List.map_nil]
+            simp only [Bool.not_false]
             iapply (castBack_concreteAbsInterpG hsub _ ℓ_pl) $$ Hinv
           · ipureintro; trivial
       | right hx hsz₀ =>
@@ -702,6 +703,7 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness} {E : CoPs
                   [("p", Ty.refMut 0 (Ty.int.sum Ty.int))]).zip
                   [Val.borrowMut ℓ_pl _]) = [(ℓ_pl, .sum .int .int)] from rfl,
               List.map_nil]
+            simp only [Bool.not_false]
             iapply (castBack_concreteAbsInterpG hsub _ ℓ_pl) $$ Hinv
           · ipureintro; trivial
 

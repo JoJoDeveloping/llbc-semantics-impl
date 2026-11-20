@@ -2289,7 +2289,7 @@ private theorem initAbsEntry_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iri
       have he_eq := beq_iff_eq.mp (List.find?_some (p := fun x : InitShrLeaf => x.ℓ_ext == ℓ) hf)
       exact he_eq ▸ List.mem_map_of_mem hm
   isplit
-  · iintro %ls_in ⟨%hnd_in, %hcov_in⟩ Hshr _
+  · iintro _ %ls_in ⟨%hnd_in, %hcov_in⟩ Hshr _
     imodintro
     iexists (shrs_r.map InitShrLeaf.ℓ_ext)
     isplitl []; · ipureintro; exact hcov_ext
@@ -3821,7 +3821,8 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
     (hL_mut : ∀ m ∈ muts, m.ρ = r → L m.ℓ_ext = m.ℓ_pl)
     (hLS_in : ∀ e ∈ paramShrs.flatten, e.ρ = r → L e.ℓ_ext = e.ℓ_pl ∧ S e.ℓ_ext = some (e.u_pl, e.hv))
     (hle_req : ∀ e ∈ shrs_ret, e.ρ = r → optQpLe (q_req e.ℓ_ret) (optQpAdd (f_pool e.ℓ_ret) (some e.q.toShrFrac)))
-    (hsum_out : ∀ e ∈ paramShrs.flatten, e.ρ = r → optQpAdd (f_pool e.ℓ_ext) (f_out e.ℓ_ext) = some e.q.toShrFrac) :
+    (hsum_out : ∀ e ∈ paramShrs.flatten, e.ρ = r → optQpAdd (f_pool e.ℓ_ext) (f_out e.ℓ_ext) = some e.q.toShrFrac)
+    (hshr_pure : shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true) :
     OwnAbsEntry (GF := GF) E prog_hllc L S ρ₁ q_req f_out
       { absId := id_r, regions := [r], vals := A_out_ret r ++ A_ext r } ∗
       shrTokBag L S f_pool ((shrs_ret.filter (fun e => e.ρ == r)).map RetShrLeaf.ℓ_ret) ∗
@@ -3879,24 +3880,30 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
   have hp_in : (shrs_ret_r.map RetShrLeaf.ℓ_ret).Nodup ∧
       ∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ shrs_ret_r.map RetShrLeaf.ℓ_ret := ⟨hnd_ret_r, hcov_in⟩
   isplit
-  · icases BI.and_elim_l $$ Hcall_both with Hrel
-    iintro Hshr_in
-    ihave Hshr_req : shrTokBag L S q_req (shrs_ret_r.map RetShrLeaf.ℓ_ret) $$ [Hpool_ret Hshr_in]
-    · irevert Hshr_in
-      rw [shrTokAt_map_eq r RetShrLeaf.ρ (fun e => (e.ℓ_pl, e.q, e.u_pl)) shrs_ret]
-      iintro Hshr_in
-      iapply (exit_shr_in_to_req (fun e he => hb_ret.shr_LS e (List.mem_filter.mp he).1)
-        (fun e he => hle_req e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2)))
-      iframe Hpool_ret Hshr_in
-    imod Hrel $$ %(shrs_ret_r.map RetShrLeaf.ℓ_ret) %hp_in Hshr_req Hraw_held
-      with ⟨%ls_out, ⟨%hnd_out, %hcov_out⟩, Hshr_out⟩
-    imodintro
-    rw [hb.shrArgs_eq, shrTokAt_map_eq r InitShrLeaf.ρ (fun e => (e.ℓ_pl, e.q, e.u_pl)) paramShrs.flatten]
-    ihave Hshr_out' := shrTokBag_focus_sublist hnd_out hcov_out hnd_in_r $$ Hshr_out
-    iapply (exit_shr_out_to_raw
-      (fun e he => hLS_in e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2))
-      (fun e he => hsum_out e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2)))
-    iframe Hpool_in Hshr_out'
+  · rcases hshr_pure with hnil | hpure
+    · iintro _ _
+      imodintro
+      rw [hnil]
+      dsimp only [shrTokAt, List.filter, List.map, rawShrTokBag]
+      ipureintro; trivial
+    · icases BI.and_elim_l $$ Hcall_both with Hrel
+      iintro _ Hshr_in
+      ihave Hshr_req : shrTokBag L S q_req (shrs_ret_r.map RetShrLeaf.ℓ_ret) $$ [Hpool_ret Hshr_in]
+      · irevert Hshr_in
+        rw [shrTokAt_map_eq r RetShrLeaf.ρ (fun e => (e.ℓ_pl, e.q, e.u_pl)) shrs_ret]
+        iintro Hshr_in
+        iapply (exit_shr_in_to_req (fun e he => hb_ret.shr_LS e (List.mem_filter.mp he).1)
+          (fun e he => hle_req e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2)))
+        iframe Hpool_ret Hshr_in
+      imod Hrel $$ %hpure %(shrs_ret_r.map RetShrLeaf.ℓ_ret) %hp_in Hshr_req Hraw_held
+        with ⟨%ls_out, ⟨%hnd_out, %hcov_out⟩, Hshr_out⟩
+      imodintro
+      rw [hb.shrArgs_eq, shrTokAt_map_eq r InitShrLeaf.ρ (fun e => (e.ℓ_pl, e.q, e.u_pl)) paramShrs.flatten]
+      ihave Hshr_out' := shrTokBag_focus_sublist hnd_out hcov_out hnd_in_r $$ Hshr_out
+      iapply (exit_shr_out_to_raw
+        (fun e he => hLS_in e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2))
+        (fun e he => hsum_out e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2)))
+      iframe Hpool_in Hshr_out'
   · iintro %loanHVs %Ψ %hlen_lvs Hwp Hmut_in Hshr_in
     have hlen_in : loanHVs.length = A_r.numLoansMut := hlen_lvs.trans hlen_loans_eq
     ihave Hshr_req : shrTokBag L S q_req (shrs_ret_r.map RetShrLeaf.ℓ_ret) $$ [Hpool_ret Hshr_in]
@@ -3940,7 +3947,6 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
           (fun e he => hsum_out e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2)))
         iframe Hpool_in Hshr_out'
     | false =>
-      icases BI.and_elim_l $$ Hcall_both with Hrel
       obtain ⟨hbors_nil, hloans_nil⟩ := hno_mut rfl
       have hlvs_nil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by rw [hlen_lvs, hloans_nil]; rfl)
       subst hlvs_nil
@@ -3949,20 +3955,29 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
         HLLC.Iris.wpWith_app_val, HLLC.Expr.subst, HLLC.Iris.wpWith_val]
       iintro Hwp
       imod Hwp with HΨ
-      imod Hrel $$ %(shrs_ret_r.map RetShrLeaf.ℓ_ret) %hp_in Hshr_req Hraw_held
-        with ⟨%ls_out, ⟨%hnd_out, %hcov_out⟩, Hshr_out⟩
-      imodintro
-      iexists ([] : List HLLC.Val)
-      isplitl []; · ipureintro; simp [hbors_nil]
-      isplitl [HΨ]; · dsimp only [mkTupleVal]; iexact HΨ
-      isplitl []
-      · rw [hbors_nil]; dsimp only [absMutBorrowOutputs]; ipureintro; trivial
-      · rw [hb.shrArgs_eq, shrTokAt_map_eq r InitShrLeaf.ρ (fun e => (e.ℓ_pl, e.q, e.u_pl)) paramShrs.flatten]
-        ihave Hshr_out' := shrTokBag_focus_sublist hnd_out hcov_out hnd_in_r $$ Hshr_out
-        iapply (exit_shr_out_to_raw
-          (fun e he => hLS_in e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2))
-          (fun e he => hsum_out e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2)))
-        iframe Hpool_in Hshr_out'
+      rcases hshr_pure with hnil | hpure
+      · imodintro
+        iexists ([] : List HLLC.Val)
+        isplitl []; · ipureintro; simp [hbors_nil]
+        isplitl [HΨ]; · dsimp only [mkTupleVal]; iexact HΨ
+        isplitl []
+        · rw [hbors_nil]; dsimp only [absMutBorrowOutputs]; ipureintro; trivial
+        · rw [hnil]; dsimp only [shrTokAt, List.filter, List.map, rawShrTokBag]; ipureintro; trivial
+      · icases BI.and_elim_l $$ Hcall_both with Hrel
+        imod Hrel $$ %hpure %(shrs_ret_r.map RetShrLeaf.ℓ_ret) %hp_in Hshr_req Hraw_held
+          with ⟨%ls_out, ⟨%hnd_out, %hcov_out⟩, Hshr_out⟩
+        imodintro
+        iexists ([] : List HLLC.Val)
+        isplitl []; · ipureintro; simp [hbors_nil]
+        isplitl [HΨ]; · dsimp only [mkTupleVal]; iexact HΨ
+        isplitl []
+        · rw [hbors_nil]; dsimp only [absMutBorrowOutputs]; ipureintro; trivial
+        · rw [hb.shrArgs_eq, shrTokAt_map_eq r InitShrLeaf.ρ (fun e => (e.ℓ_pl, e.q, e.u_pl)) paramShrs.flatten]
+          ihave Hshr_out' := shrTokBag_focus_sublist hnd_out hcov_out hnd_in_r $$ Hshr_out
+          iapply (exit_shr_out_to_raw
+            (fun e he => hLS_in e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2))
+            (fun e he => hsum_out e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2)))
+          iframe Hpool_in Hshr_out'
 
 private theorem exitAbsList_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
@@ -3986,7 +4001,8 @@ private theorem exitAbsList_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGFu
     (hle_req : ∀ (id_r : AbsId) (r : RegionVar), (id_r, r) ∈ absIds.zip regions →
       ∀ e ∈ shrs_ret, e.ρ = r → optQpLe (fracsAbsReq id_r e.ℓ_ret) (optQpAdd (f_pool e.ℓ_ret) (some e.q.toShrFrac)))
     (hsum_out : ∀ (id_r : AbsId) (r : RegionVar), (id_r, r) ∈ absIds.zip regions →
-      ∀ e ∈ paramShrs.flatten, e.ρ = r → optQpAdd (f_pool e.ℓ_ext) (fracsAbsOut id_r e.ℓ_ext) = some e.q.toShrFrac) :
+      ∀ e ∈ paramShrs.flatten, e.ρ = r → optQpAdd (f_pool e.ℓ_ext) (fracsAbsOut id_r e.ℓ_ext) = some e.q.toShrFrac)
+    (hshr_pure : shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true) :
     OwnAbsList (GF := GF) E prog_hllc L S ρ₁ fracsAbsReq fracsAbsOut
       ((absIds.zip regions).map fun (id_r, r) => { absId := id_r, regions := [r], vals := A_out_ret r ++ A_ext r }) ∗
       shrTokBag L S f_pool ls_pool ⊢
@@ -4063,7 +4079,7 @@ private theorem exitAbsList_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGFu
       icases (shrTokBag_list_append L S f_pool _ _).mp $$ Hp_r with ⟨Hp_ret_r, Hp_in_r⟩
       icases (exitAbsEntry_to_concreteAbsInterpG hb hb_ret hasMut (fun hf => hno_mut hf r)
         (fun m hm _ => hL_mut m hm) (fun e he _ => hLS_in e he)
-        (hle_req id_r r (.head _)) (hsum_out id_r r (.head _))) $$
+        (hle_req id_r r (.head _)) (hsum_out id_r r (.head _)) hshr_pure) $$
         [Ha_hd Hp_ret_r Hp_in_r] with ⟨%vb₀, %hlook₀, Hc₀⟩
       · iframe Ha_hd Hp_ret_r Hp_in_r
       icases (ih (Nat.succ.inj hlen) hnd_rs
@@ -4425,7 +4441,8 @@ private theorem finalSym_state_extract {hlc : HasLC} {GF : BundledGFunctors}
     (hdisjExt : ∀ ℓ, AbsMap.containsLoan A_ext ℓ → ¬ AbsMap.containsLoan A_out ℓ)
     (hb_len : paramBlocks.length = fd_sym.params.length)
     (hl_loc_len : localBlocks'.length = fd_sym.locals.length)
-    (hrwf₁ : ReorgWF Ω₁ ρ₁) :
+    (hrwf₁ : ReorgWF Ω₁ ρ₁)
+    (hshr_pure : shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true) :
     OwnStateFrameAt (GF := GF) E prog_hllc
       (entryBMap fd_sym paramBlocks localBlocks' retBlock)
       (shrExtFullFold paramShrs.flatten)
@@ -4549,7 +4566,7 @@ private theorem finalSym_state_extract {hlc : HasLC} {GF : BundledGFunctors}
         ∀ r, ((fd_sym.params.zip arg_llbcs).flatMap fun q => llbcLoansAt r q.1.2 q.2) = [] ∧
           llbcLoansAt r fd_sym.retTy v_ret_llbc = [] := by
       intro hno r
-      obtain ⟨hno_p, hno_ret⟩ := (FunDecl.hasMutSignature_eq_false_iff fd_sym).mp hno
+      obtain ⟨_, hno_p, hno_ret⟩ := (FunDecl.hasMutSignature_eq_false_iff fd_sym).mp hno
       refine ⟨List.flatMap_eq_nil_iff.mpr fun q hq => ?_, llbcLoansAt_eq_nil_of_hasMutBorrows_false hno_ret r v_ret_llbc⟩
       exact llbcLoansAt_eq_nil_of_hasMutBorrows_false
         (Bool.eq_false_iff.mpr (List.any_eq_false.mp hno_p q.1 (List.of_mem_zip hq).1)) r q.2
@@ -4583,7 +4600,7 @@ private theorem finalSym_state_extract {hlc : HasLC} {GF : BundledGFunctors}
       (fun m hm => (hL_ext m.ℓ_ext m.ℓ_pl (hmap_m m hm).2.2.1).2.2.2)
       (fun e he => ⟨(hL_ext e.ℓ_ext e.ℓ_pl (hmap_s e he).2.2.1).2.2.2,
         (hS_ext e.ℓ_ext (e.u_pl, e.hv) (hmap_s e he).2.2.2.2.2.2.1).2⟩)
-      hle_req hsum_out) $$ [Habs_rem Hpool] with ⟨%backHVs_act, %hbacks, Hconcs⟩
+      hle_req hsum_out hshr_pure) $$ [Habs_rem Hpool] with ⟨%backHVs_act, %hbacks, Hconcs⟩
     · iframe Habs_rem Hpool
     have hret_cond : if fd_sym.retTy == .unit then hv_ret = .lit .unit
         else ρ₁.lookup? (progVar fd_sym.retVar) = some hv_ret := by
@@ -4628,6 +4645,7 @@ theorem finalSym_exit_to_funSpecPost {hlc : HasLC} {st : Iris.Stuckness} {E : Co
       (∃ Ω' Ω₁, S_out[idx]'hidx = (.ret, Ω') ∧
         FinalSym (toSymbolicFunDecl fd) absIds A_ext Ω₀ Ω' Ω₁ ∧
         StateRelHLLC Ω' Ω₁ (finalContHLLC (toSymbolicFunDecl fd) absIds) (K_out[idx]'(hlen_SK ▸ hidx))))
+    (hshr_pure : i.shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true)
     (w : PL.Iris.RtVal) :
     BranchPost (GF := GF) E prog_hllc
       (entryBMap (toSymbolicFunDecl fd) paramBlocks localBlocks' retBlock)
@@ -4655,7 +4673,7 @@ theorem finalSym_exit_to_funSpecPost {hlc : HasLC} {st : Iris.Stuckness} {E : Co
       iapply _root_.Iris.fupd_wp
       imod (stateRelHLLC_sound hsub hrel hrwf' (finalContHLLC_hasVar_tmpVar_false fd_sym absIds)) $$
         Hfr Hwp with ⟨%ρ₁, %hrwf₁, Hfr₁, Hwp₁⟩
-      imod (finalSym_state_extract hsub hinit hfinal hregs_ret hb hdisjExt hb_len_s hl_loc_s hrwf₁) $$
+      imod (finalSym_state_extract hsub hinit hfinal hregs_ret hb hdisjExt hb_len_s hl_loc_s hrwf₁ hshr_pure) $$
         Hfr₁ with ⟨%bvs, %v_ret_llbc, %hv_ret, %backHVs_act, %shrRets,
           ⟨%hbvs_fst, %htm_ret, %hsm_ret, %hret_cond, %hbacks⟩, #Hinv, Hbvs, Hret_pt, Hraw_ret, Hconcs⟩
       imodintro
@@ -4674,6 +4692,7 @@ theorem finalSym_exit_to_funSpecPost {hlc : HasLC} {st : Iris.Stuckness} {E : Co
       iintro !> %vs_ret %u_ret %hlen_vs_ret #Hvc Hanon
       unfold funSpecPost; dsimp only []; rw [hi_fd]
       dsimp only [fd_sym] at hlen_backs_act hisEmpty_eq hwp_eq ⊢
+      rw [show (!(toSymbolicFunDecl fd).emitBack) = Bool.true from rfl]
       irevert Hwp₁ Hconcs; rw [hisEmpty_eq]
       cases hm : (toSymbolicFunDecl fd).hasMutSignature
       · simp only [Bool.false_eq_true, Bool.false_and, ↓reduceIte]
@@ -4693,8 +4712,75 @@ theorem finalSym_exit_to_funSpecPost {hlc : HasLC} {st : Iris.Stuckness} {E : Co
 
 /-! ## Section 4: Callee Body Verification (`fn_body_sound_sym`, `fn_body_sound`) & Mutual Fixpoint (`prog_fnSpecs_sound`) -/
 
+private theorem llbcShrLeaves_eq_nil_of_hasShrBorrows_false {τ : Ty}
+    (h : τ.hasShrBorrows = Bool.false) (v : LLBC.Val) (hv : HLLC.Val) :
+    llbcShrLeaves τ v hv = [] := by
+  induction τ generalizing v hv with
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [Ty.hasShrBorrows, Bool.or_eq_false_iff] at h
+    cases v <;> cases hv <;> simp [llbcShrLeaves, ih₀ h.1, ih₁ h.2]
+  | ref _ _ => simp [Ty.hasShrBorrows] at h
+  | _ => cases v <;> cases hv <;> rfl
+
+private theorem funSpecPre_extract_shrArgs_nil {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset}
+    {prog : Prog} {prog_hllc : HLLC.Prog}
+    (i : FunSpecIdx (hlc := hlc) (GF := GF) prog prog_hllc) :
+    funSpecPre E i ⊢
+      funSpecPre E i ∗
+      ⌜i.fd.params.any (fun (_, τ) => τ.hasShrBorrows) = Bool.false → i.shrArgs = []⌝ := by
+  refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
+  unfold funSpecPre
+  iintro ⟨%_, ⟨_, _, _, _, %hsm⟩, _, _, _⟩
+  ipureintro
+  intro hno
+  have hnil : ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
+      fun q => llbcShrLeaves q.1.2 q.2.1 q.2.2) = [] := by
+    refine List.flatMap_eq_nil_iff.mpr fun q hq => ?_
+    have hp_mem : q.1 ∈ i.fd.params := (List.of_mem_zip hq).1
+    have hfalse : q.1.2.hasShrBorrows = Bool.false :=
+      Bool.eq_false_iff.mpr (List.any_eq_false.mp hno q.1 hp_mem)
+    exact llbcShrLeaves_eq_nil_of_hasShrBorrows_false hfalse q.2.1 q.2.2
+  rw [hnil] at hsm
+  cases h : i.shrArgs
+  · rfl
+  · rw [h] at hsm; cases hsm
+
+private theorem concreteAbsInterpG_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] (inst₁ inst₂ : HLLC.Iris.HasMagicSpecs GF)
+    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) (prog_hllc : HLLC.Prog)
+    (loansIn borrowsOut : List (LLBC.Loan × LLBCSharp.Ty))
+    (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)) (v_back : HLLC.Val) (pureShr : Bool) :
+    @ConcreteAbsInterpG hlc GF _ inst₁ E prog_hllc loansIn borrowsOut shrIn shrOut v_back pureShr =
+    @ConcreteAbsInterpG hlc GF _ inst₂ E prog_hllc loansIn borrowsOut shrIn shrOut v_back pureShr := by
+  unfold ConcreteAbsInterpG HLLC.Iris.wpM
+  cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
+
+private theorem funSpecPre_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] (inst₁ inst₂ : HLLC.Iris.HasMagicSpecs GF)
+    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) {prog : Prog} {prog_hllc : HLLC.Prog} :
+    @funSpecPre hlc E GF _ inst₁ prog prog_hllc = @funSpecPre hlc E GF _ inst₂ prog prog_hllc := by
+  funext i; unfold funSpecPre HLLC.Iris.wpM
+  cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
+
+private theorem funSpecPost_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] (inst₁ inst₂ : HLLC.Iris.HasMagicSpecs GF)
+    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) {prog : Prog} {prog_hllc : HLLC.Prog} :
+    @funSpecPost hlc E GF _ inst₁ prog prog_hllc = @funSpecPost hlc E GF _ inst₂ prog prog_hllc := by
+  funext i r
+  cases r with
+  | val vs => simp only [funSpecPost, concreteAbsInterpG_congr_mspecs inst₁ inst₂ hm]
+  | eff e => cases e <;> rfl
+
+private theorem progFnSpecs_congr_mspecs {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] (inst₁ inst₂ : HLLC.Iris.HasMagicSpecs GF)
+    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) (prog : Prog) (prog_hllc : HLLC.Prog) :
+    @ProgFnSpecs hlc st E GF _ inst₁ prog prog_hllc = @ProgFnSpecs hlc st E GF _ inst₂ prog prog_hllc := by
+  unfold ProgFnSpecs
+  rw [funSpecPre_congr_mspecs inst₁ inst₂ hm, funSpecPost_congr_mspecs inst₁ inst₂ hm]
+
 theorem fn_body_sound_sym {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [instM : HLLC.Iris.HasMagicSpecs GF]
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {prog_sym : Prog} {prog_hllc_raw : HLLC.Prog}
     (hregions : ∀ fn fd_s, prog_sym.findFun? fn = some fd_s → fd_s.regions.Nodup)
@@ -4721,8 +4807,16 @@ theorem fn_body_sound_sym {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
           localBlocks'.zip ((PL.compileFunDecl fd).locals.map (fun p => List.replicate p.2 .bot))) -∗
         WP (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.retTy.sizeof
             (PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd).body)) @ st ; E {{ funSpecPost E i }} := by
+  rcases instM with ⟨ms, p₀⟩
+  let instBody : HLLC.Iris.HasMagicSpecs GF :=
+    { mspecs := ms
+      pureShr := (toSymbolicFunDecl fd).params.any (fun (_, τ) => τ.hasShrBorrows) }
+  rw [progFnSpecs_congr_mspecs ⟨ms, p₀⟩ instBody rfl,
+    funSpecPre_congr_mspecs ⟨ms, p₀⟩ instBody rfl,
+    funSpecPost_congr_mspecs ⟨ms, p₀⟩ instBody rfl]
+  letI : HLLC.Iris.HasMagicSpecs GF := instBody
   rcases hbc with ⟨absIds, A_ext, paramVals, Ω₀, S_out, K_out, e_body,
-    hinit, hsym_stmt, hlen_SK, hregs_p, hregs_r, hbody_hllc, _, hparams_hllc, _, hexit⟩
+    hinit, hsym_stmt, hlen_SK, hregs_p, hregs_r, hbody_hllc, _, hparams_hllc, _, hexit, hno_emit_fd⟩
   have hK_noTmp : ∀ k ∈ K_out, ∀ j, k.hasVar (tmpVar j) = Bool.false := by
     intro k hk_m j
     obtain ⟨idx, hidx_k, rfl⟩ := List.getElem_of_mem hk_m
@@ -4733,6 +4827,11 @@ theorem fn_body_sound_sym {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
         (finalContHLLC_hasVar_tmpVar_false (toSymbolicFunDecl fd) absIds) j
   iintro #Hinv #Hall Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
     ⟨%hb_len, %hl_loc_len, %henv⟩ Hret_sz Hret_sl Hblocks
+  icases funSpecPre_extract_shrArgs_nil i $$ Hpre with ⟨Hpre, %hshr_nil_fn⟩
+  have hshr_pure : i.shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true := by
+    cases hp : (toSymbolicFunDecl fd).params.any (fun (_, τ) => τ.hasShrBorrows)
+    · exact .inl (hshr_nil_fn (by rwa [hi_fd]))
+    · exact .inr hp
   have hb_len_f : paramBlocks.length = fd.params.length := by
     have hp_eq : (toSymbolicFunDecl fd).params.length = fd.params.length := by simp [toSymbolicFunDecl]
     exact hb_len.trans ((hi_fd ▸ i.hlen_pls).trans hp_eq)
@@ -4757,9 +4856,9 @@ theorem fn_body_sound_sym {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
     (fun w => by
       dsimp only [PL.Iris.EctxItem.fillItem]
       exact finalSym_exit_to_funSpecPost (st := st) hsub hi_fd hinit hregs_r hb hdisjExt
-        hb_len_f hl_loc_f hlen_SK hexit w))
+        hb_len_f hl_loc_f hlen_SK hexit hshr_pure w))
   have hp_stmt : (∀ k ∈ K_out, ∀ idx, k.hasVar (tmpVar idx) = Bool.false) ∧ ReorgWF Ω₀ ρ₀ := ⟨hK_noTmp, hrwf₀⟩
-  ihave Hstmt := stmt_sound (st := st) hsub hregions hbmap_env hsym_stmt
+  ihave Hstmt := stmt_sound (st := st) hsub hregions hbmap_env hsym_stmt hno_emit_fd
   irevert Hstmt; unfold StmtGoal; iintro Hstmt
   iapply Hstmt $$ [] %ρ₀ %(i.Ψ_hllc) %hp_stmt Hfr₀ Hwp₀
   · imodintro; iexact Hall
@@ -4986,7 +5085,7 @@ theorem hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
             TyMatchesLLBC (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
             HLLC.SimRtValStar (.val (if (toSymbolicTy fd.retTy).hasMutBorrows && !fd.regions.isEmpty then hv_ret.pair (mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂⌝ ∗
           LLBC.Iris.HasValConcretizes v_ret_llbc vs_ret) }} := by
-  letI : HLLC.Iris.HasMagicSpecs GF := ⟨MSpecs⟩
+  letI : HLLC.Iris.HasMagicSpecs GF := { mspecs := MSpecs }
   have hps_sym : (toSymbolicFunDecl fd).params = [] := by simp [toSymbolicFunDecl, hparams]
   have hret_sz : (toSymbolicFunDecl fd).retTy.sizeof = fd.retTy.sizeof := by
     have := sizeof_toLLBCTy (toSymbolicFunDecl fd).retTy
@@ -5018,8 +5117,8 @@ theorem hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
   · intro w; cases w with
     | val vs_ret =>
       unfold funSpecPost FunDecl.hasMutSignature; dsimp only [idx]; rw [hps_sym]
-      simp only [List.any_nil, Bool.false_or]
       dsimp only [toSymbolicFunDecl]
+      simp only [List.any_nil, Bool.false_or]
       iintro ⟨%v_ret_llbc, %_, %hv_ret, %backHVs, %_, ⟨%hlen_vs, %_, %_, %htm, %_, %_⟩, #Hvc, _, _, Hfupd, _⟩
       imod Hfupd with ⟨%r₂, %hsim, %hφ⟩
       imodintro; iright

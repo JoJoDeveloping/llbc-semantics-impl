@@ -11,7 +11,7 @@ def Ty.toStr : Ty → String
   | .pair τ₀ τ₁ => s!"({τ₀.toStr} × {τ₁.toStr})"
   | .sum τ₀ τ₁ => s!"({τ₀.toStr} + {τ₁.toStr})"
   | .fn τ_arg τ_ret => s!"({τ_arg.toStr} -> {τ_ret.toStr})"
-  | .rawPtr τ => s!"*mut {τ.toStr}"
+  | .ptr => "ptr"
 
 instance : ToString Ty where
   toString := Ty.toStr

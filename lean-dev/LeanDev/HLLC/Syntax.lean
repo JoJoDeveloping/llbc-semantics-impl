@@ -14,7 +14,7 @@ inductive Ty where
   | pair (τ₀ τ₁ : Ty)
   | sum  (τ₀ τ₁ : Ty)
   | fn   (τ_arg τ_ret : Ty)
-  | rawPtr (τ : Ty)
+  | ptr
   deriving DecidableEq, Repr, Inhabited
 
 /-! ## Expressions and Values (Iris Style) -/
@@ -108,6 +108,7 @@ instance : BEq Val where
 @[match_pattern] abbrev Val.bool (b : Bool) : Val := .lit (.bool b)
 @[match_pattern] abbrev Val.int (n : Int) : Val := .lit (.int n)
 @[match_pattern] abbrev Val.unit : Val := .lit .unit
+@[match_pattern] abbrev Val.ptr (bi off : Nat) : Val := .rawPtr bi off
 
 @[match_pattern] abbrev Expr.lit (l : Lit) : Expr := .val (.lit l)
 @[match_pattern] abbrev Expr.bool (b : Bool) : Expr := .lit (.bool b)

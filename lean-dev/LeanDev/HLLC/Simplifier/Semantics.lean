@@ -3053,9 +3053,9 @@ theorem wp_bindVal_bindVal_fupd_eta {hlc : HasLC} {GF : BundledGFunctors} [InvGS
 
 /-! ### First-Order Value Helpers -/
 
-/-- Closure-free types (`Ty.fn` never appears outside raw pointer phantom types). -/
+/-- Closure-free types (`Ty.fn` never appears). -/
 @[simp] def Ty.isFirstOrder : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ => true
+  | .bool | .int | .unit | .ptr => true
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.isFirstOrder && τ₁.isFirstOrder
   | .fn _ _ => false
 
@@ -3163,14 +3163,14 @@ structure _root_.LeanDev.HLLC.Iris.MagicSpecs.SimCompatible {hlc : HasLC} {GF : 
     ∀ (Φ₁ Φ₂ : Post GF),
       ⊢ (∀ (r₁ r₂ : RtVal) (_ : SimRtValTy prog₁ τ_ret r₁ r₂ ∧ RtVal.MagicRetValid validRet r₁),
           Φ₂ r₂ -∗ Φ₁ r₁) -∗
-        MSpecs.run op E vs₂ Φ₂ ={E}=∗ MSpecs.run op E vs₁ Φ₁
+        MSpecs.run op τ_ret E vs₂ Φ₂ ={E}=∗ MSpecs.run op τ_ret E vs₁ Φ₁
   fwd : ∀ (op : MagicName) (E : CoPset) (τs : List Ty) (τ_ret : Ty),
     validRet op τ_ret →
     ∀ {vs₁ vs₂ : List Val}, SimArgsOut prog₁ τs (some vs₁) (some vs₂) →
     ∀ (Φ₁ Φ₂ : Post GF),
       ⊢ (∀ (r₁ r₂ : RtVal) (_ : SimRtValTy prog₁ τ_ret r₁ r₂ ∧ RtVal.MagicRetValid validRet r₁),
           Φ₁ r₁ -∗ Φ₂ r₂) -∗
-        MSpecs.run op E vs₁ Φ₁ ={E}=∗ MSpecs.run op E vs₂ Φ₂
+        MSpecs.run op τ_ret E vs₁ Φ₁ ={E}=∗ MSpecs.run op τ_ret E vs₂ Φ₂
 
 def _root_.LeanDev.HLLC.Iris.MagicSpecs.SimCompatible.empty {hlc : HasLC} {GF : BundledGFunctors}
     [InvGS_gen hlc GF] (prog₁ : Prog) :
@@ -3233,17 +3233,18 @@ def _root_.LeanDev.HLLC.Iris.MagicSpecs.ofHoareTable_simCompatible {hlc : HasLC}
     (validRet : MagicName → Ty → Prop)
     (hpre : ∀ op s, tbl op = some s → ∀ τs τ_ret {vs₁ vs₂ : List Val},
       validRet op τ_ret → SimArgsOut prog₁ τs (some vs₁) (some vs₂) →
-      (∀ i, ⊢ s.Pre i vs₂ -∗ s.Pre i vs₁) ∧ (∀ i, ⊢ s.Pre i vs₁ -∗ s.Pre i vs₂))
+      (∀ i, ⊢ s.Pre i τ_ret vs₂ -∗ s.Pre i τ_ret vs₁) ∧
+      (∀ i, ⊢ s.Pre i τ_ret vs₁ -∗ s.Pre i τ_ret vs₂))
     (hpost_bwd : ∀ op s, tbl op = some s → ∀ τs τ_ret {vs₁ vs₂ : List Val} (i : s.Idx) (r₁ : RtVal),
       validRet op τ_ret → SimArgsOut prog₁ τs (some vs₁) (some vs₂) →
-      ⊢ s.Post i vs₁ r₁ -∗
+      ⊢ s.Post i τ_ret vs₁ r₁ -∗
         ∃ r₂ : RtVal, ⌜SimRtValTy prog₁ τ_ret r₁ r₂ ∧ RtVal.MagicRetValid validRet r₁⌝ ∗
-          s.Post i vs₂ r₂)
+          s.Post i τ_ret vs₂ r₂)
     (hpost_fwd : ∀ op s, tbl op = some s → ∀ τs τ_ret {vs₁ vs₂ : List Val} (i : s.Idx) (r₂ : RtVal),
       validRet op τ_ret → SimArgsOut prog₁ τs (some vs₁) (some vs₂) →
-      ⊢ s.Post i vs₂ r₂ -∗
+      ⊢ s.Post i τ_ret vs₂ r₂ -∗
         ∃ r₁ : RtVal, ⌜SimRtValTy prog₁ τ_ret r₁ r₂ ∧ RtVal.MagicRetValid validRet r₁⌝ ∗
-          s.Post i vs₁ r₁) :
+          s.Post i τ_ret vs₁ r₁) :
     MagicSpecs.SimCompatible prog₁ (MagicSpecs.ofHoareTable tbl) where
   validRet := validRet
   bwd := fun op E τs τ_ret hret vs₁ vs₂ hargs Φ₁ Φ₂ => by
@@ -3265,7 +3266,7 @@ def _root_.LeanDev.HLLC.Iris.MagicSpecs.ofHoareTable_simCompatible {hlc : HasLC}
       · iintro %r₁ Hp₁
         ihave H₂ : iprop(∃ r₂ : RtVal,
             ⌜SimRtValTy prog₁ τ_ret r₁ r₂ ∧ RtVal.MagicRetValid validRet r₁⌝ ∗
-            s.Post i vs₂ r₂) $$ [Hp₁]
+            s.Post i τ_ret vs₂ r₂) $$ [Hp₁]
         · iapply (hpost_bwd op s htbl τs τ_ret i r₁ hret hargs) $$ Hp₁
         icases H₂ with ⟨%r₂, %hR, Hp₂⟩
         ihave HΦ₂ : (|={E}=> Φ₂ r₂) $$ [Hpost Hp₂]
@@ -3291,7 +3292,7 @@ def _root_.LeanDev.HLLC.Iris.MagicSpecs.ofHoareTable_simCompatible {hlc : HasLC}
       · iintro %r₂ Hp₂
         ihave H₁ : iprop(∃ r₁ : RtVal,
             ⌜SimRtValTy prog₁ τ_ret r₁ r₂ ∧ RtVal.MagicRetValid validRet r₁⌝ ∗
-            s.Post i vs₁ r₁) $$ [Hp₂]
+            s.Post i τ_ret vs₁ r₁) $$ [Hp₂]
         · iapply (hpost_fwd op s htbl τs τ_ret i r₂ hret hargs) $$ Hp₂
         icases H₁ with ⟨%r₁, %hR, Hp₁⟩
         ihave HΦ₁ : (|={E}=> Φ₁ r₁) $$ [Hpost Hp₁]
@@ -3306,11 +3307,13 @@ def _root_.LeanDev.HLLC.Iris.MagicSpecs.ofHoareTable_simCompatible_firstOrder {h
     {GF : BundledGFunctors} [InvGS_gen hlc GF] (prog₁ : Prog)
     (tbl : MagicName → Option (HoareMagicSpec GF))
     (validRet : MagicName → Ty → Prop)
-    (hpre_fo : ∀ op s, tbl op = some s → ∀ (i : s.Idx) (vs : List Val),
-      ⊢ s.Pre i vs -∗ ⌜∀ v ∈ vs, v.isFirstOrder = true⌝ ∗ s.Pre i vs)
-    (hpost_ty : ∀ op s, tbl op = some s → ∀ (i : s.Idx) (vs : List Val) (r : RtVal) (τ_ret : Ty),
+    (hpre_fo : ∀ op s, tbl op = some s → ∀ (i : s.Idx) (τ_ret : Ty) (vs : List Val),
       validRet op τ_ret →
-      ⊢ s.Post i vs r -∗ ⌜RtValHasType prog₁ r τ_ret ∧ r.isFirstOrder = true⌝ ∗ s.Post i vs r) :
+      ⊢ s.Pre i τ_ret vs -∗ ⌜∀ v ∈ vs, v.isFirstOrder = true⌝ ∗ s.Pre i τ_ret vs)
+    (hpost_ty : ∀ op s, tbl op = some s → ∀ (i : s.Idx) (τ_ret : Ty) (vs : List Val) (r : RtVal),
+      validRet op τ_ret →
+      ⊢ s.Post i τ_ret vs r -∗ ⌜RtValHasType prog₁ r τ_ret ∧ r.isFirstOrder = true⌝ ∗
+        s.Post i τ_ret vs r) :
     MagicSpecs.SimCompatible prog₁ (MagicSpecs.ofHoareTable tbl) where
   validRet := validRet
   bwd := fun op E τs τ_ret hret vs₁ vs₂ hargs Φ₁ Φ₂ => by
@@ -3332,8 +3335,8 @@ def _root_.LeanDev.HLLC.Iris.MagicSpecs.ofHoareTable_simCompatible_firstOrder {h
       iintro W H
       imod H
       icases H with ⟨%i, Hpre, Hpost⟩
-      ihave Hfo : iprop(⌜∀ v ∈ vs₂, v.isFirstOrder = true⌝ ∗ s.Pre i vs₂) $$ [Hpre]
-      · iapply (hpre_fo op s htbl i vs₂) $$ Hpre
+      ihave Hfo : iprop(⌜∀ v ∈ vs₂, v.isFirstOrder = true⌝ ∗ s.Pre i τ_ret vs₂) $$ [Hpre]
+      · iapply (hpre_fo op s htbl i τ_ret vs₂ hret) $$ Hpre
       icases Hfo with ⟨%hfo, Hpre'⟩
       have heq : vs₁ = vs₂ := args_eq_right hargs.1 hfo
       subst heq
@@ -3344,8 +3347,8 @@ def _root_.LeanDev.HLLC.Iris.MagicSpecs.ofHoareTable_simCompatible_firstOrder {h
       · iexact Hpre'
       · iintro %r Hp
         ihave Hty : iprop(⌜RtValHasType prog₁ r τ_ret ∧ r.isFirstOrder = true⌝ ∗
-            s.Post i vs₁ r) $$ [Hp]
-        · iapply (hpost_ty op s htbl i vs₁ r τ_ret hret) $$ Hp
+            s.Post i τ_ret vs₁ r) $$ [Hp]
+        · iapply (hpost_ty op s htbl i τ_ret vs₁ r hret) $$ Hp
         icases Hty with ⟨%hty, Hp'⟩
         ihave HΦ₂ : (|={E}=> Φ₂ r) $$ [Hpost Hp']
         · iapply Hpost $$ %r Hp'
@@ -3372,8 +3375,8 @@ def _root_.LeanDev.HLLC.Iris.MagicSpecs.ofHoareTable_simCompatible_firstOrder {h
       iintro W H
       imod H
       icases H with ⟨%i, Hpre, Hpost⟩
-      ihave Hfo : iprop(⌜∀ v ∈ vs₁, v.isFirstOrder = true⌝ ∗ s.Pre i vs₁) $$ [Hpre]
-      · iapply (hpre_fo op s htbl i vs₁) $$ Hpre
+      ihave Hfo : iprop(⌜∀ v ∈ vs₁, v.isFirstOrder = true⌝ ∗ s.Pre i τ_ret vs₁) $$ [Hpre]
+      · iapply (hpre_fo op s htbl i τ_ret vs₁ hret) $$ Hpre
       icases Hfo with ⟨%hfo, Hpre'⟩
       have heq : vs₁ = vs₂ := args_eq_left hargs.1 hfo
       subst heq
@@ -3384,8 +3387,8 @@ def _root_.LeanDev.HLLC.Iris.MagicSpecs.ofHoareTable_simCompatible_firstOrder {h
       · iexact Hpre'
       · iintro %r Hp
         ihave Hty : iprop(⌜RtValHasType prog₁ r τ_ret ∧ r.isFirstOrder = true⌝ ∗
-            s.Post i vs₁ r) $$ [Hp]
-        · iapply (hpost_ty op s htbl i vs₁ r τ_ret hret) $$ Hp
+            s.Post i τ_ret vs₁ r) $$ [Hp]
+        · iapply (hpost_ty op s htbl i τ_ret vs₁ r hret) $$ Hp
         icases Hty with ⟨%hty, Hp'⟩
         ihave HΦ₁ : (|={E}=> Φ₁ r) $$ [Hpost Hp']
         · iapply Hpost $$ %r Hp'

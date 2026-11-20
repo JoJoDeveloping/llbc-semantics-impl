@@ -60,68 +60,71 @@ end FUpdHelpers
 section MagicSpecsDef
 
 /-- General Iris WP-transformer table for `HLLC.Expr.magic`.
-    Each magic operation `op : MagicName` is interpreted at mask `E : CoPset` and argument
-    values `vs : List Val` as a predicate transformer `Post GF → IProp GF` satisfying
-    non-expansiveness, fancy-update wand, fancy-update absorption, and mask monotonicity. -/
+    Each magic operation `op : MagicName` at annotated return type `retTy : Ty` is interpreted at
+    mask `E : CoPset` and argument values `vs : List Val` as a predicate transformer
+    `Post GF → IProp GF` satisfying non-expansiveness, fancy-update wand, fancy-update absorption,
+    and mask monotonicity. -/
 structure MagicSpecs {hlc : HasLC} (GF : BundledGFunctors) [InvGS_gen hlc GF] where
-  run : MagicName → CoPset → List Val → Post GF → IProp GF
-  ne : ∀ (op : MagicName) (E : CoPset) (vs : List Val) (n : Nat) {Φ₁ Φ₂ : Post GF},
-    (∀ r, Φ₁ r ≡{n}≡ Φ₂ r) → run op E vs Φ₁ ≡{n}≡ run op E vs Φ₂
-  wand_fupd : ∀ (op : MagicName) (E : CoPset) (vs : List Val) (Φ Ψ : Post GF),
-    ⊢ (∀ r, Φ r ={E}=∗ Ψ r) -∗ run op E vs Φ ={E}=∗ run op E vs Ψ
-  fupd_absorb : ∀ (op : MagicName) (E : CoPset) (vs : List Val) (Φ : Post GF),
-    iprop(|={E}=> run op E vs Φ) ⊢ run op E vs Φ
-  mask_mono : ∀ (op : MagicName) {E₁ E₂ : CoPset}, E₁ ⊆ E₂ → ∀ (vs : List Val) (Φ : Post GF),
-    run op E₁ vs Φ ⊢ run op E₂ vs Φ
+  run : MagicName → Ty → CoPset → List Val → Post GF → IProp GF
+  ne : ∀ (op : MagicName) (retTy : Ty) (E : CoPset) (vs : List Val) (n : Nat) {Φ₁ Φ₂ : Post GF},
+    (∀ r, Φ₁ r ≡{n}≡ Φ₂ r) → run op retTy E vs Φ₁ ≡{n}≡ run op retTy E vs Φ₂
+  wand_fupd : ∀ (op : MagicName) (retTy : Ty) (E : CoPset) (vs : List Val) (Φ Ψ : Post GF),
+    ⊢ (∀ r, Φ r ={E}=∗ Ψ r) -∗ run op retTy E vs Φ ={E}=∗ run op retTy E vs Ψ
+  fupd_absorb : ∀ (op : MagicName) (retTy : Ty) (E : CoPset) (vs : List Val) (Φ : Post GF),
+    iprop(|={E}=> run op retTy E vs Φ) ⊢ run op retTy E vs Φ
+  mask_mono : ∀ (op : MagicName) (retTy : Ty) {E₁ E₂ : CoPset}, E₁ ⊆ E₂ →
+    ∀ (vs : List Val) (Φ : Post GF),
+    run op retTy E₁ vs Φ ⊢ run op retTy E₂ vs Φ
 
 namespace MagicSpecs
 
 variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
 
-theorem wand (MSpecs : MagicSpecs GF) (op : MagicName) (E : CoPset)
+theorem wand (MSpecs : MagicSpecs GF) (op : MagicName) (retTy : Ty) (E : CoPset)
     (vs : List Val) (Φ Ψ : Post GF) :
-    ⊢ (∀ r, Φ r -∗ Ψ r) -∗ MSpecs.run op E vs Φ -∗ MSpecs.run op E vs Ψ := by
+    ⊢ (∀ r, Φ r -∗ Ψ r) -∗ MSpecs.run op retTy E vs Φ -∗ MSpecs.run op retTy E vs Ψ := by
   iintro Hw H
-  ihave H' : (|={E}=> MSpecs.run op E vs Ψ) $$ [Hw H]
-  · iapply (MSpecs.wand_fupd op E vs Φ Ψ) $$ [Hw] H
+  ihave H' : (|={E}=> MSpecs.run op retTy E vs Ψ) $$ [Hw H]
+  · iapply (MSpecs.wand_fupd op retTy E vs Φ Ψ) $$ [Hw] H
     iintro %r Hr
     iapply fupd_intro_wand
     iapply Hw $$ Hr
-  exact MSpecs.fupd_absorb op E vs Ψ
+  exact MSpecs.fupd_absorb op retTy E vs Ψ
 
-theorem fupd_absorb_eq (MSpecs : MagicSpecs GF) (op : MagicName) (E : CoPset)
+theorem fupd_absorb_eq (MSpecs : MagicSpecs GF) (op : MagicName) (retTy : Ty) (E : CoPset)
     (vs : List Val) (Φ : Post GF) :
-    iprop(|={E}=> MSpecs.run op E vs Φ) = MSpecs.run op E vs Φ :=
-  BIBase.BiEntails.to_eq ⟨MSpecs.fupd_absorb op E vs Φ, fupd_intro⟩
+    iprop(|={E}=> MSpecs.run op retTy E vs Φ) = MSpecs.run op retTy E vs Φ :=
+  BIBase.BiEntails.to_eq ⟨MSpecs.fupd_absorb op retTy E vs Φ, fupd_intro⟩
 
 /-- Empty magic specification table: any magic call reduces to `|={E}=> False`. -/
 def empty : MagicSpecs GF where
-  run _ E _ _ := iprop(|={E}=> False)
-  ne _ _ _ _ _ _ _ := .rfl
-  wand_fupd _ _ _ _ _ := wand_intro (sep_elim_right.trans (wand_intro (sep_elim_right.trans fupd_intro)))
-  fupd_absorb _ _ _ _ := by rw [fupd_idem_eq]
-  mask_mono _ _ _ hsub _ _ := fupd_mask_mono hsub
+  run _ _ E _ _ := iprop(|={E}=> False)
+  ne _ _ _ _ _ _ _ _ := .rfl
+  wand_fupd _ _ _ _ _ _ := wand_intro (sep_elim_right.trans (wand_intro (sep_elim_right.trans fupd_intro)))
+  fupd_absorb _ _ _ _ _ := by rw [fupd_idem_eq]
+  mask_mono _ _ _ _ hsub _ _ := fupd_mask_mono hsub
 
 instance : Inhabited (MagicSpecs GF) := ⟨MagicSpecs.empty⟩
 
 end MagicSpecs
 
-/-- Hoare-pair specification of a single magic primitive, quantified over an index `Idx`. -/
+/-- Hoare-pair specification of a single magic primitive, quantified over an index `Idx`
+    and parameterized by the call's annotated return type `Ty`. -/
 structure HoareMagicSpec (GF : BundledGFunctors) where
   Idx  : Type
-  Pre  : Idx → List Val → IProp GF
-  Post : Idx → List Val → RtVal → IProp GF
+  Pre  : Idx → Ty → List Val → IProp GF
+  Post : Idx → Ty → List Val → RtVal → IProp GF
 
 namespace HoareMagicSpec
 
-/-- Non-indexed Hoare-pair specification. -/
+/-- Non-indexed Hoare-pair specification (independent of `retTy`). -/
 def mkSimple {GF : BundledGFunctors}
     (Pre : List Val → IProp GF) (Post : List Val → RtVal → IProp GF) : HoareMagicSpec GF where
   Idx := Unit
-  Pre _ := Pre
-  Post _ := Post
+  Pre _ _ := Pre
+  Post _ _ := Post
 
-/-- Pure non-indexed Hoare-pair specification. -/
+/-- Pure non-indexed Hoare-pair specification (independent of `retTy`). -/
 def mkPure {GF : BundledGFunctors}
     (pre : List Val → Prop) (post : List Val → RtVal → Prop) : HoareMagicSpec GF :=
   mkSimple (fun vs => iprop(⌜pre vs⌝)) (fun vs r => iprop(⌜post vs r⌝))
@@ -134,17 +137,17 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
 
 /-- Build a `MagicSpecs` table from a map of `HoareMagicSpec`s (unmapped ops get `|={E}=> False`). -/
 def ofHoareTable (tbl : MagicName → Option (HoareMagicSpec GF)) : MagicSpecs GF where
-  run op E vs Φ :=
+  run op retTy E vs Φ :=
     match tbl op with
-    | some s => iprop(|={E}=> ∃ i : s.Idx, s.Pre i vs ∗ (∀ r, s.Post i vs r ={E}=∗ Φ r))
+    | some s => iprop(|={E}=> ∃ i : s.Idx, s.Pre i retTy vs ∗ (∀ r, s.Post i retTy vs r ={E}=∗ Φ r))
     | none => iprop(|={E}=> False)
-  ne op E vs n Φ₁ Φ₂ hΦ := by
+  ne op retTy E vs n Φ₁ Φ₂ hΦ := by
     cases tbl op with
     | none => exact .rfl
     | some s =>
       refine BIFUpdate.ne.ne (exists_ne fun i => sep_ne.ne .rfl ?_)
       exact forall_ne fun r => wand_ne.ne .rfl (BIFUpdate.ne.ne (hΦ r))
-  wand_fupd op E vs Φ Ψ := by
+  wand_fupd op retTy E vs Φ Ψ := by
     cases tbl op with
     | none => exact wand_intro (sep_elim_right.trans (wand_intro (sep_elim_right.trans fupd_intro)))
     | some s =>
@@ -160,9 +163,9 @@ def ofHoareTable (tbl : MagicName → Option (HoareMagicSpec GF)) : MagicSpecs G
         ihave Hr := HPost $$ %r HP
         imod Hr
         iapply Hw $$ Hr
-  fupd_absorb op E vs Φ := by
+  fupd_absorb op retTy E vs Φ := by
     cases tbl op <;> simp only [fupd_idem_eq] <;> exact .rfl
-  mask_mono op {E₁ E₂} hsub vs Φ := by
+  mask_mono op retTy {E₁ E₂} hsub vs Φ := by
     cases tbl op with
     | none => exact fupd_mask_mono hsub
     | some s =>
@@ -175,9 +178,16 @@ def single (op : MagicName) (s : HoareMagicSpec GF) : MagicSpecs GF :=
 
 end MagicSpecs
 
-/-- Carrier typeclass for ambient `MagicSpecs` (intentionally has NO global instance). -/
+/-- Carrier typeclass for ambient `MagicSpecs` (intentionally has NO global instance).
+    `pureShr` records whether ambient region abstractions additionally support `wpM`-free
+    shared-token release (disabled inside callers of `emitBack = true` external functions). -/
 class HasMagicSpecs {hlc : HasLC} (GF : BundledGFunctors) [InvGS_gen hlc GF] where
   mspecs : MagicSpecs GF
+  pureShr : Bool := Bool.true
+
+/-- Read `pureShr` from the ambient `[HasMagicSpecs GF]` instance. -/
+abbrev pureShrM {hlc : HasLC} (GF : BundledGFunctors) [InvGS_gen hlc GF] [s : HasMagicSpecs GF] : Bool :=
+  s.pureShr
 
 end MagicSpecsDef
 
@@ -255,8 +265,8 @@ mutual
               else
                 iprop(|={E}=> False)
           | none => iprop(|={E}=> False)
-    | .magic op _ args =>
-        wpStepArgs MSpecs E prog k args Φ (fun vs => iprop(|={E}=> MSpecs.run op E vs Φ))
+    | .magic op retTy args =>
+        wpStepArgs MSpecs E prog k args Φ (fun vs => iprop(|={E}=> MSpecs.run op retTy E vs Φ))
     | .loop e_init x_acc e_body =>
         wpStep MSpecs E prog k e_init (bindVal Φ fun v_init =>
           wpStep MSpecs E prog k (e_body.subst x_acc v_init) (bindVal Φ fun v_step =>
@@ -395,7 +405,7 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
 
 @[simp] theorem wpStep_magic (op : MagicName) (retTy : Ty) (args : List Expr) (Φ : Post GF) :
     wpStep MSpecs E prog k (.magic op retTy args) Φ =
-      wpStepArgs MSpecs E prog k args Φ (fun vs => iprop(|={E}=> MSpecs.run op E vs Φ)) := by
+      wpStepArgs MSpecs E prog k args Φ (fun vs => iprop(|={E}=> MSpecs.run op retTy E vs Φ)) := by
   rw [wpStep]
 
 @[simp] theorem wpStep_loop (e_init : Expr) (x_acc : Var) (e_body : Expr) (Φ : Post GF) :
@@ -564,10 +574,10 @@ mutual
           by_cases hlen : fd.params.length = vs.length <;> simp only [hlen, ↓reduceIte]
           · exact BIFUpdate.ne.ne (hk _ hΦ)
           · exact .rfl
-    | .magic op _ args =>
+    | .magic op retTy args =>
         simp only [wpStep_magic]
         refine wpStepArgs_ne hk args hΦ fun vs => ?_
-        exact BIFUpdate.ne.ne (MSpecs.ne op E vs n hΦ)
+        exact BIFUpdate.ne.ne (MSpecs.ne op retTy E vs n hΦ)
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         refine wpStep_ne hk e_init (bindVal_ne hΦ fun v_init => ?_)
@@ -757,7 +767,7 @@ mutual
             dsimp only []; split
             · rw [fupd_idem_eq]; iapply fupd_wand_wand; iapply (hk _ Φ₁ Φ₂) $$ Hw
             · rw [fupd_idem_eq]; exact fupd_false_wand
-    | .magic op _ args =>
+    | .magic op retTy args =>
         simp only [wpStep_magic]
         iintro Hw H; iapply (wpStepArgs_wand_fupd hk args) $$ [Hw] H
         iintro %o; cases o with
@@ -766,7 +776,7 @@ mutual
           dsimp only []
           rw [fupd_idem_eq]
           iapply fupd_wand_fupd_wand
-          iapply (MSpecs.wand_fupd op E vs Φ₁ Φ₂) $$ Hw
+          iapply (MSpecs.wand_fupd op retTy E vs Φ₁ Φ₂) $$ Hw
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         iintro Hw H; iapply (wpStep_wand_fupd hk e_init) $$ [Hw] H
@@ -967,7 +977,7 @@ mutual
             dsimp only []; split
             · iapply fupd_wand_wand; iapply (hk _ Φ₁ Φ₂) $$ Hw
             · exact fupd_false_wand
-    | .magic op _ args =>
+    | .magic op retTy args =>
         simp only [wpStep_magic]
         iintro Hw H; iapply (wpStepArgs_wand hk args) $$ [Hw] H
         iintro %o; cases o with
@@ -975,7 +985,7 @@ mutual
         | some vs =>
           dsimp only []
           iapply fupd_wand_wand
-          iapply (MSpecs.wand op E vs Φ₁ Φ₂) $$ Hw
+          iapply (MSpecs.wand op retTy E vs Φ₁ Φ₂) $$ Hw
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         iintro Hw H; iapply (wpStep_wand hk e_init) $$ [Hw] H
@@ -1358,11 +1368,11 @@ mutual
         | some fd =>
           by_cases hlen : fd.params.length = vs.length <;>
             simp only [hlen, ↓reduceIte] <;> exact fupd_mask_mono hE
-    | .magic op _ args =>
+    | .magic op retTy args =>
         simp only [wpStep_magic]
         refine (wpStepArgs_mask_mono_same hE hk args _ _).trans
           (wpStepArgs_mono_post hk args .rfl fun vs => ?_)
-        exact (fupd_mask_mono hE).trans (fupd_mono (MSpecs.mask_mono op hE vs Φ))
+        exact (fupd_mask_mono hE).trans (fupd_mono (MSpecs.mask_mono op retTy hE vs Φ))
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         refine (wpStep_mask_mono_same hE hk e_init _).trans
@@ -1974,12 +1984,12 @@ mutual
     | .call fn args =>
         simp only [wpStep_call]
         exact wpStepArgs_empty_to_wpStepArgs hk args _ _
-    | .magic op _ args =>
+    | .magic op retTy args =>
         simp only [wpStep_magic]
         refine (wpStepArgs_empty_to_wpStepArgs hk args _ _).trans
           (wpStepArgs_mono_post hk args .rfl fun vs => fupd_mono ?_)
         dsimp only [MagicSpecs.empty]
-        exact (fupd_mono (pure_elim False .rfl nofun)).trans (MSpecs.fupd_absorb op E vs Φ)
+        exact (fupd_mono (pure_elim False .rfl nofun)).trans (MSpecs.fupd_absorb op retTy E vs Φ)
     | .loop e_init x_acc e_body =>
         simp only [wpStep_loop]
         exact (wpStep_empty_to_wpStep hk e_init _).trans
@@ -2543,17 +2553,17 @@ theorem wp_call_vals {fn : FunName} {fd : FunDecl} {vs : List Val}
   wpWith_call_vals hfind hlen Φ
 
 /-- Unfolding `wpWith` on `.magic op retTy args`: evaluate arguments left-to-right, then apply
-    `MSpecs.run op E vs Φ`. -/
+    `MSpecs.run op retTy E vs Φ`. -/
 theorem wpWith_magic (op : MagicName) (retTy : Ty) (args : List Expr) (Φ : Post GF) :
     wpWith MSpecs E prog (.magic op retTy args) Φ =
-      wpArgsWith MSpecs E prog args Φ (fun vs => iprop(|={E}=> MSpecs.run op E vs Φ)) := by
+      wpArgsWith MSpecs E prog args Φ (fun vs => iprop(|={E}=> MSpecs.run op retTy E vs Φ)) := by
   rw [wpWith_eq_wpStep, wpStep_magic]
   rfl
 
-/-- Unfolding `wpWith` on `.magic op retTy (valExprs vs)`: directly `MSpecs.run op E vs Φ`. -/
+/-- Unfolding `wpWith` on `.magic op retTy (valExprs vs)`: directly `MSpecs.run op retTy E vs Φ`. -/
 @[simp] theorem wpWith_magic_valExprs (op : MagicName) (retTy : Ty) (vs : List Val) (Φ : Post GF) :
     wpWith MSpecs E prog (.magic op retTy (EctxItem.valExprs vs)) Φ =
-      MSpecs.run op E vs Φ := by
+      MSpecs.run op retTy E vs Φ := by
   rw [wpWith_magic, wpArgsWith_valExprs, fupd_idem_eq, MSpecs.fupd_absorb_eq]
 
 /-- Exact unfolding of a `MagicSpecs.ofHoareTable` magic primitive on evaluated arguments. -/
@@ -2561,7 +2571,7 @@ theorem wpWith_magic_hoare_eq {tbl : MagicName → Option (HoareMagicSpec GF)}
     {op : MagicName} {retTy : Ty} {s : HoareMagicSpec GF}
     (hfind : tbl op = some s) (vs : List Val) (Φ : Post GF) :
     wpWith (MagicSpecs.ofHoareTable tbl) E prog (.magic op retTy (EctxItem.valExprs vs)) Φ =
-      iprop(|={E}=> ∃ i : s.Idx, s.Pre i vs ∗ (∀ r, s.Post i vs r ={E}=∗ Φ r)) := by
+      iprop(|={E}=> ∃ i : s.Idx, s.Pre i retTy vs ∗ (∀ r, s.Post i retTy vs r ={E}=∗ Φ r)) := by
   rw [wpWith_magic_valExprs]
   dsimp only [MagicSpecs.ofHoareTable]
   rw [hfind]
@@ -2570,7 +2580,7 @@ theorem wpWith_magic_hoare_eq {tbl : MagicName → Option (HoareMagicSpec GF)}
 theorem wpWith_magic_hoare {tbl : MagicName → Option (HoareMagicSpec GF)}
     {op : MagicName} {retTy : Ty} {s : HoareMagicSpec GF}
     (hfind : tbl op = some s) (vs : List Val) (i : s.Idx) (Φ : Post GF) :
-    s.Pre i vs ∗ (∀ r, s.Post i vs r ={E}=∗ Φ r) ⊢
+    s.Pre i retTy vs ∗ (∀ r, s.Post i retTy vs r ={E}=∗ Φ r) ⊢
       wpWith (MagicSpecs.ofHoareTable tbl) E prog (.magic op retTy (EctxItem.valExprs vs)) Φ := by
   rw [wpWith_magic_hoare_eq hfind]
   iintro ⟨Hpre, Hpost⟩

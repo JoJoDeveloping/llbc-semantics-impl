@@ -1140,7 +1140,7 @@ theorem defaultValOfHLLCTy_valHasType (prog : HLLC.Prog) (τ : HLLC.Ty) :
   | bool => exact .litBool false
   | int => exact .litInt 0
   | unit => exact .litUnit
-  | rawPtr _ => exact .rawPtr 0 0
+  | ptr => exact .rawPtr 0 0
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
   | sum _ _ ih₀ _ => exact .inl ih₀
   | fn _ _ _ ih_ret => exact .lam (.val ih_ret)
@@ -1334,7 +1334,7 @@ theorem BorrowChecksHLLC.fd_hllc_sig {prog : Prog} {prog_hllc : HLLC.Prog}
     fd_hllc.retTy = eraseReturnTy fd ∧
     (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
     (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) := by
-  rcases hbc with ⟨_, _, _, _, _, _, _, _, _, _, hregs_p, hregs_r, _, hname, hparams, hret, _⟩
+  rcases hbc with ⟨_, _, _, _, _, _, _, _, _, _, hregs_p, hregs_r, _, hname, hparams, hret, _, _⟩
   exact ⟨hname, hparams, hret, hregs_p, hregs_r⟩
 
 end LeanDev.LLBCSharp.IrisWP

@@ -3596,7 +3596,7 @@ private theorem ownAbsEntry_substLoan {hlc : HasLC} {GF : BundledGFunctors} [LLB
       · ipureintro; exact ⟨hlam, fun ℓ => by rw [hbr]; exact hf _⟩
       · isplit
         · icases BI.and_elim_l $$ Hboth with Hrel
-          iintro %ls_in' ⟨%hnd', %hcov'⟩
+          iintro %hp %ls_in' ⟨%hnd', %hcov'⟩
           rw [shrTokBag_map σ L S q_req ls_in']
           iintro Hshr' Hraw'
           have hnd : (ls_in'.map σ).Nodup :=
@@ -3604,7 +3604,7 @@ private theorem ownAbsEntry_substLoan {hlc : HasLC} {GF : BundledGFunctors} [LLB
           have hcov : ∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ ls_in'.map σ := fun ℓ hs =>
             List.mem_map.mpr ⟨σ ℓ, hcov' (σ ℓ) (by dsimp only [σ]; rw [swapLoan_involutive]; exact hs),
               swapLoan_involutive _ _ _⟩
-          imod Hrel $$ %(ls_in'.map σ) %⟨hnd, hcov⟩ Hshr' Hraw' with ⟨%ls_out, ⟨%hnd_o, %hcov_o⟩, Hshr_out⟩
+          imod Hrel $$ %hp %(ls_in'.map σ) %⟨hnd, hcov⟩ Hshr' Hraw' with ⟨%ls_out, ⟨%hnd_o, %hcov_o⟩, Hshr_out⟩
           imodintro; iexists (ls_out.map σ)
           isplitl []
           · ipureintro
@@ -8477,11 +8477,11 @@ private theorem ownAbsEntry_mergeAbs {hlc : HasLC} {GF : BundledGFunctors} [LLBC
     · isplit
       · icases BI.and_elim_l $$ Hboth₀ with Hrel₀
         icases BI.and_elim_l $$ Hboth₁ with Hrel₁
-        iintro %ls_in ⟨%hnd_in, %hcov_in⟩ Hbag _
+        iintro %hp %ls_in ⟨%hnd_in, %hcov_in⟩ Hbag _
         icases (shrTokBag_add L S (fun ℓ => optQpSub (q_req₀ ℓ) (c ℓ)) q_req₁ ls_in).1 $$ Hbag with ⟨Hq₀', Hq₁⟩
         have hcov₁ : ls_in.Nodup ∧ ∀ ℓ, (q_req₁ ℓ).isSome = Bool.true → ℓ ∈ ls_in :=
           ⟨hnd_in, fun ℓ hs => hcov_in ℓ (by rw [FracMap.add_apply, mrg_optQpAdd_isSome, hs, Bool.or_true])⟩
-        imod Hrel₁ $$ %ls_in %hcov₁ Hq₁ Hraw₁ with ⟨%ls_o1, ⟨%hnd_o1, %hcov_o1⟩, Hsh_o1⟩
+        imod Hrel₁ $$ %hp %ls_in %hcov₁ Hq₁ Hraw₁ with ⟨%ls_o1, ⟨%hnd_o1, %hcov_o1⟩, Hsh_o1⟩
         have hsplit₁ : FracMap.add c keep₁ = f_out₁ := by
           funext ℓ; simp only [FracMap.add_apply, c, keep₁]; split <;> simp
         have hsplit_ent : shrTokBag (GF := GF) L S f_out₁ ls_o1 ⊢
@@ -8508,7 +8508,7 @@ private theorem ownAbsEntry_mergeAbs {hlc : HasLC} {GF : BundledGFunctors} [LLBC
           rcases h with h | h
           · exact mem_mergeLoans.mpr (.inl (hcov_q0' ℓ h))
           · exact mem_mergeLoans.mpr (.inr (hcov_c ℓ h))
-        imod Hrel₀ $$ %(mergeLoans ls_in ls_o1) %hcov₀ Hq₀ Hraw₀ with ⟨%ls_o0, ⟨%hnd_o0, %hcov_o0⟩, Hsh_o0⟩
+        imod Hrel₀ $$ %hp %(mergeLoans ls_in ls_o1) %hcov₀ Hq₀ Hraw₀ with ⟨%ls_o0, ⟨%hnd_o0, %hcov_o0⟩, Hsh_o0⟩
         have hcov_keep : ∀ ℓ, (keep₁ ℓ).isSome = Bool.true → ℓ ∈ ls_o1 := fun ℓ hs => by
           simp only [keep₁] at hs; split at hs
           · exact hcov_o1 ℓ hs
@@ -10977,8 +10977,8 @@ theorem rb_interpAbs_post {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCG
   isplitl []; · ipureintro; exact ⟨hlam, hfout'⟩
   isplit
   · icases BI.and_elim_l $$ Hboth with Hrel
-    iintro %ls_in %hcov Hshr Hraw
-    imod Hrel $$ %ls_in %hcov Hshr Hraw with ⟨%ls_out, ⟨%hnd_out, %hcov_out⟩, Hshr_out⟩
+    iintro %hp %ls_in %hcov Hshr Hraw
+    imod Hrel $$ %hp %ls_in %hcov Hshr Hraw with ⟨%ls_out, ⟨%hnd_out, %hcov_out⟩, Hshr_out⟩
     icases (hpost ls_out hnd_out hcov_out) $$ Hshr_out with ⟨%ls', %hls', Hshr'⟩
     imodintro; iexists ls'
     isplitl []; · ipureintro; exact hls'

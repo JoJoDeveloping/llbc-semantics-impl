@@ -10,10 +10,11 @@ namespace LeanDev.LLBC
 /-- Bodyless `LLBC` function signature (`fn name<regions>(params) -> retTy`),
     representing an external or abstract interface declaration without an `LLBC` body. -/
 structure FunSig where
-  name    : FunName
-  regions : List RegionVar
-  params  : List (Var × Ty)
-  retTy   : Ty
+  name     : FunName
+  regions  : List RegionVar
+  params   : List (Var × Ty)
+  retTy    : Ty
+  emitBack : Bool := Bool.false
   deriving DecidableEq, Repr, Inhabited
 
 /-- Extract the `FunSig` signature from a concrete `LLBC.FunDecl`. -/
@@ -24,6 +25,7 @@ def FunDecl.sig (fd : FunDecl) : FunSig :=
 @[simp] theorem FunDecl.sig_regions (fd : FunDecl) : fd.sig.regions = fd.regions := rfl
 @[simp] theorem FunDecl.sig_params (fd : FunDecl) : fd.sig.params = fd.params := rfl
 @[simp] theorem FunDecl.sig_retTy (fd : FunDecl) : fd.sig.retTy = fd.retTy := rfl
+@[simp] theorem FunDecl.sig_emitBack (fd : FunDecl) : fd.sig.emitBack = Bool.false := rfl
 
 end LeanDev.LLBC
 

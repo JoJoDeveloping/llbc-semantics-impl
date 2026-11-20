@@ -1194,15 +1194,16 @@ def Ty.hasMutBorrows : Ty → Bool
   | .refMut _ _ => Bool.true
 
 /-- Whether a function signature involves any mutable borrows (`&^ρ mut τ`) in either its
-parameters or its return type (requiring backward closures in HLLC). -/
+parameters or its return type, or explicitly opts into emitting backward closures (`emitBack`). -/
 def FunDecl.hasMutSignature (fd : FunDecl) : Bool :=
-  fd.params.any (fun (_, τ) => τ.hasMutBorrows) || fd.retTy.hasMutBorrows
+  fd.emitBack || fd.params.any (fun (_, τ) => τ.hasMutBorrows) || fd.retTy.hasMutBorrows
 
 theorem FunDecl.hasMutSignature_eq_false_iff (fd : FunDecl) :
     fd.hasMutSignature = Bool.false ↔
+      fd.emitBack = Bool.false ∧
       fd.params.any (fun (_, τ) => τ.hasMutBorrows) = Bool.false ∧
       fd.retTy.hasMutBorrows = Bool.false := by
-  simp [FunDecl.hasMutSignature]
+  simp [FunDecl.hasMutSignature, and_assoc]
 
 @[simp]
 theorem Ty.eraseRegions_idem (τ : Ty) :

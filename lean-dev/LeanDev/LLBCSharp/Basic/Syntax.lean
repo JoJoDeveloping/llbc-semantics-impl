@@ -143,6 +143,13 @@ def hasBorrows : Ty → Bool
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasBorrows || τ₁.hasBorrows
   | .ref _ _ | .refMut _ _ => Bool.true
 
+/-- Whether `τ` contains any shared reference type (`&^ρ τ`). -/
+def hasShrBorrows : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasShrBorrows || τ₁.hasShrBorrows
+  | .ref _ _ => Bool.true
+  | .refMut _ τ => τ.hasShrBorrows
+
 end Ty
 
 /-- Places (`p ::= x : τ | *p | p.f`). -/
@@ -254,6 +261,7 @@ structure FunDecl where
   retVar : Var
   retTy : Ty
   body : Stmt
+  emitBack : Bool := Bool.false
   deriving DecidableEq, Repr, Inhabited
 
 /-- A program is a list of function declarations (`Prog`). -/
@@ -262,6 +270,17 @@ abbrev Prog := List FunDecl
 /-- Look up a function declaration by name in a program. -/
 def Prog.findFun? (prog : Prog) (f : FunName) : Option FunDecl :=
   prog.find? (fun d => d.name == f)
+
+/-- Whether every `.call` in `s` resolves in `prog` to a declaration with `emitBack = false`. -/
+def Stmt.noEmitBackCalls (prog : Prog) : Stmt → Bool
+  | .skip | .assign _ _ | .output _ | .ret | .panic | .brk _ | .cont _ => Bool.true
+  | .seq s₀ s₁ | .ite _ s₀ s₁ | .matchSum _ s₀ s₁ =>
+    s₀.noEmitBackCalls prog && s₁.noEmitBackCalls prog
+  | .loop s => s.noEmitBackCalls prog
+  | .call _ fnName _ =>
+    match prog.findFun? fnName with
+    | some d => !d.emitBack
+    | none => Bool.true
 
 /-! ## Call-Site Variable Renaming (`shiftVar`, `renameVars`, `shiftVars`) -/
 
@@ -436,6 +455,8 @@ theorem FunDecl.shiftVars_eq_renameVars (k : Nat) (fd : FunDecl) :
 @[simp] theorem FunDecl.shiftVars_regions (k : Nat) (fd : FunDecl) : (fd.shiftVars k).regions = fd.regions := by
   cases k <;> rfl
 @[simp] theorem FunDecl.shiftVars_retTy (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retTy = fd.retTy := by
+  cases k <;> rfl
+@[simp] theorem FunDecl.shiftVars_emitBack (k : Nat) (fd : FunDecl) : (fd.shiftVars k).emitBack = fd.emitBack := by
   cases k <;> rfl
 @[simp] theorem FunDecl.shiftVars_retVar (k : Nat) (fd : FunDecl) : (fd.shiftVars k).retVar = shiftVar k fd.retVar := by
   rw [FunDecl.shiftVars_eq_renameVars]; rfl
