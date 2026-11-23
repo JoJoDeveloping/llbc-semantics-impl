@@ -186,9 +186,9 @@ private theorem Val.treeSum_fLoanShr_eq_zero_of_canEndMutBor {v : Val}
     simp [Val.treeSum, iha h.1, ihb h.2]
   | loanShr _ _ _ => simp [Val.canEndMutBor] at h
 
-private theorem ReleaseAbsValsHLLC.vals_no_loanShr {Ω₀ Ω' : State} {vs : List Val}
+private theorem ReleaseAbsValsI.vals_no_loanShr {Ω₀ Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω₀ vs Ω' pairs shrPairs) {z : Val} (hz : z ∈ vs) (ℓ : Loan) :
+    (hrel : ReleaseAbsValsI Ω₀ vs Ω' pairs shrPairs) {z : Val} (hz : z ∈ vs) (ℓ : Loan) :
     z.containsLoanShr ℓ = Bool.false := by
   induction hrel with
   | nil => cases hz
@@ -208,9 +208,9 @@ private theorem ReleaseAbsValsHLLC.vals_no_loanShr {Ω₀ Ω' : State} {vs : Lis
       simpa [Val.containsLoanShr] using hpi _ hv'
     · exact ih htl
 
-private theorem ReleaseAbsValsHLLC.get?_cases {Ω₀ Ω' : State} {vs : List Val}
+private theorem ReleaseAbsValsI.get?_cases {Ω₀ Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω₀ vs Ω' pairs shrPairs) {id : Ident} {w : Val}
+    (hrel : ReleaseAbsValsI Ω₀ vs Ω' pairs shrPairs) {id : Ident} {w : Val}
     (hg : Ω' id = some w) :
     Ω₀ id = some w ∨
     (∃ u σ τ ℓ, id = .unnamed u ∧ w = .borrowMut ℓ (.sym σ τ)) ∨
@@ -235,9 +235,9 @@ private theorem ReleaseAbsValsHLLC.get?_cases {Ω₀ Ω' : State} {vs : List Val
     · exact .inr (.inl hmut)
     · exact .inr (.inr hshr)
 
-private theorem ReleaseAbsValsHLLC.to_containsLoanShr {Ω₀ Ω' : State} {vs : List Val}
+private theorem ReleaseAbsValsI.to_containsLoanShr {Ω₀ Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω₀ vs Ω' pairs shrPairs) {ℓ : Loan}
+    (hrel : ReleaseAbsValsI Ω₀ vs Ω' pairs shrPairs) {ℓ : Loan}
     (hls : Ω₀.containsLoanShr ℓ) : Ω'.containsLoanShr ℓ := by
   induction hrel with
   | nil => exact hls
@@ -253,9 +253,9 @@ private theorem ReleaseAbsValsHLLC.to_containsLoanShr {Ω₀ Ω' : State} {vs : 
       exact .inl ⟨id, v, by rwa [State.set_ne _ _ hne], hc⟩
     · exact .inr hA
 
-private theorem BindShrReleasesHLLC.findSharedLoanVal?_of_mem {Ω_rem : State}
-    {shrPairs : List (Unnamed × Loan × Ty)} {k k_shr : HLLC.Expr}
-    (hshr : BindShrReleasesHLLC Ω_rem shrPairs k k_shr)
+private theorem BindShrReleasesITree.findSharedLoanVal?_of_mem {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_rem : State} {shrPairs : List (Unnamed × Loan × Ty)} {k k_shr : ContITree E R}
+    (hshr : BindShrReleasesITree Ω_rem shrPairs k k_shr)
     {q : Unnamed × Loan × Ty} (hq : q ∈ shrPairs) :
     ∃ w, Ω_rem.findSharedLoanVal? q.2.1 = some w := by
   induction hshr with
@@ -265,12 +265,14 @@ private theorem BindShrReleasesHLLC.findSharedLoanVal?_of_mem {Ω_rem : State}
     · cases he with | borrowShr _ hfind _ => exact ⟨_, hfind⟩
     · exact ih hm
 
-theorem ReorgHLLCM.preserves_envBorrowsHaveLoan {m : SymMode} {Ω Ω' : State} {k e : HLLC.Expr}
-    (hno : Ω.EnvBorrowsHaveLoan) (hreorg : ReorgHLLCM m Ω Ω' k e) :
+theorem ReorgITreeM.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R : Type}
+    {m : SymMode} {Ω Ω' : State} {k e : ContITree E R}
+    (hno : Ω.EnvBorrowsHaveLoan) (hreorg : ReorgITreeM m Ω Ω' k e) :
     Ω'.EnvBorrowsHaveLoan := by
   induction hreorg with
   | none => exact hno
   | seq _ _ ih₁ ih₂ => exact ih₂ (ih₁ hno)
+  | congr _ _ ih => exact ih hno
   | @endMutBorrow Ω Ω₁ Ω' h_loan h_borrow ℓ τ v k hloan hbor _ hnotInAbs hvalid hupd₁ hupd₂ _ _ huniq _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
@@ -722,12 +724,14 @@ private theorem State.envBorrowsHaveLoan_of_reborrowShared
     · exact hpush (.inl hls₁)
     · exact hpush (hfrom_sum ℓ' (by have := hsum ℓ'; omega))
 
-theorem StateRelHLLC.preserves_envBorrowsHaveLoan {Ω_l Ω_r : State} {k_r k_l : HLLC.Expr}
-    (hno : Ω_l.EnvBorrowsHaveLoan) (hrel : StateRelHLLC Ω_l Ω_r k_r k_l) :
+theorem StateRelITree.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hno : Ω_l.EnvBorrowsHaveLoan) (hrel : StateRelITree Ω_l Ω_r k_r k_l) :
     Ω_r.EnvBorrowsHaveLoan := by
   induction hrel with
   | refl => exact hno
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ hno)
+  | congr _ _ ih => exact ih hno
   | toSymbolic hlook hplain _ hupd _ _ _ huniq =>
     have hno_pl : ∀ z : Val, z.isPlainVal = Bool.true → ∀ ℓ, z.treeSum (fLoanShr ℓ) = 0 := by
       intro z hz ℓ; induction z <;> simp_all [Val.isPlainVal, Val.treeSum, fLoanShr]
@@ -1368,14 +1372,15 @@ theorem State.containsLoanShr_of_hole_relocate {Ω Ω₁ : State} {h : Hole}
       exact .inl ⟨id', u', by rw [State.set_ne _ _ hne_u, hset, State.set_ne _ _ he₀, hg'], hc'⟩
   · exact .inr ⟨A, by simpa [State.update_abs_eq_of_not_insideAbs hnotInAbs hupd] using hA, hc'⟩
 
-private theorem State.allSharedLoansBorrowsHaveLoan_of_reorg {m : SymMode} {Ω Ω' : State}
-    {k e : HLLC.Expr}
+private theorem State.allSharedLoansBorrowsHaveLoan_of_reorg {E : LeanDev.ITree.Effect} {R : Type}
+    {m : SymMode} {Ω Ω' : State} {k e : ContITree E R}
     (hno : Ω.EnvBorrowsHaveLoan) (hshr : Ω.AllSharedLoansBorrowsHaveLoan)
-    (hreorg : ReorgHLLCM m Ω Ω' k e) :
+    (hreorg : ReorgITreeM m Ω Ω' k e) :
     Ω'.AllSharedLoansBorrowsHaveLoan := by
   induction hreorg with
   | none => exact hshr
   | seq h₁ _ ih₁ ih₂ => exact ih₂ (h₁.preserves_envBorrowsHaveLoan hno) (ih₁ hno hshr)
+  | congr _ _ ih => exact ih hno hshr
   | @endMutBorrow Ω Ω₁ Ω' h_loan h_borrow ℓ τ v k hloan hbor _ hnotInAbs hvalid hupd₁ hupd₂ _ _ huniq _ =>
     have hdisj : h_loan.Disjoint h_borrow := by
       rcases Hole.trichotomy_of_lookup_isAtomic hloan (Val.isAtomic_loanMut ℓ) hbor with ⟨vh, rfl⟩ | hd
@@ -1496,17 +1501,17 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_reorg {m : SymMode} {Ω �
         rw [hrel.vals_no_loanShr hz ℓ'] at hzc; cases hzc
       · exact .inr ⟨B, List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr he]⟩, hc⟩
 
-theorem ReorgHLLCM.preserves_sharedLoansBorrowsHaveLoan {m : SymMode} {Ω Ω' : State}
-    {k e : HLLC.Expr}
+theorem ReorgITreeM.preserves_sharedLoansBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R : Type}
+    {m : SymMode} {Ω Ω' : State} {k e : ContITree E R}
     (hu : Ω.UniqueLoanShr) (hno : Ω.EnvBorrowsHaveLoan)
-    (hshr : Ω.SharedLoansBorrowsHaveLoan) (hreorg : ReorgHLLCM m Ω Ω' k e) :
+    (hshr : Ω.SharedLoansBorrowsHaveLoan) (hreorg : ReorgITreeM m Ω Ω' k e) :
     Ω'.SharedLoansBorrowsHaveLoan :=
   (State.allSharedLoansBorrowsHaveLoan_of_reorg hno (hshr.to_all hu) hreorg).to_sharedLoansBorrowsHaveLoan
 
-theorem ReorgHLLCM.preserves_borrowsHaveLoan {m : SymMode} {Ω Ω' : State}
-    {k e : HLLC.Expr}
+theorem ReorgITreeM.preserves_borrowsHaveLoan {E : LeanDev.ITree.Effect} {R : Type}
+    {m : SymMode} {Ω Ω' : State} {k e : ContITree E R}
     (hu : Ω.UniqueLoanShr) (hno : Ω.EnvBorrowsHaveLoan)
-    (hshr : Ω.SharedLoansBorrowsHaveLoan) (hreorg : ReorgHLLCM m Ω Ω' k e) :
+    (hshr : Ω.SharedLoansBorrowsHaveLoan) (hreorg : ReorgITreeM m Ω Ω' k e) :
     Ω'.EnvBorrowsHaveLoan ∧ Ω'.SharedLoansBorrowsHaveLoan :=
   ⟨hreorg.preserves_envBorrowsHaveLoan hno,
    hreorg.preserves_sharedLoansBorrowsHaveLoan hu hno hshr⟩
@@ -1742,14 +1747,15 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_reborrowShared
       · exact (hpart.containsBorrowShrRes_imp ℓ').1 hva_bor
     exact hfrom_Ωl (hshr ℓ' (State.anyBorInLoanShr_of_lookup_loanShr hlook hbv))
 
-private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {Ω_l Ω_r : State}
-    {k_r k_l : HLLC.Expr}
+private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
     (hno : Ω_l.EnvBorrowsHaveLoan) (hshr : Ω_l.AllSharedLoansBorrowsHaveLoan)
-    (hrel : StateRelHLLC Ω_l Ω_r k_r k_l) :
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) :
     Ω_r.AllSharedLoansBorrowsHaveLoan := by
   induction hrel with
   | refl => exact hshr
   | trans h₀₁ _ ih₁ ih₂ => exact ih₂ (h₀₁.preserves_envBorrowsHaveLoan hno) (ih₁ hno hshr)
+  | congr _ _ ih => exact ih hno hshr
   | toSymbolic hlook hplain _ hupd _ _ _ huniq =>
     have hno_pl : ∀ z : Val, z.isPlainVal = Bool.true → ∀ ℓ, z.treeSum (fLoanShr ℓ) = 0 := by
       intro z hz ℓ; induction z <;> simp_all [Val.isPlainVal, Val.treeSum, fLoanShr]
@@ -2043,10 +2049,10 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {Ω_l Ω_r : Sta
             exact hshr ℓ' (State.anyBorInLoanShr_of_lookup_insideSharedValue hin hlook hw))
       (fun _ _ => by rcases hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [Val.treeSum, fLoanShr])
 
-theorem StateRelHLLC.preserves_sharedLoansBorrowsHaveLoan {Ω_l Ω_r : State}
-    {k_r k_l : HLLC.Expr}
+theorem StateRelITree.preserves_sharedLoansBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
     (hu : Ω_l.UniqueLoanShr) (hno : Ω_l.EnvBorrowsHaveLoan)
-    (hshr : Ω_l.SharedLoansBorrowsHaveLoan) (hrel : StateRelHLLC Ω_l Ω_r k_r k_l) :
+    (hshr : Ω_l.SharedLoansBorrowsHaveLoan) (hrel : StateRelITree Ω_l Ω_r k_r k_l) :
     Ω_r.SharedLoansBorrowsHaveLoan :=
   (State.allSharedLoansBorrowsHaveLoan_of_stateRel hno (hshr.to_all hu) hrel).to_sharedLoansBorrowsHaveLoan
 

@@ -2,7 +2,6 @@ import LeanDev.LLBC.Syntax
 import LeanDev.PL.Compilation
 import LeanDev.Examples.Utils.FormatLLBC
 import LeanDev.Examples.Utils.FormatPL
-import LeanDev.Examples.Utils.FormatHLLC
 
 namespace LeanDev.LLBC
 
@@ -124,16 +123,5 @@ abbrev Operand.sub (o₁ o₂ : Operand) : Rval := .binop .sub o₁ o₂
 abbrev Operand.mul (o₁ o₂ : Operand) : Rval := .binop .mul o₁ o₂
 abbrev Operand.eq (o₁ o₂ : Operand) : Rval := .binop .eq o₁ o₂
 abbrev Operand.le (o₁ o₂ : Operand) : Rval := .binop .le o₁ o₂
-
-end LeanDev.LLBC.Ergonomics
-
-
-namespace LeanDev.LLBC.Ergonomics
-
-def printExample (name : String) (prog : Prog) (prog_hllc : HLLC.Prog) : IO Unit := do
-  IO.println s!"=== {name} ==="
-  IO.println s!"LLBC:\n{Prog.toStr prog}\n"
-  IO.println s!"Translated HLLC:\n{HLLC.Prog.toStr prog_hllc}\n"
-  IO.println s!"Compiled PL:\n{PL.Prog.toStr (PL.compileProg prog)}\n"
 
 end LeanDev.LLBC.Ergonomics

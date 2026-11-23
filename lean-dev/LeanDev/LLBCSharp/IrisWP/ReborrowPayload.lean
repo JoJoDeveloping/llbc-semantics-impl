@@ -24,8 +24,8 @@ section FlDom
 variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
 
 /-- The issued-loan map `fl` of `OwnShrPayload` is supported on the nested loans of the value. -/
-theorem OwnShrPayload.fl_dom {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv} :
-    ∀ (w : Val) {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : HLLC.Val},
+theorem OwnShrPayload.fl_dom {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} :
+    ∀ (w : Val) {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : DataVal},
       OwnShrPayload (GF := GF) L S ρ q a fb fl w u hv ⊢
         ⌜∀ ℓ, (fl ℓ).isSome = Bool.true → w.containsLoanShr ℓ = Bool.true⌝ := by
   intro w

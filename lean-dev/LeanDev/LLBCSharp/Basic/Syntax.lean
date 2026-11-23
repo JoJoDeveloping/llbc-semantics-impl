@@ -9,6 +9,7 @@
 -/
 import Std.Data.ExtTreeMap
 import Iris.Std.HeapInstances
+import LeanDev.LLBC.Syntax
 
 namespace LeanDev.LLBCSharp
 
@@ -97,6 +98,7 @@ inductive Ty where
   | ref (ρ : RegionVar) (τ : Ty)
   | refMut (ρ : RegionVar) (τ : Ty)
   | rawPtr (τ : Ty)
+  | extern (e : LLBC.ExternTy)
   deriving DecidableEq, Repr, Inhabited
 
 namespace Ty
@@ -106,6 +108,7 @@ def sizeof : Ty → Nat
   | .bool | .int | .unit | .ref _ _ | .refMut _ _ | .rawPtr _ => 1
   | .pair τ₀ τ₁ => τ₀.sizeof + τ₁.sizeof
   | .sum τ₀ τ₁ => 1 + max τ₀.sizeof τ₁.sizeof
+  | .extern e => e.sizeof
 
 /-- Cell offset of the second component of a pair type (`sizeof(τ₀)` for `τ₀ × τ₁`). -/
 def fstSize : Ty → Nat
@@ -127,22 +130,28 @@ def projTy : Ty → Field → Ty
 
 /-- Whether region `ρ` appears in type `τ` (`ρ ∈ τ` in Figure 41). -/
 def containsRegion (ρ : RegionVar) : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ | .extern _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.containsRegion ρ || τ₁.containsRegion ρ
   | .ref ρ' τ | .refMut ρ' τ => (ρ == ρ') || τ.containsRegion ρ
 
 /-- Whether `τ` contains any reference type (`&^ρ τ` or `&^ρ mut τ`, Figures 41–43). -/
 def hasBorrows : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ | .extern _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasBorrows || τ₁.hasBorrows
   | .ref _ _ | .refMut _ _ => Bool.true
 
 /-- Whether `τ` contains any shared reference type (`&^ρ τ`). -/
 def hasShrBorrows : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ | .extern _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasShrBorrows || τ₁.hasShrBorrows
   | .ref _ _ => Bool.true
   | .refMut _ τ => τ.hasShrBorrows
+
+/-- Whether `τ` implements `Copy` (excludes mutable references and external types). -/
+def isCopy : Ty → Bool
+  | .bool | .int | .unit | .ref _ _ | .rawPtr _ => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.isCopy && τ₁.isCopy
+  | .refMut _ _ | .extern _ => Bool.false
 
 end Ty
 

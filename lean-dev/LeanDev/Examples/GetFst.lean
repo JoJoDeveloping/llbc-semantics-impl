@@ -64,42 +64,34 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [getFstDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
+#compile_llbc_prog prog
 
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
-
-/-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
+/-! ### Weakest-Precondition Specifications of the ITree Model (`ITree.Iris`) -/
 
 section WPSpecs
 
-open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 theorem wp_get_fst {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x y : Int) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "get_fst" [.val (.pair (.int x) (.int y))]) {{ r,
-      ⌜r = .val (.int x)⌝ }} := by
-  wp_call
+    ⊢@{IProp GF} wpPure ⊤ (get_fst (x, y)) (fun r => iprop(⌜r = x⌝)) := by
+  dsimp only [get_fst]
+  erw [wpPure_ret]
   wp_pures
 
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_pures
-  wp_apply (wp_get_fst 1 2)
-  wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (Φ₁ := fun r => iprop(⌜r = 1⌝)))
+  · iintro %r %hr
+    subst hr
+    simp only [↓reduceIte]
+    erw [wpPure_ret]
+    wp_pures
+  · iapply (wp_get_fst 1 2)
 
 /-- End-to-end Iris adequacy for `main` in compiled `PL`. -/
 theorem main_adequate :
@@ -107,10 +99,11 @@ theorem main_adequate :
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_get_fst : IO Unit := printExample "get_fst" prog prog_hllc
+def example_get_fst : IO Unit := printExample "get_fst" prog
 
 end LeanDev.LLBC.GetFst

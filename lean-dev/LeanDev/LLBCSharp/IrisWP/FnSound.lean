@@ -1,18 +1,17 @@
+import LeanDev.LLBCSharp.IrisWP.StateRelComplete
 import LeanDev.LLBCSharp.IrisWP.StmtSound
-import LeanDev.LLBCSharp.HLLC.TypingHLLC
-import LeanDev.HLLC.Simplifier.Semantics
 
 /-!
 # Function Body, Whole-Program Fixpoint, and Closed Entry-Point Soundness (`FnSound`)
 
 Proves:
 1. **`fn_body_sound_sym` & `fn_body_sound`**: per-call-index callee body verification for any
-   borrow-checked function `BorrowChecksHLLC prog_sym prog_hllc_raw (toSymbolicFunDecl fd) fd_hllc`.
-2. **`prog_fnSpecs_sound`**: modular mutual-recursion fixpoint (`□ ProgFnSpecs`) via
-   `LLBC.Iris.wp_prog_specs`.
-3. **`hllc_wpWith_to_pl_wp` / `hllc_wp_to_pl_wp` & `pl_safe_of_borrowChecksHLLC_wp`**: closed
-   entry-point soundness bridging `HLLC.Iris.wpWith` / `HLLC.Iris.wp` (on raw or simplified
-   `HLLC.Prog`) to `PL.Iris` `WP` and stuck-free / panic-free compiled `PL` execution.
+   borrow-checked function `BorrowChecksSem prog_sym fnEnv (toSymbolicFunDecl fd) f_sem`.
+2. **`prog_fnSpecs_sound`**: modular mutual-recursion fixpoint (`□ ProgFnSpecs`) via `iloeb`
+   and `LLBC.Iris.wp_call_invoke`.
+3. **`itree_wpWith_to_pl_wp` / `itree_wp_to_pl_wp_plain` & `pl_safe_of_borrowChecksSem_wp_plain`**:
+   closed entry-point soundness bridging `ITree.Iris.wpWith` / `wp` / `wpPure` to `PL.Iris` `WP`
+   and stuck-free / panic-free compiled `PL` execution.
 -/
 
 namespace LeanDev.LLBCSharp.IrisWP
@@ -23,32 +22,25 @@ open LeanDev.LLBCSharp
 
 /-! ## Section 1: Pure `OwnPlainValTy` & `TyMatchesLLBC` Helpers -/
 
-theorem OwnPlainValTy.hasNoLoanShr {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+theorem OwnPlainValTy.hasNoLoanShr {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
     (h : OwnPlainValTy τ v_llbc hv) : v_llbc.hasNoLoanShr = Bool.true := by
   induction h with
-  | bool _ | int _ | unit | rawPtr _ _ _ => rfl
+  | bool _ | int _ | unit | rawPtr _ _ _ | extern _ _ => rfl
   | pair _ _ ih₀ ih₁ => simp [LLBC.Val.hasNoLoanShr, ih₀, ih₁]
   | left _ _ ih | right _ _ ih => exact ih
 
-theorem OwnPlainValTy.valHasType_nil {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
-    (h : OwnPlainValTy τ v_llbc hv) : HLLC.ValHasType [] hv (eraseTySharp τ) := by
-  induction h with
-  | bool b => exact .litBool b
-  | int n => exact .litInt n
-  | unit => exact .litUnit
-  | rawPtr bi off _ => exact .rawPtr bi off
-  | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
-  | left _ _ ih => exact .inl ih
-  | right _ _ ih => exact .inr ih
+theorem OwnPlainValTy.valHasType_nil {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
+    (h : OwnPlainValTy τ v_llbc hv) : DataValHasTy hv (eraseTyData τ) :=
+  h.valHasType
 
-theorem TyMatchesLLBC.hasOuterLoan_false {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+theorem TyMatchesLLBC.hasOuterLoan_false {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
     (h : TyMatchesLLBC τ v_llbc hv) : v_llbc.hasOuterLoan = Bool.false := by
   induction h with
   | plain _ hp => exact hp.to_ownPlainVal.hasOuterLoan_false
   | pair _ _ ih₀ ih₁ => simp [LLBC.Val.hasOuterLoan, ih₀, ih₁]
   | «mut» _ _ | shr _ => rfl
 
-theorem TyMatchesLLBC.sizeof_eq {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+theorem TyMatchesLLBC.sizeof_eq {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
     (h : TyMatchesLLBC τ v_llbc hv) : v_llbc.sizeof = τ.sizeof := by
   induction h with
   | plain _ hp => exact hp.sizeof_eq
@@ -56,18 +48,18 @@ theorem TyMatchesLLBC.sizeof_eq {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
   | «mut» _ _ | shr _ => rfl
 
 theorem llbcShrLeaves_eq_nil_of_hasBorrows_false' {τ : Ty} (h : τ.hasBorrows = Bool.false) :
-    ∀ (v_llbc : LLBC.Val) (hv : HLLC.Val), llbcShrLeaves τ v_llbc hv = [] := by
+    ∀ (v_llbc : LLBC.Val) (hv : DataVal), llbcShrLeaves τ v_llbc hv = [] := by
   induction τ with
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
     intro v_llbc hv
     cases v_llbc <;> cases hv <;> simp [llbcShrLeaves, ih₀ h.1, ih₁ h.2]
   | ref _ _ _ => simp [Ty.hasBorrows] at h
-  | bool | int | unit | rawPtr _ _ | sum _ _ _ _ | refMut _ _ _ =>
+  | bool | int | unit | rawPtr _ _ | extern _ | sum _ _ _ _ | refMut _ _ _ =>
     intro v_llbc hv; cases v_llbc <;> rfl
 
 theorem ShrTokMatch.split_append {xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
-    {l₀ l₁ : List (RegionVar × LLBC.Loan × Ty × HLLC.Val)}
+    {l₀ l₁ : List (RegionVar × LLBC.Loan × Ty × DataVal)}
     (h : ShrTokMatch xs (l₀ ++ l₁)) :
     ∃ xs₀ xs₁, xs = xs₀ ++ xs₁ ∧ ShrTokMatch xs₀ l₀ ∧ ShrTokMatch xs₁ l₁ := by
   induction l₀ generalizing xs with
@@ -94,7 +86,7 @@ structure InitShrLeaf where
   ℓ_pl : LLBC.Loan
   q : PosFrac
   u_pl : LLBC.Val
-  hv : HLLC.Val
+  hv : DataVal
   σ : SymId
   τ : Ty
 
@@ -103,9 +95,9 @@ structure InitSymLeaf where
   σ : SymId
   τ : Ty
   v_llbc : LLBC.Val
-  hv : HLLC.Val
+  hv : DataVal
 
-theorem TyMatchesLLBC.inv_pair {τ₀ τ₁ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+theorem TyMatchesLLBC.inv_pair {τ₀ τ₁ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
     (h : TyMatchesLLBC (.pair τ₀ τ₁) v_llbc hv) :
     ∃ v₀ v₁ hv₀ hv₁, v_llbc = .pair v₀ v₁ ∧ hv = .pair hv₀ hv₁ ∧
       TyMatchesLLBC τ₀ v₀ hv₀ ∧ TyMatchesLLBC τ₁ v₁ hv₁ := by
@@ -116,7 +108,7 @@ theorem TyMatchesLLBC.inv_pair {τ₀ τ₁ : Ty} {v_llbc : LLBC.Val} {hv : HLLC
     cases hp with
     | pair hp₀ hp₁ => exact ⟨_, _, _, _, rfl, rfl, .plain hnb.1 hp₀, .plain hnb.2 hp₁⟩
 
-theorem TyMatchesLLBC.inv_plain {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+theorem TyMatchesLLBC.inv_plain {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
     (hnb : τ.hasBorrows = Bool.false) (h : TyMatchesLLBC τ v_llbc hv) :
     OwnPlainValTy τ v_llbc hv := by
   induction h with
@@ -126,14 +118,14 @@ theorem TyMatchesLLBC.inv_plain {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
     exact .pair (ih₀ hnb.1) (ih₁ hnb.2)
   | «mut» _ _ | shr _ => simp [Ty.hasBorrows] at hnb
 
-theorem TyMatchesLLBC.inv_mut {ρ : RegionVar} {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+theorem TyMatchesLLBC.inv_mut {ρ : RegionVar} {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
     (h : TyMatchesLLBC (.refMut ρ τ) v_llbc hv) :
     ∃ ℓ_pl v_in, v_llbc = .borrowMut ℓ_pl v_in ∧ τ.hasBorrows = Bool.false ∧ OwnPlainValTy τ v_in hv := by
   cases h with
   | plain hnb _ => simp [Ty.hasBorrows] at hnb
   | «mut» hnb hp => exact ⟨_, _, rfl, hnb, hp⟩
 
-theorem TyMatchesLLBC.inv_shr {ρ : RegionVar} {τ : Ty} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+theorem TyMatchesLLBC.inv_shr {ρ : RegionVar} {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
     (h : TyMatchesLLBC (.ref ρ τ) v_llbc hv) :
     ∃ ℓ_pl, v_llbc = .borrowShr ℓ_pl ∧ τ.hasBorrows = Bool.false := by
   cases h with
@@ -177,11 +169,11 @@ theorem InitExtern.inv_mut {Ω : State} {ρ : RegionVar} {τ : Ty} {A_ext : Regi
   | @«mut» _ _ ℓ_ext hnb hfl => exact ⟨ℓ_ext, hfl, hnb, fun _ => rfl⟩
 
 theorem projOutput_valLiveAgree_expandShrLoans {Ω : State} {τ : Ty} {v_param : Val}
-    {A_out : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : HLLC.Val} (As : List RegionAbs)
+    {A_out : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : DataVal} (As : List RegionAbs)
     (hout : ProjOutput Ω τ v_param A_out) (htm : TyMatchesLLBC τ v_llbc hv)
     (hshr_sym : ∀ ℓ w, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) = some w →
       ∃ σ τ', w = .sym σ τ') :
-    ValLiveAgree (v_param.expandShrLoans As) hv hv := by
+    ValLiveAgreeData (v_param.expandShrLoans As) hv hv := by
   induction hout generalizing v_llbc hv with
   | symbolic _ _ => exact .sym _ _ hv
   | pair _ _ _ ih₀ ih₁ =>
@@ -198,7 +190,7 @@ theorem projOutput_valLiveAgree_expandShrLoans {Ω : State} {τ : Ty} {v_param :
 
 /-- Complete pure leaf decomposition of a single parameter `(InitExtern, ProjOutput, TyMatchesLLBC, ShrTokMatch)`. -/
 structure InitParamBundle (τ : Ty) (A_ext : RegionVar → List Val) (v_param : Val)
-    (A_out : RegionVar → List Val) (v_llbc : LLBC.Val) (hv : HLLC.Val)
+    (A_out : RegionVar → List Val) (v_llbc : LLBC.Val) (hv : DataVal)
     (shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
     (muts : List InitMutLeaf) (shrs : List InitShrLeaf) (syms : List InitSymLeaf) : Prop where
   shrArgs_eq : shrArgs = shrs.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl)
@@ -229,12 +221,12 @@ structure InitParamBundle (τ : Ty) (A_ext : RegionVar → List Val) (v_param : 
   out_mut_shr_disj : ∀ m ∈ muts, ∀ e ∈ shrs, m.ℓ_out ≠ e.ℓ_out
   ext_mut_shr_disj : ∀ m ∈ muts, ∀ e ∈ shrs, m.ℓ_ext ≠ e.ℓ_ext
   syms_nodup : (syms.map InitSymLeaf.σ).Nodup
-  bind_syms : ∀ (As : List RegionAbs) (ρ : HLLCEnv),
+  bind_syms : ∀ (As : List RegionAbs) (ρ : DataEnv),
     (∀ e ∈ shrs, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
       some (.sym e.σ e.τ)) →
-    (∀ s ∈ syms, (bindValSymsEnv (v_param.expandShrLoans As) hv ρ).lookup? (symVar s.σ) = some s.hv) ∧
-    (∀ y, (∀ s ∈ syms, y ≠ symVar s.σ) →
-      (bindValSymsEnv (v_param.expandShrLoans As) hv ρ).lookup? y = ρ.lookup? y)
+    (∀ s ∈ syms, (bindValSymsData (v_param.expandShrLoans As) hv ρ).lookup? (.sym s.σ) = some s.hv) ∧
+    (∀ y, (∀ s ∈ syms, y ≠ .sym s.σ) →
+      (bindValSymsData (v_param.expandShrLoans As) hv ρ).lookup? y = ρ.lookup? y)
 
 private theorem llbcLoansAt_eq_nil_of_hasBorrows_false (r : RegionVar) {τ : Ty}
     (hnb : τ.hasBorrows = Bool.false) : ∀ v_llbc, llbcLoansAt r τ v_llbc = [] := by
@@ -243,10 +235,10 @@ private theorem llbcLoansAt_eq_nil_of_hasBorrows_false (r : RegionVar) {τ : Ty}
     simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
     intro v_llbc; cases v_llbc <;> simp [llbcLoansAt, ih₀ hnb.1, ih₁ hnb.2]
   | ref _ _ _ | refMut _ _ _ => simp [Ty.hasBorrows] at hnb
-  | bool | int | unit | rawPtr _ _ | sum _ _ _ _ => intro v_llbc; cases v_llbc <;> rfl
+  | bool | int | unit | rawPtr _ _ | extern _ | sum _ _ _ _ => intro v_llbc; cases v_llbc <;> rfl
 
 private theorem InitParamBundle.of_symbolic {Ω_e : State} {τ : Ty} {σ : SymId}
-    {A_ext : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+    {A_ext : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     (hnb : τ.hasBorrows = Bool.false) (hext : InitExtern Ω_e τ A_ext)
     (htm : TyMatchesLLBC τ v_llbc hv)
@@ -269,12 +261,12 @@ private theorem InitParamBundle.of_symbolic {Ω_e : State} {τ : Ty} {σ : SymId
     exact .inl (by simp [Val.containsSym])
   · refine ⟨fun s hs => ?_, fun y hy => ?_⟩
     · simp only [List.mem_singleton] at hs; subst hs
-      simp [Val.expandShrLoans, bindValSymsEnv]
-    · have hne : y ≠ symVar σ := hy ⟨σ, τ, v_llbc, hv⟩ (.head _)
-      simp [Val.expandShrLoans, bindValSymsEnv, hne]
+      simp [Val.expandShrLoans, bindValSymsData]
+    · have hne : y ≠ .sym σ := hy ⟨σ, τ, v_llbc, hv⟩ (.head _)
+      simp [Val.expandShrLoans, bindValSymsData, hne]
 
 private theorem InitParamBundle.of_mut {Ω_e : State} {ρ₀ : RegionVar} {τ : Ty} {σ : SymId} {ℓ_out : Loan}
-    {A_ext : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+    {A_ext : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     (hnb : τ.hasBorrows = Bool.false) (hext : InitExtern Ω_e (.refMut ρ₀ τ) A_ext)
     (htm : TyMatchesLLBC (.refMut ρ₀ τ) v_llbc hv)
@@ -320,12 +312,12 @@ private theorem InitParamBundle.of_mut {Ω_e : State} {ρ₀ : RegionVar} {τ : 
     exact .inl (by simp [Val.containsSym])
   · refine ⟨fun s hs => ?_, fun y hy => ?_⟩
     · simp only [List.mem_singleton] at hs; subst hs
-      simp [Val.expandShrLoans, bindValSymsEnv]
-    · have hne : y ≠ symVar σ := hy _ (.head _)
-      simp [Val.expandShrLoans, bindValSymsEnv, hne]
+      simp [Val.expandShrLoans, bindValSymsData]
+    · have hne : y ≠ .sym σ := hy _ (.head _)
+      simp [Val.expandShrLoans, bindValSymsData, hne]
 
 private theorem InitParamBundle.of_shared {Ω_e : State} {ρ₀ : RegionVar} {τ : Ty} {σ : SymId} {ℓ_out : Loan}
-    {A_ext : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+    {A_ext : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     (hnb : τ.hasBorrows = Bool.false) (hext : InitExtern Ω_e (.ref ρ₀ τ) A_ext)
     (htm : TyMatchesLLBC (.ref ρ₀ τ) v_llbc hv)
@@ -369,12 +361,12 @@ private theorem InitParamBundle.of_shared {Ω_e : State} {ρ₀ : RegionVar} {τ
     · have hfs := hexp _ (.head _)
       dsimp only [Val.expandShrLoans]; rw [hfs]
       refine ⟨fun s hs => ?_, fun y hy => ?_⟩
-      · simp only [List.mem_singleton] at hs; subst hs; simp [bindValSymsEnv]
-      · have hne : y ≠ symVar σ := hy _ (.head _)
-        simp [bindValSymsEnv, hne]
+      · simp only [List.mem_singleton] at hs; subst hs; simp [bindValSymsData]
+      · have hne : y ≠ .sym σ := hy _ (.head _)
+        simp [bindValSymsData, hne]
 
 private theorem InitParamBundle.out_loan_occurs {τ : Ty} {A_ext : RegionVar → List Val} {v_param : Val}
-    {A_out : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+    {A_out : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {shrs : List InitShrLeaf} {syms : List InitSymLeaf}
     (hb : InitParamBundle τ A_ext v_param A_out v_llbc hv shrArgs muts shrs syms) :
@@ -388,7 +380,7 @@ private theorem InitParamBundle.out_loan_occurs {τ : Ty} {A_ext : RegionVar →
     fun m hm => ⟨m.ρ, _, (hb.ext_mem m.ρ _).mpr (.inr ⟨m, hm, rfl, rfl⟩), by simp [Val.containsLoan]⟩⟩
 
 private theorem InitParamBundle.of_pair {τ₀ τ₁ : Ty} {A₀_e A₁_e A_ext : RegionVar → List Val}
-    {v₀ v₁ : Val} {A₀ A₁ : RegionVar → List Val} {v₀_l v₁_l : LLBC.Val} {hv₀ hv₁ : HLLC.Val}
+    {v₀ v₁ : Val} {A₀ A₁ : RegionVar → List Val} {v₀_l v₁_l : LLBC.Val} {hv₀ hv₁ : DataVal}
     {xs₀ xs₁ : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {m₀ m₁ : List InitMutLeaf} {sh₀ sh₁ : List InitShrLeaf} {sy₀ sy₁ : List InitSymLeaf}
     (hext_eq : ∀ r, A_ext r = A₀_e r ++ A₁_e r)
@@ -483,12 +475,12 @@ private theorem InitParamBundle.of_pair {τ₀ τ₁ : Ty} {A₀_e A₁_e A_ext 
     obtain ⟨a, ha_m, rfl⟩ := List.mem_map.mp ha; obtain ⟨b, hb_m, rfl⟩ := List.mem_map.mp hb
     exact hsy_disj a ha_m b hb_m heq
   · have hb_s₀ := hb₀.bind_syms As ρ (fun e he => hexp e (List.mem_append_left _ he))
-    have hb_s₁ := hb₁.bind_syms As (bindValSymsEnv (v₀.expandShrLoans As) hv₀ ρ)
+    have hb_s₁ := hb₁.bind_syms As (bindValSymsData (v₀.expandShrLoans As) hv₀ ρ)
       (fun e he => hexp e (List.mem_append_right _ he))
-    dsimp only [Val.expandShrLoans, bindValSymsEnv]
+    dsimp only [Val.expandShrLoans, bindValSymsData]
     refine ⟨fun s hs => ?_, fun y hy => ?_⟩
     · rcases List.mem_append.mp hs with hs₀ | hs₁
-      · rw [hb_s₁.2 (symVar s.σ) (fun s₁ hs₁ h => hsy_disj s hs₀ s₁ hs₁ (symVar_inj.mp h))]
+      · rw [hb_s₁.2 (.sym s.σ) (fun s₁ hs₁ h => hsy_disj s hs₀ s₁ hs₁ (VarKey.sym.inj h))]
         exact hb_s₀.1 s hs₀
       · exact hb_s₁.1 s hs₁
     · rw [hb_s₁.2 y (fun s₁ hs₁ => hy s₁ (List.mem_append_right _ hs₁)),
@@ -507,17 +499,17 @@ theorem shrOutHalfFold_append (xs ys : List InitShrLeaf) :
 
 theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Ω_e Ω_o : State} {τ : Ty}
-    {A_ext A_out : RegionVar → List Val} {v_param : Val} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+    {A_ext A_out : RegionVar → List Val} {v_param : Val} {v_llbc : LLBC.Val} {hv : DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     (hext : InitExtern Ω_e τ A_ext) (hout : ProjOutput Ω_o τ v_param A_out)
     (htm : TyMatchesLLBC τ v_llbc hv)
     (hsm : ShrTokMatch shrArgs (llbcShrLeaves τ v_llbc hv)) :
     ∃ (muts : List InitMutLeaf) (shrs : List InitShrLeaf) (syms : List InitSymLeaf),
       InitParamBundle τ A_ext v_param A_out v_llbc hv shrArgs muts shrs syms ∧
-      ∀ (L : Loan → LLBC.Loan) (S : ShrCtx) (ρ : HLLCEnv),
+      ∀ (L : Loan → LLBC.Loan) (S : ShrCtx) (ρ : DataEnv),
         (∀ m ∈ muts, L m.ℓ_out = m.ℓ_pl) →
         (∀ e ∈ shrs, L e.ℓ_out = e.ℓ_pl ∧ S e.ℓ_out = some (e.u_pl, e.hv)) →
-        (∀ s ∈ syms, ρ.lookup? (symVar s.σ) = some s.hv) →
+        (∀ s ∈ syms, ρ.lookup? (.sym s.σ) = some s.hv) →
         rawShrTokBag (GF := GF) (shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ⊢
           OwnValLoanFrac L S ρ (shrOutHalfFold shrs) FracMap.empty v_param v_llbc hv ∗
           ([∗list] e ∈ shrs, optShrTok L S e.ℓ_out (some e.q.half.toShrFrac)) := by
@@ -597,7 +589,7 @@ theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctor
 /-- List-level decomposition across `params : List (Var × Ty)` for `InitSym`. -/
 structure InitParamsBundle (params : List (Var × Ty)) (A_ext : RegionVar → List Val)
     (paramVals : List Val) (A_out : RegionVar → List Val)
-    (arg_llbcs : List LLBC.Val) (arg_hvs : List HLLC.Val)
+    (arg_llbcs : List LLBC.Val) (arg_hvs : List DataVal)
     (shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
     (muts : List InitMutLeaf) (paramShrs : List (List InitShrLeaf))
     (syms : List InitSymLeaf) : Prop where
@@ -634,16 +626,16 @@ structure InitParamsBundle (params : List (Var × Ty)) (A_ext : RegionVar → Li
   out_mut_shr_disj : ∀ m ∈ muts, ∀ e ∈ paramShrs.flatten, m.ℓ_out ≠ e.ℓ_out
   ext_mut_shr_disj : ∀ m ∈ muts, ∀ e ∈ paramShrs.flatten, m.ℓ_ext ≠ e.ℓ_ext
   syms_nodup : (syms.map InitSymLeaf.σ).Nodup
-  bind_syms : ∀ (As : List RegionAbs) (ρ : HLLCEnv),
+  bind_syms : ∀ (As : List RegionAbs) (ρ : DataEnv),
     (∀ e ∈ paramShrs.flatten, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
       some (.sym e.σ e.τ)) →
-    let ρ' := (((params.map Prod.fst).zip paramVals).zip arg_hvs).foldl
-      (fun acc (p, hv) => bindValSymsEnv (p.2.expandShrLoans As) hv acc) ρ
-    (∀ s ∈ syms, ρ'.lookup? (symVar s.σ) = some s.hv) ∧
-    (∀ y, (∀ s ∈ syms, y ≠ symVar s.σ) → ρ'.lookup? y = ρ.lookup? y)
+    let ρ' := (paramVals.zip arg_hvs).foldl
+      (fun acc (v_param, hv) => bindValSymsData (v_param.expandShrLoans As) hv acc) ρ
+    (∀ s ∈ syms, ρ'.lookup? (.sym s.σ) = some s.hv) ∧
+    (∀ y, (∀ s ∈ syms, y ≠ .sym s.σ) → ρ'.lookup? y = ρ.lookup? y)
 
 private theorem projOutput_containsBorrowShrRes_mem_shrs {Ω : State} {τ : Ty} {v_param : Val}
-    {A_ext A_out : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : HLLC.Val}
+    {A_ext A_out : RegionVar → List Val} {v_llbc : LLBC.Val} {hv : DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {shrs : List InitShrLeaf} {syms : List InitSymLeaf}
     (hout : ProjOutput Ω τ v_param A_out)
@@ -670,7 +662,7 @@ private theorem projOutput_containsBorrowShrRes_mem_shrs {Ω : State} {τ : Ty} 
 private theorem InitParamsBundle.of_cons {p : Var × Ty} {ps : List (Var × Ty)}
     {A₀_e A₁_e : RegionVar → List Val} {v₀ : Val} {vs : List Val}
     {A₀ A₁ : RegionVar → List Val} {l₀ : LLBC.Val} {ls : List LLBC.Val}
-    {hv₀ : HLLC.Val} {hvs : List HLLC.Val}
+    {hv₀ : DataVal} {hvs : List DataVal}
     {xs₀ xs₁ : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {m₀ m₁ : List InitMutLeaf} {sh₀ : List InitShrLeaf} {psh₁ : List (List InitShrLeaf)}
     {sy₀ sy₁ : List InitSymLeaf} {Ω : State}
@@ -771,13 +763,13 @@ private theorem InitParamsBundle.of_cons {p : Var × Ty} {ps : List (Var × Ty)}
     refine ⟨hb₀.syms_nodup, hb₁.syms_nodup, fun _ ha _ hb heq => ?_⟩
     obtain ⟨a, ha_m, rfl⟩ := List.mem_map.mp ha; obtain ⟨b, hb_m, rfl⟩ := List.mem_map.mp hb
     exact hsy_disj a ha_m b hb_m heq
-  · simp only [List.map_cons, List.zip_cons_cons, List.foldl_cons]
+  · simp only [List.zip_cons_cons, List.foldl_cons]
     have hb_s₀ := hb₀.bind_syms As ρ (fun e he => hexp e (by simp [List.flatten_cons, he]))
-    have hb_s₁ := hb₁.bind_syms As (bindValSymsEnv (v₀.expandShrLoans As) hv₀ ρ)
+    have hb_s₁ := hb₁.bind_syms As (bindValSymsData (v₀.expandShrLoans As) hv₀ ρ)
       (fun e he => hexp e (by simp [List.flatten_cons, he]))
     refine ⟨fun s hs => ?_, fun y hy => ?_⟩
     · rcases List.mem_append.mp hs with hs₀ | hs₁
-      · rw [hb_s₁.2 (symVar s.σ) (fun s₁ hs₁ h => hsy_disj s hs₀ s₁ hs₁ (symVar_inj.mp h))]
+      · rw [hb_s₁.2 (.sym s.σ) (fun s₁ hs₁ h => hsy_disj s hs₀ s₁ hs₁ (VarKey.sym.inj h))]
         exact hb_s₀.1 s hs₀
       · exact hb_s₁.1 s hs₁
     · rw [hb_s₁.2 y (fun s₁ hs₁ => hy s₁ (List.mem_append_right _ hs₁)),
@@ -786,7 +778,7 @@ private theorem InitParamsBundle.of_cons {p : Var × Ty} {ps : List (Var × Ty)}
 theorem InitParamsBundle.exists_of_projOutputList {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Ω_e Ω_o : State}
     {params : List (Var × Ty)} {A_ext A_out : RegionVar → List Val}
-    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     (hext : InitExternList Ω_e (params.map Prod.snd) A_ext)
     (hout : ProjOutputList Ω_o (params.map Prod.snd) paramVals A_out)
@@ -797,10 +789,10 @@ theorem InitParamsBundle.exists_of_projOutputList {hlc : HasLC} {GF : BundledGFu
       fun q => llbcShrLeaves q.1.2 q.2.1 q.2.2)) :
     ∃ (muts : List InitMutLeaf) (paramShrs : List (List InitShrLeaf)) (syms : List InitSymLeaf),
       InitParamsBundle params A_ext paramVals A_out arg_llbcs arg_hvs shrArgs muts paramShrs syms ∧
-      ∀ (L : Loan → LLBC.Loan) (S : ShrCtx) (ρ : HLLCEnv),
+      ∀ (L : Loan → LLBC.Loan) (S : ShrCtx) (ρ : DataEnv),
         (∀ m ∈ muts, L m.ℓ_out = m.ℓ_pl) →
         (∀ e ∈ paramShrs.flatten, L e.ℓ_out = e.ℓ_pl ∧ S e.ℓ_out = some (e.u_pl, e.hv)) →
-        (∀ s ∈ syms, ρ.lookup? (symVar s.σ) = some s.hv) →
+        (∀ s ∈ syms, ρ.lookup? (.sym s.σ) = some s.hv) →
         rawShrTokBag (GF := GF) (shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ⊢
           ([∗list] q ∈ paramShrs.zip (paramVals.zip (arg_llbcs.zip arg_hvs)),
             OwnValLoanFrac L S ρ (shrOutHalfFold q.1) FracMap.empty q.2.1 q.2.2.1 q.2.2.2) ∗
@@ -871,7 +863,7 @@ structure RetShrLeaf where
   ℓ_pl : LLBC.Loan
   q : PosFrac
   u_pl : LLBC.Val
-  hv : HLLC.Val
+  hv : DataVal
   σ : SymId
   τ : Ty
 
@@ -887,7 +879,7 @@ theorem retShrFold_append (xs ys : List RetShrLeaf) :
     rw [ih, FracMap.add_assoc]
 
 structure RetProjBundle (L : Loan → LLBC.Loan) (S : ShrCtx) (τ : Ty)
-    (A_out_ret : RegionVar → List Val) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val)
+    (A_out_ret : RegionVar → List Val) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
     (f_bor f_loan : FracMap)
     (muts : List (RegionVar × Loan × Ty)) (shrs : List RetShrLeaf) : Prop where
   f_loan_empty : f_loan = FracMap.empty
@@ -906,12 +898,12 @@ structure RetProjBundle (L : Loan → LLBC.Loan) (S : ShrCtx) (τ : Ty)
   shrs_nodup : (shrs.map RetShrLeaf.ℓ_ret).Nodup
 
 theorem retProjOutput_extract {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {Ω₀ : State} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
+    [LLBC.Iris.LLBCGS hlc GF] {Ω₀ : State} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
     {τ : Ty} {v_out : Val} {A_out_ret : RegionVar → List Val}
     (hret : ProjOutput Ω₀ τ v_out A_out_ret)
     (hshr_val : ∀ r ℓ σ τ', .loanShr ℓ (.sym σ τ') ∈ A_out_ret r →
       ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBC L S ρ (.sym σ τ') u_pl hv_s) :
-    ∀ {f_bor f_loan : FracMap} {v_ret_llbc : LLBC.Val} {hv_ret : HLLC.Val},
+    ∀ {f_bor f_loan : FracMap} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal},
       OwnValLoanFrac (GF := GF) L S ρ f_bor f_loan v_out v_ret_llbc hv_ret ⊢
         ∃ (muts : List (RegionVar × Loan × Ty)) (shrs : List RetShrLeaf),
           ⌜RetProjBundle L S τ A_out_ret v_ret_llbc hv_ret f_bor f_loan muts shrs⌝ ∗
@@ -1863,10 +1855,10 @@ def initLoanMap (muts : List InitMutLeaf) (shrs : List InitShrLeaf) (ℓ : Loan)
       | some e => e.ℓ_pl
       | none => 0
 
-def initShrExt (shrs : List InitShrLeaf) (ℓ : Loan) : Option (LLBC.Val × HLLC.Val) :=
+def initShrExt (shrs : List InitShrLeaf) (ℓ : Loan) : Option (LLBC.Val × DataVal) :=
   (shrs.find? (fun e => e.ℓ_ext == ℓ)).map fun e => (e.u_pl, e.hv)
 
-def initShrCtx (shrs : List InitShrLeaf) (ℓ : Loan) : Option (LLBC.Val × HLLC.Val) :=
+def initShrCtx (shrs : List InitShrLeaf) (ℓ : Loan) : Option (LLBC.Val × DataVal) :=
   match initShrExt shrs ℓ with
   | some p => some p
   | none => (shrs.find? (fun e => e.ℓ_out == ℓ)).map fun e => (e.u_pl, e.hv)
@@ -1936,7 +1928,7 @@ private theorem shrOutHalfFold_apply {es : List InitShrLeaf}
 
 private theorem InitParamsBundle.maps_agree {params : List (Var × Ty)}
     {A_ext A_out : RegionVar → List Val} {paramVals : List Val}
-    {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
     (hb : InitParamsBundle params A_ext paramVals A_out arg_llbcs arg_hvs shrArgs muts paramShrs syms)
@@ -2083,7 +2075,7 @@ private theorem shrTokBag_out_to_ext {hlc : HasLC} {GF : BundledGFunctors} [LLBC
 
 private theorem absMutLoanInputs_to_borrowOutputs {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {L : Loan → LLBC.Loan} {ms : List InitMutLeaf}
-    (hL : ∀ m ∈ ms, L m.ℓ_out = L m.ℓ_ext) (hvs : List HLLC.Val) :
+    (hL : ∀ m ∈ ms, L m.ℓ_out = L m.ℓ_ext) (hvs : List DataVal) :
     absMutLoanInputs (GF := GF) L (ms.map fun m => (m.ℓ_out, m.τ)) hvs ⊢
       absMutBorrowOutputs L (ms.map fun m => (m.ℓ_ext, m.τ)) hvs := by
   induction ms generalizing hvs with
@@ -2097,17 +2089,17 @@ private theorem absMutLoanInputs_to_borrowOutputs {hlc : HasLC} {GF : BundledGFu
       exact BI.sep_mono .rfl (ih (fun m' hm' => hL m' (.tail _ hm')) hvs)
 
 private theorem initAbsEntry_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [HLLC.Iris.HasMagicSpecs GF]
-    {E : CoPset} {prog_hllc : HLLC.Prog}
+    {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset}
     {params : List (Var × Ty)} {A_ext A_out : RegionVar → List Val} {paramVals : List Val}
-    {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
     (hb : InitParamsBundle params A_ext paramVals A_out arg_llbcs arg_hvs shrArgs muts paramShrs syms)
     (hdisjExt : ∀ ℓ, AbsMap.containsLoan A_ext ℓ → ¬ AbsMap.containsLoan A_out ℓ)
-    {ρ : HLLCEnv} {id_r : AbsId} {r : RegionVar}
-    (hback : ρ.lookup? (backVar id_r) = some (.lam (tmpVar 0) (.var (tmpVar 0)))) :
-    ⊢@{IProp GF} OwnAbsEntry E prog_hllc
+    {ρ : SemEnv Eff} {id_r : AbsId} {r : RegionVar}
+    (hback : ρ.getBack id_r = some (fun vals => .ret vals)) :
+    ⊢@{IProp GF} OwnAbsEntry (Eff := Eff) E
       (initLoanMap muts paramShrs.flatten) (initShrCtx paramShrs.flatten) ρ
       (shrOutFullFold (paramShrs.flatten.filter (fun e => e.ρ == r)))
       (shrExtFullFold (paramShrs.flatten.filter (fun e => e.ρ == r)))
@@ -2117,7 +2109,7 @@ private theorem initAbsEntry_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iri
   let L := initLoanMap muts shrs
   let S := initShrCtx shrs
   let A_r : RegionAbs := { absId := id_r, regions := [r], vals := A_ext r ++ A_out r }
-  change ⊢ OwnAbsEntry E prog_hllc L S ρ (shrOutFullFold shrs_r) (shrExtFullFold shrs_r) A_r
+  change ⊢ OwnAbsEntry E L S ρ (shrOutFullFold shrs_r) (shrExtFullFold shrs_r) A_r
   obtain ⟨hmap_m, hmap_s⟩ := hb.maps_agree hdisjExt
   have hnd_out_r : (shrs_r.map InitShrLeaf.ℓ_out).Nodup :=
     (List.Sublist.map InitShrLeaf.ℓ_out (List.filter_sublist)).nodup hb.shrs_out_nodup
@@ -2138,22 +2130,9 @@ private theorem initAbsEntry_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iri
       rcases (hb.out_mem r w).mp hw with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
     rw [hempty, List.append_nil]
   have hnum_in : A_r.numLoansMut = ((muts.filter (fun m => m.ρ == r)).map fun m => (m.ℓ_out, m.τ)).length := by
-    have : A_r.numLoansMut = (regionAbsLoanMutTys A_r).length := by
-      dsimp only [RegionAbs.numLoansMut, RegionAbs.loansMut, regionAbsLoanMutTys]
-      induction A_r.vals with
-      | nil => rfl
-      | cons v vs ih => simp [ ← activeLoanMutTys_map_fst, List.length_append, ih]
-    rw [this, hmut_in]
+    rw [← regionAbsLoanMutTys_length A_r, hmut_in]
   have hnum_out : A_r.numBorrowsMut = ((muts.filter (fun m => m.ρ == r)).map fun m => (m.ℓ_ext, m.τ)).length := by
-    have : A_r.numBorrowsMut = (regionAbsBorrowMutTys A_r).length := by
-      dsimp only [RegionAbs.numBorrowsMut, RegionAbs.borrowsMut, regionAbsBorrowMutTys]
-      induction A_r.vals with
-      | nil => rfl
-      | cons v vs ih =>
-        have hlen : (activeBorrowMutTys v).length = v.activeBorrowsMut.length := by
-          induction v <;> simp [activeBorrowMutTys, Val.activeBorrowsMut, *]
-        simp [← hlen, List.length_append, ih]
-    rw [this, hmut_out]
+    rw [← regionAbsBorrowMutTys_length A_r, hmut_out]
   dsimp only [OwnAbsEntry]
   isplitl []
   · iapply TriplesAddrAgree.of_noNested
@@ -2161,7 +2140,7 @@ private theorem initAbsEntry_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iri
     rcases List.mem_append.mp hw with hw_e | hw_o
     · rcases (hb.ext_mem r w).mp hw_e with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
     · rcases (hb.out_mem r w).mp hw_o with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
-  iexists (.lam (tmpVar 0) (.var (tmpVar 0))), []
+  iexists (fun vals => .ret vals), []
   isplitl []
   · ipureintro; refine ⟨hback, fun ℓ hs => ?_⟩
     rw [shrOutFullFold_apply hnd_out_r] at hs
@@ -2180,7 +2159,7 @@ private theorem initAbsEntry_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iri
   · dsimp only [rawShrTokBag]; ipureintro; trivial
   dsimp only [InterpAbs]
   isplitl []
-  · ipureintro; refine ⟨⟨_, _, rfl⟩, fun ℓ => ?_⟩
+  · ipureintro; intro ℓ
     rw [shrExtFullFold_apply hnd_ext_r]
     cases hf : shrs_r.find? (fun e => e.ℓ_ext == ℓ) with
     | some e =>
@@ -2224,10 +2203,9 @@ private theorem initAbsEntry_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iri
       have he' := (List.mem_filter.mp he).1
       exact ⟨(hmap_s e he').1.trans (hmap_s e he').2.1.symm,
         (hmap_s e he').2.2.2.2.1.trans (hmap_s e he').2.2.2.2.2.1.symm⟩) hnd_in hcov_in) $$ Hshr
-  · iintro %loanHVs %Ψ %ls_in ⟨%hlen_lvs, %hnd_in, %hcov_in⟩ Hwp Hmut Hshr _
+  · iintro %loanHVs %Φ_panic %Ψ %ls_in ⟨%hlen_lvs, %hnd_in, %hcov_in⟩ Hwp Hmut Hshr _
     irevert Hwp
-    simp only [HLLC.Iris.wpM, HLLC.Iris.wpWith_app_val, HLLC.Expr.subst, beq_self_eq_true, ↓reduceIte,
-      HLLC.Iris.wpWith_val]
+    simp only [LeanDev.ITree.Iris.wpMWith, LeanDev.ITree.Iris.wpWith_ret]
     iintro Hwp
     imod Hwp with HΨ
     imodintro
@@ -2275,10 +2253,10 @@ private theorem initRegionOf_mem {absIds : List AbsId} {regions : List RegionVar
   rw [list_find?_unique_key Prod.fst hfst hm]; rfl
 
 private theorem initAbsList_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [HLLC.Iris.HasMagicSpecs GF]
-    {E : CoPset} {prog_hllc : HLLC.Prog}
+    {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset}
     {params : List (Var × Ty)} {A_ext A_out : RegionVar → List Val} {paramVals : List Val}
-    {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
     (hb : InitParamsBundle params A_ext paramVals A_out arg_llbcs arg_hvs shrArgs muts paramShrs syms)
@@ -2286,13 +2264,13 @@ private theorem initAbsList_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
     {absIds : List AbsId} {regions : List RegionVar}
     (hlen : absIds.length = regions.length) (hnd_abs : absIds.Nodup) (hnd_reg : regions.Nodup)
     (hregs : ∀ e ∈ paramShrs.flatten, e.ρ ∈ regions)
-    {ρ : HLLCEnv}
-    (hbacks : ∀ id ∈ absIds, ρ.lookup? (backVar id) = some (.lam (tmpVar 0) (.var (tmpVar 0)))) :
+    {ρ : SemEnv Eff}
+    (hbacks : ∀ id ∈ absIds, ρ.getBack id = some (fun vals => .ret vals)) :
     let shrs := paramShrs.flatten
     let A_in := (absIds.zip regions).map fun (id, r) =>
       ({ absId := id, regions := [r], vals := A_ext r ++ A_out r } : RegionAbs)
     (foldAbsFrac A_in (initFracsOut shrs absIds regions) = shrExtFullFold shrs) ∧
-    (⊢@{IProp GF} OwnAbsList E prog_hllc (initLoanMap muts shrs) (initShrCtx shrs) ρ
+    (⊢@{IProp GF} OwnAbsList (Eff := Eff) E (initLoanMap muts shrs) (initShrCtx shrs) ρ
       (initFracsReq shrs absIds regions) (initFracsOut shrs absIds regions) A_in) := by
   intro shrs A_in
   refine ⟨?_, ?_⟩
@@ -2366,9 +2344,9 @@ private theorem initAbsList_own {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris
   · unfold OwnAbsList
     have go : ∀ (ps : List (AbsId × RegionVar)),
         (∀ p ∈ ps, initRegionOf absIds regions p.1 = some p.2 ∧
-          ρ.lookup? (backVar p.1) = some (.lam (tmpVar 0) (.var (tmpVar 0)))) →
+          ρ.getBack p.1 = some (fun vals => .ret vals)) →
         ⊢@{IProp GF} [∗list] A ∈ ps.map (fun (id, r) => ({ absId := id, regions := [r], vals := A_ext r ++ A_out r } : RegionAbs)),
-          OwnAbsEntry E prog_hllc (initLoanMap muts shrs) (initShrCtx shrs) ρ
+          OwnAbsEntry (Eff := Eff) E (initLoanMap muts shrs) (initShrCtx shrs) ρ
             (initFracsReq shrs absIds regions A.absId) (initFracsOut shrs absIds regions A.absId) A := by
       intro ps hps; induction ps with
       | nil => dsimp only [List.map]; iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
@@ -2448,21 +2426,22 @@ def bindBMap (bMap : Var → Option PL.BlockId) : List (Var × PL.BlockId) → (
   | (x, bi) :: rest => bindBMap (fun x' => if x' == x then some bi else bMap x') rest
 
 private theorem ownStateWith_register_bot_list {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {uMap : Unnamed → Option LLBC.Unnamed}
     {bMap : Var → Option PL.BlockId} {fracsEnv loanFracsEnv : Ident → FracMap}
     {fracsAbsReq fracsAbsOut : AbsId → FracMap} {f_pool qTargets : FracMap} {ls_pool : List Loan}
-    {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {Ω : State} {ρ : HLLCEnv}
+    {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {Ω : State} {ρ : SemEnv Eff}
     {locals : List (Var × Ty)} {bs : List PL.BlockId}
     (hlen : bs.length = locals.length)
     (hnd : (locals.map Prod.fst).Nodup)
     (hnone : ∀ p ∈ locals, Ω (.var p.1) = none)
     (hu : Ω.UniqueLoanShr) :
     ∃ fracsEnv' loanFracsEnv',
-      ⊢@{IProp GF} OwnStateWith E prog_hllc L S uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
+      ⊢@{IProp GF} OwnStateWith E L S uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
           f_pool qTargets ls_pool L_ext S_ext Ω ρ -∗
         ([∗list] q ∈ locals.zip bs, (q.2 ↦var .bot (toLLBCTy q.1.2))) -∗
-        OwnStateWith E prog_hllc L S uMap (bindBMap bMap ((locals.map Prod.fst).zip bs))
+        OwnStateWith E L S uMap (bindBMap bMap ((locals.map Prod.fst).zip bs))
           fracsEnv' loanFracsEnv' fracsAbsReq fracsAbsOut f_pool qTargets ls_pool L_ext S_ext
           (Ω.bindBotVars locals) ρ := by
   induction locals generalizing bMap fracsEnv loanFracsEnv Ω bs with
@@ -2544,16 +2523,16 @@ private theorem foldEnvFrac_set_of_none_aux {Ω : State} (fracs : Ident → Frac
   simp [hne]
 
 private theorem bindVars_ownIdEntries {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
     {uMap : Unnamed → Option LLBC.Unnamed} {bMap : Var → Option PL.BlockId}
     {fracsEnv : Ident → FracMap} {Ω : State}
     {xs : List Var} {bs : List PL.BlockId} {paramShrs : List (List InitShrLeaf)}
-    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     (hnd : xs.Nodup) (hb_len : bs.length = xs.length) (hs_len : paramShrs.length = xs.length)
     (hv_len : paramVals.length = xs.length) (hl_len : arg_llbcs.length = xs.length)
     (hh_len : arg_hvs.length = xs.length)
     (hnone : ∀ x ∈ xs, Ω (.var x) = none)
-    (hρ : List.Forall₂ (fun x hv => ρ.lookup? (progVar x) = some hv) xs arg_hvs) :
+    (hρ : List.Forall₂ (fun x hv => ρ.lookup? (.prog x) = some hv) xs arg_hvs) :
     ∃ fracsEnv',
       foldEnvFrac (Ω.bindVars (xs.zip paramVals)).env fracsEnv' =
         FracMap.add (shrOutHalfFold paramShrs.flatten) (foldEnvFrac Ω.env fracsEnv) ∧
@@ -2661,105 +2640,59 @@ private theorem bindBMap_eq_lookupVarBlock {ps : List (Var × PL.BlockId)}
   rw [go _ ps hnd]
   cases PL.lookupVarBlock ps x <;> rfl
 
-private theorem lookup?_zip_eq_setList {xs : List LLBC.Var} {vs : List HLLC.Val}
-    (hnd : xs.Nodup) (y : LLBC.Var) :
-    HLLCEnv.lookup? (xs.zip vs) y = (setList HLLCEnv.empty (xs.zip vs)).lookup? y := by
-  have hnone_zip : ∀ {ys : List LLBC.Var} {ws : List HLLC.Val} {z : LLBC.Var},
-      z ∉ ys → HLLCEnv.lookup? (ys.zip ws) z = none := by
-    intro ys ws z hz; induction ys generalizing ws with
-    | nil => rfl
-    | cons z' ys ih =>
-      cases ws with
-      | nil => rfl
-      | cons w ws =>
-        have hne : z' ≠ z := fun h => hz (h ▸ .head _)
-        dsimp only [List.zip_cons_cons, HLLCEnv.lookup?]
-        simp [hne, ih (fun hm => hz (.tail _ hm))]
-  have go : ∀ (ρ : HLLCEnv) (ys : List LLBC.Var) (ws : List HLLC.Val),
-      ys.Nodup →
-      (setList ρ (ys.zip ws)).lookup? y =
-        match HLLCEnv.lookup? (ys.zip ws) y with
-        | some v => some v
-        | none => ρ.lookup? y := by
-    intro ρ ys ws hnd_y; induction ys generalizing ρ ws with
-    | nil => rfl
-    | cons z ys ih =>
-      cases ws with
-      | nil => rfl
-      | cons w ws =>
-        obtain ⟨hz_not, hnd_ys⟩ := List.nodup_cons.mp hnd_y
-        dsimp only [List.zip_cons_cons, setList, HLLCEnv.lookup?]
-        rw [ih _ ws hnd_ys]
-        by_cases hy : y = z
-        · subst hy; rw [hnone_zip hz_not]; simp [HLLCEnv.lookup?_set]
-        · have hzy : z ≠ y := Ne.symm hy
-          cases HLLCEnv.lookup? (ys.zip ws) y <;> simp [hy, hzy, HLLCEnv.lookup?_set]
-  rw [go HLLCEnv.empty xs vs hnd]
-  cases HLLCEnv.lookup? (xs.zip vs) y <;> rfl
+private theorem initSymsEnv_vars {E : LeanDev.ITree.Effect} (pairs : List (Val × DataVal))
+    (As : List RegionAbs) (ρ : SemEnv E) :
+    (pairs.foldl (fun acc (vp, dvp) =>
+      SemEnv.bindValSyms (vp.expandShrLoans As) dvp acc) ρ).vars =
+      pairs.foldl (fun acc (vp, dvp) =>
+        bindValSymsData (vp.expandShrLoans As) dvp acc) ρ.vars := by
+  induction pairs generalizing ρ with
+  | nil => rfl
+  | cons p ps ih => exact ih _
 
-private theorem initSym_rho0_props {fd : FunDecl} {absIds : List AbsId}
+private theorem initSym_rho0_props {Eff : LeanDev.ITree.Effect} {fd : FunDecl} {absIds : List AbsId}
     {A_ext A_out : RegionVar → List Val} {paramVals : List Val} {As : List RegionAbs}
-    {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
     (hb : InitParamsBundle fd.params A_ext paramVals A_out arg_llbcs arg_hvs shrArgs muts paramShrs syms)
     (hnd_p : (fd.params.map Prod.fst).Nodup)
-    (hnd_abs : absIds.Nodup)
     (hh_len : arg_hvs.length = fd.params.length)
     (hexp : ∀ e ∈ paramShrs.flatten,
       As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) = some (.sym e.σ e.τ)) :
-    let ρ_init := initHLLCEnv fd arg_hvs
-    let ρ_syms := (((fd.params.map Prod.fst).zip paramVals).zip arg_hvs).foldl
-      (fun acc (p, hv) => bindValSymsEnv (p.2.expandShrLoans As) hv acc) ρ_init
-    let ρ₀ := setList ρ_syms (absIds.map fun absId => (backVar absId, .lam (tmpVar 0) (.var (tmpVar 0))))
-    ρ₀.NoTmpVars ∧
-    (∀ s ∈ syms, ρ₀.lookup? (symVar s.σ) = some s.hv) ∧
-    (∀ id ∈ absIds, ρ₀.lookup? (backVar id) = some (.lam (tmpVar 0) (.var (tmpVar 0)))) ∧
-    List.Forall₂ (fun x hv => ρ₀.lookup? (progVar x) = some hv) (fd.params.map Prod.fst) arg_hvs := by
-  intro ρ_init ρ_syms ρ₀
-  have hbs := hb.bind_syms As ρ_init hexp
-  have hnot_back : ∀ {y : LLBC.Var}, (∀ id ∈ absIds, y ≠ backVar id) → ρ₀.lookup? y = ρ_syms.lookup? y :=
-    fun {y} hy => lookup?_setList_of_not_mem ρ_syms _ fun hm => by
-      obtain ⟨id, hid, heq⟩ := List.mem_map.mp hm
-      simp only [List.mem_map] at hid; obtain ⟨id', hid', rfl⟩ := hid
-      exact hy id' hid' heq.symm
-  refine ⟨fun idx => ?_, fun s hs => ?_, fun id hid => ?_, ?_⟩
-  · rw [hnot_back (fun id _ => (backVar_ne_tmpVar id idx).symm),
-        hbs.2 _ (fun s _ => (symVar_ne_tmpVar s.σ idx).symm)]
-    exact initHLLCEnv_noTmpVars fd arg_hvs idx
-  · rw [hnot_back (fun id _ => symVar_ne_backVar s.σ id), hbs.1 s hs]
-  · have go_back : ∀ (ρ : HLLCEnv) (ids : List AbsId), ids.Nodup → id ∈ ids →
-        (setList ρ (ids.map fun absId => (backVar absId, HLLC.Val.lam (tmpVar 0) (.var (tmpVar 0))))).lookup?
-          (backVar id) = some (.lam (tmpVar 0) (.var (tmpVar 0))) := by
-      intro ρ ids hnd_i hm_i; induction ids generalizing ρ with
-      | nil => cases hm_i
-      | cons a ids ih =>
-        obtain ⟨ha_not, hnd_ids⟩ := List.nodup_cons.mp hnd_i
-        simp only [List.map_cons, setList_cons]
-        rcases List.mem_cons.mp hm_i with rfl | htl
-        · rw [lookup?_setList_of_not_mem _ _ (fun hm => by
-            obtain ⟨_, ha', heq⟩ := List.mem_map.mp hm
-            obtain ⟨b, hb, rfl⟩ := List.mem_map.mp ha'
-            exact ha_not ((backVar_inj.mp heq) ▸ hb))]
-          simp [HLLCEnv.lookup?_set]
-        · exact ih _ hnd_ids htl
-    exact go_back ρ_syms absIds hnd_abs hid
-  · have hf_p := initHLLCEnv_lookup?_params hnd_p hh_len
-    have lift : ∀ {ps : List (Var × Ty)} {hvs : List HLLC.Val},
-        List.Forall₂ (fun p hv => ρ_init.lookup? (progVar p.1) = some hv) ps hvs →
-        List.Forall₂ (fun x hv => ρ₀.lookup? (progVar x) = some hv) (ps.map Prod.fst) hvs := by
-      intro ps hvs h; induction h with
-      | nil => exact .nil
-      | @cons p hv _ _ hp _ ih =>
-        refine .cons ?_ ih
-        rw [hnot_back (fun id _ => progVar_ne_backVar p.1 id),
-            hbs.2 _ (fun s _ => progVar_ne_symVar p.1 s.σ)]
-        exact hp
-    exact lift hf_p
+    let ρ₀ : SemEnv Eff := initSymEnv fd absIds paramVals As arg_hvs
+    (∀ s ∈ syms, ρ₀.getVar (.sym s.σ) = some s.hv) ∧
+    (∀ id ∈ absIds, ρ₀.getBack id = some (fun vals => .ret vals)) ∧
+    List.Forall₂ (fun x hv => ρ₀.getVar (.prog x) = some hv) (fd.params.map Prod.fst) arg_hvs := by
+  intro ρ₀
+  have hbs := hb.bind_syms As (initParamsEnv (E := Eff) (fd.params.map Prod.fst) arg_hvs).vars hexp
+  refine ⟨fun s hs => ?_, fun id hid => getBack_initSymEnv_of_mem fd absIds paramVals As arg_hvs hid, ?_⟩
+  · dsimp only [ρ₀, initSymEnv]
+    rw [getVar_initAbsEnv]
+    dsimp only [initSymsEnv, SemEnv.getVar]
+    rw [initSymsEnv_vars]
+    exact hbs.1 s hs
+  · have go_f2 : ∀ {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β},
+        xs.length = ys.length →
+        (∀ k (hx : k < xs.length) (hy : k < ys.length), R xs[k] ys[k]) →
+        List.Forall₂ R xs ys := by
+      intro α β R xs ys hlen hget
+      induction xs generalizing ys with
+      | nil => cases ys with | nil => exact .nil | cons _ _ => simp at hlen
+      | cons x xs ih =>
+        cases ys with | nil => simp at hlen | cons y ys =>
+          exact .cons (hget 0 (by simp) (by simp))
+            (ih (Nat.succ.inj hlen) fun k hx hy => hget (k + 1) (Nat.succ_lt_succ hx) (Nat.succ_lt_succ hy))
+    refine go_f2 (by simp [hh_len]) fun k hk₁ hk₂ => ?_
+    simp only [List.length_map] at hk₁
+    obtain ⟨⟨x, τ⟩, hx⟩ : ∃ p, fd.params[k]? = some p := ⟨fd.params[k], List.getElem?_eq_getElem hk₁⟩
+    have ha : arg_hvs[k]? = some arg_hvs[k] := List.getElem?_eq_getElem hk₂
+    simpa [List.getElem_map, Prod.fst, (List.getElem?_eq_some_iff.mp hx).2] using
+      getVar_initSymEnv_prog (E := Eff) fd absIds paramVals As arg_hvs hnd_p hx ha
 
 private theorem initSym_findSharedLoan_props {fd : FunDecl} {absIds : List AbsId}
     {A_ext A_out : RegionVar → List Val} {paramVals : List Val} {A_in : List RegionAbs}
-    {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
     (hinit : InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in))
@@ -2868,11 +2801,11 @@ private theorem initSym_findSharedLoan_props {fd : FunDecl} {absIds : List AbsId
       · simp [Val.findSharedLoan?] at hzf
 
 private theorem initSym_ownState_params {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
-    {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset}
     {fd : FunDecl} {absIds : List AbsId} {A_ext A_out : RegionVar → List Val}
     {paramVals : List Val} {A_in : List RegionAbs}
-    {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
     (hinit : InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in))
@@ -2883,18 +2816,17 @@ private theorem initSym_ownState_params {hlc : HasLC} {GF : BundledGFunctors}
       (paramVals.any (fun v => v.containsLoan ℓ)) = Bool.false ∧ ¬ AbsMap.containsLoan A_out ℓ)
     (hb : InitParamsBundle fd.params A_ext paramVals A_out arg_llbcs arg_hvs shrArgs muts paramShrs syms)
     (hregs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions)
-    {paramBlocks : List PL.BlockId} {ρ₀ : HLLCEnv}
+    {paramBlocks : List PL.BlockId} {ρ₀ : SemEnv Eff}
     (hb_len : paramBlocks.length = fd.params.length)
     (hl_len : arg_llbcs.length = fd.params.length)
     (hh_len : arg_hvs.length = fd.params.length)
-    (hnoTmp : ρ₀.NoTmpVars)
-    (hsym_ρ : ∀ s ∈ syms, ρ₀.lookup? (symVar s.σ) = some s.hv)
-    (hback_ρ : ∀ id ∈ absIds, ρ₀.lookup? (backVar id) = some (.lam (tmpVar 0) (.var (tmpVar 0))))
-    (hpar_ρ : List.Forall₂ (fun x hv => ρ₀.lookup? (progVar x) = some hv) (fd.params.map Prod.fst) arg_hvs)
-    (halloc : ∀ (L : Loan → LLBC.Loan) (S : ShrCtx) (ρ : HLLCEnv),
+    (hsym_ρ : ∀ s ∈ syms, ρ₀.getVar (.sym s.σ) = some s.hv)
+    (hback_ρ : ∀ id ∈ absIds, ρ₀.getBack id = some (fun vals => .ret vals))
+    (hpar_ρ : List.Forall₂ (fun x hv => ρ₀.getVar (.prog x) = some hv) (fd.params.map Prod.fst) arg_hvs)
+    (halloc : ∀ (L : Loan → LLBC.Loan) (S : ShrCtx) (ρ : DataEnv),
       (∀ m ∈ muts, L m.ℓ_out = m.ℓ_pl) →
       (∀ e ∈ paramShrs.flatten, L e.ℓ_out = e.ℓ_pl ∧ S e.ℓ_out = some (e.u_pl, e.hv)) →
-      (∀ s ∈ syms, ρ.lookup? (symVar s.σ) = some s.hv) →
+      (∀ s ∈ syms, ρ.lookup? (.sym s.σ) = some s.hv) →
       rawShrTokBag (GF := GF) (shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ⊢
         ([∗list] q ∈ paramShrs.zip (paramVals.zip (arg_llbcs.zip arg_hvs)),
           OwnValLoanFrac L S ρ (shrOutHalfFold q.1) FracMap.empty q.2.1 q.2.2.1 q.2.2.2) ∗
@@ -2905,7 +2837,7 @@ private theorem initSym_ownState_params {hlc : HasLC} {GF : BundledGFunctors}
       ⊢@{IProp GF} LLBC.Iris.LLBCInv -∗
         ([∗list] q ∈ paramBlocks.zip arg_llbcs, (q.1 ↦var q.2)) -∗
         rawShrTokBag (shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) -∗
-        OwnStateWith E prog_hllc (initLoanMap muts shrs) (initShrCtx shrs) (fun _ => none)
+        OwnStateWith (Eff := Eff) E (initLoanMap muts shrs) (initShrCtx shrs) (fun _ => none)
           (bindBMap (fun _ => none) ((fd.params.map Prod.fst).zip paramBlocks))
           fracsEnv_p (fun _ => FracMap.empty)
           (initFracsReq shrs absIds fd.regions) (initFracsOut shrs absIds fd.regions)
@@ -2923,12 +2855,12 @@ private theorem initSym_ownState_params {hlc : HasLC} {GF : BundledGFunctors}
   obtain ⟨he_reg, hm_reg, hΩp_eq_Ω₀, _, hfind_out, hfind_inv⟩ :=
     initSym_findSharedLoan_props hinit hA_in hparams hb hregs
   obtain ⟨hmap_m, hmap_s⟩ := hb.maps_agree (fun ℓ hc => (hdisjExt ℓ hc).2)
-  obtain ⟨hfold_out, Habs_own⟩ := initAbsList_own (GF := GF) (E := E) (prog_hllc := prog_hllc)
+  obtain ⟨hfold_out, Habs_own⟩ := initAbsList_own (GF := GF) (Eff := Eff) (E := E)
     hb (fun ℓ hc => (hdisjExt ℓ hc).2) hlen_abs hnd_abs hnd_reg he_reg hback_ρ
   have hΩp_abs : Ω_p.abs = A_in := by simp [Ω_p, State.pushAbsList, State.empty]
   have hΩ₀_abs : (fd.initSymState paramVals A_in).abs = A_in := FunDecl.initSymState_abs fd paramVals A_in
   obtain ⟨fe_p, hfe_p, hfle_p, Henv_own⟩ := bindVars_ownIdEntries (GF := GF)
-    (L := initLoanMap muts shrs) (S := initShrCtx shrs) (ρ := ρ₀)
+    (L := initLoanMap muts shrs) (S := initShrCtx shrs) (ρ := ρ₀.vars)
     (uMap := fun _ => none) (bMap := fun _ => none) (fracsEnv := fun _ => FracMap.empty)
     (Ω := State.empty.pushAbsList A_in)
     hnd_p (by simpa using hb_len) (by simpa using hb.len_shrs)
@@ -2991,13 +2923,13 @@ private theorem initSym_ownState_params {hlc : HasLC} {GF : BundledGFunctors}
     rw [hfe_p, hΩp_abs, hA_in, hfold_out]
   refine ⟨fe_p, ?_⟩
   iintro #Hinv Hbvs Hraw
-  icases halloc (initLoanMap muts shrs) (initShrCtx shrs) ρ₀
+  icases halloc (initLoanMap muts shrs) (initShrCtx shrs) ρ₀.vars
     (fun m hm => (hmap_m m hm).1)
     (fun e he => ⟨(hmap_s e he).1, (hmap_s e he).2.2.2.2.1⟩)
     hsym_ρ $$ Hraw with ⟨Hlfs, Htoks⟩
   ihave Hpool := shrPool_from_list hb.shrs_out_nodup $$ Htoks
   ihave Henv₀ : ([∗map] id ↦ v ∈ (State.empty.pushAbsList A_in).env,
-      OwnIdEntry (GF := GF) (initLoanMap muts shrs) (initShrCtx shrs) ρ₀
+      OwnIdEntry (GF := GF) (initLoanMap muts shrs) (initShrCtx shrs) ρ₀.vars
         (fun _ => none) (fun _ => none) (fun _ => FracMap.empty) (fun _ => FracMap.empty) id v) $$ []
   · have hemp : (State.empty.pushAbsList A_in).env = (∅ : Env) := rfl
     rw [hemp]
@@ -3045,7 +2977,7 @@ private theorem initSym_ownState_params {hlc : HasLC} {GF : BundledGFunctors}
       rw [FracMap.add_apply, FracMap.add_apply, shrOutHalfFold_apply hb.shrs_out_nodup,
         shrExtFullFold_apply hb.shrs_ext_nodup, hf_o, hf_e]
       simp [optQpAdd]
-    refine ⟨hnoTmp, by rw [hΩp_abs, ← hΩ₀_abs]; exact hwf₀.allUniqueAbs, hb.shrs_out_nodup, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨by rw [hΩp_abs, ← hΩ₀_abs]; exact hwf₀.allUniqueAbs, hb.shrs_out_nodup, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
     · intro ℓ hs; rw [shrOutHalfFold_apply hb.shrs_out_nodup] at hs
       cases hf : paramShrs.flatten.find? (fun x => x.ℓ_out == ℓ) with
       | none => rw [hf] at hs; simp at hs
@@ -3120,8 +3052,8 @@ private theorem initSym_ownState_params {hlc : HasLC} {GF : BundledGFunctors}
         obtain ⟨_, _, _, hsym_m⟩ := hb.shr_plain e he
         obtain ⟨s, hs, hp⟩ := List.mem_map.mp hsym_m
         injection hp with h1 h2; injection h2 with _ h3; injection h3 with _ h4
-        have hl_e : ρ₀.lookup? (symVar e.σ) = some e.hv := by rw [← h1, ← h4]; exact hsym_ρ s hs
-        exact ⟨.sym e.σ e.τ, (hΩp_eq_Ω₀ e.ℓ_out).trans (hfind_out e he), by rw [← hl_e]; exact EvalVal.sym e.σ e.τ⟩
+        have hl_e : ρ₀.getVar (.sym e.σ) = some e.hv := by rw [← h1, ← h4]; exact hsym_ρ s hs
+        exact ⟨.sym e.σ e.τ, (hΩp_eq_Ω₀ e.ℓ_out).trans (hfind_out e he), by rw [← hl_e]; exact EvalValData.sym e.σ e.τ⟩
     · intro ℓ ℓ_pl hLe
       have hfind_mut : ∀ {xs : List InitMutLeaf} {ℓ' : Loan} {x : InitMutLeaf},
           xs.find? (fun m => m.ℓ_ext == ℓ') = some x → x ∈ xs ∧ x.ℓ_ext = ℓ' := by
@@ -3278,19 +3210,76 @@ abbrev entryBMap (fd_sym : FunDecl) (paramBlocks localBlocks' : List PL.BlockId)
     else bindBMap (bindBMap (fun _ => none) ((fd_sym.params.map Prod.fst).zip paramBlocks))
       ((fd_sym.locals.map Prod.fst).zip localBlocks') x'
 
+private theorem tyMatchesLLBC_dataValHasTy {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
+    {xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    (htm : TyMatchesLLBC τ v_llbc hv)
+    (hsm : ShrTokMatch xs (llbcShrLeaves τ v_llbc hv)) :
+    DataValHasTy hv (eraseTyData τ) := by
+  induction htm generalizing xs with
+  | plain _ hp => exact hp.valHasType
+  | pair _ _ ih₀ ih₁ =>
+    dsimp only [llbcShrLeaves] at hsm
+    obtain ⟨xs₀, xs₁, _, hsm₀, hsm₁⟩ := hsm.split_append
+    exact .pair (ih₀ hsm₀) (ih₁ hsm₁)
+  | «mut» _ hp => exact hp.valHasType
+  | shr _ =>
+    dsimp only [llbcShrLeaves] at hsm
+    cases hsm with
+    | cons hx _ => exact hx.2.2.1.valHasType
+
+private theorem forall₂_dataValHasTy_of_tyMatchesLLBC
+    {ps : List (Var × Ty)} {vls : List LLBC.Val} {hvs : List DataVal}
+    {xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    (hlen_l : vls.length = ps.length) (hlen_h : hvs.length = ps.length)
+    (htm : List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2) ps (vls.zip hvs))
+    (hsm : ShrTokMatch xs ((ps.zip (vls.zip hvs)).flatMap fun q => llbcShrLeaves q.1.2 q.2.1 q.2.2)) :
+    List.Forall₂ (fun τ dv => DataValHasTy dv (eraseTyData τ)) (ps.map Prod.snd) hvs := by
+  induction ps generalizing vls hvs xs with
+  | nil =>
+    cases hvs with | nil => exact .nil | cons _ _ => simp at hlen_h
+  | cons p ps ih =>
+    cases vls with | nil => simp at hlen_l | cons vl vls =>
+    cases hvs with | nil => simp at hlen_h | cons hv hvs =>
+    cases htm with | cons htm₀ htm₁ =>
+    simp only [List.zip_cons_cons, List.flatMap_cons] at hsm
+    obtain ⟨xs₀, xs₁, _, hsm₀, hsm₁⟩ := hsm.split_append
+    exact .cons (tyMatchesLLBC_dataValHasTy htm₀ hsm₀)
+      (ih (Nat.succ.inj hlen_l) (Nat.succ.inj hlen_h) htm₁ hsm₁)
+
+/-- Body-level function precondition matching `StmtSound.funSpecPre` without the outer `▷`
+    on the semantic `wpMWith` (stripped by `wp_call_invoke` in `prog_fnSpecs_sound`). -/
+def funSpecPreBody {hlc : HasLC} (E : CoPset) {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {prog : Prog} (fnEnv : FnEnv Eff)
+    (i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog) : IProp GF :=
+  iprop(∃ (u_anons : List LLBC.Unnamed) (f_sem : FnSem Eff),
+    ⌜fnEnv i.fnName = some f_sem ∧
+      i.arg_llbcs.length = i.fd.params.length ∧ i.arg_hvs.length = i.fd.params.length ∧
+      u_anons.length = i.fd.params.length ∧
+      List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2)
+        i.fd.params (i.arg_llbcs.zip i.arg_hvs) ∧
+      ShrTokMatch i.shrArgs ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
+        fun q => llbcShrLeaves q.1.2 q.2.1 q.2.2)⌝ ∗
+    ([∗list] p ∈ i.arg_pls.zip (i.arg_llbcs.zip u_anons),
+      LLBC.Iris.HasValConcretizes p.2.1 p.1 ∗ (p.2.2 ↦anon p.2.1)) ∗
+    rawShrTokBag (i.shrArgs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
+    LeanDev.ITree.Iris.wpMWith E i.Φ_panic (f_sem i.arg_hvs) i.Ψ_itree)
+
 private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {E : CoPset} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
-    {prog : Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl}
-    {i : FunSpecIdx (hlc := hlc) (GF := GF) prog prog_hllc}
+    {prog : Prog} {fnEnv : FnEnv Eff} {fd : LLBC.FunDecl} {f_sem : FnSem Eff}
+    {i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog}
     (hi_fd : i.fd = toSymbolicFunDecl fd)
-    {fd_hllc : HLLC.FunDecl} (hfind_hllc : prog_hllc.findFun? i.fnName = some fd_hllc)
+    (hfind_sem : fnEnv i.fnName = some f_sem)
     {absIds : List AbsId} {A_ext : RegionVar → List Val} {paramVals : List Val}
-    {Ω₀ : State} {e_body : HLLC.Expr}
+    {Ω₀ : State} {e_body : ContITree Eff (FnRetData Eff)}
     (hinit : InitSym (toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀)
     (hregs : ∀ p ∈ (toSymbolicFunDecl fd).params, ∀ ρ ∈ p.2.allRegions, ρ ∈ (toSymbolicFunDecl fd).regions)
-    (hbody_hllc : fd_hllc.body = initSymWrapHLLC (toSymbolicFunDecl fd) absIds paramVals Ω₀.abs e_body)
-    (hparams_hllc : fd_hllc.params = (toSymbolicFunDecl fd).params.map (fun (x, τ) => (progVar x, eraseTySharp τ)))
+    (hsem_eq : ∀ args : EraseTuple ((toSymbolicFunDecl fd).params.map Prod.snd),
+      f_sem (toDataTuple ((toSymbolicFunDecl fd).params.map Prod.snd) args) =
+        initSymWrapITree (toSymbolicFunDecl fd) absIds paramVals Ω₀.abs e_body
+          (toDataTuple ((toSymbolicFunDecl fd).params.map Prod.snd) args))
     {calleeEnv : PL.Iris.VarEnv} {paramBlocks localBlocks' : List PL.BlockId} {retBlock : PL.BlockId}
     (hb_len : paramBlocks.length = i.arg_pls.length)
     (hl_len : localBlocks'.length = (PL.compileFunDecl fd).locals.length)
@@ -3299,22 +3288,22 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
         ((PL.compileFunDecl fd).retVar, retBlock) ::
           ((PL.compileFunDecl fd).locals.map Prod.fst).zip localBlocks') x) :
     ⊢@{IProp GF} LLBC.Iris.LLBCInv -∗
-      funSpecPre E i -∗
+      funSpecPreBody E fnEnv i -∗
       (retBlock ↦sz fd.retTy.sizeof) -∗
       (⟨retBlock, 0⟩ ↦slice (List.replicate fd.retTy.sizeof .bot)) -∗
       PL.Iris.ownBlocks (paramBlocks.zip i.arg_pls ++
         localBlocks'.zip ((PL.compileFunDecl fd).locals.map (fun p => List.replicate p.2 .bot))) ={E}=∗
       ∃ (muts : List InitMutLeaf) (paramShrs : List (List InitShrLeaf)) (syms : List InitSymLeaf)
-          (A_out : RegionVar → List Val) (ρ₀ : HLLCEnv),
+          (A_out : RegionVar → List Val) (ρ₀ : SemEnv Eff),
         ⌜InitParamsBundle (toSymbolicFunDecl fd).params A_ext paramVals A_out i.arg_llbcs i.arg_hvs i.shrArgs
             muts paramShrs syms ∧
           (∀ ℓ, AbsMap.containsLoan A_ext ℓ → ¬ AbsMap.containsLoan A_out ℓ) ∧
           EnvMatchesBMap (entryBMap (toSymbolicFunDecl fd) paramBlocks localBlocks' retBlock) calleeEnv ∧
           ReorgWF Ω₀ ρ₀⌝ ∗
-        OwnStateFrameAt E prog_hllc (entryBMap (toSymbolicFunDecl fd) paramBlocks localBlocks' retBlock)
+        OwnStateFrameAt E (entryBMap (toSymbolicFunDecl fd) paramBlocks localBlocks' retBlock)
           (shrExtFullFold paramShrs.flatten)
           (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten) Ω₀ ρ₀ ∗
-        HLLC.Iris.wpM E prog_hllc (e_body.substMany ρ₀) i.Ψ_hllc := by
+        LeanDev.ITree.Iris.wpMWith E i.Φ_panic (e_body ρ₀) i.Ψ_itree := by
   let fd_sym := toSymbolicFunDecl fd
   let bMap := entryBMap fd_sym paramBlocks localBlocks' retBlock
   obtain ⟨_, _, hnd_pl⟩ := InitSym.nodup_plCompileFunDecl hinit
@@ -3335,8 +3324,10 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
     have h_init : InitSym fd_sym absIds A_ext paramVals (fd_sym.initSymState paramVals A_in) :=
       .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hA_in hnodupVars hnodupRegions
     iintro #Hinv Hpre Hret_sz Hret_sl Hblocks
-    unfold funSpecPre
-    icases Hpre with ⟨%u_anons, ⟨%hl_len, %hh_len, %hu_len, %htm, %hsm⟩, Hanons, Hraw, Hwp⟩
+    unfold funSpecPreBody
+    icases Hpre with ⟨%u_anons, %f_sem', ⟨%hfind_sem', %hl_len, %hh_len, %hu_len, %htm, %hsm⟩, Hanons, Hraw, Hwp⟩
+    have hfsem_eq : f_sem' = f_sem := Option.some.inj (hfind_sem'.symm.trans hfind_sem)
+    irevert Hwp; rw [hfsem_eq]; iintro Hwp
     rw [hi_fd] at hl_len hh_len hu_len htm hsm
     obtain ⟨muts, paramShrs, syms, hb, halloc⟩ :=
       InitParamsBundle.exists_of_projOutputList (GF := GF) hext hparams hl_len hh_len htm hsm
@@ -3348,11 +3339,8 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
       rw [FunDecl.initSymState_abs, hA_eq_Ω₀ e.ℓ_out]; exact hfind_out e he
     have hnd_p : (fd_sym.params.map Prod.fst).Nodup := by
       simp only [List.nodup_cons, List.nodup_append] at hnodupVars; exact hnodupVars.2.1
-    let ρ_init := initHLLCEnv fd_sym i.arg_hvs
-    let ρ_syms := (((fd_sym.params.map Prod.fst).zip paramVals).zip i.arg_hvs).foldl
-      (fun acc (p, hv) => bindValSymsEnv (p.2.expandShrLoans (fd_sym.initSymState paramVals A_in).abs) hv acc) ρ_init
-    let ρ₀ := setList ρ_syms (absIds.map fun absId => (backVar absId, .lam (tmpVar 0) (.var (tmpVar 0))))
-    obtain ⟨hnoTmp, hsym_ρ, hback_ρ, hpar_ρ⟩ := initSym_rho0_props hb hnd_p hnodupAbs hh_len hexp
+    let ρ₀ : SemEnv Eff := initSymEnv fd_sym absIds paramVals (fd_sym.initSymState paramVals A_in).abs i.arg_hvs
+    obtain ⟨hsym_ρ, hback_ρ, hpar_ρ⟩ := initSym_rho0_props (Eff := Eff) hb hnd_p hh_len hexp
     have hnoLoan_args : ∀ v ∈ i.arg_llbcs, v.hasOuterLoan = Bool.false := by
       intro v hv
       obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem hv
@@ -3378,9 +3366,9 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
     irevert Hret_sz Hret_sl; rw [← hret_ty_eq]; iintro Hret_sz Hret_sl
     imod (LLBC.Iris.llbcInv_register_block_bot (τ := toLLBCTy fd_sym.retTy) hsub) $$
       Hinv Hret_sz Hret_sl with Hret_var
-    obtain ⟨fe_p, Hst_p_ent⟩ := initSym_ownState_params (GF := GF) (E := E) (prog_hllc := prog_hllc)
+    obtain ⟨fe_p, Hst_p_ent⟩ := initSym_ownState_params (GF := GF) (Eff := Eff) (E := E)
       h_init hA_in hparams hdisjExtParams hb hregs (hb_len_f.trans hlen_p_sym.symm) hl_len hh_len
-      hnoTmp hsym_ρ hback_ρ hpar_ρ halloc
+      hsym_ρ hback_ρ hpar_ρ halloc
     ihave Hst_p := Hst_p_ent $$ Hinv Hp_vars Hraw
     let Ω_p := (State.empty.pushAbsList A_in).bindVars ((fd_sym.params.map Prod.fst).zip paramVals)
     have hnd_loc : (fd_sym.locals.map Prod.fst).Nodup := by
@@ -3434,7 +3422,7 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
     ihave Hl_vars : ([∗list] q ∈ fd_sym.locals.zip localBlocks', (q.2 ↦var .bot (toLLBCTy q.1.2))) $$ [Hl_vars]
     · dsimp only [fd_sym, toSymbolicFunDecl]
       iapply hl_vars_sym fd.locals localBlocks' $$ Hl_vars
-    obtain ⟨fe_pl, lfe_pl, Hreg_l⟩ := ownStateWith_register_bot_list (GF := GF)
+    obtain ⟨fe_pl, lfe_pl, Hreg_l⟩ := ownStateWith_register_bot_list (GF := GF) (Eff := Eff)
       (hl_len_f.trans hlen_l_sym.symm) hnd_loc hnone_loc hu_p
     ihave Hst_pl := Hreg_l $$ Hst_p Hl_vars
     have hnone_ret : (Ω_p.bindBotVars fd_sym.locals) (.var fd_sym.retVar) = none := by
@@ -3453,7 +3441,7 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
       exact go Ω_p fd_sym.locals hu_p
     ihave Hst_all := OwnStateWith.register_block_bot fd_sym.retTy hnone_ret hu_pl $$ Hst_pl Hret_var
     irevert Hst_all; rw [← initSymState_eq_pushAbs_first fd_sym paramVals A_in]; iintro Hst_all
-    ihave Hfr : OwnStateFrameAt (GF := GF) E prog_hllc bMap (shrExtFullFold paramShrs.flatten)
+    ihave Hfr : OwnStateFrameAt (GF := GF) (Eff := Eff) E bMap (shrExtFullFold paramShrs.flatten)
         (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten)
         (fd_sym.initSymState paramVals A_in) ρ₀ $$ [Hst_all]
     · unfold OwnStateFrameAt
@@ -3464,7 +3452,7 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
       iexact Hst_all
     have habs_sym : ∀ σ τ, (∃ A ∈ (fd_sym.initSymState paramVals A_in).abs, ∃ w ∈ A.vals,
         valContainsSymWithTy w σ τ = Bool.true) →
-        ∃ hv, ρ₀.lookup? (symVar σ) = some hv ∧ HLLC.ValHasType [] hv (eraseTySharp τ) := by
+        ∃ hv, ρ₀.getVar (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ) := by
       rintro σ τ ⟨A, hA, w, hw, hwc⟩
       rw [FunDecl.initSymState_abs, hA_in] at hA
       obtain ⟨⟨_, r⟩, _, rfl⟩ := List.mem_map.mp hA
@@ -3477,7 +3465,7 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
           obtain ⟨_, hpl, _, hsym_m⟩ := hb.shr_plain e he
           obtain ⟨s, hs, hp⟩ := List.mem_map.mp hsym_m
           injection hp with h1 h2; injection h2 with _ h3; injection h3 with _ h4
-          exact ⟨e.hv, by rw [← h1, ← h4]; exact hsym_ρ s hs, hpl.valHasType_nil⟩
+          exact ⟨e.hv, by rw [← h1, ← h4]; exact hsym_ρ s hs, hpl.valHasType⟩
         · simp [valContainsSymWithTy] at hwc
     have habs_nr : ∀ A ∈ (fd_sym.initSymState paramVals A_in).abs, ∀ w ∈ A.vals,
         absValNoNestedRef w = Bool.true := by
@@ -3489,42 +3477,29 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
       · rcases (hb.out_mem r w).mp hw_o with ⟨_, _, _, rfl⟩ | ⟨_, _, _, rfl⟩ <;> rfl
     icases ReorgWF.of_frame_and_abs hwf₀ hu₀ hclean₀ (.inr henv_bor₀) hshr_bor₀ habs_sym habs_nr $$
       Hfr with ⟨%hrwf₀, Hfr⟩
-    have hwp_eq : HLLC.Iris.wpM E prog_hllc (.call i.fnName (i.arg_hvs.map HLLC.Expr.val)) i.Ψ_hllc =
-        HLLC.Iris.wpM E prog_hllc (e_body.substMany ρ₀) i.Ψ_hllc := by
-      have hlen_hllc : fd_hllc.params.length = i.arg_hvs.length := by
-        rw [hparams_hllc, List.length_map, hh_len]
-      have hcall := HLLC.Iris.wpWith_call_vals (MSpecs := HLLC.Iris.HasMagicSpecs.mspecs) (E := E) (prog := prog_hllc) hfind_hllc hlen_hllc i.Ψ_hllc
-      have hp_fst : fd_hllc.params.map Prod.fst = fd_sym.params.map (fun p => progVar p.1) := by
-        dsimp only [fd_sym]; rw [hparams_hllc, List.map_map]; rfl
-      have hnd_pv : (fd_sym.params.map (fun p => progVar p.1)).Nodup := by
-        have hm : fd_sym.params.map (fun p => progVar p.1) = (fd_sym.params.map Prod.fst).map progVar := by
-          simp [List.map_map, Function.comp_def]
-        rw [hm]; exact nodup_map_of_inj (fun _ _ h => progVar_inj.mp h) hnd_p
-      have hsub_eq : fd_hllc.body.substMany ((fd_hllc.params.map Prod.fst).zip i.arg_hvs) =
-          fd_hllc.body.substMany ρ_init :=
-        substMany_congr_lookup fun y _ => by rw [hp_fst]; exact lookup?_zip_eq_setList hnd_pv y
+    have hwp_eq : f_sem i.arg_hvs = e_body ρ₀ := by
+      have hhasTy := forall₂_dataValHasTy_of_tyMatchesLLBC hl_len hh_len htm hsm
+      obtain ⟨args_t, hargs_t⟩ := exists_toDataTuple_of_forall2_hasTy hhasTy
+      have hsem_apply := hsem_eq args_t
+      rw [hargs_t] at hsem_apply
       have hshr_sym : ∀ ℓ w,
           (fd_sym.initSymState paramVals A_in).abs.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) =
             some w → ∃ σ τ', w = .sym σ τ' := fun ℓ w hw => by
         rw [FunDecl.initSymState_abs, hA_eq_Ω₀ ℓ] at hw
         obtain ⟨e, _, _, rfl⟩ := hfind_inv ℓ w hw
         exact ⟨e.σ, e.τ, rfl⟩
-      have hfor_init : List.Forall₂ (fun p hv =>
-          ρ_init.lookup? (progVar p.1) = some hv ∧
-          ValLiveAgree (p.2.expandShrLoans (fd_sym.initSymState paramVals A_in).abs) hv hv)
-          ((fd_sym.params.map Prod.fst).zip paramVals) i.arg_hvs := by
-        have h1 := initHLLCEnv_lookup?_params hnd_p hh_len
+      have hfor_init : List.Forall₂
+          (fun v_param hv => ValLiveAgreeData (v_param.expandShrLoans (fd_sym.initSymState paramVals A_in).abs) hv hv)
+          paramVals i.arg_hvs := by
         have go : ∀ {ps : List (Var × Ty)} {vs : List Val} {A_o : RegionVar → List Val}
-            {vls : List LLBC.Val} {hvs : List HLLC.Val},
+            {vls : List LLBC.Val} {hvs : List DataVal},
             ProjOutputList State.empty (ps.map Prod.snd) vs A_o →
             List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2) ps (vls.zip hvs) →
-            List.Forall₂ (fun p hv => ρ_init.lookup? (progVar p.1) = some hv) ps hvs →
             vls.length = ps.length → hvs.length = ps.length →
-            List.Forall₂ (fun p hv =>
-              ρ_init.lookup? (progVar p.1) = some hv ∧
-              ValLiveAgree (p.2.expandShrLoans (fd_sym.initSymState paramVals A_in).abs) hv hv)
-              ((ps.map Prod.fst).zip vs) hvs := by
-          intro ps vs A_o vls hvs hp htm' hl' hvl hhl
+            List.Forall₂
+              (fun v_param hv => ValLiveAgreeData (v_param.expandShrLoans (fd_sym.initSymState paramVals A_in).abs) hv hv)
+              vs hvs := by
+          intro ps vs A_o vls hvs hp htm' hvl hhl
           induction ps generalizing vs A_o vls hvs with
           | nil =>
             cases hp
@@ -3536,14 +3511,11 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
             cases hvs with | nil => simp at hhl | cons hv hvs =>
             cases hp with | cons hp₀ hp₁ _ =>
             cases htm' with | cons ht₀ ht₁ =>
-            cases hl' with | cons hl₀ hl₁ =>
-            exact .cons ⟨hl₀, projOutput_valLiveAgree_expandShrLoans _ hp₀ ht₀ hshr_sym⟩
-              (ih hp₁ ht₁ hl₁ (Nat.succ.inj hvl) (Nat.succ.inj hhl))
-        exact go hparams htm h1 hl_len hh_len
-      change HLLC.Iris.wpM E prog_hllc (.call i.fnName (HLLC.Iris.EctxItem.valExprs i.arg_hvs)) i.Ψ_hllc = _
-      dsimp only [HLLC.Iris.wpM]
-      rw [hcall, hsub_eq, hbody_hllc]
-      exact wp_substMany_initSymWrapHLLC fd_sym absIds paramVals _ e_body hfor_init i.Ψ_hllc
+            exact .cons (projOutput_valLiveAgree_expandShrLoans _ hp₀ ht₀ hshr_sym)
+              (ih hp₁ ht₁ (Nat.succ.inj hvl) (Nat.succ.inj hhl))
+        exact go hparams htm hl_len hh_len
+      rw [hsem_apply]
+      exact initSymWrapITree_eq fd_sym absIds paramVals _ e_body i.arg_hvs hfor_init
     imodintro
     iexists muts, paramShrs, syms, A_out, ρ₀
     isplitl []
@@ -3552,27 +3524,6 @@ private theorem initSym_entry_sound {hlc : HasLC} {GF : BundledGFunctors}
     · rw [← hwp_eq]; iexact Hwp
 
 /-! ## Section 3: Return Epilogue (`finalSym_exit_to_funSpecPost`) -/
-
-private theorem finalContHLLC_hasVar_tmpVar_false (fd : FunDecl) (absIds : List AbsId) (idx : Nat) :
-    (finalContHLLC fd absIds).hasVar (tmpVar idx) = Bool.false := by
-  have heret : (if fd.retTy == .unit then HLLC.Expr.val (.lit .unit)
-      else HLLC.Expr.var (progVar fd.retVar)).hasVar (tmpVar idx) = Bool.false := by
-    cases fd.retTy == .unit <;> simp [HLLC.Expr.hasVar, progVar_ne_tmpVar]
-  have hmk : ∀ (ids : List AbsId),
-      (mkTupleExpr (ids.map fun id => HLLC.Expr.var (backVar id))).hasVar (tmpVar idx) = Bool.false := by
-    intro ids; induction ids with
-    | nil => rfl
-    | cons a tl ih =>
-      cases tl with
-      | nil => simp [mkTupleExpr, HLLC.Expr.hasVar, backVar_ne_tmpVar]
-      | cons b tl' => simp [mkTupleExpr, HLLC.Expr.hasVar, backVar_ne_tmpVar]; exact ih
-  dsimp only [finalContHLLC]
-  cases fd.hasMutSignature with
-  | false => exact heret
-  | true =>
-    cases absIds with
-    | nil => exact heret
-    | cons a tl => exact Bool.or_eq_false_iff.mpr ⟨heret, hmk (a :: tl)⟩
 
 private theorem optShrTok_of_le {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     {L : Loan → LLBC.Loan} {S : ShrCtx} {ℓ : Loan} {r x : Option ShrFrac} (h : optQpLe r x) :
@@ -3706,7 +3657,7 @@ private theorem exit_shr_out_to_raw {hlc : HasLC} {GF : BundledGFunctors} [LLBC.
 
 private theorem absMutLoanInputs_id_map {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] (L : Loan → LLBC.Loan)
-    (xs : List (Loan × Ty)) (hvs : List HLLC.Val) :
+    (xs : List (Loan × Ty)) (hvs : List DataVal) :
     absMutLoanInputs (GF := GF) id (xs.map fun p => (L p.1, p.2)) hvs ⊢
       absMutLoanInputs L xs hvs := by
   induction xs generalizing hvs with
@@ -3718,7 +3669,7 @@ private theorem absMutLoanInputs_id_map {hlc : HasLC} {GF : BundledGFunctors}
 
 private theorem absMutBorrowOutputs_map_id {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {L : Loan → LLBC.Loan} {ms : List InitMutLeaf}
-    (hL : ∀ m ∈ ms, L m.ℓ_ext = m.ℓ_pl) (hvs : List HLLC.Val) :
+    (hL : ∀ m ∈ ms, L m.ℓ_ext = m.ℓ_pl) (hvs : List DataVal) :
     absMutBorrowOutputs (GF := GF) L (ms.map fun m => (m.ℓ_ext, m.τ)) hvs ⊢
       absMutBorrowOutputs id (ms.map fun m => (m.ℓ_pl, m.τ)) hvs := by
   induction ms generalizing hvs with
@@ -3727,17 +3678,18 @@ private theorem absMutBorrowOutputs_map_id {hlc : HasLC} {GF : BundledGFunctors}
     cases hvs with
     | nil => exact .rfl
     | cons hv hvs =>
-      simp only [List.map_cons, absMutBorrowOutputs, id_eq]; rw [hL m (.head _)]
+      simp only [List.map_cons]; dsimp only [absMutBorrowOutputs]; rw [hL m (.head _)]
       exact BI.sep_mono .rfl (ih (fun m' hm' => hL m' (.tail _ hm')) hvs)
 
 private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset}
     {params : List (Var × Ty)} {retTy : Ty} {A_ext A_out A_out_ret : RegionVar → List Val}
-    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
-    {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ₁ : HLLCEnv}
-    {v_ret_llbc : LLBC.Val} {hv_ret : HLLC.Val} {f_bor_ret f_loan_ret f_pool : FracMap}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ₁ : SemEnv Eff}
+    {v_ret_llbc : LLBC.Val} {hv_ret : DataVal} {f_bor_ret f_loan_ret f_pool : FracMap}
     {muts_ret : List (RegionVar × Loan × Ty)} {shrs_ret : List RetShrLeaf}
     (hb : InitParamsBundle params A_ext paramVals A_out arg_llbcs arg_hvs shrArgs muts paramShrs syms)
     (hb_ret : RetProjBundle L S retTy A_out_ret v_ret_llbc hv_ret f_bor_ret f_loan_ret muts_ret shrs_ret)
@@ -3749,19 +3701,19 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
     (hLS_in : ∀ e ∈ paramShrs.flatten, e.ρ = r → L e.ℓ_ext = e.ℓ_pl ∧ S e.ℓ_ext = some (e.u_pl, e.hv))
     (hle_req : ∀ e ∈ shrs_ret, e.ρ = r → optQpLe (q_req e.ℓ_ret) (optQpAdd (f_pool e.ℓ_ret) (some e.q.toShrFrac)))
     (hsum_out : ∀ e ∈ paramShrs.flatten, e.ρ = r → optQpAdd (f_pool e.ℓ_ext) (f_out e.ℓ_ext) = some e.q.toShrFrac)
-    (hshr_pure : shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true) :
-    OwnAbsEntry (GF := GF) E prog_hllc L S ρ₁ q_req f_out
+    (hshr_pure : shrArgs = [] ∨ LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
+    OwnAbsEntry (GF := GF) (Eff := Eff) E L S ρ₁ q_req f_out
       { absId := id_r, regions := [r], vals := A_out_ret r ++ A_ext r } ∗
       shrTokBag L S f_pool ((shrs_ret.filter (fun e => e.ρ == r)).map RetShrLeaf.ℓ_ret) ∗
       shrTokBag L S f_pool ((paramShrs.flatten.filter (fun e => e.ρ == r)).map InitShrLeaf.ℓ_ext) ⊢
       ∃ v_back_act,
-        ⌜ρ₁.lookup? (backVar id_r) = some v_back_act⌝ ∗
-        ConcreteAbsInterpG E prog_hllc
+        ⌜ρ₁.getBack id_r = some v_back_act⌝ ∗
+        ConcreteAbsInterpG E
           (llbcLoansAt r retTy v_ret_llbc)
           ((params.zip arg_llbcs).flatMap fun q => llbcLoansAt r q.1.2 q.2)
           (shrTokAt r (shrs_ret.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl)))
           (shrTokAt r shrArgs)
-          (if hasMut then v_back_act else unitBackHV) := by
+          (if hasMut then v_back_act else unitBackITree) := by
   let A_r : RegionAbs := { absId := id_r, regions := [r], vals := A_out_ret r ++ A_ext r }
   let shrs_ret_r := shrs_ret.filter (fun e => e.ρ == r)
   let shrs_in_r := paramShrs.flatten.filter (fun e => e.ρ == r)
@@ -3788,14 +3740,9 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
   have hlen_bors_eq : ((params.zip arg_llbcs).flatMap fun q => llbcLoansAt r q.1.2 q.2).length = A_r.numBorrowsMut := by
     rw [← regionAbsBorrowMutTys_length A_r, hmut_out_eq, hb.mut_llbc r]; simp
   dsimp only [OwnAbsEntry, InterpAbs, ConcreteAbsInterpG]
-  iintro ⟨⟨_, %v_back_act, %rawHeld, ⟨%hlook, %hq_dom⟩, Hraw_held, ⟨%hlam_act, %_⟩, Hcall_both⟩, Hpool_ret, Hpool_in⟩
+  iintro ⟨⟨_, %v_back_act, %rawHeld, ⟨%hlook, %hq_dom⟩, Hraw_held, %_, Hcall_both⟩, Hpool_ret, Hpool_in⟩
   iexists v_back_act
   isplitl []; · ipureintro; exact hlook
-  isplitl []
-  · ipureintro
-    cases hasMut with
-    | true => simpa using hlam_act
-    | false => exact ⟨tmpVar 0, .val (.lit .unit), rfl⟩
   have hcov_in : ∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ shrs_ret_r.map RetShrLeaf.ℓ_ret := fun ℓ hs => by
     obtain ⟨w, hw, hwc⟩ := List.any_eq_true.mp (hq_dom ℓ hs)
     rcases List.mem_append.mp hw with hw_o | hw_e
@@ -3831,7 +3778,7 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
         (fun e he => hLS_in e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2))
         (fun e he => hsum_out e (List.mem_filter.mp he).1 (beq_iff_eq.mp (List.mem_filter.mp he).2)))
       iframe Hpool_in Hshr_out'
-  · iintro %loanHVs %Ψ %hlen_lvs Hwp Hmut_in Hshr_in
+  · iintro %loanHVs %Φ_panic %Ψ %hlen_lvs Hwp Hmut_in Hshr_in
     have hlen_in : loanHVs.length = A_r.numLoansMut := hlen_lvs.trans hlen_loans_eq
     ihave Hshr_req : shrTokBag L S q_req (shrs_ret_r.map RetShrLeaf.ℓ_ret) $$ [Hpool_ret Hshr_in]
     · irevert Hshr_in
@@ -3855,7 +3802,7 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
           (shrs_ret_r.map RetShrLeaf.ℓ_ret).Nodup ∧
           ∀ ℓ, (q_req ℓ).isSome = Bool.true → ℓ ∈ shrs_ret_r.map RetShrLeaf.ℓ_ret :=
         ⟨hlen_in, hp_in⟩
-      imod Hcall $$ %loanHVs %Ψ %(shrs_ret_r.map RetShrLeaf.ℓ_ret) %hp_call Hwp Hmut_in' Hshr_req Hraw_held
+      imod Hcall $$ %loanHVs %Φ_panic %Ψ %(shrs_ret_r.map RetShrLeaf.ℓ_ret) %hp_call Hwp Hmut_in' Hshr_req Hraw_held
         with ⟨%retHVs, %ls_out, ⟨%hlen_out, %hnd_out, %hcov_out⟩, HΨ, Hmut_out, Hshr_out⟩
       have hlen_bor : retHVs.length = ((params.zip arg_llbcs).flatMap fun q => llbcLoansAt r q.1.2 q.2).length :=
         hlen_out.trans hlen_bors_eq.symm
@@ -3878,15 +3825,15 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
       have hlvs_nil : loanHVs = [] := List.eq_nil_of_length_eq_zero (by rw [hlen_lvs, hloans_nil]; rfl)
       subst hlvs_nil
       irevert Hwp
-      simp only [Bool.false_eq_true, ↓reduceIte, HLLC.Iris.wpM, unitBackHV, mkTupleVal,
-        HLLC.Iris.wpWith_app_val, HLLC.Expr.subst, HLLC.Iris.wpWith_val]
+      simp only [Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.Iris.wpMWith, unitBackITree,
+        LeanDev.ITree.Iris.wpWith_ret]
       iintro Hwp
       imod Hwp with HΨ
       rcases hshr_pure with hnil | hpure
       · imodintro
-        iexists ([] : List HLLC.Val)
+        iexists ([] : List DataVal)
         isplitl []; · ipureintro; simp [hbors_nil]
-        isplitl [HΨ]; · dsimp only [mkTupleVal]; iexact HΨ
+        isplitl [HΨ]; · iexact HΨ
         isplitl []
         · rw [hbors_nil]; dsimp only [absMutBorrowOutputs]; ipureintro; trivial
         · rw [hnil]; dsimp only [shrTokAt, List.filter, List.map, rawShrTokBag]; ipureintro; trivial
@@ -3894,9 +3841,9 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
         imod Hrel $$ %hpure %(shrs_ret_r.map RetShrLeaf.ℓ_ret) %hp_in Hshr_req Hraw_held
           with ⟨%ls_out, ⟨%hnd_out, %hcov_out⟩, Hshr_out⟩
         imodintro
-        iexists ([] : List HLLC.Val)
+        iexists ([] : List DataVal)
         isplitl []; · ipureintro; simp [hbors_nil]
-        isplitl [HΨ]; · dsimp only [mkTupleVal]; iexact HΨ
+        isplitl [HΨ]; · iexact HΨ
         isplitl []
         · rw [hbors_nil]; dsimp only [absMutBorrowOutputs]; ipureintro; trivial
         · rw [hb.shrArgs_eq, shrTokAt_map_eq r InitShrLeaf.ρ (fun e => (e.ℓ_pl, e.q, e.u_pl)) paramShrs.flatten]
@@ -3907,13 +3854,14 @@ private theorem exitAbsEntry_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGF
           iframe Hpool_in Hshr_out'
 
 private theorem exitAbsList_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset}
     {params : List (Var × Ty)} {retTy : Ty} {A_ext A_out A_out_ret : RegionVar → List Val}
-    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
-    {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ₁ : HLLCEnv}
-    {v_ret_llbc : LLBC.Val} {hv_ret : HLLC.Val} {f_bor_ret f_loan_ret f_pool : FracMap}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ₁ : SemEnv Eff}
+    {v_ret_llbc : LLBC.Val} {hv_ret : DataVal} {f_bor_ret f_loan_ret f_pool : FracMap}
     {fracsAbsReq fracsAbsOut : AbsId → FracMap} {ls_pool : List Loan}
     {muts_ret : List (RegionVar × Loan × Ty)} {shrs_ret : List RetShrLeaf}
     (hb : InitParamsBundle params A_ext paramVals A_out arg_llbcs arg_hvs shrArgs muts paramShrs syms)
@@ -3929,14 +3877,14 @@ private theorem exitAbsList_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGFu
       ∀ e ∈ shrs_ret, e.ρ = r → optQpLe (fracsAbsReq id_r e.ℓ_ret) (optQpAdd (f_pool e.ℓ_ret) (some e.q.toShrFrac)))
     (hsum_out : ∀ (id_r : AbsId) (r : RegionVar), (id_r, r) ∈ absIds.zip regions →
       ∀ e ∈ paramShrs.flatten, e.ρ = r → optQpAdd (f_pool e.ℓ_ext) (fracsAbsOut id_r e.ℓ_ext) = some e.q.toShrFrac)
-    (hshr_pure : shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true) :
-    OwnAbsList (GF := GF) E prog_hllc L S ρ₁ fracsAbsReq fracsAbsOut
+    (hshr_pure : shrArgs = [] ∨ LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
+    OwnAbsList (GF := GF) (Eff := Eff) E L S ρ₁ fracsAbsReq fracsAbsOut
       ((absIds.zip regions).map fun (id_r, r) => { absId := id_r, regions := [r], vals := A_out_ret r ++ A_ext r }) ∗
       shrTokBag L S f_pool ls_pool ⊢
       ∃ backHVs_act,
-        ⌜List.Forall₂ (fun id hv => ρ₁.lookup? (backVar id) = some hv) absIds backHVs_act⌝ ∗
-        ([∗list] p ∈ regions.zip (if hasMut then backHVs_act else regions.map fun _ => unitBackHV),
-          ConcreteAbsInterpG E prog_hllc
+        ⌜List.Forall₂ (fun id hv => ρ₁.getBack id = some hv) absIds backHVs_act⌝ ∗
+        ([∗list] p ∈ regions.zip (if hasMut then backHVs_act else regions.map fun _ => unitBackITree),
+          ConcreteAbsInterpG E
             (llbcLoansAt p.1 retTy v_ret_llbc)
             ((params.zip arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
             (shrTokAt p.1 (shrs_ret.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl)))
@@ -3976,13 +3924,13 @@ private theorem exitAbsList_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGFu
         obtain ⟨r', hr', hy'⟩ := List.mem_flatMap.mp hy
         exact hdisj_two (fun heq => hr_not (by subst heq; exact hr')) x hx y hy'
     exact go hnd_reg
-  have hstep : OwnAbsList (GF := GF) E prog_hllc L S ρ₁ fracsAbsReq fracsAbsOut
+  have hstep : OwnAbsList (GF := GF) (Eff := Eff) E L S ρ₁ fracsAbsReq fracsAbsOut
         ((absIds.zip regions).map fun (id_r, r) => { absId := id_r, regions := [r], vals := A_out_ret r ++ A_ext r }) ∗
         shrTokBag L S f_pool (regions.flatMap sliceOf) ⊢
       ∃ backHVs_act,
-        ⌜List.Forall₂ (fun id hv => ρ₁.lookup? (backVar id) = some hv) absIds backHVs_act⌝ ∗
-        ([∗list] p ∈ regions.zip (if hasMut then backHVs_act else regions.map fun _ => unitBackHV),
-          ConcreteAbsInterpG E prog_hllc
+        ⌜List.Forall₂ (fun id hv => ρ₁.getBack id = some hv) absIds backHVs_act⌝ ∗
+        ([∗list] p ∈ regions.zip (if hasMut then backHVs_act else regions.map fun _ => unitBackITree),
+          ConcreteAbsInterpG E
             (llbcLoansAt p.1 retTy v_ret_llbc)
             ((params.zip arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
             (shrTokAt p.1 (shrs_ret.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl)))
@@ -4023,23 +3971,24 @@ private theorem exitAbsList_to_concreteAbsInterpG {hlc : HasLC} {GF : BundledGFu
   exact (BI.sep_mono .rfl (shrTokBag_focus_sublist hnd_pool hcov_pool hnd_all)).trans hstep
 
 private theorem unregister_bot_vars_bMap {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {uMap : Unnamed → Option LLBC.Unnamed}
     {bMap : Var → Option PL.BlockId} {fracsEnv loanFracsEnv : Ident → FracMap}
     {fracsAbsReq fracsAbsOut : AbsId → FracMap} {f_pool qTargets : FracMap} {ls_pool : List Loan}
-    {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {Ω : State} {ρ : HLLCEnv}
+    {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {Ω : State} {ρ : SemEnv Eff}
     {vars : List (Var × Ty)} {blocks : List PL.BlockId}
     (hlen : blocks.length = vars.length)
     (hnd : (vars.map Prod.fst).Nodup)
     (hget : ∀ p ∈ vars, Ω (.var p.1) = some (.bot p.2))
     (hb : ∀ k (hv : k < vars.length) (hb_k : k < blocks.length), bMap (vars[k]'hv).1 = some (blocks[k]'hb_k))
     (hu : Ω.UniqueLoanShr) :
-    OwnStateWith (GF := GF) E prog_hllc L S uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
+    OwnStateWith (GF := GF) E L S uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
       f_pool qTargets ls_pool L_ext S_ext Ω ρ ⊢
       ∃ vs_llbc,
         ⌜blocks.length = vs_llbc.length ∧ ∀ v ∈ vs_llbc, v.hasOuterLoan = Bool.false⌝ ∗
         ([∗list] q ∈ blocks.zip vs_llbc, (q.1 ↦var q.2)) ∗
-        OwnStateWith E prog_hllc L S uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
+        OwnStateWith E L S uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
           f_pool qTargets ls_pool L_ext S_ext (vars.foldl (fun acc p => acc.erase (.var p.1)) Ω) ρ := by
   induction vars generalizing Ω blocks with
   | nil =>
@@ -4204,11 +4153,12 @@ private theorem finalSym_foldl_erase_props {fd_sym : FunDecl} {absIds : List Abs
   rw [hdel_empty, FracMap.add_empty]
 
 private theorem ownAbsList_extract_fout_dom {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset} {prog_hllc : HLLC.Prog}
-    {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : SemEnv Eff}
     {fracsReq fracsOut : AbsId → FracMap} (abs : List RegionAbs) :
-    OwnAbsList (GF := GF) E prog_hllc L S ρ fracsReq fracsOut abs ⊢
-      OwnAbsList E prog_hllc L S ρ fracsReq fracsOut abs ∗
+    OwnAbsList (GF := GF) (Eff := Eff) E L S ρ fracsReq fracsOut abs ⊢
+      OwnAbsList E L S ρ fracsReq fracsOut abs ∗
       ⌜∀ A ∈ abs, ∀ ℓ, (fracsOut A.absId ℓ).isSome = A.containsBorrowShrRes ℓ⌝ := by
   unfold OwnAbsList
   induction abs with
@@ -4218,11 +4168,11 @@ private theorem ownAbsList_extract_fout_dom {hlc : HasLC} {GF : BundledGFunctors
   | cons A as_tl ih =>
     iintro H
     icases BI.BigSepL.bigSepL_cons.mp $$ H with ⟨Ha, Htl⟩
-    have hA_dom : OwnAbsEntry (GF := GF) E prog_hllc L S ρ (fracsReq A.absId) (fracsOut A.absId) A ⊢
-        OwnAbsEntry E prog_hllc L S ρ (fracsReq A.absId) (fracsOut A.absId) A ∗
+    have hA_dom : OwnAbsEntry (GF := GF) (Eff := Eff) E L S ρ (fracsReq A.absId) (fracsOut A.absId) A ⊢
+        OwnAbsEntry E L S ρ (fracsReq A.absId) (fracsOut A.absId) A ∗
         ⌜∀ ℓ, (fracsOut A.absId ℓ).isSome = A.containsBorrowShrRes ℓ⌝ := by
       refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
-      unfold OwnAbsEntry InterpAbs; iintro ⟨_, %_, %_, _, _, ⟨_, %hf⟩, _⟩; ipureintro; exact hf
+      unfold OwnAbsEntry InterpAbs; iintro ⟨_, %_, %_, _, _, %hf, _⟩; ipureintro; exact hf
     icases hA_dom $$ Ha with ⟨Ha, %hf₀⟩
     icases ih $$ Htl with ⟨Htl, %hf_tl⟩
     isplitl [Ha Htl]; · iapply BI.BigSepL.bigSepL_cons.mpr; iframe Ha Htl
@@ -4236,14 +4186,14 @@ private theorem llbcLoansAt_eq_nil_of_hasMutBorrows_false {τ : Ty}
     simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h
     cases v_l <;> simp [llbcLoansAt, ih₀ h.1, ih₁ h.2]
   | refMut _ _ _ => simp [Ty.hasMutBorrows] at h
-  | bool | int | unit | rawPtr _ _ | sum _ _ _ _ | ref _ _ _ => cases v_l <;> rfl
+  | bool | int | unit | rawPtr _ _ | extern _ | sum _ _ _ _ | ref _ _ _ => cases v_l <;> rfl
 
 private theorem finalSym_absFrac_values
     {params : List (Var × Ty)} {retTy : Ty} {A_ext A_out A_out_ret : RegionVar → List Val}
-    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
-    {L : Loan → LLBC.Loan} {S : ShrCtx} {v_ret_llbc : LLBC.Val} {hv_ret : HLLC.Val}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
     {f_bor_ret f_loan_ret : FracMap} {muts_ret : List (RegionVar × Loan × Ty)} {shrs_ret : List RetShrLeaf}
     (hb : InitParamsBundle params A_ext paramVals A_out arg_llbcs arg_hvs shrArgs muts paramShrs syms)
     (hb_ret : RetProjBundle L S retTy A_out_ret v_ret_llbc hv_ret f_bor_ret f_loan_ret muts_ret shrs_ret)
@@ -4341,13 +4291,13 @@ private theorem finalSym_absFrac_values
     rw [hnb] at hdom; cases h : fracsAbsOut id_b e_i.ℓ_ext <;> simp_all
 
 private theorem finalSym_state_extract {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
-    {E : CoPset} (hsub : ↑LLBC.Iris.llbcN ⊆ E) {prog_hllc : HLLC.Prog}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset} (hsub : ↑LLBC.Iris.llbcN ⊆ E)
     {fd_sym : FunDecl} {absIds : List AbsId} {A_ext A_out : RegionVar → List Val}
-    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List HLLC.Val}
+    {paramVals : List Val} {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
-    {Ω₀ Ω' Ω₁ : State} {ρ₁ : HLLCEnv}
+    {Ω₀ Ω' Ω₁ : State} {ρ₁ : SemEnv Eff}
     {paramBlocks localBlocks' : List PL.BlockId} {retBlock : PL.BlockId}
     (hinit : InitSym fd_sym absIds A_ext paramVals Ω₀)
     (hfinal : FinalSym fd_sym absIds A_ext Ω₀ Ω' Ω₁)
@@ -4357,25 +4307,25 @@ private theorem finalSym_state_extract {hlc : HasLC} {GF : BundledGFunctors}
     (hb_len : paramBlocks.length = fd_sym.params.length)
     (hl_loc_len : localBlocks'.length = fd_sym.locals.length)
     (hrwf₁ : ReorgWF Ω₁ ρ₁)
-    (hshr_pure : shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true) :
-    OwnStateFrameAt (GF := GF) E prog_hllc
+    (hshr_pure : shrArgs = [] ∨ LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
+    OwnStateFrameAt (GF := GF) (Eff := Eff) E
       (entryBMap fd_sym paramBlocks localBlocks' retBlock)
       (shrExtFullFold paramShrs.flatten)
       (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten) Ω₁ ρ₁ ⊢ |={E}=>
-      ∃ (bvs : List (PL.BlockId × PL.PLVal)) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val)
-          (backHVs_act : List HLLC.Val) (shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)),
+      ∃ (bvs : List (PL.BlockId × PL.PLVal)) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+          (backHVs_act : List (BackClosure Eff)) (shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)),
         ⌜bvs.map Prod.fst = paramBlocks ++ localBlocks' ∧
           TyMatchesLLBC fd_sym.retTy v_ret_llbc hv_ret ∧
           ShrTokMatch shrRets (llbcShrLeaves fd_sym.retTy v_ret_llbc hv_ret) ∧
           (if fd_sym.retTy == .unit then hv_ret = .lit .unit
-            else ρ₁.lookup? (progVar fd_sym.retVar) = some hv_ret) ∧
-          List.Forall₂ (fun id hv => ρ₁.lookup? (backVar id) = some hv) absIds backHVs_act⌝ ∗
+            else ρ₁.getVar (.prog fd_sym.retVar) = some hv_ret) ∧
+          List.Forall₂ (fun id hv => ρ₁.getBack id = some hv) absIds backHVs_act⌝ ∗
         LLBC.Iris.LLBCInv ∗ PL.Iris.ownBlocks bvs ∗ (retBlock ↦var v_ret_llbc) ∗
         rawShrTokBag (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
         ([∗list] p ∈ fd_sym.regions.zip
             (if fd_sym.hasMutSignature then backHVs_act
-              else fd_sym.regions.map fun _ => unitBackHV),
-          ConcreteAbsInterpG E prog_hllc
+              else fd_sym.regions.map fun _ => unitBackITree),
+          ConcreteAbsInterpG E
             (llbcLoansAt p.1 fd_sym.retTy v_ret_llbc)
             ((fd_sym.params.zip arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
             (shrTokAt p.1 shrRets) (shrTokAt p.1 shrArgs) p.2) := by
@@ -4397,25 +4347,25 @@ private theorem finalSym_state_extract {hlc : HasLC} {GF : BundledGFunctors}
       simp [hb_len, hl_loc_len]
     unfold OwnStateFrameAt
     iintro ⟨%L, %S, %uMap, %fracsEnv, %loanFracsEnv, %fracsAbsReq, %fracsAbsOut, %f_pool, %ls_pool, Hst₁⟩
-    have hextr_val : OwnStateWith (GF := GF) E prog_hllc L S uMap
+    have hextr_val : OwnStateWith (GF := GF) (Eff := Eff) E L S uMap
         (entryBMap fd_sym paramBlocks localBlocks' retBlock) fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool (shrExtFullFold paramShrs.flatten) ls_pool
         (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten) Ω₁_st ρ₁ ⊢
-      OwnStateWith E prog_hllc L S uMap
+      OwnStateWith E L S uMap
         (entryBMap fd_sym paramBlocks localBlocks' retBlock) fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool (shrExtFullFold paramShrs.flatten) ls_pool
         (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten) Ω₁_st ρ₁ ∗
       ⌜∀ ℓ v_shr, Ω₁_st.findSharedLoanVal? ℓ = some v_shr →
-        ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBC L S ρ₁ v_shr u_pl hv_s⌝ := by
+        ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBC L S ρ₁.vars v_shr u_pl hv_s⌝ := by
       refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
       unfold OwnStateWith
-      iintro ⟨⟨_, _, _, _, _, _, _, _, _, %hv, _, _, _⟩, _, _, _, _⟩
+      iintro ⟨⟨_, _, _, _, _, _, _, _, %hv, _, _, _⟩, _, _, _, _⟩
       ipureintro; intro ℓ v_shr hf; obtain ⟨u_pl, hv_s, hS, _, hvm⟩ := hv ℓ v_shr hf; exact ⟨u_pl, hv_s, hS, hvm⟩
     icases hextr_val $$ Hst₁ with ⟨Hst₁, %hval₁⟩
     icases unregister_bot_vars_bMap hlen_pl_blk hnd_pl hget_vars hb_vars hrwf₁.uniqueLoanShr $$ Hst₁
       with ⟨%vs_llbc, ⟨%hlen_vs, %hloan_vs⟩, Hbvars, Hst_rem⟩
     unfold OwnStateWith
-    icases Hst_rem with ⟨⟨%_, %_, %hls_nd, %hcov_pool, %_, %_, %hshr_a, %hqt, %_, %_, %_, %hL_ext, %hS_ext⟩,
+    icases Hst_rem with ⟨⟨%_, %hls_nd, %hcov_pool, %_, %_, %hshr_a, %hqt, %_, %_, %_, %hL_ext, %hS_ext⟩,
       #Hinv, Henv_rem, Habs_rem, Hpool⟩
     imod (llbcInv_unregister_blocks hsub (paramBlocks ++ localBlocks') vs_llbc hlen_vs hloan_vs) $$
       Hinv Hbvars with ⟨%bvs, %hbvs_fst, Hbvs, _⟩
@@ -4425,7 +4375,7 @@ private theorem finalSym_state_extract {hlc : HasLC} {GF : BundledGFunctors}
     have hbi_eq : bi_r = retBlock := Option.some.inj (hbi_r.symm.trans hb_ret_blk)
     subst hbi_eq
     have hshr_val : ∀ r ℓ σ τ', .loanShr ℓ (.sym σ τ') ∈ A_out_ret r →
-        ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBC L S ρ₁ (.sym σ τ') u_pl hv_s := by
+        ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBC L S ρ₁.vars (.sym σ τ') u_pl hv_s := by
       intro r ℓ σ τ' hm
       obtain ⟨idx_r, hidx_r, hr_eq⟩ := List.getElem_of_mem (hregs_ret r (projOutput_mem_allRegions hret₀ hm))
       have hidx_a : idx_r < absIds.length := hlen_abs.symm ▸ hidx_r
@@ -4518,11 +4468,11 @@ private theorem finalSym_state_extract {hlc : HasLC} {GF : BundledGFunctors}
       hle_req hsum_out hshr_pure) $$ [Habs_rem Hpool] with ⟨%backHVs_act, %hbacks, Hconcs⟩
     · iframe Habs_rem Hpool
     have hret_cond : if fd_sym.retTy == .unit then hv_ret = .lit .unit
-        else ρ₁.lookup? (progVar fd_sym.retVar) = some hv_ret := by
+        else ρ₁.getVar (.prog fd_sym.retVar) = some hv_ret := by
       by_cases hu : fd_sym.retTy == .unit
       · have htm := hb_ret.ty_match; rw [beq_iff_eq.mp hu] at htm
         cases htm with | plain _ hp => cases hp; simp [hu]
-      · simp [hu, hρ_ret_fn (ProjOutput.isBot_false hret₀)]
+      · simp [hu, SemEnv.getVar, hρ_ret_fn (ProjOutput.isBot_false hret₀)]
     imodintro
     iexists bvs, v_ret_llbc, hv_ret, backHVs_act, (shrs_ret.map fun e => (e.ρ, e.ℓ_pl, e.q, e.u_pl))
     isplitl []
@@ -4537,15 +4487,112 @@ private theorem finalSym_state_extract {hlc : HasLC} {GF : BundledGFunctors}
       rw [hms]; iexact Hraw_ret
     · iexact Hconcs
 
+private theorem tyHasBorrows_mutBorrowDataTysAt_nil {r : RegionVar} :
+    ∀ {σ : Ty}, σ.hasBorrows = Bool.false → σ.mutBorrowDataTysAt r = []
+  | .pair _ _, hs | .sum _ _, hs => by
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hs
+    simp [Ty.mutBorrowDataTysAt, tyHasBorrows_mutBorrowDataTysAt_nil hs.1,
+      tyHasBorrows_mutBorrowDataTysAt_nil hs.2]
+  | .ref _ _, hs | .refMut _ _, hs => by simp [Ty.hasBorrows] at hs
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .extern _, _ => rfl
+
+private theorem llbcLoansAt_map_eraseTyData {r : RegionVar} {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
+    (htm : TyMatchesLLBC τ v_llbc hv) :
+    (llbcLoansAt r τ v_llbc).map (fun p => eraseTyData p.2) = τ.mutBorrowDataTysAt r := by
+  induction htm with
+  | @plain τ _ _ hnb _ =>
+    rw [llbcLoansAt_eq_nil_of_hasBorrows_false r hnb, List.map_nil, tyHasBorrows_mutBorrowDataTysAt_nil hnb]
+  | pair _ _ ih₀ ih₁ =>
+    simp [llbcLoansAt, Ty.mutBorrowDataTysAt, List.map_append, ih₀, ih₁]
+  | @«mut» ρ₀ τ₀ _ _ _ hnb _ =>
+    by_cases hr : ρ₀ == r <;> simp [llbcLoansAt, Ty.mutBorrowDataTysAt, hr, tyHasBorrows_mutBorrowDataTysAt_nil hnb]
+  | @shr ρ₀ τ₀ _ _ hnb =>
+    simp [llbcLoansAt, Ty.mutBorrowDataTysAt, tyHasBorrows_mutBorrowDataTysAt_nil hnb]
+
+private theorem absMutLoanInputs_extract_dataValHasTy {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] (L : Loan → LLBC.Loan)
+    (loans : List (LLBC.Loan × Ty)) (loanHVs : List DataVal) :
+    absMutLoanInputs (GF := GF) L loans loanHVs ⊢
+      absMutLoanInputs L loans loanHVs ∗
+        ⌜List.Forall₂ DataValHasTy loanHVs (loans.map fun p => eraseTyData p.2)⌝ := by
+  induction loans generalizing loanHVs with
+  | nil =>
+    cases loanHVs with
+    | nil =>
+      iintro _
+      isplitl []
+      · dsimp only [absMutLoanInputs]; ipureintro; trivial
+      · ipureintro; exact .nil
+    | cons _ _ => dsimp only [absMutLoanInputs]; iintro Hfalse; icases Hfalse with ⟨⟩
+  | cons p ps ih =>
+    cases loanHVs with
+    | nil => dsimp only [absMutLoanInputs]; iintro Hfalse; icases Hfalse with ⟨⟩
+    | cons hv hvs =>
+      dsimp only [absMutLoanInputs, List.map_cons]
+      iintro ⟨⟨%u_pl, %v_in, Hu, %hp⟩, Htl⟩
+      icases ih hvs $$ Htl with ⟨Htl', %hfa⟩
+      isplitl [Hu Htl']
+      · isplitl [Hu]
+        · iexists u_pl, v_in; iframe Hu; ipureintro; exact hp
+        · iexact Htl'
+      · ipureintro; exact .cons hp.valHasType hfa
+
+private theorem concreteAbsInterpG_normalizeBackIn {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset} {r : RegionVar} {retTy : Ty} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {borrowsOut : List (LLBC.Loan × Ty)} {shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)}
+    {b : BackClosure Eff} {pureShr : Bool}
+    (htm : TyMatchesLLBC retTy v_ret_llbc hv_ret) :
+    ConcreteAbsInterpG (GF := GF) (Eff := Eff) E (llbcLoansAt r retTy v_ret_llbc)
+      borrowsOut shrIn shrOut b pureShr ⊢
+    ConcreteAbsInterpG E (llbcLoansAt r retTy v_ret_llbc)
+      borrowsOut shrIn shrOut (normalizeBackIn (retTy.mutBorrowDataTysAt r) b) pureShr := by
+  unfold ConcreteAbsInterpG
+  iintro H
+  isplit
+  · icases BI.and_elim_l $$ H with Hl; iexact Hl
+  · icases BI.and_elim_r $$ H with Hr
+    iintro %loanHVs %Φ_panic %Ψ %hlen Hwp Hmut Hshr
+    icases absMutLoanInputs_extract_dataValHasTy id (llbcLoansAt r retTy v_ret_llbc) loanHVs $$ Hmut
+      with ⟨Hmut, %hfa⟩
+    rw [llbcLoansAt_map_eraseTyData htm] at hfa
+    irevert Hwp
+    rw [normalizeBackIn_of_forall2 b hfa]
+    iintro Hwp
+    iapply Hr $$ %loanHVs %Φ_panic %Ψ %hlen Hwp Hmut Hshr
+
+private theorem bigSepL_zip_normalizeFinalBacks {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset} {retTy : Ty} {v_ret_llbc : LLBC.Val}
+    {params : List (Var × Ty)} {arg_llbcs : List LLBC.Val}
+    {shrRets shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {rs : List RegionVar} {bs : List (BackClosure Eff)}
+    (hlen : rs.length = bs.length) (hv : DataVal) (htm : TyMatchesLLBC retTy v_ret_llbc hv) :
+    ([∗list] p ∈ rs.zip bs,
+      ConcreteAbsInterpG E (llbcLoansAt p.1 retTy v_ret_llbc)
+        ((params.zip arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
+        (shrTokAt p.1 shrRets) (shrTokAt p.1 shrArgs) p.2) ⊢@{IProp GF}
+      ([∗list] p ∈ rs.zip ((rs.zip bs).map fun (r, b) => normalizeBackIn (retTy.mutBorrowDataTysAt r) b),
+        ConcreteAbsInterpG E (llbcLoansAt p.1 retTy v_ret_llbc)
+          ((params.zip arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
+          (shrTokAt p.1 shrRets) (shrTokAt p.1 shrArgs) p.2) := by
+  induction rs generalizing bs with
+  | nil => cases bs with | nil => exact .rfl | cons _ _ => simp at hlen
+  | cons r rs ih =>
+    cases bs with | nil => simp at hlen | cons b bs =>
+    simp only [List.zip_cons_cons, List.map_cons]
+    exact BI.sep_mono (concreteAbsInterpG_normalizeBackIn htm) (ih (Nat.succ.inj hlen))
+
 theorem finalSym_exit_to_funSpecPost {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
-    {prog : Prog} {prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl}
-    {i : FunSpecIdx (hlc := hlc) (GF := GF) prog prog_hllc}
+    {prog : Prog} {fd : LLBC.FunDecl}
+    {i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog}
     (hi_fd : i.fd = toSymbolicFunDecl fd)
     {absIds : List AbsId} {A_ext A_out : RegionVar → List Val} {paramVals : List Val}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)} {syms : List InitSymLeaf}
-    {Ω₀ : State} {S_out : List (Outcome × State)} {K_out : List HLLC.Expr}
+    {Ω₀ : State} {S_out : List (Outcome × State)} {K_out : List (ContITree Eff (FnRetData Eff))}
     (hinit : InitSym (toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀)
     (hregs_ret : ∀ ρ ∈ (toSymbolicFunDecl fd).retTy.allRegions, ρ ∈ (toSymbolicFunDecl fd).regions)
     (hb : InitParamsBundle (toSymbolicFunDecl fd).params A_ext paramVals A_out i.arg_llbcs i.arg_hvs i.shrArgs
@@ -4556,17 +4603,17 @@ theorem finalSym_exit_to_funSpecPost {hlc : HasLC} {st : Iris.Stuckness} {E : Co
     (hl_loc_len : localBlocks'.length = fd.locals.length)
     (hlen_SK : S_out.length = K_out.length)
     (hexit : ∀ (idx : Nat) (hidx : idx < S_out.length),
-      (∃ Ω', S_out[idx]'hidx = (.panic, Ω') ∧ K_out[idx]'(hlen_SK ▸ hidx) = .panic) ∨
+      (∃ Ω', S_out[idx]'hidx = (.panic, Ω') ∧ K_out[idx]'(hlen_SK ▸ hidx) = fun _ => LeanDev.ITree.ITree.panic) ∨
       (∃ Ω' Ω₁, S_out[idx]'hidx = (.ret, Ω') ∧
         FinalSym (toSymbolicFunDecl fd) absIds A_ext Ω₀ Ω' Ω₁ ∧
-        StateRelHLLC Ω' Ω₁ (finalContHLLC (toSymbolicFunDecl fd) absIds) (K_out[idx]'(hlen_SK ▸ hidx))))
-    (hshr_pure : i.shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true)
+        StateRelITree Ω' Ω₁ (finalContITree (toSymbolicFunDecl fd) absIds) (K_out[idx]'(hlen_SK ▸ hidx))))
+    (hshr_pure : i.shrArgs = [] ∨ LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true)
     (w : PL.Iris.RtVal) :
-    BranchPost (GF := GF) E prog_hllc
+    BranchPost (GF := GF) (Eff := Eff) E
       (entryBMap (toSymbolicFunDecl fd) paramBlocks localBlocks' retBlock)
       (shrExtFullFold paramShrs.flatten)
       (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten)
-      S_out K_out i.Ψ_hllc w ⊢
+      S_out K_out i.Φ_panic i.Ψ_itree w ⊢
       WP (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.retTy.sizeof (.val w)) @ st ; E
         {{ funSpecPost E i }} := by
   let fd_sym := toSymbolicFunDecl fd
@@ -4577,58 +4624,69 @@ theorem finalSym_exit_to_funSpecPost {hlc : HasLC} {st : Iris.Stuckness} {E : Co
     dsimp only [fd_sym, toSymbolicFunDecl] at this
     rw [toLLBCTy_toSymbolicTy_eq fd.retTy] at this; exact this.symm
   iintro Hbr; unfold BranchPost
-  icases Hbr with (⟨%hw, HΨ⟩ | ⟨%idx, %hidx, %hk, %ρ', ⟨%hw, %hne_p, %hrwf'⟩, Hfr, Hwp⟩)
+  icases Hbr with (⟨%hw, Hpanic⟩ | ⟨%idx, %hidx, %hk, %ρ', ⟨%hw, %hne_p, %hrwf'⟩, Hfr, Hwp⟩)
   · subst hw
     iapply LLBC.Iris.wp_callWrap_panic
-    iintro !>; unfold funSpecPost; imodintro; iexact HΨ
+    iintro !>; unfold funSpecPost; imodintro; iexact Hpanic
   · rcases hexit idx hidx with ⟨Ω', hS_eq, _⟩ | ⟨Ω', Ω₁, hS_eq, hfinal, hrel⟩
     · rw [hS_eq] at hne_p; exact absurd rfl hne_p
     · rw [hS_eq] at hw hrwf'; irevert Hfr; rw [hS_eq]; iintro Hfr
       dsimp only [outcomeToRtVal] at hw; subst hw
       iapply _root_.Iris.fupd_wp
-      imod (stateRelHLLC_sound hsub hrel hrwf' (finalContHLLC_hasVar_tmpVar_false fd_sym absIds)) $$
-        Hfr Hwp with ⟨%ρ₁, %hrwf₁, Hfr₁, Hwp₁⟩
+      imod (stateRelITree_sound hsub hrel hrwf') $$ Hfr Hwp with ⟨%ρ₁, %hrwf₁, Hfr₁, Hwp₁⟩
       imod (finalSym_state_extract hsub hinit hfinal hregs_ret hb hdisjExt hb_len_s hl_loc_s hrwf₁ hshr_pure) $$
         Hfr₁ with ⟨%bvs, %v_ret_llbc, %hv_ret, %backHVs_act, %shrRets,
           ⟨%hbvs_fst, %htm_ret, %hsm_ret, %hret_cond, %hbacks⟩, #Hinv, Hbvs, Hret_pt, Hraw_ret, Hconcs⟩
       imodintro
-      have hwp_eq := wp_substMany_finalContHLLC (MSpecs := HLLC.Iris.HasMagicSpecs.mspecs) (E := E) (prog := prog_hllc) fd_sym absIds hret_cond hbacks i.Ψ_hllc
-      irevert Hwp₁; dsimp only [HLLC.Iris.wpM]; rw [hwp_eq]; iintro Hwp₁
       have hlen_backs_act : backHVs_act.length = fd_sym.regions.length :=
         hbacks.length_eq.symm.trans (InitSym.regions_length hinit)
-      have hisEmpty_eq : absIds.isEmpty = fd_sym.regions.isEmpty := by
-        have hlr := InitSym.regions_length hinit
-        dsimp only [fd_sym]
-        cases absIds with
-        | nil => cases hrs : (toSymbolicFunDecl fd).regions with | nil => rfl | cons _ _ => rw [hrs] at hlr; simp at hlr
-        | cons _ _ => cases hrs : (toSymbolicFunDecl fd).regions with | nil => rw [hrs] at hlr; simp at hlr | cons _ _ => rfl
+      have hlu_backs : lookupBacksITree ρ₁ absIds = some backHVs_act :=
+        lookupBacksITree_eq_some_of_forall₂ ρ₁ hbacks
       iapply (LLBC.Iris.wp_callWrap_llbc_ret bvs hsub hbvs_fst htm_ret.hasOuterLoan_false
         (htm_ret.sizeof_eq.trans hret_sz_eq)) $$ Hinv Hbvs Hret_pt
       iintro !> %vs_ret %u_ret %hlen_vs_ret #Hvc Hanon
       unfold funSpecPost; dsimp only []; rw [hi_fd]
-      dsimp only [fd_sym] at hlen_backs_act hisEmpty_eq hwp_eq ⊢
+      dsimp only [fd_sym] at hlen_backs_act ⊢
       rw [show (!(toSymbolicFunDecl fd).emitBack) = Bool.true from rfl]
-      irevert Hwp₁ Hconcs; rw [hisEmpty_eq]
+      irevert Hwp₁ Hconcs
       cases hm : (toSymbolicFunDecl fd).hasMutSignature
-      · simp only [Bool.false_eq_true, Bool.false_and, ↓reduceIte]
+      · have hwp_eq := wpWith_finalContITree (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff))
+          E i.Φ_panic fd_sym absIds ρ₁ hret_cond (by simp [fd_sym, hm]; rfl) i.Ψ_itree
+        simp only [Bool.false_eq_true, ↓reduceIte]
         iintro Hwp₁ Hconcs
+        irevert Hwp₁; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [hwp_eq, normalizeFinalBacks_nil]; iintro Hwp₁
         iexists v_ret_llbc, u_ret, hv_ret, [], shrRets
         isplitl []
         · ipureintro; exact ⟨hlen_vs_ret.trans hret_sz_eq.symm, htm_ret.hasOuterLoan_false,
             htm_ret.sizeof_eq, htm_ret, rfl, hsm_ret⟩
         iframe Hvc Hanon Hraw_ret Hwp₁ Hconcs
-      · simp only [Bool.true_and, ↓reduceIte]
+      · have hwp_eq := wpWith_finalContITree (LeanDev.ITree.Iris.HasMagicSpecs.mspecs (GF := GF) (E := Eff))
+          E i.Φ_panic fd_sym absIds ρ₁ hret_cond (by simpa [fd_sym, hm] using hlu_backs) i.Ψ_itree
+        simp only [↓reduceIte]
         iintro Hwp₁ Hconcs
-        iexists v_ret_llbc, u_ret, hv_ret, backHVs_act, shrRets
+        irevert Hwp₁; dsimp only [LeanDev.ITree.Iris.wpMWith]; rw [hwp_eq]; iintro Hwp₁
+        have hlen_norm : (normalizeFinalBacks (toSymbolicFunDecl fd) backHVs_act).length =
+            (toSymbolicFunDecl fd).regions.length := by
+          simp [normalizeFinalBacks, hlen_backs_act]
+        ihave Hconcs' : ([∗list] p ∈ (toSymbolicFunDecl fd).regions.zip (normalizeFinalBacks (toSymbolicFunDecl fd) backHVs_act),
+            ConcreteAbsInterpG E (llbcLoansAt p.1 (toSymbolicFunDecl fd).retTy v_ret_llbc)
+              (((toSymbolicFunDecl fd).params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt p.1 q.1.2 q.2)
+              (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2) $$ [Hconcs]
+        · rw [show normalizeFinalBacks (toSymbolicFunDecl fd) backHVs_act =
+              ((toSymbolicFunDecl fd).regions.zip backHVs_act).map (fun (r, b) =>
+                normalizeBackIn ((toSymbolicFunDecl fd).retTy.mutBorrowDataTysAt r) b) by
+            simp [normalizeFinalBacks, hlen_backs_act]]
+          iapply bigSepL_zip_normalizeFinalBacks hlen_backs_act.symm hv_ret htm_ret $$ Hconcs
+        iexists v_ret_llbc, u_ret, hv_ret, normalizeFinalBacks (toSymbolicFunDecl fd) backHVs_act, shrRets
         isplitl []
         · ipureintro; exact ⟨hlen_vs_ret.trans hret_sz_eq.symm, htm_ret.hasOuterLoan_false,
-            htm_ret.sizeof_eq, htm_ret, hlen_backs_act, hsm_ret⟩
-        iframe Hvc Hanon Hraw_ret Hwp₁ Hconcs
+            htm_ret.sizeof_eq, htm_ret, hlen_norm, hsm_ret⟩
+        iframe Hvc Hanon Hraw_ret Hwp₁ Hconcs'
 
 /-! ## Section 4: Callee Body Verification (`fn_body_sound_sym`, `fn_body_sound`) & Mutual Fixpoint (`prog_fnSpecs_sound`) -/
 
 private theorem llbcShrLeaves_eq_nil_of_hasShrBorrows_false {τ : Ty}
-    (h : τ.hasShrBorrows = Bool.false) (v : LLBC.Val) (hv : HLLC.Val) :
+    (h : τ.hasShrBorrows = Bool.false) (v : LLBC.Val) (hv : DataVal) :
     llbcShrLeaves τ v hv = [] := by
   induction τ generalizing v hv with
   | pair τ₀ τ₁ ih₀ ih₁ =>
@@ -4637,16 +4695,16 @@ private theorem llbcShrLeaves_eq_nil_of_hasShrBorrows_false {τ : Ty}
   | ref _ _ => simp [Ty.hasShrBorrows] at h
   | _ => cases v <;> cases hv <;> rfl
 
-private theorem funSpecPre_extract_shrArgs_nil {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF] {E : CoPset}
-    {prog : Prog} {prog_hllc : HLLC.Prog}
-    (i : FunSpecIdx (hlc := hlc) (GF := GF) prog prog_hllc) :
-    funSpecPre E i ⊢
-      funSpecPre E i ∗
+private theorem funSpecPreBody_extract_shrArgs_nil {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    {E : CoPset} {prog : Prog} {fnEnv : FnEnv Eff}
+    (i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog) :
+    funSpecPreBody E fnEnv i ⊢
+      funSpecPreBody E fnEnv i ∗
       ⌜i.fd.params.any (fun (_, τ) => τ.hasShrBorrows) = Bool.false → i.shrArgs = []⌝ := by
   refine (BI.and_intro .rfl ?_).trans BI.persistent_and_sep_mp
-  unfold funSpecPre
-  iintro ⟨%_, ⟨_, _, _, _, %hsm⟩, _, _, _⟩
+  unfold funSpecPreBody
+  iintro ⟨%_, %_, ⟨_, _, _, _, _, %hsm⟩, _, _, _⟩
   ipureintro
   intro hno
   have hnil : ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
@@ -4662,52 +4720,65 @@ private theorem funSpecPre_extract_shrArgs_nil {hlc : HasLC} {GF : BundledGFunct
   · rw [h] at hsm; cases hsm
 
 private theorem concreteAbsInterpG_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] (inst₁ inst₂ : HLLC.Iris.HasMagicSpecs GF)
-    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) (prog_hllc : HLLC.Prog)
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
+    (inst₁ inst₂ : LeanDev.ITree.Iris.HasMagicSpecs GF Eff)
+    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset)
     (loansIn borrowsOut : List (LLBC.Loan × LLBCSharp.Ty))
-    (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)) (v_back : HLLC.Val) (pureShr : Bool) :
-    @ConcreteAbsInterpG hlc GF _ inst₁ E prog_hllc loansIn borrowsOut shrIn shrOut v_back pureShr =
-    @ConcreteAbsInterpG hlc GF _ inst₂ E prog_hllc loansIn borrowsOut shrIn shrOut v_back pureShr := by
-  unfold ConcreteAbsInterpG HLLC.Iris.wpM
+    (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)) (v_back : BackClosure Eff) (pureShr : Bool) :
+    @ConcreteAbsInterpG hlc GF _ Eff inst₁ E loansIn borrowsOut shrIn shrOut v_back pureShr =
+    @ConcreteAbsInterpG hlc GF _ Eff inst₂ E loansIn borrowsOut shrIn shrOut v_back pureShr := by
+  unfold ConcreteAbsInterpG LeanDev.ITree.Iris.wpMWith
   cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
 
 private theorem funSpecPre_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] (inst₁ inst₂ : HLLC.Iris.HasMagicSpecs GF)
-    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) {prog : Prog} {prog_hllc : HLLC.Prog} :
-    @funSpecPre hlc E GF _ inst₁ prog prog_hllc = @funSpecPre hlc E GF _ inst₂ prog prog_hllc := by
-  funext i; unfold funSpecPre HLLC.Iris.wpM
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
+    (inst₁ inst₂ : LeanDev.ITree.Iris.HasMagicSpecs GF Eff)
+    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) {prog : Prog} (fnEnv : FnEnv Eff) :
+    @funSpecPre hlc E GF _ Eff inst₁ prog fnEnv = @funSpecPre hlc E GF _ Eff inst₂ prog fnEnv := by
+  funext i; unfold funSpecPre LeanDev.ITree.Iris.wpMWith
+  cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
+
+private theorem funSpecPreBody_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
+    (inst₁ inst₂ : LeanDev.ITree.Iris.HasMagicSpecs GF Eff)
+    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) {prog : Prog} (fnEnv : FnEnv Eff) :
+    @funSpecPreBody hlc E GF _ Eff inst₁ prog fnEnv = @funSpecPreBody hlc E GF _ Eff inst₂ prog fnEnv := by
+  funext i; unfold funSpecPreBody LeanDev.ITree.Iris.wpMWith
   cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
 
 private theorem funSpecPost_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] (inst₁ inst₂ : HLLC.Iris.HasMagicSpecs GF)
-    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) {prog : Prog} {prog_hllc : HLLC.Prog} :
-    @funSpecPost hlc E GF _ inst₁ prog prog_hllc = @funSpecPost hlc E GF _ inst₂ prog prog_hllc := by
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
+    (inst₁ inst₂ : LeanDev.ITree.Iris.HasMagicSpecs GF Eff)
+    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) {prog : Prog} :
+    @funSpecPost hlc E GF _ Eff inst₁ prog = @funSpecPost hlc E GF _ Eff inst₂ prog := by
   funext i r
   cases r with
   | val vs => simp only [funSpecPost, concreteAbsInterpG_congr_mspecs inst₁ inst₂ hm]
   | eff e => cases e <;> rfl
 
 private theorem progFnSpecs_congr_mspecs {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] (inst₁ inst₂ : HLLC.Iris.HasMagicSpecs GF)
-    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) (prog : Prog) (prog_hllc : HLLC.Prog) :
-    @ProgFnSpecs hlc st E GF _ inst₁ prog prog_hllc = @ProgFnSpecs hlc st E GF _ inst₂ prog prog_hllc := by
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
+    (inst₁ inst₂ : LeanDev.ITree.Iris.HasMagicSpecs GF Eff)
+    (hm : inst₁.mspecs = inst₂.mspecs) (E : CoPset) (prog : Prog) (fnEnv : FnEnv Eff) :
+    @ProgFnSpecs hlc st E GF _ Eff inst₁ prog fnEnv = @ProgFnSpecs hlc st E GF _ Eff inst₂ prog fnEnv := by
   unfold ProgFnSpecs
   rw [funSpecPre_congr_mspecs inst₁ inst₂ hm, funSpecPost_congr_mspecs inst₁ inst₂ hm]
 
 theorem fn_body_sound_sym {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [instM : HLLC.Iris.HasMagicSpecs GF]
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} [instM : LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
-    {prog_sym : Prog} {prog_hllc_raw : HLLC.Prog}
+    {prog_sym : Prog} {fnEnv : FnEnv Eff}
     (hregions : ∀ fn fd_s, prog_sym.findFun? fn = some fd_s → fd_s.regions.Nodup)
-    {fd : LLBC.FunDecl} {fd_hllc : HLLC.FunDecl}
-    {i : FunSpecIdx (hlc := hlc) (GF := GF) prog_sym prog_hllc_raw}
+    {fd : LLBC.FunDecl} {f_sem : FnSem Eff}
+    {i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog_sym}
     (hi_fd : i.fd = toSymbolicFunDecl fd)
-    (hfind_hllc : prog_hllc_raw.findFun? i.fnName = some fd_hllc)
-    (hbc : BorrowChecksHLLC prog_sym prog_hllc_raw (toSymbolicFunDecl fd) fd_hllc) :
+    (hfind_sem : fnEnv i.fnName = some f_sem)
+    (hbc : BorrowChecksSem prog_sym fnEnv (toSymbolicFunDecl fd) f_sem) :
     ⊢@{IProp GF}
       LLBC.Iris.LLBCInv -∗
-      □ ProgFnSpecs st E prog_sym prog_hllc_raw -∗
-      funSpecPre E i -∗
+      □ ProgFnSpecs st E prog_sym fnEnv -∗
+      funSpecPreBody E fnEnv i -∗
       ∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
         ⌜paramBlocks.length = i.arg_pls.length ∧
           localBlocks'.length = (PL.compileFunDecl fd).locals.length ∧
@@ -4723,27 +4794,19 @@ theorem fn_body_sound_sym {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
         WP (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.retTy.sizeof
             (PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd).body)) @ st ; E {{ funSpecPost E i }} := by
   rcases instM with ⟨ms, p₀⟩
-  let instBody : HLLC.Iris.HasMagicSpecs GF :=
+  let instBody : LeanDev.ITree.Iris.HasMagicSpecs GF Eff :=
     { mspecs := ms
       pureShr := (toSymbolicFunDecl fd).params.any (fun (_, τ) => τ.hasShrBorrows) }
   rw [progFnSpecs_congr_mspecs ⟨ms, p₀⟩ instBody rfl,
-    funSpecPre_congr_mspecs ⟨ms, p₀⟩ instBody rfl,
+    funSpecPreBody_congr_mspecs ⟨ms, p₀⟩ instBody rfl,
     funSpecPost_congr_mspecs ⟨ms, p₀⟩ instBody rfl]
-  letI : HLLC.Iris.HasMagicSpecs GF := instBody
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := instBody
   rcases hbc with ⟨absIds, A_ext, paramVals, Ω₀, S_out, K_out, e_body,
-    hinit, hsym_stmt, hlen_SK, hregs_p, hregs_r, hbody_hllc, _, hparams_hllc, _, hexit, hno_emit_fd⟩
-  have hK_noTmp : ∀ k ∈ K_out, ∀ j, k.hasVar (tmpVar j) = Bool.false := by
-    intro k hk_m j
-    obtain ⟨idx, hidx_k, rfl⟩ := List.getElem_of_mem hk_m
-    have hidx_s : idx < S_out.length := hlen_SK.symm ▸ hidx_k
-    rcases hexit idx hidx_s with ⟨_, _, hk_eq⟩ | ⟨_, _, _, _, hrel⟩
-    · rw [hk_eq]; rfl
-    · exact StateRelHLLC.hasVar_tmpVar_false hrel
-        (finalContHLLC_hasVar_tmpVar_false (toSymbolicFunDecl fd) absIds) j
+    hinit, hsym_stmt, hlen_SK, hregs_p, hregs_r, hsem_eq, hexit, hno_emit_fd⟩
   iintro #Hinv #Hall Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock
     ⟨%hb_len, %hl_loc_len, %henv⟩ Hret_sz Hret_sl Hblocks
-  icases funSpecPre_extract_shrArgs_nil i $$ Hpre with ⟨Hpre, %hshr_nil_fn⟩
-  have hshr_pure : i.shrArgs = [] ∨ HLLC.Iris.pureShrM GF = Bool.true := by
+  icases funSpecPreBody_extract_shrArgs_nil i $$ Hpre with ⟨Hpre, %hshr_nil_fn⟩
+  have hshr_pure : i.shrArgs = [] ∨ LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true := by
     cases hp : (toSymbolicFunDecl fd).params.any (fun (_, τ) => τ.hasShrBorrows)
     · exact .inl (hshr_nil_fn (by rwa [hi_fd]))
     · exact .inr hp
@@ -4752,7 +4815,7 @@ theorem fn_body_sound_sym {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
     exact hb_len.trans ((hi_fd ▸ i.hlen_pls).trans hp_eq)
   have hl_loc_f : localBlocks'.length = fd.locals.length := by simpa [PL.compileFunDecl] using hl_loc_len
   iapply _root_.Iris.fupd_wp
-  imod (initSym_entry_sound hsub hi_fd hfind_hllc hinit hregs_p hbody_hllc hparams_hllc
+  imod (initSym_entry_sound hsub hi_fd hfind_sem hinit hregs_p hsem_eq
     hb_len hl_loc_len henv) $$ Hinv Hpre Hret_sz Hret_sl Hblocks
     with ⟨%muts, %paramShrs, %syms, %A_out, %ρ₀, ⟨%hb, %hdisjExt, %hbmap_env, %hrwf₀⟩, Hfr₀, Hwp₀⟩
   imodintro
@@ -4763,36 +4826,38 @@ theorem fn_body_sound_sym {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
   iapply PL.Iris.wp_bind_fillItem
   have hbody_sym : ofSymbolicStmt (toSymbolicFunDecl fd).body = fd.body := ofSymbolicStmt_toSymbolicStmt fd.body
   rw [← hbody_sym]
-  iapply (_root_.Iris.wp_mono (Φ := BranchPost E prog_hllc_raw
+  iapply (_root_.Iris.wp_mono (Φ := BranchPost E
       (entryBMap (toSymbolicFunDecl fd) paramBlocks localBlocks' retBlock)
       (shrExtFullFold paramShrs.flatten)
       (initLoanExt muts paramShrs.flatten) (initShrExt paramShrs.flatten)
-      S_out K_out i.Ψ_hllc)
+      S_out K_out i.Φ_panic i.Ψ_itree)
     (fun w => by
       dsimp only [PL.Iris.EctxItem.fillItem]
       exact finalSym_exit_to_funSpecPost (st := st) hsub hi_fd hinit hregs_r hb hdisjExt
         hb_len_f hl_loc_f hlen_SK hexit hshr_pure w))
-  have hp_stmt : (∀ k ∈ K_out, ∀ idx, k.hasVar (tmpVar idx) = Bool.false) ∧ ReorgWF Ω₀ ρ₀ := ⟨hK_noTmp, hrwf₀⟩
-  ihave Hstmt := stmt_sound (st := st) hsub hregions hbmap_env hsym_stmt hno_emit_fd
+  ihave Hstmt := stmt_sound (st := st) hsub
+    (fun {_ _ _ _ _ _} hsub' {_ _ _ _ _ _ _} hrel' hwf' => stateRelITree_sound hsub' hrel' hwf')
+    hregions hbmap_env hsym_stmt hno_emit_fd
   irevert Hstmt; unfold StmtGoal; iintro Hstmt
-  iapply Hstmt $$ [] %ρ₀ %(i.Ψ_hllc) %hp_stmt Hfr₀ Hwp₀
+  iapply Hstmt $$ [] %ρ₀ %(i.Φ_panic) %(i.Ψ_itree) %hrwf₀ Hfr₀ Hwp₀
   · imodintro; iexact Hall
 
 theorem fn_body_sound {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
-    {prog : LLBC.Prog} {prog_hllc_raw : HLLC.Prog}
+    {prog : LLBC.Prog} {fnEnv : FnEnv Eff}
     (hregions : ∀ fn fd_s, (toSymbolicProg prog).findFun? fn = some fd_s → fd_s.regions.Nodup)
-    {fd : LLBC.FunDecl} {fd_hllc : HLLC.FunDecl}
-    {i : FunSpecIdx (hlc := hlc) (GF := GF) (toSymbolicProg prog) prog_hllc_raw}
+    {fd : LLBC.FunDecl} {f_sem : FnSem Eff}
+    {i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) (toSymbolicProg prog)}
     (hi_fd : i.fd = toSymbolicFunDecl fd)
-    (hfind_hllc : prog_hllc_raw.findFun? i.fnName = some fd_hllc)
-    (hbc : BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw (toSymbolicFunDecl fd) fd_hllc) :
+    (hfind_sem : fnEnv i.fnName = some f_sem)
+    (hbc : BorrowChecksSem (toSymbolicProg prog) fnEnv (toSymbolicFunDecl fd) f_sem) :
     ⊢@{IProp GF}
       LLBC.Iris.LLBCInv -∗
       LLBC.Iris.ownLLBCProg prog -∗
-      □ ProgFnSpecs st E (toSymbolicProg prog) prog_hllc_raw -∗
-      funSpecPre E i -∗
+      □ ProgFnSpecs st E (toSymbolicProg prog) fnEnv -∗
+      funSpecPreBody E fnEnv i -∗
       ∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
         ⌜paramBlocks.length = i.arg_pls.length ∧
           localBlocks'.length = (PL.compileFunDecl fd).locals.length ∧
@@ -4810,98 +4875,86 @@ theorem fn_body_sound {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
   iintro #Hinv _ #Hall Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock Hlens Hret_sz Hret_sl Hblocks
   rw [show LLBC.Iris.toRuntimeStmt calleeEnv fd.body =
       PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd).body from rfl]
-  iapply (fn_body_sound_sym (st := st) hsub hregions hi_fd hfind_hllc hbc) $$
+  iapply (fn_body_sound_sym (st := st) hsub hregions hi_fd hfind_sem hbc) $$
     Hinv Hall Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock Hlens Hret_sz Hret_sl Hblocks
 
-private theorem forall2_borrowChecksHLLC_findFun {prog : LLBC.Prog} {prog_hllc_raw : HLLC.Prog}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw)
-    {fn : FunName} {fd_sym : FunDecl}
+private theorem findFun?_toSymbolicProg_inv {prog : LLBC.Prog} {fn : FunName} {fd_sym : FunDecl}
     (hfind : (toSymbolicProg prog).findFun? fn = some fd_sym) :
-    ∃ fd fd_hllc,
-      prog.findFun? fn = some fd ∧
-      fd_sym = toSymbolicFunDecl fd ∧
-      prog_hllc_raw.findFun? fn = some fd_hllc ∧
-      BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw (toSymbolicFunDecl fd) fd_hllc := by
-  have go : ∀ {ps : List LLBC.FunDecl} {hs : List HLLC.FunDecl},
-      List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (ps.map toSymbolicFunDecl) hs →
-      (ps.map toSymbolicFunDecl).find? (fun d => d.name == fn) = some fd_sym →
-      ∃ fd fd_hllc,
-        ps.find? (fun d => d.name == fn) = some fd ∧
-        fd_sym = toSymbolicFunDecl fd ∧
-        hs.find? (fun d => d.name == fn) = some fd_hllc ∧
-        BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw (toSymbolicFunDecl fd) fd_hllc := by
-    intro ps hs hf; induction ps generalizing hs with
-    | nil => intro h; simp at h
-    | cons d ds ih =>
-      cases hs with
-      | nil => cases hf
-      | cons dh dhs =>
-        cases hf with
-        | cons hbc_d hfa_tl =>
-          have hname_h := (BorrowChecksHLLC.fd_hllc_sig hbc_d).1
-          have hname_s : (toSymbolicFunDecl d).name = d.name := rfl
-          intro h
-          simp only [List.map_cons, List.find?_cons, hname_s] at h
-          by_cases heq : d.name == fn
-          · simp only [heq] at h; cases h
-            refine ⟨d, dh, by simp [heq], rfl, ?_, hbc_d⟩
-            simp [hname_h, hname_s, heq]
-          · simp only [heq] at h
-            obtain ⟨fd, fd_hllc, hp, hs_eq, hh, hbc⟩ := ih hfa_tl h
-            refine ⟨fd, fd_hllc, by simp [heq, hp], hs_eq, ?_, hbc⟩
-            simp [hname_h, hname_s, heq, hh]
-  exact go hfa hfind
+    ∃ fd : LLBC.FunDecl, prog.findFun? fn = some fd ∧ fd_sym = toSymbolicFunDecl fd := by
+  induction prog with
+  | nil => simp [toSymbolicProg, Prog.findFun?] at hfind
+  | cons d ds ih =>
+    have hname : (toSymbolicFunDecl d).name = d.name := rfl
+    simp only [toSymbolicProg, List.map_cons, Prog.findFun?, List.find?_cons, hname] at hfind
+    simp only [LLBC.Prog.findFun?, List.find?_cons]
+    cases heq : d.name == fn
+    · rw [heq] at hfind; exact ih hfind
+    · rw [heq] at hfind; cases hfind; exact ⟨d, rfl, rfl⟩
 
 theorem prog_fnSpecs_sound {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [HLLC.Iris.HasMagicSpecs GF]
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
-    {prog : LLBC.Prog} {prog_hllc_raw : HLLC.Prog}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw) :
+    {prog : LLBC.Prog} {fnEnv : FnEnv Eff}
+    (hbc : ∀ fd_sym ∈ toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧ BorrowChecksSem (toSymbolicProg prog) fnEnv fd_sym f_sem) :
     ⊢@{IProp GF}
       LLBC.Iris.LLBCInv -∗
       LLBC.Iris.ownLLBCProg prog -∗
-      □ ProgFnSpecs st E (toSymbolicProg prog) prog_hllc_raw := by
+      □ ProgFnSpecs st E (toSymbolicProg prog) fnEnv := by
   have hregions : ∀ fn fd_s, (toSymbolicProg prog).findFun? fn = some fd_s → fd_s.regions.Nodup := by
     intro fn fd_s hf
-    obtain ⟨fd, _, _, rfl, _, _, _, _, _, _, _, _, hinit, _⟩ := forall2_borrowChecksHLLC_findFun hfa hf
+    obtain ⟨f_sem, _, absIds, A_ext, paramVals, Ω₀, S_out, K_out, e_body, hinit, _⟩ :=
+      hbc fd_s (List.mem_of_find?_eq_some hf)
     exact InitSym.nodup_regions hinit
-  refine LLBC.Iris.wp_prog_specs fun i => ?_
-  obtain ⟨fd, fd_hllc, hfind_llbc, hi_fd, hfind_hllc, hbc⟩ := forall2_borrowChecksHLLC_findFun hfa i.hfd
-  rcases hbc with ⟨absIds, A_ext, paramVals, Ω₀, S_out, K_out, e_body, hinit, rest⟩
-  have hbc' : BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw (toSymbolicFunDecl fd) fd_hllc :=
+  iintro #Hinv #Hprog
+  iloeb as IH
+  iintro !>
+  unfold ProgFnSpecs LLBC.Iris.AllFnSpecs
+  iintro %i Hpre
+  obtain ⟨fd, hfind_llbc, hi_fd⟩ := findFun?_toSymbolicProg_inv i.hfd
+  obtain ⟨f_sem, hfn_eq, hbc_i⟩ := hbc (toSymbolicFunDecl fd) (hi_fd ▸ List.mem_of_find?_eq_some i.hfd)
+  have hname_eq : fd.name = i.fnName :=
+    beq_iff_eq.mp (List.find?_some (p := fun d : LLBC.FunDecl => d.name == i.fnName) hfind_llbc)
+  have hfind_sem : fnEnv i.fnName = some f_sem := by
+    change fnEnv fd.name = some f_sem at hfn_eq
+    rwa [hname_eq] at hfn_eq
+  rcases hbc_i with ⟨absIds, A_ext, paramVals, Ω₀, S_out, K_out, e_body, hinit, rest⟩
+  have hbc_i' : BorrowChecksSem (toSymbolicProg prog) fnEnv (toSymbolicFunDecl fd) f_sem :=
     ⟨absIds, A_ext, paramVals, Ω₀, S_out, K_out, e_body, hinit, rest⟩
   have hp_len : (PL.compileFunDecl fd).params.length = i.arg_pls.length := by
     have h1 : (PL.compileFunDecl fd).params.length = (toSymbolicFunDecl fd).params.length := by
       simp [PL.compileFunDecl, toSymbolicFunDecl]
     exact h1.trans (hi_fd ▸ i.hlen_pls.symm)
-  exact ⟨fd, hfind_llbc, hp_len, (InitSym.nodup_plCompileFunDecl hinit).2.2,
-    fn_body_sound hsub hregions hi_fd hfind_hllc hbc'⟩
+  have hnodup := (InitSym.nodup_plCompileFunDecl hinit).2.2
+  ihave #Hfn := LLBC.Iris.ownLLBCProg_lookup hfind_llbc $$ Hprog
+  unfold funSpecPre
+  icases Hpre with ⟨%u_anons, %f_sem', %hpure_pre, Hanons, Hraw, Hwp⟩
+  dsimp only [funSpecFn, funSpecArgs]
+  iapply (LLBC.Iris.wp_call_invoke hp_len hnodup) $$ Hfn
+  iintro !> %calleeEnv %paramBlocks %localBlocks' %retBlock %hframe Hret_sz Hret_sl Hbvs
+  ihave Hpre_body : funSpecPreBody E fnEnv i $$ [Hanons Hraw Hwp]
+  · unfold funSpecPreBody; iexists u_anons, f_sem'; isplitl []; · ipureintro; exact hpure_pre
+    iframe Hanons Hraw Hwp
+  have hsound := fn_body_sound (st := st) hsub hregions hi_fd hfind_sem hbc_i'
+  dsimp only [ProgFnSpecs] at hsound
+  unfold LLBC.Iris.AllFnSpecs funSpecFn funSpecArgs funSpecPre at hsound
+  iapply hsound $$
+    Hinv Hprog IH Hpre_body %calleeEnv %paramBlocks %localBlocks' %retBlock [//] Hret_sz Hret_sl Hbvs
 
-/-! ## Section 5: Closed Entry-Point Transfer (`hllc_wp_to_pl_wp` & `pl_safe_of_borrowChecksHLLC_wp`) -/
+/-! ## Section 5: Closed Entry-Point Transfer (`itree_wp_to_pl_wp` & `pl_safe_of_borrowChecksSem_wp_plain`) -/
 
-private theorem simVal_eq_of_noLam : ∀ {v₁ v₂ : HLLC.Val}, HLLC.SimVal v₁ v₂ →
-    hllcValHasNoLam v₁ = Bool.true → v₁ = v₂
-  | _, _, .lit _, _ | _, _, .rawPtr _ _, _ => rfl
-  | _, _, .pair h₀ h₁, hno => by
-    simp only [hllcValHasNoLam, Bool.and_eq_true] at hno
-    rw [simVal_eq_of_noLam h₀ hno.1, simVal_eq_of_noLam h₁ hno.2]
-  | _, _, .inl h₀, hno => by simp only [hllcValHasNoLam] at hno; rw [simVal_eq_of_noLam h₀ hno]
-  | _, _, .inr h₀, hno => by simp only [hllcValHasNoLam] at hno; rw [simVal_eq_of_noLam h₀ hno]
-  | _, _, .lam _ _, hno => by simp [hllcValHasNoLam] at hno
-
-private theorem simValStar_eq_of_noLam {v₁ v₂ : HLLC.Val} (h : HLLC.SimValStar v₁ v₂)
-    (hno : hllcValHasNoLam v₁ = Bool.true) : v₁ = v₂ := by
-  induction h with
-  | refl _ => rfl
-  | step h₁ _ ih =>
-    have heq := simVal_eq_of_noLam h₁ hno; subst heq; exact ih hno
-
-private theorem hasValConcretizes_to_valConcretizes {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {v : LLBC.Val} {hv : HLLC.Val} {vs : PL.PLVal}
+theorem hasValConcretizes_to_valConcretizes {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {v : LLBC.Val} {hv : DataVal} {vs : PL.PLVal}
     (hp : OwnPlainVal v hv) (addrof : LLBC.Loan → PL.Addr) :
     LLBC.Iris.HasValConcretizes (GF := GF) v vs ⊢ ⌜LLBC.Iris.ValConcretizes addrof v vs⌝ := by
   induction hp generalizing vs with
   | lit _ | rawPtr _ _ => exact .rfl
+  | extern _ _ _ =>
+    dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ValConcretizes]
+    iintro %hest
+    ipureintro
+    exact hest
   | pair h₀ h₁ ih₀ ih₁ =>
     dsimp only [LLBC.Iris.HasValConcretizes]
     iintro ⟨%vs₀, %vs₁, %heq, H₀, H₁⟩
@@ -4931,67 +4984,39 @@ private theorem findFun?_toSymbolicProg_eq {prog : LLBC.Prog} {fn : FunName} {fd
     · rw [heq] at hfind; exact ih hfind
     · rw [heq] at hfind; cases hfind; rfl
 
-theorem hllc_wpWith_call_nil_to_raw {hlc : HasLC} {GF : BundledGFunctors}
-    [_root_.Iris.InvGS_gen hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF} {E : CoPset}
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog} {fd : LLBC.FunDecl}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw)
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
-    (hfind : prog.findFun? fd.name = some fd)
-    (hparams : fd.params = [])
-    (hmagic : HLLC.Iris.MagicSpecs.SimCompatible prog_hllc_raw MSpecs)
-    (hmagic_prog : HLLC.Prog.MagicRetValid hmagic.validRet prog_hllc_raw := by simp)
-    (φ : HLLC.Iris.RtVal → Prop) :
-    HLLC.Iris.wpWith MSpecs (GF := GF) E prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)) ⊢
-      HLLC.Iris.wpWith MSpecs E prog_hllc_raw (.call fd.name [])
-        (fun r₁ => iprop(⌜∃ r₂, HLLC.SimRtValStar r₁ r₂ ∧ φ r₂⌝)) := by
-  rcases hprog with rfl | rfl
-  · exact HLLC.Iris.wpWith_mono fun r => BI.pure_mono fun h => ⟨r, .refl r, h⟩
-  · have hprog_wt : HLLC.ProgWellTyped prog_hllc_raw := progWellTyped_of_borrowChecksHLLC hfa
-    obtain ⟨fd_hllc, hfind_h, hparams_ty, _⟩ :=
-      progSigsMatch_of_forall₂_borrowChecksHLLC hfa fd.name (toSymbolicFunDecl fd)
-        (findFun?_toSymbolicProg_eq hfind)
-    have hps_nil : (toSymbolicFunDecl fd).params = [] := by simp [toSymbolicFunDecl, hparams]
-    rw [hps_nil, List.map_nil] at hparams_ty
-    have hwt_call : HLLC.HasType prog_hllc_raw [] (.call fd.name []) fd_hllc.retTy :=
-      .call hfind_h (by rw [hparams_ty]; exact .nil)
-    have hsimp_call : HLLC.simplify (.call fd.name []) = .call fd.name [] := by
-      rw [HLLC.simplify_call, List.map_nil, HLLC.simplifyHead_eq]
-    have h := HLLC.wpWith_simplify_symm_pure (GF := GF) (E := E) hprog_wt hwt_call hmagic hmagic_prog
-      (by simp) φ
-    rwa [hsimp_call] at h
-
 private theorem hasMutBorrows_false_of_hasBorrows_false {τ : Ty}
     (h : τ.hasBorrows = Bool.false) : τ.hasMutBorrows = Bool.false := by
   induction τ <;> simp_all [Ty.hasBorrows, Ty.hasMutBorrows]
 
-theorem hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF}
+theorem itree_wpWith_to_pl_wp {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} {MSpecs : LeanDev.ITree.Iris.MagicSpecs GF Eff}
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw)
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
+    {prog : LLBC.Prog} {fnEnv : FnEnv Eff}
+    (hbc : ∀ fd_sym ∈ toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧ BorrowChecksSem (toSymbolicProg prog) fnEnv fd_sym f_sem)
     {fd : LLBC.FunDecl} (hfind : prog.findFun? fd.name = some fd)
     (hparams : fd.params = [])
-    (hmagic : HLLC.Iris.MagicSpecs.SimCompatible prog_hllc_raw MSpecs)
-    (hmagic_prog : HLLC.Prog.MagicRetValid hmagic.validRet prog_hllc_raw := by simp)
-    (φ : HLLC.Iris.RtVal → Prop) :
+    {f_sem : FnSem Eff} (hfn : fnEnv fd.name = some f_sem)
+    (Φ_panic : IProp GF) (φ_panic : Prop) (hpanic : Φ_panic ⊢ ⌜φ_panic⌝)
+    (φ : FnRetData Eff → Prop) :
     ⊢@{IProp GF}
       LLBC.Iris.LLBCInv -∗
       LLBC.Iris.ownLLBCProg prog -∗
-      HLLC.Iris.wpWith MSpecs E prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)) -∗
+      LeanDev.ITree.Iris.wpWith MSpecs E Φ_panic (f_sem []) (fun r => iprop(⌜φ r⌝)) -∗
       WP (PL.Iris.Expr.call fd.name []) @ st ; E {{ w,
-        ⌜w = .eff .panic ∧ φ .panic⌝ ∨
-        (∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val) (backHVs : List HLLC.Val) (r₂ : HLLC.Iris.RtVal),
+        ⌜w = .eff .panic ∧ φ_panic⌝ ∨
+        (∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal) (backHVs : List (BackClosure Eff)),
           ⌜w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
             TyMatchesLLBC (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
-            HLLC.SimRtValStar (.val (if (toSymbolicTy fd.retTy).hasMutBorrows && !fd.regions.isEmpty then hv_ret.pair (mkTupleVal backHVs) else hv_ret)) r₂ ∧ φ r₂⌝ ∗
+            φ (hv_ret, if (toSymbolicFunDecl fd).hasMutSignature then backHVs else [])⌝ ∗
           LLBC.Iris.HasValConcretizes v_ret_llbc vs_ret) }} := by
-  letI : HLLC.Iris.HasMagicSpecs GF := { mspecs := MSpecs }
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs }
   have hps_sym : (toSymbolicFunDecl fd).params = [] := by simp [toSymbolicFunDecl, hparams]
   have hret_sz : (toSymbolicFunDecl fd).retTy.sizeof = fd.retTy.sizeof := by
     have := sizeof_toLLBCTy (toSymbolicFunDecl fd).retTy
     dsimp only [toSymbolicFunDecl] at this; rw [toLLBCTy_toSymbolicTy_eq fd.retTy] at this; exact this.symm
-  let idx : FunSpecIdx (hlc := hlc) (GF := GF) (toSymbolicProg prog) prog_hllc_raw :=
+  let idx : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) (toSymbolicProg prog) :=
     { fnName := fd.name
       fd := toSymbolicFunDecl fd
       hfd := findFun?_toSymbolicProg_eq hfind
@@ -5000,39 +5025,39 @@ theorem hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
       arg_hvs := []
       shrArgs := []
       hlen_pls := by simp [hps_sym]
-      Ψ_hllc := fun r₁ => iprop(⌜∃ r₂, HLLC.SimRtValStar r₁ r₂ ∧ φ r₂⌝) }
+      Φ_panic := Φ_panic
+      Ψ_itree := fun r => iprop(⌜φ r⌝) }
   iintro #Hinv #Hprog Hwp
-  ihave #Hall := prog_fnSpecs_sound (st := st) hsub hfa $$ Hinv Hprog
-  ihave Hwp_raw := hllc_wpWith_call_nil_to_raw hfa hprog hfind hparams hmagic hmagic_prog φ $$ Hwp
-  ihave Hpre : funSpecPre E idx $$ [Hwp_raw]
-  · unfold funSpecPre; iexists []
+  ihave #Hall := prog_fnSpecs_sound (st := st) hsub hbc $$ Hinv Hprog
+  ihave Hpre : funSpecPre E fnEnv idx $$ [Hwp]
+  · unfold funSpecPre; iexists [], f_sem
     isplitl []
-    · ipureintro; dsimp only [idx]; rw [hps_sym]; exact ⟨rfl, rfl, rfl, .nil, .nil⟩
+    · ipureintro; dsimp only [idx]; rw [hps_sym]; exact ⟨hfn, rfl, rfl, rfl, .nil, .nil⟩
     isplitl []
     · dsimp only [idx]; simp only [List.zip_nil_left]; iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
     isplitl []
     · dsimp only [idx, List.map, rawShrTokBag]; ipureintro; trivial
-    · dsimp only [idx, List.map]; iexact Hwp_raw
+    · dsimp only [idx, LeanDev.ITree.Iris.wpMWith]
+      iapply BI.later_intro; iexact Hwp
   iapply _root_.Iris.wp_fupd
   iapply (_root_.Iris.wp_mono (Φ := funSpecPost E idx))
   · intro w; cases w with
     | val vs_ret =>
-      unfold funSpecPost FunDecl.hasMutSignature; dsimp only [idx]; rw [hps_sym]
-      dsimp only [toSymbolicFunDecl]
-      simp only [List.any_nil, Bool.false_or]
+      unfold funSpecPost; dsimp only [idx]
       iintro ⟨%v_ret_llbc, %_, %hv_ret, %backHVs, %_, ⟨%hlen_vs, %_, %_, %htm, %_, %_⟩, #Hvc, _, _, Hfupd, _⟩
-      imod Hfupd with ⟨%r₂, %hsim, %hφ⟩
+      imod Hfupd with %hφ
       imodintro; iright
-      iexists vs_ret, v_ret_llbc, hv_ret, backHVs, r₂
+      iexists vs_ret, v_ret_llbc, hv_ret, backHVs
       isplitl []
-      · ipureintro; exact ⟨rfl, hlen_vs.trans hret_sz, htm, hsim, hφ⟩
+      · ipureintro; exact ⟨rfl, hlen_vs.trans hret_sz, htm, hφ⟩
       · iexact Hvc
     | eff eff =>
       cases eff with
       | panic =>
         unfold funSpecPost; dsimp only [idx]
-        iintro Hfupd; imod Hfupd with ⟨%r₂, %hsim, %hφ⟩
-        cases hsim; imodintro; ileft; ipureintro; exact ⟨rfl, hφ⟩
+        iintro Hfupd; imod Hfupd with Hpanic
+        icases hpanic $$ Hpanic with %hφ
+        imodintro; ileft; ipureintro; exact ⟨rfl, hφ⟩
       | ret | brk _ | cont _ =>
         unfold funSpecPost; iintro Hfalse; icases Hfalse with ⟨⟩
   · rw [show (PL.Iris.Expr.call fd.name []) =
@@ -5040,94 +5065,135 @@ theorem hllc_wpWith_to_pl_wp {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
     irevert Hall; unfold ProgFnSpecs LLBC.Iris.AllFnSpecs; iintro #Hall
     iapply Hall $$ %idx Hpre
 
-private theorem ownPlainVal_hasNoLam {v_llbc : LLBC.Val} {hv : HLLC.Val}
-    (h : OwnPlainVal v_llbc hv) : hllcValHasNoLam hv = Bool.true := by
-  induction h with
-  | lit _ | rawPtr _ _ => rfl
-  | pair _ _ ih₀ ih₁ => simp [hllcValHasNoLam, ih₀, ih₁]
-  | left _ ih | right _ ih => exact ih
-
-theorem hllc_wpWith_to_pl_wp_plain {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] {MSpecs : HLLC.Iris.MagicSpecs GF}
+theorem itree_wpWith_to_pl_wp_plain {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} {MSpecs : LeanDev.ITree.Iris.MagicSpecs GF Eff}
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw)
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
+    {prog : LLBC.Prog} {fnEnv : FnEnv Eff}
+    (hbc : ∀ fd_sym ∈ toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧ BorrowChecksSem (toSymbolicProg prog) fnEnv fd_sym f_sem)
     {fd : LLBC.FunDecl} (hfind : prog.findFun? fd.name = some fd)
     (hparams : fd.params = [])
     (hnb : (toSymbolicTy fd.retTy).hasBorrows = Bool.false)
-    (hmagic : HLLC.Iris.MagicSpecs.SimCompatible prog_hllc_raw MSpecs)
-    (hmagic_prog : HLLC.Prog.MagicRetValid hmagic.validRet prog_hllc_raw := by simp)
-    (φ : HLLC.Iris.RtVal → Prop)
-    (hnot_panic : ¬ φ .panic) :
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) (eraseTy (toSymbolicTy fd.retTy))}
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x => .ret (toDataVal (toSymbolicTy fd.retTy) x, [])))
+    (φ : eraseTy (toSymbolicTy fd.retTy) → Prop) :
     ⊢@{IProp GF}
       LLBC.Iris.LLBCInv -∗
       LLBC.Iris.ownLLBCProg prog -∗
-      HLLC.Iris.wpWith MSpecs E prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)) -∗
+      LeanDev.ITree.Iris.wpWith MSpecs E iprop(False) t_main (fun x => iprop(⌜φ x⌝)) -∗
       WP (PL.Iris.Expr.call fd.name []) @ st ; E {{ w,
-        ⌜∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val),
+        ⌜∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+            (x : eraseTy (toSymbolicTy fd.retTy)),
           w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
           OwnPlainValTy (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
           LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret ∧
-          φ (.val hv_ret)⌝ }} := by
+          hv_ret = toDataVal (toSymbolicTy fd.retTy) x ∧ φ x⌝ }} := by
+  obtain ⟨f_sem, hfn, hbind⟩ := hsem
   iintro #Hinv #Hprog Hwp
-  ihave Hwp_e := hllc_wpWith_to_pl_wp (st := st) hsub hfa hprog hfind hparams hmagic hmagic_prog φ $$
-    Hinv Hprog Hwp
-  have hnm := hasMutBorrows_false_of_hasBorrows_false hnb
+  have hwp_sem :
+      ⊢@{IProp GF}
+        LeanDev.ITree.Iris.wpWith MSpecs E iprop(False) t_main (fun x => iprop(⌜φ x⌝)) -∗
+        LeanDev.ITree.Iris.wpWith MSpecs E iprop(False) (f_sem [])
+          (fun r => iprop(⌜∃ x : eraseTy (toSymbolicTy fd.retTy),
+            r.1 = toDataVal (toSymbolicTy fd.retTy) x ∧ φ x⌝)) := by
+    iintro Hmain
+    rw [hbind, LeanDev.ITree.Iris.wpWith_bind_eq]
+    iapply LeanDev.ITree.Iris.wpWith_wand $$ [] Hmain
+    iintro %x %hx
+    rw [LeanDev.ITree.Iris.wpWith_ret]
+    imodintro; ipureintro; exact ⟨x, rfl, hx⟩
+  ihave Hsem := hwp_sem $$ Hwp
+  ihave Hwp_e := itree_wpWith_to_pl_wp (st := st) hsub hbc hfind hparams hfn
+    iprop(False) False (by iintro H; icases H with ⟨⟩)
+    (fun r => ∃ x : eraseTy (toSymbolicTy fd.retTy), r.1 = toDataVal (toSymbolicTy fd.retTy) x ∧ φ x)
+    $$ Hinv Hprog Hsem
   iapply (_root_.Iris.wp_mono (fun w => by
-    iintro (⟨_, %hφ⟩ | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %backHVs, %r₂, ⟨%hw, %hlen, %htm, %hsim, %hφ⟩, Hvc⟩)
-    · exact False.elim (hnot_panic hφ)
-    · simp only [hnm, Bool.false_and, Bool.false_eq_true, ↓reduceIte] at hsim
-      have hp := htm.inv_plain hnb
+    iintro (⟨_, %hfalse⟩ | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %backHVs, ⟨%hw, %hlen, %htm, %x, %hval, %hφ⟩, Hvc⟩)
+    · exact False.elim hfalse
+    · have hp := htm.inv_plain hnb
       icases hasValConcretizes_to_valConcretizes hp.to_ownPlainVal (fun _ => default) $$ Hvc with %hvc
-      cases hsim with
-      | val hsv =>
-        have heq := simValStar_eq_of_noLam hsv (ownPlainVal_hasNoLam hp.to_ownPlainVal)
-        subst heq; ipureintro; exact ⟨vs_ret, v_ret_llbc, hv_ret, hw, hlen, hp, hvc, hφ⟩)) $$ Hwp_e
+      ipureintro; exact ⟨vs_ret, v_ret_llbc, hv_ret, x, hw, hlen, hp, hvc, hval, hφ⟩)) $$ Hwp_e
 
-theorem hllc_wp_to_pl_wp_plain {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
+theorem itree_wp_to_pl_wp_plain {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} {MSpecs : LeanDev.ITree.Iris.MagicSpecs GF Eff}
+    (hsub : ↑LLBC.Iris.llbcN ⊆ E)
+    {prog : LLBC.Prog} {fnEnv : FnEnv Eff}
+    (hbc : ∀ fd_sym ∈ toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧ BorrowChecksSem (toSymbolicProg prog) fnEnv fd_sym f_sem)
+    {fd : LLBC.FunDecl} (hfind : prog.findFun? fd.name = some fd)
+    (hparams : fd.params = [])
+    (hnb : (toSymbolicTy fd.retTy).hasBorrows = Bool.false)
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) (eraseTy (toSymbolicTy fd.retTy))}
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x => .ret (toDataVal (toSymbolicTy fd.retTy) x, [])))
+    (φ : eraseTy (toSymbolicTy fd.retTy) → Prop) :
+    ⊢@{IProp GF}
+      LLBC.Iris.LLBCInv -∗
+      LLBC.Iris.ownLLBCProg prog -∗
+      LeanDev.ITree.Iris.wp MSpecs E t_main (fun x => iprop(⌜φ x⌝)) -∗
+      WP (PL.Iris.Expr.call fd.name []) @ st ; E {{ w,
+        ⌜∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+            (x : eraseTy (toSymbolicTy fd.retTy)),
+          w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
+          OwnPlainValTy (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
+          LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret ∧
+          hv_ret = toDataVal (toSymbolicTy fd.retTy) x ∧ φ x⌝ }} :=
+  itree_wpWith_to_pl_wp_plain (st := st) hsub hbc hfind hparams hnb hsem φ
+
+theorem itree_wpPure_to_pl_wp_plain {hlc : HasLC} {st : Iris.Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     (hsub : ↑LLBC.Iris.llbcN ⊆ E)
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw)
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
+    {prog : LLBC.Prog} {fnEnv : FnEnv LeanDev.ITree.EmptyE}
+    (hbc : ∀ fd_sym ∈ toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧ BorrowChecksSem (toSymbolicProg prog) fnEnv fd_sym f_sem)
     {fd : LLBC.FunDecl} (hfind : prog.findFun? fd.name = some fd)
     (hparams : fd.params = [])
     (hnb : (toSymbolicTy fd.retTy).hasBorrows = Bool.false)
-    (φ : HLLC.Iris.RtVal → Prop)
-    (hnot_panic : ¬ φ .panic) :
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE) (eraseTy (toSymbolicTy fd.retTy))}
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x => .ret (toDataVal (toSymbolicTy fd.retTy) x, [])))
+    (φ : eraseTy (toSymbolicTy fd.retTy) → Prop) :
     ⊢@{IProp GF}
       LLBC.Iris.LLBCInv -∗
       LLBC.Iris.ownLLBCProg prog -∗
-      HLLC.Iris.wp E prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)) -∗
+      LeanDev.ITree.Iris.wpPure E t_main (fun x => iprop(⌜φ x⌝)) -∗
       WP (PL.Iris.Expr.call fd.name []) @ st ; E {{ w,
-        ⌜∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val),
+        ⌜∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+            (x : eraseTy (toSymbolicTy fd.retTy)),
           w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
           OwnPlainValTy (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
           LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret ∧
-          φ (.val hv_ret)⌝ }} :=
-  hllc_wpWith_to_pl_wp_plain (st := st) hsub hfa hprog hfind hparams hnb
-    (HLLC.Iris.MagicSpecs.SimCompatible.empty prog_hllc_raw) (fun fd _ => fd.body.magicRetValid_top)
-    φ hnot_panic
+          hv_ret = toDataVal (toSymbolicTy fd.retTy) x ∧ φ x⌝ }} :=
+  itree_wpWith_to_pl_wp_plain (st := st) (MSpecs := LeanDev.ITree.Iris.MagicSpecs.empty)
+    hsub hbc hfind hparams hnb hsem φ
 
-theorem pl_safe_of_borrowChecksHLLC_wp_plain
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
-    (hfa : List.Forall₂ (BorrowChecksHLLC (toSymbolicProg prog) prog_hllc_raw) (toSymbolicProg prog) prog_hllc_raw)
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw)
+theorem pl_safe_of_borrowChecksSem_wp_plain
+    {Eff : LeanDev.ITree.Effect}
+    (MSpecs : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      LeanDev.ITree.Iris.MagicSpecs LLBC.Iris.LLBCS Eff)
+    {prog : LLBC.Prog} {fnEnv : FnEnv Eff}
+    (hbc : ∀ fd_sym ∈ toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧ BorrowChecksSem (toSymbolicProg prog) fnEnv fd_sym f_sem)
     {fd : LLBC.FunDecl} (hfind : prog.findFun? fd.name = some fd)
     (hparams : fd.params = [])
     (hnb : (toSymbolicTy fd.retTy).hasBorrows = Bool.false)
-    (φ : HLLC.Iris.RtVal → Prop)
-    (hnot_panic : ¬ φ .panic)
-    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) (eraseTy (toSymbolicTy fd.retTy))}
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x => .ret (toDataVal (toSymbolicTy fd.retTy) x, [])))
+    (φ : eraseTy (toSymbolicTy fd.retTy) → Prop)
+    (hwp : ∀ [inst : _root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS}
-        HLLC.Iris.wp ⊤ prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝))) :
+        LeanDev.ITree.Iris.wp (@MSpecs inst) ⊤ t_main (fun x => iprop(⌜φ x⌝))) :
     let postPlain : PL.Iris.RtVal → Prop := fun w =>
-      ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val),
+      ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+          (x : eraseTy (toSymbolicTy fd.retTy)),
         w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
         OwnPlainValTy (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
         LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret ∧
-        φ (.val hv_ret)
+        hv_ret = toDataVal (toSymbolicTy fd.retTy) x ∧ φ x
     let σ₀ : PL.Iris.RtState :=
       { fns := PL.Iris.Prog.toFnEnv (PL.compileProg prog), heap := (∅ : PL.Mem) }
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name []) σ₀ (fun v _ => postPlain v) := by
@@ -5139,8 +5205,35 @@ theorem pl_safe_of_borrowChecksHLLC_wp_plain
     intro inst
     iintro #Hinv #Hprog
     ihave Hwp_h := @hwp inferInstance
-    iapply hllc_wp_to_pl_wp_plain (st := .NotStuck) (E := ⊤) CoPset.subseteq_top
-      hfa hprog hfind hparams hnb φ hnot_panic $$ Hinv Hprog Hwp_h
+    iapply itree_wp_to_pl_wp_plain (st := .NotStuck) (E := ⊤) (MSpecs := @MSpecs inferInstance)
+      CoPset.subseteq_top hbc hfind hparams hnb hsem φ $$ Hinv Hprog Hwp_h
   exact LLBC.Iris.llbc_adequacy_prog prog (.call fd.name []) postPlain Hwp_pl
+
+theorem pl_safe_of_borrowChecksSem_wpPure_plain
+    {prog : LLBC.Prog} {fnEnv : FnEnv LeanDev.ITree.EmptyE}
+    (hbc : ∀ fd_sym ∈ toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧ BorrowChecksSem (toSymbolicProg prog) fnEnv fd_sym f_sem)
+    {fd : LLBC.FunDecl} (hfind : prog.findFun? fd.name = some fd)
+    (hparams : fd.params = [])
+    (hnb : (toSymbolicTy fd.retTy).hasBorrows = Bool.false)
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE) (eraseTy (toSymbolicTy fd.retTy))}
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x => .ret (toDataVal (toSymbolicTy fd.retTy) x, [])))
+    (φ : eraseTy (toSymbolicTy fd.retTy) → Prop)
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{IProp LLBC.Iris.LLBCS}
+        LeanDev.ITree.Iris.wpPure ⊤ t_main (fun x => iprop(⌜φ x⌝))) :
+    let postPlain : PL.Iris.RtVal → Prop := fun w =>
+      ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+          (x : eraseTy (toSymbolicTy fd.retTy)),
+        w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
+        OwnPlainValTy (toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
+        LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret ∧
+        hv_ret = toDataVal (toSymbolicTy fd.retTy) x ∧ φ x
+    let σ₀ : PL.Iris.RtState :=
+      { fns := PL.Iris.Prog.toFnEnv (PL.compileProg prog), heap := (∅ : PL.Mem) }
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name []) σ₀ (fun v _ => postPlain v) :=
+  pl_safe_of_borrowChecksSem_wp_plain (fun [_] => LeanDev.ITree.Iris.MagicSpecs.empty)
+    hbc hfind hparams hnb hsem φ hwp
 
 end LeanDev.LLBCSharp.IrisWP

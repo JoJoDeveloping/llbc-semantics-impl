@@ -146,6 +146,18 @@ theorem wp_binop {op : BinOp} {n₀ n₁ : Int} :
       WP (Expr.binop op (.val (.val (.int n₀))) (.val (.val (.int n₁)))) @ s; E {{ Φ }} :=
   (later_mono wp_val).trans (wp_pure_step trivial)
 
+/-- Pointer-integer addition (`TWP`): `[.ptr addr] + n` steps to `[.ptr (addr.shift n.toNat)]` when `0 ≤ n`. -/
+theorem twp_ptr_add {addr : Addr} {n : Int} (hnonneg : 0 ≤ n) :
+    Φ (.val [.ptr (addr.shift n.toNat)]) ⊢
+      WP (Expr.binop .add (.val (.val [.ptr addr])) (.val (.val (.int n)))) @ s; E [{ Φ }] :=
+  twp_val.trans (twp_pure_step hnonneg)
+
+/-- Pointer-integer addition (`WP`): `[.ptr addr] + n` steps to `[.ptr (addr.shift n.toNat)]` when `0 ≤ n`. -/
+theorem wp_ptr_add {addr : Addr} {n : Int} (hnonneg : 0 ≤ n) :
+    ▷ Φ (.val [.ptr (addr.shift n.toNat)]) ⊢
+      WP (Expr.binop .add (.val (.val [.ptr addr])) (.val (.val (.int n)))) @ s; E {{ Φ }} :=
+  (later_mono wp_val).trans (wp_pure_step hnonneg)
+
 /-- Sequential composition on a normal value `.val v` (`TWP`): steps to `e₁`. -/
 theorem twp_seq_val {v : PLVal} {e₁ : Expr} :
     WP e₁ @ s; E [{ Φ }] ⊢
@@ -479,6 +491,121 @@ theorem wp_store_cell {addr : Addr} {old_c c : Cell} :
   rw [← (pointsToSlice_singleton addr (.own 1) old_c).to_eq,
       ← (pointsToSlice_singleton addr (.own 1) c).to_eq]
   exact wp_store (by nofun) rfl
+
+/-- Heap block allocation (`TWP`):
+    allocates a fresh `sz`-cell `.bot`-initialized block `bi` and returns `.val [.ptr ⟨bi, 0⟩]`. -/
+theorem twp_alloc {sz : Nat} :
+    (∀ (bi : BlockId),
+        (bi ↦sz sz) -∗ (⟨bi, 0⟩ ↦slice List.replicate sz .bot) -∗ Φ (.val [.ptr ⟨bi, 0⟩])) -∗
+    WP (Expr.alloc sz) @ s; E [{ Φ }] := by
+  iintro HΦ
+  iapply twp.lift_atomic_base_step_no_fork rfl
+  iintro %σ₁ %ns %obs %nt Hσ
+  rcases halloc : Mem.allocBlock σ₁.heap (List.replicate sz .bot) with ⟨bi, heap'⟩
+  have hstep_alloc := plStateInterp_allocBlock (hlc := hlc) (GF := GF) halloc
+  rw [List.length_replicate] at hstep_alloc
+  imod hstep_alloc $$ Hσ with ⟨Hσ', Hbi_sz, Hbi_sl⟩
+  imodintro
+  isplit
+  · ipureintro
+    exact ⟨.val (.val [.ptr ⟨bi, 0⟩]), { σ₁ with heap := heap' }, [], .allocS halloc⟩
+  iintro %κ %e₂ %σ₂ %efs %hstep !>
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := (HeadStep.allocS halloc).deterministic hstep
+  isplit; · itrivial
+  isplit; · itrivial
+  iframe Hσ'
+  iexists (.val [.ptr ⟨bi, 0⟩])
+  isplit; · ipureintro; rfl
+  iapply HΦ $$ %bi Hbi_sz Hbi_sl
+
+/-- Heap block allocation (`WP`, derived from `twp_alloc` via `twp.wp_step`). -/
+theorem wp_alloc {sz : Nat} :
+    ▷ (∀ (bi : BlockId),
+        (bi ↦sz sz) -∗ (⟨bi, 0⟩ ↦slice List.replicate sz .bot) -∗ Φ (.val [.ptr ⟨bi, 0⟩])) -∗
+    WP (Expr.alloc sz) @ s; E {{ Φ }} := by
+  iintro HΦ
+  iapply (twp.wp_step iprop(∀ (bi : BlockId),
+      (bi ↦sz sz) -∗ (⟨bi, 0⟩ ↦slice List.replicate sz .bot) -∗ Φ (.val [.ptr ⟨bi, 0⟩])) rfl) $$ HΦ
+  iapply twp_alloc
+  iintro %bi Hbi_sz Hbi_sl HΦ !>
+  iapply HΦ $$ %bi Hbi_sz Hbi_sl
+
+/-- Dynamic heap block allocation (`TWP`):
+    given `0 ≤ n`, allocates a fresh `n.toNat`-cell `.bot`-initialized block `bi` and returns `.val [.ptr ⟨bi, 0⟩]`. -/
+theorem twp_allocDyn {n : Int} (hnonneg : 0 ≤ n) :
+    (∀ (bi : BlockId),
+        (bi ↦sz n.toNat) -∗ (⟨bi, 0⟩ ↦slice List.replicate n.toNat .bot) -∗ Φ (.val [.ptr ⟨bi, 0⟩])) -∗
+    WP (Expr.allocDyn (.val (.val (.int n)))) @ s; E [{ Φ }] := by
+  iintro HΦ
+  iapply twp.lift_atomic_base_step_no_fork rfl
+  iintro %σ₁ %ns %obs %nt Hσ
+  rcases halloc : Mem.allocBlock σ₁.heap (List.replicate n.toNat .bot) with ⟨bi, heap'⟩
+  have hstep_alloc := plStateInterp_allocBlock (hlc := hlc) (GF := GF) halloc
+  rw [List.length_replicate] at hstep_alloc
+  imod hstep_alloc $$ Hσ with ⟨Hσ', Hbi_sz, Hbi_sl⟩
+  imodintro
+  isplit
+  · ipureintro
+    exact ⟨.val (.val [.ptr ⟨bi, 0⟩]), { σ₁ with heap := heap' }, [], .allocDynS hnonneg halloc⟩
+  iintro %κ %e₂ %σ₂ %efs %hstep !>
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := (HeadStep.allocDynS hnonneg halloc).deterministic hstep
+  isplit; · itrivial
+  isplit; · itrivial
+  iframe Hσ'
+  iexists (.val [.ptr ⟨bi, 0⟩])
+  isplit; · ipureintro; rfl
+  iapply HΦ $$ %bi Hbi_sz Hbi_sl
+
+/-- Dynamic heap block allocation (`WP`, derived from `twp_allocDyn` via `twp.wp_step`). -/
+theorem wp_allocDyn {n : Int} (hnonneg : 0 ≤ n) :
+    ▷ (∀ (bi : BlockId),
+        (bi ↦sz n.toNat) -∗ (⟨bi, 0⟩ ↦slice List.replicate n.toNat .bot) -∗ Φ (.val [.ptr ⟨bi, 0⟩])) -∗
+    WP (Expr.allocDyn (.val (.val (.int n)))) @ s; E {{ Φ }} := by
+  iintro HΦ
+  iapply (twp.wp_step iprop(∀ (bi : BlockId),
+      (bi ↦sz n.toNat) -∗ (⟨bi, 0⟩ ↦slice List.replicate n.toNat .bot) -∗ Φ (.val [.ptr ⟨bi, 0⟩])) rfl) $$ HΦ
+  iapply (twp_allocDyn hnonneg)
+  iintro %bi Hbi_sz Hbi_sl HΦ !>
+  iapply HΦ $$ %bi Hbi_sz Hbi_sl
+
+/-- Heap block deallocation (`TWP`):
+    given full ownership of `bi ↦sz sz` and `⟨bi, 0⟩ ↦slice vs` (with `vs.length = sz`),
+    `Expr.free (.val (.val [.ptr ⟨bi, 0⟩]))` deallocates block `bi` and returns `.unit`. -/
+theorem twp_free {bi : BlockId} {sz : Nat} {vs : PLVal}
+    (hlen : vs.length = sz) :
+    (bi ↦sz sz) -∗
+    (⟨bi, 0⟩ ↦slice vs) -∗
+    Φ .unit -∗
+    WP (Expr.free (.val (.val [.ptr ⟨bi, 0⟩]))) @ s; E [{ Φ }] := by
+  iintro Hsz Hsl HΦ
+  iapply twp.lift_atomic_base_step_no_fork rfl
+  iintro %σ₁ %ns %obs %nt Hσ
+  imod plStateInterp_deallocBlock hlen $$ Hσ Hsz Hsl with ⟨⟨%hget, %hdealloc⟩, Hσ'⟩
+  imodintro
+  isplit
+  · ipureintro
+    exact ⟨.val .unit, { σ₁ with heap := Mem.erase σ₁.heap bi }, [], .freeS hdealloc⟩
+  iintro %κ %e₂ %σ₂ %efs %hstep !>
+  obtain ⟨rfl, rfl, rfl, rfl⟩ := (HeadStep.freeS hdealloc).deterministic hstep
+  isplit; · itrivial
+  isplit; · itrivial
+  iframe Hσ'
+  iexists .unit
+  isplit; · ipureintro; rfl
+  iexact HΦ
+
+/-- Heap block deallocation (`WP`, derived from `twp_free` via `twp.wp_step`). -/
+theorem wp_free {bi : BlockId} {sz : Nat} {vs : PLVal}
+    (hlen : vs.length = sz) :
+    (bi ↦sz sz) -∗
+    (⟨bi, 0⟩ ↦slice vs) -∗
+    ▷ Φ .unit -∗
+    WP (Expr.free (.val (.val [.ptr ⟨bi, 0⟩]))) @ s; E {{ Φ }} := by
+  iintro Hsz Hsl HΦ
+  iapply (twp.wp_step iprop(Φ .unit) rfl) $$ HΦ
+  iapply (twp_free hlen) $$ Hsz Hsl
+  iintro HΦ !>
+  iexact HΦ
 
 /-- Output statement (`TWP`):
     given a block-size token `addr.blockId ↦sz{dq} bsz` with `addr.offset ≤ bsz`,

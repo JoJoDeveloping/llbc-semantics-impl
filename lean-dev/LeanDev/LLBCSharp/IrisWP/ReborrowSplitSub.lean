@@ -30,13 +30,13 @@ private theorem findSharedLoan?_none_of_not_mem {v : Val} {ℓ : Loan}
   | false => rfl
   | true => exact absurd (Val.mem_allLoansShr_iff.mpr hcs) h
 
-theorem SharedReborrowVal.eval_bound_split {Ω : State} {ρ ρ' : HLLCEnv} {v v_k v_f : Val}
+theorem SharedReborrowVal.eval_bound_split {Ω : State} {ρ ρ' : DataEnv} {v v_k v_f : Val}
     {splits : List (Loan × Loan)} (h : SharedReborrowVal Ω v v_k v_f splits)
     (hnd_v : v.allLoansShr.Nodup) (hnd_sp : (splits.map Prod.snd).Nodup)
     (hdisj_sp : ∀ p ∈ splits, p.2 ∉ v.allLoansShr)
-    {hv : HLLC.Val} (hev : EvalVal Ω ρ v (some hv)) (hb : SrvBound ρ' v_f hv)
+    {hv : DataVal} (hev : EvalValData Ω ρ v (some hv)) (hb : SrvBound ρ' v_f hv)
     {ℓ_a ℓ_r : Loan} (hmem : (ℓ_a, ℓ_r) ∈ splits) {w : Val} (hf : v.findSharedLoan? ℓ_a = some w) :
-    ∃ w_k w_f sp hv_w, SharedReborrowVal Ω w w_k w_f sp ∧ EvalVal Ω ρ w (some hv_w) ∧
+    ∃ w_k w_f sp hv_w, SharedReborrowVal Ω w w_k w_f sp ∧ EvalValData Ω ρ w (some hv_w) ∧
       SrvBound ρ' w_f hv_w ∧
       ((v_k.findSharedLoan? ℓ_a = some w_k ∧ v_f.findSharedLoan? ℓ_r = some w_f) ∨
        (v_f.findSharedLoan? ℓ_a = some w_f ∧ v_k.findSharedLoan? ℓ_r = some w_k)) := by

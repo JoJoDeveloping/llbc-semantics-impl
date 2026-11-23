@@ -120,61 +120,63 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [freezeDecl, dupSharedBorrowDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
+#compile_llbc_prog prog
 
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
-
-/-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
+/-! ### Weakest-Precondition Specifications (`ITree.Iris`) -/
 
 section WPSpecs
 
-open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 theorem wp_freeze {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x : Int) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "freeze" [.int x]) {{ r,
-      ⌜∃ back : HLLC.Val, r = .val (.pair (.int x) back) ∧
-        (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r',
-          ⌜r' = .val (.int x)⌝ }})⌝ }} := by
-  wp_call
+    ⊢@{IProp GF} wpPure ⊤ (freeze x)
+      (fun res => iprop(⌜res.1 = x⌝ ∗ wpPure ⊤ (res.2 ()) (fun x' => iprop(⌜x' = x⌝)))) := by
+  dsimp only [freeze]
   wp_pures
-  refine (pure_intro ⟨_, rfl, ?_⟩).trans fupd_intro
-  wp_pures
+  imodintro
+  isplitr
+  · ipureintro; first | rfl | trivial
+  · wp_pures
 
 theorem wp_dup_shared_borrow {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (b : Bool) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "dup_shared_borrow" [.bool b]) {{ r,
-      ⌜r = .val (.int (if b then 2 else 0))⌝ }} := by
-  wp_call
+    ⊢@{IProp GF} wpPure ⊤ (dup_shared_borrow b)
+      (fun r => iprop(⌜r = if b then 2 else 0⌝)) := by
+  dsimp only [dup_shared_borrow]
   cases b
-  · wp_pures
-    wp_apply (wp_freeze 0)
-    obtain ⟨back, hv, hback⟩ := hv
-    cases hv
+  · wp_step_later
+    wp_bind
+    iapply (wpWith_wand (Φ₁ := fun res => iprop(⌜res.1 = 0⌝ ∗ wpPure ⊤ (res.2 ()) (fun x' => iprop(⌜x' = 0⌝)))))
+    · iintro %res ⟨%h1, Hback⟩
+      wp_bind
+      iapply wpWith_wand $$ [] Hback
+      iintro %x' %hx'
+      subst hx'
+      rw [h1]
+      wp_pures
+    · iapply (wp_freeze 0)
+  · simp only [ite_true]
     wp_pures
-    wp_apply hback
-    wp_pures
-  · wp_pures
 
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_apply (wp_dup_shared_borrow true)
-  wp_pures
-  wp_apply (wp_dup_shared_borrow false)
-  wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (Φ₁ := fun r => iprop(⌜r = if true then 2 else 0⌝)))
+  · iintro %r₁ %hr₁
+    subst hr₁
+    wp_step_later
+    wp_bind
+    iapply (wpWith_wand (Φ₁ := fun r => iprop(⌜r = if false then 2 else 0⌝)))
+    · iintro %r₂ %hr₂
+      simp only [Bool.false_eq_true, ite_false] at hr₂
+      subst hr₂
+      simp only [ite_true]
+      wp_pures
+    · iapply (wp_dup_shared_borrow false)
+  · iapply (wp_dup_shared_borrow true)
 
 /-- End-to-end Iris adequacy for `main` in compiled `PL`. -/
 theorem main_adequate :
@@ -182,10 +184,11 @@ theorem main_adequate :
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_shared_borrow_bug : IO Unit := printExample "shared_borrow_bug" prog prog_hllc
+def example_shared_borrow_bug : IO Unit := printExample "shared_borrow_bug" prog
 
 end LeanDev.LLBC.SharedBorrowBug

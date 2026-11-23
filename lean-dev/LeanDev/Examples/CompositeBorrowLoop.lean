@@ -111,59 +111,56 @@ set_option maxHeartbeats 2000000
 
 def prog : Prog := [swapInLoopDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
-
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
+#compile_llbc_prog prog
 
 section WPSpecs
-open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
-set_option maxHeartbeats 0 in
 theorem wp_swap_in_loop {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x y : Int) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "swap_in_loop" [.int x, .int y]) {{ r,
-      ⌜∃ back : HLLC.Val, r = .val (.pair .unit back) ∧
-        (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r',
-          ⌜r' = .val (.pair (.int 10) (.int 20))⌝ }})⌝ }} := by
-  wp_call; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
-  refine (pure_intro ⟨_, rfl, ?_⟩).trans fupd_intro
+    ⊢@{IProp GF} wpPure ⊤ (swap_in_loop (x, y))
+      (fun res => iprop(⌜res.1 = ()⌝ ∗
+        wpPure ⊤ (res.2 ()) (fun r' => iprop(⌜r' = (10, 20)⌝)))) := by
+  dsimp only [swap_in_loop]
+  wp_bind
+  erw [LeanDev.ITree.loop_unfold]; simp only [↓reduceIte, Int.reduceEq, bind_ret]
+  wp_step_later
+  erw [LeanDev.ITree.loop_unfold]; simp only [Int.reduceAdd, Int.reduceEq, ↓reduceIte, bind_ret]
+  wp_step_later
+  erw [LeanDev.ITree.loop_unfold]; simp only [↓reduceIte, bind_ret]
   wp_pures
+  imodintro
+  isplitr
+  · ipureintro; trivial
+  · wp_pures
 
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_apply (wp_swap_in_loop 1 2)
-  obtain ⟨back, hv, hback⟩ := hv
-  cases hv
-  wp_pures
-  wp_apply hback
-  wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (Φ₁ := fun res => iprop(⌜res.1 = ()⌝ ∗
+    wpPure ⊤ (res.2 ()) (fun r' => iprop(⌜r' = (10, 20)⌝)))))
+  · iintro %res ⟨%h1, Hback⟩
+    wp_bind
+    iapply wpWith_wand $$ [] Hback
+    iintro %r' %hr'
+    subst hr'
+    simp only [↓reduceIte]
+    wp_pures
+  · iapply (wp_swap_in_loop 1 2)
 
 theorem main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_composite_borrow_loop : IO Unit := printExample "composite_borrow_loop" prog prog_hllc
+def example_composite_borrow_loop : IO Unit := printExample "composite_borrow_loop" prog
 
 end LeanDev.LLBC.CompositeBorrowLoop

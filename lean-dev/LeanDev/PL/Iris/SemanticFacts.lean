@@ -70,12 +70,34 @@ theorem deterministic {e e₁ e₂ : Expr} {σ σ₁ σ₂ : RtState}
     cases h₂ with
     | binopS => exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .binopS
+  | ptrAddS hnonneg₁ =>
+    cases h₂ with
+    | ptrAddS _ => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.ptrAddS hnonneg₁)
   | storeS hwrite₁ =>
     cases h₂ with
     | storeS hwrite₂ =>
       cases Option.some.inj (hwrite₁.symm.trans hwrite₂)
       exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.storeS hwrite₁)
+  | allocS halloc₁ =>
+    cases h₂ with
+    | allocS halloc₂ =>
+      cases halloc₁.symm.trans halloc₂
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.allocS halloc₁)
+  | allocDynS hnonneg₁ halloc₁ =>
+    cases h₂ with
+    | allocDynS _ halloc₂ =>
+      cases halloc₁.symm.trans halloc₂
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.allocDynS hnonneg₁ halloc₁)
+  | freeS hdealloc₁ =>
+    cases h₂ with
+    | freeS hdealloc₂ =>
+      cases Option.some.inj (hdealloc₁.symm.trans hdealloc₂)
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.freeS hdealloc₁)
   | outputS hread₁ =>
     cases h₂ with
     | outputS _ => exact ⟨rfl, rfl, rfl, rfl⟩
@@ -182,6 +204,12 @@ instance pureExec_binop (op : BinOp) (n₀ n₁ : Int) :
       (Expr.val (.val (evalBinOp op n₀ n₁))) :=
   pureExec_of_pureBaseStep fun _ _ => .binopS
 
+instance pureExec_ptr_add (addr : Addr) (n : Int) :
+    Language.PureExec (State := RtState) (Obs := Unit) (0 ≤ n) 1
+      (Expr.binop .add (.val (.val [.ptr addr])) (.val (.val (.int n))))
+      (Expr.val (.val [.ptr (addr.shift n.toNat)])) :=
+  pureExec_of_pureBaseStep fun hnonneg _ => .ptrAddS hnonneg
+
 instance pureExec_seq (v : PLVal) (e₁ : Expr) :
     Language.PureExec (State := RtState) (Obs := Unit) True 1
       (Expr.seq (.val (.val v)) e₁) e₁ :=
@@ -273,6 +301,56 @@ instance atomic_store (v₁ v₂ : RtVal) (a : Language.Atomicity) :
     cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
     · rcases heq with ⟨_, rfl⟩; rfl
     · rcases heq with ⟨rfl, _⟩; rfl
+
+instance atomic_alloc (sz : Nat) (a : Language.Atomicity) :
+    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.alloc sz) := by
+  apply EctxLanguage.Atomic.ofBaseAtomic
+  · intro σ obs e' σ' efs hstep
+    have hval : ∃ w : RtVal, e' = .val w := by
+      cases hstep with
+      | allocS _ => exact ⟨_, rfl⟩
+      | bubbleEff _ _ => exact ⟨_, rfl⟩
+    rcases hval with ⟨w, rfl⟩
+    cases a
+    · intro obs e'' σ'' efs'' hp; have := Language.val_stuck hp; simp at this
+    · rfl
+  · apply EctxItemLanguage.subredexes_are_values
+    intro Ki e' heq
+    cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
+
+instance atomic_allocDyn (v : RtVal) (a : Language.Atomicity) :
+    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.allocDyn (.val v)) := by
+  apply EctxLanguage.Atomic.ofBaseAtomic
+  · intro σ obs e' σ' efs hstep
+    have hval : ∃ w : RtVal, e' = .val w := by
+      cases hstep with
+      | allocDynS _ _ => exact ⟨_, rfl⟩
+      | bubbleEff _ _ => exact ⟨_, rfl⟩
+    rcases hval with ⟨w, rfl⟩
+    cases a
+    · intro obs e'' σ'' efs'' hp; have := Language.val_stuck hp; simp at this
+    · rfl
+  · apply EctxItemLanguage.subredexes_are_values
+    intro Ki e' heq
+    cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
+    subst heq; rfl
+
+instance atomic_free (v : RtVal) (a : Language.Atomicity) :
+    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.free (.val v)) := by
+  apply EctxLanguage.Atomic.ofBaseAtomic
+  · intro σ obs e' σ' efs hstep
+    have hval : ∃ w : RtVal, e' = .val w := by
+      cases hstep with
+      | freeS _ => exact ⟨_, rfl⟩
+      | bubbleEff _ _ => exact ⟨_, rfl⟩
+    rcases hval with ⟨w, rfl⟩
+    cases a
+    · intro obs e'' σ'' efs'' hp; have := Language.val_stuck hp; simp at this
+    · rfl
+  · apply EctxItemLanguage.subredexes_are_values
+    intro Ki e' heq
+    cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
+    subst heq; rfl
 
 instance atomic_output (v : RtVal) (a : Language.Atomicity) :
     Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.output (.val v)) := by

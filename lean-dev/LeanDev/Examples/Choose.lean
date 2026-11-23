@@ -82,28 +82,13 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [chooseDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
+#compile_llbc_prog prog
 
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
-
-/-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
+/-! ### Weakest-Precondition Specifications of the `ITree` Model (`ITree.Iris`) -/
 
 section WPSpecs
 
-open LeanDev.HLLC.Iris
+open LeanDev.ITree.Iris
 open _root_.Iris _root_.Iris.BI
 
 /-- **Spec of `choose`**: `choose b x y` returns `(if b then x else y, back)`, where the backward
@@ -111,28 +96,41 @@ open _root_.Iris _root_.Iris.BI
     borrowed values `(if b then z else x, if b then y else z)`. -/
 theorem wp_choose {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     (b : Bool) (x y : Int) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "choose" [.bool b, .int x, .int y]) {{ r,
-      ⌜∃ back : HLLC.Val, r = .val (.pair (.int (if b then x else y)) back) ∧
-        ∀ z : Int, (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) (.int z)) {{ r',
-          ⌜r' = .val (.pair (.int (if b then z else x)) (.int (if b then y else z)))⌝ }})⌝ }} := by
-  wp_call
+    ⊢@{IProp GF} wpPure ⊤ (choose (b, x, y)) (fun r => iprop(⌜r.1 = if b then x else y⌝ ∗
+      ∀ z : Int, wpPure ⊤ (r.2 z) (fun r' =>
+        iprop(⌜r' = (if b then z else x, if b then y else z)⌝)))) := by
+  dsimp only [choose]
   cases b
-  · wp_pures
-    refine (pure_intro ⟨_, rfl, fun z => ?_⟩).trans fupd_intro
-    wp_pures
-  · wp_pures
-    refine (pure_intro ⟨_, rfl, fun z => ?_⟩).trans fupd_intro
-    wp_pures
+  · simp only [Bool.false_eq_true, ↓reduceIte]
+    erw [wpPure_ret]
+    imodintro
+    isplitl []
+    · ipureintro; rfl
+    · iintro %z; erw [wpPure_ret]; wp_pures
+  · simp only [↓reduceIte]
+    erw [wpPure_ret]
+    imodintro
+    isplitl []
+    · ipureintro; rfl
+    · iintro %z; erw [wpPure_ret]; wp_pures
 
 /-- **Spec of `main`**: `main ()` returns `()` (all three `assert!`s pass). -/
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_apply (wp_choose true 0 0)
-  obtain ⟨back, hv, hback⟩ := hv
-  cases hv
-  wp_pures
-  wp_apply (hback 1)
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_step_later
+  wp_bind
+  ihave Hch := wp_choose (GF := GF) true 0 0
+  iapply LeanDev.ITree.Iris.wp_wand $$ [] Hch
+  iintro %r ⟨%hr1, Hback⟩
+  simp only [↓reduceIte] at hr1
+  rw [hr1]
+  simp only [Int.zero_add, ↓reduceIte]
+  wp_bind
+  iapply LeanDev.ITree.Iris.wp_wand $$ [] (Hback $$ %1)
+  iintro %r' %hr'
+  subst hr'
+  simp only [↓reduceIte]
   wp_pures
 
 /-- End-to-end Iris adequacy for `main` in compiled `PL`. -/
@@ -141,11 +139,12 @@ theorem main_adequate :
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun {_} => wp_main)
 
 end WPSpecs
 
-def example_choose : IO Unit := printExample "choose" prog prog_hllc
+def example_choose : IO Unit := printExample "choose" prog
 
 
 end LeanDev.LLBC.Choose

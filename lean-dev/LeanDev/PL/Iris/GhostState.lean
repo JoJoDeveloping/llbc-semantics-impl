@@ -543,6 +543,11 @@ theorem blockSize_ne {bi₁ bi₂ : BlockId} {dq : DFrac} {sz₁ sz₂ : Nat} :
   unfold blockSize
   iapply ghost_map_elem_ne
 
+theorem blockSize_persist {bi : BlockId} {q : Qp} {sz : Nat} :
+    (bi ↦sz{.own q} sz) ⊢@{IProp GF} |==> (bi ↦sz{.discard} sz) := by
+  unfold blockSize
+  iapply ghost_map_elem_persist
+
 instance instTimelessPointsToCell (addr : Addr) (dq : DFrac) (c : Cell) :
     BI.Timeless (PROP := IProp GF) (addr ↦cell{dq} c) := by
   unfold pointsToCell; infer_instance
@@ -569,6 +574,11 @@ theorem pointsToCell_agree {addr : Addr} {dq₁ dq₂ : DFrac} {c₁ c₂ : Cell
     (addr ↦cell{dq₁} c₁) ∗ (addr ↦cell{dq₂} c₂) ⊢@{IProp GF} ⌜c₁ = c₂⌝ := by
   unfold pointsToCell
   iapply ghost_map_elem_agree
+
+theorem pointsToCell_persist {addr : Addr} {q : Qp} {c : Cell} :
+    (addr ↦cell{.own q} c) ⊢@{IProp GF} |==> (addr ↦cell{.discard} c) := by
+  unfold pointsToCell
+  iapply ghost_map_elem_persist
 
 @[simp]
 theorem pointsToSlice_nil (addr : Addr) (dq : DFrac) :
@@ -612,6 +622,25 @@ instance instPersistentPointsToSliceDiscard (addr : Addr) :
     simp only [pointsToSlice_cons]
     haveI := instPersistentPointsToSliceDiscard (addr.shift 1) vs
     infer_instance
+
+theorem pointsToSlice_persist {addr : Addr} {q : Qp} {vs : PLVal} :
+    (addr ↦slice{.own q} vs) ⊢@{IProp GF} |==> (addr ↦slice{.discard} vs) := by
+  induction vs generalizing addr with
+  | nil =>
+    simp only [pointsToSlice_nil]
+    iintro _
+    imodintro
+    ipureintro
+    trivial
+  | cons c vs ih =>
+    simp only [pointsToSlice_cons]
+    iintro ⟨Hc, Hvs⟩
+    imod pointsToCell_persist $$ Hc with Hc'
+    imod ih (addr := addr.shift 1) $$ Hvs with Hvs'
+    imodintro
+    isplitl [Hc']
+    · iexact Hc'
+    · iexact Hvs'
 
 /-! ## Section 5: `PLStateInterp` Lookup and Update Lemmas -/
 

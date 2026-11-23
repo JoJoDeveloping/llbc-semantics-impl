@@ -9,7 +9,7 @@ Corresponds to §5.1 p.23 in `2404.02680.pdf` (Sound Borrow-Checking 2024).
 
 The branching logic is factored into `branch_join` with the condition `b` as a parameter, so that
 `b` is symbolic: both branches of `if b` are borrow-checked and their `.unit` outcomes are joined
-(`SymEvalStmtHLLC.join`) into a single state where `p ↦ borrow^m ℓ₂ σ` and the region abstraction
+(`SymEvalStmtITree.join`) into a single state where `p ↦ borrow^m ℓ₂ σ` and the region abstraction
 `{ borrow^m ℓ_y _, borrow^m ℓ_x _, loan^m ℓ₂ }` ties `p` back to `x` and `y`.
 
 ```rust
@@ -89,47 +89,39 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [branchJoinDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
+set_option maxHeartbeats 800000 in
+#compile_llbc_prog prog
 
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
-
-/-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
+/-! ### Weakest-Precondition Specifications of the ITree Model (`ITree.Iris`) -/
 
 section WPSpecs
 
-open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 /-- **Spec of `branch_join`**: `branch_join b` writes `2` through the joined borrow `p`, so it
     returns `2` if `b` (where `p` borrows `x`) and `0` otherwise (the assertion never fails). -/
 theorem wp_branch_join {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (b : Bool) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "branch_join" [.bool b])
-      {{ r, ⌜r = .int (if b then 2 else 0)⌝ }} := by
-  wp_call
-  cases b
-  · wp_pures
-  · wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (branch_join b)
+      (fun r => iprop(⌜r = if b then 2 else 0⌝)) := by
+  dsimp only [branch_join]
+  cases b <;> simp only [Bool.false_eq_true, ↓reduceIte, Int.reduceLE] <;> erw [wpPure_ret] <;> wp_pures
 
 /-- **Spec of `main`**: `main ()` returns `()` (the `assert!(res == 2)` passes), proved
     compositionally from `wp_branch_join`. -/
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_apply (wp_branch_join true)
-  wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (Φ₁ := fun r => iprop(⌜r = if true then 2 else 0⌝)))
+  · iintro %r %hr
+    subst hr
+    simp only [↓reduceIte]
+    erw [wpPure_ret]
+    wp_pures
+  · iapply (wp_branch_join true)
 
 /-- End-to-end Iris adequacy for `main` in compiled `PL`. -/
 theorem main_adequate :
@@ -137,10 +129,11 @@ theorem main_adequate :
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_branch_join : IO Unit := printExample "branch_join" prog prog_hllc
+def example_branch_join : IO Unit := printExample "branch_join" prog
 
 end LeanDev.LLBC.BranchJoin

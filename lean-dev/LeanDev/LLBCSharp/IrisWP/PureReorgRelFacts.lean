@@ -1,15 +1,15 @@
 import LeanDev.LLBCSharp.IrisWP.PureCallSpecFacts
 
 /-!
-# Pure `Hole` / `ValHole` / `ReorgHLLCM` / `StateRelHLLC` / `SymEvalStmtHLLC` Facts (`PureReorgRelFacts`)
+# Pure `Hole` / `ValHole` / `ReorgITreeM` / `StateRelITree` / `SymEvalStmtITree` Facts (`PureReorgRelFacts`)
 
 `StepEval`-free, `StateWF`-free, `OwnVal`-free pure structural lemmas for:
 1. `Hole` ↔ `(HoleRoot, Hole.ValHole)` translation, `State.lookup`/`update` decomposition,
    `ResolvePlace`/`ReadPlace` hole invariants, and `Hole.Disjoint` criteria.
 2. `SharedReborrowVal` and `RewriteBorrowShr` / `RewriteBorrowShrRes` / `RewriteBorrowShrList`
    pure value, loan, and abstraction preservation lemmas.
-3. `ReleaseAbsValsHLLC`, `ToAbs`, `MergeAbs`, and `StateRelHLLC` / `ReorgHLLCM` pure invariants.
-4. `SymEvalStmtHLLC`, `SymEvalContHLLC`, and `SymEvalLoopContHLLC` branch indexing and outcomes.
+3. `ReleaseAbsValsI`, `ToAbs`, `MergeAbs`, and `StateRelITree` / `ReorgITreeM` pure invariants.
+4. `SymEvalStmtITree`, `SymEvalContITree`, and `SymEvalLoopContITree` branch indexing and outcomes.
 -/
 
 namespace LeanDev.LLBCSharp.IrisWP
@@ -142,21 +142,11 @@ theorem ResolvePlace.lookup_isSome {Ω : State} {k : Cap} {p : Place} {h : Hole}
 
 /-! ## 2. `SharedReborrowVal` & `RewriteBorrowShr*` Pure Lemmas -/
 
-/-! ## 3. `ReleaseAbsValsHLLC`, `ToAbs`, `MergeAbs`, and `StateRelHLLC` / `ReorgHLLCM` Pure Facts -/
+/-! ## 3. `ReleaseAbsValsI`, `ToAbs`, `MergeAbs`, and `StateRelITree` / `ReorgITreeM` Pure Facts -/
 
-theorem ReleaseAbsValsHLLC.abs_eq {Ω Ω' : State} {vs : List Val}
+theorem ReleaseAbsValsI.var_eq {Ω Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs shrPairs) :
-    Ω'.abs = Ω.abs := by
-  induction hrel with
-  | nil => rfl
-  | plain _ _ ih => exact ih
-  | sharedBorrow _ _ ih => exact ih.trans (State.set_abs _ _ _)
-  | mutBorrow _ _ _ _ _ _ ih => exact ih.trans (State.set_abs _ _ _)
-
-theorem ReleaseAbsValsHLLC.var_eq {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs shrPairs) (x : Var) :
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) (x : Var) :
     Ω' (.var x) = Ω (.var x) := by
   induction hrel with
   | nil => rfl
@@ -164,9 +154,9 @@ theorem ReleaseAbsValsHLLC.var_eq {Ω Ω' : State} {vs : List Val}
   | sharedBorrow _ _ ih => exact ih.trans (State.set_ne _ _ (by intro h; cases h))
   | mutBorrow _ _ _ _ _ _ ih => exact ih.trans (State.set_ne _ _ (by intro h; cases h))
 
-theorem ReleaseAbsValsHLLC.unnamed_preserved {Ω Ω' : State} {vs : List Val}
+theorem ReleaseAbsValsI.unnamed_preserved {Ω Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs shrPairs) {u : Unnamed} {w : Val}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {u : Unnamed} {w : Val}
     (hlook : Ω (.unnamed u) = some w) :
     Ω' (.unnamed u) = some w := by
   induction hrel with
@@ -179,9 +169,9 @@ theorem ReleaseAbsValsHLLC.unnamed_preserved {Ω Ω' : State} {vs : List Val}
     have hne : u₀ ≠ u := fun h => by subst h; rw [hfresh] at hlook; cases hlook
     exact ih (by simpa [State.set_apply, hne.symm] using hlook)
 
-theorem ReleaseAbsValsHLLC.props {Ω Ω' : State} {vs : List Val}
+theorem ReleaseAbsValsI.props {Ω Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs shrPairs) :
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) :
     (pairs.map Prod.fst ++ shrPairs.map Prod.fst).Nodup ∧
     (pairs.map (fun p => p.2.1)).Nodup ∧
     (∀ p ∈ pairs, Ω (.unnamed p.1) = none ∧ Ω.FreshSym p.2.1 ∧
@@ -195,7 +185,7 @@ theorem ReleaseAbsValsHLLC.props {Ω Ω' : State} {vs : List Val}
     rcases ih with ⟨hnd_u, hnd_s, hp, hq⟩
     have hlook₁ : (Ω₀.set (.unnamed u₀) (.borrowShr ℓ τ)) (.unnamed u₀) = some (.borrowShr ℓ τ) := by
       simp [State.set_apply]
-    have hlook' := ReleaseAbsValsHLLC.unnamed_preserved hrest hlook₁
+    have hlook' := ReleaseAbsValsI.unnamed_preserved hrest hlook₁
     refine ⟨?_, hnd_s, fun p hpm => ?_, fun q hqm => ?_⟩
     · simp only [List.map_cons, List.nodup_append] at hnd_u ⊢
       rcases hnd_u with ⟨hnd_p, hnd_s', hdisj⟩
@@ -231,7 +221,7 @@ theorem ReleaseAbsValsHLLC.props {Ω Ω' : State} {vs : List Val}
     rcases ih with ⟨hnd_u, hnd_s, hp, hq⟩
     have hlook₁ : (Ω₀.set (.unnamed u₀) (.borrowMut ℓ (.sym σ₀ τ₀))) (.unnamed u₀) =
         some (.borrowMut ℓ (.sym σ₀ τ₀)) := by simp [State.set_apply]
-    have hlook' := ReleaseAbsValsHLLC.unnamed_preserved hrest hlook₁
+    have hlook' := ReleaseAbsValsI.unnamed_preserved hrest hlook₁
     refine ⟨?_, ?_, fun p hpm => ?_, fun q hqm => ?_⟩
     · simp only [List.map_cons, List.nodup_append] at hnd_u ⊢
       rcases hnd_u with ⟨hnd_p, hnd_q, hdisj⟩
@@ -270,9 +260,9 @@ theorem ReleaseAbsValsHLLC.props {Ω Ω' : State} {vs : List Val}
       · subst heq; rw [hlook₁] at hnone; cases hnone
       · simpa [State.set_apply, heq] using hnone
 
-private theorem ReleaseAbsValsHLLC.state_any_imp {Ω Ω' : State} {vs : List Val}
+private theorem ReleaseAbsValsI.state_any_imp {Ω Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs shrPairs) {P : Val → Bool}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {P : Val → Bool}
     (hShr : ∀ ℓ τ, P (.borrowShr ℓ τ) = false)
     (hMut : ∀ ℓ σ τ, P (.borrowMut ℓ (.sym σ τ)) = false)
     (h : (∃ id v, Ω' id = some v ∧ P v = true) ∨ (∃ A ∈ Ω'.abs, A.vals.any P = true)) :
@@ -295,18 +285,18 @@ private theorem ReleaseAbsValsHLLC.state_any_imp {Ω Ω' : State} {vs : List Val
       · exact Or.inl ⟨id, v, by simpa [State.set_apply, heq] using hid, hvs⟩
     · exact Or.inr ⟨A, by simpa [State.set_abs] using hA, hAs⟩
 
-theorem ReleaseAbsValsHLLC.containsLoanMut_imp {Ω Ω' : State} {vs : List Val}
+theorem ReleaseAbsValsI.containsLoanMut_imp {Ω Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs shrPairs) {ℓ : Loan}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {ℓ : Loan}
     (h : Ω'.containsLoanMut ℓ) : Ω.containsLoanMut ℓ :=
-  ReleaseAbsValsHLLC.state_any_imp hrel (fun _ _ => rfl) (fun _ _ _ => rfl) (by
+  ReleaseAbsValsI.state_any_imp hrel (fun _ _ => rfl) (fun _ _ _ => rfl) (by
     simpa [State.containsLoanMut, RegionAbs.containsLoanMut] using h)
 
-theorem ReleaseAbsValsHLLC.containsLoanShr_imp {Ω Ω' : State} {vs : List Val}
+theorem ReleaseAbsValsI.containsLoanShr_imp {Ω Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω vs Ω' pairs shrPairs) {ℓ : Loan}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {ℓ : Loan}
     (h : Ω'.containsLoanShr ℓ) : Ω.containsLoanShr ℓ :=
-  ReleaseAbsValsHLLC.state_any_imp hrel (fun _ _ => rfl) (fun _ _ _ => rfl) (by
+  ReleaseAbsValsI.state_any_imp hrel (fun _ _ => rfl) (fun _ _ _ => rfl) (by
     simpa [State.containsLoanShr, RegionAbs.containsLoanShr] using h)
 
 private theorem ToAbs.any_imp {v : Val} {As : List RegionAbs} (h : ToAbs v As) (P : Val → Bool)
@@ -384,6 +374,6 @@ theorem State.absIds_nodup_removeAbs {Ω : State} (hnd : (Ω.abs.map RegionAbs.a
     ((Ω.removeAbs id).abs.map RegionAbs.absId).Nodup :=
   (List.filter_sublist.map RegionAbs.absId).nodup hnd
 
-/-! ## 4. `SymEvalContHLLC`, `SymEvalLoopContHLLC`, and `SymEvalStmtHLLC` Pure Branch Bridges -/
+/-! ## 4. `SymEvalContITree`, `SymEvalLoopContITree`, and `SymEvalStmtITree` Pure Branch Bridges -/
 
 end LeanDev.LLBCSharp.IrisWP

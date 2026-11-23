@@ -1,17 +1,18 @@
 /-
-  End-to-End Iris Adequacy of `LLBC#` Borrow-Checking & `HLLC` Verification with Respect to `PL.Iris`.
+  End-to-End Iris Adequacy of `LLBC#` Borrow-Checking & `ITree` Verification with Respect to `PL.Iris`.
 
-  Connects `LLBCSharp.BorrowChecksHLLC` and `HLLC.Iris.wp` directly to upstream
+  Connects `LLBCSharp.BorrowChecksSem` and `ITree.Iris.wp` / `wpPure` directly to upstream
   `_root_.Iris.ProgramLogic.adequate .NotStuck` on the compiled `PL` program (`PL.compileProg prog`),
   without intermediate program-level wrappers.
 -/
 import LeanDev.LLBCSharp.IrisWP.FnSound
-import LeanDev.LLBCSharp.Basic.Semantics
-import LeanDev.HLLC.Simplifier.Semantics
-import LeanDev.HLLC.Iris.Tactics
 import LeanDev.PL.Compilation
 
 namespace LeanDev
+
+section
+
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 /-! ## 1. Pure List & Lookup Glue Helpers -/
 
@@ -33,70 +34,22 @@ theorem findFun?_of_mem_of_nodup {prog : LLBC.Prog} {fd : LLBC.FunDecl}
       simp only [hne]
       exact ih hnodup.2 htl
 
-private theorem forall₂_of_all_mem_names_eq {α β γ : Type} {R : α → β → Prop} {f : α → γ} {g : β → γ}
-    (hname_of_R : ∀ {a b}, R a b → g b = f a)
-    {xs : List α} {ys : List β}
-    (hall : ∀ a ∈ xs, ∃ b ∈ ys, R a b)
-    (hnodup : (xs.map f).Nodup)
-    (hnames : ys.map g = xs.map f) :
-    List.Forall₂ R xs ys := by
-  induction xs generalizing ys with
-  | nil =>
-    cases ys with
-    | nil => exact .nil
-    | cons _ _ => simp at hnames
-  | cons a xs ih =>
-    cases ys with
-    | nil => simp at hnames
-    | cons b ys =>
-      simp only [List.map_cons, List.cons.injEq] at hnames
-      simp only [List.map_cons, List.nodup_cons] at hnodup
-      obtain ⟨b', hb'_mem, hR⟩ := hall a List.mem_cons_self
-      have hgb' : g b' = f a := hname_of_R hR
-      rcases List.mem_cons.mp hb'_mem with rfl | hb'_tl
-      · refine .cons hR (ih (fun a' ha' => ?_) hnodup.2 hnames.2)
-        obtain ⟨b₂, hb₂_mem, hR₂⟩ := hall a' (List.mem_cons_of_mem _ ha')
-        rcases List.mem_cons.mp hb₂_mem with rfl | hb₂_tl
-        · exfalso
-          have hfa' : f a' ∈ xs.map f := List.mem_map_of_mem ha'
-          rw [← hname_of_R hR₂, hnames.1] at hfa'
-          exact hnodup.1 hfa'
-        · exact ⟨b₂, hb₂_tl, hR₂⟩
-      · exfalso
-        have hgb'_tl : g b' ∈ ys.map g := List.mem_map_of_mem hb'_tl
-        rw [hgb', hnames.2] at hgb'_tl
-        exact hnodup.1 hgb'_tl
-
-private theorem toSymbolicProg_map_name (prog : LLBC.Prog) :
-    (LLBCSharp.toSymbolicProg prog).map LLBCSharp.FunDecl.name = prog.map LLBC.FunDecl.name := by
-  induction prog with
-  | nil => rfl
-  | cons hd tl _ => simp [LLBCSharp.toSymbolicProg, LLBCSharp.toSymbolicFunDecl]
-
-theorem forall₂_borrowChecksHLLC {prog : LLBC.Prog} {prog_hllc_raw : HLLC.Prog}
-    (hbc : ∀ fd ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw fd fd_hllc)
-    (hnodup : (prog.map LLBC.FunDecl.name).Nodup)
-    (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name) :
-    List.Forall₂ (LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw)
-      (LLBCSharp.toSymbolicProg prog) prog_hllc_raw :=
-  forall₂_of_all_mem_names_eq
-    (fun hR => by obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, hname, _⟩ := hR; exact hname)
-    hbc (by rwa [toSymbolicProg_map_name]) (by rwa [toSymbolicProg_map_name])
-
 /-! ## 2. Direct Iris Adequacy for Closed `PL` Entry Points -/
 
 /-- Initial `PL.Iris` runtime state for a compiled `LLBC` program (empty heap). -/
 abbrev initPLRtState (prog : LLBC.Prog) : PL.Iris.RtState :=
   { fns := PL.Iris.Prog.toFnEnv (PL.compileProg prog), heap := (∅ : PL.Mem) }
 
-/-- Plain return-value postcondition on `PL.Iris.RtVal` induced by an `HLLC` postcondition `φ`. -/
-abbrev PLCallPostPlain (fd : LLBC.FunDecl) (φ : HLLC.Iris.RtVal → Prop) : PL.Iris.RtVal → Prop := fun w =>
-  ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : HLLC.Val),
+/-- Plain return-value postcondition on `PL.Iris.RtVal` induced by a native Lean postcondition `φ`. -/
+abbrev PLCallPostPlain (fd : LLBC.FunDecl)
+    (φ : LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy) → Prop) :
+    PL.Iris.RtVal → Prop := fun w =>
+  ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : LLBCSharp.DataVal)
+      (x : LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy)),
     w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
     LLBCSharp.IrisWP.OwnPlainValTy (LLBCSharp.toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
     LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret ∧
-    φ (.val hv_ret)
+    hv_ret = LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x ∧ φ x
 
 theorem adequate_mono {s : _root_.Iris.Stuckness}
     {e₁ : PL.Iris.Expr} {σ₁ : PL.Iris.RtState} {φ ψ : PL.Iris.RtVal → PL.Iris.RtState → Prop}
@@ -107,7 +60,7 @@ theorem adequate_mono {s : _root_.Iris.Stuckness}
   adequate_not_stuck := had.adequate_not_stuck
 
 theorem plCallPostPlain_eq_lit {τ : LLBC.Ty} {l : LLBC.Lit} {w : PL.Iris.RtVal}
-    {vs_ret : PL.PLVal} {v_ret_llbc : LLBC.Val} {hv_ret : HLLC.Val}
+    {vs_ret : PL.PLVal} {v_ret_llbc : LLBC.Val} {hv_ret : LLBCSharp.DataVal}
     (hw : w = .val vs_ret)
     (hp : LLBCSharp.IrisWP.OwnPlainValTy (LLBCSharp.toSymbolicTy τ) v_ret_llbc hv_ret)
     (hvc : LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret)
@@ -121,102 +74,161 @@ theorem plCallPostPlain_eq_lit {τ : LLBC.Ty} {l : LLBC.Lit} {w : PL.Iris.RtVal}
     rfl
 
 /-- Direct end-to-end Iris `.NotStuck` adequacy for any 0-parameter plain-returning function `fd`
-    in a borrow-checked `LLBC` program `prog`. -/
-theorem pl_adequate_of_hllc_wp
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
-    {fd : LLBC.FunDecl} {φ : HLLC.Iris.RtVal → Prop}
-    (hbc : ∀ fd' ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw fd' fd_hllc)
+    in a borrow-checked `LLBC` program `prog` under custom effects `Eff` and `MSpecs`. -/
+theorem pl_adequate_of_itree_wpWith
+    {Eff : LeanDev.ITree.Effect}
+    (MSpecs : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      LeanDev.ITree.Iris.MagicSpecs LLBC.Iris.LLBCS Eff)
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv Eff}
+    {fd : LLBC.FunDecl}
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff)
+      (LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy))}
+    {φ : LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy) → Prop}
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
     (hmem : fd ∈ prog)
-    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x =>
+        .ret (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, [])))
+    (hwp : ∀ [inst : _root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
-        HLLC.Iris.wp ⊤ prog_hllc (.call fd.name []) (fun r => iprop(⌜φ r⌝)))
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw := by
-      first | exact Or.inl rfl | exact Or.inr rfl)
+        LeanDev.ITree.Iris.wp (@MSpecs inst) ⊤ t_main (fun x => iprop(⌜φ x⌝)))
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
-    (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name := by
-      first | rfl | decide)
-    (hnot_panic : ¬ φ .panic := by nofun)
     (hparams : fd.params = [] := by rfl)
     (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call fd.name [])
       (initPLRtState prog)
       (fun v _ => PLCallPostPlain fd φ v) :=
-  LLBCSharp.IrisWP.pl_safe_of_borrowChecksHLLC_wp_plain
-    (forall₂_borrowChecksHLLC hbc hnodup hnames)
-    hprog (findFun?_of_mem_of_nodup hnodup hmem) hparams hnb φ hnot_panic hwp
+  LLBCSharp.IrisWP.pl_safe_of_borrowChecksSem_wp_plain MSpecs
+    hbc (findFun?_of_mem_of_nodup hnodup hmem) hparams hnb hsem φ hwp
 
-/-- Direct concrete-literal Iris `.NotStuck` adequacy: concludes `v = .val [.lit (PL.compileLit l)]`
-    with zero `LLBCSharp` or `HLLC` definitions in the theorem statement. -/
-theorem pl_adequate_lit_of_hllc_wp
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
-    {fd : LLBC.FunDecl} (l : LLBC.Lit)
-    (hbc : ∀ fd' ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw fd' fd_hllc)
+/-- Direct end-to-end Iris `.NotStuck` adequacy for any 0-parameter plain-returning function `fd`
+    in a borrow-checked `LLBC` program `prog` verified via `ITree.Iris.wpPure`. -/
+theorem pl_adequate_of_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
+    {fd : LLBC.FunDecl}
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE)
+      (LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy))}
+    {φ : LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy) → Prop}
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
     (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x =>
+        .ret (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
-        HLLC.Iris.wp ⊤ prog_hllc (.call fd.name []) (fun r => iprop(⌜r = .val (.lit l)⌝)))
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw := by
-      first | exact Or.inl rfl | exact Or.inr rfl)
+        LeanDev.ITree.Iris.wpPure ⊤ t_main (fun x => iprop(⌜φ x⌝)))
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
-    (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name := by
-      first | rfl | decide)
+    (hparams : fd.params = [] := by rfl)
+    (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call fd.name [])
+      (initPLRtState prog)
+      (fun v _ => PLCallPostPlain fd φ v) :=
+  LLBCSharp.IrisWP.pl_safe_of_borrowChecksSem_wpPure_plain
+    hbc (findFun?_of_mem_of_nodup hnodup hmem) hparams hnb hsem φ hwp
+
+/-- Direct concrete-literal Iris `.NotStuck` adequacy via `ITree.Iris.wpPure`: concludes
+    `v = .val [.lit (PL.compileLit l)]` with zero `LLBCSharp` definitions in the postcondition. -/
+theorem pl_adequate_lit_of_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
+    {fd : LLBC.FunDecl} (l : LLBC.Lit)
+    {t_main : LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE)
+      (LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy))}
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
+    (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind t_main (fun x =>
+        .ret (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x, [])))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
+        LeanDev.ITree.Iris.wpPure ⊤ t_main (fun x =>
+          iprop(⌜LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x = .lit l⌝)))
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
     (hparams : fd.params = [] := by rfl)
     (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call fd.name [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit (PL.compileLit l)]) := by
-  have had := pl_adequate_of_hllc_wp hbc hmem hwp hprog hnodup hnames (by nofun) hparams hnb
-  exact adequate_mono had fun v _ ⟨vs_ret, v_ret_llbc, hv_ret, hw, _, hp, hvc, hφ⟩ =>
-    plCallPostPlain_eq_lit hw hp hvc (HLLC.Iris.RtVal.val.inj hφ)
+  have had := pl_adequate_of_itree_wp hbc hmem hsem hwp hnodup hparams hnb
+  exact adequate_mono had fun v _ ⟨vs_ret, v_ret_llbc, hv_ret, _, hw, _, hp, hvc, hval, hφ⟩ =>
+    plCallPostPlain_eq_lit hw hp hvc (hval.trans hφ)
 
 /-- Direct Iris `.NotStuck` adequacy for a `()`-returning entry point (such as `fn main()`). -/
-theorem pl_adequate_unit_of_hllc_wp
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
+theorem pl_adequate_unit_of_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
     {fd : LLBC.FunDecl}
-    (hbc : ∀ fd' ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw fd' fd_hllc)
+    (f_main : Unit → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE) Unit)
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
     (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()) (fun () => .ret (.lit .unit, [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
-        HLLC.Iris.wp ⊤ prog_hllc (.call fd.name []) (fun r => iprop(⌜r = .unit⌝)))
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw := by
-      first | exact Or.inl rfl | exact Or.inr rfl)
+        LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝)))
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
-    (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name := by
-      first | rfl | decide)
     (hparams : fd.params = [] := by rfl)
-    (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl) :
+    (hret : fd.retTy = .unit := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call fd.name [])
       (initPLRtState prog)
-      (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_lit_of_hllc_wp .unit hbc hmem hwp hprog hnodup hnames hparams hnb
+      (fun v _ => v = .val [.lit .unit]) := by
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body⟩
+  simp only at hparams hret
+  subst hret
+  have hsem' : ∃ f_sem, fnEnv name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()) (fun x =>
+        .ret (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy .unit) x, [])) := by
+    rcases hsem with ⟨f_sem, hfn, hbind⟩
+    refine ⟨f_sem, hfn, hbind.trans ?_⟩
+    congr 1
+  exact pl_adequate_lit_of_itree_wp (t_main := f_main ()) .unit hbc hmem hsem'
+    (by
+      intro inst
+      exact (@hwp inst).trans (LeanDev.ITree.Iris.wp_mono fun _ => by
+        dsimp only; iintro %hx; subst hx; ipureintro; rfl))
+    (hnodup := hnodup) (hparams := hparams) (hnb := rfl)
 
 /-- Direct Iris `.NotStuck` adequacy for an `int`-returning entry point. -/
-theorem pl_adequate_int_of_hllc_wp
-    {prog : LLBC.Prog} {prog_hllc_raw prog_hllc : HLLC.Prog}
+theorem pl_adequate_int_of_itree_wp
+    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
     {fd : LLBC.FunDecl} (n : Int)
-    (hbc : ∀ fd' ∈ LLBCSharp.toSymbolicProg prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolicProg prog) prog_hllc_raw fd' fd_hllc)
+    (f_main : Unit → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE) Int)
+    (hbc : ∀ fd_sym ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem,
+      fnEnv fd_sym.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) fnEnv fd_sym f_sem)
     (hmem : fd ∈ prog)
+    (hsem : ∃ f_sem, fnEnv fd.name = some f_sem ∧
+      f_sem [] = LeanDev.ITree.ITree.bind (f_main ()) (fun m => .ret (.lit (.int m), [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{_root_.Iris.IProp LLBC.Iris.LLBCS}
-        HLLC.Iris.wp ⊤ prog_hllc (.call fd.name []) (fun r => iprop(⌜r = .int n⌝)))
-    (hprog : prog_hllc = prog_hllc_raw ∨ prog_hllc = HLLC.simplifyProg prog_hllc_raw := by
-      first | exact Or.inl rfl | exact Or.inr rfl)
+        LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝)))
     (hnodup : (prog.map LLBC.FunDecl.name).Nodup := by decide)
-    (hnames : prog_hllc_raw.map HLLC.FunDecl.name = prog.map LLBC.FunDecl.name := by
-      first | rfl | decide)
     (hparams : fd.params = [] := by rfl)
-    (hnb : (LLBCSharp.toSymbolicTy fd.retTy).hasBorrows = Bool.false := by rfl) :
+    (hret : fd.retTy = .int := by rfl) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call fd.name [])
       (initPLRtState prog)
-      (fun v _ => v = .val [.lit (.int n)]) :=
-  pl_adequate_lit_of_hllc_wp (.int n) hbc hmem hwp hprog hnodup hnames hparams hnb
+      (fun v _ => v = .val [.lit (.int n)]) := by
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body⟩
+  simp only at hparams hret
+  subst hret
+  exact pl_adequate_lit_of_itree_wp (t_main := f_main ()) (.int n) hbc hmem hsem
+    (by
+      intro inst
+      exact (@hwp inst).trans (LeanDev.ITree.Iris.wp_mono fun _ => by
+        dsimp only; iintro %hx; subst hx; ipureintro; rfl))
+    (hnodup := hnodup) (hparams := hparams) (hnb := rfl)
+
+end
 
 end LeanDev

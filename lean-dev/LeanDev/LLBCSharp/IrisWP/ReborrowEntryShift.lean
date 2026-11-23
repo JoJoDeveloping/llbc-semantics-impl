@@ -27,7 +27,7 @@ private theorem rblg_shift_node_counts {v_r w : Val} {vh : ValHole} {ℓ₁ : Lo
         simp only [Val.countLoanShr]; split <;> omega
     have := hcnt ℓ; omega
 
-theorem rblg_entry_shift {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
+theorem rblg_entry_shift {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
     {uMap : Unnamed → Option LLBC.Unnamed} {bMap : Var → Option PL.BlockId}
     {FE LE : Ident → FracMap} {id : Ident} {v_r w : Val} {vh : ValHole} {ℓ₁ : Loan}
     (hlook : v_r.lookup vh = some (.loanShr ℓ₁ w)) (hcnt : ∀ ℓ, v_r.countLoanShr ℓ ≤ 1)
@@ -88,7 +88,7 @@ theorem rblg_entry_shift {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv}
       %(FracMap.add (FracMap.single ℓ₁ (q_out.addNFrac D).toShrFrac) fl_in') %v_r
       %⟨hupd, fun _ _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩ Hw with ⟨%v_llbc', %hv', ⟨%hvl', %hhl'⟩, Hv'⟩
     have hhe : hv' = hv := by
-      rw [hllcValUpdate?_self hv vh hhl] at hhl'; exact (Option.some.inj hhl').symm
+      rw [dataValUpdate?_self hv vh hhl] at hhl'; exact (Option.some.inj hhl').symm
     have hvle : v_llbc' = v_llbc := by
       rw [← hul, llbcVal_update_self_of_lookup hvl] at hvl'; exact (Option.some.inj hvl').symm
     subst hhe; subst hvle

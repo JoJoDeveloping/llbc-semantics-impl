@@ -109,7 +109,7 @@ def projInput? (ρ : RegionVar) : Val → Ty → Option Val
 theorem projInput_of_projInput? {ρ : RegionVar} {v v' : Val} {τ : Ty}
     (h : projInput? ρ v τ = some v') : ProjInput ρ v τ v' := by
   induction τ generalizing v v' with
-  | bool | int | unit | rawPtr _ | sum _ _ =>
+  | bool | int | unit | rawPtr _ | sum _ _ | extern _ =>
     simp only [projInput?] at h
     split at h <;> try contradiction
     rename_i hnoReg
@@ -214,7 +214,7 @@ def wellTypedArg? (Ω : State) (regions : List RegionVar) : Val → Ty → Bool
 theorem wellTypedArg_of_wellTypedArg? {Ω : State} {regions : List RegionVar} {v : Val} {τ : Ty}
     (h : wellTypedArg? Ω regions v τ = Bool.true) : WellTypedArg Ω regions v τ := by
   induction τ generalizing v with
-  | bool | int | unit | rawPtr _ | sum _ _ =>
+  | bool | int | unit | rawPtr _ | sum _ _ | extern _ =>
     cases v <;> simp only [wellTypedArg?, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h <;>
       exact .symbolic h.1.1.1 h.1.1.2 h.1.2 h.2
   | pair τ₀ τ₁ ih₀ ih₁ =>
@@ -379,7 +379,7 @@ theorem projOutputVal?_spec {Ω : State} {σ₀ : SymId} {ℓ₀ : Loan} {τ : T
     (∀ ℓ, (v_out.containsLoan ℓ = Bool.true ∨ AbsMap.containsLoan (projOutputAbs σ₀ ℓ₀ τ) ℓ) →
       ℓ₀ ≤ ℓ ∧ ℓ < ℓ₀ + τ.projLoanCount) := by
   induction τ generalizing σ₀ ℓ₀ v_out with
-  | bool | int | unit | rawPtr _ | sum _ _ =>
+  | bool | int | unit | rawPtr _ | sum _ _ | extern _ =>
     simp only [projOutputVal?, Bool.and_eq_true, Bool.not_eq_true'] at h
     split at h <;> try contradiction
     rename_i hcond
@@ -607,7 +607,7 @@ theorem initExternCheck_spec {Ω : State} {ℓ₀ : Loan} {τ : Ty}
     InitExtern Ω τ (initExternAbs ℓ₀ τ) ∧
     (∀ ℓ, AbsMap.containsLoan (initExternAbs ℓ₀ τ) ℓ → ℓ₀ ≤ ℓ ∧ ℓ < ℓ₀ + τ.projLoanCount) := by
   induction τ generalizing ℓ₀ with
-  | bool | int | unit | rawPtr _ | sum _ _ =>
+  | bool | int | unit | rawPtr _ | sum _ _ | extern _ =>
     simp only [initExternCheck, Bool.not_eq_true'] at h
     refine ⟨.symbolic h, ?_⟩
     rintro ℓ ⟨ρ, w, hw, _⟩; simp [initExternAbs] at hw

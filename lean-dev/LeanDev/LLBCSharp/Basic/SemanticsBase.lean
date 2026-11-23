@@ -50,16 +50,17 @@ inductive CopyVal (m : SymMode) (Ω : State) : Val → Val → Prop where
       CopyVal m Ω (.pair v₀ v₁) (.pair v'₀ v'₁)
 
   /-- `Copy-Symbolic` (`LLBC+` / `LLBC#`, Figure 36):
-      `σ'` fresh in `Ω` implies `⊢ copy (σ : τ) = (σ' : τ)`. -/
+      `σ'` fresh in `Ω` and `τ.isCopy = true` implies `⊢ copy (σ : τ) = (σ' : τ)`. -/
   | sym {σ σ' : SymId} {τ : Ty}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
-      (hfresh : Ω.FreshSym σ') :
+      (hfresh : Ω.FreshSym σ')
+      (hcopy : τ.isCopy = Bool.true := by rfl) :
       CopyVal m Ω (.sym σ τ) (.sym σ' τ)
 
 theorem CopyVal.sizeof_eq {m : SymMode} {Ω : State} {v v' : Val}
     (h : CopyVal m Ω v v') : v'.sizeof = v.sizeof := by
   induction h with
-  | scalar _ | rawPtr _ _ _ | sharedBorrow _ _ | sym _ _ => rfl
+  | scalar _ | rawPtr _ _ _ | sharedBorrow _ _ | sym _ _ _ => rfl
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih => simp [Val.sizeof, ih]
   | pair _ _ _ ih₀ ih₁ => simp [Val.sizeof, ih₀, ih₁]

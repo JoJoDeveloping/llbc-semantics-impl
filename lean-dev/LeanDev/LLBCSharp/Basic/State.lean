@@ -530,6 +530,8 @@ inductive EqUpToRegions : Ty → Ty → Prop where
       EqUpToRegions (.refMut ρ τ) (.refMut ρ' τ')
   | rawPtr {τ τ' : Ty} (h : EqUpToRegions τ τ') :
       EqUpToRegions (.rawPtr τ) (.rawPtr τ')
+  | extern (e : LLBC.ExternTy) :
+      EqUpToRegions (.extern e) (.extern e)
 
 /-- Structural decision procedure for `EqUpToRegions`. -/
 def decEqUpToRegions : (τ₁ τ₂ : Ty) → Decidable (EqUpToRegions τ₁ τ₂)
@@ -558,14 +560,18 @@ def decEqUpToRegions : (τ₁ τ₂ : Ty) → Decidable (EqUpToRegions τ₁ τ�
     match decEqUpToRegions τ τ' with
     | isTrue h => isTrue (.rawPtr h)
     | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
-  | .bool, .int | .bool, .unit | .bool, .pair _ _ | .bool, .sum _ _ | .bool, .ref _ _ | .bool, .refMut _ _ | .bool, .rawPtr _
-  | .int, .bool | .int, .unit | .int, .pair _ _ | .int, .sum _ _ | .int, .ref _ _ | .int, .refMut _ _ | .int, .rawPtr _
-  | .unit, .bool | .unit, .int | .unit, .pair _ _ | .unit, .sum _ _ | .unit, .ref _ _ | .unit, .refMut _ _ | .unit, .rawPtr _
-  | .pair _ _, .bool | .pair _ _, .int | .pair _ _, .unit | .pair _ _, .sum _ _ | .pair _ _, .ref _ _ | .pair _ _, .refMut _ _ | .pair _ _, .rawPtr _
-  | .sum _ _, .bool | .sum _ _, .int | .sum _ _, .unit | .sum _ _, .pair _ _ | .sum _ _, .ref _ _ | .sum _ _, .refMut _ _ | .sum _ _, .rawPtr _
-  | .ref _ _, .bool | .ref _ _, .int | .ref _ _, .unit | .ref _ _, .pair _ _ | .ref _ _, .sum _ _ | .ref _ _, .refMut _ _ | .ref _ _, .rawPtr _
-  | .refMut _ _, .bool | .refMut _ _, .int | .refMut _ _, .unit | .refMut _ _, .pair _ _ | .refMut _ _, .sum _ _ | .refMut _ _, .ref _ _ | .refMut _ _, .rawPtr _
-  | .rawPtr _, .bool | .rawPtr _, .int | .rawPtr _, .unit | .rawPtr _, .pair _ _ | .rawPtr _, .sum _ _ | .rawPtr _, .ref _ _ | .rawPtr _, .refMut _ _ =>
+  | .extern e, .extern e' =>
+    if h : e = e' then isTrue (h ▸ .extern e)
+    else isFalse (by intro h'; cases h'; exact h rfl)
+  | .bool, .int | .bool, .unit | .bool, .pair _ _ | .bool, .sum _ _ | .bool, .ref _ _ | .bool, .refMut _ _ | .bool, .rawPtr _ | .bool, .extern _
+  | .int, .bool | .int, .unit | .int, .pair _ _ | .int, .sum _ _ | .int, .ref _ _ | .int, .refMut _ _ | .int, .rawPtr _ | .int, .extern _
+  | .unit, .bool | .unit, .int | .unit, .pair _ _ | .unit, .sum _ _ | .unit, .ref _ _ | .unit, .refMut _ _ | .unit, .rawPtr _ | .unit, .extern _
+  | .pair _ _, .bool | .pair _ _, .int | .pair _ _, .unit | .pair _ _, .sum _ _ | .pair _ _, .ref _ _ | .pair _ _, .refMut _ _ | .pair _ _, .rawPtr _ | .pair _ _, .extern _
+  | .sum _ _, .bool | .sum _ _, .int | .sum _ _, .unit | .sum _ _, .pair _ _ | .sum _ _, .ref _ _ | .sum _ _, .refMut _ _ | .sum _ _, .rawPtr _ | .sum _ _, .extern _
+  | .ref _ _, .bool | .ref _ _, .int | .ref _ _, .unit | .ref _ _, .pair _ _ | .ref _ _, .sum _ _ | .ref _ _, .refMut _ _ | .ref _ _, .rawPtr _ | .ref _ _, .extern _
+  | .refMut _ _, .bool | .refMut _ _, .int | .refMut _ _, .unit | .refMut _ _, .pair _ _ | .refMut _ _, .sum _ _ | .refMut _ _, .ref _ _ | .refMut _ _, .rawPtr _ | .refMut _ _, .extern _
+  | .rawPtr _, .bool | .rawPtr _, .int | .rawPtr _, .unit | .rawPtr _, .pair _ _ | .rawPtr _, .sum _ _ | .rawPtr _, .ref _ _ | .rawPtr _, .refMut _ _ | .rawPtr _, .extern _
+  | .extern _, .bool | .extern _, .int | .extern _, .unit | .extern _, .pair _ _ | .extern _, .sum _ _ | .extern _, .ref _ _ | .extern _, .refMut _ _ | .extern _, .rawPtr _ =>
     isFalse (by intro h; cases h)
 
 instance instDecidableEqUpToRegions (τ₁ τ₂ : Ty) : Decidable (EqUpToRegions τ₁ τ₂) :=
@@ -582,6 +588,7 @@ theorem EqUpToRegions.refl (τ : Ty) : EqUpToRegions τ τ := by
   | ref ρ _ ih => exact .ref ρ ρ ih
   | refMut ρ _ ih => exact .refMut ρ ρ ih
   | rawPtr _ ih => exact .rawPtr ih
+  | extern e => exact .extern e
 
 @[symm]
 theorem EqUpToRegions.symm {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) : EqUpToRegions τ₂ τ₁ := by
@@ -594,6 +601,7 @@ theorem EqUpToRegions.symm {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) : 
   | ref ρ ρ' _ ih => exact .ref ρ' ρ ih
   | refMut ρ ρ' _ ih => exact .refMut ρ' ρ ih
   | rawPtr _ ih => exact .rawPtr ih
+  | extern e => exact .extern e
 
 theorem EqUpToRegions.trans {τ₁ τ₂ τ₃ : Ty}
     (h₁₂ : EqUpToRegions τ₁ τ₂) (h₂₃ : EqUpToRegions τ₂ τ₃) : EqUpToRegions τ₁ τ₃ := by
@@ -616,6 +624,7 @@ theorem EqUpToRegions.trans {τ₁ τ₂ τ₃ : Ty}
   | rawPtr _ ih =>
     cases h₂₃ with
     | rawPtr h' => exact .rawPtr (ih h')
+  | extern e => cases h₂₃; exact .extern e
 
 instance : Trans EqUpToRegions EqUpToRegions EqUpToRegions := ⟨EqUpToRegions.trans⟩
 
@@ -629,6 +638,7 @@ def Ty.eraseRegions : Ty → Ty
   | .ref _ τ => .ref 0 τ.eraseRegions
   | .refMut _ τ => .refMut 0 τ.eraseRegions
   | .rawPtr τ => .rawPtr τ.eraseRegions
+  | .extern e => .extern e
 
 /-- Strip all reference wrappers (`&^ρ τ` and `&^ρ mut τ`) recursively from an LLBC# type. -/
 def Ty.stripRefs : Ty → Ty
@@ -639,16 +649,17 @@ def Ty.stripRefs : Ty → Ty
   | .sum τ₀ τ₁ => .sum τ₀.stripRefs τ₁.stripRefs
   | .ref _ τ | .refMut _ τ => τ.stripRefs
   | .rawPtr τ => .rawPtr τ.stripRefs
+  | .extern e => .extern e
 
 /-- All region variables occurring in an LLBC# type `τ`. -/
 def Ty.allRegions : Ty → List RegionVar
-  | .bool | .int | .unit | .rawPtr _ => []
+  | .bool | .int | .unit | .rawPtr _ | .extern _ => []
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.allRegions ++ τ₁.allRegions
   | .ref ρ τ | .refMut ρ τ => ρ :: τ.allRegions
 
 /-- Whether a type contains any mutable reference `&^ρ mut τ`. -/
 def Ty.hasMutBorrows : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ | .extern _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasMutBorrows || τ₁.hasMutBorrows
   | .ref _ τ => τ.hasMutBorrows
   | .refMut _ _ => Bool.true
@@ -705,6 +716,12 @@ theorem eqUpToRegions_iff_eraseRegions_eq {τ₁ τ₂ : Ty} :
     | rawPtr _ ih =>
       cases τ₂ <;> simp [Ty.eraseRegions] at h
       exact .rawPtr (ih h)
+    | extern e =>
+      cases τ₂ with
+      | extern e' =>
+        simp [Ty.eraseRegions] at h
+        subst h; exact .extern e
+      | _ => simp [Ty.eraseRegions] at h
 
 theorem sizeof_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
     τ₁.sizeof = τ₂.sizeof := by

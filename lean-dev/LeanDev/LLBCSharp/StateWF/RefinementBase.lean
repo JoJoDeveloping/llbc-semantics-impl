@@ -89,8 +89,8 @@ theorem State.AllUniqueAbs.removeAbs {Ω : State} (h : Ω.AllUniqueAbs) (a : Abs
       exact hnot ⟨C, (List.mem_filter.mp hC).1, hCB⟩
 
 /-- `StateRelCore` preserves `State.AllUniqueAbs`. -/
-theorem StateRelCore.preserves_allUniqueAbs {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (h : Ω_l.AllUniqueAbs) : Ω_r.AllUniqueAbs := by
+theorem StateRelCoreI.preserves_allUniqueAbs {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (h : Ω_l.AllUniqueAbs) : Ω_r.AllUniqueAbs := by
   induction hrel with
   | refl => exact h
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ h)
@@ -144,8 +144,8 @@ theorem StateRelCore.preserves_allUniqueAbs {Ω_l Ω_r : State}
     unfold State.AllUniqueAbs at h ⊢; rwa [State.abs_map_absId_update hupd]
 
 /-- `StateRelCore` preserves `State.NoMixedLoans`. -/
-theorem StateRelCore.preserves_noMixedLoans {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (hno : Ω_l.NoMixedLoans) :
+theorem StateRelCoreI.preserves_noMixedLoans {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (hno : Ω_l.NoMixedLoans) :
     Ω_r.NoMixedLoans := by
   have hf_shr : ∀ ℓ, (∀ l, fLoanShr ℓ (.lit l) = 0) ∧ (∀ τ, fLoanShr ℓ (.bot τ) = 0) ∧
       (∀ σ τ, fLoanShr ℓ (.sym σ τ) = 0) ∧ (∀ τ, fLoanShr ℓ (.ignored τ) = 0) ∧
@@ -675,8 +675,8 @@ theorem StateRelCore.preserves_noMixedLoans {Ω_l Ω_r : State}
         (hp _ (fun _ _ => rfl) (fun _ _ => rfl) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)))⟩
 
 /-- `StateRelCore` preserves `State.UniqueSym` across all constructors. -/
-theorem StateRelCore.preserves_uniqueSym {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (huniqSym : Ω_l.UniqueSym) : Ω_r.UniqueSym := by
+theorem StateRelCoreI.preserves_uniqueSym {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (huniqSym : Ω_l.UniqueSym) : Ω_r.UniqueSym := by
   induction hrel with
   | refl _ => exact huniqSym
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ huniqSym)
@@ -924,8 +924,8 @@ theorem StateRelCore.preserves_uniqueSym {Ω_l Ω_r : State}
       hlook hupd huniq (by rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact Nat.zero_le _)
 
 /-- `StateRelCore` preserves `State.UniqueLoanMut` across all constructors. -/
-theorem StateRelCore.preserves_uniqueLoanMut {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (huniqMut : Ω_l.UniqueLoanMut) : Ω_r.UniqueLoanMut := by
+theorem StateRelCoreI.preserves_uniqueLoanMut {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (huniqMut : Ω_l.UniqueLoanMut) : Ω_r.UniqueLoanMut := by
   induction hrel with
   | refl _ => exact huniqMut
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ huniqMut)
@@ -1236,8 +1236,8 @@ theorem StateRelCore.preserves_uniqueLoanMut {Ω_l Ω_r : State}
       hlook hupd huniq (by rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> exact Nat.zero_le _)
 
 /-- `StateRelCore` preserves `State.UniqueBorrowMut` across all constructors. -/
-theorem StateRelCore.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (huniqBorrow : Ω_l.UniqueBorrowMut) : Ω_r.UniqueBorrowMut := by
+theorem StateRelCoreI.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (huniqBorrow : Ω_l.UniqueBorrowMut) : Ω_r.UniqueBorrowMut := by
   induction hrel with
   | refl _ => exact huniqBorrow
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ huniqBorrow)
@@ -1694,8 +1694,8 @@ theorem State.AnyValTree.to_update_le {f : Val → Nat} {Ω Ω' : State} {h : Ho
   · exact h'
   · exact State.AnyValTree.of_lookup (State.lookup_of_update hupd) (by omega)
 
-theorem StateRelCore.preserves_noStackedLoanShr {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (h : Ω_l.NoStackedLoanShr) : Ω_r.NoStackedLoanShr := by
+theorem StateRelCoreI.preserves_noStackedLoanShr {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (h : Ω_l.NoStackedLoanShr) : Ω_r.NoStackedLoanShr := by
   induction hrel with
   | refl => exact h
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ h)
@@ -1818,8 +1818,8 @@ theorem StateRelCore.preserves_noStackedLoanShr {Ω_l Ω_r : State}
     exact h.of_update hupd (by rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl)
       (Or.inl (by rcases hv with ⟨_, rfl⟩ | ⟨_, rfl⟩ <;> rfl))
 
-theorem StateRelCore.preserves_envIsEnvVal {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (h : Ω_l.EnvIsEnvVal) : Ω_r.EnvIsEnvVal := by
+theorem StateRelCoreI.preserves_envIsEnvVal {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (h : Ω_l.EnvIsEnvVal) : Ω_r.EnvIsEnvVal := by
   induction hrel with
   | refl => exact h
   | trans _ _ ih₁ ih₂ => exact ih₂ (ih₁ h)
@@ -2258,8 +2258,8 @@ private theorem reborrow_shared_badShr_setup {Ω₀ : State} {h_loan : Hole} {�
         obtain ⟨hbk, hbf⟩ := sharedReborrowVal_badBorrowShrResTy_zero hpart (hv_b0 ℓ _ hz_b)
         exact ⟨hz_l, hz_b, hlk, hlf, hbk, hbf⟩
 
-theorem StateRelCore.preserves_sharedLoansTyped {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hslt : Ω_l.SharedLoansTyped) :
+theorem StateRelCoreI.preserves_sharedLoansTyped {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hslt : Ω_l.SharedLoansTyped) :
     Ω_r.SharedLoansTyped := by
   induction hrel with
   | refl => exact hslt
@@ -2518,37 +2518,46 @@ theorem StateRelCore.preserves_sharedLoansTyped {Ω_l Ω_r : State}
       hzb.of_hole_update_le (valHoleAdditive_badBorrowShrResTy ℓ τ_ref) hlook hupd huniq
         (by rcases hv with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;> simp [Val.badBorrowShrResTy, hdec])⟩
 
-theorem StateRelHLLC.preserves_allUniqueAbs {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (h : Ω_l.AllUniqueAbs) : Ω_r.AllUniqueAbs :=
-  hrel.toCore.preserves_allUniqueAbs h
+theorem StateRelITree.preserves_allUniqueAbs {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (h : Ω_l.AllUniqueAbs) : Ω_r.AllUniqueAbs :=
+  hrel.toCoreI.preserves_allUniqueAbs h
 
-theorem StateRelHLLC.preserves_noMixedLoans {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hno : Ω_l.NoMixedLoans) : Ω_r.NoMixedLoans :=
-  hrel.toCore.preserves_noMixedLoans hno
+theorem StateRelITree.preserves_noMixedLoans {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (hno : Ω_l.NoMixedLoans) : Ω_r.NoMixedLoans :=
+  hrel.toCoreI.preserves_noMixedLoans hno
 
-theorem StateRelHLLC.preserves_uniqueSym {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (huniqSym : Ω_l.UniqueSym) : Ω_r.UniqueSym :=
-  hrel.toCore.preserves_uniqueSym huniqSym
+theorem StateRelITree.preserves_uniqueSym {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (huniqSym : Ω_l.UniqueSym) : Ω_r.UniqueSym :=
+  hrel.toCoreI.preserves_uniqueSym huniqSym
 
-theorem StateRelHLLC.preserves_uniqueLoanMut {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (huniqMut : Ω_l.UniqueLoanMut) : Ω_r.UniqueLoanMut :=
-  hrel.toCore.preserves_uniqueLoanMut huniqMut
+theorem StateRelITree.preserves_uniqueLoanMut {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (huniqMut : Ω_l.UniqueLoanMut) : Ω_r.UniqueLoanMut :=
+  hrel.toCoreI.preserves_uniqueLoanMut huniqMut
 
-theorem StateRelHLLC.preserves_uniqueBorrowMut {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (huniqBorrow : Ω_l.UniqueBorrowMut) : Ω_r.UniqueBorrowMut :=
-  hrel.toCore.preserves_uniqueBorrowMut huniqBorrow
+theorem StateRelITree.preserves_uniqueBorrowMut {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (huniqBorrow : Ω_l.UniqueBorrowMut) :
+    Ω_r.UniqueBorrowMut :=
+  hrel.toCoreI.preserves_uniqueBorrowMut huniqBorrow
 
-theorem StateRelHLLC.preserves_noStackedLoanShr {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (h : Ω_l.NoStackedLoanShr) : Ω_r.NoStackedLoanShr :=
-  hrel.toCore.preserves_noStackedLoanShr h
+theorem StateRelITree.preserves_noStackedLoanShr {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (h : Ω_l.NoStackedLoanShr) : Ω_r.NoStackedLoanShr :=
+  hrel.toCoreI.preserves_noStackedLoanShr h
 
-theorem StateRelHLLC.preserves_envIsEnvVal {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (h : Ω_l.EnvIsEnvVal) : Ω_r.EnvIsEnvVal :=
-  hrel.toCore.preserves_envIsEnvVal h
+theorem StateRelITree.preserves_envIsEnvVal {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (h : Ω_l.EnvIsEnvVal) : Ω_r.EnvIsEnvVal :=
+  hrel.toCoreI.preserves_envIsEnvVal h
 
-theorem StateRelHLLC.preserves_sharedLoansTyped {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hslt : Ω_l.SharedLoansTyped) :
+theorem StateRelITree.preserves_sharedLoansTyped {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (hall : Ω_l.AllUniqueAbs) (hslt : Ω_l.SharedLoansTyped) :
     Ω_r.SharedLoansTyped :=
-  hrel.toCore.preserves_sharedLoansTyped hall hslt
+  hrel.toCoreI.preserves_sharedLoansTyped hall hslt
 
 end LeanDev.LLBCSharp

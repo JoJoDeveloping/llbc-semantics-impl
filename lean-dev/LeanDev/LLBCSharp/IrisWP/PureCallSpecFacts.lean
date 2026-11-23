@@ -1,4 +1,5 @@
-import LeanDev.LLBCSharp.IrisWP.HLLCReorgRefRules
+import LeanDev.LLBCSharp.Basic.Semantics
+import LeanDev.LLBCSharp.IrisWP.ITreeRefRules
 import LeanDev.PL.Compilation
 import LeanDev.Translation.Syntax
 
@@ -6,12 +7,11 @@ import LeanDev.Translation.Syntax
 # Pure Static Call-Spec & Stack-Layout Infrastructure (`PureCallSpecFacts`)
 
 `StepEval`-free, `StateWF`-free, `OwnVal`-free pure structural lemmas for:
-1. `PL.compileFunDecl`, `InitSym`, and `initHLLCEnv` stack layout and variable distinctness.
+1. `PL.compileFunDecl`, `InitSym`, and `initDataEnv` stack layout and variable distinctness.
 2. `WellTypedArg`, `ProjOutput`, `ProjOutputList`, `InitExtern`, `InitExternList`,
    `ProjInput`, and `ProjInputs` size, loan-freedom, and `mutBorrowTysAt` structure.
 3. `FinalSym` and `InstSig` pure state, abstraction, and freshness structure.
-4. Type erasure (`eraseTySharp`, `eraseReturnTy`, `mkTupleTy`) and `HLLC.ValHasType []`
-   compatibility for modular calls.
+4. `BorrowChecksSem` / `BorrowChecksITree` region-parameter compatibility for modular calls.
 -/
 
 namespace LeanDev.LLBCSharp.IrisWP
@@ -240,20 +240,24 @@ theorem InitSym.nodup_plCompileFunDecl {fd : LLBC.FunDecl} {absIds : List AbsId}
   simp only [ofSymbolicFunDecl_toSymbolicFunDecl] at h
   simpa [toSymbolicFunDecl] using h
 
-def initHLLCEnv (fd : FunDecl) (argHVs : List HLLC.Val) : HLLCEnv :=
-  setList HLLCEnv.empty ((fd.params.map (fun p => progVar p.1)).zip argHVs)
+def initDataEnv (fd : FunDecl) (argDVs : List DataVal) : DataEnv :=
+  ((fd.params.map Prod.fst).zip argDVs).foldl
+    (fun acc (x, dv) => acc.set (.prog x) dv) DataEnv.empty
 
-theorem initHLLCEnv_lookup?_of_ne_progVar (fd : FunDecl) (argHVs : List HLLC.Val)
-    {y : LLBC.Var} (hy : ∀ x, y ≠ progVar x) :
-    (initHLLCEnv fd argHVs).lookup? y = none := by
-  refine (lookup?_setList_of_not_mem HLLCEnv.empty _ (fun hm => ?_)).trans (by rfl)
-  rcases List.mem_map.mp hm with ⟨⟨v, _⟩, hz, rfl⟩
-  rcases List.mem_map.mp (List.of_mem_zip hz).1 with ⟨p, _, hp⟩
-  exact hy p.1 hp.symm
+private theorem lookup?_foldl_set (ρ : DataEnv) (bs : List (LLBC.Var × DataVal)) {y : VarKey}
+    (hy : ∀ p ∈ bs, y ≠ .prog p.1) :
+    (bs.foldl (fun acc (x, dv) => acc.set (.prog x) dv) ρ).lookup? y = ρ.lookup? y := by
+  induction bs generalizing ρ with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨x, dv⟩
+    have hne : y ≠ .prog x := hy (x, dv) (.head _)
+    exact (ih _ (fun p hp => hy p (.tail _ hp))).trans (by simp [DataEnv.lookup?_set, hne])
 
-theorem initHLLCEnv_noTmpVars (fd : FunDecl) (argHVs : List HLLC.Val) :
-    (initHLLCEnv fd argHVs).NoTmpVars :=
-  fun idx => initHLLCEnv_lookup?_of_ne_progVar fd argHVs (fun x => (progVar_ne_tmpVar x idx).symm)
+theorem initDataEnv_lookup?_of_ne_prog (fd : FunDecl) (argDVs : List DataVal)
+    {y : VarKey} (hy : ∀ x, y ≠ .prog x) :
+    (initDataEnv fd argDVs).lookup? y = none :=
+  lookup?_foldl_set DataEnv.empty _ (fun p _ => hy p.1)
 
 private theorem forall₂_of_map_left_inv {α β γ : Type} {f : α → β} {R : β → γ → Prop}
     {xs : List α} {ys : List γ} (h : List.Forall₂ R (xs.map f) ys) :
@@ -262,23 +266,35 @@ private theorem forall₂_of_map_left_inv {α β γ : Type} {f : α → β} {R :
   | nil => cases h; exact .nil
   | cons x xs ih => cases h with | cons hx hrest => exact .cons hx (ih hrest)
 
-theorem initHLLCEnv_lookup?_params {fd : FunDecl} {argHVs : List HLLC.Val}
-    (hnodup : (fd.params.map Prod.fst).Nodup) (hlen : argHVs.length = fd.params.length) :
-    List.Forall₂ (fun p hv => (initHLLCEnv fd argHVs).lookup? (progVar p.1) = some hv)
-      fd.params argHVs := by
-  have hnd_pv : (fd.params.map (fun p => progVar p.1)).Nodup := by
-    have hmap : fd.params.map (fun p => progVar p.1) = (fd.params.map Prod.fst).map progVar := by
-      simp [List.map_map, Function.comp_def]
-    rw [hmap]
-    exact nodup_map_of_inj (fun _ _ h => progVar_inj.mp h) hnodup
-  have hlen' : (fd.params.map (fun p => progVar p.1)).length = argHVs.length := by
+private theorem forall₂_lookup?_foldl_set_of_nodup :
+    ∀ (ρ : DataEnv) {xs : List LLBC.Var} {vs : List DataVal},
+      xs.Nodup → xs.length = vs.length →
+      List.Forall₂ (fun x v =>
+        ((xs.zip vs).foldl (fun acc (k, dv) => acc.set (.prog k) dv) ρ).lookup? (.prog x) = some v)
+        xs vs
+  | _, [], [], _, _ => .nil
+  | ρ, x :: xs, v :: vs, hnd, hlen => by
+    rw [List.nodup_cons] at hnd
+    simp only [List.zip_cons_cons, List.foldl_cons]
+    constructor
+    · rw [lookup?_foldl_set _ _ (fun p hp h => by
+        cases h
+        exact hnd.1 (List.of_mem_zip hp).1)]
+      simp [DataEnv.lookup?_set]
+    · exact forall₂_lookup?_foldl_set_of_nodup _ hnd.2 (Nat.succ.inj hlen)
+
+theorem initDataEnv_lookup?_params {fd : FunDecl} {argDVs : List DataVal}
+    (hnodup : (fd.params.map Prod.fst).Nodup) (hlen : argDVs.length = fd.params.length) :
+    List.Forall₂ (fun p dv => (initDataEnv fd argDVs).lookup? (.prog p.1) = some dv)
+      fd.params argDVs := by
+  have hlen' : (fd.params.map Prod.fst).length = argDVs.length := by
     rw [List.length_map, hlen]
-  exact forall₂_of_map_left_inv (forall₂_lookup?_setList_of_nodup HLLCEnv.empty hnd_pv hlen')
+  exact forall₂_of_map_left_inv (forall₂_lookup?_foldl_set_of_nodup DataEnv.empty hnodup hlen')
 
 /-! ## 2. `WellTypedArg`, `ProjOutput`, `InitExtern`, and `ProjInput` Pure Structure -/
 
 def tyNoNestedRef : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ => Bool.true
+  | .bool | .int | .unit | .rawPtr _ | .extern _ => Bool.true
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => tyNoNestedRef τ₀ && tyNoNestedRef τ₁
   | .ref _ τ | .refMut _ τ => !τ.hasBorrows
 
@@ -330,36 +346,36 @@ theorem ProjOutput.vals_in_abs {Ω : State} {τ : Ty} {v_out : Val}
       exact Or.inr ⟨ℓ₀, τ₀, hw, hnoBor, hfl⟩
     · simp [hρ] at hw
 
-theorem Ty.mutBorrowTysAt_eq_nil_of_hasBorrows_false (ρ : RegionVar) {τ : Ty}
-    (h : τ.hasBorrows = Bool.false) : τ.mutBorrowTysAt ρ = [] := by
-  induction τ <;> simp_all [Ty.hasBorrows, Ty.mutBorrowTysAt]
+theorem Ty.mutBorrowDataTysAt_eq_nil_of_hasBorrows_false (ρ : RegionVar) {τ : Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.mutBorrowDataTysAt ρ = [] := by
+  induction τ <;> simp_all [Ty.hasBorrows, Ty.mutBorrowDataTysAt]
 
-theorem Ty.mutBorrowTysAt_eq_nil_of_hasMutBorrows_false (ρ : RegionVar) {τ : Ty}
-    (h : τ.hasMutBorrows = Bool.false) : τ.mutBorrowTysAt ρ = [] := by
-  induction τ <;> simp_all [Ty.hasMutBorrows, Ty.mutBorrowTysAt]
+theorem Ty.mutBorrowDataTysAt_eq_nil_of_hasMutBorrows_false (ρ : RegionVar) {τ : Ty}
+    (h : τ.hasMutBorrows = Bool.false) : τ.mutBorrowDataTysAt ρ = [] := by
+  induction τ <;> simp_all [Ty.hasMutBorrows, Ty.mutBorrowDataTysAt]
 
-theorem Ty.mutBorrowTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {τ : Ty}
-    (h : τ.containsRegion ρ = Bool.false) : τ.mutBorrowTysAt ρ = [] := by
+theorem Ty.mutBorrowDataTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {τ : Ty}
+    (h : τ.containsRegion ρ = Bool.false) : τ.mutBorrowDataTysAt ρ = [] := by
   induction τ with
-  | bool | int | unit | rawPtr _ => rfl
+  | bool | int | unit | rawPtr _ | extern _ => rfl
   | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
-    simp [Ty.mutBorrowTysAt, ih₀ h.1, ih₁ h.2]
+    simp [Ty.mutBorrowDataTysAt, ih₀ h.1, ih₁ h.2]
   | ref _ τ ih =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
     exact ih h.2
   | refMut _ τ ih =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h
-    simp [Ty.mutBorrowTysAt, beq_false_of_ne h.1.symm, ih h.2]
+    simp [Ty.mutBorrowDataTysAt, beq_false_of_ne h.1.symm, ih h.2]
 
-theorem ProjOutput.activeBorrowsMutTyped_nil {Ω : State} {τ : Ty} {v_out : Val}
+theorem ProjOutput.activeBorrowsMutData_nil {Ω : State} {τ : Ty} {v_out : Val}
     {A_out : RegionVar → List Val} (h : ProjOutput Ω τ v_out A_out) (ρ : RegionVar) :
-    (A_out ρ).flatMap Val.activeBorrowsMutTyped = [] := by
+    (A_out ρ).flatMap Val.activeBorrowsMutData = [] := by
   induction h with
   | symbolic => rfl
   | pair _ _ _ ih₀ ih₁ => simp [ih₀, ih₁]
-  | @shared ρ₀ _ _ _ _ _ _ => by_cases hρ : ρ == ρ₀ <;> simp [hρ, Val.activeBorrowsMutTyped]
-  | @«mut» ρ₀ _ _ _ _ _ _ => by_cases hρ : ρ == ρ₀ <;> simp [hρ, Val.activeBorrowsMutTyped]
+  | @shared ρ₀ _ _ _ _ _ _ => by_cases hρ : ρ == ρ₀ <;> simp [hρ, Val.activeBorrowsMutData]
+  | @«mut» ρ₀ _ _ _ _ _ _ => by_cases hρ : ρ == ρ₀ <;> simp [hρ, Val.activeBorrowsMutData]
 
 theorem ProjOutput.freshLoan {Ω : State} {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val}
     (h : ProjOutput Ω τ v_out A_out) {ℓ : Loan}
@@ -436,22 +452,22 @@ theorem ProjInput.vals_in_abs {ρ : RegionVar} {v : Val} {τ : Ty} {v' : Val}
     intro u hu; simp only [Val.flattenProjInput, List.mem_singleton] at hu
     exact Or.inr ⟨ℓ₀, τ₀, hu⟩
 
-theorem ProjInput.activeBorrowsMutTyped_tys {ρ : RegionVar} {v : Val} {τ : Ty} {v' : Val}
+theorem ProjInput.activeBorrowsMutData_tys {ρ : RegionVar} {v : Val} {τ : Ty} {v' : Val}
     (hnn : tyNoNestedRef τ = Bool.true) (h : ProjInput ρ v τ v') :
-    (v'.flattenProjInput.flatMap Val.activeBorrowsMutTyped).map Prod.snd = τ.mutBorrowTysAt ρ := by
+    (v'.flattenProjInput.flatMap Val.activeBorrowsMutData).map Prod.snd = τ.mutBorrowDataTysAt ρ := by
   induction h with
   | ignore hnoReg =>
-    simp [Val.flattenProjInput, Ty.mutBorrowTysAt_eq_nil_of_containsRegion_false hnoReg]
+    simp [Val.flattenProjInput, Ty.mutBorrowDataTysAt_eq_nil_of_containsRegion_false hnoReg]
   | pair _ _ ih₀ ih₁ =>
     simp only [tyNoNestedRef, Bool.and_eq_true] at hnn
-    simp [Val.flattenProjInput, Ty.mutBorrowTysAt, ih₀ hnn.1, ih₁ hnn.2]
+    simp [Val.flattenProjInput, Ty.mutBorrowDataTysAt, ih₀ hnn.1, ih₁ hnn.2]
   | shared hnoBor =>
-    simp [Val.flattenProjInput, Val.activeBorrowsMutTyped, Ty.mutBorrowTysAt,
-      Ty.mutBorrowTysAt_eq_nil_of_hasBorrows_false ρ hnoBor]
+    simp [Val.flattenProjInput, Val.activeBorrowsMutData, Ty.mutBorrowDataTysAt,
+      Ty.mutBorrowDataTysAt_eq_nil_of_hasBorrows_false ρ hnoBor]
   | «mut» _ =>
     simp only [tyNoNestedRef, Bool.not_eq_true'] at hnn
-    simp [Val.flattenProjInput, Val.activeBorrowsMutTyped, Val.ty, Ty.mutBorrowTysAt,
-      Ty.mutBorrowTysAt_eq_nil_of_hasBorrows_false ρ hnn]
+    simp [Val.flattenProjInput, Val.activeBorrowsMutData, Val.ty, Ty.mutBorrowDataTysAt,
+      Ty.mutBorrowDataTysAt_eq_nil_of_hasBorrows_false ρ hnn]
 
 theorem ProjInputs.vals_in_abs {ρ : RegionVar} {vs : List Val} {τs : List Ty} {vs' : List Val}
     (h : ProjInputs ρ vs τs vs') :
@@ -464,18 +480,18 @@ theorem ProjInputs.vals_in_abs {ρ : RegionVar} {vs : List Val} {τs : List Ty} 
     intro u hu; simp only [List.flatMap_cons, List.mem_append] at hu
     exact hu.elim (ProjInput.vals_in_abs hh u) (ih u)
 
-theorem ProjInputs.activeBorrowsMutTyped_tys {Ω : State} {regions : List RegionVar}
+theorem ProjInputs.activeBorrowsMutData_tys {Ω : State} {regions : List RegionVar}
     {ρ : RegionVar} {vs vs' : List Val} {τs : List Ty}
     (htyped : List.Forall₂ (WellTypedArg Ω regions) vs τs)
     (h : ProjInputs ρ vs τs vs') :
-    ((vs'.flatMap Val.flattenProjInput).flatMap Val.activeBorrowsMutTyped).map Prod.snd =
-      τs.flatMap (fun τ => τ.mutBorrowTysAt ρ) := by
+    ((vs'.flatMap Val.flattenProjInput).flatMap Val.activeBorrowsMutData).map Prod.snd =
+      τs.flatMap (fun τ => τ.mutBorrowDataTysAt ρ) := by
   induction h with
   | nil => rfl
   | cons hh _ ih =>
     cases htyped with
     | cons harg htl =>
-      simp [ProjInput.activeBorrowsMutTyped_tys (WellTypedArg.noNestedRef harg) hh, ih htl]
+      simp [ProjInput.activeBorrowsMutData_tys (WellTypedArg.noNestedRef harg) hh, ih htl]
 
 /-! ## 3. `FinalSym` and `InstSig` Pure Structure -/
 
@@ -613,17 +629,21 @@ theorem InstSig.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : Lis
   | @mk A_in A_out absIds _ hlen hnd hf ht hin hout _ hdisj =>
     exact ⟨absIds, A_in, A_out, hlen, hnd, hf, ht, hin, hout, hdisj, rfl⟩
 
-/-! ## 4. Type Erasure & Mutual Call Compatibility -/
+/-! ## 4. `BorrowChecksSem` & `BorrowChecksITree` Region Compatibility -/
 
-theorem BorrowChecksHLLC.fd_hllc_sig {prog : Prog} {prog_hllc : HLLC.Prog}
-    {fd : FunDecl} {fd_hllc : HLLC.FunDecl}
-    (hbc : BorrowChecksHLLC prog prog_hllc fd fd_hllc) :
-    fd_hllc.name = fd.name ∧
-    fd_hllc.params = fd.params.map (fun (x, τ) => (progVar x, eraseTySharp τ)) ∧
-    fd_hllc.retTy = eraseReturnTy fd ∧
+theorem BorrowChecksSem.fd_sig {E : LeanDev.ITree.Effect} {prog : Prog}
+    {fnEnv : FnEnv E} {fd : FunDecl} {fnSem : FnSem E}
+    (hbc : BorrowChecksSem prog fnEnv fd fnSem) :
     (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
     (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) := by
-  rcases hbc with ⟨_, _, _, _, _, _, _, _, _, _, hregs_p, hregs_r, _, hname, hparams, hret, _, _⟩
-  exact ⟨hname, hparams, hret, hregs_p, hregs_r⟩
+  rcases hbc with ⟨_, _, _, _, _, _, _, _, _, _, hregs_p, hregs_r, _⟩
+  exact ⟨hregs_p, hregs_r⟩
+
+theorem BorrowChecksITree.fd_sig {E : LeanDev.ITree.Effect} {prog : Prog}
+    {fnEnv : FnEnv E} {fd : FunDecl} {f_lean : FnLean E fd}
+    (hbc : BorrowChecksITree prog fnEnv fd f_lean) :
+    (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
+    (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) :=
+  BorrowChecksSem.fd_sig hbc
 
 end LeanDev.LLBCSharp.IrisWP

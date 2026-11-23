@@ -365,6 +365,83 @@ theorem hasHoleAddr_valHoleAddr? {m_addr : LoanMapF PL.Addr} {addrof : Loan → 
           ipureintro; simp [haddr ℓ a hget]
         | _ => iintro _ H; iexfalso; iexact H
 
+/-! ### External Value Stack & Fractional Heap Invariants (`ExternHeadCell`, `ExternStack`, `externHeap`) -/
+
+/-- Physical stack head cell for an external linked-list value: `0` when empty, `⟨bi, 0⟩` otherwise. -/
+def ExternHeadCell : List PL.BlockId → PL.Cell
+  | [] => .lit (.int 0)
+  | bi :: _ => .ptr ⟨bi, 0⟩
+
+/-- Physical cell array for the active elements of an external `intVec` (`xs : List Int`). -/
+def externVecCells (xs : List Int) : PL.PLVal := xs.map (fun x => .lit (.int x))
+
+@[simp] theorem externVecCells_length (xs : List Int) : (externVecCells xs).length = xs.length :=
+  List.length_map _
+
+/-- Pure stack cell-list correspondence for external `LLBC` values. -/
+def ExternStack : ExternTy → ExternVal → List PL.BlockId → PL.PLVal → Prop
+  | .intList, .intList xs, ptrs, vs =>
+    ptrs.length = xs.length ∧
+    vs = [ExternHeadCell ptrs, .lit (.int (xs.length : Int))]
+  | .intVec, .intVec xs, [], vs =>
+    xs = [] ∧
+    vs = [.lit (.int 0), .lit (.int 0), .lit (.int 0)]
+  | .intVec, .intVec xs, [bi, cap], vs =>
+    1 ≤ cap ∧ xs.length ≤ cap ∧
+    vs = [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))]
+  | _, _, _, _ => False
+
+theorem ExternStack.length_eq {e : ExternTy} {ev : ExternVal} {ptrs : List PL.BlockId} {vs : PL.PLVal}
+    (h : ExternStack e ev ptrs vs) : vs.length = e.sizeof := by
+  cases e <;> cases ev
+  · rcases h with ⟨_, rfl⟩; rfl
+  · exact False.elim h
+  · exact False.elim h
+  · rcases ptrs with _ | ⟨bi, _ | ⟨cap, _ | ⟨_, _⟩⟩⟩
+    · rcases h with ⟨_, rfl⟩; rfl
+    · exact False.elim h
+    · rcases h with ⟨_, _, rfl⟩; rfl
+    · exact False.elim h
+
+/-- Fractional heap node invariant for an external `intList` spine (`q : Qp`). -/
+def externListNodes (q : Qp) : List Int → List PL.BlockId → IProp GF
+  | [], [] => iprop(True)
+  | x :: xs, bi :: ptrs =>
+    iprop((bi ↦sz{.own q} 2) ∗
+          (⟨bi, 0⟩ ↦slice{.own q} [.lit (.int x), ExternHeadCell ptrs]) ∗
+          externListNodes q xs ptrs)
+  | _, _ => iprop(False)
+
+/-- Fractional heap invariant for an external `LLBC` value (`q : Qp`). -/
+def externHeap (q : Qp) : ExternTy → ExternVal → List PL.BlockId → IProp GF
+  | .intList, .intList xs, ptrs =>
+    iprop(⌜ptrs.length = xs.length⌝ ∗ externListNodes q xs ptrs)
+  | .intVec, .intVec xs, [] =>
+    iprop(⌜xs = []⌝)
+  | .intVec, .intVec xs, [bi, cap] =>
+    iprop(⌜1 ≤ cap ∧ xs.length ≤ cap⌝ ∗
+          (bi ↦sz{.own q} cap) ∗
+          (⟨bi, 0⟩ ↦slice{.own q} externVecCells xs) ∗
+          (∃ spare, ⌜spare.length = cap - xs.length⌝ ∗ (⟨bi, xs.length⟩ ↦slice{.own q} spare)))
+  | _, _, _ => iprop(False)
+
+instance instTimelessExternListNodes (q : Qp) :
+    (xs : List Int) → (ptrs : List PL.BlockId) → BI.Timeless (PROP := IProp GF) (externListNodes q xs ptrs)
+  | [], [] => by unfold externListNodes; infer_instance
+  | _ :: xs, _ :: ptrs => by
+    dsimp only [externListNodes]
+    haveI := instTimelessExternListNodes q xs ptrs
+    infer_instance
+  | [], _ :: _ | _ :: _, [] => by unfold externListNodes; infer_instance
+
+instance instTimelessExternHeap (q : Qp) (e : ExternTy) (ev : ExternVal) (ptrs : List PL.BlockId) :
+    BI.Timeless (PROP := IProp GF) (externHeap q e ev ptrs) := by
+  cases e <;> cases ev
+  · unfold externHeap; infer_instance
+  · unfold externHeap; infer_instance
+  · unfold externHeap; infer_instance
+  · rcases ptrs with _ | ⟨bi, _ | ⟨cap, _ | ⟨_, _⟩⟩⟩ <;> dsimp only [externHeap] <;> infer_instance
+
 /-! ### Separating-Conjunction Value Cell Ownership (`valCells`, `valCellsNoAddr`, `valCellsOpt`) -/
 
 /-- Separating-conjunction physical cell ownership of an `LLBC.Val` at address `a : PL.Addr`. -/
@@ -384,11 +461,14 @@ def valCells (addrof : Loan → PL.Addr) (a : PL.Addr) : LLBC.Val → IProp GF
   | .borrowShr ℓ   => iprop(a ↦cell .ptr (addrof ℓ))
   | .borrowRes ℓ   => iprop(a ↦cell .ptr (addrof ℓ))
   | .rawPtr bi off => iprop(a ↦cell .ptr ⟨bi, off⟩)
+  | .extern e ev ptrs =>
+      iprop((∃ vs, ⌜ExternStack e ev ptrs vs⌝ ∗ (a ↦slice vs)) ∗ externHeap 1 e ev ptrs)
   | .loc _ _ | .ptr _ => iprop(False)
 
 /-- Separating-conjunction physical cell ownership of an `LLBC.Val` without a direct address (`a = none`). -/
 def valCellsNoAddr (addrof : Loan → PL.Addr) : LLBC.Val → IProp GF
   | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .rawPtr _ _ => iprop(True)
+  | .extern e ev ptrs => externHeap 1 e ev ptrs
   | .pair v₀ v₁    => iprop(valCellsNoAddr addrof v₀ ∗ valCellsNoAddr addrof v₁)
   | .left v _ | .right v _ => valCellsNoAddr addrof v
   | .borrowMut ℓ v => valCells addrof (addrof ℓ) v
@@ -409,7 +489,7 @@ instance instTimelessValCells (addrof : Loan → PL.Addr) :
     (v : LLBC.Val) → (a : PL.Addr) → BI.Timeless (PROP := IProp GF) (valCells addrof a v)
   | .lit _, _ | .bot _, _ | .loanMut _ _, _ | .loanShr _ _, _
   | .borrowShr _, _ | .borrowRes _, _ | .rawPtr _ _, _
-  | .loc _ _, _ | .ptr _, _ => by unfold valCells; infer_instance
+  | .extern _ _ _, _ | .loc _ _, _ | .ptr _, _ => by unfold valCells; infer_instance
   | .pair v₀ v₁, a => by
     dsimp only [valCells]
     haveI := instTimelessValCells addrof v₀ a
@@ -431,7 +511,8 @@ instance instTimelessValCells (addrof : Loan → PL.Addr) :
 instance instTimelessValCellsNoAddr (addrof : Loan → PL.Addr) :
     (v : LLBC.Val) → BI.Timeless (PROP := IProp GF) (valCellsNoAddr addrof v)
   | .lit _ | .bot _ | .borrowShr _ | .borrowRes _ | .rawPtr _ _
-  | .loanMut _ _ | .loanShr _ _ | .loc _ _ | .ptr _ => by unfold valCellsNoAddr; infer_instance
+  | .extern _ _ _ | .loanMut _ _ | .loanShr _ _ | .loc _ _ | .ptr _ => by
+    unfold valCellsNoAddr; infer_instance
   | .pair v₀ v₁ => by
     dsimp only [valCellsNoAddr]
     haveI := instTimelessValCellsNoAddr addrof v₀
@@ -728,6 +809,7 @@ def ValConcretizes (addrof : Loan → PL.Addr) : LLBC.Val → PL.PLVal → Prop
   | .borrowShr ℓ, vs => vs = [.ptr (addrof ℓ)]
   | .borrowRes ℓ, vs => vs = [.ptr (addrof ℓ)]
   | .rawPtr bi off, vs => vs = [.ptr ⟨bi, off⟩]
+  | .extern e ev ptrs, vs => ExternStack e ev ptrs vs
   | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => False
 
 theorem ValConcretizes.length_eq {addrof : Loan → PL.Addr} {v : LLBC.Val} {vs : PL.PLVal}
@@ -736,6 +818,7 @@ theorem ValConcretizes.length_eq {addrof : Loan → PL.Addr} {v : LLBC.Val} {vs 
   induction v generalizing vs with
   | lit l | rawPtr _ _ => subst h; rfl
   | bot τ => exact h
+  | extern e ev ptrs => exact ExternStack.length_eq h
   | pair v₀ v₁ ih₀ ih₁ =>
     rcases h with ⟨vs₀, vs₁, rfl, h₀, h₁⟩
     simp [Val.sizeof, ih₀ h₀, ih₁ h₁]
@@ -843,6 +926,12 @@ theorem valCells_split_concretizes {addrof : Loan → PL.Addr} {a : PL.Addr} {v 
       iframe Hptr
       ipureintro; rfl
     · itrivial
+  | extern e ev ptrs =>
+    dsimp only [valCells, valCellsNoAddr, ValConcretizes]
+    iintro ⟨⟨%vs, %hest, Hsl⟩, Hext⟩
+    isplitl [Hsl]
+    · iexists vs; iframe Hsl; ipureintro; exact hest
+    · iexact Hext
   | loanMut _ _ | loanShr _ _ => simp [Val.hasOuterLoan] at hloan
   | loc _ _ | ptr _ =>
     dsimp only [valCells]
@@ -903,27 +992,18 @@ theorem valCells_join_concretizes {addrof : Loan → PL.Addr} {a : PL.Addr} {v :
     dsimp only [valCells, valCellsNoAddr]
     rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.ptr (addrof ℓ))).to_eq]
     iintro ⟨Hptr, _⟩; iexact Hptr
+  | extern e ev ptrs =>
+    dsimp only [valCells, valCellsNoAddr, ValConcretizes] at hc ⊢
+    iintro ⟨Hsl, Hext⟩
+    iframe Hext
+    iexists vs; iframe Hsl; ipureintro; exact hc
   | loanMut _ _ | loanShr _ _ | loc _ _ | ptr _ => exact False.elim hc
-
-theorem valCellsNoAddr_of_copyVal {addrof : Loan → PL.Addr} {v v' : LLBC.Val}
-    (hv : v.isLLBC = Bool.true) (hcopy : CopyVal v v') :
-    ⊢@{IProp GF} valCellsNoAddr addrof v' := by
-  induction hcopy with
-  | scalar _ | sharedBorrow _ | rawPtr _ _ => dsimp [valCellsNoAddr]; itrivial
-  | ptr _ => simp [Val.isLLBC] at hv
-  | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih =>
-    simp only [Val.isLLBC] at hv
-    exact ih hv
-  | loc _ _ => simp [Val.isLLBC] at hv
-  | pair _ _ ih₀ ih₁ =>
-    simp only [Val.isLLBC, Bool.and_eq_true] at hv
-    dsimp [valCellsNoAddr]
-    exact BI.emp_sep.2.trans (BI.sep_mono (ih₀ hv.1) (ih₁ hv.2))
 
 /-- Whether `v` contains no `.loanShr` wrapper anywhere. -/
 def _root_.LeanDev.LLBC.Val.hasNoLoanShr : LLBC.Val → Bool
   | .loanShr _ _ => Bool.false
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ | .rawPtr _ _ => Bool.true
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ | .rawPtr _ _
+  | .extern _ _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v | .loc _ v => v.hasNoLoanShr
   | .pair v₀ v₁ => v₀.hasNoLoanShr && v₁.hasNoLoanShr
 
@@ -942,6 +1022,7 @@ def _root_.LeanDev.LLBC.Val.stripShrLoans : LLBC.Val → LLBC.Val
   | .loc ℓ v => .loc ℓ v.stripShrLoans
   | .ptr ℓ => .ptr ℓ
   | .rawPtr bi off => .rawPtr bi off
+  | .extern e ev ptrs => .extern e ev ptrs
 
 @[simp]
 theorem _root_.LeanDev.LLBC.Val.sizeof_stripShrLoans (v : LLBC.Val) :
@@ -961,36 +1042,43 @@ theorem valCells_copy_acc {addrof : Loan → PL.Addr} {a : PL.Addr} {v v' : LLBC
     (hcopy : CopyVal v v')
     (hnoShr : v.hasNoLoanShr = Bool.true := by rfl) :
     valCells addrof a v ⊢@{IProp GF}
-      ∃ vs, ⌜ValConcretizes addrof v' vs ∧ vs.length = v.sizeof⌝ ∗
-        (a ↦slice vs) ∗ ((a ↦slice vs) -∗ valCells addrof a v) := by
+      (∃ vs, ⌜ValConcretizes addrof v' vs ∧ vs.length = v.sizeof⌝ ∗
+        (a ↦slice vs) ∗ ((a ↦slice vs) -∗ valCells addrof a v)) ∗
+      valCellsNoAddr addrof v' := by
   induction hcopy generalizing a with
   | scalar l =>
-    dsimp only [valCells]
+    dsimp only [valCells, valCellsNoAddr]
     iintro Hc
-    iexists [.lit (PL.compileLit l)]
-    rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (PL.compileLit l))).to_eq]
-    iframe Hc
-    isplit
-    · ipureintro; exact ⟨rfl, rfl⟩
-    · iintro Hc; iexact Hc
+    isplitl [Hc]
+    · iexists [.lit (PL.compileLit l)]
+      rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.lit (PL.compileLit l))).to_eq]
+      iframe Hc
+      isplit
+      · ipureintro; exact ⟨rfl, rfl⟩
+      · iintro Hc; iexact Hc
+    · itrivial
   | rawPtr bi off =>
-    dsimp only [valCells]
+    dsimp only [valCells, valCellsNoAddr]
     iintro Hc
-    iexists [.ptr ⟨bi, off⟩]
-    rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.ptr ⟨bi, off⟩)).to_eq]
-    iframe Hc
-    isplit
-    · ipureintro; exact ⟨rfl, rfl⟩
-    · iintro Hc; iexact Hc
+    isplitl [Hc]
+    · iexists [.ptr ⟨bi, off⟩]
+      rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.ptr ⟨bi, off⟩)).to_eq]
+      iframe Hc
+      isplit
+      · ipureintro; exact ⟨rfl, rfl⟩
+      · iintro Hc; iexact Hc
+    · itrivial
   | sharedBorrow ℓ =>
-    dsimp only [valCells]
+    dsimp only [valCells, valCellsNoAddr]
     iintro Hptr
-    iexists [.ptr (addrof ℓ)]
-    rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.ptr (addrof ℓ))).to_eq]
-    iframe Hptr
-    isplit
-    · ipureintro; exact ⟨rfl, rfl⟩
-    · iintro Hptr; iexact Hptr
+    isplitl [Hptr]
+    · iexists [.ptr (addrof ℓ)]
+      rw [(PL.Iris.pointsToSlice_singleton a (.own 1) (.ptr (addrof ℓ))).to_eq]
+      iframe Hptr
+      isplit
+      · ipureintro; exact ⟨rfl, rfl⟩
+      · iintro Hptr; iexact Hptr
+    · itrivial
   | ptr ℓ =>
     dsimp only [valCells]
     iintro Hfalse; iexfalso; iexact Hfalse
@@ -1001,66 +1089,72 @@ theorem valCells_copy_acc {addrof : Loan → PL.Addr} {a : PL.Addr} {v v' : LLBC
     iintro Hfalse; iexfalso; iexact Hfalse
   | @sumLeft v₀ v₀' τ₁ hcopy₀ ih =>
     simp only [Val.hasNoLoanShr] at hnoShr
-    dsimp only [valCells]
+    dsimp only [valCells, valCellsNoAddr]
     iintro ⟨Htag, Hv, %pad, %hpad, Hpad⟩
-    icases ih hnoShr (a := a.shift 1) $$ Hv with ⟨%vs₀, ⟨%hc₀, %hlen₀⟩, Hsl₀, Hclose⟩
+    icases ih hnoShr (a := a.shift 1) $$ Hv with ⟨⟨%vs₀, ⟨%hc₀, %hlen₀⟩, Hsl₀, Hclose⟩, Hno⟩
     have hsz₀ : v₀'.sizeof = v₀.sizeof := hcopy₀.sizeof_eq
-    iexists (.false :: (vs₀ ++ pad))
-    rw [PL.Iris.pointsToSlice_cons, (PL.Iris.pointsToSlice_append (a.shift 1) (.own 1) vs₀ pad).to_eq,
-        hlen₀, PL.Addr.shift_shift]
-    iframe Htag Hsl₀ Hpad
-    isplit
-    · ipureintro
-      refine ⟨⟨vs₀, pad, rfl, hc₀, by rw [hsz₀, hpad]⟩, ?_⟩
-      simp only [List.length_cons, List.length_append, hlen₀, hpad, Val.sizeof]
-      omega
-    · iintro ⟨Htag, Hsl₀, Hpad⟩
-      iframe Htag
-      isplitl [Hclose Hsl₀]
-      · iapply Hclose $$ Hsl₀
-      · iexists pad; iframe Hpad; ipureintro; exact hpad
+    isplitr [Hno]
+    · iexists (.false :: (vs₀ ++ pad))
+      rw [PL.Iris.pointsToSlice_cons, (PL.Iris.pointsToSlice_append (a.shift 1) (.own 1) vs₀ pad).to_eq,
+          hlen₀, PL.Addr.shift_shift]
+      iframe Htag Hsl₀ Hpad
+      isplit
+      · ipureintro
+        refine ⟨⟨vs₀, pad, rfl, hc₀, by rw [hsz₀, hpad]⟩, ?_⟩
+        simp only [List.length_cons, List.length_append, hlen₀, hpad, Val.sizeof]
+        omega
+      · iintro ⟨Htag, Hsl₀, Hpad⟩
+        iframe Htag
+        isplitl [Hclose Hsl₀]
+        · iapply Hclose $$ Hsl₀
+        · iexists pad; iframe Hpad; ipureintro; exact hpad
+    · iexact Hno
   | @sumRight v₀ v₀' τ₀ hcopy₀ ih =>
     simp only [Val.hasNoLoanShr] at hnoShr
-    dsimp only [valCells]
+    dsimp only [valCells, valCellsNoAddr]
     iintro ⟨Htag, Hv, %pad, %hpad, Hpad⟩
-    icases ih hnoShr (a := a.shift 1) $$ Hv with ⟨%vs₀, ⟨%hc₀, %hlen₀⟩, Hsl₀, Hclose⟩
+    icases ih hnoShr (a := a.shift 1) $$ Hv with ⟨⟨%vs₀, ⟨%hc₀, %hlen₀⟩, Hsl₀, Hclose⟩, Hno⟩
     have hsz₀ : v₀'.sizeof = v₀.sizeof := hcopy₀.sizeof_eq
-    iexists (.true :: (vs₀ ++ pad))
-    rw [PL.Iris.pointsToSlice_cons, (PL.Iris.pointsToSlice_append (a.shift 1) (.own 1) vs₀ pad).to_eq,
-        hlen₀, PL.Addr.shift_shift]
-    iframe Htag Hsl₀ Hpad
-    isplit
-    · ipureintro
-      refine ⟨⟨vs₀, pad, rfl, hc₀, by rw [hsz₀, hpad]⟩, ?_⟩
-      simp only [List.length_cons, List.length_append, hlen₀, hpad, Val.sizeof]
-      omega
-    · iintro ⟨Htag, Hsl₀, Hpad⟩
-      iframe Htag
-      isplitl [Hclose Hsl₀]
-      · iapply Hclose $$ Hsl₀
-      · iexists pad; iframe Hpad; ipureintro; exact hpad
+    isplitr [Hno]
+    · iexists (.true :: (vs₀ ++ pad))
+      rw [PL.Iris.pointsToSlice_cons, (PL.Iris.pointsToSlice_append (a.shift 1) (.own 1) vs₀ pad).to_eq,
+          hlen₀, PL.Addr.shift_shift]
+      iframe Htag Hsl₀ Hpad
+      isplit
+      · ipureintro
+        refine ⟨⟨vs₀, pad, rfl, hc₀, by rw [hsz₀, hpad]⟩, ?_⟩
+        simp only [List.length_cons, List.length_append, hlen₀, hpad, Val.sizeof]
+        omega
+      · iintro ⟨Htag, Hsl₀, Hpad⟩
+        iframe Htag
+        isplitl [Hclose Hsl₀]
+        · iapply Hclose $$ Hsl₀
+        · iexists pad; iframe Hpad; ipureintro; exact hpad
+    · iexact Hno
   | pair _ _ ih₀ ih₁ =>
     simp only [Val.hasNoLoanShr, Bool.and_eq_true] at hnoShr
-    dsimp only [valCells, Val.sizeof]
+    dsimp only [valCells, valCellsNoAddr, Val.sizeof]
     iintro ⟨Hv₀, Hv₁⟩
-    icases ih₀ hnoShr.1 $$ Hv₀ with ⟨%vs₀, ⟨%hc₀, %hlen₀⟩, Hsl₀, Hclose₀⟩
-    icases ih₁ hnoShr.2 $$ Hv₁ with ⟨%vs₁, ⟨%hc₁, %hlen₁⟩, Hsl₁, Hclose₁⟩
-    iexists (vs₀ ++ vs₁)
-    rw [(PL.Iris.pointsToSlice_append a (.own 1) vs₀ vs₁).to_eq, hlen₀]
-    iframe Hsl₀ Hsl₁
-    isplit
-    · ipureintro
-      exact ⟨⟨vs₀, vs₁, rfl, hc₀, hc₁⟩, by simp [hlen₀, hlen₁]⟩
-    · iintro ⟨Hsl₀, Hsl₁⟩
-      isplitl [Hclose₀ Hsl₀]
-      · iapply Hclose₀ $$ Hsl₀
-      · iapply Hclose₁ $$ Hsl₁
+    icases ih₀ hnoShr.1 $$ Hv₀ with ⟨⟨%vs₀, ⟨%hc₀, %hlen₀⟩, Hsl₀, Hclose₀⟩, Hno₀⟩
+    icases ih₁ hnoShr.2 $$ Hv₁ with ⟨⟨%vs₁, ⟨%hc₁, %hlen₁⟩, Hsl₁, Hclose₁⟩, Hno₁⟩
+    isplitr [Hno₀ Hno₁]
+    · iexists (vs₀ ++ vs₁)
+      rw [(PL.Iris.pointsToSlice_append a (.own 1) vs₀ vs₁).to_eq, hlen₀]
+      iframe Hsl₀ Hsl₁
+      isplit
+      · ipureintro
+        exact ⟨⟨vs₀, vs₁, rfl, hc₀, hc₁⟩, by simp [hlen₀, hlen₁]⟩
+      · iintro ⟨Hsl₀, Hsl₁⟩
+        isplitl [Hclose₀ Hsl₀]
+        · iapply Hclose₀ $$ Hsl₀
+        · iapply Hclose₁ $$ Hsl₁
+    · iframe Hno₀ Hno₁
 
 theorem valCells_congr_addrof {addrof₁ addrof₂ : Loan → PL.Addr} {a : PL.Addr} {v : LLBC.Val}
     (h : ∀ ℓ, v.containsLoan ℓ = Bool.true → addrof₁ ℓ = addrof₂ ℓ) :
     valCells (GF := GF) addrof₁ a v = valCells addrof₂ a v := by
   induction v generalizing a with
-  | lit _ | bot _ | loc _ _ | ptr _ | rawPtr _ _ => rfl
+  | lit _ | bot _ | loc _ _ | ptr _ | rawPtr _ _ | extern _ _ _ => rfl
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.containsLoan, Bool.or_eq_true] at h
     dsimp only [valCells]
@@ -1085,7 +1179,8 @@ theorem valCellsNoAddr_congr_addrof {addrof₁ addrof₂ : Loan → PL.Addr} {v 
     (h : ∀ ℓ, v.containsLoan ℓ = Bool.true → addrof₁ ℓ = addrof₂ ℓ) :
     valCellsNoAddr (GF := GF) addrof₁ v = valCellsNoAddr addrof₂ v := by
   induction v with
-  | lit _ | bot _ | borrowShr _ | borrowRes _ | loanMut _ _ | loanShr _ _ | loc _ _ | ptr _ | rawPtr _ _ => rfl
+  | lit _ | bot _ | borrowShr _ | borrowRes _ | loanMut _ _ | loanShr _ _
+  | loc _ _ | ptr _ | rawPtr _ _ | extern _ _ _ => rfl
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.containsLoan, Bool.or_eq_true] at h
     dsimp only [valCellsNoAddr]
@@ -1372,6 +1467,102 @@ theorem fractional_sized_slice (a : PL.Addr) (k : Nat) :
       iapply (Fractional.fractional (Φ := fun q => a ↦slice{.own q} vs₁) p q).mpr
       iframe H₁ H₂
 
+instance instFractionalExternListNodes :
+    (xs : List Int) → (ptrs : List PL.BlockId) →
+      Fractional (PROP := IProp GF) (fun q => externListNodes q xs ptrs)
+  | [], [] => by unfold externListNodes; infer_instance
+  | x :: xs, bi :: ptrs => by
+    dsimp only [externListNodes]
+    haveI := instFractionalExternListNodes xs ptrs
+    infer_instance
+  | [], _ :: _ | _ :: _, [] =>
+    ⟨fun _ _ => ⟨by dsimp [externListNodes]; iintro H; iexfalso; iexact H,
+                 by dsimp [externListNodes]; iintro ⟨H, _⟩; iexact H⟩⟩
+
+instance instAsFractionalExternListNodes (xs : List Int) (ptrs : List PL.BlockId) (q : Qp) :
+    AsFractional (PROP := IProp GF) (externListNodes q xs ptrs) ioΦ
+      (fun q => externListNodes q xs ptrs) ioq q :=
+  fractional_as_fractional (Φ := fun q => externListNodes q xs ptrs) q
+
+instance (priority := high) instFrameExternListNodes (p : Bool) (xs : List Int) (ptrs : List PL.BlockId)
+    (q₁ q₂ r : Qp) [FrameFractionalQp q₁ q₂ r] :
+    Frame (PROP := IProp GF) p (externListNodes q₁ xs ptrs) (externListNodes q₂ xs ptrs)
+      (externListNodes r xs ptrs) :=
+  frame_fractional (fun q => externListNodes q xs ptrs) q₁ q₂ r
+
+instance instFractionalExternHeap (e : ExternTy) (ev : ExternVal) (ptrs : List PL.BlockId) :
+    Fractional (PROP := IProp GF) (fun q => externHeap q e ev ptrs) := by
+  cases e <;> cases ev
+  · rename_i xs
+    refine ⟨fun p q => ⟨?_, ?_⟩⟩
+    · dsimp only [externHeap]
+      iintro ⟨%hlen, H⟩
+      icases (Fractional.fractional (PROP := IProp GF) (Φ := fun q => externListNodes q xs ptrs) p q).mp $$ H
+        with ⟨H₁, H₂⟩
+      isplitl [H₁]
+      · isplit
+        · ipureintro; exact hlen
+        · iexact H₁
+      · isplit
+        · ipureintro; exact hlen
+        · iexact H₂
+    · dsimp only [externHeap]
+      iintro ⟨⟨%hlen, H₁⟩, ⟨_, H₂⟩⟩
+      isplit; · ipureintro; exact hlen
+      iapply (Fractional.fractional (PROP := IProp GF) (Φ := fun q => externListNodes q xs ptrs) p q).mpr
+      iframe H₁ H₂
+  · exact ⟨fun _ _ => ⟨by dsimp [externHeap]; iintro H; iexfalso; iexact H,
+                       by dsimp [externHeap]; iintro ⟨H, _⟩; iexact H⟩⟩
+  · exact ⟨fun _ _ => ⟨by dsimp [externHeap]; iintro H; iexfalso; iexact H,
+                       by dsimp [externHeap]; iintro ⟨H, _⟩; iexact H⟩⟩
+  · rename_i xs
+    rcases ptrs with _ | ⟨bi, _ | ⟨cap, _ | ⟨_, _⟩⟩⟩
+    · refine ⟨fun p q => ⟨?_, ?_⟩⟩
+      · dsimp only [externHeap]; iintro %h; isplit <;> ipureintro <;> exact h
+      · dsimp only [externHeap]; iintro ⟨%h, _⟩; ipureintro; exact h
+    · exact ⟨fun _ _ => ⟨by dsimp [externHeap]; iintro H; iexfalso; iexact H,
+                         by dsimp [externHeap]; iintro ⟨H, _⟩; iexact H⟩⟩
+    · refine ⟨fun p q => ⟨?_, ?_⟩⟩
+      · dsimp only [externHeap]
+        iintro ⟨%hbound, Hsz, Hsl, Hsp⟩
+        icases (Fractional.fractional (PROP := IProp GF) (Φ := fun q => bi ↦sz{.own q} cap) p q).mp $$ Hsz
+          with ⟨Hsz₁, Hsz₂⟩
+        icases (Fractional.fractional (PROP := IProp GF)
+            (Φ := fun q => ⟨bi, 0⟩ ↦slice{.own q} externVecCells xs) p q).mp $$ Hsl
+          with ⟨Hsl₁, Hsl₂⟩
+        icases (fractional_sized_slice (GF := GF) ⟨bi, xs.length⟩ (cap - xs.length)).fractional p q |>.mp $$ Hsp
+          with ⟨Hsp₁, Hsp₂⟩
+        isplitl [Hsz₁ Hsl₁ Hsp₁]
+        · isplit; · ipureintro; exact hbound
+          iframe Hsz₁ Hsl₁ Hsp₁
+        · isplit; · ipureintro; exact hbound
+          iframe Hsz₂ Hsl₂ Hsp₂
+      · dsimp only [externHeap]
+        iintro ⟨⟨%hbound, Hsz₁, Hsl₁, Hsp₁⟩, ⟨_, Hsz₂, Hsl₂, Hsp₂⟩⟩
+        isplit; · ipureintro; exact hbound
+        isplitl [Hsz₁ Hsz₂]
+        · iapply (Fractional.fractional (PROP := IProp GF) (Φ := fun q => bi ↦sz{.own q} cap) p q).mpr
+          iframe Hsz₁ Hsz₂
+        isplitl [Hsl₁ Hsl₂]
+        · iapply (Fractional.fractional (PROP := IProp GF)
+              (Φ := fun q => ⟨bi, 0⟩ ↦slice{.own q} externVecCells xs) p q).mpr
+          iframe Hsl₁ Hsl₂
+        · iapply (fractional_sized_slice (GF := GF) ⟨bi, xs.length⟩ (cap - xs.length)).fractional p q |>.mpr
+          iframe Hsp₁ Hsp₂
+    · exact ⟨fun _ _ => ⟨by dsimp [externHeap]; iintro H; iexfalso; iexact H,
+                         by dsimp [externHeap]; iintro ⟨H, _⟩; iexact H⟩⟩
+
+instance instAsFractionalExternHeap (e : ExternTy) (ev : ExternVal) (ptrs : List PL.BlockId) (q : Qp) :
+    AsFractional (PROP := IProp GF) (externHeap q e ev ptrs) ioΦ
+      (fun q => externHeap q e ev ptrs) ioq q :=
+  fractional_as_fractional (Φ := fun q => externHeap q e ev ptrs) q
+
+instance (priority := high) instFrameExternHeap (p : Bool) (e : ExternTy) (ev : ExternVal)
+    (ptrs : List PL.BlockId) (q₁ q₂ r : Qp) [FrameFractionalQp q₁ q₂ r] :
+    Frame (PROP := IProp GF) p (externHeap q₁ e ev ptrs) (externHeap q₂ e ev ptrs)
+      (externHeap r e ev ptrs) :=
+  frame_fractional (fun q => externHeap q e ev ptrs) q₁ q₂ r
+
 /-- Fractional read-only physical cell ownership of an `LLBC.Val` at `a : PL.Addr`
     (independent of `addrof`, using persistent `ℓ ↦addr a'` tokens). -/
 def shrValCells (q : Qp) (a : PL.Addr) : LLBC.Val → IProp GF
@@ -1390,6 +1581,8 @@ def shrValCells (q : Qp) (a : PL.Addr) : LLBC.Val → IProp GF
   | .borrowShr ℓ   => iprop(∃ a', (ℓ ↦addr a') ∗ (a ↦cell{.own q} .ptr a'))
   | .borrowRes ℓ   => iprop(∃ a', (ℓ ↦addr a') ∗ (a ↦cell{.own q} .ptr a'))
   | .rawPtr bi off => iprop(a ↦cell{.own q} .ptr ⟨bi, off⟩)
+  | .extern e ev ptrs =>
+      iprop((∃ vs, ⌜ExternStack e ev ptrs vs⌝ ∗ (a ↦slice{.own q} vs)) ∗ externHeap q e ev ptrs)
   | .loc _ _ | .ptr _ => iprop(False)
 
 /-- **Detached fractional shared loan token** `ℓ ↦shr{q} v`:
@@ -1404,7 +1597,7 @@ instance instTimelessShrValCells (q : Qp) :
     (v : LLBC.Val) → (a : PL.Addr) → BI.Timeless (PROP := IProp GF) (shrValCells q a v)
   | .lit _, _ | .bot _, _ | .loanMut _ _, _ | .loanShr _ _, _
   | .borrowShr _, _ | .borrowRes _, _ | .rawPtr _ _, _
-  | .loc _ _, _ | .ptr _, _ => by unfold shrValCells; infer_instance
+  | .extern _ _ _, _ | .loc _ _, _ | .ptr _, _ => by unfold shrValCells; infer_instance
   | .pair v₀ v₁, a => by
     dsimp only [shrValCells]
     haveI := instTimelessShrValCells q v₀ a
@@ -1437,6 +1630,35 @@ instance instFractionalShrValCells :
     inferInstanceAs (Fractional (fun q => a ↦cell{.own q} .lit (PL.compileLit l)))
   | .rawPtr bi off, a =>
     inferInstanceAs (Fractional (fun q => a ↦cell{.own q} .ptr ⟨bi, off⟩))
+  | .extern e ev ptrs, a =>
+    ⟨fun p q => ⟨by
+      dsimp only [shrValCells]
+      iintro ⟨⟨%vs, %hest, Hsl⟩, Hext⟩
+      icases (Fractional.fractional (PROP := IProp GF) (Φ := fun q => a ↦slice{.own q} vs) p q).mp $$ Hsl
+        with ⟨H₁, H₂⟩
+      icases (Fractional.fractional (PROP := IProp GF) (Φ := fun q => externHeap q e ev ptrs) p q).mp $$ Hext
+        with ⟨E₁, E₂⟩
+      isplitl [H₁ E₁]
+      · isplitl [H₁]
+        · iexists vs; iframe H₁; ipureintro; exact hest
+        · iexact E₁
+      · isplitl [H₂]
+        · iexists vs; iframe H₂; ipureintro; exact hest
+        · iexact E₂,
+     by
+      dsimp only [shrValCells]
+      iintro ⟨⟨⟨%vs₁, %hest₁, H₁⟩, E₁⟩, ⟨⟨%vs₂, %hest₂, H₂⟩, E₂⟩⟩
+      icases pointsToSlice_agree_of_length_eq
+          ((ExternStack.length_eq hest₁).trans (ExternStack.length_eq hest₂).symm) $$ [H₁ H₂] with %heq
+      · iframe H₁ H₂
+      subst heq
+      isplitl [H₁ H₂]
+      · iexists vs₁
+        isplit; · ipureintro; exact hest₁
+        iapply (Fractional.fractional (PROP := IProp GF) (Φ := fun q => a ↦slice{.own q} vs₁) p q).mpr
+        iframe H₁ H₂
+      · iapply (Fractional.fractional (PROP := IProp GF) (Φ := fun q => externHeap q e ev ptrs) p q).mpr
+        iframe E₁ E₂⟩⟩
   | .bot τ, a =>
     fractional_sized_slice a τ.sizeof
   | .pair v₀ v₁, a => by
@@ -1830,7 +2052,7 @@ theorem valCells_to_shrValCells {m_addr : LoanMapF PL.Addr} {addrof : Loan → P
         ownAddrMap m_addr' ∗
         shrValCells 1 a v := by
   induction v generalizing a m_addr with
-  | lit l | bot τ | rawPtr _ _ =>
+  | lit l | bot τ | rawPtr _ _ | extern _ _ _ =>
     dsimp only [valCells, shrValCells]
     iintro Haddr Hv; imodintro; iexists m_addr; iframe Haddr Hv; ipureintro; exact haddr
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -1874,7 +2096,7 @@ theorem shrValCells_to_valCells {m_addr : LoanMapF PL.Addr} {addrof : Loan → P
     ⊢@{IProp GF} ownAddrMap m_addr -∗ shrValCells 1 a v -∗
       ownAddrMap m_addr ∗ valCells addrof a v := by
   induction v generalizing a with
-  | lit l | bot τ | rawPtr _ _ =>
+  | lit l | bot τ | rawPtr _ _ | extern _ _ _ =>
     dsimp only [valCells, shrValCells]; iintro Haddr Hs; iframe Haddr Hs
   | pair v₀ v₁ ih₀ ih₁ =>
     dsimp only [valCells, shrValCells]
@@ -1911,7 +2133,7 @@ theorem shrValCells_to_valCells {m_addr : LoanMapF PL.Addr} {addrof : Loan → P
 
 /-- Strict upper bound on all loan identifiers appearing in `v : Val`. -/
 def _root_.LeanDev.LLBC.Val.maxLoanBound : LLBC.Val → Loan
-  | .lit _ | .bot _ | .rawPtr _ _ => 0
+  | .lit _ | .bot _ | .rawPtr _ _ | .extern _ _ _ => 0
   | .pair v₀ v₁ => max v₀.maxLoanBound v₁.maxLoanBound
   | .left v _ | .right v _ => v.maxLoanBound
   | .loanMut ℓ _ | .borrowShr ℓ | .borrowRes ℓ | .ptr ℓ => ℓ + 1
@@ -1920,7 +2142,7 @@ def _root_.LeanDev.LLBC.Val.maxLoanBound : LLBC.Val → Loan
 theorem _root_.LeanDev.LLBC.Val.containsLoan_false_of_maxLoanBound_le {v : LLBC.Val} {ℓ : Loan}
     (hle : v.maxLoanBound ≤ ℓ) : v.containsLoan ℓ = Bool.false := by
   induction v with
-  | lit _ | bot _ | rawPtr _ _ => rfl
+  | lit _ | bot _ | rawPtr _ _ | extern _ _ _ => rfl
   | pair v₀ v₁ ih₀ ih₁ =>
     simp only [Val.maxLoanBound, Nat.max_le] at hle
     simp [Val.containsLoan, ih₀ hle.1, ih₁ hle.2]

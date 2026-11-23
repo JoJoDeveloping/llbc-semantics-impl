@@ -164,8 +164,8 @@ theorem insideSharedValue_of_insideBorrowedValue_false {h : Hole}
     simp only [Hole.insideBorrowedValue, Bool.or_eq_false_iff] at hb
     cases δ <;> simp [Hole.insideSharedValue, ValStep.isShared, ValStep.isBorrowed, ih hb.2] at hb ⊢
 
-theorem StateRelCore.preserves_loanShrClean {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hz : Ω_l.LoanShrClean) :
+theorem StateRelCoreI.preserves_loanShrClean {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hz : Ω_l.LoanShrClean) :
     Ω_r.LoanShrClean := by
   induction hrel with
   | refl => exact hz
@@ -330,8 +330,8 @@ private theorem atMostOneOf_substLoan_of_eq {Ω : State} {ℓ_new ℓ_old ℓ �
     obtain ⟨u, hu, rfl⟩ := Option.map_eq_some_iff.mp hg
     rw [henv id u hu] at hp; exact hcross ⟨⟨id, u, hu, hp⟩, by omega⟩
 
-theorem StateRelCore.preserves_uniqueLoanShr {Ω_l Ω_r : State}
-    (hrel : StateRelCore Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hu : Ω_l.UniqueLoanShr) :
+theorem StateRelCoreI.preserves_uniqueLoanShr {Ω_l Ω_r : State}
+    (hrel : StateRelCoreI Ω_l Ω_r) (hall : Ω_l.AllUniqueAbs) (hu : Ω_l.UniqueLoanShr) :
     Ω_r.UniqueLoanShr := by
   induction hrel with
   | refl => exact hu
@@ -703,14 +703,16 @@ theorem findSharedLoanVal?_hole_relocate {Ω Ω₁ : State} {h : Hole} {u w_h v_
       exact (State.findSharedLoanVal?_eq_some_iff hamo_r).mpr (.inl ⟨id, v_new, State.set_self .., hv_find.trans hfu⟩)
 
 
-theorem StateRelHLLC.preserves_loanShrClean {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hz : Ω_l.LoanShrClean) :
+theorem StateRelITree.preserves_loanShrClean {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (hall : Ω_l.AllUniqueAbs) (hz : Ω_l.LoanShrClean) :
     Ω_r.LoanShrClean :=
-  hrel.toCore.preserves_loanShrClean hall hz
+  hrel.toCoreI.preserves_loanShrClean hall hz
 
-theorem StateRelHLLC.preserves_uniqueLoanShr {Ω_l Ω_r : State} {k e : HLLC.Expr}
-    (hrel : StateRelHLLC Ω_l Ω_r k e) (hall : Ω_l.AllUniqueAbs) (hu : Ω_l.UniqueLoanShr) :
+theorem StateRelITree.preserves_uniqueLoanShr {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω_r : State} {k_r k_l : ContITree E R}
+    (hrel : StateRelITree Ω_l Ω_r k_r k_l) (hall : Ω_l.AllUniqueAbs) (hu : Ω_l.UniqueLoanShr) :
     Ω_r.UniqueLoanShr :=
-  hrel.toCore.preserves_uniqueLoanShr hall hu
+  hrel.toCoreI.preserves_uniqueLoanShr hall hu
 
 end LeanDev.LLBCSharp

@@ -108,7 +108,7 @@ theorem EvalRval.preserves_loanShr {m : SymMode} {Ω Ω' : State} {rv : Rval} {v
     rcases hloan with ⟨_, rfl, rfl⟩ | ⟨hnot, hfresh, rfl⟩
     · rw [State.update_self_of_lookup_uniqueAbsIn huniq hlook] at hupd
       injection hupd with heq; subst heq; exact ⟨hu, hz⟩
-    · have hrel := StateRelCore.freshSharedLoan hlook hfresh hupd (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl) huniq
+    · have hrel := StateRelCoreI.freshSharedLoan hlook hfresh hupd (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl) huniq
         (fun h' heq => ResolvePlace.ne_step_loanShr_of_not_loanShr (heq ▸ hres) (heq ▸ hlook)
           (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl)) hvalid
       exact ⟨hrel.preserves_uniqueLoanShr hall hu, hrel.preserves_loanShrClean hall hz⟩
@@ -117,7 +117,7 @@ theorem EvalRval.preserves_loanShr {m : SymMode} {Ω Ω' : State} {rv : Rval} {v
     rcases hloan with ⟨_, rfl, rfl⟩ | ⟨hnot, hfresh, rfl⟩
     · rw [State.update_self_of_lookup_uniqueAbsIn huniq hlook] at hupd
       injection hupd with heq; subst heq; exact ⟨hu, hz⟩
-    · have hrel := StateRelCore.freshSharedLoan hlook hfresh hupd (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl) huniq
+    · have hrel := StateRelCoreI.freshSharedLoan hlook hfresh hupd (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl) huniq
         (fun h' heq => ResolvePlace.ne_step_loanShr_of_not_loanShr (heq ▸ hres) (heq ▸ hlook)
           (by rintro ℓ₀ w rfl; exact hnot ℓ₀ w rfl)) hvalid
       exact ⟨hrel.preserves_uniqueLoanShr hall hu, hrel.preserves_loanShrClean hall hz⟩
@@ -159,9 +159,9 @@ theorem findSharedLoanVal?_removeAbs_no_loanShr {Ω : State} {A : RegionAbs} {�
       rw [Val.findSharedLoan?_eq_none_iff.mpr (hno z hz)] at hf; cases hf
     · exact .inr ⟨B, List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr he]⟩, z, hz, hf⟩
 
-theorem ReleaseAbsValsHLLC.vals_countLoanShr_zero {Ω₀ Ω' : State} {vs : List Val}
+theorem ReleaseAbsValsI.vals_countLoanShr_zero {Ω₀ Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω₀ vs Ω' pairs shrPairs) {z : Val} (hz : z ∈ vs) (ℓ : Loan) :
+    (hrel : ReleaseAbsValsI Ω₀ vs Ω' pairs shrPairs) {z : Val} (hz : z ∈ vs) (ℓ : Loan) :
     z.countLoanShr ℓ = 0 := by
   induction hrel with
   | nil => cases hz
@@ -183,9 +183,9 @@ theorem ReleaseAbsValsHLLC.vals_countLoanShr_zero {Ω₀ Ω' : State} {vs : List
       simpa [Val.countLoanShr] using this _ hnl
     · exact ih htl
 
-theorem ReleaseAbsValsHLLC.preserves_loanShr {Ω₀ Ω' : State} {vs : List Val}
+theorem ReleaseAbsValsI.preserves_loanShr {Ω₀ Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω₀ vs Ω' pairs shrPairs) (hu : Ω₀.UniqueLoanShr) (hz : Ω₀.LoanShrClean) :
+    (hrel : ReleaseAbsValsI Ω₀ vs Ω' pairs shrPairs) (hu : Ω₀.UniqueLoanShr) (hz : Ω₀.LoanShrClean) :
     Ω'.UniqueLoanShr ∧ Ω'.LoanShrClean ∧
       (∀ ℓ, Ω'.findSharedLoanVal? ℓ = Ω₀.findSharedLoanVal? ℓ) := by
   induction hrel with
@@ -202,9 +202,9 @@ theorem ReleaseAbsValsHLLC.preserves_loanShr {Ω₀ Ω' : State} {vs : List Val}
     exact ⟨hu', hz', fun ℓ => (hf' ℓ).trans (State.findSharedLoanVal?_eq_of_set_no_loanShr
       (hu ℓ) (fun w hw => by rw [hfreshAnon] at hw; cases hw) rfl)⟩
 
-theorem ReleaseAbsValsHLLC.inv {Ω₀ Ω' : State} {vs : List Val}
+theorem ReleaseAbsValsI.inv {Ω₀ Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    (hrel : ReleaseAbsValsHLLC Ω₀ vs Ω' pairs shrPairs) :
+    (hrel : ReleaseAbsValsI Ω₀ vs Ω' pairs shrPairs) :
     (∀ u ∈ pairs.map Prod.fst ++ shrPairs.map Prod.fst, Ω₀ (.unnamed u) = none) ∧
     (pairs.map Prod.fst ++ shrPairs.map Prod.fst).Nodup ∧
     (pairs.map (fun p => p.2.1)).Nodup ∧
@@ -405,11 +405,13 @@ theorem reorg_activateReserved_loanShr {Ω Ω₃ Ω' : State} {h_loan h_borrow :
           Val.findSharedLoan?_eq_none_iff.mpr (by simp [Val.countLoanShr, beq_false_of_ne hne, hv_cnt ℓ'])])
   exact ⟨hdisj, hlook₃, hu₃, hz₃, hu', hz', hf₃, hf'⟩
 
-theorem ReorgHLLCM.preserves_loanShr {m : SymMode} {Ω Ω' : State} {k e : HLLC.Expr}
-    (hreorg : ReorgHLLCM m Ω Ω' k e) (hall : Ω.AllUniqueAbs)
+theorem ReorgITreeM.preserves_loanShr {E : LeanDev.ITree.Effect} {R : Type}
+    {m : SymMode} {Ω Ω' : State} {k e : ContITree E R}
+    (hreorg : ReorgITreeM m Ω Ω' k e) (hall : Ω.AllUniqueAbs)
     (hu : Ω.UniqueLoanShr) (hz : Ω.LoanShrClean) :
     Ω'.AllUniqueAbs ∧ Ω'.UniqueLoanShr ∧ Ω'.LoanShrClean := by
   induction hreorg with
+  | congr _ _ ih => exact ih hall hu hz
   | endMutBorrow hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ _ _ huniq _ =>
     obtain ⟨_, _, _, hu', hz', _, _⟩ :=
       reorg_endMutBorrow_loanShr hall hu hz hloan hbor hnotInBor hnotInAbs hvalid hupd₁ hupd₂ huniq

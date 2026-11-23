@@ -94,55 +94,51 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
-
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
-
-/-! ## HLLC Weakest-Precondition Specifications & End-to-End Adequacy -/
+#compile_llbc_prog prog
 
 section WPSpecs
 
-open _root_.Iris LeanDev.HLLC.Iris
+open LeanDev.ITree LeanDev.ITree.Iris _root_.Iris _root_.Iris.BI
 
-set_option maxHeartbeats 0 in
-/-- Specification of `main`: executes the nested loops with multi-level `break`/`continue`,
-    checks `x == 4`, and returns `()`. -/
-theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
+private theorem wpPure_later_intro [InvGS_gen .hasLC LLBC.Iris.LLBCS]
+    {R : Type} {t : ITree (BaseE ⊕ₑ EmptyE) R} {Φ : R → IProp LLBC.Iris.LLBCS}
+    (h : ⊢ wpPure ⊤ t Φ) : ⊢ wpPure ⊤ t.later Φ := by
+  rw [wpPure_later]
+  iapply fupd_intro
+  inext
+  exact h
 
-/-- End-to-end Iris adequacy for `main` in compiled `PL`. -/
+theorem wp_main [InvGS_gen .hasLC LLBC.Iris.LLBCS] :
+    ⊢@{IProp LLBC.Iris.LLBCS} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  unfold main
+  wp_bind
+  rw [LeanDev.ITree.loop_unfold]; wp_bind
+  rw [LeanDev.ITree.loop_unfold]; simp only [↓reduceIte, LeanDev.ITree.bind_ret]
+  apply wpPure_later_intro
+  rw [LeanDev.ITree.loop_unfold]; simp only [Int.reduceAdd, Int.reduceEq, ↓reduceIte, LeanDev.ITree.bind_ret]
+  erw [wpPure_ret]; iapply fupd_intro; dsimp only; simp only [LeanDev.ITree.bind_ret]
+  apply wpPure_later_intro
+  rw [LeanDev.ITree.loop_unfold]; wp_bind
+  rw [LeanDev.ITree.loop_unfold]; simp only [Int.reduceAdd, Int.reduceEq, ↓reduceIte, LeanDev.ITree.bind_ret]
+  erw [wpPure_ret]; iapply fupd_intro; dsimp only; simp only [Int.reduceAdd, LeanDev.ITree.bind_ret]
+  apply wpPure_later_intro
+  rw [LeanDev.ITree.loop_unfold]; wp_bind
+  rw [LeanDev.ITree.loop_unfold]; simp only [Int.reduceEq, ↓reduceIte, LeanDev.ITree.bind_ret]
+  erw [wpPure_ret]; iapply fupd_intro; dsimp only; simp only [LeanDev.ITree.bind_ret]
+  erw [wpPure_ret]; iapply fupd_intro; dsimp only
+  simp only [LLBCSharp.reconstructBorrowedValITree, LeanDev.ITree.bind_ret]
+  rw [show LLBCSharp.evalBinOpData _ _ _ = some (LLBCSharp.DataVal.lit (Lit.bool true)) by decide]
+  dsimp only [LLBCSharp.matchBoolDataVal]
+  erw [wpPure_ret]; iapply fupd_intro; ipureintro; trivial
+
 theorem main_adequate :
-    _root_.Iris.ProgramLogic.adequate .NotStuck
-      (PL.Iris.Expr.call "main" [])
-      (initPLRtState prog)
-      (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState prog) (fun v _ => v = .val [.lit .unit]) :=
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks
+    (by simp [prog]) ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_nested_loop : IO Unit := printExample "nested_loop" prog prog_hllc
-
-#eval example_nested_loop
+def example_nested_loop : IO Unit := printExample "nested_loop" prog
 
 end LeanDev.LLBC.NestedLoop

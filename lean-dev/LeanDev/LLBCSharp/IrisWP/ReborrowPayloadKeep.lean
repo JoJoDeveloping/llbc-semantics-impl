@@ -140,14 +140,14 @@ private theorem origSplit_append_cases (xs ys : List (Loan × Loan)) (ℓ : Loan
       · simp only [beq_false_of_ne he, Bool.false_eq_true, ↓reduceIte]
         exact ihr.2 hny
 
-theorem OwnShrPayload.srvKeep {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv} {Ω : State}
+theorem OwnShrPayload.srvKeep {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} {Ω : State}
     {v v_k v_f : Val} {splits : List (Loan × Loan)}
     (hpart : SharedReborrowVal Ω v v_k v_f splits)
     (hnd : v.allLoansShr.Nodup) (hnd_sp : (splits.map Prod.snd).Nodup)
     (hdisj_sp : ∀ p ∈ splits, p.2 ∉ v.allLoansShr)
     (hLs : ∀ p ∈ splits, L p.2 = L p.1) (hSs : ∀ p ∈ splits, S p.2 = S p.1)
     (G : FracMap) :
-    ∀ {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : HLLC.Val},
+    ∀ {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : DataVal},
       (∀ ℓ ∈ v.allLoansShr, fl ℓ = G ℓ) →
       OwnShrPayload (GF := GF) L S ρ q a fb fl v u hv ⊢
         ∃ (q' : PosFrac) (fl' : FracMap) (u' : LLBC.Val),

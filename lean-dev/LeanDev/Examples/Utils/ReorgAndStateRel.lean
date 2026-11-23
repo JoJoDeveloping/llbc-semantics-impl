@@ -45,7 +45,7 @@ def copyValAux? (Ω : State) (σ' : SymId) : Val → Option (Val × SymId)
       | none => none
     | none => none
   | .sym _ τ =>
-    if !Ω.hasSym σ' then some (.sym σ' τ, σ' + 1) else none
+    if τ.isCopy && !Ω.hasSym σ' then some (.sym σ' τ, σ' + 1) else none
   | .bot _ | .loanMut _ _ | .borrowMut _ _ | .borrowRes _ _ | .ignored _ => none
 
 /-- Computable `CopyVal .llbcSharp Ω v v'` starting at `σ'` for symbolic values. -/
@@ -122,10 +122,11 @@ private theorem copyValAux?_spec {Ω : State} {σ₀ σ₁ : SymId} {v v' : Val}
     intro h
     simp only [copyValAux?] at h
     split at h <;> try contradiction
-    rename_i hfresh
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true'] at hcond
     simp only [Option.some.injEq, Prod.mk.injEq] at h
     rcases h with ⟨rfl, rfl⟩
-    refine ⟨.sym (Or.inr rfl) (State.freshSym_of_hasSym_false (by simpa using hfresh)),
+    refine ⟨.sym (Or.inr rfl) (State.freshSym_of_hasSym_false (by simpa using hcond.2)) hcond.1,
       Nat.le_succ _, ?_⟩
     intro σ' hs
     simp only [Val.containsSym, beq_iff_eq] at hs

@@ -18,10 +18,8 @@ import LeanDev.LLBCSharp.StateWF.Refinement
 import LeanDev.LLBCSharp.StateWF.SemanticsBase
 import LeanDev.LLBCSharp.StateWF.SemanticsLoanShr
 import LeanDev.LLBCSharp.Join.MarkedState
-import LeanDev.LLBCSharp.HLLC.TypingHLLC
-import LeanDev.LLBCSharp.IrisWP.HLLCHelpers
-import LeanDev.LLBCSharp.IrisWP.HLLCEvalRules
-import LeanDev.LLBCSharp.IrisWP.HLLCReorgRefRules
+import LeanDev.LLBCSharp.IrisWP.ITreeRefRules
+import LeanDev.LLBCSharp.IrisWP.ITreeSemRules
 import LeanDev.LLBCSharp.IrisWP.OwnVal
 import LeanDev.LLBCSharp.IrisWP.PureCallSpecFacts
 import LeanDev.LLBCSharp.IrisWP.PureReorgRelFacts

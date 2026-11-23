@@ -46,52 +46,39 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
-
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
+#compile_llbc_prog prog
 
 section WPSpecs
-open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 /-- `main ()` diverges safely in its reborrowing loop without ever panicking or getting stuck. -/
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_pures
-  refine wp_letIn_loop_inv
-    (Inv := fun v => ∃ (p x s : Int) (b₀ b₁ : HLLC.Val),
-      v = .pair (.int p) (.pair (.int x) (.pair (.int s) (.pair b₀ b₁))))
-    (ψ := fun _ => False)
-    ⟨0, 0, 0, _, _, rfl⟩
-    (fun v hv => ?_)
-    nofun
-  obtain ⟨p, x, s, b₀, b₁, rfl⟩ := hv
-  wp_pures
-  refine (pure_intro ⟨p + 1, x, p + 1, b₀, _, rfl⟩).trans fupd_intro
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_bind
+  iapply (wp_loop_invariant (GF := GF) (MSpecs := MagicSpecs.empty) (M := ⊤)
+    (fun _ => iprop(True)) _ _)
+  · iintro !> %a _
+    erw [wp_ret]
+    imodintro
+    inext
+    ipureintro
+    trivial
+  · ipureintro
+    trivial
 
 theorem main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_loop_reborrow : IO Unit := printExample "loop_reborrow" prog prog_hllc
+def example_loop_reborrow : IO Unit := printExample "loop_reborrow" prog
 
 end LeanDev.LLBC.LoopReborrow

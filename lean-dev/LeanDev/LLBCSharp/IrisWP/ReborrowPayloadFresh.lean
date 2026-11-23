@@ -122,14 +122,14 @@ private theorem posFrac_subOf_step_eq {q q_c : PosFrac} {δ : LLBC.ValStep} {D D
   change (((q.step δ).subOf (D.step δ) _).val.fn p).val = (q_c.val.fn p).val
   grind
 
-theorem OwnShrPayload.srvFresh {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv} {Ω : State}
+theorem OwnShrPayload.srvFresh {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} {Ω : State}
     {v v_k v_f : Val} {splits : List (Loan × Loan)}
     (hpart : SharedReborrowVal Ω v v_k v_f splits)
     (hnd : v.allLoansShr.Nodup) (hnd_sp : (splits.map Prod.snd).Nodup)
     (hdisj_sp : ∀ p ∈ splits, p.2 ∉ v.allLoansShr)
     (hLs : ∀ p ∈ splits, L p.2 = L p.1) (hSs : ∀ p ∈ splits, S p.2 = S p.1)
     (G : FracMap) :
-    ∀ {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : HLLC.Val},
+    ∀ {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : DataVal},
       SrvBound ρ v_f hv →
       (∀ ℓ ∈ v.allLoansShr, fl ℓ = G ℓ) →
       OwnShrPayload (GF := GF) L S ρ q a fb fl v u hv ⊢

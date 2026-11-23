@@ -356,20 +356,21 @@ theorem rblb_total {ℓ₀ ℓ₁ : Loan} {splits : List (Loan × Loan)} {f_pool
     have h2 := congrArg (fun x => srQv x q) (hd_pairs p hpm)
     simp only [srQv_add] at h0 h1 h2 ⊢; grind
 
-theorem rblb_wf {Ω_l Ω₂ : State} {ρ ρ' : HLLCEnv} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan}
+theorem rblb_wf {Eff : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l Ω₂ : State} {ρ ρ' : SemEnv Eff} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan}
     {pairs splits : List (Loan × Loan)} {v v_k v_f : Val} {absId : AbsId}
-    {regions : List RegionVar} {k_r k_l : HLLC.Expr} {hv_s : HLLC.Val}
+    {regions : List RegionVar} {k_r k_l : ContITree Eff R} {hv_s : DataVal}
     (hwf : ReorgWF Ω_l ρ)
-    (hrel : StateRelHLLC Ω_l
+    (hrel : StateRelITree Ω_l
       (Ω₂.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_k.ty, .loanShr ℓ₁ v_f] }) k_r k_l)
     (hst : RblgStRen ℓ₀ ℓ₀ pairs v v_k Ω_l Ω₂)
     (hpart : SharedReborrowVal Ω_l v v_k v_f splits)
     (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
-    (hev_v : EvalVal Ω_l ρ v (some hv_s)) (hbound : SrvBound ρ' v_f hv_s)
-    (hρ : ∀ σ, ¬ Ω_l.FreshSym σ → ρ'.lookup? (symVar σ) = ρ.lookup? (symVar σ)) :
+    (hev_v : EvalValData Ω_l ρ.vars v (some hv_s)) (hbound : SrvBound ρ'.vars v_f hv_s)
+    (hρ : ∀ σ, ¬ Ω_l.FreshSym σ → ρ'.vars.lookup? (.sym σ) = ρ.vars.lookup? (.sym σ)) :
     ReorgWF (Ω₂.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_k.ty, .loanShr ℓ₁ v_f] }) ρ' := by
   have hsymv : ∀ σ' τ', valContainsSymWithTy v σ' τ' = Bool.true →
-      ∃ hv, ρ.lookup? (symVar σ') = some hv ∧ HLLC.ValHasType [] hv (eraseTySharp τ') := fun σ' τ' h =>
+      ∃ hv, ρ.vars.lookup? (.sym σ') = some hv ∧ DataValHasTy hv (eraseTyData τ') := fun σ' τ' h =>
     hwf.symWT σ' τ' (stateContainsSymWithTy_of_lookup hlook (by simpa [valContainsSymWithTy] using h))
   have hfc := srv_symWT_fresh hpart hsymv hev_v hbound
   refine reorgWF_of_stateRel hwf hrel (fun σ τ hc => ?_) ⟨fun _ _ _ => rfl, fun B hB w hw => ?_⟩
@@ -377,9 +378,11 @@ theorem rblb_wf {Ω_l Ω₂ : State} {ρ ρ' : HLLCEnv} {h_loan : Hole} {ℓ₀ 
     · obtain ⟨w₀, hg₀, hr⟩ := hst.env_bwd (show Ω₂ id = some w from hg)
       rcases rblg_ren_valContainsSymWithTy hr σ τ hw with hw₀ | hwk
       · have hnf : ¬ Ω_l.FreshSym σ := fun hf => hf (.inl ⟨id, w₀, hg₀, containsSym_of_valContainsSymWithTy hw₀⟩)
+        change ∃ hv, ρ'.vars.lookup? (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ)
         rw [hρ σ hnf]; exact hwf.symWT σ τ (.inl ⟨id, w₀, hg₀, hw₀⟩)
       · have hwv := srv_keep_valContainsSymWithTy hpart σ τ hwk
-        have hnf : ¬ Ω_l.FreshSym σ := fun hf => hf (EnvState.containsSym_of_lookup hlook (containsSym_of_valContainsSymWithTy hwv))
+        have hnf : ¬ Ω_l.FreshSym σ := fun hf => hf (EnvStateITree.containsSym_of_lookup hlook (containsSym_of_valContainsSymWithTy hwv))
+        change ∃ hv, ρ'.vars.lookup? (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ)
         rw [hρ σ hnf]; exact hsymv σ τ hwv
     · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
       rcases hB with hB | hB
@@ -388,9 +391,11 @@ theorem rblb_wf {Ω_l Ω₂ : State} {ρ ρ' : HLLCEnv} {h_loan : Hole} {ℓ₀ 
         rcases rblg_ren_valContainsSymWithTy hr σ τ hws with hws₀ | hwk
         · have hnf : ¬ Ω_l.FreshSym σ := fun hf =>
             hf (.inr ⟨B₀, hB₀, List.any_eq_true.mpr ⟨w₀, hw₀, containsSym_of_valContainsSymWithTy hws₀⟩⟩)
+          change ∃ hv, ρ'.vars.lookup? (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ)
           rw [hρ σ hnf]; exact hwf.symWT σ τ (.inr ⟨B₀, hB₀, w₀, hw₀, hws₀⟩)
         · have hwv := srv_keep_valContainsSymWithTy hpart σ τ hwk
-          have hnf : ¬ Ω_l.FreshSym σ := fun hf => hf (EnvState.containsSym_of_lookup hlook (containsSym_of_valContainsSymWithTy hwv))
+          have hnf : ¬ Ω_l.FreshSym σ := fun hf => hf (EnvStateITree.containsSym_of_lookup hlook (containsSym_of_valContainsSymWithTy hwv))
+          change ∃ hv, ρ'.vars.lookup? (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ)
           rw [hρ σ hnf]; exact hsymv σ τ hwv
       · subst B
         simp only [List.mem_cons, List.not_mem_nil, or_false] at hw
@@ -408,23 +413,23 @@ theorem rblb_wf {Ω_l Ω₂ : State} {ρ ρ' : HLLCEnv} {h_loan : Hole} {ℓ₀ 
       · rfl
       · exact (srv_keep_props hpart).2.2.2.1
 
-theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : HLLCEnv} {ℓ₀ ℓ₁ : Loan}
-    {pairs splits : List (Loan × Loan)} {v v_k v_f : Val} {hv_s : HLLC.Val}
+theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : DataEnv} {ℓ₀ ℓ₁ : Loan}
+    {pairs splits : List (Loan × Loan)} {v v_k v_f : Val} {hv_s : DataVal}
     (hpart : SharedReborrowVal Ω_l v v_k v_f splits)
-    (hev_v : EvalVal Ω_l ρ v (some hv_s)) (hbound : SrvBound ρ' v_f hv_s)
-    (hfind : ∀ {ℓ_s ℓ_d : Loan} {w : Val} {hv? : Option HLLC.Val},
-      (ℓ_d = ℓ_s ∨ (ℓ_s, ℓ_d) ∈ pairs) → Ω_l.findSharedLoanVal? ℓ_s = some w → EvalVal Ω_l ρ w hv? →
+    (hev_v : EvalValData Ω_l ρ v (some hv_s)) (hbound : SrvBound ρ' v_f hv_s)
+    (hfind : ∀ {ℓ_s ℓ_d : Loan} {w : Val} {hv? : Option DataVal},
+      (ℓ_d = ℓ_s ∨ (ℓ_s, ℓ_d) ∈ pairs) → Ω_l.findSharedLoanVal? ℓ_s = some w → EvalValData Ω_l ρ w hv? →
       ∃ w_d, Ω_o.findSharedLoanVal? ℓ_d = some w_d ∧
         (RblgRen ℓ₀ ℓ₀ pairs v v_k w w_d ∨
          ∃ w_k w_f sp, SharedReborrowVal Ω_l w w_k w_f sp ∧
            (ValRewrites pairs w_k w_d ∨ (∃ hv, hv? = some hv ∧ SrvBound ρ' w_f hv ∧ ValRewrites pairs w_f w_d))))
-    (hρ : ∀ σ, ¬ Ω_l.FreshSym σ → ρ'.lookup? (symVar σ) = ρ.lookup? (symVar σ)) :
-    ∀ {z : Val} {hv? : Option HLLC.Val}, (∀ σ, z.containsSym σ = Bool.true → ¬ Ω_l.FreshSym σ) →
-      EvalVal Ω_l ρ z hv? →
-      (∀ z', RblgRen ℓ₀ ℓ₀ pairs v v_k z z' → EvalVal Ω_o ρ' z' hv?) ∧
+    (hρ : ∀ σ, ¬ Ω_l.FreshSym σ → ρ'.lookup? (.sym σ) = ρ.lookup? (.sym σ)) :
+    ∀ {z : Val} {hv? : Option DataVal}, (∀ σ, z.containsSym σ = Bool.true → ¬ Ω_l.FreshSym σ) →
+      EvalValData Ω_l ρ z hv? →
+      (∀ z', RblgRen ℓ₀ ℓ₀ pairs v v_k z z' → EvalValData Ω_o ρ' z' hv?) ∧
       (∀ z_k z_f sp, SharedReborrowVal Ω_l z z_k z_f sp →
-        (∀ z_k', ValRewrites pairs z_k z_k' → EvalVal Ω_o ρ' z_k' hv?) ∧
-        (∀ hv, hv? = some hv → SrvBound ρ' z_f hv → ∀ z_f', ValRewrites pairs z_f z_f' → EvalVal Ω_o ρ' z_f' (some hv))) := by
+        (∀ z_k', ValRewrites pairs z_k z_k' → EvalValData Ω_o ρ' z_k' hv?) ∧
+        (∀ hv, hv? = some hv → SrvBound ρ' z_f hv → ∀ z_f', ValRewrites pairs z_f z_f' → EvalValData Ω_o ρ' z_f' (some hv))) := by
   let _ := ℓ₁
   have _ := hev_v
   have _ := hbound
@@ -475,12 +480,12 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : HLLCEnv} {ℓ₀ �
       | pair hs₀ hs₁ _ =>
         cases hb with | pair hb₀ hb₁ =>
           cases hv₀? with
-          | none => simp [pairHLLCOpt] at hhv
+          | none => simp [pairDataOpt] at hhv
           | some a =>
             cases hv₁? with
-            | none => simp [pairHLLCOpt] at hhv
+            | none => simp [pairDataOpt] at hhv
             | some b =>
-              simp only [pairHLLCOpt, Option.some.injEq, HLLC.Val.pair.injEq] at hhv
+              simp only [pairDataOpt, Option.some.injEq, DataVal.pair.injEq] at hhv
               obtain ⟨rfl, rfl⟩ := hhv
               cases hr with | pair r₀ r₁ =>
                 exact .pair ((ih0b _ _ _ hs₀).2 _ rfl hb₀ _ r₀) ((ih1b _ _ _ hs₁).2 _ rfl hb₁ _ r₁)
@@ -500,7 +505,7 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : HLLCEnv} {ℓ₀ �
           cases hv? with
           | none => cases hhv
           | some a =>
-            simp only [Option.map_some, Option.some.injEq, HLLC.Val.inl.injEq] at hhv; subst hhv
+            simp only [Option.map_some, Option.some.injEq, DataVal.inl.injEq] at hhv; subst hhv
             cases hr with | left _ r => exact .left τ ((ihb _ _ _ hs₀).2 _ rfl hb₀ _ r)
       | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
   | @right w τ hv? _ ih =>
@@ -518,7 +523,7 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : HLLCEnv} {ℓ₀ �
           cases hv? with
           | none => cases hhv
           | some a =>
-            simp only [Option.map_some, Option.some.injEq, HLLC.Val.inr.injEq] at hhv; subst hhv
+            simp only [Option.map_some, Option.some.injEq, DataVal.inr.injEq] at hhv; subst hhv
             cases hr with | right _ r => exact .right τ ((ihb _ _ _ hs₀).2 _ rfl hb₀ _ r)
       | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
   | @borrowMut ℓ' w hv? _ ih =>
@@ -558,11 +563,11 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : HLLCEnv} {ℓ₀ �
         cases hb with | loanShr _ hb₀ =>
           cases hr with | loanShr _ r => exact .loanShr _ ((ihb _ _ _ hs₀).2 _ hhv hb₀ _ r)
   | @borrowShr ℓ' τ' w hv? hf hew ih =>
-    obtain ⟨iha, ihb⟩ := ih fun σ hc hfr => hfr (EnvState.containsSym_of_findSharedLoanVal? hf hc)
-    have part1 : ∀ z', RblgRen ℓ₀ ℓ₀ pairs v v_k (.borrowShr ℓ' τ') z' → EvalVal Ω_o ρ' z' hv? := by
+    obtain ⟨iha, ihb⟩ := ih fun σ hc hfr => hfr (EnvStateITree.containsSym_of_findSharedLoanVal? hf hc)
+    have part1 : ∀ z', RblgRen ℓ₀ ℓ₀ pairs v v_k (.borrowShr ℓ' τ') z' → EvalValData Ω_o ρ' z' hv? := by
       intro z' hr
       have step : ∀ {ℓ_d : Loan}, (ℓ_d = ℓ' ∨ (ℓ', ℓ_d) ∈ pairs) →
-          EvalVal Ω_o ρ' (.borrowShr ℓ_d τ') hv? := fun h_or => by
+          EvalValData Ω_o ρ' (.borrowShr ℓ_d τ') hv? := fun h_or => by
         obtain ⟨w_d, hf_d, hcases⟩ := hfind h_or hf hew
         refine .borrowShr τ' hf_d ?_
         rcases hcases with hr_w | ⟨w_k, w_f, sp, hsrv, h_or2⟩
@@ -579,11 +584,11 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : HLLCEnv} {ℓ₀ �
       | borrowShr _ _ => rw [← hhv]; exact part1 _ (.of_valRewrites hr)
       | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
   | @borrowRes ℓ' τ' w hv? hf hew ih =>
-    obtain ⟨iha, ihb⟩ := ih fun σ hc hfr => hfr (EnvState.containsSym_of_findSharedLoanVal? hf hc)
-    have part1 : ∀ z', RblgRen ℓ₀ ℓ₀ pairs v v_k (.borrowRes ℓ' τ') z' → EvalVal Ω_o ρ' z' hv? := by
+    obtain ⟨iha, ihb⟩ := ih fun σ hc hfr => hfr (EnvStateITree.containsSym_of_findSharedLoanVal? hf hc)
+    have part1 : ∀ z', RblgRen ℓ₀ ℓ₀ pairs v v_k (.borrowRes ℓ' τ') z' → EvalValData Ω_o ρ' z' hv? := by
       intro z' hr
       have step : ∀ {ℓ_d : Loan}, (ℓ_d = ℓ' ∨ (ℓ', ℓ_d) ∈ pairs) →
-          EvalVal Ω_o ρ' (.borrowRes ℓ_d τ') hv? := fun h_or => by
+          EvalValData Ω_o ρ' (.borrowRes ℓ_d τ') hv? := fun h_or => by
         obtain ⟨w_d, hf_d, hcases⟩ := hfind h_or hf hew
         refine .borrowRes τ' hf_d ?_
         rcases hcases with hr_w | ⟨w_k, w_f, sp, hsrv, h_or2⟩

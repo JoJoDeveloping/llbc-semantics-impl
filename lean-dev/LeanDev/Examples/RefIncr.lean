@@ -65,53 +65,41 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [refIncrDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
+#compile_llbc_prog prog
 
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
-
-/-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`)
-
-The specifications are proved on the simplified translation `prog_hllc`; `wp_call` unfolds its
-function bodies by `whnfD` (certified by `rfl`) and evaluates the simplifier on them by `simp`. -/
+/-! ### Weakest-Precondition Specifications of the `ITree` Model (`ITree.Iris`) -/
 
 section WPSpecs
 
-open LeanDev.HLLC.Iris
+open LeanDev.ITree.Iris
 open _root_.Iris _root_.Iris.BI
 
 /-- **Spec of `ref_incr`**: `ref_incr n` returns `((), back)` where the backward function applied to
     `()` yields the updated borrowed value `n + 1`. -/
 theorem wp_ref_incr {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (n : Int) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "ref_incr" [.int n]) {{ r,
-      ⌜∃ back : HLLC.Val, r = .val (.pair .unit back) ∧
-        (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r', ⌜r' = .int (n + 1)⌝ }})⌝ }} := by
-  wp_call
+    ⊢@{IProp GF} wpPure ⊤ (ref_incr n) (fun r => iprop(⌜r.1 = ()⌝ ∗
+      wpPure ⊤ (r.2 ()) (fun r' => iprop(⌜r' = n + 1⌝)))) := by
+  dsimp only [ref_incr]
   wp_pures
-  refine (pure_intro ⟨_, rfl, ?_⟩).trans fupd_intro
-  wp_pures
+  imodintro
+  isplitl []
+  · ipureintro; trivial
+  · wp_pures
 
 /-- **Spec of `main`**: `main ()` returns `()` (in particular, the `assert!(y == 1)` never panics). -/
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_apply (wp_ref_incr 0)
-  obtain ⟨back, hv, hback⟩ := hv
-  cases hv
-  wp_pures
-  wp_apply hback
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_step_later
+  wp_bind
+  ihave Hinc := wp_ref_incr (GF := GF) 0
+  iapply LeanDev.ITree.Iris.wp_wand $$ [] Hinc
+  iintro %r ⟨_, Hback⟩
+  wp_bind
+  iapply LeanDev.ITree.Iris.wp_wand $$ [] Hback
+  iintro %y %hy
+  subst hy
+  simp only [Int.zero_add, ↓reduceIte]
   wp_pures
 
 /-- End-to-end Iris adequacy for `main` in compiled `PL`. -/
@@ -120,10 +108,11 @@ theorem main_adequate :
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun {_} => wp_main)
 
 end WPSpecs
 
-def example_ref_incr : IO Unit := printExample "ref_incr" prog prog_hllc
+def example_ref_incr : IO Unit := printExample "ref_incr" prog
 
 end LeanDev.LLBC.RefIncr

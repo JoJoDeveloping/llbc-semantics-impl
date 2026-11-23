@@ -41,6 +41,8 @@ def isBubbleCtx : EctxItem → Bool
 @[simp] theorem isBubbleCtx_binopR (op : BinOp) (v₀ : PLVal) : (EctxItem.binopR op v₀).isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_storeR (e_place : Expr) : (EctxItem.storeR e_place).isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_storeL (v_val : PLVal) : (EctxItem.storeL v_val).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_allocDyn : EctxItem.allocDyn.isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_free : EctxItem.free.isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_output : EctxItem.output.isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_seq (e₁ : Expr) : (EctxItem.seq e₁).isBubbleCtx = true := rfl
 @[simp] theorem isBubbleCtx_ite (e₀ e₁ : Expr) : (EctxItem.ite e₀ e₁).isBubbleCtx = true := rfl
@@ -89,11 +91,39 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
       HeadStep (.binop op (.val (.val (.int n₀))) (.val (.val (.int n₁)))) σ []
                (.val (.val (evalBinOp op n₀ n₁))) σ []
 
+  /-- Pointer-integer addition (`ptr + n` for `0 ≤ n`): shifts `addr` by `n.toNat` cells within the same block. -/
+  | ptrAddS {addr : Addr} {n : Int} {σ : RtState}
+      (hnonneg : 0 ≤ n) :
+      HeadStep (.binop .add (.val (.val [.ptr addr])) (.val (.val (.int n)))) σ []
+               (.val (.val [.ptr (addr.shift n.toNat)])) σ []
+
   /-- Memory slice store: writes `v` at `addr` and returns `.val .unit`. -/
   | storeS {addr : Addr} {v : PLVal} {σ σ' : RtState}
       (hwrite : σ.writeSlice addr v = some σ') :
       HeadStep (.store (.val (.val [.ptr addr])) (.val (.val v))) σ []
                (.val .unit) σ' []
+
+  /-- Heap block allocation: `alloc sz --->ᵇ [.ptr ⟨bi, 0⟩]` where
+      `Mem.allocBlock σ.heap (List.replicate sz .bot) = (bi, heap')`. -/
+  | allocS {sz : Nat} {bi : BlockId} {heap' : Mem} {σ : RtState}
+      (halloc : Mem.allocBlock σ.heap (List.replicate sz .bot) = (bi, heap')) :
+      HeadStep (.alloc sz) σ []
+               (.val (.val [.ptr ⟨bi, 0⟩])) { σ with heap := heap' } []
+
+  /-- Dynamic heap block allocation: `allocDyn [.lit (.int n)] --->ᵇ [.ptr ⟨bi, 0⟩]` when `0 ≤ n`
+      and `Mem.allocBlock σ.heap (List.replicate n.toNat .bot) = (bi, heap')`. -/
+  | allocDynS {n : Int} {bi : BlockId} {heap' : Mem} {σ : RtState}
+      (hnonneg : 0 ≤ n)
+      (halloc : Mem.allocBlock σ.heap (List.replicate n.toNat .bot) = (bi, heap')) :
+      HeadStep (.allocDyn (.val (.val (.int n)))) σ []
+               (.val (.val [.ptr ⟨bi, 0⟩])) { σ with heap := heap' } []
+
+  /-- Heap block deallocation: `free [.ptr ⟨bi, 0⟩] --->ᵇ ()` when
+      `Mem.deallocBlock σ.heap bi = some heap'`. -/
+  | freeS {bi : BlockId} {heap' : Mem} {σ : RtState}
+      (hdealloc : Mem.deallocBlock σ.heap bi = some heap') :
+      HeadStep (.free (.val (.val [.ptr ⟨bi, 0⟩]))) σ []
+               (.val .unit) { σ with heap := heap' } []
 
   /-- Output statement: checks that a slice at `addr` is readable and returns `.val .unit`. -/
   | outputS {addr : Addr} {sz : Nat} {v : PLVal} {σ : RtState}

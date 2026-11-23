@@ -23,7 +23,7 @@ open LeanDev.LLBC.Iris
 @[simp] theorem toLLBCTy_ofSymbolicTy (τ : LLBCSharp.Ty) :
     (ofSymbolicTy τ).sizeof = τ.sizeof := by
   induction τ with
-  | bool | int | unit | rawPtr _ => rfl
+  | bool | int | unit | rawPtr _ | extern _ => rfl
   | pair τ₀ τ₁ ih₀ ih₁ => simp [ofSymbolicTy, LLBC.Ty.sizeof, LLBCSharp.Ty.sizeof, ih₀, ih₁]
   | sum τ₀ τ₁ ih₀ ih₁ => simp [ofSymbolicTy, LLBC.Ty.sizeof, LLBCSharp.Ty.sizeof, ih₀, ih₁]
   | ref _ τ _ | refMut _ τ _ => simp [ofSymbolicTy, LLBC.Ty.sizeof, LLBCSharp.Ty.sizeof]

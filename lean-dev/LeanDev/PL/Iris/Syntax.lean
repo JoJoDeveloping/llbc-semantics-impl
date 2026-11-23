@@ -167,6 +167,15 @@ inductive Expr where
   /-- Memory slice store (`*e_place := e_val`): evaluates `e_val` first, then `e_place` to `[.ptr addr]`,
       writes `v_val` at `addr`, and returns `.val .unit`. Used for both `Stmt.assign` and `Stmt.call`. -/
   | store (e_place e_val : Expr)
+  /-- Heap block allocation (`alloc sz`): allocates a fresh `sz`-cell `.bot`-initialized block
+      and returns `.val [.ptr ⟨bi, 0⟩]`. Used for `Stmt.alloc`. -/
+  | alloc (sz : Nat)
+  /-- Dynamic heap block allocation (`allocDyn e`): evaluates `e` to `[.lit (.int n)]` with `0 ≤ n`,
+      allocates a fresh `n.toNat`-cell `.bot`-initialized block, and returns `.val [.ptr ⟨bi, 0⟩]`. -/
+  | allocDyn (e : Expr)
+  /-- Heap block deallocation (`free e`): evaluates `e` to `[.ptr ⟨bi, 0⟩]`,
+      deallocates block `bi` from the heap, and returns `.val .unit`. Used for `Stmt.free`. -/
+  | free (e : Expr)
   /-- Output statement (`output p`): resolves `e` to `[.ptr addr]`, checks readable slice, returns `.val .unit`. -/
   | output (e : Expr)
   /-- Sequential composition (`e₀; e₁`). -/
@@ -216,6 +225,12 @@ instance : Iris.ProgramLogic.ToVal Expr RtVal where
     (Iris.ProgramLogic.toVal (Expr.binop op e₀ e₁) : Option RtVal) = none := rfl
 @[simp] theorem toVal_store (e₁ e₂ : Expr) :
     (Iris.ProgramLogic.toVal (Expr.store e₁ e₂) : Option RtVal) = none := rfl
+@[simp] theorem toVal_alloc (sz : Nat) :
+    (Iris.ProgramLogic.toVal (Expr.alloc sz) : Option RtVal) = none := rfl
+@[simp] theorem toVal_allocDyn (e : Expr) :
+    (Iris.ProgramLogic.toVal (Expr.allocDyn e) : Option RtVal) = none := rfl
+@[simp] theorem toVal_free (e : Expr) :
+    (Iris.ProgramLogic.toVal (Expr.free e) : Option RtVal) = none := rfl
 @[simp] theorem toVal_output (e : Expr) :
     (Iris.ProgramLogic.toVal (Expr.output e) : Option RtVal) = none := rfl
 @[simp] theorem toVal_seq (e₀ e₁ : Expr) :
@@ -251,6 +266,8 @@ inductive EctxItem where
   | storeR (e_place : Expr)
   /-- Evaluate `e_place` second in `store e_place (.val (.val v_val))`. -/
   | storeL (v_val : PLVal)
+  | allocDyn
+  | free
   | output
   | seq (e₁ : Expr)
   | ite (e₀ e₁ : Expr)
@@ -293,6 +310,8 @@ def fillItem (Ki : EctxItem) (e : Expr) : Expr :=
   | .binopR op v₀ => .binop op (.val (.val v₀)) e
   | .storeR e_place => .store e_place e
   | .storeL v_val => .store e (.val (.val v_val))
+  | .allocDyn => .allocDyn e
+  | .free => .free e
   | .output => .output e
   | .seq e₁ => .seq e e₁
   | .ite e₀ e₁ => .ite e e₀ e₁
@@ -369,6 +388,12 @@ def toRuntimeStmt (env : VarEnv) : Stmt → Expr
   | .cont i => .val (.eff (.cont i))
   | .call dest fnName args =>
     .store (toRuntimePlace env dest) (.call fnName (args.map (toRuntimeOperand env)))
+  | .alloc dest sz =>
+    .store (toRuntimePlace env dest) (.alloc sz)
+  | .allocDyn dest sz =>
+    .store (toRuntimePlace env dest) (.allocDyn (toRuntimeOperand env sz))
+  | .free ptr =>
+    .free (toRuntimeOperand env ptr)
 
 /-! ## Runtime State (`RtState`) and Memory Operations -/
 

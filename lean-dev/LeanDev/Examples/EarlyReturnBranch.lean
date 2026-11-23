@@ -91,67 +91,68 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [clampNonnegDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
-
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
+#compile_llbc_prog prog
 
 section WPSpecs
-open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 theorem wp_clamp_nonneg {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (n : Int) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "clamp_nonneg" [.int n]) {{ r,
-      ⌜∃ back : HLLC.Val, r = .val (.pair .unit back) ∧
-        (⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back) .unit) {{ r',
-          ⌜r' = .int (if decide (n ≤ 0) then 0 else n - -n)⌝ }})⌝ }} := by
-  wp_call
-  wp_pure
-  cases h : decide (n ≤ 0)
-  · wp_pures
-    refine (pure_intro ⟨_, rfl, ?_⟩).trans fupd_intro
+    ⊢@{IProp GF} wpPure ⊤ (clamp_nonneg n)
+      (fun res => iprop(⌜res.1 = ()⌝ ∗
+        wpPure ⊤ (res.2 ()) (fun r' => iprop(⌜r' = if n ≤ 0 then 0 else n - -n⌝)))) := by
+  dsimp only [clamp_nonneg]
+  by_cases h : n ≤ 0
+  · simp only [h, ↓reduceIte]
     wp_pures
-  · wp_pures
-    refine (pure_intro ⟨_, rfl, ?_⟩).trans fupd_intro
+    imodintro
+    isplitr
+    · ipureintro; trivial
+    · wp_pures
+  · simp only [h, ↓reduceIte]
     wp_pures
+    imodintro
+    isplitr
+    · ipureintro; trivial
+    · wp_pures
 
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_apply (wp_clamp_nonneg (-5))
-  obtain ⟨back₁, hv₁, hback₁⟩ := hv
-  cases hv₁
-  wp_pures
-  wp_apply (wp_clamp_nonneg 3)
-  obtain ⟨back₂, hv₂, hback₂⟩ := hv
-  cases hv₂
-  wp_simp
-  wp_apply hback₁
-  wp_pure; wp_pure; wp_pure; wp_pure
-  wp_apply hback₂
-  wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (Φ₁ := fun res => iprop(⌜res.1 = ()⌝ ∗
+    wpPure ⊤ (res.2 ()) (fun r' => iprop(⌜r' = if (-5 : Int) ≤ 0 then 0 else (-5) - -(-5)⌝)))))
+  · iintro %res₁ ⟨%h₁, Hback₁⟩
+    wp_step_later
+    wp_bind
+    iapply (wpWith_wand (Φ₁ := fun res => iprop(⌜res.1 = ()⌝ ∗
+      wpPure ⊤ (res.2 ()) (fun r' => iprop(⌜r' = if (3 : Int) ≤ 0 then 0 else 3 - -3⌝))))) $$ [Hback₁]
+    · iintro %res₂ ⟨%h₂, Hback₂⟩
+      wp_bind
+      iapply wpWith_wand $$ [Hback₂] Hback₁
+      iintro %x' %hx'
+      subst hx'
+      wp_bind
+      iapply wpWith_wand $$ [] Hback₂
+      iintro %y' %hy'
+      subst hy'
+      simp only [show (if (3 : Int) ≤ 0 then 0 else 3 - -3) = 6 from rfl, ↓reduceIte]
+      wp_pures
+    · iapply (wp_clamp_nonneg 3)
+  · iapply (wp_clamp_nonneg (-5))
 
 theorem main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_early_return_branch : IO Unit := printExample "early_return_branch" prog prog_hllc
+def example_early_return_branch : IO Unit := printExample "early_return_branch" prog
 
 end LeanDev.LLBC.EarlyReturnBranch

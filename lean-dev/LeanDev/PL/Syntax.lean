@@ -108,6 +108,9 @@ inductive Stmt where
   | brk (i : Nat)
   | cont (i : Nat)
   | call (dest : Place) (fnName : FunName) (args : List Operand)
+  | alloc (dest : Place) (sz : Nat)
+  | allocDyn (dest : Place) (sz : Operand)
+  | free (ptr : Operand)
   deriving DecidableEq, Repr, Inhabited
 
 /-- Top-level function declaration in `PL`. -/

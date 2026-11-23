@@ -72,50 +72,44 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [countUpDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
-
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
+#compile_llbc_prog prog
 
 section WPSpecs
-open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 theorem wp_count_up_zero {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "count_up" [.int 0]) {{ r, ⌜r = .int (-4)⌝ }} := by
-  wp_call; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
-  wp_loop; wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (count_up 0) (fun r => iprop(⌜r = -4⌝)) := by
+  dsimp only [count_up]
+  wp_bind
+  rw [ITree.loop_unfold]; wp_bind; simp only [Int.reduceAdd, show (1 : Int) ≤ 3 from by decide, ↓reduceIte]; wp_pures; wp_step_later
+  rw [ITree.loop_unfold]; wp_bind; simp only [Int.reduceAdd, show (2 : Int) ≤ 3 from by decide, ↓reduceIte]; wp_pures; wp_step_later
+  rw [ITree.loop_unfold]; wp_bind; simp only [Int.reduceAdd, show (3 : Int) ≤ 3 from by decide, ↓reduceIte]; wp_pures; wp_step_later
+  rw [ITree.loop_unfold]; wp_bind; simp only [Int.reduceAdd, show ¬((4 : Int) ≤ 3) from by decide, ↓reduceIte]; wp_pures
 
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_apply wp_count_up_zero
-  wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (Φ₁ := fun r => iprop(⌜r = -4⌝)))
+  · iintro %r %hr
+    subst hr
+    simp only [↓reduceIte]
+    wp_pures
+  · iapply wp_count_up_zero
 
 theorem main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_pure_value_loop : IO Unit := printExample "pure_value_loop" prog prog_hllc
+def example_pure_value_loop : IO Unit := printExample "pure_value_loop" prog
 
 end LeanDev.LLBC.PureValueLoop

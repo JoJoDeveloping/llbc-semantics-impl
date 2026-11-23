@@ -69,56 +69,48 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [postReorgLoopDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
-
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
+#compile_llbc_prog prog
 
 section WPSpecs
-open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 theorem wp_post_reorg_loop {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (n : Int) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "post_reorg_loop" [.int n]) {{ r, ⌜r = .panic ∧ False⌝ }} := by
-  wp_call
-  wp_pures
-  refine wp_letIn_loop_inv
-    (Inv := fun v => ∃ (r s : Int) (b₀ : HLLC.Val), v = .pair (.int r) (.pair (.int s) b₀))
-    (ψ := fun _ => False)
-    ⟨n, n, _, rfl⟩
-    (fun v hv => ?_)
-    nofun
-  obtain ⟨r, s, b₀, rfl⟩ := hv
-  wp_pures
-  refine (pure_intro ⟨r + 1, r + 1, b₀, rfl⟩).trans fupd_intro
+    ⊢@{IProp GF} wpPure ⊤ (post_reorg_loop n) (fun _ => iprop(⌜False⌝)) := by
+  dsimp only [post_reorg_loop]
+  wp_bind
+  iapply (wp_loop_invariant (GF := GF) (MSpecs := MagicSpecs.empty) (M := ⊤)
+    (fun _ => iprop(True)) _ _)
+  · iintro !> %a _
+    wp_pures
+    imodintro
+    inext
+    ipureintro
+    trivial
+  · ipureintro
+    trivial
 
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_apply (wp_post_reorg_loop 0)
-  exact hv.2.elim
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  dsimp only [main]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (Φ₁ := fun _ => iprop(⌜False⌝)))
+  · iintro %_ %hf
+    exact hf.elim
+  · iapply (wp_post_reorg_loop 0)
 
 theorem main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_post_reorg_loop : IO Unit := printExample "post_reorg_loop" prog prog_hllc
+def example_post_reorg_loop : IO Unit := printExample "post_reorg_loop" prog
 
 end LeanDev.LLBC.PostReorgLoop

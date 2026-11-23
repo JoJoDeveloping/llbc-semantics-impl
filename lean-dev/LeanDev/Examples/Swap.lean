@@ -87,59 +87,66 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [swapDecl, mainDecl]
 
-def prog_hllc_raw : HLLC.Prog :=
-  eval_some% (LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog))
+#compile_llbc_prog prog
 
-theorem prog_hllc_raw_eq :
-    LLBCSharp.translateProgRaw? (LLBCSharp.toSymbolic prog) prog_hllc_raw = some prog_hllc_raw := by
-  kernel_rfl
-
-theorem prog_borrowChecksHLLC :
-    ∀ fd ∈ LLBCSharp.toSymbolic prog, ∃ fd_hllc ∈ prog_hllc_raw,
-      LLBCSharp.BorrowChecksHLLC (LLBCSharp.toSymbolic prog) prog_hllc_raw fd fd_hllc :=
-  LLBCSharp.borrowChecksProgHLLC_of_translateProgRaw? prog_hllc_raw_eq
-
-def prog_hllc : HLLC.Prog := HLLC.simplifyProg prog_hllc_raw
-
-theorem prog_well_typed : HLLC.ProgWellTyped prog_hllc :=
-  LLBCSharp.progWellTyped_of_translateProg? (LLBCSharp.toSymbolic prog) (hraw := prog_hllc_raw_eq)
-
-/-! ### Weakest-Precondition Specifications of the HLLC Model (`HLLC.Iris`) -/
+/-! ### Weakest-Precondition Specifications of the ITree Model (`ITree.Iris`) -/
 
 section WPSpecs
 
-open LeanDev.HLLC.Iris
-open _root_.Iris _root_.Iris.BI
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
 /-- **Spec of `swap`**: `swap (x, y)` returns the swapped pair `(y, x)` together with the two
-    backward closures `back₀`, `back₁` of the two reborrows, both of which are the identity on the
-    final values written through the returned borrows. -/
+    backward closures `res.2.1`, `res.2.2` of the two reborrows, both of which are the identity on
+    the final values written through the returned borrows. -/
 theorem wp_swap {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x y : Int) :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "swap" [.val (.pair (.int x) (.int y))]) {{ r,
-      ⌜∃ back₀ back₁ : HLLC.Val,
-        r = .val (.pair (.pair (.int y) (.int x)) (.pair back₀ back₁)) ∧
-        (∀ z : Int, ⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back₀) (.int z)) {{ r', ⌜r' = .int z⌝ }}) ∧
-        (∀ z : Int, ⊢@{IProp GF} HLLC_WP[prog_hllc] (.app (.val back₁) (.int z)) {{ r', ⌜r' = .int z⌝ }})⌝ }} := by
-  wp_call
-  wp_pures
-  refine (pure_intro ⟨_, _, rfl, fun z => ?_, fun z => ?_⟩).trans fupd_intro
-  · wp_pures
-  · wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (swap (x, y))
+      (fun res => iprop(⌜res.1 = (y, x)⌝ ∗
+        (∀ z : Int, wpPure ⊤ (res.2.1 z) (fun x' => iprop(⌜x' = z⌝))) ∗
+        (∀ z : Int, wpPure ⊤ (res.2.2 z) (fun y' => iprop(⌜y' = z⌝))))) := by
+  dsimp only [swap]
+  erw [wpPure_ret]
+  imodintro
+  isplitr
+  · ipureintro; rfl
+  · isplitr
+    · iintro %z; erw [wpPure_ret]; wp_pures
+    · iintro %z; erw [wpPure_ret]; wp_pures
 
 /-- **Spec of `main`**: `main ()` returns `()` (both `assert!`s pass), proved compositionally
     from `wp_swap` and both backward closures. -/
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
-    ⊢@{IProp GF} HLLC_WP[prog_hllc] (.call "main" []) {{ r, ⌜r = .unit⌝ }} := by
-  wp_call
-  wp_pures
-  wp_apply (wp_swap 0 1)
-  obtain ⟨back₀, back₁, hv, hback₀, hback₁⟩ := hv
-  cases hv
-  wp_pures
-  wp_apply (hback₁ 2)
-  wp_pures
-  wp_apply (hback₀ 3)
-  wp_pures
+    ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
+  have hmain : main () =
+      ((swap (0, 1)).bind fun res : (Int × Int) ×
+          ((Int → ITree (BaseE ⊕ₑ EmptyE) Int) × (Int → ITree (BaseE ⊕ₑ EmptyE) Int)) =>
+        (res.2.2 2).bind fun y' : Int =>
+          if y' = 2 then (res.2.1 3).bind fun x' : Int =>
+            if x' = 3 then ITree.ret () else ITree.panic
+          else ITree.panic).later := rfl
+  rw [hmain]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (Φ₁ := fun res => iprop(⌜res.1 = (1, 0)⌝ ∗
+    (∀ z : Int, wpPure ⊤ (res.2.1 z) (fun x' => iprop(⌜x' = z⌝))) ∗
+    (∀ z : Int, wpPure ⊤ (res.2.2 z) (fun y' => iprop(⌜y' = z⌝))))))
+  · iintro %res ⟨%h1, Hb0, Hb1⟩
+    wp_bind
+    ispecialize Hb1 $$ %2
+    iapply wpWith_wand $$ [Hb0] Hb1
+    iintro %y' %hy'
+    subst hy'
+    simp only [↓reduceIte]
+    wp_bind
+    ispecialize Hb0 $$ %3
+    iapply wpWith_wand $$ [] Hb0
+    iintro %x' %hx'
+    subst hx'
+    simp only [↓reduceIte]
+    erw [wpPure_ret]
+    wp_pures
+  · iapply (wp_swap 0 1)
 
 /-- End-to-end Iris adequacy for `main` in compiled `PL`. -/
 theorem main_adequate :
@@ -147,10 +154,11 @@ theorem main_adequate :
       (PL.Iris.Expr.call "main" [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) :=
-  pl_adequate_unit_of_hllc_wp (fd := mainDecl) prog_borrowChecksHLLC (by simp [prog]) wp_main
+  pl_adequate_unit_of_itree_wp (fd := mainDecl) main prog_borrow_checks (by simp [prog])
+    ⟨_, prog_fnEnv_main, rfl⟩ (fun [_] => wp_main)
 
 end WPSpecs
 
-def example_swap : IO Unit := printExample "swap" prog prog_hllc
+def example_swap : IO Unit := printExample "swap" prog
 
 end LeanDev.LLBC.Swap

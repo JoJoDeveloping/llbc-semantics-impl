@@ -113,8 +113,8 @@ private theorem posFrac_subOf_step_eq {q q_c : PosFrac} {δ : LLBC.ValStep} {D D
   change (((q.step δ).subOf (D.step δ) _).val.fn p).val = (q_c.val.fn p).val
   grind
 
-theorem OwnShrPayload.shiftIssued {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : HLLCEnv} (G X : FracMap) :
-    ∀ (w : Val) {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : HLLC.Val},
+theorem OwnShrPayload.shiftIssued {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} (G X : FracMap) :
+    ∀ (w : Val) {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : DataVal},
       w.allLoansShr.Nodup →
       (∀ ℓ ∈ w.allLoansShr, fl ℓ = G ℓ) →
       (∀ ℓ ∈ w.allLoansShr, ∀ x, X ℓ = some x →

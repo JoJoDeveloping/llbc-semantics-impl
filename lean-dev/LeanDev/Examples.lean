@@ -33,6 +33,8 @@ import LeanDev.Examples.TwoPhaseBorrow
 import LeanDev.Examples.UnsafeCastSumToPair
 import LeanDev.Examples.UnsafeRawPtrAsMutFromMut
 import LeanDev.Examples.UnsafeRawPtrAsRefFromRef
+import LeanDev.Examples.UnsafeExternIntList
+import LeanDev.Examples.UnsafeExternIntVec
 
 namespace LeanDev.LLBC
 
@@ -69,6 +71,8 @@ def example_two_phase_borrow : IO Unit := TwoPhaseBorrow.example_two_phase_borro
 def example_unsafe_cast_sum_to_pair : IO Unit := UnsafeCastSumToPair.example_unsafe_cast_sum_to_pair
 def example_unsafe_raw_ptr_as_mut_from_mut : IO Unit := UnsafeRawPtrAsMutFromMut.example_unsafe_raw_ptr_as_mut_from_mut
 def example_unsafe_raw_ptr_as_ref_from_ref : IO Unit := UnsafeRawPtrAsRefFromRef.example_unsafe_raw_ptr_as_ref_from_ref
+def example_unsafe_extern_int_list : IO Unit := UnsafeExternIntList.example_unsafe_extern_int_list
+def example_unsafe_extern_int_vec : IO Unit := UnsafeExternIntVec.example_unsafe_extern_int_vec
 
 def runAllExamples : IO Unit := do
   example1
@@ -104,10 +108,12 @@ def runAllExamples : IO Unit := do
   example_unsafe_cast_sum_to_pair
   example_unsafe_raw_ptr_as_mut_from_mut
   example_unsafe_raw_ptr_as_ref_from_ref
+  example_unsafe_extern_int_list
+  example_unsafe_extern_int_vec
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 33 example programs. -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 35 example programs. -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -174,7 +180,11 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLProgRtState UnsafeRawPtrAsMutFromMut.linkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
-      (initPLProgRtState UnsafeRawPtrAsRefFromRef.linkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) :=
+      (initPLProgRtState UnsafeRawPtrAsRefFromRef.linkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState UnsafeExternIntList.linkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLProgRtState UnsafeExternIntVec.linkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -207,79 +217,10 @@ theorem all_examples_main_adequate :
    TwoPhaseBorrow.main_adequate,
    UnsafeCastSumToPair.main_adequate,
    UnsafeRawPtrAsMutFromMut.main_adequate,
-   UnsafeRawPtrAsRefFromRef.main_adequate⟩
+   UnsafeRawPtrAsRefFromRef.main_adequate,
+   UnsafeExternIntList.main_adequate,
+   UnsafeExternIntVec.main_adequate⟩
 
 #print axioms all_examples_main_adequate
-
-/-- Combined well-typedness theorem across all 33 example programs in HLLC. -/
-theorem all_examples_prog_well_typed :
-    HLLC.ProgWellTyped Example1.prog_hllc ∧
-    HLLC.ProgWellTyped ExampleNestedBor1.prog_hllc ∧
-    HLLC.ProgWellTyped ExampleNestedBor2.prog_hllc ∧
-    HLLC.ProgWellTyped ExampleSelfRefBor.prog_hllc ∧
-    HLLC.ProgWellTyped RefIncr.prog_hllc ∧
-    HLLC.ProgWellTyped Choose.prog_hllc ∧
-    HLLC.ProgWellTyped CallChoose.prog_hllc ∧
-    HLLC.ProgWellTyped NestedMutBor.prog_hllc ∧
-    HLLC.ProgWellTyped SharedBorrows.prog_hllc ∧
-    HLLC.ProgWellTyped SharedBorrowMutate.prog_hllc ∧
-    HLLC.ProgWellTyped OptionMatch.prog_hllc ∧
-    HLLC.ProgWellTyped Swap.prog_hllc ∧
-    HLLC.ProgWellTyped PreciseReborrowShr.prog_hllc ∧
-    HLLC.ProgWellTyped PreciseReborrowMut.prog_hllc ∧
-    HLLC.ProgWellTyped BranchJoin.prog_hllc ∧
-    HLLC.ProgWellTyped LoopReborrow.prog_hllc ∧
-    HLLC.ProgWellTyped NestedLoop.prog_hllc ∧
-    HLLC.ProgWellTyped GetFst.prog_hllc ∧
-    HLLC.ProgWellTyped IdShr.prog_hllc ∧
-    HLLC.ProgWellTyped LeanDev.Examples.SharedReborrowNeeded.prog_hllc ∧
-    HLLC.ProgWellTyped SharedBorrowBug.prog_hllc ∧
-    HLLC.ProgWellTyped CompositeBorrowLoop.prog_hllc ∧
-    HLLC.ProgWellTyped EarlyReturnBranch.prog_hllc ∧
-    HLLC.ProgWellTyped MultiContinueLoop.prog_hllc ∧
-    HLLC.ProgWellTyped MultiRegionSig.prog_hllc ∧
-    HLLC.ProgWellTyped PostReorg.prog_hllc ∧
-    HLLC.ProgWellTyped PostReorgLoop.prog_hllc ∧
-    HLLC.ProgWellTyped PureValueLoop.prog_hllc ∧
-    HLLC.ProgWellTyped SharedBorrowLoop.prog_hllc ∧
-    HLLC.ProgWellTyped TwoPhaseBorrow.prog_hllc ∧
-    HLLC.ProgWellTyped UnsafeCastSumToPair.prog_hllc ∧
-    HLLC.ProgWellTyped UnsafeRawPtrAsMutFromMut.prog_hllc ∧
-    HLLC.ProgWellTyped UnsafeRawPtrAsRefFromRef.prog_hllc :=
-  ⟨Example1.prog_well_typed,
-   ExampleNestedBor1.prog_well_typed,
-   ExampleNestedBor2.prog_well_typed,
-   ExampleSelfRefBor.prog_well_typed,
-   RefIncr.prog_well_typed,
-   Choose.prog_well_typed,
-   CallChoose.prog_well_typed,
-   NestedMutBor.prog_well_typed,
-   SharedBorrows.prog_well_typed,
-   SharedBorrowMutate.prog_well_typed,
-   OptionMatch.prog_well_typed,
-   Swap.prog_well_typed,
-   PreciseReborrowShr.prog_well_typed,
-   PreciseReborrowMut.prog_well_typed,
-   BranchJoin.prog_well_typed,
-   LoopReborrow.prog_well_typed,
-   NestedLoop.prog_well_typed,
-   GetFst.prog_well_typed,
-   IdShr.prog_well_typed,
-   LeanDev.Examples.SharedReborrowNeeded.prog_well_typed,
-   SharedBorrowBug.prog_well_typed,
-   CompositeBorrowLoop.prog_well_typed,
-   EarlyReturnBranch.prog_well_typed,
-   MultiContinueLoop.prog_well_typed,
-   MultiRegionSig.prog_well_typed,
-   PostReorg.prog_well_typed,
-   PostReorgLoop.prog_well_typed,
-   PureValueLoop.prog_well_typed,
-   SharedBorrowLoop.prog_well_typed,
-   TwoPhaseBorrow.prog_well_typed,
-   UnsafeCastSumToPair.prog_well_typed,
-   UnsafeRawPtrAsMutFromMut.prog_well_typed,
-   UnsafeRawPtrAsRefFromRef.prog_well_typed⟩
-
-#print axioms all_examples_prog_well_typed
 
 end LeanDev.LLBC

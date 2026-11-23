@@ -127,6 +127,36 @@ inductive Field where
 /-- Region (lifetime) identifier (`ρ ∈ RegionVar`). -/
 abbrev RegionVar := Nat
 
+/-- External opaque types (`ExternTy`) whose semantics and representation live in `PL` externals. -/
+inductive ExternTy where
+  | intList
+  | intVec
+  deriving DecidableEq, Repr, Inhabited
+
+namespace ExternTy
+/-- Stack-level size in `PL` memory cells for an external type
+    (`2` cells `[headPtr, len]` for `intList`, `3` cells `[ptr, cap, len]` for `intVec`). -/
+def sizeof : ExternTy → Nat
+  | .intList => 2
+  | .intVec => 3
+theorem sizeof_pos (e : ExternTy) : 1 ≤ e.sizeof := by cases e <;> decide
+/-- Host Lean type representing values of an external type. -/
+abbrev LeanTy : ExternTy → Type
+  | .intList => List Int
+  | .intVec => List Int
+end ExternTy
+
+/-- External runtime values (`ExternVal`) paired with `ExternTy`. -/
+inductive ExternVal where
+  | intList (xs : List Int)
+  | intVec (xs : List Int)
+  deriving DecidableEq, Repr, Inhabited
+
+/-- External type tag of an `ExternVal`. -/
+def ExternVal.ty : ExternVal → ExternTy
+  | .intList _ => .intList
+  | .intVec _ => .intVec
+
 /-- Types (`τ` in Figure 12 of arXiv:2404.02680). -/
 inductive Ty where
   | bool
@@ -137,6 +167,7 @@ inductive Ty where
   | ref (ρ : RegionVar) (τ : Ty)
   | refMut (ρ : RegionVar) (τ : Ty)
   | rawPtr (τ : Ty)
+  | extern (e : ExternTy)
   deriving DecidableEq, Repr, Inhabited
 
 namespace Ty
@@ -146,9 +177,10 @@ def sizeof : Ty → Nat
   | .bool | .int | .unit | .ref _ _ | .refMut _ _ | .rawPtr _ => 1
   | .pair τ₀ τ₁ => τ₀.sizeof + τ₁.sizeof
   | .sum τ₀ τ₁ => 1 + max τ₀.sizeof τ₁.sizeof
+  | .extern e => e.sizeof
 
 theorem sizeof_pos (τ : Ty) : 1 ≤ τ.sizeof := by
-  induction τ <;> simp [sizeof] <;> omega
+  induction τ <;> simp [sizeof, ExternTy.sizeof_pos] <;> omega
 
 /-- Cell offset of the second component of a pair type (`sizeof(τ₀)` for `τ₀ × τ₁`). -/
 def fstSize : Ty → Nat
@@ -295,6 +327,7 @@ inductive Val where
   | loc (ℓ : Loan) (v : Val)
   | ptr (ℓ : Loan)
   | rawPtr (bi : Nat) (off : Nat)
+  | extern (e : ExternTy) (ev : ExternVal) (ptrs : List Nat)
   deriving DecidableEq, Repr, Inhabited
 
 namespace Val
@@ -307,13 +340,15 @@ def sizeof : Val → Nat
   | .left v τ₁ => 1 + max v.sizeof τ₁.sizeof
   | .right v τ₀ => 1 + max τ₀.sizeof v.sizeof
   | .loanShr _ v | .loc _ v => v.sizeof
+  | .extern e _ _ => e.sizeof
 
 theorem sizeof_pos (v : Val) : 1 ≤ v.sizeof := by
-  induction v <;> simp [sizeof, Ty.sizeof_pos] <;> omega
+  induction v <;> simp [sizeof, Ty.sizeof_pos, ExternTy.sizeof_pos] <;> omega
 
 /-- Pure LLBC value: contains no `loc` or `ptr`. -/
 def isLLBC : Val → Bool
-  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .rawPtr _ _ => Bool.true
+  | .lit _ | .bot _ | .loanMut _ _ | .borrowShr _ | .borrowRes _ | .rawPtr _ _
+  | .extern _ _ _ => Bool.true
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.isLLBC
   | .pair v₀ v₁ => v₀.isLLBC && v₁.isLLBC
   | .loc _ _ | .ptr _ => Bool.false
@@ -324,11 +359,12 @@ def hasOuterLoan : Val → Bool
   | .loanMut _ _ | .loanShr _ _ => Bool.true
   | .left v _ | .right v _ | .loc _ v => v.hasOuterLoan
   | .pair v₀ v₁ => v₀.hasOuterLoan || v₁.hasOuterLoan
-  | .lit _ | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _ | .rawPtr _ _ => Bool.false
+  | .lit _ | .bot _ | .borrowMut _ _ | .borrowShr _ | .borrowRes _ | .ptr _
+  | .rawPtr _ _ | .extern _ _ _ => Bool.false
 
 /-- Whether identifier `ℓ` appears anywhere in `v` (in any loan, borrow, loc, or ptr construct). -/
 def containsLoan (ℓ : Loan) : Val → Bool
-  | .lit _ | .bot _ | .rawPtr _ _ => Bool.false
+  | .lit _ | .bot _ | .rawPtr _ _ | .extern _ _ _ => Bool.false
   | .loanMut ℓ' _ | .borrowShr ℓ' | .borrowRes ℓ' | .ptr ℓ' => ℓ == ℓ'
   | .borrowMut ℓ' v | .loanShr ℓ' v | .loc ℓ' v => (ℓ == ℓ') || v.containsLoan ℓ
   | .left v _ | .right v _ => v.containsLoan ℓ

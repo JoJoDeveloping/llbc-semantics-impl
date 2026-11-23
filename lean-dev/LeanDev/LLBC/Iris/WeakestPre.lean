@@ -167,6 +167,11 @@ variable {s : Stuckness} {E : CoPset} {Φ : PL.Iris.RtVal → IProp GF}
 @[simp] theorem valCells_rawPtr (addrof : Loan → PL.Addr) (a : PL.Addr) (bi off : Nat) :
     valCells (GF := GF) addrof a (.rawPtr bi off) = (a ↦cell .ptr ⟨bi, off⟩) := rfl
 
+@[simp] theorem valCells_extern (addrof : Loan → PL.Addr) (a : PL.Addr)
+    (e : ExternTy) (ev : ExternVal) (ptrs : List PL.BlockId) :
+    valCells (GF := GF) addrof a (.extern e ev ptrs) =
+      iprop((∃ vs, ⌜ExternStack e ev ptrs vs⌝ ∗ (a ↦slice vs)) ∗ externHeap 1 e ev ptrs) := rfl
+
 /-- Read-only hole focusing on `valCellsOpt` when `valHoleAddr? addrof v a_root vh = some a`. -/
 theorem valCellsOpt_lookup_self_acc {addrof : Loan → PL.Addr} {a_root : Option PL.Addr}
     {v u : Val} {a : PL.Addr} (vh : ValHole) (hlook : v.lookup vh = some u)
@@ -585,12 +590,13 @@ def HasValConcretizes : Val → PL.PLVal → IProp GF
   | .borrowShr ℓ, vs => iprop(∃ a, ⌜vs = [.ptr a]⌝ ∗ (ℓ ↦addr a))
   | .borrowRes ℓ, vs => iprop(∃ a, ⌜vs = [.ptr a]⌝ ∗ (ℓ ↦addr a))
   | .rawPtr bi off, vs => iprop(⌜vs = [.ptr ⟨bi, off⟩]⌝)
+  | .extern e ev ptrs, vs => iprop(⌜ExternStack e ev ptrs vs⌝)
   | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => iprop(False)
 
 instance instTimelessHasValConcretizes :
     (v : Val) → (vs : PL.PLVal) → BI.Timeless (PROP := IProp GF) (HasValConcretizes v vs)
   | .lit _, _ | .bot _, _ | .borrowMut _ _, _ | .borrowShr _, _ | .borrowRes _, _ | .rawPtr _ _, _
-  | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => by
+  | .extern _ _ _, _ | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => by
     unfold HasValConcretizes; infer_instance
   | .pair v₀ v₁, _ => by
     dsimp only [HasValConcretizes]
@@ -605,7 +611,7 @@ instance instTimelessHasValConcretizes :
 instance instPersistentHasValConcretizes :
     (v : Val) → (vs : PL.PLVal) → BI.Persistent (PROP := IProp GF) (HasValConcretizes v vs)
   | .lit _, _ | .bot _, _ | .borrowMut _ _, _ | .borrowShr _, _ | .borrowRes _, _ | .rawPtr _ _, _
-  | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => by
+  | .extern _ _ _, _ | .loanMut _ _, _ | .loanShr _ _, _ | .loc _ _, _ | .ptr _, _ => by
     unfold HasValConcretizes; infer_instance
   | .pair v₀ v₁, _ => by
     dsimp only [HasValConcretizes]
@@ -627,6 +633,9 @@ theorem hasValConcretizes_to_valConcretizes {m_addr : LoanMapF PL.Addr} {addrof 
   | lit l | bot τ | rawPtr _ _ =>
     dsimp only [HasValConcretizes, ValConcretizes]
     iintro _ %h; ipureintro; exact h
+  | extern e ev ptrs =>
+    dsimp only [HasValConcretizes, ValConcretizes]
+    iintro _ %hest; ipureintro; exact hest
   | pair v₀ v₁ ih₀ ih₁ =>
     dsimp only [HasValConcretizes, ValConcretizes]
     iintro Haddr ⟨%vs₀, %vs₁, %hvs, H₀, H₁⟩
@@ -649,53 +658,110 @@ theorem hasValConcretizes_to_valConcretizes {m_addr : LoanMapF PL.Addr} {addrof 
     dsimp only [HasValConcretizes]
     iintro _ Hfalse; iexfalso; iexact Hfalse
 
-/-- Pin all loan addresses in `ValConcretizes addrof v vs` inside `ownAddrMap m_addr` to obtain `HasValConcretizes v vs`. -/
+/-- Pin all loan addresses in `ValConcretizes addrof v vs` inside `ownAddrMap m_addr` to obtain `HasValConcretizes v vs`,
+    threading `valCellsNoAddr addrof v` through linearly (duplicating persistent external heap tokens). -/
 theorem ownAddrMap_pin_valConcretizes {m_addr : LoanMapF PL.Addr} {addrof : Loan → PL.Addr}
     (haddr : ∀ ℓ a, Iris.Std.PartialMap.get? (M := LoanMapF) m_addr ℓ = some a → addrof ℓ = a)
     {v : Val} {vs : PL.PLVal} (hc : ValConcretizes addrof v vs) :
-    ⊢@{IProp GF} ownAddrMap m_addr ==∗
+    ⊢@{IProp GF} ownAddrMap m_addr -∗ valCellsNoAddr addrof v ==∗
       ∃ m_addr',
         ⌜∀ ℓ' a', Iris.Std.PartialMap.get? (M := LoanMapF) m_addr' ℓ' = some a' → addrof ℓ' = a'⌝ ∗
         ownAddrMap m_addr' ∗
+        valCellsNoAddr addrof v ∗
         HasValConcretizes v vs := by
   induction v generalizing vs m_addr with
   | lit l | bot τ | rawPtr _ _ =>
     dsimp only [HasValConcretizes, ValConcretizes] at hc ⊢
-    iintro Haddr; imodintro
-    iexists m_addr; iframe Haddr
+    iintro Haddr Hno; imodintro
+    iexists m_addr; iframe Haddr Hno
+    ipureintro; exact ⟨haddr, hc⟩
+  | extern e ev ptrs =>
+    dsimp only [HasValConcretizes, ValConcretizes, valCellsNoAddr] at hc ⊢
+    iintro Haddr Hext
+    imodintro
+    iexists m_addr; iframe Haddr Hext
     ipureintro; exact ⟨haddr, hc⟩
   | pair v₀ v₁ ih₀ ih₁ =>
     rcases hc with ⟨vs₀, vs₁, rfl, hc₀, hc₁⟩
-    dsimp only [HasValConcretizes]
-    iintro Haddr
-    imod ih₀ haddr hc₀ $$ Haddr with ⟨%m_addr₁, %haddr₁, Haddr₁, #Hvc₀⟩
-    imod ih₁ haddr₁ hc₁ $$ Haddr₁ with ⟨%m_addr₂, %haddr₂, Haddr₂, #Hvc₁⟩
+    dsimp only [HasValConcretizes, valCellsNoAddr]
+    iintro Haddr ⟨Hno₀, Hno₁⟩
+    imod ih₀ haddr hc₀ $$ Haddr Hno₀ with ⟨%m_addr₁, %haddr₁, Haddr₁, Hno₀', #Hvc₀⟩
+    imod ih₁ haddr₁ hc₁ $$ Haddr₁ Hno₁ with ⟨%m_addr₂, %haddr₂, Haddr₂, Hno₁', #Hvc₁⟩
     imodintro
-    iexists m_addr₂; iframe Haddr₂
+    iexists m_addr₂; iframe Haddr₂ Hno₀' Hno₁'
     isplit; · ipureintro; exact haddr₂
     iexists vs₀, vs₁; iframe Hvc₀ Hvc₁
     ipureintro; rfl
   | left v τ₁ ih | right v τ₀ ih =>
     rcases hc with ⟨vs₀, pad, rfl, hc₀, hpad⟩
-    dsimp only [HasValConcretizes]
-    iintro Haddr
-    imod ih haddr hc₀ $$ Haddr with ⟨%m_addr₁, %haddr₁, Haddr₁, #Hvc₀⟩
+    dsimp only [HasValConcretizes, valCellsNoAddr]
+    iintro Haddr Hno
+    imod ih haddr hc₀ $$ Haddr Hno with ⟨%m_addr₁, %haddr₁, Haddr₁, Hno', #Hvc₀⟩
     imodintro
-    iexists m_addr₁; iframe Haddr₁
+    iexists m_addr₁; iframe Haddr₁ Hno'
     isplit; · ipureintro; exact haddr₁
     iexists vs₀, pad; iframe Hvc₀
     ipureintro; exact ⟨rfl, hpad⟩
   | borrowMut ℓ v₀ | borrowShr ℓ | borrowRes ℓ =>
     dsimp only [HasValConcretizes, ValConcretizes] at hc ⊢
-    iintro Haddr
+    iintro Haddr Hno
     imod ownAddrMap_pin haddr ℓ $$ Haddr with ⟨%m_addr', %hpin, Haddr', #Htok⟩
     imodintro
-    iexists m_addr'; iframe Haddr'
+    iexists m_addr'; iframe Haddr' Hno
     isplit; · ipureintro; exact hpin.1
     iexists (addrof ℓ); iframe Htok
     ipureintro; exact hc
   | loanMut _ _ | loanShr _ _ | loc _ _ | ptr _ =>
     exact False.elim hc
+
+/-- Generalized form of `valCellsNoAddr_of_hasValConcretizes` over `CopyVal v v'`. -/
+theorem valCellsNoAddr_of_hasValConcretizes_gen {addrof : Loan → PL.Addr} {v v' : Val} {vs : PL.PLVal}
+    (hcopy : CopyVal v v') :
+    HasValConcretizes v' vs ⊢@{IProp GF} valCellsNoAddr addrof v' := by
+  induction hcopy generalizing vs with
+  | scalar _ | sharedBorrow _ | rawPtr _ _ =>
+    dsimp only [valCellsNoAddr]; iintro _; itrivial
+  | ptr _ =>
+    dsimp only [HasValConcretizes, valCellsNoAddr]; iintro $
+  | sharedLoan _ ih | loc _ ih =>
+    exact ih
+  | sumLeft _ ih | sumRight _ ih =>
+    dsimp only [HasValConcretizes, valCellsNoAddr]
+    iintro ⟨%vs₀, %pad, _, H₀⟩
+    iapply ih $$ H₀
+  | pair _ _ ih₀ ih₁ =>
+    dsimp only [HasValConcretizes, valCellsNoAddr]
+    iintro ⟨%vs₀, %vs₁, _, H₀, H₁⟩
+    isplitl [H₀]
+    · iapply ih₀ $$ H₀
+    · iapply ih₁ $$ H₁
+
+/-- Recover `valCellsNoAddr` from `HasValConcretizes v vs` for any self-copyable pure `LLBC` value. -/
+theorem valCellsNoAddr_of_hasValConcretizes {addrof : Loan → PL.Addr} {v : Val} {vs : PL.PLVal}
+    (_hv : v.isLLBC = Bool.true) (hcopy : CopyVal v v) :
+    HasValConcretizes v vs ⊢@{IProp GF} valCellsNoAddr addrof v :=
+  valCellsNoAddr_of_hasValConcretizes_gen hcopy
+
+/-- Recover `valCellsNoAddr addrof v'` from `emp` for any `CopyVal v v'` from a pure `LLBC` value. -/
+theorem valCellsNoAddr_of_copyVal {addrof : Loan → PL.Addr} {v v' : Val}
+    (hv : v.isLLBC = Bool.true) (hcopy : CopyVal v v') :
+    ⊢@{IProp GF} valCellsNoAddr addrof v' := by
+  induction hcopy with
+  | scalar _ | sharedBorrow _ | rawPtr _ _ =>
+    dsimp only [valCellsNoAddr]; itrivial
+  | ptr _ | loc _ _ => simp [Val.isLLBC] at hv
+  | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => exact ih hv
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Val.isLLBC, Bool.and_eq_true] at hv
+    dsimp only [valCellsNoAddr]
+    isplitl
+    · exact ih₀ hv.1
+    · exact ih₁ hv.2
+
+/-- Literals have trivial `valCellsNoAddr` ownership. -/
+theorem valCellsNoAddr_of_lit {addrof : Loan → PL.Addr} {l : Lit} :
+    ⊢@{IProp GF} valCellsNoAddr addrof (.lit l) := by
+  dsimp only [valCellsNoAddr]; itrivial
 
 /-- Literal operand evaluation (`TWP`): `.lit l` evaluates to `.val [.lit (PL.compileLit l)]`. -/
 theorem twp_operand_lit {env : PL.Iris.VarEnv} {l : Lit} :
@@ -734,11 +800,12 @@ theorem twp_operand_copy_load {loc : RtLoc} {dq : DFrac} {v_loc u v_copy : Val}
   icases ownAddrMap_hasHoleAddr_valHoleAddr? hwf.addr_sound $$ Haddr Hha with %hvh
   icases ownStateCells_valCellsOpt_lookup_acc hget $$ Hcells with ⟨Hsz, Hv, Hclose_s⟩
   icases valCellsOpt_lookup_self_acc vh hlook hvh hnotShr $$ Hv with ⟨Hu, Hclose_v⟩
-  icases valCells_copy_acc hcopy hnoShr $$ Hu with ⟨%vs, ⟨%hc, %hlen⟩, Hsl, Hclose_u⟩
+  icases valCells_copy_acc hcopy hnoShr $$ Hu with ⟨⟨%vs, ⟨%hc, %hlen⟩, Hsl, Hclose_u⟩, Hno⟩
   have hlen_sz : vs.length = sz := hlen.trans hsz
   iapply (PL.Iris.twp_load hlen_sz hc.ne_nil) $$ Hsl
   iintro Hsl
-  imod ownAddrMap_pin_valConcretizes hwf.addr_sound hc $$ Haddr with ⟨%m_addr', %haddr', Haddr', #Hvc⟩
+  imod ownAddrMap_pin_valConcretizes hwf.addr_sound hc $$ Haddr Hno with
+    ⟨%m_addr', %haddr', Haddr', _, #Hvc⟩
   imodintro
   isplitr [Hloc_pt HΦ]
   · iexists Ω, m_addr', addrof
@@ -1071,7 +1138,8 @@ theorem twp_operand_move_load {loc : RtLoc} {v_loc v_loc' u : Val}
     rw [RtStateLLBC.set_ne _ _ hne, hfresh]
   imod (pointsToLoc_update v_loc') $$ Hloc Hloc_pt with ⟨Hloc₁, Hloc_pt'⟩
   imod (pointsToAnon_alloc u hfresh') $$ Hloc₁ with ⟨Hloc₂, Hanon_pt⟩
-  imod ownAddrMap_pin_valConcretizes hwf.addr_sound hc $$ Haddr with ⟨%m_addr', %haddr', Haddr', #Hvc⟩
+  imod ownAddrMap_pin_valConcretizes hwf.addr_sound hc $$ Haddr Hno with
+    ⟨%m_addr', %haddr', Haddr', Hno, #Hvc⟩
   imodintro
   isplitr [Hloc_pt' Hanon_pt HΦ]
   · iexists ((Ω.set loc v_loc').set (.anon u_anon) u), m_addr', addrof
@@ -2388,7 +2456,7 @@ theorem twp_assign_store {loc : RtLoc}
         · ipureintro; exact ⟨hsz, hupd⟩
         · iapply (valCells_join_concretizes hc_new)
           iframe Hsl'
-          iapply (valCellsNoAddr_of_copyVal hisLLBC_new hcopy_new)
+          iapply (valCellsNoAddr_of_hasValConcretizes hisLLBC_new hcopy_new) $$ Hvc
   · imodintro
     iapply HΦ $$ %u_anon Hloc_pt' Hanon_pt
 
@@ -2449,13 +2517,15 @@ def _root_.LeanDev.LLBC.Val.ty : Val → Ty
   | .borrowMut ℓ v => .refMut ℓ v.ty
   | .borrowShr ℓ | .borrowRes ℓ | .ptr ℓ => .ref ℓ .int
   | .rawPtr _ _ => .rawPtr .int
+  | .extern e _ _ => .extern e
   | .loanShr _ v | .loc _ v => v.ty
 
 @[simp]
 theorem _root_.LeanDev.LLBC.Val.ty_sizeof (v : Val) : v.ty.sizeof = v.sizeof := by
   induction v with
   | lit l => cases l <;> rfl
-  | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ | borrowRes _ | ptr _ | rawPtr _ _ => rfl
+  | bot _ | loanMut _ _ | borrowMut _ _ | borrowShr _ | borrowRes _ | ptr _ | rawPtr _ _
+  | extern _ _ _ => rfl
   | pair _ _ ih₀ ih₁ => simp [Val.ty, Ty.sizeof, Val.sizeof, ih₀, ih₁]
   | left _ _ ih | right _ _ ih | loanShr _ _ ih | loc _ _ ih =>
     simp [Val.ty, Ty.sizeof, Val.sizeof, ih]
@@ -2644,8 +2714,8 @@ theorem llbcInv_unregister_block {bi : PL.BlockId} {v : Val}
   icases hdel $$ Hcells with ⟨⟨Hsz, Hv⟩, Hcells_er⟩
   icases valCells_split_concretizes hloan $$ Hv with ⟨⟨%vs, %hc, Hsl⟩, Hno_v⟩
   have hlen : vs.length = v.sizeof := hc.length_eq
-  imod ownAddrMap_pin_valConcretizes hwf.addr_sound hc $$ Haddr
-    with ⟨%m_addr', %haddr', Haddr', #Hvc⟩
+  imod ownAddrMap_pin_valConcretizes hwf.addr_sound hc $$ Haddr Hno_v
+    with ⟨%m_addr', %haddr', Haddr', Hno_v, #Hvc⟩
   let Ω_er := Ω.erase (.block bi)
   let u_drop := Ω_er.freshAnon
   have hfresh : Ω_er (.anon u_drop) = none := Ω_er.get?_freshAnon

@@ -64,6 +64,9 @@ def Stmt.toStr (indent : String := "") : Stmt → String
   | .brk i => s!"{indent}break {i}"
   | .cont i => s!"{indent}continue {i}"
   | .call dest fnName args => s!"{indent}{dest} := {fnName}({String.intercalate ", " (args.map toString)})"
+  | .alloc dest sz => s!"{indent}{dest} := alloc({sz})"
+  | .allocDyn dest sz => s!"{indent}{dest} := alloc({sz})"
+  | .free ptr => s!"{indent}free({ptr})"
 
 instance : ToString Stmt where
   toString s := s.toStr ""
