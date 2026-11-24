@@ -5327,7 +5327,7 @@ private theorem wp_ite_concrete_sound {hlc : HasLC} {GF : BundledGFunctors}
       WP (LLBC.Iris.toRuntimeStmt env (LLBC.Stmt.ite (ofSymbolicOperand op) s₀ s₁)) @ s ; E {{ Φ }} := by
   iintro Hown Hcont
   icases OwnStateWith.keep_pure_dom $$ Hown with ⟨Hown, _, %hL_ext_dom⟩
-  iapply wp_ite_cps
+  iapply LLBC.Iris.wp_ite
   iapply Iris.twp.to_wp
   ihave Hinterm := OwnStateWith.to_interm $$ Hown
   iapply (evalOp_sound hall huniq hsub hop hall huniq hclean hshr_bor hwf (EnvStepRel.refl _)
@@ -5372,7 +5372,7 @@ private theorem wp_ite_sym_sound {hlc : HasLC} {GF : BundledGFunctors}
       WP (LLBC.Iris.toRuntimeStmt env (LLBC.Stmt.ite (ofSymbolicOperand op) s₀ s₁)) @ s ; E {{ Φ }} := by
   iintro Hown Hcont
   icases OwnStateWith.keep_pure_dom $$ Hown with ⟨Hown, _, %hL_ext_dom⟩
-  iapply wp_ite_cps
+  iapply LLBC.Iris.wp_ite
   iapply Iris.twp.to_wp
   ihave Hinterm := OwnStateWith.to_interm $$ Hown
   iapply (evalOp_sound hall huniq hsub hop hall huniq hclean hshr_bor hwf (EnvStepRel.refl _)

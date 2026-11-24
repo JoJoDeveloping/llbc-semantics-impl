@@ -5,6 +5,17 @@
   Proves compositional `WP` and `TWP` rules for `LLBC` places, operands, rvalues,
   and statements compiled to `PL.Iris.Expr`, and establishes end-to-end adequacy
   (`llbc_adequacy`, `llbc_adequacy_steps`, `llbc_twp_adequacy`).
+
+  Shape of the rules:
+  - *Step rules* (`twp_deref_mut_load`, `twp_operand_copy_load`, `twp_assign_store`, ...) are about a
+    single atomic `PL` step whose operands are already values.
+  - *Compositional rules* (`twp_place_deref_mut`, `twp_operand_copy`, `twp_rval_mutBorrow`,
+    `twp_assign`, ...) bind a sub-expression and then apply a step rule or ghost update. Whatever is
+    only determined by evaluating a sub-expression (the address it evaluates to, the `HasHoleAddr`
+    witness for it, fresh loans, the branch taken) is existentially quantified in that
+    sub-expression's postcondition, and the resources the final step consumes are requested there
+    as well. Nothing has to be supplied before the sub-expression is evaluated, so the
+    sub-expression's own proof can still use the same resources.
 -/
 import LeanDev.LLBC.Iris.Reorg
 import LeanDev.PL.Iris.WeakestPre
@@ -314,17 +325,19 @@ theorem twp_place_var {env : PL.Iris.VarEnv} {x : Var} {τ : Ty} {bi : PL.BlockI
   simp only [toRuntimePlace_var, henv]
   exact PL.Iris.twp_val
 
-/-- Place field projection (`TWP`): `.proj p f` shifts the address of `p` by `PL.compileFieldOffset p.ty f`. -/
-theorem twp_place_proj {env : PL.Iris.VarEnv} {p : Place} {f : Field} {a : PL.Addr} :
+/-- Place field projection (`TWP`): `.proj p f` shifts the address `a` that `p` evaluates to
+    by `PL.compileFieldOffset p.ty f`. -/
+theorem twp_place_proj {env : PL.Iris.VarEnv} {p : Place} {f : Field} :
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗ Φ (.val [.ptr (a.shift (PL.compileFieldOffset p.ty f))]) }] ⊢
+      ∃ a : PL.Addr, ⌜w = .val [.ptr a]⌝ ∗
+        Φ (.val [.ptr (a.shift (PL.compileFieldOffset p.ty f))]) }] ⊢
       WP (toRuntimePlace env (.proj p f)) @ s; E [{ Φ }] := by
   simp only [toRuntimePlace_proj]
   change _ ⊢ WP ((PL.Iris.EctxItem.proj (PL.compileFieldOffset p.ty f)).fillItem (toRuntimePlace env p)) @ s; E [{ Φ }]
   iintro Hp
   iapply (PL.Iris.twp_bind_fillItem (.proj (PL.compileFieldOffset p.ty f)))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
+  iintro %w ⟨%a, %hw, HΦ⟩
   subst hw
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply PL.Iris.twp_proj $$ HΦ
@@ -370,30 +383,31 @@ theorem twp_deref_mut_load {loc : RtLoc} {dq : DFrac} {v_loc v : Val}
   · imodintro
     iapply HΦ $$ Hloc_pt Htok Hha'
 
-/-- Place dereference of a mutable borrow `.borrowMut ℓ v` (`TWP`). -/
+/-- Place dereference of a mutable borrow `.borrowMut ℓ v` (`TWP`).
+    The postcondition of evaluating `p` supplies the address `a` of `p`, the location and path
+    `(loc, vh)` holding the borrow, and the resources of `twp_deref_mut_load`. -/
 theorem twp_place_deref_mut {env : PL.Iris.VarEnv} {p : Place}
-    {loc : RtLoc} {dq : DFrac} {v_loc v : Val} {vh : ValHole} {ℓ : Loan} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some (.borrowMut ℓ v))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc{dq} v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ a',
-        (loc ↦llbc{dq} v_loc) -∗
-        (ℓ ↦addr a') -∗
-        HasHoleAddr loc v_loc (.step vh .borrowMut) a' -∗
-        Φ (.val [.ptr a'])) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (dq : DFrac) (v_loc v : Val) (vh : ValHole) (ℓ : Loan),
+        ⌜w = .val [.ptr a] ∧ v_loc.lookup vh = some (.borrowMut ℓ v) ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc{dq} v_loc) ∗
+        (∀ a',
+          (loc ↦llbc{dq} v_loc) -∗
+          (ℓ ↦addr a') -∗
+          HasHoleAddr loc v_loc (.step vh .borrowMut) a' -∗
+          Φ (.val [.ptr a'])) }] -∗
     WP (toRuntimePlace env (.deref p)) @ s; E [{ Φ }] := by
   simp only [toRuntimePlace_deref]
   rw [← show (PL.Iris.EctxItem.load 1).fillItem (toRuntimePlace env p) = .load (toRuntimePlace env p) 1 from rfl]
-  iintro #Hinv #Hha Hloc_pt Hp
+  iintro #Hinv Hp
   iapply (PL.Iris.twp_bind_fillItem (.load 1))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
-  subst hw
+  iintro %w ⟨%a, %loc, %dq, %v_loc, %v, %vh, %ℓ, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨rfl, hlook, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply (twp_deref_mut_load hsub hlook hnotShr) $$ Hinv Hha Hloc_pt HΦ
 
@@ -436,29 +450,30 @@ theorem twp_deref_shr_load {loc : RtLoc} {dq : DFrac} {v_loc : Val}
   · imodintro
     iapply HΦ $$ Hloc_pt Htok
 
-/-- Place dereference of a shared borrow `.borrowShr ℓ` (`TWP`). -/
+/-- Place dereference of a shared borrow `.borrowShr ℓ` (`TWP`).
+    The postcondition of evaluating `p` supplies the address `a` of `p`, the location and path
+    `(loc, vh)` holding the borrow, and the resources of `twp_deref_shr_load`. -/
 theorem twp_place_deref_shr {env : PL.Iris.VarEnv} {p : Place}
-    {loc : RtLoc} {dq : DFrac} {v_loc : Val} {vh : ValHole} {ℓ : Loan} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some (.borrowShr ℓ))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc{dq} v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ a',
-        (loc ↦llbc{dq} v_loc) -∗
-        (ℓ ↦addr a') -∗
-        Φ (.val [.ptr a'])) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (dq : DFrac) (v_loc : Val) (vh : ValHole) (ℓ : Loan),
+        ⌜w = .val [.ptr a] ∧ v_loc.lookup vh = some (.borrowShr ℓ) ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc{dq} v_loc) ∗
+        (∀ a',
+          (loc ↦llbc{dq} v_loc) -∗
+          (ℓ ↦addr a') -∗
+          Φ (.val [.ptr a'])) }] -∗
     WP (toRuntimePlace env (.deref p)) @ s; E [{ Φ }] := by
   simp only [toRuntimePlace_deref]
   rw [← show (PL.Iris.EctxItem.load 1).fillItem (toRuntimePlace env p) = .load (toRuntimePlace env p) 1 from rfl]
-  iintro #Hinv #Hha Hloc_pt Hp
+  iintro #Hinv Hp
   iapply (PL.Iris.twp_bind_fillItem (.load 1))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
-  subst hw
+  iintro %w ⟨%a, %loc, %dq, %v_loc, %vh, %ℓ, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨rfl, hlook, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply (twp_deref_shr_load hsub hlook hnotShr) $$ Hinv Hha Hloc_pt HΦ
 
@@ -490,28 +505,30 @@ theorem twp_shr_deref_mut_load {q : Qp} {ℓ_root ℓ : Loan} {a_root a : PL.Add
   iapply HΦ $$ [Hcells'] Htok Hha'
   unfold shrLoanTok; iexists a_root; iframe Hroot Hcells'
 
-/-- Place dereference of `.borrowMut ℓ v` inside `ℓ_root ↦shr{q} v_root` (`TWP`). -/
-theorem twp_shr_place_deref_mut {env : PL.Iris.VarEnv} {p : Place}
-    {q : Qp} {ℓ_root ℓ : Loan} {a_root a : PL.Addr} {v_root v : Val} {vh : ValHole}
-    (hlook : v_root.lookup vh = some (.borrowMut ℓ v))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
-    (ℓ_root ↦addr a_root) -∗
-    HasShrHoleAddr a_root v_root vh a -∗
-    (ℓ_root ↦shr{q} v_root) -∗
+/-- Place dereference of `.borrowMut ℓ v` inside `ℓ_root ↦shr{q} v_root` (`TWP`).
+    The postcondition of evaluating `p` supplies the address `a` of `p` and the resources of
+    `twp_shr_deref_mut_load`. -/
+theorem twp_shr_place_deref_mut {env : PL.Iris.VarEnv} {p : Place} :
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ a',
-        (ℓ_root ↦shr{q} v_root) -∗
-        (ℓ ↦addr a') -∗
-        HasShrHoleAddr a_root v_root (.step vh .borrowMut) a' -∗
-        Φ (.val [.ptr a'])) }] -∗
+      ∃ (a a_root : PL.Addr) (q : Qp) (ℓ_root ℓ : Loan) (v_root v : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ v_root.lookup vh = some (.borrowMut ℓ v) ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        (ℓ_root ↦addr a_root) ∗
+        HasShrHoleAddr a_root v_root vh a ∗
+        (ℓ_root ↦shr{q} v_root) ∗
+        (∀ a',
+          (ℓ_root ↦shr{q} v_root) -∗
+          (ℓ ↦addr a') -∗
+          HasShrHoleAddr a_root v_root (.step vh .borrowMut) a' -∗
+          Φ (.val [.ptr a'])) }] ⊢
     WP (toRuntimePlace env (.deref p)) @ s; E [{ Φ }] := by
   simp only [toRuntimePlace_deref]
   rw [← show (PL.Iris.EctxItem.load 1).fillItem (toRuntimePlace env p) = .load (toRuntimePlace env p) 1 from rfl]
-  iintro #Hroot #Hha Hshr Hp
+  iintro Hp
   iapply (PL.Iris.twp_bind_fillItem (.load 1))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩; subst hw
+  iintro %w ⟨%a, %a_root, %q, %ℓ_root, %ℓ, %v_root, %v, %vh, %hpure, #Hroot, #Hha, Hshr, HΦ⟩
+  obtain ⟨rfl, hlook, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply (twp_shr_deref_mut_load hlook hnotShr) $$ Hroot Hha Hshr HΦ
 
@@ -541,27 +558,29 @@ theorem twp_shr_deref_shr_load {q : Qp} {ℓ_root ℓ : Loan} {a_root a : PL.Add
   iapply HΦ $$ [Hcells'] Htok
   unfold shrLoanTok; iexists a_root; iframe Hroot Hcells'
 
-/-- Place dereference of `.borrowShr ℓ` inside `ℓ_root ↦shr{q} v_root` (`TWP`). -/
-theorem twp_shr_place_deref_shr {env : PL.Iris.VarEnv} {p : Place}
-    {q : Qp} {ℓ_root ℓ : Loan} {a_root a : PL.Addr} {v_root : Val} {vh : ValHole}
-    (hlook : v_root.lookup vh = some (.borrowShr ℓ))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
-    (ℓ_root ↦addr a_root) -∗
-    HasShrHoleAddr a_root v_root vh a -∗
-    (ℓ_root ↦shr{q} v_root) -∗
+/-- Place dereference of `.borrowShr ℓ` inside `ℓ_root ↦shr{q} v_root` (`TWP`).
+    The postcondition of evaluating `p` supplies the address `a` of `p` and the resources of
+    `twp_shr_deref_shr_load`. -/
+theorem twp_shr_place_deref_shr {env : PL.Iris.VarEnv} {p : Place} :
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ a',
-        (ℓ_root ↦shr{q} v_root) -∗
-        (ℓ ↦addr a') -∗
-        Φ (.val [.ptr a'])) }] -∗
+      ∃ (a a_root : PL.Addr) (q : Qp) (ℓ_root ℓ : Loan) (v_root : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ v_root.lookup vh = some (.borrowShr ℓ) ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        (ℓ_root ↦addr a_root) ∗
+        HasShrHoleAddr a_root v_root vh a ∗
+        (ℓ_root ↦shr{q} v_root) ∗
+        (∀ a',
+          (ℓ_root ↦shr{q} v_root) -∗
+          (ℓ ↦addr a') -∗
+          Φ (.val [.ptr a'])) }] ⊢
     WP (toRuntimePlace env (.deref p)) @ s; E [{ Φ }] := by
   simp only [toRuntimePlace_deref]
   rw [← show (PL.Iris.EctxItem.load 1).fillItem (toRuntimePlace env p) = .load (toRuntimePlace env p) 1 from rfl]
-  iintro #Hroot #Hha Hshr Hp
+  iintro Hp
   iapply (PL.Iris.twp_bind_fillItem (.load 1))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩; subst hw
+  iintro %w ⟨%a, %a_root, %q, %ℓ_root, %ℓ, %v_root, %vh, %hpure, #Hroot, #Hha, Hshr, HΦ⟩
+  obtain ⟨rfl, hlook, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply (twp_shr_deref_shr_load hlook hnotShr) $$ Hroot Hha Hshr HΦ
 
@@ -818,34 +837,33 @@ theorem twp_operand_copy_load {loc : RtLoc} {dq : DFrac} {v_loc u v_copy : Val}
   · imodintro
     iapply HΦ $$ [//] Hloc_pt Hvc
 
-/-- Copy operand evaluation (`TWP`): `.copy p` loads the slice at `p` without modifying `loc ↦llbc{dq} v_loc`. -/
+/-- Copy operand evaluation (`TWP`): `.copy p` loads the slice at `p` without modifying `loc ↦llbc{dq} v_loc`.
+    The postcondition of evaluating `p` supplies the address `a` of `p`, the location and path
+    `(loc, vh)` being copied from, and the resources of `twp_operand_copy_load`. -/
 theorem twp_operand_copy {env : PL.Iris.VarEnv} {p : Place}
-    {loc : RtLoc} {dq : DFrac} {v_loc u v_copy : Val} {vh : ValHole} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some u)
-    (hcopy : CopyVal u v_copy)
-    (hsz : u.sizeof = p.ty.sizeof)
-    (hnoShr : u.hasNoLoanShr = Bool.true := by rfl)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc{dq} v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ vs,
-        ⌜vs.length = p.ty.sizeof⌝ -∗
-        (loc ↦llbc{dq} v_loc) -∗
-        HasValConcretizes v_copy vs -∗
-        Φ (.val vs)) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (dq : DFrac) (v_loc u v_copy : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ v_loc.lookup vh = some u ∧ CopyVal u v_copy ∧
+          u.sizeof = p.ty.sizeof ∧ u.hasNoLoanShr = Bool.true ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc{dq} v_loc) ∗
+        (∀ vs,
+          ⌜vs.length = p.ty.sizeof⌝ -∗
+          (loc ↦llbc{dq} v_loc) -∗
+          HasValConcretizes v_copy vs -∗
+          Φ (.val vs)) }] -∗
     WP (toRuntimeOperand env (.copy p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeOperand_copy]
   rw [← show (PL.Iris.EctxItem.load p.ty.sizeof).fillItem (toRuntimePlace env p) =
     .load (toRuntimePlace env p) p.ty.sizeof from rfl]
-  iintro #Hinv #Hha Hloc_pt Hp
+  iintro #Hinv Hp
   iapply (PL.Iris.twp_bind_fillItem (.load p.ty.sizeof))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
-  subst hw
+  iintro %w ⟨%a, %loc, %dq, %v_loc, %u, %v_copy, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨rfl, hlook, hcopy, hsz, hnoShr, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply (twp_operand_copy_load hsub hlook hcopy hsz hnoShr hnotShr) $$ Hinv Hha Hloc_pt HΦ
 
@@ -1006,32 +1024,32 @@ theorem twp_shr_copy_load {q : Qp} {ℓ : Loan} {a_root a : PL.Addr} {v_root u v
   iapply HΦ $$ [//] [Hcells] Hvc
   unfold shrLoanTok; iexists a_root; iframe Htok Hcells
 
-/-- Copy operand evaluation (`TWP`) through a detached fractional shared loan `ℓ ↦shr{q} v_root`. -/
-theorem twp_shr_operand_copy {env : PL.Iris.VarEnv} {p : Place}
-    {q : Qp} {ℓ : Loan} {a_root a : PL.Addr} {v_root u v_copy : Val} {vh : ValHole}
-    (hlook : v_root.lookup vh = some u)
-    (hcopy : CopyVal u v_copy)
-    (hsz : u.sizeof = p.ty.sizeof)
-    (hnoShr : u.hasNoLoanShr = Bool.true := by rfl)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
-    (ℓ ↦addr a_root) -∗
-    HasShrHoleAddr a_root v_root vh a -∗
-    (ℓ ↦shr{q} v_root) -∗
+/-- Copy operand evaluation (`TWP`) through a detached fractional shared loan `ℓ ↦shr{q} v_root`.
+    The postcondition of evaluating `p` supplies the address `a` of `p` and the resources of
+    `twp_shr_copy_load`. -/
+theorem twp_shr_operand_copy {env : PL.Iris.VarEnv} {p : Place} :
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ vs,
-        ⌜vs.length = p.ty.sizeof⌝ -∗
-        (ℓ ↦shr{q} v_root) -∗
-        HasValConcretizes v_copy vs -∗
-        Φ (.val vs)) }] -∗
+      ∃ (a a_root : PL.Addr) (q : Qp) (ℓ : Loan) (v_root u v_copy : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ v_root.lookup vh = some u ∧ CopyVal u v_copy ∧
+          u.sizeof = p.ty.sizeof ∧ u.hasNoLoanShr = Bool.true ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        (ℓ ↦addr a_root) ∗
+        HasShrHoleAddr a_root v_root vh a ∗
+        (ℓ ↦shr{q} v_root) ∗
+        (∀ vs,
+          ⌜vs.length = p.ty.sizeof⌝ -∗
+          (ℓ ↦shr{q} v_root) -∗
+          HasValConcretizes v_copy vs -∗
+          Φ (.val vs)) }] ⊢
     WP (toRuntimeOperand env (.copy p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeOperand_copy]
   rw [← show (PL.Iris.EctxItem.load p.ty.sizeof).fillItem (toRuntimePlace env p) =
     .load (toRuntimePlace env p) p.ty.sizeof from rfl]
-  iintro #Htok #Hha Hshr Hp
+  iintro Hp
   iapply (PL.Iris.twp_bind_fillItem (.load p.ty.sizeof))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩; subst hw
+  iintro %w ⟨%a, %a_root, %q, %ℓ, %v_root, %u, %v_copy, %vh, %hpure, #Htok, #Hha, Hshr, HΦ⟩
+  obtain ⟨rfl, hlook, hcopy, hsz, hnoShr, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply (twp_shr_copy_load hlook hcopy hsz hnoShr hnotShr) $$ Htok Hha Hshr HΦ
 
@@ -1162,52 +1180,49 @@ theorem twp_operand_move_load {loc : RtLoc} {v_loc v_loc' u : Val}
     iapply HΦ $$ [//] Hloc_pt' Hanon_pt Hvc
 
 /-- Move operand evaluation (`TWP`): `.move p` replaces `u` at `p` with `.bot p.ty`
-    and moves `u` into a fresh anonymous location `u_anon ↦anon u`. -/
+    and moves `u` into a fresh anonymous location `u_anon ↦anon u`.
+    The postcondition of evaluating `p` supplies the address `a` of `p`, the location and path
+    `(loc, vh)` being moved out of, and the resources of `twp_operand_move_load`. -/
 theorem twp_operand_move {env : PL.Iris.VarEnv} {p : Place}
-    {loc : RtLoc} {v_loc v_loc' u : Val} {vh : ValHole} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some u)
-    (hloan : u.hasOuterLoan = Bool.false)
-    (hupd : v_loc.update vh (.bot p.ty) = some v_loc')
-    (hsz : u.sizeof = p.ty.sizeof)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ vs u_anon,
-        ⌜vs.length = p.ty.sizeof⌝ -∗
-        (loc ↦llbc v_loc') -∗
-        (u_anon ↦anon u) -∗
-        HasValConcretizes u vs -∗
-        Φ (.val vs)) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (v_loc v_loc' u : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ v_loc.lookup vh = some u ∧ u.hasOuterLoan = Bool.false ∧
+          v_loc.update vh (.bot p.ty) = some v_loc' ∧ u.sizeof = p.ty.sizeof ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc v_loc) ∗
+        (∀ vs u_anon,
+          ⌜vs.length = p.ty.sizeof⌝ -∗
+          (loc ↦llbc v_loc') -∗
+          (u_anon ↦anon u) -∗
+          HasValConcretizes u vs -∗
+          Φ (.val vs)) }] -∗
     WP (toRuntimeOperand env (.move p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeOperand_move]
   rw [← show (PL.Iris.EctxItem.load p.ty.sizeof).fillItem (toRuntimePlace env p) =
     .load (toRuntimePlace env p) p.ty.sizeof from rfl]
-  iintro #Hinv #Hha Hloc_pt Hp
+  iintro #Hinv Hp
   iapply (PL.Iris.twp_bind_fillItem (.load p.ty.sizeof))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
-  subst hw
+  iintro %w ⟨%a, %loc, %v_loc, %v_loc', %u, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨rfl, hlook, hloan, hupd, hsz, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply (twp_operand_move_load hsub hlook hloan hupd hsz hnotShr) $$ Hinv Hha Hloc_pt HΦ
 
-/-- Left sum constructor operand (`TWP`): `.left op τ₁` evaluates `op` to `vs₀` and pads with `.bot`. -/
-theorem twp_operand_left {env : PL.Iris.VarEnv} {op : Operand} {τ₁ : Ty}
-    {v : Val} {vs₀ : PL.PLVal} (hsz : v.sizeof = (PL.compileOperand op).sizeof) :
+/-- Left sum constructor operand (`TWP`): `.left op τ₁` evaluates `op` to some `vs₀`
+    (concretizing some `v` of the right size) and pads with `.bot`. -/
+theorem twp_operand_left {env : PL.Iris.VarEnv} {op : Operand} {τ₁ : Ty} :
     WP (toRuntimeOperand env op) @ s; E [{ w,
-      ⌜w = .val vs₀⌝ ∗
-      HasValConcretizes v vs₀ ∗
-      (HasValConcretizes (.left v τ₁) (.false :: (vs₀ ++ (PL.compileOperand op).sumPad τ₁.sizeof)) -∗
-        Φ (.val (.false :: (vs₀ ++ (PL.compileOperand op).sumPad τ₁.sizeof)))) }] ⊢
+      ∃ (v : Val) (vs₀ : PL.PLVal),
+        ⌜w = .val vs₀ ∧ v.sizeof = (PL.compileOperand op).sizeof⌝ ∗
+        HasValConcretizes v vs₀ ∗
+        (HasValConcretizes (.left v τ₁) (.false :: (vs₀ ++ (PL.compileOperand op).sumPad τ₁.sizeof)) -∗
+          Φ (.val (.false :: (vs₀ ++ (PL.compileOperand op).sumPad τ₁.sizeof)))) }] ⊢
       WP (toRuntimeOperand env (.left op τ₁)) @ s; E [{ Φ }] := by
   simp only [toRuntimeOperand_left]
   let pad := (PL.compileOperand op).sumPad τ₁.sizeof
-  have hpad : pad.length = τ₁.sizeof - v.sizeof := by
-    simp only [pad, PL.Operand.sumPad, List.length_replicate, ← hsz]
-    omega
   rw [← show (PL.Iris.EctxItem.splatR [.false]).fillItem
         (.splat (toRuntimeOperand env op) (.val (.val pad))) =
       .splat (.val (.val [.false])) (.splat (toRuntimeOperand env op) (.val (.val pad))) from rfl]
@@ -1217,8 +1232,11 @@ theorem twp_operand_left {env : PL.Iris.VarEnv} {op : Operand} {τ₁ : Ty}
       .splat (toRuntimeOperand env op) (.val (.val pad)) from rfl]
   iapply (PL.Iris.twp_bind_fillItem (.splatL (.val (.val pad))))
   iapply twp.wand $$ Hop
-  iintro %w ⟨%hw, #Hvc, HΦ⟩
-  subst hw
+  iintro %w ⟨%v, %vs₀, %hpure, #Hvc, HΦ⟩
+  obtain ⟨rfl, hsz⟩ := hpure
+  have hpad : pad.length = τ₁.sizeof - v.sizeof := by
+    simp only [pad, PL.Operand.sumPad, List.length_replicate, ← hsz]
+    omega
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply PL.Iris.twp_splat
   iapply PL.Iris.twp_splat
@@ -1229,20 +1247,18 @@ theorem twp_operand_left {env : PL.Iris.VarEnv} {op : Operand} {τ₁ : Ty}
   iframe Hvc
   ipureintro; exact ⟨rfl, hpad⟩
 
-/-- Right sum constructor operand (`TWP`): `.right op τ₀` evaluates `op` to `vs₀` and pads with `.bot`. -/
-theorem twp_operand_right {env : PL.Iris.VarEnv} {op : Operand} {τ₀ : Ty}
-    {v : Val} {vs₀ : PL.PLVal} (hsz : v.sizeof = (PL.compileOperand op).sizeof) :
+/-- Right sum constructor operand (`TWP`): `.right op τ₀` evaluates `op` to some `vs₀`
+    (concretizing some `v` of the right size) and pads with `.bot`. -/
+theorem twp_operand_right {env : PL.Iris.VarEnv} {op : Operand} {τ₀ : Ty} :
     WP (toRuntimeOperand env op) @ s; E [{ w,
-      ⌜w = .val vs₀⌝ ∗
-      HasValConcretizes v vs₀ ∗
-      (HasValConcretizes (.right v τ₀) (.true :: (vs₀ ++ (PL.compileOperand op).sumPad τ₀.sizeof)) -∗
-        Φ (.val (.true :: (vs₀ ++ (PL.compileOperand op).sumPad τ₀.sizeof)))) }] ⊢
+      ∃ (v : Val) (vs₀ : PL.PLVal),
+        ⌜w = .val vs₀ ∧ v.sizeof = (PL.compileOperand op).sizeof⌝ ∗
+        HasValConcretizes v vs₀ ∗
+        (HasValConcretizes (.right v τ₀) (.true :: (vs₀ ++ (PL.compileOperand op).sumPad τ₀.sizeof)) -∗
+          Φ (.val (.true :: (vs₀ ++ (PL.compileOperand op).sumPad τ₀.sizeof)))) }] ⊢
       WP (toRuntimeOperand env (.right op τ₀)) @ s; E [{ Φ }] := by
   simp only [toRuntimeOperand_right]
   let pad := (PL.compileOperand op).sumPad τ₀.sizeof
-  have hpad : pad.length = τ₀.sizeof - v.sizeof := by
-    simp only [pad, PL.Operand.sumPad, List.length_replicate, ← hsz]
-    omega
   rw [← show (PL.Iris.EctxItem.splatR [.true]).fillItem
         (.splat (toRuntimeOperand env op) (.val (.val pad))) =
       .splat (.val (.val [.true])) (.splat (toRuntimeOperand env op) (.val (.val pad))) from rfl]
@@ -1252,8 +1268,11 @@ theorem twp_operand_right {env : PL.Iris.VarEnv} {op : Operand} {τ₀ : Ty}
       .splat (toRuntimeOperand env op) (.val (.val pad)) from rfl]
   iapply (PL.Iris.twp_bind_fillItem (.splatL (.val (.val pad))))
   iapply twp.wand $$ Hop
-  iintro %w ⟨%hw, #Hvc, HΦ⟩
-  subst hw
+  iintro %w ⟨%v, %vs₀, %hpure, #Hvc, HΦ⟩
+  obtain ⟨rfl, hsz⟩ := hpure
+  have hpad : pad.length = τ₀.sizeof - v.sizeof := by
+    simp only [pad, PL.Operand.sumPad, List.length_replicate, ← hsz]
+    omega
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply PL.Iris.twp_splat
   iapply PL.Iris.twp_splat
@@ -1265,16 +1284,15 @@ theorem twp_operand_right {env : PL.Iris.VarEnv} {op : Operand} {τ₀ : Ty}
   ipureintro; exact ⟨rfl, hpad⟩
 
 /-- Pair constructor operand (`TWP`): `.pair op₀ op₁` evaluates `op₀` and `op₁` left-to-right and concatenates. -/
-theorem twp_operand_pair {env : PL.Iris.VarEnv} {op₀ op₁ : Operand}
-    {v₀ v₁ : Val} {vs₀ vs₁ : PL.PLVal} :
+theorem twp_operand_pair {env : PL.Iris.VarEnv} {op₀ op₁ : Operand} :
     WP (toRuntimeOperand env op₀) @ s; E [{ w₀,
-      ⌜w₀ = .val vs₀⌝ ∗
-      HasValConcretizes v₀ vs₀ ∗
-      WP (toRuntimeOperand env op₁) @ s; E [{ w₁,
-        ⌜w₁ = .val vs₁⌝ ∗
-        HasValConcretizes v₁ vs₁ ∗
-        (HasValConcretizes (.pair v₀ v₁) (vs₀ ++ vs₁) -∗
-          Φ (.val (vs₀ ++ vs₁))) }] }] ⊢
+      ∃ (v₀ : Val) (vs₀ : PL.PLVal), ⌜w₀ = .val vs₀⌝ ∗
+        HasValConcretizes v₀ vs₀ ∗
+        WP (toRuntimeOperand env op₁) @ s; E [{ w₁,
+          ∃ (v₁ : Val) (vs₁ : PL.PLVal), ⌜w₁ = .val vs₁⌝ ∗
+            HasValConcretizes v₁ vs₁ ∗
+            (HasValConcretizes (.pair v₀ v₁) (vs₀ ++ vs₁) -∗
+              Φ (.val (vs₀ ++ vs₁))) }] }] ⊢
       WP (toRuntimeOperand env (.pair op₀ op₁)) @ s; E [{ Φ }] := by
   simp only [toRuntimeOperand_pair]
   rw [← show (PL.Iris.EctxItem.splatL (toRuntimeOperand env op₁)).fillItem (toRuntimeOperand env op₀) =
@@ -1282,14 +1300,14 @@ theorem twp_operand_pair {env : PL.Iris.VarEnv} {op₀ op₁ : Operand}
   iintro Hop₀
   iapply (PL.Iris.twp_bind_fillItem (.splatL (toRuntimeOperand env op₁)))
   iapply twp.wand $$ Hop₀
-  iintro %w₀ ⟨%hw₀, #Hvc₀, Hop₁⟩
+  iintro %w₀ ⟨%v₀, %vs₀, %hw₀, #Hvc₀, Hop₁⟩
   subst hw₀
   dsimp only [PL.Iris.EctxItem.fillItem]
   rw [← show (PL.Iris.EctxItem.splatR vs₀).fillItem (toRuntimeOperand env op₁) =
       .splat (.val (.val vs₀)) (toRuntimeOperand env op₁) from rfl]
   iapply (PL.Iris.twp_bind_fillItem (.splatR vs₀))
   iapply twp.wand $$ Hop₁
-  iintro %w₁ ⟨%hw₁, #Hvc₁, HΦ⟩
+  iintro %w₁ ⟨%v₁, %vs₁, %hw₁, #Hvc₁, HΦ⟩
   subst hw₁
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply PL.Iris.twp_splat
@@ -1314,11 +1332,12 @@ theorem twp_rval_op {env : PL.Iris.VarEnv} {o : Operand} :
       WP (toRuntimeRval env (.op o)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_op]; iintro $
 
-/-- Unary operator rvalue (`TWP`): `.unop uop o` evaluates `o` to `.int n` and steps to `evalUnOp (compileUnOp uop) n`. -/
-theorem twp_rval_unop {env : PL.Iris.VarEnv} {uop : UnOp} {o : Operand} {n : Int} :
+/-- Unary operator rvalue (`TWP`): `.unop uop o` evaluates `o` to some `.int n` and steps to
+    `evalUnOp (compileUnOp uop) n`. -/
+theorem twp_rval_unop {env : PL.Iris.VarEnv} {uop : UnOp} {o : Operand} :
     WP (toRuntimeOperand env o) @ s; E [{ w,
-      ⌜w = .val (.int n)⌝ ∗
-      Φ (.val (PL.Iris.evalUnOp (PL.compileUnOp uop) n)) }] ⊢
+      ∃ n : Int, ⌜w = .val (.int n)⌝ ∗
+        Φ (.val (PL.Iris.evalUnOp (PL.compileUnOp uop) n)) }] ⊢
       WP (toRuntimeRval env (.unop uop o)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_unop]
   rw [← show (PL.Iris.EctxItem.unop (PL.compileUnOp uop)).fillItem (toRuntimeOperand env o) =
@@ -1326,19 +1345,19 @@ theorem twp_rval_unop {env : PL.Iris.VarEnv} {uop : UnOp} {o : Operand} {n : Int
   iintro Ho
   iapply (PL.Iris.twp_bind_fillItem (.unop (PL.compileUnOp uop)))
   iapply twp.wand $$ Ho
-  iintro %w ⟨%hw, HΦ⟩
+  iintro %w ⟨%n, %hw, HΦ⟩
   subst hw
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply PL.Iris.twp_unop $$ HΦ
 
-/-- Binary operator rvalue (`TWP`): `.binop bop o₀ o₁` evaluates `o₀` and `o₁` to `.int n₀` and `.int n₁`,
+/-- Binary operator rvalue (`TWP`): `.binop bop o₀ o₁` evaluates `o₀` and `o₁` to some `.int n₀` and `.int n₁`,
     then steps to `evalBinOp (compileBinOp bop) n₀ n₁`. -/
-theorem twp_rval_binop {env : PL.Iris.VarEnv} {bop : BinOp} {o₀ o₁ : Operand} {n₀ n₁ : Int} :
+theorem twp_rval_binop {env : PL.Iris.VarEnv} {bop : BinOp} {o₀ o₁ : Operand} :
     WP (toRuntimeOperand env o₀) @ s; E [{ w₀,
-      ⌜w₀ = .val (.int n₀)⌝ ∗
-      WP (toRuntimeOperand env o₁) @ s; E [{ w₁,
-        ⌜w₁ = .val (.int n₁)⌝ ∗
-        Φ (.val (PL.Iris.evalBinOp (PL.compileBinOp bop) n₀ n₁)) }] }] ⊢
+      ∃ n₀ : Int, ⌜w₀ = .val (.int n₀)⌝ ∗
+        WP (toRuntimeOperand env o₁) @ s; E [{ w₁,
+          ∃ n₁ : Int, ⌜w₁ = .val (.int n₁)⌝ ∗
+            Φ (.val (PL.Iris.evalBinOp (PL.compileBinOp bop) n₀ n₁)) }] }] ⊢
       WP (toRuntimeRval env (.binop bop o₀ o₁)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_binop]
   rw [← show (PL.Iris.EctxItem.binopL (PL.compileBinOp bop) (toRuntimeOperand env o₁)).fillItem
@@ -1347,7 +1366,7 @@ theorem twp_rval_binop {env : PL.Iris.VarEnv} {bop : BinOp} {o₀ o₁ : Operand
   iintro Ho₀
   iapply (PL.Iris.twp_bind_fillItem (.binopL (PL.compileBinOp bop) (toRuntimeOperand env o₁)))
   iapply twp.wand $$ Ho₀
-  iintro %w₀ ⟨%hw₀, Ho₁⟩
+  iintro %w₀ ⟨%n₀, %hw₀, Ho₁⟩
   subst hw₀
   dsimp only [PL.Iris.EctxItem.fillItem]
   rw [← show (PL.Iris.EctxItem.binopR (PL.compileBinOp bop) (.int n₀)).fillItem
@@ -1355,22 +1374,23 @@ theorem twp_rval_binop {env : PL.Iris.VarEnv} {bop : BinOp} {o₀ o₁ : Operand
       .binop (PL.compileBinOp bop) (.val (.val (.int n₀))) (toRuntimeOperand env o₁) from rfl]
   iapply (PL.Iris.twp_bind_fillItem (.binopR (PL.compileBinOp bop) (.int n₀)))
   iapply twp.wand $$ Ho₁
-  iintro %w₁ ⟨%hw₁, HΦ⟩
+  iintro %w₁ ⟨%n₁, %hw₁, HΦ⟩
   subst hw₁
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply PL.Iris.twp_binop $$ HΦ
 
-/-- Helper for `.proj (toRuntimePlace env p) 0` (used by `mutBorrow`, `sharedBorrow`, `reservedBorrow`, `rawPtr`) in `TWP`. -/
-theorem twp_place_proj_zero {env : PL.Iris.VarEnv} {p : Place} {a : PL.Addr} :
+/-- Helper for `.proj (toRuntimePlace env p) 0` (used by `mutBorrow`, `sharedBorrow`, `reservedBorrow`, `rawPtr`) in `TWP`:
+    `p` evaluates to some address `a`, and the borrow's ghost update runs after the evaluation. -/
+theorem twp_place_proj_zero {env : PL.Iris.VarEnv} {p : Place} :
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗ |={E}=> Φ (.val [.ptr a]) }] ⊢
+      ∃ a : PL.Addr, ⌜w = .val [.ptr a]⌝ ∗ |={E}=> Φ (.val [.ptr a]) }] ⊢
       WP (PL.Iris.Expr.proj (toRuntimePlace env p) 0) @ s; E [{ Φ }] := by
   rw [← show (PL.Iris.EctxItem.proj 0).fillItem (toRuntimePlace env p) =
       .proj (toRuntimePlace env p) 0 from rfl]
   iintro Hp
   iapply (PL.Iris.twp_bind_fillItem (.proj 0))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
+  iintro %w ⟨%a, %hw, HΦ⟩
   subst hw
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply twp.twp_fupd
@@ -1500,33 +1520,35 @@ theorem llbcInv_mutBorrow (hsub : ↑llbcN ⊆ E)
         HasValConcretizes (.borrowMut ℓ u) [.ptr a] :=
   llbcInv_open hsub (llbcInvBody_mutBorrow hlook hsz hnotShr)
 
-/-- Mutable borrow rvalue (`TWP`): `.mutBorrow p` evaluates `p` to `.val [.ptr a]`,
+/-- Mutable borrow rvalue (`TWP`): `.mutBorrow p` evaluates `p` to some `.val [.ptr a]`,
     creates a fresh mutable borrow `.borrowMut ℓ u` at `.anon u_anon` and `.loanMut ℓ p.ty` at `vh`,
-    and steps to `.val [.ptr a]`. -/
+    and steps to `.val [.ptr a]`.
+    The postcondition of evaluating `p` supplies the address `a`, the borrowed location and path
+    `(loc, vh)`, and the resources of `llbcInv_mutBorrow`. -/
 theorem twp_rval_mutBorrow {env : PL.Iris.VarEnv} {p : Place}
-    {loc : RtLoc} {v_loc u : Val} {vh : ValHole} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some u)
-    (hsz : u.sizeof = p.ty.sizeof)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ ℓ u_anon v_loc',
-        ⌜v_loc.update vh (.loanMut ℓ p.ty) = some v_loc'⌝ -∗
-        (loc ↦llbc v_loc') -∗
-        (u_anon ↦anon (.borrowMut ℓ u)) -∗
-        (ℓ ↦addr a) -∗
-        HasValConcretizes (.borrowMut ℓ u) [.ptr a] -∗
-        Φ (.val [.ptr a])) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (v_loc u : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ v_loc.lookup vh = some u ∧ u.sizeof = p.ty.sizeof ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc v_loc) ∗
+        (∀ ℓ u_anon v_loc',
+          ⌜v_loc.update vh (.loanMut ℓ p.ty) = some v_loc'⌝ -∗
+          (loc ↦llbc v_loc') -∗
+          (u_anon ↦anon (.borrowMut ℓ u)) -∗
+          (ℓ ↦addr a) -∗
+          HasValConcretizes (.borrowMut ℓ u) [.ptr a] -∗
+          Φ (.val [.ptr a])) }] -∗
     WP (toRuntimeRval env (.mutBorrow p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_mutBorrow]
-  iintro #Hinv #Hha Hloc_pt Hp
+  iintro #Hinv Hp
   iapply twp_place_proj_zero
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
+  iintro %w ⟨%a, %loc, %v_loc, %u, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨hw, hlook, hsz, hnotShr⟩ := hpure
+  iexists a
   isplit; · ipureintro; exact hw
   imod (llbcInv_mutBorrow hsub hlook hsz hnotShr) $$ Hinv [Hloc_pt] with
     ⟨%ℓ, %u_anon, %v_loc', %hupd, Hloc_pt', Hanon_pt, #Htok, #Hvc⟩
@@ -1620,35 +1642,38 @@ theorem llbcInv_sharedReservedBorrow_reuse (isRes : Bool) (hsub : ↑llbcN ⊆ E
   iexists u_anon
   iframe Hloc_pt Hanon_pt Htok Hvc
 
-/-- Shared borrow rvalue (`TWP`, fresh loan case): `.sharedBorrow p` evaluates `p` to `.val [.ptr a]`,
+/-- Shared borrow rvalue (`TWP`, fresh loan case): `.sharedBorrow p` evaluates `p` to some `.val [.ptr a]`,
     creates a fresh shared loan `.loanShr ℓ u` at `vh` with detached `ℓ ↦shr u` and `.borrowShr ℓ` at `.anon u_anon`,
-    and steps to `.val [.ptr a]`. -/
+    and steps to `.val [.ptr a]`.
+    The postcondition of evaluating `p` supplies the address `a`, the borrowed location and path
+    `(loc, vh)`, and the resources of `llbcInv_sharedReservedBorrow`. -/
 theorem twp_rval_sharedBorrow {env : PL.Iris.VarEnv} {p : Place}
-    {loc : RtLoc} {v_loc u : Val} {vh : ValHole} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some u)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ ℓ u_anon v_loc',
-        ⌜v_loc.update vh (.loanShr ℓ u) = some v_loc'⌝ -∗
-        (loc ↦llbc v_loc') -∗
-        (ℓ ↦shr u) -∗
-        (u_anon ↦anon (.borrowShr ℓ)) -∗
-        (ℓ ↦addr a) -∗
-        HasValConcretizes (.borrowShr ℓ) [.ptr a] -∗
-        Φ (.val [.ptr a])) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (v_loc u : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ v_loc.lookup vh = some u ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc v_loc) ∗
+        (∀ ℓ u_anon v_loc',
+          ⌜v_loc.update vh (.loanShr ℓ u) = some v_loc'⌝ -∗
+          (loc ↦llbc v_loc') -∗
+          (ℓ ↦shr u) -∗
+          (u_anon ↦anon (.borrowShr ℓ)) -∗
+          (ℓ ↦addr a) -∗
+          HasValConcretizes (.borrowShr ℓ) [.ptr a] -∗
+          Φ (.val [.ptr a])) }] -∗
     WP (toRuntimeRval env (.sharedBorrow p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_sharedBorrow]
+  iintro #Hinv Hp
+  iapply twp_place_proj_zero
+  iapply twp.wand $$ Hp
+  iintro %w ⟨%a, %loc, %v_loc, %u, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨hw, hlook, hnotShr⟩ := hpure
   have hlem := llbcInv_sharedReservedBorrow (GF := GF) false hsub (loc := loc) (a := a) hlook hnotShr
   dsimp only [borrowShrResVal] at hlem
-  iintro #Hinv #Hha Hloc_pt Hp
-  iapply twp_place_proj_zero
-  iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
+  iexists a
   isplit; · ipureintro; exact hw
   imod hlem $$ Hinv [Hloc_pt] with
     ⟨%ℓ, %u_anon, %v_loc', %hupd, Hloc_pt', Hshr_pt, Hanon_pt, #Htok, #Hvc⟩
@@ -1656,35 +1681,38 @@ theorem twp_rval_sharedBorrow {env : PL.Iris.VarEnv} {p : Place}
   imodintro
   iapply HΦ $$ [//] Hloc_pt' Hshr_pt Hanon_pt Htok Hvc
 
-/-- Reserved borrow rvalue (`TWP`, fresh loan case): `.reservedBorrow p` evaluates `p` to `.val [.ptr a]`,
+/-- Reserved borrow rvalue (`TWP`, fresh loan case): `.reservedBorrow p` evaluates `p` to some `.val [.ptr a]`,
     creates a fresh shared loan `.loanShr ℓ u` at `vh` with detached `ℓ ↦shr u` and `.borrowRes ℓ` at `.anon u_anon`,
-    and steps to `.val [.ptr a]`. -/
+    and steps to `.val [.ptr a]`.
+    The postcondition of evaluating `p` supplies the address `a`, the borrowed location and path
+    `(loc, vh)`, and the resources of `llbcInv_sharedReservedBorrow`. -/
 theorem twp_rval_reservedBorrow {env : PL.Iris.VarEnv} {p : Place}
-    {loc : RtLoc} {v_loc u : Val} {vh : ValHole} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some u)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ ℓ u_anon v_loc',
-        ⌜v_loc.update vh (.loanShr ℓ u) = some v_loc'⌝ -∗
-        (loc ↦llbc v_loc') -∗
-        (ℓ ↦shr u) -∗
-        (u_anon ↦anon (.borrowRes ℓ)) -∗
-        (ℓ ↦addr a) -∗
-        HasValConcretizes (.borrowRes ℓ) [.ptr a] -∗
-        Φ (.val [.ptr a])) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (v_loc u : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ v_loc.lookup vh = some u ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc v_loc) ∗
+        (∀ ℓ u_anon v_loc',
+          ⌜v_loc.update vh (.loanShr ℓ u) = some v_loc'⌝ -∗
+          (loc ↦llbc v_loc') -∗
+          (ℓ ↦shr u) -∗
+          (u_anon ↦anon (.borrowRes ℓ)) -∗
+          (ℓ ↦addr a) -∗
+          HasValConcretizes (.borrowRes ℓ) [.ptr a] -∗
+          Φ (.val [.ptr a])) }] -∗
     WP (toRuntimeRval env (.reservedBorrow p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_reservedBorrow]
+  iintro #Hinv Hp
+  iapply twp_place_proj_zero
+  iapply twp.wand $$ Hp
+  iintro %w ⟨%a, %loc, %v_loc, %u, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨hw, hlook, hnotShr⟩ := hpure
   have hlem := llbcInv_sharedReservedBorrow (GF := GF) true hsub (loc := loc) (a := a) hlook hnotShr
   dsimp only [borrowShrResVal] at hlem
-  iintro #Hinv #Hha Hloc_pt Hp
-  iapply twp_place_proj_zero
-  iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
+  iexists a
   isplit; · ipureintro; exact hw
   imod hlem $$ Hinv [Hloc_pt] with
     ⟨%ℓ, %u_anon, %v_loc', %hupd, Hloc_pt', Hshr_pt, Hanon_pt, #Htok, #Hvc⟩
@@ -1692,111 +1720,123 @@ theorem twp_rval_reservedBorrow {env : PL.Iris.VarEnv} {p : Place}
   imodintro
   iapply HΦ $$ [//] Hloc_pt' Hshr_pt Hanon_pt Htok Hvc
 
-/-- Shared borrow rvalue reusing an existing `.loanShr ℓ u₀` (`TWP`, 0 cell transfers). -/
+/-- Shared borrow rvalue reusing an existing `.loanShr ℓ u₀` (`TWP`, 0 cell transfers).
+    The postcondition of evaluating `p` supplies the address `a`, the location and path `(loc, vh)`
+    of the existing shared loan, and the resources of `llbcInv_sharedReservedBorrow_reuse`. -/
 theorem twp_rval_sharedBorrow_reuse {env : PL.Iris.VarEnv} {p : Place}
-    {loc : RtLoc} {dq : DFrac} {v_loc u₀ : Val} {vh : ValHole} {ℓ : Loan} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some (.loanShr ℓ u₀))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc{dq} v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ u_anon,
-        (loc ↦llbc{dq} v_loc) -∗
-        (u_anon ↦anon (.borrowShr ℓ)) -∗
-        (ℓ ↦addr a) -∗
-        HasValConcretizes (.borrowShr ℓ) [.ptr a] -∗
-        Φ (.val [.ptr a])) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (dq : DFrac) (v_loc u₀ : Val) (vh : ValHole) (ℓ : Loan),
+        ⌜w = .val [.ptr a] ∧ v_loc.lookup vh = some (.loanShr ℓ u₀) ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc{dq} v_loc) ∗
+        (∀ u_anon,
+          (loc ↦llbc{dq} v_loc) -∗
+          (u_anon ↦anon (.borrowShr ℓ)) -∗
+          (ℓ ↦addr a) -∗
+          HasValConcretizes (.borrowShr ℓ) [.ptr a] -∗
+          Φ (.val [.ptr a])) }] -∗
     WP (toRuntimeRval env (.sharedBorrow p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_sharedBorrow]
+  iintro #Hinv Hp
+  iapply twp_place_proj_zero
+  iapply twp.wand $$ Hp
+  iintro %w ⟨%a, %loc, %dq, %v_loc, %u₀, %vh, %ℓ, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨hw, hlook, hnotShr⟩ := hpure
   have hlem := llbcInv_sharedReservedBorrow_reuse (GF := GF) false hsub (loc := loc) (dq := dq) (a := a) hlook hnotShr
   dsimp only [borrowShrResVal] at hlem
-  iintro #Hinv #Hha Hloc_pt Hp
-  iapply twp_place_proj_zero
-  iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
+  iexists a
   isplit; · ipureintro; exact hw
   imod hlem $$ Hinv [Hloc_pt] with ⟨%u_anon, Hloc_pt, Hanon_pt, #Htok, #Hvc⟩
   · iframe Hha Hloc_pt
   imodintro
   iapply HΦ $$ %u_anon Hloc_pt Hanon_pt Htok Hvc
 
-/-- Reserved borrow rvalue reusing an existing `.loanShr ℓ u₀` (`TWP`, 0 cell transfers). -/
+/-- Reserved borrow rvalue reusing an existing `.loanShr ℓ u₀` (`TWP`, 0 cell transfers).
+    The postcondition of evaluating `p` supplies the address `a`, the location and path `(loc, vh)`
+    of the existing shared loan, and the resources of `llbcInv_sharedReservedBorrow_reuse`. -/
 theorem twp_rval_reservedBorrow_reuse {env : PL.Iris.VarEnv} {p : Place}
-    {loc : RtLoc} {dq : DFrac} {v_loc u₀ : Val} {vh : ValHole} {ℓ : Loan} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some (.loanShr ℓ u₀))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc{dq} v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ u_anon,
-        (loc ↦llbc{dq} v_loc) -∗
-        (u_anon ↦anon (.borrowRes ℓ)) -∗
-        (ℓ ↦addr a) -∗
-        HasValConcretizes (.borrowRes ℓ) [.ptr a] -∗
-        Φ (.val [.ptr a])) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (dq : DFrac) (v_loc u₀ : Val) (vh : ValHole) (ℓ : Loan),
+        ⌜w = .val [.ptr a] ∧ v_loc.lookup vh = some (.loanShr ℓ u₀) ∧
+          vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc{dq} v_loc) ∗
+        (∀ u_anon,
+          (loc ↦llbc{dq} v_loc) -∗
+          (u_anon ↦anon (.borrowRes ℓ)) -∗
+          (ℓ ↦addr a) -∗
+          HasValConcretizes (.borrowRes ℓ) [.ptr a] -∗
+          Φ (.val [.ptr a])) }] -∗
     WP (toRuntimeRval env (.reservedBorrow p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_reservedBorrow]
-  have hlem := llbcInv_sharedReservedBorrow_reuse (GF := GF) true hsub (loc := loc) (dq := dq) (a := a) hlook hnotShr
-  dsimp only [borrowShrResVal] at hlem
-  iintro #Hinv #Hha Hloc_pt Hp
+  iintro #Hinv Hp
   iapply twp_place_proj_zero
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
+  iintro %w ⟨%a, %loc, %dq, %v_loc, %u₀, %vh, %ℓ, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨hw, hlook, hnotShr⟩ := hpure
+  have hlem := llbcInv_sharedReservedBorrow_reuse (GF := GF) true hsub (loc := loc) (dq := dq) (a := a) hlook hnotShr
+  dsimp only [borrowShrResVal] at hlem
+  iexists a
   isplit; · ipureintro; exact hw
   imod hlem $$ Hinv [Hloc_pt] with ⟨%u_anon, Hloc_pt, Hanon_pt, #Htok, #Hvc⟩
   · iframe Hha Hloc_pt
   imodintro
   iapply HΦ $$ %u_anon Hloc_pt Hanon_pt Htok Hvc
 
-/-- Modular shared reborrow rvalue directly from `ℓ ↦addr a` (`TWP`, no `loc ↦llbc` needed). -/
+/-- Modular shared reborrow rvalue directly from `ℓ ↦addr a` (`TWP`, no `loc ↦llbc` needed).
+    The postcondition of evaluating `p` supplies the address `a` and a loan `ℓ` located at `a`. -/
 theorem twp_rval_sharedBorrow_addr {env : PL.Iris.VarEnv} {p : Place}
-    {ℓ : Loan} {a : PL.Addr} (hsub : ↑llbcN ⊆ E) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    (ℓ ↦addr a) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ u_anon,
-        (u_anon ↦anon (.borrowShr ℓ)) -∗
-        HasValConcretizes (.borrowShr ℓ) [.ptr a] -∗
-        Φ (.val [.ptr a])) }] -∗
+      ∃ (a : PL.Addr) (ℓ : Loan),
+        ⌜w = .val [.ptr a]⌝ ∗
+        (ℓ ↦addr a) ∗
+        (∀ u_anon,
+          (u_anon ↦anon (.borrowShr ℓ)) -∗
+          HasValConcretizes (.borrowShr ℓ) [.ptr a] -∗
+          Φ (.val [.ptr a])) }] -∗
     WP (toRuntimeRval env (.sharedBorrow p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_sharedBorrow]
-  have hlem := llbcInv_alloc_borrowShrRes (GF := GF) false hsub (ℓ := ℓ) (a := a)
-  dsimp only [borrowShrResVal] at hlem
-  iintro #Hinv #Htok Hp
+  iintro #Hinv Hp
   iapply twp_place_proj_zero
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
+  iintro %w ⟨%a, %ℓ, %hw, #Htok, HΦ⟩
+  have hlem := llbcInv_alloc_borrowShrRes (GF := GF) false hsub (ℓ := ℓ) (a := a)
+  dsimp only [borrowShrResVal] at hlem
+  iexists a
   isplit; · ipureintro; exact hw
   imod hlem $$ Hinv Htok with ⟨%u_anon, Hanon_pt, #Hvc⟩
   imodintro
   iapply HΦ $$ %u_anon Hanon_pt Hvc
 
-/-- Modular reserved reborrow rvalue directly from `ℓ ↦addr a` (`TWP`, no `loc ↦llbc` needed). -/
+/-- Modular reserved reborrow rvalue directly from `ℓ ↦addr a` (`TWP`, no `loc ↦llbc` needed).
+    The postcondition of evaluating `p` supplies the address `a` and a loan `ℓ` located at `a`. -/
 theorem twp_rval_reservedBorrow_addr {env : PL.Iris.VarEnv} {p : Place}
-    {ℓ : Loan} {a : PL.Addr} (hsub : ↑llbcN ⊆ E) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    (ℓ ↦addr a) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      (∀ u_anon,
-        (u_anon ↦anon (.borrowRes ℓ)) -∗
-        HasValConcretizes (.borrowRes ℓ) [.ptr a] -∗
-        Φ (.val [.ptr a])) }] -∗
+      ∃ (a : PL.Addr) (ℓ : Loan),
+        ⌜w = .val [.ptr a]⌝ ∗
+        (ℓ ↦addr a) ∗
+        (∀ u_anon,
+          (u_anon ↦anon (.borrowRes ℓ)) -∗
+          HasValConcretizes (.borrowRes ℓ) [.ptr a] -∗
+          Φ (.val [.ptr a])) }] -∗
     WP (toRuntimeRval env (.reservedBorrow p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeRval_reservedBorrow]
-  have hlem := llbcInv_alloc_borrowShrRes (GF := GF) true hsub (ℓ := ℓ) (a := a)
-  dsimp only [borrowShrResVal] at hlem
-  iintro #Hinv #Htok Hp
+  iintro #Hinv Hp
   iapply twp_place_proj_zero
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
+  iintro %w ⟨%a, %ℓ, %hw, #Htok, HΦ⟩
+  have hlem := llbcInv_alloc_borrowShrRes (GF := GF) true hsub (ℓ := ℓ) (a := a)
+  dsimp only [borrowShrResVal] at hlem
+  iexists a
   isplit; · ipureintro; exact hw
   imod hlem $$ Hinv Htok with ⟨%u_anon, Hanon_pt, #Hvc⟩
   imodintro
@@ -1874,11 +1914,13 @@ theorem wp_seq {env : PL.Iris.VarEnv} {s₀ s₁ : Stmt} :
       WP (toRuntimeStmt env (.seq s₀ s₁)) @ s; E {{ Φ }} := by
   simp only [toRuntimeStmt_seq]; exact PL.Iris.wp_seq
 
-/-- `Stmt.ite cond s₀ s₁` true branch (`TWP`): `cond` evaluates to `.val (.int n)` with `n ≠ 0`. -/
-theorem twp_ite_true {env : PL.Iris.VarEnv} {cond : Operand} {s₀ s₁ : Stmt} {n : Int}
-    (hne : n ≠ 0) :
+/-- `Stmt.ite cond s₀ s₁` (`TWP`): `cond` evaluates to some `.val (.int n)`, and `n` selects the branch
+    (`s₀` when `n ≠ 0`, `s₁` when `n = 0`). -/
+theorem twp_ite {env : PL.Iris.VarEnv} {cond : Operand} {s₀ s₁ : Stmt} :
     WP (toRuntimeOperand env cond) @ s; E [{ w,
-      ⌜w = .val (.int n)⌝ ∗ WP (toRuntimeStmt env s₀) @ s; E [{ Φ }] }] ⊢
+      ∃ n : Int, ⌜w = .val (.int n)⌝ ∗
+        if n ≠ 0 then WP (toRuntimeStmt env s₀) @ s; E [{ Φ }]
+        else WP (toRuntimeStmt env s₁) @ s; E [{ Φ }] }] ⊢
       WP (toRuntimeStmt env (.ite cond s₀ s₁)) @ s; E [{ Φ }] := by
   simp only [toRuntimeStmt_ite]
   rw [← show (PL.Iris.EctxItem.ite (toRuntimeStmt env s₀) (toRuntimeStmt env s₁)).fillItem
@@ -1887,27 +1929,52 @@ theorem twp_ite_true {env : PL.Iris.VarEnv} {cond : Operand} {s₀ s₁ : Stmt} 
   iintro Hc
   iapply (PL.Iris.twp_bind_fillItem (.ite (toRuntimeStmt env s₀) (toRuntimeStmt env s₁)))
   iapply twp.wand $$ Hc
-  iintro %w ⟨%hw, Hs₀⟩
+  iintro %w ⟨%n, %hw, Hbr⟩
   subst hw
   dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply (PL.Iris.twp_ite_true hne) $$ Hs₀
+  by_cases hn : n = 0
+  · subst hn
+    have hbr_ent : iprop(if (0 : Int) ≠ 0 then WP (toRuntimeStmt env s₀) @ s; E [{ Φ }]
+        else WP (toRuntimeStmt env s₁) @ s; E [{ Φ }]) ⊢
+        WP (toRuntimeStmt env s₁) @ s; E [{ Φ }] := by simp
+    icases hbr_ent $$ Hbr with Hbr'
+    iapply PL.Iris.twp_ite_false $$ Hbr'
+  · have hbr_ent : iprop(if n ≠ 0 then WP (toRuntimeStmt env s₀) @ s; E [{ Φ }]
+        else WP (toRuntimeStmt env s₁) @ s; E [{ Φ }]) ⊢
+        WP (toRuntimeStmt env s₀) @ s; E [{ Φ }] := by simp [hn]
+    icases hbr_ent $$ Hbr with Hbr'
+    iapply (PL.Iris.twp_ite_true hn) $$ Hbr'
 
-/-- `Stmt.ite cond s₀ s₁` false branch (`TWP`): `cond` evaluates to `.val (.int 0)`. -/
-theorem twp_ite_false {env : PL.Iris.VarEnv} {cond : Operand} {s₀ s₁ : Stmt} :
-    WP (toRuntimeOperand env cond) @ s; E [{ w,
-      ⌜w = .val (.int 0)⌝ ∗ WP (toRuntimeStmt env s₁) @ s; E [{ Φ }] }] ⊢
-      WP (toRuntimeStmt env (.ite cond s₀ s₁)) @ s; E [{ Φ }] := by
+/-- `Stmt.ite cond s₀ s₁` (`WP`): `cond` evaluates to some `.val (.int n)`, and `n` selects the branch
+    (`s₀` when `n ≠ 0`, `s₁` when `n = 0`). -/
+theorem wp_ite {env : PL.Iris.VarEnv} {cond : Operand} {s₀ s₁ : Stmt} :
+    WP (toRuntimeOperand env cond) @ s; E {{ w,
+      ∃ n : Int, ⌜w = .val (.int n)⌝ ∗
+        if n ≠ 0 then ▷ WP (toRuntimeStmt env s₀) @ s; E {{ Φ }}
+        else ▷ WP (toRuntimeStmt env s₁) @ s; E {{ Φ }} }} ⊢
+      WP (toRuntimeStmt env (.ite cond s₀ s₁)) @ s; E {{ Φ }} := by
   simp only [toRuntimeStmt_ite]
   rw [← show (PL.Iris.EctxItem.ite (toRuntimeStmt env s₀) (toRuntimeStmt env s₁)).fillItem
         (toRuntimeOperand env cond) =
       .ite (toRuntimeOperand env cond) (toRuntimeStmt env s₀) (toRuntimeStmt env s₁) from rfl]
   iintro Hc
-  iapply (PL.Iris.twp_bind_fillItem (.ite (toRuntimeStmt env s₀) (toRuntimeStmt env s₁)))
-  iapply twp.wand $$ Hc
-  iintro %w ⟨%hw, Hs₁⟩
+  iapply (PL.Iris.wp_bind_fillItem (.ite (toRuntimeStmt env s₀) (toRuntimeStmt env s₁)))
+  iapply wp_wand $$ Hc
+  iintro %w ⟨%n, %hw, Hbr⟩
   subst hw
   dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.twp_ite_false $$ Hs₁
+  by_cases hn : n = 0
+  · subst hn
+    have hbr_ent : iprop(if (0 : Int) ≠ 0 then ▷ WP (toRuntimeStmt env s₀) @ s; E {{ Φ }}
+        else ▷ WP (toRuntimeStmt env s₁) @ s; E {{ Φ }}) ⊢
+        ▷ WP (toRuntimeStmt env s₁) @ s; E {{ Φ }} := by simp
+    icases hbr_ent $$ Hbr with Hbr'
+    iapply PL.Iris.wp_ite_false $$ Hbr'
+  · have hbr_ent : iprop(if n ≠ 0 then ▷ WP (toRuntimeStmt env s₀) @ s; E {{ Φ }}
+        else ▷ WP (toRuntimeStmt env s₁) @ s; E {{ Φ }}) ⊢
+        ▷ WP (toRuntimeStmt env s₀) @ s; E {{ Φ }} := by simp [hn]
+    icases hbr_ent $$ Hbr with Hbr'
+    iapply (PL.Iris.wp_ite_true hn) $$ Hbr'
 
 /-- Sum-left tag load step (`TWP`). -/
 theorem twp_sum_tag_left {loc : RtLoc} {dq : DFrac} {v_loc v : Val}
@@ -1944,38 +2011,6 @@ theorem twp_sum_tag_left {loc : RtLoc} {dq : DFrac} {v_loc v : Val}
   · imodintro
     iapply HΦ $$ Hloc_pt
 
-/-- `Stmt.matchSum p s₀ s₁` left branch (`TWP`): when `v_loc.lookup vh = some (.left v τ₁)`,
-    reads the `.false` (`0`) tag at `p` and steps to `s₀`. -/
-theorem twp_matchSum_left {env : PL.Iris.VarEnv} {p : Place} {s₀ s₁ : Stmt}
-    {loc : RtLoc} {dq : DFrac} {v_loc v : Val} {vh : ValHole} {τ₁ : Ty} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some (.left v τ₁))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
-    LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc{dq} v_loc) -∗
-    WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      ((loc ↦llbc{dq} v_loc) -∗ WP (toRuntimeStmt env s₀) @ s; E [{ Φ }]) }] -∗
-    WP (toRuntimeStmt env (.matchSum p s₀ s₁)) @ s; E [{ Φ }] := by
-  simp only [toRuntimeStmt_matchSum]
-  rw [← show (PL.Iris.EctxItem.ite (toRuntimeStmt env s₁) (toRuntimeStmt env s₀)).fillItem
-        (.load (toRuntimePlace env p) 1) =
-      .ite (.load (toRuntimePlace env p) 1) (toRuntimeStmt env s₁) (toRuntimeStmt env s₀) from rfl]
-  iintro #Hinv #Hha Hloc_pt Hp
-  iapply (PL.Iris.twp_bind_fillItem (.ite (toRuntimeStmt env s₁) (toRuntimeStmt env s₀)))
-  rw [← show (PL.Iris.EctxItem.load 1).fillItem (toRuntimePlace env p) =
-      .load (toRuntimePlace env p) 1 from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.load 1))
-  iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, Hs₀⟩
-  subst hw
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply (twp_sum_tag_left hsub hlook hnotShr) $$ Hinv Hha Hloc_pt
-  iintro Hloc_pt
-  iapply PL.Iris.twp_ite_false
-  iapply Hs₀ $$ Hloc_pt
-
 /-- Sum-right tag load step (`TWP`). -/
 theorem twp_sum_tag_right {loc : RtLoc} {dq : DFrac} {v_loc v : Val}
     {vh : ValHole} {τ₀ : Ty} {a : PL.Addr}
@@ -2011,37 +2046,49 @@ theorem twp_sum_tag_right {loc : RtLoc} {dq : DFrac} {v_loc v : Val}
   · imodintro
     iapply HΦ $$ Hloc_pt
 
-/-- `Stmt.matchSum p s₀ s₁` right branch (`TWP`): when `v_loc.lookup vh = some (.right v τ₀)`,
-    reads the `.true` (`1`) tag at `p` and steps to `s₁`. -/
-theorem twp_matchSum_right {env : PL.Iris.VarEnv} {p : Place} {s₀ s₁ : Stmt}
-    {loc : RtLoc} {dq : DFrac} {v_loc v : Val} {vh : ValHole} {τ₀ : Ty} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some (.right v τ₀))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+/-- `Stmt.matchSum p s₀ s₁` (`TWP`): reads the tag of the sum at `p` and steps to `s₀` for
+    `.left` (tag `0`) and to `s₁` for `.right` (tag `1`).
+    The postcondition of evaluating `p` supplies the address `a` of `p`, the location and path
+    `(loc, vh)` of the sum, and the resources of `twp_sum_tag_left` / `twp_sum_tag_right`;
+    the value found at `(loc, vh)` selects the branch. -/
+theorem twp_matchSum {env : PL.Iris.VarEnv} {p : Place} {s₀ s₁ : Stmt}
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    HasHoleAddr loc v_loc vh a -∗
-    (loc ↦llbc{dq} v_loc) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      ((loc ↦llbc{dq} v_loc) -∗ WP (toRuntimeStmt env s₁) @ s; E [{ Φ }]) }] -∗
+      ∃ (a : PL.Addr) (loc : RtLoc) (dq : DFrac) (v_loc : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ vh.insideSharedValue = Bool.false⌝ ∗
+        HasHoleAddr loc v_loc vh a ∗
+        (loc ↦llbc{dq} v_loc) ∗
+        (match v_loc.lookup vh with
+         | some (.left _ _) => (loc ↦llbc{dq} v_loc) -∗ WP (toRuntimeStmt env s₀) @ s; E [{ Φ }]
+         | some (.right _ _) => (loc ↦llbc{dq} v_loc) -∗ WP (toRuntimeStmt env s₁) @ s; E [{ Φ }]
+         | _ => False) }] -∗
     WP (toRuntimeStmt env (.matchSum p s₀ s₁)) @ s; E [{ Φ }] := by
   simp only [toRuntimeStmt_matchSum]
   rw [← show (PL.Iris.EctxItem.ite (toRuntimeStmt env s₁) (toRuntimeStmt env s₀)).fillItem
         (.load (toRuntimePlace env p) 1) =
       .ite (.load (toRuntimePlace env p) 1) (toRuntimeStmt env s₁) (toRuntimeStmt env s₀) from rfl]
-  iintro #Hinv #Hha Hloc_pt Hp
+  iintro #Hinv Hp
   iapply (PL.Iris.twp_bind_fillItem (.ite (toRuntimeStmt env s₁) (toRuntimeStmt env s₀)))
   rw [← show (PL.Iris.EctxItem.load 1).fillItem (toRuntimePlace env p) =
       .load (toRuntimePlace env p) 1 from rfl]
   iapply (PL.Iris.twp_bind_fillItem (.load 1))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, Hs₁⟩
-  subst hw
+  iintro %w ⟨%a, %loc, %dq, %v_loc, %vh, %hpure, #Hha, Hloc_pt, Hbr⟩
+  obtain ⟨rfl, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply (twp_sum_tag_right hsub hlook hnotShr) $$ Hinv Hha Hloc_pt
-  iintro Hloc_pt
-  iapply (PL.Iris.twp_ite_true (by decide))
-  iapply Hs₁ $$ Hloc_pt
+  split
+  · rename_i hlook
+    iapply (twp_sum_tag_left hsub hlook hnotShr) $$ Hinv Hha Hloc_pt
+    iintro Hloc_pt
+    iapply PL.Iris.twp_ite_false
+    iapply Hbr $$ Hloc_pt
+  · rename_i hlook
+    iapply (twp_sum_tag_right hsub hlook hnotShr) $$ Hinv Hha Hloc_pt
+    iintro Hloc_pt
+    iapply (PL.Iris.twp_ite_true (by decide))
+    iapply Hbr $$ Hloc_pt
+  · iexfalso; iexact Hbr
 
 /-- Sum-left tag load step inside `ℓ ↦shr{q} v_root` (`TWP`, arbitrary mask `E`). -/
 theorem twp_shr_sum_tag_left {q : Qp} {ℓ : Loan} {a_root a : PL.Addr}
@@ -2066,33 +2113,6 @@ theorem twp_shr_sum_tag_left {q : Qp} {ℓ : Loan} {a_root a : PL.Addr}
   iapply HΦ
   unfold shrLoanTok; iexists a_root; iframe Htok Hcells'
 
-/-- `Stmt.matchSum p s₀ s₁` left branch through `ℓ ↦shr{q} v_root` (`TWP`). -/
-theorem twp_shr_matchSum_left {env : PL.Iris.VarEnv} {p : Place} {s₀ s₁ : Stmt}
-    {q : Qp} {ℓ : Loan} {a_root a : PL.Addr} {v_root v : Val} {vh : ValHole} {τ₁ : Ty}
-    (hlook : v_root.lookup vh = some (.left v τ₁))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
-    (ℓ ↦addr a_root) -∗
-    HasShrHoleAddr a_root v_root vh a -∗
-    (ℓ ↦shr{q} v_root) -∗
-    WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      ((ℓ ↦shr{q} v_root) -∗ WP (toRuntimeStmt env s₀) @ s; E [{ Φ }]) }] -∗
-    WP (toRuntimeStmt env (.matchSum p s₀ s₁)) @ s; E [{ Φ }] := by
-  simp only [toRuntimeStmt_matchSum]
-  rw [← show (PL.Iris.EctxItem.ite (toRuntimeStmt env s₁) (toRuntimeStmt env s₀)).fillItem
-        (.load (toRuntimePlace env p) 1) =
-      .ite (.load (toRuntimePlace env p) 1) (toRuntimeStmt env s₁) (toRuntimeStmt env s₀) from rfl]
-  iintro #Htok #Hha Hshr Hp
-  iapply (PL.Iris.twp_bind_fillItem (.ite (toRuntimeStmt env s₁) (toRuntimeStmt env s₀)))
-  rw [← show (PL.Iris.EctxItem.load 1).fillItem (toRuntimePlace env p) =
-      .load (toRuntimePlace env p) 1 from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.load 1))
-  iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, Hs₀⟩; subst hw
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply (twp_shr_sum_tag_left hlook hnotShr) $$ Htok Hha Hshr
-  iintro Hshr; iapply PL.Iris.twp_ite_false; iapply Hs₀ $$ Hshr
-
 /-- Sum-right tag load step inside `ℓ ↦shr{q} v_root` (`TWP`, arbitrary mask `E`). -/
 theorem twp_shr_sum_tag_right {q : Qp} {ℓ : Loan} {a_root a : PL.Addr}
     {v_root v : Val} {vh : ValHole} {τ₀ : Ty}
@@ -2116,32 +2136,47 @@ theorem twp_shr_sum_tag_right {q : Qp} {ℓ : Loan} {a_root a : PL.Addr}
   iapply HΦ
   unfold shrLoanTok; iexists a_root; iframe Htok Hcells'
 
-/-- `Stmt.matchSum p s₀ s₁` right branch through `ℓ ↦shr{q} v_root` (`TWP`). -/
-theorem twp_shr_matchSum_right {env : PL.Iris.VarEnv} {p : Place} {s₀ s₁ : Stmt}
-    {q : Qp} {ℓ : Loan} {a_root a : PL.Addr} {v_root v : Val} {vh : ValHole} {τ₀ : Ty}
-    (hlook : v_root.lookup vh = some (.right v τ₀))
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
-    (ℓ ↦addr a_root) -∗
-    HasShrHoleAddr a_root v_root vh a -∗
-    (ℓ ↦shr{q} v_root) -∗
+/-- `Stmt.matchSum p s₀ s₁` through `ℓ ↦shr{q} v_root` (`TWP`): reads the tag of the sum at `p`
+    and steps to `s₀` for `.left` (tag `0`) and to `s₁` for `.right` (tag `1`).
+    The postcondition of evaluating `p` supplies the address `a` of `p` and the resources of
+    `twp_shr_sum_tag_left` / `twp_shr_sum_tag_right`; the value found at `vh` selects the branch. -/
+theorem twp_shr_matchSum {env : PL.Iris.VarEnv} {p : Place} {s₀ s₁ : Stmt} :
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      ((ℓ ↦shr{q} v_root) -∗ WP (toRuntimeStmt env s₁) @ s; E [{ Φ }]) }] -∗
+      ∃ (a a_root : PL.Addr) (q : Qp) (ℓ : Loan) (v_root : Val) (vh : ValHole),
+        ⌜w = .val [.ptr a] ∧ vh.insideSharedValue = Bool.false⌝ ∗
+        (ℓ ↦addr a_root) ∗
+        HasShrHoleAddr a_root v_root vh a ∗
+        (ℓ ↦shr{q} v_root) ∗
+        (match v_root.lookup vh with
+         | some (.left _ _) => (ℓ ↦shr{q} v_root) -∗ WP (toRuntimeStmt env s₀) @ s; E [{ Φ }]
+         | some (.right _ _) => (ℓ ↦shr{q} v_root) -∗ WP (toRuntimeStmt env s₁) @ s; E [{ Φ }]
+         | _ => False) }] ⊢
     WP (toRuntimeStmt env (.matchSum p s₀ s₁)) @ s; E [{ Φ }] := by
   simp only [toRuntimeStmt_matchSum]
   rw [← show (PL.Iris.EctxItem.ite (toRuntimeStmt env s₁) (toRuntimeStmt env s₀)).fillItem
         (.load (toRuntimePlace env p) 1) =
       .ite (.load (toRuntimePlace env p) 1) (toRuntimeStmt env s₁) (toRuntimeStmt env s₀) from rfl]
-  iintro #Htok #Hha Hshr Hp
+  iintro Hp
   iapply (PL.Iris.twp_bind_fillItem (.ite (toRuntimeStmt env s₁) (toRuntimeStmt env s₀)))
   rw [← show (PL.Iris.EctxItem.load 1).fillItem (toRuntimePlace env p) =
       .load (toRuntimePlace env p) 1 from rfl]
   iapply (PL.Iris.twp_bind_fillItem (.load 1))
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, Hs₁⟩; subst hw
+  iintro %w ⟨%a, %a_root, %q, %ℓ, %v_root, %vh, %hpure, #Htok, #Hha, Hshr, Hbr⟩
+  obtain ⟨rfl, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply (twp_shr_sum_tag_right hlook hnotShr) $$ Htok Hha Hshr
-  iintro Hshr; iapply (PL.Iris.twp_ite_true (by decide)); iapply Hs₁ $$ Hshr
+  split
+  · rename_i hlook
+    iapply (twp_shr_sum_tag_left hlook hnotShr) $$ Htok Hha Hshr
+    iintro Hshr
+    iapply PL.Iris.twp_ite_false
+    iapply Hbr $$ Hshr
+  · rename_i hlook
+    iapply (twp_shr_sum_tag_right hlook hnotShr) $$ Htok Hha Hshr
+    iintro Hshr
+    iapply (PL.Iris.twp_ite_true (by decide))
+    iapply Hbr $$ Hshr
+  · iexfalso; iexact Hbr
 
 /-- Output pointer step (`TWP`): given `(a.blockId) ↦var{dq} v_blk` with `a.offset ≤ v_blk.sizeof`,
     `.output (.val (.val [.ptr a]))` steps to `.unit`. -/
@@ -2172,25 +2207,25 @@ theorem twp_output_ptr {a : PL.Addr} {dq : DFrac} {v_blk : Val}
   · imodintro
     iapply HΦ $$ Hblk_pt
 
-/-- `Stmt.output p` (`TWP`): evaluates `p` to `.val [.ptr a]` and steps to `.unit`. -/
+/-- `Stmt.output p` (`TWP`): evaluates `p` to some `.val [.ptr a]` and steps to `.unit`.
+    The postcondition of evaluating `p` supplies the address `a` and the resources of `twp_output_ptr`. -/
 theorem twp_output {env : PL.Iris.VarEnv} {p : Place}
-    {a : PL.Addr} {dq : DFrac} {v_blk : Val}
-    (hsub : ↑llbcN ⊆ E)
-    (hbound : a.offset ≤ v_blk.sizeof) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
-    (a.blockId ↦var{dq} v_blk) -∗
     WP (toRuntimePlace env p) @ s; E [{ w,
-      ⌜w = .val [.ptr a]⌝ ∗
-      ((a.blockId ↦var{dq} v_blk) -∗ Φ .unit) }] -∗
+      ∃ (a : PL.Addr) (dq : DFrac) (v_blk : Val),
+        ⌜w = .val [.ptr a] ∧ a.offset ≤ v_blk.sizeof⌝ ∗
+        (a.blockId ↦var{dq} v_blk) ∗
+        ((a.blockId ↦var{dq} v_blk) -∗ Φ .unit) }] -∗
     WP (toRuntimeStmt env (.output p)) @ s; E [{ Φ }] := by
   simp only [toRuntimeStmt_output]
   rw [← show PL.Iris.EctxItem.output.fillItem (toRuntimePlace env p) =
       .output (toRuntimePlace env p) from rfl]
-  iintro #Hinv Hblk_pt Hp
+  iintro #Hinv Hp
   iapply (PL.Iris.twp_bind_fillItem .output)
   iapply twp.wand $$ Hp
-  iintro %w ⟨%hw, HΦ⟩
-  subst hw
+  iintro %w ⟨%a, %dq, %v_blk, %hpure, Hblk_pt, HΦ⟩
+  obtain ⟨rfl, hbound⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply (twp_output_ptr hsub hbound) $$ Hinv Hblk_pt HΦ
 
@@ -2340,27 +2375,27 @@ theorem twp_assign_from_anon_store {loc : RtLoc} {u_src : Unnamed}
     iapply HΦ $$ Hloc_pt' Hanon_pt'
 
 /-- `Stmt.assign p rv` (`TWP`) when `rv` produces `v_new` in an anonymous location `u_src ↦anon v_new`:
-    evaluates `rv` first, then `p` to `.val [.ptr a]`, stores `v_new` at `vh` in `loc`, and moves
-    the overwritten `v_old` to `u_src ↦anon v_old`. -/
+    evaluates `rv` first, then `p` to some `.val [.ptr a]`, stores `v_new` at `vh` in `loc`, and moves
+    the overwritten `v_old` to `u_src ↦anon v_old`.
+    The postcondition of evaluating `rv` supplies `v_new` and its anonymous location; the postcondition
+    of evaluating `p` supplies the address `a`, the assigned location and path `(loc, vh)`, and the
+    remaining resources of `twp_assign_from_anon_store`. -/
 theorem twp_assign_from_anon {env : PL.Iris.VarEnv} {p : Place} {rv : Rval}
-    {loc : RtLoc} {v_loc v_loc' v_old v_new : Val} {vh : ValHole} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some v_old)
-    (hloan_old : v_old.hasOuterLoan = Bool.false)
-    (hupd : v_loc.update vh v_new = some v_loc')
-    (hsz : v_new.sizeof = v_old.sizeof)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
     WP (toRuntimeRval env rv) @ s; E [{ w_rv,
-      ∃ vs u_src,
+      ∃ (vs : PL.PLVal) (u_src : Unnamed) (v_new : Val),
         ⌜w_rv = .val vs⌝ ∗
         HasValConcretizes v_new vs ∗
         (u_src ↦anon v_new) ∗
         WP (toRuntimePlace env p) @ s; E [{ w_p,
-          ⌜w_p = .val [.ptr a]⌝ ∗
-          HasHoleAddr loc v_loc vh a ∗
-          (loc ↦llbc v_loc) ∗
-          ((loc ↦llbc v_loc') -∗ (u_src ↦anon v_old) -∗ Φ .unit) }] }] -∗
+          ∃ (a : PL.Addr) (loc : RtLoc) (v_loc v_loc' v_old : Val) (vh : ValHole),
+            ⌜w_p = .val [.ptr a] ∧ v_loc.lookup vh = some v_old ∧
+              v_old.hasOuterLoan = Bool.false ∧ v_loc.update vh v_new = some v_loc' ∧
+              v_new.sizeof = v_old.sizeof ∧ vh.insideSharedValue = Bool.false⌝ ∗
+            HasHoleAddr loc v_loc vh a ∗
+            (loc ↦llbc v_loc) ∗
+            ((loc ↦llbc v_loc') -∗ (u_src ↦anon v_old) -∗ Φ .unit) }] }] -∗
     WP (toRuntimeStmt env (.assign p rv)) @ s; E [{ Φ }] := by
   simp only [toRuntimeStmt_assign]
   rw [← show (PL.Iris.EctxItem.storeR (toRuntimePlace env p)).fillItem (toRuntimeRval env rv) =
@@ -2368,7 +2403,7 @@ theorem twp_assign_from_anon {env : PL.Iris.VarEnv} {p : Place} {rv : Rval}
   iintro #Hinv Hrv
   iapply (PL.Iris.twp_bind_fillItem (.storeR (toRuntimePlace env p)))
   iapply twp.wand $$ Hrv
-  iintro %w_rv ⟨%vs, %u_src, %hw_rv, #Hvc, Hanon_pt, Hp⟩
+  iintro %w_rv ⟨%vs, %u_src, %v_new, %hw_rv, #Hvc, Hanon_pt, Hp⟩
   subst hw_rv
   dsimp only [PL.Iris.EctxItem.fillItem]
   rw [← show (PL.Iris.EctxItem.storeL vs).fillItem (toRuntimePlace env p) =
@@ -2376,8 +2411,8 @@ theorem twp_assign_from_anon {env : PL.Iris.VarEnv} {p : Place} {rv : Rval}
   iapply (PL.Iris.twp_bind_fillItem (.storeL vs))
   iapply twp.wand $$ [Hp] [Hanon_pt]
   · iexact Hp
-  · iintro %w_p ⟨%hw_p, #Hha, Hloc_pt, HΦ⟩
-    subst hw_p
+  · iintro %w_p ⟨%a, %loc, %v_loc, %v_loc', %v_old, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+    obtain ⟨rfl, hlook, hloan_old, hupd, hsz, hnotShr⟩ := hpure
     dsimp only [PL.Iris.EctxItem.fillItem]
     iapply (twp_assign_from_anon_store hsub hlook hloan_old hupd hsz hnotShr) $$ Hinv Hha Hvc Hloc_pt Hanon_pt HΦ
 
@@ -2461,28 +2496,26 @@ theorem twp_assign_store {loc : RtLoc}
     iapply HΦ $$ %u_anon Hloc_pt' Hanon_pt
 
 /-- `Stmt.assign p rv` (`TWP`) for any copyable value `v_new`:
-    evaluates `rv` first, then `p` to `.val [.ptr a]`, stores `v_new` at `vh` in `loc`, and moves
-    the overwritten `v_old` to a fresh anonymous location `u_anon ↦anon v_old`. -/
+    evaluates `rv` first, then `p` to some `.val [.ptr a]`, stores `v_new` at `vh` in `loc`, and moves
+    the overwritten `v_old` to a fresh anonymous location `u_anon ↦anon v_old`.
+    The postcondition of evaluating `rv` supplies `v_new`; the postcondition of evaluating `p`
+    supplies the address `a`, the assigned location and path `(loc, vh)`, and the remaining
+    resources of `twp_assign_store`. -/
 theorem twp_assign {env : PL.Iris.VarEnv} {p : Place} {rv : Rval}
-    {loc : RtLoc} {v_loc v_loc' v_old v_new : Val} {vh : ValHole} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some v_old)
-    (hloan_old : v_old.hasOuterLoan = Bool.false)
-    (hupd : v_loc.update vh v_new = some v_loc')
-    (hsz : v_new.sizeof = v_old.sizeof)
-    (hisLLBC_new : v_new.isLLBC = Bool.true)
-    (hcopy_new : CopyVal v_new v_new)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
     WP (toRuntimeRval env rv) @ s; E [{ w_rv,
-      ∃ vs,
-        ⌜w_rv = .val vs⌝ ∗
+      ∃ (vs : PL.PLVal) (v_new : Val),
+        ⌜w_rv = .val vs ∧ v_new.isLLBC = Bool.true ∧ CopyVal v_new v_new⌝ ∗
         HasValConcretizes v_new vs ∗
         WP (toRuntimePlace env p) @ s; E [{ w_p,
-          ⌜w_p = .val [.ptr a]⌝ ∗
-          HasHoleAddr loc v_loc vh a ∗
-          (loc ↦llbc v_loc) ∗
-          (∀ u_anon, (loc ↦llbc v_loc') -∗ (u_anon ↦anon v_old) -∗ Φ .unit) }] }] -∗
+          ∃ (a : PL.Addr) (loc : RtLoc) (v_loc v_loc' v_old : Val) (vh : ValHole),
+            ⌜w_p = .val [.ptr a] ∧ v_loc.lookup vh = some v_old ∧
+              v_old.hasOuterLoan = Bool.false ∧ v_loc.update vh v_new = some v_loc' ∧
+              v_new.sizeof = v_old.sizeof ∧ vh.insideSharedValue = Bool.false⌝ ∗
+            HasHoleAddr loc v_loc vh a ∗
+            (loc ↦llbc v_loc) ∗
+            (∀ u_anon, (loc ↦llbc v_loc') -∗ (u_anon ↦anon v_old) -∗ Φ .unit) }] }] -∗
     WP (toRuntimeStmt env (.assign p rv)) @ s; E [{ Φ }] := by
   simp only [toRuntimeStmt_assign]
   rw [← show (PL.Iris.EctxItem.storeR (toRuntimePlace env p)).fillItem (toRuntimeRval env rv) =
@@ -2490,15 +2523,15 @@ theorem twp_assign {env : PL.Iris.VarEnv} {p : Place} {rv : Rval}
   iintro #Hinv Hrv
   iapply (PL.Iris.twp_bind_fillItem (.storeR (toRuntimePlace env p)))
   iapply twp.wand $$ Hrv
-  iintro %w_rv ⟨%vs, %hw_rv, #Hvc, Hp⟩
-  subst hw_rv
+  iintro %w_rv ⟨%vs, %v_new, %hpure_rv, #Hvc, Hp⟩
+  obtain ⟨rfl, hisLLBC_new, hcopy_new⟩ := hpure_rv
   dsimp only [PL.Iris.EctxItem.fillItem]
   rw [← show (PL.Iris.EctxItem.storeL vs).fillItem (toRuntimePlace env p) =
       .store (toRuntimePlace env p) (.val (.val vs)) from rfl]
   iapply (PL.Iris.twp_bind_fillItem (.storeL vs))
   iapply twp.wand $$ Hp
-  iintro %w_p ⟨%hw_p, #Hha, Hloc_pt, HΦ⟩
-  subst hw_p
+  iintro %w_p ⟨%a, %loc, %v_loc, %v_loc', %v_old, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+  obtain ⟨rfl, hlook, hloan_old, hupd, hsz, hnotShr⟩ := hpure
   dsimp only [PL.Iris.EctxItem.fillItem]
   iapply (twp_assign_store hsub hlook hloan_old hupd hsz hisLLBC_new hcopy_new hnotShr) $$
     Hinv Hha Hvc Hloc_pt HΦ
@@ -2997,27 +3030,27 @@ theorem wp_call_invoke {fnName : FunName} {fd : FunDecl} {argVals : List PL.PLVa
   iapply Hcont $$ %calleeEnv %paramBlocks %localBlocks' %retBlock
     %(⟨hlen_p, hlen_l, henv⟩) Hret_sz Hret_sl Hbvs
 
-/-- `Stmt.call dest fnName args` (`TWP`): evaluates `.call fnName ...` first, then `dest` to `.val [.ptr a]`,
-    and stores the returned value into `dest`. -/
+/-- `Stmt.call dest fnName args` (`TWP`): evaluates `.call fnName ...` first, then `dest` to some `.val [.ptr a]`,
+    and stores the returned value into `dest`.
+    The postcondition of the call supplies the returned `v_ret` and its anonymous location; the
+    postcondition of evaluating `dest` supplies the address `a`, the assigned location and path
+    `(loc, vh)`, and the remaining resources of `twp_assign_from_anon_store`. -/
 theorem twp_call {env : PL.Iris.VarEnv} {dest : Place} {fnName : FunName} {args : List Operand}
-    {loc : RtLoc} {v_loc v_loc' v_old v_ret : Val} {vh : ValHole} {a : PL.Addr}
-    (hsub : ↑llbcN ⊆ E)
-    (hlook : v_loc.lookup vh = some v_old)
-    (hloan_old : v_old.hasOuterLoan = Bool.false)
-    (hupd : v_loc.update vh v_ret = some v_loc')
-    (hsz : v_ret.sizeof = v_old.sizeof)
-    (hnotShr : vh.insideSharedValue = Bool.false := by rfl) :
+    (hsub : ↑llbcN ⊆ E) :
     LLBCInv -∗
     WP (PL.Iris.Expr.call fnName (args.map (toRuntimeOperand env))) @ s; E [{ w_call,
-      ∃ vs u_src,
+      ∃ (vs : PL.PLVal) (u_src : Unnamed) (v_ret : Val),
         ⌜w_call = .val vs⌝ ∗
         HasValConcretizes v_ret vs ∗
         (u_src ↦anon v_ret) ∗
         WP (toRuntimePlace env dest) @ s; E [{ w_p,
-          ⌜w_p = .val [.ptr a]⌝ ∗
-          HasHoleAddr loc v_loc vh a ∗
-          (loc ↦llbc v_loc) ∗
-          ((loc ↦llbc v_loc') -∗ (u_src ↦anon v_old) -∗ Φ .unit) }] }] -∗
+          ∃ (a : PL.Addr) (loc : RtLoc) (v_loc v_loc' v_old : Val) (vh : ValHole),
+            ⌜w_p = .val [.ptr a] ∧ v_loc.lookup vh = some v_old ∧
+              v_old.hasOuterLoan = Bool.false ∧ v_loc.update vh v_ret = some v_loc' ∧
+              v_ret.sizeof = v_old.sizeof ∧ vh.insideSharedValue = Bool.false⌝ ∗
+            HasHoleAddr loc v_loc vh a ∗
+            (loc ↦llbc v_loc) ∗
+            ((loc ↦llbc v_loc') -∗ (u_src ↦anon v_old) -∗ Φ .unit) }] }] -∗
     WP (toRuntimeStmt env (.call dest fnName args)) @ s; E [{ Φ }] := by
   simp only [toRuntimeStmt_call]
   rw [← show (PL.Iris.EctxItem.storeR (toRuntimePlace env dest)).fillItem
@@ -3026,7 +3059,7 @@ theorem twp_call {env : PL.Iris.VarEnv} {dest : Place} {fnName : FunName} {args 
   iintro #Hinv Hcall
   iapply (PL.Iris.twp_bind_fillItem (.storeR (toRuntimePlace env dest)))
   iapply twp.wand $$ Hcall
-  iintro %w_call ⟨%vs, %u_src, %hw_call, #Hvc, Hanon_pt, Hp⟩
+  iintro %w_call ⟨%vs, %u_src, %v_ret, %hw_call, #Hvc, Hanon_pt, Hp⟩
   subst hw_call
   dsimp only [PL.Iris.EctxItem.fillItem]
   rw [← show (PL.Iris.EctxItem.storeL vs).fillItem (toRuntimePlace env dest) =
@@ -3034,8 +3067,8 @@ theorem twp_call {env : PL.Iris.VarEnv} {dest : Place} {fnName : FunName} {args 
   iapply (PL.Iris.twp_bind_fillItem (.storeL vs))
   iapply twp.wand $$ [Hp] [Hanon_pt]
   · iexact Hp
-  · iintro %w_p ⟨%hw_p, #Hha, Hloc_pt, HΦ⟩
-    subst hw_p
+  · iintro %w_p ⟨%a, %loc, %v_loc, %v_loc', %v_old, %vh, %hpure, #Hha, Hloc_pt, HΦ⟩
+    obtain ⟨rfl, hlook, hloan_old, hupd, hsz, hnotShr⟩ := hpure
     dsimp only [PL.Iris.EctxItem.fillItem]
     iapply (twp_assign_from_anon_store hsub hlook hloan_old hupd hsz hnotShr) $$
       Hinv Hha Hvc Hloc_pt Hanon_pt HΦ

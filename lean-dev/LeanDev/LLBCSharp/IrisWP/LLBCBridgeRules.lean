@@ -123,170 +123,15 @@ theorem resolvePlace_owned_hole_facts {Ω : LLBCSharp.State}
 
 /-! ### General Place Resolution (`ResolvePlace`, including `derefSharedBorrow` & `sharedLoan`) -/
 
-/-! ## Section 4: CPS Operand, Rvalue, Branch, and Assignment Bridge Rules -/
+/-! ## Section 4: Operand / Rvalue Helper Facts and Call-Argument Evaluation
 
-theorem twp_operand_left_cps {env : PL.Iris.VarEnv} {op : LLBC.Operand} {τ₁ : LLBC.Ty}
-    {Φ : PL.Iris.RtVal → IProp GF} :
-    WP (toRuntimeOperand env op) @ s; E
-      [{ w, ∃ v vs₀, ⌜w = .val vs₀ ∧ v.sizeof = (PL.compileOperand op).sizeof⌝ ∗
-          HasValConcretizes v vs₀ ∗
-          (HasValConcretizes (.left v τ₁) (PL.Cell.false :: (vs₀ ++ (PL.compileOperand op).sumPad τ₁.sizeof)) -∗
-            Φ (.val (PL.Cell.false :: (vs₀ ++ (PL.compileOperand op).sumPad τ₁.sizeof)))) }] ⊢
-      WP (toRuntimeOperand env (.left op τ₁)) @ s; E [{ Φ }] := by
-  iintro Hwp
-  rw [toRuntimeOperand_left]
-  rw [← show (PL.Iris.EctxItem.splatR [.false]).fillItem
-      ((toRuntimeOperand env op).splat (.val (.val ((PL.compileOperand op).sumPad τ₁.sizeof)))) =
-    (PL.Iris.Expr.val (.val [.false])).splat
-      ((toRuntimeOperand env op).splat (.val (.val ((PL.compileOperand op).sumPad τ₁.sizeof)))) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.splatR [.false]))
-  rw [← show (PL.Iris.EctxItem.splatL (.val (.val ((PL.compileOperand op).sumPad τ₁.sizeof)))).fillItem
-      (toRuntimeOperand env op) =
-    (toRuntimeOperand env op).splat (.val (.val ((PL.compileOperand op).sumPad τ₁.sizeof))) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.splatL (.val (.val ((PL.compileOperand op).sumPad τ₁.sizeof)))))
-  iapply twp.wand $$ Hwp
-  iintro %w ⟨%v, %vs₀, ⟨%hw, %hsz⟩, #Hvc, Hk⟩; subst hw
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.twp_splat
-  iapply PL.Iris.twp_splat
-  rw [show [PL.Cell.false] ++ (vs₀ ++ (PL.compileOperand op).sumPad τ₁.sizeof) =
-      PL.Cell.false :: (vs₀ ++ (PL.compileOperand op).sumPad τ₁.sizeof) from rfl]
-  iapply Hk
-  dsimp only [HasValConcretizes]
-  iexists vs₀, ((PL.compileOperand op).sumPad τ₁.sizeof)
-  isplit
-  · ipureintro; refine ⟨rfl, ?_⟩
-    dsimp [PL.Operand.sumPad]; simp [List.length_replicate, hsz]; omega
-  · iexact Hvc
-
-theorem twp_operand_right_cps {env : PL.Iris.VarEnv} {op : LLBC.Operand} {τ₀ : LLBC.Ty}
-    {Φ : PL.Iris.RtVal → IProp GF} :
-    WP (toRuntimeOperand env op) @ s; E
-      [{ w, ∃ v vs₀, ⌜w = .val vs₀ ∧ v.sizeof = (PL.compileOperand op).sizeof⌝ ∗
-          HasValConcretizes v vs₀ ∗
-          (HasValConcretizes (.right v τ₀) (PL.Cell.true :: (vs₀ ++ (PL.compileOperand op).sumPad τ₀.sizeof)) -∗
-            Φ (.val (PL.Cell.true :: (vs₀ ++ (PL.compileOperand op).sumPad τ₀.sizeof)))) }] ⊢
-      WP (toRuntimeOperand env (.right op τ₀)) @ s; E [{ Φ }] := by
-  iintro Hwp
-  rw [toRuntimeOperand_right]
-  rw [← show (PL.Iris.EctxItem.splatR [.true]).fillItem
-      ((toRuntimeOperand env op).splat (.val (.val ((PL.compileOperand op).sumPad τ₀.sizeof)))) =
-    (PL.Iris.Expr.val (.val [.true])).splat
-      ((toRuntimeOperand env op).splat (.val (.val ((PL.compileOperand op).sumPad τ₀.sizeof)))) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.splatR [.true]))
-  rw [← show (PL.Iris.EctxItem.splatL (.val (.val ((PL.compileOperand op).sumPad τ₀.sizeof)))).fillItem
-      (toRuntimeOperand env op) =
-    (toRuntimeOperand env op).splat (.val (.val ((PL.compileOperand op).sumPad τ₀.sizeof))) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.splatL (.val (.val ((PL.compileOperand op).sumPad τ₀.sizeof)))))
-  iapply twp.wand $$ Hwp
-  iintro %w ⟨%v, %vs₀, ⟨%hw, %hsz⟩, #Hvc, Hk⟩; subst hw
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.twp_splat
-  iapply PL.Iris.twp_splat
-  rw [show [PL.Cell.true] ++ (vs₀ ++ (PL.compileOperand op).sumPad τ₀.sizeof) =
-      PL.Cell.true :: (vs₀ ++ (PL.compileOperand op).sumPad τ₀.sizeof) from rfl]
-  iapply Hk
-  dsimp only [HasValConcretizes]
-  iexists vs₀, ((PL.compileOperand op).sumPad τ₀.sizeof)
-  isplit
-  · ipureintro; refine ⟨rfl, ?_⟩
-    dsimp [PL.Operand.sumPad]; simp [List.length_replicate, hsz]; omega
-  · iexact Hvc
-
-theorem twp_operand_pair_cps {env : PL.Iris.VarEnv} {op₀ op₁ : LLBC.Operand}
-    {Φ : PL.Iris.RtVal → IProp GF} :
-    WP (toRuntimeOperand env op₀) @ s; E
-      [{ w₀, ∃ v₀ vs₀, ⌜w₀ = .val vs₀⌝ ∗ HasValConcretizes v₀ vs₀ ∗
-          WP (toRuntimeOperand env op₁) @ s; E
-            [{ w₁, ∃ v₁ vs₁, ⌜w₁ = .val vs₁⌝ ∗ HasValConcretizes v₁ vs₁ ∗
-                (HasValConcretizes (.pair v₀ v₁) (vs₀ ++ vs₁) -∗ Φ (.val (vs₀ ++ vs₁))) }] }] ⊢
-      WP (toRuntimeOperand env (.pair op₀ op₁)) @ s; E [{ Φ }] := by
-  iintro Hwp
-  rw [toRuntimeOperand_pair]
-  rw [← show (PL.Iris.EctxItem.splatL (toRuntimeOperand env op₁)).fillItem (toRuntimeOperand env op₀) =
-      (toRuntimeOperand env op₀).splat (toRuntimeOperand env op₁) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.splatL (toRuntimeOperand env op₁)))
-  iapply twp.wand $$ Hwp
-  iintro %w₀ ⟨%v₀, %vs₀, %hw₀, #Hvc₀, Hwp₁⟩; subst hw₀
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  rw [← show (PL.Iris.EctxItem.splatR vs₀).fillItem (toRuntimeOperand env op₁) =
-      (PL.Iris.Expr.val (.val vs₀)).splat (toRuntimeOperand env op₁) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.splatR vs₀))
-  iapply twp.wand $$ Hwp₁
-  iintro %w₁ ⟨%v₁, %vs₁, %hw₁, #Hvc₁, Hk⟩; subst hw₁
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.twp_splat
-  iapply Hk
-  dsimp only [HasValConcretizes]
-  iexists vs₀, vs₁
-  isplit
-  · ipureintro; rfl
-  · iframe Hvc₀ Hvc₁
+The compositional operand, rvalue, place-projection and `ite` rules used by the soundness proofs
+are the ones from `LLBC.Iris.WeakestPre` (`twp_operand_left`, `twp_rval_unop`, `twp_place_proj`,
+`twp_place_proj_zero`, `wp_ite`, ...). -/
 
 theorem hasValConcretizes_lit_bool_inv {b : Bool} {vs : PL.PLVal} :
     HasValConcretizes (GF := GF) (.lit (.bool b)) vs ⊢ ⌜vs = PL.PLVal.int (if b then 1 else 0)⌝ := by
   dsimp only [HasValConcretizes]; exact BI.entails_refl
-
-theorem twp_rval_unop_cps {env : PL.Iris.VarEnv} {uop : LLBC.UnOp} {o : LLBC.Operand}
-    {Φ : PL.Iris.RtVal → IProp GF} :
-    WP (toRuntimeOperand env o) @ s; E
-      [{ w, ∃ n : Int, ⌜w = .val (PL.PLVal.int n)⌝ ∗
-          Φ (.val (PL.Iris.evalUnOp (PL.compileUnOp uop) n)) }] ⊢
-      WP (toRuntimeRval env (.unop uop o)) @ s; E [{ Φ }] := by
-  iintro Hwp
-  rw [toRuntimeRval_unop,
-    ← show (PL.Iris.EctxItem.unop (PL.compileUnOp uop)).fillItem (toRuntimeOperand env o) =
-      .unop (PL.compileUnOp uop) (toRuntimeOperand env o) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.unop (PL.compileUnOp uop)))
-  iapply twp.wand $$ Hwp
-  iintro %w ⟨%n, %hw, HΦ⟩; subst hw
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.twp_unop
-  iexact HΦ
-
-theorem twp_rval_binop_cps {env : PL.Iris.VarEnv} {bop : LLBC.BinOp} {o₀ o₁ : LLBC.Operand}
-    {Φ : PL.Iris.RtVal → IProp GF} :
-    WP (toRuntimeOperand env o₀) @ s; E
-      [{ w₀, ∃ n₀ : Int, ⌜w₀ = .val (PL.PLVal.int n₀)⌝ ∗
-          WP (toRuntimeOperand env o₁) @ s; E
-            [{ w₁, ∃ n₁ : Int, ⌜w₁ = .val (PL.PLVal.int n₁)⌝ ∗
-                Φ (.val (PL.Iris.evalBinOp (PL.compileBinOp bop) n₀ n₁)) }] }] ⊢
-      WP (toRuntimeRval env (.binop bop o₀ o₁)) @ s; E [{ Φ }] := by
-  iintro Hwp
-  rw [toRuntimeRval_binop,
-    ← show (PL.Iris.EctxItem.binopL (PL.compileBinOp bop) (toRuntimeOperand env o₁)).fillItem
-        (toRuntimeOperand env o₀) =
-      .binop (PL.compileBinOp bop) (toRuntimeOperand env o₀) (toRuntimeOperand env o₁) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.binopL (PL.compileBinOp bop) (toRuntimeOperand env o₁)))
-  iapply twp.wand $$ Hwp
-  iintro %w₀ ⟨%n₀, %hw₀, Hwp₁⟩; subst hw₀
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  rw [← show (PL.Iris.EctxItem.binopR (PL.compileBinOp bop) (PL.PLVal.int n₀)).fillItem
-        (toRuntimeOperand env o₁) =
-      .binop (PL.compileBinOp bop) (.val (.val (PL.PLVal.int n₀))) (toRuntimeOperand env o₁) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.binopR (PL.compileBinOp bop) (PL.PLVal.int n₀)))
-  iapply twp.wand $$ Hwp₁
-  iintro %w₁ ⟨%n₁, %hw₁, HΦ⟩; subst hw₁
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.twp_binop
-  iexact HΦ
-
-theorem twp_place_proj_zero_fupd_cps {env : PL.Iris.VarEnv} {p : LLBC.Place}
-    {Φ : PL.Iris.RtVal → IProp GF} :
-    WP (toRuntimePlace env p) @ s; E
-      [{ w, ∃ a, ⌜w = .val [.ptr a]⌝ ∗ |={E}=> Φ (.val [.ptr a]) }] ⊢
-      WP ((toRuntimePlace env p).proj 0) @ s; E [{ Φ }] := by
-  iintro Hwp
-  rw [← show (PL.Iris.EctxItem.proj 0).fillItem (toRuntimePlace env p) =
-      (toRuntimePlace env p).proj 0 from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.proj 0))
-  iapply twp.wand $$ Hwp
-  iintro %w ⟨%a, %hw, HΦ⟩; subst hw
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply Iris.twp.twp_fupd
-  iapply PL.Iris.twp_proj
-  rw [PL.Addr.shift_zero]
-  iexact HΦ
 
 theorem evalUnOp_neg (n : Int) :
     PL.Iris.evalUnOp (PL.compileUnOp .neg) n = PL.PLVal.int (-n) := rfl
@@ -314,11 +159,6 @@ theorem evalBinOp_eq (n₀ n₁ : Int) :
     PL.Iris.evalBinOp (PL.compileBinOp .eq) n₀ n₁ =
       PL.PLVal.int (if decide (n₀ = n₁) then 1 else 0) := by
   dsimp only [PL.Iris.evalBinOp, PL.compileBinOp]; split <;> simp_all
-
-theorem twp_rval_op_cps {env : PL.Iris.VarEnv} {o : LLBC.Operand} {Φ : PL.Iris.RtVal → IProp GF} :
-    WP (toRuntimeOperand env o) @ s; E [{ Φ }] ⊢
-      WP (toRuntimeRval env (.op o)) @ s; E [{ Φ }] :=
-  twp_rval_op
 
 def CallArgsWP (fnName : FunName) (Φ : PL.Iris.RtVal → IProp GF) :
     List PL.PLVal → List PL.Iris.Expr → IProp GF
@@ -353,35 +193,6 @@ theorem wp_call_eval_args (fnName : FunName) (Φ : PL.Iris.RtVal → IProp GF) :
     rw [heq]
     iapply ih
     iexact Hrest
-
-theorem wp_ite_cps {env : PL.Iris.VarEnv} {cond : LLBC.Operand} {s₀ s₁ : LLBC.Stmt}
-    {Φ : PL.Iris.RtVal → IProp GF} :
-    WP (toRuntimeOperand env cond) @ s; E
-      {{ w, ∃ n : Int, ⌜w = .val (PL.PLVal.int n)⌝ ∗
-          if n ≠ 0 then ▷ WP (toRuntimeStmt env s₀) @ s; E {{ Φ }}
-          else ▷ WP (toRuntimeStmt env s₁) @ s; E {{ Φ }} }} ⊢
-      WP (toRuntimeStmt env (.ite cond s₀ s₁)) @ s; E {{ Φ }} := by
-  iintro Hwp
-  rw [toRuntimeStmt_ite,
-    ← show (PL.Iris.EctxItem.ite (toRuntimeStmt env s₀) (toRuntimeStmt env s₁)).fillItem
-        (toRuntimeOperand env cond) =
-      (toRuntimeOperand env cond).ite (toRuntimeStmt env s₀) (toRuntimeStmt env s₁) from rfl]
-  iapply (PL.Iris.wp_bind_fillItem (.ite (toRuntimeStmt env s₀) (toRuntimeStmt env s₁)))
-  iapply wp_wand $$ Hwp
-  iintro %w ⟨%n, %hw, Hbr⟩; subst hw
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  by_cases hn : n = 0
-  · subst hn
-    have hbr_ent : iprop(if (0 : Int) ≠ 0 then ▷ WP (toRuntimeStmt env s₀) @ s; E {{ Φ }}
-        else ▷ WP (toRuntimeStmt env s₁) @ s; E {{ Φ }}) ⊢
-        ▷ WP (toRuntimeStmt env s₁) @ s; E {{ Φ }} := by simp
-    icases hbr_ent $$ Hbr with Hbr'
-    iapply PL.Iris.wp_ite_false; iexact Hbr'
-  · have hbr_ent : iprop(if n ≠ 0 then ▷ WP (toRuntimeStmt env s₀) @ s; E {{ Φ }}
-        else ▷ WP (toRuntimeStmt env s₁) @ s; E {{ Φ }}) ⊢
-        ▷ WP (toRuntimeStmt env s₀) @ s; E {{ Φ }} := by simp [hn]
-    icases hbr_ent $$ Hbr with Hbr'
-    iapply (PL.Iris.wp_ite_true hn); iexact Hbr'
 
 end BridgeVars
 

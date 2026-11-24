@@ -205,24 +205,6 @@ section OwnedPlace
 
 variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
 
-private theorem twp_place_proj_owned_cps {s : Iris.Stuckness} {E : CoPset}
-    {env : PL.Iris.VarEnv} {p : LLBC.Place} {f : LLBC.Field}
-    {Φ : PL.Iris.RtVal → IProp GF} :
-    ⊢@{IProp GF}
-      WP (LLBC.Iris.toRuntimePlace env p) @ s; E [{ w,
-        ∃ a, ⌜w = .val [.ptr a]⌝ ∗ Φ (.val [.ptr (a.shift (PL.compileFieldOffset p.ty f))]) }] -∗
-      WP (LLBC.Iris.toRuntimePlace env (p.proj f)) @ s; E [{ Φ }] := by
-  iintro Hwp
-  simp only [LLBC.Iris.toRuntimePlace_proj]
-  rw [← show (PL.Iris.EctxItem.proj (PL.compileFieldOffset p.ty f)).fillItem
-        (LLBC.Iris.toRuntimePlace env p) =
-      .proj (LLBC.Iris.toRuntimePlace env p) (PL.compileFieldOffset p.ty f) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.proj (PL.compileFieldOffset p.ty f)))
-  iapply Iris.twp.wand $$ Hwp
-  iintro %w ⟨%a, %hw, HΦ⟩; subst hw
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.twp_proj; iexact HΦ
-
 theorem twp_resolvePlace_owned_loanFrac {s : Iris.Stuckness} {E : CoPset}
     {env : PL.Iris.VarEnv} {Ω : LLBCSharp.State}
     {k : LLBCSharp.Cap} {p : LLBCSharp.Place} {h : LLBCSharp.Hole}
@@ -271,7 +253,7 @@ theorem twp_resolvePlace_owned_loanFrac {s : Iris.Stuckness} {E : CoPset}
     obtain ⟨hr, hns, ih_wp⟩ := ih hk'
     refine ⟨hr, hns, fun hr₀ he => ?_⟩
     simp only [ofSymbolicPlace, holeToValHole, toLLBCValHole, toLLBCValStep]
-    iintro #Hinv Hloc Hv HΦ; iapply twp_place_proj_owned_cps
+    iintro #Hinv Hloc Hv HΦ; iapply LLBC.Iris.twp_place_proj
     iapply (ih_wp hr₀ he) $$ Hinv Hloc Hv
     iintro %a₀ #Hha₀ Hloc Hv; iexists a₀; isplit; · ipureintro; rfl
     rw [ofSymbolicPlace_ty, compileFieldOffset_ofSymbolic p₀.ty .fst, PL.Addr.shift_zero]
@@ -297,7 +279,7 @@ theorem twp_resolvePlace_owned_loanFrac {s : Iris.Stuckness} {E : CoPset}
     icases ((BI.and_intro hp_peek .rfl).trans BI.persistent_and_sep_mp) $$ Hv with ⟨%hp, Hv⟩
     rcases hp with ⟨v₀_llbc, v₁_llbc, hlu, hsz₀⟩
     have hv₀_fst : v₀_llbc.sizeof = p₀.ty.fstSize := hsz₀.trans hfst
-    iapply twp_place_proj_owned_cps; iapply (ih_wp hr₀ he) $$ Hinv Hloc Hv
+    iapply LLBC.Iris.twp_place_proj; iapply (ih_wp hr₀ he) $$ Hinv Hloc Hv
     iintro %a₀ #Hha₀ Hloc Hv; iexists a₀; isplit; · ipureintro; rfl
     rw [ofSymbolicPlace_ty, compileFieldOffset_ofSymbolic p₀.ty .snd, ← hv₀_fst]
     iapply HΦ $$ [] Hloc Hv; iapply (HasHoleAddr.step_snd hlu) $$ Hha₀
@@ -305,7 +287,7 @@ theorem twp_resolvePlace_owned_loanFrac {s : Iris.Stuckness} {E : CoPset}
     obtain ⟨hr, hns, ih_wp⟩ := ih hk'
     refine ⟨hr, hns, fun hr₀ he => ?_⟩
     simp only [ofSymbolicPlace, holeToValHole, toLLBCValHole, toLLBCValStep]
-    iintro #Hinv Hloc Hv HΦ; iapply twp_place_proj_owned_cps
+    iintro #Hinv Hloc Hv HΦ; iapply LLBC.Iris.twp_place_proj
     iapply (ih_wp hr₀ he) $$ Hinv Hloc Hv
     iintro %a₀ #Hha₀ Hloc Hv; iexists a₀; isplit; · ipureintro; rfl
     rw [ofSymbolicPlace_ty, compileFieldOffset_ofSymbolic p₀.ty .left]
@@ -314,7 +296,7 @@ theorem twp_resolvePlace_owned_loanFrac {s : Iris.Stuckness} {E : CoPset}
     obtain ⟨hr, hns, ih_wp⟩ := ih hk'
     refine ⟨hr, hns, fun hr₀ he => ?_⟩
     simp only [ofSymbolicPlace, holeToValHole, toLLBCValHole, toLLBCValStep]
-    iintro #Hinv Hloc Hv HΦ; iapply twp_place_proj_owned_cps
+    iintro #Hinv Hloc Hv HΦ; iapply LLBC.Iris.twp_place_proj
     iapply (ih_wp hr₀ he) $$ Hinv Hloc Hv
     iintro %a₀ #Hha₀ Hloc Hv; iexists a₀; isplit; · ipureintro; rfl
     rw [ofSymbolicPlace_ty, compileFieldOffset_ofSymbolic p₀.ty .right]
@@ -2434,7 +2416,7 @@ theorem evalOpNoShr_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCG
     rw [show ofSymbolicOperand (.left op_sub τ₁) =
       (ofSymbolicOperand op_sub).left (ofSymbolicTy τ₁) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_operand_left_cps
+    iapply LLBC.Iris.twp_operand_left
     iapply (ih hwf hstep_tr hprog_tr hsym_tr) $$ Hst
     iintro %u_anon %v_llbc %vs₀ %hv %f_res %fracsEnv' ⟨%hsz_llbc, _, %hev_itree⟩ Hconc Ha Hvf Hst'
     iexists v_llbc, vs₀
@@ -2463,7 +2445,7 @@ theorem evalOpNoShr_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCG
     rw [show ofSymbolicOperand (.right op_sub τ₀) =
       (ofSymbolicOperand op_sub).right (ofSymbolicTy τ₀) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_operand_right_cps
+    iapply LLBC.Iris.twp_operand_right
     iapply (ih hwf hstep_tr hprog_tr hsym_tr) $$ Hst
     iintro %u_anon %v_llbc %vs₀ %hv %f_res %fracsEnv' ⟨%hsz_llbc, _, %hev_itree⟩ Hconc Ha Hvf Hst'
     iexists v_llbc, vs₀
@@ -2492,7 +2474,7 @@ theorem evalOpNoShr_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCG
     rw [show ofSymbolicOperand (.pair op₀ op₁) =
       (ofSymbolicOperand op₀).pair (ofSymbolicOperand op₁) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_operand_pair_cps
+    iapply LLBC.Iris.twp_operand_pair
     iapply (ih₀ hwf hstep_tr hprog_tr hsym_tr) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f₀ %fracsEnv₁ ⟨%hsz₀, _, %hev₀⟩ Hconc₀ Ha₀ Hvf₀ Hst₁
     iexists v₀_llbc, vs₀
@@ -2859,7 +2841,7 @@ private theorem evalRval_binOp_concrete_sound {hlc : HasLC} {GF : BundledGFuncto
   rw [show ofSymbolicRval (.binop bop o₀ o₁) =
     LLBC.Rval.binop (LLBCSharp.translateBinOp bop) (ofSymbolicOperand o₀) (ofSymbolicOperand o₁) from rfl]
   iapply Iris.twp.twp_fupd
-  iapply twp_rval_binop_cps
+  iapply LLBC.Iris.twp_rval_binop
   iapply (evalOpNoShr_sound hsub h₀ hwf hstep_tr hprog_tr hsym_tr henv) $$ Hst
   iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f₀ %fracsEnv₁ ⟨_, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst₁
   unfold OwnValFrac; icases Hvf₀ with ⟨%_, Hvf₀⟩; dsimp only [OwnValLoanFrac]; icases Hvf₀ with ⟨%hv₀_llbc, %hhv₀, %hf₀, _⟩
@@ -2983,7 +2965,7 @@ private theorem evalRval_binOpSym_sound {hlc : HasLC} {GF : BundledGFunctors}
   rw [show ofSymbolicRval (.binop bop o₀ o₁) =
     LLBC.Rval.binop (LLBCSharp.translateBinOp bop) (ofSymbolicOperand o₀) (ofSymbolicOperand o₁) from rfl]
   iapply Iris.twp.twp_fupd
-  iapply twp_rval_binop_cps
+  iapply LLBC.Iris.twp_rval_binop
   iapply (evalOpNoShr_sound hsub h₀ hwf hstep_tr hprog_tr hsym_tr henv) $$ Hst
   iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f₀ %fracsEnv₁ ⟨_, _, %hev₀_itree⟩ Hconc₀ _ Hvf₀ Hst₁
   icases ownValFrac_isIntOrSymInt hi₀ $$ Hvf₀ with ⟨%hf₀, ⟨%n₀, %hv₀l, %hhv₀⟩, %h_ev₀⟩
@@ -3067,7 +3049,7 @@ theorem evalRvalNoShr_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
   | op h =>
     iintro Hst HΦ
     rw [show ofSymbolicRval (.op _) = LLBC.Rval.op (ofSymbolicOperand _) from rfl]
-    iapply twp_rval_op_cps
+    iapply LLBC.Iris.twp_rval_op
     iapply (evalOpNoShr_sound hsub h hwf hstep_tr hprog_tr hsym_tr henv) $$ Hst
     iintro %u_anon %v_llbc %vs %hv %f_res %fracsEnv' ⟨%hsz, %hlen, %hev⟩ Hconc Ha Hvf Hst'
     iapply HΦ $$ [] Hconc Ha Hvf Hst'
@@ -3118,7 +3100,7 @@ theorem evalRvalNoShr_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
       hstep_tr hr (by decide) hid hl hm_props.2.2.2.1 hm_props.2.2.2.2 hρ_tr_r hρ_r hsym_tr
     rw [show ofSymbolicRval (.mutBorrow p) = LLBC.Rval.mutBorrow (ofSymbolicPlace p) from rfl,
       LLBC.Iris.toRuntimeRval_mutBorrow]
-    iapply twp_place_proj_zero_fupd_cps
+    iapply LLBC.Iris.twp_place_proj_zero
     iapply (twp_resolvePlace_owned_loanFrac hsub hr (by decide) hid he_bi) $$ Hinv Hpt Hv
     iintro %a #Hha Hpt Hv
     iexists a; isplit; · ipureintro; rfl
@@ -3186,7 +3168,7 @@ theorem evalRvalNoShr_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
     iintro Hst HΦ
     rw [show ofSymbolicRval (.unop .neg _) = LLBC.Rval.unop .neg (ofSymbolicOperand _) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_rval_unop_cps
+    iapply LLBC.Iris.twp_rval_unop
     iapply (evalOpNoShr_sound hsub h hwf hstep_tr hprog_tr hsym_tr henv) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_res %fracsEnv' ⟨_, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst'
     unfold OwnValFrac
@@ -3214,7 +3196,7 @@ theorem evalRvalNoShr_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
     iintro Hst HΦ
     rw [show ofSymbolicRval (.unop .not _) = LLBC.Rval.unop .not (ofSymbolicOperand _) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_rval_unop_cps
+    iapply LLBC.Iris.twp_rval_unop
     iapply (evalOpNoShr_sound hsub h hwf hstep_tr hprog_tr hsym_tr henv) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_res %fracsEnv' ⟨_, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst'
     unfold OwnValFrac
@@ -3268,7 +3250,7 @@ theorem evalRvalNoShr_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
     iintro Hst HΦ
     rw [show ofSymbolicRval (.unop .neg o) = LLBC.Rval.unop .neg (ofSymbolicOperand o) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_rval_unop_cps
+    iapply LLBC.Iris.twp_rval_unop
     iapply (evalOpNoShr_sound hsub h hwf hstep_tr hprog_tr hsym_tr henv) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_res %fracsEnv' ⟨_, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst'
     icases ownValFrac_isIntOrSymInt rfl $$ Hvf₀ with ⟨%hf_res, ⟨%n, %hvl, %hhv⟩, %h_ev⟩
@@ -3297,7 +3279,7 @@ theorem evalRvalNoShr_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLB
     iintro Hst HΦ
     rw [show ofSymbolicRval (.unop .not o) = LLBC.Rval.unop .not (ofSymbolicOperand o) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_rval_unop_cps
+    iapply LLBC.Iris.twp_rval_unop
     iapply (evalOpNoShr_sound hsub h hwf hstep_tr hprog_tr hsym_tr henv) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_res %fracsEnv' ⟨_, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst'
     icases ownValFrac_sym_bool $$ Hvf₀ with ⟨%hf_res, ⟨%b, %hvl, %hhv⟩, %hρσ⟩
@@ -5529,25 +5511,6 @@ theorem hasShrLoanAccM_of_pool {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {
   dsimp only [optShrTok]
   iexists a_pl, u_pl, hv_s; iframe Hshr_back Haddr; ipureintro; exact hSℓ
 
-private theorem twp_place_projM_cps {s : Iris.Stuckness} {E : CoPset}
-    {env : PL.Iris.VarEnv} {p : LLBC.Place} {f : LLBC.Field}
-    {Φ : PL.Iris.RtVal → IProp GF} :
-    ⊢@{IProp GF}
-      WP (LLBC.Iris.toRuntimePlace env p) @ s; E [{ w,
-        ∃ a, ⌜w = .val [.ptr a]⌝ ∗ Φ (.val [.ptr (a.shift (PL.compileFieldOffset p.ty f))]) }] -∗
-      WP (LLBC.Iris.toRuntimePlace env (p.proj f)) @ s; E [{ Φ }] := by
-  iintro Hwp
-  simp only [LLBC.Iris.toRuntimePlace_proj]
-  rw [← show (PL.Iris.EctxItem.proj (PL.compileFieldOffset p.ty f)).fillItem
-        (LLBC.Iris.toRuntimePlace env p) =
-      .proj (LLBC.Iris.toRuntimePlace env p) (PL.compileFieldOffset p.ty f) from rfl]
-  iapply (PL.Iris.twp_bind_fillItem (.proj (PL.compileFieldOffset p.ty f)))
-  iapply Iris.twp.wand $$ Hwp
-  iintro %w ⟨%a, %hw, HΦ⟩; subst hw
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.twp_proj
-  iexact HΦ
-
 private theorem lookup_step_loanShr_appendM {Ω : LLBCSharp.State} {h_loan : LLBCSharp.Hole}
     {ℓ : LLBCSharp.Loan} {w : LLBCSharp.Val} {vh : LLBCSharp.ValHole}
     (hl : Ω.lookup h_loan = some (.loanShr ℓ w)) :
@@ -5586,7 +5549,7 @@ private theorem twp_resolvePlaceM_simple_proj {s : Iris.Stuckness} {E : CoPset}
       WP (LLBC.Iris.toRuntimePlace env (ofSymbolicPlace (p.proj f_cs))) @ s; E [{ Φ }] := by
   iintro #Hinv Hloc Hv Hrest HΦ
   dsimp only [ofSymbolicPlace]
-  iapply twp_place_projM_cps
+  iapply LLBC.Iris.twp_place_proj
   iapply (ih_wp hacc hroot henv) $$ Hinv Hloc Hv Hrest
   iintro %a₀ Hfocus
   iexists a₀; isplit; · ipureintro; rfl
@@ -5679,7 +5642,7 @@ theorem twp_resolvePlaceM_cps {s : Iris.Stuckness} {E : CoPset}
     dsimp only [LLBCSharp.Place.rootVar] at hr'
     iintro #Hinv Hloc Hv Hrest HΦ
     dsimp only [ofSymbolicPlace, ofSymbolicField]
-    iapply twp_place_projM_cps
+    iapply LLBC.Iris.twp_place_proj
     iapply (ih hacc' hr' he') $$ Hinv Hloc Hv Hrest
     iintro %a₀ Hfocus
     iexists a₀; isplit; · ipureintro; rfl
@@ -7459,7 +7422,7 @@ theorem evalOp_sound {s : Iris.Stuckness} {E : CoPset}
   | @sumLeft _ S_next op_sub τ₁ v_sub hev_op ih =>
     iintro Hst HΦ
     rw [show ofSymbolicOperand (.left op_sub τ₁) = (ofSymbolicOperand op_sub).left (ofSymbolicTy τ₁) from rfl]
-    iapply Iris.twp.twp_fupd; iapply twp_operand_left_cps
+    iapply Iris.twp.twp_fupd; iapply LLBC.Iris.twp_operand_left
     iapply (ih hall huniq hclean hshr_bor hwf hstep_tr hfind_tr hprog_tr hsym_tr) $$ Hst
     iintro %u_anon %v_llbc %vs₀ %hv %f_pool' %f_res %fracsEnv' ⟨%hsz_l0, _, %hsome_p, %hev_itree⟩ Hconc Ha Hvf Hst'
     iexists v_llbc, vs₀
@@ -7478,7 +7441,7 @@ theorem evalOp_sound {s : Iris.Stuckness} {E : CoPset}
   | @sumRight _ S_next op_sub τ₀ v_sub hev_op ih =>
     iintro Hst HΦ
     rw [show ofSymbolicOperand (.right op_sub τ₀) = (ofSymbolicOperand op_sub).right (ofSymbolicTy τ₀) from rfl]
-    iapply Iris.twp.twp_fupd; iapply twp_operand_right_cps
+    iapply Iris.twp.twp_fupd; iapply LLBC.Iris.twp_operand_right
     iapply (ih hall huniq hclean hshr_bor hwf hstep_tr hfind_tr hprog_tr hsym_tr) $$ Hst
     iintro %u_anon %v_llbc %vs₀ %hv %f_pool' %f_res %fracsEnv' ⟨%hsz_r0, _, %hsome_p, %hev_itree⟩ Hconc Ha Hvf Hst'
     iexists v_llbc, vs₀
@@ -7511,7 +7474,7 @@ theorem evalOp_sound {s : Iris.Stuckness} {E : CoPset}
         (EvalOpEnvI.lookup?_symVar_eq_of_containsSym h₀ (EvalOpEnvI.containsSym_mono_rev h₀ hcon)).symm
     iintro Hst HΦ
     rw [show ofSymbolicOperand (.pair op₀ op₁) = (ofSymbolicOperand op₀).pair (ofSymbolicOperand op₁) from rfl]
-    iapply Iris.twp.twp_fupd; iapply twp_operand_pair_cps
+    iapply Iris.twp.twp_fupd; iapply LLBC.Iris.twp_operand_pair
     iapply (ih₀ hall huniq hclean hshr_bor hwf hstep_tr hfind_tr hprog_tr hsym_tr) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_pool₁ %f₀ %fracsEnv₁ ⟨%hsz₀, _, %hsome₀, %hev₀⟩ Hconc₀ Ha₀ Hvf₀ Hst₁
     iexists v₀_llbc, vs₀; isplit; · ipureintro; rfl
@@ -8116,7 +8079,7 @@ private theorem evalRval_binOp_concrete_sound_ro {hlc : HasLC} {GF : BundledGFun
   rw [show ofSymbolicRval (.binop bop o₀ o₁) =
     LLBC.Rval.binop (LLBCSharp.translateBinOp bop) (ofSymbolicOperand o₀) (ofSymbolicOperand o₁) from rfl]
   iapply Iris.twp.twp_fupd
-  iapply twp_rval_binop_cps
+  iapply LLBC.Iris.twp_rval_binop
   iapply (evalOp_sound hall huniq hsub h₀ hall huniq hclean hshr_bor hwf (EnvStepRel.refl _)
     (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) henv) $$ Hst
   iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_pool₁ %f₀ %fracsEnv₁ ⟨_, _, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst₁
@@ -8191,7 +8154,7 @@ private theorem evalRval_binOpSym_sound_ro {hlc : HasLC} {GF : BundledGFunctors}
   rw [show ofSymbolicRval (.binop bop o₀ o₁) =
     LLBC.Rval.binop (LLBCSharp.translateBinOp bop) (ofSymbolicOperand o₀) (ofSymbolicOperand o₁) from rfl]
   iapply Iris.twp.twp_fupd
-  iapply twp_rval_binop_cps
+  iapply LLBC.Iris.twp_rval_binop
   iapply (evalOp_sound hall huniq hsub h₀ hall huniq hclean hshr_bor hwf (EnvStepRel.refl _)
     (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) henv) $$ Hst
   iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_pool₁ %f₀ %fracsEnv₁ ⟨_, _, _, %hev₀_it⟩ Hconc₀ _ Hvf₀ Hst₁
@@ -8253,7 +8216,7 @@ theorem evalRval_ops_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBC
     unfold EvalRvalCont
     iintro Hst HΦ
     rw [show ofSymbolicRval (.op _) = LLBC.Rval.op (ofSymbolicOperand _) from rfl]
-    iapply twp_rval_op_cps
+    iapply LLBC.Iris.twp_rval_op
     iapply (evalOp_sound hall huniq hsub h hall huniq hclean hshr_bor hwf (EnvStepRel.refl _)
       (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) henv) $$ Hst
     iintro %u_anon %v_llbc %vs %hv %f_pool' %f_res %fracsEnv' ⟨%hsz, %hlen, _, %hev⟩ Hconc Ha Hvf Hst'
@@ -8279,7 +8242,7 @@ theorem evalRval_ops_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBC
     iintro Hst HΦ
     rw [show ofSymbolicRval (.unop .neg _) = LLBC.Rval.unop .neg (ofSymbolicOperand _) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_rval_unop_cps
+    iapply LLBC.Iris.twp_rval_unop
     iapply (evalOp_sound hall huniq hsub h hall huniq hclean hshr_bor hwf (EnvStepRel.refl _)
       (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) henv) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_pool' %f_res %fracsEnv' ⟨_, _, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst'
@@ -8306,7 +8269,7 @@ theorem evalRval_ops_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBC
     iintro Hst HΦ
     rw [show ofSymbolicRval (.unop .not _) = LLBC.Rval.unop .not (ofSymbolicOperand _) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_rval_unop_cps
+    iapply LLBC.Iris.twp_rval_unop
     iapply (evalOp_sound hall huniq hsub h hall huniq hclean hshr_bor hwf (EnvStepRel.refl _)
       (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) henv) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_pool' %f_res %fracsEnv' ⟨_, _, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst'
@@ -8360,7 +8323,7 @@ theorem evalRval_ops_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBC
     iintro Hst HΦ
     rw [show ofSymbolicRval (.unop .neg o) = LLBC.Rval.unop .neg (ofSymbolicOperand o) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_rval_unop_cps
+    iapply LLBC.Iris.twp_rval_unop
     iapply (evalOp_sound hall huniq hsub h hall huniq hclean hshr_bor hwf (EnvStepRel.refl _)
       (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) henv) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_pool' %f_res %fracsEnv' ⟨_, _, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst'
@@ -8392,7 +8355,7 @@ theorem evalRval_ops_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBC
     iintro Hst HΦ
     rw [show ofSymbolicRval (.unop .not o) = LLBC.Rval.unop .not (ofSymbolicOperand o) from rfl]
     iapply Iris.twp.twp_fupd
-    iapply twp_rval_unop_cps
+    iapply LLBC.Iris.twp_rval_unop
     iapply (evalOp_sound hall huniq hsub h hall huniq hclean hshr_bor hwf (EnvStepRel.refl _)
       (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl) henv) $$ Hst
     iintro %u₀ %v₀_llbc %vs₀ %hv₀ %f_pool' %f_res %fracsEnv' ⟨_, _, _, %hev₀⟩ Hconc₀ _ Hvf₀ Hst'
@@ -11479,7 +11442,7 @@ theorem evalRval_shrBorrow_sound {s : Iris.Stuckness} {E : CoPset}
     isplitl []; · ipureintro; exact hpure
     iframe Hinv Henv Habs Hpool
   rw [toRuntimeRval_shrRes]
-  iapply twp_place_proj_zero_fupd_cps
+  iapply LLBC.Iris.twp_place_proj_zero
   iapply (twp_resolvePlaceM_cps hsub hres hacc hid he_bi) $$ Hinv Hpt Hv [Hpool]
   · iframe Hpool
   iintro %a Hfocus
