@@ -485,8 +485,8 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : DataEnv} {ℓ₀ �
             cases hv₁? with
             | none => simp [pairDataOpt] at hhv
             | some b =>
-              simp only [pairDataOpt, Option.some.injEq, DataVal.pair.injEq] at hhv
-              obtain ⟨rfl, rfl⟩ := hhv
+              simp only [pairDataOpt_some_some, Option.some.injEq] at hhv
+              cases hhv
               cases hr with | pair r₀ r₁ =>
                 exact .pair ((ih0b _ _ _ hs₀).2 _ rfl hb₀ _ r₀) ((ih1b _ _ _ hs₁).2 _ rfl hb₁ _ r₁)
       | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
@@ -505,7 +505,7 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : DataEnv} {ℓ₀ �
           cases hv? with
           | none => cases hhv
           | some a =>
-            simp only [Option.map_some, Option.some.injEq, DataVal.inl.injEq] at hhv; subst hhv
+            simp only [Option.map_some, Option.some.injEq] at hhv; cases hhv
             cases hr with | left _ r => exact .left τ ((ihb _ _ _ hs₀).2 _ rfl hb₀ _ r)
       | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
   | @right w τ hv? _ ih =>
@@ -523,7 +523,7 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : DataEnv} {ℓ₀ �
           cases hv? with
           | none => cases hhv
           | some a =>
-            simp only [Option.map_some, Option.some.injEq, DataVal.inr.injEq] at hhv; subst hhv
+            simp only [Option.map_some, Option.some.injEq] at hhv; cases hhv
             cases hr with | right _ r => exact .right τ ((ihb _ _ _ hs₀).2 _ rfl hb₀ _ r)
       | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
   | @borrowMut ℓ' w hv? _ ih =>

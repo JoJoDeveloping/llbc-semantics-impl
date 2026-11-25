@@ -294,9 +294,9 @@ theorem initDataEnv_lookup?_params {fd : FunDecl} {argDVs : List DataVal}
 /-! ## 2. `WellTypedArg`, `ProjOutput`, `InitExtern`, and `ProjInput` Pure Structure -/
 
 def tyNoNestedRef : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ | .extern _ => Bool.true
+  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.true
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => tyNoNestedRef τ₀ && tyNoNestedRef τ₁
-  | .ref _ τ | .refMut _ τ => !τ.hasBorrows
+  | .ref _ τ | .refMut _ τ | .unsafeCell τ => !τ.hasBorrows
 
 theorem tyNoNestedRef_of_hasBorrows_false {τ : Ty} (h : τ.hasBorrows = Bool.false) :
     tyNoNestedRef τ = Bool.true := by
@@ -357,7 +357,7 @@ theorem Ty.mutBorrowDataTysAt_eq_nil_of_hasMutBorrows_false (ρ : RegionVar) {τ
 theorem Ty.mutBorrowDataTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {τ : Ty}
     (h : τ.containsRegion ρ = Bool.false) : τ.mutBorrowDataTysAt ρ = [] := by
   induction τ with
-  | bool | int | unit | rawPtr _ | extern _ => rfl
+  | bool | int | unit | rawPtr _ | adt _ => rfl
   | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
     simp [Ty.mutBorrowDataTysAt, ih₀ h.1, ih₁ h.2]
@@ -367,6 +367,7 @@ theorem Ty.mutBorrowDataTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {�
   | refMut _ τ ih =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h
     simp [Ty.mutBorrowDataTysAt, beq_false_of_ne h.1.symm, ih h.2]
+  | unsafeCell _ ih => exact ih h
 
 theorem ProjOutput.activeBorrowsMutData_nil {Ω : State} {τ : Ty} {v_out : Val}
     {A_out : RegionVar → List Val} (h : ProjOutput Ω τ v_out A_out) (ρ : RegionVar) :

@@ -619,10 +619,10 @@ theorem srv_symWT_fresh {Ω : State} {ρ ρ' : DataEnv} {v v_k v_f : Val}
         exact ih (fun σ τ h => hsym σ τ (by simpa [valContainsSymWithTy] using h)) hw hb₀ σ τ
           (by simpa [valContainsSymWithTy] using hcs)
 
-theorem ValMatchesLLBC.of_valRewrites {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+theorem ValMatchesLLBCShr.of_valRewrites {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
     {pairs : List (Loan × Loan)} (hp : ∀ p ∈ pairs, L p.2 = L p.1 ∧ S p.2 = S p.1)
     {w w' : Val} {u : LLBC.Val} {hv : DataVal} (hr : ValRewrites pairs w w')
-    (hm : ValMatchesLLBC L S ρ w u hv) : ValMatchesLLBC L S ρ w' u hv := by
+    (hm : ValMatchesLLBCShr L S ρ w u hv) : ValMatchesLLBCShr L S ρ w' u hv := by
   induction hr generalizing u hv with
   | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _ => exact hm
   | pair _ _ iha ihb =>
@@ -646,6 +646,55 @@ theorem ValMatchesLLBC.of_valRewrites {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ 
     obtain ⟨hL, hS'⟩ := hp _ hmem
     exact ⟨u_s, by rw [hL], by rw [hS']; exact hS⟩
 
+theorem ValMatchesLLBC.of_valRewrites {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+    {pairs : List (Loan × Loan)} (hp : ∀ p ∈ pairs, L p.2 = L p.1 ∧ S p.2 = S p.1)
+    {w w' : Val} {u : LLBC.Val} {hv : DataVal} (hr : ValRewrites pairs w w')
+    (hm : ValMatchesLLBC L S ρ w u hv) : ValMatchesLLBC L S ρ w' u hv := by
+  induction hr generalizing u hv with
+  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _ => exact hm
+  | pair _ _ iha ihb =>
+    rcases hm with ⟨u₀, u₁, hv₀, hv₁, rfl, rfl, hm₀, hm₁⟩
+    exact ⟨u₀, u₁, hv₀, hv₁, rfl, rfl, iha hm₀, ihb hm₁⟩
+  | left _ _ ih =>
+    rcases hm with ⟨u₀, τ', hv₀, rfl, hsz, rfl, hm₀⟩
+    exact ⟨u₀, τ', hv₀, rfl, hsz, rfl, ih hm₀⟩
+  | right _ _ ih =>
+    rcases hm with ⟨u₀, τ', hv₀, rfl, hsz, rfl, hm₀⟩
+    exact ⟨u₀, τ', hv₀, rfl, hsz, rfl, ih hm₀⟩
+  | borrowMut _ _ ih =>
+    rcases hm with ⟨u₀, rfl, hm₀⟩; exact ⟨u₀, rfl, ih hm₀⟩
+  | loanShr _ hw _ => exact ⟨hm.1, ValMatchesLLBCShr.of_valRewrites hp hw hm.2⟩
+  | borrowShr_rew _ hmem =>
+    rcases hm with ⟨u_s, rfl, hS⟩
+    obtain ⟨hL, hS'⟩ := hp _ hmem
+    exact ⟨u_s, by rw [hL], by rw [hS']; exact hS⟩
+  | borrowRes_rew _ hmem =>
+    rcases hm with ⟨u_s, rfl, hS⟩
+    obtain ⟨hL, hS'⟩ := hp _ hmem
+    exact ⟨u_s, by rw [hL], by rw [hS']; exact hS⟩
+
+theorem rb_plain_shrPlainValTy {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} :
+    ∀ {z : Val} {u : LLBC.Val} {hv : DataVal}, z.isPlainVal = Bool.true →
+      ValMatchesLLBCShr L S ρ z u hv → ShrPlainValTy z.ty u hv
+  | .lit (.bool b), _, _, _, hm => by rcases hm with ⟨rfl, rfl⟩; exact .bool b
+  | .lit (.int n), _, _, _, hm => by rcases hm with ⟨rfl, rfl⟩; exact .int n
+  | .lit .unit, _, _, _, hm => by rcases hm with ⟨rfl, rfl⟩; exact .unit
+  | .rawPtr bi off τ, _, _, _, hm => by rcases hm with ⟨rfl, rfl⟩; exact .rawPtr bi off τ
+  | .sym _ _, _, _, _, hm => hm.2.1
+  | .pair _ _, _, _, hp, hm => by
+    simp only [Val.isPlainVal, Bool.and_eq_true] at hp
+    rcases hm with ⟨u₀, u₁, hv₀, hv₁, rfl, rfl, h₀, h₁⟩
+    exact .pair (rb_plain_shrPlainValTy hp.1 h₀) (rb_plain_shrPlainValTy hp.2 h₁)
+  | .left _ _, _, _, hp, hm => by
+    rcases hm with ⟨u₀, τ_l, hv₀, rfl, hsz, rfl, h₀⟩
+    exact .left (rb_plain_shrPlainValTy hp h₀) hsz
+  | .right _ _, _, _, hp, hm => by
+    rcases hm with ⟨u₀, τ_l, hv₀, rfl, hsz, rfl, h₀⟩
+    exact .right (rb_plain_shrPlainValTy hp h₀) hsz
+  | .bot _, _, _, hp, _ | .loanMut _ _, _, _, hp, _ | .borrowMut _ _, _, _, hp, _
+  | .loanShr _ _, _, _, hp, _ | .borrowShr _ _, _, _, hp, _ | .borrowRes _ _, _, _, hp, _
+  | .ignored _, _, _, hp, _ => by simp [Val.isPlainVal] at hp
+
 theorem srv_valMatches_both {Ω : State} {L L' : Loan → LLBC.Loan} {S S' : ShrCtx} {ρ ρ' : DataEnv}
     {v v_k v_f : Val} {splits : List (Loan × Loan)} {u_pl : LLBC.Val} {hv : DataVal}
     (h : SharedReborrowVal Ω v v_k v_f splits)
@@ -653,15 +702,15 @@ theorem srv_valMatches_both {Ω : State} {L L' : Loan → LLBC.Loan} {S S' : Shr
     (hS_keep : ∀ ℓ, ℓ ∈ v.allLoansShr → S' ℓ = S ℓ)
     (hS_split : ∀ p ∈ splits, S' p.2 = S p.1)
     (hρ_keep : ∀ σ, v.containsSym σ = Bool.true → ρ'.lookup? (.sym σ) = ρ.lookup? (.sym σ))
-    (hm : ValMatchesLLBC L S ρ v u_pl hv) (hb : SrvBound ρ' v_f hv) :
-    ValMatchesLLBC L' S' ρ' v_k u_pl hv ∧
-    ValMatchesLLBC L' S' ρ' v_f u_pl hv ∧
+    (hm : ValMatchesLLBCShr L S ρ v u_pl hv) (hb : SrvBound ρ' v_f hv) :
+    ValMatchesLLBCShr L' S' ρ' v_k u_pl hv ∧
+    ValMatchesLLBCShr L' S' ρ' v_f u_pl hv ∧
     (∀ ℓ w_k, v_k.findSharedLoan? ℓ = some w_k →
       ∃ u_sub hv_sub, S' ℓ = some (u_sub, hv_sub) ∧ u_sub.hasNoLoanShr = Bool.true ∧
-        ValMatchesLLBC L' S' ρ' w_k u_sub hv_sub) ∧
+        ValMatchesLLBCShr L' S' ρ' w_k u_sub hv_sub) ∧
     (∀ ℓ w_f, v_f.findSharedLoan? ℓ = some w_f →
       ∃ u_sub hv_sub, S' ℓ = some (u_sub, hv_sub) ∧ u_sub.hasNoLoanShr = Bool.true ∧
-        ValMatchesLLBC L' S' ρ' w_f u_sub hv_sub) := by
+        ValMatchesLLBCShr L' S' ρ' w_f u_sub hv_sub) := by
   induction h generalizing u_pl hv with
   | lit _ | rawPtr _ _ _ =>
     exact ⟨hm, hm, fun _ _ hf => by simp [Val.findSharedLoan?] at hf,
@@ -669,7 +718,7 @@ theorem srv_valMatches_both {Ω : State} {L L' : Loan → LLBC.Loan} {S S' : Shr
   | borrowShr ℓ τ =>
     obtain ⟨hL, hS⟩ := hLS_bor ℓ (by simp [Val.containsBorrowShrRes])
     obtain ⟨u_s, hu, hs⟩ := hm
-    have hm' : ValMatchesLLBC L' S' ρ' (.borrowShr ℓ τ) u_pl hv := ⟨u_s, by rw [hL]; exact hu, by rw [hS]; exact hs⟩
+    have hm' : ValMatchesLLBCShr L' S' ρ' (.borrowShr ℓ τ) u_pl hv := ⟨u_s, by rw [hL]; exact hu, by rw [hS]; exact hs⟩
     exact ⟨hm', hm', fun _ _ hf => by simp [Val.findSharedLoan?] at hf,
       fun _ _ hf => by simp [Val.findSharedLoan?] at hf⟩
   | @sym w σ τ hplain _ hsize hty =>
@@ -681,8 +730,8 @@ theorem srv_valMatches_both {Ω : State} {L L' : Loan → LLBC.Loan} {S S' : Shr
       (fun σ' hc => (hρ_keep σ' hc).symm)
     cases hb with
     | sym hl =>
-      have hm_f : ValMatchesLLBC L' S' ρ' (.sym σ τ) u_pl hv :=
-        ⟨hl, by rw [← hty]; exact rb_plain_ownPlainValTy hplain hm, by rw [ValMatchesLLBC.sizeof_eq hm, hsize]⟩
+      have hm_f : ValMatchesLLBCShr L' S' ρ' (.sym σ τ) u_pl hv :=
+        ⟨hl, by rw [← hty]; exact rb_plain_shrPlainValTy hplain hm, by rw [ValMatchesLLBCShr.sizeof_eq hm, hsize]⟩
       have hnone_k : ∀ ℓ', w.findSharedLoan? ℓ' = none := fun ℓ' =>
         rb_findSharedLoan?_none (by
           cases hcs : w.containsLoanShr ℓ' with
@@ -903,8 +952,8 @@ theorem SharedReborrowVal.valMatches_fresh {Ω : State} {L L' : Loan → LLBC.Lo
     (hLS_bor : ∀ ℓ, v.containsBorrowShrRes ℓ = Bool.true → L' ℓ = L ℓ ∧ S' ℓ = S ℓ)
     (hS_keep : ∀ ℓ, ℓ ∈ v.allLoansShr → S' ℓ = S ℓ)
     (hS_split : ∀ p ∈ splits, S' p.2 = S p.1)
-    (hm : ValMatchesLLBC L S ρ v u_pl hv) :
-    ValMatchesLLBC L' S' ρ' v_f u_pl hv := by
+    (hm : ValMatchesLLBCShr L S ρ v u_pl hv) :
+    ValMatchesLLBCShr L' S' ρ' v_f u_pl hv := by
   induction h generalizing u_pl hv with
   | lit _ | rawPtr _ _ _ => exact hm
   | borrowShr ℓ τ =>
@@ -913,8 +962,8 @@ theorem SharedReborrowVal.valMatches_fresh {Ω : State} {L L' : Loan → LLBC.Lo
     exact ⟨u_s, by rw [hL]; exact hu, by rw [hS]; exact hs⟩
   | @sym w σ τ hplain _ hsize hty =>
     cases hb with | sym hl =>
-      exact ⟨hl, by rw [← hty]; exact rb_plain_ownPlainValTy hplain hm,
-        by rw [ValMatchesLLBC.sizeof_eq hm, hsize]⟩
+      exact ⟨hl, by rw [← hty]; exact rb_plain_shrPlainValTy hplain hm,
+        by rw [ValMatchesLLBCShr.sizeof_eq hm, hsize]⟩
   | left _ _ ih =>
     rcases hm with ⟨u₀, τ_l, hv₀, rfl, hsz, rfl, hm₀⟩
     cases hb with | left _ hb₀ =>
@@ -957,8 +1006,8 @@ theorem SharedReborrowVal.valMatches_keep {Ω : State} {L L' : Loan → LLBC.Loa
     (hS_keep : ∀ ℓ, ℓ ∈ v.allLoansShr → S' ℓ = S ℓ)
     (hS_split : ∀ p ∈ splits, S' p.2 = S p.1)
     (hρ_keep : ∀ σ, v.containsSym σ = Bool.true → ρ'.lookup? (.sym σ) = ρ.lookup? (.sym σ))
-    (hm : ValMatchesLLBC L S ρ v u_pl hv) :
-    ValMatchesLLBC L' S' ρ' v_k u_pl hv := by
+    (hm : ValMatchesLLBCShr L S ρ v u_pl hv) :
+    ValMatchesLLBCShr L' S' ρ' v_k u_pl hv := by
   induction h generalizing u_pl hv with
   | lit _ | rawPtr _ _ _ => exact hm
   | borrowShr ℓ τ =>
@@ -1093,15 +1142,15 @@ theorem TriplesAddrAgree.at_root {L : Loan → LLBC.Loan} {S : ShrCtx}
 /-- **Lemma B2 (`shrValCellsN_embedLoans_equiv`)**: for any borrowMut-free `w` matching `(u, hv)`,
     given `NodesAddrAgree L a u (valShrNodes w)`, the embedded fractional cells `embedLoans F w` at
     `a` are equivalent to the separating conjunction of `optShrTok` over `w.allLoansShr`. -/
-theorem shrValCellsN_embedLoans_equiv {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+theorem shrValCellsN_embedLoans_equiv {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
     (F : FracMap) (w : Val) {a : PL.Addr} {u : LLBC.Val} {hv : DataVal}
-    (hnb : valNoBorrowMutNode w = Bool.true) (hm : ValMatchesLLBC L S ρ w u hv) :
+    (hnb : valNoBorrowMutNode w = Bool.true) (hm : ValMatchesLLBCShr L S ρ w u hv) :
     NodesAddrAgree (GF := GF) L a u (valShrNodes w) ⊢
-      (shrValCellsN (embedLoans F w) a u ∗-∗ [∗list] ℓ ∈ w.allLoansShr, optShrTok L S ℓ (F ℓ)) := by
+      (shrValCellsN γt (embedLoans F w) a u ∗-∗ [∗list] ℓ ∈ w.allLoansShr, optShrTok γt L S ℓ (F ℓ)) := by
   induction w generalizing a u hv with
   | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
     iintro _
-    have hz := shrValCellsN_zero (GF := GF) a u
+    have hz := shrValCellsN_zero (GF := GF) γt a u
     simp only [embedLoans, Val.allLoansShr]
     isplit
     · iintro Hc; iapply BI.BigSepL.bigSepL_nil.mpr; iapply hz.mp $$ Hc
@@ -1111,38 +1160,38 @@ theorem shrValCellsN_embedLoans_equiv {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ 
     rcases hm with ⟨u₀, τ_llbc, _, rfl, _, _, hm₀⟩
     simp only [valNoBorrowMutNode] at hnb
     iintro #Hna
-    have hc := shrValCellsN_embedStep_left (GF := GF) (embedLoans F w₀) a u₀ τ_llbc
+    have hc := shrValCellsN_embedStep_left (GF := GF) γt (embedLoans F w₀) a u₀ τ_llbc
     ihave Hih := ih hnb hm₀ $$ [Hna]
     · iapply NodesAddrAgree.child_left $$ Hna
     simp only [embedLoans, Val.allLoansShr]
     isplit
     · iintro Hc
-      ihave Hmp : shrValCellsN (embedLoans F w₀) (a.shift 1) u₀ -∗
-          ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) $$ [Hih]
+      ihave Hmp : shrValCellsN γt (embedLoans F w₀) (a.shift 1) u₀ -∗
+          ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) $$ [Hih]
       · iapply BI.and_elim_l $$ Hih
       iapply Hmp; iapply hc.mp $$ Hc
     · iintro Hl
-      ihave Hmpr : ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) -∗
-          shrValCellsN (embedLoans F w₀) (a.shift 1) u₀ $$ [Hih]
+      ihave Hmpr : ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) -∗
+          shrValCellsN γt (embedLoans F w₀) (a.shift 1) u₀ $$ [Hih]
       · iapply BI.and_elim_r $$ Hih
       iapply hc.mpr; iapply Hmpr $$ Hl
   | right w₀ τ ih =>
     rcases hm with ⟨u₀, τ_llbc, _, rfl, _, _, hm₀⟩
     simp only [valNoBorrowMutNode] at hnb
     iintro #Hna
-    have hc := shrValCellsN_embedStep_right (GF := GF) (embedLoans F w₀) a u₀ τ_llbc
+    have hc := shrValCellsN_embedStep_right (GF := GF) γt (embedLoans F w₀) a u₀ τ_llbc
     ihave Hih := ih hnb hm₀ $$ [Hna]
     · iapply NodesAddrAgree.child_right $$ Hna
     simp only [embedLoans, Val.allLoansShr]
     isplit
     · iintro Hc
-      ihave Hmp : shrValCellsN (embedLoans F w₀) (a.shift 1) u₀ -∗
-          ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) $$ [Hih]
+      ihave Hmp : shrValCellsN γt (embedLoans F w₀) (a.shift 1) u₀ -∗
+          ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) $$ [Hih]
       · iapply BI.and_elim_l $$ Hih
       iapply Hmp; iapply hc.mp $$ Hc
     · iintro Hl
-      ihave Hmpr : ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) -∗
-          shrValCellsN (embedLoans F w₀) (a.shift 1) u₀ $$ [Hih]
+      ihave Hmpr : ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) -∗
+          shrValCellsN γt (embedLoans F w₀) (a.shift 1) u₀ $$ [Hih]
       · iapply BI.and_elim_r $$ Hih
       iapply hc.mpr; iapply Hmpr $$ Hl
   | pair w₀ w₁ ih₀ ih₁ =>
@@ -1153,34 +1202,34 @@ theorem shrValCellsN_embedLoans_equiv {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ 
     · iapply NodesAddrAgree.child_fst $$ Hna
     ihave H1 := ih₁ hnb.2 hm₁ $$ [Hna]
     · iapply NodesAddrAgree.child_snd $$ Hna
-    have hadd := shrValCellsN_add (GF := GF)
+    have hadd := shrValCellsN_add (GF := GF) γt
       (NFrac.embedStep .fst (embedLoans F w₀)) (NFrac.embedStep .snd (embedLoans F w₁)) a (.pair u₀ u₁)
-    have hfst := shrValCellsN_embedStep_fst (GF := GF) (embedLoans F w₀) a u₀ u₁
-    have hsnd := shrValCellsN_embedStep_snd (GF := GF) (embedLoans F w₁) a u₀ u₁
+    have hfst := shrValCellsN_embedStep_fst (GF := GF) γt (embedLoans F w₀) a u₀ u₁
+    have hsnd := shrValCellsN_embedStep_snd (GF := GF) γt (embedLoans F w₁) a u₀ u₁
     simp only [embedLoans, Val.allLoansShr]
     isplit
     · iintro Hc
       icases hadd.mp $$ Hc with ⟨Hc₀, Hc₁⟩
       iapply BI.BigSepL.bigSepL_append.mpr
       isplitl [Hc₀ H0]
-      · ihave H0mp : shrValCellsN (embedLoans F w₀) a u₀ -∗
-            ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) $$ [H0]
+      · ihave H0mp : shrValCellsN γt (embedLoans F w₀) a u₀ -∗
+            ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) $$ [H0]
         · iapply BI.and_elim_l $$ H0
         iapply H0mp; iapply hfst.mp $$ Hc₀
-      · ihave H1mp : shrValCellsN (embedLoans F w₁) (a.shift u₀.sizeof) u₁ -∗
-            ([∗list] ℓ ∈ w₁.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) $$ [H1]
+      · ihave H1mp : shrValCellsN γt (embedLoans F w₁) (a.shift u₀.sizeof) u₁ -∗
+            ([∗list] ℓ ∈ w₁.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) $$ [H1]
         · iapply BI.and_elim_l $$ H1
         iapply H1mp; iapply hsnd.mp $$ Hc₁
     · iintro Hl
       icases BI.BigSepL.bigSepL_append.mp $$ Hl with ⟨Hl₀, Hl₁⟩
       iapply hadd.mpr
       isplitl [Hl₀ H0]
-      · ihave H0mpr : ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) -∗
-            shrValCellsN (embedLoans F w₀) a u₀ $$ [H0]
+      · ihave H0mpr : ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) -∗
+            shrValCellsN γt (embedLoans F w₀) a u₀ $$ [H0]
         · iapply BI.and_elim_r $$ H0
         iapply hfst.mpr; iapply H0mpr $$ Hl₀
-      · ihave H1mpr : ([∗list] ℓ ∈ w₁.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) -∗
-            shrValCellsN (embedLoans F w₁) (a.shift u₀.sizeof) u₁ $$ [H1]
+      · ihave H1mpr : ([∗list] ℓ ∈ w₁.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) -∗
+            shrValCellsN γt (embedLoans F w₁) (a.shift u₀.sizeof) u₁ $$ [H1]
         · iapply BI.and_elim_r $$ H1
         iapply hsnd.mpr; iapply H1mpr $$ Hl₁
   | loanShr ℓ₀ w₀ ih =>
@@ -1193,42 +1242,42 @@ theorem shrValCellsN_embedLoans_equiv {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ 
       · ipureintro; exact .inl ⟨rfl, rfl⟩
       · dsimp only [LLBC.Iris.HasShrHoleAddr]; ipureintro; rfl
     ihave #Haddr := haddr_lem $$ Hna
-    ihave Htok := (optShrTok_cells_equiv (GF := GF) L S ℓ₀ a u hv (F ℓ₀)) $$ Haddr %hm.1
+    ihave Htok := (optShrTok_cells_equiv (GF := GF) γt L S ℓ₀ a u hv (F ℓ₀)) $$ Haddr %hm.1
     ihave Hih := ih hnb hm.2 $$ [Hna]
     · iapply NodesAddrAgree.child_loanShr $$ Hna
-    have hadd := shrValCellsN_add (GF := GF) (optToNFrac (F ℓ₀)) (embedLoans F w₀) a u
+    have hadd := shrValCellsN_add (GF := GF) γt (optToNFrac (F ℓ₀)) (embedLoans F w₀) a u
     simp only [embedLoans, Val.allLoansShr]
     isplit
     · iintro Hc
       icases hadd.mp $$ Hc with ⟨Hhd, Htl⟩
       iapply BI.BigSepL.bigSepL_cons.mpr
       isplitl [Hhd Htok]
-      · ihave Htmpr : shrValCellsN (optToNFrac (F ℓ₀)) a u -∗ optShrTok (GF := GF) L S ℓ₀ (F ℓ₀) $$ [Htok]
+      · ihave Htmpr : shrValCellsN γt (optToNFrac (F ℓ₀)) a u -∗ optShrTok (GF := GF) γt L S ℓ₀ (F ℓ₀) $$ [Htok]
         · iapply BI.and_elim_r $$ Htok
         iapply Htmpr $$ Hhd
-      · ihave Hmp : shrValCellsN (embedLoans F w₀) a u -∗
-            ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) $$ [Hih]
+      · ihave Hmp : shrValCellsN γt (embedLoans F w₀) a u -∗
+            ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) $$ [Hih]
         · iapply BI.and_elim_l $$ Hih
         iapply Hmp $$ Htl
     · iintro Hl
       icases BI.BigSepL.bigSepL_cons.mp $$ Hl with ⟨Hhd, Htl⟩
       iapply hadd.mpr
       isplitl [Hhd Htok]
-      · ihave Htmp : optShrTok (GF := GF) L S ℓ₀ (F ℓ₀) -∗ shrValCellsN (optToNFrac (F ℓ₀)) a u $$ [Htok]
+      · ihave Htmp : optShrTok (GF := GF) γt L S ℓ₀ (F ℓ₀) -∗ shrValCellsN γt (optToNFrac (F ℓ₀)) a u $$ [Htok]
         · iapply BI.and_elim_l $$ Htok
         iapply Htmp $$ Hhd
-      · ihave Hmpr : ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) L S ℓ (F ℓ)) -∗
-            shrValCellsN (embedLoans F w₀) a u $$ [Hih]
+      · ihave Hmpr : ([∗list] ℓ ∈ w₀.allLoansShr, optShrTok (GF := GF) γt L S ℓ (F ℓ)) -∗
+            shrValCellsN γt (embedLoans F w₀) a u $$ [Hih]
         · iapply BI.and_elim_r $$ Hih
         iapply Hmpr $$ Htl
 
-theorem shrTokBag_eq_bigSepL {L : Loan → LLBC.Loan} {S : ShrCtx} (F : FracMap) (ls : List Loan) :
-    shrTokBag (GF := GF) L S F ls ⊣⊢ [∗list] ℓ ∈ ls, optShrTok L S ℓ (F ℓ) := by
+theorem shrTokBag_eq_bigSepL {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} (F : FracMap) (ls : List Loan) :
+    shrTokBag (GF := GF) γt L S F ls ⊣⊢ [∗list] ℓ ∈ ls, optShrTok γt L S ℓ (F ℓ) := by
   induction ls with
   | nil => exact BI.BigSepL.bigSepL_nil.symm
   | cons ℓ ls ih =>
     dsimp only [shrTokBag]
-    exact (BI.sep_congr .rfl ih).trans (BI.BigSepL.bigSepL_cons (Φ := fun _ ℓ => optShrTok L S ℓ (F ℓ))).symm
+    exact (BI.sep_congr .rfl ih).trans (BI.BigSepL.bigSepL_cons (Φ := fun _ ℓ => optShrTok γt L S ℓ (F ℓ))).symm
 
 end SharedAddrAndB2
 
@@ -1242,21 +1291,21 @@ inductive rbAcctList : List (Loan × Loan) → FracMap → FracMap → Prop wher
 
 theorem rb_rewrite_list_steps {Eff : LeanDev.ITree.Effect} {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
-    {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : SemEnv Eff}
+    {γt : LLBC.ThreadId} {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : SemEnv Eff}
     {uMap : Unnamed → Option LLBC.Unnamed} {bMap : Var → Option PL.BlockId}
     {LE : Ident → FracMap} {FR : AbsId → FracMap}
     {splits : List (Loan × Loan)} {Ωa Ωb : State}
     (hrew : RewriteBorrowShrList splits Ωa Ωb)
     (hpairs : ∀ p ∈ splits, p.2 ≠ p.1 ∧ L p.2 = L p.1 ∧ S p.2 = S p.1) :
     ∀ (FE : Ident → FracMap) (FO : AbsId → FracMap), (Ωa.abs.map RegionAbs.absId).Nodup →
-      ([∗map] id ↦ v ∈ Ωa.env, OwnIdEntry (GF := GF) L S ρ.vars uMap bMap FE LE id v) ∗
-        OwnAbsList E L S ρ FR FO Ωa.abs ⊢
+      ([∗map] id ↦ v ∈ Ωa.env, OwnIdEntry (GF := GF) γt L S ρ.vars uMap bMap FE LE id v) ∗
+        OwnAbsList γt E L S ρ FR FO Ωa.abs ⊢
       ∃ FE' FO', ⌜Ωb.abs.map RegionAbs.absId = Ωa.abs.map RegionAbs.absId ∧
           foldEnvFrac Ωb.env LE = foldEnvFrac Ωa.env LE ∧
           rbAcctList splits (FracMap.add (foldEnvFrac Ωa.env FE) (foldAbsFrac Ωa.abs FO))
             (FracMap.add (foldEnvFrac Ωb.env FE') (foldAbsFrac Ωb.abs FO'))⌝ ∗
-        ([∗map] id ↦ v ∈ Ωb.env, OwnIdEntry L S ρ.vars uMap bMap FE' LE id v) ∗
-        OwnAbsList E L S ρ FR FO' Ωb.abs := by
+        ([∗map] id ↦ v ∈ Ωb.env, OwnIdEntry γt L S ρ.vars uMap bMap FE' LE id v) ∗
+        OwnAbsList γt E L S ρ FR FO' Ωb.abs := by
   induction hrew with
   | nil Ω =>
     intro FE FO _
@@ -1591,21 +1640,21 @@ theorem splitPoolMap_isPos {c : Loan → Bool} {pairs : List (Loan × Loan)} {f 
     · exact hℓ
 
 private theorem shrTokBag_clear_pairs {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    {L L' : Loan → LLBC.Loan} {S S' : ShrCtx} {pairs : List (Loan × Loan)} {f : FracMap} {ls : List Loan}
+    {γt : LLBC.ThreadId} {L L' : Loan → LLBC.Loan} {S S' : ShrCtx} {pairs : List (Loan × Loan)} {f : FracMap} {ls : List Loan}
     (hL : ∀ ℓ, ℓ ∉ pairs.map Prod.snd → L' ℓ = L ℓ)
     (hS : ∀ ℓ, ℓ ∉ pairs.map Prod.snd → S' ℓ = S ℓ) :
-    shrTokBag (GF := GF) L S f ls ⊢
-      shrTokBag L' S' (fun ℓ => if ℓ ∈ pairs.map Prod.snd then none else f ℓ) ls := by
+    shrTokBag (GF := GF) γt L S f ls ⊢
+      shrTokBag γt L' S' (fun ℓ => if ℓ ∈ pairs.map Prod.snd then none else f ℓ) ls := by
   let f_keep : FracMap := fun ℓ => if ℓ ∈ pairs.map Prod.snd then none else f ℓ
   let f_drop : FracMap := fun ℓ => if ℓ ∈ pairs.map Prod.snd then f ℓ else none
   have hadd : f = FracMap.add f_keep f_drop := by
     funext ℓ; by_cases hm : ℓ ∈ pairs.map Prod.snd <;> simp [f_keep, f_drop, hm]
   iintro H
-  have H_split : shrTokBag (GF := GF) L S f ls ⊢ shrTokBag L S f_keep ls ∗ shrTokBag L S f_drop ls := by
+  have H_split : shrTokBag (GF := GF) γt L S f ls ⊢ shrTokBag γt L S f_keep ls ∗ shrTokBag γt L S f_drop ls := by
     rw [hadd]
-    exact (shrTokBag_add L S f_keep f_drop ls).mp
+    exact (shrTokBag_add γt L S f_keep f_drop ls).mp
   icases H_split $$ H with ⟨Hk, _⟩
-  ihave Hk1 : shrTokBag (GF := GF) L' S f_keep ls $$ [Hk]
+  ihave Hk1 : shrTokBag (GF := GF) γt L' S f_keep ls $$ [Hk]
   · iapply (shrTokBag_congr_loanMap fun ℓ _ his => by
       have hnot : ℓ ∉ pairs.map Prod.snd := fun hm => by simp [f_keep, hm] at his
       exact (hL ℓ hnot).symm) $$ Hk
@@ -1640,16 +1689,16 @@ private theorem splitPairsOnly_congr_fst {pairs : List (Loan × Loan)} {f g : Fr
           (fun hm1 hm2 => hℓ (by simp [List.map_cons, h1, hm1]) (by simp [List.map_cons, h2, hm2]))
 
 private theorem rb_bag_move_half_list {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    {L : Loan → LLBC.Loan} {S : ShrCtx} {pairs : List (Loan × Loan)}
+    {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {pairs : List (Loan × Loan)}
     (hnd_fst : (pairs.map Prod.fst).Nodup) (hnd_snd : (pairs.map Prod.snd).Nodup)
     (hdisj : ∀ p₁ ∈ pairs, ∀ p₂ ∈ pairs, p₁.2 ≠ p₂.1)
     (hLS : ∀ p ∈ pairs, L p.2 = L p.1 ∧ S p.2 = S p.1) :
     ∀ {pool : FracMap} {ls : List Loan},
       ls.Nodup → (∀ ℓ, (pool ℓ).isSome = Bool.true → ℓ ∈ ls) →
       (∀ p ∈ pairs, (pool p.1).isSome = Bool.true ∧ pool p.2 = none) →
-      shrTokBag (GF := GF) L S pool ls ⊢
+      shrTokBag (GF := GF) γt L S pool ls ⊢
         ∃ ls₃, ⌜ls₃.Nodup ∧ ∀ ℓ, (splitPairsOnly pairs pool ℓ).isSome = Bool.true → ℓ ∈ ls₃⌝ ∗
-          shrTokBag L S (splitPairsOnly pairs pool) ls₃ := by
+          shrTokBag γt L S (splitPairsOnly pairs pool) ls₃ := by
   induction pairs with
   | nil =>
     intro pool ls hls hcov _
@@ -1706,7 +1755,7 @@ private theorem rb_bag_move_half_list {hlc : HasLC} {GF : BundledGFunctors} [LLB
 /-- Generalized pool preparation across `(ℓ₀, ℓ₁) :: splits`: clears junk at `pairs.map Prod.snd`,
     switches to `(L', S')`, carves half of `c`-borrows into `fA`, and splits each pair's pool half. -/
 theorem rblg_pool_prep {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    {L L' : Loan → LLBC.Loan} {S S' : ShrCtx} {f_pool fA : FracMap} {ls_pool : List Loan}
+    {γt : LLBC.ThreadId} {L L' : Loan → LLBC.Loan} {S S' : ShrCtx} {f_pool fA : FracMap} {ls_pool : List Loan}
     {pairs : List (Loan × Loan)} {c : Loan → Bool}
     (hls : ls_pool.Nodup) (hcov : ∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool)
     (hnd_fst : (pairs.map Prod.fst).Nodup) (hnd_snd : (pairs.map Prod.snd).Nodup)
@@ -1716,10 +1765,10 @@ theorem rblg_pool_prep {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS h
     (hL_other : ∀ ℓ, ℓ ∉ pairs.map Prod.snd → L' ℓ = L ℓ) (hL_pair : ∀ p ∈ pairs, L' p.2 = L' p.1)
     (hS_other : ∀ ℓ, ℓ ∉ pairs.map Prod.snd → S' ℓ = S ℓ) (hS_pair : ∀ p ∈ pairs, S' p.2 = S' p.1)
     (hfA : ∀ ℓ, fA ℓ = if c ℓ = Bool.true then (f_pool ℓ).map ShrFrac.half else none) :
-    shrTokBag (GF := GF) L S f_pool ls_pool ⊢
+    shrTokBag (GF := GF) γt L S f_pool ls_pool ⊢
       (∃ ls₃, ⌜ls₃.Nodup ∧ ∀ ℓ, (splitPoolMap c pairs f_pool ℓ).isSome = Bool.true → ℓ ∈ ls₃⌝ ∗
-          shrTokBag L' S' (splitPoolMap c pairs f_pool) ls₃) ∗
-        shrTokBag L' S' fA ls_pool := by
+          shrTokBag γt L' S' (splitPoolMap c pairs f_pool) ls₃) ∗
+        shrTokBag γt L' S' fA ls_pool := by
   let pool₁ : FracMap := fun ℓ => if ℓ ∈ pairs.map Prod.snd then none else f_pool ℓ
   let pool₂ : FracMap := fun ℓ => if c ℓ = Bool.true then (pool₁ ℓ).map ShrFrac.half else pool₁ ℓ
   have hadd : ∀ ℓ, pool₁ ℓ = FracMap.add pool₂ fA ℓ := fun ℓ => by
@@ -1753,9 +1802,9 @@ theorem rblg_pool_prep {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS h
   iintro Hpool
   ihave H1 := (shrTokBag_clear_pairs hL_other hS_other) $$ Hpool
   ihave H2 := (rb_bag_congr (GF := GF) (L := L') (S := S') (ls := ls_pool) hadd) $$ H1
-  icases (shrTokBag_add L' S' pool₂ fA ls_pool).mp $$ H2 with ⟨H₂, HA⟩
+  icases (shrTokBag_add γt L' S' pool₂ fA ls_pool).mp $$ H2 with ⟨H₂, HA⟩
   iframe HA
-  have Hmv := rb_bag_move_half_list (GF := GF) (L := L') (S := S') hnd_fst hnd_snd hdisj
+  have Hmv := rb_bag_move_half_list (GF := GF) (γt := γt) (L := L') (S := S') hnd_fst hnd_snd hdisj
     (fun p hp => ⟨hL_pair p hp, hS_pair p hp⟩) hls hcov₂ hp₂_pairs
   rw [heq_pool] at Hmv
   exact Hmv

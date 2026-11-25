@@ -67,6 +67,13 @@ def Stmt.toStr (indent : String := "") : Stmt → String
   | .alloc dest sz => s!"{indent}{dest} := alloc({sz})"
   | .allocDyn dest sz => s!"{indent}{dest} := alloc({sz})"
   | .free ptr => s!"{indent}free({ptr})"
+  | .atomicLoad dest ptr => s!"{indent}{dest} := atomic_load({ptr})"
+  | .atomicStore ptr val => s!"{indent}atomic_store({ptr}, {val})"
+  | .cas dest ptr exp des => s!"{indent}{dest} := cas({ptr}, {exp}, {des})"
+  | .fork fnName args none =>
+    s!"{indent}fork {fnName}({String.intercalate ", " (args.map toString)})"
+  | .fork fnName args (some chan) =>
+    s!"{indent}fork({chan}) {fnName}({String.intercalate ", " (args.map toString)})"
 
 instance : ToString Stmt where
   toString s := s.toStr ""

@@ -88,7 +88,7 @@ inductive Field where
   | right
   deriving DecidableEq, Repr, Inhabited
 
-/-- Types (`τ` in Figure 12 of arXiv:2404.02680). -/
+/-- Types (`τ` in Figure 12 of arXiv:2404.02680, extended with `unsafeCell` and open `adt`). -/
 inductive Ty where
   | bool
   | int
@@ -98,7 +98,8 @@ inductive Ty where
   | ref (ρ : RegionVar) (τ : Ty)
   | refMut (ρ : RegionVar) (τ : Ty)
   | rawPtr (τ : Ty)
-  | extern (e : LLBC.ExternTy)
+  | unsafeCell (τ : Ty)
+  | adt (s : LLBC.AdtSpec)
   deriving DecidableEq, Repr, Inhabited
 
 namespace Ty
@@ -108,16 +109,20 @@ def sizeof : Ty → Nat
   | .bool | .int | .unit | .ref _ _ | .refMut _ _ | .rawPtr _ => 1
   | .pair τ₀ τ₁ => τ₀.sizeof + τ₁.sizeof
   | .sum τ₀ τ₁ => 1 + max τ₀.sizeof τ₁.sizeof
-  | .extern e => e.sizeof
+  | .unsafeCell τ => τ.sizeof
+  | .adt s => s.sizeof
+
+theorem sizeof_pos (τ : Ty) : 1 ≤ τ.sizeof := by
+  induction τ <;> simp [sizeof, LLBC.AdtSpec.sizeof_pos] <;> omega
 
 /-- Cell offset of the second component of a pair type (`sizeof(τ₀)` for `τ₀ × τ₁`). -/
 def fstSize : Ty → Nat
   | .pair τ₀ _ => τ₀.sizeof
   | _ => 1
 
-/-- Pointee type of a reference or raw pointer type. -/
+/-- Pointee type of a reference, raw pointer, or `UnsafeCell` type. -/
 def derefTy : Ty → Ty
-  | .ref _ τ | .refMut _ τ | .rawPtr τ => τ
+  | .ref _ τ | .refMut _ τ | .rawPtr τ | .unsafeCell τ => τ
   | τ => τ
 
 /-- Field type of a pair or sum projection. -/
@@ -130,28 +135,55 @@ def projTy : Ty → Field → Ty
 
 /-- Whether region `ρ` appears in type `τ` (`ρ ∈ τ` in Figure 41). -/
 def containsRegion (ρ : RegionVar) : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ | .extern _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.containsRegion ρ || τ₁.containsRegion ρ
   | .ref ρ' τ | .refMut ρ' τ => (ρ == ρ') || τ.containsRegion ρ
+  | .unsafeCell τ => τ.containsRegion ρ
 
 /-- Whether `τ` contains any reference type (`&^ρ τ` or `&^ρ mut τ`, Figures 41–43). -/
 def hasBorrows : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ | .extern _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasBorrows || τ₁.hasBorrows
   | .ref _ _ | .refMut _ _ => Bool.true
+  | .unsafeCell τ => τ.hasBorrows
 
 /-- Whether `τ` contains any shared reference type (`&^ρ τ`). -/
 def hasShrBorrows : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ | .extern _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasShrBorrows || τ₁.hasShrBorrows
   | .ref _ _ => Bool.true
-  | .refMut _ τ => τ.hasShrBorrows
+  | .refMut _ τ | .unsafeCell τ => τ.hasShrBorrows
 
-/-- Whether `τ` implements `Copy` (excludes mutable references and external types). -/
+/-- Whether `τ` implements `Copy` (excludes mutable references, `UnsafeCell`, and ADTs). -/
 def isCopy : Ty → Bool
   | .bool | .int | .unit | .ref _ _ | .rawPtr _ => Bool.true
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.isCopy && τ₁.isCopy
-  | .refMut _ _ | .extern _ => Bool.false
+  | .refMut _ _ | .unsafeCell _ | .adt _ => Bool.false
+
+/-- Whether `τ` implements `Freeze` (no unguarded interior mutability). -/
+def isFreeze : Ty → Bool
+  | .bool | .int | .unit | .ref _ _ | .refMut _ _ | .rawPtr _ => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.isFreeze && τ₁.isFreeze
+  | .unsafeCell _ => Bool.false
+  | .adt s => s.flags.isFreeze
+
+/-- Whether `τ` implements `Sync` (`&T` is thread-shareable). -/
+def isSync : Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .rawPtr _ | .unsafeCell _ => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.isSync && τ₁.isSync
+  | .ref _ τ | .refMut _ τ => τ.isSync
+  | .adt s => s.flags.isSync
+
+/-- Whether `τ` implements `Send` (`T` is safe to transfer across threads). -/
+def isSend : Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .rawPtr _ => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.isSend && τ₁.isSend
+  | .refMut _ τ => τ.isSend
+  | .ref _ τ => τ.isSync
+  | .unsafeCell τ => τ.isSend
+  | .adt s => s.flags.isSend
 
 end Ty
 

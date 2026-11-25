@@ -27,16 +27,16 @@ private theorem rblg_shift_node_counts {v_r w : Val} {vh : ValHole} {ℓ₁ : Lo
         simp only [Val.countLoanShr]; split <;> omega
     have := hcnt ℓ; omega
 
-theorem rblg_entry_shift {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+theorem rblg_entry_shift {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
     {uMap : Unnamed → Option LLBC.Unnamed} {bMap : Var → Option PL.BlockId}
     {FE LE : Ident → FracMap} {id : Ident} {v_r w : Val} {vh : ValHole} {ℓ₁ : Loan}
     (hlook : v_r.lookup vh = some (.loanShr ℓ₁ w)) (hcnt : ∀ ℓ, v_r.countLoanShr ℓ ≤ 1)
     (hnd : w.allLoansShr.Nodup) (X : FracMap)
     (hX : ∀ ℓ ∈ w.allLoansShr, ∀ x, X ℓ = some x →
       ∃ g, LE id ℓ = some g ∧ ∀ p, (x.val.fn p).val < (g.val.fn p).val) :
-    OwnIdEntry (GF := GF) L S ρ uMap bMap FE LE id v_r ⊢
+    OwnIdEntry (GF := GF) γt L S ρ uMap bMap FE LE id v_r ⊢
       ∃ q : PosFrac, ⌜LE id ℓ₁ = some q.toShrFrac⌝ ∗
-        OwnIdEntry L S ρ uMap bMap FE (fun id' => if id' == id then
+        OwnIdEntry γt L S ρ uMap bMap FE (fun id' => if id' == id then
           (fun ℓ => if ℓ = ℓ₁ then some (q.addNFrac (embedLoans X w)).toShrFrac
             else if w.containsLoanShr ℓ = Bool.true
               then nfracToOpt (NFrac.sub (optToNFrac (LE id ℓ)) (optToNFrac (X ℓ)))
@@ -76,7 +76,7 @@ theorem rblg_entry_shift {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
       apply Subtype.ext; rw [hq]
       show q_keep.val + q_out.val = q'.val + (q_out.val + D)
       rw [hqD, NFrac.add_assoc, NFrac.add_comm D q_out.val]
-    ihave Hw : OwnValLoanFrac (GF := GF) L S ρ fb_u
+    ihave Hw : OwnValLoanFrac (GF := GF) γt L S ρ fb_u
         (FracMap.add (FracMap.single ℓ₁ (q_out.addNFrac D).toShrFrac) fl_in')
         (.loanShr ℓ₁ w) (.loanShr (L ℓ₁) v_in) hu $$ [Haddr Hpay']
     · dsimp only [OwnValLoanFrac]
@@ -149,7 +149,7 @@ theorem rblg_entry_shift {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
       apply Subtype.ext; rw [hq]
       show q_keep.val + q_out.val = q'.val + (q_out.val + D)
       rw [hqD, NFrac.add_assoc, NFrac.add_comm D q_out.val]
-    ihave Hw : OwnShrPayload (GF := GF) L S ρ q_u a_u fb_u
+    ihave Hw : OwnShrPayload (GF := GF) γt L S ρ q_u a_u fb_u
         (FracMap.add (FracMap.single ℓ₁ (q_out.addNFrac D).toShrFrac) fl_in')
         (.loanShr ℓ₁ w) (.loanShr (L ℓ₁) v_in) hu $$ [Haddr Hpay']
     · dsimp only [OwnShrPayload]

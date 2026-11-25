@@ -84,6 +84,28 @@ theorem fillItem_eff_inj {Ki₁ Ki₂ : EctxItem} {eff₁ eff₂ : Effect}
     injection heff' with h_eff
     subst h_eff
     exact ⟨rfl, rfl⟩
+  case forkDetachedCtx.forkDetachedCtx fnName₁ before₁ after₁ fnName₂ before₂ after₂ =>
+    rcases h with ⟨rfl, hlist⟩
+    obtain ⟨hb, heff, ha⟩ := valExprs_append_cons_eq_of_not_normalVal
+      (fun _ h => by injection h with h'; injection h')
+      (fun _ h => by injection h with h'; injection h')
+      hlist
+    subst hb; subst ha
+    injection heff with heff'
+    injection heff' with h_eff
+    subst h_eff
+    exact ⟨rfl, rfl⟩
+  case forkChanArgCtx.forkChanArgCtx v_chan₁ fnName₁ before₁ after₁ v_chan₂ fnName₂ before₂ after₂ =>
+    rcases h with ⟨rfl, rfl, hlist⟩
+    obtain ⟨hb, heff, ha⟩ := valExprs_append_cons_eq_of_not_normalVal
+      (fun _ h => by injection h with h'; injection h')
+      (fun _ h => by injection h with h'; injection h')
+      hlist
+    subst hb; subst ha
+    injection heff with heff'
+    injection heff' with h_eff
+    subst h_eff
+    exact ⟨rfl, rfl⟩
 
 /-- A non-value plugged into any `Ki₁` can never equal an effectful value plugged into `Ki₂`. -/
 theorem fillItem_no_val_ne_fillItem_eff {Ki₁ Ki₂ : EctxItem} {e : Expr} {eff : Effect}
@@ -104,6 +126,18 @@ theorem fillItem_no_val_ne_fillItem_eff {Ki₁ Ki₂ : EctxItem} {e : Expr} {eff
       (fun v => hnot_val (.val v))
       (fun _ h => by injection h with h'; injection h')
       h.2
+    exact hnot_val _ heq
+  case forkDetachedCtx.forkDetachedCtx fnName₁ before₁ after₁ fnName₂ before₂ after₂ =>
+    obtain ⟨_, heq, _⟩ := valExprs_append_cons_eq_of_not_normalVal
+      (fun v => hnot_val (.val v))
+      (fun _ h => by injection h with h'; injection h')
+      h.2
+    exact hnot_val _ heq
+  case forkChanArgCtx.forkChanArgCtx v_chan₁ fnName₁ before₁ after₁ v_chan₂ fnName₂ before₂ after₂ =>
+    obtain ⟨_, heq, _⟩ := valExprs_append_cons_eq_of_not_normalVal
+      (fun v => hnot_val (.val v))
+      (fun _ h => by injection h with h'; injection h')
+      h.2.2
     exact hnot_val _ heq
 
 /-- `fillItem Ki` is injective for every `Ki : EctxItem`. -/
@@ -149,6 +183,20 @@ theorem fillItem_no_val_inj {e₁ e₂ : Expr} (Ki₁ Ki₂ : EctxItem)
       (fun v => hnot₂ (.val v))
       hlist
     rfl
+  case forkDetachedCtx.forkDetachedCtx fnName₁ before₁ after₁ fnName₂ before₂ after₂ =>
+    rcases h with ⟨rfl, hlist⟩
+    obtain ⟨rfl, _, rfl⟩ := valExprs_append_cons_eq_of_not_normalVal
+      (fun v => hnot₁ (.val v))
+      (fun v => hnot₂ (.val v))
+      hlist
+    rfl
+  case forkChanArgCtx.forkChanArgCtx v_chan₁ fnName₁ before₁ after₁ v_chan₂ fnName₂ before₂ after₂ =>
+    rcases h with ⟨rfl, rfl, hlist⟩
+    obtain ⟨rfl, _, rfl⟩ := valExprs_append_cons_eq_of_not_normalVal
+      (fun v => hnot₁ (.val v))
+      (fun v => hnot₂ (.val v))
+      hlist
+    rfl
 
 end EctxItem
 
@@ -182,6 +230,15 @@ theorem base_ctx_step_val {Ki : EctxItem} {e : Expr} {σ : RtState} {obs : List 
       cases Ki <;> simp [EctxItem.fillItem] at htarget
       exact EctxItem.valExprs_ne_append_not_normalVal
         (fun v => hnot_val (.val v)) (hargs.symm.trans htarget.2.symm)
+    | forkDetachedS hargs =>
+      cases Ki <;> simp [EctxItem.fillItem] at htarget
+      exact EctxItem.valExprs_ne_append_not_normalVal
+        (fun v => hnot_val (.val v)) (hargs.symm.trans htarget.2.symm)
+    | forkChanS hargs =>
+      cases Ki <;> simp [EctxItem.fillItem] at htarget
+      · exact hnot_val _ htarget.1
+      · exact EctxItem.valExprs_ne_append_not_normalVal
+          (fun v => hnot_val (.val v)) (hargs.symm.trans htarget.2.2.symm)
     | _ =>
       cases Ki <;> simp [EctxItem.fillItem] at htarget
       all_goals try exact hnot_val _ htarget

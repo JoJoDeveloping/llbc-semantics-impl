@@ -1117,4 +1117,181 @@ theorem wp_hoareAll_trigger (tbl : ∀ i : E.I, HoareMagicSpec GF E i)
 
 end HoareRules
 
+/-! ## 8. Logically-Atomic Specifications (`AtomicMagicSpec`, `MagicSpecs.ofAtomic`) -/
+
+section AtomicMagicSpecDef
+
+/-- Logically-atomic Hoare specification of an effect operation `i : E.I`, quantified over `Idx : Type`. -/
+structure AtomicMagicSpec (GF : BundledGFunctors) (E : Effect.{0}) (i : E.I) where
+  Idx : Type
+  Pre : Idx → IProp GF
+  Post : Idx → E.O i → IProp GF
+
+namespace AtomicMagicSpec
+
+/-- Non-indexed logically-atomic specification for an effect operation `i : E.I`. -/
+def mkSimple {GF : BundledGFunctors} {E : Effect.{0}} {i : E.I}
+    (Pre : IProp GF) (Post : E.O i → IProp GF) : AtomicMagicSpec GF E i where
+  Idx := Unit
+  Pre _ := Pre
+  Post _ := Post
+
+end AtomicMagicSpec
+
+private theorem fupd_wand_left' {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E1 E2 : CoPset} {P Q : IProp GF} :
+    ⊢ (|={E1, E2}=> P) -∗ (P -∗ Q) -∗ |={E1, E2}=> Q :=
+  wand_intro (wand_intro ((sep_mono_left sep_elim_right).trans fupd_wand_right))
+
+namespace MagicSpecs
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : Effect.{0}}
+
+/-- Build a logically-atomic `MagicSpecs` table from namespace family `N` and `AtomicMagicSpec`s.
+    Opens an atomic update around `(M \ ↑(N i), ∅)` so client invariants outside `N i` can be
+    accessed inside the atomic step. -/
+def ofAtomic (N : E.I → Namespace) (s : ∀ i : E.I, AtomicMagicSpec GF E i) :
+    MagicSpecs GF E where
+  run i M Ψ :=
+    iprop(|={M}=> |={M \ ↑(N i), ∅}=> ∃ idx : (s i).Idx,
+      (s i).Pre idx ∗ (∀ o, (s i).Post idx o ={∅, M \ ↑(N i)}=∗ |={M}=> Ψ o))
+  ne i M n Ψ₁ Ψ₂ hΨ := by
+    refine BIFUpdate.ne.ne (BIFUpdate.ne.ne (exists_ne fun idx => sep_ne.ne .rfl ?_))
+    exact forall_ne fun o => wand_ne.ne .rfl (BIFUpdate.ne.ne (BIFUpdate.ne.ne (hΨ o)))
+  wand_fupd i M Ψ₁ Ψ₂ := by
+    iintro Hw H
+    imod H
+    imodintro
+    imodintro
+    iapply fupd_wand_left' $$ H
+    iintro ⟨%idx, HPre, HPost⟩
+    iexists idx
+    isplitl [HPre]
+    · iexact HPre
+    · iintro %o HPo
+      ihave H1 := HPost $$ %o HPo
+      iapply fupd_wand_left' $$ H1
+      iintro HΨ₁
+      imod HΨ₁
+      iapply Hw $$ HΨ₁
+  fupd_absorb i M Ψ := by
+    rw [fupd_idem_eq]
+  mask_mono i {M₁ M₂} hsub Ψ := by
+    have hsub' : M₁ \ ↑(N i) ⊆ M₂ \ ↑(N i) := fun x hx =>
+      LawfulSet.mem_diff.mpr ⟨hsub x (LawfulSet.mem_diff.mp hx).1, (LawfulSet.mem_diff.mp hx).2⟩
+    refine (fupd_mask_mono hsub).trans (fupd_mono ?_)
+    iintro H
+    iapply (fupd_mask_weaken (M₁ \ ↑(N i)) hsub')
+    iintro Hback
+    iapply fupd_wand_left' $$ H
+    iintro ⟨%idx, HPre, HPost⟩
+    iexists idx
+    isplitl [HPre]
+    · iexact HPre
+    · iintro %o HPo
+      ihave H1 := HPost $$ %o HPo
+      iapply (BIFUpdate.trans (E1 := ∅) (E2 := M₁ \ ↑(N i)) (E3 := M₂ \ ↑(N i)))
+      iapply fupd_wand_left' $$ H1
+      iintro HΨ₁
+      iapply fupd_wand_left' $$ Hback
+      iintro _
+      iapply (fupd_mask_mono hsub) $$ HΨ₁
+
+end MagicSpecs
+
+end AtomicMagicSpecDef
+
+/-! ## 9. `OFE` and `COFE` Instances for `MagicSpecs` and `wpWith` Non-Expansiveness -/
+
+section MagicSpecsCOFE
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] {E : Effect.{0}}
+
+instance instOFEMagicSpecs : OFE (MagicSpecs GF E) where
+  Dist n ms₁ ms₂ := ∀ i M Ψ, ms₁.run i M Ψ ≡{n}≡ ms₂.run i M Ψ
+  dist_eqv := {
+    refl _ _ _ _ := .rfl
+    symm h i M Ψ := (h i M Ψ).symm
+    trans h₁ h₂ i M Ψ := (h₁ i M Ψ).trans (h₂ i M Ψ)
+  }
+  eq_dist' {ms₁ ms₂} := by
+    constructor
+    · rintro rfl _ _ _ _; exact .rfl
+    · intro h
+      have hrun : ms₁.run = ms₂.run := by
+        funext i M Ψ
+        exact OFE.eq_dist_2 fun n => h n i M Ψ
+      rcases ms₁ with ⟨r₁, _, _, _, _⟩
+      rcases ms₂ with ⟨r₂, _, _, _, _⟩
+      cases hrun
+      rfl
+  dist_lt h hlt i M Ψ := (h i M Ψ).lt hlt
+
+instance instNonExpansiveMagicSpecsRun (i : E.I) (M : CoPset) (Ψ : E.O i → IProp GF) :
+    OFE.NonExpansive (fun ms : MagicSpecs GF E => ms.run i M Ψ) where
+  ne _ _ _ h := h i M Ψ
+
+private abbrev MagicSpecsRunFun (GF : BundledGFunctors) (E : Effect.{0}) :=
+  (i : E.I) → CoPset → (E.O i → IProp GF) → IProp GF
+
+private def MagicSpecs.complRun (c : Chain (MagicSpecs GF E)) : MagicSpecs GF E :=
+  let cRun : Chain (MagicSpecsRunFun GF E) := {
+    chain := fun n => (c n).run
+    cauchy := fun h i M Ψ => c.cauchy h i M Ψ
+  }
+  let runCompl : MagicSpecsRunFun GF E := COFE.compl cRun
+  {
+    run := runCompl
+    ne := fun i M n {Ψ₁ Ψ₂} hΨ => by
+      refine (COFE.conv_compl (c := cRun) i M Ψ₁).trans ?_
+      refine ((c n).ne i M n hΨ).trans ?_
+      exact (COFE.conv_compl (c := cRun) i M Ψ₂).symm
+    wand_fupd := fun i M Ψ₁ Ψ₂ => by
+      let Φ : MagicSpecsRunFun GF E → IProp GF := fun _ => iprop(emp)
+      let Ψ : MagicSpecsRunFun GF E → IProp GF := fun x =>
+        iprop((∀ o, Ψ₁ o ={M}=∗ Ψ₂ o) -∗ x i M Ψ₁ ={M}=∗ x i M Ψ₂)
+      letI : OFE.NonExpansive Ψ :=
+        ⟨fun _ _ _ h => wand_ne.ne .rfl (wand_ne.ne (h i M Ψ₁) (BIFUpdate.ne.ne (h i M Ψ₂)))⟩
+      exact (LimitPreserving.entails Φ Ψ).compl cRun
+        (fun n => (c n).wand_fupd i M Ψ₁ Ψ₂)
+    fupd_absorb := fun i M Ψ => by
+      let Φ : MagicSpecsRunFun GF E → IProp GF := fun x => iprop(|={M}=> x i M Ψ)
+      let Ψ' : MagicSpecsRunFun GF E → IProp GF := fun x => x i M Ψ
+      letI : OFE.NonExpansive Φ := ⟨fun _ _ _ h => BIFUpdate.ne.ne (h i M Ψ)⟩
+      letI : OFE.NonExpansive Ψ' := ⟨fun _ _ _ h => h i M Ψ⟩
+      exact (LimitPreserving.entails Φ Ψ').compl cRun (fun n => (c n).fupd_absorb i M Ψ)
+    mask_mono := fun i {M₁ M₂} hsub Ψ => by
+      let Φ : MagicSpecsRunFun GF E → IProp GF := fun x => x i M₁ Ψ
+      let Ψ' : MagicSpecsRunFun GF E → IProp GF := fun x => x i M₂ Ψ
+      letI : OFE.NonExpansive Φ := ⟨fun _ _ _ h => h i M₁ Ψ⟩
+      letI : OFE.NonExpansive Ψ' := ⟨fun _ _ _ h => h i M₂ Ψ⟩
+      exact (LimitPreserving.entails Φ Ψ').compl cRun (fun n => (c n).mask_mono i hsub Ψ)
+  }
+
+instance instIsCOFEMagicSpecs : IsCOFE (MagicSpecs GF E) where
+  compl := MagicSpecs.complRun
+  conv_compl {n c} i M Ψ := by
+    let cRun : Chain (MagicSpecsRunFun GF E) := {
+      chain := fun k => (c k).run
+      cauchy := fun h i' M' Ψ' => c.cauchy h i' M' Ψ'
+    }
+    exact COFE.conv_compl (c := cRun) i M Ψ
+
+instance instNonExpansiveWpWithMagicSpecs {R : Type} (M : CoPset) (Φ_panic : IProp GF)
+    (t : ITree (BaseE ⊕ₑ E) R) (Φ : R → IProp GF) :
+    OFE.NonExpansive (fun MSpecs : MagicSpecs GF E => wpWith MSpecs M Φ_panic t Φ) where
+  ne {n MSpecs₁ MSpecs₂} hMS := by
+    refine exists_ne fun X => sep_ne.ne (intuitionistically_ne.ne (forall_ne fun t' => ?_)) .rfl
+    refine wand_ne.ne .rfl ?_
+    dsimp only [wpPre]
+    cases t'.unfold with
+    | ret _ => exact .rfl
+    | later _ => exact .rfl
+    | vis i k =>
+      cases i with
+      | inl b => cases b <;> exact .rfl
+      | inr e => exact BIFUpdate.ne.ne (hMS e M (fun o => X (k o)))
+
+end MagicSpecsCOFE
+
 end LeanDev.ITree.Iris

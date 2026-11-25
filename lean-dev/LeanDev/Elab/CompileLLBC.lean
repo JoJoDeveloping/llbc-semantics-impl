@@ -1,4 +1,5 @@
 import Lean
+import LeanDev.ITree.Delab
 import LeanDev.Elab.TranslateITree
 import LeanDev.Translation.Syntax
 
@@ -267,8 +268,46 @@ theorem sum_casesOn_sum_map {A₁ A₂ B₁ B₂ C : Type _}
       Sum.casesOn (motive := fun _ => C) (Sum.map g h x) kl kr := by
   cases x <;> rfl
 
-deriving instance Lean.ToExpr for LLBC.ExternTy
-deriving instance Lean.ToExpr for LLBC.ExternVal
+deriving instance Lean.ToExpr for LLBC.ModelTy
+deriving instance Lean.ToExpr for LLBC.ModelVal
+deriving instance Lean.ToExpr for LLBC.AdtFlags
+deriving instance Lean.ToExpr for LLBC.DataTy
+
+mutual
+  private def llbcTyListToExpr : LLBC.TyList → Lean.Expr
+    | .nil => Lean.mkConst ``LLBC.TyList.nil
+    | .cons hd tl => Lean.mkApp2 (Lean.mkConst ``LLBC.TyList.cons) (llbcTyToExpr hd) (llbcTyListToExpr tl)
+
+  private def llbcAdtSpecToExpr : LLBC.AdtSpec → Lean.Expr
+    | .mk name args szm1 model flags =>
+      Lean.mkApp5 (Lean.mkConst ``LLBC.AdtSpec.mk)
+        (Lean.toExpr name) (llbcTyListToExpr args) (Lean.toExpr szm1) (Lean.toExpr model) (Lean.toExpr flags)
+
+  private def llbcTyToExpr : LLBC.Ty → Lean.Expr
+    | .bool => Lean.mkConst ``LLBC.Ty.bool
+    | .int => Lean.mkConst ``LLBC.Ty.int
+    | .unit => Lean.mkConst ``LLBC.Ty.unit
+    | .pair τ₀ τ₁ => Lean.mkApp2 (Lean.mkConst ``LLBC.Ty.pair) (llbcTyToExpr τ₀) (llbcTyToExpr τ₁)
+    | .sum τ₀ τ₁ => Lean.mkApp2 (Lean.mkConst ``LLBC.Ty.sum) (llbcTyToExpr τ₀) (llbcTyToExpr τ₁)
+    | .ref ρ τ => Lean.mkApp2 (Lean.mkConst ``LLBC.Ty.ref) (Lean.toExpr ρ) (llbcTyToExpr τ)
+    | .refMut ρ τ => Lean.mkApp2 (Lean.mkConst ``LLBC.Ty.refMut) (Lean.toExpr ρ) (llbcTyToExpr τ)
+    | .rawPtr τ => Lean.mkApp (Lean.mkConst ``LLBC.Ty.rawPtr) (llbcTyToExpr τ)
+    | .unsafeCell τ => Lean.mkApp (Lean.mkConst ``LLBC.Ty.unsafeCell) (llbcTyToExpr τ)
+    | .adt s => Lean.mkApp (Lean.mkConst ``LLBC.Ty.adt) (llbcAdtSpecToExpr s)
+end
+
+instance : Lean.ToExpr LLBC.TyList where
+  toTypeExpr := Lean.mkConst ``LLBC.TyList
+  toExpr := llbcTyListToExpr
+
+instance : Lean.ToExpr LLBC.AdtSpec where
+  toTypeExpr := Lean.mkConst ``LLBC.AdtSpec
+  toExpr := llbcAdtSpecToExpr
+
+instance : Lean.ToExpr LLBC.Ty where
+  toTypeExpr := Lean.mkConst ``LLBC.Ty
+  toExpr := llbcTyToExpr
+
 deriving instance Lean.ToExpr for Ident
 deriving instance Lean.ToExpr for Lit
 deriving instance Lean.ToExpr for Ty
@@ -370,7 +409,7 @@ theorem matchBoolDataVal_eq_of {α : Type} (f : DataVal → α) (t f₀ u : α)
     (huInt : ∀ n, u = f (.lit (.int n))) (huUnit : u = f (.lit .unit))
     (huPair : ∀ a b, u = f (.pair a b)) (huInl : ∀ a, u = f (.inl a))
     (huInr : ∀ b, u = f (.inr b)) (huPtr : ∀ bi off, u = f (.rawPtr bi off))
-    (huExt : ∀ ev, u = f (.extern ev))
+    (huCell : ∀ cid, u = f (.cellId cid)) (huAdt : ∀ name mv, u = f (.adt name mv))
     (dv : DataVal) : matchBoolDataVal dv t f₀ u = f dv := by
   cases dv with
   | lit l => cases l with
@@ -381,7 +420,8 @@ theorem matchBoolDataVal_eq_of {α : Type} (f : DataVal → α) (t f₀ u : α)
   | inl a => exact huInl a
   | inr b => exact huInr b
   | rawPtr bi off => exact huPtr bi off
-  | extern ev => exact huExt ev
+  | cellId cid => exact huCell cid
+  | adt name mv => exact huAdt name mv
 
 /-- Computable non-recursor sum `DataVal` matcher for compiled ITrees. -/
 def matchSumDataVal {α : Type} (dv : DataVal) (fl fr : DataVal → α) (u : α) : α :=
@@ -406,7 +446,8 @@ theorem matchSumDataVal_eq_of {α : Type} (f : DataVal → α) (fl fr : DataVal 
     (huBoolFalse : u = f (.lit (.bool false))) (huBoolTrue : u = f (.lit (.bool true)))
     (huInt : ∀ n, u = f (.lit (.int n)))
     (huUnit : u = f (.lit .unit)) (huPair : ∀ a b, u = f (.pair a b))
-    (huPtr : ∀ bi off, u = f (.rawPtr bi off)) (huExt : ∀ ev, u = f (.extern ev)) (dv : DataVal) :
+    (huPtr : ∀ bi off, u = f (.rawPtr bi off))
+    (huCell : ∀ cid, u = f (.cellId cid)) (huAdt : ∀ name mv, u = f (.adt name mv)) (dv : DataVal) :
     matchSumDataVal dv fl fr u = f dv := by
   cases dv with
   | lit l => cases l with
@@ -417,7 +458,8 @@ theorem matchSumDataVal_eq_of {α : Type} (f : DataVal → α) (fl fr : DataVal 
   | inl a => exact hl a
   | inr b => exact hr b
   | rawPtr bi off => exact huPtr bi off
-  | extern ev => exact huExt ev
+  | cellId cid => exact huCell cid
+  | adt name mv => exact huAdt name mv
 
 /-- Computable non-recursor `LLBC.Lit` matcher for compiled ITrees. -/
 def matchLitCases {α : Type} (l : LLBC.Lit) (onFalse onTrue : α) (onInt : Int → α) (onUnit : α) : α :=
@@ -450,47 +492,52 @@ theorem matchLitCases_eq_congr {α : Type} (l : LLBC.Lit)
 def matchDataValCases {α : Type} (dv : DataVal)
     (onLit : LLBC.Lit → α) (onPair : DataVal → DataVal → α)
     (onInl : DataVal → α) (onInr : DataVal → α) (onPtr : Nat → Nat → α)
-    (onExt : LLBC.ExternVal → α) : α :=
+    (onCell : LLBC.CellId → α) (onAdt : LLBC.AdtName → LLBC.ModelVal → α) : α :=
   match dv with
   | .lit l => onLit l
   | .pair a b => onPair a b
   | .inl a => onInl a
   | .inr b => onInr b
   | .rawPtr bi off => onPtr bi off
-  | .extern ev => onExt ev
+  | .cellId cid => onCell cid
+  | .adt name mv => onAdt name mv
 
 theorem bind_matchDataValCases {E : Effect} {R S : Type} (dv : DataVal)
     (onLit : LLBC.Lit → ITree E R) (onPair : DataVal → DataVal → ITree E R)
     (onInl onInr : DataVal → ITree E R) (onPtr : Nat → Nat → ITree E R)
-    (onExt : LLBC.ExternVal → ITree E R) (k : R → ITree E S) :
-    ITree.bind (matchDataValCases dv onLit onPair onInl onInr onPtr onExt) k =
+    (onCell : LLBC.CellId → ITree E R) (onAdt : LLBC.AdtName → LLBC.ModelVal → ITree E R)
+    (k : R → ITree E S) :
+    ITree.bind (matchDataValCases dv onLit onPair onInl onInr onPtr onCell onAdt) k =
       matchDataValCases dv (fun l => ITree.bind (onLit l) k)
         (fun a b => ITree.bind (onPair a b) k) (fun a => ITree.bind (onInl a) k)
         (fun b => ITree.bind (onInr b) k) (fun bi off => ITree.bind (onPtr bi off) k)
-        (fun ev => ITree.bind (onExt ev) k) := by
+        (fun cid => ITree.bind (onCell cid) k) (fun name mv => ITree.bind (onAdt name mv) k) := by
   cases dv <;> rfl
 
 theorem matchDataValCases_eq_congr {α : Type} (dv : DataVal)
     {ol₁ ol₂ : LLBC.Lit → α} {op₁ op₂ : DataVal → DataVal → α}
     {oi₁ oi₂ or₁ or₂ : DataVal → α} {ou₁ ou₂ : Nat → Nat → α}
-    {oe₁ oe₂ : LLBC.ExternVal → α}
+    {oc₁ oc₂ : LLBC.CellId → α} {oa₁ oa₂ : LLBC.AdtName → LLBC.ModelVal → α}
     (hl : ∀ l, ol₁ l = ol₂ l) (hp : ∀ a b, op₁ a b = op₂ a b)
     (hi : ∀ a, oi₁ a = oi₂ a) (hr : ∀ b, or₁ b = or₂ b) (hu : ∀ bi off, ou₁ bi off = ou₂ bi off)
-    (he : ∀ ev, oe₁ ev = oe₂ ev) :
-    matchDataValCases dv ol₁ op₁ oi₁ or₁ ou₁ oe₁ = matchDataValCases dv ol₂ op₂ oi₂ or₂ ou₂ oe₂ := by
-  cases dv <;> simp [matchDataValCases, hl, hp, hi, hr, hu, he]
+    (hc : ∀ cid, oc₁ cid = oc₂ cid) (ha : ∀ name mv, oa₁ name mv = oa₂ name mv) :
+    matchDataValCases dv ol₁ op₁ oi₁ or₁ ou₁ oc₁ oa₁ =
+      matchDataValCases dv ol₂ op₂ oi₂ or₂ ou₂ oc₂ oa₂ := by
+  cases dv <;> simp [matchDataValCases, hl, hp, hi, hr, hu, hc, ha]
 
 theorem matchDataValCases_eq_of {α : Type} (f : DataVal → α)
     (onFalse onTrue : α) (onInt : Int → α) (onUnit : α)
     (onPair : DataVal → DataVal → α) (onInl onInr : DataVal → α) (onPtr : Nat → Nat → α)
-    (onExt : LLBC.ExternVal → α)
+    (onCell : LLBC.CellId → α) (onAdt : LLBC.AdtName → LLBC.ModelVal → α)
     (hbf : onFalse = f (.lit (.bool false))) (hbt : onTrue = f (.lit (.bool true)))
     (hi : ∀ n, onInt n = f (.lit (.int n))) (hu : onUnit = f (.lit .unit))
     (hp : ∀ a b, onPair a b = f (.pair a b)) (hl : ∀ a, onInl a = f (.inl a))
     (hr : ∀ b, onInr b = f (.inr b)) (hptr : ∀ bi off, onPtr bi off = f (.rawPtr bi off))
-    (hext : ∀ ev, onExt ev = f (.extern ev))
+    (hcell : ∀ cid, onCell cid = f (.cellId cid))
+    (hadt : ∀ name mv, onAdt name mv = f (.adt name mv))
     (dv : DataVal) :
-    matchDataValCases dv (fun l => matchLitCases l onFalse onTrue onInt onUnit) onPair onInl onInr onPtr onExt = f dv := by
+    matchDataValCases dv (fun l => matchLitCases l onFalse onTrue onInt onUnit)
+      onPair onInl onInr onPtr onCell onAdt = f dv := by
   cases dv with
   | lit l => cases l with
     | bool b => cases b with | false => exact hbf | true => exact hbt
@@ -500,35 +547,25 @@ theorem matchDataValCases_eq_of {α : Type} (f : DataVal → α)
   | inl a => exact hl a
   | inr b => exact hr b
   | rawPtr bi off => exact hptr bi off
-  | extern ev => exact hext ev
+  | cellId cid => exact hcell cid
+  | adt name mv => exact hadt name mv
 
 theorem bind_matchDataValCases_lit {E : Effect} {R S : Type} (dv : DataVal)
     (onFalse onTrue : ITree E R) (onInt : Int → ITree E R) (onUnit : ITree E R)
     (onPair : DataVal → DataVal → ITree E R) (onInl onInr : DataVal → ITree E R)
-    (onPtr : Nat → Nat → ITree E R) (onExt : LLBC.ExternVal → ITree E R) (k : R → ITree E S) :
+    (onPtr : Nat → Nat → ITree E R) (onCell : LLBC.CellId → ITree E R)
+    (onAdt : LLBC.AdtName → LLBC.ModelVal → ITree E R) (k : R → ITree E S) :
     ITree.bind (matchDataValCases dv (fun l => matchLitCases l onFalse onTrue onInt onUnit)
-      onPair onInl onInr onPtr onExt) k =
+      onPair onInl onInr onPtr onCell onAdt) k =
       matchDataValCases dv
         (fun l => matchLitCases l (ITree.bind onFalse k) (ITree.bind onTrue k)
           (fun n => ITree.bind (onInt n) k) (ITree.bind onUnit k))
         (fun a b => ITree.bind (onPair a b) k) (fun a => ITree.bind (onInl a) k)
         (fun b => ITree.bind (onInr b) k) (fun bi off => ITree.bind (onPtr bi off) k)
-        (fun ev => ITree.bind (onExt ev) k) := by
+        (fun cid => ITree.bind (onCell cid) k) (fun name mv => ITree.bind (onAdt name mv) k) := by
   cases dv with
   | lit l => cases l with | bool b => cases b <;> rfl | int _ => rfl | unit => rfl
   | _ => rfl
-
-theorem toDataVal_extern_intList_eq (xs : List Int) :
-    toDataVal (.extern .intList) xs = .extern (.intList xs) := rfl
-
-theorem toDataVal_extern_intVec_eq (xs : List Int) :
-    toDataVal (.extern .intVec) xs = .extern (.intVec xs) := rfl
-
-theorem toDataValD_extern_intList_eq (xs : List Int) :
-    toDataValD (.extern .intList) xs = .extern (.intList xs) := rfl
-
-theorem toDataValD_extern_intVec_eq (xs : List Int) :
-    toDataValD (.extern .intVec) xs = .extern (.intVec xs) := rfl
 
 namespace Elab
 
@@ -545,7 +582,8 @@ private def stage1OpaqueList : List Name :=
     ``LeanDev.LLBCSharp.SemEnv.getVar, ``LeanDev.LLBCSharp.SemEnv.getBack,
     ``LeanDev.LLBCSharp.SemEnv.setVar, ``LeanDev.LLBCSharp.SemEnv.setBack,
     ``LeanDev.LLBCSharp.matchBoolDataVal, ``LeanDev.LLBCSharp.matchSumDataVal,
-    ``LeanDev.LLBCSharp.matchLitCases, ``LeanDev.LLBCSharp.matchDataValCases ]
+    ``LeanDev.LLBCSharp.matchLitCases, ``LeanDev.LLBCSharp.matchDataValCases,
+    ``LeanDev.LLBC.toModelVal, ``LeanDev.LLBC.ofModelVal ]
 
 private def stage2ExtraOpaqueList : List Name :=
   [ ``Int.add, ``Int.sub, ``Int.mul, ``Int.neg, ``Int.ediv, ``Int.emod,
@@ -683,6 +721,157 @@ private def asOptionCasesParts? (e : Expr) : MetaM (Option (Expr × Expr × Expr
   if dep then return none
   return some (α, scrut, fn, fs)
 
+private def matchAdtModelTy? (extra : NameHashSet) (isDataTy : Bool) (ty : Expr) :
+    MetaM Expr := do
+  if isDataTy then
+    let ty ← stage1Whnf extra ty
+    match_expr ty with
+    | LeanDev.LLBCSharp.DataTy.adt _ m => return m
+    | _ => throwError "decodeValWithProof: expected DataTy.adt, got {ty}"
+  else
+    match_expr ty with
+    | LeanDev.LLBCSharp.Ty.adt s => stage1Whnf extra (← mkAppM ``LeanDev.LLBC.AdtSpec.model #[s])
+    | _ => throwError "decodeValWithProof: expected Ty.adt, got {ty}"
+
+private def matchModelProdTy? (extra : NameHashSet) (mExpr : Expr) : MetaM (Option (Expr × Expr)) := do
+  let m ← stage1Whnf extra mExpr
+  match_expr m with
+  | LeanDev.LLBC.ModelTy.prod a b => return some (a, b)
+  | _ => return none
+
+private def matchModelSumTy? (extra : NameHashSet) (mExpr : Expr) : MetaM (Option (Expr × Expr)) := do
+  let m ← stage1Whnf extra mExpr
+  match_expr m with
+  | LeanDev.LLBC.ModelTy.sum a b => return some (a, b)
+  | _ => return none
+
+private def matchModelListTy? (extra : NameHashSet) (mExpr : Expr) : MetaM (Option Expr) := do
+  let m ← stage1Whnf extra mExpr
+  match_expr m with
+  | LeanDev.LLBC.ModelTy.list a => return some a
+  | _ => return none
+
+end Elab
+
+theorem toModelVal_nat_eq (n : Nat) : LLBC.toModelVal .nat n = .nat n := rfl
+theorem toModelVal_int_eq (i : Int) : LLBC.toModelVal .int i = .int i := rfl
+theorem toModelVal_bool_eq (b : Bool) : LLBC.toModelVal .bool b = .bool b := rfl
+theorem toModelVal_unit_eq (u : Unit) : LLBC.toModelVal .unit u = .unit := rfl
+theorem toModelVal_prod_eq (ma mb : LLBC.ModelTy) (x : ma.LeanTy × mb.LeanTy) :
+    LLBC.toModelVal (.prod ma mb) x = .prod (LLBC.toModelVal ma x.1) (LLBC.toModelVal mb x.2) := rfl
+theorem toModelVal_sum_inl_eq (ma mb : LLBC.ModelTy) (x : ma.LeanTy) :
+    LLBC.toModelVal (.sum ma mb) (.inl x) = .inl (LLBC.toModelVal ma x) := rfl
+theorem toModelVal_sum_inr_eq (ma mb : LLBC.ModelTy) (x : mb.LeanTy) :
+    LLBC.toModelVal (.sum ma mb) (.inr x) = .inr (LLBC.toModelVal mb x) := rfl
+
+namespace Elab
+
+open Lean Meta Elab Command
+
+partial def decodeModelValWithProof (extra : NameHashSet) (mExpr mvExpr : Expr) :
+    MetaM (Expr × Expr) := do
+  let mv ← llbcWhnf extra mvExpr
+  let toName := ``LeanDev.LLBC.toModelVal
+  let leanTyName := ``LeanDev.LLBC.ModelTy.LeanTy
+  match_expr mv with
+  | LeanDev.LLBC.ModelVal.nat n =>
+    return (n, ← mkAppM ``LeanDev.LLBCSharp.toModelVal_nat_eq #[n])
+  | LeanDev.LLBC.ModelVal.int i =>
+    return (i, ← mkAppM ``LeanDev.LLBCSharp.toModelVal_int_eq #[i])
+  | LeanDev.LLBC.ModelVal.bool b =>
+    return (b, ← mkAppM ``LeanDev.LLBCSharp.toModelVal_bool_eq #[b])
+  | LeanDev.LLBC.ModelVal.unit =>
+    return (mkConst ``Unit.unit, ← mkAppM ``LeanDev.LLBCSharp.toModelVal_unit_eq #[mkConst ``Unit.unit])
+  | LeanDev.LLBC.ModelVal.prod a b =>
+    let some (ma, mb) ← matchModelProdTy? extra mExpr
+      | throwError "decodeModelValWithProof: expected prod ModelTy, got {mExpr}"
+    let (a', pa) ← decodeModelValWithProof extra ma a
+    let (b', pb) ← decodeModelValWithProof extra mb b
+    let x ← mkAppM ``Prod.mk #[a', b']
+    let pStep ← mkAppM ``LeanDev.LLBCSharp.toModelVal_prod_eq #[ma, mb, x]
+    let pCongr ← mkCongr (← mkCongrArg (mkConst ``LeanDev.LLBC.ModelVal.prod) pa) pb
+    return (x, ← mkEqTrans pStep pCongr)
+  | LeanDev.LLBC.ModelVal.inl a =>
+    let some (ma, mb) ← matchModelSumTy? extra mExpr
+      | throwError "decodeModelValWithProof: expected sum ModelTy, got {mExpr}"
+    let (a', pa) ← decodeModelValWithProof extra ma a
+    let tb ← mkAppM leanTyName #[mb]
+    let pStep ← mkAppM ``LeanDev.LLBCSharp.toModelVal_sum_inl_eq #[ma, mb, a']
+    let pCongr ← mkCongrArg (mkConst ``LeanDev.LLBC.ModelVal.inl) pa
+    return (← mkAppOptM ``Sum.inl #[none, some tb, some a'], ← mkEqTrans pStep pCongr)
+  | LeanDev.LLBC.ModelVal.inr b =>
+    let some (ma, mb) ← matchModelSumTy? extra mExpr
+      | throwError "decodeModelValWithProof: expected sum ModelTy, got {mExpr}"
+    let (b', pb) ← decodeModelValWithProof extra mb b
+    let ta ← mkAppM leanTyName #[ma]
+    let pStep ← mkAppM ``LeanDev.LLBCSharp.toModelVal_sum_inr_eq #[ma, mb, b']
+    let pCongr ← mkCongrArg (mkConst ``LeanDev.LLBC.ModelVal.inr) pb
+    return (← mkAppOptM ``Sum.inr #[some ta, none, some b'], ← mkEqTrans pStep pCongr)
+  | LeanDev.LLBC.ModelVal.listNil =>
+    let some ma ← matchModelListTy? extra mExpr
+      | throwError "decodeModelValWithProof: expected list ModelTy, got {mExpr}"
+    let ta ← mkAppM leanTyName #[ma]
+    return (← mkAppOptM ``List.nil #[some ta], ← mkAppM ``LeanDev.LLBC.toModelVal_list_nil #[ma])
+  | LeanDev.LLBC.ModelVal.listCons hd tl =>
+    let some ma ← matchModelListTy? extra mExpr
+      | throwError "decodeModelValWithProof: expected list ModelTy, got {mExpr}"
+    let (hd', phd) ← decodeModelValWithProof extra ma hd
+    let (tl', ptl) ← decodeModelValWithProof extra mExpr tl
+    let pStep ← mkAppM ``LeanDev.LLBC.toModelVal_list_cons #[ma, hd', tl']
+    let pCongr ← mkCongr (← mkCongrArg (mkConst ``LeanDev.LLBC.ModelVal.listCons) phd) ptl
+    return (← mkAppM ``List.cons #[hd', tl'], ← mkEqTrans pStep pCongr)
+  | LeanDev.LLBC.toModelVal _ x =>
+    if ← isDefEq (← mkAppM toName #[mExpr, x]) mvExpr then return (x, ← mkEqRefl mvExpr)
+    throwError "decodeModelValWithProof: mismatched toModelVal {mv}"
+  | LeanDev.LLBC.defaultModelVal _ =>
+    return (← mkAppM ``LeanDev.LLBC.defaultModelLeanVal #[mExpr],
+      ← mkAppM ``LeanDev.LLBC.toModelVal_default #[mExpr])
+  | ite _ c inst t f =>
+    let (t', pt) ← decodeModelValWithProof extra mExpr t
+    let (f', pf) ← decodeModelValWithProof extra mExpr f
+    let clean ← mkAppOptM ``ite #[none, some c, some inst, some t', some f']
+    let toF ← mkAppM toName #[mExpr]
+    let p₁ ← mkAppOptM ``LeanDev.LLBCSharp.map_ite #[none, none, some toF, some c, some inst, some t', some f']
+    let p₂ ← mkAppOptM ``LeanDev.LLBCSharp.ite_eq_congr #[none, some c, some inst, none, none, none, none, some pt, some pf]
+    return (clean, ← mkEqTrans p₁ p₂)
+  | cond _ c t f =>
+    let (t', pt) ← decodeModelValWithProof extra mExpr t
+    let (f', pf) ← decodeModelValWithProof extra mExpr f
+    let p₁ ← mkAppM ``LeanDev.LLBCSharp.map_cond #[← mkAppM toName #[mExpr], c, t', f']
+    let p₂ ← mkAppM ``LeanDev.LLBCSharp.cond_eq_congr #[c, pt, pf]
+    return (← mkAppM ``cond #[c, t', f'], ← mkEqTrans p₁ p₂)
+  | _ =>
+    if let some (c, f, t) := asBoolCases? mv then
+      let (f', pf) ← decodeModelValWithProof extra mExpr f
+      let (t', pt) ← decodeModelValWithProof extra mExpr t
+      let boolTy := mkConst ``Bool
+      let tt := mkConst ``Bool.true
+      let prop ← mkAppOptM ``Eq #[some boolTy, some c, some tt]
+      let inst := mkApp2 (mkConst ``instDecidableEqBool) c tt
+      let clean ← mkAppOptM ``ite #[none, some prop, some inst, some t', some f']
+      let toF ← mkAppM toName #[mExpr]
+      let p₁ ← mkAppM ``LeanDev.LLBCSharp.map_ite_bool #[toF, c, t', f']
+      let p₂ ← mkAppM ``LeanDev.LLBCSharp.bool_casesOn_eq_congr #[c, pf, pt]
+      return (clean, ← mkEqTrans p₁ p₂)
+    else if let some (x, fl, fr) := asSumCases? mv then
+      let xTy ← inferType x
+      let (aTy, bTy) ← match_expr xTy with
+        | Sum α β => pure (α, β)
+        | _ => throwError "decodeModelValWithProof: Sum.casesOn expected Sum, got {xTy}"
+      let (fl', pl) ← withLocalDeclD (← mkFreshUserName `a) aTy fun a => do
+        let (e, p) ← decodeModelValWithProof extra mExpr (fl.beta #[a])
+        pure (← mkLambdaFVars #[a] e, ← mkLambdaFVars #[a] p)
+      let (fr', pr) ← withLocalDeclD (← mkFreshUserName `b) bTy fun b => do
+        let (e, p) ← decodeModelValWithProof extra mExpr (fr.beta #[b])
+        pure (← mkLambdaFVars #[b] e, ← mkLambdaFVars #[b] p)
+      let outTy ← mkAppM leanTyName #[mExpr]
+      let motive ← withLocalDeclD (← mkFreshUserName `s) xTy fun s => mkLambdaFVars #[s] outTy
+      let clean ← mkAppOptM ``Sum.casesOn #[some aTy, some bTy, some motive, some x, some fl', some fr']
+      let p₁ ← mkAppM ``LeanDev.LLBCSharp.map_sum_casesOn #[← mkAppM toName #[mExpr], x, fl', fr']
+      let p₂ ← mkAppM ``LeanDev.LLBCSharp.sum_casesOn_eq_congr #[x, pl, pr]
+      return (clean, ← mkEqTrans p₁ p₂)
+    else throwError "decodeModelValWithProof: unsupported ModelVal {mv}"
+
 partial def decodeValWithProof (extra : NameHashSet) (isDataTy : Bool) (tyExpr dvExpr : Expr) :
     MetaM (Expr × Expr) := do
   let ty ← if isDataTy then stage1Whnf extra tyExpr else stripRefTy extra tyExpr
@@ -698,12 +887,13 @@ partial def decodeValWithProof (extra : NameHashSet) (isDataTy : Bool) (tyExpr d
     | _ => throwError "decodeValWithProof: unexpected Lit {l}"
   | LeanDev.LLBCSharp.DataVal.rawPtr bi off =>
     return (mkApp2 (mkConst ``PL.Addr.mk) bi off, ← mkEqRefl dvExpr)
-  | LeanDev.LLBCSharp.DataVal.extern ev =>
-    let ev ← llbcWhnf extra ev
-    match_expr ev with
-    | LeanDev.LLBC.ExternVal.intList xs => return (xs, ← mkEqRefl dvExpr)
-    | LeanDev.LLBC.ExternVal.intVec xs => return (xs, ← mkEqRefl dvExpr)
-    | _ => throwError "decodeValWithProof: unexpected ExternVal {ev}"
+  | LeanDev.LLBCSharp.DataVal.cellId cid =>
+    return (cid, ← mkEqRefl dvExpr)
+  | LeanDev.LLBCSharp.DataVal.adt name mv =>
+    let mExpr ← matchAdtModelTy? extra isDataTy ty
+    let (x, pmv) ← decodeModelValWithProof extra mExpr mv
+    let adtFn ← mkAppM ``LeanDev.LLBCSharp.DataVal.adt #[name]
+    return (x, ← mkCongrArg adtFn pmv)
   | LeanDev.LLBCSharp.DataVal.pair a b =>
     let some (τ₀, τ₁) ← matchPairTy? extra isDataTy ty
       | throwError "decodeValWithProof: expected pair type, got {ty}"
@@ -1248,7 +1438,8 @@ private def isDataValScrutReduced (e : Expr) : Bool :=
   e.isAppOf ``LeanDev.LLBCSharp.DataVal.inl ||
   e.isAppOf ``LeanDev.LLBCSharp.DataVal.inr ||
   e.isAppOf ``LeanDev.LLBCSharp.DataVal.rawPtr ||
-  e.isAppOf ``LeanDev.LLBCSharp.DataVal.extern ||
+  e.isAppOf ``LeanDev.LLBCSharp.DataVal.cellId ||
+  e.isAppOf ``LeanDev.LLBCSharp.DataVal.adt ||
   e.isAppOfArity ``Sum.casesOn 6 ||
   e.isAppOfArity ``Bool.casesOn 4 ||
   e.isAppOfArity ``ite 5
@@ -1281,11 +1472,8 @@ private partial def reduceDataValScrut? (extra : NameHashSet) (scrut : Expr) :
     | LeanDev.LLBCSharp.Ty.int => stepTo ``LeanDev.LLBCSharp.toDataVal_int_eq #[some x] false
     | LeanDev.LLBCSharp.Ty.unit => stepTo ``LeanDev.LLBCSharp.toDataVal_unit_eq #[some x] false
     | LeanDev.LLBCSharp.Ty.rawPtr τ₀ => stepTo ``LeanDev.LLBCSharp.toDataVal_rawPtr_eq #[some τ₀, some x] false
-    | LeanDev.LLBCSharp.Ty.extern e =>
-      match_expr ← stage1Whnf extra e with
-      | LeanDev.LLBC.ExternTy.intList => stepTo ``LeanDev.LLBCSharp.toDataVal_extern_intList_eq #[some x] false
-      | LeanDev.LLBC.ExternTy.intVec => stepTo ``LeanDev.LLBCSharp.toDataVal_extern_intVec_eq #[some x] false
-      | _ => return none
+    | LeanDev.LLBCSharp.Ty.unsafeCell τ₀ => stepTo ``LeanDev.LLBCSharp.toDataVal_unsafeCell_eq #[some τ₀, some x] true
+    | LeanDev.LLBCSharp.Ty.adt s => stepTo ``LeanDev.LLBCSharp.toDataVal_adt_eq #[some s, some x] false
     | _ => return none
   | LeanDev.LLBCSharp.toDataValD τ x =>
     let τW ← stage1Whnf extra τ
@@ -1296,19 +1484,16 @@ private partial def reduceDataValScrut? (extra : NameHashSet) (scrut : Expr) :
     | LeanDev.LLBCSharp.DataTy.int => stepTo ``LeanDev.LLBCSharp.toDataValD_int_eq #[some x] false
     | LeanDev.LLBCSharp.DataTy.unit => stepTo ``LeanDev.LLBCSharp.toDataValD_unit_eq #[some x] false
     | LeanDev.LLBCSharp.DataTy.ptr => stepTo ``LeanDev.LLBCSharp.toDataValD_ptr_eq #[some x] false
-    | LeanDev.LLBCSharp.DataTy.extern e =>
-      match_expr ← stage1Whnf extra e with
-      | LeanDev.LLBC.ExternTy.intList => stepTo ``LeanDev.LLBCSharp.toDataValD_extern_intList_eq #[some x] false
-      | LeanDev.LLBC.ExternTy.intVec => stepTo ``LeanDev.LLBCSharp.toDataValD_extern_intVec_eq #[some x] false
-      | _ => return none
+    | LeanDev.LLBCSharp.DataTy.cellId => stepTo ``LeanDev.LLBCSharp.toDataValD_cellId_eq #[some x] false
+    | LeanDev.LLBCSharp.DataTy.adt n m => stepTo ``LeanDev.LLBCSharp.toDataValD_adt_eq #[some n, some m, some x] false
     | _ => return none
   | _ => return none
 
 private def abstractDataValRec? (w : Expr) : MetaM (Option (Expr × Expr × Expr × Expr)) := do
   if !w.isAppOf ``LeanDev.LLBCSharp.DataVal.rec then return none
   let args := w.getAppArgs
-  if args.size < 8 then return none
-  let scrut := args[7]!
+  if args.size < 9 then return none
+  let scrut := args[8]!
   let absBody ← kabstract w scrut
   if !absBody.hasLooseBVars then return none
   let f := Lean.mkLambda `d .default (mkConst ``LeanDev.LLBCSharp.DataVal) absBody
@@ -1344,9 +1529,10 @@ private def normalizeDataValRec? (extra : NameHashSet) (w : Expr) :
        scrut'.isAppOf ``LeanDev.LLBCSharp.DataVal.inl ||
        scrut'.isAppOf ``LeanDev.LLBCSharp.DataVal.inr ||
        scrut'.isAppOf ``LeanDev.LLBCSharp.DataVal.rawPtr ||
-       scrut'.isAppOf ``LeanDev.LLBCSharp.DataVal.extern then
+       scrut'.isAppOf ``LeanDev.LLBCSharp.DataVal.cellId ||
+       scrut'.isAppOf ``LeanDev.LLBCSharp.DataVal.adt then
       let rhs ← llbcWhnf extra (f.beta #[scrut'])
-      if rhs == w || (rhs.isAppOf ``LeanDev.LLBCSharp.DataVal.rec && rhs.getAppArgs.size ≥ 8 && rhs.getAppArgs[7]! == scrut') then
+      if rhs == w || (rhs.isAppOf ``LeanDev.LLBCSharp.DataVal.rec && rhs.getAppArgs.size ≥ 9 && rhs.getAppArgs[8]! == scrut') then
         return none
       let p2 ← mkDefEqProof (mkApp f scrut') rhs
       return some (rhs, ← mkEqTransFast p0 (← mkEqTransFast p1 p2))
@@ -1374,7 +1560,10 @@ private def normalizeDataValUnreduced?
   let some (scrut, f, rTreeTy, p0) ← abstractDataValRec? w | return none
   match_expr rTreeTy with | LeanDev.ITree.ITree _ _ => pure () | _ => return none
   let dvTy := mkConst ``LeanDev.LLBCSharp.DataVal
-  let intTy := mkConst ``Int; let natTy := mkConst ``Nat; let extTy := mkConst ``LeanDev.LLBC.ExternVal
+  let intTy := mkConst ``Int; let natTy := mkConst ``Nat
+  let cidTy := mkConst ``LeanDev.LLBC.CellId
+  let adtNameTy := mkConst ``LeanDev.LLBC.AdtName
+  let mvTy := mkConst ``LeanDev.LLBC.ModelVal
   let mkLit (c : Name) (args : Array Expr) :=
     mkApp (mkConst ``LeanDev.LLBCSharp.DataVal.lit) (mkAppN (mkConst c) args)
   let norm0 (arg : Expr) := normRec ad? (f.beta #[arg])
@@ -1402,50 +1591,54 @@ private def normalizeDataValUnreduced?
   let (fInl, pfInl) ← norm1 `a dvTy (mkApp (mkConst ``LeanDev.LLBCSharp.DataVal.inl))
   let (fInr, pfInr) ← norm1 `b dvTy (mkApp (mkConst ``LeanDev.LLBCSharp.DataVal.inr))
   let (fPtr, pfPtr) ← norm2 `bi `off natTy natTy (fun bi off => mkApp2 (mkConst ``LeanDev.LLBCSharp.DataVal.rawPtr) bi off)
-  let (fExt, pfExt) ← norm1 `ev extTy (fun ev => mkApp (mkConst ``LeanDev.LLBCSharp.DataVal.extern) ev)
+  let (fCell, pfCell) ← norm1 `cid cidTy (mkApp (mkConst ``LeanDev.LLBCSharp.DataVal.cellId))
+  let (fAdt, pfAdt) ← norm2 `name `mv adtNameTy mvTy (fun name mv => mkApp2 (mkConst ``LeanDev.LLBCSharp.DataVal.adt) name mv)
   let finish (clean pMid : Expr) := do
     return some (clean, ← mkEqTransFast pMid (← mkEqTransFast (← mkEqSymm p0) (← mkEqSymm pw)))
   let wbT ← wrapCleanTree ad? bT; let wbF ← wrapCleanTree ad? bF; let wu ← wrapCleanTree ad? uUnit
-  if let (some puInt, some puPair, some puInl, some puInr, some puPtr, some puExt) :=
+  if let (some puInt, some puPair, some puInl, some puInr, some puPtr, some puCell, some puAdt) :=
       (← constLamEq1? ad? fInt pfInt uUnit, ← constLamEq2? ad? fPair pfPair uUnit,
        ← constLamEq1? ad? fInl pfInl uUnit, ← constLamEq1? ad? fInr pfInr uUnit,
-       ← constLamEq2? ad? fPtr pfPtr uUnit, ← constLamEq1? ad? fExt pfExt uUnit) then
+       ← constLamEq2? ad? fPtr pfPtr uUnit, ← constLamEq1? ad? fCell pfCell uUnit,
+       ← constLamEq2? ad? fAdt pfAdt uUnit) then
     let clean ← mkAppM ``LeanDev.LLBCSharp.matchBoolDataVal #[scrut, bT, bF, uUnit]
     let pMatch ← mkAppOptM ``LeanDev.LLBCSharp.matchBoolDataVal_eq_of
       #[some rTreeTy, some f, some wbT, some wbF, some wu,
-        some pbT, some pbF, some puInt, some puUnit, some puPair, some puInl, some puInr, some puPtr, some puExt, some scrut]
+        some pbT, some pbF, some puInt, some puUnit, some puPair, some puInl, some puInr, some puPtr, some puCell, some puAdt, some scrut]
     let pMid ← match ad? with
       | none => pure pMatch
       | some ad => mkEqTransFast (← mkAppM ``LeanDev.LLBCSharp.bind_matchBoolDataVal #[scrut, bT, bF, uUnit, ad.wrapK]) pMatch
     return ← finish clean pMid
   let wInl ← wrap1 `a dvTy fInl; let wInr ← wrap1 `b dvTy fInr
   if (← isDefEq bT uUnit) && (← isDefEq bF uUnit) then
-    if let (some puInt, some puPair, some puPtr, some puExt) :=
+    if let (some puInt, some puPair, some puPtr, some puCell, some puAdt) :=
         (← constLamEq1? ad? fInt pfInt uUnit, ← constLamEq2? ad? fPair pfPair uUnit,
-         ← constLamEq2? ad? fPtr pfPtr uUnit, ← constLamEq1? ad? fExt pfExt uUnit) then
+         ← constLamEq2? ad? fPtr pfPtr uUnit, ← constLamEq1? ad? fCell pfCell uUnit,
+         ← constLamEq2? ad? fAdt pfAdt uUnit) then
       let puBF ← mkEqTransFast (← mkDefEqProof wu wbF) pbF
       let puBT ← mkEqTransFast (← mkDefEqProof wu wbT) pbT
       let clean ← mkAppM ``LeanDev.LLBCSharp.matchSumDataVal #[scrut, fInl, fInr, uUnit]
       let pMatch ← mkAppOptM ``LeanDev.LLBCSharp.matchSumDataVal_eq_of
         #[some rTreeTy, some f, some wInl, some wInr, some wu,
-          some pfInl, some pfInr, some puBF, some puBT, some puInt, some puUnit, some puPair, some puPtr, some puExt, some scrut]
+          some pfInl, some pfInr, some puBF, some puBT, some puInt, some puUnit, some puPair, some puPtr, some puCell, some puAdt, some scrut]
       let pMid ← match ad? with
         | none => pure pMatch
         | some ad => mkEqTransFast (← mkAppM ``LeanDev.LLBCSharp.bind_matchSumDataVal #[scrut, fInl, fInr, uUnit, ad.wrapK]) pMatch
       return ← finish clean pMid
   let litFn ← withLocalDeclD `l (mkConst ``LeanDev.LLBC.Lit) fun l => do
     mkLambdaFVars #[l] (← mkAppM ``LeanDev.LLBCSharp.matchLitCases #[l, bF, bT, fInt, uUnit])
-  let wExt ← wrap1 `ev extTy fExt
-  let clean ← mkAppM ``LeanDev.LLBCSharp.matchDataValCases #[scrut, litFn, fPair, fInl, fInr, fPtr, fExt]
+  let wCell ← wrap1 `cid cidTy fCell
+  let wAdt ← wrap2 `name `mv adtNameTy mvTy fAdt
+  let clean ← mkAppM ``LeanDev.LLBCSharp.matchDataValCases #[scrut, litFn, fPair, fInl, fInr, fPtr, fCell, fAdt]
   let pMatch ← mkAppOptM ``LeanDev.LLBCSharp.matchDataValCases_eq_of
     #[some rTreeTy, some f, some wbF, some wbT, some (← wrap1 `n intTy fInt), some wu,
-      some (← wrap2 `a `b dvTy dvTy fPair), some wInl, some wInr, some (← wrap2 `bi `off natTy natTy fPtr), some wExt,
-      some pbF, some pbT, some pfInt, some puUnit, some pfPair, some pfInl, some pfInr, some pfPtr, some pfExt, some scrut]
+      some (← wrap2 `a `b dvTy dvTy fPair), some wInl, some wInr, some (← wrap2 `bi `off natTy natTy fPtr), some wCell, some wAdt,
+      some pbF, some pbT, some pfInt, some puUnit, some pfPair, some pfInl, some pfInr, some pfPtr, some pfCell, some pfAdt, some scrut]
   let pMid ← match ad? with
     | none => pure pMatch
     | some ad => do
       let pBind ← mkAppM ``LeanDev.LLBCSharp.bind_matchDataValCases_lit
-        #[scrut, bF, bT, fInt, uUnit, fPair, fInl, fInr, fPtr, fExt, ad.wrapK]
+        #[scrut, bF, bT, fInt, uUnit, fPair, fInl, fInr, fPtr, fCell, fAdt, ad.wrapK]
       mkEqTransFast pBind pMatch
   return ← finish clean pMid
 
@@ -1510,6 +1703,17 @@ private partial def normalizeNativeTy (ty : Expr) : MetaM Expr := do
       mkArrow (← normalizeNativeTy w.bindingDomain!) (← normalizeNativeTy w.bindingBody!)
     else return w
 
+private partial def normModelTy (extra : NameHashSet) (e : Expr) : MetaM Expr := do
+  let w ← stage1Whnf extra e
+  match_expr w with
+  | LeanDev.LLBC.ModelTy.prod a b =>
+    mkAppM ``LeanDev.LLBC.ModelTy.prod #[← normModelTy extra a, ← normModelTy extra b]
+  | LeanDev.LLBC.ModelTy.sum a b =>
+    mkAppM ``LeanDev.LLBC.ModelTy.sum #[← normModelTy extra a, ← normModelTy extra b]
+  | LeanDev.LLBC.ModelTy.list a =>
+    mkAppM ``LeanDev.LLBC.ModelTy.list #[← normModelTy extra a]
+  | _ => return w
+
 private partial def normDataTy (extra : NameHashSet) (e : Expr) : MetaM Expr := do
   let w ← stage1Whnf extra e
   match_expr w with
@@ -1517,8 +1721,8 @@ private partial def normDataTy (extra : NameHashSet) (e : Expr) : MetaM Expr := 
     mkAppM ``LeanDev.LLBCSharp.DataTy.pair #[← normDataTy extra a, ← normDataTy extra b]
   | LeanDev.LLBCSharp.DataTy.sum a b =>
     mkAppM ``LeanDev.LLBCSharp.DataTy.sum #[← normDataTy extra a, ← normDataTy extra b]
-  | LeanDev.LLBCSharp.DataTy.extern e =>
-    mkAppM ``LeanDev.LLBCSharp.DataTy.extern #[← stage1Whnf extra e]
+  | LeanDev.LLBCSharp.DataTy.adt name model =>
+    mkAppM ``LeanDev.LLBCSharp.DataTy.adt #[← stage1Whnf extra name, ← normModelTy extra model]
   | _ => return w
 
 private def normIdent (extra : NameHashSet) (e : Expr) : MetaM Expr := do
@@ -1877,7 +2081,10 @@ private def normalizeCtrl? (normRec : Option RetAdapter → Expr → MetaM (Expr
     withLocalDeclD nm₁ ty₁ fun x => withLocalDeclD nm₂ ty₂ fun y => do
       let (e, p) ← normRec ad? (fn.beta #[x, y]); pure (← mkLambdaFVars #[x, y] e, ← mkLambdaFVars #[x, y] p)
   let dvTy := mkConst ``LeanDev.LLBCSharp.DataVal
-  let intTy := mkConst ``Int; let natTy := mkConst ``Nat; let extTy := mkConst ``LeanDev.LLBC.ExternVal
+  let intTy := mkConst ``Int; let natTy := mkConst ``Nat
+  let cidTy := mkConst ``LeanDev.LLBC.CellId
+  let adtNameTy := mkConst ``LeanDev.LLBC.AdtName
+  let mvTy := mkConst ``LeanDev.LLBC.ModelVal
   match_expr w with
   | ite _ c inst t f =>
     let (t', pt) ← normRec ad? t; let (f', pf) ← normRec ad? f
@@ -1924,16 +2131,17 @@ private def normalizeCtrl? (normRec : Option RetAdapter → Expr → MetaM (Expr
     let dist? ← ad?.mapM fun ad => mkAppMFast ``LeanDev.LLBCSharp.bind_matchLitCases #[l, bF', bT', fInt', u', ad.wrapK]
     let pC ← mkAppMFast ``LeanDev.LLBCSharp.matchLitCases_eq_congr #[l, pf, pt, pi, pu]
     return some (clean, ← finishWrapProof ad? dist? pC pw)
-  | LeanDev.LLBCSharp.matchDataValCases _ dv onLit onPair onInl onInr onPtr onExt =>
+  | LeanDev.LLBCSharp.matchDataValCases _ dv onLit onPair onInl onInr onPtr onCell onAdt =>
     let (onLit', pl) ← norm1 `l (mkConst ``LeanDev.LLBC.Lit) onLit
     let (onPair', pp) ← norm2 `a `b dvTy dvTy onPair
     let (onInl', pi) ← norm1 `a dvTy onInl; let (onInr', pr) ← norm1 `b dvTy onInr
     let (onPtr', pu) ← norm2 `bi `off natTy natTy onPtr
-    let (onExt', pe) ← norm1 `ev extTy onExt
-    let clean ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases #[dv, onLit', onPair', onInl', onInr', onPtr', onExt']
+    let (onCell', pc) ← norm1 `cid cidTy onCell
+    let (onAdt', pa) ← norm2 `name `mv adtNameTy mvTy onAdt
+    let clean ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases #[dv, onLit', onPair', onInl', onInr', onPtr', onCell', onAdt']
     let dist? ← ad?.mapM fun ad => mkAppMFast ``LeanDev.LLBCSharp.bind_matchDataValCases
-      #[dv, onLit', onPair', onInl', onInr', onPtr', onExt', ad.wrapK]
-    let pC ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases_eq_congr #[dv, pl, pp, pi, pr, pu, pe]
+      #[dv, onLit', onPair', onInl', onInr', onPtr', onCell', onAdt', ad.wrapK]
+    let pC ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases_eq_congr #[dv, pl, pp, pi, pr, pu, pc, pa]
     return some (clean, ← finishWrapProof ad? dist? pC pw)
   | _ =>
     if let some (c, f, t) := asBoolCases? w then
@@ -2282,7 +2490,9 @@ private partial def proveBindHomProj (eff sumRawTy cleanInvTy cleanExitTy sumCle
     withLocalDeclD nm₁ ty₁ fun x => withLocalDeclD nm₂ ty₂ fun y => do
       let (c, p) ← go (fn.beta #[x, y]); pure (← mkLambdaFVars #[x, y] c, ← mkLambdaFVars #[x, y] p)
   let dvTy := mkConst ``LeanDev.LLBCSharp.DataVal; let intTy := mkConst ``Int; let natTy := mkConst ``Nat
-  let extTy := mkConst ``LeanDev.LLBC.ExternVal
+  let cidTy := mkConst ``LeanDev.LLBC.CellId
+  let adtNameTy := mkConst ``LeanDev.LLBC.AdtName
+  let mvTy := mkConst ``LeanDev.LLBC.ModelVal
   match_expr t with
   | LeanDev.ITree.ITree.ret _ _ v =>
     let vClean ← match_expr v with
@@ -2352,13 +2562,14 @@ private partial def proveBindHomProj (eff sumRawTy cleanInvTy cleanExitTy sumCle
     let p₁ ← mkAppMFast ``LeanDev.LLBCSharp.bind_matchLitCases #[l, bF, bT, fInt, u₀, kProj]
     let p₂ ← mkAppMFast ``LeanDev.LLBCSharp.matchLitCases_eq_congr #[l, pf, pt, pi, pu]
     return (clean, ← mkEqTransFast p₁ p₂)
-  | LeanDev.LLBCSharp.matchDataValCases _ dv onLit onPair onInl onInr onPtr onExt =>
+  | LeanDev.LLBCSharp.matchDataValCases _ dv onLit onPair onInl onInr onPtr onCell onAdt =>
     let (onLit', pl) ← go1 `l (mkConst ``LeanDev.LLBC.Lit) onLit; let (onPair', pp) ← go2 `a `b dvTy dvTy onPair
     let (onInl', pi) ← go1 `a dvTy onInl; let (onInr', pr) ← go1 `b dvTy onInr
-    let (onPtr', pu) ← go2 `bi `off natTy natTy onPtr; let (onExt', pe) ← go1 `ev extTy onExt
-    let clean ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases #[← strip dv, onLit', onPair', onInl', onInr', onPtr', onExt']
-    let p₁ ← mkAppMFast ``LeanDev.LLBCSharp.bind_matchDataValCases #[dv, onLit, onPair, onInl, onInr, onPtr, onExt, kProj]
-    let p₂ ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases_eq_congr #[dv, pl, pp, pi, pr, pu, pe]
+    let (onPtr', pu) ← go2 `bi `off natTy natTy onPtr
+    let (onCell', pc) ← go1 `cid cidTy onCell; let (onAdt', pa) ← go2 `name `mv adtNameTy mvTy onAdt
+    let clean ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases #[← strip dv, onLit', onPair', onInl', onInr', onPtr', onCell', onAdt']
+    let p₁ ← mkAppMFast ``LeanDev.LLBCSharp.bind_matchDataValCases #[dv, onLit, onPair, onInl, onInr, onPtr, onCell, onAdt, kProj]
+    let p₂ ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases_eq_congr #[dv, pl, pp, pi, pr, pu, pc, pa]
     return (clean, ← mkEqTransFast p₁ p₂)
   | _ =>
     let outCleanTy ← mkAppM ``LeanDev.ITree.ITree #[baseE, sumCleanTy]
@@ -2552,7 +2763,10 @@ private def distributeBindCtrl? (u' k : Expr) : MetaM (Option (Expr × Expr)) :=
     withLocalDeclD nm₁ ty₁ fun x => withLocalDeclD nm₂ ty₂ fun y => do
       mkLambdaFVars #[x, y] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[fn.beta #[x, y], k])
   let dvTy := mkConst ``LeanDev.LLBCSharp.DataVal
-  let intTy := mkConst ``Int; let natTy := mkConst ``Nat; let extTy := mkConst ``LeanDev.LLBC.ExternVal
+  let intTy := mkConst ``Int; let natTy := mkConst ``Nat
+  let cidTy := mkConst ``LeanDev.LLBC.CellId
+  let adtNameTy := mkConst ``LeanDev.LLBC.AdtName
+  let mvTy := mkConst ``LeanDev.LLBC.ModelVal
   match_expr u' with
   | ite _ c inst t f =>
     let t' ← mkAppMFast ``LeanDev.ITree.ITree.bind #[t, k]; let f' ← mkAppMFast ``LeanDev.ITree.ITree.bind #[f, k]
@@ -2587,14 +2801,15 @@ private def distributeBindCtrl? (u' k : Expr) : MetaM (Option (Expr × Expr)) :=
     let u₀ ← mkAppMFast ``LeanDev.ITree.ITree.bind #[u, k]
     let rhs ← mkAppMFast ``LeanDev.LLBCSharp.matchLitCases #[l, bF', bT', fInt', u₀]
     return some (rhs, ← mkAppMFast ``LeanDev.LLBCSharp.bind_matchLitCases #[l, bF, bT, fInt, u, k])
-  | LeanDev.LLBCSharp.matchDataValCases _ dv onLit onPair onInl onInr onPtr onExt =>
+  | LeanDev.LLBCSharp.matchDataValCases _ dv onLit onPair onInl onInr onPtr onCell onAdt =>
     let onLit' ← bind1 `l (mkConst ``LeanDev.LLBC.Lit) onLit
     let onPair' ← bind2 `a `b dvTy dvTy onPair
     let onInl' ← bind1 `a dvTy onInl; let onInr' ← bind1 `b dvTy onInr
     let onPtr' ← bind2 `bi `off natTy natTy onPtr
-    let onExt' ← bind1 `ev extTy onExt
-    let rhs ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases #[dv, onLit', onPair', onInl', onInr', onPtr', onExt']
-    return some (rhs, ← mkAppMFast ``LeanDev.LLBCSharp.bind_matchDataValCases #[dv, onLit, onPair, onInl, onInr, onPtr, onExt, k])
+    let onCell' ← bind1 `cid cidTy onCell
+    let onAdt' ← bind2 `name `mv adtNameTy mvTy onAdt
+    let rhs ← mkAppMFast ``LeanDev.LLBCSharp.matchDataValCases #[dv, onLit', onPair', onInl', onInr', onPtr', onCell', onAdt']
+    return some (rhs, ← mkAppMFast ``LeanDev.LLBCSharp.bind_matchDataValCases #[dv, onLit, onPair, onInl, onInr, onPtr, onCell, onAdt, k])
   | _ =>
     if let some (c, f, t) := asBoolCases? u' then
       let f' ← mkAppMFast ``LeanDev.ITree.ITree.bind #[f, k]; let t' ← mkAppMFast ``LeanDev.ITree.ITree.bind #[t, k]

@@ -32,6 +32,14 @@ theorem step_of_bubbleCtx {Ki : EctxItem} {eff : Effect} {e e' : Expr} {σ σ' :
     cases Ki <;> simp [EctxItem.fillItem] at he
     exact False.elim (EctxItem.valExprs_ne_append_not_normalVal
       (fun _ h => by injection h with h'; injection h') (hargs.symm.trans he.2))
+  | forkDetachedS hargs =>
+    cases Ki <;> simp [EctxItem.fillItem] at he
+    exact False.elim (EctxItem.valExprs_ne_append_not_normalVal
+      (fun _ h => by injection h with h'; injection h') (hargs.symm.trans he.2))
+  | forkChanS hargs =>
+    cases Ki <;> simp [EctxItem.fillItem] at he
+    exact False.elim (EctxItem.valExprs_ne_append_not_normalVal
+      (fun _ h => by injection h with h'; injection h') (hargs.symm.trans he.2.2))
   | _ =>
     cases Ki <;> simp [EctxItem.fillItem, EctxItem.isBubbleCtx] at hKi he
 
@@ -52,12 +60,18 @@ theorem deterministic {e e₁ e₂ : Expr} {σ σ₁ σ₂ : RtState}
     cases h₂ with
     | projS => exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .projS
-  | loadS hread₁ =>
+  | beginLoadS hread₁ =>
     cases h₂ with
-    | loadS hread₂ =>
+    | beginLoadS hread₂ =>
       cases Option.some.inj (hread₁.symm.trans hread₂)
       exact ⟨rfl, rfl, rfl, rfl⟩
-    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.loadS hread₁)
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.beginLoadS hread₁)
+  | endLoadS hread₁ =>
+    cases h₂ with
+    | endLoadS hread₂ =>
+      cases Option.some.inj (hread₁.symm.trans hread₂)
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.endLoadS hread₁)
   | splatS =>
     cases h₂ with
     | splatS => exact ⟨rfl, rfl, rfl, rfl⟩
@@ -74,12 +88,18 @@ theorem deterministic {e e₁ e₂ : Expr} {σ σ₁ σ₂ : RtState}
     cases h₂ with
     | ptrAddS _ => exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.ptrAddS hnonneg₁)
-  | storeS hwrite₁ =>
+  | beginStoreS hne₁ hwrite₁ =>
     cases h₂ with
-    | storeS hwrite₂ =>
+    | beginStoreS _ hwrite₂ =>
       cases Option.some.inj (hwrite₁.symm.trans hwrite₂)
       exact ⟨rfl, rfl, rfl, rfl⟩
-    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.storeS hwrite₁)
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.beginStoreS hne₁ hwrite₁)
+  | endStoreS hwrite₁ =>
+    cases h₂ with
+    | endStoreS hwrite₂ =>
+      cases Option.some.inj (hwrite₁.symm.trans hwrite₂)
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.endStoreS hwrite₁)
   | allocS halloc₁ =>
     cases h₂ with
     | allocS halloc₂ =>
@@ -98,10 +118,10 @@ theorem deterministic {e e₁ e₂ : Expr} {σ σ₁ σ₂ : RtState}
       cases Option.some.inj (hdealloc₁.symm.trans hdealloc₂)
       exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.freeS hdealloc₁)
-  | outputS hread₁ =>
+  | outputS hblk₁ hbound₁ =>
     cases h₂ with
-    | outputS _ => exact ⟨rfl, rfl, rfl, rfl⟩
-    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.outputS hread₁)
+    | outputS _ _ => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.outputS hblk₁ hbound₁)
   | seqS =>
     cases h₂ with
     | seqS => exact ⟨rfl, rfl, rfl, rfl⟩
@@ -159,6 +179,47 @@ theorem deterministic {e e₁ e₂ : Expr} {σ σ₁ σ₂ : RtState}
     cases h₂ with
     | callWrapPanicS => exact ⟨rfl, rfl, rfl, rfl⟩
     | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .callWrapPanicS
+  | atomicLoadS hblk₁ hoff₁ hidle₁ =>
+    cases h₂ with
+    | atomicLoadS hblk₂ hoff₂ _ =>
+      cases Option.some.inj (hblk₁.symm.trans hblk₂)
+      cases Option.some.inj (hoff₁.symm.trans hoff₂)
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.atomicLoadS hblk₁ hoff₁ hidle₁)
+  | atomicStoreS hblk₁ hoff₁ hidle₁ =>
+    cases h₂ with
+    | atomicStoreS hblk₂ hoff₂ _ =>
+      cases Option.some.inj (hblk₁.symm.trans hblk₂)
+      cases Option.some.inj (hoff₁.symm.trans hoff₂)
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.atomicStoreS hblk₁ hoff₁ hidle₁)
+  | casS hblk₁ hoff₁ hidle₁ =>
+    cases h₂ with
+    | casS hblk₂ hoff₂ _ =>
+      cases Option.some.inj (hblk₁.symm.trans hblk₂)
+      cases Option.some.inj (hoff₁.symm.trans hoff₂)
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.casS hblk₁ hoff₁ hidle₁)
+  | forkDetachedS hargs₁ =>
+    cases h₂ with
+    | forkDetachedS hargs₂ =>
+      cases EctxItem.valExprs_inj (hargs₁.symm.trans hargs₂)
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.forkDetachedS hargs₁)
+  | forkChanS hargs₁ =>
+    cases h₂ with
+    | forkChanS hargs₂ =>
+      cases EctxItem.valExprs_inj (hargs₁.symm.trans hargs₂)
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ (.forkChanS hargs₁)
+  | threadRootValS =>
+    cases h₂ with
+    | threadRootValS => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .threadRootValS
+  | threadRootPanicS =>
+    cases h₂ with
+    | threadRootPanicS => exact ⟨rfl, rfl, rfl, rfl⟩
+    | bubbleEff hKi₂ he₂ => exact step_of_bubbleCtx hKi₂ he₂ .threadRootPanicS
 
 end HeadStep
 
@@ -261,19 +322,38 @@ instance pureExec_callWrap_panic (localBlocks : List BlockId) (retBlock : BlockI
       (Expr.val (.eff .panic)) :=
   pureExec_of_pureBaseStep fun _ _ => .callWrapPanicS
 
+instance pureExec_threadRoot_val (a_chan : Addr) (vs_ret : PLVal) :
+    Language.PureExec (State := RtState) (Obs := Unit) True 1
+      (Expr.threadRoot a_chan (.val (.val vs_ret)))
+      (if vs_ret.isEmpty then
+        Expr.atomicStore (.val (.val [.ptr a_chan])) (.val (.val [.lit (.int 1)]))
+      else
+        Expr.seq
+          (Expr.store (.val (.val [.ptr (a_chan.shift 1)])) (.val (.val vs_ret)))
+          (Expr.atomicStore (.val (.val [.ptr a_chan])) (.val (.val [.lit (.int 1)])))) :=
+  pureExec_of_pureBaseStep fun _ _ => .threadRootValS
+
+instance pureExec_threadRoot_panic (a_chan : Addr) :
+    Language.PureExec (State := RtState) (Obs := Unit) True 1
+      (Expr.threadRoot a_chan (.val (.eff .panic)))
+      (Expr.atomicStore (.val (.val [.ptr a_chan])) (.val (.val [.lit (.int (-1))]))) :=
+  pureExec_of_pureBaseStep fun _ _ => .threadRootPanicS
+
 instance pureExec_bubbleEff (Ki : EctxItem) (eff : Effect) :
     Language.PureExec (State := RtState) (Obs := Unit) (Ki.isBubbleCtx = true) 1
       (Ki.fillItem (.val (.eff eff))) (Expr.val (.eff eff)) :=
   pureExec_of_pureBaseStep fun hKi _ => .bubbleEff hKi rfl
 
-/-- Atomic instances for heap-accessing head redexes (`load`, `store`, `output`, `callWrapRet`). -/
-instance atomic_load (v : RtVal) (sz : Nat) (a : Language.Atomicity) :
-    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.load (.val v) sz) := by
+/-- Atomic instances for intermediate and single-step heap-accessing head redexes
+    (`endLoad`, `endStore`, `alloc`, `allocDyn`, `free`, `output`, `callWrapRet`).
+    Note that `Expr.load` and `Expr.store` are non-atomic (2-step) and therefore have NO `Atomic` instance. -/
+instance atomic_endLoad (addr : Addr) (sz : Nat) (a : Language.Atomicity) :
+    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.endLoad addr sz) := by
   apply EctxLanguage.Atomic.ofBaseAtomic
   · intro σ obs e' σ' efs hstep
     have hval : ∃ w : RtVal, e' = .val w := by
       cases hstep with
-      | loadS _ => exact ⟨_, rfl⟩
+      | endLoadS _ => exact ⟨_, rfl⟩
       | bubbleEff _ _ => exact ⟨_, rfl⟩
     rcases hval with ⟨w, rfl⟩
     cases a
@@ -282,15 +362,14 @@ instance atomic_load (v : RtVal) (sz : Nat) (a : Language.Atomicity) :
   · apply EctxItemLanguage.subredexes_are_values
     intro Ki e' heq
     cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
-    rcases heq with ⟨rfl, _⟩; rfl
 
-instance atomic_store (v₁ v₂ : RtVal) (a : Language.Atomicity) :
-    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.store (.val v₁) (.val v₂)) := by
+instance atomic_endStore (addr : Addr) (v : PLVal) (a : Language.Atomicity) :
+    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.endStore addr v) := by
   apply EctxLanguage.Atomic.ofBaseAtomic
   · intro σ obs e' σ' efs hstep
     have hval : ∃ w : RtVal, e' = .val w := by
       cases hstep with
-      | storeS _ => exact ⟨_, rfl⟩
+      | endStoreS _ => exact ⟨_, rfl⟩
       | bubbleEff _ _ => exact ⟨_, rfl⟩
     rcases hval with ⟨w, rfl⟩
     cases a
@@ -299,8 +378,6 @@ instance atomic_store (v₁ v₂ : RtVal) (a : Language.Atomicity) :
   · apply EctxItemLanguage.subredexes_are_values
     intro Ki e' heq
     cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
-    · rcases heq with ⟨_, rfl⟩; rfl
-    · rcases heq with ⟨rfl, _⟩; rfl
 
 instance atomic_alloc (sz : Nat) (a : Language.Atomicity) :
     Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.alloc sz) := by
@@ -389,6 +466,62 @@ instance atomic_callWrap_val (localBlocks : List BlockId) (retBlock : BlockId) (
     cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
     rcases heq with ⟨_, _, _, rfl⟩; rfl
 
+instance atomic_atomicLoad (v : RtVal) (a : Language.Atomicity) :
+    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a (Expr.atomicLoad (.val v)) := by
+  apply EctxLanguage.Atomic.ofBaseAtomic
+  · intro σ obs e' σ' efs hstep
+    have hval : ∃ w : RtVal, e' = .val w := by
+      cases hstep with
+      | atomicLoadS _ _ _ => exact ⟨_, rfl⟩
+      | bubbleEff _ _ => exact ⟨_, rfl⟩
+    rcases hval with ⟨w, rfl⟩
+    cases a
+    · intro obs e'' σ'' efs'' hp; have := Language.val_stuck hp; simp at this
+    · rfl
+  · apply EctxItemLanguage.subredexes_are_values
+    intro Ki e' heq
+    cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
+    subst heq; rfl
+
+instance atomic_atomicStore (v₁ v₂ : RtVal) (a : Language.Atomicity) :
+    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a
+      (Expr.atomicStore (.val v₁) (.val v₂)) := by
+  apply EctxLanguage.Atomic.ofBaseAtomic
+  · intro σ obs e' σ' efs hstep
+    have hval : ∃ w : RtVal, e' = .val w := by
+      cases hstep with
+      | atomicStoreS _ _ _ => exact ⟨_, rfl⟩
+      | bubbleEff _ _ => exact ⟨_, rfl⟩
+    rcases hval with ⟨w, rfl⟩
+    cases a
+    · intro obs e'' σ'' efs'' hp; have := Language.val_stuck hp; simp at this
+    · rfl
+  · apply EctxItemLanguage.subredexes_are_values
+    intro Ki e' heq
+    cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
+    rcases heq with ⟨rfl, _⟩; rfl
+    · rcases heq with ⟨_, rfl⟩; rfl
+
+instance atomic_cas (v₁ v₂ v₃ : RtVal) (a : Language.Atomicity) :
+    Language.Atomic (State := RtState) (Obs := Unit) (Val := RtVal) a
+      (Expr.cas (.val v₁) (.val v₂) (.val v₃)) := by
+  apply EctxLanguage.Atomic.ofBaseAtomic
+  · intro σ obs e' σ' efs hstep
+    have hval : ∃ w : RtVal, e' = .val w := by
+      cases hstep with
+      | casS _ _ _ => exact ⟨_, rfl⟩
+      | bubbleEff _ _ => exact ⟨_, rfl⟩
+    rcases hval with ⟨w, rfl⟩
+    cases a
+    · intro obs e'' σ'' efs'' hp; have := Language.val_stuck hp; simp at this
+    · rfl
+  · apply EctxItemLanguage.subredexes_are_values
+    intro Ki e' heq
+    cases Ki <;> simp [fillItem, EctxItem.fillItem] at heq
+    · rcases heq with ⟨rfl, _⟩; rfl
+    · rcases heq with ⟨_, rfl, _⟩; rfl
+    · rcases heq with ⟨_, _, rfl⟩; rfl
+
 /-! ## Section 3: Context-Item Multi-Step Inversion and Divergence Facts -/
 
 namespace Step
@@ -419,7 +552,7 @@ theorem get?_varMap_insert (vmap : VarMap) (x y : Var) (bi : BlockId) :
   · have hne : (y == x) = false := beq_false_of_ne ( Ne.symm h )
     simp [h, hne]
 
-theorem allocParams_length {vmap vmap' : VarMap} {heap heap' : Mem}
+theorem allocParams_length {vmap vmap' : VarMap} {heap heap' : RtMem}
     {params : List Var} {argVals : List PLVal} {paramBlocks : List BlockId}
     (halloc : allocParams vmap heap params argVals = some (vmap', heap', paramBlocks)) :
     paramBlocks.length = argVals.length := by
@@ -437,8 +570,8 @@ theorem allocParams_length {vmap vmap' : VarMap} {heap heap' : Mem}
       | none =>
         rw [hget] at halloc; simp only [] at halloc
         cases halloc' : allocParams
-            (Iris.Std.PartialMap.insert (M := VarMapF) vmap x (Mem.allocBlock heap v).1)
-            (Mem.allocBlock heap v).2 xs vs with
+            (Iris.Std.PartialMap.insert (M := VarMapF) vmap x (RtMem.allocBlock heap v).1)
+            (RtMem.allocBlock heap v).2 xs vs with
         | none => rw [halloc'] at halloc; simp at halloc
         | some res =>
           rcases res with ⟨_, _, bis⟩
@@ -447,7 +580,7 @@ theorem allocParams_length {vmap vmap' : VarMap} {heap heap' : Mem}
           rcases halloc with ⟨rfl, rfl, rfl⟩
           simp [ih halloc']
 
-theorem allocLocals_length {vmap vmap' : VarMap} {heap heap' : Mem}
+theorem allocLocals_length {vmap vmap' : VarMap} {heap heap' : RtMem}
     {vars : List (Var × Nat)} {localBlocks : List BlockId}
     (halloc : allocLocals vmap heap vars = some (vmap', heap', localBlocks)) :
     localBlocks.length = vars.length := by
@@ -464,8 +597,8 @@ theorem allocLocals_length {vmap vmap' : VarMap} {heap heap' : Mem}
       rw [hget] at halloc; simp only [] at halloc
       cases halloc' : allocLocals
           (Iris.Std.PartialMap.insert (M := VarMapF) vmap x
-            (Mem.allocBlock heap (List.replicate sz .bot)).1)
-          (Mem.allocBlock heap (List.replicate sz .bot)).2 rest with
+            (RtMem.allocBlock heap (List.replicate sz .bot)).1)
+          (RtMem.allocBlock heap (List.replicate sz .bot)).2 rest with
       | none => rw [halloc'] at halloc; simp at halloc
       | some res =>
         rcases res with ⟨_, _, bis⟩
@@ -476,7 +609,7 @@ theorem allocLocals_length {vmap vmap' : VarMap} {heap heap' : Mem}
 
 /-- `allocParams` is total whenever `params.length = argVals.length`
     and `(bs ++ params).Nodup` for the domain `bs` of `vmap`. -/
-theorem allocParams_isSome_of_nodup (vmap : VarMap) (heap : Mem)
+theorem allocParams_isSome_of_nodup (vmap : VarMap) (heap : RtMem)
     (bs : List Var) (params : List Var) (argVals : List PLVal)
     (hdom : ∀ x, Iris.Std.PartialMap.get? (M := VarMapF) vmap x = none ↔ x ∉ bs)
     (hlen : params.length = argVals.length)
@@ -504,8 +637,8 @@ theorem allocParams_isSome_of_nodup (vmap : VarMap) (heap : Mem)
         exact hsub.2.2 x hx x (List.mem_cons_self ..) rfl
       have hget : Iris.Std.PartialMap.get? (M := VarMapF) vmap x = none :=
         (hdom x).mpr hx_not_bs
-      let bi := (Mem.allocBlock heap v).1
-      let heap₁ := (Mem.allocBlock heap v).2
+      let bi := (RtMem.allocBlock heap v).1
+      let heap₁ := (RtMem.allocBlock heap v).2
       let vmap₁ := Iris.Std.PartialMap.insert (M := VarMapF) vmap x bi
       have hdom₁ : ∀ y, Iris.Std.PartialMap.get? (M := VarMapF) vmap₁ y = none ↔ y ∉ bs ++ [x] := by
         intro y
@@ -522,7 +655,7 @@ theorem allocParams_isSome_of_nodup (vmap : VarMap) (heap : Mem)
 
 /-- `allocLocals` is total whenever `(bs ++ vars.map Prod.fst).Nodup`
     for the domain `bs` of `vmap`. -/
-theorem allocLocals_isSome_of_nodup (vmap : VarMap) (heap : Mem)
+theorem allocLocals_isSome_of_nodup (vmap : VarMap) (heap : RtMem)
     (bs : List Var) (vars : List (Var × Nat))
     (hdom : ∀ x, Iris.Std.PartialMap.get? (M := VarMapF) vmap x = none ↔ x ∉ bs)
     (hnodup : (bs ++ vars.map Prod.fst).Nodup) :
@@ -546,8 +679,8 @@ theorem allocLocals_isSome_of_nodup (vmap : VarMap) (heap : Mem)
       exact hsub.2.2 x hx x (List.mem_cons_self ..) rfl
     have hget : Iris.Std.PartialMap.get? (M := VarMapF) vmap x = none :=
       (hdom x).mpr hx_not_bs
-    let bi := (Mem.allocBlock heap (List.replicate sz .bot)).1
-    let heap₁ := (Mem.allocBlock heap (List.replicate sz .bot)).2
+    let bi := (RtMem.allocBlock heap (List.replicate sz .bot)).1
+    let heap₁ := (RtMem.allocBlock heap (List.replicate sz .bot)).2
     let vmap₁ := Iris.Std.PartialMap.insert (M := VarMapF) vmap x bi
     have hdom₁ : ∀ y, Iris.Std.PartialMap.get? (M := VarMapF) vmap₁ y = none ↔ y ∉ bs ++ [x] := by
       intro y
@@ -564,7 +697,7 @@ theorem allocLocals_isSome_of_nodup (vmap : VarMap) (heap : Mem)
 
 /-- `initCallFrame` is total whenever `fd.params.length = argVals.length`
     and `(fd.params ++ fd.retVar :: fd.locals.map Prod.fst).Nodup`. -/
-theorem initCallFrame_isSome_of_nodup (heap : Mem) (fd : FunDecl) (argVals : List PLVal)
+theorem initCallFrame_isSome_of_nodup (heap : RtMem) (fd : FunDecl) (argVals : List PLVal)
     (hlen : fd.params.length = argVals.length)
     (hnodup : (fd.params ++ fd.retVar :: fd.locals.map Prod.fst).Nodup) :
     ∃ calleeEnv heap' localBlocks retBlock,

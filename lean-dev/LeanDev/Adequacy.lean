@@ -38,7 +38,7 @@ theorem findFun?_of_mem_of_nodup {prog : LLBC.Prog} {fd : LLBC.FunDecl}
 
 /-- Initial `PL.Iris` runtime state for a compiled `LLBC` program (empty heap). -/
 abbrev initPLRtState (prog : LLBC.Prog) : PL.Iris.RtState :=
-  { fns := PL.Iris.Prog.toFnEnv (PL.compileProg prog), heap := (∅ : PL.Mem) }
+  { fns := PL.Iris.Prog.toFnEnv (PL.compileProg prog), heap := (∅ : PL.Iris.RtMem) }
 
 /-- Plain return-value postcondition on `PL.Iris.RtVal` induced by a native Lean postcondition `φ`. -/
 abbrev PLCallPostPlain (fd : LLBC.FunDecl)
@@ -48,7 +48,7 @@ abbrev PLCallPostPlain (fd : LLBC.FunDecl)
       (x : LLBCSharp.eraseTy (LLBCSharp.toSymbolicTy fd.retTy)),
     w = .val vs_ret ∧ vs_ret.length = fd.retTy.sizeof ∧
     LLBCSharp.IrisWP.OwnPlainValTy (LLBCSharp.toSymbolicTy fd.retTy) v_ret_llbc hv_ret ∧
-    LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret ∧
+    LLBC.PlainValConcretizes v_ret_llbc vs_ret ∧
     hv_ret = LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy fd.retTy) x ∧ φ x
 
 theorem adequate_mono {s : _root_.Iris.Stuckness}
@@ -63,14 +63,15 @@ theorem plCallPostPlain_eq_lit {τ : LLBC.Ty} {l : LLBC.Lit} {w : PL.Iris.RtVal}
     {vs_ret : PL.PLVal} {v_ret_llbc : LLBC.Val} {hv_ret : LLBCSharp.DataVal}
     (hw : w = .val vs_ret)
     (hp : LLBCSharp.IrisWP.OwnPlainValTy (LLBCSharp.toSymbolicTy τ) v_ret_llbc hv_ret)
-    (hvc : LLBC.Iris.ValConcretizes (fun _ => default) v_ret_llbc vs_ret)
+    (hvc : LLBC.PlainValConcretizes v_ret_llbc vs_ret)
     (hlit : hv_ret = .lit l) :
     w = .val [.lit (PL.compileLit l)] := by
   subst hw hlit
   have hpv := hp.to_ownPlainVal
   cases hpv with
   | lit _ =>
-    cases hvc
+    dsimp only [LLBC.PlainValConcretizes] at hvc
+    subst hvc
     rfl
 
 /-- Direct end-to-end Iris `.NotStuck` adequacy for any 0-parameter plain-returning function `fd`

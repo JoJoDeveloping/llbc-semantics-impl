@@ -122,7 +122,7 @@ private theorem posFrac_subOf_step_eq {q q_c : PosFrac} {δ : LLBC.ValStep} {D D
   change (((q.step δ).subOf (D.step δ) _).val.fn p).val = (q_c.val.fn p).val
   grind
 
-theorem OwnShrPayload.srvFresh {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} {Ω : State}
+theorem OwnShrPayload.srvFresh {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} {Ω : State}
     {v v_k v_f : Val} {splits : List (Loan × Loan)}
     (hpart : SharedReborrowVal Ω v v_k v_f splits)
     (hnd : v.allLoansShr.Nodup) (hnd_sp : (splits.map Prod.snd).Nodup)
@@ -132,13 +132,13 @@ theorem OwnShrPayload.srvFresh {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataE
     ∀ {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : DataVal},
       SrvBound ρ v_f hv →
       (∀ ℓ ∈ v.allLoansShr, fl ℓ = G ℓ) →
-      OwnShrPayload (GF := GF) L S ρ q a fb fl v u hv ⊢
+      OwnShrPayload (GF := GF) γt L S ρ q a fb fl v u hv ⊢
         ∃ (q' : PosFrac) (fl' : FracMap) (u' : LLBC.Val),
           ⌜q.val = q'.val + embedLoans (movedOnly v_f splits G) v_k ∧
            (∀ ℓ, fl' ℓ = if v_f.containsLoanShr ℓ = Bool.true then G (splitRen splits ℓ) else none) ∧
            u'.stripShrLoans = u.stripShrLoans ∧ u'.sizeof = u.sizeof ∧
            (u.isLLBC = Bool.true → u'.isLLBC = Bool.true)⌝ ∗
-          OwnShrPayload L S ρ q' a fb fl' v_f u' hv := by
+          OwnShrPayload γt L S ρ q' a fb fl' v_f u' hv := by
   induction hpart with
   | lit _ | rawPtr _ _ _ | borrowShr _ _ =>
     intro q a fb fl u hv _ _

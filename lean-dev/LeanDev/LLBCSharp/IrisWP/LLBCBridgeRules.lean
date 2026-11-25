@@ -5,7 +5,8 @@ import LeanDev.LLBCSharp.IrisWP.PureReorgRelFacts
 # `LLBC.Iris` ↔ `OwnVal` / `LLBCSharp` WP Bridge Rules (`LLBCBridgeRules`)
 
 Bridges `LLBCSharp` symbolic / place / operand / rvalue / branching / call-frame
-judgments to `LLBC.Iris.WeakestPre` (`TWP` and `WP`) over `OwnValFrac` / `OwnVal`.
+judgments to `LLBC.Iris.WeakestPre` (`LTWP γt`, `LWP γt`, `LUpd γt`, `TWP`, and `WP`)
+over `OwnValFrac` / `OwnVal`.
 -/
 
 namespace LeanDev.LLBCSharp.IrisWP
@@ -20,13 +21,13 @@ open LeanDev.LLBC.Iris
     ofSymbolicLit l = toLLBCLit l := by
   cases l <;> rfl
 
+theorem ofSymbolicTy_eq_toLLBCTy (τ : LLBCSharp.Ty) :
+    ofSymbolicTy τ = toLLBCTy τ := by
+  induction τ <;> simp [ofSymbolicTy, toLLBCTy, *]
+
 @[simp] theorem toLLBCTy_ofSymbolicTy (τ : LLBCSharp.Ty) :
-    (ofSymbolicTy τ).sizeof = τ.sizeof := by
-  induction τ with
-  | bool | int | unit | rawPtr _ | extern _ => rfl
-  | pair τ₀ τ₁ ih₀ ih₁ => simp [ofSymbolicTy, LLBC.Ty.sizeof, LLBCSharp.Ty.sizeof, ih₀, ih₁]
-  | sum τ₀ τ₁ ih₀ ih₁ => simp [ofSymbolicTy, LLBC.Ty.sizeof, LLBCSharp.Ty.sizeof, ih₀, ih₁]
-  | ref _ τ _ | refMut _ τ _ => simp [ofSymbolicTy, LLBC.Ty.sizeof, LLBCSharp.Ty.sizeof]
+    (ofSymbolicTy τ).sizeof = τ.sizeof :=
+  ofSymbolicTy_sizeof τ
 
 @[simp] theorem compileFieldOffset_ofSymbolic (τ : LLBCSharp.Ty) (f : LLBCSharp.Field) :
     PL.compileFieldOffset (ofSymbolicTy τ) (ofSymbolicField f) =
@@ -60,21 +61,25 @@ variable {s : Stuckness} {E : CoPset}
 
 /-! ## Section 2: Program & Block Registration / Unregistration Frame Helpers -/
 
-theorem llbcInv_unregister_blocks (hsub : ↑llbcN ⊆ E) :
+/-- Unregister a list of call-frame blocks `(p.1 ↦var[γt] p.2)` from `LLBCThread γt` (`==∗`),
+    packing each value into a fresh anonymous binding `u_drop ↦anon[γt] v`. -/
+theorem llbcThread_unregister_blocks_bupd {γt : LLBC.ThreadId} :
     ∀ (blocks : List PL.BlockId) (vs : List LLBC.Val),
       blocks.length = vs.length →
       (∀ v ∈ vs, v.hasOuterLoan = Bool.false) →
-      ⊢@{IProp GF} LLBCInv -∗ ([∗list] p ∈ blocks.zip vs, (p.1 ↦var p.2)) ={E}=∗
+      ⊢@{IProp GF} LLBCThread γt -∗ ([∗list] p ∈ blocks.zip vs, (p.1 ↦var[γt] p.2)) ==∗
+        LLBCThread γt ∗
         ∃ bvs : List (PL.BlockId × PL.PLVal),
           ⌜bvs.map Prod.fst = blocks⌝ ∗ PL.Iris.ownBlocks bvs ∗
-          ([∗list] v ∈ vs, ∃ u_drop, u_drop ↦anon v) := by
+          ([∗list] v ∈ vs, ∃ u_drop, u_drop ↦anon[γt] v) := by
   intro blocks
   induction blocks with
   | nil =>
     intro vs hlen _
     cases vs <;> simp at hlen
     simp only [List.zip_nil_left, Algebra.BigOpL.bigOpL_nil]
-    iintro _ _; imodintro; iexists []; simp only [List.map_nil, PL.Iris.ownBlocks_nil]
+    iintro Hth _; imodintro; iframe Hth
+    iexists []; simp only [List.map_nil, PL.Iris.ownBlocks_nil]
     isplit; · itrivial
     isplit <;> itrivial
   | cons bi bs ih =>
@@ -84,18 +89,85 @@ theorem llbcInv_unregister_blocks (hsub : ↑llbcN ⊆ E) :
     | cons v vs' =>
       simp only [List.length_cons, Nat.succ.injEq] at hlen
       simp only [List.zip_cons_cons, Algebra.BigOpL.bigOpL_cons]
-      iintro #Hinv ⟨Hbi, Hbs⟩
-      imod (llbcInv_unregister_block hsub (hloan v List.mem_cons_self)) $$ Hinv Hbi with
-        ⟨%vs₀, %u_drop, %hlen₀, _, Hsz, Hsl, Hanon⟩
-      imod (ih vs' hlen fun w hw => hloan w (List.mem_cons_of_mem _ hw)) $$ Hinv Hbs with
-        ⟨%bvs', %hbvs', Hbvs', Hanons⟩
+      iintro Hth ⟨Hbi, Hbs⟩
+      imod (llbcThread_unregister_block_bupd (hloan v List.mem_cons_self)) $$ Hth Hbi with
+        ⟨Hth₁, %vs₀, %u_drop, %hlen₀, _, Hsz, Hsl, Hanon⟩
+      imod (ih vs' hlen fun w hw => hloan w (List.mem_cons_of_mem _ hw)) $$ Hth₁ Hbs with
+        ⟨Hth₂, %bvs', %hbvs', Hbvs', Hanons⟩
       imodintro
+      iframe Hth₂
       iexists ((bi, vs₀) :: bvs')
       simp only [List.map_cons, PL.Iris.ownBlocks_cons, hlen₀]
       isplit; · ipureintro; congr 1
       isplitl [Hsz Hsl Hbvs']; · iframe Hsz Hsl Hbvs'
       · isplitl [Hanon]; · iexists u_drop; iexact Hanon
         · iexact Hanons
+
+/-- Thread-local update (`LUpd γt E`, arbitrary `E`) unregistering a list of call-frame
+    blocks `(p.1 ↦var[γt] p.2)` into anonymous bindings `u_drop ↦anon[γt] v`. -/
+theorem llbcThread_unregister_blocks {γt : LLBC.ThreadId}
+    (blocks : List PL.BlockId) (vs : List LLBC.Val)
+    (hlen : blocks.length = vs.length)
+    (hloan : ∀ v ∈ vs, v.hasOuterLoan = Bool.false) :
+    ⊢@{IProp GF} ([∗list] p ∈ blocks.zip vs, (p.1 ↦var[γt] p.2)) -∗
+      LUpd γt E iprop(∃ bvs : List (PL.BlockId × PL.PLVal),
+        ⌜bvs.map Prod.fst = blocks⌝ ∗ PL.Iris.ownBlocks bvs ∗
+        ([∗list] v ∈ vs, ∃ u_drop, u_drop ↦anon[γt] v)) :=
+  LUpd_bupd (llbcThread_unregister_blocks_bupd blocks vs hlen hloan)
+
+/-- Unregister a list of call-frame blocks `(p.1 ↦var[γt] p.2)` from `LLBCThread γt` (`==∗`)
+    into detached `ownVal γt v vs_v` payloads. -/
+theorem llbcThread_unregister_blocks_to_ownVal_bupd {γt : LLBC.ThreadId} :
+    ∀ (blocks : List PL.BlockId) (vs : List LLBC.Val),
+      blocks.length = vs.length →
+      (∀ v ∈ vs, v.hasOuterLoan = Bool.false) →
+      ⊢@{IProp GF} LLBCThread γt -∗ ([∗list] p ∈ blocks.zip vs, (p.1 ↦var[γt] p.2)) ==∗
+        LLBCThread γt ∗
+        ∃ bvs : List (PL.BlockId × PL.PLVal),
+          ⌜bvs.map Prod.fst = blocks⌝ ∗ PL.Iris.ownBlocks bvs ∗
+          ([∗list] v ∈ vs, ∃ vs_v, ownVal γt v vs_v) := by
+  intro blocks
+  induction blocks with
+  | nil =>
+    intro vs hlen _
+    cases vs <;> simp at hlen
+    simp only [List.zip_nil_left, Algebra.BigOpL.bigOpL_nil]
+    iintro Hth _; imodintro; iframe Hth
+    iexists []; simp only [List.map_nil, PL.Iris.ownBlocks_nil]
+    isplit; · itrivial
+    isplit <;> itrivial
+  | cons bi bs ih =>
+    intro vs hlen hloan
+    cases vs with
+    | nil => simp at hlen
+    | cons v vs' =>
+      simp only [List.length_cons, Nat.succ.injEq] at hlen
+      simp only [List.zip_cons_cons, Algebra.BigOpL.bigOpL_cons]
+      iintro Hth ⟨Hbi, Hbs⟩
+      imod (llbcThread_unregister_block_to_ownVal_bupd (hloan v List.mem_cons_self)) $$ Hth Hbi with
+        ⟨Hth₁, %vs₀, %hlen₀, Hsz, Hsl, Hown⟩
+      imod (ih vs' hlen fun w hw => hloan w (List.mem_cons_of_mem _ hw)) $$ Hth₁ Hbs with
+        ⟨Hth₂, %bvs', %hbvs', Hbvs', Howns⟩
+      imodintro
+      iframe Hth₂
+      iexists ((bi, vs₀) :: bvs')
+      simp only [List.map_cons, PL.Iris.ownBlocks_cons, hlen₀]
+      isplit; · ipureintro; congr 1
+      isplitl [Hsz Hsl Hbvs']; · iframe Hsz Hsl Hbvs'
+      · isplitl [Hown]; · iexists vs₀; iexact Hown
+        · iexact Howns
+
+/-- Thread-local update (`LUpd γt E`, arbitrary `E`) unregistering a list of call-frame
+    blocks `(p.1 ↦var[γt] p.2)` into detached `ownVal γt v vs_v` payloads. -/
+theorem llbcThread_unregister_blocks_to_ownVal {γt : LLBC.ThreadId}
+    (blocks : List PL.BlockId) (vs : List LLBC.Val)
+    (hlen : blocks.length = vs.length)
+    (hloan : ∀ v ∈ vs, v.hasOuterLoan = Bool.false) :
+    ⊢@{IProp GF} ([∗list] p ∈ blocks.zip vs, (p.1 ↦var[γt] p.2)) -∗
+      LUpd γt E iprop(∃ bvs : List (PL.BlockId × PL.PLVal),
+        ⌜bvs.map Prod.fst = blocks⌝ ∗ PL.Iris.ownBlocks bvs ∗
+        ([∗list] v ∈ vs, ∃ vs_v, ownVal γt v vs_v)) :=
+  LUpd_bupd (llbcThread_unregister_blocks_to_ownVal_bupd blocks vs hlen hloan)
 
 /-! ## Section 3: Place Resolution (`ResolvePlace` / `ReadPlace` → `HasHoleAddr` / `HasShrHoleAddr`) -/
 
@@ -126,8 +198,9 @@ theorem resolvePlace_owned_hole_facts {Ω : LLBCSharp.State}
 /-! ## Section 4: Operand / Rvalue Helper Facts and Call-Argument Evaluation
 
 The compositional operand, rvalue, place-projection and `ite` rules used by the soundness proofs
-are the ones from `LLBC.Iris.WeakestPre` (`twp_operand_left`, `twp_rval_unop`, `twp_place_proj`,
-`twp_place_proj_zero`, `wp_ite`, ...). -/
+are the ones from `LLBC.Iris.WeakestPre` (`ltwp_operand_left`, `twp_operand_left`,
+`ltwp_rval_unop`, `twp_rval_unop`, `ltwp_place_proj`, `twp_place_proj`,
+`ltwp_place_proj_zero`, `twp_place_proj_zero`, `lwp_ite`, `wp_ite`, ...). -/
 
 theorem hasValConcretizes_lit_bool_inv {b : Bool} {vs : PL.PLVal} :
     HasValConcretizes (GF := GF) (.lit (.bool b)) vs ⊢ ⌜vs = PL.PLVal.int (if b then 1 else 0)⌝ := by
@@ -159,6 +232,78 @@ theorem evalBinOp_eq (n₀ n₁ : Int) :
     PL.Iris.evalBinOp (PL.compileBinOp .eq) n₀ n₁ =
       PL.PLVal.int (if decide (n₀ = n₁) then 1 else 0) := by
   dsimp only [PL.Iris.evalBinOp, PL.compileBinOp]; split <;> simp_all
+
+def CallArgsLWP (γt : LLBC.ThreadId) (fnName : FunName) (Φ : PL.Iris.RtVal → IProp GF) :
+    List PL.PLVal → List PL.Iris.Expr → IProp GF
+  | before, [] =>
+      iprop(LWP γt (PL.Iris.Expr.call fnName (PL.Iris.EctxItem.valExprs before)) s E Φ)
+  | before, e :: after =>
+      iprop(LWP γt e s E (fun w =>
+        iprop(∃ v, ⌜w = .val v⌝ ∗ CallArgsLWP γt fnName Φ (before ++ [v]) after)))
+
+theorem lwp_call_eval_args {γt : LLBC.ThreadId} (fnName : FunName) (Φ : PL.Iris.RtVal → IProp GF) :
+    ∀ (after : List PL.Iris.Expr) (before : List PL.PLVal),
+      CallArgsLWP (s := s) (E := E) γt fnName Φ before after ⊢
+        LWP γt (PL.Iris.Expr.call fnName (PL.Iris.EctxItem.valExprs before ++ after)) s E Φ := by
+  intro after
+  induction after with
+  | nil =>
+    intro before
+    simp only [CallArgsLWP, List.append_nil]
+    exact BI.entails_refl
+  | cons e after ih =>
+    intro before
+    dsimp only [CallArgsLWP]
+    iintro H
+    rw [← show (PL.Iris.EctxItem.callArg fnName before after).fillItem e =
+        PL.Iris.Expr.call fnName (PL.Iris.EctxItem.valExprs before ++ e :: after) from rfl]
+    iapply (lwp_bind_fillItem (.callArg fnName before after))
+    iapply lwp_wand $$ H
+    iintro %w ⟨%v, %hw, Hrest⟩; subst hw
+    dsimp only [PL.Iris.EctxItem.fillItem]
+    have heq : PL.Iris.EctxItem.valExprs before ++ PL.Iris.Expr.val (PL.Iris.RtVal.val v) :: after =
+        PL.Iris.EctxItem.valExprs (before ++ [v]) ++ after := by
+      simp [PL.Iris.EctxItem.valExprs_append, PL.Iris.EctxItem.valExprs_cons,
+        PL.Iris.EctxItem.valExprs_nil]
+    rw [heq]
+    iapply ih
+    iexact Hrest
+
+def CallArgsLTWP (γt : LLBC.ThreadId) (fnName : FunName) (Φ : PL.Iris.RtVal → IProp GF) :
+    List PL.PLVal → List PL.Iris.Expr → IProp GF
+  | before, [] =>
+      iprop(LTWP γt (PL.Iris.Expr.call fnName (PL.Iris.EctxItem.valExprs before)) s E Φ)
+  | before, e :: after =>
+      iprop(LTWP γt e s E (fun w =>
+        iprop(∃ v, ⌜w = .val v⌝ ∗ CallArgsLTWP γt fnName Φ (before ++ [v]) after)))
+
+theorem ltwp_call_eval_args {γt : LLBC.ThreadId} (fnName : FunName) (Φ : PL.Iris.RtVal → IProp GF) :
+    ∀ (after : List PL.Iris.Expr) (before : List PL.PLVal),
+      CallArgsLTWP (s := s) (E := E) γt fnName Φ before after ⊢
+        LTWP γt (PL.Iris.Expr.call fnName (PL.Iris.EctxItem.valExprs before ++ after)) s E Φ := by
+  intro after
+  induction after with
+  | nil =>
+    intro before
+    simp only [CallArgsLTWP, List.append_nil]
+    exact BI.entails_refl
+  | cons e after ih =>
+    intro before
+    dsimp only [CallArgsLTWP]
+    iintro H
+    rw [← show (PL.Iris.EctxItem.callArg fnName before after).fillItem e =
+        PL.Iris.Expr.call fnName (PL.Iris.EctxItem.valExprs before ++ e :: after) from rfl]
+    iapply (ltwp_bind_fillItem (.callArg fnName before after))
+    iapply ltwp_wand $$ H
+    iintro %w ⟨%v, %hw, Hrest⟩; subst hw
+    dsimp only [PL.Iris.EctxItem.fillItem]
+    have heq : PL.Iris.EctxItem.valExprs before ++ PL.Iris.Expr.val (PL.Iris.RtVal.val v) :: after =
+        PL.Iris.EctxItem.valExprs (before ++ [v]) ++ after := by
+      simp [PL.Iris.EctxItem.valExprs_append, PL.Iris.EctxItem.valExprs_cons,
+        PL.Iris.EctxItem.valExprs_nil]
+    rw [heq]
+    iapply ih
+    iexact Hrest
 
 def CallArgsWP (fnName : FunName) (Φ : PL.Iris.RtVal → IProp GF) :
     List PL.PLVal → List PL.Iris.Expr → IProp GF

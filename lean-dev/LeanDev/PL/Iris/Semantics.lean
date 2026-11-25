@@ -29,7 +29,7 @@ namespace EctxItem
 /-- An `EctxItem` unconditionally bubbles all effects `eff : Effect` unless it is
     `.loop` (which catches `brk`/`cont`) or `.callWrap` (which catches `ret` and only bubbles `panic`). -/
 def isBubbleCtx : EctxItem → Bool
-  | .loop _ | .callWrap _ _ _ => false
+  | .loop _ | .callWrap _ _ _ | .threadRootCtx _ => false
   | _ => true
 
 @[simp] theorem isBubbleCtx_proj (off : Offset) : (EctxItem.proj off).isBubbleCtx = true := rfl
@@ -51,6 +51,25 @@ def isBubbleCtx : EctxItem → Bool
 @[simp] theorem isBubbleCtx_loop (body : Expr) : (EctxItem.loop body).isBubbleCtx = false := rfl
 @[simp] theorem isBubbleCtx_callWrap (lbs : List BlockId) (rb : BlockId) (rsz : Nat) :
     (EctxItem.callWrap lbs rb rsz).isBubbleCtx = false := rfl
+@[simp] theorem isBubbleCtx_atomicLoadCtx : EctxItem.atomicLoadCtx.isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_atomicStorePtrCtx (e_val : Expr) :
+    (EctxItem.atomicStorePtrCtx e_val).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_atomicStoreValCtx (v_ptr : PLVal) :
+    (EctxItem.atomicStoreValCtx v_ptr).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_casPtrCtx (e_exp e_des : Expr) :
+    (EctxItem.casPtrCtx e_exp e_des).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_casExpCtx (v_ptr : PLVal) (e_des : Expr) :
+    (EctxItem.casExpCtx v_ptr e_des).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_casDesCtx (v_ptr v_exp : PLVal) :
+    (EctxItem.casDesCtx v_ptr v_exp).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_forkDetachedCtx (f : FunName) (b : List PLVal) (a : List Expr) :
+    (EctxItem.forkDetachedCtx f b a).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_forkChanChanCtx (f : FunName) (a : List Expr) :
+    (EctxItem.forkChanChanCtx f a).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_forkChanArgCtx (v : PLVal) (f : FunName) (b : List PLVal) (a : List Expr) :
+    (EctxItem.forkChanArgCtx v f b a).isBubbleCtx = true := rfl
+@[simp] theorem isBubbleCtx_threadRootCtx (a_chan : Addr) :
+    (EctxItem.threadRootCtx a_chan).isBubbleCtx = false := rfl
 
 end EctxItem
 
@@ -69,12 +88,22 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
       HeadStep (.proj (.val (.val [.ptr addr])) off) σ []
                (.val (.val [.ptr (addr.shift off)])) σ []
 
-  /-- Memory slice copy/load (and 1-cell deref when `sz = 1`):
-      `load [.ptr addr] sz --->ᵇ v` when `σ.readSlice addr sz = some v`. -/
-  | loadS {addr : Addr} {sz : Nat} {v : PLVal} {σ : RtState}
-      (hread : σ.readSlice addr sz = some v) :
+  /-- Begin non-atomic memory slice load: checks bounds and `state ≠ .writing` for each cell in `[addr, addr + sz)`,
+      incrementing per-cell reader counts (`idle ↦ reading 1`, `reading n ↦ reading (n + 1)`),
+      and steps to `Expr.endLoad addr sz`. At `sz = 0`, checks block existence and `addr.offset ≤ blk.length`
+      while modifying zero cells. -/
+  | beginLoadS {addr : Addr} {sz : Nat} {heap' : RtMem} {σ : RtState}
+      (hread : RtMem.beginReadSlice σ.heap addr sz = some heap') :
       HeadStep (.load (.val (.val [.ptr addr])) sz) σ []
-               (.val (.val v)) σ []
+               (.endLoad addr sz) { σ with heap := heap' } []
+
+  /-- End non-atomic memory slice load: checks bounds and `∃ n_i : PosNat, state = .reading n_i`
+      independently per cell in `[addr, addr + sz)`, decrements each reader count
+      (`reading 1 ↦ idle`, `reading (k + 2) ↦ reading (k + 1)`), and returns `.val (.val v)`. -/
+  | endLoadS {addr : Addr} {sz : Nat} {v : PLVal} {heap' : RtMem} {σ : RtState}
+      (hread : RtMem.endReadSlice σ.heap addr sz = some (v, heap')) :
+      HeadStep (.endLoad addr sz) σ []
+               (.val (.val v)) { σ with heap := heap' } []
 
   /-- Cell-array splat / concatenation: `splat v₀ v₁ --->ᵇ v₀ ++ v₁`. -/
   | splatS {v₀ v₁ : PLVal} {σ : RtState} :
@@ -97,37 +126,49 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
       HeadStep (.binop .add (.val (.val [.ptr addr])) (.val (.val (.int n)))) σ []
                (.val (.val [.ptr (addr.shift n.toNat)])) σ []
 
-  /-- Memory slice store: writes `v` at `addr` and returns `.val .unit`. -/
-  | storeS {addr : Addr} {v : PLVal} {σ σ' : RtState}
-      (hwrite : σ.writeSlice addr v = some σ') :
+  /-- Begin non-atomic memory slice store: requires `v ≠ []`, bounds, and `state = .idle`
+      on every cell in `[addr, addr + v.length)`, setting each cell's `state := .writing`
+      and stepping to `Expr.endStore addr v`. -/
+  | beginStoreS {addr : Addr} {v : PLVal} {heap' : RtMem} {σ : RtState}
+      (hne : v ≠ [])
+      (hwrite : RtMem.beginWriteSlice σ.heap addr v.length = some heap') :
       HeadStep (.store (.val (.val [.ptr addr])) (.val (.val v))) σ []
-               (.val .unit) σ' []
+               (.endStore addr v) { σ with heap := heap' } []
+
+  /-- End non-atomic memory slice store: requires every cell in `[addr, addr + v.length)` to have
+      `state = .writing`, writes `v[i]` with `state := .idle`, and returns `.val .unit`. -/
+  | endStoreS {addr : Addr} {v : PLVal} {heap' : RtMem} {σ : RtState}
+      (hwrite : RtMem.endWriteSlice σ.heap addr v = some heap') :
+      HeadStep (.endStore addr v) σ []
+               (.val .unit) { σ with heap := heap' } []
 
   /-- Heap block allocation: `alloc sz --->ᵇ [.ptr ⟨bi, 0⟩]` where
-      `Mem.allocBlock σ.heap (List.replicate sz .bot) = (bi, heap')`. -/
-  | allocS {sz : Nat} {bi : BlockId} {heap' : Mem} {σ : RtState}
-      (halloc : Mem.allocBlock σ.heap (List.replicate sz .bot) = (bi, heap')) :
+      `RtMem.allocBlock σ.heap (List.replicate sz .bot) = (bi, heap')`. -/
+  | allocS {sz : Nat} {bi : BlockId} {heap' : RtMem} {σ : RtState}
+      (halloc : RtMem.allocBlock σ.heap (List.replicate sz .bot) = (bi, heap')) :
       HeadStep (.alloc sz) σ []
                (.val (.val [.ptr ⟨bi, 0⟩])) { σ with heap := heap' } []
 
   /-- Dynamic heap block allocation: `allocDyn [.lit (.int n)] --->ᵇ [.ptr ⟨bi, 0⟩]` when `0 ≤ n`
-      and `Mem.allocBlock σ.heap (List.replicate n.toNat .bot) = (bi, heap')`. -/
-  | allocDynS {n : Int} {bi : BlockId} {heap' : Mem} {σ : RtState}
+      and `RtMem.allocBlock σ.heap (List.replicate n.toNat .bot) = (bi, heap')`. -/
+  | allocDynS {n : Int} {bi : BlockId} {heap' : RtMem} {σ : RtState}
       (hnonneg : 0 ≤ n)
-      (halloc : Mem.allocBlock σ.heap (List.replicate n.toNat .bot) = (bi, heap')) :
+      (halloc : RtMem.allocBlock σ.heap (List.replicate n.toNat .bot) = (bi, heap')) :
       HeadStep (.allocDyn (.val (.val (.int n)))) σ []
                (.val (.val [.ptr ⟨bi, 0⟩])) { σ with heap := heap' } []
 
   /-- Heap block deallocation: `free [.ptr ⟨bi, 0⟩] --->ᵇ ()` when
-      `Mem.deallocBlock σ.heap bi = some heap'`. -/
-  | freeS {bi : BlockId} {heap' : Mem} {σ : RtState}
-      (hdealloc : Mem.deallocBlock σ.heap bi = some heap') :
+      `RtMem.deallocBlock σ.heap bi = some heap'` (requiring all cells in block `bi` to be `.idle`). -/
+  | freeS {bi : BlockId} {heap' : RtMem} {σ : RtState}
+      (hdealloc : RtMem.deallocBlock σ.heap bi = some heap') :
       HeadStep (.free (.val (.val [.ptr ⟨bi, 0⟩]))) σ []
                (.val .unit) { σ with heap := heap' } []
 
-  /-- Output statement: checks that a slice at `addr` is readable and returns `.val .unit`. -/
-  | outputS {addr : Addr} {sz : Nat} {v : PLVal} {σ : RtState}
-      (hread : σ.readSlice addr sz = some v) :
+  /-- Output statement: checks that `addr.blockId` exists and `addr.offset ≤ blk.length`
+      without modifying `AccessState`, returning `.val .unit`. -/
+  | outputS {addr : Addr} {blk : List MemCell} {σ : RtState}
+      (hblk : RtMem.get? σ.heap addr.blockId = some blk)
+      (hbound : addr.offset ≤ blk.length) :
       HeadStep (.output (.val (.val [.ptr addr]))) σ []
                (.val .unit) σ []
 
@@ -181,7 +222,7 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
       return variable, and locals (`initCallFrame`), translates `fd.body` via `toRuntimeStmt`
       with the newly allocated variable-to-block map, and wraps execution in `callWrap`. -/
   | callS {fnName : FunName} {args : List Expr} {argVals : List PLVal} {fd : FunDecl}
-      {calleeEnv : VarEnv} {heap' : Mem} {localBlocks : List BlockId} {retBlock : BlockId}
+      {calleeEnv : VarEnv} {heap' : RtMem} {localBlocks : List BlockId} {retBlock : BlockId}
       {σ : RtState}
       (hargs : args = EctxItem.valExprs argVals)
       (hfd : σ.findFun? fnName = some fd)
@@ -193,7 +234,7 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
   /-- `callWrap` catches `return` (`.eff .ret`), deallocates `localBlocks`, reads `retSz` cells
       from `⟨retBlock, 0⟩`, deallocates `retBlock` (`popCallFrame`), and returns `.val (.val v_ret)`. -/
   | callWrapRetS {localBlocks : List BlockId} {retBlock : BlockId} {retSz : Nat}
-      {v_ret : PLVal} {heap' : Mem} {σ : RtState}
+      {v_ret : PLVal} {heap' : RtMem} {σ : RtState}
       (hpop : popCallFrame σ.heap localBlocks retBlock retSz = some (v_ret, heap')) :
       HeadStep (.callWrap localBlocks retBlock retSz (.val (.eff .ret))) σ []
                (.val (.val v_ret)) { σ with heap := heap' } []
@@ -202,6 +243,69 @@ inductive HeadStep : Expr → RtState → List Unit → Expr → RtState → Lis
   | callWrapPanicS {localBlocks : List BlockId} {retBlock : BlockId} {retSz : Nat} {σ : RtState} :
       HeadStep (.callWrap localBlocks retBlock retSz (.val (.eff .panic))) σ []
                (.val (.eff .panic)) σ []
+
+  /-- 1-step atomic single-cell load: requires `mc.state = .idle` at `addr` and returns `[mc.val]`. -/
+  | atomicLoadS {addr : Addr} {mcs : List MemCell} {mc : MemCell} {σ : RtState}
+      (hblk : RtMem.get? σ.heap addr.blockId = some mcs)
+      (hoff : mcs[addr.offset]? = some mc)
+      (hidle : mc.state = .idle) :
+      HeadStep (.atomicLoad (.val (.val [.ptr addr]))) σ []
+               (.val (.val [mc.val])) σ []
+
+  /-- 1-step atomic single-cell store: requires `mc.state = .idle` at `addr`,
+      writes `{ val := c, state := .idle }`, and returns `.val .unit`. -/
+  | atomicStoreS {addr : Addr} {c : Cell} {mcs : List MemCell} {mc : MemCell} {σ : RtState}
+      (hblk : RtMem.get? σ.heap addr.blockId = some mcs)
+      (hoff : mcs[addr.offset]? = some mc)
+      (hidle : mc.state = .idle) :
+      HeadStep (.atomicStore (.val (.val [.ptr addr])) (.val (.val [c]))) σ []
+               (.val .unit)
+               { σ with heap := RtMem.set σ.heap addr.blockId (mcs.set addr.offset { val := c, state := .idle }) } []
+
+  /-- 1-step atomic single-cell compare-and-swap: requires `mc.state = .idle` at `addr`;
+      if `mc.val = c_exp`, writes `{ val := c_des, state := .idle }` and returns `[Cell.true]`;
+      otherwise leaves `σ` unchanged and returns `[Cell.false]`. -/
+  | casS {addr : Addr} {c_exp c_des : Cell} {mcs : List MemCell} {mc : MemCell} {σ : RtState}
+      (hblk : RtMem.get? σ.heap addr.blockId = some mcs)
+      (hoff : mcs[addr.offset]? = some mc)
+      (hidle : mc.state = .idle) :
+      HeadStep (.cas (.val (.val [.ptr addr])) (.val (.val [c_exp])) (.val (.val [c_des]))) σ []
+               (.val (.val [if mc.val = c_exp then Cell.true else Cell.false]))
+               (if mc.val = c_exp then
+                 { σ with heap := RtMem.set σ.heap addr.blockId (mcs.set addr.offset { val := c_des, state := .idle }) }
+               else σ) []
+
+  /-- Detached thread fork: spawns `[Expr.call fnName args]` with `args = EctxItem.valExprs argVals`
+      and returns `.val .unit` with unchanged `σ`. -/
+  | forkDetachedS {fnName : FunName} {args : List Expr} {argVals : List PLVal} {σ : RtState}
+      (hargs : args = EctxItem.valExprs argVals) :
+      HeadStep (.forkDetached fnName args) σ []
+               (.val .unit) σ [Expr.call fnName args]
+
+  /-- Channel-backed thread fork: spawns `[Expr.threadRoot a_chan (Expr.call fnName args)]`
+      with `args = EctxItem.valExprs argVals` and returns `.val .unit` with unchanged `σ`. -/
+  | forkChanS {a_chan : Addr} {fnName : FunName} {args : List Expr} {argVals : List PLVal} {σ : RtState}
+      (hargs : args = EctxItem.valExprs argVals) :
+      HeadStep (.forkChan (.val (.val [.ptr a_chan])) fnName args) σ []
+               (.val .unit) σ [Expr.threadRoot a_chan (Expr.call fnName args)]
+
+  /-- Channel thread root normal termination: writes non-empty return value at `a_chan.shift 1` (if any)
+      then atomically stores `1` at `a_chan`. -/
+  | threadRootValS {a_chan : Addr} {vs_ret : PLVal} {σ : RtState} :
+      HeadStep (.threadRoot a_chan (.val (.val vs_ret))) σ []
+               (if vs_ret.isEmpty then
+                 Expr.atomicStore (.val (.val [.ptr a_chan])) (.val (.val [.lit (.int 1)]))
+               else
+                 Expr.seq
+                   (Expr.store (.val (.val [.ptr (a_chan.shift 1)])) (.val (.val vs_ret)))
+                   (Expr.atomicStore (.val (.val [.ptr a_chan])) (.val (.val [.lit (.int 1)]))))
+               σ []
+
+  /-- Channel thread root panic termination: atomically stores `-1` at `a_chan`. -/
+  | threadRootPanicS {a_chan : Addr} {σ : RtState} :
+      HeadStep (.threadRoot a_chan (.val (.eff .panic))) σ []
+               (Expr.atomicStore (.val (.val [.ptr a_chan])) (.val (.val [.lit (.int (-1))])))
+               σ []
 
   /-- Upward bubbling of any effect `eff : Effect` through any bubbling context item `Ki`. -/
   | bubbleEff {Ki : EctxItem} {eff : Effect} {e : Expr} {σ : RtState}

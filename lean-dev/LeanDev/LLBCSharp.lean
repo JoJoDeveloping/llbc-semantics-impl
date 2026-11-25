@@ -45,3 +45,4 @@ import LeanDev.LLBCSharp.IrisWP.StateRelComplete
 import LeanDev.LLBCSharp.IrisWP.StmtSound
 import LeanDev.LLBCSharp.IrisWP.FnSound
 import LeanDev.LLBCSharp.Extern
+import LeanDev.LLBCSharp.SpecE

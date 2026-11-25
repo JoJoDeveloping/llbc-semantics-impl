@@ -10,4 +10,5 @@ import LeanDev.LLBCSharp
 import LeanDev.Translation.Syntax
 import LeanDev.Adequacy
 import LeanDev.LinkedProg
+import LeanDev.UnsafeAutomation
 import LeanDev.Examples

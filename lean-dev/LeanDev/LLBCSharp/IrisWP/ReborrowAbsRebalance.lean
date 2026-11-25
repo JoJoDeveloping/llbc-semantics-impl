@@ -9,28 +9,28 @@ section AbsRebalance
 
 variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
 
-private theorem optShrTok_relabel {L : Loan → LLBC.Loan} {S : ShrCtx} {ℓ_a ℓ_b : Loan}
+private theorem optShrTok_relabel {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {ℓ_a ℓ_b : Loan}
     (hL : L ℓ_b = L ℓ_a) (hS : S ℓ_b = S ℓ_a) (q : Option ShrFrac) :
-    optShrTok (GF := GF) L S ℓ_b q ⊣⊢ optShrTok L S ℓ_a q := by
+    optShrTok (GF := GF) γt L S ℓ_b q ⊣⊢ optShrTok γt L S ℓ_a q := by
   cases q with
   | none => exact .rfl
   | some q' => simp only [optShrTok, hL, hS]; exact .rfl
 
-private theorem rblg_rebalance_one {L : Loan → LLBC.Loan} {S : ShrCtx} {ℓ_A ℓ_X : Loan}
+private theorem rblg_rebalance_one {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {ℓ_A ℓ_X : Loan}
     (hL : L ℓ_X = L ℓ_A) (hS : S ℓ_X = S ℓ_A) {a₁ b₁ a₂ b₂ : Option ShrFrac}
     (hadd : optQpAdd a₁ b₁ = optQpAdd a₂ b₂) :
-    optShrTok (GF := GF) L S ℓ_A a₁ ∗ optShrTok (GF := GF) L S ℓ_X b₁ ⊢
-      optShrTok (GF := GF) L S ℓ_A a₂ ∗ optShrTok (GF := GF) L S ℓ_X b₂ := by
+    optShrTok (GF := GF) γt L S ℓ_A a₁ ∗ optShrTok (GF := GF) γt L S ℓ_X b₁ ⊢
+      optShrTok (GF := GF) γt L S ℓ_A a₂ ∗ optShrTok (GF := GF) γt L S ℓ_X b₂ := by
   iintro ⟨Ha, Hb⟩
   ihave Hb' := (optShrTok_relabel hL hS b₁).1 $$ Hb
-  ihave Hm := (optShrTok_split L S ℓ_A a₁ b₁).2 $$ [Ha Hb']
+  ihave Hm := (optShrTok_split γt L S ℓ_A a₁ b₁).2 $$ [Ha Hb']
   · iframe Ha Hb'
   rw [hadd]
-  icases (optShrTok_split L S ℓ_A a₂ b₂).1 $$ Hm with ⟨Ha', Hb''⟩
+  icases (optShrTok_split γt L S ℓ_A a₂ b₂).1 $$ Hm with ⟨Ha', Hb''⟩
   isplitl [Ha']; · iexact Ha'
   · iapply (optShrTok_relabel hL hS b₂).2 $$ Hb''
 
-private theorem rblg_rebalance_pairs {L : Loan → LLBC.Loan} {S : ShrCtx}
+private theorem rblg_rebalance_pairs {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx}
     (xs : List (Loan × Loan))
     (hnd₁ : (xs.map Prod.fst).Nodup) (hnd₂ : (xs.map Prod.snd).Nodup)
     (hLS : ∀ p ∈ xs, L p.2 = L p.1 ∧ S p.2 = S p.1) :
@@ -40,11 +40,11 @@ private theorem rblg_rebalance_pairs {L : Loan → LLBC.Loan} {S : ShrCtx}
       (∀ ℓ, ℓ ∉ xs.map Prod.fst → K' ℓ = K ℓ) →
       (∀ ℓ, ℓ ∉ xs.map Prod.snd → g' ℓ = g ℓ) →
       (∀ p ∈ xs, optQpAdd (K p.1) (g p.2) = optQpAdd (K' p.1) (g' p.2)) →
-      shrTokBag (GF := GF) L S K lsK ∗ shrTokBag (GF := GF) L S g lsG ⊢
+      shrTokBag (GF := GF) γt L S K lsK ∗ shrTokBag (GF := GF) γt L S g lsG ⊢
         (∃ lsK', ⌜lsK'.Nodup ∧ ∀ ℓ, (K' ℓ).isSome = Bool.true → ℓ ∈ lsK'⌝ ∗
-          shrTokBag L S K' lsK') ∗
+          shrTokBag γt L S K' lsK') ∗
         (∃ lsG', ⌜lsG'.Nodup ∧ ∀ ℓ, (g' ℓ).isSome = Bool.true → ℓ ∈ lsG'⌝ ∗
-          shrTokBag L S g' lsG') := by
+          shrTokBag γt L S g' lsG') := by
   induction xs with
   | nil =>
     intro K K' g g' lsK lsG hndK hcovK hndG hcovG hK hg hbal
@@ -86,8 +86,8 @@ private theorem rblg_rebalance_pairs {L : Loan → LLBC.Loan} {S : ShrCtx}
           Bool.false_eq_true, ↓reduceIte]
         exact hbal q (List.mem_cons_of_mem _ hq)
     iintro ⟨HK, HG⟩
-    icases (shrTokBag_extract_opt L S ℓ_A hndK hcovK) $$ HK with ⟨HA, HK_no⟩
-    icases (shrTokBag_extract_opt L S ℓ_X hndG hcovG) $$ HG with ⟨HX, HG_no⟩
+    icases (shrTokBag_extract_opt γt L S ℓ_A hndK hcovK) $$ HK with ⟨HA, HK_no⟩
+    icases (shrTokBag_extract_opt γt L S ℓ_X hndG hcovG) $$ HG with ⟨HX, HG_no⟩
     have hLS₀ := hLS (ℓ_A, ℓ_X) List.mem_cons_self
     icases (rblg_rebalance_one hLS₀.1 hLS₀.2 (hbal _ List.mem_cons_self)) $$ [HA HX] with ⟨HA', HX'⟩
     · iframe HA HX
@@ -98,19 +98,19 @@ private theorem rblg_rebalance_pairs {L : Loan → LLBC.Loan} {S : ShrCtx}
       · rw [show g_no = fun ℓ' => if ℓ' == ℓ_X then none else g ℓ' from rfl]; iexact HG_no
     isplitl [HA' HK₁]
     · iexists (if ℓ_A ∈ lsK₁ then lsK₁ else ℓ_A :: lsK₁)
-      iapply (shrTokBag_deposit_opt L S (f := K') ℓ_A hndK₁ fun ℓ hne hs =>
+      iapply (shrTokBag_deposit_opt γt L S (f := K') ℓ_A hndK₁ fun ℓ hne hs =>
         hcovK₁ ℓ (by simpa [K_tgt, hne] using hs))
       rw [show (fun ℓ' => if ℓ' == ℓ_A then none else K' ℓ') = K_tgt from rfl]
       iframe HA' HK₁
     · iexists (if ℓ_X ∈ lsG₁ then lsG₁ else ℓ_X :: lsG₁)
-      iapply (shrTokBag_deposit_opt L S (f := g') ℓ_X hndG₁ fun ℓ hne hs =>
+      iapply (shrTokBag_deposit_opt γt L S (f := g') ℓ_X hndG₁ fun ℓ hne hs =>
         hcovG₁ ℓ (by simpa [g_tgt, hne] using hs))
       rw [show (fun ℓ' => if ℓ' == ℓ_X then none else g' ℓ') = g_tgt from rfl]
       iframe HX' HG₁
 
-theorem rblg_abs_rebalance {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} {ℓ₁ : Loan}
+theorem rblg_abs_rebalance {γt : LLBC.ThreadId} {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} {ℓ₁ : Loan}
     {a₁ : PL.Addr} {u_s : LLBC.Val} {hv_s : DataVal} (hS₁ : S ℓ₁ = some (u_s, hv_s)) {v_k : Val}
-    (hnb : valNoBorrowMutNode v_k = Bool.true) (hm : ValMatchesLLBC L S ρ v_k u_s hv_s)
+    (hnb : valNoBorrowMutNode v_k = Bool.true) (hm : ValMatchesLLBCShr L S ρ v_k u_s hv_s)
     (hnd : v_k.allLoansShr.Nodup) (hℓ₁k : ℓ₁ ∉ v_k.allLoansShr)
     (xs : List (Loan × Loan))
     (hxs_A : ∀ p ∈ xs, p.1 ∈ v_k.allLoansShr) (hxs_X : ∀ p ∈ xs, p.2 ∉ v_k.allLoansShr ∧ p.2 ≠ ℓ₁)
@@ -124,8 +124,8 @@ theorem rblg_abs_rebalance {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {�
     (hgo : ∀ ℓ, ℓ ≠ ℓ₁ → ℓ ∉ xs.map Prod.snd → g' ℓ = g ℓ) :
     (L ℓ₁ ↦addr a₁) ∗ NodesAddrAgree L a₁ u_s (valShrNodes v_k) ⊢@{IProp GF}
       ∀ ls, ⌜ls.Nodup ∧ ∀ ℓ, (g ℓ).isSome = Bool.true → ℓ ∈ ls⌝ -∗
-        shrTokBag L S g ls ={E}=∗
-          ∃ ls', ⌜ls'.Nodup ∧ ∀ ℓ, (g' ℓ).isSome = Bool.true → ℓ ∈ ls'⌝ ∗ shrTokBag L S g' ls' := by
+        shrTokBag γt L S g ls ={E}=∗
+          ∃ ls', ⌜ls'.Nodup ∧ ∀ ℓ, (g' ℓ).isSome = Bool.true → ℓ ∈ ls'⌝ ∗ shrTokBag γt L S g' ls' := by
   let K₀ : FracMap := fun ℓ => if ℓ ∈ v_k.allLoansShr then K ℓ else none
   let K₀' : FracMap := fun ℓ => if ℓ ∈ v_k.allLoansShr then K' ℓ else none
   have hembK : embedLoans K v_k = embedLoans K₀ v_k :=
@@ -139,14 +139,14 @@ theorem rblg_abs_rebalance {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {�
   let g_rest : FracMap := fun ℓ => if ℓ == ℓ₁ then none else g ℓ
   let g'_rest : FracMap := fun ℓ => if ℓ == ℓ₁ then none else g' ℓ
   iintro ⟨#Haddr, #HN⟩ %ls ⟨%hls, %hcov⟩ Hbag
-  icases (shrTokBag_extract_opt L S ℓ₁ hls hcov) $$ Hbag with ⟨Htok₁, Hrest⟩
-  icases optShrTok_cells_equiv (GF := GF) L S ℓ₁ a₁ u_s hv_s (g ℓ₁) $$ Haddr %hS₁ with ⟨Hc₁, _⟩
+  icases (shrTokBag_extract_opt γt L S ℓ₁ hls hcov) $$ Hbag with ⟨Htok₁, Hrest⟩
+  icases optShrTok_cells_equiv (GF := GF) γt L S ℓ₁ a₁ u_s hv_s (g ℓ₁) $$ Haddr %hS₁ with ⟨Hc₁, _⟩
   ihave Hc := Hc₁ $$ Htok₁
   rw [hg₁, optToNFrac_add, optToNFrac_nfracToOpt, hembK]
-  icases (shrValCellsN_add (GF := GF) (optToNFrac Y) (embedLoans K₀ v_k) a₁ u_s).mp $$ Hc with ⟨HcY, HcK⟩
-  icases (shrValCellsN_embedLoans_equiv (GF := GF) K₀ v_k hnb hm) $$ HN with ⟨Hmp, _⟩
+  icases (shrValCellsN_add (GF := GF) γt (optToNFrac Y) (embedLoans K₀ v_k) a₁ u_s).mp $$ Hc with ⟨HcY, HcK⟩
+  icases (shrValCellsN_embedLoans_equiv (GF := GF) (γt := γt) K₀ v_k hnb hm) $$ HN with ⟨Hmp, _⟩
   ihave HL := Hmp $$ HcK
-  ihave HbagK := (shrTokBag_eq_bigSepL (GF := GF) (L := L) (S := S) K₀ v_k.allLoansShr).mpr $$ HL
+  ihave HbagK := (shrTokBag_eq_bigSepL (GF := GF) (γt := γt) (L := L) (S := S) K₀ v_k.allLoansShr).mpr $$ HL
   have hcov_rest : ∀ ℓ, (g_rest ℓ).isSome = Bool.true → ℓ ∈ ls := fun ℓ hs => by
     refine hcov ℓ ?_; dsimp only [g_rest] at hs; split at hs <;> simp_all
   have hK₀ : ∀ ℓ, ℓ ∉ xs.map Prod.fst → K₀' ℓ = K₀ ℓ := fun ℓ hn => by
@@ -167,17 +167,17 @@ theorem rblg_abs_rebalance {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {�
     · iexact HbagK
     · rw [show g_rest = fun ℓ' => if ℓ' == ℓ₁ then none else g ℓ' from rfl]; iexact Hrest
   ihave HbagK_re := (shrTokBag_relist (GF := GF) hndK' hnd hcovK_sub hcovK').1 $$ HbagK'
-  ihave HL' := (shrTokBag_eq_bigSepL (GF := GF) (L := L) (S := S) K₀' v_k.allLoansShr).mp $$ HbagK_re
-  icases (shrValCellsN_embedLoans_equiv (GF := GF) K₀' v_k hnb hm) $$ HN with ⟨_, Hmpr⟩
+  ihave HL' := (shrTokBag_eq_bigSepL (GF := GF) (γt := γt) (L := L) (S := S) K₀' v_k.allLoansShr).mp $$ HbagK_re
+  icases (shrValCellsN_embedLoans_equiv (GF := GF) (γt := γt) K₀' v_k hnb hm) $$ HN with ⟨_, Hmpr⟩
   ihave HcK' := Hmpr $$ HL'
-  ihave Hc' := (shrValCellsN_add (GF := GF) (optToNFrac Y) (embedLoans K₀' v_k) a₁ u_s).mpr $$ [HcY HcK']
+  ihave Hc' := (shrValCellsN_add (GF := GF) γt (optToNFrac Y) (embedLoans K₀' v_k) a₁ u_s).mpr $$ [HcY HcK']
   · iframe HcY HcK'
   rw [← hembK', ← optToNFrac_nfracToOpt (embedLoans K' v_k), ← optToNFrac_add, ← hg'₁]
-  icases optShrTok_cells_equiv (GF := GF) L S ℓ₁ a₁ u_s hv_s (g' ℓ₁) $$ Haddr %hS₁ with ⟨_, Hmk₁⟩
+  icases optShrTok_cells_equiv (GF := GF) γt L S ℓ₁ a₁ u_s hv_s (g' ℓ₁) $$ Haddr %hS₁ with ⟨_, Hmk₁⟩
   ihave Htok₁' := Hmk₁ $$ Hc'
   imodintro
   iexists (if ℓ₁ ∈ lsG' then lsG' else ℓ₁ :: lsG')
-  iapply (shrTokBag_deposit_opt L S (f := g') ℓ₁ hndG' fun ℓ hne hs =>
+  iapply (shrTokBag_deposit_opt γt L S (f := g') ℓ₁ hndG' fun ℓ hne hs =>
     hcovG_sub ℓ (by simpa [g'_rest, hne] using hs))
   rw [show (fun ℓ' => if ℓ' == ℓ₁ then none else g' ℓ') = g'_rest from rfl]
   iframe Htok₁' Hrest'

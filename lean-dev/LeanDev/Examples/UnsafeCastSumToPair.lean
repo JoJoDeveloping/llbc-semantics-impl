@@ -9,11 +9,13 @@ import LeanDev.Examples.Utils.Ergonomics
 import LeanDev.Elab.CompileLLBC
 import LeanDev.ITree
 import LeanDev.LinkedProg
+import LeanDev.UnsafeAutomation
 
 namespace LeanDev.LLBC.UnsafeCastSumToPair
 
 open LeanDev.LLBC Ergonomics
 open LeanDev.ITree
+open LeanDev.UnsafeAutomation
 open _root_.Iris _root_.Iris.Std _root_.Iris.Algebra _root_.Iris.BI
 open _root_.Iris.ProofMode _root_.Iris.ProgramLogic
 
@@ -24,7 +26,7 @@ Verifies an external `PL` pointer cast linked against borrow-checked safe `LLBC`
 closed Iris `.NotStuck` adequacy theorem (`main_adequate`), modeled directly in pure `ITree` using
 the first-class `ITree.ub` primitive (with zero custom effects or `MagicSpecs` tables):
 
-- **Physical layout (`PL` / `LLBCInv`)**: In `PL`, booleans are `0`/`1`, so `Left(x)` and `Right(x)`
+- **Physical layout (`PL` / `LLBC.Iris`)**: In `PL`, booleans are `0`/`1`, so `Left(x)` and `Right(x)`
   in `int + int` occupy two cells `[0, x]` and `[1, x]` (`sizeof = 2`, zero trailing padding) —
   identical to `(0, x)` and `(1, x)` in `int × int`. Thus `cast_sum_to_pair` is `ret := copy p`.
 - **Direct `ITree` specification (`cast_sum_to_pair` & `castBack`)**: Forward `cast_sum_to_pair`
@@ -36,11 +38,11 @@ the first-class `ITree.ub` primitive (with zero custom effects or `MagicSpecs` t
 - **Definitions**: External `PL` cast, native `ITree` model (`castBack`, `cast_sum_to_pair`),
   `ExternFun.ofFnLean`, safe `LLBC` clients (`flip_and_bump`, `main`) compiled via `#compile_llbc`,
   and `linkedProg : LinkedProg EmptyE`.
-- **1. Ghost Updates**: View shifts retyping `u ↦anon (.borrowMut ℓ v)` inside `LLBCInv` between
+- **1. Cell Layout Equivalences**: Synchronous `ownValCells γt a` bientailments between
   `Left/Right x` and `(0/1, x)`.
 - **2. Unsafe `PL` Implementation Matches `ITree` Spec**: `PL.Iris` body WP, backward
   `ConcreteAbsInterpG` (eliminating `wp_ub` on invalid tags), and `castSumToPair_externFnBodySound`
-  via `externFnBodySound_of_fnLean`.
+  via `externFnBodySound_of_pure_fnLean`.
 - **3. High-Level `ITree` Weakest Preconditions & UB Preclusion**: Functional `ITree.Iris.wpPure`
   specs for `flip_and_bump`, `main`, and UB-preclusion for invalid tags (`tag ∉ {0, 1}`).
 - **4. Connecting to Adequacy**: Lifting `#compile_llbc` borrow-checking proofs to `linkedProg.fnEnv`
@@ -227,48 +229,16 @@ def linkedProg : LinkedProg EmptyE :=
 end Definitions
 
 /-!
-## 1. Ghost Updates (`LLBCInv` Retyping)
+## 1. Cell Layout Equivalences (`ownValCells` Retyping)
 
-Inside `LLBCInv`, a dormant `.loanMut ℓ _` in the caller's stack frame only records `addrof ℓ = a`
-and owns no `valCells`; the physical cells `valCells addrof (addrof ℓ) v` reside exclusively in the
-anonymous `.borrowMut ℓ v` passed across the call boundary. Opening `LLBCInv` therefore lets us
-ghost-retype `Left/Right x ↔ (0/1, x)` in place via a view shift.
+With detached `ownValCells γt a`, retyping between `Left/Right x` (`int + int`) and `(0/1, x)`
+(`int × int`) is a synchronous BI bientailment (`⊣⊢`) on the pointee's physical cells — requiring
+zero ghost updates or global invariants.
 -/
 
-section GhostUpdates
+section CellLayout
 
 variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-
-/-- View shift retyping `u ↦anon (.borrowMut ℓ v)` to `.borrowMut ℓ v'` by opening `LLBCInv` and
-    converting the pointee's `valCells addrof (addrof ℓ) v` in place (`m_addr` and loans unchanged). -/
-theorem llbcInv_retype_anon_borrowMut {E : CoPset} {u : LLBC.Unnamed} {ℓ : LLBC.Loan}
-    {v v' : LLBC.Val} (hsub : ↑LLBC.Iris.llbcN ⊆ E) (hisLLBC : v'.isLLBC = Bool.true)
-    (hcells : ∀ addrof a,
-      LLBC.Iris.valCells (GF := GF) addrof a v ⊢ LLBC.Iris.valCells addrof a v') :
-    ⊢@{IProp GF}
-      LLBC.Iris.LLBCInv -∗
-      (u ↦anon (.borrowMut ℓ v)) ={E}=∗
-      (u ↦anon (.borrowMut ℓ v')) := by
-  iintro #Hinv Hanon
-  iapply (LLBC.Iris.llbcInv_open hsub ?_) $$ Hinv Hanon
-  unfold LLBC.Iris.LLBCInvBody LLBC.Iris.pointsToAnon
-  iintro ⟨%Ω, %m_addr, %addrof, %hwf, Hloc, Haddr, Hcells⟩ Hanon
-  icases LLBC.Iris.pointsToLoc_lookup $$ Hloc Hanon with %hget
-  have hacc := LLBC.Iris.ownStateCells_insert_acc (GF := GF) (addrof := addrof) hget
-  unfold LLBC.Iris.locCells LLBC.Iris.locSizeTok LLBC.Iris.RtLoc.toAddr?
-    LLBC.Iris.valCellsOpt LLBC.Iris.valCellsNoAddr at hacc
-  icases hacc $$ Hcells with ⟨⟨_, Hv⟩, Hclose⟩
-  imod (LLBC.Iris.pointsToLoc_update (.borrowMut ℓ v')) $$ Hloc Hanon with ⟨Hloc', Hanon'⟩
-  imodintro
-  iframe Hanon'
-  iexists (Ω.set (.anon u) (.borrowMut ℓ v')), m_addr, addrof
-  iframe Hloc' Haddr
-  isplit
-  · ipureintro; exact hwf.update_loc hisLLBC
-  · iapply Hclose $$ %(.borrowMut ℓ v')
-    isplitl []
-    · ipureintro; trivial
-    · iapply (hcells addrof (addrof ℓ)) $$ Hv
 
 private theorem slice_len_zero_bientails_true {a : PL.Addr} :
     iprop(∃ pad : PL.PLVal, ⌜pad.length = 0⌝ ∗ (a ↦slice pad)) ⊣⊢@{IProp GF} iprop(True) := by
@@ -281,13 +251,13 @@ private theorem slice_len_zero_bientails_true {a : PL.Addr} :
     · simp only [PL.Iris.pointsToSlice_nil]
       ipureintro; trivial
 
-/-- `valCells` bientailment `Left(x) ⊣⊢ (0, x)` for any right-branch type `τ₁` of size `1`
+/-- `ownValCells` bientailment `Left(x) ⊣⊢ (0, x)` for any right-branch type `τ₁` of size `1`
     (generalized over `τ₁.sizeof = 1` because `OwnPlainValTy` erases inactive branch syntax to `sizeof`). -/
-theorem valCells_left_int_iff_pair_zero_gen {τ₁ : LLBC.Ty} (hsz : τ₁.sizeof = 1)
-    (addrof : LLBC.Loan → PL.Addr) (a : PL.Addr) (x : Int) :
-    LLBC.Iris.valCells (GF := GF) addrof a (.left (.lit (.int x)) τ₁) ⊣⊢
-      LLBC.Iris.valCells addrof a (.pair (.lit (.int 0)) (.lit (.int x))) := by
-  unfold LLBC.Iris.valCells
+theorem ownValCells_left_int_iff_pair_zero_gen {τ₁ : LLBC.Ty} (hsz : τ₁.sizeof = 1)
+    (γt : LLBC.ThreadId) (a : PL.Addr) (x : Int) :
+    LLBC.Iris.ownValCells (GF := GF) γt a (.left (.lit (.int x)) τ₁) ⊣⊢
+      LLBC.Iris.ownValCells γt a (.pair (.lit (.int 0)) (.lit (.int x))) := by
+  unfold LLBC.Iris.ownValCells
   have hsub0 : τ₁.sizeof - (LLBC.Val.lit (.int x)).sizeof = 0 := by rw [hsz]; rfl
   rw [hsub0]
   change iprop((a ↦cell .lit (.int 0)) ∗ (a.shift 1 ↦cell .lit (.int x)) ∗
@@ -300,18 +270,18 @@ theorem valCells_left_int_iff_pair_zero_gen {τ₁ : LLBC.Ty} (hsz : τ₁.sizeo
     iapply (slice_len_zero_bientails_true (GF := GF)).mpr
     ipureintro; trivial
 
-/-- Physical `valCells` equivalence between `Left(x : Int)` in `Int + Int` and `(0, x) : Int × Int`. -/
-theorem valCells_left_int_iff_pair_zero (addrof : LLBC.Loan → PL.Addr) (a : PL.Addr) (x : Int) :
-    LLBC.Iris.valCells (GF := GF) addrof a (.left (.lit (.int x)) .int) ⊣⊢
-      LLBC.Iris.valCells addrof a (.pair (.lit (.int 0)) (.lit (.int x))) :=
-  valCells_left_int_iff_pair_zero_gen rfl addrof a x
+/-- Physical `ownValCells` equivalence between `Left(x : Int)` in `Int + Int` and `(0, x) : Int × Int`. -/
+theorem ownValCells_left_int_iff_pair_zero (γt : LLBC.ThreadId) (a : PL.Addr) (x : Int) :
+    LLBC.Iris.ownValCells (GF := GF) γt a (.left (.lit (.int x)) .int) ⊣⊢
+      LLBC.Iris.ownValCells γt a (.pair (.lit (.int 0)) (.lit (.int x))) :=
+  ownValCells_left_int_iff_pair_zero_gen rfl γt a x
 
-/-- `valCells` bientailment `Right(x) ⊣⊢ (1, x)` for any left-branch type `τ₀` of size `1`. -/
-theorem valCells_right_int_iff_pair_one_gen {τ₀ : LLBC.Ty} (hsz : τ₀.sizeof = 1)
-    (addrof : LLBC.Loan → PL.Addr) (a : PL.Addr) (x : Int) :
-    LLBC.Iris.valCells (GF := GF) addrof a (.right (.lit (.int x)) τ₀) ⊣⊢
-      LLBC.Iris.valCells addrof a (.pair (.lit (.int 1)) (.lit (.int x))) := by
-  unfold LLBC.Iris.valCells
+/-- `ownValCells` bientailment `Right(x) ⊣⊢ (1, x)` for any left-branch type `τ₀` of size `1`. -/
+theorem ownValCells_right_int_iff_pair_one_gen {τ₀ : LLBC.Ty} (hsz : τ₀.sizeof = 1)
+    (γt : LLBC.ThreadId) (a : PL.Addr) (x : Int) :
+    LLBC.Iris.ownValCells (GF := GF) γt a (.right (.lit (.int x)) τ₀) ⊣⊢
+      LLBC.Iris.ownValCells γt a (.pair (.lit (.int 1)) (.lit (.int x))) := by
+  unfold LLBC.Iris.ownValCells
   have hsub0 : τ₀.sizeof - (LLBC.Val.lit (.int x)).sizeof = 0 := by rw [hsz]; rfl
   rw [hsub0]
   change iprop((a ↦cell .lit (.int 1)) ∗ (a.shift 1 ↦cell .lit (.int x)) ∗
@@ -324,61 +294,13 @@ theorem valCells_right_int_iff_pair_one_gen {τ₀ : LLBC.Ty} (hsz : τ₀.sizeo
     iapply (slice_len_zero_bientails_true (GF := GF)).mpr
     ipureintro; trivial
 
-/-- Physical `valCells` equivalence between `Right(x : Int)` in `Int + Int` and `(1, x) : Int × Int`. -/
-theorem valCells_right_int_iff_pair_one (addrof : LLBC.Loan → PL.Addr) (a : PL.Addr) (x : Int) :
-    LLBC.Iris.valCells (GF := GF) addrof a (.right (.lit (.int x)) .int) ⊣⊢
-      LLBC.Iris.valCells addrof a (.pair (.lit (.int 1)) (.lit (.int x))) :=
-  valCells_right_int_iff_pair_one_gen rfl addrof a x
+/-- Physical `ownValCells` equivalence between `Right(x : Int)` in `Int + Int` and `(1, x) : Int × Int`. -/
+theorem ownValCells_right_int_iff_pair_one (γt : LLBC.ThreadId) (a : PL.Addr) (x : Int) :
+    LLBC.Iris.ownValCells (GF := GF) γt a (.right (.lit (.int x)) .int) ⊣⊢
+      LLBC.Iris.ownValCells γt a (.pair (.lit (.int 1)) (.lit (.int x))) :=
+  ownValCells_right_int_iff_pair_one_gen rfl γt a x
 
-theorem llbcInv_retype_anon_borrowMut_left_to_pair_gen {E : CoPset} {u : LLBC.Unnamed}
-    {ℓ : LLBC.Loan} {τ₁ : LLBC.Ty} {x : Int} (hsub : ↑LLBC.Iris.llbcN ⊆ E) (hsz : τ₁.sizeof = 1) :
-    ⊢@{IProp GF}
-      LLBC.Iris.LLBCInv -∗
-      (u ↦anon (.borrowMut ℓ (.left (.lit (.int x)) τ₁))) ={E}=∗
-      (u ↦anon (.borrowMut ℓ (.pair (.lit (.int 0)) (.lit (.int x))))) :=
-  llbcInv_retype_anon_borrowMut hsub rfl (fun addrof a => (valCells_left_int_iff_pair_zero_gen hsz addrof a x).1)
-
-theorem llbcInv_retype_anon_borrowMut_left_to_pair {E : CoPset} {u : LLBC.Unnamed}
-    {ℓ : LLBC.Loan} {x : Int} (hsub : ↑LLBC.Iris.llbcN ⊆ E) :
-    ⊢@{IProp GF}
-      LLBC.Iris.LLBCInv -∗
-      (u ↦anon (.borrowMut ℓ (.left (.lit (.int x)) .int))) ={E}=∗
-      (u ↦anon (.borrowMut ℓ (.pair (.lit (.int 0)) (.lit (.int x))))) :=
-  llbcInv_retype_anon_borrowMut_left_to_pair_gen hsub rfl
-
-theorem llbcInv_retype_anon_borrowMut_pair_to_left {E : CoPset} {u : LLBC.Unnamed}
-    {ℓ : LLBC.Loan} {x : Int} (hsub : ↑LLBC.Iris.llbcN ⊆ E) :
-    ⊢@{IProp GF}
-      LLBC.Iris.LLBCInv -∗
-      (u ↦anon (.borrowMut ℓ (.pair (.lit (.int 0)) (.lit (.int x))))) ={E}=∗
-      (u ↦anon (.borrowMut ℓ (.left (.lit (.int x)) .int))) :=
-  llbcInv_retype_anon_borrowMut hsub rfl (fun addrof a => (valCells_left_int_iff_pair_zero addrof a x).2)
-
-theorem llbcInv_retype_anon_borrowMut_right_to_pair_gen {E : CoPset} {u : LLBC.Unnamed}
-    {ℓ : LLBC.Loan} {τ₀ : LLBC.Ty} {x : Int} (hsub : ↑LLBC.Iris.llbcN ⊆ E) (hsz : τ₀.sizeof = 1) :
-    ⊢@{IProp GF}
-      LLBC.Iris.LLBCInv -∗
-      (u ↦anon (.borrowMut ℓ (.right (.lit (.int x)) τ₀))) ={E}=∗
-      (u ↦anon (.borrowMut ℓ (.pair (.lit (.int 1)) (.lit (.int x))))) :=
-  llbcInv_retype_anon_borrowMut hsub rfl (fun addrof a => (valCells_right_int_iff_pair_one_gen hsz addrof a x).1)
-
-theorem llbcInv_retype_anon_borrowMut_right_to_pair {E : CoPset} {u : LLBC.Unnamed}
-    {ℓ : LLBC.Loan} {x : Int} (hsub : ↑LLBC.Iris.llbcN ⊆ E) :
-    ⊢@{IProp GF}
-      LLBC.Iris.LLBCInv -∗
-      (u ↦anon (.borrowMut ℓ (.right (.lit (.int x)) .int))) ={E}=∗
-      (u ↦anon (.borrowMut ℓ (.pair (.lit (.int 1)) (.lit (.int x))))) :=
-  llbcInv_retype_anon_borrowMut_right_to_pair_gen hsub rfl
-
-theorem llbcInv_retype_anon_borrowMut_pair_to_right {E : CoPset} {u : LLBC.Unnamed}
-    {ℓ : LLBC.Loan} {x : Int} (hsub : ↑LLBC.Iris.llbcN ⊆ E) :
-    ⊢@{IProp GF}
-      LLBC.Iris.LLBCInv -∗
-      (u ↦anon (.borrowMut ℓ (.pair (.lit (.int 1)) (.lit (.int x))))) ={E}=∗
-      (u ↦anon (.borrowMut ℓ (.right (.lit (.int x)) .int))) :=
-  llbcInv_retype_anon_borrowMut hsub rfl (fun addrof a => (valCells_right_int_iff_pair_one addrof a x).2)
-
-end GhostUpdates
+end CellLayout
 
 /-!
 ## 2. Unsafe `PL` Implementation Matches `ITree` Spec (`ExternFnBodySound`)
@@ -421,76 +343,35 @@ theorem wp_castSumToPair_pl_body {hlc : HasLC} {st : Stuckness} {E : CoPset}
     PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
   rw [hp, hret]
   dsimp only
-  have hbp_cell : (⟨b_p, 0⟩ ↦slice [.ptr a]) ⊣⊢@{IProp GF} (⟨b_p, 0⟩ ↦cell .ptr a) :=
-    PL.Iris.pointsToSlice_singleton ⟨b_p, 0⟩ (.own 1) (.ptr a)
-  have hret_cell : (⟨retBlock, 0⟩ ↦slice [.bot]) ⊣⊢@{IProp GF} (⟨retBlock, 0⟩ ↦cell .bot) :=
-    PL.Iris.pointsToSlice_singleton ⟨retBlock, 0⟩ (.own 1) .bot
-  icases hbp_cell.mp $$ Hbp_sl with Hbp_c
-  icases hret_cell.mp $$ Hret_sl with Hret_c
-  have hbind₁ :
-      PL.Iris.Expr.callWrap [b_p] retBlock 1
-        (.seq (.store (.val (.val [.ptr ⟨retBlock, 0⟩])) (.load (.val (.val [.ptr ⟨b_p, 0⟩])) 1))
-          (.val (.eff .ret))) =
-      (PL.Iris.EctxItem.callWrap [b_p] retBlock 1).fillItem
-        (.seq (.store (.val (.val [.ptr ⟨retBlock, 0⟩])) (.load (.val (.val [.ptr ⟨b_p, 0⟩])) 1))
-          (.val (.eff .ret))) := rfl
-  rw [hbind₁]
-  iapply (PL.Iris.wp_bind_fillItem (.callWrap [b_p] retBlock 1))
-  iapply _root_.Iris.twp.to_wp
-  iapply PL.Iris.twp_seq
-  have hbind₂ :
-      PL.Iris.Expr.store (.val (.val [.ptr ⟨retBlock, 0⟩])) (.load (.val (.val [.ptr ⟨b_p, 0⟩])) 1) =
-      (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
-        (.load (.val (.val [.ptr ⟨b_p, 0⟩])) 1) := rfl
-  rw [hbind₂]
-  iapply (PL.Iris.twp_bind_fillItem (.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))))
-  iapply PL.Iris.twp_load_cell $$ Hbp_c
-  iintro Hbp_c'
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply PL.Iris.twp_store_cell $$ Hret_c
-  iintro Hret_c'
-  iapply PL.Iris.twp_val
-  iapply (PL.Iris.wp_callWrap_ret [(b_p, [.ptr a])] (localBlocks := [b_p]) (retSz := 1) (v_ret := [.ptr a]) rfl rfl)
-    $$ [Hbp_sz Hbp_c'] Hret_sz [Hret_c'] HΦ
-  · unfold PL.Iris.ownBlocks
-    iframe Hbp_sz
-    isplitr []
-    · iapply hbp_cell.mpr $$ Hbp_c'
-    · unfold PL.Iris.ownBlocks; ipureintro; trivial
-  · iapply (PL.Iris.pointsToSlice_singleton ⟨retBlock, 0⟩ (.own 1) (.ptr a)).mpr $$ Hret_c'
+  pl_steps
+  iexact HΦ
 
 /-- Backward region-abstraction interpretation (`ConcreteAbsInterpG`) for `wrapBackClosure ... castBack`
     against `ITree.Iris.MagicSpecs.empty`: when `(tag, y)` is passed at `endAbs`, invalid tags
     (`tag ∉ {0, 1}`) reduce `Hwp` to `|={E}=> False` (discharged by `imod Hwp; iexfalso`),
-    while valid tags `0` and `1` ghost-retype `(0/1, y) ↦ Left/Right y` in `LLBCInv` and close `Ψ`. -/
+    while valid tags `0` and `1` retype detached `ℓ_pl ↦mut[γt] (0/1, y)` to `Left/Right y`
+    synchronously and close `Ψ`. -/
 private theorem castBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    (hsub : ↑LLBC.Iris.llbcN ⊆ E) (ℓ_pl : LLBC.Loan) :
+    (γt : LLBC.ThreadId) (ℓ_pl : LLBC.Loan) (a : PL.Addr) :
     ⊢@{IProp GF}
-      LLBC.Iris.LLBCInv -∗
+      (ℓ_pl ↦addr a) -∗
       @LLBCSharp.IrisWP.ConcreteAbsInterpG hlc GF _ EmptyE
-        { mspecs := LeanDev.ITree.Iris.MagicSpecs.empty } E
+        { mspecs := LeanDev.ITree.Iris.MagicSpecs.empty } γt E
         [(ℓ_pl, .pair .int .int)] [(ℓ_pl, .sum .int .int)] [] []
         (LLBCSharp.wrapBackClosure [.pair .int .int] [.sum .int .int] castBack)
         Bool.true := by
   letI : LeanDev.ITree.Iris.HasMagicSpecs GF EmptyE :=
     { mspecs := LeanDev.ITree.Iris.MagicSpecs.empty }
-  iintro #Hinv
-  dsimp only [LLBCSharp.IrisWP.ConcreteAbsInterpG]
-  isplit
-  · iintro _ Hraw; imodintro; iexact Hraw
-  iintro %loanHVs %Φ_panic %Ψ %hlen_l Hwp Hmut _
-  obtain ⟨hv_loan, rfl⟩ : ∃ hv_loan, loanHVs = [hv_loan] := by
-    rcases loanHVs with _ | ⟨hv, _ | _⟩ <;> simp_all
-  irevert Hmut
-  dsimp only [LLBCSharp.IrisWP.absMutLoanInputs, id_eq]
-  iintro ⟨⟨%u_pl, %v_pair_llbc, Hanon_out, %hp_pair⟩, _⟩
-  cases hp_pair with
+  iintro #Haddr
+  iapply (concreteAbsInterpG_mut_single (hlc := hlc) (GF := GF) (Eff := EmptyE)
+    γt E ℓ_pl (.pair .int .int) a ℓ_pl (.sum .int .int) a _ ?_) $$ Haddr Haddr
+  intro hv_in v_in Φ_panic Ψ hplain_in
+  cases hplain_in with
   | pair htag hy =>
-    cases htag with
-    | int tag =>
-      cases hy with
-      | int y =>
+    cases htag with | int tag =>
+      cases hy with | int y =>
+        iintro #Haddr _ Hcells Hwp
         irevert Hwp
         dsimp only [LeanDev.ITree.Iris.wpMWith, LeanDev.ITree.Iris.HasMagicSpecs.mspecs]
         rw [show [LLBCSharp.DataVal.pair (.lit (.int tag)) (.lit (.int y))] =
@@ -500,186 +381,132 @@ private theorem castBack_concreteAbsInterpG {hlc : HasLC} {E : CoPset}
         by_cases h0 : tag = 0
         · subst h0
           rw [show ((0 : Int) == 0) = Bool.true from rfl]
-          simp only [↓reduceIte, LeanDev.ITree.Iris.wpWith_ret,
-            LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
-          iintro Hwp
-          imod (llbcInv_retype_anon_borrowMut_pair_to_left hsub) $$ Hinv Hanon_out with Hanon_sum
-          imod Hwp
-          imod Hwp with HΨ
-          imodintro
-          iexists [.inl (.lit (.int y))]
-          isplitl []; · ipureintro; rfl
-          dsimp only [LLBCSharp.IrisWP.absMutBorrowOutputs,
-            LLBCSharp.IrisWP.rawShrTokBag, id_eq]
+          simp only [↓reduceIte, LeanDev.ITree.Iris.wpWith_ret, LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
+          iintro Hwp; imod Hwp; imod Hwp with HΨ; imodintro
+          iexists (.inl (.lit (.int y))), (.left (.lit (.int y)) .int)
           iframe HΨ
-          isplitl [Hanon_sum]
-          · isplitl [Hanon_sum]
-            · iexists u_pl, (.left (.lit (.int y)) .int)
-              iframe Hanon_sum
-              ipureintro; exact .left (.int y) rfl
-            · ipureintro; trivial
-          · ipureintro; trivial
+          isplitl []; · ipureintro; exact .left (.int y) rfl
+          · iapply (ownValCells_left_int_iff_pair_zero γt a y).2; iexact Hcells
         · by_cases h1 : tag = 1
           · subst h1
-            rw [show ((1 : Int) == 0) = Bool.false from rfl,
-              show ((1 : Int) == 1) = Bool.true from rfl]
-            simp only [Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.Iris.wpWith_ret,
-              LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
-            iintro Hwp
-            imod (llbcInv_retype_anon_borrowMut_pair_to_right hsub) $$ Hinv Hanon_out with Hanon_sum
-            imod Hwp
-            imod Hwp with HΨ
-            imodintro
-            iexists [.inr (.lit (.int y))]
-            isplitl []; · ipureintro; rfl
-            dsimp only [LLBCSharp.IrisWP.absMutBorrowOutputs,
-              LLBCSharp.IrisWP.rawShrTokBag, id_eq]
+            rw [show ((1 : Int) == 0) = Bool.false from rfl, show ((1 : Int) == 1) = Bool.true from rfl]
+            simp only [Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.Iris.wpWith_ret, LLBCSharp.toDataTupleD, LLBCSharp.toDataValD]
+            iintro Hwp; imod Hwp; imod Hwp with HΨ; imodintro
+            iexists (.inr (.lit (.int y))), (.right (.lit (.int y)) .int)
             iframe HΨ
-            isplitl [Hanon_sum]
-            · isplitl [Hanon_sum]
-              · iexists u_pl, (.right (.lit (.int y)) .int)
-                iframe Hanon_sum
-                ipureintro; exact .right (.int y) rfl
-              · ipureintro; trivial
-            · ipureintro; trivial
+            isplitl []; · ipureintro; exact .right (.int y) rfl
+            · iapply (ownValCells_right_int_iff_pair_one γt a y).2; iexact Hcells
           · simp only [beq_iff_eq, h0, h1, ↓reduceIte, LeanDev.ITree.Iris.wpWith_ub]
-            iintro Hwp
-            imod Hwp
-            iexfalso
-            iexact Hwp
+            iintro Hwp; imod Hwp; iexfalso; iexact Hwp
 
 /-- Soundness of `castSumToPairExtern` against `cast_sum_to_pair` (`ExternFnBodySound` under
-    `ITree.Iris.MagicSpecs.empty`): unfolds via `externFnBodySound_of_fnLean`, evaluates
-    `cast_sum_to_pair`, ghost-retypes `u_in ↦anon .borrowMut ℓ_pl (Left/Right x)` to `(0/1, x)`
-    in `LLBCInv`, steps `ret := copy p; return`, and packages `castBack_concreteAbsInterpG`. -/
-theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    (hsub : ↑LLBC.Iris.llbcN ⊆ E) :
-    ExternFnBodySound st E
-      (LeanDev.ITree.Iris.MagicSpecs.empty (hlc := hlc) (GF := GF))
+    `ITree.Iris.MagicSpecs.empty`). -/
+theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness}
+    {GF : BundledGFunctors} [instBase : LLBC.Iris.LLBCBaseGS hlc GF] :
+    ExternFnBodySound st
+      (fun _ => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := hlc) (GF := GF))
       linkedProg castSumToPairExtern := by
-  refine externFnBodySound_of_fnLean (fLean := cast_sum_to_pair)
-    (by simp [linkedProg, LinkedProg.fnEnv, castSumToPairExtern, castSumToPairSig]) rfl ?_
-  letI : LeanDev.ITree.Iris.HasMagicSpecs GF EmptyE :=
-    { mspecs := LeanDev.ITree.Iris.MagicSpecs.empty }
-  intro i hi_fn hi_fd u_anons args hl_llbc hl_hvs hl_u hargs_eq htm hshr
-  change Int ⊕ Int at args
-  have hlen_pls : i.arg_pls.length = 1 := by
-    have h := i.hlen_pls
-    simpa [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
-      LLBC.FunSig.toSymbolicStub] using h
-  obtain ⟨vs_in, hvs_in⟩ : ∃ vs_in, i.arg_pls = [vs_in] := by
-    rcases x : i.arg_pls with _ | ⟨v, _ | _⟩ <;> simp_all
-  obtain ⟨v_arg_llbc, hv_arg_llbc⟩ : ∃ v, i.arg_llbcs = [v] := by
-    rcases x : i.arg_llbcs with _ | ⟨v, _ | _⟩ <;>
-      simp_all [castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig]
-  obtain ⟨u_in, hu_in⟩ : ∃ u, u_anons = [u] := by
-    rcases x : u_anons with _ | ⟨u, _ | _⟩ <;>
-      simp_all [castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig]
-  rw [hargs_eq, hv_arg_llbc] at htm hshr
-  have hshr_nil : i.shrArgs = [] := by
-    cases args <;> rcases hx : i.shrArgs with _ | ⟨_, _⟩ <;> first | rfl | (rw [hx] at hshr; cases hshr)
-  dsimp only [castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig, SumIntInt,
-    LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, List.map,
-    List.zip_cons_cons, List.zip_nil_left, LLBCSharp.toDataTuple, LLBCSharp.toDataVal] at htm hshr hargs_eq
-  cases htm with
-  | cons htm₀ _ =>
-    cases htm₀ with
-    | plain hnb _ => cases hnb
-    | @«mut» _ _ ℓ_pl v_in_llbc _ _ hplain_in =>
-      rw [hvs_in, hv_arg_llbc, hu_in, hshr_nil]
-      dsimp only [castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig, castSumToPairPLDecl,
-        LLBC.FunSig.toSymbolicStub, List.zip_cons_cons, List.zip_nil_left,
-        List.replicate, List.map_nil]
-      iintro #Hinv #Hprog #Hall Hargs Htoks Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
-        %hframe Hret_sz Hret_sl Hblocks
-      rcases hframe with ⟨hlen_pb, hlen_lb, henv⟩
-      obtain ⟨b_p, rfl⟩ : ∃ b_p, paramBlocks = [b_p] := by
-        rcases paramBlocks with _ | ⟨b, _ | _⟩ <;> simp_all
-      have hlb_nil : localBlocks' = [] := List.eq_nil_of_length_eq_zero hlen_lb
-      subst hlb_nil
-      have hp : calleeEnv "p" = some b_p := by simpa [PL.lookupVarBlock] using henv "p"
-      have hret : calleeEnv "ret" = some retBlock := by simpa [PL.lookupVarBlock] using henv "ret"
-      icases BI.BigSepL.bigSepL_cons.mp $$ Hargs with ⟨Harg0, _⟩
-      irevert Harg0
-      dsimp only [LLBC.Iris.HasValConcretizes]
-      iintro ⟨⟨%a, %hvs_eq, #Haddr⟩, Hanon⟩
-      subst hvs_eq
-      irevert Hblocks
-      simp only [List.zip_cons_cons, List.zip_nil_left, List.append_nil]
-      iintro Hblocks
-      have hwrap : ∀ tag x : Int,
-          LLBCSharp.wrapReturnData castSumToPairSig.toSymbolicStub ((tag, x), castBack) =
-            (.pair (.lit (.int tag)) (.lit (.int x)),
-              [LLBCSharp.wrapBackClosure [.pair .int .int] [.sum .int .int] castBack]) := by
-        intro tag x
-        unfold LLBCSharp.wrapReturnData
-        split
-        · dsimp only
-          erw [cast_eq]
-          rfl
-        · rename_i hneg
-          exact False.elim (hneg rfl)
-      ihave Hret_pair : |={E}=> ∃ (tag x : Int),
-          (u_in ↦anon (.borrowMut ℓ_pl (.pair (.lit (.int tag)) (.lit (.int x))))) ∗
-          (|={E}=> i.Ψ_itree
-            (.pair (.lit (.int tag)) (.lit (.int x)),
-              [LLBCSharp.wrapBackClosure [.pair .int .int] [.sum .int .int] castBack])) $$
-          [Hanon Hwp]
-      · cases args with
-        | inl x =>
-          cases hplain_in with | left hx hsz₁ => cases hx with | int =>
-            imod (llbcInv_retype_anon_borrowMut_left_to_pair_gen (u := u_in) (ℓ := ℓ_pl) (x := x)
-              hsub hsz₁) $$ Hinv Hanon with Hanon_pair
-            irevert Hwp
-            dsimp only [cast_sum_to_pair, LeanDev.ITree.Iris.wpMWith,
-              LeanDev.ITree.Iris.HasMagicSpecs.mspecs]
-            erw [LeanDev.ITree.Iris.wpWith_ret, hwrap]
-            iintro Hfupd
-            imodintro; iexists 0, x; iframe Hanon_pair Hfupd
-        | inr x =>
-          cases hplain_in with | right hx hsz₀ => cases hx with | int =>
-            imod (llbcInv_retype_anon_borrowMut_right_to_pair_gen (u := u_in) (ℓ := ℓ_pl) (x := x)
-              hsub hsz₀) $$ Hinv Hanon with Hanon_pair
-            irevert Hwp
-            dsimp only [cast_sum_to_pair, LeanDev.ITree.Iris.wpMWith,
-              LeanDev.ITree.Iris.HasMagicSpecs.mspecs]
-            erw [LeanDev.ITree.Iris.wpWith_ret, hwrap]
-            iintro Hfupd
-            imodintro; iexists 1, x; iframe Hanon_pair Hfupd
-      iapply _root_.Iris.fupd_wp
-      imod Hret_pair with ⟨%tag, %x, Hanon_pair, Hfupd_Ψ⟩
-      imodintro
-      iapply (wp_castSumToPair_pl_body (st := st) (E := E) (a := a)
-        (Φ := LLBCSharp.IrisWP.funSpecPost E i) hp hret) $$ Hret_sz Hret_sl Hblocks
-      iintro !>
-      unfold LLBCSharp.IrisWP.funSpecPost
-      rw [hi_fd, hv_arg_llbc, hshr_nil]
-      dsimp [castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig, SumIntInt, PairIntInt,
+  refine externFnBodySound_unary_mut (hlc := hlc) (st := st) (GF := GF)
+    (MSpecs := fun _ => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := hlc) (GF := GF))
+    (lp := linkedProg) (ef := castSumToPairExtern) (fLean := cast_sum_to_pair)
+    (hfind_sem := by simp [linkedProg, LinkedProg.fnEnv, castSumToPairExtern, castSumToPairSig])
+    (hbody := ?_)
+  intro instGS γt E _ i _ hi_fd x ℓ_pl v_in a _ hv_in_llbc _ _ hplain_in
+    calleeEnv b_p localBlocks' retBlock hlen_lb henv
+  letI := instGS
+  have hlb_nil : localBlocks' = [] := List.eq_nil_of_length_eq_zero hlen_lb
+  subst hlb_nil
+  have hp : calleeEnv "p" = some b_p := by simpa [PL.lookupVarBlock] using henv "p"
+  have hret : calleeEnv "ret" = some retBlock := by
+    simpa [PL.lookupVarBlock, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairPLDecl] using henv "ret"
+  dsimp only [castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig]
+  simp only [List.map_nil, List.zip_nil_left, List.replicate, PL.Iris.ownBlocks_nil]
+  iintro _ _ #Haddr Hcells Hwp Hret_sz Hret_sl Hbp_sz Hbp_sl _
+  have hwrap : ∀ tag y : Int,
+      LLBCSharp.wrapReturnData castSumToPairSig.toSymbolicStub ((tag, y), castBack) =
+        (.pair (.lit (.int tag)) (.lit (.int y)),
+          [LLBCSharp.wrapBackClosure [.pair .int .int] [.sum .int .int] castBack]) := by
+    intro tag y
+    unfold LLBCSharp.wrapReturnData
+    split
+    · dsimp only; erw [cast_eq]; rfl
+    · rename_i hneg; exact False.elim (hneg rfl)
+  rcases x with y | y <;>
+    cases hplain_in <;>
+    rename_i hsz hy <;>
+    obtain ⟨n, rfl, hveq⟩ := LLBCSharp.IrisWP.OwnPlainValTy.inv_int hy <;>
+    dsimp only [LLBCSharp.toSymbolicTy, LLBCSharp.toDataVal] at hveq <;>
+    cases hveq <;>
+    first
+    | (let tag : Int := 0
+       icases (ownValCells_left_int_iff_pair_zero_gen hsz γt a y).1 $$ Hcells with Hpair_cells)
+    | (let tag : Int := 1
+       icases (ownValCells_right_int_iff_pair_one_gen hsz γt a y).1 $$ Hcells with Hpair_cells)
+  all_goals (
+    irevert Hwp
+    dsimp only [cast_sum_to_pair, LeanDev.ITree.Iris.wpPureWith]
+    erw [cast_eq, LeanDev.ITree.Iris.wpWith_ret, hwrap]
+    iintro Hfupd
+    iapply LLBC.Iris.lwp_of_wp
+    rw [← show PL.Iris.toRuntimeStmt calleeEnv castSumToPairPLDecl.body =
+      PL.Iris.toRuntimeStmt calleeEnv
+        ((PL.Stmt.assign (PL.Place.var "ret") (PL.Rval.op (PL.Operand.copy (PL.Place.var "p")))).seq PL.Stmt.ret) from rfl]
+    ihave Hpl_res :
+      (@PL.Iris.blockSize hlc GF instGS.toLLBCBaseGS.toPLGS retBlock (.own 1) 1 ∗
+       @PL.Iris.pointsToSlice hlc GF instGS.toLLBCBaseGS.toPLGS ⟨retBlock, 0⟩ (.own 1) [PL.Cell.bot] ∗
+       @PL.Iris.ownBlocks hlc GF instGS.toLLBCBaseGS.toPLGS [(b_p, [.ptr a])])
+      $$ [Hret_sz Hret_sl Hbp_sz Hbp_sl]
+    { unfold PL.Iris.ownBlocks
+      rw [show instGS.toLLBCBaseGS.toPLGS = instBase.toPLGS from rfl]
+      rw [PL.Iris.ownBlocks_nil]
+      iframe Hret_sz Hret_sl Hbp_sz Hbp_sl }
+    icases Hpl_res with ⟨Hret_sz, Hret_sl, Hbp_blocks⟩
+    iapply (@wp_castSumToPair_pl_body hlc st E GF instGS.toLLBCBaseGS.toPLGS
+      calleeEnv b_p retBlock a _ hp hret) $$ Hret_sz Hret_sl Hbp_blocks
+    iintro !>
+    iapply (@extern_post_mut_0 hlc GF instGS EmptyE
+      { mspecs := @LeanDev.ITree.Iris.MagicSpecs.empty hlc GF instBase.toPLGS.invGS EmptyE }
+      γt E linkedProg.toSymbolicProg i [PL.Cell.ptr a] 0
+      (.borrowMut ℓ_pl (.pair (.lit (.int tag)) (.lit (.int y))))
+      (.pair (.lit (.int tag)) (.lit (.int y)))
+      (LLBCSharp.wrapBackClosure [.pair .int .int] [.sum .int .int] castBack)
+      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig, LLBC.FunSig.toSymbolicStub])
+      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
+        LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.FunDecl.hasMutSignature,
+        LLBCSharp.Ty.hasMutBorrows])
+      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
+        LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.sizeof])
+      rfl rfl
+      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
+        LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBC.Val.sizeof, LLBCSharp.Ty.sizeof])
+      (by simp only [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
+            LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, PairIntInt]
+          exact .mut rfl (.pair (.int tag) (.int y)))
+      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
+        LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcShrLeaves])) $$
+      [Hpair_cells] [Hfupd]
+    { unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
+      isplitl []
+      { iexists a
+        rw [show instGS.toLLBCBaseGS.toLLBCBaseGpreS = instBase.toLLBCBaseGpreS from rfl]
+        iframe Haddr; ipureintro; rfl }
+      { iexists a
+        rw (occs := .pos [1]) [show instGS.toLLBCBaseGS.toLLBCBaseGpreS = instBase.toLLBCBaseGpreS from rfl]
+        iframe Haddr Hpair_cells } }
+    { rw [show instGS.toLLBCBaseGS.toPLGS = instBase.toPLGS from rfl]; iexact Hfupd }
+    { rw [hi_fd, hv_in_llbc, ‹i.shrArgs = []›]
+      dsimp only [castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig, SumIntInt, PairIntInt,
         LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]
-      iexists (.borrowMut ℓ_pl (.pair (.lit (.int tag)) (.lit (.int x)))), u_in,
-        (.pair (.lit (.int tag)) (.lit (.int x))),
-        [LLBCSharp.wrapBackClosure [.pair .int .int] [.sum .int .int] castBack], []
-      isplitl []
-      · ipureintro; exact ⟨rfl, rfl, rfl, .mut rfl (.pair (.int tag) (.int x)), rfl, .nil⟩
-      isplitl []
-      · dsimp only [LLBC.Iris.HasValConcretizes]
-        iexists a; isplitl []; · ipureintro; rfl
-        iexact Haddr
-      isplitl [Hanon_pair]; · iexact Hanon_pair
-      isplitl []; · dsimp only [List.map, LLBCSharp.IrisWP.rawShrTokBag]; ipureintro; trivial
-      isplitl [Hfupd_Ψ]; · iexact Hfupd_Ψ
-      dsimp [LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt]
-      isplitr []
-      · rw [show List.flatMap (fun q => LLBCSharp.IrisWP.llbcLoansAt 0 q.1.2 q.2)
-            ((List.map (fun x => (x.1, LLBCSharp.toSymbolicTy x.2))
-              [("p", Ty.refMut 0 (Ty.int.sum Ty.int))]).zip
-              [Val.borrowMut ℓ_pl _]) = [(ℓ_pl, .sum .int .int)] from rfl,
-          List.map_nil]
-        simp only [Bool.not_false]
-        iapply (castBack_concreteAbsInterpG hsub ℓ_pl) $$ Hinv
-      · ipureintro; trivial
+        LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
+        List.map, List.zip, List.zipWith, List.flatMap, List.flatten, List.filter]
+      simp only [beq_self_eq_true, ↓reduceIte, Bool.not_false]
+      rw [show ([(ℓ_pl, LLBCSharp.Ty.int.sum LLBCSharp.Ty.int)].append []) =
+        [(ℓ_pl, LLBCSharp.Ty.int.sum LLBCSharp.Ty.int)] from rfl]
+      rw [show (@LeanDev.ITree.Iris.MagicSpecs.empty hlc GF instBase.toPLGS.invGS EmptyE) =
+        @LeanDev.ITree.Iris.MagicSpecs.empty hlc GF instGS.toLLBCBaseGS.toPLGS.invGS EmptyE from rfl]
+      iapply (@castBack_concreteAbsInterpG hlc E GF instGS γt ℓ_pl a) $$ [Haddr]
+      rw [show instGS.toLLBCBaseGS.toLLBCBaseGpreS = instBase.toLLBCBaseGpreS from rfl]
+      iexact Haddr })
 
 end UnsafeImplMatchesITreeSpec
 
@@ -688,7 +515,7 @@ end UnsafeImplMatchesITreeSpec
 ## 3. High-Level `ITree` Weakest Preconditions & UB Preclusion
 
 Functional `ITree.Iris.wpPure` specifications on the native Lean ITrees `flip_and_bump`, `main`,
-and `castBack`, completely independent of `PL` pointers or `LLBCInv`:
+and `castBack`, completely independent of `PL` pointers or global invariants:
 - Client specs `wp_flip_and_bump_left`, `wp_flip_and_bump_right`, `wp_flip_and_bump`, and
   `wp_main`, discharged directly via `wp_pures`, `wp_bind`, and `wp_step_later`.
 - UB-preclusion (`castBack_invalid_tag_wp_eq_fupd_false`, `castBack_tag_two_wp_eq_fupd_false`,
@@ -707,13 +534,10 @@ theorem wp_flip_and_bump_left {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen h
         wpPure E (res.2 ()) (fun x' => iprop(⌜x' = .inr (x + 10)⌝)))) := by
   dsimp only [flip_and_bump, cast_sum_to_pair, castBack]
   simp only [beq_iff_eq, show (1 : Int) ≠ 0 by decide, ↓reduceIte]
-  wp_step_later
-  erw [LeanDev.ITree.Iris.wpPure_ret]
-  imodintro
+  itree_steps
   isplitr
   · ipureintro; trivial
-  · erw [LeanDev.ITree.Iris.wpPure_ret]
-    imodintro; ipureintro; trivial
+  · itree_steps
 
 theorem wp_flip_and_bump_right {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     (E : CoPset) (x : Int) :
@@ -722,13 +546,10 @@ theorem wp_flip_and_bump_right {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen 
         wpPure E (res.2 ()) (fun x' => iprop(⌜x' = .inl (x * 2)⌝)))) := by
   dsimp only [flip_and_bump, cast_sum_to_pair, castBack]
   simp only [beq_iff_eq, show (1 : Int) ≠ 0 by decide, ↓reduceIte]
-  wp_step_later
-  erw [LeanDev.ITree.Iris.wpPure_ret]
-  imodintro
+  itree_steps
   isplitr
   · ipureintro; trivial
-  · erw [LeanDev.ITree.Iris.wpPure_ret]
-    imodintro; ipureintro; trivial
+  · itree_steps
 
 theorem wp_flip_and_bump {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     (E : CoPset) (v : Int ⊕ Int) :
@@ -746,8 +567,7 @@ theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
   dsimp only [main]
   simp only [beq_iff_eq, show (1 : Int) ≠ 0 by decide,
     show (32 : Int) + 10 = 42 from rfl, show (42 : Int) * 2 = 84 from rfl, ↓reduceIte]
-  repeat wp_step_later
-  wp_pures
+  itree_steps
 
 /-- UB-Preclusion (Iris BI equivalence): calling `castBack` with an invalid tag (`tag ∉ {0, 1}`)
     evaluates `ITree.ub` and reduces `ITree.Iris.wpPure` to `|={E}=> False`. -/
@@ -847,10 +667,10 @@ theorem main_adequate :
       subst hef
       exact castSumToPair_wellFormed)
     safe_borrowChecksSem
-    (fun [_] ef hef => by
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] ef hef => by
       simp only [linkedProg, List.mem_singleton] at hef
       subst hef
-      exact castSumToPair_externFnBodySound CoPset.subseteq_top)
+      exact castSumToPair_externFnBodySound)
     rfl rfl rfl main
     (f_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainDecl) main)
     rfl

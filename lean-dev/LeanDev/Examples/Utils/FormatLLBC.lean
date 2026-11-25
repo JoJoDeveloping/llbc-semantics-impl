@@ -12,20 +12,6 @@ instance : ToString Ident where
     | .scoped sv => toString sv
     | .unnamed i => s!"_{i}"
 
-def ExternTy.toStr : ExternTy → String
-  | .intList => "List Int"
-  | .intVec => "Vec Int"
-
-instance : ToString ExternTy where
-  toString := ExternTy.toStr
-
-def ExternVal.toStr : ExternVal → String
-  | .intList xs => toString xs
-  | .intVec xs => s!"vec{xs}"
-
-instance : ToString ExternVal where
-  toString := ExternVal.toStr
-
 def Val.toStr : Val → String
   | .lit (.unit) => "()"
   | .lit (.bool Bool.true) => "true"
@@ -43,7 +29,10 @@ def Val.toStr : Val → String
   | .loc ℓ v => s!"loc ℓ{ℓ} ({v.toStr})"
   | .ptr ℓ => s!"ptr ℓ{ℓ}"
   | .rawPtr bi off => s!"ptr({bi}, {off})"
-  | .extern _ ev _ => ev.toStr
+  | .unsafeCell _ cid _ => s!"UnsafeCell#{cid}"
+  | .unsafeCellShr _ cid γ_sh => s!"UnsafeCellShr#{cid}@{γ_sh}"
+  | .adt s mv _ _ => s!"{s.name}({reprStr mv})"
+  | .adtShr s mv _ => s!"{s.name}@shr({reprStr mv})"
 
 instance : ToString Val where
   toString := Val.toStr
@@ -139,7 +128,8 @@ def Ty.toStr : Ty → String
   | .ref ρ τ => s!"&'{ρ} {τ.toStr}"
   | .refMut ρ τ => s!"&'{ρ} mut {τ.toStr}"
   | .rawPtr τ => s!"*mut {τ.toStr}"
-  | .extern e => e.toStr
+  | .unsafeCell τ => s!"UnsafeCell<{τ.toStr}>"
+  | .adt s => s.name
 
 instance : ToString Ty where
   toString := Ty.toStr

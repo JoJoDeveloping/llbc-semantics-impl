@@ -233,9 +233,9 @@ theorem normalizeBackIn_idemp {E : Effect} (inTys : List DataTy) (b : BackClosur
 
 /-- Extract the erased `DataTy` pointee types of mutable borrows `&^ρ mut τ` at region `ρ` in `τ`. -/
 def Ty.mutBorrowDataTysAt (ρ : RegionVar) : Ty → List DataTy
-  | .bool | .int | .unit | .rawPtr _ | .extern _ => []
+  | .bool | .int | .unit | .rawPtr _ | .adt _ => []
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.mutBorrowDataTysAt ρ ++ τ₁.mutBorrowDataTysAt ρ
-  | .ref _ τ => τ.mutBorrowDataTysAt ρ
+  | .ref _ τ | .unsafeCell τ => τ.mutBorrowDataTysAt ρ
   | .refMut ρ' τ =>
     if ρ' == ρ then [eraseTyData τ] ++ τ.mutBorrowDataTysAt ρ
     else τ.mutBorrowDataTysAt ρ
@@ -352,10 +352,13 @@ theorem exists_toDataVal_of_dataValHasTy {v : DataVal} {τ : Ty}
     | inr h₁ => obtain ⟨x₁, rfl⟩ := ih₁ h₁; exact ⟨.inr x₁, rfl⟩
   | ref _ _ ih | refMut _ _ ih => exact ih h
   | rawPtr _ => cases h; exact ⟨⟨_, _⟩, rfl⟩
-  | extern e =>
-    cases e <;> cases h with
-    | @extern ev _ hty =>
-      cases ev <;> simp [LLBC.ExternVal.ty] at hty <;> exact ⟨_, rfl⟩
+  | unsafeCell _ => cases h; exact ⟨_, rfl⟩
+  | adt s =>
+    cases h with
+    | @adt n' _ mv _ hname hmodel =>
+      subst hname
+      obtain ⟨x, hx⟩ := LLBC.exists_of_modelValHasTy hmodel
+      exact ⟨x, by simp [toDataVal, hx]⟩
 
 theorem exists_toDataTuple_of_forall2_hasTy {τs : List Ty} {dvs : List DataVal}
     (h : List.Forall₂ (fun τ dv => DataValHasTy dv (eraseTyData τ)) τs dvs) :
