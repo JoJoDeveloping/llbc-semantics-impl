@@ -101,8 +101,6 @@ def mainDecl : FunDecl := {
   ]
 }
 
-set_option maxHeartbeats 2000000
-
 def prog : Prog := [reborrowEitherInLoopDecl, mainDecl]
 
 #compile_llbc_prog prog

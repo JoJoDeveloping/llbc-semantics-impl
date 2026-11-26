@@ -84,6 +84,65 @@ def dataToEraseTy : (σ : LLBCSharp.Ty) → eraseDataTy (eraseTyData σ) → era
     | inr x₁ => simp only [eraseTyData, dataToEraseTy, toDataValD, toDataVal, ih₁ x₁]
   | ref _ _ ih | refMut _ _ ih => exact ih x
 
+@[simp] theorem dataToEraseTy_eraseTyToData (σ : LLBCSharp.Ty) (x : eraseTy σ) :
+    dataToEraseTy σ (eraseTyToData σ x) = x := by
+  induction σ with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ => rfl
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    rcases x with ⟨x₀, x₁⟩
+    simp only [eraseTyToData, dataToEraseTy, ih₀ x₀, ih₁ x₁]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    cases x with
+    | inl x₀ => simp only [eraseTyToData, dataToEraseTy, ih₀ x₀]
+    | inr x₁ => simp only [eraseTyToData, dataToEraseTy, ih₁ x₁]
+  | ref _ _ ih | refMut _ _ ih => exact ih x
+
+@[simp] theorem eraseTyToData_dataToEraseTy (σ : LLBCSharp.Ty)
+    (x : eraseDataTy (eraseTyData σ)) :
+    eraseTyToData σ (dataToEraseTy σ x) = x := by
+  induction σ with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ => rfl
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    rcases x with ⟨x₀, x₁⟩
+    simp only [eraseTyData, eraseTyToData, dataToEraseTy, ih₀ x₀, ih₁ x₁]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    cases x with
+    | inl x₀ => simp only [eraseTyData, eraseTyToData, dataToEraseTy, ih₀ x₀]
+    | inr x₁ => simp only [eraseTyData, eraseTyToData, dataToEraseTy, ih₁ x₁]
+  | ref _ _ ih | refMut _ _ ih => exact ih x
+
+theorem eraseTyToData_inj (σ : LLBCSharp.Ty) {x y : eraseTy σ}
+    (h : eraseTyToData σ x = eraseTyToData σ y) : x = y := by
+  calc
+    x = dataToEraseTy σ (eraseTyToData σ x) := (dataToEraseTy_eraseTyToData σ x).symm
+    _ = dataToEraseTy σ (eraseTyToData σ y) := congrArg (dataToEraseTy σ) h
+    _ = y := dataToEraseTy_eraseTyToData σ y
+
+theorem dataToEraseTy_inj (σ : LLBCSharp.Ty) {x y : eraseDataTy (eraseTyData σ)}
+    (h : dataToEraseTy σ x = dataToEraseTy σ y) : x = y := by
+  calc
+    x = eraseTyToData σ (dataToEraseTy σ x) := (eraseTyToData_dataToEraseTy σ x).symm
+    _ = eraseTyToData σ (dataToEraseTy σ y) := congrArg (eraseTyToData σ) h
+    _ = y := eraseTyToData_dataToEraseTy σ y
+
+theorem toDataValD_eraseTyData_inj (σ : LLBCSharp.Ty)
+    {x y : eraseDataTy (eraseTyData σ)}
+    (h : toDataValD (eraseTyData σ) x = toDataValD (eraseTyData σ) y) : x = y :=
+  eq_of_toDataValD_eq h
+
+theorem eq_eraseTyToData_of_toDataValD_eq (σ : LLBCSharp.Ty)
+    {z : eraseDataTy (eraseTyData σ)} {x : eraseTy σ}
+    (h : toDataValD (eraseTyData σ) z = toDataVal σ x) :
+    z = eraseTyToData σ x := by
+  rw [← toDataValD_eraseTyToData σ x] at h
+  exact eq_of_toDataValD_eq h
+
+theorem dataToEraseTy_eq_of_toDataValD_eq (σ : LLBCSharp.Ty)
+    {z : eraseDataTy (eraseTyData σ)} {x : eraseTy σ}
+    (h : toDataValD (eraseTyData σ) z = toDataVal σ x) :
+    dataToEraseTy σ z = x := by
+  rw [eq_eraseTyToData_of_toDataValD_eq σ h, dataToEraseTy_eraseTyToData]
+
 theorem mutBorrowDataTysAt_eq_nil_of_hasBorrows_false {σ : LLBCSharp.Ty}
     (hnb : σ.hasBorrows = Bool.false) (ρ : LLBC.RegionVar) :
     σ.mutBorrowDataTysAt ρ = [] := by
@@ -976,6 +1035,161 @@ theorem wpWith_pcell_ptr_write {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.
   iintro Hperm' Hshr'
   ispecialize Hk $$ %v_new [//]
   iapply Hk $$ Hperm' Hshr'
+
+/-! ### Trigger-Level Direct-Style `ITree` WPs for `"pcell"` (for `wp_apply`) -/
+
+theorem wp_pcell_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : PCellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF}
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "pcell", op := "new", args := [toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data .cellId })
+        (fun cid => iprop(∃ v_llbc : LLBC.Val,
+          ⌜LLBC.OwnPlainValTyLLBC τ v_llbc (toDataVal (toSymbolicTy τ) x)⌝ ∗
+          LLBC.Iris.UnsafeCellPerm γt cid v_llbc)) := by
+  have h := wpWith_pcell_new (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ x
+    (fun cid => iprop(∃ v_llbc : LLBC.Val,
+      ⌜LLBC.OwnPlainValTyLLBC τ v_llbc (toDataVal (toSymbolicTy τ) x)⌝ ∗
+      LLBC.Iris.UnsafeCellPerm γt cid v_llbc))
+  dsimp only [unsafeCellNewCore, SpecE.call] at h
+  iapply h
+  iintro %cid %v_llbc %hplain Hperm
+  imodintro
+  iexists v_llbc
+  isplitl []; · ipureintro; exact hplain
+  · iexact Hperm
+
+theorem wp_pcell_get_shr_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : PCellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (cid : LLBC.CellId) :
+    ⊢@{IProp GF}
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "pcell", op := "get_shr", args := [.cellId cid],
+            extra := some (1, .bot τ), ret := .shrAllocWitness })
+        (fun o => iprop(∃ γ_sh : _root_.Iris.GName,
+          ⌜o.2.2 = .unsafeCellShr τ cid γ_sh⌝ ∗
+          LLBC.Iris.shrValCells γt o.2.1 o.1 o.2.2)) := by
+  have h := wpWith_pcell_get_shr (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ cid
+    (fun o => iprop(∃ γ_sh : _root_.Iris.GName,
+      ⌜o.2.2 = .unsafeCellShr τ cid γ_sh⌝ ∗
+      LLBC.Iris.shrValCells γt o.2.1 o.1 o.2.2))
+  dsimp only [SpecE.call] at h
+  iapply h
+  iintro %a %q %γ_sh Hshr
+  imodintro
+  iexists γ_sh
+  isplitl []; · ipureintro; rfl
+  · iexact Hshr
+
+theorem wp_pcell_release_shr_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : PCellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (a : PL.Addr) (q : _root_.Iris.Qp) (v_shr : LLBC.Val) :
+    ⊢@{IProp GF}
+      LLBC.Iris.shrValCells γt q a v_shr -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "pcell", op := "release_shr", args := [.rawPtr a.blockId a.offset],
+            extra := some (q, v_shr), ret := .data .unit })
+        (fun _ => iprop(emp)) := by
+  have h := wpWith_pcell_release_shr (GF := GF) hin (M := M) (Φ_panic := Φ_panic)
+    a q v_shr (fun _ => iprop(emp))
+  dsimp only [unsafeCellGetBackFnOf, SpecE.call] at h
+  iintro Hshr
+  iapply h $$ Hshr
+  ipureintro; trivial
+
+theorem wp_pcell_ptr_write_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : PCellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (cid : LLBC.CellId) (γ_sh : _root_.Iris.GName) (q : _root_.Iris.Qp)
+    (p : PL.Addr) (v_old : LLBC.Val) (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF}
+      LLBC.Iris.UnsafeCellPerm γt cid v_old -∗
+      LLBC.Iris.shrValCells γt q p (.unsafeCellShr τ cid γ_sh) -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "pcell", op := "ptr_write",
+            args := [.rawPtr p.blockId p.offset, toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data .unit })
+        (fun _ => iprop((∃ v_new : LLBC.Val,
+          ⌜LLBC.OwnPlainValTyLLBC τ v_new (toDataVal (toSymbolicTy τ) x)⌝ ∗
+          LLBC.Iris.UnsafeCellPerm γt cid v_new) ∗
+          LLBC.Iris.shrValCells γt q p (.unsafeCellShr τ cid γ_sh))) := by
+  have h := wpWith_pcell_ptr_write (GF := GF) hin (M := M) (Φ_panic := Φ_panic)
+    τ cid γ_sh q p v_old x
+    (fun _ => iprop((∃ v_new : LLBC.Val,
+      ⌜LLBC.OwnPlainValTyLLBC τ v_new (toDataVal (toSymbolicTy τ) x)⌝ ∗
+      LLBC.Iris.UnsafeCellPerm γt cid v_new) ∗
+      LLBC.Iris.shrValCells γt q p (.unsafeCellShr τ cid γ_sh)))
+  dsimp only [unsafeCellPtrWriteCore, SpecE.call] at h
+  iintro Hperm Hshr
+  iapply h $$ Hperm Hshr
+  iintro %v_new %hplain Hperm' Hshr'
+  imodintro
+  isplitl [Hperm']
+  · iexists v_new; isplitl []; · ipureintro; exact hplain
+    · iexact Hperm'
+  · iexact Hshr'
+
+theorem wp_pcell_ptr_read_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : PCellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (hcopy : τ.isCopy = Bool.true) (cid : LLBC.CellId) (γ_sh : _root_.Iris.GName)
+    (q : _root_.Iris.Qp) (p : PL.Addr) (v_llbc : LLBC.Val) (x : eraseTy (toSymbolicTy τ))
+    (hplain : LLBC.OwnPlainValTyLLBC τ v_llbc (toDataVal (toSymbolicTy τ) x)) :
+    ⊢@{IProp GF}
+      LLBC.Iris.UnsafeCellPerm γt cid v_llbc -∗
+      LLBC.Iris.shrValCells γt q p (.unsafeCellShr τ cid γ_sh) -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "pcell", op := "ptr_read", args := [.rawPtr p.blockId p.offset],
+            extra := some (1, .bot τ), ret := .data (eraseTyData (toSymbolicTy τ)) })
+        (fun z => iprop(⌜z = eraseTyToData (toSymbolicTy τ) x⌝ ∗
+          LLBC.Iris.UnsafeCellPerm γt cid v_llbc ∗
+          LLBC.Iris.shrValCells γt q p (.unsafeCellShr τ cid γ_sh))) := by
+  iintro Hperm Hshr
+  rw [wpWith_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [pcellMagicSpecs, MagicSpecs.ofHoare, pcellMagicSpec]
+  imodintro
+  iexists { cid := cid, γ_sh := γ_sh, q := q, v_llbc := v_llbc, dv := toDataVal (toSymbolicTy τ) x }
+  isplitl [Hperm Hshr]
+  · iframe Hperm Hshr; ipureintro; exact ⟨hcopy, trivial, hplain⟩
+  iintro %z ⟨%hz, Hperm', Hshr'⟩
+  imodintro
+  isplitl []; · ipureintro; exact eq_eraseTyToData_of_toDataValD_eq (toSymbolicTy τ) hz
+  · iframe Hperm' Hshr'
+
+theorem wp_pcell_into_inner_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : PCellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (cid : LLBC.CellId) (v_llbc : LLBC.Val) (x : eraseTy (toSymbolicTy τ))
+    (hplain : LLBC.OwnPlainValTyLLBC τ v_llbc (toDataVal (toSymbolicTy τ) x)) :
+    ⊢@{IProp GF}
+      LLBC.Iris.UnsafeCellPerm γt cid v_llbc -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "pcell", op := "into_inner", args := [.cellId cid],
+            extra := some (1, .bot τ), ret := .data (eraseTyData (toSymbolicTy τ)) })
+        (fun z => iprop(⌜z = eraseTyToData (toSymbolicTy τ) x⌝)) := by
+  iintro Hperm
+  rw [wpWith_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [pcellMagicSpecs, MagicSpecs.ofHoare, pcellMagicSpec]
+  imodintro
+  iexists { v_llbc := v_llbc, dv := toDataVal (toSymbolicTy τ) x }
+  isplitl [Hperm]
+  · iframe Hperm; ipureintro; exact ⟨trivial, hplain⟩
+  iintro %z %hz
+  imodintro
+  ipureintro
+  exact eq_eraseTyToData_of_toDataValD_eq (toSymbolicTy τ) hz
 
 end MagicSpecsDef
 

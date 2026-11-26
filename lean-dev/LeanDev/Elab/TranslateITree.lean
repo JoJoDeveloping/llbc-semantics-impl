@@ -297,22 +297,37 @@ theorem symEvalStmtITree_postReorg_map {E : Effect} {prog : Prog} {fnEnv : FnEnv
     obtain ⟨rfl, rfl⟩ := hEq
     exact ⟨Ω₀', fun _ => .panic, _, hp, hg r' Ω₀' (fun _ => .panic)⟩
 
-def postReorgLoopBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId) (Ω₀ : State)
-    (r : Outcome) (Ω : State) : State × ContITreeT E R :=
-  let botVars := Ω₀.botVars
-  let keepLoans := Ω₀.allLoansInNamedVars.filter (fun ℓ => !Ω₀.hasBorrowShrRes ℓ)
+theorem list_zipWith_apply_map {α β γ : Type _} (f : α → β → γ) (xs : List α) (ys : List β) :
+    List.zipWith (fun g y => g y) (xs.map f) ys = List.zipWith f xs ys := by
+  induction xs generalizing ys with
+  | nil => rfl
+  | cons x xs ih => cases ys <;> simp [ih]
+
+def postReorgLoopBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
+    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) : State × ContITreeT E R :=
   if r == Outcome.cont 0 then
     runPostReorgLoopITree (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω
   else (Ω, fun k => k)
 
-theorem reorgITree_postReorgLoopBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (Ω₀ : State) (r : Outcome) (Ω : State) (k : ContITree E R) :
-    ReorgITree Ω (postReorgLoopBranchITree (E := E) (R := R) fixedAbs Ω₀ r Ω).1 k
-      ((postReorgLoopBranchITree fixedAbs Ω₀ r Ω).2 k) := by
-  unfold postReorgLoopBranchITree
+theorem reorgITree_postReorgLoopBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
+    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) (k : ContITree E R) :
+    ReorgITree Ω (postReorgLoopBranchCoreITree (E := E) (R := R) fixedAbs botVars keepLoans r Ω).1 k
+      ((postReorgLoopBranchCoreITree fixedAbs botVars keepLoans r Ω).2 k) := by
+  unfold postReorgLoopBranchCoreITree
   split
   · exact reorgITree_of_runPostReorgLoopITree _ 10 Ω k
   · exact .none
+
+def postReorgLoopBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId) (Ω₀ : State)
+    (r : Outcome) (Ω : State) : State × ContITreeT E R :=
+  postReorgLoopBranchCoreITree fixedAbs Ω₀.botVars
+    (Ω₀.allLoansInNamedVars.filter (fun ℓ => !Ω₀.hasBorrowShrRes ℓ)) r Ω
+
+theorem reorgITree_postReorgLoopBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
+    (Ω₀ : State) (r : Outcome) (Ω : State) (k : ContITree E R) :
+    ReorgITree Ω (postReorgLoopBranchITree (E := E) (R := R) fixedAbs Ω₀ r Ω).1 k
+      ((postReorgLoopBranchITree fixedAbs Ω₀ r Ω).2 k) :=
+  reorgITree_postReorgLoopBranchCoreITree fixedAbs _ _ r Ω k
 
 def isExitBranch (p : Outcome × State) : Bool := p.1 != Outcome.cont 0
 
@@ -410,20 +425,30 @@ def joinKeepLoans (S : List (Outcome × State)) : List Loan :=
   let firstLoans := match uStates with | Ω₀ :: _ => Ω₀.allLoansInNamedVars | [] => []
   firstLoans.filter (fun ℓ => uStates.all (fun Ω_u => Ω_u.hasLoan ℓ && !Ω_u.hasBorrowShrRes ℓ))
 
+def postReorgJoinBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
+    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) : State × ContITreeT E R :=
+  if r == Outcome.unit then
+    runPostReorgLoopITree (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω
+  else (Ω, fun k => k)
+
+theorem reorgITree_postReorgJoinBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
+    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) (k : ContITree E R) :
+    ReorgITree Ω (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs botVars keepLoans r Ω).1 k
+      ((postReorgJoinBranchCoreITree fixedAbs botVars keepLoans r Ω).2 k) := by
+  unfold postReorgJoinBranchCoreITree
+  split
+  · exact reorgITree_of_runPostReorgLoopITree _ 10 Ω k
+  · exact .none
+
 def postReorgJoinBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
     (S : List (Outcome × State)) (r : Outcome) (Ω : State) : State × ContITreeT E R :=
-  if r == Outcome.unit then
-    runPostReorgLoopITree (pickPostReorgStep? fixedAbs (joinBotVars S) (joinKeepLoans S)) 10 Ω
-  else (Ω, fun k => k)
+  postReorgJoinBranchCoreITree fixedAbs (joinBotVars S) (joinKeepLoans S) r Ω
 
 theorem reorgITree_postReorgJoinBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
     (S : List (Outcome × State)) (r : Outcome) (Ω : State) (k : ContITree E R) :
     ReorgITree Ω (postReorgJoinBranchITree (E := E) (R := R) fixedAbs S r Ω).1 k
-      ((postReorgJoinBranchITree fixedAbs S r Ω).2 k) := by
-  unfold postReorgJoinBranchITree
-  split
-  · exact reorgITree_of_runPostReorgLoopITree _ 10 Ω k
-  · exact .none
+      ((postReorgJoinBranchITree fixedAbs S r Ω).2 k) :=
+  reorgITree_postReorgJoinBranchCoreITree fixedAbs _ _ r Ω k
 
 def postReorgJoinBranchesITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
     (S : List (Outcome × State)) : List (Outcome × State) :=
@@ -1577,7 +1602,97 @@ theorem mrec_loop {F : Type} {Args Ret : F → Type} {E : Effect}
 inductive JoinCert where
   | skip
   | join (target : State) (steps : List (List StateRelStep))
+  | loop (inv : State) (stepsInit : List StateRelStep) (contSteps : List (Option (List StateRelStep)))
   deriving Inhabited
+
+def loopBodyContsWithCertITree {E : Effect} (Ω_inv : State)
+    (relCont : Option (List StateRelStep) → State → Option (ContITreeT E (SemEnv E ⊕ (Nat × SemEnv E)))) :
+    List (Option (List StateRelStep)) → List (Outcome × State) → Nat →
+      Option (List (ContITree E (SemEnv E ⊕ (Nat × SemEnv E))))
+  | _, [], _ => some []
+  | stepsList, (r, Ω_b) :: rest, j =>
+    let st? := stepsList.head?.join
+    let restSt := stepsList.tail
+    if r == Outcome.cont 0 then
+      match relCont st? Ω_b, loopBodyContsWithCertITree Ω_inv relCont restSt rest j with
+      | some K_c, some ks => some (K_c (fun ρ => .ret (.inl (ρ.restrictToState Ω_inv))) :: ks)
+      | _, _ => none
+    else
+      (loopBodyContsWithCertITree Ω_inv relCont restSt rest (j + 1)).map
+        (fun ks => (fun ρ => .ret (.inr (j, ρ.restrictToState Ω_b))) :: ks)
+
+theorem loopBodyContsWithCertITree_length {E : Effect} {Ω_inv : State}
+    {relCont : Option (List StateRelStep) → State → Option (ContITreeT E (SemEnv E ⊕ (Nat × SemEnv E)))}
+    {stepsList : List (Option (List StateRelStep))} {S_body : List (Outcome × State)} {j : Nat}
+    {K_body : List (ContITree E (SemEnv E ⊕ (Nat × SemEnv E)))}
+    (h : loopBodyContsWithCertITree Ω_inv relCont stepsList S_body j = some K_body) :
+    K_body.length = S_body.length := by
+  induction S_body generalizing stepsList j K_body with
+  | nil => simp only [loopBodyContsWithCertITree, Option.some.injEq] at h; subst h; rfl
+  | cons hd rest ih =>
+    rcases hd with ⟨r, Ω_b⟩
+    simp only [loopBodyContsWithCertITree] at h
+    split at h
+    · split at h <;> try contradiction
+      rename_i K_c ks _ hrest; injection h with hEq; subst hEq; simp [ih hrest]
+    · simp only [Option.map_eq_some_iff] at h; obtain ⟨ks, hrest, rfl⟩ := h; simp [ih hrest]
+
+theorem loopBodyContsWithCertITree_spec {E : Effect} {Ω_inv : State}
+    {relCont : Option (List StateRelStep) → State → Option (ContITreeT E (SemEnv E ⊕ (Nat × SemEnv E)))}
+    (hrel : ∀ st? Ω_b K_c, relCont st? Ω_b = some K_c → ∀ k, StateRelITree Ω_b Ω_inv k (K_c k))
+    {stepsList : List (Option (List StateRelStep))} {S_body : List (Outcome × State)} {j : Nat}
+    {K_body : List (ContITree E (SemEnv E ⊕ (Nat × SemEnv E)))}
+    (h : loopBodyContsWithCertITree Ω_inv relCont stepsList S_body j = some K_body)
+    (pre : List (Outcome × State)) (hpre : pre.length = j)
+    (S_exit : List (Outcome × State)) (hS_exit : S_exit = pre ++ S_body.filter isExitBranch) :
+    ∀ (i : Nat) (hi : i < S_body.length),
+      ((S_body[i]'hi).1 = .cont 0 ∧
+        StateRelITree (S_body[i]'hi).2 Ω_inv (fun ρ => .ret (.inl (ρ.restrictToState Ω_inv)))
+          (K_body[i]'(by rw [loopBodyContsWithCertITree_length h]; exact hi))) ∨
+      (∃ (j' : Nat) (hj' : j' < S_exit.length),
+        S_body[i]'hi = S_exit[j']'hj' ∧
+        K_body[i]'(by rw [loopBodyContsWithCertITree_length h]; exact hi) =
+          fun ρ => .ret (.inr (j', ρ.restrictToState (S_exit[j']'hj').2))) := by
+  induction S_body generalizing stepsList j K_body pre S_exit with
+  | nil => intro i hi; exact absurd hi (Nat.not_lt_zero _)
+  | cons hd rest ih =>
+    rcases hd with ⟨r, Ω_b⟩
+    simp only [loopBodyContsWithCertITree] at h
+    split at h
+    · rename_i hr
+      have hr_eq : r = .cont 0 := eq_of_beq hr
+      split at h <;> try contradiction
+      rename_i K_c ks hKc hrest; injection h with hEq; subst hEq
+      have hfilt : ((r, Ω_b) :: rest).filter isExitBranch = rest.filter isExitBranch :=
+        List.filter_cons_of_neg (by simp [isExitBranch, hr_eq])
+      rw [hfilt] at hS_exit
+      intro i hi
+      cases i with
+      | zero => exact Or.inl ⟨hr_eq, hrel _ Ω_b K_c hKc _⟩
+      | succ i' => simpa using ih hrest pre hpre S_exit hS_exit i' (by simpa using hi)
+    · rename_i hr
+      simp only [Option.map_eq_some_iff] at h; obtain ⟨ks, hrest, rfl⟩ := h
+      have hexit : isExitBranch (r, Ω_b) = Bool.true := by
+        simp only [isExitBranch, bne_iff_ne, ne_eq]; intro hEq; subst hEq; simp at hr
+      have hfilt : ((r, Ω_b) :: rest).filter isExitBranch = (r, Ω_b) :: rest.filter isExitBranch :=
+        List.filter_cons_of_pos hexit
+      rw [hfilt] at hS_exit; subst hS_exit
+      intro i hi
+      cases i with
+      | zero =>
+        refine Or.inr ⟨pre.length, by simp, ?_, ?_⟩
+        · rw [List.getElem_append_right (Nat.le_refl _)]; simp
+        · simp only [List.getElem_cons_zero]; rw [List.getElem_append_right (Nat.le_refl _)]; simp [hpre]
+      | succ i' =>
+        simpa using ih hrest (pre ++ [(r, Ω_b)]) (by simp [hpre])
+          (pre ++ (r, Ω_b) :: rest.filter isExitBranch) (by simp) i' (by simpa using hi)
+
+def resolveLoopInv? (fixedAbs : List AbsId) (cert? : Option JoinCert)
+    (evalBodyS : State → Option (List (Outcome × State))) (Ω : State) :
+    Option (State × List StateRelStep × List (Option (List StateRelStep))) :=
+  match cert? with
+  | some (.loop Ω_inv steps_init contSteps) => some (Ω_inv, steps_init, contSteps)
+  | _ => (synthesizeLoopInvariant? fixedAbs evalBodyS Ω).map fun (Ω_inv, steps_init) => (Ω_inv, steps_init, [])
 
 abbrev JoinOracle := List Nat → Option JoinCert
 
@@ -1663,11 +1778,16 @@ def joinBranchesWithCertITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
     List (Outcome × State) × BranchContI E R :=
   match cert? with
   | none => joinBranchesITree fixedAbs S F
-  | some .skip => (S, F)
+  | some .skip | some (.loop _ _ _) => (S, F)
   | some (.join Ω_J steps) =>
     if hasEarlyExitOrJump S then (S, F)
     else
-      let S_p := postReorgJoinBranchesITree (E := E) (R := R) fixedAbs S
+      let botVars := joinBotVars S
+      let keepLoans := joinKeepLoans S
+      let g := postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs botVars keepLoans
+      let S_reorg := S.map (fun p => (p.1, g p.1 p.2))
+      let S_p := S_reorg.map (fun q => (q.1, q.2.1))
+      let K_reorg := S_reorg.map (fun q => q.2.2)
       match unitStates S_p with
       | _ :: _ :: _ =>
         match joinRelContsWithStepsITree? Ω_J S_p steps with
@@ -1676,8 +1796,7 @@ def joinBranchesWithCertITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
             match K with
             | k :: ks =>
               match assembleJoinContsITree k S_p Ks ks with
-              | some K₀ =>
-                F (List.zipWith (fun (p : Outcome × State) k => (postReorgJoinBranchITree fixedAbs S p.1 p.2).2 k) S K₀)
+              | some K₀ => F (List.zipWith (fun Kr k => Kr k) K_reorg K₀)
               | none => none
             | [] => none)
         | none => (S, F)
@@ -1694,13 +1813,13 @@ theorem symEvalStmtITree_of_joinBranchesWithCertITree {E : Effect} {prog : Prog}
   | none => exact symEvalStmtITree_of_joinBranchesITree heval hF
   | some c =>
     cases c with
-    | skip => exact heval K k_out hF
+    | skip | loop _ _ _ => exact heval K k_out hF
     | join Ω_J steps =>
       unfold joinBranchesWithCertITree at hF ⊢
       by_cases hx : hasEarlyExitOrJump S = Bool.true
       · simp only [hx, ↓reduceIte] at hF ⊢; exact heval K k_out hF
-      · simp only [hx, Bool.false_eq_true, ↓reduceIte] at hF ⊢
-        cases hu : unitStates (postReorgJoinBranchesITree (E := E) (R := R) fixedAbs S) with
+      · simp only [hx, Bool.false_eq_true, ↓reduceIte, List.map_map, Function.comp_def] at hF ⊢
+        cases hu : unitStates (S.map (fun p => (p.1, (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs (joinBotVars S) (joinKeepLoans S) p.1 p.2).1))) with
         | nil => simp only [hu] at hF ⊢; exact heval K k_out hF
         | cons Ω₀ rest =>
           cases rest with
@@ -1708,22 +1827,23 @@ theorem symEvalStmtITree_of_joinBranchesWithCertITree {E : Effect} {prog : Prog}
           | cons Ω₁ rest' =>
             simp only [hu] at hF ⊢
             cases hKs : joinRelContsWithStepsITree? (E := E) (R := R) Ω_J
-                (postReorgJoinBranchesITree (E := E) (R := R) fixedAbs S) steps with
+                (S.map (fun p => (p.1, (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs (joinBotVars S) (joinKeepLoans S) p.1 p.2).1))) steps with
             | none => simp only [hKs] at hF ⊢; exact heval K k_out hF
             | some Ks =>
               simp only [hKs] at hF ⊢
               obtain ⟨hlenKs, hrelKs⟩ := joinRelContsWithStepsITree?_spec hKs
-              have hunit : ∃ Ω_u, (Outcome.unit, Ω_u) ∈ postReorgJoinBranchesITree (E := E) (R := R) fixedAbs S :=
+              have hunit : ∃ Ω_u, (Outcome.unit, Ω_u) ∈ S.map (fun p => (p.1, (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs (joinBotVars S) (joinKeepLoans S) p.1 p.2).1)) :=
                 ⟨Ω₀, mem_of_mem_unitStates (by rw [hu]; exact List.mem_cons_self)⟩
               cases K with
               | nil => simp at hF
               | cons k ks =>
                 simp only at hF; split at hF <;> try contradiction
                 rename_i K₀ hasm
+                rw [list_zipWith_apply_map] at hF
                 have hlen := (assembleJoinContsITree_length hasm).1
                 have h₂ := symEvalStmtITree_postReorg_map (prog := prog) (fnEnv := fnEnv)
-                  (reorgITree_postReorgJoinBranchITree fixedAbs S)
-                  (by rw [hlen]; simp [postReorgJoinBranchesITree]) (heval _ k_out hF)
+                  (reorgITree_postReorgJoinBranchCoreITree fixedAbs (joinBotVars S) (joinKeepLoans S))
+                  (by rw [hlen]; simp) (heval _ k_out hF)
                 exact symEvalStmtITree_join_of_joinRelSpec h₂ hlenKs hrelKs hasm hunit
 
 def evalContAutoWithCertITree? {E : Effect} {R : Type} (path : List Nat)
@@ -1891,26 +2011,35 @@ def evalStmtWithCertITree? {E : Effect} (joinOracle : JoinOracle)
           evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.matchSum p s₀ s₁) retVar
     | .loop body =>
       let R_loop := SemEnv E ⊕ (Nat × SemEnv E)
-      match synthesizeLoopInvariant? fixedAbs
-              (fun Ω_c => (evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R_loop) (0 :: path) Ω_c body retVar).map
-                (fun (S_b, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := R_loop) fixedAbs Ω p.1 p.2).1)))) Ω with
-      | some (Ω_inv, steps_init) =>
+      let evalBodyS : State → Option (List (Outcome × State)) := fun Ω_c =>
+        (evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R_loop) (0 :: path) Ω_c body retVar).map
+          (fun (S_b, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := R_loop) fixedAbs Ω p.1 p.2).1)))
+      match resolveLoopInv? fixedAbs (joinOracle path) evalBodyS Ω with
+      | some (Ω_inv, steps_init, contSteps) =>
         match stateRelToTargetITree? Ω steps_init Ω_inv with
         | some K_init =>
           match evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R_loop) (0 :: path) Ω_inv body retVar with
           | some (S_body_raw, F_body) =>
-            let S_body := S_body_raw.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := R_loop) fixedAbs Ω p.1 p.2).1))
+            let botVars := Ω.botVars
+            let keepLoans := Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)
+            let g := postReorgLoopBranchCoreITree (E := E) (R := R_loop) fixedAbs botVars keepLoans
+            let S_reorg := S_body_raw.map (fun p => (p.1, g p.1 p.2))
+            let S_body := S_reorg.map (fun q => (q.1, q.2.1))
+            let K_reorg := S_reorg.map (fun q => q.2.2)
             let exit_branches := S_body.filter isExitBranch
-            let relCont : State → Option (ContITreeT E R_loop) := fun Ω_body =>
-              (stateRelToTargetITree? Ω_body
-                (solveLoopContSteps Ω_inv Ω_body (fastLoopContSteps fixedAbs Ω Ω_inv Ω_body)) Ω_inv).orElse
-                fun _ => stateRelWithJoinITree? Ω_body Ω_inv
-            match loopBodyContsITree Ω_inv relCont S_body 0, evalLoopContAuto? exit_branches with
+            let relCont : Option (List StateRelStep) → State → Option (ContITreeT E R_loop) := fun st? Ω_body =>
+              match st? with
+              | some steps => stateRelToTargetITree? Ω_body steps Ω_inv
+              | none =>
+                (stateRelToTargetITree? Ω_body
+                  (solveLoopContSteps Ω_inv Ω_body (fastLoopContSteps fixedAbs Ω Ω_inv Ω_body)) Ω_inv).orElse
+                  fun _ => stateRelWithJoinITree? Ω_body Ω_inv
+            match loopBodyContsWithCertITree Ω_inv relCont contSteps S_body 0, evalLoopContAuto? exit_branches with
             | some K_body, some S =>
               some (S, fun K =>
                 if K.length == exit_branches.length then
-                  (F_body (List.zipWith (fun (p : Outcome × State) k => (postReorgLoopBranchITree fixedAbs Ω p.1 p.2).2 k)
-                    S_body_raw K_body)).map fun k_body => K_init (fun ρ => buildLoopITree k_body K (ρ.restrictToState Ω_inv))
+                  (F_body (List.zipWith (fun Kr k => Kr k) K_reorg K_body)).map fun k_body =>
+                    K_init (fun ρ => buildLoopITree k_body K (ρ.restrictToState Ω_inv))
                 else none)
             | _, _ => none
           | none => none
@@ -2022,11 +2151,24 @@ theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : Jo
     | loop body =>
       simp only [evalStmtWithCertITree?] at h
       split at h <;> try contradiction
-      rename_i Ω_inv steps_init _
+      rename_i Ω_inv steps_init contSteps _
       split at h <;> try contradiction
       rename_i K_init hinit
       split at h <;> try contradiction
       rename_i S_body_raw F_body hbody
+      have hSb : (S_body_raw.map (fun p => (p.1, postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2))).map
+            (fun q => (q.1, q.2.1)) =
+          S_body_raw.map (fun p => (p.1, (postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2).1)) := by
+        simp [List.map_map, Function.comp_def]
+      have hKr : (S_body_raw.map (fun p => (p.1, postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2))).map
+            (fun q => q.2.2) =
+          S_body_raw.map (fun p => (postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2).2) := by
+        simp [List.map_map, Function.comp_def]
+      rw [hSb] at h
       split at h <;> try contradiction
       rename_i K_body S_out hK_body hloopCont
       injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
@@ -2036,16 +2178,22 @@ theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : Jo
       simp only [Option.map_eq_some_iff] at hF
       obtain ⟨k_body, hk_body, rfl⟩ := hF
       simp only [beq_iff_eq] at hlenK
+      rw [hKr, list_zipWith_apply_map] at hk_body
       have hbody' := symEvalStmtITree_postReorg_map (prog := prog) (fnEnv := fnEnv)
-        (reorgITree_postReorgLoopBranchITree fixedAbs Ω) (by rw [loopBodyContsITree_length hK_body]; simp) (ih hbody hk_body)
+        (reorgITree_postReorgLoopBranchCoreITree fixedAbs Ω.botVars
+          (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)))
+        (by rw [loopBodyContsWithCertITree_length hK_body]; simp) (ih hbody hk_body)
       refine .loopFixpoint (stateRelITree_of_stateRelToTargetITree? hinit _) hbody'
-        (loopBodyContsITree_length hK_body).symm ?_ (fun _ _ hmem => (List.mem_filter.mp hmem).1)
+        (loopBodyContsWithCertITree_length hK_body).symm ?_ (fun _ _ hmem => (List.mem_filter.mp hmem).1)
         (symEvalLoopContITree_of_evalLoopContAuto? hloopCont hlenK)
-      exact loopBodyContsITree_spec (fun Ω_b K_c hc k => by
-        cases h₁ : stateRelToTargetITree? (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E)) Ω_b
-            (solveLoopContSteps Ω_inv Ω_b (fastLoopContSteps fixedAbs Ω Ω_inv Ω_b)) Ω_inv with
-        | some K' => rw [h₁] at hc; simp only [Option.orElse, Option.some.injEq] at hc; subst hc; exact stateRelITree_of_stateRelToTargetITree? h₁ k
-        | none => rw [h₁] at hc; simp only [Option.orElse] at hc; exact stateRelITree_of_stateRelWithJoinITree? hc k)
+      exact loopBodyContsWithCertITree_spec (fun st? Ω_b K_c hc k => by
+        cases st? with
+        | some steps => exact stateRelITree_of_stateRelToTargetITree? hc k
+        | none =>
+          cases h₁ : stateRelToTargetITree? (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E)) Ω_b
+              (solveLoopContSteps Ω_inv Ω_b (fastLoopContSteps fixedAbs Ω Ω_inv Ω_b)) Ω_inv with
+          | some K' => rw [h₁] at hc; simp only [Option.orElse, Option.some.injEq] at hc; subst hc; exact stateRelITree_of_stateRelToTargetITree? h₁ k
+          | none => rw [h₁] at hc; simp only [Option.orElse] at hc; exact stateRelITree_of_stateRelWithJoinITree? hc k)
         hK_body [] rfl _ rfl
 
 def checkBranchWithCertITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
@@ -2239,7 +2387,12 @@ def collectFinalSteps? (fd : FunDecl) (Ω₀ : State) :
           (fd.regions.zip fd.regions).map (fun (id, ρ) =>
             { absId := id, regions := [ρ], vals := A_out_ret ρ ++ fd.extAbs ρ })
         let Ω₁ := fd.finalSymState v_out A_sig
-        (collectFinalSteps? fd Ω₀ rest).map (some (solveStateRelSteps Ω' Ω₁) :: ·)
+        let st1 := solveStateRelSteps Ω' Ω₁
+        let steps :=
+          match stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st1 Ω₁ with
+          | some _ => st1
+          | none => clearVarsToTargetBotSteps Ω₁ Ω' ++ solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω') Ω₁
+        (collectFinalSteps? fd Ω₀ rest).map (some steps :: ·)
       else none
     | _, _ => none
   | _ :: _ => none
@@ -2348,8 +2501,34 @@ def evalStmtTraceCerts? {E : Effect}
         | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ (.matchSum p s₀ s₁) retVar
         | none => none
     | .loop body =>
-      match evalStmtWithPolicyITree? policy fixedAbs (fuel + 1) prog fnEnv (R := Unit) Ω (.loop body) retVar with
-      | some (S, _) => some (S, [])
+      let evalBodyS : State → Option (List (Outcome × State)) := fun Ω_c =>
+        (evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := Unit) Ω_c body retVar).map
+          (fun (S_b, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := Unit) fixedAbs Ω p.1 p.2).1)))
+      match synthesizeLoopInvariant? fixedAbs evalBodyS Ω with
+      | some (Ω_inv, steps_init) =>
+        match evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (0 :: path) Ω_inv body retVar with
+        | some (S_body_raw, j_body) =>
+          let S_body := S_body_raw.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := Unit) fixedAbs Ω p.1 p.2).1))
+          let exit_branches := S_body.filter isExitBranch
+          let contSteps : List (Option (List StateRelStep)) := S_body.map fun (r, Ω_b) =>
+            if r == Outcome.cont 0 then
+              let fast := solveLoopContSteps Ω_inv Ω_b (fastLoopContSteps fixedAbs Ω Ω_inv Ω_b)
+              match stateRelToTargetITree? (E := E) (R := Unit) Ω_b fast Ω_inv with
+              | some _ => some fast
+              | none =>
+                let s1 := solveStateRelSteps Ω_b Ω_inv
+                match stateRelToTargetITree? (E := E) (R := Unit) Ω_b s1 Ω_inv with
+                | some _ => some s1
+                | none =>
+                  let s2 := clearVarsToTargetBotSteps Ω_inv Ω_b ++ solveStateRelSteps (clearVarsToTargetBot Ω_inv Ω_b) Ω_inv
+                  match stateRelToTargetITree? (E := E) (R := Unit) Ω_b s2 Ω_inv with
+                  | some _ => some s2
+                  | none => none
+            else none
+          match evalLoopContAuto? exit_branches with
+          | some S => some (S, (path, .loop Ω_inv steps_init contSteps) :: j_body)
+          | none => none
+        | none => none
       | none => none
 
 def extractSynthCerts? {E : Effect}

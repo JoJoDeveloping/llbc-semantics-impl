@@ -1070,6 +1070,21 @@ theorem semEnv_getBack_setBack_ne {E : Effect} (ρ : SemEnv E) {a₁ a₂ : AbsI
   have hne : a₁ ≠ a₂ := fun heq => by subst heq; simp at h
   simp [hne.symm]
 
+theorem synthesizeMergeAbsITree_eq_some {E : Effect} {R : Type} (A₀ A₁ A : RegionAbs)
+    (k : ContITree E R) (ρ : SemEnv E) {back₁ back₀ : BackClosure E}
+    (h₁ : ρ.getBack A₁.absId = some back₁) (h₀ : ρ.getBack A₀.absId = some back₀) :
+    synthesizeMergeAbsITree A₀ A₁ A k ρ =
+      k (ρ.setBack A.absId (fun inVals =>
+        let inTable := A.loansMutData.zip inVals
+        let argsFor₁ := A₁.loansMutData.map (lookupLoanDataVal inTable)
+        ITree.bind (back₁ argsFor₁) fun outVals₁ =>
+          let outTable₁ := A₁.borrowsMutData.zip outVals₁
+          let argsFor₀ := A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable))
+          ITree.bind (back₀ argsFor₀) fun outVals₀ =>
+            let outTable₀ := A₀.borrowsMutData.zip outVals₀
+            .ret (A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁))))) := by
+  simp [synthesizeMergeAbsITree, h₁, h₀]
+
 theorem option_rec_dep_some {α β : Type _} {P : Option α → Sort _}
     {x : Option α} {v : α} (h : x = some v) (pf : P x)
     {fn : P none → β} {fs : (a : α) → P (some a) → β} :
@@ -1376,11 +1391,36 @@ private def resolveLookupBacks? (extra : NameHashSet) (scrut : Expr) :
     go ids (← mkDefEqProof ids idsCons) idExprs
   | _ => return none
 
+private def resolveSynthesizeMergeAbs? (extra : NameHashSet) (e : Expr) :
+    MetaM (Option (Expr × Expr)) := do
+  let eCore ← whnfCore e
+  match_expr eCore with
+  | LeanDev.LLBCSharp.synthesizeMergeAbsITree eff retTy a0 a1 aNew k rho =>
+    let get1 ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[a1]]
+    let get0 ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[a0]]
+    let some (opt1, h1) ← resolveGetBackRestrict extra get1 (some get1) | return none
+    let some (opt0, h0) ← resolveGetBackRestrict extra get0 (some get0) | return none
+    match_expr opt1 with
+    | Option.some _ back1 =>
+      match_expr opt0 with
+      | Option.some _ back0 =>
+        let pMerge ← mkAppOptM ``LeanDev.LLBCSharp.synthesizeMergeAbsITree_eq_some
+          #[some eff, some retTy, some a0, some a1, some aNew, some k, some rho, some back1, some back0, some h1, some h0]
+        let some (_, _, rhs) := (← inferType pMerge).eq? | return none
+        let pPre ← mkDefEqProof e eCore
+        return some (rhs, ← mkEqTransFast pPre pMerge)
+      | _ => return none
+    | _ => return none
+  | _ => return none
+
 partial def llbcWhnfUnstuck (extra : NameHashSet) (e : Expr) : MetaM (Expr × Expr) := do
   if (← matchGetVarAppCore? extra e).isSome then
     if let some (res, pf) ← resolveGetVarRestrict extra e (some e) then return (res, pf)
   else if (← matchGetBackAppCore? extra e).isSome then
     if let some (res, pf) ← resolveGetBackRestrict extra e (some e) then return (res, pf)
+  if let some (rhs, pf₁) ← resolveSynthesizeMergeAbs? extra e then
+    let (res, pf₂) ← llbcWhnfUnstuck extra rhs
+    return (res, ← mkEqTransFast pf₁ pf₂)
   let w0 ← llbcWhnf extra e
   let w := w0.headBeta
   if (← matchGetVarAppCore? extra w0).isSome then
@@ -3483,7 +3523,7 @@ private def finalizeExpr (tag : String) (e : Expr) : MetaM Expr := do
   let e ← instantiateMVars e
   if e.hasExprMVar || e.hasLevelMVar then
     throwError "compile_llbc: {tag} has metavariables:\n{e}"
-  return e
+  return ShareCommon.shareCommon e
 
 private unsafe def evalSynthCertsUnsafe (expectedTy expr : Expr) :
     MetaM (Option (List (List Nat × LeanDev.LLBCSharp.JoinCert) ×
@@ -3517,57 +3557,56 @@ private def mkSynthITreeExpr (policy prog fnEnv fd fuel : Expr) (reorg? : Option
 private def evalSynthFnSemWithCertFallback (outName : Name) (policy prog baseFnEnv fd fuel : Expr)
     (reorg? : Option Expr) : MetaM (Expr × Expr × Option (Expr × Expr)) := do
   let synthExpr ← mkSynthITreeExpr policy prog baseFnEnv fd fuel reorg?
-  let saved ← saveState
-  let ws? ← Lean.tryCatchRuntimeEx
-    (do
-      let cur ← IO.getNumHeartbeats
-      let ws ← withTheReader Core.Context
-        (fun c =>
-          let cap := if c.toCold.maxHeartbeats == 0 then 10_000_000 else min c.toCold.maxHeartbeats 10_000_000
-          { c with toCold := { c.toCold with initHeartbeats := cur, maxHeartbeats := cap } })
-        (withTransparency .default (whnf synthExpr))
-      pure (some ws))
-    (fun ex => do
-      if ex.isMaxHeartbeat && reorg?.isNone && !(← instantiateMVars synthExpr).hasFVar then
-        saved.restore
-        pure none
-      else
-        throw ex)
-  match ws? with
-  | some ws =>
-    match_expr ws with
-    | Option.some _ fnSemVal =>
-      return (fnSemVal, ← mkEqRefl (mkConst ``Bool.true), none)
-    | _ => throwError "compile_llbc: failed to synthesize ITree semantics for {outName}"
-  | none =>
+  if reorg?.isNone && !(← instantiateMVars synthExpr).hasFVar then
     let extractExpr ← mkAppM ``LeanDev.LLBCSharp.extractSynthCerts? #[policy, prog, baseFnEnv, fd, fuel]
-    let certsOpt ← evalSynthCerts (← inferType extractExpr) extractExpr
-    let some (joins, finals) := certsOpt
-      | throwError "compile_llbc: failed to synthesize ITree semantics for {outName}"
-    let joinsExpr := Lean.toExpr joins
-    let finalsExpr := Lean.toExpr finals
-    let certSynthExpr ← mkAppM ``LeanDev.LLBCSharp.synthesizeFunSemWithCertITree?
-      #[joinsExpr, finalsExpr, policy, prog, baseFnEnv, fd, fuel]
-    let ws ← withTransparency .default (whnf certSynthExpr)
-    match_expr ws with
-    | Option.some _ fnSemVal =>
-      return (fnSemVal, ← mkEqRefl (mkConst ``Bool.true), some (joinsExpr, finalsExpr))
-    | _ => throwError "compile_llbc: failed to synthesize certified ITree semantics for {outName}"
+    let certsOpt ← try
+      evalSynthCerts (← inferType extractExpr) extractExpr
+    catch _ => pure none
+    if let some (joins, finals) := certsOpt then
+      let joinsExpr := Lean.toExpr joins
+      let finalsExpr := Lean.toExpr finals
+      let certSynthExpr ← mkAppM ``LeanDev.LLBCSharp.synthesizeFunSemWithCertITree?
+        #[joinsExpr, finalsExpr, policy, prog, baseFnEnv, fd, fuel]
+      let ws := ShareCommon.shareCommon (← withTransparency .default (whnf certSynthExpr))
+      match_expr ws with
+      | Option.some _ fnSemVal =>
+        return (fnSemVal, ← mkEqRefl ws, some (joinsExpr, finalsExpr))
+      | _ => pure ()
+  let ws := ShareCommon.shareCommon (← withTransparency .default (whnf synthExpr))
+  match_expr ws with
+  | Option.some _ fnSemVal =>
+    return (fnSemVal, ← mkEqRefl ws, none)
+  | _ => throwError "compile_llbc: failed to synthesize ITree semantics for {outName}"
 
 private def mkBorrowChecksITreeVal (eff policy prog fnEnv fd fuel fConst hsome heqPf : Expr)
-    (reorg? : Option Expr) (cert? : Option (Expr × Expr) := none) : Expr :=
-  match reorg? with
-  | some manualReorg =>
-    mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_manualIsSome)
-      #[eff, manualReorg, prog, fnEnv, fd, fConst, hsome, heqPf]
-  | none =>
-    match cert? with
-    | some (joinsExpr, finalsExpr) =>
-      mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_certIsSome)
-        #[eff, joinsExpr, finalsExpr, policy, prog, fnEnv, fd, fuel, fConst, hsome, heqPf]
+    (reorg? : Option Expr) (cert? : Option (Expr × Expr) := none) (fnSemVal? : Option Expr := none) : Expr :=
+  match fnSemVal? with
+  | some fnSemVal =>
+    match reorg? with
+    | some manualReorg =>
+      mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_synthesizeManualITree?)
+        #[eff, manualReorg, prog, fnEnv, fd, fnSemVal, fConst, hsome, heqPf]
     | none =>
-      mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_isSome)
-        #[eff, policy, prog, fnEnv, fd, fuel, fConst, hsome, heqPf]
+      match cert? with
+      | some (joinsExpr, finalsExpr) =>
+        mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_synthesizeFunSemWithCertITree?)
+          #[eff, joinsExpr, finalsExpr, policy, prog, fnEnv, fd, fnSemVal, fuel, fConst, hsome, heqPf]
+      | none =>
+        mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_synthesizeFunSemITree?)
+          #[eff, policy, prog, fnEnv, fd, fnSemVal, fuel, fConst, hsome, heqPf]
+  | none =>
+    match reorg? with
+    | some manualReorg =>
+      mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_manualIsSome)
+        #[eff, manualReorg, prog, fnEnv, fd, fConst, hsome, heqPf]
+    | none =>
+      match cert? with
+      | some (joinsExpr, finalsExpr) =>
+        mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_certIsSome)
+          #[eff, joinsExpr, finalsExpr, policy, prog, fnEnv, fd, fuel, fConst, hsome, heqPf]
+      | none =>
+        mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_isSome)
+          #[eff, policy, prog, fnEnv, fd, fuel, fConst, hsome, heqPf]
 
 private def emitNonRecLLBC (outName : Name) (extra : NameHashSet)
     (eff policy prog baseFnEnv fd fuel argsTy paramTysExpr : Expr) (fnAd : RetAdapter)
@@ -3597,7 +3636,7 @@ private def emitNonRecLLBC (outName : Name) (extra : NameHashSet)
   let bcTy ← finalizeExpr "bcTy"
     (← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITree #[some eff, some prog, some baseFnEnv, some fd, some fConst])
   let bcVal ← finalizeExpr "bcVal"
-    (mkBorrowChecksITreeVal eff policy prog baseFnEnv fd fuel fConst hsome heqPf reorg? cert?)
+    (mkBorrowChecksITreeVal eff policy prog baseFnEnv fd fuel fConst hsome heqPf reorg? cert? (some fnSemVal))
   let bcName := fullName.appendAfter "_borrow_checks"
   addDecl <| .thmDecl { name := bcName, levelParams := [], type := bcTy, value := bcVal }
   return (fConst, baseFnEnv, mkConst bcName)

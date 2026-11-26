@@ -1,6 +1,10 @@
 name = "lean-dev"
 version = "0.1.0"
 defaultTargets = ["lean-dev"]
+# Cap per-process Lean worker threads (default is all hardware cores per process,
+# which oversubscribes cores during parallel `lake build`) while keeping
+# multi-theorem Iris WP files fast. Using `weakLeanArgs` preserves `.trace` files.
+weakLeanArgs = ["-j4"]
 
 [[lean_lib]]
 name = "LeanDev"

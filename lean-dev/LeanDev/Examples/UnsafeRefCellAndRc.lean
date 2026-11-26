@@ -3,30 +3,25 @@ import LeanDev.UnsafeAutomation
 import Iris.Algebra.Lib.DFracAgree
 
 /-!
-# `RefCell<T>`, `Rc<T>`, and Composed `Cell<Rc<Int>>` + `Rc<Cell<Int>>` (`SemAdtEnv` + `SpecE`)
+# `RefCell<T>` Open `SemAdtEnv`, `SpecE`, & End-to-End `PL` Adequacy
 
-This module builds on `LeanDev.Examples.Lib.UnsafeCell` (`SpecE`, `"pcell"`) and
-`LeanDev.Examples.UnsafeCellAndCell.PartB` (`CellGpreS`, `cellSpec`, `cellSemAdtEntry`, `cellMagicSpecs`)
-and delivers:
+This module builds on `LeanDev.Examples.Lib.UnsafeCell` (`dataToEraseTy` / `eraseTyData`
+roundtrip helpers) and `LeanDev.UnsafeAutomation` (`extendLLBCS`, `wp_apply`,
+`extern_mem_cases`, `pl_adequate_int_of_linkedProg_wp_gen'`) and delivers `RefCell<T>`
+(note: `Rc<T>` and composed `Cell`/`Rc` demos live in `LeanDev.Examples.UnsafeRc`):
 
-- **Ghost State (`RefCellRcGpreS`, `RefCellRcS`)**: Composes `CellS` (`LLBCS` + `CellModelF`)
-  with `RefCell` (`DFracAgree` model, `GhostMap` active-reader guards, `Qp` exclusive park)
-  and `Rc` (`Agree` registry, `GhostMap` clone/deref maps, `DFrac` liveness).
+- **Ghost State (`RefCellRcGpreS`, `RefCellRcS`)**: Uses `extendLLBCS` with
+  `[⟨RefCellModelF⟩, ⟨RefCellReaderF⟩, ⟨RefCellParkF⟩]` (`DFracAgree` model, `GhostMap`
+  active-reader guards, and `Qp` exclusive park).
 
-- **Part A (`RefCell<T>`)**: Open `SemAdtEnv` (`refCellSpec`, `refCellAdtOwn`, `refCellAdtShr`,
-  `refCellSemAdtEntry`, `refCellAdtEnv`), `SpecE` (`domain := "refcell"`), parametric
+- **Open `SemAdtEnv` & `SpecE` (`domain := "refcell"`)**: `refCellSpec`, `refCellAdtOwn`,
+  `refCellAdtShr`, `refCellSemAdtEntry`, `refCellAdtEnv`, parametric `WellFormed` and
   `ExternFnBodySound` proofs for `refcell_new`, `refcell_into_inner`, and monomorphized
   non-escaping combinators (`emitBack := false`) `refcell_with_borrow` (supporting nested
-  re-entrant `with_borrow` inside `with_borrow`) and `refcell_with_borrow_mut`, plus an
-  end-to-end `PL` adequacy proof for a safe `LLBC` `RefCell<Int>` client testing mutation and
-  nested reads (`== 84`).
-
-- **Part B (`Rc<T>` + Composed `Cell<Rc<Int>>` & `Rc<Cell<Int>>`)**: Open `SemAdtEnv` (`rcSpec`,
-  100% `Timeless` `rcAdtOwn` / `rcAdtShr` with 0-step `share`/`unshare`), `SpecE` (`domain := "rc"`),
-  parametric `ExternFnBodySound` proofs for `rc_new`, `rc_clone`, `rc_deref` (`emitBack := false`),
-  and `rc_drop` (reclaiming the heap block with `wp_begin_load` / `wp_end_load` + `I_T.unshare` +
-  `twp_free`), unified `composedAdtEnv` (`Cell + RefCell + Rc`) + `MagicSpecs.ofDomains`,
-  and end-to-end `PL` adequacy proofs for `Rc<Cell<Int>>` (`== 42`) and `Cell<Rc<Int>>` (`== 106`).
+  re-entrant `with_borrow` inside `with_borrow`) and `refcell_with_borrow_mut`,
+  trigger-level typed client WP lemmas (`wp_refcell_*_trigger`), and an end-to-end `PL`
+  adequacy proof for a safe `LLBC` `RefCell<Int>` client testing mutation and nested/sequential
+  borrows (`== 178`).
 -/
 
 namespace LeanDev.LLBC.UnsafeRefCellAndRc
@@ -57,79 +52,26 @@ abbrev RefCellReaderF : _root_.Iris.COFE.OFunctorPre :=
 abbrev RefCellParkF : _root_.Iris.COFE.OFunctorPre :=
   _root_.Iris.constOF (Option (Prod _root_.Iris.Qp (_root_.Iris.Agree (_root_.Iris.DiscreteO _root_.Iris.Qp))))
 
-abbrev RcRegF : _root_.Iris.COFE.OFunctorPre :=
-  _root_.Iris.constOF
-    (_root_.Iris.Agree
-      (_root_.Iris.DiscreteO
-        (LLBC.ThreadId × PL.BlockId × _root_.Iris.GName × _root_.Iris.GName × _root_.Iris.GName × LLBCSharp.DataVal)))
-
-abbrev RcCloneMapF : _root_.Iris.COFE.OFunctorPre :=
-  _root_.Iris.constOF (_root_.HeapView Nat (_root_.Iris.Agree (_root_.Iris.DiscreteO Unit)) NatMapF)
-
-abbrev RcDerefMapF : _root_.Iris.COFE.OFunctorPre :=
-  _root_.Iris.constOF
-    (_root_.HeapView Nat (_root_.Iris.Agree (_root_.Iris.DiscreteO (_root_.Iris.Qp × Nat × _root_.Iris.Qp))) NatMapF)
-
-abbrev RcDeadF : _root_.Iris.COFE.OFunctorPre :=
-  _root_.Iris.constOF (_root_.Iris.DFracAgree.DFracAgreeR (_root_.Iris.DiscreteO Bool))
-
 class RefCellRcGpreS (GF : BundledGFunctors) where
   refCellModelElem : _root_.Iris.ElemG GF RefCellModelF
   refCellReaderElem : _root_.Iris.GhostMapG GF _root_.Iris.GName (_root_.Iris.Qp × LLBC.Val) NatMapF
   refCellParkElem : _root_.Iris.ElemG GF RefCellParkF
-  rcRegElem : _root_.Iris.ElemG GF RcRegF
-  rcCloneElem : _root_.Iris.GhostMapG GF Nat Unit NatMapF
-  rcDerefElem : _root_.Iris.GhostMapG GF Nat (_root_.Iris.Qp × Nat × _root_.Iris.Qp) NatMapF
-  rcDeadElem : _root_.Iris.ElemG GF RcDeadF
 
 attribute [reducible, instance] RefCellRcGpreS.refCellModelElem
 attribute [reducible, instance] RefCellRcGpreS.refCellReaderElem
 attribute [reducible, instance] RefCellRcGpreS.refCellParkElem
-attribute [reducible, instance] RefCellRcGpreS.rcRegElem
-attribute [reducible, instance] RefCellRcGpreS.rcCloneElem
-attribute [reducible, instance] RefCellRcGpreS.rcDerefElem
-attribute [reducible, instance] RefCellRcGpreS.rcDeadElem
 
-/-- Canonical `BundledGFunctors` extending `CellS` (`0..13`) at indices `14..20`. -/
-def RefCellRcS : BundledGFunctors
-  | 14 => ⟨RefCellModelF⟩
-  | 15 => ⟨RefCellReaderF⟩
-  | 16 => ⟨RefCellParkF⟩
-  | 17 => ⟨RcRegF⟩
-  | 18 => ⟨RcCloneMapF⟩
-  | 19 => ⟨RcDerefMapF⟩
-  | 20 => ⟨RcDeadF⟩
-  | k => CellS k
+/-- Canonical `BundledGFunctors` extending `LLBCS` (`0..12`) at indices `13..15`. -/
+def RefCellRcS : BundledGFunctors :=
+  extendLLBCS [⟨RefCellModelF⟩, ⟨RefCellReaderF⟩, ⟨RefCellParkF⟩]
 
 instance instRefCellRcGpreS_RefCellRcS : RefCellRcGpreS RefCellRcS where
-  refCellModelElem := ⟨14, rfl⟩
-  refCellReaderElem := ⟨⟨15, rfl⟩⟩
-  refCellParkElem := ⟨16, rfl⟩
-  rcRegElem := ⟨17, rfl⟩
-  rcCloneElem := ⟨⟨18, rfl⟩⟩
-  rcDerefElem := ⟨⟨19, rfl⟩⟩
-  rcDeadElem := ⟨20, rfl⟩
+  refCellModelElem := ⟨13, rfl⟩
+  refCellReaderElem := ⟨⟨14, rfl⟩⟩
+  refCellParkElem := ⟨15, rfl⟩
 
-instance instCellGpreS_RefCellRcS : CellGpreS RefCellRcS where
-  cellElem := ⟨13, rfl⟩
-
-instance instLLBCBaseGpreS_RefCellRcS : LLBC.Iris.LLBCBaseGpreS .hasLC RefCellRcS where
-  toWsatGpreS := by
-    constructor
-    · exists 0
-    · exists 1
-    · exists 2
-  toLcGpreS := by
-    constructor
-    · exists 3
-  fn_pre := ⟨⟨4, rfl⟩⟩
-  size_pre := ⟨⟨5, rfl⟩⟩
-  cell_pre := ⟨6, rfl⟩
-  loc_pre := ⟨⟨7, rfl⟩⟩
-  loanAddrElem := ⟨8, rfl⟩
-  pcellElem := ⟨9, rfl⟩
-  naCInvG := { inv := ⟨10, rfl⟩, slot := ⟨11, rfl⟩ }
-  cinvG := ⟨⟨12, rfl⟩⟩
+instance instLLBCBaseGpreS_RefCellRcS : LLBC.Iris.LLBCBaseGpreS .hasLC RefCellRcS :=
+  instLLBCBaseGpreS_extendLLBCS _
 
 section GhostLemmas
 
@@ -1440,6 +1382,194 @@ theorem wpWith_refcell_with_borrow_mut {hlc : HasLC} {GF : BundledGFunctors} [LL
         ipureintro
         rw [toDataValD_eraseTyToData, toDataVal_dataToEraseTy]
         exact hz
+
+/-! ### Trigger-Level Direct-Style `ITree` WPs for `RefCell<T>` (for `wp_apply`) -/
+
+theorem wp_refcell_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF}
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "refcell", op := "new", args := [toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data (.adt "RefCell" .nat) })
+        (fun rcid => refCellModel rcid (1 : _root_.Iris.Qp).half (toDataVal (toSymbolicTy τ) x, 0)) := by
+  have h := wpWith_refcell_new (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ x
+    (fun rcid => refCellModel rcid (1 : _root_.Iris.Qp).half (toDataVal (toSymbolicTy τ) x, 0))
+    (toDataVal_hasTy (toSymbolicTy τ) x)
+  dsimp only [refcellNewCore, SpecE.call] at h
+  iapply h
+  iintro %rcid Hmod
+  imodintro
+  iexact Hmod
+
+theorem wp_refcell_into_inner_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (rcid : Nat) {hv : LLBCSharp.DataVal}
+    (x : eraseTy (toSymbolicTy τ))
+    (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      refCellModel rcid (1 : _root_.Iris.Qp).half (hv, 0) -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "refcell", op := "into_inner",
+            args := [.adt "RefCell" (.nat rcid)],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) := by
+  iintro Hmod
+  rw [wpWith_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
+  imodintro
+  iexists hv
+  isplitl [Hmod]
+  · isplitl []
+    · ipureintro; refine ⟨hdt, ?_⟩; subst hdt hx; exact toDataVal_hasTy _ _
+    · iexact Hmod
+  · iintro %z %hz
+    imodintro
+    ipureintro
+    subst hz
+    exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
+
+theorem wp_refcell_mut_enter_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (rcid : Nat) {hv : LLBCSharp.DataVal}
+    (x : eraseTy (toSymbolicTy τ))
+    (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      refCellModel rcid (1 : _root_.Iris.Qp).half (hv, 0) -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "refcell", op := "mut_enter",
+            args := [.adt "RefCell" (.nat rcid)],
+            extra := some (1, .bot τ), ret := .optData dt })
+        (fun opt => iprop(⌜opt = some (LLBCSharp.fromDataValD dt hv)⌝)) := by
+  iintro Hmod
+  rw [wpWith_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
+  imodintro
+  iexists hv
+  isplitl [Hmod]
+  · isplitl []
+    · ipureintro; refine ⟨hdt, ?_⟩; subst hdt hx; exact toDataVal_hasTy _ _
+    · iexact Hmod
+  · iintro %opt Hpost
+    cases opt with
+    | none => iexfalso; iexact Hpost
+    | some z =>
+      icases Hpost with %hz
+      imodintro
+      ipureintro
+      subst hz
+      exact congrArg some (LLBCSharp.fromDataValD_toDataValD dt z).symm
+
+theorem wp_refcell_mut_exit_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (rcid : Nat) (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF}
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "refcell", op := "mut_exit",
+            args := [.adt "RefCell" (.nat rcid), toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data .unit })
+        (fun _ => refCellModel rcid (1 : _root_.Iris.Qp).half (toDataVal (toSymbolicTy τ) x, 0)) := by
+  rw [wpWith_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
+  imodintro
+  iexists ()
+  isplitl []
+  · ipureintro; exact toDataVal_hasTy (toSymbolicTy τ) x
+  · iintro %_ Hmod
+    imodintro
+    iexact Hmod
+
+theorem wp_refcell_borrow_enter_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (rcid : Nat) (depth depth' : Nat)
+    {hv : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ))
+    (hdep : depth' = depth + 1 := by rfl)
+    (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth : Int)) -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "refcell", op := "borrow_enter",
+            args := [.adt "RefCell" (.nat rcid)],
+            extra := some (1, .bot τ), ret := .optData (.pair .int dt) })
+        (fun opt => iprop(⌜opt = some ((depth : Int), LLBCSharp.fromDataValD dt hv)⌝ ∗
+          refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth' : Int)))) := by
+  iintro Hmod
+  rw [wpWith_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
+  imodintro
+  iexists (depth, hv)
+  isplitl [Hmod]
+  · isplitl []
+    · ipureintro; refine ⟨hdt, ?_⟩; subst hdt hx; exact toDataVal_hasTy _ _
+    · iexact Hmod
+  · iintro %opt Hpost
+    cases opt with
+    | none => iexfalso; iexact Hpost
+    | some p =>
+      rcases p with ⟨d, z⟩
+      icases Hpost with ⟨⟨%hd, %hz⟩, Hmod'⟩
+      have hcast : ((depth : Nat) : Int) + 1 = ((depth' : Nat) : Int) := by subst hdep; omega
+      irevert Hmod'
+      rw [hcast]
+      iintro Hmod'
+      imodintro
+      isplitl []
+      · ipureintro
+        subst hz
+        exact congrArg some (Prod.ext hd (LLBCSharp.fromDataValD_toDataValD dt z).symm)
+      · iexact Hmod'
+
+theorem wp_refcell_borrow_exit_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RefcellMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (rcid : Nat) (depth depth' : Nat)
+    {hv : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ))
+    (hdep : depth' = depth + 1 := by rfl)
+    (_hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth' : Int)) -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "refcell", op := "borrow_exit",
+            args := [.adt "RefCell" (.nat rcid), .int (depth : Int)],
+            extra := some (1, .bot τ), ret := .data .unit })
+        (fun _ => refCellModel rcid (1 : _root_.Iris.Qp).half (hv, (depth : Int))) := by
+  have hcast : ((depth' : Nat) : Int) = ((depth : Nat) : Int) + 1 := by subst hdep; omega
+  iintro Hmod
+  rw [wpWith_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]
+  imodintro
+  iexists (depth, hv)
+  isplitl [Hmod]
+  · isplitl []; · ipureintro; rfl
+    · irevert Hmod; rw [hcast]; iintro Hmod; iexact Hmod
+  · iintro %_ Hmod'
+    imodintro
+    iexact Hmod'
 
 end RefCellSignaturesAndSpecs
 
@@ -4926,9 +5056,7 @@ theorem safe_borrowChecksSem :
   · exact ⟨_, rfl, mainRefcell_borrowChecksSem⟩
 
 theorem linkedProg_extern_wf : ∀ ef ∈ linkedProg.externFuns, ef.WellFormed := by
-  intro ef hef
-  simp only [linkedProg, externFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-  rcases hef with rfl | rfl | rfl | rfl | rfl
+  extern_mem_cases
   · exact refcellNew_wellFormed .int "refcell_new"
   · exact refcellIntoInner_wellFormed .int "refcell_into_inner"
   · exact refcellWithBorrowMut_wellFormed .int .unit .int [] rfl rfl
@@ -4942,13 +5070,11 @@ theorem linkedProg_extern_sound {hlc : HasLC} {st : Stuckness}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [RefCellRcGpreS GF]
     (hrc : @HasRefCellAdtEnv hlc GF _ _ (linkedProg.adtEnv (hlc := hlc) (GF := GF)))
     {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
-    (hm : @HasRefcellMagicSpecs hlc GF (LLBC.Iris.LLBCGS.ofBase linkedProg.adtEnv linkedProg.adtEnv_wf)
+    (hm : @HasRefcellMagicSpecs hlc GF (linkedProgGS linkedProg)
       (PL.Iris.PLGS.invGS (hlc := hlc) (GF := GF)) _ MSpecs) :
     ∀ ef ∈ linkedProg.externFuns, ExternFnBodySound st MSpecs linkedProg ef := by
-  let _ : LLBC.Iris.LLBCGS hlc GF := LLBC.Iris.LLBCGS.ofBase linkedProg.adtEnv linkedProg.adtEnv_wf
-  intro ef hef
-  simp only [linkedProg, externFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-  rcases hef with rfl | rfl | rfl | rfl | rfl
+  let _ : LLBC.Iris.LLBCGS hlc GF := linkedProgGS linkedProg
+  extern_mem_cases
   · exact refcellNew_externFnBodySound .int rfl rfl hrc hm
   · exact refcellIntoInner_externFnBodySound .int rfl rfl hrc hm
   · exact refcellWithBorrowMut_externFnBodySound .int .unit .int []
@@ -4960,158 +5086,49 @@ theorem linkedProg_extern_sound {hlc : HasLC} {st : Stuckness}
 
 /-! ### `ITree` WP Proofs & Closed `PL` Adequacy -/
 
-private theorem refcell_trigger_step {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
-    [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
-    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
-    (hin : RefcellMagicSpecsIn γt MSpec) (c : SpecCall) (hc : c.domain = "refcell") {R : Type}
-    (k : c.ret.TypeOf → ITree (BaseE ⊕ₑ SpecE) R) (Φ : R → IProp GF) :
-    ((refcellMagicSpecs (hlc := hlc) (GF := GF) γt).run c ⊤
-        (fun o => wpWith MSpec ⊤ iprop(False) (k o) Φ) ⊢
-      wpWith MSpec ⊤ iprop(False) (ITree.bind (ITree.trigger (E₁ := SpecE) c) k) Φ) := by
-  rw [wpWith_bind_eq, wpWith_trigger_inr (E := SpecE)]
-  exact hin c ⊤ _ hc
-
 theorem wp_main_refcell {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     [_root_.Iris.InvGS_gen hlc GF] [RefCellRcGpreS GF]
     {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
     (hin : RefcellMagicSpecsIn γt MSpec) :
     ⊢@{IProp GF}
-      LeanDev.ITree.Iris.wp MSpec ⊤
-        (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRefcellDecl) main_refcell [])
-        (fun r => iprop(⌜r.1 = .lit (.int 178)⌝)) := by
-  unfold LeanDev.ITree.Iris.wp
-  have hwrap :
-      LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRefcellDecl) main_refcell [] =
-        ITree.bind (main_refcell ()) (fun res => .ret (.lit (.int res), [])) :=
-    rfl
-  rw [hwrap]
-  dsimp only [main_refcell, toSymbolicTy, eraseTy, eraseTyData, eraseDataTy,
-    SpecRetShape.TypeOf, dataToEraseTy, toDataVal, toDataValD]
-  itree_steps
-  -- Step 1: `rc := refcell_new(10)`
-  wp_bind
-  have h1 := fun Φ => wpWith_refcell_new (GF := GF) hin (M := ⊤) (Φ_panic := iprop(False)) .int (10 : Int) Φ (.litInt 10)
-  dsimp only [refcellNewCore, SpecE.call, toSymbolicTy, toDataVal] at h1
-  iapply (h1 _)
+      wp MSpec ⊤ (main_refcell ()) (fun r => iprop(⌜r = 178⌝)) := by
+  dsimp only [main_refcell, toSymbolicTy, toDataVal, eraseTyData, eraseDataTy, dataToEraseTy]
+  -- 1. `rc := refcell_new(10)`
+  wp_apply (wp_refcell_new_trigger hin .int (10 : Int))
   iintro %rcid Hmod10
-  imodintro
+  -- 2. `old := refcell_with_borrow_mut(&rc, ())` (`10 -> 42`)
+  wp_apply (wp_refcell_mut_enter_trigger hin .int .int rcid (10 : Int)) $$ Hmod10
+  iintro %opt_mut %hmut
+  replace hmut : opt_mut = some 10 := hmut
+  subst opt_mut
+  wp_apply (wp_refcell_mut_exit_trigger hin .int rcid (42 : Int))
+  iintro %_u1 Hmod42
+  -- 3. Nested `borrow_enter` (0 -> 1 -> 2 -> 1 -> 0)
+  wp_apply (wp_refcell_borrow_enter_trigger hin .int .int rcid 0 1 (42 : Int)) $$ Hmod42
+  iintro %opt_b1 ⟨%hb1, Hmod_d1⟩
+  replace hb1 : opt_b1 = some (0, 42) := hb1
+  subst opt_b1
+  wp_apply (wp_refcell_borrow_enter_trigger hin .int .int rcid 1 2 (42 : Int)) $$ Hmod_d1
+  iintro %opt_b2 ⟨%hb2, Hmod_d2⟩
+  replace hb2 : opt_b2 = some (1, 42) := hb2
+  subst opt_b2
+  wp_apply (wp_refcell_borrow_exit_trigger hin .int rcid 1 2 (42 : Int)) $$ Hmod_d2
+  iintro %_u2 Hmod_d1'
+  wp_apply (wp_refcell_borrow_exit_trigger hin .int rcid 0 1 (42 : Int)) $$ Hmod_d1'
+  iintro %_u3 Hmod42'
+  -- 4. Sequential `borrow_enter` (0 -> 1 -> 0)
+  wp_apply (wp_refcell_borrow_enter_trigger hin .int .int rcid 0 1 (42 : Int)) $$ Hmod42'
+  iintro %opt_b3 ⟨%hb3, Hmod_seq⟩
+  replace hb3 : opt_b3 = some (0, 42) := hb3
+  subst opt_b3
+  wp_apply (wp_refcell_borrow_exit_trigger hin .int rcid 0 1 (42 : Int)) $$ Hmod_seq
+  iintro %_u4 Hmod42''
+  -- 5. `fin := refcell_into_inner(move rc)`
+  wp_apply (wp_refcell_into_inner_trigger hin .int .int rcid (42 : Int)) $$ Hmod42''
+  iintro %fin_v %hfin
+  replace hfin : fin_v = 42 := hfin
+  subst fin_v
   itree_steps
-  -- Step 2: `old := refcell_with_borrow_mut(&rc, ())` (`mut_enter` then `mut_exit`)
-  iapply (refcell_trigger_step hin _ rfl); simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]; imodintro
-  iexists (.lit (.int 10))
-  isplitl [Hmod10]
-  · isplitl []; · ipureintro; exact ⟨rfl, .litInt 10⟩
-    · iexact Hmod10
-  iintro %opt_mut Hpost_mut
-  cases opt_mut with
-  | none => iexfalso; iexact Hpost_mut
-  | some x_mut =>
-    icases Hpost_mut with %hx_mut
-    have hxm : x_mut = 10 := by cases hx_mut; rfl
-    subst hxm
-    itree_steps
-    iapply (refcell_trigger_step hin _ rfl); simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]; imodintro
-    iexists ()
-    isplitl []
-    · ipureintro; exact .litInt 42
-    iintro %_ Hmod42
-    imodintro
-    itree_steps
-    -- Step 3: nested `borrow_enter` (0 -> 1 -> 2 -> 1 -> 0)
-    iapply (refcell_trigger_step hin _ rfl); simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]; imodintro
-    iexists (0, .lit (.int 42))
-    isplitl [Hmod42]
-    · isplitl []; · ipureintro; exact ⟨rfl, .litInt 42⟩
-      · iexact Hmod42
-    iintro %opt_b1 Hpost_b1
-    cases opt_b1 with
-    | none => iexfalso; iexact Hpost_b1
-    | some p1 =>
-      icases Hpost_b1 with ⟨⟨%hp1a, %hp1b⟩, Hmod_d1⟩
-      rcases p1 with ⟨d1, v1⟩
-      dsimp only at hp1a hp1b
-      have hd1 : d1 = 0 := hp1a
-      have hv1 : v1 = 42 := by cases hp1b; rfl
-      subst hd1 hv1
-      irevert Hmod_d1
-      erw [show ((0 : Nat) : Int) + 1 = ((1 : Nat) : Int) from rfl]
-      iintro Hmod_d1
-      itree_steps
-      iapply (refcell_trigger_step hin _ rfl); simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]; imodintro
-      iexists (1, .lit (.int 42))
-      isplitl [Hmod_d1]
-      · isplitl []; · ipureintro; exact ⟨rfl, .litInt 42⟩
-        · iexact Hmod_d1
-      iintro %opt_b2 Hpost_b2
-      cases opt_b2 with
-      | none => iexfalso; iexact Hpost_b2
-      | some p2 =>
-        icases Hpost_b2 with ⟨⟨%hp2a, %hp2b⟩, Hmod_d2⟩
-        rcases p2 with ⟨d2, v2⟩
-        dsimp only at hp2a hp2b
-        have hd2 : d2 = 1 := hp2a
-        have hv2 : v2 = 42 := by cases hp2b; rfl
-        subst hd2 hv2
-        itree_steps
-        iapply (refcell_trigger_step hin _ rfl); simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]; imodintro
-        iexists (1, .lit (.int 42))
-        isplitl [Hmod_d2]
-        · isplitl []; · ipureintro; rfl
-          · iexact Hmod_d2
-        iintro %_ Hmod_d1'
-        irevert Hmod_d1'
-        erw [show ((1 : Nat) : Int) = ((0 : Nat) : Int) + 1 from rfl]
-        iintro Hmod_d1'
-        imodintro
-        itree_steps
-        iapply (refcell_trigger_step hin _ rfl); simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]; imodintro
-        iexists (0, .lit (.int 42))
-        isplitl [Hmod_d1']
-        · isplitl []; · ipureintro; rfl
-          · iexact Hmod_d1'
-        iintro %_ Hmod42'
-        imodintro
-        itree_steps
-        -- Step 4: sequential `borrow_enter` (0 -> 1 -> 0)
-        iapply (refcell_trigger_step hin _ rfl); simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]; imodintro
-        iexists (0, .lit (.int 42))
-        isplitl [Hmod42']
-        · isplitl []; · ipureintro; exact ⟨rfl, .litInt 42⟩
-          · iexact Hmod42'
-        iintro %opt_b3 Hpost_b3
-        cases opt_b3 with
-        | none => iexfalso; iexact Hpost_b3
-        | some p3 =>
-          icases Hpost_b3 with ⟨⟨%hp3a, %hp3b⟩, Hmod_seq⟩
-          rcases p3 with ⟨d3, v3⟩
-          dsimp only at hp3a hp3b
-          have hd3 : d3 = 0 := hp3a
-          have hv3 : v3 = 42 := by cases hp3b; rfl
-          subst hd3 hv3
-          itree_steps
-          iapply (refcell_trigger_step hin _ rfl); simp only [refcellMagicSpecs, MagicSpecs.ofHoare, refcellMagicSpec]; imodintro
-          iexists (0, .lit (.int 42))
-          isplitl [Hmod_seq]
-          · isplitl []; · ipureintro; rfl
-            · iexact Hmod_seq
-          iintro %_ Hmod42''
-          imodintro
-          itree_steps
-          -- Step 5: `fin := refcell_into_inner(move rc)`
-          wp_bind
-          rw [← LeanDev.ITree.bind_ret_right (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-            { domain := "refcell", op := "into_inner", args := [.adt "RefCell" (.nat rcid)],
-              extra := some (1, .bot .int), ret := .data .int })]
-          have h5 := wpWith_refcell_into_inner (GF := GF) hin (M := ⊤) (Φ_panic := iprop(False))
-            .int rcid (.lit (.int 42)) (.litInt 42)
-          dsimp only [refcellIntoInnerCore, SpecE.call, toSymbolicTy, dataToEraseTy, eraseDataTy, eraseTyData] at h5
-          rw [show (fun z : Int => (ITree.ret z : ITree (BaseE ⊕ₑ SpecE) Int)) = ITree.ret from rfl] at h5
-          iapply (h5 _) $$ Hmod42''
-          iintro %fin_v %hfin_v
-          imodintro
-          have hfin : fin_v = 42 := by cases hfin_v; rfl
-          subst hfin
-          itree_steps
 
 /-! ### Closed End-to-End `PL` Adequacy -/
 
@@ -5123,25 +5140,25 @@ theorem refcell_client_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_refcell" [])
       (initPLProgRtState linkedProg.toPLProg)
-      (fun v _ => v = .val [.lit (.int 178)]) := by
-  refine pl_adequate_lit_of_linkedProg_wp_gen (GF := RefCellRcS) (lp := linkedProg)
-    (by decide) linkedProg_extern_wf safe_borrowChecksSem (.int 178)
-    (sig := mainRefcellDecl.sig) rfl rfl rfl
-    (f_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRefcellDecl) main_refcell)
-    rfl ?_
-  intro instBase γt
-  letI : LLBC.Iris.LLBCGS .hasLC RefCellRcS :=
-    LLBC.Iris.LLBCGS.ofBase linkedProg.adtEnv linkedProg.adtEnv_wf
-  let hRC : Nonempty (RefCellRcGpreS RefCellRcS) := ⟨instRefCellRcGpreS_RefCellRcS⟩
-  letI : RefCellRcGpreS RefCellRcS := Classical.choice hRC
-  have hrc_adt : HasRefCellAdtEnv (linkedProg.adtEnv (hlc := .hasLC) (GF := RefCellRcS)) :=
-    refCellAdtEnvOrEmpty_hasRefCellAdtEnv hRC
-  imodintro
-  iexists (fun γt => refcellMagicSpecs (hlc := .hasLC) (GF := RefCellRcS) γt)
-  isplit
-  · ipureintro
-    exact linkedProg_extern_sound hrc_adt hasRefcellMagicSpecs_self
-  · iapply (wp_main_refcell (refcellMagicSpecsIn_self γt))
+      (fun v _ => v = .val [.lit (.int 178)]) :=
+  pl_adequate_int_of_linkedProg_wp_gen' (GF := RefCellRcS)
+    (by decide) linkedProg_extern_wf safe_borrowChecksSem
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC RefCellRcS] γt =>
+      let _ : RefCellRcGpreS RefCellRcS := Classical.choice ⟨instRefCellRcGpreS_RefCellRcS⟩
+      @refcellMagicSpecs _ _ (linkedProgGS linkedProg) _ _ γt)
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC RefCellRcS] =>
+      let hRC : Nonempty (RefCellRcGpreS RefCellRcS) := ⟨instRefCellRcGpreS_RefCellRcS⟩
+      letI : RefCellRcGpreS RefCellRcS := Classical.choice hRC
+      letI : LLBC.Iris.LLBCGS .hasLC RefCellRcS := linkedProgGS linkedProg
+      linkedProg_extern_sound (refCellAdtEnvOrEmpty_hasRefCellAdtEnv hRC)
+        (@hasRefcellMagicSpecs_self .hasLC RefCellRcS (linkedProgGS linkedProg) _ _))
+    178 (sig := mainRefcellDecl.sig) rfl rfl rfl main_refcell
+    (f_sem := wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRefcellDecl) main_refcell) rfl
+    (wrapFnToSem_nil_int_eq (fd := mainRefcellDecl))
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC RefCellRcS] γt =>
+      let _ : RefCellRcGpreS RefCellRcS := Classical.choice ⟨instRefCellRcGpreS_RefCellRcS⟩
+      @wp_main_refcell _ _ (linkedProgGS linkedProg) _ _ _ _
+        (@refcellMagicSpecsIn_self .hasLC RefCellRcS (linkedProgGS linkedProg) _ _ γt))
 
 private def externSigToStr (sig : LLBC.FunSig) : String :=
   let regionsStr :=

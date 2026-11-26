@@ -946,13 +946,103 @@ private def runStateRelStepPart2ITree? {E : Effect} {R : Type} (Ω : State) :
     | _ => none
   | _ => none
 
+private def updateAbsValsList (absId : AbsId) (vals' : List Val) : List RegionAbs → List RegionAbs
+  | [] => []
+  | ⟨id, regs, vs⟩ :: rest =>
+    if id == absId then { absId := id, regions := regs, vals := vals' } :: updateAbsValsList absId vals' rest
+    else { absId := id, regions := regs, vals := vs } :: updateAbsValsList absId vals' rest
+
+private theorem updateAbsValsList_eq (absId : AbsId) (vals' : List Val) (xs : List RegionAbs) :
+    updateAbsValsList absId vals' xs =
+      xs.map (fun A => if A.absId == absId then { A with vals := vals' } else A) := by
+  induction xs with
+  | nil => rfl
+  | cons A rest ih =>
+    cases A with | mk id regs vs =>
+    simp only [updateAbsValsList, List.map_cons, ih]
+    split <;> rfl
+
+private def updateAbsValsStrict (Ω : State) (absId : AbsId) (vals' : List Val) : State :=
+  { Ω with abs := updateAbsValsList absId vals' Ω.abs }
+
+private theorem updateAbsValsStrict_eq (Ω : State) (absId : AbsId) (vals' : List Val) :
+    updateAbsValsStrict Ω absId vals' = Ω.updateAbsVals absId vals' := by
+  simp [updateAbsValsStrict, State.updateAbsVals, updateAbsValsList_eq]
+
+private def runAbsUpdateStepStrict? (Ω : State) : StateRelStep → Option State
+  | .absEndDupSharedBorrow absId idx h_loan =>
+    match Ω.findAbs? absId, Ω.lookup h_loan with
+    | some A, some (.loanShr ℓ _) =>
+      match A.vals[idx]?, A.vals[idx + 1]? with
+      | some (.borrowShr ℓ₁ τ₁), some (.borrowShr ℓ₂ τ₂) =>
+        let pre := A.vals.take idx
+        let suf := A.vals.drop (idx + 2)
+        if A.absId == absId && ℓ₁ == ℓ && ℓ₂ == ℓ &&
+           A.vals == pre ++ [.borrowShr ℓ τ₁, .borrowShr ℓ τ₂] ++ suf &&
+           decide (Ω.UniqueAbsAt absId) then
+          some (updateAbsValsStrict Ω absId (pre ++ [.borrowShr ℓ τ₁] ++ suf))
+        else none
+      | _, _ => none
+    | _, _ => none
+  | .absClearValue absId idx =>
+    match Ω.findAbs? absId with
+    | some A =>
+      match A.vals[idx]? with
+      | some v =>
+        let pre := A.vals.take idx
+        let suf := A.vals.drop (idx + 1)
+        if A.absId == absId && v.hasNoLoansOrBorrows &&
+           A.vals == pre ++ [v] ++ suf && decide (Ω.UniqueAbsAt absId) then
+          some (updateAbsValsStrict Ω absId (pre ++ suf))
+        else none
+      | none => none
+    | none => none
+  | .absDeconstructPair absId idx =>
+    match Ω.findAbs? absId with
+    | some A =>
+      match A.vals[idx]? with
+      | some (.pair v₀ v₁) =>
+        let pre := A.vals.take idx
+        let suf := A.vals.drop (idx + 1)
+        if A.absId == absId && v₀.hasNoBorrows && v₁.hasNoBorrows &&
+           A.vals == pre ++ [.pair v₀ v₁] ++ suf && decide (Ω.UniqueAbsAt absId) then
+          some (updateAbsValsStrict Ω absId (pre ++ [v₀, v₁] ++ suf))
+        else none
+      | _ => none
+    | none => none
+  | .absDeconstructSum absId idx =>
+    match Ω.findAbs? absId with
+    | some A =>
+      match A.vals[idx]? with
+      | some (.left v τ) =>
+        let pre := A.vals.take idx
+        let suf := A.vals.drop (idx + 1)
+        if A.absId == absId && v.hasNoBorrows &&
+           A.vals == pre ++ [.left v τ] ++ suf && decide (Ω.UniqueAbsAt absId) then
+          some (updateAbsValsStrict Ω absId (pre ++ [v] ++ suf))
+        else none
+      | some (.right v τ) =>
+        let pre := A.vals.take idx
+        let suf := A.vals.drop (idx + 1)
+        if A.absId == absId && v.hasNoBorrows &&
+           A.vals == pre ++ [.right v τ] ++ suf && decide (Ω.UniqueAbsAt absId) then
+          some (updateAbsValsStrict Ω absId (pre ++ [v] ++ suf))
+        else none
+      | _ => none
+    | none => none
+  | s => runStateRelStep? Ω s
+
+private theorem runAbsUpdateStepStrict?_eq (Ω : State) (s : StateRelStep) :
+    runAbsUpdateStepStrict? Ω s = runStateRelStep? Ω s := by
+  cases s <;> simp only [runAbsUpdateStepStrict?, runStateRelStep?, updateAbsValsStrict_eq] <;> rfl
+
 def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep) :
     Option (State × ContITreeT E R) :=
   match s with
   | .eraseAnon _ | .eraseAllAnons | .freshSharedLoan _ _ | .absEndSharedLoan _
   | .absEndDupSharedBorrow _ _ _ | .absClearValue _ _ | .absDeconstructPair _ _
   | .absDeconstructSum _ _ | .clearAbs _ | .substLoan _ _ =>
-    (runStateRelStep? Ω s).map (fun Ω' => (Ω', fun k => k))
+    (runAbsUpdateStepStrict? Ω s).map (fun Ω' => (Ω', fun k => k))
   | .mergeUnion absId₀ absId₁ newAbsId =>
     match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
     | some A₀, some A₁ =>
@@ -1006,14 +1096,14 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       let vs₁ := A.vals.take n
       let vs₂ := A.vals.drop n
       if A.absId == absId && A.vals == vs₁ ++ vs₂ && decide (Ω.UniqueAbsAt absId) then
-        some (Ω.updateAbsVals absId (vs₂ ++ vs₁), fun k => synthesizeAbsPermITree A (vs₂ ++ vs₁) k)
+        some (updateAbsValsStrict Ω absId (vs₂ ++ vs₁), fun k => synthesizeAbsPermITree A (vs₂ ++ vs₁) k)
       else none
     | none => none
   | .absPerm absId vals' =>
     match Ω.findAbs? absId with
     | some A =>
       if A.absId == absId && decide (A.vals.Perm vals') && decide (Ω.UniqueAbsAt absId) then
-        some (Ω.updateAbsVals absId vals', fun k => synthesizeAbsPermITree A vals' k)
+        some (updateAbsValsStrict Ω absId vals', fun k => synthesizeAbsPermITree A vals' k)
       else none
     | none => none
   | .pushEmptyAbs absId regions =>
@@ -1426,7 +1516,7 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     rename_i hcond
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
     rcases hcond with ⟨⟨rfl, hv⟩, hu⟩
-    injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
+    injection h with hEq; injection hEq with hΩ hK; rw [updateAbsValsStrict_eq] at hΩ; subst hΩ; subst hK
     exact .absPerm_append_comm hA hv hu
   | absPerm absId vals' =>
     simp only [runStateRelStepITree?] at h
@@ -1436,7 +1526,7 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     rename_i hcond
     simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq] at hcond
     rcases hcond with ⟨⟨rfl, hp⟩, hu⟩
-    injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
+    injection h with hEq; injection hEq with hΩ hK; rw [updateAbsValsStrict_eq] at hΩ; subst hΩ; subst hK
     exact .absPerm hA hp hu
   | pushEmptyAbs absId regions =>
     simp only [runStateRelStepITree?, withNat_eq] at h
@@ -1450,6 +1540,7 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
     first
     | (simp only [Option.map_eq_some_iff] at h
        obtain ⟨Ω₁, h₁, hEq⟩ := h; injection hEq with hΩ hK; subst hΩ; subst hK
+       rw [runAbsUpdateStepStrict?_eq] at h₁
        exact stateRelITree_of_noopStep h₁ k trivial)
     | (cases h1 : runStateRelStepPart1ITree? Ω _ with
        | some p => rw [h1] at h; cases h; exact stateRelITree_of_runStateRelStepPart1ITree? h1 k

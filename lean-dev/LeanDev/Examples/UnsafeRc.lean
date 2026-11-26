@@ -78,13 +78,10 @@ attribute [reducible, instance] RcGpreS.rcCloneElem
 attribute [reducible, instance] RcGpreS.rcDerefElem
 attribute [reducible, instance] RcGpreS.rcDeadElem
 
-/-- Canonical `BundledGFunctors` extending `CellS` (`0..13`) at indices `14..17` with `Rc` CMRAs. -/
-def RcCellS : BundledGFunctors
-  | 14 => ⟨RcRegF⟩
-  | 15 => ⟨RcCloneMapF⟩
-  | 16 => ⟨RcDerefMapF⟩
-  | 17 => ⟨RcDeadF⟩
-  | k => CellS k
+/-- Canonical `BundledGFunctors` extending `LLBC.Iris.LLBCS` (`0..12`) at indices `13..17`
+    with `CellModelF` (`13`) and `Rc` CMRAs (`14..17`). -/
+def RcCellS : BundledGFunctors :=
+  extendLLBCS [⟨CellModelF⟩, ⟨RcRegF⟩, ⟨RcCloneMapF⟩, ⟨RcDerefMapF⟩, ⟨RcDeadF⟩]
 
 instance instRcGpreS_RcCellS : RcGpreS RcCellS where
   rcRegElem := ⟨14, rfl⟩
@@ -95,23 +92,8 @@ instance instRcGpreS_RcCellS : RcGpreS RcCellS where
 instance instCellGpreS_RcCellS : CellGpreS RcCellS where
   cellElem := ⟨13, rfl⟩
 
-instance instLLBCBaseGpreS_RcCellS : LLBC.Iris.LLBCBaseGpreS .hasLC RcCellS where
-  toWsatGpreS := by
-    constructor
-    · exists 0
-    · exists 1
-    · exists 2
-  toLcGpreS := by
-    constructor
-    · exists 3
-  fn_pre := ⟨⟨4, rfl⟩⟩
-  size_pre := ⟨⟨5, rfl⟩⟩
-  cell_pre := ⟨6, rfl⟩
-  loc_pre := ⟨⟨7, rfl⟩⟩
-  loanAddrElem := ⟨8, rfl⟩
-  pcellElem := ⟨9, rfl⟩
-  naCInvG := { inv := ⟨10, rfl⟩, slot := ⟨11, rfl⟩ }
-  cinvG := ⟨⟨12, rfl⟩⟩
+instance instLLBCBaseGpreS_RcCellS : LLBC.Iris.LLBCBaseGpreS .hasLC RcCellS :=
+  instLLBCBaseGpreS_extendLLBCS _
 
 section GhostLemmas
 
@@ -1195,6 +1177,108 @@ theorem wpWith_rc_drop {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS h
     · iexact Hctx
   · iintro %_ _
     iexact Hk
+
+/-! ### Trigger-Level Direct-Style `ITree` WPs for `Rc<T>` (for `wp_apply`) -/
+
+theorem wp_rc_new_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
+    ⊢@{IProp GF}
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "new", args := [toDataVal (toSymbolicTy τ) x],
+            extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) })
+        (fun p => RcCtx γt τ p.1 (toDataVal (toSymbolicTy τ) x)) := by
+  have h := wpWith_rc_new (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ x
+    (fun p => RcCtx γt τ p.1 (toDataVal (toSymbolicTy τ) x)) (toDataVal_hasTy (toSymbolicTy τ) x)
+  dsimp only [rcNewCore, SpecE.call] at h
+  iapply h
+  iintro %p #Hctx
+  imodintro
+  iexact Hctx
+
+theorem wp_rc_clone_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (p : Nat × Nat) {hv : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ))
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      RcCtx γt τ p.1 hv -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "clone",
+            args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
+            extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) })
+        (fun p' => iprop(⌜p'.1 = p.1⌝ ∗ RcCtx γt τ p'.1 hv)) := by
+  have hval : LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ)) := by
+    subst hx; exact toDataVal_hasTy _ _
+  have h := wpWith_rc_clone (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ p hv hval
+    (fun p' => iprop(⌜p'.1 = p.1⌝ ∗ RcCtx γt τ p'.1 hv))
+  dsimp only [rcCloneCore, SpecE.call] at h
+  iintro #Hctx
+  iapply h $$ Hctx
+  iintro %p' %hp' #Hctx'
+  imodintro
+  isplitl []; · ipureintro; exact hp'
+  · rw [hp']; iexact Hctx'
+
+theorem wp_rc_deref_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (dt : LLBCSharp.DataTy) (p : Nat × Nat) {hv : LLBCSharp.DataVal}
+    (x : eraseTy (toSymbolicTy τ))
+    (hdt : dt = eraseTyData (toSymbolicTy τ) := by rfl)
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      RcCtx γt τ p.1 hv -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "deref",
+            args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
+            extra := some (1, .bot τ), ret := .data dt })
+        (fun z => iprop(⌜z = LLBCSharp.fromDataValD dt hv⌝)) := by
+  iintro #Hctx
+  rw [wpWith_trigger_inr (E := SpecE)]
+  iapply (hin _ M _ rfl)
+  simp only [rcMagicSpecs, MagicSpecs.ofHoare, rcMagicSpec]
+  imodintro
+  iexists hv
+  isplitl []
+  · isplitl []
+    · ipureintro; refine ⟨hdt, ?_⟩; subst hx; subst hdt; exact toDataVal_hasTy _ _
+    · iexact Hctx
+  · iintro %z %hz
+    imodintro
+    ipureintro
+    subst hz
+    exact (LLBCSharp.fromDataValD_toDataValD dt z).symm
+
+theorem wp_rc_drop_trigger {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
+    {γt : LLBC.ThreadId} {MSpec : MagicSpecs GF SpecE}
+    (hin : RcMagicSpecsIn γt MSpec) {M : CoPset} {Φ_panic : IProp GF}
+    (τ : LLBC.Ty) (p : Nat × Nat) {hv : LLBCSharp.DataVal} (x : eraseTy (toSymbolicTy τ))
+    (hx : toDataVal (toSymbolicTy τ) x = hv := by rfl) :
+    ⊢@{IProp GF}
+      RcCtx γt τ p.1 hv -∗
+      wpWith MSpec M Φ_panic
+        (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
+          { domain := "rc", op := "drop",
+            args := [.adt "Rc" (.prod (.nat p.1) (.nat p.2))],
+            extra := some (1, .bot τ), ret := .data .unit })
+        (fun _ => iprop(True)) := by
+  have hval : LLBCSharp.DataValHasTy hv (eraseTyData (toSymbolicTy τ)) := by
+    subst hx; exact toDataVal_hasTy _ _
+  have h := wpWith_rc_drop (GF := GF) hin (M := M) (Φ_panic := Φ_panic) τ p hv hval (fun _ => iprop(True))
+  dsimp only [rcDropCore, SpecE.call] at h
+  iintro #Hctx
+  iapply h $$ Hctx
+  imodintro
+  ipureintro; trivial
 
 end RcSpecs
 
@@ -2573,125 +2657,37 @@ theorem wp_main_rc_cell {hlc : HasLC} {GF : BundledGFunctors}
     ⊢@{IProp GF}
       wp (rcCellMagicSpecs γt) ⊤ (main_rc_cell ()) (fun r => iprop(⌜r = 42⌝)) := by
   dsimp only [main_rc_cell, toSymbolicTy, toDataVal, eraseTyData, eraseDataTy, dataToEraseTy]
-  -- Step 1: `cell_new 10`
-  itree_steps
-  wp_bind
-  have h1 := fun Φ => wpWith_cell_new (GF := GF) (cellMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    .int (10 : Int) Φ (DataValHasTy.litInt 10)
-  dsimp only [cellNewCore, SpecE.call, toSymbolicTy, toDataVal] at h1
-  iapply (h1 _)
+  wp_apply (wp_cell_new_trigger (cellMagicSpecsIn_rcCell γt) .int (10 : Int))
   iintro %cid_c Hcell10
-  imodintro
-  -- Step 2: `rc_new`
-  itree_steps
-  wp_bind
-  have hval_c : DataValHasTy (toDataVal (toSymbolicTy cellIntTy) cid_c)
-      (eraseTyData (toSymbolicTy cellIntTy)) := by
-    exact .adt rfl (by constructor)
-  have h2 := fun Φ => wpWith_rc_new (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    cellIntTy cid_c Φ hval_c
-  dsimp only [rcNewCore, SpecE.call, toSymbolicTy, toDataVal, cellIntTy] at h2
-  iapply (h2 _)
+  wp_apply (wp_rc_new_trigger (rcMagicSpecsIn_rcCell γt) cellIntTy cid_c)
   iintro %p1 #Hctx_r
-  imodintro
-  -- Step 3: `rc_clone`
-  itree_steps
-  wp_bind
-  have h3 := fun Φ => wpWith_rc_clone (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    cellIntTy p1 (toDataVal (toSymbolicTy cellIntTy) cid_c) hval_c Φ
-  dsimp only [rcCloneCore, SpecE.call, toSymbolicTy, toDataVal, cellIntTy] at h3
-  iapply (h3 _) $$ Hctx_r
-  iintro %p2 %hp2 #Hctx_r2
-  imodintro
-  -- Step 4: `rc_deref`
-  itree_steps
-  wp_bind
-  rw [← LeanDev.ITree.bind_ret_right (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-    { domain := "rc", op := "deref",
-      args := [.adt "Rc" (.prod (.nat p2.1) (.nat p2.2))],
-      extra := some (1, .bot (.adt (cellSpec .int))),
-      ret := .data (.adt (cellSpec .int).name (cellSpec .int).model) })]
-  have h4 := fun Φ => wpWith_rc_deref (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    cellIntTy p2 (toDataVal (toSymbolicTy cellIntTy) cid_c) hval_c Φ
-  dsimp only [rcDerefCore, SpecE.call, toSymbolicTy, toDataVal, dataToEraseTy, eraseDataTy, eraseTyData,
-    cellIntTy] at h4
-  irevert Hctx_r2; rw [← hp2]; iintro #Hctx_r2'
-  iapply (h4 _) $$ Hctx_r2'
-  iintro %cid_2 %hcid2_eq
-  imodintro
-  have hcid2 : cid_2 = cid_c := by
-    dsimp only [toDataValD, eraseTyData, eraseTyToData, toSymbolicTy, toDataVal,
-      cellIntTy, cellSpec] at hcid2_eq
-    cases hcid2_eq; rfl
-  subst hcid2
-  -- Step 5: `cell_set 42`
-  itree_steps
-  wp_bind
-  have h5 := wpWith_cell_set (GF := GF) (cellMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    .int cid_2 (.lit (.int 10)) (42 : Int) (DataValHasTy.litInt 42)
-  dsimp only [cellSetCore, SpecE.call, toSymbolicTy, toDataVal] at h5
-  iapply h5 $$ Hcell10
-  iintro Hcell42
-  imodintro
-  -- Step 6: `rc_deref`
-  itree_steps
-  wp_bind
-  rw [← LeanDev.ITree.bind_ret_right (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-    { domain := "rc", op := "deref",
-      args := [.adt "Rc" (.prod (.nat p2.1) (.nat p1.2))],
-      extra := some (1, .bot (.adt (cellSpec .int))),
-      ret := .data (.adt (cellSpec .int).name (cellSpec .int).model) })]
-  have h6 := fun Φ => wpWith_rc_deref (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    cellIntTy (p2.1, p1.2) (toDataVal (toSymbolicTy cellIntTy) cid_2) hval_c Φ
-  dsimp only [rcDerefCore, SpecE.call, toSymbolicTy, toDataVal, dataToEraseTy, eraseDataTy, eraseTyData,
-    cellIntTy] at h6
-  iapply (h6 _) $$ Hctx_r
-  iintro %cid_1 %hcid1_eq
-  imodintro
-  have hcid1 : cid_1 = cid_2 := by
-    dsimp only [toDataValD, eraseTyData, eraseTyToData, toSymbolicTy, toDataVal,
-      cellIntTy, cellSpec] at hcid1_eq
-    cases hcid1_eq; rfl
-  subst hcid1
-  -- Step 7: `cell_get`
-  itree_steps
-  wp_bind
-  rw [← LeanDev.ITree.bind_ret_right (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-    { domain := "cell", op := "get", args := [.adt "Cell" (.nat cid_1)],
-      extra := some (1, .bot .int), ret := .data .int })]
-  have h7 := fun Φ => wpWith_cell_get (GF := GF) (cellMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    .int cid_1 (.lit (.int 42)) (DataValHasTy.litInt 42) Φ
-  dsimp only [cellGetCore, SpecE.call, toSymbolicTy, dataToEraseTy, eraseDataTy, eraseTyData] at h7
-  iapply (h7 _) $$ Hcell42
-  iintro %res %hres_eq _
-  imodintro
-  have hres : res = 42 := by
-    dsimp only [toDataValD, eraseTyData, eraseTyToData] at hres_eq
-    cases hres_eq; rfl
-  subst hres
-  -- Step 8: `rc_drop` (clone 2)
-  itree_steps
-  wp_bind
-  have h8 := wpWith_rc_drop (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    cellIntTy p2 (toDataVal (toSymbolicTy cellIntTy) cid_1) hval_c
-  dsimp only [rcDropCore, SpecE.call, toSymbolicTy, toDataVal, cellIntTy] at h8
-  iapply h8 $$ Hctx_r2'
-  imodintro
-  -- Step 9: `rc_drop` (clone 1)
-  itree_steps
-  wp_bind
-  have h9 := wpWith_rc_drop (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    cellIntTy (p2.1, p1.2) (toDataVal (toSymbolicTy cellIntTy) cid_1) hval_c
-  dsimp only [rcDropCore, SpecE.call, toSymbolicTy, toDataVal, cellIntTy] at h9
-  iapply h9 $$ Hctx_r
-  imodintro
+  wp_apply (wp_rc_clone_trigger (rcMagicSpecsIn_rcCell γt) cellIntTy p1 cid_c) $$ Hctx_r
+  iintro %p2 ⟨%hp2, #Hctx_r2⟩
+  wp_apply (wp_rc_deref_trigger (rcMagicSpecsIn_rcCell γt) cellIntTy
+    (.adt (cellSpec .int).name (cellSpec .int).model) p2 cid_c) $$ Hctx_r2
+  iintro %cid_2 %hcid2
+  replace hcid2 : cid_2 = cid_c := hcid2
+  subst cid_2
+  wp_apply (wp_cell_set_trigger (cellMagicSpecsIn_rcCell γt) .int cid_c (42 : Int)) $$ Hcell10
+  iintro %_ Hcell42
+  wp_apply (wp_rc_deref_trigger (rcMagicSpecsIn_rcCell γt) cellIntTy
+    (.adt (cellSpec .int).name (cellSpec .int).model) p1 cid_c) $$ Hctx_r
+  iintro %cid_1 %hcid1
+  replace hcid1 : cid_1 = cid_c := hcid1
+  subst cid_1
+  wp_apply (wp_cell_get_trigger (cellMagicSpecsIn_rcCell γt) .int .int cid_c (42 : Int)) $$ Hcell42
+  iintro %res ⟨%hres, _⟩
+  replace hres : res = 42 := hres
+  subst res
+  wp_apply (wp_rc_drop_trigger (rcMagicSpecsIn_rcCell γt) cellIntTy p2 cid_c) $$ Hctx_r2
+  iintro %_ _
+  wp_apply (wp_rc_drop_trigger (rcMagicSpecsIn_rcCell γt) cellIntTy p1 cid_c) $$ Hctx_r
+  iintro %_ _
   itree_steps
 
 private theorem linkedProg_extern_wf :
     ∀ ef ∈ linkedProg.externFuns, ef.WellFormed := by
-  intro ef hef
-  simp only [linkedProg, externFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-  rcases hef with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  extern_mem_cases
   · exact cellNew_wellFormed .int
   · exact cellGet_wellFormed .int rfl
   · exact cellSet_wellFormed .int rfl
@@ -2703,17 +2699,15 @@ private theorem linkedProg_extern_wf :
 private theorem linkedProg_extern_sound {hlc : HasLC} [LLBC.Iris.LLBCBaseGS hlc RcCellS] :
     let _ : CellGpreS RcCellS := Classical.choice ⟨instCellGpreS_RcCellS⟩
     let _ : RcGpreS RcCellS := Classical.choice ⟨instRcGpreS_RcCellS⟩
-    let _ : LLBC.Iris.LLBCGS hlc RcCellS := LLBC.Iris.LLBCGS.ofBase linkedProg.adtEnv linkedProg.adtEnv_wf
+    let _ : LLBC.Iris.LLBCGS hlc RcCellS := linkedProgGS linkedProg
     ∀ ef ∈ linkedProg.externFuns,
       ExternFnBodySound .NotStuck (rcCellMagicSpecs (hlc := hlc) (GF := RcCellS)) linkedProg ef := by
-  intro _ _ _ ef hef
+  intro _ _ _
   have hcell_adt : HasCellAdtEnv (linkedProg.adtEnv (hlc := hlc) (GF := RcCellS)) :=
     rcCellAdtEnvOrEmpty_hasCellAdtEnv ⟨instCellGpreS_RcCellS⟩ ⟨instRcGpreS_RcCellS⟩
   have hrc_adt : HasRcAdtEnv (linkedProg.adtEnv (hlc := hlc) (GF := RcCellS)) :=
     rcCellAdtEnvOrEmpty_hasRcAdtEnv ⟨instCellGpreS_RcCellS⟩ ⟨instRcGpreS_RcCellS⟩
-  have hef' : ef ∈ RcCellDemo.externFuns := hef
-  simp only [RcCellDemo.externFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef'
-  rcases hef' with rfl | rfl | rfl | rfl | rfl | rfl | rfl
+  extern_mem_cases
   · exact cellNew_externFnBodySound .int rfl rfl hcell_adt hasCellMagicSpecs_rcCell
   · exact cellGet_externFnBodySound .int rfl rfl rfl hcell_adt hasCellMagicSpecs_rcCell
   · exact cellSet_externFnBodySound .int rfl rfl hcell_adt hasCellMagicSpecs_rcCell
@@ -2726,33 +2720,21 @@ theorem rc_cell_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_rc_cell" [])
       (initPLProgRtState linkedProg.toPLProg)
-      (fun v _ => v = .val [.lit (.int 42)]) := by
-  refine pl_adequate_lit_of_linkedProg_wp_gen (GF := RcCellS)
-    (by decide) linkedProg_extern_wf safe_borrowChecksSem (.int 42) (sig := mainRcCellDecl.sig)
-    rfl rfl rfl
-    (f_sem := wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRcCellDecl) main_rc_cell) rfl ?_
-  intro instBase γt
-  letI := PL.Iris.PLGS.invGS (hlc := .hasLC) (GF := RcCellS)
-  letI : CellGpreS RcCellS := Classical.choice ⟨instCellGpreS_RcCellS⟩
-  letI : RcGpreS RcCellS := Classical.choice ⟨instRcGpreS_RcCellS⟩
-  letI : LLBC.Iris.LLBCGS .hasLC RcCellS :=
-    LLBC.Iris.LLBCGS.ofBase linkedProg.adtEnv linkedProg.adtEnv_wf
-  imodintro
-  iexists (rcCellMagicSpecs (hlc := .hasLC) (GF := RcCellS))
-  isplitl []
-  · ipureintro; exact linkedProg_extern_sound
-  · have hsem : wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRcCellDecl) main_rc_cell [] =
-        ITree.bind (main_rc_cell ()) (fun r => .ret (.lit (.int r), [])) := by
-      simp [wrapFnToSem, LLBCSharp.toSymbolicFunDecl, mainRcCellDecl, List.map,
-        ofDataTuple, wrapReturnData, toSymbolicTy, toDataVal, EraseReturn,
-        FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]
-      congr 1
-    rw [hsem]
-    iapply ITree.Iris.wp_bind
-    iapply (ITree.Iris.wp_wand (Φ₁ := fun x => iprop(⌜x = (42 : Int)⌝)))
-    · iintro %r %hr; subst hr
-      rw [ITree.Iris.wp_ret]; imodintro; ipureintro; rfl
-    · iapply (wp_main_rc_cell γt)
+      (fun v _ => v = .val [.lit (.int 42)]) :=
+  pl_adequate_int_of_linkedProg_wp_gen' (GF := RcCellS)
+    (by decide) linkedProg_extern_wf safe_borrowChecksSem
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC RcCellS] γt =>
+      let _ : CellGpreS RcCellS := Classical.choice ⟨instCellGpreS_RcCellS⟩
+      let _ : RcGpreS RcCellS := Classical.choice ⟨instRcGpreS_RcCellS⟩
+      @rcCellMagicSpecs _ _ (linkedProgGS linkedProg) _ _ _ γt)
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC RcCellS] => linkedProg_extern_sound)
+    42 (sig := mainRcCellDecl.sig) rfl rfl rfl main_rc_cell
+    (f_sem := wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRcCellDecl) main_rc_cell) rfl
+    (wrapFnToSem_nil_int_eq (fd := mainRcCellDecl))
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC RcCellS] γt =>
+      let _ : CellGpreS RcCellS := Classical.choice ⟨instCellGpreS_RcCellS⟩
+      let _ : RcGpreS RcCellS := Classical.choice ⟨instRcGpreS_RcCellS⟩
+      @wp_main_rc_cell _ _ (linkedProgGS linkedProg) _ _ _ γt)
 
 end RcCellDemo
 
@@ -2891,134 +2873,39 @@ theorem wp_main_cell_rc {hlc : HasLC} {GF : BundledGFunctors}
     ⊢@{IProp GF}
       wp (rcCellMagicSpecs γt) ⊤ (main_cell_rc ()) (fun r => iprop(⌜r = 106⌝)) := by
   dsimp only [main_cell_rc, toSymbolicTy, toDataVal, eraseTyData, eraseDataTy, dataToEraseTy]
-  itree_steps
-  wp_bind
-  have h1 := fun Φ => wpWith_rc_new (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    .int (7 : Int) Φ (DataValHasTy.litInt 7)
-  dsimp only [rcNewCore, SpecE.call, toSymbolicTy, toDataVal] at h1
-  iapply (h1 _)
+  wp_apply (wp_rc_new_trigger (rcMagicSpecsIn_rcCell γt) .int (7 : Int))
   iintro %p1 #Hctx1
-  imodintro
-  itree_steps
-  wp_bind
-  have hval_p1 : DataValHasTy (toDataVal (toSymbolicTy rcIntTy) p1)
-      (eraseTyData (toSymbolicTy rcIntTy)) := by
-    exact .adt rfl (by constructor <;> constructor)
-  have h2 := fun Φ => wpWith_cell_new (GF := GF) (cellMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    rcIntTy p1 Φ hval_p1
-  dsimp only [cellNewCore, SpecE.call, toSymbolicTy, toDataVal, rcIntTy] at h2
-  iapply (h2 _)
+  wp_apply (wp_cell_new_trigger (cellMagicSpecsIn_rcCell γt) rcIntTy p1)
   iintro %cid_c Hcell1
-  imodintro
-  itree_steps
-  wp_bind
-  have h3 := fun Φ => wpWith_rc_new (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    .int (99 : Int) Φ (DataValHasTy.litInt 99)
-  dsimp only [rcNewCore, SpecE.call, toSymbolicTy, toDataVal] at h3
-  iapply (h3 _)
+  wp_apply (wp_rc_new_trigger (rcMagicSpecsIn_rcCell γt) .int (99 : Int))
   iintro %p2 #Hctx2
-  imodintro
-  itree_steps
-  wp_bind
-  have hval_p2 : DataValHasTy (toDataVal (toSymbolicTy rcIntTy) p2)
-      (eraseTyData (toSymbolicTy rcIntTy)) := by
-    exact .adt rfl (by constructor <;> constructor)
-  rw [← LeanDev.ITree.bind_ret_right (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-    { domain := "cell", op := "replace",
-      args := [.adt "Cell" (.nat cid_c),
-        .adt (rcSpec .int).name (LLBC.toModelVal (rcSpec .int).model p2)],
-      extra := some (1, .bot (.adt (rcSpec .int))),
-      ret := .data (.adt (rcSpec .int).name (rcSpec .int).model) })]
-  have h4 := fun Φ => wpWith_cell_replace (GF := GF) (cellMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    rcIntTy cid_c (toDataVal (toSymbolicTy rcIntTy) p1) p2 hval_p1 hval_p2 Φ
-  dsimp only [cellReplaceCore, SpecE.call, toSymbolicTy, toDataVal, dataToEraseTy, eraseDataTy,
-    eraseTyData, rcIntTy] at h4
-  iapply (h4 _) $$ Hcell1
-  iintro %p_old %hp_old Hcell2
-  imodintro
-  have hold_eq : p_old = p1 := by
-    dsimp only [toDataValD, eraseTyData, eraseTyToData, toSymbolicTy, toDataVal, rcIntTy, rcSpec,
-      LLBC.toModelVal] at hp_old
-    injection hp_old with _ hp_mv
-    injection hp_mv with h1' h2'
-    injection h1' with h1''; injection h2' with h2''
-    exact Prod.ext h1'' h2''
-  subst hold_eq
-  itree_steps
-  wp_bind
-  rw [← LeanDev.ITree.bind_ret_right (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-    { domain := "rc", op := "deref",
-      args := [.adt "Rc" (.prod (.nat p_old.1) (.nat p_old.2))],
-      extra := some (1, .bot .int), ret := .data .int })]
-  have h5 := fun Φ => wpWith_rc_deref (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    .int p_old (.lit (.int 7)) (DataValHasTy.litInt 7) Φ
-  dsimp only [rcDerefCore, SpecE.call, toSymbolicTy, dataToEraseTy, eraseDataTy, eraseTyData] at h5
-  iapply (h5 _) $$ Hctx1
-  iintro %a_val %ha_eq
-  imodintro
-  have ha : a_val = 7 := by
-    dsimp only [toDataValD, eraseTyData, eraseTyToData] at ha_eq
-    cases ha_eq; rfl
-  subst ha
-  itree_steps
-  wp_bind
-  have h6 := wpWith_rc_drop (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    .int p_old (.lit (.int 7)) (DataValHasTy.litInt 7)
-  dsimp only [rcDropCore, SpecE.call, toSymbolicTy] at h6
-  iapply h6 $$ Hctx1
-  imodintro
-  itree_steps
-  wp_bind
-  rw [← LeanDev.ITree.bind_ret_right (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-    { domain := "cell", op := "into_inner",
-      args := [.adt "Cell" (.nat cid_c)],
-      extra := some (1, .bot (.adt (rcSpec .int))),
-      ret := .data (.adt (rcSpec .int).name (rcSpec .int).model) })]
-  have h7 := fun Φ => wpWith_cell_into_inner (GF := GF) (cellMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    rcIntTy cid_c (toDataVal (toSymbolicTy rcIntTy) p2) hval_p2 Φ
-  dsimp only [cellIntoInnerCore, SpecE.call, toSymbolicTy, toDataVal, dataToEraseTy, eraseDataTy,
-    eraseTyData, rcIntTy] at h7
-  iapply (h7 _) $$ Hcell2
-  iintro %p_r %hpr_eq
-  imodintro
-  have hr_eq : p_r = p2 := by
-    dsimp only [toDataValD, eraseTyData, eraseTyToData, toSymbolicTy, toDataVal, rcIntTy, rcSpec,
-      LLBC.toModelVal] at hpr_eq
-    injection hpr_eq with _ hp_mv
-    injection hp_mv with h1' h2'
-    injection h1' with h1''; injection h2' with h2''
-    exact Prod.ext h1'' h2''
-  subst hr_eq
-  itree_steps
-  wp_bind
-  rw [← LeanDev.ITree.bind_ret_right (ITree.trigger (E₁ := SpecE) (E₂ := BaseE ⊕ₑ SpecE)
-    { domain := "rc", op := "deref",
-      args := [.adt "Rc" (.prod (.nat p_r.1) (.nat p_r.2))],
-      extra := some (1, .bot .int), ret := .data .int })]
-  have h8 := fun Φ => wpWith_rc_deref (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    .int p_r (.lit (.int 99)) (DataValHasTy.litInt 99) Φ
-  dsimp only [rcDerefCore, SpecE.call, toSymbolicTy, dataToEraseTy, eraseDataTy, eraseTyData] at h8
-  iapply (h8 _) $$ Hctx2
-  iintro %b_val %hb_eq
-  imodintro
-  have hb : b_val = 99 := by
-    dsimp only [toDataValD, eraseTyData, eraseTyToData] at hb_eq
-    cases hb_eq; rfl
-  subst hb
-  itree_steps
-  wp_bind
-  have h9 := wpWith_rc_drop (GF := GF) (rcMagicSpecsIn_rcCell γt) (M := ⊤) (Φ_panic := iprop(False))
-    .int p_r (.lit (.int 99)) (DataValHasTy.litInt 99)
-  dsimp only [rcDropCore, SpecE.call, toSymbolicTy] at h9
-  iapply h9 $$ Hctx2
-  imodintro
+  wp_apply (wp_cell_replace_trigger (cellMagicSpecsIn_rcCell γt) rcIntTy
+    (.adt (rcSpec .int).name (rcSpec .int).model) cid_c p1 p2) $$ Hcell1
+  iintro %p_old ⟨%hp_old, Hcell2⟩
+  replace hp_old : p_old = p1 := hp_old
+  subst p_old
+  wp_apply (wp_rc_deref_trigger (rcMagicSpecsIn_rcCell γt) .int .int p1 (7 : Int)) $$ Hctx1
+  iintro %a_val %ha
+  replace ha : a_val = 7 := ha
+  subst a_val
+  wp_apply (wp_rc_drop_trigger (rcMagicSpecsIn_rcCell γt) .int p1 (7 : Int)) $$ Hctx1
+  iintro %_ _
+  wp_apply (wp_cell_into_inner_trigger (cellMagicSpecsIn_rcCell γt) rcIntTy
+    (.adt (rcSpec .int).name (rcSpec .int).model) cid_c p2) $$ Hcell2
+  iintro %p_r %hp_r
+  replace hp_r : p_r = p2 := hp_r
+  subst p_r
+  wp_apply (wp_rc_deref_trigger (rcMagicSpecsIn_rcCell γt) .int .int p2 (99 : Int)) $$ Hctx2
+  iintro %b_val %hb
+  replace hb : b_val = 99 := hb
+  subst b_val
+  wp_apply (wp_rc_drop_trigger (rcMagicSpecsIn_rcCell γt) .int p2 (99 : Int)) $$ Hctx2
+  iintro %_ _
   itree_steps
 
 private theorem linkedProg_extern_wf :
     ∀ ef ∈ linkedProg.externFuns, ef.WellFormed := by
-  intro ef hef
-  simp only [linkedProg, externFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-  rcases hef with rfl | rfl | rfl | rfl | rfl | rfl
+  extern_mem_cases
   · exact rcNew_wellFormed .int
   · exact rcDeref_wellFormed .int rfl
   · exact rcDrop_wellFormed .int
@@ -3029,17 +2916,15 @@ private theorem linkedProg_extern_wf :
 private theorem linkedProg_extern_sound {hlc : HasLC} [LLBC.Iris.LLBCBaseGS hlc RcCellS] :
     let _ : CellGpreS RcCellS := Classical.choice ⟨instCellGpreS_RcCellS⟩
     let _ : RcGpreS RcCellS := Classical.choice ⟨instRcGpreS_RcCellS⟩
-    let _ : LLBC.Iris.LLBCGS hlc RcCellS := LLBC.Iris.LLBCGS.ofBase linkedProg.adtEnv linkedProg.adtEnv_wf
+    let _ : LLBC.Iris.LLBCGS hlc RcCellS := linkedProgGS linkedProg
     ∀ ef ∈ linkedProg.externFuns,
       ExternFnBodySound .NotStuck (rcCellMagicSpecs (hlc := hlc) (GF := RcCellS)) linkedProg ef := by
-  intro _ _ _ ef hef
+  intro _ _ _
   have hcell_adt : HasCellAdtEnv (linkedProg.adtEnv (hlc := hlc) (GF := RcCellS)) :=
     rcCellAdtEnvOrEmpty_hasCellAdtEnv ⟨instCellGpreS_RcCellS⟩ ⟨instRcGpreS_RcCellS⟩
   have hrc_adt : HasRcAdtEnv (linkedProg.adtEnv (hlc := hlc) (GF := RcCellS)) :=
     rcCellAdtEnvOrEmpty_hasRcAdtEnv ⟨instCellGpreS_RcCellS⟩ ⟨instRcGpreS_RcCellS⟩
-  have hef' : ef ∈ CellRcDemo.externFuns := hef
-  simp only [CellRcDemo.externFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef'
-  rcases hef' with rfl | rfl | rfl | rfl | rfl | rfl
+  extern_mem_cases
   · exact rcNew_externFnBodySound .int rfl rfl hrc_adt hasRcMagicSpecs_rcCell
   · exact rcDeref_externFnBodySound .int rfl rfl hrc_adt hasRcMagicSpecs_rcCell
   · exact rcDrop_externFnBodySound .int rfl rfl hrc_adt hasRcMagicSpecs_rcCell
@@ -3051,33 +2936,21 @@ theorem cell_rc_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call "main_cell_rc" [])
       (initPLProgRtState linkedProg.toPLProg)
-      (fun v _ => v = .val [.lit (.int 106)]) := by
-  refine pl_adequate_lit_of_linkedProg_wp_gen (GF := RcCellS)
-    (by decide) linkedProg_extern_wf safe_borrowChecksSem (.int 106) (sig := mainCellRcDecl.sig)
-    rfl rfl rfl
-    (f_sem := wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainCellRcDecl) main_cell_rc) rfl ?_
-  intro instBase γt
-  letI := PL.Iris.PLGS.invGS (hlc := .hasLC) (GF := RcCellS)
-  letI : CellGpreS RcCellS := Classical.choice ⟨instCellGpreS_RcCellS⟩
-  letI : RcGpreS RcCellS := Classical.choice ⟨instRcGpreS_RcCellS⟩
-  letI : LLBC.Iris.LLBCGS .hasLC RcCellS :=
-    LLBC.Iris.LLBCGS.ofBase linkedProg.adtEnv linkedProg.adtEnv_wf
-  imodintro
-  iexists (rcCellMagicSpecs (hlc := .hasLC) (GF := RcCellS))
-  isplitl []
-  · ipureintro; exact linkedProg_extern_sound
-  · have hsem : wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainCellRcDecl) main_cell_rc [] =
-        ITree.bind (main_cell_rc ()) (fun r => .ret (.lit (.int r), [])) := by
-      simp [wrapFnToSem, LLBCSharp.toSymbolicFunDecl, mainCellRcDecl, List.map,
-        ofDataTuple, wrapReturnData, toSymbolicTy, toDataVal, EraseReturn,
-        FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]
-      congr 1
-    rw [hsem]
-    iapply ITree.Iris.wp_bind
-    iapply (ITree.Iris.wp_wand (Φ₁ := fun x => iprop(⌜x = (106 : Int)⌝)))
-    · iintro %r %hr; subst hr
-      rw [ITree.Iris.wp_ret]; imodintro; ipureintro; rfl
-    · iapply (wp_main_cell_rc γt)
+      (fun v _ => v = .val [.lit (.int 106)]) :=
+  pl_adequate_int_of_linkedProg_wp_gen' (GF := RcCellS)
+    (by decide) linkedProg_extern_wf safe_borrowChecksSem
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC RcCellS] γt =>
+      let _ : CellGpreS RcCellS := Classical.choice ⟨instCellGpreS_RcCellS⟩
+      let _ : RcGpreS RcCellS := Classical.choice ⟨instRcGpreS_RcCellS⟩
+      @rcCellMagicSpecs _ _ (linkedProgGS linkedProg) _ _ _ γt)
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC RcCellS] => linkedProg_extern_sound)
+    106 (sig := mainCellRcDecl.sig) rfl rfl rfl main_cell_rc
+    (f_sem := wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainCellRcDecl) main_cell_rc) rfl
+    (wrapFnToSem_nil_int_eq (fd := mainCellRcDecl))
+    (fun [LLBC.Iris.LLBCBaseGS .hasLC RcCellS] γt =>
+      let _ : CellGpreS RcCellS := Classical.choice ⟨instCellGpreS_RcCellS⟩
+      let _ : RcGpreS RcCellS := Classical.choice ⟨instRcGpreS_RcCellS⟩
+      @wp_main_cell_rc _ _ (linkedProgGS linkedProg) _ _ _ γt)
 
 end CellRcDemo
 

@@ -15,7 +15,7 @@ open _root_.Iris _root_.Iris.Std _root_.Iris.Std.LawfulSet _root_.Iris.Algebra _
 open _root_.Iris.ProofMode _root_.Iris.ProgramLogic
 
 /-!
-# Wave 2B-2B: `spawn`, `JoinHandle<T>`, and `thread::scope` (`UnsafeSpawnAndScope.lean`)
+# Concurrency: `spawn`, `JoinHandle<T>`, and `thread::scope` (`UnsafeSpawnAndScope.lean`)
 
 Implements and verifies Rust-style structured and unstructured thread concurrency on top of
 `PL.Iris` (`Stmt.fork`, `Expr.threadRoot`, 1-step atomics), `LLBCThread γt`, RustBelt
@@ -73,45 +73,11 @@ attribute [reducible, instance] SpawnScopeGpreS.jregElem SpawnScopeGpreS.chanEle
 
 /-- Canonical `BundledGFunctors` extending `AtomicMutexS` (slots `0..14`) with
     `JRegF` (`15`), `ChanF` (`16`), `PanicF` (`17`), and `GhostVarF Int` (`18`). -/
-def SpawnScopeS : BundledGFunctors
-  | 0 => ⟨InvMapF⟩
-  | 1 => ⟨constOF CoPsetDisjL⟩
-  | 2 => ⟨constOF (DisjointLeibnizSet PosSet)⟩
-  | 3 => ⟨Auth.AuthURF (constOF Credit)⟩
-  | 4 => ⟨constOF (HeapView PL.FunName (Agree (DiscreteO PL.FunDecl)) PL.Iris.FnEnvF)⟩
-  | 5 => ⟨constOF (HeapView PL.BlockId (Agree (DiscreteO Nat)) PL.MemF)⟩
-  | 6 => ⟨constOF PL.Iris.NaHeapView⟩
-  | 7 => ⟨constOF (HeapView LLBC.Iris.RtLoc (Agree (DiscreteO LLBC.Val)) LLBC.Iris.RtStateF)⟩
-  | 8 => ⟨LLBC.Iris.LoanAddrF⟩
-  | 9 => ⟨LLBC.Iris.PCellF⟩
-  | 10 => ⟨NaInvF⟩
-  | 11 => ⟨LLBC.Iris.NaCInv.NaCInvF⟩
-  | 12 => ⟨CInvF⟩
-  | 13 => ⟨AtomicModelF⟩
-  | 14 => ⟨MutexF⟩
-  | 15 => ⟨JRegF⟩
-  | 16 => ⟨ChanF⟩
-  | 17 => ⟨PanicF⟩
-  | 18 => ⟨GhostVarF Int⟩
-  | _ => ⟨constOF Unit⟩
+def SpawnScopeS : BundledGFunctors :=
+  extendLLBCS [⟨AtomicModelF⟩, ⟨MutexF⟩, ⟨JRegF⟩, ⟨ChanF⟩, ⟨PanicF⟩, ⟨GhostVarF Int⟩]
 
-instance instLLBCBaseGpreS_SpawnScopeS : LLBC.Iris.LLBCBaseGpreS .hasLC SpawnScopeS where
-  toWsatGpreS := by
-    constructor
-    · exists 0
-    · exists 1
-    · exists 2
-  toLcGpreS := by
-    constructor
-    · exists 3
-  fn_pre := ⟨⟨4, rfl⟩⟩
-  size_pre := ⟨⟨5, rfl⟩⟩
-  cell_pre := ⟨6, rfl⟩
-  loc_pre := ⟨⟨7, rfl⟩⟩
-  loanAddrElem := ⟨8, rfl⟩
-  pcellElem := ⟨9, rfl⟩
-  naCInvG := { inv := ⟨10, rfl⟩, slot := ⟨11, rfl⟩ }
-  cinvG := ⟨⟨12, rfl⟩⟩
+instance instLLBCBaseGpreS_SpawnScopeS : LLBC.Iris.LLBCBaseGpreS .hasLC SpawnScopeS :=
+  instLLBCBaseGpreS_extendLLBCS _
 
 instance instAtomicMutexGpreS_SpawnScopeS : AtomicMutexGpreS SpawnScopeS where
   atomicElem := ⟨13, rfl⟩
@@ -4181,6 +4147,32 @@ theorem wp_detached_worker {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc 
   itree_steps
   ipureintro; trivial
 
+private theorem wp_spawn_detached {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
+    (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
+    (cbName : LLBC.FunName) (cb_sem : LLBCSharp.FnSem SpecE) (hv_env : LLBC.DataVal)
+    (hcb : fnEnv cbName = some cb_sem) :
+    ⊢@{IProp GF}
+      (∀ γt_child : LLBC.ThreadId,
+        ▷ LeanDev.ITree.Iris.wpWith (spawnScopeMSpecs fnEnv γt_child) ⊤ iprop(True)
+            (cb_sem [hv_env]) (fun _ => iprop(True))) -∗
+        LeanDev.ITree.Iris.wp (spawnScopeMSpecs fnEnv γt) ⊤
+          (SpecE.call "spawn" "detached" [.adt cbName .unit, hv_env] (.data .unit))
+          (fun _ : Unit => iprop(True)) := by
+  iintro Hchild
+  erw [MagicSpecs.wp_specE_call]
+  dsimp only [spawnScopeMSpecs]
+  iapply (MagicSpecs.ofDomainsFix_extra spawnScopeBase (spawnScopeExtra fnEnv) γt)
+  dsimp only [spawnScopeExtra]
+  simp only [↓reduceIte, spawnExtraSpecs, magicSpecsOfCont, spawnContTbl]
+  rw [condContSpec_run]
+  simp only [↓reduceIte]
+  rw [optContSpec_run, hcb]
+  dsimp only [spawnDetachedContSpec]
+  imodintro
+  isplitl [Hchild]; · iexact Hchild
+  · ipureintro; trivial
+
 theorem wp_detached_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF] [SpawnScopeGpreS GF] (γt : LLBC.ThreadId) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS detachedLinkedProg;
@@ -4188,43 +4180,20 @@ theorem wp_detached_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
       (detached_spawn_main ()) (fun r => iprop(⌜r = ()⌝)) := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS detachedLinkedProg
   dsimp only [detached_spawn_main, spawnDetachedWorkerExtern, spawnDetachedExtern, spawnDetachedSem]
-  itree_steps
-  rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  iapply (LeanDev.ITree.Iris.wpWith_wand (Φ₁ := fun _ : Unit => iprop(True)))
+  wp_apply (wp_spawn_detached detachedLinkedProg.fnEnv γt "detached_worker"
+      (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl) detached_worker)
+      (.lit (.int 41)) rfl)
+  · iintro %γt_child !>
+    have hsem : (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl) detached_worker)
+        [.lit (.int 41)] =
+        ITree.bind (detached_worker 41) (fun () => .ret (.unit, [])) := rfl
+    rw [hsem]
+    dsimp only [detached_worker]
+    itree_steps
+    simp only [ite_true]
+    itree_steps
   · iintro %_ _
     itree_steps
-  · erw [show LLBC.DataVal.lit (LLBCSharp.evalLitData (LLBCSharp.toSymbolicLit (Lit.int 41))) =
-        LLBC.DataVal.lit (.int 41) from rfl]
-    erw [MagicSpecs.wpWith_specE_call]
-    dsimp only [spawnScopeMSpecs]
-    iapply (MagicSpecs.ofDomainsFix_extra spawnScopeBase (spawnScopeExtra detachedLinkedProg.fnEnv) γt
-      (SpecCall.mk "spawn" "detached" [.adt "detached_worker" .unit, .lit (.int 41)]
-        none (.data .unit))
-      ⊤ (fun _ => iprop(True)))
-    dsimp only [spawnScopeExtra]
-    simp only [↓reduceIte]
-    dsimp only [spawnExtraSpecs, magicSpecsOfCont, spawnContTbl]
-    rw [condContSpec_run]
-    simp only [↓reduceIte]
-    rw [optContSpec_run]
-    erw [show detachedLinkedProg.fnEnv "detached_worker" =
-        some (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl) detached_worker) from rfl]
-    dsimp only [spawnDetachedContSpec]
-    imodintro
-    isplitr []
-    · iintro %γt_child !>
-      have hsem : (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl) detached_worker)
-          [.lit (.int 41)] =
-          ITree.bind (detached_worker 41) (fun () => .ret (.unit, [])) := rfl
-      rw [hsem]
-      rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-      iapply (LeanDev.ITree.Iris.wpWith_wand
-          (MSpecs := MagicSpecs.ofDomainsFix spawnScopeBase (spawnScopeExtra detachedLinkedProg.fnEnv) γt_child)
-          (M := ⊤) (Φ_panic := iprop(True)) (Φ₁ := fun _ : Unit => iprop(True)))
-      · iintro %_ _; itree_steps
-      · iapply LeanDev.ITree.Iris.wp_to_wpWith
-        iapply wp_detached_worker
-    · ipureintro; trivial
 
 /-- End-to-end Iris `.NotStuck` `PL` adequacy for the detached `spawn` demo (`detached_spawn_main`). -/
 theorem detached_spawn_adequate :
@@ -4232,38 +4201,34 @@ theorem detached_spawn_adequate :
       (PL.Iris.Expr.call "detached_spawn_main" [])
       (initPLProgRtState detachedLinkedProg.toPLProg)
       (fun v _ => v = .val [.lit .unit]) := by
-  refine pl_adequate_unit_of_linkedProg_wp_gen
+  let hSS : Nonempty (SpawnScopeGpreS SpawnScopeS) := ⟨instSpawnScopeGpreS_SpawnScopeS⟩
+  let instSS : SpawnScopeGpreS SpawnScopeS := chosenSpawnScopeGpreS SpawnScopeS hSS
+  refine pl_adequate_unit_of_linkedProg_wp_gen'
     (GF := SpawnScopeS) (lp := detachedLinkedProg) (sig := detachedMainDecl.sig)
     (by decide)
     (fun ef hef => by
-      simp only [detachedLinkedProg, detachedExternFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-      subst hef
+      extern_mem_cases
       exact spawnDetachedExtern_wf "detached_worker" .int "spawn_detached_worker")
     (fun fd hfd => by
-      simp only [detachedLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
-      rcases hfd with rfl | rfl
+      extern_mem_cases
       · exact ⟨_, rfl, detached_worker_borrowChecksSem⟩
       · exact ⟨_, rfl, detached_spawn_main_borrowChecksSem⟩)
+    (fun {inst} γt' =>
+      letI : LLBC.Iris.LLBCGS .hasLC SpawnScopeS := @lpLLBCGS .hasLC SpawnScopeS inst SpecE detachedLinkedProg
+      @spawnScopeMSpecs .hasLC SpawnScopeS _ instSS detachedLinkedProg.fnEnv γt')
+    (fun {inst} ef hef => by
+      letI : SpawnScopeGpreS SpawnScopeS := instSS
+      letI : LLBC.Iris.LLBCGS .hasLC SpawnScopeS := @lpLLBCGS .hasLC SpawnScopeS inst SpecE detachedLinkedProg
+      extern_mem_cases
+      exact spawnDetached_sound (lp := detachedLinkedProg) (cbName := "detached_worker")
+        (cb_sig := detachedWorkerDecl.sig)
+        (cb_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl) detached_worker)
+        rfl rfl rfl rfl rfl rfl)
     rfl rfl rfl detached_spawn_main
     (f_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedMainDecl) detached_spawn_main)
     rfl
     (wrapFnToSem_nil_unit_eq rfl rfl rfl HEq.rfl)
-    (fun [LLBC.Iris.LLBCBaseGS .hasLC SpawnScopeS] γt => ?_)
-  let hSS : Nonempty (SpawnScopeGpreS SpawnScopeS) := ⟨instSpawnScopeGpreS_SpawnScopeS⟩
-  letI : SpawnScopeGpreS SpawnScopeS := chosenSpawnScopeGpreS SpawnScopeS hSS
-  letI : LLBC.Iris.LLBCGS .hasLC SpawnScopeS := lpLLBCGS detachedLinkedProg
-  imodintro
-  iexists (fun γt' => spawnScopeMSpecs detachedLinkedProg.fnEnv γt')
-  isplit
-  · ipureintro
-    intro ef hef
-    simp only [detachedLinkedProg, detachedExternFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-    subst hef
-    exact spawnDetached_sound (lp := detachedLinkedProg) (cbName := "detached_worker")
-      (cb_sig := detachedWorkerDecl.sig)
-      (cb_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl) detached_worker)
-      rfl rfl rfl rfl rfl rfl
-  · iapply (wp_detached_spawn_main γt)
+    (fun {inst} γt => @wp_detached_spawn_main .hasLC SpawnScopeS inst instSS γt)
 
 /-! ### Part 8.2: Joinable `spawn` + `JoinHandle<Int>` Client (`joinable_spawn_main`) + `joinable_spawn_adequate` -/
 
@@ -4361,6 +4326,74 @@ theorem wp_join_worker {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
   dsimp only [join_worker]
   itree_steps
 
+private theorem wp_spawn_joinable {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
+    (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
+    (cbName : LLBC.FunName) (cb_sem : LLBCSharp.FnSem SpecE)
+    (hv_env : LLBC.DataVal) (τ_R : LLBC.Ty) (Φ_child : Option LLBC.DataVal → IProp GF)
+    (hcb : fnEnv cbName = some cb_sem) :
+    ⊢@{IProp GF}
+      (∀ γt_child : LLBC.ThreadId,
+        ▷ LeanDev.ITree.Iris.wpWith (spawnScopeMSpecs fnEnv γt_child) ⊤ (Φ_child none)
+            (cb_sem [hv_env]) (fun (r_hv, _) => Φ_child (some r_hv))) -∗
+        LeanDev.ITree.Iris.wp (spawnScopeMSpecs fnEnv γt) ⊤
+          (SpecE.call "spawn" "joinable"
+            [.adt cbName .unit, hv_env, encodeTy τ_R] (.data (.adt "JoinHandle" .nat)))
+          (fun jid : Nat => joinToken jid τ_R Φ_child) := by
+  iintro Hchild
+  erw [MagicSpecs.wp_specE_call]
+  dsimp only [spawnScopeMSpecs]
+  iapply (MagicSpecs.ofDomainsFix_extra spawnScopeBase (spawnScopeExtra fnEnv) γt)
+  dsimp only [spawnScopeExtra]
+  simp only [↓reduceIte, spawnExtraSpecs, magicSpecsOfCont, spawnContTbl]
+  rw [condContSpec_run]
+  simp only [_root_.and_self, ↓reduceIte]
+  rw [optContSpec_run, decodeTy_encode]
+  dsimp only
+  rw [optContSpec_run, hcb]
+  dsimp only [spawnJoinableContSpec]
+  imodintro
+  iexists Φ_child
+  isplitl [Hchild]; · iexact Hchild
+  · iintro %jid Htok; imodintro; iexact Htok
+
+private theorem wp_join_handle {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
+    (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
+    (jid : Nat) (τ_R : LLBC.Ty) (τ_D : LLBC.DataTy)
+    (Φ_child : Option LLBC.DataVal → IProp GF)
+    (hτ_D : LLBC.eraseTyDataLLBC τ_R = τ_D := by rfl) :
+    ⊢@{IProp GF} joinToken jid τ_R Φ_child -∗
+      LeanDev.ITree.Iris.wp (spawnScopeMSpecs fnEnv γt) ⊤
+        (SpecE.call "join" "join" [.adt "JoinHandle" (.nat jid), encodeTy τ_R]
+          (.optData τ_D))
+        (fun opt => iprop(▷ Φ_child (opt.map (LLBC.toDataValD τ_D)))) := by
+  iintro Htok
+  erw [MagicSpecs.wp_specE_call]
+  dsimp only [spawnScopeMSpecs]
+  iapply (MagicSpecs.ofDomainsFix_base spawnScopeBase (spawnScopeExtra fnEnv) γt)
+  dsimp only [spawnScopeBase, spawnScopeBaseWith]
+  simp only [show ¬ (("join" : String) = "atomic") by decide,
+    show ¬ (("join" : String) = "mutex") by decide, ↓reduceIte]
+  erw [show joinMagicSpecs.run
+      ⟨"join", "join", [.adt "JoinHandle" (.nat jid), encodeTy τ_R], none,
+        .optData τ_D⟩ ⊤ _ =
+      (condContSpec (("join" : String) = "join" ∧ ("JoinHandle" : String) = "JoinHandle")
+        (optContSpec (decodeTy (encodeTy τ_R)) fun τ =>
+          joinContSpec jid τ τ_D "join"
+            [.adt "JoinHandle" (.nat jid), encodeTy τ_R] none)).run ⊤ _ from rfl]
+  rw [condContSpec_run]
+  simp only [_root_.and_self, ↓reduceIte]
+  rw [optContSpec_run, decodeTy_encode]
+  dsimp only [joinContSpec]
+  imodintro
+  iexists Φ_child
+  isplit; · ipureintro; exact hτ_D
+  iframe Htok
+  iintro %opt HΦ
+  imodintro
+  iexact HΦ
+
 theorem wp_joinable_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF] [SpawnScopeGpreS GF] (γt : LLBC.ThreadId) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS joinableLinkedProg;
@@ -4370,96 +4403,34 @@ theorem wp_joinable_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [joinable_spawn_main, spawnJoinableWorkerExtern, spawnJoinableExtern,
     spawnJoinableSem, joinIntExtern, joinExtern, joinSem,
     LLBC.eraseTyDataLLBC, LLBCSharp.eraseTyData, LLBCSharp.toSymbolicTy]
-  itree_steps
-  rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   let Φ_child : Option LLBC.DataVal → IProp GF := fun opt => iprop(⌜opt = some (.lit (.int 42))⌝)
-  iapply (LeanDev.ITree.Iris.wpWith_wand (Φ₁ := fun jid : Nat => joinToken jid .int Φ_child))
+  wp_apply (wp_spawn_joinable joinableLinkedProg.fnEnv γt "join_worker"
+      (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinWorkerDecl) join_worker)
+      (.lit (.int 41)) .int Φ_child rfl)
+  · iintro %γt_child !>
+    have hsem : (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinWorkerDecl) join_worker)
+        [.lit (.int 41)] =
+        ITree.bind (join_worker 41) (fun m => .ret (.lit (.int m), [])) := rfl
+    rw [hsem]
+    dsimp only [join_worker]
+    itree_steps
+    imodintro
+    ipureintro
+    simp
   · iintro %jid Htok_join
-    wp_step_later
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    iapply (LeanDev.ITree.Iris.wpWith_wand
-        (Φ₁ := fun opt : LLBCSharp.SpecRetShape.TypeOf (.optData .int) => iprop(⌜opt = some 42⌝)))
-    · iintro %opt %hopt
-      subst hopt
+    wp_apply (wp_join_handle joinableLinkedProg.fnEnv γt jid .int .int Φ_child) $$ Htok_join
+    iintro %opt HΦ
+    icases HΦ with >%hopt
+    cases opt with
+    | none => simp at hopt
+    | some m =>
+      dsimp only [Φ_child, Option.map, LLBC.toDataValD, LLBC.toModelVal] at hopt
+      injection hopt with h1
+      injection h1 with h2
+      injection h2 with hm
+      subst hm
       simp only [↓reduceIte]
       itree_steps
-    · erw [MagicSpecs.wpWith_specE_call]
-      dsimp only [spawnScopeMSpecs]
-      iapply (MagicSpecs.ofDomainsFix_base spawnScopeBase (spawnScopeExtra joinableLinkedProg.fnEnv) γt
-        (SpecCall.mk "join" "join" [.adt "JoinHandle" (.nat jid), encodeTy .int]
-          none (.optData .int))
-        ⊤ (fun opt : Option Int => iprop(⌜opt = some 42⌝)))
-      dsimp only [spawnScopeBase, spawnScopeBaseWith]
-      simp only [show ¬ (("join" : String) = "atomic") by decide,
-        show ¬ (("join" : String) = "mutex") by decide, ↓reduceIte]
-      erw [show joinMagicSpecs.run
-          ⟨"join", "join", [.adt "JoinHandle" (.nat jid), encodeTy .int], none,
-            .optData .int⟩ ⊤ _ =
-          (condContSpec (("join" : String) = "join" ∧ ("JoinHandle" : String) = "JoinHandle")
-            (optContSpec (decodeTy (encodeTy .int)) fun τ =>
-              joinContSpec jid τ .int "join"
-                [.adt "JoinHandle" (.nat jid), encodeTy .int] none)).run ⊤ _ from rfl]
-      rw [condContSpec_run]
-      simp only [_root_.and_self, ↓reduceIte]
-      rw [optContSpec_run, decodeTy_encode]
-      dsimp only [joinContSpec]
-      imodintro
-      iexists Φ_child
-      isplit; · ipureintro; rfl
-      iframe Htok_join
-      iintro %opt HΦ
-      icases HΦ with %hopt
-      cases opt with
-      | none => simp at hopt
-      | some m =>
-        dsimp only [Option.map, LLBC.toDataValD, LLBC.toModelVal] at hopt
-        injection hopt with h1
-        injection h1 with h2
-        injection h2 with hm
-        subst hm
-        imodintro
-        ipureintro; rfl
-  · erw [show LLBC.DataVal.lit (LLBCSharp.evalLitData (LLBCSharp.toSymbolicLit (Lit.int 41))) =
-        LLBC.DataVal.lit (.int 41) from rfl]
-    erw [MagicSpecs.wpWith_specE_call]
-    dsimp only [spawnScopeMSpecs]
-    iapply (MagicSpecs.ofDomainsFix_extra spawnScopeBase (spawnScopeExtra joinableLinkedProg.fnEnv) γt
-      (SpecCall.mk "spawn" "joinable" [.adt "join_worker" .unit, .lit (.int 41), encodeTy .int]
-        none (.data (.adt "JoinHandle" .nat)))
-      ⊤ (fun jid => joinToken jid .int Φ_child))
-    dsimp only [spawnScopeExtra]
-    simp only [↓reduceIte]
-    dsimp only [spawnExtraSpecs, magicSpecsOfCont, spawnContTbl]
-    rw [condContSpec_run]
-    simp only [_root_.and_self, ↓reduceIte]
-    rw [optContSpec_run, decodeTy_encode]
-    dsimp only
-    rw [optContSpec_run]
-    erw [show joinableLinkedProg.fnEnv "join_worker" =
-        some (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinWorkerDecl) join_worker) from rfl]
-    dsimp only [spawnJoinableContSpec]
-    imodintro
-    iexists Φ_child
-    isplitr []
-    · iintro %γt_child !>
-      have hsem : (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinWorkerDecl) join_worker)
-          [.lit (.int 41)] =
-          ITree.bind (join_worker 41) (fun m => .ret (.lit (.int m), [])) := rfl
-      rw [hsem]
-      rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-      iapply (LeanDev.ITree.Iris.wpWith_wand
-          (MSpecs := MagicSpecs.ofDomainsFix spawnScopeBase (spawnScopeExtra joinableLinkedProg.fnEnv) γt_child)
-          (M := ⊤) (Φ_panic := Φ_child none) (Φ₁ := fun m : Int => iprop(⌜m = 41 + 1⌝)))
-      · iintro %m %hm
-        subst hm
-        rw [LeanDev.ITree.Iris.wpWith_ret]
-        imodintro
-        ipureintro; rfl
-      · iapply LeanDev.ITree.Iris.wp_to_wpWith
-        iapply wp_join_worker
-    · iintro %jid Htok_join
-      imodintro
-      iexact Htok_join
 
 /-- End-to-end Iris `.NotStuck` `PL` adequacy for the joinable `spawn` + `JoinHandle<Int>`
     demo (`joinable_spawn_main`). -/
@@ -4468,47 +4439,43 @@ theorem joinable_spawn_adequate :
       (PL.Iris.Expr.call "joinable_spawn_main" [])
       (initPLProgRtState joinableLinkedProg.toPLProg)
       (fun v _ => v = .val [.lit .unit]) := by
-  refine pl_adequate_unit_of_linkedProg_wp_gen
+  let hSS : Nonempty (SpawnScopeGpreS SpawnScopeS) := ⟨instSpawnScopeGpreS_SpawnScopeS⟩
+  let instSS : SpawnScopeGpreS SpawnScopeS := chosenSpawnScopeGpreS SpawnScopeS hSS
+  refine pl_adequate_unit_of_linkedProg_wp_gen'
     (GF := SpawnScopeS) (lp := joinableLinkedProg) (sig := joinableMainDecl.sig)
     (by decide)
     (fun ef hef => by
-      simp only [joinableLinkedProg, joinableExternFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-      rcases hef with rfl | rfl
+      extern_mem_cases
       · exact spawnJoinableExtern_wf "join_worker" .int .int "spawn_joinable_worker"
       · exact joinExtern_wf .int "join_int")
     (fun fd hfd => by
-      simp only [joinableLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
-      rcases hfd with rfl | rfl
+      extern_mem_cases
       · exact ⟨_, rfl, join_worker_borrowChecksSem⟩
       · exact ⟨_, rfl, joinable_spawn_main_borrowChecksSem⟩)
+    (fun {inst} γt' =>
+      letI : LLBC.Iris.LLBCGS .hasLC SpawnScopeS := @lpLLBCGS .hasLC SpawnScopeS inst SpecE joinableLinkedProg
+      @spawnScopeMSpecs .hasLC SpawnScopeS _ instSS joinableLinkedProg.fnEnv γt')
+    (fun {inst} ef hef => by
+      letI : SpawnScopeGpreS SpawnScopeS := instSS
+      letI : LLBC.Iris.LLBCGS .hasLC SpawnScopeS := @lpLLBCGS .hasLC SpawnScopeS inst SpecE joinableLinkedProg
+      have hadt_jh :
+          LLBC.Iris.evalAdtSpecSem (joinableLinkedProg.adtEnv (hlc := .hasLC) (GF := SpawnScopeS))
+            (joinHandleSpec .int) = joinHandleSemAdtEntry .int := by
+        change LLBC.Iris.evalAdtSpecSem (dynSpawnScopeAdtEnv (hlc := .hasLC) (GF := SpawnScopeS))
+            (joinHandleSpec .int) = joinHandleSemAdtEntry .int
+        rw [dynSpawnScopeAdtEnv_eq hSS]
+        exact evalAdtSpecSem_ss_joinHandle .int
+      extern_mem_cases
+      · exact spawnJoinable_sound (lp := joinableLinkedProg) (cbName := "join_worker")
+          (cb_sig := joinWorkerDecl.sig)
+          (cb_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinWorkerDecl) join_worker)
+          rfl rfl rfl rfl rfl rfl rfl rfl hadt_jh
+      · exact join_sound (lp := joinableLinkedProg) (τ_R := .int) rfl rfl hadt_jh)
     rfl rfl rfl joinable_spawn_main
     (f_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinableMainDecl) joinable_spawn_main)
     rfl
     (wrapFnToSem_nil_unit_eq rfl rfl rfl HEq.rfl)
-    (fun [LLBC.Iris.LLBCBaseGS .hasLC SpawnScopeS] γt => ?_)
-  let hSS : Nonempty (SpawnScopeGpreS SpawnScopeS) := ⟨instSpawnScopeGpreS_SpawnScopeS⟩
-  letI : SpawnScopeGpreS SpawnScopeS := chosenSpawnScopeGpreS SpawnScopeS hSS
-  letI : LLBC.Iris.LLBCGS .hasLC SpawnScopeS := lpLLBCGS joinableLinkedProg
-  have hadt_jh :
-      LLBC.Iris.evalAdtSpecSem (joinableLinkedProg.adtEnv (hlc := .hasLC) (GF := SpawnScopeS))
-        (joinHandleSpec .int) = joinHandleSemAdtEntry .int := by
-    change LLBC.Iris.evalAdtSpecSem (dynSpawnScopeAdtEnv (hlc := .hasLC) (GF := SpawnScopeS))
-        (joinHandleSpec .int) = joinHandleSemAdtEntry .int
-    rw [dynSpawnScopeAdtEnv_eq hSS]
-    exact evalAdtSpecSem_ss_joinHandle .int
-  imodintro
-  iexists (fun γt' => spawnScopeMSpecs joinableLinkedProg.fnEnv γt')
-  isplit
-  · ipureintro
-    intro ef hef
-    simp only [joinableLinkedProg, joinableExternFuns, List.mem_cons, List.not_mem_nil, _root_.or_false] at hef
-    rcases hef with rfl | rfl
-    · exact spawnJoinable_sound (lp := joinableLinkedProg) (cbName := "join_worker")
-        (cb_sig := joinWorkerDecl.sig)
-        (cb_sem := LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinWorkerDecl) join_worker)
-        rfl rfl rfl rfl rfl rfl rfl rfl hadt_jh
-    · exact join_sound (lp := joinableLinkedProg) (τ_R := .int) rfl rfl hadt_jh
-  · iapply (wp_joinable_spawn_main γt)
+    (fun {inst} γt => @wp_joinable_spawn_main .hasLC SpawnScopeS inst instSS γt)
 
 /-! ### Part 8.3: Lock-Invariant `"mutex"` Specs + Flagship `thread::scope` + `Mutex<Int>` Client -/
 
@@ -6347,6 +6314,209 @@ private theorem ghost_var_split_half {GF : BundledGFunctors} {A : Type} [GhostVa
       (γ ↪VAR{.own (1 : Qp).half} a) ∗ (γ ↪VAR{.own (1 : Qp).half} a) :=
   fractional_half_split (fun q : Qp => (γ ↪VAR{.own q} a : IProp GF)) (1 : Qp)
 
+private theorem wp_mutex_new_scope {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
+    (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId) (hv : LLBC.DataVal) :
+    ⊢@{IProp GF} LeanDev.ITree.Iris.wp
+      (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
+      (SpecE.call "mutex" "new" [hv] (.data (.adt "Mutex" .nat)))
+      (fun mid : Nat => mutexModel mid hv) := by
+  erw [MagicSpecs.wp_specE_call]
+  dsimp only [spawnScopeMSpecsWith]
+  iapply (MagicSpecs.ofDomainsFix_base (spawnScopeBaseWith mutexScopeMagicSpecs)
+    (spawnScopeExtra fnEnv) γt)
+  dsimp only [spawnScopeBaseWith, mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  simp only [show ¬ (("mutex" : String) = "atomic") by decide, ↓reduceIte]
+  erw [show mutexScopeHoare ⟨"mutex", "new", [hv], none, .data (.adt "Mutex" .nat)⟩ =
+      { Idx := Unit, Pre := fun _ => iprop(True), Post := fun _ (mid : Nat) => mutexModel mid hv } from rfl]
+  dsimp only
+  imodintro
+  iexists ()
+  isplitl []; · itrivial
+  iintro %mid Hmod
+  imodintro
+  iexact Hmod
+
+private theorem wp_mutex_into_inner_scope {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
+    (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
+    (mid : Nat) (γ_u : GName) (P : LLBC.DataVal → IProp GF) (L_inv : IProp GF)
+    (τ_D : LLBC.DataTy) :
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u 1 -∗
+      LeanDev.ITree.Iris.wp
+        (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
+        (SpecE.call "mutex" "into_inner" [.adt "Mutex" (.nat mid)] (.data τ_D))
+        (fun r => P (LLBC.toDataValD τ_D r)) := by
+  iintro #Hcinv Ho_u
+  erw [MagicSpecs.wp_specE_call]
+  dsimp only [spawnScopeMSpecsWith]
+  iapply (MagicSpecs.ofDomainsFix_base (spawnScopeBaseWith mutexScopeMagicSpecs)
+    (spawnScopeExtra fnEnv) γt)
+  dsimp only [spawnScopeBaseWith, mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  simp only [show ¬ (("mutex" : String) = "atomic") by decide, ↓reduceIte]
+  erw [show mutexScopeHoare ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ =
+      { Idx := LLBC.DataVal ⊕ MutexIntoInnerIdx GF
+        Pre := Sum.elim
+          (fun hv => mutexModel mid hv)
+          (fun idx => iprop(
+            □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u
+                (scopeMutexBody mid idx.P idx.L_inv) ∗
+            CancelableInvariant.own idx.γ_u 1))
+        Post := fun x r => Sum.elim
+          (fun hv => iprop(⌜LLBC.toDataValD τ_D r = hv⌝))
+          (fun idx => idx.P (LLBC.toDataValD τ_D r)) x } from rfl]
+  dsimp only
+  let idx_into : MutexIntoInnerIdx GF := { γ_u := γ_u, P := P, L_inv := L_inv }
+  imodintro
+  iexists (.inr idx_into)
+  isplitl [Ho_u]
+  · dsimp only [Sum.elim, idx_into]
+    isplitl []; · iexact Hcinv
+    iexact Ho_u
+  · iintro %r_fin Hpost
+    irevert Hpost; dsimp only [Sum.elim, idx_into]; iintro Hpost
+    imodintro; iexact Hpost
+
+private theorem wp_mutex_acquire_scope {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
+    (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
+    (mid : Nat) (γ_u : GName) (q_u : Qp)
+    (P : LLBC.DataVal → IProp GF) (L_inv : IProp GF) (R : LLBC.DataVal → IProp GF)
+    (ht_P : ∀ hv, BI.Timeless (P hv)) (ht_L : BI.Timeless L_inv)
+    (τ_D : LLBC.DataTy) :
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u q_u -∗
+      (∀ hv, P hv ==∗ L_inv ∗ R hv) -∗
+      LeanDev.ITree.Iris.wp
+        (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
+        (SpecE.call "mutex" "acquire" [.adt "Mutex" (.nat mid)] (.data τ_D))
+        (fun r => iprop(CancelableInvariant.own γ_u q_u ∗ ∃ hv, ⌜LLBC.toDataValD τ_D r = hv⌝ ∗ R hv)) := by
+  iintro #Hcinv Ho_u Hvs
+  erw [MagicSpecs.wp_specE_call]
+  dsimp only [spawnScopeMSpecsWith]
+  iapply (MagicSpecs.ofDomainsFix_base (spawnScopeBaseWith mutexScopeMagicSpecs)
+    (spawnScopeExtra fnEnv) γt)
+  dsimp only [spawnScopeBaseWith, mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  simp only [show ¬ (("mutex" : String) = "atomic") by decide, ↓reduceIte]
+  erw [show mutexScopeHoare ⟨"mutex", "acquire", [.adt "Mutex" (.nat mid)], none, .data τ_D⟩ =
+      { Idx := MutexLockAcquireIdx GF
+        Pre := fun idx => iprop(
+          □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u (scopeMutexBody mid idx.P idx.L_inv) ∗
+          CancelableInvariant.own idx.γ_u idx.q_u ∗
+          (∀ hv, idx.P hv ==∗ idx.L_inv ∗ idx.R hv))
+        Post := fun idx r => iprop(
+          CancelableInvariant.own idx.γ_u idx.q_u ∗
+          ∃ hv, ⌜LLBC.toDataValD τ_D r = hv⌝ ∗ idx.R hv) } from rfl]
+  dsimp only
+  let idx_acq : MutexLockAcquireIdx GF :=
+    { γ_u := γ_u, q_u := q_u, P := P, L_inv := L_inv, R := R, ht_P := ht_P, ht_L := ht_L }
+  imodintro
+  iexists idx_acq
+  isplitl [Ho_u Hvs]
+  · isplitl []; · iexact Hcinv
+    iframe Ho_u Hvs
+  · iintro %r_old Hpost
+    imodintro; iexact Hpost
+
+private theorem wp_mutex_release_scope {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
+    (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
+    (mid : Nat) (γ_u : GName) (q_u : Qp)
+    (P : LLBC.DataVal → IProp GF) (L_inv Q_rel S_out : IProp GF)
+    (ht_P : ∀ hv, BI.Timeless (P hv)) (ht_L : BI.Timeless L_inv)
+    (hv' : LLBC.DataVal) :
+    □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u (scopeMutexBody mid P L_inv) -∗
+      CancelableInvariant.own γ_u q_u -∗
+      Q_rel -∗
+      (Q_rel -∗ L_inv ==∗ P hv' ∗ S_out) -∗
+      LeanDev.ITree.Iris.wp
+        (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
+        (SpecE.call "mutex" "release" [.adt "Mutex" (.nat mid), hv'] (.data .unit))
+        (fun _ : Unit => iprop(CancelableInvariant.own γ_u q_u ∗ S_out)) := by
+  iintro #Hcinv Ho_u HQ Hvs
+  erw [MagicSpecs.wp_specE_call]
+  dsimp only [spawnScopeMSpecsWith]
+  iapply (MagicSpecs.ofDomainsFix_base (spawnScopeBaseWith mutexScopeMagicSpecs)
+    (spawnScopeExtra fnEnv) γt)
+  dsimp only [spawnScopeBaseWith, mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  simp only [show ¬ (("mutex" : String) = "atomic") by decide, ↓reduceIte]
+  erw [show mutexScopeHoare ⟨"mutex", "release", [.adt "Mutex" (.nat mid), hv'], none, .data .unit⟩ =
+      { Idx := MutexLockReleaseIdx GF
+        Pre := fun idx => iprop(
+          □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u (scopeMutexBody mid idx.P idx.L_inv) ∗
+          CancelableInvariant.own idx.γ_u idx.q_u ∗
+          idx.Q_rel ∗
+          (idx.Q_rel -∗ idx.L_inv ==∗ idx.P hv' ∗ idx.S_out))
+        Post := fun idx (_ : Unit) => iprop(
+          CancelableInvariant.own idx.γ_u idx.q_u ∗ idx.S_out) } from rfl]
+  dsimp only
+  let idx_rel : MutexLockReleaseIdx GF :=
+    { γ_u := γ_u, q_u := q_u, P := P, L_inv := L_inv, Q_rel := Q_rel, S_out := S_out,
+      ht_P := ht_P, ht_L := ht_L }
+  imodintro
+  iexists idx_rel
+  isplitl [Ho_u HQ Hvs]
+  · isplitl []; · iexact Hcinv
+    iframe Ho_u HQ Hvs
+  · iintro %_ Hpost
+    imodintro; iexact Hpost
+
+private theorem wp_scope2_ok {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
+    (mutexSpecs : MagicSpecs GF SpecE) (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
+    (hm1 hm2 : Bool) (cb1 cb2 : LLBC.FunName) (cb1_sem cb2_sem : LLBCSharp.FnSem SpecE)
+    (hv1 hv2 : LLBC.DataVal)
+    (Φ1_ok Φ2_ok : LLBC.DataVal × List LLBC.DataVal → IProp GF)
+    (hcb1 : fnEnv cb1 = some cb1_sem) (hcb2 : fnEnv cb2 = some cb2_sem) :
+    ⊢@{IProp GF}
+      (∀ γt1 : LLBC.ThreadId,
+        ▷ LeanDev.ITree.Iris.wp (spawnScopeMSpecsWith mutexSpecs fnEnv γt1) ⊤
+            (scopeBranchITree hm1 cb1_sem hv1) Φ1_ok) -∗
+        (∀ γt2 : LLBC.ThreadId,
+          ▷ LeanDev.ITree.Iris.wp (spawnScopeMSpecsWith mutexSpecs fnEnv γt2) ⊤
+              (scopeBranchITree hm2 cb2_sem hv2) Φ2_ok) -∗
+        LeanDev.ITree.Iris.wp (spawnScopeMSpecsWith mutexSpecs fnEnv γt) ⊤
+          (SpecE.call "scope" "scope2" [.adt cb1 (.bool hm1), hv1, .adt cb2 (.bool hm2), hv2] .scopeJoin)
+          (fun opt => iprop(∃ r1 retHVs1 r2 retHVs2,
+            ⌜opt = some [(r1, retHVs1), (r2, retHVs2)]⌝ ∗ Φ1_ok (r1, retHVs1) ∗ Φ2_ok (r2, retHVs2))) := by
+  iintro Hw1 Hw2
+  erw [MagicSpecs.wp_specE_call]
+  dsimp only [spawnScopeMSpecsWith]
+  iapply (MagicSpecs.ofDomainsFix_extra (spawnScopeBaseWith mutexSpecs)
+    (spawnScopeExtra fnEnv) γt)
+  dsimp only [spawnScopeExtra]
+  simp only [show ¬ (("scope" : String) = "spawn") by decide, ↓reduceIte]
+  dsimp only [scopeExtraSpecs, magicSpecsOfCont, scopeContTbl]
+  rw [condContSpec_run]
+  simp only [↓reduceIte]
+  rw [optContSpec_run, hcb1]
+  dsimp only
+  rw [optContSpec_run, hcb2]
+  dsimp only [scope2ContSpec]
+  let Φ1 : Option (LLBC.DataVal × List LLBC.DataVal) → IProp GF := fun opt =>
+    match opt with | none => iprop(False) | some x => Φ1_ok x
+  let Φ2 : Option (LLBC.DataVal × List LLBC.DataVal) → IProp GF := fun opt =>
+    match opt with | none => iprop(False) | some x => Φ2_ok x
+  imodintro
+  iexists Φ1, Φ2
+  isplitl [Hw1]; · iexact Hw1
+  isplitl [Hw2]; · iexact Hw2
+  isplit
+  · iintro %r1 %retHVs1 %r2 %retHVs2 H1 H2
+    imodintro
+    iexists r1, retHVs1, r2, retHVs2
+    isplit; · ipureintro; rfl
+    iframe H1 H2
+  isplit
+  · iintro %r1 %retHVs1 _ Hfalse
+    iexfalso; iexact Hfalse
+  isplit
+  · iintro %r2 %retHVs2 Hfalse _
+    iexfalso; iexact Hfalse
+  · iintro Hfalse _
+    iexfalso; iexact Hfalse
+
 private theorem wp_mutex_with_lock_bump_scope {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
     (fnEnv : LLBCSharp.FnEnv SpecE) (γt : LLBC.ThreadId)
@@ -6367,205 +6537,93 @@ private theorem wp_mutex_with_lock_bump_scope {hlc : HasLC} {GF : BundledGFuncto
           (γ_mine ↪VAR{.own (1 : Qp).half} delta))) := by
   intro γ_mine delta
   iintro #Hcinv Ho_u Hmine
-  have hfsem_eq : UnsafeAtomicAndMutex.mutexWithLockBumpExtern.fSem
-        [.adt "Mutex" (.nat mid), .lit (.int delta)] =
-      ITree.bind
-        (SpecE.call "mutex" "acquire" [.adt "Mutex" (.nat mid)] (.data .int))
-        fun r_old =>
-          ITree.bind
-            (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl UnsafeAtomicAndMutex.bumpLockedDecl)
-              UnsafeAtomicAndMutex.bump_locked [LLBC.toDataValD .int r_old, .lit (.int delta)])
-            fun x =>
-              match x.2 with
-              | back_0 :: _ =>
-                ITree.bind (back_0 []) fun outs_0 =>
-                  match outs_0 with
-                  | [hv_val'] =>
-                    ITree.bind
-                      (SpecE.call "mutex" "release" [.adt "Mutex" (.nat mid), hv_val']
-                        (.data .unit))
-                      fun _ => .ret (x.1, [])
-                  | _ => ITree.panic
-              | [] => ITree.panic := by
-    dsimp only [UnsafeAtomicAndMutex.mutexWithLockBumpExtern, UnsafeAtomicAndMutex.mutexWithLockExtern,
-      UnsafeAtomicAndMutex.mutexWithLockSem, LLBC.eraseTyDataLLBC]
-    rfl
-  rw [hfsem_eq]
-  unfold LeanDev.ITree.Iris.wp
-  rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  iapply (LeanDev.ITree.Iris.wpWith_wand
-      (Φ₁ := fun r_old : Int => iprop(
-        CancelableInvariant.own γ_u q_u ∗
-        (γ_sum ↪VAR{.own (1 : Qp).half} r_old)))) $$ [Hmine] [Ho_u]
-  · iintro %r_old ⟨Ho_u, Hsum_h⟩
+  dsimp only [UnsafeAtomicAndMutex.mutexWithLockBumpExtern, UnsafeAtomicAndMutex.mutexWithLockExtern,
+    UnsafeAtomicAndMutex.mutexWithLockSem, LLBC.eraseTyDataLLBC]
+  let R : LLBC.DataVal → IProp GF := fun hv =>
+    iprop(∃ sum : Int, ⌜hv = .lit (.int sum)⌝ ∗ (γ_sum ↪VAR{.own (1 : Qp).half} sum))
+  wp_apply (wp_mutex_acquire_scope fnEnv γt mid γ_u q_u
+      (scopeMutexPred γ_c1 γ_c2 γ_sum) (scopeMutexLockInv γ_c1 γ_c2 γ_sum) R
+      (instTimelessScopeMutexPred γ_c1 γ_c2 γ_sum)
+      (instTimelessScopeMutexLockInv γ_c1 γ_c2 γ_sum) .int) $$ Hcinv Ho_u []
+  · iintro %hv HP
+    iunfold scopeMutexPred at HP
+    icases HP with ⟨%c1, %c2, %sum, ⟨%hv_eq, %hsum_eq⟩, Hc1, Hc2, Hsum⟩
+    icases (ghost_var_split_half γ_sum sum).mp $$ Hsum with ⟨Hsum1, Hsum2⟩
+    imodintro
+    isplitl [Hc1 Hc2 Hsum1]
+    · iunfold scopeMutexLockInv; iexists c1, c2, sum
+      isplit; · ipureintro; exact hsum_eq
+      iframe Hc1 Hc2 Hsum1
+    · iexists sum; isplit; · ipureintro; exact hv_eq
+      iexact Hsum2
+  · iintro %r_old ⟨Ho_u, %hv, %hr_eq, %sum, %hv_sum, Hsum_h⟩
+    rw [← hr_eq] at hv_sum
+    injection hv_sum with hlit
+    injection hlit with heq_r
+    subst heq_r
+    dsimp only
     have hcb_eq :
         LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl UnsafeAtomicAndMutex.bumpLockedDecl)
           UnsafeAtomicAndMutex.bump_locked [LLBC.toDataValD .int r_old, .lit (.int delta)] =
         ITree.bind (UnsafeAtomicAndMutex.bump_locked (r_old, delta)) fun r =>
           .ret (.lit (.int r.1), [fun _ => ITree.bind (r.2 ()) fun v => .ret [.lit (.int v)]]) := rfl
-    rw [hcb_eq]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    iapply (LeanDev.ITree.Iris.wpWith_wand
-        (Φ₁ := fun res : Int × (Unit → ITree (BaseE ⊕ₑ SpecE) Int) => iprop(
-          ⌜res.1 = r_old + delta⌝ ∗
-          LeanDev.ITree.Iris.wp
-            (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF) fnEnv γt) ⊤
-            (res.2 ()) (fun v' => iprop(⌜v' = r_old + delta⌝))))) $$ [Ho_u Hmine Hsum_h] []
-    · iintro %res ⟨%hres1, Hk_cb⟩
-      rw [LeanDev.ITree.Iris.wpWith_ret]
-      imodintro
-      dsimp only
-      rw [← hres1]
-      rcases res with ⟨v_new, k_cb⟩
-      dsimp only at hres1 ⊢
-      subst hres1
-      rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-      rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-      iapply (LeanDev.ITree.Iris.wpWith_wand (Φ₁ := fun v' : Int => iprop(⌜v' = r_old + delta⌝)))
-        $$ [Ho_u Hmine Hsum_h] [Hk_cb]
-      · iintro %v' %hv'
-        subst hv'
-        rw [LeanDev.ITree.Iris.wpWith_ret]
+    erw [hcb_eq]
+    wp_apply (UnsafeAtomicAndMutex.wp_bump_locked _ r_old delta)
+    iintro %res ⟨%hres1, Hk_cb⟩
+    rcases res with ⟨v_new, k_cb⟩
+    dsimp only at hres1 ⊢
+    subst hres1
+    try simp only [LLBCSharp.Ty.hasMutBorrows, Bool.false_eq_true, ↓reduceIte]
+    wp_apply Hk_cb
+    iintro %v' %hv'
+    subst hv'
+    wp_apply (wp_mutex_release_scope fnEnv γt mid γ_u q_u
+        (scopeMutexPred γ_c1 γ_c2 γ_sum) (scopeMutexLockInv γ_c1 γ_c2 γ_sum)
+        iprop((γ_mine ↪VAR{.own (1 : Qp).half} (0 : Int)) ∗ (γ_sum ↪VAR{.own (1 : Qp).half} r_old))
+        iprop(γ_mine ↪VAR{.own (1 : Qp).half} delta)
+        (instTimelessScopeMutexPred γ_c1 γ_c2 γ_sum)
+        (instTimelessScopeMutexLockInv γ_c1 γ_c2 γ_sum) (.lit (.int (r_old + delta))))
+      $$ Hcinv Ho_u [Hmine Hsum_h] []
+    · iframe Hmine Hsum_h
+    · iintro ⟨Hmine_r, Hsum_r⟩ HL
+      iunfold scopeMutexLockInv at HL
+      icases HL with ⟨%c1, %c2, %sum', %hsum_eq, Hc1_l, Hc2_l, Hsum_l⟩
+      icases _root_.Iris.ghost_var_agree $$ Hsum_r Hsum_l with %heq_sum
+      subst heq_sum
+      imod (_root_.Iris.ghost_var_update_halves (r_old + delta)) $$ Hsum_r Hsum_l with ⟨Hsum_r', Hsum_l'⟩
+      ihave Hsum_full : (γ_sum ↪VAR{.own (1 : Qp)} (r_old + delta)) $$ [Hsum_r' Hsum_l']
+      · iapply (ghost_var_split_half γ_sum (r_old + delta)).mpr; iframe Hsum_r' Hsum_l'
+      cases w1
+      · irevert Hmine_r; dsimp only [γ_mine, delta]
+        simp only [Bool.false_eq_true, ↓reduceIte]; iintro Hmine_r
+        icases _root_.Iris.ghost_var_agree $$ Hmine_r Hc2_l with %heq_c2
+        subst heq_c2
+        imod (_root_.Iris.ghost_var_update_halves (23 : Int)) $$ Hmine_r Hc2_l with ⟨Hc2_r', Hc2_l'⟩
         imodintro
-        dsimp only
-        rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-        iapply (LeanDev.ITree.Iris.wpWith_wand
-            (Φ₁ := fun _ : Unit => iprop(
-              CancelableInvariant.own γ_u q_u ∗
-              (γ_mine ↪VAR{.own (1 : Qp).half} delta)))) $$ [] [Ho_u Hmine Hsum_h]
-        · iintro %_ ⟨Ho_u, Hmine'⟩
-          rw [LeanDev.ITree.Iris.wpWith_ret]
-          imodintro
-          isplit; · ipureintro; exact ⟨r_old + delta, rfl⟩
-          isplit; · ipureintro; rfl
-          iframe Ho_u Hmine'
-        · erw [MagicSpecs.wpWith_specE_call]
-          dsimp only [spawnScopeMSpecsWith]
-          iapply (MagicSpecs.ofDomainsFix_base (spawnScopeBaseWith mutexScopeMagicSpecs)
-            (spawnScopeExtra fnEnv) γt)
-          dsimp only [spawnScopeBaseWith, mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
-          simp only [show ¬ (("mutex" : String) = "atomic") by decide, ↓reduceIte]
-          erw [show mutexScopeHoare ⟨"mutex", "release",
-                [.adt "Mutex" (.nat mid), .lit (.int (r_old + delta))], none, .data .unit⟩ =
-              { Idx := MutexLockReleaseIdx GF
-                Pre := fun idx => iprop(
-                  □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u
-                      (scopeMutexBody mid idx.P idx.L_inv) ∗
-                  CancelableInvariant.own idx.γ_u idx.q_u ∗
-                  idx.Q_rel ∗
-                  (idx.Q_rel -∗ idx.L_inv ==∗ idx.P (.lit (.int (r_old + delta))) ∗ idx.S_out))
-                Post := fun idx (_ : Unit) => iprop(
-                  CancelableInvariant.own idx.γ_u idx.q_u ∗ idx.S_out) } from rfl]
-          dsimp only
-          let idx_rel : MutexLockReleaseIdx GF :=
-            { γ_u := γ_u
-              q_u := q_u
-              P := scopeMutexPred γ_c1 γ_c2 γ_sum
-              L_inv := scopeMutexLockInv γ_c1 γ_c2 γ_sum
-              Q_rel := iprop((γ_mine ↪VAR{.own (1 : Qp).half} (0 : Int)) ∗
-                             (γ_sum ↪VAR{.own (1 : Qp).half} r_old))
-              S_out := iprop(γ_mine ↪VAR{.own (1 : Qp).half} delta)
-              ht_P := fun hv => instTimelessScopeMutexPred γ_c1 γ_c2 γ_sum hv
-              ht_L := instTimelessScopeMutexLockInv γ_c1 γ_c2 γ_sum }
-          imodintro
-          iexists idx_rel
-          isplitl [Ho_u Hmine Hsum_h]
-          · isplitl []; · iexact Hcinv
-            isplitl [Ho_u]; · iexact Ho_u
-            isplitl [Hmine Hsum_h]; · dsimp only [idx_rel]; iframe Hmine Hsum_h
-            iintro ⟨Hmine_r, Hsum_r⟩ HL
-            irevert HL; dsimp only [idx_rel]; iintro HL
-            iunfold scopeMutexLockInv at HL
-            icases HL with ⟨%c1, %c2, %sum, %hsum_eq, Hc1_l, Hc2_l, Hsum_l⟩
-            icases _root_.Iris.ghost_var_agree $$ Hsum_r Hsum_l with %heq_sum
-            subst heq_sum
-            imod (_root_.Iris.ghost_var_update_halves (r_old + delta)) $$ Hsum_r Hsum_l with ⟨Hsum_r', Hsum_l'⟩
-            ihave Hsum_full : (γ_sum ↪VAR{.own (1 : Qp)} (r_old + delta)) $$ [Hsum_r' Hsum_l']
-            · iapply (ghost_var_split_half γ_sum (r_old + delta)).mpr; iframe Hsum_r' Hsum_l'
-            cases w1
-            · irevert Hmine_r; dsimp only [γ_mine, delta]
-              simp only [Bool.false_eq_true, ↓reduceIte]; iintro Hmine_r
-              icases _root_.Iris.ghost_var_agree $$ Hmine_r Hc2_l with %heq_c2
-              subst heq_c2
-              imod (_root_.Iris.ghost_var_update_halves (23 : Int)) $$ Hmine_r Hc2_l with ⟨Hc2_r', Hc2_l'⟩
-              imodintro
-              isplitl [Hc1_l Hc2_l' Hsum_full]
-              · iunfold scopeMutexPred
-                iexists c1, 23, (r_old + 23)
-                isplit; · ipureintro; exact ⟨rfl, by omega⟩
-                iframe Hc1_l Hc2_l' Hsum_full
-              · iexact Hc2_r'
-            · irevert Hmine_r; dsimp only [γ_mine, delta]
-              simp only [↓reduceIte]; iintro Hmine_r
-              icases _root_.Iris.ghost_var_agree $$ Hmine_r Hc1_l with %heq_c1
-              subst heq_c1
-              imod (_root_.Iris.ghost_var_update_halves (7 : Int)) $$ Hmine_r Hc1_l with ⟨Hc1_r', Hc1_l'⟩
-              imodintro
-              isplitl [Hc1_l' Hc2_l Hsum_full]
-              · iunfold scopeMutexPred
-                iexists 7, c2, (r_old + 7)
-                isplit; · ipureintro; exact ⟨rfl, by omega⟩
-                iframe Hc1_l' Hc2_l Hsum_full
-              · iexact Hc1_r'
-          · iintro %_ Hpost
-            imodintro
-            irevert Hpost; dsimp only [idx_rel]; iintro Hpost
-            iexact Hpost
-      · iexact Hk_cb
-    · iapply UnsafeAtomicAndMutex.wp_bump_locked
-  · erw [MagicSpecs.wpWith_specE_call]
-    dsimp only [spawnScopeMSpecsWith]
-    iapply (MagicSpecs.ofDomainsFix_base (spawnScopeBaseWith mutexScopeMagicSpecs)
-      (spawnScopeExtra fnEnv) γt)
-    dsimp only [spawnScopeBaseWith, mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
-    simp only [show ¬ (("mutex" : String) = "atomic") by decide, ↓reduceIte]
-    erw [show mutexScopeHoare ⟨"mutex", "acquire", [.adt "Mutex" (.nat mid)], none, .data .int⟩ =
-        { Idx := MutexLockAcquireIdx GF
-          Pre := fun idx => iprop(
-            □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u
-                (scopeMutexBody mid idx.P idx.L_inv) ∗
-            CancelableInvariant.own idx.γ_u idx.q_u ∗
-            (∀ hv, idx.P hv ==∗ idx.L_inv ∗ idx.R hv))
-          Post := fun idx (r : Int) => iprop(
-            CancelableInvariant.own idx.γ_u idx.q_u ∗
-            ∃ hv, ⌜LLBC.DataVal.lit (.int r) = hv⌝ ∗ idx.R hv) } from rfl]
-    dsimp only
-    let idx_acq : MutexLockAcquireIdx GF :=
-      { γ_u := γ_u
-        q_u := q_u
-        P := scopeMutexPred γ_c1 γ_c2 γ_sum
-        L_inv := scopeMutexLockInv γ_c1 γ_c2 γ_sum
-        R := fun hv => iprop(∃ sum : Int, ⌜hv = .lit (.int sum)⌝ ∗ (γ_sum ↪VAR{.own (1 : Qp).half} sum))
-        ht_P := fun hv => instTimelessScopeMutexPred γ_c1 γ_c2 γ_sum hv
-        ht_L := instTimelessScopeMutexLockInv γ_c1 γ_c2 γ_sum }
-    imodintro
-    iexists idx_acq
-    isplitl [Ho_u]
-    · isplitl []; · iexact Hcinv
-      isplitl [Ho_u]; · iexact Ho_u
-      · iintro %hv HP
-        dsimp only [idx_acq]
-        iunfold scopeMutexPred at HP
-        icases HP with ⟨%c1, %c2, %sum, ⟨%hv_eq, %hsum_eq⟩, Hc1, Hc2, Hsum⟩
-        icases (ghost_var_split_half γ_sum sum).mp $$ Hsum with ⟨Hsum1, Hsum2⟩
+        isplitl [Hc1_l Hc2_l' Hsum_full]
+        · iunfold scopeMutexPred
+          iexists c1, 23, (r_old + 23)
+          isplit; · ipureintro; exact ⟨rfl, by omega⟩
+          iframe Hc1_l Hc2_l' Hsum_full
+        · iexact Hc2_r'
+      · irevert Hmine_r; dsimp only [γ_mine, delta]
+        simp only [↓reduceIte]; iintro Hmine_r
+        icases _root_.Iris.ghost_var_agree $$ Hmine_r Hc1_l with %heq_c1
+        subst heq_c1
+        imod (_root_.Iris.ghost_var_update_halves (7 : Int)) $$ Hmine_r Hc1_l with ⟨Hc1_r', Hc1_l'⟩
         imodintro
-        isplitl [Hc1 Hc2 Hsum1]
-        · iunfold scopeMutexLockInv
-          iexists c1, c2, sum
-          isplit; · ipureintro; exact hsum_eq
-          iframe Hc1 Hc2 Hsum1
-        · iexists sum
-          isplit; · ipureintro; exact hv_eq
-          iexact Hsum2
-    · iintro %r_old ⟨Ho_u, %hv, %hr_eq, HR⟩
-      icases HR with ⟨%sum, %hv_sum, Hsum_h⟩
-      rw [← hr_eq] at hv_sum
-      injection hv_sum with hlit
-      injection hlit with heq_r
-      subst heq_r
+        isplitl [Hc1_l' Hc2_l Hsum_full]
+        · iunfold scopeMutexPred
+          iexists 7, c2, (r_old + 7)
+          isplit; · ipureintro; exact ⟨rfl, by omega⟩
+          iframe Hc1_l' Hc2_l Hsum_full
+        · iexact Hc1_r'
+    · iintro %_ ⟨Ho_u, Hmine'⟩
+      itree_steps
       imodintro
-      iframe Ho_u Hsum_h
+      isplit; · ipureintro; exact ⟨r_old + delta, rfl⟩
+      isplit; · ipureintro; rfl
+      iframe Ho_u Hmine'
 
 local macro "llbc_simp" : tactic =>
   `(tactic|
@@ -6791,6 +6849,88 @@ private theorem wp_scope_worker2 {hlc : HasLC} {GF : BundledGFunctors}
     ihave Hw2 := h_w2 $$ Hcinv Ho_u Hc2
     iexact Hw2
 
+private theorem wp_scope_branch1 {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [SpawnScopeGpreS GF]
+    (mid : Nat) (γ_u γ_c1 γ_c2 γ_sum : GName) :
+    let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS scopeMutexLinkedProg;
+    ⊢@{IProp GF}
+      □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u
+          (scopeMutexBody mid (scopeMutexPred γ_c1 γ_c2 γ_sum) (scopeMutexLockInv γ_c1 γ_c2 γ_sum)) -∗
+      CancelableInvariant.own γ_u (1 : Qp).half -∗
+      (γ_c1 ↪VAR{.own (1 : Qp).half} (0 : Int)) -∗
+      (∀ γt1 : LLBC.ThreadId,
+        ▷ LeanDev.ITree.Iris.wp
+            (spawnScopeMSpecsWith mutexScopeMagicSpecs scopeMutexLinkedProg.fnEnv γt1) ⊤
+            (scopeBranchITree
+              (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasMutBorrows
+              scopeWorker1Sem
+              (.pair (.lit (.int 10)) (.pair (.lit (.int 20)) (.adt "Mutex" (.nat mid)))))
+            (fun (r, hvs) => iprop(⌜r = .lit (.int 1) ∧ hvs = [.lit (.int 30)]⌝ ∗
+              CancelableInvariant.own γ_u (1 : Qp).half ∗
+              (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int))))) := by
+  letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS scopeMutexLinkedProg
+  iintro #Hcinv Ho_u1 Hc1_w1 %γt1 !>
+  dsimp only [scopeBranchITree]
+  have hm1 : (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasMutBorrows = Bool.true := by decide
+  simp only [hm1, ↓reduceIte]
+  have hw1 := wp_scope_worker1 (hlc := hlc) (GF := GF)
+    scopeMutexLinkedProg.fnEnv γt1 10 20 mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp).half
+  rw [show (20 : Int) + 10 = 30 from rfl] at hw1
+  wp_bind
+  wp_apply_wand hw1 $$ Hcinv Ho_u1 Hc1_w1
+  iintro %res1 ⟨%hr1, ⟨%b1, %hbs1, Hb1⟩, Ho_u1', Hc1'⟩
+  rcases res1 with ⟨r1, bs1⟩
+  dsimp only at hr1 hbs1 ⊢
+  subst hr1; subst hbs1
+  dsimp only
+  wp_bind
+  iapply (LeanDev.ITree.Iris.wpWith_wand (Φ₁ := fun outs => iprop(⌜outs = [.lit (.int 30)]⌝)))
+    $$ [Ho_u1' Hc1'] [Hb1]
+  · iintro %outs %houts
+    subst houts
+    itree_steps
+    imodintro
+    isplit; · ipureintro; exact ⟨trivial, trivial⟩
+    iframe Ho_u1' Hc1'
+  · iapply Hb1
+
+private theorem wp_scope_branch2 {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCBaseGS hlc GF] [SpawnScopeGpreS GF]
+    (mid : Nat) (γ_u γ_c1 γ_c2 γ_sum : GName) :
+    let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS scopeMutexLinkedProg;
+    ⊢@{IProp GF}
+      □ CancelableInvariant.cinv (userScopeN .@ mid) γ_u
+          (scopeMutexBody mid (scopeMutexPred γ_c1 γ_c2 γ_sum) (scopeMutexLockInv γ_c1 γ_c2 γ_sum)) -∗
+      CancelableInvariant.own γ_u (1 : Qp).half -∗
+      (γ_c2 ↪VAR{.own (1 : Qp).half} (0 : Int)) -∗
+      (∀ γt2 : LLBC.ThreadId,
+        ▷ LeanDev.ITree.Iris.wp
+            (spawnScopeMSpecsWith mutexScopeMagicSpecs scopeMutexLinkedProg.fnEnv γt2) ⊤
+            (scopeBranchITree
+              (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasMutBorrows
+              scopeWorker2Sem
+              (.pair (.lit (.int 10)) (.adt "Mutex" (.nat mid))))
+            (fun (r, hvs) => iprop(⌜r = .lit (.int 2) ∧ hvs = []⌝ ∗
+              CancelableInvariant.own γ_u (1 : Qp).half ∗
+              (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int))))) := by
+  letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS scopeMutexLinkedProg
+  iintro #Hcinv Ho_u2 Hc2_w2 %γt2 !>
+  dsimp only [scopeBranchITree]
+  have hm2 : (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasMutBorrows = Bool.false := by decide
+  simp only [hm2, Bool.false_eq_true, ↓reduceIte]
+  have hw2 := wp_scope_worker2 (hlc := hlc) (GF := GF)
+    scopeMutexLinkedProg.fnEnv γt2 mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp).half
+  wp_bind
+  wp_apply_wand hw2 $$ Hcinv Ho_u2 Hc2_w2
+  iintro %res2 ⟨%hr2, %hbs2, Ho_u2', Hc2'⟩
+  rcases res2 with ⟨r2, bs2⟩
+  dsimp only at hr2 hbs2 ⊢
+  subst hr2; subst hbs2
+  itree_steps
+  imodintro
+  isplit; · ipureintro; exact ⟨trivial, trivial⟩
+  iframe Ho_u2' Hc2'
+
 theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF] [SpawnScopeGpreS GF] (γt : LLBC.ThreadId) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS scopeMutexLinkedProg;
@@ -6799,447 +6939,100 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
         scopeMutexLinkedProg.fnEnv γt) ⊤
       (scopeMutexMainSem []) (fun r => iprop(⌜r.1 = .lit .unit⌝)) := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS scopeMutexLinkedProg
-  let MSpecs := spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF)
-    scopeMutexLinkedProg.fnEnv
   istart
   unfold LeanDev.ITree.Iris.wp
   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
   conv => arg 2; arg 4; llbc_conv_simp
-  rw [LeanDev.ITree.Iris.wpWith_ret]
-  imodintro
+  itree_steps
   conv =>
     arg 2; arg 4
     simp only [mutexNewExtern, mutexIntoInnerExtern, scopeWorkersExtern, scope2Extern]
     llbc_conv_simp
   rw [show scopeExternFnEnv "mutex_new" = some (mutexNewExtern .int).fSem from rfl]
-  dsimp only
-  rw [LeanDev.ITree.Iris.wpWith_later]
-  imodintro; inext
-  rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-  iapply (LeanDev.ITree.Iris.wpWith_wand
-      (Φ₁ := fun res : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) => iprop(
-        ∃ mid : Nat, ⌜res.1 = .adt "Mutex" (.nat mid) ∧ res.2 = []⌝ ∗
-          mutexModel mid (.lit (.int 100)))))
-  · iintro %res_m ⟨%mid, ⟨%hr_m1, %hr_m2⟩, Hmod⟩
-    rcases res_m with ⟨dv_m, bs_m⟩
-    dsimp only at hr_m1 hr_m2 ⊢
-    subst hr_m1; subst hr_m2
-    iapply LeanDev.ITree.Iris.fupd_wpWith
-    imod (_root_.Iris.ghost_var_alloc (0 : Int)) with ⟨%γ_c1, Hc1_full⟩
-    imod (_root_.Iris.ghost_var_alloc (0 : Int)) with ⟨%γ_c2, Hc2_full⟩
-    imod (_root_.Iris.ghost_var_alloc (100 : Int)) with ⟨%γ_sum, Hsum_full⟩
-    icases (ghost_var_split_half γ_c1 (0 : Int)).mp $$ Hc1_full with ⟨Hc1_inv, Hc1_w1⟩
-    icases (ghost_var_split_half γ_c2 (0 : Int)).mp $$ Hc2_full with ⟨Hc2_inv, Hc2_w2⟩
-    imod (CancelableInvariant.alloc_cofinite (GF := GF) [] ⊤ (userScopeN .@ mid))
-      with ⟨%γ_u, _, Ho_u_full, Halloc_u⟩
-    imod Halloc_u $$ %(scopeMutexBody mid (scopeMutexPred γ_c1 γ_c2 γ_sum)
-        (scopeMutexLockInv γ_c1 γ_c2 γ_sum))
-      [Hmod Hc1_inv Hc2_inv Hsum_full] with #Hcinv
-    · inext; iunfold scopeMutexBody; ileft; iexists (.lit (.int 100))
-      isplitl [Hmod]; · iexact Hmod
-      iunfold scopeMutexPred; iexists 0, 0, 100
-      isplit; · ipureintro; exact ⟨rfl, by omega⟩
-      iframe Hc1_inv Hc2_inv Hsum_full
-    isplit_half Ho_u_full with Ho_u1 Ho_u2
-    imodintro
+  dsimp only [mutexNewSem, LLBC.eraseTyDataLLBC]
+  itree_steps
+  wp_bind
+  wp_apply_wand (wp_mutex_new_scope scopeMutexLinkedProg.fnEnv γt (.lit (.int 100)))
+  iintro %mid Hmod
+  itree_steps
+  iapply LeanDev.ITree.Iris.fupd_wpWith
+  imod (_root_.Iris.ghost_var_alloc (0 : Int)) with ⟨%γ_c1, Hc1_full⟩
+  imod (_root_.Iris.ghost_var_alloc (0 : Int)) with ⟨%γ_c2, Hc2_full⟩
+  imod (_root_.Iris.ghost_var_alloc (100 : Int)) with ⟨%γ_sum, Hsum_full⟩
+  icases (ghost_var_split_half γ_c1 (0 : Int)).mp $$ Hc1_full with ⟨Hc1_inv, Hc1_w1⟩
+  icases (ghost_var_split_half γ_c2 (0 : Int)).mp $$ Hc2_full with ⟨Hc2_inv, Hc2_w2⟩
+  imod (CancelableInvariant.alloc_cofinite (GF := GF) [] ⊤ (userScopeN .@ mid))
+    with ⟨%γ_u, _, Ho_u_full, Halloc_u⟩
+  imod Halloc_u $$ %(scopeMutexBody mid (scopeMutexPred γ_c1 γ_c2 γ_sum)
+      (scopeMutexLockInv γ_c1 γ_c2 γ_sum))
+    [Hmod Hc1_inv Hc2_inv Hsum_full] with #Hcinv
+  · inext; iunfold scopeMutexBody; ileft; iexists (.lit (.int 100))
+    isplitl [Hmod]; · iexact Hmod
+    iunfold scopeMutexPred; iexists 0, 0, 100
+    isplit; · ipureintro; exact ⟨rfl, by omega⟩
+    iframe Hc1_inv Hc2_inv Hsum_full
+  isplit_half Ho_u_full with Ho_u1 Ho_u2
+  imodintro
+  conv => arg 2; arg 4; llbc_conv_simp
+  dsimp only [scopeWorkersExtern, scope2Extern, scope2Sem, LLBC.eraseTyDataLLBC]
+  wp_bind
+  iapply (LeanDev.ITree.Iris.wpWith_wand (Φ₁ := fun opt => iprop(∃ r1 retHVs1 r2 retHVs2,
+    ⌜opt = some [(r1, retHVs1), (r2, retHVs2)]⌝ ∗
+    (⌜r1 = .lit (.int 1) ∧ retHVs1 = [.lit (.int 30)]⌝ ∗
+      CancelableInvariant.own γ_u (1 : Qp).half ∗
+      (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int))) ∗
+    (⌜r2 = .lit (.int 2) ∧ retHVs2 = []⌝ ∗
+      CancelableInvariant.own γ_u (1 : Qp).half ∗
+      (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int)))))) $$ [] [Ho_u1 Hc1_w1 Ho_u2 Hc2_w2]
+  · iintro %opt ⟨%r1, %retHVs1, %r2, %retHVs2, %hopt,
+      ⟨⟨%hr1, %hhvs1⟩, Ho_u1', Hc1_fin⟩, ⟨⟨%hr2, %hhvs2⟩, Ho_u2', Hc2_fin⟩⟩
+    subst hopt; subst hr1; subst hhvs1; subst hr2; subst hhvs2
+    icombine_half Ho_u1' Ho_u2' as Ho_u_full
+    itree_steps
     conv => arg 2; arg 4; llbc_conv_simp
-    rw [show scopeExternFnEnv "scope_workers" = some scopeWorkersExtern.fSem from rfl]
-    dsimp only
-    rw [LeanDev.ITree.Iris.wpWith_later]
-    imodintro; inext
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    iapply (LeanDev.ITree.Iris.wpWith_wand
-        (Φ₁ := fun res : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) => iprop(
-          ⌜res.1 = .pair (.lit (.int 1)) (.lit (.int 2))⌝ ∗
-          (∃ b, ⌜res.2 = [b]⌝ ∗
-            ∀ vs, LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (b vs)
-              (fun outs => iprop(⌜outs = [.lit (.int 30)]⌝))) ∗
-          CancelableInvariant.own γ_u 1 ∗
-          (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int)) ∗
-          (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int))))) $$ [] [Ho_u1 Ho_u2 Hc1_w1 Hc2_w2]
-    · iintro %res_sw ⟨%hr_sw1, ⟨%b_sw, %hr_sw2, Hb_sw⟩, Ho_u_full, Hc1_fin, Hc2_fin⟩
-      rcases res_sw with ⟨dv_sw, bs_sw⟩
-      dsimp only at hr_sw1 hr_sw2 ⊢
-      subst hr_sw1; subst hr_sw2
-      conv => arg 2; arg 4; llbc_conv_simp
-      try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-      try (erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
-      conv => arg 2; arg 4; llbc_conv_simp
-      iapply (LeanDev.ITree.Iris.wpWith_wand
-          (Φ₁ := fun outs : List LLBC.DataVal => iprop(⌜outs = [.lit (.int 30)]⌝)))
-        $$ [Ho_u_full Hc1_fin Hc2_fin] [Hb_sw]
-      · iintro %outs %houts
-        subst houts
-        try (erw [LeanDev.ITree.Iris.wpWith_bind_eq]; erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
-        conv => arg 2; arg 4; llbc_conv_simp
-        rw [show scopeExternFnEnv "mutex_into_inner" = some (mutexIntoInnerExtern .int).fSem from rfl]
-        dsimp only
-        rw [LeanDev.ITree.Iris.wpWith_later]
-        imodintro; inext
-        rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-        iapply (LeanDev.ITree.Iris.wpWith_wand
-            (Φ₁ := fun res_fin : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) => iprop(
-              ⌜res_fin.1 = .lit (.int 130) ∧ res_fin.2 = []⌝)))
-          $$ [] [Ho_u_full Hc1_fin Hc2_fin]
-        · iintro %res_fin ⟨%hfin1, %hfin2⟩
-          rcases res_fin with ⟨dv_f, bs_f⟩
-          dsimp only at hfin1 hfin2 ⊢
-          subst hfin1; subst hfin2
-          conv => arg 2; arg 4; llbc_conv_simp
-          try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-          try (erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
-          try (conv => arg 2; arg 4; llbc_conv_simp)
-          try (erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
-          ipureintro; rfl
-        · rw [show mutexIntoInnerSem .int [LLBC.DataVal.adt "Mutex" (.nat mid)] =
-              (SpecE.call "mutex" "into_inner" [LLBC.DataVal.adt "Mutex" (.nat mid)]
-                (LLBCSharp.SpecRetShape.data LLBC.DataTy.int)).bind
-                fun r => ITree.ret (LLBC.toDataValD LLBC.DataTy.int r, []) from rfl]
-          rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-          iapply (LeanDev.ITree.Iris.wpWith_wand
-              (Φ₁ := fun r_fin : Int => iprop(
-                scopeMutexPred γ_c1 γ_c2 γ_sum (.lit (.int r_fin))))) $$ [Hc1_fin Hc2_fin] [Ho_u_full]
-          · iintro %r_fin HP
-            iunfold scopeMutexPred at HP
-            icases HP with ⟨%c1, %c2, %sum, ⟨%hr_eq, %hsum_eq⟩, Hc1_p, Hc2_p, _⟩
-            icases _root_.Iris.ghost_var_agree $$ Hc1_fin Hc1_p with %hc1_eq
-            icases _root_.Iris.ghost_var_agree $$ Hc2_fin Hc2_p with %hc2_eq
-            subst hc1_eq; subst hc2_eq
-            injection hr_eq with hlit_eq
-            injection hlit_eq with hr_int_eq
-            have h130 : r_fin = 130 := by omega
-            subst h130
-            rw [LeanDev.ITree.Iris.wpWith_ret]
-            imodintro
-            ipureintro; exact ⟨rfl, rfl⟩
-          · erw [MagicSpecs.wpWith_specE_call]
-            dsimp only [spawnScopeMSpecsWith]
-            iapply (MagicSpecs.ofDomainsFix_base (spawnScopeBaseWith mutexScopeMagicSpecs)
-              (spawnScopeExtra scopeMutexLinkedProg.fnEnv) γt)
-            dsimp only [spawnScopeBaseWith, mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
-            simp only [show ¬ (("mutex" : String) = "atomic") by decide, ↓reduceIte]
-            erw [show mutexScopeHoare ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data .int⟩ =
-                { Idx := LLBC.DataVal ⊕ MutexIntoInnerIdx GF
-                  Pre := Sum.elim
-                    (fun hv => mutexModel mid hv)
-                    (fun idx => iprop(
-                      □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u
-                          (scopeMutexBody mid idx.P idx.L_inv) ∗
-                      CancelableInvariant.own idx.γ_u 1))
-                  Post := fun x (r : Int) => Sum.elim
-                    (fun hv => iprop(⌜LLBC.DataVal.lit (.int r) = hv⌝))
-                    (fun idx => idx.P (.lit (.int r))) x } from rfl]
-            dsimp only
-            let idx_into : MutexIntoInnerIdx GF :=
-              { γ_u := γ_u
-                P := scopeMutexPred γ_c1 γ_c2 γ_sum
-                L_inv := scopeMutexLockInv γ_c1 γ_c2 γ_sum }
-            imodintro
-            iexists (.inr idx_into)
-            isplitl [Ho_u_full]
-            · dsimp only [Sum.elim, idx_into]
-              isplitl []; · iexact Hcinv
-              iexact Ho_u_full
-            · iintro %r_fin Hpost
-              irevert Hpost
-              dsimp only [Sum.elim, idx_into]
-              iintro Hpost
-              imodintro
-              iexact Hpost
-      · irevert Hb_sw
-        dsimp only [MSpecs, spawnScopeMSpecsWith]
-        iintro Hb_sw
-        iapply Hb_sw
-    · dsimp only [scopeWorkersExtern, scope2Extern, scope2Sem, LLBC.eraseTyDataLLBC]
-      rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-      iapply (LeanDev.ITree.Iris.wpWith_wand
-          (Φ₁ := fun opt : Option (List (LLBC.DataVal × List LLBC.DataVal)) => iprop(
-            ∃ hvs1, ⌜opt = some [(.lit (.int 1), hvs1), (.lit (.int 2), [])] ∧ hvs1 = [.lit (.int 30)]⌝ ∗
-              CancelableInvariant.own γ_u 1 ∗
-              (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int)) ∗
-              (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int))))) $$ [] [Ho_u1 Ho_u2 Hc1_w1 Hc2_w2]
-      · iintro %opt ⟨%hvs1, ⟨%hopt, %hhvs1⟩, Ho_u_full, Hc1_fin, Hc2_fin⟩
-        subst hopt; subst hhvs1
-        dsimp only
-        rw [LeanDev.ITree.Iris.wpWith_ret]
-        imodintro
-        isplit; · ipureintro; rfl
-        isplitl []
-        · iexists _
-          isplit; · ipureintro; rfl
-          · iintro %vs
-            itree_steps
-        iframe Ho_u_full Hc1_fin Hc2_fin
-      · erw [MagicSpecs.wpWith_specE_call]
-        dsimp only [spawnScopeMSpecsWith, MSpecs]
-        iapply (MagicSpecs.ofDomainsFix_extra (spawnScopeBaseWith mutexScopeMagicSpecs)
-          (spawnScopeExtra scopeMutexLinkedProg.fnEnv) γt)
-        dsimp only [spawnScopeExtra]
-        simp only [show ¬ (("scope" : String) = "spawn") by decide, ↓reduceIte]
-        dsimp only [scopeExtraSpecs, magicSpecsOfCont, scopeContTbl]
-        rw [condContSpec_run]
-        simp only [↓reduceIte]
-        rw [optContSpec_run]
-        erw [show scopeMutexLinkedProg.fnEnv "scope_worker1" = some scopeWorker1Sem from rfl]
-        dsimp only
-        rw [optContSpec_run]
-        erw [show scopeMutexLinkedProg.fnEnv "scope_worker2" = some scopeWorker2Sem from rfl]
-        dsimp only [scope2ContSpec]
-        let Φ1 : Option (LLBC.DataVal × List LLBC.DataVal) → IProp GF := fun opt =>
-          match opt with
-          | none => iprop(False)
-          | some (r, hvs) => iprop(
-              ⌜r = .lit (.int 1) ∧ hvs = [.lit (.int 30)]⌝ ∗
-              CancelableInvariant.own γ_u (1 : Qp).half ∗
-              (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int)))
-        let Φ2 : Option (LLBC.DataVal × List LLBC.DataVal) → IProp GF := fun opt =>
-          match opt with
-          | none => iprop(False)
-          | some (r, hvs) => iprop(
-              ⌜r = .lit (.int 2) ∧ hvs = []⌝ ∗
-              CancelableInvariant.own γ_u (1 : Qp).half ∗
-              (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int)))
-        imodintro
-        iexists Φ1, Φ2
-        isplitl [Ho_u1 Hc1_w1]
-        · iintro %γt1 !>
-          dsimp only [scopeBranchITree, Φ1]
-          have hm1 : (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasMutBorrows = Bool.true := by decide
-          simp only [hm1, ↓reduceIte]
-          rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-          iapply (LeanDev.ITree.Iris.wpWith_wand
-              (Φ₁ := fun res : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) => iprop(
-                ⌜res.1 = .lit (.int 1)⌝ ∗
-                (∃ b, ⌜res.2 = [b]⌝ ∗
-                  ∀ vs, LeanDev.ITree.Iris.wp (MSpecs γt1) ⊤ (b vs)
-                    (fun outs => iprop(⌜outs = [.lit (.int 30)]⌝))) ∗
-                CancelableInvariant.own γ_u (1 : Qp).half ∗
-                (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int)))))
-          · iintro %res1 ⟨%hr1, ⟨%b1, %hbs1, Hb1⟩, Ho_u1', Hc1'⟩
-            rcases res1 with ⟨r1, bs1⟩
-            dsimp only at hr1 hbs1 ⊢
-            subst hr1; subst hbs1
-            dsimp only
-            rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-            iapply (LeanDev.ITree.Iris.wpWith_wand
-                (Φ₁ := fun outs : List LLBC.DataVal => iprop(⌜outs = [.lit (.int 30)]⌝)))
-              $$ [Ho_u1' Hc1'] [Hb1]
-            · iintro %outs %houts
-              subst houts
-              rw [LeanDev.ITree.Iris.wpWith_ret]
-              imodintro
-              isplit; · ipureintro; exact ⟨rfl, rfl⟩
-              iframe Ho_u1' Hc1'
-            · irevert Hb1
-              dsimp only [MSpecs, spawnScopeMSpecsWith]
-              iintro Hb1
-              iapply Hb1
-          · have hw1 := wp_scope_worker1 (hlc := hlc) (GF := GF)
-              scopeMutexLinkedProg.fnEnv γt1 10 20 mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp).half
-            rw [show (20 : Int) + 10 = 30 from rfl] at hw1
-            dsimp only [spawnScopeMSpecsWith] at hw1
-            try dsimp only [spawnScopeMSpecsWith, MSpecs]
-            ihave Hw1 := hw1 $$ Hcinv Ho_u1 Hc1_w1
-            iexact Hw1
-        isplitl [Ho_u2 Hc2_w2]
-        · iintro %γt2 !>
-          dsimp only [scopeBranchITree, Φ2]
-          have hm2 : (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasMutBorrows = Bool.false := by decide
-          simp only [hm2, Bool.false_eq_true, ↓reduceIte]
-          rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-          iapply (LeanDev.ITree.Iris.wpWith_wand
-              (Φ₁ := fun res : LLBC.DataVal × List (LLBCSharp.BackClosure SpecE) => iprop(
-                ⌜res.1 = .lit (.int 2)⌝ ∗
-                ⌜res.2 = []⌝ ∗
-                CancelableInvariant.own γ_u (1 : Qp).half ∗
-                (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int)))))
-          · iintro %res2 ⟨%hr2, %hbs2, Ho_u2', Hc2'⟩
-            rcases res2 with ⟨r2, bs2⟩
-            dsimp only at hr2 hbs2 ⊢
-            subst hr2; subst hbs2
-            rw [LeanDev.ITree.Iris.wpWith_ret]
-            imodintro
-            isplit; · ipureintro; exact ⟨rfl, rfl⟩
-            iframe Ho_u2' Hc2'
-          · have hw2 := wp_scope_worker2 (hlc := hlc) (GF := GF)
-              scopeMutexLinkedProg.fnEnv γt2 mid γ_u γ_c1 γ_c2 γ_sum (1 : Qp).half
-            dsimp only [spawnScopeMSpecsWith] at hw2
-            try dsimp only [spawnScopeMSpecsWith, MSpecs]
-            ihave Hw2 := hw2 $$ Hcinv Ho_u2 Hc2_w2
-            iexact Hw2
-        · isplit
-          · iintro %r1 %retHVs1 %r2 %retHVs2 H1 H2
-            irevert H1 H2; dsimp only [Φ1, Φ2]; iintro H1 H2
-            icases H1 with ⟨⟨%hr1, %hhvs1⟩, Ho_u1', Hc1'⟩
-            icases H2 with ⟨⟨%hr2, %hhvs2⟩, Ho_u2', Hc2'⟩
-            subst hr1; subst hhvs1; subst hr2; subst hhvs2
-            icombine_half Ho_u1' Ho_u2' as Ho_full
-            imodintro
-            iexists [.lit (.int 30)]
-            isplit; · ipureintro; exact ⟨rfl, rfl⟩
-            iframe Ho_full Hc1' Hc2'
-          isplit
-          · iintro %r1 %retHVs1 _ Hfalse
-            irevert Hfalse; dsimp only [Φ2]; iintro Hfalse
-            iexfalso; iexact Hfalse
-          isplit
-          · iintro %r2 %retHVs2 Hfalse _
-            irevert Hfalse; dsimp only [Φ1]; iintro Hfalse
-            iexfalso; iexact Hfalse
-          · iintro Hfalse _
-            irevert Hfalse; dsimp only [Φ1]; iintro Hfalse
-            iexfalso; iexact Hfalse
-  · dsimp only [mutexNewExtern, mutexNewSem, LLBC.eraseTyDataLLBC]
-    rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    erw [MagicSpecs.wpWith_specE_call]
-    dsimp only [spawnScopeMSpecsWith, MSpecs]
-    iapply (MagicSpecs.ofDomainsFix_base (spawnScopeBaseWith mutexScopeMagicSpecs)
-      (spawnScopeExtra scopeMutexLinkedProg.fnEnv) γt)
-    dsimp only [spawnScopeBaseWith, mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
-    simp only [show ¬ (("mutex" : String) = "atomic") by decide, ↓reduceIte]
-    erw [show mutexScopeHoare ⟨"mutex", "new", [.lit (.int 100)], none, .data (.adt "Mutex" .nat)⟩ =
-        { Idx := Unit, Pre := fun _ => iprop(True),
-          Post := fun _ (mid : Nat) => mutexModel mid (.lit (.int 100)) } from rfl]
-    dsimp only
-    imodintro
-    iexists ()
-    isplitl []; · itrivial
-    iintro %mid Hmod
-    imodintro
-    rw [LeanDev.ITree.Iris.wpWith_ret]
-    imodintro
-    iexists mid
-    isplit; · ipureintro; exact ⟨rfl, rfl⟩
-    iexact Hmod
-
-/-- End-to-end Iris `.NotStuck` `PL` adequacy for `thread::scope` sharing `&'env Int`,
-    `&'env mut Int`, and `&'env Mutex<Int>` (`scope_mutex_main`). -/
-private theorem scopeMutex_ext_wf :
-    ∀ ef ∈ scopeMutexLinkedProg.externFuns, ef.WellFormed := by
-  intro ef hef
-  simp only [scopeMutexLinkedProg, scopeMutexExternFuns, List.mem_cons, List.not_mem_nil,
-    _root_.or_false] at hef
-  rcases hef with rfl | rfl | rfl | rfl
-  · exact scope2Extern_wf 0 "scope_worker1" "scope_worker2" scopeEnv1Ty scopeEnv2Ty .int .int
-      "scope_workers"
-  · exact mutexNewExtern_wf .int
-  · exact mutexIntoInnerExtern_wf .int
-  · exact UnsafeAtomicAndMutex.mutexWithLockExtern_wf .int .int .int
-      "bump_locked" "mutex_with_lock_bump" _ List.not_mem_nil List.nodup_nil
-
-private theorem scopeMutex_safe_bc :
-    ∀ fd ∈ scopeMutexLinkedProg.safeFuns, ∃ f_sem, scopeMutexLinkedProg.fnEnv fd.name = some f_sem ∧
-      LLBCSharp.BorrowChecksSem scopeMutexLinkedProg.toSymbolicProg scopeMutexLinkedProg.fnEnv
-        (LLBCSharp.toSymbolicFunDecl fd) f_sem := by
-  intro fd hfd
-  simp only [scopeMutexLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
-  rcases hfd with rfl | rfl | rfl | rfl
-  · exact ⟨_, rfl, bump_locked_scope_borrowChecksSem⟩
-  · exact ⟨_, rfl, scope_worker1_borrowChecksSem⟩
-  · exact ⟨_, rfl, scope_worker2_borrowChecksSem⟩
-  · exact ⟨_, rfl, scope_mutex_main_borrowChecksSem⟩
-
-private theorem scopeMutex_hadt_mutex [LLBC.Iris.LLBCBaseGS .hasLC SpawnScopeS] :
-    LLBC.Iris.evalAdtSpecSem (scopeMutexLinkedProg.adtEnv (hlc := .hasLC) (GF := SpawnScopeS))
-        (mutexSpec .int) =
-      @mutexSemAdtEntry .hasLC SpawnScopeS _
-        (chosenSpawnScopeGpreS SpawnScopeS ⟨instSpawnScopeGpreS_SpawnScopeS⟩).toAtomicMutexGpreS
-        .int
-        (LLBC.Iris.evalTySem (scopeMutexLinkedProg.adtEnv (hlc := .hasLC) (GF := SpawnScopeS))
-          .int) := by
-  letI : SpawnScopeGpreS SpawnScopeS :=
-    chosenSpawnScopeGpreS SpawnScopeS ⟨instSpawnScopeGpreS_SpawnScopeS⟩
-  letI : AtomicMutexGpreS SpawnScopeS :=
-    (chosenSpawnScopeGpreS SpawnScopeS ⟨instSpawnScopeGpreS_SpawnScopeS⟩).toAtomicMutexGpreS
-  change LLBC.Iris.evalAdtSpecSem (dynSpawnScopeAdtEnv (hlc := .hasLC) (GF := SpawnScopeS))
-      (mutexSpec .int) =
-    mutexSemAdtEntry .int
-      (LLBC.Iris.evalTySem (dynSpawnScopeAdtEnv (hlc := .hasLC) (GF := SpawnScopeS)) .int)
-  rw [dynSpawnScopeAdtEnv_eq ⟨instSpawnScopeGpreS_SpawnScopeS⟩]
-  exact @evalAdtSpecSem_ss_mutex .hasLC SpawnScopeS _
-    (chosenSpawnScopeGpreS SpawnScopeS ⟨instSpawnScopeGpreS_SpawnScopeS⟩) .int
-
-private theorem scopeMutex_scope_extern_sound {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCBaseGS .hasLC GF] [instSS : SpawnScopeGpreS GF] :
-    let _ : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-    let _ : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
-    ExternFnBodySound .NotStuck
-      (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := .hasLC) (GF := GF)
-        scopeMutexLinkedProg.fnEnv)
-      scopeMutexLinkedProg scopeWorkersExtern := by
-  letI : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-  letI : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
-  exact scope2_sound_with mutexScopeMagicSpecs (lp := scopeMutexLinkedProg)
-    (r_env := 0) (cb1Name := "scope_worker1") (cb2Name := "scope_worker2")
-    (τ_Env1 := scopeEnv1Ty) (τ_Env2 := scopeEnv2Ty) (τ_R1 := .int) (τ_R2 := .int)
-    (name := "scope_workers")
-    (cb1_sem := scopeWorker1Sem) (cb2_sem := scopeWorker2Sem)
-    (hfind_sem := rfl) (hcb1_fd := rfl) (hcb2_fd := rfl)
-    (hcb1_sem := rfl) (hcb2_sem := rfl)
-    (hsig1_eq := rfl) (hsig2_eq := rfl)
-    (hret1_nb := by decide) (hret2_nb := by decide)
-    (henv1_send := by decide) (henv2_send := by decide)
-    (hret1_send := by decide) (hret2_send := by decide)
-
-private theorem scopeMutex_new_extern_sound {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCBaseGS .hasLC GF] [instSS : SpawnScopeGpreS GF]
-    (hadt_mutex :
-      let _ : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-      LLBC.Iris.evalAdtSpecSem (scopeMutexLinkedProg.adtEnv (hlc := .hasLC) (GF := GF))
-          (mutexSpec .int) =
-        mutexSemAdtEntry .int
-          (LLBC.Iris.evalTySem (scopeMutexLinkedProg.adtEnv (hlc := .hasLC) (GF := GF)) .int)) :
-    let _ : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-    let _ : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
-    ExternFnBodySound .NotStuck
-      (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := .hasLC) (GF := GF)
-        scopeMutexLinkedProg.fnEnv)
-      scopeMutexLinkedProg (mutexNewExtern .int) := by
-  letI : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-  letI : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
-  exact mutexNewInt_sound (lp := scopeMutexLinkedProg) (name := "mutex_new") hadt_mutex rfl
-
-private theorem scopeMutex_into_extern_sound {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCBaseGS .hasLC GF] [instSS : SpawnScopeGpreS GF]
-    (hadt_mutex :
-      let _ : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-      LLBC.Iris.evalAdtSpecSem (scopeMutexLinkedProg.adtEnv (hlc := .hasLC) (GF := GF))
-          (mutexSpec .int) =
-        mutexSemAdtEntry .int
-          (LLBC.Iris.evalTySem (scopeMutexLinkedProg.adtEnv (hlc := .hasLC) (GF := GF)) .int)) :
-    let _ : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-    let _ : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
-    ExternFnBodySound .NotStuck
-      (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := .hasLC) (GF := GF)
-        scopeMutexLinkedProg.fnEnv)
-      scopeMutexLinkedProg (mutexIntoInnerExtern .int) := by
-  letI : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-  letI : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
-  exact mutexIntoInnerInt_sound (lp := scopeMutexLinkedProg) (name := "mutex_into_inner")
-    hadt_mutex rfl
-
-private theorem scopeMutex_with_extern_sound {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCBaseGS .hasLC GF] [instSS : SpawnScopeGpreS GF]
-    (hadt_mutex :
-      let _ : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-      LLBC.Iris.evalAdtSpecSem (scopeMutexLinkedProg.adtEnv (hlc := .hasLC) (GF := GF))
-          (mutexSpec .int) =
-        mutexSemAdtEntry .int
-          (LLBC.Iris.evalTySem (scopeMutexLinkedProg.adtEnv (hlc := .hasLC) (GF := GF)) .int)) :
-    let _ : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-    let _ : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
-    ExternFnBodySound .NotStuck
-      (spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := .hasLC) (GF := GF)
-        scopeMutexLinkedProg.fnEnv)
-      scopeMutexLinkedProg UnsafeAtomicAndMutex.mutexWithLockBumpExtern := by
-  letI : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
-  letI : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
-  exact mutexWithLockInt_lockInv_sound (lp := scopeMutexLinkedProg)
-    (cbName := "bump_locked") (name := "mutex_with_lock_bump")
-    (cb_sem := LLBCSharp.wrapFnToSem
-      (LLBCSharp.toSymbolicFunDecl UnsafeAtomicAndMutex.bumpLockedDecl)
-      UnsafeAtomicAndMutex.bump_locked)
-    (hcb_fd := rfl) (hcb_sem := rfl) (hadt_mutex := hadt_mutex) (hfind := rfl)
+    try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    try (erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
+    conv => arg 2; arg 4; llbc_conv_simp
+    itree_steps
+    try (erw [LeanDev.ITree.Iris.wpWith_bind_eq]; erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
+    conv => arg 2; arg 4; llbc_conv_simp
+    try rw [show scopeExternFnEnv "mutex_into_inner" = some (mutexIntoInnerExtern .int).fSem from rfl]
+    dsimp only [mutexIntoInnerExtern, mutexIntoInnerSem, LLBC.eraseTyDataLLBC]
+    wp_bind
+    wp_apply_wand (wp_mutex_into_inner_scope scopeMutexLinkedProg.fnEnv γt mid γ_u
+      (scopeMutexPred γ_c1 γ_c2 γ_sum) (scopeMutexLockInv γ_c1 γ_c2 γ_sum) .int) $$ Hcinv Ho_u_full
+    iintro %r_fin HP
+    iunfold scopeMutexPred at HP
+    icases HP with ⟨%c1, %c2, %sum, ⟨%hr_eq, %hsum_eq⟩, Hc1_p, Hc2_p, _⟩
+    icases _root_.Iris.ghost_var_agree $$ Hc1_fin Hc1_p with %hc1_eq
+    icases _root_.Iris.ghost_var_agree $$ Hc2_fin Hc2_p with %hc2_eq
+    subst hc1_eq; subst hc2_eq
+    dsimp only [LLBC.toDataValD, LLBC.toModelVal, SpecRetShape.TypeOf, LLBCSharp.eraseDataTy] at r_fin hr_eq
+    injection hr_eq with hlit_eq
+    injection hlit_eq with hr_int_eq
+    have h130 : r_fin = 130 := by omega
+    subst h130
+    itree_steps
+    conv => arg 2; arg 4; llbc_conv_simp
+    try erw [LeanDev.ITree.Iris.wpWith_bind_eq]
+    try (erw [LeanDev.ITree.Iris.wpWith_ret]; imodintro)
+    try (conv => arg 2; arg 4; llbc_conv_simp)
+    itree_steps
+  · ihave Hw1_pf := wp_scope_branch1 (hlc := hlc) (GF := GF) mid γ_u γ_c1 γ_c2 γ_sum $$
+      Hcinv Ho_u1 Hc1_w1
+    ihave Hw2_pf := wp_scope_branch2 (hlc := hlc) (GF := GF) mid γ_u γ_c1 γ_c2 γ_sum $$
+      Hcinv Ho_u2 Hc2_w2
+    iapply (wp_scope2_ok mutexScopeMagicSpecs scopeMutexLinkedProg.fnEnv γt _ _
+        "scope_worker1" "scope_worker2" scopeWorker1Sem scopeWorker2Sem
+        (.pair (.lit (.int 10)) (.pair (.lit (.int 20)) (.adt "Mutex" (.nat mid))))
+        (.pair (.lit (.int 10)) (.adt "Mutex" (.nat mid)))
+        (fun (r, hvs) => iprop(⌜r = .lit (.int 1) ∧ hvs = [.lit (.int 30)]⌝ ∗
+          CancelableInvariant.own γ_u (1 : Qp).half ∗
+          (γ_c1 ↪VAR{.own (1 : Qp).half} (7 : Int))))
+        (fun (r, hvs) => iprop(⌜r = .lit (.int 2) ∧ hvs = []⌝ ∗
+          CancelableInvariant.own γ_u (1 : Qp).half ∗
+          (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int))))
+        rfl rfl) $$ Hw1_pf Hw2_pf
 
 private noncomputable def scopeMutexMSpecsFor {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS .hasLC GF] (instSS : SpawnScopeGpreS GF) :
@@ -7248,7 +7041,7 @@ private noncomputable def scopeMutexMSpecsFor {GF : BundledGFunctors}
   letI : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
   spawnScopeMSpecsWith mutexScopeMagicSpecs scopeMutexLinkedProg.fnEnv
 
-private theorem scope_mutex_extern_all {GF : BundledGFunctors}
+private theorem scopeMutex_extern_sound {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS .hasLC GF] (instSS : SpawnScopeGpreS GF)
     (hadt_mutex :
       let _ : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
@@ -7262,21 +7055,27 @@ private theorem scope_mutex_extern_all {GF : BundledGFunctors}
   letI : AtomicMutexGpreS GF := instSS.toAtomicMutexGpreS
   letI : LLBC.Iris.LLBCGS .hasLC GF := lpLLBCGS scopeMutexLinkedProg
   intro ef hef
-  simp only [scopeMutexLinkedProg, scopeMutexExternFuns, List.mem_cons, List.not_mem_nil,
-    _root_.or_false] at hef
-  rcases hef with rfl | rfl | rfl | rfl
-  · exact @scopeMutex_scope_extern_sound GF _ instSS
-  · exact @scopeMutex_new_extern_sound GF _ instSS hadt_mutex
-  · exact @scopeMutex_into_extern_sound GF _ instSS hadt_mutex
-  · exact @scopeMutex_with_extern_sound GF _ instSS hadt_mutex
-
-private theorem scope_mutex_main_wp_for {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCBaseGS .hasLC GF] (instSS : SpawnScopeGpreS GF) (γt : LLBC.ThreadId) :
-    ⊢@{IProp GF}
-      LeanDev.ITree.Iris.wp (scopeMutexMSpecsFor instSS γt) ⊤ (scopeMutexMainSem [])
-        (fun res => iprop(⌜res.1 = .lit .unit⌝)) := by
-  letI : SpawnScopeGpreS GF := instSS
-  exact @wp_scope_mutex_main .hasLC GF _ instSS γt
+  extern_mem_cases
+  · exact scope2_sound_with mutexScopeMagicSpecs (lp := scopeMutexLinkedProg)
+      (r_env := 0) (cb1Name := "scope_worker1") (cb2Name := "scope_worker2")
+      (τ_Env1 := scopeEnv1Ty) (τ_Env2 := scopeEnv2Ty) (τ_R1 := .int) (τ_R2 := .int)
+      (name := "scope_workers")
+      (cb1_sem := scopeWorker1Sem) (cb2_sem := scopeWorker2Sem)
+      (hfind_sem := rfl) (hcb1_fd := rfl) (hcb2_fd := rfl)
+      (hcb1_sem := rfl) (hcb2_sem := rfl)
+      (hsig1_eq := rfl) (hsig2_eq := rfl)
+      (hret1_nb := by decide) (hret2_nb := by decide)
+      (henv1_send := by decide) (henv2_send := by decide)
+      (hret1_send := by decide) (hret2_send := by decide)
+  · exact mutexNewInt_sound (lp := scopeMutexLinkedProg) (name := "mutex_new") hadt_mutex rfl
+  · exact mutexIntoInnerInt_sound (lp := scopeMutexLinkedProg) (name := "mutex_into_inner")
+      hadt_mutex rfl
+  · exact mutexWithLockInt_lockInv_sound (lp := scopeMutexLinkedProg)
+      (cbName := "bump_locked") (name := "mutex_with_lock_bump")
+      (cb_sem := LLBCSharp.wrapFnToSem
+        (LLBCSharp.toSymbolicFunDecl UnsafeAtomicAndMutex.bumpLockedDecl)
+        UnsafeAtomicAndMutex.bump_locked)
+      (hcb_fd := rfl) (hcb_sem := rfl) (hadt_mutex := hadt_mutex) (hfind := rfl)
 
 /-- End-to-end PL adequacy for `thread::scope` sharing `&'env Int`, `&'env mut Int`, and
     `&'env Mutex<Int>` (`scope_mutex_main`). -/
@@ -7285,29 +7084,46 @@ theorem scope_mutex_adequate :
       (PL.Iris.Expr.call "scope_mutex_main" [])
       (initPLProgRtState scopeMutexLinkedProg.toPLProg)
       (fun v _ => v = .val [.lit .unit]) := by
-  refine pl_adequate_lit_of_linkedProg_wp_gen
+  let hSS : Nonempty (SpawnScopeGpreS SpawnScopeS) := ⟨instSpawnScopeGpreS_SpawnScopeS⟩
+  let instSS : SpawnScopeGpreS SpawnScopeS := chosenSpawnScopeGpreS SpawnScopeS hSS
+  letI : SpawnScopeGpreS SpawnScopeS := instSS
+  refine pl_adequate_lit_of_linkedProg_wp_gen'
     (GF := SpawnScopeS) (lp := scopeMutexLinkedProg) (sig := scopeMutexMainDecl.sig)
     (l := .unit)
     (by decide)
-    scopeMutex_ext_wf
-    scopeMutex_safe_bc
+    (fun ef hef => by
+      extern_mem_cases
+      · exact scope2Extern_wf 0 "scope_worker1" "scope_worker2" scopeEnv1Ty scopeEnv2Ty .int .int
+          "scope_workers"
+      · exact mutexNewExtern_wf .int
+      · exact mutexIntoInnerExtern_wf .int
+      · exact UnsafeAtomicAndMutex.mutexWithLockExtern_wf .int .int .int
+          "bump_locked" "mutex_with_lock_bump" _ List.not_mem_nil List.nodup_nil)
+    (fun fd hfd => by
+      extern_mem_cases
+      · exact ⟨_, rfl, bump_locked_scope_borrowChecksSem⟩
+      · exact ⟨_, rfl, scope_worker1_borrowChecksSem⟩
+      · exact ⟨_, rfl, scope_worker2_borrowChecksSem⟩
+      · exact ⟨_, rfl, scope_mutex_main_borrowChecksSem⟩)
+    (fun {inst} => @scopeMutexMSpecsFor SpawnScopeS inst instSS)
+    (fun {inst} => by
+      refine @scopeMutex_extern_sound SpawnScopeS inst instSS ?_
+      change LLBC.Iris.evalAdtSpecSem (dynSpawnScopeAdtEnv (hlc := .hasLC) (GF := SpawnScopeS))
+          (mutexSpec .int) =
+        @mutexSemAdtEntry .hasLC SpawnScopeS _ instSS.toAtomicMutexGpreS .int
+          (LLBC.Iris.evalTySem (dynSpawnScopeAdtEnv (hlc := .hasLC) (GF := SpawnScopeS)) .int)
+      rw [dynSpawnScopeAdtEnv_eq hSS]
+      exact @evalAdtSpecSem_ss_mutex .hasLC SpawnScopeS _ instSS .int)
     rfl rfl (by decide) (f_sem := scopeMutexMainSem) rfl
-    (fun γt => by
-      let instSS : SpawnScopeGpreS SpawnScopeS :=
-        chosenSpawnScopeGpreS SpawnScopeS ⟨instSpawnScopeGpreS_SpawnScopeS⟩
-      istart
-      imodintro
-      iexists (scopeMutexMSpecsFor instSS)
-      isplit
-      · ipureintro
-        exact scope_mutex_extern_all instSS scopeMutex_hadt_mutex
-      · exact scope_mutex_main_wp_for instSS γt)
+    (fun {inst} γt => by
+      letI : AtomicMutexGpreS SpawnScopeS := instSS.toAtomicMutexGpreS
+      exact @wp_scope_mutex_main .hasLC SpawnScopeS inst instSS γt)
 
 end ClientsAndAdequacy
 
 /-- Printable summary of all verified LLBC and PL programs in `UnsafeSpawnAndScope`. -/
 def example_unsafe_spawn_and_scope : IO Unit := do
-  IO.println "=== Wave 2B-2B: UnsafeSpawnAndScope ==="
+  IO.println "=== unsafe_spawn_and_scope (spawn, JoinHandle<T>, thread::scope) ==="
   IO.println ("Detached spawn (LLBC):\n" ++ LLBC.Prog.toStr [detachedWorkerDecl, detachedMainDecl])
   IO.println ("Detached spawn (PL):\n" ++
     PL.Prog.toStr (PL.compileProg [detachedWorkerDecl, detachedMainDecl] ++ detachedExternFuns.map (·.plDecl)))

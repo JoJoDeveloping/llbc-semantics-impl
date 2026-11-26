@@ -89,7 +89,6 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [branchJoinDecl, mainDecl]
 
-set_option maxHeartbeats 800000 in
 #compile_llbc_prog prog
 
 /-! ### Weakest-Precondition Specifications of the ITree Model (`ITree.Iris`) -/

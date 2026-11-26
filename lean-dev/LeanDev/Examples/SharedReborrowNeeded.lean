@@ -41,8 +41,6 @@ sibling keep/fresh case).
 namespace LeanDev.Examples.SharedReborrowNeeded
 open LeanDev LeanDev.LLBC Ergonomics
 
-set_option maxHeartbeats 2000000
-
 /-! ## §1 The program, the checker's verdict, and `main` adequacy -/
 
 def B : TypedVar := Var.of "b" .bool
@@ -115,68 +113,6 @@ open LeanDev.ITree
 open LeanDev.ITree.Iris
 open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
 
-private theorem wp_bind_app {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {R S : Type} {t : ITree (BaseE ⊕ₑ EmptyE) R} {k : R → ITree (BaseE ⊕ₑ EmptyE) S} {Φ : S → IProp GF}
-    (h : ⊢@{IProp GF} wpPure ⊤ t (fun r => wpPure ⊤ (k r) Φ)) :
-    ⊢@{IProp GF} wpPure ⊤ (t.bind k) Φ := by
-  wp_bind
-  exact h
-
-private theorem wp_bind_wand_app {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {R S : Type} {t : ITree (BaseE ⊕ₑ EmptyE) R} {k : R → ITree (BaseE ⊕ₑ EmptyE) S}
-    {Ψ : R → IProp GF} {Φ : S → IProp GF} :
-    ⊢@{IProp GF} (∀ r, Ψ r -∗ wpPure ⊤ (k r) Φ) -∗ wpPure ⊤ t Ψ -∗ wpPure ⊤ (t.bind k) Φ := by
-  iintro Hk
-  iintro Ht
-  wp_bind
-  iapply (wpWith_wand (Φ₁ := Ψ)) $$ [Hk]
-  · iexact Hk
-  · iexact Ht
-
-private theorem wp_ret_wand {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {R : Type} (v : R) (Φ : R → IProp GF) :
-    ⊢@{IProp GF} Φ v -∗ wpPure ⊤ (ITree.ret (E := BaseE ⊕ₑ EmptyE) v) Φ := by
-  iintro H
-  wp_pures
-  iexact H
-
-private theorem wp_ite_pos {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {R : Type} {P : Prop} {inst : Decidable P} (h : P) {t f : ITree (BaseE ⊕ₑ EmptyE) R} {Φ : R → IProp GF} :
-    ⊢@{IProp GF} wpPure ⊤ t Φ -∗ wpPure ⊤ (@ite _ P inst t f) Φ := by
-  simp only [h, ↓reduceIte]
-  iintro H
-  iexact H
-
-private theorem wp_ite_neg {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {R : Type} {P : Prop} {inst : Decidable P} (h : ¬ P) {t f : ITree (BaseE ⊕ₑ EmptyE) R} {Φ : R → IProp GF} :
-    ⊢@{IProp GF} wpPure ⊤ f Φ -∗ wpPure ⊤ (@ite _ P inst t f) Φ := by
-  simp only [h, ↓reduceIte]
-  iintro H
-  iexact H
-
-private theorem wp_bind_ret_app {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {R S : Type} {v : R} {k : R → ITree (BaseE ⊕ₑ EmptyE) S} {Φ : S → IProp GF} :
-    ⊢@{IProp GF} wpPure ⊤ (k v) Φ -∗ wpPure ⊤ ((ITree.ret v).bind k) Φ := by
-  iintro H
-  wp_pures
-  iexact H
-
-private theorem wp_snd_beta {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {α β γ : Type} {x : α} {f : β → ITree (BaseE ⊕ₑ EmptyE) γ} {v : β} {Φ : γ → IProp GF} :
-    ⊢@{IProp GF} wpPure ⊤ (f v) Φ -∗ wpPure ⊤ ((x, f).snd v) Φ := by
-  iintro H
-  iexact H
-
-private theorem wp_bind_ret_right {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
-    {R S : Type} {t : ITree (BaseE ⊕ₑ EmptyE) R} {k : R → S} :
-    ⊢@{IProp GF} wpPure ⊤ t (fun _ => iprop(True)) -∗
-      wpPure ⊤ (t.bind (fun x => ITree.ret (k x))) (fun _ => iprop(True)) := by
-  iintro Ht
-  wp_bind
-  iapply (wpWith_wand (Φ₁ := fun _ => iprop(True))) $$ [] Ht
-  iintro %_ _
-  wp_pures
-
 private def invPure (b : Bool) (s : Bool × Int × Int × Int × Int × Bool × Int × Int × Int × Int) : Prop :=
   s.1 = b ∧ 0 ≤ s.2.1 ∧ (s.2.1 ≠ 0 → s.2.2.1 = if b then 0 else 1) ∧ s.2.2.2.1 = 0 ∧ s.2.2.2.2.1 = 1
 
@@ -189,15 +125,15 @@ private theorem invPure_mk {b : Bool} {s0 : Bool} {s1 s2 s3 s4 : Int}
 theorem wp_shr_either_in_loop {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (b : Bool) :
     ⊢@{IProp GF} wpPure ⊤ (shr_either_in_loop b) (fun r => iprop(⌜r = if b then 0 else 1⌝)) := by
   dsimp only [shr_either_in_loop]
-  apply wp_bind_app
+  rw [wpPure_bind_eq]
   iapply (wpWith_wand (Φ₁ := fun exitSt =>
     iprop(⌜exitSt.1.2.2.2.1 = if b then 0 else 1⌝ ∗ ∀ vs, wpPure ⊤ (exitSt.2 vs) (fun _ => iprop(True)))))
   · iintro %exitSt ⟨%hret, Hback⟩
-    iapply (wp_bind_wand_app (Ψ := fun _ => iprop(True)))
+    rw [wpPure_bind_eq]
+    iapply (wpWith_wand (Φ₁ := fun _ => iprop(True)))
     · iintro %_ _
-      iapply wp_ret_wand
-      ipureintro
-      exact hret
+      rw [wpPure_ret]; imodintro
+      ipureintro; exact hret
     · iapply Hback
   · iapply (wp_loop_invariant (GF := GF) (MSpecs := MagicSpecs.empty) (M := ⊤)
       (A := (Bool × Int × Int × Int × Int × Bool × Int × Int × Int × Int) × LLBCSharp.BackClosure EmptyE)
@@ -205,50 +141,73 @@ theorem wp_shr_either_in_loop {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen h
     · iintro !> %a ⟨%hinv, Hback⟩
       rcases hinv with ⟨hb, hc0, hv2, hx, hy⟩
       by_cases h10 : a.1.2.1 = 10
-      · iapply (wp_ite_pos h10)
-        iapply wp_ret_wand
+      · conv => arg 2; arg 3; tactic => apply ite_eq_left_of_eq_true; exact eq_true h10
+        conv => arg 2; arg 3; tactic => exact pure_eq_ret _
+        rw [wp_ret]; imodintro
         isplitr
-        · ipureintro
-          exact hv2 (by omega)
-        · iintro %vs
-          iapply Hback
-      · iapply (wp_ite_neg h10)
+        · ipureintro; exact hv2 (by omega)
+        · iintro %vs; iapply Hback
+      · conv => arg 2; arg 3; tactic => apply ite_eq_right_of_eq_false; exact eq_false h10
         by_cases hb' : a.1.1 = true
-        · iapply (wp_ite_pos hb')
-          iapply wp_ret_wand
+        · conv => arg 2; arg 3; tactic => apply ite_eq_left_of_eq_true; exact eq_true hb'
+          conv => arg 2; arg 3; tactic => exact pure_eq_ret _
+          rw [wp_ret]; imodintro
           inext
           isplitr
           · ipureintro
             exact invPure_mk hb (by omega) (fun _ => by rw [← hb, hb']; exact hx) hx hy
           · iintro %vs
-            iapply wp_snd_beta
-            iapply wp_bind_ret_right
-            iapply wp_bind_ret_right
-            iapply wp_bind_ret_app
-            iapply wp_bind_ret_right
-            iapply Hback
-        · iapply (wp_ite_neg hb')
-          iapply wp_ret_wand
+            iapply wpWith_bind
+            iapply (wpWith_wand (Φ₁ := fun _ => iprop(True)))
+            · iintro %_ _
+              conv => arg 2; arg 4; tactic => exact pure_eq_ret _
+              rw [wpWith_ret]; imodintro; ipureintro; trivial
+            iapply wpWith_bind
+            iapply (wpWith_wand (Φ₁ := fun _ => iprop(True)))
+            · iintro %_ _
+              conv => arg 2; arg 4; tactic => exact pure_eq_ret _
+              rw [wpWith_ret]; imodintro; ipureintro; trivial
+            iapply wpWith_bind
+            conv => arg 2; arg 4; tactic => exact pure_eq_ret _
+            rw [wpWith_ret]; imodintro
+            iapply wpWith_bind
+            iapply (wpWith_wand (Φ₁ := fun _ => iprop(True)))
+            · iintro %_ _
+              conv => arg 2; arg 4; tactic => exact pure_eq_ret _
+              rw [wpWith_ret]; imodintro; ipureintro; trivial
+            · iapply Hback
+        · conv => arg 2; arg 3; tactic => apply ite_eq_right_of_eq_false; exact eq_false hb'
+          conv => arg 2; arg 3; tactic => exact pure_eq_ret _
+          rw [wp_ret]; imodintro
           inext
           isplitr
           · ipureintro
             have hbf : a.1.1 = false := Bool.eq_false_iff.mpr hb'
             exact invPure_mk hb (by omega) (fun _ => by rw [← hb, hbf]; exact hy) hx hy
           · iintro %vs
-            iapply wp_snd_beta
-            iapply wp_bind_ret_right
-            iapply wp_bind_ret_app
-            iapply wp_bind_ret_right
-            iapply Hback
+            iapply wpWith_bind
+            iapply (wpWith_wand (Φ₁ := fun _ => iprop(True)))
+            · iintro %_ _
+              conv => arg 2; arg 4; tactic => exact pure_eq_ret _
+              rw [wpWith_ret]; imodintro; ipureintro; trivial
+            iapply wpWith_bind
+            conv => arg 2; arg 4; tactic => exact pure_eq_ret _
+            rw [wpWith_ret]; imodintro
+            iapply wpWith_bind
+            iapply (wpWith_wand (Φ₁ := fun _ => iprop(True)))
+            · iintro %_ _
+              conv => arg 2; arg 4; tactic => exact pure_eq_ret _
+              rw [wpWith_ret]; imodintro; ipureintro; trivial
+            · iapply Hback
     · isplitr
       · ipureintro
         exact invPure_mk rfl (Int.le_refl 0) (fun h => absurd rfl h) rfl rfl
       · iintro %vs
-        iapply wp_bind_ret_app
-        iapply wp_bind_ret_app
-        iapply wp_ret_wand
-        ipureintro
-        trivial
+        rw [wpPure_bind_eq, wpPure_ret]; imodintro
+        rw [wpPure_bind_eq, wpPure_ret]; imodintro
+        conv => arg 2; arg 2; tactic => exact pure_eq_ret _
+        rw [wpPure_ret]; imodintro
+        ipureintro; trivial
 
 theorem wp_main {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
     ⊢@{IProp GF} wpPure ⊤ (main ()) (fun r => iprop(⌜r = ()⌝)) := by
@@ -529,12 +488,13 @@ def nestedDecl : FunDecl := {
 
 def prog : Prog := [nestedDecl]
 
-set_option maxHeartbeats 2000000 in
+#compile_llbc_prog prog
+
 /-- **The executable borrow checker accepts `nested_shr_loop`.** -/
 theorem nestedDecl_accepted :
-    (LLBCSharp.synthesizeFunSemITree? (E := LeanDev.ITree.EmptyE) (fun _ _ => none)
-      (LLBCSharp.toSymbolic prog) (fun _ => none) (LLBCSharp.toSymbolic nestedDecl)).isSome = Bool.true :=
-  rfl
+    ∃ f_sem, LLBCSharp.BorrowChecksSem (E := LeanDev.ITree.EmptyE)
+      (LLBCSharp.toSymbolicProg prog) (fun _ => none) (LLBCSharp.toSymbolicFunDecl nestedDecl) f_sem :=
+  ⟨_, nested_shr_loop_borrow_checks⟩
 
 end LeanDev.Examples.SharedReborrowNeeded.Nested
 
@@ -750,13 +710,14 @@ def decl2 : FunDecl := {
 
 def prog2 : Prog := [decl2]
 
-set_option maxHeartbeats 2000000 in
+#compile_llbc_prog prog2
+
 /-- **The executable borrow checker now accepts `nested_shr_loop2`** using nested `loanShr_fresh`
     shared reborrowing (which R1 would rule out). -/
 theorem nested2_accepted :
-    (LLBCSharp.synthesizeFunSemITree? (E := LeanDev.ITree.EmptyE) (fun _ _ => none)
-      (LLBCSharp.toSymbolic prog2) (fun _ => none) (LLBCSharp.toSymbolic decl2)).isSome = Bool.true :=
-  rfl
+    ∃ f_sem, LLBCSharp.BorrowChecksSem (E := LeanDev.ITree.EmptyE)
+      (LLBCSharp.toSymbolicProg prog2) (fun _ => none) (LLBCSharp.toSymbolicFunDecl decl2) f_sem :=
+  ⟨_, nested_shr_loop2_borrow_checks⟩
 
 end LeanDev.Examples.SharedReborrowNeeded.Nested
 
