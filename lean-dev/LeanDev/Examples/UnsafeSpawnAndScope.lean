@@ -1,10 +1,12 @@
 import LeanDev.Examples.UnsafeAtomicAndMutex
 import Iris.Instances.Lib.GhostVar
+import LeanDev.UnsafeAutomation
 
 namespace LeanDev.LLBC.UnsafeSpawnAndScope
 
 open LeanDev
 open LeanDev.ITree LeanDev.ITree.Iris
+open LeanDev.UnsafeAutomation
 open LeanDev.LLBC Ergonomics
 open LeanDev.LLBCSharp (SpecE SpecCall SpecRetShape)
 open LeanDev.LLBCSharp.IrisWP
@@ -1643,7 +1645,7 @@ private theorem isSend_of_mem_llbcLoansAt {ρ : LLBC.RegionVar} {τ : LLBCSharp.
   | bool | int | unit | rawPtr _ _ | unsafeCell _ | adt _ | sum _ _ | ref _ _ =>
     intro p hp; cases v <;> simp [LLBCSharp.IrisWP.llbcLoansAt] at hp
 
-private theorem concreteAbsInterpG_shr_trivial {hlc : HasLC} {E : CoPset}
+private theorem concreteAbsInterpG_shr_in_trivial {hlc : HasLC} {E : CoPset}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     (MSpec : MagicSpecs GF SpecE)
     {γt : LLBC.ThreadId} (shrIns : List (LLBC.Loan × LLBCSharp.IrisWP.ShrFrac × LLBC.Val)) :
@@ -1795,21 +1797,7 @@ theorem wp_chan_poll_loop {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
   iloeb as IH
   icases Htag_ex with ⟨%c_tag, Htag⟩
   icases Hcond_ex with ⟨%c_cond, Hcond⟩
-  rw [← show (PL.Iris.EctxItem.loop _).fillItem _ = PL.Iris.Expr.loop _ _ from rfl]
-  iapply (PL.Iris.wp_bind_fillItem (.loop _))
-  iapply PL.Iris.wp_seq
-  rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_tag, 0⟩]))).fillItem
-      (PL.Iris.Expr.atomicLoad ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch, 0⟩])).load 1)) =
-      (PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).store
-        (PL.Iris.Expr.atomicLoad ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch, 0⟩])).load 1)) from rfl]
-  iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_tag, 0⟩]))))
-  rw [← show PL.Iris.EctxItem.atomicLoadCtx.fillItem
-      ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch, 0⟩])).load 1) =
-      PL.Iris.Expr.atomicLoad ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch, 0⟩])).load 1) from rfl]
-  iapply (PL.Iris.wp_bind_fillItem .atomicLoadCtx)
-  iapply PL.Iris.wp_load_cell $$ Hch
-  iintro !> Hch
-  dsimp only [PL.Iris.EctxItem.fillItem]
+  pl_steps
   iapply _root_.Iris.wp_atomic
   imod (CancelableInvariant.acc_strong E ((LLBC.Iris.chanN .@ cid) .@ (0 : Nat))
       γ_chan Qp.threeQuarters (chanPhysInv τ_R bi_chan γ_chan γ_ch) hsub0) $$ Hcinv Ho_phys
@@ -1826,47 +1814,14 @@ theorem wp_chan_poll_loop {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
     · ileft; inext; iunfold chanPhysInv; ileft; iexact Hcell0'
     rw [subset_union_diff hsub0]
     imodintro
-    iapply PL.Iris.wp_store_cell $$ Htag
-    iintro !> Htag'
-    iintro !>
-    iapply PL.Iris.wp_seq
-    rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_cond, 0⟩]))).fillItem
-        (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-          (.val (.val [.lit (.int 0)]))) =
-        (PL.Iris.Expr.val (.val [.ptr ⟨b_cond, 0⟩])).store
-          (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-            (.val (.val [.lit (.int 0)]))) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_cond, 0⟩]))))
-    rw [← show (PL.Iris.EctxItem.binopL .eq (.val (.val [.lit (.int 0)]))).fillItem
-        ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1) =
-        PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-          (.val (.val [.lit (.int 0)])) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.binopL .eq (.val (.val [.lit (.int 0)]))))
-    iapply PL.Iris.wp_load_cell $$ Htag'
-    iintro !> Htag'
-    dsimp only [PL.Iris.EctxItem.fillItem]
-    iapply PL.Iris.wp_binop
-    iintro !>
-    dsimp only [PL.Iris.evalBinOp, PL.Iris.EctxItem.fillItem]
-    simp only [↓reduceIte]
-    iapply PL.Iris.wp_store_cell $$ Hcond
-    iintro !> Hcond'
-    iintro !>
-    rw [← show (PL.Iris.EctxItem.ite (.val (.eff (.cont 0))) (.val (.eff (.brk 0)))).fillItem
-        ((PL.Iris.Expr.val (.val [.ptr ⟨b_cond, 0⟩])).load 1) =
-        PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_cond, 0⟩])).load 1)
-          (.val (.eff (.cont 0))) (.val (.eff (.brk 0))) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.ite (.val (.eff (.cont 0))) (.val (.eff (.brk 0)))))
-    iapply PL.Iris.wp_load_cell $$ Hcond'
-    iintro !> Hcond'
-    dsimp only [PL.Iris.EctxItem.fillItem]
-    iapply PL.Iris.wp_ite_true (n := 1) (by omega)
-    iintro !>
-    iapply PL.Iris.wp_val
+    pl_steps
+    rw [show (if True then (1 : Int) else 0) = 1 from rfl] at *
+    dsimp only [PL.PLVal.int] at *
+    pl_steps
     iapply PL.Iris.wp_loop_cont_zero
-    iapply IH $$ Ho_phys Hch [Htag'] [Hcond']
-    · iexists (.lit (.int 0)); iexact Htag'
-    · iexists PL.Cell.true; iexact Hcond'
+    iapply IH $$ Ho_phys Hch [Htag] [Hcond]
+    · iexists (.lit (.int 0)); iexact Htag
+    · iexists PL.Cell.true; iexact Hcond
   · icases H1 with ⟨%vs_ret, %v_ret, %r_hv, %retHVs, %γt_src,
       %⟨hplain_ret, hlen_ret⟩, Hcell1, Hsl_ret, Hown_ret, Ho_q, Htok, #Hshot⟩
     ihave Ho_full : CancelableInvariant.own γ_chan (1 : Qp) $$ [Ho_phys Ho_q]
@@ -1882,48 +1837,15 @@ theorem wp_chan_poll_loop {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
     · iright; iexact Ho_full
     rw [subset_union_diff hsub0]
     imodintro
-    iapply PL.Iris.wp_store_cell $$ Htag
-    iintro !> Htag'
-    iintro !>
-    iapply PL.Iris.wp_seq
-    rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_cond, 0⟩]))).fillItem
-        (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-          (.val (.val [.lit (.int 0)]))) =
-        (PL.Iris.Expr.val (.val [.ptr ⟨b_cond, 0⟩])).store
-          (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-            (.val (.val [.lit (.int 0)]))) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_cond, 0⟩]))))
-    rw [← show (PL.Iris.EctxItem.binopL .eq (.val (.val [.lit (.int 0)]))).fillItem
-        ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1) =
-        PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-          (.val (.val [.lit (.int 0)])) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.binopL .eq (.val (.val [.lit (.int 0)]))))
-    iapply PL.Iris.wp_load_cell $$ Htag'
-    iintro !> Htag'
-    dsimp only [PL.Iris.EctxItem.fillItem]
-    iapply PL.Iris.wp_binop
-    iintro !>
-    dsimp only [PL.Iris.evalBinOp, PL.Iris.EctxItem.fillItem]
-    simp only [show ¬ ((1 : Int) = 0) by decide, ↓reduceIte]
-    iapply PL.Iris.wp_store_cell $$ Hcond
-    iintro !> Hcond'
-    iintro !>
-    rw [← show (PL.Iris.EctxItem.ite (.val (.eff (.cont 0))) (.val (.eff (.brk 0)))).fillItem
-        ((PL.Iris.Expr.val (.val [.ptr ⟨b_cond, 0⟩])).load 1) =
-        PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_cond, 0⟩])).load 1)
-          (.val (.eff (.cont 0))) (.val (.eff (.brk 0))) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.ite (.val (.eff (.cont 0))) (.val (.eff (.brk 0)))))
-    iapply PL.Iris.wp_load_cell $$ Hcond'
-    iintro !> Hcond'
-    dsimp only [PL.Iris.EctxItem.fillItem]
-    iapply PL.Iris.wp_ite_false
-    iintro !>
-    iapply PL.Iris.wp_val
+    pl_steps
+    rw [show (if (1 : Int) = 0 then (1 : Int) else 0) = 0 from rfl] at *
+    dsimp only [PL.PLVal.int] at *
+    pl_steps
     iapply PL.Iris.wp_loop_brk_zero
     iintro !>
     iexists 1, vs_ret, PL.Cell.false
     isplit; · ipureintro; exact ⟨rfl, Or.inl rfl, hlen_ret⟩
-    iframe Hch Htag' Hcond' Hcell1' Hsl_ret Htok
+    iframe Hch Htag Hcond Hcell1' Hsl_ret Htok
     simp only [↓reduceIte]
     iexists v_ret, r_hv, retHVs, γt_src
     isplit; · ipureintro; exact hplain_ret
@@ -1942,48 +1864,15 @@ theorem wp_chan_poll_loop {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
     · iright; iexact Ho_full
     rw [subset_union_diff hsub0]
     imodintro
-    iapply PL.Iris.wp_store_cell $$ Htag
-    iintro !> Htag'
-    iintro !>
-    iapply PL.Iris.wp_seq
-    rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_cond, 0⟩]))).fillItem
-        (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-          (.val (.val [.lit (.int 0)]))) =
-        (PL.Iris.Expr.val (.val [.ptr ⟨b_cond, 0⟩])).store
-          (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-            (.val (.val [.lit (.int 0)]))) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_cond, 0⟩]))))
-    rw [← show (PL.Iris.EctxItem.binopL .eq (.val (.val [.lit (.int 0)]))).fillItem
-        ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1) =
-        PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-          (.val (.val [.lit (.int 0)])) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.binopL .eq (.val (.val [.lit (.int 0)]))))
-    iapply PL.Iris.wp_load_cell $$ Htag'
-    iintro !> Htag'
-    dsimp only [PL.Iris.EctxItem.fillItem]
-    iapply PL.Iris.wp_binop
-    iintro !>
-    dsimp only [PL.Iris.evalBinOp, PL.Iris.EctxItem.fillItem]
-    simp only [show ¬ ((-1 : Int) = 0) by decide, ↓reduceIte]
-    iapply PL.Iris.wp_store_cell $$ Hcond
-    iintro !> Hcond'
-    iintro !>
-    rw [← show (PL.Iris.EctxItem.ite (.val (.eff (.cont 0))) (.val (.eff (.brk 0)))).fillItem
-        ((PL.Iris.Expr.val (.val [.ptr ⟨b_cond, 0⟩])).load 1) =
-        PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_cond, 0⟩])).load 1)
-          (.val (.eff (.cont 0))) (.val (.eff (.brk 0))) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.ite (.val (.eff (.cont 0))) (.val (.eff (.brk 0)))))
-    iapply PL.Iris.wp_load_cell $$ Hcond'
-    iintro !> Hcond'
-    dsimp only [PL.Iris.EctxItem.fillItem]
-    iapply PL.Iris.wp_ite_false
-    iintro !>
-    iapply PL.Iris.wp_val
+    pl_steps
+    rw [show (if (-1 : Int) = 0 then (1 : Int) else 0) = 0 from rfl] at *
+    dsimp only [PL.PLVal.int] at *
+    pl_steps
     iapply PL.Iris.wp_loop_brk_zero
     iintro !>
     iexists (-1), vs_pad, PL.Cell.false
     isplit; · ipureintro; exact ⟨rfl, Or.inr rfl, hlen_pad⟩
-    iframe Hch Htag' Hcond' Hcellm1' Hsl_pad Htok
+    iframe Hch Htag Hcond Hcellm1' Hsl_pad Htok
     simp only [show ¬ ((-1 : Int) = 1) by decide, ↓reduceIte]
     iexact Hshot
 
@@ -2014,11 +1903,7 @@ theorem chan_cancel_res {hlc : HasLC} {GF : BundledGFunctors}
   · icases Hdone with ⟨%opt_r', >Hshot', >Ho_res', HΦ⟩
     icases chanShot_agree $$ Hshot Hshot' with %heq_opt
     subst heq_opt
-    ihave Ho_full : CancelableInvariant.own γ_res (1 : Qp) $$ [Ho_res Ho_res']
-    · have hcomb := Fractional.fractional
-        (Φ := fun q => CancelableInvariant.own (GF := GF) γ_res q) (1 : Qp).half (1 : Qp).half
-      rw [Qp.half_add_half] at hcomb
-      iapply hcomb.mpr; iframe Ho_res Ho_res'
+    icombine_half Ho_res Ho_res' as Ho_full
     imod Hclose $$ %(E \ ↑((LLBC.Iris.chanN .@ cid) .@ (1 : Nat))) [Ho_full] with -
     · iright; iexact Ho_full
     rw [subset_union_diff hsub1]
@@ -2662,209 +2547,158 @@ theorem spawnDetached_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
       (fun γt => spawnScopeMSpecs (hlc := hlc) (GF := GF) lp.fnEnv γt)
       lp (spawnDetachedExtern cbName τ_Env name) := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp
-  refine externFnBodySound_of_fSem (hlc := hlc) (st := st) (GF := GF)
-    (ef := spawnDetachedExtern cbName τ_Env name) hfind_sem ?_
-  intro instGS γt E hsub i hi_fn hi_fd hl_llbc hl_hvs htm hshr
-  letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
-  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := spawnScopeMSpecs lp.fnEnv γt }
   have henv_nb_sym : (LLBCSharp.toSymbolicTy τ_Env).hasBorrows = Bool.false :=
     (hasBorrows_toSymbolicTy τ_Env).trans henv_nb
   have henv_send_sym : (LLBCSharp.toSymbolicTy τ_Env).isSend = Bool.true :=
     (isSend_toSymbolicTy τ_Env).trans henv_send
   have henv_mut_sym : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false :=
     hasMutBorrows_false_of_hasBorrows_false henv_nb_sym
-  dsimp only [spawnDetachedExtern, spawnDetachedSig, LLBC.FunSig.toSymbolicStub, List.length] at hl_llbc hl_hvs
-  have hlen_pls : i.arg_pls.length = 1 := by
-    simpa [hi_fd, spawnDetachedExtern, spawnDetachedSig] using i.hlen_pls
-  obtain ⟨vs_env, hvs_eq⟩ : ∃ vs_env, i.arg_pls = [vs_env] := by
-    rcases x : i.arg_pls with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨v_env, hv_eq⟩ : ∃ v_env, i.arg_llbcs = [v_env] := by
-    rcases x : i.arg_llbcs with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨hv_env, hhv_eq⟩ : ∃ hv_env, i.arg_hvs = [hv_env] := by
-    rcases x : i.arg_hvs with _ | ⟨a, _ | _⟩ <;> simp_all
-  rw [hv_eq, hhv_eq] at htm hshr
-  dsimp only [spawnDetachedExtern, spawnDetachedSig, LLBC.FunSig.toSymbolicStub, List.map,
-    List.zip_cons_cons, List.zip_nil_left] at htm hshr
-  cases htm with
-  | cons htm_env htm_nil =>
-    cases htm_nil
-    have hleaves_env :
-        LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_Env) v_env hv_env = [] :=
-      llbcShrLeaves_eq_nil_of_hasBorrows henv_nb_sym htm_env
-    rw [List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_env] at hshr
-    have hshr_nil : i.shrArgs = [] := by
-      rcases hx : i.shrArgs with _ | ⟨_, _⟩
-      · rfl
-      · rw [hx] at hshr; cases hshr
-    rw [hvs_eq, hv_eq, hshr_nil]
-    simp only [List.zip, List.zipWith, BI.BigSepL.bigSepL_singleton.to_eq]
-    iintro #Hprog #HAll ⟨%hll_env, Hown_env⟩ Htoks Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
-      %hframe Hret_sz Hret_sl Hblocks
-    obtain ⟨hpb_len, hlb_len, hcal⟩ := hframe
-    rcases paramBlocks with _ | ⟨b_env, _ | _⟩ <;> try (simp at hpb_len)
-    have hnil_lb : localBlocks' = [] := List.eq_nil_of_length_eq_zero hlb_len
-    subst hnil_lb
-    have henv : calleeEnv "env" = some b_env := by simpa [spawnDetachedExtern, spawnDetachedPLDecl] using hcal "env"
-    have hret : calleeEnv "ret" = some retBlock := by simpa [spawnDetachedExtern, spawnDetachedPLDecl] using hcal "ret"
-    have hplain_env : LLBC.OwnPlainValTyLLBC τ_Env v_env hv_env :=
-      tyMatchesLLBC_to_ownPlainValTyLLBC henv_nb htm_env
-    iunfold LLBC.Iris.ownVal at Hown_env
-    icases Hown_env with ⟨Hc_env, Hno_env⟩
-    ihave %hlen_v := LLBC.Iris.HasValConcretizes.length_eq $$ Hc_env
-    ihave Hown_env : LLBC.Iris.ownVal γt v_env vs_env $$ [Hc_env Hno_env]
-    · iunfold LLBC.Iris.ownVal; iframe Hc_env Hno_env
-    have hlen_env : vs_env.length = τ_Env.sizeof :=
-      hlen_v.trans hplain_env.sizeof_eq
-    have hpos_env : 1 ≤ τ_Env.sizeof := LLBC.Ty.sizeof_pos τ_Env
-    have hne_env : vs_env ≠ [] := by
-      intro hnil; rw [hnil, List.length_nil] at hlen_env; omega
-    have hne_rep : List.replicate LLBC.Ty.unit.sizeof PL.Cell.bot ≠ [] := by
-      simp [LLBC.Ty.sizeof]
-    have hlen_unit : ([PL.Cell.lit .unit] : PL.PLVal).length =
-        (List.replicate LLBC.Ty.unit.sizeof PL.Cell.bot).length := by
-      simp [LLBC.Ty.sizeof]
-    irevert Hwp
-    rw [hhv_eq]
-    dsimp only [spawnDetachedExtern, spawnDetachedSem]
-    erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    erw [MagicSpecs.wpWith_specE_call]
-    iintro Hwp
-    ihave Hspec := (spawnScopeMSpecs_domain_spawn lp.fnEnv γt
-      (SpecCall.mk "spawn" "detached" [.adt cbName .unit, hv_env] none (.data .unit))
-      E _ rfl) $$ Hwp
-    irevert Hspec
-    dsimp only [spawnExtraSpecs, magicSpecsOfCont, spawnContTbl]
-    rw [condContSpec_run]
-    simp only [↓reduceIte]
-    rw [optContSpec_run, hcb_sem]
-    dsimp only [spawnDetachedContSpec]
-    iintro Hspec
-    irevert Hblocks
-    dsimp only [spawnDetachedExtern, spawnDetachedPLDecl, List.zip, List.zipWith, List.map]
-    simp only [List.append_nil, PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-    iintro ⟨Hbenv_sz, Hbenv_sl, _⟩
-    iapply LLBC.Iris.lwp_of_wp
-    iapply (wp_callWrap_bind (lbs := [b_env]) (retBlock := retBlock) (retSz := LLBC.Ty.unit.sizeof))
-    dsimp only [List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
-      PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
-    rw [henv, hret]
-    dsimp only
-    iapply PL.Iris.wp_seq
-    rw [show [(PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load τ_Env.sizeof] =
-        PL.Iris.EctxItem.valExprs [] ++ [(PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load τ_Env.sizeof] from rfl]
-    iapply PL.Iris.wp_fork_detached_eval
-    dsimp only [PL.Iris.ForkDetachedArgsWP]
-    iapply (PL.Iris.wp_load hlen_env hne_env) $$ Hbenv_sl
-    iintro !> Hbenv_sl
-    dsimp only [PL.Iris.ForkDetachedArgsWP, List.nil_append]
-    iapply _root_.Iris.fupd_wp
-    imod Hspec with ⟨Hchild_it, Hwp_ret⟩
-    imod LLBC.Iris.llbcThread_alloc_empty with ⟨%γt_child, Hth_c⟩
-    ihave Hown_env_c : LLBC.Iris.ownVal γt_child v_env vs_env $$ [Hown_env]
-    · iapply (LLBCSharp.IrisWP.tyMatchesLLBC_send henv_send_sym htm_env)
-      iexact Hown_env
-    irevert Hwp_ret
-    rw [LeanDev.ITree.Iris.wpWith_ret]
-    iintro HΨ
-    imod HΨ
-    imodintro
-    iapply (PL.Iris.wp_fork_detached)
-      $$ [HΨ Hret_sz Hret_sl Hbenv_sz Hbenv_sl] [Hth_c Hown_env_c Hchild_it]
-    · iintro !>
-      iintro !>
-      iapply PL.Iris.wp_seq
-      iapply (PL.Iris.wp_store hne_rep hlen_unit) $$ Hret_sl
-      iintro !> Hret_sl
-      iintro !>
-      iapply PL.Iris.wp_val
-      iapply (PL.Iris.wp_callWrap_ret (localBlocks := [b_env]) (retBlock := retBlock)
-          (retSz := LLBC.Ty.unit.sizeof) (v_ret := [.lit .unit]) [(b_env, vs_env)] rfl rfl)
-        $$ [Hbenv_sz Hbenv_sl] Hret_sz Hret_sl
-      · simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-        iframe Hbenv_sz Hbenv_sl
-      iintro !>
-      have hplain_u : LLBC.OwnPlainValTyLLBC .unit (.lit .unit) .unit := .unit
-      have htm_u : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy .unit) (.lit .unit) .unit :=
-        .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr hplain_u)
-      unfold LLBCSharp.IrisWP.funSpecPost
-      rw [hi_fd]
-      dsimp only [spawnDetachedExtern, spawnDetachedSig, LLBC.FunSig.toSymbolicStub,
-        LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, LLBCSharp.toSymbolicTy,
-        LLBCSharp.Ty.hasMutBorrows]
-      rw [henv_mut_sym]
-      simp only [Bool.false_eq_true, Bool.or_false, ↓reduceIte, List.zip_nil_left]
-      iexists (.lit .unit), .unit, [], []
+  refine externFnBodySound_fSem_unary_plain (hlc := hlc) (st := st) (GF := GF)
+    (lp := lp) (ef := spawnDetachedExtern cbName τ_Env name) hfind_sem rfl henv_nb_sym rfl ?_
+  intro _ γt E hsub i hi_fn hi_fd hv_env vs_env v_env hvs_eq hv_eq hhv_eq hshr_nil
+    hplain_sym calleeEnv b_env localBlocks' retBlock hlb_len hcal
+  letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := spawnScopeMSpecs lp.fnEnv γt }
+  have hplain_env : LLBC.OwnPlainValTyLLBC τ_Env v_env hv_env := by
+    have h := LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mp hplain_sym
+    rwa [toLLBCTy_toSymbolicTy τ_Env] at h
+  have htm_env : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy τ_Env) v_env hv_env :=
+    .plain henv_nb_sym hplain_sym
+  have hleaves_env :
+      LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_Env) v_env hv_env = [] :=
+    llbcShrLeaves_eq_nil_of_hasBorrows henv_nb_sym htm_env
+  have hll_env : v_env.isLLBC = true ∧ v_env.hasOuterLoan = false :=
+    ⟨hplain_env.to_ownPlainValLLBC.isLLBC, hplain_env.to_ownPlainValLLBC.hasOuterLoan_false⟩
+  iintro #Hprog #HAll Hown_env Hwp Hret_sz Hret_sl Hbenv_sz Hbenv_sl Hloc
+  unpack_callee_frame
+  iunfold LLBC.Iris.ownVal at Hown_env
+  icases Hown_env with ⟨Hc_env, Hno_env⟩
+  ihave %hlen_v := LLBC.Iris.HasValConcretizes.length_eq $$ Hc_env
+  ihave Hown_env : LLBC.Iris.ownVal γt v_env vs_env $$ [Hc_env Hno_env]
+  · iunfold LLBC.Iris.ownVal; iframe Hc_env Hno_env
+  have hlen_env : vs_env.length = τ_Env.sizeof := hlen_v.trans hplain_env.sizeof_eq
+  have hpos_env : 1 ≤ τ_Env.sizeof := LLBC.Ty.sizeof_pos τ_Env
+  have hne_env : vs_env ≠ [] := by
+    intro hnil; rw [hnil, List.length_nil] at hlen_env; omega
+  irevert Hwp
+  dsimp only [spawnDetachedExtern, spawnDetachedSem]
+  erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+  iintro Hwp
+  ihave Hspec := (spawnScopeMSpecs_domain_spawn lp.fnEnv γt
+    (SpecCall.mk "spawn" "detached" [.adt cbName .unit, hv_env] none (.data .unit))
+    E _ rfl) $$ Hwp
+  irevert Hspec
+  dsimp only [spawnExtraSpecs, magicSpecsOfCont, spawnContTbl]
+  rw [condContSpec_run]
+  simp only [↓reduceIte]
+  rw [optContSpec_run, hcb_sem]
+  dsimp only [spawnDetachedContSpec]
+  iintro Hspec
+  iapply LLBC.Iris.lwp_of_wp
+  iapply (wp_callWrap_bind (lbs := [b_env]) (retBlock := retBlock) (retSz := LLBC.Ty.unit.sizeof))
+  dsimp only [List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+    PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+  rw [h_env, h_ret]
+  dsimp only
+  iapply PL.Iris.wp_seq
+  rw [show [(PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load τ_Env.sizeof] =
+      PL.Iris.EctxItem.valExprs [] ++ [(PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load τ_Env.sizeof] from rfl]
+  iapply PL.Iris.wp_fork_detached_eval
+  dsimp only [PL.Iris.ForkDetachedArgsWP]
+  iapply (PL.Iris.wp_load hlen_env hne_env) $$ Hbenv_sl
+  iintro !> Hbenv_sl
+  dsimp only [PL.Iris.ForkDetachedArgsWP, List.nil_append]
+  iapply _root_.Iris.fupd_wp
+  imod Hspec with ⟨Hchild_it, Hwp_ret⟩
+  imod LLBC.Iris.llbcThread_alloc_empty with ⟨%γt_child, Hth_c⟩
+  ihave Hown_env_c : LLBC.Iris.ownVal γt_child v_env vs_env $$ [Hown_env]
+  · iapply (LLBCSharp.IrisWP.tyMatchesLLBC_send henv_send_sym htm_env)
+    iexact Hown_env
+  irevert Hwp_ret
+  rw [LeanDev.ITree.Iris.wpWith_ret]
+  iintro HΨ
+  imod HΨ
+  imodintro
+  iapply (PL.Iris.wp_fork_detached)
+    $$ [HΨ Hret_sz Hret_sl Hbenv_sz Hbenv_sl] [Hth_c Hown_env_c Hchild_it]
+  · iintro !> !>
+    pl_steps
+    have hplain_u : LLBC.OwnPlainValTyLLBC .unit (.lit .unit) .unit := .unit
+    have htm_u : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy .unit) (.lit .unit) .unit :=
+      .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr hplain_u)
+    iapply (@extern_post_plain hlc GF _ SpecE { mspecs := spawnScopeMSpecs lp.fnEnv γt }
+      γt E lp.toSymbolicProg i [.lit .unit] (.lit .unit) .unit
+      (by rw [hi_fd]; simp [LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
+        LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, henv_mut_sym])
+      (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl) (by rw [hi_fd]; exact htm_u)
+      (by rw [hi_fd]; rfl))
+      $$ [] [HΨ] []
+    · rw [show [PL.Cell.lit PL.Lit.unit] = [PL.Cell.lit (PL.compileLit .unit)] from rfl]
+      iapply (ownVal_lit_intro γt .unit)
+    · imodintro; iexact HΨ
+    · rw [hi_fd]
+      dsimp only [spawnDetachedExtern, spawnDetachedSig, LLBC.FunSig.toSymbolicStub, List.map]
+      simp only [List.zip_nil_left, BI.BigSepL.bigSepL_nil.to_eq]
+      itrivial
+  · iintro !>
+    ihave Hchild_it_c :
+        LeanDev.ITree.Iris.wpWith (spawnScopeMSpecs lp.fnEnv γt_child) ⊤ iprop(True)
+          (cb_sem [hv_env]) (fun _ => iprop(True)) $$ [Hchild_it]
+    · iapply Hchild_it
+    let idx_cb : LLBCSharp.IrisWP.FunSpecIdx (hlc := hlc) (GF := GF) (Eff := SpecE) lp.toSymbolicProg :=
+      { fnName := cbName
+        fd := { cb_sig.toSymbolicStub with locals := cb_locals, retVar := cb_retVar, body := cb_body }
+        hfd := hcb_fd
+        arg_pls := [vs_env]
+        arg_llbcs := [v_env]
+        arg_hvs := [hv_env]
+        shrArgs := []
+        hlen_pls := by rw [hsig_eq]; rfl
+        Φ_panic := iprop(True)
+        Ψ_itree := fun _ => iprop(True) }
+    ihave HProg := HAll $$ %γt_child %⊤ []
+    · ipureintro; exact syncN_sub_top
+    iunfold LLBCSharp.IrisWP.ProgFnSpecs at HProg
+    iunfold LLBC.Iris.LAllFnSpecs at HProg
+    iunfold LLBC.Iris.LWP at HProg
+    ihave Hcb_call := HProg $$ %idx_cb [Hown_env_c Hchild_it_c] Hth_c
+    · unfold LLBCSharp.IrisWP.funSpecPre
+      iexists cb_sem
+      have htm_cb : List.Forall₂
+          (fun p v_hv => LLBCSharp.IrisWP.TyMatchesLLBC p.2 v_hv.1 v_hv.2)
+          idx_cb.fd.params (idx_cb.arg_llbcs.zip idx_cb.arg_hvs) := by
+        dsimp only [idx_cb]
+        rw [hsig_eq]
+        exact .cons htm_env .nil
+      have hshr_cb : LLBCSharp.IrisWP.ShrTokMatch idx_cb.shrArgs
+          ((idx_cb.fd.params.zip (idx_cb.arg_llbcs.zip idx_cb.arg_hvs)).flatMap
+            fun q => LLBCSharp.IrisWP.llbcShrLeaves q.1.2 q.2.1 q.2.2) := by
+        dsimp only [idx_cb]
+        rw [hsig_eq]
+        dsimp only [LLBC.FunSig.toSymbolicStub, List.map, List.zip_cons_cons, List.zip_nil_left]
+        rw [List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_env]
+        exact .nil
       isplit
-      · ipureintro; exact ⟨rfl, rfl, rfl, rfl, htm_u, rfl, .nil⟩
-      isplitl []
-      · iunfold LLBC.Iris.ownVal; iunfold LLBC.Iris.HasValConcretizes
-        isplit; · ipureintro; rfl
-        iunfold LLBC.Iris.ownValCellsNoAddr
-        itrivial
-      isplitl []
-      · unfold LLBCSharp.IrisWP.rawShrTokBag; dsimp only [List.map]; itrivial
-      isplitl [HΨ]
-      · iexact HΨ
-      · dsimp only [List.zip]; iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
-    · iintro !>
-      ihave Hchild_it_c :
-          LeanDev.ITree.Iris.wpWith (spawnScopeMSpecs lp.fnEnv γt_child) ⊤ iprop(True)
-            (cb_sem [hv_env]) (fun _ => iprop(True)) $$ [Hchild_it]
-      · iapply Hchild_it
-      let idx_cb : LLBCSharp.IrisWP.FunSpecIdx (hlc := hlc) (GF := GF) (Eff := SpecE) lp.toSymbolicProg :=
-        { fnName := cbName
-          fd := { cb_sig.toSymbolicStub with locals := cb_locals, retVar := cb_retVar, body := cb_body }
-          hfd := hcb_fd
-          arg_pls := [vs_env]
-          arg_llbcs := [v_env]
-          arg_hvs := [hv_env]
-          shrArgs := []
-          hlen_pls := by rw [hsig_eq]; rfl
-          Φ_panic := iprop(True)
-          Ψ_itree := fun _ => iprop(True) }
-      ihave HProg := HAll $$ %γt_child %⊤ []
-      · ipureintro; exact syncN_sub_top
-      iunfold LLBCSharp.IrisWP.ProgFnSpecs at HProg
-      iunfold LLBC.Iris.LAllFnSpecs at HProg
-      iunfold LLBC.Iris.LWP at HProg
-      ihave Hcb_call := HProg $$ %idx_cb [Hown_env_c Hchild_it_c] Hth_c
-      · unfold LLBCSharp.IrisWP.funSpecPre
-        iexists cb_sem
-        have htm_cb : List.Forall₂
-            (fun p v_hv => LLBCSharp.IrisWP.TyMatchesLLBC p.2 v_hv.1 v_hv.2)
-            idx_cb.fd.params (idx_cb.arg_llbcs.zip idx_cb.arg_hvs) := by
-          dsimp only [idx_cb]
-          rw [hsig_eq]
-          exact .cons htm_env .nil
-        have hshr_cb : LLBCSharp.IrisWP.ShrTokMatch idx_cb.shrArgs
-            ((idx_cb.fd.params.zip (idx_cb.arg_llbcs.zip idx_cb.arg_hvs)).flatMap
-              fun q => LLBCSharp.IrisWP.llbcShrLeaves q.1.2 q.2.1 q.2.2) := by
-          dsimp only [idx_cb]
-          rw [hsig_eq]
-          dsimp only [LLBC.FunSig.toSymbolicStub, List.map, List.zip_cons_cons, List.zip_nil_left]
-          rw [List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_env]
-          exact .nil
-        isplit
-        · ipureintro
-          exact ⟨hcb_sem, by dsimp only [idx_cb]; rw [hsig_eq]; rfl,
-            by dsimp only [idx_cb]; rw [hsig_eq]; rfl, htm_cb, hshr_cb⟩
+      · ipureintro
+        exact ⟨hcb_sem, by dsimp only [idx_cb]; rw [hsig_eq]; rfl,
+          by dsimp only [idx_cb]; rw [hsig_eq]; rfl, htm_cb, hshr_cb⟩
+      isplitl [Hown_env_c]
+      · dsimp only [idx_cb, List.zip, List.zipWith]
+        iapply BI.BigSepL.bigSepL_cons.mpr
         isplitl [Hown_env_c]
-        · dsimp only [idx_cb, List.zip, List.zipWith]
-          iapply BI.BigSepL.bigSepL_cons.mpr
-          isplitl [Hown_env_c]
-          · isplit; · ipureintro; exact hll_env
-            · iexact Hown_env_c
-          · iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
-        isplitl []
-        · unfold LLBCSharp.IrisWP.rawShrTokBag; dsimp only [idx_cb, List.map]; itrivial
-        · iintro !>
-          dsimp only [idx_cb]
-          iexact Hchild_it_c
-      irevert Hcb_call
-      dsimp only [LLBCSharp.IrisWP.funSpecFn, LLBCSharp.IrisWP.funSpecArgs, idx_cb]
-      iintro Hcb_call
-      iapply (_root_.Iris.wp_wand) $$ Hcb_call
-      iintro %w _; itrivial
+        · isplit; · ipureintro; exact hll_env.1
+          · iexact Hown_env_c
+        · iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
+      isplitl []
+      · unfold LLBCSharp.IrisWP.rawShrTokBag; dsimp only [idx_cb, List.map]; itrivial
+      · iintro !>
+        dsimp only [idx_cb]
+        iexact Hchild_it_c
+    irevert Hcb_call
+    dsimp only [LLBCSharp.IrisWP.funSpecFn, LLBCSharp.IrisWP.funSpecArgs, idx_cb]
+    iintro Hcb_call
+    iapply (_root_.Iris.wp_wand) $$ Hcb_call
+    iintro %w _; itrivial
 
 end DetachedSpawn
 
@@ -3000,265 +2834,174 @@ theorem spawnJoinable_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
       (fun γt => spawnScopeMSpecs (hlc := hlc) (GF := GF) lp.fnEnv γt)
       lp (spawnJoinableExtern cbName τ_Env τ_R name) := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp
-  refine externFnBodySound_of_fSem (hlc := hlc) (st := st) (GF := GF)
-    (ef := spawnJoinableExtern cbName τ_Env τ_R name) hfind_sem ?_
-  intro instGS γt E hsub i hi_fn hi_fd hl_llbc hl_hvs htm hshr
-  letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
-  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := spawnScopeMSpecs lp.fnEnv γt }
   have henv_nb_sym : (LLBCSharp.toSymbolicTy τ_Env).hasBorrows = Bool.false :=
     (hasBorrows_toSymbolicTy τ_Env).trans henv_nb
   have henv_send_sym : (LLBCSharp.toSymbolicTy τ_Env).isSend = Bool.true :=
     (isSend_toSymbolicTy τ_Env).trans henv_send
   have henv_mut_sym : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false :=
     hasMutBorrows_false_of_hasBorrows_false henv_nb_sym
-  dsimp only [spawnJoinableExtern, spawnJoinableSig, LLBC.FunSig.toSymbolicStub, List.length] at hl_llbc hl_hvs
-  have hlen_pls : i.arg_pls.length = 1 := by
-    simpa [hi_fd, spawnJoinableExtern, spawnJoinableSig] using i.hlen_pls
-  obtain ⟨vs_env, hvs_eq⟩ : ∃ vs_env, i.arg_pls = [vs_env] := by
-    rcases x : i.arg_pls with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨v_env, hv_eq⟩ : ∃ v_env, i.arg_llbcs = [v_env] := by
-    rcases x : i.arg_llbcs with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨hv_env, hhv_eq⟩ : ∃ hv_env, i.arg_hvs = [hv_env] := by
-    rcases x : i.arg_hvs with _ | ⟨a, _ | _⟩ <;> simp_all
-  rw [hv_eq, hhv_eq] at htm hshr
-  dsimp only [spawnJoinableExtern, spawnJoinableSig, LLBC.FunSig.toSymbolicStub, List.map,
-    List.zip_cons_cons, List.zip_nil_left] at htm hshr
-  cases htm with
-  | cons htm_env htm_nil =>
-    cases htm_nil
-    have hleaves_env :
-        LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_Env) v_env hv_env = [] :=
-      llbcShrLeaves_eq_nil_of_hasBorrows henv_nb_sym htm_env
-    rw [List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_env] at hshr
-    have hshr_nil : i.shrArgs = [] := by
-      rcases hx : i.shrArgs with _ | ⟨_, _⟩
-      · rfl
-      · rw [hx] at hshr; cases hshr
-    rw [hvs_eq, hv_eq, hshr_nil]
-    simp only [List.zip, List.zipWith, BI.BigSepL.bigSepL_singleton.to_eq]
-    iintro #Hprog #HAll ⟨%hll_env, Hown_env⟩ Htoks Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
-      %hframe Hret_sz Hret_sl Hblocks
-    obtain ⟨hpb_len, hlb_len, hcal⟩ := hframe
-    have hpb_eq : paramBlocks.length = 1 := by simpa [hvs_eq] using hpb_len
-    have hlb_eq : localBlocks'.length = 1 := by
-      simpa [spawnJoinableExtern, spawnJoinablePLDecl] using hlb_len
-    rcases paramBlocks with _ | ⟨b_env, _ | _⟩ <;> try cases hpb_eq
-    rcases localBlocks' with _ | ⟨b_ch, _ | _⟩ <;> try cases hlb_eq
-    have henv : calleeEnv "env" = some b_env := by
-      simpa [spawnJoinableExtern, spawnJoinablePLDecl, PL.lookupVarBlock] using hcal "env"
-    have hch : calleeEnv "ch" = some b_ch := by
-      simpa [spawnJoinableExtern, spawnJoinablePLDecl, PL.lookupVarBlock] using hcal "ch"
-    have hret : calleeEnv "ret" = some retBlock := by
-      simpa [spawnJoinableExtern, spawnJoinablePLDecl, PL.lookupVarBlock] using hcal "ret"
-    have hplain_env : LLBC.OwnPlainValTyLLBC τ_Env v_env hv_env :=
-      tyMatchesLLBC_to_ownPlainValTyLLBC henv_nb htm_env
-    iunfold LLBC.Iris.ownVal at Hown_env
-    icases Hown_env with ⟨Hc_env, Hno_env⟩
-    ihave %hlen_v := LLBC.Iris.HasValConcretizes.length_eq $$ Hc_env
-    ihave Hown_env : LLBC.Iris.ownVal γt v_env vs_env $$ [Hc_env Hno_env]
-    · iunfold LLBC.Iris.ownVal; iframe Hc_env Hno_env
-    have hlen_env : vs_env.length = τ_Env.sizeof := hlen_v.trans hplain_env.sizeof_eq
-    have hpos_env : 1 ≤ τ_Env.sizeof := LLBC.Ty.sizeof_pos τ_Env
-    have hne_env : vs_env ≠ [] := by
-      intro hnil; rw [hnil, List.length_nil] at hlen_env; omega
-    have hne_rep_jh : List.replicate (joinHandleSpec τ_R).sizeof PL.Cell.bot ≠ [] := by
-      simp [LLBC.AdtSpec.sizeof]
-    irevert Hwp
-    rw [hhv_eq]
-    dsimp only [spawnJoinableExtern, spawnJoinableSem]
-    erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    erw [MagicSpecs.wpWith_specE_call]
-    iintro Hwp
-    ihave Hspec := (spawnScopeMSpecs_domain_spawn lp.fnEnv γt
-      (SpecCall.mk "spawn" "joinable" [.adt cbName .unit, hv_env, encodeTy τ_R]
-        none (.data (.adt "JoinHandle" .nat)))
-      E _ rfl) $$ Hwp
-    irevert Hspec
-    dsimp only [spawnExtraSpecs, magicSpecsOfCont, spawnContTbl]
-    rw [condContSpec_run]
-    simp only [_root_.and_self, ↓reduceIte]
-    rw [optContSpec_run, decodeTy_encode]
-    dsimp only
-    rw [optContSpec_run, hcb_sem]
-    dsimp only [spawnJoinableContSpec]
-    iintro Hspec
-    irevert Hblocks
-    simp only [spawnJoinablePLDecl, List.zipWith, List.map,
-      List.replicate, List.cons_append, List.nil_append, PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-    iintro ⟨Hbenv_sz, Hbenv_sl, Hbch_sz, Hbch_sl, _⟩
-    icases (PL.Iris.pointsToSlice_singleton ⟨b_ch, 0⟩ (.own 1) .bot).mp $$ Hbch_sl with Hbch_cell
-    iapply LLBC.Iris.lwp_of_wp
-    iapply (wp_callWrap_bind (lbs := [b_env, b_ch]) (retBlock := retBlock)
-      (retSz := (joinHandleSpec τ_R).sizeof))
-    dsimp only [List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
-      PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
-    rw [henv, hch, hret]
-    dsimp only
-    iapply PL.Iris.wp_seq
-    rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_ch, 0⟩]))).fillItem
-        (PL.Iris.Expr.alloc (1 + τ_R.sizeof)) =
-        (PL.Iris.Expr.val (.val [.ptr ⟨b_ch, 0⟩])).store (PL.Iris.Expr.alloc (1 + τ_R.sizeof)) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_ch, 0⟩]))))
-    iapply PL.Iris.wp_alloc
-    iintro !> %bi_chan Hbi_sz Hbi_sl
-    dsimp only [PL.Iris.EctxItem.fillItem]
-    iapply PL.Iris.wp_store_cell $$ Hbch_cell
-    iintro !> Hbch_cell
-    have hrep_split : List.replicate (1 + τ_R.sizeof) PL.Cell.bot =
-        PL.Cell.bot :: List.replicate τ_R.sizeof PL.Cell.bot := by
-      rw [Nat.add_comm 1 τ_R.sizeof, List.replicate_succ]
-    irevert Hbi_sl
-    rw [hrep_split, PL.Iris.pointsToSlice_cons]
-    iintro ⟨Hcell0, Hsl_pad⟩
-    irevert Hsl_pad
-    rw [show ({ blockId := bi_chan } : PL.Addr).shift 1 = ⟨bi_chan, 1⟩ from rfl]
-    iintro Hsl_pad
-    iintro !>
-    iapply PL.Iris.wp_seq
-    rw [← show (PL.Iris.EctxItem.storeL [.lit (.int 0)]).fillItem
-        ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch, 0⟩])).load 1) =
-        ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch, 0⟩])).load 1).store (.val (.val [.lit (.int 0)])) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.storeL [.lit (.int 0)]))
-    iapply PL.Iris.wp_load_cell $$ Hbch_cell
-    iintro !> Hbch_cell
-    dsimp only [PL.Iris.EctxItem.fillItem]
-    iapply PL.Iris.wp_store_cell $$ Hcell0
-    iintro !> Hcell0
-    iintro !>
-    iapply PL.Iris.wp_seq
-    iapply PL.Iris.wp_fork_chan_bind
-    iapply PL.Iris.wp_load_cell $$ Hbch_cell
-    iintro !> Hbch_cell
-    dsimp only [PL.Iris.ForkChanArgsWP]
-    iapply (PL.Iris.wp_load hlen_env hne_env) $$ Hbenv_sl
-    iintro !> Hbenv_sl
-    dsimp only [PL.Iris.ForkChanArgsWP, List.nil_append]
-    iapply _root_.Iris.fupd_wp
-    imod Hspec with ⟨%Φ_child, Hchild_it, Hk⟩
-    imod LLBC.Iris.llbcThread_alloc_empty with ⟨%γt_child, Hth_c⟩
-    imod chan_alloc with ⟨%γ_ch, Htok, Hpend⟩
-    let Ψ_res : Option (LLBC.DataVal × List LLBC.DataVal) → IProp GF :=
-      fun opt => match opt with | none => Φ_child none | some (r, _) => Φ_child (some r)
-    imod (CancelableInvariant.alloc_cofinite [] E ((LLBC.Iris.chanN .@ γ_ch) .@ (1 : Nat)))
-      with ⟨%γ_res, _, Ho_res_full, Halloc_res⟩
-    imod Halloc_res $$ %(chanResInv γ_ch γ_res Ψ_res) [Htok] with #Hcinv1
-    · inext; iunfold chanResInv; ileft; iexact Htok
-    icases (Fractional.fractional (Φ := fun q => CancelableInvariant.own (GF := GF) γ_res q)
-        (1 : Qp).half (1 : Qp).half).mp $$ [Ho_res_full] with ⟨Ho_res_p, Ho_res_c⟩
-    · rw [qp_half_add_half]; iexact Ho_res_full
-    imod (CancelableInvariant.alloc_cofinite [] E ((LLBC.Iris.chanN .@ γ_ch) .@ (0 : Nat)))
-      with ⟨%γ_chan, _, Ho_chan_full, Halloc_chan⟩
-    imod Halloc_chan $$ %(chanPhysInv τ_R bi_chan γ_chan γ_ch) [Hcell0] with #Hcinv0
-    · inext; iunfold chanPhysInv; ileft; iexact Hcell0
-    icases (Fractional.fractional (Φ := fun q => CancelableInvariant.own (GF := GF) γ_chan q)
-        (1 : Qp).half (1 : Qp).half).mp $$ [Ho_chan_full] with ⟨Ho_chan_jh, Ho_chan_h2⟩
-    · rw [qp_half_add_half]; iexact Ho_chan_full
-    icases (Fractional.fractional (Φ := fun q => CancelableInvariant.own (GF := GF) γ_chan q)
-        Qp.quarter Qp.quarter).mp $$ [Ho_chan_h2] with ⟨Ho_chan_p, Ho_chan_c⟩
-    · rw [qp_quarter_add_quarter]; iexact Ho_chan_h2
-    imod (jregTok_alloc bi_chan γ_chan) with ⟨%jid, #Hreg⟩
-    ihave Htok_join : joinToken jid τ_R Φ_child $$ [Ho_chan_p Ho_res_p]
-    · iunfold joinToken
-      iexists bi_chan, γ_chan, γ_ch, γ_res
-      isplit; · ipureintro; exact hret_send
-      iframe Hreg Hcinv0 Ho_chan_p Hcinv1 Ho_res_p
-    imod Hk $$ %jid Htok_join with Hwp_ret
-    irevert Hwp_ret
-    rw [LeanDev.ITree.Iris.wpWith_ret]
-    iintro HΨ
-    imod HΨ
-    imodintro
-    iapply PL.Iris.wp_fork_chan
-      $$ [HΨ Hbi_sz Ho_chan_jh Hbch_sz Hbch_cell Hbenv_sz Hbenv_sl Hret_sz Hret_sl]
-         [Hth_c Hown_env Htoks Hsl_pad Ho_chan_c Ho_res_c Hpend Hchild_it]
+  refine externFnBodySound_fSem_unary_plain (hlc := hlc) (st := st) (GF := GF)
+    (lp := lp) (ef := spawnJoinableExtern cbName τ_Env τ_R name) hfind_sem rfl henv_nb_sym rfl ?_
+  intro _ γt E hsub i hi_fn hi_fd hv_env vs_env v_env hvs_eq hv_eq hhv_eq hshr_nil
+    hplain_sym calleeEnv b_env localBlocks' retBlock hlb_len hcal
+  letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := spawnScopeMSpecs lp.fnEnv γt }
+  have hplain_env : LLBC.OwnPlainValTyLLBC τ_Env v_env hv_env := by
+    have h := LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mp hplain_sym
+    rwa [toLLBCTy_toSymbolicTy τ_Env] at h
+  have htm_env : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy τ_Env) v_env hv_env :=
+    .plain henv_nb_sym hplain_sym
+  have hleaves_env :
+      LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_Env) v_env hv_env = [] :=
+    llbcShrLeaves_eq_nil_of_hasBorrows henv_nb_sym htm_env
+  dsimp only [spawnJoinableExtern, spawnJoinablePLDecl, List.length] at hlb_len
+  obtain ⟨b_ch, rfl⟩ := list_exists_1_of_len_eq hlb_len
+  iintro #Hprog #HAll Hown_env Hwp Hret_sz Hret_sl Hbenv_sz Hbenv_sl Hloc
+  irevert Hloc
+  dsimp only [spawnJoinableExtern, spawnJoinablePLDecl, List.zip, List.zipWith, List.map,
+    List.replicate]
+  simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
+  iintro ⟨Hbch_sz, Hbch_sl, _⟩
+  unpack_callee_frame
+  iunfold LLBC.Iris.ownVal at Hown_env
+  icases Hown_env with ⟨Hc_env, Hno_env⟩
+  ihave %hlen_v := LLBC.Iris.HasValConcretizes.length_eq $$ Hc_env
+  ihave Hown_env : LLBC.Iris.ownVal γt v_env vs_env $$ [Hc_env Hno_env]
+  · iunfold LLBC.Iris.ownVal; iframe Hc_env Hno_env
+  have hlen_env : vs_env.length = τ_Env.sizeof := hlen_v.trans hplain_env.sizeof_eq
+  have hpos_env : 1 ≤ τ_Env.sizeof := LLBC.Ty.sizeof_pos τ_Env
+  have hne_env : vs_env ≠ [] := by
+    intro hnil; rw [hnil, List.length_nil] at hlen_env; omega
+  irevert Hwp
+  dsimp only [spawnJoinableExtern, spawnJoinableSem]
+  erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+  iintro Hwp
+  ihave Hspec := (spawnScopeMSpecs_domain_spawn lp.fnEnv γt
+    (SpecCall.mk "spawn" "joinable" [.adt cbName .unit, hv_env, encodeTy τ_R]
+      none (.data (.adt "JoinHandle" .nat)))
+    E _ rfl) $$ Hwp
+  irevert Hspec
+  dsimp only [spawnExtraSpecs, magicSpecsOfCont, spawnContTbl]
+  rw [condContSpec_run]
+  simp only [_root_.and_self, ↓reduceIte]
+  rw [optContSpec_run, decodeTy_encode]
+  dsimp only
+  rw [optContSpec_run, hcb_sem]
+  dsimp only [spawnJoinableContSpec]
+  iintro Hspec
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_ch, 0⟩ (.own 1) .bot).mp $$ Hbch_sl with Hbch_cell
+  iapply LLBC.Iris.lwp_of_wp
+  iapply (wp_callWrap_bind (lbs := [b_env, b_ch]) (retBlock := retBlock)
+    (retSz := (joinHandleSpec τ_R).sizeof))
+  dsimp only [List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+    PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+  rw [h_env, h_ch, h_ret]
+  dsimp only
+  pl_steps
+  iintro %bi_chan Hbi_sz Hbi_sl
+  have hrep_split : List.replicate (1 + τ_R.sizeof) PL.Cell.bot =
+      PL.Cell.bot :: List.replicate τ_R.sizeof PL.Cell.bot := by
+    rw [Nat.add_comm 1 τ_R.sizeof, List.replicate_succ]
+  irevert Hbi_sl
+  rw [hrep_split, PL.Iris.pointsToSlice_cons]
+  iintro ⟨Hcell0, Hsl_pad⟩
+  irevert Hsl_pad
+  rw [show ({ blockId := bi_chan } : PL.Addr).shift 1 = ⟨bi_chan, 1⟩ from rfl]
+  iintro Hsl_pad
+  pl_steps
+  iapply _root_.Iris.fupd_wp
+  imod Hspec with ⟨%Φ_child, Hchild_it, Hk⟩
+  imod LLBC.Iris.llbcThread_alloc_empty with ⟨%γt_child, Hth_c⟩
+  imod chan_alloc with ⟨%γ_ch, Htok, Hpend⟩
+  let Ψ_res : Option (LLBC.DataVal × List LLBC.DataVal) → IProp GF :=
+    fun opt => match opt with | none => Φ_child none | some (r, _) => Φ_child (some r)
+  imod (CancelableInvariant.alloc_cofinite [] E ((LLBC.Iris.chanN .@ γ_ch) .@ (1 : Nat)))
+    with ⟨%γ_res, _, Ho_res_full, Halloc_res⟩
+  imod Halloc_res $$ %(chanResInv γ_ch γ_res Ψ_res) [Htok] with #Hcinv1
+  · inext; iunfold chanResInv; ileft; iexact Htok
+  isplit_half Ho_res_full with Ho_res_p Ho_res_c
+  imod (CancelableInvariant.alloc_cofinite [] E ((LLBC.Iris.chanN .@ γ_ch) .@ (0 : Nat)))
+    with ⟨%γ_chan, _, Ho_chan_full, Halloc_chan⟩
+  imod Halloc_chan $$ %(chanPhysInv τ_R bi_chan γ_chan γ_ch) [Hcell0] with #Hcinv0
+  · inext; iunfold chanPhysInv; ileft; iexact Hcell0
+  isplit_half Ho_chan_full with Ho_chan_jh Ho_chan_h2
+  icases (Fractional.fractional (Φ := fun q => CancelableInvariant.own (GF := GF) γ_chan q)
+      Qp.quarter Qp.quarter).mp $$ [Ho_chan_h2] with ⟨Ho_chan_p, Ho_chan_c⟩
+  · rw [qp_quarter_add_quarter]; iexact Ho_chan_h2
+  imod (jregTok_alloc bi_chan γ_chan) with ⟨%jid, #Hreg⟩
+  ihave Htok_join : joinToken jid τ_R Φ_child $$ [Ho_chan_p Ho_res_p]
+  · iunfold joinToken
+    iexists bi_chan, γ_chan, γ_ch, γ_res
+    isplit; · ipureintro; exact hret_send
+    iframe Hreg Hcinv0 Ho_chan_p Hcinv1 Ho_res_p
+  imod Hk $$ %jid Htok_join with Hwp_ret
+  irevert Hwp_ret
+  rw [LeanDev.ITree.Iris.wpWith_ret]
+  iintro HΨ
+  imod HΨ
+  imodintro
+  rw [show [PL.Iris.Expr.val (.val vs_env)] = PL.Iris.EctxItem.valExprs [vs_env] from rfl]
+  iapply PL.Iris.wp_fork_chan
+    $$ [HΨ Hbi_sz Ho_chan_jh Hbch_sz Hbch_cell Hbenv_sz Hbenv_sl Hret_sz Hret_sl]
+       [Hth_c Hown_env Hsl_pad Ho_chan_c Ho_res_c Hpend Hchild_it]
+  · iintro !> !>
+    pl_steps
+    let v_ret_llbc : LLBC.Val :=
+      .adt (joinHandleSpec τ_R) (.nat jid) (.prod (.nat bi_chan) (.nat γ_chan)) [.ptr ⟨bi_chan, 0⟩]
+    have hplain_ret : LLBC.OwnPlainValTyLLBC (.adt (joinHandleSpec τ_R)) v_ret_llbc
+        (.adt "JoinHandle" (.nat jid)) :=
+      .adt (.nat jid) (by simp [LLBC.AdtSpec.sizeof])
+    have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC
+        (LLBCSharp.toSymbolicTy (.adt (joinHandleSpec τ_R))) v_ret_llbc
+        (.adt "JoinHandle" (.nat jid)) :=
+      .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr
+        (by simpa [toLLBCTy_toSymbolicTy] using hplain_ret))
+    iapply (@extern_post_plain hlc GF _ SpecE { mspecs := spawnScopeMSpecs lp.fnEnv γt }
+      γt E lp.toSymbolicProg i [.ptr ⟨bi_chan, 0⟩] v_ret_llbc (.adt "JoinHandle" (.nat jid))
+      (by rw [hi_fd]; simp [LLBC.FunSig.toSymbolicStub,
+        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+        henv_mut_sym])
+      (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl) (by rw [hi_fd]; exact htm_ret) (by rw [hi_fd]; rfl))
+      $$ [Hbi_sz Ho_chan_jh] [HΨ] []
+    · iunfold LLBC.Iris.ownVal
+      iunfold LLBC.Iris.HasValConcretizes
+      isplit; · ipureintro; exact ⟨rfl, by simp [LLBC.AdtSpec.sizeof]⟩
+      iunfold LLBC.Iris.ownValCellsNoAddr
+      isplit; · ipureintro; simp [LLBC.AdtSpec.sizeof]
+      erw [hadt_jh]
+      dsimp only [joinHandleSemAdtEntry]
+      isplit; · ipureintro; rfl
+      iframe Hreg Hbi_sz Ho_chan_jh
+    · imodintro; iexact HΨ
+    · rw [hi_fd]; simp [LLBC.FunSig.toSymbolicStub]
+      ipureintro; trivial
+  · iintro !>
+    ihave Hchild_it_c :
+        LeanDev.ITree.Iris.wpWith (spawnScopeMSpecs lp.fnEnv γt_child) ⊤ (Φ_child none)
+          (cb_sem [hv_env]) (fun (r_hv, _) => Φ_child (some r_hv)) $$ [Hchild_it]
+    · iapply Hchild_it
+    iapply (wp_threadRoot_chan_child (lp := lp) (cbName := cbName) (cb_sig := cb_sig)
+        (cb_sem := cb_sem) (τ_Env := τ_Env) (τ_R := τ_R) (regions := [])
+        hcb_fd hcb_sem hsig_eq (Or.inl rfl) hret_nb henv_send (fun _ => henv_mut_sym)
+        hplain_env.to_ownPlainValLLBC.isLLBC htm_env (by rw [hleaves_env]; exact .nil) (cid := γ_ch)
+        (bi_chan := bi_chan) (γ_chan := γ_chan) (γ_ch := γ_ch) (γ_res := γ_res)
+        (Φ_child := fun opt => match opt with | none => Φ_child none | some (r, _) => Φ_child (some r))
+        (Ψ_res := Ψ_res)
+        (Hpack_none := BI.entails_refl)
+        (Hpack_some := fun r_hv retHVs => by iintro _ H; iexact H))
+      $$ HAll Hth_c Hown_env [] Hsl_pad Hcinv0 Ho_chan_c Hcinv1 Ho_res_c Hpend [Hchild_it_c]
+    · unfold LLBCSharp.IrisWP.rawShrTokBag; dsimp only [List.map]; itrivial
     · iintro !>
-      iintro !>
-      iapply PL.Iris.wp_seq
-      rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
-          ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch, 0⟩])).load 1) =
-          (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store
-            ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch, 0⟩])).load 1) from rfl]
-      iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))))
-      iapply PL.Iris.wp_load_cell $$ Hbch_cell
-      iintro !> Hbch_cell
-      dsimp only [PL.Iris.EctxItem.fillItem]
-      iapply (PL.Iris.wp_store hne_rep_jh (by simp [LLBC.AdtSpec.sizeof])) $$ Hret_sl
-      iintro !> Hret_sl
-      iintro !>
-      iapply PL.Iris.wp_val
-      ihave Hbch_sl' : (⟨b_ch, 0⟩ ↦slice{.own 1} [.ptr ⟨bi_chan, 0⟩]) $$ [Hbch_cell]
-      · iapply (PL.Iris.pointsToSlice_singleton ⟨b_ch, 0⟩ (.own 1) (.ptr ⟨bi_chan, 0⟩)).mpr
-        iexact Hbch_cell
-      iapply (PL.Iris.wp_callWrap_ret (localBlocks := [b_env, b_ch]) (retBlock := retBlock)
-          (retSz := (joinHandleSpec τ_R).sizeof) (v_ret := [.ptr ⟨bi_chan, 0⟩])
-          [(b_env, vs_env), (b_ch, [.ptr ⟨bi_chan, 0⟩])] rfl
-          (by simp [LLBC.AdtSpec.sizeof]))
-        $$ [Hbenv_sz Hbenv_sl Hbch_sz Hbch_sl'] Hret_sz Hret_sl
-      · simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-        iframe Hbenv_sz Hbenv_sl Hbch_sz Hbch_sl'
-      iintro !>
-      let v_ret_llbc : LLBC.Val :=
-        .adt (joinHandleSpec τ_R) (.nat jid) (.prod (.nat bi_chan) (.nat γ_chan)) [.ptr ⟨bi_chan, 0⟩]
-      have hplain_ret : LLBC.OwnPlainValTyLLBC (.adt (joinHandleSpec τ_R)) v_ret_llbc
-          (.adt "JoinHandle" (.nat jid)) :=
-        .adt (.nat jid) (by simp [LLBC.AdtSpec.sizeof])
-      have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC
-          (LLBCSharp.toSymbolicTy (.adt (joinHandleSpec τ_R))) v_ret_llbc
-          (.adt "JoinHandle" (.nat jid)) :=
-        .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr
-          (by simpa [toLLBCTy_toSymbolicTy] using hplain_ret))
-      unfold LLBCSharp.IrisWP.funSpecPost
-      rw [hi_fd]
-      dsimp only [spawnJoinableExtern, spawnJoinableSig, LLBC.FunSig.toSymbolicStub,
-        LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, LLBCSharp.toSymbolicTy,
-        LLBCSharp.Ty.hasMutBorrows]
-      rw [henv_mut_sym]
-      simp only [Bool.false_eq_true, Bool.or_false, ↓reduceIte, List.zip_nil_left]
-      iexists v_ret_llbc, (.adt "JoinHandle" (.nat jid)), [], []
-      isplit
-      · ipureintro; exact ⟨rfl, rfl, rfl, rfl, htm_ret, rfl, .nil⟩
-      isplitl [Hbi_sz Ho_chan_jh]
-      · iunfold LLBC.Iris.ownVal
-        iunfold LLBC.Iris.HasValConcretizes
-        isplit; · ipureintro; exact ⟨rfl, by simp [LLBC.AdtSpec.sizeof]⟩
-        iunfold LLBC.Iris.ownValCellsNoAddr
-        isplit; · ipureintro; simp [LLBC.AdtSpec.sizeof]
-        erw [hadt_jh]
-        dsimp only [joinHandleSemAdtEntry]
-        isplit; · ipureintro; rfl
-        iframe Hreg Hbi_sz Ho_chan_jh
-      isplitl []
-      · unfold LLBCSharp.IrisWP.rawShrTokBag; dsimp only [List.map]; itrivial
-      isplitl [HΨ]
-      · iexact HΨ
-      · dsimp only [List.zip]; iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
-    · iintro !>
-      ihave Hchild_it_c :
-          LeanDev.ITree.Iris.wpWith (spawnScopeMSpecs lp.fnEnv γt_child) ⊤ (Φ_child none)
-            (cb_sem [hv_env]) (fun (r_hv, _) => Φ_child (some r_hv)) $$ [Hchild_it]
-      · iapply Hchild_it
-      iapply (wp_threadRoot_chan_child (lp := lp) (cbName := cbName) (cb_sig := cb_sig)
-          (cb_sem := cb_sem) (τ_Env := τ_Env) (τ_R := τ_R) (regions := [])
-          hcb_fd hcb_sem hsig_eq (Or.inl rfl) hret_nb henv_send (fun _ => henv_mut_sym)
-          hll_env htm_env (by rw [hleaves_env]; exact .nil) (cid := γ_ch)
-          (bi_chan := bi_chan) (γ_chan := γ_chan) (γ_ch := γ_ch) (γ_res := γ_res)
-          (Φ_child := fun opt => match opt with | none => Φ_child none | some (r, _) => Φ_child (some r))
-          (Ψ_res := Ψ_res)
-          (Hpack_none := BI.entails_refl)
-          (Hpack_some := fun r_hv retHVs => by iintro _ H; iexact H))
-        $$ HAll Hth_c Hown_env [Htoks] Hsl_pad Hcinv0 Ho_chan_c Hcinv1 Ho_res_c Hpend [Hchild_it_c]
-      · unfold LLBCSharp.IrisWP.rawShrTokBag; dsimp only [List.map]; itrivial
-      · iintro !>
-        simp only [List.isEmpty_nil, ↓reduceIte]
-        dsimp only [wpMWith, Ψ_res]
-        rw [LeanDev.ITree.Iris.wpWith_bind_eq]
-        iapply (LeanDev.ITree.Iris.wpWith_wand_fupd (MSpecs := spawnScopeMSpecs lp.fnEnv γt_child) (M := ⊤))
-          $$ [] [] Hchild_it_c
-        · iintro Hpn; imodintro; iexact Hpn
-        · iintro %res Hr
-          rcases res with ⟨r, backs⟩
-          rw [LeanDev.ITree.Iris.wpWith_ret]
-          imodintro; iexact Hr
+      simp only [List.isEmpty_nil, ↓reduceIte]
+      dsimp only [wpMWith, Ψ_res]
+      rw [LeanDev.ITree.Iris.wpWith_bind_eq]
+      iapply (LeanDev.ITree.Iris.wpWith_wand_fupd (MSpecs := spawnScopeMSpecs lp.fnEnv γt_child) (M := ⊤))
+        $$ [] [] Hchild_it_c
+      · iintro Hpn; imodintro; iexact Hpn
+      · iintro %res Hr
+        rcases res with ⟨r, backs⟩
+        rw [LeanDev.ITree.Iris.wpWith_ret]
+        imodintro; iexact Hr
 
 /-- Soundness of `join(h : JoinHandle<τ_R>) -> τ_R`: spin-polls `tag` via `wp_chan_poll_loop`,
     cancels `γ_res` via `chan_cancel_res`, transfers `ownVal γt_src v_ret vs_pad` to `γt` via
@@ -3276,345 +3019,198 @@ theorem join_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
       (fun γt => spawnScopeMSpecs (hlc := hlc) (GF := GF) lp.fnEnv γt)
       lp (joinExtern τ_R name) := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp
-  refine externFnBodySound_of_fSem (hlc := hlc) (st := st) (GF := GF)
-    (ef := joinExtern τ_R name) hfind_sem ?_
-  intro instGS γt E hsub i hi_fn hi_fd hl_llbc hl_hvs htm hshr
-  letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
-  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := spawnScopeMSpecs lp.fnEnv γt }
   have hret_nb_sym : (LLBCSharp.toSymbolicTy τ_R).hasBorrows = Bool.false :=
     (hasBorrows_toSymbolicTy τ_R).trans hret_nb
   have hret_mut_sym : (LLBCSharp.toSymbolicTy τ_R).hasMutBorrows = Bool.false :=
     hasMutBorrows_false_of_hasBorrows_false hret_nb_sym
-  dsimp only [joinExtern, joinSig, LLBC.FunSig.toSymbolicStub, List.length] at hl_llbc hl_hvs
-  have hlen_pls : i.arg_pls.length = 1 := by
-    simpa [hi_fd, joinExtern, joinSig] using i.hlen_pls
-  obtain ⟨vs_h, hvs_eq⟩ : ∃ vs_h, i.arg_pls = [vs_h] := by
-    rcases x : i.arg_pls with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨v_h, hv_eq⟩ : ∃ v_h, i.arg_llbcs = [v_h] := by
-    rcases x : i.arg_llbcs with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨hv_h, hhv_eq⟩ : ∃ hv_h, i.arg_hvs = [hv_h] := by
-    rcases x : i.arg_hvs with _ | ⟨a, _ | _⟩ <;> simp_all
-  rw [hv_eq, hhv_eq] at htm hshr
-  dsimp only [joinExtern, joinSig, LLBC.FunSig.toSymbolicStub, List.map,
-    List.zip_cons_cons, List.zip_nil_left] at htm hshr
-  cases htm with
-  | cons htm_h htm_nil =>
-    cases htm_nil
-    have hplain_h : LLBC.OwnPlainValTyLLBC (.adt (joinHandleSpec τ_R)) v_h hv_h :=
-      tyMatchesLLBC_to_ownPlainValTyLLBC rfl htm_h
-    obtain ⟨mv_h, ownAux_h, vs_jh, rfl, hnm_h, hmvt_h, hlen_jh⟩ :
-        ∃ mv_h ownAux_h vs_jh,
-          v_h = .adt (joinHandleSpec τ_R) mv_h ownAux_h vs_jh ∧
-          hv_h = .adt "JoinHandle" mv_h ∧
-          LLBC.ModelValHasTy mv_h .nat ∧
-          vs_jh.length = (joinHandleSpec τ_R).sizeof := by
-      cases hplain_h with
-      | adt hmv hl => exact ⟨_, _, _, rfl, rfl, hmv, hl⟩
-    obtain ⟨jid, rfl⟩ : ∃ jid : Nat, mv_h = .nat jid := by
-      cases hmvt_h with | nat j => exact ⟨j, rfl⟩
-    have hleaves_h :
-        LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy (.adt (joinHandleSpec τ_R)))
-          (.adt (joinHandleSpec τ_R) (.nat jid) ownAux_h vs_jh) (.adt "JoinHandle" (.nat jid)) = [] := rfl
-    simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil] at hshr
-    have hshr_nil : i.shrArgs = [] := by
-      rcases hx : i.shrArgs with _ | ⟨_, _⟩
-      · rfl
-      · rw [hx] at hshr; cases hshr
-    rw [hvs_eq, hv_eq, hshr_nil]
-    simp only [List.zip, List.zipWith, BI.BigSepL.bigSepL_singleton.to_eq]
-    iintro #Hprog #HAll ⟨%hll_h, Hown_h⟩ Htoks Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
-      %hframe Hret_sz Hret_sl Hblocks
-    obtain ⟨hpb_len, hlb_len, hcal⟩ := hframe
-    have hpb_eq : paramBlocks.length = 1 := by simpa [hvs_eq] using hpb_len
-    have hlb_eq : localBlocks'.length = 3 := by simpa [joinExtern, joinPLDecl] using hlb_len
-    rcases paramBlocks with _ | ⟨b_h, _ | _⟩ <;> try cases hpb_eq
-    rcases localBlocks' with _ | ⟨b_tag, _ | ⟨b_cond, _ | ⟨b_ok, _ | _⟩⟩⟩ <;> try cases hlb_eq
-    have hh : calleeEnv "h" = some b_h := by
-      simpa [joinExtern, joinPLDecl, PL.lookupVarBlock] using hcal "h"
-    have htag : calleeEnv "tag" = some b_tag := by
-      simpa [joinExtern, joinPLDecl, PL.lookupVarBlock] using hcal "tag"
-    have hcond : calleeEnv "cond" = some b_cond := by
-      simpa [joinExtern, joinPLDecl, PL.lookupVarBlock] using hcal "cond"
-    have hok : calleeEnv "ok" = some b_ok := by
-      simpa [joinExtern, joinPLDecl, PL.lookupVarBlock] using hcal "ok"
-    have hret : calleeEnv "ret" = some retBlock := by
-      simpa [joinExtern, joinPLDecl, PL.lookupVarBlock] using hcal "ret"
-    iunfold LLBC.Iris.ownVal at Hown_h
-    iunfold LLBC.Iris.HasValConcretizes at Hown_h
-    iunfold LLBC.Iris.ownValCellsNoAddr at Hown_h
-    icases Hown_h with ⟨%hconc_jh, _, Hown_h⟩
-    obtain ⟨hvs_jh_eq, _⟩ := hconc_jh
-    subst hvs_jh_eq
-    irevert Hown_h
-    erw [hadt_jh]
-    iintro Hown_h
-    cases ownAux_h with
-    | prod a_bi a_g =>
-      cases a_bi with
-      | nat bi_reg =>
-        cases a_g with
-        | nat γ_chan_reg =>
-          dsimp only [joinHandleSemAdtEntry]
-          icases Hown_h with ⟨%hvs_h_eq, #Hreg_h, Hbi_sz, Ho_chan_jh⟩
-          irevert Hwp
-          rw [hhv_eq, hnm_h]
-          dsimp only [joinExtern, joinSem]
-          erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-          erw [MagicSpecs.wpWith_specE_call]
-          iintro Hwp
-          ihave Hspec := (spawnScopeMSpecs_domain_join lp.fnEnv γt
-            (SpecCall.mk "join" "join" [.adt "JoinHandle" (.nat jid), encodeTy τ_R]
-              none (.optData (LLBC.eraseTyDataLLBC τ_R)))
-            E _ rfl) $$ Hwp
-          irevert Hspec
-          erw [show joinMagicSpecs.run
-              ⟨"join", "join", [.adt "JoinHandle" (.nat jid), encodeTy τ_R], none,
-                .optData (LLBC.eraseTyDataLLBC τ_R)⟩ E _ =
-              (condContSpec (("join" : String) = "join" ∧ ("JoinHandle" : String) = "JoinHandle")
-                (optContSpec (decodeTy (encodeTy τ_R)) fun τ =>
-                  joinContSpec jid τ (LLBC.eraseTyDataLLBC τ_R) "join"
-                    [.adt "JoinHandle" (.nat jid), encodeTy τ_R] none)).run E _ from rfl]
-          rw [condContSpec_run]
-          simp only [and_self, ↓reduceIte]
-          rw [optContSpec_run, decodeTy_encode]
-          dsimp only [joinContSpec]
-          iintro Hspec
-          irevert Hblocks
-          simp only [joinPLDecl, List.zipWith, List.map,
-            List.replicate, List.cons_append, List.nil_append, PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-          iintro ⟨Hbh_sz, Hbh_sl, Htag_sz, Htag_sl, Hcond_sz, Hcond_sl, Hok_sz, Hok_sl, _⟩
-          subst hvs_h_eq
-          icases (PL.Iris.pointsToSlice_singleton ⟨b_h, 0⟩ (.own 1) (.ptr ⟨bi_reg, 0⟩)).mp
-            $$ Hbh_sl with Hbh_cell
-          icases (PL.Iris.pointsToSlice_singleton ⟨b_tag, 0⟩ (.own 1) .bot).mp
-            $$ Htag_sl with Htag_cell
-          icases (PL.Iris.pointsToSlice_singleton ⟨b_cond, 0⟩ (.own 1) .bot).mp
-            $$ Hcond_sl with Hcond_cell
-          icases (PL.Iris.pointsToSlice_singleton ⟨b_ok, 0⟩ (.own 1) .bot).mp
-            $$ Hok_sl with Hok_cell
-          iapply LLBC.Iris.lwp_of_wp
-          iapply (wp_callWrap_bind (lbs := [b_h, b_tag, b_cond, b_ok]) (retBlock := retBlock)
-            (retSz := τ_R.sizeof))
-          iapply _root_.Iris.fupd_wp
-          imod Hspec with ⟨%Φ_child, -, Htok_join, Hk⟩
-          iunfold joinToken at Htok_join
-          icases Htok_join with ⟨%bi_chan, %γ_chan, %γ_ch, %γ_res, %hsend_τ, #Hreg_j, #Hcinv0, Ho_chan_q, #Hcinv1, Ho_res_h⟩
-          icases jregTok_agree $$ Hreg_h Hreg_j with ⟨%hbi_eq, %hgc_eq⟩
-          subst bi_reg; subst γ_chan_reg
-          ihave Ho_chan_3q : CancelableInvariant.own γ_chan Qp.threeQuarters $$ [Ho_chan_jh Ho_chan_q]
-          · have hcomb := Fractional.fractional
-              (Φ := fun q => CancelableInvariant.own (GF := GF) γ_chan q) (1 : Qp).half Qp.quarter
-            rw [qp_half_add_quarter] at hcomb
-            iapply hcomb.mpr; iframe Ho_chan_jh Ho_chan_q
-          imodintro
-          dsimp only [List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
-            PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
-          rw [hh, htag, hok, hret]
-          dsimp only
-          iapply PL.Iris.wp_seq
-          iapply (_root_.Iris.wp_wand) $$ [Ho_chan_3q Hbh_cell Htag_cell Hcond_cell]
-          · iapply (wp_chan_poll_loop hsub calleeEnv "h" "tag" "cond" hh htag hcond)
-              $$ Hcinv0 Ho_chan_3q Hbh_cell Htag_cell Hcond_cell
-          iintro %w ⟨%tag, %vs_pad, %c_cond', %⟨rfl, htag_cases, hlen_pad⟩,
-            Hbh_cell, Htag_cell, Hcond_cell, Hbi_cell0, Hbi_sl1, Htok_ch, Hres_branch⟩
-          dsimp only
-          iintro !>
-          iapply PL.Iris.wp_seq
-          rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_ok, 0⟩]))).fillItem
-              (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-                (.val (.val [.lit (.int 1)]))) =
-              (PL.Iris.Expr.val (.val [.ptr ⟨b_ok, 0⟩])).store
-                (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-                  (.val (.val [.lit (.int 1)]))) from rfl]
-          iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_ok, 0⟩]))))
-          rw [← show (PL.Iris.EctxItem.binopL .eq (.val (.val [.lit (.int 1)]))).fillItem
-              ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1) =
-              PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag, 0⟩])).load 1)
-                (.val (.val [.lit (.int 1)])) from rfl]
-          iapply (PL.Iris.wp_bind_fillItem (.binopL .eq (.val (.val [.lit (.int 1)]))))
-          iapply PL.Iris.wp_load_cell $$ Htag_cell
-          iintro !> Htag_cell
-          dsimp only [PL.Iris.EctxItem.fillItem]
-          iapply PL.Iris.wp_binop
-          iintro !>
-          dsimp only [PL.Iris.evalBinOp, PL.Iris.EctxItem.fillItem]
-          rcases htag_cases with rfl | rfl
-          · simp only [↓reduceIte]
-            icases Hres_branch with ⟨%v_ret, %r_hv, %retHVs, %γt_src, %hplain_ret, Hown_ret, #Hshot⟩
-            iapply PL.Iris.wp_store_cell $$ Hok_cell
-            iintro !> Hok_cell
-            iintro !>
-            rw [← show (PL.Iris.EctxItem.ite _ _).fillItem
-                ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok, 0⟩])).load 1) =
-                PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok, 0⟩])).load 1) _ _ from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.ite _ _))
-            iapply PL.Iris.wp_load_cell $$ Hok_cell
-            iintro !> Hok_cell
-            dsimp only [PL.Iris.EctxItem.fillItem]
-            iapply (PL.Iris.wp_ite_true (n := 1) (by omega))
-            iintro !>
-            iapply PL.Iris.wp_seq
-            rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
-                ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) 1).load τ_R.sizeof) =
-                (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store
-                  ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) 1).load τ_R.sizeof) from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))))
-            rw [← show (PL.Iris.EctxItem.load τ_R.sizeof).fillItem
-                (PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) 1) =
-                (PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) 1).load τ_R.sizeof from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.load τ_R.sizeof))
-            rw [← show (PL.Iris.EctxItem.proj 1).fillItem ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) =
-                PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) 1 from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.proj 1))
-            iapply PL.Iris.wp_load_cell $$ Hbh_cell
-            iintro !> Hbh_cell
-            dsimp only [PL.Iris.EctxItem.fillItem]
-            iapply PL.Iris.wp_proj
-            iintro !>
-            have hpos_r : 1 ≤ τ_R.sizeof := LLBC.Ty.sizeof_pos τ_R
-            have hne_pad : vs_pad ≠ [] := by
-              intro hnil; rw [hnil, List.length_nil] at hlen_pad; omega
-            have hne_rep_r : List.replicate τ_R.sizeof PL.Cell.bot ≠ [] := by
-              intro h; have h1 := congrArg List.length h; simp at h1; omega
-            have hlen_ret_eq : vs_pad.length = (List.replicate τ_R.sizeof PL.Cell.bot).length := by
-              simpa [List.length_replicate] using hlen_pad
-            rw [show ({ blockId := bi_chan } : PL.Addr).shift 1 = ⟨bi_chan, 1⟩ from rfl]
-            iapply (PL.Iris.wp_load hlen_pad hne_pad) $$ Hbi_sl1
-            iintro !> Hbi_sl1
-            iapply (PL.Iris.wp_store hne_rep_r hlen_ret_eq) $$ Hret_sl
-            iintro !> Hret_sl
-            iintro !>
-            iapply PL.Iris.wp_seq
-            rw [← show PL.Iris.EctxItem.free.fillItem ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) =
-                PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) from rfl]
-            iapply (PL.Iris.wp_bind_fillItem .free)
-            iapply PL.Iris.wp_load_cell $$ Hbh_cell
-            iintro !> Hbh_cell
-            dsimp only [PL.Iris.EctxItem.fillItem]
-            iapply _root_.Iris.fupd_wp
-            imod (chan_cancel_res hsub (cid := γ_ch) (γ_ch := γ_ch) (γ_res := γ_res)
-                (Φ_child := fun opt => match opt with | none => Φ_child none | some (r, _) => Φ_child (some r))
-                (opt_r := some (r_hv, retHVs))) $$ Hcinv1 Ho_res_h Htok_ch Hshot with HΦ_child
-            imodintro
-            ihave Hbi_sl_full : (⟨bi_chan, 0⟩ ↦slice{.own 1} (.lit (.int 1) :: vs_pad)) $$ [Hbi_cell0 Hbi_sl1]
-            · rw [PL.Iris.pointsToSlice_cons, show ({ blockId := bi_chan } : PL.Addr).shift 1 = ⟨bi_chan, 1⟩ from rfl]
-              iframe Hbi_cell0 Hbi_sl1
-            iapply (PL.Iris.wp_free (bi := bi_chan) (sz := 1 + τ_R.sizeof) (vs := .lit (.int 1) :: vs_pad)
-                (by simp only [List.length_cons, hlen_pad, Nat.add_comm])) $$ Hbi_sz Hbi_sl_full
-            iintro !>
-            iintro !>
-            obtain ⟨r_raw, hr_raw_eq⟩ := LLBC.exists_of_dataValHasTy hplain_ret.valHasType
-            iapply _root_.Iris.fupd_wp
-            irevert Hk HΦ_child
-            dsimp only [Option.map]
-            rw [← hr_raw_eq]
-            iintro Hk HΦ_child
-            imod Hk $$ %(some r_raw) HΦ_child with Hwp_ret
-            irevert Hwp_ret
-            dsimp only
-            rw [LeanDev.ITree.Iris.wpWith_ret]
-            iintro HΨ
-            imod HΨ
-            imodintro
-            iapply PL.Iris.wp_val
-            ihave Hbh_sl' : (⟨b_h, 0⟩ ↦slice{.own 1} [.ptr ⟨bi_chan, 0⟩]) $$ [Hbh_cell]
-            · iapply (PL.Iris.pointsToSlice_singleton ⟨b_h, 0⟩ (.own 1) (.ptr ⟨bi_chan, 0⟩)).mpr; iexact Hbh_cell
-            ihave Htag_sl' : (⟨b_tag, 0⟩ ↦slice{.own 1} [.lit (.int 1)]) $$ [Htag_cell]
-            · iapply (PL.Iris.pointsToSlice_singleton ⟨b_tag, 0⟩ (.own 1) (.lit (.int 1))).mpr; iexact Htag_cell
-            ihave Hcond_sl' : (⟨b_cond, 0⟩ ↦slice{.own 1} [c_cond']) $$ [Hcond_cell]
-            · iapply (PL.Iris.pointsToSlice_singleton ⟨b_cond, 0⟩ (.own 1) c_cond').mpr; iexact Hcond_cell
-            ihave Hok_sl' : (⟨b_ok, 0⟩ ↦slice{.own 1} [.lit (.int 1)]) $$ [Hok_cell]
-            · iapply (PL.Iris.pointsToSlice_singleton ⟨b_ok, 0⟩ (.own 1) (.lit (.int 1))).mpr; iexact Hok_cell
-            iapply (PL.Iris.wp_callWrap_ret (localBlocks := [b_h, b_tag, b_cond, b_ok]) (retBlock := retBlock)
-                (retSz := τ_R.sizeof) (v_ret := vs_pad)
-                [(b_h, [.ptr ⟨bi_chan, 0⟩]), (b_tag, [.lit (.int 1)]),
-                 (b_cond, [c_cond']), (b_ok, [.lit (.int 1)])] rfl hlen_pad)
-              $$ [Hbh_sz Hbh_sl' Htag_sz Htag_sl' Hcond_sz Hcond_sl' Hok_sz Hok_sl'] Hret_sz Hret_sl
-            · simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-              iframe Hbh_sz Hbh_sl' Htag_sz Htag_sl' Hcond_sz Hcond_sl' Hok_sz Hok_sl'
-            iintro !>
-            have hown_send : LLBC.Iris.ownVal (GF := GF) γt_src v_ret vs_pad ⊢
-                LLBC.Iris.ownVal (GF := GF) γt v_ret vs_pad :=
-              LLBC.Iris.ownVal_send hsend_τ hplain_ret
-            ihave Hown_ret_p : LLBC.Iris.ownVal γt v_ret vs_pad $$ [Hown_ret]
-            · iapply hown_send; iexact Hown_ret
-            have hsz_sym : (LLBCSharp.toSymbolicTy τ_R).sizeof = τ_R.sizeof := sizeof_toSymbolicTy τ_R
-            have hplain_sym := (@LLBCSharp.IrisWP.OwnPlainValTy.to_llbc
-              (LLBCSharp.toSymbolicTy τ_R) v_ret (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw)).mpr
-              (by rw [toLLBCTy_toSymbolicTy τ_R, hr_raw_eq]; exact hplain_ret)
-            have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy τ_R) v_ret
-                (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw) :=
-              .plain hret_nb_sym hplain_sym
-            have hleaves_ret : LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_R) v_ret
-                (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw) = [] :=
-              llbcShrLeaves_eq_nil_of_hasBorrows hret_nb_sym htm_ret
-            unfold LLBCSharp.IrisWP.funSpecPost
-            rw [hi_fd]
-            dsimp only [joinExtern, joinSig, LLBC.FunSig.toSymbolicStub,
-              LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, LLBCSharp.toSymbolicTy,
-              LLBCSharp.Ty.hasMutBorrows]
-            simp only [hret_mut_sym, Bool.false_eq_true, Bool.or_false, ↓reduceIte,
-              List.zip_nil_left]
-            iexists v_ret, (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw), [], []
-            isplit
-            · ipureintro
-              exact ⟨hlen_pad.trans hsz_sym.symm, hplain_ret.to_ownPlainValLLBC.isLLBC,
-                hplain_ret.to_ownPlainValLLBC.hasOuterLoan_false,
-                hplain_ret.sizeof_eq.trans hsz_sym.symm, htm_ret, rfl,
-                by rw [hleaves_ret]; exact .nil⟩
-            isplitl [Hown_ret_p]; · iexact Hown_ret_p
-            isplitl []
-            · unfold LLBCSharp.IrisWP.rawShrTokBag; dsimp only [List.map]; itrivial
-            isplitl [HΨ]; · iexact HΨ
-            · dsimp only [List.zip]; iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
-          · simp only [show ¬ ((-1 : Int) = 1) by decide, ↓reduceIte]
-            iapply PL.Iris.wp_store_cell $$ Hok_cell
-            iintro !> Hok_cell
-            iintro !>
-            rw [← show (PL.Iris.EctxItem.ite _ _).fillItem
-                ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok, 0⟩])).load 1) =
-                PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok, 0⟩])).load 1) _ _ from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.ite _ _))
-            iapply PL.Iris.wp_load_cell $$ Hok_cell
-            iintro !> Hok_cell
-            dsimp only [PL.Iris.EctxItem.fillItem]
-            iapply PL.Iris.wp_ite_false
-            iintro !>
-            iapply PL.Iris.wp_seq
-            rw [← show PL.Iris.EctxItem.free.fillItem ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) =
-                PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_h, 0⟩])).load 1) from rfl]
-            iapply (PL.Iris.wp_bind_fillItem .free)
-            iapply PL.Iris.wp_load_cell $$ Hbh_cell
-            iintro !> Hbh_cell
-            dsimp only [PL.Iris.EctxItem.fillItem]
-            iapply _root_.Iris.fupd_wp
-            imod (chan_cancel_res hsub (cid := γ_ch) (γ_ch := γ_ch) (γ_res := γ_res)
-                (Φ_child := fun opt => match opt with | none => Φ_child none | some (r, _) => Φ_child (some r))
-                (opt_r := none)) $$ Hcinv1 Ho_res_h Htok_ch Hres_branch with HΦ_none
-            imodintro
-            ihave Hbi_sl_full : (⟨bi_chan, 0⟩ ↦slice{.own 1} (.lit (.int (-1)) :: vs_pad)) $$ [Hbi_cell0 Hbi_sl1]
-            · rw [PL.Iris.pointsToSlice_cons, show ({ blockId := bi_chan } : PL.Addr).shift 1 = ⟨bi_chan, 1⟩ from rfl]
-              iframe Hbi_cell0 Hbi_sl1
-            iapply (PL.Iris.wp_free (bi := bi_chan) (sz := 1 + τ_R.sizeof) (vs := .lit (.int (-1)) :: vs_pad)
-                (by simp only [List.length_cons, hlen_pad, Nat.add_comm])) $$ Hbi_sz Hbi_sl_full
-            iintro !>
-            iintro !>
-            iapply PL.Iris.wp_val
-            iapply PL.Iris.wp_callWrap_panic
-            iintro !>
-            dsimp only [LLBCSharp.IrisWP.funSpecPost]
-            irevert Hk HΦ_none
-            dsimp only [Option.map]
-            iintro Hk HΦ_none
-            imod Hk $$ %none HΦ_none with Hwp_pan
-            irevert Hwp_pan
-            dsimp only
-            rw [LeanDev.ITree.Iris.wpWith_panic]
-            iintro Hpan
-            iexact Hpan
-        | _ => dsimp only [joinHandleSemAdtEntry]; iexfalso; iexact Hown_h
-      | _ => dsimp only [joinHandleSemAdtEntry]; iexfalso; iexact Hown_h
-    | _ => dsimp only [joinHandleSemAdtEntry]; iexfalso; iexact Hown_h
+  refine externFnBodySound_fSem_unary_plain (hlc := hlc) (st := st) (GF := GF)
+    (lp := lp) (ef := joinExtern τ_R name) hfind_sem rfl rfl rfl ?_
+  intro _ γt E hsub i hi_fn hi_fd hv_h vs_h v_h hvs_eq hv_eq hhv_eq hshr_nil
+    hplain_sym calleeEnv b_h localBlocks' retBlock hlb_len hcal
+  letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := spawnScopeMSpecs lp.fnEnv γt }
+  have hplain_h : LLBC.OwnPlainValTyLLBC (.adt (joinHandleSpec τ_R)) v_h hv_h := by
+    have h := LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mp hplain_sym
+    rwa [toLLBCTy_toSymbolicTy (.adt (joinHandleSpec τ_R))] at h
+  cases hplain_h with
+  | adt hmv hlen_jh =>
+  rename_i ownAux_h vs_jh
+  obtain ⟨jid, rfl⟩ := ModelValHasTy.inv_nat hmv
+  dsimp only [joinExtern, joinPLDecl, List.length] at hlb_len
+  obtain ⟨b_tag, b_cond, b_ok, rfl⟩ := list_exists_3_of_len_eq hlb_len
+  iintro #Hprog #HAll Hown_h Hwp Hret_sz Hret_sl Hbh_sz Hbh_sl Hloc
+  irevert Hloc
+  dsimp only [joinExtern, joinPLDecl, List.zip, List.zipWith, List.map, List.replicate]
+  simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
+  iintro ⟨Htag_sz, Htag_sl, Hcond_sz, Hcond_sl, Hok_sz, Hok_sl, _⟩
+  unpack_callee_frame
+  iunfold LLBC.Iris.ownVal at Hown_h
+  iunfold LLBC.Iris.HasValConcretizes at Hown_h
+  iunfold LLBC.Iris.ownValCellsNoAddr at Hown_h
+  icases Hown_h with ⟨%hconc_jh, _, Hown_h⟩
+  obtain ⟨hvs_jh_eq, _⟩ := hconc_jh
+  subst hvs_jh_eq
+  irevert Hown_h
+  erw [hadt_jh]
+  iintro Hown_h
+  decode_model_val ownAux_h using [joinHandleSemAdtEntry]
+  rename_i bi_reg γ_chan_reg
+  dsimp only [joinHandleSemAdtEntry]
+  icases Hown_h with ⟨%hvs_h_eq, #Hreg_h, Hbi_sz, Ho_chan_jh⟩
+  irevert Hwp
+  dsimp only [joinExtern, joinSem]
+  erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+  iintro Hwp
+  ihave Hspec := (spawnScopeMSpecs_domain_join lp.fnEnv γt
+    (SpecCall.mk "join" "join" [.adt "JoinHandle" (.nat jid), encodeTy τ_R]
+      none (.optData (LLBC.eraseTyDataLLBC τ_R)))
+    E _ rfl) $$ Hwp
+  irevert Hspec
+  erw [show joinMagicSpecs.run
+      ⟨"join", "join", [.adt "JoinHandle" (.nat jid), encodeTy τ_R], none,
+        .optData (LLBC.eraseTyDataLLBC τ_R)⟩ E _ =
+      (condContSpec (("join" : String) = "join" ∧ ("JoinHandle" : String) = "JoinHandle")
+        (optContSpec (decodeTy (encodeTy τ_R)) fun τ =>
+          joinContSpec jid τ (LLBC.eraseTyDataLLBC τ_R) "join"
+            [.adt "JoinHandle" (.nat jid), encodeTy τ_R] none)).run E _ from rfl]
+  rw [condContSpec_run]
+  simp only [and_self, ↓reduceIte]
+  rw [optContSpec_run, decodeTy_encode]
+  dsimp only [joinContSpec]
+  iintro Hspec
+  injection hvs_h_eq with h_elem
+  subst h_elem
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_h, 0⟩ (.own 1) (.ptr ⟨bi_reg, 0⟩)).mp
+    $$ Hbh_sl with Hbh_cell
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_tag, 0⟩ (.own 1) .bot).mp
+    $$ Htag_sl with Htag_cell
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_cond, 0⟩ (.own 1) .bot).mp
+    $$ Hcond_sl with Hcond_cell
+  icases (PL.Iris.pointsToSlice_singleton ⟨b_ok, 0⟩ (.own 1) .bot).mp
+    $$ Hok_sl with Hok_cell
+  iapply LLBC.Iris.lwp_of_wp
+  iapply (wp_callWrap_bind (lbs := [b_h, b_tag, b_cond, b_ok]) (retBlock := retBlock)
+    (retSz := τ_R.sizeof))
+  iapply _root_.Iris.fupd_wp
+  imod Hspec with ⟨%Φ_child, -, Htok_join, Hk⟩
+  iunfold joinToken at Htok_join
+  icases Htok_join with ⟨%bi_chan, %γ_chan, %γ_ch, %γ_res, %hsend_τ, #Hreg_j, #Hcinv0, Ho_chan_q, #Hcinv1, Ho_res_h⟩
+  icases jregTok_agree $$ Hreg_h Hreg_j with ⟨%hbi_eq, %hgc_eq⟩
+  subst bi_reg; subst γ_chan_reg
+  ihave Ho_chan_3q : CancelableInvariant.own γ_chan Qp.threeQuarters $$ [Ho_chan_jh Ho_chan_q]
+  · have hcomb := Fractional.fractional
+      (Φ := fun q => CancelableInvariant.own (GF := GF) γ_chan q) (1 : Qp).half Qp.quarter
+    rw [qp_half_add_quarter] at hcomb
+    iapply hcomb.mpr; iframe Ho_chan_jh Ho_chan_q
+  imodintro
+  dsimp only [List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+    PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+  rw [h_h, h_tag, h_ok, h_ret]
+  dsimp only
+  iapply PL.Iris.wp_seq
+  iapply (_root_.Iris.wp_wand) $$ [Ho_chan_3q Hbh_cell Htag_cell Hcond_cell]
+  · iapply (wp_chan_poll_loop hsub calleeEnv "h" "tag" "cond" h_h h_tag h_cond)
+      $$ Hcinv0 Ho_chan_3q Hbh_cell Htag_cell Hcond_cell
+  iintro %w ⟨%tag, %vs_pad, %c_cond', %⟨rfl, htag_cases, hlen_pad⟩,
+    Hbh_cell, Htag_cell, Hcond_cell, Hbi_cell0, Hbi_sl1, Htok_ch, Hres_branch⟩
+  dsimp only
+  iintro !>
+  pl_steps
+  rcases htag_cases with rfl | rfl
+  · simp only [↓reduceIte]
+    icases Hres_branch with ⟨%v_ret, %r_hv, %retHVs, %γt_src, %hplain_ret, Hown_ret, #Hshot⟩
+    have hpos_r : 1 ≤ τ_R.sizeof := LLBC.Ty.sizeof_pos τ_R
+    have hne_pad : vs_pad ≠ [] := by
+      intro hnil; rw [hnil, List.length_nil] at hlen_pad; omega
+    have hne_rep_r : List.replicate τ_R.sizeof PL.Cell.bot ≠ [] := by
+      intro h; have h1 := congrArg List.length h; simp at h1; omega
+    have hlen_ret_eq : vs_pad.length = (List.replicate τ_R.sizeof PL.Cell.bot).length := by
+      simpa [List.length_replicate] using hlen_pad
+    pl_steps
+    dsimp only [PL.PLVal.int, ↓reduceIte]
+    pl_steps
+    iapply _root_.Iris.fupd_wp
+    imod (chan_cancel_res hsub (cid := γ_ch) (γ_ch := γ_ch) (γ_res := γ_res)
+        (Φ_child := fun opt => match opt with | none => Φ_child none | some (r, _) => Φ_child (some r))
+        (opt_r := some (r_hv, retHVs))) $$ Hcinv1 Ho_res_h Htok_ch Hshot with HΦ_child
+    imodintro
+    ihave Hbi_sl_full : (⟨bi_chan, 0⟩ ↦slice{.own 1} (.lit (.int 1) :: vs_pad)) $$ [Hbi_cell0 Hbi_sl1]
+    · rw [PL.Iris.pointsToSlice_cons, show ({ blockId := bi_chan } : PL.Addr).shift 1 = ⟨bi_chan, 1⟩ from rfl]
+      iframe Hbi_cell0 Hbi_sl1
+    iapply (PL.Iris.wp_free (bi := bi_chan) (sz := 1 + τ_R.sizeof) (vs := .lit (.int 1) :: vs_pad)
+        (by simp only [List.length_cons, hlen_pad, Nat.add_comm])) $$ Hbi_sz Hbi_sl_full
+    iintro !> !>
+    obtain ⟨r_raw, hr_raw_eq⟩ := LLBC.exists_of_dataValHasTy hplain_ret.valHasType
+    iapply _root_.Iris.fupd_wp
+    irevert Hk HΦ_child
+    dsimp only [Option.map]
+    rw [← hr_raw_eq]
+    iintro Hk HΦ_child
+    imod Hk $$ %(some r_raw) HΦ_child with Hwp_ret
+    irevert Hwp_ret
+    dsimp only
+    rw [LeanDev.ITree.Iris.wpWith_ret]
+    iintro HΨ
+    imod HΨ
+    imodintro
+    pl_steps
+    have hown_send : LLBC.Iris.ownVal (GF := GF) γt_src v_ret vs_pad ⊢
+        LLBC.Iris.ownVal (GF := GF) γt v_ret vs_pad :=
+      LLBC.Iris.ownVal_send hsend_τ hplain_ret
+    ihave Hown_ret_p : LLBC.Iris.ownVal γt v_ret vs_pad $$ [Hown_ret]
+    · iapply hown_send; iexact Hown_ret
+    have hsz_sym : (LLBCSharp.toSymbolicTy τ_R).sizeof = τ_R.sizeof := sizeof_toSymbolicTy τ_R
+    have hplain_sym := (@LLBCSharp.IrisWP.OwnPlainValTy.to_llbc
+      (LLBCSharp.toSymbolicTy τ_R) v_ret (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw)).mpr
+      (by rw [toLLBCTy_toSymbolicTy τ_R, hr_raw_eq]; exact hplain_ret)
+    have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy τ_R) v_ret
+        (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw) :=
+      .plain hret_nb_sym hplain_sym
+    have hleaves_ret : LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_R) v_ret
+        (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw) = [] :=
+      llbcShrLeaves_eq_nil_of_hasBorrows hret_nb_sym htm_ret
+    iapply (@extern_post_plain hlc GF _ SpecE { mspecs := spawnScopeMSpecs lp.fnEnv γt }
+      γt E lp.toSymbolicProg i vs_pad v_ret (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw)
+      (by rw [hi_fd]; simp [LLBC.FunSig.toSymbolicStub,
+        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
+        hret_mut_sym])
+      (by rw [hi_fd]; exact hlen_pad.trans hsz_sym.symm)
+      hplain_ret.to_ownPlainValLLBC.isLLBC hplain_ret.to_ownPlainValLLBC.hasOuterLoan_false
+      (by rw [hi_fd]; exact hplain_ret.sizeof_eq.trans hsz_sym.symm)
+      (by rw [hi_fd]; exact htm_ret)
+      (by rw [hi_fd]; exact hleaves_ret))
+      $$ Hown_ret_p [HΨ] []
+    · imodintro; iexact HΨ
+    · rw [hi_fd]; dsimp only [joinExtern, joinSig, LLBC.FunSig.toSymbolicStub, List.map]
+      simp only [List.zip_nil_left, BI.BigSepL.bigSepL_nil.to_eq]; itrivial
+  · simp only [show ¬ ((-1 : Int) = 1) by decide, ↓reduceIte]
+    pl_steps
+    dsimp only [PL.PLVal.int, ↓reduceIte]
+    pl_steps
+    iapply _root_.Iris.fupd_wp
+    imod (chan_cancel_res hsub (cid := γ_ch) (γ_ch := γ_ch) (γ_res := γ_res)
+        (Φ_child := fun opt => match opt with | none => Φ_child none | some (r, _) => Φ_child (some r))
+        (opt_r := none)) $$ Hcinv1 Ho_res_h Htok_ch Hres_branch with HΦ_none
+    imodintro
+    ihave Hbi_sl_full : (⟨bi_chan, 0⟩ ↦slice{.own 1} (.lit (.int (-1)) :: vs_pad)) $$ [Hbi_cell0 Hbi_sl1]
+    · rw [PL.Iris.pointsToSlice_cons, show ({ blockId := bi_chan } : PL.Addr).shift 1 = ⟨bi_chan, 1⟩ from rfl]
+      iframe Hbi_cell0 Hbi_sl1
+    iapply (PL.Iris.wp_free (bi := bi_chan) (sz := 1 + τ_R.sizeof) (vs := .lit (.int (-1)) :: vs_pad)
+        (by simp only [List.length_cons, hlen_pad, Nat.add_comm])) $$ Hbi_sz Hbi_sl_full
+    iintro !> !>
+    iapply _root_.Iris.fupd_wp
+    irevert Hk HΦ_none
+    dsimp only [Option.map]
+    iintro Hk HΦ_none
+    imod Hk $$ %none HΦ_none with Hwp_pan
+    irevert Hwp_pan
+    dsimp only
+    rw [LeanDev.ITree.Iris.wpWith_panic]
+    iintro Hpan
+    imodintro
+    pl_steps
+    unfold LLBCSharp.IrisWP.funSpecPost
+    iexact Hpan
 
 end JoinHandleSpawnAndJoin
 
@@ -3659,66 +3255,36 @@ private theorem rawShrTokBag_split_append {hlc : HasLC} {GF : BundledGFunctors}
     icases rawShrTokBag_split_append xs ys $$ Htl with ⟨Hx, Hy⟩
     iframe Hhd Hx Hy
 
+local macro "pl_s" : tactic => `(tactic| ((repeat iapply _root_.Iris.BI.later_intro); pl_step))
+
 private theorem wp_free_two_channels_panic {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {E : CoPset}
+    [LLBC.Iris.LLBCBaseGS hlc GF] {E : CoPset}
     {lbs : List PL.BlockId} {retBlock : PL.BlockId} {retSz : Nat}
     {Φ : PL.Iris.RtVal → IProp GF}
-    {b_ch1 b_ch2 bi_chan1 bi_chan2 : PL.BlockId}
-    {sz1 sz2 : Nat} {tag1 tag2 : Int} {vs1 vs2 : PL.PLVal}
-    (hlen1 : vs1.length = sz1) (hlen2 : vs2.length = sz2)
+    {b_ch2 bi_chan2 : PL.BlockId}
+    {sz2 : Nat} {tag2 : Int} {vs2 : PL.PLVal}
+    (hlen2 : vs2.length = sz2)
     (P : IProp GF) :
-    letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
-    (⟨b_ch1, 0⟩ ↦cell .ptr ⟨bi_chan1, 0⟩) -∗
     (⟨b_ch2, 0⟩ ↦cell .ptr ⟨bi_chan2, 0⟩) -∗
-    (bi_chan1 ↦sz{.own 1} (1 + sz1)) -∗
-    (⟨bi_chan1, 0⟩ ↦cell .lit (.int tag1)) -∗
-    (⟨bi_chan1, 1⟩ ↦slice{.own 1} vs1) -∗
     (bi_chan2 ↦sz{.own 1} (1 + sz2)) -∗
     (⟨bi_chan2, 0⟩ ↦cell .lit (.int tag2)) -∗
     (⟨bi_chan2, 1⟩ ↦slice{.own 1} vs2) -∗
-    ▷ P -∗
+    P -∗
     (P -∗ |={E}=> Φ (.eff .panic)) -∗
-    WP (PL.Iris.Expr.seq (PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1))
-          (PL.Iris.Expr.seq (PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1))
-            (.val (.eff .panic))))
+    WP (PL.Iris.Expr.seq (PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1))
+          (.val (.eff .panic)))
       @ st; E {{ w, WP (PL.Iris.Expr.callWrap lbs retBlock retSz (.val w)) @ st; E {{ Φ }} }} := by
-  letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
-  iintro Hch1 Hch2 Hbi1_sz Hbi1_c0 Hbi1_sl1 Hbi2_sz Hbi2_c0 Hbi2_sl1 HP Hdone
-  ihave Hbi1_sl : (⟨bi_chan1, 0⟩ ↦slice{.own 1} (.lit (.int tag1) :: vs1)) $$ [Hbi1_c0 Hbi1_sl1]
-  · rw [PL.Iris.pointsToSlice_cons, show ({ blockId := bi_chan1 } : PL.Addr).shift 1 = ⟨bi_chan1, 1⟩ from rfl]
-    iframe Hbi1_c0 Hbi1_sl1
+  iintro Hch2 Hbi2_sz Hbi2_c0 Hbi2_sl1 HP Hdone
   ihave Hbi2_sl : (⟨bi_chan2, 0⟩ ↦slice{.own 1} (.lit (.int tag2) :: vs2)) $$ [Hbi2_c0 Hbi2_sl1]
   · rw [PL.Iris.pointsToSlice_cons, show ({ blockId := bi_chan2 } : PL.Addr).shift 1 = ⟨bi_chan2, 1⟩ from rfl]
     iframe Hbi2_c0 Hbi2_sl1
-  iapply PL.Iris.wp_seq
-  rw [← show PL.Iris.EctxItem.free.fillItem ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) =
-      PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) from rfl]
-  iapply (PL.Iris.wp_bind_fillItem .free)
-  iapply PL.Iris.wp_load_cell $$ Hch1
-  iintro !> Hch1
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply (PL.Iris.wp_free (bi := bi_chan1) (sz := 1 + sz1) (vs := .lit (.int tag1) :: vs1)
-    (by simp only [List.length_cons, hlen1, Nat.add_comm])) $$ Hbi1_sz Hbi1_sl
-  iintro !>
-  iintro !>
-  iapply PL.Iris.wp_seq
-  rw [← show PL.Iris.EctxItem.free.fillItem ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) =
-      PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) from rfl]
-  iapply (PL.Iris.wp_bind_fillItem .free)
-  iapply PL.Iris.wp_load_cell $$ Hch2
-  iintro !> Hch2
-  dsimp only [PL.Iris.EctxItem.fillItem]
-  iapply (PL.Iris.wp_free (bi := bi_chan2) (sz := 1 + sz2) (vs := .lit (.int tag2) :: vs2)
-    (by simp only [List.length_cons, hlen2, Nat.add_comm])) $$ Hbi2_sz Hbi2_sl
-  iintro !>
-  iintro !>
-  iapply PL.Iris.wp_val
+  have hlen_f2 : (PL.Cell.lit (.int tag2) :: vs2).length = 1 + sz2 := by
+    simp only [List.length_cons, hlen2, Nat.add_comm]
   iapply _root_.Iris.fupd_wp
   ihave HΦf := Hdone $$ HP
   imod HΦf with HΦ
   imodintro
-  iapply PL.Iris.wp_callWrap_panic
-  iintro !>
+  repeat (first | iintro !> | pl_step | dsimp only)
   iexact HΦ
 
 /-- `LLBC` signature for `scope2_<cb1>_<cb2><'r_env>(env1 : τ_Env1, env2 : τ_Env2) -> (τ_R1, τ_R2)`. -/
@@ -3855,15 +3421,14 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
     hasMutBorrows_false_of_hasBorrows_false hret1_nb_sym
   have hret2_mut_sym : (LLBCSharp.toSymbolicTy τ_R2).hasMutBorrows = Bool.false :=
     hasMutBorrows_false_of_hasBorrows_false hret2_nb_sym
-  dsimp only [scope2Extern, scope2Sig, LLBC.FunSig.toSymbolicStub, List.length] at hl_llbc hl_hvs
+  dsimp only [scope2Extern, scope2Sig, LLBC.FunSig.toSymbolicStub] at hl_llbc hl_hvs
+  have hlen_llbc : i.arg_llbcs.length = 2 := by simpa using hl_llbc
+  have hlen_hvs : i.arg_hvs.length = 2 := by simpa using hl_hvs
   have hlen_pls : i.arg_pls.length = 2 := by
     simpa [hi_fd, scope2Extern, scope2Sig] using i.hlen_pls
-  obtain ⟨vs1, vs2, hvs_eq⟩ : ∃ vs1 vs2, i.arg_pls = [vs1, vs2] := by
-    rcases x : i.arg_pls with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> simp_all
-  obtain ⟨v1, v2, hv_eq⟩ : ∃ v1 v2, i.arg_llbcs = [v1, v2] := by
-    rcases x : i.arg_llbcs with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> simp_all
-  obtain ⟨hv1, hv2, hhv_eq⟩ : ∃ hv1 hv2, i.arg_hvs = [hv1, hv2] := by
-    rcases x : i.arg_hvs with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> simp_all
+  obtain ⟨vs1, vs2, hvs_eq⟩ := list_exists_2_of_len_eq hlen_pls
+  obtain ⟨v1, v2, hv_eq⟩ := list_exists_2_of_len_eq hlen_llbc
+  obtain ⟨hv1, hv2, hhv_eq⟩ := list_exists_2_of_len_eq hlen_hvs
   rw [hv_eq, hhv_eq] at htm hshr
   dsimp only [scope2Extern, scope2Sig, LLBC.FunSig.toSymbolicStub, List.map,
     List.zip_cons_cons, List.zip_nil_left] at htm hshr
@@ -3876,11 +3441,12 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
       obtain ⟨shrArgs1, shrArgs2, hshr_eq, hsm1, hsm2⟩ :=
         LLBCSharp.IrisWP.ShrTokMatch.split_append hshr
       rw [hvs_eq, hv_eq, hshr_eq, List.map_append]
-      simp only [List.zip, List.zipWith, BI.BigSepL.bigSepL_cons.to_eq, BI.BigSepL.bigSepL_nil.to_eq]
+      simp only [List.zip_cons_cons, List.zip_nil_left,
+        BI.BigSepL.bigSepL_cons.to_eq, BI.BigSepL.bigSepL_nil.to_eq]
       iintro #Hprog #HAll ⟨⟨%hll1, Hown1⟩, ⟨%hll2, Hown2⟩, -⟩ Htoks Hwp
         %calleeEnv %paramBlocks %localBlocks' %retBlock %hframe Hret_sz Hret_sl Hblocks
       obtain ⟨hpb_len, hlb_len, hcal⟩ := hframe
-      have hpb_eq : paramBlocks.length = 2 := by simpa [hvs_eq] using hpb_len
+      have hpb_eq : paramBlocks.length = 2 := by simpa using hpb_len
       have hlb_eq : localBlocks'.length = 8 := by simpa [scope2Extern, scope2PLDecl] using hlb_len
       rcases paramBlocks with _ | ⟨b_env1, _ | ⟨b_env2, _ | _⟩⟩ <;> try cases hpb_eq
       rcases localBlocks' with _ | ⟨b_ch1, _ | ⟨b_ch2, _ | ⟨b_tag1, _ | ⟨b_cond1, _ | ⟨b_ok1,
@@ -3929,8 +3495,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
       irevert Hwp
       rw [hhv_eq]
       dsimp only [scope2Extern, scope2Sem]
-      erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-      erw [MagicSpecs.wpWith_specE_call]
+      erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
       iintro Hwp
       ihave Hspec := (spawnScopeMSpecsWith_domain_scope mutexSpecs lp.fnEnv γt
         (SpecCall.mk "scope" "scope2"
@@ -3946,7 +3511,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
       dsimp only [scope2ContSpec]
       iintro Hspec
       irevert Hblocks
-      simp only [scope2PLDecl, List.zipWith, List.map, List.replicate,
+      simp only [scope2PLDecl, List.zip_cons_cons, List.zip_nil_left, List.map, List.replicate,
         List.cons_append, List.nil_append, PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
       iintro ⟨Hbenv1_sz, Hbenv1_sl, Hbenv2_sz, Hbenv2_sl,
         Hbch1_sz, Hbch1_sl, Hbch2_sz, Hbch2_sl,
@@ -3969,78 +3534,31 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
       rw [henv1, henv2, hch1, hch2, htag1, hok1, htag2, hok2, hret]
       dsimp only
       -- 1. Allocate ch1 and init tag := 0
-      iapply PL.Iris.wp_seq
-      rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_ch1, 0⟩]))).fillItem
-          (PL.Iris.Expr.alloc (1 + τ_R1.sizeof)) =
-          (PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).store (PL.Iris.Expr.alloc (1 + τ_R1.sizeof)) from rfl]
-      iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_ch1, 0⟩]))))
-      iapply PL.Iris.wp_alloc
-      iintro !> %bi_chan1 Hbi1_sz Hbi1_sl
-      dsimp only [PL.Iris.EctxItem.fillItem]
-      iapply PL.Iris.wp_store_cell $$ Hbch1_cell
-      iintro !> Hbch1_cell
+      pl_steps
+      iintro %bi_chan1 Hbi1_sz Hbi_sl
       have hrep_split1 : List.replicate (1 + τ_R1.sizeof) PL.Cell.bot =
           PL.Cell.bot :: List.replicate τ_R1.sizeof PL.Cell.bot := by
         rw [Nat.add_comm 1 τ_R1.sizeof, List.replicate_succ]
-      irevert Hbi1_sl
+      irevert Hbi_sl
       rw [hrep_split1, PL.Iris.pointsToSlice_cons]
       iintro ⟨Hcell1_0, Hsl1_pad⟩
       irevert Hsl1_pad
       rw [show ({ blockId := bi_chan1 } : PL.Addr).shift 1 = ⟨bi_chan1, 1⟩ from rfl]
       iintro Hsl1_pad
-      iintro !>
-      iapply PL.Iris.wp_seq
-      rw [← show (PL.Iris.EctxItem.storeL [.lit (.int 0)]).fillItem
-          ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) =
-          ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1).store (.val (.val [.lit (.int 0)])) from rfl]
-      iapply (PL.Iris.wp_bind_fillItem (.storeL [.lit (.int 0)]))
-      iapply PL.Iris.wp_load_cell $$ Hbch1_cell
-      iintro !> Hbch1_cell
-      dsimp only [PL.Iris.EctxItem.fillItem]
-      iapply PL.Iris.wp_store_cell $$ Hcell1_0
-      iintro !> Hcell1_0
-      iintro !>
       -- 2. Allocate ch2 and init tag := 0
-      iapply PL.Iris.wp_seq
-      rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_ch2, 0⟩]))).fillItem
-          (PL.Iris.Expr.alloc (1 + τ_R2.sizeof)) =
-          (PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).store (PL.Iris.Expr.alloc (1 + τ_R2.sizeof)) from rfl]
-      iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_ch2, 0⟩]))))
-      iapply PL.Iris.wp_alloc
-      iintro !> %bi_chan2 Hbi2_sz Hbi2_sl
-      dsimp only [PL.Iris.EctxItem.fillItem]
-      iapply PL.Iris.wp_store_cell $$ Hbch2_cell
-      iintro !> Hbch2_cell
+      pl_steps
+      iintro %bi_chan2 Hbi2_sz Hbi_sl
       have hrep_split2 : List.replicate (1 + τ_R2.sizeof) PL.Cell.bot =
           PL.Cell.bot :: List.replicate τ_R2.sizeof PL.Cell.bot := by
         rw [Nat.add_comm 1 τ_R2.sizeof, List.replicate_succ]
-      irevert Hbi2_sl
+      irevert Hbi_sl
       rw [hrep_split2, PL.Iris.pointsToSlice_cons]
       iintro ⟨Hcell2_0, Hsl2_pad⟩
       irevert Hsl2_pad
       rw [show ({ blockId := bi_chan2 } : PL.Addr).shift 1 = ⟨bi_chan2, 1⟩ from rfl]
       iintro Hsl2_pad
-      iintro !>
-      iapply PL.Iris.wp_seq
-      rw [← show (PL.Iris.EctxItem.storeL [.lit (.int 0)]).fillItem
-          ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) =
-          ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1).store (.val (.val [.lit (.int 0)])) from rfl]
-      iapply (PL.Iris.wp_bind_fillItem (.storeL [.lit (.int 0)]))
-      iapply PL.Iris.wp_load_cell $$ Hbch2_cell
-      iintro !> Hbch2_cell
-      dsimp only [PL.Iris.EctxItem.fillItem]
-      iapply PL.Iris.wp_store_cell $$ Hcell2_0
-      iintro !> Hcell2_0
-      iintro !>
       -- 3. Fork child 1
-      iapply PL.Iris.wp_seq
-      iapply PL.Iris.wp_fork_chan_bind
-      iapply PL.Iris.wp_load_cell $$ Hbch1_cell
-      iintro !> Hbch1_cell
-      dsimp only [PL.Iris.ForkChanArgsWP]
-      iapply (PL.Iris.wp_load hlen_env1 hne1) $$ Hbenv1_sl
-      iintro !> Hbenv1_sl
-      dsimp only [PL.Iris.ForkChanArgsWP, List.nil_append]
+      pl_steps
       iapply _root_.Iris.fupd_wp
       imod Hspec with ⟨%Φ1, %Φ2, Hchild1_it, Hchild2_it, Hks⟩
       imod LLBC.Iris.llbcThread_alloc_empty with ⟨%γt1, Hth1⟩
@@ -4058,9 +3576,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
         with ⟨%γ_res1, _, Ho_res1_full, Halloc_res1⟩
       imod Halloc_res1 $$ %(chanResInv γ_ch1 γ_res1 Ψ1_res) [Htok1] with #Hcinv1_1
       · inext; iunfold chanResInv; ileft; iexact Htok1
-      icases (Fractional.fractional (Φ := fun q => CancelableInvariant.own (GF := GF) γ_res1 q)
-          (1 : Qp).half (1 : Qp).half).mp $$ [Ho_res1_full] with ⟨Ho_res1_p, Ho_res1_c⟩
-      · rw [qp_half_add_half]; iexact Ho_res1_full
+      isplit_half Ho_res1_full with Ho_res1_p Ho_res1_c
       imod (CancelableInvariant.alloc_cofinite [] E ((LLBC.Iris.chanN .@ γ_ch1) .@ (0 : Nat)))
         with ⟨%γ_chan1, _, Ho_chan1_full, Halloc_chan1⟩
       imod Halloc_chan1 $$ %(chanPhysInv τ_R1 bi_chan1 γ_chan1 γ_ch1) [Hcell1_0] with #Hcinv1_0
@@ -4083,9 +3599,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
         with ⟨%γ_res2, _, Ho_res2_full, Halloc_res2⟩
       imod Halloc_res2 $$ %(chanResInv γ_ch2 γ_res2 Ψ2_res) [Htok2] with #Hcinv2_1
       · inext; iunfold chanResInv; ileft; iexact Htok2
-      icases (Fractional.fractional (Φ := fun q => CancelableInvariant.own (GF := GF) γ_res2 q)
-          (1 : Qp).half (1 : Qp).half).mp $$ [Ho_res2_full] with ⟨Ho_res2_p, Ho_res2_c⟩
-      · rw [qp_half_add_half]; iexact Ho_res2_full
+      isplit_half Ho_res2_full with Ho_res2_p Ho_res2_c
       imod (CancelableInvariant.alloc_cofinite [] E ((LLBC.Iris.chanN .@ γ_ch2) .@ (0 : Nat)))
         with ⟨%γ_chan2, _, Ho_chan2_full, Halloc_chan2⟩
       imod Halloc_chan2 $$ %(chanPhysInv τ_R2 bi_chan2 γ_chan2 γ_ch2) [Hcell2_0] with #Hcinv2_0
@@ -4094,6 +3608,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
           Qp.threeQuarters Qp.quarter).mp $$ [Ho_chan2_full] with ⟨Ho_chan2_p, Ho_chan2_c⟩
       · rw [qp_threeQuarters_add_quarter]; iexact Ho_chan2_full
       imodintro
+      rw [show [PL.Iris.Expr.val (.val vs1)] = PL.Iris.EctxItem.valExprs [vs1] from rfl]
       iapply PL.Iris.wp_fork_chan
         $$ [Hchild2_it Hks Hth2 Hown2 Htoks2 Hsl2_pad Ho_chan2_p Ho_chan2_c Ho_res2_p Ho_res2_c
              Hpend2 Ho_chan1_p Ho_res1_p
@@ -4141,25 +3656,9 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
           dsimp only
           iintro !>
           -- 7. Compute ok1 := (tag1 == 1)
-          iapply PL.Iris.wp_seq
-          rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_ok1, 0⟩]))).fillItem
-              (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag1, 0⟩])).load 1)
-                (.val (.val [.lit (.int 1)]))) =
-              (PL.Iris.Expr.val (.val [.ptr ⟨b_ok1, 0⟩])).store
-                (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag1, 0⟩])).load 1)
-                  (.val (.val [.lit (.int 1)]))) from rfl]
-          iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_ok1, 0⟩]))))
-          rw [← show (PL.Iris.EctxItem.binopL .eq (.val (.val [.lit (.int 1)]))).fillItem
-              ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag1, 0⟩])).load 1) =
-              PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag1, 0⟩])).load 1)
-                (.val (.val [.lit (.int 1)])) from rfl]
-          iapply (PL.Iris.wp_bind_fillItem (.binopL .eq (.val (.val [.lit (.int 1)]))))
-          iapply PL.Iris.wp_load_cell $$ Hbtag1_cell
-          iintro !> Hbtag1_cell
-          dsimp only [PL.Iris.EctxItem.fillItem]
-          iapply PL.Iris.wp_binop
-          iintro !>
-          dsimp only [PL.Iris.evalBinOp, PL.Iris.EctxItem.fillItem]
+          pl_steps
+          dsimp only [PL.PLVal.int, ↓reduceIte]
+          pl_steps
           have hpos_r1 : 1 ≤ τ_R1.sizeof := LLBC.Ty.sizeof_pos τ_R1
           have hpos_r2 : 1 ≤ τ_R2.sizeof := LLBC.Ty.sizeof_pos τ_R2
           have hlen_full1 : (.lit (.int tag1) :: vs_pad1).length = 1 + τ_R1.sizeof := by
@@ -4170,57 +3669,15 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
           · -- tag1 = 1
             simp only [↓reduceIte]
             icases Hres1_branch with ⟨%v_ret1, %r_hv1, %retHVs1, %γt_src1, %hplain1, Hown_ret1, #Hshot1⟩
-            iapply PL.Iris.wp_store_cell $$ Hbok1_cell
-            iintro !> Hbok1_cell
-            iintro !>
             -- 8. Compute ok2 := (tag2 == 1)
-            iapply PL.Iris.wp_seq
-            rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_ok2, 0⟩]))).fillItem
-                (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag2, 0⟩])).load 1)
-                  (.val (.val [.lit (.int 1)]))) =
-                (PL.Iris.Expr.val (.val [.ptr ⟨b_ok2, 0⟩])).store
-                  (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag2, 0⟩])).load 1)
-                    (.val (.val [.lit (.int 1)]))) from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_ok2, 0⟩]))))
-            rw [← show (PL.Iris.EctxItem.binopL .eq (.val (.val [.lit (.int 1)]))).fillItem
-                ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag2, 0⟩])).load 1) =
-                PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag2, 0⟩])).load 1)
-                  (.val (.val [.lit (.int 1)])) from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.binopL .eq (.val (.val [.lit (.int 1)]))))
-            iapply PL.Iris.wp_load_cell $$ Hbtag2_cell
-            iintro !> Hbtag2_cell
-            dsimp only [PL.Iris.EctxItem.fillItem]
-            iapply PL.Iris.wp_binop
-            iintro !>
-            dsimp only [PL.Iris.evalBinOp, PL.Iris.EctxItem.fillItem]
+            pl_steps
+            dsimp only [PL.PLVal.int, ↓reduceIte]
+            pl_steps
             rcases htag2_cases with rfl | rfl
             · -- (tag1 = 1, tag2 = 1)
               simp only [↓reduceIte]
               icases Hres2_branch with ⟨%v_ret2, %r_hv2, %retHVs2, %γt_src2, %hplain2, Hown_ret2, #Hshot2⟩
-              iapply PL.Iris.wp_store_cell $$ Hbok2_cell
-              iintro !> Hbok2_cell
-              iintro !>
-              -- if ok1
-              rw [← show (PL.Iris.EctxItem.ite _ _).fillItem
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok1, 0⟩])).load 1) =
-                  PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok1, 0⟩])).load 1) _ _ from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.ite _ _))
-              iapply PL.Iris.wp_load_cell $$ Hbok1_cell
-              iintro !> Hbok1_cell
-              dsimp only [PL.Iris.EctxItem.fillItem]
-              iapply (PL.Iris.wp_ite_true (n := 1) (by omega))
-              iintro !>
-              -- if ok2
-              rw [← show (PL.Iris.EctxItem.ite _ _).fillItem
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok2, 0⟩])).load 1) =
-                  PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok2, 0⟩])).load 1) _ _ from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.ite _ _))
-              iapply PL.Iris.wp_load_cell $$ Hbok2_cell
-              iintro !> Hbok2_cell
-              dsimp only [PL.Iris.EctxItem.fillItem]
-              iapply (PL.Iris.wp_ite_true (n := 1) (by omega))
-              iintro !>
-              -- Cancel both result invariants now so later WP steps strip ▷
+              -- Cancel both result invariants now so ok2 store strips ▷
               iapply _root_.Iris.fupd_wp
               imod (chan_cancel_res hsub (cid := γ_ch1) (γ_ch := γ_ch1) (γ_res := γ_res1)
                   (Φ_child := Ψ1_res) (opt_r := some (r_hv1, retHVs1)))
@@ -4228,71 +3685,10 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
               imod (chan_cancel_res hsub (cid := γ_ch2) (γ_ch := γ_ch2) (γ_res := γ_res2)
                   (Φ_child := Ψ2_res) (opt_r := some (r_hv2, retHVs2)))
                 $$ Hcinv2_1 Ho_res2_p Htok2_ch Hshot2 with HΨ2_res
-              imodintro
-              -- Store pair into ret
-              iapply PL.Iris.wp_seq
-              rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
-                  (PL.Iris.Expr.splat
-                    ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) 1).load τ_R1.sizeof)
-                    ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) 1).load τ_R2.sizeof)) =
-                  (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store
-                    (PL.Iris.Expr.splat
-                      ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) 1).load τ_R1.sizeof)
-                      ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) 1).load τ_R2.sizeof)) from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))))
-              rw [← show (PL.Iris.EctxItem.splatL
-                  ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) 1).load τ_R2.sizeof)).fillItem
-                  ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) 1).load τ_R1.sizeof) =
-                  PL.Iris.Expr.splat
-                    ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) 1).load τ_R1.sizeof)
-                    ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) 1).load τ_R2.sizeof) from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.splatL _))
-              rw [← show (PL.Iris.EctxItem.load τ_R1.sizeof).fillItem
-                  (PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) 1) =
-                  (PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) 1).load τ_R1.sizeof from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.load τ_R1.sizeof))
-              rw [← show (PL.Iris.EctxItem.proj 1).fillItem
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) =
-                  PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) 1 from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.proj 1))
-              iapply PL.Iris.wp_load_cell $$ Hbch1_cell
-              iintro !> Hbch1_cell
-              -- Later stripped! Now unpack Ψ1_res and Ψ2_res
-              dsimp only [Ψ1_res, Ψ2_res, PL.Iris.EctxItem.fillItem]
-              icases HΨ1_res with ⟨%hlen_r1, Hborr1, Hshr1, HΦ1⟩
-              icases HΨ2_res with ⟨%hlen_r2, Hborr2, Hshr2, HΦ2⟩
-              iapply PL.Iris.wp_proj
-              iintro !>
               have hne_pad1 : vs_pad1 ≠ [] := by
                 intro h; rw [h, List.length_nil] at hlen_pad1; omega
-              rw [show ({ blockId := bi_chan1 } : PL.Addr).shift 1 = ⟨bi_chan1, 1⟩ from rfl]
-              iapply (PL.Iris.wp_load hlen_pad1 hne_pad1) $$ Hbi1_sl1
-              iintro !> Hbi1_sl1
-              rw [← show (PL.Iris.EctxItem.splatR vs_pad1).fillItem
-                  ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) 1).load τ_R2.sizeof) =
-                  PL.Iris.Expr.splat (.val (.val vs_pad1))
-                    ((PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) 1).load τ_R2.sizeof) from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.splatR vs_pad1))
-              rw [← show (PL.Iris.EctxItem.load τ_R2.sizeof).fillItem
-                  (PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) 1) =
-                  (PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) 1).load τ_R2.sizeof from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.load τ_R2.sizeof))
-              rw [← show (PL.Iris.EctxItem.proj 1).fillItem
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) =
-                  PL.Iris.Expr.proj ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) 1 from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.proj 1))
-              iapply PL.Iris.wp_load_cell $$ Hbch2_cell
-              iintro !> Hbch2_cell
-              dsimp only [PL.Iris.EctxItem.fillItem]
-              iapply PL.Iris.wp_proj
-              iintro !>
               have hne_pad2 : vs_pad2 ≠ [] := by
                 intro h; rw [h, List.length_nil] at hlen_pad2; omega
-              rw [show ({ blockId := bi_chan2 } : PL.Addr).shift 1 = ⟨bi_chan2, 1⟩ from rfl]
-              iapply (PL.Iris.wp_load hlen_pad2 hne_pad2) $$ Hbi2_sl1
-              iintro !> Hbi2_sl1
-              iapply PL.Iris.wp_splat
-              iintro !>
               have hne_rep_pair : List.replicate (LLBC.Ty.pair τ_R1 τ_R2).sizeof PL.Cell.bot ≠ [] := by
                 intro h; have h1 := congrArg List.length h
                 simp only [List.length_replicate, LLBC.Ty.sizeof] at h1
@@ -4302,46 +3698,27 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
               have hlen_store_pair : (vs_pad1 ++ vs_pad2).length =
                   (List.replicate (LLBC.Ty.pair τ_R1 τ_R2).sizeof PL.Cell.bot).length := by
                 simpa [List.length_replicate] using hlen_pair
-              iapply (PL.Iris.wp_store hne_rep_pair hlen_store_pair) $$ Hret_sl
-              iintro !> Hret_sl
-              iintro !>
-              -- Free ch1
-              iapply PL.Iris.wp_seq
-              rw [← show PL.Iris.EctxItem.free.fillItem
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) =
-                  PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch1, 0⟩])).load 1) from rfl]
-              iapply (PL.Iris.wp_bind_fillItem .free)
-              iapply PL.Iris.wp_load_cell $$ Hbch1_cell
-              iintro !> Hbch1_cell
-              dsimp only [PL.Iris.EctxItem.fillItem]
+              imodintro
+              repeat iapply _root_.Iris.BI.later_intro
+              pl_steps
+              repeat iapply _root_.Iris.BI.later_intro
+              pl_steps
+              dsimp only [Ψ1_res, Ψ2_res]
+              icases HΨ1_res with ⟨%hlen_r1, Hborr1, Hshr1, HΦ1⟩
+              icases HΨ2_res with ⟨%hlen_r2, Hborr2, Hshr2, HΦ2⟩
+              -- Free ch1 and ch2
               ihave Hbi1_sl_full' : (⟨bi_chan1, 0⟩ ↦slice{.own 1} (.lit (.int 1) :: vs_pad1))
                   $$ [Hbi1_cell0 Hbi1_sl1]
               · rw [PL.Iris.pointsToSlice_cons,
                   show ({ blockId := bi_chan1 } : PL.Addr).shift 1 = ⟨bi_chan1, 1⟩ from rfl]
                 iframe Hbi1_cell0 Hbi1_sl1
-              iapply (PL.Iris.wp_free (bi := bi_chan1) (sz := 1 + τ_R1.sizeof)
-                  (vs := .lit (.int 1) :: vs_pad1) hlen_full1) $$ Hbi1_sz Hbi1_sl_full'
-              iintro !>
-              iintro !>
-              -- Free ch2
-              iapply PL.Iris.wp_seq
-              rw [← show PL.Iris.EctxItem.free.fillItem
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) =
-                  PL.Iris.Expr.free ((PL.Iris.Expr.val (.val [.ptr ⟨b_ch2, 0⟩])).load 1) from rfl]
-              iapply (PL.Iris.wp_bind_fillItem .free)
-              iapply PL.Iris.wp_load_cell $$ Hbch2_cell
-              iintro !> Hbch2_cell
-              dsimp only [PL.Iris.EctxItem.fillItem]
               ihave Hbi2_sl_full' : (⟨bi_chan2, 0⟩ ↦slice{.own 1} (.lit (.int 1) :: vs_pad2))
                   $$ [Hbi2_cell0 Hbi2_sl1]
               · rw [PL.Iris.pointsToSlice_cons,
                   show ({ blockId := bi_chan2 } : PL.Addr).shift 1 = ⟨bi_chan2, 1⟩ from rfl]
                 iframe Hbi2_cell0 Hbi2_sl1
-              iapply (PL.Iris.wp_free (bi := bi_chan2) (sz := 1 + τ_R2.sizeof)
-                  (vs := .lit (.int 1) :: vs_pad2) hlen_full2) $$ Hbi2_sz Hbi2_sl_full'
-              iintro !>
-              iintro !>
-              iapply PL.Iris.wp_val
+              pl_steps
+              repeat iapply _root_.Iris.BI.later_intro
               -- Execute fupd continuation for (some [(r_hv1, retHVs1), (r_hv2, retHVs2)])
               iapply _root_.Iris.fupd_wp
               irevert Hks
@@ -4353,48 +3730,10 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
               iintro HΨ
               imod HΨ
               imodintro
-              ihave Hbch1_sl' : (⟨b_ch1, 0⟩ ↦slice{.own 1} [.ptr ⟨bi_chan1, 0⟩]) $$ [Hbch1_cell]
-              · iapply (PL.Iris.pointsToSlice_singleton ⟨b_ch1, 0⟩ (.own 1) (.ptr ⟨bi_chan1, 0⟩)).mpr
-                iexact Hbch1_cell
-              ihave Hbch2_sl' : (⟨b_ch2, 0⟩ ↦slice{.own 1} [.ptr ⟨bi_chan2, 0⟩]) $$ [Hbch2_cell]
-              · iapply (PL.Iris.pointsToSlice_singleton ⟨b_ch2, 0⟩ (.own 1) (.ptr ⟨bi_chan2, 0⟩)).mpr
-                iexact Hbch2_cell
-              ihave Htag1_sl' : (⟨b_tag1, 0⟩ ↦slice{.own 1} [.lit (.int 1)]) $$ [Hbtag1_cell]
-              · iapply (PL.Iris.pointsToSlice_singleton ⟨b_tag1, 0⟩ (.own 1) (.lit (.int 1))).mpr
-                iexact Hbtag1_cell
-              ihave Hcond1_sl' : (⟨b_cond1, 0⟩ ↦slice{.own 1} [c_cond1']) $$ [Hbcond1_cell]
-              · iapply (PL.Iris.pointsToSlice_singleton ⟨b_cond1, 0⟩ (.own 1) c_cond1').mpr
-                iexact Hbcond1_cell
-              ihave Hok1_sl' : (⟨b_ok1, 0⟩ ↦slice{.own 1} [.lit (.int 1)]) $$ [Hbok1_cell]
-              · iapply (PL.Iris.pointsToSlice_singleton ⟨b_ok1, 0⟩ (.own 1) (.lit (.int 1))).mpr
-                iexact Hbok1_cell
-              ihave Htag2_sl' : (⟨b_tag2, 0⟩ ↦slice{.own 1} [.lit (.int 1)]) $$ [Hbtag2_cell]
-              · iapply (PL.Iris.pointsToSlice_singleton ⟨b_tag2, 0⟩ (.own 1) (.lit (.int 1))).mpr
-                iexact Hbtag2_cell
-              ihave Hcond2_sl' : (⟨b_cond2, 0⟩ ↦slice{.own 1} [c_cond2']) $$ [Hbcond2_cell]
-              · iapply (PL.Iris.pointsToSlice_singleton ⟨b_cond2, 0⟩ (.own 1) c_cond2').mpr
-                iexact Hbcond2_cell
-              ihave Hok2_sl' : (⟨b_ok2, 0⟩ ↦slice{.own 1} [.lit (.int 1)]) $$ [Hbok2_cell]
-              · iapply (PL.Iris.pointsToSlice_singleton ⟨b_ok2, 0⟩ (.own 1) (.lit (.int 1))).mpr
-                iexact Hbok2_cell
-              iapply (PL.Iris.wp_callWrap_ret
-                  (localBlocks := [b_env1, b_env2, b_ch1, b_ch2, b_tag1, b_cond1, b_ok1, b_tag2, b_cond2, b_ok2])
-                  (retBlock := retBlock) (retSz := (LLBC.Ty.pair τ_R1 τ_R2).sizeof)
-                  (v_ret := vs_pad1 ++ vs_pad2)
-                  [(b_env1, vs1), (b_env2, vs2),
-                   (b_ch1, [.ptr ⟨bi_chan1, 0⟩]), (b_ch2, [.ptr ⟨bi_chan2, 0⟩]),
-                   (b_tag1, [.lit (.int 1)]), (b_cond1, [c_cond1']), (b_ok1, [.lit (.int 1)]),
-                   (b_tag2, [.lit (.int 1)]), (b_cond2, [c_cond2']), (b_ok2, [.lit (.int 1)])]
-                  rfl hlen_pair)
-                $$ [Hbenv1_sz Hbenv1_sl Hbenv2_sz Hbenv2_sl Hbch1_sz Hbch1_sl' Hbch2_sz Hbch2_sl'
-                    Hbtag1_sz Htag1_sl' Hbcond1_sz Hcond1_sl' Hbok1_sz Hok1_sl'
-                    Hbtag2_sz Htag2_sl' Hbcond2_sz Hcond2_sl' Hbok2_sz Hok2_sl']
-                   Hret_sz Hret_sl
-              · simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-                iframe Hbenv1_sz Hbenv1_sl Hbenv2_sz Hbenv2_sl Hbch1_sz Hbch1_sl' Hbch2_sz Hbch2_sl'
-                  Hbtag1_sz Htag1_sl' Hbcond1_sz Hcond1_sl' Hbok1_sz Hok1_sl'
-                  Hbtag2_sz Htag2_sl' Hbcond2_sz Hcond2_sl' Hbok2_sz Hok2_sl'
-              iintro !>
+              repeat iapply _root_.Iris.BI.later_intro
+              pl_steps
+              repeat iapply _root_.Iris.BI.later_intro
+              pl_steps
               have hown_send1 : LLBC.Iris.ownVal (GF := GF) γt_src1 v_ret1 vs_pad1 ⊢
                   LLBC.Iris.ownVal (GF := GF) γt v_ret1 vs_pad1 :=
                 LLBC.Iris.ownVal_send hret1_send hplain1
@@ -4491,7 +3830,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
                     hloans1_nil, hloans2_nil,
                     show LLBCSharp.IrisWP.shrTokAt r_env ([] : List _) = [] from rfl]
                 rw [List.nil_append]
-                iapply (concreteAbsInterpG_shr_trivial (spawnScopeMSpecsWith mutexSpecs lp.fnEnv γt)
+                iapply (concreteAbsInterpG_shr_in_trivial (spawnScopeMSpecsWith mutexSpecs lp.fnEnv γt)
                   (LLBCSharp.IrisWP.shrTokAt r_env i.shrArgs))
                 iexact Hshr_all
               | true =>
@@ -4546,27 +3885,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
                   iframe Hwp_b Hborr_all Hshr_all
             · -- (tag1 = 1, tag2 = -1)
               simp only [show ¬ ((-1 : Int) = 1) by decide, ↓reduceIte]
-              iapply PL.Iris.wp_store_cell $$ Hbok2_cell
-              iintro !> Hbok2_cell
-              iintro !>
-              rw [← show (PL.Iris.EctxItem.ite _ _).fillItem
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok1, 0⟩])).load 1) =
-                  PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok1, 0⟩])).load 1) _ _ from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.ite _ _))
-              iapply PL.Iris.wp_load_cell $$ Hbok1_cell
-              iintro !> Hbok1_cell
-              dsimp only [PL.Iris.EctxItem.fillItem]
-              iapply (PL.Iris.wp_ite_true (n := 1) (by omega))
-              iintro !>
-              rw [← show (PL.Iris.EctxItem.ite _ _).fillItem
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok2, 0⟩])).load 1) =
-                  PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok2, 0⟩])).load 1) _ _ from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.ite _ _))
-              iapply PL.Iris.wp_load_cell $$ Hbok2_cell
-              iintro !> Hbok2_cell
-              dsimp only [PL.Iris.EctxItem.fillItem]
-              iapply PL.Iris.wp_ite_false
-              iintro !>
+              pl_steps
               iapply _root_.Iris.fupd_wp
               imod (chan_cancel_res hsub (cid := γ_ch1) (γ_ch := γ_ch1) (γ_res := γ_res1)
                   (Φ_child := Ψ1_res) (opt_r := some (r_hv1, retHVs1)))
@@ -4575,12 +3894,18 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
                   (Φ_child := Ψ2_res) (opt_r := none))
                 $$ Hcinv2_1 Ho_res2_p Htok2_ch Hres2_branch with HΨ2_res
               imodintro
-              ihave Hlat : ▷ iprop(Ψ1_res (some (r_hv1, retHVs1)) ∗ Ψ2_res none) $$ [HΨ1_res HΨ2_res]
-              · iintro !>; iframe HΨ1_res HΨ2_res
-              iapply (wp_free_two_channels_panic hlen_pad1 hlen_pad2
+              ihave Hbi1_sl_f : (⟨bi_chan1, 0⟩ ↦slice{.own 1} (.lit (.int 1) :: vs_pad1)) $$ [Hbi1_cell0 Hbi1_sl1]
+              · rw [PL.Iris.pointsToSlice_cons,
+                  show ({ blockId := bi_chan1 } : PL.Addr).shift 1 = ⟨bi_chan1, 1⟩ from rfl]
+                iframe Hbi1_cell0 Hbi1_sl1
+              iapply (PL.Iris.wp_free (bi := bi_chan1) (sz := 1 + τ_R1.sizeof)
+                  (vs := .lit (.int 1) :: vs_pad1) hlen_full1) $$ Hbi1_sz Hbi1_sl_f
+              iintro !> !>
+              ihave Hlat : iprop(Ψ1_res (some (r_hv1, retHVs1)) ∗ Ψ2_res none) $$ [HΨ1_res HΨ2_res]
+              · iframe HΨ1_res HΨ2_res
+              iapply (wp_free_two_channels_panic hlen_pad2
                   iprop(Ψ1_res (some (r_hv1, retHVs1)) ∗ Ψ2_res none))
-                $$ Hbch1_cell Hbch2_cell Hbi1_sz Hbi1_cell0 Hbi1_sl1
-                   Hbi2_sz Hbi2_cell0 Hbi2_sl1 Hlat [Hks]
+                $$ Hbch2_cell Hbi2_sz Hbi2_cell0 Hbi2_sl1 Hlat [Hks]
               iintro ⟨H1, H2⟩
               dsimp only [Ψ1_res, Ψ2_res, LLBCSharp.IrisWP.funSpecPost]
               icases H1 with ⟨-, -, -, HΦ1⟩
@@ -4594,46 +3919,16 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
               iintro Hpan; iexact Hpan
           · -- tag1 = -1
             simp only [show ¬ ((-1 : Int) = 1) by decide, ↓reduceIte]
-            iapply PL.Iris.wp_store_cell $$ Hbok1_cell
-            iintro !> Hbok1_cell
-            iintro !>
-            iapply PL.Iris.wp_seq
-            rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_ok2, 0⟩]))).fillItem
-                (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag2, 0⟩])).load 1)
-                  (.val (.val [.lit (.int 1)]))) =
-                (PL.Iris.Expr.val (.val [.ptr ⟨b_ok2, 0⟩])).store
-                  (PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag2, 0⟩])).load 1)
-                    (.val (.val [.lit (.int 1)]))) from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_ok2, 0⟩]))))
-            rw [← show (PL.Iris.EctxItem.binopL .eq (.val (.val [.lit (.int 1)]))).fillItem
-                ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag2, 0⟩])).load 1) =
-                PL.Iris.Expr.binop .eq ((PL.Iris.Expr.val (.val [.ptr ⟨b_tag2, 0⟩])).load 1)
-                  (.val (.val [.lit (.int 1)])) from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.binopL .eq (.val (.val [.lit (.int 1)]))))
-            iapply PL.Iris.wp_load_cell $$ Hbtag2_cell
-            iintro !> Hbtag2_cell
-            dsimp only [PL.Iris.EctxItem.fillItem]
-            iapply PL.Iris.wp_binop
-            iintro !>
-            dsimp only [PL.Iris.evalBinOp, PL.Iris.EctxItem.fillItem]
-            iapply PL.Iris.wp_store_cell $$ Hbok2_cell
-            iintro !> Hbok2_cell
-            iintro !>
-            rw [← show (PL.Iris.EctxItem.ite _ _).fillItem
-                ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok1, 0⟩])).load 1) =
-                PL.Iris.Expr.ite ((PL.Iris.Expr.val (.val [.ptr ⟨b_ok1, 0⟩])).load 1) _ _ from rfl]
-            iapply (PL.Iris.wp_bind_fillItem (.ite _ _))
-            iapply PL.Iris.wp_load_cell $$ Hbok1_cell
-            iintro !> Hbok1_cell
-            dsimp only [PL.Iris.EctxItem.fillItem]
-            iapply PL.Iris.wp_ite_false
-            iintro !>
+            pl_steps
+            dsimp only [PL.PLVal.int, ↓reduceIte]
+            pl_steps
             rcases htag2_cases with rfl | rfl
             · -- (tag1 = -1, tag2 = 1)
               irevert Hres2_branch
               simp only [↓reduceIte]
               iintro Hres2_branch
               icases Hres2_branch with ⟨%v_ret2, %r_hv2, %retHVs2, %γt_src2, %hplain2, Hown_ret2, #Hshot2⟩
+              pl_steps
               iapply _root_.Iris.fupd_wp
               imod (chan_cancel_res hsub (cid := γ_ch1) (γ_ch := γ_ch1) (γ_res := γ_res1)
                   (Φ_child := Ψ1_res) (opt_r := none))
@@ -4642,12 +3937,18 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
                   (Φ_child := Ψ2_res) (opt_r := some (r_hv2, retHVs2)))
                 $$ Hcinv2_1 Ho_res2_p Htok2_ch Hshot2 with HΨ2_res
               imodintro
-              ihave Hlat : ▷ iprop(Ψ1_res none ∗ Ψ2_res (some (r_hv2, retHVs2))) $$ [HΨ1_res HΨ2_res]
-              · iintro !>; iframe HΨ1_res HΨ2_res
-              iapply (wp_free_two_channels_panic hlen_pad1 hlen_pad2
+              ihave Hbi1_sl_f : (⟨bi_chan1, 0⟩ ↦slice{.own 1} (.lit (.int (-1)) :: vs_pad1)) $$ [Hbi1_cell0 Hbi1_sl1]
+              · rw [PL.Iris.pointsToSlice_cons,
+                  show ({ blockId := bi_chan1 } : PL.Addr).shift 1 = ⟨bi_chan1, 1⟩ from rfl]
+                iframe Hbi1_cell0 Hbi1_sl1
+              iapply (PL.Iris.wp_free (bi := bi_chan1) (sz := 1 + τ_R1.sizeof)
+                  (vs := .lit (.int (-1)) :: vs_pad1) hlen_full1) $$ Hbi1_sz Hbi1_sl_f
+              iintro !> !>
+              ihave Hlat : iprop(Ψ1_res none ∗ Ψ2_res (some (r_hv2, retHVs2))) $$ [HΨ1_res HΨ2_res]
+              · iframe HΨ1_res HΨ2_res
+              iapply (wp_free_two_channels_panic hlen_pad2
                   iprop(Ψ1_res none ∗ Ψ2_res (some (r_hv2, retHVs2))))
-                $$ Hbch1_cell Hbch2_cell Hbi1_sz Hbi1_cell0 Hbi1_sl1
-                   Hbi2_sz Hbi2_cell0 Hbi2_sl1 Hlat [Hks]
+                $$ Hbch2_cell Hbi2_sz Hbi2_cell0 Hbi2_sl1 Hlat [Hks]
               iintro ⟨H1, H2⟩
               dsimp only [Ψ1_res, Ψ2_res, LLBCSharp.IrisWP.funSpecPost]
               icases H2 with ⟨-, -, -, HΦ2⟩
@@ -4662,6 +3963,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
               iintro Hpan; iexact Hpan
             · -- (tag1 = -1, tag2 = -1)
               simp only [show ¬ ((-1 : Int) = 1) by decide, ↓reduceIte]
+              pl_steps
               iapply _root_.Iris.fupd_wp
               imod (chan_cancel_res hsub (cid := γ_ch1) (γ_ch := γ_ch1) (γ_res := γ_res1)
                   (Φ_child := Ψ1_res) (opt_r := none))
@@ -4670,12 +3972,18 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
                   (Φ_child := Ψ2_res) (opt_r := none))
                 $$ Hcinv2_1 Ho_res2_p Htok2_ch Hres2_branch with HΨ2_res
               imodintro
-              ihave Hlat : ▷ iprop(Ψ1_res none ∗ Ψ2_res none) $$ [HΨ1_res HΨ2_res]
-              · iintro !>; iframe HΨ1_res HΨ2_res
-              iapply (wp_free_two_channels_panic hlen_pad1 hlen_pad2
+              ihave Hbi1_sl_f : (⟨bi_chan1, 0⟩ ↦slice{.own 1} (.lit (.int (-1)) :: vs_pad1)) $$ [Hbi1_cell0 Hbi1_sl1]
+              · rw [PL.Iris.pointsToSlice_cons,
+                  show ({ blockId := bi_chan1 } : PL.Addr).shift 1 = ⟨bi_chan1, 1⟩ from rfl]
+                iframe Hbi1_cell0 Hbi1_sl1
+              iapply (PL.Iris.wp_free (bi := bi_chan1) (sz := 1 + τ_R1.sizeof)
+                  (vs := .lit (.int (-1)) :: vs_pad1) hlen_full1) $$ Hbi1_sz Hbi1_sl_f
+              iintro !> !>
+              ihave Hlat : iprop(Ψ1_res none ∗ Ψ2_res none) $$ [HΨ1_res HΨ2_res]
+              · iframe HΨ1_res HΨ2_res
+              iapply (wp_free_two_channels_panic hlen_pad2
                   iprop(Ψ1_res none ∗ Ψ2_res none))
-                $$ Hbch1_cell Hbch2_cell Hbi1_sz Hbi1_cell0 Hbi1_sl1
-                   Hbi2_sz Hbi2_cell0 Hbi2_sl1 Hlat [Hks]
+                $$ Hbch2_cell Hbi2_sz Hbi2_cell0 Hbi2_sl1 Hlat [Hks]
               iintro ⟨H1, H2⟩
               dsimp only [Ψ1_res, Ψ2_res, LLBCSharp.IrisWP.funSpecPost]
               irevert Hks
@@ -4858,33 +4166,20 @@ theorem detached_worker_borrowChecksSem :
     LLBCSharp.BorrowChecksSem detachedLinkedProg.toSymbolicProg detachedLinkedProg.fnEnv
       (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl)
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl) detached_worker) := by
-  refine LLBCSharp.BorrowChecksITree.to_borrowChecksSem ?_
-  refine LLBCSharp.BorrowChecksITree.congr_fnEnv_called (fun fn hmem => ?_)
-    detached_worker_borrow_checks
-  have hnil : (LLBCSharp.toSymbolicFunDecl detachedWorkerDecl).body.calledFuns = [] := by decide
-  rw [hnil] at hmem; cases hmem
+  prove_borrow_checks detached_worker_borrow_checks
 
 theorem detached_spawn_main_borrowChecksSem :
     LLBCSharp.BorrowChecksSem detachedLinkedProg.toSymbolicProg detachedLinkedProg.fnEnv
       (LLBCSharp.toSymbolicFunDecl detachedMainDecl)
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl detachedMainDecl) detached_spawn_main) := by
-  refine LLBCSharp.BorrowChecksITree.to_borrowChecksSem ?_
-  refine LLBCSharp.BorrowChecksITree.congr_fnEnv_called (fun fn hmem => ?_)
-    detached_spawn_main_borrow_checks
-  have hall : ∀ x ∈ (LLBCSharp.toSymbolicFunDecl detachedMainDecl).body.calledFuns,
-      x = "spawn_detached_worker" := by decide
-  rcases hall fn hmem with rfl; rfl
+  prove_borrow_checks detached_spawn_main_borrow_checks
 
 theorem wp_detached_worker {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     (MSpecs : MagicSpecs GF SpecE) :
     ⊢@{IProp GF} LeanDev.ITree.Iris.wp MSpecs ⊤ (detached_worker 41) (fun _ => iprop(True)) := by
   dsimp only [detached_worker]
-  unfold LeanDev.ITree.Iris.wp
-  repeat wp_step_later
-  simp only [↓reduceIte]
-  repeat wp_step_later
-  rw [wpWith_ret]
-  imodintro; ipureintro; trivial
+  itree_steps
+  ipureintro; trivial
 
 theorem wp_detached_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF] [SpawnScopeGpreS GF] (γt : LLBC.ThreadId) :
@@ -4893,14 +4188,11 @@ theorem wp_detached_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
       (detached_spawn_main ()) (fun r => iprop(⌜r = ()⌝)) := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS detachedLinkedProg
   dsimp only [detached_spawn_main, spawnDetachedWorkerExtern, spawnDetachedExtern, spawnDetachedSem]
-  unfold LeanDev.ITree.Iris.wp
-  repeat wp_step_later
+  itree_steps
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   iapply (LeanDev.ITree.Iris.wpWith_wand (Φ₁ := fun _ : Unit => iprop(True)))
   · iintro %_ _
-    repeat wp_step_later
-    rw [wpWith_ret]
-    imodintro; ipureintro; rfl
+    itree_steps
   · erw [show LLBC.DataVal.lit (LLBCSharp.evalLitData (LLBCSharp.toSymbolicLit (Lit.int 41))) =
         LLBC.DataVal.lit (.int 41) from rfl]
     erw [MagicSpecs.wpWith_specE_call]
@@ -4929,7 +4221,7 @@ theorem wp_detached_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
       iapply (LeanDev.ITree.Iris.wpWith_wand
           (MSpecs := MagicSpecs.ofDomainsFix spawnScopeBase (spawnScopeExtra detachedLinkedProg.fnEnv) γt_child)
           (M := ⊤) (Φ_panic := iprop(True)) (Φ₁ := fun _ : Unit => iprop(True)))
-      · iintro %_ _; rw [LeanDev.ITree.Iris.wpWith_ret]; imodintro; ipureintro; trivial
+      · iintro %_ _; itree_steps
       · iapply LeanDev.ITree.Iris.wp_to_wpWith
         iapply wp_detached_worker
     · ipureintro; trivial
@@ -5055,31 +4347,19 @@ theorem join_worker_borrowChecksSem :
     LLBCSharp.BorrowChecksSem joinableLinkedProg.toSymbolicProg joinableLinkedProg.fnEnv
       (LLBCSharp.toSymbolicFunDecl joinWorkerDecl)
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinWorkerDecl) join_worker) := by
-  refine LLBCSharp.BorrowChecksITree.to_borrowChecksSem ?_
-  refine LLBCSharp.BorrowChecksITree.congr_fnEnv_called (fun fn hmem => ?_)
-    join_worker_borrow_checks
-  have hnil : (LLBCSharp.toSymbolicFunDecl joinWorkerDecl).body.calledFuns = [] := by decide
-  rw [hnil] at hmem; cases hmem
+  prove_borrow_checks join_worker_borrow_checks
 
 theorem joinable_spawn_main_borrowChecksSem :
     LLBCSharp.BorrowChecksSem joinableLinkedProg.toSymbolicProg joinableLinkedProg.fnEnv
       (LLBCSharp.toSymbolicFunDecl joinableMainDecl)
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl joinableMainDecl) joinable_spawn_main) := by
-  refine LLBCSharp.BorrowChecksITree.to_borrowChecksSem ?_
-  refine LLBCSharp.BorrowChecksITree.congr_fnEnv_called (fun fn hmem => ?_)
-    joinable_spawn_main_borrow_checks
-  have hall : ∀ x ∈ (LLBCSharp.toSymbolicFunDecl joinableMainDecl).body.calledFuns,
-      x = "spawn_joinable_worker" ∨ x = "join_int" := by decide
-  rcases hall fn hmem with rfl | rfl <;> rfl
+  prove_borrow_checks joinable_spawn_main_borrow_checks
 
 theorem wp_join_worker {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     (MSpecs : MagicSpecs GF SpecE) (n : Int) :
     ⊢@{IProp GF} LeanDev.ITree.Iris.wp MSpecs ⊤ (join_worker n) (fun r => iprop(⌜r = n + 1⌝)) := by
   dsimp only [join_worker]
-  unfold LeanDev.ITree.Iris.wp
-  repeat wp_step_later
-  rw [wpWith_ret]
-  imodintro; ipureintro; rfl
+  itree_steps
 
 theorem wp_joinable_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF] [SpawnScopeGpreS GF] (γt : LLBC.ThreadId) :
@@ -5090,8 +4370,7 @@ theorem wp_joinable_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
   dsimp only [joinable_spawn_main, spawnJoinableWorkerExtern, spawnJoinableExtern,
     spawnJoinableSem, joinIntExtern, joinExtern, joinSem,
     LLBC.eraseTyDataLLBC, LLBCSharp.eraseTyData, LLBCSharp.toSymbolicTy]
-  unfold LeanDev.ITree.Iris.wp
-  repeat wp_step_later
+  itree_steps
   rw [LeanDev.ITree.Iris.wpWith_bind_eq]
   let Φ_child : Option LLBC.DataVal → IProp GF := fun opt => iprop(⌜opt = some (.lit (.int 42))⌝)
   iapply (LeanDev.ITree.Iris.wpWith_wand (Φ₁ := fun jid : Nat => joinToken jid .int Φ_child))
@@ -5103,9 +4382,7 @@ theorem wp_joinable_spawn_main {hlc : HasLC} {GF : BundledGFunctors}
     · iintro %opt %hopt
       subst hopt
       simp only [↓reduceIte]
-      repeat wp_step_later
-      rw [wpWith_ret]
-      imodintro; ipureintro; trivial
+      itree_steps
     · erw [MagicSpecs.wpWith_specE_call]
       dsimp only [spawnScopeMSpecs]
       iapply (MagicSpecs.ofDomainsFix_base spawnScopeBase (spawnScopeExtra joinableLinkedProg.fnEnv) γt
@@ -5372,175 +4649,95 @@ theorem mutexNewInt_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
       (fun γt => spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF) lp.fnEnv γt)
       lp (mutexNewExtern .int name) := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp
-  refine externFnBodySound_of_fSem (hlc := hlc) (st := st) (GF := GF)
-    (ef := mutexNewExtern .int name) hfind ?_
-  intro instGS γt E hsub i _ hfd hlen_ll hlen_hv htm hshr
+  refine externFnBodySound_fSem_unary_plain (hlc := hlc) (st := st) (GF := GF)
+    (lp := lp) (ef := mutexNewExtern .int name) hfind rfl rfl rfl ?_
+  intro _ γt E hsub i _ hfd hv_x vs_x v_x _ _ hhv_eq _ hplain_sym calleeEnv b_x localBlocks' retBlock _ hcal
   letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
-  dsimp only [mutexNewExtern, mutexNewSig, LLBC.FunSig.toSymbolicStub, List.length] at hlen_ll hlen_hv
-  have hlen_pls : i.arg_pls.length = 1 := by simpa [hfd, mutexNewExtern, mutexNewSig] using i.hlen_pls
-  obtain ⟨vs_x, hvs_eq⟩ : ∃ vs_x, i.arg_pls = [vs_x] := by
-    rcases x : i.arg_pls with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨v_x, hv_eq⟩ : ∃ v_x, i.arg_llbcs = [v_x] := by
-    rcases x : i.arg_llbcs with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨hv_x, hhv_eq⟩ : ∃ hv_x, i.arg_hvs = [hv_x] := by
-    rcases x : i.arg_hvs with _ | ⟨a, _ | _⟩ <;> simp_all
-  rw [hv_eq, hhv_eq] at htm hshr
-  dsimp only [mutexNewExtern, mutexNewSig, LLBC.FunSig.toSymbolicStub, List.map,
-    LLBCSharp.toSymbolicTy, List.zip_cons_cons, List.zip_nil_left] at htm hshr
-  cases htm with
-  | cons htm_x htm_nil =>
-    cases htm_nil
-    have hshr_nil : i.shrArgs = [] := by
-      have hl := llbcShrLeaves_eq_nil_of_hasBorrows (τ := .int) rfl htm_x
-      rw [List.flatMap_cons, List.flatMap_nil, List.append_nil, hl] at hshr
-      rcases hx : i.shrArgs with _ | ⟨_, _⟩
-      · rfl
-      · rw [hx] at hshr; cases hshr
-    have hplain_x : LLBC.OwnPlainValTyLLBC .int v_x hv_x :=
-      tyMatchesLLBC_to_ownPlainValTyLLBC rfl htm_x
-    cases hplain_x with
-    | int n_x =>
-    rw [hvs_eq, hv_eq, hshr_nil]
-    simp only [List.zip, List.zipWith, BI.BigSepL.bigSepL_singleton.to_eq]
-    iintro _ _ ⟨%hll_x, Hown_x⟩ _ Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
-      %hframe Hret_sz Hret_sl Hblocks
-    obtain ⟨hpb_len, hlb_len, hcal⟩ := hframe
-    rcases paramBlocks with _ | ⟨b_x, _ | _⟩ <;> try (simp at hpb_len)
-    have hnil_lb : localBlocks' = [] := List.eq_nil_of_length_eq_zero hlb_len
-    subst hnil_lb
-    have hx_var : calleeEnv "x" = some b_x := by
-      simpa [mutexNewExtern, mutexNewPLDecl, PL.lookupVarBlock] using hcal "x"
-    have hret : calleeEnv "ret" = some retBlock := by
-      simpa [mutexNewExtern, mutexNewPLDecl, PL.lookupVarBlock] using hcal "ret"
-    iunfold LLBC.Iris.ownVal at Hown_x
-    irevert Hown_x
-    dsimp only [LLBC.Iris.HasValConcretizes]
-    iintro ⟨%hvs_x_eq, Hno_x⟩
-    subst hvs_x_eq
-    irevert Hwp
-    rw [hhv_eq]
-    dsimp only [mutexNewExtern, mutexNewSem]
-    erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-    erw [MagicSpecs.wpWith_specE_call]
-    iintro Hwp
-    ihave Hspec := (spawnScopeMSpecsWith_domain_mutex mutexScopeMagicSpecs lp.fnEnv γt
-      (SpecCall.mk "mutex" "new" [.lit (.int n_x)] none (.data (.adt "Mutex" .nat))) E _ rfl) $$ Hwp
-    irevert Hspec
-    dsimp only [mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
-    erw [show mutexScopeHoare ⟨"mutex", "new", [.lit (.int n_x)], none, .data (.adt "Mutex" .nat)⟩ =
-        { Idx := Unit, Pre := fun _ => iprop(True), Post := fun _ (mid : Nat) => mutexModel mid (.lit (.int n_x)) }
-      from rfl]
-    dsimp only
-    iintro Hspec
-    irevert Hblocks
-    dsimp only [mutexNewExtern, mutexNewPLDecl, List.zip, List.zipWith, List.map]
-    simp only [List.append_nil, PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-    iintro ⟨Hbx_sz, Hbx_sl, _⟩
-    iapply LLBC.Iris.lwp_of_wp
-    iapply (wp_callWrap_bind (lbs := [b_x]) (retBlock := retBlock) (retSz := (mutexSpec .int).sizeof))
-    dsimp only [List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
-      PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace, LLBC.Ty.sizeof]
-    rw [hx_var, hret]
-    dsimp only
-    iapply PL.Iris.wp_seq
-    rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
-        (PL.Iris.Expr.splat (.val (.val [.lit (.int 0)])) (.load (.val (.val [.ptr ⟨b_x, 0⟩])) 1)) =
-        (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store
-          (.splat (.val (.val [.lit (.int 0)])) (.load (.val (.val [.ptr ⟨b_x, 0⟩])) 1)) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))))
-    rw [← show (PL.Iris.EctxItem.splatR [.lit (.int 0)]).fillItem
-        (.load (.val (.val [.ptr ⟨b_x, 0⟩])) 1) =
-        PL.Iris.Expr.splat (.val (.val [.lit (.int 0)])) (.load (.val (.val [.ptr ⟨b_x, 0⟩])) 1) from rfl]
-    iapply (PL.Iris.wp_bind_fillItem (.splatR [.lit (.int 0)]))
-    iapply (PL.Iris.wp_load (by rfl) (by simp)) $$ Hbx_sl
-    iintro !> Hbx_sl
-    dsimp only [PL.Iris.EctxItem.fillItem]
-    iapply PL.Iris.wp_splat
-    iintro !>
-    iapply (PL.Iris.wp_store (by simp [LLBC.AdtSpec.sizeof])
-      (by simp [LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof])) $$ Hret_sl
-    iintro !> Hret_sl
-    iintro !>
-    iapply PL.Iris.wp_val
-    irevert Hbx_sz Hbx_sl
-    dsimp only [PL.compileLit, List.length_singleton]
-    iintro Hbx_sz Hbx_sl
-    ihave Hbvs : PL.Iris.ownBlocks [(b_x, [.lit (.int n_x)])] $$ [Hbx_sz Hbx_sl]
-    · simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-      iframe Hbx_sz Hbx_sl
-    iapply _root_.Iris.fupd_wp
-    imod Hspec with ⟨%_, -, Hk_new⟩
-    imod (mutex_alloc (.lit (.int n_x))) with ⟨%mid, Hgh_m, Hmodel_m, Hpark_m⟩
-    imod (LLBC.Iris.pcell_alloc [.lit (.int 0)]) with ⟨%cid_lk, Hauth_lk, Hfrag_lk, Hpark_lk⟩
-    imod (LLBC.Iris.pcell_alloc [.lit (.int n_x)]) with ⟨%cid_v, Hauth_v, Hfrag_v, Hpark_v⟩
-    imod Hk_new $$ %mid Hmodel_m with Hwp_ret
-    irevert Hwp_ret
-    rw [LeanDev.ITree.Iris.wpWith_ret]
-    iintro Hwp_ret
-    imod Hwp_ret
-    imodintro
-    rw [show ([b_x] : List PL.BlockId) =
-        List.map Prod.fst [(b_x, ([PL.Cell.lit (PL.Lit.int n_x)] : PL.PLVal))] from rfl]
-    iapply (PL.Iris.wp_callWrap_ret [(b_x, [.lit (.int n_x)])] rfl
-      (by simp [LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof])) $$ Hbvs Hret_sz Hret_sl
-    iintro !>
-    let v_ret := LLBC.Val.adt (mutexSpec .int) (.nat mid) (.prod (.nat cid_lk) (.nat cid_v))
-      [.lit (.int 0), .lit (.int n_x)]
-    let hv_ret := LLBC.DataVal.adt "Mutex" (.nat mid)
-    have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy (.adt (mutexSpec .int)))
-        v_ret hv_ret := by
-      refine .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr ?_)
-      exact .adt (LLBC.ModelValHasTy.nat mid) (by simp [LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof])
-    have hleaves_ret :
-        LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy (.adt (mutexSpec .int)))
-          v_ret hv_ret = [] :=
-      llbcShrLeaves_eq_nil_of_hasBorrows rfl htm_ret
-    ihave Hown_ret : LLBC.Iris.ownVal γt v_ret ([.lit (.int 0)] ++ [.lit (.int n_x)])
-        $$ [Hauth_lk Hpark_lk Hfrag_lk Hauth_v Hpark_v Hfrag_v Hgh_m Hpark_m]
-    · unfold LLBC.Iris.ownVal
-      dsimp only [v_ret, LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
-      rw [show LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-            (mutexSpec .int) =
-          LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) (mutexSpec .int) from rfl,
-          hadt_mutex]
-      dsimp only [mutexSemAdtEntry]
-      isplit; · ipureintro; exact ⟨rfl, by simp [LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof]⟩
-      isplit; · ipureintro; simp [LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof]
-      iexists (.lit (.int n_x)), (.lit (.int n_x)), [.lit (.int n_x)]
-      isplit
-      · ipureintro
-        exact ⟨rfl, fun _ _ _ _ _ _ => BI.entails_refl, .int n_x, rfl, rfl⟩
-      iframe Hauth_lk Hfrag_lk Hauth_v Hgh_m Hpark_m
-      isplitl [Hpark_lk]; · iexists 1; iexact Hpark_lk
-      isplitl [Hpark_v]; · iexists 1; iexact Hpark_v
-      · unfold unsafeCellPermSem
-        iexists [.lit (.int n_x)]
-        iframe Hfrag_v
-        rw [show (LLBC.Iris.evalTySem (lp.adtEnv (hlc := hlc) (GF := GF)) .int).own γt
-              (.lit (.int n_x)) [.lit (.int n_x)] =
-            iprop(∃ n : Int, ⌜LLBC.Val.lit (.int n_x) = .lit (.int n) ∧
-              ([PL.Cell.lit (PL.Lit.int n_x)] : PL.PLVal) = [.lit (PL.compileLit (.int n))]⌝) from rfl]
-        iexists n_x; ipureintro; exact ⟨rfl, rfl⟩
-    unfold LLBCSharp.IrisWP.funSpecPost
-    rw [hfd]
-    dsimp only [mutexNewExtern, mutexNewSig, LLBC.FunSig.toSymbolicStub,
-      LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, LLBCSharp.toSymbolicTy,
-      LLBCSharp.Ty.hasMutBorrows]
-    simp only [Bool.or_false, Bool.false_eq_true, ↓reduceIte]
-    iexists v_ret, hv_ret, [], []
+  letI : HasMagicSpecs GF SpecE :=
+    { mspecs := spawnScopeMSpecsWith mutexScopeMagicSpecs lp.fnEnv γt }
+  have hplain_x : LLBC.OwnPlainValTyLLBC .int v_x hv_x := by
+    have h := LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mp hplain_sym
+    rwa [toLLBCTy_toSymbolicTy .int] at h
+  cases hplain_x with
+  | int n_x =>
+  iintro _ _ Hown_x Hwp Hret_sz Hret_sl Hbx_sz Hbx_sl Hloc
+  unpack_callee_frame
+  iunfold LLBC.Iris.ownVal at Hown_x
+  irevert Hown_x
+  dsimp only [LLBC.Iris.HasValConcretizes]
+  iintro ⟨%hvs_x_eq, Hno_x⟩
+  subst hvs_x_eq
+  irevert Hwp
+  dsimp only [mutexNewExtern, mutexNewSem]
+  erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+  iintro Hwp
+  ihave Hspec := (spawnScopeMSpecsWith_domain_mutex mutexScopeMagicSpecs lp.fnEnv γt
+    (SpecCall.mk "mutex" "new" [.lit (.int n_x)] none (.data (.adt "Mutex" .nat))) E _ rfl) $$ Hwp
+  irevert Hspec
+  dsimp only [mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+  erw [show mutexScopeHoare ⟨"mutex", "new", [.lit (.int n_x)], none, .data (.adt "Mutex" .nat)⟩ =
+      { Idx := Unit, Pre := fun _ => iprop(True), Post := fun _ (mid : Nat) => mutexModel mid (.lit (.int n_x)) }
+    from rfl]
+  dsimp only
+  iintro Hspec
+  iapply LLBC.Iris.lwp_of_wp
+  iapply _root_.Iris.fupd_wp
+  imod Hspec with ⟨%_, -, Hk_new⟩
+  imod (mutex_alloc (.lit (.int n_x))) with ⟨%mid, Hgh_m, Hmodel_m, Hpark_m⟩
+  imod (LLBC.Iris.pcell_alloc [.lit (.int 0)]) with ⟨%cid_lk, Hauth_lk, Hfrag_lk, Hpark_lk⟩
+  imod (LLBC.Iris.pcell_alloc [.lit (.int n_x)]) with ⟨%cid_v, Hauth_v, Hfrag_v, Hpark_v⟩
+  imod Hk_new $$ %mid Hmodel_m with Hwp_ret
+  irevert Hwp_ret
+  rw [LeanDev.ITree.Iris.wpWith_ret]
+  iintro Hwp_ret
+  imod Hwp_ret
+  imodintro
+  irevert Hbx_sl Hret_sl Hret_sz
+  dsimp only [PL.compileLit, List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+    PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace, LLBC.Ty.sizeof]
+  iintro Hbx_sl Hret_sl Hret_sz
+  rw [h_x, h_ret]
+  dsimp only
+  pl_steps
+  let v_ret := LLBC.Val.adt (mutexSpec .int) (.nat mid) (.prod (.nat cid_lk) (.nat cid_v))
+    [.lit (.int 0), .lit (.int n_x)]
+  let hv_ret := LLBC.DataVal.adt "Mutex" (.nat mid)
+  have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC (LLBCSharp.toSymbolicTy (.adt (mutexSpec .int)))
+      v_ret hv_ret := by
+    refine .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr ?_)
+    exact .adt (LLBC.ModelValHasTy.nat mid) (by simp [LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof])
+  ihave Hown_ret : LLBC.Iris.ownVal γt v_ret [.lit (.int 0), .lit (.int n_x)]
+      $$ [Hauth_lk Hpark_lk Hfrag_lk Hauth_v Hpark_v Hfrag_v Hgh_m Hpark_m]
+  · unfold LLBC.Iris.ownVal
+    dsimp only [v_ret, LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
+    rw [show LLBC.Iris.evalAdtSpecSem LLBC.Iris.LLBCGS.adtEnv (mutexSpec .int) =
+        LLBC.Iris.evalAdtSpecSem lp.adtEnv (mutexSpec .int) from rfl, hadt_mutex]
+    dsimp only [mutexSemAdtEntry]
+    isplit; · ipureintro; exact ⟨rfl, by simp [LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof]⟩
+    isplit; · ipureintro; simp [LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof]
+    iexists (.lit (.int n_x)), (.lit (.int n_x)), [.lit (.int n_x)]
     isplit
     · ipureintro
-      refine ⟨by simp [LLBCSharp.Ty.sizeof, LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof], rfl, rfl,
-        by simp [v_ret, LLBC.Val.sizeof, LLBCSharp.Ty.sizeof, LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof],
-        htm_ret, rfl, ?_⟩
-      dsimp only [LLBCSharp.toSymbolicTy] at hleaves_ret
-      rw [hleaves_ret]; exact .nil
-    isplitl [Hown_ret]; · iexact Hown_ret
-    isplitl []
-    · dsimp only [List.map]; unfold LLBCSharp.IrisWP.rawShrTokBag; itrivial
-    isplitl [Hwp_ret]; · imodintro; iexact Hwp_ret
-    · simp only [List.zip_nil_left]
-      iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
+      exact ⟨rfl, fun _ _ _ _ _ _ => BI.entails_refl, .int n_x, rfl, rfl⟩
+    iframe Hauth_lk Hfrag_lk Hauth_v Hgh_m Hpark_m
+    isplitl [Hpark_lk]; · iexists 1; iexact Hpark_lk
+    isplitl [Hpark_v]; · iexists 1; iexact Hpark_v
+    · unfold unsafeCellPermSem
+      iexists [.lit (.int n_x)]
+      iframe Hfrag_v
+      rw [show (LLBC.Iris.evalTySem lp.adtEnv .int).own γt
+            (.lit (.int n_x)) [.lit (.int n_x)] =
+          iprop(∃ n : Int, ⌜LLBC.Val.lit (.int n_x) = .lit (.int n) ∧
+            ([PL.Cell.lit (PL.Lit.int n_x)] : PL.PLVal) = [.lit (PL.compileLit (.int n))]⌝) from rfl]
+      iexists n_x; ipureintro; exact ⟨rfl, rfl⟩
+  iapply (extern_post_plain' v_ret hv_ret
+    (by simpa [hfd, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy] using htm_ret)
+    (hlen_vs := by simp [hfd, LLBC.FunSig.toSymbolicStub, LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof])
+    (hlen_v := by simp [hfd, LLBC.FunSig.toSymbolicStub, v_ret, LLBC.Val.sizeof, LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof]))
+    $$ Hown_ret [Hwp_ret] []
+  · imodintro; iexact Hwp_ret
+  · rw [hfd]; dsimp only [mutexNewExtern, mutexNewSig, LLBC.FunSig.toSymbolicStub, List.map]
+    simp only [List.zip_nil_left, BI.BigSepL.bigSepL_nil.to_eq]; itrivial
 
 theorem mutexIntoInnerInt_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF] [SpawnScopeGpreS GF]
@@ -5553,274 +4750,161 @@ theorem mutexIntoInnerInt_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundle
       (fun γt => spawnScopeMSpecsWith mutexScopeMagicSpecs (hlc := hlc) (GF := GF) lp.fnEnv γt)
       lp (mutexIntoInnerExtern .int name) := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp
-  refine externFnBodySound_of_fSem (hlc := hlc) (st := st) (GF := GF)
-    (ef := mutexIntoInnerExtern .int name) hfind ?_
-  intro instGS γt E hsub i _ hfd hlen_ll hlen_hv htm hshr
+  refine externFnBodySound_fSem_unary_plain (hlc := hlc) (st := st) (GF := GF)
+    (lp := lp) (ef := mutexIntoInnerExtern .int name) hfind rfl rfl rfl ?_
+  intro _ γt E hsub i _ hfd hv_m vs_m v_m _ _ hhv_eq _ hplain_sym calleeEnv b_m localBlocks' retBlock _ hcal
   letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
-  dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub, List.length]
-    at hlen_ll hlen_hv
-  have hlen_pls : i.arg_pls.length = 1 := by
-    simpa [hfd, mutexIntoInnerExtern, mutexIntoInnerSig] using i.hlen_pls
-  obtain ⟨vs_m, hvs_eq⟩ : ∃ vs_m, i.arg_pls = [vs_m] := by
-    rcases x : i.arg_pls with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨v_m, hv_eq⟩ : ∃ v_m, i.arg_llbcs = [v_m] := by
-    rcases x : i.arg_llbcs with _ | ⟨a, _ | _⟩ <;> simp_all
-  obtain ⟨hv_m, hhv_eq⟩ : ∃ hv_m, i.arg_hvs = [hv_m] := by
-    rcases x : i.arg_hvs with _ | ⟨a, _ | _⟩ <;> simp_all
-  rw [hv_eq, hhv_eq] at htm hshr
-  dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub, List.map,
-    LLBCSharp.toSymbolicTy, List.zip_cons_cons, List.zip_nil_left] at htm hshr
-  cases htm with
-  | cons htm_m htm_nil =>
-    cases htm_nil
-    have hshr_nil : i.shrArgs = [] := by
-      have hl := llbcShrLeaves_eq_nil_of_hasBorrows (τ := .adt (mutexSpec .int)) rfl htm_m
-      rw [List.flatMap_cons, List.flatMap_nil, List.append_nil, hl] at hshr
-      rcases hx : i.shrArgs with _ | ⟨_, _⟩
-      · rfl
-      · rw [hx] at hshr; cases hshr
-    have hplain_m : LLBC.OwnPlainValTyLLBC (.adt (mutexSpec .int)) v_m hv_m :=
-      tyMatchesLLBC_to_ownPlainValTyLLBC rfl htm_m
-    cases hplain_m with
-    | adt hmv hlen =>
-      rename_i ownAux vs_m_val
-      cases hmv with
-      | nat mid =>
-        rw [hvs_eq, hv_eq, hshr_nil]
-        simp only [List.zip, List.zipWith, BI.BigSepL.bigSepL_singleton.to_eq]
-        iintro _ _ ⟨%hll_m, Hown_m⟩ _ Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
-          %hframe Hret_sz Hret_sl Hblocks
-        obtain ⟨hpb_len, hlb_len, hcal⟩ := hframe
-        rcases paramBlocks with _ | ⟨b_m, _ | _⟩ <;> try (simp at hpb_len)
-        have hnil_lb : localBlocks' = [] := List.eq_nil_of_length_eq_zero hlb_len
-        subst hnil_lb
-        have hm_var : calleeEnv "m" = some b_m := by
-          simpa [mutexIntoInnerExtern, mutexIntoInnerPLDecl, PL.lookupVarBlock] using hcal "m"
-        have hret : calleeEnv "ret" = some retBlock := by
-          simpa [mutexIntoInnerExtern, mutexIntoInnerPLDecl, PL.lookupVarBlock] using hcal "ret"
-        iunfold LLBC.Iris.ownVal at Hown_m
-        irevert Hown_m
-        dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
-        rw [show LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-            (mutexSpec .int) =
-            LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) (mutexSpec .int) from rfl]
-        rw [hadt_mutex]
-        iintro ⟨⟨%hvs_m, _⟩, -, Hadt⟩
-        irevert Hadt
-        cases ownAux with
-        | prod a1 b1 =>
-          cases a1 with
-          | nat cid_lk =>
-            cases b1 with
-            | nat cid_v =>
-              dsimp only [mutexSemAdtEntry]
-              iintro ⟨%v_v, %hv_v, %vs_v, ⟨-, -, %hplain_v, %hvs_eq', %hlen_v⟩,
-                _, _, _, Hauth_v, _, Hperm_v, Hgh_m, _⟩
-              subst hvs_eq'
-              subst hvs_m
-              cases hplain_v with
-              | int n_v =>
-              irevert Hperm_v
-              dsimp only [unsafeCellPermSem]
-              iintro ⟨%vs_v', Hfrag_v, Hown_v⟩
-              icases LLBC.Iris.pcellAuth_frag_agree $$ Hauth_v Hfrag_v with %heq_vs
-              injection heq_vs with heq_vs'
-              subst heq_vs'
-              irevert Hown_v
-              rw [show (LLBC.Iris.evalTySem (lp.adtEnv (hlc := hlc) (GF := GF)) .int).own γt
-                    (.lit (.int n_v)) vs_v =
-                  iprop(∃ n : Int, ⌜LLBC.Val.lit (.int n_v) = .lit (.int n) ∧
-                    vs_v = [.lit (PL.compileLit (.int n))]⌝) from rfl]
-              iintro ⟨%n_v', %heq_nv, %hvs_v_eq⟩
-              injection heq_nv with heq_lit
-              injection heq_lit with heq_int
-              subst heq_int
-              subst hvs_v_eq
-              irevert Hwp
-              rw [hhv_eq]
-              dsimp only [mutexIntoInnerExtern, mutexIntoInnerSem, LLBC.eraseTyDataLLBC]
-              erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-              erw [MagicSpecs.wpWith_specE_call]
-              iintro Hwp
-              ihave Hspec := (spawnScopeMSpecsWith_domain_mutex mutexScopeMagicSpecs lp.fnEnv γt
-                (SpecCall.mk "mutex" "into_inner" [.adt "Mutex" (.nat mid)] none (.data .int))
-                E _ rfl) $$ Hwp
-              irevert Hspec
-              dsimp only [mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
-              erw [show mutexScopeHoare ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data .int⟩ =
-                  { Idx := LLBC.DataVal ⊕ MutexIntoInnerIdx GF
-                    Pre := Sum.elim
-                      (fun hv => mutexModel mid hv)
-                      (fun idx => iprop(
-                        □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u
-                            (scopeMutexBody mid idx.P idx.L_inv) ∗
-                        CancelableInvariant.own idx.γ_u 1))
-                    Post := fun x (r : Int) => Sum.elim
-                      (fun hv => iprop(⌜LLBC.DataVal.lit (.int r) = hv⌝))
-                      (fun idx => idx.P (.lit (.int r))) x } from rfl]
-              dsimp only
-              iintro Hspec
-              irevert Hblocks
-              dsimp only [mutexIntoInnerExtern, mutexIntoInnerPLDecl, List.zip, List.zipWith, List.map]
-              simp only [List.append_nil, PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-              iintro ⟨Hbm_sz, Hbm_sl, _⟩
-              irevert Hbm_sl
-              rw [PL.Iris.pointsToSlice_cons, show ({ blockId := b_m } : PL.Addr).shift 1 = ⟨b_m, 1⟩ from rfl]
-              iintro ⟨Hbm_c0, Hbm_sl1⟩
-              iapply LLBC.Iris.lwp_of_wp
-              iapply (wp_callWrap_bind (lbs := [b_m]) (retBlock := retBlock) (retSz := LLBC.Ty.int.sizeof))
-              dsimp only [List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
-                PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace, LLBC.Ty.sizeof]
-              rw [hm_var, hret]
-              iapply PL.Iris.wp_seq
-              rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
-                  ((PL.Iris.Expr.proj (.val (.val [.ptr ⟨b_m, 0⟩])) 1).load 1) =
-                  (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store
-                    ((PL.Iris.Expr.proj (.val (.val [.ptr ⟨b_m, 0⟩])) 1).load 1) from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))))
-              rw [← show (PL.Iris.EctxItem.load 1).fillItem
-                  (PL.Iris.Expr.proj (.val (.val [.ptr ⟨b_m, 0⟩])) 1) =
-                  (PL.Iris.Expr.proj (.val (.val [.ptr ⟨b_m, 0⟩])) 1).load 1 from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.load 1))
-              iapply PL.Iris.wp_proj
-              iintro !>
-              dsimp only [PL.Iris.EctxItem.fillItem]
-              rw [show ({ blockId := b_m } : PL.Addr).shift 1 = ⟨b_m, 1⟩ from rfl]
-              iapply (PL.Iris.wp_load (by rfl) (by simp)) $$ Hbm_sl1
-              iintro !> Hbm_sl1
-              iapply (PL.Iris.wp_store (by simp) (by simp)) $$ Hret_sl
-              iintro !> Hret_sl
-              iintro !>
-              iapply PL.Iris.wp_val
-              ihave Hbm_sl_full : (⟨b_m, 0⟩ ↦slice{.own 1} [.lit (.int 0), .lit (.int n_v)])
-                  $$ [Hbm_c0 Hbm_sl1]
-              · irevert Hbm_sl1
-                dsimp only [PL.compileLit, PL.Iris.pointsToSlice]
-                iintro Hbm_sl1
-                isplitl [Hbm_c0]; · iexact Hbm_c0
-                rw [show ({ blockId := b_m } : PL.Addr).shift 1 = ⟨b_m, 1⟩ from rfl]
-                iexact Hbm_sl1
-              ihave Hbvs : PL.Iris.ownBlocks [(b_m, [.lit (.int 0), .lit (.int n_v)])] $$ [Hbm_sz Hbm_sl_full]
-              · simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-                iframe Hbm_sz Hbm_sl_full
-              iapply _root_.Iris.fupd_wp
-              imod Hspec with ⟨%idx, Hpre, Hk_into⟩
-              rcases idx with hv_spec | idx
-              · irevert Hpre Hk_into
-                dsimp only [Sum.elim]
-                iintro Hpre Hk_into
-                icases mutexGhost_agree $$ Hgh_m Hpre with %heq_hv
-                injection heq_hv with heq_hv'
-                subst heq_hv'
-                imod Hk_into $$ %n_v [//] with Hwp_ret
-                irevert Hwp_ret
-                rw [LeanDev.ITree.Iris.wpWith_ret]
-                iintro Hwp_ret
-                imod Hwp_ret
-                imodintro
-                rw [show ([b_m] : List PL.BlockId) =
-                    List.map Prod.fst [(b_m, ([PL.Cell.lit (PL.Lit.int 0), PL.Cell.lit (PL.Lit.int n_v)] : PL.PLVal))] from rfl]
-                irevert Hret_sz Hret_sl
-                dsimp only [PL.compileLit]
-                rw [show (1 : Nat) = ([PL.Cell.lit (PL.Lit.int n_v)] : PL.PLVal).length from rfl]
-                iintro Hret_sz Hret_sl
-                iapply (PL.Iris.wp_callWrap_ret [(b_m, [.lit (.int 0), .lit (.int n_v)])] rfl
-                  (by rfl)) $$ Hbvs Hret_sz Hret_sl
-                iintro !>
-                unfold LLBCSharp.IrisWP.funSpecPost
-                rw [hfd]
-                dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub,
-                  LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, LLBCSharp.toSymbolicTy,
-                  LLBCSharp.Ty.hasMutBorrows]
-                simp only [Bool.or_false, Bool.false_eq_true, ↓reduceIte]
-                iexists (.lit (.int n_v)), (.lit (.int n_v)), [], []
-                isplit
-                · ipureintro
-                  refine ⟨rfl, rfl, rfl, rfl, .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr (.int n_v)), rfl, .nil⟩
-                isplitl []
-                · iunfold LLBC.Iris.ownVal
-                  dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
-                  isplit <;> (ipureintro; trivial)
-                isplitl []
-                · dsimp only [List.map]; unfold LLBCSharp.IrisWP.rawShrTokBag; itrivial
-                isplitl [Hwp_ret]
-                · imodintro; dsimp only [LLBC.toDataValD]; iexact Hwp_ret
-                · simp only [List.zip_nil_left]; iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
-              · irevert Hpre Hk_into
-                dsimp only [Sum.elim]
-                iintro ⟨#Hcinv, Hown_u⟩ Hk_into
-                have hsub_u : (↑(userScopeN .@ mid) : CoPset) ⊆ E :=
-                  CoPset.subseteq_trans (userScopeN_mid_sub_syncN mid) hsub
-                imod (CancelableInvariant.acc_strong E (userScopeN .@ mid) idx.γ_u (1 : Qp)
-                    (scopeMutexBody mid idx.P idx.L_inv) hsub_u) $$ Hcinv Hown_u
-                  with ⟨Hbody, Hown_u, Hclose⟩
-                imod Hclose $$ %(E \ ↑(userScopeN .@ mid)) [Hown_u] with -
-                · iright; iexact Hown_u
-                rw [subset_union_diff hsub_u]
-                imodintro
-                rw [show ([b_m] : List PL.BlockId) =
-                    List.map Prod.fst [(b_m, ([PL.Cell.lit (PL.Lit.int 0), PL.Cell.lit (PL.Lit.int n_v)] : PL.PLVal))] from rfl]
-                irevert Hret_sz Hret_sl
-                dsimp only [PL.compileLit]
-                rw [show (1 : Nat) = ([PL.Cell.lit (PL.Lit.int n_v)] : PL.PLVal).length from rfl]
-                iintro Hret_sz Hret_sl
-                iapply (PL.Iris.wp_callWrap_ret [(b_m, [.lit (.int 0), .lit (.int n_v)])] rfl
-                  (by rfl)) $$ Hbvs Hret_sz Hret_sl
-                iintro !>
-                unfold LLBCSharp.IrisWP.funSpecPost
-                rw [hfd]
-                dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub,
-                  LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, LLBCSharp.toSymbolicTy,
-                  LLBCSharp.Ty.hasMutBorrows]
-                simp only [Bool.or_false, Bool.false_eq_true, ↓reduceIte]
-                iexists (.lit (.int n_v)), (.lit (.int n_v)), [], []
-                isplit
-                · ipureintro
-                  refine ⟨rfl, rfl, rfl, rfl, .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr (.int n_v)), rfl, .nil⟩
-                isplitl []
-                · iunfold LLBC.Iris.ownVal
-                  dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
-                  isplit <;> (ipureintro; trivial)
-                isplitl []
-                · dsimp only [List.map]; unfold LLBCSharp.IrisWP.rawShrTokBag; itrivial
-                isplitl [Hbody Hgh_m Hk_into]
-                · iunfold scopeMutexBody at Hbody
-                  icases Hbody with (Hfree | Hlocked)
-                  · icases Hfree with ⟨%hv_body, Hmodel_body, HP_body⟩
-                    icases mutexGhost_agree $$ Hgh_m Hmodel_body with %heq_hv
-                    injection heq_hv with heq_hv'
-                    subst heq_hv'
-                    imod Hk_into $$ %n_v HP_body with Hwp_ret
-                    irevert Hwp_ret
-                    rw [LeanDev.ITree.Iris.wpWith_ret]
-                    iintro Hwp_ret
-                    imod Hwp_ret
-                    imodintro
-                    dsimp only [LLBC.toDataValD]
-                    iexact Hwp_ret
-                  · icases Hlocked with ⟨Hgh_bad, _⟩
-                    icases mutexGhost_agree $$ Hgh_m Hgh_bad with %hbad
-                    cases hbad
-                · simp only [List.zip_nil_left]; iapply BI.BigSepL.bigSepL_nil.mpr; itrivial
-            | _ => dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad
-          | _ => dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad
-        | _ => dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad
-
-private theorem cinv_own_half {GF : BundledGFunctors} [_root_.Iris.CInvG GF]
-    {γ : _root_.Iris.GName} {q : Qp} :
-    CancelableInvariant.own (GF := GF) γ q ⊣⊢@{IProp GF}
-      CancelableInvariant.own (GF := GF) γ q.half ∗ CancelableInvariant.own (GF := GF) γ q.half := by
-  unfold CancelableInvariant.own
-  have heq : ∀ {α : Type} [CMRA α],
-      ((none, some (DFrac.own q.half)) • (none, some (DFrac.own q.half)) : Option α × Option DFrac) =
-      (none, some (DFrac.own q)) := by
-    intro α _
-    apply Prod.ext
-    · rfl
-    · change some (DFrac.own (q.half + q.half)) = some (DFrac.own q)
-      rw [Iris.Qp.half_add_half]
-  rw [← heq]
-  exact _root_.Iris.iOwn_op
+  letI : HasMagicSpecs GF SpecE :=
+    { mspecs := spawnScopeMSpecsWith mutexScopeMagicSpecs lp.fnEnv γt }
+  have hplain_m : LLBC.OwnPlainValTyLLBC (.adt (mutexSpec .int)) v_m hv_m := by
+    have h := LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mp hplain_sym
+    rwa [toLLBCTy_toSymbolicTy (.adt (mutexSpec .int))] at h
+  cases hplain_m with
+  | adt hmv hlen =>
+    rename_i ownAux vs_m_0 vs_m_1
+    cases hmv with
+    | nat mid =>
+    iintro _ _ Hown_m Hwp Hret_sz Hret_sl Hbm_sz Hbm_sl Hloc
+    unpack_callee_frame
+    iunfold LLBC.Iris.ownVal at Hown_m
+    irevert Hown_m
+    dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
+    rw [show LLBC.Iris.evalAdtSpecSem LLBC.Iris.LLBCGS.adtEnv (mutexSpec .int) =
+        LLBC.Iris.evalAdtSpecSem lp.adtEnv (mutexSpec .int) from rfl, hadt_mutex]
+    iintro ⟨⟨%hvs_m, _⟩, -, Hadt⟩
+    irevert Hadt
+    decode_model_val ownAux using [mutexSemAdtEntry]
+    rename_i cid_lk cid_v
+    dsimp only [mutexSemAdtEntry]
+    iintro ⟨%v_v, %hv_v, %vs_v, ⟨-, -, %hplain_v, %hvs_eq', %hlen_v⟩,
+      _, _, _, Hauth_v, _, Hperm_v, Hgh_m, _⟩
+    obtain ⟨c_v, hvs_cv⟩ := list_exists_1_of_len_eq hlen_v
+    rw [hvs_cv] at hvs_eq'
+    irevert Hauth_v
+    rw [hvs_cv]
+    iintro Hauth_v
+    injection hvs_eq' with hw0 hwtl
+    injection hwtl with hw1
+    subst hvs_m hw0
+    irevert Hbm_sl
+    rw [hw1]
+    iintro Hbm_sl
+    cases hplain_v with
+    | int n_v =>
+    irevert Hperm_v
+    dsimp only [unsafeCellPermSem]
+    iintro ⟨%vs_v', Hfrag_v, Hown_v⟩
+    icases LLBC.Iris.pcellAuth_frag_agree $$ Hauth_v Hfrag_v with %heq_vs
+    injection heq_vs with heq_vs'
+    irevert Hown_v
+    rw [← heq_vs']
+    rw [show (LLBC.Iris.evalTySem lp.adtEnv .int).own γt
+          (.lit (.int n_v)) [c_v] =
+        iprop(∃ n : Int, ⌜LLBC.Val.lit (.int n_v) = .lit (.int n) ∧
+          ([c_v] : PL.PLVal) = [.lit (PL.compileLit (.int n))]⌝) from rfl]
+    iintro ⟨%n_v', %heq_nv, %hvs_v_eq⟩
+    injection heq_nv with heq_lit
+    injection heq_lit with heq_int
+    injection hvs_v_eq with hcv_eq
+    subst heq_int hcv_eq
+    irevert Hwp
+    dsimp only [mutexIntoInnerExtern, mutexIntoInnerSem, LLBC.eraseTyDataLLBC]
+    erw [LeanDev.ITree.Iris.wpWith_bind_eq, MagicSpecs.wpWith_specE_call]
+    iintro Hwp
+    ihave Hspec := (spawnScopeMSpecsWith_domain_mutex mutexScopeMagicSpecs lp.fnEnv γt
+      (SpecCall.mk "mutex" "into_inner" [.adt "Mutex" (.nat mid)] none (.data .int))
+      E _ rfl) $$ Hwp
+    irevert Hspec
+    dsimp only [mutexScopeMagicSpecs, MagicSpecs.ofHoareAll, MagicSpecs.ofHoare]
+    erw [show mutexScopeHoare ⟨"mutex", "into_inner", [.adt "Mutex" (.nat mid)], none, .data .int⟩ =
+        { Idx := LLBC.DataVal ⊕ MutexIntoInnerIdx GF
+          Pre := Sum.elim
+            (fun hv => mutexModel mid hv)
+            (fun idx => iprop(
+              □ CancelableInvariant.cinv (userScopeN .@ mid) idx.γ_u
+                  (scopeMutexBody mid idx.P idx.L_inv) ∗
+              CancelableInvariant.own idx.γ_u 1))
+          Post := fun x (r : Int) => Sum.elim
+            (fun hv => iprop(⌜LLBC.DataVal.lit (.int r) = hv⌝))
+            (fun idx => idx.P (.lit (.int r))) x } from rfl]
+    dsimp only
+    iintro Hspec
+    iapply LLBC.Iris.lwp_of_wp
+    iapply _root_.Iris.fupd_wp
+    imod Hspec with ⟨%idx, Hpre, Hk_into⟩
+    rcases idx with hv_spec | idx
+    · irevert Hpre Hk_into
+      dsimp only [Sum.elim]
+      iintro Hpre Hk_into
+      icases mutexGhost_agree $$ Hgh_m Hpre with %heq_hv
+      injection heq_hv with heq_hv'
+      subst heq_hv'
+      imod Hk_into $$ %n_v [//] with Hwp_ret
+      irevert Hwp_ret
+      rw [LeanDev.ITree.Iris.wpWith_ret]
+      iintro Hwp_ret
+      imod Hwp_ret
+      imodintro
+      irevert Hbm_sl Hret_sz Hret_sl
+      dsimp only [PL.compileLit, List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+        PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace, LLBC.Ty.sizeof]
+      iintro Hbm_sl Hret_sz Hret_sl
+      rw [h_m, h_ret]
+      dsimp only
+      pl_steps
+      ihave Hown_ret : LLBC.Iris.ownVal γt (.lit (.int n_v)) [.lit (.int n_v)] $$ []
+      · iunfold LLBC.Iris.ownVal; dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
+        isplit <;> (ipureintro; trivial)
+      iapply (extern_post_plain' (.lit (.int n_v)) (.lit (.int n_v))
+        (by simp [hfd, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy]
+            exact .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr (.int n_v))))
+        $$ Hown_ret [Hwp_ret] []
+      · imodintro; dsimp only [LLBC.toDataValD]; iexact Hwp_ret
+      · rw [hfd]; dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub, List.map]
+        simp only [List.zip_nil_left, BI.BigSepL.bigSepL_nil.to_eq]; itrivial
+    · irevert Hpre Hk_into
+      dsimp only [Sum.elim]
+      iintro ⟨#Hcinv, Hown_u⟩ Hk_into
+      have hsub_u : (↑(userScopeN .@ mid) : CoPset) ⊆ E :=
+        CoPset.subseteq_trans (userScopeN_mid_sub_syncN mid) hsub
+      imod (CancelableInvariant.acc_strong E (userScopeN .@ mid) idx.γ_u (1 : Qp)
+          (scopeMutexBody mid idx.P idx.L_inv) hsub_u) $$ Hcinv Hown_u
+        with ⟨Hbody, Hown_u, Hclose⟩
+      imod Hclose $$ %(E \ ↑(userScopeN .@ mid)) [Hown_u] with -
+      · iright; iexact Hown_u
+      rw [subset_union_diff hsub_u]
+      imodintro
+      irevert Hbm_sl Hret_sz Hret_sl
+      dsimp only [PL.compileLit, List.map, PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval,
+        PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace, LLBC.Ty.sizeof]
+      iintro Hbm_sl Hret_sz Hret_sl
+      rw [h_m, h_ret]
+      dsimp only
+      pl_steps
+      ihave Hown_ret : LLBC.Iris.ownVal γt (.lit (.int n_v)) [.lit (.int n_v)] $$ []
+      · iunfold LLBC.Iris.ownVal; dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
+        isplit <;> (ipureintro; trivial)
+      iapply (extern_post_plain' (.lit (.int n_v)) (.lit (.int n_v))
+        (by simp [hfd, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy]
+            exact .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr (.int n_v))))
+        $$ Hown_ret [Hbody Hgh_m Hk_into] []
+      · iunfold scopeMutexBody at Hbody
+        icases Hbody with (Hfree | Hlocked)
+        · icases Hfree with ⟨%hv_body, Hmodel_body, HP_body⟩
+          icases mutexGhost_agree $$ Hgh_m Hmodel_body with %heq_hv
+          injection heq_hv with heq_hv'
+          subst heq_hv'
+          imod Hk_into $$ %n_v HP_body with Hwp_ret
+          irevert Hwp_ret
+          rw [LeanDev.ITree.Iris.wpWith_ret]
+          dsimp only [LLBC.toDataValD]
+          iintro Hwp_ret
+          iexact Hwp_ret
+        · icases Hlocked with ⟨Hgh_bad, _⟩
+          icases mutexGhost_agree $$ Hgh_m Hgh_bad with %hbad
+          cases hbad
+      · rw [hfd]; dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub, List.map]
+        simp only [List.zip_nil_left, BI.BigSepL.bigSepL_nil.to_eq]; itrivial
 
 private theorem mutexPark_op_half {GF : BundledGFunctors} [AM : AtomicMutexGpreS GF]
     {mid : Nat} {q : Qp} :
@@ -6047,12 +5131,9 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
     at hlen_ll hlen_hv
   have hlen_pls : i.arg_pls.length = 2 := by
     simpa [hfd, mutexWithLockExtern, mutexWithLockSig] using i.hlen_pls
-  obtain ⟨vs_m, vs_env, hvs_eq⟩ : ∃ vs_m vs_env, i.arg_pls = [vs_m, vs_env] := by
-    rcases x : i.arg_pls with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> simp_all
-  obtain ⟨v_m, v_env, hv_eq⟩ : ∃ v_m v_env, i.arg_llbcs = [v_m, v_env] := by
-    rcases x : i.arg_llbcs with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> simp_all
-  obtain ⟨hv_m, hv_env, hhv_eq⟩ : ∃ hv_m hv_env, i.arg_hvs = [hv_m, hv_env] := by
-    rcases x : i.arg_hvs with _ | ⟨a, _ | ⟨b, _ | _⟩⟩ <;> simp_all
+  obtain ⟨vs_m, vs_env, hvs_eq⟩ := list_exists_2_of_len_eq hlen_pls
+  obtain ⟨v_m, v_env, hv_eq⟩ := list_exists_2_of_len_eq hlen_ll
+  obtain ⟨hv_m, hv_env, hhv_eq⟩ := list_exists_2_of_len_eq hlen_hv
   rw [hv_eq, hhv_eq] at htm hshr
   dsimp only [mutexWithLockExtern, mutexWithLockSig, LLBC.FunSig.toSymbolicStub, List.map,
     LLBCSharp.toSymbolicTy, List.zip_cons_cons, List.zip_nil_left] at htm hshr
@@ -6069,22 +5150,16 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
       have hleaves_env : LLBCSharp.IrisWP.llbcShrLeaves .int (.lit (.int n_env)) (.lit (.int n_env)) = [] := rfl
       rw [List.flatMap_cons, List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_env] at hshr
       dsimp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-      rcases x_shr : i.shrArgs with _ | ⟨⟨r_m, ℓ_m', F_m', u_m⟩, _ | _⟩
-      · rw [x_shr] at hshr; cases hshr
-      · rw [x_shr] at hshr
-        cases hshr with
-        | cons htok_m hrest =>
-          cases hrest
-          rcases htok_m with ⟨hr_eq, hℓ_eq, hshr_plain, -⟩
-          dsimp only at hr_eq hℓ_eq
-          subst hr_eq hℓ_eq
-          dsimp only at hshr_plain
-          obtain ⟨hmv_m, shrAux, h_u_eq, hmv_eq, hmv_ty⟩ := hshr_plain.inv_adt
-          subst h_u_eq
-          subst hmv_eq
-          cases hmv_m with
-          | nat mid =>
-            rw [hvs_eq, hv_eq]
+      obtain ⟨⟨r_m, ℓ_m', F_m', u_m⟩, x_shr, hr_eq, hℓ_eq, hshr_plain, -⟩ :=
+        shrTokMatch_singleton_inv hshr
+      dsimp only at hr_eq hℓ_eq
+      subst hr_eq hℓ_eq
+      dsimp only at hshr_plain
+      obtain ⟨mv_m, shrAux, h_u_eq, hmv_eq, hmv_ty⟩ := hshr_plain.inv_adt
+      subst h_u_eq hmv_eq
+      cases hmv_ty with
+      | nat mid =>
+            rw [hvs_eq, hv_eq, x_shr]
             simp only [List.zip_cons_cons, List.zip_nil_left, List.map,
               BI.BigSepL.bigSepL_cons.to_eq, BI.BigSepL.bigSepL_nil.to_eq]
             iintro #Hprog #HAll ⟨⟨%hll_m, Hown_m⟩, ⟨%hll_env, Hown_env⟩, -⟩ Hshr_bag Hwp
@@ -6093,10 +5168,10 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
             unfold LLBCSharp.IrisWP.rawShrTokBag
             iintro ⟨Hshr_m, -⟩
             obtain ⟨hpb_len, hlb_len, hcal⟩ := hframe
-            rcases paramBlocks with _ | ⟨b_m, _ | ⟨b_env, _ | _⟩⟩ <;>
-              try (simp at hpb_len)
-            rcases localBlocks' with _ | ⟨b_cas, _ | ⟨b_vref, _ | _⟩⟩ <;>
-              try (simp [mutexWithLockPLDecl] at hlb_len)
+            have hpb_len2 : paramBlocks.length = 2 := by simpa using hpb_len
+            have hlb_len2 : localBlocks'.length = 2 := by simpa [mutexWithLockPLDecl] using hlb_len
+            obtain ⟨b_m, b_env, rfl⟩ := list_exists_2_of_len_eq hpb_len2
+            obtain ⟨b_cas, b_vref, rfl⟩ := list_exists_2_of_len_eq hlb_len2
             have hm_var : calleeEnv "m" = some b_m := by
               simpa [mutexWithLockExtern, mutexWithLockPLDecl, PL.lookupVarBlock] using hcal "m"
             have henv_var : calleeEnv "env" = some b_env := by
@@ -6136,33 +5211,8 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                 (mutexSpec .int) =
                 LLBC.Iris.evalAdtSpecSem (lp.adtEnv (hlc := hlc) (GF := GF)) (mutexSpec .int) from rfl]
             rw [hadt_mutex]
-            cases shrAux <;>
-              try (dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad)
-            rename_i a1 b1
-            cases a1 <;>
-              try (dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad)
-            rename_i cid_lk
-            cases b1 <;>
-              try (dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad)
-            rename_i a2 b2
-            cases a2 <;>
-              try (dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad)
-            rename_i cid_v
-            cases b2 <;>
-              try (dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad)
-            rename_i a3 b3
-            cases a3 <;>
-              try (dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad)
-            rename_i γ_sh_lk
-            cases b3 <;>
-              try (dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad)
-            rename_i a4 b4
-            cases a4 <;>
-              try (dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad)
-            rename_i γ_sh_v
-            cases b4 <;>
-              try (dsimp only [mutexSemAdtEntry]; iintro Hbad; iexfalso; iexact Hbad)
-            rename_i γ_m
+            decode_model_val shrAux using [mutexSemAdtEntry]
+            rename_i cid_lk cid_v γ_sh_lk γ_sh_v γ_m
             dsimp only [mutexSemAdtEntry]
             iintro ⟨-, #Hc_lk, Ho_lk, #Hc_v, Ho_v, #Hc_m, Ho_m⟩
             irevert Hwp
@@ -6222,8 +5272,8 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                   (.val (.eff (.brk 0)))
                   (.val (.eff (.cont 0))))
             let q_m : Qp := ⟨F_m'.toShrFrac.val.here.val, hpos_m⟩
-            icases cinv_own_half $$ Ho_m with ⟨Ho_m_inv, Ho_m_mine⟩
-            icases cinv_own_half $$ Ho_v with ⟨Ho_v_inv, Ho_v_mine⟩
+            isplit_half Ho_m with Ho_m_inv Ho_m_mine
+            isplit_half Ho_v with Ho_v_inv Ho_v_mine
             iapply PL.Iris.wp_seq
             ihave Hloop_res :
                 (∀ (c_cas0 : PL.Cell),
@@ -6307,21 +5357,7 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                   isplitl [Ho_m_mine]; · iexact Ho_m_mine
                   iexact Ho_v_inv
                 imodintro
-                iapply PL.Iris.wp_store_cell $$ Hbcas_c
-                iintro !> Hbcas_c
-                inext
-                rw [← show (PL.Iris.EctxItem.ite (.val (.eff (.brk 0))) (.val (.eff (.cont 0)))).fillItem
-                    ((PL.Iris.Expr.val (.val [.ptr ⟨b_cas, 0⟩])).load 1) =
-                    ((PL.Iris.Expr.val (.val [.ptr ⟨b_cas, 0⟩])).load 1).ite
-                      (.val (.eff (.brk 0))) (.val (.eff (.cont 0))) from rfl]
-                iapply (PL.Iris.wp_bind_fillItem (.ite (.val (.eff (.brk 0))) (.val (.eff (.cont 0)))))
-                iapply PL.Iris.wp_load_cell $$ Hbcas_c
-                iintro !> Hbcas_c
-                dsimp only [PL.Iris.EctxItem.fillItem]
-                rw [show [PL.Cell.true] = PL.PLVal.int 1 from rfl]
-                iapply (PL.Iris.wp_ite_true (n := 1) (by omega))
-                iintro !>
-                iapply PL.Iris.wp_val
+                pl_steps
                 iapply PL.Iris.wp_loop_brk_zero
                 iintro !>
                 cases hplain_u with
@@ -6374,21 +5410,7 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                   isplitl [Ho_m_l]; · iexact Ho_m_l
                   iexact Ho_v_l
                 imodintro
-                iapply PL.Iris.wp_store_cell $$ Hbcas_c
-                iintro !> Hbcas_c
-                inext
-                rw [← show (PL.Iris.EctxItem.ite (.val (.eff (.brk 0))) (.val (.eff (.cont 0)))).fillItem
-                    ((PL.Iris.Expr.val (.val [.ptr ⟨b_cas, 0⟩])).load 1) =
-                    ((PL.Iris.Expr.val (.val [.ptr ⟨b_cas, 0⟩])).load 1).ite
-                      (.val (.eff (.brk 0))) (.val (.eff (.cont 0))) from rfl]
-                iapply (PL.Iris.wp_bind_fillItem (.ite (.val (.eff (.brk 0))) (.val (.eff (.cont 0)))))
-                iapply PL.Iris.wp_load_cell $$ Hbcas_c
-                iintro !> Hbcas_c
-                dsimp only [PL.Iris.EctxItem.fillItem]
-                rw [show [PL.Cell.false] = PL.PLVal.int 0 from rfl]
-                iapply PL.Iris.wp_ite_false
-                iintro !>
-                iapply PL.Iris.wp_val
+                pl_steps
                 iapply PL.Iris.wp_loop_cont_zero
                 inext
                 ihave Hih' := (_root_.Iris.BI.forall_elim PL.Cell.false) $$ Hih
@@ -6407,34 +5429,7 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                 ⟨-, Ha_v, Hfrag_v_none, Hpark_v, Ho_v_mine⟩
               imodintro
               -- 3. Execute v_ref := &((*m).1.0)
-              iapply PL.Iris.wp_seq
-              rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_vref, 0⟩]))).fillItem
-                  ((((PL.Iris.Expr.val (.val [.ptr ⟨b_m, 0⟩])).load 1).proj 1).proj 0) =
-                  (PL.Iris.Expr.val (.val [.ptr ⟨b_vref, 0⟩])).store
-                    ((((PL.Iris.Expr.val (.val [.ptr ⟨b_m, 0⟩])).load 1).proj 1).proj 0) from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨b_vref, 0⟩]))))
-              rw [← show (PL.Iris.EctxItem.proj 0).fillItem
-                  (((PL.Iris.Expr.val (.val [.ptr ⟨b_m, 0⟩])).load 1).proj 1) =
-                  (((PL.Iris.Expr.val (.val [.ptr ⟨b_m, 0⟩])).load 1).proj 1).proj 0 from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.proj 0))
-              rw [← show (PL.Iris.EctxItem.proj 1).fillItem
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_m, 0⟩])).load 1) =
-                  ((PL.Iris.Expr.val (.val [.ptr ⟨b_m, 0⟩])).load 1).proj 1 from rfl]
-              iapply (PL.Iris.wp_bind_fillItem (.proj 1))
-              iapply PL.Iris.wp_load_cell $$ Hbm_c
-              iintro !> Hbm_c
-              dsimp only [PL.Iris.EctxItem.fillItem]
-              iapply (PL.Iris.wp_pure_step (e₂ := .val (.val [.ptr (a_m.shift 1)])) trivial)
-              iintro !>
-              iapply PL.Iris.wp_val
-              iapply (PL.Iris.wp_pure_step
-                (e₂ := .val (.val [.ptr ((a_m.shift 1).shift 0)])) trivial)
-              iintro !>
-              iapply PL.Iris.wp_val
-              rw [show (a_m.shift 1).shift 0 = a_m.shift 1 by cases a_m; rfl]
-              iapply PL.Iris.wp_store_cell $$ Hbvref_c
-              iintro !> Hbvref_c
-              inext
+              pl_steps
               -- 4. Eliminate "acquire" in Hspec_acq and allocate loan ℓ_v
               iapply _root_.Iris.fupd_wp
               imod Hspec_acq with ⟨%idx_acq, ⟨#Hc_u_acq, Ho_u_acq, Hfupd_acq⟩, Hcont_acq⟩
@@ -6477,39 +5472,9 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                 imodintro
                 icases (PL.Iris.pointsToSlice_singleton ⟨b_env, 0⟩ (.own 1)
                   (.lit (PL.compileLit (.int n_env)))).mp $$ Hbenv_sl with Hbenv_c
-                iapply PL.Iris.wp_seq
-                rw [← show (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))).fillItem
-                    (PL.Iris.Expr.call cbName
-                      [(PL.Iris.Expr.val (.val [.ptr ⟨b_vref, 0⟩])).load 1,
-                       (PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load Ty.int.sizeof]) =
-                    (PL.Iris.Expr.val (.val [.ptr ⟨retBlock, 0⟩])).store
-                      (PL.Iris.Expr.call cbName
-                        [(PL.Iris.Expr.val (.val [.ptr ⟨b_vref, 0⟩])).load 1,
-                         (PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load Ty.int.sizeof]) from rfl]
-                iapply (PL.Iris.wp_bind_fillItem (.storeR (.val (.val [.ptr ⟨retBlock, 0⟩]))))
-                rw [← show (PL.Iris.EctxItem.callArg cbName []
-                      [(PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load Ty.int.sizeof]).fillItem
-                    ((PL.Iris.Expr.val (.val [.ptr ⟨b_vref, 0⟩])).load 1) =
-                    PL.Iris.Expr.call cbName
-                      [(PL.Iris.Expr.val (.val [.ptr ⟨b_vref, 0⟩])).load 1,
-                       (PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load Ty.int.sizeof] from rfl]
-                iapply (PL.Iris.wp_bind_fillItem (.callArg cbName []
-                  [(PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load Ty.int.sizeof]))
-                iapply PL.Iris.wp_load_cell $$ Hbvref_c
-                iintro !> Hbvref_c
-                dsimp only [PL.Iris.EctxItem.fillItem, PL.Iris.EctxItem.valExprs, List.map,
-                  List.nil_append]
-                rw [← show (PL.Iris.EctxItem.callArg cbName [[PL.Cell.ptr (a_m.shift 1)]] []).fillItem
-                    ((PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load Ty.int.sizeof) =
-                    PL.Iris.Expr.call cbName
-                      [.val (.val [.ptr (a_m.shift 1)]),
-                       (PL.Iris.Expr.val (.val [.ptr ⟨b_env, 0⟩])).load Ty.int.sizeof] from rfl]
-                iapply (PL.Iris.wp_bind_fillItem (.callArg cbName [[PL.Cell.ptr (a_m.shift 1)]] []))
                 dsimp only [LLBC.Ty.sizeof]
-                iapply PL.Iris.wp_load_cell $$ Hbenv_c
-                iintro !> Hbenv_c
-                dsimp only [PL.Iris.EctxItem.fillItem, PL.Iris.EctxItem.valExprs, List.map,
-                  List.cons_append, List.nil_append]
+                repeat (first | iapply _root_.Iris.BI.later_intro | pl_step |
+                  dsimp only [PL.Iris.EctxItem.valExprs, List.map, List.nil_append, List.cons_append])
                 rw [← show PL.Iris.Expr.call cbName
                     (PL.Iris.EctxItem.valExprs [[PL.Cell.ptr (a_m.shift 1)],
                       [.lit (PL.compileLit (.int n_env))]]) =
@@ -6901,54 +5866,11 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                       imodintro
                       inext
                       -- 9. Return PL.Stmt.ret
-                      iapply PL.Iris.wp_val
-                      icases (PL.Iris.pointsToSlice_singleton ⟨b_m, 0⟩ (.own 1) (.ptr a_m)).mpr $$
-                        Hbm_c with Hbm_sl'
-                      irevert Hbenv_c
+                      irevert Hbenv_c Hret_sz
                       dsimp only [PL.compileLit]
-                      iintro Hbenv_c
-                      icases (PL.Iris.pointsToSlice_singleton ⟨b_env, 0⟩ (.own 1)
-                        (.lit (.int n_env))).mpr $$ Hbenv_c with Hbenv_sl'
-                      icases (PL.Iris.pointsToSlice_singleton ⟨b_cas, 0⟩ (.own 1) c_cas).mpr $$
-                        Hbcas_c with Hbcas_sl'
-                      icases (PL.Iris.pointsToSlice_singleton ⟨b_vref, 0⟩ (.own 1)
-                        (.ptr (a_m.shift 1))).mpr $$ Hbvref_c with Hbvref_sl'
-                      icases (PL.Iris.pointsToSlice_singleton ⟨retBlock, 0⟩ (.own 1)
-                        (.lit (.int n_ret))).mpr $$ Hret_c with Hret_sl'
-                      ihave Hbvs : PL.Iris.ownBlocks
-                          [(b_m, [.ptr a_m]),
-                           (b_env, [.lit (.int n_env)]),
-                           (b_cas, [c_cas]),
-                           (b_vref, [.ptr (a_m.shift 1)])]
-                          $$ [Hbm_sz Hbm_sl' Hbenv_sz Hbenv_sl' Hbcas_sz Hbcas_sl'
-                              Hbvref_sz Hbvref_sl']
-                      · simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-                        isplitl [Hbm_sz]; · iexact Hbm_sz
-                        isplitl [Hbm_sl']; · iexact Hbm_sl'
-                        isplitl [Hbenv_sz]; · iexact Hbenv_sz
-                        isplitl [Hbenv_sl']; · iexact Hbenv_sl'
-                        isplitl [Hbcas_sz]; · iexact Hbcas_sz
-                        isplitl [Hbcas_sl']; · iexact Hbcas_sl'
-                        isplitl [Hbvref_sz]; · iexact Hbvref_sz
-                        isplitl [Hbvref_sl']; · iexact Hbvref_sl'
-                        itrivial
-                      irevert Hret_sz
                       rw [show (1 : Nat) = ([PL.Cell.lit (PL.Lit.int n_ret)] : PL.PLVal).length from rfl]
-                      iintro Hret_sz
-                      rw [show ([b_m, b_env, b_cas, b_vref] : List PL.BlockId) =
-                        List.map Prod.fst
-                          [(b_m, ([PL.Cell.ptr a_m] : PL.PLVal)),
-                           (b_env, ([PL.Cell.lit (PL.Lit.int n_env)] : PL.PLVal)),
-                           (b_cas, ([c_cas] : PL.PLVal)),
-                           (b_vref, ([PL.Cell.ptr (a_m.shift 1)] : PL.PLVal))] from rfl]
-                      iapply (PL.Iris.wp_callWrap_ret
-                        [(b_m, [.ptr a_m]),
-                         (b_env, [.lit (.int n_env)]),
-                         (b_cas, [c_cas]),
-                         (b_vref, [.ptr (a_m.shift 1)])]
-                        (retBlock := retBlock) (v_ret := [.lit (.int n_ret)])
-                        rfl rfl) $$ Hbvs Hret_sz Hret_sl'
-                      iintro !>
+                      iintro Hbenv_c Hret_sz
+                      pl_steps
                       isplitl [Hth]; · iexact Hth
                       rw [hfd]
                       simp only [LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
@@ -6975,14 +5897,8 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                         rw [LeanDev.ITree.Iris.wpWith_ret]
                         iintro Hwp_ret
                         iexact Hwp_ret
-                      · ihave Ho_v : CancelableInvariant.own γ_sh_v q_m $$ [Ho_v_mine Ho_v_l]
-                        · iapply cinv_own_half.mpr
-                          isplitl [Ho_v_mine]; · iexact Ho_v_mine
-                          iexact Ho_v_l
-                        ihave Ho_m : CancelableInvariant.own γ_m q_m $$ [Ho_m_inv Ho_m_l]
-                        · iapply cinv_own_half.mpr
-                          isplitl [Ho_m_inv]; · iexact Ho_m_inv
-                          iexact Ho_m_l
+                      · icombine_half Ho_v_mine Ho_v_l as Ho_v
+                        icombine_half Ho_m_inv Ho_m_l as Ho_m
                         ihave Hshr_m_back : LLBCSharp.IrisWP.rawShrTok γt ℓ_m' F_m'.toShrFrac
                             (LLBC.Val.adtShr (mutexSpec .int) (.nat mid)
                               (.prod (.nat cid_lk) (.prod (.nat cid_v)
@@ -7049,9 +5965,6 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                 · isplitl [Hmg_bad]; · iexact Hmg_bad
                   iexact Hmg_phys
                 cases hbad
-          | _ => cases hmv_ty
-      · rw [x_shr] at hshr; cases hshr with | cons _ hrest => cases hrest
-      | _ => cases htm_m
 
 /-! ### Part 8.3: Scoped Threads Sharing `&'env Int`, `&'env mut Int`, and `&'env Mutex<Int>` (`scope_mutex_main`) + `scope_mutex_adequate` -/
 
@@ -7431,11 +6344,8 @@ local instance instTimelessScopeMutexLockInv {GF : BundledGFunctors} [SpawnScope
 private theorem ghost_var_split_half {GF : BundledGFunctors} {A : Type} [GhostVarG GF A]
     (γ : GName) (a : A) :
     (γ ↪VAR{.own (1 : Qp)} a : IProp GF) ⊣⊢
-      (γ ↪VAR{.own (1 : Qp).half} a) ∗ (γ ↪VAR{.own (1 : Qp).half} a) := by
-  have hfrac := _root_.Iris.Fractional.fractional
-    (Φ := fun q : Qp => (γ ↪VAR{.own q} a : IProp GF)) (1 : Qp).half (1 : Qp).half
-  rw [Qp.half_add_half] at hfrac
-  exact hfrac
+      (γ ↪VAR{.own (1 : Qp).half} a) ∗ (γ ↪VAR{.own (1 : Qp).half} a) :=
+  fractional_half_split (fun q : Qp => (γ ↪VAR{.own q} a : IProp GF)) (1 : Qp)
 
 private theorem wp_mutex_with_lock_bump_scope {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [SpawnScopeGpreS GF]
@@ -7930,7 +6840,7 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
       iunfold scopeMutexPred; iexists 0, 0, 100
       isplit; · ipureintro; exact ⟨rfl, by omega⟩
       iframe Hc1_inv Hc2_inv Hsum_full
-    icases cinv_own_half.mp $$ Ho_u_full with ⟨Ho_u1, Ho_u2⟩
+    isplit_half Ho_u_full with Ho_u1 Ho_u2
     imodintro
     conv => arg 2; arg 4; llbc_conv_simp
     rw [show scopeExternFnEnv "scope_workers" = some scopeWorkersExtern.fSem from rfl]
@@ -8058,10 +6968,7 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
         · iexists _
           isplit; · ipureintro; rfl
           · iintro %vs
-            unfold LeanDev.ITree.Iris.wp
-            rw [LeanDev.ITree.Iris.wpWith_ret]
-            imodintro
-            ipureintro; rfl
+            itree_steps
         iframe Ho_u_full Hc1_fin Hc2_fin
       · erw [MagicSpecs.wpWith_specE_call]
         dsimp only [spawnScopeMSpecsWith, MSpecs]
@@ -8166,8 +7073,7 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
             icases H1 with ⟨⟨%hr1, %hhvs1⟩, Ho_u1', Hc1'⟩
             icases H2 with ⟨⟨%hr2, %hhvs2⟩, Ho_u2', Hc2'⟩
             subst hr1; subst hhvs1; subst hr2; subst hhvs2
-            ihave Ho_full : CancelableInvariant.own γ_u (1 : Qp) $$ [Ho_u1' Ho_u2']
-            · iapply cinv_own_half.mpr; iframe Ho_u1' Ho_u2'
+            icombine_half Ho_u1' Ho_u2' as Ho_full
             imodintro
             iexists [.lit (.int 30)]
             isplit; · ipureintro; exact ⟨rfl, rfl⟩

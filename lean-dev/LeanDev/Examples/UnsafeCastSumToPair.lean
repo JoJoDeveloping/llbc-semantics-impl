@@ -318,9 +318,7 @@ Verifies `castSumToPairExtern` against `cast_sum_to_pair` (under `ITree.Iris.Mag
 section UnsafeImplMatchesITreeSpec
 
 theorem castSumToPair_wellFormed : castSumToPairExtern.WellFormed := by
-  refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩
-  · decide
-  · decide
+  prove_extern_wf
 
 /-- `PL.Iris` weakest precondition for `castSumToPairPLDecl`: loads `[.ptr a]` from parameter block
     `b_p`, stores it into `retBlock`, and pops the frame via `wp_callWrap_ret`. -/
@@ -406,7 +404,7 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ExternFnBodySound st
       (fun _ => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := hlc) (GF := GF))
       linkedProg castSumToPairExtern := by
-  refine externFnBodySound_unary_mut (hlc := hlc) (st := st) (GF := GF)
+  refine externFnBodySound_unary_mut' (hlc := hlc) (st := st) (GF := GF)
     (MSpecs := fun _ => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := hlc) (GF := GF))
     (lp := linkedProg) (ef := castSumToPairExtern) (fLean := cast_sum_to_pair)
     (hfind_sem := by simp [linkedProg, LinkedProg.fnEnv, castSumToPairExtern, castSumToPairSig])
@@ -414,13 +412,7 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness}
   intro instGS γt E _ i _ hi_fd x ℓ_pl v_in a _ hv_in_llbc _ _ hplain_in
     calleeEnv b_p localBlocks' retBlock hlen_lb henv
   letI := instGS
-  have hlb_nil : localBlocks' = [] := List.eq_nil_of_length_eq_zero hlen_lb
-  subst hlb_nil
-  have hp : calleeEnv "p" = some b_p := by simpa [PL.lookupVarBlock] using henv "p"
-  have hret : calleeEnv "ret" = some retBlock := by
-    simpa [PL.lookupVarBlock, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairPLDecl] using henv "ret"
-  dsimp only [castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig]
-  simp only [List.map_nil, List.zip_nil_left, List.replicate, PL.Iris.ownBlocks_nil]
+  unpack_callee_frame
   iintro _ _ #Haddr Hcells Hwp Hret_sz Hret_sl Hbp_sz Hbp_sl _
   have hwrap : ∀ tag y : Int,
       LLBCSharp.wrapReturnData castSumToPairSig.toSymbolicStub ((tag, y), castBack) =
@@ -448,65 +440,22 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness}
     erw [cast_eq, LeanDev.ITree.Iris.wpWith_ret, hwrap]
     iintro Hfupd
     iapply LLBC.Iris.lwp_of_wp
-    rw [← show PL.Iris.toRuntimeStmt calleeEnv castSumToPairPLDecl.body =
-      PL.Iris.toRuntimeStmt calleeEnv
-        ((PL.Stmt.assign (PL.Place.var "ret") (PL.Rval.op (PL.Operand.copy (PL.Place.var "p")))).seq PL.Stmt.ret) from rfl]
-    ihave Hpl_res :
-      (@PL.Iris.blockSize hlc GF instGS.toLLBCBaseGS.toPLGS retBlock (.own 1) 1 ∗
-       @PL.Iris.pointsToSlice hlc GF instGS.toLLBCBaseGS.toPLGS ⟨retBlock, 0⟩ (.own 1) [PL.Cell.bot] ∗
-       @PL.Iris.ownBlocks hlc GF instGS.toLLBCBaseGS.toPLGS [(b_p, [.ptr a])])
-      $$ [Hret_sz Hret_sl Hbp_sz Hbp_sl]
-    { unfold PL.Iris.ownBlocks
-      rw [show instGS.toLLBCBaseGS.toPLGS = instBase.toPLGS from rfl]
-      rw [PL.Iris.ownBlocks_nil]
-      iframe Hret_sz Hret_sl Hbp_sz Hbp_sl }
-    icases Hpl_res with ⟨Hret_sz, Hret_sl, Hbp_blocks⟩
-    iapply (@wp_castSumToPair_pl_body hlc st E GF instGS.toLLBCBaseGS.toPLGS
-      calleeEnv b_p retBlock a _ hp hret) $$ Hret_sz Hret_sl Hbp_blocks
+    iapply (@wp_castSumToPair_pl_body hlc st E GF _
+      calleeEnv b_p retBlock a _ h_p h_ret) $$ Hret_sz Hret_sl
+      [Hbp_sz Hbp_sl]
+    · unfold PL.Iris.ownBlocks; rw [PL.Iris.ownBlocks_nil]; iframe Hbp_sz Hbp_sl
     iintro !>
-    iapply (@extern_post_mut_0 hlc GF instGS EmptyE
-      { mspecs := @LeanDev.ITree.Iris.MagicSpecs.empty hlc GF instBase.toPLGS.invGS EmptyE }
-      γt E linkedProg.toSymbolicProg i [PL.Cell.ptr a] 0
+    extern_post_mut_0_auto
       (.borrowMut ℓ_pl (.pair (.lit (.int tag)) (.lit (.int y))))
       (.pair (.lit (.int tag)) (.lit (.int y)))
       (LLBCSharp.wrapBackClosure [.pair .int .int] [.sum .int .int] castBack)
-      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig, LLBC.FunSig.toSymbolicStub])
-      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
-        LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.FunDecl.hasMutSignature,
-        LLBCSharp.Ty.hasMutBorrows])
-      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
-        LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.sizeof])
-      rfl rfl
-      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
-        LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBC.Val.sizeof, LLBCSharp.Ty.sizeof])
-      (by simp only [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
-            LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, PairIntInt]
-          exact .mut rfl (.pair (.int tag) (.int y)))
-      (by simp [hi_fd, castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig,
-        LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcShrLeaves])) $$
-      [Hpair_cells] [Hfupd]
-    { unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
+      $$ [Hpair_cells] [Hfupd]
+    · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
       isplitl []
-      { iexists a
-        rw [show instGS.toLLBCBaseGS.toLLBCBaseGpreS = instBase.toLLBCBaseGpreS from rfl]
-        iframe Haddr; ipureintro; rfl }
-      { iexists a
-        rw (occs := .pos [1]) [show instGS.toLLBCBaseGS.toLLBCBaseGpreS = instBase.toLLBCBaseGpreS from rfl]
-        iframe Haddr Hpair_cells } }
-    { rw [show instGS.toLLBCBaseGS.toPLGS = instBase.toPLGS from rfl]; iexact Hfupd }
-    { rw [hi_fd, hv_in_llbc, ‹i.shrArgs = []›]
-      dsimp only [castSumToPairExtern, ExternFun.ofFnLean, castSumToPairSig, SumIntInt, PairIntInt,
-        LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-        LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
-        List.map, List.zip, List.zipWith, List.flatMap, List.flatten, List.filter]
-      simp only [beq_self_eq_true, ↓reduceIte, Bool.not_false]
-      rw [show ([(ℓ_pl, LLBCSharp.Ty.int.sum LLBCSharp.Ty.int)].append []) =
-        [(ℓ_pl, LLBCSharp.Ty.int.sum LLBCSharp.Ty.int)] from rfl]
-      rw [show (@LeanDev.ITree.Iris.MagicSpecs.empty hlc GF instBase.toPLGS.invGS EmptyE) =
-        @LeanDev.ITree.Iris.MagicSpecs.empty hlc GF instGS.toLLBCBaseGS.toPLGS.invGS EmptyE from rfl]
-      iapply (@castBack_concreteAbsInterpG hlc E GF instGS γt ℓ_pl a) $$ [Haddr]
-      rw [show instGS.toLLBCBaseGS.toLLBCBaseGpreS = instBase.toLLBCBaseGpreS from rfl]
-      iexact Haddr })
+      · iexists a; iframe Haddr; ipureintro; rfl
+      · iexists a; iframe Haddr Hpair_cells
+    · iexact Hfupd
+    · iapply (castBack_concreteAbsInterpG γt ℓ_pl a) $$ Haddr)
 
 end UnsafeImplMatchesITreeSpec
 
@@ -620,27 +569,13 @@ theorem flipAndBump_borrowChecksSem :
     LLBCSharp.BorrowChecksSem linkedProg.toSymbolicProg linkedProg.fnEnv
       (LLBCSharp.toSymbolicFunDecl flipAndBumpDecl)
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl flipAndBumpDecl) flip_and_bump) := by
-  refine LLBCSharp.BorrowChecksITree.to_borrowChecksSem ?_
-  refine LLBCSharp.BorrowChecksITree.congr_fnEnv_called (fun fn hmem => ?_)
-    flip_and_bump_borrow_checks
-  have hmem' : fn ∈ ["cast_sum_to_pair"] := by
-    have heq : (LLBCSharp.toSymbolicFunDecl flipAndBumpDecl).body.calledFuns =
-        ["cast_sum_to_pair"] := by decide
-    exact heq ▸ hmem
-  rcases List.mem_singleton.mp hmem' with rfl
-  rfl
+  prove_borrow_checks flip_and_bump_borrow_checks
 
 theorem main_borrowChecksSem :
     LLBCSharp.BorrowChecksSem linkedProg.toSymbolicProg linkedProg.fnEnv
       (LLBCSharp.toSymbolicFunDecl mainDecl)
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainDecl) main) := by
-  refine LLBCSharp.BorrowChecksITree.to_borrowChecksSem ?_
-  refine LLBCSharp.BorrowChecksITree.congr_fnEnv_called (fun fn hmem => ?_)
-    main_borrow_checks
-  have hmem' : fn ∈ (LLBCSharp.toSymbolicFunDecl mainDecl).body.calledFuns := hmem
-  have hall : ∀ x ∈ (LLBCSharp.toSymbolicFunDecl mainDecl).body.calledFuns,
-      x = "flip_and_bump" ∨ x = "cast_sum_to_pair" := by decide
-  rcases hall fn hmem' with rfl | rfl <;> rfl
+  prove_borrow_checks main_borrow_checks
 
 theorem safe_borrowChecksSem :
     ∀ fd ∈ linkedProg.safeFuns, ∃ f_sem, linkedProg.fnEnv fd.name = some f_sem ∧

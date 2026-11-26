@@ -908,7 +908,7 @@ def rcNewCore (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :
 def rcNewFnOf (τ : LLBC.Ty) (name : String := "rc_new") :
     FnLean SpecE (rcNewSigOf τ name).toSymbolicStub :=
   fun x =>
-    cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) (eraseReturn_noRegions (E := SpecE) rfl).symm)
+    cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) (UnsafeAutomation.eraseReturn_noRegions (E := SpecE) rfl).symm)
       (rcNewCore τ x)
 
 private theorem rcCloneSig_noMut (τ : LLBC.Ty) (name : String) :
@@ -961,7 +961,7 @@ def rcDropCore (τ : LLBC.Ty) (p : Nat × Nat) :
 def rcDropFnOf (τ : LLBC.Ty) (name : String := "rc_drop") :
     FnLean SpecE (rcDropSigOf τ name).toSymbolicStub :=
   fun p =>
-    cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) (eraseReturn_noRegions (E := SpecE) rfl).symm)
+    cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) (UnsafeAutomation.eraseReturn_noRegions (E := SpecE) rfl).symm)
       (rcDropCore τ p)
 
 /-! ### `ExternFun` Packagers -/
@@ -1204,28 +1204,28 @@ section RcSoundness
 
 theorem rcNew_wellFormed (τ : LLBC.Ty) (name : String := "rc_new") :
     (rcNewExternOf τ name).WellFormed := by
-  refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩
-  · dsimp only [rcNewExternOf, ExternFun.ofFnLean, rcNewPLDeclOf]; decide
-  · dsimp only [rcNewExternOf, ExternFun.ofFnLean, rcNewSigOf]; decide
+  refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩ <;>
+    (simp only [rcNewExternOf, ExternFun.ofFnLean, rcNewPLDeclOf, rcNewSigOf,
+      List.map, List.cons_append, List.nil_append]; decide)
 
 theorem rcClone_wellFormed (τ : LLBC.Ty) (name : String := "rc_clone") :
     (rcCloneExternOf τ name).WellFormed := by
-  refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩
-  · dsimp only [rcCloneExternOf, ExternFun.ofFnLean, rcClonePLDeclOf]; decide
-  · dsimp only [rcCloneExternOf, ExternFun.ofFnLean, rcCloneSigOf]; decide
+  refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩ <;>
+    (simp only [rcCloneExternOf, ExternFun.ofFnLean, rcClonePLDeclOf, rcCloneSigOf,
+      List.map, List.cons_append, List.nil_append]; decide)
 
 theorem rcDeref_wellFormed (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String := "rc_deref") :
     (rcDerefExternOf τ hnb name).WellFormed := by
-  refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩
-  · dsimp only [rcDerefExternOf, ExternFun.ofFnLean, rcDerefPLDeclOf]; decide
-  · dsimp only [rcDerefExternOf, ExternFun.ofFnLean, rcDerefSigOf]; decide
+  refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩ <;>
+    (simp only [rcDerefExternOf, ExternFun.ofFnLean, rcDerefPLDeclOf, rcDerefSigOf,
+      List.map, List.cons_append, List.nil_append]; decide)
 
 theorem rcDrop_wellFormed (τ : LLBC.Ty) (name : String := "rc_drop") :
     (rcDropExternOf τ name).WellFormed := by
-  refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩
-  · dsimp only [rcDropExternOf, ExternFun.ofFnLean, rcDropPLDeclOf]; decide
-  · dsimp only [rcDropExternOf, ExternFun.ofFnLean, rcDropSigOf]; decide
+  refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩ <;>
+    (simp only [rcDropExternOf, ExternFun.ofFnLean, rcDropPLDeclOf, rcDropSigOf,
+      List.map, List.cons_append, List.nil_append]; decide)
 
 private theorem hasRcMagicSpecs_of_gs_eq {hlc : HasLC} {GF : BundledGFunctors}
     {inst1 inst2 : LLBC.Iris.LLBCGS hlc GF} [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
@@ -1234,14 +1234,6 @@ private theorem hasRcMagicSpecs_of_gs_eq {hlc : HasLC} {GF : BundledGFunctors}
     (hm : @HasRcMagicSpecs hlc GF inst1 _ _ MSpecs) :
     @HasRcMagicSpecs hlc GF inst2 _ _ MSpecs := by
   subst h1; exact hm
-
-private theorem wpWith_rc_cast {hlc : HasLC} {GF : BundledGFunctors} [_root_.Iris.InvGS_gen hlc GF]
-    {E : Effect.{0}} {MSpecs : MagicSpecs GF E} {M : CoPset} {Φ_panic : IProp GF}
-    {A B : Type} (h : A = B) (hTree : ITree (BaseE ⊕ₑ E) A = ITree (BaseE ⊕ₑ E) B)
-    (t : ITree (BaseE ⊕ₑ E) A) (Φ : B → IProp GF) :
-    wpWith MSpecs M Φ_panic (cast hTree t) Φ =
-      wpWith MSpecs M Φ_panic t (fun a => Φ (cast h a)) := by
-  subst h; rfl
 
 private theorem wpWith_rc_unpack {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [_root_.Iris.InvGS_gen hlc GF] [RcGpreS GF]
@@ -1275,27 +1267,6 @@ private theorem tyMatchesLLBC_of_hasBorrows_false_rc {σ : LLBCSharp.Ty}
   | «mut» _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
   | shr _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
 
-private theorem wrapReturnData_eq_of_noRegions_rc (fd : LLBCSharp.FunDecl) (h : fd.regions = [])
-    (h_ret : eraseTy fd.retTy = EraseReturn (E := SpecE) fd) (x : eraseTy fd.retTy) :
-    wrapReturnData fd (cast h_ret x) = (toDataVal fd.retTy x, []) := by
-  have hcond : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false := by simp [h]
-  unfold wrapReturnData
-  simp only [hcond, Bool.false_eq_true, ↓reduceDIte]
-  congr 1
-  congr 1
-  exact eq_of_heq ((cast_heq _ _).trans (cast_heq _ _))
-
-private theorem wrapReturnData_eq_of_noMut_rc (fd : LLBCSharp.FunDecl)
-    (h : fd.hasMutSignature = Bool.false)
-    (h_ret : eraseTy fd.retTy = EraseReturn (E := SpecE) fd) (x : eraseTy fd.retTy) :
-    wrapReturnData fd (cast h_ret x) = (toDataVal fd.retTy x, []) := by
-  have hcond : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false := by simp [h]
-  unfold wrapReturnData
-  simp only [hcond, Bool.false_eq_true, ↓reduceDIte]
-  congr 1
-  congr 1
-  exact eq_of_heq ((cast_heq _ _).trans (cast_heq _ _))
-
 private theorem llbcLoansAt_eq_nil_of_hasBorrows_false_rc {ρ : LLBC.RegionVar}
     {τ : LLBCSharp.Ty} (hnb : τ.hasBorrows = Bool.false) (v : LLBC.Val) :
     llbcLoansAt ρ τ v = [] := by
@@ -1305,39 +1276,6 @@ private theorem llbcLoansAt_eq_nil_of_hasBorrows_false_rc {ρ : LLBC.RegionVar}
     cases v <;> simp [llbcLoansAt, ih0 hnb.1, ih1 hnb.2]
   | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
   | _ => cases v <;> simp [llbcLoansAt]
-
-private theorem rc_unitBack_absInterp {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [LeanDev.ITree.Iris.HasMagicSpecs GF SpecE]
-    (γt : LLBC.ThreadId) (E : CoPset) (ℓ_pl : LLBC.Loan) (a_pl : PL.Addr) (F_in : PosFrac)
-    (u_shr : LLBC.Val) :
-    ⊢@{IProp GF}
-      (ℓ_pl ↦addr a_pl) -∗
-      shrLoanTokFrac (GF := GF) γt ℓ_pl F_in.toShrFrac u_shr -∗
-      ConcreteAbsInterpG (Eff := SpecE) γt E [] [] [] [(ℓ_pl, F_in.toShrFrac, u_shr)]
-        unitBackITree Bool.true := by
-  iintro #Haddr Hshr_back
-  dsimp only [ConcreteAbsInterpG]
-  isplit
-  · iintro _ _; imodintro; dsimp only [rawShrTokBag, rawShrTok]
-    isplitl [Hshr_back]
-    · iexists a_pl; iframe Hshr_back Haddr
-    · ipureintro; trivial
-  · iintro %loanHVs %Φ_panic %Ψ %hlen_l Hwp_b _ _
-    have hnil_l : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen_l
-    subst hnil_l
-    irevert Hwp_b
-    dsimp only [unitBackITree, wpMWith]
-    rw [wpWith_ret]
-    iintro Hwp_b
-    imod Hwp_b; imodintro
-    iexists []
-    isplitl []; · ipureintro; rfl
-    iframe Hwp_b
-    dsimp only [List.flatten, List.append_nil, absMutBorrowOutputs, rawShrTokBag, rawShrTok]
-    isplitl []; · ipureintro; trivial
-    isplitl [Hshr_back]
-    · iexists a_pl; iframe Hshr_back Haddr
-    · ipureintro; trivial
 
 /-! #### 1. `rc_new` Soundness -/
 
@@ -1380,12 +1318,11 @@ private theorem wp_rc_new_pl_body {hlc : HasLC} {st : Stuckness} {E : CoPset}
   irevert Hbi_sl
   rw [hrep_eq, pointsToSlice_cons ⟨bi, 0⟩ (.own 1) .bot (List.replicate sz .bot)]
   iintro ⟨Hbi0, Hbi1⟩
-  pl_step; pl_step; pl_step; pl_step; pl_step; pl_step; pl_step; pl_step; pl_step
-  iapply (twp_load hlen hne_x) $$ Hbx_sl
-  iintro Hbx_sl'
+  pl_step; pl_step; pl_step; pl_step; pl_step; pl_step; pl_step; pl_step; pl_step; pl_step; pl_step
+  iapply (twp_load (by rfl) (by nofun)) $$ Hbb_sl
+  iintro Hbb_sl
   dsimp only [EctxItem.fillItem]
-  pl_step; pl_step; pl_step; pl_step; pl_step
-  rw [show ({ blockId := bi, offset := 0 } : PL.Addr).shift 1 = ⟨bi, 1⟩ from rfl]
+  pl_step
   iapply (twp_store hne_bot hlen_bot) $$ Hbi1
   iintro Hbi1'
   dsimp only
@@ -1400,12 +1337,8 @@ private theorem wp_rc_new_pl_body {hlc : HasLC} {st : Stuckness} {E : CoPset}
   pl_steps
   iexact HΦ
 
-private theorem bi_of_eq {GF : BundledGFunctors} {P Q : IProp GF} (h : P = Q := by rfl) :
-    ⊢@{IProp GF} P -∗ Q := by
-  subst h; iintro H; iexact H
-
 theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
-    {GF : BundledGFunctors} [instBase : LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
     {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     {name : String} (hfind_sem : lp.fnEnv name = some (rcNewExternOf τ name).fSem) :
@@ -1413,41 +1346,32 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     HasRcAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasRcMagicSpecs MSpecs →
     ExternFnBodySound st MSpecs lp (rcNewExternOf τ name) := by
-  intro instGS hrc_adt hm
-  refine externFnBodySound_unary_plain (ef := rcNewExternOf τ name)
+  intro _ hrc_adt hm
+  refine externFnBodySound_unary_plain' (ef := rcNewExternOf τ name)
     (fLean := rcNewFnOf τ name) hfind_sem rfl rfl hnb rfl ?_
-  intro instGS' γt E hsub i hi_fn hi_fd x vs_in v_arg_llbc hvs_in hv_arg_llbc hhvs_eq hshr_nil
+  intro instGS γt E hsub i _ hi_fd x vs_in v_arg_llbc _ _ _ _
     hplain_in calleeEnv b_x localBlocks' retBlock hlen_lb henv
-  letI := instGS'
+  letI := instGS
   letI : HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
-  have hm' : @HasRcMagicSpecs hlc GF instGS' (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS) _ MSpecs :=
-    hasRcMagicSpecs_of_gs_eq (rfl : instGS = instGS') hm
+  have hm' : HasRcMagicSpecs MSpecs := hasRcMagicSpecs_of_gs_eq rfl hm
   obtain ⟨b_blk, rfl⟩ : ∃ b_blk, localBlocks' = [b_blk] := by
-    rcases hx : localBlocks' with _ | ⟨b, _ | _⟩ <;> simp_all [rcNewExternOf, ExternFun.ofFnLean, rcNewPLDeclOf]
-  have hx_env : calleeEnv "x" = some b_x := by
-    simpa [PL.lookupVarBlock, rcNewExternOf, ExternFun.ofFnLean, rcNewPLDeclOf] using henv "x"
-  have hblk_env : calleeEnv "blk" = some b_blk := by
-    simpa [PL.lookupVarBlock, rcNewExternOf, ExternFun.ofFnLean, rcNewPLDeclOf] using henv "blk"
-  have hret_env : calleeEnv "ret" = some retBlock := by
-    simpa [PL.lookupVarBlock, rcNewExternOf, ExternFun.ofFnLean, rcNewPLDeclOf] using henv "ret"
+    rcases hx : localBlocks' with _ | ⟨b, _ | _⟩ <;>
+      simp_all [rcNewExternOf, ExternFun.ofFnLean, rcNewPLDeclOf]
+  unpack_callee_frame
   have hplain_llbc : LLBC.OwnPlainValTyLLBC τ v_arg_llbc (toDataVal (toSymbolicTy τ) x) := by
     have h := OwnPlainValTy.to_llbc.mp hplain_in
     rwa [toLLBCTy_toSymbolicTy] at h
   let hv_x : DataVal := toDataVal (toSymbolicTy τ) x
-  iintro #Hprog #Hall Hown_x Hwp Hret_sz Hret_sl Hbx_sz Hbx_sl Hloc_blocks
+  iintro #Hprog #Hall Hown_x Hwp Hret_sz Hret_sl Hbx_sz Hbx_sl Hloc
+  irevert Hloc
+  simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
+  iintro ⟨Hbb_sz, Hbb_sl, _⟩
   iclear Hprog Hall
-  irevert Hret_sz Hret_sl Hloc_blocks
-  dsimp only [rcNewExternOf, rcNewPLDeclOf, ExternFun.ofFnLean]
-  simp only [List.zip_cons_cons, List.zip_nil_left, List.map_cons, List.map_nil,
-    PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-  rw [show List.replicate 1 PL.Cell.bot = [PL.Cell.bot] from rfl]
-  iintro Hret_sz Hret_sl ⟨Hbb_sz, Hbb_sl, _⟩
   have hconcr_len :
       LLBC.Iris.ownVal (GF := GF) γt v_arg_llbc vs_in ⊢
         ⌜vs_in.length = τ.sizeof⌝ ∗ LLBC.Iris.ownVal (GF := GF) γt v_arg_llbc vs_in := by
-    iintro H
     unfold LLBC.Iris.ownVal
-    icases H with ⟨Hconcr, Hno⟩
+    iintro ⟨Hconcr, Hno⟩
     icases LLBC.Iris.HasValConcretizes.length_eq $$ Hconcr with %hlen
     have hvsz : v_arg_llbc.sizeof = τ.sizeof := by
       have hlen_p := hplain_in.sizeof_eq
@@ -1457,15 +1381,10 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     · iframe Hconcr Hno
   icases hconcr_len $$ Hown_x with ⟨%hlen_vs, Hown_x⟩
   irevert Hbx_sz; rw [hlen_vs]; iintro Hbx_sz
-  ihave Hblocks :
-      (@PL.Iris.ownBlocks hlc GF _ [(b_x, vs_in), (b_blk, [.bot])]) $$
+  ihave Hblocks : PL.Iris.ownBlocks [(b_x, vs_in), (b_blk, [.bot])] $$
       [Hbx_sz Hbx_sl Hbb_sz Hbb_sl]
   · simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-    rw [show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_x (.own 1) vs_in.length) = (b_x ↦sz vs_in.length) from rfl,
-        show (@PL.Iris.pointsToSlice hlc GF instBase.toPLGS ⟨b_x, 0⟩ (.own 1) vs_in) = (⟨b_x, 0⟩ ↦slice vs_in) from rfl,
-        show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_blk (.own 1) [PL.Cell.bot].length) = (b_blk ↦sz [PL.Cell.bot].length) from rfl,
-        show (@PL.Iris.pointsToSlice hlc GF instBase.toPLGS ⟨b_blk, 0⟩ (.own 1) [.bot]) = (⟨b_blk, 0⟩ ↦slice [.bot]) from rfl,
-        hlen_vs]
+    rw [hlen_vs]
     iframe Hbx_sz Hbx_sl Hbb_sz Hbb_sl
   have hown_T :
       LLBC.Iris.ownVal (GF := GF) γt v_arg_llbc vs_in ⊢
@@ -1475,38 +1394,17 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   irevert Hwp
   erw [cast_eq]
   dsimp only [rcNewFnOf]
-  have h_ret : (Nat × Nat) = EraseReturn (E := SpecE) (rcNewSigOf τ name).toSymbolicStub := by
+  have hret_eq : (Nat × Nat) = EraseReturn (E := SpecE) (rcNewSigOf τ name).toSymbolicStub := by
     simp [EraseReturn, rcNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
       rcSpec, eraseTy, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
-  erw [wpWith_rc_cast h_ret]
+  erw [wpWith_cast_ret _ hret_eq]
   dsimp only [rcNewCore, SpecE.call]
   iintro Hwp
   iapply LLBC.Iris.lwp_of_wp
-  irevert Hret_sz Hret_sl
-  erw [show (@PL.Iris.blockSize hlc GF instBase.toPLGS retBlock (.own 1) 1) =
-      (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS retBlock (.own 1) 1) from rfl,
-      show (@PL.Iris.pointsToSlice hlc GF instBase.toPLGS ⟨retBlock, 0⟩ (.own 1) [PL.Cell.bot]) =
-      (@PL.Iris.pointsToSlice hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨retBlock, 0⟩ (.own 1) [PL.Cell.bot]) from rfl]
-  iintro Hret_sz Hret_sl
-  irevert Hblocks
-  rw [show (@PL.Iris.ownBlocks hlc GF _ [(b_x, vs_in), (b_blk, [.bot])]) =
-      (@PL.Iris.ownBlocks hlc GF instGS'.toLLBCBaseGS.toPLGS [(b_x, vs_in), (b_blk, [.bot])]) from rfl]
-  iintro Hblocks
-  iapply (@wp_rc_new_pl_body hlc st E GF instGS'.toLLBCBaseGS.toPLGS
-    (calleeEnv := calleeEnv) (b_x := b_x) (b_blk := b_blk) (retBlock := retBlock)
-    (sz := τ.sizeof) (vs_x := vs_in) (Φ := _) τ.sizeof_pos hlen_vs hx_env hblk_env hret_env) $$
+  iapply (wp_rc_new_pl_body (st := st) (E := E) (b_x := b_x) (b_blk := b_blk) (retBlock := retBlock)
+    (sz := τ.sizeof) (vs_x := vs_in) τ.sizeof_pos hlen_vs h_x h_blk h_ret) $$
     Hret_sz Hret_sl Hblocks
   iintro %bi Hbi_sz Hbi0 Hbi1
-  erw [show (@uPred_fupd_instance GF hlc (@PL.Iris.instIrisGS_PL hlc GF instGS'.toLLBCBaseGS.toPLGS).invGS) =
-    (@uPred_fupd_instance GF hlc _) from rfl]
-  irevert Hbi_sz Hbi0 Hbi1
-  rw [show (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS bi (.own 1) (1 + τ.sizeof)) =
-      (iprop(bi ↦sz (1 + τ.sizeof))) from rfl,
-      show (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨bi, 0⟩ (.own 1) (.lit (.int 1))) =
-      (iprop(⟨bi, 0⟩ ↦cell .lit (.int 1))) from rfl,
-      show (@PL.Iris.pointsToSlice hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨bi, 1⟩ (.own 1) vs_in) =
-      (iprop(⟨bi, 1⟩ ↦slice vs_in)) from rfl]
-  iintro Hbi_sz Hbi0 Hbi1
   imod ((LLBC.Iris.evalTySem lp.adtEnv τ).share (E := E)) $$ [Hbi1 HI_x] with
     ⟨%u_shr, %hrel, HI_shr⟩
   · iframe Hbi1 HI_x
@@ -1545,21 +1443,15 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     iexists [], (1 : _root_.Iris.Qp)
     isplitl []; · ipureintro; exact ⟨List.nodup_nil, rfl⟩
     rw [show (∅ : NatMapF (_root_.Iris.Qp × Nat × _root_.Iris.Qp)) = derefsToMap [] from rfl]
-    isplitl [Hbi_sz]; · iapply bi_of_eq $$ Hbi_sz
-    iframe Halive1 Hdr_auth
+    iframe Hbi_sz Halive1 Hdr_auth
     isplitl []
     · iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
-    · erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]; iapply bi_of_eq $$ HI_shr
+    · erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]; iexact HI_shr
   ihave #Hctx : RcCtx (GF := GF) γt τ rcid hv_x $$ []
   · unfold RcCtx
     iexists bi, γ_cl, γ_dr, γ_dead, u_shr
     isplitl []; · ipureintro; exact hshr_plain
-    iframe Hreg
-    isplitl []; · iapply bi_of_eq $$ Hna_inv
-    · iapply bi_of_eq $$ Hsync_inv
-  erw [show ∀ P : IProp GF,
-      (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) =
-      (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) from fun _ => rfl]
+    iframe Hreg Hna_inv Hsync_inv
   imod (wpWith_rc_unpack hm'
       { domain := "rc", op := "new", args := [hv_x],
         extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) } rfl _
@@ -1570,23 +1462,10 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ⟨%hv_spec, ⟨%hhv_eq, _⟩, Hpost⟩
   subst hhv_eq
   ispecialize Hpost $$ %(rcid, 0) Hctx
-  irevert Hpost
-  erw [show ∀ P : IProp GF,
-      (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) =
-      (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) from fun _ => rfl]
-  iintro Hpost
   imod Hpost with HΨ
-  erw [show ∀ P : IProp GF,
-      (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) =
-      (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) from fun _ => rfl]
   imodintro
   iintro !>
-  have hno_mut : i.fd.hasMutSignature = Bool.false := by
-    rw [hi_fd]
-    simp [rcNewExternOf, ExternFun.ofFnLean, rcNewSigOf, LLBC.FunSig.toSymbolicStub,
-      FunDecl.hasMutSignature, toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
-      hasMutBorrows_eq_false_of_hasBorrows_false hnb]
-  have hret_sz : i.fd.retTy.sizeof = 1 := by rw [hi_fd]; rfl
+  have hnb_mut := hasMutBorrows_eq_false_of_hasBorrows_false hnb
   have hplain_ret : OwnPlainValTy (.adt (rcSpec τ))
       (.adt (rcSpec τ) (.prod (.nat rcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩])
       (.adt "Rc" (.prod (.nat rcid) (.nat 0))) :=
@@ -1596,11 +1475,10 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
       (.adt (rcSpec τ) (.prod (.nat rcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩])
       (.adt "Rc" (.prod (.nat rcid) (.nat 0))) := by
     rw [hi_fd]; exact .plain rfl hplain_ret
-  iapply (@extern_post_plain hlc GF instGS' SpecE { mspecs := MSpecs γt } γt E lp.toSymbolicProg i _
+  dsimp only [rcNewSigOf] at hi_fd
+  extern_post_plain_auto
     (.adt (rcSpec τ) (.prod (.nat rcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩])
-    (.adt "Rc" (.prod (.nat rcid) (.nat 0)))
-    hno_mut (by rw [hret_sz]; rfl) rfl rfl (by rw [hret_sz]; rfl) htm_ret (by rw [hi_fd]; rfl)) $$
-    [Htok0] [HΨ]
+    (.adt "Rc" (.prod (.nat rcid) (.nat 0))) $$ [Htok0] [HΨ]
   · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
     isplitl []; · ipureintro; exact ⟨rfl, rfl⟩
     · isplitl []; · ipureintro; rfl
@@ -1610,112 +1488,18 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
       iexists rcid, 0, bi, γ_cl, γ_dr, γ_dead, hv_x
       isplitl []; · ipureintro; exact ⟨rfl, rfl, rfl⟩
       iframe Hreg Htok0
-  · erw [show ∀ P : IProp GF,
-        (letI := (@PL.Iris.instIrisGS_PL hlc GF instBase.toPLGS).invGS; iprop(|={E}=> P)) =
-        (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) from fun _ => rfl]
-    imodintro
-    dsimp only [rcNewSigOf, LLBC.FunSig.toSymbolicStub, List.map, toSymbolicTy] at h_ret
-    have hwrap := wrapReturnData_eq_of_noRegions_rc
-      { name := name, params := [("x", toSymbolicTy τ)], locals := [],
-        retVar := "_extern_ret", retTy := LLBCSharp.Ty.adt (rcSpec τ),
-        body := LLBCSharp.Stmt.panic } rfl h_ret (rcid, 0)
-    have hdt_rc : toDataVal (LLBCSharp.Ty.adt (rcSpec τ)) (rcid, 0) =
-        .adt "Rc" (.prod (.nat rcid) (.nat 0)) := rfl
-    rw [hdt_rc] at hwrap
+  · imodintro
+    have hwrap := wrapReturnData_eq_of_noRegions (E := SpecE) (rcNewSigOf τ name).toSymbolicStub rfl (rcid, 0)
+    dsimp only [rcNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal,
+      rcSpec, LLBC.AdtSpec.name, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, LLBC.toModelVal] at hwrap
     irevert HΨ; erw [hwrap]; iintro $
-  · rw [hi_fd]
-    dsimp only [rcNewExternOf, ExternFun.ofFnLean, rcNewSigOf, LLBC.FunSig.toSymbolicStub,
-      FunDecl.regions, List.map, List.zip, List.zip_nil_left]
+  · simp_abs_interp
     iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 /-! #### 2. `rc_clone` Soundness -/
 
-open PL.Iris in
-private theorem rc_clone_unitBack_absInterp {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [LeanDev.ITree.Iris.HasMagicSpecs GF SpecE]
-    (γt : LLBC.ThreadId) (E : CoPset)
-    (ℓ_pl : LLBC.Loan) (a : PL.Addr) (F_in : LLBCSharp.IrisWP.PosFrac)
-    (q : _root_.Iris.Qp) (u_shr : LLBC.Val) :
-    ⊢@{IProp GF}
-      (ℓ_pl ↦addr a) -∗
-      (((ℓ_pl ↦shr[γt]{q} u_shr) -∗ LLBCSharp.IrisWP.shrLoanTokFrac γt ℓ_pl F_in.toShrFrac u_shr) ∗
-       LLBC.Iris.shrValCells γt q a u_shr) -∗
-      LLBCSharp.IrisWP.ConcreteAbsInterpG γt E [] [] []
-        [(ℓ_pl, F_in.toShrFrac, u_shr)]
-        (LLBCSharp.IrisWP.unitBackITree (Eff := SpecE)) Bool.true := by
-  iintro #Haddr ⟨Hrem, Hcells⟩
-  ihave Hshr_back : LLBCSharp.IrisWP.shrLoanTokFrac γt ℓ_pl F_in.toShrFrac u_shr $$ [Hcells Hrem]
-  · iapply Hrem
-    unfold LLBC.Iris.shrLoanTok
-    iexists a; iframe Haddr Hcells
-  dsimp only [LLBCSharp.IrisWP.ConcreteAbsInterpG]
-  isplit
-  · iintro _ _
-    imodintro
-    dsimp only [LLBCSharp.IrisWP.rawShrTokBag, LLBCSharp.IrisWP.rawShrTok]
-    isplitl [Hshr_back]
-    · iexists a; iframe Haddr Hshr_back
-    · ipureintro; trivial
-  · iintro %loanHVs %Φ_panic %Ψ %hlen Hwp _ _
-    have hnil : loanHVs = [] := List.eq_nil_of_length_eq_zero hlen
-    subst hnil
-    irevert Hwp
-    dsimp only [LLBCSharp.IrisWP.unitBackITree, LeanDev.ITree.Iris.wpMWith]
-    rw [LeanDev.ITree.Iris.wpWith_ret]
-    iintro Hfupd
-    imod Hfupd with HΨ
-    imodintro
-    iexists []
-    isplitl []; · ipureintro; rfl
-    iframe HΨ
-    dsimp only [LLBCSharp.IrisWP.absMutBorrowOutputs, LLBCSharp.IrisWP.rawShrTokBag,
-      LLBCSharp.IrisWP.rawShrTok]
-    isplitl []; · ipureintro; trivial
-    isplitl [Hshr_back]
-    · iexists a; iframe Haddr Hshr_back
-    · ipureintro; trivial
-
-open PL.Iris in
-private theorem wp_rc_clone_pl_body {hlc : HasLC} {st : Stuckness} {E : CoPset}
-    {GF : BundledGFunctors} [PLGS hlc GF]
-    {calleeEnv : VarEnv} {b_r b_ptr b_cnt retBlock : PL.BlockId}
-    {a_r : PL.Addr} {q_r : _root_.Iris.Qp} {bi : PL.BlockId} {cnt : Int} {Φ : RtVal → IProp GF}
-    (hr : calleeEnv "r" = some b_r) (hptr : calleeEnv "ptr" = some b_ptr)
-    (hcnt : calleeEnv "cnt" = some b_cnt) (hret : calleeEnv "ret" = some retBlock) :
-    ⊢@{IProp GF}
-      (a_r ↦cell{.own q_r} .ptr ⟨bi, 0⟩) -∗
-      (⟨bi, 0⟩ ↦cell .lit (.int cnt)) -∗
-      (retBlock ↦sz 1) -∗
-      (⟨retBlock, 0⟩ ↦slice [.bot]) -∗
-      ownBlocks [(b_r, [.ptr a_r]), (b_ptr, [.bot]), (b_cnt, [.bot])] -∗
-      ((a_r ↦cell{.own q_r} .ptr ⟨bi, 0⟩) -∗
-       (⟨bi, 0⟩ ↦cell .lit (.int (cnt + 1))) -∗
-       |={E}=> ▷ iprop(|={E}=> Φ (.val [.ptr ⟨bi, 0⟩]))) -∗
-      WP (Expr.callWrap [b_r, b_ptr, b_cnt] retBlock 1
-          (toRuntimeStmt calleeEnv
-            (.seq (.assign (.var "ptr") (.op (.copy (.deref (.var "r")) 1)))
-              (.seq (.assign (.var "cnt") (.op (.copy (.deref (.var "ptr")) 1)))
-                (.seq (.assign (.deref (.var "ptr")) (.binop .add (.copy (.var "cnt") 1) (.lit (.int 1))))
-                  (.seq (.assign (.var "ret") (.op (.copy (.var "ptr") 1))) .ret)))))) @ st; E {{ Φ }} := by
-  dsimp only [ownBlocks]
-  iintro Ha_r Hbi0 Hret_sz Hret_sl ⟨Hbr_sz, Hbr_sl, Hbp_sz, Hbp_sl, Hbc_sz, Hbc_sl, _⟩ Hcont
-  iapply _root_.Iris.wp_fupd
-  dsimp only [toRuntimeStmt, toRuntimeRval, toRuntimeOperand, toRuntimePlace]
-  rw [hr, hptr, hcnt, hret]
-  dsimp only
-  ihave Hret_sz_hold : iprop(True ∗ (retBlock ↦sz 1)) $$ [Hret_sz]
-  · isplitl []; · ipureintro; trivial
-    · iexact Hret_sz
-  pl_steps
-  dsimp only [evalBinOp]
-  pl_steps
-  icases Hret_sz_hold with ⟨_, Hret_sz⟩
-  imod Hcont $$ Ha_r Hbi0 with HΦ
-  pl_steps
-  iexact HΦ
-
 theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
-    {GF : BundledGFunctors} [instBase : LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
     {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (τ : LLBC.Ty) (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     {name : String} (hfind_sem : lp.fnEnv name = some (rcCloneExternOf τ name).fSem) :
@@ -1723,40 +1507,29 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     HasRcAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasRcMagicSpecs MSpecs →
     ExternFnBodySound st MSpecs lp (rcCloneExternOf τ name) := by
-  intro instGS hrc_adt hm
-  refine externFnBodySound_unary_shr (ef := rcCloneExternOf τ name)
+  intro _ hrc_adt hm
+  refine externFnBodySound_unary_shr' (ef := rcCloneExternOf τ name)
     (fLean := rcCloneFnOf τ name) hfind_sem rfl rfl rfl ?_
-  intro instGS' γt E hsub i hi_fn hi_fd x ℓ_pl F_in q v_in a hvs_in hv_in_llbc hhvs_eq hx_shr
+  intro instGS γt E hsub i _ hi_fd x ℓ_pl F_in q v_in a _ hv_in_llbc hhvs_eq hx_shr
     hshr_plain hv_sz calleeEnv b_r localBlocks' retBlock hlen_lb henv
-  letI := instGS'
+  letI := instGS
   letI : HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
-  have hm' : @HasRcMagicSpecs hlc GF instGS' (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS) _ MSpecs :=
-    hasRcMagicSpecs_of_gs_eq (rfl : instGS = instGS') hm
+  have hm' : HasRcMagicSpecs MSpecs := hasRcMagicSpecs_of_gs_eq rfl hm
   obtain ⟨b_ptr, b_cnt, rfl⟩ : ∃ b0 b1, localBlocks' = [b0, b1] := by
     rcases hx : localBlocks' with _ | ⟨b0, _ | ⟨b1, _ | _⟩⟩ <;>
       simp_all [rcCloneExternOf, ExternFun.ofFnLean, rcClonePLDeclOf]
-  have hr_env : calleeEnv "r" = some b_r := by
-    simpa [PL.lookupVarBlock, rcCloneExternOf, ExternFun.ofFnLean, rcClonePLDeclOf] using henv "r"
-  have hptr_env : calleeEnv "ptr" = some b_ptr := by
-    simpa [PL.lookupVarBlock, rcCloneExternOf, ExternFun.ofFnLean, rcClonePLDeclOf] using henv "ptr"
-  have hcnt_env : calleeEnv "cnt" = some b_cnt := by
-    simpa [PL.lookupVarBlock, rcCloneExternOf, ExternFun.ofFnLean, rcClonePLDeclOf] using henv "cnt"
-  have hret_env : calleeEnv "ret" = some retBlock := by
-    simpa [PL.lookupVarBlock, rcCloneExternOf, ExternFun.ofFnLean, rcClonePLDeclOf] using henv "ret"
+  unpack_callee_frame
   let rcid : Nat := x.1
   let cid : Nat := x.2
   dsimp only [toSymbolicTy] at hshr_plain
   cases hshr_plain with
   | @adt s_r mv_r aux_r hmv_r =>
     have hm_eq : LLBC.toModelVal (rcSpec τ).model x = .prod (.nat rcid) (.nat cid) := rfl
-    iintro #Hprog #Hall #Haddr Hshr_cells Hrem Hwp Hret_sz Hret_sl Hbr_sz Hbr_sl Hloc_blocks
+    iintro #Hprog #Hall #Haddr Hshr_cells Hrem Hwp Hret_sz Hret_sl Hbr_sz Hbr_sl Hloc
+    irevert Hloc
+    simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
+    iintro ⟨Hbp_sz, Hbp_sl, Hbc_sz, Hbc_sl, _⟩
     iclear Hprog Hall
-    irevert Hret_sz Hret_sl Hloc_blocks
-    dsimp only [rcCloneExternOf, rcClonePLDeclOf, ExternFun.ofFnLean]
-    simp only [List.zip_cons_cons, List.zip_nil_left, List.map_cons, List.map_nil,
-      PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-    rw [show List.replicate 1 PL.Cell.bot = [PL.Cell.bot] from rfl]
-    iintro Hret_sz Hret_sl ⟨Hbp_sz, Hbp_sl, Hbc_sz, Hbc_sl, _⟩
     irevert Hshr_cells; rw [hm_eq]
     unfold LLBC.Iris.shrValCells
     erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl, hrc_adt τ]
@@ -1770,11 +1543,11 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     irevert Hwp
     erw [cast_eq]
     dsimp only [rcCloneFnOf]
-    have h_ret : (Nat × Nat) = EraseReturn (E := SpecE) (rcCloneSigOf τ name).toSymbolicStub := by
+    have hret_eq : (Nat × Nat) = EraseReturn (E := SpecE) (rcCloneSigOf τ name).toSymbolicStub := by
       rw [EraseReturn, rcCloneSig_noMut τ name]
       simp [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, rcSpec, eraseTy,
         LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
-    erw [wpWith_rc_cast h_ret]
+    erw [wpWith_cast_ret _ hret_eq]
     dsimp only [rcCloneCore, SpecE.call]
     iintro Hwp
     unfold LLBC.Iris.LWP
@@ -1782,9 +1555,6 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     unfold LLBC.Iris.LLBCThread
     icases Hth with ⟨%Ω, %hΩ_llbc, Hloc, Hcells, HnaPool⟩
     iapply _root_.Iris.fupd_wp
-    erw [show ∀ P : IProp GF,
-        (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) =
-        (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) from fun _ => rfl]
     imod (wpWith_rc_unpack hm'
         { domain := "rc", op := "clone", args := [.adt "Rc" (.prod (.nat rcid) (.nat cid))],
           extra := some (1, .bot τ), ret := .data (.adt "Rc" (.prod .nat .nat)) } rfl _
@@ -1815,45 +1585,16 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
       | cons _ _ => rfl
     irevert Hbi0_dead; rw [hnot_emp]; simp only [Bool.false_eq_true, ↓reduceIte]; iintro ⟨Hbi0, Halive0⟩
     imodintro
-    ihave Hblocks :
-        (@PL.Iris.ownBlocks hlc GF _ [(b_r, [.ptr a]), (b_ptr, [.bot]), (b_cnt, [.bot])]) $$
-        [Hbr_sz Hbr_sl Hbp_sz Hbp_sl Hbc_sz Hbc_sl]
-    · simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-      rw [show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_r (.own 1) [PL.Cell.ptr a].length) = (b_r ↦sz [PL.Cell.ptr a].length) from rfl,
-          show (@PL.Iris.pointsToSlice hlc GF instBase.toPLGS ⟨b_r, 0⟩ (.own 1) [.ptr a]) = (⟨b_r, 0⟩ ↦slice [.ptr a]) from rfl,
-          show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_ptr (.own 1) [PL.Cell.bot].length) = (b_ptr ↦sz [PL.Cell.bot].length) from rfl,
-          show (@PL.Iris.pointsToSlice hlc GF instBase.toPLGS ⟨b_ptr, 0⟩ (.own 1) [.bot]) = (⟨b_ptr, 0⟩ ↦slice [.bot]) from rfl,
-          show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_cnt (.own 1) [PL.Cell.bot].length) = (b_cnt ↦sz [PL.Cell.bot].length) from rfl,
-          show (@PL.Iris.pointsToSlice hlc GF instBase.toPLGS ⟨b_cnt, 0⟩ (.own 1) [.bot]) = (⟨b_cnt, 0⟩ ↦slice [.bot]) from rfl]
-      iframe Hbr_sz Hbr_sl Hbp_sz Hbp_sl Hbc_sz Hbc_sl
-    irevert Ha_r Hbi0 Hret_sz Hret_sl Hblocks
-    erw [show (@PL.Iris.pointsToCell hlc GF _ a (.own q) (.ptr ⟨bi, 0⟩)) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS a (.own q) (.ptr ⟨bi, 0⟩)) from rfl,
-        show (@PL.Iris.pointsToCell hlc GF _ ⟨bi, 0⟩ (.own 1) (.lit (.int clones.length))) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨bi, 0⟩ (.own 1) (.lit (.int clones.length))) from rfl,
-        show (@PL.Iris.blockSize hlc GF instBase.toPLGS retBlock (.own 1) 1) =
-        (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS retBlock (.own 1) 1) from rfl,
-        show (@PL.Iris.pointsToSlice hlc GF instBase.toPLGS ⟨retBlock, 0⟩ (.own 1) [PL.Cell.bot]) =
-        (@PL.Iris.pointsToSlice hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨retBlock, 0⟩ (.own 1) [PL.Cell.bot]) from rfl,
-        show (@PL.Iris.ownBlocks hlc GF _ [(b_r, [.ptr a]), (b_ptr, [.bot]), (b_cnt, [.bot])]) =
-        (@PL.Iris.ownBlocks hlc GF instGS'.toLLBCBaseGS.toPLGS [(b_r, [.ptr a]), (b_ptr, [.bot]), (b_cnt, [.bot])]) from rfl]
-    iintro Ha_r Hbi0 Hret_sz Hret_sl Hblocks
-    iapply (@wp_rc_clone_pl_body hlc st E GF instGS'.toLLBCBaseGS.toPLGS
-        calleeEnv b_r b_ptr b_cnt retBlock a q bi clones.length _
-        hr_env hptr_env hcnt_env hret_env) $$
-      Ha_r Hbi0 Hret_sz Hret_sl Hblocks
-    iintro Ha_r Hbi0
-    erw [show (@uPred_fupd_instance GF hlc (@PL.Iris.instIrisGS_PL hlc GF instGS'.toLLBCBaseGS.toPLGS).invGS) =
-      (@uPred_fupd_instance GF hlc _) from rfl]
-    irevert Ha_r Hbi0
-    rw [show (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS a (.own q) (.ptr ⟨bi, 0⟩)) =
-        (iprop(a ↦cell{.own q} .ptr ⟨bi, 0⟩)) from rfl,
-        show (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨bi, 0⟩ (.own 1) (.lit (.int ((clones.length : Int) + 1)))) =
-        (iprop(⟨bi, 0⟩ ↦cell .lit (.int ((clones.length : Int) + 1)))) from rfl]
-    iintro Ha_r Hbi0
-    have hinv_base_to_gs' : ∀ P : IProp GF,
-        (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) =
-        (letI := (@PL.Iris.instIrisGS_PL hlc GF instBase.toPLGS).invGS; iprop(|={E}=> P)) := fun _ => rfl
+    dsimp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval, PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
+    rw [h_r, h_ptr, h_cnt, h_ret]
+    dsimp only
+    ihave Hret_sz_hold : iprop(True ∗ (retBlock ↦sz 1)) $$ [Hret_sz]
+    · isplitl []; · ipureintro; trivial
+      · iexact Hret_sz
+    pl_steps
+    dsimp only [PL.PLVal.int]
+    pl_steps
+    iapply _root_.Iris.fupd_wp
     let cid_new : Nat := freshNatKey clones
     have hnot_mem : cid_new ∉ clones := freshNatKey_not_mem clones
     have hnone_new : _root_.Iris.Std.PartialMap.get? (M := NatMapF)
@@ -1861,9 +1602,9 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
       cases h : _root_.Iris.Std.PartialMap.get? (M := NatMapF) (clonesToMap clones) cid_new with
       | none => rfl
       | some u => cases u; exact absurd ((clonesToMap_get?_iff clones cid_new).mp h) hnot_mem
-    have Hins := _root_.Iris.ghost_map_insert (GF := GF) (K := Nat) (V := Unit) (H := NatMapF)
-      cid_new () hnone_new (γ := γ_cl) (m := clonesToMap clones)
-    imod Hins $$ Hcl_auth with ⟨Hcl_auth', Htok_new⟩
+    imod (_root_.Iris.ghost_map_insert (GF := GF) (K := Nat) (V := Unit) (H := NatMapF)
+        cid_new () hnone_new (γ := γ_cl) (m := clonesToMap clones)) $$
+      Hcl_auth with ⟨Hcl_auth', Htok_new⟩
     have hmap_new : _root_.Iris.Std.PartialMap.insert (M := NatMapF) (clonesToMap clones) cid_new () =
         clonesToMap (cid_new :: clones) := rfl
     irevert Hcl_auth'; rw [hmap_new]; iintro Hcl_auth'
@@ -1877,29 +1618,19 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
       isplitl []; · ipureintro; exact List.nodup_cons.mpr ⟨hnot_mem, hnd_cl⟩
       isplitl [Hbi0 Halive0]
       · simp only [List.isEmpty, Bool.false_eq_true, ↓reduceIte]
-        isplitl [Hbi0]; · iapply bi_of_eq $$ Hbi0
-        · iexact Halive0
+        iframe Hbi0 Halive0
       · iexact Hcl_auth'
-    ihave Hprem_post : ⌜(rcid, cid_new).1 = rcid⌝ ∗ RcCtx (GF := GF) γt τ rcid hv_in $$ []
+    imod Hpost $$ %(rcid, cid_new) [] with HΨ
     · isplitl []; · ipureintro; rfl
-      · unfold RcCtx P_rc_unsync; iexact Hctx_cp
-    irevert Hprem_post; unfold RcCtx P_rc_unsync; iintro Hprem_post
-    ispecialize Hpost $$ %(rcid, cid_new) Hprem_post
-    irevert Hpost; erw [hinv_base_to_gs']; iintro Hpost
-    imod Hpost with HΨ
-    erw [show ∀ P : IProp GF,
-        (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) =
-        (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) from fun _ => rfl]
+      · iexact Hctx_cp
+    icases Hret_sz_hold with ⟨_, Hret_sz⟩
     imodintro
-    inext
-    imodintro
+    pl_steps
     isplitl [Hloc Hcells HnaPool'']
     · iexists Ω
       isplitl []; · ipureintro; exact hΩ_llbc
       iframe Hloc Hcells HnaPool''
-    have hno_mut : i.fd.hasMutSignature = Bool.false := by
-      rw [hi_fd]; exact rcCloneSig_noMut τ name
-    have hret_sz : i.fd.retTy.sizeof = 1 := by rw [hi_fd]; rfl
+    have hno_mut := rcCloneSig_noMut τ name
     have hplain_ret : OwnPlainValTy (.adt (rcSpec τ))
         (.adt (rcSpec τ) (.prod (.nat rcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
         (.adt "Rc" (.prod (.nat rcid) (.nat cid_new))) :=
@@ -1909,11 +1640,10 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
         (.adt (rcSpec τ) (.prod (.nat rcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
         (.adt "Rc" (.prod (.nat rcid) (.nat cid_new))) := by
       rw [hi_fd]; exact .plain rfl hplain_ret
-    iapply (@extern_post_plain hlc GF instGS' SpecE { mspecs := MSpecs γt } γt E lp.toSymbolicProg i _
+    dsimp only [rcCloneSigOf] at hi_fd
+    extern_post_plain_auto
       (.adt (rcSpec τ) (.prod (.nat rcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
-      (.adt "Rc" (.prod (.nat rcid) (.nat cid_new)))
-      hno_mut (by rw [hret_sz]; rfl) rfl rfl (by rw [hret_sz]; rfl) htm_ret (by rw [hi_fd]; rfl)) $$
-      [Htok_new] [HΨ]
+      (.adt "Rc" (.prod (.nat rcid) (.nat cid_new))) $$ [Htok_new] [HΨ]
     · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
       isplitl []; · ipureintro; exact ⟨rfl, rfl⟩
       · isplitl []; · ipureintro; rfl
@@ -1923,44 +1653,30 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
         iexists rcid, cid_new, bi, γ_cl, γ_dr, γ_dead, hv_in
         isplitl []; · ipureintro; exact ⟨rfl, rfl, rfl⟩
         iframe Hreg Htok_new
-    · erw [show ∀ P : IProp GF,
-          (letI := (@PL.Iris.instIrisGS_PL hlc GF instBase.toPLGS).invGS; iprop(|={E}=> P)) =
-          (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) from fun _ => rfl]
-      imodintro
-      have hwrap := wrapReturnData_eq_of_noMut_rc
-        (rcCloneSigOf τ name).toSymbolicStub (rcCloneSig_noMut τ name)
-        h_ret (rcid, cid_new)
-      have hdt_rc : toDataVal (rcCloneSigOf τ name).toSymbolicStub.retTy (rcid, cid_new) =
-          .adt "Rc" (.prod (.nat rcid) (.nat cid_new)) := rfl
-      rw [hdt_rc] at hwrap
+    · imodintro
+      have hwrap := wrapReturnData_eq_of_noMut (E := SpecE)
+        (rcCloneSigOf τ name).toSymbolicStub (rcCloneSig_noMut τ name) (rcid, cid_new)
+      dsimp only [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal,
+        rcSpec, LLBC.AdtSpec.name, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, LLBC.toModelVal] at hwrap
       irevert HΨ; erw [hwrap]; iintro $
-    · rw [hi_fd, hv_in_llbc, hx_shr]
-      dsimp only [rcCloneExternOf, ExternFun.ofFnLean, rcCloneSigOf, LLBC.FunSig.toSymbolicStub,
-        FunDecl.regions, FunDecl.params, List.map, List.zip, List.zipWith]
+    · simp_abs_interp
       iapply BigSepL.bigSepL_singleton.mpr
       dsimp only [Prod.fst, Prod.snd]
-      simp only [toSymbolicTy, llbcLoansAt, List.flatMap_cons, List.flatMap_nil,
-        List.append_nil, shrTokAt, List.filter, beq_self_eq_true, List.map, Bool.not_false]
-      rw [show LLBC.toModelVal (rcSpec τ).model x = .prod (.nat rcid) (.nat cid) from hm_eq]
-      ihave #Haddr_gs : (@LLBC.Iris.loanAddrTok hlc GF instGS'.toLLBCBaseGS.toLLBCBaseGpreS ℓ_pl a) $$ []
-      · iapply bi_of_eq $$ Haddr
-      ihave Hcells_gs :
-          (@LLBC.Iris.shrValCells hlc GF instGS' γt q a
-            (.adtShr (rcSpec τ) (.prod (.nat rcid) (.nat cid)) aux_r)) $$ [Ha_r Htok_cid]
-      · unfold LLBC.Iris.shrValCells
-        erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl, hrc_adt τ]
-        dsimp only [rcSemAdtEntry]
-        unfold rcAdtShr rcCloneTok
-        iexists rcid, cid, bi, γ_cl, γ_dr, γ_dead, hv_in
-        isplitl []; · ipureintro; exact ⟨rfl, hshr_eq⟩
-        isplitl [Ha_r]; · iapply bi_of_eq $$ Ha_r
-        iframe Hreg Htok_cid
-      iapply (@rc_clone_unitBack_absInterp hlc GF instGS' { mspecs := MSpecs γt }
-        γt E ℓ_pl a F_in q (.adtShr (rcSpec τ) (.prod (.nat rcid) (.nat cid)) aux_r)) $$
-        Haddr_gs [Hrem Hcells_gs]
-      isplitl [Hrem]
-      · iapply bi_of_eq $$ Hrem
-      · iexact Hcells_gs
+      simp only [beq_self_eq_true, ↓reduceIte, List.map]
+      rw [hm_eq]
+      iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F_in
+        (.adtShr (rcSpec τ) (.prod (.nat rcid) (.nat cid)) aux_r)) $$ Haddr
+      iapply Hrem
+      unfold LLBC.Iris.shrLoanTok
+      iexists a
+      isplitl []; · iexact Haddr
+      unfold LLBC.Iris.shrValCells
+      erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl, hrc_adt τ]
+      dsimp only [rcSemAdtEntry]
+      unfold rcAdtShr rcCloneTok
+      iexists rcid, cid, bi, γ_cl, γ_dr, γ_dead, hv_in
+      isplitl []; · ipureintro; exact ⟨rfl, hshr_eq⟩
+      iframe Ha_r Hreg Htok_cid
 
 /-! #### 3. `rc_deref` Soundness (`emitBack := false`) -/
 
@@ -1988,8 +1704,6 @@ private theorem wp_rc_deref_pl_body {hlc : HasLC} {st : Stuckness} {E : CoPset}
   rw [hr, hret]
   dsimp only
   pl_steps
-  rw [show ({ blockId := bi, offset := 0 } : PL.Addr).shift 1 = ⟨bi, 1⟩ from rfl,
-      show ({ blockId := bi, offset := 1 } : PL.Addr).shift 0 = ⟨bi, 1⟩ from rfl]
   iapply Hcont $$ Ha_r Hbr_c Hret_c Hbr_sz
 
 open PL.Iris in
@@ -2050,7 +1764,7 @@ private theorem rc_deref_absInterp {hlc : HasLC} {GF : BundledGFunctors}
     ipureintro; trivial
 
 theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
-    {GF : BundledGFunctors} [instBase : LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
     {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     {name : String} (hfind_sem : lp.fnEnv name = some (rcDerefExternOf τ hnb name).fSem) :
@@ -2058,21 +1772,15 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     HasRcAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasRcMagicSpecs MSpecs →
     ExternFnBodySound st MSpecs lp (rcDerefExternOf τ hnb name) := by
-  intro instGS hrc_adt hm
-  refine externFnBodySound_unary_shr (ef := rcDerefExternOf τ hnb name)
+  intro _ hrc_adt hm
+  refine externFnBodySound_unary_shr' (ef := rcDerefExternOf τ hnb name)
     (fLean := rcDerefFnOf τ hnb name) hfind_sem rfl rfl rfl ?_
-  intro instGS' γt E hsub i hi_fn hi_fd x ℓ_pl F_in q_r v_in a hvs_in hv_in_llbc hhvs_eq hx_shr
+  intro instGS γt E hsub i _ hi_fd x ℓ_pl F_in q_r v_in a _ hv_in_llbc hhvs_eq hx_shr
     hshr_plain hv_sz calleeEnv b_r localBlocks' retBlock hlen_lb henv
-  letI := instGS'
+  letI := instGS
   letI : HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
-  have hm' : @HasRcMagicSpecs hlc GF instGS' (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS) _ MSpecs :=
-    hasRcMagicSpecs_of_gs_eq (rfl : instGS = instGS') hm
-  have hlb_nil : localBlocks' = [] := List.eq_nil_of_length_eq_zero hlen_lb
-  subst hlb_nil
-  have hr_env : calleeEnv "r" = some b_r := by
-    simpa [PL.lookupVarBlock, rcDerefExternOf, ExternFun.ofFnLean, rcDerefPLDeclOf] using henv "r"
-  have hret_env : calleeEnv "ret" = some retBlock := by
-    simpa [PL.lookupVarBlock, rcDerefExternOf, ExternFun.ofFnLean, rcDerefPLDeclOf] using henv "ret"
+  have hm' : HasRcMagicSpecs MSpecs := hasRcMagicSpecs_of_gs_eq rfl hm
+  unpack_callee_frame
   let rcid : Nat := x.1
   let cid : Nat := x.2
   dsimp only [toSymbolicTy] at hshr_plain
@@ -2082,10 +1790,6 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     iintro #Hprog #Hall #Haddr Hshr_cells Hrem_r Hwp Hret_sz Hret_sl Hbr_sz Hbr_sl _
     iclear Hprog Hall
     icases (PL.Iris.pointsToSlice_singleton ⟨b_r, 0⟩ (.own 1) (.ptr a)).mp $$ Hbr_sl with Hbr_c
-    irevert Hret_sz Hret_sl
-    dsimp only [rcDerefExternOf, rcDerefPLDeclOf, ExternFun.ofFnLean]
-    rw [show List.replicate 1 PL.Cell.bot = [PL.Cell.bot] from rfl]
-    iintro Hret_sz Hret_sl
     icases (PL.Iris.pointsToSlice_singleton ⟨retBlock, 0⟩ (.own 1) .bot).mp $$ Hret_sl with Hret_c
     irevert Hshr_cells; rw [hm_eq]
     unfold LLBC.Iris.shrValCells
@@ -2100,10 +1804,10 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     irevert Hwp
     erw [cast_eq]
     dsimp only [rcDerefFnOf]
-    have h_ret : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (rcDerefSigOf τ name).toSymbolicStub := by
+    have hret_eq : eraseTy (toSymbolicTy τ) = EraseReturn (E := SpecE) (rcDerefSigOf τ name).toSymbolicStub := by
       rw [EraseReturn, rcDerefSig_noMut τ hnb name]
       simp [rcDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_rc_cast h_ret]
+    erw [wpWith_cast_ret _ hret_eq]
     dsimp only [rcDerefCore, SpecE.call]
     rw [wpWith_bind_eq]
     iintro Hwp
@@ -2112,9 +1816,6 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     unfold LLBC.Iris.LLBCThread
     icases Hth with ⟨%Ω, %hΩ_llbc, Hloc, Hcells, HnaPool⟩
     iapply _root_.Iris.fupd_wp
-    erw [show ∀ P : IProp GF,
-        (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) =
-        (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) from fun _ => rfl]
     imod (wpWith_rc_unpack hm'
         { domain := "rc", op := "deref", args := [.adt "Rc" (.prod (.nat rcid) (.nat cid))],
           extra := some (1, .bot τ), ret := .data (eraseTyData (toSymbolicTy τ)) } rfl _
@@ -2139,54 +1840,27 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     rw [wpWith_ret]
     iintro Hfupd_Ψ
     imod Hfupd_Ψ with HΨ
-    erw [show ∀ P : IProp GF,
-        (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) =
-        (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) from fun _ => rfl]
     imodintro
     -- Execute `PL` body up to `callWrap_ret`
-    irevert Ha_r Hbr_c Hret_c Hbr_sz Hret_sz
-    rw [show (@PL.Iris.pointsToCell hlc GF _ a (.own q_r) (.ptr ⟨bi, 0⟩)) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS a (.own q_r) (.ptr ⟨bi, 0⟩)) from rfl,
-        show (@PL.Iris.pointsToCell hlc GF instBase.toPLGS ⟨b_r, 0⟩ (.own 1) (.ptr a)) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨b_r, 0⟩ (.own 1) (.ptr a)) from rfl,
-        show (@PL.Iris.pointsToCell hlc GF instBase.toPLGS ⟨retBlock, 0⟩ (.own 1) .bot) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨retBlock, 0⟩ (.own 1) .bot) from rfl,
-        show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_r (.own 1) 1) =
-        (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS b_r (.own 1) 1) from rfl,
-        show (@PL.Iris.blockSize hlc GF instBase.toPLGS retBlock (.own 1) 1) =
-        (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS retBlock (.own 1) 1) from rfl]
-    iintro Ha_r Hbr_c Hret_c Hbr_sz Hret_sz
-    iapply (@wp_rc_deref_pl_body hlc st E GF instGS'.toLLBCBaseGS.toPLGS
-        calleeEnv b_r retBlock a q_r bi _ hr_env hret_env) $$
+    iapply (wp_rc_deref_pl_body (st := st) (E := E) h_r h_ret) $$
       Ha_r Hbr_c Hret_c Hbr_sz
     iintro Ha_r Hbr_c Hret_c Hbr_sz
     -- Open `inv (libSyncN .@ rcid)` around atomic `callWrap_ret` to strip `▷` from `P_rc_sync`!
     have hsub_sync : (↑(LLBC.Iris.libSyncN .@ rcid) : CoPset) ⊆ E :=
       CoPset.subseteq_trans (libSyncN_rcid_sub_syncN rcid) hsub
-    iapply (@wp_rc_deref_atomic_ret hlc st E (E \ ↑(LLBC.Iris.libSyncN .@ rcid))
-      GF instGS'.toLLBCBaseGS.toPLGS b_r retBlock a bi)
-    erw [show (@uPred_fupd_instance GF hlc (@PL.Iris.instIrisGS_PL hlc GF instGS'.toLLBCBaseGS.toPLGS).invGS) =
-      (@uPred_fupd_instance GF hlc _) from rfl]
+    iapply (wp_rc_deref_atomic_ret (st := st) (E1 := E) (E2 := E \ ↑(LLBC.Iris.libSyncN .@ rcid)))
     imod (_root_.Iris.inv_acc hsub_sync) $$ Hsync_inv with ⟨HP_sync, Hclose_sync⟩
     imodintro
     iframe Hbr_sz Hbr_c Hret_sz Hret_c
     · iintro !>
-      erw [show (@uPred_fupd_instance GF hlc (@PL.Iris.instIrisGS_PL hlc GF instGS'.toLLBCBaseGS.toPLGS).invGS) =
-        (@uPred_fupd_instance GF hlc _) from rfl]
-      irevert Ha_r
-      rw [show (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS a (.own q_r) (.ptr ⟨bi, 0⟩)) =
-          (iprop(a ↦cell{.own q_r} .ptr ⟨bi, 0⟩)) from rfl]
-      iintro Ha_r
       irevert HP_sync; unfold P_rc_sync
       iintro (H_alive | H_freed)
       · icases H_alive with ⟨%derefs, %q_rem, ⟨%hnd_dr, %hsum_dr⟩, Hbi_sz, Halive1, Hdr_auth,
           Hderef_toks, HI_shr⟩
         -- Split `rcCloneTok γ_cl cid q_r` and `I_T.shr γt q_rem ⟨bi, 1⟩ u_shr`
-        irevert Htok_cid; rw [← _root_.Iris.Qp.half_add_half q_r]; iintro Htok_cid
-        icases (Fractional.fractional (Φ := fun q => rcCloneTok (GF := GF) γ_cl cid q)
-            q_r.half q_r.half).mp $$ Htok_cid with
-          ⟨Htok_keep, Htok_inv⟩
-        irevert HI_shr; erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]; rw [← _root_.Iris.Qp.half_add_half q_rem]; iintro HI_shr
+        isplit_half Htok_cid with Htok_keep Htok_inv
+        irevert HI_shr; erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]
+        rw [← _root_.Iris.Qp.half_add_half q_rem]; iintro HI_shr
         icases ((LLBC.Iris.evalTySem lp.adtEnv τ).fractional_shr γt ⟨bi, 1⟩ u_shr).fractional
             q_rem.half q_rem.half |>.mp $$ HI_shr with
           ⟨HI_shr_keep, HI_shr_out⟩
@@ -2249,15 +1923,14 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           erw [show lp.adtEnv = LLBC.Iris.LLBCGS.adtEnv from rfl]
           iintro HI_shr_out
           iapply (LLBC.Iris.evalTySem_shr_iff_shrValCells hshr_plain).mp
-          iapply bi_of_eq $$ HI_shr_out
+          iexact HI_shr_out
         let F_out : PosFrac := PosFrac.const q_rem.half
         ihave Hshr_loan_out : shrLoanTokFrac (GF := GF) γt ℓ_out F_out.toShrFrac u_shr $$ [Hshr_cells_out]
         · rw [PosFrac.const_toShrFrac]
           iapply (shrLoanTokFrac_const_equiv γt ℓ_out q_rem.half u_shr).mpr
           unfold LLBC.Iris.shrLoanTok
           iexists ⟨bi, 1⟩
-          isplitl []; · iapply bi_of_eq $$ Haddr_out
-          · iexact Hshr_cells_out
+          iframe Haddr_out Hshr_cells_out
         -- Build `Hreclaim` for `'0`'s `ConcreteAbsInterpG` (0 steps, no `LLBCThread`)
         have h_reclaim :
             (rcReg (GF := GF) rcid (γt, bi, γ_cl, γ_dr, γ_dead, hv_in) ∗
@@ -2311,9 +1984,8 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
                     q_rem2 ⟨bi, 1⟩ u_shr ∗
                   ▷ (LLBC.Iris.evalTySem (hlc := hlc) (GF := GF) lp.adtEnv τ).shr γt
                     q_rem.half ⟨bi, 1⟩ u_shr) $$ [HI_shr2 HI_out_ret]
-              · isplitl [HI_shr2]
-                · iapply bi_of_eq $$ HI_shr2
-                · inext; iapply bi_of_eq $$ HI_out_ret
+              · iframe HI_shr2
+                inext; iexact HI_out_ret
               icases _root_.Iris.BI.later_sep.mpr $$ H_both with H_lat_pair
               iapply (_root_.Iris.BI.later_mono
                 (((LLBC.Iris.evalTySem lp.adtEnv τ).fractional_shr γt ⟨bi, 1⟩ u_shr).fractional
@@ -2340,14 +2012,11 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
               iexists (q_rem2 + q_rem.half)
               repeat iapply _root_.Iris.BI.later_sep.mpr
               isplitl []; · inext; ipureintro; exact ⟨nodup_map_fst_filter_deref derefs2 did hnd2, hsum2'⟩
-              isplitl [Hbi_sz2]; · iapply bi_of_eq $$ Hbi_sz2
-              isplitl [Halive2]; · iexact Halive2
+              iframe Hbi_sz2 Halive2
               isplitl [Hdr_auth2']; · inext; iexact Hdr_auth2'
               isplitl [Htoks2']; · inext; iexact Htoks2'
-              · erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]; iapply bi_of_eq $$ HI_shr2_lat
-            icases (Fractional.fractional (Φ := fun q => rcCloneTok (GF := GF) γ_cl cid q)
-                q_r.half q_r.half).mpr $$ [$Htok_keep_in $Htok_ret] with Htok_full
-            irevert Htok_full; rw [_root_.Iris.Qp.half_add_half]; iintro Htok_full
+              · erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]; iexact HI_shr2_lat
+            icombine_half Htok_keep_in Htok_ret as Htok_full
             imodintro
             isplitl [Ha_r_in Htok_full Hrem_in]
             · iexists a
@@ -2357,12 +2026,12 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
                 erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl, hrc_adt τ]
                 dsimp only [rcSemAdtEntry]
                 iexists a
-                isplitl []; · iapply bi_of_eq $$ Haddr_in
+                isplitl []; · iexact Haddr_in
                 unfold rcAdtShr
                 iexists rcid, cid, bi, γ_cl, γ_dr, γ_dead, hv_in
                 isplitl []; · ipureintro; exact ⟨rfl, hshr_eq⟩
                 iframe Ha_r_in Hreg_in Htok_full
-              · iapply bi_of_eq $$ Haddr_in
+              · iexact Haddr_in
             · ipureintro; trivial
           · icases H_freed2 with ⟨_, >Hdr_emp⟩
             irevert Hdtok; unfold rcDerefTok; iintro Hdtok
@@ -2373,21 +2042,17 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
               some _ at hbad
             rw [_root_.Iris.Std.LawfulPartialMap.get?_empty (M := NatMapF)] at hbad
             cases hbad
-        irevert Ha_r; rw [_root_.Iris.Qp.half_add_half]; iintro Ha_r'
         ihave Hreclaim :
             rawShrTokBag γt [(ℓ_out, F_out.toShrFrac, u_shr)] ={E}=∗
               rawShrTokBag γt [(ℓ_pl, F_in.toShrFrac,
                 (.adtShr (rcSpec τ) (.prod (.nat rcid) (.nat cid)) aux_r))] $$
-            [Hderef_tok Ha_r' Htok_keep Hrem_r]
+            [Hderef_tok Ha_r Htok_keep Hrem_r]
         · iapply h_reclaim
           unfold rcDerefTok P_rc_sync LLBC.Iris.shrLoanTok LLBC.Iris.shrValCells
           erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl, hrc_adt τ]
           dsimp only [rcSemAdtEntry]
           unfold rcAdtShr
-          iframe Hreg
-          isplitl []; · iapply bi_of_eq $$ Haddr_out
-          isplitl []; · iapply bi_of_eq $$ Haddr
-          iframe Hsync_inv Hderef_tok Ha_r' Htok_keep Hrem_r
+          iframe Hreg Haddr_out Haddr Hsync_inv Hderef_tok Ha_r Htok_keep Hrem_r
         imodintro
         isplitl [Hloc Hcells HnaPool]
         · iexists Ω
@@ -2395,8 +2060,7 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           iframe Hloc Hcells HnaPool
         unfold funSpecPost
         rw [hi_fd, hv_in_llbc, hx_shr]
-        simp only [rcDerefExternOf, ExternFun.ofFnLean,
-          rcDerefSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasMutSignature,
+        simp only [rcDerefSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasMutSignature,
           toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, List.any, List.map, Bool.or_false,
           hasMutBorrows_eq_false_of_hasBorrows_false hnb, Bool.false_eq_true, ↓reduceIte]
         iexists (.borrowShr ℓ_out), hv_in, [], [(0, ℓ_out, F_out, u_shr)]
@@ -2408,30 +2072,21 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
         · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
           isplitl []
           · iexists ⟨bi, 1⟩
-            erw [show (@LLBC.Iris.loanAddrTok hlc GF instGS'.toLLBCBaseGS.toLLBCBaseGpreS ℓ_out ⟨bi, 1⟩) =
-              (@LLBC.Iris.loanAddrTok hlc GF instBase.toLLBCBaseGpreS ℓ_out ⟨bi, 1⟩) from rfl]
             iframe Haddr_out; ipureintro; rfl
           · ipureintro; trivial
         isplitl [Hshr_loan_out]
         · dsimp only [List.map, rawShrTokBag, rawShrTok]
           isplitl [Hshr_loan_out]
           · iexists ⟨bi, 1⟩
-            erw [show (@LLBC.Iris.loanAddrTok hlc GF instGS'.toLLBCBaseGS.toLLBCBaseGpreS ℓ_out ⟨bi, 1⟩) =
-              (@LLBC.Iris.loanAddrTok hlc GF instBase.toLLBCBaseGpreS ℓ_out ⟨bi, 1⟩) from rfl]
             iframe Hshr_loan_out Haddr_out
           · ipureintro; trivial
         isplitl [HΨ]
-        · erw [show ∀ P : IProp GF,
-              (letI := (@PL.Iris.instIrisGS_PL hlc GF instBase.toPLGS).invGS; iprop(|={E}=> P)) =
-              (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) from fun _ => rfl]
-          imodintro
-          have hwrap := wrapReturnData_eq_of_noMut_rc
+        · imodintro
+          have hwrap := wrapReturnData_eq_of_noMut (E := SpecE)
             (rcDerefSigOf τ name).toSymbolicStub (rcDerefSig_noMut τ hnb name)
-            h_ret (dataToEraseTy (toSymbolicTy τ) z_out)
-          rw [show toDataVal (rcDerefSigOf τ name).toSymbolicStub.retTy
-              (dataToEraseTy (toSymbolicTy τ) z_out) = hv_in by
-            simp only [rcDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-              LLBCSharp.toDataVal_ref_eq, toDataVal_dataToEraseTy, hz_out]] at hwrap
+            (dataToEraseTy (toSymbolicTy τ) z_out)
+          dsimp only [rcDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy] at hwrap
+          rw [LLBCSharp.toDataVal_ref_eq, toDataVal_dataToEraseTy, hz_out] at hwrap
           irevert HΨ; erw [hwrap]; iintro $
         dsimp only [List.zip, List.zipWith_cons_cons, List.zipWith_nil_left]
         iapply BigSepL.bigSepL_singleton.mpr
@@ -2439,10 +2094,8 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
         rw [show LLBC.toModelVal (rcSpec τ).model x = .prod (.nat rcid) (.nat cid) from hm_eq]
         simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
           llbcLoansAt, shrTokAt, List.filter, beq_self_eq_true, List.map, Bool.not_false]
-        iapply (@rc_deref_absInterp hlc GF instGS' { mspecs := MSpecs γt }
-          γt E ℓ_out F_out u_shr ℓ_pl F_in
-          (.adtShr (rcSpec τ) (.prod (.nat rcid) (.nat cid)) aux_r)) $$ [Hreclaim]
-        iapply bi_of_eq $$ Hreclaim
+        iapply (rc_deref_absInterp γt E ℓ_out F_out u_shr ℓ_pl F_in
+          (.adtShr (rcSpec τ) (.prod (.nat rcid) (.nat cid)) aux_r)) $$ Hreclaim
       · -- `P_rc_sync` is `Freed`: refute using `NonAtomicInvariant.inv` + `rcCloneTok γ_cl cid q_r`!
         icases H_freed with ⟨Hdead, _⟩
         have hdisj_na_sync : (↑(LLBC.Iris.unsyncN .@ rcid) : CoPset) ⊆
@@ -2474,7 +2127,7 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
 /-! #### 4. `rc_drop` Soundness -/
 
 theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
-    {GF : BundledGFunctors} [instBase : LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
+    {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
     {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
     (τ : LLBC.Ty) (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     {name : String} (hfind_sem : lp.fnEnv name = some (rcDropExternOf τ name).fSem) :
@@ -2482,35 +2135,28 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     HasRcAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasRcMagicSpecs MSpecs →
     ExternFnBodySound st MSpecs lp (rcDropExternOf τ name) := by
-  intro instGS hrc_adt hm
-  refine externFnBodySound_unary_plain (ef := rcDropExternOf τ name)
+  intro _ hrc_adt hm
+  refine externFnBodySound_unary_plain' (ef := rcDropExternOf τ name)
     (fLean := rcDropFnOf τ name) hfind_sem rfl rfl rfl rfl ?_
-  intro instGS' γt E hsub i hi_fn hi_fd x vs_in v_arg_llbc hvs_in hv_arg_llbc hhvs_eq hshr_nil
+  intro instGS γt E hsub i _ hi_fd x vs_in v_arg_llbc _ _ hhvs_eq _
     hplain_in calleeEnv b_r localBlocks' retBlock hlen_lb henv
-  letI := instGS'
+  letI := instGS
   letI : HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
-  have hm' : @HasRcMagicSpecs hlc GF instGS' (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS) _ MSpecs :=
-    hasRcMagicSpecs_of_gs_eq (rfl : instGS = instGS') hm
+  have hm' : HasRcMagicSpecs MSpecs := hasRcMagicSpecs_of_gs_eq rfl hm
   obtain ⟨b_cnt, b_cond, b_ncnt, rfl⟩ : ∃ b0 b1 b2, localBlocks' = [b0, b1, b2] := by
     rcases hx : localBlocks' with _ | ⟨b0, _ | ⟨b1, _ | ⟨b2, _ | _⟩⟩⟩ <;>
       simp_all [rcDropExternOf, ExternFun.ofFnLean, rcDropPLDeclOf]
-  have hr_env : calleeEnv "r" = some b_r := by
-    simpa [PL.lookupVarBlock, rcDropExternOf, ExternFun.ofFnLean, rcDropPLDeclOf] using henv "r"
-  have hcnt_env : calleeEnv "cnt" = some b_cnt := by
-    simpa [PL.lookupVarBlock, rcDropExternOf, ExternFun.ofFnLean, rcDropPLDeclOf] using henv "cnt"
-  have hcond_env : calleeEnv "cond" = some b_cond := by
-    simpa [PL.lookupVarBlock, rcDropExternOf, ExternFun.ofFnLean, rcDropPLDeclOf] using henv "cond"
-  have hncnt_env : calleeEnv "ncnt" = some b_ncnt := by
-    simpa [PL.lookupVarBlock, rcDropExternOf, ExternFun.ofFnLean, rcDropPLDeclOf] using henv "ncnt"
-  have hret_env : calleeEnv "ret" = some retBlock := by
-    simpa [PL.lookupVarBlock, rcDropExternOf, ExternFun.ofFnLean, rcDropPLDeclOf] using henv "ret"
+  unpack_callee_frame
   let rcid : Nat := x.1
   let cid : Nat := x.2
   dsimp only [toSymbolicTy] at hplain_in
   cases hplain_in with
   | @adt s_r mv_r aux_r vs_r hmv_r hlen_r =>
     have hm_eq : LLBC.toModelVal (rcSpec τ).model x = .prod (.nat rcid) (.nat cid) := rfl
-    iintro #Hprog #Hall Hown_r Hwp Hret_sz Hret_sl Hbr_sz Hbr_sl Hloc_blocks
+    iintro #Hprog #Hall Hown_r Hwp Hret_sz Hret_sl Hbr_sz Hbr_sl Hloc
+    irevert Hloc
+    simp only [PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
+    iintro ⟨Hbc_sz, Hbc_sl, Hbd_sz, Hbd_sl, Hbn_sz, Hbn_sl, _⟩
     iclear Hprog Hall
     irevert Hown_r; rw [hm_eq]; iintro Hown_r
     have hunpack_r :
@@ -2533,12 +2179,6 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     injection hmv_eq with hrcid_eq hcid_eq
     injection hrcid_eq with hrcid_eq; injection hcid_eq with hcid_eq
     subst hrcid_eq hcid_eq hvs_r
-    irevert Hret_sz Hret_sl Hloc_blocks
-    dsimp only [rcDropExternOf, rcDropPLDeclOf, ExternFun.ofFnLean]
-    simp only [List.zip_cons_cons, List.zip_nil_left, List.map_cons, List.map_nil,
-      PL.Iris.ownBlocks_cons, PL.Iris.ownBlocks_nil]
-    rw [show List.replicate 1 PL.Cell.bot = [PL.Cell.bot] from rfl]
-    iintro Hret_sz Hret_sl ⟨Hbc_sz, Hbc_sl, Hbd_sz, Hbd_sl, Hbn_sz, Hbn_sl, _⟩
     icases (PL.Iris.pointsToSlice_singleton ⟨b_r, 0⟩ (.own 1) (.ptr ⟨bi, 0⟩)).mp $$ Hbr_sl with Hbr_c
     icases (PL.Iris.pointsToSlice_singleton ⟨b_cnt, 0⟩ (.own 1) .bot).mp $$ Hbc_sl with Hbc_c
     icases (PL.Iris.pointsToSlice_singleton ⟨b_cond, 0⟩ (.own 1) .bot).mp $$ Hbd_sl with Hbd_c
@@ -2547,9 +2187,9 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     irevert Hwp
     erw [cast_eq]
     dsimp only [rcDropFnOf]
-    have h_ret : Unit = EraseReturn (E := SpecE) (rcDropSigOf τ name).toSymbolicStub := by
+    have hret_eq : Unit = EraseReturn (E := SpecE) (rcDropSigOf τ name).toSymbolicStub := by
       simp [EraseReturn, rcDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
-    erw [wpWith_rc_cast h_ret]
+    erw [wpWith_cast_ret _ hret_eq]
     dsimp only [rcDropCore, SpecE.call]
     iintro Hwp
     unfold LLBC.Iris.LWP
@@ -2557,9 +2197,6 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     unfold LLBC.Iris.LLBCThread
     icases Hth with ⟨%Ω, %hΩ_llbc, Hloc, Hcells, HnaPool⟩
     iapply _root_.Iris.fupd_wp
-    erw [show ∀ P : IProp GF,
-        (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) =
-        (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) from fun _ => rfl]
     imod (wpWith_rc_unpack hm'
         { domain := "rc", op := "drop", args := [.adt "Rc" (.prod (.nat rcid) (.nat cid))],
           extra := some (1, .bot τ), ret := .data .unit } rfl _
@@ -2575,55 +2212,26 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     rcases hinfo_eq with ⟨_, rfl, rfl, rfl, rfl, rfl⟩
     imod Hpost $$ %() [] with HΨ
     · ipureintro; trivial
-    erw [show ∀ P : IProp GF,
-        (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) =
-        (letI := (@PL.Iris.instIrisGS_PL hlc GF _).invGS; iprop(|={E}=> P)) from fun _ => rfl]
     imodintro
     dsimp only [PL.Iris.toRuntimeStmt, PL.Iris.toRuntimeRval, PL.Iris.toRuntimeOperand, PL.Iris.toRuntimePlace]
-    rw [hr_env, hcnt_env, hcond_env, hncnt_env, hret_env]
+    rw [h_r, h_cnt, h_cond, h_ncnt, h_ret]
     dsimp only
-    irevert Hbr_c Hbc_c Hbd_c Hbn_c Hret_c Hbr_sz Hbc_sz Hbd_sz Hbn_sz Hret_sz
-    erw [show (@PL.Iris.pointsToCell hlc GF instBase.toPLGS ⟨b_r, 0⟩ (.own 1) (.ptr ⟨bi, 0⟩)) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨b_r, 0⟩ (.own 1) (.ptr ⟨bi, 0⟩)) from rfl,
-        show (@PL.Iris.pointsToCell hlc GF instBase.toPLGS ⟨b_cnt, 0⟩ (.own 1) .bot) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨b_cnt, 0⟩ (.own 1) .bot) from rfl,
-        show (@PL.Iris.pointsToCell hlc GF instBase.toPLGS ⟨b_cond, 0⟩ (.own 1) .bot) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨b_cond, 0⟩ (.own 1) .bot) from rfl,
-        show (@PL.Iris.pointsToCell hlc GF instBase.toPLGS ⟨b_ncnt, 0⟩ (.own 1) .bot) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨b_ncnt, 0⟩ (.own 1) .bot) from rfl,
-        show (@PL.Iris.pointsToCell hlc GF instBase.toPLGS ⟨retBlock, 0⟩ (.own 1) .bot) =
-        (@PL.Iris.pointsToCell hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨retBlock, 0⟩ (.own 1) .bot) from rfl,
-        show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_r (.own 1) [PL.Cell.ptr ⟨bi, 0⟩].length) =
-        (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS b_r (.own 1) [PL.Cell.ptr ⟨bi, 0⟩].length) from rfl,
-        show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_cnt (.own 1) [PL.Cell.bot].length) =
-        (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS b_cnt (.own 1) [PL.Cell.bot].length) from rfl,
-        show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_cond (.own 1) [PL.Cell.bot].length) =
-        (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS b_cond (.own 1) [PL.Cell.bot].length) from rfl,
-        show (@PL.Iris.blockSize hlc GF instBase.toPLGS b_ncnt (.own 1) [PL.Cell.bot].length) =
-        (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS b_ncnt (.own 1) [PL.Cell.bot].length) from rfl,
-        show (@PL.Iris.blockSize hlc GF instBase.toPLGS retBlock (.own 1) 1) =
-        (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS retBlock (.own 1) 1) from rfl]
-    iintro Hbr_c Hbc_c Hbd_c Hbn_c Hret_c Hbr_sz Hbc_sz Hbd_sz Hbn_sz Hret_sz
     rw [show PL.Iris.Expr.callWrap [b_r, b_cnt, b_cond, b_ncnt] retBlock 1 _ =
         (PL.Iris.EctxItem.callWrap [b_r, b_cnt, b_cond, b_ncnt] retBlock 1).fillItem _ from rfl]
-    iapply (@PL.Iris.wp_bind_fillItem hlc GF instGS'.toLLBCBaseGS.toPLGS st E _
-      (.callWrap [b_r, b_cnt, b_cond, b_ncnt] retBlock 1))
-    iapply (@PL.Iris.wp_seq hlc GF instGS'.toLLBCBaseGS.toPLGS st E _)
+    iapply (PL.Iris.wp_bind_fillItem (s := st) (E := E) (.callWrap [b_r, b_cnt, b_cond, b_ncnt] retBlock 1))
+    iapply (PL.Iris.wp_seq (s := st) (E := E))
     rw [show PL.Iris.Expr.store (.val (.val [.ptr ⟨b_cnt, 0⟩]))
         (.load (.load (.val (.val [.ptr ⟨b_r, 0⟩])) 1) 1) =
         (PL.Iris.EctxItem.storeR (.val (.val [.ptr ⟨b_cnt, 0⟩]))).fillItem
           (.load (.load (.val (.val [.ptr ⟨b_r, 0⟩])) 1) 1) from rfl]
-    iapply (@PL.Iris.wp_bind_fillItem hlc GF instGS'.toLLBCBaseGS.toPLGS st E _
-      (.storeR (.val (.val [.ptr ⟨b_cnt, 0⟩]))))
+    iapply (PL.Iris.wp_bind_fillItem (s := st) (E := E) (.storeR (.val (.val [.ptr ⟨b_cnt, 0⟩]))))
     rw [show PL.Iris.Expr.load (.load (.val (.val [.ptr ⟨b_r, 0⟩])) 1) 1 =
         (PL.Iris.EctxItem.load 1).fillItem (.load (.val (.val [.ptr ⟨b_r, 0⟩])) 1) from rfl]
-    iapply (@PL.Iris.wp_bind_fillItem hlc GF instGS'.toLLBCBaseGS.toPLGS st E _ (.load 1))
-    iapply (@PL.Iris.wp_load_cell hlc GF instGS'.toLLBCBaseGS.toPLGS st E _ ⟨b_r, 0⟩ (.own 1) (.ptr ⟨bi, 0⟩)) $$ Hbr_c
+    iapply (PL.Iris.wp_bind_fillItem (s := st) (E := E) (.load 1))
+    iapply PL.Iris.wp_load_cell $$ Hbr_c
     iintro !> Hbr_c'
     dsimp only [PL.Iris.EctxItem.fillItem]
     iapply _root_.Iris.fupd_wp
-    erw [show (@uPred_fupd_instance GF hlc (@PL.Iris.instIrisGS_PL hlc GF instGS'.toLLBCBaseGS.toPLGS).invGS) =
-      (@uPred_fupd_instance GF hlc _) from rfl]
     imod (_root_.Iris.NonAtomicInvariant.inv_acc
         (CoPset.subseteq_trans (unsyncN_rcid_sub_syncN rcid) hsub)
         CoPset.subseteq_top) $$ Hna_inv HnaPool with
@@ -2639,18 +2247,15 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
       | nil => cases hmem_cid
       | cons _ _ => rfl
     irevert Hbi0_dead; rw [hnot_emp]; simp only [Bool.false_eq_true, ↓reduceIte]; iintro ⟨Hbi0, Halive0⟩
-    ihave Hbi0_sl : (@PL.Iris.pointsToSlice hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨bi, 0⟩ (.own 1) [.lit (.int clones.length)]) $$ [Hbi0]
-    · iapply (@PL.Iris.pointsToSlice_singleton hlc GF instGS'.toLLBCBaseGS.toPLGS ⟨bi, 0⟩ (.own 1) (.lit (.int clones.length))).mpr
-      iapply bi_of_eq $$ Hbi0
+    ihave Hbi0_sl : (⟨bi, 0⟩ ↦slice [.lit (.int clones.length)]) $$ [Hbi0]
+    · iapply (PL.Iris.pointsToSlice_singleton ⟨bi, 0⟩ (.own 1) (.lit (.int clones.length))).mpr $$ Hbi0
     imodintro
-    iapply (@PL.Iris.wp_begin_load hlc GF instGS'.toLLBCBaseGS.toPLGS st E
-      _ ⟨bi, 0⟩ 1 (.own 1) [.lit (.int clones.length)] rfl (by nofun)) $$ Hbi0_sl
+    iapply (PL.Iris.wp_begin_load (s := st) (E := E) rfl (by nofun)) $$ Hbi0_sl
     iintro !> Hra0
     have hno_mut : i.fd.hasMutSignature = Bool.false := by
       rw [hi_fd]
-      simp [rcDropExternOf, ExternFun.ofFnLean, rcDropSigOf, LLBC.FunSig.toSymbolicStub,
+      simp [rcDropSigOf, LLBC.FunSig.toSymbolicStub,
         FunDecl.hasMutSignature, toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
-    have hret_sz : i.fd.retTy.sizeof = 1 := by rw [hi_fd]; rfl
     by_cases h_len1 : clones.length = 1
     · -- Case `count = 1`: open `inv (libSyncN .@ rcid)` around atomic `endLoad` to strip `▷`!
       have hclones_eq : clones = [cid] := by
@@ -2666,20 +2271,11 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
       have hsub_sync : (↑(LLBC.Iris.libSyncN .@ rcid) : CoPset) ⊆ E :=
         CoPset.subseteq_trans (libSyncN_rcid_sub_syncN rcid) hsub
       iapply (_root_.Iris.wp_atomic (E1 := E) (E2 := E \ ↑(LLBC.Iris.libSyncN .@ rcid)))
-      erw [show (@uPred_fupd_instance GF hlc (@PL.Iris.instIrisGS_PL hlc GF _).invGS) =
-        (@uPred_fupd_instance GF hlc (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS)) from rfl]
       imod (_root_.Iris.inv_acc hsub_sync) $$ Hsync_inv with ⟨HP_sync, Hclose_sync⟩
       imodintro
-      iapply (@PL.Iris.wp_end_load hlc GF instGS'.toLLBCBaseGS.toPLGS st (E \ ↑(LLBC.Iris.libSyncN .@ rcid))
-        _ ⟨bi, 0⟩ 1 (.own 1) [.lit (.int ([cid].length : Int))] rfl (by nofun)) $$ Hra0
+      iapply (PL.Iris.wp_end_load (s := st) (E := E \ ↑(LLBC.Iris.libSyncN .@ rcid))
+        rfl (by nofun)) $$ Hra0
       iintro !> Hbi0_sl'
-      erw [show (@uPred_fupd_instance GF hlc (@PL.Iris.instIrisGS_PL hlc GF instGS'.toLLBCBaseGS.toPLGS).invGS) =
-        (@uPred_fupd_instance GF hlc _) from rfl]
-      irevert Hclose_sync
-      erw [show ∀ P : IProp GF,
-          (letI := (@PL.Iris.instIrisGS_PL hlc GF instGS'.toLLBCBaseGS.toPLGS).invGS; iprop(|={E \ ↑(LLBC.Iris.libSyncN .@ rcid), E}=> P)) =
-          (letI := (@PL.Iris.PLGS.invGS hlc GF _); iprop(|={E \ ↑(LLBC.Iris.libSyncN .@ rcid), E}=> P)) from fun _ => rfl]
-      iintro Hclose_sync
       irevert HP_sync; unfold P_rc_sync
       iintro (H_alive | H_freed)
       · icases H_alive with ⟨%derefs, %q_rem, ⟨%hnd_dr, %hsum_dr⟩, Hbi_sz, Halive1, Hdr_auth,
@@ -2720,7 +2316,7 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         irevert HI_shr; erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]; iintro HI_shr
         imod ((LLBC.Iris.evalTySem lp.adtEnv τ).unshare hsub) $$ [HI_shr] with
           ⟨%v_own, %vs_T, ⟨%hrel, _, _, _⟩, Hbi1_sl, HI_own_T⟩
-        · iapply bi_of_eq $$ HI_shr
+        · iexact HI_shr
         icases (_root_.Iris.BI.persistent_entails_left
             ((LLBC.Iris.evalTySem lp.adtEnv τ).own_wf γt v_own vs_T)) $$ HI_own_T with
           ⟨_, ⟨%hlen_T, _⟩⟩
@@ -2737,18 +2333,17 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         iintro !> Hbc_c
         iintro !>
         iapply _root_.Iris.twp.to_wp
-        ihave Hret_sz_hold : iprop(True ∗ (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS retBlock (.own 1) 1)) $$ [Hret_sz]
+        ihave Hret_sz_hold : iprop(True ∗ (retBlock ↦sz 1)) $$ [Hret_sz]
         · isplitl []; · ipureintro; trivial
           · iexact Hret_sz
         pl_steps
-        dsimp only [PL.Iris.evalBinOp]
         rw [show (if (([cid].length : Nat) : Int) = 1 then (1 : Int) else 0) = 1 from rfl]
+        dsimp only [PL.PLVal.int]
         pl_steps
         ihave Hbi_full_sl : (⟨bi, 0⟩ ↦slice (.lit (.int 1) :: vs_T)) $$ [Hbi0_c Hbi1_sl]
         · rw [PL.Iris.pointsToSlice_cons,
             show ({ blockId := bi, offset := 0 } : PL.Addr).shift 1 = ⟨bi, 1⟩ from rfl]
-          isplitl [Hbi0_c]; · iapply bi_of_eq $$ Hbi0_c
-          · iapply bi_of_eq $$ Hbi1_sl
+          iframe Hbi0_c Hbi1_sl
         have hplain_own_llbc : LLBC.OwnPlainValTyLLBC τ v_own hv_in :=
           (LLBC.ShareRel.ownPlainValTy_iff_shrPlainValTy hrel).mpr hshr_plain
         have hplain_own : OwnPlainValTy (toSymbolicTy τ) v_own hv_in :=
@@ -2759,40 +2354,29 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
             rwa [toSymbolicTy_sizeof_eq] at hlen_p
           simp only [List.length_cons]
           omega
-        iapply (PL.Iris.twp_free hlen_full) $$ [Hbi_sz] [Hbi_full_sl]
-        · iapply bi_of_eq $$ Hbi_sz
-        · iapply bi_of_eq $$ Hbi_full_sl
+        iapply (PL.Iris.twp_free hlen_full) $$ Hbi_sz Hbi_full_sl
         dsimp only
         pl_steps
         icases Hret_sz_hold with ⟨_, Hret_sz⟩
         iapply _root_.Iris.fupd_wp
-        erw [show (@uPred_fupd_instance GF hlc (@PL.Iris.instIrisGS_PL hlc GF _).invGS) =
-          (@uPred_fupd_instance GF hlc (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS)) from rfl]
         imodintro
         pl_steps
-        · iintro !>
-          isplitl [Hloc Hcells HnaPool'']
-          · iexists Ω; isplitl []; · ipureintro; exact hΩ_llbc
-            iframe Hloc Hcells HnaPool''
-          iapply (@extern_post_plain hlc GF instGS' SpecE { mspecs := MSpecs γt } γt E lp.toSymbolicProg i _
-            (.lit .unit) .unit
-            hno_mut (by rw [hret_sz]; rfl) rfl rfl (by rw [hret_sz]; rfl)
-            (by rw [hi_fd]; exact .plain rfl .unit) (by rw [hi_fd]; rfl)) $$ [] [HΨ]
-          · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
-            ipureintro; exact ⟨rfl, trivial⟩
-          · erw [show ∀ P : IProp GF,
-                (letI := (@PL.Iris.instIrisGS_PL hlc GF instBase.toPLGS).invGS; iprop(|={E}=> P)) =
-                (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) from fun _ => rfl]
-            imodintro
-            have hwrap := wrapReturnData_eq_of_noRegions_rc
-              (rcDropSigOf τ name).toSymbolicStub rfl h_ret ()
-            rw [show toDataVal (rcDropSigOf τ name).toSymbolicStub.retTy () = .lit .unit by rfl] at hwrap
-            irevert HΨ; erw [hwrap]; iintro HΨ
-            iexact HΨ
-          · rw [hi_fd]
-            dsimp only [rcDropExternOf, ExternFun.ofFnLean, rcDropSigOf, LLBC.FunSig.toSymbolicStub,
-              FunDecl.regions, List.map, List.zip, List.zip_nil_left]
-            iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
+        try iintro !>
+        isplitl [Hloc Hcells HnaPool'']
+        · iexists Ω; isplitl []; · ipureintro; exact hΩ_llbc
+          iframe Hloc Hcells HnaPool''
+        have htm_ret : TyMatchesLLBC i.fd.retTy (.lit .unit) (.lit .unit) := by
+          rw [hi_fd]; exact .plain rfl .unit
+        dsimp only [rcDropSigOf] at hi_fd
+        extern_post_plain_auto (.lit .unit) (.lit .unit) $$ [] [HΨ]
+        · rw [show PL.Lit.unit = PL.compileLit .unit from rfl]
+          iapply (ownVal_lit_intro γt .unit)
+        · imodintro
+          have hwrap := wrapReturnData_eq_of_noRegions (E := SpecE) (rcDropSigOf τ name).toSymbolicStub rfl ()
+          dsimp only [rcDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal] at hwrap
+          irevert HΨ; erw [hwrap]; iintro $
+        · simp_abs_interp
+          iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
       · icases H_freed with ⟨Hdead, _⟩
         iexfalso
         iapply rcAlive_dead_false $$ Halive0 Hdead
@@ -2805,27 +2389,23 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
           | nil => simp at h_len1
           | cons _ _ => simp
       have hne_int : (clones.length : Int) ≠ 1 := by omega
-      iapply (@PL.Iris.wp_end_load hlc GF instGS'.toLLBCBaseGS.toPLGS st E
-        _ ⟨bi, 0⟩ 1 (.own 1) [.lit (.int clones.length)] rfl (by nofun)) $$ Hra0
+      iapply (PL.Iris.wp_end_load (s := st) (E := E) rfl (by nofun)) $$ Hra0
       iintro !> Hbi0_sl'
       icases (PL.Iris.pointsToSlice_singleton ⟨bi, 0⟩ (.own 1) (.lit (.int clones.length))).mp $$ Hbi0_sl' with Hbi0_c
       iapply PL.Iris.wp_store_cell $$ Hbc_c
       iintro !> Hbc_c
       iintro !>
       iapply _root_.Iris.twp.to_wp
-      ihave Hret_sz_hold : iprop(True ∗ (@PL.Iris.blockSize hlc GF instGS'.toLLBCBaseGS.toPLGS retBlock (.own 1) 1)) $$ [Hret_sz]
+      ihave Hret_sz_hold : iprop(True ∗ (retBlock ↦sz 1)) $$ [Hret_sz]
       · isplitl []; · ipureintro; trivial
         · iexact Hret_sz
       pl_steps
-      dsimp only [PL.Iris.evalBinOp]
       simp only [hne_int, ↓reduceIte]
+      dsimp only [PL.PLVal.int]
       pl_steps
-      dsimp only [PL.Iris.evalBinOp]
+      dsimp only [PL.PLVal.int]
       pl_steps
-      icases Hret_sz_hold with ⟨_, Hret_sz⟩
       iapply _root_.Iris.fupd_wp
-      erw [show (@uPred_fupd_instance GF hlc (@PL.Iris.instIrisGS_PL hlc GF _).invGS) =
-        (@uPred_fupd_instance GF hlc (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS)) from rfl]
       imod (_root_.Iris.ghost_map_delete cid ()) $$ Hcl_auth Htok_cid with Hcl_auth'
       irevert Hcl_auth'; rw [clonesToMap_delete_eq]; iintro Hcl_auth'
       have hflt_len := length_filter_erase_nat clones hnd_cl hmem_cid
@@ -2843,32 +2423,25 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         isplitl []; · ipureintro; exact nodup_filter_nat clones cid hnd_cl
         simp only [hflt_ne, Bool.false_eq_true, ↓reduceIte]
         iframe Hbi0_c Halive0 Hcl_auth'
+      icases Hret_sz_hold with ⟨_, Hret_sz⟩
       imodintro
-      irevert Hbn_c; rw [← hcnt_sub]; iintro Hbn_c
       pl_steps
-      · iintro !>
-        isplitl [Hloc Hcells HnaPool'']
-        · iexists Ω; isplitl []; · ipureintro; exact hΩ_llbc
-          iframe Hloc Hcells HnaPool''
-        iapply (@extern_post_plain hlc GF instGS' SpecE { mspecs := MSpecs γt } γt E lp.toSymbolicProg i _
-          (.lit .unit) .unit
-          hno_mut (by rw [hret_sz]; rfl) rfl rfl (by rw [hret_sz]; rfl)
-          (by rw [hi_fd]; exact .plain rfl .unit) (by rw [hi_fd]; rfl)) $$ [] [HΨ]
-        · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
-          ipureintro; exact ⟨rfl, trivial⟩
-        · erw [show ∀ P : IProp GF,
-              (letI := (@PL.Iris.instIrisGS_PL hlc GF instBase.toPLGS).invGS; iprop(|={E}=> P)) =
-              (letI := (@PL.Iris.PLGS.invGS hlc GF instBase.toPLGS); iprop(|={E}=> P)) from fun _ => rfl]
-          imodintro
-          have hwrap := wrapReturnData_eq_of_noRegions_rc
-            (rcDropSigOf τ name).toSymbolicStub rfl h_ret ()
-          rw [show toDataVal (rcDropSigOf τ name).toSymbolicStub.retTy () = .lit .unit by rfl] at hwrap
-          irevert HΨ; erw [hwrap]; iintro HΨ
-          iexact HΨ
-        · rw [hi_fd]
-          dsimp only [rcDropExternOf, ExternFun.ofFnLean, rcDropSigOf, LLBC.FunSig.toSymbolicStub,
-            FunDecl.regions, List.map, List.zip, List.zip_nil_left]
-          iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
+      try iintro !>
+      isplitl [Hloc Hcells HnaPool'']
+      · iexists Ω; isplitl []; · ipureintro; exact hΩ_llbc
+        iframe Hloc Hcells HnaPool''
+      have htm_ret : TyMatchesLLBC i.fd.retTy (.lit .unit) (.lit .unit) := by
+        rw [hi_fd]; exact .plain rfl .unit
+      dsimp only [rcDropSigOf] at hi_fd
+      extern_post_plain_auto (.lit .unit) (.lit .unit) $$ [] [HΨ]
+      · rw [show PL.Lit.unit = PL.compileLit .unit from rfl]
+        iapply (ownVal_lit_intro γt .unit)
+      · imodintro
+        have hwrap := wrapReturnData_eq_of_noRegions (E := SpecE) (rcDropSigOf τ name).toSymbolicStub rfl ()
+        dsimp only [rcDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal] at hwrap
+        irevert HΨ; erw [hwrap]; iintro $
+      · simp_abs_interp
+        iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 end RcSoundness
 
@@ -2983,13 +2556,7 @@ theorem mainRcCell_borrowChecksSem :
     LLBCSharp.BorrowChecksSem linkedProg.toSymbolicProg linkedProg.fnEnv
       (LLBCSharp.toSymbolicFunDecl mainRcCellDecl)
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainRcCellDecl) main_rc_cell) := by
-  refine LLBCSharp.BorrowChecksITree.to_borrowChecksSem ?_
-  refine LLBCSharp.BorrowChecksITree.congr_fnEnv_called (fun fn hmem => ?_) main_rc_cell_borrow_checks
-  have hmem' : fn ∈ (LLBCSharp.toSymbolicFunDecl mainRcCellDecl).body.calledFuns := hmem
-  have hall : ∀ x ∈ (LLBCSharp.toSymbolicFunDecl mainRcCellDecl).body.calledFuns,
-      x = "cell_new" ∨ x = "rc_new" ∨ x = "rc_clone" ∨ x = "rc_deref" ∨
-        x = "cell_set" ∨ x = "cell_get" ∨ x = "rc_drop" := by decide
-  rcases hall fn hmem' with rfl | rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  prove_borrow_checks main_rc_cell_borrow_checks
 
 theorem safe_borrowChecksSem :
     ∀ fd ∈ linkedProg.safeFuns, ∃ f_sem, linkedProg.fnEnv fd.name = some f_sem ∧
@@ -3307,13 +2874,7 @@ theorem mainCellRc_borrowChecksSem :
     LLBCSharp.BorrowChecksSem linkedProg.toSymbolicProg linkedProg.fnEnv
       (LLBCSharp.toSymbolicFunDecl mainCellRcDecl)
       (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainCellRcDecl) main_cell_rc) := by
-  refine LLBCSharp.BorrowChecksITree.to_borrowChecksSem ?_
-  refine LLBCSharp.BorrowChecksITree.congr_fnEnv_called (fun fn hmem => ?_) main_cell_rc_borrow_checks
-  have hmem' : fn ∈ (LLBCSharp.toSymbolicFunDecl mainCellRcDecl).body.calledFuns := hmem
-  have hall : ∀ x ∈ (LLBCSharp.toSymbolicFunDecl mainCellRcDecl).body.calledFuns,
-      x = "rc_new" ∨ x = "cell_new" ∨ x = "cell_replace" ∨ x = "rc_deref" ∨
-        x = "rc_drop" ∨ x = "cell_into_inner" := by decide
-  rcases hall fn hmem' with rfl | rfl | rfl | rfl | rfl | rfl <;> rfl
+  prove_borrow_checks main_cell_rc_borrow_checks
 
 theorem safe_borrowChecksSem :
     ∀ fd ∈ linkedProg.safeFuns, ∃ f_sem, linkedProg.fnEnv fd.name = some f_sem ∧
