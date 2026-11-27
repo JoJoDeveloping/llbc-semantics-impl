@@ -41,6 +41,7 @@ import LeanDev.Examples.UnsafeRefCellAndRc
 import LeanDev.Examples.UnsafeRc
 import LeanDev.Examples.UnsafeAtomicAndMutex
 import LeanDev.Examples.UnsafeSpawnAndScope
+import LeanDev.Examples.UnsafeArc
 
 namespace LeanDev.LLBC
 
@@ -84,6 +85,7 @@ def example_unsafe_refcell_and_rc : IO Unit := UnsafeRefCellAndRc.example_unsafe
 def example_unsafe_rc : IO Unit := UnsafeRc.example_unsafe_rc
 def example_unsafe_atomic_and_mutex : IO Unit := UnsafeAtomicAndMutex.example_unsafe_atomic_and_mutex
 def example_unsafe_spawn_and_scope : IO Unit := UnsafeSpawnAndScope.example_unsafe_spawn_and_scope
+def example_unsafe_arc : IO Unit := UnsafeArc.example_unsafe_arc
 
 def runAllExamples : IO Unit := do
   example1
@@ -126,10 +128,11 @@ def runAllExamples : IO Unit := do
   example_unsafe_rc
   example_unsafe_atomic_and_mutex
   example_unsafe_spawn_and_scope
+  example_unsafe_arc
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 46 example entry points. -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 50 example entry points. -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -222,7 +225,15 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "joinable_spawn_main" [])
       (initPLProgRtState UnsafeSpawnAndScope.joinableLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "scope_mutex_main" [])
-      (initPLProgRtState UnsafeSpawnAndScope.scopeMutexLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) :=
+      (initPLProgRtState UnsafeSpawnAndScope.scopeMutexLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "arc_mutex_joinable_main" [])
+      (initPLProgRtState UnsafeArc.amjLinkedProg.toPLProg) (fun v _ => v = .val [.lit (.int 130)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "arc_mutex_detached_main" [])
+      (initPLProgRtState UnsafeArc.amdLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "arc_atomic_spawn_main" [])
+      (initPLProgRtState UnsafeArc.aaLinkedProg.toPLProg) (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "arc_mutex_cell_main" [])
+      (initPLProgRtState UnsafeArc.mcLinkedProg.toPLProg) (fun v _ => v = .val [.lit (.int 42)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -268,7 +279,11 @@ theorem all_examples_main_adequate :
    UnsafeAtomicAndMutex.mutex_main_adequate,
    UnsafeSpawnAndScope.detached_spawn_adequate,
    UnsafeSpawnAndScope.joinable_spawn_adequate,
-   UnsafeSpawnAndScope.scope_mutex_adequate⟩
+   UnsafeSpawnAndScope.scope_mutex_adequate,
+   UnsafeArc.arc_mutex_joinable_adequate,
+   UnsafeArc.arc_mutex_detached_adequate,
+   UnsafeArc.arc_atomic_spawn_adequate,
+   UnsafeArc.arc_mutex_cell_adequate⟩
 
 #print axioms all_examples_main_adequate
 
