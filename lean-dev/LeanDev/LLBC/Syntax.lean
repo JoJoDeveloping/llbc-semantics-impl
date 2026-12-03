@@ -441,7 +441,13 @@ inductive TyList where
 
 /-- Specification of an open nominal wrapper / ADT (`Ty.adt spec`). -/
 inductive AdtSpec where
-  | mk (name : AdtName) (typeArgs : TyList) (szMinusOne : Nat) (model : ModelTy) (flags : AdtFlags)
+  | mk (name : AdtName)
+       (typeArgs : TyList)
+       (szMinusOne : Nat)
+       (model : ModelTy)
+       (flags : AdtFlags)
+       (regionArgs : List RegionVar := [])
+       (regionBackModels : List (Option ModelTy) := [])
   deriving DecidableEq, Repr, Inhabited
 
 /-- Types (`τ` in Figure 12 of arXiv:2404.02680, extended with `unsafeCell` and open `adt`). -/
@@ -479,7 +485,7 @@ theorem Ty.leaf_ind {motive : Ty → Prop}
     (motive_3 := motive)
     trivial
     (fun _ _ _ _ => trivial)
-    (fun _ _ _ _ _ _ => trivial)
+    (fun _ _ _ _ _ _ _ _ => trivial)
     bool int unit pair sum ref refMut rawPtr unsafeCell (fun spec _ => adt spec)
 
 namespace TyList
@@ -510,38 +516,658 @@ namespace AdtSpec
 
 /-- Name of an `AdtSpec`. -/
 def name : AdtSpec → AdtName
-  | .mk n _ _ _ _ => n
+  | .mk n _ _ _ _ _ _ => n
 
 /-- Type arguments of an `AdtSpec`. -/
 def typeArgs : AdtSpec → TyList
-  | .mk _ args _ _ _ => args
+  | .mk _ args _ _ _ _ _ => args
 
 /-- Stack-level size minus one of an `AdtSpec`. -/
 def szMinusOne : AdtSpec → Nat
-  | .mk _ _ szm1 _ _ => szm1
+  | .mk _ _ szm1 _ _ _ _ => szm1
 
 /-- Stack-level size in `PL` memory cells (`szMinusOne + 1 ≥ 1`). -/
 def sizeof : AdtSpec → Nat
-  | .mk _ _ szm1 _ _ => szm1 + 1
+  | .mk _ _ szm1 _ _ _ _ => szm1 + 1
 
 theorem sizeof_pos (s : AdtSpec) : 1 ≤ s.sizeof := by
   cases s; simp [sizeof]
 
 /-- Logical host model shape of an `AdtSpec`. -/
 def model : AdtSpec → ModelTy
-  | .mk _ _ _ m _ => m
+  | .mk _ _ _ m _ _ _ => m
 
 /-- Semantic trait flags of an `AdtSpec`. -/
 def flags : AdtSpec → AdtFlags
-  | .mk _ _ _ _ f => f
+  | .mk _ _ _ _ f _ _ => f
+
+/-- Region arguments of an `AdtSpec`. -/
+def regionArgs : AdtSpec → List RegionVar
+  | .mk _ _ _ _ _ rs _ => rs
+
+/-- Per-region back models of an `AdtSpec` (`none` for shared, `some m` for mut). -/
+def regionBackModels : AdtSpec → List (Option ModelTy)
+  | .mk _ _ _ _ _ _ bms => bms
 
 end AdtSpec
+
+mutual
+/-- Whether any type in a `TyList` contains a reference type or ADT region argument. -/
+def TyList.hasBorrows : TyList → Bool
+  | .nil => Bool.false
+  | .cons τ τs => τ.hasBorrows || τs.hasBorrows
+
+/-- Whether an `AdtSpec` has any region argument or borrow-bearing type argument. -/
+def AdtSpec.hasBorrows : AdtSpec → Bool
+  | .mk _ args _ _ _ rs _ => !rs.isEmpty || args.hasBorrows
+
+/-- Whether `τ` contains any reference type (`&^ρ τ` or `&^ρ mut τ`) or ADT region argument. -/
+def Ty.hasBorrows : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasBorrows || τ₁.hasBorrows
+  | .ref _ _ | .refMut _ _ => Bool.true
+  | .unsafeCell τ => τ.hasBorrows
+  | .adt s => s.hasBorrows
+end
+
+@[simp] theorem AdtSpec.hasBorrows_eq (s : AdtSpec) :
+    s.hasBorrows = (!s.regionArgs.isEmpty || s.typeArgs.hasBorrows) := by
+  cases s; rfl
+
+mutual
+/-- Whether region `ρ` appears in any type of a `TyList`. -/
+def TyList.containsRegion (ρ : RegionVar) : TyList → Bool
+  | .nil => Bool.false
+  | .cons τ τs => τ.containsRegion ρ || τs.containsRegion ρ
+
+/-- Whether region `ρ` appears in an `AdtSpec`. -/
+def AdtSpec.containsRegion (ρ : RegionVar) : AdtSpec → Bool
+  | .mk _ args _ _ _ rs _ => rs.contains ρ || args.containsRegion ρ
+
+/-- Whether region `ρ` appears in `τ`. -/
+def Ty.containsRegion (ρ : RegionVar) : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.containsRegion ρ || τ₁.containsRegion ρ
+  | .ref ρ' τ | .refMut ρ' τ => (ρ == ρ') || τ.containsRegion ρ
+  | .unsafeCell τ => τ.containsRegion ρ
+  | .adt s => s.containsRegion ρ
+end
+
+@[simp] theorem AdtSpec.containsRegion_eq (ρ : RegionVar) (s : AdtSpec) :
+    s.containsRegion ρ = (s.regionArgs.contains ρ || s.typeArgs.containsRegion ρ) := by
+  cases s; rfl
+
+mutual
+/-- Whether any type in a `TyList` contains a shared borrow (`&^ρ τ` or `Adt` shared region). -/
+def TyList.hasShrBorrows : TyList → Bool
+  | .nil => Bool.false
+  | .cons τ τs => τ.hasShrBorrows || τs.hasShrBorrows
+
+/-- Whether an `AdtSpec` contains any shared borrow. -/
+def AdtSpec.hasShrBorrows : AdtSpec → Bool
+  | .mk _ args _ _ _ _ bms => bms.any Option.isNone || args.hasShrBorrows
+
+/-- Whether `τ` contains any shared borrow (`&^ρ τ` or `Adt` shared region). -/
+def Ty.hasShrBorrows : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasShrBorrows || τ₁.hasShrBorrows
+  | .ref _ _ => Bool.true
+  | .refMut _ τ | .unsafeCell τ => τ.hasShrBorrows
+  | .adt s => s.hasShrBorrows
+end
+
+@[simp] theorem AdtSpec.hasShrBorrows_eq (s : AdtSpec) :
+    s.hasShrBorrows = (s.regionBackModels.any Option.isNone || s.typeArgs.hasShrBorrows) := by
+  cases s; rfl
+
+mutual
+/-- Whether any type in a `TyList` contains a mutable borrow in `R`. -/
+def TyList.hasMutBorrowsIn (R : List RegionVar) : TyList → Bool
+  | .nil => Bool.false
+  | .cons τ τs => τ.hasMutBorrowsIn R || τs.hasMutBorrowsIn R
+
+/-- Whether an `AdtSpec` contains any mutable borrow in `R`. -/
+def AdtSpec.hasMutBorrowsIn (R : List RegionVar) : AdtSpec → Bool
+  | .mk _ args _ _ _ rs bms =>
+      (rs.zip bms).any (fun (ρ, bm) => R.contains ρ && bm.isSome) || args.hasMutBorrowsIn R
+
+/-- Whether `τ` contains any mutable borrow in `R` (`&^ρ mut _` with `ρ ∈ R`, or `Adt` mut region in `R`). -/
+def Ty.hasMutBorrowsIn (R : List RegionVar) : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasMutBorrowsIn R || τ₁.hasMutBorrowsIn R
+  | .ref _ τ | .unsafeCell τ => τ.hasMutBorrowsIn R
+  | .refMut ρ τ => R.contains ρ || τ.hasMutBorrowsIn R
+  | .adt s => s.hasMutBorrowsIn R
+end
+
+@[simp] theorem AdtSpec.hasMutBorrowsIn_eq (R : List RegionVar) (s : AdtSpec) :
+    s.hasMutBorrowsIn R =
+      ((s.regionArgs.zip s.regionBackModels).any (fun (ρ, bm) => R.contains ρ && bm.isSome) ||
+       s.typeArgs.hasMutBorrowsIn R) := by
+  cases s; rfl
+
+mutual
+/-- Whether every type in a `TyList` satisfies `flatMut`. -/
+def TyList.flatMut : TyList → Bool
+  | .nil => Bool.true
+  | .cons τ τs => τ.flatMut && τs.flatMut
+
+/-- Strict Stage-1a `flatMut` predicate on an `AdtSpec`. -/
+def AdtSpec.flatMut : AdtSpec → Bool
+  | .mk _ args _ _ f rs _ =>
+      !args.hasBorrows || (rs.isEmpty && f.isFreeze && args.flatMut)
+
+/-- Strict Stage-1a `flatMut` predicate on `LLBC.Ty`. -/
+def Ty.flatMut : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.flatMut && τ₁.flatMut
+  | .ref _ τ => τ.flatMut
+  | .refMut _ τ | .unsafeCell τ => !τ.hasBorrows
+  | .adt s => s.flatMut
+end
+
+@[simp] theorem AdtSpec.flatMut_eq (s : AdtSpec) :
+    s.flatMut =
+      (!s.typeArgs.hasBorrows || (s.regionArgs.isEmpty && s.flags.isFreeze && s.typeArgs.flatMut)) := by
+  cases s; rfl
+
+mutual
+/-- All region variables appearing in a `TyList`. -/
+def TyList.allRegions : TyList → List RegionVar
+  | .nil => []
+  | .cons τ τs => τ.allRegions ++ τs.allRegions
+
+/-- All region variables appearing in an `AdtSpec`. -/
+def AdtSpec.allRegions : AdtSpec → List RegionVar
+  | .mk _ args _ _ _ rs _ => rs ++ args.allRegions
+
+/-- All region variables appearing in `τ`. -/
+def Ty.allRegions : Ty → List RegionVar
+  | .bool | .int | .unit | .rawPtr _ => []
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.allRegions ++ τ₁.allRegions
+  | .ref ρ τ | .refMut ρ τ => ρ :: τ.allRegions
+  | .unsafeCell τ => τ.allRegions
+  | .adt s => s.allRegions
+end
+
+@[simp] theorem AdtSpec.allRegions_eq (s : AdtSpec) :
+    s.allRegions = s.regionArgs ++ s.typeArgs.allRegions := by
+  cases s; rfl
+
+mutual
+/-- Erase region variables from a `TyList`, normalizing all region identifiers to `0`. -/
+def TyList.eraseRegions : TyList → TyList
+  | .nil => .nil
+  | .cons τ τs => .cons τ.eraseRegions τs.eraseRegions
+
+/-- Erase region variables from an `AdtSpec`, normalizing all region identifiers to `0`. -/
+def AdtSpec.eraseRegions : AdtSpec → AdtSpec
+  | .mk n args szm1 m f rs bms =>
+    .mk n args.eraseRegions szm1 m f (rs.map (fun _ => 0)) bms
+
+/-- Erase region variables from an `LLBC.Ty`, normalizing all region identifiers to `0`. -/
+def Ty.eraseRegions : Ty → Ty
+  | .bool => .bool
+  | .int => .int
+  | .unit => .unit
+  | .pair τ₀ τ₁ => .pair τ₀.eraseRegions τ₁.eraseRegions
+  | .sum τ₀ τ₁ => .sum τ₀.eraseRegions τ₁.eraseRegions
+  | .ref _ τ => .ref 0 τ.eraseRegions
+  | .refMut _ τ => .refMut 0 τ.eraseRegions
+  | .rawPtr τ => .rawPtr τ.eraseRegions
+  | .unsafeCell τ => .unsafeCell τ.eraseRegions
+  | .adt s => .adt s.eraseRegions
+end
+
+mutual
+/-- Strip reference wrappers from a `TyList` and zero ADT region identifiers. -/
+def TyList.stripRefs : TyList → TyList
+  | .nil => .nil
+  | .cons τ τs => .cons τ.stripRefs τs.stripRefs
+
+/-- Normalize an `AdtSpec` under `stripRefs` (zeroing region arguments and stripping type arguments). -/
+def AdtSpec.stripRefs : AdtSpec → AdtSpec
+  | .mk n args szm1 m f rs bms =>
+    .mk n args.stripRefs szm1 m f (rs.map (fun _ => 0)) bms
+
+/-- Strip all reference wrappers (`&^ρ τ` and `&^ρ mut τ`) recursively from an `LLBC.Ty`. -/
+def Ty.stripRefs : Ty → Ty
+  | .bool => .bool
+  | .int => .int
+  | .unit => .unit
+  | .pair τ₀ τ₁ => .pair τ₀.stripRefs τ₁.stripRefs
+  | .sum τ₀ τ₁ => .sum τ₀.stripRefs τ₁.stripRefs
+  | .ref _ τ | .refMut _ τ => τ.stripRefs
+  | .rawPtr τ => .rawPtr τ.stripRefs
+  | .unsafeCell τ => .unsafeCell τ.stripRefs
+  | .adt s => .adt s.stripRefs
+end
+
+mutual
+@[simp] theorem TyList.eraseRegions_idem : ∀ τs : TyList, τs.eraseRegions.eraseRegions = τs.eraseRegions
+  | .nil => rfl
+  | .cons τ τs => by simp [TyList.eraseRegions, Ty.eraseRegions_idem τ, TyList.eraseRegions_idem τs]
+
+@[simp] theorem AdtSpec.eraseRegions_idem : ∀ s : AdtSpec, s.eraseRegions.eraseRegions = s.eraseRegions
+  | .mk n args szm1 m f rs bms => by
+    simp [AdtSpec.eraseRegions, TyList.eraseRegions_idem args, List.map_map, Function.comp_def]
+
+@[simp] theorem Ty.eraseRegions_idem : ∀ τ : Ty, τ.eraseRegions.eraseRegions = τ.eraseRegions
+  | .bool | .int | .unit => rfl
+  | .pair τ₀ τ₁ => by simp [Ty.eraseRegions, Ty.eraseRegions_idem τ₀, Ty.eraseRegions_idem τ₁]
+  | .sum τ₀ τ₁ => by simp [Ty.eraseRegions, Ty.eraseRegions_idem τ₀, Ty.eraseRegions_idem τ₁]
+  | .ref _ τ => by simp [Ty.eraseRegions, Ty.eraseRegions_idem τ]
+  | .refMut _ τ => by simp [Ty.eraseRegions, Ty.eraseRegions_idem τ]
+  | .rawPtr τ => by simp [Ty.eraseRegions, Ty.eraseRegions_idem τ]
+  | .unsafeCell τ => by simp [Ty.eraseRegions, Ty.eraseRegions_idem τ]
+  | .adt s => by simp [Ty.eraseRegions, AdtSpec.eraseRegions_idem s]
+end
+
+mutual
+@[simp] theorem TyList.stripRefs_eraseRegions : ∀ τs : TyList, τs.eraseRegions.stripRefs = τs.stripRefs
+  | .nil => rfl
+  | .cons τ τs => by simp [TyList.eraseRegions, TyList.stripRefs, Ty.stripRefs_eraseRegions τ, TyList.stripRefs_eraseRegions τs]
+
+@[simp] theorem AdtSpec.stripRefs_eraseRegions : ∀ s : AdtSpec, s.eraseRegions.stripRefs = s.stripRefs
+  | .mk n args szm1 m f rs bms => by
+    simp [AdtSpec.eraseRegions, AdtSpec.stripRefs, TyList.stripRefs_eraseRegions args, List.map_map, Function.comp_def]
+
+@[simp] theorem Ty.stripRefs_eraseRegions : ∀ τ : Ty, τ.eraseRegions.stripRefs = τ.stripRefs
+  | .bool | .int | .unit => rfl
+  | .pair τ₀ τ₁ => by simp [Ty.eraseRegions, Ty.stripRefs, Ty.stripRefs_eraseRegions τ₀, Ty.stripRefs_eraseRegions τ₁]
+  | .sum τ₀ τ₁ => by simp [Ty.eraseRegions, Ty.stripRefs, Ty.stripRefs_eraseRegions τ₀, Ty.stripRefs_eraseRegions τ₁]
+  | .ref _ τ => by simp [Ty.eraseRegions, Ty.stripRefs, Ty.stripRefs_eraseRegions τ]
+  | .refMut _ τ => by simp [Ty.eraseRegions, Ty.stripRefs, Ty.stripRefs_eraseRegions τ]
+  | .rawPtr τ => by simp [Ty.eraseRegions, Ty.stripRefs, Ty.stripRefs_eraseRegions τ]
+  | .unsafeCell τ => by simp [Ty.eraseRegions, Ty.stripRefs, Ty.stripRefs_eraseRegions τ]
+  | .adt s => by simp [Ty.eraseRegions, Ty.stripRefs, AdtSpec.stripRefs_eraseRegions s]
+end
+
+@[simp] theorem AdtSpec.eraseRegions_name (s : AdtSpec) : s.eraseRegions.name = s.name := by
+  cases s; rfl
+
+@[simp] theorem AdtSpec.eraseRegions_sizeof (s : AdtSpec) : s.eraseRegions.sizeof = s.sizeof := by
+  cases s; rfl
+
+@[simp] theorem AdtSpec.eraseRegions_model (s : AdtSpec) : s.eraseRegions.model = s.model := by
+  cases s; rfl
+
+@[simp] theorem AdtSpec.eraseRegions_flags (s : AdtSpec) : s.eraseRegions.flags = s.flags := by
+  cases s; rfl
+
+@[simp] theorem AdtSpec.eraseRegions_regionBackModels (s : AdtSpec) :
+    s.eraseRegions.regionBackModels = s.regionBackModels := by
+  cases s; rfl
+
+@[simp] theorem AdtSpec.stripRefs_name (s : AdtSpec) : s.stripRefs.name = s.name := by
+  cases s; rfl
+
+@[simp] theorem AdtSpec.stripRefs_model (s : AdtSpec) : s.stripRefs.model = s.model := by
+  cases s; rfl
+
+mutual
+/-- Structural equality of `LLBC.TyList` up to region identifiers. -/
+inductive TyList.EqUpToRegions : TyList → TyList → Prop where
+  | nil : TyList.EqUpToRegions .nil .nil
+  | cons {τ τ' : Ty} {τs τs' : TyList}
+      (hhd : Ty.EqUpToRegions τ τ') (htl : TyList.EqUpToRegions τs τs') :
+      TyList.EqUpToRegions (.cons τ τs) (.cons τ' τs')
+
+/-- Structural equality of `LLBC.AdtSpec` up to region identifiers (same `name`, `szMinusOne`,
+    `model`, `flags`, `regionBackModels`, `regionArgs.length`, and pairwise `EqUpToRegions` on `typeArgs`). -/
+inductive AdtSpec.EqUpToRegions : AdtSpec → AdtSpec → Prop where
+  | mk {n : AdtName} {args args' : TyList} {szm1 : Nat} {m : ModelTy} {f : AdtFlags}
+      {rs rs' : List RegionVar} {bms : List (Option ModelTy)}
+      (hlen : rs.length = rs'.length) (hargs : TyList.EqUpToRegions args args') :
+      AdtSpec.EqUpToRegions (.mk n args szm1 m f rs bms) (.mk n args' szm1 m f rs' bms)
+
+/-- Structural equality of `LLBC.Ty` up to region identifiers. -/
+inductive Ty.EqUpToRegions : Ty → Ty → Prop where
+  | bool : Ty.EqUpToRegions .bool .bool
+  | int : Ty.EqUpToRegions .int .int
+  | unit : Ty.EqUpToRegions .unit .unit
+  | pair {τ₀ τ₁ τ₀' τ₁' : Ty} (h₀ : Ty.EqUpToRegions τ₀ τ₀') (h₁ : Ty.EqUpToRegions τ₁ τ₁') :
+      Ty.EqUpToRegions (.pair τ₀ τ₁) (.pair τ₀' τ₁')
+  | sum {τ₀ τ₁ τ₀' τ₁' : Ty} (h₀ : Ty.EqUpToRegions τ₀ τ₀') (h₁ : Ty.EqUpToRegions τ₁ τ₁') :
+      Ty.EqUpToRegions (.sum τ₀ τ₁) (.sum τ₀' τ₁')
+  | ref (ρ ρ' : RegionVar) {τ τ' : Ty} (h : Ty.EqUpToRegions τ τ') :
+      Ty.EqUpToRegions (.ref ρ τ) (.ref ρ' τ')
+  | refMut (ρ ρ' : RegionVar) {τ τ' : Ty} (h : Ty.EqUpToRegions τ τ') :
+      Ty.EqUpToRegions (.refMut ρ τ) (.refMut ρ' τ')
+  | rawPtr {τ τ' : Ty} (h : Ty.EqUpToRegions τ τ') :
+      Ty.EqUpToRegions (.rawPtr τ) (.rawPtr τ')
+  | unsafeCell {τ τ' : Ty} (h : Ty.EqUpToRegions τ τ') :
+      Ty.EqUpToRegions (.unsafeCell τ) (.unsafeCell τ')
+  | adt {s s' : AdtSpec} (h : AdtSpec.EqUpToRegions s s') :
+      Ty.EqUpToRegions (.adt s) (.adt s')
+end
+
+mutual
+theorem TyList.EqUpToRegions.refl : ∀ τs : TyList, TyList.EqUpToRegions τs τs
+  | .nil => .nil
+  | .cons τ τs => .cons (Ty.EqUpToRegions.refl τ) (TyList.EqUpToRegions.refl τs)
+
+theorem AdtSpec.EqUpToRegions.refl : ∀ s : AdtSpec, AdtSpec.EqUpToRegions s s
+  | .mk _ args _ _ _ _ _ => .mk rfl (TyList.EqUpToRegions.refl args)
+
+theorem Ty.EqUpToRegions.refl : ∀ τ : Ty, Ty.EqUpToRegions τ τ
+  | .bool => .bool
+  | .int => .int
+  | .unit => .unit
+  | .pair τ₀ τ₁ => .pair (Ty.EqUpToRegions.refl τ₀) (Ty.EqUpToRegions.refl τ₁)
+  | .sum τ₀ τ₁ => .sum (Ty.EqUpToRegions.refl τ₀) (Ty.EqUpToRegions.refl τ₁)
+  | .ref ρ τ => .ref ρ ρ (Ty.EqUpToRegions.refl τ)
+  | .refMut ρ τ => .refMut ρ ρ (Ty.EqUpToRegions.refl τ)
+  | .rawPtr τ => .rawPtr (Ty.EqUpToRegions.refl τ)
+  | .unsafeCell τ => .unsafeCell (Ty.EqUpToRegions.refl τ)
+  | .adt s => .adt (AdtSpec.EqUpToRegions.refl s)
+end
+
+mutual
+theorem TyList.EqUpToRegions.symm : ∀ {τs₁ τs₂ : TyList},
+    TyList.EqUpToRegions τs₁ τs₂ → TyList.EqUpToRegions τs₂ τs₁
+  | _, _, .nil => .nil
+  | _, _, .cons hhd htl => .cons (Ty.EqUpToRegions.symm hhd) (TyList.EqUpToRegions.symm htl)
+
+theorem AdtSpec.EqUpToRegions.symm : ∀ {s₁ s₂ : AdtSpec},
+    AdtSpec.EqUpToRegions s₁ s₂ → AdtSpec.EqUpToRegions s₂ s₁
+  | _, _, .mk hlen hargs => .mk hlen.symm (TyList.EqUpToRegions.symm hargs)
+
+theorem Ty.EqUpToRegions.symm : ∀ {τ₁ τ₂ : Ty},
+    Ty.EqUpToRegions τ₁ τ₂ → Ty.EqUpToRegions τ₂ τ₁
+  | _, _, .bool => .bool
+  | _, _, .int => .int
+  | _, _, .unit => .unit
+  | _, _, .pair h₀ h₁ => .pair (Ty.EqUpToRegions.symm h₀) (Ty.EqUpToRegions.symm h₁)
+  | _, _, .sum h₀ h₁ => .sum (Ty.EqUpToRegions.symm h₀) (Ty.EqUpToRegions.symm h₁)
+  | _, _, .ref ρ ρ' h => .ref ρ' ρ (Ty.EqUpToRegions.symm h)
+  | _, _, .refMut ρ ρ' h => .refMut ρ' ρ (Ty.EqUpToRegions.symm h)
+  | _, _, .rawPtr h => .rawPtr (Ty.EqUpToRegions.symm h)
+  | _, _, .unsafeCell h => .unsafeCell (Ty.EqUpToRegions.symm h)
+  | _, _, .adt h => .adt (AdtSpec.EqUpToRegions.symm h)
+end
+
+mutual
+theorem TyList.EqUpToRegions.trans : ∀ {τs₁ τs₂ τs₃ : TyList},
+    TyList.EqUpToRegions τs₁ τs₂ → TyList.EqUpToRegions τs₂ τs₃ → TyList.EqUpToRegions τs₁ τs₃
+  | _, _, _, .nil, .nil => .nil
+  | _, _, _, .cons hhd₁ htl₁, .cons hhd₂ htl₂ =>
+    .cons (Ty.EqUpToRegions.trans hhd₁ hhd₂) (TyList.EqUpToRegions.trans htl₁ htl₂)
+
+theorem AdtSpec.EqUpToRegions.trans : ∀ {s₁ s₂ s₃ : AdtSpec},
+    AdtSpec.EqUpToRegions s₁ s₂ → AdtSpec.EqUpToRegions s₂ s₃ → AdtSpec.EqUpToRegions s₁ s₃
+  | _, _, _, .mk hlen₁ hargs₁, .mk hlen₂ hargs₂ =>
+    .mk (hlen₁.trans hlen₂) (TyList.EqUpToRegions.trans hargs₁ hargs₂)
+
+theorem Ty.EqUpToRegions.trans : ∀ {τ₁ τ₂ τ₃ : Ty},
+    Ty.EqUpToRegions τ₁ τ₂ → Ty.EqUpToRegions τ₂ τ₃ → Ty.EqUpToRegions τ₁ τ₃
+  | _, _, _, .bool, .bool => .bool
+  | _, _, _, .int, .int => .int
+  | _, _, _, .unit, .unit => .unit
+  | _, _, _, .pair h₀₁ h₁₁, .pair h₀₂ h₁₂ =>
+    .pair (Ty.EqUpToRegions.trans h₀₁ h₀₂) (Ty.EqUpToRegions.trans h₁₁ h₁₂)
+  | _, _, _, .sum h₀₁ h₁₁, .sum h₀₂ h₁₂ =>
+    .sum (Ty.EqUpToRegions.trans h₀₁ h₀₂) (Ty.EqUpToRegions.trans h₁₁ h₁₂)
+  | _, _, _, .ref ρ₁ _ h₁, .ref _ ρ₃ h₂ => .ref ρ₁ ρ₃ (Ty.EqUpToRegions.trans h₁ h₂)
+  | _, _, _, .refMut ρ₁ _ h₁, .refMut _ ρ₃ h₂ => .refMut ρ₁ ρ₃ (Ty.EqUpToRegions.trans h₁ h₂)
+  | _, _, _, .rawPtr h₁, .rawPtr h₂ => .rawPtr (Ty.EqUpToRegions.trans h₁ h₂)
+  | _, _, _, .unsafeCell h₁, .unsafeCell h₂ => .unsafeCell (Ty.EqUpToRegions.trans h₁ h₂)
+  | _, _, _, .adt h₁, .adt h₂ => .adt (AdtSpec.EqUpToRegions.trans h₁ h₂)
+end
+
+mutual
+def decTyListEqUpToRegions : (τs₁ τs₂ : TyList) → Decidable (TyList.EqUpToRegions τs₁ τs₂)
+  | .nil, .nil => isTrue .nil
+  | .cons τ₁ τs₁, .cons τ₂ τs₂ =>
+    match decTyEqUpToRegions τ₁ τ₂, decTyListEqUpToRegions τs₁ τs₂ with
+    | isTrue hhd, isTrue htl => isTrue (.cons hhd htl)
+    | isFalse hhd, _ => isFalse (by intro h; cases h; exact hhd ‹_›)
+    | _, isFalse htl => isFalse (by intro h; cases h; exact htl ‹_›)
+  | .nil, .cons _ _ | .cons _ _, .nil => isFalse (by intro h; cases h)
+
+def decAdtSpecEqUpToRegions : (s₁ s₂ : AdtSpec) → Decidable (AdtSpec.EqUpToRegions s₁ s₂)
+  | .mk n₁ args₁ sz₁ m₁ f₁ rs₁ bms₁, .mk n₂ args₂ sz₂ m₂ f₂ rs₂ bms₂ =>
+    if hn : n₁ = n₂ then
+      if hsz : sz₁ = sz₂ then
+        if hm : m₁ = m₂ then
+          if hf : f₁ = f₂ then
+            if hbms : bms₁ = bms₂ then
+              if hlen : rs₁.length = rs₂.length then
+                match decTyListEqUpToRegions args₁ args₂ with
+                | isTrue hargs =>
+                  isTrue (hn ▸ hsz ▸ hm ▸ hf ▸ hbms ▸ AdtSpec.EqUpToRegions.mk hlen hargs)
+                | isFalse hargs =>
+                  isFalse (by intro h; cases h; exact hargs ‹_›)
+              else isFalse (by intro h; cases h; exact hlen ‹_›)
+            else isFalse (by intro h; cases h; exact hbms rfl)
+          else isFalse (by intro h; cases h; exact hf rfl)
+        else isFalse (by intro h; cases h; exact hm rfl)
+      else isFalse (by intro h; cases h; exact hsz rfl)
+    else isFalse (by intro h; cases h; exact hn rfl)
+
+def decTyEqUpToRegions : (τ₁ τ₂ : Ty) → Decidable (Ty.EqUpToRegions τ₁ τ₂)
+  | .bool, .bool => isTrue .bool
+  | .int, .int => isTrue .int
+  | .unit, .unit => isTrue .unit
+  | .pair τ₀ τ₁, .pair τ₀' τ₁' =>
+    match decTyEqUpToRegions τ₀ τ₀', decTyEqUpToRegions τ₁ τ₁' with
+    | isTrue h₀, isTrue h₁ => isTrue (.pair h₀ h₁)
+    | isFalse h₀, _ => isFalse (by intro h; cases h; exact h₀ ‹_›)
+    | _, isFalse h₁ => isFalse (by intro h; cases h; exact h₁ ‹_›)
+  | .sum τ₀ τ₁, .sum τ₀' τ₁' =>
+    match decTyEqUpToRegions τ₀ τ₀', decTyEqUpToRegions τ₁ τ₁' with
+    | isTrue h₀, isTrue h₁ => isTrue (.sum h₀ h₁)
+    | isFalse h₀, _ => isFalse (by intro h; cases h; exact h₀ ‹_›)
+    | _, isFalse h₁ => isFalse (by intro h; cases h; exact h₁ ‹_›)
+  | .ref ρ τ, .ref ρ' τ' =>
+    match decTyEqUpToRegions τ τ' with
+    | isTrue h => isTrue (.ref ρ ρ' h)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
+  | .refMut ρ τ, .refMut ρ' τ' =>
+    match decTyEqUpToRegions τ τ' with
+    | isTrue h => isTrue (.refMut ρ ρ' h)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
+  | .rawPtr τ, .rawPtr τ' =>
+    match decTyEqUpToRegions τ τ' with
+    | isTrue h => isTrue (.rawPtr h)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
+  | .unsafeCell τ, .unsafeCell τ' =>
+    match decTyEqUpToRegions τ τ' with
+    | isTrue h => isTrue (.unsafeCell h)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
+  | .adt s₁, .adt s₂ =>
+    match decAdtSpecEqUpToRegions s₁ s₂ with
+    | isTrue h => isTrue (.adt h)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
+  | .bool, .int | .bool, .unit | .bool, .pair _ _ | .bool, .sum _ _ | .bool, .ref _ _ | .bool, .refMut _ _ | .bool, .rawPtr _ | .bool, .unsafeCell _ | .bool, .adt _
+  | .int, .bool | .int, .unit | .int, .pair _ _ | .int, .sum _ _ | .int, .ref _ _ | .int, .refMut _ _ | .int, .rawPtr _ | .int, .unsafeCell _ | .int, .adt _
+  | .unit, .bool | .unit, .int | .unit, .pair _ _ | .unit, .sum _ _ | .unit, .ref _ _ | .unit, .refMut _ _ | .unit, .rawPtr _ | .unit, .unsafeCell _ | .unit, .adt _
+  | .pair _ _, .bool | .pair _ _, .int | .pair _ _, .unit | .pair _ _, .sum _ _ | .pair _ _, .ref _ _ | .pair _ _, .refMut _ _ | .pair _ _, .rawPtr _ | .pair _ _, .unsafeCell _ | .pair _ _, .adt _
+  | .sum _ _, .bool | .sum _ _, .int | .sum _ _, .unit | .sum _ _, .pair _ _ | .sum _ _, .ref _ _ | .sum _ _, .refMut _ _ | .sum _ _, .rawPtr _ | .sum _ _, .unsafeCell _ | .sum _ _, .adt _
+  | .ref _ _, .bool | .ref _ _, .int | .ref _ _, .unit | .ref _ _, .pair _ _ | .ref _ _, .sum _ _ | .ref _ _, .refMut _ _ | .ref _ _, .rawPtr _ | .ref _ _, .unsafeCell _ | .ref _ _, .adt _
+  | .refMut _ _, .bool | .refMut _ _, .int | .refMut _ _, .unit | .refMut _ _, .pair _ _ | .refMut _ _, .sum _ _ | .refMut _ _, .ref _ _ | .refMut _ _, .rawPtr _ | .refMut _ _, .unsafeCell _ | .refMut _ _, .adt _
+  | .rawPtr _, .bool | .rawPtr _, .int | .rawPtr _, .unit | .rawPtr _, .pair _ _ | .rawPtr _, .sum _ _ | .rawPtr _, .ref _ _ | .rawPtr _, .refMut _ _ | .rawPtr _, .unsafeCell _ | .rawPtr _, .adt _
+  | .unsafeCell _, .bool | .unsafeCell _, .int | .unsafeCell _, .unit | .unsafeCell _, .pair _ _ | .unsafeCell _, .sum _ _ | .unsafeCell _, .ref _ _ | .unsafeCell _, .refMut _ _ | .unsafeCell _, .rawPtr _ | .unsafeCell _, .adt _
+  | .adt _, .bool | .adt _, .int | .adt _, .unit | .adt _, .pair _ _ | .adt _, .sum _ _ | .adt _, .ref _ _ | .adt _, .refMut _ _ | .adt _, .rawPtr _ | .adt _, .unsafeCell _ =>
+    isFalse (by intro h; cases h)
+end
+
+instance : DecidableRel TyList.EqUpToRegions := decTyListEqUpToRegions
+instance : DecidableRel AdtSpec.EqUpToRegions := decAdtSpecEqUpToRegions
+instance : DecidableRel Ty.EqUpToRegions := decTyEqUpToRegions
+
+private theorem list_map_zero_eq_iff {xs ys : List RegionVar} :
+    xs.map (fun _ => (0 : RegionVar)) = ys.map (fun _ => (0 : RegionVar)) ↔
+      xs.length = ys.length := by
+  constructor
+  · intro h
+    have := congrArg List.length h
+    simpa using this
+  · intro h
+    induction xs generalizing ys with
+    | nil => cases ys with | nil => rfl | cons _ _ => simp at h
+    | cons _ xs ih =>
+      cases ys with
+      | nil => simp at h
+      | cons _ ys =>
+        simp only [List.map_cons, List.cons.injEq, true_and]
+        exact ih (Nat.succ.inj h)
+
+mutual
+theorem tyList_eqUpToRegions_of_eraseRegions_eq :
+    ∀ {τs₁ τs₂ : TyList}, τs₁.eraseRegions = τs₂.eraseRegions → TyList.EqUpToRegions τs₁ τs₂
+  | .nil, .nil, _ => .nil
+  | .nil, .cons _ _, h => by simp [TyList.eraseRegions] at h
+  | .cons _ _, .nil, h => by simp [TyList.eraseRegions] at h
+  | .cons τ₁ τs₁, .cons τ₂ τs₂, h => by
+    simp only [TyList.eraseRegions, TyList.cons.injEq] at h
+    exact .cons (ty_eqUpToRegions_of_eraseRegions_eq h.1) (tyList_eqUpToRegions_of_eraseRegions_eq h.2)
+
+theorem adtSpec_eqUpToRegions_of_eraseRegions_eq :
+    ∀ {s₁ s₂ : AdtSpec}, s₁.eraseRegions = s₂.eraseRegions → AdtSpec.EqUpToRegions s₁ s₂
+  | .mk n₁ args₁ sz₁ m₁ f₁ rs₁ bms₁, .mk n₂ args₂ sz₂ m₂ f₂ rs₂ bms₂, h => by
+    simp only [AdtSpec.eraseRegions, AdtSpec.mk.injEq] at h
+    rcases h with ⟨rfl, hargs, rfl, rfl, rfl, hrs, rfl⟩
+    exact .mk (list_map_zero_eq_iff.mp hrs) (tyList_eqUpToRegions_of_eraseRegions_eq hargs)
+
+theorem ty_eqUpToRegions_of_eraseRegions_eq :
+    ∀ {τ₁ τ₂ : Ty}, τ₁.eraseRegions = τ₂.eraseRegions → Ty.EqUpToRegions τ₁ τ₂
+  | .bool, .bool, _ => .bool
+  | .int, .int, _ => .int
+  | .unit, .unit, _ => .unit
+  | .pair a₀ a₁, .pair b₀ b₁, h => by
+    simp only [Ty.eraseRegions, Ty.pair.injEq] at h
+    exact .pair (ty_eqUpToRegions_of_eraseRegions_eq h.1) (ty_eqUpToRegions_of_eraseRegions_eq h.2)
+  | .sum a₀ a₁, .sum b₀ b₁, h => by
+    simp only [Ty.eraseRegions, Ty.sum.injEq] at h
+    exact .sum (ty_eqUpToRegions_of_eraseRegions_eq h.1) (ty_eqUpToRegions_of_eraseRegions_eq h.2)
+  | .ref ρ a, .ref ρ' b, h => by
+    simp only [Ty.eraseRegions, Ty.ref.injEq, true_and] at h
+    exact .ref ρ ρ' (ty_eqUpToRegions_of_eraseRegions_eq h)
+  | .refMut ρ a, .refMut ρ' b, h => by
+    simp only [Ty.eraseRegions, Ty.refMut.injEq, true_and] at h
+    exact .refMut ρ ρ' (ty_eqUpToRegions_of_eraseRegions_eq h)
+  | .rawPtr a, .rawPtr b, h => by
+    simp only [Ty.eraseRegions, Ty.rawPtr.injEq] at h
+    exact .rawPtr (ty_eqUpToRegions_of_eraseRegions_eq h)
+  | .unsafeCell a, .unsafeCell b, h => by
+    simp only [Ty.eraseRegions, Ty.unsafeCell.injEq] at h
+    exact .unsafeCell (ty_eqUpToRegions_of_eraseRegions_eq h)
+  | .adt s₁, .adt s₂, h => by
+    simp only [Ty.eraseRegions, Ty.adt.injEq] at h
+    exact .adt (adtSpec_eqUpToRegions_of_eraseRegions_eq h)
+  | .bool, .int, h | .bool, .unit, h | .bool, .pair _ _, h | .bool, .sum _ _, h | .bool, .ref _ _, h | .bool, .refMut _ _, h | .bool, .rawPtr _, h | .bool, .unsafeCell _, h | .bool, .adt _, h
+  | .int, .bool, h | .int, .unit, h | .int, .pair _ _, h | .int, .sum _ _, h | .int, .ref _ _, h | .int, .refMut _ _, h | .int, .rawPtr _, h | .int, .unsafeCell _, h | .int, .adt _, h
+  | .unit, .bool, h | .unit, .int, h | .unit, .pair _ _, h | .unit, .sum _ _, h | .unit, .ref _ _, h | .unit, .refMut _ _, h | .unit, .rawPtr _, h | .unit, .unsafeCell _, h | .unit, .adt _, h
+  | .pair _ _, .bool, h | .pair _ _, .int, h | .pair _ _, .unit, h | .pair _ _, .sum _ _, h | .pair _ _, .ref _ _, h | .pair _ _, .refMut _ _, h | .pair _ _, .rawPtr _, h | .pair _ _, .unsafeCell _, h | .pair _ _, .adt _, h
+  | .sum _ _, .bool, h | .sum _ _, .int, h | .sum _ _, .unit, h | .sum _ _, .pair _ _, h | .sum _ _, .ref _ _, h | .sum _ _, .refMut _ _, h | .sum _ _, .rawPtr _, h | .sum _ _, .unsafeCell _, h | .sum _ _, .adt _, h
+  | .ref _ _, .bool, h | .ref _ _, .int, h | .ref _ _, .unit, h | .ref _ _, .pair _ _, h | .ref _ _, .sum _ _, h | .ref _ _, .refMut _ _, h | .ref _ _, .rawPtr _, h | .ref _ _, .unsafeCell _, h | .ref _ _, .adt _, h
+  | .refMut _ _, .bool, h | .refMut _ _, .int, h | .refMut _ _, .unit, h | .refMut _ _, .pair _ _, h | .refMut _ _, .sum _ _, h | .refMut _ _, .ref _ _, h | .refMut _ _, .rawPtr _, h | .refMut _ _, .unsafeCell _, h | .refMut _ _, .adt _, h
+  | .rawPtr _, .bool, h | .rawPtr _, .int, h | .rawPtr _, .unit, h | .rawPtr _, .pair _ _, h | .rawPtr _, .sum _ _, h | .rawPtr _, .ref _ _, h | .rawPtr _, .refMut _ _, h | .rawPtr _, .unsafeCell _, h | .rawPtr _, .adt _, h
+  | .unsafeCell _, .bool, h | .unsafeCell _, .int, h | .unsafeCell _, .unit, h | .unsafeCell _, .pair _ _, h | .unsafeCell _, .sum _ _, h | .unsafeCell _, .ref _ _, h | .unsafeCell _, .refMut _ _, h | .unsafeCell _, .rawPtr _, h | .unsafeCell _, .adt _, h
+  | .adt _, .bool, h | .adt _, .int, h | .adt _, .unit, h | .adt _, .pair _ _, h | .adt _, .sum _ _, h | .adt _, .ref _ _, h | .adt _, .refMut _ _, h | .adt _, .rawPtr _, h | .adt _, .unsafeCell _, h => by
+    simp [Ty.eraseRegions] at h
+end
+
+mutual
+theorem eraseRegions_eq_of_tyList_eqUpToRegions :
+    ∀ {τs₁ τs₂ : TyList}, TyList.EqUpToRegions τs₁ τs₂ → τs₁.eraseRegions = τs₂.eraseRegions
+  | _, _, .nil => rfl
+  | _, _, .cons hhd htl => by
+    simp [TyList.eraseRegions, eraseRegions_eq_of_ty_eqUpToRegions hhd,
+      eraseRegions_eq_of_tyList_eqUpToRegions htl]
+
+theorem eraseRegions_eq_of_adtSpec_eqUpToRegions :
+    ∀ {s₁ s₂ : AdtSpec}, AdtSpec.EqUpToRegions s₁ s₂ → s₁.eraseRegions = s₂.eraseRegions
+  | _, _, .mk hlen hargs => by
+    simp [AdtSpec.eraseRegions, eraseRegions_eq_of_tyList_eqUpToRegions hargs,
+      list_map_zero_eq_iff.mpr hlen]
+
+theorem eraseRegions_eq_of_ty_eqUpToRegions :
+    ∀ {τ₁ τ₂ : Ty}, Ty.EqUpToRegions τ₁ τ₂ → τ₁.eraseRegions = τ₂.eraseRegions
+  | _, _, .bool => rfl
+  | _, _, .int => rfl
+  | _, _, .unit => rfl
+  | _, _, .pair h₀ h₁ => by
+    simp [Ty.eraseRegions, eraseRegions_eq_of_ty_eqUpToRegions h₀,
+      eraseRegions_eq_of_ty_eqUpToRegions h₁]
+  | _, _, .sum h₀ h₁ => by
+    simp [Ty.eraseRegions, eraseRegions_eq_of_ty_eqUpToRegions h₀,
+      eraseRegions_eq_of_ty_eqUpToRegions h₁]
+  | _, _, .ref _ _ h => by simp [Ty.eraseRegions, eraseRegions_eq_of_ty_eqUpToRegions h]
+  | _, _, .refMut _ _ h => by simp [Ty.eraseRegions, eraseRegions_eq_of_ty_eqUpToRegions h]
+  | _, _, .rawPtr h => by simp [Ty.eraseRegions, eraseRegions_eq_of_ty_eqUpToRegions h]
+  | _, _, .unsafeCell h => by simp [Ty.eraseRegions, eraseRegions_eq_of_ty_eqUpToRegions h]
+  | _, _, .adt h => by simp [Ty.eraseRegions, eraseRegions_eq_of_adtSpec_eqUpToRegions h]
+end
+
+theorem adtSpecEqUpToRegions_iff_eraseRegions_eq {s₁ s₂ : AdtSpec} :
+    AdtSpec.EqUpToRegions s₁ s₂ ↔ s₁.eraseRegions = s₂.eraseRegions :=
+  ⟨eraseRegions_eq_of_adtSpec_eqUpToRegions, adtSpec_eqUpToRegions_of_eraseRegions_eq⟩
+
+theorem AdtSpec.EqUpToRegions.name_eq {s₁ s₂ : AdtSpec} (h : AdtSpec.EqUpToRegions s₁ s₂) :
+    s₁.name = s₂.name := by cases h; rfl
+
+theorem AdtSpec.EqUpToRegions.model_eq {s₁ s₂ : AdtSpec} (h : AdtSpec.EqUpToRegions s₁ s₂) :
+    s₁.model = s₂.model := by cases h; rfl
+
+theorem AdtSpec.EqUpToRegions.sizeof_eq {s₁ s₂ : AdtSpec} (h : AdtSpec.EqUpToRegions s₁ s₂) :
+    s₁.sizeof = s₂.sizeof := by cases h; rfl
+
+theorem AdtSpec.EqUpToRegions.flags_eq {s₁ s₂ : AdtSpec} (h : AdtSpec.EqUpToRegions s₁ s₂) :
+    s₁.flags = s₂.flags := by cases h; rfl
+
+theorem AdtSpec.EqUpToRegions.regionBackModels_eq {s₁ s₂ : AdtSpec} (h : AdtSpec.EqUpToRegions s₁ s₂) :
+    s₁.regionBackModels = s₂.regionBackModels := by cases h; rfl
+
+theorem AdtSpec.EqUpToRegions.regionArgs_length_eq {s₁ s₂ : AdtSpec} (h : AdtSpec.EqUpToRegions s₁ s₂) :
+    s₁.regionArgs.length = s₂.regionArgs.length := by
+  cases h with | mk hlen _ => exact hlen
 
 namespace Ty
 
 /-- Construct an open `Ty.adt` from a `List Ty` of type arguments and a positive cell size `sz`. -/
 def mkAdt (name : AdtName) (args : List Ty) (sz : Nat) (model : ModelTy) (flags : AdtFlags) : Ty :=
-  .adt (.mk name (TyList.ofList args) (sz - 1) model flags)
+  .adt (.mk name (TyList.ofList args) (sz - 1) model flags [] [])
+
+/-- Construct an open `Ty.adt` with region parameters and per-region back models. -/
+def mkAdtWithRegions (name : AdtName) (regionArgs : List RegionVar) (args : List Ty)
+    (sz : Nat) (model : ModelTy) (regionBackModels : List (Option ModelTy))
+    (flags : AdtFlags) : Ty :=
+  .adt (.mk name (TyList.ofList args) (sz - 1) model flags regionArgs regionBackModels)
+
+@[simp]
+theorem hasBorrows_adt (s : AdtSpec) :
+    Ty.hasBorrows (.adt s) = (!s.regionArgs.isEmpty || s.typeArgs.hasBorrows) := by
+  cases s; rfl
+
+@[simp]
+theorem containsRegion_adt (ρ : RegionVar) (s : AdtSpec) :
+    Ty.containsRegion ρ (.adt s) = (s.regionArgs.contains ρ || s.typeArgs.containsRegion ρ) := by
+  cases s; rfl
+
+@[simp]
+theorem hasShrBorrows_adt (s : AdtSpec) :
+    Ty.hasShrBorrows (.adt s) = (s.regionBackModels.any Option.isNone || s.typeArgs.hasShrBorrows) := by
+  cases s; rfl
+
+@[simp]
+theorem hasMutBorrowsIn_adt (R : List RegionVar) (s : AdtSpec) :
+    Ty.hasMutBorrowsIn R (.adt s) =
+      ((s.regionArgs.zip s.regionBackModels).any (fun (ρ, bm) => R.contains ρ && bm.isSome) ||
+       s.typeArgs.hasMutBorrowsIn R) := by
+  cases s; rfl
+
+@[simp]
+theorem flatMut_adt (s : AdtSpec) :
+    Ty.flatMut (.adt s) =
+      (!s.typeArgs.hasBorrows || (s.regionArgs.isEmpty && s.flags.isFreeze && s.typeArgs.flatMut)) := by
+  cases s; rfl
+
+@[simp]
+theorem allRegions_adt (s : AdtSpec) :
+    Ty.allRegions (.adt s) = s.regionArgs ++ s.typeArgs.allRegions := by
+  cases s; rfl
 
 /-- Size of a type in low-level `PL` memory cells (`sizeof` in Figure 26 of arXiv:2404.02680). -/
 def sizeof : Ty → Nat
@@ -571,13 +1197,6 @@ def projTy : Ty → Field → Ty
   | .sum τ₀ _, .left => τ₀
   | .sum _ τ₁, .right => τ₁
   | τ, _ => τ
-
-/-- Whether `τ` contains any reference type (`&^ρ τ` or `&^ρ mut τ`). -/
-def hasBorrows : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.false
-  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasBorrows || τ₁.hasBorrows
-  | .ref _ _ | .refMut _ _ => Bool.true
-  | .unsafeCell τ => τ.hasBorrows
 
 /-- Whether `τ` implements `Copy` (excludes mutable references, `UnsafeCell`, and ADTs). -/
 def isCopy : Ty → Bool
@@ -711,6 +1330,7 @@ structure FunDecl where
   retVar : Var
   retTy : Ty
   body : Stmt
+  remSlotTys : List (RegionVar × List Ty) := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- A program is a list of function declarations (`Prog`). -/

@@ -120,7 +120,58 @@ def mainDecl : FunDecl := {
 
 def prog : Prog := [freezeDecl, dupSharedBorrowDecl, mainDecl]
 
-#compile_llbc_prog prog
+private abbrev symProg : LLBCSharp.Prog := LLBCSharp.toSymbolicProg prog
+
+#compile_llbc symProg (LLBCSharp.toSymbolicFunDecl freezeDecl)
+
+private def envAfterFreeze : LLBCSharp.FnEnv LeanDev.ITree.EmptyE :=
+  LLBCSharp.buildFnEnv
+    [("freeze", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl freezeDecl) freeze)]
+    (fun _ => none)
+
+#compile_llbc (fnEnv := envAfterFreeze) symProg (LLBCSharp.toSymbolicFunDecl dupSharedBorrowDecl)
+
+private def envAfterDup : LLBCSharp.FnEnv LeanDev.ITree.EmptyE :=
+  LLBCSharp.buildFnEnv
+    [("freeze", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl freezeDecl) freeze),
+     ("dup_shared_borrow", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl dupSharedBorrowDecl) dup_shared_borrow)]
+    (fun _ => none)
+
+#compile_llbc (fnEnv := envAfterDup) symProg (LLBCSharp.toSymbolicFunDecl mainDecl)
+
+def prog_fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE :=
+  LLBCSharp.buildFnEnv
+    [("freeze", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl freezeDecl) freeze),
+     ("dup_shared_borrow", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl dupSharedBorrowDecl) dup_shared_borrow),
+     ("main", LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainDecl) main)]
+    (fun _ => none)
+
+@[simp] theorem prog_fnEnv_main :
+    prog_fnEnv "main" =
+      some (LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl mainDecl) main) := rfl
+
+theorem prog_borrow_checks :
+    ∀ fd ∈ LLBCSharp.toSymbolicProg prog, ∃ f_sem, prog_fnEnv fd.name = some f_sem ∧
+      LLBCSharp.BorrowChecksSem (LLBCSharp.toSymbolicProg prog) prog_fnEnv fd f_sem := by
+  intro fd hfd
+  dsimp only [prog, LLBCSharp.toSymbolicProg, List.map] at hfd
+  rcases List.mem_cons.mp hfd with rfl | hfd
+  · refine ⟨_, rfl, (freeze_borrow_checks.congr_fnEnv_called (fun fn h => by
+      have h' : fn ∈ (LLBCSharp.toSymbolicFunDecl freezeDecl).body.calledFuns := h
+      cases (by decide : (LLBCSharp.toSymbolicFunDecl freezeDecl).body.calledFuns = []) ▸ h')).to_borrowChecksSem⟩
+  · rcases List.mem_cons.mp hfd with rfl | hfd
+    · refine ⟨_, rfl, (dup_shared_borrow_borrow_checks.congr_fnEnv_called (fun fn h => by
+        have h' : fn ∈ (LLBCSharp.toSymbolicFunDecl dupSharedBorrowDecl).body.calledFuns := h
+        rw [show (LLBCSharp.toSymbolicFunDecl dupSharedBorrowDecl).body.calledFuns = ["freeze"] from by decide,
+          List.mem_singleton] at h'
+        subst h'; rfl)).to_borrowChecksSem⟩
+    · rcases List.mem_singleton.mp hfd with rfl
+      refine ⟨_, rfl, (main_borrow_checks.congr_fnEnv_called (fun fn h => by
+        have h' : fn ∈ (LLBCSharp.toSymbolicFunDecl mainDecl).body.calledFuns := h
+        rw [show (LLBCSharp.toSymbolicFunDecl mainDecl).body.calledFuns = ["dup_shared_borrow", "dup_shared_borrow"] from by decide] at h'
+        rcases List.mem_cons.mp h' with rfl | h''
+        · rfl
+        · rw [List.mem_singleton.mp h'']; rfl)).to_borrowChecksSem⟩
 
 /-! ### Weakest-Precondition Specifications (`ITree.Iris`) -/
 

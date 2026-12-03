@@ -13,14 +13,14 @@ namespace LeanDev.LLBCSharp
 /-- Count subvalues forbidden inside shared loans (`.bot`, `.loanMut`, `.borrowRes`, `.ignored`). -/
 def Val.badInShared : Val → Nat
   | .bot _ | .loanMut _ _ | .borrowRes _ _ | .ignored _ => 1
-  | .lit _ | .rawPtr _ _ _ | .borrowShr _ _ | .sym _ _ => 0
+  | .lit _ | .rawPtr _ _ _ | .borrowShr _ _ | .sym _ _ | .symB _ _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.badInShared
   | .pair v₀ v₁ => v₀.badInShared + v₁.badInShared
 
 /-- Count shared loans whose payload violates `badInShared = 0`. -/
 def Val.badLoanShrClean : Val → Nat
   | .loanShr _ u => u.badInShared + u.badLoanShrClean
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => 0
   | .left u _ | .right u _ | .borrowMut _ u => u.badLoanShrClean
   | .pair u₀ u₁ => u₀.badLoanShrClean + u₁.badLoanShrClean
 
@@ -35,7 +35,7 @@ def State.LoanShrClean (Ω : State) : Prop :=
 theorem Val.badInShared_eq_zero_iff_canTakeImmBor {v : Val} :
     v.badInShared = 0 ↔ v.canTakeImmBor = Bool.true := by
   induction v with
-  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ => simp [Val.badInShared, Val.canTakeImmBor]
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ | symB _ _ => simp [Val.badInShared, Val.canTakeImmBor]
   | bot _ | loanMut _ _ | borrowRes _ _ | ignored _ => simp [Val.badInShared, Val.canTakeImmBor]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.badInShared, Val.canTakeImmBor] using ih
@@ -55,7 +55,7 @@ theorem Val.countLoanShr_eq_zero_of_containsLoanShr_false {v : Val} {ℓ : Loan}
 theorem Val.badLoanShrClean_eq_zero_of_no_loanShr {v : Val}
     (h : ∀ ℓ, v.containsLoanShr ℓ = Bool.false) : v.badLoanShrClean = 0 := by
   induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ => rfl
   | loanShr ℓ _ => have := h ℓ; simp [Val.containsLoanShr] at this
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (fun ℓ => by simpa [Val.containsLoanShr] using h ℓ)
@@ -69,7 +69,7 @@ theorem Val.badLoanShrClean_eq_zero_of_no_loanShr {v : Val}
 theorem Val.containsLoanShr_false_of_canEndMutBor {v : Val} (ℓ : Loan)
     (h : v.canEndMutBor = Bool.true) : v.containsLoanShr ℓ = Bool.false := by
   induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | sym _ _ | symB _ _ => rfl
   | loanMut _ _ | loanShr _ _ | borrowRes _ _ | ignored _ => simp [Val.canEndMutBor] at h
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.canEndMutBor] using h)
@@ -80,7 +80,7 @@ theorem Val.containsLoanShr_false_of_canEndMutBor {v : Val} (ℓ : Loan)
 theorem Val.canEndMutBor_of_canTakeMutBor {v : Val}
     (h : v.canTakeMutBor = Bool.true) : v.canEndMutBor = Bool.true := by
   induction v with
-  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ => rfl
+  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ | symB _ _ => rfl
   | bot _ | loanMut _ _ | loanShr _ _ | borrowRes _ _ | ignored _ => simp [Val.canTakeMutBor] at h
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     exact ih (by simpa [Val.canTakeMutBor] using h)
@@ -91,7 +91,7 @@ theorem Val.canEndMutBor_of_canTakeMutBor {v : Val}
 theorem Val.containsLoanShr_false_of_hasNoLoansOrBorrows {v : Val} (ℓ : Loan)
     (h : v.hasNoLoansOrBorrows = Bool.true) : v.containsLoanShr ℓ = Bool.false := by
   induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | symB _ _ | ignored _ => rfl
   | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ =>
     simp [Val.hasNoLoansOrBorrows] at h
   | left _ _ ih | right _ _ ih => exact ih (by simpa [Val.hasNoLoansOrBorrows] using h)
@@ -256,6 +256,7 @@ theorem toAbs_badLoanShrClean_le {v : Val} {As : List RegionAbs} (htoAbs : ToAbs
   | empty _ => simp [absSumCnt]
   | plain _ _ _ | sharedBorrow _ _ _ _ | mutLoan _ _ _ _ | sharedLoan _ _ _ _ =>
     simp [absSumCnt, listSumCnt, Val.badLoanShrClean]
+  | symB _ _ _ _ _ _ => simp [absSumCnt, listSumCnt]
   | sumLeft _ ih | sumRight _ ih => simpa [Val.badLoanShrClean] using ih
   | pair _ _ _ ih₀ ih₁ => rw [absSumCnt_append]; simp only [Val.badLoanShrClean]; omega
   | mutBorrow _ _ _ _ _ ih =>
@@ -269,6 +270,7 @@ theorem toAbs_countLoanShr_le (ℓ : Loan) {v : Val} {As : List RegionAbs} (htoA
   | empty _ => simp [absSumCnt]
   | plain _ _ _ | sharedBorrow _ _ _ _ | mutLoan _ _ _ _ | sharedLoan _ _ _ _ =>
     simp [absSumCnt, listSumCnt, Val.countLoanShr]
+  | symB _ _ _ _ _ _ => simp [absSumCnt, listSumCnt]
   | sumLeft _ ih | sumRight _ ih => simpa [Val.countLoanShr] using ih
   | pair _ _ _ ih₀ ih₁ => rw [absSumCnt_append]; simp only [Val.countLoanShr]; omega
   | mutBorrow _ _ _ _ _ ih =>
@@ -463,7 +465,7 @@ theorem Val.findSharedLoan?_eq_none_iff {v : Val} {ℓ : Loan} :
       simpa [hz₀] using ih₁
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
     simpa [Val.findSharedLoan?, Val.countLoanShr] using ih
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ =>
     simp [Val.findSharedLoan?, Val.countLoanShr]
 
 theorem Val.countLoanShr_pos_of_findSharedLoan? {v w : Val} {ℓ : Loan}
@@ -717,5 +719,70 @@ theorem State.findSharedLoanVal?_eq_of_set_no_loanShr {Ω : State} {id : Ident} 
         cases hf
       · exact .inl ⟨id', z, by rw [State.set_ne _ _ he, hg], hf⟩
     · exact .inr hA
+
+/-! ## 5. `UniqueLoanShr` / `LoanShrClean` / `findSharedLoanVal?` Across `updateAbsProjs` & `updateAbs` -/
+
+theorem State.UniqueLoanShr.of_updateAbsProjs {Ω : State} (hu : Ω.UniqueLoanShr)
+    (absId : AbsId) (projs' : List AbsProj) :
+    (Ω.updateAbsProjs absId projs').UniqueLoanShr :=
+  fun ℓ => (hu ℓ).of_updateAbsProjs absId projs'
+
+theorem State.LoanShrClean.of_updateAbsProjs {Ω : State} (hz : Ω.LoanShrClean)
+    (absId : AbsId) (projs' : List AbsProj) :
+    (Ω.updateAbsProjs absId projs').LoanShrClean :=
+  IsZeroOf.of_updateAbsProjs hz absId projs'
+
+theorem State.UniqueLoanShr.of_updateAbs_le {Ω : State} (hu : Ω.UniqueLoanShr)
+    {A : RegionAbs} (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId)
+    {vals' : List Val} {projs' : List AbsProj}
+    (hle : ∀ ℓ : Loan, listSumCnt (Val.countLoanShr ℓ) vals' ≤ listSumCnt (Val.countLoanShr ℓ) A.vals) :
+    (Ω.updateAbs A.absId vals' projs').UniqueLoanShr :=
+  fun ℓ => (hu ℓ).of_updateAbs_le hA huniq (hle ℓ)
+
+theorem State.LoanShrClean.of_updateAbs_le {Ω : State} (hz : Ω.LoanShrClean)
+    {A : RegionAbs} (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId)
+    {vals' : List Val} {projs' : List AbsProj}
+    (hle : listSumCnt Val.badLoanShrClean vals' ≤ listSumCnt Val.badLoanShrClean A.vals) :
+    (Ω.updateAbs A.absId vals' projs').LoanShrClean :=
+  IsZeroOf.of_updateAbs_le hz hA huniq hle
+
+theorem State.UniqueLoanShr.of_updateAbsVals_le {Ω : State} (hu : Ω.UniqueLoanShr)
+    {A : RegionAbs} (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId)
+    {vals' : List Val}
+    (hle : ∀ ℓ : Loan, listSumCnt (Val.countLoanShr ℓ) vals' ≤ listSumCnt (Val.countLoanShr ℓ) A.vals) :
+    (Ω.updateAbsVals A.absId vals').UniqueLoanShr :=
+  fun ℓ => (hu ℓ).of_updateAbsVals_le hA huniq (hle ℓ)
+
+theorem State.LoanShrClean.of_updateAbsVals_le {Ω : State} (hz : Ω.LoanShrClean)
+    {A : RegionAbs} (hA : Ω.findAbs? A.absId = some A) (huniq : Ω.UniqueAbsAt A.absId)
+    {vals' : List Val}
+    (hle : listSumCnt Val.badLoanShrClean vals' ≤ listSumCnt Val.badLoanShrClean A.vals) :
+    (Ω.updateAbsVals A.absId vals').LoanShrClean :=
+  IsZeroOf.of_updateAbsVals_le hz hA huniq hle
+
+@[simp]
+theorem State.findSharedLoanVal?_updateAbsProjs (Ω : State) (absId : AbsId)
+    (projs' : List AbsProj) (ℓ : Loan) :
+    (Ω.updateAbsProjs absId projs').findSharedLoanVal? ℓ = Ω.findSharedLoanVal? ℓ := by
+  have hmap : ∀ As : List RegionAbs,
+      (As.map (fun A => if A.absId == absId then { A with projs := projs' } else A)).findSome?
+        (fun A => A.vals.findSome? (fun v => v.findSharedLoan? ℓ)) =
+      As.findSome? (fun A => A.vals.findSome? (fun v => v.findSharedLoan? ℓ)) := by
+    intro As
+    induction As with
+    | nil => rfl
+    | cons A As ih =>
+      simp only [List.map_cons]
+      by_cases heq : (A.absId == absId) = Bool.true
+      · simp only [heq, ite_true, List.findSome?_cons]
+        cases A.vals.findSome? (fun v => v.findSharedLoan? ℓ) with
+        | none => exact ih
+        | some _ => rfl
+      · have hfalse : (A.absId == absId) = Bool.false := Bool.eq_false_iff.mpr heq
+        simp only [hfalse, Bool.false_eq_true, ite_false, List.findSome?_cons]
+        cases A.vals.findSome? (fun v => v.findSharedLoan? ℓ) with
+        | none => exact ih
+        | some _ => rfl
+  simp only [State.findSharedLoanVal?, State.updateAbsProjs, hmap]
 
 end LeanDev.LLBCSharp

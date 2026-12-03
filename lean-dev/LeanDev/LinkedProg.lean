@@ -61,6 +61,16 @@ def ExternFun.WellFormed {Eff : LeanDev.ITree.Effect} (ef : ExternFun Eff) : Pro
   ef.plDecl.MatchesLLBCSig ef.sig ∧
   ef.sig.regions.Nodup
 
+/-- Decidable Stage 1a flatness & region well-formedness check for an external function signature:
+    empty `nestedInnerRegions`, all parameter/return regions declared in `sig.regions`, and no
+    self-nested mutable borrows. -/
+def ExternFun.isFlatWF {Eff : LeanDev.ITree.Effect} (ef : ExternFun Eff) : Bool :=
+  let fd_s := ef.sig.toSymbolicStub
+  fd_s.nestedInnerRegions.isEmpty &&
+  fd_s.params.all (fun p => p.2.allRegions.all (fun ρ => fd_s.regions.contains ρ)) &&
+  fd_s.retTy.allRegions.all (fun ρ => fd_s.regions.contains ρ) &&
+  !LLBCSharp.hasSelfNestedMut fd_s.params fd_s.retTy
+
 /-- A linked program combining borrow-checked safe `LLBC` functions (`safeFuns` with ITree
     semantics `safeFnEnv`), external `PL` functions (`externFuns`) carrying `LLBC` signatures
     and ITree specifications `fSem`, and an open semantic ADT environment `adtEnv`
@@ -281,11 +291,22 @@ theorem tyMatches_and_shrTokMatch_valHasType :
     obtain ⟨_, _, _, hshr₀, hshr₁⟩ := shrTokMatch_split_append hshr
     exact .pair (tyMatches_and_shrTokMatch_valHasType htm₀ hshr₀)
       (tyMatches_and_shrTokMatch_valHasType htm₁ hshr₁)
+  | .sum _ _, .left _ _, .inl _, _, .left htm₀ _, hshr =>
+    .inl (tyMatches_and_shrTokMatch_valHasType htm₀ hshr)
+  | .sum _ _, .right _ _, .inr _, _, .right htm₁ _, hshr =>
+    .inr (tyMatches_and_shrTokMatch_valHasType htm₁ hshr)
+  | .adt _, .adt _ _ _ _, .adt _ _, _, .adt _ heq hmv _, _ => by
+    cases heq; exact .adt rfl hmv
   | .refMut _ _, .borrowMut _ _, _, _, .mut _ hp, _ => hp.valHasType
-  | .ref _ _, .borrowShr _, _, _, .shr _, hshr => by
+  | .refMut _ _, .borrowMut _ _, _, _, .mutProj _ _ hs, _ => hs.valHasType
+  | .ref _ _, .borrowShr _, _, _, .shr hnb, hshr => by
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
     cases hshr with
-    | cons hx _ => exact hx.2.2.1.valHasType
+    | cons hx _ =>
+      have hxt := hx.2.2.1
+      simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hxt
+      exact hxt.valHasType
+  | .ref _ _, .borrowShr _, _, _, .shrProj _ _ hty, _ => hty
 
 theorem forall2_tyMatches_and_shrTokMatch_valHasType :
     ∀ {params : List (LLBCSharp.Var × LLBCSharp.Ty)}
@@ -724,6 +745,23 @@ private theorem concreteAbsInterpG_congr_mspecs {hlc : HasLC} {GF : BundledGFunc
   unfold LLBCSharp.IrisWP.ConcreteAbsInterpG LeanDev.ITree.Iris.wpMWith
   cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
 
+private theorem concreteAbsInterpProjG_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
+    (inst₁ inst₂ : LeanDev.ITree.Iris.HasMagicSpecs GF Eff)
+    (hm : inst₁.mspecs = inst₂.mspecs) (γt : LLBC.ThreadId) (E : CoPset)
+    (r : LLBCSharp.RegionVar) (loansIn : List (LLBC.Loan × LLBCSharp.Ty))
+    (projMutIn projShrIn : List (LLBCSharp.Ty × LLBC.Val))
+    (borrowsOutKP : List (LLBC.Loan × LLBCSharp.Ty × Option (LLBC.Val × LLBCSharp.IrisWP.ShrList)))
+    (projMutOut projShrOut : List (LLBCSharp.Ty × LLBC.Val))
+    (shrIn shrOut : List (LLBC.Loan × LLBCSharp.IrisWP.ShrFrac × LLBC.Val))
+    (v_back : LLBCSharp.BackClosure Eff) (pureShr : Bool) :
+    @LLBCSharp.IrisWP.ConcreteAbsInterpProjG hlc GF _ Eff inst₁ γt E r loansIn projMutIn projShrIn
+      borrowsOutKP projMutOut projShrOut shrIn shrOut v_back pureShr =
+    @LLBCSharp.IrisWP.ConcreteAbsInterpProjG hlc GF _ Eff inst₂ γt E r loansIn projMutIn projShrIn
+      borrowsOutKP projMutOut projShrOut shrIn shrOut v_back pureShr := by
+  unfold LLBCSharp.IrisWP.ConcreteAbsInterpProjG LeanDev.ITree.Iris.wpMWith
+  cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
+
 private theorem funSpecPre_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
     (inst₁ inst₂ : LeanDev.ITree.Iris.HasMagicSpecs GF Eff)
@@ -743,7 +781,10 @@ private theorem funSpecPost_congr_mspecs {hlc : HasLC} {GF : BundledGFunctors}
     @LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff inst₂ prog := by
   funext i r
   cases r with
-  | val vs => simp only [LLBCSharp.IrisWP.funSpecPost, concreteAbsInterpG_congr_mspecs inst₁ inst₂ hm]
+  | val vs =>
+    simp only [LLBCSharp.IrisWP.funSpecPost,
+      concreteAbsInterpG_congr_mspecs inst₁ inst₂ hm,
+      concreteAbsInterpProjG_congr_mspecs inst₁ inst₂ hm]
   | eff e => cases e <;> rfl
 
 private theorem progFnSpecs_congr_mspecs {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
@@ -767,7 +808,8 @@ theorem linkedProg_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
     (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
     (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
       LLBCSharp.BorrowChecksSem lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
-    (hext_sound : ∀ ef ∈ lp.externFuns, ExternFnBodySound st MSpecs lp ef) :
+    (hext_sound : ∀ ef ∈ lp.externFuns, ExternFnBodySound st MSpecs lp ef)
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpGS lp;
     ⊢@{IProp GF}
       LLBC.Iris.ownPLProg lp.toPLProg -∗
@@ -788,6 +830,33 @@ theorem linkedProg_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
       rw [hsafe, Option.none_or] at hf
       obtain ⟨ef, hef_mem, _, rfl⟩ := find_externFun_stub hf
       exact (hext_wf ef hef_mem).2
+  have hflat_prog : ∀ fn fd_s, lp.toSymbolicProg.findFun? fn = some fd_s →
+      fd_s.nestedInnerRegions = [] ∧
+      (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
+      (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
+      LLBCSharp.hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false := by
+    intro fn fd_s hf
+    simp only [LinkedProg.toSymbolicProg, LLBCSharp.Prog.findFun?, List.find?_append] at hf
+    cases hsafe : (LLBCSharp.toSymbolicProg lp.safeFuns).find? (fun d => d.name == fn) with
+    | some fd_sym =>
+      rw [hsafe, Option.some_or] at hf; cases hf
+      obtain ⟨fd, hmem, _, rfl⟩ := findFun?_safe_of_find?_symbolic hsafe
+      obtain ⟨f_sem, _, _, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, _, hflat⟩ :=
+        hbc fd hmem
+      exact ⟨hflat, hregs_p, hregs_r, hinit.hasSelfNestedMut_false⟩
+    | none =>
+      rw [hsafe, Option.none_or] at hf
+      obtain ⟨ef, hef_mem, _, rfl⟩ := find_externFun_stub hf
+      have hflat_ef := List.all_eq_true.mp hext_flat ef hef_mem
+      dsimp only [ExternFun.isFlatWF] at hflat_ef
+      simp only [Bool.and_eq_true] at hflat_ef
+      rcases hflat_ef with ⟨⟨⟨hni_empty, hp_all⟩, hr_all⟩, hself⟩
+      refine ⟨List.isEmpty_iff.mp hni_empty, ?_, ?_, ?_⟩
+      · intro p hp_mem ρ hρ_mem
+        exact List.contains_iff_mem.mp (List.all_eq_true.mp (List.all_eq_true.mp hp_all p hp_mem) ρ hρ_mem)
+      · intro ρ hρ_mem
+        exact List.contains_iff_mem.mp (List.all_eq_true.mp hr_all ρ hρ_mem)
+      · simpa using hself
   iintro #Hprog
   iloeb as IH
   iintro !> %γt %E %hsub
@@ -837,7 +906,7 @@ theorem linkedProg_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
       iapply IH $$ %γt %E [//] %j
       irevert Hpre_j; unfold LLBCSharp.IrisWP.funSpecPre; iintro $
     have hsound := LLBCSharp.IrisWP.fn_body_sound_sym (γt := γt) (st := st) hsub hregions hi_fd
-      (hnm.symm ▸ hfind_sem_fd) hbc'
+      (hnm.symm ▸ hfind_sem_fd) hbc' hflat_prog
     rw [show LLBC.Iris.toRuntimeStmt calleeEnv fd.body =
         PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd).body from rfl]
     iapply hsound $$ IH_γt [Hargs Htoks Hwp] %calleeEnv %paramBlocks %localBlocks' %retBlock
@@ -895,7 +964,8 @@ theorem linkedProg_fnSpecs_sound {hlc : HasLC} {γt : LLBC.ThreadId} {st : Stuck
     (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
     (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
       LLBCSharp.BorrowChecksSem lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
-    (hext_sound : ∀ ef ∈ lp.externFuns, ExternFnBodySound st (fun _ => instM.mspecs) lp ef) :
+    (hext_sound : ∀ ef ∈ lp.externFuns, ExternFnBodySound st (fun _ => instM.mspecs) lp ef)
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpGS lp;
     ⊢@{IProp GF}
       LLBC.Iris.ownPLProg lp.toPLProg -∗
@@ -904,7 +974,7 @@ theorem linkedProg_fnSpecs_sound {hlc : HasLC} {γt : LLBC.ThreadId} {st : Stuck
   letI : LLBC.Iris.LLBCGS hlc GF := lpGS lp
   iintro #Hprog
   ihave #Hq := linkedProg_fnSpecs_quant_sound (st := st) (fun _ => instM.mspecs)
-    hnodup hext_wf hbc hext_sound $$ Hprog
+    hnodup hext_wf hbc hext_sound hext_flat $$ Hprog
   iintro !>
   rw [progFnSpecs_congr_mspecs { mspecs := instM.mspecs, pureShr := instM.pureShr }
     { mspecs := instM.mspecs } rfl]
@@ -1002,7 +1072,8 @@ theorem linkedProg_itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadId} {st
     {sig : LLBC.FunSig} (hfind_sig : lp.findSig? sig.name = some sig)
     (hparams : sig.params = [])
     {f_sem : LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
-    (Φ_panic : IProp GF) (Ψ : LLBCSharp.FnRetData Eff → IProp GF) :
+    (Φ_panic : IProp GF) (Ψ : LLBCSharp.FnRetData Eff → IProp GF)
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpGS lp;
     ⊢@{IProp GF}
       LLBC.Iris.ownPLProg lp.toPLProg -∗
@@ -1069,7 +1140,7 @@ theorem linkedProg_itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadId} {st
       Φ_panic := Φ_panic
       Ψ_itree := Ψ }
   iintro #Hprog Hwp
-  ihave #Hall_q := linkedProg_fnSpecs_quant_sound (st := st) MSpecs hnodup hext_wf hbc hext_sound $$ Hprog
+  ihave #Hall_q := linkedProg_fnSpecs_quant_sound (st := st) MSpecs hnodup hext_wf hbc hext_sound hext_flat $$ Hprog
   ihave Hpre : @LLBCSharp.IrisWP.funSpecPre hlc γt E GF instLLBC Eff instM lp.toSymbolicProg lp.fnEnv idx $$ [Hwp]
   · unfold LLBCSharp.IrisWP.funSpecPre
     iexists f_sem
@@ -1152,7 +1223,8 @@ theorem linkedProg_itree_wpWith_to_pl_wp_plain {hlc : HasLC} {γt : LLBC.ThreadI
     (hparams : sig.params = [])
     (hnb : (LLBCSharp.toSymbolicTy sig.retTy).hasBorrows = Bool.false)
     {f_sem : LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
-    (φ : LLBCSharp.DataVal → Prop) :
+    (φ : LLBCSharp.DataVal → Prop)
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpGS lp;
     ⊢@{IProp GF}
       LLBC.Iris.ownPLProg lp.toPLProg -∗
@@ -1167,7 +1239,7 @@ theorem linkedProg_itree_wpWith_to_pl_wp_plain {hlc : HasLC} {γt : LLBC.ThreadI
   iintro #Hprog Hwp
   ihave Hwp_e := linkedProg_itree_wpWith_to_pl_wp (γt := γt) (st := st) (MSpecs := MSpecs)
     hsub hnodup hext_wf hbc hext_sound hfind_sig hparams hfind_sem iprop(False)
-    (fun r => iprop(⌜φ r.1⌝)) $$ Hprog Hwp
+    (fun r => iprop(⌜φ r.1⌝)) hext_flat $$ Hprog Hwp
   iapply (LLBC.Iris.lwp_mono (fun w => by
     iintro (⟨_, Hfalse⟩ | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %backHVs, ⟨%hw, %hlen, %htm, _⟩, Hvc, %hφ⟩)
     · iexfalso; iexact Hfalse
@@ -1293,7 +1365,8 @@ theorem pl_safe_of_linkedProg_wp_gen
         ∃ (MSpecs : LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySound .NotStuck MSpecs lp ef⌝ ∗
           LeanDev.ITree.Iris.wpWith (MSpecs γt) ⊤ iprop(⌜φ_panic⌝) (f_sem [])
-            (fun r => iprop(⌜φ r⌝))) :
+            (fun r => iprop(⌜φ r⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg) (fun v _ => PLCallPostITreeSig sig φ_panic φ v) := by
   refine pl_adequacy_lwp hnodup hext_wf (PL.Iris.Expr.call sig.name [])
@@ -1308,7 +1381,7 @@ theorem pl_safe_of_linkedProg_wp_gen
   iframe Hth
   ihave Hwp_e := linkedProg_itree_wpWith_to_pl_wp (γt := γt) (st := .NotStuck) (E := ⊤)
     CoPset.subseteq_top hnodup hext_wf hbc hext_sound
-    hfind_sig hparams hfind_sem iprop(⌜φ_panic⌝) (fun r => iprop(⌜φ r⌝)) $$ Hprog Hwp_h
+    hfind_sig hparams hfind_sem iprop(⌜φ_panic⌝) (fun r => iprop(⌜φ r⌝)) hext_flat $$ Hprog Hwp_h
   iapply (LLBC.Iris.lwp_mono (fun w => by
     iintro (⟨%hw, %hp⟩ | ⟨%vs_ret, %v_ret_llbc, %hv_ret, %backHVs, ⟨%hw, %hlen, %htm, %hlen_b⟩, _, %hφ⟩)
     · ipureintro; exact .inl ⟨hw, hp⟩
@@ -1334,7 +1407,8 @@ theorem pl_safe_of_linkedProg_wp_plain_gen
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySound .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝))) :
+          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     PLSafeLinkedITreeCall lp sig φ := by
   refine pl_adequacy_lwp hnodup hext_wf (PL.Iris.Expr.call sig.name [])
     (PLCallPostITreePlainSig sig φ) (fun [LLBC.Iris.LLBCBaseGS .hasLC GF] γt => ?_)
@@ -1348,7 +1422,7 @@ theorem pl_safe_of_linkedProg_wp_plain_gen
   iframe Hth
   iapply linkedProg_itree_wpWith_to_pl_wp_plain (γt := γt) (st := .NotStuck) (E := ⊤)
     CoPset.subseteq_top hnodup hext_wf hbc hext_sound
-    hfind_sig hparams hnb hfind_sem φ $$ Hprog Hwp_h
+    hfind_sig hparams hnb hfind_sem φ hext_flat $$ Hprog Hwp_h
 
 /-- Alias for `pl_safe_of_linkedProg_wp_plain_gen`. -/
 abbrev pl_adequate_of_linkedProg_wp_gen := @pl_safe_of_linkedProg_wp_plain_gen
@@ -1373,11 +1447,13 @@ theorem pl_not_panic_of_linked_thread_itree_wp
     (hwp : ∀ [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] (γt : LLBC.ThreadId),
       let _ : LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS := lpGS lp;
       ⊢@{IProp LLBC.Iris.LLBCS}
-        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝))) :
+        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     PLSafeLinkedITreeCall lp sig φ := by
   refine pl_safe_of_linkedProg_wp_plain_gen (GF := LLBC.Iris.LLBCS)
     hnodup hext_wf hbc hfind_sig hparams hnb hfind_sem φ
     (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] γt => ?_)
+    hext_flat
   imodintro
   iexists (@MSpecs inst)
   isplitl []
@@ -1404,12 +1480,14 @@ theorem pl_not_panic_of_linked_itree_wp
     (hwp : ∀ [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
       let _ : LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS := lpGS lp;
       ⊢@{IProp LLBC.Iris.LLBCS}
-        LeanDev.ITree.Iris.wp (@MSpecs inst) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝))) :
+        LeanDev.ITree.Iris.wp (@MSpecs inst) ⊤ (f_sem []) (fun r => iprop(⌜φ r.1⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     PLSafeLinkedITreeCall lp sig φ :=
   pl_not_panic_of_linked_thread_itree_wp hnodup hext_wf hbc
     (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] _ => @MSpecs inst)
     hext_sound hfind_sig hparams hnb hfind_sem
     (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] _ => @hwp inst)
+    hext_flat
 
 /-- Concrete-literal Iris `.NotStuck` adequacy for `LinkedProg` under arbitrary `GF`. -/
 theorem pl_adequate_lit_of_linkedProg_wp_gen
@@ -1428,13 +1506,14 @@ theorem pl_adequate_lit_of_linkedProg_wp_gen
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySound .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝))) :
+          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
       (fun v _ => v = .val [.lit (PL.compileLit l)]) := by
   have had := pl_safe_of_linkedProg_wp_plain_gen (GF := GF) hnodup hext_wf hbc
-    hfind_sig hparams hnb hfind_sem (fun hv => hv = .lit l) Hinit
+    hfind_sig hparams hnb hfind_sem (fun hv => hv = .lit l) Hinit hext_flat
   exact adequate_mono had fun v _ ⟨vs_ret, v_ret_llbc, hv_ret, hw, _, hp, hvc, hφ⟩ =>
     plCallPostPlain_eq_lit hw hp hvc hφ
 
@@ -1480,13 +1559,15 @@ theorem pl_adequate_unit_of_linkedProg_wp_gen
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySound .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝))) :
+          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
       (fun v _ => v = .val [.lit .unit]) := by
   refine pl_adequate_lit_of_linkedProg_wp_gen (GF := GF) hnodup hext_wf hbc
     .unit hfind_sig hparams hnb hfind_sem (fun [LLBC.Iris.LLBCBaseGS .hasLC GF] γt => ?_)
+    hext_flat
   imod (@Hinit inferInstance γt) with ⟨%MSpecs, %hext_sound, Hwp_u⟩
   imodintro
   iexists MSpecs
@@ -1517,7 +1598,8 @@ theorem pl_adequate_unit_of_linked_thread_itree_wp
     (hwp : ∀ [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] (γt : LLBC.ThreadId),
       let _ : LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS := lpGS lp;
       ⊢@{IProp LLBC.Iris.LLBCS}
-        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝))) :
+        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
@@ -1525,6 +1607,7 @@ theorem pl_adequate_unit_of_linked_thread_itree_wp
   refine pl_adequate_unit_of_linkedProg_wp_gen (GF := LLBC.Iris.LLBCS)
     hnodup hext_wf hbc hfind_sig hparams hnb f_main hfind_sem hsem_eq
     (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] γt => ?_)
+    hext_flat
   imodintro; iexists (@MSpecs inst)
   isplitl []
   · ipureintro; exact @hext_sound inst
@@ -1553,7 +1636,8 @@ theorem pl_adequate_unit_of_linked_itree_wp
     (hwp : ∀ [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
       let _ : LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS := lpGS lp;
       ⊢@{IProp LLBC.Iris.LLBCS}
-        LeanDev.ITree.Iris.wp (@MSpecs inst) ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝))) :
+        LeanDev.ITree.Iris.wp (@MSpecs inst) ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
@@ -1562,6 +1646,7 @@ theorem pl_adequate_unit_of_linked_itree_wp
     (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] _ => @MSpecs inst)
     hext_sound hfind_sig hparams hnb f_main hfind_sem hsem_eq
     (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] _ => @hwp inst)
+    hext_flat
 
 /-- Magic-free `LLBCS` (`Eff := EmptyE`) Iris `.NotStuck` adequacy for a `()`-returning
     entry point in a `LinkedProg`: instantiates `MSpecs := LeanDev.ITree.Iris.MagicSpecs.empty`
@@ -1584,14 +1669,15 @@ theorem pl_adequate_unit_of_linked_pure_itree_wp
       LeanDev.ITree.ITree.bind (f_main ()) (fun () => .ret (.lit .unit, [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS}
-        LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝))) :
+        LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
       (fun v _ => v = .val [.lit .unit]) :=
   pl_adequate_unit_of_linked_itree_wp hnodup hext_wf hbc
     (fun [_] => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))
-    hext_sound hfind_sig hparams hnb f_main hfind_sem hsem_eq (fun [_] => hwp)
+    hext_sound hfind_sig hparams hnb f_main hfind_sem hsem_eq (fun [_] => hwp) hext_flat
 
 /-- Magic-free `LLBCS` (`Eff := EmptyE`) Iris `.NotStuck` adequacy for any literal-returning
     entry point in a `LinkedProg`. -/
@@ -1610,7 +1696,8 @@ theorem pl_adequate_lit_of_linked_pure_itree_wp
     {f_sem : LLBCSharp.FnSem LeanDev.ITree.EmptyE} (hfind_sem : lp.fnEnv sig.name = some f_sem)
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS}
-        LeanDev.ITree.Iris.wpPure ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝))) :
+        LeanDev.ITree.Iris.wpPure ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
@@ -1618,6 +1705,7 @@ theorem pl_adequate_lit_of_linked_pure_itree_wp
   refine pl_adequate_lit_of_linkedProg_wp_gen (GF := LLBC.Iris.LLBCS)
     hnodup hext_wf hbc l hfind_sig hparams hnb hfind_sem
     (fun [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] _ => ?_)
+    hext_flat
   imodintro
   iexists (fun _ => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))
   isplitl []
@@ -1661,7 +1749,8 @@ theorem pl_adequate_int_of_linked_pure_itree_wp
       LeanDev.ITree.ITree.bind (f_main ()) (fun m => .ret (.lit (.int m), [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS}
-        LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝))) :
+        LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
@@ -1670,6 +1759,7 @@ theorem pl_adequate_int_of_linked_pure_itree_wp
     hfind_sig hparams hnb hfind_sem
     (fun [inst : _root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] =>
       wpPure_bind_lit_eq .int n (f_main ()) hsem_eq (@hwp inst))
+    hext_flat
 
 /-- Magic-free `LLBCS` (`Eff := EmptyE`) Iris `.NotStuck` adequacy for a `bool`-returning
     entry point in a `LinkedProg`. -/
@@ -1691,7 +1781,8 @@ theorem pl_adequate_bool_of_linked_pure_itree_wp
       LeanDev.ITree.ITree.bind (f_main ()) (fun c => .ret (.lit (.bool c), [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS}
-        LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = b⌝))) :
+        LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = b⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
@@ -1700,5 +1791,6 @@ theorem pl_adequate_bool_of_linked_pure_itree_wp
     hfind_sig hparams hnb hfind_sem
     (fun [inst : _root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS] =>
       wpPure_bind_lit_eq .bool b (f_main ()) hsem_eq (@hwp inst))
+    hext_flat
 
 end LeanDev

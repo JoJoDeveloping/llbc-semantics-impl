@@ -785,16 +785,8 @@ theorem hasBorrows_toSymbolicTy (τ : LLBC.Ty) : (toSymbolicTy τ).hasBorrows = 
 
 theorem hasMutBorrows_eq_false_of_hasBorrows_false {σ : LLBCSharp.Ty}
     (hnb : σ.hasBorrows = Bool.false) :
-    σ.hasMutBorrows = Bool.false := by
-  induction σ with
-  | bool | int | unit | rawPtr _ | adt _ => rfl
-  | unsafeCell _ ih =>
-    simp only [LLBCSharp.Ty.hasBorrows] at hnb
-    simp [LLBCSharp.Ty.hasMutBorrows, ih hnb]
-  | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
-    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
-    simp [LLBCSharp.Ty.hasMutBorrows, ih₀ hnb.1, ih₁ hnb.2]
-  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
+    σ.hasMutBorrows = Bool.false :=
+  LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hnb
 
 theorem llbcShrLeaves_eq_nil_of_hasBorrows_false :
     ∀ {σ : LLBCSharp.Ty} (_hnb : σ.hasBorrows = Bool.false) (v : LLBC.Val) (hv : DataVal),
@@ -954,17 +946,40 @@ def arcNewFnOf (τ : LLBC.Ty) (name : String := "arc_new") :
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) (eraseReturn_noRegions (E := SpecE) rfl).symm)
       (arcNewCore τ x)
 
-private theorem arcCloneSig_noMut (τ : LLBC.Ty) (name : String) :
+private theorem arcSpec_hasBorrows_eq (τ : LLBC.Ty) :
+    (arcSpec τ).hasBorrows = (toSymbolicTy τ).hasBorrows := by
+  simp [arcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
+    LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows]
+
+private theorem arcSpec_hasMutBorrows (τ : LLBC.Ty)
+    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) :
+    (LLBCSharp.Ty.adt (arcSpec τ)).hasMutBorrows = Bool.false :=
+  LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false (by
+    dsimp only [LLBCSharp.Ty.hasBorrows]
+    rw [arcSpec_hasBorrows_eq]
+    exact hnb)
+
+private theorem arcCloneSig_noMut (τ : LLBC.Ty)
+    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     (arcCloneSigOf τ name).toSymbolicStub.hasMutSignature = Bool.false := by
-  simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]
+  dsimp only [arcCloneSigOf, LLBC.FunSig.toSymbolicStub]
+  simp only [FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+    LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+  have h1 : (arcSpec τ).hasMutBorrowsIn (arcSpec τ).allRegions = Bool.false :=
+    arcSpec_hasMutBorrows τ hnb
+  rw [h1]
 
 private theorem arcDerefSig_noMut (τ : LLBC.Ty)
     (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     (arcDerefSigOf τ name).toSymbolicStub.hasMutSignature = Bool.false := by
-  simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-    hasMutBorrows_eq_false_of_hasBorrows_false hnb]
+  dsimp only [arcDerefSigOf, LLBC.FunSig.toSymbolicStub]
+  simp only [FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+    LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+  have h1 : (arcSpec τ).hasMutBorrowsIn (arcSpec τ).allRegions = Bool.false :=
+    arcSpec_hasMutBorrows τ hnb
+  have h2 : (toSymbolicTy τ).hasMutBorrows = Bool.false :=
+    hasMutBorrows_eq_false_of_hasBorrows_false hnb
+  rw [h1, h2]
 
 def arcCloneCore (τ : LLBC.Ty) (p : Nat × Nat) :
     ITree (BaseE ⊕ₑ SpecE) (Nat × Nat) :=
@@ -974,11 +989,14 @@ def arcCloneCore (τ : LLBC.Ty) (p : Nat × Nat) :
 def arcCloneFnOf (τ : LLBC.Ty) (name : String := "arc_clone") :
     FnLean SpecE (arcCloneSigOf τ name).toSymbolicStub :=
   fun p =>
-    cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
-        (by rw [EraseReturn, arcCloneSig_noMut τ name]
-            simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy, arcSpec, eraseTy,
-              LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]))
-      (arcCloneCore τ p)
+    if h : (arcCloneSigOf τ name).toSymbolicStub.hasMutSignature = Bool.false then
+      cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
+          (by rw [EraseReturn, h]
+              simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy, arcSpec, eraseTy,
+                LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]))
+        (arcCloneCore τ p)
+    else
+      ITree.panic
 
 def arcDerefCore (τ : LLBC.Ty) (p : Nat × Nat) :
     ITree (BaseE ⊕ₑ SpecE) (eraseTy (toSymbolicTy τ)) :=
@@ -1730,11 +1748,39 @@ theorem arcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   have htm_ret : TyMatchesLLBC i.fd.retTy
       (.adt (arcSpec τ) (.prod (.nat arcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩])
       (.adt "Arc" (.prod (.nat arcid) (.nat 0))) := by
-    rw [hi_fd]; exact .plain rfl hplain_ret
+    rw [hi_fd]
+    exact .plain
+      (by simpa [arcNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, LLBCSharp.Ty.hasBorrows,
+        arcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows,
+        toSymbolicTy_hasBorrows] using hnb)
+      hplain_ret
+  have hno_mut : i.fd.hasMutSignature = Bool.false := by
+    rw [hi_fd]
+    dsimp only [arcNewSigOf, LLBC.FunSig.toSymbolicStub]
+    simp only [FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+      LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+    have h1 : (arcSpec τ).hasMutBorrowsIn (arcSpec τ).allRegions = Bool.false :=
+      arcSpec_hasMutBorrows τ hnb
+    have h2 : (toSymbolicTy τ).hasMutBorrows = Bool.false :=
+      hasMutBorrows_eq_false_of_hasBorrows_false hnb
+    rw [h1, h2]
+  have hno_proj : i.fd.hasProjSig = Bool.false := by
+    rw [hi_fd]
+    dsimp only [arcNewSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
+    simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
+    rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hnb,
+      arcSpec_hasBorrows_eq, hnb]
+    rfl
+  have hlen_vs' : ([PL.Cell.ptr ⟨bi, 0⟩] : PL.PLVal).length = i.fd.retTy.sizeof := by
+    rw [hi_fd]; rfl
+  have hv_sz' : (LLBC.Val.adt (arcSpec τ) (.prod (.nat arcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩]).sizeof =
+      i.fd.retTy.sizeof := by
+    rw [hi_fd]; rfl
   dsimp only [arcNewSigOf] at hi_fd
-  extern_post_plain_auto
-    (.adt (arcSpec τ) (.prod (.nat arcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩])
-    (.adt "Arc" (.prod (.nat arcid) (.nat 0))) $$ [Htok0] [HΨ]
+  iapply (UnsafeAutomation.extern_post_plain
+      (.adt (arcSpec τ) (.prod (.nat arcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩])
+      (.adt "Arc" (.prod (.nat arcid) (.nat 0)))
+      hno_mut hlen_vs' rfl rfl hv_sz' htm_ret (by rw [hi_fd]; rfl)) $$ [Htok0] [HΨ]
   · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
     isplitl []; · ipureintro; exact ⟨rfl, rfl⟩
     · isplitl []; · ipureintro; rfl
@@ -1749,7 +1795,8 @@ theorem arcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [arcNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal,
       arcSpec, LLBC.AdtSpec.name, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, LLBC.toModelVal] at hwrap
     irevert HΨ; erw [hwrap]; iintro $
-  · simp_abs_interp
+  · simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
+    simp_abs_interp
     iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 /-! #### 2. `arc_clone` Soundness (Atomic `atomicLoad` + `cas` Spin Loop) -/
@@ -1951,10 +1998,12 @@ theorem arcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     let _ : LLBC.Iris.LLBCGS hlc GF := LLBC.Iris.LLBCGS.ofBase lp.adtEnv lp.adtEnv_wf
     HasArcAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasArcMagicSpecs MSpecs →
-    ExternFnBodySound st MSpecs lp (arcCloneExternOf τ name) := by
-  intro _ harc_adt hm
+    ∀ (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false := by rfl),
+      ExternFnBodySound st MSpecs lp (arcCloneExternOf τ name) := by
+  intro _ harc_adt hm hnb
   refine externFnBodySound_unary_shr' (ef := arcCloneExternOf τ name)
     (fLean := arcCloneFnOf τ name) hfind_sem rfl rfl rfl ?_
+    (hnb_in := by dsimp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]; rw [arcSpec_hasBorrows_eq]; exact hnb)
   intro instGS γt E hsub i _ hi_fd x ℓ_pl F_in q v_in a _ hv_in_llbc hhvs_eq hx_shr
     hshr_plain hv_sz calleeEnv b_r localBlocks' retBlock hlen_lb henv
   letI := instGS
@@ -1988,8 +2037,9 @@ theorem arcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     irevert Hwp
     erw [cast_eq]
     dsimp only [arcCloneFnOf]
+    simp only [arcCloneSig_noMut τ hnb name, ↓reduceDIte]
     have hret_eq : (Nat × Nat) = EraseReturn (E := SpecE) (arcCloneSigOf τ name).toSymbolicStub := by
-      rw [EraseReturn, arcCloneSig_noMut τ name]
+      rw [EraseReturn, arcCloneSig_noMut τ hnb name]
       simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy, arcSpec, eraseTy,
         LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
     erw [wpWith_cast_ret _ hret_eq]
@@ -2046,7 +2096,20 @@ theorem arcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only
     pl_steps
     iframe Hth
-    have hno_mut := arcCloneSig_noMut τ name
+    have hno_mut : i.fd.hasMutSignature = Bool.false := by
+      rw [hi_fd]; exact arcCloneSig_noMut τ hnb name
+    have hno_proj : i.fd.hasProjSig = Bool.false := by
+      rw [hi_fd]
+      dsimp only [arcCloneSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
+      simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
+      dsimp only [LLBCSharp.Ty.hasBorrows]
+      rw [arcSpec_hasBorrows_eq, hnb]
+      rfl
+    have hlen_vs' : ([PL.Cell.ptr ⟨bi, 0⟩] : PL.PLVal).length = i.fd.retTy.sizeof := by
+      rw [hi_fd]; rfl
+    have hv_sz' : (LLBC.Val.adt (arcSpec τ) (.prod (.nat arcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩]).sizeof =
+        i.fd.retTy.sizeof := by
+      rw [hi_fd]; rfl
     have hplain_ret : OwnPlainValTy (.adt (arcSpec τ))
         (.adt (arcSpec τ) (.prod (.nat arcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
         (.adt "Arc" (.prod (.nat arcid) (.nat cid_new))) :=
@@ -2055,11 +2118,17 @@ theorem arcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have htm_ret : TyMatchesLLBC i.fd.retTy
         (.adt (arcSpec τ) (.prod (.nat arcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
         (.adt "Arc" (.prod (.nat arcid) (.nat cid_new))) := by
-      rw [hi_fd]; exact .plain rfl hplain_ret
+      rw [hi_fd]
+      exact .plain
+        (by simpa [arcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, LLBCSharp.Ty.hasBorrows,
+          arcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows,
+          toSymbolicTy_hasBorrows] using hnb)
+        hplain_ret
     dsimp only [arcCloneSigOf] at hi_fd
-    extern_post_plain_auto
-      (.adt (arcSpec τ) (.prod (.nat arcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
-      (.adt "Arc" (.prod (.nat arcid) (.nat cid_new))) $$ [Htok_new] [Hpost]
+    iapply (UnsafeAutomation.extern_post_plain
+        (.adt (arcSpec τ) (.prod (.nat arcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
+        (.adt "Arc" (.prod (.nat arcid) (.nat cid_new)))
+        hno_mut hlen_vs' rfl rfl hv_sz' htm_ret (by rw [hi_fd]; rfl)) $$ [Htok_new] [Hpost]
     · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
       isplitl []; · ipureintro; exact ⟨rfl, rfl⟩
       · isplitl []; · ipureintro; rfl
@@ -2075,11 +2144,12 @@ theorem arcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
       imod Hpost with HΨ
       imodintro
       have hwrap := wrapReturnData_eq_of_noMut (E := SpecE)
-        (arcCloneSigOf τ name).toSymbolicStub (arcCloneSig_noMut τ name) (arcid, cid_new)
+        (arcCloneSigOf τ name).toSymbolicStub (arcCloneSig_noMut τ hnb name) (arcid, cid_new)
       dsimp only [arcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal,
         arcSpec, LLBC.AdtSpec.name, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, LLBC.toModelVal] at hwrap
       irevert HΨ; erw [hwrap]; iintro $
-    · simp_abs_interp
+    · simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
+      simp_abs_interp
       iapply BigSepL.bigSepL_singleton.mpr
       dsimp only [Prod.fst, Prod.snd]
       simp only [beq_self_eq_true, ↓reduceIte, List.map]
@@ -2195,6 +2265,7 @@ theorem arcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
   intro _ harc_adt hm
   refine externFnBodySound_unary_shr' (ef := arcDerefExternOf τ hnb name)
     (fLean := arcDerefFnOf τ hnb name) hfind_sem rfl rfl rfl ?_
+    (hnb_in := by dsimp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]; rw [arcSpec_hasBorrows_eq]; exact hnb)
   intro instGS γt E hsub i _ hi_fd x ℓ_pl F_in q_r v_in a _ hv_in_llbc hhvs_eq hx_shr
     hshr_plain hv_sz calleeEnv b_r localBlocks' retBlock hlen_lb henv
   letI := instGS
@@ -2496,16 +2567,27 @@ theorem arcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           iframe Hreg Haddr_out Haddr Hsync_inv Hderef_tok Ha_r Htok_keep Hrem_r
         imodintro
         iframe Hth
+        have hno_mut : i.fd.hasMutSignature = Bool.false := by
+          rw [hi_fd]; exact arcDerefSig_noMut τ hnb name
+        have hno_proj : i.fd.hasProjSig = Bool.false := by
+          rw [hi_fd]
+          dsimp only [arcDerefSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
+          simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
+          dsimp only [LLBCSharp.Ty.hasBorrows]
+          rw [arcSpec_hasBorrows_eq, hnb]
+          rfl
         unfold funSpecPost
+        simp only [hno_mut, hno_proj, Bool.false_eq_true, ↓reduceIte]
         rw [hi_fd, hv_in_llbc, hx_shr]
-        simp only [arcDerefSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasMutSignature,
-          toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, List.any, List.map, Bool.or_false,
-          hasMutBorrows_eq_false_of_hasBorrows_false hnb, Bool.false_eq_true, ↓reduceIte]
+        dsimp only [arcDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
         iexists (.borrowShr ℓ_out), hv_in, [], [(0, ℓ_out, F_out, u_shr)]
         isplitl []
         · ipureintro
           refine ⟨rfl, rfl, rfl, rfl, .shr hnb, rfl, ?_⟩
-          exact List.Forall₂.cons ⟨rfl, rfl, hshr_sym, hshr_sym.sizeof_eq⟩ .nil
+          refine List.Forall₂.cons ⟨rfl, rfl, ?_⟩ .nil
+          dsimp only
+          simp only [hnb, Bool.false_eq_true, ↓reduceIte]
+          exact ⟨hshr_sym, hshr_sym.sizeof_eq⟩
         isplitl []
         · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
           isplitl []
@@ -2526,11 +2608,11 @@ theorem arcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           dsimp only [arcDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy] at hwrap
           rw [LLBCSharp.toDataVal_ref_eq, toDataVal_dataToEraseTy, hz_out] at hwrap
           irevert HΨ; erw [hwrap]; iintro $
-        dsimp only [List.zip, List.zipWith_cons_cons, List.zipWith_nil_left]
+        dsimp only [List.zip, List.map, List.zipWith_cons_cons, List.zipWith_nil_left]
         iapply BigSepL.bigSepL_singleton.mpr
         dsimp only [Prod.fst, Prod.snd]
         rw [show LLBC.toModelVal (arcSpec τ).model x = .prod (.nat arcid) (.nat cid) from hm_eq]
-        simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
+        simp only [toSymbolicTy, List.flatMap_cons, List.flatMap_nil, List.append_nil,
           llbcLoansAt, shrTokAt, List.filter, beq_self_eq_true, List.map, Bool.not_false]
         iapply (arc_deref_absInterp γt E ℓ_out F_out u_shr ℓ_pl F_in
           (.adtShr (arcSpec τ) (.prod (.nat arcid) (.nat cid)) aux_r)) $$ Hreclaim
@@ -2819,10 +2901,15 @@ theorem arcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     let _ : LLBC.Iris.LLBCGS hlc GF := LLBC.Iris.LLBCGS.ofBase lp.adtEnv lp.adtEnv_wf
     HasArcAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasArcMagicSpecs MSpecs →
-    ExternFnBodySound st MSpecs lp (arcDropExternOf τ name) := by
-  intro _ harc_adt hm
+    ∀ (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false := by rfl),
+      ExternFnBodySound st MSpecs lp (arcDropExternOf τ name) := by
+  intro _ harc_adt hm _hnb
   refine externFnBodySound_unary_plain' (ef := arcDropExternOf τ name)
-    (fLean := arcDropFnOf τ name) hfind_sem rfl rfl rfl rfl ?_
+    (fLean := arcDropFnOf τ name) hfind_sem rfl rfl
+    (by simpa [LLBC.FunSig.toSymbolicStub, toSymbolicTy, LLBCSharp.Ty.hasBorrows,
+      arcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows,
+      toSymbolicTy_hasBorrows] using _hnb)
+    rfl ?_
   intro instGS γt E hsub i _ hi_fd x vs_in v_arg_llbc _ _ hhvs_eq _
     hplain_in calleeEnv b_a localBlocks' retBlock hlen_lb henv
   letI := instGS
@@ -2960,34 +3047,70 @@ theorem arcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
       dsimp only
       pl_steps
       iframe Hth
+      have hno_mut : i.fd.hasMutSignature = Bool.false := by
+        rw [hi_fd]
+        dsimp only [arcDropSigOf, LLBC.FunSig.toSymbolicStub]
+        simp only [FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+          LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+        exact arcSpec_hasMutBorrows τ _hnb
+      have hno_proj : i.fd.hasProjSig = Bool.false := by
+        rw [hi_fd]
+        dsimp only [arcDropSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
+        simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
+        rw [arcSpec_hasBorrows_eq, _hnb]
+        rfl
+      have hlen_vs' : ([PL.Cell.lit .unit] : PL.PLVal).length = i.fd.retTy.sizeof := by
+        rw [hi_fd]; rfl
+      have hv_sz' : (LLBC.Val.lit .unit).sizeof = i.fd.retTy.sizeof := by
+        rw [hi_fd]; rfl
       have htm_ret : TyMatchesLLBC i.fd.retTy (.lit .unit) (.lit .unit) := by
         rw [hi_fd]; exact .plain rfl .unit
       dsimp only [arcDropSigOf] at hi_fd
-      extern_post_plain_auto (.lit .unit) (.lit .unit) $$ [] [HΨ]
+      iapply (UnsafeAutomation.extern_post_plain (.lit .unit) (.lit .unit)
+          hno_mut hlen_vs' rfl rfl hv_sz' htm_ret (by rw [hi_fd]; rfl)) $$ [] [HΨ]
       · rw [show PL.Lit.unit = PL.compileLit .unit from rfl]
         iapply (ownVal_lit_intro γt .unit)
       · imodintro
         have hwrap := wrapReturnData_eq_of_noRegions (E := SpecE) (arcDropSigOf τ name).toSymbolicStub rfl ()
         dsimp only [arcDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal] at hwrap
         irevert HΨ; erw [hwrap]; iintro $
-      · simp_abs_interp
+      · simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
+        simp_abs_interp
         iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
     · simp only [decide_eq_false hc1, Bool.false_eq_true, ↓reduceIte]
       rw [show (if c_read = 1 then (1 : Int) else 0) = 0 from by simp [hc1]]
       dsimp only [PL.PLVal.int]
       pl_steps
       iframe Hth
+      have hno_mut : i.fd.hasMutSignature = Bool.false := by
+        rw [hi_fd]
+        dsimp only [arcDropSigOf, LLBC.FunSig.toSymbolicStub]
+        simp only [FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+          LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+        exact arcSpec_hasMutBorrows τ _hnb
+      have hno_proj : i.fd.hasProjSig = Bool.false := by
+        rw [hi_fd]
+        dsimp only [arcDropSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
+        simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
+        rw [arcSpec_hasBorrows_eq, _hnb]
+        rfl
+      have hlen_vs' : ([PL.Cell.lit .unit] : PL.PLVal).length = i.fd.retTy.sizeof := by
+        rw [hi_fd]; rfl
+      have hv_sz' : (LLBC.Val.lit .unit).sizeof = i.fd.retTy.sizeof := by
+        rw [hi_fd]; rfl
       have htm_ret : TyMatchesLLBC i.fd.retTy (.lit .unit) (.lit .unit) := by
         rw [hi_fd]; exact .plain rfl .unit
       dsimp only [arcDropSigOf] at hi_fd
-      extern_post_plain_auto (.lit .unit) (.lit .unit) $$ [] [HΨ]
+      iapply (UnsafeAutomation.extern_post_plain (.lit .unit) (.lit .unit)
+          hno_mut hlen_vs' rfl rfl hv_sz' htm_ret (by rw [hi_fd]; rfl)) $$ [] [HΨ]
       · rw [show PL.Lit.unit = PL.compileLit .unit from rfl]
         iapply (ownVal_lit_intro γt .unit)
       · imodintro
         have hwrap := wrapReturnData_eq_of_noRegions (E := SpecE) (arcDropSigOf τ name).toSymbolicStub rfl ()
         dsimp only [arcDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal] at hwrap
         irevert HΨ; erw [hwrap]; iintro $
-      · simp_abs_interp
+      · simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
+        simp_abs_interp
         iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 /-! #### 5. `arc_try_unwrap` Soundness (Single `cas(ptr, 1, 0)`) -/
@@ -3021,7 +3144,11 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ExternFnBodySound st MSpecs lp (arcTryUnwrapExternOf τ name) := by
   intro _ harc_adt hm
   refine externFnBodySound_unary_plain' (ef := arcTryUnwrapExternOf τ name)
-    (fLean := arcTryUnwrapFnOf τ name) hfind_sem rfl rfl rfl rfl ?_
+    (fLean := arcTryUnwrapFnOf τ name) hfind_sem rfl rfl
+    (by simpa [LLBC.FunSig.toSymbolicStub, toSymbolicTy, LLBCSharp.Ty.hasBorrows,
+      arcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows,
+      toSymbolicTy_hasBorrows] using hnb)
+    rfl ?_
   intro instGS γt E hsub i _ hi_fd x vs_in v_arg_llbc _ _ hhvs_eq _
     hplain_in calleeEnv b_a localBlocks' retBlock hlen_lb henv
   letI := instGS
@@ -3301,12 +3428,16 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
       have htm_ret : TyMatchesLLBC i.fd.retTy
           (.left v_own (.adt (arcSpec τ))) (.inl hv_in) := by
         rw [hi_fd]
-        exact .plain (by simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-          LLBCSharp.Ty.hasBorrows, hnb]) hplain_ret
+        exact .plain (by simpa [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+          LLBCSharp.Ty.hasBorrows, arcSpec, LLBC.AdtSpec.regionArgs,
+          LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows] using hnb)
+          hplain_ret
       have hshr_nil : llbcShrLeaves (toSymbolicTy (.sum τ (.adt (arcSpec τ))))
           (.left v_own (.adt (arcSpec τ))) (.inl hv_in) = [] := by
         exact llbcShrLeaves_eq_nil_of_hasBorrows_false
-          (by simp [toSymbolicTy, LLBCSharp.Ty.hasBorrows, hnb]) _ _
+          (by simpa [toSymbolicTy, LLBCSharp.Ty.hasBorrows, arcSpec, LLBC.AdtSpec.regionArgs,
+            LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows] using hnb)
+          _ _
       have hllbc_ret : (v_own.left (.adt (arcSpec τ))).isLLBC = true := by
         simpa [LLBC.Val.isLLBC] using hllbc_T
       have hloan_ret : (v_own.left (.adt (arcSpec τ))).hasOuterLoan = false := by
@@ -3314,14 +3445,51 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
       have hsz_ret : (v_own.left (.adt (arcSpec τ))).sizeof =
           ((toSymbolicTy τ).sum (.adt (arcSpec τ))).sizeof := by
         simp [LLBC.Val.sizeof, LLBCSharp.Ty.sizeof, LLBC.Ty.sizeof, hvsz, LLBC.AdtSpec.sizeof]
-      dsimp only [arcTryUnwrapSigOf] at hi_fd
+      have hno_mut : i.fd.hasMutSignature = Bool.false := by
+        rw [hi_fd]
+        dsimp only [arcTryUnwrapSigOf, LLBC.FunSig.toSymbolicStub]
+        simp only [FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+          LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+        have h1 : (arcSpec τ).hasMutBorrowsIn (arcSpec τ).allRegions = Bool.false :=
+          arcSpec_hasMutBorrows τ hnb
+        have h2 : (toSymbolicTy τ).hasMutBorrows = Bool.false :=
+          hasMutBorrows_eq_false_of_hasBorrows_false hnb
+        rw [h1, h2]; rfl
+      have hno_proj : i.fd.hasProjSig = Bool.false := by
+        rw [hi_fd]
+        dsimp only [arcTryUnwrapSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
+        simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
+        dsimp only [LLBCSharp.Ty.hasBorrows]
+        rw [arcSpec_hasBorrows_eq, hnb]
+        rfl
+      have hlen_vs' : (PL.Cell.false :: vs_T).length = i.fd.retTy.sizeof := by
+        rw [hi_fd]
+        simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+          LLBCSharp.Ty.sizeof, hlen_vs_T, hmax_l, Nat.add_comm]
+      have hv_sz' : (LLBC.Val.left v_own (.adt (arcSpec τ))).sizeof = i.fd.retTy.sizeof := by
+        rw [hi_fd]
+        simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+          LLBCSharp.Ty.sizeof, LLBC.Val.sizeof, hvsz, hmax_l, LLBC.AdtSpec.sizeof]
+        have := τ.sizeof_pos
+        have hsz_arc : (LLBC.Ty.adt (arcSpec τ)).sizeof = 1 := rfl
+        rw [hsz_arc]; omega
+      have hshr_nil : llbcShrLeaves i.fd.retTy (.left v_own (.adt (arcSpec τ))) (.inl hv_in) = [] := by
+        rw [hi_fd]
+        exact llbcShrLeaves_eq_nil_of_hasBorrows_false
+          (by dsimp only [LLBC.FunSig.toSymbolicStub, toSymbolicTy, LLBCSharp.Ty.hasBorrows]
+              rw [arcSpec_hasBorrows_eq, hnb])
+          _ _
       ihave Hown_T : LLBC.Iris.ownVal γt v_own vs_T $$ [HI_own_T]
       · erw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]
         iapply (LLBC.Iris.evalTySem_own_iff_ownVal hplain_own_llbc).mp
         iexact HI_own_T
       irevert Hown_T; unfold LLBC.Iris.ownVal
       iintro ⟨Hconc_T, Hcells_T⟩
-      extern_post_plain_auto (.left v_own (.adt (arcSpec τ))) (.inl hv_in) $$
+      iapply (UnsafeAutomation.extern_post_plain
+          (.left v_own (.adt (arcSpec τ))) (.inl hv_in)
+          hno_mut hlen_vs' (by simp [LLBC.Val.isLLBC, hplain_own_llbc.to_ownPlainValLLBC.isLLBC])
+          (by simp [LLBC.Val.hasOuterLoan, hplain_own_llbc.to_ownPlainValLLBC.hasOuterLoan_false])
+          hv_sz' htm_ret hshr_nil) $$
         [Hconc_T Hcells_T] [HΨ]
       · unfold LLBC.Iris.ownVal
         dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
@@ -3342,7 +3510,8 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
         dsimp only [arcTryUnwrapSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal] at hwrap
         rw [toDataVal_dataToEraseTy, hz_out] at hwrap
         irevert HΨ; erw [hwrap]; iintro $
-      · simp_abs_interp
+      · simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
+        simp_abs_interp
         iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
     · -- Branch `cas_ok = 0`: return `.inr a` with untouched `arcCloneTok γ_cl cid 1`!
       subst hw_cas
@@ -3370,16 +3539,48 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
       have htm_ret : TyMatchesLLBC i.fd.retTy
           (.right v_arc τ) (.inr (.adt "Arc" (.prod (.nat arcid) (.nat cid)))) := by
         rw [hi_fd]
-        exact .plain (by simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-          LLBCSharp.Ty.hasBorrows, hnb]) hplain_ret
+        exact .plain (by simpa [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+          LLBCSharp.Ty.hasBorrows, arcSpec, LLBC.AdtSpec.regionArgs,
+          LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows] using hnb)
+          hplain_ret
       have hshr_nil : llbcShrLeaves (toSymbolicTy (.sum τ (.adt (arcSpec τ))))
           (.right v_arc τ) (.inr (.adt "Arc" (.prod (.nat arcid) (.nat cid)))) = [] := by
         exact llbcShrLeaves_eq_nil_of_hasBorrows_false
-          (by simp [toSymbolicTy, LLBCSharp.Ty.hasBorrows, hnb]) _ _
+          (by simpa [toSymbolicTy, LLBCSharp.Ty.hasBorrows, arcSpec, LLBC.AdtSpec.regionArgs,
+            LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows] using hnb)
+          _ _
       have hmax_v_arc : max τ.sizeof v_arc.sizeof = τ.sizeof := by
         simp [v_arc, LLBC.Val.sizeof, Nat.max_eq_left hsz_pos]
-      dsimp only [arcTryUnwrapSigOf] at hi_fd
-      extern_post_plain_auto (.right v_arc τ) (.inr (.adt "Arc" (.prod (.nat arcid) (.nat cid))))
+      have hno_mut : i.fd.hasMutSignature = Bool.false := by
+        rw [hi_fd]
+        dsimp only [arcTryUnwrapSigOf, LLBC.FunSig.toSymbolicStub]
+        simp only [FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+          LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+        have h1 : (arcSpec τ).hasMutBorrowsIn (arcSpec τ).allRegions = Bool.false :=
+          arcSpec_hasMutBorrows τ hnb
+        have h2 : (toSymbolicTy τ).hasMutBorrows = Bool.false :=
+          hasMutBorrows_eq_false_of_hasBorrows_false hnb
+        rw [h1, h2]; rfl
+      have hno_proj : i.fd.hasProjSig = Bool.false := by
+        rw [hi_fd]
+        dsimp only [arcTryUnwrapSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
+        simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
+        dsimp only [LLBCSharp.Ty.hasBorrows]
+        rw [arcSpec_hasBorrows_eq, hnb]
+        rfl
+      have hlen_vs' : (PL.Cell.true :: PL.Cell.ptr { blockId := bi } :: pad_r).length = i.fd.retTy.sizeof := by
+        rw [hi_fd]
+        simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+          LLBCSharp.Ty.sizeof, hpad_len, hmax_l]
+        omega
+      have hv_sz' : (v_arc.right τ).sizeof = i.fd.retTy.sizeof := by
+        rw [hi_fd]
+        simp [LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+          LLBCSharp.Ty.sizeof, LLBC.Val.sizeof, v_arc, LLBC.AdtSpec.sizeof, hmax_l]
+      have hshr_nil' : llbcShrLeaves i.fd.retTy (v_arc.right τ) (.inr (.adt "Arc" (.prod (.nat arcid) (.nat cid)))) = [] := by
+        rw [hi_fd]; exact hshr_nil
+      iapply (UnsafeAutomation.extern_post_plain (.right v_arc τ) (.inr (.adt "Arc" (.prod (.nat arcid) (.nat cid))))
+          hno_mut hlen_vs' rfl rfl hv_sz' htm_ret hshr_nil')
         $$ [Htok_cid] [Hpost]
       · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
         isplitl []
@@ -3414,7 +3615,8 @@ theorem arcTryUnwrap_externFnBodySound {hlc : HasLC} {st : Stuckness}
         dsimp only [arcTryUnwrapSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal,
           arcSpec, LLBC.AdtSpec.name, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, LLBC.toModelVal] at hwrap
         irevert HΨ; erw [hwrap]; iintro $
-      · simp_abs_interp
+      · simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
+        simp_abs_interp
         iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 end ArcSoundness

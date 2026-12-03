@@ -108,9 +108,9 @@ private theorem rblg_rebalance_pairs {γt : LLBC.ThreadId} {L : Loan → LLBC.Lo
       rw [show (fun ℓ' => if ℓ' == ℓ_X then none else g' ℓ') = g_tgt from rfl]
       iframe HX' HG₁
 
-theorem rblg_abs_rebalance {γt : LLBC.ThreadId} {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} {ℓ₁ : Loan}
-    {a₁ : PL.Addr} {u_s : LLBC.Val} {hv_s : DataVal} (hS₁ : S ℓ₁ = some (u_s, hv_s)) {v_k : Val}
-    (hnb : valNoBorrowMutNode v_k = Bool.true) (hm : ValMatchesLLBCShr L S ρ v_k u_s hv_s)
+theorem rblg_abs_rebalance {γt : LLBC.ThreadId} {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
+    {ρ : DataEnv} {ℓ₁ : Loan} {a₁ : PL.Addr} {u_s : LLBC.Val} {hv_s : DataVal} (hS₁ : S ℓ₁ = some (u_s, hv_s)) {v_k : Val}
+    (hnb : valNoBorrowMutNode v_k = Bool.true) (hm : ValMatchesLLBCShr L S ρ v_k u_s hv_s S_sym)
     (hnd : v_k.allLoansShr.Nodup) (hℓ₁k : ℓ₁ ∉ v_k.allLoansShr)
     (xs : List (Loan × Loan))
     (hxs_A : ∀ p ∈ xs, p.1 ∈ v_k.allLoansShr) (hxs_X : ∀ p ∈ xs, p.2 ∉ v_k.allLoansShr ∧ p.2 ≠ ℓ₁)

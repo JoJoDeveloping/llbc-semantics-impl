@@ -377,4 +377,44 @@ theorem reorg_mut_wpPure (x : Int) :
 
 end ManualReorgWPTests
 
+/-! ## 7. `absPermProjs` & `absClearSymB` Regression Tests (`rev-stage1a-core` `P2-1`) -/
+
+def idEitherMutFd : FunDecl where
+  name := "id_either_mut"
+  regions := [0]
+  params := [("x", .sum (.refMut 0 .int) .unit)]
+  locals := []
+  retVar := "ret"
+  retTy := .sum (.refMut 0 .int) .unit
+  body :=
+    .seq (.assign (.var "ret" (.sum (.refMut 0 .int) .unit))
+        (.op (.move (.var "x" (.sum (.refMut 0 .int) .unit)))))
+      .ret
+
+#compile_llbc [idEitherMutFd] idEitherMutFd
+
+#print id_either_mut
+#print axioms id_either_mut_borrow_checks
+
+def testRegAdt (ρ : RegionVar) : LeanDev.LLBC.AdtSpec :=
+  .mk "TestRegAdt" .nil 0 .unit
+    { isFreeze := Bool.true, isSend := Bool.false, isSync := Bool.false }
+    [ρ] [none]
+
+def dropRefRegAdtFd : FunDecl where
+  name := "drop_ref_reg_adt"
+  regions := [0, 1]
+  params := [("x", .ref 1 (.adt (testRegAdt 0)))]
+  locals := []
+  retVar := "ret"
+  retTy := .unit
+  body :=
+    .seq (.assign (.var "ret" .unit) (.op (.lit .unit)))
+      .ret
+
+#compile_llbc [dropRefRegAdtFd] dropRefRegAdtFd
+
+#print drop_ref_reg_adt
+#print axioms drop_ref_reg_adt_borrow_checks
+
 end LeanDev.Elab.Tests

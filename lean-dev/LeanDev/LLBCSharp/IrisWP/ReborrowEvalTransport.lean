@@ -47,6 +47,12 @@ theorem rblg_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : DataEnv} {ℓ₀ �
     · cases hr; rw [← hρ σ' hnf]; exact .sym σ' τ'
     · cases hs with | sym _ _ _ _ => cases hr; rw [← hρ σ' hnf]; exact .sym σ' τ'
     · cases hs with | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
+  | symB σ' τ' =>
+    have hnf : ¬ Ω_l.FreshSym σ' := hns σ' (by simp [Val.containsSym])
+    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
+    · cases hr; rw [← hρ σ' hnf]; exact .symB σ' τ'
+    · cases hs with | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
+    · cases hs with | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
   | bot τ | loanMut _ τ | ignored τ =>
     refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
     · cases hr <;> constructor

@@ -833,6 +833,93 @@ structure SemAdtEntry (hlc : HasLC) (GF : BundledGFunctors) [LLBCBaseGS hlc GF] 
   hSync : s.flags.isSync = Bool.true →
     ∀ mv aux q a γt γt', ModelValHasTy mv s.model →
       (adtShr γt q a mv aux ⊢ adtShr γt' q a mv aux)
+  projKeyOf : ModelVal → ModelVal → ModelVal := fun _ _ => .unit
+  shrProjKeyOf : ModelVal → ModelVal → ModelVal := fun _ _ => .unit
+  shareKeyed : s.regionArgs ≠ [] →
+    ∀ {E : CoPset} {γt : ThreadId} {a : PL.Addr} {mv ownAux : ModelVal} {vs : PL.PLVal},
+      vs.length = s.sizeof →
+      ⊢ (a ↦slice vs) ∗ adtOwn γt mv ownAux vs ={E}=∗
+        ∃ shrAux, ⌜shrProjKeyOf mv shrAux = projKeyOf mv ownAux⌝ ∗ adtShr γt 1 a mv shrAux
+    := by intro h; exact absurd rfl h
+  unshareKeyed : s.regionArgs ≠ [] →
+    ∀ {E : CoPset} {γt : ThreadId} {a : PL.Addr} {mv shrAux : ModelVal},
+      ↑syncN ⊆ E →
+      ⊢ adtShr γt 1 a mv shrAux ={E}=∗
+        ∃ ownAux' vs', ⌜vs'.length = s.sizeof ∧ projKeyOf mv ownAux' = shrProjKeyOf mv shrAux⌝ ∗
+          (a ↦slice vs') ∗ adtOwn γt mv ownAux' vs'
+    := by intro h; exact absurd rfl h
+  adtProj : (idx : Nat) → ThreadId → (key : ModelVal) → DataVal → IProp GF :=
+    fun _ _ _ _ => iprop(False)
+  hProjSend : s.flags.isSend = Bool.true →
+    ∀ idx key gb γt γt', adtProj idx γt key gb ⊢ adtProj idx γt' key gb
+    := by intros; exact BI.entails_refl
+  hProjTy : ∀ idx key gb γt,
+    adtProj idx γt key gb ⊢
+      ⌜match s.regionBackModels[idx]? with
+       | some (some bm) => DataValHasTy gb (modelTyToBackDataTy s.name bm)
+       | _ => gb = .lit .unit⌝
+    := by intros; iintro H; iexfalso; iexact H
+  forgetBackVal : (idx : Nat) → ModelVal → DataVal := fun idx _ => adtForgetBackVal s idx
+  hForget :
+    ∀ {E : CoPset} {γt : ThreadId} {mv ownAux : ModelVal} {vs : PL.PLVal}, ↑syncN ⊆ E →
+      ⊢ adtOwn γt mv ownAux vs ={E}=∗
+        [∗list] idx ∈ List.range s.regionArgs.length,
+          adtProj idx γt (projKeyOf mv ownAux) (forgetBackVal idx mv)
+    := by intros; iintro _; imodintro; change iprop(emp) ⊢ _; exact BI.entails_refl
+  hForgetVal :
+    ∀ idx mv, forgetBackVal idx mv = adtForgetBackVal s idx
+    := by intros; rfl
+
+/-- Derived keyed `share` lemma dispatching on `s.regionArgs.isEmpty`. -/
+theorem SemAdtEntry.share_keyed {s : AdtSpec} (entry : SemAdtEntry hlc GF s)
+    {E : CoPset} {γt : ThreadId} {a : PL.Addr} {mv ownAux : ModelVal} {vs : PL.PLVal}
+    (hlen : vs.length = s.sizeof) :
+    ⊢ (a ↦slice vs) ∗ entry.adtOwn γt mv ownAux vs ={E}=∗
+      ∃ shrAux,
+        ⌜s.regionArgs ≠ [] → entry.shrProjKeyOf mv shrAux = entry.projKeyOf mv ownAux⌝ ∗
+        entry.adtShr γt 1 a mv shrAux := by
+  cases hrs : s.regionArgs with
+  | cons _ _ =>
+    have hne : s.regionArgs ≠ [] := by simp [hrs]
+    iintro H
+    imod entry.shareKeyed hne hlen $$ H with ⟨%shrAux, %hkey, Hshr⟩
+    imodintro
+    iexists shrAux
+    isplit; · ipureintro; intro _; exact hkey
+    iexact Hshr
+  | nil =>
+    iintro H
+    imod entry.share hlen $$ H with ⟨%shrAux, Hshr⟩
+    imodintro
+    iexists shrAux
+    isplit; · ipureintro; intro h; exact absurd rfl h
+    iexact Hshr
+
+/-- Derived keyed `unshare` lemma dispatching on `s.regionArgs.isEmpty`. -/
+theorem SemAdtEntry.unshare_keyed {s : AdtSpec} (entry : SemAdtEntry hlc GF s)
+    {E : CoPset} {γt : ThreadId} {a : PL.Addr} {mv shrAux : ModelVal}
+    (hsub : ↑syncN ⊆ E) :
+    ⊢ entry.adtShr γt 1 a mv shrAux ={E}=∗
+      ∃ ownAux' vs',
+        ⌜vs'.length = s.sizeof ∧
+          (s.regionArgs ≠ [] → entry.projKeyOf mv ownAux' = entry.shrProjKeyOf mv shrAux)⌝ ∗
+        (a ↦slice vs') ∗ entry.adtOwn γt mv ownAux' vs' := by
+  cases hrs : s.regionArgs with
+  | cons _ _ =>
+    have hne : s.regionArgs ≠ [] := by simp [hrs]
+    iintro Hshr
+    imod entry.unshareKeyed hne hsub $$ Hshr with ⟨%ownAux', %vs', %hp, Hsl, Hown⟩
+    imodintro
+    iexists ownAux', vs'
+    isplit; · ipureintro; exact ⟨hp.1, fun _ => hp.2⟩
+    iframe Hsl Hown
+  | nil =>
+    iintro Hshr
+    imod entry.unshare hsub $$ Hshr with ⟨%ownAux', %vs', %hlen, Hsl, Hown⟩
+    imodintro
+    iexists ownAux', vs'
+    isplit; · ipureintro; exact ⟨hlen, fun h => absurd rfl h⟩
+    iframe Hsl Hown
 
 /-- Empty `SemAdtEntry` (uninhabited: `adtOwn := False`, `adtShr := False`). -/
 def SemAdtEntry.empty (s : AdtSpec) : SemAdtEntry hlc GF s where
@@ -845,6 +932,12 @@ def SemAdtEntry.empty (s : AdtSpec) : SemAdtEntry hlc GF s where
   unshare _ := by iintro H; iexfalso; iexact H
   hSend _ _ _ _ _ _ _ := by iintro H; iexact H
   hSync _ _ _ _ _ _ _ _ := by iintro H; iexact H
+  shareKeyed := by intros; iintro ⟨_, H⟩; iexfalso; iexact H
+  unshareKeyed := by intros; iintro H; iexfalso; iexact H
+  hProjSend _ _ _ _ _ _ := BI.entails_refl
+  forgetBackVal := fun idx _ => adtForgetBackVal s idx
+  hForget := by intros; iintro H; iexfalso; iexact H
+  hForgetVal := fun _ _ => rfl
 
 /-- Open semantic ADT environment mapping `(s : AdtSpec)` and interpreted type arguments
     to a `SemAdtEntry hlc GF s`. -/
@@ -855,7 +948,7 @@ abbrev SemAdtEnv (hlc : HasLC) (GF : BundledGFunctors) [LLBCBaseGS hlc GF] : Typ
 def SemAdtEnv.empty : SemAdtEnv hlc GF :=
   fun s _ => SemAdtEntry.empty s
 
-/-- Well-formedness of a `SemAdtEnv`: `Send` and `Sync` soundness given well-typed `args`. -/
+/-- Well-formedness of a `SemAdtEnv`: `Send`, `Sync`, and `adtProj` `Send` soundness given well-typed `args`. -/
 structure WellFormedSemAdtEnv (adtEnv : SemAdtEnv hlc GF) : Prop where
   send_sound : ∀ (s : AdtSpec) (args : List (Ty × SemTyInterp hlc GF)),
     (∀ p ∈ args, (p.1.isSend = Bool.true → IsSemSend p.1 p.2) ∧
@@ -869,12 +962,19 @@ structure WellFormedSemAdtEnv (adtEnv : SemAdtEnv hlc GF) : Prop where
     s.flags.isSync = Bool.true →
     ∀ mv aux q a γt γt', ModelValHasTy mv s.model →
       ((adtEnv s args).adtShr γt q a mv aux ⊢ (adtEnv s args).adtShr γt' q a mv aux)
+  projSend_sound : ∀ (s : AdtSpec) (args : List (Ty × SemTyInterp hlc GF)),
+    (∀ p ∈ args, (p.1.isSend = Bool.true → IsSemSend p.1 p.2) ∧
+                 (p.1.isSync = Bool.true → IsSemSync p.1 p.2)) →
+    s.flags.isSend = Bool.true →
+    ∀ idx key gb γt γt',
+      ((adtEnv s args).adtProj idx γt key gb ⊢ (adtEnv s args).adtProj idx γt' key gb)
 
-/-- Any `SemAdtEnv` whose entries unconditionally satisfy `hSend`/`hSync` is automatically well-formed. -/
+/-- Any `SemAdtEnv` whose entries unconditionally satisfy `hSend`/`hSync`/`hProjSend` is automatically well-formed. -/
 theorem WellFormedSemAdtEnv.ofEntries (adtEnv : SemAdtEnv hlc GF) :
     WellFormedSemAdtEnv adtEnv where
   send_sound s args _ := (adtEnv s args).hSend
   sync_sound s args _ := (adtEnv s args).hSync
+  projSend_sound s args _ := (adtEnv s args).hProjSend
 
 theorem WellFormedSemAdtEnv.empty :
     WellFormedSemAdtEnv (SemAdtEnv.empty (hlc := hlc) (GF := GF)) :=
@@ -1472,8 +1572,8 @@ def evalTyListSem (adtEnv : SemAdtEnv hlc GF) : TyList → List (Ty × SemTyInte
 
 /-- Evaluate an `AdtSpec` to its `SemAdtEntry` under `adtEnv`. -/
 def evalAdtSpecSem (adtEnv : SemAdtEnv hlc GF) : (s : AdtSpec) → SemAdtEntry hlc GF s
-  | .mk name args szm1 model flags =>
-    adtEnv (.mk name args szm1 model flags) (evalTyListSem adtEnv args)
+  | .mk name args szm1 model flags rs bms =>
+    adtEnv (.mk name args szm1 model flags rs bms) (evalTyListSem adtEnv args)
 
 /-- Evaluate an `LLBC.Ty` to a `SemTyInterp` under `adtEnv` by mutual structural recursion. -/
 def evalTySem (adtEnv : SemAdtEnv hlc GF) : Ty → SemTyInterp hlc GF
@@ -4043,7 +4143,7 @@ theorem llbcThread_alloc_empty :
 
 /-- Helper: construct a dummy `Ty` with `sizeof = sz` whenever `1 ≤ sz`. -/
 def dummyTyOfSize (sz : Nat) : Ty :=
-  .mkAdt "" [] sz .unit ⟨Bool.true, Bool.true, Bool.true⟩
+  .mkAdt "" [] sz .unit { isFreeze := Bool.true, isSend := Bool.true, isSync := Bool.true }
 
 @[simp]
 theorem sizeof_dummyTyOfSize {sz : Nat} (hpos : 1 ≤ sz) :

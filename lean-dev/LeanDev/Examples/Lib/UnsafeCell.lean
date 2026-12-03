@@ -146,28 +146,16 @@ theorem dataToEraseTy_eq_of_toDataValD_eq (σ : LLBCSharp.Ty)
 theorem mutBorrowDataTysAt_eq_nil_of_hasBorrows_false {σ : LLBCSharp.Ty}
     (hnb : σ.hasBorrows = Bool.false) (ρ : LLBC.RegionVar) :
     σ.mutBorrowDataTysAt ρ = [] := by
-  induction σ with
-  | bool | int | unit | rawPtr _ | adt _ => rfl
-  | unsafeCell _ ih =>
-    simp only [LLBCSharp.Ty.hasBorrows] at hnb
-    simp [LLBCSharp.Ty.mutBorrowDataTysAt, ih hnb]
-  | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
-    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
-    simp [LLBCSharp.Ty.mutBorrowDataTysAt, ih₀ hnb.1, ih₁ hnb.2]
-  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
+  simp only [LLBCSharp.Ty.mutBorrowDataTysAt,
+    LLBCSharp.IrisWP.Ty.directMutDataTysAt_eq_nil_of_hasBorrows_false ρ hnb,
+    LLBCSharp.IrisWP.Ty.projMutDataTysAt_eq_nil_of_hasMutBorrows_false ρ
+      (LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hnb),
+    List.append_nil]
 
 theorem hasMutBorrows_eq_false_of_hasBorrows_false {σ : LLBCSharp.Ty}
     (hnb : σ.hasBorrows = Bool.false) :
-    σ.hasMutBorrows = Bool.false := by
-  induction σ with
-  | bool | int | unit | rawPtr _ | adt _ => rfl
-  | unsafeCell _ ih =>
-    simp only [LLBCSharp.Ty.hasBorrows] at hnb
-    simp [LLBCSharp.Ty.hasMutBorrows, ih hnb]
-  | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
-    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
-    simp [LLBCSharp.Ty.hasMutBorrows, ih₀ hnb.1, ih₁ hnb.2]
-  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
+    σ.hasMutBorrows = Bool.false :=
+  LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false hnb
 
 theorem llbcShrLeaves_eq_nil_of_hasBorrows_false :
     ∀ {σ : LLBCSharp.Ty} (_hnb : σ.hasBorrows = Bool.false) (v : LLBC.Val) (hv : DataVal),
@@ -214,7 +202,7 @@ theorem eraseReturn_oneRegion {E : Effect} {fd : LLBCSharp.FunDecl} {ρ : LLBC.R
     (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ])
     {inTys outTys : List DataTy}
     (hin : fd.retTy.mutBorrowDataTysAt ρ = inTys)
-    (hout : ((fd.params.map Prod.snd).flatMap fun τ => τ.mutBorrowDataTysAt ρ) = outTys) :
+    (hout : fd.backOutDataTysAt ρ = outTys) :
     EraseReturn E fd = (eraseTy fd.retTy × EraseBackClosure E inTys outTys) := by
   simp [EraseReturn, hm, hr, EraseBackTuple, hin, hout]
 
@@ -236,14 +224,8 @@ theorem wpWith_cast {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
 
 private theorem tyMatchesLLBC_of_hasBorrows_false {τ : LLBCSharp.Ty} (hnb : τ.hasBorrows = Bool.false)
     {v : LLBC.Val} {hv : DataVal} (h : LLBCSharp.IrisWP.TyMatchesLLBC τ v hv) :
-    OwnPlainValTy τ v hv := by
-  induction h with
-  | plain _ hp => exact hp
-  | pair _ _ ih0 ih1 =>
-    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
-    exact .pair (ih0 hnb.1) (ih1 hnb.2)
-  | «mut» => simp [LLBCSharp.Ty.hasBorrows] at hnb
-  | shr => simp [LLBCSharp.Ty.hasBorrows] at hnb
+    OwnPlainValTy τ v hv :=
+  LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb h
 
 private theorem ownVal_borrowMut {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     (γt : LLBC.ThreadId) (ℓ_pl : LLBC.Loan) (a : PL.Addr) (v : LLBC.Val) :
@@ -268,8 +250,7 @@ private theorem wrapReturnData_eq_of_noRegions (fd : LLBCSharp.FunDecl) (h : fd.
 
 private theorem wrapBackTuple_singleton {E : Effect} (fd : LLBCSharp.FunDecl) {ρ : LLBC.RegionVar}
     (hr : fd.regions = [ρ]) (b : EraseBackTuple E fd fd.regions)
-    (b' : EraseBackClosure E (fd.retTy.mutBorrowDataTysAt ρ)
-      ((fd.params.map Prod.snd).flatMap fun τ => τ.mutBorrowDataTysAt ρ))
+    (b' : EraseBackClosure E (fd.retTy.mutBorrowDataTysAt ρ) (fd.backOutDataTysAt ρ))
     (hb : HEq b b') :
     wrapBackTuple fd fd.regions b = [wrapBackClosure _ _ b'] := by
   revert b hb
@@ -288,7 +269,7 @@ private theorem wrapReturnData_oneRegion (fd : LLBCSharp.FunDecl) {ρ : LLBC.Reg
     (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ])
     {inTys outTys : List DataTy}
     (hin : fd.retTy.mutBorrowDataTysAt ρ = inTys)
-    (hout : ((fd.params.map Prod.snd).flatMap fun τ => τ.mutBorrowDataTysAt ρ) = outTys)
+    (hout : fd.backOutDataTysAt ρ = outTys)
     (x : eraseTy fd.retTy) (b : EraseBackClosure SpecE inTys outTys) :
     wrapReturnData fd
       (cast (eraseReturn_oneRegion (E := SpecE) hm hr hin hout).symm (x, b)) =
@@ -462,43 +443,40 @@ private theorem getShrSig_hasMut (τ : LLBC.Ty) (name : String) :
   simp [unsafeCellGetSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasMutSignature]
 
 private theorem getMutBackInTys_eq {τ : LLBC.Ty}
-    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
+    (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     (unsafeCellGetMutSigOf τ name).toSymbolicStub.retTy.mutBorrowDataTysAt 0 =
       [eraseTyData (toSymbolicTy τ)] := by
   simp [unsafeCellGetMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb]
+    LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt]
 
 private theorem getMutBackOutTys_eq {τ : LLBC.Ty}
-    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
-    (((unsafeCellGetMutSigOf τ name).toSymbolicStub.params.map Prod.snd).flatMap
-        (fun τ' => τ'.mutBorrowDataTysAt 0)) = [DataTy.cellId] := by
+    (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
+    (unsafeCellGetMutSigOf τ name).toSymbolicStub.backOutDataTysAt 0 = [DataTy.cellId] := by
   simp [unsafeCellGetMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb]
+    FunDecl.backOutDataTysAt, LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt]
 
 private theorem fromMutBackInTys_eq {τ : LLBC.Ty}
-    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
+    (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     (unsafeCellFromMutSigOf τ name).toSymbolicStub.retTy.mutBorrowDataTysAt 0 = [DataTy.cellId] := by
   simp [unsafeCellFromMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb]
+    LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt]
 
 private theorem fromMutBackOutTys_eq {τ : LLBC.Ty}
-    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
-    (((unsafeCellFromMutSigOf τ name).toSymbolicStub.params.map Prod.snd).flatMap
-        (fun τ' => τ'.mutBorrowDataTysAt 0)) = [eraseTyData (toSymbolicTy τ)] := by
+    (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
+    (unsafeCellFromMutSigOf τ name).toSymbolicStub.backOutDataTysAt 0 = [eraseTyData (toSymbolicTy τ)] := by
   simp [unsafeCellFromMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb]
+    FunDecl.backOutDataTysAt, LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt]
 
 private theorem getShrBackInTys_eq (τ : LLBC.Ty) (name : String) :
     (unsafeCellGetSigOf τ name).toSymbolicStub.retTy.mutBorrowDataTysAt 0 = [] := by
   simp [unsafeCellGetSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt]
+    LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt]
 
 private theorem getShrBackOutTys_eq {τ : LLBC.Ty}
-    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
-    (((unsafeCellGetSigOf τ name).toSymbolicStub.params.map Prod.snd).flatMap
-        (fun τ' => τ'.mutBorrowDataTysAt 0)) = [] := by
+    (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
+    (unsafeCellGetSigOf τ name).toSymbolicStub.backOutDataTysAt 0 = [] := by
   simp [unsafeCellGetSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb]
+    FunDecl.backOutDataTysAt, LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt]
 
 /-- Cast-free ITree body of `unsafe_cell_new<T>`. -/
 def unsafeCellNewCore (τ : LLBC.Ty) (x : eraseTy (toSymbolicTy τ)) :

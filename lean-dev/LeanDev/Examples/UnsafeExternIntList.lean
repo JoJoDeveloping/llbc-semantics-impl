@@ -165,6 +165,7 @@ def intListSemAdtEntry {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBase
     cases LLBC.ofModelVal (.list .int) mv <;> cases LLBC.ofModelVal (.list .nat) aux <;> iintro $
   hSync _ mv aux _ _ _ _ _ := by
     cases LLBC.ofModelVal (.list .int) mv <;> cases LLBC.ofModelVal (.list .nat) aux <;> iintro $
+  hForget := by intros; iintro _; imodintro; exact BI.entails_refl
 
 def intListAdtEnv {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] :
     LLBC.Iris.SemAdtEnv hlc GF :=
@@ -836,6 +837,8 @@ theorem listLen_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp listLenExtern := by
   refine externFnBodySound_unary_shr' (hlc := hlc) (st := st) (GF := GF)
     (MSpecs := fun _ => MagicSpecs.empty) (ef := listLenExtern) (fLean := listLenFn) hfind (hbody := ?_)
+    (hnb_in := by simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, intListSpec,
+      LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows])
   intro instGS γt E hsub i hi_fn hi_fd args ℓ_pl F_in q v_in a
     hi_pls hi_ll hi_hvs hi_shr hp_in hsz_in calleeEnv b_xs localBlocks' retBlock hlb hlu
   letI := instGS
@@ -867,12 +870,31 @@ theorem listLen_externFnBodySound {hlc : HasLC} {st : Stuckness}
   erw [cast_eq, wpWith_ret, wrapReturnData_eq_of_noMut _ rfl]
   simp only [listLenSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.toDataVal]
   iintro Hwp
-  extern_post_plain_auto (.lit (.int (args.length : Int))) (.lit (.int (args.length : Int))) $$ [] [Hwp]
+  have hno_mut : i.fd.hasMutSignature = Bool.false := by
+    rw [hi_fd]
+    simp [listLenSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
+      LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, intListSpec,
+      LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.typeArgs,
+      LLBC.TyList.hasMutBorrowsIn]
+  have hno_proj : i.fd.hasProjSig = Bool.false := by
+    rw [hi_fd]
+    simp [listLenSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasProjSig,
+      LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows,
+      intListSpec, LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows]
+  dsimp only [listLenSig] at hi_fd
+  iapply (UnsafeAutomation.extern_post_plain
+      (.lit (.int (args.length : Int))) (.lit (.int (args.length : Int)))
+      hno_mut (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl)
+      (by rw [hi_fd]; exact .plain rfl (.int _)) (by rw [hi_fd]; rfl)) $$ [] [Hwp]
   · have hlit := ownVal_lit_intro (GF := GF) γt (.int (args.length : Int))
     dsimp only [PL.compileLit] at hlit
     iapply hlit
   · iexact Hwp
-  · rw [BI.BigSepL.bigSepL_singleton.to_eq]
+  · simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
+    rw [hi_fd]
+    dsimp only [listLenSig, LLBC.FunSig.toSymbolicStub, List.map, List.zip,
+      List.zipWith_cons_cons, List.zipWith_nil_left]
+    rw [BI.BigSepL.bigSepL_singleton.to_eq]
     dsimp only
     simp_abs_interp
     iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F_in _) $$ Haddr Htok
@@ -1002,6 +1024,8 @@ theorem listPopFront_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp listPopFrontExtern := by
   refine externFnBodySound_unary_mut' (hlc := hlc) (st := st) (GF := GF)
     (MSpecs := fun _ => MagicSpecs.empty) (ef := listPopFrontExtern) (fLean := listPopFrontFn) hfind (hbody := ?_)
+    (hnb_in := by simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, intListSpec,
+      LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows])
   intro instGS γt E hsub i hi_fn hi_fd args ℓ_pl v_in_llbc a
     hi_pls hv_eq hi_hvs hshr_nil hp_in calleeEnv b_xs localBlocks' retBlock hlb hlu
   letI := instGS
@@ -1054,7 +1078,10 @@ theorem listPopFront_externFnBodySound {hlc : HasLC} {st : Stuckness}
       (hlen_vs := by rw [hi_fd]; rfl)
       (hlen_v := by rw [hi_fd]; rfl)
       (hshr_empty := by simp [hi_fd, listPopFrontSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-        LLBCSharp.IrisWP.llbcShrLeaves]))
+        LLBCSharp.IrisWP.llbcShrLeaves])
+      (hno_proj := by rw [hi_fd]; simp [listPopFrontSig, LLBC.FunSig.toSymbolicStub,
+        LLBCSharp.FunDecl.hasProjSig, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy,
+        LLBCSharp.Ty.hasBorrows, intListSpec, LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows]))
       $$ [] Hwp [Ha_sl]
     · unfold LLBC.Iris.ownVal
       dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
@@ -1099,7 +1126,10 @@ theorem listPopFront_externFnBodySound {hlc : HasLC} {st : Stuckness}
         (hlen_vs := by rw [hi_fd]; rfl)
         (hlen_v := by rw [hi_fd]; rfl)
         (hshr_empty := by simp [hi_fd, listPopFrontSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-          LLBCSharp.IrisWP.llbcShrLeaves]))
+          LLBCSharp.IrisWP.llbcShrLeaves])
+        (hno_proj := by rw [hi_fd]; simp [listPopFrontSig, LLBC.FunSig.toSymbolicStub,
+          LLBCSharp.FunDecl.hasProjSig, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy,
+          LLBCSharp.Ty.hasBorrows, intListSpec, LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows]))
         $$ [] Hwp [Ha_sl Hnodes_t]
       · unfold LLBC.Iris.ownVal
         dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
@@ -1546,16 +1576,28 @@ private theorem listIndex_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} {E
         iexact Hk
       · iexact Haddr_ret
     · ipureintro; trivial
+  have hno_mut : i.fd.hasMutSignature = Bool.false := by
+    rw [hfd]
+    simp [listIndexSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasMutSignature,
+      LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, intListSpec,
+      LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.typeArgs,
+      LLBC.TyList.hasMutBorrowsIn]
+  have hno_proj : i.fd.hasProjSig = Bool.false := by
+    rw [hfd]
+    simp [listIndexSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.FunDecl.hasProjSig,
+      LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows,
+      intListSpec, LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows]
   unfold LLBCSharp.IrisWP.funSpecPost
+  simp only [hno_mut, hno_proj, Bool.false_eq_true, ↓reduceIte]
   rw [hfd]
-  dsimp only [listIndexSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-    LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, List.any, List.map]
-  simp only [Bool.or_false, Bool.false_eq_true, ↓reduceIte, List.length]
+  dsimp only [listIndexSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, List.length]
   iexists (.borrowShr ℓ_ret), (.lit (.int x_res)), [], [(0, ℓ_ret, PosFrac.const q, .lit (.int x_res))]
   isplitl []
   · ipureintro
     refine ⟨rfl, rfl, rfl, rfl, TyMatchesLLBC.shr rfl, rfl, ?_⟩
-    exact List.Forall₂.cons ⟨rfl, rfl, ShrPlainValTy.int _, rfl⟩ .nil
+    refine List.Forall₂.cons ⟨rfl, rfl, ?_⟩ .nil
+    dsimp only
+    exact ⟨ShrPlainValTy.int _, rfl⟩
   isplitl []
   · unfold LLBC.Iris.ownVal
     dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
@@ -1580,6 +1622,8 @@ theorem listIndex_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp listIndexExtern := by
   refine externFnBodySound_binary_shr_plain' (hlc := hlc) (st := st) (GF := GF)
     (MSpecs := fun _ => MagicSpecs.empty) (ef := listIndexExtern) (fLean := listIndexFn) hfind (hbody := ?_)
+    (hnb₀ := by simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, intListSpec,
+      LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows])
   intro instGS γt E hsub i hi_fn hi_fd xs_arg idx_arg ℓ_pl F_in q v_in a vs_idx v_idx
     hi_pls hi_ll hi_hvs hi_shr hp_in hsz_in hp_idx calleeEnv b_xs b_idx localBlocks' retBlock hlb hlu
   letI := instGS
@@ -1731,9 +1775,19 @@ private theorem listIndexMut_externFnBodySound_ok {hlc : HasLC} {st : Stuckness}
     with ⟨%ℓ_ret, #Haddr_ret⟩
   imodintro
   let x_res := (x_hd :: xs_tl)[idx_arg.toNat]'hlt_nat
-  extern_post_mut_0_auto (.borrowMut ℓ_ret (.lit (.int x_res))) (.lit (.int x_res))
-    (LLBCSharp.wrapBackClosure [LLBCSharp.DataTy.int] [LLBCSharp.DataTy.adt "IntList" (.list .int)]
-      (fun x' => .ret ((x_hd :: xs_tl).set idx_arg.toNat x')))
+  iapply (extern_post_mut_0' (ρ := 0) (.borrowMut ℓ_ret (.lit (.int x_res))) (.lit (.int x_res))
+      (LLBCSharp.wrapBackClosure [LLBCSharp.DataTy.int] [LLBCSharp.DataTy.adt "IntList" (.list .int)]
+        (fun x' => .ret ((x_hd :: xs_tl).set idx_arg.toNat x')))
+      (by rw [hfd]; exact .mut rfl (.int _))
+      (hregs := by rw [hfd]; rfl)
+      (hmut := by rw [hfd]; rfl)
+      (hlen_vs := by rw [hfd]; rfl)
+      (hlen_v := by rw [hfd]; rfl)
+      (hshr_empty := by simp [hfd, listIndexMutSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
+        LLBCSharp.IrisWP.llbcShrLeaves])
+      (hno_proj := by rw [hfd]; simp [listIndexMutSig, LLBC.FunSig.toSymbolicStub,
+        LLBCSharp.FunDecl.hasProjSig, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy,
+        LLBCSharp.Ty.hasBorrows, intListSpec, LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows]))
     $$ [Hk] Hwp [Ha_back' Hclose]
   · unfold LLBC.Iris.ownVal
     dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
@@ -1742,7 +1796,11 @@ private theorem listIndexMut_externFnBodySound_ok {hlc : HasLC} {st : Stuckness}
     · iexists ⟨(bi_hd :: ptrs_tl)[idx_arg.toNat]'hidx_lt, 0⟩
       iframe Haddr_ret
       rw [LLBC.Iris.ownValCells.eq_def]; dsimp only [PL.compileLit]; iexact Hk
-  · iapply (listIndexMutBack_concreteAbsInterpG hadt hlt_nat hplen_full)
+  · simp only [hfd, hv_eq, hshr_nil, listIndexMutSig, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
+      List.map, List.zip, List.zipWith_cons_cons, List.zipWith_nil_left, List.flatMap, List.flatten,
+      List.filter, beq_self_eq_true, Bool.not_false, ↓reduceIte, List.append]
+    iapply (listIndexMutBack_concreteAbsInterpG hadt hlt_nat hplen_full)
       $$ Haddr Haddr_ret Ha_back' Hclose
 
 theorem listIndexMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
@@ -1753,6 +1811,8 @@ theorem listIndexMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp listIndexMutExtern := by
   refine externFnBodySound_binary_mut_plain' (hlc := hlc) (st := st) (GF := GF)
     (MSpecs := fun _ => MagicSpecs.empty) (ef := listIndexMutExtern) (fLean := listIndexMutFn) hfind (hbody := ?_)
+    (hnb₀ := by simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, intListSpec,
+      LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows])
   intro instGS γt E hsub i hi_fn hi_fd xs_arg idx_arg ℓ_pl v_in_llbc a vs_idx v_idx
     hi_pls hi_ll hi_hvs hi_shr hp_in hp_idx calleeEnv b_xs b_idx localBlocks' retBlock hlb hlu
   letI := instGS

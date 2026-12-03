@@ -42,6 +42,12 @@ import LeanDev.Examples.UnsafeRc
 import LeanDev.Examples.UnsafeAtomicAndMutex
 import LeanDev.Examples.UnsafeSpawnAndScope
 import LeanDev.Examples.UnsafeArc
+import LeanDev.Examples.Lib.GhostKit
+import LeanDev.Examples.OptionMutLoop
+import LeanDev.Examples.UnsafeRefMut
+import LeanDev.Examples.UnsafeMutexGuard
+import LeanDev.Examples.UnsafeMutexGuardLoop
+import LeanDev.Examples.NestedMutSwapAdequacy
 
 namespace LeanDev.LLBC
 
@@ -86,6 +92,10 @@ def example_unsafe_rc : IO Unit := UnsafeRc.example_unsafe_rc
 def example_unsafe_atomic_and_mutex : IO Unit := UnsafeAtomicAndMutex.example_unsafe_atomic_and_mutex
 def example_unsafe_spawn_and_scope : IO Unit := UnsafeSpawnAndScope.example_unsafe_spawn_and_scope
 def example_unsafe_arc : IO Unit := UnsafeArc.example_unsafe_arc
+def example_option_mut_loop : IO Unit := OptionMutLoop.example_option_mut_loop
+def example_unsafe_refmut : IO Unit := UnsafeRefMut.example_unsafe_refmut
+def example_unsafe_mutex_guard : IO Unit := UnsafeMutexGuard.example_unsafe_mutex_guard
+def example_unsafe_mutex_guard_loop : IO Unit := UnsafeMutexGuardLoop.example_unsafe_mutex_guard_loop
 
 def runAllExamples : IO Unit := do
   example1
@@ -129,10 +139,14 @@ def runAllExamples : IO Unit := do
   example_unsafe_atomic_and_mutex
   example_unsafe_spawn_and_scope
   example_unsafe_arc
+  example_option_mut_loop
+  example_unsafe_refmut
+  example_unsafe_mutex_guard
+  example_unsafe_mutex_guard_loop
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 50 example entry points. -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 57 example entry points. -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -233,7 +247,21 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "arc_atomic_spawn_main" [])
       (initPLProgRtState UnsafeArc.aaLinkedProg.toPLProg) (fun v _ => v = .val [.lit (.int 42)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "arc_mutex_cell_main" [])
-      (initPLProgRtState UnsafeArc.mcLinkedProg.toPLProg) (fun v _ => v = .val [.lit (.int 42)]) :=
+      (initPLProgRtState UnsafeArc.mcLinkedProg.toPLProg) (fun v _ => v = .val [.lit (.int 42)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
+      (initPLRtState OptionMutLoop.prog) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main_refmut" [])
+      (initPLProgRtState UnsafeRefMut.refMutLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "forget_refmut_main" [])
+      (initPLProgRtState UnsafeRefMut.refMutLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "mutex_guard_main" [])
+      (initPLProgRtState UnsafeMutexGuard.mgLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "forget_guard_main" [])
+      (initPLProgRtState UnsafeMutexGuard.mgLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "arc_mutex_guard_spawn_main" [])
+      (initPLProgRtState UnsafeMutexGuard.amgLinkedProg.toPLProg) (fun v _ => v = .val [.lit (.int 130)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "loop_guard_main" [])
+      (initPLProgRtState UnsafeMutexGuardLoop.loopMgLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -283,7 +311,14 @@ theorem all_examples_main_adequate :
    UnsafeArc.arc_mutex_joinable_adequate,
    UnsafeArc.arc_mutex_detached_adequate,
    UnsafeArc.arc_atomic_spawn_adequate,
-   UnsafeArc.arc_mutex_cell_adequate⟩
+   UnsafeArc.arc_mutex_cell_adequate,
+   OptionMutLoop.main_adequate,
+   UnsafeRefMut.refmut_client_adequate,
+   UnsafeRefMut.forget_refmut_adequate,
+   UnsafeMutexGuard.mutex_guard_main_adequate,
+   UnsafeMutexGuard.forget_guard_adequate,
+   UnsafeMutexGuard.arc_mutex_guard_spawn_adequate,
+   UnsafeMutexGuardLoop.loop_guard_main_adequate⟩
 
 #print axioms all_examples_main_adequate
 

@@ -126,14 +126,16 @@ theorem mrec_bind_call_bind {F : Type} {Args Ret : F → Type} {E : Effect}
 /-! ## Live-State Schema & `restrictToState` Agreement Helpers -/
 
 def Val.findSymTy? (σ : SymId) : Val → Option DataTy
-  | .sym σ' τ => if σ' == σ then some (eraseTyData τ) else none
+  | .sym σ' τ | .symB σ' τ => if σ' == σ then some (eraseTyData τ) else none
   | .borrowMut _ v | .loanShr _ v | .left v _ | .right v _ => v.findSymTy? σ
   | .pair v₀ v₁ => (v₀.findSymTy? σ).orElse (fun _ => v₁.findSymTy? σ)
   | _ => none
 
 def State.findSymTy (Ω : State) (σ : SymId) : DataTy :=
   let fromEnv := (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun p => p.2.findSymTy? σ)
-  let fromAbs := Ω.abs.findSome? (fun A => A.vals.findSome? (Val.findSymTy? σ))
+  let fromAbs := Ω.abs.findSome? (fun A =>
+    (A.vals.findSome? (Val.findSymTy? σ)).orElse fun _ =>
+      A.projs.findSome? fun p => if p.symId == σ then some (eraseTyData p.ty) else none)
   (fromEnv.orElse (fun _ => fromAbs)).getD .int
 
 def State.liveIdentSchema (Ω : State) : List (Ident × DataTy) :=
@@ -198,6 +200,10 @@ theorem itree_bind_congr {E : Effect} {R S : Type} {t₁ t₂ : ITree E R} {k₁
     (ht : t₁ = t₂) (hk : ∀ r, k₁ r = k₂ r) : ITree.bind t₁ k₁ = ITree.bind t₂ k₂ := by
   subst ht; exact congrArg (ITree.bind t₁) (funext hk)
 
+theorem itree_bind_congr_left {E : Effect} {R S : Type} {t₁ t₂ : ITree E R} (k : R → ITree E S)
+    (ht : t₁ = t₂) : ITree.bind t₁ k = ITree.bind t₂ k := by
+  subst ht; rfl
+
 theorem itree_later_congr {E : Effect} {R : Type} {t₁ t₂ : ITree E R} (ht : t₁ = t₂) :
     ITree.later t₁ = ITree.later t₂ := congrArg ITree.later ht
 
@@ -229,6 +235,14 @@ theorem prod_casesOn_eq_congr {A B α : Type _} (x : A × B) {f₁ f₂ : A → 
     (hf : ∀ a b, f₁ a b = f₂ a b) :
     Prod.casesOn (motive := fun _ => α) x f₁ = Prod.casesOn (motive := fun _ => α) x f₂ := by
   cases x with | mk a b => exact hf a b
+
+theorem sum_casesOn_apply {A B α : Type _} (x : A ⊕ B) (f : A ⊕ B → α) :
+    Sum.casesOn (motive := fun _ => α) x (fun a => f (Sum.inl a)) (fun b => f (Sum.inr b)) = f x := by
+  cases x <;> rfl
+
+theorem prod_casesOn_apply {A B α : Type _} (x : A × B) (f : A × B → α) :
+    Prod.casesOn (motive := fun _ => α) x (fun a b => f (a, b)) = f x := by
+  cases x; rfl
 
 theorem wrapBackClosure_eq_normalizeBackIn {E : Effect}
     (inTys outTys : List DataTy) (b : EraseBackClosure E inTys outTys) (b₀ : BackClosure E)
@@ -279,9 +293,11 @@ mutual
     | .cons hd tl => Lean.mkApp2 (Lean.mkConst ``LLBC.TyList.cons) (llbcTyToExpr hd) (llbcTyListToExpr tl)
 
   private def llbcAdtSpecToExpr : LLBC.AdtSpec → Lean.Expr
-    | .mk name args szm1 model flags =>
-      Lean.mkApp5 (Lean.mkConst ``LLBC.AdtSpec.mk)
-        (Lean.toExpr name) (llbcTyListToExpr args) (Lean.toExpr szm1) (Lean.toExpr model) (Lean.toExpr flags)
+    | .mk name args szm1 model flags regionArgs regionBackModels =>
+      Lean.mkAppN (Lean.mkConst ``LLBC.AdtSpec.mk)
+        #[Lean.toExpr name, llbcTyListToExpr args, Lean.toExpr szm1,
+          Lean.toExpr model, Lean.toExpr flags,
+          Lean.toExpr regionArgs, Lean.toExpr regionBackModels]
 
   private def llbcTyToExpr : LLBC.Ty → Lean.Expr
     | .bool => Lean.mkConst ``LLBC.Ty.bool
@@ -312,6 +328,7 @@ deriving instance Lean.ToExpr for Ident
 deriving instance Lean.ToExpr for Lit
 deriving instance Lean.ToExpr for Ty
 deriving instance Lean.ToExpr for Val
+deriving instance Lean.ToExpr for AbsProj
 deriving instance Lean.ToExpr for RegionAbs
 deriving instance Lean.ToExpr for ValStep
 deriving instance Lean.ToExpr for Hole
@@ -383,6 +400,26 @@ theorem option_casesOn_eq_congr {α β : Type _} (o : Option α) {fn₁ fn₂ : 
     Option.casesOn (motive := fun _ => β) o fn₁ fs₁ =
       Option.casesOn (motive := fun _ => β) o fn₂ fs₂ := by
   cases o <;> simp [hn, hs]
+
+theorem applyAbsBackWrap_nil {E : Effect} (σ : SymId)
+    (wrapA : RegionAbs → BackClosure E → BackClosure E) (ρ : SemEnv E) :
+    applyAbsBackWrap? σ wrapA [] ρ = some ρ := rfl
+
+theorem applyAbsBackWrap_skip {E : Effect} (σ : SymId)
+    (wrapA : RegionAbs → BackClosure E → BackClosure E)
+    (A : RegionAbs) (As : List RegionAbs) (ρ : SemEnv E)
+    (h : (A.projs.any (fun p => p.isProjLoans && (p.symId == σ))) = Bool.false) :
+    applyAbsBackWrap? σ wrapA (A :: As) ρ = applyAbsBackWrap? σ wrapA As ρ := by
+  simp [applyAbsBackWrap?, h]
+
+theorem applyAbsBackWrap_hit {E : Effect} (σ : SymId)
+    (wrapA : RegionAbs → BackClosure E → BackClosure E)
+    (A : RegionAbs) (As : List RegionAbs) (ρ : SemEnv E) (backA : BackClosure E)
+    (h : (A.projs.any (fun p => p.isProjLoans && (p.symId == σ))) = Bool.true)
+    (hget : ρ.getBack A.absId = some backA) :
+    applyAbsBackWrap? σ wrapA (A :: As) ρ =
+      applyAbsBackWrap? σ wrapA As (ρ.setBack A.absId (wrapA A backA)) := by
+  simp [applyAbsBackWrap?, h, hget]
 
 /-- Computable non-recursor boolean `DataVal` matcher for compiled ITrees. -/
 def matchBoolDataVal {α : Type} (dv : DataVal) (t f u : α) : α :=
@@ -569,6 +606,69 @@ theorem bind_matchDataValCases_lit {E : Effect} {R S : Type} (dv : DataVal)
 
 namespace Elab
 
+theorem eraseDataTy_eraseTyData (τ : Ty) :
+    eraseDataTy (eraseTyData τ) = eraseTy τ := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ => rfl
+  | ref _ _ ih | refMut _ _ ih => exact ih
+  | pair _ _ ih₀ ih₁ => dsimp [eraseDataTy, eraseTyData]; rw [ih₀, ih₁]
+  | sum _ _ ih₀ ih₁ => dsimp [eraseDataTy, eraseTyData]; rw [ih₀, ih₁]
+
+private theorem heq_prod_elim {A A' B B' : Type _} (hA : A = A') (hB : B = B')
+    (a : A) (b : B) (a' : A') (b' : B') (h : HEq (a, b) (a', b')) :
+    HEq a a' ∧ HEq b b' := by
+  subst hA hB; cases h; exact ⟨.rfl, .rfl⟩
+
+private theorem heq_sum_inl_inj {A A' B B' : Type _} (hA : A = A') (hB : B = B')
+    (a : A) (a' : A') (h : HEq (Sum.inl a : A ⊕ B) (Sum.inl a' : A' ⊕ B')) :
+    HEq a a' := by
+  subst hA hB; cases h; rfl
+
+private theorem heq_sum_inr_inj {A A' B B' : Type _} (hA : A = A') (hB : B = B')
+    (b : B) (b' : B') (h : HEq (Sum.inr b : A ⊕ B) (Sum.inr b' : A' ⊕ B')) :
+    HEq b b' := by
+  subst hA hB; cases h; rfl
+
+private theorem heq_sum_inl_inr_absurd {A A' B B' : Type _} (hA : A = A') (hB : B = B')
+    (a : A) (b' : B') (h : HEq (Sum.inl a : A ⊕ B) (Sum.inr b' : A' ⊕ B')) : False := by
+  subst hA hB; cases h
+
+private theorem heq_sum_inr_inl_absurd {A A' B B' : Type _} (hA : A = A') (hB : B = B')
+    (b : B) (a' : A') (h : HEq (Sum.inr b : A ⊕ B) (Sum.inl a' : A' ⊕ B')) : False := by
+  subst hA hB; cases h
+
+theorem toDataVal_eq_toDataValD (τ : Ty) (d : DataTy) (hd : eraseTyData τ = d)
+    (x : eraseTy τ) (x' : eraseDataTy d) (hx : HEq x x') :
+    toDataVal τ x = toDataValD d x' := by
+  subst hd
+  induction τ with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ =>
+    cases hx; rfl
+  | ref _ _ ih | refMut _ _ ih => exact ih x x' hx
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    rcases x with ⟨a, b⟩; rcases x' with ⟨a', b'⟩
+    obtain ⟨ha, hb⟩ := heq_prod_elim (eraseDataTy_eraseTyData τ₀).symm
+      (eraseDataTy_eraseTyData τ₁).symm a b a' b' hx
+    exact congr (congrArg DataVal.pair (ih₀ a a' ha)) (ih₁ b b' hb)
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    cases x with
+    | inl a =>
+      cases x' with
+      | inl a' =>
+        exact congrArg DataVal.inl (ih₀ a a' (heq_sum_inl_inj
+          (eraseDataTy_eraseTyData τ₀).symm (eraseDataTy_eraseTyData τ₁).symm a a' hx))
+      | inr b' =>
+        exact False.elim (heq_sum_inl_inr_absurd
+          (eraseDataTy_eraseTyData τ₀).symm (eraseDataTy_eraseTyData τ₁).symm a b' hx)
+    | inr b =>
+      cases x' with
+      | inl a' =>
+        exact False.elim (heq_sum_inr_inl_absurd
+          (eraseDataTy_eraseTyData τ₀).symm (eraseDataTy_eraseTyData τ₁).symm b a' hx)
+      | inr b' =>
+        exact congrArg DataVal.inr (ih₁ b b' (heq_sum_inr_inj
+          (eraseDataTy_eraseTyData τ₀).symm (eraseDataTy_eraseTyData τ₁).symm b b' hx))
+
 open Lean Meta Elab Command
 
 private def stage1OpaqueList : List Name :=
@@ -578,16 +678,28 @@ private def stage1OpaqueList : List Name :=
     ``LeanDev.ITree.ITree.call, ``LeanDev.ITree.ITree.trigger, ``LeanDev.ITree.ITree.translate,
     ``LeanDev.LLBCSharp.buildLoopITree, ``LeanDev.LLBCSharp.SemEnv.restrictToState,
     ``LeanDev.LLBCSharp.wrapFnToSem, ``LeanDev.LLBCSharp.wrapReturnData,
+    ``LeanDev.LLBCSharp.wrapFnToSemNested, ``LeanDev.LLBCSharp.wrapReturnDataNested,
     ``LeanDev.LLBCSharp.wrapBackClosure, ``LeanDev.LLBCSharp.normalizeBackIn,
+    ``LeanDev.LLBCSharp.applyAbsBackWrap?,
     ``LeanDev.LLBCSharp.SemEnv.getVar, ``LeanDev.LLBCSharp.SemEnv.getBack,
     ``LeanDev.LLBCSharp.SemEnv.setVar, ``LeanDev.LLBCSharp.SemEnv.setBack,
     ``LeanDev.LLBCSharp.matchBoolDataVal, ``LeanDev.LLBCSharp.matchSumDataVal,
     ``LeanDev.LLBCSharp.matchLitCases, ``LeanDev.LLBCSharp.matchDataValCases,
     ``LeanDev.LLBC.toModelVal, ``LeanDev.LLBC.ofModelVal ]
 
+/-- Curried `SemEnv`-taking ITree helpers whose equation patterns only inspect the first `arity - 1`
+    arguments. Keeping them irreducible in `llbcOpaqueSet` and unfolding without the trailing
+    `SemEnv` avoids Lean's `unfoldDefinition?` traversing large symbolic `SemEnv` terms. -/
+private def semEnvCurriedFns : List (Name × Nat) :=
+  [ (``LeanDev.LLBCSharp.translateOperandITree, 4),
+    (``LeanDev.LLBCSharp.translatePlaceITree, 4),
+    (``LeanDev.LLBCSharp.translatePlaceUpdateITree, 5),
+    (``LeanDev.LLBCSharp.translateRvalITree, 4) ]
+
 private def stage2ExtraOpaqueList : List Name :=
   [ ``Int.add, ``Int.sub, ``Int.mul, ``Int.neg, ``Int.ediv, ``Int.emod,
-    ``Int.le, ``Int.lt, ``Int.decEq, ``Int.decLe, ``Int.decLt ]
+    ``Int.le, ``Int.lt, ``Int.decEq, ``Int.decLe, ``Int.decLt ] ++
+  semEnvCurriedFns.map (·.1)
 
 def stage1OpaqueSet : NameHashSet :=
   stage1OpaqueList.foldl (fun s n => s.insert n) {}
@@ -609,8 +721,24 @@ def withOpaqueConsts {α : Type} (names : NameHashSet) (x : MetaM α) : MetaM α
 
 private def whnfWithMatchers (e : Expr) : MetaM Expr := do
   let mut cur ← withTransparency .default (whnf e)
-  for _ in [:8] do
+  for _ in [:24] do
     let some nm := cur.getAppFn.constName? | break
+    if let some (_, arity) := semEnvCurriedFns.find? (·.1 == nm) then
+      let args := cur.getAppArgs
+      if args.size >= arity then
+        if let some (.defnInfo dinfo) := (← getEnv).find? nm then
+          let prefixArgs := args[:arity - 1].toArray
+          let suffixArgs := args[arity - 1:].toArray
+          let val := dinfo.value.instantiateLevelParams dinfo.levelParams cur.getAppFn.constLevels!
+          let mut rhs ← withTransparency .default (whnf (val.beta prefixArgs))
+          for _ in [:8] do
+            let some rnm := rhs.getAppFn.constName? | break
+            unless ← isMatcher rnm do break
+            let some (.defnInfo rinfo) := (← getEnv).find? rnm | break
+            let rval := rinfo.value.instantiateLevelParams rinfo.levelParams rhs.getAppFn.constLevels!
+            rhs ← withTransparency .default (whnf (rval.beta rhs.getAppArgs))
+          cur ← withTransparency .default (whnf (mkAppN rhs suffixArgs).headBeta)
+          continue
     unless ← isMatcher nm do break
     let some (.defnInfo dinfo) := (← getEnv).find? nm | break
     let val := dinfo.value.instantiateLevelParams dinfo.levelParams cur.getAppFn.constLevels!
@@ -915,11 +1043,32 @@ partial def decodeValWithProof (extra : NameHashSet) (isDataTy : Bool) (tyExpr d
     let t₀ ← mkAppM eraseName #[τ₀]
     return (← mkAppOptM ``Sum.inr #[some t₀, none, some b'],
       ← mkCongrArg (mkConst ``LeanDev.LLBCSharp.DataVal.inr) pb)
-  | LeanDev.LLBCSharp.toDataVal _ x =>
+  | LeanDev.LLBCSharp.toDataVal τ_src x =>
     if ← isDefEq (← mkAppM toName #[tyExpr, x]) dvExpr then return (x, ← mkEqRefl dvExpr)
+    if isDataTy then
+      if ← isDefEq (← mkAppM ``LeanDev.LLBCSharp.eraseTyData #[τ_src]) tyExpr then
+        let xTy ← inferType x
+        let xD ← mkAppM ``LeanDev.LLBCSharp.eraseDataTy #[tyExpr]
+        if ← isDefEq xTy xD then
+          let pf ← mkAppOptM ``LeanDev.LLBCSharp.Elab.toDataVal_eq_toDataValD
+            #[some τ_src, some tyExpr, some (← mkEqRefl tyExpr), some x, some x,
+              some (← mkAppOptM ``HEq.rfl #[some xTy, some x])]
+          let pPre ← mkEqRefl dvExpr
+          return (x, ← mkEqTrans (← mkEqSymm pf) pPre)
     throwError "decodeValWithProof: mismatched toDataVal {dv}"
-  | LeanDev.LLBCSharp.toDataValD _ x =>
+  | LeanDev.LLBCSharp.toDataValD d_src x =>
     if ← isDefEq (← mkAppM toName #[tyExpr, x]) dvExpr then return (x, ← mkEqRefl dvExpr)
+    if !isDataTy then
+      let ty_s ← stripRefTy extra tyExpr
+      if ← isDefEq (← mkAppM ``LeanDev.LLBCSharp.eraseTyData #[ty_s]) d_src then
+        let xTy ← inferType x
+        let xE ← mkAppM ``LeanDev.LLBCSharp.eraseTy #[ty_s]
+        if ← isDefEq xTy xE then
+          let pf ← mkAppOptM ``LeanDev.LLBCSharp.Elab.toDataVal_eq_toDataValD
+            #[some ty_s, some d_src, some (← mkEqRefl d_src), some x, some x,
+              some (← mkAppOptM ``HEq.rfl #[some xTy, some x])]
+          let pPre ← mkEqRefl dvExpr
+          return (x, ← mkEqTrans pf pPre)
     throwError "decodeValWithProof: mismatched toDataValD {dv}"
   | LeanDev.LLBCSharp.defaultValOfDataTy _ =>
     return (← mkAppM defName #[tyExpr], ← mkAppM defThm #[tyExpr])
@@ -1075,14 +1224,16 @@ theorem synthesizeMergeAbsITree_eq_some {E : Effect} {R : Type} (A₀ A₁ A : R
     (h₁ : ρ.getBack A₁.absId = some back₁) (h₀ : ρ.getBack A₀.absId = some back₀) :
     synthesizeMergeAbsITree A₀ A₁ A k ρ =
       k (ρ.setBack A.absId (fun inVals =>
-        let inTable := A.loansMutData.zip inVals
-        let argsFor₁ := A₁.loansMutData.map (lookupLoanDataVal inTable)
+        let inTable := A.inSlotData.zip inVals
+        let argsFor₁ := A₁.inSlotData.map (lookupSlotDataVal inTable)
         ITree.bind (back₁ argsFor₁) fun outVals₁ =>
-          let outTable₁ := A₁.borrowsMutData.zip outVals₁
-          let argsFor₀ := A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable))
+          let outTable₁ := A₁.outSlotData.zip outVals₁
+          let argsFor₀ := A₀.inSlotData.map
+            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable))
           ITree.bind (back₀ argsFor₀) fun outVals₀ =>
-            let outTable₀ := A₀.borrowsMutData.zip outVals₀
-            .ret (A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁))))) := by
+            let outTable₀ := A₀.outSlotData.zip outVals₀
+            let mergedOutVals := A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
+            .ret mergedOutVals)) := by
   simp [synthesizeMergeAbsITree, h₁, h₀]
 
 theorem option_rec_dep_some {α β : Type _} {P : Option α → Sort _}
@@ -1176,6 +1327,11 @@ private def unwrapSemEnvProj (extra : NameHashSet) (fieldIdx : Nat) (projName : 
         return some (eff, ρ)
   return none
 
+private def mkDefEqProofOf (u : Level) (α a b : Expr) : Expr :=
+  if a == b then mkApp2 (mkConst ``Eq.refl [u]) α a
+  else mkAppN (mkConst ``id [Level.zero])
+    #[mkApp3 (mkConst ``Eq [u]) α a b, mkApp2 (mkConst ``Eq.refl [u]) α a]
+
 private def mkEqTransFast (h₁ h₂ : Expr) : MetaM Expr := do
   let t₁ ← whnfCore (← inferType h₁).consumeMData
   let t₂ ← whnfCore (← inferType h₂).consumeMData
@@ -1184,6 +1340,11 @@ private def mkEqTransFast (h₁ h₂ : Expr) : MetaM Expr := do
     if α == β && b₁ == b₂ then
       let u ← getLevel α
       return mkAppN (mkConst ``Eq.trans [u]) #[α, a, b₁, c, h₁, h₂]
+    else if α == β then
+      let u ← getLevel α
+      let hBridge := mkDefEqProofOf u α b₁ b₂
+      let h₁' := mkAppN (mkConst ``Eq.trans [u]) #[α, a, b₁, b₂, h₁, hBridge]
+      return mkAppN (mkConst ``Eq.trans [u]) #[α, a, b₂, c, h₁', h₂]
     else mkEqTrans h₁ h₂
   | _, _ => mkEqTrans h₁ h₂
 
@@ -1192,6 +1353,10 @@ private def mkCongrArgFast (f h : Expr) : MetaM Expr := mkCongrArg f h
 private def mkAppMFast (n : Name) (xs : Array Expr) : MetaM Expr := mkAppM n xs
 
 private def mkAppOptMFast (n : Name) (xs : Array (Option Expr)) : MetaM Expr := mkAppOptM n xs
+
+private def mkDefEqProof (a b : Expr) : MetaM Expr := do
+  if a == b then mkEqRefl a
+  else return mkAppN (mkConst ``id [Level.zero]) #[← mkEq a b, ← mkEqRefl a]
 
 private def matchGetVarAppCore? (extra : NameHashSet) (t : Expr) :
     MetaM (Option (Expr × Expr × Expr)) := do
@@ -1223,6 +1388,36 @@ private def matchGetBackApp? (extra : NameHashSet) (e : Expr) :
   if let some res ← matchGetBackAppCore? extra e then return some res
   matchGetBackAppCore? extra (← llbcWhnf extra e)
 
+private def mkCongrArgSafe (f a b ps : Expr) : MetaM Expr := do
+  let fTy ← whnfForall (← inferType f)
+  if fTy.isArrow then
+    mkCongrArgFast f ps
+  else
+    let outTy ← whnf fTy.bindingBody!
+    mkAppOptMFast ``congrArg #[some fTy.bindingDomain!, some outTy, some a, some b, some f, some ps]
+
+private def normRegionAbs (extra : NameHashSet) (a : Expr) : MetaM Expr := do
+  let aW ← stage1Whnf extra a
+  match_expr aW with
+  | LeanDev.LLBCSharp.RegionAbs.mk id regs vals projs waits childOutTys =>
+    let id' ← stage1Whnf extra id
+    let regs' ← match ← whnfList? extra regs with
+      | some rs => mkListExpr (mkConst ``Nat) (← rs.mapM (stage1Whnf extra))
+      | none => pure regs
+    let vals' ← match ← whnfList? extra vals with
+      | some vs => mkListExpr (mkConst ``LeanDev.LLBCSharp.Val) (← vs.mapM (stage1Whnf extra))
+      | none => pure vals
+    let projs' ← match ← whnfList? extra projs with
+      | some ps => mkListExpr (mkConst ``LeanDev.LLBCSharp.AbsProj) (← ps.mapM (stage1Whnf extra))
+      | none => pure projs
+    let waits' ← stage1Whnf extra waits
+    let childOutTys' ← stage1Whnf extra childOutTys
+    return mkAppN (mkConst ``LeanDev.LLBCSharp.RegionAbs.mk)
+      #[id', regs', vals', projs', waits', childOutTys']
+  | _ => return aW
+
+mutual
+
 private partial def resolveGetVarRestrict (extra : NameHashSet) (e : Expr)
     (w? : Option Expr := none) : MetaM (Option (Expr × Expr)) := do
   let opt ← match ← matchGetVarAppCore? extra e with
@@ -1234,7 +1429,8 @@ private partial def resolveGetVarRestrict (extra : NameHashSet) (e : Expr)
   let peelVarStep := fun (next : Expr) (pf₁ : Expr) => do
     if let some (res, pf₂) ← resolveGetVarRestrict extra next then
       return some (res, ← mkEqTransFast pf₁ pf₂)
-    return some (← llbcWhnf extra next, pf₁)
+    let nextW ← llbcWhnf extra next
+    return some (nextW, ← mkEqTransFast pf₁ (← mkDefEqProof next nextW))
   let rec tryRho (ρCur : Expr) (triedWhnf : Bool) : MetaM (Option (Expr × Expr)) := do
     match_expr ρCur with
     | LeanDev.LLBCSharp.SemEnv.empty _ =>
@@ -1245,18 +1441,18 @@ private partial def resolveGetVarRestrict (extra : NameHashSet) (e : Expr)
       let eqB ← stage1Whnf extra (← mkAppM ``BEq.beq #[k₁, k])
       if eqB.isAppOf ``Bool.true then
         let someE ← mkAppOptM ``Option.some #[some (mkConst ``LeanDev.LLBCSharp.DataVal), some dv]
-        let pf ← mkAppOptM ``LeanDev.LLBCSharp.semEnv_getVar_setVar_self
-          #[some eff, some ρ₀, some k₁, some k, some dv, some (← mkEqRefl (mkConst ``Bool.true))]
+        let pf := mkAppN (mkConst ``LeanDev.LLBCSharp.semEnv_getVar_setVar_self)
+          #[eff, ρ₀, k₁, k, dv, (← mkEqRefl (mkConst ``Bool.true))]
         return some (someE, pf)
       else if eqB.isAppOf ``Bool.false then
-        let pf₁ ← mkAppOptM ``LeanDev.LLBCSharp.semEnv_getVar_setVar_ne
-          #[some eff, some ρ₀, some k₁, some k, some dv, some (← mkEqRefl (mkConst ``Bool.false))]
-        peelVarStep (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[ρ₀, k]) pf₁
+        let pf₁ := mkAppN (mkConst ``LeanDev.LLBCSharp.semEnv_getVar_setVar_ne)
+          #[eff, ρ₀, k₁, k, dv, (← mkEqRefl (mkConst ``Bool.false))]
+        peelVarStep (mkApp3 (mkConst ``LeanDev.LLBCSharp.SemEnv.getVar) eff ρ₀ k) pf₁
       else return none
     | LeanDev.LLBCSharp.SemEnv.setBack _ ρ₀ a b =>
-      let pf₁ ← mkAppOptM ``LeanDev.LLBCSharp.semEnv_getVar_setBack
-        #[some eff, some ρ₀, some a, some b, some k]
-      peelVarStep (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[ρ₀, k]) pf₁
+      let pf₁ := mkAppN (mkConst ``LeanDev.LLBCSharp.semEnv_getVar_setBack)
+        #[eff, ρ₀, a, b, k]
+      peelVarStep (mkApp3 (mkConst ``LeanDev.LLBCSharp.SemEnv.getVar) eff ρ₀ k) pf₁
     | LeanDev.LLBCSharp.SemEnv.restrictToState _ ω ρ₀ =>
       let k' ← stage1Whnf extra k
       let idOpt? : Option Expr := match_expr k' with
@@ -1287,9 +1483,21 @@ private partial def resolveGetVarRestrict (extra : NameHashSet) (e : Expr)
         peelVarStep (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[ρ₀, k]) pf₁
       | _ => return none
     | _ =>
-      if triedWhnf then return none
-      tryRho (← llbcWhnf extra ρCur) true
-  tryRho (← whnfCore ρ) false
+      if triedWhnf then
+        let (ρUnstuck, pfRho) ← llbcWhnfUnstuck extra ρCur
+        if ρUnstuck != ρCur then
+          let semTy ← mkAppM ``LeanDev.LLBCSharp.SemEnv #[eff]
+          let getFn ← withLocalDeclD `r semTy fun r => do
+            mkLambdaFVars #[r] (mkApp3 (mkConst ``LeanDev.LLBCSharp.SemEnv.getVar) eff r k)
+          let pStep ← mkCongrArgSafe getFn ρCur ρUnstuck pfRho
+          peelVarStep (mkApp3 (mkConst ``LeanDev.LLBCSharp.SemEnv.getVar) eff ρUnstuck k) pStep
+        else return none
+      else
+        tryRho (← llbcWhnf extra ρCur) true
+  let some (res, pf) ← tryRho (← whnfCore ρ) false | return none
+  let some (_, lhs, _) := (← inferType pf).eq? | return some (res, pf)
+  if lhs == e then return some (res, pf)
+  return some (res, ← mkEqTransFast (← mkDefEqProof e lhs) pf)
 
 private partial def resolveGetBackRestrict (extra : NameHashSet) (e : Expr)
     (w? : Option Expr := none) : MetaM (Option (Expr × Expr)) := do
@@ -1302,7 +1510,8 @@ private partial def resolveGetBackRestrict (extra : NameHashSet) (e : Expr)
   let peelBackStep := fun (next : Expr) (pf₁ : Expr) => do
     if let some (res, pf₂) ← resolveGetBackRestrict extra next then
       return some (res, ← mkEqTransFast pf₁ pf₂)
-    return some (← llbcWhnf extra next, pf₁)
+    let nextW ← llbcWhnf extra next
+    return some (nextW, ← mkEqTransFast pf₁ (← mkDefEqProof next nextW))
   let rec tryRho (ρCur : Expr) (triedWhnf : Bool) : MetaM (Option (Expr × Expr)) := do
     match_expr ρCur with
     | LeanDev.LLBCSharp.SemEnv.empty _ =>
@@ -1311,21 +1520,21 @@ private partial def resolveGetBackRestrict (extra : NameHashSet) (e : Expr)
       let pf ← mkAppOptM ``LeanDev.LLBCSharp.SemEnv.getBack_empty #[some eff, some aId]
       return some (noneE, pf)
     | LeanDev.LLBCSharp.SemEnv.setVar _ ρ₀ k dv =>
-      let pf₁ ← mkAppOptM ``LeanDev.LLBCSharp.semEnv_getBack_setVar
-        #[some eff, some ρ₀, some k, some dv, some aId]
-      peelBackStep (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[ρ₀, aId]) pf₁
+      let pf₁ := mkAppN (mkConst ``LeanDev.LLBCSharp.semEnv_getBack_setVar)
+        #[eff, ρ₀, k, dv, aId]
+      peelBackStep (mkApp3 (mkConst ``LeanDev.LLBCSharp.SemEnv.getBack) eff ρ₀ aId) pf₁
     | LeanDev.LLBCSharp.SemEnv.setBack _ ρ₀ a₁ b =>
       let eqB ← stage1Whnf extra (← mkAppM ``BEq.beq #[a₁, aId])
       if eqB.isAppOf ``Bool.true then
         let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff]
         let someE ← mkAppOptM ``Option.some #[some bcTy, some b]
-        let pf ← mkAppOptM ``LeanDev.LLBCSharp.semEnv_getBack_setBack_self
-          #[some eff, some ρ₀, some a₁, some aId, some b, some (← mkEqRefl (mkConst ``Bool.true))]
+        let pf := mkAppN (mkConst ``LeanDev.LLBCSharp.semEnv_getBack_setBack_self)
+          #[eff, ρ₀, a₁, aId, b, (← mkEqRefl (mkConst ``Bool.true))]
         return some (someE, pf)
       else if eqB.isAppOf ``Bool.false then
-        let pf₁ ← mkAppOptM ``LeanDev.LLBCSharp.semEnv_getBack_setBack_ne
-          #[some eff, some ρ₀, some a₁, some aId, some b, some (← mkEqRefl (mkConst ``Bool.false))]
-        peelBackStep (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[ρ₀, aId]) pf₁
+        let pf₁ := mkAppN (mkConst ``LeanDev.LLBCSharp.semEnv_getBack_setBack_ne)
+          #[eff, ρ₀, a₁, aId, b, (← mkEqRefl (mkConst ``Bool.false))]
+        peelBackStep (mkApp3 (mkConst ``LeanDev.LLBCSharp.SemEnv.getBack) eff ρ₀ aId) pf₁
       else return none
     | LeanDev.LLBCSharp.SemEnv.restrictToState _ ω ρ₀ =>
       let optA ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.State.findAbs? #[ω, aId])
@@ -1340,23 +1549,23 @@ private partial def resolveGetBackRestrict (extra : NameHashSet) (e : Expr)
         peelBackStep (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[ρ₀, aId]) pf₁
       | _ => return none
     | _ =>
-      if triedWhnf then return none
-      tryRho (← llbcWhnf extra ρCur) true
-  tryRho (← whnfCore ρ) false
+      if triedWhnf then
+        let (ρUnstuck, pfRho) ← llbcWhnfUnstuck extra ρCur
+        if ρUnstuck != ρCur then
+          let semTy ← mkAppM ``LeanDev.LLBCSharp.SemEnv #[eff]
+          let getFn ← withLocalDeclD `r semTy fun r => do
+            mkLambdaFVars #[r] (mkApp3 (mkConst ``LeanDev.LLBCSharp.SemEnv.getBack) eff r aId)
+          let pStep ← mkCongrArgSafe getFn ρCur ρUnstuck pfRho
+          peelBackStep (mkApp3 (mkConst ``LeanDev.LLBCSharp.SemEnv.getBack) eff ρUnstuck aId) pStep
+        else return none
+      else
+        tryRho (← llbcWhnf extra ρCur) true
+  let some (res, pf) ← tryRho (← whnfCore ρ) false | return none
+  let some (_, lhs, _) := (← inferType pf).eq? | return some (res, pf)
+  if lhs == e then return some (res, pf)
+  return some (res, ← mkEqTransFast (← mkDefEqProof e lhs) pf)
 
-private def mkCongrArgSafe (f a b ps : Expr) : MetaM Expr := do
-  let fTy ← whnfForall (← inferType f)
-  if fTy.isArrow then
-    mkCongrArgFast f ps
-  else
-    let outTy ← whnf fTy.bindingBody!
-    mkAppOptMFast ``congrArg #[some fTy.bindingDomain!, some outTy, some a, some b, some f, some ps]
-
-private def mkDefEqProof (a b : Expr) : MetaM Expr := do
-  if a == b then mkEqRefl a
-  else return mkAppN (mkConst ``id [Level.zero]) #[← mkEq a b, ← mkEqRefl a]
-
-private def resolveLookupBacks? (extra : NameHashSet) (scrut : Expr) :
+private partial def resolveLookupBacks? (extra : NameHashSet) (scrut : Expr) :
     MetaM (Option (Expr × Expr)) := do
   match_expr scrut with
   | LeanDev.LLBCSharp.lookupBacksITree eff ρ ids =>
@@ -1391,13 +1600,68 @@ private def resolveLookupBacks? (extra : NameHashSet) (scrut : Expr) :
     go ids (← mkDefEqProof ids idsCons) idExprs
   | _ => return none
 
-private def resolveSynthesizeMergeAbs? (extra : NameHashSet) (e : Expr) :
+private partial def resolveApplyAbsBackWrap? (extra : NameHashSet) (scrut : Expr) :
+    MetaM (Option (Expr × Expr)) := do
+  match_expr scrut with
+  | LeanDev.LLBCSharp.applyAbsBackWrap? eff σ wrapA asExpr ρ =>
+    let some absList ← whnfList? extra asExpr | return none
+    let regAbsTy := mkConst ``LeanDev.LLBCSharp.RegionAbs
+    let semTy ← mkAppM ``LeanDev.LLBCSharp.SemEnv #[eff]
+    let optSemTy ← mkAppM ``Option #[semTy]
+    let pred ← withLocalDeclD `p (mkConst ``LeanDev.LLBCSharp.AbsProj) fun p => do
+      let b1 ← mkAppM ``LeanDev.LLBCSharp.AbsProj.isProjLoans #[p]
+      let b2 ← mkAppM ``BEq.beq #[← mkAppM ``LeanDev.LLBCSharp.AbsProj.symId #[p], σ]
+      mkLambdaFVars #[p] (← mkAppM ``Bool.and #[b1, b2])
+    let rec go (ρCur : Expr) : List Expr → MetaM (Option (Expr × Expr))
+      | [] => do
+        let someE ← mkAppOptM ``Option.some #[some semTy, some ρCur]
+        let pf ← mkAppOptM ``LeanDev.LLBCSharp.applyAbsBackWrap_nil #[some eff, some σ, some wrapA, some ρCur]
+        return some (someE, pf)
+      | A :: rest => do
+        let condExpr ← mkAppM ``List.any #[← mkAppM ``LeanDev.LLBCSharp.RegionAbs.projs #[A], pred]
+        let condB ← stage1Whnf extra condExpr
+        let restE ← mkListExpr regAbsTy rest
+        if condB.isAppOf ``Bool.false then
+          let pf₁ ← mkAppOptM ``LeanDev.LLBCSharp.applyAbsBackWrap_skip
+            #[some eff, some σ, some wrapA, some A, some restE, some ρCur, some (← mkEqRefl (mkConst ``Bool.false))]
+          let some (res, pf₂) ← go ρCur rest | return none
+          return some (res, ← mkEqTransFast pf₁ pf₂)
+        else if condB.isAppOf ``Bool.true then
+          let getE ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[ρCur, ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[A]]
+          let some (bOpt, hget) ← resolveGetBackRestrict extra getE (some getE) | return none
+          match_expr bOpt with
+          | Option.some _ backA =>
+            let pf₁ ← mkAppOptM ``LeanDev.LLBCSharp.applyAbsBackWrap_hit
+              #[some eff, some σ, some wrapA, some A, some restE, some ρCur, some backA,
+                some (← mkEqRefl (mkConst ``Bool.true)), some hget]
+            let newBack ← mkAppM ``LeanDev.LLBCSharp.SemEnv.setBack
+              #[ρCur, ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[A], mkApp2 wrapA A backA]
+            let some (res, pf₂) ← go newBack rest | return none
+            return some (res, ← mkEqTransFast pf₁ pf₂)
+          | _ => return none
+        else return none
+    let asCons ← mkListExpr regAbsTy absList
+    let some (res, pfBody) ← go ρ absList | return none
+    if asExpr == asCons then
+      return some (res, pfBody)
+    let wrapFn ← withLocalDeclD `l (← mkAppM ``List #[regAbsTy]) fun l => do
+      mkLambdaFVars #[l] (← mkAppOptM ``LeanDev.LLBCSharp.applyAbsBackWrap?
+        #[some eff, some σ, some wrapA, some l, some ρ])
+    let pPre ← mkCongrArgSafe wrapFn asExpr asCons (← mkDefEqProof asExpr asCons)
+    let _ := optSemTy
+    return some (res, ← mkEqTransFast pPre pfBody)
+  | _ => return none
+
+private partial def resolveSynthesizeMergeAbs? (extra : NameHashSet) (e : Expr) :
     MetaM (Option (Expr × Expr)) := do
   let eCore ← whnfCore e
   match_expr eCore with
   | LeanDev.LLBCSharp.synthesizeMergeAbsITree eff retTy a0 a1 aNew k rho =>
-    let get1 ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[a1]]
-    let get0 ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[a0]]
+    let a0' ← normRegionAbs extra a0
+    let a1' ← normRegionAbs extra a1
+    let aNew' ← normRegionAbs extra aNew
+    let get1 ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[a1']]
+    let get0 ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, ← mkAppM ``LeanDev.LLBCSharp.RegionAbs.absId #[a0']]
     let some (opt1, h1) ← resolveGetBackRestrict extra get1 (some get1) | return none
     let some (opt0, h0) ← resolveGetBackRestrict extra get0 (some get0) | return none
     match_expr opt1 with
@@ -1405,9 +1669,9 @@ private def resolveSynthesizeMergeAbs? (extra : NameHashSet) (e : Expr) :
       match_expr opt0 with
       | Option.some _ back0 =>
         let pMerge ← mkAppOptM ``LeanDev.LLBCSharp.synthesizeMergeAbsITree_eq_some
-          #[some eff, some retTy, some a0, some a1, some aNew, some k, some rho, some back1, some back0, some h1, some h0]
-        let some (_, _, rhs) := (← inferType pMerge).eq? | return none
-        let pPre ← mkDefEqProof e eCore
+          #[some eff, some retTy, some a0', some a1', some aNew', some k, some rho, some back1, some back0, some h1, some h0]
+        let some (_, lhs, rhs) := (← inferType pMerge).eq? | return none
+        let pPre ← mkDefEqProof e lhs
         return some (rhs, ← mkEqTransFast pPre pMerge)
       | _ => return none
     | _ => return none
@@ -1431,22 +1695,71 @@ partial def llbcWhnfUnstuck (extra : NameHashSet) (e : Expr) : MetaM (Expr × Ex
     if (← matchGetVarAppCore? extra scrut).isSome then resolveGetVarRestrict extra scrut (some scrut)
     else if (← matchGetBackAppCore? extra scrut).isSome then resolveGetBackRestrict extra scrut (some scrut)
     else if let some r ← resolveLookupBacks? extra scrut then return some r
+    else if let some r ← resolveApplyAbsBackWrap? extra scrut then return some r
     else
       let scrutW ← llbcWhnf extra scrut
       if (← matchGetVarAppCore? extra scrutW).isSome then resolveGetVarRestrict extra scrut (some scrutW)
       else if (← matchGetBackAppCore? extra scrutW).isSome then resolveGetBackRestrict extra scrut (some scrutW)
       else if let some (res, pw) ← resolveLookupBacks? extra scrutW then
         return some (res, ← mkEqTransFast (← mkDefEqProof scrut scrutW) pw)
+      else if let some (res, pw) ← resolveApplyAbsBackWrap? extra scrutW then
+        return some (res, ← mkEqTransFast (← mkDefEqProof scrut scrutW) pw)
+      else if scrutW.isAppOf ``Option.some || scrutW.isAppOf ``Option.none then
+        return some (scrutW, ← mkDefEqProof scrut scrutW)
+      else if (asOptionCases? scrutW).isSome || (scrutW.isAppOf ``Option.rec && scrutW.getAppNumArgs >= 6) then
+        let (res, pw) ← llbcWhnfUnstuck extra scrutW
+        if res.isAppOf ``Option.some || res.isAppOf ``Option.none then
+          return some (res, ← mkEqTransFast (← mkDefEqProof scrut scrutW) pw)
+        else pure none
       else pure none
+  if w.isAppOf ``Option.casesOn && w.getAppNumArgs > 5 then
+    let a := w.getAppArgs
+    let base5 := mkAppN w.getAppFn a[:5]
+    let (res5, pf5) ← llbcWhnfUnstuck extra base5
+    if res5 != base5 then
+      let mut pfAll := pf5
+      for extraArg in a[5:] do
+        pfAll ← mkCongrFun pfAll extraArg
+      let rhs := mkAppN res5 a[5:]
+      let (res, pf2) ← llbcWhnfUnstuck extra rhs
+      return (res, ← mkEqTransFast (← mkDefEqProof e w) (← mkEqTransFast pfAll pf2))
   if let some (scrut, idx) := asOptionCases? w then
     if let some (s', ps) ← resolveScrut scrut then
-      let f ← withLocalDeclD (← mkFreshUserName `o) (← inferType scrut) fun o => do
+      let optTy ← inferType scrut
+      let f ← withLocalDeclD (← mkFreshUserName `o) optTy fun o => do
         mkLambdaFVars #[o] (mkAppN w.getAppFn (w.getAppArgs.set! idx o))
       let (res, pf₂) ← llbcWhnfUnstuck extra (f.beta #[s'])
-      let p₀ ← mkDefEqProof e (mkApp f scrut)
-      let p₁ ← mkCongrArgSafe f scrut s' ps
-      let p₂ ← mkDefEqProof (mkApp f s') (f.beta #[s'])
-      return (res, ← mkEqTransFast p₀ (← mkEqTransFast p₁ (← mkEqTransFast p₂ pf₂)))
+      let fastOpt? : Option (Expr × Expr × Level × Level) ←
+        if w.isAppOfArity ``Option.casesOn 5 && idx == 2 then
+          let mLam ← whnfCore (w.getArg! 1)
+          if mLam.isLambda && !mLam.bindingBody!.hasLooseBVars then
+            let outTy := mLam.bindingBody!
+            let u1 ← getLevel optTy
+            let u2 ← getLevel outTy
+            pure (some (outTy, mLam, u1, u2))
+          else pure none
+        else pure none
+      if let some (outTy, _, u1, u2) := fastOpt? then
+        let p₀ := mkDefEqProofOf u2 outTy e (mkApp f scrut)
+        let p₁ := mkAppN (mkConst ``congrArg [u1, u2]) #[optTy, outTy, scrut, s', f, ps]
+        let p₂ := mkDefEqProofOf u2 outTy (mkApp f s') (f.beta #[s'])
+        return (res, ← mkEqTransFast p₀ (← mkEqTransFast p₁ (← mkEqTransFast p₂ pf₂)))
+      else
+        let p₀ ← mkDefEqProof e (mkApp f scrut)
+        let p₁ ← mkCongrArgSafe f scrut s' ps
+        let p₂ ← mkDefEqProof (mkApp f s') (f.beta #[s'])
+        return (res, ← mkEqTransFast p₀ (← mkEqTransFast p₁ (← mkEqTransFast p₂ pf₂)))
+  if w.isAppOf ``Option.rec && w.getAppNumArgs > 6 then
+    let a := w.getAppArgs
+    let base6 := mkAppN w.getAppFn a[:6]
+    let (res6, pf6) ← llbcWhnfUnstuck extra base6
+    if res6 != base6 then
+      let mut pfAll := pf6
+      for extraArg in a[6:] do
+        pfAll ← mkCongrFun pfAll extraArg
+      let rhs := mkAppN res6 a[6:]
+      let (res, pf2) ← llbcWhnfUnstuck extra rhs
+      return (res, ← mkEqTransFast (← mkDefEqProof e w) (← mkEqTransFast pfAll pf2))
   if w.isAppOfArity ``Option.rec 6 then
     let a := w.getAppArgs
     let (α, motive, fn, fs, scrut, pfArg) := (a[0]!, a[1]!, a[2]!, a[3]!, a[4]!, a[5]!)
@@ -1471,6 +1784,8 @@ partial def llbcWhnfUnstuck (extra : NameHashSet) (e : Expr) : MetaM (Expr × Ex
           let (res, pf₂) ← llbcWhnfUnstuck extra rhs
           return (res, ← mkEqTransFast (← mkDefEqProof e w) (← mkEqTransFast p₁ pf₂))
   return (w, ← mkDefEqProof e w)
+
+end
 
 private def isDataValScrutReduced (e : Expr) : Bool :=
   e.isAppOf ``LeanDev.LLBCSharp.DataVal.lit ||
@@ -1687,6 +2002,7 @@ structure LoopSchemaInfo where
   omega       : Expr
   identPairs  : List (Expr × Expr)
   symPairs    : List (Expr × Expr)
+  allSyms     : List Expr
   absInfos    : List (Expr × Expr × Expr)
   absIds      : List Expr
   varsExpr    : Expr
@@ -1779,7 +2095,22 @@ private def normNatExpr (extra : NameHashSet) (e : Expr) : MetaM Expr := do
   let w ← stage1Whnf extra e
   match ← Meta.evalNat w |>.run with | some n => return mkNatLit n | none => return w
 
-def mkLoopSchemaInfo (extra : NameHashSet) (eff omega : Expr) (typedBacks : Bool := false) :
+private def boundSymsInEnv (extra : NameHashSet) (omega rho : Expr) : MetaM (List Nat) := do
+  let symsRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.State.allSymsI #[omega])
+  let some symExprs ← whnfList? extra symsRaw | return []
+  let mut out : List Nat := []
+  for σE in symExprs do
+    let σVal ← stage1Whnf extra σE
+    if let some σNat ← Meta.evalNat σVal |>.run then
+      if !out.contains σNat then
+        let (opt, _) ← llbcWhnfUnstuck extra
+          (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[rho, ← mkAppM ``LeanDev.LLBCSharp.VarKey.sym #[mkNatLit σNat]])
+        if opt.isAppOf ``Option.some then
+          out := out ++ [σNat]
+  return out
+
+def mkLoopSchemaInfo (extra : NameHashSet) (eff omega : Expr) (typedBacks : Bool := false)
+    (boundSyms? : Option (List Nat) := none) :
     MetaM LoopSchemaInfo := do
   let idList ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.State.liveIdentSchema #[omega])
   let some rawIds ← whnfList? extra idList | throwError "mkLoopSchemaInfo: failed liveIdentSchema"
@@ -1790,11 +2121,18 @@ def mkLoopSchemaInfo (extra : NameHashSet) (eff omega : Expr) (typedBacks : Bool
     | _ => throwError "mkLoopSchemaInfo: expected Ident pair {p}"
   let symList ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.State.liveSymSchema #[omega])
   let some rawSyms ← whnfList? extra symList | throwError "mkLoopSchemaInfo: failed liveSymSchema"
-  let symPairs ← rawSyms.mapM fun p => do
+  let allSymPairs ← rawSyms.mapM fun p => do
     let p ← llbcWhnf extra p
     match_expr p with
     | Prod.mk _ _ a b => pure (← normNatExpr extra a, ← normDataTy extra b)
     | _ => throwError "mkLoopSchemaInfo: expected Sym pair {p}"
+  let allSyms := allSymPairs.map Prod.fst
+  let symPairs ← match boundSyms? with
+    | none => pure allSymPairs
+    | some bs => allSymPairs.filterM fun (σE, _) => do
+      match ← Meta.evalNat σE |>.run with
+      | some n => pure (bs.contains n)
+      | none => pure true
   let absRaw ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.State.abs #[omega])
   let some rawAbsList ← whnfList? extra absRaw | throwError "mkLoopSchemaInfo: failed abs"
   let nilData ← mkAppOptM ``List.nil #[some (mkConst ``LeanDev.LLBCSharp.DataTy)]
@@ -1820,11 +2158,11 @@ def mkLoopSchemaInfo (extra : NameHashSet) (eff omega : Expr) (typedBacks : Bool
   let dataTysExpr ← mkListExpr (mkConst ``LeanDev.LLBCSharp.DataTy) (allPairs.map Prod.snd)
   let tupTy ← normalizeNativeTy (← mkAppM ``LeanDev.LLBCSharp.EraseTupleD #[dataTysExpr])
   let idsExpr ← mkListExpr (mkConst ``LeanDev.LLBCSharp.Ident) (identPairs.map Prod.fst)
-  let symsExpr ← mkListExpr (mkConst ``Nat) (symPairs.map Prod.fst)
+  let symsExpr ← mkListExpr (mkConst ``Nat) allSyms
   let absExpr ← mkListExpr (mkConst ``Nat) absIds
   let stateTy ← if absInfos.isEmpty then pure tupTy
     else mkAppM ``Prod #[tupTy, ← mkBackTupleTy eff typedBacks absInfos]
-  return { eff, omega, identPairs, symPairs, absInfos, absIds, varsExpr, idsExpr, symsExpr, absExpr, stateTy, typedBacks }
+  return { eff, omega, identPairs, symPairs, allSyms, absInfos, absIds, varsExpr, idsExpr, symsExpr, absExpr, stateTy, typedBacks }
 
 def LoopSchemaInfo.mkRawEnv (s : LoopSchemaInfo) (a : Expr) : MetaM Expr := do
   if s.absIds.isEmpty then
@@ -1839,6 +2177,51 @@ def LoopSchemaInfo.mkEncFn (s : LoopSchemaInfo) : MetaM Expr := do
   withLocalDeclD (← mkFreshUserName `a) s.stateTy fun a => do
     let raw ← s.mkRawEnv a
     mkLambdaFVars #[a] (← mkAppOptM ``LeanDev.LLBCSharp.SemEnv.restrictToState #[some s.eff, some s.omega, some raw])
+
+private partial def normBackWithSplit
+    (normRec : Option RetAdapter → Expr → MetaM (Expr × Expr))
+    (extra : NameHashSet) (bAd : RetAdapter)
+    (arg : Expr) (mkTarget : Expr → MetaM Expr)
+    (k : Expr → MetaM (Expr × Expr)) : MetaM (Expr × Expr) := do
+  let argTy ← stage1Whnf extra (← inferType arg)
+  match_expr argTy with
+  | Prod aTy bTy =>
+    withLocalDeclD `a aTy fun a => withLocalDeclD `b bTy fun b => do
+      let (body, pf) ← normBackWithSplit normRec extra bAd a
+        (fun a' => do mkTarget (← mkAppOptM ``Prod.mk #[some aTy, some bTy, some a', some b]))
+        (fun aVal => normBackWithSplit normRec extra bAd b
+          (fun b' => do mkTarget (← mkAppOptM ``Prod.mk #[some aTy, some bTy, some aVal, some b']))
+          (fun bVal => do k (← mkAppOptM ``Prod.mk #[some aTy, some bTy, some aVal, some bVal])))
+      let bodyLam ← mkLambdaFVars #[a, b] body
+      let cleanTy ← inferType body
+      let motive ← withLocalDeclD `p argTy fun p => mkLambdaFVars #[p] cleanTy
+      let clean ← mkAppOptMFast ``Prod.casesOn #[some aTy, some bTy, some motive, some arg, some bodyLam]
+      let p1 ← mkAppMFast ``LeanDev.LLBCSharp.bind_prod_casesOn #[arg, bodyLam, bAd.wrapK]
+      let pfLam ← mkLambdaFVars #[a, b] pf
+      let p2 ← mkAppMFast ``LeanDev.LLBCSharp.prod_casesOn_eq_congr #[arg, pfLam]
+      let targetFn ← withLocalDeclD `z argTy fun z => do mkLambdaFVars #[z] (← mkTarget z)
+      let p3 ← mkAppMFast ``LeanDev.LLBCSharp.prod_casesOn_apply #[arg, targetFn]
+      return (clean, ← mkEqTransFast p1 (← mkEqTransFast p2 p3))
+  | Sum aTy bTy =>
+    let (bodyL, pfL) ← withLocalDeclD `a aTy fun a => do
+      let (bl, pl) ← normBackWithSplit normRec extra bAd a
+        (fun a' => do mkTarget (← mkAppOptM ``Sum.inl #[some aTy, some bTy, some a']))
+        (fun aVal => do k (← mkAppOptM ``Sum.inl #[some aTy, some bTy, some aVal]))
+      pure (← mkLambdaFVars #[a] bl, ← mkLambdaFVars #[a] pl)
+    let (bodyR, pfR) ← withLocalDeclD `b bTy fun b => do
+      let (br, pr) ← normBackWithSplit normRec extra bAd b
+        (fun b' => do mkTarget (← mkAppOptM ``Sum.inr #[some aTy, some bTy, some b']))
+        (fun bVal => do k (← mkAppOptM ``Sum.inr #[some aTy, some bTy, some bVal]))
+      pure (← mkLambdaFVars #[b] br, ← mkLambdaFVars #[b] pr)
+    let cleanTy ← withLocalDeclD `a aTy fun a => inferType (bodyL.beta #[a])
+    let motive ← withLocalDeclD `s argTy fun s => mkLambdaFVars #[s] cleanTy
+    let clean ← mkAppOptMFast ``Sum.casesOn #[some aTy, some bTy, some motive, some arg, some bodyL, some bodyR]
+    let p1 ← mkAppMFast ``LeanDev.LLBCSharp.bind_sum_casesOn #[arg, bodyL, bodyR, bAd.wrapK]
+    let p2 ← mkAppMFast ``LeanDev.LLBCSharp.sum_casesOn_eq_congr #[arg, pfL, pfR]
+    let targetFn ← withLocalDeclD `z argTy fun z => do mkLambdaFVars #[z] (← mkTarget z)
+    let p3 ← mkAppMFast ``LeanDev.LLBCSharp.sum_casesOn_apply #[arg, targetFn]
+    return (clean, ← mkEqTransFast p1 (← mkEqTransFast p2 p3))
+  | _ => k arg
 
 def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSet) (rho : Expr)
     (normRec? : Option (Option RetAdapter → Expr → MetaM (Expr × Expr)) := none) :
@@ -1879,8 +2262,10 @@ def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSe
           let some dvList ← whnfList? extra dvListExpr | throwError "extractStateAndProof: expected List DataVal"
           decodeTupleWithProof extra true outTys dvList
         let (bClean, hb) ← withLocalDeclD `y yTy fun y => do
-          let rhsCall := mkApp b (← mkAppM ``LeanDev.LLBCSharp.toDataTupleD #[inTysExpr, y])
-          let (bc, pb) ← normRec (some bAd) rhsCall
+          let mkTarget := fun z => do
+            return mkApp b (← mkAppM ``LeanDev.LLBCSharp.toDataTupleD #[inTysExpr, z])
+          let (bc, pb) ← normBackWithSplit normRec extra bAd y mkTarget fun yLeaf => do
+            normRec (some bAd) (← mkTarget yLeaf)
           pure (← mkLambdaFVars #[y] bc, ← mkLambdaFVars #[y] pb)
         mkAppOptM ``LeanDev.LLBCSharp.TypedBackClosure.mk
           #[some s.eff, some inTysExpr, some outTysExpr, some b, some bClean, some hb]
@@ -1898,6 +2283,17 @@ def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSe
     let t := (← inferType pf).eq?.get!.2.2
     let rhs ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[rawEnv, ← mkAppM ``LeanDev.LLBCSharp.VarKey.sym #[σ]]
     mkEqTransFast pf (← mkDefEqProof t rhs)
+  let boundSyms := s.symPairs.map Prod.fst
+  let allSymPfs ← s.allSyms.mapM fun σ => do
+    match (boundSyms.zip symPfs).find? (fun p => p.1 == σ) with
+    | some (_, pf) => pure pf
+    | none =>
+      let (opt, pGet) ← llbcWhnfUnstuck extra
+        (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[rho, ← mkAppM ``LeanDev.LLBCSharp.VarKey.sym #[σ]])
+      unless opt.isAppOf ``Option.none do
+        throwError "LoopSchemaInfo.extractStateAndProof: unexpected bound sym {σ} not in schema"
+      let rhs ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getVar #[rawEnv, ← mkAppM ``LeanDev.LLBCSharp.VarKey.sym #[σ]]
+      mkEqTransFast pGet (← mkDefEqProof opt rhs)
   backPfs ← (backPfs.zip s.absIds).mapM fun (pf, aId) => do
     let t := (← inferType pf).eq?.get!.2.2
     let rhs ← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rawEnv, aId]
@@ -1912,7 +2308,7 @@ def LoopSchemaInfo.extractStateAndProof (s : LoopSchemaInfo) (extra : NameHashSe
     mkLambdaFVars #[a] (← mkEq (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rho, a])
       (← mkAppM ``LeanDev.LLBCSharp.SemEnv.getBack #[rawEnv, a]))
   let hAgreeId ← mkForallMemChain (mkConst ``LeanDev.LLBCSharp.Ident) pIdPred (s.identPairs.map Prod.fst) idPfs
-  let hAgreeSym ← mkForallMemChain (mkConst ``Nat) pSymPred (s.symPairs.map Prod.fst) symPfs
+  let hAgreeSym ← mkForallMemChain (mkConst ``Nat) pSymPred s.allSyms allSymPfs
   let hAgreeBack ← mkForallMemChain (mkConst ``Nat) pBackPred s.absIds backPfs
   let bt ← mkEqRefl (mkConst ``Bool.true)
   let pf ← mkAppOptM ``LeanDev.LLBCSharp.restrictToState_eq_of_lists
@@ -1964,6 +2360,106 @@ theorem wrapReturnData_mut_raw {E : Effect} (fd : FunDecl)
   have heq : cast (by simp [EraseReturn, hmut]) r = r' := eq_of_heq ((cast_heq _ r).trans hr)
   rw [heq]
 
+theorem wrapReturnDataNested_pure_raw {E : Effect} (fd : FunDecl)
+    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.false)
+    (r : EraseReturnNested E fd) (r' : eraseTy fd.retTy) (hr : HEq r r') :
+    wrapReturnDataNested (E := E) fd r = (toDataVal fd.retTy r', []) := by
+  simp only [wrapReturnDataNested, hmut, Bool.false_eq_true, dite_false]
+  exact Prod.ext (congrArg (toDataVal fd.retTy) (eq_of_heq ((cast_heq _ r).trans hr))) rfl
+
+theorem wrapReturnDataNested_mut_raw {E : Effect} (fd : FunDecl)
+    (hmut : (fd.hasMutSignature && !fd.regions.isEmpty) = Bool.true)
+    (r : EraseReturnNested E fd) (r' : eraseTy fd.retTy × EraseBackTupleNested E fd fd.regions) (hr : HEq r r') :
+    wrapReturnDataNested (E := E) fd r =
+      (toDataVal fd.retTy r'.1, wrapBackTupleNested fd fd.regions r'.2) := by
+  simp only [wrapReturnDataNested, hmut, dite_true]
+  have heq : cast (by simp [EraseReturnNested, hmut]) r = r' := eq_of_heq ((cast_heq _ r).trans hr)
+  rw [heq]
+
+@[simp]
+theorem wrapFnToSemNested_toDataTuple {E : Effect} (fd : FunDecl) (f_lean : FnLeanNested E fd)
+    (args : EraseTuple (fd.params.map Prod.snd)) :
+    wrapFnToSemNested fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+      ITree.bind (f_lean args) (fun res => .ret (wrapReturnDataNested fd res)) := by
+  simp [wrapFnToSemNested]
+
+theorem wrapBackTupleNested_single_inner {E : Effect} (fd : FunDecl) (ρ : RegionVar)
+    (h : isNestedInnerRegion fd.params fd.retTy ρ = Bool.true)
+    (r : EraseBackTupleNested E fd [ρ])
+    (bp : EraseBackClosure E (fd.pipeInDataTysAt ρ) (fd.pipeOutDataTysAt ρ))
+    (bm : EraseBackClosure E (fd.mainInDataTysAt ρ) (fd.mainOutDataTysAt ρ))
+    (hr : HEq r (bp, bm))
+    (b0 b1 : BackClosure E)
+    (hp : wrapBackClosure (fd.pipeInDataTysAt ρ) (fd.pipeOutDataTysAt ρ) bp = b0)
+    (hm : wrapBackClosure (fd.mainInDataTysAt ρ) (fd.mainOutDataTysAt ρ) bm = b1) :
+    wrapBackTupleNested fd [ρ] r = [b0, b1] := by
+  simp only [wrapBackTupleNested, h, ↓reduceDIte]
+  have heq : cast (by simp only [EraseBackTupleNested, EraseBackRegionNested, h, ↓reduceIte]) r = (bp, bm) :=
+    eq_of_heq ((cast_heq _ r).trans hr)
+  rw [heq, hp, hm]
+
+theorem wrapBackTupleNested_single_outer {E : Effect} (fd : FunDecl) (ρ : RegionVar)
+    (h : isNestedInnerRegion fd.params fd.retTy ρ = Bool.false)
+    (r : EraseBackTupleNested E fd [ρ])
+    (bm : EraseBackClosure E (fd.retTy.mutBorrowDataTysAt ρ) (fd.outerBackOutDataTysAt ρ))
+    (hr : HEq r bm)
+    (b0 : BackClosure E)
+    (hm : wrapBackClosure (fd.retTy.mutBorrowDataTysAt ρ) (fd.outerBackOutDataTysAt ρ) bm = b0) :
+    wrapBackTupleNested fd [ρ] r = [b0] := by
+  simp only [wrapBackTupleNested, h, Bool.false_eq_true, ↓reduceDIte]
+  have heq : cast (by simp only [EraseBackTupleNested, EraseBackRegionNested, h, Bool.false_eq_true, ↓reduceIte]) r = bm :=
+    eq_of_heq ((cast_heq _ r).trans hr)
+  rw [heq, hm]
+
+theorem wrapBackTupleNested_cons_inner {E : Effect} (fd : FunDecl) (ρ ρ₁ : RegionVar) (rs : List RegionVar)
+    (h : isNestedInnerRegion fd.params fd.retTy ρ = Bool.true)
+    (r : EraseBackTupleNested E fd (ρ :: ρ₁ :: rs))
+    (bp : EraseBackClosure E (fd.pipeInDataTysAt ρ) (fd.pipeOutDataTysAt ρ))
+    (bm : EraseBackClosure E (fd.mainInDataTysAt ρ) (fd.mainOutDataTysAt ρ))
+    (btl : EraseBackTupleNested E fd (ρ₁ :: rs))
+    (hr : HEq r ((bp, bm), btl))
+    (b0 b1 : BackClosure E) (btlRaw : List (BackClosure E))
+    (hp : wrapBackClosure (fd.pipeInDataTysAt ρ) (fd.pipeOutDataTysAt ρ) bp = b0)
+    (hm : wrapBackClosure (fd.mainInDataTysAt ρ) (fd.mainOutDataTysAt ρ) bm = b1)
+    (htl : wrapBackTupleNested fd (ρ₁ :: rs) btl = btlRaw) :
+    wrapBackTupleNested fd (ρ :: ρ₁ :: rs) r = b0 :: b1 :: btlRaw := by
+  have heq : r = cast (by simp only [EraseBackTupleNested, EraseBackRegionNested, h, ↓reduceIte]) ((bp, bm), btl) :=
+    eq_of_heq (hr.trans (cast_heq _ _).symm)
+  subst heq
+  simp only [wrapBackTupleNested, h, ↓reduceDIte]
+  have hα : EraseBackRegionNested E fd ρ =
+      (EraseBackClosure E (fd.pipeInDataTysAt ρ) (fd.pipeOutDataTysAt ρ) ×
+       EraseBackClosure E (fd.mainInDataTysAt ρ) (fd.mainOutDataTysAt ρ)) := by
+    simp only [EraseBackRegionNested, h, ↓reduceIte]
+  have hcast : ∀ {α₁ α₂ β : Type} (e : α₁ = α₂) (eprod : (α₁ × β) = (α₂ × β)) (a : α₂) (b : β),
+      cast e (cast eprod.symm (a, b)).1 = a ∧ (cast eprod.symm (a, b)).2 = b := by
+    intro _ _ _ e eprod a b; cases e; simp only [cast_eq]; exact ⟨trivial, trivial⟩
+  obtain ⟨h1, h2⟩ := hcast hα (congrArg (fun Z => Z × EraseBackTupleNested E fd (ρ₁ :: rs)) hα) (bp, bm) btl
+  rw [h1, h2, hp, hm, htl]; rfl
+
+theorem wrapBackTupleNested_cons_outer {E : Effect} (fd : FunDecl) (ρ ρ₁ : RegionVar) (rs : List RegionVar)
+    (h : isNestedInnerRegion fd.params fd.retTy ρ = Bool.false)
+    (r : EraseBackTupleNested E fd (ρ :: ρ₁ :: rs))
+    (bm : EraseBackClosure E (fd.retTy.mutBorrowDataTysAt ρ) (fd.outerBackOutDataTysAt ρ))
+    (btl : EraseBackTupleNested E fd (ρ₁ :: rs))
+    (hr : HEq r (bm, btl))
+    (b0 : BackClosure E) (btlRaw : List (BackClosure E))
+    (hm : wrapBackClosure (fd.retTy.mutBorrowDataTysAt ρ) (fd.outerBackOutDataTysAt ρ) bm = b0)
+    (htl : wrapBackTupleNested fd (ρ₁ :: rs) btl = btlRaw) :
+    wrapBackTupleNested fd (ρ :: ρ₁ :: rs) r = b0 :: btlRaw := by
+  have heq : r = cast (by simp only [EraseBackTupleNested, EraseBackRegionNested, h, Bool.false_eq_true, ↓reduceIte]) (bm, btl) :=
+    eq_of_heq (hr.trans (cast_heq _ _).symm)
+  subst heq
+  simp only [wrapBackTupleNested, h, Bool.false_eq_true, ↓reduceDIte]
+  have hα : EraseBackRegionNested E fd ρ =
+      EraseBackClosure E (fd.retTy.mutBorrowDataTysAt ρ) (fd.outerBackOutDataTysAt ρ) := by
+    simp only [EraseBackRegionNested, h, Bool.false_eq_true, ↓reduceIte]
+  have hcast : ∀ {α₁ α₂ β : Type} (e : α₁ = α₂) (eprod : (α₁ × β) = (α₂ × β)) (a : α₂) (b : β),
+      cast e (cast eprod.symm (a, b)).1 = a ∧ (cast eprod.symm (a, b)).2 = b := by
+    intro _ _ _ e eprod a b; cases e; simp only [cast_eq]; exact ⟨trivial, trivial⟩
+  obtain ⟨h1, h2⟩ := hcast hα (congrArg (fun Z => Z × EraseBackTupleNested E fd (ρ₁ :: rs)) hα) bm btl
+  rw [h1, h2, hm, htl]; rfl
+
 namespace Elab
 
 open Lean Meta
@@ -1986,7 +2482,7 @@ private def getITreeRetTy (e : Expr) : MetaM Expr := do
   throwError "getITreeRetTy: expected ITree, got {ty}"
 
 private partial def collectLoopExits (extra : NameHashSet) (e : Expr) :
-    MetaM (List (Nat × Expr)) := do
+    MetaM (List (Nat × Expr × List Nat)) := do
   let w ← llbcWhnf extra e
   match_expr w with
   | LeanDev.ITree.ITree.ret _ _ v =>
@@ -2000,7 +2496,9 @@ private partial def collectLoopExits (extra : NameHashSet) (e : Expr) :
         let some jNat ← Meta.evalNat jVal |>.run | throwError "collectLoopExits: non-literal exit index {jVal}"
         let rho' ← llbcWhnf extra rhoExpr
         match_expr rho' with
-        | LeanDev.LLBCSharp.SemEnv.restrictToState _ ω _ => return [(jNat, ω)]
+        | LeanDev.LLBCSharp.SemEnv.restrictToState _ ω rhoInner =>
+          let bs ← boundSymsInEnv extra ω rhoInner
+          return [(jNat, ω, bs)]
         | _ => throwError "collectLoopExits: expected restrictToState at exit {rho'}"
       | _ => return []
     | _ => return []
@@ -2076,11 +2574,13 @@ private def normBoolRecDep (motive fLam tLam c pfArg : Expr)
   let (f₀, pfF) ← withLocalDeclD `h fTy.bindingDomain! fun h => do
     let (e, p) ← normBranch (fLam.beta #[h])
     if e.hasAnyFVar (· == h.fvarId!) then throwError "normBoolRecDep: branch depends on proof"
-    pure (e, ← mkLambdaFVars #[h] (← mkEqSymm p))
+    let pApp ← mkEqTransFast (← mkDefEqProof (mkApp fLam h) (fLam.beta #[h])) (← mkEqSymm p)
+    pure (e, ← mkLambdaFVars #[h] pApp)
   let (t₀, pfT) ← withLocalDeclD `h tTy.bindingDomain! fun h => do
     let (e, p) ← normBranch (tLam.beta #[h])
     if e.hasAnyFVar (· == h.fvarId!) then throwError "normBoolRecDep: branch depends on proof"
-    pure (e, ← mkLambdaFVars #[h] (← mkEqSymm p))
+    let pApp ← mkEqTransFast (← mkDefEqProof (mkApp tLam h) (tLam.beta #[h])) (← mkEqSymm p)
+    pure (e, ← mkLambdaFVars #[h] pApp)
   let outF ← wrapOut f₀; let outT ← wrapOut t₀
   let α ← inferType outF
   match_expr c with
@@ -2090,7 +2590,7 @@ private def normBoolRecDep (motive fLam tLam c pfArg : Expr)
       #[some α, some pFn, some prop, some inst, some pfArg, some fLam, some tLam,
         some outF, some outT, some pfF, some pfT]
     let p ← match ← mkDist prop inst t₀ f₀ with
-      | some pD => mkEqTrans pD pRec | none => pure pRec
+      | some pD => mkEqTransFast pD pRec | none => pure pRec
     return (clean, p)
   | _ =>
     let (prop, inst, clean) ← mkBoolEqTrueIte c t₀ f₀
@@ -2098,7 +2598,7 @@ private def normBoolRecDep (motive fLam tLam c pfArg : Expr)
       #[some α, some pFn, some c, some pfArg, some fLam, some tLam,
         some outF, some outT, some pfF, some pfT]
     let p ← match ← mkDist prop inst t₀ f₀ with
-      | some pD => mkEqTrans pD pRec | none => pure pRec
+      | some pD => mkEqTransFast pD pRec | none => pure pRec
     return (clean, p)
 
 private def finishWrapProof (ad? : Option RetAdapter) (distPf? : Option Expr)
@@ -2692,7 +3192,8 @@ private def normalizeLoopCore (normRec : Option RetAdapter → Expr → MetaM (E
     let rhoInit' ← llbcWhnf extra rhoInit
     match_expr rhoInit' with
     | LeanDev.LLBCSharp.SemEnv.restrictToState _ ωInv ρBefore =>
-      let invSchema ← mkLoopSchemaInfo extra eff ωInv typedBacks
+      let invBoundSyms ← boundSymsInEnv extra ωInv ρBefore
+      let invSchema ← mkLoopSchemaInfo extra eff ωInv typedBacks (some invBoundSyms)
       let gFn ← invSchema.mkEncFn
       let (a₀, pInit) ← invSchema.extractStateAndProof extra ρBefore (some normRec)
       let some kExits ← whnfList? extra kExitList | throwError "normalizeLoop: expected list K_exit"
@@ -2700,10 +3201,11 @@ private def normalizeLoopCore (normRec : Option RetAdapter → Expr → MetaM (E
         let (rawB, pB) ← normRec none (mkApp kBody (mkApp gFn a))
         let ex ← collectLoopExits extra rawB
         return (← mkLambdaFVars #[a] rawB, ← mkLambdaFVars #[a] pB, ex)
-      let mut uniqExits : List (Nat × Expr) := []
-      for (j, ω) in rawExits do
-        if !uniqExits.any (fun p => p.1 == j) then uniqExits := uniqExits ++ [(j, ω)]
-      let exitSchemas ← uniqExits.mapM fun (j, ω) => do pure (j, ← mkLoopSchemaInfo extra eff ω typedBacks)
+      let mut uniqExits : List (Nat × Expr × List Nat) := []
+      for (j, ω, bs) in rawExits do
+        if !uniqExits.any (fun p => p.1 == j) then uniqExits := uniqExits ++ [(j, ω, bs)]
+      let exitSchemas ← uniqExits.mapM fun (j, ω, bs) => do
+        pure (j, ← mkLoopSchemaInfo extra eff ω typedBacks (some bs))
       let exitPack ← buildLoopExitPack normRec extra eff rRawTy kExitList kExits exitSchemas
       let semTy ← mkAppM ``LeanDev.LLBCSharp.SemEnv #[eff]
       let natSemTy ← mkAppM ``Prod #[mkConst ``Nat, semTy]
@@ -2883,59 +3385,166 @@ private def distributeBindCtrl? (u' k : Expr) : MetaM (Option (Expr × Expr)) :=
       return some (rhs, ← mkAppMFast ``LeanDev.LLBCSharp.bind_option_casesOn #[scrut, fn, fs, k])
     else return none
 
+private partial def mkWrapBackTupleNestedClean (extra : NameHashSet) (eff fdG paramsExpr retTyExpr : Expr) :
+    List Expr → Expr → MetaM (Expr × Expr)
+  | [], sndExpr => do
+    let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff]
+    let nilBc ← mkAppOptM ``List.nil #[some bcTy]
+    let regNil ← mkListLit (mkConst ``LeanDev.LLBCSharp.RegionVar) []
+    let lhs ← mkAppM ``LeanDev.LLBCSharp.wrapBackTupleNested #[fdG, regNil, sndExpr]
+    return (nilBc, ← mkDefEqProof lhs nilBc)
+  | [r], sndExpr => do
+    let isInnerExpr ← mkAppM ``LeanDev.LLBCSharp.isNestedInnerRegion #[paramsExpr, retTyExpr, r]
+    let isInnerB ← stage1Whnf extra isInnerExpr
+    let pipeIn ← mkAppM ``LeanDev.LLBCSharp.FunDecl.pipeInDataTysAt #[fdG, r]
+    let pipeOut ← mkAppM ``LeanDev.LLBCSharp.FunDecl.pipeOutDataTysAt #[fdG, r]
+    let mainIn ← mkAppM ``LeanDev.LLBCSharp.FunDecl.mainInDataTysAt #[fdG, r]
+    let mainOut ← mkAppM ``LeanDev.LLBCSharp.FunDecl.mainOutDataTysAt #[fdG, r]
+    if isInnerB.isAppOf ``Bool.true then
+      let bp ← mkAppM ``Prod.fst #[sndExpr]
+      let bm ← mkAppM ``Prod.snd #[sndExpr]
+      let b0 ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackClosure #[some eff, some pipeIn, some pipeOut, some bp]
+      let b1 ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackClosure #[some eff, some mainIn, some mainOut, some bm]
+      let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff]
+      let rhs ← mkListExpr bcTy [b0, b1]
+      let pf ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackTupleNested_single_inner
+        #[some eff, some fdG, some r, some (← mkEqRefl isInnerExpr), some sndExpr,
+          some bp, some bm, some (← mkAppOptM ``HEq.refl #[none, some sndExpr]),
+          some b0, some b1, some (← mkEqRefl b0), some (← mkEqRefl b1)]
+      return (rhs, pf)
+    else
+      let mbIn ← mkAppM ``LeanDev.LLBCSharp.Ty.mutBorrowDataTysAt #[r, retTyExpr]
+      let mbOut ← mkAppM ``LeanDev.LLBCSharp.FunDecl.outerBackOutDataTysAt #[fdG, r]
+      let b0 ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackClosure #[some eff, some mbIn, some mbOut, some sndExpr]
+      let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff]
+      let rhs ← mkListExpr bcTy [b0]
+      let pf ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackTupleNested_single_outer
+        #[some eff, some fdG, some r, some (← mkEqRefl isInnerExpr), some sndExpr,
+          some sndExpr, some (← mkAppOptM ``HEq.refl #[none, some sndExpr]),
+          some b0, some (← mkEqRefl b0)]
+      return (rhs, pf)
+  | r :: r₁ :: rs, sndExpr => do
+    let isInnerExpr ← mkAppM ``LeanDev.LLBCSharp.isNestedInnerRegion #[paramsExpr, retTyExpr, r]
+    let isInnerB ← stage1Whnf extra isInnerExpr
+    let btl ← mkAppM ``Prod.snd #[sndExpr]
+    let (btlRaw, pTl) ← mkWrapBackTupleNestedClean extra eff fdG paramsExpr retTyExpr (r₁ :: rs) btl
+    let rsTailExpr ← mkListLit (mkConst ``LeanDev.LLBCSharp.RegionVar) rs
+    if isInnerB.isAppOf ``Bool.true then
+      let hd ← mkAppM ``Prod.fst #[sndExpr]
+      let bp ← mkAppM ``Prod.fst #[hd]
+      let bm ← mkAppM ``Prod.snd #[hd]
+      let pipeIn ← mkAppM ``LeanDev.LLBCSharp.FunDecl.pipeInDataTysAt #[fdG, r]
+      let pipeOut ← mkAppM ``LeanDev.LLBCSharp.FunDecl.pipeOutDataTysAt #[fdG, r]
+      let mainIn ← mkAppM ``LeanDev.LLBCSharp.FunDecl.mainInDataTysAt #[fdG, r]
+      let mainOut ← mkAppM ``LeanDev.LLBCSharp.FunDecl.mainOutDataTysAt #[fdG, r]
+      let b0 ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackClosure #[some eff, some pipeIn, some pipeOut, some bp]
+      let b1 ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackClosure #[some eff, some mainIn, some mainOut, some bm]
+      let rhs ← mkAppM ``List.cons #[b0, ← mkAppM ``List.cons #[b1, btlRaw]]
+      let pf ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackTupleNested_cons_inner
+        #[some eff, some fdG, some r, some r₁, some rsTailExpr, some (← mkEqRefl isInnerExpr),
+          some sndExpr, some bp, some bm, some btl,
+          some (← mkAppOptM ``HEq.refl #[none, some sndExpr]),
+          some b0, some b1, some btlRaw, some (← mkEqRefl b0), some (← mkEqRefl b1), some pTl]
+      return (rhs, pf)
+    else
+      let bm ← mkAppM ``Prod.fst #[sndExpr]
+      let mbIn ← mkAppM ``LeanDev.LLBCSharp.Ty.mutBorrowDataTysAt #[r, retTyExpr]
+      let mbOut ← mkAppM ``LeanDev.LLBCSharp.FunDecl.outerBackOutDataTysAt #[fdG, r]
+      let b0 ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackClosure #[some eff, some mbIn, some mbOut, some bm]
+      let rhs ← mkAppM ``List.cons #[b0, btlRaw]
+      let pf ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackTupleNested_cons_outer
+        #[some eff, some fdG, some r, some r₁, some rsTailExpr, some (← mkEqRefl isInnerExpr),
+          some sndExpr, some bm, some btl,
+          some (← mkAppOptM ``HEq.refl #[none, some sndExpr]),
+          some b0, some btlRaw, some (← mkEqRefl b0), some pTl]
+      return (rhs, pf)
+
+private def unwrapWrapFnBody? (isNested : Bool) (extra : NameHashSet)
+    (eff u' k fdG g argVals : Expr) : MetaM (Option (Expr × Expr × Expr)) := do
+  let sndFn ← mkAppOptM ``Prod.snd #[some (mkConst ``LeanDev.LLBCSharp.Var), some (mkConst ``LeanDev.LLBCSharp.Ty)]
+  let paramTysRaw ← stage1Whnf extra (← mkAppM ``List.map #[sndFn,
+    ← mkAppM ``LeanDev.LLBCSharp.FunDecl.params #[fdG]])
+  let some paramTys ← whnfList? extra paramTysRaw | throwError "unwrapWrapFnInBind?: params"
+  let some dvList ← whnfList? extra argVals | throwError "unwrapWrapFnInBind?: argVals"
+  let (argsG, pArgs) ← decodeTupleWithProof extra false paramTys dvList
+  let listDvTy ← mkAppM ``List #[mkConst ``LeanDev.LLBCSharp.DataVal]
+  let wrapFnName := if isNested then ``LeanDev.LLBCSharp.wrapFnToSemNested else ``LeanDev.LLBCSharp.wrapFnToSem
+  let wrapFnToDataName := if isNested then ``LeanDev.LLBCSharp.wrapFnToSemNested_toDataTuple else ``LeanDev.LLBCSharp.wrapFnToSem_toDataTuple
+  let eraseBackName := if isNested then ``LeanDev.LLBCSharp.EraseBackTupleNested else ``LeanDev.LLBCSharp.EraseBackTuple
+  let wrapBackName := if isNested then ``LeanDev.LLBCSharp.wrapBackTupleNested else ``LeanDev.LLBCSharp.wrapBackTuple
+  let wrapRetName := if isNested then ``LeanDev.LLBCSharp.wrapReturnDataNested else ``LeanDev.LLBCSharp.wrapReturnData
+  let wrapRetMutName := if isNested then ``LeanDev.LLBCSharp.wrapReturnDataNested_mut_raw else ``LeanDev.LLBCSharp.wrapReturnData_mut_raw
+  let wrapRetPureName := if isNested then ``LeanDev.LLBCSharp.wrapReturnDataNested_pure_raw else ``LeanDev.LLBCSharp.wrapReturnData_pure_raw
+  let pCallArgs ← mkCongrArgFast (← withLocalDeclD `vs listDvTy fun vs => do
+    mkLambdaFVars #[vs] (← mkAppMFast wrapFnName #[fdG, g, vs])) pArgs
+  let pWrap ← mkEqTransFast (← mkEqSymm pCallArgs) (← mkAppMFast wrapFnToDataName #[fdG, g, argsG])
+  let gCall := mkApp g argsG
+  let regsExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.regions #[fdG]
+  let hmut ← stage1Whnf extra (← mkAppM ``Bool.and
+    #[← mkAppM ``LeanDev.LLBCSharp.FunDecl.hasMutSignature #[fdG],
+      ← mkAppM ``Bool.not #[← mkAppM ``List.isEmpty #[regsExpr]]])
+  let retTyExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.retTy #[fdG]
+  let eraseRet ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.eraseTy #[retTyExpr])
+  let cleanResTy ← normalizeNativeTy <| ← if hmut.isAppOf ``Bool.true then do
+    mkAppM ``Prod #[eraseRet, ← stage1Whnf extra (← mkAppM eraseBackName #[eff, fdG, regsExpr])]
+  else pure eraseRet
+  let regsList? ← if hmut.isAppOf ``Bool.true && isNested then whnfList? extra regsExpr else pure none
+  let paramsExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.params #[fdG]
+  let mkWrappedAndPf (res : Expr) : MetaM (Expr × Option Expr) := do
+    if hmut.isAppOf ``Bool.true then
+      let fst ← mkAppMFast ``Prod.fst #[res]; let snd ← mkAppMFast ``Prod.snd #[res]
+      let dvRet ← mkAppMFast ``LeanDev.LLBCSharp.toDataVal #[retTyExpr, fst]
+      if let some regs := regsList? then
+        let (bsClean, pBacks) ← mkWrapBackTupleNestedClean extra eff fdG paramsExpr retTyExpr regs snd
+        let wrapped ← mkAppMFast ``Prod.mk #[dvRet, bsClean]
+        let listBcTy ← mkAppM ``List #[← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff]]
+        let pairFn ← withLocalDeclD `bs listBcTy fun bs => do
+          mkLambdaFVars #[bs] (← mkAppM ``Prod.mk #[dvRet, bs])
+        return (wrapped, some (← mkCongrArg pairFn pBacks))
+      else
+        let wrapped ← mkAppMFast ``Prod.mk #[dvRet, ← mkAppMFast wrapBackName #[fdG, regsExpr, snd]]
+        return (wrapped, none)
+    else
+      let nilBc ← mkAppOptMFast ``List.nil #[some (← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff])]
+      let wrapped ← mkAppMFast ``Prod.mk #[← mkAppMFast ``LeanDev.LLBCSharp.toDataVal #[retTyExpr, res], nilBc]
+      return (wrapped, none)
+  let resCont ← withLocalDeclD `res cleanResTy fun res => do
+    let (wrapped, _) ← mkWrappedAndPf res
+    mkLambdaFVars #[res] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[← mkBaseRet eff wrapped, k])
+  let pLam ← withLocalDeclD `res cleanResTy fun res => do
+    let rawFn ← mkAppOptMFast wrapRetName #[some eff, some fdG, some res]
+    let pRaw0 ← if hmut.isAppOf ``Bool.true then
+      mkAppOptMFast wrapRetMutName #[some eff, some fdG, some (← mkEqRefl hmut),
+        some res, some res, some (← mkAppOptM ``HEq.refl #[none, some res])]
+    else
+      mkAppOptMFast wrapRetPureName #[some eff, some fdG, some (← mkEqRefl hmut),
+        some res, some res, some (← mkAppOptM ``HEq.refl #[none, some res])]
+    let (_, pExtra?) ← mkWrappedAndPf res
+    let pRaw ← match pExtra? with
+      | some pExtra => mkEqTransFast pRaw0 pExtra
+      | none => pure pRaw0
+    let baseE ← mkAppM ``LeanDev.ITree.SumE #[mkConst ``LeanDev.ITree.BaseE [Level.zero], eff]
+    let retFn ← mkAppOptMFast ``LeanDev.ITree.ITree.ret #[some baseE, some (← inferType rawFn)]
+    let pBaseRet ← mkCongrArgFast retFn pRaw
+    let pRet ← mkAppOptMFast ``LeanDev.LLBCSharp.itree_bind_congr_left
+      #[none, none, none, none, none, some k, some pBaseRet]
+    mkLambdaFVars #[res] pRet
+  let pBindLeft ← mkAppOptMFast ``LeanDev.LLBCSharp.itree_bind_congr_left
+    #[none, none, none, some u', none, some k, some pWrap]
+  let pBindWrap ← mkEqTransFast pBindLeft
+    (← mkEqTransFast (← mkAppMFast ``LeanDev.ITree.bind_assoc #[gCall, ← withLocalDeclD `res cleanResTy fun res => do
+        mkLambdaFVars #[res] (← mkBaseRet eff (← mkAppOptMFast wrapRetName #[some eff, some fdG, some res])), k])
+      (← mkAppOptMFast ``LeanDev.LLBCSharp.itree_bind_congr #[none, none, none, some gCall, some gCall,
+        none, some resCont, some (← mkEqRefl gCall), some pLam]))
+  return some (gCall, resCont, pBindWrap)
+
 private def unwrapWrapFnInBind? (extra : NameHashSet) (eff u' k : Expr) :
     MetaM (Option (Expr × Expr × Expr)) := do
   match_expr u' with
   | LeanDev.LLBCSharp.wrapFnToSem _ fdG g argVals =>
-    let sndFn ← mkAppOptM ``Prod.snd #[some (mkConst ``LeanDev.LLBCSharp.Var), some (mkConst ``LeanDev.LLBCSharp.Ty)]
-    let paramTysRaw ← stage1Whnf extra (← mkAppM ``List.map #[sndFn,
-      ← mkAppM ``LeanDev.LLBCSharp.FunDecl.params #[fdG]])
-    let some paramTys ← whnfList? extra paramTysRaw | throwError "unwrapWrapFnInBind?: params"
-    let some dvList ← whnfList? extra argVals | throwError "unwrapWrapFnInBind?: argVals"
-    let (argsG, pArgs) ← decodeTupleWithProof extra false paramTys dvList
-    let listDvTy ← mkAppM ``List #[mkConst ``LeanDev.LLBCSharp.DataVal]
-    let pCallArgs ← mkCongrArgFast (← withLocalDeclD `vs listDvTy fun vs => do
-      mkLambdaFVars #[vs] (← mkAppMFast ``LeanDev.LLBCSharp.wrapFnToSem #[fdG, g, vs])) pArgs
-    let pWrap ← mkEqTransFast (← mkEqSymm pCallArgs)
-      (← mkAppMFast ``LeanDev.LLBCSharp.wrapFnToSem_toDataTuple #[fdG, g, argsG])
-    let gCall := mkApp g argsG
-    let hmut ← stage1Whnf extra (← mkAppM ``Bool.and
-      #[← mkAppM ``LeanDev.LLBCSharp.FunDecl.hasMutSignature #[fdG],
-        ← mkAppM ``Bool.not #[← mkAppM ``List.isEmpty #[← mkAppM ``LeanDev.LLBCSharp.FunDecl.regions #[fdG]]]])
-    let retTyExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.retTy #[fdG]
-    let cleanResTy ← if hmut.isAppOf ``Bool.true then do
-      let regs ← mkAppM ``LeanDev.LLBCSharp.FunDecl.regions #[fdG]
-      mkAppM ``Prod #[← mkAppM ``LeanDev.LLBCSharp.eraseTy #[retTyExpr],
-        ← mkAppM ``LeanDev.LLBCSharp.EraseBackTuple #[eff, fdG, regs]]
-    else mkAppM ``LeanDev.LLBCSharp.eraseTy #[retTyExpr]
-    let resCont ← withLocalDeclD `res cleanResTy fun res => do
-      let wrapped ← if hmut.isAppOf ``Bool.true then do
-        let fst ← mkAppMFast ``Prod.fst #[res]; let snd ← mkAppMFast ``Prod.snd #[res]
-        let regs ← mkAppM ``LeanDev.LLBCSharp.FunDecl.regions #[fdG]
-        mkAppMFast ``Prod.mk #[← mkAppMFast ``LeanDev.LLBCSharp.toDataVal #[retTyExpr, fst],
-          ← mkAppMFast ``LeanDev.LLBCSharp.wrapBackTuple #[fdG, regs, snd]]
-      else do
-        let nilBc ← mkAppOptMFast ``List.nil #[some (← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff])]
-        mkAppMFast ``Prod.mk #[← mkAppMFast ``LeanDev.LLBCSharp.toDataVal #[retTyExpr, res], nilBc]
-      mkLambdaFVars #[res] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[← mkBaseRet eff wrapped, k])
-    let pLam ← withLocalDeclD `res cleanResTy fun res => do
-      let rawFn ← mkAppOptMFast ``LeanDev.LLBCSharp.wrapReturnData #[some eff, some fdG, some res]
-      let pRaw ← if hmut.isAppOf ``Bool.true then
-        mkAppOptMFast ``LeanDev.LLBCSharp.wrapReturnData_mut_raw #[some eff, some fdG, some (← mkEqRefl hmut),
-          some res, some res, some (← mkAppOptM ``HEq.refl #[none, some res])]
-      else
-        mkAppOptMFast ``LeanDev.LLBCSharp.wrapReturnData_pure_raw #[some eff, some fdG, some (← mkEqRefl hmut),
-          some res, some res, some (← mkAppOptM ``HEq.refl #[none, some res])]
-      let pRet ← mkCongrArgFast (← withLocalDeclD `x (← inferType rawFn) fun x => do
-        mkLambdaFVars #[x] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[← mkBaseRet eff x, k])) pRaw
-      mkLambdaFVars #[res] pRet
-    let pBindWrap ← mkEqTransFast (← mkCongrArgFast (← withLocalDeclD `t (← inferType u') fun t => do
-      mkLambdaFVars #[t] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[t, k])) pWrap)
-      (← mkEqTransFast (← mkAppMFast ``LeanDev.ITree.bind_assoc #[gCall, ← withLocalDeclD `res cleanResTy fun res => do
-          mkLambdaFVars #[res] (← mkBaseRet eff (← mkAppOptMFast ``LeanDev.LLBCSharp.wrapReturnData #[some eff, some fdG, some res])), k])
-        (← mkAppOptMFast ``LeanDev.LLBCSharp.itree_bind_congr #[none, none, none, some gCall, some gCall,
-          none, some resCont, some (← mkEqRefl gCall), some pLam]))
-    return some (gCall, resCont, pBindWrap)
+    unwrapWrapFnBody? false extra eff u' k fdG g argVals
+  | LeanDev.LLBCSharp.wrapFnToSemNested _ fdG g argVals =>
+    unwrapWrapFnBody? true extra eff u' k fdG g argVals
   | _ => return none
 
 private def asTypedBackRaw? (u : Expr) : MetaM (Option (Expr × Expr × Expr × Expr × Expr)) := do
@@ -2961,9 +3570,8 @@ private def unwrapWrapBackInBind? (extra : NameHashSet) (eff u' k : Expr) :
     let rawFn ← mkAppOptMFast ``LeanDev.LLBCSharp.TypedBackClosure.raw
       #[some eff', some inTysRaw, some outTysRaw, some b]
     let pArg ← mkCongrArgFast rawFn pIn
-    let bindF ← withLocalDeclD `t (← inferType u') fun t => do
-      mkLambdaFVars #[t] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[t, k])
-    let pBindArg ← mkCongrArgFast bindF (← mkEqSymm pArg)
+    let pBindArg ← mkAppOptMFast ``LeanDev.LLBCSharp.itree_bind_congr_left
+      #[none, none, none, some u', none, some k, some (← mkEqSymm pArg)]
     let pTo ← mkAppOptMFast ``LeanDev.LLBCSharp.bind_typedBackClosure_toDataTupleD
       #[some eff', some inTysRaw, some outTysRaw, some b, some inArgs, none, some k]
     let cleanFn ← mkAppOptMFast ``LeanDev.LLBCSharp.TypedBackClosure.clean
@@ -2993,10 +3601,10 @@ private def unwrapWrapBackInBind? (extra : NameHashSet) (eff u' k : Expr) :
     let outCont ← withLocalDeclD `out outTy fun out => do
       let dvOut ← mkAppMFast ``LeanDev.LLBCSharp.toDataTupleD #[outTysRaw, out]
       mkLambdaFVars #[out] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[← mkBaseRet eff dvOut, k])
-    let bindF ← withLocalDeclD `t (← inferType u') fun t => do
-      mkLambdaFVars #[t] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[t, k])
+    let pBindLeft ← mkAppOptMFast ``LeanDev.LLBCSharp.itree_bind_congr_left
+      #[none, none, none, some u', none, some k, some pWrap]
     let pAssoc ← mkAppMFast ``LeanDev.ITree.bind_assoc #[bCall, outRetLam, k]
-    return some (bCall, outCont, ← mkEqTransFast (← mkCongrArgFast bindF pWrap) pAssoc)
+    return some (bCall, outCont, ← mkEqTransFast pBindLeft pAssoc)
   | _ => return none
 
 private partial def normalizeITree (extra : NameHashSet) (eff : Expr)
@@ -3004,11 +3612,14 @@ private partial def normalizeITree (extra : NameHashSet) (eff : Expr)
   let (w, pw) ← llbcWhnfUnstuck extra e
   if let some res ← normalizeCtrl? (normalizeITree extra eff) ad? w pw then return res
   if let some res ← normalizeLoop (normalizeITree extra eff) extra eff ad? w pw then return res
-  let finishBind := fun (_u u' k pu newTerm pStep : Expr) => do
+  let finishBind := fun (eff' rTy' sTy' : Expr) (lvls : List Level) (u u' k pu newTerm pStep : Expr) => do
     let (res, pRes) ← normalizeITree extra eff ad? newTerm
-    let uTy ← inferType u'
-    let bindF ← withLocalDeclD `t uTy fun t => do mkLambdaFVars #[t] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[t, k])
-    let pMid ← mkEqTransFast pStep (← mkCongrArgFast bindF pu)
+    let pCongr ← if lvls == [Level.zero] then
+        pure <| mkAppN (mkConst ``LeanDev.LLBCSharp.itree_bind_congr_left) #[eff', rTy', sTy', u', u, k, pu]
+      else
+        mkAppOptMFast ``LeanDev.LLBCSharp.itree_bind_congr_left
+          #[none, none, none, some u', some u, some k, some pu]
+    let pMid ← mkEqTransFast pStep pCongr
     return (res, ← mkEqTransFast (← mkEqTransFast pRes pMid) (← mkEqSymm pw))
   match_expr w with
   | LeanDev.ITree.ITree.ret _ _ v =>
@@ -3035,36 +3646,51 @@ private partial def normalizeITree (extra : NameHashSet) (eff : Expr)
         mkEqTransFast (← mkAppMFast ``LeanDev.ITree.bind_later #[t', ad.wrapK]) (← mkAppMFast ``LeanDev.LLBCSharp.itree_later_congr #[pt])
       else mkAppMFast ``LeanDev.LLBCSharp.itree_later_congr #[pt]
     return (clean, ← mkEqTransFast pMid (← mkEqSymm pw))
-  | LeanDev.ITree.ITree.bind _ _ _ u k =>
+  | LeanDev.ITree.ITree.bind eff' rTy' sTy' u k =>
+    let lvls := w.getAppFn.constLevels!
     let (u', pu) ← normalizeITree extra eff none u
     if let some (newTerm, pCtrl) ← distributeBindCtrl? u' k then
-      return (← finishBind u u' k pu newTerm (← mkEqSymm pCtrl))
+      return (← finishBind eff' rTy' sTy' lvls u u' k pu newTerm (← mkEqSymm pCtrl))
     if let some (gCall, resCont, pWrap) ← unwrapWrapFnInBind? extra eff u' k then
-      return (← finishBind u u' k pu (← mkAppMFast ``LeanDev.ITree.ITree.bind #[gCall, resCont]) (← mkEqSymm pWrap))
+      return (← finishBind eff' rTy' sTy' lvls u u' k pu (← mkAppMFast ``LeanDev.ITree.ITree.bind #[gCall, resCont]) (← mkEqSymm pWrap))
     if let some (bCall, outCont, pWrap) ← unwrapWrapBackInBind? extra eff u' k then
-      return (← finishBind u u' k pu (← mkAppMFast ``LeanDev.ITree.ITree.bind #[bCall, outCont]) (← mkEqSymm pWrap))
+      return (← finishBind eff' rTy' sTy' lvls u u' k pu (← mkAppMFast ``LeanDev.ITree.ITree.bind #[bCall, outCont]) (← mkEqSymm pWrap))
     match_expr u' with
     | LeanDev.ITree.ITree.ret _ _ r =>
-      return (← finishBind u u' k pu (k.beta #[r]) (← mkEqSymm (← mkAppMFast ``LeanDev.ITree.bind_ret #[r, k])))
+      let rhsBeta := k.beta #[r]
+      let pBeta ← if lvls == [Level.zero] then
+          pure <| mkDefEqProofOf (Level.succ Level.zero)
+            (mkApp2 (mkConst ``LeanDev.ITree.ITree lvls) eff' sTy') rhsBeta (mkApp k r)
+        else mkDefEqProof rhsBeta (mkApp k r)
+      let pBind ← mkEqSymm (mkAppN (mkConst ``LeanDev.ITree.bind_ret lvls) #[eff', rTy', sTy', r, k])
+      return (← finishBind eff' rTy' sTy' lvls u u' k pu rhsBeta (← mkEqTransFast pBeta pBind))
     | LeanDev.ITree.ITree.panic _ _ _ =>
-      let pB ← mkAppOptMFast ``LeanDev.ITree.bind_panic #[none, none, some (← getITreeRetTy u'), some (← getITreeRetTy w), some k]
-      return (← finishBind u u' k pu (← mkPanicOrUb true eff (← getITreeRetTy w)) (← mkEqSymm pB))
+      let pB ← mkAppOptMFast ``LeanDev.ITree.bind_panic #[none, none, some rTy', some sTy', some k]
+      return (← finishBind eff' rTy' sTy' lvls u u' k pu (← mkPanicOrUb true eff sTy') (← mkEqSymm pB))
     | LeanDev.ITree.ITree.ub _ _ _ =>
-      let pB ← mkAppOptMFast ``LeanDev.ITree.bind_ub #[none, none, some (← getITreeRetTy u'), some (← getITreeRetTy w), some k]
-      return (← finishBind u u' k pu (← mkPanicOrUb false eff (← getITreeRetTy w)) (← mkEqSymm pB))
+      let pB ← mkAppOptMFast ``LeanDev.ITree.bind_ub #[none, none, some rTy', some sTy', some k]
+      return (← finishBind eff' rTy' sTy' lvls u u' k pu (← mkPanicOrUb false eff sTy') (← mkEqSymm pB))
     | LeanDev.ITree.ITree.later _ _ u₁ =>
-      let pB ← mkAppMFast ``LeanDev.ITree.bind_later #[u₁, k]
-      return (← finishBind u u' k pu (← mkAppMFast ``LeanDev.ITree.ITree.later #[← mkAppMFast ``LeanDev.ITree.ITree.bind #[u₁, k]]) (← mkEqSymm pB))
-    | LeanDev.ITree.ITree.bind _ _ _ u₁ u₂ =>
-      let rTy ← getITreeRetTy u₁
-      let kNew ← withLocalDeclD `x rTy fun x => do mkLambdaFVars #[x] (← mkAppMFast ``LeanDev.ITree.ITree.bind #[u₂.beta #[x], k])
-      let pB ← mkAppMFast ``LeanDev.ITree.bind_assoc #[u₁, u₂, k]
-      return (← finishBind u u' k pu (← mkAppMFast ``LeanDev.ITree.ITree.bind #[u₁, kNew]) (← mkEqSymm pB))
+      let pB := mkAppN (mkConst ``LeanDev.ITree.bind_later lvls) #[eff', rTy', sTy', u₁, k]
+      let inner := mkAppN (mkConst ``LeanDev.ITree.ITree.bind lvls) #[eff', rTy', sTy', u₁, k]
+      let laterT := mkAppN (mkConst ``LeanDev.ITree.ITree.later lvls) #[eff', sTy', inner]
+      return (← finishBind eff' rTy' sTy' lvls u u' k pu laterT (← mkEqSymm pB))
+    | LeanDev.ITree.ITree.bind _ rTy1 _ u₁ u₂ =>
+      let kNew ← withLocalDeclD `x rTy1 fun x => do
+        mkLambdaFVars #[x] (mkAppN (mkConst ``LeanDev.ITree.ITree.bind lvls) #[eff', rTy', sTy', u₂.beta #[x], k])
+      let newTerm := mkAppN (mkConst ``LeanDev.ITree.ITree.bind lvls) #[eff', rTy1, sTy', u₁, kNew]
+      let pB := mkAppN (mkConst ``LeanDev.ITree.bind_assoc lvls) #[eff', rTy1, rTy', sTy', u₁, u₂, k]
+      let some (_, _, rhsB) := (← inferType pB).eq? | throwError "normalizeITree: bind_assoc"
+      let pStep ← mkEqTransFast (← mkDefEqProof newTerm rhsB) (← mkEqSymm pB)
+      return (← finishBind eff' rTy' sTy' lvls u u' k pu newTerm pStep)
     | _ =>
       let uResTy ← getITreeRetTy u'
       let (kClean, pk) ← withLocalDeclD `x uResTy fun x => do
         let (kc, p) ← normalizeITree extra eff ad? (k.beta #[x])
-        pure (← mkLambdaFVars #[x] kc, ← mkLambdaFVars #[x] p)
+        let p' ← match (← inferType p).eq? with
+          | some (_, _, pRhs) => mkEqTransFast p (← mkDefEqProof pRhs (mkApp k x))
+          | none => pure p
+        pure (← mkLambdaFVars #[x] kc, ← mkLambdaFVars #[x] p')
       let clean ← mkAppMFast ``LeanDev.ITree.ITree.bind #[u', kClean]
       let p₁ ←
         if let some ad := ad? then
@@ -3123,16 +3749,8 @@ private partial def normalizeITree (extra : NameHashSet) (eff : Expr)
     if let some ad := ad? then throwError "normalizeITree: unexpected raw tail {w} for target {ad.targetTy}"
     return (w, ← mkEqSymm pw)
 
-private def normalizeSingleBack (extra : NameHashSet) (eff fd rExpr bRaw : Expr) :
+private def normalizeSingleBackWithTys (extra : NameHashSet) (eff inTysExpr outTysExpr bRaw : Expr) :
     MetaM (Expr × Expr) := do
-  let retTyExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.retTy #[fd]
-  let paramsExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.params #[fd]
-  let inTysExpr ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.Ty.mutBorrowDataTysAt #[rExpr, retTyExpr])
-  let sndFn ← mkAppOptM ``Prod.snd #[some (mkConst ``LeanDev.LLBCSharp.Var), some (mkConst ``LeanDev.LLBCSharp.Ty)]
-  let paramTysExpr ← stage1Whnf extra (← mkAppM ``List.map #[sndFn, paramsExpr])
-  let flatFn ← withLocalDeclD `τ (mkConst ``LeanDev.LLBCSharp.Ty) fun τ => do
-    mkLambdaFVars #[τ] (← mkAppM ``LeanDev.LLBCSharp.Ty.mutBorrowDataTysAt #[rExpr, τ])
-  let outTysExpr ← stage1Whnf extra (← mkAppM ``List.flatMap #[flatFn, paramTysExpr])
   let some outTys ← whnfList? extra outTysExpr | throwError "normalizeSingleBack: outTys"
   let yTy ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.EraseTupleD #[inTysExpr])
   let outCleanTy ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.EraseTupleD #[outTysExpr])
@@ -3150,6 +3768,20 @@ private def normalizeSingleBack (extra : NameHashSet) (eff fd rExpr bRaw : Expr)
   let pf ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackClosure_eq_normalizeBackIn
     #[some eff, some inTysExpr, some outTysExpr, some bClean, some b₀, some hb]
   return (bClean, pf)
+
+private def normalizeSingleBack (extra : NameHashSet) (eff fd rExpr bRaw : Expr) :
+    MetaM (Expr × Expr) := do
+  let retTyExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.retTy #[fd]
+  let inTysExpr ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.Ty.mutBorrowDataTysAt #[rExpr, retTyExpr])
+  let outTysExpr ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.backOutDataTysAt #[fd, rExpr])
+  normalizeSingleBackWithTys extra eff inTysExpr outTysExpr bRaw
+
+private def normalizeSingleBackOuter (extra : NameHashSet) (eff fd rExpr bRaw : Expr) :
+    MetaM (Expr × Expr) := do
+  let retTyExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.retTy #[fd]
+  let inTysExpr ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.Ty.mutBorrowDataTysAt #[rExpr, retTyExpr])
+  let outTysExpr ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.outerBackOutDataTysAt #[fd, rExpr])
+  normalizeSingleBackWithTys extra eff inTysExpr outTysExpr bRaw
 
 private partial def normalizeBackTuple (extra : NameHashSet) (eff fd : Expr)
     (regs backs : List Expr) : MetaM (Expr × Expr) := do
@@ -3170,7 +3802,81 @@ private partial def normalizeBackTuple (extra : NameHashSet) (eff fd : Expr)
     return (← mkAppM ``Prod.mk #[bcHd, bcTl], ← mkCongr (← mkCongrArg consFn pHd) pTl)
   | _, _ => throwError "normalizeBackTuple: length mismatch ({regs.length} vs {backs.length})"
 
-private def mkFnRetAdapter (extra : NameHashSet) (eff fd : Expr) : MetaM RetAdapter := do
+private partial def normalizeBackTupleNested (extra : NameHashSet) (eff fd paramsExpr retTyExpr : Expr)
+    (regs backs : List Expr) : MetaM (Expr × Expr × Expr) := do
+  let bcTy ← mkAppM ``LeanDev.LLBCSharp.BackClosure #[eff]
+  let nilBc ← mkAppOptM ``List.nil #[some bcTy]
+  match regs, backs with
+  | [], [] => return (mkConst ``Unit.unit, nilBc, ← mkEqRefl nilBc)
+  | [r], _ =>
+    let isInnerExpr ← stage1Whnf extra
+      (← mkAppM ``LeanDev.LLBCSharp.isNestedInnerRegion #[paramsExpr, retTyExpr, r])
+    if isInnerExpr.isAppOf ``Bool.true then
+      let [bPipe, bMain] := backs
+        | throwError "normalizeBackTupleNested: expected 2 closures for nested inner region {r}, got {backs.length}"
+      let inPipe ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.pipeInDataTysAt #[fd, r])
+      let outPipe ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.pipeOutDataTysAt #[fd, r])
+      let inMain ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.mainInDataTysAt #[fd, r])
+      let outMain ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.mainOutDataTysAt #[fd, r])
+      let (bcP, pP) ← normalizeSingleBackWithTys extra eff inPipe outPipe bPipe
+      let (bcM, pM) ← normalizeSingleBackWithTys extra eff inMain outMain bMain
+      let bcPair ← mkAppM ``Prod.mk #[bcP, bcM]
+      let rawList ← mkAppM ``List.cons #[bPipe, ← mkAppM ``List.cons #[bMain, nilBc]]
+      let pf ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackTupleNested_single_inner
+        #[some eff, some fd, some r, some (← mkEqRefl isInnerExpr), some bcPair, some bcP, some bcM,
+          some (← mkAppOptM ``HEq.refl #[none, some bcPair]), some bPipe, some bMain, some pP, some pM]
+      return (bcPair, rawList, pf)
+    else
+      let [bMain] := backs
+        | throwError "normalizeBackTupleNested: expected 1 closure for outer region {r}, got {backs.length}"
+      let (bcM, pM) ← normalizeSingleBackOuter extra eff fd r bMain
+      let rawList ← mkAppM ``List.cons #[bMain, nilBc]
+      let pf ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackTupleNested_single_outer
+        #[some eff, some fd, some r, some (← mkEqRefl isInnerExpr), some bcM, some bcM,
+          some (← mkAppOptM ``HEq.refl #[none, some bcM]), some bMain, some pM]
+      return (bcM, rawList, pf)
+  | r :: r₁ :: rs, _ =>
+    let isInnerExpr ← stage1Whnf extra
+      (← mkAppM ``LeanDev.LLBCSharp.isNestedInnerRegion #[paramsExpr, retTyExpr, r])
+    let tlRegsExpr ← mkListLit (mkConst ``LeanDev.LLBCSharp.RegionVar) (r₁ :: rs)
+    let _ := tlRegsExpr
+    if isInnerExpr.isAppOf ``Bool.true then
+      let bPipe :: bMain :: bs := backs
+        | throwError "normalizeBackTupleNested: expected ≥2 closures for nested inner region {r}"
+      let inPipe ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.pipeInDataTysAt #[fd, r])
+      let outPipe ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.pipeOutDataTysAt #[fd, r])
+      let inMain ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.mainInDataTysAt #[fd, r])
+      let outMain ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.mainOutDataTysAt #[fd, r])
+      let (bcP, pP) ← normalizeSingleBackWithTys extra eff inPipe outPipe bPipe
+      let (bcM, pM) ← normalizeSingleBackWithTys extra eff inMain outMain bMain
+      let (bcTl, btlRaw, pTl) ← normalizeBackTupleNested extra eff fd paramsExpr retTyExpr (r₁ :: rs) bs
+      let bcPair ← mkAppM ``Prod.mk #[bcP, bcM]
+      let bcAll ← mkAppM ``Prod.mk #[bcPair, bcTl]
+      let rawList ← mkAppM ``List.cons #[bPipe, ← mkAppM ``List.cons #[bMain, btlRaw]]
+      let rsTailExpr ← mkListLit (mkConst ``LeanDev.LLBCSharp.RegionVar) rs
+      let pf ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackTupleNested_cons_inner
+        #[some eff, some fd, some r, some r₁, some rsTailExpr, some (← mkEqRefl isInnerExpr),
+          some bcAll, some bcP, some bcM, some bcTl,
+          some (← mkAppOptM ``HEq.refl #[none, some bcAll]),
+          some bPipe, some bMain, some btlRaw, some pP, some pM, some pTl]
+      return (bcAll, rawList, pf)
+    else
+      let bMain :: bs := backs
+        | throwError "normalizeBackTupleNested: expected ≥1 closure for outer region {r}"
+      let (bcM, pM) ← normalizeSingleBackOuter extra eff fd r bMain
+      let (bcTl, btlRaw, pTl) ← normalizeBackTupleNested extra eff fd paramsExpr retTyExpr (r₁ :: rs) bs
+      let bcAll ← mkAppM ``Prod.mk #[bcM, bcTl]
+      let rawList ← mkAppM ``List.cons #[bMain, btlRaw]
+      let rsTailExpr ← mkListLit (mkConst ``LeanDev.LLBCSharp.RegionVar) rs
+      let pf ← mkAppOptM ``LeanDev.LLBCSharp.wrapBackTupleNested_cons_outer
+        #[some eff, some fd, some r, some r₁, some rsTailExpr, some (← mkEqRefl isInnerExpr),
+          some bcAll, some bcM, some bcTl,
+          some (← mkAppOptM ``HEq.refl #[none, some bcAll]),
+          some bMain, some btlRaw, some pM, some pTl]
+      return (bcAll, rawList, pf)
+  | _, _ => throwError "normalizeBackTupleNested: unexpected region/back list ({regs.length} vs {backs.length})"
+
+private def mkFnRetAdapterBody (isNested : Bool) (extra : NameHashSet) (eff fd : Expr) : MetaM RetAdapter := do
   let retTyExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.retTy #[fd]
   let regsExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.regions #[fd]
   let hmut ← stage1Whnf extra (← mkAppM ``Bool.and
@@ -3178,11 +3884,15 @@ private def mkFnRetAdapter (extra : NameHashSet) (eff fd : Expr) : MetaM RetAdap
       ← mkAppM ``Bool.not #[← mkAppM ``List.isEmpty #[regsExpr]]])
   let eraseRet ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.eraseTy #[retTyExpr])
   let isMut := hmut.isAppOf ``Bool.true
+  let eraseBackName := if isNested then ``LeanDev.LLBCSharp.EraseBackTupleNested else ``LeanDev.LLBCSharp.EraseBackTuple
+  let wrapRetName := if isNested then ``LeanDev.LLBCSharp.wrapReturnDataNested else ``LeanDev.LLBCSharp.wrapReturnData
+  let wrapRetPureName := if isNested then ``LeanDev.LLBCSharp.wrapReturnDataNested_pure_raw else ``LeanDev.LLBCSharp.wrapReturnData_pure_raw
+  let wrapRetMutName := if isNested then ``LeanDev.LLBCSharp.wrapReturnDataNested_mut_raw else ``LeanDev.LLBCSharp.wrapReturnData_mut_raw
   let targetTy ← normalizeNativeTy <| ← if isMut then
-    mkAppM ``Prod #[eraseRet, ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.EraseBackTuple #[eff, fd, regsExpr])]
+    mkAppM ``Prod #[eraseRet, ← stage1Whnf extra (← mkAppM eraseBackName #[eff, fd, regsExpr])]
   else pure eraseRet
   let wrapFn ← withLocalDeclD `r targetTy fun r => do
-    mkLambdaFVars #[r] (← mkAppOptM ``LeanDev.LLBCSharp.wrapReturnData #[some eff, some fd, some r])
+    mkLambdaFVars #[r] (← mkAppOptM wrapRetName #[some eff, some fd, some r])
   mkRetAdapter eff targetTy wrapFn fun dvPairExpr => do
     match_expr (← llbcWhnf extra dvPairExpr) with
     | Prod.mk _ _ dvRet backsExpr =>
@@ -3193,7 +3903,7 @@ private def mkFnRetAdapter (extra : NameHashSet) (eff fd : Expr) : MetaM RetAdap
       let prodFn ← withLocalDeclD `d dvTy fun d => withLocalDeclD `bs listBcTy fun bs => do
         mkLambdaFVars #[d, bs] (← mkAppM ``Prod.mk #[d, bs])
       if !isMut then
-        let pRaw ← mkAppOptM ``LeanDev.LLBCSharp.wrapReturnData_pure_raw
+        let pRaw ← mkAppOptM wrapRetPureName
           #[some eff, some fd, some (← mkEqRefl hmut), some retClean, some retClean,
             some (← mkAppOptM ``HEq.refl #[none, some retClean])]
         let nilBc ← mkAppOptM ``List.nil #[some bcTy]
@@ -3202,14 +3912,26 @@ private def mkFnRetAdapter (extra : NameHashSet) (eff fd : Expr) : MetaM RetAdap
       else
         let some regs ← whnfList? extra regsExpr | throwError "mkFnRetAdapter: regs"
         let some backs ← whnfList? extra backsExpr | throwError "mkFnRetAdapter: backs"
-        let (bsClean, pBacks) ← normalizeBackTuple extra eff fd regs backs
+        let (bsClean, pBacks) ←
+          if isNested then
+            let paramsExpr ← mkAppM ``LeanDev.LLBCSharp.FunDecl.params #[fd]
+            let (bsC, _, pB) ← normalizeBackTupleNested extra eff fd paramsExpr retTyExpr regs backs
+            pure (bsC, pB)
+          else
+            normalizeBackTuple extra eff fd regs backs
         let resClean ← mkAppM ``Prod.mk #[retClean, bsClean]
-        let pRaw ← mkAppOptM ``LeanDev.LLBCSharp.wrapReturnData_mut_raw
+        let pRaw ← mkAppOptM wrapRetMutName
           #[some eff, some fd, some (← mkEqRefl hmut), some resClean, some resClean,
             some (← mkAppOptM ``HEq.refl #[none, some resClean])]
         let pPair ← mkCongr (← mkCongrArg prodFn pRet) pBacks
         return (resClean, ← mkEqTrans pRaw pPair)
     | _ => throwError "mkFnRetAdapter: expected FnRetData pair"
+
+private def mkFnRetAdapter (extra : NameHashSet) (eff fd : Expr) : MetaM RetAdapter :=
+  mkFnRetAdapterBody false extra eff fd
+
+private def mkFnRetAdapterNested (extra : NameHashSet) (eff fd : Expr) : MetaM RetAdapter :=
+  mkFnRetAdapterBody true extra eff fd
 
 private structure MrecLiftCtx where
   eff     : Expr
@@ -3407,6 +4129,9 @@ theorem SymEvalStmtITree.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv�
     .matchSymbolic hread hsym hfresh₀ hfresh₁
       (heval₀.congr_fnEnv (fun fn hc => hcongr fn (by simp [Stmt.callsFun?, hc])))
       (heval₁.congr_fnEnv (fun fn hc => hcongr fn (by simp [Stmt.callsFun?, hc])))
+  | .expandSymSum hlook hf₀ hf₁ hupd₀ hupd₁ huniq heval₀ heval₁ habsShr =>
+    .expandSymSum hlook hf₀ hf₁ hupd₀ hupd₁ huniq
+      (heval₀.congr_fnEnv hcongr) (heval₁.congr_fnEnv hcongr) habsShr
   | .output hread hcopy => .output hread hcopy
   | .assign hrv hres hlook hover hupd hfresh hszp hszv htyrv htyv htyp htyb =>
     .assign hrv hres hlook hover hupd hfresh hszp hszv htyrv htyv htyp htyb
@@ -3418,9 +4143,9 @@ theorem SymEvalStmtITree.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv�
     .loop
       (hbody.congr_fnEnv (fun fn hc => hcongr fn (by simpa [Stmt.callsFun?] using hc)))
       (hcont.congr_fnEnv (fun fn hc => hcongr fn (by simpa [Stmt.callsFun?] using hc)))
-  | .callSymbolic (fnName := fnName) hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb =>
+  | .callSymbolic (fnName := fnName) hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild =>
     .congr
-      (.callSymbolic hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb)
+      (.callSymbolic hfd hargs hinst habs hres hlook hover hupd hfresh hszp hszv htya hrr htyo htyp htyb hchild)
       (fun ρ => by simp only [applyCallSymbolicITree, hcongr fnName (by simp [Stmt.callsFun?])])
   | .join heval' hlen₀ hlen hjoin hback => .join (heval'.congr_fnEnv hcongr) hlen₀ hlen hjoin hback
   | .loopFixpoint hinit hbody hlen hinv hexit hcont =>
@@ -3491,6 +4216,124 @@ theorem BorrowChecksITree.to_borrowChecksSem {E : Effect} {prog : Prog} {fnEnv :
     BorrowChecksSem prog fnEnv fd (wrapFnToSem fd f_lean) :=
   h
 
+theorem BorrowChecksSemNested.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv₁ : FnEnv E}
+    {fd : FunDecl} {fnSem : FnSem E}
+    (hcongr : ∀ fn, fd.body.callsFun? fn = Bool.true → fnEnv₁ fn = fnEnv₀ fn)
+    (h : BorrowChecksSemNested prog fnEnv₀ fd fnSem) :
+    BorrowChecksSemNested prog fnEnv₁ fd fnSem := by
+  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hrest⟩
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval.congr_fnEnv hcongr, hrest⟩
+
+theorem BorrowChecksITreeNested.congr_fnEnv {E : Effect} {prog : Prog} {fnEnv₀ fnEnv₁ : FnEnv E}
+    {fd : FunDecl} {f_lean : FnLeanNested E fd}
+    (hcongr : ∀ fn, fd.body.callsFun? fn = Bool.true → fnEnv₁ fn = fnEnv₀ fn)
+    (h : BorrowChecksITreeNested prog fnEnv₀ fd f_lean) :
+    BorrowChecksITreeNested prog fnEnv₁ fd f_lean :=
+  BorrowChecksSemNested.congr_fnEnv hcongr h
+
+theorem BorrowChecksITreeNested.congr_fnEnv_called {E : Effect} {prog : Prog} {fnEnv₀ fnEnv₁ : FnEnv E}
+    {fd : FunDecl} {f_lean : FnLeanNested E fd}
+    (h : ∀ fn ∈ fd.body.calledFuns, fnEnv₁ fn = fnEnv₀ fn)
+    (hbc : BorrowChecksITreeNested prog fnEnv₀ fd f_lean) :
+    BorrowChecksITreeNested prog fnEnv₁ fd f_lean :=
+  hbc.congr_fnEnv (fun fn hc => h fn (fd.body.callsFun?_mem_calledFuns fn hc))
+
+theorem BorrowChecksITreeNested.to_borrowChecksSemNested {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {fd : FunDecl} {f_lean : FnLeanNested E fd}
+    (h : BorrowChecksITreeNested prog fnEnv fd f_lean) :
+    BorrowChecksSemNested prog fnEnv fd (wrapFnToSemNested fd f_lean) :=
+  h
+
+private theorem nestedBackInDataTysList_eq_of_noNested (fd : FunDecl)
+    (hno : fd.nestedInnerRegions = []) :
+    fd.nestedBackInDataTysList = fd.regions.map fd.retTy.mutBorrowDataTysAt := by
+  have hmem : ∀ ρ ∈ fd.regions, isNestedInnerRegion fd.params fd.retTy ρ = Bool.false := by
+    intro ρ hρ
+    cases hc : isNestedInnerRegion fd.params fd.retTy ρ with
+    | false => rfl
+    | true =>
+      exfalso
+      have hmem_filt : ρ ∈ fd.nestedInnerRegions := List.mem_filter.mpr ⟨hρ, hc⟩
+      rw [hno] at hmem_filt
+      cases hmem_filt
+  unfold FunDecl.nestedBackInDataTysList
+  generalize fd.regions = rs at hmem
+  induction rs with
+  | nil => rfl
+  | cons ρ rs ih =>
+    have hρ := hmem ρ List.mem_cons_self
+    have hrs := ih (fun r hr => hmem r (List.mem_cons_of_mem _ hr))
+    rw [List.flatMap_cons, List.map_cons, hρ]
+    simp only [Bool.false_eq_true, ↓reduceIte, List.singleton_append, hrs]
+
+private theorem normalizeFinalBacksNested_eq_of_noNested {E : Effect} (fd : FunDecl)
+    (hno : fd.nestedInnerRegions = []) (backs : List (BackClosure E)) :
+    normalizeFinalBacksNested fd backs = normalizeFinalBacks fd backs := by
+  unfold normalizeFinalBacksNested normalizeFinalBacks
+  rw [nestedBackInDataTysList_eq_of_noNested fd hno]
+  dsimp only
+  rw [List.length_map]
+  split
+  · have haux : ∀ (rs : List RegionVar) (bs : List (BackClosure E)),
+        ((rs.map fd.retTy.mutBorrowDataTysAt).zip bs).map (fun (inTys, b) => normalizeBackIn inTys b) =
+        (rs.zip bs).map (fun (r, b) => normalizeBackIn (fd.retTy.mutBorrowDataTysAt r) b) := by
+      intro rs
+      induction rs with
+      | nil => intro _; rfl
+      | cons r rs ih =>
+        intro bs
+        cases bs with
+        | nil => rfl
+        | cons b bs => simp [ih bs]
+    exact haux fd.regions backs
+  · rfl
+
+theorem BorrowChecksSem.to_borrowChecksSemNested {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {fd : FunDecl} {fnSem : FnSem E}
+    (hno : fd.nestedInnerRegions = [])
+    (h : BorrowChecksSem prog fnEnv fd fnSem) :
+    BorrowChecksSemNested prog fnEnv fd fnSem := by
+  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hshr, _hflat⟩
+  have habs : Ω₀.abs.map RegionAbs.absId = absIds := by
+    cases hinit with
+    | mk hlenAbs _ _ _ _ _ hA_in =>
+      rw [FunDecl.initSymState_abs, hA_in, List.map_map]
+      have hmap : ∀ (l₁ : List AbsId) (l₂ : List RegionVar)
+          (f : AbsId × RegionVar → RegionAbs),
+          (∀ p, (f p).absId = p.1) →
+          l₁.length = l₂.length →
+          (l₁.zip l₂).map (RegionAbs.absId ∘ f) = l₁ := by
+        intro l₁; induction l₁ with
+        | nil => intro _ _ _ _; rfl
+        | cons a as ih =>
+          intro l₂ f hf hl
+          cases l₂ with
+          | nil => simp at hl
+          | cons ρ rs =>
+            simp only [List.length_cons, Nat.succ.injEq] at hl
+            rw [List.zip_cons_cons, List.map_cons, Function.comp_apply, hf]
+            exact congrArg (a :: ·) (ih rs f hf hl)
+      exact hmap absIds fd.regions _ (fun ⟨_, _⟩ => rfl) hlenAbs
+    | mkNested hne => exact absurd hno hne
+  have hcont : ∀ Ω₁ : State, @finalContNestedITree E fd (Ω₀.abs.map RegionAbs.absId) Ω₁ =
+      @finalContITree E fd absIds := by
+    intro Ω₁
+    rw [habs]
+    funext ρ
+    simp only [finalContNestedITree, finalContITree]
+    congr 1; funext dv_ret
+    split <;> try rfl
+    split <;> try rfl
+    simp [adaptFinalBacksNested, hno, normalizeFinalBacksNested_eq_of_noNested fd hno]
+  refine ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, ?_, ?_, hshr⟩
+  · intro args; rw [habs]; exact hfn args
+  · intro i hi
+    rcases hbr i hi with hpan | ⟨Ω', Ω₁, hret, hfin, hrel⟩
+    · exact Or.inl hpan
+    · refine Or.inr ⟨Ω', Ω₁, hret, hfin, ?_⟩
+      rw [hcont Ω₁]
+      exact hrel
+
 def buildFnEnv {E : Effect} (entries : List (FunName × FnSem E)) (base : FnEnv E) : FnEnv E :=
   fun nm =>
     match entries.find? (fun p => p.1 == nm) with
@@ -3511,11 +4354,13 @@ private def collectOpaqueFnConsts (e : Expr) : CoreM NameHashSet := do
           s := s.insert n
   return s
 
-private def mkFnEnvSelf (eff fdNameExpr fd fExpr baseFnEnv : Expr) : MetaM Expr := do
+private def mkFnEnvSelf (eff fdNameExpr fd fExpr baseFnEnv : Expr) (isNested : Bool := false) :
+    MetaM Expr := do
   let fnSemTy ← mkAppM ``LeanDev.LLBCSharp.FnSem #[eff]
   withLocalDeclD `nm (mkConst ``String) fun nm => do
     let condE ← mkAppM ``BEq.beq #[nm, fdNameExpr]
-    let wrapped ← mkAppOptM ``LeanDev.LLBCSharp.wrapFnToSem #[some eff, some fd, some fExpr]
+    let wrapName := if isNested then ``LeanDev.LLBCSharp.wrapFnToSemNested else ``LeanDev.LLBCSharp.wrapFnToSem
+    let wrapped ← mkAppOptM wrapName #[some eff, some fd, some fExpr]
     let someE ← mkAppOptM ``Option.some #[some fnSemTy, some wrapped]
     mkLambdaFVars #[nm] (← mkAppM ``cond #[condE, someE, mkApp baseFnEnv nm])
 
@@ -3546,26 +4391,31 @@ private def evalSynthFnSem (outName : Name) (synthExpr : Expr) : MetaM (Expr × 
     return (fnSemVal, ← mkEqRefl (mkConst ``Bool.true))
   | _ => throwError "compile_llbc: failed to synthesize ITree semantics for {outName}"
 
-private def mkSynthITreeExpr (policy prog fnEnv fd fuel : Expr) (reorg? : Option Expr) :
-    MetaM Expr := do
+private def mkSynthITreeExpr (policy prog fnEnv fd fuel : Expr) (reorg? : Option Expr)
+    (isNested : Bool := false) : MetaM Expr := do
   match reorg? with
   | some manualReorg =>
+    if isNested then
+      throwError "compile_llbc: manual reorg is not supported for nested functions"
     mkAppM ``LeanDev.LLBCSharp.synthesizeManualITree? #[manualReorg, prog, fnEnv, fd]
   | none =>
-    mkAppM ``LeanDev.LLBCSharp.synthesizeFunSemITree? #[policy, prog, fnEnv, fd, fuel]
+    let fnName := if isNested then ``LeanDev.LLBCSharp.synthesizeFunSemNestedITree? else ``LeanDev.LLBCSharp.synthesizeFunSemITree?
+    mkAppM fnName #[policy, prog, fnEnv, fd, fuel]
 
 private def evalSynthFnSemWithCertFallback (outName : Name) (policy prog baseFnEnv fd fuel : Expr)
-    (reorg? : Option Expr) : MetaM (Expr × Expr × Option (Expr × Expr)) := do
-  let synthExpr ← mkSynthITreeExpr policy prog baseFnEnv fd fuel reorg?
+    (reorg? : Option Expr) (isNested : Bool := false) : MetaM (Expr × Expr × Option (Expr × Expr)) := do
+  let synthExpr ← mkSynthITreeExpr policy prog baseFnEnv fd fuel reorg? isNested
   if reorg?.isNone && !(← instantiateMVars synthExpr).hasFVar then
-    let extractExpr ← mkAppM ``LeanDev.LLBCSharp.extractSynthCerts? #[policy, prog, baseFnEnv, fd, fuel]
+    let extractName := if isNested then ``LeanDev.LLBCSharp.extractSynthCertsNested? else ``LeanDev.LLBCSharp.extractSynthCerts?
+    let certSynthName := if isNested then ``LeanDev.LLBCSharp.synthesizeFunSemWithCertNestedITree? else ``LeanDev.LLBCSharp.synthesizeFunSemWithCertITree?
+    let extractExpr ← mkAppM extractName #[policy, prog, baseFnEnv, fd, fuel]
     let certsOpt ← try
       evalSynthCerts (← inferType extractExpr) extractExpr
     catch _ => pure none
     if let some (joins, finals) := certsOpt then
       let joinsExpr := Lean.toExpr joins
       let finalsExpr := Lean.toExpr finals
-      let certSynthExpr ← mkAppM ``LeanDev.LLBCSharp.synthesizeFunSemWithCertITree?
+      let certSynthExpr ← mkAppM certSynthName
         #[joinsExpr, finalsExpr, policy, prog, baseFnEnv, fd, fuel]
       let ws := ShareCommon.shareCommon (← withTransparency .default (whnf certSynthExpr))
       match_expr ws with
@@ -3579,7 +4429,8 @@ private def evalSynthFnSemWithCertFallback (outName : Name) (policy prog baseFnE
   | _ => throwError "compile_llbc: failed to synthesize ITree semantics for {outName}"
 
 private def mkBorrowChecksITreeVal (eff policy prog fnEnv fd fuel fConst hsome heqPf : Expr)
-    (reorg? : Option Expr) (cert? : Option (Expr × Expr) := none) (fnSemVal? : Option Expr := none) : Expr :=
+    (reorg? : Option Expr) (cert? : Option (Expr × Expr) := none) (fnSemVal? : Option Expr := none)
+    (isNested : Bool := false) : Expr :=
   match fnSemVal? with
   | some fnSemVal =>
     match reorg? with
@@ -3589,10 +4440,14 @@ private def mkBorrowChecksITreeVal (eff policy prog fnEnv fd fuel fConst hsome h
     | none =>
       match cert? with
       | some (joinsExpr, finalsExpr) =>
-        mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_synthesizeFunSemWithCertITree?)
+        let thm := if isNested then ``LeanDev.LLBCSharp.borrowChecksITreeNested_of_synthesizeFunSemWithCertNestedITree?
+          else ``LeanDev.LLBCSharp.borrowChecksITree_of_synthesizeFunSemWithCertITree?
+        mkAppN (mkConst thm)
           #[eff, joinsExpr, finalsExpr, policy, prog, fnEnv, fd, fnSemVal, fuel, fConst, hsome, heqPf]
       | none =>
-        mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_synthesizeFunSemITree?)
+        let thm := if isNested then ``LeanDev.LLBCSharp.borrowChecksITreeNested_of_synthesizeFunSemNestedITree?
+          else ``LeanDev.LLBCSharp.borrowChecksITree_of_synthesizeFunSemITree?
+        mkAppN (mkConst thm)
           #[eff, policy, prog, fnEnv, fd, fnSemVal, fuel, fConst, hsome, heqPf]
   | none =>
     match reorg? with
@@ -3602,17 +4457,21 @@ private def mkBorrowChecksITreeVal (eff policy prog fnEnv fd fuel fConst hsome h
     | none =>
       match cert? with
       | some (joinsExpr, finalsExpr) =>
-        mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_certIsSome)
+        let thm := if isNested then ``LeanDev.LLBCSharp.borrowChecksITreeNested_of_certIsSome
+          else ``LeanDev.LLBCSharp.borrowChecksITree_of_certIsSome
+        mkAppN (mkConst thm)
           #[eff, joinsExpr, finalsExpr, policy, prog, fnEnv, fd, fuel, fConst, hsome, heqPf]
       | none =>
-        mkAppN (mkConst ``LeanDev.LLBCSharp.borrowChecksITree_of_isSome)
+        let thm := if isNested then ``LeanDev.LLBCSharp.borrowChecksITreeNested_of_isSome
+          else ``LeanDev.LLBCSharp.borrowChecksITree_of_isSome
+        mkAppN (mkConst thm)
           #[eff, policy, prog, fnEnv, fd, fuel, fConst, hsome, heqPf]
 
 private def emitNonRecLLBC (outName : Name) (extra : NameHashSet)
     (eff policy prog baseFnEnv fd fuel argsTy paramTysExpr : Expr) (fnAd : RetAdapter)
-    (reorg? : Option Expr := none) :
+    (reorg? : Option Expr := none) (isNested : Bool := false) :
     MetaM (Expr × Expr × Expr) := do
-  let (fnSemVal, hsome, cert?) ← evalSynthFnSemWithCertFallback outName policy prog baseFnEnv fd fuel reorg?
+  let (fnSemVal, hsome, cert?) ← evalSynthFnSemWithCertFallback outName policy prog baseFnEnv fd fuel reorg? isNested
   let baseE ← mkAppM ``LeanDev.ITree.SumE #[mkConst ``LeanDev.ITree.BaseE [Level.zero], eff]
   let defTy ← mkArrow argsTy (← mkAppM ``LeanDev.ITree.ITree #[baseE, fnAd.targetTy])
   let opaqueNames := extra.fold (fun s n => s.insert n) llbcOpaqueSet
@@ -3630,26 +4489,29 @@ private def emitNonRecLLBC (outName : Name) (extra : NameHashSet)
     hints := .regular 0, safety := .safe
   }
   let fConst := mkConst fullName
+  let wrapToDataName := if isNested then ``LeanDev.LLBCSharp.wrapFnToSemNested_toDataTuple else ``LeanDev.LLBCSharp.wrapFnToSem_toDataTuple
   let heqPf ← withLocalDeclD `args argsTy fun args => do
-    let pL ← mkAppM ``LeanDev.LLBCSharp.wrapFnToSem_toDataTuple #[fd, fConst, args]
+    let pL ← mkAppM wrapToDataName #[fd, fConst, args]
     mkLambdaFVars #[args] (← mkEqTransFast pL (pBodyLam.beta #[args]))
+  let bcPredName := if isNested then ``LeanDev.LLBCSharp.BorrowChecksITreeNested else ``LeanDev.LLBCSharp.BorrowChecksITree
   let bcTy ← finalizeExpr "bcTy"
-    (← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITree #[some eff, some prog, some baseFnEnv, some fd, some fConst])
+    (← mkAppOptM bcPredName #[some eff, some prog, some baseFnEnv, some fd, some fConst])
   let bcVal ← finalizeExpr "bcVal"
-    (mkBorrowChecksITreeVal eff policy prog baseFnEnv fd fuel fConst hsome heqPf reorg? cert? (some fnSemVal))
+    (mkBorrowChecksITreeVal eff policy prog baseFnEnv fd fuel fConst hsome heqPf reorg? cert? (some fnSemVal) isNested)
   let bcName := fullName.appendAfter "_borrow_checks"
   addDecl <| .thmDecl { name := bcName, levelParams := [], type := bcTy, value := bcVal }
   return (fConst, baseFnEnv, mkConst bcName)
 
 private def emitRecLLBC (outName : Name) (extra : NameHashSet)
     (eff policy prog baseFnEnv fd fuel fdNameExpr argsTy paramTysExpr : Expr)
-    (fnAd : RetAdapter) (reorg? : Option Expr := none) : MetaM (Expr × Expr × Expr) := do
+    (fnAd : RetAdapter) (reorg? : Option Expr := none) (isNested : Bool := false) :
+    MetaM (Expr × Expr × Expr) := do
   let baseE ← mkAppM ``LeanDev.ITree.SumE #[mkConst ``LeanDev.ITree.BaseE [Level.zero], eff]
   let fTy ← mkArrow argsTy (← mkAppM ``LeanDev.ITree.ITree #[baseE, fnAd.targetTy])
   let opaqueNames := extra.fold (fun s n => s.insert n) llbcOpaqueSet
   let (cleanBodyLam, pBodyLam) ← withLocalDeclD `f_self fTy fun fSelf => do
-    let fnEnvSelf ← mkFnEnvSelf eff fdNameExpr fd fSelf baseFnEnv
-    let synthExpr ← mkSynthITreeExpr policy prog fnEnvSelf fd fuel reorg?
+    let fnEnvSelf ← mkFnEnvSelf eff fdNameExpr fd fSelf baseFnEnv isNested
+    let synthExpr ← mkSynthITreeExpr policy prog fnEnvSelf fd fuel reorg? isNested
     let (fnSemVal, _) ← evalSynthFnSem outName synthExpr
     withOpaqueConsts opaqueNames do
       withLocalDeclD `args argsTy fun args => do
@@ -3694,20 +4556,22 @@ private def emitRecLLBC (outName : Name) (extra : NameHashSet)
     hints := .regular 0, safety := .safe
   }
   let fConst := mkConst fullName
-  let fnEnvFinal ← mkFnEnvSelf eff fdNameExpr fd fConst baseFnEnv
+  let fnEnvFinal ← mkFnEnvSelf eff fdNameExpr fd fConst baseFnEnv isNested
   let hsomeFinal ← mkEqRefl (mkConst ``Bool.true)
   let hfConst ← withLocalDeclD `y argsTy fun y => do mkLambdaFVars #[y] (← mkEqRefl (mkApp fConst y))
+  let wrapToDataName := if isNested then ``LeanDev.LLBCSharp.wrapFnToSemNested_toDataTuple else ``LeanDev.LLBCSharp.wrapFnToSem_toDataTuple
   let heqPf ← withLocalDeclD `args argsTy fun args => do
-    let pL ← mkAppM ``LeanDev.LLBCSharp.wrapFnToSem_toDataTuple #[fd, fConst, args]
+    let pL ← mkAppM wrapToDataName #[fd, fConst, args]
     let pM := pMrecAll.beta #[dConst, fConst, hfConst, args]
     let bindF ← withLocalDeclD `t (← mkAppM ``LeanDev.ITree.ITree #[baseE, fnAd.targetTy]) fun t => do
       mkLambdaFVars #[t] (← mkAppM ``LeanDev.ITree.ITree.bind #[t, fnAd.wrapK])
     let pMid ← mkEqTrans (← mkCongrArg bindF pM) (pBodyLam.beta #[fConst, args])
     mkLambdaFVars #[args] (← mkEqTrans pL pMid)
+  let bcPredName := if isNested then ``LeanDev.LLBCSharp.BorrowChecksITreeNested else ``LeanDev.LLBCSharp.BorrowChecksITree
   let bcTy ← finalizeExpr "bcTy (rec)"
-    (← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITree #[some eff, some prog, some fnEnvFinal, some fd, some fConst])
+    (← mkAppOptM bcPredName #[some eff, some prog, some fnEnvFinal, some fd, some fConst])
   let bcVal ← finalizeExpr "bcVal (rec)"
-    (mkBorrowChecksITreeVal eff policy prog fnEnvFinal fd fuel fConst hsomeFinal heqPf reorg?)
+    (mkBorrowChecksITreeVal eff policy prog fnEnvFinal fd fuel fConst hsomeFinal heqPf reorg? none none isNested)
   let bcName := fullName.appendAfter "_borrow_checks"
   addDecl <| .thmDecl { name := bcName, levelParams := [], type := bcTy, value := bcVal }
   return (fConst, fnEnvFinal, mkConst bcName)
@@ -3727,7 +4591,9 @@ private def compileOneFun (nameOpt : Option Name) (eff policy prog baseFnEnv fd 
   let paramTysExpr ← stage1Whnf extra (← mkAppM ``List.map #[sndFn,
     ← mkAppM ``LeanDev.LLBCSharp.FunDecl.params #[fd]])
   let argsTy ← normalizeNativeTy (← mkAppM ``LeanDev.LLBCSharp.EraseTuple #[paramTysExpr])
-  let fnAd ← mkFnRetAdapter extra eff fd
+  let nestedRegsExpr ← stage1Whnf extra (← mkAppM ``LeanDev.LLBCSharp.FunDecl.nestedInnerRegions #[fd])
+  let isNested := !nestedRegsExpr.isAppOf ``List.nil
+  let fnAd ← if isNested then mkFnRetAdapterNested extra eff fd else mkFnRetAdapter extra eff fd
   let isRec ← match recTerm? with
     | some rt =>
       let bExpr ← stage1Whnf extra (← instantiateMVars rt)
@@ -3737,9 +4603,9 @@ private def compileOneFun (nameOpt : Option Name) (eff policy prog baseFnEnv fd 
         #[fdNameExpr, ← mkAppM ``LeanDev.LLBCSharp.FunDecl.body #[fd]])
       pure (bExpr.isAppOf ``Bool.true)
   let (fConst, localFnEnv, bcConst) ← if isRec then
-    emitRecLLBC outName extra eff policy prog baseFnEnv fd fuel fdNameExpr argsTy paramTysExpr fnAd reorg?
+    emitRecLLBC outName extra eff policy prog baseFnEnv fd fuel fdNameExpr argsTy paramTysExpr fnAd reorg? isNested
   else
-    emitNonRecLLBC outName extra eff policy prog baseFnEnv fd fuel argsTy paramTysExpr fnAd reorg?
+    emitNonRecLLBC outName extra eff policy prog baseFnEnv fd fuel argsTy paramTysExpr fnAd reorg? isNested
   return (fdNameExpr, outName, fConst, localFnEnv, bcConst)
 
 end Elab
@@ -3965,14 +4831,20 @@ def elabCompileLLBCProg : CommandElab := fun stx => do
     let mut localEnvs : Array Expr := Array.replicate n baseFnEnv
     let mut bcConsts : Array Expr := Array.replicate n (mkConst ``Unit.unit)
     let mut wrappeds : Array Expr := Array.replicate n (mkConst ``Unit.unit)
+    let mut isNestedArr : Array Bool := Array.replicate n false
     for idx in order do
+      let nestedRegsExpr ← stage1Whnf {} (← mkAppM ``LeanDev.LLBCSharp.FunDecl.nestedInnerRegions #[fdExprs[idx]!])
+      let isNested := !nestedRegsExpr.isAppOf ``List.nil
       let (_, _, fConst, localFnEnv, bcConst) ←
         compileOneFun none eff policy symProg curFnEnv fdExprs[idx]! fuel recTerm? reorgTerm?
-      let w ← mkAppOptM ``LeanDev.LLBCSharp.wrapFnToSem #[some eff, some fdExprs[idx]!, some fConst]
+      let wrapName := if isNested then ``LeanDev.LLBCSharp.wrapFnToSemNested else ``LeanDev.LLBCSharp.wrapFnToSem
+      let w ← mkAppOptM wrapName #[some eff, some fdExprs[idx]!, some fConst]
       fConsts := fConsts.set! idx fConst; localEnvs := localEnvs.set! idx localFnEnv
       bcConsts := bcConsts.set! idx bcConst; wrappeds := wrappeds.set! idx w
+      isNestedArr := isNestedArr.set! idx isNested
       accPairs := accPairs ++ [(fdNameExprs[idx]!, w)]
       curFnEnv ← mkBuildFnEnv eff accPairs baseFnEnv
+    let hasAnyNested := isNestedArr.any id
     let currNs ← getCurrNamespace
     let fnEnvTy ← mkAppM ``LeanDev.LLBCSharp.FnEnv #[eff]
     let fnSemTy ← mkAppM ``LeanDev.LLBCSharp.FnSem #[eff]
@@ -3985,11 +4857,12 @@ def elabCompileLLBCProg : CommandElab := fun stx => do
     }
     let progFnEnvConst := mkConst progFnEnvName
     let fdTy := mkConst ``LeanDev.LLBCSharp.FunDecl
+    let bcProgPredName := if hasAnyNested then ``LeanDev.LLBCSharp.BorrowChecksSemNested else ``LeanDev.LLBCSharp.BorrowChecksSem
     let pProg ← withLocalDeclD `fd fdTy fun fd => do
       let body ← withLocalDeclD `f_sem fnSemTy fun fSem => do
         let eq ← mkEq (mkApp progFnEnvConst (← mkAppM ``LeanDev.LLBCSharp.FunDecl.name #[fd]))
           (← mkAppOptM ``Option.some #[some fnSemTy, some fSem])
-        let bc ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSem
+        let bc ← mkAppOptM bcProgPredName
           #[some eff, some symProg, some progFnEnvConst, some fd, some fSem]
         mkLambdaFVars #[fSem] (← mkAppM ``And #[eq, bc])
       mkLambdaFVars #[fd] (← mkAppOptM ``Exists #[some fnSemTy, some body])
@@ -4007,11 +4880,25 @@ def elabCompileLLBCProg : CommandElab := fun stx => do
         mkLambdaFVars #[fn] (← mkEq (mkApp progFnEnvConst fn) (mkApp localEnvs[i]! fn))
       let eqPfs ← calledLitsArr[i]!.mapM fun fnLit => mkEqRefl (mkApp progFnEnvConst fnLit)
       let hForall ← mkForallMemChain (mkConst ``String) pEq calledLitsArr[i]! eqPfs
-      let bcLifted ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITree.congr_fnEnv_called
-        #[some eff, some symProg, some localEnvs[i]!, some progFnEnvConst,
-          some fdExprs[i]!, some fConsts[i]!, some hForall, some bcConsts[i]!]
-      let semBc ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITree.to_borrowChecksSem
-        #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some fConsts[i]!, some bcLifted]
+      let semBc ←
+        if isNestedArr[i]! then
+          let bcLifted ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITreeNested.congr_fnEnv_called
+            #[some eff, some symProg, some localEnvs[i]!, some progFnEnvConst,
+              some fdExprs[i]!, some fConsts[i]!, some hForall, some bcConsts[i]!]
+          mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITreeNested.to_borrowChecksSemNested
+            #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some fConsts[i]!, some bcLifted]
+        else
+          let bcLifted ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITree.congr_fnEnv_called
+            #[some eff, some symProg, some localEnvs[i]!, some progFnEnvConst,
+              some fdExprs[i]!, some fConsts[i]!, some hForall, some bcConsts[i]!]
+          let semBc0 ← mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksITree.to_borrowChecksSem
+            #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some fConsts[i]!, some bcLifted]
+          if hasAnyNested then
+            let hno ← mkEqRefl (← mkAppM ``LeanDev.LLBCSharp.FunDecl.nestedInnerRegions #[fdExprs[i]!])
+            mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSem.to_borrowChecksSemNested
+              #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some wrappeds[i]!, some hno, some semBc0]
+          else
+            pure semBc0
       let pair ← mkAppM ``And.intro #[mkConst lookupName, semBc]
       let pred := (pProg.beta #[fdExprs[i]!]).getArg! 1
       memProofs := memProofs ++ [← mkAppOptM ``Exists.intro #[some fnSemTy, some pred, some wrappeds[i]!, some pair]]

@@ -19,7 +19,7 @@ private theorem plain_keep_props {w : Val} (hp : w.isPlainVal = Bool.true) :
       by simp [Val.containsBorrowMut, (a1 ℓ).2.2, (b1 ℓ).2.2]⟩,
       by simp [absValNoNestedRef, a2, b2], by simp [activeLoanMutTys, a3, b3],
       by simp [activeBorrowMutTys, a4, b4]⟩
-  | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+  | bot _ | loanMut _ _ | borrowMut _ _ | loanShr _ _ | borrowShr _ _ | borrowRes _ _ | symB _ _ | ignored _ =>
     simp [Val.isPlainVal] at hp
 
 private theorem srv_keep_props {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
@@ -59,7 +59,7 @@ private theorem rb_containsLoan_eq_or' (ℓ : Loan) (w : Val) :
     w.containsLoan ℓ = (w.containsLoanShr ℓ || w.containsLoanMut ℓ ||
       w.containsBorrowShrRes ℓ || w.containsBorrowMut ℓ) := by
   induction w with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | symB _ _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ =>
     simp [Val.containsLoan, Val.containsLoanShr, Val.containsLoanMut, Val.containsBorrowShrRes, Val.containsBorrowMut]
   | left _ _ ih | right _ _ ih =>
     simpa [Val.containsLoan, Val.containsLoanShr, Val.containsLoanMut, Val.containsBorrowShrRes, Val.containsBorrowMut] using ih
@@ -80,7 +80,7 @@ private theorem rb_containsLoan_eq_or' (ℓ : Loan) (w : Val) :
 private theorem rb_countLoanShr_zero' {w : Val} {ℓ : Loan} (h : w.containsLoanShr ℓ = Bool.false) :
     w.countLoanShr ℓ = 0 := by
   induction w with
-  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ => rfl
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | symB _ _ | ignored _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ => rfl
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih => exact ih h
   | loanShr _ _ ih =>
     simp only [Val.containsLoanShr, Bool.or_eq_false_iff] at h
@@ -363,17 +363,54 @@ theorem rblb_wf {Eff : LeanDev.ITree.Effect} {R : Type}
     (hwf : ReorgWF Ω_l ρ)
     (hrel : StateRelITree Ω_l
       (Ω₂.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_k.ty, .loanShr ℓ₁ v_f] }) k_r k_l)
+    (hnonNested : hrel.IsNonNested)
     (hst : RblgStRen ℓ₀ ℓ₀ pairs v v_k Ω_l Ω₂)
     (hpart : SharedReborrowVal Ω_l v v_k v_f splits)
     (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
     (hev_v : EvalValData Ω_l ρ.vars v (some hv_s)) (hbound : SrvBound ρ'.vars v_f hv_s)
-    (hρ : ∀ σ, ¬ Ω_l.FreshSym σ → ρ'.vars.lookup? (.sym σ) = ρ.vars.lookup? (.sym σ)) :
+    (hρ : ∀ σ, ¬ Ω_l.FreshSym σ → ρ'.vars.lookup? (.sym σ) = ρ.vars.lookup? (.sym σ))
+    (hprojs : Ω₂.abs.map (fun A => (A.absId, A.projs)) = Ω_l.abs.map (fun A => (A.absId, A.projs))) :
     ReorgWF (Ω₂.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_k.ty, .loanShr ℓ₁ v_f] }) ρ' := by
   have hsymv : ∀ σ' τ', valContainsSymWithTy v σ' τ' = Bool.true →
       ∃ hv, ρ.vars.lookup? (.sym σ') = some hv ∧ DataValHasTy hv (eraseTyData τ') := fun σ' τ' h =>
     hwf.symWT σ' τ' (stateContainsSymWithTy_of_lookup hlook (by simpa [valContainsSymWithTy] using h))
   have hfc := srv_symWT_fresh hpart hsymv hev_v hbound
-  refine reorgWF_of_stateRel hwf hrel (fun σ τ hc => ?_) ⟨fun _ _ _ => rfl, fun B hB w hw => ?_⟩
+  have hno_sb := srv_no_symB hpart
+  have hmut := srv_activeMutData_nil hpart
+  have hty_vk := hpart.ty_eq.1
+  have hany_vk : ∀ σ τ, valContainsAnySymWithTy v_k σ τ = Bool.true →
+      stateContainsAnySymWithTy Ω_l σ τ ∨
+        (∀ A ∈ Ω_l.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs) := fun σ τ hc =>
+    .inl (stateContainsAnySymWithTy_of_lookup hlook
+      (by simpa [valContainsAnySymWithTy] using srv_keep_valContainsAnySymWithTy hpart σ τ hc))
+  have hproj₂ : StateProjWF Ω₂ :=
+    hst.stateProjWF hwf.wf.allUniqueAbs hwf.projWF hprojs hty_vk
+      hno_sb.1 hno_sb.2.1 hmut.1 hmut.2.2.1 hmut.2.1 hmut.2.2.2.1 hany_vk
+  let A_new : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_k.ty, .loanShr ℓ₁ v_f] }
+  have hproj_new : StateProjWF (Ω₂.pushAbs A_new) := by
+    refine hproj₂.pushAbs_empty_projs rfl ?_ ?_ ?_ ?_
+    · simp [A_new, RegionAbs.inSlotData, RegionAbs.loansMutData, Val.activeLoansMutData, hmut.2.2.2.2.1]
+    · simp [A_new, RegionAbs.outSlotData, RegionAbs.borrowsMutData, Val.activeBorrowsMutData, hmut.2.2.2.2.2]
+    · intro w hw σ
+      simp only [A_new, List.mem_cons, List.not_mem_nil, or_false] at hw
+      rcases hw with rfl | rfl
+      · rfl
+      · simpa [valContainsSymB] using hno_sb.2.2 σ
+    · intro w hw σ τ hc B hB ℓ τ' hkp
+      simp only [A_new, List.mem_cons, List.not_mem_nil, or_false] at hw
+      have hB_orig : ∃ A₀ ∈ Ω_l.abs, A₀.projs = B.projs := by
+        have hmem : (B.absId, B.projs) ∈ Ω_l.abs.map (fun A => (A.absId, A.projs)) := by
+          rw [← hprojs]; exact List.mem_map_of_mem hB
+        obtain ⟨A₀, hA₀, heq⟩ := List.mem_map.mp hmem
+        exact ⟨A₀, hA₀, (Prod.mk.inj heq).2⟩
+      obtain ⟨A₀, hA₀, hp_eq⟩ := hB_orig
+      rcases hw with rfl | rfl
+      · cases hc
+      · rcases srv_fresh_valContainsAnySymWithTy hpart σ τ (by simpa [valContainsAnySymWithTy] using hc) with hv | hfresh
+        · exact hwf.projWF.noKeyPresInValSyms A₀ hA₀ ℓ σ τ' (hp_eq ▸ hkp)
+            ⟨τ, stateContainsAnySymWithTy_of_lookup hlook (by simpa [valContainsAnySymWithTy] using hv)⟩
+        · exact rb_freshSym_not_keyPres hfresh A₀ hA₀ ℓ τ' (hp_eq ▸ hkp)
+  refine reorgWF_of_stateRel hwf hrel hnonNested (fun σ τ hc => ?_) ⟨fun _ _ _ => rfl, fun B hB w hw => ?_⟩ hproj_new
   · rcases hc with ⟨id, w, hg, hw⟩ | ⟨B, hB, w, hw, hws⟩
     · obtain ⟨w₀, hg₀, hr⟩ := hst.env_bwd (show Ω₂ id = some w from hg)
       rcases rblg_ren_valContainsSymWithTy hr σ τ hw with hw₀ | hwk
@@ -390,7 +427,9 @@ theorem rblb_wf {Eff : LeanDev.ITree.Effect} {R : Type}
         obtain ⟨w₀, hw₀, hr⟩ := rblg_forall₂_val_mem_left hvals w hw
         rcases rblg_ren_valContainsSymWithTy hr σ τ hws with hws₀ | hwk
         · have hnf : ¬ Ω_l.FreshSym σ := fun hf =>
-            hf (.inr ⟨B₀, hB₀, List.any_eq_true.mpr ⟨w₀, hw₀, containsSym_of_valContainsSymWithTy hws₀⟩⟩)
+            hf (.inr ⟨B₀, hB₀, by
+              simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, Bool.or_eq_true, List.any_eq_true]
+              exact .inl ⟨w₀, hw₀, containsSym_of_valContainsSymWithTy hws₀⟩⟩)
           change ∃ hv, ρ'.vars.lookup? (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ)
           rw [hρ σ hnf]; exact hwf.symWT σ τ (.inr ⟨B₀, hB₀, w₀, hw₀, hws₀⟩)
         · have hwv := srv_keep_valContainsSymWithTy hpart σ τ hwk
@@ -459,6 +498,12 @@ theorem rblb_evalVal_transport {Ω_l Ω_o : State} {ρ ρ' : DataEnv} {ℓ₀ �
     · cases hr; rw [← hρ σ' hnf]; exact .sym σ' τ'
     · cases hs with | sym _ _ _ _ => cases hr; rw [← hρ σ' hnf]; exact .sym σ' τ'
     · cases hs with | sym _ _ _ _ => cases hb with | sym hl => cases hr; rw [← hl]; exact .sym _ _
+  | symB σ' τ' =>
+    have hnf : ¬ Ω_l.FreshSym σ' := hns σ' (by simp [Val.containsSym])
+    refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
+    · cases hr; rw [← hρ σ' hnf]; exact .symB σ' τ'
+    · cases hs with | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
+    · cases hs with | sym hplain _ _ _ => simp [Val.isPlainVal] at hplain
   | bot τ | loanMut _ τ | ignored τ =>
     refine ⟨fun z' hr => ?_, fun z_k z_f sp hs => ⟨fun z_k' hr => ?_, fun hv hhv hb z_f' hr => ?_⟩⟩
     · cases hr <;> constructor

@@ -135,24 +135,101 @@ def projTy : Ty → Field → Ty
 
 /-- Whether region `ρ` appears in type `τ` (`ρ ∈ τ` in Figure 41). -/
 def containsRegion (ρ : RegionVar) : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.containsRegion ρ || τ₁.containsRegion ρ
   | .ref ρ' τ | .refMut ρ' τ => (ρ == ρ') || τ.containsRegion ρ
   | .unsafeCell τ => τ.containsRegion ρ
+  | .adt s => s.containsRegion ρ
 
-/-- Whether `τ` contains any reference type (`&^ρ τ` or `&^ρ mut τ`, Figures 41–43). -/
+/-- Whether any region in `R` appears in type `τ`. -/
+def containsAnyRegion (R : List RegionVar) (τ : Ty) : Bool :=
+  R.any (fun ρ => τ.containsRegion ρ)
+
+/-- Whether `τ` contains any reference type (`&^ρ τ` or `&^ρ mut τ`, Figures 41–43)
+    or ADT region argument. -/
 def hasBorrows : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasBorrows || τ₁.hasBorrows
   | .ref _ _ | .refMut _ _ => Bool.true
   | .unsafeCell τ => τ.hasBorrows
+  | .adt s => s.hasBorrows
 
-/-- Whether `τ` contains any shared reference type (`&^ρ τ`). -/
+/-- Whether `τ` contains any shared reference type (`&^ρ τ` or `Adt` shared region). -/
 def hasShrBorrows : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasShrBorrows || τ₁.hasShrBorrows
   | .ref _ _ => Bool.true
   | .refMut _ τ | .unsafeCell τ => τ.hasShrBorrows
+  | .adt s => s.hasShrBorrows
+
+/-- Whether `τ` contains any mutable borrow in `R` (`&^ρ mut _` with `ρ ∈ R`, or `Adt` mut region in `R`). -/
+def hasMutBorrowsIn (R : List RegionVar) : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasMutBorrowsIn R || τ₁.hasMutBorrowsIn R
+  | .ref _ τ | .unsafeCell τ => τ.hasMutBorrowsIn R
+  | .refMut ρ τ => R.contains ρ || τ.hasMutBorrowsIn R
+  | .adt s => s.hasMutBorrowsIn R
+
+/-- Strict Stage-1a `flatMut` predicate on `LLBCSharp.Ty`. -/
+def flatMut : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.flatMut && τ₁.flatMut
+  | .ref _ τ => τ.flatMut
+  | .refMut _ τ | .unsafeCell τ => !τ.hasBorrows
+  | .adt s => s.flatMut
+
+/-- Whether a symbolic value of type `τ` has no borrows inside `UnsafeCell`/`Adt` type args
+    and can be forgotten via `ToAbs`. -/
+def isFlatSymForget : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ | .ref _ _ | .refMut _ _ => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.isFlatSymForget && τ₁.isFlatSymForget
+  | .unsafeCell _ => Bool.false
+  | .adt s => !s.typeArgs.hasBorrows
+
+/-- Collect distinct outer region variables `ρ'` (with `ρ' ≠ ρ`) such that `τ` contains a
+    mutable reference `&^ρ' mut τ_in` whose inner type `τ_in` has borrows, is `flatMut`, and
+    contains region `ρ`. -/
+def collectNestedOuterRegions (ρ : RegionVar) : Ty → List RegionVar
+  | .bool | .int | .unit | .rawPtr _ | .adt _ => []
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ =>
+    (τ₀.collectNestedOuterRegions ρ ++ τ₁.collectNestedOuterRegions ρ).eraseDups
+  | .ref _ τ | .unsafeCell τ => τ.collectNestedOuterRegions ρ
+  | .refMut ρ' τ_in =>
+    let rest := τ_in.collectNestedOuterRegions ρ
+    if ρ' != ρ && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion ρ then
+      (ρ' :: rest).eraseDups
+    else
+      rest
+
+/-- Whether `τ` contains a self-nested mutable borrow `&^ρ mut τ_in` where `τ_in` itself
+    contains `ρ` and has borrows. -/
+def hasSelfNestedMut : Ty → Bool
+  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.false
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasSelfNestedMut || τ₁.hasSelfNestedMut
+  | .ref _ τ | .unsafeCell τ => τ.hasSelfNestedMut
+  | .refMut ρ' τ_in =>
+    (τ_in.hasBorrows && τ_in.containsRegion ρ') || τ_in.hasSelfNestedMut
+
+/-- Syntactic presence of `.ref` reachable along value constructors (`pair`/`sum`) from the root of `τ`. -/
+def hasTopRef : Ty → Bool
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasTopRef || τ₁.hasTopRef
+  | .ref _ _ => Bool.true
+  | _ => Bool.false
+
+/-- Syntactic absence of nested `.ref` below a `.ref` (closed under `pair`/`sum`/`refMut`/`unsafeCell`). -/
+def noRefInRef : Ty → Bool
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.noRefInRef && τ₁.noRefInRef
+  | .ref _ τ₀ => !τ₀.hasTopRef && τ₀.noRefInRef
+  | .refMut _ τ₀ | .unsafeCell τ₀ => τ₀.noRefInRef
+  | _ => Bool.true
+
+/-- Decidable agreement of shared-reference region labels at matching `.ref` positions. -/
+def eqRefRegions : Ty → Ty → Bool
+  | .pair a₀ a₁, .pair b₀ b₁ | .sum a₀ a₁, .sum b₀ b₁ =>
+      eqRefRegions a₀ b₀ && eqRefRegions a₁ b₁
+  | .ref r₀ a, .ref r₁ b => (r₀ == r₁) && eqRefRegions a b
+  | .refMut _ a, .refMut _ b | .unsafeCell a, .unsafeCell b => eqRefRegions a b
+  | _, _ => Bool.true
 
 /-- Whether `τ` implements `Copy` (excludes mutable references, `UnsafeCell`, and ADTs). -/
 def isCopy : Ty → Bool
@@ -292,7 +369,31 @@ structure FunDecl where
   retTy : Ty
   body : Stmt
   emitBack : Bool := Bool.false
+  paramKeyPreserving : List (Nat × List RegionVar) := []
+  remSlotTys : List (RegionVar × List Ty) := []
   deriving DecidableEq, Repr, Inhabited
+
+/-- Collect distinct outer regions `ρ'` wrapping inner region `ρ` across `params` and `retTy`. -/
+def outerRegionsOfInner (params : List (Var × Ty)) (retTy : Ty) (ρ : RegionVar) : List RegionVar :=
+  let fromParams := params.flatMap (fun (_, τ) => τ.collectNestedOuterRegions ρ)
+  (fromParams ++ retTy.collectNestedOuterRegions ρ).eraseDups
+
+/-- Whether `ρ` appears inside the pointee of some outer mutable borrow `&^ρ' mut τ_in` in
+    `params` or `retTy`. -/
+def isNestedInnerRegion (params : List (Var × Ty)) (retTy : Ty) (ρ : RegionVar) : Bool :=
+  !(outerRegionsOfInner params retTy ρ).isEmpty
+
+/-- Whether any type in `params` or `retTy` contains a self-nested mutable borrow. -/
+def hasSelfNestedMut (params : List (Var × Ty)) (retTy : Ty) : Bool :=
+  params.any (fun (_, τ) => τ.hasSelfNestedMut) || retTy.hasSelfNestedMut
+
+/-- All regions declared on `fd` that occur nested inside an outer `&^ρ' mut _` in `fd`. -/
+def FunDecl.nestedInnerRegions (fd : FunDecl) : List RegionVar :=
+  fd.regions.filter (fun ρ => isNestedInnerRegion fd.params fd.retTy ρ)
+
+/-- Outer regions wrapping inner region `ρ` in `fd.params` and `fd.retTy`. -/
+def FunDecl.outerRegionsOfInner (fd : FunDecl) (ρ : RegionVar) : List RegionVar :=
+  LLBCSharp.outerRegionsOfInner fd.params fd.retTy ρ
 
 /-- A program is a list of function declarations (`Prog`). -/
 abbrev Prog := List FunDecl

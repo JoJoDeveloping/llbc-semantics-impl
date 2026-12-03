@@ -350,6 +350,33 @@ theorem State.uniqueAbsAt_updateAbsVals (Ω : State) (absId : AbsId) (vals' : Li
     by_cases h : A.absId == absId <;> simp [h]
   rw [hEq]
 
+@[simp]
+theorem State.uniqueAbsAt_updateAbsProjs (Ω : State) (absId : AbsId) (projs' : List AbsProj) (a : AbsId) :
+    (Ω.updateAbsProjs absId projs').UniqueAbsAt a ↔ Ω.UniqueAbsAt a := by
+  simp only [State.UniqueAbsAt, State.updateAbsProjs]
+  have hEq : (Ω.abs.map (fun A => if A.absId == absId then { A with projs := projs' } else A)).countP
+      (fun B => B.absId == a) = Ω.abs.countP (fun B => B.absId == a) := by
+    rw [List.countP_map]
+    congr 1
+    funext A
+    simp only [Function.comp_def]
+    by_cases h : A.absId == absId <;> simp [h]
+  rw [hEq]
+
+@[simp]
+theorem State.uniqueAbsAt_updateAbs (Ω : State) (absId : AbsId)
+    (vals' : List Val) (projs' : List AbsProj) (a : AbsId) :
+    (Ω.updateAbs absId vals' projs').UniqueAbsAt a ↔ Ω.UniqueAbsAt a := by
+  simp only [State.UniqueAbsAt, State.updateAbs]
+  have hEq : (Ω.abs.map (fun A => if A.absId == absId then { A with vals := vals', projs := projs' } else A)).countP
+      (fun B => B.absId == a) = Ω.abs.countP (fun B => B.absId == a) := by
+    rw [List.countP_map]
+    congr 1
+    funext A
+    simp only [Function.comp_def]
+    by_cases h : A.absId == absId <;> simp [h]
+  rw [hEq]
+
 theorem State.UniqueAbsAt.of_update {Ω Ω' : State} {h : Hole} {w : Val} {a : AbsId}
     (huniq : Ω.UniqueAbsAt a) (hupd : Ω.update h w = some Ω') :
     Ω'.UniqueAbsAt a := by
@@ -397,6 +424,19 @@ theorem Hole.uniqueAbsIn_erase (h : Hole) (Ω : State) (id : Ident) :
 @[simp]
 theorem Hole.uniqueAbsIn_updateAbsVals (h : Hole) (Ω : State) (absId : AbsId) (vals' : List Val) :
     h.UniqueAbsIn (Ω.updateAbsVals absId vals') ↔ h.UniqueAbsIn Ω := by
+  unfold Hole.UniqueAbsIn
+  cases h.absId? <;> simp
+
+@[simp]
+theorem Hole.uniqueAbsIn_updateAbsProjs (h : Hole) (Ω : State) (absId : AbsId) (projs' : List AbsProj) :
+    h.UniqueAbsIn (Ω.updateAbsProjs absId projs') ↔ h.UniqueAbsIn Ω := by
+  unfold Hole.UniqueAbsIn
+  cases h.absId? <;> simp
+
+@[simp]
+theorem Hole.uniqueAbsIn_updateAbs (h : Hole) (Ω : State) (absId : AbsId)
+    (vals' : List Val) (projs' : List AbsProj) :
+    h.UniqueAbsIn (Ω.updateAbs absId vals' projs') ↔ h.UniqueAbsIn Ω := by
   unfold Hole.UniqueAbsIn
   cases h.absId? <;> simp
 
@@ -1463,6 +1503,12 @@ theorem isAtomic_loanMut (ℓ : Loan) {τ : Ty} : (Val.loanMut ℓ τ).IsAtomic 
 theorem isAtomic_borrowRes (ℓ : Loan) {τ : Ty} : (Val.borrowRes ℓ τ).IsAtomic := by
   intro δ; cases δ <;> rfl
 
+theorem isAtomic_sym (σ : SymId) {τ : Ty} : (Val.sym σ τ).IsAtomic := by
+  intro δ; cases δ <;> rfl
+
+theorem isAtomic_symB (σ : SymId) {τ : Ty} : (Val.symB σ τ).IsAtomic := by
+  intro δ; cases δ <;> rfl
+
 theorem lookup_prepend (v : Val) (δ₀ : ValStep) (vh : ValHole) :
     v.lookup (Hole.ValHole.prepend δ₀ vh) =
       (v.lookup (.step .here δ₀)).bind (fun u => u.lookup vh) := by
@@ -1649,7 +1695,10 @@ theorem State.containsLoan_of_lookup {Ω : State} {h : Hole} {u : Val} {ℓ : Lo
         simp only [hf] at hlook₀
         have hA : A ∈ Ω.abs := List.mem_of_find?_eq_some hf
         have hu : v₀ ∈ A.vals := List.mem_of_getElem? hlook₀
-        exact Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v₀, hu, hcon₀⟩⟩
+        exact Or.inr ⟨A, hA, by
+          simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, Bool.or_eq_true,
+            List.any_eq_true]
+          exact Or.inl ⟨v₀, hu, hcon₀⟩⟩
 
 theorem State.FreshLoan.containsLoan_false_of_lookup {Ω : State} {h : Hole} {u : Val} {ℓ : Loan}
     (hfresh : Ω.FreshLoan ℓ) (hlook : Ω.lookup h = some u) :

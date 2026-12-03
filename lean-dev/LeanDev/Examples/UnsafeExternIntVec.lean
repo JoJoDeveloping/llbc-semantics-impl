@@ -32,7 +32,7 @@ verifying safe `LLBC` clients via `#compile_llbc` and obtaining end-to-end Iris 
 
 section Definitions
 
-def intVecSpec : LLBC.AdtSpec :=
+@[reducible] def intVecSpec : LLBC.AdtSpec :=
   .mk "IntVec" .nil 2 (.list .int) { isFreeze := true, isSend := true, isSync := true }
 
 def vecCells (xs : List Int) : PL.PLVal :=
@@ -840,7 +840,8 @@ theorem vecLen_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hfind : lp.fnEnv "vec_len" = some vecLenExtern.fSem) :
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp vecLenExtern := by
   refine externFnBodySound_unary_shr' (hlc := hlc) (st := st) (GF := GF)
-    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecLenExtern) (fLean := vecLenFn) hfind (hbody := ?_)
+    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecLenExtern) (fLean := vecLenFn) hfind
+    (hnb_in := rfl) (hbody := ?_)
   intro instGS γt E hsub i hi_fn hi_fd args ℓ_pl F_in q v_in a
     hi_pls hi_ll hi_hvs hi_shr hp_in hsz_in calleeEnv b_v localBlocks' retBlock hlb hlu
   letI := instGS
@@ -873,12 +874,21 @@ theorem vecLen_externFnBodySound {hlc : HasLC} {st : Stuckness}
   erw [cast_eq, wpWith_ret, wrapReturnData_eq_of_noMut _ rfl]
   simp only [vecLenSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.toDataVal]
   iintro Hwp
-  extern_post_plain_auto (.lit (.int (args.length : Int))) (.lit (.int (args.length : Int))) $$ [] [Hwp]
+  iapply (extern_post_plain' (.lit (.int (args.length : Int))) (.lit (.int (args.length : Int)))
+    (by rw [hi_fd]; exact .plain rfl (.int _))
+    (hno_mut := by rw [hi_fd]; rfl)
+    (hlen_vs := by rw [hi_fd]; rfl)
+    (hlen_v := by rw [hi_fd]; rfl)
+    (hshr_empty := by rw [hi_fd]; rfl)) $$ [] [Hwp]
   · have hlit := ownVal_lit_intro (GF := GF) γt (.int (args.length : Int))
     dsimp only [PL.compileLit] at hlit
     iapply hlit
   · iexact Hwp
-  · rw [BI.BigSepL.bigSepL_singleton.to_eq]
+  · have hno_proj : i.fd.hasProjSig = false := by rw [hi_fd]; rfl
+    rw [hno_proj]
+    simp only [hi_fd, vecLenSig, LLBC.FunSig.toSymbolicStub, Bool.false_eq_true, ↓reduceIte,
+      List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_left]
+    rw [BI.BigSepL.bigSepL_singleton.to_eq]
     dsimp only
     simp_abs_interp
     iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F_in _) $$ Haddr Htok
@@ -1026,11 +1036,16 @@ theorem vecFree_externFnBodySound {hlc : HasLC} {st : Stuckness}
   erw [wpWith_ret, wrapReturnData_eq_of_noRegions _ rfl]
   simp only [vecFreeSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.toDataVal]
   iintro Hwp
-  extern_post_plain_auto (.lit .unit) (.lit .unit) $$ [] Hwp
+  iapply (extern_post_plain' (.lit .unit) (.lit .unit)
+    (by rw [hi_fd]; exact .plain rfl .unit)
+    (hno_mut := by rw [hi_fd]; rfl)
+    (hlen_vs := by rw [hi_fd]; rfl)
+    (hlen_v := by rw [hi_fd]; rfl)
+    (hshr_empty := by rw [hi_fd]; rfl)) $$ [] Hwp
   · have hlit := ownVal_lit_intro (GF := GF) γt .unit
     dsimp only [PL.compileLit] at hlit
     iapply hlit
-  · exact BI.BigSepL.bigSepL_nil_intro
+  · rw [hi_fd]; exact BI.BigSepL.bigSepL_nil_intro
 
 theorem wp_vecPop_pl_body_nil {hlc : HasLC} {st : Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [PL.Iris.PLGS hlc GF]
@@ -1197,7 +1212,8 @@ private theorem vecPop_externFnBodySound_nil {hlc : HasLC} {st : Stuckness} {E :
     (hlen_vs := by rw [hfd]; rfl)
     (hlen_v := by rw [hfd]; rfl)
     (hshr_empty := by simp [hfd, vecPopSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-      LLBCSharp.IrisWP.llbcShrLeaves]))
+      LLBCSharp.IrisWP.llbcShrLeaves])
+    (hno_proj := by rw [hfd]; rfl))
     $$ [] Hwp [Ha_sl Hheap]
   · unfold LLBC.Iris.ownVal
     dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
@@ -1302,7 +1318,8 @@ private theorem vecPop_externFnBodySound_cons {hlc : HasLC} {st : Stuckness} {E 
       (hlen_vs := by rw [hfd]; rfl)
       (hlen_v := by rw [hfd]; rfl)
       (hshr_empty := by simp [hfd, vecPopSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-        LLBCSharp.IrisWP.llbcShrLeaves]))
+        LLBCSharp.IrisWP.llbcShrLeaves])
+      (hno_proj := by rw [hfd]; rfl))
       $$ [] Hwp [Ha_sl Hheap']
     · unfold LLBC.Iris.ownVal
       dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
@@ -1326,7 +1343,8 @@ theorem vecPop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hfind : lp.fnEnv "vec_pop" = some vecPopExtern.fSem) :
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp vecPopExtern := by
   refine externFnBodySound_unary_mut' (hlc := hlc) (st := st) (GF := GF)
-    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecPopExtern) (fLean := vecPopFn) hfind (hbody := ?_)
+    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecPopExtern) (fLean := vecPopFn) hfind
+    (hnb_in := rfl) (hbody := ?_)
   intro instGS γt E hsub i hi_fn hfd args ℓ_pl v_in_llbc a
     hvs_eq hv_eq hhvs_eq hshr_nil hp_in calleeEnv b_v localBlocks' retBlock hlb hlu
   letI := instGS
@@ -1916,13 +1934,25 @@ private theorem vecPush_externFnBodySound_post {hlc : HasLC} {E : CoPset}
         [@LLBCSharp.wrapBackClosure EmptyE [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)] (fun _ => .ret (xs_in ++ [x_arg]))])) ={E}=∗
       funSpecPost γt E i (.val [.lit .unit]) := by
   iintro #Haddr Ha_sl Hheap Hwp
-  extern_post_mut_0_auto (.lit .unit) (.lit .unit)
+  iapply (extern_post_mut_0' (ρ := 0) (.lit .unit) (.lit .unit)
     (LLBCSharp.wrapBackClosure [] [LLBCSharp.DataTy.adt "IntVec" (.list .int)]
       (fun _ => .ret (xs_in ++ [x_arg])))
+    (by rw [hfd]; exact .plain rfl .unit)
+    (hregs := by rw [hfd]; rfl)
+    (hmut := by rw [hfd]; rfl)
+    (hlen_vs := by rw [hfd]; rfl)
+    (hlen_v := by rw [hfd]; rfl)
+    (hshr_empty := by simp [hfd, vecPushSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
+      LLBCSharp.IrisWP.llbcShrLeaves])
+    (hno_proj := by rw [hfd]; rfl))
     $$ [] Hwp [Ha_sl Hheap]
   · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
     isplit <;> ipureintro <;> trivial
-  · iapply (vecPopBack_concreteAbsInterpG hadt (xs_in ++ [x_arg]) ptrs_out hsp_out) $$ Haddr Ha_sl Hheap
+  · simp only [hfd, hv_eq, hshr_nil, vecPushSig, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
+      List.map, List.zip, List.zipWith, List.flatMap, List.flatten, List.filter,
+      beq_self_eq_true, Bool.not_false, ↓reduceIte, List.append]
+    iapply (vecPopBack_concreteAbsInterpG hadt (xs_in ++ [x_arg]) ptrs_out hsp_out) $$ Haddr Ha_sl Hheap
 
 private theorem vecPush_externFnBodySound_nil {hlc : HasLC} {st : Stuckness} {E : CoPset}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] [HasMagicSpecs GF EmptyE]
@@ -2102,7 +2132,8 @@ theorem vecPush_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hfind : lp.fnEnv "vec_push" = some vecPushExtern.fSem) :
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp vecPushExtern := by
   refine externFnBodySound_binary_mut_plain' (hlc := hlc) (st := st) (GF := GF)
-    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecPushExtern) (fLean := vecPushFn) hfind (hbody := ?_)
+    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecPushExtern) (fLean := vecPushFn) hfind
+    (hnb₀ := rfl) (hbody := ?_)
   intro instGS γt E hsub i hi_fn hfd xs x_arg ℓ_pl v_in_llbc a vs_x v_x
     hvs_eq hv_eq hhvs_eq hshr_nil hp_in hp_x
     calleeEnv b_v b_x localBlocks' retBlock hlb hlu
@@ -2442,9 +2473,10 @@ private theorem vecIndex_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} {E 
   isplit_half Hcell_q with Hcell_1 Hcell_2
   imod (LLBC.Iris.loanAddrTok_alloc ⟨bi, idx.toNat⟩) with ⟨%ℓ_out, #Haddr_out⟩
   imodintro
-  unfold funSpecPost; dsimp only [LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]; rw [hfd]
-  dsimp only [vecIndexSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-    LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, List.any, List.map]
+  have hno_mut : i.fd.hasMutSignature = false := by rw [hfd]; rfl
+  have hno_proj : i.fd.hasProjSig = false := by rw [hfd]; rfl
+  unfold funSpecPost; rw [hno_mut, hno_proj]; simp only [Bool.false_eq_true, ↓reduceIte]; rw [hfd]
+  dsimp only [vecIndexSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy]
   iexists (.borrowShr ℓ_out), (.lit (.int (xs[idx.toNat]'hlt))), [],
     [(0, ℓ_out, PosFrac.const q.half, .lit (.int (xs[idx.toNat]'hlt)))]
   isplitl []
@@ -2468,9 +2500,8 @@ private theorem vecIndex_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} {E 
         · rw [LLBC.Iris.shrValCells.eq_def]; dsimp only [PL.compileLit]; iexact Hcell_1
       · iexact Haddr_out
     · unfold rawShrTokBag; ipureintro; trivial
-  simp only [Bool.or_false, Bool.false_eq_true, ↓reduceIte]
   iframe Hwp
-  rw [hv_eq, hshr_eq]; simp only [Bool.not_false, List.zip_cons_cons, List.zip_nil_left]
+  rw [hv_eq, hshr_eq]; simp only [Bool.not_false, List.map_cons, List.map_nil, List.zip_cons_cons, List.zip_nil_left]
   iapply BI.BigSepL.bigSepL_singleton.mpr
   simp_abs_interp
   iapply (vecIndexBack_concreteAbsInterpG hadt hlt hcap_pos hlen_le)
@@ -2483,7 +2514,8 @@ theorem vecIndex_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hfind : lp.fnEnv "vec_index" = some vecIndexExtern.fSem) :
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp vecIndexExtern := by
   refine externFnBodySound_binary_shr_plain' (hlc := hlc) (st := st) (GF := GF)
-    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecIndexExtern) (fLean := vecIndexFn) hfind (hbody := ?_)
+    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecIndexExtern) (fLean := vecIndexFn) hfind
+    (hnb₀ := rfl) (hbody := ?_)
   intro instGS γt E hsub i hi_fn hfd xs idx ℓ_pl F_in q v_in a vs_idx v_idx
     hvs_eq hv_eq hhvs_eq hshr_eq hown_in hsz_in hp_idx
     calleeEnv b_v b_idx localBlocks' retBlock hlb hlu
@@ -2662,11 +2694,19 @@ private theorem vecIndexMut_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} 
   irevert Hcell; rw [Nat.zero_add]; iintro Hcell
   imod (LLBC.Iris.loanAddrTok_alloc ⟨bi, idx.toNat⟩) with ⟨%ℓ_out, #Haddr_out⟩
   imodintro
-  extern_post_mut_0_auto
+  iapply (extern_post_mut_0' (ρ := 0)
     (.borrowMut ℓ_out (.lit (.int (xs[idx.toNat]'hlt))))
     (.lit (.int (xs[idx.toNat]'hlt)))
     (LLBCSharp.wrapBackClosure [LLBCSharp.DataTy.int] [LLBCSharp.DataTy.adt "IntVec" (.list .int)]
       (fun x' => .ret (xs.set idx.toNat x')))
+    (by rw [hfd]; exact .mut rfl (.int _))
+    (hregs := by rw [hfd]; rfl)
+    (hmut := by rw [hfd]; rfl)
+    (hlen_vs := by rw [hfd]; rfl)
+    (hlen_v := by rw [hfd]; rfl)
+    (hshr_empty := by simp [hfd, vecIndexMutSig, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
+      LLBCSharp.IrisWP.llbcShrLeaves])
+    (hno_proj := by rw [hfd]; rfl))
     $$ [Hcell] Hwp [Ha_sl Hbi_sz Hclose Hbi_spare]
   · unfold LLBC.Iris.ownVal
     dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
@@ -2675,7 +2715,11 @@ private theorem vecIndexMut_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} 
       · ipureintro; rfl
     · iexists ⟨bi, idx.toNat⟩; isplitl []; · iexact Haddr_out
       · rw [LLBC.Iris.ownValCells.eq_def]; dsimp only [PL.compileLit]; iexact Hcell
-  · iapply (vecIndexMutBack_concreteAbsInterpG hadt hcap_pos hlen_le)
+  · simp only [hfd, hv_eq, hshr_nil, vecIndexMutSig, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
+      List.map, List.zip, List.zipWith, List.flatMap, List.flatten, List.filter,
+      beq_self_eq_true, Bool.not_false, ↓reduceIte, List.append]
+    iapply (vecIndexMutBack_concreteAbsInterpG hadt hcap_pos hlen_le)
       $$ Haddr Haddr_out Ha_sl Hbi_sz Hclose Hbi_spare
 
 theorem vecIndexMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
@@ -2685,7 +2729,8 @@ theorem vecIndexMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hfind : lp.fnEnv "vec_index_mut" = some vecIndexMutExtern.fSem) :
     ExternFnBodySound st (fun _ => MagicSpecs.empty (hlc := hlc) (GF := GF)) lp vecIndexMutExtern := by
   refine externFnBodySound_binary_mut_plain' (hlc := hlc) (st := st) (GF := GF)
-    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecIndexMutExtern) (fLean := vecIndexMutFn) hfind (hbody := ?_)
+    (MSpecs := fun _ => MagicSpecs.empty) (ef := vecIndexMutExtern) (fLean := vecIndexMutFn) hfind
+    (hnb₀ := rfl) (hbody := ?_)
   intro instGS γt E hsub i hi_fn hfd xs idx ℓ_pl v_in_llbc a vs_idx v_idx
     hvs_eq hv_eq hhvs_eq hshr_nil hp_in hp_idx
     calleeEnv b_v b_idx localBlocks' retBlock hlb hlu

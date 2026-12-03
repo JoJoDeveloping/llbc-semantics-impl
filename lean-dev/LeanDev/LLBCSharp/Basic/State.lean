@@ -59,6 +59,12 @@ def pushAbsList (Ω : State) (As : List RegionAbs) : State :=
 def findAbs? (Ω : State) (absId : AbsId) : Option RegionAbs :=
   Ω.abs.find? (fun A => A.absId == absId)
 
+/-- Lookup expected `childOutTys` schema for `absId` in `Ω.abs` (`[]` if absent). -/
+def childTysOf (Ω : State) (absId : AbsId) : List LeanDev.LLBC.DataTy :=
+  match Ω.findAbs? absId with
+  | some A => A.childOutTys
+  | none => []
+
 /-- Remove region abstraction `absId` from `Ω.abs`. -/
 def removeAbs (Ω : State) (absId : AbsId) : State :=
   { Ω with abs := Ω.abs.filter (fun A => A.absId != absId) }
@@ -66,6 +72,34 @@ def removeAbs (Ω : State) (absId : AbsId) : State :=
 /-- Replace the value list of region abstraction `absId` with `vals'`. -/
 def updateAbsVals (Ω : State) (absId : AbsId) (vals' : List Val) : State :=
   { Ω with abs := Ω.abs.map (fun A => if A.absId == absId then { A with vals := vals' } else A) }
+
+/-- Replace the projector list of region abstraction `absId` with `projs'`. -/
+def updateAbsProjs (Ω : State) (absId : AbsId) (projs' : List AbsProj) : State :=
+  { Ω with abs := Ω.abs.map (fun A => if A.absId == absId then { A with projs := projs' } else A) }
+
+/-- Replace both values and projectors of region abstraction `absId`. -/
+def updateAbs (Ω : State) (absId : AbsId) (vals' : List Val) (projs' : List AbsProj) : State :=
+  { Ω with abs := Ω.abs.map (fun A => if A.absId == absId then { A with vals := vals', projs := projs' } else A) }
+
+/-- Remove `aid` from `waitsOn` of every region abstraction in `Ω.abs`. -/
+def removeWaitsOnAll (Ω : State) (aid : AbsId) : State :=
+  { Ω with abs := Ω.abs.map (RegionAbs.removeWaitsOn aid) }
+
+/-- Rewrite `a_old` to `a_new` in `waitsOn` of every region abstraction in `Ω.abs`. -/
+def rewriteWaitsOnAll (Ω : State) (a_new a_old : AbsId) : State :=
+  { Ω with abs := Ω.abs.map (RegionAbs.rewriteWaitsOn a_new a_old) }
+
+/-- Bounded-fuel reachability in the `waitsOn` graph over `abs`. -/
+def waitsReachableAux (abs : List RegionAbs) : Nat → AbsId → AbsId → Bool
+  | 0, _, _ => Bool.false
+  | fuel + 1, src, dst =>
+    match abs.find? (fun C => C.absId == src) with
+    | some C => C.waitsOn.contains dst || C.waitsOn.any (fun w => waitsReachableAux abs fuel w dst)
+    | none => Bool.false
+
+/-- Whether `dst` is reachable from `src` along one or more `waitsOn` edges in `Ω.abs`. -/
+def waitsReachable (Ω : State) (src dst : AbsId) : Bool :=
+  waitsReachableAux Ω.abs Ω.abs.length src dst
 
 /-- Pointwise loan identifier substitution `[ℓ_new / ℓ_old] Ω`. -/
 def substLoan (Ω : State) (ℓ_new ℓ_old : Loan) : State :=
@@ -76,6 +110,11 @@ def substLoan (Ω : State) (ℓ_new ℓ_old : Loan) : State :=
 def substSym (Ω : State) (σ : SymId) (w : Val) : State :=
   { env := Iris.Std.PartialMap.map (M := StateF) (Val.substSym σ w) Ω.env
     abs := Ω.abs.map (RegionAbs.substSym σ w) }
+
+/-- α-rename borrow-bearing symbolic value `σ_old` to `σ_new` across `env` (`symB`) and `abs` (`projs`). -/
+def substSymB (Ω : State) (σ_new σ_old : SymId) : State :=
+  { env := Iris.Std.PartialMap.map (M := StateF) (Val.substSymB σ_new σ_old) Ω.env
+    abs := Ω.abs.map (RegionAbs.substSymB σ_new σ_old) }
 
 @[simp]
 theorem get?_empty_env (id : Ident) :
@@ -111,6 +150,49 @@ theorem updateAbsVals_apply (Ω : State) (absId : AbsId) (vals' : List Val) (id 
     (Ω.updateAbsVals absId vals') id = Ω id := rfl
 
 @[simp]
+theorem updateAbsProjs_apply (Ω : State) (absId : AbsId) (projs' : List AbsProj) (id : Ident) :
+    (Ω.updateAbsProjs absId projs') id = Ω id := rfl
+
+@[simp]
+theorem updateAbs_apply (Ω : State) (absId : AbsId) (vals' : List Val) (projs' : List AbsProj) (id : Ident) :
+    (Ω.updateAbs absId vals' projs') id = Ω id := rfl
+
+@[simp]
+theorem removeWaitsOnAll_apply (Ω : State) (aid : AbsId) (id : Ident) :
+    (Ω.removeWaitsOnAll aid) id = Ω id := rfl
+
+@[simp]
+theorem rewriteWaitsOnAll_apply (Ω : State) (a_new a_old : AbsId) (id : Ident) :
+    (Ω.rewriteWaitsOnAll a_new a_old) id = Ω id := rfl
+
+@[simp]
+theorem set_removeWaitsOnAll (Ω : State) (id : Ident) (w : Val) (aid : AbsId) :
+    (Ω.removeWaitsOnAll aid).set id w = (Ω.set id w).removeWaitsOnAll aid := rfl
+
+@[simp]
+theorem set_rewriteWaitsOnAll (Ω : State) (id : Ident) (w : Val) (a_new a_old : AbsId) :
+    (Ω.rewriteWaitsOnAll a_new a_old).set id w = (Ω.set id w).rewriteWaitsOnAll a_new a_old := rfl
+
+@[simp]
+theorem removeWaitsOnAll_abs_map_absId (Ω : State) (aid : AbsId) :
+    (Ω.removeWaitsOnAll aid).abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
+  simp [removeWaitsOnAll, List.map_map, Function.comp_def]
+
+@[simp]
+theorem rewriteWaitsOnAll_abs_map_absId (Ω : State) (a_new a_old : AbsId) :
+    (Ω.rewriteWaitsOnAll a_new a_old).abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
+  simp [rewriteWaitsOnAll, List.map_map, Function.comp_def]
+
+theorem findAbs?_removeWaitsOnAll (Ω : State) (aid a : AbsId) :
+    (Ω.removeWaitsOnAll aid).findAbs? a = (Ω.findAbs? a).map (RegionAbs.removeWaitsOn aid) := by
+  simp [removeWaitsOnAll, findAbs?, List.find?_map, Function.comp_def]
+
+theorem findAbs?_rewriteWaitsOnAll (Ω : State) (a_new a_old a : AbsId) :
+    (Ω.rewriteWaitsOnAll a_new a_old).findAbs? a =
+      (Ω.findAbs? a).map (RegionAbs.rewriteWaitsOn a_new a_old) := by
+  simp [rewriteWaitsOnAll, findAbs?, List.find?_map, Function.comp_def]
+
+@[simp]
 theorem set_apply (Ω : State) (id id' : Ident) (w : Val) :
     (Ω.set id w) id' = if id' == id then some w else Ω id' := by
   change Iris.Std.PartialMap.get? (M := StateF) (Iris.Std.PartialMap.insert (M := StateF) Ω.env id w) id' = _
@@ -139,6 +221,15 @@ theorem substLoan_apply (Ω : State) (ℓ_new ℓ_old : Loan) (id : Ident) :
 theorem substSym_apply (Ω : State) (σ : SymId) (w : Val) (id : Ident) :
     (Ω.substSym σ w) id = (Ω id).map (Val.substSym σ w) :=
   Iris.Std.LawfulPartialMap.get?_map (M := StateF)
+
+@[simp]
+theorem substSymB_apply (Ω : State) (σ_new σ_old : SymId) (id : Ident) :
+    (Ω.substSymB σ_new σ_old) id = (Ω id).map (Val.substSymB σ_new σ_old) :=
+  Iris.Std.LawfulPartialMap.get?_map (M := StateF)
+
+/-- Whether loan `ℓ` appears in any `keyPres` projector of `Ω.abs`. -/
+def containsKeyPresLoan (Ω : State) (ℓ : Loan) : Prop :=
+  ∃ A ∈ Ω.abs, A.containsKeyPresLoan ℓ = Bool.true
 
 /-- Variable `x` is in the domain of `Ω` (`x ∈ dom(Ω)`). -/
 def inDom (Ω : State) (x : Var) : Prop :=
@@ -266,6 +357,15 @@ theorem findAbs?_set (Ω : State) (id : Ident) (w : Val) (absId : AbsId) :
 theorem set_updateAbsVals (Ω : State) (id : Ident) (w : Val) (absId : AbsId) (vals' : List Val) :
     (Ω.updateAbsVals absId vals').set id w = (Ω.set id w).updateAbsVals absId vals' := rfl
 
+@[simp]
+theorem set_updateAbsProjs (Ω : State) (id : Ident) (w : Val) (absId : AbsId) (projs' : List AbsProj) :
+    (Ω.updateAbsProjs absId projs').set id w = (Ω.set id w).updateAbsProjs absId projs' := rfl
+
+@[simp]
+theorem set_updateAbs (Ω : State) (id : Ident) (w : Val) (absId : AbsId)
+    (vals' : List Val) (projs' : List AbsProj) :
+    (Ω.updateAbs absId vals' projs').set id w = (Ω.set id w).updateAbs absId vals' projs' := rfl
+
 theorem updateAbsVals_updateAbsVals (Ω : State) (absId : AbsId) (vals₁ vals₂ : List Val) :
     (Ω.updateAbsVals absId vals₁).updateAbsVals absId vals₂ = Ω.updateAbsVals absId vals₂ := by
   cases Ω with
@@ -319,6 +419,102 @@ theorem findAbs?_updateAbsVals_ne (Ω : State) {absId absId' : AbsId}
   cases Ω with
   | mk env abs =>
     simp only [findAbs?, updateAbsVals]
+    induction abs with
+    | nil => rfl
+    | cons B Bs ih =>
+      simp only [List.map_cons, List.find?_cons]
+      cases h : B.absId == absId
+      · simp only [Bool.false_eq_true, ↓reduceIte, ih]
+      · have hEq : B.absId = absId := eq_of_beq h
+        have h' : (B.absId == absId') = Bool.false := beq_false_of_ne (hEq ▸ Ne.symm hne)
+        simp only [↓reduceIte, h', ih]
+
+theorem updateAbsProjs_updateAbsProjs (Ω : State) (absId : AbsId) (projs₁ projs₂ : List AbsProj) :
+    (Ω.updateAbsProjs absId projs₁).updateAbsProjs absId projs₂ = Ω.updateAbsProjs absId projs₂ := by
+  cases Ω with
+  | mk env abs =>
+    simp only [updateAbsProjs, mk.injEq, true_and]
+    induction abs with
+    | nil => rfl
+    | cons A As ih =>
+      simp only [List.map_cons, List.cons.injEq]
+      refine ⟨?_, ih⟩
+      by_cases h : A.absId == absId <;> simp [h]
+
+theorem updateAbsProjs_comm (Ω : State) {absId₁ absId₂ : AbsId} (hne : absId₁ ≠ absId₂)
+    (projs₁ projs₂ : List AbsProj) :
+    (Ω.updateAbsProjs absId₁ projs₁).updateAbsProjs absId₂ projs₂ =
+      (Ω.updateAbsProjs absId₂ projs₂).updateAbsProjs absId₁ projs₁ := by
+  cases Ω with
+  | mk env abs =>
+    simp only [updateAbsProjs, mk.injEq, true_and]
+    induction abs with
+    | nil => rfl
+    | cons A As ih =>
+      simp only [List.map_cons, List.cons.injEq]
+      refine ⟨?_, ih⟩
+      by_cases h₁ : A.absId == absId₁
+      · have hEq₁ : A.absId = absId₁ := eq_of_beq h₁
+        have h₂ : (A.absId == absId₂) = Bool.false := beq_false_of_ne (hEq₁ ▸ hne)
+        simp [h₁, h₂]
+      · by_cases h₂ : A.absId == absId₂ <;> simp [h₁, h₂]
+
+theorem findAbs?_updateAbsProjs_self {Ω : State} {absId : AbsId} {A : RegionAbs}
+    (hA : Ω.findAbs? absId = some A) (projs' : List AbsProj) :
+    (Ω.updateAbsProjs absId projs').findAbs? absId = some { A with projs := projs' } := by
+  cases Ω with
+  | mk env abs =>
+    simp only [findAbs?, updateAbsProjs] at hA ⊢
+    induction abs with
+    | nil => simp at hA
+    | cons B Bs ih =>
+      simp only [List.find?_cons, List.map_cons] at hA ⊢
+      cases h : B.absId == absId
+      · simp only [h, Bool.false_eq_true, ↓reduceIte] at hA ⊢
+        exact ih hA
+      · simp only [h, ↓reduceIte, Option.some.injEq] at hA ⊢
+        subst hA
+        simp
+
+theorem findAbs?_updateAbsProjs_ne (Ω : State) {absId absId' : AbsId}
+    (hne : absId' ≠ absId) (projs' : List AbsProj) :
+    (Ω.updateAbsProjs absId projs').findAbs? absId' = Ω.findAbs? absId' := by
+  cases Ω with
+  | mk env abs =>
+    simp only [findAbs?, updateAbsProjs]
+    induction abs with
+    | nil => rfl
+    | cons B Bs ih =>
+      simp only [List.map_cons, List.find?_cons]
+      cases h : B.absId == absId
+      · simp only [Bool.false_eq_true, ↓reduceIte, ih]
+      · have hEq : B.absId = absId := eq_of_beq h
+        have h' : (B.absId == absId') = Bool.false := beq_false_of_ne (hEq ▸ Ne.symm hne)
+        simp only [↓reduceIte, h', ih]
+
+theorem findAbs?_updateAbs_self {Ω : State} {absId : AbsId} {A : RegionAbs}
+    (hA : Ω.findAbs? absId = some A) (vals' : List Val) (projs' : List AbsProj) :
+    (Ω.updateAbs absId vals' projs').findAbs? absId = some { A with vals := vals', projs := projs' } := by
+  cases Ω with
+  | mk env abs =>
+    simp only [findAbs?, updateAbs] at hA ⊢
+    induction abs with
+    | nil => simp at hA
+    | cons B Bs ih =>
+      simp only [List.find?_cons, List.map_cons] at hA ⊢
+      cases h : B.absId == absId
+      · simp only [h, Bool.false_eq_true, ↓reduceIte] at hA ⊢
+        exact ih hA
+      · simp only [h, ↓reduceIte, Option.some.injEq] at hA ⊢
+        subst hA
+        simp
+
+theorem findAbs?_updateAbs_ne (Ω : State) {absId absId' : AbsId}
+    (hne : absId' ≠ absId) (vals' : List Val) (projs' : List AbsProj) :
+    (Ω.updateAbs absId vals' projs').findAbs? absId' = Ω.findAbs? absId' := by
+  cases Ω with
+  | mk env abs =>
+    simp only [findAbs?, updateAbs]
     induction abs with
     | nil => rfl
     | cons B Bs ih =>
@@ -393,6 +589,27 @@ theorem State.abs_map_absId_updateAbsVals (Ω : State) (absId : AbsId) (vals' : 
     cases hB : B.absId == absId <;>
       simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, ih]
 
+theorem State.abs_map_absId_updateAbsProjs (Ω : State) (absId : AbsId) (projs' : List AbsProj) :
+    (Ω.updateAbsProjs absId projs').abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
+  simp only [State.updateAbsProjs]
+  generalize Ω.abs = As
+  induction As with
+  | nil => rfl
+  | cons B Bs ih =>
+    cases hB : B.absId == absId <;>
+      simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, ih]
+
+theorem State.abs_map_absId_updateAbs (Ω : State) (absId : AbsId)
+    (vals' : List Val) (projs' : List AbsProj) :
+    (Ω.updateAbs absId vals' projs').abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
+  simp only [State.updateAbs]
+  generalize Ω.abs = As
+  induction As with
+  | nil => rfl
+  | cons B Bs ih =>
+    cases hB : B.absId == absId <;>
+      simp only [List.map_cons, hB, Bool.false_eq_true, ↓reduceIte, ih]
+
 theorem State.findAbs?_removeAbs_ne (Ω : State) {absId₁ absId₂ : AbsId}
     (hne : absId₁ ≠ absId₂) :
     (Ω.removeAbs absId₂).findAbs? absId₁ = Ω.findAbs? absId₁ := by
@@ -419,32 +636,57 @@ theorem State.FreshAbsId.of_abs_map_eq {Ω₁ Ω₂ : State} {a : AbsId}
   obtain ⟨C, hC, hEq⟩ := List.mem_map.mp hmem
   exact hf ⟨C, hC, hEq⟩
 
-theorem State.containsLoan_iff_four (Ω : State) (ℓ : Loan) :
+theorem State.containsLoan_iff_five (Ω : State) (ℓ : Loan) :
     Ω.containsLoan ℓ ↔
-      Ω.containsLoanShr ℓ ∨ Ω.containsBorrowShrRes ℓ ∨ Ω.containsLoanMut ℓ ∨ Ω.containsBorrowMut ℓ := by
+      Ω.containsLoanShr ℓ ∨ Ω.containsBorrowShrRes ℓ ∨ Ω.containsLoanMut ℓ ∨
+        Ω.containsBorrowMut ℓ ∨ Ω.containsKeyPresLoan ℓ := by
   constructor
   · rintro (⟨id, u, hid, hc⟩ | ⟨A, hA, hc⟩)
     · rcases Val.containsLoan_iff_four.mp hc with h1 | h2 | h3 | h4
       · exact Or.inl (Or.inl ⟨id, u, hid, h1⟩)
       · exact Or.inr (Or.inl (Or.inl ⟨id, u, hid, h2⟩))
       · exact Or.inr (Or.inr (Or.inl (Or.inl ⟨id, u, hid, h3⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inl ⟨id, u, hid, h4⟩)))
-    · simp only [RegionAbs.containsLoan, List.any_eq_true] at hc
-      obtain ⟨u, hu, hc⟩ := hc
-      rcases Val.containsLoan_iff_four.mp hc with h1 | h2 | h3 | h4
-      · exact Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h1⟩⟩)
-      · exact Or.inr (Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h2⟩⟩))
-      · exact Or.inr (Or.inr (Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h3⟩⟩)))
-      · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h4⟩⟩)))
-  · rintro (h1 | h2 | h3 | h4)
+      · exact Or.inr (Or.inr (Or.inr (Or.inl (Or.inl ⟨id, u, hid, h4⟩))))
+    · simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, Bool.or_eq_true,
+        List.any_eq_true] at hc
+      rcases hc with ⟨u, hu, hc⟩ | hkp
+      · rcases Val.containsLoan_iff_four.mp hc with h1 | h2 | h3 | h4
+        · exact Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h1⟩⟩)
+        · exact Or.inr (Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h2⟩⟩))
+        · exact Or.inr (Or.inr (Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h3⟩⟩)))
+        · exact Or.inr (Or.inr (Or.inr (Or.inl (Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, h4⟩⟩))))
+      · exact Or.inr (Or.inr (Or.inr (Or.inr ⟨A, hA, hkp⟩)))
+  · rintro (h1 | h2 | h3 | h4 | ⟨A, hA, hkp⟩)
     · exact State.containsLoan_of_containsLoanShr h1
     · rcases h2 with ⟨id, u, hid, hc⟩ | ⟨A, hA, hc⟩
       · exact Or.inl ⟨id, u, hid, Val.containsBorrowShrRes_imp_containsLoan hc⟩
       · simp only [RegionAbs.containsBorrowShrRes, List.any_eq_true] at hc
         obtain ⟨u, hu, hc⟩ := hc
-        exact Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, Val.containsBorrowShrRes_imp_containsLoan hc⟩⟩
+        exact Or.inr ⟨A, hA, by
+          simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, Bool.or_eq_true,
+            List.any_eq_true]
+          exact Or.inl ⟨u, hu, Val.containsBorrowShrRes_imp_containsLoan hc⟩⟩
     · exact State.containsLoan_of_containsLoanMut h3
     · exact State.containsLoan_of_containsBorrowMut h4
+    · exact Or.inr ⟨A, hA, by simp [RegionAbs.containsLoan, hkp]⟩
+
+theorem State.containsLoan_iff_four_of_not_keyPres {Ω : State} {ℓ : Loan}
+    (hno_kp : ¬ Ω.containsKeyPresLoan ℓ) :
+    Ω.containsLoan ℓ ↔
+      Ω.containsLoanShr ℓ ∨ Ω.containsBorrowShrRes ℓ ∨ Ω.containsLoanMut ℓ ∨ Ω.containsBorrowMut ℓ := by
+  rw [State.containsLoan_iff_five]
+  constructor
+  · rintro (h1 | h2 | h3 | h4 | h5)
+    · exact Or.inl h1
+    · exact Or.inr (Or.inl h2)
+    · exact Or.inr (Or.inr (Or.inl h3))
+    · exact Or.inr (Or.inr (Or.inr h4))
+    · exact False.elim (hno_kp h5)
+  · rintro (h1 | h2 | h3 | h4)
+    · exact Or.inl h1
+    · exact Or.inr (Or.inl h2)
+    · exact Or.inr (Or.inr (Or.inl h3))
+    · exact Or.inr (Or.inr (Or.inr (Or.inl h4)))
 
 theorem State.substLoan_containsLoanShr_imp {Ω : State} {ℓ_new ℓ_old ℓ : Loan}
     (hc : (Ω.substLoan ℓ_new ℓ_old).containsLoanShr ℓ) :
@@ -497,12 +739,88 @@ theorem State.substLoan_containsBorrowMut_imp {Ω : State} {ℓ_new ℓ_old ℓ 
     · exact Or.inl ⟨rfl, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
     · exact Or.inr ⟨hne, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
 
+theorem State.substLoan_containsKeyPresLoan_imp {Ω : State} {ℓ_new ℓ_old ℓ : Loan}
+    (hc : (Ω.substLoan ℓ_new ℓ_old).containsKeyPresLoan ℓ) :
+    (ℓ = ℓ_new ∧ Ω.containsKeyPresLoan ℓ_old) ∨ (ℓ ≠ ℓ_old ∧ Ω.containsKeyPresLoan ℓ) := by
+  obtain ⟨A', hA', hkp⟩ := hc
+  simp only [State.substLoan, List.mem_map] at hA'
+  obtain ⟨A, hA, rfl⟩ := hA'
+  simp only [RegionAbs.substLoan, RegionAbs.containsKeyPresLoan, List.any_map, List.any_eq_true,
+    Function.comp_def] at hkp
+  obtain ⟨p, hp, hpc⟩ := hkp
+  cases p with
+  | projLoans _ _ _ | projBorrows _ _ _ => simp [AbsProj.substLoan, AbsProj.containsLoan] at hpc
+  | keyPres ℓ' σ_old τ =>
+    simp only [AbsProj.substLoan, AbsProj.containsLoan] at hpc
+    by_cases heq : ℓ' = ℓ_old
+    · subst heq
+      simp only [beq_self_eq_true, ↓reduceIte, beq_iff_eq] at hpc
+      exact Or.inl ⟨hpc, A, hA, List.any_eq_true.mpr ⟨.keyPres ℓ' σ_old τ, hp, by simp [AbsProj.containsLoan]⟩⟩
+    · have hfalse : (ℓ' == ℓ_old) = Bool.false := beq_false_of_ne heq
+      simp only [hfalse, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hpc
+      subst hpc
+      exact Or.inr ⟨heq, A, hA, List.any_eq_true.mpr ⟨.keyPres ℓ σ_old τ, hp, by simp [AbsProj.containsLoan]⟩⟩
+  | pendingProjLoans ℓ' τ R =>
+    simp only [AbsProj.substLoan, AbsProj.containsLoan] at hpc
+    by_cases heq : ℓ' = ℓ_old
+    · subst heq
+      simp only [beq_self_eq_true, ↓reduceIte, beq_iff_eq] at hpc
+      exact Or.inl ⟨hpc, A, hA, List.any_eq_true.mpr ⟨.pendingProjLoans ℓ' τ R, hp, by simp [AbsProj.containsLoan]⟩⟩
+    · have hfalse : (ℓ' == ℓ_old) = Bool.false := beq_false_of_ne heq
+      simp only [hfalse, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hpc
+      subst hpc
+      exact Or.inr ⟨heq, A, hA, List.any_eq_true.mpr ⟨.pendingProjLoans ℓ τ R, hp, by simp [AbsProj.containsLoan]⟩⟩
+  | pendingProjBorrows ℓ' τ R =>
+    simp only [AbsProj.substLoan, AbsProj.containsLoan] at hpc
+    by_cases heq : ℓ' = ℓ_old
+    · subst heq
+      simp only [beq_self_eq_true, ↓reduceIte, beq_iff_eq] at hpc
+      exact Or.inl ⟨hpc, A, hA, List.any_eq_true.mpr ⟨.pendingProjBorrows ℓ' τ R, hp, by simp [AbsProj.containsLoan]⟩⟩
+    · have hfalse : (ℓ' == ℓ_old) = Bool.false := beq_false_of_ne heq
+      simp only [hfalse, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hpc
+      subst hpc
+      exact Or.inr ⟨heq, A, hA, List.any_eq_true.mpr ⟨.pendingProjBorrows ℓ τ R, hp, by simp [AbsProj.containsLoan]⟩⟩
+
 theorem State.updateAbsVals_pushAbs_self {Ω : State} (A : RegionAbs) (vals' : List Val)
     (hfresh : Ω.FreshAbsId A.absId) :
     (Ω.pushAbs A).updateAbsVals A.absId vals' = Ω.pushAbs { A with vals := vals' } := by
   cases Ω with
   | mk env abs =>
     simp only [State.pushAbs, State.updateAbsVals, List.map_append, List.map_cons, List.map_nil,
+      beq_self_eq_true, ↓reduceIte, State.mk.injEq, true_and, List.append_cancel_right_eq]
+    induction abs with
+    | nil => rfl
+    | cons B Bs ih =>
+      have hne : (B.absId == A.absId) = Bool.false :=
+        beq_false_of_ne (fun hEq => hfresh ⟨B, List.mem_cons_self, hEq⟩)
+      have hfresh' : (State.mk env Bs).FreshAbsId A.absId :=
+        fun ⟨C, hC, hEq⟩ => hfresh ⟨C, List.mem_cons_of_mem B hC, hEq⟩
+      simp only [List.map_cons, hne, Bool.false_eq_true, ↓reduceIte, ih hfresh']
+
+theorem State.updateAbsProjs_pushAbs_self {Ω : State} (A : RegionAbs) (projs' : List AbsProj)
+    (hfresh : Ω.FreshAbsId A.absId) :
+    (Ω.pushAbs A).updateAbsProjs A.absId projs' = Ω.pushAbs { A with projs := projs' } := by
+  cases Ω with
+  | mk env abs =>
+    simp only [State.pushAbs, State.updateAbsProjs, List.map_append, List.map_cons, List.map_nil,
+      beq_self_eq_true, ↓reduceIte, State.mk.injEq, true_and, List.append_cancel_right_eq]
+    induction abs with
+    | nil => rfl
+    | cons B Bs ih =>
+      have hne : (B.absId == A.absId) = Bool.false :=
+        beq_false_of_ne (fun hEq => hfresh ⟨B, List.mem_cons_self, hEq⟩)
+      have hfresh' : (State.mk env Bs).FreshAbsId A.absId :=
+        fun ⟨C, hC, hEq⟩ => hfresh ⟨C, List.mem_cons_of_mem B hC, hEq⟩
+      simp only [List.map_cons, hne, Bool.false_eq_true, ↓reduceIte, ih hfresh']
+
+theorem State.updateAbs_pushAbs_self {Ω : State} (A : RegionAbs)
+    (vals' : List Val) (projs' : List AbsProj)
+    (hfresh : Ω.FreshAbsId A.absId) :
+    (Ω.pushAbs A).updateAbs A.absId vals' projs' =
+      Ω.pushAbs { A with vals := vals', projs := projs' } := by
+  cases Ω with
+  | mk env abs =>
+    simp only [State.pushAbs, State.updateAbs, List.map_append, List.map_cons, List.map_nil,
       beq_self_eq_true, ↓reduceIte, State.mk.injEq, true_and, List.append_cancel_right_eq]
     induction abs with
     | nil => rfl
@@ -532,8 +850,8 @@ inductive EqUpToRegions : Ty → Ty → Prop where
       EqUpToRegions (.rawPtr τ) (.rawPtr τ')
   | unsafeCell {τ τ' : Ty} (h : EqUpToRegions τ τ') :
       EqUpToRegions (.unsafeCell τ) (.unsafeCell τ')
-  | adt (s : LLBC.AdtSpec) :
-      EqUpToRegions (.adt s) (.adt s)
+  | adt {s s' : LLBC.AdtSpec} (h : LLBC.AdtSpec.EqUpToRegions s s') :
+      EqUpToRegions (.adt s) (.adt s')
 
 /-- Structural decision procedure for `EqUpToRegions`. -/
 def decEqUpToRegions : (τ₁ τ₂ : Ty) → Decidable (EqUpToRegions τ₁ τ₂)
@@ -567,8 +885,9 @@ def decEqUpToRegions : (τ₁ τ₂ : Ty) → Decidable (EqUpToRegions τ₁ τ�
     | isTrue h => isTrue (.unsafeCell h)
     | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
   | .adt s, .adt s' =>
-    if h : s = s' then isTrue (h ▸ .adt s)
-    else isFalse (by intro h'; cases h'; exact h rfl)
+    match LLBC.decAdtSpecEqUpToRegions s s' with
+    | isTrue h => isTrue (.adt h)
+    | isFalse h => isFalse (by intro h'; cases h'; exact h ‹_›)
   | .bool, .int | .bool, .unit | .bool, .pair _ _ | .bool, .sum _ _ | .bool, .ref _ _ | .bool, .refMut _ _ | .bool, .rawPtr _ | .bool, .unsafeCell _ | .bool, .adt _
   | .int, .bool | .int, .unit | .int, .pair _ _ | .int, .sum _ _ | .int, .ref _ _ | .int, .refMut _ _ | .int, .rawPtr _ | .int, .unsafeCell _ | .int, .adt _
   | .unit, .bool | .unit, .int | .unit, .pair _ _ | .unit, .sum _ _ | .unit, .ref _ _ | .unit, .refMut _ _ | .unit, .rawPtr _ | .unit, .unsafeCell _ | .unit, .adt _
@@ -596,7 +915,7 @@ theorem EqUpToRegions.refl (τ : Ty) : EqUpToRegions τ τ := by
   | refMut ρ _ ih => exact .refMut ρ ρ ih
   | rawPtr _ ih => exact .rawPtr ih
   | unsafeCell _ ih => exact .unsafeCell ih
-  | adt s => exact .adt s
+  | adt s => exact .adt (LLBC.AdtSpec.EqUpToRegions.refl s)
 
 @[symm]
 theorem EqUpToRegions.symm {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) : EqUpToRegions τ₂ τ₁ := by
@@ -610,7 +929,7 @@ theorem EqUpToRegions.symm {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) : 
   | refMut ρ ρ' _ ih => exact .refMut ρ' ρ ih
   | rawPtr _ ih => exact .rawPtr ih
   | unsafeCell _ ih => exact .unsafeCell ih
-  | adt s => exact .adt s
+  | adt h => exact .adt h.symm
 
 theorem EqUpToRegions.trans {τ₁ τ₂ τ₃ : Ty}
     (h₁₂ : EqUpToRegions τ₁ τ₂) (h₂₃ : EqUpToRegions τ₂ τ₃) : EqUpToRegions τ₁ τ₃ := by
@@ -636,7 +955,9 @@ theorem EqUpToRegions.trans {τ₁ τ₂ τ₃ : Ty}
   | unsafeCell _ ih =>
     cases h₂₃ with
     | unsafeCell h' => exact .unsafeCell (ih h')
-  | adt s => cases h₂₃; exact .adt s
+  | adt h₁ =>
+    cases h₂₃ with
+    | adt h₂ => exact .adt (h₁.trans h₂)
 
 instance : Trans EqUpToRegions EqUpToRegions EqUpToRegions := ⟨EqUpToRegions.trans⟩
 
@@ -651,7 +972,7 @@ def Ty.eraseRegions : Ty → Ty
   | .refMut _ τ => .refMut 0 τ.eraseRegions
   | .rawPtr τ => .rawPtr τ.eraseRegions
   | .unsafeCell τ => .unsafeCell τ.eraseRegions
-  | .adt s => .adt s
+  | .adt s => .adt s.eraseRegions
 
 /-- Strip all reference wrappers (`&^ρ τ` and `&^ρ mut τ`) recursively from an LLBC# type. -/
 def Ty.stripRefs : Ty → Ty
@@ -663,21 +984,48 @@ def Ty.stripRefs : Ty → Ty
   | .ref _ τ | .refMut _ τ => τ.stripRefs
   | .rawPtr τ => .rawPtr τ.stripRefs
   | .unsafeCell τ => .unsafeCell τ.stripRefs
-  | .adt s => .adt s
+  | .adt s => .adt s.stripRefs
 
 /-- All region variables occurring in an LLBC# type `τ`. -/
 def Ty.allRegions : Ty → List RegionVar
-  | .bool | .int | .unit | .rawPtr _ | .adt _ => []
+  | .bool | .int | .unit | .rawPtr _ => []
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.allRegions ++ τ₁.allRegions
   | .ref ρ τ | .refMut ρ τ => ρ :: τ.allRegions
   | .unsafeCell τ => τ.allRegions
+  | .adt s => s.allRegions
 
-/-- Whether a type contains any mutable reference `&^ρ mut τ`. -/
+private def dedupRegionsAux (seen : List RegionVar) : List RegionVar → List RegionVar
+  | [] => []
+  | ρ :: rs => if seen.contains ρ then dedupRegionsAux seen rs else ρ :: dedupRegionsAux (ρ :: seen) rs
+
+/-- Deduplicated list of region variables occurring in `τ`, preserving first-occurrence order. -/
+def Ty.distinctRegions (τ : Ty) : List RegionVar :=
+  dedupRegionsAux [] τ.allRegions
+
+/-- Position-wise region-membership equivalence between `(τ, R)` and `(τ', R')`
+    under `EqUpToRegions τ τ'` (Stage 1a exact projector matching). -/
+def projMaskMatch (τ : Ty) (R : List RegionVar) (τ' : Ty) (R' : List RegionVar) : Bool :=
+  decide (EqUpToRegions τ τ') &&
+  (τ.allRegions.map (fun ρ => R.contains ρ) == τ'.allRegions.map (fun ρ => R'.contains ρ))
+
+@[simp]
+theorem projMaskMatch_refl (τ : Ty) (R : List RegionVar) :
+    projMaskMatch τ R τ R = Bool.true := by
+  simp [projMaskMatch, EqUpToRegions.refl]
+
+theorem projMaskMatch_symm {τ τ' : Ty} {R R' : List RegionVar}
+    (h : projMaskMatch τ R τ' R' = Bool.true) :
+    projMaskMatch τ' R' τ R = Bool.true := by
+  simp only [projMaskMatch, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h ⊢
+  exact ⟨h.1.symm, h.2.symm⟩
+
+/-- Whether a type contains any mutable reference `&^ρ mut τ` or mut-kind ADT region/type arg. -/
 def Ty.hasMutBorrows : Ty → Bool
-  | .bool | .int | .unit | .rawPtr _ | .adt _ => Bool.false
+  | .bool | .int | .unit | .rawPtr _ => Bool.false
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasMutBorrows || τ₁.hasMutBorrows
   | .ref _ τ | .unsafeCell τ => τ.hasMutBorrows
   | .refMut _ _ => Bool.true
+  | .adt s => s.hasMutBorrowsIn s.allRegions
 
 /-- Whether a function signature involves any mutable borrows (`&^ρ mut τ`) in either its
 parameters or its return type, or explicitly opts into emitting backward closures (`emitBack`). -/
@@ -710,7 +1058,9 @@ theorem eqUpToRegions_iff_eraseRegions_eq {τ₁ τ₂ : Ty} :
     EqUpToRegions τ₁ τ₂ ↔ τ₁.eraseRegions = τ₂.eraseRegions := by
   constructor
   · intro h
-    induction h <;> simp [Ty.eraseRegions, *]
+    induction h with
+    | adt h => simp [Ty.eraseRegions, LLBC.eraseRegions_eq_of_adtSpec_eqUpToRegions h]
+    | _ => simp [Ty.eraseRegions, *]
   · intro h
     induction τ₁ generalizing τ₂ with
     | bool => cases τ₂ <;> simp [Ty.eraseRegions] at h; exact .bool
@@ -738,12 +1088,14 @@ theorem eqUpToRegions_iff_eraseRegions_eq {τ₁ τ₂ : Ty} :
       cases τ₂ with
       | adt s' =>
         simp [Ty.eraseRegions] at h
-        subst h; exact .adt s
+        exact .adt (LLBC.adtSpecEqUpToRegions_iff_eraseRegions_eq.mpr h)
       | _ => simp [Ty.eraseRegions] at h
 
 theorem sizeof_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
     τ₁.sizeof = τ₂.sizeof := by
-  induction h <;> simp [Ty.sizeof, *]
+  induction h with
+  | adt h => exact LLBC.AdtSpec.EqUpToRegions.sizeof_eq h
+  | _ => simp [Ty.sizeof, *]
 
 /-! ## State-Aware Value Typing & Environment Type Preservation (`stateValTy`, `envTypesPreserved`) -/
 
@@ -753,7 +1105,7 @@ def Val.findSharedLoan? (ℓ : Loan) : Val → Option Val
     if ℓ' == ℓ then some w else w.findSharedLoan? ℓ
   | .pair v₀ v₁ => v₀.findSharedLoan? ℓ <|> v₁.findSharedLoan? ℓ
   | .left v _ | .right v _ | .borrowMut _ v => v.findSharedLoan? ℓ
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => none
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => none
 
 /-- Replace `.borrowShr ℓ τ` in `v` with the value `w` of `.loanShr ℓ w` in `As` when present. -/
 def Val.expandShrLoans (As : List RegionAbs) : Val → Val

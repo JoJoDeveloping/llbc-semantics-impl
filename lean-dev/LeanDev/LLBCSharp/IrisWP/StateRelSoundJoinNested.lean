@@ -1,0 +1,2133 @@
+import LeanDev.LLBCSharp.IrisWP.StateRelSoundNested
+
+/-!
+# Stage 1b `mergeAbsWaits` & `joinNestedMutBor` State-Level Soundness (`StateRelSoundJoinNested`)
+
+Companion module to `StateRelSoundNested` proving state-level soundness over `OwnStateNested`:
+1. Countable `Qnn` / `NFrac` / `ShrList` snapshot encoding via `LLBC.Val` + `GhostMap`
+   (mask-polymorphic `|==>` agreement for `joinNestedMutBor` without extra functors in `GF`).
+2. `stateRel_mergeAbsWaits_sound`: state-level wrapper over `OwnAbsEntryNested.mergeAbsWaits`
+   and `OwnAbsListNested.remapWaitingBacksCore` matching `StateRelITree.mergeAbsWaits`
+   (`synthesizeMergeAbsWaitsITree`), returning `∃ ctx', ...`.
+3. `stateRel_joinNestedMutBor_sound`: state-level soundness for `StateRelITree.joinNestedMutBor`
+   (`synthesizeJoinNestedMutBorITree` under `v₀.canMove = Bool.true`), returning `∃ ctx', ...`.
+-/
+
+namespace LeanDev.LLBCSharp.IrisWP
+
+open _root_.Iris _root_.Iris.Std _root_.Iris.Algebra _root_.Iris.BI
+open _root_.Iris.ProofMode
+open LeanDev.LLBC.Iris
+
+section JoinNestedHelpers
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+  {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+
+/-! ## Section 1: Countable `ShrList` Snapshot & `GhostMap` Sync Helpers -/
+
+/-- Injectively encode a non-negative rational `q : Qnn` as an `LLBC.Val` pair of integer literals. -/
+def encodeQnn (q : Qnn) : LLBC.Val :=
+  .pair (.lit (.int q.val.num)) (.lit (.int (Int.ofNat q.val.den)))
+
+theorem encodeQnn_inj {q₁ q₂ : Qnn} (h : encodeQnn q₁ = encodeQnn q₂) : q₁ = q₂ := by
+  dsimp only [encodeQnn] at h
+  injection h with hnum hden
+  injection hnum with hnum'; injection hnum' with hn
+  injection hden with hden'; injection hden' with hd
+  apply Subtype.ext
+  exact Rat.ext hn (Int.ofNat.inj hd)
+
+/-- Snapshot of all `Qnn` weights of `F : NFrac` queried by `shrValCellsN` / `valActive` along `v`. -/
+def nfracSnapshot (F : NFrac) : LLBC.Val → LLBC.Val
+  | .pair v₀ v₁ => .pair (nfracSnapshot (F.step .fst) v₀) (nfracSnapshot (F.step .snd) v₁)
+  | .left v _ => .pair (encodeQnn F.here) (nfracSnapshot (F.step .left) v)
+  | .right v _ => .pair (encodeQnn F.here) (nfracSnapshot (F.step .right) v)
+  | .borrowMut _ v => .pair (encodeQnn F.here) (nfracSnapshot (F.step .borrowMut) v)
+  | .loc _ v => .pair (encodeQnn F.here) (nfracSnapshot (F.step .loc) v)
+  | _ => encodeQnn F.here
+
+theorem valActive_eq_of_nfracSnapshot_eq {F₁ F₂ : NFrac} :
+    ∀ {v : LLBC.Val}, nfracSnapshot F₁ v = nfracSnapshot F₂ v → valActive F₁ v = valActive F₂ v
+  | .lit _, h | .rawPtr _ _, h | .bot _, h | .borrowShr _, h | .borrowRes _, h
+  | .loanMut _ _, h | .loanShr _ _, h | .ptr _, h
+  | .unsafeCell _ _ _, h | .adt _ _ _ _, h | .unsafeCellShr _ _ _, h | .adtShr _ _ _, h => by
+    dsimp only [nfracSnapshot] at h
+    have hq := encodeQnn_inj h
+    simp [valActive, hq]
+  | .pair v₀ v₁, h => by
+    dsimp only [nfracSnapshot] at h
+    injection h with h₀ h₁
+    dsimp only [valActive]
+    rw [valActive_eq_of_nfracSnapshot_eq h₀, valActive_eq_of_nfracSnapshot_eq h₁]
+  | .left v _, h => by
+    dsimp only [nfracSnapshot] at h
+    injection h with hq h₀
+    dsimp only [valActive]
+    rw [encodeQnn_inj hq, valActive_eq_of_nfracSnapshot_eq h₀]
+  | .right v _, h => by
+    dsimp only [nfracSnapshot] at h
+    injection h with hq h₀
+    dsimp only [valActive]
+    rw [encodeQnn_inj hq, valActive_eq_of_nfracSnapshot_eq h₀]
+  | .borrowMut _ v, h => by
+    dsimp only [nfracSnapshot] at h
+    injection h with hq h₀
+    dsimp only [valActive]
+    rw [encodeQnn_inj hq, valActive_eq_of_nfracSnapshot_eq h₀]
+  | .loc _ v, h => by
+    dsimp only [nfracSnapshot] at h
+    injection h with hq h₀
+    dsimp only [valActive]
+    rw [encodeQnn_inj hq, valActive_eq_of_nfracSnapshot_eq h₀]
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem shrValCellsN_eq_of_nfracSnapshot_eq {γt : LLBC.ThreadId} {F₁ F₂ : NFrac} :
+    ∀ {v : LLBC.Val} {a : PL.Addr},
+      nfracSnapshot F₁ v = nfracSnapshot F₂ v →
+      shrValCellsN (GF := GF) γt F₁ a v = shrValCellsN γt F₂ a v
+  | .lit _, a, h | .rawPtr _ _, a, h | .bot _, a, h | .loanMut _ _, a, h | .loanShr _ _, a, h => by
+    dsimp only [nfracSnapshot] at h
+    dsimp only [shrValCellsN]
+    rw [encodeQnn_inj h]
+  | .unsafeCellShr _ _ _, a, h | .adtShr _ _ _, a, h
+  | .borrowShr _, a, h | .borrowRes _, a, h
+  | .unsafeCell _ _ _, a, h | .adt _ _ _ _, a, h | .ptr _, a, h => by
+    dsimp only [nfracSnapshot] at h
+    have hq := encodeQnn_inj h
+    dsimp only [shrValCellsN]
+    rw [hq]
+  | .pair v₀ v₁, a, h => by
+    dsimp only [nfracSnapshot] at h
+    injection h with h₀ h₁
+    dsimp only [shrValCellsN]
+    rw [shrValCellsN_eq_of_nfracSnapshot_eq h₀, shrValCellsN_eq_of_nfracSnapshot_eq h₁]
+  | .left v _, a, h => by
+    dsimp only [nfracSnapshot] at h
+    injection h with hq h₀
+    dsimp only [shrValCellsN]
+    rw [encodeQnn_inj hq, shrValCellsN_eq_of_nfracSnapshot_eq h₀]
+  | .right v _, a, h => by
+    dsimp only [nfracSnapshot] at h
+    injection h with hq h₀
+    dsimp only [shrValCellsN]
+    rw [encodeQnn_inj hq, shrValCellsN_eq_of_nfracSnapshot_eq h₀]
+  | .borrowMut _ v, a, h => by
+    have hact := valActive_eq_of_nfracSnapshot_eq h
+    dsimp only [nfracSnapshot] at h
+    injection h with hq h₀
+    dsimp only [shrValCellsN]
+    simp only [hact, encodeQnn_inj hq, shrValCellsN_eq_of_nfracSnapshot_eq h₀]
+  | .loc _ v, a, h => by
+    have hact := valActive_eq_of_nfracSnapshot_eq h
+    dsimp only [shrValCellsN]
+    rw [hact]
+
+/-- Encode `ShrList` as a finite `LLBC.Val` capturing `(ℓ_pl, nfracSnapshot q.val u_pl, u_pl)`. -/
+def encodeShrList : ShrList → LLBC.Val
+  | [] => .lit .unit
+  | (ℓ, q, u) :: rest =>
+      .pair (.pair (.lit (.int (Int.ofNat ℓ))) (.pair (nfracSnapshot q.val u) u)) (encodeShrList rest)
+
+/-- Snapshot-equivalence of two `ShrList`s induced by `encodeShrList` equality. -/
+def ShrListSnapEq : ShrList → ShrList → Prop :=
+  List.Forall₂ fun x y =>
+    x.1 = y.1 ∧ x.2.2 = y.2.2 ∧ nfracSnapshot x.2.1.val x.2.2 = nfracSnapshot y.2.1.val y.2.2
+
+theorem shrListSnapEq_of_encodeShrList_eq :
+    ∀ {xs ys : ShrList}, encodeShrList xs = encodeShrList ys → ShrListSnapEq xs ys
+  | [], [], _ => .nil
+  | [], _ :: _, h => by cases h
+  | _ :: _, [], h => by cases h
+  | (ℓ₁, q₁, u₁) :: xs, (ℓ₂, q₂, u₂) :: ys, h => by
+    dsimp only [encodeShrList] at h
+    injection h with hhd htl
+    injection hhd with hℓ hu
+    injection hℓ with hℓ'; injection hℓ' with hℓ''
+    injection hu with hsnap hu'
+    exact .cons ⟨Int.ofNat.inj hℓ'', hu', hsnap⟩ (shrListSnapEq_of_encodeShrList_eq htl)
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem ProjResShr_congr_shrListSnapEq {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar} :
+    ∀ {τ : LLBCSharp.Ty} {shr₁ shr₂ : ShrList} {v : LLBC.Val},
+      ShrListSnapEq shr₁ shr₂ →
+      ProjResShr (GF := GF) γt R shr₁ τ v = ProjResShr γt R shr₂ τ v
+  | .ref ρ _, shr₁, shr₂, v, h => by
+    dsimp only [ProjResShr]
+    split
+    · cases h with
+      | nil => cases v <;> rfl
+      | @cons x y xs ys hhd htl =>
+        rcases x with ⟨ℓ₁, q₁, u₁⟩
+        rcases y with ⟨ℓ₂, q₂, u₂⟩
+        rcases hhd with ⟨h1, h2, hsnap⟩
+        dsimp only at h1 h2 hsnap
+        subst h1 h2
+        cases htl with
+        | nil =>
+          cases v with
+          | borrowShr ℓ' =>
+            dsimp only [symRawShrTok, shrLoanTokFrac, PosFrac.toShrFrac]
+            simp only [shrValCellsN_eq_of_nfracSnapshot_eq hsnap]
+          | _ => rfl
+        | cons _ _ => rfl
+    · rfl
+  | .pair τ₀ τ₁, shr₁, shr₂, .pair v₀ v₁, h => by
+    dsimp only [ProjResShr]
+    rw [ProjResShr_congr_shrListSnapEq (h.take _), ProjResShr_congr_shrListSnapEq (h.drop _)]
+  | .pair _ _, _, _, .lit _, _ | .pair _ _, _, _, .rawPtr _ _, _ | .pair _ _, _, _, .bot _, _
+  | .pair _ _, _, _, .left _ _, _ | .pair _ _, _, _, .right _ _, _ | .pair _ _, _, _, .ptr _, _
+  | .pair _ _, _, _, .borrowShr _, _ | .pair _ _, _, _, .borrowRes _, _ | .pair _ _, _, _, .loanMut _ _, _
+  | .pair _ _, _, _, .loanShr _ _, _ | .pair _ _, _, _, .borrowMut _ _, _ | .pair _ _, _, _, .loc _ _, _
+  | .pair _ _, _, _, .unsafeCell _ _ _, _ | .pair _ _, _, _, .adt _ _ _ _, _
+  | .pair _ _, _, _, .unsafeCellShr _ _ _, _ | .pair _ _, _, _, .adtShr _ _ _, _ => rfl
+  | .sum τ₀ _, shr₁, shr₂, .left v₀ _, h => by
+    dsimp only [ProjResShr]
+    exact ProjResShr_congr_shrListSnapEq (τ := τ₀) h
+  | .sum _ τ₁, shr₁, shr₂, .right v₁ _, h => by
+    dsimp only [ProjResShr]
+    exact ProjResShr_congr_shrListSnapEq (τ := τ₁) h
+  | .sum _ _, _, _, .lit _, _ | .sum _ _, _, _, .rawPtr _ _, _ | .sum _ _, _, _, .bot _, _
+  | .sum _ _, _, _, .pair _ _, _ | .sum _ _, _, _, .ptr _, _
+  | .sum _ _, _, _, .borrowShr _, _ | .sum _ _, _, _, .borrowRes _, _ | .sum _ _, _, _, .loanMut _ _, _
+  | .sum _ _, _, _, .loanShr _ _, _ | .sum _ _, _, _, .borrowMut _ _, _ | .sum _ _, _, _, .loc _ _, _
+  | .sum _ _, _, _, .unsafeCell _ _ _, _ | .sum _ _, _, _, .adt _ _ _ _, _
+  | .sum _ _, _, _, .unsafeCellShr _ _ _, _ | .sum _ _, _, _, .adtShr _ _ _, _ => rfl
+  | .adt _, _, _, _, _ | .bool, _, _, _, _ | .int, _, _, _, _ | .unit, _, _, _, _
+  | .rawPtr _, _, _, _, _ | .unsafeCell _, _, _, _, _ | .refMut _ _, _, _, _, _ => rfl
+
+/-! ## Section 2: `stateRel_mergeAbsWaits_sound` -/
+
+private theorem MergeAbs.containsBorrowShrRes_cancel_imp_loanShr {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A) {ℓ : LLBCSharp.Loan}
+    (h1 : A₁.containsBorrowShrRes ℓ = Bool.true)
+    (hA : A.containsBorrowShrRes ℓ = Bool.false) :
+    A₀.containsLoanShr ℓ = Bool.true := by
+  induction hm with
+  | union _ _ _ =>
+    simp only [LLBCSharp.RegionAbs.containsBorrowShrRes, List.any_append, Bool.or_eq_false_iff] at hA
+    dsimp only [LLBCSharp.RegionAbs.containsBorrowShrRes] at h1
+    rw [hA.2] at h1; cases h1
+  | @mutCancel A₀' A₁' A' ℓ_c τ pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ ih =>
+    have h1' : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).containsBorrowShrRes ℓ = Bool.true := by
+      simpa only [LLBCSharp.RegionAbs.containsBorrowShrRes, hvals₁, List.any_append, List.any_cons,
+        List.any_nil, LLBCSharp.Val.containsBorrowShrRes, Bool.or_false] using h1
+    have h0' := ih h1' hA
+    simpa only [LLBCSharp.RegionAbs.containsLoanShr, hvals₀, List.any_append, List.any_cons,
+      List.any_nil, LLBCSharp.Val.containsLoanShr, Bool.or_false] using h0'
+  | @sharedCancel A₀' A₁' A' ℓ_c τ v pre₁ suf₁ hloan hvals₁ _ ih =>
+    by_cases heq : ℓ = ℓ_c
+    · subst heq
+      simp only [LLBCSharp.RegionAbs.containsLoanShr, List.any_eq_true]
+      exact ⟨.loanShr ℓ v, hloan, by simp [LLBCSharp.Val.containsLoanShr]⟩
+    · have h1' : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).containsBorrowShrRes ℓ = Bool.true := by
+        simpa only [LLBCSharp.RegionAbs.containsBorrowShrRes, hvals₁, List.any_append, List.any_cons,
+          List.any_nil, LLBCSharp.Val.containsBorrowShrRes, Bool.or_false,
+          beq_false_of_ne heq, Bool.false_or] using h1
+      exact ih h1' hA
+  | projCancel _ _ _ _ _ ih => exact ih h1 hA
+
+private theorem MergeAbs.vals_symBs_perm' {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A) :
+    (A.vals.flatMap valAllSymBs).Perm (A₀.vals.flatMap valAllSymBs ++ A₁.vals.flatMap valAllSymBs) := by
+  induction hm with
+  | union _ _ _ => simp [List.flatMap_append]
+  | @mutCancel A₀' A₁' A' ℓ τ pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ ih =>
+    simpa only [hvals₀, hvals₁, List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
+      valAllSymBs, List.append_nil] using ih
+  | @sharedCancel A₀' A₁' A' ℓ τ v pre₁ suf₁ _ hvals₁ _ ih =>
+    simpa only [hvals₁, List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
+      valAllSymBs, List.append_nil] using ih
+  | projCancel _ _ _ _ _ ih => exact ih
+
+private theorem val_containsBorrowMut_pos {v : LLBCSharp.Val} {ℓ : LLBCSharp.Loan}
+    (h : v.containsBorrowMut ℓ = Bool.true) : 1 ≤ v.countBorrowMut ℓ := by
+  induction v with
+  | borrowMut ℓ' u ih =>
+    simp only [LLBCSharp.Val.containsBorrowMut, Bool.or_eq_true, beq_iff_eq] at h
+    simp only [LLBCSharp.Val.countBorrowMut]
+    rcases h with rfl | hu
+    · simp
+    · have := ih hu; omega
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | symB _ _ | loanMut _ _
+  | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+    simp [LLBCSharp.Val.containsBorrowMut] at h
+  | left v _ ih | right v _ ih | loanShr _ v ih =>
+    simp only [LLBCSharp.Val.containsBorrowMut] at h
+    simpa [LLBCSharp.Val.countBorrowMut] using ih h
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [LLBCSharp.Val.containsBorrowMut, Bool.or_eq_true] at h
+    rcases h with h0 | h1
+    · have := ih₀ h0; simp [LLBCSharp.Val.countBorrowMut]; omega
+    · have := ih₁ h1; simp [LLBCSharp.Val.countBorrowMut]; omega
+
+private theorem mem_le_sum {α : Type _} {f : α → Nat} {xs : List α} {v : α}
+    (hv : v ∈ xs) : f v ≤ (xs.map f).sum := by
+  induction xs with
+  | nil => cases hv
+  | cons x xs ih =>
+    rcases List.mem_cons.mp hv with rfl | hx
+    · simp
+    · simp; exact Nat.le_trans (ih hx) (Nat.le_add_left _ _)
+
+private theorem val_mem_le_sum {f : LLBCSharp.Val → Nat} {xs : List LLBCSharp.Val} {v : LLBCSharp.Val}
+    (hv : v ∈ xs) : f v ≤ (xs.map f).sum :=
+  mem_le_sum hv
+
+private theorem regionAbs_containsBorrowMut_pos {B : LLBCSharp.RegionAbs} {ℓ : LLBCSharp.Loan}
+    (h : B.containsBorrowMut ℓ = Bool.true) : 1 ≤ B.countBorrowMut ℓ := by
+  obtain ⟨v, hv, hc⟩ := List.any_eq_true.mp h
+  exact Nat.le_trans (val_containsBorrowMut_pos hc)
+    (val_mem_le_sum (f := LLBCSharp.Val.countBorrowMut ℓ) hv)
+
+private theorem MergeAbs.containsBorrowMut_false_of_cancel {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A) {ℓ : LLBCSharp.Loan} :
+    A₀.containsBorrowMut ℓ = Bool.false →
+    A₁.countBorrowMut ℓ ≤ 1 →
+    A₀.containsLoanMut ℓ = Bool.true →
+    A.containsLoanMut ℓ = Bool.false →
+    A.containsBorrowMut ℓ = Bool.false := by
+  induction hm with
+  | union A₀' A₁' _ _ =>
+    intro _ _ hlm0 hlmA
+    rw [Bool.eq_false_iff] at hlmA; exfalso; apply hlmA
+    simp only [LLBCSharp.RegionAbs.containsLoanMut, List.any_append, Bool.or_eq_true]
+    exact .inl hlm0
+  | @mutCancel A₀' A₁' A' ℓ_c τ pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ ih =>
+    intro hbm0 hcnt1 hlm0 hlmA
+    have hbm0' : ({ A₀' with vals := pre₀ ++ suf₀ } : RegionAbs).containsBorrowMut ℓ = Bool.false := by
+      simpa only [LLBCSharp.RegionAbs.containsBorrowMut, hvals₀, List.any_append, List.any_cons,
+        List.any_nil, LLBCSharp.Val.containsBorrowMut, Bool.or_false] using hbm0
+    by_cases heq : ℓ = ℓ_c
+    · subst heq
+      have hbm1_eq : A₁'.countBorrowMut ℓ =
+          1 + ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).countBorrowMut ℓ := by
+        simp [LLBCSharp.RegionAbs.countBorrowMut, hvals₁, LLBCSharp.Val.countBorrowMut]
+        omega
+      have hbm1_0 : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).countBorrowMut ℓ = 0 := by omega
+      have hbm1' : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).containsBorrowMut ℓ = Bool.false := by
+        rw [Bool.eq_false_iff]; intro hbm
+        have := regionAbs_containsBorrowMut_pos hbm; omega
+      rw [Bool.eq_false_iff]; intro hbmA
+      obtain ⟨w, hw, hbw⟩ := List.any_eq_true.mp hbmA
+      rcases LLBCSharp.MergeAbs.vals_subset ‹_› hw with h0 | h1
+      · rw [Bool.eq_false_iff] at hbm0'
+        exact hbm0' (List.any_eq_true.mpr ⟨w, h0, hbw⟩)
+      · rw [Bool.eq_false_iff] at hbm1'
+        exact hbm1' (List.any_eq_true.mpr ⟨w, h1, hbw⟩)
+    · have hcnt1' : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).countBorrowMut ℓ ≤ 1 := by
+        have hle : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).countBorrowMut ℓ ≤ A₁'.countBorrowMut ℓ := by
+          simp only [LLBCSharp.RegionAbs.countBorrowMut, hvals₁, List.map_append, List.map_cons,
+            List.sum_append, List.sum_cons]
+          omega
+        exact Nat.le_trans hle hcnt1
+      have hlm0' : ({ A₀' with vals := pre₀ ++ suf₀ } : RegionAbs).containsLoanMut ℓ = Bool.true := by
+        simpa only [LLBCSharp.RegionAbs.containsLoanMut, hvals₀, List.any_append, List.any_cons,
+          List.any_nil, LLBCSharp.Val.containsLoanMut, beq_false_of_ne heq, Bool.or_false,
+          Bool.false_or] using hlm0
+      exact ih hbm0' hcnt1' hlm0' hlmA
+  | @sharedCancel A₀' A₁' A' ℓ_c τ v pre₁ suf₁ _ hvals₁ _ ih =>
+    intro hbm0 hcnt1 hlm0 hlmA
+    have hcnt1' : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).countBorrowMut ℓ ≤ 1 := by
+      have hle : ({ A₁' with vals := pre₁ ++ suf₁ } : RegionAbs).countBorrowMut ℓ ≤ A₁'.countBorrowMut ℓ := by
+        simp only [LLBCSharp.RegionAbs.countBorrowMut, hvals₁, List.map_append, List.map_cons,
+          List.sum_append, List.sum_cons]
+        omega
+      exact Nat.le_trans hle hcnt1
+    exact ih hbm0 hcnt1' hlm0 hlmA
+  | projCancel _ _ _ _ _ ih => exact ih
+
+private theorem val_containsLoanShr_pos {v : LLBCSharp.Val} {ℓ : LLBCSharp.Loan}
+    (h : v.containsLoanShr ℓ = Bool.true) : 1 ≤ v.countLoanShr ℓ := by
+  induction v with
+  | loanShr ℓ' u ih =>
+    simp only [LLBCSharp.Val.containsLoanShr, Bool.or_eq_true, beq_iff_eq] at h
+    simp only [LLBCSharp.Val.countLoanShr]
+    rcases h with rfl | hu
+    · simp
+    · have := ih hu; omega
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | symB _ _ | loanMut _ _
+  | borrowShr _ _ | borrowRes _ _ | ignored _ =>
+    simp [LLBCSharp.Val.containsLoanShr] at h
+  | left v _ ih | right v _ ih | borrowMut _ v ih =>
+    simp only [LLBCSharp.Val.containsLoanShr] at h
+    simpa [LLBCSharp.Val.countLoanShr] using ih h
+  | pair v₀ v₁ ih₀ ih₁ =>
+    simp only [LLBCSharp.Val.containsLoanShr, Bool.or_eq_true] at h
+    rcases h with h0 | h1
+    · have := ih₀ h0; simp [LLBCSharp.Val.countLoanShr]; omega
+    · have := ih₁ h1; simp [LLBCSharp.Val.countLoanShr]; omega
+
+private theorem val_mem_le_listSumCnt (f : LLBCSharp.Val → Nat) (xs : List LLBCSharp.Val)
+    {v : LLBCSharp.Val} (hv : v ∈ xs) : f v ≤ LLBCSharp.listSumCnt f xs := by
+  induction xs with
+  | nil => cases hv
+  | cons x xs ih =>
+    rcases List.mem_cons.mp hv with rfl | hx
+    · simp [LLBCSharp.listSumCnt]
+    · simp [LLBCSharp.listSumCnt]; exact Nat.le_trans (ih hx) (Nat.le_add_left _ _)
+
+private theorem abs_mem_le_absSumCnt (f : LLBCSharp.Val → Nat) (xs : List LLBCSharp.RegionAbs)
+    {B : LLBCSharp.RegionAbs} (hB : B ∈ xs) :
+    LLBCSharp.listSumCnt f B.vals ≤ LLBCSharp.absSumCnt f xs := by
+  induction xs with
+  | nil => cases hB
+  | cons x xs ih =>
+    rcases List.mem_cons.mp hB with rfl | hx
+    · simp [LLBCSharp.absSumCnt]
+    · simp [LLBCSharp.absSumCnt]; exact Nat.le_trans (ih hx) (Nat.le_add_left _ _)
+
+private theorem regionAbs_listSumCnt_loanShr_pos {B : LLBCSharp.RegionAbs} {ℓ : LLBCSharp.Loan}
+    (h : B.containsLoanShr ℓ = Bool.true) : 1 ≤ LLBCSharp.listSumCnt (LLBCSharp.Val.countLoanShr ℓ) B.vals := by
+  obtain ⟨v, hv, hc⟩ := List.any_eq_true.mp h
+  exact Nat.le_trans (val_containsLoanShr_pos hc) (val_mem_le_listSumCnt _ B.vals hv)
+
+private theorem abs_containsLoanShr_pos {Ω : LLBCSharp.State} {B : LLBCSharp.RegionAbs} {ℓ : LLBCSharp.Loan}
+    (hB : B ∈ Ω.abs) (hc : B.containsLoanShr ℓ = Bool.true) :
+    1 ≤ LLBCSharp.absSumCnt (LLBCSharp.Val.countLoanShr ℓ) Ω.abs :=
+  Nat.le_trans (regionAbs_listSumCnt_loanShr_pos hc) (abs_mem_le_absSumCnt _ Ω.abs hB)
+
+private theorem extraOutsEval_perm {xs ys : List (AbsId × (List DataVal → IProp GF))}
+    {vs : List DataVal} (hp : xs.Perm ys) :
+    extraOutsEval (GF := GF) xs vs ⊣⊢ extraOutsEval ys vs := by
+  induction hp with
+  | nil => exact .rfl
+  | cons x _ ih =>
+    dsimp only [extraOutsEval, List.foldr_cons]
+    exact BI.sep_congr_right ih
+  | swap x y l =>
+    dsimp only [extraOutsEval, List.foldr_cons]
+    exact BI.sep_left_comm
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+
+private theorem extraInsEval_perm {ctx : NestedResCtx GF}
+    {xs ys : List (AbsId × (List DataVal → IProp GF))}
+    {tbl : List ((LLBCSharp.SlotKey × DataTy) × DataVal)} (hp : xs.Perm ys) :
+    extraInsEval (GF := GF) ctx xs tbl ⊣⊢ extraInsEval ctx ys tbl := by
+  induction hp with
+  | nil => exact .rfl
+  | cons x _ ih =>
+    dsimp only [extraInsEval, List.foldr_cons]
+    exact BI.sep_congr_right ih
+  | swap x y l =>
+    dsimp only [extraInsEval, List.foldr_cons]
+    exact BI.sep_left_comm
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+
+private theorem ownAbsEntryNested_perm_extra {γt : LLBC.ThreadId} {M : CoPset}
+    {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
+    {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs}
+    {extraOuts₀ extraOuts₁ extraIn₀ extraIn₁ : List (AbsId × (List DataVal → IProp GF))}
+    (hp_out : extraOuts₀.Perm extraOuts₁) (hp_in : extraIn₀.Perm extraIn₁) :
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts₀ extraIn₀ ⊢
+      OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts₁ extraIn₁ := by
+  dsimp only [OwnAbsEntryNested]
+  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+    ⟨%hb, %hq, %hdisj_tbl, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
+  isplitl []; · iexact Hag
+  iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+  isplitl []; · ipureintro; exact ⟨hb, hq, hdisj_tbl, fun p hp => hin_w p (hp_in.symm.subset hp)⟩
+  iframe Hraw Hpsh Hpmut Hres
+  irevert Hinter
+  dsimp only [InterpAbsNested]
+  iintro ⟨%hfout, Hboth⟩
+  isplitl []; · ipureintro; exact hfout
+  isplit
+  · icases BI.and_elim_l $$ Hboth with Hrel; iexact Hrel
+  · icases BI.and_elim_r $$ Hboth with Hfun
+    iintro %allIns %nestedIns %Φ_panic %Ψ %ls_in %hp Hwp Hmut Hpmut Hpend Hch Hpm Hres HexIn Hshr Hraw Hpsh Hpsi
+    ihave HexIn0 := (extraInsEval_perm hp_in.symm).mp $$ HexIn
+    imod Hfun $$ %allIns %nestedIns %Φ_panic %Ψ %ls_in %hp
+      Hwp Hmut Hpmut Hpend Hch Hpm Hres HexIn0 Hshr Hraw Hpsh Hpsi with
+      ⟨%allOuts, %ls_out, %hout, HΨ, Hbm, Hpout, Hpend_out, HresLoan, Hrem, Hshr_out, Hpso, Hextra⟩
+    imodintro
+    iexists allOuts, ls_out
+    isplitl []; · ipureintro; exact hout
+    iframe HΨ Hbm Hpout Hpend_out HresLoan Hrem Hshr_out Hpso
+    iapply (extraOutsEval_perm hp_out).mp; iexact Hextra
+
+private def remapMergeEdge (a_new a₀ a₁ : AbsId) (n₀ : Nat) (e : HandoffEdge GF) : HandoffEdge GF :=
+  { prodId := if e.prodId == a₀ || e.prodId == a₁ then a_new else e.prodId
+    consId := if e.consId == a₀ || e.consId == a₁ then a_new else e.consId
+    pred := if e.prodId == a₀ then fun outs => e.pred (outs.take n₀)
+      else if e.prodId == a₁ then fun outs => e.pred (outs.drop n₀)
+      else e.pred }
+
+private theorem edgesExtraOuts_remapMergeEdge_other (a_new a₀ a₁ cid : AbsId) (n₀ : Nat)
+    (hneA : cid ≠ a_new) (hne0 : cid ≠ a₀) (hne1 : cid ≠ a₁) (edges : List (HandoffEdge GF)) :
+    edgesExtraOuts (edges.map (remapMergeEdge a_new a₀ a₁ n₀)) cid =
+      (edgesExtraOuts edges cid).map (fun p =>
+        (if p.1 == a₀ || p.1 == a₁ then a_new else p.1, p.2)) := by
+  induction edges with
+  | nil => rfl
+  | cons e es ih =>
+    rw [List.map_cons]
+    dsimp only [edgesExtraOuts] at ih ⊢
+    rw [List.filter_cons, List.filter_cons]
+    by_cases hp0 : e.prodId = a₀
+    · have hp0b : (e.prodId == a₀) = Bool.true := beq_iff_eq.mpr hp0
+      have hne_c : (a_new == cid) = Bool.false := beq_false_of_ne hneA.symm
+      have hne_e : (e.prodId == cid) = Bool.false := beq_false_of_ne (hp0 ▸ hne0.symm)
+      simp only [remapMergeEdge, hp0b, Bool.true_or, ↓reduceIte, hne_c, hne_e]
+      exact ih
+    · by_cases hp1 : e.prodId = a₁
+      · have hp0b : (e.prodId == a₀) = Bool.false := beq_false_of_ne hp0
+        have hp1b : (e.prodId == a₁) = Bool.true := beq_iff_eq.mpr hp1
+        have hne_c : (a_new == cid) = Bool.false := beq_false_of_ne hneA.symm
+        have hne_e : (e.prodId == cid) = Bool.false := beq_false_of_ne (hp1 ▸ hne1.symm)
+        simp only [remapMergeEdge, hp0b, hp1b, Bool.false_or, ↓reduceIte, hne_c, hne_e]
+        exact ih
+      · have hp0b : (e.prodId == a₀) = Bool.false := beq_false_of_ne hp0
+        have hp1b : (e.prodId == a₁) = Bool.false := beq_false_of_ne hp1
+        simp only [remapMergeEdge, hp0b, hp1b, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+        by_cases hec : (e.prodId == cid) = Bool.true
+        · simp only [hec, ↓reduceIte, List.map_cons]; exact congrArg (_ :: ·) ih
+        · have hecf : (e.prodId == cid) = Bool.false := Bool.eq_false_iff.mpr hec
+          simp only [hecf, Bool.false_eq_true, ↓reduceIte]; exact ih
+
+private theorem edgesExtraIns_remapMergeEdge_other (a_new a₀ a₁ cid : AbsId) (n₀ : Nat)
+    (hneA : cid ≠ a_new) (hne0 : cid ≠ a₀) (hne1 : cid ≠ a₁) (edges : List (HandoffEdge GF)) :
+    edgesExtraIns (edges.map (remapMergeEdge a_new a₀ a₁ n₀)) cid =
+      (edgesExtraIns edges cid).map (remapMergeExtraIn a_new a₀ a₁ n₀) := by
+  induction edges with
+  | nil => rfl
+  | cons e es ih =>
+    rw [List.map_cons]
+    dsimp only [edgesExtraIns] at ih ⊢
+    rw [List.filter_cons, List.filter_cons]
+    by_cases hc0 : e.consId = a₀
+    · have hc0b : (e.consId == a₀) = Bool.true := beq_iff_eq.mpr hc0
+      have hne_c : (a_new == cid) = Bool.false := beq_false_of_ne hneA.symm
+      have hne_e : (e.consId == cid) = Bool.false := beq_false_of_ne (hc0 ▸ hne0.symm)
+      simp only [remapMergeEdge, hc0b, Bool.true_or, ↓reduceIte, hne_c, hne_e]
+      exact ih
+    · by_cases hc1 : e.consId = a₁
+      · have hc0b : (e.consId == a₀) = Bool.false := beq_false_of_ne hc0
+        have hc1b : (e.consId == a₁) = Bool.true := beq_iff_eq.mpr hc1
+        have hne_c : (a_new == cid) = Bool.false := beq_false_of_ne hneA.symm
+        have hne_e : (e.consId == cid) = Bool.false := beq_false_of_ne (hc1 ▸ hne1.symm)
+        simp only [remapMergeEdge, hc0b, hc1b, Bool.false_or, ↓reduceIte, hne_c, hne_e]
+        exact ih
+      · have hc0b : (e.consId == a₀) = Bool.false := beq_false_of_ne hc0
+        have hc1b : (e.consId == a₁) = Bool.false := beq_false_of_ne hc1
+        simp only [remapMergeEdge, hc0b, hc1b, Bool.or_self, Bool.false_eq_true, ↓reduceIte]
+        by_cases hec : (e.consId == cid) = Bool.true
+        · simp only [hec, ↓reduceIte, List.map_cons]
+          refine List.cons_eq_cons.mpr ⟨?_, ih⟩
+          dsimp only [remapMergeExtraIn]
+          by_cases h0 : (e.prodId == a₀) = Bool.true
+          · simp [h0]
+          · by_cases h1 : (e.prodId == a₁) = Bool.true
+            · simp [h0, h1]
+            · simp [h0, h1]
+        · have hecf : (e.consId == cid) = Bool.false := Bool.eq_false_iff.mpr hec
+          simp only [hecf, Bool.false_eq_true, ↓reduceIte]; exact ih
+
+private theorem edgesExtraOuts_remapMergeEdge_new (a_new a₀ a₁ : AbsId) (n₀ : Nat)
+    (hne01 : a₀ ≠ a₁)
+    {edges : List (HandoffEdge GF)}
+    (hneA : ∀ e ∈ edges, (e.prodId ≠ a₀ → e.prodId ≠ a₁ → e.prodId ≠ a_new) ∧
+      (e.consId ≠ a₀ → e.consId ≠ a₁ → e.consId ≠ a_new))
+    (hnoEdge01 : ∀ e ∈ edges, (e.prodId = a₀ ∨ e.prodId = a₁) → e.consId ≠ a₀ ∧ e.consId ≠ a₁) :
+    (edgesExtraOuts (edges.map (remapMergeEdge a_new a₀ a₁ n₀)) a_new).Perm
+      ((edgesExtraOuts edges a₀).map (fun p => (p.1, fun outs => p.2 (outs.take n₀))) ++
+        (edgesExtraOuts edges a₁).map (fun p => (p.1, fun outs => p.2 (outs.drop n₀)))) := by
+  induction edges with
+  | nil => simp [edgesExtraOuts]
+  | cons e es ih =>
+    have hna' := hneA e List.mem_cons_self
+    have ih' := ih (fun x hx => hneA x (List.mem_cons_of_mem _ hx))
+      (fun x hx => hnoEdge01 x (List.mem_cons_of_mem _ hx))
+    rw [List.map_cons]
+    dsimp only [edgesExtraOuts] at ih' ⊢
+    rw [List.filter_cons, List.filter_cons, List.filter_cons]
+    by_cases h0 : e.prodId = a₀
+    · have hc01 := hnoEdge01 e List.mem_cons_self (.inl h0)
+      have h0b : (e.prodId == a₀) = Bool.true := beq_iff_eq.mpr h0
+      have h1b : (e.prodId == a₁) = Bool.false := beq_false_of_ne (h0 ▸ hne01)
+      have hp_new : ((remapMergeEdge a_new a₀ a₁ n₀ e).prodId == a_new) = Bool.true := by
+        simp [remapMergeEdge, h0b]
+      have hc_new : (remapMergeEdge a_new a₀ a₁ n₀ e).consId = e.consId := by
+        simp [remapMergeEdge, beq_false_of_ne hc01.1, beq_false_of_ne hc01.2]
+      have hpred_new : (remapMergeEdge a_new a₀ a₁ n₀ e).pred = fun outs => e.pred (outs.take n₀) := by
+        simp [remapMergeEdge, h0b]
+      rw [hp_new, h0b, h1b]
+      simp only [↓reduceIte, Bool.false_eq_true, List.map_cons, List.cons_append, hc_new, hpred_new]
+      exact List.Perm.cons _ ih'
+    · by_cases h1 : e.prodId = a₁
+      · have hc01 := hnoEdge01 e List.mem_cons_self (.inr h1)
+        have h0b : (e.prodId == a₀) = Bool.false := beq_false_of_ne h0
+        have h1b : (e.prodId == a₁) = Bool.true := beq_iff_eq.mpr h1
+        have hp_new : ((remapMergeEdge a_new a₀ a₁ n₀ e).prodId == a_new) = Bool.true := by
+          simp [remapMergeEdge, h1b]
+        have hc_new : (remapMergeEdge a_new a₀ a₁ n₀ e).consId = e.consId := by
+          simp [remapMergeEdge, beq_false_of_ne hc01.1, beq_false_of_ne hc01.2]
+        have hpred_new : (remapMergeEdge a_new a₀ a₁ n₀ e).pred = fun outs => e.pred (outs.drop n₀) := by
+          simp [remapMergeEdge, h0b, h1b]
+        rw [hp_new, h0b, h1b]
+        simp only [↓reduceIte, Bool.false_eq_true, List.map_cons, hc_new, hpred_new]
+        exact (List.Perm.cons _ ih').trans List.perm_middle.symm
+      · have h0b : (e.prodId == a₀) = Bool.false := beq_false_of_ne h0
+        have h1b : (e.prodId == a₁) = Bool.false := beq_false_of_ne h1
+        have hp_new : ((remapMergeEdge a_new a₀ a₁ n₀ e).prodId == a_new) = Bool.false := by
+          simp [remapMergeEdge, h0b, h1b, beq_false_of_ne (hna'.1 h0 h1)]
+        rw [hp_new, h0b, h1b]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        exact ih'
+
+private theorem edgesExtraIns_remapMergeEdge_new (a_new a₀ a₁ : AbsId) (n₀ : Nat)
+    (hne01 : a₀ ≠ a₁)
+    {edges : List (HandoffEdge GF)}
+    (hneA : ∀ e ∈ edges, (e.prodId ≠ a₀ → e.prodId ≠ a₁ → e.prodId ≠ a_new) ∧
+      (e.consId ≠ a₀ → e.consId ≠ a₁ → e.consId ≠ a_new))
+    (hnoEdge01 : ∀ e ∈ edges, (e.consId = a₀ ∨ e.consId = a₁) → e.prodId ≠ a₀ ∧ e.prodId ≠ a₁) :
+    (edgesExtraIns (edges.map (remapMergeEdge a_new a₀ a₁ n₀)) a_new).Perm
+      (edgesExtraIns edges a₀ ++ edgesExtraIns edges a₁) := by
+  induction edges with
+  | nil => simp [edgesExtraIns]
+  | cons e es ih =>
+    have hna' := hneA e List.mem_cons_self
+    have ih' := ih (fun x hx => hneA x (List.mem_cons_of_mem _ hx))
+      (fun x hx => hnoEdge01 x (List.mem_cons_of_mem _ hx))
+    rw [List.map_cons]
+    dsimp only [edgesExtraIns] at ih' ⊢
+    rw [List.filter_cons, List.filter_cons, List.filter_cons]
+    by_cases h0 : e.consId = a₀
+    · have hp01 := hnoEdge01 e List.mem_cons_self (.inl h0)
+      have h0b : (e.consId == a₀) = Bool.true := beq_iff_eq.mpr h0
+      have h1b : (e.consId == a₁) = Bool.false := beq_false_of_ne (h0 ▸ hne01)
+      have hc_new : ((remapMergeEdge a_new a₀ a₁ n₀ e).consId == a_new) = Bool.true := by
+        simp [remapMergeEdge, h0b]
+      have hp_new : (remapMergeEdge a_new a₀ a₁ n₀ e).prodId = e.prodId := by
+        simp [remapMergeEdge, beq_false_of_ne hp01.1, beq_false_of_ne hp01.2]
+      have hpred_new : (remapMergeEdge a_new a₀ a₁ n₀ e).pred = e.pred := by
+        simp [remapMergeEdge, beq_false_of_ne hp01.1, beq_false_of_ne hp01.2]
+      rw [hc_new, h0b, h1b]
+      simp only [↓reduceIte, Bool.false_eq_true, List.map_cons, List.cons_append, hp_new, hpred_new]
+      exact List.Perm.cons _ ih'
+    · by_cases h1 : e.consId = a₁
+      · have hp01 := hnoEdge01 e List.mem_cons_self (.inr h1)
+        have h0b : (e.consId == a₀) = Bool.false := beq_false_of_ne h0
+        have h1b : (e.consId == a₁) = Bool.true := beq_iff_eq.mpr h1
+        have hc_new : ((remapMergeEdge a_new a₀ a₁ n₀ e).consId == a_new) = Bool.true := by
+          simp [remapMergeEdge, h1b]
+        have hp_new : (remapMergeEdge a_new a₀ a₁ n₀ e).prodId = e.prodId := by
+          simp [remapMergeEdge, beq_false_of_ne hp01.1, beq_false_of_ne hp01.2]
+        have hpred_new : (remapMergeEdge a_new a₀ a₁ n₀ e).pred = e.pred := by
+          simp [remapMergeEdge, beq_false_of_ne hp01.1, beq_false_of_ne hp01.2]
+        rw [hc_new, h0b, h1b]
+        simp only [↓reduceIte, Bool.false_eq_true, List.map_cons, hp_new, hpred_new]
+        exact (List.Perm.cons _ ih').trans List.perm_middle.symm
+      · have h0b : (e.consId == a₀) = Bool.false := beq_false_of_ne h0
+        have h1b : (e.consId == a₁) = Bool.false := beq_false_of_ne h1
+        have hc_new : ((remapMergeEdge a_new a₀ a₁ n₀ e).consId == a_new) = Bool.false := by
+          simp [remapMergeEdge, h0b, h1b, beq_false_of_ne (hna'.2 h0 h1)]
+        rw [hc_new, h0b, h1b]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        exact ih'
+
+private theorem ownAbsEntryNested_extract_getBack {γt : LLBC.ThreadId} {M : CoPset}
+    {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
+    {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs}
+    {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))} :
+    OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ⊢
+      OwnAbsEntryNested γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ∗
+      ⌜(ρ.getBack A.absId).isSome = Bool.true⌝ := by
+  dsimp only [OwnAbsEntryNested]
+  iintro ⟨#Hag, %v_back, %rawHeld, %appliedTable, %projShrHeld, %projMutHeld, %resHeld,
+    ⟨%hback, %hq, %hdisj_tbl, %hin_w⟩, Hraw, Hpsh, Hpmut, Hres, Hinter⟩
+  isplitr []
+  · isplitl []; · iexact Hag
+    iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
+    isplitl []; · ipureintro; exact ⟨hback, hq, hdisj_tbl, hin_w⟩
+    iframe Hraw Hpsh Hpmut Hres Hinter
+  · ipureintro; simp [hback]
+
+private theorem MergeAbs.containsBorrowShrRes_left_or_right_of_no_loanShr {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A) {ℓ : LLBCSharp.Loan}
+    (hnls₀ : A₀.containsLoanShr ℓ = Bool.false) :
+    A₁.containsBorrowShrRes ℓ = Bool.true → A.containsBorrowShrRes ℓ = Bool.true := by
+  intro h1
+  cases hA : A.containsBorrowShrRes ℓ
+  · have := MergeAbs.containsBorrowShrRes_cancel_imp_loanShr hm h1 hA
+    rw [hnls₀] at this; cases this
+  · rfl
+
+private theorem MergeAbs.containsBorrowMut_left_or_right {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A) {ℓ : LLBCSharp.Loan}
+    (hnlm₀ : A₀.containsLoanMut ℓ = Bool.false) :
+    (A₀.containsBorrowMut ℓ = Bool.true ∨ A₁.containsBorrowMut ℓ = Bool.true) →
+    A.containsBorrowMut ℓ = Bool.true := by
+  induction hm with
+  | union _ _ _ =>
+    intro h
+    simp only [LLBCSharp.RegionAbs.containsBorrowMut, List.any_append, Bool.or_eq_true]
+    exact h
+  | @mutCancel A₀' A₁' A' ℓ_c τ pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ ih =>
+    intro h
+    have hne : ℓ ≠ ℓ_c := fun heq => by
+      subst heq; rw [Bool.eq_false_iff] at hnlm₀; apply hnlm₀
+      simp [LLBCSharp.RegionAbs.containsLoanMut, hvals₀, LLBCSharp.Val.containsLoanMut]
+    have hnlm₀' : ({ A₀' with vals := pre₀ ++ suf₀ } : RegionAbs).containsLoanMut ℓ = Bool.false := by
+      rw [Bool.eq_false_iff]; intro h'; rw [Bool.eq_false_iff] at hnlm₀; apply hnlm₀
+      simp only [LLBCSharp.RegionAbs.containsLoanMut, hvals₀, List.any_append, List.any_cons,
+        List.any_nil, LLBCSharp.Val.containsLoanMut, Bool.or_false] at h' ⊢
+      simp only [Bool.or_eq_true] at h'
+      rcases h' with hp | hs
+      · simp [hp]
+      · simp [hs]
+    apply ih hnlm₀'
+    rcases h with h0 | h1
+    · left; simpa only [LLBCSharp.RegionAbs.containsBorrowMut, hvals₀, List.any_append,
+        List.any_cons, List.any_nil, LLBCSharp.Val.containsBorrowMut, Bool.or_false] using h0
+    · right; simpa only [LLBCSharp.RegionAbs.containsBorrowMut, hvals₁, List.any_append,
+        List.any_cons, List.any_nil, LLBCSharp.Val.containsBorrowMut, beq_false_of_ne hne,
+        Bool.or_false, Bool.false_or] using h1
+  | @sharedCancel A₀' A₁' A' ℓ_c τ v pre₁ suf₁ _ hvals₁ _ ih =>
+    intro h; apply ih hnlm₀
+    rcases h with h0 | h1
+    · exact .inl h0
+    · right; simpa only [LLBCSharp.RegionAbs.containsBorrowMut, hvals₁, List.any_append,
+        List.any_cons, List.any_nil, LLBCSharp.Val.containsBorrowMut, Bool.or_false] using h1
+  | projCancel _ _ _ _ _ ih => exact ih hnlm₀
+
+private theorem absIds_rewriteWaitsOnAll (Ω : LLBCSharp.State) (a_new a_old : AbsId) :
+    (Ω.rewriteWaitsOnAll a_new a_old).abs.map LLBCSharp.RegionAbs.absId =
+      Ω.abs.map LLBCSharp.RegionAbs.absId := by
+  simp only [LLBCSharp.State.rewriteWaitsOnAll, List.map_map]
+  rfl
+
+private theorem mergeAbs_childOutTys_eq {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A) :
+    A.childOutTys = A₀.childOutTys ++ A₁.childOutTys := by
+  induction hm <;> simp_all
+
+private theorem remapWaitingBacksCore_getBack_eq_of_fresh {E : LeanDev.ITree.Effect}
+    (a_new a₀ a₁ : AbsId) (off₁ : Nat) (childTys : AbsId → List DataTy) (id : AbsId) :
+    ∀ (absList : List RegionAbs) (ρ : SemEnv E),
+      (∀ B ∈ absList, B.absId ≠ a₀ → B.absId ≠ a₁ → B.absId ≠ id) →
+      (remapWaitingBacksCore a_new a₀ a₁ off₁ childTys absList ρ).getBack id = ρ.getBack id
+  | [], _, _ => rfl
+  | C :: rest, ρ, hfresh => by
+    dsimp only [remapWaitingBacksCore]
+    rw [remapWaitingBacksCore_getBack_eq_of_fresh a_new a₀ a₁ off₁ childTys id rest _
+      (fun B hB => hfresh B (List.mem_cons_of_mem _ hB))]
+    split
+    · rename_i hcond
+      simp only [Bool.and_eq_true, bne_iff_ne] at hcond
+      have hne : C.absId ≠ id := hfresh C List.mem_cons_self hcond.1.1 hcond.1.2
+      cases hgb : ρ.getBack C.absId with
+      | none => rfl
+      | some _ => simp [SemEnv.getBack_setBack, hne.symm]
+    · rfl
+
+private theorem countP_filter_removeOne_le {xs : List RegionAbs}
+    {A : RegionAbs} (hmem : A ∈ xs) (p : RegionAbs → Bool) :
+    (xs.filter (·.absId != A.absId)).countP p + (p A).toNat ≤ xs.countP p := by
+  induction xs with
+  | nil => cases hmem
+  | cons x rest ih =>
+    have hfilt_le : ∀ (ys : List RegionAbs),
+        (ys.filter (·.absId != A.absId)).countP p ≤ ys.countP p := by
+      intro ys
+      induction ys with
+      | nil => simp
+      | cons y ys' ihy =>
+        by_cases hy : y.absId != A.absId <;> by_cases hpy : p y <;>
+          simp [hy, hpy] <;> omega
+    rcases List.mem_cons.mp hmem with rfl | hmem'
+    · by_cases hp : p A <;> simp [hp] <;> have := hfilt_le rest <;> omega
+    · have ih' := ih hmem'
+      by_cases hx : x.absId != A.absId <;> by_cases hpx : p x <;>
+        simp [hx, hpx] <;> omega
+
+private theorem findAbs?_eq_some_of_mem_nodup' {Ω : State}
+    (hnd : (Ω.abs.map RegionAbs.absId).Nodup) {B : RegionAbs} (hB : B ∈ Ω.abs) :
+    Ω.findAbs? B.absId = some B := by
+  dsimp only [LLBCSharp.State.findAbs?]
+  have go : ∀ (xs : List RegionAbs),
+      (xs.map RegionAbs.absId).Nodup → B ∈ xs →
+      xs.find? (fun A => A.absId == B.absId) = some B := by
+    intro xs hndx hBx
+    induction xs with
+    | nil => cases hBx
+    | cons C rest ih =>
+      simp only [List.map_cons, List.nodup_cons, List.mem_cons] at hndx hBx
+      rcases hBx with rfl | hB'
+      · simp [List.find?]
+      · have hne : C.absId ≠ B.absId := fun h => hndx.1 (h ▸ List.mem_map_of_mem hB')
+        simp [List.find?, beq_false_of_ne hne, ih hndx.2 hB']
+  exact go Ω.abs hnd hB
+
+private theorem allInSlotData_congr_waits {ct₀ ct₁ : AbsId → List DataTy} {B : RegionAbs}
+    (h : ∀ w ∈ B.waitsOn, ct₀ w = ct₁ w) :
+    B.allInSlotData ct₀ = B.allInSlotData ct₁ := by
+  simp only [LLBCSharp.RegionAbs.allInSlotData, LLBCSharp.RegionAbs.childOutSlotData, List.flatMap]
+  congr 2; exact List.map_congr_left fun w hw => by rw [h w hw]
+
+private theorem childTysOf_eq_of_mem {Ω : State} {ct : AbsId → List DataTy}
+    (hnd : (Ω.abs.map RegionAbs.absId).Nodup)
+    (hct : ∀ B ∈ Ω.abs, ct B.absId = B.childOutTys)
+    {B : RegionAbs} (hB : B ∈ Ω.abs) :
+    Ω.childTysOf B.absId = ct B.absId := by
+  dsimp only [LLBCSharp.State.childTysOf]
+  rw [findAbs?_eq_some_of_mem_nodup' hnd hB, hct B hB]
+
+private theorem remapWaitingBacks_congr_core {E : LeanDev.ITree.Effect}
+    {Ω_l : State} {a_new a₀ a₁ : AbsId} {ct_ctx : AbsId → List DataTy}
+    (hnd : (Ω_l.abs.map RegionAbs.absId).Nodup)
+    (hwf_wo : Ω_l.WaitsOnWF)
+    (hct : ∀ B ∈ Ω_l.abs, ct_ctx B.absId = B.childOutTys)
+    (hct0 : Ω_l.childTysOf a₀ = ct_ctx a₀)
+    (hct1 : Ω_l.childTysOf a₁ = ct_ctx a₁)
+    (hnotA : ∀ B ∈ Ω_l.abs, ∀ w ∈ B.waitsOn, w ≠ a₀ → w ≠ a₁ → w ≠ a_new) :
+    ∀ (xs : List RegionAbs) (ρ : SemEnv E),
+      (∀ C ∈ xs, C ∈ Ω_l.abs) →
+      LLBCSharp.remapWaitingBacks a_new a₀ a₁ (ct_ctx a₀).length Ω_l.childTysOf xs ρ =
+        remapWaitingBacksCore a_new a₀ a₁ (ct_ctx a₀).length ct_ctx xs ρ := by
+  intro xs
+  induction xs with
+  | nil => intro _ _; rfl
+  | cons C rest ih =>
+    intro ρ hxs
+    have hC := hxs C List.mem_cons_self
+    dsimp only [LLBCSharp.remapWaitingBacks, remapWaitingBacksCore]
+    have hρ_eq :
+        (if (C.absId != a₀ && C.absId != a₁ && (C.waitsOn.contains a₀ || C.waitsOn.contains a₁)) = true then
+          match ρ.getBack C.absId with
+          | some backC => ρ.setBack C.absId (remapMergedChildOutBack a_new a₀ a₁ (ct_ctx a₀).length
+              (C.allInSlotData Ω_l.childTysOf)
+              (((C.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁).allInSlotData
+                (fun id => if id == a_new then Ω_l.childTysOf a₀ ++ Ω_l.childTysOf a₁ else Ω_l.childTysOf id))
+              backC)
+          | none => ρ
+        else ρ) =
+        (if (C.absId != a₀ && C.absId != a₁ && (C.waitsOn.contains a₀ || C.waitsOn.contains a₁)) = true then
+          match ρ.getBack C.absId with
+          | some backC => ρ.setBack C.absId (remapMergedChildOutBackCore a_new a₀ a₁ (ct_ctx a₀).length
+              (C.allInSlotData ct_ctx)
+              (((C.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁).allInSlotData
+                (fun id => if id == a_new then ct_ctx a₀ ++ ct_ctx a₁ else ct_ctx id))
+              backC)
+          | none => ρ
+        else ρ) := by
+      have hall_C : C.allInSlotData Ω_l.childTysOf = C.allInSlotData ct_ctx :=
+        allInSlotData_congr_waits fun w hw => by
+          obtain ⟨T, hT, rfl⟩ := hwf_wo.targets_exist C hC w hw
+          exact childTysOf_eq_of_mem hnd hct hT
+      have hall_Ca : ((C.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁).allInSlotData
+            (fun id => if id == a_new then Ω_l.childTysOf a₀ ++ Ω_l.childTysOf a₁ else Ω_l.childTysOf id) =
+          ((C.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁).allInSlotData
+            (fun id => if id == a_new then ct_ctx a₀ ++ ct_ctx a₁ else ct_ctx id) :=
+        allInSlotData_congr_waits fun w' hw' => by
+          simp only [LLBCSharp.RegionAbs.rewriteWaitsOn, List.mem_map] at hw'
+          obtain ⟨w₁, ⟨w, hw, rfl⟩, rfl⟩ := hw'
+          by_cases h0 : w = a₀
+          · simp only [h0, beq_self_eq_true, ↓reduceIte]
+            split <;> simp [hct0, hct1]
+          · by_cases h1 : w = a₁
+            · simp only [h1, beq_false_of_ne (show a₁ ≠ a₀ from fun he => h0 (h1.trans he)),
+                beq_self_eq_true, ↓reduceIte, Bool.false_eq_true]
+              simp [hct0, hct1]
+            · have hneA := hnotA C hC w hw h0 h1
+              simp only [beq_false_of_ne h0, beq_false_of_ne h1, Bool.false_eq_true, ↓reduceIte,
+                beq_false_of_ne hneA]
+              obtain ⟨T, hT, rfl⟩ := hwf_wo.targets_exist C hC w hw
+              exact childTysOf_eq_of_mem hnd hct hT
+      rw [hall_C, hall_Ca]
+      rfl
+    exact Eq.trans
+      (congrArg (LLBCSharp.remapWaitingBacks a_new a₀ a₁ (ct_ctx a₀).length Ω_l.childTysOf rest) hρ_eq)
+      (ih _ (fun B hB => hxs B (List.mem_cons_of_mem _ hB)))
+
+private theorem synthesizeMergeAbsWaitsITree_eq_mergeAbsBackCore
+    {E : LeanDev.ITree.Effect} {R : Type}
+    {Ω_l : State} {A₀ A₁ A : RegionAbs} {ct_ctx : AbsId → List DataTy}
+    {k : ContITree E R} {ρ : SemEnv E} {vb₀ vb₁ : BackClosure E}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A)
+    (hnd : (Ω_l.abs.map RegionAbs.absId).Nodup)
+    (hwf_wo : Ω_l.WaitsOnWF)
+    (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
+    (hnotA₀ : A.absId ∉ A₀.waitsOn) (hnotA₁ : A.absId ∉ A₁.waitsOn)
+    (hnotA : ∀ B ∈ Ω_l.abs, ∀ w ∈ B.waitsOn, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId)
+    (hct : ∀ B ∈ Ω_l.abs, ct_ctx B.absId = B.childOutTys)
+    (h0 : ρ.getBack A₀.absId = some vb₀) (h1 : ρ.getBack A₁.absId = some vb₁) :
+    LLBCSharp.synthesizeMergeAbsWaitsITree Ω_l A₀ A₁ A k ρ =
+      k (remapWaitingBacksCore A.absId A₀.absId A₁.absId (ct_ctx A₀.absId).length
+        ct_ctx Ω_l.abs (ρ.setBack A.absId (mergeAbsBackCore A₀ A₁ A ct_ctx vb₀ vb₁))) := by
+  have hmem₀ := List.mem_of_find?_eq_some hA₀
+  have hmem₁ := List.mem_of_find?_eq_some hA₁
+  have hct0 : Ω_l.childTysOf A₀.absId = ct_ctx A₀.absId := childTysOf_eq_of_mem hnd hct hmem₀
+  have hct1 : Ω_l.childTysOf A₁.absId = ct_ctx A₁.absId := childTysOf_eq_of_mem hnd hct hmem₁
+  have ha0 : A₀.childOutTys = ct_ctx A₀.absId := (hct A₀ hmem₀).symm
+  have ha1 : A₁.childOutTys = ct_ctx A₁.absId := (hct A₁ hmem₁).symm
+  have hall₀ : A₀.allInSlotData Ω_l.childTysOf = A₀.allInSlotData ct_ctx :=
+    allInSlotData_congr_waits fun w hw => by
+      obtain ⟨T, hT, rfl⟩ := hwf_wo.targets_exist A₀ hmem₀ w hw
+      exact childTysOf_eq_of_mem hnd hct hT
+  have hall₁ : A₁.allInSlotData Ω_l.childTysOf = A₁.allInSlotData ct_ctx :=
+    allInSlotData_congr_waits fun w hw => by
+      obtain ⟨T, hT, rfl⟩ := hwf_wo.targets_exist A₁ hmem₁ w hw
+      exact childTysOf_eq_of_mem hnd hct hT
+  have hallA : A.allInSlotData
+        (fun id => if id == A.absId then A₀.childOutTys ++ A₁.childOutTys else Ω_l.childTysOf id) =
+      A.allInSlotData
+        (fun id => if id == A.absId then ct_ctx A₀.absId ++ ct_ctx A₁.absId else ct_ctx id) :=
+    allInSlotData_congr_waits fun w hw => by
+      obtain ⟨hw_mem, _, _, _⟩ := hm.waitsOn_subset hw
+      rcases hw_mem with hw0 | hw1
+      · have hneA : w ≠ A.absId := fun he => hnotA₀ (he ▸ hw0)
+        simp only [beq_false_of_ne hneA, Bool.false_eq_true, ↓reduceIte]
+        obtain ⟨T, hT, rfl⟩ := hwf_wo.targets_exist A₀ hmem₀ w hw0
+        exact childTysOf_eq_of_mem hnd hct hT
+      · have hneA : w ≠ A.absId := fun he => hnotA₁ (he ▸ hw1)
+        simp only [beq_false_of_ne hneA, Bool.false_eq_true, ↓reduceIte]
+        obtain ⟨T, hT, rfl⟩ := hwf_wo.targets_exist A₁ hmem₁ w hw1
+        exact childTysOf_eq_of_mem hnd hct hT
+  dsimp only [LLBCSharp.synthesizeMergeAbsWaitsITree]
+  rw [h1, h0]
+  dsimp only
+  have hback_eq :
+      (fun allIns : List DataVal =>
+        let inTable := (A.allInSlotData (fun id =>
+          if id == A.absId then A₀.childOutTys ++ A₁.childOutTys else Ω_l.childTysOf id)).zip allIns
+        let argsFor₁ := (A₁.allInSlotData Ω_l.childTysOf).map (lookupSlotDataVal inTable)
+        LeanDev.ITree.ITree.bind (vb₁ argsFor₁) fun allOuts₁ =>
+          let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
+          let childVals₁ := allOuts₁.drop A₁.allOutSlotData.length
+          let outTable₁ := A₁.allOutSlotData.zip outVals₁
+          let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
+          let argsFor₀ := (A₀.allInSlotData Ω_l.childTysOf).map
+            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable))
+          LeanDev.ITree.ITree.bind (vb₀ argsFor₀) fun allOuts₀ =>
+            let outVals₀ := allOuts₀.take A₀.allOutSlotData.length
+            let childVals₀ := allOuts₀.drop A₀.allOutSlotData.length
+            let outTable₀ := A₀.allOutSlotData.zip outVals₀
+            let mergedOutVals := A.allOutSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
+            .ret (mergedOutVals ++ childVals₀ ++ childVals₁)) =
+      mergeAbsBackCore A₀ A₁ A ct_ctx vb₀ vb₁ := by
+    funext allIns
+    dsimp only [mergeAbsBackCore]
+    rw [hallA, hall₁, hall₀]
+    rfl
+  rw [hback_eq, ha0]
+  exact congrArg k (remapWaitingBacks_congr_core hnd hwf_wo hct hct0 hct1 hnotA Ω_l.abs _ fun _ h => h)
+
+private theorem list_sum_add_of_nodup {α : Type _} (f : α → Nat) {xs : List α} {a b : α}
+    (hnd : xs.Nodup) (ha : a ∈ xs) (hb : b ∈ xs) (hne : a ≠ b) :
+    f a + f b ≤ (xs.map f).sum := by
+  induction xs with
+  | nil => cases ha
+  | cons x xs ih =>
+    simp only [List.nodup_cons, List.mem_cons, List.map_cons, List.sum_cons] at hnd ha hb ⊢
+    rcases ha with rfl | ha <;> rcases hb with rfl | hb
+    · exact absurd rfl hne
+    · have := mem_le_sum (f := f) hb; omega
+    · have := mem_le_sum (f := f) ha; omega
+    · have := ih hnd.2 ha hb; omega
+
+private theorem list_nodup_append_disj_key {α β : Type _} (key : α → β) {xs ys : List α}
+    (hx : xs.Nodup) (hy : ys.Nodup) (hdisj : ∀ p ∈ xs, ∀ q ∈ ys, key p ≠ key q) :
+    (xs ++ ys).Nodup :=
+  List.nodup_append.mpr ⟨hx, hy, fun p hp q hq heq => hdisj p hp q hq (congrArg key heq)⟩
+
+private theorem MergeAbs.proj_sub_perm {A₀ A₁ A : RegionAbs} (hm : LLBCSharp.MergeAbs A₀ A₁ A) :
+    (∃ d₀ u₀ d₁ u₁,
+      A₀.projLoansData.Perm (d₀ ++ u₀) ∧ A₁.projLoansData.Perm (d₁ ++ u₁) ∧
+      A.projLoansData.Perm (u₀ ++ u₁)) ∧
+    (∃ d₀ u₀ d₁ u₁,
+      A₀.projBorrowsData.Perm (d₀ ++ u₀) ∧ A₁.projBorrowsData.Perm (d₁ ++ u₁) ∧
+      A.projBorrowsData.Perm (u₀ ++ u₁)) := by
+  induction hm with
+  | union A₀' A₁' _ _ =>
+    exact ⟨⟨[], A₀'.projLoansData, [], A₁'.projLoansData, .refl _, .refl _,
+        by simp [LLBCSharp.RegionAbs.projLoansData]⟩,
+      ⟨[], A₀'.projBorrowsData, [], A₁'.projBorrowsData, .refl _, .refl _,
+        by simp [LLBCSharp.RegionAbs.projBorrowsData]⟩⟩
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih => exact ih
+  | @projCancel A₀' A₁' A' σ τ₀ τ₁ R₀ R₁ pre₀ suf₀ pre₁ suf₁ hprojs₀ hprojs₁ _ _ _ ih =>
+    obtain ⟨⟨dl0, ul0, dl1, ul1, hpl0, hpl1, hplA⟩, ⟨db0, ub0, db1, ub1, hpb0, hpb1, hpbA⟩⟩ := ih
+    refine ⟨?_, ?_⟩
+    · have h0 : A₀'.projLoansData.Perm
+          ((LLBCSharp.AbsProj.projLoans σ τ₀ R₀).projLoansSlotData?.toList ++
+            ({ A₀' with projs := pre₀ ++ suf₀ } : RegionAbs).projLoansData) := by
+        simp only [LLBCSharp.RegionAbs.projLoansData, hprojs₀, List.filterMap_append,
+          List.filterMap_cons]
+        cases h : LLBCSharp.AbsProj.projLoansSlotData? (.projLoans σ τ₀ R₀) with
+        | none => simp
+        | some s =>
+          simp only [Option.toList_some, List.singleton_append, List.append_assoc]
+          exact List.perm_middle
+      have h_none0 : LLBCSharp.AbsProj.projLoansSlotData? (.projBorrows σ τ₁ R₁) = none := rfl
+      have h1 : A₁'.projLoansData = ({ A₁' with projs := pre₁ ++ suf₁ } : RegionAbs).projLoansData := by
+        simp [LLBCSharp.RegionAbs.projLoansData, hprojs₁, h_none0]
+      refine ⟨(LLBCSharp.AbsProj.projLoans σ τ₀ R₀).projLoansSlotData?.toList ++ dl0, ul0, dl1, ul1,
+        ?_, h1 ▸ hpl1, hplA⟩
+      rw [List.append_assoc]
+      exact h0.trans (hpl0.append_left _)
+    · have h_none1 : LLBCSharp.AbsProj.projBorrowsSlotData? (.projLoans σ τ₀ R₀) = none := rfl
+      have h0 : A₀'.projBorrowsData = ({ A₀' with projs := pre₀ ++ suf₀ } : RegionAbs).projBorrowsData := by
+        simp [LLBCSharp.RegionAbs.projBorrowsData, hprojs₀, h_none1]
+      have h1 : A₁'.projBorrowsData.Perm
+          ((LLBCSharp.AbsProj.projBorrows σ τ₁ R₁).projBorrowsSlotData?.toList ++
+            ({ A₁' with projs := pre₁ ++ suf₁ } : RegionAbs).projBorrowsData) := by
+        simp only [LLBCSharp.RegionAbs.projBorrowsData, hprojs₁, List.filterMap_append,
+          List.filterMap_cons]
+        cases h : LLBCSharp.AbsProj.projBorrowsSlotData? (.projBorrows σ τ₁ R₁) with
+        | none => simp
+        | some s =>
+          simp only [Option.toList_some, List.singleton_append, List.append_assoc]
+          exact List.perm_middle
+      refine ⟨db0, ub0, (LLBCSharp.AbsProj.projBorrows σ τ₁ R₁).projBorrowsSlotData?.toList ++ db1, ub1,
+        h0 ▸ hpb0, ?_, hpbA⟩
+      rw [List.append_assoc]
+      exact h1.trans (hpb1.append_left _)
+
+private theorem val_activeLoansMutData_eq (v : LLBCSharp.Val) :
+    v.activeLoansMutData = (activeLoanMutTys v).map (fun (ℓ, τ) => (ℓ, LLBCSharp.eraseTyData τ)) := by
+  induction v <;> simp [LLBCSharp.Val.activeLoansMutData, activeLoanMutTys, *]
+
+private theorem val_activeBorrowsMutData_eq (v : LLBCSharp.Val) :
+    v.activeBorrowsMutData = (activeBorrowMutTys v).map (fun (ℓ, τ) => (ℓ, LLBCSharp.eraseTyData τ)) := by
+  induction v <;> simp [LLBCSharp.Val.activeBorrowsMutData, activeBorrowMutTys, *]
+
+private theorem mergeAbs_inSlotData_nodup {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A)
+    (hnd₀ : A₀.inSlotData.Nodup) (hnd₁ : A₁.inSlotData.Nodup)
+    (hdlm : ∀ p ∈ regionAbsLoanMutTys A₀, ∀ q ∈ regionAbsLoanMutTys A₁, p.1 ≠ q.1)
+    (hdisjPL : ∀ p ∈ A₀.projLoansData, ∀ q ∈ A₁.projLoansData, p.1 ≠ q.1) :
+    A.inSlotData.Nodup := by
+  let f : LLBCSharp.Loan × LLBCSharp.Ty → LLBCSharp.SlotKey × DataTy :=
+    fun (ℓ, τ) => (.loan ℓ, LLBCSharp.eraseTyData τ)
+  have hlm_eq : ∀ X : RegionAbs,
+      X.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ)) =
+        (regionAbsLoanMutTys X).map f := fun X => by
+    simp only [LLBCSharp.RegionAbs.loansMutData, regionAbsLoanMutTys, List.map_flatMap]
+    congr 1; funext v; rw [val_activeLoansMutData_eq, List.map_map]; rfl
+  obtain ⟨hnd_lm0, hnd_pl0, _⟩ := List.nodup_append.mp hnd₀
+  obtain ⟨hnd_lm1, hnd_pl1, _⟩ := List.nodup_append.mp hnd₁
+  rw [hlm_eq] at hnd_lm0 hnd_lm1
+  obtain ⟨_, lm₀_rem, _, _, hp_l0, _, hp_lA⟩ := MergeAbs.slot_decomp hm
+  have hnd_lmA : (A.loansMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ))).Nodup := by
+    rw [hlm_eq]
+    refine (hp_lA.map f).nodup_iff.mpr ?_
+    rw [List.map_append]
+    have hnd_rem : (lm₀_rem.map f).Nodup :=
+      (List.nodup_append.mp (by rw [← List.map_append]; exact (hp_l0.map f).nodup_iff.mp hnd_lm0)).1
+    refine List.nodup_append.mpr ⟨hnd_rem, hnd_lm1, fun p hp q hq heq => ?_⟩
+    obtain ⟨p', hp', rfl⟩ := List.mem_map.mp hp
+    obtain ⟨q', hq', rfl⟩ := List.mem_map.mp hq
+    have hp0 : p' ∈ regionAbsLoanMutTys A₀ := hp_l0.symm.subset (List.mem_append_left _ hp')
+    have hne := hdlm p' hp0 q' hq'
+    dsimp only [f] at heq
+    exact hne (by injection (congrArg Prod.fst heq))
+  obtain ⟨⟨d0, u0, d1, u1, hpu0, hpu1, hpuA⟩, _⟩ := MergeAbs.proj_sub_perm hm
+  have hnd_plA : A.projLoansData.Nodup := by
+    refine hpuA.nodup_iff.mpr ?_
+    have h0 := (List.nodup_append.mp (hpu0.nodup_iff.mp hnd_pl0)).2.1
+    have h1 := (List.nodup_append.mp (hpu1.nodup_iff.mp hnd_pl1)).2.1
+    refine List.nodup_append.mpr ⟨h0, h1, fun p hp q hq heq => ?_⟩
+    exact hdisjPL p (hpu0.symm.subset (List.mem_append_right _ hp))
+      q (hpu1.symm.subset (List.mem_append_right _ hq)) (congrArg Prod.fst heq)
+  refine List.nodup_append.mpr ⟨hnd_lmA, hnd_plA, fun p hp q hq heq => ?_⟩
+  obtain ⟨⟨ℓ, τ⟩, _, rfl⟩ := List.mem_map.mp hp
+  obtain ⟨r, _, hr⟩ := List.mem_filterMap.mp hq
+  cases r <;> simp [LLBCSharp.AbsProj.projLoansSlotData?] at hr
+  rcases hr with ⟨_, _, rfl⟩
+  cases heq
+
+private theorem mergeAbs_outSlotData_nodup {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A)
+    (hnd₀ : A₀.outSlotData.Nodup) (hnd₁ : A₁.outSlotData.Nodup)
+    (hdbm : ∀ p ∈ regionAbsBorrowMutTys A₀, ∀ q ∈ regionAbsBorrowMutTys A₁, p.1 ≠ q.1)
+    (hdisjPB : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1) :
+    A.outSlotData.Nodup := by
+  let f : LLBCSharp.Loan × LLBCSharp.Ty → LLBCSharp.SlotKey × DataTy :=
+    fun (ℓ, τ) => (.loan ℓ, LLBCSharp.eraseTyData τ)
+  have hbm_eq : ∀ X : RegionAbs,
+      X.borrowsMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ)) =
+        (regionAbsBorrowMutTys X).map f := fun X => by
+    simp only [LLBCSharp.RegionAbs.borrowsMutData, regionAbsBorrowMutTys, List.map_flatMap]
+    congr 1; funext v; rw [val_activeBorrowsMutData_eq, List.map_map]; rfl
+  obtain ⟨hnd_bm0, hnd_pb0, _⟩ := List.nodup_append.mp hnd₀
+  obtain ⟨hnd_bm1, hnd_pb1, _⟩ := List.nodup_append.mp hnd₁
+  rw [hbm_eq] at hnd_bm0 hnd_bm1
+  obtain ⟨bm₁_rem, _, _, hp_b1, _, hp_bA, _⟩ := MergeAbs.slot_decomp hm
+  have hnd_bmA : (A.borrowsMutData.map (fun (ℓ, τ) => (LLBCSharp.SlotKey.loan ℓ, τ))).Nodup := by
+    rw [hbm_eq]
+    refine (hp_bA.map f).nodup_iff.mpr ?_
+    rw [List.map_append]
+    have hnd_rem : (bm₁_rem.map f).Nodup :=
+      (List.nodup_append.mp (by rw [← List.map_append]; exact (hp_b1.map f).nodup_iff.mp hnd_bm1)).1
+    refine List.nodup_append.mpr ⟨hnd_bm0, hnd_rem, fun p hp q hq heq => ?_⟩
+    obtain ⟨p', hp', rfl⟩ := List.mem_map.mp hp
+    obtain ⟨q', hq', rfl⟩ := List.mem_map.mp hq
+    have hq1 : q' ∈ regionAbsBorrowMutTys A₁ := hp_b1.symm.subset (List.mem_append_left _ hq')
+    have hne := hdbm p' hp' q' hq1
+    dsimp only [f] at heq
+    exact hne (by injection (congrArg Prod.fst heq))
+  obtain ⟨_, ⟨d0, u0, d1, u1, hpu0, hpu1, hpuA⟩⟩ := MergeAbs.proj_sub_perm hm
+  have hnd_pbA : A.projBorrowsData.Nodup := by
+    refine hpuA.nodup_iff.mpr ?_
+    have h0 := (List.nodup_append.mp (hpu0.nodup_iff.mp hnd_pb0)).2.1
+    have h1 := (List.nodup_append.mp (hpu1.nodup_iff.mp hnd_pb1)).2.1
+    refine List.nodup_append.mpr ⟨h0, h1, fun p hp q hq heq => ?_⟩
+    exact hdisjPB p (hpu0.symm.subset (List.mem_append_right _ hp))
+      q (hpu1.symm.subset (List.mem_append_right _ hq)) (congrArg Prod.fst heq)
+  refine List.nodup_append.mpr ⟨hnd_bmA, hnd_pbA, fun p hp q hq heq => ?_⟩
+  obtain ⟨⟨ℓ, τ⟩, _, rfl⟩ := List.mem_map.mp hp
+  obtain ⟨r, _, hr⟩ := List.mem_filterMap.mp hq
+  cases r <;> simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr
+  rcases hr with ⟨_, _, rfl⟩
+  cases heq
+
+private theorem allInSlotData_nodup_of (childTys : AbsId → List DataTy) {A : RegionAbs}
+    (h_in : A.inSlotData.Nodup) (h_ppl : A.pendingProjLoansData.Nodup) (h_w : A.waitsOn.Nodup) :
+    (A.allInSlotData childTys).Nodup := by
+  dsimp only [LLBCSharp.RegionAbs.allInSlotData]
+  exact List.nodup_append.mpr
+    ⟨List.nodup_append.mpr ⟨h_in, h_ppl, fun p hp1 q hp2 heq =>
+        pendingProjLoansData_not_inSlotData A (heq ▸ hp2) hp1⟩,
+      nodup_childOutSlotData childTys h_w,
+      fun p hp1 q hp2 heq => childOutSlotData_not_pre childTys A (heq ▸ hp2) hp1⟩
+
+private theorem allOutSlotData_nodup_of {A : RegionAbs}
+    (h_out : A.outSlotData.Nodup) (h_ppb : A.pendingProjBorrowsData.Nodup) :
+    A.allOutSlotData.Nodup := by
+  refine List.nodup_append.mpr ⟨h_out, h_ppb, fun p hp q hq heq => ?_⟩
+  subst heq
+  obtain ⟨r, _, hr⟩ := List.mem_filterMap.mp hq
+  cases r <;> simp [LLBCSharp.AbsProj.pendingProjBorrowsSlotData?] at hr
+  rcases hr with ⟨_, _, rfl⟩
+  rcases List.mem_append.mp hp with hp_bm | hp_pb
+  · obtain ⟨⟨_, _⟩, _, h1⟩ := List.mem_map.mp hp_bm; cases h1
+  · obtain ⟨r', _, hr'⟩ := List.mem_filterMap.mp hp_pb
+    cases r' <;> simp [LLBCSharp.AbsProj.projBorrowsSlotData?] at hr'
+
+private theorem mergeAbs_containsBorrowShrRes_left {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A) {ℓ : LLBCSharp.Loan} :
+    A₀.containsBorrowShrRes ℓ = Bool.true → A.containsBorrowShrRes ℓ = Bool.true := by
+  induction hm with
+  | union _ _ _ =>
+    intro h0; simp only [LLBCSharp.RegionAbs.containsBorrowShrRes, List.any_append, Bool.or_eq_true]
+    exact .inl h0
+  | @mutCancel A₀' A₁' A' _ _ pre₀ suf₀ _ _ hvals₀ _ _ ih =>
+    intro h0; apply ih
+    simpa only [LLBCSharp.RegionAbs.containsBorrowShrRes, hvals₀, List.any_append, List.any_cons,
+      List.any_nil, LLBCSharp.Val.containsBorrowShrRes, Bool.or_false] using h0
+  | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih => exact ih
+
+private theorem findSome?_rewriteWaitsOnAll (xs : List RegionAbs) (a_new a_old : AbsId)
+    (ℓ : LLBCSharp.Loan) :
+    (xs.map (·.rewriteWaitsOn a_new a_old)).findSome?
+        (fun B => B.vals.findSome? (LLBCSharp.Val.findSharedLoan? ℓ)) =
+      xs.findSome? (fun B => B.vals.findSome? (LLBCSharp.Val.findSharedLoan? ℓ)) := by
+  induction xs with
+  | nil => rfl
+  | cons B Bs ih =>
+    simp only [List.map_cons, List.findSome?_cons]
+    have hB : (B.rewriteWaitsOn a_new a_old).vals = B.vals := rfl
+    rw [hB]; cases B.vals.findSome? (LLBCSharp.Val.findSharedLoan? ℓ) <;> simp [ih]
+
+private theorem mergeAbs_containsKeyPresLoan_of {A₀ A₁ A : RegionAbs}
+    (hm : LLBCSharp.MergeAbs A₀ A₁ A) {ℓ : LLBCSharp.Loan} :
+    (A₀.containsKeyPresLoan ℓ = Bool.true ∨ A₁.containsKeyPresLoan ℓ = Bool.true) →
+    A.containsKeyPresLoan ℓ = Bool.true := by
+  induction hm with
+  | union _ _ _ =>
+    intro h; simp only [LLBCSharp.RegionAbs.containsKeyPresLoan, List.any_append, Bool.or_eq_true]
+    exact h
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih => exact ih
+  | projCancel hp₀ hp₁ _ _ hm' ih =>
+    intro h; apply ih
+    rcases h with h0 | h1
+    · left; simpa only [LLBCSharp.RegionAbs.containsKeyPresLoan, hp₀, List.any_append,
+        List.any_cons, List.any_nil, LLBCSharp.AbsProj.containsLoan, Bool.or_false] using h0
+    · right; simpa only [LLBCSharp.RegionAbs.containsKeyPresLoan, hp₁, List.any_append,
+        List.any_cons, List.any_nil, LLBCSharp.AbsProj.containsLoan, Bool.or_false] using h1
+
+private theorem abs_disj_loansMut_of_unique {Ω : LLBCSharp.State}
+    (hulm : Ω.UniqueLoanMut) (hnd : (Ω.abs.map LLBCSharp.RegionAbs.absId).Nodup)
+    {A₀ A₁ : RegionAbs} (hA₀ : A₀ ∈ Ω.abs) (hA₁ : A₁ ∈ Ω.abs) (hne : A₀.absId ≠ A₁.absId) :
+    ∀ p ∈ regionAbsLoanMutTys A₀, ∀ q ∈ regionAbsLoanMutTys A₁, p.1 ≠ q.1 := by
+  rintro ⟨ℓ, τ₀⟩ hp ⟨ℓ', τ₁⟩ hq heq; simp only at heq; subst heq
+  have hcv : ∀ v : LLBCSharp.Val, ((activeLoanMutTys v).map Prod.fst).count ℓ = v.countLoanMut ℓ := fun v => by
+    induction v <;> simp_all [activeLoanMutTys, LLBCSharp.Val.countLoanMut, List.count_append]
+    · split <;> simp_all [eq_comm]
+  have hvs : ∀ vs : List LLBCSharp.Val, ((vs.flatMap activeLoanMutTys).map Prod.fst).count ℓ =
+      (vs.map (fun v => v.countLoanMut ℓ)).sum := fun vs => by
+    induction vs with | nil => simp | cons v vs ih => simp [List.map_append, List.count_append, hcv, ih]
+  have hc0 : 1 ≤ A₀.countLoanMut ℓ := by
+    have hpos := List.count_pos_iff.mpr (List.mem_map_of_mem (f := Prod.fst) hp)
+    rw [show regionAbsLoanMutTys A₀ = A₀.vals.flatMap activeLoanMutTys from rfl, hvs] at hpos; exact hpos
+  have hc1 : 1 ≤ A₁.countLoanMut ℓ := by
+    have hpos := List.count_pos_iff.mpr (List.mem_map_of_mem (f := Prod.fst) hq)
+    rw [show regionAbsLoanMutTys A₁ = A₁.vals.flatMap activeLoanMutTys from rfl, hvs] at hpos; exact hpos
+  have hsum := list_sum_add_of_nodup (fun B : RegionAbs => B.countLoanMut ℓ)
+    (List.Pairwise.of_map LLBCSharp.RegionAbs.absId (fun {_ _} h he => h (congrArg _ he)) hnd) hA₀ hA₁
+    (fun h => hne (congrArg LLBCSharp.RegionAbs.absId h))
+  have hle := (hulm ℓ).2.2.1
+  change (Ω.abs.map fun B => B.countLoanMut ℓ).sum ≤ 1 at hle; omega
+
+private theorem abs_disj_borrowsMut_of_unique {Ω : LLBCSharp.State}
+    (hubm : Ω.UniqueBorrowMut) (hnd : (Ω.abs.map LLBCSharp.RegionAbs.absId).Nodup)
+    {A₀ A₁ : RegionAbs} (hA₀ : A₀ ∈ Ω.abs) (hA₁ : A₁ ∈ Ω.abs) (hne : A₀.absId ≠ A₁.absId) :
+    ∀ p ∈ regionAbsBorrowMutTys A₀, ∀ q ∈ regionAbsBorrowMutTys A₁, p.1 ≠ q.1 := by
+  rintro ⟨ℓ, τ₀⟩ hp ⟨ℓ', τ₁⟩ hq heq; simp only at heq; subst heq
+  have hcv : ∀ v : LLBCSharp.Val, ((activeBorrowMutTys v).map Prod.fst).count ℓ ≤ v.countBorrowMut ℓ := by
+    intro v; induction v with
+    | borrowMut ℓ' z ih =>
+      simp only [activeBorrowMutTys, LLBCSharp.Val.countBorrowMut, List.map_cons, List.map_nil,
+        List.count_cons, List.count_nil, Nat.zero_add]
+      split <;> simp_all <;> omega
+    | pair _ _ ih₀ ih₁ =>
+      simp only [activeBorrowMutTys, List.map_append, List.count_append, LLBCSharp.Val.countBorrowMut]
+      omega
+    | left _ _ ih | right _ _ ih | loanShr _ _ ih => exact ih
+    | _ => simp [activeBorrowMutTys, LLBCSharp.Val.countBorrowMut]
+  have hvs : ∀ vs : List LLBCSharp.Val, ((vs.flatMap activeBorrowMutTys).map Prod.fst).count ℓ ≤
+      (vs.map (fun v => v.countBorrowMut ℓ)).sum := fun vs => by
+    induction vs with
+    | nil => simp
+    | cons v vs ih =>
+      simp only [List.flatMap_cons, List.map_append, List.count_append, List.map_cons, List.sum_cons]
+      have := hcv v; omega
+  have hc0 : 1 ≤ A₀.countBorrowMut ℓ :=
+    Nat.lt_of_lt_of_le (List.count_pos_iff.mpr (List.mem_map_of_mem (f := Prod.fst) hp)) (hvs A₀.vals)
+  have hc1 : 1 ≤ A₁.countBorrowMut ℓ :=
+    Nat.lt_of_lt_of_le (List.count_pos_iff.mpr (List.mem_map_of_mem (f := Prod.fst) hq)) (hvs A₁.vals)
+  have hsum := list_sum_add_of_nodup (fun B : RegionAbs => B.countBorrowMut ℓ)
+    (List.Pairwise.of_map LLBCSharp.RegionAbs.absId (fun {_ _} h he => h (congrArg _ he)) hnd) hA₀ hA₁
+    (fun h => hne (congrArg LLBCSharp.RegionAbs.absId h))
+  have hle := (hubm ℓ).2.2.1
+  change (Ω.abs.map fun B => B.countBorrowMut ℓ).sum ≤ 1 at hle; omega
+
+private theorem countP_rewriteWaitsOn_other
+    (Ω_l : State) (A₀ A₁ A C₀ : RegionAbs)
+    (hne : A₀.absId ≠ A₁.absId)
+    (hmem₀ : A₀ ∈ Ω_l.abs) (hmem₁ : A₁ ∈ Ω_l.abs)
+    (hne0 : C₀.absId ≠ A₀.absId) (hne1 : C₀.absId ≠ A₁.absId) (hneA : C₀.absId ≠ A.absId)
+    (hwaits_eq : A.waitsOn = A₀.waitsOn ++ A₁.waitsOn)
+    (hcnt : ((Ω_l.removeAbs C₀.absId).abs.countP fun D => D.waitsOn.contains C₀.absId) ≤ 1) :
+    let Ω₂ := (Ω_l.removeAbs A₀.absId).removeAbs A₁.absId
+    let Ω_rw := (Ω₂.rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll A.absId A₁.absId
+    let Ω_r := Ω_rw.pushAbs A
+    ((Ω_r.removeAbs ((C₀.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId).absId).abs.countP
+      fun D => D.waitsOn.contains ((C₀.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId).absId) ≤ 1 := by
+  intro Ω₂ Ω_rw Ω_r
+  let p : RegionAbs → Bool := fun D => D.waitsOn.contains C₀.absId
+  have hrw_id : ((C₀.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId).absId = C₀.absId := rfl
+  rw [hrw_id]
+  have hrw_p : ∀ D : RegionAbs,
+      p ((D.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId) = p D :=
+    fun D => by
+      dsimp only [p]
+      apply Bool.eq_iff_iff.mpr
+      simp only [List.contains_iff_mem, LLBCSharp.RegionAbs.rewriteWaitsOn, List.mem_map]
+      constructor
+      · rintro ⟨w₁, ⟨w, hw, rfl⟩, hw_eq⟩
+        by_cases hw0 : w = A₀.absId
+        · simp [hw0, hneA.symm] at hw_eq
+        · by_cases hw1 : w = A₁.absId
+          · simp [hw1, hne.symm, hneA.symm] at hw_eq
+          · simp [hw0, hw1] at hw_eq; exact hw_eq ▸ hw
+      · intro hw
+        refine ⟨if C₀.absId == A₀.absId then A.absId else C₀.absId, ⟨C₀.absId, hw, rfl⟩, ?_⟩
+        simp [beq_false_of_ne hne0, beq_false_of_ne hne1]
+  have hcount_split :
+      ((Ω_r.removeAbs C₀.absId).abs.countP p) =
+      ((Ω₂.abs.filter (·.absId != C₀.absId)).countP p) + (p A).toNat := by
+    change ((Ω_rw.abs ++ [A]).filter (·.absId != C₀.absId)).countP p = _
+    rw [List.filter_append, List.countP_append,
+      show ([A].filter (·.absId != C₀.absId)) = [A] from by simp [hneA.symm],
+      List.countP_cons, List.countP_nil, Nat.zero_add,
+      show (if p A = true then 1 else 0) = (p A).toNat from by cases p A <;> rfl]
+    congr 1
+    dsimp only [Ω_rw, LLBCSharp.State.rewriteWaitsOnAll]
+    rw [List.filter_map, List.countP_map, List.filter_map, List.countP_map]
+    refine List.countP_congr fun D _ => ?_
+    simp only [Function.comp_def, hrw_p]
+  have hpA : (p A).toNat ≤ (p A₀).toNat + (p A₁).toNat := by
+    have hmem_eq : p A = (p A₀ || p A₁) := Bool.eq_iff_iff.mpr (by
+      simp only [p, List.contains_iff_mem, hwaits_eq, List.mem_append, Bool.or_eq_true])
+    rw [hmem_eq]
+    cases p A₀ <;> cases p A₁ <;> simp
+  let xs := (Ω_l.removeAbs C₀.absId).abs
+  have hA0_xs : A₀ ∈ xs := List.mem_filter.mpr ⟨hmem₀, bne_iff_ne.mpr hne0.symm⟩
+  have hA1_xs : A₁ ∈ xs.filter (·.absId != A₀.absId) :=
+    List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hmem₁, bne_iff_ne.mpr hne1.symm⟩,
+      bne_iff_ne.mpr hne.symm⟩
+  have hstep1 := countP_filter_removeOne_le hA1_xs p
+  have hstep0 := countP_filter_removeOne_le hA0_xs p
+  have hcomm : (xs.filter (·.absId != A₀.absId)).filter (·.absId != A₁.absId) =
+      Ω₂.abs.filter (·.absId != C₀.absId) := by
+    dsimp only [xs, Ω₂, LLBCSharp.State.removeAbs]
+    rw [List.filter_filter, List.filter_filter, List.filter_filter, List.filter_filter]
+    refine List.filter_congr fun D _ => ?_
+    cases (D.absId != A₀.absId) <;> cases (D.absId != A₁.absId) <;>
+      cases (D.absId != C₀.absId) <;> rfl
+  have hle_xs : xs.countP p ≤ 1 := hcnt
+  rw [hcount_split, ← hcomm]
+  omega
+
+private theorem countP_rewriteWaitsOn_merged
+    (Ω_l : State) (A₀ A₁ A : RegionAbs)
+    (hne : A₀.absId ≠ A₁.absId)
+    (hnotA_mem : ∀ B ∈ Ω_l.abs, ∀ w ∈ B.waitsOn, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId)
+    (hfreshA_rw : A.absId ∉
+      (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A.absId A₀.absId |>.rewriteWaitsOnAll
+        A.absId A₁.absId).abs.map LLBCSharp.RegionAbs.absId)
+    (hmergeWaiters : (Ω_l.abs.countP fun C =>
+      C.absId != A₀.absId && C.absId != A₁.absId &&
+        (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId)) ≤ 1) :
+    let Ω₂ := (Ω_l.removeAbs A₀.absId).removeAbs A₁.absId
+    let Ω_rw := (Ω₂.rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll A.absId A₁.absId
+    let Ω_r := Ω_rw.pushAbs A
+    ((Ω_r.removeAbs A.absId).abs.countP fun C => C.waitsOn.contains A.absId) ≤ 1 := by
+  intro Ω₂ Ω_rw Ω_r
+  have hfilt_eq : ((Ω_r.removeAbs A.absId).abs.countP fun C => C.waitsOn.contains A.absId) =
+      Ω_l.abs.countP (fun C =>
+        C.absId != A₀.absId && C.absId != A₁.absId &&
+          (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId)) := by
+    change ((Ω_rw.abs ++ [A]).filter (·.absId != A.absId)).countP _ = _
+    rw [List.filter_append, List.countP_append,
+      show ([A].filter (·.absId != A.absId)) = [] from by simp,
+      List.countP_nil, Nat.add_zero]
+    have hrw_id : Ω_rw.abs.filter (·.absId != A.absId) = Ω_rw.abs :=
+      List.filter_eq_self.mpr fun B hB =>
+        bne_iff_ne.mpr fun he => hfreshA_rw (List.mem_map.mpr ⟨B, hB, he⟩)
+    rw [hrw_id]
+    dsimp only [Ω_rw, LLBCSharp.State.rewriteWaitsOnAll]
+    rw [List.countP_map, List.countP_map]
+    dsimp only [Ω₂, LLBCSharp.State.removeAbs]
+    rw [List.filter_filter, List.countP_filter]
+    refine List.countP_congr fun C hC => ?_
+    by_cases hne0 : C.absId = A₀.absId
+    · simp [hne0]
+    · by_cases hne1 : C.absId = A₁.absId
+      · simp [hne1]
+      · simp only [Function.comp_def, Bool.and_eq_true, Bool.or_eq_true, bne_iff_ne,
+          List.contains_iff_mem, LLBCSharp.RegionAbs.rewriteWaitsOn, List.mem_map]
+        constructor
+        · rintro ⟨⟨w₁, ⟨w, hw, rfl⟩, hw_eq⟩, _⟩
+          by_cases hw0 : w = A₀.absId
+          · exact ⟨⟨hne0, hne1⟩, .inl (hw0 ▸ hw)⟩
+          · by_cases hw1 : w = A₁.absId
+            · exact ⟨⟨hne0, hne1⟩, .inr (hw1 ▸ hw)⟩
+            · simp [hw0, hw1] at hw_eq
+              exact absurd hw_eq (hnotA_mem C hC w hw hw0 hw1)
+        · rintro ⟨_, h0 | h1⟩
+          · exact ⟨⟨A.absId, ⟨A₀.absId, h0, by simp⟩, by simp⟩, ⟨hne1, hne0⟩⟩
+          · refine ⟨⟨if A₁.absId == A₀.absId then A.absId else A₁.absId, ⟨A₁.absId, h1, rfl⟩, ?_⟩,
+              ⟨hne1, hne0⟩⟩
+            simp [beq_false_of_ne hne.symm]
+  omega
+
+/-- Stage 1b `StateRelITree.mergeAbsWaits` soundness over `OwnStateNested`, producing
+    `ctx' = mergeWaitsCtx ctx A₀ A₁ A` and preserving `WaitsOnWF` and `PendingProjWF`. -/
+theorem stateRel_mergeAbsWaits_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Type}
+    {L : LLBCSharp.Loan → LLBCSharp.Loan} {S : ShrCtx} {S_sym : SymCtx}
+    {uMap : LLBCSharp.Unnamed → Option LLBCSharp.Unnamed}
+    {bMap : LLBCSharp.Var → Option PL.BlockId}
+    {ctx : NestedResCtx GF}
+    {fracsEnv loanFracsEnv : LLBCSharp.Ident → FracMap}
+    {fracsAbsReq fracsAbsOut : AbsId → FracMap}
+    {f_pool qTargets : FracMap} {ls_pool : List LLBCSharp.Loan}
+    {L_ext : LLBCSharp.Loan → Option LLBCSharp.Loan} {S_ext : ShrCtx}
+    {Ω_l : State} {ρ : SemEnv Eff} {A₀ A₁ A : RegionAbs}
+    {k_r : ContITree Eff R} {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    (hu : Ω_l.UniqueLoanShr) (hulm : Ω_l.UniqueLoanMut) (hubm : Ω_l.UniqueBorrowMut)
+    (hwf_wo : Ω_l.WaitsOnWF) (hwf_pp : Ω_l.PendingProjWF)
+    (hnd_in : ∀ B ∈ Ω_l.abs, B.inSlotData.Nodup)
+    (hnd_out : ∀ B ∈ Ω_l.abs, B.outSlotData.Nodup)
+    (hnd_pendIn : ∀ B ∈ Ω_l.abs, B.pendingProjLoansData.Nodup)
+    (hnd_pendOut : ∀ B ∈ Ω_l.abs, B.pendingProjBorrowsData.Nodup)
+    (hdisjProjLoans : ∀ p ∈ A₀.projLoansData, ∀ q ∈ A₁.projLoansData, p.1 ≠ q.1)
+    (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, ctx.resLoan ℓ v shr hv₁ ⊢ ctx.resLoan ℓ v shr hv₂)
+    (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
+    (hne : A₀.absId ≠ A₁.absId) (hm : LLBCSharp.MergeAbs A₀ A₁ A)
+    (huniq₀ : Ω_l.UniqueAbsAt A₀.absId) (huniq₁ : Ω_l.UniqueAbsAt A₁.absId)
+    (hfreshAbs : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshAbsId A.absId)
+    (hnoUncanc : ∀ ℓ, A₀.containsLoanMut ℓ = Bool.true → A₁.containsBorrowMut ℓ = Bool.true →
+      A.containsLoanMut ℓ = Bool.false)
+    (hnoUncancProj : ∀ (σ : SymId) (τ₀ τ₁ : Ty) (R₀ R₁ : List RegionVar),
+      LLBCSharp.AbsProj.projLoans σ τ₀ R₀ ∈ A₀.projs →
+      LLBCSharp.AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
+        LLBCSharp.AbsProj.projLoans σ τ₀ R₀ ∉ A.projs ∧
+        LLBCSharp.AbsProj.projBorrows σ τ₁ R₁ ∉ A.projs)
+    (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1)
+    (hdisjKeyPres : A₀.disjKeyPres A₁ = Bool.true)
+    (huniqProjCancel : A₀.uniqProjCancel A₁ = Bool.true)
+    (hnoBoth : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
+      ¬ (A₀.absId ∈ C.waitsOn ∧ A₁.absId ∈ C.waitsOn))
+    (hdisjWaits : ∀ w, w ∈ A₀.waitsOn → w ∉ A₁.waitsOn)
+    (hdisjPendingLoans : ∀ p ∈ A₀.pendingProjLoansData, ∀ q ∈ A₁.pendingProjLoansData, p.1 ≠ q.1)
+    (hdisjPendingBorrows : ∀ p ∈ A₀.pendingProjBorrowsData, ∀ q ∈ A₁.pendingProjBorrowsData, p.1 ≠ q.1)
+    (hnoReach : Ω_l.waitsReachable A₀.absId A₁.absId = Bool.false ∧
+      Ω_l.waitsReachable A₁.absId A₀.absId = Bool.false)
+    (hmergeWaiters : (Ω_l.abs.countP (fun C =>
+      C.absId != A₀.absId && C.absId != A₁.absId &&
+        (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId))) ≤ 1)
+    (hnoCancelBorrow : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, LLBCSharp.AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
+      (Val.borrowMut ℓ (.ignored τ) ∈ A₀.vals ∨ Val.borrowMut ℓ (.ignored τ) ∈ A₁.vals) →
+      Val.borrowMut ℓ (.ignored τ) ∈ A.vals)
+    (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, LLBCSharp.AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
+      (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
+      A.containsLoanMut ℓ = Bool.true) :
+    let Ω_r := ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll
+      A.absId A₁.absId).pushAbs A
+    OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
+        f_pool qTargets ls_pool L_ext S_ext Ω_l ρ -∗
+      LeanDev.ITree.Iris.wpMWith M Φ_panic
+        (LLBCSharp.synthesizeMergeAbsWaitsITree Ω_l A₀ A₁ A k_r ρ) Φ ={M}=∗
+      ∃ ctx' ρ' fracsAbsReq' fracsAbsOut',
+        ⌜Ω_r.WaitsOnWF ∧ Ω_r.PendingProjWF ∧
+          ρ'.vars = ρ.vars ∧ ctx' = mergeWaitsCtx ctx A₀ A₁ A⌝ ∗
+        OwnStateNested (GF := GF) γt M L S S_sym uMap bMap ctx' fracsEnv loanFracsEnv
+          fracsAbsReq' fracsAbsOut' f_pool qTargets ls_pool L_ext S_ext Ω_r ρ' ∗
+        LeanDev.ITree.Iris.wpMWith M Φ_panic (k_r ρ') Φ := by
+  intro Ω_r
+  let Ω₁ := Ω_l.removeAbs A₀.absId
+  let Ω₂ := Ω₁.removeAbs A₁.absId
+  let Ω_rw := (Ω₂.rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll A.absId A₁.absId
+  let ctx' := mergeWaitsCtx ctx A₀ A₁ A
+  have hmem₀ := List.mem_of_find?_eq_some hA₀
+  have hmem₁ := List.mem_of_find?_eq_some hA₁
+  have hmem₁' : A₁ ∈ Ω₁.abs := List.mem_filter.mpr ⟨hmem₁, by simp [hne.symm]⟩
+  iintro Hst Hwp
+  icases OwnStateNested.extract_pure $$ Hst with
+    ⟨⟨%hnd, %hsb_nd, %hsb_some, %hproj_some, %hls, %hcov, %hpool_res, %hshr_e, %hshr_a,
+      %hqt, %hS, %hval, %hagree, %hL_ext, %hS_ext, %hchildTys, %hremAbs⟩, Hst⟩
+  have hall : Ω_l.AllUniqueAbs := hnd
+  have hwf_wo' := LLBCSharp.StateRelITree.mergeAbsWaits_preserves_waitsOnWF
+    hall hA₀ hA₁ hne hm hfreshAbs hnoBoth hnoReach hwf_wo
+  have hwf_pp' := LLBCSharp.StateRelITree.mergeAbsWaits_preserves_pendingProjWF
+    hA₀ hA₁ hm huniq₀ huniq₁ hfreshAbs hnoCancelBorrow hnoCancelLoan hwf_pp hwf_wo
+  have hsameRank := LLBCSharp.waitsReachable_sameRank_of_noReach hall hwf_wo hne hnoReach
+  have hfreshΩ : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId → C.absId ≠ A.absId :=
+    fun C hC h0 h1 hCid =>
+      hfreshAbs ⟨C, List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hC, by simp [h0]⟩, by simp [h1]⟩, hCid⟩
+  have hnotA_mem : ∀ B ∈ Ω_l.abs, ∀ w ∈ B.waitsOn, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId :=
+    fun B hB w hw h0 h1 => by
+      obtain ⟨T, hT, rfl⟩ := hwf_wo.targets_exist B hB w hw
+      exact hfreshΩ T hT h0 h1
+  have hnotA₀ : A.absId ∉ A₀.waitsOn := fun h => by
+    by_cases h0 : A.absId = A₀.absId
+    · exact hwf_wo.irrefl A₀ hmem₀ (h0 ▸ h)
+    · by_cases h1 : A.absId = A₁.absId
+      · obtain ⟨rank, hrk, hreq⟩ := hsameRank
+        have := hrk A₀ hmem₀ A.absId h
+        rw [h1] at this; omega
+      · exact hnotA_mem A₀ hmem₀ A.absId h h0 h1 rfl
+  have hnotA₁ : A.absId ∉ A₁.waitsOn := fun h => by
+    by_cases h0 : A.absId = A₀.absId
+    · obtain ⟨rank, hrk, hreq⟩ := hsameRank
+      have := hrk A₁ hmem₁ A.absId h
+      rw [h0] at this; omega
+    · by_cases h1 : A.absId = A₁.absId
+      · exact hwf_wo.irrefl A₁ hmem₁ (h1 ▸ h)
+      · exact hnotA_mem A₁ hmem₁ A.absId h h0 h1 rfl
+  have hnd₁ : (Ω₁.abs.map LLBCSharp.RegionAbs.absId).Nodup :=
+    State.absIds_nodup_removeAbs hnd A₀.absId
+  have hfreshA₂ : A.absId ∉ Ω₂.abs.map LLBCSharp.RegionAbs.absId := fun hm_a => by
+    rcases List.mem_map.mp hm_a with ⟨B, hB, hBid⟩
+    exact hfreshAbs ⟨B, hB, hBid⟩
+  have hfreshA_rw : A.absId ∉ Ω_rw.abs.map LLBCSharp.RegionAbs.absId := by
+    rw [absIds_rewriteWaitsOnAll, absIds_rewriteWaitsOnAll]
+    exact hfreshA₂
+  have hnd_rw : (Ω_rw.abs.map LLBCSharp.RegionAbs.absId).Nodup := by
+    rw [absIds_rewriteWaitsOnAll, absIds_rewriteWaitsOnAll]
+    exact State.absIds_nodup_removeAbs hnd₁ A₁.absId
+  have hnd_r : (Ω_r.abs.map LLBCSharp.RegionAbs.absId).Nodup := by
+    change ((Ω_rw.abs ++ [A]).map LLBCSharp.RegionAbs.absId).Nodup
+    rw [List.map_append, List.map_cons, List.map_nil]
+    exact List.nodup_append.mpr ⟨hnd_rw, (List.nodup_cons.mpr ⟨by simp, List.nodup_nil⟩),
+      fun _ h₁ _ h₂ he => by
+        simp only [List.mem_singleton] at h₂; subst h₂; subst he; exact hfreshA_rw h₁⟩
+  unfold OwnStateNested
+  icases Hst with ⟨%edges, ⟨_, %hedges⟩, Henv, Habs, Hpool, Hsb⟩
+  have hneA_edges : ∀ e ∈ edges,
+      (e.prodId ≠ A₀.absId → e.prodId ≠ A₁.absId → e.prodId ≠ A.absId) ∧
+      (e.consId ≠ A₀.absId → e.consId ≠ A₁.absId → e.consId ≠ A.absId) := fun e he => by
+    obtain ⟨⟨P, hP, hPid⟩, ⟨C, hC, hCid, _⟩⟩ := hedges e he
+    exact ⟨fun h0 h1 hp => hfreshΩ P hP (hPid ▸ h0) (hPid ▸ h1) (hPid ▸ hp),
+      fun h0 h1 hc => hfreshΩ C hC (hCid ▸ h0) (hCid ▸ h1) (hCid ▸ hc)⟩
+  have hnoEdge01 : ∀ e ∈ edges,
+      ((e.prodId = A₀.absId ∨ e.prodId = A₁.absId) → e.consId ≠ A₀.absId ∧ e.consId ≠ A₁.absId) ∧
+      ((e.consId = A₀.absId ∨ e.consId = A₁.absId) → e.prodId ≠ A₀.absId ∧ e.prodId ≠ A₁.absId) := by
+    have hc_disj : ∀ e ∈ edges,
+        (e.consId = A₀.absId ∨ e.consId = A₁.absId) → e.prodId ≠ A₀.absId ∧ e.prodId ≠ A₁.absId := by
+      intro e he hcons
+      obtain ⟨_, ⟨C, hC, hCid, hPw⟩⟩ := hedges e he
+      have hdisj_w01 := hm.waitsOn_disjoint
+      rcases hcons with h0 | h1
+      · have hCA := LLBCSharp.eq_of_find?_of_countP_le_one hA₀ (hall.uniqueAbsAt A₀.absId) hC
+          (beq_iff_eq.mpr (hCid.trans h0))
+        subst hCA
+        exact ⟨fun h => hwf_wo.irrefl C hmem₀ (h ▸ hPw), fun h => hdisj_w01.2 (h ▸ hPw)⟩
+      · have hCA := LLBCSharp.eq_of_find?_of_countP_le_one hA₁ (hall.uniqueAbsAt A₁.absId) hC
+          (beq_iff_eq.mpr (hCid.trans h1))
+        subst hCA
+        exact ⟨fun h => hdisj_w01.1 (h ▸ hPw), fun h => hwf_wo.irrefl C hmem₁ (h ▸ hPw)⟩
+    intro e he
+    refine ⟨?_, hc_disj e he⟩
+    intro hprod
+    refine ⟨fun hc => ?_, fun hc => ?_⟩
+    · have hn := hc_disj e he (.inl hc)
+      rcases hprod with h | h
+      · exact hn.1 h
+      · exact hn.2 h
+    · have hn := hc_disj e he (.inr hc)
+      rcases hprod with h | h
+      · exact hn.1 h
+      · exact hn.2 h
+  let edges' := edges.map (remapMergeEdge A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length)
+  icases (OwnAbsListNested.focus_abs_join hnd hmem₀).mp $$ Habs with ⟨HA₀, Habs₁⟩
+  ihave Habs₁' : OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsAbsReq fracsAbsOut Ω₁.abs
+      (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs₁]
+  · dsimp only [Ω₁, LLBCSharp.State.removeAbs]; iexact Habs₁
+  icases (OwnAbsListNested.focus_abs_join hnd₁ hmem₁').mp $$ Habs₁' with ⟨HA₁, Hrest⟩
+  icases OwnAbsEntryNested.extract_dom_join $$ HA₀ with ⟨HA₀, ⟨%hqdom₀, %hfdom₀⟩⟩
+  icases OwnAbsEntryNested.extract_dom_join $$ HA₁ with ⟨HA₁, ⟨%hqdom₁, %hfdom₁⟩⟩
+  icases ownAbsEntryNested_extract_getBack $$ HA₀ with ⟨HA₀, %hget₀_some⟩
+  icases ownAbsEntryNested_extract_getBack $$ HA₁ with ⟨HA₁, %hget₁_some⟩
+  cases hget₀ : ρ.getBack A₀.absId with
+  | none => simp [hget₀] at hget₀_some
+  | some vb₀ =>
+  cases hget₁ : ρ.getBack A₁.absId with
+  | none => simp [hget₁] at hget₁_some
+  | some vb₁ =>
+  irevert Hwp
+  rw [synthesizeMergeAbsWaitsITree_eq_mergeAbsBackCore hm hnd hwf_wo hA₀ hA₁ hnotA₀ hnotA₁
+    hnotA_mem hchildTys hget₀ hget₁]
+  iintro Hwp
+  let back := mergeAbsBackCore A₀ A₁ A ctx.childTys vb₀ vb₁
+  let ρ' := remapWaitingBacksCore A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length
+    ctx.childTys Ω_l.abs (ρ.setBack A.absId back)
+  have hρ_vars : ρ'.vars = ρ.vars := by
+    have hloop : ∀ (xs : List RegionAbs) (σ_ρ : SemEnv Eff),
+        (remapWaitingBacksCore A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length
+          ctx.childTys xs σ_ρ).vars = σ_ρ.vars := by
+      intro xs
+      induction xs with
+      | nil => intro _; rfl
+      | cons C rest ih =>
+        intro σ_ρ; dsimp only [remapWaitingBacksCore]
+        rw [ih]; split
+        · cases σ_ρ.getBack C.absId <;> rfl
+        · rfl
+    exact (hloop Ω_l.abs (ρ.setBack A.absId back)).trans rfl
+  have hgetA' : ρ'.getBack A.absId = some back := by
+    dsimp only [ρ']
+    rw [remapWaitingBacksCore_getBack_eq_of_fresh _ _ _ _ _ A.absId Ω_l.abs _ hfreshΩ]
+    simp [SemEnv.getBack_setBack]
+  have hrem₁ : ∀ C ∈ Ω₂.abs, C.absId ≠ A.absId ∧
+      (∀ w ∈ C.waitsOn, w ≠ A₀.absId → w ≠ A₁.absId → w ≠ A.absId) ∧
+      C.inSlotData.Nodup ∧ C.pendingProjLoansData.Nodup ∧ C.waitsOn.Nodup ∧
+      ¬ (A₀.absId ∈ C.waitsOn ∧ A₁.absId ∈ C.waitsOn) ∧
+      (∀ v_back, ρ.getBack C.absId = some v_back →
+        if C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId then
+          let C_after := (C.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId
+          ρ'.getBack C.absId = some (remapMergedChildOutBackCore A.absId A₀.absId A₁.absId
+            (ctx.childTys A₀.absId).length (C.allInSlotData ctx.childTys)
+            (C_after.allInSlotData ctx'.childTys) v_back)
+        else ρ'.getBack C.absId = some v_back) := fun C hC => by
+    have hC_l : C ∈ Ω_l.abs := by
+      simp only [Ω₂, Ω₁, LLBCSharp.State.removeAbs, List.mem_filter] at hC; exact hC.1.1
+    have hne₀ : C.absId ≠ A₀.absId := by
+      simp only [Ω₂, Ω₁, LLBCSharp.State.removeAbs, List.mem_filter, bne_iff_ne] at hC; exact hC.1.2
+    have hne₁ : C.absId ≠ A₁.absId := by
+      simp only [Ω₂, Ω₁, LLBCSharp.State.removeAbs, List.mem_filter, bne_iff_ne] at hC; exact hC.2
+    have hneA : C.absId ≠ A.absId := hfreshΩ C hC_l hne₀ hne₁
+    refine ⟨hneA, fun w hw => hnotA_mem C hC_l w hw, hnd_in C hC_l, hnd_pendIn C hC_l,
+      hwf_wo.nodup C hC_l, hnoBoth C hC_l hne₀ hne₁, fun v_back hgb => ?_⟩
+    dsimp only [ρ']
+    rw [remapWaitingBacksCore_getBack_mem _ _ _ _ _ hnd hC_l hne₀ hne₁]
+    have hgb_set : (ρ.setBack A.absId back).getBack C.absId = some v_back := by
+      rw [SemEnv.getBack_setBack]; simp [hneA, hgb]
+    rw [hgb_set]
+    cases hcw : (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId) <;> rfl
+  have hdlm := abs_disj_loansMut_of_unique hulm hnd hmem₀ hmem₁ hne
+  have hdbm := abs_disj_borrowsMut_of_unique hubm hnd hmem₀ hmem₁ hne
+  have hnd_inA : A.inSlotData.Nodup :=
+    mergeAbs_inSlotData_nodup hm (hnd_in A₀ hmem₀) (hnd_in A₁ hmem₁) hdlm hdisjProjLoans
+  have hnd_outA : A.outSlotData.Nodup :=
+    mergeAbs_outSlotData_nodup hm (hnd_out A₀ hmem₀) (hnd_out A₁ hmem₁) hdbm hdisjProjBorrows
+  have hpend_eq := MergeAbs.pendingProj_eq_append hm
+  have hnd_pendInA : A.pendingProjLoansData.Nodup := by
+    rw [hpend_eq.1]
+    exact list_nodup_append_disj_key Prod.fst (hnd_pendIn A₀ hmem₀) (hnd_pendIn A₁ hmem₁) hdisjPendingLoans
+  have hnd_pendOutA : A.pendingProjBorrowsData.Nodup := by
+    rw [hpend_eq.2]
+    exact list_nodup_append_disj_key Prod.fst (hnd_pendOut A₀ hmem₀) (hnd_pendOut A₁ hmem₁) hdisjPendingBorrows
+  have hwaits_eq : A.waitsOn = A₀.waitsOn ++ A₁.waitsOn := MergeAbs.waitsOn_eq_append hm
+    (hwf_wo.nodup A₀ hmem₀) (hwf_wo.nodup A₁ hmem₁) hdisjWaits
+    (hwf_wo.irrefl A₀ hmem₀) (hwf_wo.irrefl A₁ hmem₁)
+    hnotA₀ hnotA₁
+  have hnd_wA : A.waitsOn.Nodup := by
+    rw [hwaits_eq]
+    exact List.nodup_append.mpr ⟨hwf_wo.nodup A₀ hmem₀, hwf_wo.nodup A₁ hmem₁,
+      fun w hw0 w' hw1 heq => hdisjWaits w hw0 (heq ▸ hw1)⟩
+  have hnd_allIn₀ := allInSlotData_nodup_of ctx.childTys (hnd_in A₀ hmem₀) (hnd_pendIn A₀ hmem₀) (hwf_wo.nodup A₀ hmem₀)
+  have hnd_allIn₁ := allInSlotData_nodup_of ctx.childTys (hnd_in A₁ hmem₁) (hnd_pendIn A₁ hmem₁) (hwf_wo.nodup A₁ hmem₁)
+  have hnd_allInA := allInSlotData_nodup_of ctx'.childTys hnd_inA hnd_pendInA hnd_wA
+  have hnd_allOut₀ := allOutSlotData_nodup_of (hnd_out A₀ hmem₀) (hnd_pendOut A₀ hmem₀)
+  have hnd_allOut₁ := allOutSlotData_nodup_of (hnd_out A₁ hmem₁) (hnd_pendOut A₁ hmem₁)
+  have hnd_allOutA := allOutSlotData_nodup_of hnd_outA hnd_pendOutA
+  have hnoUncanc' : ∀ ℓ, A₀.containsLoanMut ℓ = Bool.true → A₁.containsBorrowMut ℓ = Bool.true →
+      A.containsLoanMut ℓ = Bool.false ∧ A.containsBorrowMut ℓ = Bool.false := fun ℓ hlm0 hbm1 => by
+    have hna_lm := hnoUncanc ℓ hlm0 hbm1
+    refine ⟨hna_lm, ?_⟩
+    have hndA : Ω_l.abs.Nodup :=
+      List.Pairwise.of_map LLBCSharp.RegionAbs.absId (fun {_ _} h he => h (congrArg _ he)) hnd
+    have hneA : A₀ ≠ A₁ := fun h => hne (congrArg LLBCSharp.RegionAbs.absId h)
+    have hsum := list_sum_add_of_nodup (LLBCSharp.RegionAbs.countBorrowMut ℓ) hndA hmem₀ hmem₁ hneA
+    have hamo := (hubm ℓ).2.2.1
+    change (Ω_l.abs.map (LLBCSharp.RegionAbs.countBorrowMut ℓ)).sum ≤ 1 at hamo
+    have hc1 := regionAbs_containsBorrowMut_pos hbm1
+    have hc0_le : A₀.countBorrowMut ℓ = 0 := by omega
+    have hbm0 : A₀.containsBorrowMut ℓ = Bool.false := by
+      rw [Bool.eq_false_iff]; intro h; have := regionAbs_containsBorrowMut_pos h; omega
+    have hc1_le : A₁.countBorrowMut ℓ ≤ 1 := by omega
+    exact MergeAbs.containsBorrowMut_false_of_cancel hm hbm0 hc1_le hlm0 hna_lm
+  have hback_rel : ∀ vb₀' vb₁' : BackClosure Eff,
+      ρ.getBack A₀.absId = some vb₀' → ρ.getBack A₁.absId = some vb₁' →
+      ρ'.getBack A.absId = some (mergeAbsBackCore A₀ A₁ A ctx.childTys vb₀' vb₁') := fun vb₀' vb₁' h0 h1 => by
+    rw [hget₀] at h0; cases h0
+    rw [hget₁] at h1; cases h1
+    exact hgetA'
+  let rem₁ : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ then none else fracsAbsOut A₁.absId ℓ
+  let keep₁ : FracMap := fun ℓ => if A.containsBorrowShrRes ℓ then fracsAbsOut A₁.absId ℓ else none
+  let fracsAbsReq' : AbsId → FracMap := fun a =>
+    if a == A.absId then FracMap.add (fun ℓ => optQpSub (fracsAbsReq A₀.absId ℓ) (rem₁ ℓ)) (fracsAbsReq A₁.absId)
+    else fracsAbsReq a
+  let fracsAbsOut' : AbsId → FracMap := fun a =>
+    if a == A.absId then FracMap.add (fracsAbsOut A₀.absId) keep₁ else fracsAbsOut a
+  have hf1_split : ∀ ℓ, fracsAbsOut A₁.absId ℓ = optQpAdd (rem₁ ℓ) (keep₁ ℓ) := fun ℓ => by
+    simp only [rem₁, keep₁]; split <;> simp
+  have hrem₁_loanShr : ∀ ℓ, (rem₁ ℓ).isSome = Bool.true → A₀.containsLoanShr ℓ = Bool.true := fun ℓ hs => by
+    simp only [rem₁] at hs; split at hs
+    · simp at hs
+    · rename_i hA
+      rw [hfdom₁ ℓ] at hs
+      exact MergeAbs.containsBorrowShrRes_cancel_imp_loanShr hm hs (Bool.eq_false_iff.mpr hA)
+  have hrem₁_none : ∀ ℓ, A₀.containsLoanShr ℓ = Bool.false → rem₁ ℓ = none := fun ℓ h =>
+    Option.not_isSome_iff_eq_none.mp (fun hs => by rw [hrem₁_loanShr ℓ (by simpa using hs)] at h; cases h)
+  have hqreq_none : ∀ {B : RegionAbs} {fr : FracMap},
+      (∀ ℓ, (fr ℓ).isSome = Bool.true → B.containsLoanShr ℓ = Bool.true) →
+      ∀ ℓ, B.containsLoanShr ℓ = Bool.false → fr ℓ = none := fun hd ℓ h =>
+    Option.not_isSome_iff_eq_none.mp (fun hs => by rw [hd ℓ (by simpa using hs)] at h; cases h)
+  have hfold_rw : ∀ fr : AbsId → FracMap, foldAbsFrac Ω_rw.abs fr = foldAbsFrac Ω₂.abs fr := fun fr => by
+    have hrew : ∀ (xs : List RegionAbs) (a b : AbsId),
+        foldAbsFrac (xs.map (·.rewriteWaitsOn a b)) fr = foldAbsFrac xs fr := by
+      intro xs a b
+      induction xs with
+      | nil => rfl
+      | cons B Bs ih =>
+        rw [List.map_cons, foldAbsFrac]; dsimp only [List.foldr_cons]
+        rw [show (B.rewriteWaitsOn a b).absId = B.absId from rfl]
+        exact congrArg ((fr B.absId).add ·) ih
+    dsimp only [Ω_rw, LLBCSharp.State.rewriteWaitsOnAll]
+    rw [hrew, hrew]
+  have hfold_l : foldAbsFrac Ω_l.abs fracsAbsOut =
+      FracMap.add (FracMap.add (fracsAbsOut A₀.absId) (fracsAbsOut A₁.absId)) (foldAbsFrac Ω₂.abs fracsAbsOut) := by
+    have hf0 := foldAbsFrac_removeAbs fracsAbsOut hmem₀ hnd
+    have hf1 := foldAbsFrac_removeAbs fracsAbsOut hmem₁' hnd₁
+    dsimp only [Ω₂, Ω₁, LLBCSharp.State.removeAbs] at hf0 hf1 ⊢
+    rw [hf0, hf1, FracMap.add_assoc]
+  have hfold_r : foldAbsFrac Ω_r.abs fracsAbsOut' =
+      FracMap.add (foldAbsFrac Ω₂.abs fracsAbsOut) (FracMap.add (fracsAbsOut A₀.absId) keep₁) := by
+    change foldAbsFrac (Ω_rw.abs ++ [A]) fracsAbsOut' = _
+    rw [foldAbsFrac_append, foldAbsFrac_cons, foldAbsFrac_nil, FracMap.add_empty]
+    have hcon : foldAbsFrac Ω_rw.abs fracsAbsOut' = foldAbsFrac Ω_rw.abs fracsAbsOut := by
+      apply foldAbsFrac_congr; intro B hB
+      have hneB : B.absId ≠ A.absId := fun he => hfreshA_rw (he ▸ List.mem_map_of_mem hB)
+      simp [fracsAbsOut', hneB]
+    rw [hcon, hfold_rw]; simp [fracsAbsOut']
+  have hFt : ∀ ℓ,
+      FracMap.add f_pool (FracMap.add (foldEnvFrac Ω_l.env fracsEnv) (foldAbsFrac Ω_l.abs fracsAbsOut)) ℓ =
+      optQpAdd (FracMap.add f_pool (FracMap.add (foldEnvFrac Ω_r.env fracsEnv) (foldAbsFrac Ω_r.abs fracsAbsOut')) ℓ)
+        (rem₁ ℓ) := by
+    intro ℓ
+    have henv_r : Ω_r.env = Ω_l.env := rfl
+    simp only [FracMap.add_apply, henv_r]
+    rw [congrFun hfold_l ℓ, congrFun hfold_r ℓ, FracMap.add_apply, FracMap.add_apply,
+      FracMap.add_apply, hf1_split ℓ]
+    have harr : ∀ a b c d e f2 : Option ShrFrac,
+        optQpAdd a (optQpAdd b (optQpAdd (optQpAdd c (optQpAdd d e)) f2)) =
+        optQpAdd (optQpAdd a (optQpAdd b (optQpAdd f2 (optQpAdd c e)))) d :=
+      fun a b c d e f2 => by
+        have h_inner : optQpAdd (optQpAdd c (optQpAdd d e)) f2 =
+            optQpAdd (optQpAdd f2 (optQpAdd c e)) d := by
+          rw [optQpAdd_comm _ f2]
+          have hc : optQpAdd c (optQpAdd d e) = optQpAdd (optQpAdd c e) d := by
+            rw [optQpAdd_assoc, optQpAdd_comm d e, ← optQpAdd_assoc]
+          rw [hc, ← optQpAdd_assoc]
+        have h_outer := congrArg (fun x => optQpAdd a (optQpAdd b x)) h_inner
+        exact h_outer.trans (by
+          rw [← optQpAdd_assoc b _ d, ← optQpAdd_assoc a _ d])
+    exact harr _ _ _ _ _ _
+  have hmemR : ∀ {B}, B ∈ Ω_r.abs ↔ (B ∈ Ω_rw.abs ∨ B = A) := fun {B} => by
+    change B ∈ Ω_rw.abs ++ [A] ↔ _
+    simp only [List.mem_append, List.mem_singleton]
+  have hmem_rw : ∀ {B}, B ∈ Ω_rw.abs ↔
+      ∃ C ∈ Ω₂.abs, B = (C.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId := by
+    intro B; simp only [Ω_rw, LLBCSharp.State.rewriteWaitsOnAll, List.mem_map]
+    constructor
+    · rintro ⟨C1, ⟨C0, hC0, rfl⟩, rfl⟩; exact ⟨C0, hC0, rfl⟩
+    · rintro ⟨C0, hC0, rfl⟩; exact ⟨C0.rewriteWaitsOn A.absId A₀.absId, ⟨C0, hC0, rfl⟩, rfl⟩
+  have hmem₂ : ∀ {B}, B ∈ Ω₂.abs ↔ (B ∈ Ω_l.abs ∧ B.absId ≠ A₀.absId ∧ B.absId ≠ A₁.absId) := by
+    intro B; simp only [Ω₂, Ω₁, LLBCSharp.State.removeAbs, List.mem_filter, bne_iff_ne]
+    exact ⟨fun ⟨⟨a, b⟩, c⟩ => ⟨a, b, c⟩, fun ⟨a, b, c⟩ => ⟨⟨a, b⟩, c⟩⟩
+  have hedges' : HandoffEdgesWF Ω_r edges' := by
+    intro e' he'
+    obtain ⟨e, he, rfl⟩ := List.mem_map.mp he'
+    obtain ⟨⟨P, hP, hPid⟩, ⟨C, hC, hCid, hPw⟩⟩ := hedges e he
+    have hno := hnoEdge01 e he
+    refine ⟨?_, ?_⟩
+    · by_cases hp0 : e.prodId = A₀.absId
+      · simp only [remapMergeEdge, beq_iff_eq.mpr hp0, Bool.true_or, ↓reduceIte]
+        exact ⟨A, hmemR.mpr (.inr rfl), rfl⟩
+      · by_cases hp1 : e.prodId = A₁.absId
+        · simp only [remapMergeEdge, beq_false_of_ne hp0, beq_iff_eq.mpr hp1, Bool.false_or, ↓reduceIte]
+          exact ⟨A, hmemR.mpr (.inr rfl), rfl⟩
+        · have hp_f : (e.prodId == A₀.absId || e.prodId == A₁.absId) = Bool.false := by
+            simp [beq_false_of_ne, hp0, hp1]
+          have hP2 : P ∈ Ω₂.abs := hmem₂.mpr ⟨hP, hPid ▸ hp0, hPid ▸ hp1⟩
+          simp only [remapMergeEdge, hp_f, Bool.false_eq_true, ↓reduceIte]
+          exact ⟨(P.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId,
+            hmemR.mpr (.inl (hmem_rw.mpr ⟨P, hP2, rfl⟩)), hPid⟩
+    · by_cases hc0 : e.consId = A₀.absId
+      · have hno_p := hno.2 (.inl hc0)
+        have hp_f : (e.prodId == A₀.absId || e.prodId == A₁.absId) = Bool.false := by
+          simp [beq_false_of_ne, hno_p.1, hno_p.2]
+        simp only [remapMergeEdge, beq_iff_eq.mpr hc0, Bool.true_or, hp_f, ↓reduceIte, Bool.false_eq_true]
+        refine ⟨A, hmemR.mpr (.inr rfl), rfl, ?_⟩
+        rw [hwaits_eq, List.mem_append]
+        have hCA := LLBCSharp.eq_of_find?_of_countP_le_one hA₀ (hall.uniqueAbsAt A₀.absId) hC
+          (beq_iff_eq.mpr (hCid.trans hc0))
+        subst hCA; exact .inl hPw
+      · by_cases hc1 : e.consId = A₁.absId
+        · have hno_p := hno.2 (.inr hc1)
+          have hp_f : (e.prodId == A₀.absId || e.prodId == A₁.absId) = Bool.false := by
+            simp [beq_false_of_ne, hno_p.1, hno_p.2]
+          simp only [remapMergeEdge, beq_false_of_ne hc0, beq_iff_eq.mpr hc1, Bool.false_or, hp_f,
+            ↓reduceIte, Bool.false_eq_true]
+          refine ⟨A, hmemR.mpr (.inr rfl), rfl, ?_⟩
+          rw [hwaits_eq, List.mem_append]
+          have hCA := LLBCSharp.eq_of_find?_of_countP_le_one hA₁ (hall.uniqueAbsAt A₁.absId) hC
+            (beq_iff_eq.mpr (hCid.trans hc1))
+          subst hCA; exact .inr hPw
+        · have hc_f : (e.consId == A₀.absId || e.consId == A₁.absId) = Bool.false := by
+            simp [beq_false_of_ne, hc0, hc1]
+          have hC2 : C ∈ Ω₂.abs := hmem₂.mpr ⟨hC, hCid ▸ hc0, hCid ▸ hc1⟩
+          refine ⟨(C.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId,
+            hmemR.mpr (.inl (hmem_rw.mpr ⟨C, hC2, rfl⟩)), by simp [remapMergeEdge, hc_f, hCid], ?_⟩
+          dsimp only [LLBCSharp.RegionAbs.rewriteWaitsOn, remapMergeEdge]
+          simp only [List.mem_map]
+          refine ⟨if e.prodId == A₀.absId then A.absId else e.prodId, ⟨e.prodId, hPw, rfl⟩, ?_⟩
+          by_cases h0 : e.prodId = A₀.absId
+          · simp [h0]
+          · by_cases h1 : e.prodId = A₁.absId
+            · simp [h1, hne.symm]
+            · simp [h0, h1]
+  have hfind_st : ∀ ℓ, Ω_r.findSharedLoanVal? ℓ = Ω_l.findSharedLoanVal? ℓ := fun ℓ => by
+    have h1 := findSharedLoanVal?_mergeAbs hall hu hA₀ hA₁ hne hm ℓ
+    have heq_rw : Ω_rw.abs.findSome? (fun B => B.vals.findSome? (LLBCSharp.Val.findSharedLoan? ℓ)) =
+        Ω₂.abs.findSome? (fun B => B.vals.findSome? (LLBCSharp.Val.findSharedLoan? ℓ)) := by
+      dsimp only [Ω_rw, LLBCSharp.State.rewriteWaitsOnAll]
+      rw [findSome?_rewriteWaitsOnAll, findSome?_rewriteWaitsOnAll]
+    dsimp only [Ω_r, LLBCSharp.State.findSharedLoanVal?, LLBCSharp.State.pushAbs]
+    dsimp only [LLBCSharp.State.findSharedLoanVal?, LLBCSharp.State.pushAbs] at h1
+    rw [List.findSome?_append, heq_rw, ← List.findSome?_append]
+    exact h1
+  have hcl_imp : ∀ ℓ, Ω_r.containsLoanShr ℓ → Ω_l.containsLoanShr ℓ := by
+    rintro ℓ (h | ⟨B, hB, hc⟩)
+    · exact .inl h
+    · rcases hmemR.mp hB with hB_rw | rfl
+      · obtain ⟨C, hC2, rfl⟩ := hmem_rw.mp hB_rw
+        exact .inr ⟨C, (hmem₂.mp hC2).1, hc⟩
+      · rcases MergeAbs.containsLoanShr_imp hm hc with h0 | h1
+        · exact .inr ⟨A₀, hmem₀, h0⟩
+        · exact .inr ⟨A₁, hmem₁, h1⟩
+  have hclm_imp : ∀ ℓ, Ω_r.containsLoanMut ℓ → Ω_l.containsLoanMut ℓ := by
+    rintro ℓ (h | ⟨B, hB, hc⟩)
+    · exact .inl h
+    · rcases hmemR.mp hB with hB_rw | rfl
+      · obtain ⟨C, hC2, rfl⟩ := hmem_rw.mp hB_rw
+        exact .inr ⟨C, (hmem₂.mp hC2).1, hc⟩
+      · rcases MergeAbs.containsLoanMut_imp hm hc with h0 | h1
+        · exact .inr ⟨A₀, hmem₀, h0⟩
+        · exact .inr ⟨A₁, hmem₁, h1⟩
+  have hcbr_imp : ∀ ℓ, Ω_l.containsBorrowShrRes ℓ → ¬ Ω_l.containsLoanShr ℓ → Ω_r.containsBorrowShrRes ℓ := by
+    rintro ℓ (h | ⟨B, hB, hc⟩) hns
+    · exact .inl h
+    · by_cases h0 : B.absId = A₀.absId
+      · rw [LLBCSharp.eq_of_find?_of_countP_le_one hA₀ (hall.uniqueAbsAt A₀.absId) hB (beq_iff_eq.mpr h0)] at hc
+        exact .inr ⟨A, hmemR.mpr (.inr rfl), MergeAbs.containsBorrowShrRes_left hm hc⟩
+      · by_cases h1 : B.absId = A₁.absId
+        · rw [LLBCSharp.eq_of_find?_of_countP_le_one hA₁ (hall.uniqueAbsAt A₁.absId) hB (beq_iff_eq.mpr h1)] at hc
+          have hnls₀ : A₀.containsLoanShr ℓ = Bool.false :=
+            Bool.eq_false_iff.mpr fun hls0 => hns (.inr ⟨A₀, hmem₀, hls0⟩)
+          exact .inr ⟨A, hmemR.mpr (.inr rfl),
+            MergeAbs.containsBorrowShrRes_left_or_right_of_no_loanShr hm hnls₀ hc⟩
+        · exact .inr ⟨(B.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId,
+            hmemR.mpr (.inl (hmem_rw.mpr ⟨B, hmem₂.mpr ⟨hB, h0, h1⟩, rfl⟩)), hc⟩
+  have hcl_pin : ∀ ℓ, Ω_l.containsLoan ℓ → ¬ Ω_l.containsLoanShr ℓ → ¬ Ω_l.containsLoanMut ℓ →
+      Ω_r.containsLoan ℓ := by
+    rintro ℓ (h | ⟨B, hB, hc⟩) hns hnm
+    · exact .inl h
+    · have hnls₀ : A₀.containsLoanShr ℓ = Bool.false :=
+        Bool.eq_false_iff.mpr fun h => hns (.inr ⟨A₀, hmem₀, h⟩)
+      have hnlm₀ : A₀.containsLoanMut ℓ = Bool.false :=
+        Bool.eq_false_iff.mpr fun h => hnm (.inr ⟨A₀, hmem₀, h⟩)
+      have hbor : B.containsBorrowShrRes ℓ = Bool.true ∨ B.containsBorrowMut ℓ = Bool.true ∨
+          B.containsKeyPresLoan ℓ = Bool.true := by
+        simp only [LLBCSharp.RegionAbs.containsLoan, LLBCSharp.RegionAbs.containsValsLoan,
+          Bool.or_eq_true] at hc
+        rcases hc with hv | hk
+        · obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp hv
+          rcases LLBCSharp.Val.containsLoan_iff_four.mp hcw with h1 | h2 | h3 | h4
+          · exact absurd (.inr ⟨B, hB, List.any_eq_true.mpr ⟨w, hw, h1⟩⟩) hns
+          · exact .inl (List.any_eq_true.mpr ⟨w, hw, h2⟩)
+          · exact absurd (.inr ⟨B, hB, List.any_eq_true.mpr ⟨w, hw, h3⟩⟩) hnm
+          · exact .inr (.inl (List.any_eq_true.mpr ⟨w, hw, h4⟩))
+        · exact .inr (.inr hk)
+      have hA_loan : ∀ {ℓ'},
+          (A.containsBorrowShrRes ℓ' = Bool.true ∨ A.containsBorrowMut ℓ' = Bool.true ∨
+            A.containsKeyPresLoan ℓ' = Bool.true) → A.containsLoan ℓ' = Bool.true := by
+        intro ℓ' h_any
+        simp only [LLBCSharp.RegionAbs.containsLoan, LLBCSharp.RegionAbs.containsValsLoan, Bool.or_eq_true]
+        rcases h_any with h_bsr | h_bm | h_kp
+        · obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp h_bsr
+          exact .inl (List.any_eq_true.mpr ⟨w, hw, LLBCSharp.Val.containsLoan_iff_four.mpr (.inr (.inl hcw))⟩)
+        · obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp h_bm
+          exact .inl (List.any_eq_true.mpr ⟨w, hw, LLBCSharp.Val.containsLoan_iff_four.mpr (.inr (.inr (.inr hcw)))⟩)
+        · exact .inr h_kp
+      by_cases h0 : B.absId = A₀.absId
+      · rw [LLBCSharp.eq_of_find?_of_countP_le_one hA₀ (hall.uniqueAbsAt A₀.absId) hB (beq_iff_eq.mpr h0)] at hbor
+        refine .inr ⟨A, hmemR.mpr (.inr rfl), hA_loan ?_⟩
+        rcases hbor with h2 | h4 | h5
+        · exact .inl (mergeAbs_containsBorrowShrRes_left hm h2)
+        · exact .inr (.inl (MergeAbs.containsBorrowMut_left_or_right hm hnlm₀ (.inl h4)))
+        · exact .inr (.inr (mergeAbs_containsKeyPresLoan_of hm (.inl h5)))
+      · by_cases h1 : B.absId = A₁.absId
+        · rw [LLBCSharp.eq_of_find?_of_countP_le_one hA₁ (hall.uniqueAbsAt A₁.absId) hB (beq_iff_eq.mpr h1)] at hbor
+          refine .inr ⟨A, hmemR.mpr (.inr rfl), hA_loan ?_⟩
+          rcases hbor with h2 | h4 | h5
+          · exact .inl (MergeAbs.containsBorrowShrRes_left_or_right_of_no_loanShr hm hnls₀ h2)
+          · exact .inr (.inl (MergeAbs.containsBorrowMut_left_or_right hm hnlm₀ (.inr h4)))
+          · exact .inr (.inr (mergeAbs_containsKeyPresLoan_of hm (.inr h5)))
+        · exact .inr ⟨(B.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId,
+            hmemR.mpr (.inl (hmem_rw.mpr ⟨B, hmem₂.mpr ⟨hB, h0, h1⟩, rfl⟩)), hc⟩
+  have hsb_perm : (stateValSymBs Ω_r).Perm (stateValSymBs Ω_l) := by
+    have hp0 : (Ω_l.abs.flatMap fun B => B.vals.flatMap valAllSymBs).Perm
+        (A₀.vals.flatMap valAllSymBs ++ Ω₁.abs.flatMap fun B => B.vals.flatMap valAllSymBs) := by
+      have hfm : ∀ {B : RegionAbs} {xs : List RegionAbs}, (xs.map RegionAbs.absId).Nodup → B ∈ xs →
+          (xs.flatMap fun C => C.vals.flatMap valAllSymBs).Perm
+            (B.vals.flatMap valAllSymBs ++ ((xs.filter (·.absId != B.absId)).flatMap fun C => C.vals.flatMap valAllSymBs)) := by
+        intro B xs hnd_x hB_x
+        induction xs with
+        | nil => cases hB_x
+        | cons C cs ih =>
+          obtain ⟨hC_not, hnd_cs⟩ := List.nodup_cons.mp hnd_x
+          rcases List.mem_cons.mp hB_x with rfl | hB_cs
+          · have hf : cs.filter (·.absId != B.absId) = cs :=
+              List.filter_eq_self.mpr fun D hD => bne_iff_ne.mpr fun h => hC_not (h ▸ List.mem_map_of_mem hD)
+            rw [List.filter_cons, bne_self_eq_false]; simp [hf]
+          · have hneCB : C.absId ≠ B.absId := fun h => hC_not (h ▸ List.mem_map_of_mem hB_cs)
+            rw [List.filter_cons]; simp only [bne_iff_ne.mpr hneCB, ↓reduceIte, List.flatMap_cons]
+            exact ((ih hnd_cs hB_cs).append_left _).trans (List.perm_append_comm_assoc _ _ _)
+      exact hfm hnd hmem₀
+    have hp1 : (Ω₁.abs.flatMap fun B => B.vals.flatMap valAllSymBs).Perm
+        (A₁.vals.flatMap valAllSymBs ++ Ω₂.abs.flatMap fun B => B.vals.flatMap valAllSymBs) := by
+      have hfm : ∀ {B : RegionAbs} {xs : List RegionAbs}, (xs.map RegionAbs.absId).Nodup → B ∈ xs →
+          (xs.flatMap fun C => C.vals.flatMap valAllSymBs).Perm
+            (B.vals.flatMap valAllSymBs ++ ((xs.filter (·.absId != B.absId)).flatMap fun C => C.vals.flatMap valAllSymBs)) := by
+        intro B xs hnd_x hB_x
+        induction xs with
+        | nil => cases hB_x
+        | cons C cs ih =>
+          obtain ⟨hC_not, hnd_cs⟩ := List.nodup_cons.mp hnd_x
+          rcases List.mem_cons.mp hB_x with rfl | hB_cs
+          · have hf : cs.filter (·.absId != B.absId) = cs :=
+              List.filter_eq_self.mpr fun D hD => bne_iff_ne.mpr fun h => hC_not (h ▸ List.mem_map_of_mem hD)
+            rw [List.filter_cons, bne_self_eq_false]; simp [hf]
+          · have hneCB : C.absId ≠ B.absId := fun h => hC_not (h ▸ List.mem_map_of_mem hB_cs)
+            rw [List.filter_cons]; simp only [bne_iff_ne.mpr hneCB, ↓reduceIte, List.flatMap_cons]
+            exact ((ih hnd_cs hB_cs).append_left _).trans (List.perm_append_comm_assoc _ _ _)
+      exact hfm hnd₁ hmem₁'
+    have hrw_fm : (Ω_rw.abs.flatMap fun B => B.vals.flatMap valAllSymBs) =
+        (Ω₂.abs.flatMap fun B => B.vals.flatMap valAllSymBs) := by
+      dsimp only [Ω_rw, LLBCSharp.State.rewriteWaitsOnAll]
+      simp [List.flatMap_map]
+    have habs_perm : (Ω_r.abs.flatMap fun B => B.vals.flatMap valAllSymBs).Perm
+        (Ω_l.abs.flatMap fun B => B.vals.flatMap valAllSymBs) := by
+      change ((Ω_rw.abs ++ [A]).flatMap fun B => B.vals.flatMap valAllSymBs).Perm _
+      rw [List.flatMap_append, List.flatMap_cons, List.flatMap_nil, List.append_nil, hrw_fm]
+      refine (List.perm_append_comm.trans ?_).trans hp0.symm
+      exact ((MergeAbs.vals_symBs_perm' hm).append_right _).trans
+        (by rw [List.append_assoc]; exact hp1.symm.append_left _)
+    exact habs_perm.append_left _
+  have hproj_some' : ∀ B ∈ Ω_r.abs, ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+    intro B hB p hp hnp
+    rcases hmemR.mp hB with hB_rw | rfl
+    · obtain ⟨C, hC2, rfl⟩ := hmem_rw.mp hB_rw
+      exact hproj_some C (hmem₂.mp hC2).1 p hp hnp
+    · rcases MergeAbs.projs_mem hm hp with hp0 | hp1
+      · exact hproj_some A₀ hmem₀ p hp0 hnp
+      · exact hproj_some A₁ hmem₁ p hp1 hnp
+  ihave HA_raw : OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ' ctx' (fracsAbsReq' A.absId) (fracsAbsOut' A.absId) A
+      (((edgesExtraOuts edges A₀.absId).map fun p => (p.1, fun outs => p.2 (outs.take (ctx.childTys A₀.absId).length))) ++
+       ((edgesExtraOuts edges A₁.absId).map fun p => (p.1, fun outs => p.2 (outs.drop (ctx.childTys A₀.absId).length))))
+      (edgesExtraIns edges A₀.absId ++ edgesExtraIns edges A₁.absId) $$ [HA₀ HA₁]
+  · simp only [fracsAbsReq', fracsAbsOut', beq_self_eq_true, ↓reduceIte]
+    iapply (OwnAbsEntryNested.mergeAbsWaits hm
+      (hwf_wo.irrefl A₀ hmem₀) (hwf_wo.irrefl A₁ hmem₁)
+      hnotA₀ hnotA₁
+      hdisjWaits (hwf_wo.nodup A₀ hmem₀) (hwf_wo.nodup A₁ hmem₁)
+      hnd_allIn₀ hnd_allIn₁ hnd_allInA hnd_allOut₀ hnd_allOut₁ hnd_allOutA
+      hnoUncanc' hnoUncancProj hdbm hdisjProjBorrows hdisjKeyPres huniqProjCancel
+      hresLoan_indep hback_rel)
+    isplitl [HA₀]
+    · iexact HA₀
+    · iexact HA₁
+  ihave HA_tgt := (OwnAbsEntryNested.remapExtraOutTarget (GF := GF)
+    (fun cid => if cid == A₀.absId || cid == A₁.absId then A.absId else cid)) $$ HA_raw
+  let l_out : List (AbsId × (List DataVal → IProp GF)) :=
+    ((edgesExtraOuts edges A₀.absId).map fun (p : AbsId × (List DataVal → IProp GF)) =>
+        (p.1, fun (outs : List DataVal) => p.2 (outs.take (ctx.childTys A₀.absId).length))) ++
+      ((edgesExtraOuts edges A₁.absId).map fun (p : AbsId × (List DataVal → IProp GF)) =>
+        (p.1, fun (outs : List DataVal) => p.2 (outs.drop (ctx.childTys A₀.absId).length)))
+  have hp_out_A : (l_out.map fun (p : AbsId × (List DataVal → IProp GF)) =>
+      (if p.1 == A₀.absId || p.1 == A₁.absId then A.absId else p.1, p.2)).Perm
+      (edgesExtraOuts edges' A.absId) := by
+    have hmap_id : (l_out.map fun (p : AbsId × (List DataVal → IProp GF)) =>
+        (if p.1 == A₀.absId || p.1 == A₁.absId then A.absId else p.1, p.2)) = l_out := by
+      refine (List.map_congr_left fun (p : AbsId × (List DataVal → IProp GF)) hp => ?_).trans (List.map_id _)
+      have hnc : p.1 ≠ A₀.absId ∧ p.1 ≠ A₁.absId := by
+        simp only [l_out, List.mem_append, List.mem_map, edgesExtraOuts, List.mem_filter] at hp
+        rcases hp with ⟨q, ⟨e, ⟨he, hpe⟩, hq_eq⟩, hp_eq⟩ | ⟨q, ⟨e, ⟨he, hpe⟩, hq_eq⟩, hp_eq⟩
+        · have h1 : p.1 = e.consId :=
+            (congrArg Prod.fst hp_eq).symm.trans (congrArg Prod.fst hq_eq).symm
+          rw [h1]; exact (hnoEdge01 e he).1 (.inl (beq_iff_eq.mp hpe))
+        · have h1 : p.1 = e.consId :=
+            (congrArg Prod.fst hp_eq).symm.trans (congrArg Prod.fst hq_eq).symm
+          rw [h1]; exact (hnoEdge01 e he).1 (.inr (beq_iff_eq.mp hpe))
+      simp [beq_false_of_ne, hnc.1, hnc.2]
+    rw [hmap_id]
+    exact (edgesExtraOuts_remapMergeEdge_new A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length
+      hne hneA_edges (fun e he => (hnoEdge01 e he).1)).symm
+  have hp_in_A : (edgesExtraIns edges A₀.absId ++ edgesExtraIns edges A₁.absId).Perm (edgesExtraIns edges' A.absId) :=
+    (edgesExtraIns_remapMergeEdge_new A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length
+      hne hneA_edges (fun e he => (hnoEdge01 e he).2)).symm
+  ihave HA : OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ' ctx' (fracsAbsReq' A.absId) (fracsAbsOut' A.absId) A
+      (edgesExtraOuts edges' A.absId) (edgesExtraIns edges' A.absId) $$ [HA_tgt]
+  · iapply (ownAbsEntryNested_perm_extra hp_out_A hp_in_A); iexact HA_tgt
+  ihave Hrest_rw : OwnAbsListNested (GF := GF) γt M L S S_sym ρ' ctx' fracsAbsReq' fracsAbsOut' Ω_rw.abs
+      (edgesExtraOuts edges') (edgesExtraIns edges') $$ [Hrest]
+  · have hrest_out : ∀ B ∈ Ω_rw.abs, (fun cid => (edgesExtraOuts edges cid).map fun p =>
+        (if p.1 == A₀.absId || p.1 == A₁.absId then A.absId else p.1, p.2)) B.absId =
+        edgesExtraOuts edges' B.absId := fun B hB => by
+      obtain ⟨C, hC2, rfl⟩ := hmem_rw.mp hB
+      have hC_l := (hmem₂.mp hC2).1
+      have hne0 := (hmem₂.mp hC2).2.1
+      have hne1 := (hmem₂.mp hC2).2.2
+      have hneA : C.absId ≠ A.absId := hfreshΩ C hC_l hne0 hne1
+      exact (edgesExtraOuts_remapMergeEdge_other A.absId A₀.absId A₁.absId C.absId
+        (ctx.childTys A₀.absId).length hneA hne0 hne1 edges).symm
+    have hrest_in : ∀ B ∈ Ω_rw.abs, (fun cid => (edgesExtraIns edges cid).map
+        (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length)) B.absId =
+        edgesExtraIns edges' B.absId := fun B hB => by
+      obtain ⟨C, hC2, rfl⟩ := hmem_rw.mp hB
+      have hC_l := (hmem₂.mp hC2).1
+      have hne0 := (hmem₂.mp hC2).2.1
+      have hne1 := (hmem₂.mp hC2).2.2
+      have hneA : C.absId ≠ A.absId := hfreshΩ C hC_l hne0 hne1
+      exact (edgesExtraIns_remapMergeEdge_other A.absId A₀.absId A₁.absId C.absId
+        (ctx.childTys A₀.absId).length hneA hne0 hne1 edges).symm
+    ihave Hrest0 : OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsAbsReq fracsAbsOut Ω₂.abs
+        (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Hrest]
+    · dsimp only [Ω₂, LLBCSharp.State.removeAbs]; iexact Hrest
+    ihave Hrest1 : OwnAbsListNested (GF := GF) γt M L S S_sym ρ' ctx' fracsAbsReq fracsAbsOut Ω_rw.abs
+        (edgesExtraOuts edges)
+        (fun cid => (edgesExtraIns edges cid).map
+          (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length)) $$ [Hrest0]
+    · dsimp only [Ω_rw, LLBCSharp.State.rewriteWaitsOnAll]
+      iapply (OwnAbsListNested.remapWaitingBacksCore hne hresLoan_indep hrem₁)
+      iexact Hrest0
+    ihave Hrest2 : OwnAbsListNested (GF := GF) γt M L S S_sym ρ' ctx' fracsAbsReq' fracsAbsOut' Ω_rw.abs
+        (edgesExtraOuts edges)
+        (fun cid => (edgesExtraIns edges cid).map
+          (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length)) $$ [Hrest1]
+    · iapply (OwnAbsListNested.congr_fracs_join
+        (q₀ := fracsAbsReq) (q₁ := fracsAbsReq') (f₀ := fracsAbsOut) (f₁ := fracsAbsOut')
+        (abs := Ω_rw.abs)
+        (fun B hB => by
+          have hneB : B.absId ≠ A.absId := fun he => hfreshA_rw (he ▸ List.mem_map_of_mem hB)
+          simp [fracsAbsReq', hneB])
+        (fun B hB => by
+          have hneB : B.absId ≠ A.absId := fun he => hfreshA_rw (he ▸ List.mem_map_of_mem hB)
+          simp [fracsAbsOut', hneB]))
+      iexact Hrest1
+    ihave Hrest3 : OwnAbsListNested (GF := GF) γt M L S S_sym ρ' ctx' fracsAbsReq' fracsAbsOut' Ω_rw.abs
+        (fun cid => (edgesExtraOuts edges cid).map fun p =>
+          (if p.1 == A₀.absId || p.1 == A₁.absId then A.absId else p.1, p.2))
+        (fun cid => (edgesExtraIns edges cid).map
+          (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length)) $$ [Hrest2]
+    · iapply (OwnAbsListNested.remapExtraOutTarget
+        (fun cid => if cid == A₀.absId || cid == A₁.absId then A.absId else cid))
+      iexact Hrest2
+    dsimp only [OwnAbsListNested]
+    iapply (BI.BigSepL.bigSepL_mono
+      (Φ := fun _ B => OwnAbsEntryNested γt M L S S_sym ρ' ctx'
+        (fracsAbsReq' B.absId) (fracsAbsOut' B.absId) B
+        ((fun cid => (edgesExtraOuts edges cid).map fun p =>
+          (if p.1 == A₀.absId || p.1 == A₁.absId then A.absId else p.1, p.2)) B.absId)
+        ((fun cid => (edgesExtraIns edges cid).map
+          (remapMergeExtraIn A.absId A₀.absId A₁.absId (ctx.childTys A₀.absId).length)) B.absId))
+      fun {_ B} hk => ?_)
+    · have hBm := List.mem_of_getElem? hk
+      rw [hrest_out B hBm, hrest_in B hBm]
+    · iexact Hrest3
+  imodintro
+  iexists ctx', ρ', fracsAbsReq', fracsAbsOut'
+  isplitl []
+  · ipureintro; exact ⟨hwf_wo', hwf_pp', hρ_vars, rfl⟩
+  isplitr [Hwp]
+  · iexists edges'
+    isplitl []
+    · ipureintro
+      refine ⟨⟨hnd_r, hsb_perm.nodup_iff.mpr hsb_nd,
+        (fun σ hm_s => hsb_some σ (hsb_perm.mem_iff.mp hm_s)), hproj_some',
+        hls, hcov, fun ℓ h => hpool_res ℓ (hcl_imp ℓ h), ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩, hedges'⟩
+      · intro ℓ ⟨id, v, hget, hcls⟩
+        have hcn : rem₁ ℓ = none := hrem₁_none ℓ (Bool.eq_false_iff.mpr fun h0 => by
+          have := (hu ℓ).2.2.2
+          exact this ⟨⟨id, v, hget, val_containsLoanShr_pos hcls⟩, abs_containsLoanShr_pos hmem₀ h0⟩)
+        have h00 := hshr_e ℓ ⟨id, v, hget, hcls⟩
+        rw [hFt ℓ, hcn, optQpAdd_none_right] at h00
+        exact h00
+      · intro ℓ B hB hc
+        rcases hmemR.mp hB with hB_rw | rfl
+        · obtain ⟨C, hC2, rfl⟩ := hmem_rw.mp hB_rw
+          have hneA : C.absId ≠ A.absId := fun he => hfreshA₂ (he ▸ List.mem_map_of_mem hC2)
+          have hC_l := (hmem₂.mp hC2).1
+          have hneC0 : A₀.absId ≠ C.absId := (hmem₂.mp hC2).2.1.symm
+          simp only [fracsAbsReq', LLBCSharp.RegionAbs.rewriteWaitsOn, beq_false_of_ne hneA,
+            Bool.false_eq_true, ↓reduceIte]
+          have hcn : rem₁ ℓ = none := hrem₁_none ℓ (Bool.eq_false_iff.mpr fun h0 => by
+            have hndA : Ω_l.abs.Nodup :=
+      List.Pairwise.of_map LLBCSharp.RegionAbs.absId (fun {_ _} h he => h (congrArg _ he)) hnd
+            have hneA0C : A₀ ≠ C := fun h => hneC0 (congrArg LLBCSharp.RegionAbs.absId h)
+            have hsum := list_sum_add_of_nodup (fun X => LLBCSharp.listSumCnt (LLBCSharp.Val.countLoanShr ℓ) X.vals)
+              hndA hmem₀ hC_l hneA0C
+            have hc' : C.containsLoanShr ℓ = Bool.true := hc
+            have hp0 := regionAbs_listSumCnt_loanShr_pos h0
+            have hpC := regionAbs_listSumCnt_loanShr_pos hc'
+            have hamo := (hu ℓ).2.2.1
+            dsimp only [LLBCSharp.absSumCnt] at hamo
+            omega)
+          have h00 := hshr_a ℓ C hC_l hc
+          rw [hFt ℓ, hcn, optQpAdd_none_right] at h00
+          exact h00
+        · simp only [fracsAbsReq', beq_self_eq_true, ↓reduceIte, FracMap.add_apply]
+          rcases MergeAbs.containsLoanShr_imp hm hc with h0 | h1
+          · have h1n : A₁.containsLoanShr ℓ = Bool.false := by
+              rw [Bool.eq_false_iff]; intro h1
+              have hndA : Ω_l.abs.Nodup :=
+      List.Pairwise.of_map LLBCSharp.RegionAbs.absId (fun {_ _} h he => h (congrArg _ he)) hnd
+              have hneA01 : A₀ ≠ A₁ := fun h => hne (congrArg LLBCSharp.RegionAbs.absId h)
+              have hsum := list_sum_add_of_nodup (fun X => LLBCSharp.listSumCnt (LLBCSharp.Val.countLoanShr ℓ) X.vals)
+                hndA hmem₀ hmem₁ hneA01
+              have hp0 := regionAbs_listSumCnt_loanShr_pos h0
+              have hp1 := regionAbs_listSumCnt_loanShr_pos h1
+              have hamo := (hu ℓ).2.2.1
+              dsimp only [LLBCSharp.absSumCnt] at hamo
+              omega
+            rw [hqreq_none hqdom₁ ℓ h1n, optQpAdd_none_right]
+            have h00 := hshr_a ℓ A₀ hmem₀ h0
+            rw [hFt ℓ] at h00
+            exact optQpLe_optQpSub h00
+          · have h0n : A₀.containsLoanShr ℓ = Bool.false := by
+              rw [Bool.eq_false_iff]; intro h0
+              have hndA : Ω_l.abs.Nodup :=
+      List.Pairwise.of_map LLBCSharp.RegionAbs.absId (fun {_ _} h he => h (congrArg _ he)) hnd
+              have hneA01 : A₀ ≠ A₁ := fun h => hne (congrArg LLBCSharp.RegionAbs.absId h)
+              have hsum := list_sum_add_of_nodup (fun X => LLBCSharp.listSumCnt (LLBCSharp.Val.countLoanShr ℓ) X.vals)
+                hndA hmem₀ hmem₁ hneA01
+              have hp0 := regionAbs_listSumCnt_loanShr_pos h0
+              have hp1 := regionAbs_listSumCnt_loanShr_pos h1
+              have hamo := (hu ℓ).2.2.1
+              dsimp only [LLBCSharp.absSumCnt] at hamo
+              omega
+            have hcn : rem₁ ℓ = none := hrem₁_none ℓ h0n
+            rw [hqreq_none hqdom₀ ℓ h0n, hcn, optQpSub_none_left, optQpAdd_none_left]
+            have h11 := hshr_a ℓ A₁ hmem₁ h1
+            rw [hFt ℓ, hcn, optQpAdd_none_right] at h11
+            exact h11
+      · intro ℓ q hq; obtain ⟨hbor, hnoc, hft⟩ := hqt ℓ q hq
+        have hcn : rem₁ ℓ = none := hrem₁_none ℓ (Bool.eq_false_iff.mpr fun h => hnoc (.inr ⟨A₀, hmem₀, h⟩))
+        refine ⟨hcbr_imp ℓ hbor hnoc, fun hc => hnoc (hcl_imp ℓ hc), ?_⟩
+        rw [hFt ℓ, hcn, optQpAdd_none_right] at hft; exact hft
+      · intro ℓ hs; apply hS ℓ
+        rw [hFt ℓ]
+        cases hft' : FracMap.add f_pool (FracMap.add (foldEnvFrac Ω_r.env fracsEnv) (foldAbsFrac Ω_r.abs fracsAbsOut')) ℓ with
+        | none =>
+          simp only [FracMap.add_apply] at hs hft'
+          rw [hft'] at hs; simp at hs
+        | some _ => cases rem₁ ℓ <;> simp [optQpAdd]
+      · intro ℓ v_shr hf
+        obtain ⟨u_pl, hv_s, hSℓ, hns, hmv⟩ := hval ℓ v_shr ((hfind_st ℓ).symm.trans hf)
+        exact ⟨u_pl, hv_s, hSℓ, hns, hmv.congr_env fun σ _ => by rw [hρ_vars]⟩
+      · exact (hagree.congr_env (fun σ _ => by rw [hρ_vars])).congr_state
+          (fun ℓ _ _ => hfind_st ℓ) (fun ℓ _ => hfind_st ℓ)
+      · intro ℓ ℓ_pl hLe
+        obtain ⟨hcl, hnshr, hnmut, hLeq⟩ := hL_ext ℓ ℓ_pl hLe
+        exact ⟨hcl_pin ℓ hcl hnshr hnmut, fun hc => hnshr (hcl_imp ℓ hc), fun hc => hnmut (hclm_imp ℓ hc), hLeq⟩
+      · exact hS_ext
+      · intro B hB
+        rcases hmemR.mp hB with hB_rw | rfl
+        · obtain ⟨C, hC2, rfl⟩ := hmem_rw.mp hB_rw
+          have hC_l := (hmem₂.mp hC2).1
+          have hneA : C.absId ≠ A.absId := hfreshΩ C hC_l (hmem₂.mp hC2).2.1 (hmem₂.mp hC2).2.2
+          simp only [ctx', mergeWaitsCtx, LLBCSharp.RegionAbs.rewriteWaitsOn,
+            beq_false_of_ne hneA, Bool.false_eq_true, ↓reduceIte]
+          exact hchildTys C hC_l
+        · simp only [ctx', mergeWaitsCtx, beq_self_eq_true, ↓reduceIte]
+          rw [hchildTys A₀ hmem₀, hchildTys A₁ hmem₁, mergeAbs_childOutTys_eq hm]
+      · intro B hB
+        rcases hmemR.mp hB with hB_rw | hBA
+        · obtain ⟨C₀, hC2, rfl⟩ := hmem_rw.mp hB_rw
+          have hC_l := (hmem₂.mp hC2).1
+          have hne0 : C₀.absId ≠ A₀.absId := (hmem₂.mp hC2).2.1
+          have hne1 : C₀.absId ≠ A₁.absId := (hmem₂.mp hC2).2.2
+          have hneA : C₀.absId ≠ A.absId := hfreshΩ C₀ hC_l hne0 hne1
+          rcases hremAbs C₀ hC_l with hdup | hcnt
+          · left
+            simpa only [ctx', mergeWaitsCtx, LLBCSharp.RegionAbs.rewriteWaitsOn,
+              beq_false_of_ne hneA, Bool.false_eq_true, ↓reduceIte] using hdup
+          · right
+            exact countP_rewriteWaitsOn_other Ω_l A₀ A₁ A C₀ hne hmem₀ hmem₁
+              hne0 hne1 hneA hwaits_eq hcnt
+        · right
+          rw [hBA]
+          exact countP_rewriteWaitsOn_merged Ω_l A₀ A₁ A hne hnotA_mem hfreshA_rw hmergeWaiters
+    · isplitl [Henv]
+      · dsimp only [Ω_r, LLBCSharp.State.pushAbs, LLBCSharp.State.rewriteWaitsOnAll,
+          LLBCSharp.State.removeAbs]
+        iapply (BI.BigSepM.bigSepM_mono (M := StateF) fun {id v} _ => ?_) $$ Henv
+        exact OwnIdEntry.congr_env (fun _ => by rw [hρ_vars]) fun σ _ => by rw [hρ_vars]
+      isplitl [Hrest_rw HA]
+      · dsimp only [Ω_r, LLBCSharp.State.pushAbs]
+        iapply (OwnAbsListNested.pushAbs_join Ω_rw.abs A).mpr
+        isplitl [Hrest_rw]
+        · iexact Hrest_rw
+        · iexact HA
+      isplitl [Hpool]; · iexact Hpool
+      · iapply (symRawShrBagOf_perm (hsb_perm.symm)).mp; iexact Hsb
+  · iexact Hwp
+
+end JoinNestedHelpers
+
+end LeanDev.LLBCSharp.IrisWP

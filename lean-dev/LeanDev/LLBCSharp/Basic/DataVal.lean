@@ -75,7 +75,9 @@ theorem eraseTyData_eraseRegions (τ : Ty) :
 
 theorem eraseTyData_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
     eraseTyData τ₁ = eraseTyData τ₂ := by
-  induction h <;> simp [*]
+  induction h with
+  | adt h => simp [eraseTyData, h.name_eq, h.model_eq]
+  | _ => simp [*]
 
 @[simp]
 theorem defaultDataVal_eq (τ : Ty) :
@@ -387,5 +389,72 @@ def evalBinOpData : LLBC.BinOp → DataVal → DataVal → Option DataVal
 @[simp] theorem evalBinOpData_eq_toDataVal (n₀ n₁ : Int) :
     evalBinOpData .eq (toDataVal .int n₀) (toDataVal .int n₁) =
       some (toDataVal .bool (decide (n₀ = n₁))) := rfl
+
+/-! ## 4. Functional Give-Back Types (`giveBackDataTy?`, `giveBackDataTy`) -/
+
+/-- Convert a `ModelTy` from `AdtSpec.regionBackModels` into a first-order `DataTy`. -/
+abbrev modelTyToBackDataTy := LLBC.modelTyToBackDataTy
+
+/-- Combine two optional give-back `DataTy`s for product / multi-field projections. -/
+def combinePairBackTy : Option DataTy → Option DataTy → Option DataTy
+  | none, none => none
+  | some d₀, none => some d₀
+  | none, some d₁ => some d₁
+  | some d₀, some d₁ => some (.pair d₀ d₁)
+
+mutual
+/-- Compute the optional give-back `DataTy` for an `LLBC.TyList` projected onto region set `R`. -/
+def giveBackDataTyList? (R : List RegionVar) : LLBC.TyList → Option DataTy
+  | .nil => none
+  | .cons τ τs => combinePairBackTy (giveBackDataTyLLBC? R τ) (giveBackDataTyList? R τs)
+
+/-- Compute the optional give-back `DataTy` for an `LLBC.AdtSpec` projected onto region set `R`. -/
+def combineAdtBackTys (R : List RegionVar) : LLBC.AdtSpec → Option DataTy
+  | .mk name args _ _ _ rs bms =>
+    let regBack := (rs.zip bms).foldl (fun acc (ρ, bm) =>
+      match bm with
+      | some m => if R.contains ρ then combinePairBackTy acc (some (modelTyToBackDataTy name m)) else acc
+      | none => acc) none
+    combinePairBackTy regBack (giveBackDataTyList? R args)
+
+/-- Compute the optional give-back `DataTy` for an `LLBC.Ty` projected onto region set `R`. -/
+def giveBackDataTyLLBC? (R : List RegionVar) : LLBC.Ty → Option DataTy
+  | .bool | .int | .unit | .rawPtr _ | .unsafeCell _ => none
+  | .ref _ _ => none
+  | .refMut ρ τ => if R.contains ρ then some (LLBC.eraseTyDataLLBC τ) else none
+  | .pair τ₀ τ₁ => combinePairBackTy (giveBackDataTyLLBC? R τ₀) (giveBackDataTyLLBC? R τ₁)
+  | .sum τ₀ τ₁ =>
+    match giveBackDataTyLLBC? R τ₀, giveBackDataTyLLBC? R τ₁ with
+    | none, none => none
+    | o₀, o₁ => some (.sum (o₀.getD .unit) (o₁.getD .unit))
+  | .adt s => combineAdtBackTys R s
+end
+
+/-- Compute the optional give-back `DataTy` for an `LLBCSharp.Ty` projected onto region set `R`. -/
+def giveBackDataTy? (R : List RegionVar) : Ty → Option DataTy
+  | .bool | .int | .unit | .rawPtr _ | .unsafeCell _ => none
+  | .ref _ _ => none
+  | .refMut ρ τ => if R.contains ρ then some (eraseTyData τ) else none
+  | .pair τ₀ τ₁ => combinePairBackTy (giveBackDataTy? R τ₀) (giveBackDataTy? R τ₁)
+  | .sum τ₀ τ₁ =>
+    match giveBackDataTy? R τ₀, giveBackDataTy? R τ₁ with
+    | none, none => none
+    | o₀, o₁ => some (.sum (o₀.getD .unit) (o₁.getD .unit))
+  | .adt s => combineAdtBackTys R s
+
+/-- Total give-back `DataTy` for `τ` projected onto `R` (defaults to `.unit` when borrow-free in `R`). -/
+def giveBackDataTy (R : List RegionVar) (τ : Ty) : DataTy :=
+  (giveBackDataTy? R τ).getD .unit
+
+/-- Look up the erased `DataTy` list of Stage 1b residual slots (`Rem_ρ`) for region `ρ` on `fd`. -/
+def FunDecl.remSlotTysFor (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  match fd.remSlotTys.find? (fun (ρ', _) => ρ' == ρ) with
+  | some (_, tys) => tys.map eraseTyData
+  | none => []
+
+@[simp]
+theorem FunDecl.remSlotTysFor_nil (fd : FunDecl) (h : fd.remSlotTys = []) (ρ : RegionVar) :
+    fd.remSlotTysFor ρ = [] := by
+  simp [FunDecl.remSlotTysFor, h]
 
 end LeanDev.LLBCSharp

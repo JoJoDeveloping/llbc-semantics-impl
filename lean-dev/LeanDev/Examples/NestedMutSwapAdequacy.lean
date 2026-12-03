@@ -1,0 +1,426 @@
+import LeanDev.Examples.NestedMutSwap
+import LeanDev.LinkedProgNested
+
+/-!
+# End-to-End Stage 1b `PL.Iris` `.NotStuck` Adequacy for `NestedMutSwap`
+
+Links and proves end-to-end `PL.Iris` `.NotStuck` adequacy (checkpoint conditional on
+`SafeFnBodySoundNestedProp`; `hsafe` is discharged in Batch 3A once `hbatch1_guards` is removed)
+for the 5 compiled Stage 1b entry points in `LeanDev/Examples/NestedMutSwap.lean` (`get` deferred to Stage 2):
+1. `main_swap_inner` (`11`)
+2. `main_rebor_pair_set` (`120`)
+3. `main_join_nested_mut c` (`20`, for all `c : Bool`)
+4. `main_leak` (`11`) and `main_leak_direct` (`10`) linked via `LinkedProgNested SpecE` against
+   the real low-level `PL` external `boxLeakMutExternNested` and `boxLeakMutExternNested_sound`.
+-/
+
+namespace LeanDev.LLBC.NestedMutSwap.Adequacy
+
+open LeanDev
+open LeanDev.ITree
+open LeanDev.ITree.Iris
+open LeanDev.LLBC
+open LeanDev.LLBC.NestedMutSwap
+open LeanDev.LLBCSharp
+open LeanDev.LLBCSharp.IrisWP
+open _root_.Iris _root_.Iris.BI _root_.Iris.ProofMode
+
+/-! ## 1. Reusable Safe & 1-`Bool`-Arg Stage 1b Adequacy Helpers -/
+
+private theorem borrowChecksSafe_of_symbolic_sem {Eff : Effect} {prog : LLBC.Prog}
+    {fnEnv : FnEnv Eff}
+    (h : ∀ d ∈ toSymbolicProg prog, ∃ f_sem, fnEnv d.name = some f_sem ∧
+      BorrowChecksSem (toSymbolicProg prog) fnEnv d f_sem) :
+    ∀ d ∈ prog, ∃ f_sem, fnEnv d.name = some f_sem ∧
+      BorrowChecksSafeNested (toSymbolicProg prog) fnEnv (toSymbolicFunDecl d) f_sem := by
+  intro d hd
+  obtain ⟨f_sem, hfind, hbc⟩ := h (toSymbolicFunDecl d) (List.mem_map_of_mem hd)
+  exact ⟨f_sem, hfind, .inl hbc⟩
+
+private theorem borrowChecksSafe_of_symbolic_nested {Eff : Effect} {prog : LLBC.Prog}
+    {fnEnv : FnEnv Eff}
+    (h : ∀ d ∈ toSymbolicProg prog, ∃ f_sem, fnEnv d.name = some f_sem ∧
+      BorrowChecksSemNested (toSymbolicProg prog) fnEnv d f_sem) :
+    ∀ d ∈ prog, ∃ f_sem, fnEnv d.name = some f_sem ∧
+      BorrowChecksSafeNested (toSymbolicProg prog) fnEnv (toSymbolicFunDecl d) f_sem := by
+  intro d hd
+  obtain ⟨f_sem, hfind, hbc⟩ := h (toSymbolicFunDecl d) (List.mem_map_of_mem hd)
+  exact ⟨f_sem, hfind, .inr hbc⟩
+
+private theorem findFun?_of_mem_nodup {prog : LLBC.Prog}
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup) {fd : LLBC.FunDecl} (hmem : fd ∈ prog) :
+    prog.findFun? fd.name = some fd := by
+  induction prog with
+  | nil => cases hmem
+  | cons d ds ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnodup
+    rcases List.mem_cons.mp hmem with rfl | htl
+    · simp [LLBC.Prog.findFun?]
+    · have hne : d.name ≠ fd.name := fun heq => hnodup.1 (heq ▸ List.mem_map_of_mem htl)
+      simp only [LLBC.Prog.findFun?, List.find?_cons, beq_false_of_ne hne]
+      exact ih hnodup.2 htl
+
+private theorem toPLProg_nodup_of_prog {prog : LLBC.Prog}
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup) :
+    ((PL.compileProg prog).map PL.FunDecl.name).Nodup := by
+  have hmap : (PL.compileProg prog).map PL.FunDecl.name = prog.map LLBC.FunDecl.name := by
+    simp [PL.compileProg, List.map_map, Function.comp_def, PL.compileFunDecl]
+  rwa [hmap]
+
+/-- 1-`Bool`-argument pure-safe Stage 1b `.NotStuck` adequacy (used for `main_join_nested_mut c`). -/
+private theorem pl_adequate_int_boolArg_of_borrowChecksNested_itree_wp
+    {prog : LLBC.Prog} {fnEnv : FnEnv EmptyE} {fd : LLBC.FunDecl} (c : Bool) (n : Int)
+    (f_main : Bool → ITree (BaseE ⊕ₑ EmptyE) Int)
+    (hnodup : (prog.map LLBC.FunDecl.name).Nodup)
+    (hbc : ∀ d ∈ prog, ∃ f_sem, fnEnv d.name = some f_sem ∧
+      BorrowChecksSafeNested (toSymbolicProg prog) fnEnv (toSymbolicFunDecl d) f_sem)
+    (hsafe_sound :
+      let lp : LinkedProgNested EmptyE := { externFuns := [], safeFuns := prog, safeFnEnv := fnEnv };
+      ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+        SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS lp
+          (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)))
+    (hmem : fd ∈ prog)
+    (hreg : fd.regions = [] := by rfl)
+    (hparams : fd.params = [("c", .bool)] := by rfl)
+    (hret : fd.retTy = .int := by rfl)
+    {f_sem : FnSem EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
+    (hsem_eq : f_sem [.lit (.bool c)] =
+      ITree.bind (f_main c) (fun m => .ret (.lit (.int m), [])))
+    (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
+      ⊢@{IProp LLBC.Iris.LLBCS} wpPure ⊤ (f_main c) (fun r => iprop(⌜r = n⌝))) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call fd.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
+      (initPLProgRtState (PL.compileProg prog))
+      (fun v _ => v = .val [.lit (.int n)]) := by
+  let lp : LinkedProgNested EmptyE := { externFuns := [], safeFuns := prog, safeFnEnv := fnEnv }
+  have hnodup_lp : (lp.allSigs.map (·.name)).Nodup := by
+    simpa [lp, LinkedProgNested.allSigs, List.map_map, Function.comp_def] using hnodup
+  have hnd_pl : (lp.toPLProg.map PL.FunDecl.name).Nodup := by
+    simpa [lp, LinkedProgNested.toPLProg] using toPLProg_nodup_of_prog hnodup
+  have hpl_eq : lp.toPLProg = PL.compileProg prog := by simp [lp, LinkedProgNested.toPLProg]
+  rw [← hpl_eq]
+  refine _root_.Iris.ProgramLogic.wp_adequacy (GF := LLBC.Iris.LLBCS) .NotStuck
+    (PL.Iris.Expr.call fd.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
+    (initPLProgRtState lp.toPLProg) (fun v => v = .val [.lit (.int n)]) ?_
+  intro inst κs
+  imod PL.Iris.plGhost_init_empty_names (GF := LLBC.Iris.LLBCS) (PL.Iris.Prog.toFnEnv lp.toPLProg)
+    with ⟨%γfn, %γsz, %γcell, Hσ, Hfns⟩
+  let instBase : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS :=
+    { toLLBCBaseGpreS := inferInstance
+      invGS := inst
+      fnName := γfn
+      sizeName := γsz
+      cellName := γcell }
+  letI instLLBC : LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS := lpNestedGS lp
+  letI instM : HasMagicSpecs LLBC.Iris.LLBCS EmptyE :=
+    { mspecs := MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) }
+  imod LLBC.Iris.llbcThread_alloc_empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) with ⟨%γt, Hth⟩
+  ihave #Hprog : LLBC.Iris.ownPLProg lp.toPLProg $$ [Hfns]
+  · iapply (LLBC.Iris.ownPLProg_of_toFnEnv lp.toPLProg hnd_pl); iexact Hfns
+  have hbc_lp : ∀ d ∈ lp.safeFuns, ∃ f_s, lp.fnEnv d.name = some f_s ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (toSymbolicFunDecl d) f_s := by
+    have hfn_eq : lp.fnEnv = fnEnv := rfl
+    have hsym_eq : lp.toSymbolicProg = toSymbolicProg prog := by
+      simp [lp, LinkedProgNested.toSymbolicProg]
+    rw [hfn_eq, hsym_eq]; exact hbc
+  ihave #Hall := linkedProgNested_fnSpecs_sound (γt := γt) (st := .NotStuck)
+    (E := ⊤) (GF := LLBC.Iris.LLBCS) (instM := instM) CoPset.subseteq_top
+    hnodup_lp (fun _ h => nomatch h) hbc_lp (@hsafe_sound instBase) (fun _ h => nomatch h) $$ Hprog
+  have hfd_sym : lp.toSymbolicProg.findFun? fd.name = some (toSymbolicFunDecl fd) := by
+    have hfind_raw : prog.findFun? fd.name = some fd := findFun?_of_mem_nodup hnodup hmem
+    have hs : (toSymbolicProg prog).findFun? fd.name = some (toSymbolicFunDecl fd) := by
+      rw [toSymbolicProg_findFun?, hfind_raw]; rfl
+    simp only [lp, LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?] at hs ⊢
+    rw [List.find?_append, hs]; rfl
+  let idx : FunSpecIdxNested (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) (Eff := EmptyE)
+      lp.toSymbolicProg :=
+    { fnName := fd.name
+      fd := toSymbolicFunDecl fd
+      hfd := hfd_sym
+      arg_pls := [[PL.Cell.lit (PL.compileLit (.bool c))]]
+      arg_llbcs := [.lit (.bool c)]
+      arg_hvs := [.lit (.bool c)]
+      shrArgs := []
+      hlen_pls := by simp [toSymbolicFunDecl, hparams]
+      Φ_panic := iprop(False)
+      Ψ_itree := fun r => iprop(⌜r.1 = .lit (.int n)⌝) }
+  have hparam_sym : idx.fd.params = [("c", .bool)] := by
+    simp [idx, toSymbolicFunDecl, hparams, toSymbolicVarTy, toSymbolicTy]
+  have hreg_sym : idx.fd.regions = [] := by simp [idx, toSymbolicFunDecl, hreg]
+  have hret_sym : idx.fd.retTy = .int := by simp [idx, toSymbolicFunDecl, hret, toSymbolicTy]
+  have heb_sym : idx.fd.emitBack = Bool.false := rfl
+  ihave Hpre : @funSpecPreNested .hasLC LLBC.Iris.LLBCS _ EmptyE instM γt ⊤
+      lp.toSymbolicProg lp.fnEnv idx $$ []
+  · unfold funSpecPreNested
+    iexists f_sem
+    isplitl []
+    · ipureintro
+      rw [hparam_sym, hreg_sym, hret_sym]
+      refine ⟨hfind_sem, rfl, rfl, fun h => by simp [nestedInnerRegionsOf] at h, ?_, .nil⟩
+      exact .cons (.plain rfl (.bool c)) .nil
+    isplitl []
+    · dsimp only [idx]; simp only [List.zip_cons_cons, List.zip_nil_left]
+      iapply BI.BigSepL.bigSepL_cons.mpr
+      isplitr
+      · isplit; · ipureintro; rfl
+        unfold LLBC.Iris.ownVal LLBC.Iris.ownValCellsNoAddr
+        isplit
+        · iapply (LLBC.Iris.hasValConcretizes_iff_plain (τ := LLBC.Ty.bool) (v := .lit (.bool c))
+            (vs := [PL.Cell.lit (PL.compileLit (.bool c))]) (.bool c)).mpr
+          ipureintro; rfl
+        · ipureintro; trivial
+      · iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial
+    isplitl []
+    · dsimp only [idx, List.map, rawShrTokBag]; ipureintro; trivial
+    · dsimp only [idx, wpMWith]
+      iapply BI.later_intro
+      rw [hsem_eq, wpWith_bind_eq]; simp only [wpWith_ret]
+      ihave Hwp_f : wpPure ⊤ (f_main c) (fun r => iprop(⌜r = n⌝)) $$ []
+      · iapply (@hwp inst)
+      iapply (wpWith_wand (MSpecs := instM.mspecs) (M := ⊤)) $$ [] Hwp_f
+      iintro %m %hm; subst hm; imodintro; ipureintro; rfl
+  ihave Hwp_l : LLBC.Iris.LWP γt
+      (PL.Iris.Expr.call fd.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
+      .NotStuck ⊤ (fun w => iprop(⌜w = .val [.lit (.int n)]⌝)) $$ [Hpre]
+  · iapply LLBC.Iris.lwp_fupd
+    iapply (LLBC.Iris.lwp_mono
+        (Φ := @funSpecPostNested .hasLC LLBC.Iris.LLBCS _ EmptyE instM γt ⊤ lp.toSymbolicProg idx))
+    · intro w; cases w with
+      | val vs_ret =>
+        unfold funSpecPostNested LLBCSharp.FunDecl.hasMutSignature
+        dsimp only [idx]
+        rw [hparam_sym, hreg_sym, hret_sym, heb_sym]
+        simp only [List.map_cons, List.map_nil, nestedInnerRegionsOf,
+          List.filter_nil, List.isEmpty_nil, ↓reduceIte]
+        iintro ⟨%v_ret_llbc, %hv_ret, %backHVs, %_, ⟨%_, %_, %_, %_, %htm, %_, %_⟩,
+          Hown, _, Hfupd, _⟩
+        unfold LLBC.Iris.ownVal; icases Hown with ⟨Hvc, _⟩
+        have hp : OwnPlainValTy .int v_ret_llbc hv_ret := htm.inv_plain rfl
+        icases (LLBC.Iris.hasValConcretizes_iff_plain (OwnPlainValTy.to_llbc.mp hp)).mp $$ Hvc with %hvc
+        imod Hfupd with %hret_eq
+        imodintro; ipureintro
+        have hpv := hp.to_ownPlainVal
+        rw [hret_eq] at hpv
+        cases hpv with
+        | lit _ => dsimp only [LLBC.PlainValConcretizes] at hvc; subst hvc; rfl
+      | eff eff =>
+        cases eff with
+        | panic =>
+          unfold funSpecPostNested; dsimp only [idx]
+          iintro Hfalse; imod Hfalse; iexfalso; iexact Hfalse
+        | ret | brk _ | cont _ =>
+          unfold funSpecPostNested; iintro Hfalse; icases Hfalse with ⟨⟩
+    · rw [show PL.Iris.Expr.call fd.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])] =
+          PL.Iris.Expr.call (funSpecFnNested idx)
+            (PL.Iris.EctxItem.valExprs (funSpecArgsNested idx)) from rfl]
+      irevert Hall; unfold ProgFnSpecsNested LLBC.Iris.LAllFnSpecs; iintro Hall
+      iapply Hall $$ %idx Hpre
+  ihave Hwp' : WP (PL.Iris.Expr.call fd.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
+      @ Stuckness.NotStuck; ⊤ {{ w, LLBC.Iris.LLBCThread γt ∗ ⌜w = PL.Iris.RtVal.val [.lit (.int n)]⌝ }} $$ [Hwp_l Hth]
+  · irevert Hwp_l; unfold LLBC.Iris.LWP; iintro Hwp_l; iapply Hwp_l $$ Hth
+  imodintro
+  iexists (fun σ _ => PL.Iris.PLStateInterp σ), (fun _ => iprop(True))
+  simp only []; iframe Hσ
+  iapply _root_.Iris.wp_wand $$ Hwp'
+  iintro %v ⟨_, %hv⟩; ipureintro; exact hv
+
+/-! ## 2. `swap_inner` + `main_swap_inner` (`11`) -/
+
+def swapInnerLinkedProg : LinkedProgNested EmptyE :=
+  { externFuns := [], safeFuns := swapInnerProg, safeFnEnv := swapInnerProg_fnEnv }
+
+theorem swapInnerLinkedProg_wellFormed : swapInnerLinkedProg.WellFormed :=
+  ⟨by decide, (fun _ h => nomatch h), by decide⟩
+
+/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_swap_inner` (`11`);
+    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
+theorem main_swap_inner_adequate
+    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS swapInnerLinkedProg
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call mainSwapInnerDecl.name [])
+      (initPLProgRtState swapInnerLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 11)]) :=
+  pl_adequate_int_of_borrowChecksNested_itree_wp (fd := mainSwapInnerDecl) 11 main_swap_inner (by decide)
+    (borrowChecksSafe_of_symbolic_nested swapInnerProg_borrow_checks)
+    hsafe (by simp [swapInnerProg]) rfl rfl swapInnerProg_fnEnv_main_swap_inner rfl
+    (fun [_] => wp_main_swap_inner)
+
+/-! ## 3. `rebor_pair_set` + `main_rebor_pair_set` (`120`) -/
+
+def reborPairSetLinkedProg : LinkedProgNested EmptyE :=
+  { externFuns := [], safeFuns := reborPairSetProg, safeFnEnv := reborPairSetProg_fnEnv }
+
+theorem reborPairSetLinkedProg_wellFormed : reborPairSetLinkedProg.WellFormed :=
+  ⟨by decide, (fun _ h => nomatch h), by decide⟩
+
+/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_rebor_pair_set` (`120`);
+    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
+theorem main_rebor_pair_set_adequate
+    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS reborPairSetLinkedProg
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call mainReborPairSetDecl.name [])
+      (initPLProgRtState reborPairSetLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 120)]) :=
+  pl_adequate_int_of_borrowChecksNested_itree_wp (fd := mainReborPairSetDecl) 120 main_rebor_pair_set
+    (by decide) (borrowChecksSafe_of_symbolic_nested reborPairSetProg_borrow_checks)
+    hsafe (by simp [reborPairSetProg]) rfl rfl reborPairSetProg_fnEnv_main_rebor_pair_set rfl
+    (fun [_] => wp_main_rebor_pair_set)
+
+/-! ## 4. `join_nested_mut_deref` + `join_nested_mut_replace` + `main_join_nested_mut` (`20`) -/
+
+def joinNestedMutLinkedProg : LinkedProgNested EmptyE :=
+  { externFuns := [], safeFuns := joinNestedMutProg, safeFnEnv := joinNestedMutProg_fnEnv }
+
+theorem joinNestedMutLinkedProg_wellFormed : joinNestedMutLinkedProg.WellFormed :=
+  ⟨by decide, (fun _ h => nomatch h), by decide⟩
+
+/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_join_nested_mut c` (`20`);
+    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
+theorem main_join_nested_mut_adequate (c : Bool)
+    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS joinNestedMutLinkedProg
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call mainJoinNestedMutDecl.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
+      (initPLProgRtState joinNestedMutLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 20)]) :=
+  pl_adequate_int_boolArg_of_borrowChecksNested_itree_wp (fd := mainJoinNestedMutDecl) c 20
+    main_join_nested_mut (by decide)
+    (borrowChecksSafe_of_symbolic_sem joinNestedMutProg_borrow_checks)
+    hsafe (by simp [joinNestedMutProg]) rfl rfl rfl joinNestedMutProg_fnEnv_main_join_nested_mut
+    (by cases c <;> rfl) (fun [_] => wp_main_join_nested_mut c)
+
+/-! ## 5. `get` + `main_get_unchanged` (`20`) & `main_get_replaced` (`12`) -/
+
+-- Stage 2: get needs generalized splitPendingMutBorrow
+/-
+def getLinkedProg : LinkedProgNested EmptyE :=
+  { externFuns := [], safeFuns := getProg, safeFnEnv := getProg_fnEnv }
+
+theorem getLinkedProg_wellFormed : getLinkedProg.WellFormed :=
+  ⟨by decide, fun _ h => nomatch h⟩
+
+theorem main_get_unchanged_adequate
+    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS getLinkedProg
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call mainGetUnchangedDecl.name [])
+      (initPLProgRtState getLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 20)]) :=
+  pl_adequate_int_of_borrowChecksNested_itree_wp (fd := mainGetUnchangedDecl) 20 main_get_unchanged
+    (by decide) (borrowChecksSafe_of_symbolic_nested getProg_borrow_checks)
+    hsafe (by simp [getProg]) rfl rfl getProg_fnEnv_main_get_unchanged rfl
+    (fun [_] => wp_main_get_unchanged)
+
+theorem main_get_replaced_adequate
+    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS getLinkedProg
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call mainGetReplacedDecl.name [])
+      (initPLProgRtState getLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 12)]) :=
+  pl_adequate_int_of_borrowChecksNested_itree_wp (fd := mainGetReplacedDecl) 12 main_get_replaced
+    (by decide) (borrowChecksSafe_of_symbolic_nested getProg_borrow_checks)
+    hsafe (by simp [getProg]) rfl rfl getProg_fnEnv_main_get_replaced rfl
+    (fun [_] => wp_main_get_replaced)
+-/
+
+/-! ## 6. `box_leak_mut` Linked Adequacy (`main_leak` = `11`, `main_leak_direct` = `10`) -/
+
+/-- Combined Stage 1b `LinkedProgNested SpecE` linking `main_leak` and `main_leak_direct`
+    against the verified `PL` external `boxLeakMutExternNested SpecE`. -/
+def boxLeakLinkedProg : LinkedProgNested SpecE :=
+  { externFuns := [boxLeakMutExternNested SpecE]
+    safeFuns := [mainLeakDecl, mainLeakDirectDecl]
+    safeFnEnv := buildFnEnv
+      [ ("main_leak", wrapFnToSem (toSymbolicFunDecl mainLeakDecl) main_leak)
+      , ("main_leak_direct", wrapFnToSem (toSymbolicFunDecl mainLeakDirectDecl) main_leak_direct) ]
+      (fun _ => none) }
+
+theorem boxLeakLinkedProg_wellFormed : boxLeakLinkedProg.WellFormed := by
+  refine ⟨by decide, fun ef hef => ?_, by decide⟩
+  simp only [boxLeakLinkedProg, List.mem_singleton] at hef
+  subst hef
+  exact boxLeakMutExternNested_wellFormed
+
+private theorem boxLeakLinkedProg_borrow_checks :
+    ∀ fd ∈ boxLeakLinkedProg.safeFuns, ∃ f_sem, boxLeakLinkedProg.fnEnv fd.name = some f_sem ∧
+      BorrowChecksSafeNested boxLeakLinkedProg.toSymbolicProg boxLeakLinkedProg.fnEnv
+        (toSymbolicFunDecl fd) f_sem := by
+  intro fd hfd
+  have hsym : boxLeakLinkedProg.toSymbolicProg = leakSymProg := rfl
+  have hcf1 : ∀ fn ∈ (toSymbolicFunDecl mainLeakDecl).body.calledFuns, fn = "box_leak_mut" := by decide
+  have hcf2 : ∀ fn ∈ (toSymbolicFunDecl mainLeakDirectDecl).body.calledFuns, fn = "box_leak_mut" := by decide
+  have hcall1 : ∀ fn ∈ (toSymbolicFunDecl mainLeakDecl).body.calledFuns,
+      boxLeakLinkedProg.fnEnv fn = boxLeakExternEnv fn := fun fn h => by rw [hcf1 fn h]; rfl
+  have hcall2 : ∀ fn ∈ (toSymbolicFunDecl mainLeakDirectDecl).body.calledFuns,
+      boxLeakLinkedProg.fnEnv fn = boxLeakExternEnv fn := fun fn h => by rw [hcf2 fn h]; rfl
+  rcases List.mem_cons.mp hfd with rfl | hfd2
+  · refine ⟨wrapFnToSem (toSymbolicFunDecl mainLeakDecl) main_leak, rfl, .inl ?_⟩
+    rw [hsym]
+    exact main_leak_borrow_checks.congr_fnEnv_called hcall1
+  · have hfd_eq : fd = mainLeakDirectDecl := by simpa using hfd2
+    subst hfd_eq
+    refine ⟨wrapFnToSem (toSymbolicFunDecl mainLeakDirectDecl) main_leak_direct, rfl, .inl ?_⟩
+    rw [hsym]
+    exact main_leak_direct_borrow_checks.congr_fnEnv_called hcall2
+
+/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_leak` (`11`);
+    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
+theorem main_leak_adequate
+    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS boxLeakLinkedProg
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call mainLeakDecl.name [])
+      (initPLProgRtState boxLeakLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 11)]) :=
+  pl_adequate_int_of_linkedProgNested_itree_wp
+    boxLeakLinkedProg_wellFormed.1 boxLeakLinkedProg_wellFormed.2.1
+    boxLeakLinkedProg_borrow_checks
+    (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))
+    hsafe
+    (fun ef hef => by
+      simp only [boxLeakLinkedProg, List.mem_singleton] at hef
+      subst hef
+      exact boxLeakMutExternNested_sound _ boxLeakLinkedProg rfl)
+    11 (sig := mainLeakDecl.sig) (by decide) rfl rfl main_leak
+    (by rfl) rfl
+    (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] _ =>
+      letI : HasMagicSpecs LLBC.Iris.LLBCS SpecE :=
+        { mspecs := MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) }
+      wp_main_leak)
+
+/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_leak_direct` (`10`);
+    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
+theorem main_leak_direct_adequate
+    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS boxLeakLinkedProg
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call mainLeakDirectDecl.name [])
+      (initPLProgRtState boxLeakLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 10)]) :=
+  pl_adequate_int_of_linkedProgNested_itree_wp
+    boxLeakLinkedProg_wellFormed.1 boxLeakLinkedProg_wellFormed.2.1
+    boxLeakLinkedProg_borrow_checks
+    (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))
+    hsafe
+    (fun ef hef => by
+      simp only [boxLeakLinkedProg, List.mem_singleton] at hef
+      subst hef
+      exact boxLeakMutExternNested_sound _ boxLeakLinkedProg rfl)
+    10 (sig := mainLeakDirectDecl.sig) (by decide) rfl rfl main_leak_direct
+    (by rfl) rfl
+    (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS] _ =>
+      letI : HasMagicSpecs LLBC.Iris.LLBCS SpecE :=
+        { mspecs := MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) }
+      wp_main_leak_direct)
+
+end LeanDev.LLBC.NestedMutSwap.Adequacy

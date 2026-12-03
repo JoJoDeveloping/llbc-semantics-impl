@@ -76,92 +76,304 @@ theorem symEvalStmtITree_assign_of_stepAssignITree? {E : Effect} {prog : Prog} {
     (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
     (eqUpToRegions_of_checkAssignTyBor hty_bor)
 
-def stepCallITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E) (Ω₀ : State)
-    (dest : Place) (fnName : FunName) (args : List Operand) :
-    Option (State × ContITreeT E R) :=
+/-- Update `childTys` map upon instantiating a Stage 1b nested callee `fd`. -/
+def callNestedChildTys (fd : FunDecl) (absIds pipeIds : List AbsId)
+    (prev : AbsId → List DataTy) : AbsId → List DataTy :=
+  let paramTys := fd.params.map Prod.snd
+  let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+  let outerOf := outerRegionsOfInnerTys paramTys fd.retTy
+  let pipePairs := pipeIds.zip nestedInner
+  let mainPairs := absIds.zip fd.regions
+  fun id =>
+    match pipePairs.find? (fun p => p.1 == id) with
+    | some (_, ρ) => fd.remSlotTysFor ρ
+    | none =>
+      match mainPairs.find? (fun p => p.1 == id) with
+      | some (_, ρ_out) =>
+        if nestedInner.contains ρ_out then []
+        else (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains ρ_out)).flatMap
+          (fun ρ_in => Ty.nestedMutInnerDataTysForOuter ρ_out ρ_in fd.retTy)
+      | none => prev id
+
+/-- Update `childTys` map across `.merge*Waits` steps. -/
+def stateRelStepsChildTys (steps : List StateRelStep) (prev : AbsId → List DataTy) :
+    AbsId → List DataTy :=
+  steps.foldl (fun ct s =>
+    match s with
+    | .mergeUnionWaits a₀ a₁ a_new
+    | .mergeMutCancelWaits a₀ a₁ a_new _ _
+    | .mergeShrCancelWaits a₀ a₁ a_new _
+    | .mergeProjCancelWaits a₀ a₁ a_new _ _ _ _ _ =>
+      fun id => if id == a_new then ct a₀ ++ ct a₁ else ct id
+    | _ => ct) prev
+
+/-- Merge two `childTys` maps (`ct₀` takes precedence when non-empty). -/
+def mergeChildTys (ct₀ ct₁ : AbsId → List DataTy) : AbsId → List DataTy :=
+  fun id => match ct₀ id with
+    | [] => ct₁ id
+    | xs => xs
+
+private theorem nestedInnerRegionsOf_eq_nestedInnerRegions (fd : FunDecl) :
+    nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = fd.nestedInnerRegions := by
+  simp only [nestedInnerRegionsOf, FunDecl.nestedInnerRegions, isNestedInnerRegion,
+    outerRegionsOfInner, List.map_map, List.flatMap_map]
+  rfl
+
+private theorem flatCallExpectedChildTys_eq {fd : FunDecl}
+    (hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = [])
+    {absIds : List AbsId} (hlen : absIds.length = fd.regions.length)
+    {f : AbsId × RegionVar → RegionAbs} (hf : ∀ p, (f p).childOutTys = []) :
+    ((absIds.zip fd.regions).map f).map RegionAbs.childOutTys = fd.callExpectedChildTys := by
+  have aux : ∀ (regs : List RegionVar) (ids : List AbsId), ids.length = regs.length →
+      ((ids.zip regs).map f).map RegionAbs.childOutTys = regs.flatMap (fun _ => [[]]) := by
+    intro regs ids h
+    induction regs generalizing ids with
+    | nil => simp
+    | cons ρ rs ih =>
+      cases ids with
+      | nil => simp at h
+      | cons id ids' =>
+        simp only [List.zip_cons_cons, List.map_cons, List.flatMap_cons, List.singleton_append,
+          List.cons.injEq, hf, true_and]
+        exact ih _ (by simpa using h)
+  refine (aux fd.regions absIds hlen).trans ?_
+  have hnil : fd.nestedInnerRegions = [] :=
+    (nestedInnerRegionsOf_eq_nestedInnerRegions fd).symm.trans hnested
+  simp only [FunDecl.callExpectedChildTys, FunDecl.outerChildDataTysAt, hnested, hnil,
+    List.contains_nil, Bool.false_eq_true, ↓reduceIte, List.filter_nil, List.flatMap_nil]
+
+private theorem nestedCallExpectedChildTys_eq {fd : FunDecl}
+    {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeVals mainVals : RegionVar → List Val}
+    {pipeProjs mainProjs : RegionVar → List AbsProj} :
+    (buildNestedAbsList fd.regions
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+      absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+      fd.remSlotTysFor
+      (fun ρ => if (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).contains ρ then []
+                else fd.outerChildDataTysAt ρ)).map
+        RegionAbs.childOutTys = fd.callExpectedChildTys := by
+  have hni := nestedInnerRegionsOf_eq_nestedInnerRegions fd
+  simp only [buildNestedAbsList, FunDecl.callExpectedChildTys, hni, List.map_flatMap]
+  congr 1; funext ρ
+  by_cases hρ : ρ ∈ fd.nestedInnerRegions <;> simp [hρ]
+
+def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E) (Ω₀ : State)
+    (dest : Place) (fnName : FunName) (args : List Operand)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (State × ContITreeT E R × (AbsId → List DataTy)) :=
   match prog.findFun? fnName with
   | some fd =>
     match evalArgs? Ω₀ args with
     | some (argVals, Ω_n) =>
       let paramTys := fd.params.map Prod.snd
+      let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
       withNat Ω_n.nextAbsId fun baseAbsId =>
       withNat Ω_n.nextSym fun σ₀ =>
       withNat (argVals.foldr (fun v acc => max v.nextLoanBound acc) Ω_n.nextLoan) fun ℓ₀ =>
       let absIds := List.range' baseAbsId fd.regions.length
-      match projOutputVal? Ω_n σ₀ ℓ₀ fd.retTy with
-      | some v_out =>
-        let A_in := projInputsMap argVals paramTys
-        let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
-        let As : List RegionAbs := (absIds.zip fd.regions).map (fun (id, ρ) =>
-          { absId := id, regions := [ρ], vals := (A_in ρ).flatMap Val.flattenProjInput ++ A_out ρ })
-        let Ω_abs := Ω_n.pushAbsList As
-        if absIds.all (fun id => !Ω_n.hasAbsId id) &&
-           wellTypedArgs? Ω_n fd.regions argVals paramTys &&
-           fd.regions.all (fun ρ => (projInputs? ρ argVals paramTys).isSome) &&
-           argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
-           argVals.all (fun v => v_out.disjointLoans v) &&
-           Ω₀.envTypesPreserved Ω_n &&
-           fd.retTy.allRegions.all (fun ρ => fd.regions.contains ρ) then
-          match resolvePlace? Ω_abs .mut dest with
-          | some h =>
-            match Ω_abs.lookup h, Ω_abs.update h v_out with
-            | some v_p, some Ω' =>
-              withNat Ω'.nextUnnamed fun u =>
-              if v_p.canOverwriteInAssign && (Ω' (.unnamed u)).isNone &&
-                 decide (v_p.sizeof = dest.ty.sizeof) && decide (v_out.sizeof = dest.ty.sizeof) &&
-                 decide (EqUpToRegions (stateValTy Ω_abs v_out) dest.ty) &&
-                 checkAssignTyP Ω_abs v_p h dest.ty && checkAssignTyBor h v_out v_p then
-                some (Ω'.set (.unnamed u) v_p,
-                  fun k => applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k)
-              else none
-            | _, _ => none
-          | none => none
-        else none
-      | none => none
+      if nestedInner.isEmpty then
+        match projOutputVal? Ω_n σ₀ ℓ₀ fd.retTy with
+        | some v_out =>
+          let A_in := projInputsMap argVals paramTys fd.paramKeyPreserving
+          let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
+          let As : List RegionAbs := (absIds.zip fd.regions).map (fun (id, ρ) =>
+            { absId := id
+              regions := [ρ]
+              vals := (A_in ρ).1 ++ (A_out ρ).1
+              projs := (A_in ρ).2 ++ (A_out ρ).2 })
+          let Ω_abs := Ω_n.pushAbsList As
+          if !hasSelfNestedMutTys paramTys fd.retTy &&
+             absIds.all (fun id => !Ω_n.hasAbsId id) &&
+             wellTypedArgs? Ω_n fd.regions fd.paramKeyPreserving 0 argVals paramTys &&
+             fd.regions.all (fun ρ => (projInputs? ρ fd.paramKeyPreserving 0 argVals paramTys).isSome) &&
+             argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
+             argVals.all (fun v => v_out.disjointLoans v) &&
+             Ω₀.envTypesPreserved Ω_n &&
+             fd.retTy.allRegions.all (fun ρ => fd.regions.contains ρ) &&
+             InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
+             opaqueSharedRetOk argVals paramTys fd.retTy &&
+             InstSig.keyPresOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) then
+            match resolvePlace? Ω_abs .mut dest with
+            | some h =>
+              match Ω_abs.lookup h, Ω_abs.update h v_out with
+              | some v_p, some Ω' =>
+                withNat Ω'.nextUnnamed fun u =>
+                if v_p.canOverwriteInAssign && (Ω' (.unnamed u)).isNone &&
+                   decide (v_p.sizeof = dest.ty.sizeof) && decide (v_out.sizeof = dest.ty.sizeof) &&
+                   decide (EqUpToRegions (stateValTy Ω_abs v_out) dest.ty) &&
+                   checkAssignTyP Ω_abs v_p h dest.ty && checkAssignTyBor h v_out v_p then
+                  some (Ω'.set (.unnamed u) v_p,
+                    fun k => applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k,
+                    childTys)
+                else none
+              | _, _ => none
+            | none => none
+          else none
+        | none => none
+      else
+        let pipeIds := List.range' (baseAbsId + fd.regions.length) nestedInner.length
+        match projOutputNestedVal? Ω_n σ₀ ℓ₀ fd.retTy with
+        | some v_out =>
+          let A_in := projInputsNestedMain fd.paramKeyPreserving argVals paramTys
+          let P_in := projInputsNestedPipe fd.paramKeyPreserving argVals paramTys
+          let A_out := projOutputNestedAbs σ₀ ℓ₀ fd.retTy
+          let P_out := projOutputNestedPipe ℓ₀ fd.retTy
+          let As : List RegionAbs := buildNestedAbsList fd.regions nestedInner absIds pipeIds
+            (outerRegionsOfInnerTys paramTys fd.retTy)
+            (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
+            (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
+            fd.remSlotTysFor
+            (fun ρ => if nestedInner.contains ρ then [] else fd.outerChildDataTysAt ρ)
+          let Ω_abs := Ω_n.pushAbsList As
+          if !hasSelfNestedMutTys paramTys fd.retTy &&
+             decide fd.regions.Nodup &&
+             decide ((absIds ++ pipeIds).Nodup) &&
+             (absIds ++ pipeIds).all (fun id => !Ω_n.hasAbsId id) &&
+             wellTypedArgsNested? Ω_n fd.regions fd.paramKeyPreserving 0 argVals paramTys &&
+             fd.regions.all (fun ρ => (projInputsNested? ρ fd.paramKeyPreserving 0 argVals paramTys).isSome) &&
+             argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
+             argVals.all (fun v => v_out.disjointLoans v) &&
+             Ω₀.envTypesPreserved Ω_n &&
+             fd.retTy.allRegions.all (fun ρ => fd.regions.contains ρ) &&
+             InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
+             opaqueSharedRetOk argVals paramTys fd.retTy &&
+             InstSig.keyPresOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
+             wellShapedNested2Sig fd.regions paramTys fd.retTy fd.paramKeyPreserving &&
+             nestedArgMutOrderOk fd.regions argVals paramTys then
+            match resolvePlace? Ω_abs .mut dest with
+            | some h =>
+              match Ω_abs.lookup h, Ω_abs.update h v_out with
+              | some v_p, some Ω' =>
+                withNat Ω'.nextUnnamed fun u =>
+                if v_p.canOverwriteInAssign && (Ω' (.unnamed u)).isNone &&
+                   decide (v_p.sizeof = dest.ty.sizeof) && decide (v_out.sizeof = dest.ty.sizeof) &&
+                   decide (EqUpToRegions (stateValTy Ω_abs v_out) dest.ty) &&
+                   checkAssignTyP Ω_abs v_p h dest.ty && checkAssignTyBor h v_out v_p then
+                  some (Ω'.set (.unnamed u) v_p,
+                    fun k => applyCallSymbolicITree fnEnv Ω₀ dest fnName args fd As v_out v_p u k,
+                    callNestedChildTys fd absIds pipeIds childTys)
+                else none
+              | _, _ => none
+            | none => none
+          else none
+        | none => none
     | none => none
   | none => none
+
+def stepCallITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv E) (Ω₀ : State)
+    (dest : Place) (fnName : FunName) (args : List Operand) :
+    Option (State × ContITreeT E R) :=
+  (stepCallWithChildITree? prog fnEnv Ω₀ dest fnName args).map fun (Ω', K, _) => (Ω', K)
+
+theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {R : Type} {Ω₀ Ω_out : State} {dest : Place} {fnName : FunName} {args : List Operand}
+    {ct_in ct_out : AbsId → List DataTy} {K : ContITreeT E R}
+    (hstep : stepCallWithChildITree? prog fnEnv Ω₀ dest fnName args ct_in = some (Ω_out, K, ct_out))
+    (k : ContITree E R) :
+    SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω_out)] [k] (K k) := by
+  simp only [stepCallWithChildITree?, withNat_eq] at hstep
+  split at hstep <;> try contradiction
+  rename_i fd hfd
+  split at hstep <;> try contradiction
+  rename_i argVals Ω_n hargs
+  split at hstep
+  · rename_i hEmpty
+    split at hstep <;> try contradiction
+    rename_i v_out hout
+    split at hstep <;> try contradiction
+    rename_i hcond₁
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem] at hcond₁
+    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hkpOk⟩
+    split at hstep <;> try contradiction
+    rename_i h_hole hres
+    split at hstep <;> try contradiction
+    rename_i v_p Ω' hlook hupd
+    split at hstep <;> try contradiction
+    rename_i hcond₂
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond₂
+    rcases hcond₂ with ⟨⟨⟨⟨⟨⟨hover, hfreshAnon⟩, hsz_p⟩, hsz_v⟩, hty_out⟩, hty_p⟩, hty_bor⟩
+    injection hstep with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+    refine .callSymbolic hfd (evalArgs_of_evalArgs? hargs) ?_ rfl
+      (resolvePlace_of_resolvePlace? hres) hlook hover hupd
+      (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v htys_args
+      (fun ρ hρ => of_decide_eq_true (hret_regs ρ hρ)) hty_out
+      (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
+      (eqUpToRegions_of_checkAssignTyBor hty_bor)
+      (flatCallExpectedChildTys_eq (List.isEmpty_iff.mp hEmpty) List.length_range' (fun _ => rfl))
+    refine .mk List.length_range' List.nodup_range'
+      (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
+      (wellTypedArgs_of_wellTypedArgs? htyped) (fun ρ hρ => ?_)
+      (projOutput_of_projOutputVal? hout)
+      (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
+      (fun v hv _ hout_l => Val.containsLoan_false_of_disjointLoans (hdisjOut v hv) hout_l)
+      hprojPart hopaqueRet hkpOk (List.isEmpty_iff.mp hEmpty) hself
+    obtain ⟨⟨vals', projs'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
+    change ProjInputs ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ((projInputs? ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)).getD ([], [])).1
+      ((projInputs? ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)).getD ([], [])).2
+    rw [hvs']
+    exact projInputs_of_projInputs? hvs'
+  · rename_i hnotEmpty
+    have hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] := by
+      intro hnil; simp [hnil] at hnotEmpty
+    split at hstep <;> try contradiction
+    rename_i v_out hout
+    split at hstep <;> try contradiction
+    rename_i hcond₁
+    simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem,
+      decide_eq_true_eq] at hcond₁
+    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hkpOk⟩, hws2⟩, hord⟩
+    split at hstep <;> try contradiction
+    rename_i h_hole hres
+    split at hstep <;> try contradiction
+    rename_i v_p Ω' hlook hupd
+    split at hstep <;> try contradiction
+    rename_i hcond₂
+    simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond₂
+    rcases hcond₂ with ⟨⟨⟨⟨⟨⟨hover, hfreshAnon⟩, hsz_p⟩, hsz_v⟩, hty_out⟩, hty_p⟩, hty_bor⟩
+    injection hstep with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+    refine .callSymbolic hfd (evalArgs_of_evalArgs? hargs) ?_ rfl
+      (resolvePlace_of_resolvePlace? hres) hlook hover hupd
+      (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v htys_args
+      hret_regs hty_out
+      (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
+      (eqUpToRegions_of_checkAssignTyBor hty_bor)
+      nestedCallExpectedChildTys_eq
+    refine .mkNested
+      (A_in_dir := projInputsNestedDir fd.paramKeyPreserving argVals (fd.params.map Prod.snd))
+      (A_in_nest := projInputsNestedNest fd.paramKeyPreserving argVals (fd.params.map Prod.snd))
+      hnested hself hnodupReg List.length_range' List.length_range' hnodupAll
+      (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
+      (wellTypedArgsNested_of_wellTypedArgsNested? htyped) (fun ρ hρ => ?_)
+      (fun ρ _ => by
+        unfold projInputsNestedMain projInputsNestedDir projInputsNestedNest
+        cases projInputsNested? ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd) <;> rfl)
+      (projOutputNestedVal?_spec hout).1
+      (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
+      (fun v hv _ hout_l => Val.containsLoan_false_of_disjointLoans (hdisjOut v hv) hout_l)
+      hprojPart hopaqueRet hkpOk hws2 hord
+      fd.remSlotTysFor
+      (fun ρ => if nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy |>.contains ρ then []
+                else fd.outerChildDataTysAt ρ)
+    obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
+    change ProjInputsNested ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      (projInputsNestedDir fd.paramKeyPreserving argVals (fd.params.map Prod.snd) ρ)
+      (projInputsNestedNest fd.paramKeyPreserving argVals (fd.params.map Prod.snd) ρ)
+      (projInputsNestedMain fd.paramKeyPreserving argVals (fd.params.map Prod.snd) ρ).2
+      (projInputsNestedPipe fd.paramKeyPreserving argVals (fd.params.map Prod.snd) ρ)
+    simp only [projInputsNestedDir, projInputsNestedNest, projInputsNestedMain, projInputsNestedPipe, hvs']
+    exact projInputsNested_of_projInputsNested? hvs'
 
 theorem symEvalStmtITree_call_of_stepCallITree? {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {R : Type} {Ω₀ Ω_out : State} {dest : Place} {fnName : FunName} {args : List Operand}
     {K : ContITreeT E R}
     (hstep : stepCallITree? prog fnEnv Ω₀ dest fnName args = some (Ω_out, K)) (k : ContITree E R) :
     SymEvalStmtITree prog fnEnv Ω₀ (.call dest fnName args) [(.unit, Ω_out)] [k] (K k) := by
-  simp only [stepCallITree?, withNat_eq] at hstep
-  split at hstep <;> try contradiction
-  rename_i fd hfd
-  split at hstep <;> try contradiction
-  rename_i argVals Ω_n hargs
-  split at hstep <;> try contradiction
-  rename_i v_out hout
-  split at hstep <;> try contradiction
-  rename_i hcond₁
-  simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem] at hcond₁
-  rcases hcond₁ with ⟨⟨⟨⟨⟨⟨hfAbs, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩
-  split at hstep <;> try contradiction
-  rename_i h_hole hres
-  split at hstep <;> try contradiction
-  rename_i v_p Ω' hlook hupd
-  split at hstep <;> try contradiction
-  rename_i hcond₂
-  simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond₂
-  rcases hcond₂ with ⟨⟨⟨⟨⟨⟨hover, hfreshAnon⟩, hsz_p⟩, hsz_v⟩, hty_out⟩, hty_p⟩, hty_bor⟩
-  injection hstep with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
-  refine .callSymbolic hfd (evalArgs_of_evalArgs? hargs) ?_ rfl
-    (resolvePlace_of_resolvePlace? hres) hlook hover hupd
-    (Option.isNone_iff_eq_none.mp hfreshAnon) hsz_p hsz_v htys_args
-    (fun ρ hρ => of_decide_eq_true (hret_regs ρ hρ)) hty_out
-    (fun hprem => eraseTyData_eq_of_stripRefs_eq (stripRefs_eq_of_checkAssignTyP hty_p hprem))
-    (eqUpToRegions_of_checkAssignTyBor hty_bor)
-  refine .mk List.length_range' List.nodup_range'
-    (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
-    (wellTypedArgs_of_wellTypedArgs? htyped) (fun ρ hρ => ?_)
-    (projOutput_of_projOutputVal? hout)
-    (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
-    (fun v hv _ hout_l => Val.containsLoan_false_of_disjointLoans (hdisjOut v hv) hout_l)
-  obtain ⟨vs', hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
-  change ProjInputs ρ argVals (fd.params.map Prod.snd) ((projInputs? ρ argVals (fd.params.map Prod.snd)).getD [])
-  rw [hvs']
-  exact projInputs_of_projInputs? hvs'
+  simp only [stepCallITree?, Option.map_eq_some_iff] at hstep
+  obtain ⟨⟨Ω', K', ct'⟩, h, rfl, rfl⟩ := hstep
+  exact symEvalStmtITree_call_of_stepCallWithChildITree? h k
 
 /-! ## Sequential and Loop Continuation Helpers -/
 
@@ -229,6 +441,82 @@ theorem symEvalContITree_of_evalContAutoITree? {E : Effect} {R : Type} {prog : P
       split at h <;> try contradiction
       rename_i S_rest F_rest hrest
       injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      cases K with
+      | nil => simp at hF
+      | cons k ks =>
+        simp only [Option.map_eq_some_iff] at hF
+        obtain ⟨K₀_rest, hK₀, rfl⟩ := hF
+        exact .consNonUnit hr_ne (ih hrest hK₀)
+
+def evalContAutoChildITree? {E : Effect} {R : Type}
+    (eval : State → (AbsId → List DataTy) →
+      Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy)))
+    (ct₀ : AbsId → List DataTy) :
+    List (Outcome × State) →
+      Option (List (Outcome × State) × (List (ContITree E R) → Option (List (ContITree E R))) ×
+        (AbsId → List DataTy))
+  | [] => some ([], fun K => match K with | [] => some [] | _ => none, ct₀)
+  | (r, Ω) :: rest =>
+    if r == .unit then
+      match eval Ω ct₀, evalContAutoChildITree? eval ct₀ rest with
+      | some (S₁, F₁, ct₁), some (S_rest, F_rest, ct_rest) =>
+        some (S₁ ++ S_rest, fun K =>
+          match F₁ (K.take S₁.length) with
+          | some k_unit =>
+            match F_rest (K.drop S₁.length) with
+            | some K₀_rest => some (k_unit :: K₀_rest)
+            | none => none
+          | none => none, mergeChildTys ct₁ ct_rest)
+      | _, _ => none
+    else
+      match evalContAutoChildITree? eval ct₀ rest with
+      | some (S_rest, F_rest, ct_rest) =>
+        some ((r, Ω) :: S_rest, fun K =>
+          match K with
+          | k :: ks => (F_rest ks).map (fun K₀_rest => k :: K₀_rest)
+          | [] => none, ct_rest)
+      | none => none
+
+theorem symEvalContITree_of_evalContAutoChildITree? {E : Effect} {R : Type} {prog : Prog} {fnEnv : FnEnv E}
+    {eval : State → (AbsId → List DataTy) →
+      Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy))}
+    {ct₀ ct_out : AbsId → List DataTy} {s₁ : Stmt}
+    (heval : ∀ Ω ct S₁ F₁ ct₁ K₁ k, eval Ω ct = some (S₁, F₁, ct₁) → F₁ K₁ = some k →
+      SymEvalStmtITree prog fnEnv Ω s₁ S₁ K₁ k)
+    {S₀ S : List (Outcome × State)}
+    {F : List (ContITree E R) → Option (List (ContITree E R))} {K K₀ : List (ContITree E R)}
+    (h : evalContAutoChildITree? eval ct₀ S₀ = some (S, F, ct_out)) (hF : F K = some K₀) :
+    SymEvalContITree prog fnEnv S₀ s₁ S K K₀ := by
+  induction S₀ generalizing S F K K₀ ct_out with
+  | nil =>
+    simp only [evalContAutoChildITree?, Option.some.injEq, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl, _⟩
+    cases K with
+    | nil => injection hF with hEq; subst hEq; exact .nil s₁
+    | cons _ _ => simp at hF
+  | cons hd rest ih =>
+    rcases hd with ⟨r, Ω⟩
+    simp only [evalContAutoChildITree?] at h
+    split at h
+    · rename_i hr
+      have hr_eq : r = .unit := eq_of_beq hr; subst hr_eq
+      split at h <;> try contradiction
+      rename_i S₁ F₁ ct₁ S_rest F_rest ct_rest h₁ hrest
+      injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+      simp only at hF
+      split at hF <;> try contradiction
+      rename_i k_unit hk
+      split at hF <;> try contradiction
+      rename_i K₀_rest hK₀
+      injection hF with hEq; subst hEq
+      have hK : K = (K.take S₁.length) ++ (K.drop S₁.length) := (List.take_append_drop S₁.length K).symm
+      rw [hK]
+      exact .consUnit (heval Ω ct₀ S₁ F₁ ct₁ _ k_unit h₁ hk) (ih hrest hK₀)
+    · rename_i hr
+      have hr_ne : r ≠ .unit := fun hEq => by subst hEq; simp at hr
+      split at h <;> try contradiction
+      rename_i S_rest F_rest ct_rest hrest
+      injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       cases K with
       | nil => simp at hF
       | cons k ks =>
@@ -304,30 +592,33 @@ theorem list_zipWith_apply_map {α β γ : Type _} (f : α → β → γ) (xs : 
   | cons x xs ih => cases ys <;> simp [ih]
 
 def postReorgLoopBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) : State × ContITreeT E R :=
+    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) : State × ContITreeT E R :=
   if r == Outcome.cont 0 then
-    runPostReorgLoopITree (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω
+    runPostReorgLoopITree (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω childTys
   else (Ω, fun k => k)
 
 theorem reorgITree_postReorgLoopBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) (k : ContITree E R) :
-    ReorgITree Ω (postReorgLoopBranchCoreITree (E := E) (R := R) fixedAbs botVars keepLoans r Ω).1 k
-      ((postReorgLoopBranchCoreITree fixedAbs botVars keepLoans r Ω).2 k) := by
+    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) (k : ContITree E R) :
+    ReorgITree Ω (postReorgLoopBranchCoreITree (E := E) (R := R) fixedAbs botVars keepLoans r Ω childTys).1 k
+      ((postReorgLoopBranchCoreITree fixedAbs botVars keepLoans r Ω childTys).2 k) := by
   unfold postReorgLoopBranchCoreITree
   split
-  · exact reorgITree_of_runPostReorgLoopITree _ 10 Ω k
+  · exact reorgITree_of_runPostReorgLoopITree _ 10 Ω childTys k
   · exact .none
 
 def postReorgLoopBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId) (Ω₀ : State)
-    (r : Outcome) (Ω : State) : State × ContITreeT E R :=
+    (r : Outcome) (Ω : State) (childTys : AbsId → List DataTy := fun _ => []) : State × ContITreeT E R :=
   postReorgLoopBranchCoreITree fixedAbs Ω₀.botVars
-    (Ω₀.allLoansInNamedVars.filter (fun ℓ => !Ω₀.hasBorrowShrRes ℓ)) r Ω
+    (Ω₀.allLoansInNamedVars.filter (fun ℓ => !Ω₀.hasBorrowShrRes ℓ)) r Ω childTys
 
 theorem reorgITree_postReorgLoopBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (Ω₀ : State) (r : Outcome) (Ω : State) (k : ContITree E R) :
-    ReorgITree Ω (postReorgLoopBranchITree (E := E) (R := R) fixedAbs Ω₀ r Ω).1 k
-      ((postReorgLoopBranchITree fixedAbs Ω₀ r Ω).2 k) :=
-  reorgITree_postReorgLoopBranchCoreITree fixedAbs _ _ r Ω k
+    (Ω₀ : State) (r : Outcome) (Ω : State) (childTys : AbsId → List DataTy := fun _ => [])
+    (k : ContITree E R) :
+    ReorgITree Ω (postReorgLoopBranchITree (E := E) (R := R) fixedAbs Ω₀ r Ω childTys).1 k
+      ((postReorgLoopBranchITree fixedAbs Ω₀ r Ω childTys).2 k) :=
+  reorgITree_postReorgLoopBranchCoreITree fixedAbs _ _ r Ω childTys k
 
 def isExitBranch (p : Outcome × State) : Bool := p.1 != Outcome.cont 0
 
@@ -426,44 +717,51 @@ def joinKeepLoans (S : List (Outcome × State)) : List Loan :=
   firstLoans.filter (fun ℓ => uStates.all (fun Ω_u => Ω_u.hasLoan ℓ && !Ω_u.hasBorrowShrRes ℓ))
 
 def postReorgJoinBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) : State × ContITreeT E R :=
+    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) : State × ContITreeT E R :=
   if r == Outcome.unit then
-    runPostReorgLoopITree (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω
+    runPostReorgLoopITree (pickPostReorgStep? fixedAbs botVars keepLoans) 10 Ω childTys
   else (Ω, fun k => k)
 
 theorem reorgITree_postReorgJoinBranchCoreITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State) (k : ContITree E R) :
-    ReorgITree Ω (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs botVars keepLoans r Ω).1 k
-      ((postReorgJoinBranchCoreITree fixedAbs botVars keepLoans r Ω).2 k) := by
+    (botVars : List Var) (keepLoans : List Loan) (r : Outcome) (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) (k : ContITree E R) :
+    ReorgITree Ω (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs botVars keepLoans r Ω childTys).1 k
+      ((postReorgJoinBranchCoreITree fixedAbs botVars keepLoans r Ω childTys).2 k) := by
   unfold postReorgJoinBranchCoreITree
   split
-  · exact reorgITree_of_runPostReorgLoopITree _ 10 Ω k
+  · exact reorgITree_of_runPostReorgLoopITree _ 10 Ω childTys k
   · exact .none
 
 def postReorgJoinBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (S : List (Outcome × State)) (r : Outcome) (Ω : State) : State × ContITreeT E R :=
-  postReorgJoinBranchCoreITree fixedAbs (joinBotVars S) (joinKeepLoans S) r Ω
+    (S : List (Outcome × State)) (r : Outcome) (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) : State × ContITreeT E R :=
+  postReorgJoinBranchCoreITree fixedAbs (joinBotVars S) (joinKeepLoans S) r Ω childTys
 
 theorem reorgITree_postReorgJoinBranchITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (S : List (Outcome × State)) (r : Outcome) (Ω : State) (k : ContITree E R) :
-    ReorgITree Ω (postReorgJoinBranchITree (E := E) (R := R) fixedAbs S r Ω).1 k
-      ((postReorgJoinBranchITree fixedAbs S r Ω).2 k) :=
-  reorgITree_postReorgJoinBranchCoreITree fixedAbs _ _ r Ω k
+    (S : List (Outcome × State)) (r : Outcome) (Ω : State)
+    (childTys : AbsId → List DataTy := fun _ => []) (k : ContITree E R) :
+    ReorgITree Ω (postReorgJoinBranchITree (E := E) (R := R) fixedAbs S r Ω childTys).1 k
+      ((postReorgJoinBranchITree fixedAbs S r Ω childTys).2 k) :=
+  reorgITree_postReorgJoinBranchCoreITree fixedAbs _ _ r Ω childTys k
 
 def postReorgJoinBranchesITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (S : List (Outcome × State)) : List (Outcome × State) :=
-  S.map (fun p => (p.1, (postReorgJoinBranchITree (E := E) (R := R) fixedAbs S p.1 p.2).1))
+    (S : List (Outcome × State)) (childTys : AbsId → List DataTy := fun _ => []) :
+    List (Outcome × State) :=
+  S.map (fun p => (p.1, (postReorgJoinBranchITree (E := E) (R := R) fixedAbs S p.1 p.2 childTys).1))
 
-def stateRelWithJoinITree? {E : Effect} {R : Type} (Ω Ω_target : State) : Option (ContITreeT E R) :=
-  (stateRelToTargetITree? Ω (solveStateRelSteps Ω Ω_target) Ω_target).orElse fun _ =>
+def stateRelWithJoinITree? {E : Effect} {R : Type} (Ω Ω_target : State)
+    (childTys : AbsId → List DataTy := fun _ => []) : Option (ContITreeT E R) :=
+  (stateRelToTargetITree? Ω (solveStateRelSteps Ω Ω_target) Ω_target childTys).orElse fun _ =>
     stateRelToTargetITree? Ω (clearVarsToTargetBotSteps Ω_target Ω ++
-      solveStateRelSteps (clearVarsToTargetBot Ω_target Ω) Ω_target) Ω_target
+      solveStateRelSteps (clearVarsToTargetBot Ω_target Ω) Ω_target) Ω_target childTys
 
 theorem stateRelITree_of_stateRelWithJoinITree? {E : Effect} {R : Type} {Ω Ω_target : State}
-    {K : ContITreeT E R} (h : stateRelWithJoinITree? Ω Ω_target = some K) (k : ContITree E R) :
+    {childTys : AbsId → List DataTy} {K : ContITreeT E R}
+    (h : stateRelWithJoinITree? Ω Ω_target childTys = some K) (k : ContITree E R) :
     StateRelITree Ω Ω_target k (K k) := by
   unfold stateRelWithJoinITree? at h
-  cases h₁ : stateRelToTargetITree? (E := E) (R := R) Ω (solveStateRelSteps Ω Ω_target) Ω_target with
+  cases h₁ : stateRelToTargetITree? (E := E) (R := R) Ω (solveStateRelSteps Ω Ω_target) Ω_target childTys with
   | some K' => rw [h₁] at h; simp only [Option.orElse, Option.some.injEq] at h; subst h; exact stateRelITree_of_stateRelToTargetITree? h₁ k
   | none => rw [h₁] at h; simp only [Option.orElse] at h; exact stateRelITree_of_stateRelToTargetITree? h k
 
@@ -480,18 +778,19 @@ theorem mem_of_mem_unitStates {S : List (Outcome × State)} {Ω : State} (h : Ω
   · contradiction
 
 def joinRelContsITree? {E : Effect} {R : Type} (Ω_J : State) :
-    List (Outcome × State) → Option (List (ContITreeT E R))
-  | [] => some []
-  | (r, Ω) :: rest =>
+    List (Outcome × State) → (childTys : AbsId → List DataTy := fun _ => []) →
+      Option (List (ContITreeT E R))
+  | [], _ => some []
+  | (r, Ω) :: rest, childTys =>
     if r == Outcome.unit then
-      match stateRelWithJoinITree? Ω Ω_J, joinRelContsITree? Ω_J rest with
+      match stateRelWithJoinITree? Ω Ω_J childTys, joinRelContsITree? Ω_J rest childTys with
       | some K, some Ks => some (K :: Ks)
       | _, _ => none
-    else (joinRelContsITree? Ω_J rest).map (fun Ks => (fun k => k) :: Ks)
+    else (joinRelContsITree? Ω_J rest childTys).map (fun Ks => (fun k => k) :: Ks)
 
 theorem joinRelContsITree?_spec {E : Effect} {R : Type} {Ω_J : State}
-    {S : List (Outcome × State)} {Ks : List (ContITreeT E R)}
-    (h : joinRelContsITree? Ω_J S = some Ks) :
+    {S : List (Outcome × State)} {childTys : AbsId → List DataTy} {Ks : List (ContITreeT E R)}
+    (h : joinRelContsITree? Ω_J S childTys = some Ks) :
     ∃ (hlen : Ks.length = S.length), ∀ (i : Nat) (hi : i < S.length), (S[i]'hi).1 = .unit →
       ∀ k, StateRelITree (S[i]'hi).2 Ω_J k ((Ks[i]'(by omega)) k) := by
   induction S generalizing Ks with
@@ -605,10 +904,11 @@ theorem assembleJoinContsITree_spec {E : Effect} {R : Type} {k : ContITree E R}
 
 theorem symEvalStmtITree_join_of_assembleJoinContsITree {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {Ω : State} {s : Stmt} {S₀ : List (Outcome × State)} {R : Type}
+    {childTys : AbsId → List DataTy}
     {K₀ : List (ContITree E R)} {k_out : ContITree E R} {Ω_J : State}
     {Ks : List (ContITreeT E R)} {k : ContITree E R} {ks : List (ContITree E R)}
     (heval : SymEvalStmtITree prog fnEnv Ω s S₀ K₀ k_out)
-    (hKs : joinRelContsITree? Ω_J S₀ = some Ks)
+    (hKs : joinRelContsITree? Ω_J S₀ childTys = some Ks)
     (hasm : assembleJoinContsITree k S₀ Ks ks = some K₀)
     (hunit : ∃ Ω_u, (Outcome.unit, Ω_u) ∈ S₀) :
     SymEvalStmtITree prog fnEnv Ω s ((.unit, Ω_J) :: S₀.filter isNonUnitBranch) (k :: ks) k_out := by
@@ -631,18 +931,20 @@ theorem symEvalStmtITree_join_of_assembleJoinContsITree {E : Effect} {prog : Pro
       have hr := hrel i hi (by rw [hiEq]) k; rw [hiEq] at hr; exact ⟨Ω_u, k, _, hu, hr⟩
     · exact ⟨Ω₁, k, k, (List.mem_filter.mp htl).1, .refl Ω₁ k⟩
 
-def joinPlanITree? {E : Effect} {R : Type} (S : List (Outcome × State)) :
+def joinPlanITree? {E : Effect} {R : Type} (S : List (Outcome × State))
+    (childTys : AbsId → List DataTy := fun _ => []) :
     Option (State × List (ContITreeT E R)) :=
   match unitStates S with
   | Ω₀ :: Ω₁ :: rest =>
     match joinStateList? Ω₀ (Ω₁ :: rest) with
-    | some Ω_J => (joinRelContsITree? Ω_J S).map (fun Ks => (Ω_J, Ks))
+    | some Ω_J => (joinRelContsITree? Ω_J S childTys).map (fun Ks => (Ω_J, Ks))
     | none => none
   | _ => none
 
 theorem joinPlanITree?_spec {E : Effect} {R : Type} {S : List (Outcome × State)} {Ω_J : State}
-    {Ks : List (ContITreeT E R)} (h : joinPlanITree? S = some (Ω_J, Ks)) :
-    joinRelContsITree? Ω_J S = some Ks ∧ ∃ Ω_u, (Outcome.unit, Ω_u) ∈ S := by
+    {childTys : AbsId → List DataTy} {Ks : List (ContITreeT E R)}
+    (h : joinPlanITree? S childTys = some (Ω_J, Ks)) :
+    joinRelContsITree? Ω_J S childTys = some Ks ∧ ∃ Ω_u, (Outcome.unit, Ω_u) ∈ S := by
   unfold joinPlanITree? at h
   split at h <;> try contradiction
   rename_i Ω₀ Ω₁ rest hu
@@ -652,34 +954,36 @@ theorem joinPlanITree?_spec {E : Effect} {R : Type} {S : List (Outcome × State)
   exact ⟨hKs', Ω₀, mem_of_mem_unitStates (by rw [hu]; exact List.mem_cons_self)⟩
 
 def joinBranchesITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (S : List (Outcome × State)) (F : BranchContI E R) :
+    (S : List (Outcome × State)) (F : BranchContI E R)
+    (childTys : AbsId → List DataTy := fun _ => []) :
     List (Outcome × State) × BranchContI E R :=
   if hasEarlyExitOrJump S then (S, F)
   else
-    let S_p := postReorgJoinBranchesITree (E := E) (R := R) fixedAbs S
-    match joinPlanITree? (E := E) (R := R) S_p with
+    let S_p := postReorgJoinBranchesITree (E := E) (R := R) fixedAbs S childTys
+    match joinPlanITree? (E := E) (R := R) S_p childTys with
     | some (Ω_J, Ks) =>
       ((.unit, Ω_J) :: S_p.filter isNonUnitBranch, fun K =>
         match K with
         | k :: ks =>
           match assembleJoinContsITree k S_p Ks ks with
           | some K₀ =>
-            F (List.zipWith (fun (p : Outcome × State) k => (postReorgJoinBranchITree fixedAbs S p.1 p.2).2 k) S K₀)
+            F (List.zipWith (fun (p : Outcome × State) k => (postReorgJoinBranchITree fixedAbs S p.1 p.2 childTys).2 k) S K₀)
           | none => none
         | [] => none)
     | none => (S, F)
 
 theorem symEvalStmtITree_of_joinBranchesITree {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {fixedAbs : List AbsId} {Ω : State} {s : Stmt} {S : List (Outcome × State)} {R : Type}
-    {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
+    {F : BranchContI E R} {childTys : AbsId → List DataTy}
+    {K : List (ContITree E R)} {k_out : ContITree E R}
     (heval : ∀ K k, F K = some k → SymEvalStmtITree prog fnEnv Ω s S K k)
-    (hF : (joinBranchesITree fixedAbs S F).2 K = some k_out) :
-    SymEvalStmtITree prog fnEnv Ω s (joinBranchesITree fixedAbs S F).1 K k_out := by
+    (hF : (joinBranchesITree fixedAbs S F childTys).2 K = some k_out) :
+    SymEvalStmtITree prog fnEnv Ω s (joinBranchesITree fixedAbs S F childTys).1 K k_out := by
   unfold joinBranchesITree at hF ⊢
   by_cases hx : hasEarlyExitOrJump S = Bool.true
   · simp only [hx, ↓reduceIte] at hF ⊢; exact heval K k_out hF
   · simp only [hx, Bool.false_eq_true, ↓reduceIte] at hF ⊢
-    cases hp : joinPlanITree? (E := E) (R := R) (postReorgJoinBranchesITree (E := E) (R := R) fixedAbs S) with
+    cases hp : joinPlanITree? (E := E) (R := R) (postReorgJoinBranchesITree (E := E) (R := R) fixedAbs S childTys) childTys with
     | none => simp only [hp] at hF ⊢; exact heval K k_out hF
     | some plan =>
       obtain ⟨Ω_J, Ks⟩ := plan; simp only [hp] at hF ⊢
@@ -691,9 +995,25 @@ theorem symEvalStmtITree_of_joinBranchesITree {E : Effect} {prog : Prog} {fnEnv 
         rename_i K₀ hasm
         have hlen := (assembleJoinContsITree_length hasm).1
         have h₂ := symEvalStmtITree_postReorg_map (prog := prog) (fnEnv := fnEnv)
-          (reorgITree_postReorgJoinBranchITree fixedAbs S)
+          (reorgITree_postReorgJoinBranchITree fixedAbs S (childTys := childTys))
           (by rw [hlen]; simp [postReorgJoinBranchesITree]) (heval _ k_out hF)
         exact symEvalStmtITree_join_of_assembleJoinContsITree h₂ hKs hasm hunit
+
+def joinBranchesChildTys (fixedAbs : List AbsId) (S : List (Outcome × State))
+    (ct : AbsId → List DataTy) : AbsId → List DataTy :=
+  if hasEarlyExitOrJump S then ct
+  else
+    let S_p := postReorgJoinBranchesITree (E := LeanDev.ITree.EmptyE) (R := Unit) fixedAbs S ct
+    match unitStates S_p with
+    | Ω₀ :: Ω₁ :: rest =>
+      match joinStateList? Ω₀ (Ω₁ :: rest) with
+      | some Ω_J =>
+        S_p.foldl (fun acc (r, Ω) =>
+          if r == .unit then
+            mergeChildTys (stateRelStepsChildTys (solveStateRelSteps Ω Ω_J) ct) acc
+          else acc) ct
+      | none => ct
+    | _ => ct
 
 /-! ## Soundness Helpers for Multi-Path Evaluation -/
 
@@ -743,20 +1063,252 @@ theorem symEvalStmtITree_matchSum_symbolic {E : Effect} {prog : Prog} {fnEnv : F
         | .inl dv => k₀ (ρ.setVar (.sym σ₀) dv) | .inr dv => k₁ (ρ.setVar (.sym σ₁) dv) | _ => ITree.ub) := by
   rw [(List.take_append_drop n K).symm]; exact .matchSymbolic hread hsym hfresh₀ hfresh₁ heval₀ heval₁
 
+private def stripImmHole (Ω : State) (h₀ : Hole) : Hole :=
+  match Ω.lookup h₀ with
+  | some v₀ => stripSharedLoans Ω .imm h₀ v₀
+  | none => h₀
+
+private def expandSymSumInfo? (Ω : State) (p : Place) (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty) :
+    Option (Hole × State × State × State × State) :=
+  match resolvePlace? Ω .imm p with
+  | some h₀ =>
+    let h := stripImmHole Ω h₀
+    match Ω.lookup h, Ω.update h (.left (Val.mkSym σ₀ τ₀) τ₁),
+          Ω.update h (.right (Val.mkSym σ₁ τ₁) τ₀) with
+    | some (.symB σ' (.sum τ₀' τ₁')), some Ω_mid₀, some Ω_mid₁ =>
+      if σ' == σ && τ₀' == τ₀ && τ₁' == τ₁ &&
+         !Ω.hasSym σ₀ && !Ω.hasSym σ₁ && decide (h.UniqueAbsIn Ω) &&
+         (!h.insideAbs || h.insideSharedValue) then
+        let Ω₀' := Ω_mid₀.expandSymSumLeftProjs σ σ₀ τ₀
+        let Ω₁' := Ω_mid₁.expandSymSumRightProjs σ σ₁ τ₁
+        match readPlace? Ω₀' .imm p, readPlace? Ω₁' .imm p with
+        | some v_l, some v_r =>
+          match v_l.stripLoans, v_r.stripLoans with
+          | .left _ _, .right _ _ => some (h, Ω_mid₀, Ω_mid₁, Ω₀', Ω₁')
+          | _, _ => none
+        | _, _ => none
+      else none
+    | _, _, _ => none
+  | none => none
+
+private theorem symEvalStmtITree_matchSum_symB {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {Ω Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' : State} {h : Hole} {p : Place} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
+    {s₀ s₁ : Stmt} {S₀ S₁ : List (Outcome × State)} {R : Type}
+    {K : List (ContITree E R)} {k₀ k₁ : ContITree E R} {n : Nat}
+    (hinfo : expandSymSumInfo? Ω p σ σ₀ σ₁ τ₀ τ₁ = some (h, Ω_mid₀, Ω_mid₁, Ω₀', Ω₁'))
+    (heval₀ : SymEvalStmtITree prog fnEnv Ω₀' s₀ S₀ (K.take n) k₀)
+    (heval₁ : SymEvalStmtITree prog fnEnv Ω₁' s₁ S₁ (K.drop n) k₁) :
+    SymEvalStmtITree prog fnEnv Ω (.matchSum p s₀ s₁) (S₀ ++ S₁) K
+      (applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁) := by
+  simp only [expandSymSumInfo?] at hinfo
+  split at hinfo <;> try contradiction
+  split at hinfo <;> try contradiction
+  rename_i σ' τ₀' τ₁' Ωm₀ Ωm₁ hlook hupd₀ hupd₁
+  split at hinfo <;> try contradiction
+  rename_i hcond
+  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true', decide_eq_true_eq] at hcond
+  rcases hcond with ⟨⟨⟨⟨⟨⟨hσ, hτ₀⟩, hτ₁⟩, hf₀⟩, hf₁⟩, huniq⟩, habsShr⟩
+  subst hσ hτ₀ hτ₁
+  split at hinfo <;> try contradiction
+  rename_i v_l v_r hrd₀ hrd₁
+  split at hinfo <;> try contradiction
+  rename_i w₀ τ₁_l w₁ τ₀_r hstrip₀ hstrip₁
+  injection hinfo with hEq
+  have hh : _ = h := congrArg Prod.fst hEq
+  have hm₀ : Ωm₀ = Ω_mid₀ := congrArg (fun x => x.2.1) hEq
+  have hm₁ : Ωm₁ = Ω_mid₁ := congrArg (fun x => x.2.2.1) hEq
+  have h0' : _ = Ω₀' := congrArg (fun x => x.2.2.2.1) hEq
+  have h1' : _ = Ω₁' := congrArg (fun x => x.2.2.2.2) hEq
+  subst hh hm₀ hm₁ h0' h1'
+  rw [(List.take_append_drop n K).symm]
+  exact .expandSymSum hlook (State.freshSym_of_hasSym_false hf₀)
+    (State.freshSym_of_hasSym_false hf₁) hupd₀ hupd₁ huniq
+    (.matchSum (readPlace_of_readPlace? hrd₀) (Or.inl ⟨w₀, τ₁_l, hstrip₀, rfl⟩) heval₀)
+    (.matchSum (readPlace_of_readPlace? hrd₁) (Or.inr ⟨w₁, τ₀_r, hstrip₁, rfl⟩) heval₁)
+    (fun habs => by
+      rcases habsShr with hna | hsh
+      · simp [hna] at habs
+      · exact hsh)
+
+private def expandSymSumAtHoleInfo? (Ω : State) (h : Hole) (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty) :
+    Option (State × State × State × State) :=
+  match Ω.lookup h, Ω.update h (.left (Val.mkSym σ₀ τ₀) τ₁),
+        Ω.update h (.right (Val.mkSym σ₁ τ₁) τ₀) with
+  | some (.symB σ' (.sum τ₀' τ₁')), some Ω_mid₀, some Ω_mid₁ =>
+    if σ' == σ && τ₀' == τ₀ && τ₁' == τ₁ &&
+       !Ω.hasSym σ₀ && !Ω.hasSym σ₁ && decide (h.UniqueAbsIn Ω) &&
+       (!h.insideAbs || h.insideSharedValue) then
+      some (Ω_mid₀, Ω_mid₁,
+        Ω_mid₀.expandSymSumLeftProjs σ σ₀ τ₀,
+        Ω_mid₁.expandSymSumRightProjs σ σ₁ τ₁)
+    else none
+  | _, _, _ => none
+
+private def findBlockingSymSumInfo? (fixedAbs : List AbsId) (Ω : State) :
+    Option (Hole × SymId × SymId × SymId × Ty × Ty × State × State × State × State) :=
+  let blockingSyms := Ω.abs.flatMap fun A =>
+    if !fixedAbs.contains A.absId then
+      A.projs.filterMap fun p => if p.isProjLoans then some p.symId else none
+    else []
+  Ω.allHoles.findSome? fun h =>
+    match Ω.lookup h with
+    | some (.symB σ (.sum τ₀ τ₁)) =>
+      if blockingSyms.contains σ then
+        withNat σ fun σ => withNat Ω.nextSym fun σ₀ => withNat (σ₀ + 1) fun σ₁ =>
+        (expandSymSumAtHoleInfo? Ω h σ σ₀ σ₁ τ₀ τ₁).map fun (Ω_mid₀, Ω_mid₁, Ω₀', Ω₁') =>
+          (h, σ, σ₀, σ₁, τ₀, τ₁, Ω_mid₀, Ω_mid₁, Ω₀', Ω₁')
+      else none
+    | _ => none
+
+private theorem findBlockingSymSumInfo?_spec {fixedAbs : List AbsId} {Ω : State}
+    {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' : State}
+    (hfind : findBlockingSymSumInfo? fixedAbs Ω = some (h, σ, σ₀, σ₁, τ₀, τ₁, Ω_mid₀, Ω_mid₁, Ω₀', Ω₁')) :
+    expandSymSumAtHoleInfo? Ω h σ σ₀ σ₁ τ₀ τ₁ = some (Ω_mid₀, Ω_mid₁, Ω₀', Ω₁') := by
+  simp only [findBlockingSymSumInfo?] at hfind
+  obtain ⟨_, w, _, _, hres, _⟩ := List.findSome?_eq_some_iff.mp hfind
+  split at hres <;> try contradiction
+  split at hres <;> try contradiction
+  simp only [withNat_eq, Option.map_eq_some_iff] at hres
+  obtain ⟨⟨m₀, m₁, o₀, o₁⟩, hinfo, hEq⟩ := hres
+  have h1 : w = h := congrArg Prod.fst hEq
+  have h2 : _ = σ := congrArg (fun x => x.2.1) hEq
+  have h3 : _ = σ₀ := congrArg (fun x => x.2.2.1) hEq
+  have h4 : _ = σ₁ := congrArg (fun x => x.2.2.2.1) hEq
+  have h5 : _ = τ₀ := congrArg (fun x => x.2.2.2.2.1) hEq
+  have h6 : _ = τ₁ := congrArg (fun x => x.2.2.2.2.2.1) hEq
+  have h7 : m₀ = Ω_mid₀ := congrArg (fun x => x.2.2.2.2.2.2.1) hEq
+  have h8 : m₁ = Ω_mid₁ := congrArg (fun x => x.2.2.2.2.2.2.2.1) hEq
+  have h9 : o₀ = Ω₀' := congrArg (fun x => x.2.2.2.2.2.2.2.2.1) hEq
+  have h10 : o₁ = Ω₁' := congrArg (fun x => x.2.2.2.2.2.2.2.2.2) hEq
+  subst h1 h2 h3 h4 h5 h6 h7 h8 h9 h10
+  exact hinfo
+
+private theorem symEvalStmtITree_expandSymSum_atHole {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {Ω Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' : State} {h : Hole} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
+    {s : Stmt} {S₀ S₁ : List (Outcome × State)} {R : Type}
+    {K : List (ContITree E R)} {k₀ k₁ : ContITree E R} {n : Nat}
+    (hinfo : expandSymSumAtHoleInfo? Ω h σ σ₀ σ₁ τ₀ τ₁ = some (Ω_mid₀, Ω_mid₁, Ω₀', Ω₁'))
+    (heval₀ : SymEvalStmtITree prog fnEnv Ω₀' s S₀ (K.take n) k₀)
+    (heval₁ : SymEvalStmtITree prog fnEnv Ω₁' s S₁ (K.drop n) k₁) :
+    SymEvalStmtITree prog fnEnv Ω s (S₀ ++ S₁) K
+      (applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁) := by
+  simp only [expandSymSumAtHoleInfo?] at hinfo
+  split at hinfo <;> try contradiction
+  rename_i σ' τ₀' τ₁' Ωm₀ Ωm₁ hlook hupd₀ hupd₁
+  split at hinfo <;> try contradiction
+  rename_i hcond
+  simp only [Bool.and_eq_true, Bool.or_eq_true, beq_iff_eq, Bool.not_eq_true', decide_eq_true_eq] at hcond
+  rcases hcond with ⟨⟨⟨⟨⟨⟨hσ, hτ₀⟩, hτ₁⟩, hf₀⟩, hf₁⟩, huniq⟩, habsShr⟩
+  subst hσ hτ₀ hτ₁
+  injection hinfo with hEq
+  have hm₀ : Ωm₀ = Ω_mid₀ := congrArg Prod.fst hEq
+  have hm₁ : Ωm₁ = Ω_mid₁ := congrArg (fun x => x.2.1) hEq
+  have h0' : _ = Ω₀' := congrArg (fun x => x.2.2.1) hEq
+  have h1' : _ = Ω₁' := congrArg (fun x => x.2.2.2) hEq
+  subst hm₀ hm₁ h0' h1'
+  rw [(List.take_append_drop n K).symm]
+  exact .expandSymSum hlook (State.freshSym_of_hasSym_false hf₀)
+    (State.freshSym_of_hasSym_false hf₁) hupd₀ hupd₁ huniq heval₀ heval₁
+    (fun habs => by
+      rcases habsShr with hna | hsh
+      · simp [hna] at habs
+      · exact hsh)
+
+private def expandSymSumFallbackITree? {E : Effect} {R : Type}
+    (fixedAbs : List AbsId) (Ω : State)
+    (next : State → Option (List (Outcome × State) × BranchContI E R))
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (List (Outcome × State) × BranchContI E R) :=
+  match findBlockingSymSumInfo? fixedAbs Ω with
+  | some (h_hole, σ, σ₀, σ₁, τ₀, τ₁, _Ω_mid₀, _Ω_mid₁, Ω₀', Ω₁') =>
+    match next Ω₀', next Ω₁' with
+    | some (S₀, F₀), some (S₁, F₁) =>
+      some (joinBranchesITree fixedAbs (S₀ ++ S₁) (fun K =>
+        match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
+        | some k₀, some k₁ => some (applyExpandSymSumITree Ω h_hole σ σ₀ σ₁ τ₀ τ₁ k₀ k₁)
+        | _, _ => none) childTys)
+    | _, _ => none
+  | none => none
+
+private theorem symEvalStmtITree_expandSymSumFallback {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {fixedAbs : List AbsId} {Ω : State} {s : Stmt} {R : Type}
+    {next : State → Option (List (Outcome × State) × BranchContI E R)}
+    {childTys : AbsId → List DataTy}
+    {S : List (Outcome × State)} {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
+    (hnext : ∀ Ω' S' F' K' k', next Ω' = some (S', F') → F' K' = some k' →
+      SymEvalStmtITree prog fnEnv Ω' s S' K' k')
+    (h : expandSymSumFallbackITree? fixedAbs Ω next childTys = some (S, F)) (hF : F K = some k_out) :
+    SymEvalStmtITree prog fnEnv Ω s S K k_out := by
+  simp only [expandSymSumFallbackITree?] at h
+  split at h <;> try contradiction
+  rename_i h_hole σ σ₀ σ₁ τ₀ τ₁ Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' hfind
+  split at h <;> try contradiction
+  rename_i S₀ F₀ S₁ F₁ h₀ h₁
+  injection h with hEq
+  obtain ⟨rfl, rfl⟩ : S = _ ∧ F = _ := ⟨(congrArg Prod.fst hEq).symm, (congrArg Prod.snd hEq).symm⟩
+  refine symEvalStmtITree_of_joinBranchesITree (fun K k hF => ?_) hF
+  split at hF <;> try contradiction
+  rename_i k₀ k₁ hk₀ hk₁
+  injection hF with hEq; subst hEq
+  exact symEvalStmtITree_expandSymSum_atHole (findBlockingSymSumInfo?_spec hfind)
+    (hnext Ω₀' S₀ F₀ _ k₀ h₀ hk₀) (hnext Ω₁' S₁ F₁ _ k₁ h₁ hk₁)
+
+private def expandSymSumFallbackChildITree? {E : Effect} {R : Type}
+    (fixedAbs : List AbsId) (Ω : State)
+    (next : State → Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy)))
+    (_childTys : AbsId → List DataTy) :
+    Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy)) :=
+  match findBlockingSymSumInfo? fixedAbs Ω with
+  | some (h_hole, σ, σ₀, σ₁, τ₀, τ₁, _Ω_mid₀, _Ω_mid₁, Ω₀', Ω₁') =>
+    match next Ω₀', next Ω₁' with
+    | some (S₀, F₀, ct₀), some (S₁, F₁, ct₁) =>
+      let ct_j := mergeChildTys ct₀ ct₁
+      let res := joinBranchesITree fixedAbs (S₀ ++ S₁) (fun K =>
+        match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
+        | some k₀, some k₁ => some (applyExpandSymSumITree Ω h_hole σ σ₀ σ₁ τ₀ τ₁ k₀ k₁)
+        | _, _ => none) ct_j
+      some (res.1, res.2, joinBranchesChildTys fixedAbs (S₀ ++ S₁) ct_j)
+    | _, _ => none
+  | none => none
+
+private theorem symEvalStmtITree_expandSymSumFallbackChild {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {fixedAbs : List AbsId} {Ω : State} {s : Stmt} {R : Type}
+    {next : State → Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy))}
+    {childTys ct_out : AbsId → List DataTy}
+    {S : List (Outcome × State)} {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
+    (hnext : ∀ Ω' S' F' ct' K' k', next Ω' = some (S', F', ct') → F' K' = some k' →
+      SymEvalStmtITree prog fnEnv Ω' s S' K' k')
+    (h : expandSymSumFallbackChildITree? fixedAbs Ω next childTys = some (S, F, ct_out))
+    (hF : F K = some k_out) :
+    SymEvalStmtITree prog fnEnv Ω s S K k_out := by
+  simp only [expandSymSumFallbackChildITree?] at h
+  split at h <;> try contradiction
+  rename_i h_hole σ σ₀ σ₁ τ₀ τ₁ Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' hfind
+  split at h <;> try contradiction
+  rename_i S₀ F₀ ct₀ S₁ F₁ ct₁ h₀ h₁
+  injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+  refine symEvalStmtITree_of_joinBranchesITree (fun K k hF => ?_) hF
+  split at hF <;> try contradiction
+  rename_i k₀ k₁ hk₀ hk₁
+  injection hF with hEq; subst hEq
+  exact symEvalStmtITree_expandSymSum_atHole (findBlockingSymSumInfo?_spec hfind)
+    (hnext Ω₀' S₀ F₀ ct₀ _ k₀ h₀ hk₀) (hnext Ω₁' S₁ F₁ ct₁ _ k₁ h₁ hk₁)
+
 def tryReorgStmtITree? {E : Effect} {R : Type}
     (policy : State → Stmt → Option (List ReorgStep))
-    (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var) :
+    (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var)
+    (childTys : AbsId → List DataTy := fun _ => []) :
     Option (State × ContITreeT E R) :=
   match policy Ω s with
   | some steps =>
-    if steps.isEmpty then reorgAutoITree? fixedAbs Ω s retVar
-    else (reorgStepsITree? Ω steps).orElse (fun _ => reorgAutoITree? fixedAbs Ω s retVar)
-  | none => reorgAutoITree? fixedAbs Ω s retVar
+    if steps.isEmpty then reorgAutoITree? fixedAbs Ω s retVar childTys
+    else (reorgStepsITree? Ω steps childTys).orElse (fun _ => reorgAutoITree? fixedAbs Ω s retVar childTys)
+  | none => reorgAutoITree? fixedAbs Ω s retVar childTys
 
 theorem reorgITree_of_tryReorgStmtITree? {E : Effect} {R : Type}
     {policy : State → Stmt → Option (List ReorgStep)} {fixedAbs : List AbsId}
-    {Ω Ω' : State} {s : Stmt} {retVar : Var} {K : ContITreeT E R}
-    (h : tryReorgStmtITree? policy fixedAbs Ω s retVar = some (Ω', K)) (k : ContITree E R) :
+    {Ω Ω' : State} {s : Stmt} {retVar : Var} {childTys : AbsId → List DataTy} {K : ContITreeT E R}
+    (h : tryReorgStmtITree? policy fixedAbs Ω s retVar childTys = some (Ω', K)) (k : ContITree E R) :
     ReorgITree Ω Ω' k (K k) := by
   unfold tryReorgStmtITree? at h
   cases hp : policy Ω s with
@@ -766,16 +1318,17 @@ theorem reorgITree_of_tryReorgStmtITree? {E : Effect} {R : Type}
     by_cases hemp : steps.isEmpty = Bool.true
     · simp only [hemp, ↓reduceIte] at h; exact reorgITree_of_reorgAutoITree? h k
     · simp only [hemp, Bool.false_eq_true, ↓reduceIte] at h
-      cases hs : reorgStepsITree? (E := E) (R := R) Ω steps with
+      cases hs : reorgStepsITree? (E := E) (R := R) Ω steps childTys with
       | some p => rw [hs] at h; simp only [Option.orElse, Option.some.injEq] at h; subst h; exact reorgITree_of_reorgStepsITree? hs k
       | none => rw [hs] at h; simp only [Option.orElse] at h; exact reorgITree_of_reorgAutoITree? h k
 
 def reorgRetryITree? {E : Effect} {R : Type}
     (policy : State → Stmt → Option (List ReorgStep))
     (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var)
-    (next : State → Option (List (Outcome × State) × BranchContI E R)) :
+    (next : State → Option (List (Outcome × State) × BranchContI E R))
+    (childTys : AbsId → List DataTy := fun _ => []) :
     Option (List (Outcome × State) × BranchContI E R) :=
-  match tryReorgStmtITree? (E := E) (R := R) policy fixedAbs Ω s retVar with
+  match tryReorgStmtITree? (E := E) (R := R) policy fixedAbs Ω s retVar childTys with
   | some (Ω₁, K_r) => (next Ω₁).map (fun (S', F') => (S', reorgContI K_r F'))
   | none => none
 
@@ -783,10 +1336,12 @@ theorem symEvalStmtITree_reorgRetry {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {policy : State → Stmt → Option (List ReorgStep)} {fixedAbs : List AbsId}
     {Ω : State} {s : Stmt} {retVar : Var} {R : Type}
     {next : State → Option (List (Outcome × State) × BranchContI E R)}
+    {childTys : AbsId → List DataTy}
     {S : List (Outcome × State)} {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
     (hnext : ∀ Ω₁ S' F', next Ω₁ = some (S', F') → ∀ k', F' K = some k' →
       SymEvalStmtITree prog fnEnv Ω₁ s S' K k')
-    (h : reorgRetryITree? policy fixedAbs Ω s retVar next = some (S, F)) (hF : F K = some k_out) :
+    (h : reorgRetryITree? policy fixedAbs Ω s retVar next childTys = some (S, F))
+    (hF : F K = some k_out) :
     SymEvalStmtITree prog fnEnv Ω s S K k_out := by
   simp only [reorgRetryITree?] at h
   split at h <;> try contradiction
@@ -795,193 +1350,283 @@ theorem symEvalStmtITree_reorgRetry {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
   obtain ⟨⟨S', F'⟩, hS', rfl, rfl⟩ := h
   exact symEvalStmtITree_reorgCont (reorgITree_of_tryReorgStmtITree? hreorg) (hnext Ω₁ S' F' hS') hF
 
-def evalStmtWithPolicyITree? {E : Effect}
+def reorgRetryChildITree? {E : Effect} {R : Type}
+    (policy : State → Stmt → Option (List ReorgStep))
+    (fixedAbs : List AbsId) (Ω : State) (s : Stmt) (retVar : Var)
+    (childTys : AbsId → List DataTy)
+    (next : State → Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy))) :
+    Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy)) :=
+  match tryReorgStmtITree? (E := E) (R := R) policy fixedAbs Ω s retVar childTys with
+  | some (Ω₁, K_r) => (next Ω₁).map (fun (S', F', ct') => (S', reorgContI K_r F', ct'))
+  | none => none
+
+theorem symEvalStmtITree_reorgRetryChild {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {policy : State → Stmt → Option (List ReorgStep)} {fixedAbs : List AbsId}
+    {Ω : State} {s : Stmt} {retVar : Var} {R : Type}
+    {childTys ct_out : AbsId → List DataTy}
+    {next : State → Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy))}
+    {S : List (Outcome × State)} {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
+    (hnext : ∀ Ω₁ S' F' ct', next Ω₁ = some (S', F', ct') → ∀ k', F' K = some k' →
+      SymEvalStmtITree prog fnEnv Ω₁ s S' K k')
+    (h : reorgRetryChildITree? policy fixedAbs Ω s retVar childTys next = some (S, F, ct_out))
+    (hF : F K = some k_out) :
+    SymEvalStmtITree prog fnEnv Ω s S K k_out := by
+  simp only [reorgRetryChildITree?] at h
+  split at h <;> try contradiction
+  rename_i Ω₁ K_r hreorg
+  simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
+  obtain ⟨⟨S', F', _ct'⟩, hS', rfl, rfl, _⟩ := h
+  exact symEvalStmtITree_reorgCont (reorgITree_of_tryReorgStmtITree? hreorg) (hnext Ω₁ S' F' _ hS') hF
+
+def evalStmtWithPolicyChildITree? {E : Effect}
     (policy : State → Stmt → Option (List ReorgStep)) (fixedAbs : List AbsId) :
-    (fuel : Nat) → Prog → FnEnv E → ∀ {R : Type}, State → Stmt → Var →
-      Option (List (Outcome × State) × BranchContI E R)
-  | 0, _, _, _, _, _, _ => none
-  | fuel + 1, prog, fnEnv, R, Ω, s, retVar =>
+    (fuel : Nat) → Prog → FnEnv E → ∀ {R : Type}, State → Stmt → Var → (AbsId → List DataTy) →
+      Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy))
+  | 0, _, _, _, _, _, _, _ => none
+  | fuel + 1, prog, fnEnv, R, Ω, s, retVar, childTys =>
     match s with
-    | .skip => some ([(.unit, Ω)], singleContI (fun k => k))
-    | .panic => some ([(.panic, Ω)], singleContI (fun _ => fun _ => ITree.panic))
-    | .brk i => some ([(.brk i, Ω)], singleContI (fun k => k))
-    | .cont i => some ([(.cont i, Ω)], singleContI (fun k => k))
+    | .skip => some ([(.unit, Ω)], singleContI (fun k => k), childTys)
+    | .panic => some ([(.panic, Ω)], singleContI (fun _ => fun _ => ITree.panic), childTys)
+    | .brk i => some ([(.brk i, Ω)], singleContI (fun k => k), childTys)
+    | .cont i => some ([(.cont i, Ω)], singleContI (fun k => k), childTys)
     | .ret =>
-      match tryReorgStmtITree? policy fixedAbs Ω .ret retVar with
+      match tryReorgStmtITree? policy fixedAbs Ω .ret retVar childTys with
       | some (Ω₁, K_r) =>
-        (evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ .ret retVar).map
-          fun (S', F') => (S', reorgContI K_r F')
-      | none => some ([(.ret, Ω)], singleContI (fun k => k))
+        (evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ .ret retVar childTys).map
+          fun (S', F', ct') => (S', reorgContI K_r F', ct')
+      | none => some ([(.ret, Ω)], singleContI (fun k => k), childTys)
     | .seq s₀ s₁ =>
-      match evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω s₀ retVar with
-      | some (S₀, F₀) =>
-        (evalContAutoITree? (fun Ω' => evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' s₁ retVar) S₀).map
-          fun (S, Fc) => (S, fun K => (Fc K).bind F₀)
+      match evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω s₀ retVar childTys with
+      | some (S₀, F₀, ct₀) =>
+        (evalContAutoChildITree?
+          (fun Ω' ct => evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' s₁ retVar ct)
+          ct₀ S₀).map
+          fun (S, Fc, ct₁) => (S, fun K => (Fc K).bind F₀, ct₁)
       | none => none
     | .assign p rv =>
       match stepAssignITree? Ω p rv with
-      | some (Ω', K_a) => some ([(.unit, Ω')], singleContI K_a)
-      | none => reorgRetryITree? policy fixedAbs Ω (.assign p rv) retVar fun Ω₁ =>
-          evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.assign p rv) retVar
+      | some (Ω', K_a) => some ([(.unit, Ω')], singleContI K_a, childTys)
+      | none =>
+        match reorgRetryChildITree? policy fixedAbs Ω (.assign p rv) retVar childTys fun Ω₁ =>
+            evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.assign p rv) retVar childTys with
+        | some res => some res
+        | none => expandSymSumFallbackChildITree? fixedAbs Ω (fun Ω' =>
+            evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' (.assign p rv) retVar childTys) childTys
     | .output p =>
       match stepOutput? Ω p with
-      | some Ω' => some ([(.unit, Ω')], singleContI (fun k => k))
-      | none => reorgRetryITree? policy fixedAbs Ω (.output p) retVar fun Ω₁ =>
-          evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.output p) retVar
+      | some Ω' => some ([(.unit, Ω')], singleContI (fun k => k), childTys)
+      | none =>
+        match reorgRetryChildITree? policy fixedAbs Ω (.output p) retVar childTys fun Ω₁ =>
+            evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.output p) retVar childTys with
+        | some res => some res
+        | none => expandSymSumFallbackChildITree? fixedAbs Ω (fun Ω' =>
+            evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' (.output p) retVar childTys) childTys
     | .call dest fnName args =>
-      match stepCallITree? prog fnEnv Ω dest fnName args with
-      | some (Ω', K_c) => some ([(.unit, Ω')], singleContI K_c)
-      | none => reorgRetryITree? policy fixedAbs Ω (.call dest fnName args) retVar fun Ω₁ =>
-          evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.call dest fnName args) retVar
+      match stepCallWithChildITree? prog fnEnv Ω dest fnName args childTys with
+      | some (Ω', K_c, ct') => some ([(.unit, Ω')], singleContI K_c, ct')
+      | none =>
+        match reorgRetryChildITree? policy fixedAbs Ω (.call dest fnName args) retVar childTys fun Ω₁ =>
+            evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.call dest fnName args) retVar childTys with
+        | some res => some res
+        | none => expandSymSumFallbackChildITree? fixedAbs Ω (fun Ω' =>
+            evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' (.call dest fnName args) retVar childTys) childTys
     | .ite cond s₀ s₁ =>
       withNat Ω.nextSym fun σ_next =>
       match evalOp? Ω σ_next cond with
       | some (v, Ω') =>
         if Ω.envTypesPreserved Ω' then
           match v with
-          | .lit (.bool Bool.true) => evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' s₀ retVar
-          | .lit (.bool Bool.false) => evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' s₁ retVar
+          | .lit (.bool Bool.true) =>
+            evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' s₀ retVar childTys
+          | .lit (.bool Bool.false) =>
+            evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω' s₁ retVar childTys
           | _ =>
             match v.stripLoans with
             | .sym σ .bool =>
               withNat σ fun σ =>
-              match evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) (Ω'.substSymFast σ .true) s₀ retVar,
-                    evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) (Ω'.substSymFast σ .false) s₁ retVar with
-              | some (S₀, F₀), some (S₁, F₁) =>
-                some (joinBranchesITree fixedAbs (S₀ ++ S₁) fun K =>
+              match evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) (Ω'.substSymFast σ .true) s₀ retVar childTys,
+                    evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) (Ω'.substSymFast σ .false) s₁ retVar childTys with
+              | some (S₀, F₀, ct₀), some (S₁, F₁, ct₁) =>
+                let ct_j := mergeChildTys ct₀ ct₁
+                let res := joinBranchesITree fixedAbs (S₀ ++ S₁) (fun K =>
                   match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
                   | some k₀, some k₁ =>
                     some (fun ρ => ITree.bind (translateOperandITree Ω cond ρ) fun
                       | .lit (.bool true) => k₀ ρ | .lit (.bool false) => k₁ ρ | _ => ITree.ub)
-                  | _, _ => none)
+                  | _, _ => none) ct_j
+                some (res.1, res.2, joinBranchesChildTys fixedAbs (S₀ ++ S₁) ct_j)
               | _, _ => none
             | _ => none
         else none
-      | none => reorgRetryITree? policy fixedAbs Ω (.ite cond s₀ s₁) retVar fun Ω₁ =>
-          evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.ite cond s₀ s₁) retVar
+      | none => reorgRetryChildITree? policy fixedAbs Ω (.ite cond s₀ s₁) retVar childTys fun Ω₁ =>
+          evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.ite cond s₀ s₁) retVar childTys
     | .matchSum p s₀ s₁ =>
       match readPlace? Ω .imm p with
       | some v =>
         match v.stripLoans with
-        | .left _ _ => evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω s₀ retVar
-        | .right _ _ => evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω s₁ retVar
+        | .left _ _ => evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω s₀ retVar childTys
+        | .right _ _ => evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω s₁ retVar childTys
         | .sym σ (.sum τ₀ τ₁) =>
           withNat σ fun σ => withNat Ω.nextSym fun σ₀ => withNat (σ₀ + 1) fun σ₁ =>
           if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ then
-            match evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar,
-                  evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar with
-            | some (S₀, F₀), some (S₁, F₁) =>
-              some (joinBranchesITree fixedAbs (S₀ ++ S₁) fun K =>
+            match evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar childTys,
+                  evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar childTys with
+            | some (S₀, F₀, ct₀), some (S₁, F₁, ct₁) =>
+              let ct_j := mergeChildTys ct₀ ct₁
+              let res := joinBranchesITree fixedAbs (S₀ ++ S₁) (fun K =>
                 match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
                 | some k₀, some k₁ =>
                   some (fun ρ => ITree.bind (translatePlaceITree Ω p ρ) fun
                     | .inl dv => k₀ (ρ.setVar (.sym σ₀) dv) | .inr dv => k₁ (ρ.setVar (.sym σ₁) dv) | _ => ITree.ub)
-                | _, _ => none)
+                | _, _ => none) ct_j
+              some (res.1, res.2, joinBranchesChildTys fixedAbs (S₀ ++ S₁) ct_j)
             | _, _ => none
           else none
-        | _ => reorgRetryITree? policy fixedAbs Ω (.matchSum p s₀ s₁) retVar fun Ω₁ =>
-            evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.matchSum p s₀ s₁) retVar
-      | none => reorgRetryITree? policy fixedAbs Ω (.matchSum p s₀ s₁) retVar fun Ω₁ =>
-          evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.matchSum p s₀ s₁) retVar
+        | .symB σ (.sum τ₀ τ₁) =>
+          withNat σ fun σ => withNat Ω.nextSym fun σ₀ => withNat (σ₀ + 1) fun σ₁ =>
+          match expandSymSumInfo? Ω p σ σ₀ σ₁ τ₀ τ₁ with
+          | some (h_hole, _Ω_mid₀, _Ω_mid₁, Ω₀', Ω₁') =>
+            match evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₀' s₀ retVar childTys,
+                  evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁' s₁ retVar childTys with
+            | some (S₀, F₀, ct₀), some (S₁, F₁, ct₁) =>
+              let ct_j := mergeChildTys ct₀ ct₁
+              let res := joinBranchesITree fixedAbs (S₀ ++ S₁) (fun K =>
+                match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
+                | some k₀, some k₁ => some (applyExpandSymSumITree Ω h_hole σ σ₀ σ₁ τ₀ τ₁ k₀ k₁)
+                | _, _ => none) ct_j
+              some (res.1, res.2, joinBranchesChildTys fixedAbs (S₀ ++ S₁) ct_j)
+            | _, _ => none
+          | none => none
+        | _ => reorgRetryChildITree? policy fixedAbs Ω (.matchSum p s₀ s₁) retVar childTys fun Ω₁ =>
+            evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.matchSum p s₀ s₁) retVar childTys
+      | none => reorgRetryChildITree? policy fixedAbs Ω (.matchSum p s₀ s₁) retVar childTys fun Ω₁ =>
+          evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R) Ω₁ (.matchSum p s₀ s₁) retVar childTys
     | .loop body =>
       let R_loop := SemEnv E ⊕ (Nat × SemEnv E)
       match synthesizeLoopInvariant? fixedAbs
-              (fun Ω_c => (evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R_loop) Ω_c body retVar).map
-                (fun (S_b, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := R_loop) fixedAbs Ω p.1 p.2).1)))) Ω with
+              (fun Ω_c => (evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R_loop) Ω_c body retVar childTys).map
+                (fun (S_b, _, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := R_loop) fixedAbs Ω p.1 p.2 childTys).1)))) Ω with
       | some (Ω_inv, steps_init) =>
-        match stateRelToTargetITree? Ω steps_init Ω_inv with
+        match stateRelToTargetITree? Ω steps_init Ω_inv childTys with
         | some K_init =>
-          match evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := R_loop) Ω_inv body retVar with
-          | some (S_body_raw, F_body) =>
-            let S_body := S_body_raw.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := R_loop) fixedAbs Ω p.1 p.2).1))
+          let ct_inv := stateRelStepsChildTys steps_init childTys
+          match evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv (R := R_loop) Ω_inv body retVar ct_inv with
+          | some (S_body_raw, F_body, ct_body) =>
+            let botVars := Ω.botVars
+            let keepLoans := Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)
+            let g := fun r Ω' => postReorgLoopBranchCoreITree (E := E) (R := R_loop) fixedAbs botVars keepLoans r Ω' ct_body
+            let S_reorg := S_body_raw.map (fun p => (p.1, g p.1 p.2))
+            let S_body := S_reorg.map (fun q => (q.1, q.2.1))
+            let K_reorg := S_reorg.map (fun q => q.2.2)
             let exit_branches := S_body.filter isExitBranch
             let relCont : State → Option (ContITreeT E R_loop) := fun Ω_body =>
               (stateRelToTargetITree? Ω_body
-                (solveLoopContSteps Ω_inv Ω_body (fastLoopContSteps fixedAbs Ω Ω_inv Ω_body)) Ω_inv).orElse
-                fun _ => stateRelWithJoinITree? Ω_body Ω_inv
+                (solveLoopContSteps Ω_inv Ω_body (fastLoopContSteps fixedAbs Ω Ω_inv Ω_body)) Ω_inv ct_body).orElse
+                fun _ => stateRelWithJoinITree? Ω_body Ω_inv ct_body
             match loopBodyContsITree Ω_inv relCont S_body 0, evalLoopContAuto? exit_branches with
             | some K_body, some S =>
-              some (S, fun K =>
+              some (S, (fun K =>
                 if K.length == exit_branches.length then
-                  (F_body (List.zipWith (fun (p : Outcome × State) k => (postReorgLoopBranchITree fixedAbs Ω p.1 p.2).2 k)
-                    S_body_raw K_body)).map fun k_body => K_init (fun ρ => buildLoopITree k_body K (ρ.restrictToState Ω_inv))
-                else none)
+                  (F_body (List.zipWith (fun Kr k => Kr k) K_reorg K_body)).map fun k_body =>
+                    K_init (fun ρ => buildLoopITree k_body K (ρ.restrictToState Ω_inv))
+                else none), ct_body)
             | _, _ => none
           | none => none
         | none => none
       | none => none
+
+def evalStmtWithPolicyITree? {E : Effect}
+    (policy : State → Stmt → Option (List ReorgStep)) (fixedAbs : List AbsId)
+    (fuel : Nat) (prog : Prog) (fnEnv : FnEnv E) {R : Type} (Ω : State) (s : Stmt) (retVar : Var)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (List (Outcome × State) × BranchContI E R) :=
+  (evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv Ω s retVar childTys).map
+    fun (S, F, _) => (S, F)
 
 def evalStmtAutoITree? {E : Effect} (fixedAbs : List AbsId) (fuel : Nat) (prog : Prog)
     (fnEnv : FnEnv E) {R : Type} (Ω : State) (s : Stmt) (retVar : Var) :
     Option (List (Outcome × State) × BranchContI E R) :=
   evalStmtWithPolicyITree? (fun _ _ => none) fixedAbs fuel prog fnEnv Ω s retVar
 
-theorem symEvalStmtITree_of_evalStmtWithPolicyITree? {E : Effect}
+theorem symEvalStmtITree_of_evalStmtWithPolicyChildITree? {E : Effect}
     {policy : State → Stmt → Option (List ReorgStep)} {fixedAbs : List AbsId}
     {fuel : Nat} {prog : Prog} {fnEnv : FnEnv E} {retVar : Var} {R : Type}
-    {Ω : State} {s : Stmt} {S : List (Outcome × State)} {F : BranchContI E R}
+    {Ω : State} {s : Stmt} {childTys ct_out : AbsId → List DataTy}
+    {S : List (Outcome × State)} {F : BranchContI E R}
     {K : List (ContITree E R)} {k_out : ContITree E R}
-    (h : evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv Ω s retVar = some (S, F))
+    (h : evalStmtWithPolicyChildITree? policy fixedAbs fuel prog fnEnv Ω s retVar childTys = some (S, F, ct_out))
     (hF : F K = some k_out) :
     SymEvalStmtITree prog fnEnv Ω s S K k_out := by
-  induction fuel generalizing R Ω s S F K k_out with
-  | zero => simp [evalStmtWithPolicyITree?] at h
+  induction fuel generalizing R Ω s childTys ct_out S F K k_out with
+  | zero => simp [evalStmtWithPolicyChildITree?] at h
   | succ fuel ih =>
     cases s with
     | skip =>
-      simp only [evalStmtWithPolicyITree?] at h; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      simp only [evalStmtWithPolicyChildITree?] at h; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .skip Ω k
     | panic =>
-      simp only [evalStmtWithPolicyITree?] at h; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      simp only [evalStmtWithPolicyChildITree?] at h; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .panic Ω k
     | brk i =>
-      simp only [evalStmtWithPolicyITree?] at h; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      simp only [evalStmtWithPolicyChildITree?] at h; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .brk Ω i k
     | cont i =>
-      simp only [evalStmtWithPolicyITree?] at h; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      simp only [evalStmtWithPolicyChildITree?] at h; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .cont Ω i k
     | ret =>
-      simp only [evalStmtWithPolicyITree?] at h
+      simp only [evalStmtWithPolicyChildITree?] at h
       split at h
       · rename_i Ω₁ K_r hreorg
         simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
-        obtain ⟨⟨S', F'⟩, hnext, rfl, rfl⟩ := h
+        obtain ⟨⟨S', F', _ct'⟩, hnext, rfl, rfl, _⟩ := h
         exact symEvalStmtITree_reorgCont (reorgITree_of_tryReorgStmtITree? hreorg) (fun _ hk' => ih hnext hk') hF
-      · injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      · injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
         obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .ret Ω k
     | seq s₀ s₁ =>
-      simp only [evalStmtWithPolicyITree?] at h
+      simp only [evalStmtWithPolicyChildITree?] at h
       split at h <;> try contradiction
-      rename_i S₀ F₀ hs₀
+      rename_i S₀ F₀ ct₀ hs₀
       simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
-      obtain ⟨⟨S', Fc⟩, hcont, rfl, rfl⟩ := h
+      obtain ⟨⟨S', Fc, _ct₁⟩, hcont, rfl, rfl, _⟩ := h
       simp only [Option.bind_eq_some_iff] at hF
       obtain ⟨K₀, hK₀, hF₀⟩ := hF
       exact .seq (ih hs₀ hF₀)
-        (symEvalContITree_of_evalContAutoITree? (fun _ _ _ _ _ h₁ hk => ih h₁ hk) hcont hK₀)
+        (symEvalContITree_of_evalContAutoChildITree? (fun _ _ _ _ _ _ _ h₁ hk => ih h₁ hk) hcont hK₀)
     | assign p rv =>
-      simp only [evalStmtWithPolicyITree?] at h
+      simp only [evalStmtWithPolicyChildITree?] at h
       split at h
       · rename_i Ω' K_a hstep
-        injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+        injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
         obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_assign_of_stepAssignITree? hstep k
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · split at h
+        · injection h with hEq; subst hEq
+          rename_i hreorg
+          exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') hreorg hF
+        · exact symEvalStmtITree_expandSymSumFallbackChild (fun _ _ _ _ _ _ hnext hk' => ih hnext hk') h hF
     | output p =>
-      simp only [evalStmtWithPolicyITree?] at h
+      simp only [evalStmtWithPolicyChildITree?] at h
       split at h
       · rename_i Ω' hstep
-        injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+        injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
         obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_output_of_stepOutput? hstep k
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · split at h
+        · injection h with hEq; subst hEq
+          rename_i hreorg
+          exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') hreorg hF
+        · exact symEvalStmtITree_expandSymSumFallbackChild (fun _ _ _ _ _ _ hnext hk' => ih hnext hk') h hF
     | call dest fnName args =>
-      simp only [evalStmtWithPolicyITree?] at h
+      simp only [evalStmtWithPolicyChildITree?] at h
       split at h
-      · rename_i Ω' K_c hstep
-        injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
-        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_call_of_stepCallITree? hstep k
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · rename_i Ω' K_c ct' hstep
+        injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_call_of_stepCallWithChildITree? hstep k
+      · split at h
+        · injection h with hEq; subst hEq
+          rename_i hreorg
+          exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') hreorg hF
+        · exact symEvalStmtITree_expandSymSumFallbackChild (fun _ _ _ _ _ _ hnext hk' => ih hnext hk') h hF
     | ite cond s₀ s₁ =>
-      simp only [evalStmtWithPolicyITree?, withNat_eq] at h
+      simp only [evalStmtWithPolicyChildITree?, withNat_eq] at h
       split at h
       · rename_i v Ω' hcond
         split at h <;> try contradiction
@@ -992,9 +1637,9 @@ theorem symEvalStmtITree_of_evalStmtWithPolicyITree? {E : Effect}
         · split at h <;> try contradiction
           rename_i σ hstrip
           split at h <;> try contradiction
-          rename_i S₀ F₀ S₁ F₁ hs₀ hs₁
+          rename_i S₀ F₀ ct₀ S₁ F₁ ct₁ hs₀ hs₁
           injection h with hEq
-          obtain ⟨rfl, rfl⟩ : S = _ ∧ F = _ := ⟨(congrArg Prod.fst hEq).symm, (congrArg Prod.snd hEq).symm⟩
+          rcases hEq with ⟨rfl, rfl, _⟩
           refine symEvalStmtITree_of_joinBranchesITree (fun K k hF => ?_) hF
           split at hF <;> try contradiction
           rename_i k₀ k₁ hk₀ hk₁
@@ -1002,9 +1647,9 @@ theorem symEvalStmtITree_of_evalStmtWithPolicyITree? {E : Effect}
           have hs₀' := ih hs₀ hk₀; have hs₁' := ih hs₁ hk₁
           rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
           exact symEvalStmtITree_ite_symbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁' htys
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') h hF
     | matchSum p s₀ s₁ =>
-      simp only [evalStmtWithPolicyITree?, withNat_eq] at h
+      simp only [evalStmtWithPolicyChildITree?, withNat_eq] at h
       split at h
       · rename_i v hrd
         split at h
@@ -1017,9 +1662,8 @@ theorem symEvalStmtITree_of_evalStmtWithPolicyITree? {E : Effect}
           rename_i hfresh
           simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfresh
           split at h <;> try contradiction
-          rename_i S₀ F₀ S₁ F₁ hs₀ hs₁
-          injection h with hEq
-          obtain ⟨rfl, rfl⟩ : S = _ ∧ F = _ := ⟨(congrArg Prod.fst hEq).symm, (congrArg Prod.snd hEq).symm⟩
+          rename_i S₀ F₀ ct₀ S₁ F₁ ct₁ hs₀ hs₁
+          injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
           refine symEvalStmtITree_of_joinBranchesITree (fun K k hF => ?_) hF
           split at hF <;> try contradiction
           rename_i k₀ k₁ hk₀ hk₁
@@ -1028,37 +1672,76 @@ theorem symEvalStmtITree_of_evalStmtWithPolicyITree? {E : Effect}
           rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
           exact symEvalStmtITree_matchSum_symbolic (readPlace_of_readPlace? hrd) hstrip
             (State.freshSym_of_hasSym_false hfresh.1) (State.freshSym_of_hasSym_false hfresh.2) hs₀' hs₁'
-        · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+        · rename_i σ τ₀ τ₁ hstrip
+          split at h <;> try contradiction
+          rename_i h_hole Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' hinfo
+          split at h <;> try contradiction
+          rename_i S₀ F₀ ct₀ S₁ F₁ ct₁ hs₀ hs₁
+          injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+          refine symEvalStmtITree_of_joinBranchesITree (fun K k hF => ?_) hF
+          split at hF <;> try contradiction
+          rename_i k₀ k₁ hk₀ hk₁
+          injection hF with hEq; subst hEq
+          exact symEvalStmtITree_matchSum_symB hinfo (ih hs₀ hk₀) (ih hs₁ hk₁)
+        · exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') h hF
     | loop body =>
-      simp only [evalStmtWithPolicyITree?] at h
+      simp only [evalStmtWithPolicyChildITree?] at h
       split at h <;> try contradiction
       rename_i Ω_inv steps_init _
       split at h <;> try contradiction
       rename_i K_init hinit
       split at h <;> try contradiction
-      rename_i S_body_raw F_body hbody
+      rename_i S_body_raw F_body ct_body hbody
+      have hSb : (S_body_raw.map (fun p => (p.1, postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2 ct_body))).map
+            (fun q => (q.1, q.2.1)) =
+          S_body_raw.map (fun p => (p.1, (postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2 ct_body).1)) := by
+        simp [List.map_map, Function.comp_def]
+      have hKr : (S_body_raw.map (fun p => (p.1, postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2 ct_body))).map
+            (fun q => q.2.2) =
+          S_body_raw.map (fun p => (postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2 ct_body).2) := by
+        simp [List.map_map, Function.comp_def]
+      rw [hSb] at h
       split at h <;> try contradiction
       rename_i K_body S_out hK_body hloopCont
-      injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      injection h with hEq; rcases hEq with ⟨rfl, rfl, rfl⟩
       simp only at hF
       split at hF <;> try contradiction
       rename_i hlenK
       simp only [Option.map_eq_some_iff] at hF
       obtain ⟨k_body, hk_body, rfl⟩ := hF
       simp only [beq_iff_eq] at hlenK
+      rw [hKr, list_zipWith_apply_map] at hk_body
       have hbody' := symEvalStmtITree_postReorg_map (prog := prog) (fnEnv := fnEnv)
-        (reorgITree_postReorgLoopBranchITree fixedAbs Ω)
-        (by rw [loopBodyContsITree_length hK_body]; simp) (ih hbody hk_body)
+        (reorgITree_postReorgLoopBranchCoreITree fixedAbs Ω.botVars
+          (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) (childTys := ct_out))
+        (by rw [loopBodyContsITree_length hK_body, List.length_map]) (ih hbody hk_body)
       refine .loopFixpoint (stateRelITree_of_stateRelToTargetITree? hinit _) hbody'
         (loopBodyContsITree_length hK_body).symm ?_ (fun _ _ hmem => (List.mem_filter.mp hmem).1)
         (symEvalLoopContITree_of_evalLoopContAuto? hloopCont hlenK)
       exact loopBodyContsITree_spec (fun Ω_b K_c hc k => by
         cases h₁ : stateRelToTargetITree? (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E)) Ω_b
-            (solveLoopContSteps Ω_inv Ω_b (fastLoopContSteps fixedAbs Ω Ω_inv Ω_b)) Ω_inv with
+            (solveLoopContSteps Ω_inv Ω_b (fastLoopContSteps fixedAbs Ω Ω_inv Ω_b)) Ω_inv ct_out with
         | some K' => rw [h₁] at hc; simp only [Option.orElse, Option.some.injEq] at hc; subst hc; exact stateRelITree_of_stateRelToTargetITree? h₁ k
         | none => rw [h₁] at hc; simp only [Option.orElse] at hc; exact stateRelITree_of_stateRelWithJoinITree? hc k)
         hK_body [] rfl _ rfl
+
+theorem symEvalStmtITree_of_evalStmtWithPolicyITree? {E : Effect}
+    {policy : State → Stmt → Option (List ReorgStep)} {fixedAbs : List AbsId}
+    {fuel : Nat} {prog : Prog} {fnEnv : FnEnv E} {retVar : Var} {R : Type}
+    {Ω : State} {s : Stmt} {childTys : AbsId → List DataTy}
+    {S : List (Outcome × State)} {F : BranchContI E R}
+    {K : List (ContITree E R)} {k_out : ContITree E R}
+    (h : evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv Ω s retVar childTys = some (S, F))
+    (hF : F K = some k_out) :
+    SymEvalStmtITree prog fnEnv Ω s S K k_out := by
+  simp only [evalStmtWithPolicyITree?, Option.map_eq_some_iff] at h
+  obtain ⟨⟨S', F', ct'⟩, hc, rfl, rfl⟩ := h
+  exact symEvalStmtITree_of_evalStmtWithPolicyChildITree? hc hF
 
 theorem symEvalStmtITree_of_evalStmtAutoITree? {E : Effect} {fixedAbs : List AbsId}
     {fuel : Nat} {prog : Prog} {fnEnv : FnEnv E} {retVar : Var} {R : Type}
@@ -1071,29 +1754,36 @@ theorem symEvalStmtITree_of_evalStmtAutoITree? {E : Effect} {fixedAbs : List Abs
 
 /-! ## Function-Level Translation (`BorrowChecksSem` & `BorrowChecksITree`) -/
 
-def checkBranchITree? {E : Effect} (fd : FunDecl) (Ω₀ : State) :
+def checkBranchITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
     Outcome × State → Option (ContITree E (FnRetData E))
   | (.panic, _) => some (fun _ => ITree.panic)
   | (.ret, Ω') =>
-    withNat (max Ω₀.nextSym Ω'.nextSym) fun σ₀ =>
-    withNat (max Ω₀.nextLoan Ω'.nextLoan) fun ℓ₀ =>
-    match projOutputVal? Ω₀ σ₀ ℓ₀ fd.retTy, projOutputVal? Ω' σ₀ ℓ₀ fd.retTy with
-    | some v_out, some v_out' =>
-      if v_out == v_out' then
-        let A_out_ret := projOutputAbs σ₀ ℓ₀ fd.retTy
-        let A_sig : List RegionAbs :=
-          (fd.regions.zip fd.regions).map (fun (id, ρ) =>
-            { absId := id, regions := [ρ], vals := A_out_ret ρ ++ fd.extAbs ρ })
-        let Ω₁ := fd.finalSymState v_out A_sig
-        (stateRelToTargetITree? Ω' (solveStateRelSteps Ω' Ω₁) Ω₁).map fun K =>
-          K (finalContITree fd fd.regions)
-      else none
-    | _, _ => none
+    if fd.nestedInnerRegions.isEmpty then
+      withNat (max Ω₀.nextSym Ω'.nextSym) fun σ₀ =>
+      withNat (max Ω₀.nextLoan Ω'.nextLoan) fun ℓ₀ =>
+      match projOutputVal? Ω₀ σ₀ ℓ₀ fd.retTy, projOutputVal? Ω' σ₀ ℓ₀ fd.retTy with
+      | some v_out, some v_out' =>
+        if v_out == v_out' then
+          let A_out_ret := projOutputAbs σ₀ ℓ₀ fd.retTy
+          let A_sig : List RegionAbs :=
+            (fd.regions.zip fd.regions).map (fun (id, ρ) =>
+              { absId := id
+                regions := [ρ]
+                vals := (A_out_ret ρ).1 ++ (fd.extAbs ρ).1
+                projs := (A_out_ret ρ).2 ++ (fd.extAbs ρ).2 })
+          let Ω₁ := fd.finalSymState v_out A_sig
+          (stateRelToTargetITree? Ω' (solveStateRelSteps Ω' Ω₁) Ω₁ childTys).map fun K =>
+            K (finalContITree fd fd.regions)
+        else none
+      | _, _ => none
+    else none
   | _ => none
 
 theorem branch_ok_of_checkBranchITree? {E : Effect} {fd : FunDecl} {Ω₀ : State}
-    {res : Outcome × State} {k : ContITree E (FnRetData E)}
-    (h : checkBranchITree? fd Ω₀ res = some k) :
+    {childTys : AbsId → List DataTy} {res : Outcome × State}
+    {k : ContITree E (FnRetData E)}
+    (h : checkBranchITree? fd Ω₀ childTys res = some k) :
     (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
     (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd fd.regions fd.extAbs Ω₀ Ω' Ω₁ ∧
       StateRelITree Ω' Ω₁ (finalContITree fd fd.regions) k) := by
@@ -1104,6 +1794,8 @@ theorem branch_ok_of_checkBranchITree? {E : Effect} {fd : FunDecl} {Ω₀ : Stat
   | ret =>
     simp only [checkBranchITree?, withNat_eq] at h
     split at h <;> try contradiction
+    rename_i hnested
+    split at h <;> try contradiction
     rename_i v_out v_out' hout₀ hout'
     split at h <;> try contradiction
     rename_i hbeq
@@ -1112,20 +1804,23 @@ theorem branch_ok_of_checkBranchITree? {E : Effect} {fd : FunDecl} {Ω₀ : Stat
     simp only [Option.map_eq_some_iff] at h
     obtain ⟨K, hrel, rfl⟩ := h
     exact Or.inr ⟨Ω', _, rfl,
-      .mk (projOutput_of_projOutputVal? hout₀) (projOutput_of_projOutputVal? hout') rfl,
+      .mk (projOutput_of_projOutputVal? hout₀) (projOutput_of_projOutputVal? hout') rfl
+        (List.isEmpty_iff.mp hnested),
       stateRelITree_of_stateRelToTargetITree? hrel _⟩
 
-def finalContsITree? {E : Effect} (fd : FunDecl) (Ω₀ : State) :
+def finalContsITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
     List (Outcome × State) → Option (List (ContITree E (FnRetData E)))
   | [] => some []
   | res :: rest =>
-    match checkBranchITree? fd Ω₀ res, finalContsITree? fd Ω₀ rest with
+    match checkBranchITree? fd Ω₀ childTys res, finalContsITree? fd Ω₀ childTys rest with
     | some k, some ks => some (k :: ks)
     | _, _ => none
 
 theorem finalContsITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
+    {childTys : AbsId → List DataTy}
     {S : List (Outcome × State)} {K : List (ContITree E (FnRetData E))}
-    (h : finalContsITree? fd Ω₀ S = some K) :
+    (h : finalContsITree? fd Ω₀ childTys S = some K) :
     ∃ (hlen : S.length = K.length),
       ∀ (i : Nat) (hi : i < S.length),
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
@@ -1154,14 +1849,23 @@ def synthesizeFunSemITree? {E : Effect}
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
        decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
        (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
-      match evalStmtWithPolicyITree? policy fd.regions fuel prog fnEnv Ω₀ fd.body fd.retVar with
-      | some (S, F) =>
-        match finalContsITree? fd Ω₀ S with
+      match evalStmtWithPolicyChildITree? policy fd.regions fuel prog fnEnv Ω₀ fd.body fd.retVar (fun _ => []) with
+      | some (S, F, childTys) =>
+        match finalContsITree? fd Ω₀ childTys S with
         | some K => (F K).map (initSymWrapITree fd fd.regions paramVals Ω₀.abs)
         | none => none
       | none => none
     else none
   | none => none
+
+private theorem nestedInnerRegions_eq_nil_of_initStateAuto? {fd : FunDecl}
+    {paramVals : List Val} {Ω₀ : State} (h : fd.initStateAuto? = some (paramVals, Ω₀)) :
+    fd.nestedInnerRegions = [] := by
+  simp only [FunDecl.initStateAuto?] at h
+  split at h <;> try contradiction
+  rename_i hcond
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at hcond
+  exact hcond.1.1.1.1
 
 theorem borrowChecksSem_of_synthesizeFunSemITree? {E : Effect}
     {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
@@ -1175,7 +1879,7 @@ theorem borrowChecksSem_of_synthesizeFunSemITree? {E : Effect}
   rename_i hregs
   simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hregs
   split at h <;> try contradiction
-  rename_i S F heval
+  rename_i S F childTys heval
   split at h <;> try contradiction
   rename_i K hK
   simp only [Option.map_eq_some_iff] at h
@@ -1183,9 +1887,10 @@ theorem borrowChecksSem_of_synthesizeFunSemITree? {E : Effect}
   obtain ⟨hlen, hbranches⟩ := finalContsITree?_spec hK
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAuto? hinit,
-    symEvalStmtITree_of_evalStmtWithPolicyITree? heval hF,
+    symEvalStmtITree_of_evalStmtWithPolicyChildITree? heval hF,
     hlen, hregs.1.1, hregs.1.2, fun _ => rfl, hbranches,
-    fun hs => hregs.2.elim (fun h1 => by simp [hs] at h1) id⟩
+    fun hs => hregs.2.elim (fun h1 => by simp [hs] at h1) id,
+    nestedInnerRegions_eq_nil_of_initStateAuto? hinit⟩
 
 theorem borrowChecksITree_of_synthesizeFunSemITree? {E : Effect}
     {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
@@ -1210,6 +1915,139 @@ theorem borrowChecksITree_of_isSome {E : Effect}
           (toDataTuple (fd.params.map Prod.snd) args)) :
     BorrowChecksITree prog fnEnv fd f_lean :=
   borrowChecksITree_of_synthesizeFunSemITree? (Option.some_get hsome).symm heq
+
+/-! ### Stage 1b Nested Function-Level Translation (`BorrowChecksSemNested` & `BorrowChecksITreeNested`) -/
+
+def checkBranchNestedITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Outcome × State → Option (ContITree E (FnRetData E))
+  | (.panic, _) => some (fun _ => ITree.panic)
+  | (.ret, Ω') =>
+    match fd.finalNestedStateAuto? Ω₀ Ω' with
+    | some (_, Ω₁) =>
+      (stateRelToTargetITree? Ω' (solveStateRelSteps Ω' Ω₁) Ω₁ childTys).map fun K =>
+        K (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
+    | none => none
+  | _ => none
+
+theorem branch_ok_of_checkBranchNestedITree? {E : Effect} {fd : FunDecl} {Ω₀ : State}
+    {childTys : AbsId → List DataTy} {res : Outcome × State}
+    {k : ContITree E (FnRetData E)}
+    (h : checkBranchNestedITree? fd Ω₀ childTys res = some k) :
+    (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
+    (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd fd.regions fd.extAbsNested Ω₀ Ω' Ω₁ ∧
+      StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) k) := by
+  rcases res with ⟨r, Ω'⟩
+  cases r with
+  | unit | brk _ | cont _ => simp [checkBranchNestedITree?] at h
+  | panic => simp only [checkBranchNestedITree?, Option.some.injEq] at h; exact Or.inl ⟨Ω', rfl, h.symm⟩
+  | ret =>
+    simp only [checkBranchNestedITree?] at h
+    split at h <;> try contradiction
+    rename_i v_out Ω₁ hfin
+    simp only [Option.map_eq_some_iff] at h
+    obtain ⟨K, hrel, rfl⟩ := h
+    exact Or.inr ⟨Ω', Ω₁, rfl, finalSym_of_finalNestedStateAuto? hfin,
+      stateRelITree_of_stateRelToTargetITree? hrel _⟩
+
+def finalContsNestedITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    List (Outcome × State) → Option (List (ContITree E (FnRetData E)))
+  | [] => some []
+  | res :: rest =>
+    match checkBranchNestedITree? fd Ω₀ childTys res, finalContsNestedITree? fd Ω₀ childTys rest with
+    | some k, some ks => some (k :: ks)
+    | _, _ => none
+
+theorem finalContsNestedITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
+    {childTys : AbsId → List DataTy}
+    {S : List (Outcome × State)} {K : List (ContITree E (FnRetData E))}
+    (h : finalContsNestedITree? fd Ω₀ childTys S = some K) :
+    ∃ (hlen : S.length = K.length),
+      ∀ (i : Nat) (hi : i < S.length),
+        (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
+        (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
+          FinalSym fd fd.regions fd.extAbsNested Ω₀ Ω' Ω₁ ∧
+          StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega))) := by
+  induction S generalizing K with
+  | nil => simp only [finalContsNestedITree?, Option.some.injEq] at h; subst h; exact ⟨rfl, fun i hi => absurd hi (Nat.not_lt_zero _)⟩
+  | cons res rest ih =>
+    simp only [finalContsNestedITree?] at h
+    split at h <;> try contradiction
+    rename_i k ks hk hks
+    injection h with hEq; subst hEq
+    obtain ⟨hlen, hrest⟩ := ih hks
+    refine ⟨by simp [hlen], fun i hi => ?_⟩
+    cases i with
+    | zero => exact branch_ok_of_checkBranchNestedITree? hk
+    | succ i' => simpa using hrest i' (by simpa using hi)
+
+def synthesizeFunSemNestedITree? {E : Effect}
+    (policy : State → Stmt → Option (List ReorgStep))
+    (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl) (fuel : Nat := 200) :
+    Option (FnSem E) :=
+  match fd.initStateAutoNested? with
+  | some (paramVals, Ω₀) =>
+    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
+       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
+       (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
+      let allAbsIds := Ω₀.abs.map RegionAbs.absId
+      match evalStmtWithPolicyChildITree? policy allAbsIds fuel prog fnEnv Ω₀ fd.body fd.retVar (fun _ => []) with
+      | some (S, F, childTys) =>
+        match finalContsNestedITree? fd Ω₀ childTys S with
+        | some K => (F K).map (initSymWrapITree fd allAbsIds paramVals Ω₀.abs)
+        | none => none
+      | none => none
+    else none
+  | none => none
+
+theorem borrowChecksSemNested_of_synthesizeFunSemNestedITree? {E : Effect}
+    {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
+    {fd : FunDecl} {fnSem : FnSem E} {fuel : Nat}
+    (h : synthesizeFunSemNestedITree? policy prog fnEnv fd fuel = some fnSem) :
+    BorrowChecksSemNested prog fnEnv fd fnSem := by
+  simp only [synthesizeFunSemNestedITree?] at h
+  split at h <;> try contradiction
+  rename_i paramVals Ω₀ hinit
+  split at h <;> try contradiction
+  rename_i hregs
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hregs
+  split at h <;> try contradiction
+  rename_i S F childTys heval
+  split at h <;> try contradiction
+  rename_i K hK
+  simp only [Option.map_eq_some_iff] at h
+  obtain ⟨e_body, hF, rfl⟩ := h
+  obtain ⟨hlen, hbranches⟩ := finalContsNestedITree?_spec hK
+  exact ⟨fd.regions, fd.extAbsNested, paramVals, Ω₀, S, K, e_body,
+    initSym_of_initStateAutoNested? hinit,
+    symEvalStmtITree_of_evalStmtWithPolicyChildITree? heval hF,
+    hlen, hregs.1.1, hregs.1.2, fun _ => rfl, hbranches,
+    fun hs => hregs.2.elim (fun h1 => by simp [hs] at h1) id⟩
+
+theorem borrowChecksITreeNested_of_synthesizeFunSemNestedITree? {E : Effect}
+    {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
+    {fd : FunDecl} {fnSem : FnSem E} {fuel : Nat} {f_lean : FnLeanNested E fd}
+    (hsynth : synthesizeFunSemNestedITree? policy prog fnEnv fd fuel = some fnSem)
+    (heq : ∀ args : EraseTuple (fd.params.map Prod.snd),
+      wrapFnToSemNested fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+        fnSem (toDataTuple (fd.params.map Prod.snd) args)) :
+    BorrowChecksITreeNested prog fnEnv fd f_lean := by
+  rcases borrowChecksSemNested_of_synthesizeFunSemNestedITree? hsynth with
+    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hshr⟩
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr,
+    fun args => (heq args).trans (hfn args), hbr, hshr⟩
+
+theorem borrowChecksITreeNested_of_isSome {E : Effect}
+    {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
+    {fd : FunDecl} {fuel : Nat} {f_lean : FnLeanNested E fd}
+    (hsome : (synthesizeFunSemNestedITree? policy prog fnEnv fd fuel).isSome = Bool.true)
+    (heq : ∀ args : EraseTuple (fd.params.map Prod.snd),
+      wrapFnToSemNested fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+        ((synthesizeFunSemNestedITree? policy prog fnEnv fd fuel).get hsome)
+          (toDataTuple (fd.params.map Prod.snd) args)) :
+    BorrowChecksITreeNested prog fnEnv fd f_lean :=
+  borrowChecksITreeNested_of_synthesizeFunSemNestedITree? (Option.some_get hsome).symm heq
 
 /-! ## Manual-Reorg Synthesis (`evalStmtManualITree?` & `synthesizeManualITree?`) -/
 
@@ -1455,7 +2293,7 @@ def synthesizeManualITree? {E : Effect}
        (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
       match evalStmtManualITree? policy fd.regions prog fnEnv Ω₀ fd.body with
       | some (S, F) =>
-        match finalContsITree? fd Ω₀ S with
+        match finalContsITree? fd Ω₀ (fun _ => []) S with
         | some K => (F K).map (initSymWrapITree fd fd.regions paramVals Ω₀.abs)
         | none => none
       | none => none
@@ -1484,7 +2322,8 @@ theorem borrowChecksSem_of_synthesizeManualITree? {E : Effect}
     initSym_of_initStateAuto? hinit,
     symEvalStmtITree_of_evalStmtManualITree? heval hF,
     hlen, hregs.1.1, hregs.1.2, fun _ => rfl, hbranches,
-    fun hs => hregs.2.elim (fun h1 => by simp [hs] at h1) id⟩
+    fun hs => hregs.2.elim (fun h1 => by simp [hs] at h1) id,
+    nestedInnerRegions_eq_nil_of_initStateAuto? hinit⟩
 
 theorem borrowChecksITree_of_synthesizeManualITree? {E : Effect}
     {policy : Stmt → List ReorgStep} {prog : Prog} {fnEnv : FnEnv E}
@@ -1700,21 +2539,22 @@ def lookupJoinOracle (entries : List (List Nat × JoinCert)) : JoinOracle :=
   fun path => (entries.find? (fun p => p.1 == path)).map Prod.snd
 
 def joinRelContsWithStepsITree? {E : Effect} {R : Type} (Ω_J : State) :
-    List (Outcome × State) → List (List StateRelStep) → Option (List (ContITreeT E R))
-  | [], [] => some []
-  | (r, Ω) :: rest, steps :: restSteps =>
+    List (Outcome × State) → List (List StateRelStep) →
+      (childTys : AbsId → List DataTy := fun _ => []) → Option (List (ContITreeT E R))
+  | [], [], _ => some []
+  | (r, Ω) :: rest, steps :: restSteps, childTys =>
     if r == Outcome.unit then
-      match stateRelToTargetITree? Ω steps Ω_J, joinRelContsWithStepsITree? Ω_J rest restSteps with
+      match stateRelToTargetITree? Ω steps Ω_J childTys, joinRelContsWithStepsITree? Ω_J rest restSteps childTys with
       | some K, some Ks => some (K :: Ks)
       | _, _ => none
     else
-      (joinRelContsWithStepsITree? Ω_J rest restSteps).map (fun Ks => (fun k => k) :: Ks)
-  | _, _ => none
+      (joinRelContsWithStepsITree? Ω_J rest restSteps childTys).map (fun Ks => (fun k => k) :: Ks)
+  | _, _, _ => none
 
 theorem joinRelContsWithStepsITree?_spec {E : Effect} {R : Type} {Ω_J : State}
     {S : List (Outcome × State)} {stepsList : List (List StateRelStep)}
-    {Ks : List (ContITreeT E R)}
-    (h : joinRelContsWithStepsITree? Ω_J S stepsList = some Ks) :
+    {childTys : AbsId → List DataTy} {Ks : List (ContITreeT E R)}
+    (h : joinRelContsWithStepsITree? Ω_J S stepsList childTys = some Ks) :
     ∃ (hlen : Ks.length = S.length), ∀ (i : Nat) (hi : i < S.length), (S[i]'hi).1 = .unit →
       ∀ k, StateRelITree (S[i]'hi).2 Ω_J k ((Ks[i]'(by omega)) k) := by
   induction S generalizing stepsList Ks with
@@ -1774,23 +2614,24 @@ theorem symEvalStmtITree_join_of_joinRelSpec {E : Effect} {prog : Prog} {fnEnv :
     · exact ⟨Ω₁, k, k, (List.mem_filter.mp htl).1, .refl Ω₁ k⟩
 
 def joinBranchesWithCertITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
-    (cert? : Option JoinCert) (S : List (Outcome × State)) (F : BranchContI E R) :
+    (cert? : Option JoinCert) (S : List (Outcome × State)) (F : BranchContI E R)
+    (childTys : AbsId → List DataTy := fun _ => []) :
     List (Outcome × State) × BranchContI E R :=
   match cert? with
-  | none => joinBranchesITree fixedAbs S F
+  | none => joinBranchesITree fixedAbs S F childTys
   | some .skip | some (.loop _ _ _) => (S, F)
   | some (.join Ω_J steps) =>
     if hasEarlyExitOrJump S then (S, F)
     else
       let botVars := joinBotVars S
       let keepLoans := joinKeepLoans S
-      let g := postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs botVars keepLoans
+      let g := fun r Ω' => postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs botVars keepLoans r Ω' childTys
       let S_reorg := S.map (fun p => (p.1, g p.1 p.2))
       let S_p := S_reorg.map (fun q => (q.1, q.2.1))
       let K_reorg := S_reorg.map (fun q => q.2.2)
       match unitStates S_p with
       | _ :: _ :: _ =>
-        match joinRelContsWithStepsITree? Ω_J S_p steps with
+        match joinRelContsWithStepsITree? Ω_J S_p steps childTys with
         | some Ks =>
           ((.unit, Ω_J) :: S_p.filter isNonUnitBranch, fun K =>
             match K with
@@ -1802,13 +2643,22 @@ def joinBranchesWithCertITree {E : Effect} {R : Type} (fixedAbs : List AbsId)
         | none => (S, F)
       | _ => (S, F)
 
+def joinBranchesWithCertChildTys (fixedAbs : List AbsId) (cert? : Option JoinCert)
+    (S : List (Outcome × State)) (ct : AbsId → List DataTy) : AbsId → List DataTy :=
+  match cert? with
+  | none => joinBranchesChildTys fixedAbs S ct
+  | some .skip | some (.loop _ _ _) => ct
+  | some (.join _ stepsList) =>
+    if hasEarlyExitOrJump S then ct
+    else stepsList.foldl (fun acc steps => stateRelStepsChildTys steps acc) ct
+
 theorem symEvalStmtITree_of_joinBranchesWithCertITree {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {fixedAbs : List AbsId} {cert? : Option JoinCert} {Ω : State} {s : Stmt}
     {S : List (Outcome × State)} {R : Type} {F : BranchContI E R}
-    {K : List (ContITree E R)} {k_out : ContITree E R}
+    {childTys : AbsId → List DataTy} {K : List (ContITree E R)} {k_out : ContITree E R}
     (heval : ∀ K k, F K = some k → SymEvalStmtITree prog fnEnv Ω s S K k)
-    (hF : (joinBranchesWithCertITree fixedAbs cert? S F).2 K = some k_out) :
-    SymEvalStmtITree prog fnEnv Ω s (joinBranchesWithCertITree fixedAbs cert? S F).1 K k_out := by
+    (hF : (joinBranchesWithCertITree fixedAbs cert? S F childTys).2 K = some k_out) :
+    SymEvalStmtITree prog fnEnv Ω s (joinBranchesWithCertITree fixedAbs cert? S F childTys).1 K k_out := by
   cases cert? with
   | none => exact symEvalStmtITree_of_joinBranchesITree heval hF
   | some c =>
@@ -1819,7 +2669,7 @@ theorem symEvalStmtITree_of_joinBranchesWithCertITree {E : Effect} {prog : Prog}
       by_cases hx : hasEarlyExitOrJump S = Bool.true
       · simp only [hx, ↓reduceIte] at hF ⊢; exact heval K k_out hF
       · simp only [hx, Bool.false_eq_true, ↓reduceIte, List.map_map, Function.comp_def] at hF ⊢
-        cases hu : unitStates (S.map (fun p => (p.1, (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs (joinBotVars S) (joinKeepLoans S) p.1 p.2).1))) with
+        cases hu : unitStates (S.map (fun p => (p.1, (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs (joinBotVars S) (joinKeepLoans S) p.1 p.2 childTys).1))) with
         | nil => simp only [hu] at hF ⊢; exact heval K k_out hF
         | cons Ω₀ rest =>
           cases rest with
@@ -1827,12 +2677,12 @@ theorem symEvalStmtITree_of_joinBranchesWithCertITree {E : Effect} {prog : Prog}
           | cons Ω₁ rest' =>
             simp only [hu] at hF ⊢
             cases hKs : joinRelContsWithStepsITree? (E := E) (R := R) Ω_J
-                (S.map (fun p => (p.1, (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs (joinBotVars S) (joinKeepLoans S) p.1 p.2).1))) steps with
+                (S.map (fun p => (p.1, (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs (joinBotVars S) (joinKeepLoans S) p.1 p.2 childTys).1))) steps childTys with
             | none => simp only [hKs] at hF ⊢; exact heval K k_out hF
             | some Ks =>
               simp only [hKs] at hF ⊢
               obtain ⟨hlenKs, hrelKs⟩ := joinRelContsWithStepsITree?_spec hKs
-              have hunit : ∃ Ω_u, (Outcome.unit, Ω_u) ∈ S.map (fun p => (p.1, (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs (joinBotVars S) (joinKeepLoans S) p.1 p.2).1)) :=
+              have hunit : ∃ Ω_u, (Outcome.unit, Ω_u) ∈ S.map (fun p => (p.1, (postReorgJoinBranchCoreITree (E := E) (R := R) fixedAbs (joinBotVars S) (joinKeepLoans S) p.1 p.2 childTys).1)) :=
                 ⟨Ω₀, mem_of_mem_unitStates (by rw [hu]; exact List.mem_cons_self)⟩
               cases K with
               | nil => simp at hF
@@ -1842,9 +2692,94 @@ theorem symEvalStmtITree_of_joinBranchesWithCertITree {E : Effect} {prog : Prog}
                 rw [list_zipWith_apply_map] at hF
                 have hlen := (assembleJoinContsITree_length hasm).1
                 have h₂ := symEvalStmtITree_postReorg_map (prog := prog) (fnEnv := fnEnv)
-                  (reorgITree_postReorgJoinBranchCoreITree fixedAbs (joinBotVars S) (joinKeepLoans S))
+                  (reorgITree_postReorgJoinBranchCoreITree fixedAbs (joinBotVars S) (joinKeepLoans S) (childTys := childTys))
                   (by rw [hlen]; simp) (heval _ k_out hF)
                 exact symEvalStmtITree_join_of_joinRelSpec h₂ hlenKs hrelKs hasm hunit
+
+private def expandSymSumFallbackWithCertChildITree? {E : Effect} {R : Type}
+    (fixedAbs : List AbsId) (cert? : Option JoinCert) (Ω : State)
+    (next0 next1 : State → Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy)))
+    (_childTys : AbsId → List DataTy) :
+    Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy)) :=
+  match findBlockingSymSumInfo? fixedAbs Ω with
+  | some (h_hole, σ, σ₀, σ₁, τ₀, τ₁, _Ω_mid₀, _Ω_mid₁, Ω₀', Ω₁') =>
+    match next0 Ω₀', next1 Ω₁' with
+    | some (S₀, F₀, ct₀), some (S₁, F₁, ct₁) =>
+      let ct_j := mergeChildTys ct₀ ct₁
+      let res := joinBranchesWithCertITree fixedAbs cert? (S₀ ++ S₁) (fun K =>
+        match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
+        | some k₀, some k₁ => some (applyExpandSymSumITree Ω h_hole σ σ₀ σ₁ τ₀ τ₁ k₀ k₁)
+        | _, _ => none) ct_j
+      some (res.1, res.2, joinBranchesWithCertChildTys fixedAbs cert? (S₀ ++ S₁) ct_j)
+    | _, _ => none
+  | none => none
+
+private theorem symEvalStmtITree_expandSymSumFallbackWithCertChild {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {fixedAbs : List AbsId} {cert? : Option JoinCert} {Ω : State} {s : Stmt} {R : Type}
+    {next0 next1 : State → Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy))}
+    {childTys ct_out : AbsId → List DataTy}
+    {S : List (Outcome × State)} {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
+    (hnext0 : ∀ Ω' S' F' ct' K' k', next0 Ω' = some (S', F', ct') → F' K' = some k' →
+      SymEvalStmtITree prog fnEnv Ω' s S' K' k')
+    (hnext1 : ∀ Ω' S' F' ct' K' k', next1 Ω' = some (S', F', ct') → F' K' = some k' →
+      SymEvalStmtITree prog fnEnv Ω' s S' K' k')
+    (h : expandSymSumFallbackWithCertChildITree? fixedAbs cert? Ω next0 next1 childTys = some (S, F, ct_out))
+    (hF : F K = some k_out) :
+    SymEvalStmtITree prog fnEnv Ω s S K k_out := by
+  simp only [expandSymSumFallbackWithCertChildITree?] at h
+  split at h <;> try contradiction
+  rename_i h_hole σ σ₀ σ₁ τ₀ τ₁ Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' hfind
+  split at h <;> try contradiction
+  rename_i S₀ F₀ ct₀ S₁ F₁ ct₁ h₀ h₁
+  injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+  refine symEvalStmtITree_of_joinBranchesWithCertITree (fun K k hF => ?_) hF
+  split at hF <;> try contradiction
+  rename_i k₀ k₁ hk₀ hk₁
+  injection hF with hEq; subst hEq
+  exact symEvalStmtITree_expandSymSum_atHole (findBlockingSymSumInfo?_spec hfind)
+    (hnext0 Ω₀' S₀ F₀ ct₀ _ k₀ h₀ hk₀) (hnext1 Ω₁' S₁ F₁ ct₁ _ k₁ h₁ hk₁)
+
+private def expandSymSumFallbackWithCertITree? {E : Effect} {R : Type}
+    (fixedAbs : List AbsId) (cert? : Option JoinCert) (Ω : State)
+    (next0 next1 : State → Option (List (Outcome × State) × BranchContI E R))
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (List (Outcome × State) × BranchContI E R) :=
+  match findBlockingSymSumInfo? fixedAbs Ω with
+  | some (h_hole, σ, σ₀, σ₁, τ₀, τ₁, _Ω_mid₀, _Ω_mid₁, Ω₀', Ω₁') =>
+    match next0 Ω₀', next1 Ω₁' with
+    | some (S₀, F₀), some (S₁, F₁) =>
+      some (joinBranchesWithCertITree fixedAbs cert? (S₀ ++ S₁) (fun K =>
+        match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
+        | some k₀, some k₁ => some (applyExpandSymSumITree Ω h_hole σ σ₀ σ₁ τ₀ τ₁ k₀ k₁)
+        | _, _ => none) childTys)
+    | _, _ => none
+  | none => none
+
+private theorem symEvalStmtITree_expandSymSumFallbackWithCert {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
+    {fixedAbs : List AbsId} {cert? : Option JoinCert} {Ω : State} {s : Stmt} {R : Type}
+    {next0 next1 : State → Option (List (Outcome × State) × BranchContI E R)}
+    {childTys : AbsId → List DataTy}
+    {S : List (Outcome × State)} {F : BranchContI E R} {K : List (ContITree E R)} {k_out : ContITree E R}
+    (hnext0 : ∀ Ω' S' F' K' k', next0 Ω' = some (S', F') → F' K' = some k' →
+      SymEvalStmtITree prog fnEnv Ω' s S' K' k')
+    (hnext1 : ∀ Ω' S' F' K' k', next1 Ω' = some (S', F') → F' K' = some k' →
+      SymEvalStmtITree prog fnEnv Ω' s S' K' k')
+    (h : expandSymSumFallbackWithCertITree? fixedAbs cert? Ω next0 next1 childTys = some (S, F))
+    (hF : F K = some k_out) :
+    SymEvalStmtITree prog fnEnv Ω s S K k_out := by
+  simp only [expandSymSumFallbackWithCertITree?] at h
+  split at h <;> try contradiction
+  rename_i h_hole σ σ₀ σ₁ τ₀ τ₁ Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' hfind
+  split at h <;> try contradiction
+  rename_i S₀ F₀ S₁ F₁ h₀ h₁
+  injection h with hEq
+  obtain ⟨rfl, rfl⟩ : S = _ ∧ F = _ := ⟨(congrArg Prod.fst hEq).symm, (congrArg Prod.snd hEq).symm⟩
+  refine symEvalStmtITree_of_joinBranchesWithCertITree (fun K k hF => ?_) hF
+  split at hF <;> try contradiction
+  rename_i k₀ k₁ hk₀ hk₁
+  injection hF with hEq; subst hEq
+  exact symEvalStmtITree_expandSymSum_atHole (findBlockingSymSumInfo?_spec hfind)
+    (hnext0 Ω₀' S₀ F₀ _ k₀ h₀ hk₀) (hnext1 Ω₁' S₁ F₁ _ k₁ h₁ hk₁)
 
 def evalContAutoWithCertITree? {E : Effect} {R : Type} (path : List Nat)
     (eval : List Nat → State → Option (List (Outcome × State) × BranchContI E R)) :
@@ -1918,45 +2853,141 @@ theorem symEvalContITree_of_evalContAutoWithCertITree? {E : Effect} {R : Type} {
         obtain ⟨K₀_rest, hK₀, rfl⟩ := hF
         exact .consNonUnit hr_ne (ih hrest hK₀)
 
-def evalStmtWithCertITree? {E : Effect} (joinOracle : JoinOracle)
+def evalContAutoWithCertChildITree? {E : Effect} {R : Type} (path : List Nat)
+    (eval : List Nat → State → (AbsId → List DataTy) →
+      Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy)))
+    (ct₀ : AbsId → List DataTy) :
+    Nat → List (Outcome × State) →
+      Option (List (Outcome × State) × (List (ContITree E R) → Option (List (ContITree E R))) ×
+        (AbsId → List DataTy))
+  | _, [] => some ([], fun K => match K with | [] => some [] | _ => none, ct₀)
+  | idx, (r, Ω) :: rest =>
+    if r == .unit then
+      match eval ((idx + 1) :: path) Ω ct₀, evalContAutoWithCertChildITree? path eval ct₀ (idx + 1) rest with
+      | some (S₁, F₁, ct₁), some (S_rest, F_rest, ct_rest) =>
+        some (S₁ ++ S_rest, fun K =>
+          match F₁ (K.take S₁.length) with
+          | some k_unit =>
+            match F_rest (K.drop S₁.length) with
+            | some K₀_rest => some (k_unit :: K₀_rest)
+            | none => none
+          | none => none, mergeChildTys ct₁ ct_rest)
+      | _, _ => none
+    else
+      match evalContAutoWithCertChildITree? path eval ct₀ (idx + 1) rest with
+      | some (S_rest, F_rest, ct_rest) =>
+        some ((r, Ω) :: S_rest, fun K =>
+          match K with
+          | k :: ks => (F_rest ks).map (fun K₀_rest => k :: K₀_rest)
+          | [] => none, ct_rest)
+      | none => none
+
+theorem symEvalContITree_of_evalContAutoWithCertChildITree? {E : Effect} {R : Type} {prog : Prog} {fnEnv : FnEnv E}
+    {path : List Nat}
+    {eval : List Nat → State → (AbsId → List DataTy) →
+      Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy))}
+    {ct₀ ct_out : AbsId → List DataTy} {s₁ : Stmt}
+    (heval : ∀ p Ω ct S₁ F₁ ct₁ K₁ k, eval p Ω ct = some (S₁, F₁, ct₁) → F₁ K₁ = some k →
+      SymEvalStmtITree prog fnEnv Ω s₁ S₁ K₁ k)
+    {idx : Nat} {S₀ S : List (Outcome × State)}
+    {F : List (ContITree E R) → Option (List (ContITree E R))} {K K₀ : List (ContITree E R)}
+    (h : evalContAutoWithCertChildITree? path eval ct₀ idx S₀ = some (S, F, ct_out)) (hF : F K = some K₀) :
+    SymEvalContITree prog fnEnv S₀ s₁ S K K₀ := by
+  induction S₀ generalizing idx S F K K₀ ct_out with
+  | nil =>
+    simp only [evalContAutoWithCertChildITree?, Option.some.injEq, Prod.mk.injEq] at h
+    rcases h with ⟨rfl, rfl, _⟩
+    cases K with
+    | nil => injection hF with hEq; subst hEq; exact .nil s₁
+    | cons _ _ => simp at hF
+  | cons hd rest ih =>
+    rcases hd with ⟨r, Ω⟩
+    simp only [evalContAutoWithCertChildITree?] at h
+    split at h
+    · rename_i hr
+      have hr_eq : r = .unit := eq_of_beq hr; subst hr_eq
+      split at h <;> try contradiction
+      rename_i S₁ F₁ ct₁ S_rest F_rest ct_rest h₁ hrest
+      injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+      simp only at hF
+      split at hF <;> try contradiction
+      rename_i k_unit hk
+      split at hF <;> try contradiction
+      rename_i K₀_rest hK₀
+      injection hF with hEq; subst hEq
+      have hK : K = (K.take S₁.length) ++ (K.drop S₁.length) := (List.take_append_drop S₁.length K).symm
+      rw [hK]
+      exact .consUnit (heval _ Ω ct₀ S₁ F₁ ct₁ _ k_unit h₁ hk) (ih hrest hK₀)
+    · rename_i hr
+      have hr_ne : r ≠ .unit := fun hEq => by subst hEq; simp at hr
+      split at h <;> try contradiction
+      rename_i S_rest F_rest ct_rest hrest
+      injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+      cases K with
+      | nil => simp at hF
+      | cons k ks =>
+        simp only [Option.map_eq_some_iff] at hF
+        obtain ⟨K₀_rest, hK₀, rfl⟩ := hF
+        exact .consNonUnit hr_ne (ih hrest hK₀)
+
+def evalStmtWithCertChildITree? {E : Effect} (joinOracle : JoinOracle)
     (policy : State → Stmt → Option (List ReorgStep)) (fixedAbs : List AbsId) :
     (fuel : Nat) → Prog → FnEnv E → ∀ {R : Type}, List Nat → State → Stmt → Var →
-      Option (List (Outcome × State) × BranchContI E R)
-  | 0, _, _, _, _, _, _, _ => none
-  | fuel + 1, prog, fnEnv, R, path, Ω, s, retVar =>
+      (AbsId → List DataTy) →
+      Option (List (Outcome × State) × BranchContI E R × (AbsId → List DataTy))
+  | 0, _, _, _, _, _, _, _, _ => none
+  | fuel + 1, prog, fnEnv, R, path, Ω, s, retVar, childTys =>
     match s with
-    | .skip => some ([(.unit, Ω)], singleContI (fun k => k))
-    | .panic => some ([(.panic, Ω)], singleContI (fun _ => fun _ => ITree.panic))
-    | .brk i => some ([(.brk i, Ω)], singleContI (fun k => k))
-    | .cont i => some ([(.cont i, Ω)], singleContI (fun k => k))
+    | .skip => some ([(.unit, Ω)], singleContI (fun k => k), childTys)
+    | .panic => some ([(.panic, Ω)], singleContI (fun _ => fun _ => ITree.panic), childTys)
+    | .brk i => some ([(.brk i, Ω)], singleContI (fun k => k), childTys)
+    | .cont i => some ([(.cont i, Ω)], singleContI (fun k => k), childTys)
     | .ret =>
-      match tryReorgStmtITree? policy fixedAbs Ω .ret retVar with
+      match tryReorgStmtITree? policy fixedAbs Ω .ret retVar childTys with
       | some (Ω₁, K_r) =>
-        (evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ .ret retVar).map
-          fun (S', F') => (S', reorgContI K_r F')
-      | none => some ([(.ret, Ω)], singleContI (fun k => k))
+        (evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ .ret retVar childTys).map
+          fun (S', F', ct') => (S', reorgContI K_r F', ct')
+      | none => some ([(.ret, Ω)], singleContI (fun k => k), childTys)
     | .seq s₀ s₁ =>
-      match evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω s₀ retVar with
-      | some (S₀, F₀) =>
-        (evalContAutoWithCertITree? path
-          (fun p Ω' => evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) p Ω' s₁ retVar)
-          0 S₀).map fun (S, Fc) => (S, fun K => (Fc K).bind F₀)
+      match evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω s₀ retVar childTys with
+      | some (S₀, F₀, ct₀) =>
+        (evalContAutoWithCertChildITree? path
+          (fun p Ω' ct => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) p Ω' s₁ retVar ct)
+          ct₀ 0 S₀).map fun (S, Fc, ct') => (S, (fun K => (Fc K).bind F₀), ct')
       | none => none
     | .assign p rv =>
       match stepAssignITree? Ω p rv with
-      | some (Ω', K_a) => some ([(.unit, Ω')], singleContI K_a)
-      | none => reorgRetryITree? policy fixedAbs Ω (.assign p rv) retVar fun Ω₁ =>
-          evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.assign p rv) retVar
+      | some (Ω', K_a) => some ([(.unit, Ω')], singleContI K_a, childTys)
+      | none =>
+        match reorgRetryChildITree? policy fixedAbs Ω (.assign p rv) retVar childTys fun Ω₁ =>
+            evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.assign p rv) retVar childTys with
+        | some res => some res
+        | none => expandSymSumFallbackWithCertChildITree? fixedAbs (joinOracle path) Ω
+            (fun Ω' => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω' (.assign p rv) retVar childTys)
+            (fun Ω' => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω' (.assign p rv) retVar childTys)
+            childTys
     | .output p =>
       match stepOutput? Ω p with
-      | some Ω' => some ([(.unit, Ω')], singleContI (fun k => k))
-      | none => reorgRetryITree? policy fixedAbs Ω (.output p) retVar fun Ω₁ =>
-          evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.output p) retVar
+      | some Ω' => some ([(.unit, Ω')], singleContI (fun k => k), childTys)
+      | none =>
+        match reorgRetryChildITree? policy fixedAbs Ω (.output p) retVar childTys fun Ω₁ =>
+            evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.output p) retVar childTys with
+        | some res => some res
+        | none => expandSymSumFallbackWithCertChildITree? fixedAbs (joinOracle path) Ω
+            (fun Ω' => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω' (.output p) retVar childTys)
+            (fun Ω' => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω' (.output p) retVar childTys)
+            childTys
     | .call dest fnName args =>
-      match stepCallITree? prog fnEnv Ω dest fnName args with
-      | some (Ω', K_c) => some ([(.unit, Ω')], singleContI K_c)
-      | none => reorgRetryITree? policy fixedAbs Ω (.call dest fnName args) retVar fun Ω₁ =>
-          evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.call dest fnName args) retVar
+      match stepCallWithChildITree? prog fnEnv Ω dest fnName args childTys with
+      | some (Ω', K_c, ct') => some ([(.unit, Ω')], singleContI K_c, ct')
+      | none =>
+        match reorgRetryChildITree? policy fixedAbs Ω (.call dest fnName args) retVar childTys fun Ω₁ =>
+            evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.call dest fnName args) retVar childTys with
+        | some res => some res
+        | none => expandSymSumFallbackWithCertChildITree? fixedAbs (joinOracle path) Ω
+            (fun Ω' => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω' (.call dest fnName args) retVar childTys)
+            (fun Ω' => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω' (.call dest fnName args) retVar childTys)
+            childTys
     | .ite cond s₀ s₁ =>
       withNat Ω.nextSym fun σ_next =>
       match evalOp? Ω σ_next cond with
@@ -1964,148 +2995,190 @@ def evalStmtWithCertITree? {E : Effect} (joinOracle : JoinOracle)
         if Ω.envTypesPreserved Ω' then
           match v with
           | .lit (.bool Bool.true) =>
-            evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω' s₀ retVar
+            evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω' s₀ retVar childTys
           | .lit (.bool Bool.false) =>
-            evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω' s₁ retVar
+            evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω' s₁ retVar childTys
           | _ =>
             match v.stripLoans with
             | .sym σ .bool =>
               withNat σ fun σ =>
-              match evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) (Ω'.substSymFast σ .true) s₀ retVar,
-                    evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) (Ω'.substSymFast σ .false) s₁ retVar with
-              | some (S₀, F₀), some (S₁, F₁) =>
-                some (joinBranchesWithCertITree fixedAbs (joinOracle path) (S₀ ++ S₁) fun K =>
+              match evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) (Ω'.substSymFast σ .true) s₀ retVar childTys,
+                    evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) (Ω'.substSymFast σ .false) s₁ retVar childTys with
+              | some (S₀, F₀, ct₀), some (S₁, F₁, ct₁) =>
+                let ct_j := mergeChildTys ct₀ ct₁
+                let res := joinBranchesWithCertITree fixedAbs (joinOracle path) (S₀ ++ S₁) (fun K =>
                   match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
                   | some k₀, some k₁ =>
                     some (fun ρ => ITree.bind (translateOperandITree Ω cond ρ) fun
                       | .lit (.bool true) => k₀ ρ | .lit (.bool false) => k₁ ρ | _ => ITree.ub)
-                  | _, _ => none)
+                  | _, _ => none) ct_j
+                some (res.1, res.2, joinBranchesWithCertChildTys fixedAbs (joinOracle path) (S₀ ++ S₁) ct_j)
               | _, _ => none
             | _ => none
         else none
-      | none => reorgRetryITree? policy fixedAbs Ω (.ite cond s₀ s₁) retVar fun Ω₁ =>
-          evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.ite cond s₀ s₁) retVar
+      | none => reorgRetryChildITree? policy fixedAbs Ω (.ite cond s₀ s₁) retVar childTys fun Ω₁ =>
+          evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.ite cond s₀ s₁) retVar childTys
     | .matchSum p s₀ s₁ =>
       match readPlace? Ω .imm p with
       | some v =>
         match v.stripLoans with
-        | .left _ _ => evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω s₀ retVar
-        | .right _ _ => evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω s₁ retVar
+        | .left _ _ => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω s₀ retVar childTys
+        | .right _ _ => evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω s₁ retVar childTys
         | .sym σ (.sum τ₀ τ₁) =>
           withNat σ fun σ => withNat Ω.nextSym fun σ₀ => withNat (σ₀ + 1) fun σ₁ =>
           if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ then
-            match evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar,
-                  evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar with
-            | some (S₀, F₀), some (S₁, F₁) =>
-              some (joinBranchesWithCertITree fixedAbs (joinOracle path) (S₀ ++ S₁) fun K =>
+            match evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar childTys,
+                  evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar childTys with
+            | some (S₀, F₀, ct₀), some (S₁, F₁, ct₁) =>
+              let ct_j := mergeChildTys ct₀ ct₁
+              let res := joinBranchesWithCertITree fixedAbs (joinOracle path) (S₀ ++ S₁) (fun K =>
                 match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
                 | some k₀, some k₁ =>
                   some (fun ρ => ITree.bind (translatePlaceITree Ω p ρ) fun
                     | .inl dv => k₀ (ρ.setVar (.sym σ₀) dv) | .inr dv => k₁ (ρ.setVar (.sym σ₁) dv) | _ => ITree.ub)
-                | _, _ => none)
+                | _, _ => none) ct_j
+              some (res.1, res.2, joinBranchesWithCertChildTys fixedAbs (joinOracle path) (S₀ ++ S₁) ct_j)
             | _, _ => none
           else none
-        | _ => reorgRetryITree? policy fixedAbs Ω (.matchSum p s₀ s₁) retVar fun Ω₁ =>
-            evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.matchSum p s₀ s₁) retVar
-      | none => reorgRetryITree? policy fixedAbs Ω (.matchSum p s₀ s₁) retVar fun Ω₁ =>
-          evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.matchSum p s₀ s₁) retVar
+        | .symB σ (.sum τ₀ τ₁) =>
+          withNat σ fun σ => withNat Ω.nextSym fun σ₀ => withNat (σ₀ + 1) fun σ₁ =>
+          match expandSymSumInfo? Ω p σ σ₀ σ₁ τ₀ τ₁ with
+          | some (h_hole, _Ω_mid₀, _Ω_mid₁, Ω₀', Ω₁') =>
+            match evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (0 :: path) Ω₀' s₀ retVar childTys,
+                  evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) (1 :: path) Ω₁' s₁ retVar childTys with
+            | some (S₀, F₀, ct₀), some (S₁, F₁, ct₁) =>
+              let ct_j := mergeChildTys ct₀ ct₁
+              let res := joinBranchesWithCertITree fixedAbs (joinOracle path) (S₀ ++ S₁) (fun K =>
+                match F₀ (K.take S₀.length), F₁ (K.drop S₀.length) with
+                | some k₀, some k₁ => some (applyExpandSymSumITree Ω h_hole σ σ₀ σ₁ τ₀ τ₁ k₀ k₁)
+                | _, _ => none) ct_j
+              some (res.1, res.2, joinBranchesWithCertChildTys fixedAbs (joinOracle path) (S₀ ++ S₁) ct_j)
+            | _, _ => none
+          | none => none
+        | _ => reorgRetryChildITree? policy fixedAbs Ω (.matchSum p s₀ s₁) retVar childTys fun Ω₁ =>
+            evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.matchSum p s₀ s₁) retVar childTys
+      | none => reorgRetryChildITree? policy fixedAbs Ω (.matchSum p s₀ s₁) retVar childTys fun Ω₁ =>
+          evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R) path Ω₁ (.matchSum p s₀ s₁) retVar childTys
     | .loop body =>
       let R_loop := SemEnv E ⊕ (Nat × SemEnv E)
       let evalBodyS : State → Option (List (Outcome × State)) := fun Ω_c =>
-        (evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R_loop) (0 :: path) Ω_c body retVar).map
-          (fun (S_b, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := R_loop) fixedAbs Ω p.1 p.2).1)))
+        (evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R_loop) (0 :: path) Ω_c body retVar childTys).map
+          (fun (S_b, _, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := R_loop) fixedAbs Ω p.1 p.2 childTys).1)))
       match resolveLoopInv? fixedAbs (joinOracle path) evalBodyS Ω with
       | some (Ω_inv, steps_init, contSteps) =>
-        match stateRelToTargetITree? Ω steps_init Ω_inv with
+        match stateRelToTargetITree? Ω steps_init Ω_inv childTys with
         | some K_init =>
-          match evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R_loop) (0 :: path) Ω_inv body retVar with
-          | some (S_body_raw, F_body) =>
+          let ct_inv := stateRelStepsChildTys steps_init childTys
+          match evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv (R := R_loop) (0 :: path) Ω_inv body retVar ct_inv with
+          | some (S_body_raw, F_body, ct_body) =>
             let botVars := Ω.botVars
             let keepLoans := Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)
-            let g := postReorgLoopBranchCoreITree (E := E) (R := R_loop) fixedAbs botVars keepLoans
+            let g := fun r Ω' => postReorgLoopBranchCoreITree (E := E) (R := R_loop) fixedAbs botVars keepLoans r Ω' ct_body
             let S_reorg := S_body_raw.map (fun p => (p.1, g p.1 p.2))
             let S_body := S_reorg.map (fun q => (q.1, q.2.1))
             let K_reorg := S_reorg.map (fun q => q.2.2)
             let exit_branches := S_body.filter isExitBranch
             let relCont : Option (List StateRelStep) → State → Option (ContITreeT E R_loop) := fun st? Ω_body =>
               match st? with
-              | some steps => stateRelToTargetITree? Ω_body steps Ω_inv
+              | some steps => stateRelToTargetITree? Ω_body steps Ω_inv ct_body
               | none =>
                 (stateRelToTargetITree? Ω_body
-                  (solveLoopContSteps Ω_inv Ω_body (fastLoopContSteps fixedAbs Ω Ω_inv Ω_body)) Ω_inv).orElse
-                  fun _ => stateRelWithJoinITree? Ω_body Ω_inv
+                  (solveLoopContSteps Ω_inv Ω_body (fastLoopContSteps fixedAbs Ω Ω_inv Ω_body)) Ω_inv ct_body).orElse
+                  fun _ => stateRelWithJoinITree? Ω_body Ω_inv ct_body
             match loopBodyContsWithCertITree Ω_inv relCont contSteps S_body 0, evalLoopContAuto? exit_branches with
             | some K_body, some S =>
-              some (S, fun K =>
+              some (S, (fun K =>
                 if K.length == exit_branches.length then
                   (F_body (List.zipWith (fun Kr k => Kr k) K_reorg K_body)).map fun k_body =>
                     K_init (fun ρ => buildLoopITree k_body K (ρ.restrictToState Ω_inv))
-                else none)
+                else none), ct_body)
             | _, _ => none
           | none => none
         | none => none
       | none => none
 
-theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : JoinOracle}
+def evalStmtWithCertITree? {E : Effect} (joinOracle : JoinOracle)
+    (policy : State → Stmt → Option (List ReorgStep)) (fixedAbs : List AbsId)
+    (fuel : Nat) (prog : Prog) (fnEnv : FnEnv E) {R : Type}
+    (path : List Nat) (Ω : State) (s : Stmt) (retVar : Var)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    Option (List (Outcome × State) × BranchContI E R) :=
+  (evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv path Ω s retVar childTys).map
+    fun (S, F, _) => (S, F)
+
+theorem symEvalStmtITree_of_evalStmtWithCertChildITree? {E : Effect} {joinOracle : JoinOracle}
     {policy : State → Stmt → Option (List ReorgStep)} {fixedAbs : List AbsId}
     {fuel : Nat} {prog : Prog} {fnEnv : FnEnv E} {retVar : Var} {R : Type}
-    {path : List Nat} {Ω : State} {s : Stmt} {S : List (Outcome × State)} {F : BranchContI E R}
+    {path : List Nat} {Ω : State} {s : Stmt} {childTys ct_out : AbsId → List DataTy}
+    {S : List (Outcome × State)} {F : BranchContI E R}
     {K : List (ContITree E R)} {k_out : ContITree E R}
-    (h : evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv path Ω s retVar = some (S, F))
+    (h : evalStmtWithCertChildITree? joinOracle policy fixedAbs fuel prog fnEnv path Ω s retVar childTys = some (S, F, ct_out))
     (hF : F K = some k_out) :
     SymEvalStmtITree prog fnEnv Ω s S K k_out := by
-  induction fuel generalizing R path Ω s S F K k_out with
-  | zero => simp [evalStmtWithCertITree?] at h
+  induction fuel generalizing R path Ω s childTys ct_out S F K k_out with
+  | zero => simp [evalStmtWithCertChildITree?] at h
   | succ fuel ih =>
     cases s with
     | skip =>
-      simp only [evalStmtWithCertITree?] at h; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      simp only [evalStmtWithCertChildITree?] at h; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .skip Ω k
     | panic =>
-      simp only [evalStmtWithCertITree?] at h; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      simp only [evalStmtWithCertChildITree?] at h; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .panic Ω k
     | brk i =>
-      simp only [evalStmtWithCertITree?] at h; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      simp only [evalStmtWithCertChildITree?] at h; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .brk Ω i k
     | cont i =>
-      simp only [evalStmtWithCertITree?] at h; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      simp only [evalStmtWithCertChildITree?] at h; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .cont Ω i k
     | ret =>
-      simp only [evalStmtWithCertITree?] at h
+      simp only [evalStmtWithCertChildITree?] at h
       split at h
       · rename_i Ω₁ K_r hreorg
         simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
-        obtain ⟨⟨S', F'⟩, hnext, rfl, rfl⟩ := h
+        obtain ⟨⟨S', F', _ct'⟩, hnext, rfl, rfl, _⟩ := h
         exact symEvalStmtITree_reorgCont (reorgITree_of_tryReorgStmtITree? hreorg) (fun _ hk' => ih hnext hk') hF
-      · injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      · injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
         obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact .ret Ω k
     | seq s₀ s₁ =>
-      simp only [evalStmtWithCertITree?] at h; split at h <;> try contradiction
-      rename_i S₀ F₀ hs₀; simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
-      obtain ⟨⟨S', Fc⟩, hcont, rfl, rfl⟩ := h; simp only [Option.bind_eq_some_iff] at hF
+      simp only [evalStmtWithCertChildITree?] at h; split at h <;> try contradiction
+      rename_i S₀ F₀ ct₀ hs₀; simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
+      obtain ⟨⟨S', Fc, _ct₁⟩, hcont, rfl, rfl, _⟩ := h; simp only [Option.bind_eq_some_iff] at hF
       obtain ⟨K₀, hK₀, hF₀⟩ := hF
       exact .seq (ih hs₀ hF₀)
-        (symEvalContITree_of_evalContAutoWithCertITree? (fun _ _ _ _ _ _ h₁ hk => ih h₁ hk) hcont hK₀)
+        (symEvalContITree_of_evalContAutoWithCertChildITree? (fun _ _ _ _ _ _ _ _ h₁ hk => ih h₁ hk) hcont hK₀)
     | assign p rv =>
-      simp only [evalStmtWithCertITree?] at h
+      simp only [evalStmtWithCertChildITree?] at h
       split at h
-      · rename_i Ω' K_a hstep; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      · rename_i Ω' K_a hstep; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
         obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_assign_of_stepAssignITree? hstep k
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · split at h
+        · injection h with hEq; subst hEq; rename_i hreorg
+          exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') hreorg hF
+        · exact symEvalStmtITree_expandSymSumFallbackWithCertChild
+            (fun _ _ _ _ _ _ hnext hk' => ih hnext hk') (fun _ _ _ _ _ _ hnext hk' => ih hnext hk') h hF
     | output p =>
-      simp only [evalStmtWithCertITree?] at h
+      simp only [evalStmtWithCertChildITree?] at h
       split at h
-      · rename_i Ω' hstep; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      · rename_i Ω' hstep; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
         obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_output_of_stepOutput? hstep k
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · split at h
+        · injection h with hEq; subst hEq; rename_i hreorg
+          exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') hreorg hF
+        · exact symEvalStmtITree_expandSymSumFallbackWithCertChild
+            (fun _ _ _ _ _ _ hnext hk' => ih hnext hk') (fun _ _ _ _ _ _ hnext hk' => ih hnext hk') h hF
     | call dest fnName args =>
-      simp only [evalStmtWithCertITree?] at h
+      simp only [evalStmtWithCertChildITree?] at h
       split at h
-      · rename_i Ω' K_c hstep; injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
-        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_call_of_stepCallITree? hstep k
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · rename_i Ω' K_c ct' hstep; injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+        obtain ⟨k, rfl, hEq⟩ := singleContI_eq_some hF; rw [hEq]; exact symEvalStmtITree_call_of_stepCallWithChildITree? hstep k
+      · split at h
+        · injection h with hEq; subst hEq; rename_i hreorg
+          exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') hreorg hF
+        · exact symEvalStmtITree_expandSymSumFallbackWithCertChild
+            (fun _ _ _ _ _ _ hnext hk' => ih hnext hk') (fun _ _ _ _ _ _ hnext hk' => ih hnext hk') h hF
     | ite cond s₀ s₁ =>
-      simp only [evalStmtWithCertITree?, withNat_eq] at h
+      simp only [evalStmtWithCertChildITree?, withNat_eq] at h
       split at h
       · rename_i v Ω' hcond; split at h <;> try contradiction
         rename_i htys
@@ -2115,18 +3188,17 @@ theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : Jo
         · split at h <;> try contradiction
           rename_i σ hstrip
           split at h <;> try contradiction
-          rename_i S₀ F₀ S₁ F₁ hs₀ hs₁
-          injection h with hEq
-          obtain ⟨rfl, rfl⟩ : S = _ ∧ F = _ := ⟨(congrArg Prod.fst hEq).symm, (congrArg Prod.snd hEq).symm⟩
+          rename_i S₀ F₀ ct₀ S₁ F₁ ct₁ hs₀ hs₁
+          injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
           refine symEvalStmtITree_of_joinBranchesWithCertITree (fun K k hF => ?_) hF
           split at hF <;> try contradiction
           rename_i k₀ k₁ hk₀ hk₁
           injection hF with hEq; subst hEq; have hs₀' := ih hs₀ hk₀; have hs₁' := ih hs₁ hk₁
           rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
           exact symEvalStmtITree_ite_symbolic (evalOp_of_evalOp? hcond) hstrip hs₀' hs₁' htys
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') h hF
     | matchSum p s₀ s₁ =>
-      simp only [evalStmtWithCertITree?, withNat_eq] at h
+      simp only [evalStmtWithCertChildITree?, withNat_eq] at h
       split at h
       · rename_i v hrd
         split at h
@@ -2136,9 +3208,8 @@ theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : Jo
           split at h <;> try contradiction
           rename_i hfresh; simp only [Bool.and_eq_true, Bool.not_eq_true'] at hfresh
           split at h <;> try contradiction
-          rename_i S₀ F₀ S₁ F₁ hs₀ hs₁
-          injection h with hEq
-          obtain ⟨rfl, rfl⟩ : S = _ ∧ F = _ := ⟨(congrArg Prod.fst hEq).symm, (congrArg Prod.snd hEq).symm⟩
+          rename_i S₀ F₀ ct₀ S₁ F₁ ct₁ hs₀ hs₁
+          injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
           refine symEvalStmtITree_of_joinBranchesWithCertITree (fun K k hF => ?_) hF
           split at hF <;> try contradiction
           rename_i k₀ k₁ hk₀ hk₁
@@ -2146,32 +3217,43 @@ theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : Jo
           rw [State.substSymFast_eq_substSym] at hs₀' hs₁'
           exact symEvalStmtITree_matchSum_symbolic (readPlace_of_readPlace? hrd) hstrip
             (State.freshSym_of_hasSym_false hfresh.1) (State.freshSym_of_hasSym_false hfresh.2) hs₀' hs₁'
-        · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
-      · exact symEvalStmtITree_reorgRetry (fun _ _ _ hnext _ hk' => ih hnext hk') h hF
+        · rename_i σ τ₀ τ₁ hstrip
+          split at h <;> try contradiction
+          rename_i h_hole Ω_mid₀ Ω_mid₁ Ω₀' Ω₁' hinfo
+          split at h <;> try contradiction
+          rename_i S₀ F₀ ct₀ S₁ F₁ ct₁ hs₀ hs₁
+          injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
+          refine symEvalStmtITree_of_joinBranchesWithCertITree (fun K k hF => ?_) hF
+          split at hF <;> try contradiction
+          rename_i k₀ k₁ hk₀ hk₁
+          injection hF with hEq; subst hEq
+          exact symEvalStmtITree_matchSum_symB hinfo (ih hs₀ hk₀) (ih hs₁ hk₁)
+        · exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') h hF
+      · exact symEvalStmtITree_reorgRetryChild (fun _ _ _ _ hnext _ hk' => ih hnext hk') h hF
     | loop body =>
-      simp only [evalStmtWithCertITree?] at h
+      simp only [evalStmtWithCertChildITree?] at h
       split at h <;> try contradiction
       rename_i Ω_inv steps_init contSteps _
       split at h <;> try contradiction
       rename_i K_init hinit
       split at h <;> try contradiction
-      rename_i S_body_raw F_body hbody
+      rename_i S_body_raw F_body ct_body hbody
       have hSb : (S_body_raw.map (fun p => (p.1, postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
-            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2))).map
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2 ct_body))).map
             (fun q => (q.1, q.2.1)) =
           S_body_raw.map (fun p => (p.1, (postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
-            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2).1)) := by
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2 ct_body).1)) := by
         simp [List.map_map, Function.comp_def]
       have hKr : (S_body_raw.map (fun p => (p.1, postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
-            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2))).map
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2 ct_body))).map
             (fun q => q.2.2) =
           S_body_raw.map (fun p => (postReorgLoopBranchCoreITree (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E))
-            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2).2) := by
+            fixedAbs Ω.botVars (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) p.1 p.2 ct_body).2) := by
         simp [List.map_map, Function.comp_def]
       rw [hSb] at h
       split at h <;> try contradiction
       rename_i K_body S_out hK_body hloopCont
-      injection h with hEq; injection hEq with hS hF'; subst hS; subst hF'
+      injection h with hEq; rcases hEq with ⟨rfl, rfl, _⟩
       simp only at hF
       split at hF <;> try contradiction
       rename_i hlenK
@@ -2179,10 +3261,10 @@ theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : Jo
       obtain ⟨k_body, hk_body, rfl⟩ := hF
       simp only [beq_iff_eq] at hlenK
       rw [hKr, list_zipWith_apply_map] at hk_body
-      have hbody' := symEvalStmtITree_postReorg_map (prog := prog) (fnEnv := fnEnv)
+      let hbody' := symEvalStmtITree_postReorg_map (prog := prog) (fnEnv := fnEnv)
         (reorgITree_postReorgLoopBranchCoreITree fixedAbs Ω.botVars
-          (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)))
-        (by rw [loopBodyContsWithCertITree_length hK_body]; simp) (ih hbody hk_body)
+          (Ω.allLoansInNamedVars.filter (fun ℓ => !Ω.hasBorrowShrRes ℓ)) (childTys := ct_out))
+        (by rw [loopBodyContsWithCertITree_length hK_body, List.length_map]) (ih hbody hk_body)
       refine .loopFixpoint (stateRelITree_of_stateRelToTargetITree? hinit _) hbody'
         (loopBodyContsWithCertITree_length hK_body).symm ?_ (fun _ _ hmem => (List.mem_filter.mp hmem).1)
         (symEvalLoopContITree_of_evalLoopContAuto? hloopCont hlenK)
@@ -2191,37 +3273,55 @@ theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : Jo
         | some steps => exact stateRelITree_of_stateRelToTargetITree? hc k
         | none =>
           cases h₁ : stateRelToTargetITree? (E := E) (R := SemEnv E ⊕ (Nat × SemEnv E)) Ω_b
-              (solveLoopContSteps Ω_inv Ω_b (fastLoopContSteps fixedAbs Ω Ω_inv Ω_b)) Ω_inv with
+              (solveLoopContSteps Ω_inv Ω_b (fastLoopContSteps fixedAbs Ω Ω_inv Ω_b)) Ω_inv ct_out with
           | some K' => rw [h₁] at hc; simp only [Option.orElse, Option.some.injEq] at hc; subst hc; exact stateRelITree_of_stateRelToTargetITree? h₁ k
           | none => rw [h₁] at hc; simp only [Option.orElse] at hc; exact stateRelITree_of_stateRelWithJoinITree? hc k)
         hK_body [] rfl _ rfl
 
+theorem symEvalStmtITree_of_evalStmtWithCertITree? {E : Effect} {joinOracle : JoinOracle}
+    {policy : State → Stmt → Option (List ReorgStep)} {fixedAbs : List AbsId}
+    {fuel : Nat} {prog : Prog} {fnEnv : FnEnv E} {retVar : Var} {R : Type}
+    {path : List Nat} {Ω : State} {s : Stmt} {childTys : AbsId → List DataTy}
+    {S : List (Outcome × State)} {F : BranchContI E R}
+    {K : List (ContITree E R)} {k_out : ContITree E R}
+    (h : evalStmtWithCertITree? joinOracle policy fixedAbs fuel prog fnEnv path Ω s retVar childTys = some (S, F))
+    (hF : F K = some k_out) :
+    SymEvalStmtITree prog fnEnv Ω s S K k_out := by
+  simp only [evalStmtWithCertITree?, Option.map_eq_some_iff] at h
+  obtain ⟨⟨S', F', ct'⟩, hc, rfl, rfl⟩ := h
+  exact symEvalStmtITree_of_evalStmtWithCertChildITree? hc hF
+
 def checkBranchWithCertITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
-    (steps? : Option (List StateRelStep)) :
+    (steps? : Option (List StateRelStep)) (childTys : AbsId → List DataTy := fun _ => []) :
     Outcome × State → Option (ContITree E (FnRetData E))
   | (.panic, _) => some (fun _ => ITree.panic)
   | (.ret, Ω') =>
-    withNat (max Ω₀.nextSym Ω'.nextSym) fun σ₀ =>
-    withNat (max Ω₀.nextLoan Ω'.nextLoan) fun ℓ₀ =>
-    match projOutputVal? Ω₀ σ₀ ℓ₀ fd.retTy, projOutputVal? Ω' σ₀ ℓ₀ fd.retTy with
-    | some v_out, some v_out' =>
-      if v_out == v_out' then
-        let A_out_ret := projOutputAbs σ₀ ℓ₀ fd.retTy
-        let A_sig : List RegionAbs :=
-          (fd.regions.zip fd.regions).map (fun (id, ρ) =>
-            { absId := id, regions := [ρ], vals := A_out_ret ρ ++ fd.extAbs ρ })
-        let Ω₁ := fd.finalSymState v_out A_sig
-        let steps := match steps? with | some st => st | none => solveStateRelSteps Ω' Ω₁
-        (stateRelToTargetITree? Ω' steps Ω₁).map fun K =>
-          K (finalContITree fd fd.regions)
-      else none
-    | _, _ => none
+    if fd.nestedInnerRegions.isEmpty then
+      withNat (max Ω₀.nextSym Ω'.nextSym) fun σ₀ =>
+      withNat (max Ω₀.nextLoan Ω'.nextLoan) fun ℓ₀ =>
+      match projOutputVal? Ω₀ σ₀ ℓ₀ fd.retTy, projOutputVal? Ω' σ₀ ℓ₀ fd.retTy with
+      | some v_out, some v_out' =>
+        if v_out == v_out' then
+          let A_out_ret := projOutputAbs σ₀ ℓ₀ fd.retTy
+          let A_sig : List RegionAbs :=
+            (fd.regions.zip fd.regions).map (fun (id, ρ) =>
+              { absId := id
+                regions := [ρ]
+                vals := (A_out_ret ρ).1 ++ (fd.extAbs ρ).1
+                projs := (A_out_ret ρ).2 ++ (fd.extAbs ρ).2 })
+          let Ω₁ := fd.finalSymState v_out A_sig
+          let steps := match steps? with | some st => st | none => solveStateRelSteps Ω' Ω₁
+          (stateRelToTargetITree? Ω' steps Ω₁ childTys).map fun K =>
+            K (finalContITree fd fd.regions)
+        else none
+      | _, _ => none
+    else none
   | _ => none
 
 theorem branch_ok_of_checkBranchWithCertITree? {E : Effect} {fd : FunDecl} {Ω₀ : State}
-    {steps? : Option (List StateRelStep)} {res : Outcome × State}
-    {k : ContITree E (FnRetData E)}
-    (h : checkBranchWithCertITree? fd Ω₀ steps? res = some k) :
+    {steps? : Option (List StateRelStep)} {childTys : AbsId → List DataTy}
+    {res : Outcome × State} {k : ContITree E (FnRetData E)}
+    (h : checkBranchWithCertITree? fd Ω₀ steps? childTys res = some k) :
     (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
     (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd fd.regions fd.extAbs Ω₀ Ω' Ω₁ ∧
       StateRelITree Ω' Ω₁ (finalContITree fd fd.regions) k) := by
@@ -2232,6 +3332,8 @@ theorem branch_ok_of_checkBranchWithCertITree? {E : Effect} {fd : FunDecl} {Ω�
   | ret =>
     simp only [checkBranchWithCertITree?, withNat_eq] at h
     split at h <;> try contradiction
+    rename_i hnested
+    split at h <;> try contradiction
     rename_i v_out v_out' hout₀ hout'
     split at h <;> try contradiction
     rename_i hbeq
@@ -2240,26 +3342,29 @@ theorem branch_ok_of_checkBranchWithCertITree? {E : Effect} {fd : FunDecl} {Ω�
     simp only [Option.map_eq_some_iff] at h
     obtain ⟨K, hrel, rfl⟩ := h
     exact Or.inr ⟨Ω', _, rfl,
-      .mk (projOutput_of_projOutputVal? hout₀) (projOutput_of_projOutputVal? hout') rfl,
+      .mk (projOutput_of_projOutputVal? hout₀) (projOutput_of_projOutputVal? hout') rfl
+        (List.isEmpty_iff.mp hnested),
       stateRelITree_of_stateRelToTargetITree? hrel _⟩
 
-def finalContsWithCertITree? {E : Effect} (fd : FunDecl) (Ω₀ : State) :
+def finalContsWithCertITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
     List (Option (List StateRelStep)) → List (Outcome × State) →
       Option (List (ContITree E (FnRetData E)))
   | _, [] => some []
   | st? :: restSt, res :: rest =>
-    match checkBranchWithCertITree? fd Ω₀ st? res, finalContsWithCertITree? fd Ω₀ restSt rest with
+    match checkBranchWithCertITree? fd Ω₀ st? childTys res, finalContsWithCertITree? fd Ω₀ childTys restSt rest with
     | some k, some ks => some (k :: ks)
     | _, _ => none
   | [], res :: rest =>
-    match checkBranchWithCertITree? fd Ω₀ none res, finalContsWithCertITree? fd Ω₀ [] rest with
+    match checkBranchWithCertITree? fd Ω₀ none childTys res, finalContsWithCertITree? fd Ω₀ childTys [] rest with
     | some k, some ks => some (k :: ks)
     | _, _ => none
 
 theorem finalContsWithCertITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
+    {childTys : AbsId → List DataTy}
     {stepsList : List (Option (List StateRelStep))} {S : List (Outcome × State)}
     {K : List (ContITree E (FnRetData E))}
-    (h : finalContsWithCertITree? fd Ω₀ stepsList S = some K) :
+    (h : finalContsWithCertITree? fd Ω₀ childTys stepsList S = some K) :
     ∃ (hlen : S.length = K.length),
       ∀ (i : Nat) (hi : i < S.length),
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
@@ -2295,9 +3400,9 @@ def synthesizeFunSemWithCertITree? {E : Effect}
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
        decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
        (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
-      match evalStmtWithCertITree? (lookupJoinOracle joinEntries) policy fd.regions fuel prog fnEnv [] Ω₀ fd.body fd.retVar with
-      | some (S, F) =>
-        match finalContsWithCertITree? fd Ω₀ finalSteps S with
+      match evalStmtWithCertChildITree? (lookupJoinOracle joinEntries) policy fd.regions fuel prog fnEnv [] Ω₀ fd.body fd.retVar (fun _ => []) with
+      | some (S, F, childTys) =>
+        match finalContsWithCertITree? fd Ω₀ childTys finalSteps S with
         | some K => (F K).map (initSymWrapITree fd fd.regions paramVals Ω₀.abs)
         | none => none
       | none => none
@@ -2317,7 +3422,7 @@ theorem borrowChecksSem_of_synthesizeFunSemWithCertITree? {E : Effect}
   rename_i hregs
   simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hregs
   split at h <;> try contradiction
-  rename_i S F heval
+  rename_i S F childTys heval
   split at h <;> try contradiction
   rename_i K hK
   simp only [Option.map_eq_some_iff] at h
@@ -2325,9 +3430,10 @@ theorem borrowChecksSem_of_synthesizeFunSemWithCertITree? {E : Effect}
   obtain ⟨hlen, hbranches⟩ := finalContsWithCertITree?_spec hK
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAuto? hinit,
-    symEvalStmtITree_of_evalStmtWithCertITree? heval hF,
+    symEvalStmtITree_of_evalStmtWithCertChildITree? heval hF,
     hlen, hregs.1.1, hregs.1.2, fun _ => rfl, hbranches,
-    fun hs => hregs.2.elim (fun h1 => by simp [hs] at h1) id⟩
+    fun hs => hregs.2.elim (fun h1 => by simp [hs] at h1) id,
+    nestedInnerRegions_eq_nil_of_initStateAuto? hinit⟩
 
 theorem borrowChecksITree_of_synthesizeFunSemWithCertITree? {E : Effect}
     {joinEntries : List (List Nat × JoinCert)} {finalSteps : List (Option (List StateRelStep))}
@@ -2355,27 +3461,188 @@ theorem borrowChecksITree_of_certIsSome {E : Effect}
     BorrowChecksITree prog fnEnv fd f_lean :=
   borrowChecksITree_of_synthesizeFunSemWithCertITree? (Option.some_get hsome).symm heq
 
-def traceJoinBranches {E : Effect} (fixedAbs : List AbsId) (path : List Nat)
-    (S : List (Outcome × State)) (certs : List (List Nat × JoinCert)) :
-    List (Outcome × State) × List (List Nat × JoinCert) :=
-  if hasEarlyExitOrJump S then (S, (path, .skip) :: certs)
+/-! ### Stage 1b Nested Certified Synthesis (`BorrowChecksSemNested` & `BorrowChecksITreeNested`) -/
+
+def checkBranchWithCertNestedITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
+    (steps? : Option (List StateRelStep)) (childTys : AbsId → List DataTy := fun _ => []) :
+    Outcome × State → Option (ContITree E (FnRetData E))
+  | (.panic, _) => some (fun _ => ITree.panic)
+  | (.ret, Ω') =>
+    match fd.finalNestedStateAuto? Ω₀ Ω' with
+    | some (_, Ω₁) =>
+      let steps := match steps? with | some st => st | none => solveStateRelSteps Ω' Ω₁
+      (stateRelToTargetITree? Ω' steps Ω₁ childTys).map fun K =>
+        K (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁)
+    | none => none
+  | _ => none
+
+theorem branch_ok_of_checkBranchWithCertNestedITree? {E : Effect} {fd : FunDecl} {Ω₀ : State}
+    {steps? : Option (List StateRelStep)} {childTys : AbsId → List DataTy}
+    {res : Outcome × State} {k : ContITree E (FnRetData E)}
+    (h : checkBranchWithCertNestedITree? fd Ω₀ steps? childTys res = some k) :
+    (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
+    (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd fd.regions fd.extAbsNested Ω₀ Ω' Ω₁ ∧
+      StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) k) := by
+  rcases res with ⟨r, Ω'⟩
+  cases r with
+  | unit | brk _ | cont _ => simp [checkBranchWithCertNestedITree?] at h
+  | panic => simp only [checkBranchWithCertNestedITree?, Option.some.injEq] at h; exact Or.inl ⟨Ω', rfl, h.symm⟩
+  | ret =>
+    simp only [checkBranchWithCertNestedITree?] at h
+    split at h <;> try contradiction
+    rename_i v_out Ω₁ hfin
+    simp only [Option.map_eq_some_iff] at h
+    obtain ⟨K, hrel, rfl⟩ := h
+    exact Or.inr ⟨Ω', Ω₁, rfl, finalSym_of_finalNestedStateAuto? hfin,
+      stateRelITree_of_stateRelToTargetITree? hrel _⟩
+
+def finalContsWithCertNestedITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    List (Option (List StateRelStep)) → List (Outcome × State) →
+      Option (List (ContITree E (FnRetData E)))
+  | _, [] => some []
+  | st? :: restSt, res :: rest =>
+    match checkBranchWithCertNestedITree? fd Ω₀ st? childTys res,
+          finalContsWithCertNestedITree? fd Ω₀ childTys restSt rest with
+    | some k, some ks => some (k :: ks)
+    | _, _ => none
+  | [], res :: rest =>
+    match checkBranchWithCertNestedITree? fd Ω₀ none childTys res,
+          finalContsWithCertNestedITree? fd Ω₀ childTys [] rest with
+    | some k, some ks => some (k :: ks)
+    | _, _ => none
+
+theorem finalContsWithCertNestedITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
+    {childTys : AbsId → List DataTy}
+    {stepsList : List (Option (List StateRelStep))} {S : List (Outcome × State)}
+    {K : List (ContITree E (FnRetData E))}
+    (h : finalContsWithCertNestedITree? fd Ω₀ childTys stepsList S = some K) :
+    ∃ (hlen : S.length = K.length),
+      ∀ (i : Nat) (hi : i < S.length),
+        (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
+        (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
+          FinalSym fd fd.regions fd.extAbsNested Ω₀ Ω' Ω₁ ∧
+          StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega))) := by
+  induction S generalizing stepsList K with
+  | nil => simp only [finalContsWithCertNestedITree?, Option.some.injEq] at h; subst h; exact ⟨rfl, fun i hi => absurd hi (Nat.not_lt_zero _)⟩
+  | cons res rest ih =>
+    cases stepsList with
+    | nil =>
+      simp only [finalContsWithCertNestedITree?] at h; split at h <;> try contradiction
+      rename_i k ks hk hks; injection h with hEq; subst hEq
+      obtain ⟨hlen, hrest⟩ := ih hks; refine ⟨by simp [hlen], fun i hi => ?_⟩
+      cases i with
+      | zero => exact branch_ok_of_checkBranchWithCertNestedITree? hk
+      | succ i' => simpa using hrest i' (by simpa using hi)
+    | cons st? restSt =>
+      simp only [finalContsWithCertNestedITree?] at h; split at h <;> try contradiction
+      rename_i k ks hk hks; injection h with hEq; subst hEq
+      obtain ⟨hlen, hrest⟩ := ih hks; refine ⟨by simp [hlen], fun i hi => ?_⟩
+      cases i with
+      | zero => exact branch_ok_of_checkBranchWithCertNestedITree? hk
+      | succ i' => simpa using hrest i' (by simpa using hi)
+
+def synthesizeFunSemWithCertNestedITree? {E : Effect}
+    (joinEntries : List (List Nat × JoinCert)) (finalSteps : List (Option (List StateRelStep)))
+    (policy : State → Stmt → Option (List ReorgStep))
+    (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl) (fuel : Nat := 200) :
+    Option (FnSem E) :=
+  match fd.initStateAutoNested? with
+  | some (paramVals, Ω₀) =>
+    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
+       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
+       (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
+      let allAbsIds := Ω₀.abs.map RegionAbs.absId
+      match evalStmtWithCertChildITree? (lookupJoinOracle joinEntries) policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar (fun _ => []) with
+      | some (S, F, childTys) =>
+        match finalContsWithCertNestedITree? fd Ω₀ childTys finalSteps S with
+        | some K => (F K).map (initSymWrapITree fd allAbsIds paramVals Ω₀.abs)
+        | none => none
+      | none => none
+    else none
+  | none => none
+
+theorem borrowChecksSemNested_of_synthesizeFunSemWithCertNestedITree? {E : Effect}
+    {joinEntries : List (List Nat × JoinCert)} {finalSteps : List (Option (List StateRelStep))}
+    {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
+    {fd : FunDecl} {fnSem : FnSem E} {fuel : Nat}
+    (h : synthesizeFunSemWithCertNestedITree? joinEntries finalSteps policy prog fnEnv fd fuel = some fnSem) :
+    BorrowChecksSemNested prog fnEnv fd fnSem := by
+  simp only [synthesizeFunSemWithCertNestedITree?] at h
+  split at h <;> try contradiction
+  rename_i paramVals Ω₀ hinit
+  split at h <;> try contradiction
+  rename_i hregs
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hregs
+  split at h <;> try contradiction
+  rename_i S F childTys heval
+  split at h <;> try contradiction
+  rename_i K hK
+  simp only [Option.map_eq_some_iff] at h
+  obtain ⟨e_body, hF, rfl⟩ := h
+  obtain ⟨hlen, hbranches⟩ := finalContsWithCertNestedITree?_spec hK
+  exact ⟨fd.regions, fd.extAbsNested, paramVals, Ω₀, S, K, e_body,
+    initSym_of_initStateAutoNested? hinit,
+    symEvalStmtITree_of_evalStmtWithCertChildITree? heval hF,
+    hlen, hregs.1.1, hregs.1.2, fun _ => rfl, hbranches,
+    fun hs => hregs.2.elim (fun h1 => by simp [hs] at h1) id⟩
+
+theorem borrowChecksITreeNested_of_synthesizeFunSemWithCertNestedITree? {E : Effect}
+    {joinEntries : List (List Nat × JoinCert)} {finalSteps : List (Option (List StateRelStep))}
+    {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
+    {fd : FunDecl} {fnSem : FnSem E} {fuel : Nat} {f_lean : FnLeanNested E fd}
+    (hsynth : synthesizeFunSemWithCertNestedITree? joinEntries finalSteps policy prog fnEnv fd fuel = some fnSem)
+    (heq : ∀ args : EraseTuple (fd.params.map Prod.snd),
+      wrapFnToSemNested fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+        fnSem (toDataTuple (fd.params.map Prod.snd) args)) :
+    BorrowChecksITreeNested prog fnEnv fd f_lean := by
+  rcases borrowChecksSemNested_of_synthesizeFunSemWithCertNestedITree? hsynth with
+    ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hshr⟩
+  exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr,
+    fun args => (heq args).trans (hfn args), hbr, hshr⟩
+
+theorem borrowChecksITreeNested_of_certIsSome {E : Effect}
+    (joinEntries : List (List Nat × JoinCert)) (finalSteps : List (Option (List StateRelStep)))
+    {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
+    {fd : FunDecl} {fuel : Nat} {f_lean : FnLeanNested E fd}
+    (hsome : (synthesizeFunSemWithCertNestedITree? joinEntries finalSteps policy prog fnEnv fd fuel).isSome = Bool.true)
+    (heq : ∀ args : EraseTuple (fd.params.map Prod.snd),
+      wrapFnToSemNested fd f_lean (toDataTuple (fd.params.map Prod.snd) args) =
+        ((synthesizeFunSemWithCertNestedITree? joinEntries finalSteps policy prog fnEnv fd fuel).get hsome)
+          (toDataTuple (fd.params.map Prod.snd) args)) :
+    BorrowChecksITreeNested prog fnEnv fd f_lean :=
+  borrowChecksITreeNested_of_synthesizeFunSemWithCertNestedITree? (Option.some_get hsome).symm heq
+
+def traceJoinBranchesChild {E : Effect} (fixedAbs : List AbsId) (path : List Nat)
+    (S : List (Outcome × State)) (ct : AbsId → List DataTy) (certs : List (List Nat × JoinCert)) :
+    List (Outcome × State) × (AbsId → List DataTy) × List (List Nat × JoinCert) :=
+  if hasEarlyExitOrJump S then (S, ct, (path, .skip) :: certs)
   else
-    let S_p := postReorgJoinBranchesITree (E := E) (R := Unit) fixedAbs S
+    let S_p := postReorgJoinBranchesITree (E := E) (R := Unit) fixedAbs S ct
     match joinPlanITree? (E := E) (R := Unit) S_p with
     | some (Ω_J, _) =>
       let stepsList := S_p.map fun (r, Ω) =>
         if r == Outcome.unit then
-          match stateRelToTargetITree? (E := E) (R := Unit) Ω (solveStateRelSteps Ω Ω_J) Ω_J with
+          match stateRelToTargetITree? (E := E) (R := Unit) Ω (solveStateRelSteps Ω Ω_J) Ω_J ct with
           | some _ => solveStateRelSteps Ω Ω_J
           | none => clearVarsToTargetBotSteps Ω_J Ω ++ solveStateRelSteps (clearVarsToTargetBot Ω_J Ω) Ω_J
         else []
-      ((.unit, Ω_J) :: S_p.filter isNonUnitBranch, (path, .join Ω_J stepsList) :: certs)
-    | none => (S, (path, .skip) :: certs)
+      let ct' := joinBranchesWithCertChildTys fixedAbs (some (.join Ω_J stepsList)) S ct
+      ((.unit, Ω_J) :: S_p.filter isNonUnitBranch, ct', (path, .join Ω_J stepsList) :: certs)
+    | none => (S, ct, (path, .skip) :: certs)
 
-def collectFinalSteps? (fd : FunDecl) (Ω₀ : State) :
+def traceJoinBranches {E : Effect} (fixedAbs : List AbsId) (path : List Nat)
+    (S : List (Outcome × State)) (certs : List (List Nat × JoinCert))
+    (ct : AbsId → List DataTy := fun _ => []) :
+    List (Outcome × State) × List (List Nat × JoinCert) :=
+  let r := traceJoinBranchesChild (E := E) fixedAbs path S ct certs
+  (r.1, r.2.2)
+
+def collectFinalSteps? (fd : FunDecl) (Ω₀ : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
     List (Outcome × State) → Option (List (Option (List StateRelStep)))
   | [] => some []
-  | (.panic, _) :: rest => (collectFinalSteps? fd Ω₀ rest).map (none :: ·)
+  | (.panic, _) :: rest => (collectFinalSteps? fd Ω₀ childTys rest).map (none :: ·)
   | (.ret, Ω') :: rest =>
     withNat (max Ω₀.nextSym Ω'.nextSym) fun σ₀ =>
     withNat (max Ω₀.nextLoan Ω'.nextLoan) fun ℓ₀ =>
@@ -2385,151 +3652,213 @@ def collectFinalSteps? (fd : FunDecl) (Ω₀ : State) :
         let A_out_ret := projOutputAbs σ₀ ℓ₀ fd.retTy
         let A_sig : List RegionAbs :=
           (fd.regions.zip fd.regions).map (fun (id, ρ) =>
-            { absId := id, regions := [ρ], vals := A_out_ret ρ ++ fd.extAbs ρ })
+            { absId := id
+              regions := [ρ]
+              vals := (A_out_ret ρ).1 ++ (fd.extAbs ρ).1
+              projs := (A_out_ret ρ).2 ++ (fd.extAbs ρ).2 })
         let Ω₁ := fd.finalSymState v_out A_sig
         let st1 := solveStateRelSteps Ω' Ω₁
         let steps :=
-          match stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st1 Ω₁ with
+          match stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st1 Ω₁ childTys with
           | some _ => st1
           | none => clearVarsToTargetBotSteps Ω₁ Ω' ++ solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω') Ω₁
-        (collectFinalSteps? fd Ω₀ rest).map (some steps :: ·)
+        (collectFinalSteps? fd Ω₀ childTys rest).map (some steps :: ·)
       else none
     | _, _ => none
   | _ :: _ => none
 
-def evalContTraceCerts? (path : List Nat)
-    (eval : List Nat → State → Option (List (Outcome × State) × List (List Nat × JoinCert))) :
-    Nat → List (Outcome × State) → Option (List (Outcome × State) × List (List Nat × JoinCert))
-  | _, [] => some ([], [])
+def collectFinalStepsNested? (fd : FunDecl) (Ω₀ : State)
+    (childTys : AbsId → List DataTy := fun _ => []) :
+    List (Outcome × State) → Option (List (Option (List StateRelStep)))
+  | [] => some []
+  | (.panic, _) :: rest => (collectFinalStepsNested? fd Ω₀ childTys rest).map (none :: ·)
+  | (.ret, Ω') :: rest =>
+    match fd.finalNestedStateAuto? Ω₀ Ω' with
+    | some (_, Ω₁) =>
+      let st1 := solveStateRelSteps Ω' Ω₁
+      let steps :=
+        match stateRelToTargetITree? (E := LeanDev.ITree.EmptyE) (R := Unit) Ω' st1 Ω₁ childTys with
+        | some _ => st1
+        | none => clearVarsToTargetBotSteps Ω₁ Ω' ++ solveStateRelSteps (clearVarsToTargetBot Ω₁ Ω') Ω₁
+      (collectFinalStepsNested? fd Ω₀ childTys rest).map (some steps :: ·)
+    | none => none
+  | _ :: _ => none
+
+def evalContTraceCertsChild? (path : List Nat)
+    (eval : List Nat → State → (AbsId → List DataTy) →
+      Option (List (Outcome × State) × (AbsId → List DataTy) × List (List Nat × JoinCert)))
+    (ct₀ : AbsId → List DataTy) :
+    Nat → List (Outcome × State) →
+      Option (List (Outcome × State) × (AbsId → List DataTy) × List (List Nat × JoinCert))
+  | _, [] => some ([], ct₀, [])
   | idx, (r, Ω) :: rest =>
     if r == .unit then
-      match eval ((idx + 1) :: path) Ω, evalContTraceCerts? path eval (idx + 1) rest with
-      | some (S₁, j₁), some (S_rest, j_rest) => some (S₁ ++ S_rest, j₁ ++ j_rest)
+      match eval ((idx + 1) :: path) Ω ct₀, evalContTraceCertsChild? path eval ct₀ (idx + 1) rest with
+      | some (S₁, ct₁, j₁), some (S_rest, ct_rest, j_rest) =>
+        some (S₁ ++ S_rest, mergeChildTys ct₁ ct_rest, j₁ ++ j_rest)
       | _, _ => none
     else
-      match evalContTraceCerts? path eval (idx + 1) rest with
-      | some (S_rest, j_rest) => some ((r, Ω) :: S_rest, j_rest)
+      match evalContTraceCertsChild? path eval ct₀ (idx + 1) rest with
+      | some (S_rest, ct_rest, j_rest) => some ((r, Ω) :: S_rest, ct_rest, j_rest)
       | none => none
 
-def evalStmtTraceCerts? {E : Effect}
+private def expandSymSumFallbackTraceCertsChild? {E : Effect}
+    (fixedAbs : List AbsId) (path : List Nat) (Ω : State) (ct : AbsId → List DataTy)
+    (next : List Nat → State → (AbsId → List DataTy) →
+      Option (List (Outcome × State) × (AbsId → List DataTy) × List (List Nat × JoinCert))) :
+    Option (List (Outcome × State) × (AbsId → List DataTy) × List (List Nat × JoinCert)) :=
+  match findBlockingSymSumInfo? fixedAbs Ω with
+  | some (_, _, _, _, _, _, _, _, Ω₀', Ω₁') =>
+    match next (0 :: path) Ω₀' ct, next (1 :: path) Ω₁' ct with
+    | some (S₀, ct₀, j₀), some (S₁, ct₁, j₁) =>
+      some (traceJoinBranchesChild (E := E) fixedAbs path (S₀ ++ S₁) (mergeChildTys ct₀ ct₁) (j₀ ++ j₁))
+    | _, _ => none
+  | none => none
+
+def evalStmtTraceCertsChild? {E : Effect}
     (policy : State → Stmt → Option (List ReorgStep)) (fixedAbs : List AbsId) :
-    Nat → Prog → FnEnv E → List Nat → State → Stmt → Var →
-      Option (List (Outcome × State) × List (List Nat × JoinCert))
-  | 0, _, _, _, _, _, _ => none
-  | fuel + 1, prog, fnEnv, path, Ω, s, retVar =>
+    Nat → Prog → FnEnv E → List Nat → State → Stmt → Var → (AbsId → List DataTy) →
+      Option (List (Outcome × State) × (AbsId → List DataTy) × List (List Nat × JoinCert))
+  | 0, _, _, _, _, _, _, _ => none
+  | fuel + 1, prog, fnEnv, path, Ω, s, retVar, ct =>
     match s with
-    | .skip => some ([(.unit, Ω)], [])
-    | .panic => some ([(.panic, Ω)], [])
-    | .brk i => some ([(.brk i, Ω)], [])
-    | .cont i => some ([(.cont i, Ω)], [])
+    | .skip => some ([(.unit, Ω)], ct, [])
+    | .panic => some ([(.panic, Ω)], ct, [])
+    | .brk i => some ([(.brk i, Ω)], ct, [])
+    | .cont i => some ([(.cont i, Ω)], ct, [])
     | .ret =>
-      match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω .ret retVar with
-      | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ .ret retVar
-      | none => some ([(.ret, Ω)], [])
+      match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω .ret retVar ct with
+      | some (Ω₁, _) => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv path Ω₁ .ret retVar ct
+      | none => some ([(.ret, Ω)], ct, [])
     | .seq s₀ s₁ =>
-      match evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (0 :: path) Ω s₀ retVar with
-      | some (S₀, j₀) =>
-        (evalContTraceCerts? path
-          (fun p Ω' => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv p Ω' s₁ retVar)
-          0 S₀).map fun (S, j₁) => (S, j₀ ++ j₁)
+      match evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (0 :: path) Ω s₀ retVar ct with
+      | some (S₀, ct₀, j₀) =>
+        (evalContTraceCertsChild? path
+          (fun p Ω' ct' => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv p Ω' s₁ retVar ct')
+          ct₀ 0 S₀).map fun (S, ct₁, j₁) => (S, ct₁, j₀ ++ j₁)
       | none => none
     | .assign p rv =>
       match stepAssignITree? (E := E) (R := Unit) Ω p rv with
-      | some (Ω', _) => some ([(.unit, Ω')], [])
+      | some (Ω', _) => some ([(.unit, Ω')], ct, [])
       | none =>
-        match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.assign p rv) retVar with
-        | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ (.assign p rv) retVar
-        | none => none
+        let r? := match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.assign p rv) retVar ct with
+          | some (Ω₁, _) => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv path Ω₁ (.assign p rv) retVar ct
+          | none => none
+        r?.orElse fun _ => expandSymSumFallbackTraceCertsChild? (E := E) fixedAbs path Ω ct fun p' Ω' ct' =>
+          evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv p' Ω' (.assign p rv) retVar ct'
     | .output p =>
       match stepOutput? Ω p with
-      | some Ω' => some ([(.unit, Ω')], [])
+      | some Ω' => some ([(.unit, Ω')], ct, [])
       | none =>
-        match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.output p) retVar with
-        | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ (.output p) retVar
-        | none => none
+        let r? := match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.output p) retVar ct with
+          | some (Ω₁, _) => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv path Ω₁ (.output p) retVar ct
+          | none => none
+        r?.orElse fun _ => expandSymSumFallbackTraceCertsChild? (E := E) fixedAbs path Ω ct fun p' Ω' ct' =>
+          evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv p' Ω' (.output p) retVar ct'
     | .call dest fnName args =>
-      match stepCallITree? (E := E) (R := Unit) prog fnEnv Ω dest fnName args with
-      | some (Ω', _) => some ([(.unit, Ω')], [])
+      match stepCallWithChildITree? (E := E) (R := Unit) prog fnEnv Ω dest fnName args ct with
+      | some (Ω', _, ct') => some ([(.unit, Ω')], ct', [])
       | none =>
-        match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.call dest fnName args) retVar with
-        | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ (.call dest fnName args) retVar
-        | none => none
+        let r? := match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.call dest fnName args) retVar ct with
+          | some (Ω₁, _) => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv path Ω₁ (.call dest fnName args) retVar ct
+          | none => none
+        r?.orElse fun _ => expandSymSumFallbackTraceCertsChild? (E := E) fixedAbs path Ω ct fun p' Ω' ct' =>
+          evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv p' Ω' (.call dest fnName args) retVar ct'
     | .ite cond s₀ s₁ =>
       withNat Ω.nextSym fun σ_next =>
       match evalOp? Ω σ_next cond with
       | some (v, Ω') =>
         if Ω.envTypesPreserved Ω' then
           match v with
-          | .lit (.bool Bool.true) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (0 :: path) Ω' s₀ retVar
-          | .lit (.bool Bool.false) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (1 :: path) Ω' s₁ retVar
+          | .lit (.bool Bool.true) => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (0 :: path) Ω' s₀ retVar ct
+          | .lit (.bool Bool.false) => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (1 :: path) Ω' s₁ retVar ct
           | _ =>
             match v.stripLoans with
             | .sym σ .bool =>
               withNat σ fun σ =>
-              match evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (0 :: path) (Ω'.substSymFast σ .true) s₀ retVar,
-                    evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (1 :: path) (Ω'.substSymFast σ .false) s₁ retVar with
-              | some (S₀, j₀), some (S₁, j₁) =>
-                some (traceJoinBranches (E := E) fixedAbs path (S₀ ++ S₁) (j₀ ++ j₁))
+              match evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (0 :: path) (Ω'.substSymFast σ .true) s₀ retVar ct,
+                    evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (1 :: path) (Ω'.substSymFast σ .false) s₁ retVar ct with
+              | some (S₀, ct₀, j₀), some (S₁, ct₁, j₁) =>
+                some (traceJoinBranchesChild (E := E) fixedAbs path (S₀ ++ S₁) (mergeChildTys ct₀ ct₁) (j₀ ++ j₁))
               | _, _ => none
             | _ => none
         else none
       | none =>
-        match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.ite cond s₀ s₁) retVar with
-        | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ (.ite cond s₀ s₁) retVar
+        match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.ite cond s₀ s₁) retVar ct with
+        | some (Ω₁, _) => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv path Ω₁ (.ite cond s₀ s₁) retVar ct
         | none => none
     | .matchSum p s₀ s₁ =>
       match readPlace? Ω .imm p with
       | some v =>
         match v.stripLoans with
-        | .left _ _ => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (0 :: path) Ω s₀ retVar
-        | .right _ _ => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (1 :: path) Ω s₁ retVar
+        | .left _ _ => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (0 :: path) Ω s₀ retVar ct
+        | .right _ _ => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (1 :: path) Ω s₁ retVar ct
         | .sym σ (.sum τ₀ τ₁) =>
           withNat σ fun σ => withNat Ω.nextSym fun σ₀ => withNat (σ₀ + 1) fun σ₁ =>
           if !Ω.hasSym σ₀ && !Ω.hasSym σ₁ then
-            match evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (0 :: path) (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar,
-                  evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (1 :: path) (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar with
-            | some (S₀, j₀), some (S₁, j₁) =>
-              some (traceJoinBranches (E := E) fixedAbs path (S₀ ++ S₁) (j₀ ++ j₁))
+            match evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (0 :: path) (Ω.substSymFast σ (.left (.sym σ₀ τ₀) τ₁)) s₀ retVar ct,
+                  evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (1 :: path) (Ω.substSymFast σ (.right (.sym σ₁ τ₁) τ₀)) s₁ retVar ct with
+            | some (S₀, ct₀, j₀), some (S₁, ct₁, j₁) =>
+              some (traceJoinBranchesChild (E := E) fixedAbs path (S₀ ++ S₁) (mergeChildTys ct₀ ct₁) (j₀ ++ j₁))
             | _, _ => none
           else none
+        | .symB σ (.sum τ₀ τ₁) =>
+          withNat σ fun σ => withNat Ω.nextSym fun σ₀ => withNat (σ₀ + 1) fun σ₁ =>
+          match expandSymSumInfo? Ω p σ σ₀ σ₁ τ₀ τ₁ with
+          | some (_h_hole, _Ω_mid₀, _Ω_mid₁, Ω₀', Ω₁') =>
+            match evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (0 :: path) Ω₀' s₀ retVar ct,
+                  evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (1 :: path) Ω₁' s₁ retVar ct with
+            | some (S₀, ct₀, j₀), some (S₁, ct₁, j₁) =>
+              some (traceJoinBranchesChild (E := E) fixedAbs path (S₀ ++ S₁) (mergeChildTys ct₀ ct₁) (j₀ ++ j₁))
+            | _, _ => none
+          | none => none
         | _ =>
-          match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.matchSum p s₀ s₁) retVar with
-          | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ (.matchSum p s₀ s₁) retVar
+          match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.matchSum p s₀ s₁) retVar ct with
+          | some (Ω₁, _) => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv path Ω₁ (.matchSum p s₀ s₁) retVar ct
           | none => none
       | none =>
-        match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.matchSum p s₀ s₁) retVar with
-        | some (Ω₁, _) => evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv path Ω₁ (.matchSum p s₀ s₁) retVar
+        match tryReorgStmtITree? (E := E) (R := Unit) policy fixedAbs Ω (.matchSum p s₀ s₁) retVar ct with
+        | some (Ω₁, _) => evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv path Ω₁ (.matchSum p s₀ s₁) retVar ct
         | none => none
     | .loop body =>
       let evalBodyS : State → Option (List (Outcome × State)) := fun Ω_c =>
-        (evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := Unit) Ω_c body retVar).map
-          (fun (S_b, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := Unit) fixedAbs Ω p.1 p.2).1)))
+        (evalStmtWithPolicyITree? policy fixedAbs fuel prog fnEnv (R := Unit) Ω_c body retVar ct).map
+          (fun (S_b, _) => S_b.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := Unit) fixedAbs Ω p.1 p.2 ct).1)))
       match synthesizeLoopInvariant? fixedAbs evalBodyS Ω with
       | some (Ω_inv, steps_init) =>
-        match evalStmtTraceCerts? policy fixedAbs fuel prog fnEnv (0 :: path) Ω_inv body retVar with
-        | some (S_body_raw, j_body) =>
-          let S_body := S_body_raw.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := Unit) fixedAbs Ω p.1 p.2).1))
+        let ct_inv := stateRelStepsChildTys steps_init ct
+        match evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv (0 :: path) Ω_inv body retVar ct_inv with
+        | some (S_body_raw, ct_body, j_body) =>
+          let S_body := S_body_raw.map (fun p => (p.1, (postReorgLoopBranchITree (E := E) (R := Unit) fixedAbs Ω p.1 p.2 ct_body).1))
           let exit_branches := S_body.filter isExitBranch
           let contSteps : List (Option (List StateRelStep)) := S_body.map fun (r, Ω_b) =>
             if r == Outcome.cont 0 then
               let fast := solveLoopContSteps Ω_inv Ω_b (fastLoopContSteps fixedAbs Ω Ω_inv Ω_b)
-              match stateRelToTargetITree? (E := E) (R := Unit) Ω_b fast Ω_inv with
+              match stateRelToTargetITree? (E := E) (R := Unit) Ω_b fast Ω_inv ct_body with
               | some _ => some fast
               | none =>
                 let s1 := solveStateRelSteps Ω_b Ω_inv
-                match stateRelToTargetITree? (E := E) (R := Unit) Ω_b s1 Ω_inv with
+                match stateRelToTargetITree? (E := E) (R := Unit) Ω_b s1 Ω_inv ct_body with
                 | some _ => some s1
                 | none =>
                   let s2 := clearVarsToTargetBotSteps Ω_inv Ω_b ++ solveStateRelSteps (clearVarsToTargetBot Ω_inv Ω_b) Ω_inv
-                  match stateRelToTargetITree? (E := E) (R := Unit) Ω_b s2 Ω_inv with
+                  match stateRelToTargetITree? (E := E) (R := Unit) Ω_b s2 Ω_inv ct_body with
                   | some _ => some s2
                   | none => none
             else none
           match evalLoopContAuto? exit_branches with
-          | some S => some (S, (path, .loop Ω_inv steps_init contSteps) :: j_body)
+          | some S => some (S, ct_body, (path, .loop Ω_inv steps_init contSteps) :: j_body)
           | none => none
         | none => none
       | none => none
+
+def evalStmtTraceCerts? {E : Effect}
+    (policy : State → Stmt → Option (List ReorgStep)) (fixedAbs : List AbsId)
+    (fuel : Nat) (prog : Prog) (fnEnv : FnEnv E) (path : List Nat) (Ω : State)
+    (s : Stmt) (retVar : Var) (ct : AbsId → List DataTy := fun _ => []) :
+    Option (List (Outcome × State) × List (List Nat × JoinCert)) :=
+  (evalStmtTraceCertsChild? policy fixedAbs fuel prog fnEnv path Ω s retVar ct).map
+    fun (S, _, j) => (S, j)
 
 def extractSynthCerts? {E : Effect}
     (policy : State → Stmt → Option (List ReorgStep))
@@ -2540,8 +3869,24 @@ def extractSynthCerts? {E : Effect}
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
        decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
        (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
-      match evalStmtTraceCerts? policy fd.regions fuel prog fnEnv [] Ω₀ fd.body fd.retVar with
-      | some (S, joins) => (collectFinalSteps? fd Ω₀ S).map (fun finals => (joins, finals))
+      match evalStmtTraceCertsChild? policy fd.regions fuel prog fnEnv [] Ω₀ fd.body fd.retVar (fun _ => []) with
+      | some (S, ct, joins) => (collectFinalSteps? fd Ω₀ ct S).map (fun finals => (joins, finals))
+      | none => none
+    else none
+  | none => none
+
+def extractSynthCertsNested? {E : Effect}
+    (policy : State → Stmt → Option (List ReorgStep))
+    (prog : Prog) (fnEnv : FnEnv E) (fd : FunDecl) (fuel : Nat := 200) :
+    Option (List (List Nat × JoinCert) × List (Option (List StateRelStep))) :=
+  match fd.initStateAutoNested? with
+  | some (_, Ω₀) =>
+    if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
+       decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
+       (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
+      let allAbsIds := Ω₀.abs.map RegionAbs.absId
+      match evalStmtTraceCertsChild? policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar (fun _ => []) with
+      | some (S, ct, joins) => (collectFinalStepsNested? fd Ω₀ ct S).map (fun finals => (joins, finals))
       | none => none
     else none
   | none => none

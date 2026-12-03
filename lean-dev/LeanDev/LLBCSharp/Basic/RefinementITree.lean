@@ -51,7 +51,8 @@ theorem evalHoleITree_ne_none {E : Effect} {h : Hole} (hnot : h.insideAbs = Bool
 def holeToITreeState {E : Effect} (Ω : State) (h : Hole) :
     Option (SemEnv E → ITree (BaseE ⊕ₑ E) DataVal) :=
   match (Ω.lookup h).map Val.stripLoans with
-  | some (.sym σ _) | some (.borrowMut _ (.sym σ _)) =>
+  | some (.sym σ _) | some (.symB σ _)
+  | some (.borrowMut _ (.sym σ _)) | some (.borrowMut _ (.symB σ _)) =>
     some (fun ρ =>
       match ρ.getVar (.sym σ) with
       | some dv => .ret dv
@@ -107,7 +108,7 @@ theorem holeToITreeState_ne_none_borrowMut {E : Effect} {Ω : State} {h : Hole} 
   dsimp only [holeToITreeState]
   rw [hbor]; dsimp only [Option.map_some, Val.stripLoans]
   cases v with
-  | sym _ _ => exact ⟨_, rfl⟩
+  | sym _ _ | symB _ _ => exact ⟨_, rfl⟩
   | _ => exact ⟨f_h, hf_h⟩
 
 /-- Fuel-free relational translation of an LLBC# `Val` in state `Ω` into an `ITree` reader
@@ -120,6 +121,9 @@ inductive TranslateValITree {E : Effect} (Ω : State) :
       TranslateValITree Ω (.rawPtr bi off τ) (fun _ => .ret (.rawPtr bi off))
   | sym (σ : SymId) (τ : Ty) :
       TranslateValITree Ω (.sym σ τ)
+        (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
+  | symB (σ : SymId) (τ : Ty) :
+      TranslateValITree Ω (.symB σ τ)
         (fun ρ => match ρ.getVar (.sym σ) with | some dv => .ret dv | none => ITree.panic)
   | pair {v₀ v₁ : Val} {f₀ f₁ : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal}
       (h₀ : TranslateValITree Ω v₀ f₀)
@@ -166,9 +170,9 @@ inductive HoleOrValITree {E : Effect} (Ω : State) (h : Hole) (v : Val) :
       (htr : TranslateValITree Ω v f) :
       HoleOrValITree Ω h v f
 
-/-- Recursively bind any `.sym σ _` inside `v` from concrete `dv : DataVal` into `SemEnv E` around `k`. -/
+/-- Recursively bind any `.sym σ _` or `.symB σ _` inside `v` from concrete `dv : DataVal` into `SemEnv E` around `k`. -/
 def bindValSymsValITree {E : Effect} {R : Type} : Val → DataVal → ContITree E R → ContITree E R
-  | .sym σ _, dv, k => fun ρ => k (ρ.setVar (.sym σ) dv)
+  | .sym σ _, dv, k | .symB σ _, dv, k => fun ρ => k (ρ.setVar (.sym σ) dv)
   | .pair v₀ v₁, .pair dv₀ dv₁, k =>
     bindValSymsValITree v₀ dv₀ (bindValSymsValITree v₁ dv₁ k)
   | .pair _ _, _, _ => fun _ => ITree.panic
@@ -270,6 +274,65 @@ def synthesizeToAbsSharedLoanITree {E : Effect} {R : Type}
         extractBorrowsMutITree v dv_u (loansTyped.zip inVals)
       k (ρ.setBack absId back)
 
+/-- Combine two optional give-back `DataVal`s for product / multi-field projections. -/
+def combinePairBackVal : Option DataVal → Option DataVal → Option DataVal
+  | none, none => none
+  | some v₀, none => some v₀
+  | none, some v₁ => some v₁
+  | some v₀, some v₁ => some (.pair v₀ v₁)
+
+/-- Extract deterministic give-back `DataVal` for a symbolic value `σ : τ` restricted to `R`
+    from its concrete `DataVal` `dv` (using `defaultValOfDataTy` on forgotten `.adt` leaves). -/
+def symGiveBackData? (R : List RegionVar) : Ty → DataVal → Option DataVal
+  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .unsafeCell _, _ | .ref _ _, _ => none
+  | .refMut ρ _, dv => if R.contains ρ then some dv else none
+  | .pair τ₀ τ₁, .pair dv₀ dv₁ =>
+    combinePairBackVal (symGiveBackData? R τ₀ dv₀) (symGiveBackData? R τ₁ dv₁)
+  | .pair τ₀ τ₁, _ => (giveBackDataTy? R (.pair τ₀ τ₁)).map defaultValOfDataTy
+  | .sum τ₀ τ₁, dv =>
+    match giveBackDataTy? R (.sum τ₀ τ₁) with
+    | none => none
+    | some dty =>
+      match dv with
+      | .inl dv₀ => some (.inl ((symGiveBackData? R τ₀ dv₀).getD (.lit .unit)))
+      | .inr dv₁ => some (.inr ((symGiveBackData? R τ₁ dv₁).getD (.lit .unit)))
+      | _ => some (defaultValOfDataTy dty)
+  | .adt s, _ => (combineAdtBackTys R s).map defaultValOfDataTy
+
+theorem symGiveBackData?_isSome (R : List RegionVar) (τ : Ty) (dv : DataVal) :
+    (symGiveBackData? R τ dv).isSome = (giveBackDataTy? R τ).isSome := by
+  induction τ generalizing dv with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ | adt _ =>
+    simp [symGiveBackData?, giveBackDataTy?]
+  | refMut ρ _ =>
+    simp only [symGiveBackData?, giveBackDataTy?]
+    split <;> rfl
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    cases dv with
+    | pair dv₀ dv₁ =>
+      simp only [symGiveBackData?, giveBackDataTy?]
+      have h₀ := ih₀ dv₀
+      have h₁ := ih₁ dv₁
+      cases hg₀ : giveBackDataTy? R τ₀ <;> cases hg₁ : giveBackDataTy? R τ₁ <;>
+        cases hs₀ : symGiveBackData? R τ₀ dv₀ <;> cases hs₁ : symGiveBackData? R τ₁ dv₁ <;>
+        simp_all [combinePairBackVal, combinePairBackTy]
+    | _ =>
+      simp [symGiveBackData?, giveBackDataTy?]
+  | sum τ₀ τ₁ _ _ =>
+    simp only [symGiveBackData?, giveBackDataTy?]
+    cases h₀ : giveBackDataTy? R τ₀ <;> cases h₁ : giveBackDataTy? R τ₁ <;>
+      cases dv <;> simp
+
+/-- Synthesize the `SemEnv E` backward-closure update for `ToAbsITree.symB`. -/
+def synthesizeToAbsSymBITree {E : Effect} {R : Type}
+    (m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal)
+    (τ : Ty) (absId : AbsId) (k : ContITree E R) : ContITree E R :=
+  fun ρ =>
+    ITree.bind (m_u ρ) fun dv_u =>
+      let outVals := τ.distinctRegions.filterMap (fun r => symGiveBackData? [r] τ dv_u)
+      let back : BackClosure E := fun _ => .ret outVals
+      k (ρ.setBack absId back)
+
 /-- Continuation-transforming value-to-abstraction judgment (`: Prop`) over `SemEnv E`,
     carrying the synthesized continuation `k_out : ContITree E R` (zero `.later`s). -/
 inductive ToAbsITree {E : Effect} {R : Type} :
@@ -330,8 +393,20 @@ inductive ToAbsITree {E : Effect} {R : Type} :
       ToAbsITree m_u (.borrowMut ℓ v)
         [{ absId := absId
            regions := regions
-           vals := .borrowMut ℓ (.ignored τ) :: As.flatMap RegionAbs.vals }]
+           vals := .borrowMut ℓ (.ignored τ) :: As.flatMap RegionAbs.vals
+           projs := As.flatMap RegionAbs.projs }]
         k (synthesizeToAbsMutBorrowITree m_u v As absId k)
+  | symB {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal}
+      (absId : AbsId) (regions : List RegionVar) (σ : SymId) (τ : Ty)
+      {k : ContITree E R}
+      (hflat : τ.flatMut = Bool.true)
+      (hforget : τ.isFlatSymForget = Bool.true) :
+      ToAbsITree m_u (.symB σ τ)
+        [{ absId := absId
+           regions := regions
+           vals := []
+           projs := τ.distinctRegions.map (fun ρ => .projBorrows σ τ [ρ]) }]
+        k (synthesizeToAbsSymBITree m_u τ absId k)
 
 theorem ToAbsITree.toToAbs {E : Effect} {R : Type}
     {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {v : Val} {As : List RegionAbs}
@@ -347,6 +422,8 @@ theorem ToAbsITree.toToAbs {E : Effect} {R : Type}
   | mutLoan absId regions ℓ τ => exact .mutLoan absId regions ℓ τ
   | mutBorrow absId regions hnoBor hinner hnotMem hsize hty =>
     exact .mutBorrow absId regions hnoBor hinner hnotMem hsize hty
+  | symB absId regions σ τ hflat hforget =>
+    exact .symB absId regions σ τ hflat hforget
 
 theorem ToAbsITree.nodup_absId {E : Effect} {R : Type}
     {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {v : Val} {As : List RegionAbs}
@@ -379,6 +456,29 @@ theorem ToAbs.toITree {E : Effect} {R : Type} {v : Val} {As : List RegionAbs} (h
   | mutBorrow absId regions hnoBor hinner hnotMem hsize hty =>
     intro m_u k
     exact ⟨_, .mutBorrow absId regions hnoBor hinner hnotMem hsize hty⟩
+  | symB absId regions σ τ hflat hforget =>
+    intro m_u k
+    exact ⟨_, .symB absId regions σ τ hflat hforget⟩
+
+/-- Bridge `projBorrows` output slots from `A₁` (`outTable₁`) onto matching `projLoans` input slots
+    of `A₀` (`SlotKey.symProj σ R`) when `projMaskMatch τ R τ' R' = true` (even if `R ≠ R'`). -/
+def cancelProjOutTable (A₀ A₁ : RegionAbs)
+    (outTable₁ : List ((SlotKey × DataTy) × DataVal)) :
+    List ((SlotKey × DataTy) × DataVal) :=
+  A₀.projs.filterMap fun
+    | .projLoans σ τ R =>
+      match giveBackDataTy? R τ with
+      | some dty =>
+        match A₁.projs.findSome? (fun
+          | .projBorrows σ' τ' R' =>
+            if (σ' == σ) && projMaskMatch τ R τ' R' then
+              (giveBackDataTy? R' τ').map (fun dty' => lookupSlotDataVal outTable₁ (.symProj σ' R', dty'))
+            else none
+          | _ => none) with
+        | some dv => some ((.symProj σ R, dty), dv)
+        | none => none
+      | none => none
+    | _ => none
 
 /-- Synthesize the `SemEnv E` backward-closure transformer for `MergeAbs A₀ A₁ A` around `k`
     (zero `.later`s). -/
@@ -388,14 +488,15 @@ def synthesizeMergeAbsITree {E : Effect} {R : Type} (A₀ A₁ A : RegionAbs)
     match ρ.getBack A₁.absId, ρ.getBack A₀.absId with
     | some back₁, some back₀ =>
       let back : BackClosure E := fun inVals =>
-        let inTable := A.loansMutData.zip inVals
-        let argsFor₁ := A₁.loansMutData.map (lookupLoanDataVal inTable)
+        let inTable := A.inSlotData.zip inVals
+        let argsFor₁ := A₁.inSlotData.map (lookupSlotDataVal inTable)
         ITree.bind (back₁ argsFor₁) fun outVals₁ =>
-          let outTable₁ := A₁.borrowsMutData.zip outVals₁
-          let argsFor₀ := A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable))
+          let outTable₁ := A₁.outSlotData.zip outVals₁
+          let argsFor₀ := A₀.inSlotData.map
+            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable))
           ITree.bind (back₀ argsFor₀) fun outVals₀ =>
-            let outTable₀ := A₀.borrowsMutData.zip outVals₀
-            let mergedOutVals := A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁))
+            let outTable₀ := A₀.outSlotData.zip outVals₀
+            let mergedOutVals := A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
             .ret mergedOutVals
       k (ρ.setBack A.absId back)
     | _, _ => ITree.panic
@@ -411,6 +512,71 @@ theorem MergeAbsITree.toMergeAbs {E : Effect} {R : Type} {A₀ A₁ A : RegionAb
   cases h with
   | mk hmerge => exact hmerge
 
+/-- Remap `SlotKey.childOut a₀ idx` and `SlotKey.childOut a₁ idx` to `SlotKey.childOut a_new`
+    inside a waiting parent abstraction's `BackClosure`. -/
+def remapMergedChildOutBack {E : Effect} (a_new a₀ a₁ : AbsId) (off₁ : Nat)
+    (origSlots newSlots : List (SlotKey × DataTy))
+    (backC : BackClosure E) : BackClosure E :=
+  fun newVals =>
+    let remapKey : SlotKey → SlotKey
+      | .childOut cid idx =>
+        if cid == a₀ then .childOut a_new idx
+        else if cid == a₁ then .childOut a_new (off₁ + idx)
+        else .childOut cid idx
+      | k => k
+    let newTable := newSlots.zip newVals
+    backC (origSlots.map (fun (k, τ) => lookupSlotDataVal newTable (remapKey k, τ)))
+
+/-- Remap waiting parent abstractions' `BackClosure`s when merging `A₀, A₁ ↦ A`. -/
+def remapWaitingBacks {E : Effect} (a_new a₀ a₁ : AbsId) (off₁ : Nat)
+    (childTys : AbsId → List DataTy) :
+    List RegionAbs → SemEnv E → SemEnv E
+  | [], ρ => ρ
+  | C :: rest, ρ =>
+    let childTys' : AbsId → List DataTy := fun id =>
+      if id == a_new then childTys a₀ ++ childTys a₁ else childTys id
+    let C_after := (C.rewriteWaitsOn a_new a₀).rewriteWaitsOn a_new a₁
+    let ρ' :=
+      if C.absId != a₀ && C.absId != a₁ && (C.waitsOn.contains a₀ || C.waitsOn.contains a₁) then
+        match ρ.getBack C.absId with
+        | some backC =>
+          ρ.setBack C.absId (remapMergedChildOutBack a_new a₀ a₁ off₁
+            (C.allInSlotData childTys) (C_after.allInSlotData childTys') backC)
+        | none => ρ
+      else ρ
+    remapWaitingBacks a_new a₀ a₁ off₁ childTys rest ρ'
+
+/-- Synthesize the `SemEnv E` backward-closure transformer for `mergeAbsWaits` (`MergeAbs` with
+    waiting parent abstractions), operating over `allInSlotData` / `allOutSlotData` and
+    `childVals₀ ++ childVals₁` while remapping `childOut` slots across waiting parents. -/
+def synthesizeMergeAbsWaitsITree {E : Effect} {R : Type} (Ω_l : State) (A₀ A₁ A : RegionAbs)
+    (k : ContITree E R) : ContITree E R :=
+  let childTys := Ω_l.childTysOf
+  let childTys' : AbsId → List DataTy := fun id =>
+    if id == A.absId then A₀.childOutTys ++ A₁.childOutTys else childTys id
+  fun ρ =>
+    match ρ.getBack A₁.absId, ρ.getBack A₀.absId with
+    | some back₁, some back₀ =>
+      let back : BackClosure E := fun allIns =>
+        let inTable := (A.allInSlotData childTys').zip allIns
+        let argsFor₁ := (A₁.allInSlotData childTys).map (lookupSlotDataVal inTable)
+        ITree.bind (back₁ argsFor₁) fun allOuts₁ =>
+          let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
+          let childVals₁ := allOuts₁.drop A₁.allOutSlotData.length
+          let outTable₁ := A₁.allOutSlotData.zip outVals₁
+          let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
+          let argsFor₀ := (A₀.allInSlotData childTys).map
+            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ inTable))
+          ITree.bind (back₀ argsFor₀) fun allOuts₀ =>
+            let outVals₀ := allOuts₀.take A₀.allOutSlotData.length
+            let childVals₀ := allOuts₀.drop A₀.allOutSlotData.length
+            let outTable₀ := A₀.allOutSlotData.zip outVals₀
+            let mergedOutVals := A.allOutSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
+            .ret (mergedOutVals ++ childVals₀ ++ childVals₁)
+      k (remapWaitingBacks A.absId A₀.absId A₁.absId A₀.childOutTys.length
+        childTys Ω_l.abs (ρ.setBack A.absId back))
+    | _, _ => ITree.panic
+
 /-- Synthesize the `SemEnv E` backward-closure wrapper for `StateRelITree.absPerm` when permuting
     `A.vals` to `vals'` (zero `.later`s). -/
 def synthesizeAbsPermITree {E : Effect} {R : Type} (A : RegionAbs) (vals' : List Val)
@@ -420,16 +586,371 @@ def synthesizeAbsPermITree {E : Effect} {R : Type} (A : RegionAbs) (vals' : List
     match ρ.getBack A.absId with
     | some backA =>
       let back : BackClosure E := fun inVals' =>
-        let inTable' := A'.loansMutData.zip inVals'
-        let argsForA := A.loansMutData.map (lookupLoanDataVal inTable')
+        let inTable' := A'.inSlotData.zip inVals'
+        let argsForA := A.inSlotData.map (lookupSlotDataVal inTable') ++ inVals'.drop A'.inSlotData.length
         ITree.bind (backA argsForA) fun outVals =>
-          let outTable := A.borrowsMutData.zip outVals
-          let outVals' := A'.borrowsMutData.map (lookupLoanDataVal outTable)
+          let outTable := A.outSlotData.zip outVals
+          let outVals' := A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length
           .ret outVals'
       k (ρ.setBack A.absId back)
     | none => ITree.panic
 
-/-! ## 3. Unguarded Core Refinement (`StateRelCoreI`) & `StateRelITree` -/
+/-- Whether every `.keyPres ℓ _ _` entry in `ps` has a distinct loan `ℓ`
+    (ensuring `AbsProj.findKeyPres?` / `absProjKeyPresFor?` is permutation-invariant). -/
+def AbsProj.hasUniqueKeyPresLoans : List AbsProj → Bool
+  | [] => Bool.true
+  | .keyPres ℓ _ _ :: rest =>
+    !(rest.any fun p => match p with | .keyPres ℓ' _ _ => ℓ' == ℓ | _ => Bool.false) &&
+      AbsProj.hasUniqueKeyPresLoans rest
+  | _ :: rest => AbsProj.hasUniqueKeyPresLoans rest
+
+/-- Synthesize the `SemEnv E` backward-closure wrapper for `StateRelITree.absPermProjs` when
+    permuting `A.projs` to `projs'` (zero `.later`s): permutes both non-pending (`inSlotData` /
+    `outSlotData`) and pending (`pendingProjLoansData` / `pendingProjBorrowsData`) slots while
+    passing any `childOut` tail verbatim. -/
+def synthesizeAbsPermProjsITree {E : Effect} {R : Type} (A : RegionAbs) (projs' : List AbsProj)
+    (k : ContITree E R) : ContITree E R :=
+  let A' : RegionAbs := { A with projs := projs' }
+  let inSlots := A.inSlotData ++ A.pendingProjLoansData
+  let inSlots' := A'.inSlotData ++ A'.pendingProjLoansData
+  let outSlots := A.outSlotData ++ A.pendingProjBorrowsData
+  let outSlots' := A'.outSlotData ++ A'.pendingProjBorrowsData
+  fun ρ =>
+    match ρ.getBack A.absId with
+    | some backA =>
+      let back : BackClosure E := fun inVals' =>
+        let inTable' := inSlots'.zip inVals'
+        let argsForA := inSlots.map (lookupSlotDataVal inTable') ++ inVals'.drop inSlots'.length
+        ITree.bind (backA argsForA) fun outVals =>
+          let outTable := outSlots.zip outVals
+          let outVals' := outSlots'.map (lookupSlotDataVal outTable) ++ outVals.drop outSlots.length
+          .ret outVals'
+      k (ρ.setBack A.absId back)
+    | none => ITree.panic
+
+/-- Whether every mutable borrow inside `v` has a plain pointee (`Val.isPlainVal`). -/
+def Val.mutBorrowPayloadsPlain : Val → Bool
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .sym _ _ | .symB _ _
+  | .borrowShr _ _ | .borrowRes _ _ | .loanShr _ _ | .loanMut _ _ | .ignored _ => Bool.true
+  | .pair v₀ v₁ => v₀.mutBorrowPayloadsPlain && v₁.mutBorrowPayloadsPlain
+  | .left v _ | .right v _ => v.mutBorrowPayloadsPlain
+  | .borrowMut _ v => v.isPlainVal
+
+/-- Split a region-projected give-back `DataVal` across a pair `(τ₀, τ₁)` according to
+    `giveBackDataTy?`. -/
+def splitRegGBsPair (R : List RegionVar) (τ₀ τ₁ : Ty) (dv : DataVal) :
+    Option DataVal × Option DataVal :=
+  match giveBackDataTy? R τ₀, giveBackDataTy? R τ₁ with
+  | some _, some _ =>
+    match dv with
+    | .pair dv₀ dv₁ => (some dv₀, some dv₁)
+    | _ => (none, none)
+  | some _, none => (some dv, none)
+  | none, some _ => (none, some dv)
+  | none, none => (none, none)
+
+/-- Extract the left-branch give-back `DataVal` for a sum `(τ₀, τ₁)` projected onto `R`. -/
+def splitRegGBsLeft (R : List RegionVar) (τ₀ _τ₁ : Ty) (dv : DataVal) : Option DataVal :=
+  match giveBackDataTy? R τ₀ with
+  | some _ =>
+    match dv with
+    | .inl dv₀ => some dv₀
+    | _ => none
+  | none => none
+
+/-- Extract the right-branch give-back `DataVal` for a sum `(τ₀, τ₁)` projected onto `R`. -/
+def splitRegGBsRight (R : List RegionVar) (_τ₀ τ₁ : Ty) (dv : DataVal) : Option DataVal :=
+  match giveBackDataTy? R τ₁ with
+  | some _ =>
+    match dv with
+    | .inr dv₁ => some dv₁
+    | _ => none
+  | none => none
+
+/-- Look up the region-projected give-back `DataVal` for region `r`. -/
+def projSymBRegVal? (regVals : List (RegionVar × DataVal)) (r : RegionVar) : Option DataVal :=
+  (regVals.find? fun p => p.1 == r).map Prod.snd
+
+/-- Route region-projected give-back `DataVal`s for `.symB σ τ` to the `.loan ℓ` output slots
+    of the helper abstraction produced by `toSymbolicWithBorrows`. -/
+def collectHelperOutTable (regVals : List (RegionVar × DataVal)) :
+    Val → Ty → Option (List ((SlotKey × DataTy) × DataVal))
+  | .pair v₀ v₁, .pair τ₀ τ₁ =>
+    let regVals₀ := regVals.filterMap fun (r, dv) => (splitRegGBsPair [r] τ₀ τ₁ dv).1.map (r, ·)
+    let regVals₁ := regVals.filterMap fun (r, dv) => (splitRegGBsPair [r] τ₀ τ₁ dv).2.map (r, ·)
+    match collectHelperOutTable regVals₀ v₀ τ₀, collectHelperOutTable regVals₁ v₁ τ₁ with
+    | some t₀, some t₁ => some (t₀ ++ t₁)
+    | _, _ => none
+  | .left v₀ _, .sum τ₀ τ₁ =>
+    let regVals₀ := regVals.filterMap fun (r, dv) => (splitRegGBsLeft [r] τ₀ τ₁ dv).map (r, ·)
+    collectHelperOutTable regVals₀ v₀ τ₀
+  | .right v₁ _, .sum τ₀ τ₁ =>
+    let regVals₁ := regVals.filterMap fun (r, dv) => (splitRegGBsRight [r] τ₀ τ₁ dv).map (r, ·)
+    collectHelperOutTable regVals₁ v₁ τ₁
+  | .borrowMut ℓ v', .refMut r _ =>
+    match projSymBRegVal? regVals r with
+    | some dv => some [((.loan ℓ, eraseTyData v'.ty), dv)]
+    | none => none
+  | .lit _, _ | .rawPtr _ _ _, _ | .sym _ _, _ | .symB _ _, _
+  | .borrowShr _ _, _ | .borrowRes _ _, _ | .loanShr _ _, _ | .loanMut _ _, _
+  | .bot _, _ | .ignored _, _ => some []
+  | _, _ => none
+
+/-- Synthesize the `SemEnv E` continuation transformer for `StateRelITree.toSymbolicWithBorrows`. -/
+def synthesizeToAbsWithBorrowsITree {E : Effect} {R : Type}
+    (σ : SymId) (τ : Ty) (absId : AbsId) (v : Val) (As : List RegionAbs)
+    (f_v : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal) (k_r : ContITree E R)
+    (regions : List RegionVar := []) : ContITree E R :=
+  let A_helper : RegionAbs :=
+    { absId := absId
+      regions := regions
+      vals := As.flatMap RegionAbs.vals
+      projs := As.flatMap RegionAbs.projs ++ τ.distinctRegions.map (fun r => .projLoans σ τ [r]) }
+  fun ρ =>
+    ITree.bind (f_v ρ) fun dv =>
+      let backHelper : BackClosure E := fun inVals =>
+        let inTable := A_helper.inSlotData.zip inVals
+        let regVals := τ.distinctRegions.filterMap fun r =>
+          match giveBackDataTy? [r] τ with
+          | some dty => some (r, lookupSlotDataVal inTable (.symProj σ [r], dty))
+          | none => none
+        match collectHelperOutTable regVals v τ with
+        | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
+        | none => ITree.panic
+      k_r ((ρ.setVar (.sym σ) dv).setBack absId backHelper)
+
+/-- Synthesize the `SemEnv E` continuation transformer for `StateRelITree.joinNestedMutBor`
+    (joining `.borrowMut ℓ₀ v₀` with nested `τ_in` into `.borrowMut ℓ_pp (.symB σ_pp τ_in)`
+    backed by `A_outer ← A_pipe ← A_main`). -/
+def synthesizeJoinNestedMutBorITree {E : Effect} {R : Type}
+    (ℓ₀ ℓ_pp : Loan) (σ_pp : SymId) (τ_in : Ty)
+    (id_outer id_pipe id_main : AbsId) (regions_outer : List RegionVar)
+    (v₀ : Val) (As : List RegionAbs)
+    (f_v : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal) (k_r : ContITree E R) : ContITree E R :=
+  let regs_in := τ_in.distinctRegions
+  let A_pipe : RegionAbs :=
+    { absId := id_pipe
+      regions := regs_in
+      vals := []
+      projs := regs_in.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
+               regs_in.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r])
+      waitsOn := [id_outer] }
+  let A_main : RegionAbs :=
+    { absId := id_main
+      regions := regs_in
+      vals := As.flatMap RegionAbs.vals
+      projs := As.flatMap RegionAbs.projs ++ regs_in.map (fun r => .projLoans σ_pp τ_in [r])
+      waitsOn := [id_pipe] }
+  let _ := regions_outer
+  fun ρ =>
+    ITree.bind (f_v ρ) fun dv =>
+      let backOuter : BackClosure E := fun inVals => .ret inVals
+      let backPipe : BackClosure E := fun inVals =>
+        let inTable := A_pipe.pendingProjLoansData.zip inVals
+        let outVals := regs_in.filterMap fun r =>
+          (giveBackDataTy? [r] τ_in).map fun dty =>
+            lookupSlotDataVal inTable (.pending ℓ₀ [r], dty)
+        .ret outVals
+      let backMain : BackClosure E := fun inVals =>
+        let inTable := A_main.inSlotData.zip inVals
+        let regVals := regs_in.filterMap fun r =>
+          match giveBackDataTy? [r] τ_in with
+          | some dty => some (r, lookupSlotDataVal inTable (.symProj σ_pp [r], dty))
+          | none => none
+        match collectHelperOutTable regVals v₀ τ_in with
+        | some outTable => .ret (A_main.outSlotData.map (lookupSlotDataVal outTable))
+        | none => ITree.panic
+      let ρ' := (((ρ.setVar (.sym σ_pp) dv).setBack id_outer backOuter).setBack id_pipe backPipe).setBack id_main backMain
+      k_r ρ'
+
+/-! ## 3. Guard Predicates & Unguarded Core Refinement (`StateRelCoreI`) & `StateRelITree` -/
+
+/-- Computable check for `State.containsValsSym`: whether symbolic ID `σ` occurs in any
+    value in `Ω.env` or in `A.vals` (ignoring `A.projs`). -/
+def State.hasValsSym (Ω : State) (σ : SymId) : Bool :=
+  (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any (fun p => p.2.containsSym σ) ||
+  Ω.abs.any (fun A => A.containsValsSym σ)
+
+theorem State.hasValsSym_iff_containsValsSym {Ω : State} {σ : SymId} :
+    Ω.hasValsSym σ = Bool.true ↔ Ω.containsValsSym σ := by
+  simp only [State.hasValsSym, State.containsValsSym, Bool.or_eq_true, List.any_eq_true]
+  constructor
+  · rintro (⟨⟨id, v⟩, hmem, hsym⟩ | ⟨A, hA, hsym⟩)
+    · have hget := (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mp hmem
+      exact Or.inl ⟨id, v, hget, hsym⟩
+    · exact Or.inr ⟨A, hA, hsym⟩
+  · rintro (⟨id, v, hget, hsym⟩ | ⟨A, hA, hsym⟩)
+    · have hmem := (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hget
+      exact Or.inl ⟨⟨id, v⟩, hmem, hsym⟩
+    · exact Or.inr ⟨A, hA, hsym⟩
+
+theorem State.containsValsSym_of_hasValsSym_true {Ω : State} {σ : SymId}
+    (h : Ω.hasValsSym σ = Bool.true := by decide) : Ω.containsValsSym σ :=
+  State.hasValsSym_iff_containsValsSym.mp h
+
+theorem State.not_containsValsSym_of_hasValsSym_false {Ω : State} {σ : SymId}
+    (h : Ω.hasValsSym σ = Bool.false := by decide) : ¬ Ω.containsValsSym σ := by
+  intro hc
+  have ht := State.hasValsSym_iff_containsValsSym.mpr hc
+  rw [h] at ht
+  cases ht
+
+/-- Whether a `Val` contains no `.symB` subterms. -/
+def Val.hasNoSymB : Val → Bool
+  | .symB _ _ => Bool.false
+  | .pair v₀ v₁ => v₀.hasNoSymB && v₁.hasNoSymB
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.hasNoSymB
+  | .lit _ | .rawPtr _ _ _ | .sym _ _ | .bot _ | .loanMut _ _
+  | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => Bool.true
+
+/-- Key-preserving disjointness guard for `mergeAbs A₀ A₁`:
+    1. Every `.keyPres ℓ _ _ ∈ A₀.projs` satisfies `A₁.containsBorrowMut ℓ = false` and has no `.keyPres ℓ _ _` in `A₁.projs`.
+    2. Every `.keyPres ℓ _ _ ∈ A₁.projs` satisfies `A₀.containsBorrowMut ℓ = false` and `A₀.containsLoanMut ℓ = false`. -/
+def RegionAbs.disjKeyPres (A₀ A₁ : RegionAbs) : Bool :=
+  A₀.projs.all (fun p =>
+    match p with
+    | .keyPres ℓ _ _ =>
+      !A₁.containsBorrowMut ℓ &&
+      A₁.projs.all (fun q => match q with | .keyPres ℓ' _ _ => ℓ' != ℓ | _ => Bool.true)
+    | _ => Bool.true) &&
+  A₁.projs.all (fun p =>
+    match p with
+    | .keyPres ℓ _ _ => !A₀.containsBorrowMut ℓ && !A₀.containsLoanMut ℓ
+    | _ => Bool.true)
+
+theorem RegionAbs.disjKeyPres_iff (A₀ A₁ : RegionAbs) :
+    A₀.disjKeyPres A₁ = Bool.true ↔
+      (∀ ℓ σ τ, .keyPres ℓ σ τ ∈ A₀.projs →
+        A₁.containsBorrowMut ℓ = Bool.false ∧ ∀ σ' τ', .keyPres ℓ σ' τ' ∉ A₁.projs) ∧
+      (∀ ℓ σ τ, .keyPres ℓ σ τ ∈ A₁.projs →
+        A₀.containsBorrowMut ℓ = Bool.false ∧ A₀.containsLoanMut ℓ = Bool.false) := by
+  simp only [RegionAbs.disjKeyPres, Bool.and_eq_true, List.all_eq_true]
+  constructor
+  · rintro ⟨h₀, h₁⟩
+    refine ⟨fun ℓ σ τ hm => ?_, fun ℓ σ τ hm => ?_⟩
+    · have h := h₀ _ hm
+      simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at h
+      refine ⟨h.1, fun σ' τ' hm' => ?_⟩
+      have hq := h.2 _ hm'
+      simp at hq
+    · have h := h₁ _ hm
+      simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
+      exact h
+  · rintro ⟨h₀, h₁⟩
+    refine ⟨fun p hp => ?_, fun p hp => ?_⟩
+    · cases p with
+      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => rfl
+      | keyPres ℓ σ τ =>
+        obtain ⟨hbm, hnk⟩ := h₀ ℓ σ τ hp
+        simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true]
+        refine ⟨hbm, fun q hq => ?_⟩
+        cases q with
+        | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => rfl
+        | keyPres ℓ' σ' τ' =>
+          simp only [bne_iff_ne]
+          rintro rfl
+          exact hnk σ' τ' hq
+    · cases p with
+      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => rfl
+      | keyPres ℓ σ τ =>
+        simp only [Bool.and_eq_true, Bool.not_eq_true']
+        exact h₁ ℓ σ τ hp
+
+theorem RegionAbs.of_disjKeyPres {A₀ A₁ : RegionAbs}
+    (h : A₀.disjKeyPres A₁ = Bool.true) :
+    (∀ ℓ σ τ, .keyPres ℓ σ τ ∈ A₀.projs →
+      A₁.containsBorrowMut ℓ = Bool.false ∧ ∀ σ' τ', .keyPres ℓ σ' τ' ∉ A₁.projs) ∧
+    (∀ ℓ σ τ, .keyPres ℓ σ τ ∈ A₁.projs →
+      A₀.containsBorrowMut ℓ = Bool.false ∧ A₀.containsLoanMut ℓ = Bool.false) :=
+  (RegionAbs.disjKeyPres_iff A₀ A₁).mp h
+
+/-- Unique projector-cancellation guard for `mergeAbs A₀ A₁`:
+    no `.projBorrows σ τ₁ R₁ ∈ A₁.projs` matches two distinct `.projLoans σ _ _` entries in `A₀.projs`,
+    and symmetrically no `.projLoans σ τ₀ R₀ ∈ A₀.projs` matches two distinct `.projBorrows σ _ _` entries in `A₁.projs`. -/
+def RegionAbs.uniqProjCancel (A₀ A₁ : RegionAbs) : Bool :=
+  (List.range A₀.projs.length).all (fun i₀ =>
+    (List.range A₀.projs.length).all (fun j₀ =>
+      if i₀ == j₀ then Bool.true
+      else match A₀.projs[i₀]?, A₀.projs[j₀]? with
+      | some (.projLoans σ τ₀ R₀), some (.projLoans σ' τ₀' R₀') =>
+        if σ == σ' then
+          A₁.projs.all (fun p₁ =>
+            match p₁ with
+            | .projBorrows σ₁ τ₁ R₁ =>
+              if σ₁ == σ then !(projMaskMatch τ₀ R₀ τ₁ R₁ && projMaskMatch τ₀' R₀' τ₁ R₁)
+              else Bool.true
+            | _ => Bool.true)
+        else Bool.true
+      | _, _ => Bool.true)) &&
+  (List.range A₁.projs.length).all (fun i₁ =>
+    (List.range A₁.projs.length).all (fun j₁ =>
+      if i₁ == j₁ then Bool.true
+      else match A₁.projs[i₁]?, A₁.projs[j₁]? with
+      | some (.projBorrows σ τ₁ R₁), some (.projBorrows σ' τ₁' R₁') =>
+        if σ == σ' then
+          A₀.projs.all (fun p₀ =>
+            match p₀ with
+            | .projLoans σ₀ τ₀ R₀ =>
+              if σ₀ == σ then !(projMaskMatch τ₀ R₀ τ₁ R₁ && projMaskMatch τ₀ R₀ τ₁' R₁')
+              else Bool.true
+            | _ => Bool.true)
+        else Bool.true
+      | _, _ => Bool.true))
+
+theorem RegionAbs.uniqProjCancel_spec {A₀ A₁ : RegionAbs}
+    (h : A₀.uniqProjCancel A₁ = Bool.true) :
+    (∀ (i₀ j₀ : Nat) σ τ₀ R₀ τ₀' R₀', i₀ ≠ j₀ →
+      A₀.projs[i₀]? = some (AbsProj.projLoans σ τ₀ R₀) →
+      A₀.projs[j₀]? = some (AbsProj.projLoans σ τ₀' R₀') →
+      ∀ τ₁ R₁, AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
+        ¬ (projMaskMatch τ₀ R₀ τ₁ R₁ = Bool.true ∧ projMaskMatch τ₀' R₀' τ₁ R₁ = Bool.true)) ∧
+    (∀ (i₁ j₁ : Nat) σ τ₁ R₁ τ₁' R₁', i₁ ≠ j₁ →
+      A₁.projs[i₁]? = some (AbsProj.projBorrows σ τ₁ R₁) →
+      A₁.projs[j₁]? = some (AbsProj.projBorrows σ τ₁' R₁') →
+      ∀ τ₀ R₀, AbsProj.projLoans σ τ₀ R₀ ∈ A₀.projs →
+        ¬ (projMaskMatch τ₀ R₀ τ₁ R₁ = Bool.true ∧ projMaskMatch τ₀ R₀ τ₁' R₁' = Bool.true)) := by
+  simp only [RegionAbs.uniqProjCancel, Bool.and_eq_true, List.all_eq_true, List.mem_range] at h
+  rcases h with ⟨h₀, h₁⟩
+  constructor
+  · intro i₀ j₀ σ τ₀ R₀ τ₀' R₀' hne hi₀ hj₀ τ₁ R₁ hm₁
+    have hi₀_lt : i₀ < A₀.projs.length := (List.getElem?_eq_some_iff.mp hi₀).1
+    have hj₀_lt : j₀ < A₀.projs.length := (List.getElem?_eq_some_iff.mp hj₀).1
+    have hcell := h₀ i₀ hi₀_lt j₀ hj₀_lt
+    simp only [beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte, hi₀, hj₀, beq_self_eq_true,
+      List.all_eq_true] at hcell
+    have hmatch := hcell (.projBorrows σ τ₁ R₁) hm₁
+    simp only [beq_self_eq_true, ↓reduceIte, Bool.not_eq_true'] at hmatch
+    rintro ⟨hm₀, hm₀'⟩
+    simp [hm₀, hm₀'] at hmatch
+  · intro i₁ j₁ σ τ₁ R₁ τ₁' R₁' hne hi₁ hj₁ τ₀ R₀ hm₀
+    have hi₁_lt : i₁ < A₁.projs.length := (List.getElem?_eq_some_iff.mp hi₁).1
+    have hj₁_lt : j₁ < A₁.projs.length := (List.getElem?_eq_some_iff.mp hj₁).1
+    have hcell := h₁ i₁ hi₁_lt j₁ hj₁_lt
+    simp only [beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte, hi₁, hj₁, beq_self_eq_true,
+      List.all_eq_true] at hcell
+    have hmatch := hcell (.projLoans σ τ₀ R₀) hm₀
+    simp only [beq_self_eq_true, ↓reduceIte, Bool.not_eq_true'] at hmatch
+    rintro ⟨hm₁, hm₁'⟩
+    simp [hm₁, hm₁'] at hmatch
+
+/-- Extract the relative `ValHole` path from any `Hole` below its root. -/
+def holeToValHole : Hole → ValHole
+  | .id _ | .abs _ _ => .here
+  | .step h δ => .step (holeToValHole h) δ
+
+/-- Whether a `ValHole` traverses through a `.borrowMut` constructor. -/
+def valHoleHasBorrowMut : ValHole → Bool
+  | .here => Bool.false
+  | .step _ .borrowMut => Bool.true
+  | .step vh _ => valHoleHasBorrowMut vh
+
+theorem valHoleHasBorrowMut_prepend (δ : ValStep) (vh : ValHole) :
+    valHoleHasBorrowMut (Hole.ValHole.prepend δ vh) =
+      (match δ with | .borrowMut => Bool.true | _ => valHoleHasBorrowMut vh) := by
+  induction vh with
+  | here => cases δ <;> rfl
+  | step vh' δ' ih =>
+    cases δ' <;> cases δ <;> simp [Hole.ValHole.prepend, valHoleHasBorrowMut, ih]
 
 /-- Unguarded structural core of `StateRelITree` (mirroring `StateRelCore` without `HLLC`). -/
 inductive StateRelCoreI : State → State → Prop where
@@ -452,7 +973,8 @@ inductive StateRelCoreI : State → State → Prop where
       StateRelCoreI Ω_l (Ω₁.set (.unnamed u) v)
   | toAbs {Ω_l : State} {u : Unnamed} {v : Val} {As : List RegionAbs}
       (hlook : Ω_l (.unnamed u) = some v) (htoAbs : ToAbs v As)
-      (hnodup : (As.map RegionAbs.absId).Nodup) (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId) :
+      (hnodup : (As.map RegionAbs.absId).Nodup) (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId)
+      (hnonNested : ∀ A ∈ As, A.vals.all Val.noNestedMutSlots = Bool.true := by decide) :
       StateRelCoreI Ω_l ((Ω_l.erase (.unnamed u)).pushAbsList As)
   | mergeAbs {Ω_l : State} {A₀ A₁ A : RegionAbs}
       (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
@@ -463,10 +985,61 @@ inductive StateRelCoreI : State → State → Prop where
       (hnoDupShr : ∀ ℓ : Loan, A₁.containsBorrowShrRes ℓ = Bool.true → A.containsBorrowShrRes ℓ = Bool.false →
           ¬ ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).containsLoanShr ℓ)
       (hnoDupMut : ∀ ℓ : Loan, A₀.containsLoanMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false →
-          ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false) :
+          ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false)
+      (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
+      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
+      (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
+      (hnoWaiter : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
+        A₀.absId ∉ C.waitsOn ∧ A₁.absId ∉ C.waitsOn := by decide)
+      (hnoCancelBorrow : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
+        (Val.borrowMut ℓ (.ignored τ) ∈ A₀.vals ∨ Val.borrowMut ℓ (.ignored τ) ∈ A₁.vals) →
+          Val.borrowMut ℓ (.ignored τ) ∈ A.vals := by decide)
+      (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
+        (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
+          A.containsLoanMut ℓ = Bool.true := by decide)
+      (hwaits₀ : A₀.waitsOn = [] := by decide)
+      (hwaits₁ : A₁.waitsOn = [] := by decide)
+      (hnoPending₀ : ∀ p ∈ A₀.projs, p.isPending = Bool.false := by decide)
+      (hnoPending₁ : ∀ p ∈ A₁.projs, p.isPending = Bool.false := by decide)
+      (hchild₀ : A₀.childOutTys = [] := by decide)
+      (hchild₁ : A₁.childOutTys = [] := by decide) :
       StateRelCoreI Ω_l (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A)
+  | mergeAbsWaits {Ω_l : State} {A₀ A₁ A : RegionAbs}
+      (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
+      (hne : A₀.absId ≠ A₁.absId) (hmerge : MergeAbs A₀ A₁ A)
+      (huniq₀ : Ω_l.UniqueAbsAt A₀.absId := by first | trivial | decide)
+      (huniq₁ : Ω_l.UniqueAbsAt A₁.absId := by first | trivial | decide)
+      (hfreshAbs : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshAbsId A.absId := by decide)
+      (hnoDupShr : ∀ ℓ : Loan, A₁.containsBorrowShrRes ℓ = Bool.true → A.containsBorrowShrRes ℓ = Bool.false →
+          ¬ ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).containsLoanShr ℓ)
+      (hnoDupMut : ∀ ℓ : Loan, A₀.containsLoanMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false →
+          ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false)
+      (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
+      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
+      (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
+      (hnoBoth : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
+        ¬ (A₀.absId ∈ C.waitsOn ∧ A₁.absId ∈ C.waitsOn) := by decide)
+      (hdisjWaits : ∀ w, w ∈ A₀.waitsOn → w ∉ A₁.waitsOn := by decide)
+      (hdisjPendingLoans : ∀ p ∈ A₀.pendingProjLoansData, ∀ q ∈ A₁.pendingProjLoansData, p.1 ≠ q.1 := by decide)
+      (hdisjPendingBorrows : ∀ p ∈ A₀.pendingProjBorrowsData, ∀ q ∈ A₁.pendingProjBorrowsData, p.1 ≠ q.1 := by decide)
+      (hnoReach : Ω_l.waitsReachable A₀.absId A₁.absId = Bool.false ∧
+        Ω_l.waitsReachable A₁.absId A₀.absId = Bool.false := by decide)
+      (hnoCancelBorrow : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
+        (Val.borrowMut ℓ (.ignored τ) ∈ A₀.vals ∨ Val.borrowMut ℓ (.ignored τ) ∈ A₁.vals) →
+          Val.borrowMut ℓ (.ignored τ) ∈ A.vals := by decide)
+      (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
+        (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
+          A.containsLoanMut ℓ = Bool.true := by decide)
+      (hmergeWaiters :
+        (Ω_l.abs.countP (fun C => C.absId != A₀.absId && C.absId != A₁.absId &&
+          (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId))) ≤ 1 := by decide) :
+      StateRelCoreI Ω_l
+        (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll
+          A.absId A₁.absId).pushAbs A)
   | clearAbs {Ω_l : State} {A : RegionAbs}
-      (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [])
+      (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [] ∧ A.projs = [])
+      (hwaits : A.waitsOn = [] := by decide)
+      (hnoWaiter : ∀ C ∈ Ω_l.abs, A.absId ∉ C.waitsOn := by decide)
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRelCoreI Ω_l (Ω_l.removeAbs A.absId)
   | freshMutLoan {Ω_l Ω₁ : State} {h : Hole} {v : Val} {ℓ : Loan} {τ : Ty} {u : Unnamed}
@@ -547,6 +1120,12 @@ inductive StateRelCoreI : State → State → Prop where
       (hA : Ω_l.findAbs? A.absId = some A) (hplain : v.hasNoLoansOrBorrows = Bool.true)
       (hvals : A.vals = pre ++ [v] ++ suf) (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRelCoreI Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf))
+  /-- Drop an owned `.symB σ τ` from an abstraction (`ToAbs.sharedLoan` dead-ends the lender's `projLoans σ`). -/
+  | absClearSymB {Ω_l : State} {A : RegionAbs} {σ : SymId} {τ : Ty} {pre suf : List Val}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hvals : A.vals = pre ++ [.symB σ τ] ++ suf)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRelCoreI Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf))
   | absDeconstructPair {Ω_l : State} {A : RegionAbs} {v₀ v₁ : Val} {pre suf : List Val}
       (hA : Ω_l.findAbs? A.absId = some A) (hvals : A.vals = pre ++ [.pair v₀ v₁] ++ suf)
       (hplain₀ : v₀.hasNoBorrows = Bool.true := by decide) (hplain₁ : v₁.hasNoBorrows = Bool.true := by decide)
@@ -564,21 +1143,103 @@ inductive StateRelCoreI : State → State → Prop where
       (hA : Ω_l.findAbs? A.absId = some A) (hperm : A.vals.Perm vals')
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRelCoreI Ω_l (Ω_l.updateAbsVals A.absId vals')
+  | absPermProjs {Ω_l : State} {A : RegionAbs} {projs' : List AbsProj}
+      (hA : Ω_l.findAbs? A.absId = some A) (hperm : A.projs.Perm projs')
+      (huniqKp : AbsProj.hasUniqueKeyPresLoans A.projs = Bool.true := by decide)
+      (hpendNodup : A.pendingProjLoansData.Nodup ∧ A.pendingProjBorrowsData.Nodup := by decide)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRelCoreI Ω_l (Ω_l.updateAbsProjs A.absId projs')
   | substLoan {Ω_l : State} {ℓ_new ℓ_old : Loan}
       (hfresh : Ω_l.FreshLoan ℓ_new) (hvalid : Ω_l.ValidSubstLoan ℓ_old) :
       StateRelCoreI Ω_l (Ω_l.substLoan ℓ_new ℓ_old)
   | botCongr {Ω_l Ω_r : State} {h : Hole} {τ₁ τ₂ : Ty}
       (hlook : Ω_l.lookup h = some (.bot τ₁)) (hupd : Ω_l.update h (.bot τ₂) = some Ω_r)
       (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
-      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnotInBor : h.insideAbs = Bool.true → valHoleHasBorrowMut (holeToValHole h) = Bool.false := by decide) :
       StateRelCoreI Ω_l Ω_r
   | borrowCongr {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {τ₁ τ₂ : Ty} {v₁ v₂ : Val}
       (hv : (v₁ = .borrowShr ℓ τ₁ ∧ v₂ = .borrowShr ℓ τ₂) ∨
             (v₁ = .borrowRes ℓ τ₁ ∧ v₂ = .borrowRes ℓ τ₂))
       (hlook : Ω_l.lookup h = some v₁) (hupd : Ω_l.update h v₂ = some Ω_r)
       (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
-      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnotInBor : h.insideAbs = Bool.true → valHoleHasBorrowMut (holeToValHole h) = Bool.false := by decide) :
       StateRelCoreI Ω_l Ω_r
+  | toSymbolicWithBorrows {Ω_l Ω_mid : State} {h : Hole} {v : Val} {σ : SymId} {τ : Ty}
+      {absId : AbsId} {regions : List RegionVar} {As : List RegionAbs}
+      (hlook : Ω_l.lookup h = some v)
+      (hmove : v.canMove = Bool.true := by decide)
+      (hmutPlain : v.mutBorrowPayloadsPlain = Bool.true := by decide)
+      (hflat : τ.flatMut = Bool.true := by decide)
+      (hhb : τ.hasBorrows = Bool.true := by decide)
+      (hnotInBor : h.insideBorrowedValue = Bool.false := by decide)
+      (hnotInAbs : h.insideAbs = Bool.false := by decide)
+      (hfreshSym : Ω_l.FreshSym σ) (hfreshAbs : Ω_l.FreshAbsId absId)
+      (hupd : Ω_l.update h (.symB σ τ) = some Ω_mid)
+      (htoAbs : ToAbs v As)
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnoRefInRef : τ.noRefInRef = Bool.true := by decide)
+      (hnoSymB : v.hasNoSymB = Bool.true := by decide)
+      (haddr : h.hasLLBCAddr = Bool.true := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide) :
+      StateRelCoreI Ω_l (Ω_mid.pushAbs
+        { absId := absId
+          regions := regions
+          vals := As.flatMap RegionAbs.vals
+          projs := As.flatMap RegionAbs.projs ++ τ.distinctRegions.map (fun r => .projLoans σ τ [r]) })
+  | substSymB {Ω_l : State} {σ_new σ_old : SymId}
+      (hbound : Ω_l.containsSym σ_old = Bool.true)
+      (hfresh : Ω_l.FreshSym σ_new)
+      (hvals : Ω_l.hasValsSym σ_old = Bool.true := by decide) :
+      StateRelCoreI Ω_l (Ω_l.substSymB σ_new σ_old)
+  /-- Join-side nested mutable borrow reborrowing: lifts `.borrowMut ℓ₀ v₀` (`v₀ : τ_in`
+      with `τ_in.hasBorrows ∧ τ_in.flatMut`) into `.borrowMut ℓ_pp (.symB σ_pp τ_in)` backed by
+      `A_outer ← A_pipe ← A_main`. -/
+  | joinNestedMutBor {Ω_l Ω_mid : State} {h : Hole} {ℓ₀ ℓ_pp : Loan} {v₀ : Val}
+      {σ_pp : SymId} {τ_in : Ty} {id_outer id_pipe id_main : AbsId}
+      {regions_outer : List RegionVar} {As : List RegionAbs}
+      (hlook : Ω_l.lookup h = some (.borrowMut ℓ₀ v₀))
+      (hbor : τ_in.hasBorrows = Bool.true := by decide)
+      (hflat : τ_in.flatMut = Bool.true := by decide)
+      (hnotInBor : h.insideBorrowedValue = Bool.false := by decide)
+      (hnotInAbs : h.insideAbs = Bool.false := by decide)
+      (hmutPlain : v₀.mutBorrowPayloadsPlain = Bool.true := by decide)
+      (hfreshLoan : Ω_l.FreshLoan ℓ_pp) (hfreshSym : Ω_l.FreshSym σ_pp)
+      (hupd : Ω_l.update h (.borrowMut ℓ_pp (.symB σ_pp τ_in)) = some Ω_mid)
+      (htoAbs : ToAbs v₀ As)
+      (hfreshOuter : Ω_mid.FreshAbsId id_outer)
+      (hfreshPipe : Ω_mid.FreshAbsId id_pipe)
+      (hfreshMain : Ω_mid.FreshAbsId id_main)
+      (hne_op : id_outer ≠ id_pipe) (hne_om : id_outer ≠ id_main) (hne_pm : id_pipe ≠ id_main)
+      (hsize : v₀.sizeof = τ_in.sizeof := by rfl)
+      (hty : EqUpToRegions (stateValTy Ω_l v₀) τ_in := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnoRefInRef : τ_in.noRefInRef = Bool.true := by decide)
+      (hnoSymB : v₀.hasNoSymB = Bool.true := by decide)
+      (haddr : h.hasLLBCAddr = Bool.true := by decide)
+      (hnr : τ_in.noRawPtrRegions = Bool.true := by decide)
+      (hmove : v₀.canMove = Bool.true := by decide) :
+      StateRelCoreI Ω_l
+        (((Ω_mid.pushAbs
+          { absId := id_outer
+            regions := regions_outer
+            vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in]
+            projs := []
+            waitsOn := [] }).pushAbs
+          { absId := id_pipe
+            regions := τ_in.distinctRegions
+            vals := []
+            projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
+                     τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r])
+            waitsOn := [id_outer] }).pushAbs
+          { absId := id_main
+            regions := τ_in.distinctRegions
+            vals := As.flatMap RegionAbs.vals
+            projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r])
+            waitsOn := [id_pipe] })
 
 /-- Step-by-step ITree continuation transformer for `StateRel`:
     given `Ω_l ≤ Ω_r` and continuation `k_r` for `Ω_r`, synthesizes continuation `k_l` for `Ω_l`. -/
@@ -614,7 +1275,8 @@ inductive StateRelITree {E : Effect} {R : Type} :
         (fun ρ => match ρ.getVar (.anon u) with | some dv => .ret dv | none => ITree.panic)
         v As k_r k_l)
       (hnodup : (As.map RegionAbs.absId).Nodup)
-      (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId) :
+      (hfresh : ∀ A ∈ As, Ω_l.FreshAbsId A.absId)
+      (hnonNested : ∀ A ∈ As, A.vals.all Val.noNestedMutSlots = Bool.true := by decide) :
       StateRelITree Ω_l ((Ω_l.erase (.unnamed u)).pushAbsList As) k_r k_l
   | mergeAbs {Ω_l : State} {A₀ A₁ A : RegionAbs} {k_r k_l : ContITree E R}
       (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
@@ -633,10 +1295,83 @@ inductive StateRelITree {E : Effect} {R : Type} :
       (hnoUncancMut : ∀ ℓ : Loan,
         A₀.containsLoanMut ℓ = Bool.true → A₁.containsBorrowMut ℓ = Bool.true →
           A.containsLoanMut ℓ = Bool.false :=
-        by intro _ h₀ h₁; rw [h₀] at *; cases h₁) :
+        by intro _ h₀ h₁; rw [h₀] at *; cases h₁)
+      (hnoUncancProj : ∀ (σ : SymId) (τ₀ τ₁ : Ty) (R₀ R₁ : List RegionVar),
+        AbsProj.projLoans σ τ₀ R₀ ∈ A₀.projs →
+        AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
+          AbsProj.projLoans σ τ₀ R₀ ∉ A.projs ∧
+          AbsProj.projBorrows σ τ₁ R₁ ∉ A.projs :=
+        by intro _ _ _ _ _ h₀; cases h₀)
+      (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
+      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
+      (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
+      (hnoWaiter : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
+        A₀.absId ∉ C.waitsOn ∧ A₁.absId ∉ C.waitsOn := by decide)
+      (hnoCancelBorrow : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
+        (Val.borrowMut ℓ (.ignored τ) ∈ A₀.vals ∨ Val.borrowMut ℓ (.ignored τ) ∈ A₁.vals) →
+          Val.borrowMut ℓ (.ignored τ) ∈ A.vals := by decide)
+      (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
+        (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
+          A.containsLoanMut ℓ = Bool.true := by decide)
+      (hwaits₀ : A₀.waitsOn = [] := by decide)
+      (hwaits₁ : A₁.waitsOn = [] := by decide)
+      (hnoPending₀ : ∀ p ∈ A₀.projs, p.isPending = Bool.false := by decide)
+      (hnoPending₁ : ∀ p ∈ A₁.projs, p.isPending = Bool.false := by decide)
+      (hchild₀ : A₀.childOutTys = [] := by decide)
+      (hchild₁ : A₁.childOutTys = [] := by decide) :
       StateRelITree Ω_l (((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).pushAbs A) k_r k_l
+  | mergeAbsWaits {Ω_l : State} {A₀ A₁ A : RegionAbs}
+      {k_r : ContITree E R}
+      (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
+      (hne : A₀.absId ≠ A₁.absId) (hmerge : MergeAbs A₀ A₁ A)
+      (huniq₀ : Ω_l.UniqueAbsAt A₀.absId := by first | trivial | decide)
+      (huniq₁ : Ω_l.UniqueAbsAt A₁.absId := by first | trivial | decide)
+      (hfreshAbs : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshAbsId A.absId := by decide)
+      (hnoDupShr : ∀ ℓ : Loan,
+        A₁.containsBorrowShrRes ℓ = Bool.true → A.containsBorrowShrRes ℓ = Bool.false →
+          ¬ ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).containsLoanShr ℓ :=
+        by intro _ h₁ h₂; rw [h₁] at *; cases h₂)
+      (hnoDupMut : ∀ ℓ : Loan,
+        A₀.containsLoanMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false →
+          ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false :=
+        by intro _ h₁ h₂; rw [h₁] at *; cases h₂)
+      (hnoUncancMut : ∀ ℓ : Loan,
+        A₀.containsLoanMut ℓ = Bool.true → A₁.containsBorrowMut ℓ = Bool.true →
+          A.containsLoanMut ℓ = Bool.false :=
+        by intro _ h₀ h₁; rw [h₀] at *; cases h₁)
+      (hnoUncancProj : ∀ (σ : SymId) (τ₀ τ₁ : Ty) (R₀ R₁ : List RegionVar),
+        AbsProj.projLoans σ τ₀ R₀ ∈ A₀.projs →
+        AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
+          AbsProj.projLoans σ τ₀ R₀ ∉ A.projs ∧
+          AbsProj.projBorrows σ τ₁ R₁ ∉ A.projs :=
+        by intro _ _ _ _ _ h₀; cases h₀)
+      (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
+      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
+      (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
+      (hnoBoth : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
+        ¬ (A₀.absId ∈ C.waitsOn ∧ A₁.absId ∈ C.waitsOn) := by decide)
+      (hdisjWaits : ∀ w, w ∈ A₀.waitsOn → w ∉ A₁.waitsOn := by decide)
+      (hdisjPendingLoans : ∀ p ∈ A₀.pendingProjLoansData, ∀ q ∈ A₁.pendingProjLoansData, p.1 ≠ q.1 := by decide)
+      (hdisjPendingBorrows : ∀ p ∈ A₀.pendingProjBorrowsData, ∀ q ∈ A₁.pendingProjBorrowsData, p.1 ≠ q.1 := by decide)
+      (hnoReach : Ω_l.waitsReachable A₀.absId A₁.absId = Bool.false ∧
+        Ω_l.waitsReachable A₁.absId A₀.absId = Bool.false := by decide)
+      (hnoCancelBorrow : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
+        (Val.borrowMut ℓ (.ignored τ) ∈ A₀.vals ∨ Val.borrowMut ℓ (.ignored τ) ∈ A₁.vals) →
+          Val.borrowMut ℓ (.ignored τ) ∈ A.vals := by decide)
+      (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
+        (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
+          A.containsLoanMut ℓ = Bool.true := by decide)
+      (hmergeWaiters :
+        (Ω_l.abs.countP (fun C => C.absId != A₀.absId && C.absId != A₁.absId &&
+          (C.waitsOn.contains A₀.absId || C.waitsOn.contains A₁.absId))) ≤ 1 := by decide) :
+      StateRelITree Ω_l
+        (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll
+          A.absId A₁.absId).pushAbs A)
+        k_r (synthesizeMergeAbsWaitsITree Ω_l A₀ A₁ A k_r)
   | clearAbs {Ω_l : State} {A : RegionAbs} {k_r : ContITree E R}
-      (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [])
+      (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [] ∧ A.projs = [])
+      (hwaits : A.waitsOn = [] := by decide)
+      (hnoWaiter : ∀ C ∈ Ω_l.abs, A.absId ∉ C.waitsOn := by decide)
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRelITree Ω_l (Ω_l.removeAbs A.absId) k_r k_r
   | freshMutLoan {Ω_l Ω₁ : State} {h : Hole} {v : Val} {ℓ : Loan} {τ : Ty} {u : Unnamed}
@@ -742,6 +1477,13 @@ inductive StateRelITree {E : Effect} {R : Type} :
       (hA : Ω_l.findAbs? A.absId = some A) (hplain : v.hasNoLoansOrBorrows = Bool.true)
       (hvals : A.vals = pre ++ [v] ++ suf) (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRelITree Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf)) k_r k_r
+  /-- Drop an owned `.symB σ τ` from an abstraction (`ToAbs.sharedLoan` dead-ends the lender's `projLoans σ`). -/
+  | absClearSymB {Ω_l : State} {A : RegionAbs} {σ : SymId} {τ : Ty} {pre suf : List Val}
+      {k_r : ContITree E R}
+      (hA : Ω_l.findAbs? A.absId = some A)
+      (hvals : A.vals = pre ++ [.symB σ τ] ++ suf)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRelITree Ω_l (Ω_l.updateAbsVals A.absId (pre ++ suf)) k_r k_r
   | absDeconstructPair {Ω_l : State} {A : RegionAbs} {v₀ v₁ : Val} {pre suf : List Val} {k_r : ContITree E R}
       (hA : Ω_l.findAbs? A.absId = some A) (hvals : A.vals = pre ++ [.pair v₀ v₁] ++ suf)
       (hplain₀ : v₀.hasNoBorrows = Bool.true := by decide) (hplain₁ : v₁.hasNoBorrows = Bool.true := by decide)
@@ -762,21 +1504,113 @@ inductive StateRelITree {E : Effect} {R : Type} :
       (hA : Ω_l.findAbs? A.absId = some A) (hperm : A.vals.Perm vals')
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRelITree Ω_l (Ω_l.updateAbsVals A.absId vals') k_r (synthesizeAbsPermITree A vals' k_r)
+  | absPermProjs {Ω_l : State} {A : RegionAbs} {projs' : List AbsProj} {k_r : ContITree E R}
+      (hA : Ω_l.findAbs? A.absId = some A) (hperm : A.projs.Perm projs')
+      (huniqKp : AbsProj.hasUniqueKeyPresLoans A.projs = Bool.true := by decide)
+      (hpendNodup : A.pendingProjLoansData.Nodup ∧ A.pendingProjBorrowsData.Nodup := by decide)
+      (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
+      StateRelITree Ω_l (Ω_l.updateAbsProjs A.absId projs') k_r
+        (synthesizeAbsPermProjsITree A projs' k_r)
   | substLoan {Ω_l : State} {ℓ_new ℓ_old : Loan} {k_r : ContITree E R}
       (hfresh : Ω_l.FreshLoan ℓ_new) (hvalid : Ω_l.ValidSubstLoan ℓ_old) :
       StateRelITree Ω_l (Ω_l.substLoan ℓ_new ℓ_old) k_r k_r
   | botCongr {Ω_l Ω_r : State} {h : Hole} {τ₁ τ₂ : Ty} {k_r : ContITree E R}
       (hlook : Ω_l.lookup h = some (.bot τ₁)) (hupd : Ω_l.update h (.bot τ₂) = some Ω_r)
       (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
-      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnotInBor : h.insideAbs = Bool.true → valHoleHasBorrowMut (holeToValHole h) = Bool.false := by decide) :
       StateRelITree Ω_l Ω_r k_r k_r
   | borrowCongr {Ω_l Ω_r : State} {h : Hole} {ℓ : Loan} {τ₁ τ₂ : Ty} {v₁ v₂ : Val} {k_r : ContITree E R}
       (hv : (v₁ = .borrowShr ℓ τ₁ ∧ v₂ = .borrowShr ℓ τ₂) ∨
             (v₁ = .borrowRes ℓ τ₁ ∧ v₂ = .borrowRes ℓ τ₂))
       (hlook : Ω_l.lookup h = some v₁) (hupd : Ω_l.update h v₂ = some Ω_r)
       (hty : EqUpToRegions τ₁ τ₂ := by first | exact .refl _ | decide | assumption)
-      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide) :
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnotInBor : h.insideAbs = Bool.true → valHoleHasBorrowMut (holeToValHole h) = Bool.false := by decide) :
       StateRelITree Ω_l Ω_r k_r k_r
+  | toSymbolicWithBorrows {Ω_l Ω_mid : State} {h : Hole} {v : Val} {σ : SymId} {τ : Ty}
+      {absId : AbsId} {regions : List RegionVar} {As : List RegionAbs}
+      {k_r : ContITree E R} {f_v : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal}
+      (hlook : Ω_l.lookup h = some v)
+      (hmove : v.canMove = Bool.true := by decide)
+      (hmutPlain : v.mutBorrowPayloadsPlain = Bool.true := by decide)
+      (hflat : τ.flatMut = Bool.true := by decide)
+      (hhb : τ.hasBorrows = Bool.true := by decide)
+      (hnotInBor : h.insideBorrowedValue = Bool.false := by decide)
+      (hnotInAbs : h.insideAbs = Bool.false := by decide)
+      (hfreshSym : Ω_l.FreshSym σ) (hfreshAbs : Ω_l.FreshAbsId absId)
+      (hupd : Ω_l.update h (.symB σ τ) = some Ω_mid)
+      (htoAbs : ToAbs v As)
+      (he : HoleOrValITree Ω_l h v f_v)
+      (hsize : v.sizeof = τ.sizeof := by rfl)
+      (hty : EqUpToRegions (stateValTy Ω_l v) τ := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnoRefInRef : τ.noRefInRef = Bool.true := by decide)
+      (hnoSymB : v.hasNoSymB = Bool.true := by decide)
+      (haddr : h.hasLLBCAddr = Bool.true := by decide)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide) :
+      StateRelITree Ω_l (Ω_mid.pushAbs
+        { absId := absId
+          regions := regions
+          vals := As.flatMap RegionAbs.vals
+          projs := As.flatMap RegionAbs.projs ++ τ.distinctRegions.map (fun r => .projLoans σ τ [r]) })
+        k_r (synthesizeToAbsWithBorrowsITree σ τ absId v As f_v k_r regions)
+  | substSymB {Ω_l : State} {σ_new σ_old : SymId} {k_r : ContITree E R}
+      (hbound : Ω_l.containsSym σ_old = Bool.true)
+      (hfresh : Ω_l.FreshSym σ_new)
+      (hvals : Ω_l.hasValsSym σ_old = Bool.true := by decide) :
+      StateRelITree Ω_l (Ω_l.substSymB σ_new σ_old) k_r
+        (fun ρ => match ρ.getVar (.sym σ_old) with
+          | some dv => k_r (ρ.setVar (.sym σ_new) dv)
+          | none => k_r ρ)
+  /-- Join-side nested mutable borrow reborrowing: lifts `.borrowMut ℓ₀ v₀` (`v₀ : τ_in`
+      with `τ_in.hasBorrows ∧ τ_in.flatMut`) into `.borrowMut ℓ_pp (.symB σ_pp τ_in)` backed by
+      `A_outer ← A_pipe ← A_main`. -/
+  | joinNestedMutBor {Ω_l Ω_mid : State} {h : Hole} {ℓ₀ ℓ_pp : Loan} {v₀ : Val}
+      {σ_pp : SymId} {τ_in : Ty} {id_outer id_pipe id_main : AbsId}
+      {regions_outer : List RegionVar} {As : List RegionAbs}
+      {k_r : ContITree E R} {f_v : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal}
+      (hlook : Ω_l.lookup h = some (.borrowMut ℓ₀ v₀))
+      (hbor : τ_in.hasBorrows = Bool.true := by decide)
+      (hflat : τ_in.flatMut = Bool.true := by decide)
+      (hnotInBor : h.insideBorrowedValue = Bool.false := by decide)
+      (hnotInAbs : h.insideAbs = Bool.false := by decide)
+      (hmutPlain : v₀.mutBorrowPayloadsPlain = Bool.true := by decide)
+      (hfreshLoan : Ω_l.FreshLoan ℓ_pp) (hfreshSym : Ω_l.FreshSym σ_pp)
+      (hupd : Ω_l.update h (.borrowMut ℓ_pp (.symB σ_pp τ_in)) = some Ω_mid)
+      (htoAbs : ToAbs v₀ As)
+      (he : HoleOrValITree Ω_l h v₀ f_v)
+      (hfreshOuter : Ω_mid.FreshAbsId id_outer)
+      (hfreshPipe : Ω_mid.FreshAbsId id_pipe)
+      (hfreshMain : Ω_mid.FreshAbsId id_main)
+      (hne_op : id_outer ≠ id_pipe) (hne_om : id_outer ≠ id_main) (hne_pm : id_pipe ≠ id_main)
+      (hsize : v₀.sizeof = τ_in.sizeof := by rfl)
+      (hty : EqUpToRegions (stateValTy Ω_l v₀) τ_in := by first | exact .refl _ | decide | assumption)
+      (huniq : h.UniqueAbsIn Ω_l := by first | trivial | decide)
+      (hnoRefInRef : τ_in.noRefInRef = Bool.true := by decide)
+      (hnoSymB : v₀.hasNoSymB = Bool.true := by decide)
+      (haddr : h.hasLLBCAddr = Bool.true := by decide)
+      (hnr : τ_in.noRawPtrRegions = Bool.true := by decide)
+      (hmove : v₀.canMove = Bool.true := by decide) :
+      StateRelITree Ω_l
+        (((Ω_mid.pushAbs
+          { absId := id_outer
+            regions := regions_outer
+            vals := [.borrowMut ℓ₀ (.ignored τ_in), .loanMut ℓ_pp τ_in]
+            projs := []
+            waitsOn := [] }).pushAbs
+          { absId := id_pipe
+            regions := τ_in.distinctRegions
+            vals := []
+            projs := τ_in.distinctRegions.map (fun r => .pendingProjLoans ℓ₀ τ_in [r]) ++
+                     τ_in.distinctRegions.map (fun r => .pendingProjBorrows ℓ_pp τ_in [r])
+            waitsOn := [id_outer] }).pushAbs
+          { absId := id_main
+            regions := τ_in.distinctRegions
+            vals := As.flatMap RegionAbs.vals
+            projs := As.flatMap RegionAbs.projs ++ τ_in.distinctRegions.map (fun r => .projLoans σ_pp τ_in [r])
+            waitsOn := [id_pipe] })
+        k_r (synthesizeJoinNestedMutBorITree ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main regions_outer v₀ As f_v k_r)
   | congr {Ω_l Ω_r : State} {k_r k_l k_l' : ContITree E R}
       (hrel : StateRelITree Ω_l Ω_r k_r k_l) (heq : ∀ ρ, k_l' ρ = k_l ρ) :
       StateRelITree Ω_l Ω_r k_r k_l'
@@ -791,11 +1625,13 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
     exact .toSymbolic hlook hplain hfresh hupd hsize hty huniq
   | moveValue hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfresh _ hsize hnotBot hty =>
     exact .moveValue hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty
-  | toAbs hlook htoAbs hnodup hfresh =>
-    exact .toAbs hlook htoAbs.toToAbs hnodup hfresh
-  | mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ =>
-    exact .mergeAbs hA₀ hA₁ hne hmerge.toMergeAbs huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut
-  | clearAbs hA hempty huniq => exact .clearAbs hA hempty huniq
+  | toAbs hlook htoAbs hnodup hfresh hnonNested =>
+    exact .toAbs hlook htoAbs.toToAbs hnodup hfresh hnonNested
+  | mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoWaiter hnoCB hnoCL hw₀ hw₁ hnp₀ hnp₁ hc₀ hc₁ =>
+    exact .mergeAbs hA₀ hA₁ hne hmerge.toMergeAbs huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoWaiter hnoCB hnoCL hw₀ hw₁ hnp₀ hnp₁ hc₀ hc₁
+  | mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw =>
+    exact .mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw
+  | clearAbs hA hempty hwaits hnoWaiter huniq => exact .clearAbs hA hempty hwaits hnoWaiter huniq
   | freshMutLoan hlook hfreshLoan hupd hfreshAnon _ hsize hnotInShr hnotInAbs hty _ =>
     exact .freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty
   | freshSharedLoan hlook hfreshLoan hupd hnotLoanShr huniq hnotStepShr hcan _ _ _ =>
@@ -811,13 +1647,20 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
   | reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew _ hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits =>
     exact .reborrowSharedBorrow hloan hpart hfreshLoan hfreshAbs hupd hrew hnodupInner huniqInner huniq hfreshSplits hneSplits hnodupSplits hrewSplits
   | absClearValue hA hplain hvals huniq => exact .absClearValue hA hplain hvals huniq
+  | absClearSymB hA hvals huniq => exact .absClearSymB hA hvals huniq
   | absDeconstructPair hA hvals hplain₀ hplain₁ huniq => exact .absDeconstructPair hA hvals hplain₀ hplain₁ huniq
   | absDeconstructSum hA hw hvals hplain huniq => exact .absDeconstructSum hA hw hvals hplain huniq
   | anonValue hfreshAnon hclear _ => exact .anonValue hfreshAnon hclear
   | absPerm hA hperm huniq => exact .absPerm hA hperm huniq
+  | absPermProjs hA hperm huniqKp hpendNodup huniq => exact .absPermProjs hA hperm huniqKp hpendNodup huniq
   | substLoan hfresh hvalid => exact .substLoan hfresh hvalid
-  | botCongr hlook hupd hty huniq => exact .botCongr hlook hupd hty huniq
-  | borrowCongr hv hlook hupd hty huniq => exact .borrowCongr hv hlook hupd hty huniq
+  | botCongr hlook hupd hty huniq hnotInBor => exact .botCongr hlook hupd hty huniq hnotInBor
+  | borrowCongr hv hlook hupd hty huniq hnotInBor => exact .borrowCongr hv hlook hupd hty huniq hnotInBor
+  | toSymbolicWithBorrows hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs _ hsize hty huniq hnoRefInRef hnoSymB haddr hnr =>
+    exact .toSymbolicWithBorrows hlook hmove hmutPlain hflat hhb hnotInBor hnotInAbs hfreshSym hfreshAbs hupd htoAbs hsize hty huniq hnoRefInRef hnoSymB haddr hnr
+  | substSymB hbound hfresh hvals => exact .substSymB hbound hfresh hvals
+  | joinNestedMutBor hlook hbor hflat hnb hna hmp hfl hfs hupd hta _ hfo hfp hfm hnop hnom hnpm hsz hty hu hnrr hns ha hnr hmove =>
+    exact .joinNestedMutBor hlook hbor hflat hnb hna hmp hfl hfs hupd hta hfo hfp hfm hnop hnom hnpm hsz hty hu hnrr hns ha hnr hmove
   | congr _ _ ih => exact ih
 
 end LeanDev.LLBCSharp

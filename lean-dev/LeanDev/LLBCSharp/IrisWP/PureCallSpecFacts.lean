@@ -85,39 +85,49 @@ theorem State.bindBotVars_apply_mem (Ω : State) (vs : List (LLBC.Var × Ty))
     · exact ih _ hnodup_rest hrest
 
 theorem ProjOutputList.length_eq {Ω : State} {τs : List Ty} {vs : List Val}
-    {A_out : RegionVar → List Val} (h : ProjOutputList Ω τs vs A_out) :
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutputList Ω τs vs A_out) :
     vs.length = τs.length := by
   induction h <;> simp [*]
 
 theorem InitSym.params_length {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
     paramVals.length = fd.params.length := by
   cases hinit with
-  | mk _ _ _ hparams _ _ _ _ =>
+  | mk _ _ _ hparams _ _ _ _ _ =>
     simpa [List.length_map] using ProjOutputList.length_eq hparams
+  | mkNested _ _ _ _ _ _ hparams _ _ _ _ _ =>
+    simpa [List.length_map] using ProjOutputNestedList.length_eq hparams
 
 theorem InitSym.regions_length {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
     absIds.length = fd.regions.length := by
-  cases hinit with | mk h _ _ _ _ _ _ _ => exact h
+  cases hinit with
+  | mk h _ _ _ _ _ _ _ _ => exact h
+  | mkNested _ _ h _ _ _ _ _ _ _ _ _ => exact h
 
 theorem InitSym.nodup_absIds {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) : absIds.Nodup := by
-  cases hinit with | mk _ h _ _ _ _ _ _ => exact h
+  cases hinit with
+  | mk _ h _ _ _ _ _ _ _ => exact h
+  | mkNested _ _ _ _ h _ _ _ _ _ _ _ => exact (List.nodup_append.mp h).1
 
 theorem InitSym.nodup_regions {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) : fd.regions.Nodup := by
-  cases hinit with | mk _ _ _ _ _ _ _ h => exact h
+  cases hinit with
+  | mk _ _ _ _ _ _ _ _ h => exact h
+  | mkNested _ _ _ _ _ _ _ _ _ _ _ h => exact h
 
 theorem InitSym.nodup_vars {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
     (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by
-  cases hinit with | mk _ _ _ _ _ _ h _ => exact h
+  cases hinit with
+  | mk _ _ _ _ _ _ _ h _ => exact h
+  | mkNested _ _ _ _ _ _ _ _ _ _ h _ => exact h
 
 private theorem map_fst_zip_eq_left {α β : Type} :
     ∀ {xs : List α} {ys : List β}, xs.length = ys.length → (xs.zip ys).map Prod.fst = xs
@@ -127,7 +137,7 @@ private theorem map_fst_zip_eq_left {α β : Type} :
     exact congrArg (x :: ·) (map_fst_zip_eq_left (Nat.succ.inj h))
 
 theorem InitSym.bindVars_lookup? {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) {x : LLBC.Var} {v : Val}
     (hmem : (x, v) ∈ (fd.params.map Prod.fst).zip paramVals) :
     Ω₀ (.var x) = some v := by
@@ -141,8 +151,7 @@ theorem InitSym.bindVars_lookup? {fd : FunDecl} {absIds : List AbsId}
   have hx_l : x ∉ fd.locals.map Prod.fst := fun h => hdisj_pl x hx_p x h rfl
   have hne_ret : (Ident.var x == Ident.var fd.retVar) = Bool.false :=
     beq_false_of_ne (fun h => hx_ret (by injection h))
-  cases hinit with
-  | mk _ _ _ _ _ _ _ _ =>
+  cases hinit <;> ·
     simp only [FunDecl.initSymState, State.pushAbsList_apply, State.set_apply, hne_ret,
       Bool.false_eq_true, ↓reduceIte]
     rw [State.bindBotVars_apply_of_not_mem _ _ (fun q hq h =>
@@ -152,7 +161,7 @@ theorem InitSym.bindVars_lookup? {fd : FunDecl} {absIds : List AbsId}
     exact hp_nd
 
 theorem InitSym.bindBotVars_lookup? {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) {x : LLBC.Var} {τ : Ty}
     (hmem : (x, τ) ∈ fd.locals) :
     Ω₀ (.var x) = some (.bot τ) := by
@@ -163,47 +172,46 @@ theorem InitSym.bindBotVars_lookup? {fd : FunDecl} {absIds : List AbsId}
   have hx_ret : x ≠ fd.retVar := fun h => hret_l (h ▸ hx_l)
   have hne_ret : (Ident.var x == Ident.var fd.retVar) = Bool.false :=
     beq_false_of_ne (fun h => hx_ret (by injection h))
-  cases hinit with
-  | mk _ _ _ _ _ _ _ _ =>
+  cases hinit <;> ·
     simp only [FunDecl.initSymState, State.pushAbsList_apply, State.set_apply, hne_ret,
       Bool.false_eq_true, ↓reduceIte]
     exact State.bindBotVars_apply_mem _ _ hl_nd hmem
 
 theorem InitSym.lookup?_retVar {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
     Ω₀ (.var fd.retVar) = some (.bot fd.retTy) := by
-  cases hinit; simp [FunDecl.initSymState]
+  cases hinit <;> simp [FunDecl.initSymState]
 
 theorem InitSym.lookup?_other {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) {x : LLBC.Var}
     (hret : x ≠ fd.retVar) (hp : x ∉ fd.params.map Prod.fst) (hl : x ∉ fd.locals.map Prod.fst) :
     Ω₀ (.var x) = none := by
   have hne_ret : (Ident.var x == Ident.var fd.retVar) = Bool.false :=
     beq_false_of_ne (fun h => hret (by injection h))
-  cases hinit
-  simp only [FunDecl.initSymState, State.pushAbsList_apply, State.set_apply, hne_ret,
-    Bool.false_eq_true, ↓reduceIte]
-  rw [State.bindBotVars_apply_of_not_mem _ _ (fun q hq h =>
-    hl (by cases h; exact List.mem_map_of_mem hq)),
-    State.bindVars_apply_of_not_mem _ _ (fun q hq h =>
-      hp (by cases h; exact (List.of_mem_zip hq).1))]
-  rfl
+  cases hinit <;> ·
+    simp only [FunDecl.initSymState, State.pushAbsList_apply, State.set_apply, hne_ret,
+      Bool.false_eq_true, ↓reduceIte]
+    rw [State.bindBotVars_apply_of_not_mem _ _ (fun q hq h =>
+      hl (by cases h; exact List.mem_map_of_mem hq)),
+      State.bindVars_apply_of_not_mem _ _ (fun q hq h =>
+        hp (by cases h; exact (List.of_mem_zip hq).1))]
+    rfl
 
 theorem InitSym.lookup?_unnamed_none {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) (u : Unnamed) :
     Ω₀ (.unnamed u) = none := by
-  cases hinit
-  simp only [FunDecl.initSymState, State.pushAbsList_apply, State.set_apply]
-  have hret : (Ident.unnamed u == Ident.var fd.retVar) = Bool.false := rfl
-  rw [hret, State.bindBotVars_apply_of_not_mem _ _ (fun _ _ h => by cases h),
-    State.bindVars_apply_of_not_mem _ _ (fun _ _ h => by cases h)]
-  rfl
+  cases hinit <;> ·
+    simp only [FunDecl.initSymState, State.pushAbsList_apply, State.set_apply]
+    have hret : (Ident.unnamed u == Ident.var fd.retVar) = Bool.false := rfl
+    rw [hret, State.bindBotVars_apply_of_not_mem _ _ (fun _ _ h => by cases h),
+      State.bindVars_apply_of_not_mem _ _ (fun _ _ h => by cases h)]
+    rfl
 
 theorem InitSym.nodup_params_ret_locals {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
     (fd.params.map Prod.fst ++ fd.retVar :: fd.locals.map Prod.fst).Nodup := by
   have hnd := InitSym.nodup_vars hinit
@@ -215,7 +223,7 @@ theorem InitSym.nodup_params_ret_locals {fd : FunDecl} {absIds : List AbsId}
   · exact hdisj a ha b hb_l
 
 theorem InitSym.nodup_plCompileFunDecl_ofSymbolic {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
     (PL.compileFunDecl (ofSymbolicFunDecl fd)).params.length = paramVals.length ∧
     (PL.compileFunDecl (ofSymbolicFunDecl fd)).locals.length = fd.locals.length ∧
@@ -229,7 +237,7 @@ theorem InitSym.nodup_plCompileFunDecl_ofSymbolic {fd : FunDecl} {absIds : List 
       List.map_map, Function.comp_def] using InitSym.nodup_params_ret_locals hinit
 
 theorem InitSym.nodup_plCompileFunDecl {fd : LLBC.FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ : State}
     (hinit : InitSym (toSymbolicFunDecl fd) absIds A_ext paramVals Ω₀) :
     (PL.compileFunDecl fd).params.length = paramVals.length ∧
     (PL.compileFunDecl fd).locals.length = fd.locals.length ∧
@@ -302,28 +310,46 @@ theorem tyNoNestedRef_of_hasBorrows_false {τ : Ty} (h : τ.hasBorrows = Bool.fa
     tyNoNestedRef τ = Bool.true := by
   induction τ <;> simp_all [Ty.hasBorrows, tyNoNestedRef]
 
-theorem WellTypedArg.noNestedRef {Ω : State} {regions : List RegionVar} {v : Val} {τ : Ty}
-    (h : WellTypedArg Ω regions v τ) : tyNoNestedRef τ = Bool.true := by
-  induction h with
-  | symbolic hnoBor _ _ _ => exact tyNoNestedRef_of_hasBorrows_false hnoBor
-  | pair _ _ ih₀ ih₁ => simp [tyNoNestedRef, ih₀, ih₁]
-  | shared _ hnoBor _ _ _ _ | «mut» _ hnoBor _ _ _ => simp [tyNoNestedRef, hnoBor]
+theorem Ty.flatMut_of_hasBorrows_false {τ : Ty} (h : τ.hasBorrows = Bool.false) :
+    τ.flatMut = Bool.true := by
+  induction τ with
+  | bool | int | unit | rawPtr _ => rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [Ty.flatMut, ih₀ h.1, ih₁ h.2]
+  | ref _ _ | refMut _ _ => simp [Ty.hasBorrows] at h
+  | unsafeCell _ ih =>
+    simp only [Ty.hasBorrows] at h
+    simp [Ty.flatMut, h]
+  | adt s =>
+    simp only [Ty.hasBorrows, LLBC.AdtSpec.hasBorrows_eq, Bool.or_eq_false_iff] at h
+    simp [Ty.flatMut, LLBC.AdtSpec.flatMut_eq, h.2]
 
 theorem ProjOutput.isBot_false {Ω : State} {τ : Ty} {v_out : Val}
-    {A_out : RegionVar → List Val} (h : ProjOutput Ω τ v_out A_out) :
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutput Ω τ v_out A_out) :
     v_out.isBot = Bool.false := by
   cases h <;> rfl
 
 def valAllSymTys : Val → List (SymId × Ty)
-  | .sym σ τ => [(σ, τ)]
+  | .sym σ τ | .symB σ τ => [(σ, τ)]
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => valAllSymTys v
   | .pair v₀ v₁ => valAllSymTys v₀ ++ valAllSymTys v₁
   | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => []
 
+theorem ProjOutput.flatMut {Ω : State} {τ : Ty} {v_out : Val}
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutput Ω τ v_out A_out) :
+    τ.flatMut = Bool.true := by
+  induction h with
+  | symbolic hnoBor _ => exact Ty.flatMut_of_hasBorrows_false hnoBor
+  | pair _ _ _ ih₀ ih₁ => simp [Ty.flatMut, ih₀, ih₁]
+  | shared hflat _ _ => exact hflat
+  | «mut» hnoBor _ _ => simp [Ty.flatMut, hnoBor]
+  | symProj _ hflat _ _ => exact hflat
+
 theorem ProjOutput.vals_in_abs {Ω : State} {τ : Ty} {v_out : Val}
-    {A_out : RegionVar → List Val} (h : ProjOutput Ω τ v_out A_out) :
-    ∀ ρ, ∀ w ∈ A_out ρ,
-      (∃ ℓ σ τ', w = .loanShr ℓ (.sym σ τ') ∧ τ'.hasBorrows = Bool.false ∧
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutput Ω τ v_out A_out) :
+    ∀ ρ, ∀ w ∈ (A_out ρ).1,
+      (∃ ℓ σ τ', w = .loanShr ℓ (Val.mkSym σ τ') ∧ τ'.flatMut = Bool.true ∧
         Ω.FreshLoan ℓ ∧ Ω.FreshSym σ) ∨
       (∃ ℓ τ', w = .loanMut ℓ τ' ∧ τ'.hasBorrows = Bool.false ∧ Ω.FreshLoan ℓ) := by
   induction h with
@@ -333,11 +359,11 @@ theorem ProjOutput.vals_in_abs {Ω : State} {τ : Ty} {v_out : Val}
     rcases List.mem_append.mp hw with hw₀ | hw₁
     · exact ih₀ ρ w hw₀
     · exact ih₁ ρ w hw₁
-  | @shared ρ₀ τ₀ σ₀ ℓ₀ hnoBor hfs hfl =>
+  | @shared ρ₀ τ₀ σ₀ ℓ₀ hflat hfs hfl =>
     intro ρ w hw
     by_cases hρ : ρ == ρ₀
     · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
-      exact Or.inl ⟨ℓ₀, σ₀, τ₀, hw, hnoBor, hfl, hfs⟩
+      exact Or.inl ⟨ℓ₀, σ₀, τ₀, hw, hflat, hfl, hfs⟩
     · simp [hρ] at hw
   | @«mut» ρ₀ τ₀ σ₀ ℓ₀ hnoBor _ hfl =>
     intro ρ w hw
@@ -345,154 +371,1503 @@ theorem ProjOutput.vals_in_abs {Ω : State} {τ : Ty} {v_out : Val}
     · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
       exact Or.inr ⟨ℓ₀, τ₀, hw, hnoBor, hfl⟩
     · simp [hρ] at hw
+  | symProj =>
+    intro ρ w hw
+    dsimp only at hw
+    split at hw <;> cases hw
+
+theorem ProjOutput.projs_in_abs {Ω : State} {τ : Ty} {v_out : Val}
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutput Ω τ v_out A_out) :
+    ∀ ρ, ∀ p ∈ (A_out ρ).2,
+      ∃ σ τ', p = .projLoans σ τ' [ρ] ∧ τ'.hasBorrows = Bool.true ∧
+        τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true ∧ Ω.FreshSym σ := by
+  induction h with
+  | symbolic | shared | «mut» => intro _ _ hp; cases hp
+  | pair _ _ _ ih₀ ih₁ =>
+    intro ρ p hp
+    rcases List.mem_append.mp hp with hp₀ | hp₁
+    · exact ih₀ ρ p hp₀
+    · exact ih₁ ρ p hp₁
+  | @symProj τ₀ σ₀ hbor hflat hfresh _ =>
+    intro ρ p hp
+    dsimp only at hp
+    split at hp
+    · rename_i hreg
+      simp only [List.mem_singleton] at hp
+      exact ⟨σ₀, τ₀, hp, hbor, hflat, hreg, hfresh⟩
+    · cases hp
+
+private theorem foldl_combinePairBackTy_eq_none {R : List RegionVar} {name : LLBC.AdtName}
+    {rs : List RegionVar} {bms : List (Option LLBC.ModelTy)}
+    (hno : ∀ p ∈ rs.zip bms, p.2.isSome = Bool.true → R.contains p.1 = Bool.false) :
+    (rs.zip bms).foldl (fun acc x =>
+      match x.2 with
+      | some m => if R.contains x.1 then combinePairBackTy acc (some (modelTyToBackDataTy name m)) else acc
+      | none => acc) none = none := by
+  suffices h : ∀ (acc : Option DataTy) (xs : List (RegionVar × Option LLBC.ModelTy)),
+      (∀ p ∈ xs, p.2.isSome = Bool.true → R.contains p.1 = Bool.false) →
+      xs.foldl (fun acc x =>
+        match x.2 with
+        | some m => if R.contains x.1 then combinePairBackTy acc (some (modelTyToBackDataTy name m)) else acc
+        | none => acc) acc = acc from h none (rs.zip bms) hno
+  intro acc xs hxs
+  induction xs generalizing acc with
+  | nil => rfl
+  | cons hd tl ih =>
+    rcases hd with ⟨ρ, bm⟩
+    cases bm with
+    | none => exact ih acc (fun p hp => hxs p (.tail _ hp))
+    | some m =>
+      have hfalse := hxs (ρ, some m) (.head _) rfl
+      simp only [List.foldl_cons, hfalse, Bool.false_eq_true, ↓reduceIte]
+      exact ih acc (fun p hp => hxs p (.tail _ hp))
+
+private theorem giveBackDataTyLLBC_eq_none_of_noReg (R : List RegionVar) :
+    ∀ (τ : LLBC.Ty), (∀ ρ ∈ R, τ.containsRegion ρ = Bool.false) → giveBackDataTyLLBC? R τ = none :=
+  @LLBC.Ty.rec
+    (motive_1 := fun τs => (∀ ρ ∈ R, τs.containsRegion ρ = Bool.false) → giveBackDataTyList? R τs = none)
+    (motive_2 := fun s => (∀ ρ ∈ R, s.containsRegion ρ = Bool.false) → combineAdtBackTys R s = none)
+    (motive_3 := fun τ => (∀ ρ ∈ R, τ.containsRegion ρ = Bool.false) → giveBackDataTyLLBC? R τ = none)
+    (fun _ => rfl)
+    (fun τ τs ih₀ ih₁ h => by
+      have h₀ : ∀ ρ ∈ R, τ.containsRegion ρ = Bool.false := fun ρ hρ => by
+        have := h ρ hρ; simp [LLBC.TyList.containsRegion] at this; exact this.1
+      have h₁ : ∀ ρ ∈ R, τs.containsRegion ρ = Bool.false := fun ρ hρ => by
+        have := h ρ hρ; simp [LLBC.TyList.containsRegion] at this; exact this.2
+      simp [giveBackDataTyList?, ih₀ h₀, ih₁ h₁, combinePairBackTy])
+    (fun name args _ _ _ rs bms ih h => by
+      have hargs : ∀ ρ ∈ R, args.containsRegion ρ = Bool.false := fun ρ hρ => by
+        have := h ρ hρ; simp [LLBC.AdtSpec.containsRegion] at this; exact this.2
+      have hreg := foldl_combinePairBackTy_eq_none (R := R) (name := name) (rs := rs) (bms := bms)
+        (fun p hp _ => Bool.eq_false_iff.mpr fun hm => by
+          have := h p.1 (List.contains_iff_mem.mp hm)
+          simp only [LLBC.AdtSpec.containsRegion, Bool.or_eq_false_iff] at this
+          have h1 : rs.contains p.1 = Bool.true := List.contains_iff_mem.mpr (List.of_mem_zip hp).1
+          rw [this.1] at h1; cases h1)
+      simp only [combineAdtBackTys]
+      have h1 : combinePairBackTy ((rs.zip bms).foldl (fun acc x =>
+          match x.2 with
+          | some m => if R.contains x.1 then combinePairBackTy acc (some (modelTyToBackDataTy name m)) else acc
+          | none => acc) none) (giveBackDataTyList? R args) =
+          combinePairBackTy none (giveBackDataTyList? R args) := by
+        congr 1
+      exact Eq.trans h1 (by simp [ih hargs, combinePairBackTy]))
+    (fun _ => rfl)
+    (fun _ => rfl)
+    (fun _ => rfl)
+    (fun τ₀ τ₁ ih₀ ih₁ h => by
+      have h₀ : ∀ ρ ∈ R, τ₀.containsRegion ρ = Bool.false := fun ρ hρ => by
+        have := h ρ hρ; simp [LLBC.Ty.containsRegion] at this; exact this.1
+      have h₁ : ∀ ρ ∈ R, τ₁.containsRegion ρ = Bool.false := fun ρ hρ => by
+        have := h ρ hρ; simp [LLBC.Ty.containsRegion] at this; exact this.2
+      simp [giveBackDataTyLLBC?, ih₀ h₀, ih₁ h₁, combinePairBackTy])
+    (fun τ₀ τ₁ ih₀ ih₁ h => by
+      have h₀ : ∀ ρ ∈ R, τ₀.containsRegion ρ = Bool.false := fun ρ hρ => by
+        have := h ρ hρ; simp [LLBC.Ty.containsRegion] at this; exact this.1
+      have h₁ : ∀ ρ ∈ R, τ₁.containsRegion ρ = Bool.false := fun ρ hρ => by
+        have := h ρ hρ; simp [LLBC.Ty.containsRegion] at this; exact this.2
+      simp [giveBackDataTyLLBC?, ih₀ h₀, ih₁ h₁])
+    (fun _ _ _ _ => rfl)
+    (fun ρ₀ _ _ h => by
+      have hρ₀ : R.contains ρ₀ = Bool.false :=
+        Bool.eq_false_iff.mpr fun hm => by
+          have := h ρ₀ (List.contains_iff_mem.mp hm)
+          simp [LLBC.Ty.containsRegion] at this
+      simp only [giveBackDataTyLLBC?, hρ₀, Bool.false_eq_true, ↓reduceIte])
+    (fun _ _ _ => rfl)
+    (fun _ _ _ => rfl)
+    (fun _ ih h => ih h)
+
+private theorem giveBackDataTyList_eq_none_of_noReg (R : List RegionVar) :
+    ∀ (τs : LLBC.TyList), (∀ ρ ∈ R, τs.containsRegion ρ = Bool.false) → giveBackDataTyList? R τs = none
+  | .nil, _ => rfl
+  | .cons τ τs, h => by
+    have h₀ : ∀ ρ ∈ R, τ.containsRegion ρ = Bool.false := fun ρ hρ => by
+      have := h ρ hρ; simp [LLBC.TyList.containsRegion] at this; exact this.1
+    have h₁ : ∀ ρ ∈ R, τs.containsRegion ρ = Bool.false := fun ρ hρ => by
+      have := h ρ hρ; simp [LLBC.TyList.containsRegion] at this; exact this.2
+    simp [giveBackDataTyList?, giveBackDataTyLLBC_eq_none_of_noReg R τ h₀,
+      giveBackDataTyList_eq_none_of_noReg R τs h₁, combinePairBackTy]
+
+private theorem combineAdtBackTys_eq_none_of_noReg (R : List RegionVar) (s : LLBC.AdtSpec)
+    (h : ∀ ρ ∈ R, s.containsRegion ρ = Bool.false) : combineAdtBackTys R s = none := by
+  cases s with
+  | mk name args _ _ _ rs bms =>
+    have hargs : ∀ ρ ∈ R, args.containsRegion ρ = Bool.false := fun ρ hρ => by
+      have := h ρ hρ; simp [LLBC.AdtSpec.containsRegion] at this; exact this.2
+    have hreg := foldl_combinePairBackTy_eq_none (R := R) (name := name) (rs := rs) (bms := bms)
+      (fun p hp _ => Bool.eq_false_iff.mpr fun hm => by
+        have := h p.1 (List.contains_iff_mem.mp hm)
+        simp only [LLBC.AdtSpec.containsRegion, Bool.or_eq_false_iff] at this
+        have h1 : rs.contains p.1 = Bool.true := List.contains_iff_mem.mpr (List.of_mem_zip hp).1
+        rw [this.1] at h1; cases h1)
+    simp only [combineAdtBackTys]
+    have h1 : combinePairBackTy ((rs.zip bms).foldl (fun acc x =>
+        match x.2 with
+        | some m => if R.contains x.1 then combinePairBackTy acc (some (modelTyToBackDataTy name m)) else acc
+        | none => acc) none) (giveBackDataTyList? R args) =
+        combinePairBackTy none (giveBackDataTyList? R args) := by
+      congr 1
+    exact Eq.trans h1 (by simp [giveBackDataTyList_eq_none_of_noReg R args hargs, combinePairBackTy])
+
+theorem giveBackDataTy?_eq_none_of_containsAnyRegion_false {R : List RegionVar} {τ : Ty}
+    (h : τ.containsAnyRegion R = Bool.false) : giveBackDataTy? R τ = none := by
+  have hall : ∀ ρ ∈ R, τ.containsRegion ρ = Bool.false := by
+    intro ρ hρ
+    simp only [Ty.containsAnyRegion, List.any_eq_false] at h
+    exact Bool.eq_false_iff.mpr (h ρ hρ)
+  induction τ with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ => rfl
+  | refMut ρ _ =>
+    have hnot : R.contains ρ = Bool.false :=
+      Bool.eq_false_iff.mpr fun hm => by
+        have := hall ρ (List.contains_iff_mem.mp hm)
+        simp [Ty.containsRegion] at this
+    simp only [giveBackDataTy?, hnot, Bool.false_eq_true, ↓reduceIte]
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    have h₀ : τ₀.containsAnyRegion R = Bool.false := by
+      simp only [Ty.containsAnyRegion, List.any_eq_false] at h ⊢
+      intro ρ hρ hc; exact h ρ hρ (by simp [Ty.containsRegion, hc])
+    have h₁ : τ₁.containsAnyRegion R = Bool.false := by
+      simp only [Ty.containsAnyRegion, List.any_eq_false] at h ⊢
+      intro ρ hρ hc; exact h ρ hρ (by simp [Ty.containsRegion, hc])
+    simp [giveBackDataTy?, ih₀ h₀ (fun ρ hρ => by have := hall ρ hρ; simp [Ty.containsRegion] at this; exact this.1),
+      ih₁ h₁ (fun ρ hρ => by have := hall ρ hρ; simp [Ty.containsRegion] at this; exact this.2), combinePairBackTy]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    have h₀ : τ₀.containsAnyRegion R = Bool.false := by
+      simp only [Ty.containsAnyRegion, List.any_eq_false] at h ⊢
+      intro ρ hρ hc; exact h ρ hρ (by simp [Ty.containsRegion, hc])
+    have h₁ : τ₁.containsAnyRegion R = Bool.false := by
+      simp only [Ty.containsAnyRegion, List.any_eq_false] at h ⊢
+      intro ρ hρ hc; exact h ρ hρ (by simp [Ty.containsRegion, hc])
+    simp [giveBackDataTy?, ih₀ h₀ (fun ρ hρ => by have := hall ρ hρ; simp [Ty.containsRegion] at this; exact this.1),
+      ih₁ h₁ (fun ρ hρ => by have := hall ρ hρ; simp [Ty.containsRegion] at this; exact this.2)]
+  | adt s =>
+    exact combineAdtBackTys_eq_none_of_noReg R s hall
+
+private theorem llbc_containsRegion_false_of_hasBorrows_false (ρ : RegionVar) :
+    ∀ τ : LLBC.Ty, τ.hasBorrows = Bool.false → τ.containsRegion ρ = Bool.false :=
+  @LLBC.Ty.rec
+    (motive_1 := fun τs => τs.hasBorrows = Bool.false → τs.containsRegion ρ = Bool.false)
+    (motive_2 := fun s => s.hasBorrows = Bool.false → s.containsRegion ρ = Bool.false)
+    (motive_3 := fun τ => τ.hasBorrows = Bool.false → τ.containsRegion ρ = Bool.false)
+    (fun _ => rfl)
+    (fun _ _ ih₀ ih₁ h => by
+      simp only [LLBC.TyList.hasBorrows, Bool.or_eq_false_iff] at h
+      simp [LLBC.TyList.containsRegion, ih₀ h.1, ih₁ h.2])
+    (fun _ _ _ _ _ rs _ ih h => by
+      simp only [LLBC.AdtSpec.hasBorrows, Bool.or_eq_false_iff, Bool.not_eq_false',
+        List.isEmpty_iff] at h
+      simp [LLBC.AdtSpec.containsRegion, h.1, ih h.2])
+    (fun _ => rfl) (fun _ => rfl) (fun _ => rfl)
+    (fun _ _ ih₀ ih₁ h => by
+      simp only [LLBC.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+      simp [LLBC.Ty.containsRegion, ih₀ h.1, ih₁ h.2])
+    (fun _ _ ih₀ ih₁ h => by
+      simp only [LLBC.Ty.hasBorrows, Bool.or_eq_false_iff] at h
+      simp [LLBC.Ty.containsRegion, ih₀ h.1, ih₁ h.2])
+    (fun _ _ _ h => by simp [LLBC.Ty.hasBorrows] at h)
+    (fun _ _ _ h => by simp [LLBC.Ty.hasBorrows] at h)
+    (fun _ _ _ => rfl)
+    (fun _ ih h => ih h)
+    (fun _ ih h => ih h)
+
+private theorem llbc_tyList_containsRegion_false_of_hasBorrows_false (ρ : RegionVar) :
+    ∀ τs : LLBC.TyList, τs.hasBorrows = Bool.false → τs.containsRegion ρ = Bool.false
+  | .nil, _ => rfl
+  | .cons hd tl, h => by
+    simp only [LLBC.TyList.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [LLBC.TyList.containsRegion, llbc_containsRegion_false_of_hasBorrows_false ρ hd h.1,
+      llbc_tyList_containsRegion_false_of_hasBorrows_false ρ tl h.2]
+
+private theorem llbc_adt_containsRegion_false_of_hasBorrows_false (ρ : RegionVar) (s : LLBC.AdtSpec)
+    (h : s.hasBorrows = Bool.false) : s.containsRegion ρ = Bool.false := by
+  cases s with
+  | mk _ args _ _ _ rs _ =>
+    simp only [LLBC.AdtSpec.hasBorrows, Bool.or_eq_false_iff, Bool.not_eq_false',
+      List.isEmpty_iff] at h
+    simp [LLBC.AdtSpec.containsRegion, h.1,
+      llbc_tyList_containsRegion_false_of_hasBorrows_false ρ args h.2]
+
+theorem Ty.containsRegion_false_of_hasBorrows_false (ρ : RegionVar) {τ : Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.containsRegion ρ = Bool.false := by
+  induction τ with
+  | bool | int | unit | rawPtr _ => rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [Ty.containsRegion, ih₀ h.1, ih₁ h.2]
+  | ref _ _ | refMut _ _ => simp [Ty.hasBorrows] at h
+  | unsafeCell _ ih => exact ih h
+  | adt s => exact llbc_adt_containsRegion_false_of_hasBorrows_false ρ s h
+
+theorem giveBackDataTy?_eq_none_of_hasBorrows_false (R : List RegionVar) {τ : Ty}
+    (h : τ.hasBorrows = Bool.false) : giveBackDataTy? R τ = none := by
+  apply giveBackDataTy?_eq_none_of_containsAnyRegion_false
+  simp only [Ty.containsAnyRegion, List.any_eq_false]
+  intro ρ _
+  exact Bool.ne_true_of_eq_false (Ty.containsRegion_false_of_hasBorrows_false ρ h)
+
+theorem Ty.slotDataTysAt_eq_nil_of_hasBorrows_false (ρ : RegionVar) {τ : Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.slotDataTysAt ρ = [] := by
+  simp [Ty.slotDataTysAt, giveBackDataTy?_eq_none_of_hasBorrows_false [ρ] h]
+
+theorem Ty.slotDataTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {τ : Ty}
+    (h : τ.containsRegion ρ = Bool.false) : τ.slotDataTysAt ρ = [] := by
+  have hnone := giveBackDataTy?_eq_none_of_containsAnyRegion_false (R := [ρ]) (τ := τ) (by
+    simp [Ty.containsAnyRegion, h])
+  simp [Ty.slotDataTysAt, hnone]
+
+private theorem combineAdtBackTys_eq_none_of_hasMutBorrowsIn_false (ρ : RegionVar) (R : List RegionVar) :
+    ∀ (s : LLBC.AdtSpec), (∀ r ∈ s.allRegions, r ∈ R) →
+      s.hasMutBorrowsIn R = Bool.false → combineAdtBackTys [ρ] s = none := by
+  have hrec := @LLBC.Ty.rec
+    (motive_1 := fun τs => (∀ r ∈ τs.allRegions, r ∈ R) →
+      τs.hasMutBorrowsIn R = Bool.false → giveBackDataTyList? [ρ] τs = none)
+    (motive_2 := fun s => (∀ r ∈ s.allRegions, r ∈ R) →
+      s.hasMutBorrowsIn R = Bool.false → combineAdtBackTys [ρ] s = none)
+    (motive_3 := fun τ => (∀ r ∈ τ.allRegions, r ∈ R) →
+      τ.hasMutBorrowsIn R = Bool.false → giveBackDataTyLLBC? [ρ] τ = none)
+    (fun _ _ => rfl)
+    (fun τ τs ih₀ ih₁ hsub hm => by
+      simp only [LLBC.TyList.hasMutBorrowsIn, Bool.or_eq_false_iff] at hm
+      have h₀ : ∀ r ∈ τ.allRegions, r ∈ R := fun r hr =>
+        hsub r (by simp [LLBC.TyList.allRegions, hr])
+      have h₁ : ∀ r ∈ τs.allRegions, r ∈ R := fun r hr =>
+        hsub r (by simp [LLBC.TyList.allRegions, hr])
+      simp [giveBackDataTyList?, ih₀ h₀ hm.1, ih₁ h₁ hm.2, combinePairBackTy])
+    (fun name args _ _ _ rs bms ih hsub hm => by
+      simp only [LLBC.AdtSpec.hasMutBorrowsIn, Bool.or_eq_false_iff, List.any_eq_false,
+        Bool.and_eq_true] at hm
+      have hargs : ∀ r ∈ args.allRegions, r ∈ R := fun r hr =>
+        hsub r (by simp [LLBC.AdtSpec.allRegions, hr])
+      have hreg := foldl_combinePairBackTy_eq_none (R := [ρ]) (name := name) (rs := rs) (bms := bms)
+        (fun p hp hsome => by
+          have hr : p.1 ∈ R := hsub p.1 (by simp [LLBC.AdtSpec.allRegions, (List.of_mem_zip hp).1])
+          have hnot := hm.1 p hp ⟨List.contains_iff_mem.mpr hr, hsome⟩
+          cases hnot)
+      simp only [combineAdtBackTys]
+      have h1 : combinePairBackTy ((rs.zip bms).foldl (fun acc x =>
+          match x.2 with
+          | some m => if [ρ].contains x.1 then combinePairBackTy acc (some (modelTyToBackDataTy name m)) else acc
+          | none => acc) none) (giveBackDataTyList? [ρ] args) =
+          combinePairBackTy none (giveBackDataTyList? [ρ] args) := by
+        congr 1
+      exact Eq.trans h1 (by simp [ih hargs hm.2, combinePairBackTy]))
+    (fun _ _ => rfl)
+    (fun _ _ => rfl)
+    (fun _ _ => rfl)
+    (fun τ₀ τ₁ ih₀ ih₁ hsub hm => by
+      simp only [LLBC.Ty.hasMutBorrowsIn, Bool.or_eq_false_iff] at hm
+      have h₀ : ∀ r ∈ τ₀.allRegions, r ∈ R := fun r hr =>
+        hsub r (by simp [LLBC.Ty.allRegions, hr])
+      have h₁ : ∀ r ∈ τ₁.allRegions, r ∈ R := fun r hr =>
+        hsub r (by simp [LLBC.Ty.allRegions, hr])
+      simp [giveBackDataTyLLBC?, ih₀ h₀ hm.1, ih₁ h₁ hm.2, combinePairBackTy])
+    (fun τ₀ τ₁ ih₀ ih₁ hsub hm => by
+      simp only [LLBC.Ty.hasMutBorrowsIn, Bool.or_eq_false_iff] at hm
+      have h₀ : ∀ r ∈ τ₀.allRegions, r ∈ R := fun r hr =>
+        hsub r (by simp [LLBC.Ty.allRegions, hr])
+      have h₁ : ∀ r ∈ τ₁.allRegions, r ∈ R := fun r hr =>
+        hsub r (by simp [LLBC.Ty.allRegions, hr])
+      simp [giveBackDataTyLLBC?, ih₀ h₀ hm.1, ih₁ h₁ hm.2])
+    (fun _ _ _ _ _ => rfl)
+    (fun ρ₀ τ₀ _ hsub hm => by
+      simp only [LLBC.Ty.hasMutBorrowsIn, Bool.or_eq_false_iff, List.contains_eq_mem,
+        decide_eq_false_iff_not] at hm
+      exact absurd (hsub ρ₀ (by simp [LLBC.Ty.allRegions])) hm.1)
+    (fun _ _ _ _ => rfl)
+    (fun _ _ _ _ => rfl)
+    (fun _ ih hsub hm => ih hsub hm)
+  exact fun s hsub hm => hrec (.adt s) hsub hm
+
+theorem giveBackDataTy?_singleton_eq_none_of_hasMutBorrows_false (ρ : RegionVar) {τ : Ty}
+    (h : τ.hasMutBorrows = Bool.false) : giveBackDataTy? [ρ] τ = none := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ => rfl
+  | refMut _ _ => simp [Ty.hasMutBorrows] at h
+  | adt s =>
+    have hnone := combineAdtBackTys_eq_none_of_hasMutBorrowsIn_false ρ s.allRegions s
+      (fun _ hr => hr) h
+    simp [giveBackDataTy?, hnone]
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h
+    simp [giveBackDataTy?, combinePairBackTy, ih₀ h.1, ih₁ h.2]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h
+    simp [giveBackDataTy?, ih₀ h.1, ih₁ h.2]
+
+theorem Ty.directMutDataTysAt_eq_nil_of_hasBorrows_false (ρ : RegionVar) {τ : Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.directMutDataTysAt ρ = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ | sum _ _ | ref _ _ | unsafeCell _ => rfl
+  | refMut _ _ => simp [Ty.hasBorrows] at h
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [Ty.directMutDataTysAt, ih₀ h.1, ih₁ h.2]
+
+theorem Ty.projMutDataTysAt_eq_nil_of_hasBorrows_false (ρ : RegionVar) {τ : Ty}
+    (h : τ.hasBorrows = Bool.false) : τ.projMutDataTysAt ρ = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | ref _ _ | refMut _ _ | unsafeCell _ => rfl
+  | adt s =>
+    simp [Ty.projMutDataTysAt, giveBackDataTy?_eq_none_of_hasBorrows_false [ρ] h]
+  | sum τ₀ τ₁ _ _ =>
+    simp [Ty.projMutDataTysAt, giveBackDataTy?_eq_none_of_hasBorrows_false [ρ] h]
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
+    simp [Ty.projMutDataTysAt, ih₀ h.1, ih₁ h.2]
 
 theorem Ty.mutBorrowDataTysAt_eq_nil_of_hasBorrows_false (ρ : RegionVar) {τ : Ty}
     (h : τ.hasBorrows = Bool.false) : τ.mutBorrowDataTysAt ρ = [] := by
-  induction τ <;> simp_all [Ty.hasBorrows, Ty.mutBorrowDataTysAt]
+  simp [Ty.mutBorrowDataTysAt,
+    Ty.directMutDataTysAt_eq_nil_of_hasBorrows_false ρ h,
+    Ty.projMutDataTysAt_eq_nil_of_hasBorrows_false ρ h]
+
+theorem Ty.directMutDataTysAt_eq_nil_of_hasMutBorrows_false (ρ : RegionVar) {τ : Ty}
+    (h : τ.hasMutBorrows = Bool.false) : τ.directMutDataTysAt ρ = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ | sum _ _ | ref _ _ | unsafeCell _ => rfl
+  | refMut _ _ => simp [Ty.hasMutBorrows] at h
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h
+    simp [Ty.directMutDataTysAt, ih₀ h.1, ih₁ h.2]
+
+theorem Ty.projMutDataTysAt_eq_nil_of_hasMutBorrows_false (ρ : RegionVar) {τ : Ty}
+    (h : τ.hasMutBorrows = Bool.false) : τ.projMutDataTysAt ρ = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | ref _ _ | refMut _ _ | unsafeCell _ => rfl
+  | adt s =>
+    simp [Ty.projMutDataTysAt, giveBackDataTy?_singleton_eq_none_of_hasMutBorrows_false ρ h]
+  | sum τ₀ τ₁ _ _ =>
+    simp [Ty.projMutDataTysAt, giveBackDataTy?_singleton_eq_none_of_hasMutBorrows_false ρ h]
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h
+    simp [Ty.projMutDataTysAt, ih₀ h.1, ih₁ h.2]
 
 theorem Ty.mutBorrowDataTysAt_eq_nil_of_hasMutBorrows_false (ρ : RegionVar) {τ : Ty}
     (h : τ.hasMutBorrows = Bool.false) : τ.mutBorrowDataTysAt ρ = [] := by
-  induction τ <;> simp_all [Ty.hasMutBorrows, Ty.mutBorrowDataTysAt]
+  simp [Ty.mutBorrowDataTysAt,
+    Ty.directMutDataTysAt_eq_nil_of_hasMutBorrows_false ρ h,
+    Ty.projMutDataTysAt_eq_nil_of_hasMutBorrows_false ρ h]
+
+theorem Ty.directMutDataTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {τ : Ty}
+    (h : τ.containsRegion ρ = Bool.false) : τ.directMutDataTysAt ρ = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | adt _ | sum _ _ | ref _ _ | unsafeCell _ => rfl
+  | refMut _ τ _ =>
+    simp only [Ty.containsRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h
+    simp [Ty.directMutDataTysAt, beq_false_of_ne h.1.symm]
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
+    simp [Ty.directMutDataTysAt, ih₀ h.1, ih₁ h.2]
+
+theorem Ty.projMutDataTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {τ : Ty}
+    (h : τ.containsRegion ρ = Bool.false) : τ.projMutDataTysAt ρ = [] := by
+  induction τ with
+  | bool | int | unit | rawPtr _ | ref _ _ | refMut _ _ | unsafeCell _ => rfl
+  | adt s =>
+    have hnone := giveBackDataTy?_eq_none_of_containsAnyRegion_false (R := [ρ]) (τ := .adt s)
+      (by simp [Ty.containsAnyRegion, h])
+    simp [Ty.projMutDataTysAt, hnone]
+  | sum τ₀ τ₁ _ _ =>
+    have hnone := giveBackDataTy?_eq_none_of_containsAnyRegion_false (R := [ρ]) (τ := .sum τ₀ τ₁)
+      (by simp [Ty.containsAnyRegion, h])
+    simp [Ty.projMutDataTysAt, hnone]
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
+    simp [Ty.projMutDataTysAt, ih₀ h.1, ih₁ h.2]
 
 theorem Ty.mutBorrowDataTysAt_eq_nil_of_containsRegion_false {ρ : RegionVar} {τ : Ty}
     (h : τ.containsRegion ρ = Bool.false) : τ.mutBorrowDataTysAt ρ = [] := by
-  induction τ with
-  | bool | int | unit | rawPtr _ | adt _ => rfl
-  | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
-    simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
-    simp [Ty.mutBorrowDataTysAt, ih₀ h.1, ih₁ h.2]
-  | ref _ τ ih =>
-    simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
-    exact ih h.2
-  | refMut _ τ ih =>
-    simp only [Ty.containsRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at h
-    simp [Ty.mutBorrowDataTysAt, beq_false_of_ne h.1.symm, ih h.2]
-  | unsafeCell _ ih => exact ih h
+  simp [Ty.mutBorrowDataTysAt,
+    Ty.directMutDataTysAt_eq_nil_of_containsRegion_false h,
+    Ty.projMutDataTysAt_eq_nil_of_containsRegion_false h]
+
+theorem FunDecl.backOutDataTysAt_eq_nil_of_hasMutBorrows_false {fd : FunDecl}
+    (h : ∀ p ∈ fd.params, p.2.hasMutBorrows = Bool.false) (ρ : RegionVar) :
+    fd.backOutDataTysAt ρ = [] := by
+  simp only [FunDecl.backOutDataTysAt, List.append_eq_nil_iff, List.flatMap_eq_nil_iff,
+    List.mem_map, forall_exists_index, and_imp, forall_apply_eq_imp_iff₂]
+  exact ⟨fun p hp => Ty.directMutDataTysAt_eq_nil_of_hasMutBorrows_false ρ (h p hp),
+         fun p hp => Ty.projMutDataTysAt_eq_nil_of_hasMutBorrows_false ρ (h p hp)⟩
+
+private theorem list_map_append_eq_iff {α β γ : Type} {f : α → γ} {g : β → γ}
+    {xs₁ xs₂ : List α} {ys₁ ys₂ : List β} (hlen : xs₁.length = ys₁.length)
+    (h : (xs₁ ++ xs₂).map f = (ys₁ ++ ys₂).map g) :
+    xs₁.map f = ys₁.map g ∧ xs₂.map f = ys₂.map g := by
+  simp only [List.map_append] at h
+  have hlen' : (xs₁.map f).length = (ys₁.map g).length := by simp [hlen]
+  exact List.append_inj h hlen'
+
+private theorem llbc_allRegions_length_eq_of_eqUpToRegions :
+    ∀ τ₁ τ₂ : LLBC.Ty, LLBC.Ty.EqUpToRegions τ₁ τ₂ → τ₁.allRegions.length = τ₂.allRegions.length :=
+  @LLBC.Ty.rec
+    (motive_1 := fun τs₁ => ∀ τs₂ : LLBC.TyList, LLBC.TyList.EqUpToRegions τs₁ τs₂ → τs₁.allRegions.length = τs₂.allRegions.length)
+    (motive_2 := fun s₁ => ∀ s₂ : LLBC.AdtSpec, LLBC.AdtSpec.EqUpToRegions s₁ s₂ → s₁.allRegions.length = s₂.allRegions.length)
+    (motive_3 := fun τ₁ => ∀ τ₂ : LLBC.Ty, LLBC.Ty.EqUpToRegions τ₁ τ₂ → τ₁.allRegions.length = τ₂.allRegions.length)
+    (fun _ h => by cases h; rfl)
+    (fun _ _ ih₀ ih₁ _ h => by cases h with | cons hhd htl => simp [LLBC.TyList.allRegions, ih₀ _ hhd, ih₁ _ htl])
+    (fun _ _ _ _ _ _ _ ih _ h => by cases h with | mk hlen hargs => simp [LLBC.AdtSpec.allRegions, hlen, ih _ hargs])
+    (fun _ h => by cases h; rfl)
+    (fun _ h => by cases h; rfl)
+    (fun _ h => by cases h; rfl)
+    (fun _ _ ih₀ ih₁ _ h => by cases h with | pair h₀ h₁ => simp [LLBC.Ty.allRegions, ih₀ _ h₀, ih₁ _ h₁])
+    (fun _ _ ih₀ ih₁ _ h => by cases h with | sum h₀ h₁ => simp [LLBC.Ty.allRegions, ih₀ _ h₀, ih₁ _ h₁])
+    (fun _ _ ih _ h => by cases h with | ref _ _ h₀ => simp [LLBC.Ty.allRegions, ih _ h₀])
+    (fun _ _ ih _ h => by cases h with | refMut _ _ h₀ => simp [LLBC.Ty.allRegions, ih _ h₀])
+    (fun _ _ _ h => by cases h with | rawPtr _ => simp [LLBC.Ty.allRegions])
+    (fun _ ih _ h => by cases h with | unsafeCell h₀ => simp [LLBC.Ty.allRegions, ih _ h₀])
+    (fun _ ih _ h => by cases h with | adt h₀ => exact ih _ h₀)
+
+private theorem llbc_tyList_allRegions_length_eq_of_eqUpToRegions :
+    ∀ {τs₁ τs₂ : LLBC.TyList}, LLBC.TyList.EqUpToRegions τs₁ τs₂ → τs₁.allRegions.length = τs₂.allRegions.length
+  | .nil, .nil, .nil => rfl
+  | .cons _ _, .cons _ _, .cons hhd htl => by
+    simp [LLBC.TyList.allRegions, llbc_allRegions_length_eq_of_eqUpToRegions _ _ hhd,
+      llbc_tyList_allRegions_length_eq_of_eqUpToRegions htl]
+
+private theorem llbc_adt_allRegions_length_eq_of_eqUpToRegions {s₁ s₂ : LLBC.AdtSpec}
+    (h : LLBC.AdtSpec.EqUpToRegions s₁ s₂) : s₁.allRegions.length = s₂.allRegions.length := by
+  cases h with
+  | mk hlen hargs =>
+    simp [LLBC.AdtSpec.allRegions, hlen, llbc_tyList_allRegions_length_eq_of_eqUpToRegions hargs]
+
+theorem Ty.allRegions_length_eq_of_eqUpToRegions {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ τ₂) :
+    τ₁.allRegions.length = τ₂.allRegions.length := by
+  induction h with
+  | bool | int | unit => rfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ => simp [Ty.allRegions, ih₀, ih₁]
+  | ref _ _ _ ih | refMut _ _ _ ih => simp [Ty.allRegions, ih]
+  | rawPtr _ ih | unsafeCell _ ih => simp [Ty.allRegions, ih]
+  | adt hadt => exact llbc_adt_allRegions_length_eq_of_eqUpToRegions hadt
+
+private theorem llbc_eraseTyData_eq_of_eqUpToRegions :
+    ∀ τ₁ τ₂ : LLBC.Ty, LLBC.Ty.EqUpToRegions τ₁ τ₂ →
+      LLBC.eraseTyDataLLBC τ₁ = LLBC.eraseTyDataLLBC τ₂ :=
+  @LLBC.Ty.rec
+    (motive_1 := fun τs₁ => ∀ τs₂ : LLBC.TyList, LLBC.TyList.EqUpToRegions τs₁ τs₂ → True)
+    (motive_2 := fun s₁ => ∀ s₂ : LLBC.AdtSpec, LLBC.AdtSpec.EqUpToRegions s₁ s₂ →
+      s₁.name = s₂.name ∧ s₁.model = s₂.model)
+    (motive_3 := fun τ₁ => ∀ τ₂ : LLBC.Ty, LLBC.Ty.EqUpToRegions τ₁ τ₂ →
+      LLBC.eraseTyDataLLBC τ₁ = LLBC.eraseTyDataLLBC τ₂)
+    (fun _ _ => trivial)
+    (fun _ _ _ _ _ _ => trivial)
+    (fun _ _ _ _ _ _ _ _ _ h => by cases h; exact ⟨rfl, rfl⟩)
+    (fun _ h => by cases h; rfl)
+    (fun _ h => by cases h; rfl)
+    (fun _ h => by cases h; rfl)
+    (fun _ _ ih₀ ih₁ _ h => by cases h with | pair h₀ h₁ => simp [LLBC.eraseTyDataLLBC, ih₀ _ h₀, ih₁ _ h₁])
+    (fun _ _ ih₀ ih₁ _ h => by cases h with | sum h₀ h₁ => simp [LLBC.eraseTyDataLLBC, ih₀ _ h₀, ih₁ _ h₁])
+    (fun _ _ ih _ h => by cases h with | ref _ _ h₀ => simp [LLBC.eraseTyDataLLBC, ih _ h₀])
+    (fun _ _ ih _ h => by cases h with | refMut _ _ h₀ => simp [LLBC.eraseTyDataLLBC, ih _ h₀])
+    (fun _ _ _ h => by cases h; rfl)
+    (fun _ _ _ h => by cases h; rfl)
+    (fun _ ih _ h => by cases h with | adt ha => obtain ⟨hn, hm⟩ := ih _ ha; simp [LLBC.eraseTyDataLLBC, hn, hm])
+
+private theorem foldl_adtBack_eq_of_mask {R R' : List RegionVar} {name : LLBC.AdtName} :
+    ∀ (acc : Option DataTy) (rs rs' : List RegionVar) (bms : List (Option LLBC.ModelTy)),
+      rs.length = rs'.length →
+      rs.map (fun ρ => R.contains ρ) = rs'.map (fun ρ => R'.contains ρ) →
+      (rs.zip bms).foldl (fun acc x =>
+        match x.2 with
+        | some m => if R.contains x.1 then combinePairBackTy acc (some (modelTyToBackDataTy name m)) else acc
+        | none => acc) acc =
+      (rs'.zip bms).foldl (fun acc x =>
+        match x.2 with
+        | some m => if R'.contains x.1 then combinePairBackTy acc (some (modelTyToBackDataTy name m)) else acc
+        | none => acc) acc
+  | _, [], [], _, _, _ => rfl
+  | _, _ :: _, _ :: _, [], _, _ => rfl
+  | acc, _ :: rs, _ :: rs', bm :: bms, hlen, hmap => by
+    simp only [List.map_cons, List.cons.injEq] at hmap
+    simp only [List.zip_cons_cons, List.foldl_cons]
+    cases bm with
+    | none => exact foldl_adtBack_eq_of_mask acc rs rs' bms (Nat.succ.inj hlen) hmap.2
+    | some m =>
+      rw [hmap.1]
+      exact foldl_adtBack_eq_of_mask _ rs rs' bms (Nat.succ.inj hlen) hmap.2
+
+private theorem llbc_giveBackDataTy_eq_of_maskMatch (R R' : List RegionVar) :
+    ∀ τ₁ τ₂ : LLBC.Ty, LLBC.Ty.EqUpToRegions τ₁ τ₂ →
+      τ₁.allRegions.map (fun ρ => R.contains ρ) = τ₂.allRegions.map (fun ρ => R'.contains ρ) →
+      giveBackDataTyLLBC? R τ₁ = giveBackDataTyLLBC? R' τ₂ :=
+  @LLBC.Ty.rec
+    (motive_1 := fun τs₁ => ∀ τs₂ : LLBC.TyList, LLBC.TyList.EqUpToRegions τs₁ τs₂ →
+      τs₁.allRegions.map (fun ρ => R.contains ρ) = τs₂.allRegions.map (fun ρ => R'.contains ρ) →
+      giveBackDataTyList? R τs₁ = giveBackDataTyList? R' τs₂)
+    (motive_2 := fun s₁ => ∀ s₂ : LLBC.AdtSpec, LLBC.AdtSpec.EqUpToRegions s₁ s₂ →
+      s₁.allRegions.map (fun ρ => R.contains ρ) = s₂.allRegions.map (fun ρ => R'.contains ρ) →
+      combineAdtBackTys R s₁ = combineAdtBackTys R' s₂)
+    (motive_3 := fun τ₁ => ∀ τ₂ : LLBC.Ty, LLBC.Ty.EqUpToRegions τ₁ τ₂ →
+      τ₁.allRegions.map (fun ρ => R.contains ρ) = τ₂.allRegions.map (fun ρ => R'.contains ρ) →
+      giveBackDataTyLLBC? R τ₁ = giveBackDataTyLLBC? R' τ₂)
+    (fun _ h _ => by cases h; rfl)
+    (fun _ _ ih₀ ih₁ _ h hmap => by
+      cases h with
+      | cons hhd htl =>
+        have hlen := llbc_allRegions_length_eq_of_eqUpToRegions _ _ hhd
+        rcases list_map_append_eq_iff hlen hmap with ⟨hm₀, hm₁⟩
+        simp [giveBackDataTyList?, ih₀ _ hhd hm₀, ih₁ _ htl hm₁])
+    (fun _ _ _ _ _ rs bms ih _ h hmap => by
+      cases h with
+      | mk hlen hargs =>
+        simp only [LLBC.AdtSpec.allRegions] at hmap
+        rcases list_map_append_eq_iff hlen hmap with ⟨hm_rs, hm_args⟩
+        simp only [combineAdtBackTys]
+        congr 1
+        · exact foldl_adtBack_eq_of_mask none rs _ bms hlen hm_rs
+        · exact ih _ hargs hm_args)
+    (fun _ h _ => by cases h; rfl)
+    (fun _ h _ => by cases h; rfl)
+    (fun _ h _ => by cases h; rfl)
+    (fun _ _ ih₀ ih₁ _ h hmap => by
+      cases h with
+      | pair h₀ h₁ =>
+        have hlen := llbc_allRegions_length_eq_of_eqUpToRegions _ _ h₀
+        rcases list_map_append_eq_iff hlen hmap with ⟨hm₀, hm₁⟩
+        simp [giveBackDataTyLLBC?, ih₀ _ h₀ hm₀, ih₁ _ h₁ hm₁])
+    (fun _ _ ih₀ ih₁ _ h hmap => by
+      cases h with
+      | sum h₀ h₁ =>
+        have hlen := llbc_allRegions_length_eq_of_eqUpToRegions _ _ h₀
+        rcases list_map_append_eq_iff hlen hmap with ⟨hm₀, hm₁⟩
+        simp [giveBackDataTyLLBC?, ih₀ _ h₀ hm₀, ih₁ _ h₁ hm₁])
+    (fun _ _ _ _ h _ => by cases h; rfl)
+    (fun _ _ _ _ h hmap => by
+      cases h with
+      | refMut _ _ h₀ =>
+        simp only [LLBC.Ty.allRegions, List.map_cons, List.cons.injEq] at hmap
+        simp only [giveBackDataTyLLBC?, hmap.1, llbc_eraseTyData_eq_of_eqUpToRegions _ _ h₀])
+    (fun _ _ _ h _ => by cases h; rfl)
+    (fun _ _ _ h _ => by cases h; rfl)
+    (fun _ ih _ h hmap => by cases h with | adt hadt => exact ih _ hadt hmap)
+
+private theorem llbc_giveBackDataTyList_eq_of_maskMatch (R R' : List RegionVar) :
+    ∀ {xs ys : LLBC.TyList}, LLBC.TyList.EqUpToRegions xs ys →
+      xs.allRegions.map (fun ρ => R.contains ρ) = ys.allRegions.map (fun ρ => R'.contains ρ) →
+      giveBackDataTyList? R xs = giveBackDataTyList? R' ys
+  | .nil, .nil, .nil, _ => rfl
+  | .cons _ _, .cons _ _, .cons hhd htl, hmap => by
+    have hlen0 := llbc_allRegions_length_eq_of_eqUpToRegions _ _ hhd
+    rcases list_map_append_eq_iff hlen0 hmap with ⟨hm₀, hm₁⟩
+    simp [giveBackDataTyList?, llbc_giveBackDataTy_eq_of_maskMatch R R' _ _ hhd hm₀,
+      llbc_giveBackDataTyList_eq_of_maskMatch R R' htl hm₁]
+
+private theorem llbc_combineAdtBackTys_eq_of_maskMatch (R R' : List RegionVar)
+    {s₁ s₂ : LLBC.AdtSpec} (h : LLBC.AdtSpec.EqUpToRegions s₁ s₂)
+    (hmap : s₁.allRegions.map (fun ρ => R.contains ρ) = s₂.allRegions.map (fun ρ => R'.contains ρ)) :
+    combineAdtBackTys R s₁ = combineAdtBackTys R' s₂ := by
+  cases h with
+  | mk hlen hargs =>
+    simp only [LLBC.AdtSpec.allRegions] at hmap
+    rcases list_map_append_eq_iff hlen hmap with ⟨hm_rs, hm_args⟩
+    simp only [combineAdtBackTys]
+    congr 1
+    · exact foldl_adtBack_eq_of_mask none _ _ _ hlen hm_rs
+    · exact llbc_giveBackDataTyList_eq_of_maskMatch R R' hargs hm_args
+
+theorem giveBackDataTy?_eq_of_projMaskMatch {τ τ' : Ty} {R R' : List RegionVar}
+    (h : projMaskMatch τ R τ' R' = Bool.true) :
+    giveBackDataTy? R τ = giveBackDataTy? R' τ' := by
+  simp only [projMaskMatch, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
+  rcases h with ⟨heq, hmap⟩
+  induction heq with
+  | bool | int | unit | rawPtr _ | unsafeCell _ => rfl
+  | pair h₀ h₁ ih₀ ih₁ =>
+    have hlen := Ty.allRegions_length_eq_of_eqUpToRegions h₀
+    rcases list_map_append_eq_iff hlen hmap with ⟨hm₀, hm₁⟩
+    simp [giveBackDataTy?, ih₀ hm₀, ih₁ hm₁]
+  | sum h₀ h₁ ih₀ ih₁ =>
+    have hlen := Ty.allRegions_length_eq_of_eqUpToRegions h₀
+    rcases list_map_append_eq_iff hlen hmap with ⟨hm₀, hm₁⟩
+    simp [giveBackDataTy?, ih₀ hm₀, ih₁ hm₁]
+  | ref _ _ _ => rfl
+  | refMut _ _ h₀ =>
+    simp only [Ty.allRegions, List.map_cons, List.cons.injEq] at hmap
+    simp only [giveBackDataTy?, hmap.1, eraseTyData_eq_of_eqUpToRegions h₀]
+  | adt hadt =>
+    exact llbc_combineAdtBackTys_eq_of_maskMatch R R' hadt hmap
 
 theorem ProjOutput.activeBorrowsMutData_nil {Ω : State} {τ : Ty} {v_out : Val}
-    {A_out : RegionVar → List Val} (h : ProjOutput Ω τ v_out A_out) (ρ : RegionVar) :
-    (A_out ρ).flatMap Val.activeBorrowsMutData = [] := by
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutput Ω τ v_out A_out) (ρ : RegionVar) :
+    (A_out ρ).1.flatMap Val.activeBorrowsMutData = [] := by
   induction h with
   | symbolic => rfl
   | pair _ _ _ ih₀ ih₁ => simp [ih₀, ih₁]
-  | @shared ρ₀ _ _ _ _ _ _ => by_cases hρ : ρ == ρ₀ <;> simp [hρ, Val.activeBorrowsMutData]
+  | @shared ρ₀ τ₀ σ₀ _ _ _ _ =>
+    by_cases hρ : ρ == ρ₀
+    · simp only [hρ, ↓reduceIte, List.flatMap_cons, List.flatMap_nil, List.append_nil]
+      unfold Val.mkSym; split <;> rfl
+    · simp [hρ]
   | @«mut» ρ₀ _ _ _ _ _ _ => by_cases hρ : ρ == ρ₀ <;> simp [hρ, Val.activeBorrowsMutData]
+  | symProj => dsimp only; split <;> rfl
 
-theorem ProjOutput.freshLoan {Ω : State} {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val}
+theorem ProjOutput.projBorrowsData_nil {Ω : State} {τ : Ty} {v_out : Val}
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutput Ω τ v_out A_out) (ρ : RegionVar) :
+    (A_out ρ).2.filterMap AbsProj.projBorrowsSlotData? = [] := by
+  induction h with
+  | symbolic | shared | «mut» => rfl
+  | pair _ _ _ ih₀ ih₁ => simp [List.filterMap_append, ih₀, ih₁]
+  | symProj => dsimp only; split <;> rfl
+
+theorem ProjOutput.freshLoan {Ω : State} {τ : Ty} {v_out : Val}
+    {A_out : RegionVar → List Val × List AbsProj}
     (h : ProjOutput Ω τ v_out A_out) {ℓ : Loan}
     (hc : v_out.containsLoan ℓ = Bool.true ∨ AbsMap.containsLoan A_out ℓ) :
     Ω.FreshLoan ℓ := by
   induction h with
-  | symbolic => rcases hc with hc | ⟨_, _, ⟨⟩, _⟩; simp [Val.containsLoan] at hc
+  | symbolic =>
+    rcases hc with hc | ⟨_, ⟨_, hw, _⟩ | ⟨_, hp, _⟩⟩
+    · simp [Val.containsLoan] at hc
+    · cases hw
+    · cases hp
   | pair _ _ _ ih₀ ih₁ =>
-    rcases hc with hc | ⟨ρ, w, hw, hc⟩
+    rcases hc with hc | ⟨ρ, ⟨w, hw, hc⟩ | ⟨p, hp, hc⟩⟩
     · simp only [Val.containsLoan, Bool.or_eq_true] at hc
       exact hc.elim (fun h => ih₀ (Or.inl h)) (fun h => ih₁ (Or.inl h))
     · rcases List.mem_append.mp hw with hw₀ | hw₁
-      · exact ih₀ (Or.inr ⟨ρ, w, hw₀, hc⟩)
-      · exact ih₁ (Or.inr ⟨ρ, w, hw₁, hc⟩)
+      · exact ih₀ (Or.inr ⟨ρ, Or.inl ⟨w, hw₀, hc⟩⟩)
+      · exact ih₁ (Or.inr ⟨ρ, Or.inl ⟨w, hw₁, hc⟩⟩)
+    · rcases List.mem_append.mp hp with hp₀ | hp₁
+      · exact ih₀ (Or.inr ⟨ρ, Or.inr ⟨p, hp₀, hc⟩⟩)
+      · exact ih₁ (Or.inr ⟨ρ, Or.inr ⟨p, hp₁, hc⟩⟩)
   | @shared ρ₀ _ _ ℓ₀ _ _ hfl =>
-    rcases hc with hc | ⟨ρ', w, hw, hc⟩
+    rcases hc with hc | ⟨ρ', ⟨w, hw, hc⟩ | ⟨_, hp, _⟩⟩
     · simp only [Val.containsLoan, beq_iff_eq] at hc; exact hc ▸ hfl
     · by_cases hρ : ρ' == ρ₀
       · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
-        subst hw; simp only [Val.containsLoan, Bool.or_false, beq_iff_eq] at hc; exact hc ▸ hfl
+        subst hw; simp only [Val.containsLoan, Bool.or_false, Val.mkSym_containsLoan,
+          beq_iff_eq] at hc
+        exact hc ▸ hfl
       · simp [hρ] at hw
+    · cases hp
   | @«mut» ρ₀ _ _ ℓ₀ _ _ hfl =>
-    rcases hc with hc | ⟨ρ', w, hw, hc⟩
+    rcases hc with hc | ⟨ρ', ⟨w, hw, hc⟩ | ⟨_, hp, _⟩⟩
     · simp only [Val.containsLoan, Bool.or_false, beq_iff_eq] at hc; exact hc ▸ hfl
     · by_cases hρ : ρ' == ρ₀
       · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
         subst hw; simp only [Val.containsLoan, beq_iff_eq] at hc; exact hc ▸ hfl
       · simp [hρ] at hw
+    · cases hp
+  | @symProj τ₀ σ₀ _ _ _ _ =>
+    rcases hc with hc | ⟨ρ', ⟨_, hw, _⟩ | ⟨p, hp, hc⟩⟩
+    · simp [Val.containsLoan] at hc
+    · dsimp only at hw; split at hw <;> cases hw
+    · dsimp only at hp; split at hp
+      · simp only [List.mem_singleton] at hp; subst hp; simp [AbsProj.containsLoan] at hc
+      · cases hp
 
-theorem ProjOutput.freshSym {Ω : State} {τ : Ty} {v_out : Val} {A_out : RegionVar → List Val}
+theorem ProjOutput.freshSym {Ω : State} {τ : Ty} {v_out : Val}
+    {A_out : RegionVar → List Val × List AbsProj}
     (h : ProjOutput Ω τ v_out A_out) {σ : SymId}
     (hc : v_out.containsSym σ = Bool.true ∨ AbsMap.containsSym A_out σ) :
     Ω.FreshSym σ := by
   induction h with
   | symbolic _ hfs =>
-    rcases hc with hc | ⟨_, _, ⟨⟩, _⟩
-    simp only [Val.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
+    rcases hc with hc | ⟨_, ⟨_, hw, _⟩ | ⟨_, hp, _⟩⟩
+    · simp only [Val.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
+    · cases hw
+    · cases hp
   | pair _ _ _ ih₀ ih₁ =>
-    rcases hc with hc | ⟨ρ, w, hw, hc⟩
+    rcases hc with hc | ⟨ρ, ⟨w, hw, hc⟩ | ⟨p, hp, hc⟩⟩
     · simp only [Val.containsSym, Bool.or_eq_true] at hc
       exact hc.elim (fun h => ih₀ (Or.inl h)) (fun h => ih₁ (Or.inl h))
     · rcases List.mem_append.mp hw with hw₀ | hw₁
-      · exact ih₀ (Or.inr ⟨ρ, w, hw₀, hc⟩)
-      · exact ih₁ (Or.inr ⟨ρ, w, hw₁, hc⟩)
+      · exact ih₀ (Or.inr ⟨ρ, Or.inl ⟨w, hw₀, hc⟩⟩)
+      · exact ih₁ (Or.inr ⟨ρ, Or.inl ⟨w, hw₁, hc⟩⟩)
+    · rcases List.mem_append.mp hp with hp₀ | hp₁
+      · exact ih₀ (Or.inr ⟨ρ, Or.inr ⟨p, hp₀, hc⟩⟩)
+      · exact ih₁ (Or.inr ⟨ρ, Or.inr ⟨p, hp₁, hc⟩⟩)
   | @shared ρ₀ _ σ₀ _ _ hfs _ =>
-    rcases hc with hc | ⟨ρ', w, hw, hc⟩
+    rcases hc with hc | ⟨ρ', ⟨w, hw, hc⟩ | ⟨_, hp, _⟩⟩
     · simp [Val.containsSym] at hc
     · by_cases hρ : ρ' == ρ₀
       · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
-        subst hw; simp only [Val.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
+        subst hw; simp only [Val.containsSym, Val.mkSym_containsSym, beq_iff_eq] at hc
+        exact hc ▸ hfs
       · simp [hρ] at hw
+    · cases hp
   | @«mut» ρ₀ _ σ₀ _ _ hfs _ =>
-    rcases hc with hc | ⟨ρ', w, hw, hc⟩
+    rcases hc with hc | ⟨ρ', ⟨w, hw, hc⟩ | ⟨_, hp, _⟩⟩
     · simp only [Val.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
     · by_cases hρ : ρ' == ρ₀
       · simp only [hρ, ↓reduceIte, List.mem_singleton] at hw
         subst hw; simp [Val.containsSym] at hc
       · simp [hρ] at hw
+    · cases hp
+  | @symProj τ₀ σ₀ _ _ hfs _ =>
+    rcases hc with hc | ⟨ρ', ⟨_, hw, _⟩ | ⟨p, hp, hc⟩⟩
+    · simp only [Val.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
+    · dsimp only at hw; split at hw <;> cases hw
+    · dsimp only at hp; split at hp
+      · simp only [List.mem_singleton] at hp; subst hp
+        simp only [AbsProj.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
+      · cases hp
 
-theorem ProjInput.vals_in_abs {ρ : RegionVar} {v : Val} {τ : Ty} {v' : Val}
-    (h : ProjInput ρ v τ v') :
-    ∀ u ∈ v'.flattenProjInput,
-      (∃ ℓ τ', u = .borrowShr ℓ τ' ∧ τ'.hasBorrows = Bool.false) ∨
+theorem ProjOutputList.vals_in_abs {Ω : State} {τs : List Ty} {vs : List Val}
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutputList Ω τs vs A_out) :
+    ∀ ρ, ∀ w ∈ (A_out ρ).1,
+      (∃ ℓ σ τ', w = .loanShr ℓ (Val.mkSym σ τ') ∧ τ'.flatMut = Bool.true ∧
+        Ω.FreshLoan ℓ ∧ Ω.FreshSym σ) ∨
+      (∃ ℓ τ', w = .loanMut ℓ τ' ∧ τ'.hasBorrows = Bool.false ∧ Ω.FreshLoan ℓ) := by
+  induction h with
+  | nil => intro _ _ hw; cases hw
+  | cons hh _ _ ih =>
+    intro ρ w hw
+    rcases List.mem_append.mp hw with hw₀ | hw₁
+    · exact ProjOutput.vals_in_abs hh ρ w hw₀
+    · exact ih ρ w hw₁
+
+theorem ProjOutputList.projs_in_abs {Ω : State} {τs : List Ty} {vs : List Val}
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutputList Ω τs vs A_out) :
+    ∀ ρ, ∀ p ∈ (A_out ρ).2,
+      ∃ σ τ', p = .projLoans σ τ' [ρ] ∧ τ'.hasBorrows = Bool.true ∧
+        τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true ∧ Ω.FreshSym σ := by
+  induction h with
+  | nil => intro _ _ hp; cases hp
+  | cons hh _ _ ih =>
+    intro ρ p hp
+    rcases List.mem_append.mp hp with hp₀ | hp₁
+    · exact ProjOutput.projs_in_abs hh ρ p hp₀
+    · exact ih ρ p hp₁
+
+theorem ProjOutputList.activeBorrowsMutData_nil {Ω : State} {τs : List Ty} {vs : List Val}
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutputList Ω τs vs A_out)
+    (ρ : RegionVar) :
+    (A_out ρ).1.flatMap Val.activeBorrowsMutData = [] := by
+  induction h with
+  | nil => rfl
+  | cons hh _ _ ih => simp [ProjOutput.activeBorrowsMutData_nil hh ρ, ih]
+
+theorem ProjOutputList.projBorrowsData_nil {Ω : State} {τs : List Ty} {vs : List Val}
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutputList Ω τs vs A_out)
+    (ρ : RegionVar) :
+    (A_out ρ).2.filterMap AbsProj.projBorrowsSlotData? = [] := by
+  induction h with
+  | nil => rfl
+  | cons hh _ _ ih => simp [List.filterMap_append, ProjOutput.projBorrowsData_nil hh ρ, ih]
+
+theorem ProjOutputList.freshLoan {Ω : State} {τs : List Ty} {vs : List Val}
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutputList Ω τs vs A_out) {ℓ : Loan}
+    (hc : (∃ v ∈ vs, v.containsLoan ℓ = Bool.true) ∨ AbsMap.containsLoan A_out ℓ) :
+    Ω.FreshLoan ℓ := by
+  induction h with
+  | nil =>
+    rcases hc with ⟨_, hv, _⟩ | ⟨_, ⟨_, hw, _⟩ | ⟨_, hp, _⟩⟩
+    · cases hv
+    · cases hw
+    · cases hp
+  | cons hh _ _ ih =>
+    rcases hc with ⟨v, hv, hvc⟩ | ⟨ρ, ⟨w, hw, hwc⟩ | ⟨p, hp, hpc⟩⟩
+    · rcases List.mem_cons.mp hv with rfl | hv'
+      · exact ProjOutput.freshLoan hh (Or.inl hvc)
+      · exact ih (Or.inl ⟨v, hv', hvc⟩)
+    · rcases List.mem_append.mp hw with hw₀ | hw₁
+      · exact ProjOutput.freshLoan hh (Or.inr ⟨ρ, Or.inl ⟨w, hw₀, hwc⟩⟩)
+      · exact ih (Or.inr ⟨ρ, Or.inl ⟨w, hw₁, hwc⟩⟩)
+    · rcases List.mem_append.mp hp with hp₀ | hp₁
+      · exact ProjOutput.freshLoan hh (Or.inr ⟨ρ, Or.inr ⟨p, hp₀, hpc⟩⟩)
+      · exact ih (Or.inr ⟨ρ, Or.inr ⟨p, hp₁, hpc⟩⟩)
+
+theorem ProjOutputList.freshSym {Ω : State} {τs : List Ty} {vs : List Val}
+    {A_out : RegionVar → List Val × List AbsProj} (h : ProjOutputList Ω τs vs A_out) {σ : SymId}
+    (hc : (∃ v ∈ vs, v.containsSym σ = Bool.true) ∨ AbsMap.containsSym A_out σ) :
+    Ω.FreshSym σ := by
+  induction h with
+  | nil =>
+    rcases hc with ⟨_, hv, _⟩ | ⟨_, ⟨_, hw, _⟩ | ⟨_, hp, _⟩⟩
+    · cases hv
+    · cases hw
+    · cases hp
+  | cons hh _ _ ih =>
+    rcases hc with ⟨v, hv, hvc⟩ | ⟨ρ, ⟨w, hw, hwc⟩ | ⟨p, hp, hpc⟩⟩
+    · rcases List.mem_cons.mp hv with rfl | hv'
+      · exact ProjOutput.freshSym hh (Or.inl hvc)
+      · exact ih (Or.inl ⟨v, hv', hvc⟩)
+    · rcases List.mem_append.mp hw with hw₀ | hw₁
+      · exact ProjOutput.freshSym hh (Or.inr ⟨ρ, Or.inl ⟨w, hw₀, hwc⟩⟩)
+      · exact ih (Or.inr ⟨ρ, Or.inl ⟨w, hw₁, hwc⟩⟩)
+    · rcases List.mem_append.mp hp with hp₀ | hp₁
+      · exact ProjOutput.freshSym hh (Or.inr ⟨ρ, Or.inr ⟨p, hp₀, hpc⟩⟩)
+      · exact ih (Or.inr ⟨ρ, Or.inr ⟨p, hp₁, hpc⟩⟩)
+
+theorem InitExtern.flatMut {Ω : State} {τ : Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExtern Ω τ A_ext) :
+    τ.flatMut = Bool.true := by
+  induction h with
+  | symbolic hnoBor => exact Ty.flatMut_of_hasBorrows_false hnoBor
+  | pair _ _ _ _ ih₀ ih₁ => simp [Ty.flatMut, ih₀, ih₁]
+  | shared hnoBor _ => simp [Ty.flatMut, Ty.flatMut_of_hasBorrows_false hnoBor]
+  | sharedOpaque _ hflat _ _ => simp [Ty.flatMut, hflat]
+  | «mut» hnoBor _ => simp [Ty.flatMut, hnoBor]
+  | symProj _ hflat _ _ _ => exact hflat
+
+theorem InitExtern.vals_in_abs {Ω : State} {τ : Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExtern Ω τ A_ext) :
+    ∀ ρ, ∀ w ∈ (A_ext ρ).1,
+      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧
+        (τ'.hasBorrows = Bool.false ∨
+         (τ'.hasBorrows = Bool.true ∧ τ'.flatMut = Bool.true ∧ τ'.noRefInRef = Bool.true)) ∧
+        Ω.FreshLoan ℓ) ∨
+      (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ') ∧ τ'.hasBorrows = Bool.false ∧ Ω.FreshLoan ℓ) := by
+  induction h with
+  | symbolic => intro _ _ hw; cases hw
+  | pair _ _ _ _ ih₀ ih₁ =>
+    intro ρ w hw
+    rcases List.mem_append.mp hw with hw₀ | hw₁
+    · exact ih₀ ρ w hw₀
+    · exact ih₁ ρ w hw₁
+  | @shared ρ₀ τ₀ ℓ₀ hnoBor hfl =>
+    intro ρ w hw
+    dsimp only at hw; split at hw
+    · simp only [List.mem_singleton] at hw; exact Or.inl ⟨ℓ₀, τ₀, hw, Or.inl hnoBor, hfl⟩
+    · cases hw
+  | @sharedOpaque ρ₀ τ₀ ℓ₀ hbor hflat hfl hnr =>
+    intro ρ w hw
+    dsimp only at hw; split at hw
+    · simp only [List.mem_singleton] at hw
+      exact Or.inl ⟨ℓ₀, τ₀, hw, Or.inr ⟨hbor, hflat, hnr⟩, hfl⟩
+    · cases hw
+  | @«mut» ρ₀ τ₀ ℓ₀ hnoBor hfl =>
+    intro ρ w hw
+    dsimp only at hw; split at hw
+    · simp only [List.mem_singleton] at hw; exact Or.inr ⟨ℓ₀, τ₀, hw, hnoBor, hfl⟩
+    · cases hw
+  | symProj =>
+    intro ρ w hw
+    dsimp only at hw; split at hw <;> cases hw
+
+theorem InitExtern.projs_in_abs {Ω : State} {τ : Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExtern Ω τ A_ext) :
+    ∀ ρ, ∀ p ∈ (A_ext ρ).2,
+      ∃ σ_ext τ', p = .projBorrows σ_ext τ' [ρ] ∧ τ'.hasBorrows = Bool.true ∧
+        τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true ∧ Ω.FreshSym σ_ext ∧
+        τ'.isSymProjHead = Bool.true ∧ τ'.noRefInRef = Bool.true := by
+  induction h with
+  | symbolic => intro _ _ hp; cases hp
+  | pair _ _ _ _ ih₀ ih₁ =>
+    intro ρ p hp
+    rcases List.mem_append.mp hp with hp₀ | hp₁
+    · exact ih₀ ρ p hp₀
+    · exact ih₁ ρ p hp₁
+  | shared | sharedOpaque | «mut» =>
+    intro _ p hp; dsimp only at hp; split at hp <;> cases hp
+  | @symProj τ₀ σ_ext hbor hflat hfresh hhead hnr =>
+    intro ρ p hp
+    dsimp only at hp; split at hp
+    · rename_i hreg
+      simp only [List.mem_singleton] at hp
+      exact ⟨σ_ext, τ₀, hp, hbor, hflat, hreg, hfresh, hhead, hnr⟩
+    · cases hp
+
+theorem InitExtern.freshLoan {Ω : State} {τ : Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExtern Ω τ A_ext) {ℓ : Loan}
+    (hc : AbsMap.containsLoan A_ext ℓ) : Ω.FreshLoan ℓ := by
+  rcases hc with ⟨ρ, ⟨w, hw, hwc⟩ | ⟨p, hp, hpc⟩⟩
+  · rcases InitExtern.vals_in_abs h ρ w hw with ⟨ℓ₀, τ', rfl, _, hfl⟩ | ⟨ℓ₀, τ', rfl, _, hfl⟩
+    · simp only [Val.containsLoan, beq_iff_eq] at hwc; exact hwc ▸ hfl
+    · simp only [Val.containsLoan, Bool.or_false, beq_iff_eq] at hwc; exact hwc ▸ hfl
+  · obtain ⟨_, _, rfl, _⟩ := InitExtern.projs_in_abs h ρ p hp
+    simp [AbsProj.containsLoan] at hpc
+
+theorem InitExtern.freshSym {Ω : State} {τ : Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExtern Ω τ A_ext) {σ : SymId}
+    (hc : AbsMap.containsSym A_ext σ) : Ω.FreshSym σ := by
+  rcases hc with ⟨ρ, ⟨w, hw, hwc⟩ | ⟨p, hp, hpc⟩⟩
+  · rcases InitExtern.vals_in_abs h ρ w hw with ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;>
+      simp [Val.containsSym] at hwc
+  · obtain ⟨σ_ext, _, rfl, _, _, _, hfs, _⟩ := InitExtern.projs_in_abs h ρ p hp
+    simp only [AbsProj.containsSym, beq_iff_eq] at hpc; exact hpc ▸ hfs
+
+theorem InitExtern.loansMut_nil {Ω : State} {τ : Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExtern Ω τ A_ext) (ρ : RegionVar) :
+    (A_ext ρ).1.flatMap Val.activeLoansMutData = [] ∧
+    (A_ext ρ).2.filterMap AbsProj.projLoansSlotData? = [] := by
+  constructor
+  · rw [List.flatMap_eq_nil_iff]
+    intro w hw
+    rcases InitExtern.vals_in_abs h ρ w hw with ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> rfl
+  · rw [List.filterMap_eq_nil_iff]
+    intro p hp
+    obtain ⟨_, _, rfl, _⟩ := InitExtern.projs_in_abs h ρ p hp
+    rfl
+
+theorem InitExternList.vals_in_abs {Ω : State} {τs : List Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExternList Ω τs A_ext) :
+    ∀ ρ, ∀ w ∈ (A_ext ρ).1,
+      (∃ ℓ τ', w = .borrowShr ℓ τ' ∧
+        (τ'.hasBorrows = Bool.false ∨
+         (τ'.hasBorrows = Bool.true ∧ τ'.flatMut = Bool.true ∧ τ'.noRefInRef = Bool.true)) ∧
+        Ω.FreshLoan ℓ) ∨
+      (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ') ∧ τ'.hasBorrows = Bool.false ∧ Ω.FreshLoan ℓ) := by
+  induction h with
+  | nil => intro _ _ hw; cases hw
+  | cons hh _ _ _ ih =>
+    intro ρ w hw
+    rcases List.mem_append.mp hw with hw₀ | hw₁
+    · exact InitExtern.vals_in_abs hh ρ w hw₀
+    · exact ih ρ w hw₁
+
+theorem InitExternList.projs_in_abs {Ω : State} {τs : List Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExternList Ω τs A_ext) :
+    ∀ ρ, ∀ p ∈ (A_ext ρ).2,
+      ∃ σ_ext τ', p = .projBorrows σ_ext τ' [ρ] ∧ τ'.hasBorrows = Bool.true ∧
+        τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true ∧ Ω.FreshSym σ_ext ∧
+        τ'.isSymProjHead = Bool.true ∧ τ'.noRefInRef = Bool.true := by
+  induction h with
+  | nil => intro _ _ hp; cases hp
+  | cons hh _ _ _ ih =>
+    intro ρ p hp
+    rcases List.mem_append.mp hp with hp₀ | hp₁
+    · exact InitExtern.projs_in_abs hh ρ p hp₀
+    · exact ih ρ p hp₁
+
+theorem InitExternList.freshLoan {Ω : State} {τs : List Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExternList Ω τs A_ext) {ℓ : Loan}
+    (hc : AbsMap.containsLoan A_ext ℓ) : Ω.FreshLoan ℓ := by
+  rcases hc with ⟨ρ, ⟨w, hw, hwc⟩ | ⟨p, hp, hpc⟩⟩
+  · rcases InitExternList.vals_in_abs h ρ w hw with ⟨_, _, rfl, _, hfl⟩ | ⟨_, _, rfl, _, hfl⟩
+    · simp only [Val.containsLoan, beq_iff_eq] at hwc; exact hwc ▸ hfl
+    · simp only [Val.containsLoan, Bool.or_false, beq_iff_eq] at hwc; exact hwc ▸ hfl
+  · obtain ⟨_, _, rfl, _⟩ := InitExternList.projs_in_abs h ρ p hp
+    simp [AbsProj.containsLoan] at hpc
+
+theorem InitExternList.freshSym {Ω : State} {τs : List Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExternList Ω τs A_ext) {σ : SymId}
+    (hc : AbsMap.containsSym A_ext σ) : Ω.FreshSym σ := by
+  rcases hc with ⟨ρ, ⟨w, hw, hwc⟩ | ⟨p, hp, hpc⟩⟩
+  · rcases InitExternList.vals_in_abs h ρ w hw with ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;>
+      simp [Val.containsSym] at hwc
+  · obtain ⟨σ_ext, _, rfl, _, _, _, hfs, _⟩ := InitExternList.projs_in_abs h ρ p hp
+    simp only [AbsProj.containsSym, beq_iff_eq] at hpc; exact hpc ▸ hfs
+
+theorem InitExternList.loansMut_nil {Ω : State} {τs : List Ty}
+    {A_ext : RegionVar → List Val × List AbsProj} (h : InitExternList Ω τs A_ext) (ρ : RegionVar) :
+    (A_ext ρ).1.flatMap Val.activeLoansMutData = [] ∧
+    (A_ext ρ).2.filterMap AbsProj.projLoansSlotData? = [] := by
+  induction h with
+  | nil => exact ⟨rfl, rfl⟩
+  | cons hh _ _ _ ih =>
+    have h₁ := InitExtern.loansMut_nil hh ρ
+    simp [List.flatMap_append, List.filterMap_append, h₁.1, h₁.2, ih.1, ih.2]
+
+theorem ProjInput.vals_in_abs {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs) :
+    ∀ u ∈ vals,
+      (∃ ℓ τ', u = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true) ∨
       (∃ ℓ τ', u = .borrowMut ℓ (.ignored τ')) := by
   induction h with
-  | ignore => intro _ hu; simp [Val.flattenProjInput] at hu
+  | ignore | symProj => intro _ hu; cases hu
   | pair _ _ ih₀ ih₁ =>
-    intro u hu; simp only [Val.flattenProjInput, List.mem_append] at hu
+    intro u hu; simp only [List.mem_append] at hu
     exact hu.elim (ih₀ u) (ih₁ u)
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih
   | @shared ℓ₀ τ₀ hnoBor =>
-    intro u hu; simp only [Val.flattenProjInput, List.mem_singleton] at hu
-    exact Or.inl ⟨ℓ₀, τ₀, hu, hnoBor⟩
+    intro u hu; simp only [List.mem_singleton] at hu
+    exact Or.inl ⟨ℓ₀, τ₀, hu, Ty.flatMut_of_hasBorrows_false hnoBor⟩
+  | @sharedOpaque ℓ₀ ρ_b _ τ_in _ hflat _ _ =>
+    intro u hu
+    split at hu
+    · simp only [List.mem_singleton] at hu
+      exact Or.inl ⟨ℓ₀, τ_in, hu, hflat⟩
+    · cases hu
   | @«mut» ℓ₀ _ τ₀ _ =>
-    intro u hu; simp only [Val.flattenProjInput, List.mem_singleton] at hu
+    intro u hu; simp only [List.mem_singleton] at hu
     exact Or.inr ⟨ℓ₀, τ₀, hu⟩
+  | @mutKeyPres ℓ₀ _ _ τ_in ρ_b _ _ _ _ _ _ =>
+    intro u hu
+    split at hu
+    · simp only [List.mem_singleton] at hu
+      exact Or.inr ⟨ℓ₀, τ_in, hu⟩
+    · cases hu
 
-theorem ProjInput.activeBorrowsMutData_tys {ρ : RegionVar} {v : Val} {τ : Ty} {v' : Val}
-    (hnn : tyNoNestedRef τ = Bool.true) (h : ProjInput ρ v τ v') :
-    (v'.flattenProjInput.flatMap Val.activeBorrowsMutData).map Prod.snd = τ.mutBorrowDataTysAt ρ := by
+theorem ProjInput.projs_in_abs {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs) :
+    ∀ p ∈ projs,
+      (∃ σ τ', p = .projBorrows σ τ' [ρ] ∧ τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true) ∨
+      (∃ ℓ σ_old τ', p = .keyPres ℓ σ_old τ' ∧ τ'.flatMut = Bool.true ∧ τ'.hasBorrows = Bool.true ∧
+        kpRegions ≠ [] ∧ (∀ r, τ'.containsRegion r = Bool.true → r ∈ kpRegions) ∧
+        .borrowMut ℓ (.ignored τ') ∈ vals) := by
   induction h with
-  | ignore hnoReg =>
-    simp [Val.flattenProjInput, Ty.mutBorrowDataTysAt_eq_nil_of_containsRegion_false hnoReg]
+  | ignore | shared | sharedOpaque | «mut» => intro _ hp; cases hp
   | pair _ _ ih₀ ih₁ =>
-    simp only [tyNoNestedRef, Bool.and_eq_true] at hnn
-    simp [Val.flattenProjInput, Ty.mutBorrowDataTysAt, ih₀ hnn.1, ih₁ hnn.2]
-  | shared hnoBor =>
-    simp [Val.flattenProjInput, Val.activeBorrowsMutData, Ty.mutBorrowDataTysAt,
-      Ty.mutBorrowDataTysAt_eq_nil_of_hasBorrows_false ρ hnoBor]
-  | «mut» _ =>
-    simp only [tyNoNestedRef, Bool.not_eq_true'] at hnn
-    simp [Val.flattenProjInput, Val.activeBorrowsMutData, Val.ty, Ty.mutBorrowDataTysAt,
-      Ty.mutBorrowDataTysAt_eq_nil_of_hasBorrows_false ρ hnn]
+    intro p hp; simp only [List.mem_append] at hp
+    rcases hp with hp₀ | hp₁
+    · rcases ih₀ p hp₀ with h | ⟨ℓ, σ, τ', rfl, hfl, hbor, hne, hcov, hm⟩
+      · exact Or.inl h
+      · exact Or.inr ⟨ℓ, σ, τ', rfl, hfl, hbor, hne, hcov, List.mem_append_left _ hm⟩
+    · rcases ih₁ p hp₁ with h | ⟨ℓ, σ, τ', rfl, hfl, hbor, hne, hcov, hm⟩
+      · exact Or.inl h
+      · exact Or.inr ⟨ℓ, σ, τ', rfl, hfl, hbor, hne, hcov, List.mem_append_right _ hm⟩
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih
+  | @mutKeyPres ℓ₀ σ_old _ τ_in ρ_b hkpNE _ hflat hbor hkpCov _ =>
+    intro p hp
+    split at hp
+    · rename_i hρ
+      simp only [List.mem_singleton] at hp
+      exact Or.inr ⟨ℓ₀, σ_old, τ_in, hp, hflat, hbor, hkpNE, hkpCov, by simp [hρ]⟩
+    · cases hp
+  | @symProj σ₀ _ τ₀ hreg hflat _ _ =>
+    intro p hp; simp only [List.mem_singleton] at hp
+    exact Or.inl ⟨σ₀, τ₀, hp, hflat, hreg⟩
 
-theorem ProjInputs.vals_in_abs {ρ : RegionVar} {vs : List Val} {τs : List Ty} {vs' : List Val}
-    (h : ProjInputs ρ vs τs vs') :
-    ∀ u ∈ vs'.flatMap Val.flattenProjInput,
-      (∃ ℓ τ', u = .borrowShr ℓ τ' ∧ τ'.hasBorrows = Bool.false) ∨
+private theorem ProjInput.vals_eq_nil_of_isPlainVal {ρ : RegionVar} {kpRegions : List RegionVar}
+    {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInput ρ kpRegions v τ vals projs) (hplain : v.isPlainVal = Bool.true) :
+    vals = [] := by
+  induction h with
+  | ignore | symProj => rfl
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Val.isPlainVal, Bool.and_eq_true] at hplain
+    simp [ih₀ hplain.1, ih₁ hplain.2]
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
+    simp only [Val.isPlainVal] at hplain
+    exact ih hplain
+  | shared | sharedOpaque | «mut» | mutKeyPres => simp [Val.isPlainVal] at hplain
+
+theorem ProjInput.vals_in_abs_of_wellTyped {Ω : State} {regions kpRegions : List RegionVar}
+    {ρ : RegionVar} {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
+    (ht : WellTypedArg Ω regions kpRegions v τ) (h : ProjInput ρ kpRegions v τ vals projs) :
+    ∀ u ∈ vals,
+      (∃ ℓ τ', u = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true ∧
+        ((τ'.hasBorrows = Bool.false ∧ ∃ h_l v_shr, Ω.lookup h_l = some (.loanShr ℓ v_shr) ∧
+          v_shr.isPlainVal = Bool.true ∧ v_shr.ty = τ') ∨
+         (τ'.hasBorrows = Bool.true ∧ ∃ h_l σ τ_sv, Ω.lookup h_l = some (.loanShr ℓ (.symB σ τ_sv)) ∧
+          EqUpToRegions τ_sv τ'))) ∨
+      (∃ ℓ τ', u = .borrowMut ℓ (.ignored τ') ∧ τ'.flatMut = Bool.true ∧
+        (τ'.hasBorrows = Bool.false ∨
+         (τ'.hasBorrows = Bool.true ∧ kpRegions ≠ [] ∧
+          ∃ σ_old, .keyPres ℓ σ_old τ' ∈ projs))) := by
+  induction h with
+  | ignore | symProj => intro _ hu; cases hu
+  | @pair v₀ v₁ τ₀ τ₁ vals₀ vals₁ projs₀ projs₁ h₀ h₁ ih₀ ih₁ =>
+    cases ht with
+    | symbolic _ hplain _ _ =>
+      intro u hu
+      have hnil₀ : vals₀ = [] := ProjInput.vals_eq_nil_of_isPlainVal h₀ (by simp [Val.isPlainVal] at hplain; exact hplain.1)
+      have hnil₁ : vals₁ = [] := ProjInput.vals_eq_nil_of_isPlainVal h₁ (by simp [Val.isPlainVal] at hplain; exact hplain.2)
+      simp [hnil₀, hnil₁] at hu
+    | pair ht₀ ht₁ =>
+      intro u hu; simp only [List.mem_append] at hu
+      rcases hu with hu₀ | hu₁
+      · rcases ih₀ ht₀ u hu₀ with h | ⟨ℓ, τ', rfl, hfl, hbr⟩
+        · exact Or.inl h
+        · refine Or.inr ⟨ℓ, τ', rfl, hfl, hbr.imp_right fun ⟨hb, hne, σ, hmem⟩ =>
+            ⟨hb, hne, σ, List.mem_append_left _ hmem⟩⟩
+      · rcases ih₁ ht₁ u hu₁ with h | ⟨ℓ, τ', rfl, hfl, hbr⟩
+        · exact Or.inl h
+        · refine Or.inr ⟨ℓ, τ', rfl, hfl, hbr.imp_right fun ⟨hb, hne, σ, hmem⟩ =>
+            ⟨hb, hne, σ, List.mem_append_right _ hmem⟩⟩
+  | @sumLeft v_in τ₁' τ₀ τ₁ vals_in projs_in h_in heq₁ _ ih =>
+    cases ht with
+    | symbolic _ hplain _ _ =>
+      intro u hu
+      have hnil : vals_in = [] := ProjInput.vals_eq_nil_of_isPlainVal h_in (by simp [Val.isPlainVal] at hplain; exact hplain)
+      simp [hnil] at hu
+    | sumLeft hti _ => exact ih hti
+  | @sumRight v_in τ₀' τ₀ τ₁ vals_in projs_in h_in heq₀ _ ih =>
+    cases ht with
+    | symbolic _ hplain _ _ =>
+      intro u hu
+      have hnil : vals_in = [] := ProjInput.vals_eq_nil_of_isPlainVal h_in (by simp [Val.isPlainVal] at hplain; exact hplain)
+      simp [hnil] at hu
+    | sumRight hti _ => exact ih hti
+  | @shared ℓ₀ τ₀ hnoBor =>
+    cases ht with
+    | symbolic hnoBorTy _ _ _ => simp [Ty.hasBorrows] at hnoBorTy
+    | shared _ _ hloan hplain _ hty =>
+      intro u hu; simp only [List.mem_singleton] at hu; subst hu
+      exact Or.inl ⟨ℓ₀, τ₀, rfl, Ty.flatMut_of_hasBorrows_false hnoBor,
+        Or.inl ⟨hnoBor, _, _, hloan, hplain, hty⟩⟩
+    | sharedOpaque _ hbor => rw [hbor] at hnoBor; cases hnoBor
+  | @sharedOpaque ℓ₀ ρ_b _ τ_in _ hflat hbor _ =>
+    cases ht with
+    | symbolic hnoBorTy _ _ _ => simp [Ty.hasBorrows] at hnoBorTy
+    | shared _ hnoBor => rw [hnoBor] at hbor; cases hbor
+    | sharedOpaque _ _ _ hloan _ heq_sv =>
+      intro u hu
+      split at hu
+      · simp only [List.mem_singleton] at hu; subst hu
+        exact Or.inl ⟨ℓ₀, τ_in, rfl, hflat, Or.inr ⟨hbor, _, _, _, hloan, heq_sv⟩⟩
+      · cases hu
+  | @«mut» ℓ₀ _ τ₀ hnoBor =>
+    cases ht with
+    | symbolic hnoBorTy _ _ _ => simp [Ty.hasBorrows] at hnoBorTy
+    | «mut» _ hnoBorTy _ _ _ =>
+      intro u hu; simp only [List.mem_singleton] at hu; subst hu
+      exact Or.inr ⟨ℓ₀, τ₀, rfl, Ty.flatMut_of_hasBorrows_false hnoBorTy, Or.inl hnoBorTy⟩
+    | mutKeyPres _ _ _ _ _ _ _ => simp [Val.hasNoBorrows] at hnoBor
+  | @mutKeyPres ℓ₀ σ_old _ τ_in ρ_b hkpNE _ hflat hbor _ _ =>
+    intro u hu
+    split at hu
+    · rename_i hρ
+      simp only [List.mem_singleton] at hu; subst hu
+      exact Or.inr ⟨ℓ₀, τ_in, rfl, hflat, Or.inr ⟨hbor, hkpNE, σ_old, by simp [hρ]⟩⟩
+    · cases hu
+
+theorem ProjInput.activeBorrowsMutData_eq_nil_of_hasMutBorrows_false
+    {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj}
+    (h : ProjInput ρ kpRegions v τ vals projs) (hnoMut : τ.hasMutBorrows = Bool.false) :
+    vals.flatMap Val.activeBorrowsMutData = [] := by
+  induction h with
+  | ignore | symProj => rfl
+  | pair _ _ ih₀ ih₁ =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnoMut
+    simp [List.flatMap_append, ih₀ hnoMut.1, ih₁ hnoMut.2]
+  | sumLeft _ _ _ ih =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnoMut
+    exact ih hnoMut.1
+  | sumRight _ _ _ ih =>
+    simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnoMut
+    exact ih hnoMut.2
+  | shared _ => rfl
+  | sharedOpaque _ _ _ _ => split <;> rfl
+  | «mut» _ | mutKeyPres _ _ _ _ _ _ => simp [Ty.hasMutBorrows] at hnoMut
+
+theorem ProjInput.containsLoan_vals {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs)
+    {ℓ : Loan} :
+    (∃ u ∈ vals, u.containsLoan ℓ = Bool.true) → v.containsLoan ℓ = Bool.true := by
+  induction h with
+  | ignore | symProj => rintro ⟨_, hu, _⟩; cases hu
+  | pair _ _ ih₀ ih₁ =>
+    rintro ⟨u, hu, huc⟩
+    rcases List.mem_append.mp hu with hu₀ | hu₁
+    · simp [Val.containsLoan, ih₀ ⟨u, hu₀, huc⟩]
+    · simp [Val.containsLoan, ih₁ ⟨u, hu₁, huc⟩]
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
+    rintro ⟨u, hu, huc⟩
+    simpa [Val.containsLoan] using ih ⟨u, hu, huc⟩
+  | shared _ =>
+    rintro ⟨u, hu, huc⟩; simp only [List.mem_singleton] at hu; subst hu; exact huc
+  | sharedOpaque _ _ _ _ =>
+    rintro ⟨u, hu, huc⟩
+    split at hu
+    · simp only [List.mem_singleton] at hu; subst hu; exact huc
+    · cases hu
+  | «mut» _ =>
+    rintro ⟨u, hu, huc⟩; simp only [List.mem_singleton] at hu; subst hu
+    simp only [Val.containsLoan, Bool.or_false] at huc
+    simp [Val.containsLoan, huc]
+  | mutKeyPres _ _ _ _ _ _ =>
+    rintro ⟨u, hu, huc⟩
+    split at hu
+    · simp only [List.mem_singleton] at hu; subst hu
+      simp only [Val.containsLoan, Bool.or_false] at huc
+      simp [Val.containsLoan, huc]
+    · cases hu
+
+theorem ProjInput.containsLoan_projs {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs)
+    {ℓ : Loan} :
+    (∃ p ∈ projs, p.containsLoan ℓ = Bool.true) → v.containsLoan ℓ = Bool.true := by
+  induction h with
+  | ignore | shared | sharedOpaque | «mut» => rintro ⟨_, hp, _⟩; cases hp
+  | pair _ _ ih₀ ih₁ =>
+    rintro ⟨p, hp, hpc⟩
+    rcases List.mem_append.mp hp with hp₀ | hp₁
+    · simp [Val.containsLoan, ih₀ ⟨p, hp₀, hpc⟩]
+    · simp [Val.containsLoan, ih₁ ⟨p, hp₁, hpc⟩]
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
+    rintro ⟨p, hp, hpc⟩
+    simpa [Val.containsLoan] using ih ⟨p, hp, hpc⟩
+  | mutKeyPres _ _ _ _ _ _ =>
+    rintro ⟨p, hp, hpc⟩
+    split at hp
+    · simp only [List.mem_singleton] at hp; subst hp
+      simp only [AbsProj.containsLoan] at hpc
+      simp [Val.containsLoan, hpc]
+    · cases hp
+  | symProj _ _ _ _ =>
+    rintro ⟨p, hp, hpc⟩; simp only [List.mem_singleton] at hp; subst hp
+    simp [AbsProj.containsLoan] at hpc
+
+theorem ProjInput.containsSym_projs {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs)
+    {σ : SymId} :
+    (∃ p ∈ projs, p.containsSym σ = Bool.true) → v.containsSym σ = Bool.true := by
+  induction h with
+  | ignore | shared | sharedOpaque | «mut» => rintro ⟨_, hp, _⟩; cases hp
+  | pair _ _ ih₀ ih₁ =>
+    rintro ⟨p, hp, hpc⟩
+    rcases List.mem_append.mp hp with hp₀ | hp₁
+    · simp [Val.containsSym, ih₀ ⟨p, hp₀, hpc⟩]
+    · simp [Val.containsSym, ih₁ ⟨p, hp₁, hpc⟩]
+  | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
+    rintro ⟨p, hp, hpc⟩
+    simpa [Val.containsSym] using ih ⟨p, hp, hpc⟩
+  | mutKeyPres _ _ _ _ _ _ =>
+    rintro ⟨p, hp, hpc⟩
+    split at hp
+    · simp only [List.mem_singleton] at hp; subst hp
+      simp only [AbsProj.containsSym] at hpc
+      simp [Val.containsSym, hpc]
+    · cases hp
+  | symProj _ _ _ _ =>
+    rintro ⟨p, hp, hpc⟩; simp only [List.mem_singleton] at hp; subst hp
+    exact hpc
+
+theorem ProjInputs.vals_in_abs {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
+    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ paramKP idx vs τs vals projs) :
+    ∀ u ∈ vals,
+      (∃ ℓ τ', u = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true) ∨
       (∃ ℓ τ', u = .borrowMut ℓ (.ignored τ')) := by
   induction h with
   | nil => intro _ hu; cases hu
   | cons hh _ ih =>
-    intro u hu; simp only [List.flatMap_cons, List.mem_append] at hu
+    intro u hu; simp only [List.mem_append] at hu
     exact hu.elim (ProjInput.vals_in_abs hh u) (ih u)
 
-theorem ProjInputs.activeBorrowsMutData_tys {Ω : State} {regions : List RegionVar}
-    {ρ : RegionVar} {vs vs' : List Val} {τs : List Ty}
-    (htyped : List.Forall₂ (WellTypedArg Ω regions) vs τs)
-    (h : ProjInputs ρ vs τs vs') :
-    ((vs'.flatMap Val.flattenProjInput).flatMap Val.activeBorrowsMutData).map Prod.snd =
-      τs.flatMap (fun τ => τ.mutBorrowDataTysAt ρ) := by
+theorem ProjInputs.projs_in_abs {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
+    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ paramKP idx vs τs vals projs) :
+    ∀ p ∈ projs,
+      (∃ σ τ', p = .projBorrows σ τ' [ρ] ∧ τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true) ∨
+      (∃ ℓ σ_old τ', p = .keyPres ℓ σ_old τ' ∧ τ'.flatMut = Bool.true ∧ τ'.hasBorrows = Bool.true ∧
+        (∀ r, τ'.containsRegion r = Bool.true → r ∈ paramKP.flatMap Prod.snd) ∧
+        .borrowMut ℓ (.ignored τ') ∈ vals) := by
+  induction h with
+  | nil => intro _ hp; cases hp
+  | cons hh _ ih =>
+    intro p hp; simp only [List.mem_append] at hp
+    rcases hp with hp₁ | hp₂
+    · rcases ProjInput.projs_in_abs hh p hp₁ with hpb | ⟨ℓ, σ, τ', rfl, hfl, hbor, _, hcov, hm⟩
+      · exact Or.inl hpb
+      · refine Or.inr ⟨ℓ, σ, τ', rfl, hfl, hbor, fun r hr => ?_, List.mem_append_left _ hm⟩
+        have hmem := hcov r hr
+        simp only [keyPresRegionsFor, List.mem_flatMap] at hmem ⊢
+        rcases hmem with ⟨⟨i, rs⟩, hi, hrs⟩
+        split at hrs
+        · exact ⟨(i, rs), hi, hrs⟩
+        · cases hrs
+    · rcases ih p hp₂ with hpb | ⟨ℓ, σ, τ', rfl, hfl, hbor, hcov, hm⟩
+      · exact Or.inl hpb
+      · exact Or.inr ⟨ℓ, σ, τ', rfl, hfl, hbor, hcov, List.mem_append_right _ hm⟩
+
+theorem ProjInputs.activeBorrowsMutData_eq_nil_of_hasMutBorrows_false
+    {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)} {idx : Nat}
+    {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ paramKP idx vs τs vals projs)
+    (hnoMut : ∀ τ ∈ τs, τ.hasMutBorrows = Bool.false) :
+    vals.flatMap Val.activeBorrowsMutData = [] := by
   induction h with
   | nil => rfl
   | cons hh _ ih =>
-    cases htyped with
-    | cons harg htl =>
-      simp [ProjInput.activeBorrowsMutData_tys (WellTypedArg.noNestedRef harg) hh, ih htl]
+    simp [List.flatMap_append,
+      ProjInput.activeBorrowsMutData_eq_nil_of_hasMutBorrows_false hh (hnoMut _ (.head _)),
+      ih (fun τ hτ => hnoMut τ (.tail _ hτ))]
+
+theorem ProjInputs.containsLoan_vals {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
+    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ paramKP idx vs τs vals projs) {ℓ : Loan}
+    (hu : ∃ u ∈ vals, u.containsLoan ℓ = Bool.true) :
+    ∃ v ∈ vs, v.containsLoan ℓ = Bool.true := by
+  induction h with
+  | nil => obtain ⟨_, hm, _⟩ := hu; cases hm
+  | cons hh _ ih =>
+    obtain ⟨u, hm, huc⟩ := hu
+    rcases List.mem_append.mp hm with hm₁ | hm₂
+    · exact ⟨_, .head _, ProjInput.containsLoan_vals hh ⟨u, hm₁, huc⟩⟩
+    · obtain ⟨v, hv, hvc⟩ := ih ⟨u, hm₂, huc⟩
+      exact ⟨v, .tail _ hv, hvc⟩
+
+theorem ProjInputs.containsLoan_projs {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
+    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ paramKP idx vs τs vals projs) {ℓ : Loan}
+    (hp : ∃ p ∈ projs, p.containsLoan ℓ = Bool.true) :
+    ∃ v ∈ vs, v.containsLoan ℓ = Bool.true := by
+  induction h with
+  | nil => obtain ⟨_, hm, _⟩ := hp; cases hm
+  | cons hh _ ih =>
+    obtain ⟨p, hm, hpc⟩ := hp
+    rcases List.mem_append.mp hm with hm₁ | hm₂
+    · exact ⟨_, .head _, ProjInput.containsLoan_projs hh ⟨p, hm₁, hpc⟩⟩
+    · obtain ⟨v, hv, hvc⟩ := ih ⟨p, hm₂, hpc⟩
+      exact ⟨v, .tail _ hv, hvc⟩
+
+theorem ProjInputs.containsSym_projs {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
+    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ paramKP idx vs τs vals projs) {σ : SymId}
+    (hp : ∃ p ∈ projs, p.containsSym σ = Bool.true) :
+    ∃ v ∈ vs, v.containsSym σ = Bool.true := by
+  induction h with
+  | nil => obtain ⟨_, hm, _⟩ := hp; cases hm
+  | cons hh _ ih =>
+    obtain ⟨p, hm, hpc⟩ := hp
+    rcases List.mem_append.mp hm with hm₁ | hm₂
+    · exact ⟨_, .head _, ProjInput.containsSym_projs hh ⟨p, hm₁, hpc⟩⟩
+    · obtain ⟨v, hv, hvc⟩ := ih ⟨p, hm₂, hpc⟩
+      exact ⟨v, .tail _ hv, hvc⟩
+
+/-! ### `InstSig.projPartitionOk` & `opaqueSharedRetOk` Pure Structural Lemmas -/
+
+private theorem perm_cons_eraseIdx_of_lt {α : Type} :
+    ∀ {xs : List α} {i : Nat} (hi : i < xs.length), xs.Perm (xs[i] :: xs.eraseIdx i)
+  | x :: xs, 0, _ => by simp
+  | x :: xs, i + 1, hi => by
+    simp only [List.getElem_cons_succ, List.eraseIdx_cons_succ]
+    exact (perm_cons_eraseIdx_of_lt (Nat.lt_of_succ_lt_succ hi)).cons x |>.trans
+      (List.Perm.swap _ _ _)
+
+private theorem findIdx?_eq_some_iff {α : Type} {p : α → Bool} {xs : List α} {i : Nat}
+    (h : xs.findIdx? p = some i) :
+    ∃ hi : i < xs.length, p (xs[i]'hi) = Bool.true := by
+  induction xs generalizing i with
+  | nil => simp at h
+  | cons x xs ih =>
+    simp only [List.findIdx?_cons] at h
+    cases hx : p x
+    · simp only [hx, Bool.false_eq_true, ↓reduceIte, Option.map_eq_some_iff] at h
+      rcases h with ⟨j, hj, rfl⟩
+      obtain ⟨hj_lt, hj_p⟩ := ih hj
+      exact ⟨Nat.succ_lt_succ hj_lt, hj_p⟩
+    · simp only [hx, ↓reduceIte, Option.some.injEq] at h
+      subst h
+      exact ⟨Nat.zero_lt_succ _, hx⟩
+
+private theorem forall₂_mem_left {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
+    (h : List.Forall₂ R xs ys) {a : α} (ha : a ∈ xs) : ∃ b ∈ ys, R a b := by
+  induction h with
+  | nil => cases ha
+  | cons hhd htl ih =>
+    rcases List.mem_cons.mp ha with rfl | ha'
+    · exact ⟨_, .head _, hhd⟩
+    · obtain ⟨b, hb, hr⟩ := ih ha'
+      exact ⟨b, .tail _ hb, hr⟩
+
+private theorem forall₂_mem_right {α β : Type} {R : α → β → Prop} {xs : List α} {ys : List β}
+    (h : List.Forall₂ R xs ys) {b : β} (hb : b ∈ ys) : ∃ a ∈ xs, R a b := by
+  induction h with
+  | nil => cases hb
+  | cons hhd htl ih =>
+    rcases List.mem_cons.mp hb with rfl | hb'
+    · exact ⟨_, .head _, hhd⟩
+    · obtain ⟨a, ha, hr⟩ := ih hb'
+      exact ⟨a, .tail _ ha, hr⟩
+
+theorem matchProjLists_exists_perm {bs ls : List (Ty × List RegionVar)}
+    (h : matchProjLists bs ls = Bool.true) :
+    ∃ ls', ls.Perm ls' ∧ List.Forall₂ (fun b l => projMaskMatch l.1 l.2 b.1 b.2 = Bool.true) bs ls' := by
+  induction bs generalizing ls with
+  | nil =>
+    cases ls with
+    | nil => exact ⟨[], .nil, .nil⟩
+    | cons _ _ => simp [matchProjLists] at h
+  | cons b bs ih =>
+    rcases b with ⟨τ', R'⟩
+    simp only [matchProjLists] at h
+    cases hfind : ls.findIdx? (fun (τ, R) => projMaskMatch τ R τ' R') with
+    | none => simp [hfind] at h
+    | some idx =>
+      simp only [hfind] at h
+      obtain ⟨hi, hp⟩ := findIdx?_eq_some_iff hfind
+      obtain ⟨ls'', hperm, hfa⟩ := ih h
+      refine ⟨ls[idx] :: ls'', (perm_cons_eraseIdx_of_lt hi).trans (hperm.cons _), .cons hp hfa⟩
+
+theorem matchProjLists_length_eq {bs ls : List (Ty × List RegionVar)}
+    (h : matchProjLists bs ls = Bool.true) : bs.length = ls.length := by
+  obtain ⟨ls', hperm, hfa⟩ := matchProjLists_exists_perm h
+  exact hfa.length_eq.trans hperm.length_eq.symm
+
+theorem matchProjLists_mem_left {bs ls : List (Ty × List RegionVar)}
+    (h : matchProjLists bs ls = Bool.true) {b : Ty × List RegionVar} (hb : b ∈ bs) :
+    ∃ l ∈ ls, projMaskMatch l.1 l.2 b.1 b.2 = Bool.true := by
+  obtain ⟨ls', hperm, hfa⟩ := matchProjLists_exists_perm h
+  obtain ⟨l, hl', hmatch⟩ := forall₂_mem_left hfa hb
+  exact ⟨l, hperm.mem_iff.mpr hl', hmatch⟩
+
+theorem matchProjLists_mem_right {bs ls : List (Ty × List RegionVar)}
+    (h : matchProjLists bs ls = Bool.true) {l : Ty × List RegionVar} (hl : l ∈ ls) :
+    ∃ b ∈ bs, projMaskMatch l.1 l.2 b.1 b.2 = Bool.true := by
+  obtain ⟨ls', hperm, hfa⟩ := matchProjLists_exists_perm h
+  obtain ⟨b, hb, hmatch⟩ := forall₂_mem_right hfa (hperm.mem_iff.mp hl)
+  exact ⟨b, hb, hmatch⟩
+
+theorem InstSig.projPartitionOk_mem {Ω : State} {inProjs : List AbsProj}
+    (h : InstSig.projPartitionOk Ω inProjs = Bool.true)
+    {σ : SymId} {τ' : Ty} {R' : List RegionVar}
+    (hmem : .projBorrows σ τ' R' ∈ inProjs) :
+    matchProjLists
+      (inProjs.filterMap fun | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none)
+      (Ω.abs.flatMap fun A => A.projs.filterMap fun | .projLoans σ' τ R => if σ' == σ then some (τ, R) else none | _ => none) = Bool.true := by
+  simp only [InstSig.projPartitionOk, List.all_eq_true, mem_dedupSymsAux, List.mem_filterMap,
+    List.not_mem_nil, not_false_eq_true, and_true] at h
+  apply h σ
+  exact ⟨.projBorrows σ τ' R', hmem, rfl⟩
+
+theorem InstSig.projPartitionOk_exists_perm {Ω : State} {inProjs : List AbsProj}
+    (h : InstSig.projPartitionOk Ω inProjs = Bool.true) (σ : SymId) :
+    let bs := inProjs.filterMap fun | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none
+    let ls := Ω.abs.flatMap fun A => A.projs.filterMap fun | .projLoans σ' τ R => if σ' == σ then some (τ, R) else none | _ => none
+    bs = [] ∨ ∃ ls', ls.Perm ls' ∧ List.Forall₂ (fun b l => projMaskMatch l.1 l.2 b.1 b.2 = Bool.true) bs ls' := by
+  dsimp only
+  cases hbs : inProjs.filterMap fun | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none with
+  | nil => exact Or.inl rfl
+  | cons hd tl =>
+    right
+    have hmem_bs : hd ∈ inProjs.filterMap fun | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none := by
+      rw [hbs]; exact List.mem_cons_self
+    rcases List.mem_filterMap.mp hmem_bs with ⟨p, hp, hpeq⟩
+    cases p with
+    | projBorrows σ' τ' R' =>
+      by_cases heq : σ' == σ
+      · have hσ : σ' = σ := eq_of_beq heq
+        subst hσ
+        have hm := InstSig.projPartitionOk_mem h hp
+        rw [hbs] at hm
+        exact matchProjLists_exists_perm hm
+      · simp [heq] at hpeq
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+      simp at hpeq
+
+theorem InstSig.projPartitionOk_match_projLoans {Ω : State} {inProjs : List AbsProj}
+    (h : InstSig.projPartitionOk Ω inProjs = Bool.true)
+    {σ : SymId} {τ' : Ty} {R' : List RegionVar}
+    (hmem : .projBorrows σ τ' R' ∈ inProjs) :
+    ∃ A ∈ Ω.abs, ∃ τ R, .projLoans σ τ R ∈ A.projs ∧ projMaskMatch τ R τ' R' = Bool.true := by
+  have hm := InstSig.projPartitionOk_mem h hmem
+  have hb_mem : (τ', R') ∈ inProjs.filterMap fun
+      | .projBorrows σ' τ' R' => if σ' == σ then some (τ', R') else none | _ => none := by
+    simp only [List.mem_filterMap]
+    exact ⟨.projBorrows σ τ' R', hmem, by simp⟩
+  obtain ⟨⟨τ, R⟩, hl_mem, hmatch⟩ := matchProjLists_mem_left hm hb_mem
+  simp only [List.mem_flatMap, List.mem_filterMap] at hl_mem
+  obtain ⟨A, hA, p, hp, hpeq⟩ := hl_mem
+  cases p with
+  | projLoans σ' τ₁ R₁ =>
+    by_cases heq : σ' == σ
+    · simp only [heq, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at hpeq
+      have hσ : σ' = σ := eq_of_beq heq
+      rcases hpeq with ⟨rfl, rfl⟩
+      exact ⟨A, hA, τ₁, R₁, hσ ▸ hp, hmatch⟩
+    · simp [heq] at hpeq
+  | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    simp at hpeq
+
+theorem opaqueSharedRetOk_forall₂ {argVals : List Val} {paramTys : List Ty} {retTy : Ty}
+    (h : opaqueSharedRetOk argVals paramTys retTy = Bool.true) :
+    List.Forall₂ (fun v τ => opaqueSharedRetArgOk v τ retTy = Bool.true) argVals paramTys := by
+  induction argVals generalizing paramTys with
+  | nil =>
+    cases paramTys with
+    | nil => exact .nil
+    | cons _ _ => simp [opaqueSharedRetOk] at h
+  | cons v vs ih =>
+    cases paramTys with
+    | nil => simp [opaqueSharedRetOk] at h
+    | cons τ τs =>
+      simp only [opaqueSharedRetOk, Bool.and_eq_true] at h
+      exact .cons h.1 (ih h.2)
+
+theorem opaqueSharedRetArgOk_sharedOpaque {ℓ : Loan} {τ_b τ_in retTy : Ty} {ρ_b : RegionVar}
+    (h : opaqueSharedRetArgOk (.borrowShr ℓ τ_b) (.ref ρ_b τ_in) retTy = Bool.true)
+    (hbor : τ_in.hasBorrows = Bool.true) :
+    ∀ r ∈ τ_in.allRegions, r = ρ_b ∨ retTy.containsRegion r = Bool.false := by
+  simp only [opaqueSharedRetArgOk, hbor, ↓reduceIte, List.all_eq_true, Bool.or_eq_true,
+    beq_iff_eq, Bool.not_eq_true'] at h
+  exact h
 
 /-! ## 3. `FinalSym` and `InstSig` Pure Structure -/
 
@@ -561,74 +1936,311 @@ theorem FunDecl.finalSymState_unnamed_none (fd : FunDecl) (v_out : Val) (A_sig :
   rfl
 
 theorem FinalSym.lookup?_param_bot {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ Ω' Ω₁ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ Ω' Ω₁ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀)
     (hfinal : FinalSym fd absIds A_ext Ω₀ Ω' Ω₁)
     {x : LLBC.Var} {τ : Ty} (hmem : (x, τ) ∈ fd.params) :
     Ω₁ (.var x) = some (.bot τ) := by
-  cases hfinal; exact FunDecl.finalSymState_param_bot (InitSym.nodup_vars hinit) hmem _ _
+  cases hfinal <;> exact FunDecl.finalSymState_param_bot (InitSym.nodup_vars hinit) hmem _ _
 
 theorem FinalSym.lookup?_local_bot {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {paramVals : List Val} {Ω₀ Ω' Ω₁ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {paramVals : List Val} {Ω₀ Ω' Ω₁ : State}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀)
     (hfinal : FinalSym fd absIds A_ext Ω₀ Ω' Ω₁)
     {x : LLBC.Var} {τ : Ty} (hmem : (x, τ) ∈ fd.locals) :
     Ω₁ (.var x) = some (.bot τ) := by
-  cases hfinal; exact FunDecl.finalSymState_local_bot (InitSym.nodup_vars hinit) hmem _ _
+  cases hfinal <;> exact FunDecl.finalSymState_local_bot (InitSym.nodup_vars hinit) hmem _ _
 
 theorem FinalSym.lookup?_unnamed_none {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {Ω₀ Ω' Ω₁ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω₁ : State}
     (hfinal : FinalSym fd absIds A_ext Ω₀ Ω' Ω₁) (u : Unnamed) :
     Ω₁ (.unnamed u) = none := by
-  cases hfinal; exact FunDecl.finalSymState_unnamed_none fd _ _ u
+  cases hfinal <;> exact FunDecl.finalSymState_unnamed_none fd _ _ u
 
 theorem FinalSym.lookup?_other {fd : FunDecl} {absIds : List AbsId}
-    {A_ext : RegionVar → List Val} {Ω₀ Ω' Ω₁ : State}
+    {A_ext : RegionVar → List Val × List AbsProj} {Ω₀ Ω' Ω₁ : State}
     (hfinal : FinalSym fd absIds A_ext Ω₀ Ω' Ω₁) {x : LLBC.Var}
     (hret : x ≠ fd.retVar) (hp : x ∉ fd.params.map Prod.fst) (hl : x ∉ fd.locals.map Prod.fst) :
     Ω₁ (.var x) = none := by
-  cases hfinal; exact FunDecl.finalSymState_other hret hp hl _ _
+  cases hfinal <;> exact FunDecl.finalSymState_other hret hp hl _ _
+
+private theorem lookupRegionAbsId?_mem_inj :
+    ∀ {ids : List AbsId} {rs : List RegionVar},
+      ids.length = rs.length → ids.Nodup → rs.Nodup →
+      (∀ r ∈ rs, ∃ id ∈ ids, lookupRegionAbsId? (ids.zip rs) r = some id) ∧
+      (∀ r₁ ∈ rs, ∀ r₂ ∈ rs, ∀ id,
+        lookupRegionAbsId? (ids.zip rs) r₁ = some id →
+        lookupRegionAbsId? (ids.zip rs) r₂ = some id → r₁ = r₂)
+  | [], [], _, _, _ => ⟨(fun _ h => by cases h), (fun _ h => by cases h)⟩
+  | id :: ids, r :: rs, hlen, hidNd, hrNd => by
+    simp only [List.length_cons, Nat.succ.injEq] at hlen
+    simp only [List.nodup_cons] at hidNd hrNd
+    have ih := lookupRegionAbsId?_mem_inj hlen hidNd.2 hrNd.2
+    refine ⟨?_, ?_⟩
+    · intro x hx
+      rcases List.mem_cons.mp hx with rfl | hx_rs
+      · exact ⟨id, List.mem_cons_self, by simp [lookupRegionAbsId?]⟩
+      · have hne : (r == x) = Bool.false := beq_false_of_ne (fun h => hrNd.1 (h ▸ hx_rs))
+        obtain ⟨id', hid', hlk⟩ := ih.1 x hx_rs
+        refine ⟨id', List.mem_cons_of_mem _ hid', ?_⟩
+        simp only [lookupRegionAbsId?, List.zip_cons_cons, List.findSome?_cons, hne,
+          Bool.false_eq_true, ↓reduceIte]
+        exact hlk
+    · intro x₁ hx₁ x₂ hx₂ id₀ hlk₁ hlk₂
+      rcases List.mem_cons.mp hx₁ with rfl | hx₁_rs <;> rcases List.mem_cons.mp hx₂ with rfl | hx₂_rs
+      · rfl
+      · have hne : (x₁ == x₂) = Bool.false := beq_false_of_ne (fun h => hrNd.1 (h ▸ hx₂_rs))
+        simp only [lookupRegionAbsId?, List.zip_cons_cons, List.findSome?_cons, beq_self_eq_true,
+          ↓reduceIte, Option.some.injEq] at hlk₁
+        simp only [lookupRegionAbsId?, List.zip_cons_cons, List.findSome?_cons, hne,
+          Bool.false_eq_true, ↓reduceIte] at hlk₂
+        obtain ⟨id', hid', hlk'⟩ := ih.1 x₂ hx₂_rs
+        dsimp only [lookupRegionAbsId?] at hlk'
+        rw [hlk'] at hlk₂; cases hlk₂; cases hlk₁; exact False.elim (hidNd.1 hid')
+      · have hne : (x₂ == x₁) = Bool.false := beq_false_of_ne (fun h => hrNd.1 (h ▸ hx₁_rs))
+        simp only [lookupRegionAbsId?, List.zip_cons_cons, List.findSome?_cons, hne,
+          Bool.false_eq_true, ↓reduceIte] at hlk₁
+        simp only [lookupRegionAbsId?, List.zip_cons_cons, List.findSome?_cons, beq_self_eq_true,
+          ↓reduceIte, Option.some.injEq] at hlk₂
+        obtain ⟨id', hid', hlk'⟩ := ih.1 x₁ hx₁_rs
+        dsimp only [lookupRegionAbsId?] at hlk'
+        rw [hlk'] at hlk₁; cases hlk₁; cases hlk₂; exact False.elim (hidNd.1 hid')
+      · have hne₁ : (r == x₁) = Bool.false := beq_false_of_ne (fun h => hrNd.1 (h ▸ hx₁_rs))
+        have hne₂ : (r == x₂) = Bool.false := beq_false_of_ne (fun h => hrNd.1 (h ▸ hx₂_rs))
+        simp only [lookupRegionAbsId?, List.zip_cons_cons, List.findSome?_cons, hne₁,
+          Bool.false_eq_true, ↓reduceIte] at hlk₁
+        simp only [lookupRegionAbsId?, List.zip_cons_cons, List.findSome?_cons, hne₂,
+          Bool.false_eq_true, ↓reduceIte] at hlk₂
+        exact ih.2 x₁ hx₁_rs x₂ hx₂_rs id₀ hlk₁ hlk₂
+
+theorem buildNestedAbsList_absId_mem
+    {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    (hlen : absIds.length = regions.length) (hlenPipe : pipeIds.length = nestedInner.length)
+    (hnd : (absIds ++ pipeIds).Nodup) (hndReg : regions.Nodup) (hndNested : nestedInner.Nodup)
+    {A : RegionAbs}
+    (hA : A ∈ buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+      pipeChildTys mainChildTys) :
+    A.absId ∈ absIds ++ pipeIds := by
+  have hndSplit := List.nodup_append.mp hnd
+  have hm := (lookupRegionAbsId?_mem_inj hlen hndSplit.1 hndReg).1
+  have hp := (lookupRegionAbsId?_mem_inj hlenPipe hndSplit.2.1 hndNested).1
+  simp only [buildNestedAbsList, List.mem_flatMap] at hA
+  rcases hA with ⟨ρ, hρ, hmem⟩
+  split at hmem
+  · rename_i hnest
+    have hρ_nest : ρ ∈ nestedInner := List.contains_iff_mem.mp hnest
+    obtain ⟨id_m, hid_m, hlk_m⟩ := hm ρ hρ
+    obtain ⟨id_p, hid_p, hlk_p⟩ := hp ρ hρ_nest
+    simp only [List.mem_cons, List.not_mem_nil, or_false] at hmem
+    rcases hmem with rfl | rfl <;> simp [hlk_m, hlk_p, hid_m, hid_p]
+  · obtain ⟨id_m, hid_m, hlk_m⟩ := hm ρ hρ
+    simp only [List.mem_singleton] at hmem; subst hmem
+    simp [hlk_m, hid_m]
+
+private theorem flatMap_nodup_of_nodup {α β : Type} {f : α → List β} :
+    ∀ {xs : List α}, xs.Nodup → (∀ x ∈ xs, (f x).Nodup) →
+    (∀ x ∈ xs, ∀ y ∈ xs, x ≠ y → ∀ b ∈ f x, b ∉ f y) →
+    (xs.flatMap f).Nodup
+  | [], _, _, _ => .nil
+  | x :: xs, hnd, hfx, hdisj => by
+    simp only [List.nodup_cons] at hnd
+    simp only [List.flatMap_cons, List.nodup_append]
+    refine ⟨hfx x List.mem_cons_self, flatMap_nodup_of_nodup hnd.2
+        (fun y hy => hfx y (List.mem_cons_of_mem _ hy))
+        (fun a ha b hb hne => hdisj a (List.mem_cons_of_mem _ ha) b (List.mem_cons_of_mem _ hb) hne),
+      ?_⟩
+    intro b hbx c hcy heq
+    subst heq
+    rw [List.mem_flatMap] at hcy
+    rcases hcy with ⟨y, hy, hby⟩
+    exact hdisj x List.mem_cons_self y (List.mem_cons_of_mem _ hy)
+      (fun heq => hnd.1 (heq ▸ hy)) b hbx hby
+
+private theorem list_nodup_filter {α : Type} (p : α → Bool) :
+    ∀ {xs : List α}, xs.Nodup → (xs.filter p).Nodup
+  | [], _ => .nil
+  | x :: xs, hnd => by
+    simp only [List.nodup_cons] at hnd
+    simp only [List.filter_cons]
+    split
+    · exact List.nodup_cons.mpr ⟨fun h => hnd.1 (List.mem_filter.mp h).1, list_nodup_filter p hnd.2⟩
+    · exact list_nodup_filter p hnd.2
+
+theorem buildNestedAbsList_absId_nodup
+    (regions nestedInner : List RegionVar) (absIds pipeIds : List AbsId)
+    (outerOf : RegionVar → List RegionVar)
+    (pipeVals : RegionVar → List Val) (pipeProjs : RegionVar → List AbsProj)
+    (mainVals : RegionVar → List Val) (mainProjs : RegionVar → List AbsProj)
+    (hlen : absIds.length = regions.length) (hlenPipe : pipeIds.length = nestedInner.length)
+    (hnd : (absIds ++ pipeIds).Nodup) (hndReg : regions.Nodup) (hndNested : nestedInner.Nodup)
+    (pipeChildTys : RegionVar → List DataTy := fun _ => [])
+    (mainChildTys : RegionVar → List DataTy := fun _ => []) :
+    ((buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+      pipeChildTys mainChildTys).map
+      RegionAbs.absId).Nodup := by
+  have hndSplit := List.nodup_append.mp hnd
+  have hm := lookupRegionAbsId?_mem_inj hlen hndSplit.1 hndReg
+  have hp := lookupRegionAbsId?_mem_inj hlenPipe hndSplit.2.1 hndNested
+  have hdisj := hndSplit.2.2
+  rw [buildNestedAbsList, List.map_flatMap]
+  refine flatMap_nodup_of_nodup hndReg ?_ ?_
+  · intro ρ hρ
+    obtain ⟨id_m, hid_m, hlk_m⟩ := hm.1 ρ hρ
+    split
+    · rename_i hnest
+      have hρ_nest : ρ ∈ nestedInner := List.contains_iff_mem.mp hnest
+      obtain ⟨id_p, hid_p, hlk_p⟩ := hp.1 ρ hρ_nest
+      simp only [List.map_cons, List.map_nil, List.nodup_cons, List.mem_singleton, List.not_mem_nil,
+        List.nodup_nil, not_false_eq_true, and_true, hlk_m, hlk_p, Option.getD_some]
+      exact fun (heq : id_p = id_m) => hdisj id_m hid_m id_p hid_p heq.symm
+    · simp
+  · intro ρ₁ hρ₁ ρ₂ hρ₂ hne a ha₁ ha₂
+    obtain ⟨id_m₁, hid_m₁, hlk_m₁⟩ := hm.1 ρ₁ hρ₁
+    obtain ⟨id_m₂, hid_m₂, hlk_m₂⟩ := hm.1 ρ₂ hρ₂
+    have parseElem : ∀ {ρ : RegionVar} {id_m : AbsId},
+        ρ ∈ regions → id_m ∈ absIds → lookupRegionAbsId? (absIds.zip regions) ρ = some id_m →
+        a ∈ (if nestedInner.contains ρ = Bool.true then
+            [{ absId := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0, regions := [ρ],
+               vals := pipeVals ρ, projs := pipeProjs ρ,
+               waitsOn := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip regions)),
+               childOutTys := pipeChildTys ρ },
+             { absId := (lookupRegionAbsId? (absIds.zip regions) ρ).getD 0, regions := [ρ],
+               vals := mainVals ρ, projs := mainProjs ρ,
+               waitsOn := [(lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0],
+               childOutTys := mainChildTys ρ }]
+          else
+            [{ absId := (lookupRegionAbsId? (absIds.zip regions) ρ).getD 0, regions := [ρ],
+               vals := mainVals ρ, projs := mainProjs ρ, waitsOn := [],
+               childOutTys := mainChildTys ρ }]).map RegionAbs.absId →
+        (a = id_m ∧ id_m ∈ absIds ∧ lookupRegionAbsId? (absIds.zip regions) ρ = some id_m) ∨
+        (∃ id_p ∈ pipeIds, ρ ∈ nestedInner ∧ a = id_p ∧
+          lookupRegionAbsId? (pipeIds.zip nestedInner) ρ = some id_p) := by
+      intro ρ id_m _ hid_m hlk_m ha
+      split at ha
+      · rename_i hnest
+        have hρn : ρ ∈ nestedInner := List.contains_iff_mem.mp hnest
+        obtain ⟨id_p, hid_p, hlk_p⟩ := hp.1 ρ hρn
+        simp only [List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil, or_false,
+          hlk_m, hlk_p, Option.getD_some] at ha
+        rcases ha with rfl | rfl
+        · exact .inr ⟨a, hid_p, hρn, rfl, hlk_p⟩
+        · exact .inl ⟨rfl, hid_m, hlk_m⟩
+      · simp only [List.map_cons, List.map_nil, List.mem_singleton, hlk_m, Option.getD_some] at ha
+        exact .inl ⟨ha, hid_m, hlk_m⟩
+    rcases parseElem hρ₁ hid_m₁ hlk_m₁ ha₁ with ⟨rfl, hid₁, hlk₁⟩ | ⟨id_p₁, hid_p₁, hρn₁, rfl, hlk_p₁⟩ <;>
+    rcases parseElem hρ₂ hid_m₂ hlk_m₂ ha₂ with ⟨heq, hid₂, hlk₂⟩ | ⟨id_p₂, hid_p₂, hρn₂, heq, hlk_p₂⟩
+    · subst heq; exact hne (hm.2 ρ₁ hρ₁ ρ₂ hρ₂ a hlk₁ hlk₂)
+    · subst heq; exact hdisj a hid₁ a hid_p₂ rfl
+    · subst heq; exact hdisj a hid₂ a hid_p₁ rfl
+    · subst heq; exact hne (hp.2 ρ₁ hρn₁ ρ₂ hρn₂ a hlk_p₁ hlk_p₂)
 
 theorem InstSig.abs_nodup {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
-    {argVals : List Val} {retTy : Ty} {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
+    {argVals : List Val} {retTy : Ty} {paramKP : List (Nat × List RegionVar)}
+    {As : List RegionAbs} {v_out : Val}
+    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out) :
     (As.map RegionAbs.absId).Nodup := by
   cases hinst with
-  | @mk A_in A_out absIds _ hlen hnodupAbs _ _ _ _ _ _ =>
+  | @mk A_in A_out absIds _ hlen hnodupAbs _ _ _ _ _ _ _ _ =>
     have hmap : (((absIds.zip regions).map (fun (id, ρ) =>
         ({ absId := id, regions := [ρ],
-           vals := (A_in ρ).flatMap Val.flattenProjInput ++ A_out ρ } : RegionAbs))).map
+           vals := (A_in ρ).1 ++ (A_out ρ).1,
+           projs := (A_in ρ).2 ++ (A_out ρ).2 } : RegionAbs))).map
         RegionAbs.absId) = absIds := by
       rw [List.map_map]
       exact map_fst_zip_eq_left hlen
     rw [hmap]
     exact hnodupAbs
+  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs _ _ _ _ _ _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
+    exact buildNestedAbsList_absId_nodup regions _ absIds pipeIds _ _ _ _ _
+      hlen hlenPipe hndAbs hndReg (list_nodup_filter _ hndReg) pipeChildTys mainChildTys
 
 theorem InstSig.freshAbs {Ω : State} {regions : List RegionVar}
-    {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
+    {paramKP : List (Nat × List RegionVar)} {As : List RegionAbs} {v_out : Val}
+    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out) :
     ∀ A ∈ As, Ω.FreshAbsId A.absId := by
   cases hinst with
-  | mk _ _ hfresh _ _ _ _ _ =>
+  | mk _ _ hfresh _ _ _ _ _ _ _ =>
     intro A hA
     rcases List.mem_map.mp hA with ⟨⟨id, ρ⟩, hz, rfl⟩
     exact hfresh id (List.of_mem_zip hz).1
+  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs hfresh _ _ _ _ _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
+    intro A hA
+    exact hfresh A.absId (buildNestedAbsList_absId_mem (pipeChildTys := pipeChildTys)
+      (mainChildTys := mainChildTys) hlen hlenPipe hndAbs hndReg
+      (list_nodup_filter _ hndReg) hA)
 
 theorem InstSig.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
-    {argVals : List Val} {retTy : Ty} {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
-    ∃ (absIds : List AbsId) (A_in A_out : RegionVar → List Val),
+    {argVals : List Val} {retTy : Ty} {paramKP : List (Nat × List RegionVar)}
+    {As : List RegionAbs} {v_out : Val}
+    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out)
+    (hnested : nestedInnerRegionsOf regions paramTys retTy = []) :
+    ∃ (absIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj),
       absIds.length = regions.length ∧ absIds.Nodup ∧
       (∀ id ∈ absIds, Ω.FreshAbsId id) ∧
-      List.Forall₂ (WellTypedArg Ω regions) argVals paramTys ∧
-      (∀ ρ ∈ regions, ProjInputs ρ argVals paramTys (A_in ρ)) ∧
+      WellTypedArgs Ω regions paramKP 0 argVals paramTys ∧
+      (∀ ρ ∈ regions, ProjInputs ρ paramKP 0 argVals paramTys (A_in ρ).1 (A_in ρ).2) ∧
       ProjOutput Ω retTy v_out A_out ∧
+      (∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
+        ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr)) ∧
       (∀ v ∈ argVals, ∀ ℓ, v_out.containsLoan ℓ = Bool.true → v.containsLoan ℓ = Bool.false) ∧
+      InstSig.projPartitionOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true ∧
+      opaqueSharedRetOk argVals paramTys retTy = Bool.true ∧
       As = (absIds.zip regions).map (fun (id, ρ) =>
-        { absId := id, regions := [ρ], vals := (A_in ρ).flatMap Val.flattenProjInput ++ A_out ρ }) := by
+        { absId := id
+          regions := [ρ]
+          vals := (A_in ρ).1 ++ (A_out ρ).1
+          projs := (A_in ρ).2 ++ (A_out ρ).2 }) := by
   cases hinst with
-  | @mk A_in A_out absIds _ hlen hnd hf ht hin hout _ hdisj =>
-    exact ⟨absIds, A_in, A_out, hlen, hnd, hf, ht, hin, hout, hdisj, rfl⟩
+  | @mk A_in A_out absIds _ hlen hnd hf ht hin hout hshr hdisj hpart hopaque =>
+    exact ⟨absIds, A_in, A_out, hlen, hnd, hf, ht, hin, hout, hshr, hdisj, hpart, hopaque, rfl⟩
+  | @mkNested _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    exact False.elim (hne hnested)
+
+theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
+    {argVals : List Val} {retTy : Ty} {paramKP : List (Nat × List RegionVar)}
+    {As : List RegionAbs} {v_out : Val}
+    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out)
+    (hnested : nestedInnerRegionsOf regions paramTys retTy ≠ []) :
+    ∃ (absIds pipeIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj)
+      (A_in_dir A_in_nest : RegionVar → List Val)
+      (P_in P_out : RegionVar → List AbsProj)
+      (pipeChildTys mainChildTys : RegionVar → List DataTy),
+      hasSelfNestedMutTys paramTys retTy = Bool.false ∧
+      regions.Nodup ∧
+      absIds.length = regions.length ∧
+      pipeIds.length = (nestedInnerRegionsOf regions paramTys retTy).length ∧
+      (absIds ++ pipeIds).Nodup ∧
+      (∀ id ∈ absIds ++ pipeIds, Ω.FreshAbsId id) ∧
+      WellTypedArgsNested Ω regions paramKP 0 argVals paramTys ∧
+      (∀ ρ ∈ regions, ProjInputsNested ρ paramKP 0 argVals paramTys
+        (A_in_dir ρ) (A_in_nest ρ) (A_in ρ).2 (P_in ρ)) ∧
+      (∀ ρ ∈ regions, (A_in ρ).1 = A_in_dir ρ ++ A_in_nest ρ) ∧
+      ProjOutputNested Ω retTy v_out A_out P_out ∧
+      (∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
+        ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr)) ∧
+      (∀ v ∈ argVals, ∀ ℓ, v_out.containsLoan ℓ = Bool.true → v.containsLoan ℓ = Bool.false) ∧
+      InstSig.projPartitionOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true ∧
+      opaqueSharedRetOk argVals paramTys retTy = Bool.true ∧
+      wellShapedNested2Sig regions paramTys retTy paramKP = Bool.true ∧
+      nestedArgMutOrderOk regions argVals paramTys = Bool.true ∧
+      As = buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
+        (outerRegionsOfInnerTys paramTys retTy)
+        (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
+        (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
+        pipeChildTys mainChildTys := by
+  cases hinst with
+  | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnil =>
+    exact False.elim (hnested hnil)
+  | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ hself hndReg hlen hlenPipe hndAbs
+      hf ht hin hA_in_vals hout hshr hdisj hpart hopaque _ hws2 hord pipeChildTys mainChildTys =>
+    exact ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
+      hself, hndReg, hlen, hlenPipe, hndAbs,
+      hf, ht, hin, hA_in_vals, hout, hshr, hdisj, hpart, hopaque, hws2, hord, rfl⟩
 
 /-! ## 4. `BorrowChecksSem` & `BorrowChecksITree` Region Compatibility -/
 

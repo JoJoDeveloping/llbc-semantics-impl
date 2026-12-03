@@ -72,7 +72,19 @@ inductive ToAbs : Val → List RegionAbs → Prop where
       ToAbs (.borrowMut ℓ v)
         [{ absId := absId
            regions := regions
-           vals := .borrowMut ℓ (.ignored τ) :: As.flatMap RegionAbs.vals }]
+           vals := .borrowMut ℓ (.ignored τ) :: As.flatMap RegionAbs.vals
+           projs := As.flatMap RegionAbs.projs }]
+
+  /-- `ToAbs-SymB`: `τ.flatMut = true` and `τ.isFlatSymForget = true` implies
+      `⊢ symB σ τ ≺_{to-abs} A { ∅; [proj_borrows σ τ [ρ] | ρ ∈ τ.distinctRegions] }`. -/
+  | symB (absId : AbsId) (regions : List RegionVar) (σ : SymId) (τ : Ty)
+      (hflat : τ.flatMut = Bool.true)
+      (hforget : τ.isFlatSymForget = Bool.true) :
+      ToAbs (.symB σ τ)
+        [{ absId := absId
+           regions := regions
+           vals := []
+           projs := τ.distinctRegions.map (fun ρ => .projBorrows σ τ [ρ]) }]
 
 /-- Every `ToAbs` derivation produces region abstractions with pairwise distinct `absId`s. -/
 theorem ToAbs.nodup_absId {v : Val} {As : List RegionAbs} (h : ToAbs v As) :
@@ -87,20 +99,128 @@ theorem ToAbs.nodup_absId {v : Val} {As : List RegionAbs} (h : ToAbs v As) :
     intro a ha b hb hEq
     subst hEq
     exact hdisj a ha hb
-  | sharedBorrow | sharedLoan | mutLoan | mutBorrow => simp
+  | sharedBorrow | sharedLoan | mutLoan | mutBorrow | symB => simp
+
+/-! ## Raw-Pointer Region-Absence Predicates (`Ty.noRawPtrRegions`) -/
+
+mutual
+/-- Whether `τs : LLBC.TyList` contains no region variables anywhere (including under `.rawPtr`). -/
+def llbcListHasNoRegions : LLBC.TyList → Bool
+  | .nil => Bool.true
+  | .cons τ τs => llbcHasNoRegions τ && llbcListHasNoRegions τs
+
+/-- Whether `s : LLBC.AdtSpec` contains no region variables anywhere (including under `.rawPtr`). -/
+def llbcAdtHasNoRegions : LLBC.AdtSpec → Bool
+  | .mk _ args _ _ _ rs _ => rs.isEmpty && llbcListHasNoRegions args
+
+/-- Whether `τ : LLBC.Ty` contains no region variables anywhere (including under `.rawPtr`). -/
+def llbcHasNoRegions : LLBC.Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => llbcHasNoRegions τ₀ && llbcHasNoRegions τ₁
+  | .ref _ _ | .refMut _ _ => Bool.false
+  | .rawPtr τ | .unsafeCell τ => llbcHasNoRegions τ
+  | .adt s => llbcAdtHasNoRegions s
+end
+
+/-- Whether `τ : LLBCSharp.Ty` contains no region variables anywhere (including under `.rawPtr`). -/
+def Ty.hasNoRegions : Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.hasNoRegions && τ₁.hasNoRegions
+  | .ref _ _ | .refMut _ _ => Bool.false
+  | .rawPtr τ | .unsafeCell τ => τ.hasNoRegions
+  | .adt s => llbcAdtHasNoRegions s
+
+mutual
+/-- Whether `τs : LLBC.TyList` contains no regions in any `.rawPtr` target. -/
+def llbcTyListNoRawPtrRegions : LLBC.TyList → Bool
+  | .nil => Bool.true
+  | .cons τ τs => llbcTyNoRawPtrRegions τ && llbcTyListNoRawPtrRegions τs
+
+/-- Whether `s : LLBC.AdtSpec` contains no regions in any `.rawPtr` target. -/
+def adtSpecNoRawPtrRegions : LLBC.AdtSpec → Bool
+  | .mk _ args _ _ _ _ _ => llbcTyListNoRawPtrRegions args
+
+/-- Whether `τ : LLBC.Ty` contains no regions in any `.rawPtr` target. -/
+def llbcTyNoRawPtrRegions : LLBC.Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => llbcTyNoRawPtrRegions τ₀ && llbcTyNoRawPtrRegions τ₁
+  | .ref _ τ | .refMut _ τ | .unsafeCell τ => llbcTyNoRawPtrRegions τ
+  | .rawPtr τ => llbcHasNoRegions τ
+  | .adt s => adtSpecNoRawPtrRegions s
+end
+
+/-- Whether `τ : LLBCSharp.Ty` contains no regions in any `.rawPtr` target. -/
+def Ty.noRawPtrRegions : Ty → Bool
+  | .bool | .int | .unit => Bool.true
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => τ₀.noRawPtrRegions && τ₁.noRawPtrRegions
+  | .ref _ τ | .refMut _ τ | .unsafeCell τ => τ.noRawPtrRegions
+  | .rawPtr τ => τ.hasNoRegions
+  | .adt s => adtSpecNoRawPtrRegions s
 
 /-! ## Merging Region Abstractions (`⊢ A₀ ⋈ A₁ = A`, Figure 39) -/
 
+/-- Deduplicate a list of `AbsId`s preserving first occurrences. -/
+def dedupAbsIdsAux (seen : List AbsId) : List AbsId → List AbsId
+  | [] => []
+  | id :: rest => if seen.contains id then dedupAbsIdsAux seen rest else id :: dedupAbsIdsAux (id :: seen) rest
+
+theorem mem_dedupAbsIdsAux {seen xs : List AbsId} {w : AbsId} :
+    w ∈ dedupAbsIdsAux seen xs ↔ w ∈ xs ∧ w ∉ seen := by
+  induction xs generalizing seen with
+  | nil => simp [dedupAbsIdsAux]
+  | cons a rest ih =>
+    simp only [dedupAbsIdsAux]
+    by_cases hseen : seen.contains a
+    · have hmem : a ∈ seen := List.contains_iff_mem.mp hseen
+      simp only [hseen, ↓reduceIte, ih, List.mem_cons]
+      constructor
+      · rintro ⟨h1, h2⟩; exact ⟨Or.inr h1, h2⟩
+      · rintro ⟨rfl | h1, h2⟩
+        · exact False.elim (h2 hmem)
+        · exact ⟨h1, h2⟩
+    · have hnmem : a ∉ seen := fun h => hseen (List.contains_iff_mem.mpr h)
+      simp only [hseen, Bool.false_eq_true, ↓reduceIte, List.mem_cons, ih]
+      constructor
+      · rintro (rfl | ⟨h1, h2⟩)
+        · exact ⟨Or.inl rfl, hnmem⟩
+        · exact ⟨Or.inr h1, fun h => h2 (Or.inr h)⟩
+      · rintro ⟨rfl | h1, h2⟩
+        · exact Or.inl rfl
+        · by_cases heq : w = a
+          · exact Or.inl heq
+          · exact Or.inr ⟨h1, fun h => by
+              rcases h with rfl | hw
+              · exact heq rfl
+              · exact h2 hw⟩
+
+theorem nodup_dedupAbsIdsAux (seen xs : List AbsId) :
+    (dedupAbsIdsAux seen xs).Nodup := by
+  induction xs generalizing seen with
+  | nil => simp [dedupAbsIdsAux]
+  | cons a rest ih =>
+    simp only [dedupAbsIdsAux]
+    split
+    · exact ih seen
+    · refine List.nodup_cons.mpr ⟨?_, ih (a :: seen)⟩
+      intro hmem
+      have := (mem_dedupAbsIdsAux.mp hmem).2
+      simp at this
+
 /-- Directional region abstraction merge judgment `⊢ A₀ ⋈ A₁ = A` (Figure 39 of arXiv:2404.02680).
-    Note that `mutCancel` is intentionally asymmetric (a mutable loan in `A₀` on the left cancels
-    with a mutable borrow in `A₁` on the right, never the reverse) for soundness. -/
+    Note that `mutCancel` and `projCancel` are intentionally asymmetric (loan in `A₀` on the left
+    cancels with borrow in `A₁` on the right, never the reverse and never intra-abstraction) for soundness. -/
 inductive MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop where
-  /-- `MergeAbs-Union`: `⊢ A₀ ⋈ A₁ = A₀ ∪ A₁`. -/
-  | union (A₀ A₁ : RegionAbs) (absId : AbsId) :
+  /-- `MergeAbs-Union`: `⊢ A₀ ⋈ A₁ = A₀ ∪ A₁`, requiring neither abstraction waits on the other. -/
+  | union (A₀ A₁ : RegionAbs) (absId : AbsId)
+      (hwaits : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn := by decide) :
       MergeAbs A₀ A₁
         { absId := absId
           regions := A₀.regions ++ A₁.regions
-          vals := A₀.vals ++ A₁.vals }
+          vals := A₀.vals ++ A₁.vals
+          projs := A₀.projs ++ A₁.projs
+          waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
+            (fun id => id != A₀.absId && id != A₁.absId && id != absId))
+          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
 
   /-- `MergeAbs-Mut`: `⊢ A₀' ⋈ A₁' = A` implies
       `⊢ (A₀' ∪ {loan^m ℓ}) ⋈ (A₁' ∪ {borrow^m ℓ _}) = A`. -/
@@ -116,6 +236,18 @@ inductive MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop where
       (hloan : .loanShr ℓ v ∈ A₀.vals)
       (hvals₁ : A₁.vals = pre₁ ++ [.borrowShr ℓ τ] ++ suf₁)
       (hmerge : MergeAbs A₀ { A₁ with vals := pre₁ ++ suf₁ } A) :
+      MergeAbs A₀ A₁ A
+
+  /-- `MergeAbs-Proj`: `⊢ A₀' ⋈ A₁' = A` implies
+      `⊢ (A₀' ∪ {proj_loans σ τ R}) ⋈ (A₁' ∪ {proj_borrows σ τ' R'}) = A`
+      (inter-abstraction only, fixed direction `A₁ → A₀`). -/
+  | projCancel {A₀ A₁ A : RegionAbs} {σ : SymId} {τ τ' : Ty} {R R' : List RegionVar}
+      {pre₀ suf₀ pre₁ suf₁ : List AbsProj}
+      (hprojs₀ : A₀.projs = pre₀ ++ [.projLoans σ τ R] ++ suf₀)
+      (hprojs₁ : A₁.projs = pre₁ ++ [.projBorrows σ τ' R'] ++ suf₁)
+      (hmatch : projMaskMatch τ R τ' R' = Bool.true)
+      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
+      (hmerge : MergeAbs { A₀ with projs := pre₀ ++ suf₀ } { A₁ with projs := pre₁ ++ suf₁ } A) :
       MergeAbs A₀ A₁ A
 
 /-! ## Multi-Hole Borrow Rewriting (`RewriteBorrowShr`, `RewriteBorrowShrRes`) -/
@@ -328,7 +460,7 @@ theorem MergeAbs.vals_subset {A₀ A₁ A : RegionAbs}
     (h : MergeAbs A₀ A₁ A) {w : Val} (hw : w ∈ A.vals) :
     w ∈ A₀.vals ∨ w ∈ A₁.vals := by
   induction h with
-  | union A₀ A₁ _ =>
+  | union A₀ A₁ _ _ =>
     exact List.mem_append.mp hw
   | @mutCancel A₀ A₁ A ℓ τ pre₀ suf₀ pre₁ suf₁ hvals₀ hvals₁ _ ih =>
     rcases ih hw with h₀ | h₁
@@ -347,6 +479,55 @@ theorem MergeAbs.vals_subset {A₀ A₁ A : RegionAbs}
       rcases List.mem_append.mp h₁ with hpre | hsuf
       · exact List.mem_append_left _ (List.mem_append_left _ hpre)
       · exact List.mem_append_right _ hsuf
+  | projCancel _ _ _ _ _ ih =>
+    exact ih hw
+
+theorem MergeAbs.projs_subset {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) {p : AbsProj} (hp : p ∈ A.projs) :
+    p ∈ A₀.projs ∨ p ∈ A₁.projs := by
+  induction h with
+  | union A₀ A₁ _ _ =>
+    exact List.mem_append.mp hp
+  | mutCancel _ _ _ ih =>
+    exact ih hp
+  | sharedCancel _ _ _ ih =>
+    exact ih hp
+  | @projCancel A₀ A₁ A σ τ τ' R R' pre₀ suf₀ pre₁ suf₁ hprojs₀ hprojs₁ _ _ _ ih =>
+    rcases ih hp with h₀ | h₁
+    · left; rw [hprojs₀]
+      rcases List.mem_append.mp h₀ with hpre | hsuf
+      · exact List.mem_append_left _ (List.mem_append_left _ hpre)
+      · exact List.mem_append_right _ hsuf
+    · right; rw [hprojs₁]
+      rcases List.mem_append.mp h₁ with hpre | hsuf
+      · exact List.mem_append_left _ (List.mem_append_left _ hpre)
+      · exact List.mem_append_right _ hsuf
+
+theorem MergeAbs.waitsOn_disjoint {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) :
+    A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn := by
+  induction h with
+  | union _ _ _ hwaits => exact hwaits
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih => exact ih
+
+theorem MergeAbs.waitsOn_subset {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) {w : AbsId} (hw : w ∈ A.waitsOn) :
+    (w ∈ A₀.waitsOn ∨ w ∈ A₁.waitsOn) ∧ w ≠ A₀.absId ∧ w ≠ A₁.absId ∧ w ≠ A.absId := by
+  induction h with
+  | union A₀ A₁ absId _ =>
+    simp only [mem_dedupAbsIdsAux, List.mem_filter, List.mem_append, Bool.and_eq_true,
+      bne_iff_ne, ne_eq, List.not_mem_nil, not_false_eq_true, and_true] at hw
+    exact ⟨hw.1, hw.2.1.1, hw.2.1.2, hw.2.2⟩
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih =>
+    exact ih hw
+
+theorem MergeAbs.waitsOn_nodup {A₀ A₁ A : RegionAbs}
+    (h : MergeAbs A₀ A₁ A) : A.waitsOn.Nodup := by
+  induction h with
+  | union A₀ A₁ absId _ =>
+    exact nodup_dedupAbsIdsAux [] _
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih =>
+    exact ih
 
 theorem RewriteBorrowShr.abs_map_absId_eq {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
     (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂) :

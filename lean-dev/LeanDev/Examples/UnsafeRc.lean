@@ -268,6 +268,12 @@ def rcSpec (τ : LLBC.Ty) : LLBC.AdtSpec :=
 @[simp]
 theorem rcSpec_sizeof (τ : LLBC.Ty) : (rcSpec τ).sizeof = 1 := rfl
 
+@[simp]
+theorem rcSpec_hasBorrows_eq (τ : LLBC.Ty) :
+    (LLBCSharp.Ty.adt (rcSpec τ)).hasBorrows = (toSymbolicTy τ).hasBorrows := by
+  simp [rcSpec, LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.regionArgs,
+    LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows]
+
 /-- Pure list-key helpers for `clones : List Nat` and `derefs : List (Nat × Qp × Nat × Qp)`. -/
 def freshNatKey : List Nat → Nat
   | [] => 0
@@ -893,28 +899,38 @@ def rcNewFnOf (τ : LLBC.Ty) (name : String := "rc_new") :
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) (UnsafeAutomation.eraseReturn_noRegions (E := SpecE) rfl).symm)
       (rcNewCore τ x)
 
-private theorem rcCloneSig_noMut (τ : LLBC.Ty) (name : String) :
+private theorem rcCloneSig_noMut (τ : LLBC.Ty)
+    (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     (rcCloneSigOf τ name).toSymbolicStub.hasMutSignature = Bool.false := by
-  simp [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows]
+  have hrc_mut : (rcSpec τ).hasMutBorrowsIn (rcSpec τ).allRegions = Bool.false :=
+    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+      ((rcSpec_hasBorrows_eq τ).trans hnb)
+  dsimp only [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+    FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, List.map, List.any]
+  rw [hrc_mut]; rfl
 
 private theorem rcDerefSig_noMut (τ : LLBC.Ty)
     (hnb : (toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     (rcDerefSigOf τ name).toSymbolicStub.hasMutSignature = Bool.false := by
-  simp [rcDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-    hasMutBorrows_eq_false_of_hasBorrows_false hnb]
+  have hrc_mut : (rcSpec τ).hasMutBorrowsIn (rcSpec τ).allRegions = Bool.false :=
+    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+      ((rcSpec_hasBorrows_eq τ).trans hnb)
+  dsimp only [rcDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+    FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, List.map, List.any]
+  rw [hrc_mut, hasMutBorrows_eq_false_of_hasBorrows_false hnb]
+  rfl
 
 def rcCloneCore (τ : LLBC.Ty) (p : Nat × Nat) :
     ITree (BaseE ⊕ₑ SpecE) (Nat × Nat) :=
   SpecE.call "rc" "clone" [.adt "Rc" (.prod (.nat p.1) (.nat p.2))]
     (.data (.adt "Rc" (.prod .nat .nat))) (some (1, .bot τ))
 
-def rcCloneFnOf (τ : LLBC.Ty) (name : String := "rc_clone") :
+def rcCloneFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (name : String := "rc_clone") :
     FnLean SpecE (rcCloneSigOf τ name).toSymbolicStub :=
   fun p =>
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
-        (by rw [EraseReturn, rcCloneSig_noMut τ name]
+        (by rw [EraseReturn, rcCloneSig_noMut τ hnb name]
             simp [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, rcSpec, eraseTy,
               LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]))
       (rcCloneCore τ p)
@@ -951,8 +967,9 @@ def rcDropFnOf (τ : LLBC.Ty) (name : String := "rc_drop") :
 abbrev rcNewExternOf (τ : LLBC.Ty) (name : String := "rc_new") : ExternFun SpecE :=
   ExternFun.ofFnLean (rcNewSigOf τ name) (rcNewPLDeclOf τ name) (rcNewFnOf τ name)
 
-abbrev rcCloneExternOf (τ : LLBC.Ty) (name : String := "rc_clone") : ExternFun SpecE :=
-  ExternFun.ofFnLean (rcCloneSigOf τ name) (rcClonePLDeclOf name) (rcCloneFnOf τ name)
+abbrev rcCloneExternOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (name : String := "rc_clone") : ExternFun SpecE :=
+  ExternFun.ofFnLean (rcCloneSigOf τ name) (rcClonePLDeclOf name) (rcCloneFnOf τ hnb name)
 
 abbrev rcDerefExternOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     (name : String := "rc_deref") : ExternFun SpecE :=
@@ -1292,8 +1309,9 @@ theorem rcNew_wellFormed (τ : LLBC.Ty) (name : String := "rc_new") :
     (simp only [rcNewExternOf, ExternFun.ofFnLean, rcNewPLDeclOf, rcNewSigOf,
       List.map, List.cons_append, List.nil_append]; decide)
 
-theorem rcClone_wellFormed (τ : LLBC.Ty) (name : String := "rc_clone") :
-    (rcCloneExternOf τ name).WellFormed := by
+theorem rcClone_wellFormed (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (name : String := "rc_clone") :
+    (rcCloneExternOf τ hnb name).WellFormed := by
   refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩ <;>
     (simp only [rcCloneExternOf, ExternFun.ofFnLean, rcClonePLDeclOf, rcCloneSigOf,
       List.map, List.cons_append, List.nil_append]; decide)
@@ -1341,15 +1359,8 @@ private theorem wpWith_rc_unpack {hlc : HasLC} {GF : BundledGFunctors}
 
 private theorem tyMatchesLLBC_of_hasBorrows_false_rc {σ : LLBCSharp.Ty}
     (hnb : σ.hasBorrows = Bool.false) {v : LLBC.Val} {dv : DataVal}
-    (h : TyMatchesLLBC σ v dv) : OwnPlainValTy σ v dv := by
-  cases h with
-  | plain _ hp => exact hp
-  | pair h₀ h₁ =>
-    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
-    exact .pair (tyMatchesLLBC_of_hasBorrows_false_rc hnb.1 h₀)
-      (tyMatchesLLBC_of_hasBorrows_false_rc hnb.2 h₁)
-  | «mut» _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
-  | shr _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
+    (h : TyMatchesLLBC σ v dv) : OwnPlainValTy σ v dv :=
+  LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb h
 
 private theorem llbcLoansAt_eq_nil_of_hasBorrows_false_rc {ρ : LLBC.RegionVar}
     {τ : LLBCSharp.Ty} (hnb : τ.hasBorrows = Bool.false) (v : LLBC.Val) :
@@ -1558,11 +1569,25 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   have htm_ret : TyMatchesLLBC i.fd.retTy
       (.adt (rcSpec τ) (.prod (.nat rcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩])
       (.adt "Rc" (.prod (.nat rcid) (.nat 0))) := by
-    rw [hi_fd]; exact .plain rfl hplain_ret
-  dsimp only [rcNewSigOf] at hi_fd
-  extern_post_plain_auto
+    rw [hi_fd]
+    exact .plain
+      (by simpa [rcNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, LLBCSharp.Ty.hasBorrows,
+        rcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows,
+        toSymbolicTy_hasBorrows] using hnb)
+      hplain_ret
+  have hno_mut : i.fd.hasMutSignature = Bool.false := by
+    have hrc_mut : (rcSpec τ).hasMutBorrowsIn (rcSpec τ).allRegions = Bool.false :=
+      LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+        ((rcSpec_hasBorrows_eq τ).trans hnb)
+    rw [hi_fd]
+    dsimp only [rcNewSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasMutSignature,
+      List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+    rw [hnb_mut, hrc_mut]; rfl
+  iapply (UnsafeAutomation.extern_post_plain
     (.adt (rcSpec τ) (.prod (.nat rcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩])
-    (.adt "Rc" (.prod (.nat rcid) (.nat 0))) $$ [Htok0] [HΨ]
+    (.adt "Rc" (.prod (.nat rcid) (.nat 0)))
+    hno_mut (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl) htm_ret (by rw [hi_fd]; rfl))
+    $$ [Htok0] [HΨ] []
   · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
     isplitl []; · ipureintro; exact ⟨rfl, rfl⟩
     · isplitl []; · ipureintro; rfl
@@ -1577,7 +1602,8 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [rcNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal,
       rcSpec, LLBC.AdtSpec.name, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, LLBC.toModelVal] at hwrap
     irevert HΨ; erw [hwrap]; iintro $
-  · simp_abs_interp
+  · rw [hi_fd]
+    dsimp only [rcNewSigOf, LLBC.FunSig.toSymbolicStub, List.zip, List.zipWith, List.map]
     iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 /-! #### 2. `rc_clone` Soundness -/
@@ -1585,15 +1611,17 @@ theorem rcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
 theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
     {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
-    (τ : LLBC.Ty) (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
-    {name : String} (hfind_sem : lp.fnEnv name = some (rcCloneExternOf τ name).fSem) :
+    (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    {name : String} (hfind_sem : lp.fnEnv name = some (rcCloneExternOf τ hnb name).fSem) :
     let _ : LLBC.Iris.LLBCGS hlc GF := LLBC.Iris.LLBCGS.ofBase lp.adtEnv lp.adtEnv_wf
     HasRcAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasRcMagicSpecs MSpecs →
-    ExternFnBodySound st MSpecs lp (rcCloneExternOf τ name) := by
+    ExternFnBodySound st MSpecs lp (rcCloneExternOf τ hnb name) := by
   intro _ hrc_adt hm
-  refine externFnBodySound_unary_shr' (ef := rcCloneExternOf τ name)
-    (fLean := rcCloneFnOf τ name) hfind_sem rfl rfl rfl ?_
+  refine externFnBodySound_unary_shr' (ef := rcCloneExternOf τ hnb name)
+    (fLean := rcCloneFnOf τ hnb name) hfind_sem rfl rfl rfl ?_
+    (hnb_in := by simpa [rcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
+      LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows] using hnb)
   intro instGS γt E hsub i _ hi_fd x ℓ_pl F_in q v_in a _ hv_in_llbc hhvs_eq hx_shr
     hshr_plain hv_sz calleeEnv b_r localBlocks' retBlock hlen_lb henv
   letI := instGS
@@ -1628,7 +1656,7 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     erw [cast_eq]
     dsimp only [rcCloneFnOf]
     have hret_eq : (Nat × Nat) = EraseReturn (E := SpecE) (rcCloneSigOf τ name).toSymbolicStub := by
-      rw [EraseReturn, rcCloneSig_noMut τ name]
+      rw [EraseReturn, rcCloneSig_noMut τ hnb name]
       simp [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, rcSpec, eraseTy,
         LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy]
     erw [wpWith_cast_ret _ hret_eq]
@@ -1714,7 +1742,7 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     · iexists Ω
       isplitl []; · ipureintro; exact hΩ_llbc
       iframe Hloc Hcells HnaPool''
-    have hno_mut := rcCloneSig_noMut τ name
+    have hno_mut := rcCloneSig_noMut τ hnb name
     have hplain_ret : OwnPlainValTy (.adt (rcSpec τ))
         (.adt (rcSpec τ) (.prod (.nat rcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
         (.adt "Rc" (.prod (.nat rcid) (.nat cid_new))) :=
@@ -1723,11 +1751,18 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
     have htm_ret : TyMatchesLLBC i.fd.retTy
         (.adt (rcSpec τ) (.prod (.nat rcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
         (.adt "Rc" (.prod (.nat rcid) (.nat cid_new))) := by
-      rw [hi_fd]; exact .plain rfl hplain_ret
-    dsimp only [rcCloneSigOf] at hi_fd
-    extern_post_plain_auto
+      rw [hi_fd]
+      exact .plain
+        (by simpa [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, LLBCSharp.Ty.hasBorrows,
+          rcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows,
+          toSymbolicTy_hasBorrows] using hnb)
+        hplain_ret
+    have hno_mut' : i.fd.hasMutSignature = Bool.false := by rw [hi_fd]; exact hno_mut
+    iapply (UnsafeAutomation.extern_post_plain
       (.adt (rcSpec τ) (.prod (.nat rcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩])
-      (.adt "Rc" (.prod (.nat rcid) (.nat cid_new))) $$ [Htok_new] [HΨ]
+      (.adt "Rc" (.prod (.nat rcid) (.nat cid_new)))
+      hno_mut' (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl) htm_ret (by rw [hi_fd]; rfl))
+      $$ [Htok_new] [HΨ]
     · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
       isplitl []; · ipureintro; exact ⟨rfl, rfl⟩
       · isplitl []; · ipureintro; rfl
@@ -1739,15 +1774,30 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
         iframe Hreg Htok_new
     · imodintro
       have hwrap := wrapReturnData_eq_of_noMut (E := SpecE)
-        (rcCloneSigOf τ name).toSymbolicStub (rcCloneSig_noMut τ name) (rcid, cid_new)
+        (rcCloneSigOf τ name).toSymbolicStub (rcCloneSig_noMut τ hnb name) (rcid, cid_new)
       dsimp only [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal,
         rcSpec, LLBC.AdtSpec.name, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, LLBC.toModelVal] at hwrap
       irevert HΨ; erw [hwrap]; iintro $
-    · simp_abs_interp
+    · have hrc_np : (LLBCSharp.Ty.adt (rcSpec τ)).hasProjTy = Bool.false :=
+        LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false
+          ((rcSpec_hasBorrows_eq τ).trans hnb)
+      have hrc_nb : (LLBCSharp.Ty.adt (rcSpec τ)).hasBorrows = Bool.false :=
+        (rcSpec_hasBorrows_eq τ).trans hnb
+      rw [hi_fd, hv_in_llbc, hx_shr]
+      simp only [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig,
+        LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows, List.isEmpty, List.map, List.any,
+        toSymbolicTy, hrc_np, show (rcSpec τ).hasBorrows = Bool.false from hrc_nb,
+        Bool.or_false, Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        List.zip_cons_cons, List.zip_nil_left, List.flatMap_cons, List.flatMap_nil,
+        List.append_nil, llbcLoansAt, shrTokAt, List.filter_cons, List.filter_nil]
       iapply BigSepL.bigSepL_singleton.mpr
       dsimp only [Prod.fst, Prod.snd]
-      simp only [beq_self_eq_true, ↓reduceIte, List.map]
       rw [hm_eq]
+      rw [show (List.map (fun x => (x.snd.fst, x.snd.snd.fst.toShrFrac, x.snd.snd.snd))
+          (if (0 == 0) = true then
+            [(0, ℓ_pl, F_in, LLBC.Val.adtShr (rcSpec τ) ((LLBC.ModelVal.nat rcid).prod (LLBC.ModelVal.nat cid)) aux_r)]
+          else [])) =
+          [(ℓ_pl, F_in.toShrFrac, LLBC.Val.adtShr (rcSpec τ) ((LLBC.ModelVal.nat rcid).prod (LLBC.ModelVal.nat cid)) aux_r)] from rfl]
       iapply (concreteAbsInterpG_shr_keep γt E ℓ_pl a F_in
         (.adtShr (rcSpec τ) (.prod (.nat rcid) (.nat cid)) aux_r)) $$ Haddr
       iapply Hrem
@@ -1859,6 +1909,8 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
   intro _ hrc_adt hm
   refine externFnBodySound_unary_shr' (ef := rcDerefExternOf τ hnb name)
     (fLean := rcDerefFnOf τ hnb name) hfind_sem rfl rfl rfl ?_
+    (hnb_in := by simpa [rcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs,
+      LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows] using hnb)
   intro instGS γt E hsub i _ hi_fd x ℓ_pl F_in q_r v_in a _ hv_in_llbc hhvs_eq hx_shr
     hshr_plain hv_sz calleeEnv b_r localBlocks' retBlock hlen_lb henv
   letI := instGS
@@ -2143,15 +2195,23 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           isplitl []; · ipureintro; exact hΩ_llbc
           iframe Hloc Hcells HnaPool
         unfold funSpecPost
+        have hrc_mut : (rcSpec τ).hasMutBorrowsIn (rcSpec τ).allRegions = Bool.false :=
+          LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+            ((rcSpec_hasBorrows_eq τ).trans hnb)
+        have hrc_nb : (rcSpec τ).hasBorrows = Bool.false :=
+          (rcSpec_hasBorrows_eq τ).trans hnb
         rw [hi_fd, hv_in_llbc, hx_shr]
         simp only [rcDerefSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasMutSignature,
+          FunDecl.hasProjSig, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows, List.isEmpty,
           toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, List.any, List.map, Bool.or_false,
-          hasMutBorrows_eq_false_of_hasBorrows_false hnb, Bool.false_eq_true, ↓reduceIte]
+          hasMutBorrows_eq_false_of_hasBorrows_false hnb, hrc_mut, hrc_nb, hnb,
+          Bool.false_eq_true, Bool.not_false, Bool.not_true, ↓reduceIte]
         iexists (.borrowShr ℓ_out), hv_in, [], [(0, ℓ_out, F_out, u_shr)]
         isplitl []
         · ipureintro
           refine ⟨rfl, rfl, rfl, rfl, .shr hnb, rfl, ?_⟩
-          exact List.Forall₂.cons ⟨rfl, rfl, hshr_sym, hshr_sym.sizeof_eq⟩ .nil
+          refine List.Forall₂.cons ⟨rfl, rfl, ?_, hshr_sym.sizeof_eq⟩ .nil
+          simp only [hnb, Bool.false_eq_true, ↓reduceIte]; exact hshr_sym
         isplitl []
         · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
           isplitl []
@@ -2177,7 +2237,7 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
         dsimp only [Prod.fst, Prod.snd]
         rw [show LLBC.toModelVal (rcSpec τ).model x = .prod (.nat rcid) (.nat cid) from hm_eq]
         simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
-          llbcLoansAt, shrTokAt, List.filter, beq_self_eq_true, List.map, Bool.not_false]
+          llbcLoansAt, shrTokAt, List.filter, beq_self_eq_true, List.map]
         iapply (rc_deref_absInterp γt E ℓ_out F_out u_shr ℓ_pl F_in
           (.adtShr (rcSpec τ) (.prod (.nat rcid) (.nat cid)) aux_r)) $$ Hreclaim
       · -- `P_rc_sync` is `Freed`: refute using `NonAtomicInvariant.inv` + `rcCloneTok γ_cl cid q_r`!
@@ -2213,7 +2273,7 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
 theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF]
     {lp : LinkedProg SpecE} {MSpecs : LLBC.ThreadId → MagicSpecs GF SpecE}
-    (τ : LLBC.Ty) (_hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
+    (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool.false)
     {name : String} (hfind_sem : lp.fnEnv name = some (rcDropExternOf τ name).fSem) :
     let _ : LLBC.Iris.LLBCGS hlc GF := LLBC.Iris.LLBCGS.ofBase lp.adtEnv lp.adtEnv_wf
     HasRcAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
@@ -2221,7 +2281,11 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ExternFnBodySound st MSpecs lp (rcDropExternOf τ name) := by
   intro _ hrc_adt hm
   refine externFnBodySound_unary_plain' (ef := rcDropExternOf τ name)
-    (fLean := rcDropFnOf τ name) hfind_sem rfl rfl rfl rfl ?_
+    (fLean := rcDropFnOf τ name) hfind_sem rfl rfl
+    (by simpa [LLBC.FunSig.toSymbolicStub, toSymbolicTy, LLBCSharp.Ty.hasBorrows,
+      rcSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows,
+      toSymbolicTy_hasBorrows] using hnb)
+    rfl ?_
   intro instGS γt E hsub i _ hi_fd x vs_in v_arg_llbc _ _ hhvs_eq _
     hplain_in calleeEnv b_r localBlocks' retBlock hlen_lb henv
   letI := instGS
@@ -2337,9 +2401,13 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     iapply (PL.Iris.wp_begin_load (s := st) (E := E) rfl (by nofun)) $$ Hbi0_sl
     iintro !> Hra0
     have hno_mut : i.fd.hasMutSignature = Bool.false := by
+      have hrc_mut : (rcSpec τ).hasMutBorrowsIn (rcSpec τ).allRegions = Bool.false :=
+        LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+          ((rcSpec_hasBorrows_eq τ).trans hnb)
       rw [hi_fd]
-      simp [rcDropSigOf, LLBC.FunSig.toSymbolicStub,
-        FunDecl.hasMutSignature, toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+      dsimp only [rcDropSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasMutSignature,
+        List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+      rw [hrc_mut]; rfl
     by_cases h_len1 : clones.length = 1
     · -- Case `count = 1`: open `inv (libSyncN .@ rcid)` around atomic `endLoad` to strip `▷`!
       have hclones_eq : clones = [cid] := by
@@ -2451,15 +2519,17 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
           iframe Hloc Hcells HnaPool''
         have htm_ret : TyMatchesLLBC i.fd.retTy (.lit .unit) (.lit .unit) := by
           rw [hi_fd]; exact .plain rfl .unit
-        dsimp only [rcDropSigOf] at hi_fd
-        extern_post_plain_auto (.lit .unit) (.lit .unit) $$ [] [HΨ]
+        iapply (UnsafeAutomation.extern_post_plain (.lit .unit) (.lit .unit)
+          hno_mut (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl) htm_ret (by rw [hi_fd]; rfl))
+          $$ [] [HΨ]
         · rw [show PL.Lit.unit = PL.compileLit .unit from rfl]
           iapply (ownVal_lit_intro γt .unit)
         · imodintro
           have hwrap := wrapReturnData_eq_of_noRegions (E := SpecE) (rcDropSigOf τ name).toSymbolicStub rfl ()
           dsimp only [rcDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal] at hwrap
           irevert HΨ; erw [hwrap]; iintro $
-        · simp_abs_interp
+        · rw [hi_fd]
+          dsimp only [rcDropSigOf, LLBC.FunSig.toSymbolicStub, List.zip, List.zipWith, List.map]
           iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
       · icases H_freed with ⟨Hdead, _⟩
         iexfalso
@@ -2516,15 +2586,17 @@ theorem rcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         iframe Hloc Hcells HnaPool''
       have htm_ret : TyMatchesLLBC i.fd.retTy (.lit .unit) (.lit .unit) := by
         rw [hi_fd]; exact .plain rfl .unit
-      dsimp only [rcDropSigOf] at hi_fd
-      extern_post_plain_auto (.lit .unit) (.lit .unit) $$ [] [HΨ]
+      iapply (UnsafeAutomation.extern_post_plain (.lit .unit) (.lit .unit)
+        hno_mut (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl) htm_ret (by rw [hi_fd]; rfl))
+        $$ [] [HΨ]
       · rw [show PL.Lit.unit = PL.compileLit .unit from rfl]
         iapply (ownVal_lit_intro γt .unit)
       · imodintro
         have hwrap := wrapReturnData_eq_of_noRegions (E := SpecE) (rcDropSigOf τ name).toSymbolicStub rfl ()
         dsimp only [rcDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal] at hwrap
         irevert HΨ; erw [hwrap]; iintro $
-      · simp_abs_interp
+      · rw [hi_fd]
+        dsimp only [rcDropSigOf, LLBC.FunSig.toSymbolicStub, List.zip, List.zipWith, List.map]
         iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 end RcSoundness
@@ -2537,7 +2609,7 @@ abbrev cellNewIntExtern : ExternFun SpecE := cellNewExternOf .int "cell_new"
 abbrev cellGetIntExtern : ExternFun SpecE := cellGetExternOf .int rfl "cell_get"
 abbrev cellSetIntExtern : ExternFun SpecE := cellSetExternOf .int rfl "cell_set"
 abbrev rcNewCellExtern : ExternFun SpecE := rcNewExternOf (.adt (cellSpec .int)) "rc_new"
-abbrev rcCloneCellExtern : ExternFun SpecE := rcCloneExternOf (.adt (cellSpec .int)) "rc_clone"
+abbrev rcCloneCellExtern : ExternFun SpecE := rcCloneExternOf (.adt (cellSpec .int)) rfl "rc_clone"
 abbrev rcDerefCellExtern : ExternFun SpecE :=
   rcDerefExternOf (.adt (cellSpec .int)) rfl "rc_deref"
 abbrev rcDropCellExtern : ExternFun SpecE := rcDropExternOf (.adt (cellSpec .int)) "rc_drop"
@@ -2692,7 +2764,7 @@ private theorem linkedProg_extern_wf :
   · exact cellGet_wellFormed .int rfl
   · exact cellSet_wellFormed .int rfl
   · exact rcNew_wellFormed cellIntTy
-  · exact rcClone_wellFormed cellIntTy
+  · exact rcClone_wellFormed cellIntTy rfl
   · exact rcDeref_wellFormed cellIntTy rfl
   · exact rcDrop_wellFormed cellIntTy
 

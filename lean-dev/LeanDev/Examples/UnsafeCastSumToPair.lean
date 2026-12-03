@@ -408,6 +408,7 @@ theorem castSumToPair_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (MSpecs := fun _ => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := hlc) (GF := GF))
     (lp := linkedProg) (ef := castSumToPairExtern) (fLean := cast_sum_to_pair)
     (hfind_sem := by simp [linkedProg, LinkedProg.fnEnv, castSumToPairExtern, castSumToPairSig])
+    (hnb_in := by rfl)
     (hbody := ?_)
   intro instGS γt E _ i _ hi_fd x ℓ_pl v_in a _ hv_in_llbc _ _ hplain_in
     calleeEnv b_p localBlocks' retBlock hlen_lb henv

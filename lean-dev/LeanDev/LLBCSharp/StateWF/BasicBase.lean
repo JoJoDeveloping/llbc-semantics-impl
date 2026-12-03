@@ -20,7 +20,7 @@ def State.NoMixedLoans (Ω : State) : Prop :=
 
 /-- Number of occurrences of symbolic value `σ` anywhere in `v`. -/
 def Val.countSym (σ : SymId) : Val → Nat
-  | .sym σ' _ => if σ == σ' then 1 else 0
+  | .sym σ' _ | .symB σ' _ => if σ == σ' then 1 else 0
   | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.countSym σ
   | .pair v₀ v₁ => v₀.countSym σ + v₁.countSym σ
@@ -28,7 +28,7 @@ def Val.countSym (σ : SymId) : Val → Nat
 theorem Val.containsSym_iff_countSym_pos {v : Val} {σ : SymId} :
     v.containsSym σ = Bool.true ↔ 1 ≤ v.countSym σ := by
   induction v with
-  | sym σ' _ =>
+  | sym σ' _ | symB σ' _ =>
     simp only [Val.containsSym, Val.countSym]
     by_cases hEq : (σ == σ') = Bool.true
     · simp [hEq]
@@ -41,20 +41,25 @@ theorem Val.containsSym_iff_countSym_pos {v : Val} {σ : SymId} :
     simp only [Val.containsSym, Val.countSym, Bool.or_eq_true, ih₁, ih₂]
     omega
 
-/-- Number of occurrences of symbolic value `σ` across all values of region abstraction `A`. -/
+/-- Number of occurrences of symbolic value `σ` across `A.vals` only
+    (`σ` in `Ω.env`'s `symB σ τ` legitimately coexists with `projLoans σ τ R` in `A.projs`). -/
 def RegionAbs.countSym (σ : SymId) (A : RegionAbs) : Nat :=
   (A.vals.map (Val.countSym σ)).sum
 
-theorem RegionAbs.containsSym_iff_countSym_pos {σ : SymId} {A : RegionAbs} :
-    A.containsSym σ = Bool.true ↔ 1 ≤ A.countSym σ := by
-  rcases A with ⟨absId, regions, vals⟩
-  simp only [RegionAbs.containsSym, RegionAbs.countSym]
+theorem RegionAbs.containsValsSym_iff_countSym_pos {σ : SymId} {A : RegionAbs} :
+    A.containsValsSym σ = Bool.true ↔ 1 ≤ A.countSym σ := by
+  rcases A with ⟨absId, regions, vals, projs⟩
+  simp only [RegionAbs.containsValsSym, RegionAbs.countSym]
   induction vals with
   | nil => simp
   | cons v vs ih =>
     simp only [List.any_cons, List.map_cons, List.sum_cons, Bool.or_eq_true,
       Val.containsSym_iff_countSym_pos, ih]
     omega
+
+theorem RegionAbs.containsSym_of_countSym_pos {σ : SymId} {A : RegionAbs}
+    (h : 1 ≤ A.countSym σ) : A.containsSym σ = Bool.true := by
+  simp [RegionAbs.containsSym, RegionAbs.containsValsSym_iff_countSym_pos.mpr h]
 
 /-- Total number of symbolic value `σ` occurrences across all region abstractions in `Ω.abs`. -/
 def State.absCountSym (Ω : State) (σ : SymId) : Nat :=
@@ -75,7 +80,7 @@ def State.UniqueSym (Ω : State) : Prop :=
 /-- Number of occurrences of `loan^m ℓ _` anywhere in `v`. -/
 def Val.countLoanMut (ℓ : Loan) : Val → Nat
   | .loanMut ℓ' _ => if ℓ == ℓ' then 1 else 0
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => 0
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => 0
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.countLoanMut ℓ
   | .pair v₀ v₁ => v₀.countLoanMut ℓ + v₁.countLoanMut ℓ
 
@@ -87,7 +92,7 @@ theorem Val.containsLoanMut_iff_countLoanMut_pos {v : Val} {ℓ : Loan} :
     by_cases hEq : (ℓ == ℓ') = Bool.true
     · simp [hEq]
     · simp [hEq]
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ =>
     simp [Val.containsLoanMut, Val.countLoanMut]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.containsLoanMut, Val.countLoanMut] using ih
@@ -101,7 +106,7 @@ def RegionAbs.countLoanMut (ℓ : Loan) (A : RegionAbs) : Nat :=
 
 theorem RegionAbs.containsLoanMut_iff_countLoanMut_pos {ℓ : Loan} {A : RegionAbs} :
     A.containsLoanMut ℓ = Bool.true ↔ 1 ≤ A.countLoanMut ℓ := by
-  rcases A with ⟨absId, regions, vals⟩
+  rcases A with ⟨absId, regions, vals, projs⟩
   simp only [RegionAbs.containsLoanMut, RegionAbs.countLoanMut]
   induction vals with
   | nil => simp
@@ -214,11 +219,43 @@ theorem State.NoStackedLoanShr.updateAbsVals {Ω : State} (h : Ω.NoStackedLoanS
   · simp [hEq] at hv'
     exact h.2 A₀ hA₀ v' hv'
 
+theorem State.NoStackedLoanShr.updateAbsProjs {Ω : State} (h : Ω.NoStackedLoanShr) (absId : AbsId)
+    (projs : List AbsProj) :
+    (Ω.updateAbsProjs absId projs).NoStackedLoanShr := by
+  refine ⟨h.1, fun A hA v' hv' => ?_⟩
+  rcases List.mem_map.mp hA with ⟨A₀, hA₀, rfl⟩
+  split at hv' <;> exact h.2 A₀ hA₀ v' hv'
+
+theorem State.NoStackedLoanShr.updateAbs {Ω : State} (h : Ω.NoStackedLoanShr) (absId : AbsId)
+    (vals : List Val) (projs : List AbsProj)
+    (hvals : ∀ v ∈ vals, v.noStackedLoanShr = Bool.true) :
+    (Ω.updateAbs absId vals projs).NoStackedLoanShr := by
+  refine ⟨h.1, fun A hA v' hv' => ?_⟩
+  rcases List.mem_map.mp hA with ⟨A₀, hA₀, rfl⟩
+  by_cases hEq : A₀.absId = absId
+  · simp [hEq] at hv'
+    exact hvals v' hv'
+  · simp [hEq] at hv'
+    exact h.2 A₀ hA₀ v' hv'
+
 theorem State.NoStackedLoanShr.removeAbs {Ω : State} (h : Ω.NoStackedLoanShr) (absId : AbsId) :
     (Ω.removeAbs absId).NoStackedLoanShr := by
   refine ⟨h.1, fun A hA v' hv' => ?_⟩
   have hA' := List.mem_filter.mp hA
   exact h.2 A hA'.1 v' hv'
+
+theorem State.NoStackedLoanShr.removeWaitsOnAll {Ω : State} (h : Ω.NoStackedLoanShr) (aid : AbsId) :
+    (Ω.removeWaitsOnAll aid).NoStackedLoanShr := by
+  refine ⟨h.1, fun A hA v' hv' => ?_⟩
+  rcases List.mem_map.mp hA with ⟨A₀, hA₀, rfl⟩
+  exact h.2 A₀ hA₀ v' hv'
+
+theorem State.NoStackedLoanShr.rewriteWaitsOnAll {Ω : State} (h : Ω.NoStackedLoanShr)
+    (a_new a_old : AbsId) :
+    (Ω.rewriteWaitsOnAll a_new a_old).NoStackedLoanShr := by
+  refine ⟨h.1, fun A hA v' hv' => ?_⟩
+  rcases List.mem_map.mp hA with ⟨A₀, hA₀, rfl⟩
+  exact h.2 A₀ hA₀ v' hv'
 
 theorem State.NoStackedLoanShr.substLoan {Ω : State} (h : Ω.NoStackedLoanShr) (ℓ_new ℓ_old : Loan) :
     (Ω.substLoan ℓ_new ℓ_old).NoStackedLoanShr := by
@@ -231,6 +268,36 @@ theorem State.NoStackedLoanShr.substLoan {Ω : State} (h : Ω.NoStackedLoanShr) 
     simp only [RegionAbs.substLoan, List.mem_map] at hv
     rcases hv with ⟨v₀, hv₀, rfl⟩
     rw [Val.noStackedLoanShr_substLoan]
+    exact h.2 A₀ hA₀ v₀ hv₀
+
+@[simp]
+theorem Val.outerLoanShr?_isNone_substSymB (σ_new σ_old : SymId) (v : Val) :
+    (v.substSymB σ_new σ_old).outerLoanShr?.isNone = v.outerLoanShr?.isNone := by
+  cases v <;> simp [Val.substSymB, Val.outerLoanShr?]
+
+@[simp]
+theorem Val.noStackedLoanShr_substSymB (σ_new σ_old : SymId) (v : Val) :
+    (v.substSymB σ_new σ_old).noStackedLoanShr = v.noStackedLoanShr := by
+  induction v with
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ => rfl
+  | left _ _ ih | right _ _ ih | borrowMut _ _ ih =>
+    simp [Val.substSymB, Val.noStackedLoanShr, ih]
+  | pair _ _ ih₀ ih₁ =>
+    simp [Val.substSymB, Val.noStackedLoanShr, ih₀, ih₁]
+  | loanShr _ _ ih =>
+    simp [Val.substSymB, Val.noStackedLoanShr, Val.outerLoanShr?_isNone_substSymB, ih]
+
+theorem State.NoStackedLoanShr.substSymB {Ω : State} (h : Ω.NoStackedLoanShr) (σ_new σ_old : SymId) :
+    (Ω.substSymB σ_new σ_old).NoStackedLoanShr := by
+  refine ⟨fun id v hg => ?_, fun A hA v hv => ?_⟩
+  · simp only [State.substSymB_apply, Option.map_eq_some_iff] at hg
+    obtain ⟨v₀, hv₀, rfl⟩ := hg
+    rw [Val.noStackedLoanShr_substSymB]
+    exact h.1 id v₀ hv₀
+  · rcases List.mem_map.mp hA with ⟨A₀, hA₀, rfl⟩
+    simp only [RegionAbs.substSymB, List.mem_map] at hv
+    rcases hv with ⟨v₀, hv₀, rfl⟩
+    rw [Val.noStackedLoanShr_substSymB]
     exact h.2 A₀ hA₀ v₀ hv₀
 
 theorem State.NoStackedLoanShr.of_lookup {Ω : State} (h : Ω.NoStackedLoanShr)
@@ -397,6 +464,10 @@ theorem ToAbs.noStackedLoanShr {v : Val} {As : List RegionAbs}
     · rfl
     · rcases List.mem_flatMap.mp hu with ⟨A', hA', hu'⟩
       exact ih hns A' hA' u hu'
+  | symB _ _ _ _ _ _ =>
+    intro A hA u hu
+    simp only [List.mem_singleton] at hA; subst hA
+    nomatch hu
 
 theorem MergeAbs.noStackedLoanShr {A₀ A₁ A : RegionAbs}
     (hmerge : MergeAbs A₀ A₁ A)
@@ -434,6 +505,7 @@ theorem MergeAbs.noStackedLoanShr {A₀ A₁ A : RegionAbs}
       · exact List.mem_append_left _ (List.mem_append_left _ hv)
       · exact List.mem_append_right _ hv
     exact h₁ v hv_in
+  | projCancel _ _ _ _ _ ih => exact ih h₀ h₁
 
 theorem RewriteBorrowShr.preserves_noStackedLoanShr {ℓ₀ ℓ₁ : Loan} {Ω₁ Ω₂ : State}
     (hrew : RewriteBorrowShr ℓ₀ ℓ₁ Ω₁ Ω₂) (h : Ω₁.NoStackedLoanShr) : Ω₂.NoStackedLoanShr := by
@@ -530,8 +602,28 @@ theorem State.EnvIsEnvVal.updateAbsVals {Ω : State} (h : Ω.EnvIsEnvVal) (absId
   intro id v hg
   exact h id v hg
 
+theorem State.EnvIsEnvVal.updateAbsProjs {Ω : State} (h : Ω.EnvIsEnvVal) (absId : AbsId)
+    (projs : List AbsProj) : (Ω.updateAbsProjs absId projs).EnvIsEnvVal := by
+  intro id v hg
+  exact h id v hg
+
+theorem State.EnvIsEnvVal.updateAbs {Ω : State} (h : Ω.EnvIsEnvVal) (absId : AbsId)
+    (vals : List Val) (projs : List AbsProj) : (Ω.updateAbs absId vals projs).EnvIsEnvVal := by
+  intro id v hg
+  exact h id v hg
+
 theorem State.EnvIsEnvVal.removeAbs {Ω : State} (h : Ω.EnvIsEnvVal) (absId : AbsId) :
     (Ω.removeAbs absId).EnvIsEnvVal := by
+  intro id v hg
+  exact h id v hg
+
+theorem State.EnvIsEnvVal.removeWaitsOnAll {Ω : State} (h : Ω.EnvIsEnvVal) (aid : AbsId) :
+    (Ω.removeWaitsOnAll aid).EnvIsEnvVal := by
+  intro id v hg
+  exact h id v hg
+
+theorem State.EnvIsEnvVal.rewriteWaitsOnAll {Ω : State} (h : Ω.EnvIsEnvVal) (a_new a_old : AbsId) :
+    (Ω.rewriteWaitsOnAll a_new a_old).EnvIsEnvVal := by
   intro id v hg
   exact h id v hg
 
@@ -541,6 +633,19 @@ theorem State.EnvIsEnvVal.substLoan {Ω : State} (h : Ω.EnvIsEnvVal) (ℓ_new �
   simp only [State.substLoan_apply, Option.map_eq_some_iff] at hg
   obtain ⟨v₀, hv₀, rfl⟩ := hg
   rw [Val.isEnvVal_substLoan]
+  exact h id v₀ hv₀
+
+@[simp]
+theorem Val.isEnvVal_substSymB (σ_new σ_old : SymId) (v : Val) :
+    (v.substSymB σ_new σ_old).isEnvVal = v.isEnvVal := by
+  induction v <;> simp_all [Val.substSymB, Val.isEnvVal]
+
+theorem State.EnvIsEnvVal.substSymB {Ω : State} (h : Ω.EnvIsEnvVal) (σ_new σ_old : SymId) :
+    (Ω.substSymB σ_new σ_old).EnvIsEnvVal := by
+  intro id v hg
+  simp only [State.substSymB_apply, Option.map_eq_some_iff] at hg
+  obtain ⟨v₀, hv₀, rfl⟩ := hg
+  rw [Val.isEnvVal_substSymB]
   exact h id v₀ hv₀
 
 theorem State.EnvIsEnvVal.of_lookup {Ω : State} (h : Ω.EnvIsEnvVal)
@@ -871,7 +976,7 @@ theorem isZeroOf_countSym_of_freshSym {Ω : State} {σ : SymId} (hf : Ω.FreshSy
     | succ n =>
       exfalso
       have hcon : A.containsSym σ = Bool.true :=
-        (RegionAbs.containsSym_iff_countSym_pos (A := A) (σ := σ)).mpr
+        RegionAbs.containsSym_of_countSym_pos
           (by change 1 ≤ listSumCnt (Val.countSym σ) A.vals; omega)
       exact hf (Or.inr ⟨A, hA, hcon⟩)
 
@@ -953,7 +1058,7 @@ theorem val_countLoanMut_substLoan (ℓ_new ℓ_old : Loan) (v : Val) (ℓ : Loa
       · by_cases h₃ : ℓ = ℓ_old
         · subst h₃; simp [beq_false_of_ne (Ne.symm h₁), beq_false_of_ne h₂]
         · simp [beq_false_of_ne h₂, beq_false_of_ne h₃]
-  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ =>
     simp [Val.substLoan, Val.countLoanMut]
   | left _ _ ih | right _ _ ih | borrowMut _ _ ih | loanShr _ _ ih =>
     simpa [Val.substLoan, Val.countLoanMut] using ih
@@ -990,7 +1095,7 @@ theorem val_countBorrowMut_substLoan (ℓ_new ℓ_old : Loan) (v : Val) (ℓ : L
       · by_cases h₃ : ℓ = ℓ_old
         · subst h₃; simp [beq_false_of_ne (Ne.symm h₁), beq_false_of_ne h₂]
         · simp [beq_false_of_ne h₂, beq_false_of_ne h₃]
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ =>
     simp [Val.substLoan, Val.countBorrowMut]
   | left _ _ ih | right _ _ ih | loanShr _ _ ih =>
     simpa [Val.substLoan, Val.countBorrowMut] using ih
@@ -1006,7 +1111,7 @@ theorem Val.noStackedLoanShr_of_treeSum_fLoanShr_zero {v : Val}
     (hz : ∀ ℓ, v.treeSum (fLoanShr ℓ) = 0) :
     v.outerLoanShr?.isNone = Bool.true ∧ v.noStackedLoanShr = Bool.true := by
   induction v with
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ =>
     exact ⟨rfl, rfl⟩
   | left u _ ih | right u _ ih | borrowMut _ u ih =>
     exact ⟨rfl, (ih (fun ℓ => by simpa [Val.treeSum, fLoanShr] using hz ℓ)).2⟩
@@ -1032,6 +1137,9 @@ theorem isZeroOf_badShr_of_freshLoan {Ω : State} {ℓ : Loan} (hfresh : Ω.Fres
   · exact Or.inl ⟨id, u, hg, himp u hc⟩
   · simp only [RegionAbs.containsBorrowShrRes, List.any_eq_true] at hc
     obtain ⟨u, hu, hc⟩ := hc
-    exact Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨u, hu, himp u hc⟩⟩
+    exact Or.inr ⟨A, hA, by
+      simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, Bool.or_eq_true,
+        List.any_eq_true]
+      exact Or.inl ⟨u, hu, himp u hc⟩⟩
 
 end LeanDev.LLBCSharp

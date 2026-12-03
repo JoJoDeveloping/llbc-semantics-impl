@@ -391,6 +391,14 @@ def joinHandleSemAdtEntry (τ : LLBC.Ty) :
     | _ => iintro H; iexfalso; iexact H
   hSend _ _ _ _ _ _ _ := BI.entails_refl
   hSync _ _ _ _ _ _ _ _ := BI.entails_refl
+  hForget := by
+    intro _ _ _ _ _ _
+    iintro _
+    dsimp only [joinHandleSpec, LLBC.AdtSpec.regionArgs]
+    rw [List.length_nil, List.range_zero]
+    imodintro
+    istop
+    exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Combined `SemAdtEnv` supporting `AtomicI32`, `Mutex<T>`, and `JoinHandle<T>`. -/
 def spawnScopeAdtEnv {hlc : HasLC} {GF : BundledGFunctors}
@@ -687,6 +695,39 @@ theorem decodeAdtFlags_encode (f : LLBC.AdtFlags) :
     decodeAdtFlags (encodeAdtFlags f) = some f := by
   cases f; rfl
 
+def encodeRegionList : List LLBC.RegionVar → LLBC.DataVal
+  | [] => .unit
+  | r :: rs => .pair (.cellId r) (encodeRegionList rs)
+
+def decodeRegionList : LLBC.DataVal → Option (List LLBC.RegionVar)
+  | .unit => some []
+  | .pair (.cellId r) rs => do return r :: (← decodeRegionList rs)
+  | _ => none
+
+theorem decodeRegionList_encode : ∀ rs : List LLBC.RegionVar,
+    decodeRegionList (encodeRegionList rs) = some rs
+  | [] => rfl
+  | r :: rs => by simp [encodeRegionList, decodeRegionList, decodeRegionList_encode rs]
+
+def encodeBackModelList : List (Option LLBC.ModelTy) → LLBC.DataVal
+  | [] => .unit
+  | none :: bms => .pair (.inl .unit) (encodeBackModelList bms)
+  | (some m) :: bms => .pair (.inr (encodeModelTy m)) (encodeBackModelList bms)
+
+def decodeBackModelList : LLBC.DataVal → Option (List (Option LLBC.ModelTy))
+  | .unit => some []
+  | .pair (.inl .unit) bms => do return none :: (← decodeBackModelList bms)
+  | .pair (.inr m) bms => do return (some (← decodeModelTy m)) :: (← decodeBackModelList bms)
+  | _ => none
+
+theorem decodeBackModelList_encode : ∀ bms : List (Option LLBC.ModelTy),
+    decodeBackModelList (encodeBackModelList bms) = some bms
+  | [] => rfl
+  | none :: bms => by simp [encodeBackModelList, decodeBackModelList, decodeBackModelList_encode bms]
+  | (some m) :: bms => by
+    simp [encodeBackModelList, decodeBackModelList, decodeModelTy_encode m,
+      decodeBackModelList_encode bms]
+
 mutual
 def encodeTy : LLBC.Ty → LLBC.DataVal
   | .bool => .int 0
@@ -705,8 +746,12 @@ def encodeTyList : LLBC.TyList → LLBC.DataVal
   | .cons hd tl => .pair (encodeTy hd) (encodeTyList tl)
 
 def encodeAdtSpec : LLBC.AdtSpec → LLBC.DataVal
-  | .mk nm args sz m fl =>
-    .pair (.adt nm (.nat sz)) (.pair (encodeTyList args) (.pair (encodeModelTy m) (encodeAdtFlags fl)))
+  | .mk nm args sz m fl rs bms =>
+    .pair (.adt nm (.nat sz))
+      (.pair (encodeTyList args)
+        (.pair (encodeModelTy m)
+          (.pair (encodeAdtFlags fl)
+            (.pair (encodeRegionList rs) (encodeBackModelList bms)))))
 end
 
 mutual
@@ -729,8 +774,9 @@ def decodeTyList : LLBC.DataVal → Option LLBC.TyList
   | _ => none
 
 def decodeAdtSpec : LLBC.DataVal → Option LLBC.AdtSpec
-  | .pair (.adt nm (.nat sz)) (.pair args (.pair m fl)) => do
+  | .pair (.adt nm (.nat sz)) (.pair args (.pair m (.pair fl (.pair rs bms)))) => do
     return .mk nm (← decodeTyList args) sz (← decodeModelTy m) (← decodeAdtFlags fl)
+      (← decodeRegionList rs) (← decodeBackModelList bms)
   | _ => none
 end
 
@@ -750,9 +796,10 @@ theorem decodeTyList_encode : ∀ ts : LLBC.TyList, decodeTyList (encodeTyList t
   | .cons hd tl => by simp [encodeTyList, decodeTyList, decodeTy_encode hd, decodeTyList_encode tl]
 
 theorem decodeAdtSpec_encode : ∀ s : LLBC.AdtSpec, decodeAdtSpec (encodeAdtSpec s) = some s
-  | .mk nm args sz m fl => by
+  | .mk nm args sz m fl rs bms => by
     simp [encodeAdtSpec, decodeAdtSpec, decodeTyList_encode args,
-      decodeModelTy_encode m, decodeAdtFlags_encode fl]
+      decodeModelTy_encode m, decodeAdtFlags_encode fl,
+      decodeRegionList_encode rs, decodeBackModelList_encode bms]
 end
 
 private def joinContSpec (jid : Nat) (τ : LLBC.Ty) (τ_D : LLBC.DataTy) (op : String)
@@ -1478,33 +1525,16 @@ private theorem isSend_toSymbolicTy :
       simp only [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.isSend, LLBC.Ty.isSend,
         isSend_toSymbolicTy τ]
 
-private theorem hasMutBorrows_false_of_hasBorrows_false :
-    ∀ {τ : LLBCSharp.Ty}, τ.hasBorrows = Bool.false → τ.hasMutBorrows = Bool.false
-  | .pair τ₀ τ₁, h => by
-      simp only [LLBCSharp.Ty.hasBorrows, LLBCSharp.Ty.hasMutBorrows, Bool.or_eq_false_iff] at h ⊢
-      exact ⟨hasMutBorrows_false_of_hasBorrows_false h.1, hasMutBorrows_false_of_hasBorrows_false h.2⟩
-  | .sum τ₀ τ₁, h => by
-      simp only [LLBCSharp.Ty.hasBorrows, LLBCSharp.Ty.hasMutBorrows, Bool.or_eq_false_iff] at h ⊢
-      exact ⟨hasMutBorrows_false_of_hasBorrows_false h.1, hasMutBorrows_false_of_hasBorrows_false h.2⟩
-  | .unsafeCell τ, h => by
-      simp only [LLBCSharp.Ty.hasBorrows, LLBCSharp.Ty.hasMutBorrows] at h ⊢
-      first | rfl | exact hasMutBorrows_false_of_hasBorrows_false h
-  | .ref _ _, h => by simp [LLBCSharp.Ty.hasBorrows] at h
-  | .refMut _ _, h => by simp [LLBCSharp.Ty.hasBorrows] at h
-  | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .adt _, _ => rfl
+private theorem hasMutBorrows_false_of_hasBorrows_false
+    {τ : LLBCSharp.Ty} (h : τ.hasBorrows = Bool.false) : τ.hasMutBorrows = Bool.false :=
+  LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false h
 
-private theorem tyMatchesLLBC_to_ownPlainValTy :
-    ∀ {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : LLBC.DataVal},
-      τ.hasBorrows = Bool.false →
-      LLBCSharp.IrisWP.TyMatchesLLBC τ v hv →
-      LLBCSharp.IrisWP.OwnPlainValTy τ v hv
-  | _, _, _, _, .plain _ h => h
-  | _, _, _, hnb, .pair h₀ h₁ => by
-      simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
-      exact .pair (tyMatchesLLBC_to_ownPlainValTy hnb.1 h₀)
-        (tyMatchesLLBC_to_ownPlainValTy hnb.2 h₁)
-  | _, _, _, hnb, .mut _ _ => by simp [LLBCSharp.Ty.hasBorrows] at hnb
-  | _, _, _, hnb, .shr _ => by simp [LLBCSharp.Ty.hasBorrows] at hnb
+private theorem tyMatchesLLBC_to_ownPlainValTy
+    {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : LLBC.DataVal}
+    (hnb : τ.hasBorrows = Bool.false)
+    (h : LLBCSharp.IrisWP.TyMatchesLLBC τ v hv) :
+    LLBCSharp.IrisWP.OwnPlainValTy τ v hv :=
+  LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb h
 
 private theorem tyMatchesLLBC_to_ownPlainValTyLLBC {τ : LLBC.Ty} {v : LLBC.Val} {hv : LLBC.DataVal}
     (hnb : τ.hasBorrows = Bool.false)
@@ -1544,8 +1574,11 @@ private theorem llbcShrLeaves_eq_nil_aux (τ : LLBCSharp.Ty) (v_llbc : LLBC.Val)
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
     cases v_llbc <;> cases hv <;> simp [LLBCSharp.IrisWP.llbcShrLeaves, ih₀, ih₁, hnb.1, hnb.2]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
+    cases v_llbc <;> cases hv <;> simp [LLBCSharp.IrisWP.llbcShrLeaves, ih₀, ih₁, hnb.1, hnb.2]
   | ref _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
-  | bool | int | unit | rawPtr _ _ | unsafeCell _ | adt _ | sum _ _ | refMut _ _ =>
+  | bool | int | unit | rawPtr _ _ | unsafeCell _ | adt _ | refMut _ _ =>
     cases v_llbc <;> cases hv <;> rfl
 
 private theorem llbcShrLeaves_eq_nil_of_hasBorrows
@@ -2010,6 +2043,9 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
     (hret_nb : τ_R.hasBorrows = Bool.false)
     (henv_send : τ_Env.isSend = Bool.true)
     (hm_false_of_nil : regions = [] → (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false)
+    (henv_noproj : (LLBCSharp.toSymbolicTy τ_Env).hasProjTy = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows,
+        LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false])
     {γt_parent γt_child : LLBC.ThreadId}
     {v_env : LLBC.Val} {hv_env : LLBC.DataVal} {vs_env : PL.PLVal}
     {shrArgs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
@@ -2209,7 +2245,7 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
           LLBCSharp.FunDecl).regions = [] := by
         dsimp only [LLBC.FunSig.toSymbolicStub]; rw [hsig_eq]
       irevert Hfupd_k
-      rw [hcb_mut, hcb_regs]
+      rw [hcb_mut]
       simp only [Bool.false_eq_true, ↓reduceIte, List.isEmpty_nil]
       iintro Hfupd_k
       iapply _root_.Iris.fupd_wp
@@ -2248,13 +2284,32 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
           locals := cb_locals, retVar := cb_retVar, body := cb_body } :
           LLBCSharp.FunDecl).retTy = LLBCSharp.toSymbolicTy τ_R := by
         dsimp only [LLBC.FunSig.toSymbolicStub]; rw [hsig_eq]
+      have hcb_noproj : ({ cb_sig.toSymbolicStub with
+            locals := cb_locals, retVar := cb_retVar, body := cb_body } :
+            LLBCSharp.FunDecl).hasProjSig = Bool.false := by
+        dsimp only [LLBCSharp.FunDecl.hasProjSig, LLBC.FunSig.toSymbolicStub]
+        rw [hsig_eq]
+        dsimp only [List.map, List.any, List.isEmpty]
+        rw [henv_noproj, LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hret_nb_sym]
+        rfl
       irevert Hfupd_k Hconc_list
-      rw [hcb_mut, hcb_emit, hcb_regs]
-      simp only [Bool.not_false, List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+      rw [hcb_mut]
+      simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
       cases hm with
       | false =>
-        simp only [Bool.false_eq_true, ↓reduceIte, List.map, List.zip_cons_cons, List.zip_nil_left]
+        simp only [Bool.false_eq_true, ↓reduceIte]
         iintro Hfupd_k Hconc_list
+        irevert Hconc_list
+        rw [show cb_sig.toSymbolicStub.regions.zip
+              (List.map (fun _ => LLBCSharp.IrisWP.unitBackITree (Eff := SpecE))
+                cb_sig.toSymbolicStub.regions) =
+              [(r_env, LLBCSharp.IrisWP.unitBackITree)] from by rw [hcb_regs]; rfl]
+        rw [show ({ cb_sig.toSymbolicStub with
+              locals := cb_locals, retVar := cb_retVar, body := cb_body } :
+              LLBCSharp.FunDecl).hasProjSig = Bool.false from hcb_noproj]
+        rw [show Bool.not cb_sig.toSymbolicStub.emitBack = Bool.true from by rw [hcb_emit]; rfl]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        iintro Hconc_list
         icases BI.BigSepL.bigSepL_singleton.mp $$ Hconc_list with Hconc
         iunfold LLBCSharp.IrisWP.ConcreteAbsInterpG at Hconc
         icases Hconc with ⟨Hshr_back, -⟩
@@ -2303,8 +2358,16 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
         rw [hcb_mut, hcb_regs] at hlen_b
         dsimp only [List.length] at hlen_b
         rcases backHVs with _ | ⟨back_0, _ | _⟩ <;> try (simp at hlen_b)
-        dsimp only [List.zip_cons_cons, List.zip_nil_left]
         iintro Hfupd_k Hconc_list
+        irevert Hconc_list
+        rw [show cb_sig.toSymbolicStub.regions.zip [back_0] = [(r_env, back_0)] from by
+          rw [hcb_regs]; rfl]
+        rw [show ({ cb_sig.toSymbolicStub with
+              locals := cb_locals, retVar := cb_retVar, body := cb_body } :
+              LLBCSharp.FunDecl).hasProjSig = Bool.false from hcb_noproj]
+        rw [show Bool.not cb_sig.toSymbolicStub.emitBack = Bool.true from by rw [hcb_emit]; rfl]
+        simp only [Bool.false_eq_true, ↓reduceIte]
+        iintro Hconc_list
         icases BI.BigSepL.bigSepL_singleton.mp $$ Hconc_list with Hconc
         iunfold LLBCSharp.IrisWP.ConcreteAbsInterpG at Hconc
         icases Hconc with ⟨-, Hconc_b⟩
@@ -2384,6 +2447,9 @@ theorem wp_threadRoot_chan_child {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
     (hret_nb : τ_R.hasBorrows = Bool.false)
     (henv_send : τ_Env.isSend = Bool.true)
     (hm_false_of_nil : regions = [] → (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false)
+    (henv_noproj : (LLBCSharp.toSymbolicTy τ_Env).hasProjTy = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows,
+        LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false])
     {γt_parent γt_child : LLBC.ThreadId}
     {v_env : LLBC.Val} {hv_env : LLBC.DataVal} {vs_env : PL.PLVal}
     {shrArgs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
@@ -2429,7 +2495,7 @@ theorem wp_threadRoot_chan_child {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
     WP (PL.Iris.Expr.threadRoot ⟨bi_chan, 0⟩
         (PL.Iris.Expr.call cbName (PL.Iris.EctxItem.valExprs [vs_env]))) @ st; ⊤ {{ _w, iprop(True) }} :=
   wp_threadRoot_chan_child_with (spawnScopeMSpecs lp.fnEnv)
-    hcb_fd hcb_sem hsig_eq hreg_cases hret_nb henv_send hm_false_of_nil
+    hcb_fd hcb_sem hsig_eq hreg_cases hret_nb henv_send hm_false_of_nil henv_noproj
     hll_env htm_env hsm_env hm hm_eq Hpack_none Hpack_some
 
 end SharedHelpersAndChan
@@ -2917,16 +2983,26 @@ theorem spawnJoinable_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
     have hplain_ret : LLBC.OwnPlainValTyLLBC (.adt (joinHandleSpec τ_R)) v_ret_llbc
         (.adt "JoinHandle" (.nat jid)) :=
       .adt (.nat jid) (by simp [LLBC.AdtSpec.sizeof])
+    have hjh_nb_sym :
+        (LLBCSharp.toSymbolicTy (.adt (joinHandleSpec τ_R))).hasBorrows = Bool.false := by
+      simpa [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, joinHandleSpec,
+        LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows] using hret_nb
+    have hjh_mut_sym :
+        (LLBCSharp.toSymbolicTy (.adt (joinHandleSpec τ_R))).hasMutBorrows = Bool.false :=
+      hasMutBorrows_false_of_hasBorrows_false hjh_nb_sym
     have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC
         (LLBCSharp.toSymbolicTy (.adt (joinHandleSpec τ_R))) v_ret_llbc
         (.adt "JoinHandle" (.nat jid)) :=
-      .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr
-        (by simpa [toLLBCTy_toSymbolicTy] using hplain_ret))
+      .plain hjh_nb_sym
+        (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr
+          (by simpa [toLLBCTy_toSymbolicTy] using hplain_ret))
     iapply (@extern_post_plain hlc GF _ SpecE { mspecs := spawnScopeMSpecs lp.fnEnv γt }
       γt E lp.toSymbolicProg i [.ptr ⟨bi_chan, 0⟩] v_ret_llbc (.adt "JoinHandle" (.nat jid))
-      (by rw [hi_fd]; simp [LLBC.FunSig.toSymbolicStub,
-        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
-        henv_mut_sym])
+      (by rw [hi_fd]
+          dsimp only [spawnJoinableExtern, spawnJoinableSig, LLBC.FunSig.toSymbolicStub,
+            LLBCSharp.FunDecl.hasMutSignature, List.map, List.any]
+          rw [henv_mut_sym, hjh_mut_sym]
+          rfl)
       (by rw [hi_fd]; rfl) rfl rfl (by rw [hi_fd]; rfl) (by rw [hi_fd]; exact htm_ret) (by rw [hi_fd]; rfl))
       $$ [Hbi_sz Ho_chan_jh] [HΨ] []
     · iunfold LLBC.Iris.ownVal
@@ -2949,6 +3025,7 @@ theorem spawnJoinable_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFu
     iapply (wp_threadRoot_chan_child (lp := lp) (cbName := cbName) (cb_sig := cb_sig)
         (cb_sem := cb_sem) (τ_Env := τ_Env) (τ_R := τ_R) (regions := [])
         hcb_fd hcb_sem hsig_eq (Or.inl rfl) hret_nb henv_send (fun _ => henv_mut_sym)
+        (henv_noproj := LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false henv_nb_sym)
         hplain_env.to_ownPlainValLLBC.isLLBC htm_env (by rw [hleaves_env]; exact .nil) (cid := γ_ch)
         (bi_chan := bi_chan) (γ_chan := γ_chan) (γ_ch := γ_ch) (γ_res := γ_res)
         (Φ_child := fun opt => match opt with | none => Φ_child none | some (r, _) => Φ_child (some r))
@@ -2990,7 +3067,10 @@ theorem join_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
   have hret_mut_sym : (LLBCSharp.toSymbolicTy τ_R).hasMutBorrows = Bool.false :=
     hasMutBorrows_false_of_hasBorrows_false hret_nb_sym
   refine externFnBodySound_fSem_unary_plain (hlc := hlc) (st := st) (GF := GF)
-    (lp := lp) (ef := joinExtern τ_R name) hfind_sem rfl rfl rfl ?_
+    (lp := lp) (ef := joinExtern τ_R name) hfind_sem rfl
+    (by simp [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, joinHandleSpec,
+      LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows, hret_nb])
+    rfl ?_
   intro _ γt E hsub i hi_fn hi_fd hv_h vs_h v_h hvs_eq hv_eq hhv_eq hshr_nil
     hplain_sym calleeEnv b_h localBlocks' retBlock hlb_len hcal
   letI : InvGS_gen hlc GF := LLBC.Iris.LLBCBaseGS.invGS
@@ -3135,11 +3215,20 @@ theorem join_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
     have hleaves_ret : LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_R) v_ret
         (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw) = [] :=
       llbcShrLeaves_eq_nil_of_hasBorrows hret_nb_sym htm_ret
+    have hjh_nb_sym :
+        (LLBCSharp.toSymbolicTy (.adt (joinHandleSpec τ_R))).hasBorrows = Bool.false := by
+      simpa [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, joinHandleSpec,
+        LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows] using hret_nb
+    have hjh_mut_sym :
+        (LLBCSharp.toSymbolicTy (.adt (joinHandleSpec τ_R))).hasMutBorrows = Bool.false :=
+      hasMutBorrows_false_of_hasBorrows_false hjh_nb_sym
     iapply (@extern_post_plain hlc GF _ SpecE { mspecs := spawnScopeMSpecs lp.fnEnv γt }
       γt E lp.toSymbolicProg i vs_pad v_ret (LLBC.toDataValD (LLBC.eraseTyDataLLBC τ_R) r_raw)
-      (by rw [hi_fd]; simp [LLBC.FunSig.toSymbolicStub,
-        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows,
-        hret_mut_sym])
+      (by rw [hi_fd]
+          dsimp only [joinExtern, joinSig, LLBC.FunSig.toSymbolicStub,
+            LLBCSharp.FunDecl.hasMutSignature, List.map, List.any]
+          rw [hjh_mut_sym, hret_mut_sym]
+          rfl)
       (by rw [hi_fd]; exact hlen_pad.trans hsz_sym.symm)
       hplain_ret.to_ownPlainValLLBC.isLLBC hplain_ret.to_ownPlainValLLBC.hasOuterLoan_false
       (by rw [hi_fd]; exact hplain_ret.sizeof_eq.trans hsz_sym.symm)
@@ -3366,7 +3455,9 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
     (henv1_send : τ_Env1.isSend = Bool.true)
     (henv2_send : τ_Env2.isSend = Bool.true)
     (hret1_send : τ_R1.isSend = Bool.true)
-    (hret2_send : τ_R2.isSend = Bool.true) :
+    (hret2_send : τ_R2.isSend = Bool.true)
+    (henv1_noproj : (LLBCSharp.toSymbolicTy τ_Env1).hasProjTy = Bool.false := by decide)
+    (henv2_noproj : (LLBCSharp.toSymbolicTy τ_Env2).hasProjTy = Bool.false := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp;
     ExternFnBodySound st (GF := GF)
       (fun γt => spawnScopeMSpecsWith mutexSpecs (hlc := hlc) (GF := GF) lp.fnEnv γt)
@@ -3754,13 +3845,25 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
                   $$ [Hshr1 Hshr2]
               · rw [hshr_eq, shrTokAt_append]
                 iapply rawShrTokBag_append; iframe Hshr1 Hshr2
+              have hret1_noproj : (LLBCSharp.toSymbolicTy τ_R1).hasProjTy = Bool.false :=
+                LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hret1_nb_sym
+              have hret2_noproj : (LLBCSharp.toSymbolicTy τ_R2).hasProjTy = Bool.false :=
+                LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hret2_nb_sym
+              have hscope_noproj :
+                  (scope2Extern r_env cb1Name cb2Name τ_Env1 τ_Env2 τ_R1 τ_R2 name).sig.toSymbolicStub.hasProjSig =
+                    Bool.false := by
+                dsimp only [scope2Extern, scope2Sig, LLBCSharp.FunDecl.hasProjSig,
+                  LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasProjTy,
+                  List.isEmpty, List.map, List.any]
+                rw [hret1_noproj, hret2_noproj, henv1_noproj, henv2_noproj]
+                rfl
               unfold LLBCSharp.IrisWP.funSpecPost
-              rw [hi_fd]
+              rw [hi_fd, hscope_noproj]
               dsimp only [scope2Extern, scope2Sig, LLBC.FunSig.toSymbolicStub,
                 LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, LLBCSharp.toSymbolicTy,
                 LLBCSharp.Ty.hasMutBorrows]
               rw [hret1_mut_sym, hret2_mut_sym]
-              simp only [Bool.or_false, Bool.false_or, Bool.not_false]
+              simp only [Bool.or_false, Bool.false_or, Bool.not_false, Bool.false_eq_true, ↓reduceIte]
               cases hmut_any : (hm1 || hm2) with
               | false =>
                 dsimp only [hm1, hm2] at hmut_any
@@ -3971,7 +4074,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
               (lp := lp) (cbName := cb2Name) (cb_sig := cb2_sig)
               (cb_sem := cb2_sem) (τ_Env := τ_Env2) (τ_R := τ_R2) (regions := [r_env])
               hcb2_fd hcb2_sem hsig2_eq (Or.inr ⟨r_env, rfl⟩) hret2_nb henv2_send
-              (fun h => by cases h) hll2 htm2 hsm2
+              (fun h => by cases h) (henv_noproj := henv2_noproj) hll2 htm2 hsm2
               (cid := γ_ch2) (bi_chan := bi_chan2) (γ_chan := γ_chan2) (γ_ch := γ_ch2)
               (γ_res := γ_res2) (Φ_child := Φ2) (Ψ_res := Ψ2_res)
               (hm := hm2) (hm_eq := rfl)
@@ -3999,7 +4102,7 @@ theorem scope2_sound_with {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
             (lp := lp) (cbName := cb1Name) (cb_sig := cb1_sig)
             (cb_sem := cb1_sem) (τ_Env := τ_Env1) (τ_R := τ_R1) (regions := [r_env])
             hcb1_fd hcb1_sem hsig1_eq (Or.inr ⟨r_env, rfl⟩) hret1_nb henv1_send
-            (fun h => by cases h) hll1 htm1 hsm1
+            (fun h => by cases h) (henv_noproj := henv1_noproj) hll1 htm1 hsm1
             (cid := γ_ch1) (bi_chan := bi_chan1) (γ_chan := γ_chan1) (γ_ch := γ_ch1)
             (γ_res := γ_res1) (Φ_child := Φ1) (Ψ_res := Ψ1_res)
             (hm := hm1) (hm_eq := rfl)
@@ -4044,13 +4147,16 @@ theorem scope2_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunctors}
     (henv1_send : τ_Env1.isSend = Bool.true)
     (henv2_send : τ_Env2.isSend = Bool.true)
     (hret1_send : τ_R1.isSend = Bool.true)
-    (hret2_send : τ_R2.isSend = Bool.true) :
+    (hret2_send : τ_R2.isSend = Bool.true)
+    (henv1_noproj : (LLBCSharp.toSymbolicTy τ_Env1).hasProjTy = Bool.false := by decide)
+    (henv2_noproj : (LLBCSharp.toSymbolicTy τ_Env2).hasProjTy = Bool.false := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS lp;
     ExternFnBodySound st (GF := GF)
       (fun γt => spawnScopeMSpecs (hlc := hlc) (GF := GF) lp.fnEnv γt)
       lp (scope2Extern r_env cb1Name cb2Name τ_Env1 τ_Env2 τ_R1 τ_R2 name) :=
   scope2_sound_with mutexMagicSpecs hfind_sem hcb1_fd hcb2_fd hcb1_sem hcb2_sem
     hsig1_eq hsig2_eq hret1_nb hret2_nb henv1_send henv2_send hret1_send hret2_send
+    henv1_noproj henv2_noproj
 
 end ScopedThreads2
 
@@ -4697,8 +4803,15 @@ theorem mutexNewInt_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : BundledGFunc
           iprop(∃ n : Int, ⌜LLBC.Val.lit (.int n_x) = .lit (.int n) ∧
             ([PL.Cell.lit (PL.Lit.int n_x)] : PL.PLVal) = [.lit (PL.compileLit (.int n))]⌝) from rfl]
       iexists n_x; ipureintro; exact ⟨rfl, rfl⟩
+  have hmut_m : (LLBCSharp.Ty.adt (mutexSpec .int)).hasMutBorrows = Bool.false :=
+    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false (by decide)
   iapply (extern_post_plain' v_ret hv_ret
     (by simpa [hfd, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy] using htm_ret)
+    (hno_mut := by
+      rw [hfd]; dsimp only [mutexNewExtern, mutexNewSig, LLBC.FunSig.toSymbolicStub]
+      simp only [LLBCSharp.FunDecl.hasMutSignature, List.map, List.any,
+        LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+      exact hmut_m)
     (hlen_vs := by simp [hfd, LLBC.FunSig.toSymbolicStub, LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof])
     (hlen_v := by simp [hfd, LLBC.FunSig.toSymbolicStub, v_ret, LLBC.Val.sizeof, LLBC.AdtSpec.sizeof, LLBC.Ty.sizeof]))
     $$ Hown_ret [Hwp_ret] []
@@ -4822,9 +4935,16 @@ theorem mutexIntoInnerInt_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundle
       ihave Hown_ret : LLBC.Iris.ownVal γt (.lit (.int n_v)) [.lit (.int n_v)] $$ []
       · iunfold LLBC.Iris.ownVal; dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
         isplit <;> (ipureintro; trivial)
+      have hmut_m : (LLBCSharp.Ty.adt (mutexSpec .int)).hasMutBorrows = Bool.false :=
+        LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false (by decide)
       iapply (extern_post_plain' (.lit (.int n_v)) (.lit (.int n_v))
         (by simp [hfd, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy]
-            exact .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr (.int n_v))))
+            exact .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr (.int n_v)))
+        (hno_mut := by
+          rw [hfd]; dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub]
+          simp only [LLBCSharp.FunDecl.hasMutSignature, List.map, List.any,
+            LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+          exact hmut_m))
         $$ Hown_ret [Hwp_ret] []
       · imodintro; dsimp only [LLBC.toDataValD]; iexact Hwp_ret
       · rw [hfd]; dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub, List.map]
@@ -4851,9 +4971,16 @@ theorem mutexIntoInnerInt_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundle
       ihave Hown_ret : LLBC.Iris.ownVal γt (.lit (.int n_v)) [.lit (.int n_v)] $$ []
       · iunfold LLBC.Iris.ownVal; dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]
         isplit <;> (ipureintro; trivial)
+      have hmut_m : (LLBCSharp.Ty.adt (mutexSpec .int)).hasMutBorrows = Bool.false :=
+        LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false (by decide)
       iapply (extern_post_plain' (.lit (.int n_v)) (.lit (.int n_v))
         (by simp [hfd, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy]
-            exact .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr (.int n_v))))
+            exact .plain rfl (LLBCSharp.IrisWP.OwnPlainValTy.to_llbc.mpr (.int n_v)))
+        (hno_mut := by
+          rw [hfd]; dsimp only [mutexIntoInnerExtern, mutexIntoInnerSig, LLBC.FunSig.toSymbolicStub]
+          simp only [LLBCSharp.FunDecl.hasMutSignature, List.map, List.any,
+            LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, Bool.false_or, Bool.or_false]
+          exact hmut_m))
         $$ Hown_ret [Hbody Hgh_m Hk_into] []
       · iunfold scopeMutexBody at Hbody
         icases Hbody with (Hfree | Hlocked)
@@ -5113,7 +5240,7 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
         tyMatchesLLBC_to_ownPlainValTyLLBC rfl htm_env
       cases hplain_env with
       | int n_env =>
-      obtain ⟨ℓ_m, rfl, -⟩ := htm_m.inv_shr
+      obtain ⟨ℓ_m, rfl, -⟩ := htm_m.inv_shr_ref
       have hleaves_env : LLBCSharp.IrisWP.llbcShrLeaves .int (.lit (.int n_env)) (.lit (.int n_env)) = [] := rfl
       rw [List.flatMap_cons, List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_env] at hshr
       dsimp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
@@ -5604,9 +5731,11 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                   rotate_left 1
                   · cases hlen_b
                   irevert Hconc_list
-                  simp only [LLBC.FunSig.toSymbolicStub,
-                    LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.toSymbolicTy,
-                    LLBCSharp.Ty.hasMutBorrows, List.map, List.any, Bool.or_false, Bool.or_true,
+                  simp only [Bool.false_eq_true, Bool.not_true, LLBC.FunSig.toSymbolicStub,
+                    LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.FunDecl.hasProjSig,
+                    LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBCSharp.Ty.hasProjTy,
+                    LLBCSharp.Ty.hasBorrows, List.isEmpty,
+                    List.map, List.any, Bool.or_false, Bool.or_true,
                     ↓reduceIte, List.zip_cons_cons, List.zip_nil_left,
                     BI.BigSepL.bigSepL_cons.to_eq, BI.BigSepL.bigSepL_nil.to_eq,
                     llbcLoansAt, shrTokAt]
@@ -5616,7 +5745,6 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                   imod Hfupd_post with Hwp_back
                   irevert Hwp_back
                   erw [LeanDev.ITree.Iris.wpWith_bind_eq]
-                  simp only [Bool.false_eq_true, ↓reduceIte]
                   iintro Hwp_back
                   irevert Hconc
                   simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
@@ -5839,10 +5967,15 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                       iintro Hbenv_c Hret_sz
                       pl_steps
                       isplitl [Hth]; · iexact Hth
+                      have hm_mut : (mutexSpec .int).hasMutBorrowsIn (mutexSpec .int).allRegions = Bool.false :=
+                        hasMutBorrows_false_of_hasBorrows_false (τ := .adt (mutexSpec .int)) (by decide)
+                      have hm_bor : (mutexSpec .int).hasBorrows = Bool.false := by decide
                       rw [hfd]
                       simp only [LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-                        LLBCSharp.Ty.hasMutBorrows, List.map, List.any,
-                        Bool.or_false, Bool.false_eq_true, ↓reduceIte]
+                        LLBCSharp.Ty.hasMutBorrows, LLBCSharp.Ty.hasProjTy,
+                        LLBCSharp.Ty.hasBorrows, List.map, List.any,
+                        hm_mut, hm_bor, Bool.or_false, Bool.not_true,
+                        Bool.false_eq_true, ↓reduceIte]
                       iexists (.lit (.int n_ret)), (.lit (.int n_ret)), [], []
                       isplitr
                       · ipureintro
@@ -6171,9 +6304,13 @@ private theorem symEvalStmtITree_congr_noCalls {E : Effect} {prog₀ prog₁ : L
     .loop
       (symEvalStmtITree_congr_noCalls (fun fn => by simpa [LLBCSharp.Stmt.callsFun?] using hno fn) hbody)
       (symEvalLoopContITree_congr_noCalls (fun fn => by simpa [LLBCSharp.Stmt.callsFun?] using hno fn) hcont)
-  | .callSymbolic (fnName := fnName) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => by
+  | .callSymbolic (fnName := fnName) _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => by
     have h := hno fnName
     simp [LLBCSharp.Stmt.callsFun?] at h
+  | .expandSymSum hlook hfresh₀ hfresh₁ hupd₀ hupd₁ huniq heval₀ heval₁ habsShr =>
+    .expandSymSum hlook hfresh₀ hfresh₁ hupd₀ hupd₁ huniq
+      (symEvalStmtITree_congr_noCalls hno heval₀)
+      (symEvalStmtITree_congr_noCalls hno heval₁) habsShr
   | .join heval' hlen₀ hlen hjoin hback =>
     .join (symEvalStmtITree_congr_noCalls hno heval') hlen₀ hlen hjoin hback
   | .loopFixpoint hinit hbody hlen hinv hexit hcont =>
@@ -6232,10 +6369,10 @@ private theorem borrowChecksSem_congr_prog_noCalls {E : Effect} {prog₀ prog₁
     · rfl
     · have hm := LLBCSharp.Stmt.callsFun?_mem_calledFuns _ fn hc
       rw [hno] at hm; cases hm
-  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hshr⟩
+  rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, _, hflat⟩
   exact ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit,
     symEvalStmtITree_congr_noCalls hnc heval, hlen, hpr, hrr, hfn, hbr,
-    fun hs => by rw [hnosh] at hs; cases hs⟩
+    (fun hs => by rw [hnosh] at hs; cases hs), hflat⟩
 
 theorem bump_locked_scope_borrowChecksSem :
     LLBCSharp.BorrowChecksSem scopeMutexLinkedProg.toSymbolicProg scopeMutexLinkedProg.fnEnv
@@ -6650,7 +6787,13 @@ local macro "llbc_simp" : tactic =>
       LLBCSharp.applyReorgEndAbsITree, LLBCSharp.bindEndAbsPairs,
       LLBCSharp.applyReorgEndShrLoanITree, LLBCSharp.applyReorgEndMutITree,
       LLBCSharp.holeToITreeState, LLBCSharp.holeUpdateITree,
-      LLBCSharp.synthesizeToAbsMutBorrowITree, LLBCSharp.RegionAbs.borrowMutDataTys,
+      LLBCSharp.synthesizeToAbsMutBorrowITree, LLBCSharp.synthesizeToAbsSharedLoanITree,
+      LLBCSharp.synthesizeToAbsSymBITree, LLBCSharp.synthesizeToAbsWithBorrowsITree,
+      LLBCSharp.synthesizeMergeAbsITree, LLBCSharp.synthesizeAbsPermITree,
+      LLBCSharp.synthesizeAbsPermProjsITree, LLBCSharp.cancelProjOutTable,
+      LLBCSharp.RegionAbs.inSlotData, LLBCSharp.RegionAbs.outSlotData,
+      LLBCSharp.lookupSlotDataVal, LLBCSharp.giveBackDataTy?, LLBCSharp.projMaskMatch,
+      LLBCSharp.RegionAbs.borrowMutDataTys,
       LLBCSharp.RegionAbs.borrowsMutData,
       LLBCSharp.projOutputAbs, LLBCSharp.projLoanCountList, LLBCSharp.Val.flattenProjInput,
       LLBCSharp.projInputsMap,
@@ -6691,7 +6834,13 @@ local macro "llbc_conv_simp" : conv =>
       LLBCSharp.applyReorgEndAbsITree, LLBCSharp.bindEndAbsPairs,
       LLBCSharp.applyReorgEndShrLoanITree, LLBCSharp.applyReorgEndMutITree,
       LLBCSharp.holeToITreeState, LLBCSharp.holeUpdateITree,
-      LLBCSharp.synthesizeToAbsMutBorrowITree, LLBCSharp.RegionAbs.borrowMutDataTys,
+      LLBCSharp.synthesizeToAbsMutBorrowITree, LLBCSharp.synthesizeToAbsSharedLoanITree,
+      LLBCSharp.synthesizeToAbsSymBITree, LLBCSharp.synthesizeToAbsWithBorrowsITree,
+      LLBCSharp.synthesizeMergeAbsITree, LLBCSharp.synthesizeAbsPermITree,
+      LLBCSharp.synthesizeAbsPermProjsITree, LLBCSharp.cancelProjOutTable,
+      LLBCSharp.RegionAbs.inSlotData, LLBCSharp.RegionAbs.outSlotData,
+      LLBCSharp.lookupSlotDataVal, LLBCSharp.giveBackDataTy?, LLBCSharp.projMaskMatch,
+      LLBCSharp.RegionAbs.borrowMutDataTys,
       LLBCSharp.RegionAbs.borrowsMutData,
       LLBCSharp.projOutputAbs, LLBCSharp.projLoanCountList, LLBCSharp.Val.flattenProjInput,
       LLBCSharp.projInputsMap,
@@ -6931,6 +7080,24 @@ private theorem wp_scope_branch2 {hlc : HasLC} {GF : BundledGFunctors}
   isplit; · ipureintro; exact ⟨trivial, trivial⟩
   iframe Ho_u2' Hc2'
 
+private theorem scopeMutexLinkedProg_fnEnv_w1 :
+    scopeMutexLinkedProg.fnEnv "scope_worker1" = some scopeWorker1Sem := by
+  dsimp only [LinkedProg.fnEnv, scopeMutexLinkedProg, scopeMutexExternFuns,
+    scopeWorkersExtern, scope2Extern, scope2Sig,
+    mutexNewExtern, mutexNewSig, mutexIntoInnerExtern, mutexIntoInnerSig,
+    UnsafeAtomicAndMutex.mutexWithLockBumpExtern, UnsafeAtomicAndMutex.mutexWithLockExtern,
+    UnsafeAtomicAndMutex.mutexWithLockSig, LLBCSharp.buildFnEnv]
+  rfl
+
+private theorem scopeMutexLinkedProg_fnEnv_w2 :
+    scopeMutexLinkedProg.fnEnv "scope_worker2" = some scopeWorker2Sem := by
+  dsimp only [LinkedProg.fnEnv, scopeMutexLinkedProg, scopeMutexExternFuns,
+    scopeWorkersExtern, scope2Extern, scope2Sig,
+    mutexNewExtern, mutexNewSig, mutexIntoInnerExtern, mutexIntoInnerSig,
+    UnsafeAtomicAndMutex.mutexWithLockBumpExtern, UnsafeAtomicAndMutex.mutexWithLockExtern,
+    UnsafeAtomicAndMutex.mutexWithLockSig, LLBCSharp.buildFnEnv]
+  rfl
+
 theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF] [SpawnScopeGpreS GF] (γt : LLBC.ThreadId) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpLLBCGS scopeMutexLinkedProg;
@@ -7022,7 +7189,9 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
       Hcinv Ho_u1 Hc1_w1
     ihave Hw2_pf := wp_scope_branch2 (hlc := hlc) (GF := GF) mid γ_u γ_c1 γ_c2 γ_sum $$
       Hcinv Ho_u2 Hc2_w2
-    iapply (wp_scope2_ok mutexScopeMagicSpecs scopeMutexLinkedProg.fnEnv γt _ _
+    iapply (wp_scope2_ok mutexScopeMagicSpecs scopeMutexLinkedProg.fnEnv γt
+        (LLBCSharp.toSymbolicTy scopeEnv1Ty).hasMutBorrows
+        (LLBCSharp.toSymbolicTy scopeEnv2Ty).hasMutBorrows
         "scope_worker1" "scope_worker2" scopeWorker1Sem scopeWorker2Sem
         (.pair (.lit (.int 10)) (.pair (.lit (.int 20)) (.adt "Mutex" (.nat mid))))
         (.pair (.lit (.int 10)) (.adt "Mutex" (.nat mid)))
@@ -7032,7 +7201,7 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
         (fun (r, hvs) => iprop(⌜r = .lit (.int 2) ∧ hvs = []⌝ ∗
           CancelableInvariant.own γ_u (1 : Qp).half ∗
           (γ_c2 ↪VAR{.own (1 : Qp).half} (23 : Int))))
-        rfl rfl) $$ Hw1_pf Hw2_pf
+        scopeMutexLinkedProg_fnEnv_w1 scopeMutexLinkedProg_fnEnv_w2) $$ Hw1_pf Hw2_pf
 
 private noncomputable def scopeMutexMSpecsFor {GF : BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS .hasLC GF] (instSS : SpawnScopeGpreS GF) :

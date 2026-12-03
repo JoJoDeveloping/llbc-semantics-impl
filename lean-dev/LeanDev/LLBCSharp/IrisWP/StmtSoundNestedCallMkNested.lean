@@ -1,0 +1,4571 @@
+import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedCallTop
+import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedDriver
+import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedCallFront
+
+/-!
+# Stage 1b `InstSig.mkNested` Call Soundness (`StmtSoundNestedCallMkNested`)
+
+Completes the `InstSig.mkNested` (nested-callee) branch of `StmtSoundNestedDriver.CallNestedSoundProp`:
+1. Pure `mkNested` helpers: `branchPostSingleNested_to_BranchPostNested`,
+   `inBorLoans` borrow-ownership & `PendingProjWF` disjointness, `callNestedCtxExt`
+   `hctx_old` / `hctx_slot` / `loanChildSlot?` preservation, `newEdges` WF/freshness,
+   and `bindCallBacks` / `hasMutSignature` alignment.
+2. `call_nested_post_assign` assembling `callArgsNested_extract`,
+   `RetOutBundleNested.exists_of_projOutputNested`, `funSpecPostNested_rs_to_ownAbsList`,
+   and `call_post_assign_core`.
+3. Top-level `stmt_callSymbolic_mkNested_sound` discharging `StmtGoalNested` for any
+   `InstSig.mkNested` call under `wellShapedNested2Sig`, `retNestedChildMatchesErase`,
+   `nestedArgMutOrderOk`, and `pureShrM`.
+-/
+
+namespace LeanDev.LLBCSharp.IrisWP
+
+open _root_.Iris _root_.Iris.Std _root_.Iris.Algebra _root_.Iris.BI
+open _root_.Iris.ProofMode
+open LeanDev.LLBCSharp
+
+/-! ## Section 1: Pure `mkNested` & `callNestedCtxExt` Helpers -/
+
+section MkNestedHelpers
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+  {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+
+theorem branchPostSingleNested_to_BranchPostNested {R : Type}
+    (CtxWF : NestedResCtx GF → Prop)
+    {γt : LLBC.ThreadId} {E : CoPset} {bMap : Var → Option PL.BlockId}
+    {qTargets : FracMap} {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
+    {Ω_fin : State} {k : ContITree Eff R}
+    {Φ_panic : IProp GF} {Ψ : R → IProp GF} {w : PL.Iris.RtVal} :
+    branchPostSingleNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext Ω_fin k Φ_panic Ψ w ⊢
+      BranchPostNested CtxWF γt E bMap qTargets L_ext S_ext S_sym_ext
+        [(.unit, Ω_fin)] [k] Φ_panic Ψ w := by
+  dsimp only [branchPostSingleNested, BranchPostNested]
+  iintro H
+  icases H with (⟨%hw, Hpan⟩ | ⟨%ρ', %ctx', ⟨%hw, %hwf, %hctx⟩, Hfr, Hwp⟩)
+  · ileft; isplitl []; · ipureintro; exact hw
+    · iexact Hpan
+  · iright
+    iexists 0, (by simp), (by simp), ρ', ctx'
+    dsimp only [List.getElem_cons_zero]
+    isplitl []
+    · ipureintro; refine ⟨hw, by simp, hwf, hctx⟩
+    · iframe Hfr Hwp
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem val_containsLoan_of_mem_flattenProjInput {ℓ : Loan} :
+    ∀ {v w : Val}, w ∈ v.flattenProjInput → w.containsLoan ℓ = Bool.true →
+      v.containsLoan ℓ = Bool.true := by
+  intro v
+  induction v with
+  | pair v₀ v₁ ih₀ ih₁ =>
+    intro w hm hc
+    simp only [Val.flattenProjInput, List.mem_append] at hm
+    simp only [Val.containsLoan, Bool.or_eq_true]
+    exact hm.elim (fun h => .inl (ih₀ h hc)) (fun h => .inr (ih₁ h hc))
+  | ignored _ =>
+    intro w hm _
+    simp only [Val.flattenProjInput, List.not_mem_nil] at hm
+  | lit _ | rawPtr _ _ _ | bot _ | left _ _ | right _ _ | loanMut _ _ | loanShr _ _
+  | borrowMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ =>
+    intro w hm hc
+    simp only [Val.flattenProjInput, List.mem_singleton] at hm
+    subst hm; exact hc
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem projInputNested_bor_dir_or_pipe_containsBorrowMut {r : RegionVar}
+    {kpRegions : List RegionVar} :
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      ∀ {ℓ : Loan},
+        ((∃ p ∈ dir.flatMap activeBorrowMutTys, p.1 = ℓ) ∨
+          (∃ p ∈ pipe, ∃ τ_p R, p = .pendingProjLoans ℓ τ_p R)) →
+        1 ≤ v.countBorrowMut ℓ := by
+  intro allowAny v τ dir nest projs pipe hpi ℓ hmem
+  induction hpi with
+  | base h =>
+    rcases hmem with ⟨p, hp, rfl⟩ | ⟨_, hp, _⟩
+    · induction h with
+      | ignore _ | shared _ | symProj _ _ _ _ => simp [activeBorrowMutTys] at hp
+      | sharedOpaque _ =>
+        split at hp <;> simp [activeBorrowMutTys] at hp
+      | «mut» _ =>
+        simp only [activeBorrowMutTys, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+          List.mem_singleton] at hp
+        rcases hp with ⟨rfl, _⟩; simp [Val.countBorrowMut]
+      | mutKeyPres _ _ _ =>
+        split at hp <;> simp [activeBorrowMutTys] at hp
+        rcases hp with ⟨rfl, _⟩; simp [Val.countBorrowMut]
+      | pair _ _ ih₀ ih₁ =>
+        simp only [List.flatMap_append, List.mem_append] at hp
+        rcases hp with h0 | h1
+        · have := ih₀ h0; simp only [Val.countBorrowMut]; omega
+        · have := ih₁ h1; simp only [Val.countBorrowMut]; omega
+      | sumLeft _ _ _ ih =>
+        have := ih hp; simp only [Val.countBorrowMut]; exact this
+      | sumRight _ _ _ ih =>
+        have := ih hp; simp only [Val.countBorrowMut]; exact this
+    · cases hp
+  | pair _ _ ih₀ ih₁ =>
+    rcases hmem with ⟨p, hp, hpeq⟩ | ⟨q, hq, τ_p, R, hqeq⟩
+    · simp only [List.flatMap_append, List.mem_append] at hp
+      rcases hp with h0 | h1
+      · have := ih₀ (.inl ⟨p, h0, hpeq⟩); simp only [Val.countBorrowMut]; omega
+      · have := ih₁ (.inl ⟨p, h1, hpeq⟩); simp only [Val.countBorrowMut]; omega
+    · simp only [List.mem_append] at hq
+      rcases hq with h0 | h1
+      · have := ih₀ (.inr ⟨q, h0, τ_p, R, hqeq⟩); simp only [Val.countBorrowMut]; omega
+      · have := ih₁ (.inr ⟨q, h1, τ_p, R, hqeq⟩); simp only [Val.countBorrowMut]; omega
+  | sumLeft _ _ _ ih =>
+    have := ih hmem; simp only [Val.countBorrowMut]; exact this
+  | sumRight _ _ _ ih =>
+    have := ih hmem; simp only [Val.countBorrowMut]; exact this
+  | @mutNested _ ℓ' _ ρ' _ _ _ _ _ _ _ _ _ ih =>
+    rcases hmem with ⟨p, hp, hpeq⟩ | ⟨q, hq, τ_p, R, hqeq⟩
+    · by_cases heq : (r == ρ') = Bool.true
+      · simp only [heq, ↓reduceIte, List.flatMap_cons, List.flatMap_nil, List.append_nil,
+          activeBorrowMutTys, List.mem_singleton] at hp
+        subst hpeq
+        rcases hp with ⟨rfl, _⟩; simp [Val.countBorrowMut]
+      · simp only [heq, Bool.false_eq_true, ↓reduceIte, List.flatMap_nil] at hp
+        cases hp
+    · split at hq
+      · rcases List.mem_append.mp hq with h_cur | h_inner
+        · simp only [List.mem_singleton] at h_cur; cases h_cur ▸ hqeq; simp [Val.countBorrowMut]
+        · have := ih (.inr ⟨q, h_inner, τ_p, R, hqeq⟩)
+          simp only [Val.countBorrowMut]; omega
+      · cases hq
+  | symProjInner _ _ _ _ =>
+    rcases hmem with ⟨_, hp, _⟩ | ⟨_, hq, _⟩
+    · cases hp
+    · cases hq
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem projInputsNested_bor_dir_or_pipe_sum_pos {r : RegionVar}
+    {paramKP : List (Nat × List RegionVar)} :
+    ∀ {idx : Nat} {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputsNested r paramKP idx vs τs dir nest projs pipe →
+      ∀ {ℓ : Loan},
+        ((∃ p ∈ dir.flatMap activeBorrowMutTys, p.1 = ℓ) ∨
+          (∃ p ∈ pipe, ∃ τ_p R, p = .pendingProjLoans ℓ τ_p R)) →
+        1 ≤ (vs.map (Val.countBorrowMut ℓ)).sum := by
+  intro idx vs τs dir nest projs pipe hps ℓ hmem
+  induction hps with
+  | nil _ =>
+    rcases hmem with ⟨_, hp, _⟩ | ⟨_, hq, _⟩
+    · cases hp
+    · cases hq
+  | cons hh _ ih =>
+    simp only [List.map_cons, List.sum_cons]
+    rcases hmem with ⟨p, hp, hpeq⟩ | ⟨q, hq, τ_p, R, hqeq⟩
+    · simp only [List.flatMap_append, List.mem_append] at hp
+      rcases hp with h0 | h1
+      · have := projInputNested_bor_dir_or_pipe_containsBorrowMut hh (.inl ⟨p, h0, hpeq⟩)
+        omega
+      · have := ih (.inl ⟨p, h1, hpeq⟩); omega
+    · simp only [List.mem_append] at hq
+      rcases hq with h0 | h1
+      · have := projInputNested_bor_dir_or_pipe_containsBorrowMut hh (.inr ⟨q, h0, τ_p, R, hqeq⟩)
+        omega
+      · have := ih (.inr ⟨q, h1, τ_p, R, hqeq⟩); omega
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem absSumCnt_mem_eq_zero_loc {cnt : Val → Nat} :
+    ∀ {abs : List RegionAbs}, absSumCnt cnt abs = 0 → ∀ A ∈ abs, ∀ w ∈ A.vals, cnt w = 0 := by
+  intro abs
+  induction abs with
+  | nil => intro _ _ hA; cases hA
+  | cons B rest ih =>
+    intro hsum A hA w hw
+    simp only [absSumCnt, List.map_cons, List.sum_cons] at hsum
+    have hB : listSumCnt cnt B.vals = 0 := by omega
+    have hrest : absSumCnt cnt rest = 0 := by dsimp only [absSumCnt]; omega
+    rcases List.mem_cons.mp hA with rfl | hA'
+    · clear hsum hrest ih
+      have go : ∀ vs : List Val, listSumCnt cnt vs = 0 → ∀ u ∈ vs, cnt u = 0 := by
+        intro vs hvs u hu; induction vs with
+        | nil => cases hu
+        | cons v vs ihv =>
+          simp only [listSumCnt, List.map_cons, List.sum_cons] at hvs
+          rcases List.mem_cons.mp hu with rfl | hu'
+          · omega
+          · exact ihv (by dsimp only [listSumCnt]; omega) hu'
+      exact go A.vals hB w hw
+    · exact ih hrest A hA' w hw
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem pendingProjWF_no_pendingProjLoans_of_isZero {Ω : State} (hpend : Ω.PendingProjWF)
+    {ℓ : Loan} (hz : IsZeroOf (Val.countBorrowMut ℓ) Ω) :
+    ∀ A ∈ Ω.abs, ∀ τ R, AbsProj.pendingProjLoans ℓ τ R ∉ A.projs := by
+  intro A hA τ R hp
+  obtain ⟨B, hB, hmem, _⟩ := hpend.loan_borrow A hA ℓ τ R hp
+  have hc := absSumCnt_mem_eq_zero_loc hz.2 B hB (.borrowMut ℓ (.ignored τ)) hmem
+  simp [Val.countBorrowMut] at hc
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem pendingProjWF_no_pendingProjBorrows_of_freshLoan {Ω : State} (hpend : Ω.PendingProjWF)
+    {ℓ : Loan} (hfr : Ω.FreshLoan ℓ) :
+    ∀ A ∈ Ω.abs, ∀ τ R, AbsProj.pendingProjBorrows ℓ τ R ∉ A.projs := by
+  intro A hA τ R hp
+  exact hfr (State.containsLoan_of_containsLoanMut (hpend.borrow_loan A hA ℓ τ R hp))
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem hasMutBorrows_of_collectNestedOuterRegions_ne_nil {r : RegionVar} :
+    ∀ {τ : Ty}, τ.collectNestedOuterRegions r ≠ [] → τ.hasMutBorrows = Bool.true
+  | .pair τ₀ τ₁, h => by
+    simp only [Ty.collectNestedOuterRegions] at h
+    have hne : τ₀.collectNestedOuterRegions r ++ τ₁.collectNestedOuterRegions r ≠ [] := fun he =>
+      h (by simp [he])
+    cases h0 : τ₀.collectNestedOuterRegions r with
+    | cons _ _ =>
+      have h0' : τ₀.collectNestedOuterRegions r ≠ [] := by rw [h0]; simp
+      simp [Ty.hasMutBorrows, hasMutBorrows_of_collectNestedOuterRegions_ne_nil h0']
+    | nil =>
+      have h1 : τ₁.collectNestedOuterRegions r ≠ [] := by simpa [h0] using hne
+      simp [Ty.hasMutBorrows, hasMutBorrows_of_collectNestedOuterRegions_ne_nil h1]
+  | .sum τ₀ τ₁, h => by
+    simp only [Ty.collectNestedOuterRegions] at h
+    have hne : τ₀.collectNestedOuterRegions r ++ τ₁.collectNestedOuterRegions r ≠ [] := fun he =>
+      h (by simp [he])
+    cases h0 : τ₀.collectNestedOuterRegions r with
+    | cons _ _ =>
+      have h0' : τ₀.collectNestedOuterRegions r ≠ [] := by rw [h0]; simp
+      simp [Ty.hasMutBorrows, hasMutBorrows_of_collectNestedOuterRegions_ne_nil h0']
+    | nil =>
+      have h1 : τ₁.collectNestedOuterRegions r ≠ [] := by simpa [h0] using hne
+      simp [Ty.hasMutBorrows, hasMutBorrows_of_collectNestedOuterRegions_ne_nil h1]
+  | .ref _ τ₀, h | .unsafeCell τ₀, h => by
+    simp only [Ty.collectNestedOuterRegions] at h
+    simp [Ty.hasMutBorrows, hasMutBorrows_of_collectNestedOuterRegions_ne_nil h]
+  | .refMut _ _, _ => rfl
+  | .bool, h | .int, h | .unit, h | .rawPtr _, h | .adt _, h => by
+    simp [Ty.collectNestedOuterRegions] at h
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem hasMutSignature_of_nestedInner_ne_nil (fd : FunDecl)
+    (hni : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ []) :
+    fd.hasMutSignature = Bool.true := by
+  cases hne : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy with
+  | nil => exact absurd hne hni
+  | cons r _ =>
+    have hr : r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy := by
+      rw [hne]; exact List.mem_cons_self
+    simp only [nestedInnerRegionsOf, List.mem_filter, isNestedInnerRegion, outerRegionsOfInner] at hr
+    have happ : (fd.params.map (fun p => p.2)).flatMap (Ty.collectNestedOuterRegions r) ++
+        fd.retTy.collectNestedOuterRegions r ≠ [] := fun he => by
+      have hr2 := hr.2
+      have hfm : List.flatMap (fun p : String × Ty => Ty.collectNestedOuterRegions r p.2)
+          (List.map (fun τ => ("", τ)) (List.map Prod.snd fd.params)) =
+          (fd.params.map Prod.snd).flatMap (Ty.collectNestedOuterRegions r) := by
+        simp [List.flatMap_map]
+      rw [hfm, he] at hr2; simp at hr2
+    dsimp only [FunDecl.hasMutSignature]
+    simp only [Bool.or_eq_true, List.any_eq_true]
+    cases hps : (fd.params.map Prod.snd).flatMap (Ty.collectNestedOuterRegions r) with
+    | cons _ _ =>
+      have hp_ne : (fd.params.map Prod.snd).flatMap (Ty.collectNestedOuterRegions r) ≠ [] := by
+        rw [hps]; simp
+      have go : ∀ ps : List (Var × Ty),
+          (ps.map Prod.snd).flatMap (Ty.collectNestedOuterRegions r) ≠ [] →
+          ∃ p ∈ ps, p.2.collectNestedOuterRegions r ≠ [] := by
+        intro ps hne_ps
+        induction ps with
+        | nil => simp at hne_ps
+        | cons a rest ih =>
+          simp only [List.map_cons, List.flatMap_cons] at hne_ps
+          cases ha : a.2.collectNestedOuterRegions r with
+          | cons _ _ => exact ⟨a, .head _, by rw [ha]; simp⟩
+          | nil =>
+            obtain ⟨p, hp, hc⟩ := ih (by simpa [ha] using hne_ps)
+            exact ⟨p, .tail _ hp, hc⟩
+      obtain ⟨p, hp_m, hcol⟩ := go fd.params hp_ne
+      exact .inl (.inr ⟨p, hp_m, hasMutBorrows_of_collectNestedOuterRegions_ne_nil hcol⟩)
+    | nil =>
+      have hret : fd.retTy.collectNestedOuterRegions r ≠ [] := by simpa [hps] using happ
+      exact .inr (hasMutBorrows_of_collectNestedOuterRegions_ne_nil hret)
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem collectNestedOuterRegions_mem_of_nestedMutInnerDataTysForOuter_mk
+    {ρ_out r : RegionVar} :
+    ∀ {τ : Ty}, Ty.nestedMutInnerDataTysForOuter ρ_out r τ ≠ [] →
+      ρ_out ∈ τ.collectNestedOuterRegions r
+  | .pair τ₀ τ₁, h => by
+    simp only [Ty.nestedMutInnerDataTysForOuter] at h
+    simp only [Ty.collectNestedOuterRegions, List.mem_eraseDups, List.mem_append]
+    cases h0 : Ty.nestedMutInnerDataTysForOuter ρ_out r τ₀ with
+    | cons _ _ =>
+      exact .inl (collectNestedOuterRegions_mem_of_nestedMutInnerDataTysForOuter_mk (by rw [h0]; simp))
+    | nil =>
+      exact .inr (collectNestedOuterRegions_mem_of_nestedMutInnerDataTysForOuter_mk (by simpa [h0] using h))
+  | .refMut ρ' τ_in, h => by
+    dsimp only [Ty.nestedMutInnerDataTysForOuter] at h
+    dsimp only [Ty.collectNestedOuterRegions]
+    by_cases hcond : (ρ' == ρ_out && ρ' != r && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r) = Bool.true
+    · simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+      have h_ro : ρ' = ρ_out := hcond.1.1.1.1
+      have h_rr : (ρ' != r) = Bool.true := hcond.1.1.1.2
+      have h_hb : τ_in.hasBorrows = Bool.true := hcond.1.1.2
+      have h_fl : τ_in.flatMut = Bool.true := hcond.1.2
+      have h_cr : τ_in.containsRegion r = Bool.true := hcond.2
+      have hcond' : (ρ' != r && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r) = Bool.true := by
+        simp [h_rr, h_hb, h_fl, h_cr]
+      have heq_ite : (if (ρ' != r && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r) = Bool.true
+          then (ρ' :: τ_in.collectNestedOuterRegions r).eraseDups
+          else τ_in.collectNestedOuterRegions r) =
+          (ρ_out :: τ_in.collectNestedOuterRegions r).eraseDups := by
+        rw [hcond']; simp [h_ro]
+      rw [heq_ite, List.mem_eraseDups]
+      exact List.mem_cons_self
+    · exact False.elim (h (by simp [hcond]))
+  | .bool, h | .int, h | .unit, h | .rawPtr _, h | .sum _ _, h | .ref _ _, h
+  | .unsafeCell _, h | .adt _, h => by
+    simp [Ty.nestedMutInnerDataTysForOuter] at h
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem find?_zip_fst_eq_mk {rs : List RegionVar} {ids : List AbsId}
+    (hnd_id : ids.Nodup) (hlen : ids.length = rs.length) :
+    ∀ i (hi : i < ids.length),
+      (ids.zip rs).find? (fun p => p.1 == ids[i]) = some (ids[i], rs[i]'(by omega)) := by
+  induction ids generalizing rs with
+  | nil => intro i hi; cases hi
+  | cons id ids ih =>
+    cases rs with
+    | nil => simp at hlen
+    | cons r rs =>
+      simp only [List.nodup_cons] at hnd_id
+      simp only [List.length_cons, Nat.succ.injEq] at hlen
+      intro i hi
+      cases i with
+      | zero => simp [List.zip_cons_cons]
+      | succ j =>
+        have hj : j < ids.length := Nat.lt_of_succ_lt_succ hi
+        have hne : id ≠ ids[j] := fun h => hnd_id.1 (h ▸ List.getElem_mem hj)
+        change ((id, r) :: ids.zip rs).find? (fun p => p.1 == ids[j]) = some (ids[j], rs[j])
+        simp only [List.find?_cons, beq_false_of_ne hne]
+        exact ih hnd_id.2 hlen j hj
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem find?_zip_fst_none_mk {α β : Type _} [BEq α] [LawfulBEq α] :
+    ∀ {xs : List α} {ys : List β} {a : α}, a ∉ xs → (xs.zip ys).find? (fun p => p.1 == a) = none
+  | [], _, _, _ => rfl
+  | _ :: _, [], _, _ => rfl
+  | x :: xs, _ :: ys, a, ha => by
+    have hne : x ≠ a := fun h => ha (h ▸ List.mem_cons_self)
+    simp only [List.zip_cons_cons, List.find?_cons, beq_false_of_ne hne]
+    exact find?_zip_fst_none_mk fun h => ha (List.mem_cons_of_mem _ h)
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem find?_muts_mem_mk {muts : List RetMutLeafN}
+    (hnd : (muts.map RetMutLeafN.ℓ_out).Nodup) {m : RetMutLeafN} (hm : m ∈ muts) :
+    muts.find? (fun m' => m'.ℓ_out == m.ℓ_out) = some m := by
+  induction muts with
+  | nil => cases hm
+  | cons a rest ih =>
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    rcases List.mem_cons.mp hm with rfl | hm'
+    · simp
+    · have hne : a.ℓ_out ≠ m.ℓ_out := fun h => hnd.1 ⟨m, hm', h.symm⟩
+      simp only [List.find?_cons, beq_false_of_ne hne]; exact ih hnd.2 hm'
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem find?_muts_none_mk {muts : List RetMutLeafN} {ℓ : Loan}
+    (hnot : ℓ ∉ muts.map RetMutLeafN.ℓ_out) :
+    muts.find? (fun m => m.ℓ_out == ℓ) = none := by
+  induction muts with
+  | nil => rfl
+  | cons a rest ih =>
+    have hne : a.ℓ_out ≠ ℓ := fun h => hnot (h ▸ List.mem_cons_self)
+    simp only [List.find?_cons, beq_false_of_ne hne]
+    exact ih fun hm => hnot (List.mem_cons_of_mem _ hm)
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem find?_pairs_mem_mk {α β : Type _} [BEq α] [LawfulBEq α] :
+    ∀ {xs : List (α × β)}, (xs.map Prod.fst).Nodup → ∀ {a : α} {b : β}, (a, b) ∈ xs →
+      xs.find? (fun p => p.1 == a) = some (a, b)
+  | [], _, _, _, h => by cases h
+  | (x, y) :: rest, hnd, a, b, hmem => by
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    rcases List.mem_cons.mp hmem with heq | hmem'
+    · cases heq; simp
+    · have hne : x ≠ a := fun h => hnd.1 ⟨(a, b), hmem', h.symm⟩
+      simp only [List.find?_cons, beq_false_of_ne hne]
+      exact find?_pairs_mem_mk hnd.2 hmem'
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem find?_pairs_none_mk {α β : Type _} [BEq α] [LawfulBEq α] :
+    ∀ {xs : List (α × β)} {a : α}, a ∉ xs.map Prod.fst → xs.find? (fun p => p.1 == a) = none
+  | [], _, _ => rfl
+  | (x, _) :: rest, a, hnot => by
+    have hne : x ≠ a := fun h => hnot (h ▸ List.mem_cons_self)
+    simp only [List.find?_cons, beq_false_of_ne hne]
+    exact find?_pairs_none_mk fun h => hnot (List.mem_cons_of_mem _ h)
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem flatMap_length_ge_two_mk {α β : Type _} {f : α → List β} :
+    ∀ {xs : List α}, xs.Nodup → ∀ {a b : α}, a ∈ xs → b ∈ xs → a ≠ b →
+      (f a).length + (f b).length ≤ (xs.flatMap f).length
+  | [], _, _, _, ha, _, _ => by cases ha
+  | x :: xs, hnd, a, b, ha, hb, hne => by
+    have hle_mem : ∀ {y : α} {ys : List α}, y ∈ ys → (f y).length ≤ (ys.flatMap f).length := by
+      intro y ys hy; induction ys with
+      | nil => cases hy
+      | cons z zs ihz =>
+        simp only [List.flatMap_cons, List.length_append]
+        rcases List.mem_cons.mp hy with rfl | hy'
+        · exact Nat.le_add_right _ _
+        · exact Nat.le_trans (ihz hy') (Nat.le_add_left _ _)
+    simp only [List.nodup_cons] at hnd
+    simp only [List.flatMap_cons, List.length_append]
+    rcases List.mem_cons.mp ha with rfl | ha'
+    · rcases List.mem_cons.mp hb with rfl | hb'
+      · exact False.elim (hne rfl)
+      · have := hle_mem hb'; omega
+    · rcases List.mem_cons.mp hb with rfl | hb'
+      · have := hle_mem ha'; omega
+      · exact Nat.le_trans (flatMap_length_ge_two_mk hnd.2 ha' hb' hne) (Nat.le_add_left _ _)
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem activeMuts_unique_region_mk (fd : FunDecl)
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true)
+    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    {muts : List RetMutLeafN}
+    (hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
+    (hmut_noself : ∀ m ∈ muts, isNestedMutSlot m.τ = Bool.true → m.τ.containsRegion m.ρ = Bool.false)
+    (hmut_gb : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ∀ m ∈ muts, isNestedMutSlot m.τ = Bool.true → m.τ.containsRegion r = Bool.true →
+        giveBackDataTy? [r] m.τ = some (eraseTyData m.τ))
+    (houter_child : ∀ ρ_out r,
+      Ty.nestedMutInnerDataTysForOuter ρ_out r fd.retTy =
+        (muts.filter (fun m => m.ρ == ρ_out && m.ρ != r && isNestedMutSlot m.τ && m.τ.containsRegion r)).filterMap
+          (fun m => giveBackDataTy? [r] m.τ)) :
+    ∀ {m : RetMutLeafN} {r₁ r₂ : RegionVar},
+      m ∈ muts →
+      r₁ ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy →
+      r₂ ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy →
+      isNestedMutSlot m.τ = Bool.true →
+      m.τ.containsRegion r₁ = Bool.true →
+      m.τ.containsRegion r₂ = Bool.true →
+      r₁ = r₂ := by
+  intro m r₁ r₂ hm hr₁ hr₂ hnm hcr₁ hcr₂
+  by_cases heq : r₁ = r₂
+  · exact heq
+  · exfalso
+    let paramTys := fd.params.map Prod.snd
+    let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+    let outerOf := outerRegionsOfInnerTys paramTys fd.retTy
+    have hne_ni : nestedInner.isEmpty = Bool.false := by
+      cases hni : nestedInner with
+      | nil => have hr' : r₁ ∈ nestedInner := hr₁; rw [hni] at hr'; cases hr'
+      | cons _ _ => rfl
+    have hws' := hws2
+    dsimp only [wellShapedNested2Sig] at hws'
+    rw [show nestedInnerRegionsOf fd.regions paramTys fd.retTy = nestedInner from rfl, hne_ni] at hws'
+    simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hws'
+    have hnd_reg : fd.regions.Nodup := by simpa using hws'.1.1.1.1.1.1
+    have hnd_ni : nestedInner.Nodup := list_nodup_filter _ hnd_reg
+    have hm_reg : m.ρ ∈ fd.regions := hret_regs m.ρ (hmut_reg m hm)
+    have hne1 : m.ρ ≠ r₁ := fun h => by subst h; rw [hmut_noself m hm hnm] at hcr₁; cases hcr₁
+    have hne2 : m.ρ ≠ r₂ := fun h => by subst h; rw [hmut_noself m hm hnm] at hcr₂; cases hcr₂
+    have hpos_fun : ∀ r, m.ρ ≠ r → m.τ.containsRegion r = Bool.true →
+        giveBackDataTy? [r] m.τ = some (eraseTyData m.τ) →
+        0 < (Ty.nestedMutInnerDataTysForOuter m.ρ r fd.retTy).length := by
+      intro r hner hcr hgb
+      rw [houter_child m.ρ r]
+      have hfil : m ∈ muts.filter (fun m' => m'.ρ == m.ρ && m'.ρ != r && isNestedMutSlot m'.τ && m'.τ.containsRegion r) := by
+        refine List.mem_filter.mpr ⟨hm, ?_⟩
+        simp [bne_iff_ne.mpr hner, hnm, hcr]
+      obtain ⟨xs₀, xs₁, hsp⟩ := List.mem_iff_append.mp hfil
+      rw [hsp, List.filterMap_append, List.filterMap_cons, hgb, List.length_append, List.length_cons]
+      omega
+    have hmem_outer : ∀ r, 0 < (Ty.nestedMutInnerDataTysForOuter m.ρ r fd.retTy).length →
+        m.ρ ∈ outerOf r := by
+      intro r hpos
+      dsimp only [outerOf, outerRegionsOfInnerTys, outerRegionsOfInner]
+      rw [List.mem_eraseDups]
+      refine List.mem_append_right _ (collectNestedOuterRegions_mem_of_nestedMutInnerDataTysForOuter_mk ?_)
+      cases hne_l : Ty.nestedMutInnerDataTysForOuter m.ρ r fd.retTy with
+      | nil => simp [hne_l] at hpos
+      | cons _ _ => simp
+    have hpos1 := hpos_fun r₁ hne1 hcr₁ (hmut_gb r₁ hr₁ m hm hnm hcr₁)
+    have hpos2 := hpos_fun r₂ hne2 hcr₂ (hmut_gb r₂ hr₂ m hm hnm hcr₂)
+    have ho1 := hmem_outer r₁ hpos1
+    have ho2 := hmem_outer r₂ hpos2
+    have huniq := outActiveParent_unique_dataTys fd hws2 hret_regs hr₁ ho1 hm_reg
+    have hsum := @flatMap_length_ge_two_mk RegionVar DataTy
+      (fun ρ_in => Ty.nestedMutInnerDataTysForOuter m.ρ ρ_in fd.retTy)
+      (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains m.ρ))
+      (list_nodup_filter _ hnd_ni) r₁ r₂
+      (List.mem_filter.mpr ⟨hr₁, List.elem_iff.mpr ho1⟩)
+      (List.mem_filter.mpr ⟨hr₂, List.elem_iff.mpr ho2⟩) heq
+    have hlen_child : fd.outerChildDataTysAt m.ρ =
+        (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains m.ρ)).flatMap
+          (fun ρ_in => Ty.nestedMutInnerDataTysForOuter m.ρ ρ_in fd.retTy) := rfl
+    rw [← hlen_child, huniq] at hsum
+    omega
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem childSlotPairs_nodup_fst_mk
+    {fd : FunDecl}
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true)
+    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    {muts : List RetMutLeafN}
+    (hmut_nd : (muts.map RetMutLeafN.ℓ_out).Nodup)
+    (hmut_reg : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
+    (hmut_noself : ∀ m ∈ muts, isNestedMutSlot m.τ = Bool.true → m.τ.containsRegion m.ρ = Bool.false)
+    (hmut_gb : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ∀ m ∈ muts, isNestedMutSlot m.τ = Bool.true → m.τ.containsRegion r = Bool.true →
+        giveBackDataTy? [r] m.τ = some (eraseTyData m.τ))
+    (houter_child : ∀ ρ_out r,
+      Ty.nestedMutInnerDataTysForOuter ρ_out r fd.retTy =
+        (muts.filter (fun m => m.ρ == ρ_out && m.ρ != r && isNestedMutSlot m.τ && m.τ.containsRegion r)).filterMap
+          (fun m => giveBackDataTy? [r] m.τ))
+    (id_main : RegionVar → AbsId)
+    (hnd_ni : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).Nodup) :
+    let nestedInner := nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy
+    let pairs := nestedInner.flatMap fun r =>
+      (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).mapIdx fun idx m =>
+        (m.ℓ_out, SlotKey.childOut (id_main m.ρ) idx)
+    (pairs.map Prod.fst).Nodup := by
+  intro nestedInner pairs
+  have hnodup_filter_fst : ∀ r, ((muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).map
+      RetMutLeafN.ℓ_out).Nodup := fun r => by
+    suffices hgen : ∀ (ms : List RetMutLeafN) (p : RetMutLeafN → Bool),
+        (ms.map RetMutLeafN.ℓ_out).Nodup → ((ms.filter p).map RetMutLeafN.ℓ_out).Nodup from
+      hgen muts _ hmut_nd
+    intro ms p hnd
+    induction ms with
+    | nil => exact .nil
+    | cons a rest ih =>
+      simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+      by_cases hp : p a = Bool.true
+      · simp only [List.filter_cons, hp, ↓reduceIte, List.map_cons, List.nodup_cons, List.mem_map]
+        exact ⟨fun ⟨m, hm, heq⟩ => hnd.1 ⟨m, (List.mem_filter.mp hm).1, heq⟩, ih hnd.2⟩
+      · have hpf : p a = Bool.false := Bool.eq_false_iff.mpr hp
+        simp only [List.filter_cons, hpf, Bool.false_eq_true, ↓reduceIte]
+        exact ih hnd.2
+  have hsub_fst : ∀ r,
+      ((muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).mapIdx fun idx m =>
+        (m.ℓ_out, SlotKey.childOut (id_main m.ρ) idx)).map Prod.fst =
+      (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).map RetMutLeafN.ℓ_out := by
+    intro r; apply List.ext_getElem <;> simp [List.length_mapIdx, List.getElem_map, List.getElem_mapIdx]
+  have hdisj : ∀ r₁ ∈ nestedInner, ∀ r₂ ∈ nestedInner, r₁ ≠ r₂ →
+      ∀ x ∈ (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r₁)).map RetMutLeafN.ℓ_out,
+        x ∉ (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r₂)).map RetMutLeafN.ℓ_out := by
+    intro r₁ hr₁ r₂ hr₂ hne x hx₁ hx₂
+    obtain ⟨m₁, hm₁, rfl⟩ := List.mem_map.mp hx₁
+    obtain ⟨m₂, hm₂, heq_ℓ⟩ := List.mem_map.mp hx₂
+    obtain ⟨hm₁_in, hc₁⟩ := List.mem_filter.mp hm₁
+    obtain ⟨hm₂_in, hc₂⟩ := List.mem_filter.mp hm₂
+    simp only [Bool.and_eq_true] at hc₁ hc₂
+    have hm_eq : m₁ = m₂ := by
+      have hf1 := find?_muts_mem_mk hmut_nd hm₁_in
+      have hf2 := find?_muts_mem_mk hmut_nd hm₂_in
+      rw [heq_ℓ, hf1] at hf2; cases hf2; rfl
+    subst hm_eq
+    exact hne (activeMuts_unique_region_mk fd hws2 hret_regs hmut_reg hmut_noself hmut_gb houter_child
+      hm₁_in hr₁ hr₂ hc₁.1 hc₁.2 hc₂.2)
+  have hmap_nd : (nestedInner.flatMap (fun r =>
+      ((muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).mapIdx fun idx m =>
+        (m.ℓ_out, SlotKey.childOut (id_main m.ρ) idx)).map Prod.fst)).Nodup := by
+    suffices hgen : ∀ (ni : List RegionVar), ni.Nodup →
+        (∀ r₁ ∈ ni, ∀ r₂ ∈ ni, r₁ ≠ r₂ →
+          ∀ x ∈ (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r₁)).map RetMutLeafN.ℓ_out,
+            x ∉ (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r₂)).map RetMutLeafN.ℓ_out) →
+        (ni.flatMap (fun r =>
+          ((muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).mapIdx fun idx m =>
+            (m.ℓ_out, SlotKey.childOut (id_main m.ρ) idx)).map Prod.fst)).Nodup from
+      hgen nestedInner hnd_ni hdisj
+    intro ni hnd_i hdisj_i
+    induction ni with
+    | nil => exact .nil
+    | cons r rs ih =>
+      simp only [List.nodup_cons, List.flatMap_cons] at hnd_i ⊢
+      refine List.nodup_append.mpr ⟨by rw [hsub_fst r]; exact hnodup_filter_fst r,
+        ih hnd_i.2 (fun r₁ h1 r₂ h2 => hdisj_i r₁ (.tail _ h1) r₂ (.tail _ h2)), ?_⟩
+      intro a ha b hb heq; subst heq
+      rw [hsub_fst r] at ha
+      obtain ⟨r₂, hr₂, hb₂⟩ := List.mem_flatMap.mp hb
+      rw [hsub_fst r₂] at hb₂
+      exact hdisj_i r List.mem_cons_self r₂ (.tail _ hr₂) (fun h => hnd_i.1 (h ▸ hr₂)) a ha hb₂
+  simpa only [pairs, List.map_flatMap] using hmap_nd
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem perm_buildNestedAbsList_main_vals_symBs
+    {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {A_in A_out : RegionVar → List Val × List AbsProj} {P_in P_out : RegionVar → List AbsProj}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    (hin_clean : ∀ r ∈ regions, ((A_in r).1.flatMap valAllSymBs) = []) :
+    let As := buildNestedAbsList regions nestedInner absIds pipeIds outerOf (fun _ => [])
+      (fun r => P_in r ++ P_out r) (fun r => (A_in r).1 ++ (A_out r).1)
+      (fun r => (A_in r).2 ++ (A_out r).2) pipeChildTys mainChildTys
+    (As.flatMap fun A => A.vals.flatMap valAllSymBs).Perm
+      (regions.flatMap fun r => (A_out r).1.flatMap valAllSymBs) := by
+  intro As
+  dsimp only [As, buildNestedAbsList]
+  have go : ∀ rs : List RegionVar, (∀ r ∈ rs, ((A_in r).1.flatMap valAllSymBs) = []) →
+      ((rs.flatMap fun ρ =>
+        let id_main := (lookupRegionAbsId? (absIds.zip regions) ρ).getD 0
+        if nestedInner.contains ρ then
+          let id_pipe := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0
+          let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip regions))
+          [ RegionAbs.mk id_pipe [ρ] [] (P_in ρ ++ P_out ρ) pipeWaits (pipeChildTys ρ),
+            RegionAbs.mk id_main [ρ] ((A_in ρ).1 ++ (A_out ρ).1) ((A_in ρ).2 ++ (A_out ρ).2) [id_pipe] (mainChildTys ρ) ]
+        else
+          [ RegionAbs.mk id_main [ρ] ((A_in ρ).1 ++ (A_out ρ).1) ((A_in ρ).2 ++ (A_out ρ).2) [] (mainChildTys ρ) ]).flatMap
+        fun (A : RegionAbs) => A.vals.flatMap valAllSymBs).Perm
+        (rs.flatMap fun r => (A_out r).1.flatMap valAllSymBs) := by
+    intro rs hrs
+    induction rs with
+    | nil => simp
+    | cons r rs ih =>
+      have hin0 : ((A_in r).1.flatMap valAllSymBs) = [] := hrs r List.mem_cons_self
+      have htail := ih fun x hx => hrs x (List.mem_cons_of_mem _ hx)
+      simp only [List.flatMap_cons]
+      split
+      · simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, List.nil_append,
+          List.flatMap_append, hin0]
+        exact .append .rfl htail
+      · simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
+          List.flatMap_append, hin0, List.nil_append]
+        exact .append .rfl htail
+  exact go regions hin_clean
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem foldAbsFrac_buildNestedAbsList
+    {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeProjs mainProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    (fracsOut' : AbsId → FracMap) (fR : RegionVar → FracMap)
+    (hmain : ∀ r ∈ regions, fracsOut' ((lookupRegionAbsId? (absIds.zip regions) r).getD 0) = fR r)
+    (hpipe : ∀ r ∈ nestedInner, fracsOut' ((lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0) = FracMap.empty) :
+    foldAbsFrac (buildNestedAbsList regions nestedInner absIds pipeIds outerOf (fun _ => [])
+        pipeProjs mainVals mainProjs pipeChildTys mainChildTys) fracsOut' =
+      regions.foldr (fun r acc => FracMap.add (fR r) acc) FracMap.empty := by
+  dsimp only [buildNestedAbsList]
+  have hgo : ∀ rs : List RegionVar, (∀ r ∈ rs, r ∈ regions) →
+      foldAbsFrac (rs.flatMap fun ρ =>
+        let id_main := (lookupRegionAbsId? (absIds.zip regions) ρ).getD 0
+        if nestedInner.contains ρ then
+          let id_pipe := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0
+          let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip regions))
+          [ { absId := id_pipe, regions := [ρ], vals := [], projs := pipeProjs ρ, waitsOn := pipeWaits, childOutTys := pipeChildTys ρ },
+            { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ, waitsOn := [id_pipe], childOutTys := mainChildTys ρ } ]
+        else
+          [ { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ, waitsOn := [], childOutTys := mainChildTys ρ } ])
+        fracsOut' = rs.foldr (fun r acc => FracMap.add (fR r) acc) FracMap.empty := by
+    intro rs hrs
+    induction rs with
+    | nil => rfl
+    | cons r rs ih =>
+      have hr := hrs r List.mem_cons_self
+      simp only [List.flatMap_cons, List.foldr_cons]
+      have htail := ih fun x hx => hrs x (List.mem_cons_of_mem _ hx)
+      by_cases hn : nestedInner.contains r = Bool.true
+      · have hr_ni : r ∈ nestedInner := List.contains_iff_mem.mp hn
+        simp only [hn, ↓reduceIte, List.cons_append, List.nil_append, foldAbsFrac, List.foldr_cons]
+        rw [hpipe r hr_ni, FracMap.empty_add, hmain r hr]
+        exact congrArg (FracMap.add (fR r)) htail
+      · have hnf : nestedInner.contains r = Bool.false := Bool.eq_false_iff.mpr hn
+        simp only [hnf, Bool.false_eq_true, ↓reduceIte, List.singleton_append, foldAbsFrac, List.foldr_cons]
+        rw [hmain r hr]
+        exact congrArg (FracMap.add (fR r)) htail
+  exact hgo regions fun _ h => h
+
+omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem newEdges_wf_and_fresh
+    {Ω_n : State} {regions nestedInner : List RegionVar} {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeVals mainVals : RegionVar → List Val}
+    {pipeProjs mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+    (hndR : regions.Nodup) (hsub : ∀ r ∈ nestedInner, r ∈ regions) (hndNI : nestedInner.Nodup)
+    (hlenA : absIds.length = regions.length) (hlenP : pipeIds.length = nestedInner.length)
+    (hfresh_ids : ∀ id ∈ absIds ++ pipeIds, Ω_n.FreshAbsId id) :
+    let id_main := fun r => (lookupRegionAbsId? (absIds.zip regions) r).getD 0
+    let id_pipe := fun r => (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0
+    let As := buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+      pipeChildTys mainChildTys
+    let newEdges : List (HandoffEdge GF) :=
+      (regions.filter (fun ρ' => !nestedInner.contains ρ')).flatMap fun ρ' =>
+        (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains ρ')).map fun ρ_in =>
+          ⟨id_main ρ', id_pipe ρ_in, outerChildEdge ρ' ρ_in⟩
+    HandoffEdgesWF (Ω_n.pushAbsList As) newEdges ∧
+    (∀ e ∈ newEdges, e.prodId ∉ Ω_n.abs.map RegionAbs.absId ∧ e.consId ∉ Ω_n.abs.map RegionAbs.absId) := by
+  intro id_main id_pipe As newEdges
+  have mem_As_main : ∀ r ∈ regions, ∃ A ∈ As, A.absId = id_main r := by
+    intro r hr
+    by_cases hn : nestedInner.contains r = Bool.true
+    · have hr_ni : r ∈ nestedInner := List.contains_iff_mem.mp hn
+      refine ⟨RegionAbs.mk (id_main r) [r] (mainVals r) (mainProjs r) [id_pipe r] (mainChildTys r), ?_, rfl⟩
+      exact List.mem_flatMap.mpr ⟨r, hr, by simp [hr_ni, id_main, id_pipe]⟩
+    · have hr_nni : r ∉ nestedInner := fun h => hn (List.contains_iff_mem.mpr h)
+      refine ⟨RegionAbs.mk (id_main r) [r] (mainVals r) (mainProjs r) [] (mainChildTys r), ?_, rfl⟩
+      exact List.mem_flatMap.mpr ⟨r, hr, by simp [hr_nni, id_main]⟩
+  have mem_As_pipe : ∀ r ∈ nestedInner, ∃ A ∈ As, A.absId = id_pipe r ∧
+      A.waitsOn = (outerOf r).filterMap (lookupRegionAbsId? (absIds.zip regions)) := by
+    intro r hr
+    refine ⟨RegionAbs.mk (id_pipe r) [r] (pipeVals r) (pipeProjs r)
+      ((outerOf r).filterMap (lookupRegionAbsId? (absIds.zip regions))) (pipeChildTys r), ?_, rfl, rfl⟩
+    exact List.mem_flatMap.mpr ⟨r, hsub r hr, by simp [hr, id_pipe]⟩
+  have id_main_mem : ∀ r ∈ regions, id_main r ∈ absIds := fun r hr => by
+    obtain ⟨id_m, hid_m, hget_id, _⟩ := lookupRegionAbsId?_mem_getD hndR hlenA hr
+    dsimp only [id_main]; rw [hget_id]; exact hid_m
+  have id_pipe_mem : ∀ r ∈ nestedInner, id_pipe r ∈ pipeIds := fun r hr => by
+    obtain ⟨id_p, hid_p, hget_id, _⟩ := lookupRegionAbsId?_mem_getD hndNI hlenP hr
+    dsimp only [id_pipe]; rw [hget_id]; exact hid_p
+  refine ⟨fun e he => ?_, fun e he => ?_⟩
+  · obtain ⟨ρ', hρ', he'⟩ := List.mem_flatMap.mp he
+    obtain ⟨ρ_in, hρ_in, rfl⟩ := List.mem_map.mp he'
+    have hρ'_r := (List.mem_filter.mp hρ').1
+    have ⟨hρ_in_m, hρ'_in_o⟩ := List.mem_filter.mp hρ_in
+    obtain ⟨P, hP, hPid⟩ := mem_As_main ρ' hρ'_r
+    obtain ⟨C, hC, hCid, hCw⟩ := mem_As_pipe ρ_in hρ_in_m
+    refine ⟨⟨P, List.mem_append_right _ hP, hPid⟩,
+      ⟨C, List.mem_append_right _ hC, hCid, ?_⟩⟩
+    rw [hCw]
+    obtain ⟨id_m, _, hget_id, hlk⟩ := lookupRegionAbsId?_mem_getD hndR hlenA hρ'_r
+    refine List.mem_filterMap.mpr ⟨ρ', List.contains_iff_mem.mp hρ'_in_o, ?_⟩
+    dsimp only [id_main]; rw [hget_id]; exact hlk
+  · obtain ⟨ρ', hρ', he'⟩ := List.mem_flatMap.mp he
+    obtain ⟨ρ_in, hρ_in, rfl⟩ := List.mem_map.mp he'
+    have hρ'_r := (List.mem_filter.mp hρ').1
+    have hρ_in_m := (List.mem_filter.mp hρ_in).1
+    constructor
+    · intro hm; obtain ⟨B, hB, hBid⟩ := List.mem_map.mp hm
+      exact hfresh_ids _ (List.mem_append_left _ (id_main_mem ρ' hρ'_r)) ⟨B, hB, hBid⟩
+    · intro hm; obtain ⟨B, hB, hBid⟩ := List.mem_map.mp hm
+      exact hfresh_ids _ (List.mem_append_right _ (id_pipe_mem ρ_in hρ_in_m)) ⟨B, hB, hBid⟩
+
+end MkNestedHelpers
+
+/-! ## Section 2: `call_nested_post_assign` for `InstSig.mkNested` -/
+
+section MkNestedCallPost
+
+variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+  {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+
+private theorem nodup_perm_of_mem_iff_mk {α : Type _} :
+    ∀ {xs ys : List α}, xs.Nodup → ys.Nodup → (∀ x, x ∈ xs ↔ x ∈ ys) → xs.Perm ys
+  | [], ys, _, _, hm => by
+    cases ys with
+    | nil => exact .nil
+    | cons y _ => exact False.elim (by cases (hm y).mpr List.mem_cons_self)
+  | x :: xs, ys, hndx, hndy, hm => by
+    have hxy : x ∈ ys := (hm x).mp List.mem_cons_self
+    obtain ⟨ys₁, ys₂, rfl⟩ := List.mem_iff_append.mp hxy
+    have hperm_mid : (x :: (ys₁ ++ ys₂)).Perm (ys₁ ++ x :: ys₂) := List.perm_middle.symm
+    have hnd_sub : (ys₁ ++ ys₂).Nodup := (List.nodup_cons.mp (hperm_mid.nodup_iff.mpr hndy)).2
+    have hm_sub : ∀ z, z ∈ xs ↔ z ∈ ys₁ ++ ys₂ := by
+      intro z; constructor
+      · intro hz
+        have hzx : z ≠ x := fun h => (List.nodup_cons.mp hndx).1 (h ▸ hz)
+        have hzy : z ∈ ys₁ ++ x :: ys₂ := (hm z).mp (.tail _ hz)
+        rcases List.mem_append.mp hzy with h1 | h2
+        · exact List.mem_append_left _ h1
+        · rcases List.mem_cons.mp h2 with rfl | h2'
+          · exact absurd rfl hzx
+          · exact List.mem_append_right _ h2'
+      · intro hz
+        have hzx : z ≠ x := fun h => (List.nodup_cons.mp (hperm_mid.nodup_iff.mpr hndy)).1 (h ▸ hz)
+        have hzy : z ∈ ys₁ ++ x :: ys₂ := by
+          rcases List.mem_append.mp hz with h1 | h2
+          · exact List.mem_append_left _ h1
+          · exact List.mem_append_right _ (.tail _ h2)
+        exact ((List.mem_cons.mp ((hm z).mpr hzy))).resolve_left hzx
+    exact (List.Perm.cons x (nodup_perm_of_mem_iff_mk (List.nodup_cons.mp hndx).2 hnd_sub hm_sub)).trans hperm_mid
+
+private theorem list_filter_contains_length_eq_mk {regions nestedInner : List RegionVar}
+    (hndR : regions.Nodup) (hsub : ∀ r ∈ nestedInner, r ∈ regions) (hndNI : nestedInner.Nodup) :
+    (regions.filter (fun r => nestedInner.contains r)).length = nestedInner.length := by
+  have hndF : (regions.filter (fun r => nestedInner.contains r)).Nodup :=
+    list_nodup_filter _ hndR
+  refine (nodup_perm_of_mem_iff_mk hndF hndNI fun r => ?_).length_eq
+  simp only [List.mem_filter, List.contains_iff_mem]
+  exact ⟨And.right, fun hr => ⟨hsub r hr, hr⟩⟩
+
+private theorem buildNestedAbsList_length_mk (regions nestedInner : List RegionVar)
+    (absIds pipeIds : List AbsId) (outerOf : RegionVar → List RegionVar)
+    (pipeVals : RegionVar → List Val) (pipeProjs : RegionVar → List AbsProj)
+    (mainVals : RegionVar → List Val) (mainProjs : RegionVar → List AbsProj)
+    (pipeChildTys mainChildTys : RegionVar → List DataTy := fun _ => []) :
+    (buildNestedAbsList regions nestedInner absIds pipeIds outerOf pipeVals pipeProjs mainVals mainProjs
+        pipeChildTys mainChildTys).length =
+      regions.length + (regions.filter (fun r => nestedInner.contains r)).length := by
+  dsimp only [buildNestedAbsList]
+  suffices hgen : ∀ (rs : List RegionVar),
+      (rs.flatMap fun ρ =>
+        let id_main := (lookupRegionAbsId? (absIds.zip regions) ρ).getD 0
+        if nestedInner.contains ρ then
+          let id_pipe := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0
+          let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip regions))
+          [ RegionAbs.mk id_pipe [ρ] (pipeVals ρ) (pipeProjs ρ) pipeWaits (pipeChildTys ρ),
+            RegionAbs.mk id_main [ρ] (mainVals ρ) (mainProjs ρ) [id_pipe] (mainChildTys ρ) ]
+        else
+          [ RegionAbs.mk id_main [ρ] (mainVals ρ) (mainProjs ρ) [] (mainChildTys ρ) ]).length =
+        rs.length + (rs.filter (fun r => nestedInner.contains r)).length from hgen regions
+  intro rs
+  induction rs with
+  | nil => simp
+  | cons r rs ih =>
+    simp only [List.flatMap_cons, List.length_append, List.length_cons, List.filter_cons]
+    by_cases hc : nestedInner.contains r = Bool.true
+    · simp only [hc, ↓reduceIte, List.length_cons, List.length_nil] at ih ⊢; omega
+    · simp only [hc, Bool.false_eq_true, ↓reduceIte, List.length_cons, List.length_nil] at ih ⊢; omega
+
+private theorem concreteProjShr_perm_mk {γt : LLBC.ThreadId} {r : RegionVar} :
+    ∀ {xs ys : List (Ty × LLBC.Val)}, xs.Perm ys →
+      concreteProjShr (GF := GF) γt r xs ⊣⊢ concreteProjShr γt r ys
+  | _, _, .nil => .rfl
+  | _, _, .cons x h => BI.sep_congr .rfl (concreteProjShr_perm_mk h)
+  | _, _, .swap x' y' l => by
+    dsimp only [concreteProjShr]
+    exact BI.sep_assoc.symm.trans ((BI.sep_congr BI.sep_comm .rfl).trans BI.sep_assoc)
+  | _, _, .trans h₁ h₂ => (concreteProjShr_perm_mk h₁).trans (concreteProjShr_perm_mk h₂)
+
+private theorem concreteAbsInterpMainNestedG_perm_projShrOut_mk {γt : LLBC.ThreadId} {E : CoPset}
+    {remAbs : RegionVar → List DataVal → IProp GF} {r : RegionVar}
+    {loansIn : List (LLBC.Loan × Ty)} {projMutIn projShrIn : List (Ty × LLBC.Val)}
+    {remTysLen : Nat} {borrowsOutKP : List (LLBC.Loan × Ty × Option (LLBC.Val × ShrList))}
+    {projMutOut ps₁ ps₂ : List (Ty × LLBC.Val)}
+    {shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)} {v_back : BackClosure Eff} {pureShr : Bool}
+    (hperm : ps₁.Perm ps₂) :
+    ConcreteAbsInterpMainNestedG (GF := GF) γt E remAbs r loansIn projMutIn projShrIn remTysLen
+        borrowsOutKP projMutOut ps₁ shrIn shrOut v_back pureShr ⊢
+      ConcreteAbsInterpMainNestedG γt E remAbs r loansIn projMutIn projShrIn remTysLen
+        borrowsOutKP projMutOut ps₂ shrIn shrOut v_back pureShr := by
+  dsimp only [ConcreteAbsInterpMainNestedG]
+  iintro H
+  isplit
+  · iintro %hp Hshr_in Hps_in
+    ihave H1 := BI.and_elim_l $$ H
+    ihave Hout := H1 $$ %hp Hshr_in Hps_in
+    imod Hout
+    icases Hout with ⟨Hshr_out, Hps_out⟩
+    imodintro
+    isplitl [Hshr_out]
+    · iexact Hshr_out
+    · iapply (concreteProjShr_perm_mk hperm).1 $$ Hps_out
+  · iintro %mainIns %Φ_p %Ψ_k %hlen Hwp Hloans Hpm Hrem Hshr_in Hps_in
+    ihave H2 := BI.and_elim_r $$ H
+    ihave Hout := H2 $$ %mainIns %Φ_p %Ψ_k %hlen Hwp Hloans Hpm Hrem Hshr_in Hps_in
+    imod Hout
+    icases Hout with ⟨%mainOuts, %hlen_out, HΨ, Hkp, Hpm_out, Hshr_out, Hps_out⟩
+    imodintro
+    iexists mainOuts
+    isplitl []
+    · ipureintro; exact hlen_out
+    · isplitl [HΨ]; · iexact HΨ
+      isplitl [Hkp]; · iexact Hkp
+      isplitl [Hpm_out]; · iexact Hpm_out
+      isplitl [Hshr_out]; · iexact Hshr_out
+      · iapply (concreteProjShr_perm_mk hperm).1 $$ Hps_out
+
+private theorem flatMap_append_perm_mk {α β : Type _} (f g : α → List β) :
+    ∀ (xs : List α), (xs.flatMap fun x => f x ++ g x).Perm (xs.flatMap f ++ xs.flatMap g)
+  | [] => .nil
+  | x :: xs => by
+    simp only [List.flatMap_cons, List.append_assoc]
+    have ih := flatMap_append_perm_mk f g xs
+    have h1 := ih.append_left (g x)
+    have h2 : (g x ++ (xs.flatMap f ++ xs.flatMap g)).Perm (xs.flatMap f ++ (g x ++ xs.flatMap g)) :=
+      List.perm_append_comm_assoc _ _ _
+    exact (h1.trans h2).append_left (f x)
+
+private theorem activeBorrowMutTys_countBorrowMut_pos_mk {ℓ : Loan} :
+    ∀ {v : Val} {τ : Ty}, (ℓ, τ) ∈ activeBorrowMutTys v → 1 ≤ v.countBorrowMut ℓ := by
+  intro v
+  induction v with
+  | borrowMut ℓ' v _ =>
+    intro τ hm
+    simp only [activeBorrowMutTys, List.mem_singleton] at hm
+    cases hm; simp [Val.countBorrowMut]
+  | loanShr _ v ih =>
+    intro τ hm; exact ih hm
+  | pair v₀ v₁ ih0 ih1 =>
+    intro τ hm
+    simp only [activeBorrowMutTys, List.mem_append] at hm
+    rcases hm with h0 | h1
+    · have := ih0 h0; simp only [Val.countBorrowMut]; omega
+    · have := ih1 h1; simp only [Val.countBorrowMut]; omega
+  | left v _ ih =>
+    intro τ hm; have := ih hm; simp only [Val.countBorrowMut]; exact this
+  | right v _ ih =>
+    intro τ hm; have := ih hm; simp only [Val.countBorrowMut]; exact this
+  | lit _ | ignored _ | rawPtr _ _ _ | bot _ | loanMut _ _
+  | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ =>
+    intro τ hm; simp [activeBorrowMutTys] at hm
+
+private theorem projInput_vals_countBorrowMut_pos_mk {r : RegionVar} {kpRegions : List RegionVar}
+    {ℓ : Loan} :
+    ∀ {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj},
+      ProjInput r kpRegions v τ vals projs →
+      (∃ w ∈ vals, 1 ≤ w.countBorrowMut ℓ) →
+      1 ≤ v.countBorrowMut ℓ
+  | _, _, _, _, .ignore _, ⟨_, hw, _⟩ => by cases hw
+  | _, _, _, _, .shared _, ⟨w, hw, hc⟩ => by
+    simp only [List.mem_singleton] at hw; subst hw; exact hc
+  | _, _, _, _, .sharedOpaque _ _ _ _, ⟨w, hw, hc⟩ => by
+    split at hw
+    · simp only [List.mem_singleton] at hw; subst hw; exact hc
+    · cases hw
+  | _, _, _, _, .symProj _ _ _ _ _, ⟨_, hw, _⟩ => by cases hw
+  | _, _, _, _, .«mut» _, ⟨w, hw, hc⟩ => by
+    simp only [List.mem_singleton] at hw; subst hw
+    simp only [Val.countBorrowMut] at hc ⊢
+    omega
+  | _, _, _, _, .mutKeyPres _ _ _ _ _ _ _ _, ⟨w, hw, hc⟩ => by
+    split at hw
+    · simp only [List.mem_singleton] at hw; subst hw
+      simp only [Val.countBorrowMut] at hc ⊢; omega
+    · cases hw
+  | _, _, _, _, .pair h₀ h₁, ⟨w, hw, hc⟩ => by
+    simp only [List.mem_append] at hw
+    simp only [Val.countBorrowMut]
+    rcases hw with h0 | h1
+    · have := projInput_vals_countBorrowMut_pos_mk h₀ ⟨w, h0, hc⟩; omega
+    · have := projInput_vals_countBorrowMut_pos_mk h₁ ⟨w, h1, hc⟩; omega
+  | _, _, _, _, .sumLeft h _ _, ⟨w, hw, hc⟩ => by
+    simp only [Val.countBorrowMut]
+    exact projInput_vals_countBorrowMut_pos_mk h ⟨w, hw, hc⟩
+  | _, _, _, _, .sumRight h _ _, ⟨w, hw, hc⟩ => by
+    simp only [Val.countBorrowMut]
+    exact projInput_vals_countBorrowMut_pos_mk h ⟨w, hw, hc⟩
+
+private theorem projInputNested_vals_countBorrowMut_pos_mk {r : RegionVar}
+    {kpRegions : List RegionVar} {ℓ : Loan} :
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      (∃ w ∈ dir ++ nest, 1 ≤ w.countBorrowMut ℓ) →
+      1 ≤ v.countBorrowMut ℓ
+  | _, _, _, _, _, _, _, .base h, ⟨w, hw, hc⟩ => by
+    simp only [List.append_nil] at hw
+    exact projInput_vals_countBorrowMut_pos_mk h ⟨w, hw, hc⟩
+  | _, _, _, _, _, _, _, .pair h₀ h₁, ⟨w, hw, hc⟩ => by
+    simp only [List.mem_append] at hw
+    simp only [Val.countBorrowMut]
+    rcases hw with (h | h) | (h | h)
+    · have := projInputNested_vals_countBorrowMut_pos_mk h₀ ⟨w, List.mem_append_left _ h, hc⟩; omega
+    · have := projInputNested_vals_countBorrowMut_pos_mk h₁ ⟨w, List.mem_append_left _ h, hc⟩; omega
+    · have := projInputNested_vals_countBorrowMut_pos_mk h₀ ⟨w, List.mem_append_right _ h, hc⟩; omega
+    · have := projInputNested_vals_countBorrowMut_pos_mk h₁ ⟨w, List.mem_append_right _ h, hc⟩; omega
+  | _, _, _, _, _, _, _, .sumLeft h _ _, ⟨w, hw, hc⟩ => by
+    simp only [Val.countBorrowMut]
+    exact projInputNested_vals_countBorrowMut_pos_mk h ⟨w, hw, hc⟩
+  | _, _, _, _, _, _, _, .sumRight h _ _, ⟨w, hw, hc⟩ => by
+    simp only [Val.countBorrowMut]
+    exact projInputNested_vals_countBorrowMut_pos_mk h ⟨w, hw, hc⟩
+  | _, _, _, _, _, _, _, .mutNested _ _ _ h, ⟨w, hw, hc⟩ => by
+    simp only [Val.countBorrowMut]
+    rcases List.mem_append.mp hw with hw_d | hw_n
+    · split at hw_d
+      · simp only [List.mem_singleton] at hw_d; subst hw_d
+        simp only [Val.countBorrowMut] at hc
+        omega
+      · cases hw_d
+    · split at hw_n
+      · cases hw_n
+      · have := projInputNested_vals_countBorrowMut_pos_mk h ⟨w, hw_n, hc⟩; omega
+  | _, _, _, _, _, _, _, .symProjInner _ _ _ _, ⟨_, hw, _⟩ => by cases hw
+
+private theorem projInputsNested_vals_countBorrowMut_pos_mk {r : RegionVar}
+    {paramKP : List (Nat × List RegionVar)} {ℓ : Loan} :
+    ∀ {idx : Nat} {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputsNested r paramKP idx vs τs dir nest projs pipe →
+      (∃ w ∈ dir ++ nest, 1 ≤ w.countBorrowMut ℓ) →
+      1 ≤ (vs.map (Val.countBorrowMut ℓ)).sum
+  | _, _, _, _, _, _, _, .nil _, ⟨_, hw, _⟩ => by cases hw
+  | _, _, _, _, _, _, _, .cons hh ht, ⟨w, hw, hc⟩ => by
+    simp only [List.map_cons, List.sum_cons]
+    simp only [List.mem_append] at hw
+    rcases hw with (h | h) | (h | h)
+    · have := projInputNested_vals_countBorrowMut_pos_mk hh ⟨w, List.mem_append_left _ h, hc⟩; omega
+    · have := projInputsNested_vals_countBorrowMut_pos_mk ht ⟨w, List.mem_append_left _ h, hc⟩; omega
+    · have := projInputNested_vals_countBorrowMut_pos_mk hh ⟨w, List.mem_append_right _ h, hc⟩; omega
+    · have := projInputsNested_vals_countBorrowMut_pos_mk ht ⟨w, List.mem_append_right _ h, hc⟩; omega
+
+private theorem absProjKeyPresFor?_mem_mk {ℓ : Loan} {σ : SymId} {τ : Ty} :
+    ∀ {ps : List AbsProj}, absProjKeyPresFor? ℓ ps = some (σ, τ) →
+      .keyPres ℓ σ τ ∈ ps
+  | [], h => by cases h
+  | p :: ps, h => by
+    cases p with
+    | keyPres ℓ' σ' τ' =>
+      dsimp only [absProjKeyPresFor?] at h
+      by_cases hb : (ℓ' == ℓ) = Bool.true
+      · simp only [hb, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+        have hℓ := beq_iff_eq.mp hb
+        rcases h with ⟨rfl, rfl⟩
+        rw [hℓ]; exact List.mem_cons_self
+      · simp only [hb, Bool.false_eq_true, ↓reduceIte] at h
+        exact List.mem_cons_of_mem _ (absProjKeyPresFor?_mem_mk h)
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+      exact List.mem_cons_of_mem _ (absProjKeyPresFor?_mem_mk h)
+
+private theorem regionAbsLoanMutTys_containsLoan_mk {A : RegionAbs} {ℓ : Loan} {τ : Ty}
+    (hm : (ℓ, τ) ∈ regionAbsLoanMutTys A) : A.containsLoanMut ℓ = Bool.true := by
+  dsimp only [regionAbsLoanMutTys] at hm
+  obtain ⟨w, hw, hwm⟩ := List.mem_flatMap.mp hm
+  refine List.any_eq_true.mpr ⟨w, hw, ?_⟩
+  clear hw
+  induction w with
+  | loanMut ℓ' _ =>
+    simp only [activeLoanMutTys, List.mem_singleton] at hwm
+    cases hwm; simp [Val.containsLoanMut]
+  | pair v₀ v₁ ih0 ih1 =>
+    simp only [activeLoanMutTys, List.mem_append] at hwm
+    simp only [Val.containsLoanMut, Bool.or_eq_true]
+    exact hwm.elim (fun h => .inl (ih0 h)) (fun h => .inr (ih1 h))
+  | left v _ ih => exact ih hwm
+  | right v _ ih => exact ih hwm
+  | loanShr _ _ ih => exact ih hwm
+  | borrowMut _ _ ih => exact ih hwm
+  | lit _ | ignored _ | rawPtr _ _ _ | bot _
+  | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ =>
+    simp [activeLoanMutTys] at hwm
+
+private theorem mkNested_ctx_old
+    {Ω₀ Ω_n : State} {args : List Operand} {argVals : List Val}
+    {fd : FunDecl} {absIds pipeIds : List AbsId}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {A_in_p P_in : RegionVar → List AbsProj}
+    {muts : List RetMutLeafN}
+    {ctx : NestedResCtx GF}
+    {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
+    {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
+    {remAbs : RegionVar → List DataVal → IProp GF}
+    {L' : Loan → LLBC.Loan}
+    {inBorLoans : List Loan} {childSlotPairs : List (Loan × SlotKey)}
+    (hΩ₀ : PartialStateWF Ω₀) (hwaits₀ : Ω₀.WaitsOnWF) (hpend₀ : Ω₀.PendingProjWF)
+    (hΩ_n_abs_eq : Ω_n.abs = Ω₀.abs)
+    (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+    (hfresh_ids : ∀ id ∈ absIds ++ pipeIds, Ω_n.FreshAbsId id)
+    (hm_info : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions ∧ Ω_n.FreshLoan m.ℓ_out)
+    (hsub_ni : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy, r ∈ fd.regions)
+    (hpin_nested : ∀ r ∈ fd.regions,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        (A_in_dir r) (A_in_nest r) (A_in_p r) (P_in r))
+    (hinBor_sub : ∀ ℓ ∈ inBorLoans,
+      (∃ r ∈ fd.regions, ∃ p ∈ (A_in_dir r).flatMap activeBorrowMutTys, p.1 = ℓ) ∨
+      (∃ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+        ∃ p ∈ P_in r, ∃ τ R, p = .pendingProjLoans ℓ τ R))
+    (hchildPairs_sub : ∀ p ∈ childSlotPairs, p.1 ∈ muts.map RetMutLeafN.ℓ_out) :
+    let ctx' := callNestedCtxExt ctx resBor resLoan remAbs L' fd absIds pipeIds inBorLoans childSlotPairs muts
+    ∀ A ∈ Ω_n.abs,
+      (∀ ℓ τ, (ℓ, τ) ∈ regionAbsBorrowMutTys A → isNestedMutSlot τ = Bool.true →
+        absProjKeyPresFor? ℓ A.projs = none → ctx'.resBor ℓ = ctx.resBor ℓ) ∧
+      (∀ ℓ τ R, .pendingProjLoans ℓ τ R ∈ A.projs → ctx'.resBor ℓ = ctx.resBor ℓ) ∧
+      (∀ ℓ τ, (ℓ, τ) ∈ regionAbsLoanMutTys A → isNestedMutSlot τ = Bool.true →
+        ctx'.resLoan ℓ = ctx.resLoan ℓ) ∧
+      (∀ ℓ τ R, .pendingProjBorrows ℓ τ R ∈ A.projs →
+        ctx'.resLoan ℓ = ctx.resLoan ℓ ∧ ctx'.loanChildSlot? ℓ = ctx.loanChildSlot? ℓ) ∧
+      (∀ v, ctx'.remAbs A.absId v = ctx.remAbs A.absId v) ∧
+      (∀ cid ∈ A.waitsOn, ∀ v, ctx'.remAbs cid v = ctx.remAbs cid v) ∧
+      ctx'.childTys A.absId = ctx.childTys A.absId ∧
+      (∀ cid ∈ A.waitsOn, ctx'.childTys cid = ctx.childTys cid) := by
+  intro ctx' A hA
+  have hwaits_n : Ω_n.WaitsOnWF := ⟨fun C hC w hw => by
+    obtain ⟨B, hB, rfl⟩ := hwaits₀.targets_exist C (hΩ_n_abs_eq ▸ hC) w hw
+    exact ⟨B, hΩ_n_abs_eq ▸ hB, rfl⟩,
+    fun C hC => hwaits₀.irrefl C (hΩ_n_abs_eq ▸ hC),
+    fun C hC => hwaits₀.nodup C (hΩ_n_abs_eq ▸ hC),
+    let ⟨rank, hrk⟩ := hwaits₀.acyclic; ⟨rank, fun C hC w hw => hrk C (hΩ_n_abs_eq ▸ hC) w hw⟩⟩
+  have hpend_n : Ω_n.PendingProjWF := EvalArgs.preserves_pendingProjWF_nl hargs hpend₀
+  have hnot_aid : A.absId ∉ absIds ++ pipeIds := fun hm =>
+    hfresh_ids A.absId hm ⟨A, hA, rfl⟩
+  have hnot_aid_a : A.absId ∉ absIds := fun hm => hnot_aid (List.mem_append_left _ hm)
+  have hnot_aid_p : A.absId ∉ pipeIds := fun hm => hnot_aid (List.mem_append_right _ hm)
+  have hnot_cid : ∀ cid ∈ A.waitsOn, cid ∉ absIds ++ pipeIds := fun cid hcid hm => by
+    obtain ⟨B, hB, rfl⟩ := hwaits_n.targets_exist A hA cid hcid
+    exact hfresh_ids B.absId hm ⟨B, hB, rfl⟩
+  have hinBor_pos : ∀ ℓ, ℓ ∈ inBorLoans → 1 ≤ (argVals.map (Val.countBorrowMut ℓ)).sum := fun ℓ hℓ => by
+    rcases hinBor_sub ℓ hℓ with ⟨r, hr, p, hp, rfl⟩ | ⟨r, hr, p, hp, τ, R, rfl⟩
+    · exact projInputsNested_bor_dir_or_pipe_sum_pos (hpin_nested r hr) (.inl ⟨p, hp, rfl⟩)
+    · exact projInputsNested_bor_dir_or_pipe_sum_pos (hpin_nested r (hsub_ni r hr))
+        (.inr ⟨.pendingProjLoans ℓ τ R, hp, τ, R, rfl⟩)
+  have hnot_inBor_abs_bor : ∀ ℓ τ, (ℓ, τ) ∈ regionAbsBorrowMutTys A → ℓ ∉ inBorLoans := fun ℓ τ hbm hm => by
+    have hpos := hinBor_pos ℓ hm
+    rcases (EvalArgs.borrowMut_inv_cw_nl hΩ₀ hargs ℓ).1 with ⟨hz, _⟩ | ⟨_, hz⟩
+    · obtain ⟨w, hw, hwm⟩ := List.mem_flatMap.mp hbm
+      have h1 : 1 ≤ w.countBorrowMut ℓ := activeBorrowMutTys_countBorrowMut_pos_mk hwm
+      have h0 := absSumCnt_mem_eq_zero_loc hz.2 A hA w hw
+      omega
+    · omega
+  have hnot_inBor_pend : ∀ ℓ τ R, .pendingProjLoans ℓ τ R ∈ A.projs → ℓ ∉ inBorLoans := fun ℓ τ R hp hm => by
+    have hpos := hinBor_pos ℓ hm
+    rcases (EvalArgs.borrowMut_inv_cw_nl hΩ₀ hargs ℓ).1 with ⟨hz, _⟩ | ⟨_, hz⟩
+    · exact pendingProjWF_no_pendingProjLoans_of_isZero hpend_n hz A hA τ R hp
+    · omega
+  have hnot_muts_loan : ∀ ℓ τ, (ℓ, τ) ∈ regionAbsLoanMutTys A → ℓ ∉ muts.map RetMutLeafN.ℓ_out :=
+    fun ℓ τ hlm hm => by
+      obtain ⟨m, hm_m, rfl⟩ := List.mem_map.mp hm
+      exact (hm_info m hm_m).2 (State.containsLoan_of_containsLoanMut
+        (.inr ⟨A, hA, regionAbsLoanMutTys_containsLoan_mk hlm⟩))
+  have hnot_muts_pend : ∀ ℓ τ R, .pendingProjBorrows ℓ τ R ∈ A.projs → ℓ ∉ muts.map RetMutLeafN.ℓ_out :=
+    fun ℓ τ R hp hm => by
+      obtain ⟨m, hm_m, rfl⟩ := List.mem_map.mp hm
+      exact pendingProjWF_no_pendingProjBorrows_of_freshLoan hpend_n (hm_info m hm_m).2 A hA τ R hp
+  have hnot_pairs_pend : ∀ ℓ τ R, .pendingProjBorrows ℓ τ R ∈ A.projs → ℓ ∉ childSlotPairs.map Prod.fst :=
+    fun ℓ τ R hp hm => by
+      obtain ⟨p, hp_m, rfl⟩ := List.mem_map.mp hm
+      exact hnot_muts_pend _ τ R hp (hchildPairs_sub p hp_m)
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro ℓ τ hbm _ _
+    dsimp only [ctx', callNestedCtxExt]
+    simp [hnot_inBor_abs_bor ℓ τ hbm]
+  · intro ℓ τ R hp
+    dsimp only [ctx', callNestedCtxExt]
+    simp [hnot_inBor_pend ℓ τ R hp]
+  · intro ℓ τ hlm _
+    dsimp only [ctx', callNestedCtxExt]
+    rw [find?_muts_none_mk (hnot_muts_loan ℓ τ hlm)]
+  · intro ℓ τ R hp
+    dsimp only [ctx', callNestedCtxExt]
+    rw [find?_muts_none_mk (hnot_muts_pend ℓ τ R hp), find?_pairs_none_mk (hnot_pairs_pend ℓ τ R hp)]
+    exact ⟨rfl, rfl⟩
+  · intro v; dsimp only [ctx', callNestedCtxExt]
+    rw [find?_zip_fst_none_mk hnot_aid_p, find?_zip_fst_none_mk hnot_aid_a]
+  · intro cid hcid v; dsimp only [ctx', callNestedCtxExt]
+    have hna := hnot_cid cid hcid
+    rw [find?_zip_fst_none_mk fun hm => hna (List.mem_append_right _ hm),
+      find?_zip_fst_none_mk fun hm => hna (List.mem_append_left _ hm)]
+  · dsimp only [ctx', callNestedCtxExt]
+    rw [find?_zip_fst_none_mk hnot_aid_p, find?_zip_fst_none_mk hnot_aid_a]
+  · intro cid hcid; dsimp only [ctx', callNestedCtxExt]
+    have hna := hnot_cid cid hcid
+    rw [find?_zip_fst_none_mk fun hm => hna (List.mem_append_right _ hm),
+      find?_zip_fst_none_mk fun hm => hna (List.mem_append_left _ hm)]
+
+private def mkNested_rsArgs
+    (L L' : Loan → LLBC.Loan) (S' : ShrCtx) (S_sym_in S_sym' : SymCtx)
+    (fd : FunDecl) (argVals : List Val) (arg_llbcs : List LLBC.Val)
+    (absIds pipeIds : List AbsId)
+    (A_in A_out : RegionVar → List Val × List AbsProj)
+    (A_in_dir A_in_nest : RegionVar → List Val)
+    (P_in P_out : RegionVar → List AbsProj)
+    (v_out : Val) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+    (muts : List RetMutLeafN) (shrs : List RetShrLeafN)
+    (syms : List RetSymLeafN) (symBs : List RetSymBLeafN)
+    (inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val))
+    (symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)) :
+    NestedCallRsArgs :=
+  { L := L, L' := L', S' := S', S_sym := S_sym_in, S_sym' := S_sym',
+    absIds := absIds, pipeIds := pipeIds, fd := fd, arg_llbcs := arg_llbcs,
+    A_in := fun r => if r ∈ fd.regions then A_in r else ([], []),
+    A_out := A_out,
+    A_in_dir := fun r => if r ∈ fd.regions then A_in_dir r else [],
+    A_in_nest := fun r => if r ∈ fd.regions then A_in_nest r else [],
+    P_in := P_in, P_out := P_out, v_out := v_out, v_ret_llbc := v_ret_llbc, hv_ret := hv_ret,
+    muts := muts, shrs := shrs, syms := syms, symBs := symBs,
+    inShrs := inShrs, symShrs := symShrs, allShrs := allShrs, shrRets := shrRets,
+    nestedInner := nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+    outerOf := outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy,
+    loansInOf := fun r => llbcLoansAt r fd.retTy v_ret_llbc,
+    projMutInDirOf := fun r => llbcMutProjSlotsAt r fd.retTy v_ret_llbc,
+    projMutInNestOf := fun r => llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc,
+    projShrInDirOf := fun r => adtShrSlotsAt r fd.retTy v_ret_llbc,
+    projShrInNestOf := fun r => llbcNestedAdtShrSlotsAt r fd.retTy v_ret_llbc,
+    borrowsOutKPOf := fun r => llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs,
+    projMutOutDirOf := fun r => (fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2,
+    projMutOutNestConcOf := fun r =>
+      (fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2,
+    projMutOutNestSymOf := fun r =>
+      (fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2,
+    projMutOutNestOf := fun r =>
+      (fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2,
+    projShrOutDirOf := fun r =>
+      (fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2,
+    projShrOutNestOf := fun r =>
+      (fd.params.zip arg_llbcs).flatMap fun q => llbcNestedAdtShrSlotsAt r q.1.2 q.2 }
+
+private theorem bindCallBacks_of_map_absId {As₁ As₂ : List RegionAbs} {bs : List (BackClosure Eff)}
+    {ρ : SemEnv Eff} (hmap : As₁.map RegionAbs.absId = As₂.map RegionAbs.absId) :
+    bindCallBacks As₁ bs ρ = bindCallBacks As₂ bs ρ := by
+  induction As₁ generalizing As₂ bs ρ with
+  | nil => cases As₂ with | nil => rfl | cons _ _ => cases hmap
+  | cons A₁ As₁ ih =>
+    cases As₂ with
+    | nil => cases hmap
+    | cons A₂ As₂ =>
+      cases bs with
+      | nil => rfl
+      | cons b bs =>
+        simp only [List.map_cons, List.cons.injEq] at hmap
+        simp only [bindCallBacks, hmap.1]
+        exact ih hmap.2
+
+private theorem mkNested_hback_all
+    {fd : FunDecl} {absIds pipeIds : List AbsId}
+    {P_in P_out : RegionVar → List AbsProj}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    {As : List RegionAbs} {v_out : Val} {hv_ret : DataVal}
+    {backHVs : List (BackClosure Eff)} {ρ_n ρ_backs : SemEnv Eff}
+    (hndR : fd.regions.Nodup)
+    (hsub_ni : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy, r ∈ fd.regions)
+    (hndNI : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).Nodup)
+    (hlenA : absIds.length = fd.regions.length)
+    (hlenP : pipeIds.length = (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
+    (hnd_ids : (absIds ++ pipeIds).Nodup)
+    (hback_len : backHVs.length = fd.regions.length +
+      (fd.regions.filter (fun r => (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).contains r)).length)
+    (hbind_backs : bindCallBacks As backHVs ρ_n = some ρ_backs)
+    (hAs_eq : As = buildNestedAbsList fd.regions
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+      absIds pipeIds (outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy)
+      (fun _ => []) (fun r => P_in r ++ P_out r)
+      (fun r => (A_in r).1 ++ (A_out r).1) (fun r => (A_in r).2 ++ (A_out r).2)
+      pipeChildTys mainChildTys) :
+    let nestedInner := nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy
+    let ρ_abs := SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs
+    ∀ entry ∈ pairRegionsWithNestedBacks fd.regions nestedInner backHVs,
+      let aid_m := (lookupRegionAbsId? (absIds.zip fd.regions) entry.1).getD 0
+      let aid_p := (lookupRegionAbsId? (pipeIds.zip nestedInner) entry.1).getD 0
+      if entry.2.1 then
+        match entry.2.2 with
+        | [bp, bm] => ρ_abs.getBack aid_p = some bp ∧ ρ_abs.getBack aid_m = some bm
+        | _ => False
+      else
+        match entry.2.2 with
+        | [bm] => ρ_abs.getBack aid_m = some bm
+        | _ => False := by
+  intro nestedInner ρ_abs entry hentry
+  have hmap_id : As.map RegionAbs.absId =
+      (buildNestedAbsList fd.regions nestedInner absIds pipeIds
+        (outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy)
+        (fun _ => []) (fun r => P_in r ++ P_out r)
+        (fun r => (A_in r).1 ++ (A_out r).1) (fun r => (A_in r).2 ++ (A_out r).2)).map RegionAbs.absId := by
+    rw [hAs_eq]
+    simp only [buildNestedAbsList, List.map_flatMap]
+    congr 1; funext ρ; split <;> rfl
+  have hbind_backs' : bindCallBacks
+      (buildNestedAbsList fd.regions nestedInner absIds pipeIds
+        (outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy)
+        (fun _ => []) (fun r => P_in r ++ P_out r)
+        (fun r => (A_in r).1 ++ (A_out r).1) (fun r => (A_in r).2 ++ (A_out r).2))
+      backHVs ρ_n = some ρ_backs :=
+    (bindCallBacks_of_map_absId hmap_id).symm.trans hbind_backs
+  have hb0 := bindCallBacks_buildNestedAbsList_hback hndR hsub_ni hndNI hlenA hlenP hnd_ids
+    backHVs ρ_n ρ_backs hback_len hbind_backs' entry hentry
+  dsimp only at hb0 ⊢
+  cases h21 : entry.2.1 <;> simp only [h21, ↓reduceIte, Bool.false_eq_true] at hb0 ⊢
+  · cases h22 : entry.2.2 with
+    | nil => simp [h22] at hb0
+    | cons bm rest =>
+      cases rest with
+      | nil =>
+        simp only [h22] at hb0 ⊢
+        change (SemEnv.bindValSyms (v_out.expandShrLoans _) hv_ret ρ_backs).getBack _ = some bm
+        rw [getBack_bindValSyms]; exact hb0
+      | cons _ _ => simp [h22] at hb0
+  · cases h22 : entry.2.2 with
+    | nil => simp [h22] at hb0
+    | cons bp rest =>
+      cases rest with
+      | nil => simp [h22] at hb0
+      | cons bm rest2 =>
+        cases rest2 with
+        | nil =>
+          simp only [h22] at hb0 ⊢
+          change (SemEnv.bindValSyms (v_out.expandShrLoans _) hv_ret ρ_backs).getBack _ = some bp ∧
+            (SemEnv.bindValSyms (v_out.expandShrLoans _) hv_ret ρ_backs).getBack _ = some bm
+          rw [getBack_bindValSyms, getBack_bindValSyms]; exact hb0
+        | cons _ _ => simp [h22] at hb0
+
+private theorem ite_true_mk {α : Type _} {c : Prop} [Decidable c] (a b : α) (h : c) :
+    (if c then a else b) = a := by
+  split
+  · rfl
+  · contradiction
+
+private theorem ite_false_mk {α : Type _} {c : Prop} [Decidable c] (a b : α) (h : ¬c) :
+    (if c then a else b) = b := by
+  split
+  · contradiction
+  · rfl
+
+private theorem mkNested_rsPure
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym S_sym_in S_sym' : SymCtx}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN}
+    {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {backHVs : List (BackClosure Eff)}
+    (hndR : fd.regions.Nodup)
+    (hsub_ni : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy, r ∈ fd.regions)
+    (hndNI : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).Nodup)
+    (hlenA : absIds.length = fd.regions.length)
+    (hlenP : pipeIds.length = (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
+    (hnd_ids : (absIds ++ pipeIds).Nodup)
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true)
+    (hret_child : retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
+    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hback_len : backHVs.length = fd.regions.length +
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
+    (hpin_nested : ∀ r ∈ fd.regions,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        (A_in_dir r) (A_in_nest r) (A_in r).2 (P_in r))
+    (hA_in_vals : ∀ r ∈ fd.regions, (A_in r).1 = A_in_dir r ++ A_in_nest r)
+    (hb : RetOutBundleNested fd.retTy v_out A_out P_out v_ret_llbc hv_ret shrRets muts shrs syms symBs)
+    (hm_info : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions)
+    (hL_muts : ∀ m ∈ muts, L' m.ℓ_out = m.ℓ_pl)
+    (hL_shrs : ∀ e ∈ shrs, L' e.ℓ_out = e.ℓ_pl)
+    (hL_in_dir : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_dir r).flatMap activeBorrowMutTys, L' p.1 = L p.1)
+    (hL_in_nest : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_nest r).flatMap activeBorrowMutTys, L' p.1 = L p.1)
+    (hL_pipe_in : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ∀ p ∈ P_in r, ∀ ℓ τ, p = .pendingProjLoans ℓ τ [r] → L' ℓ = L ℓ)
+    (hL_inShrs : ∀ x ∈ inShrs, L' x.2.1 = L x.2.1)
+    (hS_shrs : ∀ e ∈ shrs, S' e.ℓ_out = some (e.u_pl, e.hv))
+    (hS_in : ∀ x ∈ inShrs, ∃ hv, S' x.2.1 = some (x.2.2.2, hv))
+    (hS_sym_old : ∀ σ r_old, S_sym_in σ = some r_old → S_sym' σ = some r_old)
+    (hS_sym_in_projs : ∀ r ∈ fd.regions, ∀ p ∈ (A_in r).2, S_sym_in p.symId = S_sym p.symId)
+    (hperm_all : allShrs.Perm (inShrs.map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs))
+    (hin_shr_reg : ∀ x ∈ inShrs, x.1 ∈ fd.regions)
+    (h_in_bsr : ∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ) = Bool.true ↔
+        ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
+    (h_arg_slots : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      List.Forall₂ (fun kp sl =>
+        kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
+        match kp.2.2 with
+        | none => absProjKeyPresFor? sl.1 projs_in = none
+        | some (v_in_l, shr_in) =>
+            ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
+              S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
+        (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+        (ps_dir.flatMap activeBorrowMutTys) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
+        pipe_in.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
+      (∀ p ∈ pipe_in, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r]) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2) =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2) ∧
+      (ps_nest.flatMap activeBorrowMutTys).length =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length ∧
+      (∀ p ∈ ps_nest.flatMap activeBorrowMutTys,
+        isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 projs_in = none) ∧
+      (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
+        ((fd.params.zip arg_llbcs |>.flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+         ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length) :
+    NestedCallRsPure
+      (mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+        A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+        muts shrs syms symBs inShrs symShrs allShrs shrRets) backHVs := by
+  have harg_slots_in : ∀ r ∈ fd.regions,
+      List.Forall₂ (fun kp sl =>
+        kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
+        match kp.2.2 with
+        | none => absProjKeyPresFor? sl.1 (A_in r).2 = none
+        | some (v_in_l, shr_in) =>
+            ∃ σ_old r_old, absProjKeyPresFor? sl.1 (A_in r).2 = some (σ_old, sl.2) ∧
+              S_sym_in σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
+        (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+        ((A_in_dir r).flatMap activeBorrowMutTys) := by
+    intro r hr
+    have hfa := (h_arg_slots r hr _ _ _ _ (hpin_nested r hr)).1
+    refine List.Forall₂.imp (fun {kp sl} hkp => ?_) hfa
+    refine ⟨hkp.1, hkp.2.1, ?_⟩
+    cases hopt : kp.2.2 with
+    | none => simpa [hopt] using hkp.2.2
+    | some _ =>
+      have hkp2 := hkp.2.2; rw [hopt] at hkp2
+      obtain ⟨σ_old, r_old, hkp_f, hS_eq, hlv, hsh⟩ := hkp2
+      have hmem_kp := absProjKeyPresFor?_mem_mk hkp_f
+      exact ⟨σ_old, r_old, hkp_f, (hS_sym_in_projs r hr (.keyPres sl.1 σ_old sl.2) hmem_kp).trans hS_eq, hlv, hsh⟩
+  refine
+    { hnested_eq := rfl
+      houterOf_eq := rfl
+      hws2 := hws2
+      hret_child := hret_child
+      hret_regs := hret_regs
+      hndR := hndR
+      hndNI := hndNI
+      hlenA := hlenA
+      hlenP := hlenP
+      hnd_ids := hnd_ids
+      hlen_back := by dsimp only [mkNested_rsArgs]; exact hback_len.trans (by rw [list_filter_contains_length_eq_mk hndR hsub_ni hndNI])
+      hA_in_vals := fun r hr => by
+        dsimp only [mkNested_rsArgs] at hr ⊢
+        rw [ite_true_mk _ _ hr, ite_true_mk _ _ hr, ite_true_mk _ _ hr]
+        exact hA_in_vals r hr
+      hb := hb
+      hmut_reg := hm_info
+      hmut_L := hL_muts
+      hshr_L := hL_shrs
+      hL_in := fun r hr p hp => by
+        dsimp only [mkNested_rsArgs] at hr hp ⊢
+        rw [ite_true_mk _ _ hr] at hp; exact hL_in_dir r hr p hp
+      hL_nest := fun r hr p hp => by
+        dsimp only [mkNested_rsArgs] at hr hp ⊢
+        rw [ite_true_mk _ _ hr] at hp; exact hL_in_nest r hr p hp
+      hL_pipe_in := hL_pipe_in
+      hL_inShrs := hL_inShrs
+      hS_shrs := hS_shrs
+      hS_in := hS_in
+      hS_sym_old := hS_sym_old
+      hperm_all := hperm_all
+      hno_pl_in := fun r hr p hp => by
+        dsimp only [mkNested_rsArgs] at hr hp ⊢; rw [ite_true_mk _ _ hr] at hp
+        exact (projInputsNested_vals_projs_wf (hpin_nested r hr)).2 p hp
+      hin_loans_nil := fun r hr w hw => by
+        dsimp only [mkNested_rsArgs] at hr hw ⊢; rw [ite_true_mk _ _ hr, ite_true_mk _ _ hr] at hw
+        exact (projInputsNested_vals_projs_wf (hpin_nested r hr)).1 w hw |>.1
+      hno_triples_in := fun r hr w hw => by
+        dsimp only [mkNested_rsArgs] at hr hw ⊢; rw [ite_true_mk _ _ hr, ite_true_mk _ _ hr] at hw
+        exact (projInputsNested_vals_projs_wf (hpin_nested r hr)).1 w hw |>.2
+      hloans_in := fun r => hb.mut_llbc r
+      hprojLoans_len := fun r => hb.projLoans_len r
+      hargs_slots := fun r hr => by
+        dsimp only [mkNested_rsArgs] at hr ⊢
+        rw [ite_true_mk _ _ hr, ite_true_mk _ _ hr, ite_true_mk _ _ hr]
+        exact ⟨harg_slots_in r hr, (h_arg_slots r hr _ _ _ _ (hpin_nested r hr)).2⟩
+      hnest_prep := fun r hr => by
+        dsimp only [mkNested_rsArgs] at hr ⊢
+        have hsplit := (h_arg_slots r (hsub_ni r hr) _ _ _ _ (hpin_nested r (hsub_ni r hr))).2.2.2.1
+        have hp := funSpecPostNested_rs_mainNest_prep (v_ret_llbc := v_ret_llbc) hr hws2 hret_child hsplit
+        refine ⟨hp.1, hp.2.1, ?_, hp.2.2.2⟩
+        rw [hsplit]; exact hp.2.2.1
+      hout_prep := fun r hr hnf => by
+        dsimp only [mkNested_rsArgs] at hr hnf ⊢; rw [ite_true_mk _ _ hr]
+        have hho := funSpecPostNested_rs_mainOut_slots_nil (A_in_dir := A_in_dir) (A_in_nest := A_in_nest)
+          (A_in_projs := fun r => (A_in r).2) (P_in := P_in) (v_ret_llbc := v_ret_llbc)
+          hr hnf (hpin_nested r hr)
+          (h_arg_slots r hr _ _ _ _ (hpin_nested r hr)).2.2.2.1
+        refine ⟨hho.1, hho.2.1, hho.2.2.1, hho.2.2.2.1, ?_⟩
+        have hperm := flatMap_append_perm_mk
+          (fun q : (Var × Ty) × LLBC.Val => adtShrSlotsAt r q.1.2 q.2)
+          (fun q : (Var × Ty) × LLBC.Val => llbcNestedAdtShrSlotsAt r q.1.2 q.2)
+          (fd.params.zip arg_llbcs)
+        have hlen := congrArg List.length hho.2.2.2.2
+        rw [hperm.length_eq, List.length_append] at hlen
+        exact List.eq_nil_of_length_eq_zero (by omega)
+      hin_bsr := fun r ℓ => by
+        dsimp only [mkNested_rsArgs]
+        by_cases hr : r ∈ fd.regions
+        · rw [ite_true_mk _ _ hr, ite_true_mk _ _ hr]
+          exact h_in_bsr r _ _ _ _ (hpin_nested r hr) ℓ
+        · rw [ite_false_mk _ _ hr, ite_false_mk _ _ hr]
+          simp only [List.append_nil, List.any_nil, Bool.false_eq_true]
+          exact ⟨False.elim, fun ⟨x, hx, hxr, _⟩ => hr (hxr ▸ hin_shr_reg x hx)⟩ }
+
+private theorem mkNested_rsIris_ctx
+    {_L L' : Loan → LLBC.Loan}
+    {ctx ctx' : NestedResCtx GF}
+    {fd : FunDecl} {absIds pipeIds : List AbsId}
+    {A_in_dir : RegionVar → List Val} {A_in A_out : RegionVar → List Val × List AbsProj}
+    {P_in : RegionVar → List AbsProj}
+    {muts : List RetMutLeafN}
+    {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
+    {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
+    {remAbs : RegionVar → List DataVal → IProp GF}
+    {inBorLoans : List Loan} {childSlotPairs : List (Loan × SlotKey)}
+    (hndR : fd.regions.Nodup)
+    (hsub_ni : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy, r ∈ fd.regions)
+    (hndNI : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).Nodup)
+    (hlenA : absIds.length = fd.regions.length)
+    (hlenP : pipeIds.length = (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
+    (hnd_ids : (absIds ++ pipeIds).Nodup)
+    (hmuts_nd : (muts.map RetMutLeafN.ℓ_out).Nodup)
+    (hnd_pairs : (childSlotPairs.map Prod.fst).Nodup)
+    (hctx'_eq : ctx' = callNestedCtxExt ctx resBor resLoan remAbs L' fd absIds pipeIds inBorLoans childSlotPairs muts)
+    (hinBor_dir : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_dir r).flatMap activeBorrowMutTys,
+      isNestedMutSlot p.2 = Bool.true → absProjKeyPresFor? p.1 ((A_in r).2 ++ (A_out r).2) = none →
+      p.1 ∈ inBorLoans)
+    (hinBor_pipe : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ∀ p ∈ P_in r, ∀ ℓ τ, p = .pendingProjLoans ℓ τ [r] → ℓ ∈ inBorLoans)
+    (hchildPairs_mem : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ∀ idx (hi : idx < (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).length),
+        let m := (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r))[idx]
+        (m.ℓ_out, SlotKey.childOut ((lookupRegionAbsId? (absIds.zip fd.regions) m.ρ).getD 0) idx) ∈ childSlotPairs) :
+    let nestedInner := nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy
+    (∀ r ∈ fd.regions, ∀ p ∈ (A_in_dir r).flatMap activeBorrowMutTys,
+      isNestedMutSlot p.2 = Bool.true → absProjKeyPresFor? p.1 ((A_in r).2 ++ (A_out r).2) = none →
+      ctx'.resBor p.1 = resBor (L' p.1)) ∧
+    (∀ r ∈ nestedInner, ∀ p ∈ P_in r, ∀ ℓ τ, p = .pendingProjLoans ℓ τ [r] → ctx'.resBor ℓ = resBor (L' ℓ)) ∧
+    (∀ m ∈ muts, ctx'.resLoan m.ℓ_out = resLoan m.ℓ_pl) ∧
+    (∀ r ∈ nestedInner, ∀ v, ctx'.remAbs (lookupRegionAbsId? (pipeIds.zip nestedInner) r |>.getD 0) v = remAbs r v) ∧
+    (∀ r ∈ fd.regions, ∀ v, ctx'.remAbs (lookupRegionAbsId? (absIds.zip fd.regions) r |>.getD 0) v = iprop(emp)) ∧
+    (∀ ρ' ∈ fd.regions, ¬ nestedInner.contains ρ' = Bool.true →
+      ctx'.childTys (lookupRegionAbsId? (absIds.zip fd.regions) ρ' |>.getD 0) = fd.outerChildDataTysAt ρ') ∧
+    (∀ r ∈ nestedInner, ctx'.childTys (lookupRegionAbsId? (absIds.zip fd.regions) r |>.getD 0) = []) ∧
+    (∀ r ∈ nestedInner, ctx'.childTys (lookupRegionAbsId? (pipeIds.zip nestedInner) r |>.getD 0) = fd.remSlotTysFor r) ∧
+    (∀ r ∈ nestedInner,
+      ∀ idx (hi : idx < (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).length),
+        let m := (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r))[idx]
+        ctx'.loanChildSlot? m.ℓ_out =
+          some (SlotKey.childOut (lookupRegionAbsId? (absIds.zip fd.regions) m.ρ |>.getD 0) idx)) := by
+  intro nestedInner
+  have hnd_abs : absIds.Nodup := (List.nodup_append.mp hnd_ids).1
+  have hnd_pipe : pipeIds.Nodup := (List.nodup_append.mp hnd_ids).2.1
+  have hdisj_ap : ∀ x ∈ absIds, x ∉ pipeIds :=
+    fun x hx hp => (List.nodup_append.mp hnd_ids).2.2 x hx x hp rfl
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro r hr p hp hnest hkp
+    have hmem := hinBor_dir r hr p hp hnest hkp
+    rw [hctx'_eq]; dsimp only [callNestedCtxExt]
+    simp only [List.contains_iff_mem.mpr hmem, ↓reduceIte]
+  · intro r hr p hp ℓ τ hpeq
+    have hmem := hinBor_pipe r hr p hp ℓ τ hpeq
+    rw [hctx'_eq]; dsimp only [callNestedCtxExt]
+    simp only [List.contains_iff_mem.mpr hmem, ↓reduceIte]
+  · intro m hm
+    rw [hctx'_eq]; dsimp only [callNestedCtxExt]
+    rw [find?_muts_mem_mk hmuts_nd hm]
+  · intro r hr v
+    obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.mp hr
+    obtain ⟨_, _, hgd, hlk⟩ := lookupRegionAbsId?_mem_getD hndNI hlenP hr
+    have hzip := lookupRegionAbsId?_of_nodup_zip hndNI hlenP i hi
+    rw [hget] at hzip
+    have hid_p : (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0 = pipeIds[i]'(hlenP ▸ hi) := by
+      rw [hgd]; rw [hzip] at hlk; cases hlk; rfl
+    rw [hctx'_eq]; dsimp only [callNestedCtxExt]
+    rw [hid_p, find?_zip_fst_eq_mk hnd_pipe hlenP i (hlenP ▸ hi)]
+    dsimp only; rw [hget]
+  · intro r hr v
+    obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.mp hr
+    obtain ⟨_, _, hgd, hlk⟩ := lookupRegionAbsId?_mem_getD hndR hlenA hr
+    have hzip := lookupRegionAbsId?_of_nodup_zip hndR hlenA i hi
+    rw [hget] at hzip
+    have hid_m : (lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0 = absIds[i]'(hlenA ▸ hi) := by
+      rw [hgd]; rw [hzip] at hlk; cases hlk; rfl
+    have hnot_p : absIds[i]'(hlenA ▸ hi) ∉ pipeIds := hdisj_ap _ (List.getElem_mem _)
+    rw [hctx'_eq]; dsimp only [callNestedCtxExt]
+    rw [hid_m, find?_zip_fst_none_mk hnot_p, find?_zip_fst_eq_mk hnd_abs hlenA i (hlenA ▸ hi)]
+  · intro ρ' hρ' hnni
+    obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.mp hρ'
+    obtain ⟨_, _, hgd, hlk⟩ := lookupRegionAbsId?_mem_getD hndR hlenA hρ'
+    have hzip := lookupRegionAbsId?_of_nodup_zip hndR hlenA i hi
+    rw [hget] at hzip
+    have hid_m : (lookupRegionAbsId? (absIds.zip fd.regions) ρ').getD 0 = absIds[i]'(hlenA ▸ hi) := by
+      rw [hgd]; rw [hzip] at hlk; cases hlk; rfl
+    have hnot_p : absIds[i]'(hlenA ▸ hi) ∉ pipeIds := hdisj_ap _ (List.getElem_mem _)
+    rw [hctx'_eq]; dsimp only [callNestedCtxExt]
+    rw [hid_m, find?_zip_fst_none_mk hnot_p, find?_zip_fst_eq_mk hnd_abs hlenA i (hlenA ▸ hi)]
+    have hn_f : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).contains ρ' = Bool.false :=
+      Bool.eq_false_iff.mpr hnni
+    dsimp only; rw [hget, hn_f]; rfl
+  · intro r hr
+    have hr_r := hsub_ni r hr
+    obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.mp hr_r
+    obtain ⟨_, _, hgd, hlk⟩ := lookupRegionAbsId?_mem_getD hndR hlenA hr_r
+    have hzip := lookupRegionAbsId?_of_nodup_zip hndR hlenA i hi
+    rw [hget] at hzip
+    have hid_m : (lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0 = absIds[i]'(hlenA ▸ hi) := by
+      rw [hgd]; rw [hzip] at hlk; cases hlk; rfl
+    have hnot_p : absIds[i]'(hlenA ▸ hi) ∉ pipeIds := hdisj_ap _ (List.getElem_mem _)
+    rw [hctx'_eq]; dsimp only [callNestedCtxExt]
+    rw [hid_m, find?_zip_fst_none_mk hnot_p, find?_zip_fst_eq_mk hnd_abs hlenA i (hlenA ▸ hi)]
+    have hn_t : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).contains r = Bool.true :=
+      List.contains_iff_mem.mpr hr
+    dsimp only; rw [hget, hn_t]; rfl
+  · intro r hr
+    obtain ⟨i, hi, hget⟩ := List.mem_iff_getElem.mp hr
+    obtain ⟨_, _, hgd, hlk⟩ := lookupRegionAbsId?_mem_getD hndNI hlenP hr
+    have hzip := lookupRegionAbsId?_of_nodup_zip hndNI hlenP i hi
+    rw [hget] at hzip
+    have hid_p : (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0 = pipeIds[i]'(hlenP ▸ hi) := by
+      rw [hgd]; rw [hzip] at hlk; cases hlk; rfl
+    rw [hctx'_eq]; dsimp only [callNestedCtxExt]
+    rw [hid_p, find?_zip_fst_eq_mk hnd_pipe hlenP i (hlenP ▸ hi)]
+    dsimp only; rw [hget]
+  · intro r hr idx hi
+    rw [hctx'_eq]; dsimp only [callNestedCtxExt]
+    rw [find?_pairs_mem_mk hnd_pairs (hchildPairs_mem r hr idx hi)]
+
+private theorem mkNested_rsIris_pure_aux
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {_S_sym S_sym_in S_sym' : SymCtx}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {backHVs : List (BackClosure Eff)}
+    {childSlotPairs : List (Loan × SlotKey)}
+    (rsPure : NestedCallRsPure
+      (mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+        A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+        muts shrs syms symBs inShrs symShrs allShrs shrRets) backHVs)
+    (hchildPairs_eq : childSlotPairs = (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).flatMap fun r =>
+      (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).mapIdx fun idx m =>
+        (m.ℓ_out, SlotKey.childOut ((lookupRegionAbsId? (absIds.zip fd.regions) m.ρ).getD 0) idx)) :
+    (∀ r p, p ∈ (A_out r).2 → p.isProjBorrows = Bool.false ∧ p.isPending = Bool.false ∧ p.isKeyPres = Bool.false) ∧
+    (childSlotPairs.map Prod.fst).Nodup := by
+  let a := mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+    A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+    muts shrs syms symBs inShrs symShrs allShrs shrRets
+  obtain ⟨_, _, _, _, _, _, hno_pb_out, _, _, hmut_noself, hmut_gb, _⟩ :=
+    to_ownAbsList_pure_facts (absIds := a.absIds) (pipeIds := a.pipeIds) (fd := a.fd)
+      (A_in_dir := a.A_in_dir) (A_in_nest := a.A_in_nest)
+      rsPure.hnested_eq rsPure.houterOf_eq rsPure.hws2 rsPure.hret_child rsPure.hA_in_vals rsPure.hb
+      rsPure.hL_in rsPure.hL_inShrs rsPure.hS_sym_old rsPure.hperm_all rsPure.hno_triples_in
+      (fun r hr => (rsPure.hargs_slots r hr).1)
+  refine ⟨hno_pb_out, ?_⟩
+  rw [hchildPairs_eq]
+  dsimp only [a, mkNested_rsArgs] at hmut_noself hmut_gb
+  exact childSlotPairs_nodup_fst_mk rsPure.hws2 rsPure.hret_regs rsPure.hb.muts_out_nodup
+    rsPure.hmut_reg hmut_noself hmut_gb rsPure.hb.outer_child_tys_eq
+    (fun r => (lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0) rsPure.hndNI
+
+private theorem mkNested_arg_pm_nest
+    {γt : LLBC.ThreadId}
+    {L : Loan → LLBC.Loan} {S_sym S_sym_in : SymCtx}
+    {ctx' : NestedResCtx GF}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in : RegionVar → List AbsProj}
+    (hpin_nested : ∀ r ∈ fd.regions,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        (A_in_dir r) (A_in_nest r) (A_in r).2 (P_in r))
+    (hno_pb_out : ∀ r p, p ∈ (A_out r).2 →
+      p.isProjBorrows = Bool.false ∧ p.isPending = Bool.false ∧ p.isKeyPres = Bool.false)
+    (hS_sym_in_projs : ∀ r ∈ fd.regions, ∀ p ∈ (A_in r).2, S_sym_in p.symId = S_sym p.symId)
+    (h_kp_none : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_nest r).flatMap activeBorrowMutTys,
+      absProjKeyPresFor? p.1 (A_in r).2 = none)
+    (h_ext_pm_nest : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ (ctx_cur : NestedResCtx GF) (allProjs : List AbsProj) (hvs : List DataVal),
+        (∀ p ∈ ps_nest.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 allProjs = none) →
+        hvs.length = ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+          llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length →
+        concreteProjMut (GF := GF) γt r ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+          llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) hvs ⊢
+          absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx_cur allProjs
+            (ps_nest.flatMap activeBorrowMutTys) hvs) :
+    ∀ r ∈ fd.regions, ∀ (hvs : List DataVal),
+      hvs.length = ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+        llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length →
+      concreteProjMut (GF := GF) γt r ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+        llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) hvs ⊢
+        absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym_in ctx'
+          ((A_in r).2 ++ (A_out r).2) ((A_in_nest r).flatMap activeBorrowMutTys) hvs := by
+  intro r hr hvs hlen
+  have hnone_all : ∀ p ∈ (A_in_nest r).flatMap activeBorrowMutTys,
+      absProjKeyPresFor? p.1 ((A_in r).2 ++ (A_out r).2) = none := fun p hp => by
+    rw [absProjKeyPresFor?_append_no_kp p.1 _ _ (fun q hq => (hno_pb_out r q hq).2.2)]
+    exact h_kp_none r hr p hp
+  refine (h_ext_pm_nest r hr _ _ _ _ (hpin_nested r hr) ctx' ((A_in r).2 ++ (A_out r).2) hvs hnone_all hlen).trans ?_
+  exact absMutBorrowOutputsWithKPNested_congr_symCtx fun ℓ σ_old τ_kp hkp => by
+    rcases List.mem_append.mp hkp with hin_m | hout_m
+    · exact hS_sym_in_projs r hr (.keyPres ℓ σ_old τ_kp) hin_m
+    · exact absurd (hno_pb_out r _ hout_m).2.2 (by simp only [AbsProj.isKeyPres]; decide)
+
+private theorem mkNested_arg_pm_out
+    {γt : LLBC.ThreadId}
+    {S_sym S_sym_in : SymCtx}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {A_in : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in : RegionVar → List AbsProj}
+    (hpin_nested : ∀ r ∈ fd.regions,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        (A_in_dir r) (A_in_nest r) (A_in r).2 (P_in r))
+    (hS_sym_in_projs : ∀ r ∈ fd.regions, ∀ p ∈ (A_in r).2, S_sym_in p.symId = S_sym p.symId)
+    (h_ext_pm_out : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ hvs : List DataVal,
+        hvs.length = (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+          ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length →
+        concreteProjMut (GF := GF) γt r (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+          ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)) hvs ⊢
+          absProjMutOutputs (GF := GF) γt S_sym projs_in hvs) :
+    ∀ r ∈ fd.regions, ∀ hvs : List DataVal,
+      hvs.length = (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+          llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length →
+      concreteProjMut (GF := GF) γt r (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+          llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)) hvs ⊢
+        absProjMutOutputs (GF := GF) γt S_sym_in (A_in r).2 hvs := by
+  intro r hr hvs hlen
+  refine (h_ext_pm_out r hr _ _ _ _ (hpin_nested r hr) hvs hlen).trans ?_
+  exact absProjMutOutputs_congr_symCtx fun σ τ R hm _ =>
+    hS_sym_in_projs r hr (.projBorrows σ τ R) hm
+
+private theorem mkNested_arg_ps_out
+    {γt : LLBC.ThreadId}
+    {S_sym S_sym_in : SymCtx}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {A_in : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in : RegionVar → List AbsProj}
+    {symShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    (hpin_nested : ∀ r ∈ fd.regions,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        (A_in_dir r) (A_in_nest r) (A_in r).2 (P_in r))
+    (hS_sym_in_projs : ∀ r ∈ fd.regions, ∀ p ∈ (A_in r).2, S_sym_in p.symId = S_sym p.symId)
+    (h_ext_ps_out : ∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
+        concreteProjShr γt r ((fd.params.zip arg_llbcs).flatMap fun q =>
+          adtShrSlotsAt r q.1.2 q.2 ++ llbcNestedAdtShrSlotsAt r q.1.2 q.2) ⊢
+        absProjShrOutputs (GF := GF) γt S_sym projs_in) :
+    ∀ r, rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
+      concreteProjShr γt r
+        (((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2) ++
+         ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedAdtShrSlotsAt r q.1.2 q.2)) ⊢
+      absProjShrOutputs (GF := GF) γt S_sym_in (if r ∈ fd.regions then A_in r else ([], [])).2 := by
+  intro r
+  by_cases hr : r ∈ fd.regions
+  · rw [ite_true_mk _ _ hr]
+    have hperm_ps : (((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2) ++
+        ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedAdtShrSlotsAt r q.1.2 q.2)).Perm
+        ((fd.params.zip arg_llbcs).flatMap fun q =>
+          adtShrSlotsAt r q.1.2 q.2 ++ llbcNestedAdtShrSlotsAt r q.1.2 q.2) :=
+      (flatMap_append_perm_mk
+        (fun q : (Var × Ty) × LLBC.Val => adtShrSlotsAt r q.1.2 q.2)
+        (fun q : (Var × Ty) × LLBC.Val => llbcNestedAdtShrSlotsAt r q.1.2 q.2)
+        (fd.params.zip arg_llbcs)).symm
+    refine (BI.sep_mono .rfl (concreteProjShr_perm_mk hperm_ps).1).trans ?_
+    refine (h_ext_ps_out r _ _ _ _ (hpin_nested r hr)).trans ?_
+    exact absProjShrOutputs_congr_symCtx fun σ τ R hm =>
+      hS_sym_in_projs r hr (.projBorrows σ τ R) hm
+  · rw [ite_false_mk _ _ hr]; simp only [absProjShrOutputs]
+    iintro H; iclear H; exact .rfl
+
+private theorem mkNested_rsIris_pm_nest
+    {γt : LLBC.ThreadId}
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx}
+    {ctx' : NestedResCtx GF}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {a : NestedCallRsArgs}
+    (ha : a = mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+      A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+      muts shrs syms symBs inShrs symShrs allShrs shrRets)
+    (h_pm_nest : ∀ r ∈ fd.regions, ∀ (hvs : List DataVal),
+      hvs.length = ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+        llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length →
+      concreteProjMut (GF := GF) γt r ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+        llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) hvs ⊢
+        absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym_in ctx'
+          ((A_in r).2 ++ (A_out r).2) ((A_in_nest r).flatMap activeBorrowMutTys) hvs) :
+    ∀ r ∈ a.fd.regions, ∀ hvs, hvs.length = (a.projMutOutNestConcOf r).length →
+      concreteProjMut (GF := GF) γt r (a.projMutOutNestConcOf r) hvs ⊢
+        absMutBorrowOutputsWithKPNested (GF := GF) γt a.L a.S_sym ctx' ((a.A_in r).2 ++ (a.A_out r).2)
+          ((a.A_in_nest r).flatMap activeBorrowMutTys) hvs := by
+  intro r hr hvs hlen
+  subst ha
+  dsimp only [mkNested_rsArgs] at hr hlen ⊢
+  rw [ite_true_mk _ _ hr, ite_true_mk _ _ hr]
+  exact h_pm_nest r hr hvs hlen
+
+private theorem mkNested_rsIris_pm_out
+    {γt : LLBC.ThreadId}
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {a : NestedCallRsArgs}
+    (ha : a = mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+      A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+      muts shrs syms symBs inShrs symShrs allShrs shrRets)
+    (h_pm_out : ∀ r ∈ fd.regions, ∀ hvs : List DataVal,
+      hvs.length = (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+          llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length →
+      concreteProjMut (GF := GF) γt r (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+          llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)) hvs ⊢
+        absProjMutOutputs (GF := GF) γt S_sym_in (A_in r).2 hvs) :
+    ∀ r ∈ a.fd.regions, ∀ hvs, hvs.length = (a.projMutOutDirOf r ++ a.projMutOutNestSymOf r).length →
+      concreteProjMut (GF := GF) γt r (a.projMutOutDirOf r ++ a.projMutOutNestSymOf r) hvs ⊢
+        absProjMutOutputs (GF := GF) γt a.S_sym (a.A_in r).2 hvs := by
+  intro r hr hvs hlen
+  subst ha
+  dsimp only [mkNested_rsArgs] at hr hlen ⊢
+  rw [ite_true_mk _ _ hr]
+  exact h_pm_out r hr hvs hlen
+
+private theorem mkNested_rsIris_ps_out
+    {γt : LLBC.ThreadId}
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {a : NestedCallRsArgs}
+    (ha : a = mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+      A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+      muts shrs syms symBs inShrs symShrs allShrs shrRets)
+    (h_ps_out : ∀ r, rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
+      concreteProjShr γt r
+        (((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2) ++
+         ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedAdtShrSlotsAt r q.1.2 q.2)) ⊢
+      absProjShrOutputs (GF := GF) γt S_sym_in (if r ∈ fd.regions then A_in r else ([], [])).2) :
+    ∀ r, rawShrTokBag (GF := GF) γt (shrTokAt r a.symShrs) ∗
+      concreteProjShr γt r (a.projShrOutDirOf r ++ a.projShrOutNestOf r) ⊢
+      absProjShrOutputs γt a.S_sym (a.A_in r).2 := by
+  intro r
+  subst ha
+  dsimp only [mkNested_rsArgs]
+  exact h_ps_out r
+
+private theorem mkNested_rsIris_ret_pm_in
+    {γt : LLBC.ThreadId}
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {a : NestedCallRsArgs}
+    (ha : a = mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+      A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+      muts shrs syms symBs inShrs symShrs allShrs shrRets)
+    (hS_sym_sb : ∀ b ∈ symBs, S_sym' b.σ = some b.real)
+    (hret_pm_in : ∀ r (S_s : SymCtx), (∀ b ∈ symBs, S_s b.σ = some b.real) →
+      (llbcMutProjSlotsAt r fd.retTy v_ret_llbc = [] ∨ llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc = []) →
+      ∀ hvs, hvs.length = (llbcMutProjSlotsAt r fd.retTy v_ret_llbc ++ llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc).length →
+      absProjMutInputs (GF := GF) γt S_s (A_out r).2 hvs ⊢
+        concreteProjMut γt r (llbcMutProjSlotsAt r fd.retTy v_ret_llbc ++ llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc) hvs) :
+    ∀ r, (a.projMutInDirOf r = [] ∨ a.projMutInNestOf r = []) →
+      ∀ hvs, hvs.length = (a.projMutInDirOf r ++ a.projMutInNestOf r).length →
+      absProjMutInputs (GF := GF) γt a.S_sym' (a.A_out r).2 hvs ⊢
+        concreteProjMut γt r (a.projMutInDirOf r ++ a.projMutInNestOf r) hvs := by
+  intro r hm hvs hlen
+  subst ha
+  dsimp only [mkNested_rsArgs] at hm hlen ⊢
+  exact hret_pm_in r S_sym' hS_sym_sb hm hvs hlen
+
+private theorem mkNested_rsIris_ret_ps_in
+    {γt : LLBC.ThreadId}
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {a : NestedCallRsArgs}
+    (ha : a = mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+      A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+      muts shrs syms symBs inShrs symShrs allShrs shrRets)
+    (hS_sym_sb : ∀ b ∈ symBs, S_sym' b.σ = some b.real)
+    (hret_ps_in : ∀ r (S_s : SymCtx), (∀ b ∈ symBs, S_s b.σ = some b.real) →
+      absProjShrInputs (GF := GF) γt S_s (A_out r).2 ⊢
+        rawShrTokBag (GF := GF) γt (shrTokAt r (symBs.flatMap RetSymBLeafN.shrRets)) ∗
+          concreteProjShr γt r (adtShrSlotsAt r fd.retTy v_ret_llbc ++ llbcNestedAdtShrSlotsAt r fd.retTy v_ret_llbc)) :
+    ∀ r, absProjShrInputs (GF := GF) γt a.S_sym' (a.A_out r).2 ⊢
+      rawShrTokBag (GF := GF) γt (shrTokAt r (a.symBs.flatMap RetSymBLeafN.shrRets)) ∗
+        concreteProjShr γt r (a.projShrInDirOf r ++ a.projShrInNestOf r) := by
+  intro r
+  subst ha
+  dsimp only [mkNested_rsArgs]
+  exact hret_ps_in r S_sym' hS_sym_sb
+
+def nestedCallRegionsPred (γt : LLBC.ThreadId) (E : CoPset)
+    (resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF)
+    (resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF)
+    (remAbs : RegionVar → List DataVal → IProp GF)
+    (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+    (fd : FunDecl) (arg_llbcs : List LLBC.Val) (v_ret_llbc : LLBC.Val)
+    (shrRets allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+    (backHVs : List (BackClosure Eff)) : IProp GF :=
+  let paramTys := fd.params.map Prod.snd
+  let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+  let outerOf := outerRegionsOfInnerTys paramTys fd.retTy
+  [∗list] entry ∈ pairRegionsWithNestedBacks fd.regions nestedInner backHVs,
+    let r := entry.1
+    if entry.2.1 then
+      match entry.2.2 with
+      | [b_pipe, b_main] =>
+          let outerParents := ((outerOf r).filter (fun ρ' => fd.regions.contains ρ')).map
+            (fun ρ' => (ρ', (fd.outerChildDataTysAt ρ').length))
+          iprop(ConcreteAbsInterpPipeG γt E resBor resLoan remAbs outerChildEdge r
+            (llbcNestedPendingLoansListAt r fd.params arg_llbcs)
+            outerParents
+            (llbcNestedPendingBorrowsAt r fd.retTy v_ret_llbc)
+            (fd.remSlotTysFor r).length
+            b_pipe (!fd.emitBack) ∗
+          ConcreteAbsInterpMainNestedG γt E remAbs r
+            (llbcLoansAt r fd.retTy v_ret_llbc)
+            (llbcMutProjSlotsAt r fd.retTy v_ret_llbc ++
+              llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc)
+            (adtShrSlotsAt r fd.retTy v_ret_llbc ++
+              llbcNestedAdtShrSlotsAt r fd.retTy v_ret_llbc)
+            (fd.remSlotTysFor r).length
+            (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+            (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+              ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2))
+            ((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2 ++
+              llbcNestedAdtShrSlotsAt r q.1.2 q.2)
+            (shrTokAt r shrRets) (shrTokAt r allShrs)
+            b_main (!fd.emitBack))
+      | _ => iprop(False)
+    else
+      match entry.2.2 with
+      | [b_main] =>
+          let waitingInners := nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains r)
+          ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge r waitingInners
+            (llbcLoansAt r fd.retTy v_ret_llbc)
+            (llbcMutProjSlotsAt r fd.retTy v_ret_llbc)
+            (adtShrSlotsAt r fd.retTy v_ret_llbc)
+            (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+            ((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2)
+            ((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
+            (shrTokAt r shrRets) (shrTokAt r allShrs)
+            (fd.outerChildDataTysAt r).length
+            b_main (!fd.emitBack)
+      | _ => iprop(False)
+
+private theorem mkNested_concPerm
+    {γt : LLBC.ThreadId} {E : CoPset}
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {backHVs : List (BackClosure Eff)}
+    {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
+    {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
+    {remAbs : RegionVar → List DataVal → IProp GF}
+    {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF} :
+    let a := mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+      A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+      muts shrs syms symBs inShrs symShrs allShrs shrRets
+    nestedCallRegionsPred γt E resBor resLoan remAbs outerChildEdge
+      fd arg_llbcs v_ret_llbc shrRets allShrs backHVs ⊢
+      ([∗list] entry ∈ pairRegionsWithNestedBacks a.fd.regions a.nestedInner backHVs,
+        let r := entry.1
+        if entry.2.1 then
+          match entry.2.2 with
+          | [b_pipe, b_main] =>
+              let outerParents := ((a.outerOf r).filter (fun ρ' => a.fd.regions.contains ρ')).map
+                (fun ρ' => (ρ', (a.fd.outerChildDataTysAt ρ').length))
+              BI.sep
+                (ConcreteAbsInterpPipeG γt E resBor resLoan remAbs outerChildEdge r
+                  (llbcNestedPendingLoansListAt r a.fd.params a.arg_llbcs)
+                  outerParents
+                  (llbcNestedPendingBorrowsAt r a.fd.retTy a.v_ret_llbc)
+                  (a.fd.remSlotTysFor r).length
+                  b_pipe (!fd.emitBack))
+                (ConcreteAbsInterpMainNestedG γt E remAbs r
+                  (a.loansInOf r)
+                  (a.projMutInDirOf r ++ a.projMutInNestOf r)
+                  (a.projShrInDirOf r ++ a.projShrInNestOf r)
+                  (a.fd.remSlotTysFor r).length
+                  (a.borrowsOutKPOf r)
+                  (a.projMutOutDirOf r ++ a.projMutOutNestOf r)
+                  (a.projShrOutDirOf r ++ a.projShrOutNestOf r)
+                  (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
+                  b_main (!fd.emitBack))
+          | _ => iprop(False)
+        else
+          match entry.2.2 with
+          | [b_main] =>
+              let waitingInners := a.nestedInner.filter (fun ρ_in => (a.outerOf ρ_in).contains r)
+              ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge r waitingInners
+                (a.loansInOf r) (a.projMutInDirOf r) (a.projShrInDirOf r)
+                (a.borrowsOutKPOf r) (a.projMutOutDirOf r) (a.projShrOutDirOf r)
+                (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
+                (a.fd.outerChildDataTysAt r).length
+                b_main (!fd.emitBack)
+          | _ => iprop(False)) := by
+  intro a
+  dsimp only [nestedCallRegionsPred, a, mkNested_rsArgs]
+  refine BI.BigSepL.bigSepL_mono fun {_ entry} _ => ?_
+  cases h21 : entry.2.1 <;> simp only [↓reduceIte, Bool.false_eq_true]
+  · cases entry.2.2 <;> exact .rfl
+  · cases h22 : entry.2.2 with
+    | nil => exact .rfl
+    | cons _ rest =>
+      cases rest with
+      | nil => exact .rfl
+      | cons _ rest2 =>
+        cases rest2 with
+        | nil =>
+          refine BI.sep_mono .rfl (concreteAbsInterpMainNestedG_perm_projShrOut_mk ?_)
+          exact flatMap_append_perm_mk
+            (fun q : (Var × Ty) × LLBC.Val => adtShrSlotsAt entry.1 q.1.2 q.2)
+            (fun q : (Var × Ty) × LLBC.Val => llbcNestedAdtShrSlotsAt entry.1 q.1.2 q.2)
+            (fd.params.zip arg_llbcs)
+        | cons _ _ => exact .rfl
+
+private theorem mkNested_As_congr
+    {fd : FunDecl} {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {P_in P_out : RegionVar → List AbsProj}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    {As : List RegionAbs}
+    (hAs_eq : As = buildNestedAbsList fd.regions
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+      absIds pipeIds (outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy)
+      (fun _ => []) (fun r => P_in r ++ P_out r)
+      (fun r => (A_in r).1 ++ (A_out r).1) (fun r => (A_in r).2 ++ (A_out r).2)
+      pipeChildTys mainChildTys) :
+    let paramTys := fd.params.map Prod.snd
+    let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+    let outerOf := outerRegionsOfInnerTys paramTys fd.retTy
+    As = buildNestedAbsList fd.regions nestedInner absIds pipeIds outerOf
+      (fun _ => []) (fun r => P_in r ++ P_out r)
+      (fun r => (if r ∈ fd.regions then A_in r else ([], [])).1 ++ (A_out r).1)
+      (fun r => (if r ∈ fd.regions then A_in r else ([], [])).2 ++ (A_out r).2)
+      pipeChildTys mainChildTys := by
+  intro paramTys nestedInner outerOf
+  rw [hAs_eq]
+  dsimp only [buildNestedAbsList]
+  suffices hgen : ∀ rs : List RegionVar, (∀ r ∈ rs, r ∈ fd.regions) →
+      (rs.flatMap fun ρ =>
+        let id_m := (lookupRegionAbsId? (absIds.zip fd.regions) ρ).getD 0
+        if nestedInner.contains ρ then
+          let id_p := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0
+          let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))
+          [ RegionAbs.mk id_p [ρ] [] (P_in ρ ++ P_out ρ) pipeWaits (pipeChildTys ρ),
+            RegionAbs.mk id_m [ρ] ((A_in ρ).1 ++ (A_out ρ).1) ((A_in ρ).2 ++ (A_out ρ).2) [id_p] (mainChildTys ρ) ]
+        else
+          [ RegionAbs.mk id_m [ρ] ((A_in ρ).1 ++ (A_out ρ).1) ((A_in ρ).2 ++ (A_out ρ).2) [] (mainChildTys ρ) ]) =
+      (rs.flatMap fun ρ =>
+        let id_m := (lookupRegionAbsId? (absIds.zip fd.regions) ρ).getD 0
+        if nestedInner.contains ρ then
+          let id_p := (lookupRegionAbsId? (pipeIds.zip nestedInner) ρ).getD 0
+          let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))
+          [ RegionAbs.mk id_p [ρ] [] (P_in ρ ++ P_out ρ) pipeWaits (pipeChildTys ρ),
+            RegionAbs.mk id_m [ρ] ((if ρ ∈ fd.regions then A_in ρ else ([], [])).1 ++ (A_out ρ).1)
+              ((if ρ ∈ fd.regions then A_in ρ else ([], [])).2 ++ (A_out ρ).2) [id_p] (mainChildTys ρ) ]
+        else
+          [ RegionAbs.mk id_m [ρ] ((if ρ ∈ fd.regions then A_in ρ else ([], [])).1 ++ (A_out ρ).1)
+            ((if ρ ∈ fd.regions then A_in ρ else ([], [])).2 ++ (A_out ρ).2) [] (mainChildTys ρ) ]) from
+    hgen fd.regions (fun _ h => h)
+  intro rs hrs
+  induction rs with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [List.flatMap_cons]
+    have hrr := hrs r List.mem_cons_self
+    have ih' := ih fun x hx => hrs x (List.mem_cons_of_mem _ hx)
+    simp only [hrr, ↓reduceIte, ih']
+
+private theorem ownAbsListNested_of_strip_childOutTys
+    {γt : LLBC.ThreadId} {M : CoPset}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
+    {ctx : NestedResCtx GF} {fracsReq fracsOut : AbsId → FracMap}
+    {extraOutsOf extraInOf : AbsId → List (AbsId × (List DataVal → IProp GF))} :
+    ∀ {As : List RegionAbs},
+      OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut
+        (As.map fun A => { A with childOutTys := [] }) extraOutsOf extraInOf ⊢
+        OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut As extraOutsOf extraInOf
+  | [] => .rfl
+  | A :: As => by
+    have hhead : OwnAbsEntryNested γt M L S S_sym ρ ctx
+        (fracsReq ({ A with childOutTys := [] }).absId) (fracsOut ({ A with childOutTys := [] }).absId)
+        { A with childOutTys := [] } (extraOutsOf ({ A with childOutTys := [] }).absId)
+        (extraInOf ({ A with childOutTys := [] }).absId) =
+        OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId)
+          A (extraOutsOf A.absId) (extraInOf A.absId) := by
+      cases A; rfl
+    have htail : OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut
+        (As.map fun A => { A with childOutTys := [] }) extraOutsOf extraInOf ⊢
+        OwnAbsListNested γt M L S S_sym ρ ctx fracsReq fracsOut As extraOutsOf extraInOf :=
+      ownAbsListNested_of_strip_childOutTys
+    dsimp only [List.map_cons, OwnAbsListNested] at htail ⊢
+    refine (BI.BigSepL.bigSepL_cons (Φ := fun _ (A : RegionAbs) =>
+      OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId)
+        A (extraOutsOf A.absId) (extraInOf A.absId))).1.trans ?_
+    refine (BI.sep_mono ?_ htail).trans
+      (BI.BigSepL.bigSepL_cons (Φ := fun _ (A : RegionAbs) =>
+        OwnAbsEntryNested γt M L S S_sym ρ ctx (fracsReq A.absId) (fracsOut A.absId)
+          A (extraOutsOf A.absId) (extraInOf A.absId))).2
+    rw [hhead]
+
+private theorem mkNested_rs_to_ownAbsList_core
+    {γt : LLBC.ThreadId} {E : CoPset}
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx}
+    {ctx' : NestedResCtx GF}
+    {fracsReq' fracsOut' : AbsId → FracMap}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {As : List RegionAbs} {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {backHVs : List (BackClosure Eff)} {ρ_backs : SemEnv Eff}
+    {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
+    {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
+    {remAbs : RegionVar → List DataVal → IProp GF}
+    {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    (hAs_eq : As = buildNestedAbsList fd.regions
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+      absIds pipeIds (outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy)
+      (fun _ => []) (fun r => P_in r ++ P_out r)
+      (fun r => (A_in r).1 ++ (A_out r).1) (fun r => (A_in r).2 ++ (A_out r).2)
+      pipeChildTys mainChildTys)
+    (rsPure : NestedCallRsPure
+      (mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+        A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+        muts shrs syms symBs inShrs symShrs allShrs shrRets) backHVs)
+    (rsIris : NestedCallRsIris γt
+      (SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs)
+      ctx' fracsReq' fracsOut' backHVs (!fd.emitBack) resBor resLoan remAbs
+      (mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+        A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+        muts shrs syms symBs inShrs symShrs allShrs shrRets)) :
+    let paramTys := fd.params.map Prod.snd
+    let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+    let outerOf := outerRegionsOfInnerTys paramTys fd.retTy
+    let id_main := fun r => (lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0
+    let id_pipe := fun r => (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0
+    let newEdges : List (HandoffEdge GF) :=
+      (fd.regions.filter (fun ρ' => !nestedInner.contains ρ')).flatMap fun ρ' =>
+        (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains ρ')).map fun ρ_in =>
+          ⟨id_main ρ', id_pipe ρ_in, outerChildEdge ρ' ρ_in⟩
+    let ρ_abs := SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs
+    nestedCallRegionsPred γt E resBor resLoan remAbs outerChildEdge
+      fd arg_llbcs v_ret_llbc shrRets allShrs backHVs ⊢
+      OwnAbsListNested γt E L' S' S_sym' ρ_abs ctx' fracsReq' fracsOut' As
+        (edgesExtraOuts newEdges) (edgesExtraIns newEdges) := by
+  intro paramTys nestedInner outerOf id_main id_pipe newEdges ρ_abs
+  have hconc := mkNested_concPerm (γt := γt) (E := E) (L := L) (L' := L') (S' := S')
+    (S_sym_in := S_sym_in) (S_sym' := S_sym') (fd := fd) (argVals := argVals) (arg_llbcs := arg_llbcs)
+    (absIds := absIds) (pipeIds := pipeIds) (A_in := A_in) (A_out := A_out)
+    (A_in_dir := A_in_dir) (A_in_nest := A_in_nest) (P_in := P_in) (P_out := P_out)
+    (v_out := v_out) (v_ret_llbc := v_ret_llbc) (hv_ret := hv_ret) (muts := muts) (shrs := shrs)
+    (syms := syms) (symBs := symBs) (inShrs := inShrs) (symShrs := symShrs) (allShrs := allShrs)
+    (shrRets := shrRets) (backHVs := backHVs) (resBor := resBor) (resLoan := resLoan)
+    (remAbs := remAbs) (outerChildEdge := outerChildEdge)
+  have hAs_congr := mkNested_As_congr hAs_eq
+  refine (hconc.trans (funSpecPostNested_rs_to_ownAbsList
+    (mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+      A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+      muts shrs syms symBs inShrs symShrs allShrs shrRets) rsPure rsIris)).trans ?_
+  dsimp only [mkNested_rsArgs]
+  have hstrip :
+      buildNestedAbsList fd.regions nestedInner absIds pipeIds outerOf (fun _ => [])
+        (fun r => P_in r ++ P_out r)
+        (fun r => (if r ∈ fd.regions then A_in r else ([], [])).1 ++ (A_out r).1)
+        (fun r => (if r ∈ fd.regions then A_in r else ([], [])).2 ++ (A_out r).2) =
+      As.map (fun A => { A with childOutTys := [] }) := by
+    rw [hAs_congr]
+    dsimp only [buildNestedAbsList]
+    rw [List.map_flatMap]
+    congr 1; funext ρ; split <;> rfl
+  rw [hstrip]
+  exact ownAbsListNested_of_strip_childOutTys
+
+private theorem mkNested_rs_to_ownAbsList_from_ctx
+    {γt : LLBC.ThreadId} {E : CoPset}
+    {L L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx}
+    {ctx' : NestedResCtx GF}
+    {fracsReq' fracsOut' : AbsId → FracMap}
+    {fd : FunDecl} {argVals : List Val} {arg_llbcs : List LLBC.Val}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {As : List RegionAbs} {v_out : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN} {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {backHVs : List (BackClosure Eff)} {ρ_backs : SemEnv Eff}
+    {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
+    {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
+    {remAbs : RegionVar → List DataVal → IProp GF}
+    {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    (hAs_eq : As = buildNestedAbsList fd.regions
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+      absIds pipeIds (outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy)
+      (fun _ => []) (fun r => P_in r ++ P_out r)
+      (fun r => (A_in r).1 ++ (A_out r).1) (fun r => (A_in r).2 ++ (A_out r).2)
+      pipeChildTys mainChildTys)
+    (rsPure : NestedCallRsPure
+      (mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+        A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+        muts shrs syms symBs inShrs symShrs allShrs shrRets) backHVs)
+    (hpure : ITree.Iris.pureShrM GF Eff = Bool.true → (!fd.emitBack) = Bool.true)
+    (hS_sym_sb : ∀ b ∈ symBs, S_sym' b.σ = some b.real)
+    (hback_all :
+      let nestedInner := nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy
+      let ρ_abs := SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs
+      ∀ entry ∈ pairRegionsWithNestedBacks fd.regions nestedInner backHVs,
+        let aid_m := (lookupRegionAbsId? (absIds.zip fd.regions) entry.1).getD 0
+        let aid_p := (lookupRegionAbsId? (pipeIds.zip nestedInner) entry.1).getD 0
+        if entry.2.1 then
+          match entry.2.2 with
+          | [bp, bm] => ρ_abs.getBack aid_p = some bp ∧ ρ_abs.getBack aid_m = some bm
+          | _ => False
+        else
+          match entry.2.2 with
+          | [bm] => ρ_abs.getBack aid_m = some bm
+          | _ => False)
+    (hc1 : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_dir r).flatMap activeBorrowMutTys,
+      isNestedMutSlot p.2 = Bool.true → absProjKeyPresFor? p.1 ((A_in r).2 ++ (A_out r).2) = none →
+      ctx'.resBor p.1 = resBor (L' p.1))
+    (hc2 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ∀ p ∈ P_in r, ∀ ℓ τ, p = .pendingProjLoans ℓ τ [r] → ctx'.resBor ℓ = resBor (L' ℓ))
+    (hc3 : ∀ m ∈ muts, ctx'.resLoan m.ℓ_out = resLoan m.ℓ_pl)
+    (hc4 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ∀ v, ctx'.remAbs (lookupRegionAbsId? (pipeIds.zip (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) r |>.getD 0) v = remAbs r v)
+    (hc5 : ∀ r ∈ fd.regions, ∀ v, ctx'.remAbs (lookupRegionAbsId? (absIds.zip fd.regions) r |>.getD 0) v = iprop(emp))
+    (hc6 : ∀ ρ' ∈ fd.regions, ¬ (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).contains ρ' = Bool.true →
+      ctx'.childTys (lookupRegionAbsId? (absIds.zip fd.regions) ρ' |>.getD 0) = fd.outerChildDataTysAt ρ')
+    (hc7 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ctx'.childTys (lookupRegionAbsId? (absIds.zip fd.regions) r |>.getD 0) = [])
+    (hc8 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ctx'.childTys (lookupRegionAbsId? (pipeIds.zip (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) r |>.getD 0) = fd.remSlotTysFor r)
+    (hc9 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      ∀ idx (hi : idx < (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).length),
+        let m := (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r))[idx]
+        ctx'.loanChildSlot? m.ℓ_out =
+          some (SlotKey.childOut (lookupRegionAbsId? (absIds.zip fd.regions) m.ρ |>.getD 0) idx))
+    (hreq_main : ∀ r ∈ fd.regions, fracsReq' ((lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0) =
+      shrFoldNested ((shrs.filter fun e => e.ρ == r).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)))
+    (hout_main : ∀ r ∈ fd.regions, fracsOut' ((lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0) =
+      shrFoldNested (inShrs.filter fun x => x.1 == r))
+    (hreq_pipe : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      fracsReq' ((lookupRegionAbsId? (pipeIds.zip (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) r).getD 0) = FracMap.empty)
+    (hout_pipe : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+      fracsOut' ((lookupRegionAbsId? (pipeIds.zip (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) r).getD 0) = FracMap.empty)
+    (h_pm_nest : ∀ r ∈ fd.regions, ∀ (hvs : List DataVal),
+      hvs.length = ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+        llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length →
+      concreteProjMut (GF := GF) γt r ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+        llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) hvs ⊢
+        absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym_in ctx'
+          ((A_in r).2 ++ (A_out r).2) ((A_in_nest r).flatMap activeBorrowMutTys) hvs)
+    (h_pm_out : ∀ r ∈ fd.regions, ∀ hvs : List DataVal,
+      hvs.length = (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+          llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length →
+      concreteProjMut (GF := GF) γt r (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+          llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)) hvs ⊢
+        absProjMutOutputs (GF := GF) γt S_sym_in (A_in r).2 hvs)
+    (h_ps_out : ∀ r, rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
+      concreteProjShr γt r
+        (((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2) ++
+         ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedAdtShrSlotsAt r q.1.2 q.2)) ⊢
+      absProjShrOutputs (GF := GF) γt S_sym_in (if r ∈ fd.regions then A_in r else ([], [])).2)
+    (hret_pm_in : ∀ r (S_s : SymCtx), (∀ b ∈ symBs, S_s b.σ = some b.real) →
+      (llbcMutProjSlotsAt r fd.retTy v_ret_llbc = [] ∨ llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc = []) →
+      ∀ hvs, hvs.length = (llbcMutProjSlotsAt r fd.retTy v_ret_llbc ++ llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc).length →
+      absProjMutInputs (GF := GF) γt S_s (A_out r).2 hvs ⊢
+        concreteProjMut γt r (llbcMutProjSlotsAt r fd.retTy v_ret_llbc ++ llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc) hvs)
+    (hret_ps_in : ∀ r (S_s : SymCtx), (∀ b ∈ symBs, S_s b.σ = some b.real) →
+      absProjShrInputs (GF := GF) γt S_s (A_out r).2 ⊢
+        rawShrTokBag (GF := GF) γt (shrTokAt r (symBs.flatMap RetSymBLeafN.shrRets)) ∗
+          concreteProjShr γt r (adtShrSlotsAt r fd.retTy v_ret_llbc ++ llbcNestedAdtShrSlotsAt r fd.retTy v_ret_llbc)) :
+    let paramTys := fd.params.map Prod.snd
+    let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+    let outerOf := outerRegionsOfInnerTys paramTys fd.retTy
+    let id_main := fun r => (lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0
+    let id_pipe := fun r => (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0
+    let newEdges : List (HandoffEdge GF) :=
+      (fd.regions.filter (fun ρ' => !nestedInner.contains ρ')).flatMap fun ρ' =>
+        (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains ρ')).map fun ρ_in =>
+          ⟨id_main ρ', id_pipe ρ_in, outerChildEdge ρ' ρ_in⟩
+    let ρ_abs := SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs
+    nestedCallRegionsPred γt E resBor resLoan remAbs outerChildEdge
+      fd arg_llbcs v_ret_llbc shrRets allShrs backHVs ⊢
+      OwnAbsListNested γt E L' S' S_sym' ρ_abs ctx' fracsReq' fracsOut' As
+        (edgesExtraOuts newEdges) (edgesExtraIns newEdges) := by
+  let a := mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+    A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+    muts shrs syms symBs inShrs symShrs allShrs shrRets
+  have hback_f : ∀ entry ∈ pairRegionsWithNestedBacks a.fd.regions a.nestedInner backHVs,
+      let aid_m := lookupRegionAbsId? (a.absIds.zip a.fd.regions) entry.1 |>.getD 0
+      let aid_p := lookupRegionAbsId? (a.pipeIds.zip a.nestedInner) entry.1 |>.getD 0
+      if entry.2.1 then
+        match entry.2.2 with
+        | [bp, bm] => (SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs).getBack aid_p = some bp ∧
+            (SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs).getBack aid_m = some bm
+        | _ => False
+      else
+        match entry.2.2 with
+        | [bm] => (SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs).getBack aid_m = some bm
+        | _ => False := by dsimp only [a, mkNested_rsArgs]; exact hback_all
+  have hc1_f : ∀ r ∈ a.fd.regions, ∀ p ∈ (a.A_in_dir r).flatMap activeBorrowMutTys,
+      isNestedMutSlot p.2 = Bool.true → absProjKeyPresFor? p.1 ((a.A_in r).2 ++ (a.A_out r).2) = none →
+      ctx'.resBor p.1 = resBor (a.L' p.1) := fun r hr p hp hnest hkp => by
+    dsimp only [a, mkNested_rsArgs] at hr hp hkp ⊢; rw [ite_true_mk _ _ hr] at hp hkp
+    exact hc1 r hr p hp hnest hkp
+  have hc2_f : ∀ r ∈ a.nestedInner, ∀ p ∈ a.P_in r, ∀ ℓ τ, p = .pendingProjLoans ℓ τ [r] → ctx'.resBor ℓ = resBor (a.L' ℓ) := by
+    dsimp only [a, mkNested_rsArgs]; exact hc2
+  have hc3_f : ∀ m ∈ a.muts, ctx'.resLoan m.ℓ_out = resLoan m.ℓ_pl := by dsimp only [a, mkNested_rsArgs]; exact hc3
+  have hc4_f : ∀ r ∈ a.nestedInner, ∀ v, ctx'.remAbs (lookupRegionAbsId? (a.pipeIds.zip a.nestedInner) r |>.getD 0) v = remAbs r v := by
+    dsimp only [a, mkNested_rsArgs]; exact hc4
+  have hc5_f : ∀ r ∈ a.fd.regions, ∀ v, ctx'.remAbs (lookupRegionAbsId? (a.absIds.zip a.fd.regions) r |>.getD 0) v = iprop(emp) := by
+    dsimp only [a, mkNested_rsArgs]; exact hc5
+  have hc6_f : ∀ ρ' ∈ a.fd.regions, ¬ a.nestedInner.contains ρ' = Bool.true →
+      ctx'.childTys (lookupRegionAbsId? (a.absIds.zip a.fd.regions) ρ' |>.getD 0) = a.fd.outerChildDataTysAt ρ' := by
+    dsimp only [a, mkNested_rsArgs]; exact hc6
+  have hc7_f : ∀ r ∈ a.nestedInner, ctx'.childTys (lookupRegionAbsId? (a.absIds.zip a.fd.regions) r |>.getD 0) = [] := by
+    dsimp only [a, mkNested_rsArgs]; exact hc7
+  have hc8_f : ∀ r ∈ a.nestedInner, ctx'.childTys (lookupRegionAbsId? (a.pipeIds.zip a.nestedInner) r |>.getD 0) = a.fd.remSlotTysFor r := by
+    dsimp only [a, mkNested_rsArgs]; exact hc8
+  have hc9_f : ∀ r ∈ a.nestedInner,
+      ∀ idx (hi : idx < (a.muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).length),
+        let m := (a.muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r))[idx]
+        ctx'.loanChildSlot? m.ℓ_out = some (SlotKey.childOut (lookupRegionAbsId? (a.absIds.zip a.fd.regions) m.ρ |>.getD 0) idx) := by
+    dsimp only [a, mkNested_rsArgs]; exact hc9
+  have hreq_m_f : ∀ r ∈ a.fd.regions, fracsReq' (lookupRegionAbsId? (a.absIds.zip a.fd.regions) r |>.getD 0) =
+      shrFoldNested ((a.shrs.filter (fun e => e.ρ == r)).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)) := by
+    dsimp only [a, mkNested_rsArgs]; exact hreq_main
+  have hout_m_f : ∀ r ∈ a.fd.regions, fracsOut' (lookupRegionAbsId? (a.absIds.zip a.fd.regions) r |>.getD 0) =
+      shrFoldNested (a.inShrs.filter (fun x => x.1 == r)) := by
+    dsimp only [a, mkNested_rsArgs]; exact hout_main
+  have hreq_p_f : ∀ r ∈ a.nestedInner, fracsReq' (lookupRegionAbsId? (a.pipeIds.zip a.nestedInner) r |>.getD 0) = FracMap.empty := by
+    dsimp only [a, mkNested_rsArgs]; exact hreq_pipe
+  have hout_p_f : ∀ r ∈ a.nestedInner, fracsOut' (lookupRegionAbsId? (a.pipeIds.zip a.nestedInner) r |>.getD 0) = FracMap.empty := by
+    dsimp only [a, mkNested_rsArgs]; exact hout_pipe
+  have rsIris : NestedCallRsIris γt
+      (SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs)
+      ctx' fracsReq' fracsOut' backHVs (!fd.emitBack) resBor resLoan remAbs
+      (mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+        A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+        muts shrs syms symBs inShrs symShrs allShrs shrRets) :=
+    { hpure := hpure
+      hback := hback_f
+      hctx_resBor_dir := hc1_f
+      hctx_resBor_pipe := hc2_f
+      hctx_resLoan := hc3_f
+      hctx_rem_pipe := hc4_f
+      hctx_rem_main := hc5_f
+      hctx_child_outer := hc6_f
+      hctx_child_main_in := hc7_f
+      hctx_child_pipe := hc8_f
+      hctx_slot := hc9_f
+      hreq_main := hreq_m_f
+      hout_main := hout_m_f
+      hreq_pipe := hreq_p_f
+      hout_pipe := hout_p_f
+      harg_pm_nest := mkNested_rsIris_pm_nest (GF := GF) (γt := γt) (L := L) (L' := L') (S' := S')
+        (S_sym_in := S_sym_in) (S_sym' := S_sym') (ctx' := ctx') (fd := fd)
+        (argVals := argVals) (arg_llbcs := arg_llbcs) (absIds := absIds) (pipeIds := pipeIds)
+        (A_in := A_in) (A_out := A_out) (A_in_dir := A_in_dir) (A_in_nest := A_in_nest)
+        (P_in := P_in) (P_out := P_out) (v_out := v_out) (v_ret_llbc := v_ret_llbc) (hv_ret := hv_ret)
+        (muts := muts) (shrs := shrs) (syms := syms) (symBs := symBs)
+        (inShrs := inShrs) (symShrs := symShrs) (allShrs := allShrs) (shrRets := shrRets)
+        (a := mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+          A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+          muts shrs syms symBs inShrs symShrs allShrs shrRets)
+        rfl h_pm_nest
+      harg_pm_out := mkNested_rsIris_pm_out (GF := GF) (γt := γt) (L := L) (L' := L') (S' := S')
+        (S_sym_in := S_sym_in) (S_sym' := S_sym') (fd := fd)
+        (argVals := argVals) (arg_llbcs := arg_llbcs) (absIds := absIds) (pipeIds := pipeIds)
+        (A_in := A_in) (A_out := A_out) (A_in_dir := A_in_dir) (A_in_nest := A_in_nest)
+        (P_in := P_in) (P_out := P_out) (v_out := v_out) (v_ret_llbc := v_ret_llbc) (hv_ret := hv_ret)
+        (muts := muts) (shrs := shrs) (syms := syms) (symBs := symBs)
+        (inShrs := inShrs) (symShrs := symShrs) (allShrs := allShrs) (shrRets := shrRets)
+        (a := mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+          A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+          muts shrs syms symBs inShrs symShrs allShrs shrRets)
+        rfl h_pm_out
+      harg_ps_out := mkNested_rsIris_ps_out (GF := GF) (γt := γt) (L := L) (L' := L') (S' := S')
+        (S_sym_in := S_sym_in) (S_sym' := S_sym') (fd := fd)
+        (argVals := argVals) (arg_llbcs := arg_llbcs) (absIds := absIds) (pipeIds := pipeIds)
+        (A_in := A_in) (A_out := A_out) (A_in_dir := A_in_dir) (A_in_nest := A_in_nest)
+        (P_in := P_in) (P_out := P_out) (v_out := v_out) (v_ret_llbc := v_ret_llbc) (hv_ret := hv_ret)
+        (muts := muts) (shrs := shrs) (syms := syms) (symBs := symBs)
+        (inShrs := inShrs) (symShrs := symShrs) (allShrs := allShrs) (shrRets := shrRets)
+        (a := mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+          A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+          muts shrs syms symBs inShrs symShrs allShrs shrRets)
+        rfl h_ps_out
+      hret_pm_in := mkNested_rsIris_ret_pm_in (GF := GF) (γt := γt) (L := L) (L' := L') (S' := S')
+        (S_sym_in := S_sym_in) (S_sym' := S_sym') (fd := fd)
+        (argVals := argVals) (arg_llbcs := arg_llbcs) (absIds := absIds) (pipeIds := pipeIds)
+        (A_in := A_in) (A_out := A_out) (A_in_dir := A_in_dir) (A_in_nest := A_in_nest)
+        (P_in := P_in) (P_out := P_out) (v_out := v_out) (v_ret_llbc := v_ret_llbc) (hv_ret := hv_ret)
+        (muts := muts) (shrs := shrs) (syms := syms) (symBs := symBs)
+        (inShrs := inShrs) (symShrs := symShrs) (allShrs := allShrs) (shrRets := shrRets)
+        (a := mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+          A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+          muts shrs syms symBs inShrs symShrs allShrs shrRets)
+        rfl hS_sym_sb hret_pm_in
+      hret_ps_in := mkNested_rsIris_ret_ps_in (GF := GF) (γt := γt) (L := L) (L' := L') (S' := S')
+        (S_sym_in := S_sym_in) (S_sym' := S_sym') (fd := fd)
+        (argVals := argVals) (arg_llbcs := arg_llbcs) (absIds := absIds) (pipeIds := pipeIds)
+        (A_in := A_in) (A_out := A_out) (A_in_dir := A_in_dir) (A_in_nest := A_in_nest)
+        (P_in := P_in) (P_out := P_out) (v_out := v_out) (v_ret_llbc := v_ret_llbc) (hv_ret := hv_ret)
+        (muts := muts) (shrs := shrs) (syms := syms) (symBs := symBs)
+        (inShrs := inShrs) (symShrs := symShrs) (allShrs := allShrs) (shrRets := shrRets)
+        (a := mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+          A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+          muts shrs syms symBs inShrs symShrs allShrs shrRets)
+        rfl hS_sym_sb hret_ps_in }
+  exact mkNested_rs_to_ownAbsList_core (hlc := hlc) (GF := GF) (Eff := Eff)
+    (γt := γt) (E := E) (L := L) (L' := L') (S' := S')
+    (S_sym_in := S_sym_in) (S_sym' := S_sym') (ctx' := ctx')
+    (fracsReq' := fracsReq') (fracsOut' := fracsOut')
+    (fd := fd) (argVals := argVals) (arg_llbcs := arg_llbcs)
+    (absIds := absIds) (pipeIds := pipeIds) (A_in := A_in) (A_out := A_out)
+    (A_in_dir := A_in_dir) (A_in_nest := A_in_nest) (P_in := P_in) (P_out := P_out)
+    (As := As) (v_out := v_out) (v_ret_llbc := v_ret_llbc) (hv_ret := hv_ret)
+    (muts := muts) (shrs := shrs) (syms := syms) (symBs := symBs)
+    (inShrs := inShrs) (symShrs := symShrs) (allShrs := allShrs) (shrRets := shrRets)
+    (backHVs := backHVs) (ρ_backs := ρ_backs)
+    (resBor := resBor) (resLoan := resLoan) (remAbs := remAbs) (outerChildEdge := outerChildEdge)
+    hAs_eq rsPure rsIris
+
+private theorem projInput_no_symWithTy {r : RegionVar} {kp : List RegionVar} :
+    ∀ {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj},
+      ProjInput r kp v τ vals projs →
+      ∀ w ∈ vals, ∀ σ τ', valContainsSymWithTy w σ τ' = Bool.false
+  | _, _, _, _, .ignore _, _, hw, _, _ => by cases hw
+  | _, _, _, _, .pair h₀ h₁, _, hw, σ, τ' => by
+    rcases List.mem_append.mp hw with hw₀ | hw₁
+    · exact projInput_no_symWithTy h₀ _ hw₀ σ τ'
+    · exact projInput_no_symWithTy h₁ _ hw₁ σ τ'
+  | _, _, _, _, .sumLeft h _ _, _, hw, σ, τ' => projInput_no_symWithTy h _ hw σ τ'
+  | _, _, _, _, .sumRight h _ _, _, hw, σ, τ' => projInput_no_symWithTy h _ hw σ τ'
+  | _, _, _, _, .shared _, w, hw, σ, τ' => by
+    simp only [List.mem_singleton] at hw; subst hw; rfl
+  | _, _, _, _, .sharedOpaque _ _ _ _, w, hw, σ, τ' => by
+    split at hw
+    · simp only [List.mem_singleton] at hw; subst hw; rfl
+    · cases hw
+  | _, _, _, _, .mut _, w, hw, σ, τ' => by
+    simp only [List.mem_singleton] at hw; subst hw; rfl
+  | _, _, _, _, .mutKeyPres _ _ _ _ _ _ _ _, w, hw, σ, τ' => by
+    split at hw
+    · simp only [List.mem_singleton] at hw; subst hw; rfl
+    · cases hw
+  | _, _, _, _, .symProj _ _ _ _ _, _, hw, _, _ => by cases hw
+
+private theorem nested_projInput_no_symWithTy {r : RegionVar} {kp : List RegionVar} :
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputNested r kp allowAny v τ dir nest projs pipe →
+      ∀ w ∈ dir ++ nest, ∀ σ τ', valContainsSymWithTy w σ τ' = Bool.false
+  | _, _, _, _, _, _, _, .base h, w, hw, σ, τ' => by
+    rw [List.append_nil] at hw
+    exact projInput_no_symWithTy h w hw σ τ'
+  | _, _, _, _, _, _, _, .pair h₀ h₁, w, hw, σ, τ' => by
+    simp only [List.mem_append] at hw
+    rcases hw with (h | h) | (h | h)
+    · exact nested_projInput_no_symWithTy h₀ w (List.mem_append_left _ h) σ τ'
+    · exact nested_projInput_no_symWithTy h₁ w (List.mem_append_left _ h) σ τ'
+    · exact nested_projInput_no_symWithTy h₀ w (List.mem_append_right _ h) σ τ'
+    · exact nested_projInput_no_symWithTy h₁ w (List.mem_append_right _ h) σ τ'
+  | _, _, _, _, _, _, _, .sumLeft h _ _, w, hw, σ, τ' => nested_projInput_no_symWithTy h w hw σ τ'
+  | _, _, _, _, _, _, _, .sumRight h _ _, w, hw, σ, τ' => nested_projInput_no_symWithTy h w hw σ τ'
+  | _, _, _, _, _, _, _, .mutNested (ρ' := ρ') _ _ _ hinner, w, hw, σ, τ' => by
+    by_cases hrr : r == ρ'
+    · simp only [hrr, ↓reduceIte, List.append_nil, List.mem_singleton] at hw
+      subst hw; rfl
+    · simp only [hrr, Bool.false_eq_true, ↓reduceIte, List.nil_append] at hw
+      exact nested_projInput_no_symWithTy hinner w hw σ τ'
+  | _, _, _, _, _, _, _, .symProjInner _ _ _ _, _, hw, _, _ => by cases hw
+
+private theorem nested_projInputs_no_symWithTy {r : RegionVar} {paramKP : List (Nat × List RegionVar)} :
+    ∀ {idx : Nat} {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputsNested r paramKP idx vs τs dir nest projs pipe →
+      ∀ w ∈ dir ++ nest, ∀ σ τ', valContainsSymWithTy w σ τ' = Bool.false
+  | _, _, _, _, _, _, _, .nil _, _, hw, _, _ => by cases hw
+  | _, _, _, _, _, _, _, .cons hh ht, w, hw, σ, τ' => by
+    simp only [List.mem_append] at hw
+    rcases hw with (h | h) | (h | h)
+    · exact nested_projInput_no_symWithTy hh w (List.mem_append_left _ h) σ τ'
+    · exact nested_projInputs_no_symWithTy ht w (List.mem_append_left _ h) σ τ'
+    · exact nested_projInput_no_symWithTy hh w (List.mem_append_right _ h) σ τ'
+    · exact nested_projInputs_no_symWithTy ht w (List.mem_append_right _ h) σ τ'
+
+private theorem projOutput_containsSym_fresh_nl {Ω : State} {τ : Ty} {v_out : Val}
+    {A_out : RegionVar → List Val × List AbsProj}
+    (h : ProjOutput Ω τ v_out A_out) :
+    (∀ σ, v_out.containsSym σ = Bool.true → Ω.FreshSym σ) ∧
+    (∀ r w σ, w ∈ (A_out r).1 → w.containsSym σ = Bool.true → Ω.FreshSym σ) := by
+  induction h with
+  | @symbolic _ σ _ hf =>
+    refine ⟨fun σ' hc => ?_, fun _ _ _ hw => by cases hw⟩
+    simp only [Val.containsSym, beq_iff_eq] at hc; subst hc; exact hf
+  | pair _ _ _ ih₀ ih₁ =>
+    refine ⟨fun σ hc => ?_, fun r w σ hw hcw => ?_⟩
+    · simp only [Val.containsSym, Bool.or_eq_true] at hc
+      rcases hc with h0 | h1
+      · exact ih₀.1 σ h0
+      · exact ih₁.1 σ h1
+    · rcases List.mem_append.mp hw with hw0 | hw1
+      · exact ih₀.2 r w σ hw0 hcw
+      · exact ih₁.2 r w σ hw1 hcw
+  | @shared ρ τ_s σ _ _ hf _ _ _ =>
+    refine ⟨fun _ hc => by simp [Val.containsSym] at hc, fun r w σ' hw hcw => ?_⟩
+    by_cases hcond : (r == ρ) = Bool.true
+    · simp only [hcond, ↓reduceIte, List.mem_singleton] at hw; subst hw
+      cases hbor : τ_s.hasBorrows
+      · simp only [hbor, Val.mkSym, ↓reduceIte, Bool.false_eq_true, Val.containsSym, beq_iff_eq] at hcw
+        subst hcw; exact hf
+      · simp only [hbor, Val.mkSym, ↓reduceIte, Val.containsSym, beq_iff_eq] at hcw
+        subst hcw; exact hf
+    · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hw; cases hw
+  | @«mut» ρ _ σ _ _ hf _ =>
+    refine ⟨fun σ' hc => ?_, fun r w _ hw hcw => ?_⟩
+    · simp only [Val.containsSym, beq_iff_eq] at hc; subst hc; exact hf
+    · by_cases hcond : (r == ρ) = Bool.true
+      · simp only [hcond, ↓reduceIte, List.mem_singleton] at hw; subst hw
+        simp [Val.containsSym] at hcw
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hw; cases hw
+  | @symProj τ_sp σ _ _ hf =>
+    refine ⟨fun σ' hc => ?_, fun r _ _ hw => ?_⟩
+    · simp only [Val.containsSym, beq_iff_eq] at hc; subst hc; exact hf
+    · by_cases hcond : Ty.containsRegion r τ_sp = Bool.true <;> simp [hcond] at hw
+
+private theorem projOutputNested_containsSym_fresh_nl {Ω : State} {τ : Ty} {v_out : Val}
+    {A_out : RegionVar → List Val × List AbsProj} {P_out : RegionVar → List AbsProj}
+    (h : ProjOutputNested Ω τ v_out A_out P_out) :
+    (∀ σ, v_out.containsSym σ = Bool.true → Ω.FreshSym σ) ∧
+    (∀ r w σ, w ∈ (A_out r).1 → w.containsSym σ = Bool.true → Ω.FreshSym σ) := by
+  induction h with
+  | base hb => exact projOutput_containsSym_fresh_nl hb
+  | pair _ _ _ ih₀ ih₁ =>
+    refine ⟨fun σ hc => ?_, fun r w σ hw hcw => ?_⟩
+    · simp only [Val.containsSym, Bool.or_eq_true] at hc
+      rcases hc with h0 | h1
+      · exact ih₀.1 σ h0
+      · exact ih₁.1 σ h1
+    · rcases List.mem_append.mp hw with hw0 | hw1
+      · exact ih₀.2 r w σ hw0 hcw
+      · exact ih₁.2 r w σ hw1 hcw
+  | @refMutNested ρ' _ _ σ _ _ _ _ hf =>
+    refine ⟨fun σ' hc => ?_, fun r w _ hw hcw => ?_⟩
+    · simp only [Val.containsSym, beq_iff_eq] at hc; subst hc; exact hf
+    · by_cases hcond : (r == ρ') = Bool.true
+      · simp only [hcond, ↓reduceIte, List.mem_singleton] at hw
+        rw [hw] at hcw; simp [Val.containsSym] at hcw
+      · simp only [hcond, Bool.false_eq_true, ↓reduceIte] at hw; cases hw
+
+private theorem wellTypedArgsNested_length_eq {Ω : State} {regions : List RegionVar}
+    {paramKP : List (Nat × List RegionVar)} :
+    ∀ {idx : Nat} {vs : List Val} {τs : List Ty},
+      WellTypedArgsNested Ω regions paramKP idx vs τs → vs.length = τs.length
+  | _, _, _, .nil _ => rfl
+  | _, _, _, .cons _ h => by simp [wellTypedArgsNested_length_eq h]
+
+private theorem list_sum_countBorrowMut_pos {ℓ : Loan} :
+    ∀ {vs : List Val}, 1 ≤ (vs.map (Val.countBorrowMut ℓ)).sum →
+      ∃ v ∈ vs, 1 ≤ v.countBorrowMut ℓ
+  | [], h => by simp at h
+  | v :: vs, h => by
+    simp only [List.map_cons, List.sum_cons] at h
+    by_cases hv : 1 ≤ v.countBorrowMut ℓ
+    · exact ⟨v, List.mem_cons_self, hv⟩
+    · have hv0 : v.countBorrowMut ℓ = 0 := Nat.lt_one_iff.mp (Nat.lt_of_not_le hv)
+      rw [hv0, Nat.zero_add] at h
+      obtain ⟨w, hw, hwc⟩ := list_sum_countBorrowMut_pos h
+      exact ⟨w, List.mem_cons_of_mem _ hw, hwc⟩
+
+private theorem projOutput_expandShrLoans_freshSym {Ω : State} {τ : Ty} {v_out : Val}
+    {A_out : RegionVar → List Val × List AbsProj} {As : List RegionAbs} {shrs : List RetShrLeafN}
+    (hout : ProjOutput Ω τ v_out A_out)
+    (hfsl_inv : ∀ ℓ w, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) = some w →
+      ∃ e ∈ shrs, w = Val.mkSym e.σ e.τ)
+    (he_fs : ∀ e ∈ shrs, Ω.FreshSym e.σ) :
+    ∀ σ, (v_out.expandShrLoans As).containsSym σ = Bool.true → Ω.FreshSym σ := by
+  induction hout with
+  | symbolic _ hfs =>
+    intro σ hc; simp only [Val.expandShrLoans, Val.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
+  | symProj _ _ hfs _ _ =>
+    intro σ hc; simp only [Val.expandShrLoans, Val.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
+  | pair _ _ _ ih₀ ih₁ =>
+    intro σ hc; simp only [Val.expandShrLoans, Val.containsSym, Bool.or_eq_true] at hc
+    exact hc.elim (ih₀ σ) (ih₁ σ)
+  | @shared _ _ _ ℓ₀ _ _ _ _ _ =>
+    intro σ hc; dsimp only [Val.expandShrLoans] at hc
+    cases hfs : As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ₀)) with
+    | none => rw [hfs] at hc; simp [Val.containsSym] at hc
+    | some w =>
+      rw [hfs] at hc; obtain ⟨e, he, rfl⟩ := hfsl_inv ℓ₀ w hfs
+      rw [Val.mkSym_containsSym, beq_iff_eq] at hc; exact hc ▸ he_fs e he
+  | «mut» _ hfs _ =>
+    intro σ hc; simp only [Val.expandShrLoans, Val.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
+
+private theorem projOutputNested_expandShrLoans_freshSym {Ω : State} {τ : Ty} {v_out : Val}
+    {A_out : RegionVar → List Val × List AbsProj} {P_out : RegionVar → List AbsProj}
+    {As : List RegionAbs} {shrs : List RetShrLeafN}
+    (hout : ProjOutputNested Ω τ v_out A_out P_out)
+    (hfsl_inv : ∀ ℓ w, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) = some w →
+      ∃ e ∈ shrs, w = Val.mkSym e.σ e.τ)
+    (he_fs : ∀ e ∈ shrs, Ω.FreshSym e.σ) :
+    ∀ σ, (v_out.expandShrLoans As).containsSym σ = Bool.true → Ω.FreshSym σ := by
+  induction hout with
+  | base hb => exact projOutput_expandShrLoans_freshSym hb hfsl_inv he_fs
+  | pair _ _ _ ih₀ ih₁ =>
+    intro σ hc; simp only [Val.expandShrLoans, Val.containsSym, Bool.or_eq_true] at hc
+    exact hc.elim (ih₀ σ) (ih₁ σ)
+  | @refMutNested _ _ _ _ _ _ _ _ hfs =>
+    intro σ hc; simp only [Val.expandShrLoans, Val.containsSym, beq_iff_eq] at hc; exact hc ▸ hfs
+
+private structure CallNestedPure1
+    {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
+    (γt : LLBC.ThreadId) (L_ext : Loan → Option LLBC.Loan) (S_sym_ext : SymCtx)
+    (L : Loan → LLBC.Loan) (S : ShrCtx) (S_sym : SymCtx) (inSymBs : List SymId)
+    (Ω_n Ω' : State) (ρ_backs : SemEnv Eff) (u : Unnamed) (fd : FunDecl)
+    (argVals : List Val) (arg_llbcs : List LLBC.Val) (As : List RegionAbs)
+    (v_out v_p : Val) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+    (shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+    (inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val))
+    (absIds pipeIds : List AbsId)
+    (A_in A_out : RegionVar → List Val × List AbsProj)
+    (A_in_dir A_in_nest : RegionVar → List Val)
+    (P_in P_out : RegionVar → List AbsProj)
+    (pipeChildTys mainChildTys : RegionVar → List DataTy)
+    (muts : List RetMutLeafN) (shrs : List RetShrLeafN)
+    (syms : List RetSymLeafN) (symBs : List RetSymBLeafN)
+    (L' : Loan → LLBC.Loan) (S' : ShrCtx) (S_sym_in S_sym' : SymCtx)
+    (ρ_abs : SemEnv Eff) : Prop where
+  hb : RetOutBundleNested fd.retTy v_out A_out P_out v_ret_llbc hv_ret shrRets muts shrs syms symBs
+  hsub_ni : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy, r ∈ fd.regions
+  hndNI : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).Nodup
+  hlenA : absIds.length = fd.regions.length
+  hlenP : pipeIds.length = (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length
+  hnd_ids : (absIds ++ pipeIds).Nodup
+  hfresh_ids : ∀ aid ∈ absIds ++ pipeIds, Ω_n.FreshAbsId aid
+  hpin_nested : ∀ r ∈ fd.regions,
+    ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      (A_in_dir r) (A_in_nest r) (A_in r).2 (P_in r)
+  hA_in_vals : ∀ r ∈ fd.regions, (A_in r).1 = A_in_dir r ++ A_in_nest r
+  hpout_nested : ProjOutputNested Ω_n fd.retTy v_out A_out P_out
+  hAs_eq : As = buildNestedAbsList fd.regions
+    (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+    absIds pipeIds (outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy)
+    (fun _ => []) (fun r => P_in r ++ P_out r)
+    (fun r => (A_in r).1 ++ (A_out r).1) (fun r => (A_in r).2 ++ (A_out r).2)
+    pipeChildTys mainChildTys
+  hm_info : ∀ m ∈ muts, m.ρ ∈ fd.retTy.allRegions ∧ Ω_n.FreshLoan m.ℓ_out
+  he_info : ∀ e ∈ shrs, e.ρ ∈ fd.retTy.allRegions ∧ Ω_n.FreshLoan e.ℓ_out
+  hret_pm_in : ∀ r (S_s : SymCtx), (∀ b ∈ symBs, S_s b.σ = some b.real) →
+    (llbcMutProjSlotsAt r fd.retTy v_ret_llbc = [] ∨
+      llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc = []) →
+    ∀ hvs, hvs.length =
+      (llbcMutProjSlotsAt r fd.retTy v_ret_llbc ++ llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc).length →
+    absProjMutInputs (GF := GF) γt S_s (A_out r).2 hvs ⊢
+      concreteProjMut γt r
+        (llbcMutProjSlotsAt r fd.retTy v_ret_llbc ++ llbcNestedRetMutProjSlotsAt r fd.retTy v_ret_llbc) hvs
+  hret_ps_in : ∀ r (S_s : SymCtx), (∀ b ∈ symBs, S_s b.σ = some b.real) →
+    absProjShrInputs (GF := GF) γt S_s (A_out r).2 ⊢
+      rawShrTokBag (GF := GF) γt (shrTokAt r (symBs.flatMap RetSymBLeafN.shrRets)) ∗
+        concreteProjShr γt r
+          (adtShrSlotsAt r fd.retTy v_ret_llbc ++ llbcNestedAdtShrSlotsAt r fd.retTy v_ret_llbc)
+  hret_vf : ∀ (L₀ : Loan → LLBC.Loan) (S₀ : ShrCtx) (S_sym₀ : SymCtx) (ρ₀ : DataEnv),
+    (∀ m ∈ muts, L₀ m.ℓ_out = m.ℓ_pl) →
+    (∀ e ∈ shrs, L₀ e.ℓ_out = e.ℓ_pl ∧ S₀ e.ℓ_out = some (e.u_pl, e.hv)) →
+    (∀ s ∈ syms, ρ₀.lookup? (.sym s.σ) = some s.hv) →
+    (∀ b ∈ symBs, S_sym₀ b.σ = some b.real) →
+    rawShrTokBag (GF := GF) γt (shrs.map fun e => (e.ℓ_pl, e.q.half.toShrFrac, e.u_pl)) ⊢
+      OwnValFrac γt L₀ S₀ ρ₀
+        (shrFoldNested (shrs.map fun e => (e.ρ, e.ℓ_out, e.q.half, e.u_pl)))
+        v_out v_ret_llbc hv_ret S_sym₀
+  hL_ext_not : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl →
+    ℓ ∉ muts.map RetMutLeafN.ℓ_out ++ shrs.map RetShrLeafN.ℓ_out
+  hL_ext_dom_fin : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → (Ω'.set (.unnamed u) v_p).containsLoan ℓ
+  hΩ_fin : PartialStateWF (Ω'.set (.unnamed u) v_p)
+  hu_fin : (Ω'.set (.unnamed u) v_p).UniqueLoanShr
+  hclean_fin : (Ω'.set (.unnamed u) v_p).LoanShrClean
+  hebor_fin : (Ω'.set (.unnamed u) v_p).EnvBorrowsHaveLoan
+  hsbor_fin : (Ω'.set (.unnamed u) v_p).SharedLoansBorrowsHaveLoan
+  hproj_fin : StateProjWF (Ω'.set (.unnamed u) v_p)
+  hwaits_fin : (Ω'.set (.unnamed u) v_p).WaitsOnWF
+  hpend_fin : (Ω'.set (.unnamed u) v_p).PendingProjWF
+  hslot_fin : (Ω'.set (.unnamed u) v_p).PendingProjSlotWF
+  habs_nr_fin : ∀ A ∈ (Ω'.set (.unnamed u) v_p).abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true
+  hAs_shape : ∀ A ∈ As, A.vals = [] ∨ ∃ r ∈ fd.regions, A.vals = (A_in r).1 ++ (A_out r).1
+  hL_old : ∀ ℓ, Ω_n.containsLoan ℓ → L' ℓ = L ℓ
+  hS_old : ∀ ℓ, Ω_n.containsLoan ℓ → S' ℓ = S ℓ
+  hS_not : ∀ ℓ, ℓ ∉ shrs.map RetShrLeafN.ℓ_out → S' ℓ = S ℓ
+  hL_muts : ∀ m ∈ muts, L' m.ℓ_out = m.ℓ_pl
+  hL_shrs : ∀ e ∈ shrs, L' e.ℓ_out = e.ℓ_pl
+  hS_shrs : ∀ e ∈ shrs, S' e.ℓ_out = some (e.u_pl, e.hv)
+  hS_sym_not : ∀ σ, σ ∉ symBs.map RetSymBLeafN.σ → S_sym' σ = S_sym σ
+  hS_sym_sb : ∀ b ∈ symBs, S_sym' b.σ = some b.real
+  h_exp_bind_1 : ∀ e ∈ shrs,
+    As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? e.ℓ_out)) =
+      some (Val.mkSym e.σ e.τ)
+  h_exp_bind_2 : ∀ ℓ w,
+    As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) = some w →
+    ∀ dv, ValLiveAgreeData w dv dv
+  hfsl_mem : ∀ e ∈ shrs,
+    (Ω_n.pushAbsList As).findSharedLoanVal? e.ℓ_out = some (Val.mkSym e.σ e.τ)
+  hfsl_not : ∀ ℓ, ℓ ∉ shrs.map RetShrLeafN.ℓ_out →
+    (Ω_n.pushAbsList As).findSharedLoanVal? ℓ = Ω_n.findSharedLoanVal? ℓ
+  hperm_exp_split : (valAllSymBs (v_out.expandShrLoans As)).Perm
+    (valAllSymBs v_out ++ As.flatMap (fun A => A.vals.flatMap valAllSymBs))
+  h_exp_fresh : ∀ σ, (v_out.expandShrLoans As).containsSym σ = Bool.true → Ω_n.FreshSym σ
+  hsymBs_perm : (valAllSymBs (v_out.expandShrLoans As)).Perm (symBs.map RetSymBLeafN.σ)
+  hsymBs_fresh : ∀ b ∈ symBs, Ω_n.FreshSym b.σ
+  hS_sym_old : ∀ σ r_old, S_sym_in σ = some r_old → S_sym' σ = some r_old
+  hL_in_dir : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_dir r).flatMap activeBorrowMutTys, L' p.1 = L p.1
+  hL_in_nest : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_nest r).flatMap activeBorrowMutTys, L' p.1 = L p.1
+  hL_pipe_in : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+    ∀ p ∈ P_in r, ∀ ℓ τ, p = .pendingProjLoans ℓ τ [r] → L' ℓ = L ℓ
+  hL_inShrs : ∀ x ∈ inShrs, L' x.2.1 = L x.2.1
+  hS_in : ∀ x ∈ inShrs, ∃ hv, S' x.2.1 = some (x.2.2.2, hv)
+  hS_sym_in_projs : ∀ r ∈ fd.regions, ∀ p ∈ (A_in r).2, S_sym_in p.symId = S_sym p.symId
+  hperm_rets : (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)).Perm
+    ((shrs.map fun e => (e.ℓ_pl, e.q.toShrFrac, e.u_pl)) ++
+     ((symBs.flatMap RetSymBLeafN.shrRets).map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)))
+  hbind_sy : ∀ s ∈ syms, ρ_abs.vars.lookup? (.sym s.σ) = some s.hv
+  hAs_nd : (As.map RegionAbs.absId).Nodup
+  hAs_fresh : ∀ A ∈ As, A.absId ∉ Ω_n.abs.map RegionAbs.absId
+  hAs_ls_iff : ∀ ℓ, (∃ A ∈ As, A.containsLoanShr ℓ = Bool.true) ↔ ℓ ∈ shrs.map RetShrLeafN.ℓ_out
+  hL_ext_not_As : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → ∀ A ∈ As, A.containsLoanMut ℓ = Bool.false
+  hAs_projs_some : ∀ A ∈ As, ∀ p ∈ A.projs,
+    p.isPending = Bool.false → p.symId ∈ inSymBs ∨ p.symId ∈ symBs.map RetSymBLeafN.σ
+  hpin' : ExtSymCtxPin S_sym_ext S_sym' (Ω'.set (.unnamed u) v_p)
+  hL_ext_not_l : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → L' ℓ = L ℓ
+  hL_ext_not_shrs : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → ℓ ∉ shrs.map RetShrLeafN.ℓ_out
+  hA_in_clean : ∀ r ∈ fd.regions, ∀ w ∈ (A_in r).1, ∀ σ τ, valContainsSymWithTy w σ τ = Bool.false
+  hρ_abs_eq : ρ_abs = SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs
+
+omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem mkCallNestedPure1
+    {γt : LLBC.ThreadId} {L_ext : Loan → Option LLBC.Loan} {S_sym_ext : SymCtx}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {inSymBs : List SymId}
+    {Ω₀ Ω_n Ω_abs Ω' : State} {ρ_backs : SemEnv Eff}
+    {dest : Place} {h : Hole} {u : Unnamed} {fd : FunDecl}
+    {args : List Operand} {argVals : List Val} {arg_llbcs : List LLBC.Val} {As : List RegionAbs}
+    {v_out v_p : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    (hL_ext_dom0 : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → Ω₀.containsLoan ℓ)
+    (hpin₀ : ExtSymCtxPin S_sym_ext S_sym Ω₀)
+    (hΩ₀ : PartialStateWF Ω₀) (hu₀ : Ω₀.UniqueLoanShr) (hclean₀ : Ω₀.LoanShrClean)
+    (hebor₀ : Ω₀.EnvBorrowsHaveLoan) (hsbor₀ : Ω₀.SharedLoansBorrowsHaveLoan)
+    (hproj₀ : StateProjWF Ω₀) (hwaits₀ : Ω₀.WaitsOnWF) (hpend₀ : Ω₀.PendingProjWF)
+    (hslot₀ : Ω₀.PendingProjSlotWF)
+    (habs_nr₀ : ∀ A ∈ Ω₀.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
+    (hparams_noRef : ∀ τ ∈ fd.params.map Prod.snd, τ.noRefInRef = Bool.true)
+    (hndR : fd.regions.Nodup)
+    (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [])
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true)
+    (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+    (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.paramKeyPreserving As v_out)
+    (habs : Ω_abs = Ω_n.pushAbsList As)
+    (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some v_p)
+    (hupd : Ω_abs.update h v_out = some Ω') (hfresh : Ω' (.unnamed u) = none)
+    (htm_ret : TyMatchesLLBC fd.retTy v_ret_llbc hv_ret)
+    (hshr_ret : ShrTokMatch shrRets (llbcShrLeavesNested fd.retTy v_ret_llbc hv_ret))
+    (hin_shr_info : ∀ x ∈ inShrs, x.1 ∈ fd.regions ∧ Ω_n.containsLoanShr x.2.1 ∧
+      ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s))
+    (hinSymBs_cov : ∀ σ, σ ∈ argVals.flatMap valAllSymBs → σ ∈ inSymBs)
+    (h_arg_slots : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      List.Forall₂
+        (fun kp sl =>
+          kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
+            match kp.2.2 with
+            | none => absProjKeyPresFor? sl.1 projs_in = none
+            | some (v_in_l, shr_in) =>
+              ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
+                S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
+        (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+        (ps_dir.flatMap activeBorrowMutTys) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
+        pipe_in.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
+      (∀ p ∈ pipe_in, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r]) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2) =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2) ∧
+      (ps_nest.flatMap activeBorrowMutTys).length =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length ∧
+      (∀ p ∈ ps_nest.flatMap activeBorrowMutTys,
+        isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 projs_in = none) ∧
+      (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
+        ((fd.params.zip arg_llbcs |>.flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+         ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length) :
+    ∃ absIds pipeIds A_in A_out A_in_dir A_in_nest P_in P_out pipeChildTys mainChildTys
+      muts shrs syms symBs L' S' S_sym_in S_sym' ρ_abs,
+      CallNestedPure1 (hlc := hlc) (GF := GF) γt L_ext S_sym_ext L S S_sym inSymBs Ω_n Ω' ρ_backs
+        u fd argVals arg_llbcs As v_out v_p v_ret_llbc hv_ret shrRets inShrs
+        absIds pipeIds A_in A_out A_in_dir A_in_nest P_in P_out pipeChildTys mainChildTys
+        muts shrs syms symBs L' S' S_sym_in S_sym' ρ_abs := by
+  classical
+  let paramTys := fd.params.map Prod.snd
+  let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+  let outerOf := outerRegionsOfInnerTys paramTys fd.retTy
+  obtain ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
+      _, _, hlenA, hlenP,
+      hnd_ids, hfresh_ids, hwt_args, hpin_nested, hA_in_vals, hpout_nested, _,
+      hno_loan_share, hpart_ok, _, hkpOk_n, hAs_eq⟩ :
+      ∃ (absIds pipeIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj)
+        (A_in_dir A_in_nest : RegionVar → List Val)
+        (P_in P_out : RegionVar → List AbsProj)
+        (pipeChildTys mainChildTys : RegionVar → List DataTy),
+        hasSelfNestedMutTys (fd.params.map Prod.snd) fd.retTy = Bool.false ∧
+        fd.regions.Nodup ∧
+        absIds.length = fd.regions.length ∧
+        pipeIds.length = (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length ∧
+        (absIds ++ pipeIds).Nodup ∧
+        (∀ id ∈ absIds ++ pipeIds, Ω_n.FreshAbsId id) ∧
+        WellTypedArgsNested Ω_n fd.regions fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd) ∧
+        (∀ ρ ∈ fd.regions, ProjInputsNested ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+          (A_in_dir ρ) (A_in_nest ρ) (A_in ρ).2 (P_in ρ)) ∧
+        (∀ ρ ∈ fd.regions, (A_in ρ).1 = A_in_dir ρ ++ A_in_nest ρ) ∧
+        ProjOutputNested Ω_n fd.retTy v_out A_out P_out ∧
+        (∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
+          ∃ h v_shr, Ω_n.lookup h = some (.loanShr ℓ v_shr)) ∧
+        (∀ v ∈ argVals, ∀ ℓ, v_out.containsLoan ℓ = Bool.true → v.containsLoan ℓ = Bool.false) ∧
+        InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true ∧
+        opaqueSharedRetOk argVals (fd.params.map Prod.snd) fd.retTy = Bool.true ∧
+        InstSig.keyPresOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true ∧
+        As = buildNestedAbsList fd.regions (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)
+          absIds pipeIds (outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy)
+          (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
+          (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
+          pipeChildTys mainChildTys := by
+    cases hinst with
+    | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hflat => exact absurd hflat hnested
+    | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ hself hndReg
+        hlen hlenPipe hndAbs hf ht hin hA_in_vals hout hshr hdisj hpart hopaque hkp _ _
+        pipeChildTys mainChildTys =>
+      exact ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
+        hself, hndReg, hlen, hlenPipe, hndAbs, hf, ht, hin, hA_in_vals, hout, hshr,
+        hdisj, hpart, hopaque, hkp, rfl⟩
+  have hsub_ni : ∀ r ∈ nestedInner, r ∈ fd.regions := fun r hr => (List.mem_filter.mp hr).1
+  have hndNI : nestedInner.Nodup := list_nodup_filter _ hndR
+  have hws_guards := ws2_callArgsNested_guards hws2 hnested (wellTypedArgsNested_length_eq hwt_args)
+  have hnsum : (fd.params.map Prod.snd).all Ty.noNestedMutInSum = Bool.true := hws_guards.1
+  have hnsum_ret : fd.retTy.noNestedMutInSum = Bool.true := by
+    have hws' := hws2; dsimp only [wellShapedNested2Sig] at hws'
+    have hne_is : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty = Bool.false := by
+      cases hni : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy with
+      | nil => exact absurd hni hnested
+      | cons _ _ => rfl
+    simp only [hne_is, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hws'
+    exact hws'.1.1.1.2
+  have hkp_nn : ∀ (j : Nat) (τ : Ty), (fd.params.map Prod.snd)[j]? = some τ →
+      τ.hasNestedMut = Bool.true → keyPresRegionsFor fd.paramKeyPreserving j = [] := hws_guards.2.1
+  obtain ⟨muts, shrs, syms, symBs, hb, hm_info, he_info, _, hret_pm_in, hret_ps_in, hret_vf⟩ :=
+    RetOutBundleNested.exists_of_projOutputNested (hlc := hlc) (GF := GF) (γt := γt)
+      hpout_nested hnsum_ret htm_ret hshr_ret
+  have hL_ext_not := callSymbolic_L_ext_not_nl hargs hL_ext_dom0 hpout_nested hb
+    (fun m hm => (hm_info m hm).2) (fun e he => (he_info e he).2) hno_loan_share
+  have hAs_cov : ∀ v ∈ argVals, ∀ ℓ, v.containsLoan ℓ = Bool.true →
+      ∃ A ∈ As, ∃ w ∈ A.vals, w.containsLoan ℓ = Bool.true := by
+    intro v hv ℓ hvc
+    obtain ⟨r, hr, hpi⟩ := wellTypedArgsNested_projInputs_containsLoan_nl hwt_args hv hvc
+    obtain ⟨u_fl, hu_fl, hu_c⟩ := hpi (A_in_dir r) (A_in_nest r) (A_in r).2 (P_in r) (hpin_nested r hr)
+    obtain ⟨w, hw, hu_mem⟩ := List.mem_flatMap.mp hu_fl
+    have hwc : w.containsLoan ℓ = Bool.true := val_containsLoan_of_mem_flattenProjInput hu_mem hu_c
+    have hmem_main : ∃ A ∈ As, A.vals = (A_in r).1 ++ (A_out r).1 := by
+      let id_m := (lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0
+      let id_p := (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0
+      by_cases hc : nestedInner.contains r = Bool.true
+      · refine ⟨RegionAbs.mk id_m [r] ((A_in r).1 ++ (A_out r).1) ((A_in r).2 ++ (A_out r).2) [id_p] (mainChildTys r), ?_, rfl⟩
+        rw [hAs_eq]; dsimp only [buildNestedAbsList]; refine List.mem_flatMap.mpr ⟨r, hr, ?_⟩
+        split
+        · exact List.mem_cons_of_mem _ List.mem_cons_self
+        · rename_i hc'; exact absurd hc hc'
+      · refine ⟨RegionAbs.mk id_m [r] ((A_in r).1 ++ (A_out r).1) ((A_in r).2 ++ (A_out r).2) [] (mainChildTys r), ?_, rfl⟩
+        rw [hAs_eq]; dsimp only [buildNestedAbsList]; refine List.mem_flatMap.mpr ⟨r, hr, ?_⟩
+        split
+        · rename_i hc'; exact absurd hc' hc
+        · exact List.mem_cons_self
+    obtain ⟨A, hA, hA_vals⟩ := hmem_main
+    exact ⟨A, hA, w, hA_vals ▸ List.mem_append_left _ (hA_in_vals r hr ▸ hw), hwc⟩
+  have hL_ext_dom_fin := callSymbolic_L_ext_dom_final_nl hargs hAs_cov habs hres hlook hupd hfresh hL_ext_dom0
+  have ⟨hΩ_fin, hu_fin, hclean_fin, hebor_fin, hsbor_fin, hproj_fin, hwaits_fin, hpend_fin, hslot_fin, habs_nr_fin, _⟩ :=
+    callSymbolic_full_wf_nl hΩ₀ hu₀ hclean₀ hebor₀ hsbor₀ hproj₀ hwaits₀ hpend₀ hslot₀ habs_nr₀ hargs hinst hndR
+      hret_regs hws2 (fun _ => hparams_noRef) (fun _ => hnsum) (fun _ j τ hj ht => hkp_nn j τ hj ht) habs hres hlook hupd hfresh
+  have hAs_shape : ∀ A ∈ As, A.vals = [] ∨ ∃ r ∈ fd.regions, A.vals = (A_in r).1 ++ (A_out r).1 := by
+    intro A hA; rw [hAs_eq] at hA; dsimp only [buildNestedAbsList] at hA
+    obtain ⟨r, hr, hAr⟩ := List.mem_flatMap.mp hA
+    split at hAr
+    · rcases List.mem_cons.mp hAr with rfl | hAr'
+      · exact .inl rfl
+      · rcases List.mem_cons.mp hAr' with rfl | hnil
+        · exact .inr ⟨r, hr, rfl⟩
+        · cases hnil
+    · rcases List.mem_cons.mp hAr with rfl | hnil
+      · exact .inr ⟨r, hr, rfl⟩
+      · cases hnil
+  have hAs_mem_shr : ∀ e ∈ shrs, ∃ A ∈ As, A.vals = (A_in e.ρ).1 ++ (A_out e.ρ).1 := fun e he => by
+    have heρ := hret_regs e.ρ (he_info e he).1
+    let id_m := (lookupRegionAbsId? (absIds.zip fd.regions) e.ρ).getD 0
+    let id_p := (lookupRegionAbsId? (pipeIds.zip nestedInner) e.ρ).getD 0
+    by_cases hc : nestedInner.contains e.ρ = Bool.true
+    · refine ⟨RegionAbs.mk id_m [e.ρ] ((A_in e.ρ).1 ++ (A_out e.ρ).1) ((A_in e.ρ).2 ++ (A_out e.ρ).2) [id_p] (mainChildTys e.ρ), ?_, rfl⟩
+      rw [hAs_eq]; dsimp only [buildNestedAbsList]; refine List.mem_flatMap.mpr ⟨e.ρ, heρ, ?_⟩
+      split
+      · exact List.mem_cons_of_mem _ List.mem_cons_self
+      · rename_i hc'; exact absurd hc hc'
+    · refine ⟨RegionAbs.mk id_m [e.ρ] ((A_in e.ρ).1 ++ (A_out e.ρ).1) ((A_in e.ρ).2 ++ (A_out e.ρ).2) [] (mainChildTys e.ρ), ?_, rfl⟩
+      rw [hAs_eq]; dsimp only [buildNestedAbsList]; refine List.mem_flatMap.mpr ⟨e.ρ, heρ, ?_⟩
+      split
+      · rename_i hc'; exact absurd hc' hc
+      · exact List.mem_cons_self
+  have hmuts_shrs_disj : ∀ m ∈ muts, ∀ e ∈ shrs, m.ℓ_out ≠ e.ℓ_out := hb.out_mut_shr_disj
+  let L' : Loan → LLBC.Loan := overrideLoanMapN L
+    (muts.map (fun m => (m.ℓ_out, m.ℓ_pl)) ++ shrs.map (fun e => (e.ℓ_out, e.ℓ_pl)))
+  let S' : ShrCtx := overrideShrCtxN S shrs
+  let S_sym_in : SymCtx := fun σ => if Ω_n.FreshSym σ then none else S_sym σ
+  let S_sym' : SymCtx := overrideSymCtxN S_sym symBs
+  have hL'_pairs_nd : ((muts.map (fun m => (m.ℓ_out, m.ℓ_pl)) ++
+      shrs.map (fun e => (e.ℓ_out, e.ℓ_pl))).map Prod.fst).Nodup := by
+    rw [List.map_append, List.map_map, List.map_map]
+    refine List.nodup_append.mpr ⟨hb.muts_out_nodup, hb.shrs_out_nodup, fun _ hm _ he heq => ?_⟩
+    obtain ⟨m, hm_m, rfl⟩ := List.mem_map.mp hm
+    obtain ⟨e, he_m, h2⟩ := List.mem_map.mp he
+    exact hmuts_shrs_disj m hm_m e he_m (heq.trans h2.symm)
+  have hL_old : ∀ ℓ, Ω_n.containsLoan ℓ → L' ℓ = L ℓ := fun ℓ hc =>
+    overrideLoanMapN_not_mem fun hm => by
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm
+      rcases List.mem_append.mp hp with hp_m | hp_e
+      · obtain ⟨m, hm_m, rfl⟩ := List.mem_map.mp hp_m; exact (hm_info m hm_m).2 hc
+      · obtain ⟨e, he_m, rfl⟩ := List.mem_map.mp hp_e; exact (he_info e he_m).2 hc
+  have hS_old : ∀ ℓ, Ω_n.containsLoan ℓ → S' ℓ = S ℓ := fun ℓ hc =>
+    overrideShrCtxN_not_mem fun hm => by
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp hm; exact (he_info e he).2 hc
+  have hS_not : ∀ ℓ, ℓ ∉ shrs.map RetShrLeafN.ℓ_out → S' ℓ = S ℓ := fun ℓ hnot =>
+    overrideShrCtxN_not_mem hnot
+  have hL_muts : ∀ m ∈ muts, L' m.ℓ_out = m.ℓ_pl := fun m hm =>
+    overrideLoanMapN_mem hL'_pairs_nd (List.mem_append_left _ (List.mem_map.mpr ⟨m, hm, rfl⟩))
+  have hL_shrs : ∀ e ∈ shrs, L' e.ℓ_out = e.ℓ_pl := fun e he =>
+    overrideLoanMapN_mem hL'_pairs_nd (List.mem_append_right _ (List.mem_map.mpr ⟨e, he, rfl⟩))
+  have hS_shrs : ∀ e ∈ shrs, S' e.ℓ_out = some (e.u_pl, e.hv) := fun e he =>
+    overrideShrCtxN_mem hb.shrs_out_nodup he
+  have hS_sym_not : ∀ σ, σ ∉ symBs.map RetSymBLeafN.σ → S_sym' σ = S_sym σ := fun σ hnot =>
+    overrideSymCtxN_not_mem hnot
+  have hS_sym_sb : ∀ b ∈ symBs, S_sym' b.σ = some b.real := fun b hb_m =>
+    overrideSymCtxN_mem hb.symBs_nodup hb_m
+  have hin_clean : ∀ r ∈ fd.regions, ∀ w ∈ (A_in r).1, ∀ ℓ, w.findSharedLoan? ℓ = none :=
+    fun r hr w hw ℓ => (projInputsNested_vals_clean (hpin_nested r hr)).1 w
+      (hA_in_vals r hr ▸ hw) |>.2.1 ℓ
+  obtain ⟨h_exp_bind_1, hfsl_mem, hfsl_not⟩ := findSharedLoanVal?_pushAbsList_main
+    (fun e he => (he_info e he).2) (fun e he => hret_regs e.ρ (he_info e he).1) hb.shrs_out_nodup
+    hin_clean hb.out_mem hAs_mem_shr hAs_shape
+  have h_exp_bind_2 : ∀ ℓ w, As.findSome? (fun A => A.vals.findSome? (Val.findSharedLoan? ℓ)) = some w →
+      ∀ dv, ValLiveAgreeData w dv dv := by
+    intro ℓ w hfind dv
+    obtain ⟨A, hA, hfA⟩ := List.exists_of_findSome?_eq_some hfind
+    obtain ⟨v, hv, hfv⟩ := List.exists_of_findSome?_eq_some hfA
+    rcases hAs_shape A hA with hnil | ⟨r, hr, hvals⟩
+    · rw [hnil] at hv; cases hv
+    · rw [hvals] at hv
+      rcases List.mem_append.mp hv with hw_in | hw_out
+      · rw [hin_clean r hr v hw_in ℓ] at hfv; cases hfv
+      · rcases (hb.out_mem r v).mp hw_out with ⟨e, _, _, rfl⟩ | ⟨m, _, _, rfl⟩
+        · dsimp only [Val.findSharedLoan?] at hfv
+          by_cases heq : (e.ℓ_out == ℓ) = Bool.true
+          · simp only [heq, ↓reduceIte] at hfv; cases hfv
+            dsimp only [Val.mkSym]
+            cases e.τ.hasBorrows <;> first | exact .sym _ _ dv | exact .symB _ _ dv
+          · simp only [heq, Bool.false_eq_true, ↓reduceIte] at hfv
+            cases hbor : e.τ.hasBorrows <;> simp [Val.mkSym, hbor, Val.findSharedLoan?] at hfv
+        · cases hfv
+  have hperm_exp_split : (valAllSymBs (v_out.expandShrLoans As)).Perm
+      (valAllSymBs v_out ++ As.flatMap (fun A => A.vals.flatMap valAllSymBs)) := by
+    have h1 := projOutputNested_valAllSymBs_expandShrLoans_perm hndR hpout_nested hret_regs
+      fun r hr ℓ w hw => by
+        rcases (hb.out_mem r (.loanShr ℓ w)).mp hw with ⟨e, he, _, hweq⟩ | ⟨m, _, _, hfalse⟩
+        · injection hweq with hℓeq hweq'; subst hℓeq; rw [hweq']; exact h_exp_bind_1 e he
+        · cases hfalse
+    have h2 := perm_buildNestedAbsList_main_vals_symBs (regions := fd.regions) (nestedInner := nestedInner)
+      (absIds := absIds) (pipeIds := pipeIds) (outerOf := outerOf)
+      (A_in := A_in) (A_out := A_out) (P_in := P_in) (P_out := P_out)
+      (pipeChildTys := pipeChildTys) (mainChildTys := mainChildTys)
+      (fun r hr => List.flatMap_eq_nil_iff.mpr fun w hw =>
+        (projInputsNested_vals_clean (hpin_nested r hr)).1 w (hA_in_vals r hr ▸ hw) |>.1)
+    rw [← hAs_eq] at h2
+    exact h1.trans (.append .rfl h2.symm)
+  have h_exp_fresh : ∀ σ, (v_out.expandShrLoans As).containsSym σ = Bool.true → Ω_n.FreshSym σ := by
+    have ⟨_, hfa⟩ := projOutputNested_containsSym_fresh_nl hpout_nested
+    refine projOutputNested_expandShrLoans_freshSym (shrs := shrs) hpout_nested ?_ ?_
+    · intro ℓ w hfind
+      obtain ⟨A, hA, hfA⟩ := List.exists_of_findSome?_eq_some hfind
+      obtain ⟨v, hv, hfv⟩ := List.exists_of_findSome?_eq_some hfA
+      rcases hAs_shape A hA with hnil | ⟨r, hr, hvals⟩
+      · rw [hnil] at hv; cases hv
+      · rw [hvals] at hv
+        rcases List.mem_append.mp hv with hw_in | hw_out
+        · rw [hin_clean r hr v hw_in ℓ] at hfv; cases hfv
+        · rcases (hb.out_mem r v).mp hw_out with ⟨e, he, _, rfl⟩ | ⟨m, _, _, rfl⟩
+          · dsimp only [Val.findSharedLoan?] at hfv
+            by_cases heq : (e.ℓ_out == ℓ) = Bool.true
+            · simp only [heq, ↓reduceIte] at hfv; cases hfv; exact ⟨e, he, rfl⟩
+            · simp only [heq, Bool.false_eq_true, ↓reduceIte] at hfv
+              cases hbor : e.τ.hasBorrows <;> simp [Val.mkSym, hbor, Val.findSharedLoan?] at hfv
+          · cases hfv
+    · intro e he
+      exact hfa e.ρ _ e.σ ((hb.out_mem e.ρ _).mpr (.inl ⟨e, he, rfl, rfl⟩))
+        (by simp [Val.containsSym, Val.mkSym_containsSym])
+  have hsymBs_perm : (valAllSymBs (v_out.expandShrLoans As)).Perm (symBs.map RetSymBLeafN.σ) :=
+    hb.valAllSymBs_perm As h_exp_bind_1
+  have hsymBs_fresh : ∀ b ∈ symBs, Ω_n.FreshSym b.σ := fun b hb_m => by
+    have hm : b.σ ∈ valAllSymBs (v_out.expandShrLoans As) :=
+      hsymBs_perm.mem_iff.mpr (List.mem_map.mpr ⟨b, hb_m, rfl⟩)
+    exact h_exp_fresh b.σ (val_containsSym_of_mem_valAllSymBs hm)
+  have hS_sym_old : ∀ σ r_old, S_sym_in σ = some r_old → S_sym' σ = some r_old := by
+    intro σ r_old hσ
+    dsimp only [S_sym_in] at hσ
+    split at hσ
+    · cases hσ
+    · rename_i hnf
+      rw [hS_sym_not σ fun hm => by
+        obtain ⟨b, hb_m, rfl⟩ := List.mem_map.mp hm; exact hnf (hsymBs_fresh b hb_m)]
+      exact hσ
+  have harg_not_out_loan : ∀ ℓ, (∃ v ∈ argVals, v.containsLoan ℓ = Bool.true) →
+      L' ℓ = L ℓ := fun ℓ ⟨v, hv, hvc⟩ => by
+    refine overrideLoanMapN_not_mem fun hm => ?_
+    obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm
+    have hvo : v_out.containsLoan p.1 = Bool.true := by
+      rcases List.mem_append.mp hp with hp_m | hp_e
+      · obtain ⟨m, hm_m, rfl⟩ := List.mem_map.mp hp_m
+        exact ProjOutputNested.loan_mem_vout_of_mem_abs hpout_nested m.ρ _
+          ((hb.out_mem m.ρ (.loanMut m.ℓ_out m.τ)).mpr (.inr ⟨m, hm_m, rfl, rfl⟩))
+          (by simp [Val.containsLoan])
+      · obtain ⟨e, he_m, rfl⟩ := List.mem_map.mp hp_e
+        exact ProjOutputNested.loan_mem_vout_of_mem_abs hpout_nested e.ρ _
+          ((hb.out_mem e.ρ (.loanShr e.ℓ_out (Val.mkSym e.σ e.τ))).mpr (.inl ⟨e, he_m, rfl, rfl⟩))
+          (by simp [Val.containsLoan])
+    exact absurd hvc (by simp [hno_loan_share v hv p.1 hvo])
+  have hbor_dir_nest_in_arg : ∀ {r : RegionVar} {ℓ : Loan},
+      r ∈ fd.regions →
+      ((∃ p ∈ (A_in_dir r).flatMap activeBorrowMutTys, p.1 = ℓ) ∨
+       (∃ p ∈ P_in r, ∃ τ R, p = .pendingProjLoans ℓ τ R)) →
+      1 ≤ (argVals.map (Val.countBorrowMut ℓ)).sum := fun hr h =>
+    projInputsNested_bor_dir_or_pipe_sum_pos (hpin_nested _ hr) h
+  have harg_sum_containsLoan : ∀ {ℓ : Loan}, 1 ≤ (argVals.map (Val.countBorrowMut ℓ)).sum →
+      ∃ v ∈ argVals, v.containsLoan ℓ = Bool.true := fun {ℓ} hsum => by
+    obtain ⟨v, hv, hvc⟩ := list_sum_countBorrowMut_pos hsum
+    exact ⟨v, hv, Val.containsLoan_of_containsBorrowMut (Val.containsBorrowMut_iff_countBorrowMut_pos.mpr hvc)⟩
+  have hL_in_dir : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_dir r).flatMap activeBorrowMutTys, L' p.1 = L p.1 :=
+    fun r hr p hp => harg_not_out_loan p.1
+      (harg_sum_containsLoan (hbor_dir_nest_in_arg hr (.inl ⟨p, hp, rfl⟩)))
+  have hL_in_nest : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_nest r).flatMap activeBorrowMutTys, L' p.1 = L p.1 :=
+    fun r hr p hp => by
+      obtain ⟨w, hw, hwm⟩ := List.mem_flatMap.mp hp
+      have hc : 1 ≤ w.countBorrowMut p.1 := activeBorrowMutTys_countBorrowMut_pos_mk hwm
+      have hin_arg : 1 ≤ (argVals.map (Val.countBorrowMut p.1)).sum :=
+        projInputsNested_vals_countBorrowMut_pos_mk (hpin_nested r hr) ⟨w, List.mem_append_right _ hw, hc⟩
+      exact harg_not_out_loan p.1 (harg_sum_containsLoan hin_arg)
+  have hL_pipe_in : ∀ r ∈ nestedInner, ∀ p ∈ P_in r, ∀ ℓ τ, p = .pendingProjLoans ℓ τ [r] → L' ℓ = L ℓ :=
+    fun r hr p hp ℓ τ hpeq => harg_not_out_loan ℓ
+      (harg_sum_containsLoan (hbor_dir_nest_in_arg (hsub_ni r hr) (.inr ⟨p, hp, τ, [r], hpeq⟩)))
+  have hL_inShrs : ∀ x ∈ inShrs, L' x.2.1 = L x.2.1 := fun x hx =>
+    overrideLoanMapN_not_mem fun hm => by
+      obtain ⟨p, hm', hp⟩ := List.mem_map.mp hm
+      have hcx : Ω_n.containsLoan p.1 := hp ▸ State.containsLoan_of_containsLoanShr (hin_shr_info x hx).2.1
+      rcases List.mem_append.mp hm' with hm_m | hm_e
+      · obtain ⟨m, hm_m', rfl⟩ := List.mem_map.mp hm_m; exact (hm_info m hm_m').2 hcx
+      · obtain ⟨e, he_m, rfl⟩ := List.mem_map.mp hm_e; exact (he_info e he_m).2 hcx
+  have hS_in : ∀ x ∈ inShrs, ∃ hv, S' x.2.1 = some (x.2.2.2, hv) := fun x hx => by
+    obtain ⟨_, hcx, hv_s, hSx⟩ := hin_shr_info x hx
+    refine ⟨hv_s, ?_⟩
+    rw [hS_old x.2.1 (State.containsLoan_of_containsLoanShr hcx), hSx]
+  have hno_pl_in : ∀ r ∈ fd.regions, ∀ p ∈ (A_in r).2, p.isProjLoans = Bool.false ∧ p.isPending = Bool.false :=
+    fun r hr => (projInputsNested_vals_projs_wf (hpin_nested r hr)).2
+  have hS_sym_in_projs : ∀ r ∈ fd.regions, ∀ p ∈ (A_in r).2, S_sym_in p.symId = S_sym p.symId := by
+    intro r hr p hp
+    have hinP : p ∈ fd.regions.flatMap fun ρ => (A_in ρ).2 := List.mem_flatMap.mpr ⟨r, hr, hp⟩
+    have ⟨hnl, hnp⟩ := hno_pl_in r hr p hp
+    have hnfr := instSig_inProjs_not_fresh_nl hpart_ok hkpOk_n hinP hnl hnp
+    dsimp only [S_sym_in]; simp [hnfr]
+  let ρ_abs : SemEnv Eff := SemEnv.bindValSyms (v_out.expandShrLoans As) hv_ret ρ_backs
+  have hperm_rets : (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)).Perm
+      ((shrs.map fun e => (e.ℓ_pl, e.q.toShrFrac, e.u_pl)) ++
+       ((symBs.flatMap RetSymBLeafN.shrRets).map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))) := by
+    simpa [List.map_append, List.map_map, Function.comp_def] using
+      (hb.shrRets_perm.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2))
+  have hbind_sy : ∀ s ∈ syms, ρ_abs.vars.lookup? (.sym s.σ) = some s.hv :=
+    (hb.bind_syms As ρ_backs.vars h_exp_bind_1).1
+  have ⟨hAs_nd, hAs_mem_ids⟩ := buildNestedAbsList_nodup_absId fd.regions nestedInner absIds pipeIds
+    outerOf (fun _ => []) (fun r => P_in r ++ P_out r)
+    (fun r => (A_in r).1 ++ (A_out r).1) (fun r => (A_in r).2 ++ (A_out r).2)
+    hndR hsub_ni hndNI hlenA hlenP hnd_ids pipeChildTys mainChildTys
+  rw [← hAs_eq] at hAs_nd hAs_mem_ids
+  have hAs_fresh : ∀ A ∈ As, A.absId ∉ Ω_n.abs.map RegionAbs.absId := fun A hA hm => by
+    obtain ⟨B, hB, hBid⟩ := List.mem_map.mp hm
+    exact hfresh_ids A.absId (hAs_mem_ids A hA) ⟨B, hB, hBid⟩
+  have hAs_ls_iff : ∀ ℓ, (∃ A ∈ As, A.containsLoanShr ℓ = Bool.true) ↔ ℓ ∈ shrs.map RetShrLeafN.ℓ_out := by
+    intro ℓ; constructor
+    · rintro ⟨A, hA, hc⟩
+      rcases hAs_shape A hA with hnil | ⟨r, hr, hvals⟩
+      · simp [RegionAbs.containsLoanShr, hnil] at hc
+      · simp only [RegionAbs.containsLoanShr, hvals, List.any_append, Bool.or_eq_true, List.any_eq_true] at hc
+        rcases hc with ⟨w, hw, hc⟩ | ⟨w, hw, hc⟩
+        · have hcf := (projInputsNested_vals_clean (hpin_nested r hr)).1 w
+            (hA_in_vals r hr ▸ hw) |>.2.2.1 ℓ
+          rw [hcf] at hc; cases hc
+        · rcases (hb.out_mem r w).mp hw with ⟨e, he, _, rfl⟩ | ⟨m, _, _, rfl⟩
+          · simp only [Val.containsLoanShr, Bool.or_eq_true, beq_iff_eq] at hc
+            rcases hc with rfl | hsub
+            · exact List.mem_map_of_mem he
+            · dsimp only [Val.mkSym] at hsub
+              cases hbor : e.τ.hasBorrows <;>
+                simp only [hbor, ↓reduceIte, Bool.false_eq_true, Val.containsLoanShr] at hsub <;>
+                cases hsub
+          · cases hc
+    · intro hm
+      obtain ⟨e, he, rfl⟩ := List.mem_map.mp hm
+      obtain ⟨A, hA, hvals⟩ := hAs_mem_shr e he
+      refine ⟨A, hA, ?_⟩
+      simp only [RegionAbs.containsLoanShr, hvals, List.any_append, Bool.or_eq_true, List.any_eq_true]
+      exact .inr ⟨.loanShr e.ℓ_out (Val.mkSym e.σ e.τ),
+        ((hb.out_mem e.ρ _).mpr (.inl ⟨e, he, rfl, rfl⟩)),
+        by simp [Val.containsLoanShr]⟩
+  have hL_ext_not_As : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → ∀ A ∈ As, A.containsLoanMut ℓ = Bool.false := by
+    intro ℓ ℓ_pl hLe A hA
+    rcases hAs_shape A hA with hnil | ⟨r, hr, hvals⟩
+    · simp [RegionAbs.containsLoanMut, hnil]
+    · simp only [RegionAbs.containsLoanMut, hvals, List.any_append, Bool.or_eq_false_iff, List.any_eq_false]
+      constructor
+      · intro w hw
+        exact Bool.eq_false_iff.mp ((projInputsNested_vals_clean (hpin_nested r hr)).1 w
+          (hA_in_vals r hr ▸ hw) |>.2.2.2 ℓ)
+      · intro w hw
+        rcases (hb.out_mem r w).mp hw with ⟨e, _, _, rfl⟩ | ⟨m, hm, _, rfl⟩
+        · dsimp only [Val.mkSym]; cases e.τ.hasBorrows <;> simp [Val.containsLoanMut]
+        · have hne : ℓ ≠ m.ℓ_out := fun heq =>
+            hL_ext_not ℓ ℓ_pl hLe (heq ▸ List.mem_append_left _ (List.mem_map_of_mem hm))
+          simp [Val.containsLoanMut, hne]
+  have hAs_projs_some : ∀ A ∈ As, ∀ p ∈ A.projs,
+      p.isPending = Bool.false → p.symId ∈ inSymBs ∨ p.symId ∈ symBs.map RetSymBLeafN.σ := by
+    intro A hA p hp hnp
+    rw [hAs_eq] at hA; dsimp only [buildNestedAbsList] at hA
+    obtain ⟨r, hr, hAr⟩ := List.mem_flatMap.mp hA
+    have handle_main : ∀ q ∈ (A_in r).2 ++ (A_out r).2, q.isPending = Bool.false →
+        q.symId ∈ inSymBs ∨ q.symId ∈ symBs.map RetSymBLeafN.σ := fun q hq hnq => by
+      rcases List.mem_append.mp hq with hq_in | hq_out
+      · exact .inl (hinSymBs_cov q.symId ((projInputsNested_vals_clean (hpin_nested r hr)).2.1 q hq_in hnq))
+      · obtain ⟨b, hb_m, _, _, rfl⟩ := (hb.out_projs_mem r q).mp hq_out
+        exact .inr (List.mem_map.mpr ⟨b, hb_m, rfl⟩)
+    have handle_pipe : ∀ q ∈ P_in r ++ P_out r, q.isPending = Bool.false → False := fun q hq hnq => by
+      rcases List.mem_append.mp hq with hq_in | hq_out
+      · obtain ⟨_, _, rfl⟩ := (h_arg_slots r hr _ _ _ _ (hpin_nested r hr)).2.2.1 q hq_in
+        cases hnq
+      · obtain ⟨m, _, rfl⟩ := List.mem_map.mp (hb.pipe_eq r ▸ hq_out)
+        cases hnq
+    split at hAr
+    · rcases List.mem_cons.mp hAr with rfl | hAr'
+      · exact False.elim (handle_pipe p hp hnp)
+      · rcases List.mem_cons.mp hAr' with rfl | hnil
+        · exact handle_main p hp hnp
+        · cases hnil
+    · rcases List.mem_cons.mp hAr with rfl | hnil
+      · exact handle_main p hp hnp
+      · cases hnil
+  have hpin' : ExtSymCtxPin S_sym_ext S_sym' (Ω'.set (.unnamed u) v_p) :=
+    extSymCtxPin_of_callSymbolic_nl hΩ₀ hargs hinst (fun _ => hnsum) (fun _ j τ hj ht => hkp_nn j τ hj ht)
+      habs hres hlook hupd hΩ_fin.allUniqueAbs hpin₀ fun σ hnf =>
+        hS_sym_not σ fun hm => by
+          obtain ⟨b, hb_m, rfl⟩ := List.mem_map.mp hm; exact hnf (hsymBs_fresh b hb_m)
+  have hL_ext_not_l : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → L' ℓ = L ℓ := fun ℓ ℓ_pl hLe =>
+    overrideLoanMapN_not_mem fun hm => by
+      obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hm
+      rcases List.mem_append.mp hp with hp_m | hp_e
+      · obtain ⟨m, hm_m, rfl⟩ := List.mem_map.mp hp_m
+        exact hL_ext_not m.ℓ_out ℓ_pl hLe (List.mem_append_left _ (List.mem_map_of_mem hm_m))
+      · obtain ⟨e, he_m, rfl⟩ := List.mem_map.mp hp_e
+        exact hL_ext_not e.ℓ_out ℓ_pl hLe (List.mem_append_right _ (List.mem_map_of_mem he_m))
+  have hL_ext_not_shrs : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → ℓ ∉ shrs.map RetShrLeafN.ℓ_out :=
+    fun ℓ ℓ_pl hLe hm => hL_ext_not ℓ ℓ_pl hLe (List.mem_append_right _ hm)
+  have hA_in_clean : ∀ r ∈ fd.regions, ∀ w ∈ (A_in r).1, ∀ σ τ, valContainsSymWithTy w σ τ = Bool.false :=
+    fun r hr w hw σ τ => nested_projInputs_no_symWithTy (hpin_nested r hr) w (hA_in_vals r hr ▸ hw) σ τ
+  refine ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
+    muts, shrs, syms, symBs, L', S', S_sym_in, S_sym', ρ_abs,
+    { hb := hb, hsub_ni := hsub_ni, hndNI := hndNI, hlenA := hlenA, hlenP := hlenP,
+      hnd_ids := hnd_ids, hfresh_ids := hfresh_ids, hpin_nested := hpin_nested,
+      hA_in_vals := hA_in_vals, hpout_nested := hpout_nested, hAs_eq := hAs_eq,
+      hm_info := hm_info, he_info := he_info, hret_pm_in := hret_pm_in,
+      hret_ps_in := hret_ps_in, hret_vf := hret_vf, hL_ext_not := hL_ext_not,
+      hL_ext_dom_fin := hL_ext_dom_fin, hΩ_fin := hΩ_fin, hu_fin := hu_fin,
+      hclean_fin := hclean_fin, hebor_fin := hebor_fin, hsbor_fin := hsbor_fin,
+      hproj_fin := hproj_fin, hwaits_fin := hwaits_fin, hpend_fin := hpend_fin,
+      hslot_fin := hslot_fin, habs_nr_fin := habs_nr_fin,
+      hAs_shape := hAs_shape, hL_old := hL_old, hS_old := hS_old, hS_not := hS_not,
+      hL_muts := hL_muts, hL_shrs := hL_shrs, hS_shrs := hS_shrs,
+      hS_sym_not := hS_sym_not, hS_sym_sb := hS_sym_sb,
+      h_exp_bind_1 := h_exp_bind_1, h_exp_bind_2 := h_exp_bind_2,
+      hfsl_mem := hfsl_mem, hfsl_not := hfsl_not,
+      hperm_exp_split := hperm_exp_split, h_exp_fresh := h_exp_fresh,
+      hsymBs_perm := hsymBs_perm, hsymBs_fresh := hsymBs_fresh,
+      hS_sym_old := hS_sym_old, hL_in_dir := hL_in_dir, hL_in_nest := hL_in_nest,
+      hL_pipe_in := hL_pipe_in, hL_inShrs := hL_inShrs, hS_in := hS_in,
+      hS_sym_in_projs := hS_sym_in_projs, hperm_rets := hperm_rets, hbind_sy := hbind_sy,
+      hAs_nd := hAs_nd, hAs_fresh := hAs_fresh, hAs_ls_iff := hAs_ls_iff,
+      hL_ext_not_As := hL_ext_not_As, hAs_projs_some := hAs_projs_some,
+      hpin' := hpin', hL_ext_not_l := hL_ext_not_l,
+      hL_ext_not_shrs := hL_ext_not_shrs, hA_in_clean := hA_in_clean,
+      hρ_abs_eq := rfl }⟩
+
+private structure CallNestedPure2
+    {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect}
+    (γt : LLBC.ThreadId) (L : Loan → LLBC.Loan) (S_sym : SymCtx)
+    (ctx : NestedResCtx GF) (fracsAbsReq fracsAbsOut : AbsId → FracMap)
+    (Ω_n : State) (fd : FunDecl)
+    (argVals : List Val) (arg_llbcs : List LLBC.Val) (As : List RegionAbs)
+    (v_out : Val) (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
+    (shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+    (inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val))
+    (symShrs allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+    (backHVs : List (BackClosure Eff))
+    (resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF)
+    (resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF)
+    (remAbs : RegionVar → List DataVal → IProp GF)
+    (outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF)
+    (CtxWF : NestedResCtx GF → Prop)
+    (L' : Loan → LLBC.Loan) (S' : ShrCtx) (S_sym_in S_sym' : SymCtx)
+    (absIds pipeIds : List AbsId)
+    (A_in A_out : RegionVar → List Val × List AbsProj)
+    (A_in_dir A_in_nest : RegionVar → List Val)
+    (P_in P_out : RegionVar → List AbsProj)
+    (muts : List RetMutLeafN) (shrs : List RetShrLeafN)
+    (syms : List RetSymLeafN) (symBs : List RetSymBLeafN)
+    (ρ_abs : SemEnv Eff)
+    (ctx' : NestedResCtx GF) (fracsReq' fracsOut' : AbsId → FracMap)
+    (newEdges : List (HandoffEdge GF)) : Prop where
+  hCtxWF' : CtxWF ctx'
+  hreq_main : ∀ r ∈ fd.regions, fracsReq' ((lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0) =
+    shrFoldNested ((shrs.filter fun e => e.ρ == r).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl))
+  hout_main : ∀ r ∈ fd.regions, fracsOut' ((lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0) =
+    shrFoldNested (inShrs.filter fun x => x.1 == r)
+  hreq_pipe : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+    fracsReq' ((lookupRegionAbsId? (pipeIds.zip
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) r).getD 0) = FracMap.empty
+  hout_pipe : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+    fracsOut' ((lookupRegionAbsId? (pipeIds.zip
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) r).getD 0) = FracMap.empty
+  hnewEdges_wf : HandoffEdgesWF (Ω_n.pushAbsList As) newEdges
+  hnewEdges_fresh : ∀ e ∈ newEdges,
+    e.prodId ∉ Ω_n.abs.map RegionAbs.absId ∧ e.consId ∉ Ω_n.abs.map RegionAbs.absId
+  hctx_old : ∀ A ∈ Ω_n.abs,
+    (∀ ℓ τ, (ℓ, τ) ∈ regionAbsBorrowMutTys A → isNestedMutSlot τ = Bool.true →
+      absProjKeyPresFor? ℓ A.projs = none → ctx'.resBor ℓ = ctx.resBor ℓ) ∧
+    (∀ ℓ τ R, .pendingProjLoans ℓ τ R ∈ A.projs → ctx'.resBor ℓ = ctx.resBor ℓ) ∧
+    (∀ ℓ τ, (ℓ, τ) ∈ regionAbsLoanMutTys A → isNestedMutSlot τ = Bool.true →
+      ctx'.resLoan ℓ = ctx.resLoan ℓ) ∧
+    (∀ ℓ τ R, .pendingProjBorrows ℓ τ R ∈ A.projs →
+      ctx'.resLoan ℓ = ctx.resLoan ℓ ∧ ctx'.loanChildSlot? ℓ = ctx.loanChildSlot? ℓ) ∧
+    (∀ v, ctx'.remAbs A.absId v = ctx.remAbs A.absId v) ∧
+    (∀ cid ∈ A.waitsOn, ∀ v, ctx'.remAbs cid v = ctx.remAbs cid v) ∧
+    ctx'.childTys A.absId = ctx.childTys A.absId ∧
+    (∀ cid ∈ A.waitsOn, ctx'.childTys cid = ctx.childTys cid)
+  hreq_old : ∀ B ∈ Ω_n.abs, fracsReq' B.absId = fracsAbsReq B.absId
+  hout_old : ∀ B ∈ Ω_n.abs, fracsOut' B.absId = fracsAbsOut B.absId
+  hreq_new : ∀ A ∈ As, ∀ ℓ, optQpLe (fracsReq' A.absId ℓ)
+    (shrFoldNested (shrs.map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)) ℓ)
+  hfold_As : foldAbsFrac As fracsOut' = shrFoldNested inShrs
+  rsPure : NestedCallRsPure
+    (mkNested_rsArgs L L' S' S_sym_in S_sym' fd argVals arg_llbcs absIds pipeIds
+      A_in A_out A_in_dir A_in_nest P_in P_out v_out v_ret_llbc hv_ret
+      muts shrs syms symBs inShrs symShrs allShrs shrRets) backHVs
+  hno_pb_out : ∀ r p, p ∈ (A_out r).2 →
+    p.isProjBorrows = Bool.false ∧ p.isPending = Bool.false ∧ p.isKeyPres = Bool.false
+  hback_all : ∀ entry ∈ pairRegionsWithNestedBacks fd.regions
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy) backHVs,
+    let aid_m := lookupRegionAbsId? (absIds.zip fd.regions) entry.1 |>.getD 0
+    let aid_p := lookupRegionAbsId? (pipeIds.zip
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) entry.1 |>.getD 0
+    if entry.2.1 then
+      match entry.2.2 with
+      | [bp, bm] => ρ_abs.getBack aid_p = some bp ∧ ρ_abs.getBack aid_m = some bm
+      | _ => False
+    else
+      match entry.2.2 with
+      | [bm] => ρ_abs.getBack aid_m = some bm
+      | _ => False
+  hc1 : ∀ r ∈ fd.regions, ∀ p ∈ (A_in_dir r).flatMap activeBorrowMutTys,
+    isNestedMutSlot p.2 = Bool.true → absProjKeyPresFor? p.1 ((A_in r).2 ++ (A_out r).2) = none →
+    ctx'.resBor p.1 = resBor (L' p.1)
+  hc2 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+    ∀ p ∈ P_in r, ∀ ℓ τ, p = .pendingProjLoans ℓ τ [r] → ctx'.resBor ℓ = resBor (L' ℓ)
+  hc3 : ∀ m ∈ muts, ctx'.resLoan m.ℓ_out = resLoan m.ℓ_pl
+  hc4 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+    ∀ v, ctx'.remAbs (lookupRegionAbsId? (pipeIds.zip
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) r |>.getD 0) v = remAbs r v
+  hc5 : ∀ r ∈ fd.regions,
+    ∀ v, ctx'.remAbs (lookupRegionAbsId? (absIds.zip fd.regions) r |>.getD 0) v = iprop(emp)
+  hc6 : ∀ ρ' ∈ fd.regions, ¬ (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).contains ρ' = Bool.true →
+    ctx'.childTys (lookupRegionAbsId? (absIds.zip fd.regions) ρ' |>.getD 0) = fd.outerChildDataTysAt ρ'
+  hc7 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+    ctx'.childTys (lookupRegionAbsId? (absIds.zip fd.regions) r |>.getD 0) = []
+  hc8 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+    ctx'.childTys (lookupRegionAbsId? (pipeIds.zip
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) r |>.getD 0) = fd.remSlotTysFor r
+  hc9 : ∀ r ∈ nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy,
+    ∀ idx (hi : idx < (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).length),
+      let m := (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r))[idx]
+      ctx'.loanChildSlot? m.ℓ_out = some (SlotKey.childOut
+        (lookupRegionAbsId? (absIds.zip fd.regions) m.ρ |>.getD 0) idx)
+  hnewEdges_eq : newEdges =
+    (fd.regions.filter (fun ρ' => !(nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).contains ρ')).flatMap fun ρ' =>
+      ((nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).filter
+        (fun ρ_in => (outerRegionsOfInnerTys (fd.params.map Prod.snd) fd.retTy ρ_in).contains ρ')).map fun ρ_in =>
+        ⟨(lookupRegionAbsId? (absIds.zip fd.regions) ρ').getD 0,
+          (lookupRegionAbsId? (pipeIds.zip
+            (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy)) ρ_in).getD 0,
+          outerChildEdge ρ' ρ_in⟩
+  hchild_As : ∀ B ∈ As, ctx'.childTys B.absId = B.childOutTys
+  hrem_As : ∀ B ∈ As,
+    (∀ vs, ctx'.remAbs B.absId vs ⊢ ctx'.remAbs B.absId vs ∗ ctx'.remAbs B.absId vs) ∨
+    (((Ω_n.pushAbsList As).removeAbs B.absId).abs.countP fun C => C.waitsOn.contains B.absId) ≤ 1
+  hAs_no_wait_old : ∀ A ∈ Ω_n.abs, ∀ C ∈ As, C.waitsOn.contains A.absId = Bool.false
+
+omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem mkCallNestedPure2
+    {γt : LLBC.ThreadId} {L_ext : Loan → Option LLBC.Loan} {S_sym_ext : SymCtx}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
+    {ctx : NestedResCtx GF} {fracsAbsReq fracsAbsOut : AbsId → FracMap}
+    {inSymBs : List SymId}
+    {Ω₀ Ω_n Ω' : State} {ρ_n ρ_backs : SemEnv Eff}
+    {u : Unnamed} {fd : FunDecl}
+    {args : List Operand} {argVals : List Val} {arg_llbcs : List LLBC.Val} {As : List RegionAbs}
+    {v_out v_p : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {backHVs : List (BackClosure Eff)}
+    {shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
+    {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
+    {remAbs : RegionVar → List DataVal → IProp GF}
+    {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
+    (CtxWF : NestedResCtx GF → Prop)
+    (hCtx_pres : ∀ (ctx : NestedResCtx GF) resBor' resLoan' remAbs' childTys' loanChildSlot',
+      CtxWF ctx →
+      (∀ ℓ, (∀ v shr, resBor' ℓ v shr ⊢ resBor' ℓ v shr ∗ resBor' ℓ v shr) ∨ resBor' ℓ = ctx.resBor ℓ) →
+      (∀ ℓ, (∀ v shr hv₁ hv₂, resLoan' ℓ v shr hv₁ ⊢ resLoan' ℓ v shr hv₂) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
+      (∀ ℓ k, loanChildSlot' ℓ = some k →
+        (∃ cid i, k = LLBCSharp.SlotKey.childOut cid i) ∨ ctx.loanChildSlot? ℓ = some k) →
+      CtxWF ⟨resBor', resLoan', remAbs', childTys', loanChildSlot'⟩)
+    (hCtxWF : CtxWF ctx)
+    (hΩ₀ : PartialStateWF Ω₀) (hwaits₀ : Ω₀.WaitsOnWF) (hpend₀ : Ω₀.PendingProjWF)
+    (hΩ_n_abs_eq : Ω_n.abs = Ω₀.abs)
+    (hndR : fd.regions.Nodup) (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (_hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [])
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true)
+    (hret_child : retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
+    (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+    (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTys)
+    (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, resLoan ℓ v shr hv₁ ⊢ resLoan ℓ v shr hv₂)
+    (hresBor_dup : ∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr)
+    (hback_len : backHVs.length = fd.regions.length +
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
+    (hbind_backs : bindCallBacks As backHVs ρ_n = some ρ_backs)
+    (hperm_all : allShrs.Perm (inShrs.map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs))
+    (hin_shr_info : ∀ x ∈ inShrs, x.1 ∈ fd.regions ∧ Ω_n.containsLoanShr x.2.1 ∧
+      ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s))
+    (h_in_bsr : ∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ) = Bool.true ↔
+        ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
+    (h_arg_slots : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      List.Forall₂
+        (fun kp sl =>
+          kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
+            match kp.2.2 with
+            | none => absProjKeyPresFor? sl.1 projs_in = none
+            | some (v_in_l, shr_in) =>
+              ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
+                S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
+        (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+        (ps_dir.flatMap activeBorrowMutTys) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
+        pipe_in.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
+      (∀ p ∈ pipe_in, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r]) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2) =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2) ∧
+      (ps_nest.flatMap activeBorrowMutTys).length =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length ∧
+      (∀ p ∈ ps_nest.flatMap activeBorrowMutTys,
+        isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 projs_in = none) ∧
+      (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
+        ((fd.params.zip arg_llbcs |>.flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+         ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length)
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN}
+    {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx} {ρ_abs : SemEnv Eff}
+    (p1 : CallNestedPure1 (hlc := hlc) (GF := GF) γt L_ext S_sym_ext L S S_sym inSymBs Ω_n Ω' ρ_backs
+      u fd argVals arg_llbcs As v_out v_p v_ret_llbc hv_ret shrRets inShrs
+      absIds pipeIds A_in A_out A_in_dir A_in_nest P_in P_out pipeChildTys mainChildTys
+      muts shrs syms symBs L' S' S_sym_in S_sym' ρ_abs) :
+    ∃ ctx' fracsReq' fracsOut' newEdges,
+      CallNestedPure2 (hlc := hlc) (GF := GF) γt L S_sym ctx fracsAbsReq fracsAbsOut Ω_n fd
+        argVals arg_llbcs As v_out v_ret_llbc hv_ret shrRets inShrs symShrs allShrs backHVs
+        resBor resLoan remAbs outerChildEdge CtxWF L' S' S_sym_in S_sym'
+        absIds pipeIds A_in A_out A_in_dir A_in_nest P_in P_out
+        muts shrs syms symBs ρ_abs ctx' fracsReq' fracsOut' newEdges := by
+  let paramTys := fd.params.map Prod.snd
+  let nestedInner := nestedInnerRegionsOf fd.regions paramTys fd.retTy
+  let outerOf := outerRegionsOfInnerTys paramTys fd.retTy
+  let id_main : RegionVar → AbsId := fun r => (lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0
+  let id_pipe : RegionVar → AbsId := fun r => (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0
+  let inBorLoans : List Loan :=
+    fd.regions.flatMap (fun r =>
+      ((A_in_dir r).flatMap activeBorrowMutTys).filterMap (fun p =>
+        if isNestedMutSlot p.2 && (absProjKeyPresFor? p.1 ((A_in r).2 ++ (A_out r).2)).isNone then
+          some p.1
+        else none)) ++
+    nestedInner.flatMap (fun r =>
+      (P_in r).filterMap fun p => match p with | .pendingProjLoans ℓ _ _ => some ℓ | _ => none)
+  let childSlotPairs : List (Loan × SlotKey) :=
+    nestedInner.flatMap fun r =>
+      (muts.filter (fun m => isNestedMutSlot m.τ && m.τ.containsRegion r)).mapIdx fun idx m =>
+        (m.ℓ_out, SlotKey.childOut (id_main m.ρ) idx)
+  let ctx' : NestedResCtx GF :=
+    callNestedCtxExt ctx resBor resLoan remAbs L' fd absIds pipeIds inBorLoans childSlotPairs muts
+  have hCtxWF' : CtxWF ctx' := by
+    refine hCtx_pres ctx ctx'.resBor ctx'.resLoan ctx'.remAbs ctx'.childTys ctx'.loanChildSlot? hCtxWF ?_ ?_ ?_
+    · intro ℓ
+      dsimp only [ctx', callNestedCtxExt]
+      split
+      · left; intro v shr; exact hresBor_dup (L' ℓ) v shr
+      · right; rfl
+    · intro ℓ
+      dsimp only [ctx', callNestedCtxExt]
+      cases hmut : muts.find? (fun m => m.ℓ_out == ℓ) with
+      | none => right; rfl
+      | some m => left; intro v shr hv₁ hv₂; exact hresLoan_indep m.ℓ_pl v shr hv₁ hv₂
+    · intro ℓ k hk
+      dsimp only [ctx', callNestedCtxExt] at hk
+      cases hf : childSlotPairs.find? (fun p => p.1 == ℓ) with
+      | none => rw [hf] at hk; exact .inr hk
+      | some p =>
+        rw [hf] at hk; cases hk
+        have hp_mem := List.mem_of_find?_eq_some hf
+        obtain ⟨r, _, hp_r⟩ := List.mem_flatMap.mp hp_mem
+        obtain ⟨idx, _, rfl⟩ := List.mem_mapIdx.mp hp_r
+        exact .inl ⟨_, idx, rfl⟩
+  let reqPairs : List (AbsId × FracMap) :=
+    (absIds.zip fd.regions).map (fun (aid, r) =>
+      (aid, shrFoldNested ((shrs.filter fun e => e.ρ == r).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)))) ++
+    pipeIds.map (fun aid => (aid, FracMap.empty))
+  let outPairs : List (AbsId × FracMap) :=
+    (absIds.zip fd.regions).map (fun (aid, r) =>
+      (aid, shrFoldNested (inShrs.filter fun x => x.1 == r))) ++
+    pipeIds.map (fun aid => (aid, FracMap.empty))
+  have hreq_fst : reqPairs.map Prod.fst = absIds ++ pipeIds := by
+    simp only [reqPairs, List.map_append, List.map_map]
+    congr 1
+    · have : (Prod.fst ∘ fun p : AbsId × RegionVar =>
+          (p.1, shrFoldNested ((shrs.filter fun e => e.ρ == p.2).map
+            fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)))) = Prod.fst := rfl
+      rw [this, List.map_fst_zip (Nat.le_of_eq p1.hlenA)]
+    · have : (Prod.fst ∘ fun aid : AbsId => (aid, FracMap.empty)) = id := rfl
+      rw [this, List.map_id]
+  have hout_fst : outPairs.map Prod.fst = absIds ++ pipeIds := by
+    simp only [outPairs, List.map_append, List.map_map]
+    congr 1
+    · have : (Prod.fst ∘ fun p : AbsId × RegionVar =>
+          (p.1, shrFoldNested (inShrs.filter fun x => x.1 == p.2))) = Prod.fst := rfl
+      rw [this, List.map_fst_zip (Nat.le_of_eq p1.hlenA)]
+    · have : (Prod.fst ∘ fun aid : AbsId => (aid, FracMap.empty)) = id := rfl
+      rw [this, List.map_id]
+  let fracsReq' : AbsId → FracMap := overrideAbsFracN fracsAbsReq reqPairs
+  let fracsOut' : AbsId → FracMap := overrideAbsFracN fracsAbsOut outPairs
+  have hreq_main : ∀ r ∈ fd.regions, fracsReq' ((lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0) =
+      shrFoldNested ((shrs.filter fun e => e.ρ == r).map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)) := by
+    intro r hr
+    obtain ⟨j, hj_r, rfl⟩ := List.mem_iff_getElem.mp hr
+    let aid := absIds[j]'(p1.hlenA ▸ hj_r)
+    have haid : (aid, fd.regions[j]) ∈ absIds.zip fd.regions :=
+      List.mem_iff_getElem.mpr ⟨j, by simp [List.length_zip, p1.hlenA, hj_r], by simp [List.getElem_zip, aid]⟩
+    have hzip_j := lookupRegionAbsId?_of_nodup_zip hndR p1.hlenA j hj_r
+    rw [hzip_j]; simp only [Option.getD_some]
+    exact overrideAbsFracN_mem (hreq_fst ▸ p1.hnd_ids)
+      (List.mem_append_left _ (List.mem_map.mpr ⟨(aid, fd.regions[j]), haid, rfl⟩))
+  have hout_main : ∀ r ∈ fd.regions, fracsOut' ((lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0) =
+      shrFoldNested (inShrs.filter fun x => x.1 == r) := by
+    intro r hr
+    obtain ⟨j, hj_r, rfl⟩ := List.mem_iff_getElem.mp hr
+    let aid := absIds[j]'(p1.hlenA ▸ hj_r)
+    have haid : (aid, fd.regions[j]) ∈ absIds.zip fd.regions :=
+      List.mem_iff_getElem.mpr ⟨j, by simp [List.length_zip, p1.hlenA, hj_r], by simp [List.getElem_zip, aid]⟩
+    have hzip_j := lookupRegionAbsId?_of_nodup_zip hndR p1.hlenA j hj_r
+    rw [hzip_j]; simp only [Option.getD_some]
+    exact overrideAbsFracN_mem (hout_fst ▸ p1.hnd_ids)
+      (List.mem_append_left _ (List.mem_map.mpr ⟨(aid, fd.regions[j]), haid, rfl⟩))
+  have hreq_pipe : ∀ r ∈ nestedInner,
+      fracsReq' ((lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0) = FracMap.empty := by
+    intro r hr
+    obtain ⟨j, hj_r, rfl⟩ := List.mem_iff_getElem.mp hr
+    let aid := pipeIds[j]'(p1.hlenP ▸ hj_r)
+    have hzip_j := lookupRegionAbsId?_of_nodup_zip p1.hndNI p1.hlenP j hj_r
+    rw [hzip_j]; simp only [Option.getD_some]
+    exact overrideAbsFracN_mem (hreq_fst ▸ p1.hnd_ids)
+      (List.mem_append_right _ (List.mem_map.mpr ⟨aid, List.getElem_mem (p1.hlenP ▸ hj_r), rfl⟩))
+  have hout_pipe : ∀ r ∈ nestedInner,
+      fracsOut' ((lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0) = FracMap.empty := by
+    intro r hr
+    obtain ⟨j, hj_r, rfl⟩ := List.mem_iff_getElem.mp hr
+    let aid := pipeIds[j]'(p1.hlenP ▸ hj_r)
+    have hzip_j := lookupRegionAbsId?_of_nodup_zip p1.hndNI p1.hlenP j hj_r
+    rw [hzip_j]; simp only [Option.getD_some]
+    exact overrideAbsFracN_mem (hout_fst ▸ p1.hnd_ids)
+      (List.mem_append_right _ (List.mem_map.mpr ⟨aid, List.getElem_mem (p1.hlenP ▸ hj_r), rfl⟩))
+  let newEdges : List (HandoffEdge GF) :=
+    (fd.regions.filter (fun ρ' => !nestedInner.contains ρ')).flatMap fun ρ' =>
+      (nestedInner.filter (fun ρ_in => (outerOf ρ_in).contains ρ')).map fun ρ_in =>
+        ⟨id_main ρ', id_pipe ρ_in, outerChildEdge ρ' ρ_in⟩
+  have hfresh_abs : ∀ aid ∈ absIds ++ pipeIds, Ω_n.FreshAbsId aid := p1.hfresh_ids
+  obtain ⟨hnewEdges_wf, hnewEdges_fresh⟩ := by
+    have hnf := newEdges_wf_and_fresh (Ω_n := Ω_n) (regions := fd.regions) (nestedInner := nestedInner)
+      (absIds := absIds) (pipeIds := pipeIds) (outerOf := outerOf)
+      (pipeVals := fun _ => []) (mainVals := fun r => (A_in r).1 ++ (A_out r).1)
+      (pipeProjs := fun r => P_in r ++ P_out r) (mainProjs := fun r => (A_in r).2 ++ (A_out r).2)
+      (pipeChildTys := pipeChildTys) (mainChildTys := mainChildTys)
+      outerChildEdge hndR p1.hsub_ni p1.hndNI p1.hlenA p1.hlenP hfresh_abs
+    rw [← p1.hAs_eq] at hnf; exact hnf
+  have hctx_old := mkNested_ctx_old (ctx := ctx) (resBor := resBor) (resLoan := resLoan)
+    (remAbs := remAbs) (L' := L') (inBorLoans := inBorLoans) (childSlotPairs := childSlotPairs)
+    (A_in_p := fun r => (A_in r).2)
+    hΩ₀ hwaits₀ hpend₀ hΩ_n_abs_eq hargs hfresh_abs p1.hm_info p1.hsub_ni p1.hpin_nested
+    (fun ℓ hℓ => by
+      dsimp only [inBorLoans] at hℓ
+      rcases List.mem_append.mp hℓ with h_dir | h_pipe
+      · obtain ⟨r, hr, hp_r⟩ := List.mem_flatMap.mp h_dir
+        obtain ⟨p, hp, hite⟩ := List.mem_filterMap.mp hp_r
+        split at hite
+        · cases hite; exact .inl ⟨r, hr, p, hp, rfl⟩
+        · cases hite
+      · obtain ⟨r, hr, hp_r⟩ := List.mem_flatMap.mp h_pipe
+        obtain ⟨p, hp, hpm⟩ := List.mem_filterMap.mp hp_r
+        cases p with
+        | pendingProjLoans ℓ' τ_p R_p =>
+          cases hpm; exact .inr ⟨r, hr, .pendingProjLoans ℓ τ_p R_p, hp, τ_p, R_p, rfl⟩
+        | keyPres _ _ _ | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ => cases hpm)
+    (fun p hp => by
+      obtain ⟨r, _, hp_r⟩ := List.mem_flatMap.mp hp
+      obtain ⟨idx, hi, rfl⟩ := List.mem_mapIdx.mp hp_r
+      exact List.mem_map.mpr ⟨_, (List.mem_filter.mp (List.getElem_mem hi)).1, rfl⟩)
+  have hreq_old : ∀ B ∈ Ω_n.abs, fracsReq' B.absId = fracsAbsReq B.absId := fun B hB =>
+    overrideAbsFracN_not_mem (hreq_fst ▸ fun hm => p1.hfresh_ids B.absId hm ⟨B, hB, rfl⟩)
+  have hout_old : ∀ B ∈ Ω_n.abs, fracsOut' B.absId = fracsAbsOut B.absId := fun B hB =>
+    overrideAbsFracN_not_mem (hout_fst ▸ fun hm => p1.hfresh_ids B.absId hm ⟨B, hB, rfl⟩)
+  have hreq_new : ∀ A ∈ As, ∀ ℓ, optQpLe (fracsReq' A.absId ℓ)
+      (shrFoldNested (shrs.map fun e => (e.ρ, e.ℓ_out, e.q, e.u_pl)) ℓ) := fun A hA ℓ => by
+    rw [p1.hAs_eq] at hA; dsimp only [buildNestedAbsList] at hA
+    obtain ⟨r, hr, hAr⟩ := List.mem_flatMap.mp hA
+    split at hAr
+    · rename_i hc
+      have hr_ni : r ∈ nestedInner := List.contains_iff_mem.mp hc
+      rcases List.mem_cons.mp hAr with rfl | hAr'
+      · dsimp only
+        rw [hreq_pipe r hr_ni]
+        dsimp only [FracMap.empty]; trivial
+      · rcases List.mem_cons.mp hAr' with rfl | hnil
+        · dsimp only
+          rw [hreq_main r hr]
+          simpa [List.map_map] using shrFoldNested_filter_le shrs (fun e => e.ρ == r) ℓ
+        · cases hnil
+    · rcases List.mem_cons.mp hAr with rfl | hnil
+      · dsimp only
+        rw [hreq_main r hr]
+        simpa [List.map_map] using shrFoldNested_filter_le shrs (fun e => e.ρ == r) ℓ
+      · cases hnil
+  have hfold_As : foldAbsFrac As fracsOut' = shrFoldNested inShrs := by
+    let fR := fun r => shrFoldNested (inShrs.filter fun x => x.1 == r)
+    have hadd_empty_right : ∀ f : FracMap, FracMap.add f FracMap.empty = f := fun f => by
+      funext ℓ; cases hf : f ℓ <;> simp [FracMap.add, FracMap.empty, optQpAdd, hf]
+    have hfoldr_foldl : ∀ (rs : List RegionVar) (acc : FracMap),
+        rs.foldl (fun a r => FracMap.add a (fR r)) acc =
+          FracMap.add acc (rs.foldr (fun r a => FracMap.add (fR r) a) FracMap.empty) := by
+      intro rs
+      induction rs with
+      | nil => intro acc; exact (hadd_empty_right acc).symm
+      | cons r rs ih =>
+        intro acc
+        simp only [List.foldl_cons, List.foldr_cons]
+        rw [ih (FracMap.add acc (fR r)), FracMap.add_assoc]
+    rw [p1.hAs_eq, foldAbsFrac_buildNestedAbsList (pipeChildTys := pipeChildTys) (mainChildTys := mainChildTys)
+      fracsOut' fR hout_main hout_pipe]
+    have h := hfoldr_foldl fd.regions FracMap.empty
+    rw [FracMap.empty_add] at h
+    rw [← h]
+    exact shrFoldNested_regions_sum hndR fun x hx => (hin_shr_info x hx).1
+  have rsPure := mkNested_rsPure (L := L) (L' := L') (S' := S')
+    (S_sym := S_sym) (S_sym_in := S_sym_in) (S_sym' := S_sym')
+    (fd := fd) (argVals := argVals) (arg_llbcs := arg_llbcs)
+    (absIds := absIds) (pipeIds := pipeIds) (A_in := A_in) (A_out := A_out)
+    (A_in_dir := A_in_dir) (A_in_nest := A_in_nest) (P_in := P_in) (P_out := P_out)
+    (v_out := v_out) (v_ret_llbc := v_ret_llbc) (hv_ret := hv_ret)
+    (muts := muts) (shrs := shrs) (syms := syms) (symBs := symBs)
+    (inShrs := inShrs) (symShrs := symShrs) (allShrs := allShrs) (shrRets := shrRets)
+    (backHVs := backHVs)
+    hndR p1.hsub_ni p1.hndNI p1.hlenA p1.hlenP p1.hnd_ids hws2 hret_child hret_regs
+    hback_len p1.hpin_nested p1.hA_in_vals p1.hb (fun m hm => (p1.hm_info m hm).1)
+    p1.hL_muts p1.hL_shrs p1.hL_in_dir p1.hL_in_nest
+    p1.hL_pipe_in p1.hL_inShrs p1.hS_shrs p1.hS_in p1.hS_sym_old p1.hS_sym_in_projs hperm_all
+    (fun x hx => (hin_shr_info x hx).1) h_in_bsr h_arg_slots
+  obtain ⟨hno_pb_out, hnd_pairs⟩ := mkNested_rsIris_pure_aux (_S_sym := S_sym_in) rsPure (rfl : childSlotPairs = _)
+  have hback_all := mkNested_hback_all (v_out := v_out) (hv_ret := hv_ret) hndR p1.hsub_ni p1.hndNI
+    p1.hlenA p1.hlenP p1.hnd_ids
+    (hback_len.trans (by rw [list_filter_contains_length_eq_mk hndR p1.hsub_ni p1.hndNI])) hbind_backs p1.hAs_eq
+  rw [← p1.hρ_abs_eq] at hback_all
+  obtain ⟨hc1, hc2, hc3, hc4, hc5, hc6, hc7, hc8, hc9⟩ :=
+    mkNested_rsIris_ctx (_L := L) (A_in_dir := A_in_dir) (A_in := A_in) (A_out := A_out)
+      (P_in := P_in) (inBorLoans := inBorLoans) (childSlotPairs := childSlotPairs)
+      hndR p1.hsub_ni p1.hndNI p1.hlenA p1.hlenP p1.hnd_ids
+      p1.hb.muts_out_nodup hnd_pairs rfl
+      (fun r hr p hp hnest hkp => List.mem_append_left _ (List.mem_flatMap.mpr ⟨r, hr,
+        List.mem_filterMap.mpr ⟨p, hp, by simp [hnest, hkp]⟩⟩))
+      (fun r hr p hp ℓ τ hpeq => List.mem_append_right _ (List.mem_flatMap.mpr ⟨r, hr,
+        List.mem_filterMap.mpr ⟨p, hp, by simp [hpeq]⟩⟩))
+      (fun r hr idx hi => List.mem_flatMap.mpr ⟨r, hr, List.mem_mapIdx.mpr ⟨idx, hi, rfl⟩⟩)
+  have hchild_As : ∀ B ∈ As, ctx'.childTys B.absId = B.childOutTys := by
+    have hchild_map : As.map (fun B => ctx'.childTys B.absId) = fd.callExpectedChildTys := by
+      rw [p1.hAs_eq]
+      dsimp only [buildNestedAbsList, FunDecl.callExpectedChildTys]
+      rw [List.map_flatMap]
+      have hgen : ∀ (rs : List RegionVar), (∀ ρ ∈ rs, ρ ∈ fd.regions) →
+          (rs.flatMap fun ρ =>
+            (if nestedInner.contains ρ then
+              [ RegionAbs.mk (id_pipe ρ) [ρ] [] (P_in ρ ++ P_out ρ)
+                  ((outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))) (pipeChildTys ρ),
+                RegionAbs.mk (id_main ρ) [ρ] ((A_in ρ).1 ++ (A_out ρ).1)
+                  ((A_in ρ).2 ++ (A_out ρ).2) [id_pipe ρ] (mainChildTys ρ) ]
+            else
+              [ RegionAbs.mk (id_main ρ) [ρ] ((A_in ρ).1 ++ (A_out ρ).1)
+                  ((A_in ρ).2 ++ (A_out ρ).2) [] (mainChildTys ρ) ]).map (fun (B : RegionAbs) => ctx'.childTys B.absId)) =
+          rs.flatMap fun ρ =>
+            if fd.nestedInnerRegions.contains ρ then [fd.remSlotTysFor ρ, []]
+            else [fd.outerChildDataTysAt ρ] := by
+        intro rs hrs
+        induction rs with
+        | nil => rfl
+        | cons ρ rs ih =>
+          have hρ := hrs ρ List.mem_cons_self
+          have htail := ih fun x hx => hrs x (List.mem_cons_of_mem _ hx)
+          simp only [List.flatMap_cons, htail]
+          congr 1
+          by_cases hc : nestedInner.contains ρ = Bool.true
+          · have hρ_ni : ρ ∈ nestedInner := List.contains_iff_mem.mp hc
+            have hni_eq : fd.nestedInnerRegions = nestedInner := by
+              dsimp only [FunDecl.nestedInnerRegions, nestedInner, nestedInnerRegionsOf, paramTys]
+              congr 1; funext ρ'
+              dsimp only [isNestedInnerRegion, outerRegionsOfInner]
+              rw [List.flatMap_map, List.flatMap_map]
+            have hc' : fd.nestedInnerRegions.contains ρ = Bool.true := hni_eq ▸ hc
+            simp only [hc, hc', ↓reduceIte, List.map_cons, List.map_nil]
+            rw [hc8 ρ hρ_ni, hc7 ρ hρ_ni]
+          · have hnf : nestedInner.contains ρ = Bool.false := Bool.eq_false_iff.mpr hc
+            have hni_eq : fd.nestedInnerRegions = nestedInner := by
+              dsimp only [FunDecl.nestedInnerRegions, nestedInner, nestedInnerRegionsOf, paramTys]
+              congr 1; funext ρ'
+              dsimp only [isNestedInnerRegion, outerRegionsOfInner]
+              rw [List.flatMap_map, List.flatMap_map]
+            have hnf' : fd.nestedInnerRegions.contains ρ = Bool.false := hni_eq ▸ hnf
+            simp only [hnf, hnf', Bool.false_eq_true, ↓reduceIte, List.map_cons, List.map_nil]
+            rw [hc6 ρ hρ hc]
+      exact hgen fd.regions fun _ h => h
+    have hmaps : As.map (fun B => ctx'.childTys B.absId) = As.map RegionAbs.childOutTys :=
+      hchild_map.trans hchild_call.symm
+    have hmaps_gen : ∀ (xs : List RegionAbs),
+        xs.map (fun B => ctx'.childTys B.absId) = xs.map RegionAbs.childOutTys →
+        ∀ B ∈ xs, ctx'.childTys B.absId = B.childOutTys := by
+      intro xs hm B hB
+      induction xs with
+      | nil => cases hB
+      | cons B₀ Bs ih =>
+        simp only [List.map_cons, List.cons.injEq] at hm
+        rcases List.mem_cons.mp hB with rfl | hB'
+        · exact hm.1
+        · exact ih hm.2 hB'
+    exact hmaps_gen As hmaps
+  have hlookup_mem_abs : ∀ ρ aid, lookupRegionAbsId? (absIds.zip fd.regions) ρ = some aid → aid ∈ absIds := by
+    intro ρ aid hlk
+    obtain ⟨p, hp, hpeq⟩ := List.exists_of_findSome?_eq_some hlk
+    dsimp only at hpeq
+    split at hpeq
+    · cases hpeq; exact (List.of_mem_zip hp).1
+    · cases hpeq
+  have hAs_no_wait_old : ∀ A ∈ Ω_n.abs, ∀ C ∈ As, C.waitsOn.contains A.absId = Bool.false := by
+    intro A hA C hC
+    apply Bool.eq_false_iff.mpr
+    intro hmem
+    have hcid_mem : A.absId ∈ C.waitsOn := List.contains_iff_mem.mp hmem
+    have hcid_new : A.absId ∈ absIds ++ pipeIds := by
+      rw [p1.hAs_eq] at hC
+      dsimp only [buildNestedAbsList] at hC
+      obtain ⟨ρ, _, hCρ⟩ := List.mem_flatMap.mp hC
+      split at hCρ
+      · rename_i hc
+        have hρ_ni : ρ ∈ nestedInner := List.contains_iff_mem.mp hc
+        rcases List.mem_cons.mp hCρ with rfl | hCρ'
+        · obtain ⟨ρ', _, hlk⟩ := List.mem_filterMap.mp hcid_mem
+          exact List.mem_append_left _ (hlookup_mem_abs ρ' _ hlk)
+        · rcases List.mem_cons.mp hCρ' with rfl | hnil
+          · simp only [List.mem_singleton] at hcid_mem
+            obtain ⟨id_p, hid_p, hget_p, _⟩ := lookupRegionAbsId?_mem_getD p1.hndNI p1.hlenP hρ_ni
+            rw [hcid_mem, hget_p]
+            exact List.mem_append_right _ hid_p
+          · cases hnil
+      · rcases List.mem_cons.mp hCρ with rfl | hnil
+        · cases hcid_mem
+        · cases hnil
+    exact p1.hfresh_ids A.absId hcid_new ⟨A, hA, rfl⟩
+  have hrem_As : ∀ B ∈ As,
+      (∀ vs, ctx'.remAbs B.absId vs ⊢ ctx'.remAbs B.absId vs ∗ ctx'.remAbs B.absId vs) ∨
+      (((Ω_n.pushAbsList As).removeAbs B.absId).abs.countP fun C => C.waitsOn.contains B.absId) ≤ 1 := by
+    intro B hB
+    have hAs_shape' := hB
+    rw [p1.hAs_eq] at hAs_shape'
+    dsimp only [buildNestedAbsList] at hAs_shape'
+    obtain ⟨r, hr, hBr⟩ := List.mem_flatMap.mp hAs_shape'
+    have hemp_dup : ∀ {aid : AbsId}, (∀ vs, ctx'.remAbs aid vs = iprop(emp)) →
+        ∀ vs, ctx'.remAbs aid vs ⊢ ctx'.remAbs aid vs ∗ ctx'.remAbs aid vs := by
+      intro aid heq vs
+      rw [heq vs]
+      iintro _
+      isplitl []
+      · iempintro
+      · iempintro
+    split at hBr
+    · rename_i hc
+      have hr_ni : r ∈ nestedInner := List.contains_iff_mem.mp hc
+      rcases List.mem_cons.mp hBr with rfl | hBr'
+      · right
+        have hfilter_le : ∀ {α : Type _} (p q : α → Bool) (xs : List α),
+            (xs.filter q).countP p ≤ xs.countP p := by
+          intro α p q xs
+          induction xs with
+          | nil => simp
+          | cons x xs ih =>
+            simp only [List.filter_cons, List.countP_cons]
+            by_cases hqx : q x = Bool.true <;> by_cases hpx : p x = Bool.true <;>
+              simp [hqx, hpx] <;> omega
+        have hcount_app : ∀ {α : Type _} (p : α → Bool) (xs ys : List α),
+            (xs ++ ys).countP p = xs.countP p + ys.countP p := by
+          intro α p xs ys
+          induction xs with
+          | nil => simp
+          | cons x xs ih => simp [List.countP_cons, ih]; omega
+        have hpush_eq : ((Ω_n.pushAbsList As).removeAbs (id_pipe r)).abs =
+            (Ω_n.abs ++ As).filter (fun C => C.absId != id_pipe r) := rfl
+        have hle_sum : (((Ω_n.pushAbsList As).removeAbs (id_pipe r)).abs.countP
+            (fun C => C.waitsOn.contains (id_pipe r))) ≤
+            (Ω_n.abs.countP (fun C => C.waitsOn.contains (id_pipe r))) +
+            (As.countP (fun C => C.waitsOn.contains (id_pipe r))) := by
+          rw [hpush_eq]
+          refine Nat.le_trans (hfilter_le _ _ _) ?_
+          rw [hcount_app]
+          exact Nat.le_refl _
+        have hid_p_mem : id_pipe r ∈ pipeIds := by
+          obtain ⟨id_p, hid_p, hget_p, _⟩ := lookupRegionAbsId?_mem_getD p1.hndNI p1.hlenP hr_ni
+          dsimp only [id_pipe]; rw [hget_p]; exact hid_p
+        have hzero_old : Ω_n.abs.countP (fun C => C.waitsOn.contains (id_pipe r)) = 0 := by
+          apply List.countP_eq_zero.mpr
+          intro C hC hmem
+          have hmem' : id_pipe r ∈ C.waitsOn := List.contains_iff_mem.mp hmem
+          rw [hΩ_n_abs_eq] at hC
+          obtain ⟨B₀, hB₀, hBid⟩ := hwaits₀.targets_exist C hC _ hmem'
+          exact p1.hfresh_ids _ (List.mem_append_right _ hid_p_mem) ⟨B₀, hΩ_n_abs_eq ▸ hB₀, hBid⟩
+        have hnodup_inj : ∀ {α : Type _} {xs : List α}, xs.Nodup →
+            ∀ i j (hi : i < xs.length) (hj : j < xs.length), xs[i] = xs[j] → i = j := by
+          intro α xs hnd
+          induction xs with
+          | nil => intro i _ hi; cases hi
+          | cons x xs ih =>
+            obtain ⟨hx_nin, hnd'⟩ := List.nodup_cons.mp hnd
+            intro i j hi hj heq
+            cases i with
+            | zero =>
+              cases j with
+              | zero => rfl
+              | succ j =>
+                simp only [List.getElem_cons_zero, List.getElem_cons_succ] at heq
+                exact absurd (heq ▸ List.getElem_mem (by simp at hj; omega)) hx_nin
+            | succ i =>
+              cases j with
+              | zero =>
+                simp only [List.getElem_cons_zero, List.getElem_cons_succ] at heq
+                exact absurd (heq.symm ▸ List.getElem_mem (by simp at hi; omega)) hx_nin
+              | succ j => exact congrArg Nat.succ (ih hnd' i j (by simp at hi; omega) (by simp at hj; omega) heq)
+        have hpipe_inj : ∀ ρ ∈ nestedInner, id_pipe ρ = id_pipe r → ρ = r := by
+          intro ρ hρ heq
+          obtain ⟨i, hi, rfl⟩ := List.mem_iff_getElem.mp hρ
+          obtain ⟨j, hj, rfl⟩ := List.mem_iff_getElem.mp hr_ni
+          have hzip_i := lookupRegionAbsId?_of_nodup_zip p1.hndNI p1.hlenP i hi
+          have hzip_j := lookupRegionAbsId?_of_nodup_zip p1.hndNI p1.hlenP j hj
+          have hid_i : id_pipe nestedInner[i] = pipeIds[i]'(p1.hlenP ▸ hi) := by
+            dsimp only [id_pipe]; rw [hzip_i]; rfl
+          have hid_j : id_pipe nestedInner[j] = pipeIds[j]'(p1.hlenP ▸ hj) := by
+            dsimp only [id_pipe]; rw [hzip_j]; rfl
+          rw [hid_i, hid_j] at heq
+          have hnd_pipe : pipeIds.Nodup := (List.nodup_append.mp p1.hnd_ids).2.1
+          have hij : i = j := hnodup_inj hnd_pipe i j (p1.hlenP ▸ hi) (p1.hlenP ▸ hj) heq
+          subst hij; rfl
+        have hdisj_ap : ∀ aid ∈ absIds, aid ≠ id_pipe r := fun aid haid heq =>
+          (List.nodup_append.mp p1.hnd_ids).2.2 aid haid (id_pipe r) hid_p_mem heq
+        have hle_As : As.countP (fun C => C.waitsOn.contains (id_pipe r)) ≤ 1 := by
+          rw [p1.hAs_eq]
+          dsimp only [buildNestedAbsList]
+          have hgen : ∀ (rs : List RegionVar), rs.Nodup →
+              (rs.flatMap fun ρ =>
+                if nestedInner.contains ρ then
+                  [ RegionAbs.mk (id_pipe ρ) [ρ] [] (P_in ρ ++ P_out ρ)
+                      ((outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))) (pipeChildTys ρ),
+                    RegionAbs.mk (id_main ρ) [ρ] ((A_in ρ).1 ++ (A_out ρ).1)
+                      ((A_in ρ).2 ++ (A_out ρ).2) [id_pipe ρ] (mainChildTys ρ) ]
+                else
+                  [ RegionAbs.mk (id_main ρ) [ρ] ((A_in ρ).1 ++ (A_out ρ).1)
+                      ((A_in ρ).2 ++ (A_out ρ).2) [] (mainChildTys ρ) ]).countP
+                (fun (C : RegionAbs) => C.waitsOn.contains (id_pipe r)) ≤ if r ∈ rs then 1 else 0 := by
+            intro rs hrs_nd
+            induction rs with
+            | nil => simp
+            | cons ρ rs ih =>
+              obtain ⟨hρ_nin, hrs_nd'⟩ := List.nodup_cons.mp hrs_nd
+              have htail := ih hrs_nd'
+              rw [List.flatMap_cons, hcount_app]
+              by_cases hc' : nestedInner.contains ρ = Bool.true
+              · have hρ_ni : ρ ∈ nestedInner := List.contains_iff_mem.mp hc'
+                have hpipe_false : (((outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))).contains
+                    (id_pipe r)) = Bool.false := by
+                  apply Bool.eq_false_iff.mpr
+                  intro hm
+                  obtain ⟨ρ', _, hlk⟩ := List.mem_filterMap.mp (List.contains_iff_mem.mp hm)
+                  exact hdisj_ap _ (hlookup_mem_abs ρ' _ hlk) rfl
+                by_cases heq_r : ρ = r
+                · subst heq_r
+                  have htail0 : ¬ (ρ ∈ rs) := hρ_nin
+                  simp only [hc', ↓reduceIte, List.countP_cons, List.countP_nil, hpipe_false,
+                    List.contains_cons, List.contains_nil, Bool.false_eq_true, beq_self_eq_true,
+                    Bool.true_or, List.mem_cons_self, ↓reduceIte] at htail ⊢
+                  simp only [htail0, ↓reduceIte] at htail
+                  omega
+                · have hne_id : ([id_pipe ρ].contains (id_pipe r)) = Bool.false := by
+                    apply Bool.eq_false_iff.mpr
+                    intro hm
+                    simp only [List.contains_cons, List.contains_nil, Bool.or_false, beq_iff_eq] at hm
+                    exact heq_r (hpipe_inj ρ hρ_ni hm.symm)
+                  simp only [hc', ↓reduceIte, List.countP_cons, List.countP_nil, hpipe_false, hne_id,
+                    Bool.false_eq_true] at htail ⊢
+                  by_cases hr_rs : r ∈ rs
+                  · have hmem_cons : r ∈ ρ :: rs := List.mem_cons_of_mem _ hr_rs
+                    simp only [hr_rs, hmem_cons, ↓reduceIte] at htail ⊢; omega
+                  · have hnmem_cons : r ∉ ρ :: rs := fun h => by
+                      rcases List.mem_cons.mp h with h1 | h2
+                      · exact heq_r h1.symm
+                      · exact hr_rs h2
+                    simp only [hr_rs, hnmem_cons, ↓reduceIte] at htail ⊢; omega
+              · have hnf' : nestedInner.contains ρ = Bool.false := Bool.eq_false_iff.mpr hc'
+                simp only [hnf', Bool.false_eq_true, ↓reduceIte, List.countP_cons, List.countP_nil,
+                  List.contains_nil] at htail ⊢
+                by_cases hr_mem : r ∈ ρ :: rs
+                · simp only [hr_mem, ↓reduceIte]; split at htail <;> omega
+                · have hnr_rs : r ∉ rs := fun h => hr_mem (List.mem_cons_of_mem _ h)
+                  simp only [hr_mem, hnr_rs, ↓reduceIte] at htail ⊢; omega
+          have h1 := hgen fd.regions hndR
+          simp only [hr, ↓reduceIte] at h1
+          exact h1
+        change (((Ω_n.pushAbsList As).removeAbs (id_pipe r)).abs.countP
+            fun C => C.waitsOn.contains (id_pipe r)) ≤ 1
+        omega
+      · rcases List.mem_cons.mp hBr' with rfl | hnil
+        · exact .inl (hemp_dup (hc5 r hr))
+        · cases hnil
+    · rcases List.mem_cons.mp hBr with rfl | hnil
+      · exact .inl (hemp_dup (hc5 r hr))
+      · cases hnil
+  refine ⟨ctx', fracsReq', fracsOut', newEdges,
+    { hCtxWF' := hCtxWF', hreq_main := hreq_main, hout_main := hout_main,
+      hreq_pipe := hreq_pipe, hout_pipe := hout_pipe,
+      hnewEdges_wf := hnewEdges_wf, hnewEdges_fresh := hnewEdges_fresh,
+      hctx_old := hctx_old, hreq_old := hreq_old, hout_old := hout_old,
+      hreq_new := hreq_new, hfold_As := hfold_As,
+      rsPure := rsPure, hno_pb_out := hno_pb_out,
+      hback_all := hback_all,
+      hc1 := hc1, hc2 := hc2, hc3 := hc3, hc4 := hc4, hc5 := hc5,
+      hc6 := hc6, hc7 := hc7, hc8 := hc8, hc9 := hc9, hnewEdges_eq := rfl,
+      hchild_As := hchild_As, hrem_As := hrem_As, hAs_no_wait_old := hAs_no_wait_old }⟩
+
+private theorem call_nested_as_ent
+    {γt : LLBC.ThreadId} {E : CoPset}
+    {L_ext : Loan → Option LLBC.Loan} {S_sym_ext : SymCtx}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
+    {ctx : NestedResCtx GF} {fracsAbsReq fracsAbsOut : AbsId → FracMap}
+    {inSymBs : List SymId}
+    {Ω_n Ω' : State} {ρ_backs : SemEnv Eff}
+    {u : Unnamed} {fd : FunDecl}
+    {argVals : List Val} {arg_llbcs : List LLBC.Val} {As : List RegionAbs}
+    {v_out v_p : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {backHVs : List (BackClosure Eff)}
+    {shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
+    {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
+    {remAbs : RegionVar → List DataVal → IProp GF}
+    {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
+    {CtxWF : NestedResCtx GF → Prop}
+    {absIds pipeIds : List AbsId}
+    {A_in A_out : RegionVar → List Val × List AbsProj}
+    {A_in_dir A_in_nest : RegionVar → List Val}
+    {P_in P_out : RegionVar → List AbsProj}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    {muts : List RetMutLeafN} {shrs : List RetShrLeafN}
+    {syms : List RetSymLeafN} {symBs : List RetSymBLeafN}
+    {L' : Loan → LLBC.Loan} {S' : ShrCtx} {S_sym_in S_sym' : SymCtx}
+    {ρ_abs : SemEnv Eff} {ctx' : NestedResCtx GF}
+    {fracsReq' fracsOut' : AbsId → FracMap} {newEdges : List (HandoffEdge GF)}
+    (hpure : ITree.Iris.pureShrM GF Eff = Bool.true → (!fd.emitBack) = Bool.true)
+    (h_arg_slots : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      List.Forall₂
+        (fun kp sl =>
+          kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
+            match kp.2.2 with
+            | none => absProjKeyPresFor? sl.1 projs_in = none
+            | some (v_in_l, shr_in) =>
+              ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
+                S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
+        (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+        (ps_dir.flatMap activeBorrowMutTys) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
+        pipe_in.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
+      (∀ p ∈ pipe_in, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r]) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2) =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2) ∧
+      (ps_nest.flatMap activeBorrowMutTys).length =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length ∧
+      (∀ p ∈ ps_nest.flatMap activeBorrowMutTys,
+        isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 projs_in = none) ∧
+      (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
+        ((fd.params.zip arg_llbcs |>.flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+         ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length)
+    (h_ext_pm_nest : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ (ctx_cur : NestedResCtx GF) (allProjs : List AbsProj) (hvs : List DataVal),
+        (∀ p ∈ ps_nest.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 allProjs = none) →
+        hvs.length =
+          ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length →
+        concreteProjMut (GF := GF) γt r
+          ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) hvs ⊢
+          absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx_cur allProjs
+            (ps_nest.flatMap activeBorrowMutTys) hvs)
+    (h_ext_pm_out : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ hvs : List DataVal,
+        hvs.length =
+          (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+           ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length →
+        concreteProjMut (GF := GF) γt r
+          (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+           ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)) hvs ⊢
+          absProjMutOutputs (GF := GF) γt S_sym projs_in hvs)
+    (h_ext_ps_out : ∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
+        concreteProjShr γt r ((fd.params.zip arg_llbcs).flatMap fun q =>
+          adtShrSlotsAt r q.1.2 q.2 ++ llbcNestedAdtShrSlotsAt r q.1.2 q.2) ⊢
+        absProjShrOutputs (GF := GF) γt S_sym projs_in)
+    (p1 : CallNestedPure1 (hlc := hlc) (GF := GF) γt L_ext S_sym_ext L S S_sym inSymBs Ω_n Ω' ρ_backs
+      u fd argVals arg_llbcs As v_out v_p v_ret_llbc hv_ret shrRets inShrs
+      absIds pipeIds A_in A_out A_in_dir A_in_nest P_in P_out pipeChildTys mainChildTys
+      muts shrs syms symBs L' S' S_sym_in S_sym' ρ_abs)
+    (p2 : CallNestedPure2 (hlc := hlc) (GF := GF) γt L S_sym ctx fracsAbsReq fracsAbsOut Ω_n fd
+      argVals arg_llbcs As v_out v_ret_llbc hv_ret shrRets inShrs symShrs allShrs backHVs
+      resBor resLoan remAbs outerChildEdge CtxWF L' S' S_sym_in S_sym'
+      absIds pipeIds A_in A_out A_in_dir A_in_nest P_in P_out
+      muts shrs syms symBs ρ_abs ctx' fracsReq' fracsOut' newEdges) :
+    nestedCallRegionsPred γt E resBor resLoan remAbs outerChildEdge
+      fd arg_llbcs v_ret_llbc shrRets allShrs backHVs ⊢
+      OwnAbsListNested γt E L' S' S_sym' ρ_abs ctx' fracsReq' fracsOut' As
+        (edgesExtraOuts newEdges) (edgesExtraIns newEdges) := by
+  have h_pm_nest := mkNested_arg_pm_nest (ctx' := ctx') p1.hpin_nested p2.hno_pb_out p1.hS_sym_in_projs
+    (fun r' hr' p hp => (h_arg_slots r' hr' _ _ _ _ (p1.hpin_nested r' hr')).2.2.2.2.2.1 p hp |>.2)
+    h_ext_pm_nest
+  have h_pm_out := mkNested_arg_pm_out p1.hpin_nested p1.hS_sym_in_projs h_ext_pm_out
+  have h_ps_out := mkNested_arg_ps_out p1.hpin_nested p1.hS_sym_in_projs h_ext_ps_out
+  have h_as_ent := mkNested_rs_to_ownAbsList_from_ctx (hlc := hlc) (GF := GF) (Eff := Eff)
+    (γt := γt) (E := E) (L := L) (L' := L') (S' := S')
+    (S_sym_in := S_sym_in) (S_sym' := S_sym') (ctx' := ctx')
+    (fracsReq' := fracsReq') (fracsOut' := fracsOut')
+    (fd := fd) (argVals := argVals) (arg_llbcs := arg_llbcs)
+    (absIds := absIds) (pipeIds := pipeIds) (A_in := A_in) (A_out := A_out)
+    (A_in_dir := A_in_dir) (A_in_nest := A_in_nest) (P_in := P_in) (P_out := P_out)
+    (As := As) (v_out := v_out) (v_ret_llbc := v_ret_llbc) (hv_ret := hv_ret)
+    (muts := muts) (shrs := shrs) (syms := syms) (symBs := symBs)
+    (inShrs := inShrs) (symShrs := symShrs) (allShrs := allShrs) (shrRets := shrRets)
+    (backHVs := backHVs) (ρ_backs := ρ_backs)
+    (resBor := resBor) (resLoan := resLoan) (remAbs := remAbs) (outerChildEdge := outerChildEdge)
+    p1.hAs_eq p2.rsPure hpure p1.hS_sym_sb (p1.hρ_abs_eq ▸ p2.hback_all)
+    p2.hc1 p2.hc2 p2.hc3 p2.hc4 p2.hc5 p2.hc6 p2.hc7 p2.hc8 p2.hc9
+    p2.hreq_main p2.hout_main p2.hreq_pipe p2.hout_pipe h_pm_nest h_pm_out h_ps_out
+    p1.hret_pm_in p1.hret_ps_in
+  rw [p1.hρ_abs_eq, p2.hnewEdges_eq]
+  exact h_as_ent
+
+private structure CallNestedW1 (Eff : LeanDev.ITree.Effect) where
+  absIds : List AbsId
+  pipeIds : List AbsId
+  A_in : RegionVar → List Val × List AbsProj
+  A_out : RegionVar → List Val × List AbsProj
+  A_in_dir : RegionVar → List Val
+  A_in_nest : RegionVar → List Val
+  P_in : RegionVar → List AbsProj
+  P_out : RegionVar → List AbsProj
+  pipeChildTys : RegionVar → List DataTy
+  mainChildTys : RegionVar → List DataTy
+  muts : List RetMutLeafN
+  shrs : List RetShrLeafN
+  syms : List RetSymLeafN
+  symBs : List RetSymBLeafN
+  L' : Loan → LLBC.Loan
+  S' : ShrCtx
+  S_sym_in : SymCtx
+  S_sym' : SymCtx
+  ρ_abs : SemEnv Eff
+
+private structure CallNestedW2 (GF : BundledGFunctors) where
+  ctx' : NestedResCtx GF
+  fracsReq' : AbsId → FracMap
+  fracsOut' : AbsId → FracMap
+  newEdges : List (HandoffEdge GF)
+
+omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem mkCallNestedW1
+    {γt : LLBC.ThreadId} {L_ext : Loan → Option LLBC.Loan} {S_sym_ext : SymCtx}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {inSymBs : List SymId}
+    {Ω₀ Ω_n Ω_abs Ω' : State} {ρ_backs : SemEnv Eff}
+    {dest : Place} {h : Hole} {u : Unnamed} {fd : FunDecl}
+    {args : List Operand} {argVals : List Val} {arg_llbcs : List LLBC.Val} {As : List RegionAbs}
+    {v_out v_p : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    (hL_ext_dom0 : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → Ω₀.containsLoan ℓ)
+    (hpin₀ : ExtSymCtxPin S_sym_ext S_sym Ω₀)
+    (hΩ₀ : PartialStateWF Ω₀) (hu₀ : Ω₀.UniqueLoanShr) (hclean₀ : Ω₀.LoanShrClean)
+    (hebor₀ : Ω₀.EnvBorrowsHaveLoan) (hsbor₀ : Ω₀.SharedLoansBorrowsHaveLoan)
+    (hproj₀ : StateProjWF Ω₀) (hwaits₀ : Ω₀.WaitsOnWF) (hpend₀ : Ω₀.PendingProjWF)
+    (hslot₀ : Ω₀.PendingProjSlotWF)
+    (habs_nr₀ : ∀ A ∈ Ω₀.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
+    (hparams_noRef : ∀ τ ∈ fd.params.map Prod.snd, τ.noRefInRef = Bool.true)
+    (hndR : fd.regions.Nodup) (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [])
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true)
+    (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+    (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.paramKeyPreserving As v_out)
+    (habs : Ω_abs = Ω_n.pushAbsList As)
+    (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some v_p)
+    (hupd : Ω_abs.update h v_out = some Ω') (hfresh : Ω' (.unnamed u) = none)
+    (htm_ret : TyMatchesLLBC fd.retTy v_ret_llbc hv_ret)
+    (hshr_ret : ShrTokMatch shrRets (llbcShrLeavesNested fd.retTy v_ret_llbc hv_ret))
+    (hin_shr_info : ∀ x ∈ inShrs, x.1 ∈ fd.regions ∧ Ω_n.containsLoanShr x.2.1 ∧
+      ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s))
+    (hinSymBs_cov : ∀ σ, σ ∈ argVals.flatMap valAllSymBs → σ ∈ inSymBs)
+    (h_arg_slots : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      List.Forall₂
+        (fun kp sl =>
+          kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
+            match kp.2.2 with
+            | none => absProjKeyPresFor? sl.1 projs_in = none
+            | some (v_in_l, shr_in) =>
+              ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
+                S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
+        (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+        (ps_dir.flatMap activeBorrowMutTys) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
+        pipe_in.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
+      (∀ p ∈ pipe_in, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r]) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2) =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2) ∧
+      (ps_nest.flatMap activeBorrowMutTys).length =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length ∧
+      (∀ p ∈ ps_nest.flatMap activeBorrowMutTys,
+        isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 projs_in = none) ∧
+      (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
+        ((fd.params.zip arg_llbcs |>.flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+         ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length) :
+    ∃ w1 : CallNestedW1 Eff,
+      CallNestedPure1 (hlc := hlc) (GF := GF) γt L_ext S_sym_ext L S S_sym inSymBs Ω_n Ω' ρ_backs
+        u fd argVals arg_llbcs As v_out v_p v_ret_llbc hv_ret shrRets inShrs
+        w1.absIds w1.pipeIds w1.A_in w1.A_out w1.A_in_dir w1.A_in_nest w1.P_in w1.P_out
+        w1.pipeChildTys w1.mainChildTys
+        w1.muts w1.shrs w1.syms w1.symBs w1.L' w1.S' w1.S_sym_in w1.S_sym' w1.ρ_abs := by
+  obtain ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
+      muts, shrs, syms, symBs, L', S', S_sym_in, S_sym', ρ_abs, p1⟩ :=
+    (mkCallNestedPure1 (hlc := hlc) (GF := GF) (γt := γt)
+      hL_ext_dom0 hpin₀ hΩ₀ hu₀ hclean₀ hebor₀ hsbor₀ hproj₀ hwaits₀ hpend₀
+      hslot₀ habs_nr₀ hparams_noRef
+      hndR hret_regs hnested hws2 hargs hinst habs hres hlook hupd hfresh
+      htm_ret hshr_ret hin_shr_info hinSymBs_cov h_arg_slots)
+  exact ⟨⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
+    muts, shrs, syms, symBs, L', S', S_sym_in, S_sym', ρ_abs⟩, p1⟩
+
+omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem mkCallNestedW2
+    {γt : LLBC.ThreadId} {L_ext : Loan → Option LLBC.Loan} {S_sym_ext : SymCtx}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
+    {ctx : NestedResCtx GF} {fracsAbsReq fracsAbsOut : AbsId → FracMap}
+    {inSymBs : List SymId}
+    {Ω₀ Ω_n Ω' : State} {ρ_n ρ_backs : SemEnv Eff}
+    {u : Unnamed} {fd : FunDecl}
+    {args : List Operand} {argVals : List Val} {arg_llbcs : List LLBC.Val} {As : List RegionAbs}
+    {v_out v_p : Val} {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
+    {backHVs : List (BackClosure Eff)}
+    {shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)}
+    {symShrs allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    {resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF}
+    {resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF}
+    {remAbs : RegionVar → List DataVal → IProp GF}
+    {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
+    (CtxWF : NestedResCtx GF → Prop)
+    (hCtx_pres : ∀ (ctx : NestedResCtx GF) resBor' resLoan' remAbs' childTys' loanChildSlot',
+      CtxWF ctx →
+      (∀ ℓ, (∀ v shr, resBor' ℓ v shr ⊢ resBor' ℓ v shr ∗ resBor' ℓ v shr) ∨ resBor' ℓ = ctx.resBor ℓ) →
+      (∀ ℓ, (∀ v shr hv₁ hv₂, resLoan' ℓ v shr hv₁ ⊢ resLoan' ℓ v shr hv₂) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
+      (∀ ℓ k, loanChildSlot' ℓ = some k →
+        (∃ cid i, k = LLBCSharp.SlotKey.childOut cid i) ∨ ctx.loanChildSlot? ℓ = some k) →
+      CtxWF ⟨resBor', resLoan', remAbs', childTys', loanChildSlot'⟩)
+    (hCtxWF : CtxWF ctx)
+    (hΩ₀ : PartialStateWF Ω₀) (hwaits₀ : Ω₀.WaitsOnWF) (hpend₀ : Ω₀.PendingProjWF)
+    (hΩ_n_abs_eq : Ω_n.abs = Ω₀.abs)
+    (hndR : fd.regions.Nodup) (hret_regs : ∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions)
+    (_hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [])
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true)
+    (hret_child : retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
+    (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
+    (hchild_call : As.map RegionAbs.childOutTys = fd.callExpectedChildTys)
+    (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, resLoan ℓ v shr hv₁ ⊢ resLoan ℓ v shr hv₂)
+    (hresBor_dup : ∀ ℓ v shr, resBor ℓ v shr ⊢ resBor ℓ v shr ∗ resBor ℓ v shr)
+    (hback_len : backHVs.length = fd.regions.length +
+      (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).length)
+    (hbind_backs : bindCallBacks As backHVs ρ_n = some ρ_backs)
+    (hperm_all : allShrs.Perm (inShrs.map (fun x => (x.1, L x.2.1, x.2.2)) ++ symShrs))
+    (hin_shr_info : ∀ x ∈ inShrs, x.1 ∈ fd.regions ∧ Ω_n.containsLoanShr x.2.1 ∧
+      ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s))
+    (h_in_bsr : ∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ) = Bool.true ↔
+        ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ)
+    (h_arg_slots : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      List.Forall₂
+        (fun kp sl =>
+          kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
+            match kp.2.2 with
+            | none => absProjKeyPresFor? sl.1 projs_in = none
+            | some (v_in_l, shr_in) =>
+              ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
+                S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
+        (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+        (ps_dir.flatMap activeBorrowMutTys) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
+        pipe_in.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
+      (∀ p ∈ pipe_in, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r]) ∧
+      ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2) =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) ++
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2) ∧
+      (ps_nest.flatMap activeBorrowMutTys).length =
+        ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length ∧
+      (∀ p ∈ ps_nest.flatMap activeBorrowMutTys,
+        isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 projs_in = none) ∧
+      (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
+        ((fd.params.zip arg_llbcs |>.flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+         ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length)
+    (w1 : CallNestedW1 Eff)
+    (p1 : CallNestedPure1 (hlc := hlc) (GF := GF) γt L_ext S_sym_ext L S S_sym inSymBs Ω_n Ω' ρ_backs
+      u fd argVals arg_llbcs As v_out v_p v_ret_llbc hv_ret shrRets inShrs
+      w1.absIds w1.pipeIds w1.A_in w1.A_out w1.A_in_dir w1.A_in_nest w1.P_in w1.P_out
+      w1.pipeChildTys w1.mainChildTys
+      w1.muts w1.shrs w1.syms w1.symBs w1.L' w1.S' w1.S_sym_in w1.S_sym' w1.ρ_abs) :
+    ∃ w2 : CallNestedW2 GF,
+      CallNestedPure2 (hlc := hlc) (GF := GF) γt L S_sym ctx fracsAbsReq fracsAbsOut Ω_n fd
+        argVals arg_llbcs As v_out v_ret_llbc hv_ret shrRets inShrs symShrs allShrs backHVs
+        resBor resLoan remAbs outerChildEdge CtxWF w1.L' w1.S' w1.S_sym_in w1.S_sym'
+        w1.absIds w1.pipeIds w1.A_in w1.A_out w1.A_in_dir w1.A_in_nest w1.P_in w1.P_out
+        w1.muts w1.shrs w1.syms w1.symBs w1.ρ_abs w2.ctx' w2.fracsReq' w2.fracsOut' w2.newEdges := by
+  obtain ⟨ctx', fracsReq', fracsOut', newEdges, p2⟩ :=
+    mkCallNestedPure2 (hlc := hlc) (GF := GF) (γt := γt) (L_ext := L_ext) (S_sym_ext := S_sym_ext)
+      (u := u) (v_p := v_p) (ρ_n := ρ_n) CtxWF hCtx_pres hCtxWF hΩ₀ hwaits₀ hpend₀
+      hΩ_n_abs_eq hndR hret_regs _hnested hws2 hret_child hargs hchild_call hresLoan_indep hresBor_dup
+      hback_len hbind_backs hperm_all hin_shr_info h_in_bsr h_arg_slots p1
+  exact ⟨⟨ctx', fracsReq', fracsOut', newEdges⟩, p2⟩
+
+private structure CallNestedEnv (GF : BundledGFunctors) (Eff : LeanDev.ITree.Effect) where
+  γt : LLBC.ThreadId
+  E : CoPset
+  L_ext : Loan → Option LLBC.Loan
+  S_sym_ext : SymCtx
+  L : Loan → LLBC.Loan
+  S : ShrCtx
+  S_sym : SymCtx
+  ctx : NestedResCtx GF
+  fracsAbsReq : AbsId → FracMap
+  fracsAbsOut : AbsId → FracMap
+  inSymBs : List SymId
+  Ω_n : State
+  Ω' : State
+  ρ_backs : SemEnv Eff
+  u : Unnamed
+  fd : FunDecl
+  argVals : List Val
+  arg_llbcs : List LLBC.Val
+  As : List RegionAbs
+  v_out : Val
+  v_p : Val
+  v_ret_llbc : LLBC.Val
+  hv_ret : DataVal
+  backHVs : List (BackClosure Eff)
+  shrRets : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)
+  inShrs : List (RegionVar × Loan × PosFrac × LLBC.Val)
+  symShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)
+  allShrs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)
+  resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF
+  resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF
+  remAbs : RegionVar → List DataVal → IProp GF
+  outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF
+  CtxWF : NestedResCtx GF → Prop
+
+private structure CallNestedPreparedW (GF : BundledGFunctors) (Eff : LeanDev.ITree.Effect) where
+  w1 : CallNestedW1 Eff
+  w2 : CallNestedW2 GF
+
+private structure CallNestedPreparedP
+    {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
+    (c : CallNestedEnv GF Eff) (w : CallNestedPreparedW GF Eff) : Prop where
+  p1 : CallNestedPure1 (hlc := hlc) (GF := GF) c.γt c.L_ext c.S_sym_ext c.L c.S c.S_sym c.inSymBs c.Ω_n c.Ω' c.ρ_backs
+    c.u c.fd c.argVals c.arg_llbcs c.As c.v_out c.v_p c.v_ret_llbc c.hv_ret c.shrRets c.inShrs
+    w.w1.absIds w.w1.pipeIds w.w1.A_in w.w1.A_out w.w1.A_in_dir w.w1.A_in_nest w.w1.P_in w.w1.P_out
+    w.w1.pipeChildTys w.w1.mainChildTys
+    w.w1.muts w.w1.shrs w.w1.syms w.w1.symBs w.w1.L' w.w1.S' w.w1.S_sym_in w.w1.S_sym' w.w1.ρ_abs
+  p2 : CallNestedPure2 (hlc := hlc) (GF := GF) c.γt c.L c.S_sym c.ctx c.fracsAbsReq c.fracsAbsOut c.Ω_n c.fd
+    c.argVals c.arg_llbcs c.As c.v_out c.v_ret_llbc c.hv_ret c.shrRets c.inShrs c.symShrs c.allShrs c.backHVs
+    c.resBor c.resLoan c.remAbs c.outerChildEdge c.CtxWF w.w1.L' w.w1.S' w.w1.S_sym_in w.w1.S_sym'
+    w.w1.absIds w.w1.pipeIds w.w1.A_in w.w1.A_out w.w1.A_in_dir w.w1.A_in_nest w.w1.P_in w.w1.P_out
+    w.w1.muts w.w1.shrs w.w1.syms w.w1.symBs w.w1.ρ_abs
+    w.w2.ctx' w.w2.fracsReq' w.w2.fracsOut' w.w2.newEdges
+  h_as_ent' : nestedCallRegionsPred c.γt c.E c.resBor c.resLoan c.remAbs c.outerChildEdge
+    c.fd c.arg_llbcs c.v_ret_llbc c.shrRets c.allShrs c.backHVs ⊢
+    OwnAbsListNested c.γt c.E w.w1.L' w.w1.S' w.w1.S_sym' w.w1.ρ_abs w.w2.ctx'
+      w.w2.fracsReq' w.w2.fracsOut' c.As
+      (edgesExtraOuts w.w2.newEdges) (edgesExtraIns w.w2.newEdges)
+
+private theorem call_nested_iris_step
+    (c : CallNestedEnv GF Eff)
+    {st : Iris.Stuckness} {env : PL.Iris.VarEnv}
+    {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
+    {S_ext : ShrCtx} {uMap : Unnamed → Option LLBC.Unnamed}
+    {fracsEnv' loanFracsEnv : Ident → FracMap}
+    {f_pool' : FracMap} {ls_pool : List Loan}
+    {Ω₀ Ω_abs : State} {ρ_n : SemEnv Eff}
+    {dest : Place} {h : Hole}
+    {vs_ret : PL.PLVal} {dv_p : DataVal}
+    {R : Type} {k : ContITree Eff R} {Φ_panic : IProp GF} {Ψ : R → IProp GF}
+    (henv : EnvMatchesBMap bMap env)
+    (hstep_n : EnvStepRel Ω₀ c.Ω_n)
+    (hρ_backs_prog : ∀ x, c.ρ_backs.getVar (.prog x) = ρ_n.getVar (.prog x))
+    (hρ_backs_sym : ∀ σ, c.ρ_backs.getVar (.sym σ) = ρ_n.getVar (.sym σ))
+    (hρ_backs_anon : ∀ u', c.ρ_backs.getVar (.anon u') = ρ_n.getVar (.anon u'))
+    (hρ_backs_back_old : ∀ A ∈ c.Ω_n.abs, c.ρ_backs.getBack A.absId = ρ_n.getBack A.absId)
+    (hρ_peek_dest : c.v_p.isBot = Bool.false →
+      ρ_n.getVar (.anon c.u) = some dv_p ∧
+      ∃ hv_r, ρ_n.getVar (.prog dest.rootVar) = some hv_r ∧
+        dataValLookup? hv_r (holeToValHole h) = some dv_p)
+    (habs_n_wf : ∀ σ τ, (∃ A ∈ c.Ω_n.abs, ∃ w ∈ A.vals, valContainsSymWithTy w σ τ = Bool.true) →
+      ∃ hv, ρ_n.getVar (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ))
+    (habs : Ω_abs = c.Ω_n.pushAbsList c.As)
+    (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some c.v_p)
+    (hoverwrite : c.v_p.canOverwriteInAssign = Bool.true)
+    (hupd : Ω_abs.update h c.v_out = some c.Ω') (hfresh : c.Ω' (.unnamed c.u) = none)
+    (hsize_p : c.v_p.sizeof = dest.ty.sizeof) (hsize_v : c.v_out.sizeof = dest.ty.sizeof)
+    (hret_llbc_wf : c.v_ret_llbc.isLLBC = Bool.true ∧ c.v_ret_llbc.hasOuterLoan = Bool.false ∧
+      c.v_ret_llbc.sizeof = c.fd.retTy.sizeof ∧ vs_ret.length = c.fd.retTy.sizeof)
+    (htm_ret : TyMatchesLLBC c.fd.retTy c.v_ret_llbc c.hv_ret)
+    (hin_shr_info : ∀ x ∈ c.inShrs, x.1 ∈ c.fd.regions ∧ c.Ω_n.containsLoanShr x.2.1 ∧
+      ∃ hv_s, c.S x.2.1 = some (x.2.2.2, hv_s))
+    (w : CallNestedPreparedW GF Eff)
+    (hp : CallNestedPreparedP (hlc := hlc) (GF := GF) c w) :
+    OwnIntermNested (GF := GF) c.γt c.E c.L c.S c.S_sym uMap bMap c.ctx fracsEnv' loanFracsEnv
+        c.fracsAbsReq c.fracsAbsOut f_pool' (shrFoldNested c.inShrs) qTargets ls_pool c.inSymBs
+        c.L_ext S_ext c.Ω_n ρ_n -∗
+      LLBC.Iris.ownVal c.γt c.v_ret_llbc vs_ret -∗
+      rawShrTokBag c.γt (c.shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) -∗
+      nestedCallRegionsPred c.γt c.E c.resBor c.resLoan c.remAbs c.outerChildEdge
+        c.fd c.arg_llbcs c.v_ret_llbc c.shrRets c.allShrs c.backHVs -∗
+      LeanDev.ITree.Iris.wpMWith c.E Φ_panic
+        (bindValSymsValITree (c.v_out.expandShrLoans c.As) c.hv_ret
+          (fun ρ_sym => LeanDev.ITree.ITree.bind
+            (translatePlaceUpdateITree Ω₀ dest (fun _ => .ret c.hv_ret) ρ_sym)
+            fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
+          c.ρ_backs)
+        Ψ -∗
+      LLBC.Iris.LWP c.γt
+        ((LLBC.Iris.toRuntimePlace env (ofSymbolicPlace dest)).store (.val (.val vs_ret))) st c.E
+        (fun w => branchPostSingleNested c.CtxWF c.γt c.E bMap qTargets c.L_ext S_ext c.S_sym_ext
+          (c.Ω'.set (.unnamed c.u) c.v_p) k Φ_panic Ψ w) := by
+  iintro Hint Hown_ret Hshr_rets Hconc Hwp_k
+  ihave H_As := hp.h_as_ent' $$ Hconc
+  ihave Hshr_rets_perm := (rawShrTokBag_perm hp.p1.hperm_rets).mp $$ Hshr_rets
+  ihave Hshr_rets_app := (rawShrTokBag_append_ns _ _).mp $$ Hshr_rets_perm
+  icases Hshr_rets_app with ⟨Hshrs_full, Hsb_ret⟩
+  ihave Hshrs_split := rawShrTokBag_split_half_ns w.w1.shrs $$ Hshrs_full
+  icases Hshrs_split with ⟨Hhalf₁, Hhalf₂⟩
+  ihave Hvf_ret := hp.p1.hret_vf w.w1.L' w.w1.S' w.w1.S_sym' w.w1.ρ_abs.vars hp.p1.hL_muts
+    (fun e he => ⟨hp.p1.hL_shrs e he, hp.p1.hS_shrs e he⟩) hp.p1.hbind_sy hp.p1.hS_sym_sb $$ Hhalf₁
+  iapply (call_post_assign_core (L := c.L) (S := c.S) (S_sym := c.S_sym) (uMap := uMap)
+    (st := st) (ctx := c.ctx) (ctx' := w.w2.ctx') (fracsEnv' := fracsEnv') (loanFracsEnv := loanFracsEnv)
+    (fracsAbsReq := c.fracsAbsReq) (fracsAbsOut := c.fracsAbsOut) (f_pool' := f_pool')
+    (ls_pool := ls_pool) (inSymBs := c.inSymBs) (ρ_n := ρ_n) (vs_ret := vs_ret)
+    (hv_ret := c.hv_ret) (dv_p := dv_p) (newEdges := w.w2.newEdges) (k := k) (Φ_panic := Φ_panic) (Ψ := Ψ)
+    c.CtxWF hp.p2.hCtxWF' henv hstep_n hρ_backs_prog hρ_backs_sym hρ_backs_anon
+    hρ_backs_back_old hρ_peek_dest habs_n_wf habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
+    hret_llbc_wf htm_ret hp.p1.hpin' hp.p1.hΩ_fin hp.p1.hu_fin hp.p1.hclean_fin hp.p1.hebor_fin hp.p1.hsbor_fin
+    hp.p1.hproj_fin hp.p1.hwaits_fin hp.p1.hpend_fin hp.p1.hslot_fin hp.p1.habs_nr_fin
+    hp.p1.hL_ext_dom_fin hp.p1.hpout_nested hp.p1.hb hp.p1.hA_in_clean
+    hp.p1.hAs_shape hp.p1.hL_old hp.p1.hS_old hp.p1.hS_not hp.p1.hL_shrs hp.p1.hS_shrs hp.p1.hS_sym_not hp.p1.hS_sym_sb
+    hp.p2.hctx_old hp.p2.hchild_As hp.p2.hrem_As hp.p2.hAs_no_wait_old
+    hp.p2.hnewEdges_wf hp.p2.hnewEdges_fresh hp.p1.hAs_nd hp.p1.hAs_fresh hp.p1.hb.symBs_nodup
+    hp.p1.hsymBs_fresh hp.p1.hsymBs_perm hp.p1.hperm_exp_split hp.p1.hAs_projs_some hp.p2.hreq_old hp.p2.hout_old
+    hp.p2.hreq_new hp.p2.hfold_As (fun e he => (hp.p1.he_info e he).2) (fun x hx => (hin_shr_info x hx).2.1)
+    hp.p1.hAs_ls_iff hp.p1.hL_ext_not_As hp.p1.hfsl_mem hp.p1.hfsl_not hp.p1.hb.shrs_out_nodup
+    hp.p1.hL_ext_not_l hp.p1.hL_ext_not_shrs hp.p1.h_exp_fresh ⟨hp.p1.h_exp_bind_1, hp.p1.h_exp_bind_2⟩
+    hp.p1.hρ_abs_eq) $$
+    Hint H_As Hhalf₂ Hsb_ret Hown_ret Hvf_ret Hwp_k
+
+private theorem call_nested_prepare
+    (c : CallNestedEnv GF Eff)
+    {Ω₀ Ω_abs : State} {ρ_n : SemEnv Eff}
+    {dest : Place} {h : Hole} {args : List Operand}
+    (hCtx_pres : ∀ (ctx : NestedResCtx GF) resBor' resLoan' remAbs' childTys' loanChildSlot',
+      c.CtxWF ctx →
+      (∀ ℓ, (∀ v shr, resBor' ℓ v shr ⊢ resBor' ℓ v shr ∗ resBor' ℓ v shr) ∨ resBor' ℓ = ctx.resBor ℓ) →
+      (∀ ℓ, (∀ v shr hv₁ hv₂, resLoan' ℓ v shr hv₁ ⊢ resLoan' ℓ v shr hv₂) ∨ resLoan' ℓ = ctx.resLoan ℓ) →
+      (∀ ℓ k, loanChildSlot' ℓ = some k →
+        (∃ cid i, k = LLBCSharp.SlotKey.childOut cid i) ∨ ctx.loanChildSlot? ℓ = some k) →
+      c.CtxWF ⟨resBor', resLoan', remAbs', childTys', loanChildSlot'⟩)
+    (hCtxWF : c.CtxWF c.ctx)
+    (hL_ext_dom0 : ∀ ℓ ℓ_pl, c.L_ext ℓ = some ℓ_pl → Ω₀.containsLoan ℓ)
+    (hpin₀ : ExtSymCtxPin c.S_sym_ext c.S_sym Ω₀)
+    (hΩ₀ : PartialStateWF Ω₀) (hu₀ : Ω₀.UniqueLoanShr) (hclean₀ : Ω₀.LoanShrClean)
+    (hebor₀ : Ω₀.EnvBorrowsHaveLoan) (hsbor₀ : Ω₀.SharedLoansBorrowsHaveLoan)
+    (hproj₀ : StateProjWF Ω₀) (hwaits₀ : Ω₀.WaitsOnWF) (hpend₀ : Ω₀.PendingProjWF)
+    (hslot₀ : Ω₀.PendingProjSlotWF)
+    (habs_nr₀ : ∀ A ∈ Ω₀.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
+    (hparams_noRef : ∀ τ ∈ c.fd.params.map Prod.snd, τ.noRefInRef = Bool.true)
+    (hΩ_n_abs_eq : c.Ω_n.abs = Ω₀.abs)
+    (hndR : c.fd.regions.Nodup)
+    (hret_regs : ∀ ρ ∈ c.fd.retTy.allRegions, ρ ∈ c.fd.regions)
+    (hnested : nestedInnerRegionsOf c.fd.regions (c.fd.params.map Prod.snd) c.fd.retTy ≠ [])
+    (hws2 : wellShapedNested2Sig c.fd.regions (c.fd.params.map Prod.snd) c.fd.retTy c.fd.paramKeyPreserving = Bool.true)
+    (hret_child : retNestedChildMatchesErase c.fd.regions (c.fd.params.map Prod.snd) c.fd.retTy = Bool.true)
+    (hpure : ITree.Iris.pureShrM GF Eff = Bool.true → (!c.fd.emitBack) = Bool.true)
+    (hargs : EvalArgs .llbcSharp Ω₀ args c.argVals c.Ω_n)
+    (hinst : InstSig c.Ω_n c.fd.regions (c.fd.params.map Prod.snd) c.argVals c.fd.retTy c.fd.paramKeyPreserving c.As c.v_out)
+    (hchild_call : c.As.map RegionAbs.childOutTys = c.fd.callExpectedChildTys)
+    (habs : Ω_abs = c.Ω_n.pushAbsList c.As)
+    (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some c.v_p)
+    (hupd : Ω_abs.update h c.v_out = some c.Ω') (hfresh : c.Ω' (.unnamed c.u) = none)
+    (htm_ret : TyMatchesLLBC c.fd.retTy c.v_ret_llbc c.hv_ret)
+    (hshr_ret : ShrTokMatch c.shrRets (llbcShrLeavesNested c.fd.retTy c.v_ret_llbc c.hv_ret))
+    (hresLoan_indep : ∀ ℓ v shr hv₁ hv₂, c.resLoan ℓ v shr hv₁ ⊢ c.resLoan ℓ v shr hv₂)
+    (hresBor_dup : ∀ ℓ v shr, c.resBor ℓ v shr ⊢ c.resBor ℓ v shr ∗ c.resBor ℓ v shr)
+    (hback_len : c.backHVs.length = c.fd.regions.length +
+      (nestedInnerRegionsOf c.fd.regions (c.fd.params.map Prod.snd) c.fd.retTy).length)
+    (hbind_backs : bindCallBacks c.As c.backHVs ρ_n = some c.ρ_backs)
+    (hperm_all : c.allShrs.Perm (c.inShrs.map (fun x => (x.1, c.L x.2.1, x.2.2)) ++ c.symShrs))
+    (hin_shr_info : ∀ x ∈ c.inShrs, x.1 ∈ c.fd.regions ∧ c.Ω_n.containsLoanShr x.2.1 ∧
+      ∃ hv_s, c.S x.2.1 = some (x.2.2.2, hv_s))
+    (hinSymBs_cov : ∀ σ, σ ∈ c.argVals.flatMap valAllSymBs → σ ∈ c.inSymBs)
+    (h_in_bsr : ∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r c.fd.paramKeyPreserving 0 c.argVals (c.fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ) = Bool.true ↔
+        ∃ x ∈ c.inShrs, x.1 = r ∧ x.2.1 = ℓ)
+    (h_arg_slots : ∀ r ∈ c.fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r c.fd.paramKeyPreserving 0 c.argVals (c.fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      List.Forall₂
+        (fun kp sl =>
+          kp.1 = c.L sl.1 ∧ kp.2.1 = sl.2 ∧
+            match kp.2.2 with
+            | none => absProjKeyPresFor? sl.1 projs_in = none
+            | some (v_in_l, shr_in) =>
+              ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
+                c.S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
+        (llbcBorrowsOutKPListAtNested r c.fd.paramKeyPreserving 0 c.fd.params c.arg_llbcs)
+        (ps_dir.flatMap activeBorrowMutTys) ∧
+      ((c.fd.params.zip c.arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
+        pipe_in.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (c.L ℓ, τ_in) | _ => none) ∧
+      (∀ p ∈ pipe_in, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r]) ∧
+      ((c.fd.params.zip c.arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2) =
+        ((c.fd.params.zip (c.argVals.zip c.arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) ++
+        ((c.fd.params.zip (c.argVals.zip c.arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2) ∧
+      (ps_nest.flatMap activeBorrowMutTys).length =
+        ((c.fd.params.zip (c.argVals.zip c.arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length ∧
+      (∀ p ∈ ps_nest.flatMap activeBorrowMutTys,
+        isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 projs_in = none) ∧
+      (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
+        ((c.fd.params.zip c.arg_llbcs |>.flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+         ((c.fd.params.zip (c.argVals.zip c.arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length)
+    (h_ext_pm_nest : ∀ r ∈ c.fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r c.fd.paramKeyPreserving 0 c.argVals (c.fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ (ctx_cur : NestedResCtx GF) (allProjs : List AbsProj) (hvs : List DataVal),
+        (∀ p ∈ ps_nest.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 allProjs = none) →
+        hvs.length =
+          ((c.fd.params.zip (c.argVals.zip c.arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length →
+        concreteProjMut (GF := GF) c.γt r
+          ((c.fd.params.zip (c.argVals.zip c.arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) hvs ⊢
+          absMutBorrowOutputsWithKPNested (GF := GF) c.γt c.L c.S_sym ctx_cur allProjs
+            (ps_nest.flatMap activeBorrowMutTys) hvs)
+    (h_ext_pm_out : ∀ r ∈ c.fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r c.fd.paramKeyPreserving 0 c.argVals (c.fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ hvs : List DataVal,
+        hvs.length =
+          (((c.fd.params.zip c.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+           ((c.fd.params.zip (c.argVals.zip c.arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length →
+        concreteProjMut (GF := GF) c.γt r
+          (((c.fd.params.zip c.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
+           ((c.fd.params.zip (c.argVals.zip c.arg_llbcs)).flatMap fun q =>
+            llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)) hvs ⊢
+          absProjMutOutputs (GF := GF) c.γt c.S_sym projs_in hvs)
+    (h_ext_ps_out : ∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r c.fd.paramKeyPreserving 0 c.argVals (c.fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      rawShrTokBag (GF := GF) c.γt (shrTokAt r c.symShrs) ∗
+        concreteProjShr c.γt r ((c.fd.params.zip c.arg_llbcs).flatMap fun q =>
+          adtShrSlotsAt r q.1.2 q.2 ++ llbcNestedAdtShrSlotsAt r q.1.2 q.2) ⊢
+        absProjShrOutputs (GF := GF) c.γt c.S_sym projs_in) :
+    ∃ w : CallNestedPreparedW GF Eff,
+      CallNestedPreparedP (hlc := hlc) (GF := GF) c w := by
+  obtain ⟨w1, p1⟩ :=
+    mkCallNestedW1 (hlc := hlc) (GF := GF) (γt := c.γt)
+      hL_ext_dom0 hpin₀ hΩ₀ hu₀ hclean₀ hebor₀ hsbor₀ hproj₀ hwaits₀ hpend₀
+      hslot₀ habs_nr₀ hparams_noRef
+      hndR hret_regs hnested hws2 hargs hinst habs hres hlook hupd hfresh
+      htm_ret hshr_ret hin_shr_info hinSymBs_cov h_arg_slots
+  obtain ⟨w2, p2⟩ :=
+    mkCallNestedW2 (hlc := hlc) (GF := GF) (γt := c.γt) (L_ext := c.L_ext) (S_sym_ext := c.S_sym_ext)
+      (u := c.u) (v_p := c.v_p) (ρ_n := ρ_n) c.CtxWF hCtx_pres hCtxWF hΩ₀ hwaits₀ hpend₀
+      hΩ_n_abs_eq hndR hret_regs hnested hws2 hret_child hargs hchild_call hresLoan_indep hresBor_dup
+      hback_len hbind_backs hperm_all hin_shr_info h_in_bsr h_arg_slots w1 p1
+  have h_as_ent' := call_nested_as_ent (hlc := hlc) (GF := GF) (Eff := Eff) (γt := c.γt) (E := c.E)
+    (L_ext := c.L_ext) (S_sym_ext := c.S_sym_ext) (L := c.L) (S := c.S) (S_sym := c.S_sym)
+    (ctx := c.ctx) (fracsAbsReq := c.fracsAbsReq) (fracsAbsOut := c.fracsAbsOut) (inSymBs := c.inSymBs)
+    (Ω_n := c.Ω_n) (Ω' := c.Ω') (ρ_backs := c.ρ_backs) (u := c.u) (fd := c.fd)
+    (argVals := c.argVals) (arg_llbcs := c.arg_llbcs) (As := c.As) (v_out := c.v_out) (v_p := c.v_p)
+    (v_ret_llbc := c.v_ret_llbc) (hv_ret := c.hv_ret) (backHVs := c.backHVs)
+    (shrRets := c.shrRets) (inShrs := c.inShrs) (symShrs := c.symShrs) (allShrs := c.allShrs)
+    (resBor := c.resBor) (resLoan := c.resLoan) (remAbs := c.remAbs) (outerChildEdge := c.outerChildEdge)
+    (CtxWF := c.CtxWF)
+    hpure h_arg_slots h_ext_pm_nest h_ext_pm_out h_ext_ps_out p1 p2
+  exact ⟨⟨w1, w2⟩, ⟨p1, p2, h_as_ent'⟩⟩
+
+theorem call_nested_post_assign_hook
+    (CtxWF : NestedResCtx GF → Prop) :
+    NestedCallPostHook (hlc := hlc) GF Eff CtxWF := by
+  intro γt st E env bMap qTargets L_ext S_ext S_sym_ext L S S_sym uMap ctx
+    fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut f_pool' ls_pool inSymBs
+    Ω₀ Ω_n Ω_abs Ω' ρ_n ρ_backs dest h u fd args argVals As v_out v_p
+    arg_llbcs v_ret_llbc vs_ret hv_ret dv_p backHVs shrRets inShrs symShrs allShrs
+    resBor resLoan remAbs outerChildEdge R k Φ_panic Ψ
+    hCtx_pres hCtxWF henv hstep_n hL_ext_dom0 hpin₀ hΩ₀ hu₀ hclean₀ hebor₀ hsbor₀
+    hproj₀ hwaits₀ hpend₀ hslot₀ habs_nr₀ hparams_noRef hΩ_n_abs_eq hndR hret_regs hnested hws2 hret_child hpure
+    hargs hinst hchild_call habs hres hlook hoverwrite hupd hfresh hsize_p hsize_v
+    hret_llbc_wf htm_ret hshr_ret hresLoan_indep hresBor_dup hback_len hρ_backs_prog hρ_backs_sym hρ_backs_anon
+    hρ_backs_back_old hbind_backs hρ_peek_dest habs_n_wf _hlen_p hperm_all
+    hin_shr_info _hsym_shr_info hinSymBs_cov h_in_bsr h_arg_slots h_ext_pm_nest
+    h_ext_pm_out h_ext_ps_out
+  intro _paramTys _nestedInner _outerOf
+  let c : CallNestedEnv GF Eff :=
+    { γt := γt, E := E, L_ext := L_ext, S_sym_ext := S_sym_ext,
+      L := L, S := S, S_sym := S_sym, ctx := ctx,
+      fracsAbsReq := fracsAbsReq, fracsAbsOut := fracsAbsOut, inSymBs := inSymBs,
+      Ω_n := Ω_n, Ω' := Ω', ρ_backs := ρ_backs, u := u, fd := fd,
+      argVals := argVals, arg_llbcs := arg_llbcs, As := As,
+      v_out := v_out, v_p := v_p, v_ret_llbc := v_ret_llbc, hv_ret := hv_ret,
+      backHVs := backHVs, shrRets := shrRets, inShrs := inShrs,
+      symShrs := symShrs, allShrs := allShrs,
+      resBor := resBor, resLoan := resLoan, remAbs := remAbs,
+      outerChildEdge := outerChildEdge, CtxWF := CtxWF }
+  obtain ⟨w, hp⟩ :=
+    call_nested_prepare (hlc := hlc) (GF := GF) (Eff := Eff) c
+      hCtx_pres hCtxWF hL_ext_dom0 hpin₀ hΩ₀ hu₀ hclean₀ hebor₀ hsbor₀ hproj₀
+      hwaits₀ hpend₀ hslot₀ habs_nr₀ hparams_noRef hΩ_n_abs_eq hndR hret_regs hnested hws2 hret_child hpure hargs hinst hchild_call
+      habs hres hlook hupd hfresh htm_ret hshr_ret hresLoan_indep hresBor_dup
+      hback_len hbind_backs hperm_all
+      hin_shr_info hinSymBs_cov h_in_bsr h_arg_slots h_ext_pm_nest h_ext_pm_out h_ext_ps_out
+  have hstep := call_nested_iris_step (hlc := hlc) (GF := GF) (Eff := Eff) c
+    (st := st) (qTargets := qTargets) (S_ext := S_ext) (uMap := uMap)
+    (fracsEnv' := fracsEnv') (loanFracsEnv := loanFracsEnv)
+    (f_pool' := f_pool') (ls_pool := ls_pool)
+    (R := R) (k := k) (Φ_panic := Φ_panic) (Ψ := Ψ)
+    henv hstep_n hρ_backs_prog hρ_backs_sym hρ_backs_anon
+    hρ_backs_back_old hρ_peek_dest habs_n_wf habs hres hlook hoverwrite hupd hfresh
+    hsize_p hsize_v hret_llbc_wf htm_ret hin_shr_info w hp
+  dsimp only [nestedCallRegionsPred] at hstep
+  exact hstep
+
+end MkNestedCallPost
+
+end LeanDev.LLBCSharp.IrisWP

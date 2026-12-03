@@ -48,33 +48,59 @@ def lookupLoanDataVal (table : List ((Loan × DataTy) × DataVal)) (p : Loan × 
   | some dv => dv
   | none => defaultValOfDataTy p.2
 
+/-- Look up a `DataVal` for a typed slot `(k, τ)` in `table`, falling back to `defaultValOfDataTy τ`. -/
+def lookupSlotDataVal (table : List ((SlotKey × DataTy) × DataVal)) (p : SlotKey × DataTy) : DataVal :=
+  match table.findSome? (fun (q, dv) => if q == p then some dv else none) with
+  | some dv => dv
+  | none => defaultValOfDataTy p.2
+
 /-- Ordered list of active mutable loan IDs inside an LLBC# value. -/
 def Val.activeLoansMutI : Val → List Loan
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => []
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.activeLoansMutI
   | .pair v₀ v₁ => v₀.activeLoansMutI ++ v₁.activeLoansMutI
   | .loanMut ℓ _ => [ℓ]
 
 /-- Ordered list of active mutable `(Loan, DataTy)` pairs inside an LLBC# value. -/
 def Val.activeLoansMutData : Val → List (Loan × DataTy)
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => []
   | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => v.activeLoansMutData
   | .pair v₀ v₁ => v₀.activeLoansMutData ++ v₁.activeLoansMutData
   | .loanMut ℓ τ => [(ℓ, eraseTyData τ)]
 
 /-- Ordered list of active mutable borrow `(Loan, Val)` pairs inside an LLBC# value. -/
 def Val.activeBorrowsMutI : Val → List (Loan × Val)
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => []
   | .left v _ | .right v _ | .loanShr _ v => v.activeBorrowsMutI
   | .pair v₀ v₁ => v₀.activeBorrowsMutI ++ v₁.activeBorrowsMutI
   | .borrowMut ℓ v => [(ℓ, v)]
 
 /-- Ordered list of active mutable borrow `(Loan, DataTy)` pairs inside an LLBC# value. -/
 def Val.activeBorrowsMutData : Val → List (Loan × DataTy)
-  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .ignored _ => []
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _ | .sym _ _ | .symB _ _ | .ignored _ => []
   | .left v _ | .right v _ | .loanShr _ v => v.activeBorrowsMutData
   | .pair v₀ v₁ => v₀.activeBorrowsMutData ++ v₁.activeBorrowsMutData
   | .borrowMut ℓ v => [(ℓ, eraseTyData v.ty)]
+
+/-- Optional `(SlotKey, DataTy)` input slot induced by a `projLoans` projector. -/
+def AbsProj.projLoansSlotData? : AbsProj → Option (SlotKey × DataTy)
+  | .projLoans σ τ R => (giveBackDataTy? R τ).map (fun dty => (.symProj σ R, dty))
+  | _ => none
+
+/-- Optional `(SlotKey, DataTy)` output slot induced by a `projBorrows` projector. -/
+def AbsProj.projBorrowsSlotData? : AbsProj → Option (SlotKey × DataTy)
+  | .projBorrows σ τ R => (giveBackDataTy? R τ).map (fun dty => (.symProj σ R, dty))
+  | _ => none
+
+/-- Optional `(SlotKey, DataTy)` input slot induced by a `pendingProjLoans` projector. -/
+def AbsProj.pendingProjLoansSlotData? : AbsProj → Option (SlotKey × DataTy)
+  | .pendingProjLoans ℓ τ R => (giveBackDataTy? R τ).map (fun dty => (.pending ℓ R, dty))
+  | _ => none
+
+/-- Optional `(SlotKey, DataTy)` output slot induced by a `pendingProjBorrows` projector. -/
+def AbsProj.pendingProjBorrowsSlotData? : AbsProj → Option (SlotKey × DataTy)
+  | .pendingProjBorrows ℓ τ R => (giveBackDataTy? R τ).map (fun dty => (.pending ℓ R, dty))
+  | _ => none
 
 /-- Ordered list of active mutable loans in a region abstraction `A`. -/
 def RegionAbs.loansMutI (A : RegionAbs) : List Loan :=
@@ -92,13 +118,103 @@ def RegionAbs.borrowsMutI (A : RegionAbs) : List (Loan × Val) :=
 def RegionAbs.borrowsMutData (A : RegionAbs) : List (Loan × DataTy) :=
   A.vals.flatMap Val.activeBorrowsMutData
 
-/-- Ordered list of `DataTy` inputs for `A.absId`'s backward closure (matching `A.loansMutI`). -/
-def RegionAbs.loanMutDataTys (A : RegionAbs) : List DataTy :=
-  A.loansMutData.map Prod.snd
+/-- Ordered list of symbolic projector input slots `(SlotKey.symProj σ R, dty)` in `A.projs`. -/
+def RegionAbs.projLoansData (A : RegionAbs) : List (SlotKey × DataTy) :=
+  A.projs.filterMap AbsProj.projLoansSlotData?
 
-/-- Ordered list of `DataTy` outputs for `A.absId`'s backward closure (matching `A.borrowsMutI`). -/
+/-- Ordered list of symbolic projector output slots `(SlotKey.symProj σ R, dty)` in `A.projs`. -/
+def RegionAbs.projBorrowsData (A : RegionAbs) : List (SlotKey × DataTy) :=
+  A.projs.filterMap AbsProj.projBorrowsSlotData?
+
+/-- Ordered list of pending projector input slots `(SlotKey.pending ℓ R, dty)` in `A.projs`. -/
+def RegionAbs.pendingProjLoansData (A : RegionAbs) : List (SlotKey × DataTy) :=
+  A.projs.filterMap AbsProj.pendingProjLoansSlotData?
+
+/-- Ordered list of pending projector output slots `(SlotKey.pending ℓ R, dty)` in `A.projs`. -/
+def RegionAbs.pendingProjBorrowsData (A : RegionAbs) : List (SlotKey × DataTy) :=
+  A.projs.filterMap AbsProj.pendingProjBorrowsSlotData?
+
+/-- Ordered list of child residual input slots `(SlotKey.childOut childAbs idx, dty)` induced by
+    `A.waitsOn` and a child output schema `childTys`. -/
+def RegionAbs.childOutSlotData (childTys : AbsId → List DataTy) (A : RegionAbs) :
+    List (SlotKey × DataTy) :=
+  A.waitsOn.flatMap (fun cid => (childTys cid).mapIdx (fun idx dty => (.childOut cid idx, dty)))
+
+@[simp]
+theorem RegionAbs.projLoansData_nil_projs (absId : AbsId) (regions : List RegionVar)
+    (vals : List Val) (waitsOn : List AbsId := []) (childOutTys : List DataTy := []) :
+    (RegionAbs.mk absId regions vals [] waitsOn childOutTys).projLoansData = [] := rfl
+
+@[simp]
+theorem RegionAbs.projBorrowsData_nil_projs (absId : AbsId) (regions : List RegionVar)
+    (vals : List Val) (waitsOn : List AbsId := []) (childOutTys : List DataTy := []) :
+    (RegionAbs.mk absId regions vals [] waitsOn childOutTys).projBorrowsData = [] := rfl
+
+@[simp]
+theorem RegionAbs.projLoansData_eq_nil_of_projs_nil {A : RegionAbs} (h : A.projs = []) :
+    A.projLoansData = [] := by
+  simp [RegionAbs.projLoansData, h]
+
+@[simp]
+theorem RegionAbs.projBorrowsData_eq_nil_of_projs_nil {A : RegionAbs} (h : A.projs = []) :
+    A.projBorrowsData = [] := by
+  simp [RegionAbs.projBorrowsData, h]
+
+@[simp]
+theorem RegionAbs.pendingProjLoansData_eq_nil_of_projs_nil {A : RegionAbs} (h : A.projs = []) :
+    A.pendingProjLoansData = [] := by
+  simp [RegionAbs.pendingProjLoansData, h]
+
+@[simp]
+theorem RegionAbs.pendingProjBorrowsData_eq_nil_of_projs_nil {A : RegionAbs} (h : A.projs = []) :
+    A.pendingProjBorrowsData = [] := by
+  simp [RegionAbs.pendingProjBorrowsData, h]
+
+@[simp]
+theorem RegionAbs.childOutSlotData_eq_nil_of_waitsOn_nil
+    (childTys : AbsId → List DataTy) {A : RegionAbs} (h : A.waitsOn = []) :
+    A.childOutSlotData childTys = [] := by
+  simp [RegionAbs.childOutSlotData, h]
+
+/-- Unified `SlotKey`-indexed input slots for `A.absId`'s backward closure. -/
+@[reducible] def RegionAbs.inSlotData (A : RegionAbs) : List (SlotKey × DataTy) :=
+  A.loansMutData.map (fun (ℓ, τ) => (.loan ℓ, τ)) ++ A.projLoansData
+
+/-- Unified `SlotKey`-indexed output slots for `A.absId`'s backward closure. -/
+@[reducible] def RegionAbs.outSlotData (A : RegionAbs) : List (SlotKey × DataTy) :=
+  A.borrowsMutData.map (fun (ℓ, τ) => (.loan ℓ, τ)) ++ A.projBorrowsData
+
+/-- Full Stage 1b `SlotKey`-indexed input slots for `A`, extending `inSlotData` with
+    `pendingProjLoansData` and `childOutSlotData`. -/
+def RegionAbs.allInSlotData (childTys : AbsId → List DataTy) (A : RegionAbs) :
+    List (SlotKey × DataTy) :=
+  A.inSlotData ++ A.pendingProjLoansData ++ A.childOutSlotData childTys
+
+/-- Full Stage 1b `SlotKey`-indexed output slots for `A`, extending `outSlotData` with
+    `pendingProjBorrowsData`. -/
+def RegionAbs.allOutSlotData (A : RegionAbs) : List (SlotKey × DataTy) :=
+  A.outSlotData ++ A.pendingProjBorrowsData
+
+@[simp]
+theorem RegionAbs.allInSlotData_of_no_pending_no_waits
+    (childTys : AbsId → List DataTy) {A : RegionAbs}
+    (hp : A.pendingProjLoansData = []) (hw : A.waitsOn = []) :
+    A.allInSlotData childTys = A.inSlotData := by
+  simp [RegionAbs.allInSlotData, hp, hw]
+
+@[simp]
+theorem RegionAbs.allOutSlotData_of_no_pending {A : RegionAbs}
+    (hp : A.pendingProjBorrowsData = []) :
+    A.allOutSlotData = A.outSlotData := by
+  simp [RegionAbs.allOutSlotData, hp]
+
+/-- Ordered list of `DataTy` inputs for `A.absId`'s backward closure (matching `A.inSlotData`). -/
+def RegionAbs.loanMutDataTys (A : RegionAbs) : List DataTy :=
+  A.inSlotData.map Prod.snd
+
+/-- Ordered list of `DataTy` outputs for `A.absId`'s backward closure (matching `A.outSlotData`). -/
 def RegionAbs.borrowMutDataTys (A : RegionAbs) : List DataTy :=
-  A.borrowsMutData.map Prod.snd
+  A.outSlotData.map Prod.snd
 
 /-- Input arity of `A.absId`'s backward closure: count of active mutable loans in `A`. -/
 def RegionAbs.numLoansMutI (A : RegionAbs) : Nat :=
@@ -107,6 +223,14 @@ def RegionAbs.numLoansMutI (A : RegionAbs) : Nat :=
 /-- Output arity of `A.absId`'s backward closure: count of active mutable borrows in `A`. -/
 def RegionAbs.numBorrowsMutI (A : RegionAbs) : Nat :=
   A.borrowsMutI.length
+
+/-- Total input arity of `A.absId`'s backward closure (concrete loans + projector loans). -/
+def RegionAbs.numInSlots (A : RegionAbs) : Nat :=
+  A.inSlotData.length
+
+/-- Total output arity of `A.absId`'s backward closure (concrete borrows + projector borrows). -/
+def RegionAbs.numOutSlots (A : RegionAbs) : Nat :=
+  A.outSlotData.length
 
 @[simp]
 theorem Val.activeLoansMutData_length (v : Val) :
@@ -135,19 +259,29 @@ theorem RegionAbs.borrowsMutData_length (A : RegionAbs) :
   simp
 
 @[simp]
+theorem RegionAbs.inSlotData_length (A : RegionAbs) :
+    A.inSlotData.length = A.numLoansMutI + A.projLoansData.length := by
+  simp [RegionAbs.inSlotData, RegionAbs.loansMutData_length]
+
+@[simp]
+theorem RegionAbs.outSlotData_length (A : RegionAbs) :
+    A.outSlotData.length = A.numBorrowsMutI + A.projBorrowsData.length := by
+  simp [RegionAbs.outSlotData, RegionAbs.borrowsMutData_length]
+
+@[simp]
 theorem RegionAbs.loanMutDataTys_length (A : RegionAbs) :
-    A.loanMutDataTys.length = A.numLoansMutI := by
-  simp [RegionAbs.loanMutDataTys]
+    A.loanMutDataTys.length = A.numInSlots := by
+  simp [RegionAbs.loanMutDataTys, RegionAbs.numInSlots]
 
 @[simp]
 theorem RegionAbs.borrowMutDataTys_length (A : RegionAbs) :
-    A.borrowMutDataTys.length = A.numBorrowsMutI := by
-  simp [RegionAbs.borrowMutDataTys]
+    A.borrowMutDataTys.length = A.numOutSlots := by
+  simp [RegionAbs.borrowMutDataTys, RegionAbs.numOutSlots]
 
 theorem Val.containsSym_iff_mem_allSymsI {v : Val} {σ : SymId} :
     v.containsSym σ = Bool.true ↔ σ ∈ v.allSyms := by
   induction v with
-  | sym σ' _ =>
+  | sym σ' _ | symB σ' _ =>
     simp only [Val.containsSym, Val.allSyms, List.mem_singleton, beq_iff_eq]
   | pair v₀ v₁ ih₀ ih₁ =>
     simp [Val.containsSym, Val.allSyms, ih₀, ih₁]
@@ -158,11 +292,13 @@ theorem Val.containsSym_iff_mem_allSymsI {v : Val} {σ : SymId} :
 
 /-- All symbolic value IDs occurring inside a `RegionAbs`. -/
 def RegionAbs.allSymsI (A : RegionAbs) : List SymId :=
-  A.vals.flatMap Val.allSyms
+  A.vals.flatMap Val.allSyms ++ A.projs.filterMap AbsProj.symId?
 
 theorem RegionAbs.containsSym_iff_mem_allSymsI {A : RegionAbs} {σ : SymId} :
     A.containsSym σ = Bool.true ↔ σ ∈ A.allSymsI := by
-  simp [RegionAbs.containsSym, RegionAbs.allSymsI, Val.containsSym_iff_mem_allSymsI]
+  simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, RegionAbs.containsProjsSym,
+    RegionAbs.allSymsI, Bool.or_eq_true, List.any_eq_true, List.mem_append, List.mem_flatMap,
+    List.mem_filterMap, Val.containsSym_iff_mem_allSymsI, AbsProj.containsSym_iff_symId?]
 
 /-- All symbolic value IDs occurring anywhere in `Ω` (in `Ω.env` or `Ω.abs`). -/
 def State.allSymsI (Ω : State) : List SymId :=
@@ -285,6 +421,25 @@ end DataEnv
     and returns released borrow `DataVal`s in `ITree (BaseE ⊕ₑ E)`. -/
 abbrev BackClosure (E : LeanDev.ITree.Effect) :=
   List DataVal → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ E) (List DataVal)
+
+/-- Partially apply `BackClosure` at all `SlotKey.childOut childId idx` slots using `childOuts`.
+    Slots matching `childId` in `origSlots` are filled from `childOuts[idx]?` (defaulting via
+    `defaultValOfDataTy`), and the remaining slots receive `remInputs` matching `remSlots`. -/
+def BackClosure.partialApplyChildOut {E : LeanDev.ITree.Effect}
+    (childId : AbsId) (childOuts : List DataVal)
+    (origSlots remSlots : List (SlotKey × DataTy))
+    (parentBack : BackClosure E) : BackClosure E := fun remInputs =>
+  let childTable : List ((SlotKey × DataTy) × DataVal) :=
+    (origSlots.filter (fun (k, _) =>
+      match k with
+      | .childOut cid _ => cid == childId
+      | _ => false)).map (fun (k, dty) =>
+        let dv := match k with
+          | .childOut _ idx => childOuts[idx]?.getD (defaultValOfDataTy dty)
+          | _ => defaultValOfDataTy dty
+        ((k, dty), dv))
+  let remTable := remSlots.zip remInputs
+  parentBack (origSlots.map (lookupSlotDataVal (childTable ++ remTable)))
 
 /-- Backward-closure environment mapping `AbsId` to `BackClosure E`. -/
 abbrev BackEnv (E : LeanDev.ITree.Effect) := List (AbsId × BackClosure E)
@@ -465,6 +620,8 @@ inductive EvalValData (Ω : State) (ρ : DataEnv) : Val → Option DataVal → P
       EvalValData Ω ρ (.rawPtr bi off τ) (some (.rawPtr bi off))
   | sym (σ : SymId) (τ : Ty) :
       EvalValData Ω ρ (.sym σ τ) (ρ.lookup? (.sym σ))
+  | symB (σ : SymId) (τ : Ty) :
+      EvalValData Ω ρ (.symB σ τ) (ρ.lookup? (.sym σ))
   | pair {v₀ v₁ : Val} {dv₀? dv₁? : Option DataVal}
       (h₀ : EvalValData Ω ρ v₀ dv₀?)
       (h₁ : EvalValData Ω ρ v₁ dv₁?) :
@@ -499,7 +656,7 @@ inductive EvalValData (Ω : State) (ρ : DataEnv) : Val → Option DataVal → P
 theorem EvalValData.det {Ω : State} {ρ : DataEnv} {v : Val} {dv₀? dv₁? : Option DataVal}
     (h₀ : EvalValData Ω ρ v dv₀?) (h₁ : EvalValData Ω ρ v dv₁?) : dv₀? = dv₁? := by
   induction h₀ generalizing dv₁? with
-  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ | bot _ | loanMut _ _ | ignored _ =>
     cases h₁; rfl
   | pair _ _ ih₀ ih₁ =>
     cases h₁ with
@@ -532,6 +689,8 @@ inductive EvalValDefaultData (Ω : State) (ρ : DataEnv) : Val → Option DataVa
       EvalValDefaultData Ω ρ (.rawPtr bi off τ) (some (.rawPtr bi off))
   | sym (σ : SymId) (τ : Ty) :
       EvalValDefaultData Ω ρ (.sym σ τ) (ρ.lookup? (.sym σ))
+  | symB (σ : SymId) (τ : Ty) :
+      EvalValDefaultData Ω ρ (.symB σ τ) (ρ.lookup? (.sym σ))
   | pair {v₀ v₁ : Val} {dv₀? dv₁? : Option DataVal}
       (h₀ : EvalValDefaultData Ω ρ v₀ dv₀?)
       (h₁ : EvalValDefaultData Ω ρ v₁ dv₁?) :
@@ -566,7 +725,7 @@ inductive EvalValDefaultData (Ω : State) (ρ : DataEnv) : Val → Option DataVa
 theorem EvalValDefaultData.det {Ω : State} {ρ : DataEnv} {v : Val} {dv₀? dv₁? : Option DataVal}
     (h₀ : EvalValDefaultData Ω ρ v dv₀?) (h₁ : EvalValDefaultData Ω ρ v dv₁?) : dv₀? = dv₁? := by
   induction h₀ generalizing dv₁? with
-  | lit _ | rawPtr _ _ _ | sym _ _ | bot _ | loanMut _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ | bot _ | loanMut _ _ | ignored _ =>
     cases h₁; rfl
   | pair _ _ ih₀ ih₁ =>
     cases h₁ with
@@ -607,8 +766,8 @@ abbrev readHoleData? : DataEnv → Hole → Option DataVal := evalHolePrevData?
 /-- Pure state-aware hole reading on `(Ω, ρ)` mirroring `holeToExprStateHLLC`. -/
 def readHoleStateData? (Ω : State) (ρ : DataEnv) (h : Hole) : Option DataVal :=
   match (Ω.lookup h).map Val.stripLoans with
-  | some (.sym σ _) => ρ.lookup? (.sym σ)
-  | some (.borrowMut _ (.sym σ _)) => ρ.lookup? (.sym σ)
+  | some (.sym σ _) | some (.symB σ _) => ρ.lookup? (.sym σ)
+  | some (.borrowMut _ (.sym σ _)) | some (.borrowMut _ (.symB σ _)) => ρ.lookup? (.sym σ)
   | some (.bot _) | some (.loanMut _ _) | none => none
   | _ => readHoleData? ρ h
 
@@ -671,9 +830,20 @@ theorem readHoleStateData?_sym {Ω : State} {ρ : DataEnv} {h : Hole} {σ : SymI
     readHoleStateData? Ω ρ h = ρ.lookup? (.sym σ) := by
   simp [readHoleStateData?, hlook]
 
+theorem readHoleStateData?_symB {Ω : State} {ρ : DataEnv} {h : Hole} {σ : SymId} {τ : Ty}
+    (hlook : (Ω.lookup h).map Val.stripLoans = some (.symB σ τ)) :
+    readHoleStateData? Ω ρ h = ρ.lookup? (.sym σ) := by
+  simp [readHoleStateData?, hlook]
+
 theorem readHoleStateData?_borrowMut_sym {Ω : State} {ρ : DataEnv} {h : Hole}
     {ℓ : Loan} {σ : SymId} {τ : Ty}
     (hlook : (Ω.lookup h).map Val.stripLoans = some (.borrowMut ℓ (.sym σ τ))) :
+    readHoleStateData? Ω ρ h = ρ.lookup? (.sym σ) := by
+  simp [readHoleStateData?, hlook]
+
+theorem readHoleStateData?_borrowMut_symB {Ω : State} {ρ : DataEnv} {h : Hole}
+    {ℓ : Loan} {σ : SymId} {τ : Ty}
+    (hlook : (Ω.lookup h).map Val.stripLoans = some (.borrowMut ℓ (.symB σ τ))) :
     readHoleStateData? Ω ρ h = ρ.lookup? (.sym σ) := by
   simp [readHoleStateData?, hlook]
 
@@ -696,10 +866,10 @@ theorem EvalValData.exists_of_isIntOrSymInt {Ω : State} (ρ : DataEnv) {v : Val
   case lit l => exact ⟨_, .lit l⟩
   case sym σ τ => exact ⟨_, .sym σ τ⟩
 
-/-- Recursively bind any `.sym σ _` inside `v` to the corresponding component of `dv` in `ρ`
+/-- Recursively bind any `.sym σ _` or `.symB σ _` inside `v` to the corresponding component of `dv` in `ρ`
     (falling back to `defaultDataVal` on mismatched sum/pair wrappers so all `v.allSyms` are bound). -/
 def bindValSymsData : Val → DataVal → DataEnv → DataEnv
-  | .sym σ _, dv, ρ => ρ.set (.sym σ) dv
+  | .sym σ _, dv, ρ | .symB σ _, dv, ρ => ρ.set (.sym σ) dv
   | .pair v₀ v₁, .pair dv₀ dv₁, ρ =>
     bindValSymsData v₁ dv₁ (bindValSymsData v₀ dv₀ ρ)
   | .pair v₀ v₁, _, ρ =>
@@ -726,7 +896,7 @@ theorem isSome_lookup?_bindValSymsData_of_isSome (v : Val) (dv : DataVal) (vars 
     (k : VarKey) (h : (vars.lookup? k).isSome = Bool.true) :
     ((bindValSymsData v dv vars).lookup? k).isSome = Bool.true := by
   induction v generalizing dv vars with
-  | sym σ' _ =>
+  | sym σ' _ | symB σ' _ =>
     simp only [bindValSymsData, DataEnv.lookup?_set]
     split <;> simp [h]
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -741,7 +911,7 @@ theorem isSome_lookup?_bindValSymsData_of_isSome (v : Val) (dv : DataVal) (vars 
 theorem sym_bound_bindValSymsData (v : Val) (dv : DataVal) (vars : DataEnv) :
     ∀ σ ∈ v.allSyms, ((bindValSymsData v dv vars).lookup? (.sym σ)).isSome = Bool.true := by
   induction v generalizing dv vars with
-  | sym σ' _ =>
+  | sym σ' _ | symB σ' _ =>
     intro σ hσ
     simp only [Val.allSyms, List.mem_singleton] at hσ
     subst hσ
@@ -768,7 +938,7 @@ theorem lookup?_bindValSymsData_of_ne (v : Val) (dv : DataVal) (vars : DataEnv)
     {k : VarKey} (hne : ∀ σ ∈ v.allSyms, k ≠ .sym σ) :
     (bindValSymsData v dv vars).lookup? k = vars.lookup? k := by
   induction v generalizing dv vars with
-  | sym σ' _ =>
+  | sym σ' _ | symB σ' _ =>
     have h := hne σ' (by simp [Val.allSyms])
     simp [bindValSymsData, h]
   | pair v₀ v₁ ih₀ ih₁ =>
@@ -800,6 +970,22 @@ theorem getVar_bindValSyms_identKey {E : LeanDev.ITree.Effect} (v : Val) (dv : D
 structure EnvStateITree (E : LeanDev.ITree.Effect) where
   Ω : State
   ρ : SemEnv E := {}
+
+/-- Whether symbolic value `σ` occurs in any value in `Ω` (in `env` or in `A.vals`),
+    ignoring `A.projs`. -/
+def State.containsValsSym (Ω : State) (σ : SymId) : Prop :=
+  (∃ id v, Ω id = some v ∧ v.containsSym σ = Bool.true) ∨
+  (∃ A ∈ Ω.abs, A.containsValsSym σ = Bool.true)
+
+theorem State.containsSym_of_containsValsSym {Ω : State} {σ : SymId}
+    (h : Ω.containsValsSym σ) : Ω.containsSym σ := by
+  rcases h with ⟨id, v, hid, hsym⟩ | ⟨A, hA, hsym⟩
+  · exact .inl ⟨id, v, hid, hsym⟩
+  · exact .inr ⟨A, hA, by simp [RegionAbs.containsSym, hsym]⟩
+
+theorem State.not_freshSym_of_containsValsSym {Ω : State} {σ : SymId}
+    (h : Ω.containsValsSym σ) : ¬ Ω.FreshSym σ :=
+  fun hf => hf (State.containsSym_of_containsValsSym h)
 
 namespace EnvStateITree
 
@@ -843,8 +1029,8 @@ theorem lookup_eq {E : LeanDev.ITree.Effect} (S : EnvStateITree E) (h : Hole) :
 
 /-- Bundled well-formedness invariant connecting `S.Ω` and `S.ρ`. -/
 structure SemWF {E : LeanDev.ITree.Effect} (S : EnvStateITree E) : Prop where
-  /-- Every symbolic value `σ` occurring in `S.Ω` is bound in `S.ρ.vars`. -/
-  sym_bound : ∀ σ, ¬ S.Ω.FreshSym σ → ∃ dv, S.ρ.getVar (.sym σ) = some dv
+  /-- Every symbolic value `σ` occurring in a value of `S.Ω` is bound in `S.ρ.vars`. -/
+  sym_bound : ∀ σ, S.Ω.containsValsSym σ → ∃ dv, S.ρ.getVar (.sym σ) = some dv
   /-- Every region abstraction `A ∈ S.Ω.abs` has a backward closure bound in `S.ρ.backs`. -/
   abs_bound : ∀ A ∈ S.Ω.abs, ∃ f, S.ρ.getBack A.absId = some f
 
@@ -870,8 +1056,13 @@ theorem containsSym_updateAbsVals {Ω : State} {absId : AbsId} {vals' : List Val
   · simp only [State.updateAbsVals, List.mem_map] at hB
     rcases hB with ⟨A, hA, rfl⟩
     by_cases heq : A.absId == absId
-    · simp only [heq, ↓reduceIte, RegionAbs.containsSym, List.any_eq_true] at hsym
-      exact .inl hsym
+    · simp only [heq, ↓reduceIte, RegionAbs.containsSym, RegionAbs.containsValsSym,
+        RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true] at hsym
+      rcases hsym with hv | ⟨p, hp, hps⟩
+      · exact .inl hv
+      · exact .inr (.inr ⟨A, hA, by
+          simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
+          exact .inr ⟨p, hp, hps⟩⟩)
     · simp only [heq] at hsym
       exact .inr (.inr ⟨A, hA, hsym⟩)
 
@@ -898,7 +1089,7 @@ private theorem val_containsSym_of_findSharedLoan? {v w : Val} {ℓ : Loan} {σ 
       simp [Val.containsSym, ih₁ hfind hsym]
   | left v _ ih | right v _ ih | borrowMut _ v ih =>
     exact ih hfind hsym
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ =>
     simp [Val.findSharedLoan?] at hfind
 
 theorem containsSym_of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w : Val} {σ : SymId}
@@ -916,7 +1107,9 @@ theorem containsSym_of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w : Val} {�
     change Ω.abs.findSome? (fun A => A.vals.findSome? (fun v => v.findSharedLoan? ℓ)) = some w at hfind
     obtain ⟨A, hA, hvals⟩ := exists_mem_of_findSome? hfind
     obtain ⟨v, hv_mem, hv⟩ := exists_mem_of_findSome? hvals
-    exact .inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv_mem, val_containsSym_of_findSharedLoan? hv hsym⟩⟩
+    exact .inr ⟨A, hA, by
+      simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, Bool.or_eq_true, List.any_eq_true]
+      exact Or.inl ⟨v, hv_mem, val_containsSym_of_findSharedLoan? hv hsym⟩⟩
 
 theorem containsSym_of_lookup {Ω : State} {h : Hole} {v : Val} {σ : SymId}
     (hlook : Ω.lookup h = some v) (hsym : v.containsSym σ = Bool.true) :
@@ -931,7 +1124,9 @@ theorem containsSym_of_lookup {Ω : State} {h : Hole} {v : Val} {σ : SymId}
       rw [hA] at hlook
       have hA_mem : A ∈ Ω.abs := List.mem_of_find?_eq_some hA
       have hv_mem : v ∈ A.vals := List.mem_of_getElem? hlook
-      exact .inr ⟨A, hA_mem, List.any_eq_true.mpr ⟨v, hv_mem, hsym⟩⟩
+      exact .inr ⟨A, hA_mem, by
+        simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, Bool.or_eq_true, List.any_eq_true]
+        exact Or.inl ⟨v, hv_mem, hsym⟩⟩
   | step h δ ih =>
     cases δ <;> simp only [State.lookup] at hlook
     · split at hlook <;> try contradiction
@@ -964,7 +1159,9 @@ theorem containsSym_of_update {Ω Ω' : State} {h : Hole} {w : Val} {σ : SymId}
         subst hupd
         rcases containsSym_updateAbsVals hsym with ⟨v, hv_mem, hv_sym⟩ | hΩ
         · rcases List.mem_or_eq_of_mem_set hv_mem with hvA | rfl
-          · exact .inr (.inr ⟨A, List.mem_of_find?_eq_some hA, List.any_eq_true.mpr ⟨v, hvA, hv_sym⟩⟩)
+          · exact .inr (.inr ⟨A, List.mem_of_find?_eq_some hA, by
+              simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, Bool.or_eq_true, List.any_eq_true]
+              exact Or.inl ⟨v, hvA, hv_sym⟩⟩)
           · exact .inl hv_sym
         · exact .inr hΩ
       · simp [hA, hidx] at hupd
@@ -984,6 +1181,131 @@ theorem containsSym_of_update {Ω Ω' : State} {h : Hole} {w : Val} {σ : SymId}
       · simp only [Val.containsSym, Bool.or_eq_true] at hpair
         rcases hpair with hv₀ | hw
         · exact .inr (containsSym_of_lookup hlook (by simp [Val.containsSym, hv₀]))
+        · exact .inl hw
+      · exact .inr hΩ
+    · split at hupd <;> try contradiction
+      simpa [Val.containsSym] using ih hupd hsym
+    · split at hupd <;> try contradiction
+      simpa [Val.containsSym] using ih hupd hsym
+    · split at hupd <;> try contradiction
+      simpa [Val.containsSym] using ih hupd hsym
+    · split at hupd <;> try contradiction
+      simpa [Val.containsSym] using ih hupd hsym
+
+theorem containsValsSym_set {Ω : State} {id : Ident} {w : Val} {σ : SymId}
+    (h : (Ω.set id w).containsValsSym σ) :
+    w.containsSym σ = Bool.true ∨ Ω.containsValsSym σ := by
+  rcases h with ⟨id', v, hid, hsym⟩ | ⟨A, hA, hsym⟩
+  · rw [State.set_apply] at hid
+    by_cases heq : id' == id
+    · simp only [heq, ↓reduceIte, Option.some.injEq] at hid
+      subst hid; exact .inl hsym
+    · simp only [heq] at hid
+      exact .inr (.inl ⟨id', v, hid, hsym⟩)
+  · exact .inr (.inr ⟨A, hA, hsym⟩)
+
+theorem containsValsSym_updateAbsVals {Ω : State} {absId : AbsId} {vals' : List Val} {σ : SymId}
+    (h : (Ω.updateAbsVals absId vals').containsValsSym σ) :
+    (∃ v ∈ vals', v.containsSym σ = Bool.true) ∨ Ω.containsValsSym σ := by
+  rcases h with ⟨id', v, hid, hsym⟩ | ⟨B, hB, hsym⟩
+  · exact .inr (.inl ⟨id', v, hid, hsym⟩)
+  · simp only [State.updateAbsVals, List.mem_map] at hB
+    rcases hB with ⟨A, hA, rfl⟩
+    by_cases heq : A.absId == absId
+    · simp only [heq, ↓reduceIte, RegionAbs.containsValsSym, List.any_eq_true] at hsym
+      exact .inl hsym
+    · simp only [heq] at hsym
+      exact .inr (.inr ⟨A, hA, hsym⟩)
+
+theorem containsValsSym_of_findSharedLoanVal? {Ω : State} {ℓ : Loan} {w : Val} {σ : SymId}
+    (hfind : Ω.findSharedLoanVal? ℓ = some w) (hsym : w.containsSym σ = Bool.true) :
+    Ω.containsValsSym σ := by
+  unfold State.findSharedLoanVal? at hfind
+  cases henv : (Iris.Std.FiniteMap.toList (M := StateF) Ω.env).findSome? (fun (_, v) => v.findSharedLoan? ℓ) with
+  | some w₀ =>
+    rw [henv] at hfind; cases hfind
+    obtain ⟨⟨id, v⟩, hmem, hv⟩ := exists_mem_of_findSome? henv
+    have hid := (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mp hmem
+    exact .inl ⟨id, v, hid, val_containsSym_of_findSharedLoan? hv hsym⟩
+  | none =>
+    rw [henv] at hfind
+    change Ω.abs.findSome? (fun A => A.vals.findSome? (fun v => v.findSharedLoan? ℓ)) = some w at hfind
+    obtain ⟨A, hA, hvals⟩ := exists_mem_of_findSome? hfind
+    obtain ⟨v, hv_mem, hv⟩ := exists_mem_of_findSome? hvals
+    exact .inr ⟨A, hA, by
+      simp only [RegionAbs.containsValsSym, List.any_eq_true]
+      exact ⟨v, hv_mem, val_containsSym_of_findSharedLoan? hv hsym⟩⟩
+
+theorem containsValsSym_of_lookup {Ω : State} {h : Hole} {v : Val} {σ : SymId}
+    (hlook : Ω.lookup h = some v) (hsym : v.containsSym σ = Bool.true) :
+    Ω.containsValsSym σ := by
+  induction h generalizing v with
+  | id id' => exact .inl ⟨id', v, hlook, hsym⟩
+  | abs absId idx =>
+    simp only [State.lookup] at hlook
+    cases hA : Ω.findAbs? absId with
+    | none => rw [hA] at hlook; cases hlook
+    | some A =>
+      rw [hA] at hlook
+      have hA_mem : A ∈ Ω.abs := List.mem_of_find?_eq_some hA
+      have hv_mem : v ∈ A.vals := List.mem_of_getElem? hlook
+      exact .inr ⟨A, hA_mem, by
+        simp only [RegionAbs.containsValsSym, List.any_eq_true]
+        exact ⟨v, hv_mem, hsym⟩⟩
+  | step h δ ih =>
+    cases δ <;> simp only [State.lookup] at hlook
+    · split at hlook <;> try contradiction
+      cases hlook; rename_i v₁ hpair; exact ih hpair (by simp [Val.containsSym, hsym])
+    · split at hlook <;> try contradiction
+      cases hlook; rename_i v₀ _ hpair; exact ih hpair (by simp [Val.containsSym, hsym])
+    · split at hlook <;> try contradiction
+      cases hlook; rename_i τ₁ hleft; exact ih hleft hsym
+    · split at hlook <;> try contradiction
+      cases hlook; rename_i τ₀ hright; exact ih hright hsym
+    · split at hlook <;> try contradiction
+      cases hlook; rename_i ℓ _ hbor; exact ih hbor hsym
+    · split at hlook <;> try contradiction
+      cases hlook; rename_i ℓ _ hloan; exact ih hloan hsym
+
+theorem containsValsSym_of_update {Ω Ω' : State} {h : Hole} {w : Val} {σ : SymId}
+    (hupd : Ω.update h w = some Ω') (hsym : Ω'.containsValsSym σ) :
+    w.containsSym σ = Bool.true ∨ Ω.containsValsSym σ := by
+  induction h generalizing w Ω' with
+  | id id' =>
+    simp only [State.update, Option.some.injEq] at hupd
+    subst hupd; exact containsValsSym_set hsym
+  | abs absId idx =>
+    simp only [State.update] at hupd
+    cases hA : Ω.findAbs? absId with
+    | none => rw [hA] at hupd; cases hupd
+    | some A =>
+      by_cases hidx : idx < A.vals.length
+      · simp only [hA, hidx, ↓reduceIte, Option.some.injEq] at hupd
+        subst hupd
+        rcases containsValsSym_updateAbsVals hsym with ⟨v, hv_mem, hv_sym⟩ | hΩ
+        · rcases List.mem_or_eq_of_mem_set hv_mem with hvA | rfl
+          · exact .inr (.inr ⟨A, List.mem_of_find?_eq_some hA, by
+              simp only [RegionAbs.containsValsSym, List.any_eq_true]
+              exact ⟨v, hvA, hv_sym⟩⟩)
+          · exact .inl hv_sym
+        · exact .inr hΩ
+      · simp [hA, hidx] at hupd
+  | step h δ ih =>
+    cases δ <;> simp only [State.update] at hupd
+    · split at hupd <;> try contradiction
+      rename_i v₀ v₁ hlook
+      rcases ih hupd hsym with hpair | hΩ
+      · simp only [Val.containsSym, Bool.or_eq_true] at hpair
+        rcases hpair with hw | hv₁
+        · exact .inl hw
+        · exact .inr (containsValsSym_of_lookup hlook (by simp [Val.containsSym, hv₁]))
+      · exact .inr hΩ
+    · split at hupd <;> try contradiction
+      rename_i v₀ v₁ hlook
+      rcases ih hupd hsym with hpair | hΩ
+      · simp only [Val.containsSym, Bool.or_eq_true] at hpair
+        rcases hpair with hv₀ | hw
+        · exact .inr (containsValsSym_of_lookup hlook (by simp [Val.containsSym, hv₀]))
         · exact .inl hw
       · exact .inr hΩ
     · split at hupd <;> try contradiction
@@ -1022,10 +1344,10 @@ theorem SemWF.of_update {E : LeanDev.ITree.Effect} {S : EnvStateITree E} {Ω' : 
     {h : Hole} {w : Val} (hwf : S.SemWF) (hupd : S.Ω.update h w = some Ω')
     (hw : ∀ σ, w.containsSym σ = Bool.true → ∃ dv, S.ρ.getVar (.sym σ) = some dv) :
     (S.stepTo Ω' S.ρ).SemWF where
-  sym_bound σ hnot := by
-    rcases containsSym_of_update hupd (Classical.not_not.mp hnot) with hws | hΩ
+  sym_bound σ hcon := by
+    rcases containsValsSym_of_update hupd hcon with hws | hΩ
     · exact hw σ hws
-    · exact hwf.sym_bound σ (fun hf => hf hΩ)
+    · exact hwf.sym_bound σ hΩ
   abs_bound B hB := by
     obtain ⟨A, hA, hid⟩ := abs_of_update hupd hB
     exact hid ▸ hwf.abs_bound A hA
@@ -1055,6 +1377,9 @@ theorem EvalValData.congr_sym {Ω : State} {ρ₀ ρ₁ : DataEnv} {v : Val} {dv
   | sym σ τ =>
     rw [hsym σ (hvin σ (by simp [Val.containsSym]))]
     exact .sym σ τ
+  | symB σ τ =>
+    rw [hsym σ (hvin σ (by simp [Val.containsSym]))]
+    exact .symB σ τ
   | pair _ _ ih₀ ih₁ =>
     exact .pair
       (ih₀ (fun σ h => hvin σ (by simp [Val.containsSym, h])))
@@ -1079,7 +1404,7 @@ theorem EvalValDefaultData.isSome_of_sym_bound {Ω : State} {ρ : DataEnv} {v : 
     dv?.isSome = Bool.true := by
   induction heval with
   | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | ignored _ => rfl
-  | sym σ _ =>
+  | sym σ _ | symB σ _ =>
     obtain ⟨dv, hdv⟩ := hsym σ (hvin σ (by simp [Val.containsSym]))
     simp [hdv]
   | pair _ _ ih₀ ih₁ =>
@@ -1102,6 +1427,7 @@ theorem EvalValDefaultData.of_evalValData_some {Ω : State} {ρ : DataEnv} {v : 
   | lit l => cases hout; exact .lit l
   | rawPtr bi off τ => cases hout; exact .rawPtr bi off τ
   | sym σ τ => exact .sym σ τ
+  | symB σ τ => exact .symB σ τ
   | @pair _ _ dv₀? dv₁? _ _ ih₀ ih₁ =>
     cases dv₀? with
     | none => simp [pairDataOpt] at hout
@@ -1136,6 +1462,8 @@ inductive ValLiveAgreeData : Val → DataVal → DataVal → Prop where
       ValLiveAgreeData (.rawPtr bi off τ) dv dv
   | sym (σ : SymId) (τ : Ty) (dv : DataVal) :
       ValLiveAgreeData (.sym σ τ) dv dv
+  | symB (σ : SymId) (τ : Ty) (dv : DataVal) :
+      ValLiveAgreeData (.symB σ τ) dv dv
   | pair {v₀ v₁ : Val} {a₀ b₀ a₁ b₁ : DataVal}
       (h₀ : ValLiveAgreeData v₀ a₀ a₁) (h₁ : ValLiveAgreeData v₁ b₀ b₁) :
       ValLiveAgreeData (.pair v₀ v₁) (.pair a₀ b₀) (.pair a₁ b₁)

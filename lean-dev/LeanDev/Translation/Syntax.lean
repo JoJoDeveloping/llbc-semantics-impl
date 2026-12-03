@@ -94,6 +94,10 @@ theorem toSymbolicTy_fstSize (τ : LeanDev.LLBC.Ty) :
     (toSymbolicTy τ).fstSize = τ.fstSize := by
   cases τ <;> simp [toSymbolicTy, Ty.fstSize, LeanDev.LLBC.Ty.fstSize]
 
+theorem toSymbolicTy_hasBorrows (τ : LeanDev.LLBC.Ty) :
+    (toSymbolicTy τ).hasBorrows = τ.hasBorrows := by
+  induction τ <;> simp [toSymbolicTy, Ty.hasBorrows, LeanDev.LLBC.Ty.hasBorrows, *]
+
 @[simp]
 theorem ofSymbolicTy_fstSize (τ : LeanDev.LLBCSharp.Ty) :
     (ofSymbolicTy τ).fstSize = τ.fstSize := by
@@ -345,7 +349,8 @@ def toSymbolicFunDecl (fd : LeanDev.LLBC.FunDecl) : LeanDev.LLBCSharp.FunDecl :=
     locals := fd.locals.map toSymbolicVarTy
     retVar := fd.retVar
     retTy := toSymbolicTy fd.retTy
-    body := toSymbolicStmt fd.body }
+    body := toSymbolicStmt fd.body
+    remSlotTys := fd.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map toSymbolicTy)) }
 
 /-- OfSymbolic a function declaration from `LeanDev.LLBCSharp` to `LeanDev.LLBC`. -/
 def ofSymbolicFunDecl (fd : LeanDev.LLBCSharp.FunDecl) : LeanDev.LLBC.FunDecl :=
@@ -355,13 +360,14 @@ def ofSymbolicFunDecl (fd : LeanDev.LLBCSharp.FunDecl) : LeanDev.LLBC.FunDecl :=
     locals := fd.locals.map ofSymbolicVarTy
     retVar := fd.retVar
     retTy := ofSymbolicTy fd.retTy
-    body := ofSymbolicStmt fd.body }
+    body := ofSymbolicStmt fd.body
+    remSlotTys := fd.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map ofSymbolicTy)) }
 
 @[simp]
 theorem ofSymbolicFunDecl_toSymbolicFunDecl (fd : LeanDev.LLBC.FunDecl) :
     ofSymbolicFunDecl (toSymbolicFunDecl fd) = fd := by
   cases fd
-  simp [toSymbolicFunDecl, ofSymbolicFunDecl, List.map_map, Function.comp_def]
+  simp [toSymbolicFunDecl, ofSymbolicFunDecl, List.map_map, Function.comp_def, ofSymbolicTy_toSymbolicTy]
 
 /-- ToSymbolic an `LLBC` program (`List FunDecl`) to an `LLBC#` program (for borrow checking). -/
 def toSymbolicProg (prog : LeanDev.LLBC.Prog) : LeanDev.LLBCSharp.Prog :=

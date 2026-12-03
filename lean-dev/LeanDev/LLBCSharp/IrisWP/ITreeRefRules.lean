@@ -89,10 +89,10 @@ theorem holeToITreeState_isSome_of_readHoleStateData {E : Effect} {Ω : State} {
   | some w =>
     rw [hst] at he
     cases w with
-    | sym σ τ => exact ⟨_, rfl⟩
+    | sym σ τ | symB σ τ => exact ⟨_, rfl⟩
     | borrowMut ℓ w' =>
       cases w' with
-      | sym σ τ => exact ⟨_, rfl⟩
+      | sym σ τ | symB σ τ => exact ⟨_, rfl⟩
       | _ => exact evalHoleITree_isSome_of_evalHolePrevData (E := E) he
     | bot τ | loanMut ℓ τ => cases he
     | _ => exact evalHoleITree_isSome_of_evalHolePrevData (E := E) he
@@ -108,10 +108,10 @@ theorem holeToITreeState_eq_ret {E : Effect} {Ω : State} {h : Hole}
   | some w =>
     rw [hst] at hf he
     cases w with
-    | sym σ τ => cases hf; simp [SemEnv.getVar, he]
+    | sym σ τ | symB σ τ => cases hf; simp [SemEnv.getVar, he]
     | borrowMut ℓ w' =>
       cases w' with
-      | sym σ τ => cases hf; simp [SemEnv.getVar, he]
+      | sym σ τ | symB σ τ => cases hf; simp [SemEnv.getVar, he]
       | _ => exact evalHoleITree_eq_ret hf he
     | bot τ | loanMut ℓ τ => cases he
     | _ => exact evalHoleITree_eq_ret hf he
@@ -123,7 +123,7 @@ theorem TranslateValITree_eq_ret {E : Effect} {Ω : State} {v : Val}
     f ρ = ITree.ret dv := by
   induction ht generalizing dv with
   | lit l | rawPtr bi off τ | bot τ | loanMut ℓ τ | ignored τ => cases he; rfl
-  | sym σ τ =>
+  | sym σ τ | symB σ τ =>
     generalize hopt : (some dv : Option DataVal) = opt at he
     cases he
     simp [SemEnv.getVar, ← hopt]
@@ -280,6 +280,7 @@ theorem valLiveAgreeData_of_evalValDefaultData {Ω : State} {ρ : DataEnv} {v : 
   | lit l => cases hopt; exact .lit l _
   | rawPtr bi off τ => cases hopt; exact .rawPtr bi off τ _
   | sym σ τ => exact .sym σ τ _
+  | symB σ τ => exact .symB σ τ _
   | pair he₀ he₁ ih₀ ih₁ =>
     rename_i dv₀? dv₁?
     cases dv₀? <;> cases dv₁? <;> simp [pairDataOpt] at hopt
@@ -313,7 +314,7 @@ theorem bindValSymsValITree_eq_semEnv_left {E : Effect} {R : Type} {v : Val}
     (k : ContITree E R) (ρ : SemEnv E) :
     bindValSymsValITree v dv k ρ = k (SemEnv.bindValSyms v dv ρ) := by
   induction hag generalizing k ρ with
-  | sym σ τ dv =>
+  | sym σ τ dv | symB σ τ dv =>
     rw [bindValSymsValITree.eq_def]
     simp only [SemEnv.bindValSyms, SemEnv.setVar]
     rw [bindValSymsData.eq_def]
@@ -406,7 +407,7 @@ theorem reconstructBorrowedValITree_eq_ret_left {E : Effect} {v : Val} {dv dv' :
     rw [reconstructBorrowedValITree.eq_def, reconstructBorrowedData]; exact ih
   | loanShr ℓ h ih =>
     rw [reconstructBorrowedValITree.eq_def, reconstructBorrowedData]; exact ih
-  | lit | rawPtr | sym | borrowShr | borrowRes | bot | loanMut | ignored =>
+  | lit | rawPtr | sym | symB | borrowShr | borrowRes | bot | loanMut | ignored =>
     rw [reconstructBorrowedValITree.eq_def]; rfl
 
 theorem reconstructBorrowedValITree_eq_ret {E : Effect} {v : Val} {dv : DataVal}
@@ -440,7 +441,7 @@ theorem extractBorrowsMutITree_eq_ret_left {E : Effect} {v : Val} {dv dv' : Data
     rw [extractBorrowsMutITree.eq_def, extractBorrowsMutData]; exact ih
   | loanShr ℓ h ih =>
     rw [extractBorrowsMutITree.eq_def, extractBorrowsMutData]; exact ih
-  | lit | rawPtr | sym | borrowShr | borrowRes | bot | loanMut | ignored =>
+  | lit | rawPtr | sym | symB | borrowShr | borrowRes | bot | loanMut | ignored =>
     rw [extractBorrowsMutITree.eq_def]; rfl
 
 theorem extractBorrowsMutITree_eq_ret {E : Effect} {v : Val} {dv : DataVal}
@@ -473,7 +474,7 @@ theorem extractBorrowsMutData_length_left {v : Val} {dv dv' : DataVal}
     rw [extractBorrowsMutData]
     conv => rhs; rw [Val.activeBorrowsMutI.eq_def]
     exact ih
-  | lit | rawPtr | sym | borrowShr | borrowRes | bot | loanMut | ignored =>
+  | lit | rawPtr | sym | symB | borrowShr | borrowRes | bot | loanMut | ignored =>
     conv => rhs; rw [Val.activeBorrowsMutI.eq_def]
     rfl
 
@@ -560,6 +561,27 @@ theorem synthesizeToAbsMutBorrowITree_eq_ret {E : Effect} {R : Type}
   funext inVals
   rw [reconstructBorrowedValITree_eq_ret hag _, ITree.bind_ret]
 
+theorem synthesizeToAbsSymBITree_eq {E : Effect} {R : Type}
+    {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {τ : Ty} {absId : AbsId}
+    {k : ContITree E R} {ρ : SemEnv E} {dv_u : DataVal}
+    (hm : m_u ρ = ITree.ret dv_u) :
+    synthesizeToAbsSymBITree m_u τ absId k ρ =
+      k (ρ.setBack absId fun _ =>
+        ITree.ret (τ.distinctRegions.filterMap (fun r => symGiveBackData? [r] τ dv_u))) := by
+  simp only [synthesizeToAbsSymBITree, hm, ITree.bind_ret]
+
+theorem symGiveBackData_filterMap_length (rs : List RegionVar) (σ : SymId) (τ : Ty)
+    (dv : DataVal) :
+    (rs.filterMap (fun r => symGiveBackData? [r] τ dv)).length =
+      ((rs.map (fun r => AbsProj.projBorrows σ τ [r])).filterMap
+        AbsProj.projBorrowsSlotData?).length := by
+  induction rs with
+  | nil => rfl
+  | cons r rs ih =>
+    simp only [List.map_cons, List.filterMap_cons, AbsProj.projBorrowsSlotData?]
+    have hsome := symGiveBackData?_isSome [r] τ dv
+    cases hs : symGiveBackData? [r] τ dv <;> cases hg : giveBackDataTy? [r] τ <;> simp_all
+
 theorem ToAbsITree_exec_backs {E : Effect} {R : Type}
     {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {v : Val} {As : List RegionAbs}
     {k k_out : ContITree E R} {ρ : SemEnv E} {dv_u : DataVal}
@@ -609,6 +631,12 @@ theorem ToAbsITree_exec_backs {E : Effect} {R : Type}
     · intro A hA; simp only [List.mem_singleton] at hA; subst hA
       refine ⟨_, by simp [SemEnv.getBack_setBack]; rfl, fun inVals => ?_⟩
       exact ⟨_, by rw [reconstructBorrowedValITree_eq_ret hag' _, ITree.bind_ret]⟩
+  | symB absId regions σ τ _ _ =>
+    refine ⟨ρ.setBack absId _, synthesizeToAbsSymBITree_eq (hm ρ rfl), rfl, ?_, ?_⟩
+    · intro a ha; simp only [List.map_cons, List.map_nil, List.mem_singleton] at ha
+      simp [SemEnv.getBack_setBack, ha]
+    · intro A hA; simp only [List.mem_singleton] at hA; subst hA
+      exact ⟨_, by simp [SemEnv.getBack_setBack]; rfl, fun _ => ⟨_, rfl⟩⟩
   | sumLeft _ ih =>
     rcases valLiveAgree_inv_left hag with ⟨dv', rfl, hag'⟩
     exact ih (fun ρ_cur hvars => by simp [hm ρ_cur hvars]) hag'
@@ -690,20 +718,109 @@ theorem ToAbsITree_mutBorrow_getBack {E : Effect} {R : Type}
   refine ⟨synthesizeToAbsMutBorrowITree_eq_ret hm hag, ?_⟩
   simp [SemEnv.getBack_setBack]
 
+theorem ToAbsITree_symB_getBack {E : Effect} {R : Type}
+    {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {absId : AbsId}
+    {τ : Ty} {k : ContITree E R} {ρ : SemEnv E} {dv_u : DataVal}
+    (hm : m_u ρ = ITree.ret dv_u) :
+    let outVals := τ.distinctRegions.filterMap (fun r => symGiveBackData? [r] τ dv_u)
+    let ρ' := ρ.setBack absId fun _ => ITree.ret outVals
+    synthesizeToAbsSymBITree m_u τ absId k ρ = k ρ' ∧
+      ρ'.getBack absId = some fun _ => ITree.ret outVals := by
+  refine ⟨synthesizeToAbsSymBITree_eq hm, ?_⟩
+  simp [SemEnv.getBack_setBack]
+
+theorem cancelProjOutTable_projs_nil_left (A₀ A₁ : RegionAbs) (h : A₀.projs = [])
+    (outTable₁ : List ((SlotKey × DataTy) × DataVal)) :
+    cancelProjOutTable A₀ A₁ outTable₁ = [] := by
+  simp [cancelProjOutTable, h]
+
+theorem cancelProjOutTable_projs_nil_right (A₀ A₁ : RegionAbs) (h : A₁.projs = [])
+    (outTable₁ : List ((SlotKey × DataTy) × DataVal)) :
+    cancelProjOutTable A₀ A₁ outTable₁ = [] := by
+  simp only [cancelProjOutTable, h, List.findSome?_nil]
+  rw [List.filterMap_eq_nil_iff]
+  intro p _
+  cases p <;> simp <;> split <;> rfl
+
+theorem mem_cancelProjOutTable_is_symProj {A₀ A₁ : RegionAbs}
+    {outTable₁ : List ((SlotKey × DataTy) × DataVal)}
+    {p : (SlotKey × DataTy) × DataVal}
+    (hp : p ∈ cancelProjOutTable A₀ A₁ outTable₁) :
+    ∃ σ R, p.1.1 = .symProj σ R := by
+  simp only [cancelProjOutTable, List.mem_filterMap] at hp
+  rcases hp with ⟨proj, _, hproj⟩
+  cases proj with
+  | projLoans σ τ R =>
+    simp only at hproj
+    cases hg : giveBackDataTy? R τ with
+    | none => simp [hg] at hproj
+    | some dty =>
+      simp only [hg] at hproj
+      split at hproj
+      · cases hproj; exact ⟨σ, R, rfl⟩
+      · cases hproj
+  | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    cases hproj
+
+theorem lookupSlotDataVal_append_of_forall_ne
+    (xs ys : List ((SlotKey × DataTy) × DataVal)) (p : SlotKey × DataTy)
+    (hne : ∀ q ∈ xs, q.1 ≠ p) :
+    lookupSlotDataVal (xs ++ ys) p = lookupSlotDataVal ys p := by
+  simp only [lookupSlotDataVal, List.findSome?_append]
+  have hnone : xs.findSome? (fun (q, dv) => if q == p then some dv else none) = none := by
+    rw [List.findSome?_eq_none_iff]
+    intro q hq
+    have hqne := hne q hq
+    simp [hqne]
+  rw [hnone]
+  rfl
+
+theorem lookupSlotDataVal_cancelProjOutTable_loan (A₀ A₁ : RegionAbs)
+    (outTable₁ tbl : List ((SlotKey × DataTy) × DataVal)) (ℓ : Loan) (dty : DataTy) :
+    lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ tbl) (.loan ℓ, dty) =
+      lookupSlotDataVal tbl (.loan ℓ, dty) := by
+  apply lookupSlotDataVal_append_of_forall_ne
+  intro q hq hEq
+  obtain ⟨σ, R, hsym⟩ := mem_cancelProjOutTable_is_symProj hq
+  rw [hEq] at hsym
+  cases hsym
+
+theorem lookupSlotDataVal_map_loan (keys : List (Loan × DataTy)) (vals : List DataVal)
+    (ℓ : Loan) (dty : DataTy) :
+    lookupSlotDataVal ((keys.map fun (ℓ', τ') => (.loan ℓ', τ')).zip vals) (.loan ℓ, dty) =
+      lookupLoanDataVal (keys.zip vals) (ℓ, dty) := by
+  simp only [lookupSlotDataVal, lookupLoanDataVal]
+  suffices h :
+      ((keys.map fun (ℓ', τ') => (SlotKey.loan ℓ', τ')).zip vals).findSome?
+        (fun (q, dv) => if q == (SlotKey.loan ℓ, dty) then some dv else none) =
+      (keys.zip vals).findSome? (fun (q, dv) => if q == (ℓ, dty) then some dv else none) by
+    rw [h]
+  induction keys generalizing vals with
+  | nil => simp
+  | cons hd tl ih =>
+    cases vals with
+    | nil => simp
+    | cons v vs =>
+      rcases hd with ⟨ℓ', τ'⟩
+      simp only [List.map_cons, List.zip_cons_cons, List.findSome?_cons]
+      by_cases h₁ : ℓ' = ℓ <;> by_cases h₂ : τ' = dty <;> simp [h₁, h₂] <;>
+        simpa using ih vs
+
 theorem synthesizeMergeAbsITree_eq {E : Effect} {R : Type}
     (A₀ A₁ A : RegionAbs) (k : ContITree E R) (ρ : SemEnv E)
     {back₁ back₀ : BackClosure E}
     (h₁ : ρ.getBack A₁.absId = some back₁) (h₀ : ρ.getBack A₀.absId = some back₀) :
     synthesizeMergeAbsITree A₀ A₁ A k ρ =
       k (ρ.setBack A.absId fun inVals =>
-        let inTable := A.loansMutData.zip inVals
-        let argsFor₁ := A₁.loansMutData.map (lookupLoanDataVal inTable)
+        let inTable := A.inSlotData.zip inVals
+        let argsFor₁ := A₁.inSlotData.map (lookupSlotDataVal inTable)
         (back₁ argsFor₁).bind fun outVals₁ =>
-          let outTable₁ := A₁.borrowsMutData.zip outVals₁
-          let argsFor₀ := A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable))
+          let outTable₁ := A₁.outSlotData.zip outVals₁
+          let argsFor₀ := A₀.inSlotData.map
+            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable))
           (back₀ argsFor₀).bind fun outVals₀ =>
-            let outTable₀ := A₀.borrowsMutData.zip outVals₀
-            ITree.ret (A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁)))) := by
+            let outTable₀ := A₀.outSlotData.zip outVals₀
+            ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))) := by
   simp only [synthesizeMergeAbsITree, h₁, h₀]
 
 theorem MergeAbsITree_eq {E : Effect} {R : Type}
@@ -712,29 +829,47 @@ theorem MergeAbsITree_eq {E : Effect} {R : Type}
     (h₁ : ρ.getBack A₁.absId = some back₁) (h₀ : ρ.getBack A₀.absId = some back₀) :
     k_out ρ =
       k (ρ.setBack A.absId fun inVals =>
-        let inTable := A.loansMutData.zip inVals
-        let argsFor₁ := A₁.loansMutData.map (lookupLoanDataVal inTable)
+        let inTable := A.inSlotData.zip inVals
+        let argsFor₁ := A₁.inSlotData.map (lookupSlotDataVal inTable)
         (back₁ argsFor₁).bind fun outVals₁ =>
-          let outTable₁ := A₁.borrowsMutData.zip outVals₁
-          let argsFor₀ := A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable))
+          let outTable₁ := A₁.outSlotData.zip outVals₁
+          let argsFor₀ := A₀.inSlotData.map
+            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable))
           (back₀ argsFor₀).bind fun outVals₀ =>
-            let outTable₀ := A₀.borrowsMutData.zip outVals₀
-            ITree.ret (A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁)))) := by
+            let outTable₀ := A₀.outSlotData.zip outVals₀
+            ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))) := by
   cases hm
   exact synthesizeMergeAbsITree_eq A₀ A₁ A k ρ h₁ h₀
 
 theorem synthesizeAbsPermITree_eq {E : Effect} {R : Type}
     (A : RegionAbs) (vals' : List Val) (k : ContITree E R) (ρ : SemEnv E)
     {backA : BackClosure E} (hA : ρ.getBack A.absId = some backA) :
-    let A' : RegionAbs := { absId := A.absId, regions := A.regions, vals := vals' }
+    let A' : RegionAbs := { A with vals := vals' }
     synthesizeAbsPermITree A vals' k ρ =
       k (ρ.setBack A.absId fun inVals' =>
-        let inTable' := A'.loansMutData.zip inVals'
-        let argsForA := A.loansMutData.map (lookupLoanDataVal inTable')
+        let inTable' := A'.inSlotData.zip inVals'
+        let argsForA := A.inSlotData.map (lookupSlotDataVal inTable') ++ inVals'.drop A'.inSlotData.length
         (backA argsForA).bind fun outVals =>
-          let outTable := A.borrowsMutData.zip outVals
-          ITree.ret (A'.borrowsMutData.map (lookupLoanDataVal outTable))) := by
+          let outTable := A.outSlotData.zip outVals
+          ITree.ret (A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length)) := by
   simp only [synthesizeAbsPermITree, hA]
+
+theorem synthesizeAbsPermProjsITree_eq {E : Effect} {R : Type}
+    (A : RegionAbs) (projs' : List AbsProj) (k : ContITree E R) (ρ : SemEnv E)
+    {backA : BackClosure E} (hA : ρ.getBack A.absId = some backA) :
+    let A' : RegionAbs := { A with projs := projs' }
+    let inSlots := A.inSlotData ++ A.pendingProjLoansData
+    let inSlots' := A'.inSlotData ++ A'.pendingProjLoansData
+    let outSlots := A.outSlotData ++ A.pendingProjBorrowsData
+    let outSlots' := A'.outSlotData ++ A'.pendingProjBorrowsData
+    synthesizeAbsPermProjsITree A projs' k ρ =
+      k (ρ.setBack A.absId fun inVals' =>
+        let inTable' := inSlots'.zip inVals'
+        let argsForA := inSlots.map (lookupSlotDataVal inTable') ++ inVals'.drop inSlots'.length
+        (backA argsForA).bind fun outVals =>
+          let outTable := outSlots.zip outVals
+          ITree.ret (outSlots'.map (lookupSlotDataVal outTable) ++ outVals.drop outSlots.length)) := by
+  simp only [synthesizeAbsPermProjsITree, hA]
 
 theorem synthesizeMergeAbsITree_eq_ret {E : Effect} {R : Type}
     (A₀ A₁ A : RegionAbs) (k : ContITree E R) (ρ : SemEnv E)
@@ -743,12 +878,13 @@ theorem synthesizeMergeAbsITree_eq_ret {E : Effect} {R : Type}
     (hf₁ : ∀ xs, back₁ xs = ITree.ret (f₁ xs)) (hf₀ : ∀ xs, back₀ xs = ITree.ret (f₀ xs)) :
     synthesizeMergeAbsITree A₀ A₁ A k ρ =
       k (ρ.setBack A.absId fun inVals =>
-        let inTable := A.loansMutData.zip inVals
-        let outVals₁ := f₁ (A₁.loansMutData.map (lookupLoanDataVal inTable))
-        let outTable₁ := A₁.borrowsMutData.zip outVals₁
-        let outVals₀ := f₀ (A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable)))
-        let outTable₀ := A₀.borrowsMutData.zip outVals₀
-        ITree.ret (A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁)))) := by
+        let inTable := A.inSlotData.zip inVals
+        let outVals₁ := f₁ (A₁.inSlotData.map (lookupSlotDataVal inTable))
+        let outTable₁ := A₁.outSlotData.zip outVals₁
+        let outVals₀ := f₀ (A₀.inSlotData.map
+          (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable)))
+        let outTable₀ := A₀.outSlotData.zip outVals₀
+        ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))) := by
   rw [synthesizeMergeAbsITree_eq A₀ A₁ A k ρ h₁ h₀]
   congr 1; congr 1; funext inVals
   simp [hf₁, hf₀]
@@ -760,12 +896,13 @@ theorem MergeAbsITree_eq_ret {E : Effect} {R : Type}
     (hf₁ : ∀ xs, back₁ xs = ITree.ret (f₁ xs)) (hf₀ : ∀ xs, back₀ xs = ITree.ret (f₀ xs)) :
     k_out ρ =
       k (ρ.setBack A.absId fun inVals =>
-        let inTable := A.loansMutData.zip inVals
-        let outVals₁ := f₁ (A₁.loansMutData.map (lookupLoanDataVal inTable))
-        let outTable₁ := A₁.borrowsMutData.zip outVals₁
-        let outVals₀ := f₀ (A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable)))
-        let outTable₀ := A₀.borrowsMutData.zip outVals₀
-        ITree.ret (A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁)))) := by
+        let inTable := A.inSlotData.zip inVals
+        let outVals₁ := f₁ (A₁.inSlotData.map (lookupSlotDataVal inTable))
+        let outTable₁ := A₁.outSlotData.zip outVals₁
+        let outVals₀ := f₀ (A₀.inSlotData.map
+          (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable)))
+        let outTable₀ := A₀.outSlotData.zip outVals₀
+        ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))) := by
   cases hm
   exact synthesizeMergeAbsITree_eq_ret A₀ A₁ A k ρ h₁ h₀ hf₁ hf₀
 
@@ -773,16 +910,56 @@ theorem synthesizeAbsPermITree_eq_ret {E : Effect} {R : Type}
     (A : RegionAbs) (vals' : List Val) (k : ContITree E R) (ρ : SemEnv E)
     {backA : BackClosure E} {fA : List DataVal → List DataVal}
     (hA : ρ.getBack A.absId = some backA) (hfA : ∀ xs, backA xs = ITree.ret (fA xs)) :
-    let A' : RegionAbs := { absId := A.absId, regions := A.regions, vals := vals' }
+    let A' : RegionAbs := { A with vals := vals' }
     synthesizeAbsPermITree A vals' k ρ =
       k (ρ.setBack A.absId fun inVals' =>
-        let inTable' := A'.loansMutData.zip inVals'
-        let outVals := fA (A.loansMutData.map (lookupLoanDataVal inTable'))
-        let outTable := A.borrowsMutData.zip outVals
-        ITree.ret (A'.borrowsMutData.map (lookupLoanDataVal outTable))) := by
+        let inTable' := A'.inSlotData.zip inVals'
+        let outVals := fA (A.inSlotData.map (lookupSlotDataVal inTable') ++ inVals'.drop A'.inSlotData.length)
+        let outTable := A.outSlotData.zip outVals
+        ITree.ret (A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length)) := by
   rw [synthesizeAbsPermITree_eq A vals' k ρ hA]
   congr 1; congr 1; funext inVals'
   simp [hfA]
+
+theorem RegionAbs.inSlotData_eq_nil_of_empty {A : RegionAbs}
+    (hempty : A.vals = [] ∧ A.projs = []) : A.inSlotData = [] := by
+  simp [RegionAbs.inSlotData, RegionAbs.loansMutData, hempty.1, hempty.2]
+
+theorem RegionAbs.outSlotData_eq_nil_of_empty {A : RegionAbs}
+    (hempty : A.vals = [] ∧ A.projs = []) : A.outSlotData = [] := by
+  simp [RegionAbs.outSlotData, RegionAbs.borrowsMutData, hempty.1, hempty.2]
+
+theorem synthesizeToAbsWithBorrowsITree_eq {E : Effect} {R : Type}
+    (σ : SymId) (τ : Ty) (absId : AbsId) (v : Val) (As : List RegionAbs)
+    {f_v : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {k_r : ContITree E R}
+    {ρ : SemEnv E} {dv : DataVal}
+    (hf : f_v ρ = ITree.ret dv) (regions : List RegionVar := []) :
+    let A_helper : RegionAbs :=
+      { absId := absId
+        regions := regions
+        vals := As.flatMap RegionAbs.vals
+        projs := As.flatMap RegionAbs.projs ++ τ.distinctRegions.map (fun r => .projLoans σ τ [r]) }
+    synthesizeToAbsWithBorrowsITree σ τ absId v As f_v k_r regions ρ =
+      k_r ((ρ.setVar (.sym σ) dv).setBack absId fun inVals =>
+        let inTable := A_helper.inSlotData.zip inVals
+        let regVals := τ.distinctRegions.filterMap fun r =>
+          match giveBackDataTy? [r] τ with
+          | some dty => some (r, lookupSlotDataVal inTable (.symProj σ [r], dty))
+          | none => none
+        match collectHelperOutTable regVals v τ with
+        | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
+        | none => ITree.panic) := by
+  simp only [synthesizeToAbsWithBorrowsITree, hf, ITree.bind_ret]
+  rfl
+
+theorem substSymBITree_eq {E : Effect} {R : Type}
+    {σ_new σ_old : SymId} {k_r : ContITree E R} {ρ : SemEnv E} {dv : DataVal}
+    (hlook : ρ.getVar (.sym σ_old) = some dv) :
+    (match ρ.getVar (.sym σ_old) with
+      | some dv => k_r (ρ.setVar (.sym σ_new) dv)
+      | none => k_r ρ) =
+      k_r (ρ.setVar (.sym σ_new) dv) := by
+  simp [hlook]
 
 end AbsSynthRules
 
@@ -888,6 +1065,17 @@ theorem wpWith_toAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc G
   rcases ToAbsITree_exec ht hm hag with ⟨ρ', hk, hvars, hpres, hbacks⟩
   exact ⟨ρ', wpWith_eval_ret MSpecs M Φ_panic hk Φ, hvars, hpres, hbacks⟩
 
+theorem wpWith_synthesizeToAbsSymBITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    {m_u : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {τ : Ty} {absId : AbsId}
+    {k : ContITree E R} {ρ : SemEnv E} {dv_u : DataVal} (Φ : R → IProp GF)
+    (hm : m_u ρ = ITree.ret dv_u) :
+    wpWith MSpecs M Φ_panic (synthesizeToAbsSymBITree m_u τ absId k ρ) Φ =
+      wpWith MSpecs M Φ_panic
+        (k (ρ.setBack absId fun _ =>
+          ITree.ret (τ.distinctRegions.filterMap (fun r => symGiveBackData? [r] τ dv_u)))) Φ :=
+  wpWith_eval_ret MSpecs M Φ_panic (synthesizeToAbsSymBITree_eq hm) Φ
+
 theorem wpWith_synthesizeMergeAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
     (A₀ A₁ A : RegionAbs) (k : ContITree E R) (ρ : SemEnv E) (Φ : R → IProp GF)
@@ -896,14 +1084,15 @@ theorem wpWith_synthesizeMergeAbsITree {hlc : HasLC} {GF : BundledGFunctors} [In
     wpWith MSpecs M Φ_panic (synthesizeMergeAbsITree A₀ A₁ A k ρ) Φ =
       wpWith MSpecs M Φ_panic
         (k (ρ.setBack A.absId fun inVals =>
-          let inTable := A.loansMutData.zip inVals
-          let argsFor₁ := A₁.loansMutData.map (lookupLoanDataVal inTable)
+          let inTable := A.inSlotData.zip inVals
+          let argsFor₁ := A₁.inSlotData.map (lookupSlotDataVal inTable)
           (back₁ argsFor₁).bind fun outVals₁ =>
-            let outTable₁ := A₁.borrowsMutData.zip outVals₁
-            let argsFor₀ := A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable))
+            let outTable₁ := A₁.outSlotData.zip outVals₁
+            let argsFor₀ := A₀.inSlotData.map
+              (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable))
             (back₀ argsFor₀).bind fun outVals₀ =>
-              let outTable₀ := A₀.borrowsMutData.zip outVals₀
-              ITree.ret (A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁)))))
+              let outTable₀ := A₀.outSlotData.zip outVals₀
+              ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))))
         Φ :=
   wpWith_eval_ret MSpecs M Φ_panic (synthesizeMergeAbsITree_eq A₀ A₁ A k ρ h₁ h₀) Φ
 
@@ -911,15 +1100,15 @@ theorem wpWith_synthesizeAbsPermITree {hlc : HasLC} {GF : BundledGFunctors} [Inv
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
     (A : RegionAbs) (vals' : List Val) (k : ContITree E R) (ρ : SemEnv E) (Φ : R → IProp GF)
     {backA : BackClosure E} (hA : ρ.getBack A.absId = some backA) :
-    let A' : RegionAbs := { absId := A.absId, regions := A.regions, vals := vals' }
+    let A' : RegionAbs := { A with vals := vals' }
     wpWith MSpecs M Φ_panic (synthesizeAbsPermITree A vals' k ρ) Φ =
       wpWith MSpecs M Φ_panic
         (k (ρ.setBack A.absId fun inVals' =>
-          let inTable' := A'.loansMutData.zip inVals'
-          let argsForA := A.loansMutData.map (lookupLoanDataVal inTable')
+          let inTable' := A'.inSlotData.zip inVals'
+          let argsForA := A.inSlotData.map (lookupSlotDataVal inTable') ++ inVals'.drop A'.inSlotData.length
           (backA argsForA).bind fun outVals =>
-            let outTable := A.borrowsMutData.zip outVals
-            ITree.ret (A'.borrowsMutData.map (lookupLoanDataVal outTable))))
+            let outTable := A.outSlotData.zip outVals
+            ITree.ret (A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length)))
         Φ :=
   wpWith_eval_ret MSpecs M Φ_panic (synthesizeAbsPermITree_eq A vals' k ρ hA) Φ
 
@@ -931,14 +1120,15 @@ theorem wpWith_mergeAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hl
     wpWith MSpecs M Φ_panic (k_out ρ) Φ =
       wpWith MSpecs M Φ_panic
         (k (ρ.setBack A.absId fun inVals =>
-          let inTable := A.loansMutData.zip inVals
-          let argsFor₁ := A₁.loansMutData.map (lookupLoanDataVal inTable)
+          let inTable := A.inSlotData.zip inVals
+          let argsFor₁ := A₁.inSlotData.map (lookupSlotDataVal inTable)
           (back₁ argsFor₁).bind fun outVals₁ =>
-            let outTable₁ := A₁.borrowsMutData.zip outVals₁
-            let argsFor₀ := A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable))
+            let outTable₁ := A₁.outSlotData.zip outVals₁
+            let argsFor₀ := A₀.inSlotData.map
+              (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable))
             (back₀ argsFor₀).bind fun outVals₀ =>
-              let outTable₀ := A₀.borrowsMutData.zip outVals₀
-              ITree.ret (A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁)))))
+              let outTable₀ := A₀.outSlotData.zip outVals₀
+              ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))))
         Φ :=
   wpWith_eval_ret MSpecs M Φ_panic (MergeAbsITree_eq hm h₁ h₀) Φ
 
@@ -951,12 +1141,13 @@ theorem wpWith_synthesizeMergeAbsITree_ret {hlc : HasLC} {GF : BundledGFunctors}
     wpWith MSpecs M Φ_panic (synthesizeMergeAbsITree A₀ A₁ A k ρ) Φ =
       wpWith MSpecs M Φ_panic
         (k (ρ.setBack A.absId fun inVals =>
-          let inTable := A.loansMutData.zip inVals
-          let outVals₁ := f₁ (A₁.loansMutData.map (lookupLoanDataVal inTable))
-          let outTable₁ := A₁.borrowsMutData.zip outVals₁
-          let outVals₀ := f₀ (A₀.loansMutData.map (lookupLoanDataVal (outTable₁ ++ inTable)))
-          let outTable₀ := A₀.borrowsMutData.zip outVals₀
-          ITree.ret (A.borrowsMutData.map (lookupLoanDataVal (outTable₀ ++ outTable₁)))))
+          let inTable := A.inSlotData.zip inVals
+          let outVals₁ := f₁ (A₁.inSlotData.map (lookupSlotDataVal inTable))
+          let outTable₁ := A₁.outSlotData.zip outVals₁
+          let outVals₀ := f₀ (A₀.inSlotData.map
+            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁ ++ inTable)))
+          let outTable₀ := A₀.outSlotData.zip outVals₀
+          ITree.ret (A.outSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁)))))
         Φ :=
   wpWith_eval_ret MSpecs M Φ_panic (synthesizeMergeAbsITree_eq_ret A₀ A₁ A k ρ h₁ h₀ hf₁ hf₀) Φ
 
@@ -966,16 +1157,83 @@ theorem wpWith_synthesizeAbsPermITree_ret {hlc : HasLC} {GF : BundledGFunctors}
     (ρ : SemEnv E) (Φ : R → IProp GF) {backA : BackClosure E}
     {fA : List DataVal → List DataVal} (hA : ρ.getBack A.absId = some backA)
     (hfA : ∀ xs, backA xs = ITree.ret (fA xs)) :
-    let A' : RegionAbs := { absId := A.absId, regions := A.regions, vals := vals' }
+    let A' : RegionAbs := { A with vals := vals' }
     wpWith MSpecs M Φ_panic (synthesizeAbsPermITree A vals' k ρ) Φ =
       wpWith MSpecs M Φ_panic
         (k (ρ.setBack A.absId fun inVals' =>
-          let inTable' := A'.loansMutData.zip inVals'
-          let outVals := fA (A.loansMutData.map (lookupLoanDataVal inTable'))
-          let outTable := A.borrowsMutData.zip outVals
-          ITree.ret (A'.borrowsMutData.map (lookupLoanDataVal outTable))))
+          let inTable' := A'.inSlotData.zip inVals'
+          let outVals := fA (A.inSlotData.map (lookupSlotDataVal inTable') ++ inVals'.drop A'.inSlotData.length)
+          let outTable := A.outSlotData.zip outVals
+          ITree.ret (A'.outSlotData.map (lookupSlotDataVal outTable) ++ outVals.drop A.outSlotData.length)))
         Φ :=
   wpWith_eval_ret MSpecs M Φ_panic (synthesizeAbsPermITree_eq_ret A vals' k ρ hA hfA) Φ
+
+theorem wpWith_synthesizeToAbsWithBorrowsITree {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
+    (Φ_panic : IProp GF) (σ : SymId) (τ : Ty) (absId : AbsId) (v : Val) (As : List RegionAbs)
+    {f_v : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {k_r : ContITree E R}
+    {ρ : SemEnv E} {dv : DataVal} (Φ : R → IProp GF)
+    (hf : f_v ρ = ITree.ret dv) (regions : List RegionVar := []) :
+    let A_helper : RegionAbs :=
+      { absId := absId
+        regions := regions
+        vals := As.flatMap RegionAbs.vals
+        projs := As.flatMap RegionAbs.projs ++ τ.distinctRegions.map (fun r => .projLoans σ τ [r]) }
+    wpWith MSpecs M Φ_panic (synthesizeToAbsWithBorrowsITree σ τ absId v As f_v k_r regions ρ) Φ =
+      wpWith MSpecs M Φ_panic
+        (k_r ((ρ.setVar (.sym σ) dv).setBack absId fun inVals =>
+          let inTable := A_helper.inSlotData.zip inVals
+          let regVals := τ.distinctRegions.filterMap fun r =>
+            match giveBackDataTy? [r] τ with
+            | some dty => some (r, lookupSlotDataVal inTable (.symProj σ [r], dty))
+            | none => none
+          match collectHelperOutTable regVals v τ with
+          | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
+          | none => ITree.panic))
+        Φ :=
+  wpWith_eval_ret MSpecs M Φ_panic (synthesizeToAbsWithBorrowsITree_eq σ τ absId v As hf regions) Φ
+
+theorem wpWith_synthesizeToAbsWithBorrowsITree_of_holeOrVal {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
+    (Φ_panic : IProp GF) {Ω : State} {h : Hole} (σ : SymId) (τ : Ty) (absId : AbsId)
+    (v : Val) (As : List RegionAbs)
+    {f_v : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {k_r : ContITree E R}
+    {ρ : SemEnv E} {dv : DataVal} (Φ : R → IProp GF)
+    (hov : HoleOrValITree (E := E) Ω h v f_v)
+    (he : match holeToITreeState (E := E) Ω h with
+      | some _ => readHoleStateData? Ω ρ.vars h = some dv
+      | none => EvalValDefaultData Ω ρ.vars v (some dv))
+    (regions : List RegionVar := []) :
+    let A_helper : RegionAbs :=
+      { absId := absId
+        regions := regions
+        vals := As.flatMap RegionAbs.vals
+        projs := As.flatMap RegionAbs.projs ++ τ.distinctRegions.map (fun r => .projLoans σ τ [r]) }
+    wpWith MSpecs M Φ_panic (synthesizeToAbsWithBorrowsITree σ τ absId v As f_v k_r regions ρ) Φ =
+      wpWith MSpecs M Φ_panic
+        (k_r ((ρ.setVar (.sym σ) dv).setBack absId fun inVals =>
+          let inTable := A_helper.inSlotData.zip inVals
+          let regVals := τ.distinctRegions.filterMap fun r =>
+            match giveBackDataTy? [r] τ with
+            | some dty => some (r, lookupSlotDataVal inTable (.symProj σ [r], dty))
+            | none => none
+          match collectHelperOutTable regVals v τ with
+          | some outTable => .ret (A_helper.outSlotData.map (lookupSlotDataVal outTable))
+          | none => ITree.panic))
+        Φ :=
+  wpWith_synthesizeToAbsWithBorrowsITree MSpecs M Φ_panic σ τ absId v As Φ
+    (HoleOrValITree_eq_ret hov he) regions
+
+theorem wpWith_substSymBITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    {σ_new σ_old : SymId} {k_r : ContITree E R} {ρ : SemEnv E} {dv : DataVal}
+    (Φ : R → IProp GF) (hlook : ρ.getVar (.sym σ_old) = some dv) :
+    wpWith MSpecs M Φ_panic
+      (match ρ.getVar (.sym σ_old) with
+        | some dv => k_r (ρ.setVar (.sym σ_new) dv)
+        | none => k_r ρ) Φ =
+      wpWith MSpecs M Φ_panic (k_r (ρ.setVar (.sym σ_new) dv)) Φ :=
+  wpWith_eval_ret MSpecs M Φ_panic (substSymBITree_eq hlook) Φ
 
 end IrisWPRules
 

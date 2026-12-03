@@ -401,7 +401,10 @@ theorem step₈ (k : ContITree EmptyE Unit) : ∃ k_l, StateRelITree Ω₇ Ω₈
     (hnoDupMut := fun ℓ h₁ _ => by
       simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)
     (hnoUncancMut := fun ℓ h₁ _ => by
-      simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)⟩
+      simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)
+    (hnoCancelBorrow := fun _ _ _ _ h => by simp [A11f, A10f] at h)
+    (hnoCancelLoan := fun _ _ _ _ h => by
+      simp [A11f, A10f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h)⟩
 
 theorem Ω₈_eq : Ω₈ = Ω_J := State.eq_of_stateBeq (by decide)
 
@@ -837,7 +840,10 @@ theorem n2step₈ (k : ContITree EmptyE Unit) : ∃ k_l, StateRelITree Ω₇ Ω�
         Val.containsBorrowShrRes, Bool.or_false, Bool.false_or, beq_iff_eq] at h₁ h₂
       subst h₁; simp at h₂)
     (hnoDupMut := fun ℓ h₁ _ => by simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)
-    (hnoUncancMut := fun ℓ h₁ _ => by simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)⟩
+    (hnoUncancMut := fun ℓ h₁ _ => by simp [A11f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h₁)
+    (hnoCancelBorrow := fun _ _ _ _ h => by simp [A11f, A10f] at h)
+    (hnoCancelLoan := fun _ _ _ _ h => by
+      simp [A11f, A10f, RegionAbs.containsLoanMut, Val.containsLoanMut] at h)⟩
 
 theorem Ω₈_eq : Ω₈ = Ω_inv := State.eq_of_stateBeq (by decide)
 

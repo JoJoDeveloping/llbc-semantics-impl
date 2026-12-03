@@ -115,50 +115,145 @@ theorem projMarked_right_left (v : Val) :
 theorem projMarked_right_right (v : Val) :
     (right v).projMarked .right = some v := rfl
 
+@[simp]
+theorem isUnmarked_unmarked (v : Val) :
+    (unmarked v).isUnmarked = Bool.true := rfl
+
+@[simp]
+theorem isUnmarked_left (v : Val) :
+    (left v).isUnmarked = Bool.false := rfl
+
+@[simp]
+theorem isUnmarked_right (v : Val) :
+    (right v).isUnmarked = Bool.false := rfl
+
 end MarkedVal
 
-/-- A region abstraction whose values may carry `.left` or `.right` markers (Section 5.1 & Appendix E.1). -/
+/-- A symbolic projector or key-preservation entry inside a region abstraction during
+    join/collapse, optionally carrying a branch marker `mark : Option JoinSide`
+    (`none` = unmarked, `some .left` = solid box `l`, `some .right` = dashed box `r`). -/
+structure MarkedAbsProj where
+  mark : Option JoinSide := none
+  proj : AbsProj
+  deriving DecidableEq, Repr, Inhabited
+
+namespace MarkedAbsProj
+
+/-- Unmarked projector `p`. -/
+def unmarked (p : AbsProj) : MarkedAbsProj := { mark := none, proj := p }
+
+/-- Left-marked projector `\boxed{p}^l`. -/
+def left (p : AbsProj) : MarkedAbsProj := { mark := some .left, proj := p }
+
+/-- Right-marked projector `\dashbox{p}^r`. -/
+def right (p : AbsProj) : MarkedAbsProj := { mark := some .right, proj := p }
+
+/-- Whether a `MarkedAbsProj` has no branch marker (`mark = none`). -/
+def isUnmarked (mp : MarkedAbsProj) : Bool :=
+  mp.mark.isNone
+
+/-- Project a `MarkedAbsProj` onto branch `m ∈ {l, r}`:
+    retains unmarked projectors and projectors marked with `m`, dropping projectors marked with `m.other`. -/
+def projMarked (m : JoinSide) (mp : MarkedAbsProj) : Option AbsProj :=
+  match mp.mark with
+  | none => some mp.proj
+  | some m' => if m' == m then some mp.proj else none
+
+@[simp]
+theorem projMarked_unmarked (m : JoinSide) (p : AbsProj) :
+    (unmarked p).projMarked m = some p := rfl
+
+@[simp]
+theorem projMarked_left_left (p : AbsProj) :
+    (left p).projMarked .left = some p := rfl
+
+@[simp]
+theorem projMarked_left_right (p : AbsProj) :
+    (left p).projMarked .right = none := rfl
+
+@[simp]
+theorem projMarked_right_left (p : AbsProj) :
+    (right p).projMarked .left = none := rfl
+
+@[simp]
+theorem projMarked_right_right (p : AbsProj) :
+    (right p).projMarked .right = some p := rfl
+
+@[simp]
+theorem isUnmarked_unmarked (p : AbsProj) :
+    (unmarked p).isUnmarked = Bool.true := rfl
+
+@[simp]
+theorem isUnmarked_left (p : AbsProj) :
+    (left p).isUnmarked = Bool.false := rfl
+
+@[simp]
+theorem isUnmarked_right (p : AbsProj) :
+    (right p).isUnmarked = Bool.false := rfl
+
+end MarkedAbsProj
+
+/-- A region abstraction whose values and projectors may carry `.left` or `.right` markers
+    (Section 5.1 & Appendix E.1). -/
 structure MarkedRegionAbs where
   absId : AbsId
   regions : List RegionVar := []
   vals : List MarkedVal
+  projs : List MarkedAbsProj := []
+  waitsOn : List AbsId := []
+  childOutTys : List DataTy := []
   deriving DecidableEq, Repr, Inhabited
 
 namespace MarkedRegionAbs
 
-/-- Lift a standard `RegionAbs` with unmarked values. -/
+/-- Lift a standard `RegionAbs` with unmarked values and projectors. -/
 def unmarked (A : RegionAbs) : MarkedRegionAbs :=
   { absId := A.absId
     regions := A.regions
-    vals := A.vals.map MarkedVal.unmarked }
+    vals := A.vals.map MarkedVal.unmarked
+    projs := A.projs.map MarkedAbsProj.unmarked
+    waitsOn := A.waitsOn
+    childOutTys := A.childOutTys }
 
-/-- Mark all values in `A` with `.left` (`\boxed{A}^l`). -/
+/-- Mark all values and projectors in `A` with `.left` (`\boxed{A}^l`). -/
 def markLeft (A : RegionAbs) : MarkedRegionAbs :=
   { absId := A.absId
     regions := A.regions
-    vals := A.vals.map MarkedVal.left }
+    vals := A.vals.map MarkedVal.left
+    projs := A.projs.map MarkedAbsProj.left
+    waitsOn := A.waitsOn
+    childOutTys := A.childOutTys }
 
-/-- Mark all values in `A` with `.right` (`\dashbox{A}^r`). -/
+/-- Mark all values and projectors in `A` with `.right` (`\dashbox{A}^r`). -/
 def markRight (A : RegionAbs) : MarkedRegionAbs :=
   { absId := A.absId
     regions := A.regions
-    vals := A.vals.map MarkedVal.right }
+    vals := A.vals.map MarkedVal.right
+    projs := A.projs.map MarkedAbsProj.right
+    waitsOn := A.waitsOn
+    childOutTys := A.childOutTys }
 
-/-- Whether `A` contains no marked values. -/
+/-- Whether `A` contains no marked values or projectors. -/
 def hasNoMarks (A : MarkedRegionAbs) : Bool :=
-  A.vals.all MarkedVal.isUnmarked
+  A.vals.all MarkedVal.isUnmarked && A.projs.all MarkedAbsProj.isUnmarked
 
 /-- Project a `MarkedRegionAbs` onto side `m ∈ {l, r}` (`proj_marked` on page 80 of arXiv:2404.02680). -/
 def projMarked (m : JoinSide) (A : MarkedRegionAbs) : RegionAbs :=
   { absId := A.absId
     regions := A.regions
-    vals := A.vals.filterMap (MarkedVal.projMarked m) }
+    vals := A.vals.filterMap (MarkedVal.projMarked m)
+    projs := A.projs.filterMap (MarkedAbsProj.projMarked m)
+    waitsOn := A.waitsOn
+    childOutTys := A.childOutTys }
 
 /-- Convert an unmarked `MarkedRegionAbs` into a standard `RegionAbs`. -/
 def toRegionAbs (A : MarkedRegionAbs) : RegionAbs :=
   { absId := A.absId
     regions := A.regions
-    vals := A.vals.map MarkedVal.val }
+    vals := A.vals.map MarkedVal.val
+    projs := A.projs.map MarkedAbsProj.proj
+    waitsOn := A.waitsOn
+    childOutTys := A.childOutTys }
 
 @[simp]
 theorem projMarked_absId (m : JoinSide) (A : MarkedRegionAbs) :
@@ -172,9 +267,118 @@ theorem projMarked_regions (m : JoinSide) (A : MarkedRegionAbs) :
 theorem projMarked_vals (m : JoinSide) (A : MarkedRegionAbs) :
     (A.projMarked m).vals = A.vals.filterMap (MarkedVal.projMarked m) := rfl
 
+@[simp]
+theorem projMarked_projs (m : JoinSide) (A : MarkedRegionAbs) :
+    (A.projMarked m).projs = A.projs.filterMap (MarkedAbsProj.projMarked m) := rfl
+
+@[simp]
+theorem projMarked_waitsOn (m : JoinSide) (A : MarkedRegionAbs) :
+    (A.projMarked m).waitsOn = A.waitsOn := rfl
+
+@[simp]
+theorem toRegionAbs_absId (A : MarkedRegionAbs) :
+    A.toRegionAbs.absId = A.absId := rfl
+
+@[simp]
+theorem toRegionAbs_regions (A : MarkedRegionAbs) :
+    A.toRegionAbs.regions = A.regions := rfl
+
+@[simp]
+theorem toRegionAbs_vals (A : MarkedRegionAbs) :
+    A.toRegionAbs.vals = A.vals.map MarkedVal.val := rfl
+
+@[simp]
+theorem toRegionAbs_projs (A : MarkedRegionAbs) :
+    A.toRegionAbs.projs = A.projs.map MarkedAbsProj.proj := rfl
+
+@[simp]
+theorem toRegionAbs_waitsOn (A : MarkedRegionAbs) :
+    A.toRegionAbs.waitsOn = A.waitsOn := rfl
+
+@[simp]
+theorem projMarked_unmarked (m : JoinSide) (A : RegionAbs) :
+    (unmarked A).projMarked m = A := by
+  cases A
+  simp [unmarked, projMarked, List.filterMap_map, Function.comp_def]
+
+@[simp]
+theorem projMarked_markLeft_left (A : RegionAbs) :
+    (markLeft A).projMarked .left = A := by
+  cases A
+  simp [markLeft, projMarked, List.filterMap_map, Function.comp_def]
+
+@[simp]
+theorem projMarked_markLeft_right (A : RegionAbs) :
+    (markLeft A).projMarked .right =
+      { absId := A.absId, regions := A.regions, vals := [], projs := [],
+        waitsOn := A.waitsOn, childOutTys := A.childOutTys } := by
+  cases A
+  simp [markLeft, projMarked, List.filterMap_map, Function.comp_def]
+
+@[simp]
+theorem projMarked_markRight_left (A : RegionAbs) :
+    (markRight A).projMarked .left =
+      { absId := A.absId, regions := A.regions, vals := [], projs := [],
+        waitsOn := A.waitsOn, childOutTys := A.childOutTys } := by
+  cases A
+  simp [markRight, projMarked, List.filterMap_map, Function.comp_def]
+
+@[simp]
+theorem projMarked_markRight_right (A : RegionAbs) :
+    (markRight A).projMarked .right = A := by
+  cases A
+  simp [markRight, projMarked, List.filterMap_map, Function.comp_def]
+
+@[simp]
+theorem hasNoMarks_unmarked (A : RegionAbs) :
+    (unmarked A).hasNoMarks = Bool.true := by
+  simp [hasNoMarks, unmarked]
+
+@[simp]
+theorem toRegionAbs_unmarked (A : RegionAbs) :
+    (unmarked A).toRegionAbs = A := by
+  cases A
+  simp [unmarked, toRegionAbs, MarkedVal.unmarked, MarkedAbsProj.unmarked, Function.comp_def]
+
+theorem projMarked_eq_toRegionAbs_of_hasNoMarks {m : JoinSide} {A : MarkedRegionAbs}
+    (h : A.hasNoMarks = Bool.true) :
+    A.projMarked m = A.toRegionAbs := by
+  simp only [hasNoMarks, Bool.and_eq_true, List.all_eq_true] at h
+  rcases h with ⟨hvals, hprojs⟩
+  cases A with
+  | mk absId regions vals projs waitsOn childOutTys =>
+    simp only [projMarked, toRegionAbs, RegionAbs.mk.injEq, true_and, and_true]
+    constructor
+    · clear hprojs
+      induction vals with
+      | nil => rfl
+      | cons mv rest ih =>
+        have hmv : mv.isUnmarked = Bool.true := hvals mv (by simp)
+        cases mv with
+        | mk mark v =>
+          cases mark with
+          | none =>
+            simp only [MarkedVal.projMarked, List.filterMap_cons, List.map_cons,
+              List.cons.injEq, true_and]
+            exact ih (fun x hx => hvals x (by simp [hx]))
+          | some _ => simp [MarkedVal.isUnmarked] at hmv
+    · clear hvals
+      induction projs with
+      | nil => rfl
+      | cons mp rest ih =>
+        have hmp : mp.isUnmarked = Bool.true := hprojs mp (by simp)
+        cases mp with
+        | mk mark p =>
+          cases mark with
+          | none =>
+            simp only [MarkedAbsProj.projMarked, List.filterMap_cons, List.map_cons,
+              List.cons.injEq, true_and]
+            exact ih (fun x hx => hprojs x (by simp [hx]))
+          | some _ => simp [MarkedAbsProj.isUnmarked] at hmp
+
 end MarkedRegionAbs
 
-/-- A state whose region abstractions may contain marked values (Section 5 & Appendix E.1).
+/-- A state whose region abstractions may contain marked values and projectors (Section 5 & Appendix E.1).
     Variable and anonymous environment bindings in `env` are always unmarked (markers only appear
     inside region abstractions). -/
 structure MarkedState where
@@ -199,13 +403,22 @@ def removeAbs (Ω : MarkedState) (absId : AbsId) : MarkedState :=
 def updateAbsVals (Ω : MarkedState) (absId : AbsId) (vals' : List MarkedVal) : MarkedState :=
   { Ω with abs := Ω.abs.map (fun A => if A.absId == absId then { A with vals := vals' } else A) }
 
+/-- Replace the marked projector list of region abstraction `absId` with `projs'`. -/
+def updateAbsProjs (Ω : MarkedState) (absId : AbsId) (projs' : List MarkedAbsProj) : MarkedState :=
+  { Ω with abs := Ω.abs.map (fun A => if A.absId == absId then { A with projs := projs' } else A) }
+
+/-- Replace both values and projectors of marked region abstraction `absId`. -/
+def updateAbs (Ω : MarkedState) (absId : AbsId) (vals' : List MarkedVal)
+    (projs' : List MarkedAbsProj) : MarkedState :=
+  { Ω with abs := Ω.abs.map (fun A => if A.absId == absId then { A with vals := vals', projs := projs' } else A) }
+
 /-- Project a `MarkedState` onto branch `m ∈ {l, r}` (`proj_marked m Ω` on page 80 of arXiv:2404.02680). -/
 def projMarked (m : JoinSide) (Ω : MarkedState) : State :=
   { env := Ω.env
     abs := Ω.abs.map (MarkedRegionAbs.projMarked m) }
 
-/-- Whether `Ω` contains no marked values in any of its region abstractions (`no marked value in Ω_c`
-    in Theorem 5.1, page 25 & page 85 of arXiv:2404.02680). -/
+/-- Whether `Ω` contains no marked values or projectors in any of its region abstractions
+    (`no marked value in Ω_c` in Theorem 5.1, page 25 & page 85 of arXiv:2404.02680). -/
 def hasNoMarks (Ω : MarkedState) : Bool :=
   Ω.abs.all MarkedRegionAbs.hasNoMarks
 
@@ -213,6 +426,17 @@ def hasNoMarks (Ω : MarkedState) : Bool :=
 def toState (Ω : MarkedState) : State :=
   { env := Ω.env
     abs := Ω.abs.map MarkedRegionAbs.toRegionAbs }
+
+theorem projMarked_eq_toState_of_hasNoMarks {m : JoinSide} {Ω : MarkedState}
+    (h : Ω.hasNoMarks = Bool.true) :
+    Ω.projMarked m = Ω.toState := by
+  simp only [hasNoMarks, List.all_eq_true] at h
+  cases Ω with
+  | mk env abs =>
+    simp only [projMarked, toState, State.mk.injEq, true_and]
+    refine List.map_congr_left ?_
+    intro A hA
+    exact MarkedRegionAbs.projMarked_eq_toRegionAbs_of_hasNoMarks (h A hA)
 
 /-- At most one marked region abstraction in `Ω.abs` has identifier `absId`. -/
 def UniqueAbsAt (Ω : MarkedState) (absId : AbsId) : Prop :=

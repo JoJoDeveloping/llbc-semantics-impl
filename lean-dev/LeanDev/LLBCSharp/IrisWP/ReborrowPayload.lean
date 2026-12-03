@@ -24,13 +24,14 @@ section FlDom
 variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
 
 /-- The issued-loan map `fl` of `OwnShrPayload` is supported on the nested loans of the value. -/
-theorem OwnShrPayload.fl_dom {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} :
+theorem OwnShrPayload.fl_dom {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+    {S_sym : SymCtx} :
     ∀ (w : Val) {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : DataVal},
-      OwnShrPayload (GF := GF) γt L S ρ q a fb fl w u hv ⊢
+      OwnShrPayload (GF := GF) γt L S ρ q a fb fl w u hv S_sym ⊢
         ⌜∀ ℓ, (fl ℓ).isSome = Bool.true → w.containsLoanShr ℓ = Bool.true⌝ := by
   intro w
   induction w with
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ =>
     intro q a fb fl u hv
     dsimp only [OwnShrPayload]
     iintro H
@@ -41,6 +42,7 @@ theorem OwnShrPayload.fl_dom {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S :
           rw [hp.2.2.2.2] at hs; simp at hs)
       | (icases H with ⟨%hp, _⟩; ipureintro; intro ℓ hs; rw [hp.2.2.2.2] at hs; simp at hs)
       | (icases H with ⟨%hp, _⟩; ipureintro; intro ℓ hs; rw [hp.2.2.2.2.2] at hs; simp at hs)
+      | (icases H with ⟨%_, %hp, _⟩; ipureintro; intro ℓ hs; rw [hp.2.2.2.2.2.2] at hs; simp at hs)
   | pair v₀ v₁ ih₀ ih₁ =>
     intro q a fb fl u hv
     dsimp only [OwnShrPayload]

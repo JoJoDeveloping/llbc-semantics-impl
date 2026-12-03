@@ -10,22 +10,29 @@ namespace LeanDev.LLBC
 /-- Bodyless `LLBC` function signature (`fn name<regions>(params) -> retTy`),
     representing an external or abstract interface declaration without an `LLBC` body. -/
 structure FunSig where
-  name     : FunName
-  regions  : List RegionVar
-  params   : List (Var × Ty)
-  retTy    : Ty
-  emitBack : Bool := Bool.false
+  name               : FunName
+  regions            : List RegionVar
+  params             : List (Var × Ty)
+  retTy              : Ty
+  emitBack           : Bool := Bool.false
+  paramKeyPreserving : List (Nat × List RegionVar) := []
+  remSlotTys         : List (RegionVar × List Ty) := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- Extract the `FunSig` signature from a concrete `LLBC.FunDecl`. -/
 def FunDecl.sig (fd : FunDecl) : FunSig :=
-  { name := fd.name, regions := fd.regions, params := fd.params, retTy := fd.retTy }
+  { name := fd.name, regions := fd.regions, params := fd.params, retTy := fd.retTy,
+    remSlotTys := fd.remSlotTys }
+
+@[simp] theorem FunDecl.sig_remSlotTys (fd : FunDecl) : fd.sig.remSlotTys = fd.remSlotTys := rfl
 
 @[simp] theorem FunDecl.sig_name (fd : FunDecl) : fd.sig.name = fd.name := rfl
 @[simp] theorem FunDecl.sig_regions (fd : FunDecl) : fd.sig.regions = fd.regions := rfl
 @[simp] theorem FunDecl.sig_params (fd : FunDecl) : fd.sig.params = fd.params := rfl
 @[simp] theorem FunDecl.sig_retTy (fd : FunDecl) : fd.sig.retTy = fd.retTy := rfl
 @[simp] theorem FunDecl.sig_emitBack (fd : FunDecl) : fd.sig.emitBack = Bool.false := rfl
+@[simp] theorem FunDecl.sig_paramKeyPreserving (fd : FunDecl) :
+    fd.sig.paramKeyPreserving = [] := rfl
 
 end LeanDev.LLBC
 

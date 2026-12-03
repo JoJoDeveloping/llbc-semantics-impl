@@ -29,9 +29,11 @@ theorem translatePlaceITree_proj_snd {E : Effect} (Ω : State) (p : Place) (ρ :
 
 theorem translatePlaceITree_proj_left {E : Effect} (Ω : State) (p : Place) (ρ : SemEnv E)
     {dv : DataVal}
-    (hrd : ∀ v σ τ, readPlace? Ω .imm (.proj p .left) = some v → v.stripLoans = .sym σ τ →
+    (hrd : ∀ v σ τ, readPlace? Ω .imm (.proj p .left) = some v →
+      (v.stripLoans = .sym σ τ ∨ v.stripLoans = .symB σ τ) →
       ρ.getVar (.sym σ) = some dv)
-    (hp : (∀ v σ τ, readPlace? Ω .imm (.proj p .left) = some v → v.stripLoans ≠ .sym σ τ) →
+    (hp : (∀ v σ τ, readPlace? Ω .imm (.proj p .left) = some v →
+      v.stripLoans ≠ .sym σ τ ∧ v.stripLoans ≠ .symB σ τ) →
       translatePlaceITree Ω p ρ = ITree.ret (.inl dv)) :
     translatePlaceITree Ω (.proj p .left) ρ = ITree.ret dv := by
   dsimp only [translatePlaceITree]
@@ -39,17 +41,21 @@ theorem translatePlaceITree_proj_left {E : Effect} (Ω : State) (p : Place) (ρ 
   | none => simp [hp (fun _ _ _ h' => by simp [h] at h')]
   | some v =>
     cases hs : v.stripLoans with
-    | sym σ τ => simp [hs, hrd v σ τ h hs]
+    | sym σ τ => simp [hs, hrd v σ τ h (.inl hs)]
+    | symB σ τ => simp [hs, hrd v σ τ h (.inr hs)]
     | _ =>
-      have hne : ∀ v' σ τ, readPlace? Ω .imm (.proj p .left) = some v' → v'.stripLoans ≠ .sym σ τ := by
+      have hne : ∀ v' σ τ, readPlace? Ω .imm (.proj p .left) = some v' →
+          v'.stripLoans ≠ .sym σ τ ∧ v'.stripLoans ≠ .symB σ τ := by
         intro v' σ τ h'; rw [h] at h'; cases h'; simp [hs]
       simp [hs, hp hne]
 
 theorem translatePlaceITree_proj_right {E : Effect} (Ω : State) (p : Place) (ρ : SemEnv E)
     {dv : DataVal}
-    (hrd : ∀ v σ τ, readPlace? Ω .imm (.proj p .right) = some v → v.stripLoans = .sym σ τ →
+    (hrd : ∀ v σ τ, readPlace? Ω .imm (.proj p .right) = some v →
+      (v.stripLoans = .sym σ τ ∨ v.stripLoans = .symB σ τ) →
       ρ.getVar (.sym σ) = some dv)
-    (hp : (∀ v σ τ, readPlace? Ω .imm (.proj p .right) = some v → v.stripLoans ≠ .sym σ τ) →
+    (hp : (∀ v σ τ, readPlace? Ω .imm (.proj p .right) = some v →
+      v.stripLoans ≠ .sym σ τ ∧ v.stripLoans ≠ .symB σ τ) →
       translatePlaceITree Ω p ρ = ITree.ret (.inr dv)) :
     translatePlaceITree Ω (.proj p .right) ρ = ITree.ret dv := by
   dsimp only [translatePlaceITree]
@@ -57,9 +63,11 @@ theorem translatePlaceITree_proj_right {E : Effect} (Ω : State) (p : Place) (ρ
   | none => simp [hp (fun _ _ _ h' => by simp [h] at h')]
   | some v =>
     cases hs : v.stripLoans with
-    | sym σ τ => simp [hs, hrd v σ τ h hs]
+    | sym σ τ => simp [hs, hrd v σ τ h (.inl hs)]
+    | symB σ τ => simp [hs, hrd v σ τ h (.inr hs)]
     | _ =>
-      have hne : ∀ v' σ τ, readPlace? Ω .imm (.proj p .right) = some v' → v'.stripLoans ≠ .sym σ τ := by
+      have hne : ∀ v' σ τ, readPlace? Ω .imm (.proj p .right) = some v' →
+          v'.stripLoans ≠ .sym σ τ ∧ v'.stripLoans ≠ .symB σ τ := by
         intro v' σ τ h'; rw [h] at h'; cases h'; simp [hs]
       simp [hs, hp hne]
 
@@ -73,17 +81,19 @@ def evalPlacePrevData? (ρ : DataEnv) : Place → Option DataVal
   | .proj p .right => inrDataOpt (evalPlacePrevData? ρ p)
 
 /-- Sum-symbolic coherence along `p`: at every `.left` / `.right` projection inside `p`,
-    if `readPlace? Ω .imm` sees `.sym σ τ`, then `ρ` binds `.sym σ` to the projected value. -/
+    if `readPlace? Ω .imm` sees `.sym σ τ` or `.symB σ τ`, then `ρ` binds `.sym σ` to the projected value. -/
 def PlaceSumSymsAgree (Ω : State) (ρ : DataEnv) : Place → Prop
   | .var _ _ => True
   | .deref p => PlaceSumSymsAgree Ω ρ p
   | .proj p .fst | .proj p .snd => PlaceSumSymsAgree Ω ρ p
   | .proj p .left =>
-    (∀ v σ τ, readPlace? Ω .imm (.proj p .left) = some v → v.stripLoans = .sym σ τ →
+    (∀ v σ τ, readPlace? Ω .imm (.proj p .left) = some v →
+      (v.stripLoans = .sym σ τ ∨ v.stripLoans = .symB σ τ) →
       ∀ dv, evalPlacePrevData? ρ (.proj p .left) = some dv → ρ.lookup? (.sym σ) = some dv) ∧
     PlaceSumSymsAgree Ω ρ p
   | .proj p .right =>
-    (∀ v σ τ, readPlace? Ω .imm (.proj p .right) = some v → v.stripLoans = .sym σ τ →
+    (∀ v σ τ, readPlace? Ω .imm (.proj p .right) = some v →
+      (v.stripLoans = .sym σ τ ∨ v.stripLoans = .symB σ τ) →
       ∀ dv, evalPlacePrevData? ρ (.proj p .right) = some dv → ρ.lookup? (.sym σ) = some dv) ∧
     PlaceSumSymsAgree Ω ρ p
 
@@ -393,6 +403,7 @@ theorem evalValData_congr_vars {Ω : State} {ρ₀ ρ₁ : DataEnv} {v : Val} {d
   | lit l => exact .lit l
   | rawPtr bi off τ => exact .rawPtr bi off τ
   | sym σ τ => rw [hv σ (by simp [Val.containsSym])]; exact .sym σ τ
+  | symB σ τ => rw [hv σ (by simp [Val.containsSym])]; exact .symB σ τ
   | pair _ _ ih₀ ih₁ =>
     exact .pair (ih₀ fun σ h => hv σ (by simp [Val.containsSym, h]))
       (ih₁ fun σ h => hv σ (by simp [Val.containsSym, h]))
@@ -689,8 +700,9 @@ theorem applyReorgEndMutITree_abs_eq {E : Effect} {R : Type} {Ω Ω₁ Ω' : Sta
     (hback : ρ.getBack absId = some back) :
     applyReorgEndMutITree Ω h_loan h_borrow k ρ =
       k (ρ.setBack absId fun remVals =>
-        back (A.loansMutData.map (lookupLoanDataVal
-          (((ℓ, eraseTyData τ), dv_v) :: A'.loansMutData.zip remVals)))) := by
+        back (A.inSlotData.map (lookupSlotDataVal
+          (((SlotKey.loan ℓ, eraseTyData τ), dv_v) :: A'.inSlotData.zip remVals)) ++
+          remVals.drop A'.inSlotData.length)) := by
   simp [applyReorgEndMutITree, hf, hroot, hA, hloan, hbor, hupd₁, hupd₂, hA', hback, hfρ]
 
 theorem applyReorgExpandPairITree_eq {E : Effect} {R : Type} (Ω : State) (h : Hole)
@@ -709,6 +721,9 @@ theorem EvalValData.set_anon {E : Effect} {Ω : State} {ρ : SemEnv E} {u : Unna
   | sym σ τ =>
     have hne : VarKey.sym σ ≠ VarKey.anon u := by intro h; cases h
     simpa [SemEnv.setVar, hne] using (EvalValData.sym (Ω := Ω) (ρ := (ρ.setVar (.anon u) dv_u).vars) σ τ)
+  | symB σ τ =>
+    have hne : VarKey.sym σ ≠ VarKey.anon u := by intro h; cases h
+    simpa [SemEnv.setVar, hne] using (EvalValData.symB (Ω := Ω) (ρ := (ρ.setVar (.anon u) dv_u).vars) σ τ)
   | pair _ _ ih₀ ih₁ => exact .pair ih₀ ih₁
   | left τ _ ih => exact .left τ ih
   | right τ _ ih => exact .right τ ih
@@ -817,19 +832,394 @@ theorem BindShrReleasesITree_eq {E : Effect} {R : Type} {Ω_rem : State}
       simp only [List.getElem?_cons_succ] at hk
       rw [bindEndAbsPairs, ih (j + 1) k' _ hnodup.2 hk, Nat.add_right_comm, Nat.add_assoc]
 
+theorem ReleaseAbsValsI.mem_pairs_of_mem_kpPairs {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    {kpPairs : List (SymId × SymId)}
+    (h : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs)
+    {σ_old σ_new : SymId} (hm : (σ_old, σ_new) ∈ kpPairs) :
+    ∃ u τ, (u, σ_new, τ) ∈ pairs := by
+  induction h with
+  | nil _ => simp at hm
+  | plain _ _ ih | sharedBorrow _ _ ih => exact ih hm
+  | mutBorrow _ _ _ _ _ _ _ _ ih =>
+    obtain ⟨u', τ', hu'⟩ := ih hm
+    exact ⟨u', τ', List.mem_cons_of_mem _ hu'⟩
+  | @mutBorrowKeyPres _ _ _ u _ σ_new' τ _ _ _ _ _ _ _ hrest _ ih =>
+    simp only [List.mem_cons, Prod.mk.injEq] at hm
+    rcases hm with ⟨_, rfl⟩ | hm'
+    · exact ⟨u, τ, List.mem_cons_self⟩
+    · obtain ⟨u', τ', hu'⟩ := ih hm'
+      exact ⟨u', τ', List.mem_cons_of_mem _ hu'⟩
+
+@[simp] theorem applyProjLinksITree_nil {E : Effect}
+    (outTable : List ((SlotKey × DataTy) × DataVal)) (ρ : SemEnv E) :
+    applyProjLinksITree outTable [] ρ = some ρ := rfl
+
+theorem applyProjLinksITree_cons {E : Effect}
+    (outTable : List ((SlotKey × DataTy) × DataVal))
+    (link : ProjReleaseLink) (rest : List ProjReleaseLink) (ρ : SemEnv E)
+    {backAnc : BackClosure E} (hback : ρ.getBack link.ancId = some backAnc) :
+    applyProjLinksITree outTable (link :: rest) ρ =
+      applyProjLinksITree outTable rest
+        (ρ.setBack link.ancId
+          (wrapBackSlot link (lookupSlotDataVal outTable (link.childSlot, link.dty)) backAnc)) := by
+  simp [applyProjLinksITree, hback]
+
+theorem applyProjLinksITree_append {E : Effect}
+    (outTable : List ((SlotKey × DataTy) × DataVal))
+    (l₁ l₂ : List ProjReleaseLink) (ρ : SemEnv E) :
+    applyProjLinksITree outTable (l₁ ++ l₂) ρ =
+      (applyProjLinksITree outTable l₁ ρ).bind (applyProjLinksITree outTable l₂) := by
+  induction l₁ generalizing ρ with
+  | nil => rfl
+  | cons link rest ih =>
+    dsimp only [List.cons_append, applyProjLinksITree]
+    cases h : ρ.getBack link.ancId with
+    | none => rfl
+    | some backAnc => exact ih _
+
+@[simp] theorem getVar_applyProjLinksITree {E : Effect}
+    {outTable : List ((SlotKey × DataTy) × DataVal)}
+    {links : List ProjReleaseLink} {ρ ρ' : SemEnv E}
+    (h : applyProjLinksITree outTable links ρ = some ρ') (key : VarKey) :
+    ρ'.getVar key = ρ.getVar key := by
+  induction links generalizing ρ with
+  | nil => simp at h; subst h; rfl
+  | cons link rest ih =>
+    dsimp only [applyProjLinksITree] at h
+    cases hback : ρ.getBack link.ancId with
+    | none => simp [hback] at h
+    | some backAnc =>
+      simp only [hback] at h
+      simpa [SemEnv.getVar, SemEnv.setBack] using ih h
+
+theorem getBack_applyProjLinksITree_of_not_mem {E : Effect}
+    {outTable : List ((SlotKey × DataTy) × DataVal)}
+    {links : List ProjReleaseLink} {ρ ρ' : SemEnv E}
+    (h : applyProjLinksITree outTable links ρ = some ρ')
+    {a : AbsId} (hnot : a ∉ links.map ProjReleaseLink.ancId) :
+    ρ'.getBack a = ρ.getBack a := by
+  induction links generalizing ρ with
+  | nil => simp at h; subst h; rfl
+  | cons link rest ih =>
+    simp only [List.map_cons, List.mem_cons, not_or] at hnot
+    dsimp only [applyProjLinksITree] at h
+    cases hback : ρ.getBack link.ancId with
+    | none => simp [hback] at h
+    | some backAnc =>
+      simp only [hback] at h
+      rw [ih h hnot.2, SemEnv.getBack_setBack]
+      simp [hnot.1]
+
+theorem applyProjLinksITree_exists_of_backs {E : Effect}
+    (outTable : List ((SlotKey × DataTy) × DataVal))
+    (links : List ProjReleaseLink) (ρ : SemEnv E)
+    (hbacks : ∀ link ∈ links, (ρ.getBack link.ancId).isSome = Bool.true) :
+    ∃ ρ', applyProjLinksITree outTable links ρ = some ρ' := by
+  induction links generalizing ρ with
+  | nil => exact ⟨ρ, rfl⟩
+  | cons link rest ih =>
+    have hhd := hbacks link List.mem_cons_self
+    cases hback : ρ.getBack link.ancId with
+    | none => simp [hback] at hhd
+    | some backAnc =>
+      dsimp only [applyProjLinksITree]
+      rw [hback]
+      refine ih _ (fun l hl => ?_)
+      have hmem := hbacks l (List.mem_cons_of_mem _ hl)
+      by_cases he : l.ancId = link.ancId
+      · simp [SemEnv.getBack_setBack, he]
+      · simp [SemEnv.getBack_setBack, he, hmem]
+
+theorem wrapBackSlot_eq {E : Effect} (link : ProjReleaseLink) (dv_child : DataVal)
+    (backAnc : BackClosure E) (remVals : List DataVal) :
+    wrapBackSlot link dv_child backAnc remVals =
+      backAnc (link.inSlotsBefore.map (lookupSlotDataVal
+        (((link.ancSlot, link.dty), dv_child) :: link.inSlotsAfter.zip remVals)) ++
+        remVals.drop link.inSlotsAfter.length) := rfl
+
+private theorem findAbs?_mem_absId {Ω : State} {ancId : AbsId} {A_anc : RegionAbs}
+    (h : Ω.findAbs? ancId = some A_anc) :
+    ancId ∈ Ω.abs.map RegionAbs.absId := by
+  simp only [State.findAbs?] at h
+  have hmem := List.mem_of_find?_eq_some h
+  have hbeq := List.find?_some h
+  simp only [beq_iff_eq] at hbeq
+  exact List.mem_map.mpr ⟨A_anc, hmem, hbeq⟩
+
+private theorem updateAbsProjs_abs_map_absId (Ω : State) (ancId : AbsId) (projs' : List AbsProj) :
+    (Ω.updateAbsProjs ancId projs').abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
+  simp only [State.updateAbsProjs, List.map_map]
+  congr 1; funext A; dsimp only [Function.comp_def]
+  by_cases h : A.absId == ancId <;> simp [h]
+
+theorem ReleaseAbsProjsI.links_ancId_mem {Ω Ω' : State} {ps : List AbsProj}
+    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
+    (h : ReleaseAbsProjsI Ω ps kpPairs Ω' links) :
+    ∀ link ∈ links, link.ancId ∈ Ω.abs.map RegionAbs.absId := by
+  induction h with
+  | nil _ _ => intro _ hm; cases hm
+  | keyPres _ hanc _ _ _ _ _ _ ih =>
+    intro link hm
+    have hmem := ih link hm
+    rwa [updateAbsProjs_abs_map_absId] at hmem
+  | projBorrows hanc _ _ _ _ _ _ _ _ _ ih =>
+    intro link hm
+    simp only [List.mem_cons] at hm
+    rcases hm with rfl | hm'
+    · exact findAbs?_mem_absId hanc
+    · have hmem := ih link hm'
+      rwa [updateAbsProjs_abs_map_absId] at hmem
+  | projBorrowsEmpty hanc _ _ _ _ _ _ _ _ _ ih =>
+    intro link hm
+    have hmem := ih link hm
+    rwa [updateAbsProjs_abs_map_absId] at hmem
+
+theorem ReleaseAbsProjsI.applyProjLinksITree_exists {E : Effect} {Ω Ω' : State}
+    {ps : List AbsProj} {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
+    (h : ReleaseAbsProjsI Ω ps kpPairs Ω' links)
+    (outTable : List ((SlotKey × DataTy) × DataVal)) (ρ : SemEnv E)
+    (hbacks : ∀ A ∈ Ω.abs, (ρ.getBack A.absId).isSome = Bool.true) :
+    ∃ ρ', applyProjLinksITree outTable links ρ = some ρ' := by
+  refine applyProjLinksITree_exists_of_backs outTable links ρ (fun link hlink => ?_)
+  have hmem := ReleaseAbsProjsI.links_ancId_mem h link hlink
+  rcases List.mem_map.mp hmem with ⟨A, hA, hAid⟩
+  rw [← hAid]
+  exact hbacks A hA
+
 theorem applyReorgEndAbsITree_eq {E : Effect} {R : Type} (A : RegionAbs)
+    (links : List ProjReleaseLink) (pairs : List (Unnamed × SymId × Ty))
+    (k_shr : ContITree E R) (ρ : SemEnv E)
+    {back : BackClosure E} (hback : ρ.getBack A.absId = some back) :
+    applyReorgEndAbsITree A links pairs k_shr ρ =
+      ITree.bind (back []) (fun outVals =>
+        let ρ₁ := bindEndAbsPairs outVals pairs 0 ρ
+        match applyProjLinksITree (A.outSlotData.zip outVals) links ρ₁ with
+        | some ρ₂ => k_shr ρ₂
+        | none => ITree.panic) := by
+  dsimp only [applyReorgEndAbsITree]
+  rw [hback]
+  rfl
+
+theorem applyReorgEndAbsITree_eq_nil_links {E : Effect} {R : Type} (A : RegionAbs)
     (pairs : List (Unnamed × SymId × Ty)) (k_shr : ContITree E R) (ρ : SemEnv E)
     {back : BackClosure E} (hback : ρ.getBack A.absId = some back) :
-    applyReorgEndAbsITree A pairs k_shr ρ =
+    applyReorgEndAbsITree A [] pairs k_shr ρ =
       ITree.bind (back []) (fun outVals => k_shr (bindEndAbsPairs outVals pairs 0 ρ)) := by
   simp [applyReorgEndAbsITree, hback]
 
 theorem applyReorgEndAbsITree_eq_ret {E : Effect} {R : Type} (A : RegionAbs)
-    (pairs : List (Unnamed × SymId × Ty)) (k_shr : ContITree E R) (ρ : SemEnv E)
-    {back : BackClosure E} {outVals : List DataVal}
-    (hback : ρ.getBack A.absId = some back) (hcall : back [] = ITree.ret outVals) :
-    applyReorgEndAbsITree A pairs k_shr ρ = k_shr (bindEndAbsPairs outVals pairs 0 ρ) := by
-  simp [applyReorgEndAbsITree, hback, hcall]
+    (links : List ProjReleaseLink) (pairs : List (Unnamed × SymId × Ty))
+    (k_shr : ContITree E R) (ρ : SemEnv E)
+    {back : BackClosure E} {outVals : List DataVal} {ρ₂ : SemEnv E}
+    (hback : ρ.getBack A.absId = some back) (hcall : back [] = ITree.ret outVals)
+    (hlinks : applyProjLinksITree (A.outSlotData.zip outVals) links
+      (bindEndAbsPairs outVals pairs 0 ρ) = some ρ₂) :
+    applyReorgEndAbsITree A links pairs k_shr ρ = k_shr ρ₂ := by
+  simp [applyReorgEndAbsITree, hback, hcall, hlinks]
+
+@[simp] theorem applyAbsBackWrap?_nil {E : Effect} (σ : SymId)
+    (wrapA : RegionAbs → BackClosure E → BackClosure E) (ρ : SemEnv E) :
+    applyAbsBackWrap? σ wrapA [] ρ = some ρ := rfl
+
+theorem getVar_applyAbsBackWrap? {E : Effect} {σ : SymId}
+    {wrapA : RegionAbs → BackClosure E → BackClosure E}
+    {As : List RegionAbs} {ρ ρ' : SemEnv E}
+    (h : applyAbsBackWrap? σ wrapA As ρ = some ρ') (key : VarKey) :
+    ρ'.getVar key = ρ.getVar key := by
+  induction As generalizing ρ with
+  | nil => simp at h; subst h; rfl
+  | cons A As ih =>
+    dsimp only [applyAbsBackWrap?] at h
+    split at h
+    · cases hback : ρ.getBack A.absId with
+      | none => simp [hback] at h
+      | some backA =>
+        simp only [hback] at h
+        simpa [SemEnv.getVar, SemEnv.setBack] using ih h
+    · exact ih h
+
+theorem getBack_applyAbsBackWrap?_of_not_mem {E : Effect} {σ : SymId}
+    {wrapA : RegionAbs → BackClosure E → BackClosure E}
+    {As : List RegionAbs} {ρ ρ' : SemEnv E}
+    (h : applyAbsBackWrap? σ wrapA As ρ = some ρ')
+    {a : AbsId} (hnot : a ∉ As.map RegionAbs.absId) :
+    ρ'.getBack a = ρ.getBack a := by
+  induction As generalizing ρ with
+  | nil => simp at h; subst h; rfl
+  | cons A As ih =>
+    simp only [List.map_cons, List.mem_cons, not_or] at hnot
+    dsimp only [applyAbsBackWrap?] at h
+    split at h
+    · cases hback : ρ.getBack A.absId with
+      | none => simp [hback] at h
+      | some backA =>
+        simp only [hback] at h
+        rw [ih h hnot.2, SemEnv.getBack_setBack]
+        simp [hnot.1]
+    · exact ih h hnot.2
+
+theorem getBack_applyAbsBackWrap?_of_no_projLoans {E : Effect} {σ : SymId}
+    {wrapA : RegionAbs → BackClosure E → BackClosure E}
+    {As : List RegionAbs} {ρ ρ' : SemEnv E}
+    (h : applyAbsBackWrap? σ wrapA As ρ = some ρ')
+    {a : AbsId}
+    (hno : ∀ A ∈ As, A.absId = a →
+      A.projs.any (fun p => p.isProjLoans && (p.symId == σ)) = Bool.false) :
+    ρ'.getBack a = ρ.getBack a := by
+  induction As generalizing ρ with
+  | nil => simp at h; subst h; rfl
+  | cons A As ih =>
+    dsimp only [applyAbsBackWrap?] at h
+    have ih_no : ∀ B ∈ As, B.absId = a →
+        B.projs.any (fun p => p.isProjLoans && (p.symId == σ)) = Bool.false :=
+      fun B hB => hno B (List.mem_cons_of_mem _ hB)
+    split at h
+    · rename_i hany
+      have hne : A.absId ≠ a := fun he => by
+        have hfalse := hno A List.mem_cons_self he
+        rw [hany] at hfalse; cases hfalse
+      cases hback : ρ.getBack A.absId with
+      | none => simp [hback] at h
+      | some backA =>
+        simp only [hback] at h
+        rw [ih h ih_no, SemEnv.getBack_setBack]
+        simp [hne.symm]
+    · exact ih h ih_no
+
+theorem getBack_applyAbsBackWrap?_of_nodup {E : Effect} {σ : SymId}
+    {wrapA : RegionAbs → BackClosure E → BackClosure E}
+    {As : List RegionAbs} {ρ ρ' : SemEnv E}
+    (h : applyAbsBackWrap? σ wrapA As ρ = some ρ')
+    (hnodup : (As.map RegionAbs.absId).Nodup)
+    {A : RegionAbs} (hmem : A ∈ As)
+    (hhas : A.projs.any (fun p => p.isProjLoans && (p.symId == σ)) = Bool.true)
+    {backA : BackClosure E} (hback : ρ.getBack A.absId = some backA) :
+    ρ'.getBack A.absId = some (wrapA A backA) := by
+  induction As generalizing ρ with
+  | nil => cases hmem
+  | cons B Bs ih =>
+    simp only [List.map_cons, List.nodup_cons] at hnodup
+    dsimp only [applyAbsBackWrap?] at h
+    rcases List.mem_cons.mp hmem with rfl | hmem'
+    · simp only [hhas, ↓reduceIte, hback] at h
+      rw [getBack_applyAbsBackWrap?_of_not_mem h hnodup.1, SemEnv.getBack_setBack]
+      simp
+    · split at h
+      · cases hb : ρ.getBack B.absId with
+        | none => simp [hb] at h
+        | some backB =>
+          simp only [hb] at h
+          have hne : B.absId ≠ A.absId := fun he =>
+            hnodup.1 (he ▸ List.mem_map_of_mem hmem')
+          exact ih h hnodup.2 hmem' (by simpa [SemEnv.getBack_setBack, hne.symm] using hback)
+      · exact ih h hnodup.2 hmem' hback
+
+theorem applyAbsBackWrap?_exists_of_backs {E : Effect} (σ : SymId)
+    (wrapA : RegionAbs → BackClosure E → BackClosure E)
+    (As : List RegionAbs) (ρ : SemEnv E)
+    (hbacks : ∀ A ∈ As, A.projs.any (fun p => p.isProjLoans && (p.symId == σ)) = Bool.true →
+      (ρ.getBack A.absId).isSome = Bool.true) :
+    ∃ ρ', applyAbsBackWrap? σ wrapA As ρ = some ρ' := by
+  induction As generalizing ρ with
+  | nil => exact ⟨ρ, rfl⟩
+  | cons A As ih =>
+    dsimp only [applyAbsBackWrap?]
+    split
+    · rename_i hany
+      have hhd := hbacks A List.mem_cons_self hany
+      cases hback : ρ.getBack A.absId with
+      | none => simp [hback] at hhd
+      | some backA =>
+        refine ih _ (fun B hB hB_any => ?_)
+        have hb := hbacks B (List.mem_cons_of_mem _ hB) hB_any
+        by_cases he : B.absId = A.absId
+        · simp [SemEnv.getBack_setBack, he]
+        · simp [SemEnv.getBack_setBack, he, hb]
+    · exact ih ρ (fun B hB hB_any => hbacks B (List.mem_cons_of_mem _ hB) hB_any)
+
+theorem filter_projLoans_symId_eq_append {pre suf : List AbsProj} {σ : SymId}
+    {r : RegionVar} {τ₀ : Ty} {R_reg : List RegionVar}
+    (hnoOther : ∀ p ∈ pre ++ suf, ¬ (p.isProjLoans = Bool.true ∧ p.symId = σ)) :
+    ((pre ++ [AbsProj.projLoans σ (.refMut r τ₀) R_reg] ++ suf).filter
+      fun p => !(p.isProjLoans && (p.symId == σ))) = pre ++ suf := by
+  have hfilter : ∀ xs : List AbsProj,
+      (∀ p ∈ xs, ¬ (p.isProjLoans = Bool.true ∧ p.symId = σ)) →
+      xs.filter (fun p => !(p.isProjLoans && (p.symId == σ))) = xs := by
+    intro xs hxs
+    rw [List.filter_eq_self]
+    intro p hp
+    simp only [Bool.not_eq_true', Bool.and_eq_false_iff, beq_eq_false_iff_ne, ne_eq]
+    by_cases hl : p.isProjLoans = Bool.true
+    · exact .inr (fun he => hxs p hp ⟨hl, he⟩)
+    · exact .inl (Bool.eq_false_iff.mpr hl)
+  have hpre : pre.filter (fun p => !(p.isProjLoans && (p.symId == σ))) = pre :=
+    hfilter pre (fun p hp => hnoOther p (List.mem_append_left _ hp))
+  have hsuf : suf.filter (fun p => !(p.isProjLoans && (p.symId == σ))) = suf :=
+    hfilter suf (fun p hp => hnoOther p (List.mem_append_right _ hp))
+  rw [List.filter_append, List.filter_append, hpre, hsuf]
+  simp [AbsProj.isProjLoans, AbsProj.symId]
+
+theorem wrapBackExpandPair_eq {E : Effect} (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty)
+    (A : RegionAbs) (backA : BackClosure E) (remVals : List DataVal) :
+    wrapBackExpandPair σ σ₀ σ₁ τ₀ τ₁ A backA remVals =
+      let A' := A.expandSymPair σ σ₀ σ₁ τ₀ τ₁
+      let remTable := A'.inSlotData.zip remVals
+      let extraTable := A.projs.flatMap (expandSymPairEntry σ σ₀ σ₁ τ₀ τ₁ remTable)
+      backA (A.inSlotData.map (lookupSlotDataVal (extraTable ++ remTable)) ++
+        remVals.drop A'.inSlotData.length) := rfl
+
+theorem wrapBackExpandRefMut_eq {E : Effect} (σ : SymId) (R : List RegionVar)
+    (ℓ : Loan) (τ₀ : Ty) (A A' : RegionAbs) (backA : BackClosure E)
+    (remVals : List DataVal) :
+    wrapBackExpandRefMut σ R ℓ τ₀ A A' backA remVals =
+      let remTable := A'.inSlotData.zip remVals
+      let dv := lookupSlotDataVal remTable (.loan ℓ, eraseTyData τ₀)
+      let fullTable := ((SlotKey.symProj σ R, eraseTyData τ₀), dv) :: remTable
+      backA (A.inSlotData.map (lookupSlotDataVal fullTable) ++
+        remVals.drop A'.inSlotData.length) := rfl
+
+theorem wrapBackExpandRef_eq {E : Effect} (σ σ₀ : SymId) (ρ : RegionVar) (τ₀ : Ty)
+    (A : RegionAbs) (backA : BackClosure E) (remVals : List DataVal) :
+    wrapBackExpandRef σ σ₀ ρ τ₀ A backA remVals =
+      let A' := A.expandSymRef σ σ₀ ρ τ₀
+      let remTable := A'.inSlotData.zip remVals
+      backA (A.inSlotData.map (lookupSlotDataVal remTable) ++
+        remVals.drop A'.inSlotData.length) := rfl
+
+theorem applyReorgExpandSymPairITree_eq {E : Effect} {R : Type} (Ω : State) (h : Hole)
+    (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty) (k : ContITree E R) (ρ : SemEnv E)
+    {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv₀ dv₁ : DataVal} {ρ₂ : SemEnv E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret (.pair dv₀ dv₁))
+    (hwrap : applyAbsBackWrap? σ (wrapBackExpandPair σ σ₀ σ₁ τ₀ τ₁) Ω.abs
+      ((ρ.setVar (.sym σ₀) dv₀).setVar (.sym σ₁) dv₁) = some ρ₂) :
+    applyReorgExpandSymPairITree Ω h σ σ₀ σ₁ τ₀ τ₁ k ρ = k ρ₂ := by
+  simp [applyReorgExpandSymPairITree, hf, hfρ, hwrap]
+
+theorem applyReorgExpandSymRefMutITree_eq {E : Effect} {R_eff : Type} (Ω : State) (h : Hole)
+    (ownerId : AbsId) (ℓ : Loan) (σ σ₀ : SymId) (R_reg : List RegionVar) (τ₀ : Ty)
+    (k : ContITree E R_eff) (ρ : SemEnv E)
+    {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv : DataVal}
+    {A_owner : RegionAbs} {backA : BackClosure E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret dv)
+    (howner : Ω.findAbs? ownerId = some A_owner) (hback : ρ.getBack ownerId = some backA) :
+    let A_owner' : RegionAbs :=
+      { A_owner with
+        vals := A_owner.vals ++ [.loanMut ℓ τ₀]
+        projs := A_owner.projs.filter fun p => !(p.isProjLoans && (p.symId == σ)) }
+    applyReorgExpandSymRefMutITree Ω h ownerId ℓ σ σ₀ R_reg τ₀ k ρ =
+      k ((ρ.setVar (.sym σ₀) dv).setBack ownerId
+        (wrapBackExpandRefMut σ R_reg ℓ τ₀ A_owner A_owner' backA)) := by
+  simp [applyReorgExpandSymRefMutITree, hf, hfρ, howner, hback]
+
+theorem applyReorgExpandSymRefITree_eq {E : Effect} {R : Type} (Ω : State) (h : Hole)
+    (σ σ₀ : SymId) (r : RegionVar) (τ₀ : Ty) (k : ContITree E R) (ρ : SemEnv E)
+    {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv : DataVal} {ρ₂ : SemEnv E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret dv)
+    (hwrap : applyAbsBackWrap? σ (wrapBackExpandRef σ σ₀ r τ₀) Ω.abs
+      (ρ.setVar (.sym σ₀) dv) = some ρ₂) :
+    applyReorgExpandSymRefITree Ω h σ σ₀ r τ₀ k ρ = k ρ₂ := by
+  simp [applyReorgExpandSymRefITree, hf, hfρ, hwrap]
 
 section IrisWP
 
@@ -861,8 +1251,9 @@ theorem wpWith_applyReorgEndMutITree_abs {hlc : HasLC} {GF : BundledGFunctors} [
     wpWith MSpecs M Φ_panic (applyReorgEndMutITree Ω h_loan h_borrow k ρ) Φ =
       wpWith MSpecs M Φ_panic
         (k (ρ.setBack absId fun remVals =>
-          back (A.loansMutData.map (lookupLoanDataVal
-            (((ℓ, eraseTyData τ), dv_v) :: A'.loansMutData.zip remVals))))) Φ := by
+          back (A.inSlotData.map (lookupSlotDataVal
+            (((SlotKey.loan ℓ, eraseTyData τ), dv_v) :: A'.inSlotData.zip remVals)) ++
+            remVals.drop A'.inSlotData.length))) Φ := by
   rw [applyReorgEndMutITree_abs_eq k ρ hf hfρ hroot hA hloan hbor hupd₁ hupd₂ hA' hback]
 
 theorem wpWith_applyReorgExpandPairITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
@@ -874,6 +1265,51 @@ theorem wpWith_applyReorgExpandPairITree {hlc : HasLC} {GF : BundledGFunctors} [
     wpWith MSpecs M Φ_panic (applyReorgExpandPairITree Ω h σ₀ σ₁ k ρ) Φ =
       wpWith MSpecs M Φ_panic (k ((ρ.setVar (.sym σ₀) dv₀).setVar (.sym σ₁) dv₁)) Φ := by
   rw [applyReorgExpandPairITree_eq Ω h σ₀ σ₁ k ρ hf hfρ]
+
+theorem wpWith_applyReorgExpandSymPairITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    (Ω : State) (h : Hole) (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty) (k : ContITree E R) (ρ : SemEnv E)
+    {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv₀ dv₁ : DataVal} {ρ₂ : SemEnv E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret (.pair dv₀ dv₁))
+    (hwrap : applyAbsBackWrap? σ (wrapBackExpandPair σ σ₀ σ₁ τ₀ τ₁) Ω.abs
+      ((ρ.setVar (.sym σ₀) dv₀).setVar (.sym σ₁) dv₁) = some ρ₂)
+    (Φ : R → IProp GF) :
+    wpWith MSpecs M Φ_panic (applyReorgExpandSymPairITree Ω h σ σ₀ σ₁ τ₀ τ₁ k ρ) Φ =
+      wpWith MSpecs M Φ_panic (k ρ₂) Φ := by
+  rw [applyReorgExpandSymPairITree_eq Ω h σ σ₀ σ₁ τ₀ τ₁ k ρ hf hfρ hwrap]
+
+theorem wpWith_applyReorgExpandSymRefMutITree {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {E : Effect} {R_eff : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
+    (Φ_panic : IProp GF) (Ω : State) (h : Hole) (ownerId : AbsId) (ℓ : Loan)
+    (σ σ₀ : SymId) (R_reg : List RegionVar) (τ₀ : Ty) (k : ContITree E R_eff) (ρ : SemEnv E)
+    {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv : DataVal}
+    {A_owner : RegionAbs} {backA : BackClosure E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret dv)
+    (howner : Ω.findAbs? ownerId = some A_owner) (hback : ρ.getBack ownerId = some backA)
+    (Φ : R_eff → IProp GF) :
+    let A_owner' : RegionAbs :=
+      { A_owner with
+        vals := A_owner.vals ++ [.loanMut ℓ τ₀]
+        projs := A_owner.projs.filter fun p => !(p.isProjLoans && (p.symId == σ)) }
+    wpWith MSpecs M Φ_panic
+        (applyReorgExpandSymRefMutITree Ω h ownerId ℓ σ σ₀ R_reg τ₀ k ρ) Φ =
+      wpWith MSpecs M Φ_panic
+        (k ((ρ.setVar (.sym σ₀) dv).setBack ownerId
+          (wrapBackExpandRefMut σ R_reg ℓ τ₀ A_owner A_owner' backA))) Φ := by
+  rw [applyReorgExpandSymRefMutITree_eq Ω h ownerId ℓ σ σ₀ R_reg τ₀ k ρ hf hfρ howner hback]
+
+theorem wpWith_applyReorgExpandSymRefITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    (Ω : State) (h : Hole) (σ σ₀ : SymId) (r : RegionVar) (τ₀ : Ty)
+    (k : ContITree E R) (ρ : SemEnv E)
+    {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv : DataVal} {ρ₂ : SemEnv E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret dv)
+    (hwrap : applyAbsBackWrap? σ (wrapBackExpandRef σ σ₀ r τ₀) Ω.abs
+      (ρ.setVar (.sym σ₀) dv) = some ρ₂)
+    (Φ : R → IProp GF) :
+    wpWith MSpecs M Φ_panic (applyReorgExpandSymRefITree Ω h σ σ₀ r τ₀ k ρ) Φ =
+      wpWith MSpecs M Φ_panic (k ρ₂) Φ := by
+  rw [applyReorgExpandSymRefITree_eq Ω h σ σ₀ r τ₀ k ρ hf hfρ hwrap]
 
 theorem wpWith_bindShrReleasesITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
@@ -888,22 +1324,44 @@ theorem wpWith_bindShrReleasesITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS
 
 theorem wpWith_applyReorgEndAbsITree {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
-    (A : RegionAbs) (pairs : List (Unnamed × SymId × Ty)) (k_shr : ContITree E R) (ρ : SemEnv E)
+    (A : RegionAbs) (links : List ProjReleaseLink) (pairs : List (Unnamed × SymId × Ty))
+    (k_shr : ContITree E R) (ρ : SemEnv E)
     {back : BackClosure E} (hback : ρ.getBack A.absId = some back) (Φ : R → IProp GF) :
-    wpWith MSpecs M Φ_panic (applyReorgEndAbsITree A pairs k_shr ρ) Φ =
+    wpWith MSpecs M Φ_panic (applyReorgEndAbsITree A links pairs k_shr ρ) Φ =
+      wpWith MSpecs M Φ_panic (back []) (fun outVals =>
+        let ρ₁ := bindEndAbsPairs outVals pairs 0 ρ
+        match applyProjLinksITree (A.outSlotData.zip outVals) links ρ₁ with
+        | some ρ₂ => wpWith MSpecs M Φ_panic (k_shr ρ₂) Φ
+        | none => iprop(|={M}=> Φ_panic)) := by
+  rw [applyReorgEndAbsITree_eq A links pairs k_shr ρ hback, wpWith_bind_eq]
+  congr 1; funext outVals
+  dsimp only
+  cases h : applyProjLinksITree (A.outSlotData.zip outVals) links (bindEndAbsPairs outVals pairs 0 ρ) with
+  | none => simp only [wpWith_panic]
+  | some ρ₂ => rfl
+
+theorem wpWith_applyReorgEndAbsITree_nil_links {hlc : HasLC} {GF : BundledGFunctors}
+    [InvGS_gen hlc GF] {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset)
+    (Φ_panic : IProp GF) (A : RegionAbs) (pairs : List (Unnamed × SymId × Ty))
+    (k_shr : ContITree E R) (ρ : SemEnv E)
+    {back : BackClosure E} (hback : ρ.getBack A.absId = some back) (Φ : R → IProp GF) :
+    wpWith MSpecs M Φ_panic (applyReorgEndAbsITree A [] pairs k_shr ρ) Φ =
       wpWith MSpecs M Φ_panic (back [])
         (fun outVals => wpWith MSpecs M Φ_panic (k_shr (bindEndAbsPairs outVals pairs 0 ρ)) Φ) := by
-  rw [applyReorgEndAbsITree_eq A pairs k_shr ρ hback, wpWith_bind_eq]
+  rw [applyReorgEndAbsITree_eq_nil_links A pairs k_shr ρ hback, wpWith_bind_eq]
 
 theorem wpWith_applyReorgEndAbsITree_ret {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
-    (A : RegionAbs) (pairs : List (Unnamed × SymId × Ty)) (k_shr : ContITree E R) (ρ : SemEnv E)
-    {back : BackClosure E} {outVals : List DataVal}
+    (A : RegionAbs) (links : List ProjReleaseLink) (pairs : List (Unnamed × SymId × Ty))
+    (k_shr : ContITree E R) (ρ : SemEnv E)
+    {back : BackClosure E} {outVals : List DataVal} {ρ₂ : SemEnv E}
     (hback : ρ.getBack A.absId = some back) (hcall : back [] = ITree.ret outVals)
+    (hlinks : applyProjLinksITree (A.outSlotData.zip outVals) links
+      (bindEndAbsPairs outVals pairs 0 ρ) = some ρ₂)
     (Φ : R → IProp GF) :
-    wpWith MSpecs M Φ_panic (applyReorgEndAbsITree A pairs k_shr ρ) Φ =
-      wpWith MSpecs M Φ_panic (k_shr (bindEndAbsPairs outVals pairs 0 ρ)) Φ := by
-  rw [applyReorgEndAbsITree_eq_ret A pairs k_shr ρ hback hcall]
+    wpWith MSpecs M Φ_panic (applyReorgEndAbsITree A links pairs k_shr ρ) Φ =
+      wpWith MSpecs M Φ_panic (k_shr ρ₂) Φ := by
+  rw [applyReorgEndAbsITree_eq_ret A links pairs k_shr ρ hback hcall hlinks]
 
 end IrisWP
 
@@ -928,7 +1386,7 @@ section StmtAndFnSemRules
       | none => simp [ih]
       | some v =>
         cases hs : v.stripLoans with
-        | sym σ _ => simp [hs, SemEnv.getVar, SemEnv.setVar]
+        | sym σ _ | symB σ _ => simp [hs, SemEnv.getVar, SemEnv.setVar]
         | _ => simp [hs, ih]
     | right =>
       dsimp only [translatePlaceITree]
@@ -936,7 +1394,7 @@ section StmtAndFnSemRules
       | none => simp [ih]
       | some v =>
         cases hs : v.stripLoans with
-        | sym σ _ => simp [hs, SemEnv.getVar, SemEnv.setVar]
+        | sym σ _ | symB σ _ => simp [hs, SemEnv.getVar, SemEnv.setVar]
         | _ => simp [hs, ih]
 
 theorem translatePlaceUpdateITree_setVar_anon {E : Effect} (Ω : State) (p : Place)
@@ -978,7 +1436,7 @@ theorem bindValSymsData_lookup?_ne_sym (v : Val) (dv : DataVal) (vars : DataEnv)
     {k : VarKey} (hk : ∀ σ, k ≠ .sym σ) :
     (bindValSymsData v dv vars).lookup? k = vars.lookup? k := by
   induction v generalizing dv vars with
-  | sym σ' _ =>
+  | sym σ' _ | symB σ' _ =>
     simp only [bindValSymsData, DataEnv.lookup?_set]
     simp [hk σ']
   | pair _ _ ih₀ ih₁ => cases dv <;> exact (ih₁ _ _).trans (ih₀ _ _)
@@ -1000,7 +1458,7 @@ theorem bindValSymsData_lookup?_sym_of_containsSym_false (v : Val) (dv : DataVal
     {σ : SymId} (hnot : v.containsSym σ = Bool.false) :
     (bindValSymsData v dv vars).lookup? (.sym σ) = vars.lookup? (.sym σ) := by
   induction v generalizing dv vars with
-  | sym σ' _ =>
+  | sym σ' _ | symB σ' _ =>
     simp only [Val.containsSym, beq_eq_false_iff_ne] at hnot
     have hne : VarKey.sym σ ≠ VarKey.sym σ' := fun hc => hnot (by cases hc; rfl)
     simp [bindValSymsData, DataEnv.lookup?_set, hne]
@@ -1066,7 +1524,7 @@ theorem bindValSymsData_lookup?_sym_congr (v : Val) (dv : DataVal) {vars₁ vars
     (h : ∀ σ : SymId, vars₁.lookup? (.sym σ) = vars₂.lookup? (.sym σ)) :
     ∀ σ : SymId, (bindValSymsData v dv vars₁).lookup? (.sym σ) = (bindValSymsData v dv vars₂).lookup? (.sym σ) := by
   induction v generalizing dv vars₁ vars₂ with
-  | sym σ' _ =>
+  | sym σ' _ | symB σ' _ =>
     intro σ
     simp only [bindValSymsData, DataEnv.lookup?_set]
     by_cases he : VarKey.sym σ = VarKey.sym σ' <;> simp [he, h σ]
@@ -1093,7 +1551,7 @@ theorem PlaceSumSymsAgree_congr (Ω : State) {vars₁ vars₂ : DataEnv}
 theorem PlaceSumSymsAgree_bindValSyms {E : Effect} {Ω : State} {ρ : SemEnv E} {p : Place}
     {v : Val} {dv : DataVal}
     (hdisj : ∀ w σ τ, (∃ q, readPlace? Ω .imm q = some w) →
-      w.stripLoans = .sym σ τ → v.containsSym σ = Bool.false) :
+      (w.stripLoans = .sym σ τ ∨ w.stripLoans = .symB σ τ) → v.containsSym σ = Bool.false) :
     PlaceSumSymsAgree Ω (SemEnv.bindValSyms v dv ρ).vars p ↔ PlaceSumSymsAgree Ω ρ.vars p := by
   induction p with
   | var _ _ => rfl
@@ -1518,6 +1976,42 @@ theorem matchSymbolicCont_eq_inr {E : Effect} {R : Type} (Ω : State) (p : Place
       | _ => ITree.ub) = k₁ (ρ.setVar (.sym σ₁) dv) := by
   simp [hp]
 
+theorem wrapBackExpandSumLeft_eq {E : Effect} (σ σ₀ : SymId) (τ₀ τ₁ : Ty)
+    (A : RegionAbs) (backA : BackClosure E) (remVals : List DataVal) :
+    wrapBackExpandSumLeft σ σ₀ τ₀ τ₁ A backA remVals =
+      let A' := A.expandSymSumLeft σ σ₀ τ₀
+      let remTable := A'.inSlotData.zip remVals
+      let extraTable := A.projs.flatMap (expandSymSumLeftEntry σ σ₀ τ₀ τ₁ remTable)
+      backA (A.inSlotData.map (lookupSlotDataVal (extraTable ++ remTable)) ++
+        remVals.drop A'.inSlotData.length) := rfl
+
+theorem wrapBackExpandSumRight_eq {E : Effect} (σ σ₁ : SymId) (τ₀ τ₁ : Ty)
+    (A : RegionAbs) (backA : BackClosure E) (remVals : List DataVal) :
+    wrapBackExpandSumRight σ σ₁ τ₀ τ₁ A backA remVals =
+      let A' := A.expandSymSumRight σ σ₁ τ₁
+      let remTable := A'.inSlotData.zip remVals
+      let extraTable := A.projs.flatMap (expandSymSumRightEntry σ σ₁ τ₀ τ₁ remTable)
+      backA (A.inSlotData.map (lookupSlotDataVal (extraTable ++ remTable)) ++
+        remVals.drop A'.inSlotData.length) := rfl
+
+theorem applyExpandSymSumITree_eq_inl {E : Effect} {R : Type} (Ω : State) (h : Hole)
+    (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty) (k₀ k₁ : ContITree E R) (ρ : SemEnv E)
+    {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv₀ : DataVal} {ρ₂ : SemEnv E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret (.inl dv₀))
+    (hwrap : applyAbsBackWrap? σ (wrapBackExpandSumLeft σ σ₀ τ₀ τ₁) Ω.abs
+      (ρ.setVar (.sym σ₀) dv₀) = some ρ₂) :
+    applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ = k₀ ρ₂ := by
+  simp [applyExpandSymSumITree, hf, hfρ, hwrap]
+
+theorem applyExpandSymSumITree_eq_inr {E : Effect} {R : Type} (Ω : State) (h : Hole)
+    (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty) (k₀ k₁ : ContITree E R) (ρ : SemEnv E)
+    {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv₁ : DataVal} {ρ₂ : SemEnv E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret (.inr dv₁))
+    (hwrap : applyAbsBackWrap? σ (wrapBackExpandSumRight σ σ₁ τ₀ τ₁) Ω.abs
+      (ρ.setVar (.sym σ₁) dv₁) = some ρ₂) :
+    applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ = k₁ ρ₂ := by
+  simp [applyExpandSymSumITree, hf, hfρ, hwrap]
+
 def initParamsEnv {E : Effect} (params : List Var) (argVals : List DataVal) : SemEnv E :=
   (params.zip argVals).foldl (fun acc (x, dv) => acc.setVar (.prog x) dv) SemEnv.empty
 
@@ -1931,6 +2425,30 @@ theorem wpWith_matchSymbolicCont_inr {hlc : HasLC} {GF : BundledGFunctors} [InvG
           | _ => ITree.ub) Φ =
       wpWith MSpecs M Φ_panic (k₁ (ρ.setVar (.sym σ₁) dv)) Φ := by
   rw [matchSymbolicCont_eq_inr Ω p σ₀ σ₁ k₀ k₁ ρ hp]
+
+theorem wpWith_applyExpandSymSumITree_inl {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    (Ω : State) (h : Hole) (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty) (k₀ k₁ : ContITree E R)
+    (ρ : SemEnv E) {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv₀ : DataVal} {ρ₂ : SemEnv E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret (.inl dv₀))
+    (hwrap : applyAbsBackWrap? σ (wrapBackExpandSumLeft σ σ₀ τ₀ τ₁) Ω.abs
+      (ρ.setVar (.sym σ₀) dv₀) = some ρ₂)
+    (Φ : R → IProp GF) :
+    wpWith MSpecs M Φ_panic (applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ) Φ =
+      wpWith MSpecs M Φ_panic (k₀ ρ₂) Φ := by
+  rw [applyExpandSymSumITree_eq_inl Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ hf hfρ hwrap]
+
+theorem wpWith_applyExpandSymSumITree_inr {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)
+    (Ω : State) (h : Hole) (σ σ₀ σ₁ : SymId) (τ₀ τ₁ : Ty) (k₀ k₁ : ContITree E R)
+    (ρ : SemEnv E) {f_h : SemEnv E → ITree (BaseE ⊕ₑ E) DataVal} {dv₁ : DataVal} {ρ₂ : SemEnv E}
+    (hf : holeToITreeState Ω h = some f_h) (hfρ : f_h ρ = ITree.ret (.inr dv₁))
+    (hwrap : applyAbsBackWrap? σ (wrapBackExpandSumRight σ σ₁ τ₀ τ₁) Ω.abs
+      (ρ.setVar (.sym σ₁) dv₁) = some ρ₂)
+    (Φ : R → IProp GF) :
+    wpWith MSpecs M Φ_panic (applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ) Φ =
+      wpWith MSpecs M Φ_panic (k₁ ρ₂) Φ := by
+  rw [applyExpandSymSumITree_eq_inr Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ hf hfρ hwrap]
 
 theorem wpWith_buildLoopITree_unfold {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     {E : Effect} {R : Type} (MSpecs : MagicSpecs GF E) (M : CoPset) (Φ_panic : IProp GF)

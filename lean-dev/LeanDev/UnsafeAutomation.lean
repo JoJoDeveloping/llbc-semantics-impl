@@ -68,7 +68,8 @@ theorem shrTokMatch_nil_iff
 theorem shrTokMatch_singleton_inv
     {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
     {p : LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBCSharp.DataVal}
-    (h : LLBCSharp.IrisWP.ShrTokMatch xs [p]) :
+    (h : LLBCSharp.IrisWP.ShrTokMatch xs [p])
+    (hnb : p.2.2.1.hasBorrows = Bool.false := by rfl) :
     ∃ x, xs = [x] ∧
       x.1 = p.1 ∧ x.2.1 = p.2.1 ∧
       LLBCSharp.IrisWP.ShrPlainValTy p.2.2.1 x.2.2.2 p.2.2.2 ∧
@@ -76,7 +77,10 @@ theorem shrTokMatch_singleton_inv
   cases h with
   | cons hx hrest =>
     cases hrest
-    exact ⟨_, rfl, hx⟩
+    refine ⟨_, rfl, hx.1, hx.2.1, ?_, hx.2.2.2⟩
+    have ht := hx.2.2.1
+    simp only [hnb, Bool.false_eq_true, ↓reduceIte] at ht
+    exact ht
 
 private def evalNatLit? (e : Expr) : MetaM (Option Nat) := do
   let e ← instantiateMVars e
@@ -2418,7 +2422,7 @@ theorem eraseReturn_oneRegion {E : LeanDev.ITree.Effect} {fd : LLBCSharp.FunDecl
     {ρ : LLBC.RegionVar} (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ])
     {inTys outTys : List LLBCSharp.DataTy}
     (hin : fd.retTy.mutBorrowDataTysAt ρ = inTys)
-    (hout : ((fd.params.map Prod.snd).flatMap fun τ => τ.mutBorrowDataTysAt ρ) = outTys) :
+    (hout : fd.backOutDataTysAt ρ = outTys) :
     LLBCSharp.EraseReturn E fd =
       (LLBCSharp.eraseTy fd.retTy × LLBCSharp.EraseBackClosure E inTys outTys) := by
   simp [LLBCSharp.EraseReturn, hm, hr, LLBCSharp.EraseBackTuple, hin, hout]
@@ -2433,7 +2437,7 @@ private theorem wrapBackTuple_singleton_aux {E : LeanDev.ITree.Effect}
     (fd : LLBCSharp.FunDecl) {ρ : LLBC.RegionVar}
     (hr : fd.regions = [ρ]) (b : LLBCSharp.EraseBackTuple E fd fd.regions)
     (b' : LLBCSharp.EraseBackClosure E (fd.retTy.mutBorrowDataTysAt ρ)
-      ((fd.params.map Prod.snd).flatMap fun τ => τ.mutBorrowDataTysAt ρ))
+      (fd.backOutDataTysAt ρ))
     (hb : HEq b b') :
     LLBCSharp.wrapBackTuple fd fd.regions b = [LLBCSharp.wrapBackClosure _ _ b'] := by
   revert b hb
@@ -2468,7 +2472,7 @@ theorem wrapReturnData_mut_single_eq {E : LeanDev.ITree.Effect} (fd : LLBCSharp.
     {ρ : LLBC.RegionVar} (hm : fd.hasMutSignature = Bool.true) (hr : fd.regions = [ρ])
     {inTys outTys : List LLBCSharp.DataTy}
     (hin : fd.retTy.mutBorrowDataTysAt ρ = inTys)
-    (hout : ((fd.params.map Prod.snd).flatMap fun τ => τ.mutBorrowDataTysAt ρ) = outTys)
+    (hout : fd.backOutDataTysAt ρ = outTys)
     (x : LLBCSharp.eraseTy fd.retTy) (b : LLBCSharp.EraseBackClosure E inTys outTys) :
     LLBCSharp.wrapReturnData (E := E) fd
       (cast (eraseReturn_oneRegion (E := E) hm hr hin hout).symm (x, b)) =
@@ -2559,7 +2563,7 @@ private theorem shrTokMatch_of_hasBorrows_false
     {τ : LLBCSharp.Ty} (hnb : τ.hasBorrows = Bool.false) {v_llbc : LLBC.Val} {hv : LLBCSharp.DataVal}
     (hsm : LLBCSharp.IrisWP.ShrTokMatch xs (LLBCSharp.IrisWP.llbcShrLeaves τ v_llbc hv)) :
     xs = [] := by
-  rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false' hnb] at hsm
+  rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false hnb] at hsm
   cases hsm; rfl
 
 private theorem cast_symm_eq {α β : Type} (h : α = β) (a : α) :
@@ -2891,7 +2895,9 @@ theorem externFnBodySound_unary_mut {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b_p :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb_in : (LLBCSharp.toSymbolicTy τ_in).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fnLean (ef := ef) (fLean := fLean) hfind_sem hsem ?_
   intro instGS γt E hsub i hi_fn hi_fd args hl_llbc hl_hvs hargs_eq htm hshr
@@ -2917,7 +2923,7 @@ theorem externFnBodySound_unary_mut {hlc : HasLC} {st : Stuckness}
     List.append_nil] at htm hshr
   cases htm with
   | cons htm₀ _ =>
-    obtain ⟨ℓ_pl, v_in, rfl, _, hplain_in⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut htm₀
+    obtain ⟨ℓ_pl, v_in, rfl, hplain_in⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut_plain hnb_in htm₀
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
     have hshr_nil : i.shrArgs = [] := shrTokMatch_nil_eq hshr
     letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
@@ -3045,7 +3051,9 @@ theorem externFnBodySound_unary_shr {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b_p :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb_in : (LLBCSharp.toSymbolicTy τ_in).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fnLean (ef := ef) (fLean := fLean) hfind_sem hsem ?_
   intro instGS γt E hsub i hi_fn hi_fd args hl_llbc hl_hvs hargs_eq htm hshr
@@ -3071,10 +3079,10 @@ theorem externFnBodySound_unary_shr {hlc : HasLC} {st : Stuckness}
     List.append_nil] at htm hshr
   cases htm with
   | cons htm₀ _ =>
-    obtain ⟨ℓ_pl, rfl, _⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr htm₀
+    obtain ⟨ℓ_pl, rfl⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr_plain hnb_in htm₀
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
     obtain ⟨⟨ρ_s, ℓ_s, F_in, v_in⟩, hx_shr, hr_eq, hℓ_eq, hshr_plain, hv_sz⟩ :=
-      shrTokMatch_singleton_inv hshr
+      shrTokMatch_singleton_inv hshr hnb_in
     dsimp only at hr_eq hℓ_eq hshr_plain hv_sz
     subst ρ_s; subst ℓ_s
     letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
@@ -3391,7 +3399,9 @@ theorem externFnBodySound_binary_mut_plain {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b₀ :: b₁ :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb₀ : (LLBCSharp.toSymbolicTy τ₀).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fnLean (ef := ef) (fLean := fLean) hfind_sem hsem ?_
   intro instGS γt E hsub i hi_fn hi_fd args hl_llbc hl_hvs hargs_eq htm hshr
@@ -3422,7 +3432,7 @@ theorem externFnBodySound_binary_mut_plain {hlc : HasLC} {st : Stuckness}
   | cons htm₀ htm_rest =>
     cases htm_rest with
     | cons htm₁ _ =>
-      obtain ⟨ℓ_pl, v₀_in, rfl, _, hplain₀⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut htm₀
+      obtain ⟨ℓ_pl, v₀_in, rfl, hplain₀⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut_plain hnb₀ htm₀
       have hplain₁ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₁ htm₁
       simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.nil_append] at hshr
       have hshr_nil : i.shrArgs = [] := shrTokMatch_of_hasBorrows_false hnb₁ hshr
@@ -3567,7 +3577,9 @@ theorem externFnBodySound_binary_shr_plain {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b₀ :: b₁ :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb₀ : (LLBCSharp.toSymbolicTy τ₀).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fnLean (ef := ef) (fLean := fLean) hfind_sem hsem ?_
   intro instGS γt E hsub i hi_fn hi_fd args hl_llbc hl_hvs hargs_eq htm hshr
@@ -3598,12 +3610,12 @@ theorem externFnBodySound_binary_shr_plain {hlc : HasLC} {st : Stuckness}
   | cons htm₀ htm_rest =>
     cases htm_rest with
     | cons htm₁ _ =>
-      obtain ⟨ℓ_pl, rfl, _⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr htm₀
+      obtain ⟨ℓ_pl, rfl⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr_plain hnb₀ htm₀
       have hplain₁ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₁ htm₁
       simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-      rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false' hnb₁, List.append_nil] at hshr
+      rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false hnb₁, List.append_nil] at hshr
       obtain ⟨⟨ρ_s, ℓ_s, F_in, v₀_in⟩, hx_shr, hr_eq, hℓ_eq, hshr_plain, hv₀_sz⟩ :=
-        shrTokMatch_singleton_inv hshr
+        shrTokMatch_singleton_inv hshr hnb₀
       dsimp only at hr_eq hℓ_eq hshr_plain hv₀_sz
       subst ρ_s; subst ℓ_s
       letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
@@ -3849,9 +3861,11 @@ theorem externFnBodySound_unary_mut' {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b_p :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb_in : (LLBCSharp.toSymbolicTy τ_in).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef :=
-  externFnBodySound_unary_mut hfind_sem hsem hparam hpl_params hbody
+  externFnBodySound_unary_mut hfind_sem hsem hparam hpl_params hbody hnb_in
 
 /-- Instance-clean unary `&'ρ τ_in` `ExternFnBodySound` entry combinator. -/
 theorem externFnBodySound_unary_shr' {hlc : HasLC} {st : Stuckness}
@@ -3905,9 +3919,11 @@ theorem externFnBodySound_unary_shr' {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b_p :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb_in : (LLBCSharp.toSymbolicTy τ_in).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef :=
-  externFnBodySound_unary_shr hfind_sem hsem hparam hpl_params hbody
+  externFnBodySound_unary_shr hfind_sem hsem hparam hpl_params hbody hnb_in
 
 /-- Instance-clean binary plain × plain `ExternFnBodySound` entry combinator. -/
 theorem externFnBodySound_binary_plain_plain' {hlc : HasLC} {st : Stuckness}
@@ -4028,9 +4044,11 @@ theorem externFnBodySound_binary_mut_plain' {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b₀ :: b₁ :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb₀ : (LLBCSharp.toSymbolicTy τ₀).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef :=
-  externFnBodySound_binary_mut_plain hfind_sem hsem hparam hnb₁ hpl_params hbody
+  externFnBodySound_binary_mut_plain hfind_sem hsem hparam hnb₁ hpl_params hbody hnb₀
 
 /-- Instance-clean binary `(&'ρ τ₀) × τ₁` `ExternFnBodySound` entry combinator. -/
 theorem externFnBodySound_binary_shr_plain' {hlc : HasLC} {st : Stuckness}
@@ -4093,9 +4111,11 @@ theorem externFnBodySound_binary_shr_plain' {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b₀ :: b₁ :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb₀ : (LLBCSharp.toSymbolicTy τ₀).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef :=
-  externFnBodySound_binary_shr_plain hfind_sem hsem hparam hnb₁ hpl_params hbody
+  externFnBodySound_binary_shr_plain hfind_sem hsem hparam hnb₁ hpl_params hbody hnb₀
 
 /-! ### Cast-Free `fSem`-Based Entry Combinators (`externFnBodySound_fSem_*`) -/
 
@@ -4295,7 +4315,9 @@ theorem externFnBodySound_fSem_unary_mut {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b_p :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb_in : (LLBCSharp.toSymbolicTy τ_in).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fSem (ef := ef) hfind_sem ?_
   intro instGS γt E hsub i hi_fn hi_fd hl_llbc hl_hvs htm hshr
@@ -4312,7 +4334,7 @@ theorem externFnBodySound_fSem_unary_mut {hlc : HasLC} {st : Stuckness}
     List.append_nil] at htm hshr
   cases htm with
   | cons htm₀ _ =>
-    obtain ⟨ℓ_pl, v_in, rfl, _, hplain_in⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut htm₀
+    obtain ⟨ℓ_pl, v_in, rfl, hplain_in⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut_plain hnb_in htm₀
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
     have hshr_nil : i.shrArgs = [] := shrTokMatch_nil_eq hshr
     iintro #Hprog #Hall Hargs _ Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
@@ -4386,7 +4408,9 @@ theorem externFnBodySound_fSem_unary_shr {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b_p :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb_in : (LLBCSharp.toSymbolicTy τ_in).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fSem (ef := ef) hfind_sem ?_
   intro instGS γt E hsub i hi_fn hi_fd hl_llbc hl_hvs htm hshr
@@ -4403,10 +4427,10 @@ theorem externFnBodySound_fSem_unary_shr {hlc : HasLC} {st : Stuckness}
     List.append_nil] at htm hshr
   cases htm with
   | cons htm₀ _ =>
-    obtain ⟨ℓ_pl, rfl, _⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr htm₀
+    obtain ⟨ℓ_pl, rfl⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr_plain hnb_in htm₀
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
     obtain ⟨⟨ρ_s, ℓ_s, F_in, v_in⟩, hx_shr, hr_eq, hℓ_eq, hshr_plain, hv_sz⟩ :=
-      shrTokMatch_singleton_inv hshr
+      shrTokMatch_singleton_inv hshr hnb_in
     dsimp only at hr_eq hℓ_eq hshr_plain hv_sz
     subst ρ_s; subst ℓ_s
     iintro #Hprog #Hall Hargs Htoks Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
@@ -4498,7 +4522,9 @@ theorem externFnBodySound_fSem_binary_mut_plain {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b₀ :: b₁ :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb₀ : (LLBCSharp.toSymbolicTy τ₀).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fSem (ef := ef) hfind_sem ?_
   intro instGS γt E hsub i hi_fn hi_fd hl_llbc hl_hvs htm hshr
@@ -4519,7 +4545,7 @@ theorem externFnBodySound_fSem_binary_mut_plain {hlc : HasLC} {st : Stuckness}
   | cons htm₀ htm_rest =>
     cases htm_rest with
     | cons htm₁ _ =>
-      obtain ⟨ℓ_pl, v₀_in, rfl, _, hplain₀⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut htm₀
+      obtain ⟨ℓ_pl, v₀_in, rfl, hplain₀⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut_plain hnb₀ htm₀
       have hplain₁ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₁ htm₁
       simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.nil_append] at hshr
       have hshr_nil : i.shrArgs = [] := shrTokMatch_of_hasBorrows_false hnb₁ hshr
@@ -4603,7 +4629,9 @@ theorem externFnBodySound_fSem_binary_shr_plain {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b₀ :: b₁ :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb₀ : (LLBCSharp.toSymbolicTy τ₀).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fSem (ef := ef) hfind_sem ?_
   intro instGS γt E hsub i hi_fn hi_fd hl_llbc hl_hvs htm hshr
@@ -4624,12 +4652,12 @@ theorem externFnBodySound_fSem_binary_shr_plain {hlc : HasLC} {st : Stuckness}
   | cons htm₀ htm_rest =>
     cases htm_rest with
     | cons htm₁ _ =>
-      obtain ⟨ℓ_pl, rfl, _⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr htm₀
+      obtain ⟨ℓ_pl, rfl⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr_plain hnb₀ htm₀
       have hplain₁ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₁ htm₁
       simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-      rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false' hnb₁, List.append_nil] at hshr
+      rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false hnb₁, List.append_nil] at hshr
       obtain ⟨⟨ρ_s, ℓ_s, F_in, v₀_in⟩, hx_shr, hr_eq, hℓ_eq, hshr_plain, hv₀_sz⟩ :=
-        shrTokMatch_singleton_inv hshr
+        shrTokMatch_singleton_inv hshr hnb₀
       dsimp only at hr_eq hℓ_eq hshr_plain hv₀_sz
       subst ρ_s; subst ℓ_s
       iintro #Hprog #Hall Hargs Htoks Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
@@ -4839,10 +4867,20 @@ theorem extern_post_plain {hlc : HasLC} {GF : BundledGFunctors}
     LLBC.Iris.ownVal γt v_ret_llbc vs_ret -∗
     (|={E}=> i.Ψ_itree (hv_ret, [])) -∗
     ([∗list] p ∈ i.fd.regions.zip (i.fd.regions.map fun _ => (LLBCSharp.IrisWP.unitBackITree : LLBCSharp.BackClosure Eff)),
-      LLBCSharp.IrisWP.ConcreteAbsInterpG γt E
-        (LLBCSharp.IrisWP.llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
-        ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.llbcLoansAt p.1 q.1.2 q.2)
-        (LLBCSharp.IrisWP.shrTokAt p.1 []) (LLBCSharp.IrisWP.shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)) -∗
+      if i.fd.hasProjSig = Bool.true then
+        LLBCSharp.IrisWP.ConcreteAbsInterpProjG γt E p.1
+          (LLBCSharp.IrisWP.llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
+          (LLBCSharp.IrisWP.llbcMutProjSlotsAt p.1 i.fd.retTy v_ret_llbc)
+          (LLBCSharp.IrisWP.adtShrSlotsAt p.1 i.fd.retTy v_ret_llbc)
+          (LLBCSharp.IrisWP.llbcBorrowsOutKPListAt p.1 i.fd.paramKeyPreserving 0 i.fd.params i.arg_llbcs)
+          ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.llbcMutProjSlotsAt p.1 q.1.2 q.2)
+          ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.adtShrSlotsAt p.1 q.1.2 q.2)
+          (LLBCSharp.IrisWP.shrTokAt p.1 []) (LLBCSharp.IrisWP.shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)
+      else
+        LLBCSharp.IrisWP.ConcreteAbsInterpG γt E
+          (LLBCSharp.IrisWP.llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
+          ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.llbcLoansAt p.1 q.1.2 q.2)
+          (LLBCSharp.IrisWP.shrTokAt p.1 []) (LLBCSharp.IrisWP.shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)) -∗
     LLBCSharp.IrisWP.funSpecPost γt E i (.val vs_ret) := by
   iintro Hown HΨ Habs
   unfold LLBCSharp.IrisWP.funSpecPost
@@ -4871,7 +4909,11 @@ theorem extern_post_mut_0 {hlc : HasLC} {GF : BundledGFunctors}
     (hno_loan : v_ret_llbc.hasOuterLoan = Bool.false)
     (hlen_v : v_ret_llbc.sizeof = i.fd.retTy.sizeof)
     (htm : LLBCSharp.IrisWP.TyMatchesLLBC i.fd.retTy v_ret_llbc hv_ret)
-    (hshr_empty : LLBCSharp.IrisWP.llbcShrLeaves i.fd.retTy v_ret_llbc hv_ret = [] := by rfl) :
+    (hshr_empty : LLBCSharp.IrisWP.llbcShrLeaves i.fd.retTy v_ret_llbc hv_ret = [] := by rfl)
+    (hno_proj : i.fd.hasProjSig = Bool.false := by
+      simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.FunDecl.hasProjSig,
+        LLBCSharp.Ty.hasProjTy, LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false,
+        LLBCSharp.Ty.hasBorrows, LLBCSharp.toSymbolicTy]) :
     LLBC.Iris.ownVal γt v_ret_llbc vs_ret -∗
     (|={E}=> i.Ψ_itree (hv_ret, [v_back])) -∗
     LLBCSharp.IrisWP.ConcreteAbsInterpG γt E
@@ -4881,7 +4923,7 @@ theorem extern_post_mut_0 {hlc : HasLC} {GF : BundledGFunctors}
     LLBCSharp.IrisWP.funSpecPost γt E i (.val vs_ret) := by
   iintro Hown HΨ Habs
   unfold LLBCSharp.IrisWP.funSpecPost
-  simp only [hmut, hregs, ↓reduceIte]
+  simp only [hmut, hregs, hno_proj, Bool.false_eq_true, ↓reduceIte]
   iexists v_ret_llbc, hv_ret, [v_back], []
   isplitl []
   · ipureintro
@@ -4911,7 +4953,11 @@ theorem extern_post_shr_0 {hlc : HasLC} {GF : BundledGFunctors}
     (hlen_vs : vs_ret.length = i.fd.retTy.sizeof)
     (htm : LLBCSharp.IrisWP.TyMatchesLLBC i.fd.retTy (.borrowShr ℓ_ret) hv_ret)
     (hshr_match : LLBCSharp.IrisWP.ShrTokMatch [(ρ, ℓ_ret, F_ret, u_shr)]
-      (LLBCSharp.IrisWP.llbcShrLeaves i.fd.retTy (.borrowShr ℓ_ret) hv_ret)) :
+      (LLBCSharp.IrisWP.llbcShrLeaves i.fd.retTy (.borrowShr ℓ_ret) hv_ret))
+    (hno_proj : i.fd.hasProjSig = Bool.false := by
+      simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.FunDecl.hasProjSig,
+        LLBCSharp.Ty.hasProjTy, LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false,
+        LLBCSharp.Ty.hasBorrows, LLBCSharp.toSymbolicTy]) :
     LLBC.Iris.ownVal γt (.borrowShr ℓ_ret) vs_ret -∗
     LLBCSharp.IrisWP.rawShrTokBag γt [(ℓ_ret, F_ret.toShrFrac, u_shr)] -∗
     (|={E}=> i.Ψ_itree (hv_ret, [v_back])) -∗
@@ -4922,7 +4968,7 @@ theorem extern_post_shr_0 {hlc : HasLC} {GF : BundledGFunctors}
     LLBCSharp.IrisWP.funSpecPost γt E i (.val vs_ret) := by
   iintro Hown Htok HΨ Habs
   unfold LLBCSharp.IrisWP.funSpecPost
-  simp only [hmut, hregs, ↓reduceIte]
+  simp only [hmut, hregs, hno_proj, Bool.false_eq_true, ↓reduceIte]
   iexists (.borrowShr ℓ_ret), hv_ret, [v_back], [(ρ, ℓ_ret, F_ret, u_shr)]
   have hlen_ret : i.fd.retTy.sizeof = 1 := by
     have := htm.sizeof_eq
@@ -4967,10 +5013,20 @@ theorem extern_post_plain' {hlc : HasLC} {GF : BundledGFunctors}
     LLBC.Iris.ownVal γt v_ret_llbc vs_ret -∗
     (|={E}=> i.Ψ_itree (hv_ret, [])) -∗
     ([∗list] p ∈ i.fd.regions.zip (i.fd.regions.map fun _ => (LLBCSharp.IrisWP.unitBackITree : LLBCSharp.BackClosure Eff)),
-      LLBCSharp.IrisWP.ConcreteAbsInterpG γt E
-        (LLBCSharp.IrisWP.llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
-        ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.llbcLoansAt p.1 q.1.2 q.2)
-        (LLBCSharp.IrisWP.shrTokAt p.1 []) (LLBCSharp.IrisWP.shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)) -∗
+      if i.fd.hasProjSig = Bool.true then
+        LLBCSharp.IrisWP.ConcreteAbsInterpProjG γt E p.1
+          (LLBCSharp.IrisWP.llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
+          (LLBCSharp.IrisWP.llbcMutProjSlotsAt p.1 i.fd.retTy v_ret_llbc)
+          (LLBCSharp.IrisWP.adtShrSlotsAt p.1 i.fd.retTy v_ret_llbc)
+          (LLBCSharp.IrisWP.llbcBorrowsOutKPListAt p.1 i.fd.paramKeyPreserving 0 i.fd.params i.arg_llbcs)
+          ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.llbcMutProjSlotsAt p.1 q.1.2 q.2)
+          ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.adtShrSlotsAt p.1 q.1.2 q.2)
+          (LLBCSharp.IrisWP.shrTokAt p.1 []) (LLBCSharp.IrisWP.shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)
+      else
+        LLBCSharp.IrisWP.ConcreteAbsInterpG γt E
+          (LLBCSharp.IrisWP.llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
+          ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.llbcLoansAt p.1 q.1.2 q.2)
+          (LLBCSharp.IrisWP.shrTokAt p.1 []) (LLBCSharp.IrisWP.shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)) -∗
     LLBCSharp.IrisWP.funSpecPost γt E i (.val vs_ret) :=
   extern_post_plain v_ret_llbc hv_ret hno_mut hlen_vs his_llbc hno_loan hlen_v htm hshr_empty
 
@@ -4998,7 +5054,11 @@ theorem extern_post_mut_0' {hlc : HasLC} {GF : BundledGFunctors}
         LLBC.Val.sizeof, LLBCSharp.Ty.sizeof]; try omega)
     (hshr_empty : LLBCSharp.IrisWP.llbcShrLeaves i.fd.retTy v_ret_llbc hv_ret = [] := by
       simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.toSymbolicTy,
-        LLBCSharp.IrisWP.llbcShrLeaves]) :
+        LLBCSharp.IrisWP.llbcShrLeaves])
+    (hno_proj : i.fd.hasProjSig = Bool.false := by
+      simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.FunDecl.hasProjSig,
+        LLBCSharp.Ty.hasProjTy, LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false,
+        LLBCSharp.Ty.hasBorrows, LLBCSharp.toSymbolicTy]) :
     LLBC.Iris.ownVal γt v_ret_llbc vs_ret -∗
     (|={E}=> i.Ψ_itree (hv_ret, [v_back])) -∗
     LLBCSharp.IrisWP.ConcreteAbsInterpG γt E
@@ -5006,7 +5066,7 @@ theorem extern_post_mut_0' {hlc : HasLC} {GF : BundledGFunctors}
       ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.llbcLoansAt ρ q.1.2 q.2)
       [] (LLBCSharp.IrisWP.shrTokAt ρ i.shrArgs) v_back (!i.fd.emitBack) -∗
     LLBCSharp.IrisWP.funSpecPost γt E i (.val vs_ret) :=
-  extern_post_mut_0 v_ret_llbc hv_ret v_back hregs hmut hlen_vs his_llbc hno_loan hlen_v htm hshr_empty
+  extern_post_mut_0 v_ret_llbc hv_ret v_back hregs hmut hlen_vs his_llbc hno_loan hlen_v htm hshr_empty hno_proj
 
 /-- Smart-default wrapper for `extern_post_shr_0` automatically discharging `hregs`, `hmut`,
     and `hlen_vs`. -/
@@ -5027,7 +5087,11 @@ theorem extern_post_shr_0' {hlc : HasLC} {GF : BundledGFunctors}
         LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows])
     (hlen_vs : vs_ret.length = i.fd.retTy.sizeof := by
       simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.toSymbolicTy,
-        LLBCSharp.Ty.sizeof]; try omega) :
+        LLBCSharp.Ty.sizeof]; try omega)
+    (hno_proj : i.fd.hasProjSig = Bool.false := by
+      simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.FunDecl.hasProjSig,
+        LLBCSharp.Ty.hasProjTy, LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false,
+        LLBCSharp.Ty.hasBorrows, LLBCSharp.toSymbolicTy]) :
     LLBC.Iris.ownVal γt (.borrowShr ℓ_ret) vs_ret -∗
     LLBCSharp.IrisWP.rawShrTokBag γt [(ℓ_ret, F_ret.toShrFrac, u_shr)] -∗
     (|={E}=> i.Ψ_itree (hv_ret, [v_back])) -∗
@@ -5036,7 +5100,7 @@ theorem extern_post_shr_0' {hlc : HasLC} {GF : BundledGFunctors}
       ((i.fd.params.zip i.arg_llbcs).flatMap fun q => LLBCSharp.IrisWP.llbcLoansAt ρ q.1.2 q.2)
       [(ℓ_ret, F_ret.toShrFrac, u_shr)] (LLBCSharp.IrisWP.shrTokAt ρ i.shrArgs) v_back (!i.fd.emitBack) -∗
     LLBCSharp.IrisWP.funSpecPost γt E i (.val vs_ret) :=
-  extern_post_shr_0 ℓ_ret F_ret u_shr hv_ret v_back hregs hmut hlen_vs htm hshr_match
+  extern_post_shr_0 ℓ_ret F_ret u_shr hv_ret v_back hregs hmut hlen_vs htm hshr_match hno_proj
 
 private def isFunSpecIdxEq (ty : Expr) : Bool :=
   let ty := ty.consumeMData
@@ -5054,6 +5118,15 @@ private def isFunSpecIdxEq (ty : Expr) : Bool :=
     | _ => false
   | none => false
 
+private def isHasBorrowsFalseEq (ty : Expr) : Bool :=
+  let ty := ty.consumeMData
+  match ty.eq? with
+  | some (_, lhs, rhs) =>
+    let lhs := lhs.consumeMData
+    let rhs := rhs.consumeMData
+    lhs.isAppOf ``LeanDev.LLBCSharp.Ty.hasBorrows && rhs.isConstOf ``Bool.false
+  | none => false
+
 private def simpAbsInterpCore : TacticM Unit := do
   let g ← getMainGoal
   let eqLems ← g.withContext do
@@ -5061,17 +5134,20 @@ private def simpAbsInterpCore : TacticM Unit := do
     for decl in (← getLCtx) do
       if decl.isImplementationDetail then continue
       let ty ← instantiateMVars decl.type
-      if isFunSpecIdxEq ty then
+      if isFunSpecIdxEq ty || isHasBorrowsFalseEq ty then
         let stx ← Term.exprToSyntax (mkFVar decl.fvarId)
         arr := arr.push (← `(Lean.Parser.Tactic.simpLemma| $stx:term))
     pure arr
   evalTactic (← `(tactic|
     try simp only [$eqLems,*, ExternFun.ofFnLean, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
+      LLBCSharp.FunDecl.hasProjSig, LLBCSharp.Ty.hasProjTy,
+      LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false, LLBCSharp.Ty.hasBorrows,
       LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
+      List.isEmpty_cons, List.isEmpty_nil, List.any_cons, List.any_nil,
       List.map_cons, List.map_nil, List.zip, List.zipWith_cons_cons, List.zipWith_nil_left,
       List.flatMap_cons, List.flatMap_nil, List.append_nil, List.nil_append,
       List.filter_cons, List.filter_nil, beq_self_eq_true, Bool.not_false, Bool.not_true,
-      ↓reduceIte]))
+      Bool.false_or, Bool.or_false, Bool.false_eq_true, ↓reduceIte]))
   evalTactic (← `(tactic|
     try dsimp only [LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.shrTokAt,
       List.map, List.zip, List.zipWith, List.flatMap, List.flatten, List.filter]))
@@ -5092,7 +5168,8 @@ private def simpConcreteAbsInterpGoals : TacticM Unit := do
   for g in gs do
     let isAbs ← g.withContext do
       let ty ← instantiateMVars (← g.getType)
-      pure (containsConst ty ``LeanDev.LLBCSharp.IrisWP.ConcreteAbsInterpG)
+      pure (containsConst ty ``LeanDev.LLBCSharp.IrisWP.ConcreteAbsInterpG ||
+        containsConst ty ``LeanDev.LLBCSharp.IrisWP.ConcreteAbsInterpProjG)
     if isAbs then
       setGoals [g]
       try simpAbsInterpCore catch _ => pure ()
@@ -5166,7 +5243,9 @@ private def autoDischargePurePostGoals (n : Nat) : TacticM Unit := do
         evalTactic (← `(tactic|
           try (simp_all [LLBC.FunSig.toSymbolicStub, ExternFun.ofFnLean, LLBCSharp.toSymbolicTy,
                  LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
-                 LLBCSharp.Ty.sizeof, LLBC.Val.sizeof, LLBCSharp.IrisWP.llbcShrLeaves];
+                 LLBCSharp.FunDecl.hasProjSig, LLBCSharp.Ty.hasProjTy,
+                 LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false, LLBCSharp.Ty.hasBorrows,
+                 LLBCSharp.Ty.sizeof, LLBC.Ty.sizeof, LLBC.Val.sizeof, LLBCSharp.IrisWP.llbcShrLeaves];
                try rfl;
                try omega;
                try prove_ty_matches)))
@@ -5222,15 +5301,15 @@ elab_rules : tactic
     unfoldSigAndTyDefsEverywhere
     ensureFunSpecPostMagicSpecsInst
     evalTactic (← `(tactic|
-      iapply (LeanDev.UnsafeAutomation.extern_post_mut_0 $v_ret $hv_ret $v_back ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_)))
-    autoDischargePurePostGoals 8
+      iapply (LeanDev.UnsafeAutomation.extern_post_mut_0 $v_ret $hv_ret $v_back ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_)))
+    autoDischargePurePostGoals 9
     simpConcreteAbsInterpGoals
   | `(tactic| extern_post_mut_0_auto $v_ret $hv_ret $v_back $$ $specs*) => do
     unfoldSigAndTyDefsEverywhere
     ensureFunSpecPostMagicSpecsInst
     evalTactic (← `(tactic|
-      iapply (LeanDev.UnsafeAutomation.extern_post_mut_0 $v_ret $hv_ret $v_back ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_) $$ $specs*))
-    autoDischargePurePostGoals 8
+      iapply (LeanDev.UnsafeAutomation.extern_post_mut_0 $v_ret $hv_ret $v_back ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_) $$ $specs*))
+    autoDischargePurePostGoals 9
     simpConcreteAbsInterpGoals
 
 /-- Apply `extern_post_shr_0`, automatically discharging pure side conditions and simplifying
@@ -5242,15 +5321,15 @@ elab_rules : tactic
     unfoldSigAndTyDefsEverywhere
     ensureFunSpecPostMagicSpecsInst
     evalTactic (← `(tactic|
-      iapply (LeanDev.UnsafeAutomation.extern_post_shr_0 $ell $f_ret $u_shr $hv_ret $v_back ?_ ?_ ?_ ?_ ?_)))
-    autoDischargePurePostGoals 5
+      iapply (LeanDev.UnsafeAutomation.extern_post_shr_0 $ell $f_ret $u_shr $hv_ret $v_back ?_ ?_ ?_ ?_ ?_ ?_)))
+    autoDischargePurePostGoals 6
     simpConcreteAbsInterpGoals
   | `(tactic| extern_post_shr_0_auto $ell $f_ret $u_shr $hv_ret $v_back $$ $specs*) => do
     unfoldSigAndTyDefsEverywhere
     ensureFunSpecPostMagicSpecsInst
     evalTactic (← `(tactic|
-      iapply (LeanDev.UnsafeAutomation.extern_post_shr_0 $ell $f_ret $u_shr $hv_ret $v_back ?_ ?_ ?_ ?_ ?_) $$ $specs*))
-    autoDischargePurePostGoals 5
+      iapply (LeanDev.UnsafeAutomation.extern_post_shr_0 $ell $f_ret $u_shr $hv_ret $v_back ?_ ?_ ?_ ?_ ?_ ?_) $$ $specs*))
+    autoDischargePurePostGoals 6
     simpConcreteAbsInterpGoals
 
 /-! ### General `extern_unpack` and `extern_post` Tactics -/
@@ -5284,11 +5363,12 @@ macro_rules
     (unfold LLBCSharp.IrisWP.funSpecPost;
      dsimp only [ExternFun.ofFnLean, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
        LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows,
+       LLBCSharp.FunDecl.hasProjSig, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows,
        LLBCSharp.wrapReturnData, LLBCSharp.wrapBackTuple,
        List.isEmpty_cons, List.isEmpty_nil, List.map, List.length_singleton,
        List.any_cons, List.any_nil];
      simp only [Bool.or_false, Bool.or_true, Bool.true_or, Bool.false_or,
-       Bool.not_false, Bool.not_true, ↓reduceIte]))
+       Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte]))
 
 end EntryCombinators
 
@@ -6138,13 +6218,15 @@ theorem pl_adequate_int_of_linkedProg_wp_gen
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySound .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝))) :
+          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
       (fun v _ => v = .val [.lit (.int n)]) := by
   refine pl_adequate_lit_of_linkedProg_wp_gen (GF := GF) hnodup hext_wf hbc
     (.int n) hfind_sig hparams hnb hfind_sem (fun [LLBC.Iris.LLBCBaseGS .hasLC GF] γt => ?_)
+    hext_flat
   imod (@Hinit inferInstance γt) with ⟨%MSpecs, %hext_sound, Hwp_i⟩
   imodintro
   iexists MSpecs
@@ -6173,13 +6255,15 @@ theorem pl_adequate_bool_of_linkedProg_wp_gen
       ⊢@{IProp GF} |={⊤}=>
         ∃ (MSpecs : LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff),
           ⌜∀ ef ∈ lp.externFuns, ExternFnBodySound .NotStuck MSpecs lp ef⌝ ∗
-          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_main ()) (fun r => iprop(⌜r = b⌝))) :
+          LeanDev.ITree.Iris.wp (MSpecs γt) ⊤ (f_main ()) (fun r => iprop(⌜r = b⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
       (fun v _ => v = .val [.lit (PL.compileLit (.bool b))]) := by
   refine pl_adequate_lit_of_linkedProg_wp_gen (GF := GF) hnodup hext_wf hbc
     (.bool b) hfind_sig hparams hnb hfind_sem (fun [LLBC.Iris.LLBCBaseGS .hasLC GF] γt => ?_)
+    hext_flat
   imod (@Hinit inferInstance γt) with ⟨%MSpecs, %hext_sound, Hwp_b⟩
   imodintro
   iexists MSpecs
@@ -6208,13 +6292,15 @@ theorem pl_adequate_lit_of_linkedProg_wp_gen'
     (hwp : ∀ [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : LLBC.ThreadId),
       let _ : LLBC.Iris.LLBCGS .hasLC GF := linkedProgGS lp;
       ⊢@{IProp GF}
-        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝))) :
+        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_sem []) (fun r => iprop(⌜r.1 = .lit l⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
       (fun v _ => v = .val [.lit (PL.compileLit l)]) := by
   refine pl_adequate_lit_of_linkedProg_wp_gen (GF := GF) hnodup hext_wf hbc l
     hfind_sig hparams hnb hfind_sem (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] γt => ?_)
+    hext_flat
   imodintro
   iexists (@MSpecs inst)
   isplitl []
@@ -6244,7 +6330,8 @@ theorem pl_adequate_int_of_linkedProg_wp_gen'
     (hwp : ∀ [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : LLBC.ThreadId),
       let _ : LLBC.Iris.LLBCGS .hasLC GF := linkedProgGS lp;
       ⊢@{IProp GF}
-        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝))) :
+        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
@@ -6252,6 +6339,7 @@ theorem pl_adequate_int_of_linkedProg_wp_gen'
   refine pl_adequate_int_of_linkedProg_wp_gen (GF := GF) hnodup hext_wf hbc n
     hfind_sig hparams hnb f_main hfind_sem hsem_eq
     (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] γt => ?_)
+    hext_flat
   imodintro
   iexists (@MSpecs inst)
   isplitl []
@@ -6281,7 +6369,8 @@ theorem pl_adequate_bool_of_linkedProg_wp_gen'
     (hwp : ∀ [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : LLBC.ThreadId),
       let _ : LLBC.Iris.LLBCGS .hasLC GF := linkedProgGS lp;
       ⊢@{IProp GF}
-        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_main ()) (fun r => iprop(⌜r = b⌝))) :
+        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_main ()) (fun r => iprop(⌜r = b⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
@@ -6289,6 +6378,7 @@ theorem pl_adequate_bool_of_linkedProg_wp_gen'
   refine pl_adequate_bool_of_linkedProg_wp_gen (GF := GF) hnodup hext_wf hbc b
     hfind_sig hparams hnb f_main hfind_sem hsem_eq
     (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] γt => ?_)
+    hext_flat
   imodintro
   iexists (@MSpecs inst)
   isplitl []
@@ -6318,7 +6408,8 @@ theorem pl_adequate_unit_of_linkedProg_wp_gen'
     (hwp : ∀ [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : LLBC.ThreadId),
       let _ : LLBC.Iris.LLBCGS .hasLC GF := linkedProgGS lp;
       ⊢@{IProp GF}
-        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝))) :
+        LeanDev.ITree.Iris.wp ((@MSpecs inst) γt) ⊤ (f_main ()) (fun r => iprop(⌜r = ()⌝)))
+    (hext_flat : (lp.externFuns.all ExternFun.isFlatWF) = Bool.true := by decide) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call sig.name [])
       (initPLProgRtState lp.toPLProg)
@@ -6326,6 +6417,7 @@ theorem pl_adequate_unit_of_linkedProg_wp_gen'
   refine LeanDev.pl_adequate_unit_of_linkedProg_wp_gen (GF := GF) hnodup hext_wf hbc
     hfind_sig hparams hnb f_main hfind_sem hsem_eq
     (fun [inst : LLBC.Iris.LLBCBaseGS .hasLC GF] γt => ?_)
+    hext_flat
   imodintro
   iexists (@MSpecs inst)
   isplitl []
@@ -6530,7 +6622,9 @@ theorem externFnBodySound_ternary_shr_plain_plain {hlc : HasLC} {st : Stuckness}
                   (PL.Iris.Expr.callWrap (b₀ :: b₁ :: b₂ :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb₀ : (LLBCSharp.toSymbolicTy τ₀).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fnLean (ef := ef) (fLean := fLean) hfind_sem hsem ?_
   intro instGS γt E hsub i hi_fn hi_fd args hl_llbc hl_hvs hargs_eq htm hshr
@@ -6566,15 +6660,15 @@ theorem externFnBodySound_ternary_shr_plain_plain {hlc : HasLC} {st : Stuckness}
     | cons htm₁ htm_rest2 =>
       cases htm_rest2 with
       | cons htm₂ _ =>
-        obtain ⟨ℓ_pl, rfl, _⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr htm₀
+        obtain ⟨ℓ_pl, rfl⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr_plain hnb₀ htm₀
         have hplain₁ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₁ htm₁
         have hplain₂ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₂ htm₂
         simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-        rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false' hnb₁,
-            LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false' hnb₂,
+        rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false hnb₁,
+            LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false hnb₂,
             List.append_nil, List.append_nil] at hshr
         obtain ⟨⟨ρ_s, ℓ_s, F_in, v₀_in⟩, hx_shr, hr_eq, hℓ_eq, hshr_plain, hv₀_sz⟩ :=
-          shrTokMatch_singleton_inv hshr
+          shrTokMatch_singleton_inv hshr hnb₀
         dsimp only at hr_eq hℓ_eq hshr_plain hv₀_sz
         subst ρ_s; subst ℓ_s
         letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
@@ -6753,9 +6847,11 @@ theorem externFnBodySound_ternary_shr_plain_plain' {hlc : HasLC} {st : Stuckness
                   (PL.Iris.Expr.callWrap (b₀ :: b₁ :: b₂ :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb₀ : (LLBCSharp.toSymbolicTy τ₀).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef :=
-  externFnBodySound_ternary_shr_plain_plain hfind_sem hsem hparam hnb₁ hnb₂ hpl_params hbody
+  externFnBodySound_ternary_shr_plain_plain hfind_sem hsem hparam hnb₁ hnb₂ hpl_params hbody hnb₀
 
 /-- Ternary `(&'ρ τ₀) × τ₁ × τ₂` `fSem`-based `ExternFnBodySound` entry combinator. -/
 theorem externFnBodySound_fSem_ternary_shr_plain_plain {hlc : HasLC} {st : Stuckness}
@@ -6816,7 +6912,9 @@ theorem externFnBodySound_fSem_ternary_shr_plain_plain {hlc : HasLC} {st : Stuck
                   (PL.Iris.Expr.callWrap (b₀ :: b₁ :: b₂ :: localBlocks') retBlock ef.plDecl.retSz
                     (PL.Iris.toRuntimeStmt calleeEnv ef.plDecl.body))
                   st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
-                    lp.toSymbolicProg i)) :
+                    lp.toSymbolicProg i))
+    (hnb₀ : (LLBCSharp.toSymbolicTy τ₀).hasBorrows = Bool.false := by
+      simp_all [LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) :
     ExternFnBodySound st MSpecs lp ef := by
   refine externFnBodySound_of_fSem (ef := ef) hfind_sem ?_
   intro instGS γt E hsub i hi_fn hi_fd hl_llbc hl_hvs htm hshr
@@ -6839,15 +6937,15 @@ theorem externFnBodySound_fSem_ternary_shr_plain_plain {hlc : HasLC} {st : Stuck
     | cons htm₁ htm_rest2 =>
       cases htm_rest2 with
       | cons htm₂ _ =>
-        obtain ⟨ℓ_pl, rfl, _⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr htm₀
+        obtain ⟨ℓ_pl, rfl⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_shr_plain hnb₀ htm₀
         have hplain₁ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₁ htm₁
         have hplain₂ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₂ htm₂
         simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-        rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false' hnb₁,
-            LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false' hnb₂,
+        rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false hnb₁,
+            LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false hnb₂,
             List.append_nil, List.append_nil] at hshr
         obtain ⟨⟨ρ_s, ℓ_s, F_in, v₀_in⟩, hx_shr, hr_eq, hℓ_eq, hshr_plain, hv₀_sz⟩ :=
-          shrTokMatch_singleton_inv hshr
+          shrTokMatch_singleton_inv hshr hnb₀
         dsimp only at hr_eq hℓ_eq hshr_plain hv₀_sz
         subst ρ_s; subst ℓ_s
         iintro #Hprog #Hall Hargs Htoks Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock

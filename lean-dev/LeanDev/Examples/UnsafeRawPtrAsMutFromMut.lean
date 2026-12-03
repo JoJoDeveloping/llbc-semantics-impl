@@ -164,31 +164,27 @@ def dataToEraseTy : (σ : LLBCSharp.Ty) →
 
 theorem mutBorrowDataTysAt_eq_nil_of_hasBorrows_false {σ : LLBCSharp.Ty}
     (hnb : σ.hasBorrows = Bool.false) (ρ : LLBC.RegionVar) :
-    σ.mutBorrowDataTysAt ρ = [] := by
-  induction σ with
-  | bool | int | unit | rawPtr _ | adt _ => rfl
-  | unsafeCell _ ih =>
-    simp only [LLBCSharp.Ty.hasBorrows] at hnb
-    simp [LLBCSharp.Ty.mutBorrowDataTysAt, ih hnb]
-  | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
-    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
-    simp [LLBCSharp.Ty.mutBorrowDataTysAt, ih₀ hnb.1, ih₁ hnb.2]
-  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
+    σ.mutBorrowDataTysAt ρ = [] :=
+  LLBCSharp.IrisWP.Ty.mutBorrowDataTysAt_eq_nil_of_hasBorrows_false ρ hnb
 
 private theorem fromMutBackOutTys_eq {τ : LLBC.Ty}
     (hnb : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     [LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy τ)] =
       (((fromMutSigOf τ name).toSymbolicStub.params.map Prod.snd).flatMap
         (fun τ' => τ'.mutBorrowDataTysAt 0)) := by
+  have _ := hnb
   simp [fromMutSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb]
+    LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.Ty.directMutDataTysAt,
+    LLBCSharp.Ty.projMutDataTysAt]
 
 private theorem asMutBackInTys_eq {τ : LLBC.Ty}
     (hnb : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     [LLBCSharp.eraseTyData (LLBCSharp.toSymbolicTy τ)] =
       ((asMutSigOf τ name).toSymbolicStub.retTy.mutBorrowDataTysAt 0) := by
+  have _ := hnb
   simp [asMutSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb]
+    LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.Ty.directMutDataTysAt,
+    LLBCSharp.Ty.projMutDataTysAt]
 
 /-- Parametric typed `ITree` model of `from_mut<τ>` using `RawPtrMutE`. -/
 def fromMutFnOf (τ : LLBC.Ty) (hnb : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false)

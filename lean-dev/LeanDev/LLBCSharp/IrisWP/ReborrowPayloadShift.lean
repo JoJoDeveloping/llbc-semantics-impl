@@ -113,21 +113,22 @@ private theorem posFrac_subOf_step_eq {q q_c : PosFrac} {δ : LLBC.ValStep} {D D
   change (((q.step δ).subOf (D.step δ) _).val.fn p).val = (q_c.val.fn p).val
   grind
 
-theorem OwnShrPayload.shiftIssued {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv} (G X : FracMap) :
+theorem OwnShrPayload.shiftIssued {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+    {S_sym : SymCtx} (G X : FracMap) :
     ∀ (w : Val) {q : PosFrac} {a : PL.Addr} {fb fl : FracMap} {u : LLBC.Val} {hv : DataVal},
       w.allLoansShr.Nodup →
       (∀ ℓ ∈ w.allLoansShr, fl ℓ = G ℓ) →
       (∀ ℓ ∈ w.allLoansShr, ∀ x, X ℓ = some x →
         ∃ g, G ℓ = some g ∧ ∀ p, (x.val.fn p).val < (g.val.fn p).val) →
-      OwnShrPayload (GF := GF) γt L S ρ q a fb fl w u hv ⊢
+      OwnShrPayload (GF := GF) γt L S ρ q a fb fl w u hv S_sym ⊢
         ∃ (q' : PosFrac) (fl' : FracMap),
           ⌜q.val = q'.val + embedLoans X w ∧
            (∀ ℓ, fl' ℓ = if w.containsLoanShr ℓ = Bool.true
               then nfracToOpt (NFrac.sub (optToNFrac (G ℓ)) (optToNFrac (X ℓ))) else none)⌝ ∗
-          OwnShrPayload γt L S ρ q' a fb fl' w u hv := by
+          OwnShrPayload γt L S ρ q' a fb fl' w u hv S_sym := by
   intro w
   induction w with
-  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | ignored _ =>
+  | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _ | sym _ _ | symB _ _ | ignored _ =>
     intro q a fb fl u hv _ _ _
     iintro H
     ihave %hdom := OwnShrPayload.fl_dom _ $$ H

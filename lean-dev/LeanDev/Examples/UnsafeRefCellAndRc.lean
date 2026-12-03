@@ -834,11 +834,16 @@ private theorem llbcShrLeaves_plain_nil {σ : LLBCSharp.Ty} (hnb : σ.hasBorrows
     {v : LLBC.Val} {hv : LLBCSharp.DataVal} (hp : OwnPlainValTy σ v hv) :
     llbcShrLeaves σ v hv = [] := by
   induction hp with
-  | bool | int | unit | rawPtr | unsafeCell | adt => simp [llbcShrLeaves]
+  | bool | int | unit | rawPtr | unsafeCell | adt => rfl
   | pair _ _ ih₀ ih₁ =>
     simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
     simp [llbcShrLeaves, ih₀ hnb.1, ih₁ hnb.2]
-  | left | right => simp [llbcShrLeaves]
+  | left _ _ ih =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
+    simp [llbcShrLeaves, ih hnb.1]
+  | right _ _ ih =>
+    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
+    simp [llbcShrLeaves, ih hnb.2]
 
 private theorem llbcShrLeaves_not_region_of_symTyHasRegion_false {r : LLBCSharp.RegionVar}
     {σ : LLBCSharp.Ty} (hr : symTyHasRegion r σ = Bool.false)
@@ -858,6 +863,19 @@ private theorem llbcShrLeaves_not_region_of_symTyHasRegion_false {r : LLBCSharp.
     · exact ih₁ hr.2 l hl₁
   | «mut» _ _ => intro l hl; simp only [llbcShrLeaves] at hl; cases hl
   | @shr ρ τ ℓ hv _ =>
+    simp only [symTyHasRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hr
+    intro l hl
+    simp only [llbcShrLeaves, List.mem_singleton] at hl
+    rcases hl with rfl; exact hr.1
+  | left _ _ ih =>
+    simp only [symTyHasRegion, Bool.or_eq_false_iff] at hr
+    exact ih hr.1
+  | right _ _ ih =>
+    simp only [symTyHasRegion, Bool.or_eq_false_iff] at hr
+    exact ih hr.2
+  | adt _ _ _ _ => intro l hl; simp only [llbcShrLeaves] at hl; cases hl
+  | mutProj _ _ _ => intro l hl; simp only [llbcShrLeaves] at hl; cases hl
+  | @shrProj ρ τ ℓ hv _ _ _ =>
     simp only [symTyHasRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hr
     intro l hl
     simp only [llbcShrLeaves, List.mem_singleton] at hl
@@ -984,21 +1002,40 @@ def refcellIntoInnerFnOf (τ : LLBC.Ty) (name : String := "refcell_into_inner") 
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE)) (UnsafeAutomation.eraseReturn_noRegions (E := SpecE) rfl).symm)
       (refcellIntoInnerCore τ rcid)
 
+private theorem refCellSpec_hasBorrows_eq (τ : LLBC.Ty) :
+    (LLBCSharp.Ty.adt (refCellSpec τ)).hasBorrows = (toSymbolicTy τ).hasBorrows := by
+  simp [LLBCSharp.Ty.hasBorrows, refCellSpec, LLBC.AdtSpec.regionArgs,
+    LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows]
+
 private theorem refcellWithBorrowSig_noMut (τ τ_env τ_ret : LLBC.Ty) (rs_env : List LLBC.RegionVar)
     (name : String)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false) :
     (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub.hasMutSignature = Bool.false := by
-  simp [refcellWithBorrowSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, hnb_env, hnb_ret]
+  have hrc_mut : (refCellSpec τ).hasMutBorrowsIn (refCellSpec τ).allRegions = Bool.false :=
+    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+      ((refCellSpec_hasBorrows_eq τ).trans hnb_τ)
+  dsimp only [refcellWithBorrowSigOf, LLBC.FunSig.toSymbolicStub,
+    LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+    LLBCSharp.Ty.hasMutBorrows]
+  rw [hrc_mut, hnb_env, hnb_ret]
+  rfl
 
 private theorem refcellWithBorrowMutSig_noMut (τ τ_env τ_ret : LLBC.Ty) (rs_env : List LLBC.RegionVar)
     (name : String)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false) :
     (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub.hasMutSignature = Bool.false := by
-  simp [refcellWithBorrowMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.Ty.hasMutBorrows, hnb_env, hnb_ret]
+  have hrc_mut : (refCellSpec τ).hasMutBorrowsIn (refCellSpec τ).allRegions = Bool.false :=
+    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+      ((refCellSpec_hasBorrows_eq τ).trans hnb_τ)
+  dsimp only [refcellWithBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
+    LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+    LLBCSharp.Ty.hasMutBorrows]
+  rw [hrc_mut, hnb_env, hnb_ret]
+  rfl
 
 def refcellWithBorrowCore (τ τ_env τ_ret : LLBC.Ty)
     (cbSem : LLBCSharp.FnSem SpecE) (rcid : Nat) (env : eraseTy (toSymbolicTy τ_env)) :
@@ -1024,11 +1061,12 @@ def refcellWithBorrowCore (τ τ_env τ_ret : LLBC.Ty)
 def refcellWithBorrowFnOf (τ τ_env τ_ret : LLBC.Ty) (rs_env : List LLBC.RegionVar)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false)
-    (cbSem : LLBCSharp.FnSem SpecE) (name : String) :
+    (cbSem : LLBCSharp.FnSem SpecE) (name : String)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false := by decide) :
     FnLean SpecE (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub :=
   fun args =>
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
-        (by rw [LLBCSharp.EraseReturn, refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+        (by rw [LLBCSharp.EraseReturn, refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret]
             simp [refcellWithBorrowSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]))
       (refcellWithBorrowCore τ τ_env τ_ret cbSem args.1 args.2)
 
@@ -1060,11 +1098,12 @@ def refcellWithBorrowMutCore (τ τ_env τ_ret : LLBC.Ty)
 def refcellWithBorrowMutFnOf (τ τ_env τ_ret : LLBC.Ty) (rs_env : List LLBC.RegionVar)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false)
-    (cbSem : LLBCSharp.FnSem SpecE) (name : String) :
+    (cbSem : LLBCSharp.FnSem SpecE) (name : String)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false := by decide) :
     FnLean SpecE (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub :=
   fun args =>
     cast (congrArg (ITree (BaseE ⊕ₑ SpecE))
-        (by rw [LLBCSharp.EraseReturn, refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+        (by rw [LLBCSharp.EraseReturn, refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret]
             simp [refcellWithBorrowMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]))
       (refcellWithBorrowMutCore τ τ_env τ_ret cbSem args.1 args.2)
 
@@ -1081,20 +1120,22 @@ abbrev refcellIntoInnerExternOf (τ : LLBC.Ty) (name : String := "refcell_into_i
 abbrev refcellWithBorrowExternOf (τ τ_env τ_ret : LLBC.Ty) (rs_env : List LLBC.RegionVar)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false)
-    (cbSem : LLBCSharp.FnSem SpecE) (name cbName : String) : ExternFun SpecE :=
+    (cbSem : LLBCSharp.FnSem SpecE) (name cbName : String)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false := by decide) : ExternFun SpecE :=
   ExternFun.ofFnLean
     (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name)
     (refcellWithBorrowPLDeclOf τ_env τ_ret name cbName)
-    (refcellWithBorrowFnOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name)
+    (refcellWithBorrowFnOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name hnb_τ)
 
 abbrev refcellWithBorrowMutExternOf (τ τ_env τ_ret : LLBC.Ty) (rs_env : List LLBC.RegionVar)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false)
-    (cbSem : LLBCSharp.FnSem SpecE) (name cbName : String) : ExternFun SpecE :=
+    (cbSem : LLBCSharp.FnSem SpecE) (name cbName : String)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false := by decide) : ExternFun SpecE :=
   ExternFun.ofFnLean
     (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name)
     (refcellWithBorrowMutPLDeclOf τ_env τ_ret name cbName)
-    (refcellWithBorrowMutFnOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name)
+    (refcellWithBorrowMutFnOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name hnb_τ)
 
 /-! #### `HoareMagicSpec` for `domain := "refcell"` -/
 
@@ -1595,8 +1636,9 @@ theorem refcellWithBorrow_wellFormed (τ τ_env τ_ret : LLBC.Ty) (rs_env : List
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false)
     (cbSem : LLBCSharp.FnSem SpecE) (name cbName : String)
-    (hrs : (0 :: rs_env).Nodup) :
-    (refcellWithBorrowExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName).WellFormed := by
+    (hrs : (0 :: rs_env).Nodup)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false := by decide) :
+    (refcellWithBorrowExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName hnb_τ).WellFormed := by
   refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩
   · dsimp only [refcellWithBorrowExternOf, ExternFun.ofFnLean, refcellWithBorrowPLDeclOf]; decide
   · exact hrs
@@ -1605,8 +1647,9 @@ theorem refcellWithBorrowMut_wellFormed (τ τ_env τ_ret : LLBC.Ty) (rs_env : L
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false)
     (cbSem : LLBCSharp.FnSem SpecE) (name cbName : String)
-    (hrs : (0 :: rs_env).Nodup) :
-    (refcellWithBorrowMutExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName).WellFormed := by
+    (hrs : (0 :: rs_env).Nodup)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false := by decide) :
+    (refcellWithBorrowMutExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName hnb_τ).WellFormed := by
   refine ⟨⟨rfl, rfl, rfl, ?_⟩, ?_⟩
   · dsimp only [refcellWithBorrowMutExternOf, ExternFun.ofFnLean, refcellWithBorrowMutPLDeclOf]; decide
   · exact hrs
@@ -1641,15 +1684,8 @@ private theorem wpWith_refcell_unpack {hlc : HasLC} {GF : BundledGFunctors}
 
 private theorem tyMatchesLLBC_of_hasBorrows_false_rc {σ : LLBCSharp.Ty}
     (hnb : σ.hasBorrows = Bool.false) {v : LLBC.Val} {dv : DataVal}
-    (h : TyMatchesLLBC σ v dv) : OwnPlainValTy σ v dv := by
-  cases h with
-  | plain _ hp => exact hp
-  | pair h₀ h₁ =>
-    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
-    exact .pair (tyMatchesLLBC_of_hasBorrows_false_rc hnb.1 h₀)
-      (tyMatchesLLBC_of_hasBorrows_false_rc hnb.2 h₁)
-  | «mut» _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
-  | shr _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
+    (h : TyMatchesLLBC σ v dv) : OwnPlainValTy σ v dv :=
+  LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb h
 
 private theorem wrapReturnData_eq_of_noMut (fd : LLBCSharp.FunDecl)
     (hnomut : fd.hasMutSignature = Bool.false)
@@ -1812,11 +1848,28 @@ theorem refcellNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
   have htm_ret : TyMatchesLLBC i.fd.retTy
       (.adt (refCellSpec τ) (.nat rcid) aux_rc ([.lit (.int 0)] ++ vs_in))
       (.adt "RefCell" (.nat rcid)) := by
-    rw [hi_fd]; exact .plain rfl hplain_ret
-  dsimp only [refcellNewSigOf] at hi_fd
-  extern_post_plain_auto
-    (.adt (refCellSpec τ) (.nat rcid) aux_rc ([.lit (.int 0)] ++ vs_in))
-    (.adt "RefCell" (.nat rcid)) $$ [Haf Hpkf Hff Hav Hpkv Hfv HI_x Hmauth Hrd Hpk] [HΨ]
+    rw [hi_fd]
+    exact .plain
+      (by simpa [refcellNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+        LLBCSharp.Ty.hasBorrows, refCellSpec, LLBC.AdtSpec.regionArgs,
+        LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows, toSymbolicTy_hasBorrows] using hnb)
+      hplain_ret
+  have hrc_mut : (refCellSpec τ).hasMutBorrowsIn (refCellSpec τ).allRegions = Bool.false :=
+    LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+      ((refCellSpec_hasBorrows_eq τ).trans hnb)
+  have hno_mut : i.fd.hasMutSignature = Bool.false := by
+    rw [hi_fd]
+    dsimp only [refcellNewSigOf, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+      LLBCSharp.Ty.hasMutBorrows]
+    rw [hnb_mut, hrc_mut]; rfl
+  letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+  let v_ret_new : LLBC.Val := .adt (refCellSpec τ) (.nat rcid) aux_rc ([.lit (.int 0)] ++ vs_in)
+  have hsz_ret_new : v_ret_new.sizeof = i.fd.retTy.sizeof := by
+    rw [hi_fd]; exact hplain_ret.sizeof_eq
+  iapply (UnsafeAutomation.extern_post_plain v_ret_new (.adt "RefCell" (.nat rcid))
+    hno_mut (by rw [hi_fd]; exact hlen_sym) rfl rfl hsz_ret_new htm_ret
+    (by rw [hi_fd]; rfl)) $$ [Haf Hpkf Hff Hav Hpkv Hfv HI_x Hmauth Hrd Hpk] [HΨ] []
   · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
     isplitl []; · ipureintro; exact ⟨rfl, hlen_sym⟩
     · isplitl []; · ipureintro; exact hlen_sym
@@ -1835,7 +1888,8 @@ theorem refcellNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     dsimp only [refcellNewSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, toDataVal,
       refCellSpec, LLBC.AdtSpec.name, LLBC.AdtSpec.model, LLBC.ModelTy.LeanTy, LLBC.toModelVal] at hwrap
     irevert HΨ; erw [hwrap]; iintro $
-  · simp_abs_interp
+  · rw [hi_fd]; dsimp only [refcellNewSigOf, LLBC.FunSig.toSymbolicStub, List.map]
+    simp only [List.zip_nil_left]
     iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 /-! #### 2. `refcell_into_inner` Soundness -/
@@ -1906,7 +1960,11 @@ theorem refcellIntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
     ExternFnBodySound st MSpecs lp (refcellIntoInnerExternOf τ name) := by
   intro _ hrc_adt hm
   refine externFnBodySound_unary_plain' (ef := refcellIntoInnerExternOf τ name)
-    (fLean := refcellIntoInnerFnOf τ name) hfind_sem rfl rfl rfl rfl ?_
+    (fLean := refcellIntoInnerFnOf τ name) hfind_sem rfl rfl
+    (by simpa [LLBC.FunSig.toSymbolicStub, toSymbolicTy, LLBCSharp.Ty.hasBorrows,
+      refCellSpec, LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows,
+      toSymbolicTy_hasBorrows] using hnb)
+    rfl ?_
   intro instGS γt E _ i _ hi_fd x vs_in v_arg_llbc _ _ _ _
     hplain_in calleeEnv b_r localBlocks' retBlock hlen_lb henv
   letI := instGS
@@ -1997,8 +2055,20 @@ theorem refcellIntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
       rw [hi_fd]; exact .plain hnb hplain_sym
     have hshr_nil_ret : llbcShrLeaves (toSymbolicTy τ) v_old hv_old = [] :=
       llbcShrLeaves_plain_nil hnb hplain_sym
-    dsimp only [refcellIntoInnerSigOf] at hi_fd
-    extern_post_plain_auto v_old hv_old $$ [Hown_out] [HΨ]
+    have hrc_mut : (refCellSpec τ).hasMutBorrowsIn (refCellSpec τ).allRegions = Bool.false :=
+      LLBCSharp.IrisWP.hasMutBorrows_false_of_hasBorrows_false
+        ((refCellSpec_hasBorrows_eq τ).trans hnb)
+    have hno_mut : i.fd.hasMutSignature = Bool.false := by
+      rw [hi_fd]
+      dsimp only [refcellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub,
+        LLBCSharp.FunDecl.hasMutSignature, List.map, List.any, toSymbolicTy,
+        LLBCSharp.Ty.hasMutBorrows]
+      rw [hrc_mut, hnb_mut]; rfl
+    letI : LeanDev.ITree.Iris.HasMagicSpecs GF SpecE := { mspecs := MSpecs γt }
+    iapply (UnsafeAutomation.extern_post_plain v_old hv_old
+      hno_mut (by rw [hi_fd]; exact hlen_sym) his_llbc hno_loan
+      (by rw [hi_fd]; exact hsz_sym) htm_ret (by rw [hi_fd]; exact hshr_nil_ret))
+      $$ [Hown_out] [HΨ] []
     · iexact Hown_out
     · imodintro
       have hwrap := wrapReturnData_eq_of_noRegions (E := SpecE) (refcellIntoInnerSigOf τ name).toSymbolicStub rfl
@@ -2006,7 +2076,8 @@ theorem refcellIntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
       dsimp only [refcellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy] at hwrap
       rw [toDataVal_dataToEraseTy, hz_out] at hwrap
       irevert HΨ; erw [hwrap]; iintro $
-    · simp_abs_interp
+    · rw [hi_fd]; dsimp only [refcellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, List.map]
+      simp only [List.zip_nil_left]
       iapply BigSepL.bigSepL_nil.mpr; ipureintro; trivial
 
 /-! #### Helpers for Scoped Borrow Combinator Soundness -/
@@ -2308,12 +2379,8 @@ private theorem wp_refcell_with_borrow_mut_enter_from_cond {hlc : HasLC} {st : S
   iapply Hcont $$ Hbr Har' Hbf' Hbc
 
 private theorem tyMatchesLLBC_sizeof_eq {σ : LLBCSharp.Ty} {v : LLBC.Val} {dv : DataVal}
-    (h : TyMatchesLLBC σ v dv) : v.sizeof = σ.sizeof := by
-  induction h with
-  | plain _ hp => exact hp.sizeof_eq
-  | pair _ _ ih₀ ih₁ => simp [LLBC.Val.sizeof, LLBCSharp.Ty.sizeof, ih₀, ih₁]
-  | «mut» _ _ => rfl
-  | shr _ => rfl
+    (h : TyMatchesLLBC σ v dv) : v.sizeof = σ.sizeof :=
+  LLBCSharp.IrisWP.TyMatchesLLBC.sizeof_eq h
 
 /-! #### 3. `refcell_with_borrow` Soundness -/
 
@@ -2341,13 +2408,27 @@ private theorem dataValHasTy_of_tyMatchesLLBC {σ : LLBCSharp.Ty} {v : LLBC.Val}
     obtain ⟨xs₀, xs₁, _, h₀, h₁⟩ := LLBCSharp.IrisWP.ShrTokMatch.split_append hshr
     exact .pair (ih₀ h₀) (ih₁ h₁)
   | «mut» _ hp => exact hp.valHasType
-  | shr _ =>
+  | shr hnb =>
     rw [LLBCSharp.eraseTyData_ref]
     dsimp only [llbcShrLeaves] at hshr
     cases hshr with
     | cons hx _ =>
       dsimp only at hx
+      simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hx
       exact shrPlainValTy_valHasType hx.2.2.1
+  | left _ _ ih =>
+    dsimp only [llbcShrLeaves] at hshr
+    exact .inl (ih hshr)
+  | right _ _ ih =>
+    dsimp only [llbcShrLeaves] at hshr
+    exact .inr (ih hshr)
+  | adt _ heq hmv _ =>
+    cases heq with
+    | mk _ _ => exact .adt rfl hmv
+  | mutProj _ _ hs => exact hs.valHasType
+  | shrProj _ _ hd =>
+    rw [LLBCSharp.eraseTyData_ref]
+    exact hd
 
 private theorem ofDataVal_exists_of_tyMatchesLLBC {σ : LLBCSharp.Ty} {v : LLBC.Val} {dv : DataVal}
     {xs : List (LLBC.RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
@@ -2433,8 +2514,11 @@ private theorem refcell_with_borrow_pack_post {hlc : HasLC} {GF : BundledGFuncto
     {lp : LinkedProg SpecE}
     {γt : LLBC.ThreadId} {E : CoPset}
     (τ τ_env τ_ret : LLBC.Ty) (rs_env : List LLBC.RegionVar)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false)
+    (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false)
+    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false)
     (_hno0_env : symTyHasRegion 0 (toSymbolicTy τ_env) = Bool.false)
     (_hno0_ret : symTyHasRegion 0 (toSymbolicTy τ_ret) = Bool.false)
     (hrs_nd : (0 :: rs_env).Nodup)
@@ -2490,8 +2574,15 @@ private theorem refcell_with_borrow_pack_post {hlc : HasLC} {GF : BundledGFuncto
   have hrs_no0 : 0 ∉ rs_env := (List.nodup_cons.mp hrs_nd).1
   iintro Hraw_r Hown_ret Htoks_ret HΨ_fin Habs_tail
   unfold funSpecPost
+  have hnoproj_wb :
+      (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub.hasProjSig = Bool.false := by
+    dsimp only [refcellWithBorrowSigOf, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.FunDecl.hasProjSig, toSymbolicTy, LLBCSharp.Ty.hasProjTy,
+      List.isEmpty, List.map, List.any]
+    rw [hnp_ret, refCellSpec_hasBorrows_eq, hnb_τ, hnp_env]
+    rfl
   rw [hi_fd, harg_llbc_eq, hshr_eq,
-    refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+    refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret, hnoproj_wb]
   dsimp only [LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map]
   simp only [Bool.false_eq_true, ↓reduceIte]
   have hlen_ret_ty : vs_ret.length = (toSymbolicTy τ_ret).sizeof := by
@@ -2507,7 +2598,7 @@ private theorem refcell_with_borrow_pack_post {hlc : HasLC} {GF : BundledGFuncto
       LLBCSharp.ofDataVal_eq_some_iff.mp hof_ret
     have hwrap := wrapReturnData_eq_of_noMut
       (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub
-      (refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret)
+      (refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret)
       h_ret r_ret rfl
     have hwrap2 : wrapReturnData (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub
         (cast h_ret r_ret) = (hv_ret, []) := by
@@ -2597,6 +2688,9 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
     (hcb_retTy : cbDecl.retTy = toSymbolicTy τ_ret)
     (hcb_emitBack : cbDecl.emitBack = Bool.false)
     (hfind_cb_sem : lp.fnEnv cbName = some cbSem)
+    (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false := by decide)
+    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide)
+    (hcb_kp : cbDecl.paramKeyPreserving = [] := by decide)
     {i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := SpecE) lp.toSymbolicProg}
     (hi_fd : i.fd = (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub)
     {env : eraseTy (toSymbolicTy τ_env)}
@@ -2679,7 +2773,7 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
           (wrapReturnData (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub
             (cast (by
               rw [LLBCSharp.EraseReturn,
-                refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+                refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret]
               simp [refcellWithBorrowSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]) r_ret))) -∗
       WP (Expr.seq
           (.store (.val (.val [.ptr ⟨b_ptrv, 0⟩]))
@@ -2715,7 +2809,7 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
   have h_ret : eraseTy (toSymbolicTy τ_ret) =
       LLBCSharp.EraseReturn (E := SpecE)
         (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub := by
-    rw [LLBCSharp.EraseReturn, refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+    rw [LLBCSharp.EraseReturn, refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret]
     simp [refcellWithBorrowSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
   iintro #Hall #Haddr_r Hrest_r #Hcf #Hcv #Hna Hona Hexit_tok Hreader HI_shr_cb
     Hown_env Htoks_env Hth Hret_sz Hret_sl Hbr_sz Hbr_c Henv_sz Henv_sl
@@ -2775,7 +2869,9 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
         simp only [refcellBorrowCbSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
           List.map, List.zip_cons_cons, List.zip_nil_left, List.flatMap_cons,
           List.flatMap_nil, List.append_nil, llbcShrLeaves]
-        exact List.Forall₂.cons ⟨rfl, rfl, hshr_sym_z, hshr_sz⟩ hshr_env
+        refine List.Forall₂.cons ⟨rfl, rfl, ?_, hshr_sz⟩ hshr_env
+        simp only [hτ_borrows, Bool.false_eq_true, ↓reduceIte]
+        exact hshr_sym_z
     isplitl [Hown_env]
     · rw [List.zip_cons_cons, List.zip_cons_cons, List.zip_nil_left,
         (BigSepL.bigSepL_cons).to_eq, (BigSepL.bigSepL_cons).to_eq,
@@ -2840,9 +2936,16 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
         rw [hcb_emitBack, hcb_params, hcb_retTy]
         simp [refcellBorrowCbSigOf, LLBC.FunSig.toSymbolicStub,
           toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, hτ_nb, hnb_env, hnb_ret]
+      have hnoproj_cb : cbDecl.hasProjSig = Bool.false := by
+        unfold LLBCSharp.FunDecl.hasProjSig
+        rw [hcb_kp, hcb_params, hcb_retTy]
+        dsimp only [refcellBorrowCbSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+          LLBCSharp.Ty.hasProjTy, List.isEmpty, List.map, List.any]
+        rw [hnp_ret, hτ_borrows, hnp_env]
+        rfl
       irevert Hw
       dsimp only [funSpecPost, i_cb]
-      rw [hcb_emitBack, Bool.not_false, hmut_cb, hcb_params, hcb_retTy, hcb_regions]
+      rw [hcb_emitBack, Bool.not_false, hmut_cb, hnoproj_cb, hcb_params, hcb_retTy, hcb_regions]
       dsimp only [refcellBorrowCbSigOf, LLBC.FunSig.toSymbolicStub, List.map, toSymbolicTy]
       simp only [Bool.false_eq_true, ↓reduceIte, List.zip_cons_cons]
       iintro ⟨%v_ret_llbc, %hv_ret, %backHVs_cb, %shrRets_cb,
@@ -3114,8 +3217,8 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
           isplitl [Hloc' Hcells' HnaPool_fin]
           · iexists Ω'; isplitl []; · ipureintro; exact hΩ'_wf
             · iframe Hloc' Hcells' HnaPool_fin
-          have hpack := refcell_with_borrow_pack_post (γt := γt) (E := E) τ τ_env τ_ret rs_env hnb_env hnb_ret
-              hno0_env hno0_ret hrs_nd name hi_fd h_ret hshr_eq harg_llbc_eq
+          have hpack := refcell_with_borrow_pack_post (γt := γt) (E := E) τ τ_env τ_ret rs_env hnb_τ hnb_env hnb_ret
+              hnp_env hnp_ret hno0_env hno0_ret hrs_nd name hi_fd h_ret hshr_eq harg_llbc_eq
               hno0_shr_env ℓ_v F_cb u_shr vs_ret v_ret_llbc hv_ret shrRets_cb
               hlen_ret' his_ret hloan_ret hsz_ret htm_ret hshr_ret hno0_shr_ret r_ret hof_ret
           dsimp only [funSpecPost, ConcreteAbsInterpG] at hpack
@@ -3226,8 +3329,8 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
           isplitl [Hloc' Hcells' HnaPool_fin]
           · iexists Ω'; isplitl []; · ipureintro; exact hΩ'_wf
             · iframe Hloc' Hcells' HnaPool_fin
-          have hpack := refcell_with_borrow_pack_post (γt := γt) (E := E) τ τ_env τ_ret rs_env hnb_env hnb_ret
-              hno0_env hno0_ret hrs_nd name hi_fd h_ret hshr_eq harg_llbc_eq
+          have hpack := refcell_with_borrow_pack_post (γt := γt) (E := E) τ τ_env τ_ret rs_env hnb_τ hnb_env hnb_ret
+              hnp_env hnp_ret hno0_env hno0_ret hrs_nd name hi_fd h_ret hshr_eq harg_llbc_eq
               hno0_shr_env ℓ_v F_cb u_shr vs_ret v_ret_llbc hv_ret shrRets_cb
               hlen_ret' his_ret hloan_ret hsz_ret htm_ret hshr_ret hno0_shr_ret r_ret hof_ret
           dsimp only [funSpecPost, ConcreteAbsInterpG] at hpack
@@ -3245,24 +3348,27 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hrs_nd : (0 :: rs_env).Nodup)
     {cbSem : LLBCSharp.FnSem SpecE} {name cbName : String}
     (hfind_sem : lp.fnEnv name =
-      some (refcellWithBorrowExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName).fSem)
+      some (refcellWithBorrowExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName hnb_τ).fSem)
     {cbDecl : LLBCSharp.FunDecl}
     (hfind_cb_decl : lp.toSymbolicProg.findFun? cbName = some cbDecl)
     (hcb_regions : cbDecl.regions = (refcellBorrowCbSigOf τ τ_env τ_ret rs_env cbName).regions)
     (hcb_params : cbDecl.params = (refcellBorrowCbSigOf τ τ_env τ_ret rs_env cbName).toSymbolicStub.params)
     (hcb_retTy : cbDecl.retTy = toSymbolicTy τ_ret)
     (hcb_emitBack : cbDecl.emitBack = Bool.false)
-    (hfind_cb_sem : lp.fnEnv cbName = some cbSem) :
+    (hfind_cb_sem : lp.fnEnv cbName = some cbSem)
+    (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false := by decide)
+    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide)
+    (hcb_kp : cbDecl.paramKeyPreserving = [] := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := LLBC.Iris.LLBCGS.ofBase lp.adtEnv lp.adtEnv_wf
     HasRefCellAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasRefcellMagicSpecs MSpecs →
     ExternFnBodySound st MSpecs lp
-      (refcellWithBorrowExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName) := by
+      (refcellWithBorrowExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName hnb_τ) := by
   intro instGS hrc_adt hm
   letI := instGS
   refine externFnBodySound_of_fnLean
-    (ef := refcellWithBorrowExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName)
-    (fLean := refcellWithBorrowFnOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name)
+    (ef := refcellWithBorrowExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName hnb_τ)
+    (fLean := refcellWithBorrowFnOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name hnb_τ)
     hfind_sem rfl ?_
   intro instGS' γt E hsub i hi_fn hi_fd args hl_llbc hl_hvs hargs_eq htm hshr
   letI := instGS'
@@ -3296,7 +3402,11 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
     | cons htm₁ _ =>
       cases htm₀ with
       | plain hnb_ref _ => cases hnb_ref
-      | @shr _ _ ℓ_r _ _ =>
+      | shrProj hnb_ref _ _ =>
+        have hrc_nb : (LLBCSharp.Ty.adt (refCellSpec τ)).hasBorrows = Bool.false :=
+          (refCellSpec_hasBorrows_eq τ).trans hnb_τ
+        simp [toSymbolicTy, hrc_nb] at hnb_ref
+      | @shr _ _ ℓ_r _ hnb_ref_f =>
         dsimp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
           toSymbolicTy, llbcShrLeaves] at hshr
         obtain ⟨shr_r, shr_env, hshr_eq⟩ : ∃ x xs, i.shrArgs = x :: xs := by
@@ -3308,6 +3418,16 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
         | cons hhead hshr_env =>
           rcases shr_r with ⟨ρ_s, ℓ_s, F_r, u_r⟩
           dsimp only at hhead
+          rw [show (if (LLBCSharp.Ty.adt (refCellSpec τ)).hasBorrows = true then
+                SymTyMatchesShr (LLBCSharp.Ty.adt (refCellSpec τ)) u_r
+                    (toDataVal (LLBCSharp.Ty.ref 0 (LLBCSharp.Ty.adt (refCellSpec τ))) args.fst) ∧
+                  (LLBCSharp.Ty.adt (refCellSpec τ)).flatMut = true
+              else
+                ShrPlainValTy (LLBCSharp.Ty.adt (refCellSpec τ)) u_r
+                  (toDataVal (LLBCSharp.Ty.ref 0 (LLBCSharp.Ty.adt (refCellSpec τ))) args.fst)) =
+              ShrPlainValTy (LLBCSharp.Ty.adt (refCellSpec τ)) u_r
+                (toDataVal (LLBCSharp.Ty.ref 0 (LLBCSharp.Ty.adt (refCellSpec τ))) args.fst) from by
+            rw [(refCellSpec_hasBorrows_eq τ).trans hnb_τ]; rfl] at hhead
           rcases hhead with ⟨rfl, hℓ_eq, hplain_r, _⟩
           subst ℓ_s
           cases hplain_r with
@@ -3413,7 +3533,7 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
                 LLBCSharp.EraseReturn (E := SpecE)
                   (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub := by
               rw [LLBCSharp.EraseReturn,
-                refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+                refcellWithBorrowSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret]
               simp [refcellWithBorrowSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
             irevert Hwp
             dsimp only [refcellWithBorrowFnOf]
@@ -3604,7 +3724,8 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
               icombine_half Hona1' Hona2 as Hona_full
               imodintro
               have hcw := wp_refcell_with_borrow_cb_and_exit (st := st) hrc_adt' hm' hsub τ τ_env τ_ret rs_env
-                  hnb_τ hnb_env hnb_ret hno0_env hno0_ret hrs_nd hfind_cb_decl hcb_regions hcb_params hcb_retTy hcb_emitBack hfind_cb_sem hi_fd
+                  hnb_τ hnb_env hnb_ret hno0_env hno0_ret hrs_nd hfind_cb_decl hcb_regions hcb_params hcb_retTy hcb_emitBack hfind_cb_sem
+                  hnp_env hnp_ret hcb_kp hi_fd
                   hshr_eq hv_arg_eq htm₁ hshr_env' his_env hlen_env rcid aux_r 0
                   γ_rd γ_pk γ_sh_f γ_sh_v γ_na cid_f cid_v rfl haux_eq a_r
                   b_r b_env b_flag b_cond b_ptrv b_nflag retBlock
@@ -3748,7 +3869,8 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
               imodintro
               irevert Hbn'; rw [← hinc_len]; iintro Hbn'
               have hcw := wp_refcell_with_borrow_cb_and_exit (st := st) hrc_adt' hm' hsub τ τ_env τ_ret rs_env
-                  hnb_τ hnb_env hnb_ret hno0_env hno0_ret hrs_nd hfind_cb_decl hcb_regions hcb_params hcb_retTy hcb_emitBack hfind_cb_sem hi_fd
+                  hnb_τ hnb_env hnb_ret hno0_env hno0_ret hrs_nd hfind_cb_decl hcb_regions hcb_params hcb_retTy hcb_emitBack hfind_cb_sem
+                  hnp_env hnp_ret hcb_kp hi_fd
                   hshr_eq hv_arg_eq htm₁ hshr_env' his_env hlen_env rcid aux_r (d' + 1)
                   γ_rd γ_pk γ_sh_f γ_sh_v γ_na cid_f cid_v rfl haux_eq a_r
                   b_r b_env b_flag b_cond b_ptrv b_nflag retBlock
@@ -3866,8 +3988,11 @@ private theorem refcell_with_borrow_mut_pack_post {hlc : HasLC} {GF : BundledGFu
     {lp : LinkedProg SpecE}
     {γt : LLBC.ThreadId} {E : CoPset}
     (τ τ_env τ_ret : LLBC.Ty) (rs_env : List LLBC.RegionVar)
+    (hnb_τ : (toSymbolicTy τ).hasBorrows = Bool.false)
     (hnb_env : (toSymbolicTy τ_env).hasMutBorrows = Bool.false)
     (hnb_ret : (toSymbolicTy τ_ret).hasMutBorrows = Bool.false)
+    (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false)
+    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false)
     (_hno0_env : symTyHasRegion 0 (toSymbolicTy τ_env) = Bool.false)
     (_hno0_ret : symTyHasRegion 0 (toSymbolicTy τ_ret) = Bool.false)
     (hrs_nd : (0 :: rs_env).Nodup)
@@ -3923,8 +4048,15 @@ private theorem refcell_with_borrow_mut_pack_post {hlc : HasLC} {GF : BundledGFu
     (0, ℓ_r, F_r, u_r) rfl hloans_mut0_rs hloans_caller_rs shrRets_cb shr_env backHVs_tail hlen_tail
   iintro Hraw_r Hown_ret Htoks_ret HΨ_fin Habs_tail
   unfold funSpecPost
+  have hnoproj_wbm :
+      (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub.hasProjSig = Bool.false := by
+    dsimp only [refcellWithBorrowMutSigOf, LLBC.FunSig.toSymbolicStub,
+      LLBCSharp.FunDecl.hasProjSig, toSymbolicTy, LLBCSharp.Ty.hasProjTy,
+      List.isEmpty, List.map, List.any]
+    rw [hnp_ret, refCellSpec_hasBorrows_eq, hnb_τ, hnp_env]
+    rfl
   rw [hi_fd, harg_llbc_eq, hshr_eq,
-    refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+    refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret, hnoproj_wbm]
   dsimp only [LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map]
   simp only [Bool.false_eq_true, ↓reduceIte]
   have hlen_ret_ty : vs_ret.length = (toSymbolicTy τ_ret).sizeof := by
@@ -3940,7 +4072,7 @@ private theorem refcell_with_borrow_mut_pack_post {hlc : HasLC} {GF : BundledGFu
       LLBCSharp.ofDataVal_eq_some_iff.mp hof_ret
     have hwrap := wrapReturnData_eq_of_noMut
       (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub
-      (refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret)
+      (refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret)
       h_ret r_ret rfl
     have hwrap2 : wrapReturnData (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub
         (cast h_ret r_ret) = (hv_ret, []) := by
@@ -4012,6 +4144,9 @@ private theorem wp_refcell_with_borrow_mut_cb_and_exit {hlc : HasLC} {st : Stuck
     (hcb_retTy : cbDecl.retTy = toSymbolicTy τ_ret)
     (hcb_emitBack : cbDecl.emitBack = Bool.false)
     (hfind_cb_sem : lp.fnEnv cbName = some cbSem)
+    (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false := by decide)
+    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide)
+    (hcb_kp : cbDecl.paramKeyPreserving = [] := by decide)
     {i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := SpecE) lp.toSymbolicProg}
     (hi_fd : i.fd = (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub)
     {env : eraseTy (toSymbolicTy τ_env)}
@@ -4095,7 +4230,7 @@ private theorem wp_refcell_with_borrow_mut_cb_and_exit {hlc : HasLC} {st : Stuck
           (wrapReturnData (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub
             (cast (by
               rw [LLBCSharp.EraseReturn,
-                refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+                refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret]
               simp [refcellWithBorrowMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]) r_ret))) -∗
       WP (Expr.seq
           (.store (.val (.val [.ptr ⟨b_ptrv, 0⟩]))
@@ -4121,7 +4256,7 @@ private theorem wp_refcell_with_borrow_mut_cb_and_exit {hlc : HasLC} {st : Stuck
   have h_ret : eraseTy (toSymbolicTy τ_ret) =
       LLBCSharp.EraseReturn (E := SpecE)
         (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub := by
-    rw [LLBCSharp.EraseReturn, refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+    rw [LLBCSharp.EraseReturn, refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret]
     simp [refcellWithBorrowMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
   iintro #Hall #Haddr_r Hrest_r #Hcf #Hcv #Hna Hona Hof Hpkv_half Hov_half Hov2
     Hm_mut_half Hpk_idle Hsl_v HI_old Hown_env Htoks_env Hth
@@ -4238,13 +4373,21 @@ private theorem wp_refcell_with_borrow_mut_cb_and_exit {hlc : HasLC} {st : Stuck
       rw [hcb_emitBack, hcb_params, hcb_retTy]
       simp [refcellMutCbSigOf, LLBC.FunSig.toSymbolicStub,
         toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
+    have hnoproj_cb : cbDecl.hasProjSig = Bool.false := by
+      unfold LLBCSharp.FunDecl.hasProjSig
+      rw [hcb_kp, hcb_params, hcb_retTy]
+      dsimp only [refcellMutCbSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+        LLBCSharp.Ty.hasProjTy, List.isEmpty, List.map, List.any]
+      rw [hnp_ret, hnb_τ, hnp_env]
+      rfl
     irevert Hw
     dsimp only [funSpecPost, i_cb]
-    rw [hcb_emitBack, Bool.not_false, hmut_cb, hcb_params, hcb_retTy, hcb_regions]
+    rw [hcb_emitBack, Bool.not_false, hmut_cb, hnoproj_cb, hcb_params, hcb_retTy, hcb_regions]
     rw [show (refcellMutCbSigOf τ τ_env τ_ret rs_env cbName).toSymbolicStub.params =
         [("x", .refMut 0 (toSymbolicTy τ)), ("env", toSymbolicTy τ_env)] from rfl,
       show (refcellMutCbSigOf τ τ_env τ_ret rs_env cbName).regions = 0 :: rs_env from rfl]
-    simp only [↓reduceIte, List.zip_cons_cons, List.zip_nil_left, List.flatMap_cons, List.flatMap_nil]
+    simp only [Bool.false_eq_true, ↓reduceIte, List.zip_cons_cons, List.zip_nil_left,
+      List.flatMap_cons, List.flatMap_nil]
     iintro ⟨%v_ret_llbc, %hv_ret, %backHVs_cb, %shrRets_cb,
       ⟨%hlen_ret, %his_ret, %hloan_ret, %hsz_ret, %htm_ret, %hlen_backs_cb, %hshr_ret⟩,
       Hown_ret, Htoks_ret, HΨ_cb, Habs_cb⟩
@@ -4439,8 +4582,8 @@ private theorem wp_refcell_with_borrow_mut_cb_and_exit {hlc : HasLC} {st : Stuck
       isplitl [Hloc' Hcells' HnaPool_fin]
       · iexists Ω'; isplitl []; · ipureintro; exact hΩ'_wf
         · iframe Hloc' Hcells' HnaPool_fin
-      have hpack := refcell_with_borrow_mut_pack_post (γt := γt) (E := E) τ τ_env τ_ret rs_env hnb_env hnb_ret
-          hno0_env hno0_ret hrs_nd name hi_fd h_ret hshr_eq harg_llbc_eq
+      have hpack := refcell_with_borrow_mut_pack_post (γt := γt) (E := E) τ τ_env τ_ret rs_env hnb_τ hnb_env hnb_ret
+          hnp_env hnp_ret hno0_env hno0_ret hrs_nd name hi_fd h_ret hshr_eq harg_llbc_eq
           hno0_shr_env ℓ_v v_old vs_ret v_ret_llbc hv_ret shrRets_cb backHVs_tail hlen_backs_cb
           hlen_ret' his_ret hloan_ret hsz_ret htm_ret hshr_ret hno0_shr_ret r_ret hof_ret
       dsimp only [funSpecPost, ConcreteAbsInterpG, wpMWith] at hpack
@@ -4467,24 +4610,27 @@ theorem refcellWithBorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hrs_nd : (0 :: rs_env).Nodup)
     {cbSem : LLBCSharp.FnSem SpecE} {name cbName : String}
     (hfind_sem : lp.fnEnv name =
-      some (refcellWithBorrowMutExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName).fSem)
+      some (refcellWithBorrowMutExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName hnb_τ).fSem)
     {cbDecl : LLBCSharp.FunDecl}
     (hfind_cb_decl : lp.toSymbolicProg.findFun? cbName = some cbDecl)
     (hcb_regions : cbDecl.regions = (refcellMutCbSigOf τ τ_env τ_ret rs_env cbName).regions)
     (hcb_params : cbDecl.params = (refcellMutCbSigOf τ τ_env τ_ret rs_env cbName).toSymbolicStub.params)
     (hcb_retTy : cbDecl.retTy = toSymbolicTy τ_ret)
     (hcb_emitBack : cbDecl.emitBack = Bool.false)
-    (hfind_cb_sem : lp.fnEnv cbName = some cbSem) :
+    (hfind_cb_sem : lp.fnEnv cbName = some cbSem)
+    (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false := by decide)
+    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide)
+    (hcb_kp : cbDecl.paramKeyPreserving = [] := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := LLBC.Iris.LLBCGS.ofBase lp.adtEnv lp.adtEnv_wf
     HasRefCellAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasRefcellMagicSpecs MSpecs →
     ExternFnBodySound st MSpecs lp
-      (refcellWithBorrowMutExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName) := by
+      (refcellWithBorrowMutExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName hnb_τ) := by
   intro instGS hrc_adt hm
   letI := instGS
   refine externFnBodySound_of_fnLean
-    (ef := refcellWithBorrowMutExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName)
-    (fLean := refcellWithBorrowMutFnOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name)
+    (ef := refcellWithBorrowMutExternOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name cbName hnb_τ)
+    (fLean := refcellWithBorrowMutFnOf τ τ_env τ_ret rs_env hnb_env hnb_ret cbSem name hnb_τ)
     hfind_sem rfl ?_
   intro instGS' γt E hsub i hi_fn hi_fd args hl_llbc hl_hvs hargs_eq htm hshr
   letI := instGS'
@@ -4516,7 +4662,7 @@ theorem refcellWithBorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
   | cons htm₀ htm₁ =>
     cases htm₁ with
     | cons htm₁ _ =>
-      obtain ⟨ℓ_r, rfl, _⟩ := htm₀.inv_shr
+      obtain ⟨ℓ_r, rfl, _⟩ := htm₀.inv_shr_ref
       rcases args with ⟨rcid_arg, env⟩
       change Nat at rcid_arg
       dsimp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
@@ -4530,6 +4676,9 @@ theorem refcellWithBorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
       | cons hx₀_rel hshr_env =>
         rcases x₀ with ⟨ρ_r, ℓ_r', F_r, u_r⟩
         dsimp only at hx₀_rel
+        have hrc_nb : (LLBCSharp.Ty.adt (refCellSpec τ)).hasBorrows = Bool.false :=
+          (refCellSpec_hasBorrows_eq τ).trans hnb_τ
+        simp only [hrc_nb, Bool.false_eq_true, ↓reduceIte] at hx₀_rel
         rcases hx₀_rel with ⟨rfl, hℓ_eq, hplain_r, _⟩
         subst ℓ_r'
         cases hplain_r with
@@ -4630,7 +4779,7 @@ theorem refcellWithBorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
                 LLBCSharp.EraseReturn (E := SpecE)
                   (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub := by
               rw [LLBCSharp.EraseReturn,
-                refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_env hnb_ret]
+                refcellWithBorrowMutSig_noMut τ τ_env τ_ret rs_env name hnb_τ hnb_env hnb_ret]
               simp [refcellWithBorrowMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy]
             irevert Hwp
             dsimp only [refcellWithBorrowMutFnOf]
@@ -4771,7 +4920,8 @@ theorem refcellWithBorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
               icombine_half Hona1' Hona2 as Hona_full
               imodintro
               have hcw := wp_refcell_with_borrow_mut_cb_and_exit (st := st) hrc_adt' hm' hsub τ τ_env τ_ret rs_env
-                  hnb_τ hnb_env hnb_ret hno0_env hno0_ret hrs_nd hfind_cb_decl hcb_regions hcb_params hcb_retTy hcb_emitBack hfind_cb_sem hi_fd
+                  hnb_τ hnb_env hnb_ret hno0_env hno0_ret hrs_nd hfind_cb_decl hcb_regions hcb_params hcb_retTy hcb_emitBack hfind_cb_sem
+                  hnp_env hnp_ret hcb_kp hi_fd
                   hshr_eq hv_arg_eq htm₁ hshr_env' his_env hlen_env rcid aux_r
                   γ_rd γ_pk γ_sh_f γ_sh_v γ_na cid_f cid_v rfl haux_eq a_r
                   b_r b_env b_flag b_cond b_ptrv retBlock
@@ -5078,11 +5228,11 @@ theorem linkedProg_extern_sound {hlc : HasLC} {st : Stuckness}
   · exact refcellNew_externFnBodySound .int rfl rfl hrc hm
   · exact refcellIntoInner_externFnBodySound .int rfl rfl hrc hm
   · exact refcellWithBorrowMut_externFnBodySound .int .unit .int []
-      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl hrc hm
+      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hrc hm
   · exact refcellWithBorrow_externFnBodySound .int .int .int []
-      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl hrc hm
+      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hrc hm
   · exact refcellWithBorrow_externFnBodySound .int (.ref 1 refcellIntTy) .int [1]
-      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl hrc hm
+      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hrc hm
 
 /-! ### `ITree` WP Proofs & Closed `PL` Adequacy -/
 

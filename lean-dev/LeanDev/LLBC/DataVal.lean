@@ -83,6 +83,22 @@ def defaultValOfDataTy : DataTy → DataVal
   | .cellId => .cellId 0
   | .adt n m => .adt n (toModelVal m (defaultModelLeanVal m))
 
+/-- Convert a `ModelTy` from `AdtSpec.regionBackModels` into a first-order `DataTy`. -/
+def modelTyToBackDataTy (name : AdtName) : ModelTy → DataTy
+  | .int => .int
+  | .bool => .bool
+  | .unit => .unit
+  | .prod a b => .pair (modelTyToBackDataTy name a) (modelTyToBackDataTy name b)
+  | .sum a b => .sum (modelTyToBackDataTy name a) (modelTyToBackDataTy name b)
+  | .nat => .adt name .nat
+  | .list a => .adt name (.list a)
+
+/-- Default back-value produced when forgetting an ADT symbolic value. -/
+def adtForgetBackVal (s : AdtSpec) (idx : Nat) : DataVal :=
+  match s.regionBackModels[idx]? with
+  | some (some m) => defaultValOfDataTy (modelTyToBackDataTy s.name m)
+  | _ => .lit .unit
+
 /-- Well-typedness judgment `DataValHasTy v τ` for first-order data values. -/
 inductive DataValHasTy : DataVal → DataTy → Prop where
   | litBool (b : Bool) :

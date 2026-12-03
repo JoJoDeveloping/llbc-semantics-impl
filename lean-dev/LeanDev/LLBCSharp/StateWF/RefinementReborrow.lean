@@ -14,6 +14,7 @@ inductive ValRewrites (pairs : List (Loan × Loan)) : Val → Val → Prop where
   | lit (l : Lit) : ValRewrites pairs (.lit l) (.lit l)
   | rawPtr (bi off : Nat) (τ : Ty) : ValRewrites pairs (.rawPtr bi off τ) (.rawPtr bi off τ)
   | sym (σ : SymId) (τ : Ty) : ValRewrites pairs (.sym σ τ) (.sym σ τ)
+  | symB (σ : SymId) (τ : Ty) : ValRewrites pairs (.symB σ τ) (.symB σ τ)
   | bot (τ : Ty) : ValRewrites pairs (.bot τ) (.bot τ)
   | loanMut (ℓ : Loan) (τ : Ty) : ValRewrites pairs (.loanMut ℓ τ) (.loanMut ℓ τ)
   | ignored (τ : Ty) : ValRewrites pairs (.ignored τ) (.ignored τ)

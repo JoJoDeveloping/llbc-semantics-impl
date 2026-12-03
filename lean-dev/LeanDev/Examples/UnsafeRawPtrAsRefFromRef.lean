@@ -119,31 +119,27 @@ abbrev RawPtrShrE : Effect := ⟨RawPtrShrI, RawPtrShrO⟩
 
 theorem mutBorrowDataTysAt_eq_nil_of_hasBorrows_false {σ : LLBCSharp.Ty}
     (hnb : σ.hasBorrows = Bool.false) (ρ : LLBC.RegionVar) :
-    σ.mutBorrowDataTysAt ρ = [] := by
-  induction σ with
-  | bool | int | unit | rawPtr _ | adt _ => rfl
-  | unsafeCell τ ih =>
-    simp only [LLBCSharp.Ty.hasBorrows] at hnb
-    simpa [LLBCSharp.Ty.mutBorrowDataTysAt] using ih hnb
-  | pair τ₀ τ₁ ih₀ ih₁ | sum τ₀ τ₁ ih₀ ih₁ =>
-    simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
-    simp [LLBCSharp.Ty.mutBorrowDataTysAt, ih₀ hnb.1, ih₁ hnb.2]
-  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
+    σ.mutBorrowDataTysAt ρ = [] :=
+  LLBCSharp.IrisWP.Ty.mutBorrowDataTysAt_eq_nil_of_hasBorrows_false ρ hnb
 
 private theorem fromRefBackOutTys_eq {τ : LLBC.Ty}
     (hnb : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     ([] : List LLBCSharp.DataTy) =
       (((fromRefSigOf τ name).toSymbolicStub.params.map Prod.snd).flatMap
         (fun τ' => τ'.mutBorrowDataTysAt 0)) := by
+  have _ := hnb
   simp [fromRefSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb]
+    LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.Ty.directMutDataTysAt,
+    LLBCSharp.Ty.projMutDataTysAt]
 
 private theorem asRefBackInTys_eq {τ : LLBC.Ty}
     (hnb : (LLBCSharp.toSymbolicTy τ).hasBorrows = Bool.false) (name : String) :
     ([] : List LLBCSharp.DataTy) =
       ((asRefSigOf τ name).toSymbolicStub.retTy.mutBorrowDataTysAt 0) := by
+  have _ := hnb
   simp [asRefSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb]
+    LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.Ty.directMutDataTysAt,
+    LLBCSharp.Ty.projMutDataTysAt]
 
 /-- Backward `ITree` action produced by `from_ref<τ>` at `(p, q, v)`. -/
 abbrev fromRefBackFnOf (τ : LLBC.Ty) (p : PL.Addr) (q : Qp) (v : LLBC.Val) :
@@ -672,8 +668,7 @@ theorem asRef_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
     iapply (wp_copy_ptr_pl_body h_p h_ret) $$ Hret_sz Hret_sl Hbp_blocks
     iintro !>
     have hin_eq : ([] : List LLBCSharp.DataTy) =
-        LLBCSharp.Ty.mutBorrowDataTysAt 0 (LLBCSharp.Ty.ref 0 (LLBCSharp.toSymbolicTy τ)) :=
-      (mutBorrowDataTysAt_eq_nil_of_hasBorrows_false hnb 0).symm
+        LLBCSharp.Ty.mutBorrowDataTysAt 0 (LLBCSharp.Ty.ref 0 (LLBCSharp.toSymbolicTy τ)) := rfl
     have hwrap :
         LLBCSharp.wrapReturnData (asRefSigOf τ name).toSymbolicStub
           (x_out, cast (congrArg (fun xs => LLBCSharp.EraseBackClosure RawPtrShrE xs []) (asRefBackInTys_eq hnb name))
@@ -699,7 +694,7 @@ theorem asRef_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
     have hshr_match : LLBCSharp.IrisWP.ShrTokMatch [(0, ℓ_fresh, LLBCSharp.IrisWP.PosFrac.const q, v_out)]
         (LLBCSharp.IrisWP.llbcShrLeaves i.fd.retTy (.borrowShr ℓ_fresh)
           (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy τ) x_out)) := by
-      rw [hi_fd]; exact .cons ⟨rfl, rfl, hpty, hpty.sizeof_eq⟩ .nil
+      rw [hi_fd]; exact .cons ⟨rfl, rfl, by simpa [hnb] using hpty, hpty.sizeof_eq⟩ .nil
     dsimp only [asRefSigOf] at hi_fd
     extern_post_shr_0_auto ℓ_fresh (LLBCSharp.IrisWP.PosFrac.const q) v_out
       (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy τ) x_out)
@@ -879,9 +874,15 @@ theorem wp_from_ref {hlc : HasLC} {GF : BundledGFunctors}
   iframe Hcell
   iintro Hcell'
   dsimp only [fromRefSig, fromRefSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-    LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.EraseTupleD, List.map, List.flatMap,
+    LLBCSharp.FunDecl.backOutDataTysAt, LLBCSharp.Ty.mutBorrowDataTysAt,
+    LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt,
+    LLBCSharp.EraseTupleD, List.map, List.flatMap,
     List.flatten, List.append, Prod.snd]
   ihave Hw := (wp_shr_free γt E a q x) $$ Hcell'
+  erw [show ITree.Iris.wp (shrPtrMagicSpecs γt) E (fromRefBackFnOf .int a q (.lit (.int x)))
+      (fun _ => iprop(⌜True⌝)) =
+    ITree.Iris.wp (shrPtrMagicSpecs γt) E (fromRefBackFnOf .int a q (.lit (.int x)))
+      (fun _ => iprop(⌜True⌝)) from rfl]
   iexact Hw
 
 /-- **Ghost-state-free high-level `ITree` spec for `as_ref`**:
@@ -910,8 +911,14 @@ theorem wp_as_ref {hlc : HasLC} {GF : BundledGFunctors}
   isplitl []
   · ipureintro; rfl
   · dsimp only [asRefSig, asRefSigOf, LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
-      LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.EraseTupleD, List.map, List.flatMap,
+      LLBCSharp.FunDecl.backOutDataTysAt, LLBCSharp.Ty.mutBorrowDataTysAt,
+      LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt,
+      LLBCSharp.EraseTupleD, List.map, List.flatMap,
       List.flatten, List.append, Prod.snd]
+    erw [show ITree.Iris.wp (shrPtrMagicSpecs γt) E (asRefBackFnOf .int a q (.lit (.int x)))
+        (fun _ => iprop(a ↦cell{.own q} .lit (.int x))) =
+      ITree.Iris.wp (shrPtrMagicSpecs γt) E (asRefBackFnOf .int a q (.lit (.int x)))
+        (fun _ => iprop(a ↦cell{.own q} .lit (.int x))) from rfl]
     iapply (wp_shr_release γt E a q x)
 
 /-- High-level `ITree` verification of `main`:
