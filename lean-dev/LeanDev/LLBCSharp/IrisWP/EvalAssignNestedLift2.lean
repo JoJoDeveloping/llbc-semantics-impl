@@ -274,6 +274,43 @@ private theorem shareSymRel_isSome {v : LLBCSharp.Val} {S_sym S_sym' : SymCtx}
   | none => simp [hσ] at hs
   | some sr => obtain ⟨sr', hσ', _⟩ := shareSymRel_shrOrig_eq hrel σ sr hσ; simp [hσ']
 
+private theorem shrSpineOK_of_shareRel :
+    ∀ {τ : LLBCSharp.Ty} {v_own u_shr : LLBC.Val},
+      LLBC.ShareRel v_own u_shr →
+      ShrSpineOK τ v_own = Bool.true → ShrSpineOK τ u_shr = Bool.true
+  | .bool, _, _, _, _ | .int, _, _, _, _ | .unit, _, _, _, _
+  | .rawPtr _, _, _, _, _ | .unsafeCell _, _, _, _, _
+  | .refMut _ _, _, _, _, _ | .adt _, _, _, _, _ => rfl
+  | .ref _ _, _, _, _, hsp => by simp [ShrSpineOK] at hsp
+  | .pair _ _, v_own, _, hrel, hsp => by
+    cases v_own with
+    | pair _ _ =>
+      cases hrel with
+      | pair h₀ h₁ =>
+        simp only [ShrSpineOK, Bool.and_eq_true] at hsp ⊢
+        exact ⟨shrSpineOK_of_shareRel h₀ hsp.1, shrSpineOK_of_shareRel h₁ hsp.2⟩
+    | _ => simp [ShrSpineOK] at hsp
+  | .sum τ₀ τ₁, v_own, _, hrel, hsp => by
+    cases v_own with
+    | left _ _ =>
+      cases hrel with
+      | left h => exact @shrSpineOK_of_shareRel τ₀ _ _ h hsp
+    | right _ _ =>
+      cases hrel with
+      | right h => exact @shrSpineOK_of_shareRel τ₁ _ _ h hsp
+    | _ => simp [ShrSpineOK] at hsp
+
+private theorem shareSymRel_shrSpineOK {v : LLBCSharp.Val} {S_sym S_sym' : SymCtx}
+    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym') :
+    ∀ σ sr, S_sym σ = some sr →
+      ∃ sr', S_sym' σ = some sr' ∧ (∀ τ, ShrSpineOK τ sr.lv = Bool.true → ShrSpineOK τ sr'.lv = Bool.true) := by
+  intro σ sr hσ
+  by_cases hc : valContainsOwnedSymB σ v = Bool.true
+  · obtain ⟨v_own, u_shr, shr, h1, h2, hkm⟩ := hrel.1 σ hc
+    rw [h1] at hσ; cases hσ
+    exact ⟨.shared u_shr shr, h2, fun _ hsp => shrSpineOK_of_shareRel hkm.to_shareRel hsp⟩
+  · exact ⟨sr, (hrel.2 σ (Bool.eq_false_iff.mpr hc)).trans hσ, fun _ hsp => hsp⟩
+
 private theorem shareSymRel_not_mem_eq {v : LLBCSharp.Val} {S_sym S_sym' : SymCtx}
     (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym')
     {σ : LLBCSharp.SymId} (hnot : σ ∉ valAllSymBs v) : S_sym' σ = S_sym σ := by
@@ -1358,7 +1395,8 @@ private def OwnIntermPureEmptyNested (L : LLBCSharp.Loan → LLBC.Loan) (S : Shr
   (Ω.abs.map RegionAbs.absId).Nodup ∧
   (stateValSymBs Ω).Nodup ∧
   (∀ σ ∈ stateValSymBs Ω, (S_sym σ).isSome = Bool.true) ∧
-  (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true) ∧
+  (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+    ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
   ls_pool.Nodup ∧
   (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
   (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) ∧
@@ -1397,7 +1435,8 @@ private theorem ownIntermPureEmptyNested_mint_env
     (hL_ext_dom : ∀ ℓ' ℓ_pl', L_ext ℓ' = some ℓ_pl' → Ω.containsLoan ℓ')
     (hL_ne : ∀ ℓ', ℓ' ≠ ℓ → L' ℓ' = L ℓ')
     (hS_ℓ : S' ℓ = some (u_sub, hu_v)) (hS_ne : ∀ ℓ', ℓ' ≠ ℓ → S' ℓ' = S ℓ')
-    (hsym_some : ∀ σ, (S_sym σ).isSome = Bool.true → (S_sym' σ).isSome = Bool.true)
+    (hsym_pres : ∀ σ sr, S_sym σ = some sr →
+      ∃ sr', S_sym' σ = some sr' ∧ (∀ τ, ShrSpineOK τ sr.lv = Bool.true → ShrSpineOK τ sr'.lv = Bool.true))
     (hsym_eq : ∀ σ, σ ∉ valAllSymBs v_r → S_sym' σ = S_sym σ)
     (hfe_ℓ : foldEnvFrac Ω.env fracsEnv ℓ = none)
     (hfl_ℓ : foldEnvFrac Ω.env loanFracsEnv ℓ = none)
@@ -1419,10 +1458,18 @@ private theorem ownIntermPureEmptyNested_mint_env
   have hperm_sb : (stateValSymBs Ω).Perm (stateValSymBs (Ω.set id_r w_r)) := by
     simpa only [List.append_nil] using stateValSymBs_set_perm (id := id_r) (add := []) (sub := []) hg_eq (by simp [hsb_wr])
   have hsb_nd' : (stateValSymBs (Ω.set id_r w_r)).Nodup := hsb_nd.perm hperm_sb
-  have hsb_some' : ∀ σ ∈ stateValSymBs (Ω.set id_r w_r), (S_sym' σ).isSome = Bool.true := fun σ hσ =>
-    hsym_some σ (hsb_some σ (hperm_sb.mem_iff.mpr hσ))
-  have hproj_some' : ∀ A ∈ (Ω.set id_r w_r).abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true :=
-    fun A hA p hp hp_np => hsym_some p.symId (hproj_some A hA p hp hp_np)
+  have hsb_some' : ∀ σ ∈ stateValSymBs (Ω.set id_r w_r), (S_sym' σ).isSome = Bool.true := by
+    intro σ hσ
+    have hs := hsb_some σ (hperm_sb.mem_iff.mpr hσ)
+    cases hSσ : S_sym σ with
+    | none => simp [hSσ] at hs
+    | some sr => obtain ⟨sr', hσ', _⟩ := hsym_pres σ sr hSσ; simp [hσ']
+  have hproj_some' : ∀ A ∈ (Ω.set id_r w_r).abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr', S_sym' p.symId = some sr' ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr'.lv = Bool.true) := by
+    intro A hA p hp hp_np
+    obtain ⟨sr, hsr, hsp⟩ := hproj_some A hA p hp hp_np
+    obtain ⟨sr', hsr', hpres⟩ := hsym_pres p.symId sr hsr
+    exact ⟨sr', hsr', fun hno => hpres p.ty (hsp hno)⟩
   have hno_br_st : ¬ Ω.containsBorrowShrRes ℓ := not_containsBorrowShrRes_of_freshLoan_nl hfresh
   have hq_ℓ : qTargets ℓ = none := by
     cases hq : qTargets ℓ with
@@ -1685,7 +1732,8 @@ theorem OwnIntermNested.reassemble_mint_env
     (hL_ext_dom : ∀ ℓ' ℓ_pl', L_ext ℓ' = some ℓ_pl' → Ω.containsLoan ℓ')
     (hL_ℓ : L' ℓ = ℓ_pl) (hL_ne : ∀ ℓ', ℓ' ≠ ℓ → L' ℓ' = L ℓ')
     (hS_ℓ : S' ℓ = some (u_sub, hu_v)) (hS_ne : ∀ ℓ', ℓ' ≠ ℓ → S' ℓ' = S ℓ')
-    (hsym_some : ∀ σ, (S_sym σ).isSome = Bool.true → (S_sym' σ).isSome = Bool.true)
+    (hsym_pres : ∀ σ sr, S_sym σ = some sr →
+      ∃ sr', S_sym' σ = some sr' ∧ (∀ τ, ShrSpineOK τ sr.lv = Bool.true → ShrSpineOK τ sr'.lv = Bool.true))
     (hsym_eq : ∀ σ, σ ∉ valAllSymBs v_r → S_sym' σ = S_sym σ)
     (hfr_r : fracsEnv id_r ℓ = none) (hfl_r : loanFracsEnv id_r ℓ = none)
     (hfind_self : (Ω.set id_r w_r).findSharedLoanVal? ℓ = some v)
@@ -1757,7 +1805,7 @@ theorem OwnIntermNested.reassemble_mint_env
     simp only [loanFracsEnv', beq_self_eq_true, ↓reduceIte]
     iframe Hopt Hvf_r'
   have hpure' := ownIntermPureEmptyNested_mint_env (δ := δ) hall hpure hg_eq hlk hvu hfresh hcan hu hu' hq_v hL_ext_dom
-    hL_ne hS_ℓ hS_ne hsym_some hsym_eq hfe_ℓ hfl_ℓ hfa_ℓ hfind_self hm_v hm_wr
+    hL_ne hS_ℓ hS_ne hsym_pres hsym_eq hfe_ℓ hfl_ℓ hfa_ℓ hfind_self hm_v hm_wr
   have hedge' : HandoffEdgesWF (Ω.set id_r w_r) edges := by simpa [HandoffEdgesWF] using hedge
   unfold OwnIntermNested
   iexists edges
@@ -1943,7 +1991,7 @@ theorem OwnIntermNested.mint_loanShr_env
       c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14, c15⟩
   ihave Hst' := (OwnIntermNested.reassemble_mint_env (γt := γt) (S_sym := S_sym) (S_sym' := S_sym) (inShr := Bool.true)
     hall hpure_e hchildTys hremAbs hg_eq hlk hvu hfresh hcan hu hu' hq_v hL_ext_dom
-    hL_ℓ hL_ne hS_ℓ hS_ne (fun _ h => h) (fun _ _ => rfl) hfr_r hfl_r hfind_self hm_v
+    hL_ℓ hL_ne hS_ℓ hS_ne (fun _ _ h => ⟨_, h, fun _ hsp => hsp⟩) (fun _ _ => rfl) hfr_r hfl_r hfind_self hm_v
     (fun x hx => by subst hx; exact hvar_ok) hno_r' hρ_r' (fun _ _ => .rfl)) $$
     [] Haddr_pl Hshr_pl Hopt_full Hvf_r' Hdel [Habs] Hpool Hsb
   · iintro H; iexact H
@@ -2386,7 +2434,8 @@ private theorem ownIntermPureEmptyNested_mint_abs
       simp only [hb, ↓reduceIte]
       exact list_flatMap_set_eq_of_eq_nl valAllSymBs hidx hsb_z'
     · simp [Bool.eq_false_iff.mpr hb]
-  have hproj_some' : ∀ B ∈ Ω'.abs, ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+  have hproj_some' : ∀ B ∈ Ω'.abs, ∀ p ∈ B.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
     intro B hB p hp hp_np
     dsimp only [Ω', LLBCSharp.State.updateAbsVals] at hB
     obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
@@ -3300,7 +3349,7 @@ theorem evalRval_shrBorrow_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stucknes
       ihave Hst' := (OwnIntermNested.reassemble_mint_env (γt := γt) (S_sym := S_sym) (S_sym' := S_sym') (inShr := Bool.false)
         hall hpure hchildTys hremAbs hid hv_lk hv_upd hfresh_Ω hvalid huniq huniq'
         hq_v hL_ext_dom hL_ℓ hL_ne hS_ℓ hS_ne
-        (fun _ hs => shareSymRel_isSome hrel_sym hs)
+        (shareSymRel_shrSpineOK hrel_sym)
         (fun σ hnot => shareSymRel_not_mem_eq hrel_sym (fun hm => hnot (mem_valAllSymBs_iff.mpr (valContainsSymB_of_lookup hv_lk (mem_valAllSymBs_iff.mp hm)))))
         hfr_r hfl_r hfind_self hm_v_lk
         (fun _ _ => by simp [hloc_var]) (by rw [hloc_var]; intro hh; cases hh)

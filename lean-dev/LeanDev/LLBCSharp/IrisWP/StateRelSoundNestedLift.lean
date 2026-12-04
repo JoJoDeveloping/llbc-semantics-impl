@@ -1189,7 +1189,9 @@ theorem OwnStateNested_extract_pure_lift {γt : LLBC.ThreadId} {M : CoPset}
       ⌜(Ω.abs.map RegionAbs.absId).Nodup ∧
         (stateValSymBs Ω).Nodup ∧
         (∀ σ ∈ stateValSymBs Ω, (S_sym σ).isSome = Bool.true) ∧
-        (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true) ∧
+        (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+          ∃ sr, S_sym p.symId = some sr ∧
+            (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
         ls_pool.Nodup ∧
         (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
         (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) ∧
@@ -1381,7 +1383,9 @@ theorem OwnStateNested_insert_id_sym_lift {γt : LLBC.ThreadId} {M : CoPset}
     (hnone : Ω id = none)
     (hsb_nd' : (stateValSymBs (Ω.set id w)).Nodup)
     (hsb_some' : ∀ σ ∈ stateValSymBs (Ω.set id w), (S_sym' σ).isSome = Bool.true)
-    (hproj_some' : ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true)
+    (hproj_some' : ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧
+        (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (hsym_env' : ∀ id' u', Ω id' = some u' → ∀ σ, u'.containsSym σ = Bool.true → S_sym' σ = S_sym σ)
     (hsym_abs' : ∀ A ∈ Ω.abs, ∀ σ, A.containsSym σ = Bool.true → S_sym' σ = S_sym σ)
     (hu_eq : ∀ u', id ≠ .unnamed u' → Ω (.unnamed u') ≠ none → uMap' u' = uMap u')
@@ -1602,7 +1606,9 @@ theorem OwnStateNested_focus_id_update_sym_acc_lift {γt : LLBC.ThreadId} {M : C
            (f_pool' : FracMap) (ls_pool' : List Loan),
           ⌜(stateValSymBs (Ω.set id w)).Nodup ∧
            (∀ σ ∈ stateValSymBs (Ω.set id w), (S_sym' σ).isSome = Bool.true) ∧
-           (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true) ∧
+           (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+             ∃ sr, S_sym' p.symId = some sr ∧
+               (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
            (∀ id' u', id' ≠ id → Ω id' = some u' → ∀ σ, u'.containsSym σ = Bool.true → S_sym' σ = S_sym σ) ∧
            (∀ A ∈ Ω.abs, ∀ σ, A.containsSym σ = Bool.true → S_sym' σ = S_sym σ) ∧
            (∀ u', id ≠ .unnamed u' → Ω (.unnamed u') ≠ none → uMap' u' = uMap u') ∧
@@ -1932,7 +1938,9 @@ theorem stateRel_clearAbs_nested_frame_sound {γt : LLBC.ThreadId} {M : CoPset}
   have hnd' : ((Ω_l.removeAbs A.absId).abs.map RegionAbs.absId).Nodup :=
     List.Nodup.sublist (List.Sublist.map _ (List.filter_sublist)) hnd
   have hproj' : ∀ B ∈ (Ω_l.removeAbs A.absId).abs, ∀ p ∈ B.projs,
-      p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true :=
+      p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧
+          (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) :=
     fun B hB p hp hnp => hproj_some B (List.mem_filter.mp hB).1 p hp hnp
   dsimp only [OwnStateNested]
   iexists edges

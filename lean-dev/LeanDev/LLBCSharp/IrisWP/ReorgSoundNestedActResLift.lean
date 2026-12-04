@@ -752,7 +752,8 @@ theorem reorg_endSharedReservedBorrow_nested_sound {γt : LLBC.ThreadId} {M : Co
   have hsb_dom' : ∀ σ ∈ stateValSymBs (Ω.set id v_root'), (S_sym σ).isSome = Bool.true :=
     fun σ hm => hsb_dom σ (hsb_perm.subset hm)
   have hproj_dom' : ∀ A ∈ (Ω.set id v_root').abs, ∀ p ∈ A.projs,
-      p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+      p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
     simpa [State.set] using hproj_dom
   ihave Hsb' : symRawShrBagOf (GF := GF) γt S_sym (stateValSymBs (Ω.set id v_root')) $$ [Hsb]
   · iapply (symRawShrBagOf_perm hsb_perm.symm) $$ Hsb
@@ -1399,6 +1400,27 @@ private theorem bigSepM_insert2_delete2 (P : Ident → Val → IProp GF)
   isplitl [H₁]; · iexact H₁
   rw [env_delete_comm]; iexact Hrest
 
+private theorem shrSpineOK_of_shareKeysMatch_ar {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {v_own u_shr : LLBC.Val} (hm : ShareKeysMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v_own u_shr) :
+    ∀ {τ : Ty}, τ.hasShrBorrows = Bool.false → ShrSpineOK τ u_shr = Bool.true → ShrSpineOK τ v_own = Bool.true
+  | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _
+  | .unsafeCell _, _, _ | .refMut _ _, _, _ | .adt _, _, _ => rfl
+  | .ref _ _, hnb, _ => by simp [Ty.hasShrBorrows] at hnb
+  | .pair τ₀ τ₁, hnb, hsp => by
+    simp only [Ty.hasShrBorrows, Bool.or_eq_false_iff] at hnb
+    cases u_shr <;> simp [ShrSpineOK] at hsp
+    cases hm with
+    | pair hm₀ hm₁ =>
+      simp [ShrSpineOK, shrSpineOK_of_shareKeysMatch_ar hm₀ hnb.1 hsp.1,
+        shrSpineOK_of_shareKeysMatch_ar hm₁ hnb.2 hsp.2]
+  | .sum τ₀ τ₁, hnb, hsp => by
+    simp only [Ty.hasShrBorrows, Bool.or_eq_false_iff] at hnb
+    cases u_shr <;> simp [ShrSpineOK] at hsp
+    · cases hm with
+      | left hm₀ => exact shrSpineOK_of_shareKeysMatch_ar hm₀ hnb.1 hsp
+    · cases hm with
+      | right hm₁ => exact shrSpineOK_of_shareKeysMatch_ar hm₁ hnb.2 hsp
+
 private theorem activateReserved_nested_finish
     {γt : LLBC.ThreadId} {M : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym_old S_sym : SymCtx}
     {uMap : Unnamed → Option LLBC.Unnamed}
@@ -1419,8 +1441,9 @@ private theorem activateReserved_nested_finish
     (hnd : (Ω.abs.map RegionAbs.absId).Nodup)
     (hsb_nd : (stateValSymBs Ω).Nodup)
     (hsb_dom : ∀ σ ∈ stateValSymBs Ω, (S_sym_old σ).isSome = Bool.true)
-    (hproj_dom : ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym_old p.symId).isSome = Bool.true)
-    (hsym_dom_step : ∀ σ, (S_sym_old σ).isSome = Bool.true → (S_sym σ).isSome = Bool.true)
+    (hproj_dom : ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym_old p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
+    (hrel_sym : UnshareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym_old S_sym)
     (hls : ls_pool.Nodup) (hcov : ∀ ℓ', (f_pool ℓ').isSome = Bool.true → ℓ' ∈ ls_pool)
     (hpool_res : ∀ ℓ', Ω.containsLoanShr ℓ' → optFracIsPos (f_pool ℓ'))
     (hshr_e : ∀ ℓ', (∃ id' u', Ω id' = some u' ∧ u'.containsLoanShr ℓ' = Bool.true) →
@@ -1466,11 +1489,23 @@ private theorem activateReserved_nested_finish
   have hsb_perm : (stateValSymBs Ω').Perm (stateValSymBs Ω) :=
     list_perm_append_right_cancel (hsb_perm₂.trans hsb_perm₁)
   have hsb_nd' : (stateValSymBs Ω').Nodup := hsb_perm.nodup_iff.mpr hsb_nd
-  have hsb_dom' : ∀ σ ∈ stateValSymBs Ω', (S_sym σ).isSome = Bool.true :=
-    fun σ hm => hsym_dom_step σ (hsb_dom σ (hsb_perm.subset hm))
+  have hsb_dom' : ∀ σ ∈ stateValSymBs Ω', (S_sym σ).isSome = Bool.true := by
+    intro σ hm
+    cases ho : valContainsOwnedSymB σ v with
+    | true => obtain ⟨_, _, _, _, h2, _⟩ := hrel_sym.1 σ ho; simp [h2]
+    | false => rw [hrel_sym.2 σ ho]; exact hsb_dom σ (hsb_perm.subset hm)
   have hproj_dom' : ∀ A ∈ Ω'.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
-      (S_sym p.symId).isSome = Bool.true :=
-    fun A hA p hp hnp => hsym_dom_step p.symId (hproj_dom A (by simpa [habs_eq] using hA) p hp hnp)
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
+    intro A hA p hp hnp
+    obtain ⟨sr, hsr, hsp⟩ := hproj_dom A (by simpa [habs_eq] using hA) p hp hnp
+    cases ho : valContainsOwnedSymB p.symId v with
+    | true =>
+      obtain ⟨v_own, u_shr, shr, hS_o, hS_n, hm⟩ := hrel_sym.1 p.symId ho
+      rw [hsr] at hS_o; cases hS_o
+      exact ⟨.owned v_own shr, hS_n, fun hno => shrSpineOK_of_shareKeysMatch_ar hm hno (hsp hno)⟩
+    | false =>
+      refine ⟨sr, ?_, hsp⟩
+      rw [hrel_sym.2 p.symId ho]; exact hsr
   ihave Hsb' : symRawShrBagOf (GF := GF) γt S_sym (stateValSymBs Ω') $$ [Hsb]
   · iapply (symRawShrBagOf_perm hsb_perm.symm) $$ Hsb
   icases (OwnIdEntry.bigSepM_frac_eq_none hfacts.envNoBr) $$ Henv' with ⟨%hfracsEnv'_ℓ, Henv'⟩
@@ -1914,7 +1949,7 @@ private theorem activateReserved_same_id_nested_sound
         hnv (EnvStateITree.containsValsSym_of_lookup hloan
           (by simp [Val.containsSym, valContainsSym_of_valContainsSymB (valContainsOwnedSymB_imp ho)])))))
     hwf' hfacts hloan hbor hborNotAbs hloanNotAbs hvalid hupd₁ hlook₃ hupd₂
-    hnd hsb_nd hsb_dom hproj_dom hsym_dom_step hls hcov hpool_res hshr_e hshr_a hqt hS
+    hnd hsb_nd hsb_dom hproj_dom hrel_sym hls hcov hpool_res hshr_e hshr_a hqt hS
     (fun ℓ' v_shr _ hf => hval ℓ' v_shr hf) hval_sym hagree hL_ext hS_ext hchildTys hremAbs hedges
     (by rw [hΩ'_eq]; rfl) hfold_ne hfold_l_ne)
   isplitl [Hid' Hrest]
@@ -2279,7 +2314,7 @@ private theorem activateReserved_diff_id_nested_sound
         hnv (EnvStateITree.containsValsSym_of_lookup hloan
           (by simp [Val.containsSym, valContainsSym_of_valContainsSymB (valContainsOwnedSymB_imp ho)])))))
     hwf' hfacts hloan hbor hborNotAbs hloanNotAbs hvalid hupd₁ hlook₃ hupd₂
-    hnd hsb_nd hsb_dom hproj_dom hsym_dom_step hls hcov hpool_res hshr_e hshr_a hqt hS
+    hnd hsb_nd hsb_dom hproj_dom hrel_sym hls hcov hpool_res hshr_e hshr_a hqt hS
     (fun ℓ' v_shr _ hf => hval ℓ' v_shr hf) hval_sym hagree hL_ext hS_ext hchildTys hremAbs hedges rfl hfold_ne hfold_l_ne)
   isplitl [Hid_l' Hid_b' Hrest₂]
   · dsimp only [State.set]

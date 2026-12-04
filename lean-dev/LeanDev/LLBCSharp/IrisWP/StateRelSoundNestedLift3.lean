@@ -2772,6 +2772,44 @@ private theorem shareSymRel_isSome_lift {hlc : HasLC} {GF : BundledGFunctors}
   | none => simp [hσ] at hs
   | some sr => obtain ⟨sr', hσ', _⟩ := shareSymRel_shrOrig_eq_lift hrel σ sr hσ; simp [hσ']
 
+private theorem shrSpineOK_of_shareRel_lift :
+    ∀ {τ : Ty} {v_own u_shr : LLBC.Val},
+      LLBC.ShareRel v_own u_shr →
+      ShrSpineOK τ v_own = Bool.true → ShrSpineOK τ u_shr = Bool.true
+  | .bool, _, _, _, _ | .int, _, _, _, _ | .unit, _, _, _, _
+  | .rawPtr _, _, _, _, _ | .unsafeCell _, _, _, _, _
+  | .refMut _ _, _, _, _, _ | .adt _, _, _, _, _ => rfl
+  | .ref _ _, _, _, _, hsp => by simp [ShrSpineOK] at hsp
+  | .pair _ _, v_own, _, hrel, hsp => by
+    cases v_own with
+    | pair _ _ =>
+      cases hrel with
+      | pair h₀ h₁ =>
+        simp only [ShrSpineOK, Bool.and_eq_true] at hsp ⊢
+        exact ⟨shrSpineOK_of_shareRel_lift h₀ hsp.1, shrSpineOK_of_shareRel_lift h₁ hsp.2⟩
+    | _ => simp [ShrSpineOK] at hsp
+  | .sum τ₀ τ₁, v_own, _, hrel, hsp => by
+    cases v_own with
+    | left _ _ =>
+      cases hrel with
+      | left h => exact @shrSpineOK_of_shareRel_lift τ₀ _ _ h hsp
+    | right _ _ =>
+      cases hrel with
+      | right h => exact @shrSpineOK_of_shareRel_lift τ₁ _ _ h hsp
+    | _ => simp [ShrSpineOK] at hsp
+
+private theorem shareSymRel_shrSpineOK_lift {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {v : Val} {S_sym S_sym' : SymCtx}
+    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym') :
+    ∀ σ sr, S_sym σ = some sr →
+      ∃ sr', S_sym' σ = some sr' ∧ (∀ τ, ShrSpineOK τ sr.lv = Bool.true → ShrSpineOK τ sr'.lv = Bool.true) := by
+  intro σ sr hσ
+  by_cases hc : valContainsOwnedSymB σ v = Bool.true
+  · obtain ⟨v_own, u_shr, shr, h1, h2, hkm⟩ := hrel.1 σ hc
+    rw [h1] at hσ; cases hσ
+    exact ⟨.shared u_shr shr, h2, fun _ hsp => shrSpineOK_of_shareRel_lift hkm.to_shareRel hsp⟩
+  · exact ⟨sr, (hrel.2 σ (Bool.eq_false_iff.mpr hc)).trans hσ, fun _ hsp => hsp⟩
+
 private theorem shareSymRel_not_mem_eq_lift {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {v : Val} {S_sym S_sym' : SymCtx}
     (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym')
@@ -3175,7 +3213,10 @@ theorem stateRel_freshSharedLoan_nested_sound {hlc : HasLC} {GF : BundledGFuncto
         (edges := edges) (Ω_l := Ω_l) (Ω_r := Ω_r) (ρ := ρ) (ρ' := ρ) (S_sym_ext := S_sym_ext)
         hwf' hExt' h_abs_eq hnd (hsb_perm.nodup_iff.mpr hsb_nd)
         (fun σ hm => shareSymRel_isSome_lift hrel_sym (hsb_some σ (hsb_perm.mem_iff.mp hm)))
-        (fun A hA p hp hpd => shareSymRel_isSome_lift hrel_sym (hproj_some A (by rwa [← h_abs_eq]) p hp hpd))
+        (fun A hA p hp hpd => by
+          obtain ⟨sr, hsr, hsp⟩ := hproj_some A (by rwa [← h_abs_eq]) p hp hpd
+          obtain ⟨sr', hsr', hsp'⟩ := shareSymRel_shrSpineOK_lift hrel_sym p.symId sr hsr
+          exact ⟨sr', hsr', fun hno => hsp' p.ty (hsp hno)⟩)
         (by dsimp only [ls_pool']; by_cases hm : ℓ ∈ ls_pool <;> simp [hm, hls])
         (fun ℓ' hs => by
           by_cases he : ℓ' = ℓ
@@ -5992,7 +6033,9 @@ theorem stateRel_substSymB_frame_nested_lift {hlc : HasLC} {GF : BundledGFunctor
     have hne : s ≠ σ_new := fun he => hσ_not_mem_sb (he ▸ hs)
     rw [hS_sym_eq s hne]
     exact hsb_dom s hs
-  have hproj_dom' : ∀ B ∈ Ω_r.abs, ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true := by
+  have hproj_dom' : ∀ B ∈ Ω_r.abs, ∀ p ∈ B.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧
+        (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
     intro B hB p hp hnp
     obtain ⟨A, hA, rfl⟩ := List.mem_map.mp hB
     obtain ⟨q, hq, rfl⟩ := List.mem_map.mp hp
@@ -6005,7 +6048,7 @@ theorem stateRel_substSymB_frame_nested_lift {hlc : HasLC} {GF : BundledGFunctor
         refine hfresh (.inr ⟨A, hA, ?_⟩)
         simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
         exact .inr ⟨_, hq, by simp [AbsProj.containsSym]⟩
-      simp only [AbsProj.substSymB, AbsProj.symId]
+      simp only [AbsProj.substSymB, AbsProj.symId, AbsProj.ty]
       rw [hS_sym_eq s hne]
       exact hproj_dom A hA _ hq rfl
   have hfold_env : foldEnvFrac Ω_r.env fracsEnv = foldEnvFrac Ω_l.env fracsEnv :=

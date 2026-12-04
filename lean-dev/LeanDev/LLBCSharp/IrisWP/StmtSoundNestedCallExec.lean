@@ -397,7 +397,8 @@ def OwnIntermNested (γt : LLBC.ThreadId) (M : CoPset)
     ⌜((Ω.abs.map RegionAbs.absId).Nodup ∧
       (stateValSymBs Ω ++ symBs_held).Nodup ∧
       (∀ σ ∈ stateValSymBs Ω ++ symBs_held, (S_sym σ).isSome = Bool.true) ∧
-      (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true) ∧
+      (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
       ls_pool.Nodup ∧
       (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
       (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) ∧

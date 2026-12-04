@@ -1349,7 +1349,8 @@ theorem stateRel_substLoan_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
           | pendingProjBorrows _ _ _ =>
             simp [AbsProj.substLoan] at hnp; split at hnp <;> simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
         have hsym_id : (p₀.substLoan ℓ_new ℓ_old).symId = p₀.symId := by cases p₀ <;> rfl
-        rw [hsym_id]; exact hproj_some A₀ hA₀ p₀ hp₀ hnp₀,
+        have hty_eq : (p₀.substLoan ℓ_new ℓ_old).ty = p₀.ty := by cases p₀ <;> rfl
+        rw [hsym_id, hty_eq]; exact hproj_some A₀ hA₀ p₀ hp₀ hnp₀,
       List.Pairwise.map σ (fun _ _ h he => h (swapLoan_inj_lift _ _ he)) hls,
       fun ℓ hs => List.mem_map.mpr ⟨σ ℓ, hcov (σ ℓ) hs, swapLoan_involutive_lift _ _ _⟩,
       fun ℓ hc => hpool_res (σ ℓ) ((hclshr_r ℓ).mp hc),
@@ -4393,7 +4394,8 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         exact (hpA.append_right _).trans (by rw [List.append_assoc]; exact hp1.symm.append_left _)
       exact habs_perm.append_left _
     have hproj_some' : ∀ B ∈ Ω_r.abs, ∀ p ∈ B.projs, p.isPending = Bool.false →
-        (S_sym p.symId).isSome = Bool.true := by
+        ∃ sr, S_sym p.symId = some sr ∧
+          (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
       intro B hB p hp hnp
       rcases hmemR.mp hB with hB2 | rfl
       · exact hproj_some B (hmem₂.mp hB2).1.1 p hp hnp

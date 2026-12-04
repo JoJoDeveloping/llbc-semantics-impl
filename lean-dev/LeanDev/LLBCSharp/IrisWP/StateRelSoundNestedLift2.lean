@@ -4308,7 +4308,9 @@ theorem OwnStateNested_env_repack_lift {γt : LLBC.ThreadId} {M : CoPset}
     (hnd : (Ω_l.abs.map RegionAbs.absId).Nodup)
     (hsb_nd' : (stateValSymBs Ω_r).Nodup)
     (hsb_some' : ∀ σ ∈ stateValSymBs Ω_r, (S_sym' σ).isSome = Bool.true)
-    (hproj_some' : ∀ A ∈ Ω_r.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true)
+    (hproj_some' : ∀ A ∈ Ω_r.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧
+        (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (hls' : ls_pool'.Nodup)
     (hcov' : ∀ ℓ, (f_pool' ℓ).isSome = Bool.true → ℓ ∈ ls_pool')
     (hpool_res' : ∀ ℓ, Ω_r.containsLoanShr ℓ → optFracIsPos (f_pool' ℓ))

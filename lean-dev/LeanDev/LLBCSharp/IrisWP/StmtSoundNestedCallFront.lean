@@ -106,6 +106,11 @@ def FlatCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (∀ r ps_dir ps_nest projs_in pipe_in,
       ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
+      ∀ p ∈ projs_in, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) →
+    (∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
       ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ) = Bool.true ↔
         ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) →
     (∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
@@ -262,6 +267,11 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
       ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) →
     (∀ x ∈ symShrs, x.1 ∈ fd.regions) →
     (∀ σ, σ ∈ argVals.flatMap valAllSymBs → σ ∈ inSymBs) →
+    (∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ p ∈ projs_in, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) →
     (∀ r ps_dir ps_nest projs_in pipe_in,
       ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
@@ -1254,6 +1264,26 @@ theorem stmt_callSymbolic_nested_of_postHooks
           (ρ_s := ρ_anon.vars) hfind_shr hall_n huniq_n hwt_n hnsum
           (by simpa using hkp_nn) hnd_bms hbms hnoMix hord_n
           hl5 hl1 hl2 hl3 hl4
+    icases (ownValFrac_list_valMatchesLLBC_peek (GF := GF) (γt := γt) (L := L) (S := S) (S_sym := S_sym) _) $$ Hlist with
+      ⟨Hlist, %hm_args⟩
+    have hin_projs_spine : ∀ r ps_dir ps_nest projs_in pipe_in,
+        ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+          ps_dir ps_nest projs_in pipe_in →
+        ∀ p ∈ projs_in, p.isPending = Bool.false →
+          ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
+      intro r ps_dir ps_nest projs_in pipe_in hpj p hp hnp
+      let us := (arg_llbcs.zip arg_hvs).map fun q => (q.1.stripShrLoans, q.2)
+      refine valMatchesLLBCOwn_projInputsNested_shrSpine (L := L) (S := S) (us := us) (fun q hq => ?_)
+        (by simp [us, List.length_zip]; omega) hpj p hp hnp
+      obtain ⟨k, hk, hqk⟩ := List.getElem_of_mem hq
+      have hk1 : k < argVals.length := by simp [List.length_zip, us] at hk; omega
+      have hmem_k := List.getElem_mem
+        (l := argVals.zip (arg_fs.zip (arg_llbcs.zip (arg_hvs.zip (arg_pls.zip u_anons)))))
+        (n := k) (by simp [List.length_zip]; omega)
+      obtain ⟨ρ_arg, hvm⟩ := hm_args _ hmem_k
+      simp only [List.getElem_zip, List.getElem_map, us] at hqk hvm
+      rw [← hqk]
+      exact ⟨ρ_arg, hvm⟩
     icases h_ext $$ Hlist with ⟨%inShrs, %symShrs, %allShrs, Hrest⟩
     icases Hrest with
       ⟨%h_extract_pure, Hconcs, Hshr_all, %h_ext_pm_nest, %h_ext_pm_out, %h_ext_ps_out⟩
@@ -1432,7 +1462,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
                 rw [habs_n] at hA
                 obtain ⟨hv, hget, hty⟩ := hwf₀.symWT σ τ (.inr ⟨A, hA, w, hw, hct⟩)
                 exact ⟨hv, by rw [hρ_anon_sym, hget], hty⟩)
-              hlen_llbcs hperm hin_ok hsym_ok (fun _ h => h)
+              hlen_llbcs hperm hin_ok hsym_ok (fun _ h => h) hin_projs_spine
               h_inShr_dom
               h_proj_len h_kp_all
               (fun r ps_dir ps_nest projs_in pipe_in hpj hvs hlen => by
@@ -1491,7 +1521,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
                 rw [habs_n] at hA
                 obtain ⟨hv, hget, hty⟩ := hwf₀.symWT σ τ (.inr ⟨A, hA, w, hw, hct⟩)
                 exact ⟨hv, by rw [hρ_anon_sym, hget], hty⟩)
-              hlen_llbcs hperm hin_ok hsym_ok (fun _ h => h)
+              hlen_llbcs hperm hin_ok hsym_ok (fun _ h => h) hin_projs_spine
               h_inShr_dom
               h_proj_len h_kp_all
               (fun r ps_dir ps_nest projs_in pipe_in hpj hvs hlen => by
@@ -1569,7 +1599,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
               rw [habs_n] at hA
               obtain ⟨hv, hget, hty⟩ := hwf₀.symWT σ τ (.inr ⟨A, hA, w, hw, hct⟩)
               exact ⟨hv, by rw [hρ_anon_sym, hget], hty⟩)
-            hlen_llbcs hperm hin_ok hsym_ok (fun _ h => h)
+            hlen_llbcs hperm hin_ok hsym_ok (fun _ h => h) hin_projs_spine
             h_inShr_dom
             (fun r hr ps_dir ps_nest projs_in pipe_in hpj =>
               h_region_all r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj)

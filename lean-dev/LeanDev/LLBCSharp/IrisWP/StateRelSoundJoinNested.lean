@@ -1869,7 +1869,9 @@ theorem stateRel_mergeAbsWaits_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Typ
       exact ((MergeAbs.vals_symBs_perm' hm).append_right _).trans
         (by rw [List.append_assoc]; exact hp1.symm.append_left _)
     exact habs_perm.append_left _
-  have hproj_some' : ∀ B ∈ Ω_r.abs, ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+  have hproj_some' : ∀ B ∈ Ω_r.abs, ∀ p ∈ B.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧
+        (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
     intro B hB p hp hnp
     rcases hmemR.mp hB with hB_rw | rfl
     · obtain ⟨C, hC2, rfl⟩ := hmem_rw.mp hB_rw

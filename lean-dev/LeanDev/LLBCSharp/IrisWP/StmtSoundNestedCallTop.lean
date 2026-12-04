@@ -336,8 +336,8 @@ theorem OwnIntermNested.pushAbsList_nested {γt : LLBC.ThreadId} {E : CoPset}
     (hval_exp_perm : (valAllSymBs (v_out.expandShrLoans As)).Perm (symBs.map RetSymBLeafN.σ))
     (hval_split_perm : (valAllSymBs (v_out.expandShrLoans As)).Perm
       (valAllSymBs v_out ++ As.flatMap (fun A => A.vals.flatMap valAllSymBs)))
-    (hAs_projs_some : ∀ A ∈ As, ∀ p ∈ A.projs,
-      p.isPending = Bool.false → p.symId ∈ inSymBs ∨ p.symId ∈ symBs.map RetSymBLeafN.σ)
+    (hAs_projs_some : ∀ A ∈ As, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (hreq_old : ∀ B ∈ Ω_n.abs, fracsReq' B.absId = fracsAbsReq B.absId)
     (hout_old : ∀ B ∈ Ω_n.abs, fracsOut' B.absId = fracsAbsOut B.absId)
     (hreq_new : ∀ A ∈ As, ∀ ℓ, optQpLe (fracsReq' A.absId ℓ)
@@ -482,14 +482,7 @@ theorem OwnIntermNested.pushAbsList_nested {γt : LLBC.ThreadId} {E : CoPset}
           simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
           exact .inr ⟨p, hp, (AbsProj.containsSym_iff_symId_of_not_pending hnp).mpr rfl⟩⟩)]
         exact hprojs_some_n A hA_n p hp hnp
-      · rcases hAs_projs_some A hA_As p hp hnp with hin_sb | hret_sb
-        · by_cases hm : p.symId ∈ symBs.map RetSymBLeafN.σ
-          · obtain ⟨b, hb, hb_eq⟩ := List.mem_map.mp hm
-            rw [← hb_eq, hS_sym_sb b hb]; rfl
-          · rw [hS_sym_not p.symId hm]
-            exact hsb_some_n p.symId (List.mem_append_right _ hin_sb)
-        · obtain ⟨b, hb, hb_eq⟩ := List.mem_map.mp hret_sb
-          rw [← hb_eq, hS_sym_sb b hb]; rfl
+      · exact hAs_projs_some A hA_As p hp hnp
     · intro ℓ hs
       rw [FracMap.add_apply] at hs
       cases hh : f_half ℓ with
@@ -2362,8 +2355,8 @@ theorem call_post_assign_core
     (hval_exp_perm : (valAllSymBs (v_out.expandShrLoans As)).Perm (symBs.map RetSymBLeafN.σ))
     (hval_split_perm : (valAllSymBs (v_out.expandShrLoans As)).Perm
       (valAllSymBs v_out ++ As.flatMap (fun A => A.vals.flatMap valAllSymBs)))
-    (hAs_projs_some : ∀ A ∈ As, ∀ p ∈ A.projs,
-      p.isPending = Bool.false → p.symId ∈ inSymBs ∨ p.symId ∈ symBs.map RetSymBLeafN.σ)
+    (hAs_projs_some : ∀ A ∈ As, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (hreq_old : ∀ B ∈ Ω_n.abs, fracsReq' B.absId = fracsAbsReq B.absId)
     (hout_old : ∀ B ∈ Ω_n.abs, fracsOut' B.absId = fracsAbsOut B.absId)
     (hreq_new : ∀ A ∈ As, ∀ ℓ, optQpLe (fracsReq' A.absId ℓ)
@@ -4024,5 +4017,193 @@ theorem flat_call_region_step_shr
       hS_old hS_sym_in_eq hperm_all hin_shr_info hL_in_s h_no_kp_out h_nn_adt_nil h_ext_ps_out⟩
 
 end NestedCallPostAssign
+
+/-! ## Section 5: `ShrSpineOK` Extraction for Input Projections -/
+
+mutual
+private theorem llbcTyList_hasShrBorrows_eq_of_eqUpToRegions_ct :
+    ∀ {τs τs' : LLBC.TyList}, LLBC.TyList.EqUpToRegions τs τs' → τs.hasShrBorrows = τs'.hasShrBorrows
+  | _, _, .nil => rfl
+  | _, _, .cons h₀ h₁ => by
+    simp [LLBC.TyList.hasShrBorrows, llbcTy_hasShrBorrows_eq_of_eqUpToRegions_ct h₀,
+      llbcTyList_hasShrBorrows_eq_of_eqUpToRegions_ct h₁]
+
+private theorem llbcAdtSpec_hasShrBorrows_eq_of_eqUpToRegions_ct :
+    ∀ {s s' : LLBC.AdtSpec}, LLBC.AdtSpec.EqUpToRegions s s' → s.hasShrBorrows = s'.hasShrBorrows
+  | _, _, .mk _ hargs => by
+    simp [LLBC.AdtSpec.hasShrBorrows, llbcTyList_hasShrBorrows_eq_of_eqUpToRegions_ct hargs]
+
+private theorem llbcTy_hasShrBorrows_eq_of_eqUpToRegions_ct :
+    ∀ {τ τ' : LLBC.Ty}, LLBC.Ty.EqUpToRegions τ τ' → τ.hasShrBorrows = τ'.hasShrBorrows
+  | _, _, .bool | _, _, .int | _, _, .unit | _, _, .rawPtr _ | _, _, .ref _ _ _ => rfl
+  | _, _, .unsafeCell h | _, _, .refMut _ _ h => by
+    simp [LLBC.Ty.hasShrBorrows, llbcTy_hasShrBorrows_eq_of_eqUpToRegions_ct h]
+  | _, _, .pair h₀ h₁ | _, _, .sum h₀ h₁ => by
+    simp [LLBC.Ty.hasShrBorrows, llbcTy_hasShrBorrows_eq_of_eqUpToRegions_ct h₀,
+      llbcTy_hasShrBorrows_eq_of_eqUpToRegions_ct h₁]
+  | _, _, .adt h_adt => llbcAdtSpec_hasShrBorrows_eq_of_eqUpToRegions_ct h_adt
+end
+
+private theorem hasShrBorrows_eq_of_eqUpToRegions_ct {τ τ' : Ty} (h : EqUpToRegions τ τ') :
+    τ.hasShrBorrows = τ'.hasShrBorrows := by
+  induction h with
+  | bool | int | unit | rawPtr | ref => rfl
+  | unsafeCell _ ih | refMut _ _ _ ih => simp [Ty.hasShrBorrows, ih]
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ => simp [Ty.hasShrBorrows, ih₀, ih₁]
+  | adt h_adt => exact llbcAdtSpec_hasShrBorrows_eq_of_eqUpToRegions_ct h_adt
+
+private theorem shrSpineOK_eq_of_eqUpToRegions_ct {τ τ' : Ty} (h : EqUpToRegions τ τ') (v : LLBC.Val) :
+    ShrSpineOK τ v = ShrSpineOK τ' v := by
+  induction h generalizing v with
+  | bool | int | unit | rawPtr | unsafeCell | adt | ref | refMut => rfl
+  | pair _ _ ih₀ ih₁ =>
+    cases v with
+    | pair v₀ v₁ => simp [ShrSpineOK, ih₀ v₀, ih₁ v₁]
+    | _ => simp [ShrSpineOK]
+  | sum _ _ ih₀ ih₁ =>
+    cases v with
+    | left v₀ _ => exact ih₀ v₀
+    | right v₁ _ => exact ih₁ v₁
+    | _ => simp [ShrSpineOK]
+
+theorem valMatchesLLBCOwn_projInput_shrSpine
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {r : RegionVar}
+    {kpRegions : List RegionVar} :
+    ∀ {v : Val} {τ : Ty} {ρ_arg : DataEnv} {u : LLBC.Val} {hv : DataVal}
+      {vals : List Val} {projs : List AbsProj},
+      ValMatchesLLBCOwn L S ρ_arg v u hv S_sym →
+      ProjInput r kpRegions v τ vals projs →
+      ∀ p ∈ projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)
+  | _, _, _, _, _, _, _, _, .ignore _, _, hp, _ => False.elim (List.not_mem_nil hp)
+  | _, _, _, _, _, _, _, hm, .pair h₀ h₁, p, hp, hnp => by
+    rcases hm with ⟨u₀, u₁, hv₀, hv₁, rfl, rfl, hm₀, hm₁⟩
+    rcases List.mem_append.mp hp with hp₀ | hp₁
+    · exact valMatchesLLBCOwn_projInput_shrSpine hm₀ h₀ p hp₀ hnp
+    · exact valMatchesLLBCOwn_projInput_shrSpine hm₁ h₁ p hp₁ hnp
+  | _, _, _, _, _, _, _, hm, .sumLeft hinner _ _, p, hp, hnp => by
+    rcases hm with ⟨u₀, _, hv₀, rfl, _, rfl, hm₀⟩
+    exact valMatchesLLBCOwn_projInput_shrSpine hm₀ hinner p hp hnp
+  | _, _, _, _, _, _, _, hm, .sumRight hinner _ _, p, hp, hnp => by
+    rcases hm with ⟨u₁, _, hv₁, rfl, _, rfl, hm₁⟩
+    exact valMatchesLLBCOwn_projInput_shrSpine hm₁ hinner p hp hnp
+  | _, _, _, _, _, _, _, _, .shared _, _, hp, _ => False.elim (List.not_mem_nil hp)
+  | _, _, _, _, _, _, _, _, .sharedOpaque _ _ _ _, _, hp, _ => False.elim (List.not_mem_nil hp)
+  | _, _, _, _, _, _, _, _, .mut _, _, hp, _ => False.elim (List.not_mem_nil hp)
+  | _, _, ρ_arg, u, hv, _, _, hm, .mutKeyPres _ _ _ _ _ heq _ _, p, hp, _ => by
+    rcases hm with ⟨u_in, rfl, shrOrig, _, hS, hty, _⟩
+    split at hp
+    · simp only [List.mem_singleton] at hp; subst hp
+      refine ⟨.owned u_in shrOrig, hS, fun hno => ?_⟩
+      dsimp only [AbsProj.ty, SymReal.lv] at hno ⊢
+      rw [← shrSpineOK_eq_of_eqUpToRegions_ct heq]
+      exact ShrSpineOK_of_SymTyMatchesOwn hty (by rw [hasShrBorrows_eq_of_eqUpToRegions_ct heq]; exact hno)
+    · cases hp
+  | _, _, ρ_arg, u, hv, _, _, hm, .symProj _ _ heq _ _, p, hp, _ => by
+    rcases hm with ⟨shrOrig, _, hS, hty, _⟩
+    simp only [List.mem_singleton] at hp; subst hp
+    refine ⟨.owned u shrOrig, hS, fun hno => ?_⟩
+    dsimp only [AbsProj.ty, SymReal.lv] at hno ⊢
+    rw [← shrSpineOK_eq_of_eqUpToRegions_ct heq]
+    exact ShrSpineOK_of_SymTyMatchesOwn hty (by rw [hasShrBorrows_eq_of_eqUpToRegions_ct heq]; exact hno)
+
+theorem valMatchesLLBCOwn_projInputNested_shrSpine
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {r : RegionVar}
+    {kpRegions : List RegionVar} :
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty} {ρ_arg : DataEnv} {u : LLBC.Val} {hv : DataVal}
+      {dir nest : List Val} {projs pipe : List AbsProj},
+      ValMatchesLLBCOwn L S ρ_arg v u hv S_sym →
+      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      ∀ p ∈ projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)
+  | _, _, _, _, _, _, _, _, _, _, hm, .base hb, p, hp, hnp =>
+    valMatchesLLBCOwn_projInput_shrSpine hm hb p hp hnp
+  | _, _, _, _, _, _, _, _, _, _, hm, .pair h₀ h₁, p, hp, hnp => by
+    rcases hm with ⟨u₀, u₁, hv₀, hv₁, rfl, rfl, hm₀, hm₁⟩
+    rcases List.mem_append.mp hp with hp₀ | hp₁
+    · exact valMatchesLLBCOwn_projInputNested_shrSpine hm₀ h₀ p hp₀ hnp
+    · exact valMatchesLLBCOwn_projInputNested_shrSpine hm₁ h₁ p hp₁ hnp
+  | _, _, _, _, _, _, _, _, _, _, hm, .sumLeft hinner _ _, p, hp, hnp => by
+    rcases hm with ⟨u₀, _, hv₀, rfl, _, rfl, hm₀⟩
+    exact valMatchesLLBCOwn_projInputNested_shrSpine hm₀ hinner p hp hnp
+  | _, _, _, _, _, _, _, _, _, _, hm, .sumRight hinner _ _, p, hp, hnp => by
+    rcases hm with ⟨u₁, _, hv₁, rfl, _, rfl, hm₁⟩
+    exact valMatchesLLBCOwn_projInputNested_shrSpine hm₁ hinner p hp hnp
+  | _, _, _, _, _, _, _, _, _, _, hm, .mutNested _ _ _ hinner, p, hp, hnp => by
+    rcases hm with ⟨u_in, rfl, hm_in⟩
+    split at hp
+    · cases hp
+    · exact valMatchesLLBCOwn_projInputNested_shrSpine hm_in hinner p hp hnp
+  | _, _, _, _, u, hv, _, _, _, _, hm, .symProjInner _ _ heq _, p, hp, _ => by
+    rcases hm with ⟨shrOrig, _, hS, hty, _⟩
+    simp only [List.mem_singleton] at hp; subst hp
+    refine ⟨.owned u shrOrig, hS, fun hno => ?_⟩
+    dsimp only [AbsProj.ty, SymReal.lv] at hno ⊢
+    rw [← shrSpineOK_eq_of_eqUpToRegions_ct heq]
+    exact ShrSpineOK_of_SymTyMatchesOwn hty (by rw [hasShrBorrows_eq_of_eqUpToRegions_ct heq]; exact hno)
+
+theorem valMatchesLLBCOwn_projInputsNested_shrSpine
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {r : RegionVar}
+    {paramKP : List (Nat × List RegionVar)} :
+    ∀ {idx : Nat} {vs : List Val} {τs : List Ty} {us : List (LLBC.Val × DataVal)}
+      {dir nest : List Val} {projs pipe : List AbsProj},
+      (∀ q ∈ vs.zip us, ∃ ρ_arg, ValMatchesLLBCOwn L S ρ_arg q.1 q.2.1 q.2.2 S_sym) →
+      vs.length = us.length →
+      ProjInputsNested r paramKP idx vs τs dir nest projs pipe →
+      ∀ p ∈ projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)
+  | _, [], [], _, _, _, _, _, _, _, .nil _, _, hp, _ => False.elim (List.not_mem_nil hp)
+  | _, _ :: _, _ :: _, [], _, _, _, _, _, hlen, .cons _ _, _, _, _ => by cases hlen
+  | _, v :: vs, τ :: τs, (u, hv) :: us, _, _, _, _, hm, hlen, .cons hh ht, p, hp, hnp => by
+    obtain ⟨ρ_arg, hm_hd⟩ := hm (v, (u, hv)) (by simp)
+    have hm_tl : ∀ q ∈ vs.zip us, ∃ ρ_arg, ValMatchesLLBCOwn L S ρ_arg q.1 q.2.1 q.2.2 S_sym :=
+      fun q hq => hm q (by simp [hq])
+    rcases List.mem_append.mp hp with hp_hd | hp_tl
+    · exact valMatchesLLBCOwn_projInputNested_shrSpine hm_hd hh p hp_hd hnp
+    · exact valMatchesLLBCOwn_projInputsNested_shrSpine hm_tl (by simp at hlen; exact hlen) ht p hp_tl hnp
+
+theorem ownValFrac_list_valMatchesLLBC_peek {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId}
+    {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} :
+    ∀ (xs : List (Val × FracMap × LLBC.Val × DataVal × PL.PLVal × LLBC.Unnamed)),
+      ([∗list] p ∈ xs,
+        LLBC.Iris.HasValConcretizes p.2.2.1 p.2.2.2.2.1 ∗ (p.2.2.2.2.2 ↦anon[γt] p.2.2.1) ∗
+        symRawShrBagOf γt S_sym (valAllSymBs p.1) ∗
+        (∃ ρ_arg, OwnValFrac (GF := GF) γt L S ρ_arg p.2.1 p.1 p.2.2.1 p.2.2.2.1 S_sym)) ⊢
+      ([∗list] p ∈ xs,
+        LLBC.Iris.HasValConcretizes p.2.2.1 p.2.2.2.2.1 ∗ (p.2.2.2.2.2 ↦anon[γt] p.2.2.1) ∗
+        symRawShrBagOf γt S_sym (valAllSymBs p.1) ∗
+        (∃ ρ_arg, OwnValFrac (GF := GF) γt L S ρ_arg p.2.1 p.1 p.2.2.1 p.2.2.2.1 S_sym)) ∗
+      ⌜∀ p ∈ xs, ∃ ρ_arg, ValMatchesLLBCOwn L S ρ_arg p.1 p.2.2.1.stripShrLoans p.2.2.2.1 S_sym⌝
+  | [] => by
+    iintro H; isplitl [H]; · iexact H
+    · ipureintro; intro _ hm; cases hm
+  | x :: xs => by
+    iintro H
+    icases BI.BigSepL.bigSepL_cons.mp $$ H with ⟨⟨Hc, Ha, Hs, Hvf_ex⟩, Htl⟩
+    have Hvf_rw :
+        (∃ ρ_arg, OwnValFrac (GF := GF) γt L S ρ_arg x.2.1 x.1 x.2.2.1 x.2.2.2.1 S_sym) ⊢
+          ∃ ρ_arg f_loan, OwnValLoanFrac (GF := GF) γt L S ρ_arg x.2.1 f_loan x.1 x.2.2.1 x.2.2.2.1 S_sym := by
+      dsimp only [OwnValFrac]; iintro H'; iexact H'
+    icases Hvf_rw $$ Hvf_ex with ⟨%ρ_arg, %fl, Hvf⟩
+    ihave %hm_x := OwnValLoanFrac.valMatchesLLBC $$ Hvf
+    icases (ownValFrac_list_valMatchesLLBC_peek xs) $$ Htl with ⟨Htl', %hm_xs⟩
+    isplitl [Hc Ha Hs Hvf Htl']
+    · iapply BI.BigSepL.bigSepL_cons.mpr
+      isplitl [Hc Ha Hs Hvf]
+      · isplitl [Hc]; · iexact Hc
+        isplitl [Ha]; · iexact Ha
+        isplitl [Hs]; · iexact Hs
+        · have Hvf_back :
+              OwnValLoanFrac (GF := GF) γt L S ρ_arg x.2.1 fl x.1 x.2.2.1 x.2.2.2.1 S_sym ⊢
+                ∃ ρ_arg', OwnValFrac (GF := GF) γt L S ρ_arg' x.2.1 x.1 x.2.2.1 x.2.2.2.1 S_sym := by
+            dsimp only [OwnValFrac]; iintro H'; iexists ρ_arg, fl; iexact H'
+          iapply Hvf_back $$ Hvf
+      · iexact Htl'
+    · ipureintro
+      intro p hp
+      rcases List.mem_cons.mp hp with rfl | hp_tl
+      · exact ⟨ρ_arg, hm_x⟩
+      · exact hm_xs p hp_tl
 
 end LeanDev.LLBCSharp.IrisWP

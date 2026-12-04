@@ -1997,7 +1997,8 @@ theorem reorg_endMutBorrow_abs_nested_sound
             rw [hA'_ls] at hcs'; exact .inr ⟨A, hA, hcs'⟩
           · simp only [beq_false_of_ne hBid, Bool.false_eq_true, ↓reduceIte] at hcs; exact .inr ⟨B₀, hB₀, hcs⟩
       have hproj_dom' : ∀ B ∈ ((Ω.set id_b v_rb₁).updateAbsVals absId (A.vals.set idx v_rl')).abs,
-          ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+          ∀ p ∈ B.projs, p.isPending = Bool.false →
+            ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
         intro B hB p hp hnp
         dsimp only [State.updateAbsVals, State.set] at hB
         obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB

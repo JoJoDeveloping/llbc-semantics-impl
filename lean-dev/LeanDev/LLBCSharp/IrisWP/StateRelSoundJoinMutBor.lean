@@ -2479,7 +2479,7 @@ theorem stateRel_joinNestedMutBor_sound {γt : LLBC.ThreadId} {M : CoPset} {R : 
         · rcases List.mem_append.mp hp with hp | hp <;> obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp <;> simp [AbsProj.isPending, AbsProj.isPendingProjLoans, AbsProj.isPendingProjBorrows] at hnp
         · simp only [A_main, List.mem_append, List.mem_map] at hp; rcases hp with hp_as | ⟨_, _, rfl⟩
           · rw [hto_props.1] at hp_as; cases hp_as
-          · simp [AbsProj.symId, hS_pp]
+          · exact ⟨_, hS_pp, fun hno => ShrSpineOK_of_SymTyMatchesOwn hm_u hno⟩
       · intro ℓ hs; have hne : ℓ ≠ ℓ_pp := by rintro rfl; simp [f_pool'] at hs
         simp only [f_pool', beq_false_of_ne hne, Bool.false_eq_true, ↓reduceIte] at hs; exact hcov ℓ hs
       · intro ℓ hc; have hc_l := (h_cl_shr_eq ℓ).mp hc; have hne := hnot_fresh_loan ℓ fun hf => hf (State.containsLoan_of_containsLoanShr hc_l)

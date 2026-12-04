@@ -752,7 +752,8 @@ theorem reorg_expandSymRefMut_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
           · exact hm_Ω
           · simp [valAllSymBs] at hm_w
         exact hsb_dom σ' hm_Ω
-      have hproj_dom' : ∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+      have hproj_dom' : ∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false →
+          ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
         intro B' hB' p hp hnp
         dsimp only [Ω', State.updateAbs] at hB'
         rw [hΩ₁, List.mem_map] at hB'
@@ -1746,18 +1747,21 @@ private theorem expandSymRef_symBs_nodup_dom' {Ω Ω₁ : State} {h : Hole} {own
     (hall : Ω.AllUniqueAbs) (hall₁ : Ω₁.AllUniqueAbs)
     (hsb_nd : (stateValSymBs Ω).Nodup)
     (hsb_dom : ∀ σ' ∈ stateValSymBs Ω, (S_sym σ').isSome = Bool.true)
-    (hproj_dom : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true)
+    (hproj_dom : ∀ B ∈ Ω.abs, ∀ p ∈ B.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
+    (hprojWF : StateProjWF Ω) (hsymB : StateSymBType Ω σ (.ref r τ₀))
     (hlook : Ω.lookup h = some (.symB σ (.ref r τ₀)))
     (hfresh₀ : Ω.FreshSym σ₀)
     (hupd : Ω.update h (.borrowShr ℓ τ₀) = some Ω₁)
     (howner : Ω₁.findAbs? ownerId = some A_owner)
     (hprojs₁ : Ω₁.abs.map RegionAbs.projs = Ω.abs.map RegionAbs.projs)
-    (hS'_self : (S_sym' σ₀).isSome = Bool.true)
+    (hS'_self : ∃ sr₀, S_sym' σ₀ = some sr₀ ∧ (τ₀.hasShrBorrows = Bool.false → ShrSpineOK τ₀ sr₀.lv = Bool.true))
     (hS'_ne : ∀ σ', σ' ≠ σ₀ → S_sym' σ' = S_sym σ') :
     let Ω' := Ω₁.expandSymRefProjs ownerId ℓ σ σ₀ r τ₀
     (stateValSymBs Ω').Nodup ∧
     (∀ σ' ∈ stateValSymBs Ω', (S_sym' σ').isSome = Bool.true) ∧
-    (∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true) := by
+    (∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) := by
   intro Ω'
   have hσ_mem : σ ∈ stateValSymBs Ω := mem_stateValSymBs_of_lookup hlook (by simp [valContainsSymB])
   have hsb_nd' : (stateValSymBs Ω').Nodup := by
@@ -1795,7 +1799,7 @@ private theorem expandSymRef_symBs_nodup_dom' {Ω Ω₁ : State} {h : Hole} {own
     exact hperm_symBs.nodup_iff.mpr hnd_er
   have hsb_dom' : ∀ σ' ∈ stateValSymBs Ω', (S_sym' σ').isSome = Bool.true := fun σ' hm' => by
     by_cases he : σ' = σ₀
-    · subst he; exact hS'_self
+    · subst he; obtain ⟨sr₀, hsr₀, _⟩ := hS'_self; simp [hsr₀]
     · rw [hS'_ne σ' he]
       have h_e := stateValSymBs_expandSymRefProjs hall₁ howner (ℓ := ℓ) (σ := σ) (σ₀ := σ₀) (r := r) (τ₀ := τ₀)
       have hm1 : σ' ∈ stateValSymBs Ω₁ := by
@@ -1815,7 +1819,8 @@ private theorem expandSymRef_symBs_nodup_dom' {Ω Ω₁ : State} {h : Hole} {own
         rcases List.mem_append.mp ((stateValSymBs_updateAbsVals_perm_diff hall hfA hidx hvl hvu).mem_iff.mp (List.mem_append.mpr (.inl hm1))) with h0 | hw
         · exact hsb_dom σ' h0
         · simp [valAllSymBs] at hw
-  have hproj_dom' : ∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true := by
+  have hproj_dom' : ∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
     intro B' hB' p hp hnp
     dsimp only [Ω', State.expandSymRefProjs] at hB'
     obtain ⟨B, hB, hBeq⟩ := List.mem_map.mp hB'
@@ -1823,26 +1828,38 @@ private theorem expandSymRef_symBs_nodup_dom' {Ω Ω₁ : State} {h : Hole} {own
     obtain ⟨q_p, hqp, hpq⟩ := List.mem_flatMap.mp hp_exp
     obtain ⟨B₀, hB₀, hpeq⟩ := List.mem_map.mp (hprojs₁ ▸ List.mem_map_of_mem hB)
     have hqp₀ : q_p ∈ B₀.projs := hpeq ▸ hqp
-    by_cases he : p.symId = σ₀
-    · rw [he]; exact hS'_self
-    · rw [hS'_ne p.symId he]
-      have hid_eq : p.symId = q_p.symId ∧ q_p.isPending = Bool.false := by
-        cases q_p with
-        | projLoans s t R_p =>
-          dsimp only [AbsProj.expandSymRef] at hpq
-          cases t with
-          | ref _ _ =>
-            dsimp only at hpq; split at hpq
-            · split at hpq
-              · simp only [List.mem_singleton] at hpq; subst hpq; simp [AbsProj.symId] at he
-              · cases hpq
-            · simp only [List.mem_singleton] at hpq; subst hpq; exact ⟨rfl, rfl⟩
-          | _ => simp only [List.mem_singleton] at hpq; subst hpq; exact ⟨rfl, rfl⟩
-        | projBorrows _ _ _ | keyPres _ _ _ =>
-          simp only [AbsProj.expandSymRef, List.mem_singleton] at hpq; subst hpq; exact ⟨rfl, rfl⟩
-        | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-          simp only [AbsProj.expandSymRef, List.mem_singleton] at hpq; subst hpq; cases hnp
-      rw [hid_eq.1]; exact hproj_dom B₀ hB₀ q_p hqp₀ hid_eq.2
+    have hq_ne_σ₀ : ∀ (hq_np : q_p.isPending = Bool.false), q_p.symId ≠ σ₀ := fun hq_np he_s =>
+      hfresh₀ (Or.inr ⟨B₀, hB₀, by
+        simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
+        exact .inr ⟨q_p, hqp₀, (AbsProj.containsSym_iff_symId_of_not_pending hq_np).mpr he_s.symm⟩⟩)
+    cases q_p with
+    | projLoans s t R_p =>
+      dsimp only [AbsProj.expandSymRef] at hpq
+      cases t with
+      | ref r_p τ_p =>
+        dsimp only at hpq; split at hpq
+        · rename_i hs_eq
+          simp only [beq_iff_eq] at hs_eq; subst hs_eq
+          split at hpq
+          · simp only [List.mem_singleton] at hpq; subst hpq
+            have heq_r := hprojWF.projLoansEqUpToRegions B₀ hB₀ s (.ref r τ₀) hsymB (.ref r_p τ_p) R_p hqp₀
+            cases heq_r with | ref _ _ heq_τ =>
+            obtain ⟨sr₀, hsr₀, hsp₀⟩ := hS'_self
+            refine ⟨sr₀, hsr₀, fun hno => ?_⟩
+            simp only [AbsProj.ty] at hno ⊢
+            rw [shrSpineOK_eq_of_eqUpToRegions heq_τ]
+            exact hsp₀ (by rw [← hasShrBorrows_eq_of_eqUpToRegions heq_τ]; exact hno)
+          · cases hpq
+        · simp only [List.mem_singleton] at hpq; subst hpq
+          rw [hS'_ne _ (hq_ne_σ₀ rfl)]; exact hproj_dom B₀ hB₀ (.projLoans s (.ref r_p τ_p) R_p) hqp₀ rfl
+      | _ =>
+        simp only [List.mem_singleton] at hpq; subst hpq
+        rw [hS'_ne _ (hq_ne_σ₀ rfl)]; exact hproj_dom B₀ hB₀ _ hqp₀ rfl
+    | projBorrows _ _ _ | keyPres _ _ _ =>
+      simp only [AbsProj.expandSymRef, List.mem_singleton] at hpq; subst hpq
+      rw [hS'_ne _ (hq_ne_σ₀ rfl)]; exact hproj_dom B₀ hB₀ _ hqp₀ rfl
+    | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+      simp only [AbsProj.expandSymRef, List.mem_singleton] at hpq; subst hpq; cases hnp
   exact ⟨hsb_nd', hsb_dom', hproj_dom'⟩
 
 private theorem expandSymRef_foldLoan_eq' {Ω Ω₁ : State} {h : Hole} {ownerId : AbsId}
@@ -3117,8 +3134,9 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       have habs_nodup' : (Ω'.abs.map RegionAbs.absId).Nodup := by rw [hmap_ids]; exact habs_nodup
       obtain ⟨hsb_nd', hsb_dom', hproj_dom'⟩ :=
         expandSymRef_symBs_nodup_dom' (S_sym' := S_sym') hwf.wf.allUniqueAbs hall₁ hsb_nd hsb_dom
-          hproj_dom hlook hfresh₀ hupd howner hprojs₁
-          (by dsimp only [S_sym']; rw [SymCtx.put_self]; rfl) (fun σ' hne => SymCtx.put_ne _ hne _)
+          hproj_dom hwf.projWF hsymB_τ hlook hfresh₀ hupd howner hprojs₁
+          ⟨.shared u_pl [], SymCtx.put_self _ _ _, fun hno => ShrSpineOK_of_SymTyMatchesShr hmatch_u hno⟩
+          (fun σ' hne => SymCtx.put_ne _ hne _)
       have hfold_loan : foldEnvFrac Ω'.env loanFracsEnv = foldEnvFrac Ω.env loanFracsEnv :=
         expandSymRef_foldLoan_eq' loanFracsEnv hlook hupd
       have hedges' : HandoffEdgesWF Ω' edges := hedges.of_map fun B hB => by

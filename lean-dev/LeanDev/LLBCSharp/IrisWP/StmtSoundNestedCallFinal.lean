@@ -704,7 +704,12 @@ theorem call_flat_in_nested_post_assign
     (hin_shr_info : ∀ x ∈ inShrs, x.1 ∈ fd.regions ∧ Ω_n.containsLoanShr x.2.1 ∧
       ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s))
     (_hsym_shr_info : ∀ x ∈ symShrs, x.1 ∈ fd.regions)
-    (hinSymBs_cov : ∀ σ, σ ∈ argVals.flatMap valAllSymBs → σ ∈ inSymBs)
+    (_hinSymBs_cov : ∀ σ, σ ∈ argVals.flatMap valAllSymBs → σ ∈ inSymBs)
+    (hin_projs_spine : ∀ r ps_dir ps_nest projs_in pipe_in,
+      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ps_dir ps_nest projs_in pipe_in →
+      ∀ p ∈ projs_in, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (h_in_bsr : ∀ r ps_dir ps_nest projs_in pipe_in,
       ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
@@ -1174,18 +1179,26 @@ theorem call_flat_in_nested_post_assign
         · have hne : ℓ ≠ m.ℓ_out := fun heq =>
             hL_ext_not ℓ ℓ_pl hLe (heq ▸ List.mem_append_left _ (List.mem_map_of_mem hm))
           simp [Val.containsLoanMut, hne]
-  have hAs_projs_some : ∀ A ∈ As, ∀ p ∈ A.projs,
-      p.isPending = Bool.false → p.symId ∈ inSymBs ∨ p.symId ∈ symBs.map RetSymBLeafN.σ := by
+  have hAs_projs_some : ∀ A ∈ As, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
     intro A hA p hp hnp
     rw [hAs_eq] at hA
     obtain ⟨⟨aid, r⟩, hp_m, rfl⟩ := List.mem_map.mp hA
     have hr := (List.of_mem_zip hp_m).2
     rcases List.mem_append.mp hp with hp_in | hp_out
-    · exact .inl (hinSymBs_cov p.symId ((projInputsNested_vals_clean (hpin_nested r hr)).2.1 p hp_in hnp))
-    · have hvo := projOutput_projs_symId_mem_nl hpout_f hp_out
-      have hm_exp : p.symId ∈ valAllSymBs (v_out.expandShrLoans As) :=
-        hperm_exp_split.mem_iff.mpr (List.mem_append_left _ hvo)
-      exact .inr ((hb.valAllSymBs_perm As h_exp_bind_1).mem_iff.mp hm_exp)
+    · obtain ⟨sr, hsr, hsp⟩ := hin_projs_spine r _ _ _ _ (hpin_nested r hr) p hp_in hnp
+      rw [hS_sym_in_eq r hr p hp_in]
+      exact ⟨sr, hsr, hsp⟩
+    · obtain ⟨b, hb_m, hbo, _, rfl⟩ := (hb.out_projs_mem r p).mp hp_out
+      refine ⟨b.real, hS_sym_sb b hb_m, fun hno => ?_⟩
+      have hwf := b.real_wf
+      cases hr_b : b.real with
+      | owned lv shrOrig =>
+        rw [hr_b] at hwf
+        exact ShrSpineOK_of_SymTyMatchesOwn hwf.1 hno
+      | shared u_pl shrOrig =>
+        rw [hr_b] at hwf
+        exact False.elim (by rw [hwf.2.2.2.2.2] at hbo; cases hbo)
   have hpin' : ExtSymCtxPin S_sym_ext S_sym' (Ω'.set (.unnamed u) v_p) :=
     extSymCtxPin_of_callSymbolic_nl hΩ₀ hargs hinst (fun hne => absurd hflat hne) (fun hne => absurd hflat hne)
       habs hres hlook hupd hΩ_fin.allUniqueAbs hpin₀ fun σ hnf =>

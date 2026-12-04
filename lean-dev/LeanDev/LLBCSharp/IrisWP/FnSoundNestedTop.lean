@@ -1850,7 +1850,7 @@ theorem finalSym_mk_exit_to_funSpecPostNested_extract {hlc : HasLC} {γt : LLBC.
       ⟨%bvs, %v_ret_llbc, %hv_ret, %L, %S, %S_sym, %fracsAbsReq, %fracsAbsOut, %f_pool, %ls_pool,
         %edges, %shrRets, %muts_ret, %shrs_ret, %symBs_ret, %nestedSymBs_ret,
         %⟨hbvs_fst, hS_ext, hb_ret, hls_nd, hcov_pool, hshr_a, hqt, hL_ext, hS_ext_map,
-          hedges, hfout_dom, hret_cond, hret_mut, hret_shr, hchildTys⟩,
+          hedges, hfout_dom, hret_cond, hret_mut, hret_shr, hchildTys, _⟩,
         Hbvs, Hret_pt, Hraw_ret, Hpool, Habs⟩
     have hedges_nil : edges = [] := by
       cases hedges_eq : edges with

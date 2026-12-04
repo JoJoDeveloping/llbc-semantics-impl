@@ -1151,6 +1151,28 @@ private theorem toAbs_proj_mem_lift {v : Val} {As : List RegionAbs} (h : ToAbs v
     rcases List.mem_map.mp hp with ⟨_, _, rfl⟩
     simp [AbsProj.symId, valAllSymBs]
 
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+private theorem toAbs_proj_symBTy_lift {v : Val} {As : List RegionAbs} (h : ToAbs v As) :
+    ∀ A ∈ As, ∀ p ∈ A.projs, valHasSymBTy p.symId p.ty v := by
+  induction h with
+  | empty => intro _ hA; cases hA
+  | plain | sharedBorrow | sharedLoan | mutLoan =>
+    intro _ hA _ hp; rcases List.mem_singleton.mp hA with rfl; cases hp
+  | sumLeft _ ih | sumRight _ ih => exact ih
+  | pair _ _ _ ihl ihr =>
+    intro A hA p hp; simp only [valHasSymBTy]
+    rcases List.mem_append.mp hA with h | h
+    · exact .inl (ihl A h p hp)
+    · exact .inr (ihr A h p hp)
+  | mutBorrow _ _ _ _ _ _ _ ih =>
+    intro A hA p hp; rcases List.mem_singleton.mp hA with rfl
+    rcases List.mem_flatMap.mp hp with ⟨B, hB, hpB⟩
+    exact ih B hB p hpB
+  | symB =>
+    intro A hA p hp; rcases List.mem_singleton.mp hA with rfl
+    rcases List.mem_map.mp hp with ⟨_, _, rfl⟩
+    simp [AbsProj.symId, AbsProj.ty, valHasSymBTy]
+
 private theorem toAbs_ownAbsList_lift {γt : LLBC.ThreadId}
     {E : CoPset} {R : Type} (hsub : ↑LLBC.Iris.syncN ⊆ E) {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} :
     ∀ {m_u : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) DataVal}
@@ -1832,7 +1854,9 @@ theorem stateRel_toAbs_nested_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Type
       have hsb_some' : ∀ σ ∈ stateValSymBs (Ω_l.erase (.unnamed u)), (S_sym σ).isSome = Bool.true :=
         fun σ hm => hsb_some σ (hperm_bot.symm.subset hm)
       have hproj_some' : ∀ B ∈ (Ω_l.erase (.unnamed u)).abs, ∀ p ∈ B.projs,
-          p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := hproj_some
+          p.isPending = Bool.false →
+            ∃ sr, S_sym p.symId = some sr ∧
+              (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := hproj_some
       imodintro; isplitl [Hth]; · iexact Hth
       iexists ρ; isplitl []; · ipureintro; exact hwf'
       isplitr [Hwp]
@@ -1872,6 +1896,7 @@ theorem stateRel_toAbs_nested_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Type
       dsimp only [stateValSymBs, State.erase]
       simpa only [List.append_assoc] using (stateEnvSymBs_delete hlook).append_right _
     icases ((symRawShrBagOf_perm hperm_sb).trans (symRawShrBagOf_append _ _)).mp $$ Hsb with ⟨Hsb_v, Hsb_rem⟩
+    icases OwnValLoanFrac.symB_shrSpineOK $$ Hvf with ⟨%hsym_ok, Hvf⟩
     imod (toAbs_ownAbsList_lift hsub htoAbs hno_outer henv hnd_lm hcnt hopt_pt
       (fun ρ' hvars => by simp only [SemEnv.getVar]; rw [hvars, hlk_anon hv_bot])) $$
       Hpt Hsb_v Hvf with ⟨%ρ', %fracsReq_As, %fracsOut_As, %hres, Habs_new⟩
@@ -1958,11 +1983,13 @@ theorem stateRel_toAbs_nested_sound {γt : LLBC.ThreadId} {M : CoPset} {R : Type
       rw [hpush_sb]
       exact fun σ hm => hsb_some σ (hperm_sb.symm.subset (List.mem_append_right _ hm))
     have hproj_some' : ∀ B ∈ ((Ω_l.erase (.unnamed u)).pushAbsList As).abs,
-        ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+        ∀ p ∈ B.projs, p.isPending = Bool.false →
+          ∃ sr, S_sym p.symId = some sr ∧
+            (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
       intro B hB p hp hnp
       rcases hmemΩ'.mp hB with hB₀ | hBA
       · exact hproj_some B hB₀ p hp hnp
-      · exact hsb_some p.symId (hperm_sb.symm.subset (List.mem_append_left _ (toAbs_proj_mem_lift htoAbs.toToAbs B hBA p hp)))
+      · exact hsym_ok p.symId p.ty (toAbs_proj_symBTy_lift htoAbs.toToAbs B hBA p hp)
     have hedges' : HandoffEdgesWF ((Ω_l.erase (.unnamed u)).pushAbsList As) edges := fun e he => by
       obtain ⟨⟨P, hP, h1⟩, ⟨C, hC, h2, h3⟩⟩ := hedges e he
       exact ⟨⟨P, hmemΩ'.mpr (.inl hP), h1⟩, ⟨C, hmemΩ'.mpr (.inl hC), h2, h3⟩⟩

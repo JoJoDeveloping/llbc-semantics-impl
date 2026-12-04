@@ -3360,12 +3360,19 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
       · intro B hB p hp hnp
         rw [habs_new] at hB
         rcases List.mem_append.mp hB with hB' | hB'
-        · by_cases he : p.symId = σ
-          · simp [he, hS_sym'_σ]
-          · rw [hS_sym'_ne p.symId he]; exact hproj_some B hB' p hp hnp
+        · have hne : p.symId ≠ σ := fun he => hfreshSym (.inr ⟨B, hB', by
+            simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
+            refine .inr ⟨p, hp, ?_⟩
+            cases p with
+            | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+              simp [AbsProj.isPending, AbsProj.isPendingProjLoans, AbsProj.isPendingProjBorrows] at hnp
+            | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ =>
+              dsimp only [AbsProj.symId] at he; subst he; simp [AbsProj.containsSym]⟩)
+          rw [hS_sym'_ne p.symId hne]; exact hproj_some B hB' p hp hnp
         · rcases List.mem_singleton.mp hB' with rfl
           rw [hprojs_helper, List.mem_map] at hp
-          obtain ⟨r, _, rfl⟩ := hp; simp [AbsProj.symId, hS_sym'_σ]
+          obtain ⟨r, _, rfl⟩ := hp
+          exact ⟨_, hS_sym'_σ, fun hno => ShrSpineOK_of_SymTyMatchesOwn hm_u hno⟩
       · intro ℓ hc; exact hpool_res ℓ ((h_ls_iff ℓ).mp hc)
       · intro ℓ ⟨id', w, hg, hcs⟩
         obtain ⟨u, hgu, hcu⟩ := h_env_same_ls ℓ id' w hg hcs

@@ -1002,7 +1002,8 @@ theorem initSym_ownStateNested_from_abs {hlc : HasLC} {GF : BundledGFunctors}
     (hsym_ρ : ∀ s ∈ syms, ρ₀.getVar (.sym s.σ) = some s.hv)
     (hpar_ρ : List.Forall₂ (fun x hv => ρ₀.getVar (.prog x) = some hv) (fd.params.map Prod.fst) arg_hvs)
     (hS_param : ∀ b ∈ symBs, S_sym b.σ = some b.real)
-    (hprojs_some : ∀ A ∈ A_in, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true)
+    (hprojs_some : ∀ A ∈ A_in, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (hshrs_out_nd : (paramShrs.flatten.map InitShrLeaf.ℓ_out).Nodup)
     (hshrs_ext_nd : (paramShrs.flatten.map InitShrLeaf.ℓ_ext).Nodup)
     (hdisj_eo : ∀ e ∈ paramShrs.flatten, ∀ e' ∈ paramShrs.flatten, e.ℓ_ext ≠ e'.ℓ_out)
@@ -2449,14 +2450,24 @@ theorem initSym_mk_entry_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
       · rcases (hb.out_mem r w).mp hw_o with ⟨e, _, _, rfl⟩ | ⟨_, _, _, rfl⟩
         · cases hbor : e.τ.hasBorrows <;> simp [Val.mkSym, hbor, activeBorrowMutTys] at hwp
         · cases hwp
-    have hprojs_some : ∀ A ∈ A_in, ∀ p ∈ A.projs, p.isPending = Bool.false → (initSymCtx symBs p.symId).isSome = Bool.true := by
+    have hprojs_some : ∀ A ∈ A_in, ∀ p ∈ A.projs, p.isPending = Bool.false →
+        ∃ sr, initSymCtx symBs p.symId = some sr ∧
+          (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
+      have hb_ok : ∀ b : InitSymBLeaf, b.τ.hasShrBorrows = Bool.false →
+          ShrSpineOK b.τ b.real.lv = Bool.true := fun b hno => by
+        have hwf := b.real_wf
+        cases hreal : b.real with
+        | owned lv shrOrig =>
+          rw [hreal] at hwf; exact ShrSpineOK_of_SymTyMatchesOwn hwf.1 hno
+        | shared u_pl shrOrig =>
+          rw [hreal] at hwf; exact ShrSpineOK_of_SymTyMatchesShr hwf.2.2.2.1 hno
       intro A hA p hp _; rw [hA_in] at hA; obtain ⟨⟨_, r⟩, _, rfl⟩ := List.mem_map.mp hA
       rcases List.mem_append.mp hp with hp_e | hp_o
       · rw [hb.ext_projs_eq r] at hp_e; obtain ⟨b, hb_m, rfl⟩ := List.mem_map.mp hp_e
         have hb_f := List.mem_filter.mp hb_m
-        dsimp only [AbsProj.symId]; rw [hS_ext b hb_f.1 (Bool.and_eq_true_iff.mp hb_f.2).1]; rfl
+        exact ⟨b.real, hS_ext b hb_f.1 (Bool.and_eq_true_iff.mp hb_f.2).1, hb_ok b⟩
       · rw [hb.out_projs_eq r] at hp_o; obtain ⟨b, hb_m, rfl⟩ := List.mem_map.mp hp_o
-        dsimp only [AbsProj.symId]; rw [hS_param b (List.mem_filter.mp hb_m).1]; rfl
+        exact ⟨b.real, hS_param b (List.mem_filter.mp hb_m).1, hb_ok b⟩
     have hdisj_eo : ∀ e ∈ shrs, ∀ e' ∈ shrs, e.ℓ_ext ≠ e'.ℓ_out := fun e he e' he' h =>
       (hdisjExtParams e.ℓ_ext ⟨e.ρ, .inl ⟨.borrowShr e.ℓ_ext e.τ, (hb.ext_mem e.ρ _).mpr (.inl ⟨e, he, rfl, rfl⟩),
         by simp [Val.containsLoan]⟩⟩).2

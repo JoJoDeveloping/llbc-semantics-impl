@@ -1,4 +1,5 @@
 import LeanDev.LLBCSharp.IrisWP.OwnState
+import LeanDev.LLBCSharp.IrisWP.OwnStateShrSpineBase
 
 /-!
 # Stage 1b Nested Ownership & Abstraction Semantic Model (`OwnStateNested`)
@@ -947,7 +948,8 @@ def OwnStateNested (γt : LLBC.ThreadId) (M : CoPset)
     ⌜((Ω.abs.map RegionAbs.absId).Nodup ∧
       (stateValSymBs Ω).Nodup ∧
       (∀ σ ∈ stateValSymBs Ω, (S_sym σ).isSome = Bool.true) ∧
-      (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true) ∧
+      (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
       ls_pool.Nodup ∧
       (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
       (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) ∧
@@ -1179,19 +1181,21 @@ theorem OwnStateNested.of_ownStateWith {γt : LLBC.ThreadId} {M : CoPset}
     (hnop : ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false)
     (hnolm : ∀ A ∈ Ω.abs, ∀ p ∈ regionAbsLoanMutTys A, isNestedMutSlot p.2 = Bool.false)
     (hnobm : ∀ A ∈ Ω.abs, ∀ p ∈ regionAbsBorrowMutTys A, isNestedMutSlot p.2 = Bool.false)
-    (hchildOut : ∀ A ∈ Ω.abs, A.childOutTys = []) :
+    (hchildOut : ∀ A ∈ Ω.abs, A.childOutTys = [])
+    (hproj_shr : ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) :
     OwnStateWith (GF := GF) γt M L S S_sym uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
       f_pool qTargets ls_pool L_ext S_ext Ω ρ ⊢
       OwnStateNested γt M L S S_sym uMap bMap ({} : NestedResCtx GF)
         fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool qTargets ls_pool L_ext S_ext Ω ρ := by
   dsimp only [OwnStateWith, OwnStateNested]
-  iintro ⟨⟨%hnd, %hsb_nd, %hsb_some, %hproj_some, %hrest⟩, Henv, Habs, Hpool, Hsb⟩
+  iintro ⟨⟨%hnd, %hsb_nd, %hsb_some, %_hproj_some, %hrest⟩, Henv, Habs, Hpool, Hsb⟩
   rcases hrest with ⟨h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11⟩
   iexists []
   isplitl []
   · ipureintro
-    exact ⟨⟨hnd, hsb_nd, hsb_some, fun A hA p hp _ => hproj_some A hA p hp,
+    exact ⟨⟨hnd, hsb_nd, hsb_some, hproj_shr,
       h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11,
       fun B hB => (hchildOut B hB).symm,
       fun _ _ => .inl fun _ => BI.emp_sep.mpr⟩,
@@ -1202,6 +1206,169 @@ theorem OwnStateNested.of_ownStateWith {γt : LLBC.ThreadId} {M : CoPset}
   iapply (OwnAbsListNested.of_ownAbsList hwaits hnop hnolm hnobm
     (fun _ _ => rfl) (fun _ _ => .rfl))
   iexact Habs
+
+/-! ### `.symB` Type-Matched Spine Extraction Helpers -/
+
+/-- Whether `.symB σ τ` occurs anywhere inside `v : LLBCSharp.Val`. -/
+def valHasSymBTy (σ : LLBCSharp.SymId) (τ : LLBCSharp.Ty) : LLBCSharp.Val → Prop
+  | .symB σ' τ' => σ = σ' ∧ τ = τ'
+  | .lit _ | .rawPtr _ _ _ | .bot _ | .loanMut _ _ | .borrowShr _ _ | .borrowRes _ _
+  | .sym _ _ | .ignored _ => False
+  | .left v _ | .right v _ | .borrowMut _ v | .loanShr _ v => valHasSymBTy σ τ v
+  | .pair v₀ v₁ => valHasSymBTy σ τ v₀ ∨ valHasSymBTy σ τ v₁
+
+theorem valHasSymBTy_of_lookup {v u : LLBCSharp.Val} {vh : LLBCSharp.ValHole}
+    {σ : LLBCSharp.SymId} {τ : LLBCSharp.Ty}
+    (hlook : v.lookup vh = some u) (h : valHasSymBTy σ τ u) : valHasSymBTy σ τ v := by
+  induction vh generalizing u with
+  | here =>
+    simp only [LLBCSharp.Val.lookup, Option.some.injEq] at hlook
+    simpa [hlook] using h
+  | step vh δ ih =>
+    cases δ <;> simp only [LLBCSharp.Val.lookup] at hlook <;> split at hlook <;> try contradiction
+    all_goals
+      cases hlook
+      exact ih ‹_› (by simp [valHasSymBTy, h])
+
+theorem ValMatchesLLBCShr.symB_shrSpineOK {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx}
+    {ρ : DataEnv} {S_sym : SymCtx} :
+    ∀ {v : LLBCSharp.Val} {u_pl : LLBC.Val} {hv : DataVal},
+      ValMatchesLLBCShr L S ρ v u_pl hv S_sym →
+      ∀ {σ : LLBCSharp.SymId} {τ : LLBCSharp.Ty}, valHasSymBTy σ τ v →
+      ∃ sr, S_sym σ = some sr ∧ (τ.hasShrBorrows = Bool.false → ShrSpineOK τ sr.lv = Bool.true)
+  | .lit _, _, _, _, _, _, h => by cases h
+  | .rawPtr _ _ _, _, _, _, _, _, h => by cases h
+  | .bot _, _, _, _, _, _, h => by cases h
+  | .loanMut _ _, _, _, _, _, _, h => by cases h
+  | .borrowShr _ _, _, _, _, _, _, h => by cases h
+  | .borrowRes _ _, _, _, _, _, _, h => by cases h
+  | .sym _ _, _, _, _, _, _, h => by cases h
+  | .ignored _, _, _, _, _, _, h => by cases h
+  | .symB _ _, u_pl, _, hm, _, _, ⟨rfl, rfl⟩ => by
+    rcases hm with ⟨shrOrig, _, hS, hmatch, _, _⟩
+    exact ⟨.shared u_pl shrOrig, hS, fun hno => ShrSpineOK_of_SymTyMatchesShr hmatch hno⟩
+  | .pair v₀ v₁, _, _, hm, σ, τ, h => by
+    rcases hm with ⟨_, _, _, _, _, _, hm₀, hm₁⟩
+    rcases h with h₀ | h₁
+    · exact ValMatchesLLBCShr.symB_shrSpineOK hm₀ h₀
+    · exact ValMatchesLLBCShr.symB_shrSpineOK hm₁ h₁
+  | .left v _, _, _, hm, _, _, h => by
+    rcases hm with ⟨_, _, _, _, _, _, hm₀⟩
+    exact ValMatchesLLBCShr.symB_shrSpineOK hm₀ h
+  | .right v _, _, _, hm, _, _, h => by
+    rcases hm with ⟨_, _, _, _, _, _, hm₀⟩
+    exact ValMatchesLLBCShr.symB_shrSpineOK hm₀ h
+  | .borrowMut _ v, _, _, hm, _, _, h => by
+    rcases hm with ⟨_, _, hm₀⟩
+    exact ValMatchesLLBCShr.symB_shrSpineOK hm₀ h
+  | .loanShr _ v, _, _, hm, _, _, h =>
+    ValMatchesLLBCShr.symB_shrSpineOK hm.2 h
+
+theorem ValMatchesLLBCOwn.symB_shrSpineOK {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx}
+    {ρ : DataEnv} {S_sym : SymCtx} :
+    ∀ {v : LLBCSharp.Val} {u_pl : LLBC.Val} {hv : DataVal},
+      ValMatchesLLBCOwn L S ρ v u_pl hv S_sym →
+      ∀ {σ : LLBCSharp.SymId} {τ : LLBCSharp.Ty}, valHasSymBTy σ τ v →
+      ∃ sr, S_sym σ = some sr ∧ (τ.hasShrBorrows = Bool.false → ShrSpineOK τ sr.lv = Bool.true)
+  | .lit _, _, _, _, _, _, h => by cases h
+  | .rawPtr _ _ _, _, _, _, _, _, h => by cases h
+  | .bot _, _, _, _, _, _, h => by cases h
+  | .loanMut _ _, _, _, _, _, _, h => by cases h
+  | .borrowShr _ _, _, _, _, _, _, h => by cases h
+  | .borrowRes _ _, _, _, _, _, _, h => by cases h
+  | .sym _ _, _, _, _, _, _, h => by cases h
+  | .ignored _, _, _, _, _, _, h => by cases h
+  | .symB _ _, u_pl, _, hm, _, _, ⟨rfl, rfl⟩ => by
+    rcases hm with ⟨shrOrig, _, hS, hmatch, _, _⟩
+    exact ⟨.owned u_pl shrOrig, hS, fun hno => ShrSpineOK_of_SymTyMatchesOwn hmatch hno⟩
+  | .pair v₀ v₁, _, _, hm, σ, τ, h => by
+    rcases hm with ⟨_, _, _, _, _, _, hm₀, hm₁⟩
+    rcases h with h₀ | h₁
+    · exact ValMatchesLLBCOwn.symB_shrSpineOK hm₀ h₀
+    · exact ValMatchesLLBCOwn.symB_shrSpineOK hm₁ h₁
+  | .left v _, _, _, hm, _, _, h => by
+    rcases hm with ⟨_, _, _, _, _, _, hm₀⟩
+    exact ValMatchesLLBCOwn.symB_shrSpineOK hm₀ h
+  | .right v _, _, _, hm, _, _, h => by
+    rcases hm with ⟨_, _, _, _, _, _, hm₀⟩
+    exact ValMatchesLLBCOwn.symB_shrSpineOK hm₀ h
+  | .borrowMut _ v, _, _, hm, _, _, h => by
+    rcases hm with ⟨_, _, hm₀⟩
+    exact ValMatchesLLBCOwn.symB_shrSpineOK hm₀ h
+  | .loanShr _ v, _, _, hm, _, _, h =>
+    ValMatchesLLBCShr.symB_shrSpineOK hm.2 h
+
+theorem OwnValLoanFrac.symB_shrSpineOK {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {γt : LLBC.ThreadId} {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+    {f_bor f_loan : FracMap} {v : LLBCSharp.Val} {v_llbc : LLBC.Val} {hv : DataVal}
+    {S_sym : SymCtx} :
+    OwnValLoanFrac (GF := GF) γt L S ρ f_bor f_loan v v_llbc hv S_sym ⊢
+      ⌜∀ σ τ, valHasSymBTy σ τ v →
+        ∃ sr, S_sym σ = some sr ∧ (τ.hasShrBorrows = Bool.false → ShrSpineOK τ sr.lv = Bool.true)⌝ ∗
+      OwnValLoanFrac γt L S ρ f_bor f_loan v v_llbc hv S_sym := by
+  iintro H
+  icases OwnValLoanFrac.valMatchesLLBC $$ H with %hm
+  isplitl []
+  · ipureintro; exact fun σ τ h => hm.symB_shrSpineOK h
+  · iexact H
+
+theorem OwnIdEntry.symB_shrSpineOK {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {γt : LLBC.ThreadId} {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
+    {ρ : DataEnv} {uMap : LLBCSharp.Unnamed → Option LLBC.Unnamed}
+    {bMap : LLBCSharp.Var → Option PL.BlockId} {fracsEnv loanFracsEnv : LLBCSharp.Ident → FracMap}
+    {id : LLBCSharp.Ident} {v : LLBCSharp.Val} :
+    OwnIdEntry (GF := GF) γt L S S_sym ρ uMap bMap fracsEnv loanFracsEnv id v ⊢
+      ⌜∀ σ τ, valHasSymBTy σ τ v →
+        ∃ sr, S_sym σ = some sr ∧ (τ.hasShrBorrows = Bool.false → ShrSpineOK τ sr.lv = Bool.true)⌝ ∗
+      OwnIdEntry γt L S S_sym ρ uMap bMap fracsEnv loanFracsEnv id v := by
+  cases id with
+  | var x =>
+    unfold OwnIdEntry OwnVarEntry
+    iintro ⟨%bi, %v_llbc, %hv, %hp, Hpt, Hv⟩
+    icases OwnValLoanFrac.symB_shrSpineOK $$ Hv with ⟨%hok, Hv⟩
+    isplitl []
+    · ipureintro; exact hok
+    · iexists bi, v_llbc, hv; isplitl []; · ipureintro; exact hp
+      isplitl [Hpt]; · iexact Hpt
+      · iexact Hv
+  | unnamed u =>
+    unfold OwnIdEntry OwnAnonEntry
+    dsimp only
+    cases hu : uMap u with
+    | some u_pl =>
+      dsimp only
+      iintro ⟨%v_llbc, %hv, %hp, Hpt, Hv⟩
+      icases OwnValLoanFrac.symB_shrSpineOK $$ Hv with ⟨%hok, Hv⟩
+      isplitl []
+      · ipureintro; exact hok
+      · iexists v_llbc, hv; isplitl []; · ipureintro; exact hp
+        isplitl [Hpt]; · iexact Hpt
+        · iexact Hv
+    | none =>
+      dsimp only
+      iintro ⟨%v_llbc, %hv, %hp, Hv⟩
+      icases OwnValLoanFrac.symB_shrSpineOK $$ Hv with ⟨%hok, Hv⟩
+      isplitl []
+      · ipureintro; exact hok
+      · iexists v_llbc, hv; isplitl []; · ipureintro; exact hp
+        iexact Hv
+
+theorem OwnIdMap.symB_shrSpineOK {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {γt : LLBC.ThreadId} {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx}
+    {ρ : DataEnv} {uMap : LLBCSharp.Unnamed → Option LLBC.Unnamed}
+    {bMap : LLBCSharp.Var → Option PL.BlockId} {fracsEnv loanFracsEnv : LLBCSharp.Ident → FracMap}
+    {env : LLBCSharp.Env} {id : LLBCSharp.Ident} {v : LLBCSharp.Val}
+    (hget : Iris.Std.PartialMap.get? (M := LLBCSharp.StateF) env id = some v) :
+    ([∗map] id' ↦ v' ∈ env, OwnIdEntry (GF := GF) γt L S S_sym ρ uMap bMap fracsEnv loanFracsEnv id' v') ⊢
+      ⌜∀ σ τ, valHasSymBTy σ τ v →
+        ∃ sr, S_sym σ = some sr ∧ (τ.hasShrBorrows = Bool.false → ShrSpineOK τ sr.lv = Bool.true)⌝ ∗
+      ([∗map] id' ↦ v' ∈ env, OwnIdEntry γt L S S_sym ρ uMap bMap fracsEnv loanFracsEnv id' v') := by
+  iintro Henv
+  icases BI.BigSepM.bigSepM_lookup_acc (M := LLBCSharp.StateF) hget $$ Henv with ⟨Hid, Hclose⟩
+  icases OwnIdEntry.symB_shrSpineOK $$ Hid with ⟨%hok, Hid⟩
+  isplitl []
+  · ipureintro; exact hok
+  · iapply Hclose; iexact Hid
 
 /-! ## Section 4: `InterpAbsNested` / `OwnAbsEntryNested` Congruence, Frame, & `waitsOn` Lemmas -/
 

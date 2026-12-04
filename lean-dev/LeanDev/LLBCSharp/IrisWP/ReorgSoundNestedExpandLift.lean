@@ -2873,6 +2873,52 @@ private theorem ExtSymCtxPin.of_expandSymPair' {S_sym_ext S_sym S_sym' : SymCtx}
       · exact hne₁ (hmk_sym h1)
     · exact hnv hΩc
 
+mutual
+private theorem llbcTyList_hasShrBorrows_eq_of_eqUpToRegions :
+    ∀ {τs τs' : LLBC.TyList}, LLBC.TyList.EqUpToRegions τs τs' → τs.hasShrBorrows = τs'.hasShrBorrows
+  | _, _, .nil => rfl
+  | _, _, .cons h₀ h₁ => by
+    simp [LLBC.TyList.hasShrBorrows, llbcTy_hasShrBorrows_eq_of_eqUpToRegions h₀,
+      llbcTyList_hasShrBorrows_eq_of_eqUpToRegions h₁]
+
+private theorem llbcAdtSpec_hasShrBorrows_eq_of_eqUpToRegions :
+    ∀ {s s' : LLBC.AdtSpec}, LLBC.AdtSpec.EqUpToRegions s s' → s.hasShrBorrows = s'.hasShrBorrows
+  | _, _, .mk _ hargs => by
+    simp [LLBC.AdtSpec.hasShrBorrows, llbcTyList_hasShrBorrows_eq_of_eqUpToRegions hargs]
+
+private theorem llbcTy_hasShrBorrows_eq_of_eqUpToRegions :
+    ∀ {τ τ' : LLBC.Ty}, LLBC.Ty.EqUpToRegions τ τ' → τ.hasShrBorrows = τ'.hasShrBorrows
+  | _, _, .bool | _, _, .int | _, _, .unit | _, _, .rawPtr _ | _, _, .ref _ _ _ => rfl
+  | _, _, .unsafeCell h | _, _, .refMut _ _ h => by
+    simp [LLBC.Ty.hasShrBorrows, llbcTy_hasShrBorrows_eq_of_eqUpToRegions h]
+  | _, _, .pair h₀ h₁ | _, _, .sum h₀ h₁ => by
+    simp [LLBC.Ty.hasShrBorrows, llbcTy_hasShrBorrows_eq_of_eqUpToRegions h₀,
+      llbcTy_hasShrBorrows_eq_of_eqUpToRegions h₁]
+  | _, _, .adt h_adt => llbcAdtSpec_hasShrBorrows_eq_of_eqUpToRegions h_adt
+end
+
+theorem hasShrBorrows_eq_of_eqUpToRegions {τ τ' : Ty} (h : EqUpToRegions τ τ') :
+    τ.hasShrBorrows = τ'.hasShrBorrows := by
+  induction h with
+  | bool | int | unit | rawPtr | ref => rfl
+  | unsafeCell _ ih | refMut _ _ _ ih => simp [Ty.hasShrBorrows, ih]
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ => simp [Ty.hasShrBorrows, ih₀, ih₁]
+  | adt h_adt => exact llbcAdtSpec_hasShrBorrows_eq_of_eqUpToRegions h_adt
+
+theorem shrSpineOK_eq_of_eqUpToRegions {τ τ' : Ty} (h : EqUpToRegions τ τ') (v : LLBC.Val) :
+    ShrSpineOK τ v = ShrSpineOK τ' v := by
+  induction h generalizing v with
+  | bool | int | unit | rawPtr | unsafeCell | adt | ref | refMut => rfl
+  | pair _ _ ih₀ ih₁ =>
+    cases v with
+    | pair v₀ v₁ => simp [ShrSpineOK, ih₀ v₀, ih₁ v₁]
+    | _ => simp [ShrSpineOK]
+  | sum _ _ ih₀ ih₁ =>
+    cases v with
+    | left v₀ _ => exact ih₀ v₀
+    | right v₁ _ => exact ih₁ v₁
+    | _ => simp [ShrSpineOK]
+
 /-- Soundness of `Reorg-Expand-SymPair` on `OwnStateNestedBaseFrameAt` and `applyReorgExpandSymPairITree`. -/
 theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
@@ -3029,6 +3075,8 @@ theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
          τ₀'.containsAnyRegion R_p = Bool.false → (emp : IProp GF) ⊢ ProjResShr γt R_p shr₀ τ₀' v₀) ∧
        (∀ τ₀' τ₁' R_p, AbsProj.projLoans σ (.pair τ₀' τ₁') R_p ∈ Ω.abs.flatMap RegionAbs.projs →
          τ₁'.containsAnyRegion R_p = Bool.false → (emp : IProp GF) ⊢ ProjResShr γt R_p shr₁ τ₁' v₁) ∧
+       (τ₀.hasShrBorrows = Bool.false → ShrSpineOK τ₀ v₀ = Bool.true) ∧
+       (τ₁.hasShrBorrows = Bool.false → ShrSpineOK τ₁ v₁ = Bool.true) ∧
        S_sym σ = some (if isOwn then .owned (.pair v₀ v₁) (shr₀ ++ shr₁)
          else .shared (.pair v₀ v₁) (shr₀ ++ shr₁)) ∧
        ρ.vars.lookup? (.sym σ) = some (.pair hv₀ hv₁) ∧
@@ -3092,7 +3140,10 @@ theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         have heq_p := hwf.projWF.projLoansEqUpToRegions A_p hA_p σ (.pair τ₀ τ₁) hsymB_τ (.pair τ₀' τ₁') R_p hp_in
         cases heq_p with | pair _ heq₁ => exact ProjResShr_of_not_containsAnyRegion_own hm₁ heq₁ hnc shr₁
       iexists v₀, v₁, hv₀, hv₁, shr₀, shr₁, Bool.true
-      isplitl []; · ipureintro; exact ⟨hm₀.valHasType, hm₁.valHasType, hc₀.symm, hshr_none₀, hshr_none₁, hmem_σ_r, hρ_σ, fun h_eq => by cases h_eq⟩
+      isplitl []; · ipureintro; exact ⟨hm₀.valHasType, hm₁.valHasType, hc₀.symm, hshr_none₀, hshr_none₁,
+        fun hno => ShrSpineOK_of_SymTyMatchesOwn hm₀ hno,
+        fun hno => ShrSpineOK_of_SymTyMatchesOwn hm₁ hno,
+        hmem_σ_r, hρ_σ, fun h_eq => by cases h_eq⟩
       iintro %ρ₂ ⟨%hρ₂_vars, %hρ₂_back⟩
       let S_sym' : SymCtx := (S_sym.put σ₀ (.owned v₀ shr₀)).put σ₁ (.owned v₁ shr₁)
       have hS₀ : S_sym' σ₀ = some (.owned v₀ shr₀) := by simp [S_sym', hne]
@@ -3224,7 +3275,10 @@ theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         have heq_p := hwf.projWF.projLoansEqUpToRegions A_p hA_p σ (.pair τ₀ τ₁) hsymB_τ (.pair τ₀' τ₁') R_p hp_in
         cases heq_p with | pair _ heq₁ => exact ProjResShr_of_not_containsAnyRegion_shr hm₁ heq₁ hnc shr₁
       iexists v₀, v₁, hv₀, hv₁, shr₀, shr₁, Bool.false
-      isplitl []; · ipureintro; exact ⟨hm₀.valHasType, hm₁.valHasType, hc₀, hshr_none₀, hshr_none₁, hS_σ', hρ_σ, fun _ => ⟨rfl, hm₀, hm₁, hshr_eq ▸ htok_shr⟩⟩
+      isplitl []; · ipureintro; exact ⟨hm₀.valHasType, hm₁.valHasType, hc₀, hshr_none₀, hshr_none₁,
+        fun hno => ShrSpineOK_of_SymTyMatchesShr hm₀ hno,
+        fun hno => ShrSpineOK_of_SymTyMatchesShr hm₁ hno,
+        hS_σ', hρ_σ, fun _ => ⟨rfl, hm₀, hm₁, hshr_eq ▸ htok_shr⟩⟩
       iintro %ρ₂ ⟨%hρ₂_vars, %hρ₂_back⟩
       let S_sym' : SymCtx := (S_sym.put σ₀ (.shared v₀ shr₀)).put σ₁ (.shared v₁ shr₁)
       have hS₀ : S_sym' σ₀ = some (.shared v₀ shr₀) := by simp [S_sym', hne]
@@ -3432,7 +3486,7 @@ theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
           · iapply (symRawShrBagOf_congr_symCtx (γt := γt) (fun σ' hm' =>
               hS_old_all σ' (fun hfr => hfr (stateContainsSym_of_mem_stateValSymBs' (List.mem_of_mem_erase hm'))))); iexact Hsb_rem
   icases Hprep with ⟨%v₀, %v₁, %hv₀, %hv₁, %shr₀, %shr₁, %isOwn,
-      ⟨%hwt₀, %hwt₁, %hc₀, %hshr_none₀, %hshr_none₁, %hS_σ, %hρ_σ, %hshr_info⟩, Hcont⟩
+      ⟨%hwt₀, %hwt₁, %hc₀, %hshr_none₀, %hshr_none₁, %hsp₀, %hsp₁, %hS_σ, %hρ_σ, %hshr_info⟩, Hcont⟩
   have hrd : readHoleStateData? Ω ρ.vars h = some (.pair hv₀ hv₁) := by
     have hmap : (Ω.lookup h).map Val.stripLoans = some (.symB σ (.pair τ₀ τ₁)) := by simp [hlook, Val.stripLoans]
     simpa [readHoleStateData?, hmap] using hρ_σ
@@ -3701,7 +3755,8 @@ theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         · have hns₀ : σ' ≠ σ₀ := fun he => hfresh₀ (he ▸ stateContainsSym_of_mem_stateValSymBs' hm_Ω)
           have hns₁ : σ' ≠ σ₁ := fun he => hfresh₁ (he ▸ stateContainsSym_of_mem_stateValSymBs' hm_Ω)
           simpa [S_sym', SymCtx.put, hns₀, hns₁] using hsb_dom σ' hm_Ω
-      have hproj_dom' : ∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true := by
+      have hproj_dom' : ∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false →
+          ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
         intro B' hB' p hp hnp
         dsimp only [Ω', State.expandSymPairProjs] at hB'; rw [List.mem_map] at hB'; obtain ⟨B₁, hB₁, rfl⟩ := hB'
         have hB₀_projs : ∃ B₀ ∈ Ω.abs, B₁.projs = B₀.projs := by
@@ -3726,21 +3781,36 @@ theorem reorg_expandSymPair_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
           cases t with
           | pair a b =>
             simp only [AbsProj.expandSymPair] at hp_in; split at hp_in
-            · simp only [List.mem_append] at hp_in
+            · rename_i hs_eq
+              simp only [beq_iff_eq] at hs_eq; subst hs_eq
+              have heq_ab := hwf.projWF.projLoansEqUpToRegions B₀ hB₀ s (.pair τ₀ τ₁) hsymB_τ (.pair a b) R_p hp₀
+              cases heq_ab with | pair heq₀ heq₁ =>
+              simp only [List.mem_append] at hp_in
               rcases hp_in with h0 | h1
               · split at h0 <;> simp only [List.mem_singleton, List.not_mem_nil] at h0 <;> try contradiction
-                subst h0; simp [AbsProj.symId, S_sym', SymCtx.put, hne]
+                subst h0; simp [AbsProj.symId, AbsProj.ty, S_sym', SymCtx.put, hne]
+                intro hno
+                rw [shrSpineOK_eq_of_eqUpToRegions heq₀]
+                have hno' : τ₀.hasShrBorrows = Bool.false := by rw [← hasShrBorrows_eq_of_eqUpToRegions heq₀]; exact hno
+                cases isOwn <;> exact hsp₀ hno'
               · split at h1 <;> simp only [List.mem_singleton, List.not_mem_nil] at h1 <;> try contradiction
-                subst h1; simp [AbsProj.symId, S_sym']
+                subst h1; simp [AbsProj.symId, AbsProj.ty, S_sym']
+                intro hno
+                rw [shrSpineOK_eq_of_eqUpToRegions heq₁]
+                have hno' : τ₁.hasShrBorrows = Bool.false := by rw [← hasShrBorrows_eq_of_eqUpToRegions heq₁]; exact hno
+                cases isOwn <;> exact hsp₁ hno'
             · simp only [List.mem_singleton] at hp_in; subst hp_in
-              simp [S_sym', SymCtx.put, hp₀_ne₀, hp₀_ne₁]; exact hproj_dom B₀ hB₀ _ hp₀ rfl
+              simp only [S_sym', SymCtx.put, hp₀_ne₀, hp₀_ne₁, beq_iff_eq, ↓reduceIte]
+              exact hproj_dom B₀ hB₀ _ hp₀ rfl
           | _ =>
             simp only [AbsProj.expandSymPair, List.mem_singleton] at hp_in; subst hp_in
-            simp [S_sym', SymCtx.put, hp₀_ne₀, hp₀_ne₁]; exact hproj_dom B₀ hB₀ _ hp₀ rfl
+            simp only [S_sym', SymCtx.put, hp₀_ne₀, hp₀_ne₁, beq_iff_eq, ↓reduceIte]
+            exact hproj_dom B₀ hB₀ _ hp₀ rfl
         | projBorrows _ _ _ | keyPres _ _ _ =>
           have ⟨hp₀_ne₀, hp₀_ne₁⟩ := hp₀_ne rfl
           simp only [AbsProj.expandSymPair, List.mem_singleton] at hp_in; subst hp_in
-          simp [S_sym', SymCtx.put, hp₀_ne₀, hp₀_ne₁]; exact hproj_dom B₀ hB₀ _ hp₀ rfl
+          simp only [S_sym', SymCtx.put, hp₀_ne₀, hp₀_ne₁, beq_iff_eq, ↓reduceIte]
+          exact hproj_dom B₀ hB₀ _ hp₀ rfl
         | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
           simp only [AbsProj.expandSymPair, List.mem_singleton] at hp_in; subst hp_in
           simp [AbsProj.isPending, AbsProj.isPendingProjLoans, AbsProj.isPendingProjBorrows] at hnp

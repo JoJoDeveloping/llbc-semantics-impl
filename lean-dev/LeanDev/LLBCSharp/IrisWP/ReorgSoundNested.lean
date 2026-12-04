@@ -319,7 +319,8 @@ def OwnStateNestedOpen (retiredId? : Option AbsId) (edges : List (HandoffEdge GF
     ⌜((Ω.abs.map RegionAbs.absId).Nodup ∧
       (stateValSymBs Ω).Nodup ∧
       (∀ σ ∈ stateValSymBs Ω, (S_sym σ).isSome = Bool.true) ∧
-      (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true) ∧
+      (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
       ls_pool.Nodup ∧
       (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
       (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) ∧
@@ -767,7 +768,8 @@ theorem OwnStateNested.removeAbs_sym_n {γt : LLBC.ThreadId} {M : CoPset}
   have hsb_some' : ∀ σ ∈ stateValSymBs (Ω.removeAbs A.absId), (S_sym σ).isSome = Bool.true :=
     fun σ hm => hsb_some σ (hsb_perm.symm.subset (List.mem_append_right _ hm))
   have hproj_some' : ∀ B ∈ (Ω.removeAbs A.absId).abs, ∀ p ∈ B.projs,
-      p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true :=
+      p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) :=
     fun B hB p hp hnp => hproj_some B (List.mem_filter.mp hB).1 p hp hnp
   have hL_ext' : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl →
       (Ω.removeAbs A.absId).containsLoan ℓ ∧ ¬ (Ω.removeAbs A.absId).containsLoanShr ℓ ∧
@@ -873,7 +875,8 @@ theorem OwnStateNested.removeAbs_nested {γt : LLBC.ThreadId} {M : CoPset}
   have hsb_some' : ∀ σ ∈ stateValSymBs (Ω.removeAbs A.absId), (S_sym σ).isSome = Bool.true :=
     fun σ hm => hsb_some σ (hsb_perm.symm.subset (List.mem_append_right _ hm))
   have hproj_some' : ∀ B ∈ (Ω.removeAbs A.absId).abs, ∀ p ∈ B.projs,
-      p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true :=
+      p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) :=
     fun B hB p hp hnp => hproj_some B (List.mem_filter.mp hB).1 p hp hnp
   have hL_ext' : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl →
       (Ω.removeAbs A.absId).containsLoan ℓ ∧ ¬ (Ω.removeAbs A.absId).containsLoanShr ℓ ∧
@@ -932,7 +935,8 @@ theorem OwnStateNestedOpen.extract_pure {retiredId? : Option AbsId} {edges : Lis
       iprop(⌜(Ω.abs.map RegionAbs.absId).Nodup ∧
        (stateValSymBs Ω).Nodup ∧
        (∀ σ ∈ stateValSymBs Ω, (S_sym σ).isSome = Bool.true) ∧
-       (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true) ∧
+       (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
        ls_pool.Nodup ∧
        (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
        (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) ∧
@@ -979,7 +983,8 @@ theorem OwnStateNested.extract_pure_n {γt : LLBC.ThreadId} {M : CoPset}
       iprop(⌜(Ω.abs.map RegionAbs.absId).Nodup ∧
        (stateValSymBs Ω).Nodup ∧
        (∀ σ ∈ stateValSymBs Ω, (S_sym σ).isSome = Bool.true) ∧
-       (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true) ∧
+       (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
        ls_pool.Nodup ∧
        (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
        (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) ∧
@@ -1056,7 +1061,7 @@ theorem OwnStateNestedOpen.insert_id_sym {retiredId? : Option AbsId} {edges : Li
     (hsb_nd' : (stateValSymBs (Ω.set id w)).Nodup)
     (hsb_some' : ∀ σ ∈ stateValSymBs (Ω.set id w), (S_sym' σ).isSome = Bool.true)
     (hproj_some' : ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
-      (S_sym' p.symId).isSome = Bool.true)
+      ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (hsym_env' : ∀ id' u', Ω id' = some u' → ∀ σ, u'.containsSym σ = Bool.true → S_sym' σ = S_sym σ)
     (hsym_abs' : ∀ A ∈ Ω.abs, ∀ σ, A.containsSym σ = Bool.true → S_sym' σ = S_sym σ)
     (hu_eq : ∀ u', id ≠ .unnamed u' → Ω (.unnamed u') ≠ none → uMap' u' = uMap u')
@@ -1199,7 +1204,7 @@ theorem OwnStateNested.insert_id_sym_n {γt : LLBC.ThreadId} {M : CoPset}
     (hsb_nd' : (stateValSymBs (Ω.set id w)).Nodup)
     (hsb_some' : ∀ σ ∈ stateValSymBs (Ω.set id w), (S_sym' σ).isSome = Bool.true)
     (hproj_some' : ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
-      (S_sym' p.symId).isSome = Bool.true)
+      ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (hsym_env' : ∀ id' u', Ω id' = some u' → ∀ σ, u'.containsSym σ = Bool.true → S_sym' σ = S_sym σ)
     (hsym_abs' : ∀ A ∈ Ω.abs, ∀ σ, A.containsSym σ = Bool.true → S_sym' σ = S_sym σ)
     (hu_eq : ∀ u', id ≠ .unnamed u' → Ω (.unnamed u') ≠ none → uMap' u' = uMap u')
@@ -1827,7 +1832,8 @@ theorem OwnStateNestedOpen.insert_mut_borrow_symB {retiredId? : Option AbsId}
       · have hne : σ ≠ σ₀ := fun heq => hnot_sb (heq ▸ hm')
         simpa [S_sym', hne] using hsb_dom σ hm'
     have hproj_dom' : ∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
-        (S_sym' p.symId).isSome = Bool.true := fun A hA p hp hnp => by
+        ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) :=
+      fun A hA p hp hnp => by
       have hne : p.symId ≠ σ₀ := fun heq =>
         hfreshSym (.inr ⟨A, hA, by
           simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]

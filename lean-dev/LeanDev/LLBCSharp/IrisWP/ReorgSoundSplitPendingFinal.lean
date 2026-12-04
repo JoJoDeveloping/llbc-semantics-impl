@@ -588,6 +588,46 @@ private theorem mem_valAllSymBs_of_mem_pipeProjs {R : List RegionVar} :
       rcases hp with hp | hp; exact .inl (iha hp); exact .inr (ihb hp)
     | _ => simp [splitPendingByTy] at hp
 
+private theorem valHasSymBTy_of_mem_pipeProjs {R : List RegionVar} :
+    ∀ {v : Val} {τ : Ty} {σ : SymId} {τ_s : Ty},
+      SplitPendingArgOK R v τ = Bool.true →
+      AbsProj.projBorrows σ τ_s R ∈ (splitPendingByTy R v τ).2.2 →
+      valHasSymBTy σ τ_s v := by
+  intro v; induction v with
+  | lit _ | rawPtr _ _ _ | bot _ | sym _ _ | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
+    intro τ σ τ_s _ hp; cases τ <;> simp [splitPendingByTy] at hp
+  | loanMut _ _ =>
+    intro τ σ τ_s _ hp; cases τ with
+    | refMut _ _ => dsimp only [splitPendingByTy] at hp; split at hp <;> simp at hp
+    | _ => simp [splitPendingByTy] at hp
+  | symB σ' τ' =>
+    intro τ σ τ_s hsplit hp
+    simp only [SplitPendingArgOK, Bool.and_eq_true, beq_iff_eq] at hsplit
+    rcases hsplit with ⟨rfl, _⟩
+    dsimp only [splitPendingByTy] at hp; split at hp <;> simp at hp
+    obtain ⟨rfl, rfl, _⟩ := hp; exact ⟨rfl, rfl⟩
+  | left w _ ih | right w _ ih =>
+    intro τ σ τ_s hsplit hp; cases τ with
+    | sum _ _ =>
+      simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
+      simp only [splitPendingByTy] at hp; exact ih hsplit.2 hp
+    | _ => simp [splitPendingByTy] at hp
+  | borrowMut _ w ih =>
+    intro τ σ τ_s hsplit hp; cases τ with
+    | refMut _ _ =>
+      simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
+      dsimp only [splitPendingByTy] at hp; split at hp
+      · simp at hp
+      · exact ih hsplit.2 hp
+    | _ => simp [splitPendingByTy] at hp
+  | pair a b iha ihb =>
+    intro τ σ τ_s hsplit hp; cases τ with
+    | pair _ _ =>
+      simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
+      simp only [splitPendingByTy, List.mem_append] at hp
+      rcases hp with hp | hp; exact .inl (iha hsplit.1 hp); exact .inr (ihb hsplit.2 hp)
+    | _ => simp [splitPendingByTy] at hp
+
 private theorem valAllSymBs_of_lookup_symB {v u : Val} {vh : ValHole} {σ : SymId}
     (hvl : v.lookup vh = some u) (hm : σ ∈ valAllSymBs u) :
     σ ∈ valAllSymBs v := by
@@ -3640,6 +3680,7 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
      Henv, Habs, Hpool, Hsb⟩
   have hedges_wf : HandoffEdgesWF Ω edges := handoffEdgesRetiredWF_none_iff.mp hedges
   icases (BI.BigSepM.bigSepM_delete (M := StateF) hget_b).1 $$ Henv with ⟨Hid_b, Hrest⟩
+  icases OwnIdEntry.symB_shrSpineOK $$ Hid_b with ⟨%hok_rb, Hid_b⟩
   icases OwnIdEntry.open_raw $$ Hid_b with ⟨%v_b_llbc, %hv_rb, %loc_b?, ⟨%hloc_b, _, %hρ_b, %hno_b⟩, Hpt_b, Hvf_b, _⟩
   cases loc_b? with
   | none => exfalso; have := valHasNoBorrowMutAndLoans_of_lookup (hno_b rfl) hvl_b; simp [valHasNoBorrowMutAndLoans] at this
@@ -4400,7 +4441,8 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
             · simp [beq_false_of_ne hB]
         exact congrArg (fun z => _ <|> z) (hgo _ fun _ h => h)
       exact hf₃.trans (hf₂.trans hf₁)
-    have hproj_dom' : ∀ B ∈ Ω_fin.abs, ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+    have hproj_dom' : ∀ B ∈ Ω_fin.abs, ∀ p ∈ B.projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
       intro B hB p hp hnp
       obtain ⟨B₀, hB₀, _, hB_eq⟩ := hAbs_cases B hB
       rcases hB_eq with rfl | ⟨_, rfl, _⟩ | ⟨_, rfl, _⟩
@@ -4411,9 +4453,9 @@ theorem reorg_splitPendingMutBorrow_sound {hlc : HasLC} {GF : BundledGFunctors}
         · exact hproj_dom A_pipe hAp_mem p (by rw [hpending]; simp [hp]) hnp
         · exact hproj_dom A_pipe hAp_mem p (by rw [hpending]; simp [hp]) hnp
         · rcases hpipeP_props p hp with ⟨σ, τ_s, rfl, _⟩ | ⟨_, _, rfl, _⟩
-          · have hσ_gb : σ ∈ valAllSymBs v_gb := mem_valAllSymBs_of_mem_pipeProjs hp
-            have hσ_rb : σ ∈ valAllSymBs v_rb := valAllSymBs_of_lookup_symB hvl_b (by simpa [valAllSymBs] using hσ_gb)
-            exact hsb_dom σ (stateValSymBs_of_env_mem hget_b hσ_rb)
+          · have hσ_gb : valHasSymBTy σ τ_s v_gb := valHasSymBTy_of_mem_pipeProjs hsplitOK hp
+            have hσ_rb : valHasSymBTy σ τ_s v_rb := valHasSymBTy_of_lookup hvl_b (by simpa [valHasSymBTy] using hσ_gb)
+            exact hok_rb σ τ_s hσ_rb
           · cases hnp
     have hL_ext' : ∀ ℓ' ℓ_pl, L_ext ℓ' = some ℓ_pl →
         Ω_fin.containsLoan ℓ' ∧ ¬ Ω_fin.containsLoanShr ℓ' ∧ ¬ Ω_fin.containsLoanMut ℓ' ∧ L ℓ' = ℓ_pl := by

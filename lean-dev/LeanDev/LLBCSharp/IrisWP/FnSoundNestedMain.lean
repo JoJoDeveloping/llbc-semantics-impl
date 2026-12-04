@@ -1391,6 +1391,10 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
     (hlinks_clean : ∀ r ∈ (toSymbolicFunDecl fd).nestedInnerRegions,
       sortedMutThenSymProj (links r) ∧
       ∀ l ∈ links r, (∃ ℓ τ, l = .mutLoan ℓ τ ∧ τ.hasBorrows = Bool.false) ∨ ∃ σ τ, l = .symProj σ τ)
+    (hlinksOrder : ∀ ρ ∈ (toSymbolicFunDecl fd).nestedInnerRegions,
+      InternalLink.mutBeforeSymProj (links ρ) = Bool.true)
+    (hprojs_shr : ∀ A ∈ A_sig, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (hresLoan_indep₁ : ∀ ℓ v shr hv₁ hv₂, ctx₁.resLoan ℓ v shr hv₁ ⊢ ctx₁.resLoan ℓ v shr hv₂)
     (hnd_mut_ret : (muts_ret.map (fun m => L m.ℓ_ret)).Nodup)
     (hmulti_wait_dup : ∀ ρ_out ∈ (toSymbolicFunDecl fd).regions,
@@ -1400,7 +1404,6 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
       ∀ hvs, ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip (toSymbolicFunDecl fd).regions) ρ_out).getD 0) hvs ⊢
         ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip (toSymbolicFunDecl fd).regions) ρ_out).getD 0) hvs ∗
         ctx₁.remAbs ((lookupRegionAbsId? (absIds.zip (toSymbolicFunDecl fd).regions) ρ_out).getD 0) hvs)
-    (hpure_off : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false)
     (hret_noshr : (toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
     let fd_sym := toSymbolicFunDecl fd
@@ -1410,7 +1413,9 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
       | some m => ctx₁.resBor m.ℓ_ext v shr
       | none => iprop(emp)
     let resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF :=
-      retResLoanPullbackSpine ctx₁ L muts_ret
+      match fd_sym.retTy.hasShrBorrows with
+      | Bool.false => retResLoanPullbackSpine ctx₁ L muts_ret
+      | Bool.true => retResLoanPullback ctx₁ L muts_ret
     let remAbs : RegionVar → List DataVal → IProp GF := fun r hvs =>
       let id_p := (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0
       iprop(remLinksRes (GF := GF) γt L S_sym r (links r) hvs ∗ ctx₁.remAbs id_p [] ∗
@@ -1453,8 +1458,6 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
     let outerOf := outerRegionsOfInnerTys (fd_sym.params.map Prod.snd) fd_sym.retTy
     have hhasMut : fd_sym.hasMutSignature = Bool.true :=
       hasMutSignature_true_of_nestedInner_ne_nil fd_sym hne
-    have hret_noShr : fd_sym.retTy.hasShrBorrows = Bool.false :=
-      hret_noshr.elim id (fun h => absurd h (by rw [hpure_off]; decide))
     have houter_of_eq : fd_sym.outerRegionsOfInner = outerOf := by
       funext r
       dsimp only [FunDecl.outerRegionsOfInner, outerOf, outerRegionsOfInnerTys, outerRegionsOfInner]
@@ -1799,7 +1802,9 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
     let resLoanBase : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF :=
       retResLoanPullback ctx₁ L muts_ret
     let resLoan : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF :=
-      retResLoanPullbackSpine ctx₁ L muts_ret
+      match fd_sym.retTy.hasShrBorrows with
+      | Bool.false => retResLoanPullbackSpine ctx₁ L muts_ret
+      | Bool.true => retResLoanPullback ctx₁ L muts_ret
     let remAbs : RegionVar → List DataVal → IProp GF := fun r hvs =>
       let id_p := (lookupRegionAbsId? (pipeIds.zip nestedInner) r).getD 0
       iprop(remLinksRes (GF := GF) γt L S_sym r (links r) hvs ∗ ctx₁.remAbs id_p [] ∗
@@ -2190,7 +2195,38 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
               (hshr_perm_in_fn r) (hshr_perm_out_fn r)
               hreq_le_r hout_sum_r hLS_ret hnd_ret hLS_ext hnd_ext hdisj_ri
               (hret_b.projLoans_len r) (by rw [← hparam_split_mut]; exact hb.projBorrows_len r)
-              hdisj_A_shr_r hcls_cov_r (fun h => absurd h (by rw [hpure_off]; decide)) $$ [Hmain_abs Hhd_pool]
+              hdisj_A_shr_r hcls_cov_r (fun _ => by
+                refine absProjShrInputs_symProjLinks_intro fun σ τ hsym_m => ?_
+                have hmem_links : InternalLink.symProj σ τ ∈ links r := by
+                  rw [hls_eq]; exact List.mem_append_right _ hsym_m
+                have hno_τ : τ.hasShrBorrows = Bool.false := by
+                  have go : ∀ ls : List InternalLink, InternalLink.mutBeforeSymProj ls = Bool.true →
+                      InternalLink.symProj σ τ ∈ ls → τ.hasShrBorrows = Bool.false := by
+                    intro ls hord hm
+                    induction ls with
+                    | nil => cases hm
+                    | cons l rest ih =>
+                      cases l with
+                      | mutLoan _ _ =>
+                        simp only [InternalLink.mutBeforeSymProj, Bool.and_eq_true] at hord
+                        rcases List.mem_cons.mp hm with h1 | h2
+                        · cases h1
+                        · exact ih hord.2 h2
+                      | symProj σ' τ' =>
+                        simp only [InternalLink.mutBeforeSymProj, Bool.and_eq_true, Bool.not_eq_true',
+                          List.all_eq_true] at hord
+                        rcases List.mem_cons.mp hm with h1 | h2
+                        · cases h1; exact hord.1
+                        · have h3 := hord.2 (.symProj σ τ) h2
+                          simpa [Bool.not_eq_true'] using h3
+                      | pendingMut _ _ => simp [InternalLink.mutBeforeSymProj] at hord
+                  exact go (links r) (hlinksOrder r hr_ni) hmem_links
+                have hp_mem : AbsProj.projLoans σ τ [r] ∈
+                    (mainRegAbsM nestedInner fd_sym.regions absIds_i pipeIds A_out_ret_main A_ext links r).projs := by
+                  dsimp only [mainRegAbsM]
+                  exact List.mem_append_right _ (List.mem_flatMap.mpr ⟨.symProj σ τ, hmem_links, by simp [InternalLink.mainProjs]⟩)
+                obtain ⟨sr, hS, hsp⟩ := hprojs_shr _ (hregion_mem_build hr_mem).1 (.projLoans σ τ [r]) hp_mem rfl
+                exact ⟨sr, hS, hno_τ, hsp hno_τ⟩) $$ [Hmain_abs Hhd_pool]
             · isplitl [Hmain_abs]; · iexact Hmain_abs
               · iexact Hhd_pool
             icases Hmain_res with ⟨%b_m, %hb_m, Hmain_c⟩
@@ -2407,26 +2443,34 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
               · iexact Hhd_pool
             icases Houter_res with ⟨%b_m, %hb_m, Houter_c⟩
             iexists b_m; isplitl []; · ipureintro; exact hb_m
-            have hnoShr_r : ∀ p ∈ llbcLoansAt r fd_sym.retTy v_ret_llbc,
-                isNestedMutSlot p.2 = Bool.true → p.2.hasShrBorrows = Bool.false :=
-              fun p hp _ => hasShrBorrows_false_llbcLoansAt hret_noShr hp
-            have hloans_mem_r : ∀ p ∈ llbcLoansAt r fd_sym.retTy v_ret_llbc,
-                ∃ m ∈ muts_ret, L m.ℓ_ret = p.1 ∧ m.τ = p.2 := by
-              intro p hp
-              rw [hret_b.mut_llbc r] at hp
-              obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
-              exact ⟨m, (List.mem_filter.mp hm).1, rfl, rfl⟩
             have hkp_r : llbcBorrowsOutKPListAtNested r fd_sym.paramKeyPreserving 0 fd_sym.params i.arg_llbcs =
                 ((fd_sym.params.zip i.arg_llbcs).flatMap fun q => llbcLoansAt r q.1.2 q.2).map
                   fun x => (x.1, x.2, (none : Option (LLBC.Val × ShrList))) := by
               change llbcBorrowsOutKPListAtNested r [] 0 fd_sym.params i.arg_llbcs = _
               exact llbcBorrowsOutKPListAtNested_eq_map_none r (by simpa [fd_sym] using hlen_llbcs)
-            dsimp only [outerInterpM]
-            rw [hkp_r, houter_of_eq]
-            iapply (concreteAbsInterpOuterNestedG_pureShr_lift_ns hshr_pure)
-            iapply (concreteAbsInterpOuterNestedG_normalizeBackIn_ns hret_b.ty_match rfl rfl)
-            iapply (concreteAbsInterpOuterNestedG_add_shrSpineOK hnd_mut_ret hnoShr_r hloans_mem_r)
-            iexact Houter_c
+            cases hret_b_sh : fd_sym.retTy.hasShrBorrows with
+            | false =>
+              have hnoShr_r : ∀ p ∈ llbcLoansAt r fd_sym.retTy v_ret_llbc,
+                  isNestedMutSlot p.2 = Bool.true → p.2.hasShrBorrows = Bool.false :=
+                fun p hp _ => hasShrBorrows_false_llbcLoansAt hret_b_sh hp
+              have hloans_mem_r : ∀ p ∈ llbcLoansAt r fd_sym.retTy v_ret_llbc,
+                  ∃ m ∈ muts_ret, L m.ℓ_ret = p.1 ∧ m.τ = p.2 := by
+                intro p hp
+                rw [hret_b.mut_llbc r] at hp
+                obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
+                exact ⟨m, (List.mem_filter.mp hm).1, rfl, rfl⟩
+              dsimp only [outerInterpM, resLoan]
+              rw [hkp_r, houter_of_eq, hret_b_sh]
+              iapply (concreteAbsInterpOuterNestedG_pureShr_lift_ns hshr_pure)
+              iapply (concreteAbsInterpOuterNestedG_normalizeBackIn_ns hret_b.ty_match rfl rfl)
+              iapply (concreteAbsInterpOuterNestedG_add_shrSpineOK hnd_mut_ret hnoShr_r hloans_mem_r)
+              iexact Houter_c
+            | true =>
+              dsimp only [outerInterpM, resLoan]
+              rw [hkp_r, houter_of_eq, hret_b_sh]
+              iapply (concreteAbsInterpOuterNestedG_pureShr_lift_ns hshr_pure)
+              iapply (concreteAbsInterpOuterNestedG_normalizeBackIn_ns hret_b.ty_match rfl rfl)
+              iexact Houter_c
         · iexact Htl
     ihave Hpass1_res := hpass1 (absIds_i.zip fd_sym.regions) (fun _ h => h) $$ [Habs Hpools]
     · isplitl [Habs]; · iexact Habs
@@ -2683,35 +2727,6 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
               rwa [hid_eq'] at hct)
             (hctx_childTys _ hpipe_mem) hchild_extract $$ Hpipe_abs
           icases Hpipe_res with ⟨%b_p, %hb_p, Hpipe_c⟩
-          have hpend_noShr : ∀ p ∈ llbcNestedPendingBorrowsAt r fd_sym.retTy v_ret_llbc,
-              p.2.hasShrBorrows = Bool.false := by
-            intro p hp
-            rw [hret_b.pipe_llbc_eq r] at hp
-            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
-            have hm_ret := (List.mem_filter.mp hm).1
-            have hmem_ll : (L m.ℓ_ret, m.τ) ∈ llbcLoansAt m.ρ fd_sym.retTy v_ret_llbc := by
-              rw [hret_b.mut_llbc m.ρ]
-              exact List.mem_map.mpr ⟨m, List.mem_filter.mpr ⟨hm_ret, beq_self_eq_true m.ρ⟩, rfl⟩
-            exact hasShrBorrows_false_llbcLoansAt hret_noShr hmem_ll
-          have hpend_spine : ∀ p ∈ llbcNestedPendingBorrowsAt r fd_sym.retTy v_ret_llbc,
-              ∀ v shr hv, resLoan p.1 v shr hv ⊢ ⌜ShrSpineOK p.2 v = Bool.true⌝ := by
-            intro p hp v shr hv
-            rw [hret_b.pipe_llbc_eq r] at hp
-            obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
-            obtain ⟨hm_ret, hmf⟩ := List.mem_filter.mp hm
-            have hnest_m : isNestedMutSlot m.τ = Bool.true := (Bool.and_eq_true _ _ ▸ hmf).1
-            dsimp only [resLoan, retResLoanPullbackSpine]
-            iintro ⟨%m', %⟨hm', hL', hsp'⟩, _⟩
-            obtain ⟨k₁, hk₁, rfl⟩ := List.getElem_of_mem hm'
-            obtain ⟨k₂, hk₂, rfl⟩ := List.getElem_of_mem hm_ret
-            have hk_eq : k₁ = k₂ := by
-              have h1 : k₁ < (muts_ret.map fun m => L m.ℓ_ret).length := by simpa using hk₁
-              have h2 : k₂ < (muts_ret.map fun m => L m.ℓ_ret).length := by simpa using hk₂
-              have h3 : (muts_ret.map fun m => L m.ℓ_ret)[k₁]'h1 = (muts_ret.map fun m => L m.ℓ_ret)[k₂]'h2 := by
-                rw [List.getElem_map, List.getElem_map]; exact hL'
-              exact hnd_mut_ret.getElem_inj.mp h3
-            subst hk_eq
-            ipureintro; exact hsp' hnest_m
           irevert Hpipe_c
           rw [show fd_sym.pipeInPendLenAt r =
             ((fd_sym.params.map Prod.snd).flatMap (Ty.nestedMutInnerDataTysAt r)).length from rfl]
@@ -2741,8 +2756,43 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
                     outs.take (fd_sym.remSlotTysFor r).length))).symm
           rw [hpipe_wrap_eq]
           iintro Hpipe_c
-          ihave Hpipe_c' := (concreteAbsInterpPipeG_lift_pureShr_noShr retResLoanPullbackSpine_to_pullback
-            (.inr ⟨hpend_noShr, hpend_spine⟩)) $$ Hpipe_c
+          ihave Hpipe_c' := (concreteAbsInterpPipeG_lift_pureShr_noShr (resLoan' := resLoan)
+            (fun ℓ v shr hv => by
+              cases hret_b_sh : fd_sym.retTy.hasShrBorrows
+              · dsimp only [resLoan]; rw [hret_b_sh]
+                exact retResLoanPullbackSpine_to_pullback ℓ v shr hv
+              · dsimp only [resLoan]; rw [hret_b_sh])
+            (by
+              cases hret_b_sh : fd_sym.retTy.hasShrBorrows
+              · right
+                refine ⟨?_, ?_⟩
+                · intro p hp
+                  rw [hret_b.pipe_llbc_eq r] at hp
+                  obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
+                  have hm_ret := (List.mem_filter.mp hm).1
+                  have hmem_ll : (L m.ℓ_ret, m.τ) ∈ llbcLoansAt m.ρ fd_sym.retTy v_ret_llbc := by
+                    rw [hret_b.mut_llbc m.ρ]
+                    exact List.mem_map.mpr ⟨m, List.mem_filter.mpr ⟨hm_ret, beq_self_eq_true m.ρ⟩, rfl⟩
+                  exact hasShrBorrows_false_llbcLoansAt hret_b_sh hmem_ll
+                · intro p hp v shr hv
+                  rw [hret_b.pipe_llbc_eq r] at hp
+                  obtain ⟨m, hm, rfl⟩ := List.mem_map.mp hp
+                  obtain ⟨hm_ret, hmf⟩ := List.mem_filter.mp hm
+                  have hnest_m : isNestedMutSlot m.τ = Bool.true := (Bool.and_eq_true _ _ ▸ hmf).1
+                  dsimp only [resLoan]; rw [hret_b_sh]; dsimp only [retResLoanPullbackSpine]
+                  iintro ⟨%m', %⟨hm', hL', hsp'⟩, _⟩
+                  obtain ⟨k₁, hk₁, rfl⟩ := List.getElem_of_mem hm'
+                  obtain ⟨k₂, hk₂, rfl⟩ := List.getElem_of_mem hm_ret
+                  have hk_eq : k₁ = k₂ := by
+                    have h1 : k₁ < (muts_ret.map fun m => L m.ℓ_ret).length := by simpa using hk₁
+                    have h2 : k₂ < (muts_ret.map fun m => L m.ℓ_ret).length := by simpa using hk₂
+                    have h3 : (muts_ret.map fun m => L m.ℓ_ret)[k₁]'h1 = (muts_ret.map fun m => L m.ℓ_ret)[k₂]'h2 := by
+                      rw [List.getElem_map, List.getElem_map]; exact hL'
+                    exact hnd_mut_ret.getElem_inj.mp h3
+                  subst hk_eq
+                  ipureintro; exact hsp' hnest_m
+              · left
+                exact hret_noshr.elim (fun h => absurd (h.symm.trans hret_b_sh) (by decide)) id)) $$ Hpipe_c
           iexists (b_p :: b_m :: bs_tl)
           isplitl []
           · ipureintro
@@ -3833,7 +3883,6 @@ theorem finalSym_mkNested_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.Th
     (hlinks_clean : ∀ r ∈ (toSymbolicFunDecl fd).nestedInnerRegions,
       sortedMutThenSymProj (links r) ∧
       ∀ l ∈ links r, (∃ ℓ τ, l = .mutLoan ℓ τ ∧ τ.hasBorrows = Bool.false) ∨ ∃ σ τ, l = .symProj σ τ)
-    (hpure_off : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false)
     (hret_noshr : (toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
     ⊢@{IProp GF}
@@ -3930,7 +3979,7 @@ theorem finalSym_mkNested_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.Th
     ⟨%bvs, %v_ret_llbc, %hv_ret, %L, %S, %S_sym, %fracsAbsReq, %fracsAbsOut, %f_pool, %ls_pool,
       %edges, %shrRets, %muts_ret, %shrs_ret, %symBs_ret, %nestedSymBs_ret,
       %⟨hbvs_fst, hsym_ctx, hret_b, hls_pool_nd, hls_pool_cov, hreq_le, hshr_out_sum,
-        hL_agree, hS_agree, hedges_wf, hfrac_out_cov, hret_cond, hret_pmut, hret_pshr, hchildTys⟩,
+        hL_agree, hS_agree, hedges_wf, hfrac_out_cov, hret_cond, hret_pmut, hret_pshr, hchildTys, hprojs_shr⟩,
       Hbvs, Hret_pt, Hraw_ret, Hpool, Habs⟩
   have hret_sz_eq : fd_sym.retTy.sizeof = fd.retTy.sizeof := by
     dsimp only [fd_sym, toSymbolicFunDecl]
@@ -3948,8 +3997,8 @@ theorem finalSym_mkNested_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.Th
     hlinksValid hlinkTys hA_sig_eq hnodupReg hregs_p hregs_r hws2 hb hA_ext_pipe_eq hmut_pl_nodup
     hpmut_ext hpshr_ext hsym_ctx hret_b hls_pool_nd hls_pool_cov hreq_le hshr_out_sum hL_agree
     hS_agree hedges_wf hfrac_out_cov hret_pmut hret_pshr hchildTys hshr_pure
-    hlinks_outer_nil houter_subsingleton hlinks_clean
-    (hctx_univ ctx₁ _ hctx₁).hresLoan_indep hnd_mut_ret hmulti_wait_dup hpure_off hret_noshr) $$
+    hlinks_outer_nil houter_subsingleton hlinks_clean hlinksOrder hprojs_shr
+    (hctx_univ ctx₁ _ hctx₁).hresLoan_indep hnd_mut_ret hmulti_wait_dup hret_noshr) $$
     [Habs Hpool] with ⟨%backs, %⟨hlen_b, hlook_b, hlen_adapt⟩, Hconcs⟩
   · isplitl [Habs]; · iexact Habs
     · iexact Hpool
@@ -3988,14 +4037,20 @@ theorem finalSym_mkNested_exit_to_funSpecPostNested {hlc : HasLC} {γt : LLBC.Th
     | some m => ctx₁.resBor m.ℓ_ext v shr
     | none => iprop(emp)
   let resLoan' : LLBC.Loan → LLBC.Val → ShrList → DataVal → IProp GF :=
-    retResLoanPullbackSpine ctx₁ L muts_ret
+    match fd_sym.retTy.hasShrBorrows with
+    | Bool.false => retResLoanPullbackSpine ctx₁ L muts_ret
+    | Bool.true => retResLoanPullback ctx₁ L muts_ret
   iexists v_ret_llbc, hv_ret, (normalizeFinalBacksNested fd_sym backs_adapt), shrRets, resBor', resLoan', _, _
   isplitl []
   · ipureintro
     refine ⟨hlen_vs_ret.trans hret_sz_eq.symm, hret_b.ty_match.isLLBC, hret_b.ty_match.hasOuterLoan_false,
       hret_b.ty_match.sizeof_eq, hret_b.ty_match, ?_, hret_b.shr_match, ?_, ?_⟩
     · rw [hnorm_len, hlen_b, hhasMut, hni_eq]
-    · exact retResLoanPullbackSpine_indep (hctx_univ ctx₁ _ hctx₁).hresLoan_indep
+    · cases hret_b_sh : fd_sym.retTy.hasShrBorrows
+      · dsimp only [resLoan']; rw [hret_b_sh]
+        exact retResLoanPullbackSpine_indep (hctx_univ ctx₁ _ hctx₁).hresLoan_indep
+      · dsimp only [resLoan']; rw [hret_b_sh]
+        exact retResLoanPullback_indep (hctx_univ ctx₁ _ hctx₁).hresLoan_indep
     · intro ℓ v shr
       dsimp only [resBor']
       cases (muts.filter fun m => isNestedMutSlot m.τ).find? (fun m => m.ℓ_pl == ℓ) with
@@ -4552,7 +4607,6 @@ theorem fn_body_sound_sym_nested_gen {hlc : HasLC} {γt : LLBC.ThreadId}
       (toSymbolicFunDecl fd).body.noEmitBackCalls prog = Bool.true)
     (hpure_or_noshr : (toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true)
-    (hpure_off : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false)
     (hret_noshr : (toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
     ⊢@{IProp GF}
@@ -4701,7 +4755,7 @@ theorem fn_body_sound_sym_nested_gen {hlc : HasLC} {γt : LLBC.ThreadId}
               hpipe₀ hret₀ hret' hlinksValid hlinkTys hlinksOrder hA_sig_eq rfl hsrel
               hb hmut_pl_nodup hpmut_ext hpshr_ext hb_len_f hl_loc_len_f
               hsub hrwf'' hctx'' hshr_pure houter_links houter_subsingleton hlinks_clean
-              hpure_off hret_noshr) $$ Hfr Hwp
+              hret_noshr) $$ Hfr Hwp
     have Hstmt := hstmt (γt := γt) (st := st) (qTargets := shrExtFullFold paramShrs.flatten)
       (L_ext := initLoanExt muts paramShrs.flatten) (S_ext := initShrExt paramShrs.flatten)
       (S_sym_ext := initExtSymCtx symBs) (ctx := ctx₀)
@@ -4773,7 +4827,6 @@ theorem fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
       (toSymbolicFunDecl fd).body.noEmitBackCalls prog = Bool.true)
     (hpure_or_noshr : (toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true)
-    (hpure_off : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false)
     (hret_noshr : (toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
     ⊢@{IProp GF}
@@ -4795,7 +4848,7 @@ theorem fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
             (PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd).body))
           st E (funSpecPostNested γt E i) :=
   fn_body_sound_sym_nested_gen hsub hstateRel hstmt (fun _ _ h => h) (fun h _ _ _ => h)
-    hregs_prog hws2_prog hi_fd hfind_sem hne hbc hnoEmit hpure_or_noshr hpure_off hret_noshr
+    hregs_prog hws2_prog hi_fd hfind_sem hne hbc hnoEmit hpure_or_noshr hret_noshr
 
 end Stage1bTopLevel
 

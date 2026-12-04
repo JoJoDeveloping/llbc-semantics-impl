@@ -247,7 +247,6 @@ private theorem swapInnerLinkedProg_safeFnBodySound :
         simp [swapInnerLinkedProg, LinkedProgNested.toSymbolicProg]
       rw [hsym]
       exact borrowChecksSafe_of_symbolic_nested swapInnerProg_borrow_checks d hd)
-    (by decide)
 
 /-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_swap_inner` (`11`). -/
 theorem main_swap_inner_adequate :
@@ -282,7 +281,6 @@ private theorem reborPairSetLinkedProg_safeFnBodySound :
         simp [reborPairSetLinkedProg, LinkedProgNested.toSymbolicProg]
       rw [hsym]
       exact borrowChecksSafe_of_symbolic_nested reborPairSetProg_borrow_checks d hd)
-    (by decide)
 
 /-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_rebor_pair_set` (`120`). -/
 theorem main_rebor_pair_set_adequate :
@@ -317,7 +315,6 @@ private theorem joinNestedMutLinkedProg_safeFnBodySound :
         simp [joinNestedMutLinkedProg, LinkedProgNested.toSymbolicProg]
       rw [hsym]
       exact borrowChecksSafe_of_symbolic_sem joinNestedMutProg_borrow_checks d hd)
-    (by decide)
 
 /-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for
     `main_join_nested_mut c` (`20`). -/
@@ -419,7 +416,6 @@ private theorem boxLeakLinkedProg_safeFnBodySound :
     boxLeakLinkedProg_wellFormed.2.1
     (by decide)
     boxLeakLinkedProg_borrow_checks
-    (by decide)
 
 /-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_leak` (`11`). -/
 theorem main_leak_adequate :
@@ -486,7 +482,6 @@ private theorem idNestedLinkedProg_safeFnBodySound :
         simp [idNestedLinkedProg, LinkedProgNested.toSymbolicProg]
       rw [hsym]
       exact borrowChecksSafe_of_symbolic_nested idNestedProg_borrow_checks d hd)
-    (by decide)
 
 /-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_id_nested` (`40`). -/
 theorem main_id_nested_adequate :
@@ -521,7 +516,6 @@ private theorem reborPairSwapTupleLinkedProg_safeFnBodySound :
         simp [reborPairSwapTupleLinkedProg, LinkedProgNested.toSymbolicProg]
       rw [hsym]
       exact borrowChecksSafe_of_symbolic_nested reborPairSwapTupleProg_borrow_checks d hd)
-    (by decide)
 
 /-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_rebor_pair_swap_tuple` (`32`). -/
 theorem main_rebor_pair_swap_tuple_adequate :

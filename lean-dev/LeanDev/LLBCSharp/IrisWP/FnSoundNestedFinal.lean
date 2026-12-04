@@ -2529,7 +2529,16 @@ theorem initSym_mkNested_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC
       simp only [RegionAbs.containsLoanShr, RegionAbs.containsLoanMut, hvb, List.any_append, Bool.or_eq_false_iff, List.any_eq_false]
       exact ⟨⟨fun w hw => by rw [(hno_ext w hw).1]; simp, fun w hw => by rw [(hno_out w hw).1]; simp⟩,
              ⟨fun w hw => by rw [(hno_ext w hw).2]; simp, fun w hw => by rw [(hno_out w hw).2]; simp⟩⟩
-  have hprojs_some : ∀ A ∈ A_in, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+  have hprojs_some : ∀ A ∈ A_in, ∀ p ∈ A.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
+    have hb_ok : ∀ b : InitSymBLeaf, b.τ.hasShrBorrows = Bool.false →
+        ShrSpineOK b.τ b.real.lv = Bool.true := fun b hno => by
+      have hwf := b.real_wf
+      cases hreal : b.real with
+      | owned lv shrOrig =>
+        rw [hreal] at hwf; exact ShrSpineOK_of_SymTyMatchesOwn hwf.1 hno
+      | shared u_pl shrOrig =>
+        rw [hreal] at hwf; exact ShrSpineOK_of_SymTyMatchesShr hwf.2.2.2.1 hno
     intro A hA p hp_m hp_np
     rw [hA_in] at hA
     rcases buildNestedAbsList_mem_cases hA with ⟨r, _, _, _, _, hpa⟩ | ⟨r, _, _, _, hpa⟩
@@ -2542,9 +2551,9 @@ theorem initSym_mkNested_entry_sound {hlc : HasLC} {GF : BundledGFunctors} [LLBC
       · rw [hb.ext_projs_eq r] at h_e; obtain ⟨b, hb_f, rfl⟩ := List.mem_map.mp h_e
         have hb_mem := (List.mem_filter.mp hb_f).1
         have hb_own : b.isOwned = Bool.true := ((Bool.and_eq_true _ _).mp (List.mem_filter.mp hb_f).2).1
-        simp [AbsProj.symId, hS_ext b hb_mem hb_own]
+        exact ⟨b.real, hS_ext b hb_mem hb_own, hb_ok b⟩
       · rw [hb.out_projs_eq r] at h_o; obtain ⟨b, hb_f, rfl⟩ := List.mem_map.mp h_o
-        simp [AbsProj.symId, hS_param b (List.mem_filter.mp hb_f).1]
+        exact ⟨b.real, hS_param b (List.mem_filter.mp hb_f).1, hb_ok b⟩
   have hA_symB_ex : ∀ σ ∈ A_in.flatMap (fun A => A.vals.flatMap valAllSymBs),
       ∃ u, S_sym σ = some (.shared u []) := by
     intro σ hσ
@@ -3910,7 +3919,9 @@ theorem finalSym_nested_env_ret_extract {hlc : HasLC} {GF : BundledGFunctors}
                   (adtShrSlotsAt r fd_sym.retTy v_ret_llbc ++
                     llbcNestedAdtShrSlotsAt r fd_sym.retTy v_ret_llbc) ⊢
                 absProjShrInputs γt S_sym (A_out_ret_main r).2)) ∧
-            (∀ B ∈ A_sig, ctx₁.childTys B.absId = B.childOutTys)⌝ ∗
+            (∀ B ∈ A_sig, ctx₁.childTys B.absId = B.childOutTys) ∧
+            (∀ A ∈ A_sig, ∀ p ∈ A.projs, p.isPending = Bool.false →
+              ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))⌝ ∗
           PL.Iris.ownBlocks bvs ∗ (retBlock ↦var[γt] v_ret_llbc) ∗
           rawShrTokBag γt (shrRets.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
           shrTokBag γt L S f_pool ls_pool ∗
@@ -3959,7 +3970,7 @@ theorem finalSym_nested_env_ret_extract {hlc : HasLC} {GF : BundledGFunctors}
   icases unregister_bot_vars_bMap_ns hlen_pl_blk hnd_pl hget_vars hb_vars hrwf₁.uniqueLoanShr $$ Hst₁
     with ⟨%vs_llbc, ⟨%hlen_vs, %hloan_vs⟩, Hbvars, Hst_rem⟩
   unfold OwnStateNested
-  icases Hst_rem with ⟨%edges, ⟨⟨_, _, _, _, %hls_nd, %hcov_pool, _, _, %hshr_a, %hqt, _, _, _, %hL_ext, %hS_ext_map, %hchildTys_rem, _⟩,
+  icases Hst_rem with ⟨%edges, ⟨⟨_, _, _, %hprojs_shr, %hls_nd, %hcov_pool, _, _, %hshr_a, %hqt, _, _, _, %hL_ext, %hS_ext_map, %hchildTys_rem, _⟩,
       %hedges⟩, Henv_rem, Habs_rem, Hpool, Hsb_rem⟩
   imod (LLBCSharp.IrisWP.llbcThread_unregister_blocks (paramBlocks ++ localBlocks') vs_llbc hlen_vs hloan_vs) $$
     Hbvars with ⟨%bvs, %hbvs_fst, Hbvs, _⟩
@@ -4059,7 +4070,8 @@ theorem finalSym_nested_env_ret_extract {hlc : HasLC} {GF : BundledGFunctors}
       fun ℓ us hSe => (hS_ext_map ℓ us hSe).2,
       hedges',
       hfout_dom, hret_cond, hret_mut, hret_shr,
-      fun B hB => hchildTys_rem B (by rw [habs_rem, FunDecl.finalSymState_abs]; exact hB)⟩
+      fun B hB => hchildTys_rem B (by rw [habs_rem, FunDecl.finalSymState_abs]; exact hB),
+      fun A hA => hprojs_shr A (by rw [habs_rem, FunDecl.finalSymState_abs]; exact hA)⟩
     · intro ℓ A hA hc
       have hle := hshr_a ℓ A (by simpa [habs_rem, FunDecl.finalSymState_abs] using hA) hc
       have hft := hft_eq ℓ

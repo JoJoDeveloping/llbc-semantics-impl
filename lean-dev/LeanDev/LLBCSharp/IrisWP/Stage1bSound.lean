@@ -506,7 +506,6 @@ theorem stage1b_fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
       (toSymbolicFunDecl fd).body.noEmitBackCalls prog = Bool.true)
     (hpure_or_noshr : (toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true)
-    (hpure_off : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false)
     (hret_noshr : (toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
     ⊢@{IProp GF}
@@ -531,7 +530,7 @@ theorem stage1b_fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
     (stage1b_stateRel_inv GF Eff)
     (stage1b_stmt_inv GF Eff prog hprog_wf)
     (fun fn fd' hf => (hprog_wf fn fd' hf).1)
-    hws2_prog hi_fd hfind_sem hne hbc hnoEmit hpure_or_noshr hpure_off hret_noshr
+    hws2_prog hi_fd hfind_sem hne hbc hnoEmit hpure_or_noshr hret_noshr
 
 end Stage1bAssembly
 

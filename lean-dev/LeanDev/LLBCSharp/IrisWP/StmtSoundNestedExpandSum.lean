@@ -1517,10 +1517,13 @@ private theorem ownStateNested_pure_expandSymSum_branch {isLeft : Bool}
       (if isLeft then SymTyMatchesShr τ₀ sub_llbc sub_hv else SymTyMatchesShr τ₁ sub_llbc sub_hv) ∧
       (if isLeft then other_llbc_ty.sizeof = τ₁.sizeof else other_llbc_ty.sizeof = τ₀.sizeof) ∧
       SymShrTokMatch shrOrig (if isLeft then symShrLeaves τ₀ sub_llbc sub_hv else symShrLeaves τ₁ sub_llbc sub_hv))
+    (hsp_sub : (if isLeft then τ₀ else τ₁).hasShrBorrows = Bool.false →
+      ShrSpineOK (if isLeft then τ₀ else τ₁) sub_llbc = Bool.true)
     (h_inv : (Ω.abs.map RegionAbs.absId).Nodup ∧
       (stateValSymBs Ω).Nodup ∧
       (∀ σ ∈ stateValSymBs Ω, (S_sym σ).isSome = Bool.true) ∧
-      (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true) ∧
+      (∀ A ∈ Ω.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
       ls_pool.Nodup ∧
       (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
       (∀ ℓ, Ω.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) ∧
@@ -1554,7 +1557,8 @@ private theorem ownStateNested_pure_expandSymSum_branch {isLeft : Bool}
     ((Ω'.abs.map RegionAbs.absId).Nodup ∧
       (stateValSymBs Ω').Nodup ∧
       (∀ σ ∈ stateValSymBs Ω', (S_sym' σ).isSome = Bool.true) ∧
-      (∀ A ∈ Ω'.abs, ∀ p ∈ A.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true) ∧
+      (∀ A ∈ Ω'.abs, ∀ p ∈ A.projs, p.isPending = Bool.false →
+        ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) ∧
       ls_pool.Nodup ∧
       (∀ ℓ, (f_pool ℓ).isSome = Bool.true → ℓ ∈ ls_pool) ∧
       (∀ ℓ, Ω'.containsLoanShr ℓ → optFracIsPos (f_pool ℓ)) ∧
@@ -1758,7 +1762,8 @@ private theorem ownStateNested_pure_expandSymSum_branch {isLeft : Bool}
     rcases hor with rfl | hm_Ω
     · simp [hS_new_def]
     · rw [hS_old_all σ' (fun hfr => hfr (stateContainsSym_of_mem_stateValSymBs' hm_Ω))]; exact hsb_dom σ' hm_Ω
-  have hproj_dom' : ∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true := by
+  have hproj_dom' : ∀ B' ∈ Ω'.abs, ∀ p ∈ B'.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
     intro B' hB' p hp hnp
     rw [hexp_abs] at hB'; obtain ⟨B₁, hB₁, rfl⟩ := List.mem_map.mp hB'
     have hB₀_orig : ∃ B₀ ∈ Ω.abs, B₁.projs = B₀.projs := by
@@ -1774,7 +1779,8 @@ private theorem ownStateNested_pure_expandSymSum_branch {isLeft : Bool}
         simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
         exact .inr ⟨p₀, hp₀, (AbsProj.containsSym_iff_symId_of_not_pending hnp₀).mpr rfl⟩⟩)
     dsimp only [stepFn] at hp; rw [hpeq, List.mem_flatMap] at hp; obtain ⟨p₀, hp₀, hp_in⟩ := hp
-    have hkeep (hp₀_np : p₀.isPending = Bool.false) : (S_sym' p₀.symId).isSome = Bool.true := by
+    have hkeep (hp₀_np : p₀.isPending = Bool.false) :
+        ∃ sr, S_sym' p₀.symId = some sr ∧ (p₀.ty.hasShrBorrows = Bool.false → ShrSpineOK p₀.ty sr.lv = Bool.true) := by
       rw [hS_old_all _ (hnot_fresh _ hp₀ hp₀_np)]; exact hproj_dom B₀ hB₀ _ hp₀ hp₀_np
     cases p₀ with
     | projLoans s t R_p =>
@@ -1784,7 +1790,21 @@ private theorem ownStateNested_pure_expandSymSum_branch {isLeft : Bool}
         by_cases hs : (s == σ) = true
         · simp only [hs, ↓reduceIte] at hp_in
           by_cases hreg : Ty.containsAnyRegion R_p (if isLeft then a else b) = true
-          · simp only [hreg, ↓reduceIte, List.mem_singleton] at hp_in; subst hp_in; simp [AbsProj.symId, hS_new_def]
+          · simp only [hreg, ↓reduceIte, List.mem_singleton] at hp_in; subst hp_in
+            simp only [beq_iff_eq] at hs; subst hs
+            have hsymB_s : StateSymBType Ω s (.sum τ₀ τ₁) :=
+              .inl (stateContainsSymBWithTy_of_lookup hlook (by simp [valContainsSymBWithTy]))
+            have heq_ab := hwf.projWF.projLoansEqUpToRegions B₀ hB₀ s (.sum τ₀ τ₁) hsymB_s (.sum a b) R_p hp₀
+            cases heq_ab with | sum heq₀ heq₁ =>
+            simp only [AbsProj.symId, AbsProj.ty, hS_new_def, SymCtx.put, beq_self_eq_true, ↓reduceIte]
+            refine ⟨_, rfl, fun hno => ?_⟩
+            cases isLeft
+            · simp only [Bool.false_eq_true, ↓reduceIte] at hno hsp_sub ⊢
+              rw [shrSpineOK_eq_of_eqUpToRegions heq₁]
+              cases isOwn <;> exact hsp_sub (by rw [← hasShrBorrows_eq_of_eqUpToRegions heq₁]; exact hno)
+            · simp only [↓reduceIte] at hno hsp_sub ⊢
+              rw [shrSpineOK_eq_of_eqUpToRegions heq₀]
+              cases isOwn <;> exact hsp_sub (by rw [← hasShrBorrows_eq_of_eqUpToRegions heq₀]; exact hno)
           · simp [hreg] at hp_in
         · simp only [hs, Bool.false_eq_true, ↓reduceIte, List.mem_singleton] at hp_in; subst hp_in; exact hkeep rfl
       | _ => simp only [expandSumProjStep_es, List.mem_singleton] at hp_in; subst hp_in; exact hkeep rfl
@@ -2643,6 +2663,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
            else .shared (.right sub_llbc other_llbc_ty) shrOrig)) ∧
        ρ.vars.lookup? (.sym σ) = some (if isLeft then .inl sub_hv else .inr sub_hv) ∧
        DataValHasTy sub_hv (eraseTyData (if isLeft then τ₀ else τ₁)) ∧
+       ((if isLeft then τ₀ else τ₁).hasShrBorrows = Bool.false → ShrSpineOK (if isLeft then τ₀ else τ₁) sub_llbc = Bool.true) ∧
        (h.insideSharedValue = Bool.true →
          isOwn = Bool.false ∧
          (if isLeft then SymTyMatchesShr τ₀ sub_llbc sub_hv else SymTyMatchesShr τ₁ sub_llbc sub_hv) ∧
@@ -2699,7 +2720,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
         icases (symRawShrBagOf_erase_acc (GF := GF) (γt := γt) hσ_mem hsb_nd hS_σ).mp $$ Hsb with ⟨Htok_σ, Hsb_rem⟩
         ihave Htok₀ : symRawShrTokBag γt shrOrig $$ [Htok_σ]; · istop; dsimp only [SymReal.shrOrig]; exact .rfl
         iexists Bool.true, v₀, τ₁_llbc, hv₀, shrOrig, Bool.true
-        isplitl []; · ipureintro; exact ⟨hS_σ, hρ_σ, hm₀.valHasType, fun hc => by cases hc⟩
+        isplitl []; · ipureintro; exact ⟨hS_σ, hρ_σ, hm₀.valHasType, fun hno => ShrSpineOK_of_SymTyMatchesOwn hm₀ hno, fun hc => by cases hc⟩
         simp only [↓reduceIte]
         have h_step := expandSymSum_own_branch_step (isLeft := Bool.true)
           (M := M) (L := L) (S := S) (uMap := uMap) (bMap := bMap)
@@ -2713,7 +2734,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
         icases (symRawShrBagOf_erase_acc (GF := GF) (γt := γt) hσ_mem hsb_nd hS_σ).mp $$ Hsb with ⟨Htok_σ, Hsb_rem⟩
         ihave Htok₁ : symRawShrTokBag γt shrOrig $$ [Htok_σ]; · istop; dsimp only [SymReal.shrOrig]; exact .rfl
         iexists Bool.false, v₁, τ₀_llbc, hv₁, shrOrig, Bool.true
-        isplitl []; · ipureintro; exact ⟨hS_σ, hρ_σ, hm₁.valHasType, fun hc => by cases hc⟩
+        isplitl []; · ipureintro; exact ⟨hS_σ, hρ_σ, hm₁.valHasType, fun hno => ShrSpineOK_of_SymTyMatchesOwn hm₁ hno, fun hc => by cases hc⟩
         simp only [Bool.false_eq_true, ↓reduceIte]
         have h_step := expandSymSum_own_branch_step (isLeft := Bool.false)
           (M := M) (L := L) (S := S) (uMap := uMap) (bMap := bMap)
@@ -2735,7 +2756,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
       | @left _ _ v₀ τ₁_llbc hv₀ hm₀ hsz₁ =>
         have htok₀ : SymShrTokMatch shrOrig (symShrLeaves τ₀ v₀ hv₀) := by simpa [symShrLeaves] using htok_shr
         iexists Bool.true, v₀, τ₁_llbc, hv₀, shrOrig, Bool.false
-        isplitl []; · ipureintro; exact ⟨hS_σ, hρ_σ, hm₀.valHasType, fun _ => ⟨rfl, hm₀, hsz₁, htok₀⟩⟩
+        isplitl []; · ipureintro; exact ⟨hS_σ, hρ_σ, hm₀.valHasType, fun hno => ShrSpineOK_of_SymTyMatchesShr hm₀ hno, fun _ => ⟨rfl, hm₀, hsz₁, htok₀⟩⟩
         simp only [Bool.false_eq_true, ↓reduceIte]
         have h_step := expandSymSum_shared_branch_step (isLeft := Bool.true)
           (M := M) (L := L) (S := S) (uMap := uMap) (bMap := bMap)
@@ -2746,7 +2767,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
       | @right _ _ v₁ τ₀_llbc hv₁ hm₁ hsz₀ =>
         have htok₁ : SymShrTokMatch shrOrig (symShrLeaves τ₁ v₁ hv₁) := by simpa [symShrLeaves] using htok_shr
         iexists Bool.false, v₁, τ₀_llbc, hv₁, shrOrig, Bool.false
-        isplitl []; · ipureintro; exact ⟨hS_σ, hρ_σ, hm₁.valHasType, fun _ => ⟨rfl, hm₁, hsz₀, htok₁⟩⟩
+        isplitl []; · ipureintro; exact ⟨hS_σ, hρ_σ, hm₁.valHasType, fun hno => ShrSpineOK_of_SymTyMatchesShr hm₁ hno, fun _ => ⟨rfl, hm₁, hsz₀, htok₁⟩⟩
         simp only [Bool.false_eq_true, ↓reduceIte]
         have h_step := expandSymSum_shared_branch_step (isLeft := Bool.false)
           (M := M) (L := L) (S := S) (uMap := uMap) (bMap := bMap)
@@ -2755,7 +2776,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
           hS_σ hρ_σ hm₁ hsz₀ htok₁ (projLoans_shr_none_es (γt := γt) (isLeft := Bool.false) (isOwn := Bool.false) hwf.projWF hsymB_τ hm₁)
         simp only [Bool.false_eq_true, ↓reduceIte] at h_step; iapply h_step; iframe Henv Habs Htok₀ Hsb_rem
   icases Hprep with ⟨%isLeft, %sub_llbc, %other_llbc_ty, %sub_hv, %shrOrig, %isOwn,
-      ⟨%hS_σ, %hρ_σ, %hwt_sub, %hshr_shared⟩, Hcont⟩
+      ⟨%hS_σ, %hρ_σ, %hwt_sub, %hsp_sub, %hshr_shared⟩, Hcont⟩
   have hrd : readHoleStateData? Ω ρ.vars h = some (if isLeft then .inl sub_hv else .inr sub_hv) := by
     have hmap : (Ω.lookup h).map Val.stripLoans = some (.symB σ (.sum τ₀ τ₁)) := by simp [hlook, Val.stripLoans]
     simpa [readHoleStateData?, hmap] using hρ_σ
@@ -2789,7 +2810,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
   have hwf' := NestedReorgBaseWF.preserves_expandSymSum_branch (isLeft := isLeft) hwf hlook hfresh_n hupd_n huniq
     (fun σ' hc => hρ_old_sym σ' fun hfr => hfr hc) ⟨sub_hv, hρ_new_get, hwt_sub⟩
   have hp_inv' := ownStateNested_pure_expandSymSum_branch (isLeft := isLeft) hwf hwf' hlook hfresh_n hupd_n
-    hS_σ hρ_σ rfl hρ_old_sym hρ_new_get hshr_shared h_inv_tup hedges
+    hS_σ hρ_σ rfl hρ_old_sym hρ_new_get hshr_shared hsp_sub h_inv_tup hedges
   irevert Hwp; dsimp only [LeanDev.ITree.Iris.wpMWith]
   have h_itree : applyExpandSymSumITree Ω h σ σ₀ σ₁ τ₀ τ₁ k₀ k₁ ρ = (if isLeft then k₀ ρ₂ else k₁ ρ₂) := by
     cases isLeft

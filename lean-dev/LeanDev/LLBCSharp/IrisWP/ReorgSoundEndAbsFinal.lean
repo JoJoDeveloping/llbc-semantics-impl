@@ -2267,6 +2267,78 @@ private theorem endAbs_extSymCtxPin
     dsimp [RegionAbs.removeWaitsOn, RegionAbs.containsValsSym] at hCw
     exact hnv (.inr ⟨C₂, (List.mem_filter.mp hC₂).1, by simpa [RegionAbs.containsValsSym, ← hv_eq, ← hvals₁] using hCw⟩)
 
+private theorem releaseAbsValsNested_nestedPairs_mem_vals {ps : List AbsProj} {Ω₀ Ω₁ : State}
+    {vs : List Val} {prs nps sps kps}
+    (hr : ReleaseAbsValsNestedI ps Ω₀ vs Ω₁ prs nps sps kps) :
+    ∀ u ℓ σ τ_in, (u, ℓ, σ, τ_in) ∈ nps → Val.borrowMut ℓ (.ignored τ_in) ∈ vs := by
+  induction hr with
+  | nil => intro _ _ _ _ hm; cases hm
+  | plain _ _ ih | sharedBorrow _ _ ih | mutBorrow _ _ _ _ _ _ _ _ ih
+  | mutBorrowKeyPres _ _ _ _ _ _ ih =>
+    intro u ℓ σ τ_in hm; exact List.mem_cons_of_mem _ (ih u ℓ σ τ_in hm)
+  | @mutBorrowPending _ _ ℓ₀ u₀ σ₀ τ₀ _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+    intro u ℓ σ τ_in hm
+    rcases List.mem_cons.mp hm with heq | htl
+    · cases heq; exact List.mem_cons_self
+    · exact List.mem_cons_of_mem _ (ih u ℓ σ τ_in htl)
+
+private theorem pendingProjLoans_ty_eq_of_borrowMut_mem {Ω : State} {A B' : RegionAbs}
+    {ℓ : Loan} {τ τ_in : Ty}
+    (hnd : (Ω.abs.map RegionAbs.absId).Nodup)
+    (hubm : (Ω.abs.map fun C => (C.vals.map (Val.countBorrowMut ℓ)).sum).sum ≤ 1)
+    (hmemA : A ∈ Ω.abs) (hmemB : B' ∈ Ω.abs)
+    (hbm_in : Val.borrowMut ℓ (.ignored τ_in) ∈ A.vals)
+    (hbm' : Val.borrowMut ℓ (.ignored τ) ∈ B'.vals) :
+    τ = τ_in := by
+  have hge_one : ∀ {vs : List Val} {w : Ty},
+      Val.borrowMut ℓ (.ignored w) ∈ vs → 1 ≤ (vs.map (Val.countBorrowMut ℓ)).sum := by
+    intro vs w hm
+    have hle := le_sum_of_mem_nat (Val.countBorrowMut ℓ) hm
+    have hc : Val.countBorrowMut ℓ (Val.borrowMut ℓ (.ignored w)) = 1 := by
+      simp [Val.countBorrowMut]
+    omega
+  have hBA' : B'.absId = A.absId := Classical.byContradiction fun hne => by
+    have hsplit : ∀ (xs : List RegionAbs) (X Y : RegionAbs),
+        (xs.map RegionAbs.absId).Nodup → X ∈ xs → Y ∈ xs → X.absId ≠ Y.absId →
+        (X.vals.map (Val.countBorrowMut ℓ)).sum + (Y.vals.map (Val.countBorrowMut ℓ)).sum ≤
+          (xs.map fun C => (C.vals.map (Val.countBorrowMut ℓ)).sum).sum := by
+      intro xs X Y hndx hmX hmY hneXY
+      induction xs with
+      | nil => cases hmX
+      | cons Z zs ihz =>
+        simp only [List.map_cons, List.nodup_cons, List.mem_map] at hndx
+        simp only [List.map_cons, List.sum_cons]
+        rcases List.mem_cons.mp hmX with rfl | hmX' <;> rcases List.mem_cons.mp hmY with hmY0 | hmY'
+        · exact False.elim (hneXY (congrArg RegionAbs.absId hmY0).symm)
+        · have hleY := le_sum_of_mem_nat (fun C => (C.vals.map (Val.countBorrowMut ℓ)).sum) hmY'; omega
+        · rw [hmY0]; have hleX := le_sum_of_mem_nat (fun C => (C.vals.map (Val.countBorrowMut ℓ)).sum) hmX'; omega
+        · have ihle := ihz hndx.2 hmX' hmY'; omega
+    have hgeA := hge_one hbm_in
+    have hgeB := hge_one hbm'
+    have hle := Nat.le_trans (hsplit Ω.abs A B' hnd hmemA hmemB (Ne.symm hne)) hubm
+    omega
+  have hBeq := abs_eq_of_nodup hnd hmemB hmemA hBA'
+  rw [hBeq] at hbm'
+  have hnd_A : (A.vals.map (Val.countBorrowMut ℓ)).sum ≤ 1 :=
+    Nat.le_trans (le_sum_of_mem_nat (fun C => (C.vals.map (Val.countBorrowMut ℓ)).sum) hmemA) hubm
+  have hval_eq : ∀ (vs : List Val), (vs.map (Val.countBorrowMut ℓ)).sum ≤ 1 →
+      Val.borrowMut ℓ (.ignored τ) ∈ vs → Val.borrowMut ℓ (.ignored τ_in) ∈ vs → τ = τ_in := by
+    intro vs hsum h1 h2
+    induction vs with
+    | nil => cases h1
+    | cons x xs ihx =>
+      simp only [List.map_cons, List.sum_cons] at hsum
+      rcases List.mem_cons.mp h1 with rfl | h1' <;> rcases List.mem_cons.mp h2 with h20 | h2'
+      · exact (Val.ignored.inj (Val.borrowMut.inj h20).2).symm
+      · have hge := hge_one h2'
+        have hc : Val.countBorrowMut ℓ (Val.borrowMut ℓ (.ignored τ)) = 1 := by simp [Val.countBorrowMut]
+        omega
+      · have hge := hge_one h1'
+        have hc : Val.countBorrowMut ℓ (Val.borrowMut ℓ (.ignored τ_in)) = 1 := by simp [Val.countBorrowMut]
+        rw [← h20] at hsum; omega
+      · exact ihx (by omega) h1' h2'
+  exact hval_eq A.vals hnd_A hbm' hbm_in
+
 theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     {γt : LLBC.ThreadId} {M : CoPset} {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
@@ -2866,6 +2938,12 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
     have hresBor_rem : ∀ ℓ, (∀ v shr, ctx.resBor ℓ v shr ⊢ ctx.resBor ℓ v shr ∗ ctx.resBor ℓ v shr) ∨
         ((Ω.removeAbs A.absId).abs.map fun C => C.projs.countP fun p => p.isPendingProjLoans && p.containsLoan ℓ).sum ≤ 1 :=
       hresBor
+    have hppl_ty_rem : ∀ B ∈ (Ω.removeAbs A.absId).abs, ∀ u ℓ σ τ_in, (u, ℓ, σ, τ_in) ∈ nestedPairs →
+        ∀ τ R, AbsProj.pendingProjLoans ℓ τ R ∈ B.projs → τ = τ_in := by
+      intro B hB u ℓ σ τ_in hmn τ R hp
+      obtain ⟨B', hB', hbm', _⟩ := hwf.pendingProjWF.loan_borrow B (List.mem_filter.mp hB).1 ℓ τ R hp
+      exact pendingProjLoans_ty_eq_of_borrowMut_mem hnd_abs (hwf.uniqueBorrowMut ℓ).2.2.1
+        hmemA hB' (releaseAbsValsNested_nestedPairs_mem_vals hrel u ℓ σ τ_in hmn) hbm'
     let ρ_mid₂ := applyPendingLoanWrapsITree ctx.childTys (Ω.removeAbs A.absId).abs nestedPairs ρ_mid
     ihave Hloop : LLBC.Iris.LUpd γt M iprop(∃ S_sym_mid uMap' fracsEnv' loanFracsEnv' f_pool_fin ls_pool_fin,
         ⌜(∀ σ, ¬ (Ω.removeAbs A.absId).FreshSym σ → S_sym_mid σ = S_sym σ) ∧
@@ -2878,7 +2956,7 @@ theorem reorg_endAbstractionNested_sound {hlc : HasLC} {GF : BundledGFunctors}
         [Hst_rem_mid Hout_mut]
     · iapply (releaseAbsValsNested_insert_loop hrel hnested_no_kp hu_rem hnd_bor_sum hkp_nf
         (fun _ _ _ _ => rfl) hrel_nonNested hnd_rem_in hnd_rem_ppl hnd_rem_waits hresBor_rem hctxWF.hresLoan_indep
-        hfor_mid hshr_loop) $$ Hst_rem_mid
+        hppl_ty_rem hfor_mid hshr_loop) $$ Hst_rem_mid
       irevert Hout_mut; dsimp only [regionAbsBorrowMutTys]; iintro Hout_mut; iexact Hout_mut
     imod Hloop with ⟨%S_sym_mid, %uMap', %fracsEnv', %loanFracsEnv', %f_pool_fin, %ls_pool_fin,
       ⟨%hS_keep, %hkp_map⟩, Hst_mid⟩

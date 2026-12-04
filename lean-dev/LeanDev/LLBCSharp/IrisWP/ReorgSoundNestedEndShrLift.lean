@@ -1035,7 +1035,8 @@ private theorem endSharedLoan_finish_nested {γt : LLBC.ThreadId} {M : CoPset}
     (hnd' : (Ω'.abs.map RegionAbs.absId).Nodup)
     (hsb_nd' : (stateValSymBs Ω').Nodup)
     (hsb_dom' : ∀ σ ∈ stateValSymBs Ω', (S_sym σ).isSome = Bool.true)
-    (hproj_dom' : ∀ B ∈ Ω'.abs, ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true)
+    (hproj_dom' : ∀ B ∈ Ω'.abs, ∀ p ∈ B.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true))
     (hedges' : HandoffEdgesWF Ω' edges)
     (hls : ls_pool.Nodup) (hcov : ∀ ℓ', (f_pool ℓ').isSome = Bool.true → ℓ' ∈ ls_pool)
     (hpool_res : ∀ ℓ', Ω.containsLoanShr ℓ' → optFracIsPos (f_pool ℓ'))
@@ -1264,7 +1265,8 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
   have hsb_nd' : (stateValSymBs (Ω.updateAbsVals A.absId (A.vals.set idx v_r'))).Nodup := by rw [hsb_eq]; exact hsb_nd
   have hsb_dom' : ∀ σ ∈ stateValSymBs (Ω.updateAbsVals A.absId (A.vals.set idx v_r')), (S_sym σ).isSome = Bool.true := by rw [hsb_eq]; exact hsb_dom
   have hproj_dom' : ∀ B ∈ (Ω.updateAbsVals A.absId (A.vals.set idx v_r')).abs,
-      ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym p.symId).isSome = Bool.true := by
+      ∀ p ∈ B.projs, p.isPending = Bool.false →
+        ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
     intro B hB p hp hnp; dsimp only [State.updateAbsVals] at hB; obtain ⟨B₀, hB₀, rfl⟩ := List.mem_map.mp hB
     by_cases hBeq : B₀.absId == A.absId <;> simp only [hBeq, ↓reduceIte, Bool.false_eq_true] at hp <;> exact hproj_dom B₀ hB₀ p hp hnp
   have hedges' : HandoffEdgesWF (Ω.updateAbsVals A.absId (A.vals.set idx v_r')) edges := fun e he => by
@@ -1340,6 +1342,27 @@ private theorem endSharedLoan_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset
         simp only [beq_self_eq_true, ↓reduceIte] at hc ⊢; exact hshr_a ℓ' A hB₀ (by rwa [← hlshr_eq ℓ' hne])
       · simp only [beq_false_of_ne hba, Bool.false_eq_true, ↓reduceIte] at hc ⊢; exact hshr_a ℓ' B₀ hB₀ hc))
   rw [hsb_eq]; dsimp only [State.updateAbsVals]; iframe Henv Habs' Hpool' Hsb
+
+private theorem shrSpineOK_of_shareKeysMatch {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
+    {v_own u_shr : LLBC.Val} (hm : ShareKeysMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v_own u_shr) :
+    ∀ {τ : Ty}, τ.hasShrBorrows = Bool.false → ShrSpineOK τ u_shr = Bool.true → ShrSpineOK τ v_own = Bool.true
+  | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _
+  | .unsafeCell _, _, _ | .refMut _ _, _, _ | .adt _, _, _ => rfl
+  | .ref _ _, hnb, _ => by simp [Ty.hasShrBorrows] at hnb
+  | .pair τ₀ τ₁, hnb, hsp => by
+    simp only [Ty.hasShrBorrows, Bool.or_eq_false_iff] at hnb
+    cases u_shr <;> simp [ShrSpineOK] at hsp
+    cases hm with
+    | pair hm₀ hm₁ =>
+      simp [ShrSpineOK, shrSpineOK_of_shareKeysMatch hm₀ hnb.1 hsp.1,
+        shrSpineOK_of_shareKeysMatch hm₁ hnb.2 hsp.2]
+  | .sum τ₀ τ₁, hnb, hsp => by
+    simp only [Ty.hasShrBorrows, Bool.or_eq_false_iff] at hnb
+    cases u_shr <;> simp [ShrSpineOK] at hsp
+    · cases hm with
+      | left hm₀ => exact shrSpineOK_of_shareKeysMatch hm₀ hnb.1 hsp
+    · cases hm with
+      | right hm₁ => exact shrSpineOK_of_shareKeysMatch hm₁ hnb.2 hsp
 
 private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
@@ -1474,8 +1497,19 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
             hnv (EnvStateITree.containsValsSym_of_lookup hlook (by simp [Val.containsSym, valContainsSym_of_valContainsSymB (valContainsOwnedSymB_imp ho)])))
         · rfl)
   have hsb_dom' : ∀ σ ∈ stateValSymBs (Ω.set id₀ v_r'), (S_sym' σ).isSome = Bool.true := fun σ hm => hsym_dom' σ (hsb_dom σ (hsb_perm.subset hm))
-  have hproj_dom' : ∀ B ∈ (Ω.set id₀ v_r').abs, ∀ p ∈ B.projs, p.isPending = Bool.false → (S_sym' p.symId).isSome = Bool.true :=
-    fun B hB p hp hnp => hsym_dom' p.symId (hproj_dom B (by simpa [State.set] using hB) p hp hnp)
+  have hproj_dom' : ∀ B ∈ (Ω.set id₀ v_r').abs, ∀ p ∈ B.projs, p.isPending = Bool.false →
+      ∃ sr, S_sym' p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
+    intro B hB p hp hnp
+    obtain ⟨sr, hsr, hsp⟩ := hproj_dom B (by simpa [State.set] using hB) p hp hnp
+    rcases hrel_or with hrel | rfl
+    · by_cases hco : valContainsOwnedSymB p.symId v = Bool.true
+      · obtain ⟨v_own, u_shr, shr, hS_old, hS_new, hm⟩ := hrel.1 p.symId hco
+        rw [hsr] at hS_old; cases hS_old
+        exact ⟨.owned v_own shr, hS_new, fun hno => shrSpineOK_of_shareKeysMatch hm hno (hsp hno)⟩
+      · have hcof : valContainsOwnedSymB p.symId v = Bool.false := Bool.eq_false_iff.mpr hco
+        refine ⟨sr, ?_, hsp⟩
+        rw [hrel.2 p.symId hcof]; exact hsr
+    · exact ⟨sr, hsr, hsp⟩
   have hedges' : HandoffEdgesWF (Ω.set id₀ v_r') edges := fun e he => by
     obtain ⟨⟨P, hP, hPid⟩, ⟨C, hC, hCid, hmem⟩⟩ := hedges e he; exact ⟨⟨P, hP, hPid⟩, ⟨C, hC, hCid, hmem⟩⟩
   ihave Hsb'' : symRawShrBagOf γt S_sym' (stateValSymBs (Ω.set id₀ v_r')) $$ [Hsb']; · iapply (symRawShrBagOf_perm hsb_perm.symm) $$ Hsb'
