@@ -14,8 +14,9 @@ Stage 1b testbed and flagship safe + unsafe nested-mutable-borrow examples:
 2. `rebor_pair_set<'b, 'a>(s : &'b mut (&'a mut Int, Int), y : &'a mut Int) -> ()` + `main_rebor_pair_set`
 3. `join_nested_mut_deref<'a>` & `join_nested_mut_replace<'a>` + `main_join_nested_mut`
 4. `box_leak_mut<'b, 'a>(y : &'a mut Int) -> &'b mut &'a mut Int` callers `main_leak` & `main_leak_direct`
-(Stage 2 / Batch 3 targets kept commented in place: `rebor_pair_swap` `&'b mut (&'a mut Int, &'a mut Int)`,
-`get`, `id_nested`, and `rebor_pair_swap_tuple`.)
+5. `id_nested<'b, 'a>(x : &'b mut &'a mut Int) -> &'b mut &'a mut Int` + `main_id_nested`
+6. `rebor_pair_swap_tuple<'b, 'a>(s : (&'b mut &'a mut Int, &'b mut &'a mut Int), y : &'a mut Int) -> &'b mut &'a mut Int` + `main_rebor_pair_swap_tuple`
+(Stage 2 targets kept commented in place: `rebor_pair_swap` `&'b mut (&'a mut Int, &'a mut Int)` and `get`.)
 -/
 
 namespace LeanDev.LLBC.NestedMutSwap
@@ -876,9 +877,6 @@ def mainIdNestedDecl : LLBC.FunDecl :=
 
 def idNestedProg : LLBC.Prog := [idNestedDecl, mainIdNestedDecl]
 
--- Batch 3: needs InternalLink.pendingMut support in FinalSym.mkNested (hlinksOrder) + FnSoundNestedTop
--- (and substLoan over pendingProjBorrows in StateRel).
-/-
 #compile_llbc_prog idNestedProg
 
 #print id_nested
@@ -889,26 +887,55 @@ section IdNestedWP
 theorem wp_id_nested {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] (x : Int) :
     ⊢@{IProp GF} wpPure ⊤ (id_nested x)
       (fun res => iprop(⌜res.1 = x⌝ ∗
-        □ (∀ y, wpPure ⊤ (res.2.1 y) (fun r => iprop(⌜r = y⌝))) ∗
-        □ (∀ y, wpPure ⊤ (res.2.2.1 y) (fun r => iprop(⌜r = y⌝))) ∗
+        □ (∀ y, wpPure ⊤ (res.2.1 y) (fun r => iprop(⌜r = (y, y)⌝))) ∗
+        □ (∀ p, wpPure ⊤ (res.2.2.1 p) (fun r => iprop(⌜r = p.1⌝))) ∗
         □ (∀ y, wpPure ⊤ (res.2.2.2 y) (fun r => iprop(⌜r = y⌝))))) := by
   dsimp only [id_nested]
   erw [wpPure_ret]
   imodintro
   isplitr; · ipureintro; rfl
   isplitr; · (imodintro; iintro %y; erw [wpPure_ret]; ipureintro; rfl)
-  isplitr; · (imodintro; iintro %y; erw [wpPure_ret]; ipureintro; rfl)
+  isplitr; · (imodintro; iintro %p; erw [wpPure_ret]; ipureintro; rfl)
   imodintro; iintro %y; erw [wpPure_ret]; ipureintro; rfl
 
 theorem wp_main_id_nested {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
     ⊢@{IProp GF} wpPure ⊤ (main_id_nested ()) (fun r => iprop(⌜r = 40⌝)) := by
   dsimp only [main_id_nested]
   wp_step_later
-  simp only [↓reduceIte]
-  erw [wpPure_ret]; ipureintro; rfl
+  wp_bind
+  iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+    (Φ₁ := fun res => iprop(⌜res.1 = 10⌝ ∗
+      □ (∀ y, wpPure ⊤ (res.2.1 y) (fun r => iprop(⌜r = (y, y)⌝))) ∗
+      □ (∀ p, wpPure ⊤ (res.2.2.1 p) (fun r => iprop(⌜r = p.1⌝))) ∗
+      □ (∀ y, wpPure ⊤ (res.2.2.2 y) (fun r => iprop(⌜r = y⌝))))))
+  · iintro %res ⟨%hres, #Hback, #Hrem, #Hout⟩
+    rcases res with ⟨r₀, back, back_1, back_2⟩
+    dsimp only at hres
+    subst hres
+    wp_bind
+    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+      (Φ₁ := fun r => iprop(⌜r = (30, 30)⌝)))
+    · iintro %p₁ %hp₁
+      rcases p₁ with ⟨a₁, b₁⟩
+      wp_bind
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun r => iprop(⌜r = (a₁, b₁).fst⌝)))
+      · iintro %x₁ %hx₁; dsimp only at hx₁; subst hx₁
+        rcases Prod.mk.inj hp₁ with ⟨rfl, rfl⟩
+        wp_bind
+        iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+          (Φ₁ := fun r => iprop(⌜r = 10⌝)))
+        · iintro %x₂ %hx₂; subst hx₂
+          simp only [↓reduceIte]
+          erw [wpPure_ret]; ipureintro; rfl
+        · ispecialize Hout $$ %10; iexact Hout
+      · ispecialize Hrem $$ %(a₁, b₁)
+        change _root_.Iris.ProofMode.Entails' _ (wpPure ⊤ (back_1 (a₁, b₁)) _)
+        iexact Hrem
+    · ispecialize Hback $$ %30; iexact Hback
+  · iapply (wp_id_nested 10)
 
 end IdNestedWP
--/
 
 end IdNested
 
@@ -989,9 +1016,6 @@ def mainReborPairSwapTupleDecl : LLBC.FunDecl :=
 def reborPairSwapTupleProg : LLBC.Prog :=
   [reborPairSwapTupleDecl, mainReborPairSwapTupleDecl]
 
--- Batch 3: needs InternalLink.pendingMut support in FinalSym.mkNested (hlinksOrder) + FnSoundNestedTop
--- (and substLoan over pendingProjBorrows in StateRel).
-/-
 #compile_llbc_prog reborPairSwapTupleProg
 
 #print rebor_pair_swap_tuple
@@ -1003,26 +1027,59 @@ theorem wp_rebor_pair_swap_tuple {hlc : HasLC} {GF : BundledGFunctors} [InvGS_ge
     (s0 s1 y : Int) :
     ⊢@{IProp GF} wpPure ⊤ (rebor_pair_swap_tuple ((s0, s1), y))
       (fun res => iprop(⌜res.1 = s0⌝ ∗
-        wpPure ⊤ (res.2.1 10) (fun p' => iprop(⌜p' = (10, y)⌝)) ∗
-        wpPure ⊤ (res.2.2.1 20) (fun rem => iprop(⌜rem = 20⌝)) ∗
-        wpPure ⊤ (res.2.2.2 (10, 20)) (fun out => iprop(⌜out = (10, s1)⌝)))) := by
+        □ (∀ z, wpPure ⊤ (res.2.1 z) (fun p' => iprop(⌜p' = (z, y, z)⌝))) ∗
+        □ (∀ q, wpPure ⊤ (res.2.2.1 q) (fun rem => iprop(⌜rem = (q.1, q.2.1)⌝))) ∗
+        □ (∀ p, wpPure ⊤ (res.2.2.2 p) (fun out => iprop(⌜out = (p.2, p.1, s1)⌝))))) := by
   dsimp only [rebor_pair_swap_tuple]
   erw [wpPure_ret]
   imodintro
   isplitr; · ipureintro; rfl
-  isplitr; · (erw [wpPure_ret]; ipureintro; rfl)
-  isplitr; · (erw [wpPure_ret]; ipureintro; rfl)
-  erw [wpPure_ret]; ipureintro; rfl
+  isplitr; · (imodintro; iintro %z; erw [wpPure_ret]; ipureintro; rfl)
+  isplitr; · (imodintro; iintro %q; erw [wpPure_ret]; ipureintro; rfl)
+  imodintro; iintro %p; erw [wpPure_ret]; ipureintro; rfl
 
 theorem wp_main_rebor_pair_swap_tuple {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
     ⊢@{IProp GF} wpPure ⊤ (main_rebor_pair_swap_tuple ()) (fun r => iprop(⌜r = 32⌝)) := by
   dsimp only [main_rebor_pair_swap_tuple]
   wp_step_later
-  simp only [↓reduceIte]
-  erw [wpPure_ret]; ipureintro; rfl
+  wp_bind
+  iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+    (Φ₁ := fun res => iprop(⌜res.1 = 1⌝ ∗
+      □ (∀ z, wpPure ⊤ (res.2.1 z) (fun p' => iprop(⌜p' = (z, 3, z)⌝))) ∗
+      □ (∀ q, wpPure ⊤ (res.2.2.1 q) (fun rem => iprop(⌜rem = (q.1, q.2.1)⌝))) ∗
+      □ (∀ p, wpPure ⊤ (res.2.2.2 p) (fun out => iprop(⌜out = (p.2, p.1, 2)⌝))))))
+  · iintro %res ⟨%hres, #Hback, #Hrem, #Hout⟩
+    rcases res with ⟨_, back, back_1, back_2⟩
+    wp_bind
+    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+      (Φ₁ := fun p' => iprop(⌜p' = (10, 3, 10)⌝)))
+    · iintro %p₁ %hp₁
+      rcases p₁ with ⟨a₁, b₁, c₁⟩
+      wp_bind
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun rem => iprop(⌜rem = ((a₁, (20 : Int), c₁).fst, (a₁, (20 : Int), c₁).snd.fst)⌝)))
+      · iintro %q₁ %hq₁
+        rcases q₁ with ⟨x₁, x₂⟩
+        wp_bind
+        iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+          (Φ₁ := fun out => iprop(⌜out = ((x₁, x₂).snd, (x₁, x₂).fst, 2)⌝)))
+        · iintro %o₁ %ho₁; dsimp only at ho₁; subst ho₁
+          rcases Prod.mk.inj hp₁ with ⟨rfl, hp₁'⟩
+          rcases Prod.mk.inj hp₁' with ⟨rfl, rfl⟩
+          dsimp only at hq₁
+          rcases Prod.mk.inj hq₁ with ⟨rfl, rfl⟩
+          simp only [↓reduceIte]
+          erw [wpPure_ret]; ipureintro; rfl
+        · ispecialize Hout $$ %(x₁, x₂)
+          change _root_.Iris.ProofMode.Entails' _ (wpPure ⊤ (back_2 (x₁, x₂)) _)
+          iexact Hout
+      · ispecialize Hrem $$ %(a₁, (20 : Int), c₁)
+        change _root_.Iris.ProofMode.Entails' _ (wpPure ⊤ (back_1 (a₁, (20 : Int), c₁)) _)
+        iexact Hrem
+    · ispecialize Hback $$ %10; iexact Hback
+  · iapply (wp_rebor_pair_swap_tuple 1 2 3)
 
 end ReborPairSwapTupleWP
--/
 
 end ReborPairSwapTuple
 

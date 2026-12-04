@@ -5446,9 +5446,6 @@ private theorem refMutLinkedProg_safeSound {hlc : HasLC}
     (fun ef hef => refMutExternFuns_wf ef hef)
     (by decide)
     refMutLinkedProg_borrowChecks
-    (fun fd _f_sem hfd hne => by
-      simp only [refMutLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
-      rcases hfd with rfl | rfl | rfl <;> exact absurd (by decide) hne)
 
 /-- End-to-end Iris `.NotStuck` `PL` adequacy theorem for Client 1 (`main_refmut`). -/
 theorem refmut_client_adequate :

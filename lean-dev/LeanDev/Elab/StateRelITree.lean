@@ -1910,7 +1910,7 @@ private theorem stateRelITree_of_noopStep {E : Effect} {R : Type}
     injection h with hEq; subst hEq
     rw [State.substLoanFast_eq_substLoan]
     exact .substLoan (State.freshLoan_of_hasLoan_false hcond.1)
-      (State.validSubstLoan_of_validSubstLoanBool hcond.2)
+      (State.validSubstLoan_of_validSubstLoanAnyBool hcond.2)
   | _ => cases hnoop
 
 private theorem waits_pair_of_not_contains {A₀ A₁ : RegionAbs}

@@ -146,7 +146,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 60 active example entry points (57 Stage 1a + 3 unconditional Stage 1b). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 64 active example entry points (57 Stage 1a + 7 unconditional Stage 1b). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -275,7 +275,23 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainLeakDirectDecl.name [])
       (initPLProgRtState NestedMutSwap.Adequacy.boxLeakLinkedProg.toPLProg)
-      (fun v _ => v = .val [.lit (.int 10)]) :=
+      (fun v _ => v = .val [.lit (.int 10)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call NestedMutSwap.mainSwapInnerDecl.name [])
+      (initPLProgRtState NestedMutSwap.Adequacy.swapInnerLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 11)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call NestedMutSwap.mainReborPairSetDecl.name [])
+      (initPLProgRtState NestedMutSwap.Adequacy.reborPairSetLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 120)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call NestedMutSwap.mainIdNestedDecl.name [])
+      (initPLProgRtState NestedMutSwap.Adequacy.idNestedLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 40)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call NestedMutSwap.mainReborPairSwapTupleDecl.name [])
+      (initPLProgRtState NestedMutSwap.Adequacy.reborPairSwapTupleLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 32)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -335,7 +351,11 @@ theorem all_examples_main_adequate :
    UnsafeMutexGuardLoop.loop_guard_main_adequate,
    NestedMutSwap.Adequacy.main_join_nested_mut_adequate,
    NestedMutSwap.Adequacy.main_leak_adequate,
-   NestedMutSwap.Adequacy.main_leak_direct_adequate⟩
+   NestedMutSwap.Adequacy.main_leak_direct_adequate,
+   NestedMutSwap.Adequacy.main_swap_inner_adequate,
+   NestedMutSwap.Adequacy.main_rebor_pair_set_adequate,
+   NestedMutSwap.Adequacy.main_id_nested_adequate,
+   NestedMutSwap.Adequacy.main_rebor_pair_swap_tuple_adequate⟩
 
 #print axioms all_examples_main_adequate
 

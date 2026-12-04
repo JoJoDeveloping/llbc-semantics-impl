@@ -506,28 +506,9 @@ theorem stage1b_fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
       (toSymbolicFunDecl fd).body.noEmitBackCalls prog = Bool.true)
     (hpure_or_noshr : (toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true)
-    (hbatch1_guards : ∀ {absIds : List AbsId} {v_out : Val}
-        {A_out_ret_main : RegionVar → List Val × List AbsProj}
-        {A_out_ret_pipe : RegionVar → List AbsProj}
-        {links : RegionVar → List InternalLink} {A_sig : List RegionAbs} {Ω₁ : State},
-      Ω₁ = (toSymbolicFunDecl fd).finalSymState v_out A_sig →
-      (∀ r, r ∉ (toSymbolicFunDecl fd).nestedInnerRegions → links r = []) ∧
-      (∀ r, r ∉ (toSymbolicFunDecl fd).nestedInnerRegions → (toSymbolicFunDecl fd).outerChildDataTysAt r = []) ∧
-      (∀ r ∈ (toSymbolicFunDecl fd).nestedInnerRegions, A_out_ret_pipe r = []) ∧
-      (∀ r ∈ (toSymbolicFunDecl fd).nestedInnerRegions, ((toSymbolicFunDecl fd).outerRegionsOfInner r).length ≤ 1) ∧
-      (∀ {ctx' : NestedResCtx GF} {ρ_out : RegionVar},
-        UniversalNestedCtxWF ctx' → ρ_out ∉ (toSymbolicFunDecl fd).nestedInnerRegions →
-        ((toSymbolicFunDecl fd).nestedInnerRegions.filter
-          (fun ρ_in => ((toSymbolicFunDecl fd).outerRegionsOfInner ρ_in).contains ρ_out)).length ≠ 1 →
-        ∀ hvs, (iprop(emp) : IProp GF) ⊢
-          ctx'.remAbs ((lookupRegionAbsId? (absIds.zip (toSymbolicFunDecl fd).regions) ρ_out).getD 0) hvs) ∧
-      (∀ r ∈ (toSymbolicFunDecl fd).nestedInnerRegions,
-        sortedMutThenSymProj (links r) ∧
-        ∀ l ∈ links r, (∃ ℓ τ, l = .mutLoan ℓ τ ∧ τ.hasBorrows = Bool.false) ∨ ∃ σ τ, l = .symProj σ τ) ∧
-      (∀ r ∈ (toSymbolicFunDecl fd).nestedInnerRegions,
-        (A_out_ret_main r).2 = [] ∨ ∀ l ∈ links r, ∃ σ τ, l = .symProj σ τ) ∧
-      (∀ r ∈ (toSymbolicFunDecl fd).nestedInnerRegions,
-        (∀ l ∈ links r, ¬ ∃ σ τ, l = .symProj σ τ) ∨ LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false)) :
+    (hpure_off : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false)
+    (hret_noshr : (toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false ∨
+      LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
     ⊢@{IProp GF}
       □ ProgFnSpecsNested γt st E prog fnEnv -∗
       funSpecPreBodyNested γt E fnEnv i -∗
@@ -550,7 +531,7 @@ theorem stage1b_fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
     (stage1b_stateRel_inv GF Eff)
     (stage1b_stmt_inv GF Eff prog hprog_wf)
     (fun fn fd' hf => (hprog_wf fn fd' hf).1)
-    hws2_prog hi_fd hfind_sem hne hbc hnoEmit hpure_or_noshr hbatch1_guards
+    hws2_prog hi_fd hfind_sem hne hbc hnoEmit hpure_or_noshr hpure_off hret_noshr
 
 end Stage1bAssembly
 

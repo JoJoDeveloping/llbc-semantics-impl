@@ -1596,6 +1596,79 @@ theorem noNestedMutSlots_of_hasNoLoansOrBorrows {v : Val}
     (h : v.hasNoLoansOrBorrows = Bool.true) : v.noNestedMutSlots = Bool.true := by
   induction v <;> simp_all [Val.hasNoLoansOrBorrows, Val.noNestedMutSlots]
 
+theorem State.containsLoanMut_of_hasLoanMut_true {Ω : State} {ℓ : Loan}
+    (h : Ω.hasLoanMut ℓ = Bool.true := by decide) : Ω.containsLoanMut ℓ := by
+  simp only [State.hasLoanMut, Bool.or_eq_true, List.any_eq_true] at h
+  rcases h with ⟨⟨id, v⟩, hmem, hlm⟩ | ⟨A, hA, hlm⟩
+  · have hget : Ω id = some v :=
+      (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mp hmem
+    exact Or.inl ⟨id, v, hget, hlm⟩
+  · exact Or.inr ⟨A, hA, hlm⟩
+
+private theorem mem_countP_le_one_unique {α : Type} [DecidableEq α] {l : List α} {p : α → Bool}
+    (hcp : l.countP p ≤ 1) {a b : α} (ha : a ∈ l) (hb : b ∈ l) (hne : a ≠ b)
+    (hpa : p a = Bool.true) : p b = Bool.false := by
+  cases hpb : p b with
+  | false => rfl
+  | true =>
+    exfalso
+    induction l with
+    | nil => cases ha
+    | cons x xs ih =>
+      rcases List.mem_cons.mp ha with rfl | ha'
+      · rcases List.mem_cons.mp hb with heq | hb'
+        · exact hne heq.symm
+        · have hpos : 0 < xs.countP p := List.countP_pos_iff.mpr ⟨b, hb', hpb⟩
+          simp only [List.countP_cons, hpa, ↓reduceIte] at hcp
+          omega
+      · rcases List.mem_cons.mp hb with rfl | hb'
+        · have hpos : 0 < xs.countP p := List.countP_pos_iff.mpr ⟨a, ha', hpa⟩
+          simp only [List.countP_cons, hpb, ↓reduceIte] at hcp
+          omega
+        · refine ih ?_ ha' hb'
+          simp only [List.countP_cons] at hcp
+          split at hcp <;> omega
+
+/-- Computable check for `Ω.ValidSubstLoan ℓ` (mutable loan branch, without any pending guard). -/
+def State.validSubstLoanMutBool (Ω : State) (ℓ : Loan) : Bool :=
+  let envList := Iris.Std.FiniteMap.toList (M := StateF) Ω.env
+  Ω.hasLoanMut ℓ &&
+  envList.all (fun p => decide (p.2.countBorrowMut ℓ ≤ 1)) &&
+  decide (envList.countP (fun p => p.2.containsBorrowMut ℓ) ≤ 1) &&
+  decide (Ω.absCountBorrowMut ℓ ≤ 1) &&
+  (!(envList.any (fun p => p.2.containsBorrowMut ℓ)) || decide (Ω.absCountBorrowMut ℓ = 0)) &&
+  !Ω.hasLoanShr ℓ && !Ω.hasBorrowShrRes ℓ
+
+/-- Computable check for `Ω.ValidSubstLoan ℓ` (both mutable and shared loan branches). -/
+def State.validSubstLoanAnyBool (Ω : State) (ℓ : Loan) : Bool :=
+  Ω.validSubstLoanMutBool ℓ || Ω.validSubstLoanBool ℓ
+
+theorem State.validSubstLoan_of_validSubstLoanAnyBool {Ω : State} {ℓ : Loan}
+    (h : Ω.validSubstLoanAnyBool ℓ = Bool.true := by decide) : Ω.ValidSubstLoan ℓ := by
+  simp only [State.validSubstLoanAnyBool, Bool.or_eq_true] at h
+  rcases h with hm | hs
+  · simp only [State.validSubstLoanMutBool, Bool.and_eq_true, Bool.or_eq_true,
+      Bool.not_eq_true', decide_eq_true_eq] at hm
+    rcases hm with ⟨⟨⟨⟨⟨⟨hlm, hall⟩, hcp⟩, habs⟩, hdisj⟩, hnls⟩, hnbs⟩
+    refine Or.inl ⟨State.containsLoanMut_of_hasLoanMut_true hlm, ⟨?_, ?_, habs, ?_⟩,
+      State.not_containsLoanShr_of_hasLoanShr_false hnls,
+      State.not_containsBorrowShrRes_of_hasBorrowShrRes_false hnbs⟩
+    · intro id v hget
+      have hmem := (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hget
+      exact of_decide_eq_true (List.all_eq_true.mp hall (id, v) hmem)
+    · intro id₁ id₂ v₁ v₂ hne hget₁ hget₂ hbm₁
+      have hm₁ := (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id₁) (v := v₁)).mpr hget₁
+      have hm₂ := (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id₂) (v := v₂)).mpr hget₂
+      have hpairNe : (id₁, v₁) ≠ (id₂, v₂) := fun heq => hne (Prod.mk.inj heq).1
+      exact mem_countP_le_one_unique hcp hm₁ hm₂ hpairNe hbm₁
+    · rintro ⟨⟨id, v, hget, hbm⟩, h1⟩
+      rcases hdisj with hno | hzero
+      · have hmem := (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hget
+        have hfalse := List.any_eq_false.mp hno (id, v) hmem
+        simp [hbm] at hfalse
+      · omega
+  · exact State.validSubstLoan_of_validSubstLoanBool hs
+
 /-- Execute a single `StateRelStep`. -/
 def runStateRelStep? (Ω : State) : StateRelStep → Option State
   | .eraseAnon u => eraseAnonStep? Ω u
@@ -2219,7 +2292,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       some (Ω.pushAbs { absId := absId, regions := regions, vals := [] })
     else none
   | .substLoan ℓ_new ℓ_old =>
-    if !Ω.hasLoan ℓ_new && Ω.validSubstLoanBool ℓ_old then
+    if !Ω.hasLoan ℓ_new && Ω.validSubstLoanAnyBool ℓ_old then
       some (Ω.substLoanFast ℓ_new ℓ_old)
     else none
 
@@ -2433,7 +2506,7 @@ def alignValAtHoleSteps (Ω_target : State) :
     | .loanMut ℓ _ =>
       withNat ℓ fun ℓ =>
       if ℓ == ℓ_t then (Ω, acc)
-      else if !Ω.hasLoan ℓ_t && Ω.validSubstLoanBool ℓ &&
+      else if !Ω.hasLoan ℓ_t && Ω.validSubstLoanAnyBool ℓ &&
               (Ω.abs.any (fun B => B.vals.contains (.borrowMut ℓ (.ignored τ_t))) ==
                Ω_target.abs.any (fun B => B.vals.contains (.borrowMut ℓ_t (.ignored τ_t)))) then
         emitStep Ω acc (.substLoan ℓ_t ℓ)
@@ -2474,7 +2547,7 @@ def alignValAtHoleSteps (Ω_target : State) :
       withNat ℓ_t fun ℓ_t =>
       let (Ω₁, acc₁) := alignValAtHoleSteps Ω_target fuel Ω acc (.step base .borrowMut) v (.symB σ_t τ_in)
       if ℓ == ℓ_t then (Ω₁, acc₁)
-      else if !Ω_target.hasLoan ℓ && !Ω₁.hasLoan ℓ_t && Ω₁.validSubstLoanBool ℓ &&
+      else if !Ω_target.hasLoan ℓ && !Ω₁.hasLoan ℓ_t && Ω₁.validSubstLoanAnyBool ℓ &&
               (Ω₁.abs.any (fun B => B.vals.contains (.loanMut ℓ τ_in)) ==
                Ω_target.abs.any (fun B => B.vals.contains (.loanMut ℓ_t τ_in))) then
         emitStep Ω₁ acc₁ (.substLoan ℓ_t ℓ)
@@ -2486,7 +2559,7 @@ def alignValAtHoleSteps (Ω_target : State) :
     withNat ℓ_t fun ℓ_t =>
     let (Ω₁, acc₁) := alignValAtHoleSteps Ω_target fuel Ω acc (.step base .borrowMut) v v_t
     if ℓ == ℓ_t then (Ω₁, acc₁)
-    else if !Ω_target.hasLoan ℓ && !Ω₁.hasLoan ℓ_t && Ω₁.validSubstLoanBool ℓ &&
+    else if !Ω_target.hasLoan ℓ && !Ω₁.hasLoan ℓ_t && Ω₁.validSubstLoanAnyBool ℓ &&
             (Ω₁.abs.any (fun B => B.vals.contains (.loanMut ℓ v_t.ty)) ==
              Ω_target.abs.any (fun B => B.vals.contains (.loanMut ℓ_t v_t.ty))) then
       emitStep Ω₁ acc₁ (.substLoan ℓ_t ℓ)
@@ -2504,7 +2577,7 @@ def alignValAtHoleSteps (Ω_target : State) :
           alignValAtHoleSteps Ω_target fuel Ω acc (.step h_loan .loanShr) v_shr v_t_shr
         | _, _ => (Ω, acc)
       | _, _ => (Ω, acc)
-    else if !Ω_target.hasLoan ℓ_sub && !Ω.hasLoan ℓ_t && Ω.validSubstLoanBool ℓ_sub then
+    else if !Ω_target.hasLoan ℓ_sub && !Ω.hasLoan ℓ_t && Ω.validSubstLoanAnyBool ℓ_sub then
       let (Ω₁, acc₁) :=
         match Ω.findSharedLoanHole? ℓ_sub, Ω_target.findSharedLoanHole? ℓ_t with
         | some h_loan, some h_t_loan =>
@@ -2754,13 +2827,29 @@ private def pickAlignPendingLoanStep? (Ω Ω_target : State) : Option (StateRelS
     A.projs.findSome? fun p =>
       match p with
       | .pendingProjLoans ℓ _ _ =>
-        if !Ω_target.hasLoan ℓ && Ω.validSubstLoanBool ℓ then
+        if !Ω_target.hasLoan ℓ && Ω.validSubstLoanAnyBool ℓ then
           Ω_target.abs.findSome? fun B =>
             if B.regions == A.regions then
               B.projs.findSome? fun pt =>
                 match pt with
                 | .pendingProjLoans ℓ_t _ _ =>
                   if !Ω.hasLoan ℓ_t then
+                    withNat ℓ_t fun ℓ_t' =>
+                    withNat ℓ fun ℓ' =>
+                    tryStep? Ω (.substLoan ℓ_t' ℓ')
+                  else none
+                | _ => none
+            else none
+        else none
+      | .pendingProjBorrows ℓ τ R =>
+        if !Ω_target.hasLoan ℓ && Ω.validSubstLoanAnyBool ℓ &&
+           A.projs.countP AbsProj.isPendingProjBorrows == 1 then
+          Ω_target.abs.findSome? fun B =>
+            if B.regions == A.regions && B.projs.countP AbsProj.isPendingProjBorrows == 1 then
+              B.projs.findSome? fun pt =>
+                match pt with
+                | .pendingProjBorrows ℓ_t τ_t R_t =>
+                  if τ == τ_t && R == R_t && !Ω.hasLoan ℓ_t then
                     withNat ℓ_t fun ℓ_t' =>
                     withNat ℓ fun ℓ' =>
                     tryStep? Ω (.substLoan ℓ_t' ℓ')
@@ -2793,7 +2882,7 @@ private def pickAlignAbsLoanShrStep? (Ω Ω_target : State) : Option (StateRelSt
           | step :: _ => tryStep? Ω step
           | [] => none
         | none =>
-          if !Ω_target.hasLoan ℓ && Ω.validSubstLoanBool ℓ then
+          if !Ω_target.hasLoan ℓ && Ω.validSubstLoanAnyBool ℓ then
             Ω_target.abs.findSome? fun B =>
               if B.regions == A.regions && A.vals.any (fun v => B.vals.contains v) then
                 B.vals.findSome? fun v_t =>

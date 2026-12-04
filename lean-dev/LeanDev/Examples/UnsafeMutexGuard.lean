@@ -6762,9 +6762,6 @@ private theorem mgLinkedProg_safe_sound {hlc : HasLC} {st : _root_.Iris.Stucknes
     (fun ef hef => mgExternFuns_wf ef hef)
     mgLinkedProg_safeFuns_wf
     mgLinkedProg_borrow_checks
-    (fun fd _ hmem hnest => by
-      simp only [mgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hmem
-      rcases hmem with rfl | rfl | rfl <;> exact absurd rfl hnest)
 
 /-- End-to-end Iris `.NotStuck` `PL` adequacy theorem for Client 1 (`mutex_guard_main`). -/
 theorem mutex_guard_main_adequate :
@@ -9597,9 +9594,6 @@ private theorem amgLinkedProg_safe_sound {hlc : HasLC} {st : _root_.Iris.Stuckne
     (fun ef hef => amgExternFuns_wf ef hef)
     amgLinkedProg_safeFuns_wf
     amgLinkedProg_borrow_checks
-    (fun fd _ hmem hnest => by
-      simp only [amgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hmem
-      rcases hmem with rfl | rfl <;> exact absurd rfl hnest)
 
 /-- End-to-end Iris `.NotStuck` `PL` adequacy theorem for Client 3 (`arc_mutex_guard_spawn_main`,
     returning `.val [.lit (.int 130)]`). -/

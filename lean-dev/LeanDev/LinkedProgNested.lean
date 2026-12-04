@@ -3,7 +3,6 @@ import LeanDev.LLBCSharp.Extern
 import LeanDev.LLBCSharp.IrisWP.Stage1bSound
 import LeanDev.PL.Compilation
 import LeanDev.LinkedProg
-import LeanDev.Examples.Lib.BoxLeakMut
 
 /-!
 # Stage 1b Nested Safe + Unsafe Program Linking & Adequacy (`LeanDev/LinkedProgNested.lean`)
@@ -756,7 +755,8 @@ private theorem linkedProgNested_progWF_and_ws2 {Eff : LeanDev.ITree.Effect} {lp
 /-- Unconditional Stage 1b discharge of `SafeFnBodySoundNestedProp` via `Stage1bSound`
     (`stage1b_stateRel_inv`, `stage1b_stmt_inv`, `fn_body_sound_sym_flat_in_nested`,
     `stage1b_fn_body_sound_sym_nested`) using per-function `instBody` (`pureShr := params.any hasShrBorrows`,
-    `hnoEmit`), parameterized only by the remaining Batch 3A `FinalSym.mkNested` guards (`hbatch1`). -/
+    `hnoEmit`), requiring only that nested-region safe functions have no shared borrows in
+    parameters or return type (`hsafe_nested_noshr`, discharged by `decide`). -/
 theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF]
     {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
@@ -765,40 +765,10 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
     (hsafe_sig : ∀ fd ∈ lp.safeFuns, funDeclNestedSigWF (LLBCSharp.toSymbolicFunDecl fd) = Bool.true := by decide)
     (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
       BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
-    (hbatch1 : ∀ (fd : LLBC.FunDecl) (f_sem : LLBCSharp.FnSem Eff),
-      let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp;
-      fd ∈ lp.safeFuns →
+    (hsafe_nested_noshr : ∀ fd ∈ lp.safeFuns,
       (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions ≠ [] →
-      LLBCSharp.BorrowChecksSemNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem →
-      ∀ {absIds : List LLBCSharp.AbsId} {v_out : LLBCSharp.Val}
-        {A_out_ret_main : LLBCSharp.RegionVar → List LLBCSharp.Val × List LLBCSharp.AbsProj}
-        {A_out_ret_pipe : LLBCSharp.RegionVar → List LLBCSharp.AbsProj}
-        {links : LLBCSharp.RegionVar → List LLBCSharp.InternalLink}
-        {A_sig : List LLBCSharp.RegionAbs} {Ω₁ : LLBCSharp.State},
-      Ω₁ = (LLBCSharp.toSymbolicFunDecl fd).finalSymState v_out A_sig →
-      (∀ r, r ∉ (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions → links r = []) ∧
-      (∀ r, r ∉ (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions →
-        (LLBCSharp.toSymbolicFunDecl fd).outerChildDataTysAt r = []) ∧
-      (∀ r ∈ (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions, A_out_ret_pipe r = []) ∧
-      (∀ r ∈ (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions,
-        ((LLBCSharp.toSymbolicFunDecl fd).outerRegionsOfInner r).length ≤ 1) ∧
-      (∀ {ctx' : LLBCSharp.IrisWP.NestedResCtx GF} {ρ_out : LLBCSharp.RegionVar},
-        LLBCSharp.IrisWP.UniversalNestedCtxWF ctx' →
-        ρ_out ∉ (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions →
-        ((LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions.filter
-          (fun ρ_in => ((LLBCSharp.toSymbolicFunDecl fd).outerRegionsOfInner ρ_in).contains ρ_out)).length ≠ 1 →
-        ∀ hvs, (iprop(emp) : IProp GF) ⊢
-          ctx'.remAbs ((LLBCSharp.lookupRegionAbsId?
-            (absIds.zip (LLBCSharp.toSymbolicFunDecl fd).regions) ρ_out).getD 0) hvs) ∧
-      (∀ r ∈ (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions,
-        LLBCSharp.IrisWP.sortedMutThenSymProj (links r) ∧
-        ∀ l ∈ links r,
-          (∃ ℓ τ, l = .mutLoan ℓ τ ∧ τ.hasBorrows = Bool.false) ∨ ∃ σ τ, l = .symProj σ τ) ∧
-      (∀ r ∈ (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions,
-        (A_out_ret_main r).2 = [] ∨ ∀ l ∈ links r, ∃ σ τ, l = .symProj σ τ) ∧
-      (∀ r ∈ (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions,
-        (∀ l ∈ links r, ¬ ∃ σ τ, l = .symProj σ τ) ∨
-        (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false)) :
+      (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∧
+      (LLBCSharp.toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false := by decide) :
     SafeFnBodySoundNestedProp st GF lp MSpecs := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp
   intro γt E hsub hregions fd f_sem i hmem hi_fd hfind_sem hbc_fd
@@ -838,9 +808,13 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hnil⟩ := hsem
         exact absurd hnil hflat
       · exact hnest
+    have hns := hsafe_nested_noshr fd hmem hflat
+    have hpure_off : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.false := hns.1
+    have hret_noshr : (LLBCSharp.toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false ∨
+        LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true := .inl hns.2
     exact LLBCSharp.IrisWP.stage1b_fn_body_sound_sym_nested hsub
       hprog_wf hws2_prog hi_fd hfind_sem hflat hbc_nest hnoEmit
-      hpure_or_noshr (hbatch1 fd f_sem hmem hflat hbc_nest)
+      hpure_or_noshr hpure_off hret_noshr
 
 /-! ## 5. Closed Entry-Point Transfer & Plain-Return Specialization -/
 
@@ -1488,34 +1462,5 @@ theorem pl_adequate_int_of_borrowChecksNested_itree_wp
   exact pl_adequate_int_of_linkedProgNested_pure_itree_wp hnodup_lp (fun _ h => nomatch h) hbc_lp
     hsafe_sound (fun _ h => nomatch h) n hfind_sig hparams
     (by simp [hret, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) f_main hfind_sem hsem_eq hwp
-
-/-! ## 7. `box_leak_mut` Stage 1b External Instance & Soundness -/
-
-/-- Stage 1b `ExternFunNested` instance for `box_leak_mut<'b, 'a>`. -/
-def boxLeakMutExternNested (Eff : LeanDev.ITree.Effect := LLBCSharp.SpecE) : ExternFunNested Eff :=
-  ExternFunNested.ofFnLeanNested LLBC.BoxLeakMutLib.boxLeakMutSig
-    LLBC.BoxLeakMutLib.boxLeakMutPLDecl LLBC.BoxLeakMutLib.boxLeakMutCore
-
-theorem boxLeakMutExternNested_wellFormed {Eff : LeanDev.ITree.Effect} :
-    (boxLeakMutExternNested Eff).WellFormed :=
-  ⟨LLBC.BoxLeakMutLib.boxLeakMut_wellFormed.1,
-    LLBC.BoxLeakMutLib.boxLeakMut_wellFormed.2,
-    by dsimp only [boxLeakMutExternNested, ExternFunNested.ofFnLeanNested]; decide⟩
-
-/-- Direct discharge of `ExternFnBodySoundNested` for `boxLeakMutExternNested` via `BoxLeakMutLib.boxLeakMut_funSpecBodyNested`. -/
-theorem boxLeakMutExternNested_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCBaseGS hlc GF] {Eff : LeanDev.ITree.Effect}
-    (MSpecs : LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff) (lp : LinkedProgNested Eff)
-    (hfind_sem : lp.fnEnv "box_leak_mut" = some (boxLeakMutExternNested Eff).fSem) :
-    ExternFnBodySoundNested st MSpecs lp (boxLeakMutExternNested Eff) := by
-  intro γt E _ i hi_fn hi_fd
-  dsimp only [boxLeakMutExternNested, ExternFunNested.ofFnLeanNested] at hfind_sem ⊢
-  letI : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp
-  letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
-  iintro _ _ Hpre %calleeEnv %paramBlocks %localBlocks' %retBlock ⟨%hlen_p, %hlen_l, %hcallerEnv⟩
-    Hret_sz Hret_sl Hblocks
-  iapply (LLBC.BoxLeakMutLib.boxLeakMut_funSpecBodyNested st γt E
-    hfind_sem i hi_fn hi_fd calleeEnv paramBlocks localBlocks' retBlock
-    hlen_p hlen_l hcallerEnv) $$ Hpre Hret_sz Hret_sl Hblocks
 
 end LeanDev

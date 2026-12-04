@@ -311,9 +311,6 @@ private theorem loopMgLinkedProg_safe_sound {hlc : HasLC} {st : _root_.Iris.Stuc
     (fun ef hef => mgExternFuns_wf ef hef)
     loopMgLinkedProg_safeFuns_wf
     loopMgLinkedProg_borrow_checks
-    (fun fd _ hmem hnest => by
-      simp only [loopMgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hmem
-      rcases hmem with rfl; exact absurd rfl hnest)
 
 /-- End-to-end Iris `.NotStuck` `PL` adequacy theorem for `loop_guard_main`. -/
 theorem loop_guard_main_adequate :

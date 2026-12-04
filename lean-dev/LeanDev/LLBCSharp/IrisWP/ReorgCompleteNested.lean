@@ -388,7 +388,7 @@ theorem reorgITreeM_full_nested_sound {R : Type} {γt : LLBC.ThreadId} {E : CoPs
   reorgITreeM_nested_sound_of_nestedHooks
     (fun _ => endAbstractionNested_nested_sound)
     (fun _ => splitPendingMutBorrow_nested_sound)
-    hsub hreorg hreorg.baseBatch2OK hwf hctx
+    hsub hreorg hwf hctx
 
 /-- Unconditional `StmtSoundNestedDriver.ReorgNestedSoundProp (CtxWF := NestedCtxWF)`. -/
 theorem reorgNestedSoundProp :

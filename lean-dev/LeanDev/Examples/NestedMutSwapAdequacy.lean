@@ -1,17 +1,19 @@
 import LeanDev.Examples.NestedMutSwap
 import LeanDev.LinkedProgNested
+import LeanDev.Examples.Lib.BoxLeakMutNested
 
 /-!
 # End-to-End Stage 1b `PL.Iris` `.NotStuck` Adequacy for `NestedMutSwap`
 
-Links and proves end-to-end `PL.Iris` `.NotStuck` adequacy (unconditional Stage 1b for
-`main_join_nested_mut`, `main_leak`, `main_leak_direct`; `hsafe` until Batch 3A.0 for `swap_inner`/`rebor_pair_set`)
-for the 5 compiled Stage 1b entry points in `LeanDev/Examples/NestedMutSwap.lean` (`get` deferred to Stage 2):
+Links and proves unconditional end-to-end `PL.Iris` `.NotStuck` adequacy for all 7 compiled
+Stage 1b entry points in `LeanDev/Examples/NestedMutSwap.lean` (`get` deferred):
 1. `main_swap_inner` (`11`)
 2. `main_rebor_pair_set` (`120`)
 3. `main_join_nested_mut c` (`20`, for all `c : Bool`)
 4. `main_leak` (`11`) and `main_leak_direct` (`10`) linked via `LinkedProgNested SpecE` against
-   the real low-level `PL` external `boxLeakMutExternNested` and `boxLeakMutExternNested_sound`.
+   the real low-level `PL` external `boxLeakMutExternNested` and `boxLeakMutExternNested_sound`
+5. `main_id_nested` (`40`)
+6. `main_rebor_pair_swap_tuple` (`32`).
 -/
 
 namespace LeanDev.LLBC.NestedMutSwap.Adequacy
@@ -232,19 +234,31 @@ def swapInnerLinkedProg : LinkedProgNested EmptyE :=
 theorem swapInnerLinkedProg_wellFormed : swapInnerLinkedProg.WellFormed :=
   ⟨by decide, (fun _ h => nomatch h), by decide⟩
 
-/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_swap_inner` (`11`);
-    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
-theorem main_swap_inner_adequate
-    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+private theorem swapInnerLinkedProg_safeFnBodySound :
+    ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
       SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS swapInnerLinkedProg
-        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)) := by
+  intro _inst
+  refine safeFnBodySoundNestedProp_of_stage1b _
+    (fun _ h => nomatch h)
+    (by decide)
+    (fun d hd => by
+      have hsym : swapInnerLinkedProg.toSymbolicProg = toSymbolicProg swapInnerProg := by
+        simp [swapInnerLinkedProg, LinkedProgNested.toSymbolicProg]
+      rw [hsym]
+      exact borrowChecksSafe_of_symbolic_nested swapInnerProg_borrow_checks d hd)
+    (by decide)
+
+/-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_swap_inner` (`11`). -/
+theorem main_swap_inner_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call mainSwapInnerDecl.name [])
       (initPLProgRtState swapInnerLinkedProg.toPLProg)
       (fun v _ => v = .val [.lit (.int 11)]) :=
   pl_adequate_int_of_borrowChecksNested_itree_wp (fd := mainSwapInnerDecl) 11 main_swap_inner (by decide)
     (borrowChecksSafe_of_symbolic_nested swapInnerProg_borrow_checks)
-    hsafe (by simp [swapInnerProg]) rfl rfl swapInnerProg_fnEnv_main_swap_inner rfl
+    swapInnerLinkedProg_safeFnBodySound (by simp [swapInnerProg]) rfl rfl
+    swapInnerProg_fnEnv_main_swap_inner rfl
     (fun [_] => wp_main_swap_inner)
 
 /-! ## 3. `rebor_pair_set` + `main_rebor_pair_set` (`120`) -/
@@ -255,19 +269,31 @@ def reborPairSetLinkedProg : LinkedProgNested EmptyE :=
 theorem reborPairSetLinkedProg_wellFormed : reborPairSetLinkedProg.WellFormed :=
   ⟨by decide, (fun _ h => nomatch h), by decide⟩
 
-/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_rebor_pair_set` (`120`);
-    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
-theorem main_rebor_pair_set_adequate
-    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+private theorem reborPairSetLinkedProg_safeFnBodySound :
+    ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
       SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS reborPairSetLinkedProg
-        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)) := by
+  intro _inst
+  refine safeFnBodySoundNestedProp_of_stage1b _
+    (fun _ h => nomatch h)
+    (by decide)
+    (fun d hd => by
+      have hsym : reborPairSetLinkedProg.toSymbolicProg = toSymbolicProg reborPairSetProg := by
+        simp [reborPairSetLinkedProg, LinkedProgNested.toSymbolicProg]
+      rw [hsym]
+      exact borrowChecksSafe_of_symbolic_nested reborPairSetProg_borrow_checks d hd)
+    (by decide)
+
+/-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_rebor_pair_set` (`120`). -/
+theorem main_rebor_pair_set_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call mainReborPairSetDecl.name [])
       (initPLProgRtState reborPairSetLinkedProg.toPLProg)
       (fun v _ => v = .val [.lit (.int 120)]) :=
   pl_adequate_int_of_borrowChecksNested_itree_wp (fd := mainReborPairSetDecl) 120 main_rebor_pair_set
     (by decide) (borrowChecksSafe_of_symbolic_nested reborPairSetProg_borrow_checks)
-    hsafe (by simp [reborPairSetProg]) rfl rfl reborPairSetProg_fnEnv_main_rebor_pair_set rfl
+    reborPairSetLinkedProg_safeFnBodySound (by simp [reborPairSetProg]) rfl rfl
+    reborPairSetProg_fnEnv_main_rebor_pair_set rfl
     (fun [_] => wp_main_rebor_pair_set)
 
 /-! ## 4. `join_nested_mut_deref` + `join_nested_mut_replace` + `main_join_nested_mut` (`20`) -/
@@ -291,10 +317,7 @@ private theorem joinNestedMutLinkedProg_safeFnBodySound :
         simp [joinNestedMutLinkedProg, LinkedProgNested.toSymbolicProg]
       rw [hsym]
       exact borrowChecksSafe_of_symbolic_sem joinNestedMutProg_borrow_checks d hd)
-    (fun fd _ hfd hne => by
-      have hflat : ∀ d ∈ joinNestedMutLinkedProg.safeFuns,
-          (toSymbolicFunDecl d).nestedInnerRegions = [] := by decide
-      exact False.elim (hne (hflat fd hfd)))
+    (by decide)
 
 /-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for
     `main_join_nested_mut c` (`20`). -/
@@ -396,10 +419,7 @@ private theorem boxLeakLinkedProg_safeFnBodySound :
     boxLeakLinkedProg_wellFormed.2.1
     (by decide)
     boxLeakLinkedProg_borrow_checks
-    (fun fd _ hfd hne => by
-      have hflat : ∀ d ∈ boxLeakLinkedProg.safeFuns,
-          (toSymbolicFunDecl d).nestedInnerRegions = [] := by decide
-      exact False.elim (hne (hflat fd hfd)))
+    (by decide)
 
 /-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_leak` (`11`). -/
 theorem main_leak_adequate :
@@ -444,5 +464,76 @@ theorem main_leak_direct_adequate :
       letI : HasMagicSpecs LLBC.Iris.LLBCS SpecE :=
         { mspecs := MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) }
       wp_main_leak_direct)
+
+/-! ## 7. `id_nested` + `main_id_nested` (`40`) -/
+
+def idNestedLinkedProg : LinkedProgNested EmptyE :=
+  { externFuns := [], safeFuns := idNestedProg, safeFnEnv := idNestedProg_fnEnv }
+
+theorem idNestedLinkedProg_wellFormed : idNestedLinkedProg.WellFormed :=
+  ⟨by decide, (fun _ h => nomatch h), by decide⟩
+
+private theorem idNestedLinkedProg_safeFnBodySound :
+    ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS idNestedLinkedProg
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)) := by
+  intro _inst
+  refine safeFnBodySoundNestedProp_of_stage1b _
+    (fun _ h => nomatch h)
+    (by decide)
+    (fun d hd => by
+      have hsym : idNestedLinkedProg.toSymbolicProg = toSymbolicProg idNestedProg := by
+        simp [idNestedLinkedProg, LinkedProgNested.toSymbolicProg]
+      rw [hsym]
+      exact borrowChecksSafe_of_symbolic_nested idNestedProg_borrow_checks d hd)
+    (by decide)
+
+/-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_id_nested` (`40`). -/
+theorem main_id_nested_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call mainIdNestedDecl.name [])
+      (initPLProgRtState idNestedLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 40)]) :=
+  pl_adequate_int_of_borrowChecksNested_itree_wp (fd := mainIdNestedDecl) 40 main_id_nested
+    (by decide) (borrowChecksSafe_of_symbolic_nested idNestedProg_borrow_checks)
+    idNestedLinkedProg_safeFnBodySound (by simp [idNestedProg]) rfl rfl
+    idNestedProg_fnEnv_main_id_nested rfl
+    (fun [_] => wp_main_id_nested)
+
+/-! ## 8. `rebor_pair_swap_tuple` + `main_rebor_pair_swap_tuple` (`32`) -/
+
+def reborPairSwapTupleLinkedProg : LinkedProgNested EmptyE :=
+  { externFuns := [], safeFuns := reborPairSwapTupleProg, safeFnEnv := reborPairSwapTupleProg_fnEnv }
+
+theorem reborPairSwapTupleLinkedProg_wellFormed : reborPairSwapTupleLinkedProg.WellFormed :=
+  ⟨by decide, (fun _ h => nomatch h), by decide⟩
+
+private theorem reborPairSwapTupleLinkedProg_safeFnBodySound :
+    ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS reborPairSwapTupleLinkedProg
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)) := by
+  intro _inst
+  refine safeFnBodySoundNestedProp_of_stage1b _
+    (fun _ h => nomatch h)
+    (by decide)
+    (fun d hd => by
+      have hsym : reborPairSwapTupleLinkedProg.toSymbolicProg = toSymbolicProg reborPairSwapTupleProg := by
+        simp [reborPairSwapTupleLinkedProg, LinkedProgNested.toSymbolicProg]
+      rw [hsym]
+      exact borrowChecksSafe_of_symbolic_nested reborPairSwapTupleProg_borrow_checks d hd)
+    (by decide)
+
+/-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_rebor_pair_swap_tuple` (`32`). -/
+theorem main_rebor_pair_swap_tuple_adequate :
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call mainReborPairSwapTupleDecl.name [])
+      (initPLProgRtState reborPairSwapTupleLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 32)]) :=
+  pl_adequate_int_of_borrowChecksNested_itree_wp (fd := mainReborPairSwapTupleDecl) 32
+    main_rebor_pair_swap_tuple (by decide)
+    (borrowChecksSafe_of_symbolic_nested reborPairSwapTupleProg_borrow_checks)
+    reborPairSwapTupleLinkedProg_safeFnBodySound (by simp [reborPairSwapTupleProg]) rfl rfl
+    reborPairSwapTupleProg_fnEnv_main_rebor_pair_swap_tuple rfl
+    (fun [_] => wp_main_rebor_pair_swap_tuple)
 
 end LeanDev.LLBC.NestedMutSwap.Adequacy
