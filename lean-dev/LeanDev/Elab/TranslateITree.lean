@@ -1783,7 +1783,8 @@ def checkBranchITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
 theorem branch_ok_of_checkBranchITree? {E : Effect} {fd : FunDecl} {Ω₀ : State}
     {childTys : AbsId → List DataTy} {res : Outcome × State}
     {k : ContITree E (FnRetData E)}
-    (h : checkBranchITree? fd Ω₀ childTys res = some k) :
+    (h : checkBranchITree? fd Ω₀ childTys res = some k)
+    (houtlives : fd.outlives = [] := by decide) :
     (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
     (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd fd.regions fd.extAbs Ω₀ Ω' Ω₁ ∧
       StateRelITree Ω' Ω₁ (finalContITree fd fd.regions) k) := by
@@ -1805,7 +1806,7 @@ theorem branch_ok_of_checkBranchITree? {E : Effect} {fd : FunDecl} {Ω₀ : Stat
     obtain ⟨K, hrel, rfl⟩ := h
     exact Or.inr ⟨Ω', _, rfl,
       .mk (projOutput_of_projOutputVal? hout₀) (projOutput_of_projOutputVal? hout') rfl
-        (List.isEmpty_iff.mp hnested),
+        (List.isEmpty_iff.mp hnested) houtlives,
       stateRelITree_of_stateRelToTargetITree? hrel _⟩
 
 def finalContsITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
@@ -1820,7 +1821,8 @@ def finalContsITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
 theorem finalContsITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
     {childTys : AbsId → List DataTy}
     {S : List (Outcome × State)} {K : List (ContITree E (FnRetData E))}
-    (h : finalContsITree? fd Ω₀ childTys S = some K) :
+    (h : finalContsITree? fd Ω₀ childTys S = some K)
+    (houtlives : fd.outlives = [] := by decide) :
     ∃ (hlen : S.length = K.length),
       ∀ (i : Nat) (hi : i < S.length),
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
@@ -1837,7 +1839,7 @@ theorem finalContsITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State}
     obtain ⟨hlen, hrest⟩ := ih hks
     refine ⟨by simp [hlen], fun i hi => ?_⟩
     cases i with
-    | zero => exact branch_ok_of_checkBranchITree? hk
+    | zero => exact branch_ok_of_checkBranchITree? hk houtlives
     | succ i' => simpa using hrest i' (by simpa using hi)
 
 def synthesizeFunSemITree? {E : Effect}
@@ -1867,6 +1869,15 @@ private theorem nestedInnerRegions_eq_nil_of_initStateAuto? {fd : FunDecl}
   simp only [Bool.and_eq_true, List.isEmpty_iff] at hcond
   exact hcond.1.1.1.1
 
+private theorem outlives_eq_nil_of_initStateAuto? {fd : FunDecl}
+    {paramVals : List Val} {Ω₀ : State} (h : fd.initStateAuto? = some (paramVals, Ω₀)) :
+    fd.outlives = [] := by
+  simp only [FunDecl.initStateAuto?] at h
+  split at h <;> try contradiction
+  rename_i hcond
+  simp only [Bool.and_eq_true, List.isEmpty_iff] at hcond
+  exact hcond.2.2
+
 theorem borrowChecksSem_of_synthesizeFunSemITree? {E : Effect}
     {policy : State → Stmt → Option (List ReorgStep)} {prog : Prog} {fnEnv : FnEnv E}
     {fd : FunDecl} {fnSem : FnSem E} {fuel : Nat}
@@ -1884,7 +1895,7 @@ theorem borrowChecksSem_of_synthesizeFunSemITree? {E : Effect}
   rename_i K hK
   simp only [Option.map_eq_some_iff] at h
   obtain ⟨e_body, hF, rfl⟩ := h
-  obtain ⟨hlen, hbranches⟩ := finalContsITree?_spec hK
+  obtain ⟨hlen, hbranches⟩ := finalContsITree?_spec hK (outlives_eq_nil_of_initStateAuto? hinit)
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAuto? hinit,
     symEvalStmtITree_of_evalStmtWithPolicyChildITree? heval hF,
@@ -2318,7 +2329,7 @@ theorem borrowChecksSem_of_synthesizeManualITree? {E : Effect}
   rename_i K hK
   simp only [Option.map_eq_some_iff] at h
   obtain ⟨e_body, hF, rfl⟩ := h
-  obtain ⟨hlen, hbranches⟩ := finalContsITree?_spec hK
+  obtain ⟨hlen, hbranches⟩ := finalContsITree?_spec hK (outlives_eq_nil_of_initStateAuto? hinit)
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAuto? hinit,
     symEvalStmtITree_of_evalStmtManualITree? heval hF,
@@ -3322,7 +3333,8 @@ def checkBranchWithCertITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
 theorem branch_ok_of_checkBranchWithCertITree? {E : Effect} {fd : FunDecl} {Ω₀ : State}
     {steps? : Option (List StateRelStep)} {childTys : AbsId → List DataTy}
     {res : Outcome × State} {k : ContITree E (FnRetData E)}
-    (h : checkBranchWithCertITree? fd Ω₀ steps? childTys res = some k) :
+    (h : checkBranchWithCertITree? fd Ω₀ steps? childTys res = some k)
+    (houtlives : fd.outlives = [] := by decide) :
     (∃ Ω', res = (.panic, Ω') ∧ k = fun _ => ITree.panic) ∨
     (∃ Ω' Ω₁, res = (.ret, Ω') ∧ FinalSym fd fd.regions fd.extAbs Ω₀ Ω' Ω₁ ∧
       StateRelITree Ω' Ω₁ (finalContITree fd fd.regions) k) := by
@@ -3344,7 +3356,7 @@ theorem branch_ok_of_checkBranchWithCertITree? {E : Effect} {fd : FunDecl} {Ω�
     obtain ⟨K, hrel, rfl⟩ := h
     exact Or.inr ⟨Ω', _, rfl,
       .mk (projOutput_of_projOutputVal? hout₀) (projOutput_of_projOutputVal? hout') rfl
-        (List.isEmpty_iff.mp hnested),
+        (List.isEmpty_iff.mp hnested) houtlives,
       stateRelITree_of_stateRelToTargetITree? hrel _⟩
 
 def finalContsWithCertITree? {E : Effect} (fd : FunDecl) (Ω₀ : State)
@@ -3365,7 +3377,8 @@ theorem finalContsWithCertITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State
     {childTys : AbsId → List DataTy}
     {stepsList : List (Option (List StateRelStep))} {S : List (Outcome × State)}
     {K : List (ContITree E (FnRetData E))}
-    (h : finalContsWithCertITree? fd Ω₀ childTys stepsList S = some K) :
+    (h : finalContsWithCertITree? fd Ω₀ childTys stepsList S = some K)
+    (houtlives : fd.outlives = [] := by decide) :
     ∃ (hlen : S.length = K.length),
       ∀ (i : Nat) (hi : i < S.length),
         (∃ Ω', S[i]'hi = (.panic, Ω') ∧ K[i]'(by omega) = fun _ => ITree.panic) ∨
@@ -3381,14 +3394,14 @@ theorem finalContsWithCertITree?_spec {E : Effect} {fd : FunDecl} {Ω₀ : State
       rename_i k ks hk hks; injection h with hEq; subst hEq
       obtain ⟨hlen, hrest⟩ := ih hks; refine ⟨by simp [hlen], fun i hi => ?_⟩
       cases i with
-      | zero => exact branch_ok_of_checkBranchWithCertITree? hk
+      | zero => exact branch_ok_of_checkBranchWithCertITree? hk houtlives
       | succ i' => simpa using hrest i' (by simpa using hi)
     | cons st? restSt =>
       simp only [finalContsWithCertITree?] at h; split at h <;> try contradiction
       rename_i k ks hk hks; injection h with hEq; subst hEq
       obtain ⟨hlen, hrest⟩ := ih hks; refine ⟨by simp [hlen], fun i hi => ?_⟩
       cases i with
-      | zero => exact branch_ok_of_checkBranchWithCertITree? hk
+      | zero => exact branch_ok_of_checkBranchWithCertITree? hk houtlives
       | succ i' => simpa using hrest i' (by simpa using hi)
 
 def synthesizeFunSemWithCertITree? {E : Effect}
@@ -3428,7 +3441,7 @@ theorem borrowChecksSem_of_synthesizeFunSemWithCertITree? {E : Effect}
   rename_i K hK
   simp only [Option.map_eq_some_iff] at h
   obtain ⟨e_body, hF, rfl⟩ := h
-  obtain ⟨hlen, hbranches⟩ := finalContsWithCertITree?_spec hK
+  obtain ⟨hlen, hbranches⟩ := finalContsWithCertITree?_spec hK (outlives_eq_nil_of_initStateAuto? hinit)
   exact ⟨fd.regions, fd.extAbs, paramVals, Ω₀, S, K, e_body,
     initSym_of_initStateAuto? hinit,
     symEvalStmtITree_of_evalStmtWithCertChildITree? heval hF,

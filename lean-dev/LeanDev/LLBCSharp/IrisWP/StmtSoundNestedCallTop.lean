@@ -1107,8 +1107,10 @@ private theorem nestedArgMutOrderAux_of_hasNestedMut_false (r : RegionVar) :
     | borrowMut _ v_in =>
       simp only [Ty.hasNestedMut, Bool.or_eq_false_iff, Bool.and_eq_false_iff] at h
       rcases h.1 with hb | hf
-      · exact ⟨by simp [valHasConcreteNestedMutAt, hb], by simp [valHasSymNestedMutAt, hb], rfl⟩
-      · exact ⟨by simp [valHasConcreteNestedMutAt, hf], by simp [valHasSymNestedMutAt, hf], rfl⟩
+      · exact ⟨by simp [valHasConcreteNestedMutAt, hb], by simp [valHasSymNestedMutAt, hb],
+          by simp [nestedArgMutOrderAux, hb]⟩
+      · exact ⟨by simp [valHasConcreteNestedMutAt, hf], by simp [valHasSymNestedMutAt, hf],
+          by simp [nestedArgMutOrderAux, hf]⟩
     | _ => simp [valHasConcreteNestedMutAt, valHasSymNestedMutAt, nestedArgMutOrderAux]
   | _, .bool, _ | _, .int, _ | _, .unit, _ | _, .rawPtr _, _ | _, .sum _ _, _
   | _, .ref _ _, _ | _, .unsafeCell _, _ | _, .adt _, _ =>
@@ -1316,6 +1318,210 @@ theorem bindCallBacks_buildNestedAbsList_hback
             simp only [List.length_cons, List.filter_cons, hnf, Bool.false_eq_true, ↓reduceIte] at hlen_r
             omega
   exact hgo regions backs ρ_in hnd_As hlen_b hbind entry hentry
+
+omit hlc GF [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem funDecl_nestedInnerRegions_eq (fd : FunDecl) :
+    fd.nestedInnerRegions = nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy := by
+  dsimp only [FunDecl.nestedInnerRegions, nestedInnerRegionsOf]
+  congr 1; funext ρ
+  dsimp only [isNestedInnerRegion, outerRegionsOfInner]
+  rw [List.flatMap_map, List.flatMap_map]
+
+omit hlc GF [LLBC.Iris.LLBCGS hlc GF] [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem bindCallBacksNestedAux_exists_of_buildNestedAbsList
+    {fd : FunDecl} {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    (As : List RegionAbs)
+    (hAs_eq : As = buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds outerOf
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys mainChildTys)
+    (backs : List (BackClosure Eff)) (ρ_in : SemEnv Eff)
+    (hlen_b : backs.length = fd.regions.length +
+      (fd.regions.filter (fun r => fd.nestedInnerRegions.contains r)).length) :
+    ∃ ρ_out, bindCallBacksNestedAux fd fd.regions As backs ρ_in = some ρ_out := by
+  let mkList : List RegionVar → List RegionAbs := fun rs =>
+    rs.flatMap fun ρ =>
+      let id_main := (lookupRegionAbsId? (absIds.zip fd.regions) ρ).getD 0
+      if fd.nestedInnerRegions.contains ρ then
+        let id_pipe := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ).getD 0
+        let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))
+        [ { absId := id_pipe, regions := [ρ], vals := pipeVals ρ, projs := pipeProjs ρ,
+              waitsOn := pipeWaits, childOutTys := pipeChildTys ρ },
+          { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
+              waitsOn := [id_pipe], childOutTys := mainChildTys ρ } ]
+      else
+        [ { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
+              waitsOn := [], childOutTys := mainChildTys ρ } ]
+  have hgo : ∀ (rs : List RegionVar) (bs : List (BackClosure Eff)) (ρ_cur : SemEnv Eff),
+      bs.length = rs.length + (rs.filter (fun r => fd.nestedInnerRegions.contains r)).length →
+      ∃ ρ_out, bindCallBacksNestedAux fd rs (mkList rs) bs ρ_cur = some ρ_out := by
+    intro rs
+    induction rs with
+    | nil =>
+      intro bs ρ_cur hb
+      cases bs with
+      | nil => exact ⟨ρ_cur, rfl⟩
+      | cons _ _ => simp at hb
+    | cons r rs ih =>
+      intro bs ρ_cur hb
+      by_cases hni : fd.nestedInnerRegions.contains r = Bool.true
+      · have hge : 2 ≤ bs.length := by
+          simp only [List.length_cons, List.filter_cons, hni, ↓reduceIte] at hb; omega
+        rcases bs with _ | ⟨bp, _ | ⟨bm, rest⟩⟩
+        · simp at hge
+        · simp at hge
+        · simp only [bindCallBacksNestedAux, mkList, List.flatMap_cons, hni, ↓reduceIte,
+            List.cons_append, List.nil_append]
+          refine ih rest _ ?_
+          simp only [List.length_cons, List.filter_cons, hni, ↓reduceIte] at hb
+          omega
+      · have hnf : fd.nestedInnerRegions.contains r = Bool.false := Bool.eq_false_iff.mpr hni
+        rcases bs with _ | ⟨bm, rest⟩
+        · simp only [List.length_cons, List.filter_cons, hnf, Bool.false_eq_true, ↓reduceIte,
+            List.length_nil] at hb
+          omega
+        · simp only [bindCallBacksNestedAux, mkList, List.flatMap_cons, hnf, Bool.false_eq_true,
+            ↓reduceIte, List.singleton_append]
+          refine ih rest _ ?_
+          simp only [List.length_cons, List.filter_cons, hnf, Bool.false_eq_true, ↓reduceIte] at hb
+          omega
+  rw [hAs_eq]
+  exact hgo fd.regions backs ρ_in hlen_b
+
+omit hlc GF [LLBC.Iris.LLBCGS hlc GF] [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem bindCallBacksNestedAux_buildNestedAbsList_hback
+    {fd : FunDecl} {absIds pipeIds : List AbsId}
+    {outerOf : RegionVar → List RegionVar}
+    {pipeVals : RegionVar → List Val} {pipeProjs : RegionVar → List AbsProj}
+    {mainVals : RegionVar → List Val} {mainProjs : RegionVar → List AbsProj}
+    {pipeChildTys mainChildTys : RegionVar → List DataTy}
+    (hndR : fd.regions.Nodup) (hsub : ∀ r ∈ fd.nestedInnerRegions, r ∈ fd.regions)
+    (hndNI : fd.nestedInnerRegions.Nodup)
+    (hlenA : absIds.length = fd.regions.length)
+    (hlenP : pipeIds.length = fd.nestedInnerRegions.length)
+    (hnd_ids : (absIds ++ pipeIds).Nodup) :
+    let As := buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds outerOf
+      pipeVals pipeProjs mainVals mainProjs pipeChildTys mainChildTys
+    ∀ (backs : List (BackClosure Eff)) (ρ_in ρ_out : SemEnv Eff),
+      backs.length = fd.regions.length +
+        (fd.regions.filter (fun r => fd.nestedInnerRegions.contains r)).length →
+      bindCallBacksNestedAux fd fd.regions As backs ρ_in = some ρ_out →
+      ∀ entry ∈ pairRegionsWithNestedBacks fd.regions fd.nestedInnerRegions backs,
+        let aid_m := (lookupRegionAbsId? (absIds.zip fd.regions) entry.1).getD 0
+        let aid_p := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) entry.1).getD 0
+        if entry.2.1 then
+          match entry.2.2 with
+          | [bp, bm] =>
+              let A_m : RegionAbs := ⟨aid_m, [entry.1], mainVals entry.1, mainProjs entry.1,
+                [aid_p], mainChildTys entry.1⟩
+              let srcTys := fd.mainOutDataTysAt entry.1
+              let tgtTys := A_m.allOutSlotData.map Prod.snd
+              ρ_out.getBack aid_p = some bp ∧
+              ρ_out.getBack aid_m = some
+                (if srcTys == tgtTys then bm else wrapNestedMainBack srcTys tgtTys bm)
+          | _ => False
+        else
+          match entry.2.2 with
+          | [bm] => ρ_out.getBack aid_m = some bm
+          | _ => False := by
+  intro As backs ρ_in ρ_out hlen_b hbind entry hentry
+  have hnd_As : (As.map RegionAbs.absId).Nodup := by
+    have hnd0 := (buildNestedAbsList_nodup_absId fd.regions fd.nestedInnerRegions absIds pipeIds outerOf
+      pipeVals pipeProjs mainVals mainProjs hndR hsub hndNI hlenA hlenP hnd_ids).1
+    have hmap : As.map RegionAbs.absId =
+        (buildNestedAbsList fd.regions fd.nestedInnerRegions absIds pipeIds outerOf
+          pipeVals pipeProjs mainVals mainProjs).map RegionAbs.absId := by
+      dsimp only [As, buildNestedAbsList]; rw [List.map_flatMap, List.map_flatMap]
+      congr 1; funext ρ; split <;> rfl
+    rw [hmap]; exact hnd0
+  let mkList : List RegionVar → List RegionAbs := fun rs =>
+    rs.flatMap fun ρ =>
+      let id_main := (lookupRegionAbsId? (absIds.zip fd.regions) ρ).getD 0
+      if fd.nestedInnerRegions.contains ρ then
+        let id_pipe := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) ρ).getD 0
+        let pipeWaits := (outerOf ρ).filterMap (lookupRegionAbsId? (absIds.zip fd.regions))
+        [ { absId := id_pipe, regions := [ρ], vals := pipeVals ρ, projs := pipeProjs ρ,
+              waitsOn := pipeWaits, childOutTys := pipeChildTys ρ },
+          { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
+              waitsOn := [id_pipe], childOutTys := mainChildTys ρ } ]
+      else
+        [ { absId := id_main, regions := [ρ], vals := mainVals ρ, projs := mainProjs ρ,
+              waitsOn := [], childOutTys := mainChildTys ρ } ]
+  have hgo : ∀ (rs : List RegionVar) (bs : List (BackClosure Eff)) (ρ_cur : SemEnv Eff),
+      ((mkList rs).map RegionAbs.absId).Nodup →
+      bs.length = rs.length + (rs.filter (fun r => fd.nestedInnerRegions.contains r)).length →
+      bindCallBacksNestedAux fd rs (mkList rs) bs ρ_cur = some ρ_out →
+      ∀ e ∈ pairRegionsWithNestedBacks rs fd.nestedInnerRegions bs,
+        let aid_m := (lookupRegionAbsId? (absIds.zip fd.regions) e.1).getD 0
+        let aid_p := (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) e.1).getD 0
+        if e.2.1 then
+          match e.2.2 with
+          | [bp, bm] =>
+              let A_m : RegionAbs := ⟨aid_m, [e.1], mainVals e.1, mainProjs e.1,
+                [aid_p], mainChildTys e.1⟩
+              let srcTys := fd.mainOutDataTysAt e.1
+              let tgtTys := A_m.allOutSlotData.map Prod.snd
+              ρ_out.getBack aid_p = some bp ∧
+              ρ_out.getBack aid_m = some
+                (if srcTys == tgtTys then bm else wrapNestedMainBack srcTys tgtTys bm)
+          | _ => False
+        else
+          match e.2.2 with
+          | [bm] => ρ_out.getBack aid_m = some bm
+          | _ => False := by
+    intro rs
+    induction rs with
+    | nil => intro bs _ _ _ _ e he; cases he
+    | cons r rs ih =>
+      intro bs ρ_cur hnd_r hlen_r hbind_r e he
+      by_cases hni : fd.nestedInnerRegions.contains r = Bool.true
+      · have hlen_ge : 2 ≤ bs.length := by
+          simp only [List.length_cons, List.filter_cons, hni, ↓reduceIte] at hlen_r; omega
+        rcases bs with _ | ⟨bp, _ | ⟨bm, rest⟩⟩
+        · simp at hlen_ge
+        · simp at hlen_ge
+        · simp only [mkList, List.flatMap_cons, hni, ↓reduceIte, List.cons_append, List.nil_append,
+            List.map_cons, List.nodup_cons] at hnd_r
+          have hnd_p := hnd_r.1
+          have hnd_m := hnd_r.2.1
+          have hnd_tl := hnd_r.2.2
+          dsimp only [bindCallBacksNestedAux, mkList] at hbind_r
+          simp only [List.flatMap_cons, hni, ↓reduceIte, List.cons_append, List.nil_append] at hbind_r
+          simp only [pairRegionsWithNestedBacks, hni, ↓reduceIte, List.mem_cons] at he
+          rcases he with rfl | he_tl
+          · refine ⟨?_, ?_⟩
+            · rw [getBack_bindCallBacksNestedAux_of_not_mem hbind_r
+                (fun hm => hnd_p (List.mem_cons_of_mem _ hm))]
+              have hne : (lookupRegionAbsId? (pipeIds.zip fd.nestedInnerRegions) r).getD 0 ≠
+                  (lookupRegionAbsId? (absIds.zip fd.regions) r).getD 0 :=
+                fun heq => hnd_p (by simp [heq])
+              simp [SemEnv.getBack, SemEnv.setBack, hne]
+            · rw [getBack_bindCallBacksNestedAux_of_not_mem hbind_r hnd_m]
+              simp [SemEnv.getBack, SemEnv.setBack]
+          · refine ih rest _ hnd_tl ?_ hbind_r e he_tl
+            simp only [List.length_cons, List.filter_cons, hni, ↓reduceIte] at hlen_r; omega
+      · have hnf : fd.nestedInnerRegions.contains r = Bool.false := Bool.eq_false_iff.mpr hni
+        rcases bs with _ | ⟨bm, rest⟩
+        · simp only [List.length_cons, List.filter_cons, hnf, Bool.false_eq_true, ↓reduceIte,
+            List.length_nil] at hlen_r
+          omega
+        · simp only [mkList, List.flatMap_cons, hnf, Bool.false_eq_true, ↓reduceIte,
+            List.singleton_append, List.map_cons, List.nodup_cons] at hnd_r
+          have hnd_m := hnd_r.1
+          have hnd_tl := hnd_r.2
+          dsimp only [bindCallBacksNestedAux, mkList] at hbind_r
+          simp only [List.flatMap_cons, hnf, Bool.false_eq_true, ↓reduceIte,
+            List.singleton_append] at hbind_r
+          simp only [pairRegionsWithNestedBacks, hnf, Bool.false_eq_true, ↓reduceIte, List.mem_cons] at he
+          rcases he with rfl | he_tl
+          · dsimp only
+            rw [getBack_bindCallBacksNestedAux_of_not_mem hbind_r hnd_m]
+            simp [SemEnv.getBack, SemEnv.setBack]
+          · refine ih rest _ hnd_tl ?_ hbind_r e he_tl
+            simp only [List.length_cons, List.filter_cons, hnf, Bool.false_eq_true, ↓reduceIte] at hlen_r; omega
+  exact hgo fd.regions backs ρ_in hnd_As hlen_b hbind entry hentry
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem projInput_vals_clean {r : RegionVar} :

@@ -2906,10 +2906,10 @@ theorem InitSym.partialWF_and_loanShr {fd : FunDecl} {absIds : List AbsId}
   obtain ⟨amo, zero⟩ := InitSym.amo_and_zero_helpers hinit
   cases hinit with
   | mkNested hne => exact absurd hnested hne
-  | mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested' hself =>
+  | mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested' hself houtlives =>
     rename_i A_out_params A_in
     have h_init : InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in) :=
-      .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested' hself
+      .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested' hself houtlives
     obtain ⟨⟨hv_all, hAp_w, hz_p⟩, hsym_p, hl_p⟩ := projOutputList_wf_counts hparams hnodupRegions
     obtain ⟨hAe_w, hsym_e, hl_e⟩ := initExternList_wf_counts hext hnodupRegions
     have list_sum_add : ∀ {α : Type} (xs : List α) (f g : α → Nat),
@@ -3354,6 +3354,7 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
     (hnodupRegions : fd.regions.Nodup)
     (hnested : fd.nestedInnerRegions = [])
     (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false)
+    (houtlives : fd.outlives = [])
     {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
     {muts : List InitMutLeaf} {paramShrs : List (List InitShrLeaf)}
@@ -3362,7 +3363,7 @@ theorem InitSym.stateProjWF_of_mk {fd : FunDecl} {absIds : List AbsId}
       arg_llbcs arg_hvs shrArgs muts paramShrs syms symBs) :
     StateProjWF (fd.initSymState paramVals A_in) := by
   have h_init : InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in) :=
-    .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested hself
+    .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested hself houtlives
   obtain ⟨hpwf, _, _⟩ := InitSym.partialWF_and_loanShr h_init hnested
   have hsbf := projOutputList_symB_facts hparams
   have hno_sym_ext : ∀ r w, w ∈ (A_ext r).1 → ∀ σ, w.containsSym σ = Bool.false := by
@@ -3825,6 +3826,7 @@ theorem InitSym.extSymCtxPin_of_mk {fd : FunDecl} {absIds : List AbsId}
     (hnodupRegions : fd.regions.Nodup)
     (hnested : fd.nestedInnerRegions = [])
     (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false)
+    (houtlives : fd.outlives = [])
     (hparam_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions)
     {arg_llbcs : List LLBC.Val} {arg_hvs : List DataVal}
     {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
@@ -3834,7 +3836,7 @@ theorem InitSym.extSymCtxPin_of_mk {fd : FunDecl} {absIds : List AbsId}
       arg_llbcs arg_hvs shrArgs muts paramShrs syms symBs) :
     ExtSymCtxPin (initExtSymCtx symBs) (initSymCtx symBs) (fd.initSymState paramVals A_in) := by
   have h_init : InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in) :=
-    .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested hself
+    .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested hself houtlives
   intro σ sr hext_ctx
   simp only [initExtSymCtx, Option.map_eq_some_iff] at hext_ctx
   obtain ⟨b, hfind_b, rfl⟩ := hext_ctx

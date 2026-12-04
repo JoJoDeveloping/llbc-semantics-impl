@@ -1812,6 +1812,58 @@ theorem bindCallBacks_exists_of_length_eq {E : Effect} (As : List RegionAbs)
     | nil => simp at hlen
     | cons b bs => exact ih bs (ρ.setBack A.absId b) (by simpa using hlen)
 
+@[simp] theorem bindCallBacksFor_eq_bindCallBacks {E : Effect} (fd : FunDecl)
+    (As : List RegionAbs) (backs : List (BackClosure E)) (ρ : SemEnv E)
+    (h : fd.nestedInnerRegions.isEmpty = true) :
+    bindCallBacksFor fd As backs ρ = bindCallBacks As backs ρ := by
+  simp [bindCallBacksFor, h]
+
+@[simp] theorem bindCallBacksFor_of_empty {E : Effect} (fd : FunDecl)
+    (As : List RegionAbs) (backs : List (BackClosure E)) (ρ : SemEnv E)
+    (h : fd.nestedInnerRegions = []) :
+    bindCallBacksFor fd As backs ρ = bindCallBacks As backs ρ := by
+  simp [bindCallBacksFor, h]
+
+theorem getVar_bindCallBacksNestedAux {E : Effect} {fd : FunDecl}
+    {rs : List RegionVar} {As : List RegionAbs} {backs : List (BackClosure E)}
+    {ρ ρ' : SemEnv E} (h : bindCallBacksNestedAux fd rs As backs ρ = some ρ') (key : VarKey) :
+    ρ'.getVar key = ρ.getVar key := by
+  induction rs generalizing As backs ρ with
+  | nil =>
+    cases As <;> cases backs <;> simp_all [bindCallBacksNestedAux]
+  | cons r rs ih =>
+    dsimp only [bindCallBacksNestedAux] at h
+    split at h
+    · cases As with
+      | nil => cases h
+      | cons A_pipe As0 =>
+        cases As0 with
+        | nil => cases backs <;> cases h
+        | cons A_main As' =>
+          cases backs with
+          | nil => cases h
+          | cons b_pipe bs0 =>
+            cases bs0 with
+            | nil => cases h
+            | cons b_main bs' =>
+              exact (ih h).trans (by simp [SemEnv.getVar, SemEnv.setBack])
+    · cases As with
+      | nil => cases h
+      | cons A As' =>
+        cases backs with
+        | nil => cases h
+        | cons b bs' =>
+          exact (ih h).trans (by simp [SemEnv.getVar, SemEnv.setBack])
+
+theorem getVar_bindCallBacksFor {E : Effect} {fd : FunDecl} {As : List RegionAbs}
+    {backs : List (BackClosure E)} {ρ ρ' : SemEnv E}
+    (h : bindCallBacksFor fd As backs ρ = some ρ') (key : VarKey) :
+    ρ'.getVar key = ρ.getVar key := by
+  dsimp only [bindCallBacksFor] at h
+  split at h
+  · exact getVar_bindCallBacks h key
+  · exact getVar_bindCallBacksNestedAux h key
+
 theorem applyCallSymbolicITree_eq_none {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State)
     (dest : Place) (fnName : FunName) (args : List Operand) (fd : FunDecl)
     (As : List RegionAbs) (v_out v_p : Val) (u : Unnamed) (k : ContITree E R)
@@ -1843,7 +1895,7 @@ theorem applyCallSymbolicITree_eq {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω 
                 fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
             ρ_backs
         if fd.hasMutSignature then
-          match bindCallBacks As backs ρ_anon with
+          match bindCallBacksFor fd As backs ρ_anon with
           | some ρ_backs => runCont ρ_backs
           | none => ITree.panic
         else
@@ -1896,7 +1948,7 @@ theorem applyCallSymbolicITree_eq_ret {E : Effect} {R : Type} (fnEnv : FnEnv E) 
     (hcall : fnSem argDvs = ITree.ret (dv_ret, backs))
     (hag : ValLiveAgreeData (v_out.expandShrLoans As) dv_ret dv_ret)
     (hbacks : if fd.hasMutSignature then
-        bindCallBacks As backs (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p) = some ρ_backs
+        bindCallBacksFor fd As backs (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p) = some ρ_backs
       else ρ_backs = bindDefaultCallBacks As (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p))
     (hupd : translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret)
       (SemEnv.bindValSyms (v_out.expandShrLoans As) dv_ret ρ) = ITree.ret dv_upd) :
@@ -1918,8 +1970,8 @@ theorem applyCallSymbolicITree_eq_ret {E : Effect} {R : Type} (fnEnv : FnEnv E) 
       (fun σ => by simp [getVar_bindDefaultCallBacks, hsym_anon σ]) hupd)
   · rw [hbacks]
     exact congrArg ITree.later (callRunContITree_eq Ω dest As v_out k ρ ρ_backs hag
-      (fun x => (getVar_bindCallBacks hbacks _).trans (hprog_anon x))
-      (fun σ => (getVar_bindCallBacks hbacks _).trans (hsym_anon σ)) hupd)
+      (fun x => (getVar_bindCallBacksFor hbacks _).trans (hprog_anon x))
+      (fun σ => (getVar_bindCallBacksFor hbacks _).trans (hsym_anon σ)) hupd)
 
 theorem ifSymbolicCont_eq_true {E : Effect} {R : Type} (Ω : State) (op : Operand)
     (k₀ k₁ : ContITree E R) (ρ : SemEnv E)
@@ -2304,7 +2356,7 @@ theorem wpWith_applyCallSymbolicITree {hlc : HasLC} {GF : BundledGFunctors} [Inv
             ρ_backs
         wpWith MSpecs M Φ_panic
           (if fd.hasMutSignature then
-            match bindCallBacks As backs ρ_anon with
+            match bindCallBacksFor fd As backs ρ_anon with
             | some ρ_backs => runCont ρ_backs
             | none => ITree.panic
           else
@@ -2323,7 +2375,7 @@ theorem wpWith_applyCallSymbolicITree_ret {hlc : HasLC} {GF : BundledGFunctors} 
     (hfn : fnEnv fnName = some fnSem) (hcall : fnSem argDvs = ITree.ret (dv_ret, backs))
     (hag : ValLiveAgreeData (v_out.expandShrLoans As) dv_ret dv_ret)
     (hbacks : if fd.hasMutSignature then
-        bindCallBacks As backs (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p) = some ρ_backs
+        bindCallBacksFor fd As backs (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p) = some ρ_backs
       else ρ_backs = bindDefaultCallBacks As (if v_p.isBot then ρ else ρ.setVar (.anon u) dv_p))
     (hupd : translatePlaceUpdateITree Ω dest (fun _ => .ret dv_ret)
       (SemEnv.bindValSyms (v_out.expandShrLoans As) dv_ret ρ) = ITree.ret dv_upd)

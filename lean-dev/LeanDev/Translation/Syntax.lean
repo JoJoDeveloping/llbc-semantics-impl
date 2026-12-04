@@ -349,7 +349,8 @@ def toSymbolicFunDecl (fd : LeanDev.LLBC.FunDecl) : LeanDev.LLBCSharp.FunDecl :=
     locals := fd.locals.map toSymbolicVarTy
     retVar := fd.retVar
     retTy := toSymbolicTy fd.retTy
-    body := toSymbolicStmt fd.body }
+    body := toSymbolicStmt fd.body
+    outlives := fd.outlives }
 
 /-- OfSymbolic a function declaration from `LeanDev.LLBCSharp` to `LeanDev.LLBC`. -/
 def ofSymbolicFunDecl (fd : LeanDev.LLBCSharp.FunDecl) : LeanDev.LLBC.FunDecl :=
@@ -359,7 +360,8 @@ def ofSymbolicFunDecl (fd : LeanDev.LLBCSharp.FunDecl) : LeanDev.LLBC.FunDecl :=
     locals := fd.locals.map ofSymbolicVarTy
     retVar := fd.retVar
     retTy := ofSymbolicTy fd.retTy
-    body := ofSymbolicStmt fd.body }
+    body := ofSymbolicStmt fd.body
+    outlives := fd.outlives }
 
 @[simp]
 theorem ofSymbolicFunDecl_toSymbolicFunDecl (fd : LeanDev.LLBC.FunDecl) :
@@ -379,22 +381,25 @@ theorem toSymbolicProg_findFun? (prog : LeanDev.LLBC.Prog) (f : FunName) :
 /-- Non-TCB safe `LLBC` function declaration paired with borrow-checker/ITree
     `remSlotTys` annotations (kept strictly outside TCB `LLBC.FunDecl`). -/
 structure SafeFunDecl where
-  decl       : LeanDev.LLBC.FunDecl
-  remSlotTys : List (RegionVar × List LeanDev.LLBC.Ty) := []
+  decl           : LeanDev.LLBC.FunDecl
+  remSlotTys     : List (RegionVar × List LeanDev.LLBC.Ty) := []
+  remEdgeSlotTys : List ((RegionVar × RegionVar) × List LeanDev.LLBC.Ty) := []
   deriving DecidableEq, Repr, Inhabited
 
-/-- Wrap a plain `LLBC.FunDecl` as a `SafeFunDecl` with optional `remSlotTys`. -/
+/-- Wrap a plain `LLBC.FunDecl` as a `SafeFunDecl` with optional `remSlotTys` / `remEdgeSlotTys`. -/
 abbrev SafeFunDecl.ofDecl (decl : LeanDev.LLBC.FunDecl)
-    (remSlotTys : List (RegionVar × List LeanDev.LLBC.Ty) := []) : SafeFunDecl :=
-  { decl, remSlotTys }
+    (remSlotTys : List (RegionVar × List LeanDev.LLBC.Ty) := [])
+    (remEdgeSlotTys : List ((RegionVar × RegionVar) × List LeanDev.LLBC.Ty) := []) : SafeFunDecl :=
+  { decl, remSlotTys, remEdgeSlotTys }
 
 /-- A non-TCB safe program carrying `remSlotTys` annotations outside `LLBC.Prog`. -/
 abbrev SafeProg := List SafeFunDecl
 
-/-- Convert a `SafeFunDecl` to `LeanDev.LLBCSharp.FunDecl`, preserving `remSlotTys`. -/
+/-- Convert a `SafeFunDecl` to `LeanDev.LLBCSharp.FunDecl`, preserving `remSlotTys` and `remEdgeSlotTys`. -/
 def SafeFunDecl.toSymbolicFunDecl (sfd : SafeFunDecl) : LeanDev.LLBCSharp.FunDecl :=
   { LeanDev.LLBCSharp.toSymbolicFunDecl sfd.decl with
-    remSlotTys := sfd.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map toSymbolicTy)) }
+    remSlotTys := sfd.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map toSymbolicTy))
+    remEdgeSlotTys := sfd.remEdgeSlotTys.map (fun (e, tys) => (e, tys.map toSymbolicTy)) }
 
 @[simp] theorem SafeFunDecl.toSymbolicFunDecl_name (sfd : SafeFunDecl) :
     sfd.toSymbolicFunDecl.name = sfd.decl.name := rfl
@@ -410,6 +415,10 @@ def SafeFunDecl.toSymbolicFunDecl (sfd : SafeFunDecl) : LeanDev.LLBCSharp.FunDec
     sfd.toSymbolicFunDecl.retTy = toSymbolicTy sfd.decl.retTy := rfl
 @[simp] theorem SafeFunDecl.toSymbolicFunDecl_body (sfd : SafeFunDecl) :
     sfd.toSymbolicFunDecl.body = toSymbolicStmt sfd.decl.body := rfl
+@[simp] theorem SafeFunDecl.toSymbolicFunDecl_outlives (sfd : SafeFunDecl) :
+    sfd.toSymbolicFunDecl.outlives = sfd.decl.outlives := rfl
+@[simp] theorem SafeFunDecl.toSymbolicFunDecl_pureShrOk (sfd : SafeFunDecl) :
+    sfd.toSymbolicFunDecl.pureShrOk = Bool.true := rfl
 
 /-- Erase `remSlotTys` annotations from a `SafeProg` to obtain the underlying TCB `LLBC.Prog`. -/
 def SafeProg.toLLBCProg (prog : SafeProg) : LeanDev.LLBC.Prog :=

@@ -93,10 +93,27 @@ def modelTyToBackDataTy (name : AdtName) : ModelTy → DataTy
   | .nat => .adt name .nat
   | .list a => .adt name (.list a)
 
-/-- Default back-value produced when forgetting an ADT symbolic value. -/
-def adtForgetBackVal (s : AdtSpec) (idx : Nat) : DataVal :=
+/-- Convert a `ModelVal` from an ADT model into its corresponding first-order back `DataVal`
+    (matching `modelTyToBackDataTy`). -/
+def modelValToBackDataVal (name : AdtName) : ModelVal → DataVal
+  | .int i => .lit (.int i)
+  | .bool b => .lit (.bool b)
+  | .unit => .lit .unit
+  | .prod a b => .pair (modelValToBackDataVal name a) (modelValToBackDataVal name b)
+  | .inl a => .inl (modelValToBackDataVal name a)
+  | .inr b => .inr (modelValToBackDataVal name b)
+  | .nat n => .adt name (.nat n)
+  | .listNil => .adt name .listNil
+  | .listCons hd tl => .adt name (.listCons hd tl)
+
+/-- Convention-based back-value produced when forgetting an ADT symbolic value:
+    returns `modelValToBackDataVal s.name mv` when `s.regionBackModels[idx]? = some (some s.model)`,
+    falling back to `defaultValOfDataTy` for distinct sub-models or `.lit .unit` for shared/missing entries. -/
+def adtForgetBackVal (s : AdtSpec) (idx : Nat) (mv : ModelVal) : DataVal :=
   match s.regionBackModels[idx]? with
-  | some (some m) => defaultValOfDataTy (modelTyToBackDataTy s.name m)
+  | some (some m) =>
+    if m == s.model then modelValToBackDataVal s.name mv
+    else defaultValOfDataTy (modelTyToBackDataTy s.name m)
   | _ => .lit .unit
 
 /-- Well-typedness judgment `DataValHasTy v τ` for first-order data values. -/
@@ -140,6 +157,20 @@ theorem defaultValOfDataTy_hasTy (τ : DataTy) :
   | ptr => exact .rawPtr 0 0
   | cellId => exact .cellId 0
   | adt n m => exact .adt rfl (toModelVal_hasTy m (defaultModelLeanVal m))
+
+theorem modelValToBackDataVal_hasTy (name : AdtName) {mv : ModelVal} {m : ModelTy}
+    (hm : ModelValHasTy mv m) :
+    DataValHasTy (modelValToBackDataVal name mv) (modelTyToBackDataTy name m) := by
+  induction hm with
+  | nat n => exact .adt rfl (.nat n)
+  | int i => exact .litInt i
+  | bool b => exact .litBool b
+  | unit => exact .litUnit
+  | prod _ _ iha ihb => exact .pair iha ihb
+  | inl _ iha => exact .inl iha
+  | inr _ ihb => exact .inr ihb
+  | listNil => exact .adt rfl .listNil
+  | listCons hhd htl _ _ => exact .adt rfl (.listCons hhd htl)
 
 /-! ## 2. Native Lean Type Interpretation & Retractable Codec -/
 

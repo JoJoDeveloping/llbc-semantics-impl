@@ -1617,7 +1617,7 @@ theorem InitSym.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
       ∀ ρ ∈ fd.nestedInnerRegions, ∀ ρ' ∈ fd.outerRegionsOfInner ρ, ρ' ∈ fd.regions → rRank ρ' < rRank ρ) :
     Ω₀.WaitsOnWF := by
   cases hinit with
-  | mk _ _ _ _ _ _ hA_in _ _ _ _ =>
+  | mk _ _ _ _ _ _ hA_in _ _ _ _ _ =>
     refine State.WaitsOnWF.of_all_nil fun C hC => ?_
     rw [FunDecl.initSymState_abs, hA_in, List.mem_map] at hC
     obtain ⟨⟨_, _⟩, _, rfl⟩ := hC; rfl
@@ -1674,7 +1674,7 @@ theorem FinalSym.waitsOnWF {fd : FunDecl} {absIds : List AbsId}
       ∀ ρ ∈ fd.nestedInnerRegions, ∀ ρ' ∈ fd.outerRegionsOfInner ρ, ρ' ∈ fd.regions → rRank ρ' < rRank ρ) :
     Ω₁.WaitsOnWF := by
   cases hfin with
-  | mk _ _ hA_sig _ =>
+  | mk _ _ hA_sig _ _ =>
     refine State.WaitsOnWF.of_all_nil fun C hC => ?_
     simp only [FunDecl.finalSymState, State.pushAbsList, State.set, State.empty, State.abs_bindBotVars,
       List.nil_append, hA_sig, List.mem_map] at hC
@@ -2118,7 +2118,7 @@ theorem InitSym.pendingProjWF {fd : FunDecl} {absIds : List AbsId}
     (hparams_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) :
     Ω₀.PendingProjWF := by
   cases hinit with
-  | mk _ _ hext hparams _ _ hA_in _ _ _ _ =>
+  | mk _ _ hext hparams _ _ hA_in _ _ _ _ _ =>
     refine State.PendingProjWF.of_no_pending fun A hA p hp => ?_
     rw [FunDecl.initSymState_abs, hA_in, List.mem_map] at hA
     obtain ⟨⟨_, ρ⟩, _, rfl⟩ := hA
@@ -6890,7 +6890,7 @@ theorem InitSym.pendingProjSlotWF {fd : FunDecl} {absIds : List AbsId}
     (hinit : InitSym fd absIds A_ext paramVals Ω₀) :
     Ω₀.PendingProjSlotWF := by
   cases hinit with
-  | mk _ _ hext hparams _ _ hA_in _ _ _ _ =>
+  | mk _ _ hext hparams _ _ hA_in _ _ _ _ _ =>
     refine State.PendingProjSlotWF.of_no_pending fun A hA p hp => ?_
     rw [FunDecl.initSymState_abs, hA_in, List.mem_map] at hA
     obtain ⟨⟨_, ρ⟩, _, rfl⟩ := hA

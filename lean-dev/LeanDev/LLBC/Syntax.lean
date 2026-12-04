@@ -423,11 +423,12 @@ theorem exists_of_modelValHasTy {v : ModelVal} {m : ModelTy} (h : ModelValHasTy 
     obtain ⟨xtl, rfl⟩ := itl
     exact ⟨xhd :: xtl, rfl⟩
 
-/-- Semantic trait flags (`Freeze`, `Send`, `Sync`) declared by an open nominal ADT. -/
+/-- Semantic trait flags (`Freeze`, `Send`, `Sync`, `Copy`) declared by an open nominal ADT. -/
 structure AdtFlags where
   isFreeze : Bool
   isSend : Bool
   isSync : Bool
+  isCopy : Bool := Bool.false
   deriving DecidableEq, Repr, Inhabited
 
 /-! ## Types (`TyList`, `AdtSpec`, `Ty`) -/
@@ -1334,6 +1335,7 @@ structure FunDecl where
   retVar : Var
   retTy : Ty
   body : Stmt
+  outlives : List (RegionVar × RegionVar) := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- A program is a list of function declarations (`Prog`). -/

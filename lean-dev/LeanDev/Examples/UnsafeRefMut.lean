@@ -1144,7 +1144,9 @@ def refMutSemAdtEntry {hlc : HasLC} {GF : BundledGFunctors}
     iframe Hreg HrdReg Hsl_v HI_v Hm_rc Hm_rm Hrm_frag
       Hfv_none Hpk_half Hpkv_half Hof_half Hov_half Horc_half
   hForgetVal idx _ := by
-    cases idx <;> rfl
+    cases idx with
+    | zero => rfl
+    | succ _ => rfl
 
 /-- Helper converting `refMutAdtProj 0` (either `Dropped` from explicit `refmut_drop` or
     `Forgotten` from `SemAdtEntry.hForget`) into full `(q_rc, q_rc, q_rc)` fractions of
@@ -2079,6 +2081,7 @@ def refmutDerefMutFnOf (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBorrows = Bool
           LLBCSharp.FunDecl.outerChildDataTysAt, LLBCSharp.FunDecl.pipeInDataTysAt,
           LLBCSharp.FunDecl.pipeOutDataTysAt, LLBCSharp.FunDecl.mainInDataTysAt,
           LLBCSharp.FunDecl.mainOutDataTysAt, LLBCSharp.FunDecl.remSlotTysFor,
+          LLBCSharp.lookupErasedSlotTys,
           LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt,
           LLBCSharp.Ty.nestedMutInnerDataTysAt, LLBCSharp.Ty.nestedMutInnerDataTysForOuter,
           LLBCSharp.nestedInnerRegionsOf, LLBCSharp.outerRegionsOfInnerTys,
@@ -2197,7 +2200,7 @@ theorem refmutDerefMut_wellFormed (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBor
       LLBCSharp.Ty.flatMut, LLBC.AdtSpec.flatMut, LLBC.TyList.flatMut,
       LLBCSharp.Ty.containsRegion, LLBC.AdtSpec.containsRegion, LLBC.TyList.containsRegion,
       LLBCSharp.retNestedChildMatchesErase, LLBCSharp.Ty.nestedParamInnerClean,
-      LLBCSharp.Ty.noDualMutPairAt,
+      LLBCSharp.Ty.nestedPairCleanAt,
       LLBCSharp.Ty.nestedMutInnerDataTysAt, LLBCSharp.Ty.nestedMutInnerDataTysForOuter,
       LLBCSharp.outerChildDataTysSig, LLBCSharp.Ty.mayEmitDirectMutProj,
       LLBCSharp.Ty.noNestedMutUnderRegion, LLBCSharp.Ty.nestedChildEraseOk,
@@ -3909,12 +3912,13 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     have hpout0 : (refmutDerefMutSigOf τ name).toSymbolicStub.pipeOutDataTysAt 0 = [] := by
       simp [refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
         LLBCSharp.FunDecl.pipeOutDataTysAt, LLBCSharp.Ty.nestedMutInnerDataTysAt,
-        LLBCSharp.FunDecl.remSlotTysFor, hnb]
+        LLBCSharp.FunDecl.remSlotTysFor, LLBCSharp.lookupErasedSlotTys, hnb]
     have hmin0 : (refmutDerefMutSigOf τ name).toSymbolicStub.mainInDataTysAt 0 = [] := by
       simp [refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
         LLBCSharp.FunDecl.mainInDataTysAt, LLBCSharp.Ty.mutBorrowDataTysAt,
         LLBCSharp.Ty.directMutDataTysAt, LLBCSharp.Ty.projMutDataTysAt,
-        LLBCSharp.Ty.nestedMutInnerDataTysAt, LLBCSharp.FunDecl.remSlotTysFor, hnb]
+        LLBCSharp.Ty.nestedMutInnerDataTysAt, LLBCSharp.FunDecl.remSlotTysFor,
+        LLBCSharp.lookupErasedSlotTys, hnb]
     have hmout0 : (refmutDerefMutSigOf τ name).toSymbolicStub.mainOutDataTysAt 0 = [] := by
       simp [refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
         LLBCSharp.FunDecl.mainOutDataTysAt, LLBCSharp.FunDecl.backOutDataTysAt,

@@ -84,7 +84,7 @@ theorem absProjShrInputs_symProjLinks_intro {hlc : HasLC} {GF : BundledGFunctors
     simp only [LLBCSharp.InternalLink.mainProjs, List.mem_singleton] at hlp
     cases hlp
     exact h σ τ hl
-  | mutLoan _ _ | pendingMut _ _ =>
+  | mutLoan _ _ =>
     simp [LLBCSharp.InternalLink.mainProjs] at hlp
 
 end LeanDev.LLBCSharp.IrisWP

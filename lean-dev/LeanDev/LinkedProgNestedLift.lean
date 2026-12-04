@@ -69,7 +69,7 @@ theorem ExternFun.funDeclNestedSigWF_of_isFlatWF {Eff : LeanDev.ITree.Effect}
   simp only [Bool.and_eq_true] at hflat
   dsimp only [funDeclNestedSigWF, ExternFun.toNested, ExternFunNested.toSymbolicStub]
   simp only [List.map_nil, Bool.and_eq_true, Bool.or_eq_true]
-  exact ⟨⟨⟨⟨⟨hflat.1.1.2, hflat.1.2⟩, hws2⟩, hflat.2⟩, Or.inl hni_empty⟩, Or.inr rfl⟩
+  exact ⟨⟨⟨⟨⟨hflat.1.1.2, hflat.1.2⟩, hws2⟩, hflat.2⟩, Or.inl hni_empty⟩, Or.inr ⟨rfl, rfl⟩⟩
 
 theorem ExternFun.toNested_wellFormed {Eff : LeanDev.ITree.Effect} {ef : ExternFun Eff}
     (hwf : ef.WellFormed) (hflat : ef.isFlatWF = Bool.true) :

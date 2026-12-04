@@ -139,7 +139,7 @@ def mkSimpleAdtEntry (s : LLBC.AdtSpec) (hno_reg : s.regionArgs = [])
   adtProj := fun _ _ _ _ => iprop(False)
   hProjSend := fun _ _ _ _ _ _ => BI.entails_refl
   hProjTy := fun _ _ _ _ => by iintro H; iexfalso; iexact H
-  forgetBackVal := fun idx _ => LLBC.adtForgetBackVal s idx
+  forgetBackVal := LLBC.adtForgetBackVal s
   hForget := by
     intro _ _ _ _ _ _
     iintro _

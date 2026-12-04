@@ -1443,7 +1443,7 @@ def SplitPendingArgOK (R : List RegionVar) : Val → Ty → Bool
         | .refMut ρ' _ => R.contains ρ' && τ_r.hasBorrows && τ_r.flatMut && τ_r.noRefInRef
         | _ => Bool.false)
   | .borrowMut _ w, .refMut ρ' τ' =>
-      R.contains ρ' && w.hasNoLoansOrBorrows && (τ'.hasBorrows == Bool.false) &&
+      R.contains ρ' && (τ'.hasBorrows == Bool.false) &&
         SplitPendingArgOK R w τ'
   | .symB _ τ_s, τ' =>
       (τ_s == τ') && (τ_s.containsAnyRegion R || !τ_s.hasShrBorrows)
@@ -1550,6 +1550,7 @@ def outerMergeLoansVal (remTable : List ((SlotKey × DataTy) × DataVal)) :
     .pair (outerMergeLoansVal remTable a da) (outerMergeLoansVal remTable b db)
   | .left a _, .inl da => .inl (outerMergeLoansVal remTable a da)
   | .right b _, .inr db => .inr (outerMergeLoansVal remTable b db)
+  | .borrowMut _ w, dv => outerMergeLoansVal remTable w dv
   | _, dv => dv
 
 /-- Continuation transformer for `ReorgITreeM.splitPendingMutBorrow` (0 `.later`s). -/
@@ -2503,6 +2504,63 @@ def bindCallBacks {E : Effect} :
   | A :: As, b :: bs, ρ => bindCallBacks As bs (ρ.setBack A.absId b)
   | _, _, _ => none
 
+/-- Flatten a single `DataVal` whose source shape is `srcTy` into the target leaf `DataTy` list
+    expected by `A_main.allOutSlotData` (handling flattened multi-mut pairs such as `rebor_pair_swap`). -/
+def flattenDataValToTys : DataTy → List DataTy → DataVal → List DataVal × List DataTy
+  | srcTy, t :: ts, dv =>
+    if srcTy == t then ([dv], ts)
+    else
+      match srcTy, dv with
+      | .pair s₀ s₁, .pair d₀ d₁ =>
+        let (vs₀, ts₁) := flattenDataValToTys s₀ (t :: ts) d₀
+        let (vs₁, ts₂) := flattenDataValToTys s₁ ts₁ d₁
+        (vs₀ ++ vs₁, ts₂)
+      | _, _ => ([dv], ts)
+  | _, [], dv => ([dv], [])
+
+/-- Flatten a list of `DataVal`s from `srcTys` to `targetTys` using `flattenDataValToTys`. -/
+def flattenDataValsToTys : List DataTy → List DataTy → List DataVal → List DataVal
+  | [], _, dvs => dvs
+  | _, _, [] => []
+  | srcTy :: srcTys, targetTys, dv :: dvs =>
+    let (vs, targetTys') := flattenDataValToTys srcTy targetTys dv
+    vs ++ flattenDataValsToTys srcTys targetTys' dvs
+
+/-- Adapt a nested `main_r` backward closure `b` from `srcTys` outputs to `targetTys` outputs. -/
+def wrapNestedMainBack {E : Effect} (srcTys targetTys : List DataTy)
+    (b : BackClosure E) : BackClosure E :=
+  fun inVals => ITree.bind (b inVals) fun outVals => .ret (flattenDataValsToTys srcTys targetTys outVals)
+
+/-- Region-directed binder for Stage 1b nested backward closures (inserting `wrapNestedMainBack`
+    only when `fd.mainOutDataTysAt r ≠ A_main.allOutSlotData.map Prod.snd`). -/
+def bindCallBacksNestedAux {E : Effect} (fd : FunDecl) :
+    List RegionVar → List RegionAbs → List (BackClosure E) → SemEnv E → Option (SemEnv E)
+  | [], [], [], ρ => some ρ
+  | r :: rs, As, bs, ρ =>
+    if fd.nestedInnerRegions.contains r then
+      match As, bs with
+      | A_pipe :: A_main :: As', b_pipe :: b_main :: bs' =>
+        let srcTys := fd.mainOutDataTysAt r
+        let tgtTys := A_main.allOutSlotData.map Prod.snd
+        let b_main' :=
+          if srcTys == tgtTys then b_main else wrapNestedMainBack srcTys tgtTys b_main
+        bindCallBacksNestedAux fd rs As' bs'
+          ((ρ.setBack A_pipe.absId b_pipe).setBack A_main.absId b_main')
+      | _, _ => none
+    else
+      match As, bs with
+      | A :: As', b :: bs' =>
+        bindCallBacksNestedAux fd rs As' bs' (ρ.setBack A.absId b)
+      | _, _ => none
+  | _, _, _, _ => none
+
+/-- Bind returned `BackClosure E`s in `backs` onto `As`, using `bindCallBacksNestedAux` when
+    `fd.nestedInnerRegions` is non-empty and falling back to `bindCallBacks` otherwise. -/
+def bindCallBacksFor {E : Effect} (fd : FunDecl) (As : List RegionAbs)
+    (backs : List (BackClosure E)) (ρ : SemEnv E) : Option (SemEnv E) :=
+  if fd.nestedInnerRegions.isEmpty then bindCallBacks As backs ρ
+  else bindCallBacksNestedAux fd fd.regions As backs ρ
+
 /-- Continuation transformer for `SymEvalStmtITree.callSymbolic` (`dest := fnName(args)`),
     introducing exactly one `ITree.later (fnSem argVals)` tick. -/
 def applyCallSymbolicITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State)
@@ -2522,7 +2580,7 @@ def applyCallSymbolicITree {E : Effect} {R : Type} (fnEnv : FnEnv E) (Ω : State
                   fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
               ρ_backs
           if fd.hasMutSignature then
-            match bindCallBacks As backs ρ with
+            match bindCallBacksFor fd As backs ρ with
             | some ρ_backs => runCont ρ_backs
             | none => ITree.panic
           else
@@ -2954,8 +3012,8 @@ def extractGiveBackDataVal? (R : List RegionVar) : Ty → DataVal → Option Dat
         some (.inr ((extractGiveBackDataVal? R τ₁ dv₁).getD (defaultValOfDataTy (o₁.getD .unit))))
       | _ => none
   | .refMut ρ' _, dv => if R.contains ρ' then some dv else none
-  | .adt s, .adt name _ =>
-    if name == s.name then (giveBackDataTy? R (.adt s)).map defaultValOfDataTy else none
+  | .adt s, .adt name mv =>
+    if name == s.name then symAdtBackVal? R s (.adt name mv) else none
   | _, _ => none
 
 /-- Extract `outerChild` `DataVal`s for `(ρ_out, ρ_in)` in lockstep with `τ.directMutDataTysAt ρ_out`.

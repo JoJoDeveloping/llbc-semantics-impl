@@ -40,7 +40,7 @@ def FunDecl.initStateAuto? (fd : FunDecl) : Option (List Val × State) :=
      !hasSelfNestedMut fd.params fd.retTy &&
      decide fd.regions.Nodup &&
      decide ((fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup) &&
-     initExternListCheck State.empty 0 0 fd.paramTys then
+     (initExternListCheck State.empty 0 0 fd.paramTys && fd.outlives.isEmpty) then
     match projOutputListVal? State.empty fd.extSymCount fd.extLoanCount fd.paramTys with
     | some paramVals =>
       some (paramVals, fd.initSymState paramVals fd.initAbs)
@@ -53,8 +53,8 @@ theorem initSym_of_initStateAuto? {fd : FunDecl} {paramVals : List Val} {Ω₀ :
   simp only [FunDecl.initStateAuto?] at h
   split at h <;> try contradiction
   rename_i hcond
-  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hcond
-  rcases hcond with ⟨⟨⟨⟨hnested, hself⟩, hnodupReg⟩, hnodupVars⟩, hext_chk⟩
+  simp only [Bool.and_eq_true, Bool.not_eq_true', List.isEmpty_iff, decide_eq_true_eq] at hcond
+  rcases hcond with ⟨⟨⟨⟨hnested, hself⟩, hnodupReg⟩, hnodupVars⟩, hext_chk, houtlives⟩
   split at h <;> try contradiction
   rename_i paramVals' hproj_val
   injection h with hEq
@@ -63,7 +63,7 @@ theorem initSym_of_initStateAuto? {fd : FunDecl} {paramVals : List Val} {Ω₀ :
   have hext_spec := initExternListCheck_spec hext_chk
   have hproj_spec := projOutputListVal?_spec hproj_val
   refine .mk rfl hnodupReg hext_spec.1 hproj_spec.1 ?_ ?_ rfl hnodupVars hnodupReg
-    (by cases hne : fd.nestedInnerRegions <;> simp_all) hself
+    hnested hself houtlives
   · intro ℓ hℓ_ext
     have hℓ_lt : (ℓ : Nat) < fd.extLoanCount := by
       have hb := (hext_spec.2.2 ℓ hℓ_ext).2
@@ -203,7 +203,6 @@ private def extractRawLinksFor (ρ : RegionVar) (A_pipe : RegionAbs) : List Inte
     | _ => none
   let projLinks := A_pipe.projs.filterMap fun
     | .projBorrows σ τ [ρ'] => if ρ' == ρ then some (InternalLink.symProj σ τ) else none
-    | .pendingProjBorrows ℓ τ [ρ'] => if ρ' == ρ then some (InternalLink.pendingMut ℓ τ) else none
     | _ => none
   valLinks ++ projLinks
 

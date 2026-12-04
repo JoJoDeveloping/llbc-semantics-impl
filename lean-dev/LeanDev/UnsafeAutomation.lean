@@ -6128,7 +6128,7 @@ theorem wrapFnToSem_nil_int_eq {Eff : LeanDev.ITree.Effect} {fd : LLBC.FunDecl}
     (hf : HEq f_lean f_main := by exact HEq.rfl) :
     LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl fd) f_lean [] =
       LeanDev.ITree.ITree.bind (f_main ()) (fun r => .ret (.lit (.int r), [])) := by
-  rcases fd with ⟨name, regions, params, retTy, emitBack, body⟩
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, outlives⟩
   simp only at hp hrt
   subst hp hrt
   cases hf
@@ -6146,7 +6146,7 @@ theorem wrapFnToSem_nil_bool_eq {Eff : LeanDev.ITree.Effect} {fd : LLBC.FunDecl}
     (hf : HEq f_lean f_main := by exact HEq.rfl) :
     LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl fd) f_lean [] =
       LeanDev.ITree.ITree.bind (f_main ()) (fun r => .ret (.lit (.bool r), [])) := by
-  rcases fd with ⟨name, regions, params, retTy, emitBack, body⟩
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, outlives⟩
   simp only at hp hrt
   subst hp hrt
   cases hf
@@ -6164,7 +6164,7 @@ theorem wrapFnToSem_llbc_nil_unit_eq {Eff : LeanDev.ITree.Effect} {fd : LLBC.Fun
     (hf : HEq f_lean f_main := by exact HEq.rfl) :
     LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl fd) f_lean [] =
       LeanDev.ITree.ITree.bind (f_main ()) (fun _ => .ret (.lit .unit, [])) := by
-  rcases fd with ⟨name, regions, params, retTy, emitBack, body⟩
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, outlives⟩
   simp only at hp hrt
   subst hp hrt
   cases hf

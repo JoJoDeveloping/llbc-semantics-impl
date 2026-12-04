@@ -9,14 +9,15 @@ import LeanDev.LLBCSharp.Extern
 /-!
 # Nested Mutable Borrows (`&'b mut &'a mut T`), `Join`, and `box_leak_mut` (`NestedMutSwap`)
 
-Stage 1b testbed and flagship safe + unsafe nested-mutable-borrow examples:
+Stage 1b + Stage 2 carryover verified safe + unsafe nested-mutable-borrow examples:
 1. `swap_inner<'b, 'a>(x : &'b mut &'a mut Int, y : &'a mut Int) -> ()` + `main_swap_inner`
 2. `rebor_pair_set<'b, 'a>(s : &'b mut (&'a mut Int, Int), y : &'a mut Int) -> ()` + `main_rebor_pair_set`
-3. `join_nested_mut_deref<'a>` & `join_nested_mut_replace<'a>` + `main_join_nested_mut`
-4. `box_leak_mut<'b, 'a>(y : &'a mut Int) -> &'b mut &'a mut Int` callers `main_leak` & `main_leak_direct`
-5. `id_nested<'b, 'a>(x : &'b mut &'a mut Int) -> &'b mut &'a mut Int` + `main_id_nested`
-6. `rebor_pair_swap_tuple<'b, 'a>(s : (&'b mut &'a mut Int, &'b mut &'a mut Int), y : &'a mut Int) -> &'b mut &'a mut Int` + `main_rebor_pair_swap_tuple`
-(Stage 2 targets kept commented in place: `rebor_pair_swap` `&'b mut (&'a mut Int, &'a mut Int)` and `get`.)
+3. `rebor_pair_swap<'b, 'a>(s : &'b mut (&'a mut Int, &'a mut Int), y : &'a mut Int) -> &'b mut &'a mut Int` + `main_rebor_pair_swap`
+4. `join_nested_mut_deref<'a>` & `join_nested_mut_replace<'a>` + `main_join_nested_mut`
+5. `get<'b, 'a>(s : &'b mut &'a mut Int) -> &'b mut Int` + `main_get_unchanged` & `main_get_replaced`
+6. `box_leak_mut<'b, 'a>(y : &'a mut Int) -> &'b mut &'a mut Int` callers `main_leak` & `main_leak_direct`
+7. `id_nested<'b, 'a>(x : &'b mut &'a mut Int) -> &'b mut &'a mut Int` + `main_id_nested`
+8. `rebor_pair_swap_tuple<'b, 'a>(s : (&'b mut &'a mut Int, &'b mut &'a mut Int), y : &'a mut Int) -> &'b mut &'a mut Int` + `main_rebor_pair_swap_tuple`
 -/
 
 namespace LeanDev.LLBC.NestedMutSwap
@@ -341,10 +342,70 @@ def mainReborPairSwapDecl : LLBC.FunDecl :=
 
 def reborPairSwapProg : LLBCSharp.SafeProg := [reborPairSwapDecl, LLBCSharp.SafeFunDecl.ofDecl mainReborPairSwapDecl]
 
--- Stage 2 target: `rebor_pair_swap` returns `&'b mut &'a mut Int` out of
--- `s : &'b mut (&'a mut Int, &'a mut Int)`, which triggers multi-loan outer give-back /
--- `pendingMut` (`hnoOtherPend`) beyond Stage 1b (`rebor_pair_swap_tuple` below covers the tuple-of-refs variant).
--- #compile_llbc_prog reborPairSwapProg
+#compile_llbc_prog reborPairSwapProg
+
+#print rebor_pair_swap
+#print main_rebor_pair_swap
+
+section ReborPairSwapWP
+
+theorem wp_rebor_pair_swap {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
+    (s0 s1 y : Int) :
+    ⊢@{IProp GF} wpPure ⊤ (rebor_pair_swap ((s0, s1), y))
+      (fun res => iprop(⌜res.1 = s0⌝ ∗
+        □ (∀ z, wpPure ⊤ (res.2.1 z) (fun p' => iprop(⌜p' = ((z, y), z)⌝))) ∗
+        □ (∀ q, wpPure ⊤ (res.2.2.1 q) (fun rem => iprop(⌜rem = (q.1.1, q.1.2)⌝))) ∗
+        □ (∀ p, wpPure ⊤ (res.2.2.2 p) (fun out => iprop(⌜out = (p.2, p.1, s1)⌝))))) := by
+  dsimp only [rebor_pair_swap]
+  erw [wpPure_ret]
+  imodintro
+  isplitr; · ipureintro; rfl
+  isplitr; · (imodintro; iintro %z; erw [wpPure_ret]; ipureintro; rfl)
+  isplitr; · (imodintro; iintro %q; erw [wpPure_ret]; ipureintro; rfl)
+  imodintro; iintro %p; erw [wpPure_ret]; ipureintro; rfl
+
+theorem wp_main_rebor_pair_swap {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF] :
+    ⊢@{IProp GF} wpPure ⊤ (main_rebor_pair_swap ()) (fun r => iprop(⌜r = 32⌝)) := by
+  dsimp only [main_rebor_pair_swap]
+  wp_step_later
+  wp_bind
+  iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+    (Φ₁ := fun res => iprop(⌜res.1 = 1⌝ ∗
+      □ (∀ z, wpPure ⊤ (res.2.1 z) (fun p' => iprop(⌜p' = ((z, 3), z)⌝))) ∗
+      □ (∀ q, wpPure ⊤ (res.2.2.1 q) (fun rem => iprop(⌜rem = (q.1.1, q.1.2)⌝))) ∗
+      □ (∀ p, wpPure ⊤ (res.2.2.2 p) (fun out => iprop(⌜out = (p.2, p.1, 2)⌝))))))
+  · iintro %res ⟨%hres, #Hback, #Hrem, #Hout⟩
+    rcases res with ⟨_, back, back_1, back_2⟩
+    wp_bind
+    iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+      (Φ₁ := fun p' => iprop(⌜p' = ((10, 3), 10)⌝)))
+    · iintro %p₁ %hp₁
+      rcases p₁ with ⟨⟨a₁, b₁⟩, c₁⟩
+      wp_bind
+      iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+        (Φ₁ := fun rem => iprop(⌜rem = (((a₁, (20 : Int)), c₁).1.1, ((a₁, (20 : Int)), c₁).1.2)⌝)))
+      · iintro %q₁ %hq₁
+        rcases q₁ with ⟨x₁, x₂⟩
+        wp_bind
+        iapply (wpWith_wand (MSpecs := MagicSpecs.empty) (M := ⊤) (Φ_panic := iprop(False))
+          (Φ₁ := fun out => iprop(⌜out = ((x₁, x₂).2, (x₁, x₂).1, 2)⌝)))
+        · iintro %o₁ %ho₁; dsimp only at ho₁; subst ho₁
+          rcases Prod.mk.inj hp₁ with ⟨hp₁', rfl⟩
+          rcases Prod.mk.inj hp₁' with ⟨rfl, rfl⟩
+          dsimp only at hq₁
+          rcases Prod.mk.inj hq₁ with ⟨rfl, rfl⟩
+          simp only [↓reduceIte]
+          erw [wpPure_ret]; ipureintro; rfl
+        · ispecialize Hout $$ %(x₁, x₂)
+          change _root_.Iris.ProofMode.Entails' _ (wpPure ⊤ (back_2 (x₁, x₂)) _)
+          iexact Hout
+      · ispecialize Hrem $$ %((a₁, (20 : Int)), c₁)
+        change _root_.Iris.ProofMode.Entails' _ (wpPure ⊤ (back_1 ((a₁, (20 : Int)), c₁)) _)
+        iexact Hrem
+    · ispecialize Hback $$ %10; iexact Hback
+  · iapply (wp_rebor_pair_swap 1 2 3)
+
+end ReborPairSwapWP
 
 end ReborPairSwap
 
@@ -627,9 +688,6 @@ def mainGetReplacedDecl : LLBC.FunDecl :=
 def getProg : LLBCSharp.SafeProg :=
   [getDecl, LLBCSharp.SafeFunDecl.ofDecl mainGetUnchangedDecl, LLBCSharp.SafeFunDecl.ofDecl mainGetReplacedDecl]
 
--- Batch 3: needs InternalLink.pendingMut support in FinalSym.mkNested (hlinksOrder) + FnSoundNestedTop
--- (and generalized Stage 2 splitPendingMutBorrow / noNestedMutSlots for `var "s"` at exit).
-/-
 #compile_llbc_prog getProg
 
 #print get
@@ -713,7 +771,6 @@ theorem wp_main_get_replaced {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hl
   · iapply (wp_get 1)
 
 end GetNestedWP
--/
 
 end GetNested
 

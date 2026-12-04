@@ -370,6 +370,9 @@ structure FunDecl where
   body : Stmt
   emitBack : Bool := Bool.false
   remSlotTys : List (RegionVar × List Ty) := []
+  outlives : List (RegionVar × RegionVar) := []
+  pureShrOk : Bool := Bool.true
+  remEdgeSlotTys : List ((RegionVar × RegionVar) × List Ty) := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- Collect distinct outer regions `ρ'` wrapping inner region `ρ` across `params` and `retTy`. -/
@@ -393,6 +396,16 @@ def FunDecl.nestedInnerRegions (fd : FunDecl) : List RegionVar :=
 /-- Outer regions wrapping inner region `ρ` in `fd.params` and `fd.retTy`. -/
 def FunDecl.outerRegionsOfInner (fd : FunDecl) (ρ : RegionVar) : List RegionVar :=
   LLBCSharp.outerRegionsOfInner fd.params fd.retTy ρ
+
+/-- Whether `fd` fits the flat Stage 1a signature shape
+    (no nested inner regions and no outlives constraints). -/
+def FunDecl.isStage1aSig (fd : FunDecl) : Bool :=
+  fd.nestedInnerRegions.isEmpty && fd.outlives.isEmpty
+
+@[simp]
+theorem FunDecl.isStage1aSig_iff (fd : FunDecl) :
+    fd.isStage1aSig = Bool.true ↔ fd.nestedInnerRegions = [] ∧ fd.outlives = [] := by
+  simp [FunDecl.isStage1aSig]
 
 /-- A program is a list of function declarations (`Prog`). -/
 abbrev Prog := List FunDecl

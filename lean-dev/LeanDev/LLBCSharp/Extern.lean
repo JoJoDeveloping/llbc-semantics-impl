@@ -17,7 +17,9 @@ def FunSig.toSymbolicStub (sig : FunSig) : LLBCSharp.FunDecl :=
     retVar             := "_extern_ret"
     retTy              := LLBCSharp.toSymbolicTy sig.retTy
     body               := .panic
-    emitBack           := sig.emitBack }
+    emitBack           := sig.emitBack
+    outlives           := sig.outlives
+    pureShrOk          := sig.pureShrOk }
 
 namespace FunSig
 
@@ -42,6 +44,14 @@ theorem toSymbolicStub_emitBack (sig : FunSig) :
     sig.toSymbolicStub.emitBack = sig.emitBack := rfl
 
 @[simp]
+theorem toSymbolicStub_outlives (sig : FunSig) :
+    sig.toSymbolicStub.outlives = sig.outlives := rfl
+
+@[simp]
+theorem toSymbolicStub_pureShrOk (sig : FunSig) :
+    sig.toSymbolicStub.pureShrOk = sig.pureShrOk := rfl
+
+@[simp]
 theorem toSymbolicFunDecl_name_eq_stub (fd : FunDecl) :
     (LLBCSharp.toSymbolicFunDecl fd).name = fd.sig.toSymbolicStub.name := rfl
 
@@ -62,6 +72,14 @@ theorem toSymbolicFunDecl_retTy_eq_stub (fd : FunDecl) :
 @[simp]
 theorem toSymbolicFunDecl_emitBack_eq_stub (fd : FunDecl) :
     (LLBCSharp.toSymbolicFunDecl fd).emitBack = fd.sig.toSymbolicStub.emitBack := rfl
+
+@[simp]
+theorem toSymbolicFunDecl_outlives_eq_stub (fd : FunDecl) :
+    (LLBCSharp.toSymbolicFunDecl fd).outlives = fd.sig.toSymbolicStub.outlives := rfl
+
+@[simp]
+theorem toSymbolicFunDecl_pureShrOk_eq_stub (fd : FunDecl) :
+    (LLBCSharp.toSymbolicFunDecl fd).pureShrOk = fd.sig.toSymbolicStub.pureShrOk := rfl
 
 end FunSig
 

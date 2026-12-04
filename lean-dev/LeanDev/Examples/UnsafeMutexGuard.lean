@@ -1362,7 +1362,7 @@ def mutexGuardSemAdtEntry {hlc : HasLC} {GF : BundledGFunctors}
   hForgetVal idx _ := by
     cases idx with
     | zero => rfl
-    | succ k => dsimp only [LLBC.adtForgetBackVal, mutexGuardSpec]; rfl
+    | succ _ => simp [LLBC.adtForgetBackVal, LLBC.AdtSpec.regionBackModels]
 
 /-! ### Open `SemAdtEnv` Wiring (`HasMutexGuardAdtEnv`) -/
 
@@ -1958,6 +1958,7 @@ private theorem eraseReturnNested_guardDerefMut (τ : LLBC.Ty)
     LLBCSharp.FunDecl.pipeOutDataTysAt, LLBCSharp.FunDecl.mainInDataTysAt,
     LLBCSharp.FunDecl.mainOutDataTysAt, LLBCSharp.FunDecl.outerBackOutDataTysAt,
     LLBCSharp.FunDecl.backOutDataTysAt, LLBCSharp.FunDecl.remSlotTysFor,
+    LLBCSharp.lookupErasedSlotTys,
     LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.Ty.directMutDataTysAt,
     LLBCSharp.Ty.projMutDataTysAt, LLBCSharp.nestedInnerRegionsOf,
     LLBCSharp.outerRegionsOfInnerTys, LLBCSharp.Ty.nestedMutInnerDataTysForOuter,
@@ -5017,12 +5018,14 @@ private theorem wrapReturnDataNested_guardDerefMut_eq (τ : LLBC.Ty)
     have hm_ret : LLBCSharp.Ty.nestedMutInnerDataTysAt 0 (LLBCSharp.Ty.refMut 1 (toSymbolicTy τ)) = [] := by
       simp [LLBCSharp.Ty.nestedMutInnerDataTysAt, hnb]
     simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-      LLBCSharp.FunDecl.pipeOutDataTysAt, LLBCSharp.FunDecl.remSlotTysFor, hm_ret]
+      LLBCSharp.FunDecl.pipeOutDataTysAt, LLBCSharp.FunDecl.remSlotTysFor,
+      LLBCSharp.lookupErasedSlotTys, hm_ret]
   have h_min0 : (guardDerefMutSigOf τ name).toSymbolicStub.mainInDataTysAt 0 = [] := by
     have hm_ret : LLBCSharp.Ty.nestedMutInnerDataTysAt 0 (LLBCSharp.Ty.refMut 1 (toSymbolicTy τ)) = [] := by
       simp [LLBCSharp.Ty.nestedMutInnerDataTysAt, hnb]
     simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
       LLBCSharp.FunDecl.mainInDataTysAt, LLBCSharp.FunDecl.remSlotTysFor,
+      LLBCSharp.lookupErasedSlotTys,
       LLBCSharp.Ty.mutBorrowDataTysAt, LLBCSharp.Ty.directMutDataTysAt,
       LLBCSharp.Ty.projMutDataTysAt, hm_ret]
   have h_mout0 : (guardDerefMutSigOf τ name).toSymbolicStub.mainOutDataTysAt 0 = [] := by
@@ -5616,7 +5619,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           LLBCSharp.Ty.nestedMutInnerDataTysForOuter, hnb]
       have hrem0 : ((guardDerefMutSigOf τ name).toSymbolicStub.remSlotTysFor 0).length = 0 := by
         simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-          LLBCSharp.FunDecl.remSlotTysFor]
+          LLBCSharp.FunDecl.remSlotTysFor, LLBCSharp.lookupErasedSlotTys]
       have hpend_out0 : LLBCSharp.IrisWP.llbcNestedPendingBorrowsAt 0
           (guardDerefMutSigOf τ name).toSymbolicStub.retTy (.borrowMut ℓ_ret v_v) = [] := by
         simp [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,

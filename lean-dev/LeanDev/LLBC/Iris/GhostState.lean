@@ -859,7 +859,7 @@ structure SemAdtEntry (hlc : HasLC) (GF : BundledGFunctors) [LLBCBaseGS hlc GF] 
        | some (some bm) => DataValHasTy gb (modelTyToBackDataTy s.name bm)
        | _ => gb = .lit .unit⌝
     := by intros; iintro H; iexfalso; iexact H
-  forgetBackVal : (idx : Nat) → ModelVal → DataVal := fun idx _ => adtForgetBackVal s idx
+  forgetBackVal : (idx : Nat) → ModelVal → DataVal := fun idx mv => adtForgetBackVal s idx mv
   hForget :
     ∀ {E : CoPset} {γt : ThreadId} {mv ownAux : ModelVal} {vs : PL.PLVal}, ↑syncN ⊆ E →
       ⊢ adtOwn γt mv ownAux vs ={E}=∗
@@ -867,7 +867,7 @@ structure SemAdtEntry (hlc : HasLC) (GF : BundledGFunctors) [LLBCBaseGS hlc GF] 
           adtProj idx γt (projKeyOf mv ownAux) (forgetBackVal idx mv)
     := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
   hForgetVal :
-    ∀ idx mv, forgetBackVal idx mv = adtForgetBackVal s idx
+    ∀ idx mv, forgetBackVal idx mv = adtForgetBackVal s idx mv
     := by intros; rfl
 
 /-- Derived keyed `share` lemma dispatching on `s.regionArgs.isEmpty`. -/
@@ -935,7 +935,7 @@ def SemAdtEntry.empty (s : AdtSpec) : SemAdtEntry hlc GF s where
   shareKeyed := by intros; iintro ⟨_, H⟩; iexfalso; iexact H
   unshareKeyed := by intros; iintro H; iexfalso; iexact H
   hProjSend _ _ _ _ _ _ := BI.entails_refl
-  forgetBackVal := fun idx _ => adtForgetBackVal s idx
+  forgetBackVal := fun idx mv => adtForgetBackVal s idx mv
   hForget := by intros; iintro H; iexfalso; iexact H
   hForgetVal := fun _ _ => rfl
 

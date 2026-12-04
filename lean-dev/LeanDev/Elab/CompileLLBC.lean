@@ -694,6 +694,63 @@ theorem toDataVal_eq_toDataValD (τ : Ty) (d : DataTy) (hd : eraseTyData τ = d)
         exact congrArg DataVal.inr (ih₁ b b' (heq_sum_inr_inj
           (eraseDataTy_eraseTyData τ₀).symm (eraseDataTy_eraseTyData τ₁).symm b b' hx))
 
+theorem modelTyToBackDataTy_leanTy (name : LLBC.AdtName) (m : LLBC.ModelTy) :
+    eraseDataTy (LLBC.modelTyToBackDataTy name m) = m.LeanTy := by
+  induction m with
+  | int | bool | unit | nat | list _ => rfl
+  | prod _ _ iha ihb => dsimp [eraseDataTy, LLBC.modelTyToBackDataTy]; rw [iha, ihb]
+  | sum _ _ iha ihb => dsimp [eraseDataTy, LLBC.modelTyToBackDataTy]; rw [iha, ihb]
+
+theorem modelValToBackDataVal_toModelVal_eq_toDataValD
+    (name : LLBC.AdtName) (m : LLBC.ModelTy) (d : DataTy)
+    (hd : LLBC.modelTyToBackDataTy name m = d)
+    (x : m.LeanTy) (x' : eraseDataTy d) (hx : HEq x x') :
+    LLBC.modelValToBackDataVal name (LLBC.toModelVal m x) = toDataValD d x' := by
+  subst hd
+  induction m with
+  | int | bool | unit | nat => cases hx; rfl
+  | list _ => cases hx; cases x <;> rfl
+  | prod a b iha ihb =>
+    rcases x with ⟨x₀, x₁⟩; rcases x' with ⟨x₀', x₁'⟩
+    obtain ⟨h₀, h₁⟩ := heq_prod_elim (modelTyToBackDataTy_leanTy name a).symm
+      (modelTyToBackDataTy_leanTy name b).symm x₀ x₁ x₀' x₁' hx
+    exact congr (congrArg DataVal.pair (iha x₀ x₀' h₀)) (ihb x₁ x₁' h₁)
+  | sum a b iha ihb =>
+    cases x with
+    | inl x₀ =>
+      cases x' with
+      | inl x₀' =>
+        exact congrArg DataVal.inl (iha x₀ x₀' (heq_sum_inl_inj
+          (modelTyToBackDataTy_leanTy name a).symm
+          (modelTyToBackDataTy_leanTy name b).symm x₀ x₀' hx))
+      | inr x₁' =>
+        exact False.elim (heq_sum_inl_inr_absurd
+          (modelTyToBackDataTy_leanTy name a).symm
+          (modelTyToBackDataTy_leanTy name b).symm x₀ x₁' hx)
+    | inr x₁ =>
+      cases x' with
+      | inl x₀' =>
+        exact False.elim (heq_sum_inr_inl_absurd
+          (modelTyToBackDataTy_leanTy name a).symm
+          (modelTyToBackDataTy_leanTy name b).symm x₁ x₀' hx)
+      | inr x₁' =>
+        exact congrArg DataVal.inr (ihb x₁ x₁' (heq_sum_inr_inj
+          (modelTyToBackDataTy_leanTy name a).symm
+          (modelTyToBackDataTy_leanTy name b).symm x₁ x₁' hx))
+
+theorem modelValToBackDataVal_toModelVal_eq_toDataVal
+    (name : LLBC.AdtName) (m : LLBC.ModelTy) (τ : Ty)
+    (hd : LLBC.modelTyToBackDataTy name m = eraseTyData τ)
+    (x : m.LeanTy) (x' : eraseTy τ) (hx : HEq x x') :
+    LLBC.modelValToBackDataVal name (LLBC.toModelVal m x) = toDataVal τ x' := by
+  have hx' : HEq x' (cast (eraseDataTy_eraseTyData τ).symm x') :=
+    (cast_heq (eraseDataTy_eraseTyData τ).symm x').symm
+  have h1 := modelValToBackDataVal_toModelVal_eq_toDataValD name m (eraseTyData τ) hd
+    x (cast (eraseDataTy_eraseTyData τ).symm x') (hx.trans hx')
+  have h2 := toDataVal_eq_toDataValD τ (eraseTyData τ) rfl x'
+    (cast (eraseDataTy_eraseTyData τ).symm x') hx'
+  exact h1.trans h2.symm
+
 open Lean Meta Elab Command
 
 private def stage1OpaqueList : List Name :=
@@ -931,6 +988,41 @@ private def matchModelListTy? (extra : NameHashSet) (mExpr : Expr) : MetaM (Opti
   | LeanDev.LLBC.ModelTy.list a => return some a
   | _ => return none
 
+private partial def inferModelTyFromBackTy? (extra : NameHashSet) (isDataTy : Bool) (ty : Expr) :
+    MetaM (Option Expr) := do
+  let ty ← if isDataTy then stage1Whnf extra ty else stripRefTy extra ty
+  if isDataTy then
+    match_expr ty with
+    | LeanDev.LLBCSharp.DataTy.adt _ m => return some m
+    | LeanDev.LLBCSharp.DataTy.int => return some (mkConst ``LeanDev.LLBC.ModelTy.int)
+    | LeanDev.LLBCSharp.DataTy.bool => return some (mkConst ``LeanDev.LLBC.ModelTy.bool)
+    | LeanDev.LLBCSharp.DataTy.unit => return some (mkConst ``LeanDev.LLBC.ModelTy.unit)
+    | LeanDev.LLBCSharp.DataTy.pair τ₀ τ₁ =>
+      let some m₀ ← inferModelTyFromBackTy? extra true τ₀ | return none
+      let some m₁ ← inferModelTyFromBackTy? extra true τ₁ | return none
+      return some (mkApp2 (mkConst ``LeanDev.LLBC.ModelTy.prod) m₀ m₁)
+    | LeanDev.LLBCSharp.DataTy.sum τ₀ τ₁ =>
+      let some m₀ ← inferModelTyFromBackTy? extra true τ₀ | return none
+      let some m₁ ← inferModelTyFromBackTy? extra true τ₁ | return none
+      return some (mkApp2 (mkConst ``LeanDev.LLBC.ModelTy.sum) m₀ m₁)
+    | _ => return none
+  else
+    match_expr ty with
+    | LeanDev.LLBCSharp.Ty.adt s =>
+      return some (← stage1Whnf extra (← mkAppM ``LeanDev.LLBC.AdtSpec.model #[s]))
+    | LeanDev.LLBCSharp.Ty.int => return some (mkConst ``LeanDev.LLBC.ModelTy.int)
+    | LeanDev.LLBCSharp.Ty.bool => return some (mkConst ``LeanDev.LLBC.ModelTy.bool)
+    | LeanDev.LLBCSharp.Ty.unit => return some (mkConst ``LeanDev.LLBC.ModelTy.unit)
+    | LeanDev.LLBCSharp.Ty.pair τ₀ τ₁ =>
+      let some m₀ ← inferModelTyFromBackTy? extra false τ₀ | return none
+      let some m₁ ← inferModelTyFromBackTy? extra false τ₁ | return none
+      return some (mkApp2 (mkConst ``LeanDev.LLBC.ModelTy.prod) m₀ m₁)
+    | LeanDev.LLBCSharp.Ty.sum τ₀ τ₁ =>
+      let some m₀ ← inferModelTyFromBackTy? extra false τ₀ | return none
+      let some m₁ ← inferModelTyFromBackTy? extra false τ₁ | return none
+      return some (mkApp2 (mkConst ``LeanDev.LLBC.ModelTy.sum) m₀ m₁)
+    | _ => return none
+
 end Elab
 
 theorem toModelVal_nat_eq (n : Nat) : LLBC.toModelVal .nat n = .nat n := rfl
@@ -1074,6 +1166,40 @@ partial def decodeValWithProof (extra : NameHashSet) (isDataTy : Bool) (tyExpr d
     let (x, pmv) ← decodeModelValWithProof extra mExpr mv
     let adtFn ← mkAppM ``LeanDev.LLBCSharp.DataVal.adt #[name]
     return (x, ← mkCongrArg adtFn pmv)
+  | LeanDev.LLBC.modelValToBackDataVal name mv =>
+    let mvWhnf ← llbcWhnf extra mv
+    let mExpr ← do
+      match_expr mvWhnf with
+      | LeanDev.LLBC.toModelVal m _ => pure m
+      | _ =>
+        match ← inferModelTyFromBackTy? extra isDataTy ty with
+        | some m => pure m
+        | none => throwError "decodeValWithProof: cannot infer ModelTy for modelValToBackDataVal {dv}"
+    let (x, pmv) ← decodeModelValWithProof extra mExpr mv
+    let backFn ← mkAppM ``LeanDev.LLBC.modelValToBackDataVal #[name]
+    let pCongr ← mkCongrArg backFn pmv
+    let xTy ← inferType x
+    let outTy ← mkAppM eraseName #[tyExpr]
+    if ← isDefEq xTy outTy then
+      if isDataTy then
+        let backD ← mkAppM ``LeanDev.LLBC.modelTyToBackDataTy #[name, mExpr]
+        if ← isDefEq backD tyExpr then
+          let pBridge ← mkAppOptM ``LeanDev.LLBCSharp.Elab.modelValToBackDataVal_toModelVal_eq_toDataValD
+            #[some name, some mExpr, some tyExpr, some (← mkEqRefl tyExpr), some x, some x,
+              some (← mkAppOptM ``HEq.rfl #[some xTy, some x])]
+          return (x, ← mkEqTrans (← mkEqTrans (← mkEqSymm pBridge) pCongr) (← mkEqRefl dvExpr))
+      else
+        let ty_s ← stripRefTy extra tyExpr
+        let backD ← mkAppM ``LeanDev.LLBC.modelTyToBackDataTy #[name, mExpr]
+        let eTyD ← mkAppM ``LeanDev.LLBCSharp.eraseTyData #[ty_s]
+        if ← isDefEq backD eTyD then
+          let xS ← mkAppM ``LeanDev.LLBCSharp.eraseTy #[ty_s]
+          if ← isDefEq xTy xS then
+            let pBridge ← mkAppOptM ``LeanDev.LLBCSharp.Elab.modelValToBackDataVal_toModelVal_eq_toDataVal
+              #[some name, some mExpr, some ty_s, some (← mkEqRefl eTyD), some x, some x,
+                some (← mkAppOptM ``HEq.rfl #[some xTy, some x])]
+            return (x, ← mkEqTrans (← mkEqTrans (← mkEqSymm pBridge) pCongr) (← mkEqRefl dvExpr))
+    throwError "decodeValWithProof: mismatched modelValToBackDataVal {dv}"
   | LeanDev.LLBCSharp.DataVal.pair a b =>
     let some (τ₀, τ₁) ← matchPairTy? extra isDataTy ty
       | throwError "decodeValWithProof: expected pair type, got {ty}"

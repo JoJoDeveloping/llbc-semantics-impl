@@ -677,10 +677,10 @@ theorem decodeModelTy_encode : ∀ m : LLBC.ModelTy, decodeModelTy (encodeModelT
   | .list a => by simp [encodeModelTy, decodeModelTy, decodeModelTy_encode a]
 
 def encodeAdtFlags (f : LLBC.AdtFlags) : LLBC.DataVal :=
-  .pair (.bool f.isFreeze) (.pair (.bool f.isSend) (.bool f.isSync))
+  .pair (.bool f.isFreeze) (.pair (.bool f.isSend) (.pair (.bool f.isSync) (.bool f.isCopy)))
 
 def decodeAdtFlags : LLBC.DataVal → Option LLBC.AdtFlags
-  | .pair (.bool fr) (.pair (.bool se) (.bool sy)) => some ⟨fr, se, sy⟩
+  | .pair (.bool fr) (.pair (.bool se) (.pair (.bool sy) (.bool cp))) => some ⟨fr, se, sy, cp⟩
   | _ => none
 
 theorem decodeAdtFlags_encode (f : LLBC.AdtFlags) :
@@ -7157,6 +7157,12 @@ theorem wp_scope_mutex_main {hlc : HasLC} {GF : BundledGFunctors}
     conv => arg 2; arg 4; llbc_conv_simp
     try rw [show scopeExternFnEnv "mutex_into_inner" = some (mutexIntoInnerExtern .int).fSem from rfl]
     dsimp only [mutexIntoInnerExtern, mutexIntoInnerSem, LLBC.eraseTyDataLLBC]
+    conv =>
+      arg 2; arg 4
+      simp only [UnsafeAtomicAndMutex.mutexSpec, LLBCSharp.toSymbolicTy,
+        LLBCSharp.Ty.hasMutBorrows, List.map, List.any, Bool.false_or, Bool.or_false,
+        Bool.false_eq_true, ↓reduceIte, LeanDev.ITree.bind_ret, LeanDev.ITree.bind_assoc]
+    itree_steps
     wp_bind
     wp_apply_wand (wp_mutex_into_inner_scope scopeMutexLinkedProg.fnEnv γt mid γ_u
       (scopeMutexPred γ_c1 γ_c2 γ_sum) (scopeMutexLockInv γ_c1 γ_c2 γ_sum) .int) $$ Hcinv Ho_u_full

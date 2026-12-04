@@ -3303,7 +3303,7 @@ private theorem splitPendingByTy_absValNoNestedRef (R : List RegionVar) {v : Val
     | refMut ρ' τ' =>
       simp only [SplitPendingArgOK, Bool.and_eq_true] at h
       obtain ⟨h1, _⟩ := ih h.2
-      simp only [splitPendingByTy, h.1.1.1, ↓reduceIte, List.mem_singleton]
+      simp only [splitPendingByTy, h.1.1, ↓reduceIte, List.mem_singleton]
       exact ⟨h1, fun w' hw' => by subst hw'; rfl⟩
     | _ => simp [SplitPendingArgOK] at h
 

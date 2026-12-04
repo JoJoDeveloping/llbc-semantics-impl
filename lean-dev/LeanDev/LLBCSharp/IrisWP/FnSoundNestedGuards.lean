@@ -40,12 +40,10 @@ theorem sortedMutThenSymProj_of_mutBeforeSymProj :
       have h' := h.2 l hl
       cases l with
       | symProj σ' τ' => exact ⟨σ', τ', rfl⟩
-      | mutLoan _ _ | pendingMut _ _ => simp at h'
+      | mutLoan _ _ => simp at h'
     refine ⟨hrest, fun l hl => ?_⟩
     rcases List.mem_cons.mp hl with rfl | htl
     · exact .inr ⟨σ, τ, rfl⟩
     · exact .inr (hrest l htl)
-  | .pendingMut _ _ :: _, h => by
-    simp [InternalLink.mutBeforeSymProj] at h
 
 end LeanDev.LLBCSharp.IrisWP

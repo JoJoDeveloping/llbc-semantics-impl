@@ -281,8 +281,79 @@ def combinePairBackVal : Option DataVal → Option DataVal → Option DataVal
   | none, some v₁ => some v₁
   | some v₀, some v₁ => some (.pair v₀ v₁)
 
+/-- Convention-based give-back `DataVal` extraction for `.adt s` matching `combineAdtBackTys`
+    and `adtForgetBackVal`: when `dv = .adt name mv` with `name = s.name` and a region
+    entry has `bm = some s.model`, returns `modelValToBackDataVal s.name mv`. -/
+def symAdtBackVal? (R : List RegionVar) (s : LLBC.AdtSpec) (dv : DataVal) : Option DataVal :=
+  let regBack := (s.regionArgs.zip s.regionBackModels).foldl (fun acc (ρ, bm) =>
+    match bm with
+    | some m =>
+      if R.contains ρ then
+        let leaf := match dv with
+          | .adt name mv =>
+            if name == s.name && m == s.model then LLBC.modelValToBackDataVal s.name mv
+            else defaultValOfDataTy (LLBC.modelTyToBackDataTy s.name m)
+          | _ => defaultValOfDataTy (LLBC.modelTyToBackDataTy s.name m)
+        combinePairBackVal acc (some leaf)
+      else acc
+    | none => acc) none
+  combinePairBackVal regBack ((giveBackDataTyList? R s.typeArgs).map defaultValOfDataTy)
+
+private theorem foldl_isSome_eq {α β γ : Type}
+    (stepV : β → α → β) (stepT : γ → α → γ)
+    (pV : β → Bool) (pT : γ → Bool)
+    (hstep : ∀ b c x, pV b = pT c → pV (stepV b x) = pT (stepT c x)) :
+    ∀ (xs : List α) (b : β) (c : γ),
+      pV b = pT c → pV (xs.foldl stepV b) = pT (xs.foldl stepT c)
+  | [], _, _, h => h
+  | x :: xs, b, c, h =>
+    foldl_isSome_eq stepV stepT pV pT hstep xs (stepV b x) (stepT c x) (hstep b c x h)
+
+theorem symAdtBackVal?_isSome (R : List RegionVar) (s : LLBC.AdtSpec) (dv : DataVal) :
+    (symAdtBackVal? R s dv).isSome = (combineAdtBackTys R s).isSome := by
+  cases s with
+  | mk name args szm1 model flags rs bms =>
+    let stepV := fun (acc : Option DataVal) (p : RegionVar × Option LLBC.ModelTy) =>
+      match p.2 with
+      | some m =>
+        if R.contains p.1 then
+          let leaf := match dv with
+            | .adt n mv =>
+              if n == name && m == model then LLBC.modelValToBackDataVal name mv
+              else defaultValOfDataTy (LLBC.modelTyToBackDataTy name m)
+            | _ => defaultValOfDataTy (LLBC.modelTyToBackDataTy name m)
+          combinePairBackVal acc (some leaf)
+        else acc
+      | none => acc
+    let stepT := fun (acc : Option DataTy) (p : RegionVar × Option LLBC.ModelTy) =>
+      match p.2 with
+      | some m =>
+        if R.contains p.1 then combinePairBackTy acc (some (LLBC.modelTyToBackDataTy name m))
+        else acc
+      | none => acc
+    change (combinePairBackVal ((rs.zip bms).foldl stepV none)
+        ((giveBackDataTyList? R args).map defaultValOfDataTy)).isSome =
+      (combinePairBackTy ((rs.zip bms).foldl stepT none) (giveBackDataTyList? R args)).isSome
+    have hreg : ((rs.zip bms).foldl stepV none).isSome =
+        ((rs.zip bms).foldl stepT none).isSome := by
+      refine foldl_isSome_eq stepV stepT Option.isSome Option.isSome ?_ (rs.zip bms) none none rfl
+      intro accV accT ⟨ρ, bm⟩ h
+      cases bm with
+      | none => exact h
+      | some m =>
+        dsimp only [stepV, stepT]
+        cases hr : R.contains ρ
+        · simpa [hr] using h
+        · cases accV <;> cases accT <;> simp [combinePairBackVal, combinePairBackTy] at h ⊢
+    revert hreg
+    generalize ((rs.zip bms).foldl stepV none) = rv
+    generalize ((rs.zip bms).foldl stepT none) = rt
+    intro hreg
+    cases rv <;> cases rt <;> cases hargs : giveBackDataTyList? R args <;>
+      simp_all [combinePairBackVal, combinePairBackTy]
+
 /-- Extract deterministic give-back `DataVal` for a symbolic value `σ : τ` restricted to `R`
-    from its concrete `DataVal` `dv` (using `defaultValOfDataTy` on forgotten `.adt` leaves). -/
+    from its concrete `DataVal` `dv` (using `symAdtBackVal?` on `.adt` leaves). -/
 def symGiveBackData? (R : List RegionVar) : Ty → DataVal → Option DataVal
   | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .unsafeCell _, _ | .ref _ _, _ => none
   | .refMut ρ _, dv => if R.contains ρ then some dv else none
@@ -297,13 +368,15 @@ def symGiveBackData? (R : List RegionVar) : Ty → DataVal → Option DataVal
       | .inl dv₀ => some (.inl ((symGiveBackData? R τ₀ dv₀).getD (.lit .unit)))
       | .inr dv₁ => some (.inr ((symGiveBackData? R τ₁ dv₁).getD (.lit .unit)))
       | _ => some (defaultValOfDataTy dty)
-  | .adt s, _ => (combineAdtBackTys R s).map defaultValOfDataTy
+  | .adt s, dv => symAdtBackVal? R s dv
 
 theorem symGiveBackData?_isSome (R : List RegionVar) (τ : Ty) (dv : DataVal) :
     (symGiveBackData? R τ dv).isSome = (giveBackDataTy? R τ).isSome := by
   induction τ generalizing dv with
-  | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ | adt _ =>
+  | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ =>
     simp [symGiveBackData?, giveBackDataTy?]
+  | adt s =>
+    simpa [symGiveBackData?, giveBackDataTy?] using symAdtBackVal?_isSome R s dv
   | refMut ρ _ =>
     simp only [symGiveBackData?, giveBackDataTy?]
     split <;> rfl

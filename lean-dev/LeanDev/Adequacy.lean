@@ -183,7 +183,7 @@ theorem pl_adequate_unit_of_itree_wp
       (PL.Iris.Expr.call fd.name [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit .unit]) := by
-  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body⟩
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, outlives⟩
   simp only at hparams hret
   subst hret
   have hsem' : ∃ f_sem, fnEnv name = some f_sem ∧
@@ -220,7 +220,7 @@ theorem pl_adequate_int_of_itree_wp
       (PL.Iris.Expr.call fd.name [])
       (initPLRtState prog)
       (fun v _ => v = .val [.lit (.int n)]) := by
-  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body⟩
+  rcases fd with ⟨name, regions, params, locals, retVar, retTy, body, outlives⟩
   simp only at hparams hret
   subst hret
   exact pl_adequate_lit_of_itree_wp (t_main := f_main ()) (.int n) hbc hmem hsem

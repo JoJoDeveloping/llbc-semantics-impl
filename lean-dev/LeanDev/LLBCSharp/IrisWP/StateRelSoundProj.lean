@@ -3148,7 +3148,7 @@ def symBForgetRes (γt : LLBC.ThreadId) : Ty → LLBC.Val → IProp GF
   | .adt _, .adt s_llbc mv ownAux _ =>
       let entry := LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) s_llbc
       iprop([∗list] idx ∈ List.range s_llbc.regionArgs.length,
-        entry.adtProj idx γt (entry.projKeyOf mv ownAux) (LLBC.adtForgetBackVal s_llbc idx))
+        entry.adtProj idx γt (entry.projKeyOf mv ownAux) (LLBC.adtForgetBackVal s_llbc idx mv))
   | _, _ => iprop(emp)
 
 private theorem ownValCellsNoAddr_symBForget {E : CoPset} {γt : LLBC.ThreadId}
@@ -3430,22 +3430,27 @@ private theorem giveBackDataTyList?_none_of_noBorrows (R : List RegionVar) :
   exact ⟨mk1, mk2, mk3⟩
 
 private theorem adt_combineAdtBackTys_peel (r : RegionVar) (s : LLBC.AdtSpec)
-    (hnb : s.typeArgs.hasBorrows = Bool.false) :
-    (combineAdtBackTys [r] s = none ∧ adtMutBackIdxs [r] s = []) ∨
-    (∃ dty, combineAdtBackTys [r] s = some dty ∧
+    (mv : LLBC.ModelVal) (hnb : s.typeArgs.hasBorrows = Bool.false) :
+    (symAdtBackVal? [r] s (.adt s.name mv) = none ∧ adtMutBackIdxs [r] s = []) ∨
+    (∃ gb, symAdtBackVal? [r] s (.adt s.name mv) = some gb ∧
       (adtMutBackIdxs [r] s).isEmpty = Bool.false ∧
-      peelAdtGB (adtMutBackIdxs [r] s) (defaultValOfDataTy dty) =
-        some ((adtMutBackIdxs [r] s).map fun idx => (idx, LLBC.adtForgetBackVal s idx))) := by
+      peelAdtGB (adtMutBackIdxs [r] s) gb =
+        some ((adtMutBackIdxs [r] s).map fun idx => (idx, LLBC.adtForgetBackVal s idx mv))) := by
   cases s with | mk name args szm1 model flags rs bms =>
   have hargs : giveBackDataTyList? [r] args = none :=
     (giveBackDataTyList?_none_of_noBorrows [r]).1 args hnb
-  dsimp only [combineAdtBackTys]
+  dsimp only [symAdtBackVal?, LLBC.AdtSpec.typeArgs, LLBC.AdtSpec.regionArgs,
+    LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.name, LLBC.AdtSpec.model]
   rw [hargs]
-  have hcomb_none : ∀ o : Option DataTy, combinePairBackTy o none = o := fun o => by cases o <;> rfl
-  let f : Nat → Option (Nat × DataTy) := fun idx =>
+  simp only [Option.map_none, beq_self_eq_true, Bool.true_and]
+  have hcomb_none : ∀ o : Option DataVal, combinePairBackVal o none = o := fun o => by cases o <;> rfl
+  let f : Nat → Option (Nat × DataVal) := fun idx =>
     match rs[idx]?, bms[idx]? with
     | some ρ, some (some m) =>
-      if [r].contains ρ then some (idx, LLBC.modelTyToBackDataTy name m) else none
+      if [r].contains ρ then
+        some (idx, if m == model then LLBC.modelValToBackDataVal name mv
+          else defaultValOfDataTy (LLBC.modelTyToBackDataTy name m))
+      else none
     | _, _ => none
   let items := (List.range rs.length).filterMap f
   have hitems_fst : items.map Prod.fst = adtMutBackIdxs [r] (.mk name args szm1 model flags rs bms) := by
@@ -3477,9 +3482,12 @@ private theorem adt_combineAdtBackTys_peel (r : RegionVar) (s : LLBC.AdtSpec)
     exact hgen (List.range rs.length)
   have hzip_eq : (rs.zip bms).foldl (fun acc x =>
       match x.snd with
-      | some m => if [r].contains x.fst then combinePairBackTy acc (some (LLBC.modelTyToBackDataTy name m)) else acc
+      | some m => if [r].contains x.fst then
+          combinePairBackVal acc (some (if m == model then LLBC.modelValToBackDataVal name mv
+            else defaultValOfDataTy (LLBC.modelTyToBackDataTy name m)))
+        else acc
       | none => acc) none =
-      items.foldl (fun acc p => combinePairBackTy acc (some p.2)) none := by
+      items.foldl (fun acc p => combinePairBackVal acc (some p.2)) none := by
     have hzip_left_le : ∀ {α β : Type} (l₁ : List α) (x : α) (l₂ : List β),
         l₂.length ≤ l₁.length → (l₁ ++ [x]).zip l₂ = l₁.zip l₂ := fun {α β} l₁ x l₂ hle => by
       induction l₁ generalizing l₂ with
@@ -3491,12 +3499,15 @@ private theorem adt_combineAdtBackTys_peel (r : RegionVar) (s : LLBC.AdtSpec)
           change (a :: (xs ++ [x])).zip (b :: bs) = (a :: xs).zip (b :: bs)
           simp only [List.zip_cons_cons]
           congr 1; exact ih bs (Nat.succ_le_succ_iff.mp hle)
-    have hgen : ∀ (n : Nat) (acc : Option DataTy), n ≤ rs.length →
+    have hgen : ∀ (n : Nat) (acc : Option DataVal), n ≤ rs.length →
         ((rs.take n).zip (bms.take n)).foldl (fun acc x =>
           match x.snd with
-          | some m => if [r].contains x.fst then combinePairBackTy acc (some (LLBC.modelTyToBackDataTy name m)) else acc
+          | some m => if [r].contains x.fst then
+              combinePairBackVal acc (some (if m == model then LLBC.modelValToBackDataVal name mv
+                else defaultValOfDataTy (LLBC.modelTyToBackDataTy name m)))
+            else acc
           | none => acc) acc =
-        ((List.range n).filterMap f).foldl (fun acc p => combinePairBackTy acc (some p.2)) acc := by
+        ((List.range n).filterMap f).foldl (fun acc p => combinePairBackVal acc (some p.2)) acc := by
       intro n acc hn
       induction n generalizing acc with
       | zero => simp
@@ -3542,8 +3553,8 @@ private theorem adt_combineAdtBackTys_peel (r : RegionVar) (s : LLBC.AdtSpec)
     rw [hzip_take] at htop
     exact htop
   erw [hzip_eq]
-  have hitems_val : ∀ p ∈ items, defaultValOfDataTy p.2 =
-      LLBC.adtForgetBackVal (.mk name args szm1 model flags rs bms) p.1 := by
+  have hitems_val : ∀ p ∈ items, p.2 =
+      LLBC.adtForgetBackVal (.mk name args szm1 model flags rs bms) p.1 mv := by
     intro p hp
     rcases List.mem_filterMap.mp hp with ⟨idx, _, hf⟩
     dsimp only [f] at hf
@@ -3561,7 +3572,8 @@ private theorem adt_combineAdtBackTys_peel (r : RegionVar) (s : LLBC.AdtSpec)
           · simp only [List.contains_cons, List.contains_nil, Bool.or_false, beq_iff_eq, hc,
               ↓reduceIte, Option.some.injEq] at hf
             subst hf
-            simp [LLBC.adtForgetBackVal, LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.name, hb]
+            simp [LLBC.adtForgetBackVal, LLBC.AdtSpec.regionBackModels, LLBC.AdtSpec.name,
+              LLBC.AdtSpec.model, hb]
           · simp [hc] at hf
   cases h_empty : items.isEmpty with
   | true =>
@@ -3570,10 +3582,10 @@ private theorem adt_combineAdtBackTys_peel (r : RegionVar) (s : LLBC.AdtSpec)
     exact .inl ⟨rfl, rfl⟩
   | false =>
     have hne : items ≠ [] := fun he => by rw [he] at h_empty; cases h_empty
-    have hpeel_rev : ∀ (rev : List (Nat × DataTy)), rev ≠ [] →
-        ∃ dty, rev.reverse.foldl (fun acc p => combinePairBackTy acc (some p.2)) none = some dty ∧
-          peelAdtGB (rev.reverse.map Prod.fst) (defaultValOfDataTy dty) =
-            some (rev.reverse.map fun p => (p.1, defaultValOfDataTy p.2)) := fun rev hrev => by
+    have hpeel_rev : ∀ (rev : List (Nat × DataVal)), rev ≠ [] →
+        ∃ gb, rev.reverse.foldl (fun acc p => combinePairBackVal acc (some p.2)) none = some gb ∧
+          peelAdtGB (rev.reverse.map Prod.fst) gb =
+            some (rev.reverse.map fun p => (p.1, p.2)) := fun rev hrev => by
       induction rev with
       | nil => contradiction
       | cons p qs ih =>
@@ -3581,25 +3593,23 @@ private theorem adt_combineAdtBackTys_peel (r : RegionVar) (s : LLBC.AdtSpec)
         by_cases hq : qs = []
         · subst hq
           dsimp only [List.reverse_nil, List.nil_append, List.foldl, List.map_cons,
-            List.map_nil, combinePairBackTy]
+            List.map_nil, combinePairBackVal]
           exact ⟨p.2, rfl, rfl⟩
-        · obtain ⟨dy, hdy, hpy⟩ := ih hq
-          rw [hdy]
-          dsimp only [List.foldl, combinePairBackTy, defaultValOfDataTy]
-          refine ⟨.pair dy p.2, rfl, ?_⟩
+        · obtain ⟨gy, hgy, hpy⟩ := ih hq
+          rw [hgy]
+          dsimp only [List.foldl, combinePairBackVal]
+          refine ⟨.pair gy p.2, rfl, ?_⟩
           rw [List.map_append, List.map_cons, List.map_nil]
           have hne_fst : qs.reverse.map Prod.fst ≠ [] := fun he => hq (by
             have := List.map_eq_nil_iff.mp he; exact List.reverse_eq_nil_iff.mp this)
-          change peelAdtGB (List.map Prod.fst qs.reverse ++ [p.fst])
-              ((defaultValOfDataTy dy).pair (defaultValOfDataTy p.snd)) = _
-          rw [peelAdtGB_append_snoc (qs.reverse.map Prod.fst) p.1
-                (defaultValOfDataTy dy) (defaultValOfDataTy p.2) hne_fst, hpy]
+          change peelAdtGB (List.map Prod.fst qs.reverse ++ [p.fst]) (gy.pair p.2) = _
+          rw [peelAdtGB_append_snoc (qs.reverse.map Prod.fst) p.1 gy p.2 hne_fst, hpy]
           simp [List.map_append]
     have hpeel := hpeel_rev items.reverse (fun he => hne (List.reverse_eq_nil_iff.mp he))
     rw [List.reverse_reverse] at hpeel
-    obtain ⟨dty, hdty, hpeel_eq⟩ := hpeel
-    rw [hdty, hcomb_none]
-    refine .inr ⟨dty, rfl, by rw [← hitems_fst]; simp [hne], ?_⟩
+    obtain ⟨gb, hgb, hpeel_eq⟩ := hpeel
+    rw [hgb, hcomb_none]
+    refine .inr ⟨gb, rfl, by rw [← hitems_fst]; simp [hne], ?_⟩
     rw [← hitems_fst, hpeel_eq]
     congr 1
     rw [List.map_map]
@@ -3631,9 +3641,13 @@ private theorem projResMut_unit_of_giveBackDataTy?_none {γt : LLBC.ThreadId}
     have hargs : giveBackDataTyList? [r] s.typeArgs = none :=
       (giveBackDataTyList?_none_of_noBorrows [r]).1 s.typeArgs hnb
     have hmut_empty : (adtMutBackIdxs [r] s).isEmpty = Bool.true := by
-      rcases adt_combineAdtBackTys_peel r s hnb with ⟨_, hnil⟩ | ⟨dty, hsome, _⟩
+      rcases adt_combineAdtBackTys_peel r s .unit hnb with ⟨_, hnil⟩ | ⟨gb, hsome, _⟩
       · simp [hnil]
-      · dsimp only [giveBackDataTy?] at h; rw [hsome] at h; cases h
+      · have h1 := symAdtBackVal?_isSome [r] s (.adt s.name .unit)
+        rw [hsome] at h1
+        dsimp only [giveBackDataTy?] at h
+        rw [h] at h1
+        cases h1
     dsimp only [ProjResMut]; simp only [hmut_empty, hargs, Option.isNone_none, Bool.and_self, ↓reduceIte]
     iintro _; ipureintro; trivial
 
@@ -3752,18 +3766,18 @@ private theorem symBForget_to_projOutputs {γt : LLBC.ThreadId}
   | @adt s s_llbc mv ownAux vs heq _ _ _ =>
     simp only [Ty.isFlatSymForget] at hfor
     have hnb_args : s.typeArgs.hasBorrows = Bool.false := by simpa using hfor
-    have hfields : s_llbc.name = s.name ∧ s_llbc.flags = s.flags ∧
+    have hfields : s_llbc.name = s.name ∧ s_llbc.model = s.model ∧ s_llbc.flags = s.flags ∧
         s_llbc.regionBackModels = s.regionBackModels ∧ s_llbc.regionArgs.length = s.regionArgs.length := by
-      cases heq; exact ⟨rfl, rfl, rfl, ‹_›⟩
+      cases heq; exact ⟨rfl, rfl, rfl, rfl, ‹_›⟩
     have hadt_id := adtBackIdxs_nodup_and_mem hrs s
     let entry := LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) s_llbc
     let key := entry.projKeyOf mv ownAux
     have hsub_idx : ∀ idx ∈ rs.flatMap (fun r => adtShrBackIdxs [r] s ++ adtMutBackIdxs [r] s),
         idx ∈ List.range s_llbc.regionArgs.length := by
-      intro idx hm; rw [hfields.2.2.2]; exact hadt_id.2 idx hm
+      intro idx hm; rw [hfields.2.2.2.2]; exact hadt_id.2 idx hm
     have h_rs : ∀ {rs : List RegionVar}, rs.Nodup →
         ([∗list] idx ∈ rs.flatMap (fun r => adtShrBackIdxs [r] s ++ adtMutBackIdxs [r] s),
-          entry.adtProj idx γt key (LLBC.adtForgetBackVal s_llbc idx)) ⊢
+          entry.adtProj idx γt key (LLBC.adtForgetBackVal s_llbc idx mv)) ⊢
           [∗list] r ∈ rs,
             ProjResShr (GF := GF) γt [r] shr (.adt s) (.adt s_llbc mv ownAux vs) ∗
               (match symGiveBackData? [r] (.adt s) (.adt s.name mv) with
@@ -3792,18 +3806,18 @@ private theorem symBForget_to_projOutputs {γt : LLBC.ThreadId}
                 have hmem := List.mem_of_getElem? hidx
                 simp only [adtShrBackIdxs, List.mem_filter] at hmem
                 have hbm : s_llbc.regionBackModels[idx]? = some none := by
-                  rw [hfields.2.2.1]
+                  rw [hfields.2.2.2.1]
                   cases hr : s.regionArgs[idx]? <;> cases hb : s.regionBackModels[idx]?
                   · simp_all
                   · simp_all
                   · simp_all
                   case some.some ρ o => cases o with | none => rfl | some _ => simp_all
-                have hfval : LLBC.adtForgetBackVal s_llbc idx = .lit .unit := by
+                have hfval : LLBC.adtForgetBackVal s_llbc idx mv = .lit .unit := by
                   simp [LLBC.adtForgetBackVal, hbm]
                 rw [hfval]
-          · rcases adt_combineAdtBackTys_peel r s hnb_args with ⟨hnone, hmut_nil⟩ | ⟨dty, hsome, hne, hpeel⟩
-            · dsimp only [symGiveBackData?, Option.map]; rw [hnone]; dsimp only [Option.map]; ipureintro; trivial
-            · dsimp only [symGiveBackData?]; rw [hsome, Option.map_some]
+          · rcases adt_combineAdtBackTys_peel r s mv hnb_args with ⟨hnone, hmut_nil⟩ | ⟨gb, hsome, hne, hpeel⟩
+            · dsimp only [symGiveBackData?]; rw [hnone]; ipureintro; trivial
+            · dsimp only [symGiveBackData?]; rw [hsome]
               dsimp only [ProjResMut]
               have hargs : giveBackDataTyList? [r] s.typeArgs = none :=
                 (giveBackDataTyList?_none_of_noBorrows [r]).1 s.typeArgs hnb_args
@@ -3814,8 +3828,8 @@ private theorem symBForget_to_projOutputs {γt : LLBC.ThreadId}
                 dsimp only
                 rw [BI.BigSepL.bigSepL_map]
                 iapply (BI.BigSepL.bigSepL_mono fun {_ idx} _ => ?_) $$ Hr_mut
-                have hf_eq : LLBC.adtForgetBackVal s idx = LLBC.adtForgetBackVal s_llbc idx := by
-                  simp [LLBC.adtForgetBackVal, hfields.1, hfields.2.2.1]
+                have hf_eq : LLBC.adtForgetBackVal s idx mv = LLBC.adtForgetBackVal s_llbc idx mv := by
+                  simp [LLBC.adtForgetBackVal, hfields.1, hfields.2.1, hfields.2.2.2.1]
                 rw [hf_eq]
         · iapply (ih hrs.2); iexact Hrest
     dsimp only [symBForgetRes]

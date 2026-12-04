@@ -961,8 +961,6 @@ private theorem remLinksRes_extract_dataValHasTy_main {hlc : HasLC} {GF : Bundle
             · iexact Hps
           · iexact Ht'
         · ipureintro; exact .cons hdv hfa
-    | pendingMut _ _ =>
-      iintro ⟨Hh, _⟩; irevert Hh; dsimp only [remLinkAtom]; iintro Hh; iexfalso; iexact Hh
 
 private theorem lookupRegionAbsId?_eq_some_mem_zip :
     ∀ {xs : List (AbsId × RegionVar)} {r : RegionVar} {id : AbsId},
@@ -2199,7 +2197,6 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
                         · cases h1; exact hord.1
                         · have h3 := hord.2 (.symProj σ τ) h2
                           simpa [Bool.not_eq_true'] using h3
-                      | pendingMut _ _ => simp [InternalLink.mutBeforeSymProj] at hord
                   exact go (links r) (hlinksOrder r hr_ni) hmem_links
                 have hp_mem : AbsProj.projLoans σ τ [r] ∈
                     (mainRegAbsM nestedInner fd_sym.regions absIds_i pipeIds A_out_ret_main A_ext links r).projs := by
@@ -4378,7 +4375,7 @@ theorem fn_body_sound_sym_flat_in_nested_gen {hlc : HasLC} {γt : LLBC.ThreadId}
   have hnodupVars : (fd_sym.retVar ::
       (fd_sym.params.map Prod.fst ++ fd_sym.locals.map Prod.fst)).Nodup := by
     cases hinit with
-    | mk _ _ _ _ _ _ _ h _ _ _ => exact h
+    | mk _ _ _ _ _ _ _ h _ _ _ _ => exact h
     | mkNested _ _ _ _ _ _ _ _ _ _ h _ _ => exact h
   have hnodupReg : fd_sym.regions.Nodup := by
     have h1 := hregs_prog i.fnName i.fd i.hfd
@@ -4394,7 +4391,7 @@ theorem fn_body_sound_sym_flat_in_nested_gen {hlc : HasLC} {γt : LLBC.ThreadId}
     · right; exact ⟨by rw [hs], Ω₁, by rw [hs]; exact hf, ⟨by rw [hs]; exact hr⟩⟩
   have hΩ₀_ids : Ω₀.abs.map RegionAbs.absId = absIds := by
     cases hinit with
-    | mk hlenAbs _ _ _ _ _ hA_in _ _ _ _ =>
+    | mk hlenAbs _ _ _ _ _ hA_in _ _ _ _ _ =>
       have hmap_fst : ∀ (xs : List AbsId) (ys : List RegionVar) (f : AbsId × RegionVar → RegionAbs),
           (∀ p, (f p).absId = p.1) → xs.length = ys.length →
           ((xs.zip ys).map f).map RegionAbs.absId = xs := by
@@ -4609,7 +4606,7 @@ theorem fn_body_sound_sym_nested_gen {hlc : HasLC} {γt : LLBC.ThreadId}
   have hnodupVars : (fd_sym.retVar ::
       (fd_sym.params.map Prod.fst ++ fd_sym.locals.map Prod.fst)).Nodup := by
     cases hinit with
-    | mk _ _ _ _ _ _ _ h _ _ _ => exact h
+    | mk _ _ _ _ _ _ _ h _ _ _ _ => exact h
     | mkNested _ _ _ _ _ _ _ _ _ _ h _ _ => exact h
   have hnodupReg : fd_sym.regions.Nodup := by
     have h1 := hregs_prog i.fnName i.fd i.hfd
@@ -4619,7 +4616,7 @@ theorem fn_body_sound_sym_nested_gen {hlc : HasLC} {γt : LLBC.ThreadId}
     have h1 := hws2_prog i.fnName i.fd i.hfd
     rwa [hi_fd] at h1
   cases hinit with
-  | mk _ _ _ _ _ _ _ _ _ hnested _ => exact absurd hnested hne
+  | mk _ _ _ _ _ _ _ _ _ hnested _ _ => exact absurd hnested hne
   | mkNested hnested_i hself hlenAbs hlenPipe_i hnodupAll_i hext hparams hdisjExtParams hdisjExtParamsSym
       hA_in hnodupVars_s hnodupReg_s hws2_s =>
     rename_i pipeIds_i A_out_params P_ext P_out_params A_in
@@ -4705,7 +4702,7 @@ theorem fn_body_sound_sym_nested_gen {hlc : HasLC} {γt : LLBC.ThreadId}
         · have hw_ret : w = .eff .ret := by rw [hw_eq, hs_eq]; rfl
           subst hw_ret
           cases hfinal with
-          | mk _ _ _ hnested => exact absurd hnested hne
+          | mk _ _ _ hnested _ => exact absurd hnested hne
           | mkNested hnested_f hself_f hlenPipe hnodupAll hpipe₀ hret₀ hret' hlinksValid hlinkTys houter_links hlinksOrder hA_sig_eq =>
             rename_i pipeIds A_ext_pipe v_out A_out_ret_main A_out_ret_pipe links A_sig
             have hk_sub : (K[idx]'hk) ρ' = (K[idx]'(hlen_SK ▸ hi)) ρ' := rfl

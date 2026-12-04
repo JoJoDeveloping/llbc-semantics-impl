@@ -244,6 +244,18 @@ private theorem exists_ret_wrapBackResolvePendingLoan {E : Effect}
       ITree.ret vs :=
   h _
 
+private theorem exists_ret_ite_wrapNestedMainBack {E : Effect}
+    {c : Prop} [Decidable c] {srcTys tgtTys : List LLBCSharp.DataTy}
+    {b : LLBCSharp.BackClosure E} {inVals : List LLBCSharp.DataVal}
+    (hb : ∃ vs, b inVals = ITree.ret vs) :
+    ∃ vs, (if c then b else LLBCSharp.wrapNestedMainBack srcTys tgtTys b) inVals =
+      ITree.ret vs := by
+  by_cases hc : c
+  · simpa [hc] using hb
+  · obtain ⟨vs, hvs⟩ := hb
+    exact ⟨LLBCSharp.flattenDataValsToTys srcTys tgtTys vs,
+      by simp [hc, LLBCSharp.wrapNestedMainBack, hvs, ITree.bind_ret]⟩
+
 private theorem wp_loop_guard_main {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] [MutexGuardGpreS GF] (γt : LLBC.ThreadId) :
     ⊢@{IProp GF} wp (mutexGuardAllMagicSpecs (hlc := hlc) (GF := GF) γt) ⊤
@@ -402,7 +414,8 @@ private theorem wp_loop_guard_main {hlc : HasLC} {GF : BundledGFunctors}
           · intro _allOuts₁
             apply exists_ret_bind
             · apply exists_ret_bind
-              · apply exists_ret_wrapBackClosure
+              · apply exists_ret_ite_wrapNestedMainBack
+                apply exists_ret_wrapBackClosure
                 intro _; exact ⟨(), rfl⟩
               · intro _allOuts₁'
                 apply exists_ret_bind (hback_ret _)

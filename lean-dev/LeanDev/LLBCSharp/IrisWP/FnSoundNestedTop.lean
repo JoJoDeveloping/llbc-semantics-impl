@@ -1780,7 +1780,7 @@ theorem finalSym_mk_exit_to_funSpecPostNested_extract {hlc : HasLC} {γt : LLBC.
   obtain ⟨hmap_m, hmap_s⟩ := InitParamsBundle.maps_agree_ns hb hdisjExt
   cases hfinal with
   | mkNested hnest_ne _ _ _ _ _ _ _ _ _ _ _ => exact absurd hnested hnest_ne
-  | @mk v_out A_out_ret A_sig hret₀ hret' hA_sig _ =>
+  | @mk v_out A_out_ret A_sig hret₀ hret' hA_sig _ hout =>
     have hret_out : ProjOutputNested Ω' fd_sym.retTy v_out A_out_ret (fun _ => []) :=
       ProjOutputNested.base hret'
     have hA_ret_mem : ∀ r ℓ σ τ', .loanShr ℓ (Val.mkSym σ τ') ∈ (A_out_ret r).1 →
@@ -1797,7 +1797,7 @@ theorem finalSym_mk_exit_to_funSpecPostNested_extract {hlc : HasLC} {γt : LLBC.
         simpa [List.getElem_zip] using hz
       exact List.mem_map.mpr ⟨(absIds[idx_r]'hidx_a, r), hz', rfl⟩
     have hfinal' : FinalSym fd_sym absIds A_ext Ω₀ Ω' (fd_sym.finalSymState v_out A_sig) :=
-      .mk hret₀ hret' hA_sig hnested
+      .mk hret₀ hret' hA_sig hnested hout
     iintro Hst
     imod (finalSym_nested_env_ret_extract (_paramVals := paramVals) hnodupVars hfinal' hret_out hA_ret_mem
         hb.symBs_ext_nodup hb_len hl_loc_len hrwf₁) $$ Hst with
@@ -2596,7 +2596,6 @@ def sortedMutThenSymProj : List InternalLink → Prop
   | [] => True
   | .mutLoan _ τ :: rest => τ.hasBorrows = Bool.false ∧ sortedMutThenSymProj rest
   | .symProj _ _ :: rest => ∀ l ∈ rest, ∃ σ τ, l = .symProj σ τ
-  | .pendingMut _ _ :: _ => False
 
 theorem sortedMutThenSymProj_split :
     ∀ {ls : List InternalLink}, sortedMutThenSymProj ls →
@@ -2617,7 +2616,6 @@ theorem sortedMutThenSymProj_split :
     rcases List.mem_cons.mp hl with rfl | htl
     · exact ⟨σ, τ, rfl⟩
     · exact hrest l htl
-  | .pendingMut _ _ :: _, h => False.elim h
 
 private theorem lookupRegionAbsId?_zip_getElem :
     ∀ {ids : List AbsId} {rs : List RegionVar},
@@ -2742,7 +2740,6 @@ noncomputable def remLinkAtom {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.L
         (L ℓ ↦mut[γt] v_llbc) ∗ ⌜OwnPlainValTy τ v_llbc hv⌝)
   | .symProj σ τ =>
       iprop(projMutAtom γt S_sym σ τ [r] hv ∗ projShrAtom γt S_sym σ τ [r])
-  | .pendingMut _ _ => iprop(False)
 
 noncomputable def remLinksRes {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     (γt : LLBC.ThreadId) (L : Loan → LLBC.Loan) (S_sym : SymCtx) (r : RegionVar) :

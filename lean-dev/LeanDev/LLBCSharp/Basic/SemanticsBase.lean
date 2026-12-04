@@ -979,21 +979,19 @@ def Ty.mayEmitDirectMutProj (ρ : RegionVar) : Ty → Bool
   | .adt s => s.hasBorrows && (giveBackDataTy? [ρ] (.adt s)).isSome
   | _ => Bool.false
 
-/-- Non-duplicate pair check: at most one side of a pair inside `&^ρ' mut τ_in`
-    has a `giveBackDataTy? [ρ]` mutable borrow. -/
-def Ty.noDualMutPairAt (ρ : RegionVar) : Ty → Bool
-  | .pair τ₀ τ₁ =>
-      (!(giveBackDataTy? [ρ] τ₀).isSome || !(giveBackDataTy? [ρ] τ₁).isSome) &&
-        τ₀.noDualMutPairAt ρ && τ₁.noDualMutPairAt ρ
+/-- Pair/sum cleanliness check inside nested `&^ρ' mut τ_in`: forbids `.sum` values that
+    give back borrows on inner `ρ`, while allowing dual mutable borrows across `.pair`. -/
+def Ty.nestedPairCleanAt (ρ : RegionVar) : Ty → Bool
+  | .pair τ₀ τ₁ => τ₀.nestedPairCleanAt ρ && τ₁.nestedPairCleanAt ρ
   | .sum τ₀ τ₁ => (giveBackDataTy? [ρ] (.sum τ₀ τ₁)).isNone
   | _ => Bool.true
 
-/-- Whether any nested `&^ρ' mut τ_in` inside `τ` has dual borrows on inner `ρ` or `ρ'` itself. -/
+/-- Whether any nested `&^ρ' mut τ_in` inside `τ` satisfies `nestedPairCleanAt` on inner `ρ`. -/
 def Ty.nestedParamInnerClean (ρ : RegionVar) : Ty → Bool
   | .pair τ₀ τ₁ => τ₀.nestedParamInnerClean ρ && τ₁.nestedParamInnerClean ρ
   | .refMut ρ' τ_in =>
       if ρ' != ρ && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion ρ then
-        τ_in.noDualMutPairAt ρ
+        τ_in.nestedPairCleanAt ρ
       else Bool.true
   | _ => Bool.true
 
@@ -1105,11 +1103,16 @@ def valHasSymNestedMutAt (r : RegionVar) : Val → Ty → Bool
       else Bool.false
   | _, _ => Bool.false
 
-/-- Decidable check that within `(v, τ)`, no nested `.symB` precedes a concrete nested `.borrowMut` at `r`. -/
+/-- Decidable check that within `(v, τ)`, no nested `.symB` precedes a concrete nested `.borrowMut` at `r`
+    and no single nested `&^ρ' mut τ_in` mixes concrete and `.symB` leaves at `r`. -/
 def nestedArgMutOrderAux (r : RegionVar) : Val → Ty → Bool
   | .pair v₀ v₁, .pair τ₀ τ₁ =>
       nestedArgMutOrderAux r v₀ τ₀ && nestedArgMutOrderAux r v₁ τ₁ &&
       !(valHasSymNestedMutAt r v₀ τ₀ && valHasConcreteNestedMutAt r v₁ τ₁)
+  | .borrowMut _ v_in, .refMut ρ' τ_in =>
+      if ρ' != r && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r then
+        !(subHasConcreteMutAt r v_in τ_in && subHasSymMutAt r v_in τ_in)
+      else Bool.true
   | _, _ => Bool.true
 
 /-- Decidable list check that no nested `.symB` precedes a concrete nested `.borrowMut` at `r`. -/
@@ -1828,9 +1831,6 @@ inductive InternalLink where
   /-- Symbolic projector link: `projBorrows σ τ [ρ]` in `pipe_ρ.projs` paired with
       `projLoans σ τ [ρ]` in `main_ρ.projs` (`id`). -/
   | symProj (σ : SymId) (τ : Ty)
-  /-- Pending-to-concrete link: `pendingProjBorrows ℓ τ [ρ]` in `pipe_ρ.projs` paired with
-      `loanMut ℓ τ` in `main_ρ.vals`. -/
-  | pendingMut (ℓ : Loan) (τ : Ty)
   deriving DecidableEq, Repr
 
 namespace InternalLink
@@ -1838,38 +1838,36 @@ namespace InternalLink
 /-- Value entry contributed to `pipe_ρ.vals`. -/
 def pipeVals : InternalLink → List Val
   | .mutLoan ℓ τ => [.borrowMut ℓ (.ignored τ)]
-  | .symProj _ _ | .pendingMut _ _ => []
+  | .symProj _ _ => []
 
 /-- Projector entry contributed to `pipe_ρ.projs`. -/
 def pipeProjs (ρ : RegionVar) : InternalLink → List AbsProj
   | .mutLoan _ _ => []
   | .symProj σ τ => [.projBorrows σ τ [ρ]]
-  | .pendingMut ℓ τ => [.pendingProjBorrows ℓ τ [ρ]]
 
 /-- Value entry contributed to `main_ρ.vals`. -/
 def mainVals : InternalLink → List Val
-  | .mutLoan ℓ τ | .pendingMut ℓ τ => [.loanMut ℓ τ]
+  | .mutLoan ℓ τ => [.loanMut ℓ τ]
   | .symProj _ _ => []
 
 /-- Projector entry contributed to `main_ρ.projs`. -/
 def mainProjs (ρ : RegionVar) : InternalLink → List AbsProj
-  | .mutLoan _ _ | .pendingMut _ _ => []
+  | .mutLoan _ _ => []
   | .symProj σ τ => [.projLoans σ τ [ρ]]
 
 /-- Erased `DataTy` of the residual `Rem_ρ` slot corresponding to this internal link. -/
 def dataTy (ρ : RegionVar) : InternalLink → Option DataTy
   | .mutLoan _ τ => some (eraseTyData τ)
-  | .symProj _ τ | .pendingMut _ τ => giveBackDataTy? [ρ] τ
+  | .symProj _ τ => giveBackDataTy? [ρ] τ
 
 /-- Decidable check that `links` consists of `.mutLoan _ τ` (`!τ.hasBorrows`)
-    followed by `.symProj _ τ` (`!τ.hasShrBorrows`), with no `.pendingMut`. -/
+    followed by `.symProj _ τ` (`!τ.hasShrBorrows`). -/
 def mutBeforeSymProj : List InternalLink → Bool
   | [] => Bool.true
   | .mutLoan _ τ :: rest => !τ.hasBorrows && mutBeforeSymProj rest
   | .symProj _ τ :: rest =>
     !τ.hasShrBorrows &&
     rest.all (fun | .symProj _ τ' => !τ'.hasShrBorrows | _ => Bool.false)
-  | .pendingMut _ _ :: _ => Bool.false
 
 end InternalLink
 
@@ -1897,7 +1895,8 @@ inductive InitSym (fd : FunDecl) :
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
       (hnested : fd.nestedInnerRegions = [] := by decide)
-      (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false := by decide) :
+      (hself : hasSelfNestedMut fd.params fd.retTy = Bool.false := by decide)
+      (houtlives : fd.outlives = [] := by decide) :
       InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in)
   | mkNested {absIds pipeIds : List AbsId}
       {A_ext A_out_params : RegionVar → List Val × List AbsProj}
@@ -1937,7 +1936,8 @@ inductive FinalSym (fd : FunDecl) (absIds : List AbsId)
           regions := [ρ]
           vals := (A_out_ret ρ).1 ++ (A_ext ρ).1
           projs := (A_out_ret ρ).2 ++ (A_ext ρ).2 }))
-      (hnested : fd.nestedInnerRegions = [] := by decide) :
+      (hnested : fd.nestedInnerRegions = [] := by decide)
+      (houtlives : fd.outlives = [] := by decide) :
       FinalSym fd absIds A_ext Ω₀ Ω' (fd.finalSymState v_out A_sig)
   | mkNested {pipeIds : List AbsId}
       {A_ext_pipe : RegionVar → List AbsProj}
@@ -2099,7 +2099,7 @@ theorem InitSym.absIds_length {fd : FunDecl} {absIds : List AbsId}
     (h : InitSym fd absIds A_ext paramVals Ω₀) :
     absIds.length = fd.regions.length := by
   cases h with
-  | mk hlenAbs _ _ _ _ _ _ _ _ _ _ => exact hlenAbs
+  | mk hlenAbs _ _ _ _ _ _ _ _ _ _ _ => exact hlenAbs
   | mkNested _ _ hlenAbs _ _ _ _ _ _ _ _ _ _ => exact hlenAbs
 
 theorem InitSym.absIds_nodup {fd : FunDecl} {absIds : List AbsId}
@@ -2107,7 +2107,7 @@ theorem InitSym.absIds_nodup {fd : FunDecl} {absIds : List AbsId}
     (h : InitSym fd absIds A_ext paramVals Ω₀) :
     absIds.Nodup := by
   cases h with
-  | mk _ hnodup _ _ _ _ _ _ _ _ _ => exact hnodup
+  | mk _ hnodup _ _ _ _ _ _ _ _ _ _ => exact hnodup
   | mkNested _ _ _ _ hnodupAll _ _ _ _ _ _ _ _ => exact (List.nodup_append.mp hnodupAll).1
 
 theorem InitSym.params_length {fd : FunDecl} {absIds : List AbsId}
@@ -2115,7 +2115,7 @@ theorem InitSym.params_length {fd : FunDecl} {absIds : List AbsId}
     (h : InitSym fd absIds A_ext paramVals Ω₀) :
     paramVals.length = fd.params.length := by
   cases h with
-  | mk _ _ _ hparams _ _ _ _ _ _ _ =>
+  | mk _ _ _ hparams _ _ _ _ _ _ _ _ =>
     simpa [List.length_map] using ProjOutputList.length_eq hparams
   | mkNested _ _ _ _ _ _ hparams _ _ _ _ _ _ =>
     simpa [List.length_map] using ProjOutputNestedList.length_eq hparams
@@ -2125,7 +2125,7 @@ theorem InitSym.nodup_vars {fd : FunDecl} {absIds : List AbsId}
     (h : InitSym fd absIds A_ext paramVals Ω₀) :
     (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by
   cases h with
-  | mk _ _ _ _ _ _ _ hnd _ _ _ => exact hnd
+  | mk _ _ _ _ _ _ _ hnd _ _ _ _ => exact hnd
   | mkNested _ _ _ _ _ _ _ _ _ _ hnd _ _ => exact hnd
 
 theorem InitSym.nodup_regions {fd : FunDecl} {absIds : List AbsId}
@@ -2133,7 +2133,7 @@ theorem InitSym.nodup_regions {fd : FunDecl} {absIds : List AbsId}
     (h : InitSym fd absIds A_ext paramVals Ω₀) :
     fd.regions.Nodup := by
   cases h with
-  | mk _ _ _ _ _ _ _ _ hnd _ _ => exact hnd
+  | mk _ _ _ _ _ _ _ _ hnd _ _ _ => exact hnd
   | mkNested _ _ _ _ _ _ _ _ _ _ _ hnd _ => exact hnd
 
 theorem InitSym.hasSelfNestedMut_false {fd : FunDecl} {absIds : List AbsId}
@@ -2141,7 +2141,7 @@ theorem InitSym.hasSelfNestedMut_false {fd : FunDecl} {absIds : List AbsId}
     (h : InitSym fd absIds A_ext paramVals Ω₀) :
     hasSelfNestedMut fd.params fd.retTy = Bool.false := by
   cases h with
-  | mk _ _ _ _ _ _ _ _ _ _ hs => exact hs
+  | mk _ _ _ _ _ _ _ _ _ _ hs _ => exact hs
   | mkNested _ hs _ _ _ _ _ _ _ _ _ _ _ => exact hs
 
 theorem InstSig.hasSelfNestedMut_false {Ω : State} {regions : List RegionVar}

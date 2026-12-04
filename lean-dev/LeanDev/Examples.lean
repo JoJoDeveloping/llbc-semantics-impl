@@ -48,6 +48,7 @@ import LeanDev.Examples.UnsafeRefMut
 import LeanDev.Examples.UnsafeMutexGuard
 import LeanDev.Examples.UnsafeMutexGuardLoop
 import LeanDev.Examples.NestedMutSwapAdequacy
+import LeanDev.Examples.UnsafeVecMutRef
 
 namespace LeanDev.LLBC
 
@@ -146,7 +147,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 64 active example entry points (57 Stage 1a + 7 unconditional Stage 1b). -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 69 active example entry points (57 Stage 1a + 12 unconditional Stage 1b/2a). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -291,7 +292,27 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call NestedMutSwap.mainReborPairSwapTupleDecl.name [])
       (initPLProgRtState NestedMutSwap.Adequacy.reborPairSwapTupleLinkedProg.toPLProg)
-      (fun v _ => v = .val [.lit (.int 32)]) :=
+      (fun v _ => v = .val [.lit (.int 32)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call NestedMutSwap.mainReborPairSwapDecl.name [])
+      (initPLProgRtState NestedMutSwap.Adequacy.reborPairSwapLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 32)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call NestedMutSwap.mainGetUnchangedDecl.name [])
+      (initPLProgRtState NestedMutSwap.Adequacy.getLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 20)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call NestedMutSwap.mainGetReplacedDecl.name [])
+      (initPLProgRtState NestedMutSwap.Adequacy.getLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 12)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_push_mutate_free" [])
+      (initPLProgRtState UnsafeVecMutRef.vecMutRefLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 147)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call "main_push_mutate_forget" [])
+      (initPLProgRtState UnsafeVecMutRef.vecMutRefLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 42)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -355,7 +376,12 @@ theorem all_examples_main_adequate :
    NestedMutSwap.Adequacy.main_swap_inner_adequate,
    NestedMutSwap.Adequacy.main_rebor_pair_set_adequate,
    NestedMutSwap.Adequacy.main_id_nested_adequate,
-   NestedMutSwap.Adequacy.main_rebor_pair_swap_tuple_adequate⟩
+   NestedMutSwap.Adequacy.main_rebor_pair_swap_tuple_adequate,
+   NestedMutSwap.Adequacy.main_rebor_pair_swap_adequate,
+   NestedMutSwap.Adequacy.main_get_unchanged_adequate,
+   NestedMutSwap.Adequacy.main_get_replaced_adequate,
+   UnsafeVecMutRef.main_push_mutate_free_adequate,
+   UnsafeVecMutRef.main_push_mutate_forget_adequate⟩
 
 #print axioms all_examples_main_adequate
 

@@ -2319,10 +2319,10 @@ theorem initSym_mk_entry_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
   obtain ⟨henv_bor₀, hshr_bor₀⟩ := InitSym.borrowsHaveLoan hinit hregs
   cases hinit with
   | mkNested hne => exact absurd hnested hne
-  | mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested' hself =>
+  | mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested' hself hout =>
     rename_i A_out A_in
     have h_init : InitSym fd_sym absIds A_ext paramVals (fd_sym.initSymState paramVals A_in) :=
-      .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested' hself
+      .mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym hA_in hnodupVars hnodupRegions hnested' hself hout
     iintro Hpre Hret_sz Hret_sl Hblocks
     dsimp only [funSpecPreBodyNested]
     have hisN : (!(nestedInnerRegionsOf i.fd.regions (i.fd.params.map Prod.snd) i.fd.retTy).isEmpty) = Bool.false := by
@@ -2337,9 +2337,9 @@ theorem initSym_mk_entry_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     obtain ⟨muts, paramShrs, syms, symBs, hb, hpmut_ext, hpshr_ext, halloc⟩ :=
       InitParamsBundle.exists_of_projOutputList (GF := GF) (γt := γt) hext hparams hl_len hh_len htm hsm
     have hpin₀ := InitSym.extSymCtxPin_of_mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym
-      hA_in hnodupVars hnodupRegions hnested' hself hregs hb
+      hA_in hnodupVars hnodupRegions hnested' hself hout hregs hb
     have hproj₀ := InitSym.stateProjWF_of_mk hlenAbs hnodupAbs hext hparams hdisjExtParams hdisjExtParamsSym
-      hA_in hnodupVars hnodupRegions hnested' hself hb
+      hA_in hnodupVars hnodupRegions hnested' hself hout hb
     have hS_param : ∀ b ∈ symBs, initSymCtx symBs b.σ = some b.real := fun b hb_m =>
       initSymCtx_apply_param hb.symBs_nodup hb_m
     have hS_ext : ∀ b ∈ symBs, b.isOwned = Bool.true → initSymCtx symBs b.σ_ext = some b.real :=

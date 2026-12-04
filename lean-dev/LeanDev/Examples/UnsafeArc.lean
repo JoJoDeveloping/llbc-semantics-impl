@@ -3346,6 +3346,9 @@ local macro "llbc_conv_simp" : conv =>
       Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
       _root_.and_self, decide_eq_true_eq,
       LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree,
+      LLBCSharp.bindCallBacksFor, LLBCSharp.FunDecl.nestedInnerRegions,
+      LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
+      LLBCSharp.Ty.collectNestedOuterRegions,
       LLBCSharp.bindCallBacks, LLBCSharp.bindDefaultCallBacks, LLBCSharp.lookupBacksITree,
       LLBCSharp.normalizeFinalBacks, LLBCSharp.normalizeBackIn,
       LLBCSharp.evalLitData, LLBCSharp.evalUnOpData, LLBCSharp.evalBinOpData,
@@ -7501,7 +7504,7 @@ private theorem applyCallSymbolicITree_unfold {E : Effect} {R : Type}
                       fun dv_upd => k (ρ_sym.setVar (.prog dest.rootVar) dv_upd))
                   ρ_backs
               if fd.hasMutSignature then
-                match LLBCSharp.bindCallBacks As backs ρ with
+                match LLBCSharp.bindCallBacksFor fd As backs ρ with
                 | some ρ_backs => runCont ρ_backs
                 | none => ITree.panic
               else
@@ -7532,6 +7535,9 @@ local macro "mc_main_llbc_simp" : conv =>
       Bool.not_true, Bool.not_false, Bool.false_eq_true, Bool.true_eq_false,
       _root_.and_self, decide_eq_true_eq,
       LLBCSharp.bindValSymsValITree, LLBCSharp.EvalArgsListITree,
+      LLBCSharp.bindCallBacksFor, LLBCSharp.FunDecl.nestedInnerRegions,
+      LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
+      LLBCSharp.Ty.collectNestedOuterRegions,
       LLBCSharp.bindCallBacks, LLBCSharp.bindDefaultCallBacks, LLBCSharp.lookupBacksITree,
       LLBCSharp.normalizeFinalBacks, LLBCSharp.normalizeBackIn,
       LLBCSharp.evalLitData, LLBCSharp.evalUnOpData, LLBCSharp.evalBinOpData,

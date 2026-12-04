@@ -446,15 +446,34 @@ def giveBackDataTy? (R : List RegionVar) : Ty → Option DataTy
 def giveBackDataTy (R : List RegionVar) (τ : Ty) : DataTy :=
   (giveBackDataTy? R τ).getD .unit
 
-/-- Look up the erased `DataTy` list of Stage 1b residual slots (`Rem_ρ`) for region `ρ` on `fd`. -/
-def FunDecl.remSlotTysFor (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
-  match fd.remSlotTys.find? (fun (ρ', _) => ρ' == ρ) with
+/-- Shared lookup helper erasing a key-indexed table of `LLBCSharp.Ty` lists into `DataTy`s. -/
+def lookupErasedSlotTys {κ : Type} [BEq κ] (k : κ) (tbl : List (κ × List Ty)) : List DataTy :=
+  match tbl.find? (fun (k', _) => k' == k) with
   | some (_, tys) => tys.map eraseTyData
   | none => []
+
+/-- Look up the erased `DataTy` list of Stage 1b residual slots (`Rem_ρ`) for region `ρ` on `fd`. -/
+def FunDecl.remSlotTysFor (fd : FunDecl) (ρ : RegionVar) : List DataTy :=
+  lookupErasedSlotTys ρ fd.remSlotTys
 
 @[simp]
 theorem FunDecl.remSlotTysFor_nil (fd : FunDecl) (h : fd.remSlotTys = []) (ρ : RegionVar) :
     fd.remSlotTysFor ρ = [] := by
-  simp [FunDecl.remSlotTysFor, h]
+  simp [FunDecl.remSlotTysFor, lookupErasedSlotTys, h]
+
+/-- Look up the erased `DataTy` list of residual slots for `(ρ_child, ρ_parent)`,
+    falling back to `fd.remSlotTysFor ρ_child` when `ρ_child` has at most one outer parent. -/
+def FunDecl.remEdgeSlotTysFor (fd : FunDecl) (ρ_child ρ_parent : RegionVar) : List DataTy :=
+  match fd.remEdgeSlotTys.find? (fun (e, _) => e == (ρ_child, ρ_parent)) with
+  | some (_, tys) => tys.map eraseTyData
+  | none =>
+    if (fd.outerRegionsOfInner ρ_child).length ≤ 1 then fd.remSlotTysFor ρ_child
+    else []
+
+@[simp]
+theorem FunDecl.remEdgeSlotTysFor_nil (fd : FunDecl)
+    (h1 : fd.remEdgeSlotTys = []) (h2 : fd.remSlotTys = []) (ρ_child ρ_parent : RegionVar) :
+    fd.remEdgeSlotTysFor ρ_child ρ_parent = [] := by
+  simp [FunDecl.remEdgeSlotTysFor, h1, h2]
 
 end LeanDev.LLBCSharp

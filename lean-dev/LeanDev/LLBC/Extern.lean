@@ -15,17 +15,22 @@ structure FunSig where
   params             : List (Var × Ty)
   retTy              : Ty
   emitBack           : Bool := Bool.false
+  outlives           : List (RegionVar × RegionVar) := []
+  pureShrOk          : Bool := Bool.true
   deriving DecidableEq, Repr, Inhabited
 
 /-- Extract the `FunSig` signature from a concrete `LLBC.FunDecl`. -/
 def FunDecl.sig (fd : FunDecl) : FunSig :=
-  { name := fd.name, regions := fd.regions, params := fd.params, retTy := fd.retTy }
+  { name := fd.name, regions := fd.regions, params := fd.params, retTy := fd.retTy,
+    outlives := fd.outlives }
 
 @[simp] theorem FunDecl.sig_name (fd : FunDecl) : fd.sig.name = fd.name := rfl
 @[simp] theorem FunDecl.sig_regions (fd : FunDecl) : fd.sig.regions = fd.regions := rfl
 @[simp] theorem FunDecl.sig_params (fd : FunDecl) : fd.sig.params = fd.params := rfl
 @[simp] theorem FunDecl.sig_retTy (fd : FunDecl) : fd.sig.retTy = fd.retTy := rfl
 @[simp] theorem FunDecl.sig_emitBack (fd : FunDecl) : fd.sig.emitBack = Bool.false := rfl
+@[simp] theorem FunDecl.sig_outlives (fd : FunDecl) : fd.sig.outlives = fd.outlives := rfl
+@[simp] theorem FunDecl.sig_pureShrOk (fd : FunDecl) : fd.sig.pureShrOk = Bool.true := rfl
 
 end LeanDev.LLBC
 
