@@ -2544,8 +2544,6 @@ private theorem absProjMutOutputs_emp_of_noProjBorrows_proj_tsb {γt : LLBC.Thre
     absProjMutOutputs_emp_of_noProjBorrows_proj_tsb (ps := ps) fun s t r hm => h s t r (List.mem_cons_of_mem _ hm)
   | .pendingProjBorrows _ _ _ :: ps, h =>
     absProjMutOutputs_emp_of_noProjBorrows_proj_tsb (ps := ps) fun s t r hm => h s t r (List.mem_cons_of_mem _ hm)
-  | .keyPres _ _ _ :: ps, h =>
-    absProjMutOutputs_emp_of_noProjBorrows_proj_tsb (ps := ps) fun s t r hm => h s t r (List.mem_cons_of_mem _ hm)
   | .projBorrows σ τ R :: _, h => False.elim (h σ τ R List.mem_cons_self)
 
 private theorem val_containsSym_of_valHole_lookup_tsb {σ : SymId} :
@@ -2623,10 +2621,6 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
     dsimp only [A_helper]; rw [hto_props.1, List.nil_append]
   have hnoPB : ∀ σ' τ' R', AbsProj.projBorrows σ' τ' R' ∈ A_helper.projs → False := by
     intro σ' τ' R' hm
-    rw [hprojs_helper, List.mem_map] at hm
-    obtain ⟨_, _, hne⟩ := hm; cases hne
-  have hnoKP : ∀ ℓ' σ' τ', AbsProj.keyPres ℓ' σ' τ' ∈ A_helper.projs → False := by
-    intro ℓ' σ' τ' hm
     rw [hprojs_helper, List.mem_map] at hm
     obtain ⟨_, _, hne⟩ := hm; cases hne
   have hno_loans_v := hasNoLoans_of_canMove_tsb hmove
@@ -3040,7 +3034,7 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
           | cons p ps ih =>
             cases p with
             | projBorrows s t r => exact False.elim (hps s t r List.mem_cons_self)
-            | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+            | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
               exact ih fun s t r hm => hps s t r (List.mem_cons_of_mem _ hm)
         rw [RegionAbs.outSlotData, hbor_data_helper, hpb_nil, List.append_nil, ← hk_out]
       have hout_nodup : (outTable.map Prod.fst).Nodup := by
@@ -3093,9 +3087,7 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
         rw [← hfb_u] at hls_out; exact hls_out
       isplitl [HΨ_ret]; · iexact HΨ_ret
       isplitl [Hout_mut]
-      · rw [hbor_mut_helper, hret_take,
-          absMutBorrowOutputsWithKP_eq_of_noKeyPres (S_sym := S_sym') fun p _ =>
-            absProjKeyPresFor?_eq_none_of_noKeyPres fun _ _ _ hm => False.elim (hnoKP _ _ _ hm)]
+      · rw [hbor_mut_helper, hret_take]
         iexact Hout_mut
       isplitl []
       · rw [hret_drop, absProjMutOutputs_emp_of_noProjBorrows_proj_tsb hnoPB]; ipureintro; trivial
@@ -3366,7 +3358,7 @@ theorem stateRel_toSymbolicWithBorrows_nested_sound {Eff : LeanDev.ITree.Effect}
             cases p with
             | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
               simp [AbsProj.isPending, AbsProj.isPendingProjLoans, AbsProj.isPendingProjBorrows] at hnp
-            | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ =>
+            | projLoans _ _ _ | projBorrows _ _ _ =>
               dsimp only [AbsProj.symId] at he; subst he; simp [AbsProj.containsSym]⟩)
           rw [hS_sym'_ne p.symId hne]; exact hproj_some B hB' p hp hnp
         · rcases List.mem_singleton.mp hB' with rfl

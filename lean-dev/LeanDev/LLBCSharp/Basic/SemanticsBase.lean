@@ -247,7 +247,7 @@ def MatchBranch (v : Val) (s₀ s₁ s : Stmt) : Prop :=
 
 /-! ## Signature Projections, Symbolic Multi-Path Evaluation, and `BorrowChecks` (`LLBC#`, Figures 9, 10, 36, 41–44) -/
 
-/-- Whether loan identifier `ℓ` appears in any value or `keyPres` projector of `A ρ` for any region `ρ`. -/
+/-- Whether loan identifier `ℓ` appears in any value or projector of `A ρ` for any region `ρ`. -/
 def AbsMap.containsLoan (A : RegionVar → List Val × List AbsProj) (ℓ : Loan) : Prop :=
   ∃ ρ, (∃ w ∈ (A ρ).1, w.containsLoan ℓ = Bool.true) ∨
        (∃ p ∈ (A ρ).2, p.containsLoan ℓ = Bool.true)
@@ -319,10 +319,6 @@ def DisjAbsLoan (A₀ A₁ : RegionVar → List Val × List AbsProj) : Prop :=
 def DisjAbsSym (A₀ A₁ : RegionVar → List Val × List AbsProj) : Prop :=
   ∀ σ, AbsMap.containsSym A₀ σ → ¬ AbsMap.containsSym A₁ σ
 
-/-- Extract the key-preserving inner region list declared for parameter index `idx`. -/
-def keyPresRegionsFor (paramKP : List (Nat × List RegionVar)) (idx : Nat) : List RegionVar :=
-  paramKP.flatMap (fun (i, rs) => if i == idx then rs else [])
-
 /-- Whether a type is a pair type `.pair _ _`. -/
 def Ty.isPair : Ty → Bool
   | .pair _ _ => Bool.true
@@ -334,39 +330,39 @@ def Ty.isSymProjHead : Ty → Bool
   | _ => Bool.false
 
 /-- Project input borrows and symbolic projectors for region `ρ`
-    (`proj_input ρ kpRegions (v : τ) = (vals, projs)`). -/
-inductive ProjInput (ρ : RegionVar) (kpRegions : List RegionVar := []) :
+    (`proj_input ρ (v : τ) = (vals, projs)`). -/
+inductive ProjInput (ρ : RegionVar) :
     Val → Ty → List Val → List AbsProj → Prop where
   /-- `ProjInput-Ignore`: `ρ ∉ τ` implies `proj_input ρ (v : τ) = ([], [])`. -/
   | ignore {v : Val} {τ : Ty}
       (hnoReg : τ.containsRegion ρ = Bool.false) :
-      ProjInput ρ kpRegions v τ [] []
+      ProjInput ρ v τ [] []
 
   /-- `ProjInput-Pair`: combines `proj_input` of `(v₀, v₁) : (τ₀, τ₁)`. -/
   | pair {v₀ v₁ : Val} {τ₀ τ₁ : Ty}
       {vals₀ vals₁ : List Val} {projs₀ projs₁ : List AbsProj}
-      (h₀ : ProjInput ρ kpRegions v₀ τ₀ vals₀ projs₀)
-      (h₁ : ProjInput ρ kpRegions v₁ τ₁ vals₁ projs₁) :
-      ProjInput ρ kpRegions (.pair v₀ v₁) (.pair τ₀ τ₁) (vals₀ ++ vals₁) (projs₀ ++ projs₁)
+      (h₀ : ProjInput ρ v₀ τ₀ vals₀ projs₀)
+      (h₁ : ProjInput ρ v₁ τ₁ vals₁ projs₁) :
+      ProjInput ρ (.pair v₀ v₁) (.pair τ₀ τ₁) (vals₀ ++ vals₁) (projs₀ ++ projs₁)
 
   /-- `ProjInput-Sum-Left`: projects the active left branch `v : τ₀` of `τ₀ + τ₁`. -/
   | sumLeft {v : Val} {τ₁' τ₀ τ₁ : Ty} {vals : List Val} {projs : List AbsProj}
-      (hinner : ProjInput ρ kpRegions v τ₀ vals projs)
+      (hinner : ProjInput ρ v τ₀ vals projs)
       (heq₁ : EqUpToRegions τ₁' τ₁)
       (hnoMut : giveBackDataTy? [ρ] (.sum τ₀ τ₁) = none := by rfl) :
-      ProjInput ρ kpRegions (.left v τ₁') (.sum τ₀ τ₁) vals projs
+      ProjInput ρ (.left v τ₁') (.sum τ₀ τ₁) vals projs
 
   /-- `ProjInput-Sum-Right`: projects the active right branch `v : τ₁` of `τ₀ + τ₁`. -/
   | sumRight {v : Val} {τ₀' τ₀ τ₁ : Ty} {vals : List Val} {projs : List AbsProj}
-      (hinner : ProjInput ρ kpRegions v τ₁ vals projs)
+      (hinner : ProjInput ρ v τ₁ vals projs)
       (heq₀ : EqUpToRegions τ₀' τ₀)
       (hnoMut : giveBackDataTy? [ρ] (.sum τ₀ τ₁) = none := by rfl) :
-      ProjInput ρ kpRegions (.right v τ₀') (.sum τ₀ τ₁) vals projs
+      ProjInput ρ (.right v τ₀') (.sum τ₀ τ₁) vals projs
 
   /-- `ProjInput-Shared`: `no borrows ∈ τ` implies `proj_input ρ (borrow^s ℓ : &^ρ τ) = ([borrow^s ℓ], [])`. -/
   | shared {ℓ : Loan} {τ : Ty}
       (hnoBor : τ.hasBorrows = Bool.false) :
-      ProjInput ρ kpRegions (.borrowShr ℓ τ) (.ref ρ τ) [.borrowShr ℓ τ] []
+      ProjInput ρ (.borrowShr ℓ τ) (.ref ρ τ) [.borrowShr ℓ τ] []
 
   /-- `ProjInput-SharedOpaque`: opaque shared borrow `&^ρ_b τ_in` where `τ_in.flatMut = true` and `τ_in.hasBorrows = true`. -/
   | sharedOpaque {ℓ : Loan} {ρ_b : RegionVar} {τ_b τ_in : Ty}
@@ -374,27 +370,13 @@ inductive ProjInput (ρ : RegionVar) (kpRegions : List RegionVar := []) :
       (hflat : τ_in.flatMut = Bool.true)
       (hbor : τ_in.hasBorrows = Bool.true)
       (heq : EqUpToRegions τ_b τ_in) :
-      ProjInput ρ kpRegions (.borrowShr ℓ τ_b) (.ref ρ_b τ_in)
+      ProjInput ρ (.borrowShr ℓ τ_b) (.ref ρ_b τ_in)
         (if ρ == ρ_b then [.borrowShr ℓ τ_in] else []) []
 
   /-- `ProjInput-Mut`: `no borrows ∈ v` implies `proj_input ρ (borrow^m ℓ v : &^ρ mut τ) = ([borrow^m ℓ _], [])`. -/
   | mut {ℓ : Loan} {v : Val} {τ : Ty}
       (hnoBor : v.hasNoBorrows = Bool.true) :
-      ProjInput ρ kpRegions (.borrowMut ℓ v) (.refMut ρ τ) [.borrowMut ℓ (.ignored τ)] []
-
-  /-- `ProjInput-Mut-KeyPres`: extern-only key-preserving `&^ρ_b mut τ_in` on `.borrowMut ℓ (.symB σ_old τ_sv)`. -/
-  | mutKeyPres {ℓ : Loan} {σ_old : SymId} {τ_sv τ_in : Ty} {ρ_b : RegionVar}
-      (hkpNonEmpty : kpRegions ≠ [])
-      (hmem : ρ = ρ_b ∨ (ρ ∈ kpRegions ∧ τ_in.containsRegion ρ = Bool.true))
-      (hflat : τ_in.flatMut = Bool.true)
-      (hbor : τ_in.hasBorrows = Bool.true)
-      (hkpCov : ∀ r, τ_in.containsRegion r = Bool.true → r ∈ kpRegions)
-      (heq : EqUpToRegions τ_sv τ_in)
-      (hnoTopRef : τ_in.hasTopRef = Bool.false := by decide)
-      (hnoInnerMut : τ_in.hasMutBorrows = Bool.false := by decide) :
-      ProjInput ρ kpRegions (.borrowMut ℓ (.symB σ_old τ_sv)) (.refMut ρ_b τ_in)
-        (if ρ == ρ_b then [.borrowMut ℓ (.ignored τ_in)] else [])
-        (if ρ == ρ_b then [.keyPres ℓ σ_old τ_in] else [])
+      ProjInput ρ (.borrowMut ℓ v) (.refMut ρ τ) [.borrowMut ℓ (.ignored τ)] []
 
   /-- `ProjInput-SymProj`: borrow-bearing symbolic value `.symB σ τ_sv` at region `ρ ∈ τ`. -/
   | symProj {σ : SymId} {τ_sv τ : Ty}
@@ -403,18 +385,18 @@ inductive ProjInput (ρ : RegionVar) (kpRegions : List RegionVar := []) :
       (heq : EqUpToRegions τ_sv τ)
       (hhead : τ.isSymProjHead = Bool.true := by rfl)
       (hnoRefInRef : τ.noRefInRef = Bool.true := by decide) :
-      ProjInput ρ kpRegions (.symB σ τ_sv) τ [] [.projBorrows σ τ [ρ]]
+      ProjInput ρ (.symB σ τ_sv) τ [] [.projBorrows σ τ [ρ]]
 
 /-- Project input borrows and symbolic projectors across `(vs, τs)` for region `ρ`. -/
-inductive ProjInputs (ρ : RegionVar) (paramKP : List (Nat × List RegionVar) := []) :
-    Nat → List Val → List Ty → List Val → List AbsProj → Prop where
-  | nil (idx : Nat) :
-      ProjInputs ρ paramKP idx [] [] [] []
-  | cons {idx : Nat} {v : Val} {vs : List Val} {τ : Ty} {τs : List Ty}
+inductive ProjInputs (ρ : RegionVar) :
+    List Val → List Ty → List Val → List AbsProj → Prop where
+  | nil :
+      ProjInputs ρ [] [] [] []
+  | cons {v : Val} {vs : List Val} {τ : Ty} {τs : List Ty}
       {vals₁ vals₂ : List Val} {projs₁ projs₂ : List AbsProj}
-      (hhead : ProjInput ρ (keyPresRegionsFor paramKP idx) v τ vals₁ projs₁)
-      (htail : ProjInputs ρ paramKP (idx + 1) vs τs vals₂ projs₂) :
-      ProjInputs ρ paramKP idx (v :: vs) (τ :: τs) (vals₁ ++ vals₂) (projs₁ ++ projs₂)
+      (hhead : ProjInput ρ v τ vals₁ projs₁)
+      (htail : ProjInputs ρ vs τs vals₂ projs₂) :
+      ProjInputs ρ (v :: vs) (τ :: τs) (vals₁ ++ vals₂) (projs₁ ++ projs₂)
 
 /-- Flatten a `ProjInput` result value into the list of active borrow values it contributes
     to a region abstraction (dropping `.ignored` and flattening `.pair`). -/
@@ -423,10 +405,10 @@ def Val.flattenProjInput : Val → List Val
   | .pair v₀ v₁ => v₀.flattenProjInput ++ v₁.flattenProjInput
   | v => [v]
 
-/-- Typing invariant on a call-site argument value `v` with respect to parameter type `τ`,
-    signature regions `regions`, and key-preserving regions `kpRegions` in state `Ω`
+/-- Typing invariant on a call-site argument value `v` with respect to parameter type `τ` and
+    signature regions `regions` in state `Ω`
     (Figures 41–44 & Lemma D.6 of arXiv:2404.02680 + Stage 1a projectors). -/
-inductive WellTypedArg (Ω : State) (regions : List RegionVar) (kpRegions : List RegionVar := []) :
+inductive WellTypedArg (Ω : State) (regions : List RegionVar) :
     Val → Ty → Prop where
   /-- Plain value argument for a borrow-free type `τ`. -/
   | symbolic {v : Val} {τ : Ty}
@@ -434,25 +416,25 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) (kpRegions : List
       (hplain : v.isPlainVal = Bool.true)
       (hsize : v.sizeof = τ.sizeof := by rfl)
       (hty : v.ty = τ := by first | rfl | assumption) :
-      WellTypedArg Ω regions kpRegions v τ
+      WellTypedArg Ω regions v τ
 
   /-- Pair argument `(v₀, v₁)` for `(τ₀, τ₁)`. -/
   | pair {v₀ v₁ : Val} {τ₀ τ₁ : Ty}
-      (h₀ : WellTypedArg Ω regions kpRegions v₀ τ₀)
-      (h₁ : WellTypedArg Ω regions kpRegions v₁ τ₁) :
-      WellTypedArg Ω regions kpRegions (.pair v₀ v₁) (.pair τ₀ τ₁)
+      (h₀ : WellTypedArg Ω regions v₀ τ₀)
+      (h₁ : WellTypedArg Ω regions v₁ τ₁) :
+      WellTypedArg Ω regions (.pair v₀ v₁) (.pair τ₀ τ₁)
 
   /-- Left sum argument `Left v τ₁'` for `τ₀ + τ₁`. -/
   | sumLeft {v : Val} {τ₁' τ₀ τ₁ : Ty}
-      (hinner : WellTypedArg Ω regions kpRegions v τ₀)
+      (hinner : WellTypedArg Ω regions v τ₀)
       (heq₁ : EqUpToRegions τ₁' τ₁) :
-      WellTypedArg Ω regions kpRegions (.left v τ₁') (.sum τ₀ τ₁)
+      WellTypedArg Ω regions (.left v τ₁') (.sum τ₀ τ₁)
 
   /-- Right sum argument `Right v τ₀'` for `τ₀ + τ₁`. -/
   | sumRight {v : Val} {τ₀' τ₀ τ₁ : Ty}
-      (hinner : WellTypedArg Ω regions kpRegions v τ₁)
+      (hinner : WellTypedArg Ω regions v τ₁)
       (heq₀ : EqUpToRegions τ₀' τ₀) :
-      WellTypedArg Ω regions kpRegions (.right v τ₀') (.sum τ₀ τ₁)
+      WellTypedArg Ω regions (.right v τ₀') (.sum τ₀ τ₁)
 
   /-- Shared borrow argument `borrow^s ℓ` for `&^ρ τ`, backed by a plain shared loan in `Ω`. -/
   | shared {ℓ : Loan} {ρ : RegionVar} {τ : Ty} {h_loan : Hole} {v_shr : Val}
@@ -462,7 +444,7 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) (kpRegions : List
       (hplain : v_shr.isPlainVal = Bool.true)
       (hsize : v_shr.sizeof = τ.sizeof := by rfl)
       (hty : v_shr.ty = τ := by first | rfl | assumption) :
-      WellTypedArg Ω regions kpRegions (.borrowShr ℓ τ) (.ref ρ τ)
+      WellTypedArg Ω regions (.borrowShr ℓ τ) (.ref ρ τ)
 
   /-- Opaque shared borrow argument `borrow^s ℓ τ_b` for `&^ρ_b τ_in` backed by `loan^s ℓ (symB σ τ_sv)`. -/
   | sharedOpaque {ℓ : Loan} {ρ_b : RegionVar} {τ_b τ_in τ_sv : Ty} {h_loan : Hole} {σ : SymId}
@@ -473,7 +455,7 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) (kpRegions : List
       (heq_b : EqUpToRegions τ_b τ_in)
       (heq_sv : EqUpToRegions τ_sv τ_in)
       (hnoRawPtr : τ_in.noRawPtrRegions = Bool.true := by decide) :
-      WellTypedArg Ω regions kpRegions (.borrowShr ℓ τ_b) (.ref ρ_b τ_in)
+      WellTypedArg Ω regions (.borrowShr ℓ τ_b) (.ref ρ_b τ_in)
 
   /-- Mutable borrow argument `borrow^m ℓ v₀` for `&^ρ mut τ` with plain inner value `v₀`. -/
   | mut {ℓ : Loan} {v₀ : Val} {ρ : RegionVar} {τ : Ty}
@@ -482,22 +464,7 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) (kpRegions : List
       (hplain : v₀.isPlainVal = Bool.true)
       (hsize : v₀.sizeof = τ.sizeof := by rfl)
       (hty : v₀.ty = τ := by first | rfl | assumption) :
-      WellTypedArg Ω regions kpRegions (.borrowMut ℓ v₀) (.refMut ρ τ)
-
-  /-- Extern-only key-preserving mutable borrow argument `borrow^m ℓ (symB σ_old τ_sv)` for `&^ρ_b mut τ_in`. -/
-  | mutKeyPres {ℓ : Loan} {σ_old : SymId} {τ_sv τ_in : Ty} {ρ_b : RegionVar}
-      (hmem : ρ_b ∈ regions)
-      (hkpNonEmpty : kpRegions ≠ [])
-      (hkpCov : ∀ r, τ_in.containsRegion r = Bool.true → r ∈ kpRegions)
-      (hinnerRegs : ∀ r, τ_in.containsRegion r = Bool.true → r ∈ regions)
-      (hflat : τ_in.flatMut = Bool.true)
-      (hbor : τ_in.hasBorrows = Bool.true)
-      (heq : EqUpToRegions τ_sv τ_in)
-      (heqRef : Ty.eqRefRegions τ_sv τ_in = Bool.true := by decide)
-      (hnoTopRef : τ_in.hasTopRef = Bool.false := by decide)
-      (hnoInnerMut : τ_in.hasMutBorrows = Bool.false := by decide)
-      (hnoRawPtr : τ_in.noRawPtrRegions = Bool.true := by decide) :
-      WellTypedArg Ω regions kpRegions (.borrowMut ℓ (.symB σ_old τ_sv)) (.refMut ρ_b τ_in)
+      WellTypedArg Ω regions (.borrowMut ℓ v₀) (.refMut ρ τ)
 
   /-- Borrow-bearing symbolic argument `symB σ τ_sv` for `τ` with `τ.flatMut = true`. -/
   | symProj {σ : SymId} {τ_sv τ : Ty}
@@ -508,35 +475,35 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) (kpRegions : List
       (hhead : τ.isSymProjHead = Bool.true := by rfl)
       (hnoRefInRef : τ.noRefInRef = Bool.true := by decide)
       (hnoRawPtr : τ.noRawPtrRegions = Bool.true := by decide) :
-      WellTypedArg Ω regions kpRegions (.symB σ τ_sv) τ
+      WellTypedArg Ω regions (.symB σ τ_sv) τ
 
 /-- Well-typedness of a call-site argument with Stage 1b nested `&^ρ' mut τ_in` support.
     When `allowAnySymHead = Bool.true` (inside a nested mutable borrow), arbitrary
     `flatMut` symbolic values `.symB σ τ_sv` are permitted. -/
-inductive WellTypedArgNested (Ω : State) (regions : List RegionVar) (kpRegions : List RegionVar := []) :
+inductive WellTypedArgNested (Ω : State) (regions : List RegionVar) :
     Bool → Val → Ty → Prop where
   | base {allowAny : Bool} {v : Val} {τ : Ty}
-      (h : WellTypedArg Ω regions kpRegions v τ) :
-      WellTypedArgNested Ω regions kpRegions allowAny v τ
+      (h : WellTypedArg Ω regions v τ) :
+      WellTypedArgNested Ω regions allowAny v τ
   | pair {allowAny : Bool} {v₀ v₁ : Val} {τ₀ τ₁ : Ty}
-      (h₀ : WellTypedArgNested Ω regions kpRegions allowAny v₀ τ₀)
-      (h₁ : WellTypedArgNested Ω regions kpRegions allowAny v₁ τ₁) :
-      WellTypedArgNested Ω regions kpRegions allowAny (.pair v₀ v₁) (.pair τ₀ τ₁)
+      (h₀ : WellTypedArgNested Ω regions allowAny v₀ τ₀)
+      (h₁ : WellTypedArgNested Ω regions allowAny v₁ τ₁) :
+      WellTypedArgNested Ω regions allowAny (.pair v₀ v₁) (.pair τ₀ τ₁)
   | sumLeft {allowAny : Bool} {v : Val} {τ₁' τ₀ τ₁ : Ty}
-      (hinner : WellTypedArgNested Ω regions kpRegions allowAny v τ₀)
+      (hinner : WellTypedArgNested Ω regions allowAny v τ₀)
       (heq₁ : EqUpToRegions τ₁' τ₁) :
-      WellTypedArgNested Ω regions kpRegions allowAny (.left v τ₁') (.sum τ₀ τ₁)
+      WellTypedArgNested Ω regions allowAny (.left v τ₁') (.sum τ₀ τ₁)
   | sumRight {allowAny : Bool} {v : Val} {τ₀' τ₀ τ₁ : Ty}
-      (hinner : WellTypedArgNested Ω regions kpRegions allowAny v τ₁)
+      (hinner : WellTypedArgNested Ω regions allowAny v τ₁)
       (heq₀ : EqUpToRegions τ₀' τ₀) :
-      WellTypedArgNested Ω regions kpRegions allowAny (.right v τ₀') (.sum τ₀ τ₁)
+      WellTypedArgNested Ω regions allowAny (.right v τ₀') (.sum τ₀ τ₁)
   | mutNested {allowAny : Bool} {ℓ : Loan} {v_in : Val} {ρ' : RegionVar} {τ_in : Ty}
       (hmem : ρ' ∈ regions)
       (hbor : τ_in.hasBorrows = Bool.true)
       (hflat : τ_in.flatMut = Bool.true)
       (hnoSelf : τ_in.containsRegion ρ' = Bool.false)
-      (hinner : WellTypedArgNested Ω regions kpRegions Bool.true v_in τ_in) :
-      WellTypedArgNested Ω regions kpRegions allowAny (.borrowMut ℓ v_in) (.refMut ρ' τ_in)
+      (hinner : WellTypedArgNested Ω regions Bool.true v_in τ_in) :
+      WellTypedArgNested Ω regions allowAny (.borrowMut ℓ v_in) (.refMut ρ' τ_in)
   | symProjInner {σ : SymId} {τ_sv τ : Ty}
       (hbor : τ.hasBorrows = Bool.true)
       (hflat : τ.flatMut = Bool.true)
@@ -544,51 +511,51 @@ inductive WellTypedArgNested (Ω : State) (regions : List RegionVar) (kpRegions 
       (heq : EqUpToRegions τ_sv τ)
       (hnoRefInRef : τ.noRefInRef = Bool.true := by decide)
       (hnoRawPtr : τ.noRawPtrRegions = Bool.true := by decide) :
-      WellTypedArgNested Ω regions kpRegions Bool.true (.symB σ τ_sv) τ
+      WellTypedArgNested Ω regions Bool.true (.symB σ τ_sv) τ
 
-/-- Parameter-indexed well-typedness across argument lists with Stage 1b nested `&^ρ' mut` support. -/
-inductive WellTypedArgsNested (Ω : State) (regions : List RegionVar)
-    (paramKP : List (Nat × List RegionVar) := []) : Nat → List Val → List Ty → Prop where
-  | nil (idx : Nat) :
-      WellTypedArgsNested Ω regions paramKP idx [] []
-  | cons {idx : Nat} {v : Val} {vs : List Val} {τ : Ty} {τs : List Ty}
-      (hhead : WellTypedArgNested Ω regions (keyPresRegionsFor paramKP idx) Bool.false v τ)
-      (htail : WellTypedArgsNested Ω regions paramKP (idx + 1) vs τs) :
-      WellTypedArgsNested Ω regions paramKP idx (v :: vs) (τ :: τs)
+/-- Well-typedness across argument lists with Stage 1b nested `&^ρ' mut` support. -/
+inductive WellTypedArgsNested (Ω : State) (regions : List RegionVar) :
+    List Val → List Ty → Prop where
+  | nil :
+      WellTypedArgsNested Ω regions [] []
+  | cons {v : Val} {vs : List Val} {τ : Ty} {τs : List Ty}
+      (hhead : WellTypedArgNested Ω regions Bool.false v τ)
+      (htail : WellTypedArgsNested Ω regions vs τs) :
+      WellTypedArgsNested Ω regions (v :: vs) (τ :: τs)
 
 /-- Project call-site input borrows and projectors with Stage 1b nested `&^ρ' mut τ_in` support,
     returning `(directVals, nestedVals, mainProjs, pipeProjs)` for region `ρ` so direct `&^ρ mut`
     parameters always precede nested inner `&^ρ mut` slots in `A_main(ρ).vals`. -/
-inductive ProjInputNested (ρ : RegionVar) (kpRegions : List RegionVar := []) :
+inductive ProjInputNested (ρ : RegionVar) :
     Bool → Val → Ty → List Val → List Val → List AbsProj → List AbsProj → Prop where
   | base {allowAny : Bool} {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-      (h : ProjInput ρ kpRegions v τ vals projs) :
-      ProjInputNested ρ kpRegions allowAny v τ vals [] projs []
+      (h : ProjInput ρ v τ vals projs) :
+      ProjInputNested ρ allowAny v τ vals [] projs []
   | pair {allowAny : Bool} {v₀ v₁ : Val} {τ₀ τ₁ : Ty}
       {dir₀ dir₁ nest₀ nest₁ : List Val} {projs₀ projs₁ pipe₀ pipe₁ : List AbsProj}
-      (h₀ : ProjInputNested ρ kpRegions allowAny v₀ τ₀ dir₀ nest₀ projs₀ pipe₀)
-      (h₁ : ProjInputNested ρ kpRegions allowAny v₁ τ₁ dir₁ nest₁ projs₁ pipe₁) :
-      ProjInputNested ρ kpRegions allowAny (.pair v₀ v₁) (.pair τ₀ τ₁)
+      (h₀ : ProjInputNested ρ allowAny v₀ τ₀ dir₀ nest₀ projs₀ pipe₀)
+      (h₁ : ProjInputNested ρ allowAny v₁ τ₁ dir₁ nest₁ projs₁ pipe₁) :
+      ProjInputNested ρ allowAny (.pair v₀ v₁) (.pair τ₀ τ₁)
         (dir₀ ++ dir₁) (nest₀ ++ nest₁) (projs₀ ++ projs₁) (pipe₀ ++ pipe₁)
   | sumLeft {allowAny : Bool} {v : Val} {τ₁' τ₀ τ₁ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj}
-      (hinner : ProjInputNested ρ kpRegions allowAny v τ₀ dir nest projs pipe)
+      (hinner : ProjInputNested ρ allowAny v τ₀ dir nest projs pipe)
       (heq₁ : EqUpToRegions τ₁' τ₁)
       (hnoMut : giveBackDataTy? [ρ] (.sum τ₀ τ₁) = none := by rfl) :
-      ProjInputNested ρ kpRegions allowAny (.left v τ₁') (.sum τ₀ τ₁) dir nest projs pipe
+      ProjInputNested ρ allowAny (.left v τ₁') (.sum τ₀ τ₁) dir nest projs pipe
   | sumRight {allowAny : Bool} {v : Val} {τ₀' τ₀ τ₁ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj}
-      (hinner : ProjInputNested ρ kpRegions allowAny v τ₁ dir nest projs pipe)
+      (hinner : ProjInputNested ρ allowAny v τ₁ dir nest projs pipe)
       (heq₀ : EqUpToRegions τ₀' τ₀)
       (hnoMut : giveBackDataTy? [ρ] (.sum τ₀ τ₁) = none := by rfl) :
-      ProjInputNested ρ kpRegions allowAny (.right v τ₀') (.sum τ₀ τ₁) dir nest projs pipe
+      ProjInputNested ρ allowAny (.right v τ₀') (.sum τ₀ τ₁) dir nest projs pipe
   | mutNested {allowAny : Bool} {ℓ : Loan} {v_in : Val} {ρ' : RegionVar} {τ_in : Ty}
       {innerDir innerNest : List Val} {innerProjs pipeInnerProjs : List AbsProj}
       (hbor : τ_in.hasBorrows = Bool.true)
       (hflat : τ_in.flatMut = Bool.true)
       (hnoSelf : τ_in.containsRegion ρ' = Bool.false)
-      (hinner : ProjInputNested ρ kpRegions Bool.true v_in τ_in innerDir innerNest innerProjs pipeInnerProjs) :
-      ProjInputNested ρ kpRegions allowAny (.borrowMut ℓ v_in) (.refMut ρ' τ_in)
+      (hinner : ProjInputNested ρ Bool.true v_in τ_in innerDir innerNest innerProjs pipeInnerProjs) :
+      ProjInputNested ρ allowAny (.borrowMut ℓ v_in) (.refMut ρ' τ_in)
         (if ρ == ρ' then [.borrowMut ℓ (.ignored τ_in)] else [])
         (if ρ == ρ' then [] else innerDir ++ innerNest)
         (if ρ == ρ' then [] else innerProjs)
@@ -598,30 +565,30 @@ inductive ProjInputNested (ρ : RegionVar) (kpRegions : List RegionVar := []) :
       (hflat : τ.flatMut = Bool.true)
       (heq : EqUpToRegions τ_sv τ)
       (hnoRefInRef : τ.noRefInRef = Bool.true := by decide) :
-      ProjInputNested ρ kpRegions Bool.true (.symB σ τ_sv) τ [] [] [.projBorrows σ τ [ρ]] []
+      ProjInputNested ρ Bool.true (.symB σ τ_sv) τ [] [] [.projBorrows σ τ [ρ]] []
 
 /-- Project input borrows and projectors across `(vs, τs)` with Stage 1b nested support,
     returning `(directVals, nestedVals, mainProjs, pipeProjs)`. -/
-inductive ProjInputsNested (ρ : RegionVar) (paramKP : List (Nat × List RegionVar) := []) :
-    Nat → List Val → List Ty → List Val → List Val → List AbsProj → List AbsProj → Prop where
-  | nil (idx : Nat) :
-      ProjInputsNested ρ paramKP idx [] [] [] [] [] []
-  | cons {idx : Nat} {v : Val} {vs : List Val} {τ : Ty} {τs : List Ty}
+inductive ProjInputsNested (ρ : RegionVar) :
+    List Val → List Ty → List Val → List Val → List AbsProj → List AbsProj → Prop where
+  | nil :
+      ProjInputsNested ρ [] [] [] [] [] []
+  | cons {v : Val} {vs : List Val} {τ : Ty} {τs : List Ty}
       {dir₁ dir₂ nest₁ nest₂ : List Val} {projs₁ projs₂ pipe₁ pipe₂ : List AbsProj}
-      (hhead : ProjInputNested ρ (keyPresRegionsFor paramKP idx) Bool.false v τ dir₁ nest₁ projs₁ pipe₁)
-      (htail : ProjInputsNested ρ paramKP (idx + 1) vs τs dir₂ nest₂ projs₂ pipe₂) :
-      ProjInputsNested ρ paramKP idx (v :: vs) (τ :: τs)
+      (hhead : ProjInputNested ρ Bool.false v τ dir₁ nest₁ projs₁ pipe₁)
+      (htail : ProjInputsNested ρ vs τs dir₂ nest₂ projs₂ pipe₂) :
+      ProjInputsNested ρ (v :: vs) (τ :: τs)
         (dir₁ ++ dir₂) (nest₁ ++ nest₂) (projs₁ ++ projs₂) (pipe₁ ++ pipe₂)
 
-/-- Parameter-indexed well-typedness across argument lists `(argVals, paramTys)`. -/
-inductive WellTypedArgs (Ω : State) (regions : List RegionVar)
-    (paramKP : List (Nat × List RegionVar) := []) : Nat → List Val → List Ty → Prop where
-  | nil (idx : Nat) :
-      WellTypedArgs Ω regions paramKP idx [] []
-  | cons {idx : Nat} {v : Val} {vs : List Val} {τ : Ty} {τs : List Ty}
-      (hhead : WellTypedArg Ω regions (keyPresRegionsFor paramKP idx) v τ)
-      (htail : WellTypedArgs Ω regions paramKP (idx + 1) vs τs) :
-      WellTypedArgs Ω regions paramKP idx (v :: vs) (τ :: τs)
+/-- Well-typedness across argument lists `(argVals, paramTys)`. -/
+inductive WellTypedArgs (Ω : State) (regions : List RegionVar) :
+    List Val → List Ty → Prop where
+  | nil :
+      WellTypedArgs Ω regions [] []
+  | cons {v : Val} {vs : List Val} {τ : Ty} {τs : List Ty}
+      (hhead : WellTypedArg Ω regions v τ)
+      (htail : WellTypedArgs Ω regions vs τs) :
+      WellTypedArgs Ω regions (v :: vs) (τ :: τs)
 
 /-- Generate output value and region-abstraction loans/projectors for a return/input type `τ`
     (`proj_output \vec{ρ} τ = (v, A(ρ))`, Figure 42 + Stage 1a `symProj`). -/
@@ -949,25 +916,6 @@ def InstSig.projPartitionOk (Ω : State) (inProjs : List AbsProj) : Bool :=
       | _ => none
     matchProjLists bs ls
 
-/-- Decidable check that for every `.keyPres _ σ_old _` in `inProjs`, `σ_old` has no pre-existing
-    `.keyPres`, appears at most once as `.keyPres` in `inProjs`, does not occur in `Ω.env` or
-    `Ω.abs.vals`, and has strictly fewer total `projBorrows` than `Ω.abs` `projLoans`. -/
-def InstSig.keyPresOk (Ω : State) (inProjs : List AbsProj) : Bool :=
-  inProjs.all fun p =>
-    match p with
-    | .keyPres _ σ_old _ =>
-      Ω.abs.all (fun B => B.projs.all fun q =>
-        match q with | .keyPres _ s _ => s != σ_old | _ => Bool.true) &&
-      decide ((inProjs.countP fun q =>
-        match q with | .keyPres _ s _ => s == σ_old | _ => Bool.false) ≤ 1) &&
-      !((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any fun kv => kv.2.containsSym σ_old) &&
-      !(Ω.abs.any fun B => B.vals.any fun v => v.containsSym σ_old) &&
-      decide (
-        (Ω.abs.map fun B => B.projs.countP fun q => q.isProjBorrows && (q.symId == σ_old)).sum +
-          (inProjs.countP fun q => q.isProjBorrows && (q.symId == σ_old)) <
-        (Ω.abs.map fun B => B.projs.countP fun q => q.isProjLoans && (q.symId == σ_old)).sum)
-    | _ => Bool.true
-
 /-- Decidable check that for any opaque shared borrow `&^ρ_b τ_in` (`τ_in.hasBorrows = true`) passed
     in `argVals : paramTys`, the return type `retTy` does not contain any inner region of `τ_in`. -/
 def opaqueSharedRetArgOk (v : Val) (τ retTy : Ty) : Bool :=
@@ -1183,10 +1131,9 @@ def nestedArgMutOrderOk (regions : List RegionVar) (argVals : List Val) (paramTy
     1. strictly 2-level (`nestedInner` and `outerOf` disjoint; all `outerOf` in `regions`; `outerOf.length ≤ 1`),
     2. `pipe_ρ` `childOutSlotData` order/arity matches `retTy.nestedMutInnerDataTysAt ρ`,
     3. `main_ρ.outSlotData` aligns 1-to-1 with `mainOutDataTysAt ρ`,
-    4. no nested mutable borrows under `.sum`/`.ref`/`.unsafeCell`, no `keyPres` on nested params,
+    4. no nested mutable borrows under `.sum`/`.ref`/`.unsafeCell`,
        and `retNestedChildMatchesErase`. -/
-def wellShapedNested2Sig (regions : List RegionVar) (paramTys : List Ty) (retTy : Ty)
-    (paramKP : List (Nat × List RegionVar)) : Bool :=
+def wellShapedNested2Sig (regions : List RegionVar) (paramTys : List Ty) (retTy : Ty) : Bool :=
   let nestedInner := nestedInnerRegionsOf regions paramTys retTy
   if nestedInner.isEmpty then Bool.true
   else
@@ -1195,12 +1142,6 @@ def wellShapedNested2Sig (regions : List RegionVar) (paramTys : List Ty) (retTy 
     hasSelfNestedMutTys paramTys retTy == Bool.false &&
     paramTys.all Ty.noNestedMutInSum &&
     retTy.noNestedMutInSum &&
-    (List.range paramTys.length).all (fun idx =>
-      match paramTys[idx]? with
-      | some τ =>
-          if τ.hasNestedMut then (keyPresRegionsFor paramKP idx).isEmpty
-          else Bool.true
-      | none => Bool.true) &&
     nestedInner.all (fun ρ =>
       (outerOf ρ).all (fun ρ' => regions.contains ρ' && !nestedInner.contains ρ') &&
       (((outerOf ρ).filter (fun ρ' => regions.contains ρ')).flatMap
@@ -1212,6 +1153,131 @@ def wellShapedNested2Sig (regions : List RegionVar) (paramTys : List Ty) (retTy 
       ((retTy.nestedMutInnerDataTysAt ρ).isEmpty || !retTy.mayEmitDirectMutProj ρ) &&
       decide ((outerOf ρ).length ≤ 1)) &&
     retNestedChildMatchesErase regions paramTys retTy
+
+section WellShapedNested2SigAccessors
+
+private theorem wellShapedNested2Sig_unfold_ne {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
+    regions.Nodup ∧
+    hasSelfNestedMutTys paramTys retTy = Bool.false ∧
+    (∀ τ ∈ paramTys, τ.noNestedMutInSum = Bool.true) ∧
+    retTy.noNestedMutInSum = Bool.true ∧
+    (∀ ρ ∈ nestedInnerRegionsOf regions paramTys retTy,
+      (∀ ρ' ∈ outerRegionsOfInnerTys paramTys retTy ρ,
+        regions.contains ρ' = Bool.true ∧
+        (nestedInnerRegionsOf regions paramTys retTy).contains ρ' = Bool.false) ∧
+      ((outerRegionsOfInnerTys paramTys retTy ρ).filter (fun ρ' => regions.contains ρ')).flatMap
+        (outerChildDataTysSig regions paramTys retTy) = retTy.nestedMutInnerDataTysAt ρ ∧
+      (∀ τ ∈ paramTys, τ.nestedParamInnerClean ρ = Bool.true) ∧
+      ((paramTys.flatMap (Ty.nestedMutInnerDataTysAt ρ)).isEmpty = Bool.true ∨
+        ∀ τ ∈ paramTys, τ.mayEmitDirectMutProj ρ = Bool.false) ∧
+      ((retTy.nestedMutInnerDataTysAt ρ).isEmpty = Bool.true ∨
+        retTy.mayEmitDirectMutProj ρ = Bool.false) ∧
+      (outerRegionsOfInnerTys paramTys retTy ρ).length ≤ 1) ∧
+    retNestedChildMatchesErase regions paramTys retTy = Bool.true := by
+  have hne_b : (nestedInnerRegionsOf regions paramTys retTy).isEmpty = Bool.false := by
+    cases h : nestedInnerRegionsOf regions paramTys retTy with
+    | nil => exact absurd h hne
+    | cons _ _ => rfl
+  simp only [wellShapedNested2Sig, hne_b, Bool.false_eq_true, ↓reduceIte,
+    Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq,
+    List.all_eq_true] at hws
+  rcases hws with ⟨⟨⟨⟨⟨hnd, hself⟩, hns_p⟩, hns_r⟩, hper⟩, hret⟩
+  refine ⟨hnd, hself, hns_p, hns_r, ?_, hret⟩
+  intro ρ hρ
+  rcases hper ρ hρ with ⟨⟨⟨⟨⟨ho, hch⟩, hcl⟩, hdm_p⟩, hdm_r⟩, hle⟩
+  exact ⟨ho, hch, hcl, hdm_p, hdm_r, hle⟩
+
+theorem wellShapedNested2Sig_nodup {regions : List RegionVar} {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
+    regions.Nodup :=
+  (wellShapedNested2Sig_unfold_ne hne hws).1
+
+theorem wellShapedNested2Sig_noSelfNestedMut {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
+    hasSelfNestedMutTys paramTys retTy = Bool.false :=
+  (wellShapedNested2Sig_unfold_ne hne hws).2.1
+
+theorem wellShapedNested2Sig_params_noNestedMutInSum {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
+    ∀ τ ∈ paramTys, τ.noNestedMutInSum = Bool.true :=
+  (wellShapedNested2Sig_unfold_ne hne hws).2.2.1
+
+theorem wellShapedNested2Sig_ret_noNestedMutInSum {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
+    retTy.noNestedMutInSum = Bool.true :=
+  (wellShapedNested2Sig_unfold_ne hne hws).2.2.2.1
+
+theorem wellShapedNested2Sig_outer_closed {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true)
+    {ρ : RegionVar} (hρ : ρ ∈ nestedInnerRegionsOf regions paramTys retTy) :
+    ∀ ρ' ∈ outerRegionsOfInnerTys paramTys retTy ρ,
+      regions.contains ρ' = Bool.true ∧
+      (nestedInnerRegionsOf regions paramTys retTy).contains ρ' = Bool.false :=
+  ((wellShapedNested2Sig_unfold_ne hne hws).2.2.2.2.1 ρ hρ).1
+
+theorem wellShapedNested2Sig_outerChildDataTys_eq {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true)
+    {ρ : RegionVar} (hρ : ρ ∈ nestedInnerRegionsOf regions paramTys retTy) :
+    ((outerRegionsOfInnerTys paramTys retTy ρ).filter (fun ρ' => regions.contains ρ')).flatMap
+      (outerChildDataTysSig regions paramTys retTy) = retTy.nestedMutInnerDataTysAt ρ :=
+  ((wellShapedNested2Sig_unfold_ne hne hws).2.2.2.2.1 ρ hρ).2.1
+
+theorem wellShapedNested2Sig_nestedParamInnerClean {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true)
+    {ρ : RegionVar} (hρ : ρ ∈ nestedInnerRegionsOf regions paramTys retTy) :
+    ∀ τ ∈ paramTys, τ.nestedParamInnerClean ρ = Bool.true :=
+  ((wellShapedNested2Sig_unfold_ne hne hws).2.2.2.2.1 ρ hρ).2.2.1
+
+theorem wellShapedNested2Sig_param_directMut {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true)
+    {ρ : RegionVar} (hρ : ρ ∈ nestedInnerRegionsOf regions paramTys retTy) :
+    (paramTys.flatMap (Ty.nestedMutInnerDataTysAt ρ)).isEmpty = Bool.true ∨
+      ∀ τ ∈ paramTys, τ.mayEmitDirectMutProj ρ = Bool.false :=
+  ((wellShapedNested2Sig_unfold_ne hne hws).2.2.2.2.1 ρ hρ).2.2.2.1
+
+theorem wellShapedNested2Sig_ret_directMut {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true)
+    {ρ : RegionVar} (hρ : ρ ∈ nestedInnerRegionsOf regions paramTys retTy) :
+    (retTy.nestedMutInnerDataTysAt ρ).isEmpty = Bool.true ∨
+      retTy.mayEmitDirectMutProj ρ = Bool.false :=
+  ((wellShapedNested2Sig_unfold_ne hne hws).2.2.2.2.1 ρ hρ).2.2.2.2.1
+
+theorem wellShapedNested2Sig_outer_le1 {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true)
+    {ρ : RegionVar} (hρ : ρ ∈ nestedInnerRegionsOf regions paramTys retTy) :
+    (outerRegionsOfInnerTys paramTys retTy ρ).length ≤ 1 :=
+  ((wellShapedNested2Sig_unfold_ne hne hws).2.2.2.2.1 ρ hρ).2.2.2.2.2
+
+theorem wellShapedNested2Sig_retNestedChildMatchesErase {regions : List RegionVar}
+    {paramTys : List Ty} {retTy : Ty}
+    (hne : nestedInnerRegionsOf regions paramTys retTy ≠ [])
+    (hws : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
+    retNestedChildMatchesErase regions paramTys retTy = Bool.true :=
+  (wellShapedNested2Sig_unfold_ne hne hws).2.2.2.2.2
+
+end WellShapedNested2SigAccessors
 
 /-- Build the Stage 1a/1b signature region-abstraction list for `(regions, nestedInner)`:
     - for `ρ ∉ nestedInner`: one `main_ρ` abstraction (`waitsOn := []`);
@@ -1290,14 +1356,14 @@ theorem buildNestedAbsList_nil_nestedInner
 
 /-- Instantiate a function signature at a modular call site (`inst_sig(Ω, \vec{ρ}, \vec{v}, τ_ret)`, Figure 44). -/
 inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
-    (argVals : List Val) (retTy : Ty) (paramKP : List (Nat × List RegionVar) := []) :
+    (argVals : List Val) (retTy : Ty) :
     List RegionAbs → Val → Prop where
   | mk {A_in A_out : RegionVar → List Val × List AbsProj} {absIds : List AbsId} {v_out : Val}
       (hlen : absIds.length = regions.length)
       (hnodupAbs : absIds.Nodup)
       (hfreshAbs : ∀ id ∈ absIds, Ω.FreshAbsId id)
-      (htyped : WellTypedArgs Ω regions paramKP 0 argVals paramTys)
-      (hin : ∀ ρ ∈ regions, ProjInputs ρ paramKP 0 argVals paramTys (A_in ρ).1 (A_in ρ).2)
+      (htyped : WellTypedArgs Ω regions argVals paramTys)
+      (hin : ∀ ρ ∈ regions, ProjInputs ρ argVals paramTys (A_in ρ).1 (A_in ρ).2)
       (hout : ProjOutput Ω retTy v_out A_out)
       (hshrValid : ∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
         ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr))
@@ -1307,11 +1373,9 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
       (hprojPart : InstSig.projPartitionOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true := by
         decide)
       (hopaqueRet : opaqueSharedRetOk argVals paramTys retTy = Bool.true := by decide)
-      (hkpOk : InstSig.keyPresOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true := by
-        decide)
       (hnested : nestedInnerRegionsOf regions paramTys retTy = [] := by decide)
       (hself : hasSelfNestedMutTys paramTys retTy = Bool.false := by decide) :
-      InstSig Ω regions paramTys argVals retTy paramKP
+      InstSig Ω regions paramTys argVals retTy
         ((absIds.zip regions).map (fun (id, ρ) =>
           { absId := id
             regions := [ρ]
@@ -1329,8 +1393,8 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
       (hlenPipe : pipeIds.length = (nestedInnerRegionsOf regions paramTys retTy).length)
       (hnodupAbs : (absIds ++ pipeIds).Nodup)
       (hfreshAbs : ∀ id ∈ absIds ++ pipeIds, Ω.FreshAbsId id)
-      (htyped : WellTypedArgsNested Ω regions paramKP 0 argVals paramTys)
-      (hin : ∀ ρ ∈ regions, ProjInputsNested ρ paramKP 0 argVals paramTys
+      (htyped : WellTypedArgsNested Ω regions argVals paramTys)
+      (hin : ∀ ρ ∈ regions, ProjInputsNested ρ argVals paramTys
         (A_in_dir ρ) (A_in_nest ρ) (A_in ρ).2 (P_in ρ))
       (hA_in_vals : ∀ ρ ∈ regions, (A_in ρ).1 = A_in_dir ρ ++ A_in_nest ρ := by intro _ _; rfl)
       (hout : ProjOutputNested Ω retTy v_out A_out P_out)
@@ -1342,13 +1406,11 @@ inductive InstSig (Ω : State) (regions : List RegionVar) (paramTys : List Ty)
       (hprojPart : InstSig.projPartitionOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true := by
         decide)
       (hopaqueRet : opaqueSharedRetOk argVals paramTys retTy = Bool.true := by decide)
-      (hkpOk : InstSig.keyPresOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true := by
-        decide)
-      (hws2 : wellShapedNested2Sig regions paramTys retTy paramKP = Bool.true := by decide)
+      (hws2 : wellShapedNested2Sig regions paramTys retTy = Bool.true := by decide)
       (hord : nestedArgMutOrderOk regions argVals paramTys = Bool.true := by decide)
       (pipeChildTys : RegionVar → List DataTy := fun _ => [])
       (mainChildTys : RegionVar → List DataTy := fun _ => []) :
-      InstSig Ω regions paramTys argVals retTy paramKP
+      InstSig Ω regions paramTys argVals retTy
         (buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
           (outerRegionsOfInnerTys paramTys retTy)
           (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
@@ -1860,7 +1922,7 @@ inductive InitSym (fd : FunDecl) :
         (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2))
       (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup := by decide)
       (hnodupRegions : fd.regions.Nodup := by decide)
-      (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true := by decide) :
+      (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := by decide) :
       InitSym fd absIds A_ext paramVals (fd.initSymState paramVals A_in)
 
 /-- `Final` judgment for function borrow-checking (Figure 44 of arXiv:2404.02680 + Stage 1b `(pipe_ρ, main_ρ, Rem_ρ)`):
@@ -2084,11 +2146,11 @@ theorem InitSym.hasSelfNestedMut_false {fd : FunDecl} {absIds : List AbsId}
 
 theorem InstSig.hasSelfNestedMut_false {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
-    {paramKP : List (Nat × List RegionVar)} {As : List RegionAbs} {v_out : Val}
-    (h : InstSig Ω regions paramTys argVals retTy paramKP As v_out) :
+    {As : List RegionAbs} {v_out : Val}
+    (h : InstSig Ω regions paramTys argVals retTy As v_out) :
     hasSelfNestedMutTys paramTys retTy = Bool.false := by
   cases h with
-  | mk _ _ _ _ _ _ _ _ _ _ _ _ hs => exact hs
-  | mkNested _ hs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact hs
+  | mk _ _ _ _ _ _ _ _ _ _ _ hs => exact hs
+  | mkNested _ hs _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ => exact hs
 
 end LeanDev.LLBCSharp

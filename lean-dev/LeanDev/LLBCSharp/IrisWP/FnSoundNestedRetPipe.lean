@@ -204,40 +204,31 @@ private theorem concretePendingProjShrInputs_to_absPendingProjShrInputs_rp {hlc 
 
 private theorem absMutBorrowOutputs_to_remLinksRes_rp {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S_sym : SymCtx}
-    {ctx : NestedResCtx GF} {r : RegionVar} {projs : List AbsProj}
-    (hnokp : ∀ p ∈ projs, ∀ ℓ σ τ, p ≠ .keyPres ℓ σ τ) :
+    {ctx : NestedResCtx GF} {r : RegionVar} :
     ∀ {ls_mut : List InternalLink} {hvs : List DataVal},
       (∀ l ∈ ls_mut, ∃ ℓ τ, l = .mutLoan ℓ τ ∧ τ.hasBorrows = Bool.false) →
-      absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx projs
+      absMutBorrowOutputsNested (GF := GF) γt L ctx
           (ls_mut.filterMap fun l => match l with | .mutLoan ℓ τ => some (ℓ, τ) | _ => none) hvs ⊢
         remLinksRes γt L S_sym r ls_mut hvs
   | [], [], _ => .rfl
   | [], _ :: _, _ => by
-    dsimp only [List.filterMap_nil, absMutBorrowOutputsWithKPNested, remLinksRes]
+    dsimp only [List.filterMap_nil, absMutBorrowOutputsNested, remLinksRes]
     iintro H; iexfalso; iexact H
   | l :: ls, hvs, hmut => by
     obtain ⟨ℓ, τ, rfl, hnb⟩ := hmut l (.head _)
-    have hkp : absProjKeyPresFor? ℓ projs = none := by
-      clear hmut ls hvs hnb
-      induction projs with
-      | nil => rfl
-      | cons p ps ih =>
-        cases p with
-        | keyPres _ _ _ => exact absurd rfl (hnokp _ (.head _) _ _ _)
-        | _ => exact ih fun q hq => hnokp q (.tail _ hq)
     have hnf : isNestedMutSlot τ = Bool.false := by
       cases τ <;> simp [isNestedMutSlot] at ⊢ hnb; all_goals simp_all
     cases hvs with
     | nil =>
-      dsimp only [List.filterMap_cons, absMutBorrowOutputsWithKPNested, remLinksRes, InternalLink.dataTy]
+      dsimp only [List.filterMap_cons, absMutBorrowOutputsNested, remLinksRes, InternalLink.dataTy]
       iintro H; iexfalso; iexact H
     | cons hv hvs' =>
-      dsimp only [List.filterMap_cons, absMutBorrowOutputsWithKPNested, remLinksRes,
+      dsimp only [List.filterMap_cons, absMutBorrowOutputsNested, remLinksRes,
         InternalLink.dataTy, remLinkAtom]
-      rw [hkp]; simp only [hnf, Bool.false_eq_true, ↓reduceIte]
+      simp only [hnf, Bool.false_eq_true, ↓reduceIte]
       iintro ⟨Hhd, Htl⟩
       isplitl [Hhd]; · iexact Hhd
-      iapply (absMutBorrowOutputs_to_remLinksRes_rp hnokp fun q hq => hmut q (.tail _ hq))
+      iapply (absMutBorrowOutputs_to_remLinksRes_rp fun q hq => hmut q (.tail _ hq))
       iexact Htl
 
 private theorem absProjOutputs_to_remLinksRes_rp {hlc : HasLC} {GF : BundledGFunctors}
@@ -359,8 +350,7 @@ private theorem absPendingProjOutputs_append_emp_tail_rp {hlc : HasLC} {GF : Bun
           (absPendingProjOutputs_append_emp_tail_rp (ps₀ := ps₀) (ps₁ := ps₁) (hvs := hvs') hnp)
   | .projLoans _ _ _ :: ps₀, ps₁, hvs, hnp
   | .projBorrows _ _ _ :: ps₀, ps₁, hvs, hnp
-  | .pendingProjLoans _ _ _ :: ps₀, ps₁, hvs, hnp
-  | .keyPres _ _ _ :: ps₀, ps₁, hvs, hnp =>
+  | .pendingProjLoans _ _ _ :: ps₀, ps₁, hvs, hnp =>
     absPendingProjOutputs_append_emp_tail_rp (ps₀ := ps₀) (ps₁ := ps₁) (hvs := hvs) hnp
 
 private theorem absPendingProjOutputs_to_concrete_rp {hlc : HasLC} {GF : BundledGFunctors}
@@ -548,18 +538,9 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
   have hpipe_projs : pipe_r.projs = A_ret_pipe_r ++ A_ext_pipe_r ++
       ls_sym.filterMap (fun l => match l with | .symProj σ τ => some (.projBorrows σ τ [r]) | _ => none) := by
     dsimp only [pipe_r]; rw [hsym_projs]
-  have hno_kp : ∀ p ∈ pipe_r.projs, ∀ ℓ σ τ, p ≠ .keyPres ℓ σ τ := by
-    intro p hp ℓ σ τ heq; subst heq
-    rw [hpipe_projs] at hp
-    rcases List.mem_append.mp hp with h12 | h3
-    · rcases List.mem_append.mp h12 with h1 | h2
-      · rw [hpipe_ret] at h1; obtain ⟨_, _, hc⟩ := List.mem_map.mp h1; cases hc
-      · rw [hpipe_ext] at h2; obtain ⟨_, _, hc⟩ := List.mem_map.mp h2; cases hc
-    · obtain ⟨l, hl, hlm⟩ := List.mem_filterMap.mp h3
-      obtain ⟨σ, τ, rfl⟩ := hsym_l l hl; cases hlm
   have hno_loan_mut : regionAbsLoanMutTys pipe_r = [] := by
     dsimp only [regionAbsLoanMutTys]; rw [hpipe_vals]
-    clear hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hlinks_eq hsym_l hsym_valid hlinksValid hlinkTys
+    clear hpipe_vals hbor_tys hsym_projs hpipe_projs hlinks_eq hsym_l hsym_valid hlinksValid hlinkTys
     induction ls_mut with
     | nil => rfl
     | cons l ls ih =>
@@ -567,7 +548,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
       simp [activeLoanMutTys, ih (fun q hq => hmut_l q (.tail _ hq)) (fun q hq => hmut_valid q (.tail _ hq))]
   have hloansMutI_nil : pipe_r.loansMutI = [] := by
     dsimp only [RegionAbs.loansMutI]; rw [hpipe_vals]
-    clear hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hlinks_eq hsym_l hsym_valid hlinksValid hlinkTys hno_loan_mut
+    clear hpipe_vals hbor_tys hsym_projs hpipe_projs hlinks_eq hsym_l hsym_valid hlinksValid hlinkTys hno_loan_mut
     induction ls_mut with
     | nil => rfl
     | cons l ls ih =>
@@ -576,7 +557,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
       exact ih (fun q hq => hmut_l q (.tail _ hq)) (fun q hq => hmut_valid q (.tail _ hq))
   have hloansMutData_nil : pipe_r.vals.flatMap Val.activeLoansMutData = [] := by
     rw [hpipe_vals]
-    clear hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hlinks_eq hsym_l hsym_valid hlinksValid hlinkTys hno_loan_mut hloansMutI_nil
+    clear hpipe_vals hbor_tys hsym_projs hpipe_projs hlinks_eq hsym_l hsym_valid hlinksValid hlinkTys hno_loan_mut hloansMutI_nil
     induction ls_mut with
     | nil => rfl
     | cons l ls ih =>
@@ -593,7 +574,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
       rw [hpipe_ext]; induction muts <;> simp_all [AbsProj.projLoansSlotData?]
     have h2 : (ls_sym.filterMap fun l => match l with
         | .symProj σ τ => some (.projBorrows σ τ [r]) | _ => none).filterMap AbsProj.projLoansSlotData? = [] := by
-      clear h0 h1 hpipe_projs hsym_projs hpipe_vals hbor_tys hno_kp hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq
+      clear h0 h1 hpipe_projs hsym_projs hpipe_vals hbor_tys hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq
       induction ls_sym with
       | nil => rfl
       | cons l ls ih =>
@@ -613,7 +594,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
     have h2 : (ls_sym.filterMap fun l => match l with
         | .symProj σ τ => some (.projBorrows σ τ [r]) | _ => none).filterMap
         AbsProj.pendingProjLoansSlotData? = [] := by
-      clear h0 hpipe_projs hsym_projs hpipe_vals hbor_tys hno_kp hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hprojLoans_nil hlinks_eq
+      clear h0 hpipe_projs hsym_projs hpipe_vals hbor_tys hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hprojLoans_nil hlinks_eq
       induction ls_sym with
       | nil => rfl
       | cons l ls ih =>
@@ -621,7 +602,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
         simp only [List.filterMap_cons, AbsProj.pendingProjLoansSlotData?]
         exact ih (fun q hq => hsym_l q (.tail _ hq)) (fun q hq => hsym_valid q (.tail _ hq))
     rw [h0, h2, List.nil_append, List.append_nil, hnPendIn, hpipe_ext, hpending_eq]
-    clear h0 h2 hpipe_projs hsym_projs hpipe_vals hbor_tys hno_kp hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hprojLoans_nil hlinks_eq
+    clear h0 h2 hpipe_projs hsym_projs hpipe_vals hbor_tys hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hprojLoans_nil hlinks_eq
     induction (muts.filter fun m => isNestedMutSlot m.τ && m.τ.containsRegion r) with
     | nil => rfl
     | cons m ms ih =>
@@ -635,14 +616,14 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
       hloansMutData_nil, hprojLoans_nil, hchildOut_nil, hpendIn_len]
     simp
   have hmut_tys_len : (ls_mut.filterMap (InternalLink.dataTy r)).length = ls_mut.length := by
-    clear hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq
+    clear hpipe_vals hbor_tys hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq
     induction ls_mut with
     | nil => rfl
     | cons l ls ih =>
       obtain ⟨ℓ, τ, rfl, _⟩ := hmut_l l (.head _)
       simp [InternalLink.dataTy, ih (fun q hq => hmut_l q (.tail _ hq)) (fun q hq => hmut_valid q (.tail _ hq))]
   have hsym_tys_len : (ls_sym.filterMap (InternalLink.dataTy r)).length = ls_sym.length := by
-    clear hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq
+    clear hpipe_vals hbor_tys hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq
     induction ls_sym with
     | nil => rfl
     | cons l ls ih =>
@@ -653,7 +634,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
   have hnumBor_eq : pipe_r.numBorrowsMut = ls_mut.length := by
     dsimp only [RegionAbs.numBorrowsMut, RegionAbs.numBorrowsMutI, RegionAbs.borrowsMutI]
     rw [hpipe_vals]
-    clear hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hmut_tys_len hsym_tys_len
+    clear hpipe_vals hbor_tys hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hmut_tys_len hsym_tys_len
     induction ls_mut with
     | nil => rfl
     | cons l ls ih =>
@@ -662,7 +643,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
       exact congrArg Nat.succ (ih (fun q hq => hmut_l q (.tail _ hq)) (fun q hq => hmut_valid q (.tail _ hq)))
   have hborrowsMutData_len : (pipe_r.vals.flatMap Val.activeBorrowsMutData).length = ls_mut.length := by
     rw [hpipe_vals]
-    clear hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hnumBor_eq hmut_tys_len hsym_tys_len
+    clear hpipe_vals hbor_tys hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hnumBor_eq hmut_tys_len hsym_tys_len
     induction ls_mut with
     | nil => rfl
     | cons l ls ih =>
@@ -676,7 +657,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
     have h1 : A_ext_pipe_r.filterMap AbsProj.projBorrowsSlotData? = [] := by
       rw [hpipe_ext]; induction muts <;> simp_all [AbsProj.projBorrowsSlotData?]
     rw [h0, h1, List.nil_append, List.nil_append]
-    clear h0 h1 hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hnumBor_eq hborrowsMutData_len hmut_tys_len hsym_tys_len
+    clear h0 h1 hpipe_vals hbor_tys hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hnumBor_eq hborrowsMutData_len hmut_tys_len hsym_tys_len
     induction ls_sym with
     | nil => rfl
     | cons l ls ih =>
@@ -693,7 +674,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
     have h2 : (ls_sym.filterMap fun l => match l with
         | .symProj σ τ => some (.projBorrows σ τ [r]) | _ => none).filterMap
         AbsProj.pendingProjBorrowsSlotData? = [] := by
-      clear h1 hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hnumBor_eq hborrowsMutData_len hprojBor_len hmut_tys_len hsym_tys_len
+      clear h1 hpipe_vals hbor_tys hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hnumBor_eq hborrowsMutData_len hprojBor_len hmut_tys_len hsym_tys_len
       induction ls_sym with
       | nil => rfl
       | cons l ls ih =>
@@ -701,7 +682,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
         simp only [List.filterMap_cons, AbsProj.pendingProjBorrowsSlotData?]
         exact ih (fun q hq => hsym_l q (.tail _ hq)) (fun q hq => hsym_valid q (.tail _ hq))
     rw [h1, h2, List.append_nil, List.append_nil, hpipe_ret, hpend_out]
-    clear h1 h2 hpipe_vals hbor_tys hno_kp hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hnumBor_eq hborrowsMutData_len hprojBor_len hmut_tys_len hsym_tys_len
+    clear h1 h2 hpipe_vals hbor_tys hsym_projs hpipe_projs hno_loan_mut hloansMutI_nil hloansMutData_nil hnumLoans hlinks_eq hnumBor_eq hborrowsMutData_len hprojBor_len hmut_tys_len hsym_tys_len
     induction (muts_ret.filter fun m => isNestedMutSlot m.τ && m.τ.containsRegion r) with
     | nil => rfl
     | cons m ms ih =>
@@ -807,7 +788,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
             | nil => rfl
             | cons m ms ih => simp [absPendingProjShrOutputs, ih]
           rw [h1]
-          clear h1 hlinks_eq hpipe_vals hbor_tys hsym_projs hpipe_projs hno_kp hno_loan_mut
+          clear h1 hlinks_eq hpipe_vals hbor_tys hsym_projs hpipe_projs hno_loan_mut
             hloansMutI_nil hloansMutData_nil hnumLoans hprojLoans_nil hchildOut_nil hpendIn_len
             hallIn_len hmut_tys_len hsym_tys_len hnumBor_eq hborrowsMutData_len hprojBor_len
             hpendOut_len hnumOut hallOut_len
@@ -1010,7 +991,7 @@ theorem pipe_entry_to_ConcreteAbsInterpPipeG_ret {hlc : HasLC} {GF : BundledGFun
       ihave Hrem_mut : remLinksRes γt L S_sym r ls_mut
           ((outs.take nRem).take (ls_mut.filterMap (InternalLink.dataTy r)).length) $$ [Hbm]
       · irevert Hbm; rw [hbor_tys]; iintro Hbm
-        iapply (absMutBorrowOutputs_to_remLinksRes_rp hno_kp hmut_l)
+        iapply (absMutBorrowOutputs_to_remLinksRes_rp hmut_l)
         iexact Hbm
       have hskip_pout : ∀ ps, absProjMutOutputs (GF := GF) γt S_sym (A_ret_pipe_r ++ A_ext_pipe_r ++ ps)
             ((outs.take nRem).drop (ls_mut.filterMap (InternalLink.dataTy r)).length) =

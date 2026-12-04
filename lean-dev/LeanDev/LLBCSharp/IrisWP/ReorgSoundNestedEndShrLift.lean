@@ -694,7 +694,7 @@ private theorem endShrLoan_L_ext {Ω Ω' : State} {h : Hole} {ℓ ℓ' : Loan} {
         · refine .inr ⟨if B₀.absId == absId then { B₀ with vals := A.vals.set idx v_r' } else B₀, List.mem_map_of_mem hB₀, ?_⟩
           by_cases hBid : B₀.absId = absId
           · have hBA := abs_eq_of_nodup_absId hall hB₀ hA (hBid.trans hAid.symm); subst B₀
-            simp only [beq_self_eq_true, ↓reduceIte, hBid, RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsKeyPresLoan, Bool.or_eq_true] at hc ⊢
+            simp only [beq_self_eq_true, ↓reduceIte, hBid, RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsProjsLoan, Bool.or_eq_true] at hc ⊢
             rcases hc with hc_v | hc_kp
             · rw [List.any_eq_true] at hc_v; obtain ⟨z, hz, hcz⟩ := hc_v; obtain ⟨j, hj_lt, hj_eq⟩ := List.mem_iff_getElem.mp hz
               by_cases hj : j = idx
@@ -1432,7 +1432,6 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
   ihave Hupd_val : LLBC.Iris.LUpd γt M iprop(∃ v_llbc' S_sym',
       ⌜(∀ σ, (S_sym σ).isSome = Bool.true → (S_sym' σ).isSome = Bool.true) ∧
         (∀ σ, σ ∉ valAllSymBs v_r → S_sym' σ = S_sym σ) ∧
-        (∀ A ∈ Ω.abs, ∀ ℓ' σ' τ', AbsProj.keyPres ℓ' σ' τ' ∈ A.projs → S_sym' σ' = S_sym σ') ∧
         (∀ ℓ' w, ℓ' ≠ ℓ → Ω.findSharedLoanVal? ℓ' = some w → ∀ σ, valContainsSymB σ w = Bool.true → S_sym' σ = S_sym σ) ∧
         (UnshareSymRel instGS.adtEnv v S_sym S_sym' ∨ S_sym' = S_sym)⌝ ∗
       (loc ↦llbc[γt] v_llbc') ∗
@@ -1451,7 +1450,7 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
       imod Hpt_upd with Hpt'
       ihave Hsb' := (symRawShrBagOf_of_unshareSymRel hrel (stateValSymBs Ω) hsb_dom) $$ Hsb
       iapply LLBC.Iris.LUpd_intro; iexists v_llbc', S_sym'; isplitl []
-      · ipureintro; refine ⟨?_, ?_, ?_, ?_, .inl hrel⟩
+      · ipureintro; refine ⟨?_, ?_, ?_, .inl hrel⟩
         · intro σ hsome; cases ho : valContainsOwnedSymB σ v with
           | true => obtain ⟨_, _, _, _, h2, _⟩ := hrel.1 σ ho; simp [h2]
           | false => rw [hrel.2 σ ho]; exact hsome
@@ -1459,11 +1458,6 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
           have hnb : valContainsOwnedSymB σ v = Bool.false := Bool.eq_false_iff.mpr fun ho =>
             hnot (mem_valAllSymBs_iff.mpr (valContainsSymB_of_val_lookup hvl (by simp [valContainsSymB, valContainsOwnedSymB_imp ho])))
           exact hrel.2 σ hnb
-        · intro A hA ℓ' σ' τ' hkp
-          have hnb : valContainsOwnedSymB σ' v = Bool.false := Bool.eq_false_iff.mpr fun ho =>
-            hwf.projWF.noKeyPresInValSymBs A hA ℓ' σ' τ' hkp
-              (mem_stateValSymBs_iff.mpr (.inl ⟨id₀, v_r, hget, valContainsSymB_of_val_lookup hvl (by simp [valContainsSymB]; exact valContainsOwnedSymB_imp ho)⟩))
-          exact hrel.2 σ' hnb
         · intro ℓ' w hne hf' σ hc
           have hnb : valContainsOwnedSymB σ v = Bool.false := by
             rcases (State.findSharedLoanVal?_eq_some_iff (hwf.uniqueLoanShr ℓ')).mp hf' with ⟨id', z', hg', hzf⟩ | ⟨B, hB, z', hzm, hzf⟩
@@ -1485,9 +1479,9 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
       · iapply (LLBC.Iris.ghost_update_inside_sharedValue hvl_l hvu_l hw_llbc rfl (by rw [insideSharedValue_toLLBCValHole]; exact hin)) $$ Hpt₀
       imod Hpt_upd with Hpt'
       iapply LLBC.Iris.LUpd_intro; iexists v_llbc', S_sym; isplitl []
-      · ipureintro; exact ⟨fun _ h => h, fun _ _ => rfl, fun _ _ _ _ _ _ => rfl, fun _ _ _ _ _ _ => rfl, .inr rfl⟩
+      · ipureintro; exact ⟨fun _ h => h, fun _ _ => rfl, fun _ _ _ _ _ _ => rfl, .inr rfl⟩
       iframe Hpt' Hv' Hsb
-  imod Hupd_val with ⟨%v_llbc', %S_sym', ⟨%hsym_dom', %hsym_other, %hsym_kp, %hsym_val, %hrel_or⟩, Hpt', Hv', Hsb'⟩
+  imod Hupd_val with ⟨%v_llbc', %S_sym', ⟨%hsym_dom', %hsym_other, %hsym_val, %hrel_or⟩, Hpt', Hv', Hsb'⟩
   have hExt' : ExtSymCtxPin S_sym_ext S_sym' (Ω.set id₀ v_r') :=
     ExtSymCtxPin.of_update_endShr hExt hupd
       (fun σ _ hnv => Bool.eq_false_iff.mpr fun hvc => hnv (EnvStateITree.containsValsSym_of_lookup hlook (by simp [Val.containsSym, hvc])))
@@ -1543,7 +1537,7 @@ private theorem endSharedLoan_env_nested_sound {γt : LLBC.ThreadId} {M : CoPset
   · iframe Hid' Hrest'
   ihave Habs' : OwnAbsListNested γt M L S S_sym' ρ ctx fracsReq fracsOut Ω.abs (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs]
   · rcases hrel_or with hrel | rfl
-    · iapply (OwnAbsListNested.of_unshareSymRel hrel hsym_kp) $$ Habs
+    · iapply (OwnAbsListNested.of_unshareSymRel hrel) $$ Habs
     · iexact Habs
   have hfold_e : foldEnvFrac (Ω.set id₀ v_r').env fracsEnv = foldEnvFrac Ω.env fracsEnv := by
     have hfeq : (fun id' => if id' == id₀ then fracsEnv id₀ else fracsEnv id') = fracsEnv := funext fun id' => by by_cases he : id' = id₀ <;> simp [he]

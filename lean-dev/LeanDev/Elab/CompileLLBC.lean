@@ -5009,10 +5009,12 @@ private def resolveSymProg (progStx : Syntax) : TermElabM Expr := do
   let progTy ← whnf (← inferType progRaw)
   if ← isDefEq progTy (mkConst ``LeanDev.LLBC.Prog) then
     mkAppM ``LeanDev.LLBCSharp.toSymbolicProg #[progRaw]
+  else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.SafeProg) then
+    mkAppM ``LeanDev.LLBCSharp.SafeProg.toSymbolicProg #[progRaw]
   else if ← isDefEq progTy (mkConst ``LeanDev.LLBCSharp.Prog) then
     return progRaw
   else
-    throwError "compile_llbc_prog: expected `LLBC.Prog` or `LLBCSharp.Prog`, got {progTy}"
+    throwError "compile_llbc_prog: expected `LLBC.Prog`, `LLBCSharp.SafeProg`, or `LLBCSharp.Prog`, got {progTy}"
 
 @[command_elab compileLLBCProgCmd]
 def elabCompileLLBCProg : CommandElab := fun stx => do

@@ -759,7 +759,7 @@ theorem mem_cancelProjOutTable_is_symProj {A₀ A₁ : RegionAbs}
       split at hproj
       · cases hproj; exact ⟨σ, R, rfl⟩
       · cases hproj
-  | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+  | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
     cases hproj
 
 theorem lookupSlotDataVal_append_of_forall_ne

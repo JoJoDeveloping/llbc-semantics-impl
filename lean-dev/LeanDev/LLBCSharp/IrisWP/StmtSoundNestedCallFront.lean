@@ -67,12 +67,12 @@ def FlatCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     fd.regions.Nodup →
     (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) →
     nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] →
-    wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true →
+    wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true →
     (fd.params.map Prod.snd).all (fun τ => !τ.hasNestedMut) = Bool.true →
     fd.retTy.hasNestedMut = Bool.false →
     (LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true → !fd.emitBack = Bool.true) →
     EvalArgs .llbcSharp Ω₀ args argVals Ω_n →
-    InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.paramKeyPreserving As v_out →
+    InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out →
     Ω_abs = Ω_n.pushAbsList As →
     ResolvePlace Ω_abs .mut dest h → Ω_abs.lookup h = some v_p →
     v_p.canOverwriteInAssign = Bool.true →
@@ -104,37 +104,31 @@ def FlatCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (∀ x ∈ symShrs, x.1 ∈ fd.regions) →
     (∀ σ, σ ∈ argVals.flatMap valAllSymBs → σ ∈ inSymBs) →
     (∀ r ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       ∀ p ∈ projs_in, p.isPending = Bool.false →
         ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) →
     (∀ r ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ) = Bool.true ↔
         ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) →
     (∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
         ((fd.params.zip arg_llbcs |>.flatMap (fun q => llbcMutProjSlotsAt r q.1.2 q.2)) ++
           (fd.params.zip (argVals.zip arg_llbcs) |>.flatMap
             (fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2))).length) →
     (∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       List.Forall₂
-        (fun kp sl =>
-          kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-            match kp.2.2 with
-            | none => absProjKeyPresFor? sl.1 projs_in = none
-            | some (v_in_l, shr_in) =>
-              ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
-                S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
-        (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+        (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
+        (llbcBorrowsOutListAtNested r fd.params arg_llbcs)
         (ps_dir.flatMap activeBorrowMutTys)) →
     (∀ r ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       ∀ hvs : List DataVal,
         hvs.length = ((fd.params.zip arg_llbcs |>.flatMap (fun q => llbcMutProjSlotsAt r q.1.2 q.2)) ++
@@ -146,7 +140,7 @@ def FlatCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
             (fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2))) hvs ⊢
           absProjMutOutputs (GF := GF) γt S_sym projs_in hvs) →
     (∀ r ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
         concreteProjShr γt r (fd.params.zip arg_llbcs |>.flatMap
@@ -162,7 +156,7 @@ def FlatCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
         if fd.hasProjSig = Bool.true then
           ConcreteAbsInterpProjG γt E p.1 (llbcLoansAt p.1 fd.retTy v_ret_llbc)
             (llbcMutProjSlotsAt p.1 fd.retTy v_ret_llbc) (adtShrSlotsAt p.1 fd.retTy v_ret_llbc)
-            (llbcBorrowsOutKPListAt p.1 fd.paramKeyPreserving 0 fd.params arg_llbcs)
+            (llbcBorrowsOutListAt p.1 fd.params arg_llbcs)
             (fd.params.zip arg_llbcs |>.flatMap fun q => llbcMutProjSlotsAt p.1 q.1.2 q.2)
             (fd.params.zip arg_llbcs |>.flatMap fun q => adtShrSlotsAt p.1 q.1.2 q.2)
             (shrTokAt p.1 shrRets) (shrTokAt p.1 allShrs) p.2 !fd.emitBack
@@ -231,11 +225,11 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     fd.regions.Nodup →
     (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) →
     nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] →
-    wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true →
+    wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true →
     retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true →
     (ITree.Iris.pureShrM GF Eff = Bool.true → (!fd.emitBack) = Bool.true) →
     EvalArgs .llbcSharp Ω₀ args argVals Ω_n →
-    InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.paramKeyPreserving As v_out →
+    InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out →
     As.map RegionAbs.childOutTys = fd.callExpectedChildTys →
     Ω_abs = Ω_n.pushAbsList As →
     ResolvePlace Ω_abs .mut dest h → Ω_abs.lookup h = some v_p →
@@ -268,27 +262,21 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     (∀ x ∈ symShrs, x.1 ∈ fd.regions) →
     (∀ σ, σ ∈ argVals.flatMap valAllSymBs → σ ∈ inSymBs) →
     (∀ r ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       ∀ p ∈ projs_in, p.isPending = Bool.false →
         ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true)) →
     (∀ r ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ) = Bool.true ↔
         ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) →
     (∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       List.Forall₂
-        (fun kp sl =>
-          kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-            match kp.2.2 with
-            | none => absProjKeyPresFor? sl.1 projs_in = none
-            | some (v_in_l, shr_in) =>
-              ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
-                S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
-        (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+        (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
+        (llbcBorrowsOutListAtNested r fd.params arg_llbcs)
         (ps_dir.flatMap activeBorrowMutTys) ∧
       ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
         pipe_in.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
@@ -298,26 +286,24 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
         ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2) ∧
       (ps_nest.flatMap activeBorrowMutTys).length =
         ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length ∧
-      (∀ p ∈ ps_nest.flatMap activeBorrowMutTys,
-        isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 projs_in = none) ∧
+      (∀ p ∈ ps_nest.flatMap activeBorrowMutTys, isNestedMutSlot p.2 = Bool.false) ∧
       (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
         ((fd.params.zip arg_llbcs |>.flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
          ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length) →
     (∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
-      ∀ (ctx_cur : NestedResCtx GF) (allProjs : List AbsProj) (hvs : List DataVal),
-        (∀ p ∈ ps_nest.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 allProjs = none) →
+      ∀ (ctx_cur : NestedResCtx GF) (hvs : List DataVal),
         hvs.length =
           ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
             llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length →
         concreteProjMut (GF := GF) γt r
           ((fd.params.zip (argVals.zip arg_llbcs)).flatMap fun q =>
             llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) hvs ⊢
-          absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx_cur allProjs
+          absMutBorrowOutputsNested (GF := GF) γt L ctx_cur
             (ps_nest.flatMap activeBorrowMutTys) hvs) →
     (∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       ∀ hvs : List DataVal,
         hvs.length =
@@ -330,7 +316,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
             llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)) hvs ⊢
           absProjMutOutputs (GF := GF) γt S_sym projs_in hvs) →
     (∀ r ps_dir ps_nest projs_in pipe_in,
-      ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+      ProjInputsNested r argVals (fd.params.map Prod.snd)
         ps_dir ps_nest projs_in pipe_in →
       rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
         concreteProjShr γt r ((fd.params.zip arg_llbcs).flatMap fun q =>
@@ -363,7 +349,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
                 (adtShrSlotsAt r fd.retTy v_ret_llbc ++
                   llbcNestedAdtShrSlotsAt r fd.retTy v_ret_llbc)
                 (fd.remSlotTysFor r).length
-                (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+                (llbcBorrowsOutListAtNested r fd.params arg_llbcs)
                 (((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
                   ((fd.params.zip arg_llbcs).flatMap fun q => llbcNestedParamMutSlotsAt r q.1.2 q.2))
                 ((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2 ++
@@ -379,7 +365,7 @@ def NestedCallPostHook (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
                 (llbcLoansAt r fd.retTy v_ret_llbc)
                 (llbcMutProjSlotsAt r fd.retTy v_ret_llbc)
                 (adtShrSlotsAt r fd.retTy v_ret_llbc)
-                (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+                (llbcBorrowsOutListAtNested r fd.params arg_llbcs)
                 ((fd.params.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2)
                 ((fd.params.zip arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
                 (shrTokAt r shrRets) (shrTokAt r allShrs)
@@ -529,12 +515,12 @@ private theorem env_unnamed_none_of_call_upd
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem projInput_projBorrowsData_eq_nil_of_hasMutBorrows_false {r : RegionVar}
-    {kpRegions : List RegionVar} {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput r kpRegions v τ vals projs) (hnoMut : τ.hasMutBorrows = Bool.false) :
+    {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInput r v τ vals projs) (hnoMut : τ.hasMutBorrows = Bool.false) :
     projs.filterMap AbsProj.projBorrowsSlotData? = [] := by
   induction h with
   | ignore | shared | sharedOpaque => rfl
-  | «mut» | mutKeyPres => simp [Ty.hasMutBorrows] at hnoMut
+  | «mut» => simp [Ty.hasMutBorrows] at hnoMut
   | pair _ _ ih₀ ih₁ =>
     simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnoMut
     simp [List.filterMap_append, ih₀ hnoMut.1, ih₁ hnoMut.2]
@@ -563,9 +549,9 @@ private theorem projInput_projBorrowsData_eq_nil_of_hasMutBorrows_false {r : Reg
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem projInputs_projBorrowsData_eq_nil_of_hasMutBorrows_false
-    {r : RegionVar} {paramKP : List (Nat × List RegionVar)} {idx : Nat}
+    {r : RegionVar}
     {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs r paramKP idx vs τs vals projs)
+    (h : ProjInputs r vs τs vals projs)
     (hnoMut : ∀ τ ∈ τs, τ.hasMutBorrows = Bool.false) :
     projs.filterMap AbsProj.projBorrowsSlotData? = [] := by
   induction h with
@@ -578,7 +564,7 @@ private theorem projInputs_projBorrowsData_eq_nil_of_hasMutBorrows_false
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem flatCall_borrowMutTys_eq_nil_of_hasMut_false {Ω_n : State}
     {fd : FunDecl} {argVals : List Val} {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.paramKeyPreserving As v_out)
+    (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out)
     (hnested : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = [])
     (hms : fd.hasMutSignature = Bool.false) :
     ∀ A ∈ As, A.borrowMutDataTys = [] := by
@@ -601,9 +587,9 @@ private theorem flatCall_borrowMutTys_eq_nil_of_hasMut_false {Ω_n : State}
     hbm_in, hbm_out, hpb_in, hpb_out]
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projInput_eq_nil_of_containsRegion_false {r : RegionVar} {kpRegions : List RegionVar} :
+private theorem projInput_eq_nil_of_containsRegion_false {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj},
-      ProjInput r kpRegions v τ vals projs →
+      ProjInput r v τ vals projs →
       τ.containsRegion r = Bool.false →
       vals = [] ∧ projs = []
   | _, _, _, _, .ignore _, _ => ⟨rfl, rfl⟩
@@ -625,17 +611,12 @@ private theorem projInput_eq_nil_of_containsRegion_false {r : RegionVar} {kpRegi
     · exact False.elim (hc.1 rfl)
     · rw [hmem] at hc; cases hc.2
   | _, _, _, _, .«mut» _, hc => by simp [Ty.containsRegion] at hc
-  | _, _, _, _, .mutKeyPres _ hmem _ _ _ _ _ _, hc => by
-    simp only [Ty.containsRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hc
-    rcases hmem with rfl | ⟨_, hmem⟩
-    · exact False.elim (hc.1 rfl)
-    · rw [hmem] at hc; cases hc.2
   | _, _, _, _, .symProj hreg _ _ _ _, hc => by rw [hreg] at hc; cases hc
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projInputNested_eq_nil_of_containsRegion_false {r : RegionVar} {kpRegions : List RegionVar} :
+private theorem projInputNested_eq_nil_of_containsRegion_false {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {ps_dir ps_nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r kpRegions allowAny v τ ps_dir ps_nest projs pipe →
+      ProjInputNested r allowAny v τ ps_dir ps_nest projs pipe →
       τ.containsRegion r = Bool.false →
       ps_dir = [] ∧ ps_nest = [] ∧ projs = [] ∧ pipe = []
   | _, _, _, _, _, _, _, .base hb, hc => by
@@ -660,15 +641,14 @@ private theorem projInputNested_eq_nil_of_containsRegion_false {r : RegionVar} {
   | _, _, _, _, _, _, _, .symProjInner hreg _ _ _, hc => by rw [hreg] at hc; cases hc
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem projInputsNested_eq_nil_of_containsRegion_false {r : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} :
-    ∀ {idx : Nat} {vs : List Val} {τs : List Ty} {ps_dir ps_nest : List Val}
+private theorem projInputsNested_eq_nil_of_containsRegion_false {r : RegionVar} :
+    ∀ {vs : List Val} {τs : List Ty} {ps_dir ps_nest : List Val}
       {projs pipe : List AbsProj},
-      ProjInputsNested r paramKP idx vs τs ps_dir ps_nest projs pipe →
+      ProjInputsNested r vs τs ps_dir ps_nest projs pipe →
       (∀ τ ∈ τs, τ.containsRegion r = Bool.false) →
       ps_dir = [] ∧ ps_nest = [] ∧ projs = [] ∧ pipe = []
-  | _, _, _, _, _, _, _, .nil _, _ => ⟨rfl, rfl, rfl, rfl⟩
-  | _, _, _, _, _, _, _, .cons hh ht, hc => by
+  | _, _, _, _, _, _, .nil, _ => ⟨rfl, rfl, rfl, rfl⟩
+  | _, _, _, _, _, _, .cons hh ht, hc => by
     obtain ⟨a0, b0, c0, d0⟩ := projInputNested_eq_nil_of_containsRegion_false hh (hc _ (.head _))
     obtain ⟨a1, b1, c1, d1⟩ := projInputsNested_eq_nil_of_containsRegion_false ht (fun τ hτ => hc τ (.tail _ hτ))
     simp [a0, b0, c0, d0, a1, b1, c1, d1]
@@ -788,7 +768,7 @@ private theorem call_r_not_mem_regions_inShr {fd : FunDecl} {argVals : List Val}
     (hin_regs : ∀ x ∈ inShrs, x.1 ∈ fd.regions)
     {r : RegionVar} (hnr : r ∉ fd.regions)
     {ps_dir ps_nest : List Val} {projs_in pipe_in : List AbsProj}
-    (hpj : ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+    (hpj : ProjInputsNested r argVals (fd.params.map Prod.snd)
       ps_dir ps_nest projs_in pipe_in) :
     ∀ ℓ, (ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ) = Bool.true ↔
       ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ := by
@@ -809,7 +789,7 @@ private theorem flatCall_r_not_mem_regions_mut {γt : LLBC.ThreadId} {S_sym : Sy
     (hparam_regs : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions)
     {r : RegionVar} (hnr : r ∉ fd.regions)
     {ps_dir ps_nest : List Val} {projs_in pipe_in : List AbsProj}
-    (hpj : ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+    (hpj : ProjInputsNested r argVals (fd.params.map Prod.snd)
       ps_dir ps_nest projs_in pipe_in)
     {hvs : List DataVal}
     (hlen : hvs.length =
@@ -855,7 +835,7 @@ private theorem call_r_not_mem_regions_shr {γt : LLBC.ThreadId} {S_sym : SymCtx
     (_hsym_regs : ∀ x ∈ symShrs, x.1 ∈ fd.regions)
     {r : RegionVar} (hnr : r ∉ fd.regions)
     {ps_dir ps_nest : List Val} {projs_in pipe_in : List AbsProj}
-    (hpj : ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+    (hpj : ProjInputsNested r argVals (fd.params.map Prod.snd)
       ps_dir ps_nest projs_in pipe_in) :
     rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
       concreteProjShr γt r (fd.params.zip arg_llbcs |>.flatMap
@@ -943,12 +923,11 @@ private theorem nestedArgMutOrderListAux_of_hasNestedMut_false_front (r : Region
   | [], _ :: _, hlen, _ | _ :: _, [], hlen, _ => by simp at hlen
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem wellTypedArgsNested_length_eq {Ω : State} {regions : List RegionVar}
-    {paramKP : List (Nat × List RegionVar)} :
-    ∀ {idx : Nat} {vs : List Val} {τs : List Ty},
-      WellTypedArgsNested Ω regions paramKP idx vs τs → vs.length = τs.length
-  | _, _, _, .nil _ => rfl
-  | _, _, _, .cons _ ht => congrArg Nat.succ (wellTypedArgsNested_length_eq ht)
+private theorem wellTypedArgsNested_length_eq {Ω : State} {regions : List RegionVar} :
+    ∀ {vs : List Val} {τs : List Ty},
+      WellTypedArgsNested Ω regions vs τs → vs.length = τs.length
+  | _, _, .nil => rfl
+  | _, _, .cons _ ht => congrArg Nat.succ (wellTypedArgsNested_length_eq ht)
 
 omit hlc [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem buildNestedAbsList_length_front (regions nestedInner : List RegionVar)
@@ -1142,7 +1121,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
     icases OwnIntermNested.symBs_nodup $$ Hinterm_anon with ⟨%hsym_nodup, Hinterm_anon⟩
     have ⟨hlen_argVals, hws2⟩ :
         argVals.length = (fd.params.map Prod.snd).length ∧
-        wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true := by
+        wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := by
       by_cases hne : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = []
       · obtain ⟨_, _, _, _, _, _, hwt_flat, _⟩ := InstSig.abs_spec hinst hne
         refine ⟨wellTypedArgsNested_length_eq (WellTypedArgs.to_nested hwt_flat), ?_⟩
@@ -1177,16 +1156,10 @@ theorem stmt_callSymbolic_nested_of_postHooks
             (∀ acc, arg_fs.foldl FracMap.add acc = FracMap.add acc (shrFoldNested inShrs)) ∧
             (∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in (ps : List (Var × Ty)),
               ps.map Prod.snd = fd.params.map Prod.snd →
-              ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+              ProjInputsNested r argVals (fd.params.map Prod.snd)
                 ps_dir ps_nest projs_in pipe_in →
-              List.Forall₂ (fun kp sl =>
-                kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-                match kp.2.2 with
-                | none => absProjKeyPresFor? sl.1 projs_in = none
-                | some (v_in_l, shr_in) =>
-                    ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
-                      S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
-                (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 ps arg_llbcs)
+              List.Forall₂ (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
+                (llbcBorrowsOutListAtNested r ps arg_llbcs)
                 (ps_dir.flatMap activeBorrowMutTys) ∧
               ((ps.zip arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
                 pipe_in.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
@@ -1196,13 +1169,12 @@ theorem stmt_callSymbolic_nested_of_postHooks
                 ((ps.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2) ∧
               (ps_nest.flatMap activeBorrowMutTys).length =
                 ((ps.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length ∧
-              (∀ p ∈ ps_nest.flatMap activeBorrowMutTys,
-                isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 projs_in = none) ∧
+              (∀ p ∈ ps_nest.flatMap activeBorrowMutTys, isNestedMutSlot p.2 = Bool.false) ∧
               (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
                 (((ps.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
                   ((ps.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2)).length) ∧
             (∀ r ps_dir ps_nest projs_in pipe_in,
-              ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+              ProjInputsNested r argVals (fd.params.map Prod.snd)
                 ps_dir ps_nest projs_in pipe_in →
               ∀ ℓ, ((ps_dir ++ ps_nest).any (Val.containsBorrowShrRes ℓ)) = Bool.true ↔
                 ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
@@ -1214,19 +1186,18 @@ theorem stmt_callSymbolic_nested_of_postHooks
           rawShrTokBag γt (allShrs.map fun x => (x.2.1, x.2.2.1.toShrFrac, x.2.2.2)) ∗
           ⌜∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in (ps : List (Var × Ty)),
             ps.map Prod.snd = fd.params.map Prod.snd →
-            ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+            ProjInputsNested r argVals (fd.params.map Prod.snd)
               ps_dir ps_nest projs_in pipe_in →
-            ∀ (ctx : NestedResCtx GF) (allProjs : List AbsProj) hvs,
-              (∀ p ∈ ps_nest.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 allProjs = none) →
+            ∀ (ctx : NestedResCtx GF) hvs,
               hvs.length =
                 ((ps.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2).length →
               concreteProjMut (GF := GF) γt r
                 ((ps.zip (argVals.zip arg_llbcs)).flatMap fun q => llbcNestedParamMutSlotsConcrete r q.1.2 q.2.1 q.2.2) hvs ⊢
-                absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx allProjs
+                absMutBorrowOutputsNested (GF := GF) γt L ctx
                   (ps_nest.flatMap activeBorrowMutTys) hvs⌝ ∗
           ⌜∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in (ps : List (Var × Ty)),
             ps.map Prod.snd = fd.params.map Prod.snd →
-            ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+            ProjInputsNested r argVals (fd.params.map Prod.snd)
               ps_dir ps_nest projs_in pipe_in →
             ∀ hvs, hvs.length =
               (((ps.zip arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
@@ -1237,7 +1208,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
                 absProjMutOutputs (GF := GF) γt S_sym projs_in hvs⌝ ∗
           ⌜∀ r ps_dir ps_nest projs_in pipe_in (ps : List (Var × Ty)),
             ps.map Prod.snd = fd.params.map Prod.snd →
-            ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+            ProjInputsNested r argVals (fd.params.map Prod.snd)
               ps_dir ps_nest projs_in pipe_in →
             rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
               concreteProjShr γt r
@@ -1248,26 +1219,26 @@ theorem stmt_callSymbolic_nested_of_postHooks
       · obtain ⟨_, _, _, _, _, _, hwt_flat, _⟩ := InstSig.abs_spec hinst hne
         obtain ⟨hnn, _⟩ := hflat_wf hne
         exact callArgsFlatInNested_extract (γt := γt) (L := L) (S := S) (S_sym := S_sym)
-          (Ω := Ω_n) (regions := fd.regions) (paramKP := fd.paramKeyPreserving)
-          (ρ_s := ρ_anon.vars) hfind_shr hall_n huniq_n hwt_flat hnn hnd_bms
+          (Ω := Ω_n) (regions := fd.regions)
+          (ρ_s := ρ_anon.vars) hfind_shr hall_n huniq_n hwt_flat hnn
           hl5 hl1 hl2 hl3 hl4
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hwt_n, _, _, _, _, _, _, _, hws2', hord, _⟩ :=
           InstSig.abs_nested_spec hinst hne
         have hlen_av : argVals.length = (fd.params.map Prod.snd).length :=
           wellTypedArgsNested_length_eq hwt_n
-        obtain ⟨hnsum, hkp_nn, hbms, hnoMix⟩ := ws2_callArgsNested_guards hws2' hne hlen_av
+        obtain ⟨hnsum, hbms, hnoMix⟩ := ws2_callArgsNested_guards hws2' hne hlen_av
         have hord_n : ∀ r ∈ fd.regions, nestedArgMutOrderListAux r argVals (fd.params.map Prod.snd) = Bool.true := by
           dsimp only [nestedArgMutOrderOk] at hord
           exact fun r hr => List.all_eq_true.mp hord r hr
         exact callArgsNested_extract (γt := γt) (L := L) (S := S) (S_sym := S_sym)
-          (Ω := Ω_n) (regions := fd.regions) (paramKP := fd.paramKeyPreserving)
+          (Ω := Ω_n) (regions := fd.regions)
           (ρ_s := ρ_anon.vars) hfind_shr hall_n huniq_n hwt_n hnsum
-          (by simpa using hkp_nn) hnd_bms hbms hnoMix hord_n
+          hbms hnoMix hord_n
           hl5 hl1 hl2 hl3 hl4
     icases (ownValFrac_list_valMatchesLLBC_peek (GF := GF) (γt := γt) (L := L) (S := S) (S_sym := S_sym) _) $$ Hlist with
       ⟨Hlist, %hm_args⟩
     have hin_projs_spine : ∀ r ps_dir ps_nest projs_in pipe_in,
-        ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        ProjInputsNested r argVals (fd.params.map Prod.snd)
           ps_dir ps_nest projs_in pipe_in →
         ∀ p ∈ projs_in, p.isPending = Bool.false →
           ∃ sr, S_sym p.symId = some sr ∧ (p.ty.hasShrBorrows = Bool.false → ShrSpineOK p.ty sr.lv = Bool.true) := by
@@ -1390,7 +1361,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
             (S_sym_ext := S_sym_ext) (Ω' := Ω'.set (.unnamed u) v_p) (k := k)
             (Φ_panic := Φ_panic) (Ψ := Ψ)))
         have h_proj_len : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
-            ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+            ProjInputsNested r argVals (fd.params.map Prod.snd)
               ps_dir ps_nest projs_in pipe_in →
             (projs_in.filterMap AbsProj.projBorrowsSlotData?).length =
               ((fd.params.zip arg_llbcs |>.flatMap (fun q => llbcMutProjSlotsAt r q.1.2 q.2)) ++
@@ -1398,18 +1369,12 @@ theorem stmt_callSymbolic_nested_of_postHooks
                   (fun q => llbcNestedParamMutSlotsSym r q.1.2 q.2.1 q.2.2))).length :=
           fun r hr ps_dir ps_nest projs_in pipe_in hpj =>
             (h_region_all r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj).2.2.2.2.2.2
-        have h_kp_all : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
-            ProjInputsNested r fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
+        have h_bor_fa : ∀ r ∈ fd.regions, ∀ ps_dir ps_nest projs_in pipe_in,
+            ProjInputsNested r argVals (fd.params.map Prod.snd)
               ps_dir ps_nest projs_in pipe_in →
             List.Forall₂
-              (fun kp sl =>
-                kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-                  match kp.2.2 with
-                  | none => absProjKeyPresFor? sl.1 projs_in = none
-                  | some (v_in_l, shr_in) =>
-                    ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs_in = some (σ_old, sl.2) ∧
-                      S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
-              (llbcBorrowsOutKPListAtNested r fd.paramKeyPreserving 0 fd.params arg_llbcs)
+              (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
+              (llbcBorrowsOutListAtNested r fd.params arg_llbcs)
               (ps_dir.flatMap activeBorrowMutTys) :=
           fun r hr ps_dir ps_nest projs_in pipe_in hpj =>
             (h_region_all r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj).1
@@ -1445,7 +1410,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
             have hρ_backs_new : ∀ (k_i : Nat) (A : RegionAbs) b, As[k_i]? = some A → backHVs[k_i]? = some b →
                 ρ_backs.getBack A.absId = some b :=
               fun _ _ _ hA hb => getBack_bindCallBacks_of_nodup hbind hnd_As hA hb
-            have hws2_flat : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true := hws2
+            have hws2_flat : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := hws2
             have hflat_inst := @Hflat_post γt st E env bMap qTargets L_ext S_ext S_sym_ext L S S_sym uMap ctx
               fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut f_pool' ls_pool (argVals.flatMap valAllSymBs)
               Ω₀ Ω_n Ω_abs Ω' ρ_anon ρ_backs fd args argVals arg_llbcs As v_out v_p dest h u
@@ -1464,7 +1429,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
                 exact ⟨hv, by rw [hρ_anon_sym, hget], hty⟩)
               hlen_llbcs hperm hin_ok hsym_ok (fun _ h => h) hin_projs_spine
               h_inShr_dom
-              h_proj_len h_kp_all
+              h_proj_len h_bor_fa
               (fun r ps_dir ps_nest projs_in pipe_in hpj hvs hlen => by
                 by_cases hr : r ∈ fd.regions
                 · exact h_ext_pm_out r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj hvs hlen
@@ -1504,7 +1469,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
                 | none => rw [hreg] at hb; cases hb
                 | some _ => rw [hreg] at hb; cases hb; rfl
               rw [hb_eq, hgb, hbm]; rfl
-            have hws2_flat : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true := hws2
+            have hws2_flat : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := hws2
             have hflat_inst := @Hflat_post γt st E env bMap qTargets L_ext S_ext S_sym_ext L S S_sym uMap ctx
               fracsEnv' loanFracsEnv fracsAbsReq fracsAbsOut f_pool' ls_pool (argVals.flatMap valAllSymBs)
               Ω₀ Ω_n Ω_abs Ω' ρ_anon ρ_backs fd args argVals arg_llbcs As v_out v_p dest h u
@@ -1523,7 +1488,7 @@ theorem stmt_callSymbolic_nested_of_postHooks
                 exact ⟨hv, by rw [hρ_anon_sym, hget], hty⟩)
               hlen_llbcs hperm hin_ok hsym_ok (fun _ h => h) hin_projs_spine
               h_inShr_dom
-              h_proj_len h_kp_all
+              h_proj_len h_bor_fa
               (fun r ps_dir ps_nest projs_in pipe_in hpj hvs hlen => by
                 by_cases hr : r ∈ fd.regions
                 · exact h_ext_pm_out r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj hvs hlen
@@ -1603,8 +1568,8 @@ theorem stmt_callSymbolic_nested_of_postHooks
             h_inShr_dom
             (fun r hr ps_dir ps_nest projs_in pipe_in hpj =>
               h_region_all r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj)
-            (fun r hr ps_dir ps_nest projs_in pipe_in hpj ctx_cur allProjs hvs h_kp_none hlen =>
-              h_ext_pm_nest r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj ctx_cur allProjs hvs h_kp_none hlen)
+            (fun r hr ps_dir ps_nest projs_in pipe_in hpj ctx_cur hvs hlen =>
+              h_ext_pm_nest r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj ctx_cur hvs hlen)
             (fun r hr ps_dir ps_nest projs_in pipe_in hpj hvs hlen =>
               h_ext_pm_out r hr ps_dir ps_nest projs_in pipe_in fd.params rfl hpj hvs hlen)
             (fun r ps_dir ps_nest projs_in pipe_in hpj =>

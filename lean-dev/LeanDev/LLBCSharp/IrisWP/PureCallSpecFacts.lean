@@ -1351,8 +1351,8 @@ theorem InitExternList.loansMut_nil {Ω : State} {τs : List Ty}
     have h₁ := InitExtern.loansMut_nil hh ρ
     simp [List.flatMap_append, List.filterMap_append, h₁.1, h₁.2, ih.1, ih.2]
 
-theorem ProjInput.vals_in_abs {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
-    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs) :
+theorem ProjInput.vals_in_abs {ρ : RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ v τ vals projs) :
     ∀ u ∈ vals,
       (∃ ℓ τ', u = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true) ∨
       (∃ ℓ τ', u = .borrowMut ℓ (.ignored τ')) := by
@@ -1374,46 +1374,24 @@ theorem ProjInput.vals_in_abs {ρ : RegionVar} {kpRegions : List RegionVar} {v :
   | @«mut» ℓ₀ _ τ₀ _ =>
     intro u hu; simp only [List.mem_singleton] at hu
     exact Or.inr ⟨ℓ₀, τ₀, hu⟩
-  | @mutKeyPres ℓ₀ _ _ τ_in ρ_b _ _ _ _ _ _ =>
-    intro u hu
-    split at hu
-    · simp only [List.mem_singleton] at hu
-      exact Or.inr ⟨ℓ₀, τ_in, hu⟩
-    · cases hu
 
-theorem ProjInput.projs_in_abs {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
-    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs) :
+theorem ProjInput.projs_in_abs {ρ : RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ v τ vals projs) :
     ∀ p ∈ projs,
-      (∃ σ τ', p = .projBorrows σ τ' [ρ] ∧ τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true) ∨
-      (∃ ℓ σ_old τ', p = .keyPres ℓ σ_old τ' ∧ τ'.flatMut = Bool.true ∧ τ'.hasBorrows = Bool.true ∧
-        kpRegions ≠ [] ∧ (∀ r, τ'.containsRegion r = Bool.true → r ∈ kpRegions) ∧
-        .borrowMut ℓ (.ignored τ') ∈ vals) := by
+      ∃ σ τ', p = .projBorrows σ τ' [ρ] ∧ τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true := by
   induction h with
   | ignore | shared | sharedOpaque | «mut» => intro _ hp; cases hp
   | pair _ _ ih₀ ih₁ =>
     intro p hp; simp only [List.mem_append] at hp
-    rcases hp with hp₀ | hp₁
-    · rcases ih₀ p hp₀ with h | ⟨ℓ, σ, τ', rfl, hfl, hbor, hne, hcov, hm⟩
-      · exact Or.inl h
-      · exact Or.inr ⟨ℓ, σ, τ', rfl, hfl, hbor, hne, hcov, List.mem_append_left _ hm⟩
-    · rcases ih₁ p hp₁ with h | ⟨ℓ, σ, τ', rfl, hfl, hbor, hne, hcov, hm⟩
-      · exact Or.inl h
-      · exact Or.inr ⟨ℓ, σ, τ', rfl, hfl, hbor, hne, hcov, List.mem_append_right _ hm⟩
+    exact hp.elim (ih₀ p) (ih₁ p)
   | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih
-  | @mutKeyPres ℓ₀ σ_old _ τ_in ρ_b hkpNE _ hflat hbor hkpCov _ =>
-    intro p hp
-    split at hp
-    · rename_i hρ
-      simp only [List.mem_singleton] at hp
-      exact Or.inr ⟨ℓ₀, σ_old, τ_in, hp, hflat, hbor, hkpNE, hkpCov, by simp [hρ]⟩
-    · cases hp
   | @symProj σ₀ _ τ₀ hreg hflat _ _ =>
     intro p hp; simp only [List.mem_singleton] at hp
-    exact Or.inl ⟨σ₀, τ₀, hp, hflat, hreg⟩
+    exact ⟨σ₀, τ₀, hp, hflat, hreg⟩
 
-private theorem ProjInput.vals_eq_nil_of_isPlainVal {ρ : RegionVar} {kpRegions : List RegionVar}
+private theorem ProjInput.vals_eq_nil_of_isPlainVal {ρ : RegionVar}
     {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput ρ kpRegions v τ vals projs) (hplain : v.isPlainVal = Bool.true) :
+    (h : ProjInput ρ v τ vals projs) (hplain : v.isPlainVal = Bool.true) :
     vals = [] := by
   induction h with
   | ignore | symProj => rfl
@@ -1423,24 +1401,21 @@ private theorem ProjInput.vals_eq_nil_of_isPlainVal {ρ : RegionVar} {kpRegions 
   | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
     simp only [Val.isPlainVal] at hplain
     exact ih hplain
-  | shared | sharedOpaque | «mut» | mutKeyPres => simp [Val.isPlainVal] at hplain
+  | shared | sharedOpaque | «mut» => simp [Val.isPlainVal] at hplain
 
-theorem ProjInput.vals_in_abs_of_wellTyped {Ω : State} {regions kpRegions : List RegionVar}
+theorem ProjInput.vals_in_abs_of_wellTyped {Ω : State} {regions : List RegionVar}
     {ρ : RegionVar} {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (ht : WellTypedArg Ω regions kpRegions v τ) (h : ProjInput ρ kpRegions v τ vals projs) :
+    (ht : WellTypedArg Ω regions v τ) (h : ProjInput ρ v τ vals projs) :
     ∀ u ∈ vals,
       (∃ ℓ τ', u = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true ∧
         ((τ'.hasBorrows = Bool.false ∧ ∃ h_l v_shr, Ω.lookup h_l = some (.loanShr ℓ v_shr) ∧
           v_shr.isPlainVal = Bool.true ∧ v_shr.ty = τ') ∨
          (τ'.hasBorrows = Bool.true ∧ ∃ h_l σ τ_sv, Ω.lookup h_l = some (.loanShr ℓ (.symB σ τ_sv)) ∧
           EqUpToRegions τ_sv τ'))) ∨
-      (∃ ℓ τ', u = .borrowMut ℓ (.ignored τ') ∧ τ'.flatMut = Bool.true ∧
-        (τ'.hasBorrows = Bool.false ∨
-         (τ'.hasBorrows = Bool.true ∧ kpRegions ≠ [] ∧
-          ∃ σ_old, .keyPres ℓ σ_old τ' ∈ projs))) := by
+      (∃ ℓ τ', u = .borrowMut ℓ (.ignored τ') ∧ τ'.flatMut = Bool.true ∧ τ'.hasBorrows = Bool.false) := by
   induction h with
   | ignore | symProj => intro _ hu; cases hu
-  | @pair v₀ v₁ τ₀ τ₁ vals₀ vals₁ projs₀ projs₁ h₀ h₁ ih₀ ih₁ =>
+  | @pair v₀ v₁ τ₀ τ₁ vals₀ vals₁ _ _ h₀ h₁ ih₀ ih₁ =>
     cases ht with
     | symbolic _ hplain _ _ =>
       intro u hu
@@ -1449,15 +1424,7 @@ theorem ProjInput.vals_in_abs_of_wellTyped {Ω : State} {regions kpRegions : Lis
       simp [hnil₀, hnil₁] at hu
     | pair ht₀ ht₁ =>
       intro u hu; simp only [List.mem_append] at hu
-      rcases hu with hu₀ | hu₁
-      · rcases ih₀ ht₀ u hu₀ with h | ⟨ℓ, τ', rfl, hfl, hbr⟩
-        · exact Or.inl h
-        · refine Or.inr ⟨ℓ, τ', rfl, hfl, hbr.imp_right fun ⟨hb, hne, σ, hmem⟩ =>
-            ⟨hb, hne, σ, List.mem_append_left _ hmem⟩⟩
-      · rcases ih₁ ht₁ u hu₁ with h | ⟨ℓ, τ', rfl, hfl, hbr⟩
-        · exact Or.inl h
-        · refine Or.inr ⟨ℓ, τ', rfl, hfl, hbr.imp_right fun ⟨hb, hne, σ, hmem⟩ =>
-            ⟨hb, hne, σ, List.mem_append_right _ hmem⟩⟩
+      exact hu.elim (ih₀ ht₀ u) (ih₁ ht₁ u)
   | @sumLeft v_in τ₁' τ₀ τ₁ vals_in projs_in h_in heq₁ _ ih =>
     cases ht with
     | symbolic _ hplain _ _ =>
@@ -1495,20 +1462,12 @@ theorem ProjInput.vals_in_abs_of_wellTyped {Ω : State} {regions kpRegions : Lis
     | symbolic hnoBorTy _ _ _ => simp [Ty.hasBorrows] at hnoBorTy
     | «mut» _ hnoBorTy _ _ _ =>
       intro u hu; simp only [List.mem_singleton] at hu; subst hu
-      exact Or.inr ⟨ℓ₀, τ₀, rfl, Ty.flatMut_of_hasBorrows_false hnoBorTy, Or.inl hnoBorTy⟩
-    | mutKeyPres _ _ _ _ _ _ _ => simp [Val.hasNoBorrows] at hnoBor
-  | @mutKeyPres ℓ₀ σ_old _ τ_in ρ_b hkpNE _ hflat hbor _ _ =>
-    intro u hu
-    split at hu
-    · rename_i hρ
-      simp only [List.mem_singleton] at hu; subst hu
-      exact Or.inr ⟨ℓ₀, τ_in, rfl, hflat, Or.inr ⟨hbor, hkpNE, σ_old, by simp [hρ]⟩⟩
-    · cases hu
+      exact Or.inr ⟨ℓ₀, τ₀, rfl, Ty.flatMut_of_hasBorrows_false hnoBorTy, hnoBorTy⟩
 
 theorem ProjInput.activeBorrowsMutData_eq_nil_of_hasMutBorrows_false
-    {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
+    {ρ : RegionVar} {v : Val} {τ : Ty}
     {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput ρ kpRegions v τ vals projs) (hnoMut : τ.hasMutBorrows = Bool.false) :
+    (h : ProjInput ρ v τ vals projs) (hnoMut : τ.hasMutBorrows = Bool.false) :
     vals.flatMap Val.activeBorrowsMutData = [] := by
   induction h with
   | ignore | symProj => rfl
@@ -1523,10 +1482,10 @@ theorem ProjInput.activeBorrowsMutData_eq_nil_of_hasMutBorrows_false
     exact ih hnoMut.2
   | shared _ => rfl
   | sharedOpaque _ _ _ _ => split <;> rfl
-  | «mut» _ | mutKeyPres _ _ _ _ _ _ => simp [Ty.hasMutBorrows] at hnoMut
+  | «mut» _ => simp [Ty.hasMutBorrows] at hnoMut
 
-theorem ProjInput.containsLoan_vals {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
-    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs)
+theorem ProjInput.containsLoan_vals {ρ : RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ v τ vals projs)
     {ℓ : Loan} :
     (∃ u ∈ vals, u.containsLoan ℓ = Bool.true) → v.containsLoan ℓ = Bool.true := by
   induction h with
@@ -1550,16 +1509,9 @@ theorem ProjInput.containsLoan_vals {ρ : RegionVar} {kpRegions : List RegionVar
     rintro ⟨u, hu, huc⟩; simp only [List.mem_singleton] at hu; subst hu
     simp only [Val.containsLoan, Bool.or_false] at huc
     simp [Val.containsLoan, huc]
-  | mutKeyPres _ _ _ _ _ _ =>
-    rintro ⟨u, hu, huc⟩
-    split at hu
-    · simp only [List.mem_singleton] at hu; subst hu
-      simp only [Val.containsLoan, Bool.or_false] at huc
-      simp [Val.containsLoan, huc]
-    · cases hu
 
-theorem ProjInput.containsLoan_projs {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
-    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs)
+theorem ProjInput.containsLoan_projs {ρ : RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ v τ vals projs)
     {ℓ : Loan} :
     (∃ p ∈ projs, p.containsLoan ℓ = Bool.true) → v.containsLoan ℓ = Bool.true := by
   induction h with
@@ -1572,19 +1524,12 @@ theorem ProjInput.containsLoan_projs {ρ : RegionVar} {kpRegions : List RegionVa
   | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
     rintro ⟨p, hp, hpc⟩
     simpa [Val.containsLoan] using ih ⟨p, hp, hpc⟩
-  | mutKeyPres _ _ _ _ _ _ =>
-    rintro ⟨p, hp, hpc⟩
-    split at hp
-    · simp only [List.mem_singleton] at hp; subst hp
-      simp only [AbsProj.containsLoan] at hpc
-      simp [Val.containsLoan, hpc]
-    · cases hp
   | symProj _ _ _ _ =>
     rintro ⟨p, hp, hpc⟩; simp only [List.mem_singleton] at hp; subst hp
     simp [AbsProj.containsLoan] at hpc
 
-theorem ProjInput.containsSym_projs {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
-    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ kpRegions v τ vals projs)
+theorem ProjInput.containsSym_projs {ρ : RegionVar} {v : Val} {τ : Ty}
+    {vals : List Val} {projs : List AbsProj} (h : ProjInput ρ v τ vals projs)
     {σ : SymId} :
     (∃ p ∈ projs, p.containsSym σ = Bool.true) → v.containsSym σ = Bool.true := by
   induction h with
@@ -1597,20 +1542,13 @@ theorem ProjInput.containsSym_projs {ρ : RegionVar} {kpRegions : List RegionVar
   | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
     rintro ⟨p, hp, hpc⟩
     simpa [Val.containsSym] using ih ⟨p, hp, hpc⟩
-  | mutKeyPres _ _ _ _ _ _ =>
-    rintro ⟨p, hp, hpc⟩
-    split at hp
-    · simp only [List.mem_singleton] at hp; subst hp
-      simp only [AbsProj.containsSym] at hpc
-      simp [Val.containsSym, hpc]
-    · cases hp
   | symProj _ _ _ _ =>
     rintro ⟨p, hp, hpc⟩; simp only [List.mem_singleton] at hp; subst hp
     exact hpc
 
-theorem ProjInputs.vals_in_abs {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs ρ paramKP idx vs τs vals projs) :
+theorem ProjInputs.vals_in_abs {ρ : RegionVar}
+    {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ vs τs vals projs) :
     ∀ u ∈ vals,
       (∃ ℓ τ', u = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true) ∨
       (∃ ℓ τ', u = .borrowMut ℓ (.ignored τ')) := by
@@ -1620,36 +1558,20 @@ theorem ProjInputs.vals_in_abs {ρ : RegionVar} {paramKP : List (Nat × List Reg
     intro u hu; simp only [List.mem_append] at hu
     exact hu.elim (ProjInput.vals_in_abs hh u) (ih u)
 
-theorem ProjInputs.projs_in_abs {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs ρ paramKP idx vs τs vals projs) :
+theorem ProjInputs.projs_in_abs {ρ : RegionVar}
+    {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ vs τs vals projs) :
     ∀ p ∈ projs,
-      (∃ σ τ', p = .projBorrows σ τ' [ρ] ∧ τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true) ∨
-      (∃ ℓ σ_old τ', p = .keyPres ℓ σ_old τ' ∧ τ'.flatMut = Bool.true ∧ τ'.hasBorrows = Bool.true ∧
-        (∀ r, τ'.containsRegion r = Bool.true → r ∈ paramKP.flatMap Prod.snd) ∧
-        .borrowMut ℓ (.ignored τ') ∈ vals) := by
+      ∃ σ τ', p = .projBorrows σ τ' [ρ] ∧ τ'.flatMut = Bool.true ∧ τ'.containsRegion ρ = Bool.true := by
   induction h with
   | nil => intro _ hp; cases hp
   | cons hh _ ih =>
     intro p hp; simp only [List.mem_append] at hp
-    rcases hp with hp₁ | hp₂
-    · rcases ProjInput.projs_in_abs hh p hp₁ with hpb | ⟨ℓ, σ, τ', rfl, hfl, hbor, _, hcov, hm⟩
-      · exact Or.inl hpb
-      · refine Or.inr ⟨ℓ, σ, τ', rfl, hfl, hbor, fun r hr => ?_, List.mem_append_left _ hm⟩
-        have hmem := hcov r hr
-        simp only [keyPresRegionsFor, List.mem_flatMap] at hmem ⊢
-        rcases hmem with ⟨⟨i, rs⟩, hi, hrs⟩
-        split at hrs
-        · exact ⟨(i, rs), hi, hrs⟩
-        · cases hrs
-    · rcases ih p hp₂ with hpb | ⟨ℓ, σ, τ', rfl, hfl, hbor, hcov, hm⟩
-      · exact Or.inl hpb
-      · exact Or.inr ⟨ℓ, σ, τ', rfl, hfl, hbor, hcov, List.mem_append_right _ hm⟩
+    exact hp.elim (ProjInput.projs_in_abs hh p) (ih p)
 
 theorem ProjInputs.activeBorrowsMutData_eq_nil_of_hasMutBorrows_false
-    {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)} {idx : Nat}
-    {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs ρ paramKP idx vs τs vals projs)
+    {ρ : RegionVar} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ vs τs vals projs)
     (hnoMut : ∀ τ ∈ τs, τ.hasMutBorrows = Bool.false) :
     vals.flatMap Val.activeBorrowsMutData = [] := by
   induction h with
@@ -1659,9 +1581,9 @@ theorem ProjInputs.activeBorrowsMutData_eq_nil_of_hasMutBorrows_false
       ProjInput.activeBorrowsMutData_eq_nil_of_hasMutBorrows_false hh (hnoMut _ (.head _)),
       ih (fun τ hτ => hnoMut τ (.tail _ hτ))]
 
-theorem ProjInputs.containsLoan_vals {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs ρ paramKP idx vs τs vals projs) {ℓ : Loan}
+theorem ProjInputs.containsLoan_vals {ρ : RegionVar}
+    {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ vs τs vals projs) {ℓ : Loan}
     (hu : ∃ u ∈ vals, u.containsLoan ℓ = Bool.true) :
     ∃ v ∈ vs, v.containsLoan ℓ = Bool.true := by
   induction h with
@@ -1673,9 +1595,9 @@ theorem ProjInputs.containsLoan_vals {ρ : RegionVar} {paramKP : List (Nat × Li
     · obtain ⟨v, hv, hvc⟩ := ih ⟨u, hm₂, huc⟩
       exact ⟨v, .tail _ hv, hvc⟩
 
-theorem ProjInputs.containsLoan_projs {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs ρ paramKP idx vs τs vals projs) {ℓ : Loan}
+theorem ProjInputs.containsLoan_projs {ρ : RegionVar}
+    {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ vs τs vals projs) {ℓ : Loan}
     (hp : ∃ p ∈ projs, p.containsLoan ℓ = Bool.true) :
     ∃ v ∈ vs, v.containsLoan ℓ = Bool.true := by
   induction h with
@@ -1687,9 +1609,9 @@ theorem ProjInputs.containsLoan_projs {ρ : RegionVar} {paramKP : List (Nat × L
     · obtain ⟨v, hv, hvc⟩ := ih ⟨p, hm₂, hpc⟩
       exact ⟨v, .tail _ hv, hvc⟩
 
-theorem ProjInputs.containsSym_projs {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs ρ paramKP idx vs τs vals projs) {σ : SymId}
+theorem ProjInputs.containsSym_projs {ρ : RegionVar}
+    {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs ρ vs τs vals projs) {σ : SymId}
     (hp : ∃ p ∈ projs, p.containsSym σ = Bool.true) :
     ∃ v ∈ vs, v.containsSym σ = Bool.true := by
   induction h with
@@ -1819,7 +1741,7 @@ theorem InstSig.projPartitionOk_exists_perm {Ω : State} {inProjs : List AbsProj
         rw [hbs] at hm
         exact matchProjLists_exists_perm hm
       · simp [heq] at hpeq
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       simp at hpeq
 
 theorem InstSig.projPartitionOk_match_projLoans {Ω : State} {inProjs : List AbsProj}
@@ -1843,7 +1765,7 @@ theorem InstSig.projPartitionOk_match_projLoans {Ω : State} {inProjs : List Abs
       rcases hpeq with ⟨rfl, rfl⟩
       exact ⟨A, hA, τ₁, R₁, hσ ▸ hp, hmatch⟩
     · simp [heq] at hpeq
-  | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+  | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
     simp at hpeq
 
 theorem opaqueSharedRetOk_forall₂ {argVals : List Val} {paramTys : List Ty} {retTy : Ty}
@@ -2139,12 +2061,12 @@ theorem buildNestedAbsList_absId_nodup
     · subst heq; exact hne (hp.2 ρ₁ hρn₁ ρ₂ hρn₂ a hlk_p₁ hlk_p₂)
 
 theorem InstSig.abs_nodup {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
-    {argVals : List Val} {retTy : Ty} {paramKP : List (Nat × List RegionVar)}
+    {argVals : List Val} {retTy : Ty}
     {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out) :
+    (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
     (As.map RegionAbs.absId).Nodup := by
   cases hinst with
-  | @mk A_in A_out absIds _ hlen hnodupAbs _ _ _ _ _ _ _ _ =>
+  | @mk A_in A_out absIds _ hlen hnodupAbs _ _ _ _ _ _ _ =>
     have hmap : (((absIds.zip regions).map (fun (id, ρ) =>
         ({ absId := id, regions := [ρ],
            vals := (A_in ρ).1 ++ (A_out ρ).1,
@@ -2154,36 +2076,36 @@ theorem InstSig.abs_nodup {Ω : State} {regions : List RegionVar} {paramTys : Li
       exact map_fst_zip_eq_left hlen
     rw [hmap]
     exact hnodupAbs
-  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs _ _ _ _ _ _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
+  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs _ _ _ _ _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
     exact buildNestedAbsList_absId_nodup regions _ absIds pipeIds _ _ _ _ _
       hlen hlenPipe hndAbs hndReg (list_nodup_filter _ hndReg) pipeChildTys mainChildTys
 
 theorem InstSig.freshAbs {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
-    {paramKP : List (Nat × List RegionVar)} {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out) :
+    {As : List RegionAbs} {v_out : Val}
+    (hinst : InstSig Ω regions paramTys argVals retTy As v_out) :
     ∀ A ∈ As, Ω.FreshAbsId A.absId := by
   cases hinst with
-  | mk _ _ hfresh _ _ _ _ _ _ _ =>
+  | mk _ _ hfresh _ _ _ _ _ _ =>
     intro A hA
     rcases List.mem_map.mp hA with ⟨⟨id, ρ⟩, hz, rfl⟩
     exact hfresh id (List.of_mem_zip hz).1
-  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs hfresh _ _ _ _ _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
+  | @mkNested _ _ _ _ _ _ absIds pipeIds _ _ _ hndReg hlen hlenPipe hndAbs hfresh _ _ _ _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
     intro A hA
     exact hfresh A.absId (buildNestedAbsList_absId_mem (pipeChildTys := pipeChildTys)
       (mainChildTys := mainChildTys) hlen hlenPipe hndAbs hndReg
       (list_nodup_filter _ hndReg) hA)
 
 theorem InstSig.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
-    {argVals : List Val} {retTy : Ty} {paramKP : List (Nat × List RegionVar)}
+    {argVals : List Val} {retTy : Ty}
     {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out)
+    (hinst : InstSig Ω regions paramTys argVals retTy As v_out)
     (hnested : nestedInnerRegionsOf regions paramTys retTy = []) :
     ∃ (absIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj),
       absIds.length = regions.length ∧ absIds.Nodup ∧
       (∀ id ∈ absIds, Ω.FreshAbsId id) ∧
-      WellTypedArgs Ω regions paramKP 0 argVals paramTys ∧
-      (∀ ρ ∈ regions, ProjInputs ρ paramKP 0 argVals paramTys (A_in ρ).1 (A_in ρ).2) ∧
+      WellTypedArgs Ω regions argVals paramTys ∧
+      (∀ ρ ∈ regions, ProjInputs ρ argVals paramTys (A_in ρ).1 (A_in ρ).2) ∧
       ProjOutput Ω retTy v_out A_out ∧
       (∀ v ∈ argVals, ∀ ℓ, v.containsBorrowShrRes ℓ →
         ∃ h v_shr, Ω.lookup h = some (.loanShr ℓ v_shr)) ∧
@@ -2198,13 +2120,13 @@ theorem InstSig.abs_spec {Ω : State} {regions : List RegionVar} {paramTys : Lis
   cases hinst with
   | @mk A_in A_out absIds _ hlen hnd hf ht hin hout hshr hdisj hpart hopaque =>
     exact ⟨absIds, A_in, A_out, hlen, hnd, hf, ht, hin, hout, hshr, hdisj, hpart, hopaque, rfl⟩
-  | @mkNested _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | @mkNested _ _ _ _ _ _ _ _ _ hne _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     exact False.elim (hne hnested)
 
 theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTys : List Ty}
-    {argVals : List Val} {retTy : Ty} {paramKP : List (Nat × List RegionVar)}
+    {argVals : List Val} {retTy : Ty}
     {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out)
+    (hinst : InstSig Ω regions paramTys argVals retTy As v_out)
     (hnested : nestedInnerRegionsOf regions paramTys retTy ≠ []) :
     ∃ (absIds pipeIds : List AbsId) (A_in A_out : RegionVar → List Val × List AbsProj)
       (A_in_dir A_in_nest : RegionVar → List Val)
@@ -2216,8 +2138,8 @@ theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTy
       pipeIds.length = (nestedInnerRegionsOf regions paramTys retTy).length ∧
       (absIds ++ pipeIds).Nodup ∧
       (∀ id ∈ absIds ++ pipeIds, Ω.FreshAbsId id) ∧
-      WellTypedArgsNested Ω regions paramKP 0 argVals paramTys ∧
-      (∀ ρ ∈ regions, ProjInputsNested ρ paramKP 0 argVals paramTys
+      WellTypedArgsNested Ω regions argVals paramTys ∧
+      (∀ ρ ∈ regions, ProjInputsNested ρ argVals paramTys
         (A_in_dir ρ) (A_in_nest ρ) (A_in ρ).2 (P_in ρ)) ∧
       (∀ ρ ∈ regions, (A_in ρ).1 = A_in_dir ρ ++ A_in_nest ρ) ∧
       ProjOutputNested Ω retTy v_out A_out P_out ∧
@@ -2226,7 +2148,7 @@ theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTy
       (∀ v ∈ argVals, ∀ ℓ, v_out.containsLoan ℓ = Bool.true → v.containsLoan ℓ = Bool.false) ∧
       InstSig.projPartitionOk Ω (regions.flatMap (fun ρ => (A_in ρ).2)) = Bool.true ∧
       opaqueSharedRetOk argVals paramTys retTy = Bool.true ∧
-      wellShapedNested2Sig regions paramTys retTy paramKP = Bool.true ∧
+      wellShapedNested2Sig regions paramTys retTy = Bool.true ∧
       nestedArgMutOrderOk regions argVals paramTys = Bool.true ∧
       As = buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
         (outerRegionsOfInnerTys paramTys retTy)
@@ -2234,10 +2156,10 @@ theorem InstSig.abs_nested_spec {Ω : State} {regions : List RegionVar} {paramTy
         (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
         pipeChildTys mainChildTys := by
   cases hinst with
-  | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnil =>
+  | @mk _ _ _ _ _ _ _ _ _ _ _ _ _ _ hnil =>
     exact False.elim (hnested hnil)
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ hself hndReg hlen hlenPipe hndAbs
-      hf ht hin hA_in_vals hout hshr hdisj hpart hopaque _ hws2 hord pipeChildTys mainChildTys =>
+      hf ht hin hA_in_vals hout hshr hdisj hpart hopaque hws2 hord pipeChildTys mainChildTys =>
     exact ⟨absIds, pipeIds, A_in, A_out, A_in_dir, A_in_nest, P_in, P_out, pipeChildTys, mainChildTys,
       hself, hndReg, hlen, hlenPipe, hndAbs,
       hf, ht, hin, hA_in_vals, hout, hshr, hdisj, hpart, hopaque, hws2, hord, rfl⟩

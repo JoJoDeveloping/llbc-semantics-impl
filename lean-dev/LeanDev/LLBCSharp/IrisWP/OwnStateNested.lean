@@ -170,40 +170,26 @@ def absNestedLoanResiduals (ctx : NestedResCtx GF) :
   | _, _, _ => iprop(False)
 
 /-- Conditional nested mutable-borrow outputs matching `regionAbsBorrowMutTys A` and
-    `outVals.take A.numBorrowsMut`, extending `absMutBorrowOutputsWithKP` with the
+    `outVals.take A.numBorrowsMut`, extending `absMutBorrowOutputs` with the
     nested case (`τ.hasBorrows && τ.flatMut`) producing `ctx.resBor ℓ v_new shr_new`. -/
-def absMutBorrowOutputsWithKPNested (γt : LLBC.ThreadId) (L : LLBCSharp.Loan → LLBC.Loan)
-    (S_sym : SymCtx) (ctx : NestedResCtx GF) (projs : List LLBCSharp.AbsProj) :
+def absMutBorrowOutputsNested (γt : LLBC.ThreadId) (L : LLBCSharp.Loan → LLBC.Loan)
+    (ctx : NestedResCtx GF) :
     List (LLBCSharp.Loan × LLBCSharp.Ty) → List DataVal → IProp GF
   | [], [] => iprop(emp)
   | (ℓ, τ) :: rest, hv :: hvs =>
-      match absProjKeyPresFor? ℓ projs with
-      | some (σ_old, τ_kp) =>
-          iprop((∃ (v_out_llbc : LLBC.Val) (shr_new : ShrList),
-            (L ℓ ↦mut[γt] v_out_llbc) ∗
-            symRawShrTokBag γt shr_new ∗
-            ⌜SymTyMatchesOwn τ_kp v_out_llbc hv ∧
-             SymShrTokMatch shr_new (symShrLeaves τ_kp v_out_llbc hv) ∧
-             (match S_sym σ_old with
-              | some r_old =>
-                  KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-                    τ_kp r_old.lv r_old.shrOrig v_out_llbc shr_new
-              | none => False)⌝) ∗
-            absMutBorrowOutputsWithKPNested γt L S_sym ctx projs rest hvs)
-      | none =>
-          if isNestedMutSlot τ then
-            iprop((∃ (v_new : LLBC.Val) (shr_new : ShrList),
-              (L ℓ ↦mut[γt] v_new) ∗
-              symRawShrTokBag γt shr_new ∗
-              ctx.resBor ℓ v_new shr_new ∗
-              ⌜SymTyMatchesOwn τ v_new hv ∧
-               SymShrTokMatch shr_new (symShrLeaves τ v_new hv)⌝) ∗
-              absMutBorrowOutputsWithKPNested γt L S_sym ctx projs rest hvs)
-          else
-            iprop((∃ (v_out_llbc : LLBC.Val),
-              (L ℓ ↦mut[γt] v_out_llbc) ∗
-              ⌜OwnPlainValTy τ v_out_llbc hv⌝) ∗
-              absMutBorrowOutputsWithKPNested γt L S_sym ctx projs rest hvs)
+      if isNestedMutSlot τ then
+        iprop((∃ (v_new : LLBC.Val) (shr_new : ShrList),
+          (L ℓ ↦mut[γt] v_new) ∗
+          symRawShrTokBag γt shr_new ∗
+          ctx.resBor ℓ v_new shr_new ∗
+          ⌜SymTyMatchesOwn τ v_new hv ∧
+           SymShrTokMatch shr_new (symShrLeaves τ v_new hv)⌝) ∗
+          absMutBorrowOutputsNested γt L ctx rest hvs)
+      else
+        iprop((∃ (v_out_llbc : LLBC.Val),
+          (L ℓ ↦mut[γt] v_out_llbc) ∗
+          ⌜OwnPlainValTy τ v_out_llbc hv⌝) ∗
+          absMutBorrowOutputsNested γt L ctx rest hvs)
   | _, _ => iprop(False)
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -238,28 +224,19 @@ theorem absNestedLoanResiduals_eq_emp {ctx : NestedResCtx GF} :
       (fun p hp => h p (List.mem_cons_of_mem _ hp))
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem absMutBorrowOutputsWithKPNested_eq_stage1a {γt : LLBC.ThreadId}
-    {L : LLBCSharp.Loan → LLBC.Loan} {S_sym : SymCtx} {ctx : NestedResCtx GF}
-    {projs : List LLBCSharp.AbsProj} :
+theorem absMutBorrowOutputsNested_eq_stage1a {γt : LLBC.ThreadId}
+    {L : LLBCSharp.Loan → LLBC.Loan} {ctx : NestedResCtx GF} :
     ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal},
       (∀ p ∈ slots, isNestedMutSlot p.2 = Bool.false) →
-      absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx projs slots hvs =
-        absMutBorrowOutputsWithKP γt L S_sym projs slots hvs
+      absMutBorrowOutputsNested (GF := GF) γt L ctx slots hvs =
+        absMutBorrowOutputs γt L slots hvs
   | [], [], _ => rfl
   | [], _ :: _, _ | _ :: _, [], _ => rfl
   | (ℓ, τ) :: rest, hv :: hvs, h => by
-    dsimp only [absMutBorrowOutputsWithKPNested, absMutBorrowOutputsWithKP]
-    cases absProjKeyPresFor? ℓ projs with
-    | some pair =>
-      rcases pair with ⟨σ_old, τ_kp⟩
-      dsimp only
-      rw [absMutBorrowOutputsWithKPNested_eq_stage1a (fun p hp => h p (List.mem_cons_of_mem _ hp))]
-      rfl
-    | none =>
-      dsimp only
-      rw [h (ℓ, τ) List.mem_cons_self]
-      simp only [Bool.false_eq_true, ↓reduceIte]
-      rw [absMutBorrowOutputsWithKPNested_eq_stage1a (fun p hp => h p (List.mem_cons_of_mem _ hp))]
+    dsimp only [absMutBorrowOutputsNested, absMutBorrowOutputs]
+    rw [h (ℓ, τ) List.mem_cons_self]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    rw [absMutBorrowOutputsNested_eq_stage1a (fun p hp => h p (List.mem_cons_of_mem _ hp))]
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem absMutLoanInputsNested_congr_loanMap {γt : LLBC.ThreadId}
@@ -298,69 +275,33 @@ theorem absMutLoanInputsNested_congr_loanMap {γt : LLBC.ThreadId}
       · iapply (htl nestedIns); iexact Htl
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem absMutBorrowOutputsWithKPNested_congr_loanMap {γt : LLBC.ThreadId}
-    {L L' : LLBCSharp.Loan → LLBC.Loan} {S_sym : SymCtx} {ctx : NestedResCtx GF}
-    {projs : List LLBCSharp.AbsProj} :
+theorem absMutBorrowOutputsNested_congr_loanMap {γt : LLBC.ThreadId}
+    {L L' : LLBCSharp.Loan → LLBC.Loan} {ctx : NestedResCtx GF} :
     ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal},
       (∀ p ∈ slots, L' p.1 = L p.1) →
-      absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx projs slots hvs ⊢
-        absMutBorrowOutputsWithKPNested γt L' S_sym ctx projs slots hvs
+      absMutBorrowOutputsNested (GF := GF) γt L ctx slots hvs ⊢
+        absMutBorrowOutputsNested γt L' ctx slots hvs
   | [], [], _ => .rfl
   | [], _ :: _, _ | _ :: _, [], _ => .rfl
   | (ℓ, τ) :: rest, hv :: hvs, h => by
-    dsimp only [absMutBorrowOutputsWithKPNested]
+    dsimp only [absMutBorrowOutputsNested]
     have hhd : L' ℓ = L ℓ := h (ℓ, τ) List.mem_cons_self
-    have htl := absMutBorrowOutputsWithKPNested_congr_loanMap (γt := γt) (S_sym := S_sym)
-      (ctx := ctx) (projs := projs) (slots := rest) (hvs := hvs)
+    have htl := absMutBorrowOutputsNested_congr_loanMap (γt := γt)
+      (ctx := ctx) (slots := rest) (hvs := hvs)
       (fun p hp => h p (List.mem_cons_of_mem _ hp))
-    cases absProjKeyPresFor? ℓ projs with
-    | some pair =>
-      rcases pair with ⟨σ_old, τ_kp⟩
-      dsimp only
+    by_cases hn : isNestedMutSlot τ = Bool.true
+    · simp only [hn, ↓reduceIte]
       iintro ⟨Hhd, Htl⟩
       isplitl [Hhd]
-      · icases Hhd with ⟨%v_out, %shr_new, Hpt, Hbag, %Hp⟩
-        iexists v_out, shr_new; rw [hhd]; iframe Hpt Hbag; ipureintro; exact Hp
+      · icases Hhd with ⟨%v_new, %shr_new, Hpt, Hbag, Hres, %Hp⟩
+        iexists v_new, shr_new; rw [hhd]; iframe Hpt Hbag Hres; ipureintro; exact Hp
       · iapply htl; iexact Htl
-    | none =>
-      dsimp only
-      by_cases hn : isNestedMutSlot τ = Bool.true
-      · simp only [hn, ↓reduceIte]
-        iintro ⟨Hhd, Htl⟩
-        isplitl [Hhd]
-        · icases Hhd with ⟨%v_new, %shr_new, Hpt, Hbag, Hres, %Hp⟩
-          iexists v_new, shr_new; rw [hhd]; iframe Hpt Hbag Hres; ipureintro; exact Hp
-        · iapply htl; iexact Htl
-      · simp only [hn, Bool.false_eq_true, ↓reduceIte]
-        iintro ⟨Hhd, Htl⟩
-        isplitl [Hhd]
-        · icases Hhd with ⟨%v_out, Hpt, %Hp⟩
-          iexists v_out; rw [hhd]; iframe Hpt; ipureintro; exact Hp
-        · iapply htl; iexact Htl
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem absMutBorrowOutputsWithKPNested_congr_symCtx {γt : LLBC.ThreadId}
-    {L : LLBCSharp.Loan → LLBC.Loan} {S₀ S₁ : SymCtx} {ctx : NestedResCtx GF}
-    {projs : List LLBCSharp.AbsProj} :
-    ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal},
-      (∀ ℓ σ_old τ_kp, LLBCSharp.AbsProj.keyPres ℓ σ_old τ_kp ∈ projs → S₁ σ_old = S₀ σ_old) →
-      absMutBorrowOutputsWithKPNested (GF := GF) γt L S₀ ctx projs slots hvs ⊢
-        absMutBorrowOutputsWithKPNested γt L S₁ ctx projs slots hvs
-  | [], [], _ => .rfl
-  | [], _ :: _, _ | _ :: _, [], _ => .rfl
-  | (ℓ, τ) :: rest, hv :: hvs, h => by
-    dsimp only [absMutBorrowOutputsWithKPNested]
-    have htl := absMutBorrowOutputsWithKPNested_congr_symCtx (γt := γt) (L := L)
-      (ctx := ctx) (projs := projs) (slots := rest) (hvs := hvs) h
-    cases hkp : absProjKeyPresFor? ℓ projs with
-    | none =>
-      dsimp only
-      split <;> exact BI.sep_mono .rfl htl
-    | some pair =>
-      obtain ⟨σ_old, τ_kp⟩ := pair
-      dsimp only
-      rw [h ℓ σ_old τ_kp (absProjKeyPresFor?_mem hkp)]
-      exact BI.sep_mono .rfl htl
+    · simp only [hn, Bool.false_eq_true, ↓reduceIte]
+      iintro ⟨Hhd, Htl⟩
+      isplitl [Hhd]
+      · icases Hhd with ⟨%v_out, Hpt, %Hp⟩
+        iexists v_out; rw [hhd]; iframe Hpt; ipureintro; exact Hp
+      · iapply htl; iexact Htl
 
 /-! ## Section 2: Pending Projectors & `childOut` Waiting Inputs -/
 
@@ -396,7 +337,7 @@ def absPendingProjInputs (γt : LLBC.ThreadId) (ctx : NestedResCtx GF) :
           iprop(pendingProjLoanShrAtom γt ctx ℓ τ R ∗
             absPendingProjInputs γt ctx ps hvs)
   | .projLoans _ _ _ :: ps, hvs | .projBorrows _ _ _ :: ps, hvs
-  | .pendingProjBorrows _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjBorrows _ _ _ :: ps, hvs =>
       absPendingProjInputs γt ctx ps hvs
   | [], _ :: _ => iprop(False)
 
@@ -451,7 +392,7 @@ def absPendingProjOutputs (γt : LLBC.ThreadId) (M : CoPset) (ctx : NestedResCtx
           iprop(pendingProjBorrowShrAtom γt M ctx ℓ τ R ∗
             absPendingProjOutputs γt M ctx inTable ps hvs)
   | .projLoans _ _ _ :: ps, hvs | .projBorrows _ _ _ :: ps, hvs
-  | .pendingProjLoans _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjLoans _ _ _ :: ps, hvs =>
       absPendingProjOutputs γt M ctx inTable ps hvs
   | [], _ :: _ => iprop(False)
 
@@ -489,7 +430,7 @@ theorem absPendingProjInputs_emp_of_noPending {γt : LLBC.ThreadId} {ctx : Neste
     have := h _ List.mem_cons_self
     simp [LLBCSharp.AbsProj.isPendingProjLoans] at this
   | .projLoans _ _ _ :: ps, h | .projBorrows _ _ _ :: ps, h
-  | .pendingProjBorrows _ _ _ :: ps, h | .keyPres _ _ _ :: ps, h =>
+  | .pendingProjBorrows _ _ _ :: ps, h =>
     absPendingProjInputs_emp_of_noPending (ps := ps)
       (fun p hp => h p (List.mem_cons_of_mem _ hp))
 
@@ -503,7 +444,7 @@ theorem absPendingProjShrInputs_emp_of_noPending {γt : LLBC.ThreadId} {ctx : Ne
     have := h _ List.mem_cons_self
     simp [LLBCSharp.AbsProj.isPendingProjLoans] at this
   | .projLoans _ _ _ :: ps, h | .projBorrows _ _ _ :: ps, h
-  | .pendingProjBorrows _ _ _ :: ps, h | .keyPres _ _ _ :: ps, h =>
+  | .pendingProjBorrows _ _ _ :: ps, h =>
     absPendingProjShrInputs_emp_of_noPending (ps := ps)
       (fun p hp => h p (List.mem_cons_of_mem _ hp))
 
@@ -518,7 +459,7 @@ theorem absPendingProjOutputs_emp_of_noPending {γt : LLBC.ThreadId} {M : CoPset
     have := h _ List.mem_cons_self
     simp [LLBCSharp.AbsProj.isPendingProjBorrows] at this
   | .projLoans _ _ _ :: ps, h | .projBorrows _ _ _ :: ps, h
-  | .pendingProjLoans _ _ _ :: ps, h | .keyPres _ _ _ :: ps, h =>
+  | .pendingProjLoans _ _ _ :: ps, h =>
     absPendingProjOutputs_emp_of_noPending (ps := ps)
       (fun p hp => h p (List.mem_cons_of_mem _ hp))
 
@@ -533,7 +474,7 @@ theorem absPendingProjShrOutputs_emp_of_noPending {γt : LLBC.ThreadId} {M : CoP
     have := h _ List.mem_cons_self
     simp [LLBCSharp.AbsProj.isPendingProjBorrows] at this
   | .projLoans _ _ _ :: ps, h | .projBorrows _ _ _ :: ps, h
-  | .pendingProjLoans _ _ _ :: ps, h | .keyPres _ _ _ :: ps, h =>
+  | .pendingProjLoans _ _ _ :: ps, h =>
     absPendingProjShrOutputs_emp_of_noPending (ps := ps)
       (fun p hp => h p (List.mem_cons_of_mem _ hp))
 
@@ -567,7 +508,7 @@ theorem absPendingProjOutputs_congr_inTable {γt : LLBC.ThreadId} {M : CoPset}
         rw [hval, absPendingProjOutputs_congr_inTable (ps := ps) (hvs := hvs')
           (fun l t r k hm hk => h l t r k (List.mem_cons_of_mem _ hm) hk)]
   | .projLoans _ _ _ :: ps, hvs, h | .projBorrows _ _ _ :: ps, hvs, h
-  | .pendingProjLoans _ _ _ :: ps, hvs, h | .keyPres _ _ _ :: ps, hvs, h =>
+  | .pendingProjLoans _ _ _ :: ps, hvs, h =>
     absPendingProjOutputs_congr_inTable (ps := ps) (hvs := hvs)
       (fun l t r k hm hk => h l t r k (List.mem_cons_of_mem _ hm) hk)
 
@@ -605,7 +546,7 @@ theorem absPendingProjOutputs_congr_any_inTable {γt : LLBC.ThreadId} {M : CoPse
         exact BI.sep_mono (pendingProjBorrowAtom_congr_hv_in hresLoan_indep)
           (absPendingProjOutputs_congr_any_inTable hresLoan_indep (ps := ps) (hvs := hvs'))
   | .projLoans _ _ _ :: ps, hvs | .projBorrows _ _ _ :: ps, hvs
-  | .pendingProjLoans _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjLoans _ _ _ :: ps, hvs =>
     absPendingProjOutputs_congr_any_inTable hresLoan_indep (ps := ps) (hvs := hvs)
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -637,7 +578,7 @@ theorem absPendingProjOutputs_congr_ctx_of_indep {γt : LLBC.ThreadId} {M : CoPs
         ihave Hres' := hres ℓ v_gb shr_gb (lookupPendingLoanInVal ctx₁ t₁ ℓ τ) (lookupPendingLoanInVal ctx₀ t₀ ℓ τ) $$ Hres
         iapply H $$ %v_gb %shr_gb Hres'
   | .projLoans _ _ _ :: ps, hvs | .projBorrows _ _ _ :: ps, hvs
-  | .pendingProjLoans _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjLoans _ _ _ :: ps, hvs =>
     absPendingProjOutputs_congr_ctx_of_indep hres (ps := ps) (hvs := hvs)
 
 theorem RegionAbs.childOutSlotData_length (childTys : AbsId → List DataTy) (A : RegionAbs) :
@@ -881,7 +822,7 @@ def InterpAbsNested (γt : LLBC.ThreadId) (M : CoPset)
             ⌜allOuts.length = A.allOutSlotData.length + (ctx.childTys A.absId).length ∧
               ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
             Ψ allOuts ∗
-            absMutBorrowOutputsWithKPNested γt L S_sym ctx A.projs (regionAbsBorrowMutTys A)
+            absMutBorrowOutputsNested γt L ctx (regionAbsBorrowMutTys A)
               ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) ∗
             absProjMutOutputs γt S_sym A.projs
               (((allOuts.take A.allOutSlotData.length).take A.numOutSlots).drop A.numBorrowsMut) ∗
@@ -1040,7 +981,7 @@ theorem InterpAbsNested.of_interpAbs {γt : LLBC.ThreadId} {M : CoPset}
     cases p with
     | pendingProjLoans _ _ _ =>
       have := hno_pl _ hp; simp [LLBCSharp.AbsProj.isPendingProjLoans] at this
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => rfl
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ => rfl
   have hpb_nil : A.pendingProjBorrowsData = [] := by
     dsimp only [LLBCSharp.RegionAbs.pendingProjBorrowsData]
     rw [List.filterMap_eq_nil_iff]
@@ -1048,7 +989,7 @@ theorem InterpAbsNested.of_interpAbs {γt : LLBC.ThreadId} {M : CoPset}
     cases p with
     | pendingProjBorrows _ _ _ =>
       have := hno_pb _ hp; simp [LLBCSharp.AbsProj.isPendingProjBorrows] at this
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ => rfl
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ => rfl
   have hall_in_eq : A.allInSlotData ctx.childTys = A.inSlotData :=
     RegionAbs.allInSlotData_of_no_pending_no_waits ctx.childTys hpl_nil hwaits
   have hall_out_eq : A.allOutSlotData = A.outSlotData :=
@@ -1115,7 +1056,7 @@ theorem InterpAbsNested.of_interpAbs {γt : LLBC.ThreadId} {M : CoPset}
       apply List.drop_of_length_le; exact Nat.le_of_eq hlen_out
     isplitl []; · ipureintro; exact ⟨hlen_out_all, hls_out, hcov_out⟩
     rw [htake_all_out, hdrop_all_out, htake_nout, hdrop_nout]
-    rw [absMutBorrowOutputsWithKPNested_eq_stage1a hnobm]
+    rw [absMutBorrowOutputsNested_eq_stage1a hnobm]
     iframe HΨ Hmut_out Hp_out Hshr_out Hpso_out
     isplitl []
     · iapply (absPendingProjOutputs_emp_of_noPending hno_pb); ipureintro; trivial
@@ -1457,11 +1398,11 @@ theorem InterpAbsNested.congr_loanMap {γt : LLBC.ThreadId} {M : CoPset}
     iexists allOuts, ls_out
     isplitl []; · ipureintro; exact hout
     have Hout' :
-        absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx A.projs (regionAbsBorrowMutTys A)
+        absMutBorrowOutputsNested (GF := GF) γt L ctx (regionAbsBorrowMutTys A)
           ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) ⊢
-        absMutBorrowOutputsWithKPNested γt L' S_sym ctx A.projs (regionAbsBorrowMutTys A)
+        absMutBorrowOutputsNested γt L' ctx (regionAbsBorrowMutTys A)
           ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) :=
-      absMutBorrowOutputsWithKPNested_congr_loanMap fun p hp =>
+      absMutBorrowOutputsNested_congr_loanMap fun p hp =>
         hL p.1 (mem_regionAbsBorrowMutTys_containsLoan hp)
     have Hshrout' : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L' S f_out ls_out :=
       shrTokBag_congr_loanMap fun ℓ _ hsome =>
@@ -1612,10 +1553,7 @@ theorem InterpAbsNested.congr_symCtx {γt : LLBC.ThreadId} {M : CoPset}
     imodintro
     iexists allOuts, ls_out
     isplitl []; · ipureintro; exact hout
-    iframe HΨ Hpend_out HresLoan Hrem Hshr_out Hextra
-    isplitl [Hbm]
-    · iapply (absMutBorrowOutputsWithKPNested_congr_symCtx fun ℓ σ_old τ_kp hm =>
-        hmem_sym (.keyPres ℓ σ_old τ_kp) hm rfl) $$ Hbm
+    iframe HΨ Hbm Hpend_out HresLoan Hrem Hshr_out Hextra
     isplitl [Hpout]
     · iapply (absProjMutOutputs_congr_symCtx fun σ τ R hm _ =>
         hmem_sym (.projBorrows σ τ R) hm rfl) $$ Hpout

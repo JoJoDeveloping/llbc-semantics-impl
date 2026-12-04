@@ -58,7 +58,7 @@ theorem absProjMutInputs_emp_of_noProjLoans {hlc : HasLC} {GF : BundledGFunctors
       cases hgb : giveBackDataTy? R τ
       · dsimp only [absProjMutInputs]; rw [hgb]; exact ih
       · rw [hgb] at hp0; cases hp0
-    | projBorrows _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
 
 theorem absProjShrInputs_emp_of_noProjLoans {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId} {S_sym : SymCtx} :
@@ -71,7 +71,7 @@ theorem absProjShrInputs_emp_of_noProjLoans {hlc : HasLC} {GF : BundledGFunctors
       (ps := ps) fun σ τ R hm => h σ τ R (List.mem_cons_of_mem _ hm)
     cases p with
     | projLoans σ τ R => exact False.elim (h σ τ R List.mem_cons_self)
-    | projBorrows _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
 
 theorem absProjMutOutputs_emp_of_noProjBorrows {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId} {S_sym : SymCtx} :
@@ -89,7 +89,7 @@ theorem absProjMutOutputs_emp_of_noProjBorrows {hlc : HasLC} {GF : BundledGFunct
       cases hgb : giveBackDataTy? R τ
       · dsimp only [absProjMutOutputs]; rw [hgb]; exact ih
       · rw [hgb] at hp0; cases hp0
-    | projLoans _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
 
 /-! ## Section 2: Return Leaves, `RetProjBundle`, and `retProjOutput_extract` -/
 

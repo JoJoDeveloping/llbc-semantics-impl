@@ -1392,28 +1392,21 @@ private theorem nestedMutInnerDataTysAt_eq_nil_of_containsRegion_false {r : Regi
   | .adt _, _ | .sum _ _, _ | .ref _ _, _ => rfl
 
 theorem wellShapedNested2Sig_params_facts {regions : List RegionVar}
-    {params : List (Var × Ty)} {retTy : Ty} {paramKP : List (Nat × List RegionVar)}
+    {params : List (Var × Ty)} {retTy : Ty}
     (hne : nestedInnerRegionsOf regions (params.map Prod.snd) retTy ≠ [])
-    (hws : wellShapedNested2Sig regions (params.map Prod.snd) retTy paramKP = Bool.true)
+    (hws : wellShapedNested2Sig regions (params.map Prod.snd) retTy = Bool.true)
     (hparam_regs : ∀ p ∈ params, ∀ ρ ∈ p.2.allRegions, ρ ∈ regions) :
     (∀ p ∈ params, p.2.noNestedMutInSum = Bool.true) ∧
     retTy.noNestedMutInSum = Bool.true ∧
     (∀ r : RegionVar,
       (∀ p ∈ params, p.2.mayEmitDirectMutProj r = Bool.false) ∨
       (∀ p ∈ params, p.2.nestedMutInnerDataTysAt r = [])) := by
-  have hne_b : (nestedInnerRegionsOf regions (params.map Prod.snd) retTy).isEmpty = Bool.false := by
-    cases h : nestedInnerRegionsOf regions (params.map Prod.snd) retTy with
-    | nil => exact absurd h hne
-    | cons _ _ => rfl
-  simp only [wellShapedNested2Sig, hne_b, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hws
-  rcases hws with ⟨⟨⟨⟨⟨⟨_, _⟩, hns_p⟩, hns_r⟩, _⟩, hni⟩, _⟩
-  refine ⟨fun p hp => List.all_eq_true.mp hns_p p.2 (List.mem_map_of_mem hp), hns_r, fun r => ?_⟩
+  refine ⟨fun p hp => LLBCSharp.wellShapedNested2Sig_params_noNestedMutInSum hne hws p.2 (List.mem_map_of_mem hp),
+    LLBCSharp.wellShapedNested2Sig_ret_noNestedMutInSum hne hws, fun r => ?_⟩
   by_cases hr_ni : r ∈ nestedInnerRegionsOf regions (params.map Prod.snd) retTy
-  · have hr_all := List.all_eq_true.mp hni r hr_ni
-    simp only [Bool.and_eq_true, Bool.or_eq_true, List.isEmpty_iff, List.flatMap_eq_nil_iff,
-      List.all_eq_true, Bool.not_eq_true'] at hr_all
-    rcases hr_all.1.1.2 with h_nest | h_dir
-    · exact .inr fun p hp => h_nest p.2 (List.mem_map_of_mem hp)
+  · rcases LLBCSharp.wellShapedNested2Sig_param_directMut hne hws hr_ni with h_nest | h_dir
+    · rw [List.isEmpty_iff, List.flatMap_eq_nil_iff] at h_nest
+      exact .inr fun p hp => h_nest p.2 (List.mem_map_of_mem hp)
     · exact .inl fun p hp => h_dir p.2 (List.mem_map_of_mem hp)
   · refine .inr fun p hp => ?_
     by_cases hr_reg : r ∈ regions
@@ -2308,7 +2301,7 @@ theorem InitSym.partialWF_and_loanShr_of_mkNested {fd : FunDecl} {absIds pipeIds
       (fun ρ => (A_ext ρ).1 ++ (A_out_params ρ).1) (fun ρ => (A_ext ρ).2 ++ (A_out_params ρ).2))
     (hnodupVars : (fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup)
     (hnodupRegions : fd.regions.Nodup)
-    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true) :
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true) :
     PartialStateWF (fd.initSymState paramVals A_in) ∧
       (fd.initSymState paramVals A_in).UniqueLoanShr ∧
       (fd.initSymState paramVals A_in).LoanShrClean := by

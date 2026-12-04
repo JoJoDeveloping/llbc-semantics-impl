@@ -648,15 +648,6 @@ def synthesizeAbsPermITree {E : Effect} {R : Type} (A : RegionAbs) (vals' : List
       k (ρ.setBack A.absId back)
     | none => ITree.panic
 
-/-- Whether every `.keyPres ℓ _ _` entry in `ps` has a distinct loan `ℓ`
-    (ensuring `AbsProj.findKeyPres?` / `absProjKeyPresFor?` is permutation-invariant). -/
-def AbsProj.hasUniqueKeyPresLoans : List AbsProj → Bool
-  | [] => Bool.true
-  | .keyPres ℓ _ _ :: rest =>
-    !(rest.any fun p => match p with | .keyPres ℓ' _ _ => ℓ' == ℓ | _ => Bool.false) &&
-      AbsProj.hasUniqueKeyPresLoans rest
-  | _ :: rest => AbsProj.hasUniqueKeyPresLoans rest
-
 /-- Synthesize the `SemEnv E` backward-closure wrapper for `StateRelITree.absPermProjs` when
     permuting `A.projs` to `projs'` (zero `.later`s): permutes both non-pending (`inSlotData` /
     `outSlotData`) and pending (`pendingProjLoansData` / `pendingProjBorrowsData`) slots while
@@ -856,67 +847,6 @@ def Val.hasNoSymB : Val → Bool
   | .lit _ | .rawPtr _ _ _ | .sym _ _ | .bot _ | .loanMut _ _
   | .borrowShr _ _ | .borrowRes _ _ | .ignored _ => Bool.true
 
-/-- Key-preserving disjointness guard for `mergeAbs A₀ A₁`:
-    1. Every `.keyPres ℓ _ _ ∈ A₀.projs` satisfies `A₁.containsBorrowMut ℓ = false` and has no `.keyPres ℓ _ _` in `A₁.projs`.
-    2. Every `.keyPres ℓ _ _ ∈ A₁.projs` satisfies `A₀.containsBorrowMut ℓ = false` and `A₀.containsLoanMut ℓ = false`. -/
-def RegionAbs.disjKeyPres (A₀ A₁ : RegionAbs) : Bool :=
-  A₀.projs.all (fun p =>
-    match p with
-    | .keyPres ℓ _ _ =>
-      !A₁.containsBorrowMut ℓ &&
-      A₁.projs.all (fun q => match q with | .keyPres ℓ' _ _ => ℓ' != ℓ | _ => Bool.true)
-    | _ => Bool.true) &&
-  A₁.projs.all (fun p =>
-    match p with
-    | .keyPres ℓ _ _ => !A₀.containsBorrowMut ℓ && !A₀.containsLoanMut ℓ
-    | _ => Bool.true)
-
-theorem RegionAbs.disjKeyPres_iff (A₀ A₁ : RegionAbs) :
-    A₀.disjKeyPres A₁ = Bool.true ↔
-      (∀ ℓ σ τ, .keyPres ℓ σ τ ∈ A₀.projs →
-        A₁.containsBorrowMut ℓ = Bool.false ∧ ∀ σ' τ', .keyPres ℓ σ' τ' ∉ A₁.projs) ∧
-      (∀ ℓ σ τ, .keyPres ℓ σ τ ∈ A₁.projs →
-        A₀.containsBorrowMut ℓ = Bool.false ∧ A₀.containsLoanMut ℓ = Bool.false) := by
-  simp only [RegionAbs.disjKeyPres, Bool.and_eq_true, List.all_eq_true]
-  constructor
-  · rintro ⟨h₀, h₁⟩
-    refine ⟨fun ℓ σ τ hm => ?_, fun ℓ σ τ hm => ?_⟩
-    · have h := h₀ _ hm
-      simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true] at h
-      refine ⟨h.1, fun σ' τ' hm' => ?_⟩
-      have hq := h.2 _ hm'
-      simp at hq
-    · have h := h₁ _ hm
-      simp only [Bool.and_eq_true, Bool.not_eq_true'] at h
-      exact h
-  · rintro ⟨h₀, h₁⟩
-    refine ⟨fun p hp => ?_, fun p hp => ?_⟩
-    · cases p with
-      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => rfl
-      | keyPres ℓ σ τ =>
-        obtain ⟨hbm, hnk⟩ := h₀ ℓ σ τ hp
-        simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true]
-        refine ⟨hbm, fun q hq => ?_⟩
-        cases q with
-        | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => rfl
-        | keyPres ℓ' σ' τ' =>
-          simp only [bne_iff_ne]
-          rintro rfl
-          exact hnk σ' τ' hq
-    · cases p with
-      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => rfl
-      | keyPres ℓ σ τ =>
-        simp only [Bool.and_eq_true, Bool.not_eq_true']
-        exact h₁ ℓ σ τ hp
-
-theorem RegionAbs.of_disjKeyPres {A₀ A₁ : RegionAbs}
-    (h : A₀.disjKeyPres A₁ = Bool.true) :
-    (∀ ℓ σ τ, .keyPres ℓ σ τ ∈ A₀.projs →
-      A₁.containsBorrowMut ℓ = Bool.false ∧ ∀ σ' τ', .keyPres ℓ σ' τ' ∉ A₁.projs) ∧
-    (∀ ℓ σ τ, .keyPres ℓ σ τ ∈ A₁.projs →
-      A₀.containsBorrowMut ℓ = Bool.false ∧ A₀.containsLoanMut ℓ = Bool.false) :=
-  (RegionAbs.disjKeyPres_iff A₀ A₁).mp h
-
 /-- Unique projector-cancellation guard for `mergeAbs A₀ A₁`:
     no `.projBorrows σ τ₁ R₁ ∈ A₁.projs` matches two distinct `.projLoans σ _ _` entries in `A₀.projs`,
     and symmetrically no `.projLoans σ τ₀ R₀ ∈ A₀.projs` matches two distinct `.projBorrows σ _ _` entries in `A₁.projs`. -/
@@ -1040,7 +970,6 @@ inductive StateRelCoreI : State → State → Prop where
       (hnoDupMut : ∀ ℓ : Loan, A₀.containsLoanMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false →
           ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false)
       (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
-      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
       (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
       (hnoWaiter : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
         A₀.absId ∉ C.waitsOn ∧ A₁.absId ∉ C.waitsOn := by decide)
@@ -1068,7 +997,6 @@ inductive StateRelCoreI : State → State → Prop where
       (hnoDupMut : ∀ ℓ : Loan, A₀.containsLoanMut ℓ = Bool.true → A.containsLoanMut ℓ = Bool.false →
           ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A.containsLoan ℓ = Bool.false)
       (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
-      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
       (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
       (hnoBoth : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
         ¬ (A₀.absId ∈ C.waitsOn ∧ A₁.absId ∈ C.waitsOn) := by decide)
@@ -1104,7 +1032,6 @@ inductive StateRelCoreI : State → State → Prop where
       (hnoDupMut : ∀ ℓ : Loan, A₀.containsLoanMut ℓ = Bool.true → A'.containsLoanMut ℓ = Bool.false →
           ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A'.containsLoan ℓ = Bool.false)
       (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
-      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
       (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
       (hnoOtherWaiter₁ : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
         A₁.absId ∉ C.waitsOn := by decide)
@@ -1228,7 +1155,6 @@ inductive StateRelCoreI : State → State → Prop where
       StateRelCoreI Ω_l (Ω_l.updateAbsVals A.absId vals')
   | absPermProjs {Ω_l : State} {A : RegionAbs} {projs' : List AbsProj}
       (hA : Ω_l.findAbs? A.absId = some A) (hperm : A.projs.Perm projs')
-      (huniqKp : AbsProj.hasUniqueKeyPresLoans A.projs = Bool.true := by decide)
       (hpendNodup : A.pendingProjLoansData.Nodup ∧ A.pendingProjBorrowsData.Nodup := by decide)
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRelCoreI Ω_l (Ω_l.updateAbsProjs A.absId projs')
@@ -1386,7 +1312,6 @@ inductive StateRelITree {E : Effect} {R : Type} :
           AbsProj.projBorrows σ τ₁ R₁ ∉ A.projs :=
         by intro _ _ _ _ _ h₀; cases h₀)
       (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
-      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
       (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
       (hnoWaiter : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
         A₀.absId ∉ C.waitsOn ∧ A₁.absId ∉ C.waitsOn := by decide)
@@ -1429,7 +1354,6 @@ inductive StateRelITree {E : Effect} {R : Type} :
           AbsProj.projBorrows σ τ₁ R₁ ∉ A.projs :=
         by intro _ _ _ _ _ h₀; cases h₀)
       (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
-      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
       (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
       (hnoBoth : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
         ¬ (A₀.absId ∈ C.waitsOn ∧ A₁.absId ∈ C.waitsOn) := by decide)
@@ -1481,7 +1405,6 @@ inductive StateRelITree {E : Effect} {R : Type} :
           AbsProj.projBorrows σ τ₁ R₁ ∉ A'.projs :=
         by intro _ _ _ _ _ h₀; cases h₀)
       (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
-      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
       (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
       (hnoOtherWaiter₁ : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
         A₁.absId ∉ C.waitsOn := by decide)
@@ -1635,7 +1558,6 @@ inductive StateRelITree {E : Effect} {R : Type} :
       StateRelITree Ω_l (Ω_l.updateAbsVals A.absId vals') k_r (synthesizeAbsPermITree A vals' k_r)
   | absPermProjs {Ω_l : State} {A : RegionAbs} {projs' : List AbsProj} {k_r : ContITree E R}
       (hA : Ω_l.findAbs? A.absId = some A) (hperm : A.projs.Perm projs')
-      (huniqKp : AbsProj.hasUniqueKeyPresLoans A.projs = Bool.true := by decide)
       (hpendNodup : A.pendingProjLoansData.Nodup ∧ A.pendingProjBorrowsData.Nodup := by decide)
       (huniq : Ω_l.UniqueAbsAt A.absId := by first | trivial | decide) :
       StateRelITree Ω_l (Ω_l.updateAbsProjs A.absId projs') k_r
@@ -1756,12 +1678,12 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
     exact .moveValue hlook hnoOuterLoan hnotInBor hnotInAbs hupd hfresh hsize hnotBot hty
   | toAbs hlook htoAbs hnodup hfresh hnonNested =>
     exact .toAbs hlook htoAbs.toToAbs hnodup hfresh hnonNested
-  | mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoWaiter hnoCB hnoCL hw₀ hw₁ hnp₀ hnp₁ hc₀ hc₁ =>
-    exact .mergeAbs hA₀ hA₁ hne hmerge.toMergeAbs huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoWaiter hnoCB hnoCL hw₀ hw₁ hnp₀ hnp₁ hc₀ hc₁
-  | mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw =>
-    exact .mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw
-  | mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL =>
-    exact .mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL
+  | mergeAbs hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows huniqProjCancel hnoWaiter hnoCB hnoCL hw₀ hw₁ hnp₀ hnp₁ hc₀ hc₁ =>
+    exact .mergeAbs hA₀ hA₁ hne hmerge.toMergeAbs huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows huniqProjCancel hnoWaiter hnoCB hnoCL hw₀ hw₁ hnp₀ hnp₁ hc₀ hc₁
+  | mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw =>
+    exact .mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw
+  | mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL =>
+    exact .mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL
   | clearAbs hA hempty hwaits hnoWaiter huniq => exact .clearAbs hA hempty hwaits hnoWaiter huniq
   | freshMutLoan hlook hfreshLoan hupd hfreshAnon _ hsize hnotInShr hnotInAbs hty _ =>
     exact .freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty
@@ -1783,7 +1705,7 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
   | absDeconstructSum hA hw hvals hplain huniq => exact .absDeconstructSum hA hw hvals hplain huniq
   | anonValue hfreshAnon hclear _ => exact .anonValue hfreshAnon hclear
   | absPerm hA hperm huniq => exact .absPerm hA hperm huniq
-  | absPermProjs hA hperm huniqKp hpendNodup huniq => exact .absPermProjs hA hperm huniqKp hpendNodup huniq
+  | absPermProjs hA hperm hpendNodup huniq => exact .absPermProjs hA hperm hpendNodup huniq
   | substLoan hfresh hvalid => exact .substLoan hfresh hvalid
   | botCongr hlook hupd hty huniq hnotInBor => exact .botCongr hlook hupd hty huniq hnotInBor
   | borrowCongr hv hlook hupd hty huniq hnotInBor => exact .borrowCongr hv hlook hupd hty huniq hnotInBor

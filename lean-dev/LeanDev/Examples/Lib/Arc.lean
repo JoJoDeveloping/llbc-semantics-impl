@@ -1770,7 +1770,6 @@ theorem arcNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
     rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hnb,
       arcSpec_hasBorrows_eq, hnb]
-    rfl
   have hlen_vs' : ([PL.Cell.ptr ⟨bi, 0⟩] : PL.PLVal).length = i.fd.retTy.sizeof := by
     rw [hi_fd]; rfl
   have hv_sz' : (LLBC.Val.adt (arcSpec τ) (.prod (.nat arcid) (.nat 0)) (.nat bi) [.ptr ⟨bi, 0⟩]).sizeof =
@@ -2104,7 +2103,6 @@ theorem arcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
       simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
       dsimp only [LLBCSharp.Ty.hasBorrows]
       rw [arcSpec_hasBorrows_eq, hnb]
-      rfl
     have hlen_vs' : ([PL.Cell.ptr ⟨bi, 0⟩] : PL.PLVal).length = i.fd.retTy.sizeof := by
       rw [hi_fd]; rfl
     have hv_sz' : (LLBC.Val.adt (arcSpec τ) (.prod (.nat arcid) (.nat cid_new)) (.nat bi) [.ptr ⟨bi, 0⟩]).sizeof =
@@ -2575,7 +2573,6 @@ theorem arcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
           dsimp only [LLBCSharp.Ty.hasBorrows]
           rw [arcSpec_hasBorrows_eq, hnb]
-          rfl
         unfold funSpecPost
         simp only [hno_mut, hno_proj, Bool.false_eq_true, ↓reduceIte]
         rw [hi_fd, hv_in_llbc, hx_shr]
@@ -3058,7 +3055,6 @@ theorem arcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         dsimp only [arcDropSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
         simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
         rw [arcSpec_hasBorrows_eq, _hnb]
-        rfl
       have hlen_vs' : ([PL.Cell.lit .unit] : PL.PLVal).length = i.fd.retTy.sizeof := by
         rw [hi_fd]; rfl
       have hv_sz' : (LLBC.Val.lit .unit).sizeof = i.fd.retTy.sizeof := by
@@ -3093,7 +3089,6 @@ theorem arcDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         dsimp only [arcDropSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig]
         simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
         rw [arcSpec_hasBorrows_eq, _hnb]
-        rfl
       have hlen_vs' : ([PL.Cell.lit .unit] : PL.PLVal).length = i.fd.retTy.sizeof := by
         rw [hi_fd]; rfl
       have hv_sz' : (LLBC.Val.lit .unit).sizeof = i.fd.retTy.sizeof := by

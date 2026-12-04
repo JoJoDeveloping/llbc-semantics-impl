@@ -49,7 +49,7 @@ structure NestedCallRsArgs where
   projMutInNestOf : RegionVar → List (Ty × LLBC.Val)
   projShrInDirOf : RegionVar → List (Ty × LLBC.Val)
   projShrInNestOf : RegionVar → List (Ty × LLBC.Val)
-  borrowsOutKPOf : RegionVar → List (LLBC.Loan × Ty × Option (LLBC.Val × ShrList))
+  borrowsOutOf : RegionVar → List (LLBC.Loan × Ty)
   projMutOutDirOf : RegionVar → List (Ty × LLBC.Val)
   projMutOutNestConcOf : RegionVar → List (Ty × LLBC.Val)
   projMutOutNestSymOf : RegionVar → List (Ty × LLBC.Val)
@@ -60,7 +60,7 @@ structure NestedCallRsArgs where
 structure NestedCallRsPure (a : NestedCallRsArgs) (effBackHVs : List (BackClosure Eff)) : Prop where
   hnested_eq : a.nestedInner = nestedInnerRegionsOf a.fd.regions (a.fd.params.map Prod.snd) a.fd.retTy
   houterOf_eq : a.outerOf = outerRegionsOfInnerTys (a.fd.params.map Prod.snd) a.fd.retTy
-  hws2 : wellShapedNested2Sig a.fd.regions (a.fd.params.map Prod.snd) a.fd.retTy a.fd.paramKeyPreserving = Bool.true
+  hws2 : wellShapedNested2Sig a.fd.regions (a.fd.params.map Prod.snd) a.fd.retTy = Bool.true
   hret_child : retNestedChildMatchesErase a.fd.regions (a.fd.params.map Prod.snd) a.fd.retTy = Bool.true
   hret_regs : ∀ ρ ∈ a.fd.retTy.allRegions, ρ ∈ a.fd.regions
   hndR : a.fd.regions.Nodup
@@ -90,26 +90,19 @@ structure NestedCallRsPure (a : NestedCallRsArgs) (effBackHVs : List (BackClosur
   hprojLoans_len : ∀ r, ((a.A_out r).2.filterMap AbsProj.projLoansSlotData?).length =
     (a.projMutInDirOf r ++ a.projMutInNestOf r).length
   hargs_slots : ∀ r ∈ a.fd.regions,
-    List.Forall₂ (fun kp sl =>
-      kp.1 = a.L sl.1 ∧ kp.2.1 = sl.2 ∧
-      match kp.2.2 with
-      | none => absProjKeyPresFor? sl.1 (a.A_in r).2 = none
-      | some (v_in_l, shr_in) =>
-          ∃ σ_old r_old, absProjKeyPresFor? sl.1 (a.A_in r).2 = some (σ_old, sl.2) ∧
-            a.S_sym σ_old = some r_old ∧ r_old.lv = v_in_l ∧ r_old.shrOrig = shr_in)
-      (a.borrowsOutKPOf r) ((a.A_in_dir r).flatMap activeBorrowMutTys) ∧
+    List.Forall₂ (fun kp sl => kp.1 = a.L sl.1 ∧ kp.2 = sl.2)
+      (a.borrowsOutOf r) ((a.A_in_dir r).flatMap activeBorrowMutTys) ∧
     ((a.fd.params.zip a.arg_llbcs).flatMap fun q => llbcNestedPendingLoansAt r q.1.2 q.2) =
       (a.P_in r).filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (a.L ℓ, τ_in) | _ => none) ∧
     (∀ p ∈ a.P_in r, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r]) ∧
     a.projMutOutNestOf r = a.projMutOutNestConcOf r ++ a.projMutOutNestSymOf r ∧
     ((a.A_in_nest r).flatMap activeBorrowMutTys).length = (a.projMutOutNestConcOf r).length ∧
-    (∀ p ∈ (a.A_in_nest r).flatMap activeBorrowMutTys,
-      isNestedMutSlot p.2 = Bool.false ∧ absProjKeyPresFor? p.1 (a.A_in r).2 = none) ∧
+    (∀ p ∈ (a.A_in_nest r).flatMap activeBorrowMutTys, isNestedMutSlot p.2 = Bool.false) ∧
     ((a.A_in r).2.filterMap AbsProj.projBorrowsSlotData?).length =
       (a.projMutOutDirOf r ++ a.projMutOutNestSymOf r).length
   hnest_prep : ∀ r ∈ a.nestedInner,
     (∀ p ∈ a.loansInOf r, isNestedMutSlot p.2 = Bool.false) ∧
-    (∀ kp ∈ a.borrowsOutKPOf r, kp.2.2 = none → isNestedMutSlot kp.2.1 = Bool.false) ∧
+    (∀ kp ∈ a.borrowsOutOf r, isNestedMutSlot kp.2 = Bool.false) ∧
     (a.projMutOutDirOf r = [] ∨ a.projMutOutNestOf r = []) ∧
     (a.projMutInDirOf r = [] ∨ a.projMutInNestOf r = [])
   hout_prep : ∀ r ∈ a.fd.regions, a.nestedInner.contains r = Bool.false →
@@ -146,7 +139,7 @@ structure NestedCallRsIris
       | [bm] => ρ_abs.getBack aid_m = some bm
       | _ => False
   hctx_resBor_dir : ∀ r ∈ a.fd.regions, ∀ p ∈ (a.A_in_dir r).flatMap activeBorrowMutTys,
-    isNestedMutSlot p.2 = Bool.true → absProjKeyPresFor? p.1 ((a.A_in r).2 ++ (a.A_out r).2) = none →
+    isNestedMutSlot p.2 = Bool.true →
     ctx'.resBor p.1 = resBor (a.L' p.1)
   hctx_resBor_pipe : ∀ r ∈ a.nestedInner,
     ∀ p ∈ a.P_in r, ∀ ℓ τ, p = .pendingProjLoans ℓ τ [r] → ctx'.resBor ℓ = resBor (a.L' ℓ)
@@ -178,7 +171,7 @@ structure NestedCallRsIris
     fracsOut' (lookupRegionAbsId? (a.pipeIds.zip a.nestedInner) r |>.getD 0) = FracMap.empty
   harg_pm_nest : ∀ r ∈ a.fd.regions, ∀ hvs, hvs.length = (a.projMutOutNestConcOf r).length →
     concreteProjMut (GF := GF) γt r (a.projMutOutNestConcOf r) hvs ⊢
-      absMutBorrowOutputsWithKPNested (GF := GF) γt a.L a.S_sym ctx' ((a.A_in r).2 ++ (a.A_out r).2)
+      absMutBorrowOutputsNested (GF := GF) γt a.L ctx'
         ((a.A_in_nest r).flatMap activeBorrowMutTys) hvs
   harg_pm_out : ∀ r ∈ a.fd.regions, ∀ hvs, hvs.length = (a.projMutOutDirOf r ++ a.projMutOutNestSymOf r).length →
     concreteProjMut (GF := GF) γt r (a.projMutOutDirOf r ++ a.projMutOutNestSymOf r) hvs ⊢
@@ -234,7 +227,7 @@ theorem funSpecPostNested_rs_to_ownAbsList
                 (a.projMutInDirOf r ++ a.projMutInNestOf r)
                 (a.projShrInDirOf r ++ a.projShrInNestOf r)
                 (a.fd.remSlotTysFor r).length
-                (a.borrowsOutKPOf r)
+                (a.borrowsOutOf r)
                 (a.projMutOutDirOf r ++ a.projMutOutNestOf r)
                 (a.projShrOutDirOf r ++ a.projShrOutNestOf r)
                 (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
@@ -246,7 +239,7 @@ theorem funSpecPostNested_rs_to_ownAbsList
             let waitingInners := a.nestedInner.filter (fun ρ_in => (a.outerOf ρ_in).contains r)
             ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge r waitingInners
               (a.loansInOf r) (a.projMutInDirOf r) (a.projShrInDirOf r)
-              (a.borrowsOutKPOf r) (a.projMutOutDirOf r) (a.projShrOutDirOf r)
+              (a.borrowsOutOf r) (a.projMutOutDirOf r) (a.projShrOutDirOf r)
               (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
               (a.fd.outerChildDataTysAt r).length
               b_main pureShr
@@ -256,10 +249,11 @@ theorem funSpecPostNested_rs_to_ownAbsList
   intro id_main id_pipe newEdges As
   obtain ⟨hsub_ni, houter_ok, hshrs_perm_at, hhall_perm_L', hout_no_bsr, hout_no_bms,
       hno_pb_out, hno_triples, hshrs_mem, hmut_noself, hmut_gb, hbor_fa_L'⟩ :=
-    to_ownAbsList_pure_facts (absIds := a.absIds) (pipeIds := a.pipeIds) (fd := a.fd)
+    to_ownAbsList_pure_facts (_S_sym := a.S_sym) (_S_sym' := a.S_sym')
+      (absIds := a.absIds) (pipeIds := a.pipeIds) (fd := a.fd)
       (A_in_dir := a.A_in_dir) (A_in_nest := a.A_in_nest)
       hp.hnested_eq hp.houterOf_eq hp.hws2 hp.hret_child hp.hA_in_vals hp.hb hp.hL_in hp.hL_inShrs
-      hp.hS_sym_old hp.hperm_all hp.hno_triples_in (fun r hr => (hp.hargs_slots r hr).1)
+      hp.hperm_all hp.hno_triples_in (fun r hr => (hp.hargs_slots r hr).1)
   have ⟨hinjM, hinjP, hdisj_MP⟩ := funSpecPostNested_rs_inj_ids hp.hndR hp.hndNI hp.hlenA hp.hlenP hp.hnd_ids
   have houter_nd : ∀ r ∈ a.nestedInner, (a.outerOf r).Nodup := fun r _ => by
     rw [hp.houterOf_eq]; exact outerRegionsOfInnerTys_nodup _ _ _
@@ -280,7 +274,7 @@ theorem funSpecPostNested_rs_to_ownAbsList
       (a.projMutInDirOf r ++ a.projMutInNestOf r)
       (a.projShrInDirOf r ++ a.projShrInNestOf r)
       (a.fd.remSlotTysFor r).length
-      (a.borrowsOutKPOf r)
+      (a.borrowsOutOf r)
       (a.projMutOutDirOf r ++ a.projMutOutNestOf r)
       (a.projShrOutDirOf r ++ a.projShrOutNestOf r)
       (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
@@ -289,7 +283,7 @@ theorem funSpecPostNested_rs_to_ownAbsList
     let waitingInners := a.nestedInner.filter (fun ρ_in => (a.outerOf ρ_in).contains r)
     ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge r waitingInners
       (a.loansInOf r) (a.projMutInDirOf r) (a.projShrInDirOf r)
-      (a.borrowsOutKPOf r) (a.projMutOutDirOf r) (a.projShrOutDirOf r)
+      (a.borrowsOutOf r) (a.projMutOutDirOf r) (a.projShrOutDirOf r)
       (shrTokAt r a.shrRets) (shrTokAt r a.allShrs)
       (a.fd.outerChildDataTysAt r).length
       b_main pureShr

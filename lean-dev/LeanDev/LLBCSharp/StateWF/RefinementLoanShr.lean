@@ -193,14 +193,14 @@ theorem StateRelCoreI.preserves_loanShrClean {Ω_l Ω_r : State}
     have hAs := toAbs_badLoanShrClean_le htoAbs
     exact (hz.of_erase _).of_pushAbsList_zero (by omega)
   | mergeAbs hA₀ hA₁ hne hmerge _ _ _ _ _ => exact hz.of_mergeAbs hA₀ hA₁ hne hmerge
-  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ _ =>
+  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ =>
     have h0 := hz.of_mergeAbs hA₀ hA₁ hne hmerge
     have h2 := h0.2
     simp only [State.pushAbs, absSumCnt_append] at h2
     refine ⟨h0.1, ?_⟩
     simp only [State.pushAbs, absSumCnt_append, absSumCnt_state_rewriteWaitsOnAll]
     exact h2
-  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
     exact isZeroOf_mergeParentChildWaits hz hA₀ hA₁ hne hmerge
   | clearAbs _ _ _ => exact hz.of_removeAbs _
   | freshMutLoan hlook _ hupd _ _ hnotInShr _ _ =>
@@ -400,13 +400,13 @@ theorem StateRelCoreI.preserves_uniqueLoanShr {Ω_l Ω_r : State}
     exact fun ℓ => (hu ℓ).of_erase_pushAbsList hlook (toAbs_countLoanShr_le ℓ htoAbs)
   | mergeAbs hA₀ hA₁ hne hmerge _ _ _ _ _ =>
     exact fun ℓ => atMostOneOf_mergeAbs (hu ℓ) hA₀ hA₁ hne hmerge
-  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ _ =>
+  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ =>
     intro ℓ
     obtain ⟨hc, hp, ha, hcr⟩ := atMostOneOf_mergeAbs (hu ℓ) hA₀ hA₁ hne hmerge
     refine ⟨hc, hp, ?_, fun ⟨he, ha'⟩ => hcr ⟨he, ?_⟩⟩
     · simp only [State.pushAbs, absSumCnt_append, absSumCnt_state_rewriteWaitsOnAll] at ha ⊢; exact ha
     · simp only [State.pushAbs, absSumCnt_append, absSumCnt_state_rewriteWaitsOnAll] at ha' ⊢; exact ha'
-  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
     exact fun ℓ => atMostOneOf_mergeParentChildWaits (hu ℓ) hA₀ hA₁ hne hmerge
   | clearAbs _ _ _ => exact fun ℓ => (hu ℓ).of_removeAbs _
   | freshMutLoan hlook _ hupd hfreshAnon _ _ _ _ =>

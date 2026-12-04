@@ -832,25 +832,6 @@ theorem BindShrReleasesITree_eq {E : Effect} {R : Type} {Ω_rem : State}
       simp only [List.getElem?_cons_succ] at hk
       rw [bindEndAbsPairs, ih (j + 1) k' _ hnodup.2 hk, Nat.add_right_comm, Nat.add_assoc]
 
-theorem ReleaseAbsValsI.mem_pairs_of_mem_kpPairs {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    {kpPairs : List (SymId × SymId)}
-    (h : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs)
-    {σ_old σ_new : SymId} (hm : (σ_old, σ_new) ∈ kpPairs) :
-    ∃ u τ, (u, σ_new, τ) ∈ pairs := by
-  induction h with
-  | nil _ => simp at hm
-  | plain _ _ ih | sharedBorrow _ _ ih => exact ih hm
-  | mutBorrow _ _ _ _ _ _ _ _ ih =>
-    obtain ⟨u', τ', hu'⟩ := ih hm
-    exact ⟨u', τ', List.mem_cons_of_mem _ hu'⟩
-  | @mutBorrowKeyPres _ _ _ u _ σ_new' τ _ _ _ _ _ _ _ hrest _ ih =>
-    simp only [List.mem_cons, Prod.mk.injEq] at hm
-    rcases hm with ⟨_, rfl⟩ | hm'
-    · exact ⟨u, τ, List.mem_cons_self⟩
-    · obtain ⟨u', τ', hu'⟩ := ih hm'
-      exact ⟨u', τ', List.mem_cons_of_mem _ hu'⟩
-
 @[simp] theorem applyProjLinksITree_nil {E : Effect}
     (outTable : List ((SlotKey × DataTy) × DataVal)) (ρ : SemEnv E) :
     applyProjLinksITree outTable [] ρ = some ρ := rfl
@@ -954,15 +935,11 @@ private theorem updateAbsProjs_abs_map_absId (Ω : State) (ancId : AbsId) (projs
   by_cases h : A.absId == ancId <;> simp [h]
 
 theorem ReleaseAbsProjsI.links_ancId_mem {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (h : ReleaseAbsProjsI Ω ps kpPairs Ω' links) :
+    {links : List ProjReleaseLink}
+    (h : ReleaseAbsProjsI Ω ps Ω' links) :
     ∀ link ∈ links, link.ancId ∈ Ω.abs.map RegionAbs.absId := by
   induction h with
-  | nil _ _ => intro _ hm; cases hm
-  | keyPres _ hanc _ _ _ _ _ _ ih =>
-    intro link hm
-    have hmem := ih link hm
-    rwa [updateAbsProjs_abs_map_absId] at hmem
+  | nil _ => intro _ hm; cases hm
   | projBorrows hanc _ _ _ _ _ _ _ _ _ ih =>
     intro link hm
     simp only [List.mem_cons] at hm
@@ -976,8 +953,8 @@ theorem ReleaseAbsProjsI.links_ancId_mem {Ω Ω' : State} {ps : List AbsProj}
     rwa [updateAbsProjs_abs_map_absId] at hmem
 
 theorem ReleaseAbsProjsI.applyProjLinksITree_exists {E : Effect} {Ω Ω' : State}
-    {ps : List AbsProj} {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (h : ReleaseAbsProjsI Ω ps kpPairs Ω' links)
+    {ps : List AbsProj} {links : List ProjReleaseLink}
+    (h : ReleaseAbsProjsI Ω ps Ω' links)
     (outTable : List ((SlotKey × DataTy) × DataVal)) (ρ : SemEnv E)
     (hbacks : ∀ A ∈ Ω.abs, (ρ.getBack A.absId).isSome = Bool.true) :
     ∃ ρ', applyProjLinksITree outTable links ρ = some ρ' := by

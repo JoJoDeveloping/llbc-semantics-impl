@@ -1787,7 +1787,7 @@ theorem rcClone_externFnBodySound {hlc : HasLC} {st : Stuckness}
       simp only [rcCloneSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasProjSig,
         LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows, List.isEmpty, List.map, List.any,
         toSymbolicTy, hrc_np, show (rcSpec τ).hasBorrows = Bool.false from hrc_nb,
-        Bool.or_false, Bool.not_false, Bool.not_true, Bool.false_eq_true, ↓reduceIte,
+        Bool.or_false, Bool.not_false, Bool.false_eq_true, ↓reduceIte,
         List.zip_cons_cons, List.zip_nil_left, List.flatMap_cons, List.flatMap_nil,
         List.append_nil, llbcLoansAt, shrTokAt, List.filter_cons, List.filter_nil]
       iapply BigSepL.bigSepL_singleton.mpr
@@ -2202,10 +2202,10 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           (rcSpec_hasBorrows_eq τ).trans hnb
         rw [hi_fd, hv_in_llbc, hx_shr]
         simp only [rcDerefSigOf, LLBC.FunSig.toSymbolicStub, FunDecl.hasMutSignature,
-          FunDecl.hasProjSig, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows, List.isEmpty,
+          FunDecl.hasProjSig, LLBCSharp.Ty.hasProjTy, LLBCSharp.Ty.hasBorrows,
           toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, List.any, List.map, Bool.or_false,
           hasMutBorrows_eq_false_of_hasBorrows_false hnb, hrc_mut, hrc_nb, hnb,
-          Bool.false_eq_true, Bool.not_false, Bool.not_true, ↓reduceIte]
+          Bool.false_eq_true, Bool.not_false, ↓reduceIte]
         iexists (.borrowShr ℓ_out), hv_in, [], [(0, ℓ_out, F_out, u_shr)]
         isplitl []
         · ipureintro

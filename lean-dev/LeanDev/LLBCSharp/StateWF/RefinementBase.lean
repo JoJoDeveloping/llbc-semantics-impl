@@ -234,7 +234,7 @@ theorem StateRelCoreI.preserves_allUniqueAbs {Ω_l Ω_r : State}
     exact (show (Ω₀.erase (.unnamed u)).AllUniqueAbs from h).pushAbsList hnodup (fun A hA => hfresh A hA)
   | mergeAbs _ _ _ _ _ _ hfreshAbs _ _ =>
     exact ((h.removeAbs _).removeAbs _).pushAbs hfreshAbs
-  | @mergeAbsWaits Ω₀ A₀ A₁ A _ _ _ _ _ _ hfreshAbs _ _ _ _ _ =>
+  | @mergeAbsWaits Ω₀ A₀ A₁ A _ _ _ _ _ _ hfreshAbs _ _ _ _ =>
     have heq :
         ((((Ω₀.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll
           A.absId A₁.absId).abs.map RegionAbs.absId =
@@ -244,7 +244,7 @@ theorem StateRelCoreI.preserves_allUniqueAbs {Ω_l Ω_r : State}
     exact State.AllUniqueAbs.pushAbs
       (by unfold State.AllUniqueAbs at hrem ⊢; rw [heq]; exact hrem)
       (State.FreshAbsId.of_abs_map_eq heq hfreshAbs)
-  | @mergeParentChildWaits Ω₀ A₀ A₁ A' _ _ _ _ _ _ _ _ _ _ hfreshAbs _ _ _ _ _ _ _ _ _ _ =>
+  | @mergeParentChildWaits Ω₀ A₀ A₁ A' _ _ _ _ _ _ _ _ _ _ hfreshAbs _ _ _ _ _ _ _ _ _ =>
     have heq :
         (((Ω₀.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).abs.map
           RegionAbs.absId =
@@ -392,7 +392,7 @@ theorem StateRelCoreI.preserves_noMixedLoans {Ω_l Ω_r : State}
       fun h => hbm ((State.containsBorrowMut_iff_anyValTree _ ℓ).mpr
         (State.anyValTree_subset_of_step (hf_bm ℓ) ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h)
           (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, hA₀, hA₁, hmerge, rfl⟩))))))⟩
-  | @mergeAbsWaits Ω₀ _ _ _ hA₀ hA₁ _ hmerge _ _ _ _ _ _ _ _ =>
+  | @mergeAbsWaits Ω₀ _ _ _ hA₀ hA₁ _ hmerge _ _ _ _ _ _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
       (State.anyValTree_subset_of_step (hf_shr ℓ)
@@ -407,7 +407,7 @@ theorem StateRelCoreI.preserves_noMixedLoans {Ω_l Ω_r : State}
         (State.anyValTree_subset_of_step (hf_bm ℓ)
           (anyValTree_mergeAbsWaits ((State.containsBorrowMut_iff_anyValTree _ ℓ).mp h))
           (Or.inr (Or.inr (Or.inr (Or.inl ⟨_, _, _, hA₀, hA₁, hmerge, rfl⟩))))))⟩
-  | @mergeParentChildWaits Ω₀ _ _ _ hA₀ hA₁ _ _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | @mergeParentChildWaits Ω₀ _ _ _ hA₀ hA₁ _ _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
     intro ℓ hshr
     have hshr_l : Ω₀.containsLoanShr ℓ := (State.containsLoanShr_iff_anyValTree _ ℓ).mpr
       (anyValTree_mergeParentChildWaits_imp hA₀ hA₁ hmerge
@@ -1114,11 +1114,11 @@ theorem StateRelCoreI.preserves_uniqueSym {Ω_l Ω_r : State}
     intro σ'
     rw [atMostOneSym_iff]
     exact atMostOneOf_mergeAbs ((atMostOneSym_iff).mp (huniqSym σ')) hA₀ hA₁ hne hmerge
-  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ _ =>
+  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ =>
     intro σ'
     rw [atMostOneSym_iff]
     exact atMostOneOf_mergeAbsWaits ((atMostOneSym_iff).mp (huniqSym σ')) hA₀ hA₁ hne hmerge
-  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
     intro σ'
     rw [atMostOneSym_iff]
     exact atMostOneOf_mergeParentChildWaits ((atMostOneSym_iff).mp (huniqSym σ')) hA₀ hA₁ hne hmerge
@@ -1502,11 +1502,11 @@ theorem StateRelCoreI.preserves_uniqueLoanMut {Ω_l Ω_r : State}
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact atMostOneOf_mergeAbs ((atMostOneLoanMut_iff).mp (huniqMut ℓ')) hA₀ hA₁ hne hmerge
-  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ _ =>
+  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact atMostOneOf_mergeAbsWaits ((atMostOneLoanMut_iff).mp (huniqMut ℓ')) hA₀ hA₁ hne hmerge
-  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
     intro ℓ'
     rw [atMostOneLoanMut_iff]
     exact atMostOneOf_mergeParentChildWaits ((atMostOneLoanMut_iff).mp (huniqMut ℓ')) hA₀ hA₁ hne hmerge
@@ -1901,11 +1901,11 @@ theorem StateRelCoreI.preserves_uniqueBorrowMut {Ω_l Ω_r : State}
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact atMostOneOf_mergeAbs ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')) hA₀ hA₁ hne hmerge
-  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ _ =>
+  | mergeAbsWaits hA₀ hA₁ hne hmerge _ _ _ _ _ _ _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact atMostOneOf_mergeAbsWaits ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')) hA₀ hA₁ hne hmerge
-  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
     intro ℓ'
     rw [atMostOneBorrowMut_iff]
     exact atMostOneOf_mergeParentChildWaits ((atMostOneBorrowMut_iff).mp (huniqBorrow ℓ')) hA₀ hA₁ hne hmerge
@@ -2454,11 +2454,11 @@ theorem StateRelCoreI.preserves_noStackedLoanShr {Ω_l Ω_r : State}
     exact ((h.removeAbs _).removeAbs _).pushAbs A
       (hmerge.noStackedLoanShr (h.2 A₀ (List.mem_of_find?_eq_some hA₀))
         (h.2 A₁ (List.mem_of_find?_eq_some hA₁)))
-  | @mergeAbsWaits Ω_l A₀ A₁ A hA₀ hA₁ _ hmerge _ _ _ _ _ _ _ _ =>
+  | @mergeAbsWaits Ω_l A₀ A₁ A hA₀ hA₁ _ hmerge _ _ _ _ _ _ _ =>
     exact ((((h.removeAbs _).removeAbs _).rewriteWaitsOnAll _ _).rewriteWaitsOnAll _ _).pushAbs A
       (hmerge.noStackedLoanShr (h.2 A₀ (List.mem_of_find?_eq_some hA₀))
         (h.2 A₁ (List.mem_of_find?_eq_some hA₁)))
-  | @mergeParentChildWaits Ω_l A₀ A₁ A' hA₀ hA₁ _ _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | @mergeParentChildWaits Ω_l A₀ A₁ A' hA₀ hA₁ _ _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ =>
     exact (((h.removeAbs _).removeAbs _).rewriteWaitsOnAll _ _).pushAbs
       { A' with childOutTys := A₀.childOutTys }
       (hmerge.noStackedLoanShr (h.2 A₀ (List.mem_of_find?_eq_some hA₀))

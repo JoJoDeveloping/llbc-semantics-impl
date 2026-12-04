@@ -4104,14 +4104,14 @@ private theorem state_containsLoan_substSym (Ω : LLBCSharp.State) {σ : LLBCSha
         left; exact ⟨id, u, hget, (val_substSym_containsLoan hw ℓ u).symm.trans hc⟩
     · right; refine ⟨A, hA, ?_⟩
       simp only [LLBCSharp.RegionAbs.containsLoan, LLBCSharp.RegionAbs.containsValsLoan,
-        LLBCSharp.RegionAbs.containsKeyPresLoan, LLBCSharp.RegionAbs.substSym, List.any_map] at hc ⊢
+        LLBCSharp.RegionAbs.containsProjsLoan, LLBCSharp.RegionAbs.substSym, List.any_map] at hc ⊢
       simpa [Function.comp_def, val_substSym_containsLoan hw ℓ] using hc
   · rintro (⟨id, u, hget, hc⟩ | ⟨A, hA, hc⟩)
     · left; refine ⟨id, LLBCSharp.Val.substSym σ w u, by change Option.map _ (Ω.get? id) = _; rw [hget]; rfl, ?_⟩
       rw [val_substSym_containsLoan hw ℓ u]; exact hc
     · right; refine ⟨LLBCSharp.RegionAbs.substSym σ w A, ⟨A, hA, rfl⟩, ?_⟩
       simp only [LLBCSharp.RegionAbs.containsLoan, LLBCSharp.RegionAbs.containsValsLoan,
-        LLBCSharp.RegionAbs.containsKeyPresLoan, LLBCSharp.RegionAbs.substSym, List.any_map] at hc ⊢
+        LLBCSharp.RegionAbs.containsProjsLoan, LLBCSharp.RegionAbs.substSym, List.any_map] at hc ⊢
       simpa [Function.comp_def, val_substSym_containsLoan hw ℓ] using hc
 
 private theorem state_containsBorrowShrRes_substSym (Ω : LLBCSharp.State)
@@ -10726,7 +10726,7 @@ private theorem absProjShrInputs_equiv_of_shareSymRel {γt : LLBC.ThreadId} {v :
     BI.sep_congr (projShrAtom_equiv_of_shareSymRel hrel σ τ R)
       (absProjShrInputs_equiv_of_shareSymRel hrel ps)
   | .projBorrows _ _ _ :: ps | .pendingProjLoans _ _ _ :: ps
-  | .pendingProjBorrows _ _ _ :: ps | .keyPres _ _ _ :: ps =>
+  | .pendingProjBorrows _ _ _ :: ps =>
     absProjShrInputs_equiv_of_shareSymRel hrel ps
 
 private theorem absProjShrOutputs_equiv_of_shareSymRel {γt : LLBC.ThreadId} {v : LLBCSharp.Val}
@@ -10739,7 +10739,7 @@ private theorem absProjShrOutputs_equiv_of_shareSymRel {γt : LLBC.ThreadId} {v 
     BI.sep_congr (projShrAtom_equiv_of_shareSymRel hrel σ τ R)
       (absProjShrOutputs_equiv_of_shareSymRel hrel ps)
   | .projLoans _ _ _ :: ps | .pendingProjLoans _ _ _ :: ps
-  | .pendingProjBorrows _ _ _ :: ps | .keyPres _ _ _ :: ps =>
+  | .pendingProjBorrows _ _ _ :: ps =>
     absProjShrOutputs_equiv_of_shareSymRel hrel ps
 
 private theorem absProjMutInputs_equiv_of_shareSymRel {γt : LLBC.ThreadId} {v : LLBCSharp.Val}
@@ -10759,7 +10759,7 @@ private theorem absProjMutInputs_equiv_of_shareSymRel {γt : LLBC.ThreadId} {v :
         exact BI.sep_congr (projMutAtom_equiv_of_shareSymRel hrel σ τ R hv)
           (absProjMutInputs_equiv_of_shareSymRel hrel ps hvs')
   | .projBorrows _ _ _ :: ps, hvs | .pendingProjLoans _ _ _ :: ps, hvs
-  | .pendingProjBorrows _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjBorrows _ _ _ :: ps, hvs =>
     absProjMutInputs_equiv_of_shareSymRel hrel ps hvs
 
 private theorem absProjMutOutputs_equiv_of_shareSymRel {γt : LLBC.ThreadId} {v : LLBCSharp.Val}
@@ -10779,15 +10779,14 @@ private theorem absProjMutOutputs_equiv_of_shareSymRel {γt : LLBC.ThreadId} {v 
         exact BI.sep_congr (projMutAtom_equiv_of_shareSymRel hrel σ τ R hv)
           (absProjMutOutputs_equiv_of_shareSymRel hrel ps hvs')
   | .projLoans _ _ _ :: ps, hvs | .pendingProjLoans _ _ _ :: ps, hvs
-  | .pendingProjBorrows _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjBorrows _ _ _ :: ps, hvs =>
     absProjMutOutputs_equiv_of_shareSymRel hrel ps hvs
 
 private theorem OwnAbsEntry.of_shareSymRel {Eff : LeanDev.ITree.Effect}
     [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym S_sym' : SymCtx}
     {ρ : SemEnv Eff} {q_req f_out : FracMap} {A : RegionAbs} {v : LLBCSharp.Val}
-    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym')
-    (hkp : ∀ ℓ σ_old τ_kp, LLBCSharp.AbsProj.keyPres ℓ σ_old τ_kp ∈ A.projs → σ_old ∉ valAllSymBs v) :
+    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym') :
     OwnAbsEntry (GF := GF) γt M L S S_sym ρ q_req f_out A ⊢
       OwnAbsEntry γt M L S S_sym' ρ q_req f_out A := by
   dsimp only [OwnAbsEntry]
@@ -10814,10 +10813,7 @@ private theorem OwnAbsEntry.of_shareSymRel {Eff : LeanDev.ITree.Effect}
     imod Hfun $$ %loanHVs %Φ_panic %Ψ %ls_in %hpre Hwp Hmut Hpmut0 Hpm Hshr Hraw Hpsh Hpsi0 with
       ⟨%retHVs, %ls_out, %hout, HΨ, Hkp, Hpout, Hshr_out, Hpso⟩
     imodintro; iexists retHVs, ls_out; isplitl []; · ipureintro; exact hout
-    iframe HΨ Hshr_out
-    isplitl [Hkp]
-    · iapply (absMutBorrowOutputsWithKP_congr_symCtx fun ℓ σ_old τ_kp hm =>
-        shareSymRel_not_mem_eq hrel (hkp ℓ σ_old τ_kp hm)) $$ Hkp
+    iframe HΨ Hkp Hshr_out
     isplitl [Hpout]
     · iapply (absProjMutOutputs_equiv_of_shareSymRel (γt := γt) hrel A.projs (retHVs.drop A.numBorrowsMut)).1 $$ Hpout
     · iapply (absProjShrOutputs_equiv_of_shareSymRel (γt := γt) hrel A.projs).1 $$ Hpso
@@ -10827,13 +10823,12 @@ private theorem OwnAbsList.of_shareSymRel {Eff : LeanDev.ITree.Effect}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym S_sym' : SymCtx}
     {ρ : SemEnv Eff} {fracsReq fracsOut : AbsId → FracMap} {abs : List RegionAbs}
     {v : LLBCSharp.Val}
-    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym')
-    (hkp : ∀ A ∈ abs, ∀ ℓ σ_old τ_kp, LLBCSharp.AbsProj.keyPres ℓ σ_old τ_kp ∈ A.projs → σ_old ∉ valAllSymBs v) :
+    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym') :
     OwnAbsList (GF := GF) γt M L S S_sym ρ fracsReq fracsOut abs ⊢
       OwnAbsList γt M L S S_sym' ρ fracsReq fracsOut abs := by
   dsimp only [OwnAbsList]
-  refine BI.BigSepL.bigSepL_mono fun {_ A} hget => ?_
-  exact OwnAbsEntry.of_shareSymRel hrel (hkp A (List.mem_of_getElem? hget))
+  refine BI.BigSepL.bigSepL_mono fun {_ A} _ => ?_
+  exact OwnAbsEntry.of_shareSymRel hrel
 
 private theorem not_mem_valAllSymBs_of_env_ne {Ω : LLBCSharp.State}
     (hnd : (stateValSymBs Ω).Nodup)
@@ -12848,9 +12843,7 @@ theorem evalRval_shrBorrow_sound {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E :
     (henv : EnvMatchesBMap bMap env)
     (hq_env : ∀ id w ℓ', S₀.Ω id = some w → w.containsBorrowShrRes ℓ' = Bool.true →
       qTargets ℓ' = none ∨ S₀.Ω.containsLoanShr ℓ')
-    (hL_ext_dom : ∀ ℓ' ℓ_pl', L_ext ℓ' = some ℓ_pl' → S₀.Ω.containsLoan ℓ')
-    (hno_kp : ∀ A ∈ S₀.Ω.abs, ∀ ℓ_kp σ_old τ_kp,
-      LLBCSharp.AbsProj.keyPres ℓ_kp σ_old τ_kp ∈ A.projs → σ_old ∉ stateValSymBs S₀.Ω) :
+    (hL_ext_dom : ∀ ℓ' ℓ_pl', L_ext ℓ' = some ℓ_pl' → S₀.Ω.containsLoan ℓ') :
     ⊢ AbsNestedShrAddrAgree (GF := GF) L S S₀.Ω -∗
       OwnIntermWith γt E L S S_sym uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool FracMap.empty qTargets ls_pool [] L_ext S_ext S₀.Ω S₀.ρ -∗
@@ -13013,15 +13006,6 @@ theorem evalRval_shrBorrow_sound {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E :
       have hloc_var : idRtLoc? uMap bMap (.var p.rootVar) = some (.block bi) := by simp [idRtLoc?, hb]
       ihave Hopt' : optPointsToLoc γt (idRtLoc? uMap bMap (.var p.rootVar)) v_llbc'' $$ [Hpt'']
       · rw [hloc_var]; dsimp only [optPointsToLoc]; iexact Hpt''
-      have hno_kp_v : ∀ A ∈ S₀.Ω.abs, ∀ ℓ_kp σ_old τ_kp,
-          LLBCSharp.AbsProj.keyPres ℓ_kp σ_old τ_kp ∈ A.projs → σ_old ∉ valAllSymBs v := by
-        intro A hA ℓ_kp σ_old τ_kp hkp hmem
-        apply hno_kp A hA ℓ_kp σ_old τ_kp hkp
-        have hc_root : valContainsSymB σ_old v_root = Bool.true :=
-          valContainsSymB_of_lookup hv_lk (mem_valAllSymBs_iff.mp hmem)
-        dsimp only [stateValSymBs]
-        exact List.mem_append_left _ ((stateEnvSymBs_delete hid).mem_iff.mpr
-          (List.mem_append_left _ (mem_valAllSymBs_iff.mpr hc_root)))
       ihave Hst' := (OwnIntermWith.reassemble_mint_env (γt := γt) (S_sym := S_sym) (S_sym' := S_sym') (inShr := Bool.false)
         hpure hid hv_lk hv_upd hfresh_Ω hvalid huniq huniq'
         hq_v hL_ext_dom hL_ℓ hL_ne hS_ℓ hS_ne
@@ -13031,7 +13015,7 @@ theorem evalRval_shrBorrow_sound {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E :
         (fun _ _ => by simp [hloc_var]) (by rw [hloc_var]; intro hh; cases hh)
         (fun _ => hρ_root hv_root_nb)) $$
         [ ] [ ] Haddr_pl Hshr_δ Hopt' Hv' Hdel Habs Hpool Hsb
-      · iapply OwnAbsList.of_shareSymRel hrel_sym hno_kp_v
+      · iapply OwnAbsList.of_shareSymRel hrel_sym
       · iintro Hsb_in; iapply (symRawShrBagOf_of_shareSymRel hrel_sym) $$ Hsb_in
       have hcl' : (S₀.Ω.set (.var p.rootVar) v_r').containsLoanShr ℓ :=
         hcl_of (LLBCSharp.State.lookup_of_update hupd)
@@ -13191,9 +13175,7 @@ theorem evalRval_sound {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E : CoPset}
     (hq_bor : ∀ ℓ q, qTargets ℓ = some q → S₀.Ω.containsBorrowShrRes ℓ)
     (hq_env : ∀ id w ℓ', S₀.Ω id = some w → w.containsBorrowShrRes ℓ' = Bool.true →
       qTargets ℓ' = none ∨ S₀.Ω.containsLoanShr ℓ')
-    (hL_ext_dom : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → S₀.Ω.containsLoan ℓ)
-    (hno_kp : ∀ A ∈ S₀.Ω.abs, ∀ ℓ_kp σ_old τ_kp,
-      LLBCSharp.AbsProj.keyPres ℓ_kp σ_old τ_kp ∈ A.projs → σ_old ∉ stateValSymBs S₀.Ω) :
+    (hL_ext_dom : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → S₀.Ω.containsLoan ℓ) :
     ⊢ AbsNestedShrAddrAgree (GF := GF) L S S₀.Ω -∗
       OwnIntermWith γt E L S S_sym uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool FracMap.empty qTargets ls_pool [] L_ext S_ext S₀.Ω S₀.ρ -∗
@@ -13203,10 +13185,10 @@ theorem evalRval_sound {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E : CoPset}
   · cases heval with
     | sharedBorrow hr hl hval hloan hup =>
       exact evalRval_shrBorrow_sound (GF := GF) (isRes := Bool.false) hr hl hval hloan hup hall huniq
-        hshr_bor henv hq_env hL_ext_dom hno_kp
+        hshr_bor henv hq_env hL_ext_dom
     | reservedBorrow hr hl hval hloan hup =>
       exact evalRval_shrBorrow_sound (GF := GF) (isRes := Bool.true) hr hl hval hloan hup hall huniq
-        hshr_bor henv hq_env hL_ext_dom hno_kp
+        hshr_bor henv hq_env hL_ext_dom
     | _ => exfalso; rcases hshr with ⟨_, h | h⟩ <;> cases h
   · have hnot : ∀ p, rv ≠ .sharedBorrow p ∧ rv ≠ .reservedBorrow p :=
       fun p => ⟨fun h => hshr ⟨p, .inl h⟩, fun h => hshr ⟨p, .inr h⟩⟩

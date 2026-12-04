@@ -1287,7 +1287,6 @@ theorem cellNew_externFnBodySound {hlc : HasLC} {st : Stuckness}
     rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hnb,
       LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false
         (by dsimp only [LLBCSharp.Ty.hasBorrows]; rw [cellSpec_hasBorrows_eq]; exact hnb)]
-    rfl
   dsimp only [cellNewSigOf] at hi_fd
   iapply (UnsafeAutomation.extern_post_plain
       (.adt (cellSpec τ) (.nat cid) (.nat pcid) vs_in) (.adt "Cell" (.nat cid))
@@ -1441,7 +1440,6 @@ theorem cellIntoInner_externFnBodySound {hlc : HasLC} {st : Stuckness}
       simp only [List.map, List.any, toSymbolicTy, LLBCSharp.Ty.hasProjTy, Bool.or_false]
       rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hnb,
         cellSpec_hasBorrows_eq, hnb]
-      rfl
     have hlen_vs' : vs_in.length = i.fd.retTy.sizeof := by
       rw [hi_fd]; simp [cellIntoInnerSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
         hsz_sym, hlen_vs]
@@ -1608,7 +1606,6 @@ theorem cellGet_externFnBodySound {hlc : HasLC} {st : Stuckness}
       rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hnb]
       dsimp only [LLBCSharp.Ty.hasBorrows]
       rw [cellSpec_hasBorrows_eq, hnb]
-      rfl
     have hsz_sym := toSymbolicTy_sizeof_eq τ
     have his_llbc := hplain_sym.to_ownPlainVal.isLLBC
     have hno_loan := hplain_sym.to_ownPlainVal.hasOuterLoan_false

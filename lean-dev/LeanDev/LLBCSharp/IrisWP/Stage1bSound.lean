@@ -261,7 +261,7 @@ theorem hasNestedMut_eq_false_of_nestedInnerRegions_nil
 
 theorem wellShapedNested2Sig_of_nestedInnerRegions_nil (fd : FunDecl)
     (hnested : fd.nestedInnerRegions = []) :
-    wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true := by
+    wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true := by
   have hni : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] := by
     have hfilt : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy =
         fd.regions.filter (fun ρ => isNestedInnerRegion fd.params fd.retTy ρ) := by
@@ -426,7 +426,7 @@ theorem stage1b_fn_body_sound_sym_flat {hlc : HasLC} {γt : LLBC.ThreadId} {st :
     obtain ⟨p, hp, rfl⟩ := List.mem_map.mp hτ
     simp [hnn_p p hp]
   have hws2_prog : ∀ fn fd_s, prog_sym.findFun? fn = some fd_s →
-      wellShapedNested2Sig fd_s.regions (fd_s.params.map Prod.snd) fd_s.retTy fd_s.paramKeyPreserving = Bool.true :=
+      wellShapedNested2Sig fd_s.regions (fd_s.params.map Prod.snd) fd_s.retTy = Bool.true :=
     fun fn fd_s hf => wellShapedNested2Sig_of_nestedInnerRegions_nil fd_s (hflat_prog fn fd_s hf).1
   have hnested_fd : (toSymbolicFunDecl fd).nestedInnerRegions = [] := by
     have h := (hflat_prog i.fnName i.fd i.hfd).1
@@ -496,35 +496,35 @@ theorem stage1b_fn_body_sound_sym_nested {hlc : HasLC} {γt : LLBC.ThreadId}
       (nestedInnerRegionsOf fd_s.regions (fd_s.params.map Prod.snd) fd_s.retTy ≠ [] →
         (fd_s.params.map Prod.snd).all Ty.noRefInRef = Bool.true))
     (hws2_prog : ∀ fn fd', prog.findFun? fn = some fd' →
-      wellShapedNested2Sig fd'.regions (fd'.params.map Prod.snd) fd'.retTy fd'.paramKeyPreserving = Bool.true)
-    {fnEnv : FnEnv Eff} {fd : LLBC.FunDecl} {f_sem : FnSem Eff}
+      wellShapedNested2Sig fd'.regions (fd'.params.map Prod.snd) fd'.retTy = Bool.true)
+    {fnEnv : FnEnv Eff} {fd : SafeFunDecl} {f_sem : FnSem Eff}
     {i : FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) prog}
-    (hi_fd : i.fd = toSymbolicFunDecl fd) (hfind_sem : fnEnv i.fnName = some f_sem)
-    (hne : (toSymbolicFunDecl fd).nestedInnerRegions ≠ [])
-    (hbc : BorrowChecksSemNested prog fnEnv (toSymbolicFunDecl fd) f_sem)
+    (hi_fd : i.fd = fd.toSymbolicFunDecl) (hfind_sem : fnEnv i.fnName = some f_sem)
+    (hne : fd.toSymbolicFunDecl.nestedInnerRegions ≠ [])
+    (hbc : BorrowChecksSemNested prog fnEnv fd.toSymbolicFunDecl f_sem)
     (hnoEmit : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
-      (toSymbolicFunDecl fd).body.noEmitBackCalls prog = Bool.true)
-    (hpure_or_noshr : (toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
+      fd.toSymbolicFunDecl.body.noEmitBackCalls prog = Bool.true)
+    (hpure_or_noshr : fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true)
-    (hret_noshr : (toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false ∨
+    (hret_noshr : fd.toSymbolicFunDecl.retTy.hasShrBorrows = Bool.false ∨
       LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true) :
     ⊢@{IProp GF}
       □ ProgFnSpecsNested γt st E prog fnEnv -∗
       funSpecPreBodyNested γt E fnEnv i -∗
       ∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
         ⌜paramBlocks.length = i.arg_pls.length ∧
-         localBlocks'.length = (PL.compileFunDecl fd).locals.length ∧
+         localBlocks'.length = (PL.compileFunDecl fd.decl).locals.length ∧
          ∀ x : PL.Var, calleeEnv x = PL.lookupVarBlock
-           ((PL.compileFunDecl fd).params.zip paramBlocks ++
-             ((PL.compileFunDecl fd).retVar, retBlock) ::
-               ((PL.compileFunDecl fd).locals.map Prod.fst).zip localBlocks') x⌝ -∗
-        (retBlock ↦sz fd.retTy.sizeof) -∗
-        (⟨retBlock, 0⟩ ↦slice List.replicate fd.retTy.sizeof PL.Cell.bot) -∗
+           ((PL.compileFunDecl fd.decl).params.zip paramBlocks ++
+             ((PL.compileFunDecl fd.decl).retVar, retBlock) ::
+               ((PL.compileFunDecl fd.decl).locals.map Prod.fst).zip localBlocks') x⌝ -∗
+        (retBlock ↦sz fd.decl.retTy.sizeof) -∗
+        (⟨retBlock, 0⟩ ↦slice List.replicate fd.decl.retTy.sizeof PL.Cell.bot) -∗
         PL.Iris.ownBlocks (paramBlocks.zip i.arg_pls ++
-          localBlocks'.zip ((PL.compileFunDecl fd).locals.map fun p => List.replicate p.2 PL.Cell.bot)) -∗
+          localBlocks'.zip ((PL.compileFunDecl fd.decl).locals.map fun p => List.replicate p.2 PL.Cell.bot)) -∗
         LLBC.Iris.LWP γt
-          (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.retTy.sizeof
-            (PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd).body))
+          (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.decl.retTy.sizeof
+            (PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd.decl).body))
           st E (funSpecPostNested γt E i) :=
   fn_body_sound_sym_nested hsub
     (stage1b_stateRel_inv GF Eff)

@@ -56,21 +56,20 @@ private theorem nestedInnerRegionsOf_eq_nestedInnerRegions (fd : LLBCSharp.FunDe
 
 theorem ExternFun.funDeclNestedSigWF_of_isFlatWF {Eff : LeanDev.ITree.Effect}
     {ef : ExternFun Eff} (hflat : ef.isFlatWF = Bool.true) :
-    funDeclNestedSigWF ef.sig.toSymbolicStub = Bool.true := by
+    funDeclNestedSigWF ef.toNested.toSymbolicStub = Bool.true := by
   have hnest : ef.sig.toSymbolicStub.nestedInnerRegions = [] :=
     ef.nestedInnerRegions_nil_of_isFlatWF hflat
   have hws2 : LLBCSharp.wellShapedNested2Sig ef.sig.toSymbolicStub.regions
-      (ef.sig.toSymbolicStub.params.map Prod.snd) ef.sig.toSymbolicStub.retTy
-      ef.sig.toSymbolicStub.paramKeyPreserving = Bool.true :=
+      (ef.sig.toSymbolicStub.params.map Prod.snd) ef.sig.toSymbolicStub.retTy = Bool.true :=
     LLBCSharp.IrisWP.wellShapedNested2Sig_of_nestedInnerRegions_nil ef.sig.toSymbolicStub hnest
   have hni_empty : (LLBCSharp.nestedInnerRegionsOf ef.sig.toSymbolicStub.regions
       (ef.sig.toSymbolicStub.params.map Prod.snd) ef.sig.toSymbolicStub.retTy).isEmpty = Bool.true := by
     rw [nestedInnerRegionsOf_eq_nestedInnerRegions, hnest]; rfl
   dsimp only [ExternFun.isFlatWF] at hflat
   simp only [Bool.and_eq_true] at hflat
-  dsimp only [funDeclNestedSigWF]
-  simp only [Bool.and_eq_true, Bool.or_eq_true]
-  exact ⟨⟨⟨⟨hflat.1.1.2, hflat.1.2⟩, hws2⟩, hflat.2⟩, Or.inl hni_empty⟩
+  dsimp only [funDeclNestedSigWF, ExternFun.toNested, ExternFunNested.toSymbolicStub]
+  simp only [List.map_nil, Bool.and_eq_true, Bool.or_eq_true]
+  exact ⟨⟨⟨⟨⟨hflat.1.1.2, hflat.1.2⟩, hws2⟩, hflat.2⟩, Or.inl hni_empty⟩, Or.inr rfl⟩
 
 theorem ExternFun.toNested_wellFormed {Eff : LeanDev.ITree.Effect} {ef : ExternFun Eff}
     (hwf : ef.WellFormed) (hflat : ef.isFlatWF = Bool.true) :
@@ -82,7 +81,7 @@ theorem ExternFun.toNested_wellFormed {Eff : LeanDev.ITree.Effect} {ef : ExternF
 /-- Build a flat `LinkedProg Eff` sharing `lp.adtEnv` and `lp.adtEnv_wf` definitionally. -/
 def LinkedProgNested.toFlatSubProg {Eff : LeanDev.ITree.Effect}
     (lp : LinkedProgNested Eff) (externs : List (ExternFun Eff))
-    (safeFuns : LLBC.Prog := lp.safeFuns)
+    (safeFuns : LLBC.Prog := lp.safeFuns.toLLBCProg)
     (safeFnEnv : LLBCSharp.FnEnv Eff := lp.fnEnv) : LinkedProg Eff :=
   { externFuns := externs
     safeFuns := safeFuns
@@ -308,13 +307,13 @@ private theorem find?_sym_extern_of_mem {Eff : LeanDev.ITree.Effect}
     {efs : List (ExternFunNested Eff)}
     (hnodup : (efs.map (fun ef => ef.sig.name)).Nodup)
     {ef : ExternFunNested Eff} (hmem : ef ∈ efs) :
-    (efs.map (fun e => e.sig.toSymbolicStub)).find? (fun d => d.name == ef.sig.name) =
-      some ef.sig.toSymbolicStub := by
+    (efs.map (·.toSymbolicStub)).find? (fun d => d.name == ef.sig.name) =
+      some ef.toSymbolicStub := by
   induction efs with
   | nil => cases hmem
   | cons hd tl ih =>
     simp only [List.map_cons, List.nodup_cons] at hnodup
-    simp only [List.map_cons, List.find?_cons, LLBC.FunSig.toSymbolicStub_name]
+    simp only [List.map_cons, List.find?_cons, ExternFunNested.toSymbolicStub_name]
     rcases List.mem_cons.mp hmem with rfl | htl
     · simp
     · have hne : hd.sig.name ≠ ef.sig.name := fun h => hnodup.1 (h ▸ List.mem_map_of_mem htl)
@@ -337,21 +336,21 @@ theorem externFnBodySound_toNested_leaf_of_mem {hlc : HasLC} {st : Stuckness}
   have hmem_pl : ef.plDecl ∈ lp.toPLProg := by
     change ef.toNested.plDecl ∈ lp.toPLProg
     exact List.mem_append_right _ (List.mem_map_of_mem hmem)
-  have hnd_all : (lp.safeFuns.map LLBC.FunDecl.name ++
+  have hnd_all : (lp.safeFuns.map (fun s => s.decl.name) ++
       lp.externFuns.map (fun e => e.sig.name)).Nodup := by
     simpa [LinkedProgNested.allSigs, List.map_append, List.map_map, Function.comp_def] using hnodup
   have hnd_ext : (lp.externFuns.map (fun e => e.sig.name)).Nodup :=
     (List.nodup_append.mp hnd_all).2.1
-  have hdisj : ∀ a ∈ lp.safeFuns.map LLBC.FunDecl.name,
+  have hdisj : ∀ a ∈ lp.safeFuns.map (fun s => s.decl.name),
       ∀ b ∈ lp.externFuns.map (fun e => e.sig.name), a ≠ b :=
     (List.nodup_append.mp hnd_all).2.2
   have hef_nest_sem : lp.fnEnv ef.sig.name = some ef.fSem :=
     lp.fnEnv_extern hnd_ext hmem
   have hef_nest_sym : lp.toSymbolicProg.findFun? ef.sig.name = some ef.sig.toSymbolicStub := by
     simp only [LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?, List.find?_append]
-    have hnone_safe : (LLBCSharp.toSymbolicProg lp.safeFuns).find? (fun d => d.name == ef.sig.name) =
+    have hnone_safe : lp.safeFuns.toSymbolicProg.find? (fun d => d.name == ef.sig.name) =
         none := by
-      have hnot_mem : ef.sig.name ∉ lp.safeFuns.map LLBC.FunDecl.name := by
+      have hnot_mem : ef.sig.name ∉ lp.safeFuns.map (fun s => s.decl.name) := by
         intro hm
         have hmem_ext : ef.sig.name ∈ lp.externFuns.map (fun e => e.sig.name) :=
           List.mem_map.mpr ⟨ef.toNested, hmem, rfl⟩
@@ -363,9 +362,9 @@ theorem externFnBodySound_toNested_leaf_of_mem {hlc : HasLC} {st : Stuckness}
       | cons d ds ih =>
         intro hnot_mem
         simp only [List.map_cons, List.mem_cons, not_or] at hnot_mem
-        have hne : (LLBCSharp.toSymbolicFunDecl d).name ≠ ef.sig.name := fun h => hnot_mem.1 h.symm
-        rw [show LLBCSharp.toSymbolicProg (d :: ds) =
-            LLBCSharp.toSymbolicFunDecl d :: LLBCSharp.toSymbolicProg ds from rfl,
+        have hne : d.toSymbolicFunDecl.name ≠ ef.sig.name := fun h => hnot_mem.1 h.symm
+        rw [show LLBCSharp.SafeProg.toSymbolicProg (d :: ds) =
+            d.toSymbolicFunDecl :: LLBCSharp.SafeProg.toSymbolicProg ds from rfl,
           List.find?_cons, beq_false_of_ne hne]
         exact ih hnot_mem.2
     rw [hnone_safe, Option.none_or]

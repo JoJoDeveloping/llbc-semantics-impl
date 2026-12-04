@@ -35,18 +35,40 @@ open _root_.Iris.ProofMode
 /-- Specification, `ITree` semantic stub (`fSem : LLBCSharp.FnSem Eff`), and low-level `PL`
     implementation (`plDecl`) of a Stage 1b external (`PL`-verified) function. -/
 structure ExternFunNested (Eff : LeanDev.ITree.Effect) where
-  sig    : LLBC.FunSig
-  plDecl : PL.FunDecl
-  fSem   : LLBCSharp.FnSem Eff
+  sig        : LLBC.FunSig
+  plDecl     : PL.FunDecl
+  fSem       : LLBCSharp.FnSem Eff
+  remSlotTys : List (LLBCSharp.RegionVar × List LLBC.Ty) := []
+
+/-- Symbolic declaration stub for a Stage 1b external function, preserving non-TCB `remSlotTys`. -/
+def ExternFunNested.toSymbolicStub {Eff : LeanDev.ITree.Effect} (ef : ExternFunNested Eff) :
+    LLBCSharp.FunDecl :=
+  { ef.sig.toSymbolicStub with
+    remSlotTys := ef.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map LLBCSharp.toSymbolicTy)) }
+
+@[simp] theorem ExternFunNested.toSymbolicStub_name {Eff : LeanDev.ITree.Effect}
+    (ef : ExternFunNested Eff) : ef.toSymbolicStub.name = ef.sig.name := rfl
+@[simp] theorem ExternFunNested.toSymbolicStub_regions {Eff : LeanDev.ITree.Effect}
+    (ef : ExternFunNested Eff) : ef.toSymbolicStub.regions = ef.sig.regions := rfl
+@[simp] theorem ExternFunNested.toSymbolicStub_params {Eff : LeanDev.ITree.Effect}
+    (ef : ExternFunNested Eff) :
+    ef.toSymbolicStub.params = ef.sig.params.map (fun (x, τ) => (x, LLBCSharp.toSymbolicTy τ)) := rfl
+@[simp] theorem ExternFunNested.toSymbolicStub_retTy {Eff : LeanDev.ITree.Effect}
+    (ef : ExternFunNested Eff) :
+    ef.toSymbolicStub.retTy = LLBCSharp.toSymbolicTy ef.sig.retTy := rfl
+@[simp] theorem ExternFunNested.toSymbolicStub_emitBack {Eff : LeanDev.ITree.Effect}
+    (ef : ExternFunNested Eff) : ef.toSymbolicStub.emitBack = ef.sig.emitBack := rfl
 
 /-- Build an `ExternFunNested Eff` directly from a Stage 1b nested Lean model
     `fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub`. -/
 def ExternFunNested.ofFnLeanNested {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
-    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) :
+    (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub)
+    (remSlotTys : List (LLBCSharp.RegionVar × List LLBC.Ty) := []) :
     ExternFunNested Eff :=
   { sig := sig
     plDecl := plDecl
-    fSem := LLBCSharp.wrapFnToSemNested sig.toSymbolicStub fLean }
+    fSem := LLBCSharp.wrapFnToSemNested sig.toSymbolicStub fLean
+    remSlotTys := remSlotTys }
 
 @[simp] theorem ExternFunNested.ofFnLeanNested_sig {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
     (plDecl : PL.FunDecl) (fLean : LLBCSharp.FnLeanNested Eff sig.toSymbolicStub) :
@@ -61,27 +83,29 @@ def ExternFunNested.ofFnLeanNested {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunS
 
 /-- Decidable Stage 1b signature well-formedness check for symbolic/external declarations:
     parameter/return regions closed under `fd.regions`, `wellShapedNested2Sig`,
-    `!hasSelfNestedMut`, and `(nestedInnerRegionsOf ≠ [] → params.all noRefInRef)`. -/
+    `!hasSelfNestedMut`, `(nestedInnerRegionsOf ≠ [] → params.all noRefInRef)`, and
+    `(nestedInnerRegionsOf = [] → remSlotTys = [])`. -/
 def funDeclNestedSigWF (fd : LLBCSharp.FunDecl) : Bool :=
   (fd.params.all fun p => p.2.allRegions.all fun ρ => fd.regions.contains ρ) &&
   (fd.retTy.allRegions.all fun ρ => fd.regions.contains ρ) &&
-  LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy
-    fd.paramKeyPreserving &&
+  LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy &&
   !LLBCSharp.hasSelfNestedMut fd.params fd.retTy &&
   ((LLBCSharp.nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty ||
-    (fd.params.map Prod.snd).all LLBCSharp.Ty.noRefInRef)
+    (fd.params.map Prod.snd).all LLBCSharp.Ty.noRefInRef) &&
+  (!(LLBCSharp.nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty ||
+    fd.remSlotTys.isEmpty)
 
 /-- Structural well-formedness: `PL` signature match (`MatchesLLBCSig`), duplicate-free regions,
     and `funDeclNestedSigWF`. -/
 def ExternFunNested.WellFormed {Eff : LeanDev.ITree.Effect} (ef : ExternFunNested Eff) : Prop :=
   ef.plDecl.MatchesLLBCSig ef.sig ∧ ef.sig.regions.Nodup ∧
-  funDeclNestedSigWF ef.sig.toSymbolicStub = Bool.true
+  funDeclNestedSigWF ef.toSymbolicStub = Bool.true
 
 /-- Stage 1b linked program combining borrow-checked safe `LLBC` functions (`safeFuns` with
     `safeFnEnv`), external `PL` functions (`externFuns`), and semantic ADT env `adtEnv`. -/
 structure LinkedProgNested (Eff : LeanDev.ITree.Effect) where
   externFuns : List (ExternFunNested Eff)
-  safeFuns   : LLBC.Prog
+  safeFuns   : LLBCSharp.SafeProg
   safeFnEnv  : LLBCSharp.FnEnv Eff
   adtEnv     : ∀ {hlc : _root_.Iris.HasLC} {GF : _root_.Iris.BundledGFunctors}
     [LLBC.Iris.LLBCBaseGS hlc GF], LLBC.Iris.SemAdtEnv hlc GF :=
@@ -94,13 +118,13 @@ structure LinkedProgNested (Eff : LeanDev.ITree.Effect) where
 namespace LinkedProgNested
 
 def toSymbolicProg {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff) : LLBCSharp.Prog :=
-  LLBCSharp.toSymbolicProg lp.safeFuns ++ lp.externFuns.map (fun ef => ef.sig.toSymbolicStub)
+  lp.safeFuns.toSymbolicProg ++ lp.externFuns.map (·.toSymbolicStub)
 
 def toPLProg {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff) : PL.Prog :=
-  PL.compileProg lp.safeFuns ++ lp.externFuns.map (·.plDecl)
+  PL.compileProg lp.safeFuns.toLLBCProg ++ lp.externFuns.map (·.plDecl)
 
 def allSigs {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff) : List LLBC.FunSig :=
-  lp.safeFuns.map LLBC.FunDecl.sig ++ lp.externFuns.map (·.sig)
+  (lp.safeFuns.map fun s => s.decl.sig) ++ lp.externFuns.map (·.sig)
 
 def findSig? {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff) (fn : LLBC.FunName) :
     Option LLBC.FunSig := lp.allSigs.find? (·.name == fn)
@@ -116,7 +140,7 @@ def fnEnv {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff) : LLBCSharp.F
     and `funDeclNestedSigWF` for all safe functions. -/
 def WellFormed {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff) : Prop :=
   (lp.allSigs.map (·.name)).Nodup ∧ (∀ ef ∈ lp.externFuns, ef.WellFormed) ∧
-  (∀ fd ∈ lp.safeFuns, funDeclNestedSigWF (LLBCSharp.toSymbolicFunDecl fd) = Bool.true)
+  (∀ fd ∈ lp.safeFuns, funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true)
 
 end LinkedProgNested
 
@@ -145,7 +169,7 @@ private theorem find?_none_of_not_mem_map {α β : Type _} [BEq β] [LawfulBEq �
 
 private theorem allSigs_map_name {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff) :
     lp.allSigs.map (·.name) =
-      lp.safeFuns.map LLBC.FunDecl.name ++ lp.externFuns.map (fun ef => ef.sig.name) := by
+      lp.safeFuns.map (fun s => s.decl.name) ++ lp.externFuns.map (fun ef => ef.sig.name) := by
   simp [LinkedProgNested.allSigs, List.map_append, List.map_map, Function.comp_def]
 
 private theorem toPLProg_nodup {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff)
@@ -153,20 +177,20 @@ private theorem toPLProg_nodup {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNest
     (hext : ∀ ef ∈ lp.externFuns, ef.plDecl.name = ef.sig.name) :
     (lp.toPLProg.map PL.FunDecl.name).Nodup := by
   have h1 : lp.toPLProg.map PL.FunDecl.name =
-      lp.safeFuns.map LLBC.FunDecl.name ++ lp.externFuns.map (fun ef => ef.plDecl.name) := by
-    simp [LinkedProgNested.toPLProg, PL.compileProg, List.map_append, List.map_map, Function.comp_def,
-      PL.compileFunDecl]
+      lp.safeFuns.map (fun s => s.decl.name) ++ lp.externFuns.map (fun ef => ef.plDecl.name) := by
+    simp [LinkedProgNested.toPLProg, LLBCSharp.SafeProg.toLLBCProg, PL.compileProg,
+      List.map_append, List.map_map, Function.comp_def, PL.compileFunDecl]
   rw [h1, List.map_congr_left (fun ef hef => hext ef hef)]
   rwa [← allSigs_map_name]
 
 private theorem find_externFun_stub {Eff : LeanDev.ITree.Effect} {efs : List (ExternFunNested Eff)}
     {fn : LLBC.FunName} {fd : LLBCSharp.FunDecl}
-    (hfind : (efs.map (fun ef => ef.sig.toSymbolicStub)).find? (fun d => d.name == fn) = some fd) :
-    ∃ ef ∈ efs, ef.sig.name = fn ∧ fd = ef.sig.toSymbolicStub := by
+    (hfind : (efs.map (·.toSymbolicStub)).find? (fun d => d.name == fn) = some fd) :
+    ∃ ef ∈ efs, ef.sig.name = fn ∧ fd = ef.toSymbolicStub := by
   induction efs with
   | nil => simp at hfind
   | cons ef rest ih =>
-    simp only [List.map_cons, List.find?_cons, LLBC.FunSig.toSymbolicStub_name] at hfind
+    simp only [List.map_cons, List.find?_cons, ExternFunNested.toSymbolicStub_name] at hfind
     cases heq : ef.sig.name == fn
     · rw [heq] at hfind; obtain ⟨ef', hm', hnm, hfd⟩ := ih hfind
       exact ⟨ef', List.mem_cons_of_mem _ hm', hnm, hfd⟩
@@ -199,15 +223,15 @@ theorem LinkedProgNested.fnEnv_extern {Eff : LeanDev.ITree.Effect} (lp : LinkedP
 
 theorem LinkedProgNested.fnEnv_safe {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff)
     (hnodup : (lp.allSigs.map (·.name)).Nodup)
-    {fd : LLBC.FunDecl} (hmem : fd ∈ lp.safeFuns) :
-    lp.fnEnv fd.name = lp.safeFnEnv fd.name := by
+    {fd : LLBCSharp.SafeFunDecl} (hmem : fd ∈ lp.safeFuns) :
+    lp.fnEnv fd.decl.name = lp.safeFnEnv fd.decl.name := by
   have hnd_all := hnodup; rw [allSigs_map_name] at hnd_all
   exact lp.fnEnv_safe_of_not_extern fun hbad =>
     (not_mem_of_nodup_append_left hnd_all hbad) (List.mem_map_of_mem hmem)
 
 private theorem mem_toPLProg_of_safe {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff)
-    {fd : LLBC.FunDecl} (hmem : fd ∈ lp.safeFuns) : PL.compileFunDecl fd ∈ lp.toPLProg :=
-  List.mem_append_left _ (List.mem_map_of_mem hmem)
+    {fd : LLBCSharp.SafeFunDecl} (hmem : fd ∈ lp.safeFuns) : PL.compileFunDecl fd.decl ∈ lp.toPLProg :=
+  List.mem_append_left _ (List.mem_map_of_mem (List.mem_map_of_mem hmem))
 
 private theorem mem_toPLProg_of_extern {Eff : LeanDev.ITree.Effect} (lp : LinkedProgNested Eff)
     {ef : ExternFunNested Eff} (hmem : ef ∈ lp.externFuns) : ef.plDecl ∈ lp.toPLProg :=
@@ -232,7 +256,7 @@ def ExternFnBodySoundNested {hlc : HasLC} (st : Stuckness) {GF : BundledGFunctor
   ∀ (γt : LLBC.ThreadId) (E : CoPset), ↑LLBC.Iris.syncN ⊆ E →
     ∀ (i : LLBCSharp.IrisWP.FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) lp.toSymbolicProg),
       i.fnName = ef.sig.name →
-      i.fd = ef.sig.toSymbolicStub →
+      i.fd = ef.toSymbolicStub →
       ⊢@{IProp GF}
         LLBC.Iris.ownPLProg lp.toPLProg -∗
         □ (∀ (γt' : LLBC.ThreadId) (E' : CoPset), ⌜↑LLBC.Iris.syncN ⊆ E'⌝ -∗
@@ -275,13 +299,20 @@ private theorem BorrowChecksSafeNested.nodup_regions {Eff : LeanDev.ITree.Effect
     exact LLBCSharp.IrisWP.InitSym.nodup_regions hinit
 
 private theorem BorrowChecksSafeNested.nodup_plCompileFunDecl {Eff : LeanDev.ITree.Effect}
-    {prog : LLBCSharp.Prog} {fnEnv : LLBCSharp.FnEnv Eff} {fd : LLBC.FunDecl}
+    {prog : LLBCSharp.Prog} {fnEnv : LLBCSharp.FnEnv Eff} {fd : LLBCSharp.SafeFunDecl}
     {fSem : LLBCSharp.FnSem Eff}
-    (h : BorrowChecksSafeNested prog fnEnv (LLBCSharp.toSymbolicFunDecl fd) fSem) :
-    ((PL.compileFunDecl fd).params ++
-      (PL.compileFunDecl fd).retVar :: (PL.compileFunDecl fd).locals.map Prod.fst).Nodup := by
-  rcases h with ⟨_, _, _, _, _, _, _, hinit, _⟩ | ⟨_, _, _, _, _, _, _, hinit, _⟩ <;>
-    exact (LLBCSharp.IrisWP.InitSym.nodup_plCompileFunDecl hinit).2.2
+    (h : BorrowChecksSafeNested prog fnEnv fd.toSymbolicFunDecl fSem) :
+    ((PL.compileFunDecl fd.decl).params ++
+      (PL.compileFunDecl fd.decl).retVar :: (PL.compileFunDecl fd.decl).locals.map Prod.fst).Nodup := by
+  have hnd_vars : (fd.toSymbolicFunDecl.retVar ::
+      (fd.toSymbolicFunDecl.params.map Prod.fst ++ fd.toSymbolicFunDecl.locals.map Prod.fst)).Nodup := by
+    rcases h with ⟨_, _, _, _, _, _, _, hinit, _⟩ | ⟨_, _, _, _, _, _, _, hinit, _⟩ <;>
+      cases hinit with
+      | mk _ _ _ _ _ _ _ hnd => exact hnd
+      | mkNested _ _ _ _ _ _ _ _ _ _ hnd => exact hnd
+  have hperm := (List.Perm.nodup_iff List.perm_middle.symm).mp hnd_vars
+  simpa [PL.compileFunDecl, PL.compileVarDecl, LLBCSharp.SafeFunDecl.toSymbolicFunDecl,
+    LLBCSharp.toSymbolicFunDecl, LLBCSharp.toSymbolicVarTy, List.map_map, Function.comp_def] using hperm
 
 /-- Hook for safe-function body soundness against `ProgFnSpecsNested`, `funSpecPreBodyNested`, and
     `funSpecPostNested` (satisfied identically by Stage 1a non-nested and Stage 1b nested bodies). -/
@@ -292,12 +323,12 @@ def SafeFnBodySoundNestedProp {hlc : HasLC} (st : Stuckness) (GF : BundledGFunct
   let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp;
   ∀ (γt : LLBC.ThreadId) (E : CoPset), ↑LLBC.Iris.syncN ⊆ E →
     (∀ fn fd_s, lp.toSymbolicProg.findFun? fn = some fd_s → fd_s.regions.Nodup) →
-    ∀ {fd : LLBC.FunDecl} {f_sem : LLBCSharp.FnSem Eff}
+    ∀ {fd : LLBCSharp.SafeFunDecl} {f_sem : LLBCSharp.FnSem Eff}
       {i : LLBCSharp.IrisWP.FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) lp.toSymbolicProg},
       fd ∈ lp.safeFuns →
-      i.fd = LLBCSharp.toSymbolicFunDecl fd →
+      i.fd = fd.toSymbolicFunDecl →
       lp.fnEnv i.fnName = some f_sem →
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem →
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem →
       ⊢@{IProp GF}
         □ @LLBCSharp.IrisWP.ProgFnSpecsNested hlc GF _ Eff { mspecs := MSpecs γt }
             γt st E lp.toSymbolicProg lp.fnEnv -∗
@@ -305,34 +336,34 @@ def SafeFnBodySoundNestedProp {hlc : HasLC} (st : Stuckness) (GF : BundledGFunct
             lp.toSymbolicProg lp.fnEnv i -∗
         ∀ (calleeEnv : PL.Iris.VarEnv) (paramBlocks localBlocks' : List PL.BlockId) (retBlock : PL.BlockId),
           ⌜paramBlocks.length = i.arg_pls.length ∧
-            localBlocks'.length = (PL.compileFunDecl fd).locals.length ∧
+            localBlocks'.length = (PL.compileFunDecl fd.decl).locals.length ∧
             (∀ x, calleeEnv x =
               PL.lookupVarBlock
-                ((PL.compileFunDecl fd).params.zip paramBlocks ++
-                  ((PL.compileFunDecl fd).retVar, retBlock) ::
-                    ((PL.compileFunDecl fd).locals.map Prod.fst).zip localBlocks') x)⌝ -∗
-          (retBlock ↦sz fd.retTy.sizeof) -∗
-          (⟨retBlock, 0⟩ ↦slice (List.replicate fd.retTy.sizeof .bot)) -∗
+                ((PL.compileFunDecl fd.decl).params.zip paramBlocks ++
+                  ((PL.compileFunDecl fd.decl).retVar, retBlock) ::
+                    ((PL.compileFunDecl fd.decl).locals.map Prod.fst).zip localBlocks') x)⌝ -∗
+          (retBlock ↦sz fd.decl.retTy.sizeof) -∗
+          (⟨retBlock, 0⟩ ↦slice (List.replicate fd.decl.retTy.sizeof .bot)) -∗
           PL.Iris.ownBlocks (paramBlocks.zip i.arg_pls ++
-            localBlocks'.zip ((PL.compileFunDecl fd).locals.map (fun p => List.replicate p.2 .bot))) -∗
+            localBlocks'.zip ((PL.compileFunDecl fd.decl).locals.map (fun p => List.replicate p.2 .bot))) -∗
           LLBC.Iris.LWP γt
-            (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.retTy.sizeof
-              (PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd).body))
+            (PL.Iris.Expr.callWrap (paramBlocks ++ localBlocks') retBlock fd.decl.retTy.sizeof
+              (PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd.decl).body))
             st E (@LLBCSharp.IrisWP.funSpecPostNested hlc GF _ Eff { mspecs := MSpecs γt }
               γt E lp.toSymbolicProg i)
 
 /-! ## 4. Whole-Program Mutual Fixpoint (`linkedProgNested_fnSpecs_quant_sound` & `linkedProgNested_fnSpecs_sound`) -/
 
-private theorem findFun?_safe_of_find?_symbolic {safeFuns : LLBC.Prog} {fn : LLBC.FunName}
+private theorem findFun?_safe_of_find?_symbolic {safeFuns : LLBCSharp.SafeProg} {fn : LLBC.FunName}
     {fd_s : LLBCSharp.FunDecl}
-    (hfind : (LLBCSharp.toSymbolicProg safeFuns).findFun? fn = some fd_s) :
-    ∃ fd ∈ safeFuns, safeFuns.findFun? fn = some fd ∧ fd_s = LLBCSharp.toSymbolicFunDecl fd := by
-  rw [LLBCSharp.toSymbolicProg_findFun?] at hfind
-  match hsf : safeFuns.findFun? fn with
+    (hfind : safeFuns.toSymbolicProg.findFun? fn = some fd_s) :
+    ∃ fd ∈ safeFuns, safeFuns.find? (fun s => s.decl.name == fn) = some fd ∧ fd_s = fd.toSymbolicFunDecl := by
+  rw [LLBCSharp.SafeProg.toSymbolicProg_findFun?] at hfind
+  match hsf : safeFuns.find? (fun s => s.decl.name == fn) with
   | none => simp [hsf] at hfind
   | some fd =>
     simp only [hsf, Option.map_some, Option.some.injEq] at hfind
-    exact ⟨fd, List.mem_of_find?_eq_some hsf, rfl, hfind.symm⟩
+    exact ⟨fd, List.mem_of_find?_eq_some hsf, hsf, hfind.symm⟩
 
 private theorem lwp_pl_call_invoke_env {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     {γt : LLBC.ThreadId} {fnName : PL.FunName} {plFd : PL.FunDecl} {argVals : List PL.PLVal}
@@ -402,8 +433,8 @@ theorem linkedProgNested_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
     (MSpecs : LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff)
     (_hnodup : (lp.allSigs.map (·.name)).Nodup)
     (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     (hsafe_sound : SafeFnBodySoundNestedProp st GF lp MSpecs)
     (hext_sound : ∀ ef ∈ lp.externFuns, ExternFnBodySoundNested st MSpecs lp ef) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp;
@@ -416,7 +447,7 @@ theorem linkedProgNested_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
   have hregions : ∀ fn fd_s, lp.toSymbolicProg.findFun? fn = some fd_s → fd_s.regions.Nodup := by
     intro fn fd_s hf
     simp only [LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?, List.find?_append] at hf
-    cases hsafe : (LLBCSharp.toSymbolicProg lp.safeFuns).find? (fun d => d.name == fn) with
+    cases hsafe : lp.safeFuns.toSymbolicProg.find? (fun d => d.name == fn) with
     | some fd_sym =>
       rw [hsafe, Option.some_or] at hf; cases hf
       obtain ⟨fd, hmem, _, rfl⟩ := findFun?_safe_of_find?_symbolic hsafe
@@ -434,25 +465,25 @@ theorem linkedProgNested_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
   iintro %i Hpre
   have hi_find := i.hfd
   simp only [LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?, List.find?_append] at hi_find
-  cases hsafe : (LLBCSharp.toSymbolicProg lp.safeFuns).find? (fun d => d.name == i.fnName) with
+  cases hsafe : lp.safeFuns.toSymbolicProg.find? (fun d => d.name == i.fnName) with
   | some fd_sym =>
     rw [hsafe, Option.some_or] at hi_find; cases hi_find
     obtain ⟨fd, hmem, _, hi_fd⟩ := findFun?_safe_of_find?_symbolic hsafe
     obtain ⟨f_sem, hfind_sem_fd, hbc_fd⟩ := hbc fd hmem
     have hi_nm : i.fd.name = i.fnName :=
       beq_iff_eq.mp (by simpa using List.find?_some i.hfd)
-    have hnm : i.fnName = fd.name := by rw [← hi_nm, hi_fd]; rfl
-    have hp_len : (PL.compileFunDecl fd).params.length = i.arg_pls.length := by
-      have h1 : (PL.compileFunDecl fd).params.length =
-          (LLBCSharp.toSymbolicFunDecl fd).params.length := by
-        simp [PL.compileFunDecl, LLBCSharp.toSymbolicFunDecl]
+    have hnm : i.fnName = fd.decl.name := by rw [← hi_nm, hi_fd]; rfl
+    have hp_len : (PL.compileFunDecl fd.decl).params.length = i.arg_pls.length := by
+      have h1 : (PL.compileFunDecl fd.decl).params.length =
+          fd.toSymbolicFunDecl.params.length := by
+        simp [PL.compileFunDecl, LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl]
       exact h1.trans (hi_fd ▸ i.hlen_pls.symm)
     have hnd_pl := hbc_fd.nodup_plCompileFunDecl
     ihave #Hfn := LLBC.Iris.ownPLProg_lookup lp.toPLProg (mem_toPLProg_of_safe lp hmem) $$ Hprog
-    have hfn_name : (PL.compileFunDecl fd).name = i.fnName := hnm.symm
-    have Hfn_rw : ((PL.compileFunDecl fd).name ↦fn PL.compileFunDecl fd) ⊢@{IProp GF}
-        (i.fnName ↦llbc_fn fd) := by rw [hfn_name]; exact .rfl
-    ihave #Hfn' : (i.fnName ↦llbc_fn fd) $$ []
+    have hfn_name : (PL.compileFunDecl fd.decl).name = i.fnName := hnm.symm
+    have Hfn_rw : ((PL.compileFunDecl fd.decl).name ↦fn PL.compileFunDecl fd.decl) ⊢@{IProp GF}
+        (i.fnName ↦llbc_fn fd.decl) := by rw [hfn_name]; exact .rfl
+    ihave #Hfn' : (i.fnName ↦llbc_fn fd.decl) $$ []
     · iapply Hfn_rw; iexact Hfn
     dsimp only [LLBCSharp.IrisWP.funSpecFnNested, LLBCSharp.IrisWP.funSpecArgsNested]
     iapply (LLBC.Iris.lwp_call_invoke hp_len hnd_pl) $$ Hfn'
@@ -465,8 +496,8 @@ theorem linkedProgNested_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
       iapply IH $$ %γt %E [//] %j
       irevert Hpre_j; unfold LLBCSharp.IrisWP.funSpecPreNested; iintro $
     have hsound := hsafe_sound γt E hsub hregions hmem hi_fd (hnm.symm ▸ hfind_sem_fd) hbc_fd
-    rw [show LLBC.Iris.toRuntimeStmt calleeEnv fd.body =
-        PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd).body from rfl]
+    rw [show LLBC.Iris.toRuntimeStmt calleeEnv fd.decl.body =
+        PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd.decl).body from rfl]
     iapply hsound $$ IH_γt [Hargs Htoks Hwp] %calleeEnv %paramBlocks %localBlocks' %retBlock
       %hframe Hret_sz Hret_sl Hblocks
     unfold LLBCSharp.IrisWP.funSpecPreBodyNested
@@ -479,7 +510,8 @@ theorem linkedProgNested_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
     obtain ⟨ef, hef_mem, hfn_eq, hi_fd⟩ := find_externFun_stub hi_find
     have hpl_match := (hext_wf ef hef_mem).1
     have hp_len : ef.plDecl.params.length = i.arg_pls.length := by
-      have hps : ef.sig.toSymbolicStub.params.length = ef.sig.params.length := by simp [LLBC.FunSig.toSymbolicStub]
+      have hps : ef.toSymbolicStub.params.length = ef.sig.params.length := by
+        simp [ExternFunNested.toSymbolicStub]
       exact hpl_match.2.1.trans (hps.symm.trans (hi_fd ▸ i.hlen_pls.symm))
     ihave #Hfn := LLBC.Iris.ownPLProg_lookup lp.toPLProg (mem_toPLProg_of_extern lp hef_mem) $$ Hprog
     have hfn_name : ef.plDecl.name = i.fnName := hpl_match.1.trans hfn_eq
@@ -511,8 +543,8 @@ theorem linkedProgNested_fnSpecs_sound {hlc : HasLC} {γt : LLBC.ThreadId} {st :
     [instM : LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
     (hnodup : (lp.allSigs.map (·.name)).Nodup)
     (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     (hsafe_sound : SafeFnBodySoundNestedProp st GF lp (fun _ => instM.mspecs))
     (hext_sound : ∀ ef ∈ lp.externFuns, ExternFnBodySoundNested st (fun _ => instM.mspecs) lp ef) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp;
@@ -535,19 +567,23 @@ private theorem funDeclNestedSigWF_spec {fd : LLBCSharp.FunDecl}
     (h : funDeclNestedSigWF fd = Bool.true) :
     (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
     (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
-    LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy
-      fd.paramKeyPreserving = Bool.true ∧
+    LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true ∧
     LLBCSharp.hasSelfNestedMut fd.params fd.retTy = Bool.false ∧
     (LLBCSharp.nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] →
-      (fd.params.map Prod.snd).all LLBCSharp.Ty.noRefInRef = Bool.true) := by
+      (fd.params.map Prod.snd).all LLBCSharp.Ty.noRefInRef = Bool.true) ∧
+    (LLBCSharp.nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy = [] →
+      fd.remSlotTys = []) := by
   simp only [funDeclNestedSigWF, Bool.and_eq_true, Bool.not_eq_true',
     Bool.or_eq_true, List.isEmpty_iff, List.all_eq_true, List.contains_iff_mem] at h
-  refine ⟨fun p hp ρ hρ => h.1.1.1.1 p hp ρ hρ,
-    fun ρ hρ => h.1.1.1.2 ρ hρ, h.1.1.2, h.1.2, fun hne => ?_⟩
-  rcases h.2 with hempty | hnr
-  · exact absurd hempty hne
-  · rw [List.all_eq_true]
-    exact hnr
+  refine ⟨fun p hp ρ hρ => h.1.1.1.1.1 p hp ρ hρ,
+    fun ρ hρ => h.1.1.1.1.2 ρ hρ, h.1.1.1.2, h.1.1.2, fun hne => ?_, fun hempty => ?_⟩
+  · rcases h.1.2 with hempty | hnr
+    · exact absurd hempty hne
+    · rw [List.all_eq_true]
+      exact hnr
+  · rcases h.2 with hne | hrem
+    · simp [hempty] at hne
+    · exact hrem
 
 private theorem flat_hasNestedMut_of_sig {fd : LLBCSharp.FunDecl}
     (hregs_p : ∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions)
@@ -575,8 +611,7 @@ private theorem BorrowChecksSafeNested.sig_facts {Eff : LeanDev.ITree.Effect}
     fd.regions.Nodup ∧
     (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) ∧
     (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) ∧
-    LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy
-      fd.paramKeyPreserving = Bool.true ∧
+    LLBCSharp.wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true ∧
     LLBCSharp.hasSelfNestedMut fd.params fd.retTy = Bool.false := by
   rcases h with ⟨_, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, _, hnested⟩ |
       ⟨_, _, _, _, _, _, _, hinit, _, _, hregs_p, hregs_r, _, _, _⟩
@@ -705,9 +740,9 @@ private theorem borrowChecksSemNested_to_borrowChecksSem_of_flat {Eff : LeanDev.
 
 private theorem linkedProgNested_progWF_and_ws2 {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
     (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hsafe_sig : ∀ fd ∈ lp.safeFuns, funDeclNestedSigWF (LLBCSharp.toSymbolicFunDecl fd) = Bool.true)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem) :
+    (hsafe_sig : ∀ fd ∈ lp.safeFuns, funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem) :
     (∀ (fn : LLBCSharp.FunName) (fd_s : LLBCSharp.FunDecl),
       lp.toSymbolicProg.findFun? fn = some fd_s →
       fd_s.regions.Nodup ∧
@@ -721,33 +756,33 @@ private theorem linkedProgNested_progWF_and_ws2 {Eff : LeanDev.ITree.Effect} {lp
     (∀ (fn : LLBCSharp.FunName) (fd_s : LLBCSharp.FunDecl),
       lp.toSymbolicProg.findFun? fn = some fd_s →
       LLBCSharp.wellShapedNested2Sig fd_s.regions (fd_s.params.map Prod.snd)
-        fd_s.retTy fd_s.paramKeyPreserving = Bool.true) := by
+        fd_s.retTy = Bool.true) := by
   have helper : ∀ (fn : LLBCSharp.FunName) (fd_s : LLBCSharp.FunDecl),
       lp.toSymbolicProg.findFun? fn = some fd_s →
       fd_s.regions.Nodup ∧
       (∀ p ∈ fd_s.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd_s.regions) ∧
       (∀ ρ ∈ fd_s.retTy.allRegions, ρ ∈ fd_s.regions) ∧
       LLBCSharp.wellShapedNested2Sig fd_s.regions (fd_s.params.map Prod.snd)
-        fd_s.retTy fd_s.paramKeyPreserving = Bool.true ∧
+        fd_s.retTy = Bool.true ∧
       LLBCSharp.hasSelfNestedMut fd_s.params fd_s.retTy = Bool.false ∧
       (LLBCSharp.nestedInnerRegionsOf fd_s.regions (fd_s.params.map Prod.snd) fd_s.retTy ≠ [] →
         (fd_s.params.map Prod.snd).all LLBCSharp.Ty.noRefInRef = Bool.true) := by
     intro fn fd_s hf
     simp only [LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?, List.find?_append] at hf
-    cases hsafe : (LLBCSharp.toSymbolicProg lp.safeFuns).find? (fun d => d.name == fn) with
+    cases hsafe : lp.safeFuns.toSymbolicProg.find? (fun d => d.name == fn) with
     | some fd_sym =>
       rw [hsafe, Option.some_or] at hf; cases hf
       obtain ⟨fd, hmem, _, rfl⟩ := findFun?_safe_of_find?_symbolic hsafe
       obtain ⟨_, _, hbc_fd⟩ := hbc fd hmem
       obtain ⟨hnd, hrp, hrr, hws2, hself⟩ := hbc_fd.sig_facts
-      have hnr := (funDeclNestedSigWF_spec (hsafe_sig fd hmem)).2.2.2.2
+      have hnr := (funDeclNestedSigWF_spec (hsafe_sig fd hmem)).2.2.2.2.1
       exact ⟨hnd, hrp, hrr, hws2, hself, hnr⟩
     | none =>
       rw [hsafe, Option.none_or] at hf
       obtain ⟨ef, hef_mem, _, rfl⟩ := find_externFun_stub hf
       obtain ⟨_, hnd, hsig⟩ := hext_wf ef hef_mem
-      obtain ⟨hrp, hrr, hws2, hself, hnr⟩ := funDeclNestedSigWF_spec hsig
-      exact ⟨by simpa [LLBC.FunSig.toSymbolicStub] using hnd, hrp, hrr, hws2, hself, hnr⟩
+      obtain ⟨hrp, hrr, hws2, hself, hnr, _⟩ := funDeclNestedSigWF_spec hsig
+      exact ⟨by simpa [ExternFunNested.toSymbolicStub] using hnd, hrp, hrr, hws2, hself, hnr⟩
   refine ⟨fun fn fd_s hf => ?_, fun fn fd_s hf => (helper fn fd_s hf).2.2.2.1⟩
   obtain ⟨hnd, hrp, hrr, _, hself, hnr⟩ := helper fn fd_s hf
   exact ⟨hnd, hrp, hrr, flat_hasNestedMut_of_sig hrp hrr hself, hnr⟩
@@ -763,37 +798,48 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
     {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
     (MSpecs : LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs GF Eff)
     (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hsafe_sig : ∀ fd ∈ lp.safeFuns, funDeclNestedSigWF (LLBCSharp.toSymbolicFunDecl fd) = Bool.true := by decide)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem) :
+    (hsafe_sig : ∀ fd ∈ lp.safeFuns, funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true := by decide)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem) :
     SafeFnBodySoundNestedProp st GF lp MSpecs := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp
-  intro γt E hsub hregions fd f_sem i _hmem hi_fd hfind_sem hbc_fd
+  intro γt E hsub hregions fd f_sem i hmem hi_fd hfind_sem hbc_fd
   obtain ⟨hprog_wf, hws2_prog⟩ := linkedProgNested_progWF_and_ws2 hext_wf hsafe_sig hbc
   let instOrig : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
-  by_cases hflat : (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions = []
+  by_cases hflat : fd.toSymbolicFunDecl.nestedInnerRegions = []
   · let instBody : LeanDev.ITree.Iris.HasMagicSpecs GF Eff :=
       { mspecs := MSpecs γt
-        pureShr := (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) }
+        pureShr := fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) }
     rw [LLBCSharp.IrisWP.progFnSpecsNested_congr_mspecs instOrig instBody rfl,
       LLBCSharp.IrisWP.funSpecPreBodyNested_congr_mspecs instOrig instBody rfl,
       show @LLBCSharp.IrisWP.funSpecPostNested hlc GF _ Eff instOrig γt E lp.toSymbolicProg i =
           @LLBCSharp.IrisWP.funSpecPostNested hlc GF _ Eff instBody γt E lp.toSymbolicProg i from
         funext fun w => LLBCSharp.IrisWP.funSpecPostNested_congr_mspecs instOrig instBody rfl γt E i w]
     letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := instBody
+    have hrem_nil_sym : fd.toSymbolicFunDecl.remSlotTys = [] := by
+      refine (funDeclNestedSigWF_spec (hsafe_sig fd hmem)).2.2.2.2.2 ?_
+      rw [LLBCSharp.IrisWP.nestedInnerRegionsOf_eq]
+      exact hflat
+    have hrem_nil : fd.remSlotTys = [] := by
+      have hm : (fd.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map LLBCSharp.toSymbolicTy))) = [] :=
+        hrem_nil_sym
+      exact List.map_eq_nil_iff.mp hm
+    have hsym_eq : fd.toSymbolicFunDecl = LLBCSharp.toSymbolicFunDecl fd.decl := by
+      simp [LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl, hrem_nil]
+    rw [hsym_eq] at hi_fd hflat hbc_fd
     have hnoEmit : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
-        (LLBCSharp.toSymbolicFunDecl fd).body.noEmitBackCalls lp.toSymbolicProg = Bool.true :=
+        (LLBCSharp.toSymbolicFunDecl fd.decl).body.noEmitBackCalls lp.toSymbolicProg = Bool.true :=
       fun hp => hbc_fd.noEmitBackCalls hp
     have hpure_or_noshr :
-        (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
+        (LLBCSharp.toSymbolicFunDecl fd.decl).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
         LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true := by
-      cases h : (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows)
+      cases h : (LLBCSharp.toSymbolicFunDecl fd.decl).params.any (fun p => p.2.hasShrBorrows)
       · exact .inl rfl
       · right
-        change (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.true
+        change fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) = Bool.true
         exact h
     have hbc_flat : LLBCSharp.BorrowChecksSem lp.toSymbolicProg lp.fnEnv
-        (LLBCSharp.toSymbolicFunDecl fd) f_sem := by
+        (LLBCSharp.toSymbolicFunDecl fd.decl) f_sem := by
       rcases hbc_fd with hsem | hnest
       · exact hsem
       · exact borrowChecksSemNested_to_borrowChecksSem_of_flat hflat hnest
@@ -802,15 +848,15 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
       (LLBCSharp.IrisWP.stage1b_stmt_inv GF Eff lp.toSymbolicProg hprog_wf)
       hregions hws2_prog hi_fd hfind_sem hflat hbc_flat hnoEmit hpure_or_noshr
   · have hbc_nest : LLBCSharp.BorrowChecksSemNested lp.toSymbolicProg lp.fnEnv
-        (LLBCSharp.toSymbolicFunDecl fd) f_sem := by
+        fd.toSymbolicFunDecl f_sem := by
       rcases hbc_fd with hsem | hnest
       · obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, hnil⟩ := hsem
         exact absurd hnil hflat
       · exact hnest
     let instBody : LeanDev.ITree.Iris.HasMagicSpecs GF Eff :=
       { mspecs := MSpecs γt
-        pureShr := (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) ||
-          (LLBCSharp.toSymbolicFunDecl fd).retTy.hasShrBorrows }
+        pureShr := fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) ||
+          fd.toSymbolicFunDecl.retTy.hasShrBorrows }
     rw [LLBCSharp.IrisWP.progFnSpecsNested_congr_mspecs instOrig instBody rfl,
       LLBCSharp.IrisWP.funSpecPreBodyNested_congr_mspecs instOrig instBody rfl,
       show @LLBCSharp.IrisWP.funSpecPostNested hlc GF _ Eff instOrig γt E lp.toSymbolicProg i =
@@ -818,25 +864,25 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
         funext fun w => LLBCSharp.IrisWP.funSpecPostNested_congr_mspecs instOrig instBody rfl γt E i w]
     letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := instBody
     have hnoEmit : LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true →
-        (LLBCSharp.toSymbolicFunDecl fd).body.noEmitBackCalls lp.toSymbolicProg = Bool.true := by
+        fd.toSymbolicFunDecl.body.noEmitBackCalls lp.toSymbolicProg = Bool.true := by
       obtain ⟨_, _, _, _, _, _, _, _, _, _, _, _, _, _, hshr⟩ := hbc_nest
       exact fun hp => hshr hp
     have hpure_or_noshr :
-        (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
+        fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) = Bool.false ∨
         LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true := by
-      cases h : (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows)
+      cases h : fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows)
       · exact .inl rfl
       · right
-        change ((LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) ||
-          (LLBCSharp.toSymbolicFunDecl fd).retTy.hasShrBorrows) = Bool.true
+        change (fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) ||
+          fd.toSymbolicFunDecl.retTy.hasShrBorrows) = Bool.true
         rw [h]
-    have hret_noshr : (LLBCSharp.toSymbolicFunDecl fd).retTy.hasShrBorrows = Bool.false ∨
+    have hret_noshr : fd.toSymbolicFunDecl.retTy.hasShrBorrows = Bool.false ∨
         LeanDev.ITree.Iris.pureShrM GF Eff = Bool.true := by
-      cases h : (LLBCSharp.toSymbolicFunDecl fd).retTy.hasShrBorrows
+      cases h : fd.toSymbolicFunDecl.retTy.hasShrBorrows
       · exact .inl rfl
       · right
-        change ((LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) ||
-          (LLBCSharp.toSymbolicFunDecl fd).retTy.hasShrBorrows) = Bool.true
+        change (fd.toSymbolicFunDecl.params.any (fun p => p.2.hasShrBorrows) ||
+          fd.toSymbolicFunDecl.retTy.hasShrBorrows) = Bool.true
         rw [h]; exact Bool.or_true _
     exact LLBCSharp.IrisWP.stage1b_fn_body_sound_sym_nested hsub
       hprog_wf hws2_prog hi_fd hfind_sem hflat hbc_nest hnoEmit
@@ -844,17 +890,17 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
 
 /-! ## 5. Closed Entry-Point Transfer & Plain-Return Specialization -/
 
-private theorem findFun?_of_mem_of_nodup {prog : LLBC.Prog}
-    (hnodup : (prog.map LLBC.FunDecl.name).Nodup) {fd : LLBC.FunDecl} (hmem : fd ∈ prog) :
-    prog.findFun? fd.name = some fd := by
+private theorem findSafe?_of_mem_of_nodup {prog : LLBCSharp.SafeProg}
+    (hnodup : (prog.map fun s => s.decl.name).Nodup) {fd : LLBCSharp.SafeFunDecl} (hmem : fd ∈ prog) :
+    prog.find? (fun s => s.decl.name == fd.decl.name) = some fd := by
   induction prog with
   | nil => cases hmem
   | cons d ds ih =>
     simp only [List.map_cons, List.nodup_cons] at hnodup
     rcases List.mem_cons.mp hmem with rfl | htl
-    · simp [LLBC.Prog.findFun?]
-    · have hne : d.name ≠ fd.name := fun heq => hnodup.1 (heq ▸ List.mem_map_of_mem htl)
-      simp only [LLBC.Prog.findFun?, List.find?_cons, beq_false_of_ne hne]
+    · simp
+    · have hne : d.decl.name ≠ fd.decl.name := fun heq => hnodup.1 (heq ▸ List.mem_map_of_mem htl)
+      simp only [List.find?_cons, beq_false_of_ne hne]
       exact ih hnodup.2 htl
 
 private theorem findSig?_cases {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
@@ -862,54 +908,53 @@ private theorem findSig?_cases {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNest
     (hnodup : (lp.allSigs.map (·.name)).Nodup)
     (hfind : lp.findSig? fn = some sig) :
     sig.name = fn ∧
-    ((∃ fd ∈ lp.safeFuns, lp.safeFuns.findFun? fn = some fd ∧ fd.sig = sig) ∨
+    ((∃ fd ∈ lp.safeFuns, lp.safeFuns.find? (fun s => s.decl.name == fn) = some fd ∧ fd.decl.sig = sig) ∨
      (∃ ef ∈ lp.externFuns, ef.sig = sig)) := by
   have hmem := List.mem_of_find?_eq_some hfind
   have hnm : sig.name = fn := beq_iff_eq.mp (by simpa using List.find?_some hfind)
   refine ⟨hnm, ?_⟩
   simp only [LinkedProgNested.allSigs, List.mem_append, List.mem_map] at hmem
   rcases hmem with ⟨fd, hfd_mem, rfl⟩ | ⟨ef, hef_mem, rfl⟩
-  · have hnd_safe : (lp.safeFuns.map LLBC.FunDecl.name).Nodup := by
+  · have hnd_safe : (lp.safeFuns.map fun s => s.decl.name).Nodup := by
       rw [allSigs_map_name] at hnodup
       exact (List.nodup_append.mp hnodup).1
-    exact .inl ⟨fd, hfd_mem, hnm ▸ findFun?_of_mem_of_nodup hnd_safe hfd_mem, rfl⟩
+    exact .inl ⟨fd, hfd_mem, hnm ▸ findSafe?_of_mem_of_nodup hnd_safe hfd_mem, rfl⟩
   · exact .inr ⟨ef, hef_mem, rfl⟩
 
 private theorem findFun?_toSymbolicProg_of_safe {Eff : LeanDev.ITree.Effect}
-    {lp : LinkedProgNested Eff} {fn : LLBC.FunName} {fd : LLBC.FunDecl}
-    (hfind : lp.safeFuns.findFun? fn = some fd) :
-    lp.toSymbolicProg.findFun? fn = some (LLBCSharp.toSymbolicFunDecl fd) := by
+    {lp : LinkedProgNested Eff} {fn : LLBC.FunName} {fd : LLBCSharp.SafeFunDecl}
+    (hfind : lp.safeFuns.find? (fun s => s.decl.name == fn) = some fd) :
+    lp.toSymbolicProg.findFun? fn = some fd.toSymbolicFunDecl := by
   simp only [LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?, List.find?_append]
-  have hs : (LLBCSharp.toSymbolicProg lp.safeFuns).findFun? fn =
-      some (LLBCSharp.toSymbolicFunDecl fd) := by
-    rw [LLBCSharp.toSymbolicProg_findFun?, hfind]; rfl
-  change ((LLBCSharp.toSymbolicProg lp.safeFuns).findFun? fn).or _ = _
+  have hs : lp.safeFuns.toSymbolicProg.findFun? fn = some fd.toSymbolicFunDecl := by
+    rw [LLBCSharp.SafeProg.toSymbolicProg_findFun?, hfind]; rfl
+  change (lp.safeFuns.toSymbolicProg.findFun? fn).or _ = _
   rw [hs]; rfl
 
 private theorem findFun?_toSymbolicProg_of_extern {Eff : LeanDev.ITree.Effect}
     {lp : LinkedProgNested Eff} (hnodup : (lp.allSigs.map (·.name)).Nodup)
     {ef : ExternFunNested Eff} (hmem : ef ∈ lp.externFuns) :
-    lp.toSymbolicProg.findFun? ef.sig.name = some ef.sig.toSymbolicStub := by
+    lp.toSymbolicProg.findFun? ef.sig.name = some ef.toSymbolicStub := by
   have hnd_all := hnodup
   rw [allSigs_map_name] at hnd_all
-  have hnot_safe : ef.sig.name ∉ lp.safeFuns.map LLBC.FunDecl.name :=
+  have hnot_safe : ef.sig.name ∉ lp.safeFuns.map (fun s => s.decl.name) :=
     not_mem_of_nodup_append_left hnd_all (List.mem_map_of_mem hmem)
   have hsafe_none :
-      (LLBCSharp.toSymbolicProg lp.safeFuns).find? (fun d => d.name == ef.sig.name) = none := by
+      lp.safeFuns.toSymbolicProg.find? (fun d => d.name == ef.sig.name) = none := by
     refine find?_none_of_not_mem_map (f := LLBCSharp.FunDecl.name) ?_
-    simpa [LLBCSharp.toSymbolicProg, List.map_map, Function.comp_def,
-      LLBCSharp.toSymbolicFunDecl] using hnot_safe
+    simpa [LLBCSharp.SafeProg.toSymbolicProg, List.map_map, Function.comp_def,
+      LLBCSharp.SafeFunDecl.toSymbolicFunDecl_name] using hnot_safe
   simp only [LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?, List.find?_append,
     hsafe_none, Option.none_or]
   have go : ∀ {efs : List (ExternFunNested Eff)},
       (efs.map (fun e => e.sig.name)).Nodup → ef ∈ efs →
-      (efs.map (fun e => e.sig.toSymbolicStub)).find? (fun d => d.name == ef.sig.name) =
-        some ef.sig.toSymbolicStub := by
+      (efs.map (·.toSymbolicStub)).find? (fun d => d.name == ef.sig.name) =
+        some ef.toSymbolicStub := by
     intro efs hnd hm; induction efs with
     | nil => nomatch hm
     | cons hd tl ih =>
       simp only [List.map_cons, List.nodup_cons] at hnd
-      simp only [List.map_cons, List.find?_cons, LLBC.FunSig.toSymbolicStub_name]
+      simp only [List.map_cons, List.find?_cons, ExternFunNested.toSymbolicStub_name]
       rcases List.mem_cons.mp hm with rfl | htl
       · simp
       · have hne : hd.sig.name ≠ ef.sig.name := fun heq => hnd.1 (heq ▸ List.mem_map_of_mem htl)
@@ -970,8 +1015,8 @@ theorem linkedProgNested_itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadI
     {lp : LinkedProgNested Eff}
     (hnodup : (lp.allSigs.map (·.name)).Nodup)
     (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     (hsafe_sound : SafeFnBodySoundNestedProp st GF lp MSpecs)
     (hext_sound : ∀ ef ∈ lp.externFuns, ExternFnBodySoundNested st MSpecs lp ef)
     {sig : LLBC.FunSig} (hfind_sig : lp.findSig? sig.name = some sig)
@@ -979,7 +1024,7 @@ theorem linkedProgNested_itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadI
     (hws : !(LLBCSharp.nestedInnerRegionsOf sig.regions []
         (LLBCSharp.toSymbolicTy sig.retTy)).isEmpty = Bool.true →
       LLBCSharp.wellShapedNested2Sig sig.regions []
-        (LLBCSharp.toSymbolicTy sig.retTy) sig.paramKeyPreserving = Bool.true)
+        (LLBCSharp.toSymbolicTy sig.retTy) = Bool.true)
     {f_sem : LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
     (Φ_panic : IProp GF) (Ψ : LLBCSharp.FnRetData Eff → IProp GF) :
     let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp;
@@ -1011,22 +1056,21 @@ theorem linkedProgNested_itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadI
       fd_sym.params = [] ∧
       fd_sym.regions = sig.regions ∧
       fd_sym.retTy = LLBCSharp.toSymbolicTy sig.retTy ∧
-      fd_sym.emitBack = sig.emitBack ∧
-      fd_sym.paramKeyPreserving = sig.paramKeyPreserving := by
+      fd_sym.emitBack = sig.emitBack := by
     rcases hcases with ⟨fd, _, hfind_safe, hsig_eq⟩ | ⟨ef, hef_mem, hef_eq⟩
-    · have h1 : fd.params = [] := by simpa using (congrArg LLBC.FunSig.params hsig_eq).trans hparams
-      have h2 : fd.regions = sig.regions := by simpa using congrArg LLBC.FunSig.regions hsig_eq
-      have h3 : fd.retTy = sig.retTy := by simpa using congrArg LLBC.FunSig.retTy hsig_eq
-      refine ⟨LLBCSharp.toSymbolicFunDecl fd, findFun?_toSymbolicProg_of_safe hfind_safe,
-        by simp [LLBCSharp.toSymbolicFunDecl, h1],
-        by simp [LLBCSharp.toSymbolicFunDecl, h2],
-        by simp [LLBCSharp.toSymbolicFunDecl, h3],
-        by simpa [LLBCSharp.toSymbolicFunDecl] using congrArg LLBC.FunSig.emitBack hsig_eq,
-        by simpa [LLBCSharp.toSymbolicFunDecl] using congrArg LLBC.FunSig.paramKeyPreserving hsig_eq⟩
+    · have h1 : fd.decl.params = [] := by simpa using (congrArg LLBC.FunSig.params hsig_eq).trans hparams
+      have h2 : fd.decl.regions = sig.regions := by simpa using congrArg LLBC.FunSig.regions hsig_eq
+      have h3 : fd.decl.retTy = sig.retTy := by simpa using congrArg LLBC.FunSig.retTy hsig_eq
+      refine ⟨fd.toSymbolicFunDecl, findFun?_toSymbolicProg_of_safe hfind_safe,
+        by simp [LLBCSharp.SafeFunDecl.toSymbolicFunDecl_params, h1],
+        by simp [LLBCSharp.SafeFunDecl.toSymbolicFunDecl_regions, h2],
+        by simp [LLBCSharp.SafeFunDecl.toSymbolicFunDecl_retTy, h3],
+        by simpa [LLBCSharp.SafeFunDecl.toSymbolicFunDecl, LLBCSharp.toSymbolicFunDecl] using
+          congrArg LLBC.FunSig.emitBack hsig_eq⟩
     · rw [← hef_eq] at hparams ⊢
-      refine ⟨ef.sig.toSymbolicStub, findFun?_toSymbolicProg_of_extern hnodup hef_mem,
-        by simp [LLBC.FunSig.toSymbolicStub, hparams], rfl, rfl, rfl, rfl⟩
-  obtain ⟨fd_sym, hfd_sym, hfd_params, hfd_regions, hfd_retTy, hfd_emitBack, hfd_kp⟩ := hex_sym
+      refine ⟨ef.toSymbolicStub, findFun?_toSymbolicProg_of_extern hnodup hef_mem,
+        by simp [ExternFunNested.toSymbolicStub, hparams], rfl, rfl, rfl⟩
+  obtain ⟨fd_sym, hfd_sym, hfd_params, hfd_regions, hfd_retTy, hfd_emitBack⟩ := hex_sym
   let idx : LLBCSharp.IrisWP.FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) lp.toSymbolicProg :=
     { fnName := sig.name
       fd := fd_sym
@@ -1046,7 +1090,7 @@ theorem linkedProgNested_itree_wpWith_to_pl_wp {hlc : HasLC} {γt : LLBC.ThreadI
   · unfold LLBCSharp.IrisWP.funSpecPreNested
     iexists f_sem
     isplitl []
-    · ipureintro; dsimp only [idx]; rw [hfd_params, hfd_regions, hfd_retTy, hfd_kp]
+    · ipureintro; dsimp only [idx]; rw [hfd_params, hfd_regions, hfd_retTy]
       exact ⟨hfind_sem, rfl, rfl, fun hne => hws hne, .nil, .nil⟩
     isplitl []
     · dsimp only [idx]; simp only [List.zip_nil_left]
@@ -1103,8 +1147,8 @@ theorem linkedProgNested_itree_wpWith_to_pl_wp_plain {hlc : HasLC} {γt : LLBC.T
     {lp : LinkedProgNested Eff}
     (hnodup : (lp.allSigs.map (·.name)).Nodup)
     (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     (hsafe_sound : SafeFnBodySoundNestedProp st GF lp MSpecs)
     (hext_sound : ∀ ef ∈ lp.externFuns, ExternFnBodySoundNested st MSpecs lp ef)
     {sig : LLBC.FunSig} (hfind_sig : lp.findSig? sig.name = some sig)
@@ -1127,7 +1171,7 @@ theorem linkedProgNested_itree_wpWith_to_pl_wp_plain {hlc : HasLC} {γt : LLBC.T
       !(LLBCSharp.nestedInnerRegionsOf sig.regions []
           (LLBCSharp.toSymbolicTy sig.retTy)).isEmpty = Bool.true →
         LLBCSharp.wellShapedNested2Sig sig.regions []
-          (LLBCSharp.toSymbolicTy sig.retTy) sig.paramKeyPreserving = Bool.true := by
+          (LLBCSharp.toSymbolicTy sig.retTy) = Bool.true := by
     intro hne
     rw [nestedInnerRegionsOf_nil_of_hasBorrows_false sig.regions hnb] at hne
     simp at hne
@@ -1224,13 +1268,13 @@ theorem pl_safe_of_linkedProgNested_wp_gen
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGpreS .hasLC GF]
     {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
     (hnodup : (lp.allSigs.map (·.name)).Nodup) (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     {sig : LLBC.FunSig} (hfind_sig : lp.findSig? sig.name = some sig) (hparams : sig.params = [])
     (hws : !(LLBCSharp.nestedInnerRegionsOf sig.regions []
         (LLBCSharp.toSymbolicTy sig.retTy)).isEmpty = Bool.true →
       LLBCSharp.wellShapedNested2Sig sig.regions []
-        (LLBCSharp.toSymbolicTy sig.retTy) sig.paramKeyPreserving = Bool.true := by decide)
+        (LLBCSharp.toSymbolicTy sig.retTy) = Bool.true := by decide)
     {f_sem : LLBCSharp.FnSem Eff} (hfind_sem : lp.fnEnv sig.name = some f_sem)
     (φ_panic : Prop) (φ : LLBCSharp.FnRetData Eff → Prop)
     (Hinit : ∀ [LLBC.Iris.LLBCBaseGS .hasLC GF] (γt : LLBC.ThreadId),
@@ -1261,8 +1305,8 @@ theorem pl_safe_of_linkedProgNested_wp_plain_gen
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGpreS .hasLC GF]
     {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
     (hnodup : (lp.allSigs.map (·.name)).Nodup) (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     {sig : LLBC.FunSig} (hfind_sig : lp.findSig? sig.name = some sig)
     (hparams : sig.params = [] := by rfl)
     (hnb : (LLBCSharp.toSymbolicTy sig.retTy).hasBorrows = Bool.false := by rfl)
@@ -1292,8 +1336,8 @@ theorem pl_adequate_lit_of_linkedProgNested_wp_gen
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGpreS .hasLC GF]
     {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
     (hnodup : (lp.allSigs.map (·.name)).Nodup) (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     {sig : LLBC.FunSig} (l : LLBC.Lit) (hfind_sig : lp.findSig? sig.name = some sig)
     (hparams : sig.params = [] := by rfl)
     (hnb : (LLBCSharp.toSymbolicTy sig.retTy).hasBorrows = Bool.false := by rfl)
@@ -1318,8 +1362,8 @@ private theorem pl_adequate_type_lit_of_linkedProgNested_itree_wp
     {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
     (hnodup : (lp.allSigs.map (·.name)).Nodup)
     (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     (MSpecs : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
       let _ : LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS := lpNestedGS lp;
       LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs LLBC.Iris.LLBCS Eff)
@@ -1357,8 +1401,8 @@ private theorem pl_adequate_type_lit_of_linkedProgNested_itree_wp
 /-- End-to-end `LLBCS` `.NotStuck` adequacy for an `int`-returning entry point in `LinkedProgNested Eff`. -/
 theorem pl_adequate_int_of_linkedProgNested_itree_wp {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
     (hnodup : (lp.allSigs.map (·.name)).Nodup) (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     (MSpecs : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
       let _ : LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS := lpNestedGS lp;
       LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs LLBC.Iris.LLBCS Eff)
@@ -1382,8 +1426,8 @@ theorem pl_adequate_int_of_linkedProgNested_itree_wp {Eff : LeanDev.ITree.Effect
 /-- End-to-end `LLBCS` `.NotStuck` adequacy for a `()`-returning entry point in `LinkedProgNested Eff`. -/
 theorem pl_adequate_unit_of_linkedProgNested_itree_wp {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}
     (hnodup : (lp.allSigs.map (·.name)).Nodup) (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     (MSpecs : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
       let _ : LLBC.Iris.LLBCGS .hasLC LLBC.Iris.LLBCS := lpNestedGS lp;
       LLBC.ThreadId → LeanDev.ITree.Iris.MagicSpecs LLBC.Iris.LLBCS Eff)
@@ -1407,8 +1451,8 @@ theorem pl_adequate_unit_of_linkedProgNested_itree_wp {Eff : LeanDev.ITree.Effec
 /-- Magic-free `LLBCS` (`Eff := EmptyE`) `.NotStuck` adequacy for an `int`-returning entry point. -/
 theorem pl_adequate_int_of_linkedProgNested_pure_itree_wp {lp : LinkedProgNested LeanDev.ITree.EmptyE}
     (hnodup : (lp.allSigs.map (·.name)).Nodup) (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     (hsafe_sound : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS], SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS lp
       (fun _ => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)))
     (hext_sound : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS], ∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck
@@ -1429,8 +1473,8 @@ theorem pl_adequate_int_of_linkedProgNested_pure_itree_wp {lp : LinkedProgNested
 /-- Magic-free `LLBCS` (`Eff := EmptyE`) `.NotStuck` adequacy for a `()`-returning entry point. -/
 theorem pl_adequate_unit_of_linkedProgNested_pure_itree_wp {lp : LinkedProgNested LeanDev.ITree.EmptyE}
     (hnodup : (lp.allSigs.map (·.name)).Nodup) (hext_wf : ∀ ef ∈ lp.externFuns, ef.WellFormed)
-    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.name = some f_sem ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
+    (hbc : ∀ fd ∈ lp.safeFuns, ∃ f_sem, lp.fnEnv fd.decl.name = some f_sem ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv fd.toSymbolicFunDecl f_sem)
     (hsafe_sound : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS], SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS lp
       (fun _ => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)))
     (hext_sound : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS], ∀ ef ∈ lp.externFuns, ExternFnBodySoundNested .NotStuck
@@ -1450,25 +1494,26 @@ theorem pl_adequate_unit_of_linkedProgNested_pure_itree_wp {lp : LinkedProgNeste
 
 /-- Pure-safe (`externFuns = []`) Stage 1b `.NotStuck` adequacy for an `int`-returning entry point. -/
 theorem pl_adequate_int_of_borrowChecksNested_itree_wp
-    {prog : LLBC.Prog} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE} {fd : LLBC.FunDecl} (n : Int)
+    {prog : LLBCSharp.SafeProg} {fnEnv : LLBCSharp.FnEnv LeanDev.ITree.EmptyE}
+    {fd : LLBCSharp.SafeFunDecl} (n : Int)
     (f_main : Unit → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ LeanDev.ITree.EmptyE) Int)
-    (hnodup : (prog.map LLBC.FunDecl.name).Nodup)
-    (hbc : ∀ d ∈ prog, ∃ f_sem, fnEnv d.name = some f_sem ∧
-      BorrowChecksSafeNested (LLBCSharp.toSymbolicProg prog) fnEnv (LLBCSharp.toSymbolicFunDecl d) f_sem)
+    (hnodup : (prog.map fun s => s.decl.name).Nodup)
+    (hbc : ∀ d ∈ prog, ∃ f_sem, fnEnv d.decl.name = some f_sem ∧
+      BorrowChecksSafeNested prog.toSymbolicProg fnEnv d.toSymbolicFunDecl f_sem)
     (hsafe_sound :
       let lp : LinkedProgNested LeanDev.ITree.EmptyE := { externFuns := [], safeFuns := prog, safeFnEnv := fnEnv };
       ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS], SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS lp
         (fun _ => LeanDev.ITree.Iris.MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)))
-    (hmem : fd ∈ prog) (hparams : fd.params = [] := by rfl) (hret : fd.retTy = .int := by rfl)
-    {f_sem : LLBCSharp.FnSem LeanDev.ITree.EmptyE} (hfind_sem : fnEnv fd.name = some f_sem)
+    (hmem : fd ∈ prog) (hparams : fd.decl.params = [] := by rfl) (hret : fd.decl.retTy = .int := by rfl)
+    {f_sem : LLBCSharp.FnSem LeanDev.ITree.EmptyE} (hfind_sem : fnEnv fd.decl.name = some f_sem)
     (hsem_eq : f_sem [] = LeanDev.ITree.ITree.bind (f_main ()) (fun m => .ret (.lit (.int m), [])))
     (hwp : ∀ [_root_.Iris.InvGS_gen .hasLC LLBC.Iris.LLBCS],
       ⊢@{IProp LLBC.Iris.LLBCS} LeanDev.ITree.Iris.wpPure ⊤ (f_main ()) (fun r => iprop(⌜r = n⌝))) :
-    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.name [])
-      (initPLProgRtState (PL.compileProg prog)) (fun v _ => v = .val [.lit (.int n)]) := by
+    _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call fd.decl.name [])
+      (initPLProgRtState (PL.compileProg prog.toLLBCProg)) (fun v _ => v = .val [.lit (.int n)]) := by
   let lp : LinkedProgNested LeanDev.ITree.EmptyE := { externFuns := [], safeFuns := prog, safeFnEnv := fnEnv }
   have hnodup_lp : (lp.allSigs.map (·.name)).Nodup := by simpa [lp, allSigs_map_name] using hnodup
-  have hfind_sig : lp.findSig? fd.sig.name = some fd.sig := by
+  have hfind_sig : lp.findSig? fd.decl.sig.name = some fd.decl.sig := by
     simp only [LinkedProgNested.findSig?, LinkedProgNested.allSigs, lp]
     clear hnodup_lp hbc hsafe_sound hfind_sem hsem_eq hwp hparams hret
     induction prog with
@@ -1477,14 +1522,15 @@ theorem pl_adequate_int_of_borrowChecksNested_itree_wp
       simp only [List.map_cons, List.nodup_cons, List.cons_append, List.find?_cons, LLBC.FunDecl.sig_name] at hnodup ⊢
       rcases List.mem_cons.mp hmem with rfl | htl
       · simp
-      · have hne : d.name ≠ fd.name := fun heq => hnodup.1 (heq ▸ List.mem_map_of_mem htl)
+      · have hne : d.decl.name ≠ fd.decl.name := fun heq => hnodup.1 (heq ▸ List.mem_map_of_mem htl)
         simp only [beq_false_of_ne hne]; exact ih hnodup.2 htl
-  have hbc_lp : ∀ d ∈ lp.safeFuns, ∃ f_s, lp.fnEnv d.name = some f_s ∧
-      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl d) f_s := by
+  have hbc_lp : ∀ d ∈ lp.safeFuns, ∃ f_s, lp.fnEnv d.decl.name = some f_s ∧
+      BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv d.toSymbolicFunDecl f_s := by
     have hfn_eq : lp.fnEnv = fnEnv := rfl
-    have hsym_eq : lp.toSymbolicProg = LLBCSharp.toSymbolicProg prog := by simp [lp, LinkedProgNested.toSymbolicProg]
+    have hsym_eq : lp.toSymbolicProg = prog.toSymbolicProg := by simp [lp, LinkedProgNested.toSymbolicProg]
     rw [hfn_eq, hsym_eq]; exact hbc
-  rw [show initPLProgRtState (PL.compileProg prog) = initPLProgRtState lp.toPLProg by simp [lp, LinkedProgNested.toPLProg]]
+  rw [show initPLProgRtState (PL.compileProg prog.toLLBCProg) = initPLProgRtState lp.toPLProg by
+    simp [lp, LinkedProgNested.toPLProg]]
   exact pl_adequate_int_of_linkedProgNested_pure_itree_wp hnodup_lp (fun _ h => nomatch h) hbc_lp
     hsafe_sound (fun _ h => nomatch h) n hfind_sig hparams
     (by simp [hret, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]) f_main hfind_sem hsem_eq hwp

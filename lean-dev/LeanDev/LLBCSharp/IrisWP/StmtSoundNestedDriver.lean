@@ -402,8 +402,8 @@ private theorem stateProjWF_of_evalOp_noSymB_drv {m : SymMode} {Ω Ω' : State}
     have hna := ResolvePlace.insideAbs_false_of_ne_imm hr (by decide)
     obtain ⟨id₀, v_r, v_r', _, hid, hvl, hvu, rfl⟩ :=
       id_lookup_update_of_insideAbs_false hna hl hu
-    obtain ⟨hsb_r, hany_r, hty_r, hty_r_bwd⟩ := val_lookup_update_bot_sym_props v_r hvl hvu
-    refine StateProjWF.of_projs_preserved hproj (by rfl) hproj.inSlotNodup hproj.outSlotNodup ?_ ?_ ?_
+    obtain ⟨hsb_r, _, hty_r, hty_r_bwd⟩ := val_lookup_update_bot_sym_props v_r hvl hvu
+    refine StateProjWF.of_projs_preserved hproj (by rfl) hproj.inSlotNodup hproj.outSlotNodup ?_ ?_
     · intro σ hm
       rcases mem_stateValSymBs_iff.mp hm with ⟨id', w', hg', hc'⟩ | ⟨A, hA, w', hw', hc'⟩
       · rw [State.set_apply] at hg'; split at hg'
@@ -411,14 +411,6 @@ private theorem stateProjWF_of_evalOp_noSymB_drv {m : SymMode} {Ω Ω' : State}
           exact mem_stateValSymBs_iff.mpr (.inl ⟨id₀, v_r, hid, hsb_r σ hc'⟩)
         · exact mem_stateValSymBs_iff.mpr (.inl ⟨id', w', hg', hc'⟩)
       · exact mem_stateValSymBs_iff.mpr (.inr ⟨A, hA, w', hw', hc'⟩)
-    · intro σ τ hca
-      left
-      rcases hca with ⟨id', w', hg', hc'⟩ | ⟨A, hA, w', hw', hc'⟩
-      · rw [State.set_apply] at hg'; split at hg'
-        · rename_i heq; rw [beq_iff_eq] at heq; subst id'; cases hg'
-          exact .inl ⟨id₀, v_r, hid, hany_r σ τ hc'⟩
-        · exact .inl ⟨id', w', hg', hc'⟩
-      · exact .inr ⟨A, hA, w', hw', hc'⟩
     · intro σ τ; constructor
       · rintro (⟨id', w', hg', hc'⟩ | ⟨A, hA, w', hw', hc'⟩)
         · rw [State.set_apply] at hg'; split at hg'
@@ -551,7 +543,7 @@ private theorem stateProjWF_of_substSym_plain_drv {Ω : State} {σ : SymId} {w :
     (hw_sbt : ∀ s t, valContainsSymBWithTy w s t = Bool.false)
     (hw_mut : w.activeLoansMutData = []) (hw_bor : w.activeBorrowsMutData = [])
     (hty_abs : ∀ A ∈ Ω.abs, ∀ u ∈ A.vals, ValHasSymTy σ w.ty u)
-    (hw_fr : ∀ σ' τ', valContainsAnySymWithTy w σ' τ' = Bool.true → Ω.FreshSym σ') :
+    (_hw_fr : ∀ σ' τ', valContainsAnySymWithTy w σ' τ' = Bool.true → Ω.FreshSym σ') :
     StateProjWF (Ω.substSym σ w) := by
   have hns_env : ∀ id v, Ω id = some v → σ ∉ valAllSymBs v := fun id v hget hm =>
     hnsymB (List.mem_append_left _ (List.mem_flatMap.mpr
@@ -572,7 +564,7 @@ private theorem stateProjWF_of_substSym_plain_drv {Ω : State} {σ : SymId} {w :
       have iht := ih (fun v hv => hty v (.tail _ hv)) (fun v hv => hns v (.tail _ hv))
       exact ⟨by simp only [List.map_cons, List.flatMap_cons, hp.1, iht.1],
              by simp only [List.map_cons, List.flatMap_cons, hp.2, iht.2]⟩
-  refine StateProjWF.of_projs_preserved hproj ?_ ?_ ?_ ?_ ?_ ?_
+  refine StateProjWF.of_projs_preserved hproj ?_ ?_ ?_ ?_ ?_
   · simp [State.substSym, RegionAbs.substSym, List.map_map, Function.comp_def]
   · intro A' hA'; obtain ⟨A, hA, rfl⟩ := State.mem_substSym_abs.mp hA'
     have hnd := hproj.inSlotNodup A hA
@@ -598,26 +590,6 @@ private theorem stateProjWF_of_substSym_plain_drv {Ω : State} {σ : SymId} {w :
       obtain ⟨v, hv, rfl⟩ := hu
       exact mem_stateValSymBs_iff.mpr (.inr ⟨A, hA, v, hv,
         val_substSym_valContainsSymB_plain hw_sb v (hns_abs A hA v hv) hc⟩)
-  · intro σ' τ' hc
-    rcases hc with ⟨id, u, hg, hct⟩ | ⟨A', hA', u, hu, hct⟩
-    · rw [State.substSym_apply] at hg
-      cases hget : Ω id with
-      | none => rw [hget] at hg; cases hg
-      | some v =>
-        rw [hget] at hg; cases hg
-        rcases val_substSym_valContainsAnySymWithTy_plain hw_fr v (hns_env id v hget) hct with hc_v | hfr_σ'
-        · exact .inl (.inl ⟨id, v, hget, hc_v⟩)
-        · exact .inr fun A hA ℓ τ'' hkp => hfr_σ' (.inr ⟨A, hA, by
-            simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
-            exact .inr ⟨_, hkp, by simp [AbsProj.containsSym]⟩⟩)
-    · obtain ⟨A, hA, rfl⟩ := State.mem_substSym_abs.mp hA'
-      simp only [RegionAbs.substSym, List.mem_map] at hu
-      obtain ⟨v, hv, rfl⟩ := hu
-      rcases val_substSym_valContainsAnySymWithTy_plain hw_fr v (hns_abs A hA v hv) hct with hc_v | hfr_σ'
-      · exact .inl (.inr ⟨A, hA, v, hv, hc_v⟩)
-      · exact .inr fun B hB ℓ τ'' hkp => hfr_σ' (.inr ⟨B, hB, by
-            simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
-            exact .inr ⟨_, hkp, by simp [AbsProj.containsSym]⟩⟩)
   · intro σ' τ'; constructor
     · rintro (⟨id, u, hg, hct⟩ | ⟨A', hA', u, hu, hct⟩)
       · rw [State.substSym_apply] at hg
@@ -2262,8 +2234,8 @@ private theorem state_contains_substSym_drv (Ω : State) {σ : SymId} {w : Val}
   · simpa [State.containsLoanMut, RegionAbs.containsLoanMut, List.any_eq_true] using
       helper (Val.containsLoanMut ℓ) (fun v => (hp v).2.2.2.2.1 ℓ)
   · have hv := helper (Val.containsLoan ℓ) (fun v => (hp v).2.2.2.2.2.1 ℓ)
-    have hkp : (∃ A ∈ (Ω.substSym σ w).abs, A.containsKeyPresLoan ℓ = Bool.true) ↔
-        (∃ A ∈ Ω.abs, A.containsKeyPresLoan ℓ = Bool.true) := by
+    have hkp : (∃ A ∈ (Ω.substSym σ w).abs, A.containsProjsLoan ℓ = Bool.true) ↔
+        (∃ A ∈ Ω.abs, A.containsProjsLoan ℓ = Bool.true) := by
       simp only [State.substSym, List.mem_map]; constructor
       · rintro ⟨_, ⟨A, hA, rfl⟩, hk⟩; exact ⟨A, hA, hk⟩
       · rintro ⟨A, hA, hk⟩; exact ⟨A.substSym σ w, ⟨A, hA, rfl⟩, hk⟩
@@ -3386,7 +3358,7 @@ def CallNestedSoundProp (GF : BundledGFunctors) [LLBC.Iris.LLBCGS hlc GF]
     {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed} {k : ContITree Eff R},
     ↑LLBC.Iris.syncN ⊆ E → (∀ fn fd', prog.findFun? fn = some fd' → fd'.regions.Nodup) → EnvMatchesBMap bMap env →
     prog.findFun? fnName = some fd → EvalArgs .llbcSharp Ω₀ args argVals Ω_n →
-    InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.paramKeyPreserving As v_out →
+    InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out →
     Ω_abs = Ω_n.pushAbsList As → ResolvePlace Ω_abs .mut dest h → Ω_abs.lookup h = some v_p →
     v_p.canOverwriteInAssign = Bool.true → Ω_abs.update h v_out = some Ω' → Ω' (.unnamed u) = none →
     v_p.sizeof = dest.ty.sizeof → v_out.sizeof = dest.ty.sizeof → Ω₀.envTypesPreserved Ω_n = Bool.true →

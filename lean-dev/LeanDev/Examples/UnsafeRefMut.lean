@@ -2185,7 +2185,8 @@ theorem refmutDerefMut_wellFormed (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBor
         (toSymbolicTy τ).hasSelfNestedMut) = Bool.false
       rw [hnb, hp.2.2.2.1]
       rfl
-    simp [funDeclNestedSigWF, refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
+    simp [funDeclNestedSigWF, ExternFunNested.toSymbolicStub, refmutDerefMutSigOf,
+      LLBC.FunSig.toSymbolicStub, toSymbolicTy,
       LLBCSharp.Ty.allRegions, LLBC.AdtSpec.allRegions, LLBC.TyList.allRegions, refMutSpec,
       LLBCSharp.wellShapedNested2Sig, LLBCSharp.nestedInnerRegionsOf,
       LLBCSharp.isNestedInnerRegion, LLBCSharp.outerRegionsOfInner,
@@ -2196,7 +2197,7 @@ theorem refmutDerefMut_wellFormed (τ : LLBC.Ty) (hnb : (toSymbolicTy τ).hasBor
       LLBCSharp.Ty.flatMut, LLBC.AdtSpec.flatMut, LLBC.TyList.flatMut,
       LLBCSharp.Ty.containsRegion, LLBC.AdtSpec.containsRegion, LLBC.TyList.containsRegion,
       LLBCSharp.retNestedChildMatchesErase, LLBCSharp.Ty.nestedParamInnerClean,
-      LLBCSharp.Ty.noDualMutPairAt, LLBCSharp.keyPresRegionsFor,
+      LLBCSharp.Ty.noDualMutPairAt,
       LLBCSharp.Ty.nestedMutInnerDataTysAt, LLBCSharp.Ty.nestedMutInnerDataTysForOuter,
       LLBCSharp.outerChildDataTysSig, LLBCSharp.Ty.mayEmitDirectMutProj,
       LLBCSharp.Ty.noNestedMutUnderRegion, LLBCSharp.Ty.nestedChildEraseOk,
@@ -3468,9 +3469,9 @@ theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
       rw [harg_llbc, hshr_args]
       dsimp only [refcell3BorrowMutExternOf, ExternFun.ofFnLean,
         refcellBorrowMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-        LLBC.FunSig.paramKeyPreserving, LLBC.FunSig.emitBack,
-        LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcBorrowsOutKPListAt,
-        LLBCSharp.IrisWP.llbcBorrowsOutKPAt, LLBCSharp.IrisWP.shrTokAt,
+        LLBC.FunSig.emitBack,
+        LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcBorrowsOutListAt,
+        LLBCSharp.IrisWP.llbcBorrowsOutAt, LLBCSharp.IrisWP.shrTokAt,
         List.flatMap, List.zip, List.zipWith, List.map, List.filter, List.append]
       rw [hmut_nil, hshr_one]
       dsimp only [LLBCSharp.IrisWP.llbcMutProjSlotsAt, LLBCSharp.IrisWP.adtShrSlotsAt,
@@ -3568,7 +3569,7 @@ theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
         iexists []
         isplitl []; · ipureintro; rfl
         iframe HΨ_u Hbag
-        isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKP
+        isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputs
                       dsimp only [List.length, List.take]; ipureintro; trivial
         isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut
                       dsimp only [List.length, List.drop]; ipureintro; trivial
@@ -3761,11 +3762,11 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
   have hp := symTy_noBorrows_props (toSymbolicTy τ) hnb
   have hp0 := hp.2.2.2.2.2.2 0
   have hp1 := hp.2.2.2.2.2.2 1
-  dsimp only [refmutDerefMutExternOf, ExternFunNested.ofFnLeanNested] at hi_fd htm hshr ⊢
+  replace hi_fd : i.fd = (refmutDerefMutSigOf τ name).toSymbolicStub := hi_fd
+  dsimp only [refmutDerefMutExternOf, ExternFunNested.ofFnLeanNested] at htm hshr ⊢
   rw [hi_fd, hv_in_llbc, hhv_in] at htm hshr
   simp only [refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-    List.map, List.zip_cons_cons, List.zip_nil_left,
-    List.flatMap_cons, List.flatMap_nil, List.append_nil] at htm hshr
+    List.map, List.zip_cons_cons, List.zip_nil_left] at htm hshr
   cases htm with
   | cons htm₀ _ =>
     have hx_inv : ∃ (x1 x2 : Nat), hv_in = .adt "RefMut" (.prod (.nat x1) (.nat x2)) := by
@@ -4011,7 +4012,8 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       have hne_unfold := hne_inner
       dsimp only [refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map] at hne_unfold
       rw [hne_unfold] at hshr
-      simp only [LLBCSharp.IrisWP.llbcShrLeavesNested, LLBCSharp.IrisWP.llbcShrLeaves,
+      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
+        LLBCSharp.IrisWP.llbcShrLeavesNested, LLBCSharp.IrisWP.llbcShrLeaves,
         LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows,
         LLBCSharp.Ty.flatMut, LLBC.AdtSpec.flatMut, hnb_llbc,
         Bool.not_false, ↓reduceIte] at hshr
@@ -4090,15 +4092,14 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows, LLBCSharp.Ty.flatMut,
             LLBC.AdtSpec.flatMut, LLBCSharp.Ty.containsRegion, LLBC.AdtSpec.containsRegion,
             LLBC.TyList.containsRegion, refMutSpec, hnb_llbc, hp0.2.1]
-        have hbout_1 : LLBCSharp.IrisWP.llbcBorrowsOutKPListAtNested 1 [] 0
+        have hbout_1 : LLBCSharp.IrisWP.llbcBorrowsOutListAtNested 1
             [("rm", LLBCSharp.Ty.refMut 1 (LLBCSharp.Ty.adt (refMutSpec 0 τ)))]
             [.borrowMut ℓ_rm v_rm_in] =
-            [(ℓ_rm, LLBCSharp.Ty.adt (refMutSpec 0 τ), none)] := by
-          simp [LLBCSharp.IrisWP.llbcBorrowsOutKPListAtNested, LLBCSharp.IrisWP.llbcBorrowsOutKPAtNested,
-            LLBCSharp.keyPresRegionsFor]
+            [(ℓ_rm, LLBCSharp.Ty.adt (refMutSpec 0 τ))] := by
+          simp [LLBCSharp.IrisWP.llbcBorrowsOutListAtNested, LLBCSharp.IrisWP.llbcBorrowsOutAtNested]
         rw [hwait_1, hchild_len_1, hv_in_llbc, hshr_nil]
         dsimp only [refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-          LLBC.FunSig.paramKeyPreserving, LLBC.FunSig.emitBack, Bool.not_true,
+          LLBC.FunSig.emitBack, Bool.not_true,
           LLBCSharp.IrisWP.shrTokAt, List.map]
         simp only [Bool.false_eq_true, ↓reduceIte]
         rw [hbout_1]
@@ -4181,7 +4182,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             isplitl []; · ipureintro; rfl
             iframe HΨ_b
             isplitl [Hsl_v_new HI_new Hm_rc Hrm_mod' Hrd_frag Hfv_none Hpk_rc Hpk_v Ho_f Ho_v Ho_rc Hsl_rm_back]
-            · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKPNested
+            · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsNested
               dsimp only [List.length, List.take]
               simp only [LLBCSharp.IrisWP.isNestedMutSlot, LLBCSharp.Ty.hasBorrows,
                 LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows, LLBCSharp.Ty.flatMut,
@@ -4214,7 +4215,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
                   refine ⟨hsym_out, ?_⟩
                   dsimp only [LLBCSharp.IrisWP.symShrLeaves, LLBCSharp.IrisWP.SymShrTokMatch, refMutSpec]
                   exact .nil
-              · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKPNested; ipureintro; trivial
+              · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsNested; ipureintro; trivial
             isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut
                           simp only [List.take, List.drop]; ipureintro; trivial
             isplitl []
@@ -4367,12 +4368,12 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
               hnb_llbc, hcr0_llbc]
           rw [hrem_len_0, hv_in_llbc, hshr_nil]
           dsimp only [refmutDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-            LLBC.FunSig.paramKeyPreserving, LLBC.FunSig.emitBack, Bool.not_true,
+            LLBC.FunSig.emitBack, Bool.not_true,
             List.map] at hret_nest_mut_0 hret_nest_shr_0 ⊢
           rw [hret_nest_mut_0, hret_nest_shr_0]
           simp only [LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcMutProjSlotsAt,
-            LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutKPListAtNested,
-            LLBCSharp.IrisWP.llbcBorrowsOutKPAtNested, LLBCSharp.IrisWP.shrTokAt,
+            LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutListAtNested,
+            LLBCSharp.IrisWP.llbcBorrowsOutAtNested, LLBCSharp.IrisWP.shrTokAt,
             List.flatMap_cons, List.flatMap_nil, List.zip_cons_cons, List.zip_nil_left,
             List.map_nil, List.append_nil, List.nil_append, List.filter]
           rw [hnest_mut_0, hparam_shr_0]
@@ -4397,7 +4398,7 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             iexists []
             isplitl []; · ipureintro; rfl
             iframe HΨ_m
-            isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKP
+            isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputs
                           dsimp only [List.length, List.take]; ipureintro; trivial
             isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut
                           dsimp only [List.length, List.drop]; ipureintro; trivial
@@ -4800,9 +4801,9 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
           LLBC.AdtSpec.containsRegion]
       rw [hreg0, hv_rm, hshr_nil]
       dsimp only [refmutDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-        LLBC.FunSig.paramKeyPreserving, LLBC.FunSig.emitBack,
-        LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcBorrowsOutKPListAt,
-        LLBCSharp.IrisWP.llbcBorrowsOutKPAt, LLBCSharp.IrisWP.shrTokAt,
+        LLBC.FunSig.emitBack,
+        LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcBorrowsOutListAt,
+        LLBCSharp.IrisWP.llbcBorrowsOutAt, LLBCSharp.IrisWP.shrTokAt,
         List.flatMap, List.zip, List.zipWith, List.map, List.filter]
       iapply BI.BigSepL.bigSepL_singleton.mpr
       dsimp only
@@ -4860,7 +4861,7 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         iexists []
         isplitl []; · ipureintro; rfl
         iframe HΨ_u
-        isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKP
+        isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputs
                       dsimp only [List.length, List.take]; ipureintro; trivial
         isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut
                       dsimp only [List.length, List.drop]; ipureintro; trivial
@@ -4999,7 +5000,7 @@ noncomputable def refMutMainFnEnv : LLBCSharp.FnEnv SpecE :=
 
 noncomputable def refMutLinkedProg : LinkedProgNested SpecE :=
   { externFuns := refMutExternFuns
-    safeFuns := [forgetRefmutHelperDecl, mainRefmutDecl, forgetRefmutDecl]
+    safeFuns := [forgetRefmutHelperDecl, mainRefmutDecl, forgetRefmutDecl].map LLBCSharp.SafeFunDecl.ofDecl
     safeFnEnv := LLBCSharp.buildFnEnv
       [ ("forget_refmut",
           LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl forgetRefmutHelperDecl) forget_refmut),
@@ -5420,11 +5421,13 @@ private theorem refMutLinkedProg_externs_sound :
     exact refmutDrop_externFnBodySound hadt .int rfl rfl (by rfl) hm
 
 private theorem refMutLinkedProg_borrowChecks :
-    ∀ fd ∈ refMutLinkedProg.safeFuns, ∃ f_sem, refMutLinkedProg.fnEnv fd.name = some f_sem ∧
+    ∀ fd ∈ refMutLinkedProg.safeFuns, ∃ f_sem, refMutLinkedProg.fnEnv fd.decl.name = some f_sem ∧
       BorrowChecksSafeNested refMutLinkedProg.toSymbolicProg refMutLinkedProg.fnEnv
-        (LLBCSharp.toSymbolicFunDecl fd) f_sem := by
+        fd.toSymbolicFunDecl f_sem := by
   intro fd hfd
-  extern_mem_cases
+  simp only [refMutLinkedProg, List.map_cons, List.map_nil, List.mem_cons,
+    List.not_mem_nil, or_false] at hfd
+  rcases hfd with rfl | rfl | rfl
   · exact ⟨_, rfl, .inl forget_refmut_borrowChecksSem⟩
   · exact ⟨_, rfl, .inl main_refmut_borrowChecksSem⟩
   · exact ⟨_, rfl, .inl forget_refmut_main_borrowChecksSem⟩

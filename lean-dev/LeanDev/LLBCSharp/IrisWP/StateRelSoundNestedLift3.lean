@@ -78,19 +78,6 @@ private theorem stateProjWF_preserves_absPermProjs_lift {Ω : State} {A : Region
     rcases hmem_cases hB' with rfl | ⟨hB, _⟩
     · exact ⟨A, hmemA, rfl, rfl, hperm⟩
     · exact ⟨B', hB, rfl, rfl, .refl _⟩
-  have hany_iff : ∀ σ τ, stateContainsAnySymWithTy (Ω.updateAbsProjs A.absId projs') σ τ ↔
-      stateContainsAnySymWithTy Ω σ τ := by
-    intro σ τ; constructor
-    · rintro (⟨id, v, hg, hc⟩ | ⟨B', hB', v, hv, hc⟩)
-      · exact .inl ⟨id, v, hg, hc⟩
-      · obtain ⟨B, hB, _, hveq, _⟩ := hmem_orig hB'
-        exact .inr ⟨B, hB, v, hveq ▸ hv, hc⟩
-    · rintro (⟨id, v, hg, hc⟩ | ⟨B, hB, v, hv, hc⟩)
-      · exact .inl ⟨id, v, hg, hc⟩
-      · by_cases hBid : B.absId = A.absId
-        · have hBA := list_mem_abs_eq_of_nodup_lift hall hB hmemA hBid; subst hBA
-          exact .inr ⟨{ B with projs := projs' }, List.mem_map.mpr ⟨B, hmemA, by simp⟩, v, hv, hc⟩
-        · exact .inr ⟨B, List.mem_map.mpr ⟨B, hB, by simp [hBid]⟩, v, hv, hc⟩
   have hsymB_iff : ∀ σ τ, stateContainsSymBWithTy (Ω.updateAbsProjs A.absId projs') σ τ ↔
       stateContainsSymBWithTy Ω σ τ := by
     intro σ τ; constructor
@@ -104,31 +91,9 @@ private theorem stateProjWF_preserves_absPermProjs_lift {Ω : State} {A : Region
         · have hBA := list_mem_abs_eq_of_nodup_lift hall hB hmemA hBid; subst hBA
           exact .inr ⟨{ B with projs := projs' }, List.mem_map.mpr ⟨B, hmemA, by simp⟩, v, hv, hc⟩
         · exact .inr ⟨B, List.mem_map.mpr ⟨B, hB, by simp [hBid]⟩, v, hv, hc⟩
-  have hsb_type_iff : ∀ σ τ, StateSymBType (Ω.updateAbsProjs A.absId projs') σ τ ↔ StateSymBType Ω σ τ := by
-    intro σ τ; constructor
-    · rintro (hv | ⟨B', hB', ℓ, hkp⟩)
-      · exact .inl ((hsymB_iff σ τ).mp hv)
-      · obtain ⟨B, hB, _, _, hp⟩ := hmem_orig hB'
-        exact .inr ⟨B, hB, ℓ, hp.symm.subset hkp⟩
-    · rintro (hv | ⟨B, hB, ℓ, hkp⟩)
-      · exact .inl ((hsymB_iff σ τ).mpr hv)
-      · by_cases hBid : B.absId = A.absId
-        · have hBA := list_mem_abs_eq_of_nodup_lift hall hB hmemA hBid; subst hBA
-          exact .inr ⟨{ B with projs := projs' }, List.mem_map.mpr ⟨B, hmemA, by simp⟩, ℓ, hperm.subset hkp⟩
-        · exact .inr ⟨B, List.mem_map.mpr ⟨B, hB, by simp [hBid]⟩, ℓ, hkp⟩
-  have hcnt_eq : ∀ (P : AbsProj → Bool),
-      ((Ω.updateAbsProjs A.absId projs').abs.map (fun B => B.projs.countP P)).sum =
-        (Ω.abs.map (fun B => B.projs.countP P)).sum := by
-    intro P
-    dsimp only [State.updateAbsProjs]
-    rw [List.map_map]; congr 1
-    exact List.map_congr_left fun B hB => by
-      dsimp only [Function.comp_def]
-      by_cases hBid : B.absId = A.absId
-      · have hBA := list_mem_abs_eq_of_nodup_lift hall hB hmemA hBid; subst hBA
-        simp [hperm.symm.countP_eq]
-      · simp [hBid]
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have hsb_type_iff : ∀ σ τ, StateSymBType (Ω.updateAbsProjs A.absId projs') σ τ ↔ StateSymBType Ω σ τ :=
+    hsymB_iff
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro B' hB'
     rcases hmem_cases hB' with rfl | ⟨hB, _⟩
     · have hnd := hproj.inSlotNodup A hmemA
@@ -145,28 +110,6 @@ private theorem stateProjWF_preserves_absPermProjs_lift {Ω : State} {A : Region
         exact .append (.refl _) (hperm.symm.filterMap _)
       exact hp.nodup_iff.mpr hnd
     · exact hproj.outSlotNodup B' hB
-  · intro B' hB' ℓ σ τ hkp hm
-    obtain ⟨B, hB, _, _, hp⟩ := hmem_orig hB'
-    exact hproj.noKeyPresInValSymBs B hB ℓ σ τ (hp.symm.subset hkp) (hsb_eq ▸ hm)
-  · intro B' hB' ℓ σ τ hkp ⟨τ', hca⟩
-    obtain ⟨B, hB, _, _, hp⟩ := hmem_orig hB'
-    exact hproj.noKeyPresInValSyms B hB ℓ σ τ (hp.symm.subset hkp) ⟨τ', (hany_iff σ τ').mp hca⟩
-  · intro B₁' hB₁' ℓ₁ σ τ₁ hkp₁ B₂' hB₂' ℓ₂ τ₂ hkp₂
-    obtain ⟨B₁, hB₁, _, _, hp₁⟩ := hmem_orig hB₁'
-    obtain ⟨B₂, hB₂, _, _, hp₂⟩ := hmem_orig hB₂'
-    exact hproj.keyPresUnique B₁ hB₁ ℓ₁ σ τ₁ (hp₁.symm.subset hkp₁) B₂ hB₂ ℓ₂ τ₂ (hp₂.symm.subset hkp₂)
-  · intro B₁' hB₁' ℓ₁ σ τ₁ hkp₁ B₂' hB₂' ℓ₂ τ₂ hkp₂
-    obtain ⟨B₁, hB₁, hid₁, _, hp₁⟩ := hmem_orig hB₁'
-    obtain ⟨B₂, hB₂, hid₂, _, hp₂⟩ := hmem_orig hB₂'
-    rw [hid₁, hid₂]
-    exact hproj.keyPresUniqueAbs B₁ hB₁ ℓ₁ σ τ₁ (hp₁.symm.subset hkp₁) B₂ hB₂ ℓ₂ τ₂ (hp₂.symm.subset hkp₂)
-  · intro B' hB' ℓ σ τ hkp ℓ' τ' hkp'
-    obtain ⟨B, hB, _, _, hp⟩ := hmem_orig hB'
-    exact hproj.keyPresUniqueLoan B hB ℓ σ τ (hp.symm.subset hkp) ℓ' τ' (hp.symm.subset hkp')
-  · intro B' hB' ℓ σ τ hkp
-    obtain ⟨B, hB, _, _, hp⟩ := hmem_orig hB'
-    rw [hcnt_eq, hcnt_eq]
-    exact hproj.keyPresHasMoreProjLoans B hB ℓ σ τ (hp.symm.subset hkp)
   · intro B' hB' σ τ R hpb hm
     obtain ⟨B, hB, _, _, hp⟩ := hmem_orig hB'
     exact hproj.noProjBorrowsInValSymBs B hB σ τ R (hp.symm.subset hpb) (hsb_eq ▸ hm)
@@ -217,13 +160,12 @@ private theorem stateProjWF_preserves_absPermProjs_lift {Ω : State} {A : Region
 theorem NestedReorgBaseWF.preserves_absPermProjs {Eff : LeanDev.ITree.Effect}
     {Ω_l : State} {A : RegionAbs} {projs' : List AbsProj} {ρ ρ' : SemEnv Eff}
     (hwf : NestedReorgBaseWF Ω_l ρ) (hA : Ω_l.findAbs? A.absId = some A)
-    (hperm : A.projs.Perm projs') (huniqKp : AbsProj.hasUniqueKeyPresLoans A.projs = Bool.true)
-    (huniq : Ω_l.UniqueAbsAt A.absId)
+    (hperm : A.projs.Perm projs') (huniq : Ω_l.UniqueAbsAt A.absId)
     (hρ : ∀ σ, ρ'.vars.lookup? (.sym σ) = ρ.vars.lookup? (.sym σ)) :
     NestedReorgBaseWF (Ω_l.updateAbsProjs A.absId projs') ρ' := by
   have hmemA := List.mem_of_find?_eq_some hA
   refine nestedReorgBaseWF_of_stateRel hwf
-    (.absPermProjs (E := Eff) (k_r := fun _ => LeanDev.ITree.ITree.ret ()) hA hperm huniqKp
+    (.absPermProjs (E := Eff) (k_r := fun _ => LeanDev.ITree.ITree.ret ()) hA hperm
       ⟨hwf.pendingProjSlotWF.inSlotNodup A hmemA, hwf.pendingProjSlotWF.outSlotNodup A hmemA⟩ huniq)
     (stateSymWT_congr_env_nonSym_lift (fun σ τ hc => by
       rcases hc with ⟨id, v, hg, hv⟩ | ⟨B, hB, w, hw, hws⟩
@@ -817,7 +759,6 @@ theorem NestedReorgBaseWF.preserves_mergeAbs {Eff : LeanDev.ITree.Effect} {R : T
       AbsProj.projLoans σ τ₀ R₀ ∈ A₀.projs → AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
         AbsProj.projLoans σ τ₀ R₀ ∉ A.projs ∧ AbsProj.projBorrows σ τ₁ R₁ ∉ A.projs)
     (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1)
-    (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true)
     (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true)
     (hnoWaiter : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
       A₀.absId ∉ C.waitsOn ∧ A₁.absId ∉ C.waitsOn)
@@ -837,7 +778,7 @@ theorem NestedReorgBaseWF.preserves_mergeAbs {Eff : LeanDev.ITree.Effect} {R : T
   have hm₁ := List.mem_of_find?_eq_some hA₁
   exact nestedReorgBaseWF_of_stateRel hwf
     (.mergeAbs hA₀ hA₁ hne hm huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncancMut
-      hnoUncancProj hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoWaiter
+      hnoUncancProj hdisjProjBorrows huniqProjCancel hnoWaiter
       hnoCancelBorrow hnoCancelLoan hwaits₀ hwaits₁ hnoPending₀ hnoPending₁ hchild₀ hchild₁)
     (stateSymWT_congr_env_nonSym_lift (fun σ τ hc => by
       rcases hc with ⟨id, w, hid, hw⟩ | ⟨B, hB, w, hw, hws⟩
@@ -1296,7 +1237,7 @@ private theorem interpAbs_of_interpAbsNested_noTail {hlc : HasLC} {GF : BundledG
       cases p with
       | pendingProjLoans _ _ _ => cases hp
       | pendingProjBorrows _ _ _ => cases hp
-      | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ =>
         exact ih (fun q hq => hps q (List.mem_cons_of_mem _ hq))
   have haco_shr_emp : absChildOutShrInputs ctx A.waitsOn = iprop(emp) := by
     rw [hwaits]; rfl
@@ -1311,7 +1252,7 @@ private theorem interpAbs_of_interpAbsNested_noTail {hlc : HasLC} {GF : BundledG
       cases p with
       | pendingProjLoans _ _ _ => cases hp
       | pendingProjBorrows _ _ _ => cases hp
-      | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ =>
         exact ih (fun q hq => hps q (List.mem_cons_of_mem _ hq))
   dsimp only [InterpAbsNested, InterpAbs]
   iintro ⟨%hfout, Hboth⟩
@@ -1371,7 +1312,7 @@ private theorem interpAbs_of_interpAbsNested_noTail {hlc : HasLC} {GF : BundledG
     isplitl []
     · ipureintro; exact ⟨hallOut_len, hnd_o, hcov_o⟩
     iframe HΨ Hbag_o Hpso
-    rw [htake_allOut, htake_numOut, absMutBorrowOutputsWithKPNested_eq_stage1a hnobm]
+    rw [htake_allOut, htake_numOut, absMutBorrowOutputsNested_eq_stage1a hnobm]
     iframe Hout Hpmo
 
 private theorem ownAbsEntry_of_ownAbsEntryNested_noTail {hlc : HasLC} {GF : BundledGFunctors}
@@ -3132,13 +3073,6 @@ theorem stateRel_freshSharedLoan_nested_sound {hlc : HasLC} {GF : BundledGFuncto
       have hsb_perm : (stateValSymBs Ω_r).Perm (stateValSymBs Ω_l) := by
         rw [hupd_eq]
         exact stateValSymBs_set_perm_lift hg_eq (valAllSymBs_perm_of_update_lift hlook' hvu (.refl _))
-      have hno_kp_v : ∀ A ∈ Ω_l.abs, ∀ ℓ_kp σ_old τ_kp,
-          AbsProj.keyPres ℓ_kp σ_old τ_kp ∈ A.projs → σ_old ∉ valAllSymBs v := by
-        intro A hA ℓ_kp σ_old τ_kp hkp hmem
-        apply hwf.projWF.noKeyPresInValSymBs A hA ℓ_kp σ_old τ_kp hkp
-        have hc_root : valContainsSymB σ_old v_r = Bool.true :=
-          valContainsSymB_of_val_lookup hlook' (mem_valAllSymBs_iff.mp hmem)
-        exact mem_stateValSymBs_iff.mpr (.inl ⟨id_r, v_r, hg_eq, hc_root⟩)
       have hExt' : ExtSymCtxPin S_sym_ext S_sym' Ω_r := by
         intro σ sr hs
         obtain ⟨⟨B, hB, τ, R, hp⟩, hnopl, hnv, hS⟩ := hpin σ sr hs
@@ -3202,7 +3136,7 @@ theorem stateRel_freshSharedLoan_nested_sound {hlc : HasLC} {GF : BundledGFuncto
               (h_sym_id.trans (OwnIdEntry.congr_frac rfl (by simp [loanFracsEnv', hne'])))))
       ihave Habs' : OwnAbsListNested (GF := GF) γt M L S S_sym' ρ ctx fracsReq fracsOut Ω_l.abs
           (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs]
-      · iapply (OwnAbsListNested.of_shareSymRel hrel_sym hno_kp_v) $$ Habs
+      · iapply (OwnAbsListNested.of_shareSymRel hrel_sym) $$ Habs
       ihave Hsb' : symRawShrBagOf (GF := GF) γt S_sym' (stateValSymBs Ω_l) $$ [Hsb]
       · iapply (symRawShrBagOf_of_shareSymRel_lift hrel_sym (stateValSymBs Ω_l)) $$ Hsb
       ihave Hpacked := (OwnStateNested_env_repack_lift (GF := GF) (γt := γt) (M := M) (bMap := bMap)
@@ -3355,90 +3289,6 @@ end NestedReborrowAndFreshSharedLoan
 
 section NestedAbsPermProjsAndSubstSymB
 
-private theorem absMutBorrowOutputsWithKPNested_congr_projs {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId}
-    {L : Loan → LLBC.Loan} {S_sym : SymCtx} {ctx : NestedResCtx GF} {projs₀ projs₁ : List AbsProj} :
-    ∀ {slots : List (Loan × Ty)} {hvs : List DataVal},
-      (∀ p ∈ slots, absProjKeyPresFor? p.1 projs₁ = absProjKeyPresFor? p.1 projs₀) →
-      absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx projs₀ slots hvs =
-        absMutBorrowOutputsWithKPNested γt L S_sym ctx projs₁ slots hvs
-  | [], [], _ => rfl
-  | [], _ :: _, _ | _ :: _, [], _ => rfl
-  | (ℓ, τ) :: rest, hv :: hvs, h => by
-    dsimp only [absMutBorrowOutputsWithKPNested]
-    rw [h (ℓ, τ) List.mem_cons_self]
-    rw [absMutBorrowOutputsWithKPNested_congr_projs (slots := rest) (hvs := hvs)
-      (fun p hp => h p (List.mem_cons_of_mem _ hp))]
-
-private theorem absProj_eq_of_hasUniqueKeyPresLoans_lift
-    {ps : List AbsProj} (hu : AbsProj.hasUniqueKeyPresLoans ps = Bool.true)
-    {ℓ : Loan} {σ₁ : SymId} {τ₁ : Ty} {σ₂ : SymId} {τ₂ : Ty}
-    (hm₁ : AbsProj.keyPres ℓ σ₁ τ₁ ∈ ps) (hm₂ : AbsProj.keyPres ℓ σ₂ τ₂ ∈ ps) :
-    σ₁ = σ₂ ∧ τ₁ = τ₂ := by
-  induction ps with
-  | nil => cases hm₁
-  | cons p rest ih =>
-    cases p with
-    | keyPres ℓ' σ' τ' =>
-      simp only [AbsProj.hasUniqueKeyPresLoans, Bool.and_eq_true, Bool.not_eq_true',
-        List.any_eq_false] at hu
-      rcases List.mem_cons.mp hm₁ with h1 | h1 <;> rcases List.mem_cons.mp hm₂ with h2 | h2
-      · injection h1; injection h2; exact ⟨by subst_vars; rfl, by subst_vars; rfl⟩
-      · injection h1 with hℓ _ _; subst hℓ
-        have hbad := hu.1 (.keyPres ℓ σ₂ τ₂) h2; simp at hbad
-      · injection h2 with hℓ _ _; subst hℓ
-        have hbad := hu.1 (.keyPres ℓ σ₁ τ₁) h1; simp at hbad
-      · exact ih hu.2 h1 h2
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-      rcases List.mem_cons.mp hm₁ with h1 | h1
-      · cases h1
-      · rcases List.mem_cons.mp hm₂ with h2 | h2
-        · cases h2
-        · exact ih hu h1 h2
-
-private theorem absProjKeyPresFor?_isSome_of_mem_lift {ℓ : Loan} {σ : SymId} {τ : Ty}
-    {ps : List AbsProj} (h : AbsProj.keyPres ℓ σ τ ∈ ps) :
-    (absProjKeyPresFor? ℓ ps).isSome = Bool.true := by
-  induction ps with
-  | nil => cases h
-  | cons p rest ih =>
-    cases p with
-    | keyPres ℓ' σ' τ' =>
-      dsimp only [absProjKeyPresFor?]
-      rcases List.mem_cons.mp h with h1 | h1
-      · cases h1; simp
-      · split
-        · rfl
-        · exact ih h1
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-      rcases List.mem_cons.mp h with h1 | h1
-      · cases h1
-      · exact ih h1
-
-private theorem absProjKeyPresFor?_perm_of_hasUniqueKeyPresLoans_lift
-    {ps₀ ps₁ : List AbsProj} (hperm : ps₀.Perm ps₁)
-    (huniq : AbsProj.hasUniqueKeyPresLoans ps₀ = Bool.true) (ℓ : Loan) :
-    absProjKeyPresFor? ℓ ps₁ = absProjKeyPresFor? ℓ ps₀ := by
-  cases h₀ : absProjKeyPresFor? ℓ ps₀ with
-  | none =>
-    cases h₁ : absProjKeyPresFor? ℓ ps₁ with
-    | none => rfl
-    | some p₁ =>
-      have hm₀ := hperm.symm.subset (absProjKeyPresFor?_mem h₁)
-      have hsome := absProjKeyPresFor?_isSome_of_mem_lift hm₀
-      rw [h₀] at hsome; cases hsome
-  | some p₀ =>
-    cases h₁ : absProjKeyPresFor? ℓ ps₁ with
-    | none =>
-      have hm₁ := hperm.subset (absProjKeyPresFor?_mem h₀)
-      have hsome := absProjKeyPresFor?_isSome_of_mem_lift hm₁
-      rw [h₁] at hsome; cases hsome
-    | some p₁ =>
-      have hm₀ := absProjKeyPresFor?_mem h₀
-      have hm₁ := hperm.symm.subset (absProjKeyPresFor?_mem h₁)
-      obtain ⟨h1, h2⟩ := absProj_eq_of_hasUniqueKeyPresLoans_lift huniq hm₁ hm₀
-      exact congrArg some (Prod.ext h1 h2)
-
 private theorem absProjShrInputs_perm_lift {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
     {γt : LLBC.ThreadId} {S_sym : SymCtx} {ps₀ ps₁ : List AbsProj} (hp : ps₀.Perm ps₁) :
     absProjShrInputs (GF := GF) γt S_sym ps₀ ⊢ absProjShrInputs γt S_sym ps₁ := by
@@ -3447,7 +3297,6 @@ private theorem absProjShrInputs_perm_lift {hlc : HasLC} {GF : BundledGFunctors}
   | cons p _ ih =>
     cases p <;> dsimp only [absProjShrInputs]
     · exact BI.sep_mono .rfl ih
-    · exact ih
     · exact ih
     · exact ih
     · exact ih
@@ -3465,7 +3314,6 @@ private theorem absProjShrOutputs_perm_lift {hlc : HasLC} {GF : BundledGFunctors
     cases p <;> dsimp only [absProjShrOutputs]
     · exact ih
     · exact BI.sep_mono .rfl ih
-    · exact ih
     · exact ih
     · exact ih
   | swap x y l =>
@@ -3614,7 +3462,7 @@ private theorem projLoansTyped_keys_lift (ps : List AbsProj) :
       cases hgb : giveBackDataTy? R τ with
       | none => simp [projLoansTyped_lift] at ih ⊢; exact ih
       | some dty => simp [projLoansTyped_lift, projKeyOf_lift] at ih ⊢; exact ih
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact ih
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
 
 private theorem projBorrowsTyped_keys_lift (ps : List AbsProj) :
     (projBorrowsTyped_lift ps).map projKeyOf_lift = ps.filterMap AbsProj.projBorrowsSlotData? := by
@@ -3627,7 +3475,7 @@ private theorem projBorrowsTyped_keys_lift (ps : List AbsProj) :
       cases hgb : giveBackDataTy? R τ with
       | none => simp [projBorrowsTyped_lift] at ih ⊢; exact ih
       | some dty => simp [projBorrowsTyped_lift, projKeyOf_lift] at ih ⊢; exact ih
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact ih
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
 
 private theorem absProjMutInputs_eq_projSlotSep_lift {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] (γt : LLBC.ThreadId) (S_sym : SymCtx)
@@ -3647,7 +3495,7 @@ private theorem absProjMutInputs_eq_projSlotSep_lift {hlc : HasLC} {GF : Bundled
         cases hvs with
         | nil => rfl
         | cons hv hvs' => simp [projLoansTyped_lift, projSlotSep_lift, ih hvs']
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact ih hvs
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih hvs
 
 private theorem absProjMutOutputs_eq_projSlotSep_lift {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] (γt : LLBC.ThreadId) (S_sym : SymCtx)
@@ -3667,7 +3515,7 @@ private theorem absProjMutOutputs_eq_projSlotSep_lift {hlc : HasLC} {GF : Bundle
         cases hvs with
         | nil => rfl
         | cons hv hvs' => simp [projBorrowsTyped_lift, projSlotSep_lift, ih hvs']
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact ih hvs
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih hvs
 
 private theorem lookupSlotDataVal_loans_proj_perm_eq_lift
     {l p₁ p₂ : List (SlotKey × DataTy)} {hvs : List DataVal}
@@ -3765,7 +3613,7 @@ private theorem absPendingProjOutputs_congr_table_lift3 {hlc : HasLC} {GF : Bund
             exact hlk cid i (eraseTyData τ)
         simp only [hin, absPendingProjOutputs_congr_table_lift3 hctx hlk ps hvs']
   | .projLoans _ _ _ :: ps, hvs | .projBorrows _ _ _ :: ps, hvs
-  | .pendingProjLoans _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjLoans _ _ _ :: ps, hvs =>
     absPendingProjOutputs_congr_table_lift3 hctx hlk ps hvs
 
 private theorem absPendingProjShrInputs_perm_lift3 {hlc : HasLC} {GF : BundledGFunctors}
@@ -3871,7 +3719,7 @@ private theorem absPendingProjInputs_split_none_prefix_lift3 {hlc : HasLC} {GF :
       simp only [AbsProj.pendingProjLoansSlotData?, Option.map_eq_none_iff] at hz
       simp only [List.cons_append, absPendingProjInputs, pendingProjShrOnlyInputs_lift3, hz]
       exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
       exact ih
 
 private theorem absPendingProjInputs_insert_none_lift3 {hlc : HasLC} {GF : BundledGFunctors}
@@ -3905,9 +3753,9 @@ private theorem absPendingProjInputs_insert_none_lift3 {hlc : HasLC} {GF : Bundl
                 absPendingProjInputs γt ctx (a' ++ AbsProj.pendingProjLoans ℓp τp Rp :: b) hvs' := by
               simpa only [absPendingProjInputs, hp] using ih hvs'
             exact BI.sep_left_comm.trans (BI.sep_congr_right ih')
-      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
         exact ih hvs
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
       cases q with
       | pendingProjLoans ℓq τq Rq =>
         simp only [List.cons_append, absPendingProjInputs]
@@ -3917,7 +3765,7 @@ private theorem absPendingProjInputs_insert_none_lift3 {hlc : HasLC} {GF : Bundl
           cases hvs with
           | nil => exact .rfl
           | cons hv hvs' => exact BI.sep_congr_right (ih hvs')
-      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
         exact ih hvs
 
 private theorem absPendingProjInputs_perm_of_data_eq_lift3 {hlc : HasLC} {GF : BundledGFunctors}
@@ -3946,7 +3794,7 @@ private theorem absPendingProjInputs_perm_of_data_eq_lift3 {hlc : HasLC} {GF : B
         | pendingProjLoans ℓ τ R =>
           simp only [AbsProj.pendingProjLoansSlotData?, Option.map_eq_none_iff] at hfp
           simp only [absPendingProjInputs, hfp]; exact BI.sep_congr_right ih
-        | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact ih
+        | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ => exact ih
       exact hstep.trans (absPendingProjInputs_insert_none_lift3 γt ctx hfp a b hvs)
     | some s =>
       have hnd' : (s :: ps.filterMap AbsProj.pendingProjLoansSlotData?).Nodup := by
@@ -3967,7 +3815,7 @@ private theorem absPendingProjInputs_perm_of_data_eq_lift3 {hlc : HasLC} {GF : B
         rw [h1, h2] at heq
         simpa [List.filterMap_append, ha_fm] using (List.cons.inj heq).2
       cases p with
-      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
         simp [AbsProj.pendingProjLoansSlotData?] at hfp
       | pendingProjLoans ℓ τ R =>
         simp only [AbsProj.pendingProjLoansSlotData?, Option.map_eq_some_iff] at hfp
@@ -4014,7 +3862,7 @@ private theorem absPendingProjOutputs_split_none_prefix_lift3 {hlc : HasLC} {GF 
       simp only [AbsProj.pendingProjBorrowsSlotData?, Option.map_eq_none_iff] at hz
       simp only [List.cons_append, absPendingProjOutputs, pendingProjShrOnlyOutputs_lift3, hz]
       exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
       exact ih
 
 private theorem absPendingProjOutputs_insert_none_lift3 {hlc : HasLC} {GF : BundledGFunctors}
@@ -4049,9 +3897,9 @@ private theorem absPendingProjOutputs_insert_none_lift3 {hlc : HasLC} {GF : Bund
                 absPendingProjOutputs γt M ctx inTable (a' ++ AbsProj.pendingProjBorrows ℓp τp Rp :: b) hvs' := by
               simpa only [absPendingProjOutputs, hp] using ih hvs'
             exact BI.sep_left_comm.trans (BI.sep_congr_right ih')
-      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
         exact ih hvs
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
       cases q with
       | pendingProjBorrows ℓq τq Rq =>
         simp only [List.cons_append, absPendingProjOutputs]
@@ -4061,7 +3909,7 @@ private theorem absPendingProjOutputs_insert_none_lift3 {hlc : HasLC} {GF : Bund
           cases hvs with
           | nil => exact .rfl
           | cons hv hvs' => exact BI.sep_congr_right (ih hvs')
-      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
         exact ih hvs
 
 private theorem absPendingProjOutputs_perm_of_data_eq_lift3 {hlc : HasLC} {GF : BundledGFunctors}
@@ -4092,7 +3940,7 @@ private theorem absPendingProjOutputs_perm_of_data_eq_lift3 {hlc : HasLC} {GF : 
         | pendingProjBorrows ℓ τ R =>
           simp only [AbsProj.pendingProjBorrowsSlotData?, Option.map_eq_none_iff] at hfp
           simp only [absPendingProjOutputs, hfp]; exact BI.sep_congr_right ih
-        | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ => exact ih
+        | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ => exact ih
       exact hstep.trans (absPendingProjOutputs_insert_none_lift3 γt M ctx inTable hfp a b hvs)
     | some s =>
       have hnd' : (s :: ps.filterMap AbsProj.pendingProjBorrowsSlotData?).Nodup := by
@@ -4113,7 +3961,7 @@ private theorem absPendingProjOutputs_perm_of_data_eq_lift3 {hlc : HasLC} {GF : 
         rw [h1, h2] at heq
         simpa [List.filterMap_append, ha_fm] using (List.cons.inj heq).2
       cases p with
-      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
         simp [AbsProj.pendingProjBorrowsSlotData?] at hfp
       | pendingProjBorrows ℓ τ R =>
         simp only [AbsProj.pendingProjBorrowsSlotData?, Option.map_eq_some_iff] at hfp
@@ -4299,7 +4147,7 @@ private theorem absPendingProjInputs_eq_sep_lift3 {hlc : HasLC} {GF : BundledGFu
           have ih := absPendingProjInputs_eq_sep_lift3 γt ctx ps hvs'
           dsimp only [projSlotSep_lift]
           exact (BI.sep_congr_right ih).trans BI.sep_left_comm
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
       exact absPendingProjInputs_eq_sep_lift3 γt ctx ps hvs
 
 private theorem absPendingProjOutputs_eq_sep_lift3 {hlc : HasLC} {GF : BundledGFunctors}
@@ -4337,7 +4185,7 @@ private theorem absPendingProjOutputs_eq_sep_lift3 {hlc : HasLC} {GF : BundledGF
           have ih := absPendingProjOutputs_eq_sep_lift3 γt M ctx inTable ps hvs'
           dsimp only [projSlotSep_lift]
           exact (BI.sep_congr_right ih).trans BI.sep_left_comm
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
       exact absPendingProjOutputs_eq_sep_lift3 γt M ctx inTable ps hvs
 
 private theorem absPendingProjInputs_perm_lift3 {hlc : HasLC} {GF : BundledGFunctors}
@@ -4394,7 +4242,6 @@ private theorem ownAbsEntryNested_absPermProjs_lift {hlc : HasLC} {GF : BundledG
     {A : RegionAbs} {projs' : List AbsProj}
     {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))}
     (hperm : A.projs.Perm projs')
-    (huniqKp : AbsProj.hasUniqueKeyPresLoans A.projs = Bool.true)
     (hnd_in_A : A.inSlotData.Nodup)
     (hnd_out_A : A.outSlotData.Nodup)
     (hnd_pendIn : A.pendingProjLoansData.Nodup)
@@ -4479,9 +4326,6 @@ private theorem ownAbsEntryNested_absPermProjs_lift {hlc : HasLC} {GF : BundledG
     exact congrArg (A.numBorrowsMut + ·) hperm_pb.length_eq
   have hmut_tys : regionAbsLoanMutTys A' = regionAbsLoanMutTys A := rfl
   have hbor_tys : regionAbsBorrowMutTys A' = regionAbsBorrowMutTys A := rfl
-  have hkp_eq : ∀ p ∈ regionAbsBorrowMutTys A,
-      absProjKeyPresFor? p.1 A.projs = absProjKeyPresFor? p.1 projs' := fun p _ =>
-    (absProjKeyPresFor?_perm_of_hasUniqueKeyPresLoans_lift hperm huniqKp p.1).symm
   have hinSlots_len : inSlots'.length = inSlots.length := by
     simp only [inSlots, inSlots', List.length_append, hin_sd_len, hperm_ppl.length_eq]
   have houtSlots_len : outSlots'.length = outSlots.length := by
@@ -4820,7 +4664,7 @@ private theorem ownAbsEntryNested_absPermProjs_lift {hlc : HasLC} {GF : BundledG
     isplitl []; · ipureintro; exact ⟨hret_len', hnd_out, hcov_out⟩
     iframe HΨ Hshr_out
     isplitl [Hout]
-    · rw [htake_ret, hbor_tys, absMutBorrowOutputsWithKPNested_congr_projs hkp_eq]
+    · rw [htake_ret, hbor_tys]
       irevert Hout; rw [htake_old]; iintro Hout; iexact Hout
     isplitl [Hpmo]
     · irevert Hpmo
@@ -4907,8 +4751,7 @@ theorem stateRel_absPermProjs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
     {k_r : SemEnv Eff → LeanDev.ITree.ITree (LeanDev.ITree.BaseE ⊕ₑ Eff) R}
     {Φ_panic : IProp GF} {Φ : R → IProp GF}
     (hwf : NestedReorgBaseWF Ω_l ρ) (hA : Ω_l.findAbs? A.absId = some A)
-    (hperm : A.projs.Perm projs') (huniqKp : AbsProj.hasUniqueKeyPresLoans A.projs = Bool.true)
-    (huniq : Ω_l.UniqueAbsAt A.absId)
+    (hperm : A.projs.Perm projs') (huniq : Ω_l.UniqueAbsAt A.absId)
     {S_sym_ext : SymCtx} :
     ⊢@{IProp GF} OwnStateNestedBaseFrameAt (GF := GF) γt M bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
       LeanDev.ITree.Iris.wpMWith M Φ_panic (synthesizeAbsPermProjsITree A projs' k_r ρ) Φ ={M}=∗
@@ -4949,7 +4792,7 @@ theorem stateRel_absPermProjs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
       LeanDev.ITree.ITree.ret (outSlots'.map (lookupSlotDataVal outTable) ++ outVals.drop outSlots.length)
   let ρ' := ρ.setBack A.absId v_back'
   have hρ_sym : ∀ σ, ρ'.vars.lookup? (.sym σ) = ρ.vars.lookup? (.sym σ) := fun _ => rfl
-  have hwf' := NestedReorgBaseWF.preserves_absPermProjs hwf hA hperm huniqKp huniq hρ_sym
+  have hwf' := NestedReorgBaseWF.preserves_absPermProjs hwf hA hperm huniq hρ_sym
   have hall_A : ∀ B₀ ∈ Ω_l.abs, B₀.absId = A.absId → B₀ = A := fun B₀ hB₀ hBid =>
     list_mem_abs_eq_of_nodup_lift hnd hB₀ hmemA hBid
   have hnd' : ((Ω_l.updateAbsProjs A.absId projs').abs.map RegionAbs.absId).Nodup := by
@@ -5093,7 +4936,7 @@ theorem stateRel_absPermProjs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
               simp only [RegionAbs.containsLoan, Bool.or_eq_true] at hc ⊢
               rcases hc with hc | hkp
               · exact .inl hc
-              · right; simp only [RegionAbs.containsKeyPresLoan, List.any_eq_true] at hkp ⊢
+              · right; simp only [RegionAbs.containsProjsLoan, List.any_eq_true] at hkp ⊢
                 obtain ⟨p, hp, hpkp⟩ := hkp
                 exact ⟨p, hperm.subset hp, hpkp⟩
             · exact .inr ⟨B₀, List.mem_map.mpr ⟨B₀, hB₀, by simp [hBid]⟩, hc⟩
@@ -5109,7 +4952,7 @@ theorem stateRel_absPermProjs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         · dsimp only [State.updateAbsProjs]
           iapply (ownAbsListNested_updateAbsProjs_lift (projs' := projs') hnd hmemA).mpr
           isplitl [HA]
-          · iapply (ownAbsEntryNested_absPermProjs_lift hctx hperm huniqKp hnd_in_A hnd_out_A
+          · iapply (ownAbsEntryNested_absPermProjs_lift hctx hperm hnd_in_A hnd_out_A
               hnd_pendIn hnd_pendOut hvb_look); iexact HA
           · iapply (OwnAbsListNested.congr_env fun B hB => ?_) $$ Hrest
             simp only [List.mem_filter, bne_iff_ne] at hB
@@ -5580,7 +5423,7 @@ private theorem projLoansData_forall₂_substSymB_lift (σ_new σ_old : SymId) (
       cases giveBackDataTy? R τ with
       | none => exact ih
       | some dty => exact .cons ⟨⟨_, _, rfl⟩, ⟨_, _, rfl⟩⟩ ih
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact ih
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
 
 private theorem lookupSlotDataVal_forall₂_zip_nonSymProj_lift
     {t₀ : List ((SlotKey × DataTy) × DataVal)}
@@ -5642,7 +5485,7 @@ private theorem absPendingProjInputs_substSymB_lift {hlc : HasLC} {GF : BundledG
       | some _ => cases hvs with
         | nil => rfl
         | cons _ hvs' => dsimp only; rw [ih hvs']
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
       exact ih hvs
 
 private theorem absPendingProjShrInputs_substSymB_lift {hlc : HasLC} {GF : BundledGFunctors}
@@ -5657,7 +5500,7 @@ private theorem absPendingProjShrInputs_substSymB_lift {hlc : HasLC} {GF : Bundl
     cases p with
     | pendingProjLoans ℓ τ R =>
       dsimp only [AbsProj.substSymB, absPendingProjShrInputs]; rw [ih]
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
       exact ih
 
 private theorem absPendingProjShrOutputs_substSymB_lift {hlc : HasLC} {GF : BundledGFunctors}
@@ -5672,7 +5515,7 @@ private theorem absPendingProjShrOutputs_substSymB_lift {hlc : HasLC} {GF : Bund
     cases p with
     | pendingProjBorrows ℓ τ R =>
       dsimp only [AbsProj.substSymB, absPendingProjShrOutputs]; rw [ih]
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
       exact ih
 
 private theorem absPendingProjOutputs_substSymB_lift {hlc : HasLC} {GF : BundledGFunctors}
@@ -5693,7 +5536,7 @@ private theorem absPendingProjOutputs_substSymB_lift {hlc : HasLC} {GF : Bundled
       | some _ => cases hvs with
         | nil => rfl
         | cons _ hvs' => dsimp only; rw [ih hvs']
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
       exact ih hvs
 
 private theorem ownAbsEntryNested_substSymB_lift {hlc : HasLC} {GF : BundledGFunctors}
@@ -5734,7 +5577,7 @@ private theorem ownAbsEntryNested_substSymB_lift {hlc : HasLC} {GF : BundledGFun
         | projBorrows σ τ R =>
           simp only [List.map_cons, AbsProj.substSymB, List.filterMap_cons, AbsProj.projBorrowsSlotData?]
           cases giveBackDataTy? R τ <;> simpa [List.filterMap_map] using ih
-        | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+        | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
           exact ih
     exact hp A.projs
   have hall_out_len : (A.substSymB σ_new σ_old).allOutSlotData.length = A.allOutSlotData.length := by
@@ -5785,7 +5628,7 @@ private theorem ownAbsEntryNested_substSymB_lift {hlc : HasLC} {GF : BundledGFun
           by_cases hσ : σ = σ_old
           · subst hσ; simp only [beq_self_eq_true, ↓reduceIte] at hS ⊢; rw [hS]; exact BI.sep_mono .rfl ih'
           · simp only [beq_false_of_ne hσ, Bool.false_eq_true, ↓reduceIte] at hS ⊢; rw [hS]; exact BI.sep_mono .rfl ih'
-        | projBorrows _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+        | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
           rw [List.map_cons]; dsimp only [AbsProj.substSymB, absProjShrInputs]; exact ih'
     irevert Hpsi' Hpend_s
     simp only [RegionAbs.substSymB]
@@ -5823,7 +5666,7 @@ private theorem ownAbsEntryNested_substSymB_lift {hlc : HasLC} {GF : BundledGFun
           by_cases hσ : σ = σ_old
           · subst hσ; simp only [beq_self_eq_true, ↓reduceIte] at hS ⊢; rw [hS]; exact BI.sep_mono .rfl ih'
           · simp only [beq_false_of_ne hσ, Bool.false_eq_true, ↓reduceIte] at hS ⊢; rw [hS]; exact BI.sep_mono .rfl ih'
-        | projBorrows _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+        | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
           rw [List.map_cons]; dsimp only [AbsProj.substSymB, absProjShrInputs]; exact ih'
     have Hpmut_rev : ∀ hvs,
         absProjMutInputs (GF := GF) γt S_sym' (A.projs.map (AbsProj.substSymB σ_new σ_old)) hvs ⊢
@@ -5858,7 +5701,7 @@ private theorem ownAbsEntryNested_substSymB_lift {hlc : HasLC} {GF : BundledGFun
               by_cases hσ : σ = σ_old
               · subst hσ; simp only [beq_self_eq_true, ↓reduceIte] at hS ⊢; rw [hS]; exact BI.sep_mono .rfl (ih' hvs')
               · simp only [beq_false_of_ne hσ, Bool.false_eq_true, ↓reduceIte] at hS ⊢; rw [hS]; exact BI.sep_mono .rfl (ih' hvs')
-        | projBorrows _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+        | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
           rw [List.map_cons]; dsimp only [AbsProj.substSymB, absProjMutInputs]; exact ih' hvs
     have hfor := allInSlotData_forall₂_substSymB_lift ctx.childTys σ_new σ_old A
     have hexIn_eq : extraInsEval (GF := GF) ctx extraIn
@@ -5883,36 +5726,7 @@ private theorem ownAbsEntryNested_substSymB_lift {hlc : HasLC} {GF : BundledGFun
     isplitl []; · ipureintro; exact hout
     iframe HΨ HresLoan Hrem Hshr_out Hextra
     isplitl [Hbm]
-    · have hkp_eq : absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx A.projs
-            (regionAbsBorrowMutTys A) ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) =
-          absMutBorrowOutputsWithKPNested γt L S_sym' ctx (A.projs.map (AbsProj.substSymB σ_new σ_old))
-            (regionAbsBorrowMutTys A) ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) := by
-        suffices h : ∀ (slots : List (Loan × Ty)) (hvs : List DataVal),
-            absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx A.projs slots hvs =
-            absMutBorrowOutputsWithKPNested γt L S_sym' ctx (A.projs.map (AbsProj.substSymB σ_new σ_old)) slots hvs from
-          h _ _
-        intro slots hvs
-        induction slots generalizing hvs with
-        | nil => cases hvs <;> rfl
-        | cons s rest ihs =>
-          cases hvs with
-          | nil => rfl
-          | cons hv hvs' =>
-            dsimp only [absMutBorrowOutputsWithKPNested]
-            rw [absProjKeyPresFor?_substSymB]
-            cases hlook_kp : absProjKeyPresFor? s.1 A.projs with
-            | none =>
-              simp only [Option.map_none]
-              cases isNestedMutSlot s.2 <;> simp only [ihs hvs']
-            | some pair =>
-              obtain ⟨σ_k, τ_k⟩ := pair
-              simp only [Option.map_some]
-              have hS := hmem_sym (.keyPres s.1 σ_k τ_k) (absProjKeyPresFor?_mem hlook_kp) rfl
-              dsimp only [AbsProj.symId] at hS
-              by_cases hσ : σ_k = σ_old
-              · subst hσ; simp only [beq_self_eq_true, ↓reduceIte] at hS ⊢; rw [hS, ihs hvs']
-              · simp only [beq_false_of_ne hσ, Bool.false_eq_true, ↓reduceIte] at hS ⊢; rw [hS, ihs hvs']
-      rw [← hkp_eq]; iexact Hbm
+    · iexact Hbm
     isplitl [Hpout]
     · iapply (absProjMutOutputs_substSymB fun σ τ R hm _ => hmem_sym (.projBorrows σ τ R) hm rfl) $$ Hpout
     isplitl [Hpend_out]
@@ -6042,7 +5856,7 @@ theorem stateRel_substSymB_frame_nested_lift {hlc : HasLC} {GF : BundledGFunctor
     cases q with
     | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       simp [AbsProj.substSymB, AbsProj.isPending, AbsProj.isPendingProjLoans, AbsProj.isPendingProjBorrows] at hnp
-    | projLoans s _ _ | projBorrows s _ _ | keyPres _ s _ =>
+    | projLoans s _ _ | projBorrows s _ _ =>
       have hne : s ≠ σ_new := fun he => by
         subst he
         refine hfresh (.inr ⟨A, hA, ?_⟩)
@@ -6077,10 +5891,10 @@ theorem stateRel_substSymB_frame_nested_lift {hlc : HasLC} {GF : BundledGFunctor
         rcases hg with ⟨z, hg₀, rfl⟩
         exact .inl ⟨id, z, hg₀, (val_containsLoan_substSymB_lift σ_new σ_old ℓ z) ▸ hc⟩
       · rcases List.mem_map.mp hB with ⟨A, hA, rfl⟩
-        simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsKeyPresLoan,
+        simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsProjsLoan,
           RegionAbs.substSymB, Bool.or_eq_true, List.any_eq_true, List.mem_map] at hc
         refine .inr ⟨A, hA, ?_⟩
-        simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsKeyPresLoan,
+        simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsProjsLoan,
           Bool.or_eq_true, List.any_eq_true]
         rcases hc with ⟨_, ⟨z, hz, rfl⟩, hc⟩ | ⟨_, ⟨p, hp, rfl⟩, hc⟩
         · exact .inl ⟨z, hz, (val_containsLoan_substSymB_lift σ_new σ_old ℓ z) ▸ hc⟩
@@ -6090,7 +5904,7 @@ theorem stateRel_substSymB_frame_nested_lift {hlc : HasLC} {GF : BundledGFunctor
       · exact .inl ⟨id, z.substSymB σ_new σ_old, by rw [State.substSymB_apply, hg₀]; rfl,
           (val_containsLoan_substSymB_lift σ_new σ_old ℓ z).trans hc⟩
       · refine .inr ⟨A.substSymB σ_new σ_old, List.mem_map_of_mem hA, ?_⟩
-        simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsKeyPresLoan,
+        simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsProjsLoan,
           RegionAbs.substSymB, Bool.or_eq_true, List.any_eq_true, List.mem_map] at hc ⊢
         rcases hc with ⟨z, hz, hc⟩ | ⟨p, hp, hc⟩
         · exact .inl ⟨_, ⟨z, hz, rfl⟩, (val_containsLoan_substSymB_lift σ_new σ_old ℓ z).trans hc⟩
@@ -6160,7 +5974,7 @@ theorem stateRel_substSymB_frame_nested_lift {hlc : HasLC} {GF : BundledGFunctor
         split at heq
         · exact hne_new heq.symm
         · exact hnl B₀ hB₀ _ hp₀ hpl₀ heq
-      | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+      | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
         simp [AbsProj.isProjLoans] at hpl₀
     · rintro (⟨id, w, hg, hc⟩ | ⟨B, hB, hc⟩)
       · rw [State.substSymB_apply, Option.map_eq_some_iff] at hg

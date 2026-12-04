@@ -140,7 +140,7 @@ def FunDecl.initStateAutoNested? (fd : FunDecl) : Option (List Val × State) :=
      decide fd.regions.Nodup &&
      decide ((fd.retVar :: (fd.params.map Prod.fst ++ fd.locals.map Prod.fst)).Nodup) &&
      initExternNestedListCheck State.empty 0 0 fd.paramTys &&
-     wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving then
+     wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy then
     match projOutputNestedListVal? State.empty fd.extSymCountNested fd.extLoanCount fd.paramTys with
     | some paramVals =>
       some (paramVals, fd.initSymState paramVals fd.initAbsNested)

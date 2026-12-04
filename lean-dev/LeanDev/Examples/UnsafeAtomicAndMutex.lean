@@ -2505,7 +2505,6 @@ theorem mutexNew_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctors}
         LLBCSharp.Ty.hasProjTy, Bool.or_false]
       rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hnb_sym,
         mutexSpec_hasBorrows_eq, hnb]
-      rfl
     simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
     rw [hfd]
     dsimp only [LLBC.FunSig.toSymbolicStub, List.zip_nil_left, List.map_nil]
@@ -2661,7 +2660,6 @@ theorem mutexIntoInner_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFuncto
                   LLBCSharp.Ty.hasProjTy, Bool.or_false]
                 rw [LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hnb_sym,
                   mutexSpec_hasBorrows_eq, hnb]
-                rfl
               simp only [hno_proj, Bool.false_eq_true, ↓reduceIte]
               rw [hfd]
               dsimp only [LLBC.FunSig.toSymbolicStub, List.zip_nil_left, List.map_nil]

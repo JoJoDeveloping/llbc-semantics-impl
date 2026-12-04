@@ -42,7 +42,7 @@ def funSpecPreBodyNested {hlc : HasLC} (γt : LLBC.ThreadId) (E : CoPset) {GF : 
     ⌜fnEnv i.fnName = some f_sem ∧
       i.arg_llbcs.length = i.fd.params.length ∧ i.arg_hvs.length = i.fd.params.length ∧
       (isNested = Bool.true →
-        wellShapedNested2Sig i.fd.regions paramTys i.fd.retTy i.fd.paramKeyPreserving = Bool.true) ∧
+        wellShapedNested2Sig i.fd.regions paramTys i.fd.retTy = Bool.true) ∧
       List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2)
         i.fd.params (i.arg_llbcs.zip i.arg_hvs) ∧
       ShrTokMatch i.shrArgs ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
@@ -118,7 +118,7 @@ def StmtNestedSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCGS 
     ↑LLBC.Iris.syncN ⊆ E →
     (∀ fn fd, prog.findFun? fn = some fd → fd.regions.Nodup) →
     (∀ fn fd, prog.findFun? fn = some fd →
-      wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true) →
+      wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true) →
     EnvMatchesBMap bMap env →
     ∀ {Ω : LLBCSharp.State} {s : Stmt}
       {S : List (Outcome × LLBCSharp.State)} {K : List (ContITree Eff R)} {e : ContITree Eff R},
@@ -1932,20 +1932,6 @@ theorem initAbsEntry_own_ns {hlc : HasLC} {GF : BundledGFunctors}
       rw [hnum_out_mut, hnum_in_mut, List.length_map, List.length_map]
     isplitl [Hmut]
     · rw [htake_eq]
-      have hno_kp : ∀ (ℓ : Loan) (ps : List AbsProj),
-          (∀ x ∈ ps, ¬ ∃ a b c, x = .keyPres a b c) → absProjKeyPresFor? ℓ ps = none := by
-        intro ℓ ps hps; induction ps with
-        | nil => rfl
-        | cons x xs ih =>
-          cases x with
-          | keyPres a b c => exact absurd ⟨a, b, c, rfl⟩ (hps _ (.head _))
-          | _ => exact ih fun y hy => hps y (.tail _ hy)
-      rw [absMutBorrowOutputsWithKP_eq_of_noKeyPres (fun p _ => by
-        dsimp only [A_r]
-        refine hno_kp p.1 ((A_ext r).2 ++ (A_out r).2) fun x hx ⟨a, b, c, hxeq⟩ => ?_
-        rcases List.mem_append.mp hx with hxe | hxo
-        · rw [hb.ext_projs_eq r] at hxe; obtain ⟨_, _, hq⟩ := List.mem_map.mp hxe; cases hq.trans hxeq
-        · rw [hb.out_projs_eq r] at hxo; obtain ⟨_, _, hq⟩ := List.mem_map.mp hxo; cases hq.trans hxeq)]
       irevert Hmut; rw [hmut_in, hmut_out]; iintro Hmut
       iapply (absMutLoanInputs_to_borrowOutputs_ns fun m hm => by
         have hm' := (List.mem_filter.mp hm).1
@@ -1995,7 +1981,7 @@ theorem initAbsEntry_own_ns {hlc : HasLC} {GF : BundledGFunctors}
               cases hgb : giveBackDataTy? R τ
               · dsimp only [absProjMutOutputs]; rw [hgb]; exact ih'
               · rw [hgb] at hp0; cases hp0
-            | projLoans _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih'
+            | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih'
         iapply (hemp_pm (A_out r).2 fun p hp => by
           rw [hb.out_projs_eq r] at hp; obtain ⟨_, _, rfl⟩ := List.mem_map.mp hp; rfl)
         ipureintro; trivial

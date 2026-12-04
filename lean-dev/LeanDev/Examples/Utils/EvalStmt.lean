@@ -150,14 +150,14 @@ private theorem mem_allRegions_of_containsRegion {τ : Ty} {r : RegionVar}
   | adt s =>
     exact llbc_mem_allRegions_of_containsRegion_adt s r h
 
-/-- Computable `ProjInput ρ kpRegions v τ`. -/
-def projInput? (ρ : RegionVar) (kpRegions : List RegionVar := []) :
+/-- Computable `ProjInput ρ v τ`. -/
+def projInput? (ρ : RegionVar) :
     Val → Ty → Option (List Val × List AbsProj)
   | v, .pair τ₀ τ₁ =>
     if !(.pair τ₀ τ₁ : Ty).containsRegion ρ then some ([], [])
     else match v with
     | .pair v₀ v₁ =>
-      match projInput? ρ kpRegions v₀ τ₀, projInput? ρ kpRegions v₁ τ₁ with
+      match projInput? ρ v₀ τ₀, projInput? ρ v₁ τ₁ with
       | some (vs₀, ps₀), some (vs₁, ps₁) => some (vs₀ ++ vs₁, ps₀ ++ ps₁)
       | _, _ => none
     | _ => none
@@ -166,11 +166,11 @@ def projInput? (ρ : RegionVar) (kpRegions : List RegionVar := []) :
     else match v with
     | .left v₀ τ₁' =>
       if decide (EqUpToRegions τ₁' τ₁) && (giveBackDataTy? [ρ] (.sum τ₀ τ₁)).isNone then
-        projInput? ρ kpRegions v₀ τ₀
+        projInput? ρ v₀ τ₀
       else none
     | .right v₁ τ₀' =>
       if decide (EqUpToRegions τ₀' τ₀) && (giveBackDataTy? [ρ] (.sum τ₀ τ₁)).isNone then
-        projInput? ρ kpRegions v₁ τ₁
+        projInput? ρ v₁ τ₁
       else none
     | .symB σ τ_sv =>
       if (.sum τ₀ τ₁ : Ty).flatMut && decide (EqUpToRegions τ_sv (.sum τ₀ τ₁)) &&
@@ -192,13 +192,6 @@ def projInput? (ρ : RegionVar) (kpRegions : List RegionVar := []) :
   | v, .refMut ρ' τ' =>
     if !(.refMut ρ' τ' : Ty).containsRegion ρ then some ([], [])
     else match v with
-    | .borrowMut ℓ (.symB σ_old τ_sv) =>
-      if !kpRegions.isEmpty && (ρ == ρ' || (kpRegions.contains ρ && τ'.containsRegion ρ)) &&
-         τ'.flatMut && τ'.hasBorrows && τ'.allRegions.all (fun r => kpRegions.contains r) &&
-         decide (EqUpToRegions τ_sv τ') && !τ'.hasTopRef && !τ'.hasMutBorrows then
-        some (if ρ == ρ' then [.borrowMut ℓ (.ignored τ')] else [],
-              if ρ == ρ' then [.keyPres ℓ σ_old τ'] else [])
-      else none
     | .borrowMut ℓ v₀ =>
       if ρ' == ρ && v₀.hasNoBorrows then some ([.borrowMut ℓ (.ignored τ')], []) else none
     | _ => none
@@ -213,9 +206,9 @@ def projInput? (ρ : RegionVar) (kpRegions : List RegionVar := []) :
   | _, τ =>
     if !τ.containsRegion ρ then some ([], []) else none
 
-theorem projInput_of_projInput? {ρ : RegionVar} {kpRegions : List RegionVar} {v : Val} {τ : Ty}
+theorem projInput_of_projInput? {ρ : RegionVar} {v : Val} {τ : Ty}
     {vals : List Val} {projs : List AbsProj}
-    (h : projInput? ρ kpRegions v τ = some (vals, projs)) : ProjInput ρ kpRegions v τ vals projs := by
+    (h : projInput? ρ v τ = some (vals, projs)) : ProjInput ρ v τ vals projs := by
   induction τ generalizing v vals projs with
   | bool | int | unit | rawPtr _ | unsafeCell _ =>
     simp only [projInput?] at h
@@ -307,26 +300,13 @@ theorem projInput_of_projInput? {ρ : RegionVar} {kpRegions : List RegionVar} {v
       simp only [Bool.not_eq_true'] at hhasReg
       cases v <;> try contradiction
       rename_i ℓ v₀
-      cases v₀ with
-      | symB σ_old τ_sv =>
-        simp only at h
-        split at h <;> try contradiction
-        rename_i hcond
-        simp only [Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-          List.all_eq_true, List.contains_eq_mem,
-          beq_iff_eq, decide_eq_true_eq] at hcond
-        rcases hcond with ⟨⟨⟨⟨⟨⟨⟨hne, hmem⟩, hflat⟩, hbor⟩, hkp⟩, heq⟩, hnoTop⟩, hnoInnerMut⟩
-        injection h with hEq; injection hEq with hv hp; subst hv hp
-        exact .mutKeyPres (by cases kpRegions <;> simp_all) hmem hflat hbor
-          (fun r hr => hkp r (mem_allRegions_of_containsRegion hr)) heq hnoTop hnoInnerMut
-      | _ =>
-        simp only at h
-        split at h <;> try contradiction
-        rename_i hcond
-        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-        rcases hcond with ⟨rfl, hnoBor⟩
-        injection h with hEq; injection hEq with hv hp; subst hv hp
-        exact .mut hnoBor
+      simp only at h
+      split at h <;> try contradiction
+      rename_i hcond
+      simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+      rcases hcond with ⟨rfl, hnoBor⟩
+      injection h with hEq; injection hEq with hv hp; subst hv hp
+      exact .mut hnoBor
   | adt s =>
     unfold projInput? at h
     split at h
@@ -347,24 +327,24 @@ theorem projInput_of_projInput? {ρ : RegionVar} {kpRegions : List RegionVar} {v
       injection h with hEq; injection hEq with hv hp; subst hv hp
       exact .symProj hreg hcond.1.1 hcond.1.2 rfl hcond.2
 
-/-- Computable `ProjInputs ρ paramKP idx vs τs`. -/
-def projInputs? (ρ : RegionVar) (paramKP : List (Nat × List RegionVar) := []) (idx : Nat := 0) :
+/-- Computable `ProjInputs ρ vs τs`. -/
+def projInputs? (ρ : RegionVar) :
     List Val → List Ty → Option (List Val × List AbsProj)
   | [], [] => some ([], [])
   | v :: vs, τ :: τs =>
-    match projInput? ρ (keyPresRegionsFor paramKP idx) v τ, projInputs? ρ paramKP (idx + 1) vs τs with
+    match projInput? ρ v τ, projInputs? ρ vs τs with
     | some (vs₁, ps₁), some (vs₂, ps₂) => some (vs₁ ++ vs₂, ps₁ ++ ps₂)
     | _, _ => none
   | _, _ => none
 
-theorem projInputs_of_projInputs? {ρ : RegionVar} {paramKP : List (Nat × List RegionVar)} {idx : Nat}
+theorem projInputs_of_projInputs? {ρ : RegionVar}
     {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : projInputs? ρ paramKP idx vs τs = some (vals, projs)) :
-    ProjInputs ρ paramKP idx vs τs vals projs := by
-  induction vs generalizing idx τs vals projs with
+    (h : projInputs? ρ vs τs = some (vals, projs)) :
+    ProjInputs ρ vs τs vals projs := by
+  induction vs generalizing τs vals projs with
   | nil =>
     cases τs <;> simp [projInputs?] at h
-    rcases h with ⟨rfl, rfl⟩; exact .nil idx
+    rcases h with ⟨rfl, rfl⟩; exact .nil
   | cons v vs ih =>
     cases τs with
     | nil => simp [projInputs?] at h
@@ -376,25 +356,19 @@ theorem projInputs_of_projInputs? {ρ : RegionVar} {paramKP : List (Nat × List 
       exact .cons (projInput_of_projInput? hv) (ih hvs)
 
 /-- Total wrapper around `projInputs?` for use in `InstSig`. -/
-def projInputsMap (vs : List Val) (τs : List Ty) (paramKP : List (Nat × List RegionVar) := [])
+def projInputsMap (vs : List Val) (τs : List Ty)
     (ρ : RegionVar) : List Val × List AbsProj :=
-  (projInputs? ρ paramKP 0 vs τs).getD ([], [])
+  (projInputs? ρ vs τs).getD ([], [])
 
-/-- Computable `WellTypedArg Ω regions kpRegions v τ`. -/
-def wellTypedArg? (Ω : State) (regions : List RegionVar) (kpRegions : List RegionVar := []) :
+/-- Computable `WellTypedArg Ω regions v τ`. -/
+def wellTypedArg? (Ω : State) (regions : List RegionVar) :
     Val → Ty → Bool
   | .pair v₀ v₁, .pair τ₀ τ₁ =>
-    wellTypedArg? Ω regions kpRegions v₀ τ₀ && wellTypedArg? Ω regions kpRegions v₁ τ₁
+    wellTypedArg? Ω regions v₀ τ₀ && wellTypedArg? Ω regions v₁ τ₁
   | .left v₀ τ₁', .sum τ₀ τ₁ =>
-    wellTypedArg? Ω regions kpRegions v₀ τ₀ && decide (EqUpToRegions τ₁' τ₁)
+    wellTypedArg? Ω regions v₀ τ₀ && decide (EqUpToRegions τ₁' τ₁)
   | .right v₁ τ₀', .sum τ₀ τ₁ =>
-    wellTypedArg? Ω regions kpRegions v₁ τ₁ && decide (EqUpToRegions τ₀' τ₀)
-  | .borrowMut _ (.symB _ τ_sv), .refMut ρ_b τ_in =>
-    decide (ρ_b ∈ regions) && !kpRegions.isEmpty &&
-    τ_in.allRegions.all (fun r => kpRegions.contains r) &&
-    τ_in.allRegions.all (fun r => regions.contains r) &&
-    τ_in.flatMut && τ_in.hasBorrows && decide (EqUpToRegions τ_sv τ_in) &&
-    Ty.eqRefRegions τ_sv τ_in && !τ_in.hasTopRef && !τ_in.hasMutBorrows && τ_in.noRawPtrRegions
+    wellTypedArg? Ω regions v₁ τ₁ && decide (EqUpToRegions τ₀' τ₀)
   | .borrowMut _ v₀, .refMut ρ τ =>
     decide (ρ ∈ regions) && !τ.hasBorrows && v₀.isPlainVal && decide (v₀.sizeof = τ.sizeof) &&
     decide (v₀.ty = τ)
@@ -416,9 +390,9 @@ def wellTypedArg? (Ω : State) (regions : List RegionVar) (kpRegions : List Regi
   | v, τ =>
     !τ.hasBorrows && v.isPlainVal && decide (v.sizeof = τ.sizeof) && decide (v.ty = τ)
 
-theorem wellTypedArg_of_wellTypedArg? {Ω : State} {regions kpRegions : List RegionVar}
+theorem wellTypedArg_of_wellTypedArg? {Ω : State} {regions : List RegionVar}
     {v : Val} {τ : Ty}
-    (h : wellTypedArg? Ω regions kpRegions v τ = Bool.true) : WellTypedArg Ω regions kpRegions v τ := by
+    (h : wellTypedArg? Ω regions v τ = Bool.true) : WellTypedArg Ω regions v τ := by
   induction τ generalizing v with
   | bool | int | unit | rawPtr _ | unsafeCell _ =>
     cases v with
@@ -483,42 +457,31 @@ theorem wellTypedArg_of_wellTypedArg? {Ω : State} {regions kpRegions : List Reg
   | refMut ρ τ₀ _ =>
     cases v with
     | borrowMut ℓ v₀ =>
-      cases v₀ with
-      | symB σ_old τ_sv =>
-        simp only [wellTypedArg?, Bool.and_eq_true, Bool.not_eq_true',
-          List.all_eq_true, List.contains_eq_mem, decide_eq_true_eq] at h
-        rcases h with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hmem, hkpNe⟩, hkpCov⟩, hregs⟩, hflat⟩, hbor⟩, heq⟩, heqRef⟩, hnoTop⟩, hnoInnerMut⟩, hnoRawPtr⟩
-        exact .mutKeyPres hmem (by cases kpRegions <;> simp_all)
-          (fun r hr => hkpCov r (mem_allRegions_of_containsRegion hr))
-          (fun r hr => hregs r (mem_allRegions_of_containsRegion hr))
-          hflat hbor heq heqRef hnoTop hnoInnerMut hnoRawPtr
-      | _ =>
-        simp only [wellTypedArg?, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
-        exact .mut h.1.1.1.1 h.1.1.1.2 h.1.1.2 h.1.2 h.2
+      simp only [wellTypedArg?, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
+      exact .mut h.1.1.1.1 h.1.1.1.2 h.1.1.2 h.1.2 h.2
     | symB σ τ_sv =>
       simp [wellTypedArg?, Ty.isSymProjHead] at h
     | _ =>
       simp only [wellTypedArg?, Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at h
       exact .symbolic h.1.1.1 h.1.1.2 h.1.2 h.2
 
-/-- Computable `WellTypedArgs Ω regions paramKP idx vs τs`. -/
-def wellTypedArgs? (Ω : State) (regions : List RegionVar)
-    (paramKP : List (Nat × List RegionVar) := []) (idx : Nat := 0) :
+/-- Computable `WellTypedArgs Ω regions vs τs`. -/
+def wellTypedArgs? (Ω : State) (regions : List RegionVar) :
     List Val → List Ty → Bool
   | [], [] => Bool.true
   | v :: vs, τ :: τs =>
-    wellTypedArg? Ω regions (keyPresRegionsFor paramKP idx) v τ &&
-    wellTypedArgs? Ω regions paramKP (idx + 1) vs τs
+    wellTypedArg? Ω regions v τ &&
+    wellTypedArgs? Ω regions vs τs
   | _, _ => Bool.false
 
 theorem wellTypedArgs_of_wellTypedArgs? {Ω : State} {regions : List RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} {vs : List Val} {τs : List Ty}
-    (h : wellTypedArgs? Ω regions paramKP idx vs τs = Bool.true) :
-    WellTypedArgs Ω regions paramKP idx vs τs := by
-  induction vs generalizing idx τs with
+    {vs : List Val} {τs : List Ty}
+    (h : wellTypedArgs? Ω regions vs τs = Bool.true) :
+    WellTypedArgs Ω regions vs τs := by
+  induction vs generalizing τs with
   | nil =>
     cases τs <;> simp [wellTypedArgs?] at h
-    exact .nil idx
+    exact .nil
   | cons v vs ih =>
     cases τs with
     | nil => simp [wellTypedArgs?] at h
@@ -1213,15 +1176,15 @@ private theorem not_nested_of_imp_bounds {b : Bool} {P Q : Prop} {x lo hi : Nat}
   · exact False.elim (Nat.lt_irrefl x (Nat.lt_of_lt_of_le h_lt (h_imp (Or.inr (Or.inl hp))).1))
   · exact False.elim (Nat.lt_irrefl x (Nat.lt_of_lt_of_le h_lt (h_imp (Or.inr (Or.inr hq))).1))
 
-/-- Computable `ProjInputNested ρ kpRegions allowAny v τ` returning `(dirVals, nestVals, mainProjs, pipeProjs)`. -/
-def projInputNested? (ρ : RegionVar) (kpRegions : List RegionVar := []) (allowAny : Bool) :
+/-- Computable `ProjInputNested ρ allowAny v τ` returning `(dirVals, nestVals, mainProjs, pipeProjs)`. -/
+def projInputNested? (ρ : RegionVar) (allowAny : Bool) :
     Val → Ty → Option (List Val × List Val × List AbsProj × List AbsProj)
   | v, .pair τ₀ τ₁ =>
     if !(.pair τ₀ τ₁ : Ty).containsRegion ρ then some ([], [], [], [])
     else match v with
     | .pair v₀ v₁ =>
-      match projInputNested? ρ kpRegions allowAny v₀ τ₀,
-            projInputNested? ρ kpRegions allowAny v₁ τ₁ with
+      match projInputNested? ρ allowAny v₀ τ₀,
+            projInputNested? ρ allowAny v₁ τ₁ with
       | some (dir₀, nest₀, ps₀, pipe₀), some (dir₁, nest₁, ps₁, pipe₁) =>
         some (dir₀ ++ dir₁, nest₀ ++ nest₁, ps₀ ++ ps₁, pipe₀ ++ pipe₁)
       | _, _ => none
@@ -1231,11 +1194,11 @@ def projInputNested? (ρ : RegionVar) (kpRegions : List RegionVar := []) (allowA
     else match v with
     | .left v₀ τ₁' =>
       if decide (EqUpToRegions τ₁' τ₁) && (giveBackDataTy? [ρ] (.sum τ₀ τ₁)).isNone then
-        projInputNested? ρ kpRegions allowAny v₀ τ₀
+        projInputNested? ρ allowAny v₀ τ₀
       else none
     | .right v₁ τ₀' =>
       if decide (EqUpToRegions τ₀' τ₀) && (giveBackDataTy? [ρ] (.sum τ₀ τ₁)).isNone then
-        projInputNested? ρ kpRegions allowAny v₁ τ₁
+        projInputNested? ρ allowAny v₁ τ₁
       else none
     | .symB σ τ_sv =>
       if (.sum τ₀ τ₁ : Ty).flatMut && decide (EqUpToRegions τ_sv (.sum τ₀ τ₁)) &&
@@ -1247,7 +1210,7 @@ def projInputNested? (ρ : RegionVar) (kpRegions : List RegionVar := []) (allowA
     if τ_in.hasBorrows && τ_in.flatMut && !τ_in.containsRegion ρ' then
       match v with
       | .borrowMut ℓ v_in =>
-        (projInputNested? ρ kpRegions Bool.true v_in τ_in).map fun (idir, inest, ips, ipipe) =>
+        (projInputNested? ρ Bool.true v_in τ_in).map fun (idir, inest, ips, ipipe) =>
           (if ρ == ρ' then [.borrowMut ℓ (.ignored τ_in)] else [],
            if ρ == ρ' then [] else idir ++ inest,
            if ρ == ρ' then [] else ips,
@@ -1259,8 +1222,8 @@ def projInputNested? (ρ : RegionVar) (kpRegions : List RegionVar := []) (allowA
            (.refMut ρ' τ_in : Ty).noRefInRef then
           some ([], [], [.projBorrows σ (.refMut ρ' τ_in) [ρ]], [])
         else
-          (projInput? ρ kpRegions v (.refMut ρ' τ_in)).map fun (vs, ps) => (vs, [], ps, [])
-      | _ => (projInput? ρ kpRegions v (.refMut ρ' τ_in)).map fun (vs, ps) => (vs, [], ps, [])
+          (projInput? ρ v (.refMut ρ' τ_in)).map fun (vs, ps) => (vs, [], ps, [])
+      | _ => (projInput? ρ v (.refMut ρ' τ_in)).map fun (vs, ps) => (vs, [], ps, [])
     else
       match v with
       | .symB σ τ_sv =>
@@ -1270,21 +1233,21 @@ def projInputNested? (ρ : RegionVar) (kpRegions : List RegionVar := []) (allowA
            (.refMut ρ' τ_in : Ty).noRefInRef then
           some ([], [], [.projBorrows σ (.refMut ρ' τ_in) [ρ]], [])
         else
-          (projInput? ρ kpRegions v (.refMut ρ' τ_in)).map fun (vs, ps) => (vs, [], ps, [])
-      | _ => (projInput? ρ kpRegions v (.refMut ρ' τ_in)).map fun (vs, ps) => (vs, [], ps, [])
+          (projInput? ρ v (.refMut ρ' τ_in)).map fun (vs, ps) => (vs, [], ps, [])
+      | _ => (projInput? ρ v (.refMut ρ' τ_in)).map fun (vs, ps) => (vs, [], ps, [])
   | v, τ =>
     match v with
     | .symB σ τ_sv =>
       if allowAny && τ.containsRegion ρ && τ.flatMut &&
          decide (EqUpToRegions τ_sv τ) && τ.noRefInRef then
         some ([], [], [.projBorrows σ τ [ρ]], [])
-      else (projInput? ρ kpRegions v τ).map fun (vs, ps) => (vs, [], ps, [])
-    | _ => (projInput? ρ kpRegions v τ).map fun (vs, ps) => (vs, [], ps, [])
+      else (projInput? ρ v τ).map fun (vs, ps) => (vs, [], ps, [])
+    | _ => (projInput? ρ v τ).map fun (vs, ps) => (vs, [], ps, [])
 
-theorem projInputNested_of_projInputNested? {ρ : RegionVar} {kpRegions : List RegionVar}
+theorem projInputNested_of_projInputNested? {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : projInputNested? ρ kpRegions allowAny v τ = some (dir, nest, projs, pipe)) :
-    ProjInputNested ρ kpRegions allowAny v τ dir nest projs pipe := by
+    (h : projInputNested? ρ allowAny v τ = some (dir, nest, projs, pipe)) :
+    ProjInputNested ρ allowAny v τ dir nest projs pipe := by
   induction τ generalizing allowAny v dir nest projs pipe with
   | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ _ | adt _ =>
     cases v with
@@ -1296,7 +1259,7 @@ theorem projInputNested_of_projInputNested? {ρ : RegionVar} {kpRegions : List R
         · rename_i hcond
           simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
           injection h with hEq; rcases hEq with ⟨rfl, rfl, rfl, rfl⟩
-          exact .symProjInner (kpRegions := kpRegions) (σ := σ) hcond.1.1.1.2 hcond.1.1.2 hcond.1.2 hcond.2
+          exact .symProjInner (σ := σ) hcond.1.1.1.2 hcond.1.1.2 hcond.1.2 hcond.2
         · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
           obtain ⟨⟨vs, ps⟩, hp, rfl, rfl, rfl, rfl⟩ := h
           exact .base (projInput_of_projInput? hp)
@@ -1369,7 +1332,7 @@ theorem projInputNested_of_projInputNested? {ρ : RegionVar} {kpRegions : List R
           · rename_i hcond
             simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
             injection h with hEq; rcases hEq with ⟨rfl, rfl, rfl, rfl⟩
-            exact .symProjInner (kpRegions := kpRegions) (σ := σ) hcond.1.1.1.2 hcond.1.1.2 hcond.1.2 hcond.2
+            exact .symProjInner (σ := σ) hcond.1.1.1.2 hcond.1.1.2 hcond.1.2 hcond.2
           · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
             obtain ⟨⟨vs, ps⟩, hp, rfl, rfl, rfl, rfl⟩ := h
             exact .base (projInput_of_projInput? hp)
@@ -1391,7 +1354,7 @@ theorem projInputNested_of_projInputNested? {ρ : RegionVar} {kpRegions : List R
           · rename_i hcond
             simp only [Bool.and_eq_true, decide_eq_true_eq] at hcond
             injection h with hEq; rcases hEq with ⟨rfl, rfl, rfl, rfl⟩
-            exact .symProjInner (kpRegions := kpRegions) (σ := σ) hcond.1.1.1.2 hcond.1.1.2 hcond.1.2 hcond.2
+            exact .symProjInner (σ := σ) hcond.1.1.1.2 hcond.1.1.2 hcond.1.2 hcond.2
           · simp only [Option.map_eq_some_iff, Prod.mk.injEq] at h
             obtain ⟨⟨vs, ps⟩, hp, rfl, rfl, rfl, rfl⟩ := h
             exact .base (projInput_of_projInput? hp)
@@ -1405,27 +1368,27 @@ theorem projInputNested_of_projInputNested? {ρ : RegionVar} {kpRegions : List R
         obtain ⟨⟨vs, ps⟩, hp, rfl, rfl, rfl, rfl⟩ := h
         exact .base (projInput_of_projInput? hp)
 
-/-- Computable `ProjInputsNested ρ paramKP idx vs τs` returning `(dirVals, nestVals, mainProjs, pipeProjs)`. -/
-def projInputsNested? (ρ : RegionVar) (paramKP : List (Nat × List RegionVar) := [])
-    (idx : Nat) : List Val → List Ty → Option (List Val × List Val × List AbsProj × List AbsProj)
+/-- Computable `ProjInputsNested ρ vs τs` returning `(dirVals, nestVals, mainProjs, pipeProjs)`. -/
+def projInputsNested? (ρ : RegionVar) :
+    List Val → List Ty → Option (List Val × List Val × List AbsProj × List AbsProj)
   | [], [] => some ([], [], [], [])
   | v :: vs, τ :: τs =>
-    match projInputNested? ρ (keyPresRegionsFor paramKP idx) Bool.false v τ,
-          projInputsNested? ρ paramKP (idx + 1) vs τs with
+    match projInputNested? ρ Bool.false v τ,
+          projInputsNested? ρ vs τs with
     | some (dir₁, nest₁, ps₁, pipe₁), some (dir₂, nest₂, ps₂, pipe₂) =>
       some (dir₁ ++ dir₂, nest₁ ++ nest₂, ps₁ ++ ps₂, pipe₁ ++ pipe₂)
     | _, _ => none
   | _, _ => none
 
 theorem projInputsNested_of_projInputsNested? {ρ : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} {vs : List Val} {τs : List Ty}
+    {vs : List Val} {τs : List Ty}
     {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : projInputsNested? ρ paramKP idx vs τs = some (dir, nest, projs, pipe)) :
-    ProjInputsNested ρ paramKP idx vs τs dir nest projs pipe := by
-  induction vs generalizing idx τs dir nest projs pipe with
+    (h : projInputsNested? ρ vs τs = some (dir, nest, projs, pipe)) :
+    ProjInputsNested ρ vs τs dir nest projs pipe := by
+  induction vs generalizing τs dir nest projs pipe with
   | nil =>
     cases τs <;> simp [projInputsNested?] at h
-    rcases h with ⟨rfl, rfl, rfl, rfl⟩; exact .nil idx
+    rcases h with ⟨rfl, rfl, rfl, rfl⟩; exact .nil
   | cons v vs ih =>
     cases τs with
     | nil => simp [projInputsNested?] at h
@@ -1437,62 +1400,62 @@ theorem projInputsNested_of_projInputsNested? {ρ : RegionVar}
       exact .cons (projInputNested_of_projInputNested? h₁) (ih h₂)
 
 /-- Total main direct `vals` wrapper around `projInputsNested?` for `InstSig.mkNested`. -/
-def projInputsNestedDir (paramKP : List (Nat × List RegionVar)) (vs : List Val) (τs : List Ty)
+def projInputsNestedDir (vs : List Val) (τs : List Ty)
     (ρ : RegionVar) : List Val :=
-  match projInputsNested? ρ paramKP 0 vs τs with
+  match projInputsNested? ρ vs τs with
   | some (dir, _, _, _) => dir
   | none => []
 
 /-- Total main nested `vals` wrapper around `projInputsNested?` for `InstSig.mkNested`. -/
-def projInputsNestedNest (paramKP : List (Nat × List RegionVar)) (vs : List Val) (τs : List Ty)
+def projInputsNestedNest (vs : List Val) (τs : List Ty)
     (ρ : RegionVar) : List Val :=
-  match projInputsNested? ρ paramKP 0 vs τs with
+  match projInputsNested? ρ vs τs with
   | some (_, nest, _, _) => nest
   | none => []
 
 /-- Total main `(vals, projs)` wrapper around `projInputsNested?` for `InstSig.mkNested`,
     ordering `directVals ++ nestedVals`. -/
-def projInputsNestedMain (paramKP : List (Nat × List RegionVar)) (vs : List Val) (τs : List Ty)
+def projInputsNestedMain (vs : List Val) (τs : List Ty)
     (ρ : RegionVar) : List Val × List AbsProj :=
-  match projInputsNested? ρ paramKP 0 vs τs with
+  match projInputsNested? ρ vs τs with
   | some (dir, nest, projs, _) => (dir ++ nest, projs)
   | none => ([], [])
 
 /-- Total pipe `projs` wrapper around `projInputsNested?` for `InstSig.mkNested`. -/
-def projInputsNestedPipe (paramKP : List (Nat × List RegionVar)) (vs : List Val) (τs : List Ty)
+def projInputsNestedPipe (vs : List Val) (τs : List Ty)
     (ρ : RegionVar) : List AbsProj :=
-  match projInputsNested? ρ paramKP 0 vs τs with
+  match projInputsNested? ρ vs τs with
   | some (_, _, _, pipe) => pipe
   | none => []
 
-/-- Computable `WellTypedArgNested Ω regions kpRegions allowAny v τ`. -/
+/-- Computable `WellTypedArgNested Ω regions allowAny v τ`. -/
 def wellTypedArgNested? (Ω : State) (regions : List RegionVar)
-    (kpRegions : List RegionVar := []) (allowAny : Bool) : Val → Ty → Bool
+    (allowAny : Bool) : Val → Ty → Bool
   | .pair v₀ v₁, .pair τ₀ τ₁ =>
-    wellTypedArgNested? Ω regions kpRegions allowAny v₀ τ₀ &&
-    wellTypedArgNested? Ω regions kpRegions allowAny v₁ τ₁
+    wellTypedArgNested? Ω regions allowAny v₀ τ₀ &&
+    wellTypedArgNested? Ω regions allowAny v₁ τ₁
   | .left v₀ τ₁', .sum τ₀ τ₁ =>
-    wellTypedArgNested? Ω regions kpRegions allowAny v₀ τ₀ && decide (EqUpToRegions τ₁' τ₁)
+    wellTypedArgNested? Ω regions allowAny v₀ τ₀ && decide (EqUpToRegions τ₁' τ₁)
   | .right v₁ τ₀', .sum τ₀ τ₁ =>
-    wellTypedArgNested? Ω regions kpRegions allowAny v₁ τ₁ && decide (EqUpToRegions τ₀' τ₀)
+    wellTypedArgNested? Ω regions allowAny v₁ τ₁ && decide (EqUpToRegions τ₀' τ₀)
   | .borrowMut ℓ v_in, .refMut ρ' τ_in =>
     if τ_in.hasBorrows && τ_in.flatMut && !τ_in.containsRegion ρ' then
       decide (ρ' ∈ regions) &&
-      wellTypedArgNested? Ω regions kpRegions Bool.true v_in τ_in
+      wellTypedArgNested? Ω regions Bool.true v_in τ_in
     else
-      wellTypedArg? Ω regions kpRegions (.borrowMut ℓ v_in) (.refMut ρ' τ_in)
+      wellTypedArg? Ω regions (.borrowMut ℓ v_in) (.refMut ρ' τ_in)
   | .symB σ τ_sv, τ =>
     if allowAny then
       τ.hasBorrows && τ.flatMut && τ.allRegions.all (fun r => regions.contains r) &&
       decide (EqUpToRegions τ_sv τ) && τ.noRefInRef && τ.noRawPtrRegions
     else
-      wellTypedArg? Ω regions kpRegions (.symB σ τ_sv) τ
-  | v, τ => wellTypedArg? Ω regions kpRegions v τ
+      wellTypedArg? Ω regions (.symB σ τ_sv) τ
+  | v, τ => wellTypedArg? Ω regions v τ
 
 theorem wellTypedArgNested_of_wellTypedArgNested? {Ω : State}
-    {regions kpRegions : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
-    (h : wellTypedArgNested? Ω regions kpRegions allowAny v τ = Bool.true) :
-    WellTypedArgNested Ω regions kpRegions allowAny v τ := by
+    {regions : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
+    (h : wellTypedArgNested? Ω regions allowAny v τ = Bool.true) :
+    WellTypedArgNested Ω regions allowAny v τ := by
   induction τ generalizing allowAny v with
   | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ | ref _ _ _ =>
     cases v with
@@ -1501,7 +1464,7 @@ theorem wellTypedArgNested_of_wellTypedArgNested? {Ω : State}
       | true =>
         simp only [wellTypedArgNested?, Bool.and_eq_true, List.all_eq_true,
           List.contains_eq_mem, decide_eq_true_eq, ↓reduceIte] at h
-        exact .symProjInner (Ω := Ω) (kpRegions := kpRegions) (σ := σ) h.1.1.1.1.1 h.1.1.1.1.2
+        exact .symProjInner (Ω := Ω) (σ := σ) h.1.1.1.1.1 h.1.1.1.1.2
           (fun r hr => h.1.1.1.2 r (mem_allRegions_of_containsRegion hr)) h.1.1.2 h.1.2 h.2
       | false =>
         simp only [wellTypedArgNested?, Bool.false_eq_true, ↓reduceIte] at h
@@ -1519,7 +1482,7 @@ theorem wellTypedArgNested_of_wellTypedArgNested? {Ω : State}
       | true =>
         simp only [wellTypedArgNested?, Bool.and_eq_true, List.all_eq_true,
           List.contains_eq_mem, decide_eq_true_eq, ↓reduceIte] at h
-        exact .symProjInner (Ω := Ω) (kpRegions := kpRegions) (σ := σ) h.1.1.1.1.1 h.1.1.1.1.2
+        exact .symProjInner (Ω := Ω) (σ := σ) h.1.1.1.1.1 h.1.1.1.1.2
           (fun r hr => h.1.1.1.2 r (mem_allRegions_of_containsRegion hr)) h.1.1.2 h.1.2 h.2
       | false =>
         simp only [wellTypedArgNested?, Bool.false_eq_true, ↓reduceIte] at h
@@ -1540,7 +1503,7 @@ theorem wellTypedArgNested_of_wellTypedArgNested? {Ω : State}
       | true =>
         simp only [wellTypedArgNested?, Bool.and_eq_true, List.all_eq_true,
           List.contains_eq_mem, decide_eq_true_eq, ↓reduceIte] at h
-        exact .symProjInner (Ω := Ω) (kpRegions := kpRegions) (σ := σ) h.1.1.1.1.1 h.1.1.1.1.2
+        exact .symProjInner (Ω := Ω) (σ := σ) h.1.1.1.1.1 h.1.1.1.1.2
           (fun r hr => h.1.1.1.2 r (mem_allRegions_of_containsRegion hr)) h.1.1.2 h.1.2 h.2
       | false =>
         simp only [wellTypedArgNested?, Bool.false_eq_true, ↓reduceIte] at h
@@ -1562,7 +1525,7 @@ theorem wellTypedArgNested_of_wellTypedArgNested? {Ω : State}
       | true =>
         simp only [wellTypedArgNested?, Bool.and_eq_true, List.all_eq_true,
           List.contains_eq_mem, decide_eq_true_eq, ↓reduceIte] at h
-        exact .symProjInner (Ω := Ω) (kpRegions := kpRegions) (σ := σ) h.1.1.1.1.1 h.1.1.1.1.2
+        exact .symProjInner (Ω := Ω) (σ := σ) h.1.1.1.1.1 h.1.1.1.1.2
           (fun r hr => h.1.1.1.2 r (mem_allRegions_of_containsRegion hr)) h.1.1.2 h.1.2 h.2
       | false =>
         simp only [wellTypedArgNested?, Bool.false_eq_true, ↓reduceIte] at h
@@ -1571,24 +1534,23 @@ theorem wellTypedArgNested_of_wellTypedArgNested? {Ω : State}
       simp only [wellTypedArgNested?] at h
       exact .base (wellTypedArg_of_wellTypedArg? h)
 
-/-- Computable `WellTypedArgsNested Ω regions paramKP idx vs τs`. -/
-def wellTypedArgsNested? (Ω : State) (regions : List RegionVar)
-    (paramKP : List (Nat × List RegionVar) := []) (idx : Nat := 0) :
+/-- Computable `WellTypedArgsNested Ω regions vs τs`. -/
+def wellTypedArgsNested? (Ω : State) (regions : List RegionVar) :
     List Val → List Ty → Bool
   | [], [] => Bool.true
   | v :: vs, τ :: τs =>
-    wellTypedArgNested? Ω regions (keyPresRegionsFor paramKP idx) Bool.false v τ &&
-    wellTypedArgsNested? Ω regions paramKP (idx + 1) vs τs
+    wellTypedArgNested? Ω regions Bool.false v τ &&
+    wellTypedArgsNested? Ω regions vs τs
   | _, _ => Bool.false
 
 theorem wellTypedArgsNested_of_wellTypedArgsNested? {Ω : State} {regions : List RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} {vs : List Val} {τs : List Ty}
-    (h : wellTypedArgsNested? Ω regions paramKP idx vs τs = Bool.true) :
-    WellTypedArgsNested Ω regions paramKP idx vs τs := by
-  induction vs generalizing idx τs with
+    {vs : List Val} {τs : List Ty}
+    (h : wellTypedArgsNested? Ω regions vs τs = Bool.true) :
+    WellTypedArgsNested Ω regions vs τs := by
+  induction vs generalizing τs with
   | nil =>
     cases τs <;> simp [wellTypedArgsNested?] at h
-    exact .nil idx
+    exact .nil
   | cons v vs ih =>
     cases τs with
     | nil => simp [wellTypedArgsNested?] at h

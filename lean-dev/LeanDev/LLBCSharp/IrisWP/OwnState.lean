@@ -2812,125 +2812,7 @@ theorem ProjResMut_eq_of_projMaskMatch {γt : LLBC.ThreadId} {R R' : List LLBCSh
       simp only [LLBCSharp.projMaskMatch, Bool.and_eq_true, decide_eq_true_eq] at h
       cases h.1
 
-/-- Structural key-preservation relation between old and new concrete LLBC values at type `τ`,
-    ensuring identical `ProjResShr` and `ProjResMut` residuals across `EqUpToRegions τ' τ`. -/
-inductive KeyPresMatch (adtEnv : LLBC.Iris.SemAdtEnv hlc GF) :
-    LLBCSharp.Ty → LLBC.Val → ShrList → LLBC.Val → ShrList → Prop where
-  | plain {τ : LLBCSharp.Ty} {v_old v_new : LLBC.Val}
-      (hnb : τ.hasBorrows = Bool.false)
-      (ho : ∃ hv₀, SymTyMatchesOwn τ v_old hv₀)
-      (hn : ∃ hv₁, SymTyMatchesOwn τ v_new hv₁) :
-      KeyPresMatch adtEnv τ v_old [] v_new []
-  | adt {s s_llbc : LLBC.AdtSpec} {mv_old ownAux_old mv_new ownAux_new : LLBC.ModelVal}
-      {vs_old vs_new : PL.PLVal}
-      (hkey : (LLBC.Iris.evalAdtSpecSem adtEnv s_llbc).projKeyOf mv_new ownAux_new =
-        (LLBC.Iris.evalAdtSpecSem adtEnv s_llbc).projKeyOf mv_old ownAux_old) :
-      KeyPresMatch adtEnv (.adt s)
-        (.adt s_llbc mv_old ownAux_old vs_old) []
-        (.adt s_llbc mv_new ownAux_new vs_new) []
-  | ref {ρ : LLBCSharp.RegionVar} {τ : LLBCSharp.Ty} {ℓ_pl : LLBC.Loan} {shr : ShrList} :
-      KeyPresMatch adtEnv (.ref ρ τ) (.borrowShr ℓ_pl) shr (.borrowShr ℓ_pl) shr
-  | refMut {ρ : LLBCSharp.RegionVar} {τ : LLBCSharp.Ty} {v_in : LLBC.Val} :
-      KeyPresMatch adtEnv (.refMut ρ τ) v_in [] v_in []
-  | pair {τ₀ τ₁ : LLBCSharp.Ty} {v₀ v₁ v₀' v₁' : LLBC.Val}
-      {shr₀ shr₁ shr₀' shr₁' : ShrList}
-      (h₀ : KeyPresMatch adtEnv τ₀ v₀ shr₀ v₀' shr₀')
-      (h₁ : KeyPresMatch adtEnv τ₁ v₁ shr₁ v₁' shr₁')
-      (hc₀ : symShrLeafCount τ₀ v₀ = shr₀.length)
-      (hc₀' : symShrLeafCount τ₀ v₀' = shr₀'.length) :
-      KeyPresMatch adtEnv (.pair τ₀ τ₁)
-        (.pair v₀ v₁) (shr₀ ++ shr₁)
-        (.pair v₀' v₁') (shr₀' ++ shr₁')
-  | left {τ₀ τ₁ : LLBCSharp.Ty} {v v' : LLBC.Val} {τ₁_l τ₁_l' : LLBC.Ty} {shr shr' : ShrList}
-      (h : KeyPresMatch adtEnv τ₀ v shr v' shr') :
-      KeyPresMatch adtEnv (.sum τ₀ τ₁) (.left v τ₁_l) shr (.left v' τ₁_l') shr'
-  | right {τ₀ τ₁ : LLBCSharp.Ty} {v v' : LLBC.Val} {τ₀_l τ₀_l' : LLBC.Ty} {shr shr' : ShrList}
-      (h : KeyPresMatch adtEnv τ₁ v shr v' shr') :
-      KeyPresMatch adtEnv (.sum τ₀ τ₁) (.right v τ₀_l) shr (.right v' τ₀_l') shr'
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem KeyPresMatch.eqUpToRegions {adtEnv : LLBC.Iris.SemAdtEnv hlc GF}
-    {τ τ' : LLBCSharp.Ty} {v₀ v₁ : LLBC.Val} {shr₀ shr₁ : ShrList}
-    (heq : LLBCSharp.EqUpToRegions τ' τ)
-    (hnr : tyNoRawPtrRegions τ = Bool.true)
-    (h : KeyPresMatch adtEnv τ v₀ shr₀ v₁ shr₁) :
-    KeyPresMatch adtEnv τ' v₀ shr₀ v₁ shr₁ := by
-  induction h generalizing τ' with
-  | plain hnb ho hn =>
-    have hteq := (sharp_eq_of_eqUpToRegions_of_hasBorrows_false hnb hnr heq.symm).symm
-    subst hteq; exact .plain hnb ho hn
-  | adt hkey =>
-    cases heq with | adt _ => exact .adt hkey
-  | ref =>
-    cases heq with | ref _ => exact .ref
-  | refMut =>
-    cases heq with | refMut _ => exact .refMut
-  | pair h₀ h₁ hc₀ hc₀' ih₀ ih₁ =>
-    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
-    cases heq with | pair heq₀ heq₁ =>
-    exact .pair (ih₀ heq₀ hnr.1) (ih₁ heq₁ hnr.2)
-      ((symShrLeafCount_eq_of_eqUpToRegions heq₀ _).trans hc₀)
-      ((symShrLeafCount_eq_of_eqUpToRegions heq₀ _).trans hc₀')
-  | left h ih =>
-    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
-    cases heq with | sum heq₀ _ => exact .left (ih heq₀ hnr.1)
-  | right h ih =>
-    simp only [tyNoRawPtrRegions, LLBCSharp.Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
-    cases heq with | sum _ heq₁ => exact .right (ih heq₁ hnr.2)
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem KeyPresMatch.projResShr_eq {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar}
-    {τ : LLBCSharp.Ty} {v₀ v₁ : LLBC.Val} {shr₀ shr₁ : ShrList}
-    (h : KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ v₀ shr₀ v₁ shr₁) :
-    ProjResShr (GF := GF) γt R shr₁ τ v₁ ⊣⊢ ProjResShr γt R shr₀ τ v₀ := by
-  induction h with
-  | plain hnb ho hn =>
-    obtain ⟨hv₀, hm₀⟩ := ho
-    obtain ⟨hv₁, hm₁⟩ := hn
-    exact (projResShr_nil_of_hasBorrows_false hnb hm₁).trans (projResShr_nil_of_hasBorrows_false hnb hm₀).symm
-  | adt hkey =>
-    rw [ProjResShr_keyPres_adt (GF := GF) hkey]; exact .rfl
-  | ref | refMut => exact .rfl
-  | pair _ _ hc₀ hc₀' ih₀ ih₁ =>
-    dsimp only [ProjResShr]
-    rw [hc₀, hc₀', List.take_left, List.drop_left, List.take_left, List.drop_left]
-    exact BI.sep_congr ih₀ ih₁
-  | left _ ih => exact ih
-  | right _ ih => exact ih
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem KeyPresMatch.projResMut_eq {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar}
-    {τ : LLBCSharp.Ty} {v₀ v₁ : LLBC.Val} {shr₀ shr₁ : ShrList} {gb : DataVal}
-    (h : KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) τ v₀ shr₀ v₁ shr₁) :
-    ProjResMut (GF := GF) γt R τ v₁ gb ⊣⊢ ProjResMut γt R τ v₀ gb := by
-  induction h generalizing gb with
-  | plain hnb _ _ =>
-    have hnone := giveBackDataTy?_eq_none_of_hasBorrows_false R hnb
-    rw [projResMut_of_giveBack_none hnone, projResMut_of_giveBack_none hnone]; exact .rfl
-  | adt hkey =>
-    rw [ProjResMut_keyPres_adt (GF := GF) hkey]; exact .rfl
-  | ref | refMut => exact .rfl
-  | pair h₀ h₁ _ _ ih₀ ih₁ =>
-    dsimp only [ProjResMut]
-    cases giveBackDataTy? R _ <;> cases giveBackDataTy? R _
-    · exact .rfl
-    · exact ih₁
-    · exact ih₀
-    · cases gb with
-      | pair gb₀ gb₁ => exact BI.sep_congr ih₀ ih₁
-      | _ => exact .rfl
-  | left _ ih =>
-    dsimp only [ProjResMut]
-    cases giveBackDataTy? R (.sum _ _) with
-    | none => exact .rfl
-    | some _ => cases gb with | inl gb₀ => exact ih | _ => exact .rfl
-  | right _ ih =>
-    dsimp only [ProjResMut]
-    cases giveBackDataTy? R (.sum _ _) with
-    | none => exact .rfl
-    | some _ => cases gb with | inr gb₁ => exact ih | _ => exact .rfl
-
-/-! ### Projector Inputs, Projector Outputs, Symbolic Raw Shared Bag, & Key-Preserving Borrow Outputs -/
+/-! ### Projector Inputs, Projector Outputs, & Symbolic Raw Shared Bag -/
 
 /-- Raw symbolic shared-borrow token bag for every live symbolic identifier in `σs`,
     asserting `(S_sym σ).isSome` via `False` when `S_sym σ = none`. -/
@@ -3032,7 +2914,7 @@ theorem absProjShrInputs_append {γt : LLBC.ThreadId} {S_sym : SymCtx}
     | projLoans σ τ R =>
       dsimp only [List.cons_append, absProjShrInputs]
       exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact ih
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem absProjShrOutputs_append {γt : LLBC.ThreadId} {S_sym : SymCtx}
@@ -3046,7 +2928,7 @@ theorem absProjShrOutputs_append {γt : LLBC.ThreadId} {S_sym : SymCtx}
     | projBorrows σ τ R =>
       dsimp only [List.cons_append, absProjShrOutputs]
       exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact ih
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact ih
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem absProjShrInputs_congr_symCtx {γt : LLBC.ThreadId} {S₀ S₁ : SymCtx}
@@ -3061,7 +2943,7 @@ theorem absProjShrInputs_congr_symCtx {γt : LLBC.ThreadId} {S₀ S₁ : SymCtx}
       dsimp only [absProjShrInputs]
       rw [projShrAtom_congr_symCtx (h σ τ R List.mem_cons_self)]
       exact BI.sep_mono .rfl (ih fun s t r hm => h s t r (List.mem_cons_of_mem _ hm))
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       exact ih fun s t r hm => h s t r (List.mem_cons_of_mem _ hm)
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -3077,7 +2959,7 @@ theorem absProjShrOutputs_congr_symCtx {γt : LLBC.ThreadId} {S₀ S₁ : SymCtx
       dsimp only [absProjShrOutputs]
       rw [projShrAtom_congr_symCtx (h σ τ R List.mem_cons_self)]
       exact BI.sep_mono .rfl (ih fun s t r hm => h s t r (List.mem_cons_of_mem _ hm))
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       exact ih fun s t r hm => h s t r (List.mem_cons_of_mem _ hm)
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -3098,7 +2980,7 @@ theorem absProjShrInputs_substSymB {γt : LLBC.ThreadId} {S₀ S₁ : SymCtx}
         simp only [projShrAtom]; rw [h σ τ R List.mem_cons_self]
       rw [hatom]
       exact BI.sep_mono .rfl (ih fun s t r hm => h s t r (List.mem_cons_of_mem _ hm))
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       exact ih fun s t r hm => h s t r (List.mem_cons_of_mem _ hm)
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -3119,7 +3001,7 @@ theorem absProjShrOutputs_substSymB {γt : LLBC.ThreadId} {S₀ S₁ : SymCtx}
         simp only [projShrAtom]; rw [h σ τ R List.mem_cons_self]
       rw [hatom]
       exact BI.sep_mono .rfl (ih fun s t r hm => h s t r (List.mem_cons_of_mem _ hm))
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       exact ih fun s t r hm => h s t r (List.mem_cons_of_mem _ hm)
 
 /-- Atomic mutable give-back projector residual for `σ : τ` projected on regions `R`
@@ -3149,7 +3031,7 @@ def absProjMutInputs (γt : LLBC.ThreadId) (S_sym : SymCtx) :
           | [] => iprop(False)
       | none => absProjMutInputs γt S_sym ps hvs
   | .projBorrows _ _ _ :: ps, hvs | .pendingProjLoans _ _ _ :: ps, hvs
-  | .pendingProjBorrows _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjBorrows _ _ _ :: ps, hvs =>
       absProjMutInputs γt S_sym ps hvs
   | [], _ :: _ => iprop(False)
 
@@ -3165,7 +3047,7 @@ def absProjMutOutputs (γt : LLBC.ThreadId) (S_sym : SymCtx) :
           | [] => iprop(False)
       | none => absProjMutOutputs γt S_sym ps hvs
   | .projLoans _ _ _ :: ps, hvs | .pendingProjLoans _ _ _ :: ps, hvs
-  | .pendingProjBorrows _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjBorrows _ _ _ :: ps, hvs =>
       absProjMutOutputs γt S_sym ps hvs
   | [], _ :: _ => iprop(False)
 
@@ -3191,7 +3073,7 @@ theorem absProjMutInputs_length {γt : LLBC.ThreadId} {S_sym : SymCtx} :
         ihave %hl := absProjMutInputs_length (ps := ps) (hvs := hvs') $$ Htl
         ipureintro; simp [hl]
   | .projBorrows _ _ _ :: ps, hvs | .pendingProjLoans _ _ _ :: ps, hvs
-  | .pendingProjBorrows _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs => by
+  | .pendingProjBorrows _ _ _ :: ps, hvs => by
     dsimp only [absProjMutInputs, List.filterMap_cons, LLBCSharp.AbsProj.projLoansSlotData?]
     exact absProjMutInputs_length (ps := ps) (hvs := hvs)
 
@@ -3217,7 +3099,7 @@ theorem absProjMutOutputs_length {γt : LLBC.ThreadId} {S_sym : SymCtx} :
         ihave %hl := absProjMutOutputs_length (ps := ps) (hvs := hvs') $$ Htl
         ipureintro; simp [hl]
   | .projLoans _ _ _ :: ps, hvs | .pendingProjLoans _ _ _ :: ps, hvs
-  | .pendingProjBorrows _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs => by
+  | .pendingProjBorrows _ _ _ :: ps, hvs => by
     dsimp only [absProjMutOutputs, List.filterMap_cons, LLBCSharp.AbsProj.projBorrowsSlotData?]
     exact absProjMutOutputs_length (ps := ps) (hvs := hvs)
 
@@ -3231,8 +3113,7 @@ theorem absProjMutInputs_append {γt : LLBC.ThreadId} {S_sym : SymCtx} :
   | [], _, _ :: _, _, h => by simp at h
   | .projBorrows _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h
   | .pendingProjLoans _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h
-  | .pendingProjBorrows _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h
-  | .keyPres _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h =>
+  | .pendingProjBorrows _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h =>
     absProjMutInputs_append (ps₀ := ps₀) (ps₁ := ps₁) (hvs₀ := hvs₀) (hvs₁ := hvs₁) h
   | .projLoans σ τ R :: ps₀, ps₁, hvs₀, hvs₁, h => by
     dsimp only [List.cons_append, absProjMutInputs]
@@ -3261,8 +3142,7 @@ theorem absProjMutOutputs_append {γt : LLBC.ThreadId} {S_sym : SymCtx} :
   | [], _, _ :: _, _, h => by simp at h
   | .projLoans _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h
   | .pendingProjLoans _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h
-  | .pendingProjBorrows _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h
-  | .keyPres _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h =>
+  | .pendingProjBorrows _ _ _ :: ps₀, ps₁, hvs₀, hvs₁, h =>
     absProjMutOutputs_append (ps₀ := ps₀) (ps₁ := ps₁) (hvs₀ := hvs₀) (hvs₁ := hvs₁) h
   | .projBorrows σ τ R :: ps₀, ps₁, hvs₀, hvs₁, h => by
     dsimp only [List.cons_append, absProjMutOutputs]
@@ -3307,7 +3187,7 @@ theorem absProjMutInputs_congr_symCtx {γt : LLBC.ThreadId} {S₀ S₁ : SymCtx}
           (absProjMutInputs_congr_symCtx (ps := ps) (hvs := hvs')
             fun s t r hm hg => h s t r (List.mem_cons.mpr (.inr hm)) hg)
   | .projBorrows _ _ _ :: ps, hvs, h | .pendingProjLoans _ _ _ :: ps, hvs, h
-  | .pendingProjBorrows _ _ _ :: ps, hvs, h | .keyPres _ _ _ :: ps, hvs, h =>
+  | .pendingProjBorrows _ _ _ :: ps, hvs, h =>
     absProjMutInputs_congr_symCtx (ps := ps) (hvs := hvs)
       fun s t r hm hg => h s t r (List.mem_cons.mpr (.inr hm)) hg
 
@@ -3337,7 +3217,7 @@ theorem absProjMutOutputs_congr_symCtx {γt : LLBC.ThreadId} {S₀ S₁ : SymCtx
           (absProjMutOutputs_congr_symCtx (ps := ps) (hvs := hvs')
             fun s t r hm hg => h s t r (List.mem_cons.mpr (.inr hm)) hg)
   | .projLoans _ _ _ :: ps, hvs, h | .pendingProjLoans _ _ _ :: ps, hvs, h
-  | .pendingProjBorrows _ _ _ :: ps, hvs, h | .keyPres _ _ _ :: ps, hvs, h =>
+  | .pendingProjBorrows _ _ _ :: ps, hvs, h =>
     absProjMutOutputs_congr_symCtx (ps := ps) (hvs := hvs)
       fun s t r hm hg => h s t r (List.mem_cons.mpr (.inr hm)) hg
 
@@ -3373,8 +3253,7 @@ theorem absProjMutInputs_substSymB {γt : LLBC.ThreadId} {S₀ S₁ : SymCtx} :
             fun s t r hm hg => h s t r (List.mem_cons.mpr (.inr hm)) hg)
   | σ_new, σ_old, .projBorrows _ _ _ :: ps, hvs, h
   | σ_new, σ_old, .pendingProjLoans _ _ _ :: ps, hvs, h
-  | σ_new, σ_old, .pendingProjBorrows _ _ _ :: ps, hvs, h
-  | σ_new, σ_old, .keyPres _ _ _ :: ps, hvs, h => by
+  | σ_new, σ_old, .pendingProjBorrows _ _ _ :: ps, hvs, h => by
     rw [List.map_cons]; dsimp only [LLBCSharp.AbsProj.substSymB, absProjMutInputs]
     exact absProjMutInputs_substSymB (ps := ps) (hvs := hvs)
       fun s t r hm hg => h s t r (List.mem_cons.mpr (.inr hm)) hg
@@ -3411,173 +3290,10 @@ theorem absProjMutOutputs_substSymB {γt : LLBC.ThreadId} {S₀ S₁ : SymCtx} :
             fun s t r hm hg => h s t r (List.mem_cons.mpr (.inr hm)) hg)
   | σ_new, σ_old, .projLoans _ _ _ :: ps, hvs, h
   | σ_new, σ_old, .pendingProjLoans _ _ _ :: ps, hvs, h
-  | σ_new, σ_old, .pendingProjBorrows _ _ _ :: ps, hvs, h
-  | σ_new, σ_old, .keyPres _ _ _ :: ps, hvs, h => by
+  | σ_new, σ_old, .pendingProjBorrows _ _ _ :: ps, hvs, h => by
     rw [List.map_cons]; dsimp only [LLBCSharp.AbsProj.substSymB, absProjMutOutputs]
     exact absProjMutOutputs_substSymB (ps := ps) (hvs := hvs)
       fun s t r hm hg => h s t r (List.mem_cons.mpr (.inr hm)) hg
-
-/-- Look up a `keyPres ℓ σ_old τ` projector entry in `projs`. -/
-def absProjKeyPresFor? (ℓ : LLBCSharp.Loan) : List LLBCSharp.AbsProj → Option (LLBCSharp.SymId × LLBCSharp.Ty)
-  | [] => none
-  | .keyPres ℓ' σ_old τ :: rest =>
-      if ℓ' == ℓ then some (σ_old, τ) else absProjKeyPresFor? ℓ rest
-  | _ :: rest => absProjKeyPresFor? ℓ rest
-
-theorem absProjKeyPresFor?_mem {ℓ : LLBCSharp.Loan} {σ_old : LLBCSharp.SymId} {τ : LLBCSharp.Ty} :
-    ∀ {projs : List LLBCSharp.AbsProj},
-      absProjKeyPresFor? ℓ projs = some (σ_old, τ) →
-      LLBCSharp.AbsProj.keyPres ℓ σ_old τ ∈ projs
-  | [], h => by simp [absProjKeyPresFor?] at h
-  | .keyPres ℓ' σ' τ' :: rest, h => by
-    dsimp only [absProjKeyPresFor?] at h
-    split at h
-    · rename_i heq
-      have hℓ : ℓ' = ℓ := beq_iff_eq.mp heq
-      cases h; subst hℓ; exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (absProjKeyPresFor?_mem h)
-  | .projLoans _ _ _ :: rest, h | .projBorrows _ _ _ :: rest, h
-  | .pendingProjLoans _ _ _ :: rest, h | .pendingProjBorrows _ _ _ :: rest, h =>
-    List.mem_cons_of_mem _ (absProjKeyPresFor?_mem h)
-
-theorem absProjKeyPresFor?_eq_none_of_noKeyPres {ℓ : LLBCSharp.Loan}
-    {projs : List LLBCSharp.AbsProj}
-    (h : ∀ ℓ' σ' τ', LLBCSharp.AbsProj.keyPres ℓ' σ' τ' ∈ projs → ℓ' ≠ ℓ) :
-    absProjKeyPresFor? ℓ projs = none := by
-  induction projs with
-  | nil => rfl
-  | cons p ps ih =>
-    cases p with
-    | keyPres ℓ' σ' τ' =>
-      dsimp only [absProjKeyPresFor?]
-      have hne : (ℓ' == ℓ) = Bool.false :=
-        beq_false_of_ne (h ℓ' σ' τ' List.mem_cons_self)
-      rw [hne]
-      exact ih fun a b c hm => h a b c (List.mem_cons_of_mem _ hm)
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-      exact ih fun a b c hm => h a b c (List.mem_cons_of_mem _ hm)
-
-theorem absProjKeyPresFor?_substSymB (σ_new σ_old : LLBCSharp.SymId) :
-    ∀ (ℓ : LLBCSharp.Loan) (ps : List LLBCSharp.AbsProj),
-      absProjKeyPresFor? ℓ (ps.map (LLBCSharp.AbsProj.substSymB σ_new σ_old)) =
-        (absProjKeyPresFor? ℓ ps).map (fun p => (if p.1 == σ_old then σ_new else p.1, p.2))
-  | _, [] => rfl
-  | ℓ, .keyPres ℓ' σ' τ' :: rest => by
-    rw [List.map_cons]; dsimp only [LLBCSharp.AbsProj.substSymB, absProjKeyPresFor?]
-    by_cases hℓ : ℓ' = ℓ
-    · simp [beq_iff_eq.mpr hℓ]
-    · simp [beq_false_of_ne hℓ, absProjKeyPresFor?_substSymB σ_new σ_old ℓ rest]
-  | ℓ, .projLoans _ _ _ :: rest | ℓ, .projBorrows _ _ _ :: rest
-  | ℓ, .pendingProjLoans _ _ _ :: rest | ℓ, .pendingProjBorrows _ _ _ :: rest => by
-    rw [List.map_cons]; dsimp only [LLBCSharp.AbsProj.substSymB, absProjKeyPresFor?]
-    exact absProjKeyPresFor?_substSymB σ_new σ_old ℓ rest
-
-/-- Mutable-borrow outputs matching `regionAbsBorrowMutTys A` and `retHVs.take A.numBorrowsMut`,
-    upgrading slots paired with `keyPres ℓ σ_old τ_kp ∈ projs` to carry `symRawShrTokBag`
-    and `KeyPresMatch` alongside `(L ℓ ↦mut[γt] v_out_llbc)`. -/
-def absMutBorrowOutputsWithKP (γt : LLBC.ThreadId) (L : LLBCSharp.Loan → LLBC.Loan)
-    (S_sym : SymCtx) (projs : List LLBCSharp.AbsProj) :
-    List (LLBCSharp.Loan × LLBCSharp.Ty) → List DataVal → IProp GF
-  | [], [] => iprop(emp)
-  | (ℓ, τ) :: rest, hv :: hvs =>
-      match absProjKeyPresFor? ℓ projs with
-      | some (σ_old, τ_kp) =>
-          iprop((∃ (v_out_llbc : LLBC.Val) (shr_new : ShrList),
-            (L ℓ ↦mut[γt] v_out_llbc) ∗
-            symRawShrTokBag γt shr_new ∗
-            ⌜SymTyMatchesOwn τ_kp v_out_llbc hv ∧
-             SymShrTokMatch shr_new (symShrLeaves τ_kp v_out_llbc hv) ∧
-             (match S_sym σ_old with
-              | some r_old =>
-                  KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-                    τ_kp r_old.lv r_old.shrOrig v_out_llbc shr_new
-              | none => False)⌝) ∗
-            absMutBorrowOutputsWithKP γt L S_sym projs rest hvs)
-      | none =>
-          iprop((∃ (v_out_llbc : LLBC.Val),
-            (L ℓ ↦mut[γt] v_out_llbc) ∗
-            ⌜OwnPlainValTy τ v_out_llbc hv⌝) ∗
-            absMutBorrowOutputsWithKP γt L S_sym projs rest hvs)
-  | _, _ => iprop(False)
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem absMutBorrowOutputsWithKP_eq_of_noKeyPres {γt : LLBC.ThreadId}
-    {L : LLBCSharp.Loan → LLBC.Loan} {S_sym : SymCtx} {projs : List LLBCSharp.AbsProj} :
-    ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal},
-      (∀ p ∈ slots, absProjKeyPresFor? p.1 projs = none) →
-      absMutBorrowOutputsWithKP (GF := GF) γt L S_sym projs slots hvs =
-        absMutBorrowOutputs γt L slots hvs
-  | [], [], _ => rfl
-  | [], _ :: _, _ | _ :: _, [], _ => rfl
-  | (ℓ, τ) :: rest, hv :: hvs, h => by
-    dsimp only [absMutBorrowOutputsWithKP, absMutBorrowOutputs]
-    rw [h (ℓ, τ) List.mem_cons_self]
-    rw [absMutBorrowOutputsWithKP_eq_of_noKeyPres (slots := rest) (hvs := hvs)
-      (fun p hp => h p (List.mem_cons_of_mem _ hp))]
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem absMutBorrowOutputsWithKP_congr_loanMap {γt : LLBC.ThreadId}
-    {L L' : LLBCSharp.Loan → LLBC.Loan} {S_sym : SymCtx} {projs : List LLBCSharp.AbsProj} :
-    ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal},
-      (∀ p ∈ slots, L' p.1 = L p.1) →
-      absMutBorrowOutputsWithKP (GF := GF) γt L S_sym projs slots hvs ⊢
-        absMutBorrowOutputsWithKP γt L' S_sym projs slots hvs
-  | [], [], _ => .rfl
-  | [], _ :: _, _ | _ :: _, [], _ => .rfl
-  | (ℓ, τ) :: rest, hv :: hvs, h => by
-    dsimp only [absMutBorrowOutputsWithKP]
-    have hhd : L' ℓ = L ℓ := h (ℓ, τ) List.mem_cons_self
-    have htl := absMutBorrowOutputsWithKP_congr_loanMap (γt := γt) (S_sym := S_sym)
-      (projs := projs) (slots := rest) (hvs := hvs) (fun p hp => h p (List.mem_cons_of_mem _ hp))
-    cases absProjKeyPresFor? ℓ projs with
-    | none =>
-      iintro ⟨Hhd, Htl⟩
-      isplitl [Hhd]
-      · icases Hhd with ⟨%v_out, Hpt, %Hp⟩
-        iexists v_out; rw [hhd]; iframe Hpt; ipureintro; exact Hp
-      · iapply htl; iexact Htl
-    | some _ =>
-      iintro ⟨Hhd, Htl⟩
-      isplitl [Hhd]
-      · icases Hhd with ⟨%v_out, %shr_new, Hpt, Hbag, %Hp⟩
-        iexists v_out, shr_new; rw [hhd]; iframe Hpt Hbag; ipureintro; exact Hp
-      · iapply htl; iexact Htl
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem absMutBorrowOutputsWithKP_congr_symCtx {γt : LLBC.ThreadId}
-    {L : LLBCSharp.Loan → LLBC.Loan} {S₀ S₁ : SymCtx} {projs : List LLBCSharp.AbsProj} :
-    ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal},
-      (∀ ℓ σ_old τ_kp, LLBCSharp.AbsProj.keyPres ℓ σ_old τ_kp ∈ projs → S₁ σ_old = S₀ σ_old) →
-      absMutBorrowOutputsWithKP (GF := GF) γt L S₀ projs slots hvs ⊢
-        absMutBorrowOutputsWithKP γt L S₁ projs slots hvs
-  | [], [], _ => .rfl
-  | [], _ :: _, _ | _ :: _, [], _ => .rfl
-  | (ℓ, τ) :: rest, hv :: hvs, h => by
-    dsimp only [absMutBorrowOutputsWithKP]
-    have htl := absMutBorrowOutputsWithKP_congr_symCtx (γt := γt) (L := L)
-      (projs := projs) (slots := rest) (hvs := hvs) h
-    cases hkp : absProjKeyPresFor? ℓ projs with
-    | none => dsimp only; exact BI.sep_mono .rfl htl
-    | some pair =>
-      obtain ⟨σ_old, τ_kp⟩ := pair
-      dsimp only
-      rw [h ℓ σ_old τ_kp (absProjKeyPresFor?_mem hkp)]
-      exact BI.sep_mono .rfl htl
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem absMutBorrowOutputsWithKP_congr_projs {γt : LLBC.ThreadId}
-    {L : LLBCSharp.Loan → LLBC.Loan} {S_sym : SymCtx} {projs₀ projs₁ : List LLBCSharp.AbsProj} :
-    ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal},
-      (∀ p ∈ slots, absProjKeyPresFor? p.1 projs₁ = absProjKeyPresFor? p.1 projs₀) →
-      absMutBorrowOutputsWithKP (GF := GF) γt L S_sym projs₀ slots hvs =
-        absMutBorrowOutputsWithKP γt L S_sym projs₁ slots hvs
-  | [], [], _ => rfl
-  | [], _ :: _, _ | _ :: _, [], _ => rfl
-  | (ℓ, τ) :: rest, hv :: hvs, h => by
-    dsimp only [absMutBorrowOutputsWithKP]
-    rw [h (ℓ, τ) List.mem_cons_self]
-    rw [absMutBorrowOutputsWithKP_congr_projs (slots := rest) (hvs := hvs)
-      (fun p hp => h p (List.mem_cons_of_mem _ hp))]
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem absProjMutInputs_emp_of_nil_slots {γt : LLBC.ThreadId} {S_sym : SymCtx} :
@@ -3586,7 +3302,7 @@ theorem absProjMutInputs_emp_of_nil_slots {γt : LLBC.ThreadId} {S_sym : SymCtx}
       (emp : IProp GF) ⊢ absProjMutInputs γt S_sym ps []
   | [], _ => .rfl
   | .projBorrows _ _ _ :: ps, h | .pendingProjLoans _ _ _ :: ps, h
-  | .pendingProjBorrows _ _ _ :: ps, h | .keyPres _ _ _ :: ps, h =>
+  | .pendingProjBorrows _ _ _ :: ps, h =>
     absProjMutInputs_emp_of_nil_slots (ps := ps) h
   | .projLoans σ τ R :: ps, h => by
     dsimp only [List.filterMap_cons, LLBCSharp.AbsProj.projLoansSlotData?] at h
@@ -3603,7 +3319,7 @@ theorem absProjShrOutputs_emp_of_noProjBorrows {γt : LLBC.ThreadId} {S_sym : Sy
       (emp : IProp GF) ⊢ absProjShrOutputs γt S_sym ps
   | [], _ => .rfl
   | .projLoans _ _ _ :: ps, h | .pendingProjLoans _ _ _ :: ps, h
-  | .pendingProjBorrows _ _ _ :: ps, h | .keyPres _ _ _ :: ps, h =>
+  | .pendingProjBorrows _ _ _ :: ps, h =>
     absProjShrOutputs_emp_of_noProjBorrows (ps := ps) (fun a b c hm => h a b c (List.mem_cons_of_mem _ hm))
   | .projBorrows σ τ R :: _, h => False.elim (h σ τ R List.mem_cons_self)
 
@@ -3624,7 +3340,7 @@ theorem RegionAbs.numOutSlots_eq (A : RegionAbs) :
     mutable projector inputs (`absProjMutInputs`), parked projector resources (`projShrHeld`,
     `projMutHeld`), active shared-loan tokens (`shrTokBag γt L S q_req`), frozen shared-loan tokens
     (`rawShrTokBag γt rawHeld`), and shared projector inputs (`absProjShrInputs`) to produce
-    key-preserving mutable-borrow outputs (`absMutBorrowOutputsWithKP`), mutable projector outputs
+    mutable-borrow outputs (`absMutBorrowOutputs`), mutable projector outputs
     (`absProjMutOutputs`), outgoing shared-borrow tokens (`shrTokBag γt L S f_out`), and shared
     projector outputs (`absProjShrOutputs`) — completely `LLBCThread`-free (`|={M}=>`). -/
 def InterpAbs (γt : LLBC.ThreadId) (M : CoPset)
@@ -3661,8 +3377,7 @@ def InterpAbs (γt : LLBC.ThreadId) (M : CoPset)
             ⌜retHVs.length = A.numOutSlots ∧
               ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
             Ψ retHVs ∗
-            absMutBorrowOutputsWithKP γt L S_sym A.projs (regionAbsBorrowMutTys A)
-              (retHVs.take A.numBorrowsMut) ∗
+            absMutBorrowOutputs γt L (regionAbsBorrowMutTys A) (retHVs.take A.numBorrowsMut) ∗
             absProjMutOutputs γt S_sym A.projs (retHVs.drop A.numBorrowsMut) ∗
             shrTokBag γt L S f_out ls_out ∗
             absProjShrOutputs γt S_sym A.projs)))
@@ -3695,8 +3410,7 @@ theorem InterpAbs.of_det {γt : LLBC.ThreadId} {M : CoPset}
           absProjShrInputs γt S_sym A.projs ={M}=∗
             ∃ (ls_out : List LLBCSharp.Loan),
               ⌜ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
-              absMutBorrowOutputsWithKP γt L S_sym A.projs (regionAbsBorrowMutTys A)
-                (retHVs.take A.numBorrowsMut) ∗
+              absMutBorrowOutputs γt L (regionAbsBorrowMutTys A) (retHVs.take A.numBorrowsMut) ∗
               absProjMutOutputs γt S_sym A.projs (retHVs.drop A.numBorrowsMut) ∗
               shrTokBag γt L S f_out ls_out ∗
               absProjShrOutputs γt S_sym A.projs)) ⊢@{IProp GF}
@@ -3800,7 +3514,6 @@ theorem InterpAbs.of_det_noProjs {γt : LLBC.ThreadId} {M : CoPset}
   iexists ls_out
   isplitl []; · ipureintro; exact hls_out
   rw [hprojs, htake_out, hdrop_out]
-  rw [absMutBorrowOutputsWithKP_eq_of_noKeyPres (fun _ _ => rfl)]
   isplitl [Hout]; · iexact Hout
   isplitl []; · dsimp only [absProjMutOutputs]; ipureintro; trivial
   isplitl [Hshr_out]; · iexact Hshr_out
@@ -3948,11 +3661,11 @@ theorem InterpAbs.congr_loanMap {γt : LLBC.ThreadId} {M : CoPset}
     imodintro
     iexists retHVs, ls_out
     isplitl []; · ipureintro; exact ⟨hret, hnodup_out, hcov_out⟩
-    have Hout' : absMutBorrowOutputsWithKP (GF := GF) γt L S_sym A.projs (regionAbsBorrowMutTys A)
+    have Hout' : absMutBorrowOutputs (GF := GF) γt L (regionAbsBorrowMutTys A)
           (retHVs.take A.numBorrowsMut) ⊢
-        absMutBorrowOutputsWithKP γt L' S_sym A.projs (regionAbsBorrowMutTys A)
+        absMutBorrowOutputs γt L' (regionAbsBorrowMutTys A)
           (retHVs.take A.numBorrowsMut) :=
-      absMutBorrowOutputsWithKP_congr_loanMap fun p hp =>
+      absMutBorrowOutputs_congr_loanMap fun p hp =>
         hL p.1 (mem_regionAbsBorrowMutTys_containsLoan hp)
     have Hshrout' : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L' S f_out ls_out :=
       shrTokBag_congr_loanMap fun ℓ _ hsome =>
@@ -4627,11 +4340,11 @@ theorem InterpAbs.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
     imodintro
     iexists retHVs, ls_out
     isplitl []; · ipureintro; exact ⟨hret, hnodup_out, hcov_out⟩
-    have Hout_c : absMutBorrowOutputsWithKP (GF := GF) γt L S_sym A.projs (regionAbsBorrowMutTys A)
+    have Hout_c : absMutBorrowOutputs (GF := GF) γt L (regionAbsBorrowMutTys A)
           (retHVs.take A.numBorrowsMut) ⊢
-        absMutBorrowOutputsWithKP γt L' S_sym A.projs (regionAbsBorrowMutTys A)
+        absMutBorrowOutputs γt L' (regionAbsBorrowMutTys A)
           (retHVs.take A.numBorrowsMut) :=
-      absMutBorrowOutputsWithKP_congr_loanMap hL_bor
+      absMutBorrowOutputs_congr_loanMap hL_bor
     have Hshr_out_L : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L' S f_out ls_out :=
       shrTokBag_congr_loanMap fun ℓ _ hsome => (hL_out ℓ (by rw [← hfout]; exact hsome)).symm
     have Hshr_out_S : shrTokBag (GF := GF) γt L' S f_out ls_out ⊢ shrTokBag γt L' S' f_out ls_out :=
@@ -4947,10 +4660,7 @@ theorem InterpAbs.congr_symCtx {γt : LLBC.ThreadId} {M : CoPset}
     imodintro
     iexists retHVs, ls_out
     isplitl []; · ipureintro; exact hout
-    iframe HΨ Hshr_out
-    isplitl [Hkp]
-    · iapply (absMutBorrowOutputsWithKP_congr_symCtx fun ℓ σ_old τ_kp hm =>
-        hmem_sym (.keyPres ℓ σ_old τ_kp) hm rfl) $$ Hkp
+    iframe HΨ Hkp Hshr_out
     isplitl [Hpout]
     · iapply (absProjMutOutputs_congr_symCtx fun σ τ R hm _ =>
         hmem_sym (.projBorrows σ τ R) hm rfl) $$ Hpout
@@ -7098,7 +6808,7 @@ theorem OwnStateWith.updateAbsProjs {γt : LLBC.ThreadId} {M : CoPset}
           ⌜(∀ p ∈ projs', (S_sym p.symId).isSome = Bool.true) ∧
            (∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl →
              ({ A with projs := projs' } : RegionAbs).containsLoan ℓ = A.containsLoan ℓ ∧
-             ({ A with projs := projs' } : RegionAbs).containsKeyPresLoan ℓ = Bool.false)⌝ -∗
+             ({ A with projs := projs' } : RegionAbs).containsProjsLoan ℓ = Bool.false)⌝ -∗
           OwnAbsEntry γt M L S S_sym ρ (fracsAbsReq A.absId) (fracsAbsOut A.absId)
             { A with projs := projs' } -∗
           OwnStateWith γt M L S S_sym uMap bMap fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut

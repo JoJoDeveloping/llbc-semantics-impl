@@ -43,7 +43,7 @@ private theorem absProjShrInputs_congr_symCtx_lv_shr {γt : LLBC.ThreadId}
     have htl := absProjShrInputs_congr_symCtx_lv_shr (γt := γt) (ps := ps)
       fun σ τ R hm => h σ τ R (.tail _ hm)
     cases p with
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact htl
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact htl
     | projLoans σ τ R =>
       dsimp only [absProjShrInputs, projShrAtom]
       have hmap := h σ τ R (.head _)
@@ -69,7 +69,7 @@ private theorem absProjShrOutputs_congr_symCtx_lv_shr {γt : LLBC.ThreadId}
     have htl := absProjShrOutputs_congr_symCtx_lv_shr (γt := γt) (ps := ps)
       fun σ τ R hm => h σ τ R (.tail _ hm)
     cases p with
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact htl
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact htl
     | projBorrows σ τ R =>
       dsimp only [absProjShrOutputs, projShrAtom]
       have hmap := h σ τ R (.head _)
@@ -96,7 +96,7 @@ private theorem absProjMutInputs_congr_symCtx_lv_shr {γt : LLBC.ThreadId}
       absProjMutInputs_congr_symCtx_lv_shr (γt := γt) (ps := ps) (gbs := gbs')
         fun σ τ R hm => h σ τ R (.tail _ hm)
     cases p with
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact htl
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact htl
     | projLoans σ τ R =>
       dsimp only [absProjMutInputs]
       cases giveBackDataTy? R τ with
@@ -130,7 +130,7 @@ private theorem absProjMutOutputs_congr_symCtx_lv_shr {γt : LLBC.ThreadId}
       absProjMutOutputs_congr_symCtx_lv_shr (γt := γt) (ps := ps) (gbs := gbs')
         fun σ τ R hm => h σ τ R (.tail _ hm)
     cases p with
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => exact htl
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => exact htl
     | projBorrows σ τ R =>
       dsimp only [absProjMutOutputs]
       cases giveBackDataTy? R τ with
@@ -150,37 +150,6 @@ private theorem absProjMutOutputs_congr_symCtx_lv_shr {γt : LLBC.ThreadId}
             dsimp only
             rw [hlv]
             exact BI.sep_mono .rfl htl
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem absMutBorrowOutputsWithKP_congr_symCtx_lv_shr {γt : LLBC.ThreadId}
-    {L : LLBCSharp.Loan → LLBC.Loan} {S_sym S_sym' : SymCtx} {projs : List LLBCSharp.AbsProj} :
-    ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal},
-      (∀ ℓ σ_old τ_kp, LLBCSharp.AbsProj.keyPres ℓ σ_old τ_kp ∈ projs →
-        (S_sym' σ_old).map (fun r => (r.lv, r.shrOrig)) =
-          (S_sym σ_old).map (fun r => (r.lv, r.shrOrig))) →
-      absMutBorrowOutputsWithKP (GF := GF) γt L S_sym projs slots hvs ⊢
-        absMutBorrowOutputsWithKP γt L S_sym' projs slots hvs
-  | [], [], _ => .rfl
-  | [], _ :: _, _ | _ :: _, [], _ => .rfl
-  | (ℓ, τ) :: rest, hv :: hvs, h => by
-    dsimp only [absMutBorrowOutputsWithKP]
-    have htl := absMutBorrowOutputsWithKP_congr_symCtx_lv_shr (γt := γt) (L := L)
-      (projs := projs) (slots := rest) (hvs := hvs) h
-    cases hkp : absProjKeyPresFor? ℓ projs with
-    | none => dsimp only; exact BI.sep_mono .rfl htl
-    | some pair =>
-      obtain ⟨σ_old, τ_kp⟩ := pair
-      dsimp only
-      have hmap := h ℓ σ_old τ_kp (absProjKeyPresFor?_mem hkp)
-      cases h0 : S_sym σ_old <;> cases h1 : S_sym' σ_old <;>
-        simp only [h0, h1, Option.map_none, Option.map_some, Option.some.injEq, Prod.mk.injEq] at hmap
-      · exact BI.sep_mono .rfl htl
-      · cases hmap
-      · cases hmap
-      · rename_i r0 r1; rcases hmap with ⟨hlv, hshr⟩
-        dsimp only
-        rw [hlv, hshr]
-        exact BI.sep_mono .rfl htl
 
 theorem InterpAbs.congr_symCtx_lv_shr {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym S_sym' : SymCtx}
@@ -230,10 +199,7 @@ theorem InterpAbs.congr_symCtx_lv_shr {γt : LLBC.ThreadId} {M : CoPset}
     imodintro
     iexists retHVs, ls_out
     isplitl []; · ipureintro; exact hout
-    iframe HΨ Hshr_out
-    isplitl [Hkp]
-    · iapply (absMutBorrowOutputsWithKP_congr_symCtx_lv_shr fun ℓ σ_old τ_kp hm =>
-        hmem_sym (.keyPres ℓ σ_old τ_kp) hm rfl) $$ Hkp
+    iframe HΨ Hkp Hshr_out
     isplitl [Hpout]
     · iapply (absProjMutOutputs_congr_symCtx_lv_shr fun σ τ R hm =>
         hmem_sym (.projBorrows σ τ R) hm rfl) $$ Hpout
@@ -1992,7 +1958,7 @@ theorem OwnAbsEntry.update_insideSharedValue_eq {γt : LLBC.ThreadId} {M : CoPse
     iframe HΨ Hpout Hpso
     isplitl [Hout]
     · rw [hbor.2]
-      iapply (absMutBorrowOutputsWithKP_congr_loanMap fun p hp =>
+      iapply (absMutBorrowOutputs_congr_loanMap fun p hp =>
         hL p.1 (mem_regionAbsBorrowMutTys_containsLoan hp))
       iexact Hout
     · iapply ((shrTokBag_congr_loanMap fun ℓ _ hs => (hL ℓ (hcl_of_br ℓ (hfout ℓ ▸ hs))).symm).trans
@@ -2126,7 +2092,7 @@ theorem OwnAbsEntry.update_insideSharedValue_addBorShr {γt : LLBC.ThreadId} {M 
       rw [hnbm]
       iframe HΨ Hpout Hbag' Hpso
       rw [hbor.2]
-      iapply (absMutBorrowOutputsWithKP_congr_loanMap fun p hp =>
+      iapply (absMutBorrowOutputs_congr_loanMap fun p hp =>
         hL p.1 (mem_regionAbsBorrowMutTys_containsLoan hp))
       iexact Hout
 
@@ -2413,7 +2379,7 @@ theorem RegionAbs.expandSymPair_eq_self_of_no_projLoans (A : RegionAbs)
     simp only [List.any_cons, Bool.or_eq_false_iff] at hps
     rw [List.flatMap_cons, ih hps.2]
     cases p with
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => rfl
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => rfl
     | projLoans σ' τ' R' =>
       have hne : (σ' == σ) = Bool.false := by simpa [AbsProj.isProjLoans, AbsProj.symId] using hps.1
       cases τ' <;> simp [AbsProj.expandSymPair, hne]
@@ -2435,7 +2401,7 @@ theorem RegionAbs.expandSymRef_eq_self_of_no_projLoans (A : RegionAbs)
     simp only [List.any_cons, Bool.or_eq_false_iff] at hps
     rw [List.flatMap_cons, ih hps.2]
     cases p with
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ => rfl
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => rfl
     | projLoans σ' τ' R' =>
       have hne : (σ' == σ) = Bool.false := by simpa [AbsProj.isProjLoans, AbsProj.symId] using hps.1
       cases τ' <;> simp [AbsProj.expandSymRef, hne]
@@ -2458,7 +2424,7 @@ theorem absProjShrInputs_expandSymRef_nonOwner {γt : LLBC.ThreadId}
     iintro H
     icases (absProjShrInputs_append (GF := GF) (γt := γt) (S_sym := S_sym') _ _).mp $$ H with ⟨Hhd, Htl⟩
     cases p with
-    | projBorrows σ' τ' R' | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ σ' τ' =>
+    | projBorrows σ' τ' R' | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       dsimp only [absProjShrInputs]
       iapply ih' $$ Htl
     | projLoans σ' τ' R' =>

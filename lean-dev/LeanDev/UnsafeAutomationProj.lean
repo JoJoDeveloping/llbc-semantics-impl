@@ -9,8 +9,7 @@
   2. Stage 1a `ConcreteAbsInterpProjG` & `funSpecPost` projector combinators
      (`concreteAbsInterpProjG_empty_unit`, `concreteAbsInterpProjG_of_recover_shr`,
       `concreteAbsInterpProjG_of_emit_proj`, `concreteAbsInterpProjG_shr_single`,
-      `concreteAbsInterpProjG_mut_kp_single`, `extern_post_proj_single`,
-      `extern_post_mut_kp_proj`).
+      `extern_post_proj_single`).
   3. Arity-generic `ExternFnBodySound` entry & callback helpers
      (`externFnBodySound_of_fnLean_{0,1,2,3}`, `extern_sound_start`, `extern_callback_step`,
       `cast_eraseTuple_eq`, `magicSpecs_of_gs_eq`, `wpWith_specE_hoare_call`).
@@ -185,13 +184,13 @@ theorem concreteAbsInterpProjG_empty_unit
     iexists []
     isplitl []; · ipureintro; rfl
     iframe HΨ
-    isplitl []; · unfold concreteAbsMutOutputsKP; dsimp only [List.length, List.take]; itrivial
+    isplitl []; · unfold concreteAbsMutOutputs; dsimp only [List.length, List.take]; itrivial
     isplitl []; · unfold concreteProjMut; dsimp only [List.length, List.drop]; ipureintro; trivial
     isplitl [Hbag]; · iexact Hbag
     · iexact Hproj
 
 /-- Discharge `ConcreteAbsInterpProjG` for a borrow-creating `emitBack := false` extern
-    (`loansIn = []`, `projMutIn = []`, `borrowsOutKP = []`, `projMutOut = []`, `projShrOut = []`)
+    (`loansIn = []`, `projMutIn = []`, `borrowsOut = []`, `projMutOut = []`, `projShrOut = []`)
     from a single `Hrecover` step recovering `rawShrTokBag γt shrOut` from `Res ∗ rawShrTokBag γt shrIn ∗ concreteProjShr γt r projShrIn`. -/
 theorem concreteAbsInterpProjG_of_recover_shr
     {γt : LLBC.ThreadId} {E : CoPset} {r : LLBCSharp.RegionVar}
@@ -229,12 +228,12 @@ theorem concreteAbsInterpProjG_of_recover_shr
     iexists []
     isplitl []; · ipureintro; rfl
     iframe HΨ Hout
-    isplitl []; · unfold concreteAbsMutOutputsKP; dsimp only [List.length, List.take]; itrivial
+    isplitl []; · unfold concreteAbsMutOutputs; dsimp only [List.length, List.take]; itrivial
     isplitl []; · unfold concreteProjMut; dsimp only [List.length, List.drop]; ipureintro; trivial
     · unfold concreteProjShr; ipureintro; trivial
 
 /-- Discharge `ConcreteAbsInterpProjG` for a guard-consuming `emitBack := false` extern
-    (`loansIn = []`, `projMutIn = []`, `projShrIn = []`, `borrowsOutKP = []`, `projMutOut = []`)
+    (`loansIn = []`, `projMutIn = []`, `projShrIn = []`, `borrowsOut = []`, `projMutOut = []`)
     emitting `concreteProjShr γt r projShrOut` from `Res` while passing `rawShrTokBag γt shrIn` through. -/
 theorem concreteAbsInterpProjG_of_emit_proj
     {γt : LLBC.ThreadId} {E : CoPset} {r : LLBCSharp.RegionVar}
@@ -265,12 +264,12 @@ theorem concreteAbsInterpProjG_of_emit_proj
     iexists []
     isplitl []; · ipureintro; rfl
     iframe HΨ Hbag
-    isplitl []; · unfold concreteAbsMutOutputsKP; dsimp only [List.length, List.take]; itrivial
+    isplitl []; · unfold concreteAbsMutOutputs; dsimp only [List.length, List.take]; itrivial
     isplitl []; · unfold concreteProjMut; dsimp only [List.length, List.drop]; ipureintro; trivial
     · iapply Hemit; iexact Hres
 
 /-- Discharge `ConcreteAbsInterpProjG` for a shared reborrow `emitBack := false` region
-    (`loansIn = []`, `projMutIn = []`, `projShrIn = []`, `borrowsOutKP = []`, `projMutOut = []`,
+    (`loansIn = []`, `projMutIn = []`, `projShrIn = []`, `borrowsOut = []`, `projMutOut = []`,
      `projShrOut = []`) transforming `rawShrTokBag γt shrIn` into `rawShrTokBag γt shrOut`. -/
 theorem concreteAbsInterpProjG_shr_single
     {γt : LLBC.ThreadId} {E : CoPset} {r : LLBCSharp.RegionVar}
@@ -285,73 +284,6 @@ theorem concreteAbsInterpProjG_shr_single
   iintro ⟨Hres, Hbag, _⟩
   iapply Hreclaim
   iframe Hres Hbag
-
-/-- Discharge `ConcreteAbsInterpProjG` for a single-slot key-preserving mutable borrow region
-    (`loansIn = [(ℓ_ret, τ_ret)]`, `borrowsOutKP = [(ℓ_in, τ_in_param, some (v_in, shr_in))]`,
-     `projMutIn = []`, `projShrIn = []`, `projMutOut = []`, `projShrOut = []`, `shrIn = []`, `shrOut = []`,
-     `pureShr = Bool.true`). -/
-theorem concreteAbsInterpProjG_mut_kp_single
-    {γt : LLBC.ThreadId} {E : CoPset} {r : LLBCSharp.RegionVar}
-    (ℓ_ret : LLBC.Loan) (τ_ret : LLBCSharp.Ty)
-    (ℓ_in : LLBC.Loan) (τ_in_param : LLBCSharp.Ty) (v_in : LLBC.Val) (shr_in : ShrList)
-    (v_back : BackClosure Eff) (Res : IProp GF)
-    (Hstep : ∀ (hv_new : DataVal) (Φ_panic : IProp GF) (Ψ : List DataVal → IProp GF),
-      Res -∗
-      LeanDev.ITree.Iris.wpMWith E Φ_panic (v_back [hv_new]) Ψ -∗
-      (∃ v_ret_out : LLBC.Val, (ℓ_ret ↦mut[γt] v_ret_out) ∗ ⌜OwnPlainValTy τ_ret v_ret_out hv_new⌝) ={E}=∗
-        ∃ (hv_out : DataVal) (v_out_llbc : LLBC.Val) (shr_new : ShrList),
-          Ψ [hv_out] ∗
-          (ℓ_in ↦mut[γt] v_out_llbc) ∗
-          symRawShrTokBag γt shr_new ∗
-          ⌜SymTyMatchesOwn τ_in_param v_out_llbc hv_out ∧
-            SymShrTokMatch shr_new (symShrLeaves τ_in_param v_out_llbc hv_out) ∧
-            KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-              τ_in_param v_in shr_in v_out_llbc shr_new⌝) :
-    Res ⊢
-      ConcreteAbsInterpProjG (Eff := Eff) γt E r
-        [(ℓ_ret, τ_ret)] [] []
-        [(ℓ_in, τ_in_param, some (v_in, shr_in))] [] [] [] [] v_back Bool.true := by
-  iintro Hres
-  unfold ConcreteAbsInterpProjG
-  isplit
-  · iintro %_ ⟨Hbag, Hconc⟩; imodintro; iframe Hbag Hconc
-  · iintro %loanHVs %Φ_panic %Ψ %hlen_lh Hwp ⟨Hloans, Hpmut, Hbag, Hproj⟩
-    iclear Hpmut Hbag
-    obtain ⟨hv_new, rfl⟩ := list_exists_1_of_len_eq (by simpa using hlen_lh)
-    irevert Hloans
-    dsimp only [List.take, List.length_cons, List.length_nil, absMutLoanInputs, BI.bigSepL]
-    iintro ⟨⟨%v_ret_out, Hmut_ret, %hplain_ret⟩, _⟩
-    ihave Hmut_pack :
-        ∃ v_ret_out : LLBC.Val, (ℓ_ret ↦mut[γt] v_ret_out) ∗ ⌜OwnPlainValTy τ_ret v_ret_out hv_new⌝
-        $$ [Hmut_ret]
-    · iexists v_ret_out
-      isplitl [Hmut_ret]; · dsimp only [id]; iexact Hmut_ret
-      · ipureintro; exact hplain_ret
-    ihave Hout :
-        (|={E}=> ∃ (hv_out : DataVal) (v_out_llbc : LLBC.Val) (shr_new : ShrList),
-          Ψ [hv_out] ∗ (ℓ_in ↦mut[γt] v_out_llbc) ∗ symRawShrTokBag γt shr_new ∗
-          ⌜SymTyMatchesOwn τ_in_param v_out_llbc hv_out ∧
-            SymShrTokMatch shr_new (symShrLeaves τ_in_param v_out_llbc hv_out) ∧
-            KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-              τ_in_param v_in shr_in v_out_llbc shr_new⌝)
-        $$ [Hres Hwp Hmut_pack]
-    · iapply (Hstep hv_new Φ_panic Ψ) $$ Hres Hwp Hmut_pack
-    imod Hout with ⟨%hv_out, %v_out_llbc, %shr_new, HΨ, Hmut_in, Hsym_bag, %htm_out, %hshr_out, %hkp_out⟩
-    imodintro
-    iexists [hv_out]
-    isplitl []; · ipureintro; rfl
-    iframe HΨ
-    isplitl [Hmut_in Hsym_bag]
-    · unfold concreteAbsMutOutputsKP
-      dsimp only [List.length, List.take]
-      isplitl [Hmut_in Hsym_bag]
-      · iexists v_out_llbc, shr_new
-        iframe Hmut_in Hsym_bag
-        ipureintro; exact ⟨htm_out, hshr_out, hkp_out⟩
-      · dsimp only [concreteAbsMutOutputsKP]; itrivial
-    isplitl []; · unfold concreteProjMut; dsimp only [List.length, List.drop]; ipureintro; trivial
-    isplitl []; · unfold rawShrTokBag; ipureintro; trivial
-    · iexact Hproj
 
 /-- Discharge `funSpecPost γt E i (.val vs_ret)` for single-region (`regions = [ρ]`,
     `hasMutSignature = Bool.false`, `hasProjSig = Bool.true`) externs with empty `shrRets`. -/
@@ -375,7 +307,7 @@ theorem extern_post_proj_single {prog : LLBCSharp.Prog}
       (llbcLoansAt ρ i.fd.retTy v_ret_llbc)
       (llbcMutProjSlotsAt ρ i.fd.retTy v_ret_llbc)
       (adtShrSlotsAt ρ i.fd.retTy v_ret_llbc)
-      (llbcBorrowsOutKPListAt ρ i.fd.paramKeyPreserving 0 i.fd.params i.arg_llbcs)
+      (llbcBorrowsOutListAt ρ i.fd.params i.arg_llbcs)
       ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt ρ q.1.2 q.2)
       ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt ρ q.1.2 q.2)
       (shrTokAt ρ []) (shrTokAt ρ i.shrArgs) unitBackITree (!i.fd.emitBack) -∗
@@ -388,57 +320,6 @@ theorem extern_post_proj_single {prog : LLBCSharp.Prog}
   simp only [hproj, ↓reduceIte]
   iapply BI.BigSepL.bigSepL_singleton.mpr
   iexact Habs
-
-/-- Discharge `funSpecPost γt E i (.val vs_ret)` for 2-region (`regions = [ρ₁, ρ₀]`,
-    `hasMutSignature = Bool.true`, `hasProjSig = Bool.true`, `shrRets = []`) externs. -/
-theorem extern_post_mut_kp_proj {prog : LLBCSharp.Prog}
-    {γt : LLBC.ThreadId} {E : CoPset}
-    {i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := Eff) prog}
-    {vs_ret : PL.PLVal} {ρ₁ ρ₀ : LLBCSharp.RegionVar}
-    (v_ret_llbc : LLBC.Val) (hv_ret : DataVal)
-    (v_back₁ v_back₀ : BackClosure Eff)
-    (hregs : i.fd.regions = [ρ₁, ρ₀])
-    (hmut : i.fd.hasMutSignature = Bool.true)
-    (hproj : i.fd.hasProjSig = Bool.true)
-    (hlen_vs : vs_ret.length = i.fd.retTy.sizeof)
-    (his_llbc : v_ret_llbc.isLLBC = Bool.true)
-    (hno_loan : v_ret_llbc.hasOuterLoan = Bool.false)
-    (hlen_v : v_ret_llbc.sizeof = i.fd.retTy.sizeof)
-    (htm : TyMatchesLLBC i.fd.retTy v_ret_llbc hv_ret)
-    (hshr_empty : llbcShrLeaves i.fd.retTy v_ret_llbc hv_ret = [] := by rfl) :
-    LLBC.Iris.ownVal γt v_ret_llbc vs_ret -∗
-    (|={E}=> i.Ψ_itree (hv_ret, [v_back₁, v_back₀])) -∗
-    ConcreteAbsInterpProjG (Eff := Eff) γt E ρ₁
-      (llbcLoansAt ρ₁ i.fd.retTy v_ret_llbc)
-      (llbcMutProjSlotsAt ρ₁ i.fd.retTy v_ret_llbc)
-      (adtShrSlotsAt ρ₁ i.fd.retTy v_ret_llbc)
-      (llbcBorrowsOutKPListAt ρ₁ i.fd.paramKeyPreserving 0 i.fd.params i.arg_llbcs)
-      ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt ρ₁ q.1.2 q.2)
-      ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt ρ₁ q.1.2 q.2)
-      (shrTokAt ρ₁ []) (shrTokAt ρ₁ i.shrArgs) v_back₁ (!i.fd.emitBack) -∗
-    ConcreteAbsInterpProjG (Eff := Eff) γt E ρ₀
-      (llbcLoansAt ρ₀ i.fd.retTy v_ret_llbc)
-      (llbcMutProjSlotsAt ρ₀ i.fd.retTy v_ret_llbc)
-      (adtShrSlotsAt ρ₀ i.fd.retTy v_ret_llbc)
-      (llbcBorrowsOutKPListAt ρ₀ i.fd.paramKeyPreserving 0 i.fd.params i.arg_llbcs)
-      ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt ρ₀ q.1.2 q.2)
-      ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt ρ₀ q.1.2 q.2)
-      (shrTokAt ρ₀ []) (shrTokAt ρ₀ i.shrArgs) v_back₀ (!i.fd.emitBack) -∗
-    funSpecPost γt E i (.val vs_ret) := by
-  iintro Hown HΨ Habs1 Habs0
-  unfold funSpecPost
-  simp only [hmut, hregs, hproj, ↓reduceIte]
-  iexists v_ret_llbc, hv_ret, [v_back₁, v_back₀], []
-  isplitl []
-  · ipureintro
-    refine ⟨hlen_vs, his_llbc, hno_loan, hlen_v, htm, rfl, ?_⟩
-    rw [hshr_empty]; exact .nil
-  iframe Hown HΨ
-  isplitl []; · dsimp only [List.map, rawShrTokBag]; ipureintro; trivial
-  · dsimp only [List.zip, List.zipWith_cons_cons, List.zipWith_nil_left]
-    isplitl [Habs1]; · iexact Habs1
-    isplitl [Habs0]; · iexact Habs0
-    · istop; exact BI.BigSepL.bigSepL_nil_intro
 
 end Stage1aProjectorCombinators
 

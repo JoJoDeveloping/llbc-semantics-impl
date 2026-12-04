@@ -44,8 +44,7 @@ def EndAbsNestedSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCG
     {m : SymMode} {Ω Ω_mid Ω_p : State} {A : RegionAbs}
     {pairs : List (Unnamed × SymId × Ty)}
     {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-    {shrPairs : List (Unnamed × Loan × Ty)}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
+    {shrPairs : List (Unnamed × Loan × Ty)} {links : List ProjReleaseLink}
     {k k_shr : ContITree Eff R}
     {ctx : NestedResCtx GF} {ρ : SemEnv Eff}
     {Φ_panic : IProp GF} {Φ : R → IProp GF},
@@ -54,8 +53,8 @@ def EndAbsNestedSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCG
     A.hasNoActiveLoans = Bool.true →
     A.waitsOn = [] →
     ReleaseAbsValsNestedI A.projs (Ω.removeAbs A.absId) A.vals Ω_mid
-      pairs nestedPairs shrPairs kpPairs →
-    ReleaseAbsProjsI Ω_mid A.projs kpPairs Ω_p links →
+      pairs nestedPairs shrPairs →
+    ReleaseAbsProjsI Ω_mid A.projs Ω_p links →
     BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr →
     Ω.UniqueAbsAt A.absId →
     NestedReorgBaseWF Ω ρ → CtxWF ctx →
@@ -101,9 +100,6 @@ def SplitPendingSoundProp {hlc : HasLC} (GF : BundledGFunctors) [LLBC.Iris.LLBCG
           ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
             p.containsLoan ℓ' = Bool.true))) →
     noShrPipeSymB R_reg v_gb = Bool.true →
-    A_pipe.projs.all (fun p => match p with
-      | .keyPres ℓ_b _ _ => v_gb.countBorrowMut ℓ_b == 0
-      | _ => Bool.true) = Bool.true →
     (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true →
     NestedReorgBaseWF Ω ρ → CtxWF ctx →
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
@@ -269,9 +265,9 @@ theorem reorgITreeM_nested_sound_of_nestedHooks
     exact hendAbsNested hsub hm hA hnoLoans hwaits hrel hrelProjs hshr huniq hwf hctx
   | splitPendingMutBorrow =>
     rename_i hloan hloanAbs hbor hnotInBor hnotInAbs hborTy hvalid
-      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hnoKP_pipe hwaitsPipe
+      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe
     exact hsplitPending hsub hloan hloanAbs hbor hnotInBor hnotInAbs hborTy hvalid
-      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hnoKP_pipe hwaitsPipe hwf hctx
+      hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe hwf hctx
   | seq _ _ ih₁ ih₂ =>
     iintro Hfr Hwp
     ihave Hstep₁ := ih₁ hwf hctx $$ Hfr Hwp

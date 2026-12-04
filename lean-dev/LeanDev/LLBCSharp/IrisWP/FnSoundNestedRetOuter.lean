@@ -30,7 +30,7 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
     {remOuterP : IProp GF}
     {r : RegionVar} {waitingInners : List RegionVar}
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn projShrIn : List (Ty × LLBC.Val)}
-    {borrowsOutKP : List (LLBC.Loan × Ty × Option (LLBC.Val × ShrList))}
+    {borrowsOut : List (LLBC.Loan × Ty)}
     {projMutOut projShrOut : List (Ty × LLBC.Val)}
     {shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)}
     {childTysLen : Nat} {childOf : List DataVal → List DataVal}
@@ -41,11 +41,11 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
       remOuterP ⊢ [∗list] ρ_in ∈ waitingInners, outerChildEdge r ρ_in cvs) :
     ConcreteAbsInterpOuterNestedG (GF := GF) γt E resBor resLoan
         (fun _ _ _ => remOuterP) r [r]
-        loansIn projMutIn projShrIn borrowsOutKP projMutOut projShrOut
+        loansIn projMutIn projShrIn borrowsOut projMutOut projShrOut
         shrIn shrOut 0 v_back pureShr ⊢
       ConcreteAbsInterpOuterNestedG (GF := GF) γt E resBor resLoan
         outerChildEdge r waitingInners
-        loansIn projMutIn projShrIn borrowsOutKP projMutOut projShrOut
+        loansIn projMutIn projShrIn borrowsOut projMutOut projShrOut
         shrIn shrOut childTysLen
         (fun ins => LeanDev.ITree.ITree.bind (v_back ins) fun outs => .ret (outs ++ childOf ins))
         pureShr := by
@@ -65,12 +65,12 @@ private theorem concreteAbsInterpOuterNestedG_append_childOf
       %(fun outs => LeanDev.ITree.Iris.wpMWith E Φ_panic (.ret (outs ++ childOf loanHVs)) Ψ)
       %hlen_in Hwp Hloans_in Hpmut_in Hraw_in Hpshr_in with
       ⟨%outs, %hlen_outs, Hwp_ret, Hbm, Hpout, Hres_c, Hdummy, Hraw_out, Hpshr_out⟩
-    have houts_eq : outs.length = borrowsOutKP.length + projMutOut.length := by omega
-    have htake0 : outs.take (borrowsOutKP.length + projMutOut.length) = outs :=
+    have houts_eq : outs.length = borrowsOut.length + projMutOut.length := by omega
+    have htake0 : outs.take (borrowsOut.length + projMutOut.length) = outs :=
       List.take_of_length_le (Nat.le_of_eq houts_eq)
-    have htake : (outs ++ childOf loanHVs).take (borrowsOutKP.length + projMutOut.length) = outs := by
+    have htake : (outs ++ childOf loanHVs).take (borrowsOut.length + projMutOut.length) = outs := by
       rw [List.take_append_of_le_length (Nat.le_of_eq houts_eq.symm), htake0]
-    have hdrop : (outs ++ childOf loanHVs).drop (borrowsOutKP.length + projMutOut.length) = childOf loanHVs := by
+    have hdrop : (outs ++ childOf loanHVs).drop (borrowsOut.length + projMutOut.length) = childOf loanHVs := by
       rw [List.drop_append_of_le_length (Nat.le_of_eq houts_eq.symm),
         List.drop_of_length_le (Nat.le_of_eq houts_eq), List.nil_append]
     have hc_len : (childOf loanHVs).length = childTysLen := hchild_len loanHVs hlen_in
@@ -179,7 +179,7 @@ theorem outer_entry_to_ConcreteAbsInterpOuterNestedG_ret {hlc : HasLC} {GF : Bun
         (regionPoolInLs shrs_ret paramShrs_flat r) ⊢
       ∃ v_back : BackClosure Eff, ⌜ρ₁.getBack id_m = some v_back⌝ ∗
         ConcreteAbsInterpOuterNestedG γt E resBor resLoan outerChildEdge r waitingInners
-          loansIn projMutIn projShrIn (borrowsOut.map fun p => (p.1, p.2, none)) projMutOut projShrOut
+          loansIn projMutIn projShrIn borrowsOut projMutOut projShrOut
           (shrTokAt r shrRets) (shrTokAt r shrArgs) childTysLen
           (fun ins => LeanDev.ITree.ITree.bind (v_back ins) fun outs => .ret (outs ++ childOf ins))
           (LeanDev.ITree.Iris.pureShrM GF Eff) := by

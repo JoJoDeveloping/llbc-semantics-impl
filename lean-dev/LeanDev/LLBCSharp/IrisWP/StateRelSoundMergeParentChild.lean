@@ -108,20 +108,20 @@ private theorem MergeAbs.containsBorrowMut_left_or_right {A₀ A₁ A : RegionAb
         List.any_cons, List.any_nil, LLBCSharp.Val.containsBorrowMut, Bool.or_false] using h1
   | projCancel _ _ _ _ _ ih => exact ih hnlm₀
 
-private theorem MergeAbs.containsKeyPresLoan_of {A₀ A₁ A : RegionAbs}
+private theorem MergeAbs.containsProjsLoan_of {A₀ A₁ A : RegionAbs}
     (hm : LLBCSharp.MergeAbs A₀ A₁ A) {ℓ : LLBCSharp.Loan} :
-    (A₀.containsKeyPresLoan ℓ = Bool.true ∨ A₁.containsKeyPresLoan ℓ = Bool.true) →
-    A.containsKeyPresLoan ℓ = Bool.true := by
+    (A₀.containsProjsLoan ℓ = Bool.true ∨ A₁.containsProjsLoan ℓ = Bool.true) →
+    A.containsProjsLoan ℓ = Bool.true := by
   induction hm with
   | union _ _ _ =>
-    intro h; simp only [LLBCSharp.RegionAbs.containsKeyPresLoan, List.any_append, Bool.or_eq_true]; exact h
+    intro h; simp only [LLBCSharp.RegionAbs.containsProjsLoan, List.any_append, Bool.or_eq_true]; exact h
   | mutCancel _ _ _ ih | sharedCancel _ _ _ ih => exact ih
   | projCancel hp₀ hp₁ _ _ _ ih =>
     intro h; apply ih
     rcases h with h0 | h1
-    · left; simpa only [LLBCSharp.RegionAbs.containsKeyPresLoan, hp₀, List.any_append,
+    · left; simpa only [LLBCSharp.RegionAbs.containsProjsLoan, hp₀, List.any_append,
         List.any_cons, List.any_nil, LLBCSharp.AbsProj.containsLoan, Bool.or_false] using h0
-    · right; simpa only [LLBCSharp.RegionAbs.containsKeyPresLoan, hp₁, List.any_append,
+    · right; simpa only [LLBCSharp.RegionAbs.containsProjsLoan, hp₁, List.any_append,
         List.any_cons, List.any_nil, LLBCSharp.AbsProj.containsLoan, Bool.or_false] using h1
 
 private theorem MergeAbs.vals_symBs_perm' {A₀ A₁ A : RegionAbs} (hm : LLBCSharp.MergeAbs A₀ A₁ A) :
@@ -884,7 +884,6 @@ theorem stateRel_mergeParentChildWaits_sound {γt : LLBC.ThreadId} {M : CoPset} 
         LLBCSharp.AbsProj.projLoans σ τ₀ R₀ ∉ A'.projs ∧
         LLBCSharp.AbsProj.projBorrows σ τ₁ R₁ ∉ A'.projs)
     (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1)
-    (hdisjKeyPres : A₀.disjKeyPres A₁ = Bool.true)
     (huniqProjCancel : A₀.uniqProjCancel A₁ = Bool.true)
     (hnoOtherWaiter₁ : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId → A₁.absId ∉ C.waitsOn)
     (hdisjWaits : ∀ w, w ∈ A₀.waitsOn → w ≠ A₁.absId → w ∉ A₁.waitsOn)
@@ -1270,7 +1269,7 @@ theorem stateRel_mergeParentChildWaits_sound {γt : LLBC.ThreadId} {M : CoPset} 
       have hnlm₀ : A₀.containsLoanMut ℓ = Bool.false :=
         Bool.eq_false_iff.mpr fun h => hnm (.inr ⟨A₀, hmem₀, h⟩)
       have hbor : B.containsBorrowShrRes ℓ = Bool.true ∨ B.containsBorrowMut ℓ = Bool.true ∨
-          B.containsKeyPresLoan ℓ = Bool.true := by
+          B.containsProjsLoan ℓ = Bool.true := by
         simp only [LLBCSharp.RegionAbs.containsLoan, LLBCSharp.RegionAbs.containsValsLoan, Bool.or_eq_true] at hc
         rcases hc with hv | hk
         · obtain ⟨w, hw, hcw⟩ := List.any_eq_true.mp hv
@@ -1282,7 +1281,7 @@ theorem stateRel_mergeParentChildWaits_sound {γt : LLBC.ThreadId} {M : CoPset} 
         · exact .inr (.inr hk)
       have hA_loan : ∀ {ℓ'},
           (A.containsBorrowShrRes ℓ' = Bool.true ∨ A.containsBorrowMut ℓ' = Bool.true ∨
-            A.containsKeyPresLoan ℓ' = Bool.true) → A.containsLoan ℓ' = Bool.true := by
+            A.containsProjsLoan ℓ' = Bool.true) → A.containsLoan ℓ' = Bool.true := by
         intro ℓ' h_any
         simp only [LLBCSharp.RegionAbs.containsLoan, LLBCSharp.RegionAbs.containsValsLoan, Bool.or_eq_true]
         rcases h_any with h_bsr | h_bm | h_kp
@@ -1297,14 +1296,14 @@ theorem stateRel_mergeParentChildWaits_sound {γt : LLBC.ThreadId} {M : CoPset} 
         rcases hbor with h2 | h4 | h5
         · exact .inl (MergeAbs.containsBorrowShrRes_left hm h2)
         · exact .inr (.inl (MergeAbs.containsBorrowMut_left_or_right hm hnlm₀ (.inl h4)))
-        · exact .inr (.inr (MergeAbs.containsKeyPresLoan_of hm (.inl h5)))
+        · exact .inr (.inr (MergeAbs.containsProjsLoan_of hm (.inl h5)))
       · by_cases h1 : B.absId = A₁.absId
         · rw [LLBCSharp.eq_of_find?_of_countP_le_one hA₁ (hall.uniqueAbsAt A₁.absId) hB (beq_iff_eq.mpr h1)] at hbor
           refine .inr ⟨A, hmemR.mpr (.inr rfl), hA_loan ?_⟩
           rcases hbor with h2 | h4 | h5
           · exact .inl (MergeAbs.containsBorrowShrRes_left_or_right_of_no_loanShr hm hnls₀ h2)
           · exact .inr (.inl (MergeAbs.containsBorrowMut_left_or_right hm hnlm₀ (.inr h4)))
-          · exact .inr (.inr (MergeAbs.containsKeyPresLoan_of hm (.inr h5)))
+          · exact .inr (.inr (MergeAbs.containsProjsLoan_of hm (.inr h5)))
         · exact .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
             hmemR.mpr (.inl (hmem_rw.mpr ⟨B, hmem₂.mpr ⟨hB, h0, h1⟩, rfl⟩)), hc⟩
   have hsb_perm : (stateValSymBs Ω_r).Perm (stateValSymBs Ω_l) := by
@@ -1359,7 +1358,7 @@ theorem stateRel_mergeParentChildWaits_sound {γt : LLBC.ThreadId} {M : CoPset} 
       (hchildTys A₀ hmem₀) (hwf_wo.irrefl A₀ hmem₀) (hwf_wo.irrefl A₁ hmem₁)
       hnotA₀_erase hnotA₁ hdisjWaits (hwf_wo.nodup A₁ hmem₁)
       hnd_allIn₀ hnd_allIn₁ hnd_allInA hnd_allOut₀ hnd_allOut₁ hnd_allOutA
-      hnoUncanc' hnoUncancProj hdbm hdisjProjBorrows hdisjKeyPres huniqProjCancel
+      hnoUncanc' hnoUncancProj hdbm hdisjProjBorrows huniqProjCancel
       hexIn₀_match hback_rel)
     isplitl [HA₀]
     · iexact HA₀

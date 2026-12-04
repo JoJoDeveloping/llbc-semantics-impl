@@ -227,9 +227,9 @@ theorem substSymB_apply (Ω : State) (σ_new σ_old : SymId) (id : Ident) :
     (Ω.substSymB σ_new σ_old) id = (Ω id).map (Val.substSymB σ_new σ_old) :=
   Iris.Std.LawfulPartialMap.get?_map (M := StateF)
 
-/-- Whether loan `ℓ` appears in any `keyPres` projector of `Ω.abs`. -/
-def containsKeyPresLoan (Ω : State) (ℓ : Loan) : Prop :=
-  ∃ A ∈ Ω.abs, A.containsKeyPresLoan ℓ = Bool.true
+/-- Whether loan `ℓ` appears in any pending projector of `Ω.abs`. -/
+def containsProjsLoan (Ω : State) (ℓ : Loan) : Prop :=
+  ∃ A ∈ Ω.abs, A.containsProjsLoan ℓ = Bool.true
 
 /-- Variable `x` is in the domain of `Ω` (`x ∈ dom(Ω)`). -/
 def inDom (Ω : State) (x : Var) : Prop :=
@@ -639,7 +639,7 @@ theorem State.FreshAbsId.of_abs_map_eq {Ω₁ Ω₂ : State} {a : AbsId}
 theorem State.containsLoan_iff_five (Ω : State) (ℓ : Loan) :
     Ω.containsLoan ℓ ↔
       Ω.containsLoanShr ℓ ∨ Ω.containsBorrowShrRes ℓ ∨ Ω.containsLoanMut ℓ ∨
-        Ω.containsBorrowMut ℓ ∨ Ω.containsKeyPresLoan ℓ := by
+        Ω.containsBorrowMut ℓ ∨ Ω.containsProjsLoan ℓ := by
   constructor
   · rintro (⟨id, u, hid, hc⟩ | ⟨A, hA, hc⟩)
     · rcases Val.containsLoan_iff_four.mp hc with h1 | h2 | h3 | h4
@@ -670,8 +670,8 @@ theorem State.containsLoan_iff_five (Ω : State) (ℓ : Loan) :
     · exact State.containsLoan_of_containsBorrowMut h4
     · exact Or.inr ⟨A, hA, by simp [RegionAbs.containsLoan, hkp]⟩
 
-theorem State.containsLoan_iff_four_of_not_keyPres {Ω : State} {ℓ : Loan}
-    (hno_kp : ¬ Ω.containsKeyPresLoan ℓ) :
+theorem State.containsLoan_iff_four_of_not_projs {Ω : State} {ℓ : Loan}
+    (hno_kp : ¬ Ω.containsProjsLoan ℓ) :
     Ω.containsLoan ℓ ↔
       Ω.containsLoanShr ℓ ∨ Ω.containsBorrowShrRes ℓ ∨ Ω.containsLoanMut ℓ ∨ Ω.containsBorrowMut ℓ := by
   rw [State.containsLoan_iff_five]
@@ -739,27 +739,17 @@ theorem State.substLoan_containsBorrowMut_imp {Ω : State} {ℓ_new ℓ_old ℓ 
     · exact Or.inl ⟨rfl, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
     · exact Or.inr ⟨hne, Or.inr ⟨A, hA, List.any_eq_true.mpr ⟨v, hv, h⟩⟩⟩
 
-theorem State.substLoan_containsKeyPresLoan_imp {Ω : State} {ℓ_new ℓ_old ℓ : Loan}
-    (hc : (Ω.substLoan ℓ_new ℓ_old).containsKeyPresLoan ℓ) :
-    (ℓ = ℓ_new ∧ Ω.containsKeyPresLoan ℓ_old) ∨ (ℓ ≠ ℓ_old ∧ Ω.containsKeyPresLoan ℓ) := by
+theorem State.substLoan_containsProjsLoan_imp {Ω : State} {ℓ_new ℓ_old ℓ : Loan}
+    (hc : (Ω.substLoan ℓ_new ℓ_old).containsProjsLoan ℓ) :
+    (ℓ = ℓ_new ∧ Ω.containsProjsLoan ℓ_old) ∨ (ℓ ≠ ℓ_old ∧ Ω.containsProjsLoan ℓ) := by
   obtain ⟨A', hA', hkp⟩ := hc
   simp only [State.substLoan, List.mem_map] at hA'
   obtain ⟨A, hA, rfl⟩ := hA'
-  simp only [RegionAbs.substLoan, RegionAbs.containsKeyPresLoan, List.any_map, List.any_eq_true,
+  simp only [RegionAbs.substLoan, RegionAbs.containsProjsLoan, List.any_map, List.any_eq_true,
     Function.comp_def] at hkp
   obtain ⟨p, hp, hpc⟩ := hkp
   cases p with
   | projLoans _ _ _ | projBorrows _ _ _ => simp [AbsProj.substLoan, AbsProj.containsLoan] at hpc
-  | keyPres ℓ' σ_old τ =>
-    simp only [AbsProj.substLoan, AbsProj.containsLoan] at hpc
-    by_cases heq : ℓ' = ℓ_old
-    · subst heq
-      simp only [beq_self_eq_true, ↓reduceIte, beq_iff_eq] at hpc
-      exact Or.inl ⟨hpc, A, hA, List.any_eq_true.mpr ⟨.keyPres ℓ' σ_old τ, hp, by simp [AbsProj.containsLoan]⟩⟩
-    · have hfalse : (ℓ' == ℓ_old) = Bool.false := beq_false_of_ne heq
-      simp only [hfalse, Bool.false_eq_true, ↓reduceIte, beq_iff_eq] at hpc
-      subst hpc
-      exact Or.inr ⟨heq, A, hA, List.any_eq_true.mpr ⟨.keyPres ℓ σ_old τ, hp, by simp [AbsProj.containsLoan]⟩⟩
   | pendingProjLoans ℓ' τ R =>
     simp only [AbsProj.substLoan, AbsProj.containsLoan] at hpc
     by_cases heq : ℓ' = ℓ_old

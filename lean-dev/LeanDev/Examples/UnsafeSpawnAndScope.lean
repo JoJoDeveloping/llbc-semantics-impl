@@ -5723,10 +5723,10 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                   rotate_left 1
                   · cases hlen_b
                   irevert Hconc_list
-                  simp only [Bool.false_eq_true, Bool.not_true, LLBC.FunSig.toSymbolicStub,
+                  simp only [Bool.false_eq_true, LLBC.FunSig.toSymbolicStub,
                     LLBCSharp.FunDecl.hasMutSignature, LLBCSharp.FunDecl.hasProjSig,
                     LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, LLBCSharp.Ty.hasProjTy,
-                    LLBCSharp.Ty.hasBorrows, List.isEmpty,
+                    LLBCSharp.Ty.hasBorrows,
                     List.map, List.any, Bool.or_false, Bool.or_true,
                     ↓reduceIte, List.zip_cons_cons, List.zip_nil_left,
                     BI.BigSepL.bigSepL_cons.to_eq, BI.BigSepL.bigSepL_nil.to_eq,
@@ -5966,7 +5966,7 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                       simp only [LLBC.FunSig.toSymbolicStub, LLBCSharp.toSymbolicTy,
                         LLBCSharp.Ty.hasMutBorrows, LLBCSharp.Ty.hasProjTy,
                         LLBCSharp.Ty.hasBorrows, List.map, List.any,
-                        hm_mut, hm_bor, Bool.or_false, Bool.not_true,
+                        hm_mut, hm_bor, Bool.or_false,
                         Bool.false_eq_true, ↓reduceIte]
                       iexists (.lit (.int n_ret)), (.lit (.int n_ret)), [], []
                       isplitr

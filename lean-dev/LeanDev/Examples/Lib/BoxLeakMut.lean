@@ -37,8 +37,7 @@ def boxLeakMutSig : LLBC.FunSig :=
   { name := "box_leak_mut"
     regions := [rB, rA]
     params := [("y", .refMut rA .int)]
-    retTy := .refMut rB (.refMut rA .int)
-    remSlotTys := [] }
+    retTy := .refMut rB (.refMut rA .int) }
 
 /-- Low-level `PL` body for `box_leak_mut`:
     allocates a 1-word heap cell `blk` (intentionally never freed = `Box::leak`),
@@ -279,14 +278,14 @@ private theorem boxLeakMut_adtShr_nested_param (ℓ_y : LLBC.Loan) (n : Int) :
   rfl
 
 private theorem boxLeakMut_borrowsOut_rB (ℓ_y : LLBC.Loan) (n : Int) :
-    llbcBorrowsOutKPListAtNested rB boxLeakMutSig.toSymbolicStub.paramKeyPreserving 0
+    llbcBorrowsOutListAtNested rB
       boxLeakMutSig.toSymbolicStub.params [.borrowMut ℓ_y (.lit (.int n))] = [] :=
   rfl
 
 private theorem boxLeakMut_borrowsOut_rA (ℓ_y : LLBC.Loan) (n : Int) :
-    llbcBorrowsOutKPListAtNested rA boxLeakMutSig.toSymbolicStub.paramKeyPreserving 0
+    llbcBorrowsOutListAtNested rA
       boxLeakMutSig.toSymbolicStub.params [.borrowMut ℓ_y (.lit (.int n))] =
-      [(ℓ_y, .int, none)] :=
+      [(ℓ_y, .int)] :=
   rfl
 
 private theorem boxLeakMut_waitingInners_rB :
@@ -530,7 +529,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
           isplitl []; · ipureintro; rfl
           iframe HΨ_b'
           isplitl []
-          · dsimp only [concreteAbsMutOutputsKPNested]; ipureintro; trivial
+          · dsimp only [concreteAbsMutOutputsNested]; ipureintro; trivial
           isplitl []
           · simp only [List.drop]; dsimp only [concreteProjMut]; ipureintro; trivial
           isplitl [Hmut_b]
@@ -672,7 +671,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
             iframe HΨ_m'
             isplitl [Hmut_y]
             · simp only [List.take]
-              dsimp only [concreteAbsMutOutputsKP]
+              dsimp only [concreteAbsMutOutputs]
               isplitl [Hmut_y]
               · iexists v_in_m
                 iframe Hmut_y

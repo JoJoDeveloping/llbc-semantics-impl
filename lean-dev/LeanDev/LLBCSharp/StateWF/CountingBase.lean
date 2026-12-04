@@ -190,9 +190,9 @@ theorem State.containsBorrowShrRes_iff_anyValTree (Ω : State) (ℓ : Loan) :
     · exact Or.inl ⟨id, u, hid, (Val.containsBorrowShrRes_iff_treeSum_pos ℓ u).mpr hu⟩
     · exact Or.inr ⟨A, hA, u, hu, (Val.containsBorrowShrRes_iff_treeSum_pos ℓ u).mpr hc⟩
 
-theorem State.containsLoan_iff_anyValTree_or_keyPres (Ω : State) (ℓ : Loan) :
-    Ω.containsLoan ℓ ↔ Ω.AnyValTree (fLoanAny ℓ) ∨ Ω.containsKeyPresLoan ℓ := by
-  simp only [State.containsLoan, State.AnyValTree, State.containsKeyPresLoan,
+theorem State.containsLoan_iff_anyValTree_or_projs (Ω : State) (ℓ : Loan) :
+    Ω.containsLoan ℓ ↔ Ω.AnyValTree (fLoanAny ℓ) ∨ Ω.containsProjsLoan ℓ := by
+  simp only [State.containsLoan, State.AnyValTree, State.containsProjsLoan,
     RegionAbs.containsLoan, RegionAbs.containsValsLoan, Bool.or_eq_true, List.any_eq_true]
   constructor
   · rintro (⟨id, u, hid, hu⟩ | ⟨A, hA, ⟨u, hu, hc⟩ | hkp⟩)
@@ -206,12 +206,12 @@ theorem State.containsLoan_iff_anyValTree_or_keyPres (Ω : State) (ℓ : Loan) :
 
 theorem State.containsLoan_of_anyValTree {Ω : State} {ℓ : Loan}
     (h : Ω.AnyValTree (fLoanAny ℓ)) : Ω.containsLoan ℓ :=
-  (State.containsLoan_iff_anyValTree_or_keyPres Ω ℓ).mpr (Or.inl h)
+  (State.containsLoan_iff_anyValTree_or_projs Ω ℓ).mpr (Or.inl h)
 
-theorem State.containsLoan_iff_anyValTree_of_not_keyPres {Ω : State} {ℓ : Loan}
-    (hno_kp : ¬ Ω.containsKeyPresLoan ℓ) :
+theorem State.containsLoan_iff_anyValTree_of_not_projs {Ω : State} {ℓ : Loan}
+    (hno_kp : ¬ Ω.containsProjsLoan ℓ) :
     Ω.containsLoan ℓ ↔ Ω.AnyValTree (fLoanAny ℓ) := by
-  rw [State.containsLoan_iff_anyValTree_or_keyPres]
+  rw [State.containsLoan_iff_anyValTree_or_projs]
   exact ⟨fun h => h.elim id (fun hkp => False.elim (hno_kp hkp)), Or.inl⟩
 
 theorem State.containsLoanShr_iff_anyValTree (Ω : State) (ℓ : Loan) :

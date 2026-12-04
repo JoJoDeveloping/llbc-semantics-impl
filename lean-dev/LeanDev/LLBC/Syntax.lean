@@ -1334,7 +1334,6 @@ structure FunDecl where
   retVar : Var
   retTy : Ty
   body : Stmt
-  remSlotTys : List (RegionVar × List Ty) := []
   deriving DecidableEq, Repr, Inhabited
 
 /-- A program is a list of function declarations (`Prog`). -/

@@ -27,7 +27,10 @@ theorem boxLeakMutExternNested_wellFormed {Eff : LeanDev.ITree.Effect} :
     (boxLeakMutExternNested Eff).WellFormed :=
   ⟨LLBC.BoxLeakMutLib.boxLeakMut_wellFormed.1,
     LLBC.BoxLeakMutLib.boxLeakMut_wellFormed.2,
-    by dsimp only [boxLeakMutExternNested, ExternFunNested.ofFnLeanNested]; decide⟩
+    by
+      rw [show (boxLeakMutExternNested Eff).toSymbolicStub =
+          { LLBC.BoxLeakMutLib.boxLeakMutSig.toSymbolicStub with remSlotTys := [] } from rfl]
+      decide⟩
 
 /-- Direct discharge of `ExternFnBodySoundNested` for `boxLeakMutExternNested` via
     `BoxLeakMutLib.boxLeakMut_funSpecBodyNested`. -/

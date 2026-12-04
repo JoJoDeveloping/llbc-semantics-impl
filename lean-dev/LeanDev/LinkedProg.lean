@@ -751,14 +751,14 @@ private theorem concreteAbsInterpProjG_congr_mspecs {hlc : HasLC} {GF : BundledG
     (hm : inst₁.mspecs = inst₂.mspecs) (γt : LLBC.ThreadId) (E : CoPset)
     (r : LLBCSharp.RegionVar) (loansIn : List (LLBC.Loan × LLBCSharp.Ty))
     (projMutIn projShrIn : List (LLBCSharp.Ty × LLBC.Val))
-    (borrowsOutKP : List (LLBC.Loan × LLBCSharp.Ty × Option (LLBC.Val × LLBCSharp.IrisWP.ShrList)))
+    (borrowsOut : List (LLBC.Loan × LLBCSharp.Ty))
     (projMutOut projShrOut : List (LLBCSharp.Ty × LLBC.Val))
     (shrIn shrOut : List (LLBC.Loan × LLBCSharp.IrisWP.ShrFrac × LLBC.Val))
     (v_back : LLBCSharp.BackClosure Eff) (pureShr : Bool) :
     @LLBCSharp.IrisWP.ConcreteAbsInterpProjG hlc GF _ Eff inst₁ γt E r loansIn projMutIn projShrIn
-      borrowsOutKP projMutOut projShrOut shrIn shrOut v_back pureShr =
+      borrowsOut projMutOut projShrOut shrIn shrOut v_back pureShr =
     @LLBCSharp.IrisWP.ConcreteAbsInterpProjG hlc GF _ Eff inst₂ γt E r loansIn projMutIn projShrIn
-      borrowsOutKP projMutOut projShrOut shrIn shrOut v_back pureShr := by
+      borrowsOut projMutOut projShrOut shrIn shrOut v_back pureShr := by
   unfold LLBCSharp.IrisWP.ConcreteAbsInterpProjG LeanDev.ITree.Iris.wpMWith
   cases inst₁; cases inst₂; dsimp only at hm; subst hm; rfl
 

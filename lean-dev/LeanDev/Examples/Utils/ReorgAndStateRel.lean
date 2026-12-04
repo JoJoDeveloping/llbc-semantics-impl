@@ -158,7 +158,6 @@ def Val.nextLoanBound : Val → Nat
 
 /-- Maximum loan ID + 1 in an `AbsProj`. -/
 def AbsProj.nextLoanBound : AbsProj → Nat
-  | .keyPres ℓ _ _ => ℓ + 1
   | _ => 0
 
 /-- Next fresh-candidate loan ID `ℓ` in `Ω`. -/
@@ -792,67 +791,34 @@ def reorgExpandSymRefInfo? (Ω : State) (h : Hole) :
 def reorgExpandSymRef? (Ω : State) (h : Hole) : Option State :=
   (reorgExpandSymRefInfo? Ω h).map Prod.fst
 
-/-- Computable `ReleaseAbsValsI` step for ending an abstraction `A` with projectors `projs`. -/
-def releaseAbsVals? (projs : List AbsProj) (Ω : State) (nextU : Unnamed) (nextS : SymId) :
-    List Val → Option (State × List (Unnamed × SymId × Ty) × List (Unnamed × Loan × Ty) × List (SymId × SymId))
-  | [] => some (Ω, [], [], [])
+/-- Computable `ReleaseAbsValsI` step for ending an abstraction `A`. -/
+def releaseAbsVals? (Ω : State) (nextU : Unnamed) (nextS : SymId) :
+    List Val → Option (State × List (Unnamed × SymId × Ty) × List (Unnamed × Loan × Ty))
+  | [] => some (Ω, [], [])
   | v :: vs =>
     if v.hasNoLoansOrBorrows then
-      releaseAbsVals? projs Ω nextU nextS vs
+      releaseAbsVals? Ω nextU nextS vs
     else match v with
     | .borrowShr ℓ τ =>
       if (Ω (.unnamed nextU)).isNone then
-        (releaseAbsVals? projs (Ω.set (.unnamed nextU) (.borrowShr ℓ τ)) (nextU + 1) nextS vs).map
-          fun (Ω', pairs, shrPairs, kpPairs) => (Ω', pairs, (nextU, ℓ, τ) :: shrPairs, kpPairs)
+        (releaseAbsVals? (Ω.set (.unnamed nextU) (.borrowShr ℓ τ)) (nextU + 1) nextS vs).map
+          fun (Ω', pairs, shrPairs) => (Ω', pairs, (nextU, ℓ, τ) :: shrPairs)
       else none
     | .borrowMut ℓ v' =>
-      match AbsProj.findKeyPres? ℓ projs with
-      | some (σ_old, τ') =>
-        match v' with
-        | .ignored τ =>
-          if τ' == τ && (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS &&
-             !(projs.any fun p => p.symId == nextS) then
-            (releaseAbsVals? projs (Ω.set (.unnamed nextU) (.borrowMut ℓ (.symB nextS τ)))
-              (nextU + 1) (nextS + 1) vs).map
-              fun (Ω', pairs, shrPairs, kpPairs) =>
-                (Ω', (nextU, nextS, τ) :: pairs, shrPairs, (σ_old, nextS) :: kpPairs)
-          else none
-        | _ => none
-      | none =>
-        if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.flatMut) &&
-           (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS then
-          (releaseAbsVals? projs (Ω.set (.unnamed nextU) (.borrowMut ℓ (.sym nextS v'.ty)))
-            (nextU + 1) (nextS + 1) vs).map
-            fun (Ω', pairs, shrPairs, kpPairs) =>
-              (Ω', (nextU, nextS, v'.ty) :: pairs, shrPairs, kpPairs)
-        else none
+      if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.flatMut) &&
+         (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS then
+        (releaseAbsVals? (Ω.set (.unnamed nextU) (.borrowMut ℓ (.sym nextS v'.ty)))
+          (nextU + 1) (nextS + 1) vs).map
+          fun (Ω', pairs, shrPairs) =>
+            (Ω', (nextU, nextS, v'.ty) :: pairs, shrPairs)
+      else none
     | _ => none
 
-/-- Computable `ReleaseAbsProjsI` step for releasing `keyPres` and `projBorrows` in `A.projs`. -/
-def releaseAbsProjs? (Ω : State) (ps : List AbsProj) (kpPairs : List (SymId × SymId)) :
+/-- Computable `ReleaseAbsProjsI` step for releasing `projBorrows` in `A.projs`. -/
+def releaseAbsProjs? (Ω : State) (ps : List AbsProj) :
     Option (State × List ProjReleaseLink) :=
   match ps with
   | [] => some (Ω, [])
-  | .keyPres _ σ_old τ :: ps =>
-    match kpPairs.findSome? (fun (s_o, s_n) => if s_o == σ_old then some s_n else none) with
-    | some σ_new =>
-      Ω.abs.findSome? fun A_anc =>
-        if Ω.findAbs? A_anc.absId == some A_anc &&
-           decide (Ω.UniqueAbsAt A_anc.absId) &&
-           A_anc.projs.any (fun p => p.isProjLoans && (p.symId == σ_old)) &&
-           Ω.abs.all (fun B => B.absId == A_anc.absId ||
-             B.projs.all (fun p => !(p.isProjLoans && (p.symId == σ_old)))) &&
-           τ.noRawPtrRegions &&
-           A_anc.projs.all (fun p =>
-             match p with
-             | .projLoans s t _ => if s == σ_old then decide (EqUpToRegions t τ) else Bool.true
-             | _ => Bool.true) then
-          let newProjs := A_anc.projs.map fun
-            | .projLoans σ' τ' R' => if σ' == σ_old then .projLoans σ_new τ' R' else .projLoans σ' τ' R'
-            | p => p
-          releaseAbsProjs? (Ω.updateAbsProjs A_anc.absId newProjs) ps kpPairs
-        else none
-    | none => none
   | .projBorrows σ τ R :: ps =>
     Ω.abs.findSome? fun A_anc =>
       (List.range A_anc.projs.length).findSome? fun idx =>
@@ -870,7 +836,7 @@ def releaseAbsProjs? (Ω : State) (ps : List AbsProj) (kpPairs : List (SymId × 
               match giveBackDataTy? R τ, giveBackDataTy? R' τ' with
               | some dty, some dty' =>
                 if dty == dty' then
-                  (releaseAbsProjs? (Ω.updateAbsProjs A_anc.absId (pre ++ suf)) ps kpPairs).map
+                  (releaseAbsProjs? (Ω.updateAbsProjs A_anc.absId (pre ++ suf)) ps).map
                     fun (Ω', links) =>
                       let link : ProjReleaseLink :=
                         { ancId := A_anc.absId
@@ -882,7 +848,7 @@ def releaseAbsProjs? (Ω : State) (ps : List AbsProj) (kpPairs : List (SymId × 
                       (Ω', link :: links)
                 else none
               | none, none =>
-                releaseAbsProjs? (Ω.updateAbsProjs A_anc.absId (pre ++ suf)) ps kpPairs
+                releaseAbsProjs? (Ω.updateAbsProjs A_anc.absId (pre ++ suf)) ps
               | _, _ => none
             else none
           else none
@@ -892,8 +858,8 @@ def releaseAbsProjs? (Ω : State) (ps : List AbsProj) (kpPairs : List (SymId × 
 /-- Computable `ReleaseAbsValsNestedI` step for `endAbstractionNested`. -/
 def releaseAbsValsNested? (projs : List AbsProj) (Ω : State) (nextU : Unnamed) (nextS : SymId) :
     List Val → Option (State × List (Unnamed × SymId × Ty) ×
-      List (Unnamed × Loan × SymId × Ty) × List (Unnamed × Loan × Ty) × List (SymId × SymId))
-  | [] => some (Ω, [], [], [], [])
+      List (Unnamed × Loan × SymId × Ty) × List (Unnamed × Loan × Ty))
+  | [] => some (Ω, [], [], [])
   | v :: vs =>
     if v.hasNoLoansOrBorrows then
       releaseAbsValsNested? projs Ω nextU nextS vs
@@ -901,50 +867,36 @@ def releaseAbsValsNested? (projs : List AbsProj) (Ω : State) (nextU : Unnamed) 
     | .borrowShr ℓ τ =>
       if (Ω (.unnamed nextU)).isNone then
         (releaseAbsValsNested? projs (Ω.set (.unnamed nextU) (.borrowShr ℓ τ)) (nextU + 1) nextS vs).map
-          fun (Ω', pairs, nPairs, shrPairs, kpPairs) =>
-            (Ω', pairs, nPairs, (nextU, ℓ, τ) :: shrPairs, kpPairs)
+          fun (Ω', pairs, nPairs, shrPairs) =>
+            (Ω', pairs, nPairs, (nextU, ℓ, τ) :: shrPairs)
       else none
     | .borrowMut ℓ v' =>
-      match AbsProj.findKeyPres? ℓ projs with
-      | some (σ_old, τ') =>
-        match v' with
-        | .ignored τ =>
-          if τ' == τ && (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS &&
-             !(projs.any fun p => p.symId == nextS) &&
-             Ω.abs.all (fun C => C.projs.all (fun p => !p.isPendingProjLoans || !p.containsLoan ℓ)) then
-            (releaseAbsValsNested? projs (Ω.set (.unnamed nextU) (.borrowMut ℓ (.symB nextS τ)))
-              (nextU + 1) (nextS + 1) vs).map
-              fun (Ω', pairs, nPairs, shrPairs, kpPairs) =>
-                (Ω', (nextU, nextS, τ) :: pairs, nPairs, shrPairs, (σ_old, nextS) :: kpPairs)
+      match v' with
+      | .ignored τ_in =>
+        if τ_in.hasBorrows && τ_in.flatMut then
+          if (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS &&
+             !(projs.any fun p => p.symId == nextS) && τ_in.noRefInRef then
+            let Ω₁ := (Ω.set (.unnamed nextU) (.borrowMut ℓ (.symB nextS τ_in))).resolvePendingLoanProjs ℓ nextS
+            (releaseAbsValsNested? projs Ω₁ (nextU + 1) (nextS + 1) vs).map
+              fun (Ω', pairs, nPairs, shrPairs) =>
+                (Ω', (nextU, nextS, τ_in) :: pairs, (nextU, ℓ, nextS, τ_in) :: nPairs, shrPairs)
           else none
-        | _ => none
-      | none =>
-        match v' with
-        | .ignored τ_in =>
-          if τ_in.hasBorrows && τ_in.flatMut then
-            if (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS &&
-               !(projs.any fun p => p.symId == nextS) && τ_in.noRefInRef then
-              let Ω₁ := (Ω.set (.unnamed nextU) (.borrowMut ℓ (.symB nextS τ_in))).resolvePendingLoanProjs ℓ nextS
-              (releaseAbsValsNested? projs Ω₁ (nextU + 1) (nextS + 1) vs).map
-                fun (Ω', pairs, nPairs, shrPairs, kpPairs) =>
-                  (Ω', (nextU, nextS, τ_in) :: pairs, (nextU, ℓ, nextS, τ_in) :: nPairs, shrPairs, kpPairs)
-            else none
-          else
-            if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.flatMut) &&
-               (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS then
-              (releaseAbsValsNested? projs (Ω.set (.unnamed nextU) (.borrowMut ℓ (.sym nextS v'.ty)))
-                (nextU + 1) (nextS + 1) vs).map
-                fun (Ω', pairs, nPairs, shrPairs, kpPairs) =>
-                  (Ω', (nextU, nextS, v'.ty) :: pairs, nPairs, shrPairs, kpPairs)
-            else none
-        | _ =>
+        else
           if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.flatMut) &&
              (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS then
             (releaseAbsValsNested? projs (Ω.set (.unnamed nextU) (.borrowMut ℓ (.sym nextS v'.ty)))
               (nextU + 1) (nextS + 1) vs).map
-              fun (Ω', pairs, nPairs, shrPairs, kpPairs) =>
-                (Ω', (nextU, nextS, v'.ty) :: pairs, nPairs, shrPairs, kpPairs)
+              fun (Ω', pairs, nPairs, shrPairs) =>
+                (Ω', (nextU, nextS, v'.ty) :: pairs, nPairs, shrPairs)
           else none
+      | _ =>
+        if v'.isPlainOrIgnored && !(v'.ty.hasBorrows && v'.ty.flatMut) &&
+           (Ω (.unnamed nextU)).isNone && !Ω.hasSym nextS then
+          (releaseAbsValsNested? projs (Ω.set (.unnamed nextU) (.borrowMut ℓ (.sym nextS v'.ty)))
+            (nextU + 1) (nextS + 1) vs).map
+            fun (Ω', pairs, nPairs, shrPairs) =>
+              (Ω', (nextU, nextS, v'.ty) :: pairs, nPairs, shrPairs)
+        else none
     | _ => none
 
 /-- Computable `endAbstraction` reorganization step on `absId`. -/
@@ -957,9 +909,9 @@ def reorgEndAbs? (Ω : State) (absId : AbsId) : Option State :=
       let Ω_rem := Ω.removeAbs absId
       withNat Ω_rem.nextUnnamed fun nextU =>
       withNat Ω.nextSym fun nextS =>
-      match releaseAbsVals? A.projs Ω_rem nextU nextS A.vals with
-      | some (Ω_mid, _, _, kpPairs) =>
-        (releaseAbsProjs? Ω_mid A.projs kpPairs).map Prod.fst
+      match releaseAbsVals? Ω_rem nextU nextS A.vals with
+      | some (Ω_mid, _, _) =>
+        (releaseAbsProjs? Ω_mid A.projs).map Prod.fst
       | none => none
     else none
   | none => none
@@ -974,8 +926,8 @@ def reorgEndAbsNested? (Ω : State) (absId : AbsId) : Option State :=
       withNat Ω_rem.nextUnnamed fun nextU =>
       withNat Ω.nextSym fun nextS =>
       match releaseAbsValsNested? A.projs Ω_rem nextU nextS A.vals with
-      | some (Ω_mid, _, _, _, kpPairs) =>
-        (releaseAbsProjs? Ω_mid A.projs kpPairs).map (fun (Ω_p, _) => Ω_p.removeWaitsOnAll absId)
+      | some (Ω_mid, _, _, _) =>
+        (releaseAbsProjs? Ω_mid A.projs).map (fun (Ω_p, _) => Ω_p.removeWaitsOnAll absId)
       | none => none
     else none
   | none => none
@@ -1041,9 +993,6 @@ def reorgSplitPendingMutHole? (Ω : State) (h_loan h_bor : Hole) (pipeId : AbsId
                   if A_pipe₂.projs == pre_p ++ [AbsProj.pendingProjBorrows ℓ τ_in R_reg] ++ suf_p &&
                      decide (Ω₂.UniqueAbsAt pipeId) &&
                      splitPendingNoOtherPendBool Ω₂ pipeId pre_p suf_p ℓ split.2.2 &&
-                     A_pipe₂.projs.all (fun p => match p with
-                       | .keyPres ℓ_b _ _ => v_gb.countBorrowMut ℓ_b == 0
-                       | _ => Bool.true) &&
                      (match h_loan.root with
                        | .abs absId _ => A_pipe₂.waitsOn.contains absId
                        | _ => Bool.true) then
@@ -1899,7 +1848,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A_new.containsLoanMut ℓ) &&
          !hasUncancProj A₀ A₁ A_new &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+         RegionAbs.uniqProjCancel A₀ A₁ &&
          A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
          A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
          A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
@@ -1930,7 +1879,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
          !hasUncancProj A₀ A₁ A_new &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+         RegionAbs.uniqProjCancel A₀ A₁ &&
          mergeNoCancelBorrowBool Ω A₀ A₁ A_new && mergeNoCancelLoanBool Ω A₀ A₁ A_new &&
          A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
          A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
@@ -1961,7 +1910,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
            !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
            !hasUncancProj A₀ A₁ A_new &&
            A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-           RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+           RegionAbs.uniqProjCancel A₀ A₁ &&
            A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
            A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
            A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
@@ -1995,7 +1944,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
          !hasUncancProj A₀ A₁ A_new &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+         RegionAbs.uniqProjCancel A₀ A₁ &&
          A₀.waitsOn.isEmpty && A₁.waitsOn.isEmpty &&
          A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
          A₀.childOutTys.isEmpty && A₁.childOutTys.isEmpty then
@@ -2021,7 +1970,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A_new.containsLoanMut ℓ) &&
          !hasUncancProj A₀ A₁ A_new &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+         RegionAbs.uniqProjCancel A₀ A₁ &&
          (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
          (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
@@ -2054,7 +2003,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
          !hasUncancProj A₀ A₁ A_new &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+         RegionAbs.uniqProjCancel A₀ A₁ &&
          (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
          (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
@@ -2087,7 +2036,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
            !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
            !hasUncancProj A₀ A₁ A_new &&
            A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-           RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+           RegionAbs.uniqProjCancel A₀ A₁ &&
            (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
            (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
            (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
@@ -2123,7 +2072,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          !(A₀.loansMut.any fun ℓ' => A₁.containsBorrowMut ℓ' && A_new.containsLoanMut ℓ') &&
          !hasUncancProj A₀ A₁ A_new &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+         RegionAbs.uniqProjCancel A₀ A₁ &&
          (Ω.abs.all fun C => (C.absId == absId₀) || (C.absId == absId₁) || !(C.waitsOn.contains absId₀ && C.waitsOn.contains absId₁)) &&
          (A₀.waitsOn.all fun w => !A₁.waitsOn.contains w) &&
          (A₀.pendingProjLoansData.all fun p => A₁.pendingProjLoansData.all fun q => p.1 != q.1) &&
@@ -2156,7 +2105,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A'.containsLoanMut ℓ) &&
          !hasUncancProj A₀ A₁ A' &&
          A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
-         RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+         RegionAbs.uniqProjCancel A₀ A₁ &&
          (Ω.abs.all fun C => C.absId == absId₀ || C.absId == absId₁ || !C.waitsOn.contains absId₁) &&
          (A₀.waitsOn.all fun w => w == absId₁ || !A₁.waitsOn.contains w) &&
          !Ω.waitsReachable absId₁ absId₀ then
@@ -2303,7 +2252,6 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
     match Ω.findAbs? absId with
     | some A =>
       if A.absId == absId && decide (A.projs.Perm projs') &&
-         AbsProj.hasUniqueKeyPresLoans A.projs &&
          decide (A.pendingProjLoansData.Nodup ∧ A.pendingProjBorrowsData.Nodup) &&
          decide (Ω.UniqueAbsAt absId) then
         some (Ω.updateAbsProjs absId projs')

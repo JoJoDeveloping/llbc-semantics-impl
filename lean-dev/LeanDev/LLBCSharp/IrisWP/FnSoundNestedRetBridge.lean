@@ -285,7 +285,7 @@ theorem outerChildValsFor_length_of_nestedChildEraseOk (fd : FunDecl) (r : Regio
   rwa [nestedInnerRegionsOf_eq] at hm
 
 theorem outerChildValsFor_length (fd : FunDecl) (r : RegionVar) (ins : List DataVal)
-    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true)
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
     (hlen : (fd.retTy.directMutDataTysAt r).length ≤ ins.length) :
     (outerChildValsFor fd r ins).length = (fd.outerChildDataTysAt r).length := by
   by_cases hne : fd.nestedInnerRegions = []
@@ -293,13 +293,10 @@ theorem outerChildValsFor_length (fd : FunDecl) (r : RegionVar) (ins : List Data
       simpa [FunDecl.nestedInnerRegions, nestedInnerRegionsOf_eq] using hne
     simp [outerChildValsFor, FunDecl.outerChildDataTysAt, hni_empty]
   · have hce : ∀ ρ_in ∈ fd.nestedInnerRegions, fd.retTy.nestedChildEraseOk ρ_in = Bool.true := by
-      have hne' : (nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy).isEmpty = Bool.false := by
-        simpa [FunDecl.nestedInnerRegions, nestedInnerRegionsOf_eq] using List.isEmpty_eq_false_iff.mpr hne
-      dsimp only [wellShapedNested2Sig] at hws2
-      rw [hne'] at hws2
-      simp only [Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hws2
+      have hne' : nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy ≠ [] := by
+        simpa [FunDecl.nestedInnerRegions, nestedInnerRegionsOf_eq] using hne
       have hnc : retNestedChildMatchesErase fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true :=
-        hws2.2
+        wellShapedNested2Sig_retNestedChildMatchesErase hne' hws2
       dsimp only [retNestedChildMatchesErase] at hnc
       rw [List.all_eq_true] at hnc
       intro ρ_in hρ_in
@@ -314,7 +311,7 @@ theorem outerChildValsFor_length_of_ins (fd : FunDecl) (r : RegionVar)
     {v_ret_llbc : LLBC.Val} {hv_ret : DataVal}
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn : List (Ty × LLBC.Val)}
     {ins : List DataVal}
-    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy fd.paramKeyPreserving = Bool.true)
+    (hws2 : wellShapedNested2Sig fd.regions (fd.params.map Prod.snd) fd.retTy = Bool.true)
     (htm : TyMatchesLLBC fd.retTy v_ret_llbc hv_ret)
     (hloans_len : loansIn.length = (llbcLoansAt r fd.retTy v_ret_llbc).length)
     (hins : ins.length = loansIn.length + projMutIn.length) :

@@ -486,11 +486,11 @@ theorem InterpAbsNested.precompose_req {γt : LLBC.ThreadId} {M : CoPset}
     iexists allOuts, ls_out
     isplitl []; · ipureintro; exact hout
     have Hout_c :
-        absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx A.projs (regionAbsBorrowMutTys A)
+        absMutBorrowOutputsNested (GF := GF) γt L ctx (regionAbsBorrowMutTys A)
           ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) ⊢
-        absMutBorrowOutputsWithKPNested γt L' S_sym ctx A.projs (regionAbsBorrowMutTys A)
+        absMutBorrowOutputsNested γt L' ctx (regionAbsBorrowMutTys A)
           ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) :=
-      absMutBorrowOutputsWithKPNested_congr_loanMap hL_bor
+      absMutBorrowOutputsNested_congr_loanMap hL_bor
     have Hshr_out_L : shrTokBag (GF := GF) γt L S f_out ls_out ⊢ shrTokBag γt L' S f_out ls_out :=
       shrTokBag_congr_loanMap fun ℓ _ hsome => (hL_out ℓ (by rw [← hfout]; exact hsome)).symm
     have Hshr_out_S : shrTokBag (GF := GF) γt L' S f_out ls_out ⊢ shrTokBag γt L' S' f_out ls_out :=
@@ -685,8 +685,7 @@ private theorem InterpAbsNested.of_symRel_core {γt : LLBC.ThreadId} {M : CoPset
     (hpmi : ∀ hvs, absProjMutInputs (GF := GF) γt S_sym' A.projs hvs ⊢
       absProjMutInputs γt S_sym A.projs hvs)
     (hpmo : ∀ hvs, absProjMutOutputs (GF := GF) γt S_sym A.projs hvs ⊢
-      absProjMutOutputs γt S_sym' A.projs hvs)
-    (hkp : ∀ ℓ σ τ, AbsProj.keyPres ℓ σ τ ∈ A.projs → S_sym' σ = S_sym σ) :
+      absProjMutOutputs γt S_sym' A.projs hvs) :
     InterpAbsNested (GF := GF) γt M L S S_sym ctx A v_back q_req rawHeld appliedTable
         projShrHeld projMutHeld resHeld f_out extraOuts extraIn ⊢
       InterpAbsNested γt M L S S_sym' ctx A v_back q_req rawHeld appliedTable
@@ -714,7 +713,7 @@ private theorem InterpAbsNested.of_symRel_core {γt : LLBC.ThreadId} {M : CoPset
     imodintro; iexists allOuts, ls_out; isplitl []; · ipureintro; exact hout
     iframe HΨ Hpend_out HresLoan Hrem Hshr_out Hextra
     isplitl [Hbm]
-    · iapply (absMutBorrowOutputsWithKPNested_congr_symCtx hkp) $$ Hbm
+    · iexact Hbm
     isplitl [Hpout]
     · iapply (hpmo (((allOuts.take A.allOutSlotData.length).take A.numOutSlots).drop A.numBorrowsMut)) $$ Hpout
     · iapply hpso $$ Hpso
@@ -771,7 +770,7 @@ private theorem absProj_shareSymRel_lemmas {γt : LLBC.ThreadId} {v : Val}
         | some _ => cases hvs with
           | nil => exact .rfl
           | cons hv hvs' => exact BI.sep_congr (hmut_a σ τ R hv) (ih hvs')
-      | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+      | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
         exact ih hvs
   · intro ps hvs; induction ps generalizing hvs with
     | nil => cases hvs <;> exact .rfl
@@ -784,15 +783,14 @@ private theorem absProj_shareSymRel_lemmas {γt : LLBC.ThreadId} {v : Val}
         | some _ => cases hvs with
           | nil => exact .rfl
           | cons hv hvs' => exact BI.sep_congr (hmut_a σ τ R hv) (ih hvs')
-      | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
         exact ih hvs
 
 theorem OwnAbsEntryNested.of_shareSymRel {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym S_sym' : SymCtx}
     {ρ : SemEnv Eff} {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs}
     {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))} {v : Val}
-    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym')
-    (hkp : ∀ ℓ σ_old τ_kp, AbsProj.keyPres ℓ σ_old τ_kp ∈ A.projs → σ_old ∉ valAllSymBs v) :
+    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym') :
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ⊢
       OwnAbsEntryNested γt M L S S_sym' ρ ctx q_req f_out A extraOuts extraIn := by
   obtain ⟨hsi, hso, hmi, hmo⟩ := absProj_shareSymRel_lemmas (γt := γt) hrel
@@ -803,43 +801,26 @@ theorem OwnAbsEntryNested.of_shareSymRel {γt : LLBC.ThreadId} {M : CoPset}
   iexists v_back, rawHeld, appliedTable, projShrHeld, projMutHeld, resHeld
   isplitl []; · ipureintro; exact hpure
   iframe Hraw Hpsh Hpmh Hres
-  have hsym_of_own : ∀ σ_old w, valContainsOwnedSymB σ_old w = Bool.true →
-      valContainsSymB σ_old w = Bool.true := by
-    intro σ_old w ho
-    induction w with
-    | symB σ' _ => simpa [valContainsOwnedSymB, valContainsSymB] using ho
-    | left a _ ih | right a _ ih | borrowMut _ a ih => exact ih ho
-    | pair a b iha ihb =>
-      simp only [valContainsOwnedSymB, Bool.or_eq_true] at ho
-      rcases ho with ha | hb
-      · simp [valContainsSymB, iha ha]
-      · simp [valContainsSymB, ihb hb]
-    | lit _ | rawPtr _ _ _ | bot _ | loanMut _ _ | borrowShr _ _ | borrowRes _ _
-    | loanShr _ _ | sym _ _ | ignored _ => cases ho
   iapply (InterpAbsNested.of_symRel_core (hsi A.projs).2 (hso A.projs).1
-    (fun hvs => (hmi A.projs hvs).2) (fun hvs => (hmo A.projs hvs).1)
-    (fun ℓ σ_old τ_kp hm => hrel.2 σ_old (Bool.eq_false_iff.mpr fun ho =>
-      hkp ℓ σ_old τ_kp hm (mem_valAllSymBs_iff.mpr (hsym_of_own σ_old v ho))))) $$ Hinterp
+    (fun hvs => (hmi A.projs hvs).2) (fun hvs => (hmo A.projs hvs).1)) $$ Hinterp
 
 theorem OwnAbsListNested.of_shareSymRel {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym S_sym' : SymCtx}
     {ρ : SemEnv Eff} {ctx : NestedResCtx GF} {fracsReq fracsOut : AbsId → FracMap}
     {abs : List RegionAbs}
     {extraOutsOf extraInOf : AbsId → List (AbsId × (List DataVal → IProp GF))} {v : Val}
-    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym')
-    (hkp : ∀ A ∈ abs, ∀ ℓ σ_old τ_kp, AbsProj.keyPres ℓ σ_old τ_kp ∈ A.projs → σ_old ∉ valAllSymBs v) :
+    (hrel : ShareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym') :
     OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsReq fracsOut abs extraOutsOf extraInOf ⊢
       OwnAbsListNested γt M L S S_sym' ρ ctx fracsReq fracsOut abs extraOutsOf extraInOf := by
   dsimp only [OwnAbsListNested]
-  refine BI.BigSepL.bigSepL_mono fun {_ A} hget => ?_
-  exact OwnAbsEntryNested.of_shareSymRel hrel (hkp A (List.mem_of_getElem? hget))
+  refine BI.BigSepL.bigSepL_mono fun {_ A} _ => ?_
+  exact OwnAbsEntryNested.of_shareSymRel hrel
 
 theorem OwnAbsEntryNested.of_unshareSymRel {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym S_sym' : SymCtx}
     {ρ : SemEnv Eff} {ctx : NestedResCtx GF} {q_req f_out : FracMap} {A : RegionAbs}
     {extraOuts extraIn : List (AbsId × (List DataVal → IProp GF))} {v : Val}
-    (hrel : UnshareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym')
-    (hkp : ∀ ℓ σ τ, AbsProj.keyPres ℓ σ τ ∈ A.projs → S_sym' σ = S_sym σ) :
+    (hrel : UnshareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym') :
     OwnAbsEntryNested (GF := GF) γt M L S S_sym ρ ctx q_req f_out A extraOuts extraIn ⊢
       OwnAbsEntryNested γt M L S S_sym' ρ ctx q_req f_out A extraOuts extraIn := by
   dsimp only [OwnAbsEntryNested]
@@ -853,21 +834,19 @@ theorem OwnAbsEntryNested.of_unshareSymRel {γt : LLBC.ThreadId} {M : CoPset}
     (absProjShrInputs_of_unshareSymRel hrel A.projs).2
     (absProjShrOutputs_of_unshareSymRel hrel A.projs).1
     (fun hvs => (absProjMutInputs_of_unshareSymRel hrel A.projs hvs).2)
-    (fun hvs => (absProjMutOutputs_of_unshareSymRel hrel A.projs hvs).1)
-    hkp) $$ Hinterp
+    (fun hvs => (absProjMutOutputs_of_unshareSymRel hrel A.projs hvs).1)) $$ Hinterp
 
 theorem OwnAbsListNested.of_unshareSymRel {γt : LLBC.ThreadId} {M : CoPset}
     {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {S_sym S_sym' : SymCtx}
     {ρ : SemEnv Eff} {ctx : NestedResCtx GF} {fracsReq fracsOut : AbsId → FracMap}
     {abs : List RegionAbs}
     {extraOutsOf extraInOf : AbsId → List (AbsId × (List DataVal → IProp GF))} {v : Val}
-    (hrel : UnshareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym')
-    (hkp : ∀ A ∈ abs, ∀ ℓ σ τ, AbsProj.keyPres ℓ σ τ ∈ A.projs → S_sym' σ = S_sym σ) :
+    (hrel : UnshareSymRel (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF)) v S_sym S_sym') :
     OwnAbsListNested (GF := GF) γt M L S S_sym ρ ctx fracsReq fracsOut abs extraOutsOf extraInOf ⊢
       OwnAbsListNested γt M L S S_sym' ρ ctx fracsReq fracsOut abs extraOutsOf extraInOf := by
   dsimp only [OwnAbsListNested]
-  refine BI.BigSepL.bigSepL_mono fun {_ A} hget => ?_
-  exact OwnAbsEntryNested.of_unshareSymRel hrel (hkp A (List.mem_of_getElem? hget))
+  refine BI.BigSepL.bigSepL_mono fun {_ A} _ => ?_
+  exact OwnAbsEntryNested.of_unshareSymRel hrel
 
 end SymRelTransport
 
@@ -934,23 +913,21 @@ theorem absNoNestedRef_of_update {Ω Ω' : State} {h : Hole} {w : Val}
             exact habs B hB w' hw'
         · simp [hlt] at hrupd
 
-theorem absNoNestedRef_of_releaseAbsValsI {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
+theorem absNoNestedRef_of_releaseAbsValsI {Ω Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    {kpPairs : List (SymId × SymId)}
     (habs : ∀ A ∈ Ω.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) :
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) :
     ∀ A ∈ Ω'.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true := by
   induction hrel with
   | nil _ => exact habs
   | plain _ _ ih => exact ih habs
-  | @sharedBorrow _ _ _ _ _ _ _ _ _ _ _ ih => exact ih (by simpa [State.set] using habs)
-  | @mutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => exact ih (by simpa [State.set] using habs)
-  | @mutBorrowKeyPres _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => exact ih (by simpa [State.set] using habs)
+  | @sharedBorrow _ _ _ _ _ _ _ _ _ _ ih => exact ih (by simpa [State.set] using habs)
+  | @mutBorrow _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ ih => exact ih (by simpa [State.set] using habs)
 
 theorem absNoNestedRef_of_releaseAbsProjsI {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
+    {links : List ProjReleaseLink}
     (habs : ∀ A ∈ Ω.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) :
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) :
     ∀ A' ∈ Ω'.abs, ∀ w ∈ A'.vals, absValNoNestedRef w = Bool.true := by
   intro A' hA' w hw
   obtain ⟨A, hA, _, _, hvals⟩ := (ReleaseAbsProjsI.abs_vals_mem hrel).1 A' hA'
@@ -1212,32 +1189,23 @@ theorem NestedReorgBaseWF.preserves_endMutBorrow {Eff : LeanDev.ITree.Effect}
     obtain ⟨hv_pl, _⟩ := Val.hasPlainTy_iff.mp (hplain_abs hia)
     exact ⟨absValNoNestedRef_of_isPlainVal hv_pl, fun _ _ _ => absBorrowMutPayloadOK_of_isPlainVal hv_pl⟩
 
-private theorem releaseAbsValsI_stateContainsSymWithTy_imp {projs : List AbsProj} {Ω Ω' : State}
+private theorem releaseAbsValsI_stateContainsSymWithTy_imp {Ω Ω' : State}
     {vs : List Val} {pairs : List (Unnamed × SymId × Ty)}
-    {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) {σ' : SymId} {τ' : Ty}
+    {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {σ' : SymId} {τ' : Ty}
     (hc : stateContainsSymWithTy Ω' σ' τ') :
     stateContainsSymWithTy Ω σ' τ' ∨ ∃ u, (u, σ', τ') ∈ pairs := by
   induction hrel with
   | nil _ => exact .inl hc
   | plain _ _ ih => exact ih hc
-  | @sharedBorrow Ω₀ _ ℓ τ _ u₀ _ _ _ _ _ ih =>
+  | @sharedBorrow Ω₀ _ ℓ τ _ u₀ _ _ _ _ ih =>
     rcases ih hc with (⟨id, w, hg, hw⟩ | ⟨B, hB, v, hv, hcv⟩) | ⟨u, hm⟩
     · by_cases heq : id = .unnamed u₀
       · subst heq; rw [State.set_self] at hg; cases hg; simp [valContainsSymWithTy] at hw
       · rw [State.set_ne _ _ heq] at hg; exact .inl (.inl ⟨id, w, hg, hw⟩)
     · exact .inl (.inr ⟨B, by simpa using hB, v, hv, hcv⟩)
     · exact .inr ⟨u, hm⟩
-  | @mutBorrow Ω₀ _ ℓ _ _ u₀ σ₀ τ₀ _ _ _ _ _ _ _ _ _ _ _ ih =>
-    rcases ih hc with (⟨id, w, hg, hw⟩ | ⟨B, hB, v, hv, hcv⟩) | ⟨u, hm⟩
-    · by_cases heq : id = .unnamed u₀
-      · subst heq; rw [State.set_self] at hg; cases hg
-        simp only [valContainsSymWithTy, Bool.and_eq_true, beq_iff_eq] at hw
-        rcases hw with ⟨rfl, rfl⟩; exact .inr ⟨u₀, .head _⟩
-      · rw [State.set_ne _ _ heq] at hg; exact .inl (.inl ⟨id, w, hg, hw⟩)
-    · exact .inl (.inr ⟨B, by simpa using hB, v, hv, hcv⟩)
-    · exact .inr ⟨u, .tail _ hm⟩
-  | @mutBorrowKeyPres Ω₀ _ ℓ u₀ _ σ_new τ₀ _ _ _ _ _ _ _ _ _ ih =>
+  | @mutBorrow Ω₀ _ ℓ _ _ u₀ σ₀ τ₀ _ _ _ _ _ _ _ _ _ ih =>
     rcases ih hc with (⟨id, w, hg, hw⟩ | ⟨B, hB, v, hv, hcv⟩) | ⟨u, hm⟩
     · by_cases heq : id = .unnamed u₀
       · subst heq; rw [State.set_self] at hg; cases hg
@@ -1250,13 +1218,13 @@ private theorem releaseAbsValsI_stateContainsSymWithTy_imp {projs : List AbsProj
 theorem NestedReorgBaseWF.preserves_endAbstraction {Eff : LeanDev.ITree.Effect} {m : SymMode}
     {Ω Ω_mid Ω' : State} {ρ ρ_out : SemEnv Eff} {A : RegionAbs}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
+    {links : List ProjReleaseLink}
     {k k_shr : ContITree Eff Unit}
     (hwf : NestedReorgBaseWF Ω ρ) (hm : m = .llbcPlus ∨ m = .llbcSharp)
     (hA : Ω.findAbs? A.absId = some A) (hnoLoans : A.hasNoActiveLoans = Bool.true)
     (hwaits : A.waitsOn = []) (hnoWaiter : ∀ C ∈ Ω.abs, A.absId ∉ C.waitsOn)
-    (hrel : ReleaseAbsValsI A.projs (Ω.removeAbs A.absId) A.vals Ω_mid pairs shrPairs kpPairs)
-    (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs kpPairs Ω' links)
+    (hrel : ReleaseAbsValsI (Ω.removeAbs A.absId) A.vals Ω_mid pairs shrPairs)
+    (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω' links)
     (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
     (huniq : Ω.UniqueAbsAt A.absId)
     (hsym_pairs : ∀ p ∈ pairs, ∃ hv, ρ_out.getVar (.sym p.2.1) = some hv ∧
@@ -1366,7 +1334,7 @@ theorem NestedReorgBaseWF.preserves_expandSymPair {Eff : LeanDev.ITree.Effect} {
       cases q with
       | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
         simp only [AbsProj.expandSymPair, List.mem_singleton] at hpq; exact hpq ▸ hq
-      | projBorrows _ _ _ | keyPres _ _ _ =>
+      | projBorrows _ _ _ =>
         simp only [AbsProj.expandSymPair, List.mem_singleton] at hpq; rw [hpq] at hp; cases hp
       | projLoans s t R =>
         cases t <;> simp only [AbsProj.expandSymPair] at hpq
@@ -1578,7 +1546,7 @@ theorem NestedReorgBaseWF.preserves_expandSymRef {Eff : LeanDev.ITree.Effect} {m
       cases q with
       | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
         simp only [AbsProj.expandSymRef, List.mem_singleton] at hpq; exact hpq ▸ hq
-      | projBorrows _ _ _ | keyPres _ _ _ =>
+      | projBorrows _ _ _ =>
         simp only [AbsProj.expandSymRef, List.mem_singleton] at hpq; rw [hpq] at hp; cases hp
       | projLoans s t R =>
         cases t <;> simp only [AbsProj.expandSymRef] at hpq
@@ -2783,7 +2751,7 @@ private theorem expandPair_abs_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   have hA'_ls : ∀ ℓ, A'.containsLoanShr ℓ = A.containsLoanShr ℓ :=
     fun ℓ => hany_eq (Val.containsLoanShr ℓ) A.vals idx hidx (hloan_eq ℓ).2.1
   have hA'_cl : ∀ ℓ, A'.containsLoan ℓ = A.containsLoan ℓ := fun ℓ => by
-    simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsKeyPresLoan, A']
+    simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsProjsLoan, A']
     rw [hany_eq (Val.containsLoan ℓ) A.vals idx hidx (hloan_eq ℓ).2.2.1]
   have hA'_cm : ∀ ℓ, A'.containsLoanMut ℓ = A.containsLoanMut ℓ :=
     fun ℓ => hany_eq (Val.containsLoanMut ℓ) A.vals idx hidx (hloan_eq ℓ).2.2.2

@@ -136,20 +136,6 @@ theorem nestedReorgBaseWF_to_nestedReorgWF {Eff : LeanDev.ITree.Effect} {Ω : St
   absNoNestedRef := habs
   inSlotNodup := hwf.projWF.inSlotNodup
   outSlotNodup := hwf.projWF.outSlotNodup
-  keyPresUnique := hwf.projWF.keyPresUnique
-  keyPresUniqueAbs := hwf.projWF.keyPresUniqueAbs
-  keyPresUniqueLoan := fun A hA ℓ₁ σ τ₁ h₁ ℓ₂ τ₂ h₂ =>
-    (hwf.projWF.keyPresUniqueLoan A hA ℓ₁ σ τ₁ h₁ ℓ₂ τ₂ h₂).symm
-  noKeyPresInValSyms := fun A hA ℓ σ τ hkp hcon => by
-    have hno := hwf.projWF.noKeyPresInValSyms A hA ℓ σ τ hkp
-    rcases hcon with ⟨id, v, hg, hs⟩ | ⟨B, hB, hs⟩
-    · obtain ⟨τ', hτ'⟩ := exists_valContainsAnySymWithTy_of_containsSym hs
-      exact hno ⟨τ', .inl ⟨id, v, hg, hτ'⟩⟩
-    · simp only [RegionAbs.containsValsSym, List.any_eq_true] at hs
-      obtain ⟨v, hv, hvs⟩ := hs
-      obtain ⟨τ', hτ'⟩ := exists_valContainsAnySymWithTy_of_containsSym hvs
-      exact hno ⟨τ', .inr ⟨B, hB, v, hv, hτ'⟩⟩
-  keyPresHasMoreProjLoans := hwf.projWF.keyPresHasMoreProjLoans
   waitsIrrefl := hwf.waitsOnWF.irrefl
   waitsNodup := hwf.waitsOnWF.nodup
   waitsTargetsExist := hwf.waitsOnWF.targets_exist
@@ -249,7 +235,7 @@ theorem endAbstractionNested_nested_sound {R : Type} {γt : LLBC.ThreadId} {E : 
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
     {m : SymMode} {Ω Ω_mid Ω_p : State} {A : RegionAbs}
     {pairs : List (Unnamed × SymId × Ty)} {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-    {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
+    {shrPairs : List (Unnamed × Loan × Ty)}
     {links : List ProjReleaseLink} {k k_shr : ContITree Eff R}
     {ctx : NestedResCtx GF} {ρ : SemEnv Eff} {Φ_panic : IProp GF} {Φ : R → IProp GF}
     (hm : m = .llbcPlus ∨ m = .llbcSharp)
@@ -257,8 +243,8 @@ theorem endAbstractionNested_nested_sound {R : Type} {γt : LLBC.ThreadId} {E : 
     (hnoLoans : A.hasNoActiveLoans = Bool.true)
     (hwaits : A.waitsOn = [])
     (hrel : ReleaseAbsValsNestedI A.projs (Ω.removeAbs A.absId) A.vals Ω_mid
-      pairs nestedPairs shrPairs kpPairs)
-    (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs kpPairs Ω_p links)
+      pairs nestedPairs shrPairs)
+    (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω_p links)
     (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
     (huniq : Ω.UniqueAbsAt A.absId)
     (hwf : NestedReorgBaseWF Ω ρ) (hctx : NestedCtxWF ctx) :
@@ -330,9 +316,6 @@ theorem splitPendingMutBorrow_nested_sound {R : Type} {γt : LLBC.ThreadId} {E :
           ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
             p.containsLoan ℓ' = Bool.true)))
     (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true)
-    (hnoKP_pipe : A_pipe.projs.all (fun p => match p with
-      | .keyPres ℓ_b _ _ => v_gb.countBorrowMut ℓ_b == 0
-      | _ => Bool.true) = Bool.true)
     (hwaitsPipe : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true)
     (hwf : NestedReorgBaseWF Ω ρ) (hctx : NestedCtxWF ctx) :
     ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω ρ S_sym_ext -∗
@@ -356,18 +339,14 @@ theorem splitPendingMutBorrow_nested_sound {R : Type} {γt : LLBC.ThreadId} {E :
   have hwf_n := nestedReorgBaseWF_to_nestedReorgWF hwf habsNoNestedRef hslot.inSlotNodup hslot.outSlotNodup
   have hbase_fin := splitPendingMutBorrow_preserves_nestedReorgBaseWF (m := .llbcSharp)
     (k := k) hwf hloan hloanAbs hbor hnotInBor hnotInAbs hborTy hvalid
-    hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hnoKP_pipe hwaitsPipe hsplitTy
+    hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe hsplitTy
   have hwaitsPipe' : absId ∈ A_pipe.waitsOn := by
     have hw := hwaitsPipe; rw [hroot] at hw; exact List.contains_iff_mem.mp hw
-  have hnoKP_pipe' : ∀ p ∈ A_pipe.projs, ∀ ℓ_b σ τ_kp, p = .keyPres ℓ_b σ τ_kp →
-      v_gb.countBorrowMut ℓ_b = 0 := fun p hp ℓ_b σ τ_kp hpeq => by
-    have ha := List.all_eq_true.mp hnoKP_pipe p hp
-    subst hpeq; exact beq_iff_eq.mp ha
   exact reorg_nested_LUpd
     (fun _ hwf' => { hbase_fin with symWT := nestedReorgWF_to_stateSymWT hwf' })
     (reorg_splitPendingMutBorrow_sound (R := R) (k := k) hwf_n hloan hloanAbs hroot hbor hnotInBor
       hnotInAbs hborTy hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hnoOtherPend hsplitOK
-      hnoShrPipe hwaitsPipe' hnoDupPipeProj hnoKP_pipe' hctx)
+      hnoShrPipe hwaitsPipe' hnoDupPipeProj hctx)
 
 /-- Unconditional Stage 1b `ReorgITreeM` soundness theorem covering all 11 constructors
     plus `seq`/`none`/`congr`. -/

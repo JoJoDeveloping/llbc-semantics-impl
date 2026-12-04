@@ -6,7 +6,7 @@ import LeanDev.Examples.UnsafeMutexGuard
 Verifies a looped `MutexGuard<'0, Int>` client (`loop_guard_main`) that allocates a `Mutex<Int>`,
 acquires `MutexGuard<'0, Int>` once, repeatedly borrows `&'1 mut MutexGuard<'0, Int>` via
 `guard_deref_mut` inside an LLBC `looping`/`break_n`/`continue_n` loop (chaining
-`mutBorrowKeyPres` updates and closing the loop fixpoint via `substSymB` on `MutexGuard`'s `symB`),
+`mergeParentChildWaits` updates and closing the loop fixpoint via `substSymB` on `MutexGuard`'s `symB`),
 verifies `*guard_deref(&g) == 5`, drops the guard, and unwraps `mutex_into_inner(m) == 5` with a
 closed Iris `.NotStuck` adequacy theorem.
 -/
@@ -87,7 +87,7 @@ def loopMgSymProg : LLBCSharp.Prog :=
 
 noncomputable def loopMgLinkedProg : LinkedProgNested SpecE :=
   { externFuns := mgExternFuns
-    safeFuns := [loopGuardMainDecl]
+    safeFuns := [LLBCSharp.SafeFunDecl.ofDecl loopGuardMainDecl]
     safeFnEnv := LLBCSharp.buildFnEnv
       [ ("loop_guard_main",
           LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl loopGuardMainDecl) loop_guard_main) ]
@@ -460,16 +460,16 @@ private theorem loopMgLinkedProg_externs_sound :
 
 private theorem loopMgLinkedProg_safeFuns_wf :
     ∀ fd ∈ loopMgLinkedProg.safeFuns,
-      funDeclNestedSigWF (LLBCSharp.toSymbolicFunDecl fd) = Bool.true := by
+      funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true := by
   intro fd hfd
   simp only [loopMgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
   rcases hfd with rfl
   decide
 
 private theorem loopMgLinkedProg_borrow_checks :
-    ∀ fd ∈ loopMgLinkedProg.safeFuns, ∃ f_sem, loopMgLinkedProg.fnEnv fd.name = some f_sem ∧
+    ∀ fd ∈ loopMgLinkedProg.safeFuns, ∃ f_sem, loopMgLinkedProg.fnEnv fd.decl.name = some f_sem ∧
       BorrowChecksSafeNested loopMgLinkedProg.toSymbolicProg loopMgLinkedProg.fnEnv
-        (LLBCSharp.toSymbolicFunDecl fd) f_sem := by
+        fd.toSymbolicFunDecl f_sem := by
   intro fd hfd
   simp only [loopMgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
   rcases hfd with rfl
@@ -520,6 +520,6 @@ theorem loop_guard_main_adequate :
     iintro %r %hr; subst hr; imodintro; ipureintro; trivial
 
 def example_unsafe_mutex_guard_loop : IO Unit :=
-  IO.println "UnsafeMutexGuardLoop: loop_guard_main (5 guard_deref_mut iterations, mutBorrowKeyPres + substSymB) verified!"
+  IO.println "UnsafeMutexGuardLoop: loop_guard_main (5 guard_deref_mut iterations, mergeParentChildWaits + substSymB) verified!"
 
 end LeanDev.LLBC.UnsafeMutexGuardLoop

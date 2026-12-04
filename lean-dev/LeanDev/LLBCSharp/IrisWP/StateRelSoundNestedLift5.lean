@@ -973,8 +973,8 @@ private theorem ToAbs.toabs_exists_containsLoan_lift {v : Val} {As : List Region
     · exact ⟨_, List.mem_singleton.mpr rfl, by
         simp [RegionAbs.containsLoan, RegionAbs.containsValsLoan, Val.containsLoan, hEq]⟩
     · obtain ⟨B, hB, hBc⟩ := ih hw
-      have hno_kp : B.containsKeyPresLoan ℓ = Bool.false := by
-        simp only [RegionAbs.containsKeyPresLoan, List.any_eq_false]
+      have hno_kp : B.containsProjsLoan ℓ = Bool.false := by
+        simp only [RegionAbs.containsProjsLoan, List.any_eq_false]
         intro p hp
         rcases (toAbs_no_keyPres_lift hinner).1 B hB p hp with ⟨_, _, _, rfl⟩
         simp [AbsProj.containsLoan]

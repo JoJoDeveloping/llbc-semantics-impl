@@ -39,19 +39,20 @@ def X_SI   : TypedVar := Var.of "x" (.refMut rB (.refMut rA .int))
 def Y_SI   : TypedVar := Var.of "y" (.refMut rA .int)
 def RET_SI : TypedVar := Var.of "ret" .unit
 
-def swapInnerDecl : LLBC.FunDecl :=
-  { name := "swap_inner"
-    regions := [rB, rA]
-    params := [X_SI.decl, Y_SI.decl]
-    locals := []
-    retVar := RET_SI
-    retTy := .unit
-    remSlotTys := [(rA, [.int])]
-    body := seq [
-      X_SI.deref.assign_to Y_SI.moved,
-      RET_SI.assign_to u,
-      ret
-    ] }
+def swapInnerDecl : LLBCSharp.SafeFunDecl :=
+  { decl :=
+      { name := "swap_inner"
+        regions := [rB, rA]
+        params := [X_SI.decl, Y_SI.decl]
+        locals := []
+        retVar := RET_SI
+        retTy := .unit
+        body := seq [
+          X_SI.deref.assign_to Y_SI.moved,
+          RET_SI.assign_to u,
+          ret
+        ] }
+    remSlotTys := [(rA, [.int])] }
 
 def A_MSI   : TypedVar := Var.of "a" .int
 def B_MSI   : TypedVar := Var.of "b" .int
@@ -87,7 +88,7 @@ def mainSwapInnerDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def swapInnerProg : LLBC.Prog := [swapInnerDecl, mainSwapInnerDecl]
+def swapInnerProg : LLBCSharp.SafeProg := [swapInnerDecl, LLBCSharp.SafeFunDecl.ofDecl mainSwapInnerDecl]
 
 #compile_llbc_prog swapInnerProg
 
@@ -152,19 +153,20 @@ def RET_RPS : TypedVar := Var.of "ret" .unit
 
 /-- Safe nested pair update: LLBC# forbids `move (*s).0` (`ResolvePlaceIn.derefMutBorrow`),
     so `rebor_pair_set` updates `(*s).0 := move y` (`remSlotTys := [(rA, [.int])]`). -/
-def reborPairSetDecl : LLBC.FunDecl :=
-  { name := "rebor_pair_set"
-    regions := [rB, rA]
-    params := [S_RPS.decl, Y_RPS.decl]
-    locals := []
-    retVar := RET_RPS
-    retTy := .unit
-    remSlotTys := [(rA, [.int])]
-    body := seq [
-      (S_RPS.deref.field Fst).assign_to Y_RPS.moved,
-      RET_RPS.assign_to u,
-      ret
-    ] }
+def reborPairSetDecl : LLBCSharp.SafeFunDecl :=
+  { decl :=
+      { name := "rebor_pair_set"
+        regions := [rB, rA]
+        params := [S_RPS.decl, Y_RPS.decl]
+        locals := []
+        retVar := RET_RPS
+        retTy := .unit
+        body := seq [
+          (S_RPS.deref.field Fst).assign_to Y_RPS.moved,
+          RET_RPS.assign_to u,
+          ret
+        ] }
+    remSlotTys := [(rA, [.int])] }
 
 def A_MRPS   : TypedVar := Var.of "a" .int
 def B_MRPS   : TypedVar := Var.of "b" .int
@@ -207,7 +209,7 @@ def mainReborPairSetDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def reborPairSetProg : LLBC.Prog := [reborPairSetDecl, mainReborPairSetDecl]
+def reborPairSetProg : LLBCSharp.SafeProg := [reborPairSetDecl, LLBCSharp.SafeFunDecl.ofDecl mainReborPairSetDecl]
 
 #compile_llbc_prog reborPairSetProg
 
@@ -274,19 +276,20 @@ def RET_RPSW : TypedVar := Var.of "ret" (.refMut rB (.refMut rA .int))
 
 /-- Canonical safe Rust `rebor_pair_swap`: overwrites `(*s).1 := move y` and returns
     `&'b mut (*s).0`, avoiding Rust E0507 (`move (*s).0`). -/
-def reborPairSwapDecl : LLBC.FunDecl :=
-  { name := "rebor_pair_swap"
-    regions := [rB, rA]
-    params := [S_RPSW.decl, Y_RPSW.decl]
-    locals := []
-    retVar := RET_RPSW
-    retTy := .refMut rB (.refMut rA .int)
-    remSlotTys := [(rA, [.int])]
-    body := seq [
-      (S_RPSW.deref.field Snd).assign_to Y_RPSW.moved,
-      RET_RPSW.assign_to ((S_RPSW.deref.field Fst).borrowed Mut),
-      ret
-    ] }
+def reborPairSwapDecl : LLBCSharp.SafeFunDecl :=
+  { decl :=
+      { name := "rebor_pair_swap"
+        regions := [rB, rA]
+        params := [S_RPSW.decl, Y_RPSW.decl]
+        locals := []
+        retVar := RET_RPSW
+        retTy := .refMut rB (.refMut rA .int)
+        body := seq [
+          (S_RPSW.deref.field Snd).assign_to Y_RPSW.moved,
+          RET_RPSW.assign_to ((S_RPSW.deref.field Fst).borrowed Mut),
+          ret
+        ] }
+    remSlotTys := [(rA, [.int])] }
 
 def A_MRPSW   : TypedVar := Var.of "a" .int
 def B_MRPSW   : TypedVar := Var.of "b" .int
@@ -336,7 +339,7 @@ def mainReborPairSwapDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def reborPairSwapProg : LLBC.Prog := [reborPairSwapDecl, mainReborPairSwapDecl]
+def reborPairSwapProg : LLBCSharp.SafeProg := [reborPairSwapDecl, LLBCSharp.SafeFunDecl.ofDecl mainReborPairSwapDecl]
 
 -- Blocked upstream in `SemanticsITree.lean` (`splitPendingByTy` missing `.loanMut` case for
 -- `τ_r.hasBorrows = true`) & `ReorgSoundSplitPending.lean` (`SplitPendingArgOK` assumes
@@ -448,8 +451,10 @@ def mainJoinNestedMutDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def joinNestedMutProg : LLBC.Prog :=
-  [joinNestedMutDerefDecl, joinNestedMutReplaceDecl, mainJoinNestedMutDecl]
+def joinNestedMutProg : LLBCSharp.SafeProg :=
+  [LLBCSharp.SafeFunDecl.ofDecl joinNestedMutDerefDecl,
+   LLBCSharp.SafeFunDecl.ofDecl joinNestedMutReplaceDecl,
+   LLBCSharp.SafeFunDecl.ofDecl mainJoinNestedMutDecl]
 
 #compile_llbc_prog joinNestedMutProg
 
@@ -553,19 +558,20 @@ def S_GET   : TypedVar := Var.of "s" (.refMut rB (.refMut rA .int))
 def R_GET   : TypedVar := Var.of "r" (.refMut rB .int)
 def RET_GET : TypedVar := Var.of "ret" (.refMut rB .int)
 
-def getDecl : LLBC.FunDecl :=
-  { name := "get"
-    regions := [rB, rA]
-    params := [S_GET.decl]
-    locals := [R_GET.decl]
-    retVar := RET_GET
-    retTy := .refMut rB .int
-    remSlotTys := [(rA, [.int])]
-    body := seq [
-      R_GET.assign_to (S_GET.deref.deref.borrowed Mut),
-      RET_GET.assign_to R_GET.moved,
-      ret
-    ] }
+def getDecl : LLBCSharp.SafeFunDecl :=
+  { decl :=
+      { name := "get"
+        regions := [rB, rA]
+        params := [S_GET.decl]
+        locals := [R_GET.decl]
+        retVar := RET_GET
+        retTy := .refMut rB .int
+        body := seq [
+          R_GET.assign_to (S_GET.deref.deref.borrowed Mut),
+          RET_GET.assign_to R_GET.moved,
+          ret
+        ] }
+    remSlotTys := [(rA, [.int])] }
 
 def A_MG  : TypedVar := Var.of "a" .int
 def B_MG  : TypedVar := Var.of "b" .int
@@ -619,7 +625,8 @@ def mainGetReplacedDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def getProg : LLBC.Prog := [getDecl, mainGetUnchangedDecl, mainGetReplacedDecl]
+def getProg : LLBCSharp.SafeProg :=
+  [getDecl, LLBCSharp.SafeFunDecl.ofDecl mainGetUnchangedDecl, LLBCSharp.SafeFunDecl.ofDecl mainGetReplacedDecl]
 
 -- Batch 3: needs InternalLink.pendingMut support in FinalSym.mkNested (hlinksOrder) + FnSoundNestedTop
 -- (and generalized Stage 2 splitPendingMutBorrow / noNestedMutSlots for `var "s"` at exit).
@@ -719,8 +726,7 @@ def boxLeakMutSig : LLBC.FunSig :=
   { name := "box_leak_mut"
     regions := [rB, rA]
     params := [("y", .refMut rA .int)]
-    retTy := .refMut rB (.refMut rA .int)
-    remSlotTys := [] }
+    retTy := .refMut rB (.refMut rA .int) }
 
 /-- Test stub matching `wrapFnToSemNested boxLeakMutSig.toSymbolicStub`:
     `eraseTyData (toSymbolicTy (.refMut rB (.refMut rA .int))) = .unit`.
@@ -827,18 +833,19 @@ section IdNested
 def X_IDN   : TypedVar := Var.of "x" (.refMut rB (.refMut rA .int))
 def RET_IDN : TypedVar := Var.of "ret" (.refMut rB (.refMut rA .int))
 
-def idNestedDecl : LLBC.FunDecl :=
-  { name := "id_nested"
-    regions := [rB, rA]
-    params := [X_IDN.decl]
-    locals := []
-    retVar := RET_IDN
-    retTy := .refMut rB (.refMut rA .int)
-    remSlotTys := []
-    body := seq [
-      RET_IDN.assign_to X_IDN.moved,
-      ret
-    ] }
+def idNestedDecl : LLBCSharp.SafeFunDecl :=
+  { decl :=
+      { name := "id_nested"
+        regions := [rB, rA]
+        params := [X_IDN.decl]
+        locals := []
+        retVar := RET_IDN
+        retTy := .refMut rB (.refMut rA .int)
+        body := seq [
+          RET_IDN.assign_to X_IDN.moved,
+          ret
+        ] }
+    remSlotTys := [] }
 
 def A_MIDN   : TypedVar := Var.of "a" .int
 def B_MIDN   : TypedVar := Var.of "b" .int
@@ -875,7 +882,7 @@ def mainIdNestedDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def idNestedProg : LLBC.Prog := [idNestedDecl, mainIdNestedDecl]
+def idNestedProg : LLBCSharp.SafeProg := [idNestedDecl, LLBCSharp.SafeFunDecl.ofDecl mainIdNestedDecl]
 
 #compile_llbc_prog idNestedProg
 
@@ -949,19 +956,20 @@ def S_RPST   : TypedVar := Var.of "s" TupleRefRef
 def Y_RPST   : TypedVar := Var.of "y" (.refMut rA .int)
 def RET_RPST : TypedVar := Var.of "ret" (.refMut rB (.refMut rA .int))
 
-def reborPairSwapTupleDecl : LLBC.FunDecl :=
-  { name := "rebor_pair_swap_tuple"
-    regions := [rB, rA]
-    params := [S_RPST.decl, Y_RPST.decl]
-    locals := []
-    retVar := RET_RPST
-    retTy := .refMut rB (.refMut rA .int)
-    remSlotTys := [(rA, [.int])]
-    body := seq [
-      (S_RPST.field Snd).deref.assign_to Y_RPST.moved,
-      RET_RPST.assign_to ((S_RPST.field Fst).deref.borrowed Mut),
-      ret
-    ] }
+def reborPairSwapTupleDecl : LLBCSharp.SafeFunDecl :=
+  { decl :=
+      { name := "rebor_pair_swap_tuple"
+        regions := [rB, rA]
+        params := [S_RPST.decl, Y_RPST.decl]
+        locals := []
+        retVar := RET_RPST
+        retTy := .refMut rB (.refMut rA .int)
+        body := seq [
+          (S_RPST.field Snd).deref.assign_to Y_RPST.moved,
+          RET_RPST.assign_to ((S_RPST.field Fst).deref.borrowed Mut),
+          ret
+        ] }
+    remSlotTys := [(rA, [.int])] }
 
 def A_MRPST   : TypedVar := Var.of "a" .int
 def B_MRPST   : TypedVar := Var.of "b" .int
@@ -1013,8 +1021,8 @@ def mainReborPairSwapTupleDecl : LLBC.FunDecl :=
       ret
     ] }
 
-def reborPairSwapTupleProg : LLBC.Prog :=
-  [reborPairSwapTupleDecl, mainReborPairSwapTupleDecl]
+def reborPairSwapTupleProg : LLBCSharp.SafeProg :=
+  [reborPairSwapTupleDecl, LLBCSharp.SafeFunDecl.ofDecl mainReborPairSwapTupleDecl]
 
 #compile_llbc_prog reborPairSwapTupleProg
 

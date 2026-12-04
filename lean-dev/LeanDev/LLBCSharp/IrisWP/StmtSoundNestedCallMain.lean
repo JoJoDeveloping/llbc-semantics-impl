@@ -26,31 +26,24 @@ section CallNestedWaitsPendingWF
 
 theorem InstSig.preserves_waitsOnWF_ws2 {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
-    {paramKP : List (Nat × List RegionVar)} {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out)
+    {As : List RegionAbs} {v_out : Val}
+    (hinst : InstSig Ω regions paramTys argVals retTy As v_out)
     (hwaits : Ω.WaitsOnWF)
-    (hws2 : wellShapedNested2Sig regions paramTys retTy paramKP = Bool.true) :
+    (hws2 : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
     (Ω.pushAbsList As).WaitsOnWF := by
   refine InstSig.preserves_waitsOnWF hinst hwaits
     ⟨fun ρ => if (nestedInnerRegionsOf regions paramTys retTy).contains ρ then 1 else 0,
       fun ρ hρ ρ' hρ' _ => ?_⟩
-  have hne : (nestedInnerRegionsOf regions paramTys retTy).isEmpty = Bool.false := by
-    cases hni : nestedInnerRegionsOf regions paramTys retTy
-    · rw [hni] at hρ; cases hρ
-    · rfl
-  have hws' := hws2
-  simp only [wellShapedNested2Sig, hne, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hws'
-  have hρ_all := List.all_eq_true.mp hws'.1.2 ρ hρ
-  simp only [Bool.and_eq_true] at hρ_all
-  have hρ'_all := List.all_eq_true.mp hρ_all.1.1.1.1.1 ρ' hρ'
-  simp only [Bool.and_eq_true, Bool.not_eq_true'] at hρ'_all
+  have hne : nestedInnerRegionsOf regions paramTys retTy ≠ [] :=
+    fun h => by rw [h] at hρ; cases hρ
+  have hρ'_all := wellShapedNested2Sig_outer_closed hne hws2 hρ ρ' hρ'
   have hni_ρ : (nestedInnerRegionsOf regions paramTys retTy).contains ρ = Bool.true :=
     List.contains_iff_mem.mpr hρ
   simp only [hni_ρ, hρ'_all.2, Bool.false_eq_true, ↓reduceIte]; omega
 
-private theorem ProjInput.no_pending_nl {r : RegionVar} {kpRegions : List RegionVar}
+private theorem ProjInput.no_pending_nl {r : RegionVar}
     {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput r kpRegions v τ vals projs) : ∀ p ∈ projs, p.isPending = Bool.false := by
+    (h : ProjInput r v τ vals projs) : ∀ p ∈ projs, p.isPending = Bool.false := by
   induction h with
   | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ => intro _ hp; cases hp
   | pair _ _ ih₀ ih₁ =>
@@ -58,25 +51,21 @@ private theorem ProjInput.no_pending_nl {r : RegionVar} {kpRegions : List Region
     · exact ih₀ p h
     · exact ih₁ p h
   | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih
-  | mutKeyPres _ _ _ _ _ =>
-    intro p hp; split at hp
-    · simp only [List.mem_singleton] at hp; subst hp; rfl
-    · cases hp
-  | symProj _ _ _ _ =>
+  | symProj _ _ _ _ _ =>
     intro p hp; simp only [List.mem_singleton] at hp; subst hp; rfl
 
-private theorem ProjInputs.no_pending_nl {r : RegionVar} {paramKP : List (Nat × List RegionVar)} :
-    ∀ {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj},
-      ProjInputs r paramKP idx vs τs vals projs → ∀ p ∈ projs, p.isPending = Bool.false
-  | _, _, _, _, _, .nil _, _, hp => by cases hp
-  | _, _, _, _, _, .cons hh htl, p, hp => by
+private theorem ProjInputs.no_pending_nl {r : RegionVar} :
+    ∀ {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj},
+      ProjInputs r vs τs vals projs → ∀ p ∈ projs, p.isPending = Bool.false
+  | _, _, _, _, .nil, _, hp => by cases hp
+  | _, _, _, _, .cons hh htl, p, hp => by
     rcases List.mem_append.mp hp with h | h
     · exact ProjInput.no_pending_nl hh p h
     · exact ProjInputs.no_pending_nl htl p h
 
-private theorem ProjInputNested.main_no_pending_nl {r : RegionVar} {kpRegions : List RegionVar}
+private theorem ProjInputNested.main_no_pending_nl {r : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested r kpRegions allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
     ∀ p ∈ projs, p.isPending = Bool.false := by
   induction h with
   | base hb => exact ProjInput.no_pending_nl hb
@@ -92,13 +81,12 @@ private theorem ProjInputNested.main_no_pending_nl {r : RegionVar} {kpRegions : 
     · cases hp
     · exact ih p hp
 
-private theorem ProjInputsNested.main_no_pending_nl {r : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} :
-    ∀ {idx : Nat} {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputsNested r paramKP idx vs τs dir nest projs pipe →
+private theorem ProjInputsNested.main_no_pending_nl {r : RegionVar} :
+    ∀ {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputsNested r vs τs dir nest projs pipe →
       ∀ p ∈ projs, p.isPending = Bool.false
-  | _, _, _, _, _, _, _, .nil _, _, hp => by cases hp
-  | _, _, _, _, _, _, _, .cons hh htl, p, hp => by
+  | _, _, _, _, _, _, .nil, _, hp => by cases hp
+  | _, _, _, _, _, _, .cons hh htl, p, hp => by
     rcases List.mem_append.mp hp with h | h
     · exact ProjInputNested.main_no_pending_nl hh p h
     · exact ProjInputsNested.main_no_pending_nl htl p h
@@ -118,9 +106,9 @@ private theorem ProjOutput.no_pending_nl {Ω : State} :
     · exact ProjOutput.no_pending_nl h₀ r p h
     · exact ProjOutput.no_pending_nl h₁ r p h
 
-private theorem projInput_pipe_empty_of_hasNoBorrows_nl {ρ : RegionVar} {kp : List RegionVar}
+private theorem projInput_pipe_empty_of_hasNoBorrows_nl {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested ρ kp allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested ρ allowAny v τ dir nest projs pipe) :
     v.hasNoBorrows = Bool.true → ∀ p ∈ pipe, False := by
   induction h with
   | base _ | symProjInner _ _ _ _ => intro _ _ hp; cases hp
@@ -133,14 +121,13 @@ private theorem projInput_pipe_empty_of_hasNoBorrows_nl {ρ : RegionVar} {kp : L
   | sumLeft _ _ _ ih | sumRight _ _ _ ih => exact ih
   | mutNested _ _ _ _ _ => intro hnb; simp [Val.hasNoBorrows] at hnb
 
-private theorem projInput_vals_borrowMut_of_ignore_false_nl {ρ' : RegionVar} {kp : List RegionVar}
+private theorem projInput_vals_borrowMut_of_ignore_false_nl {ρ' : RegionVar}
     {ℓ : Loan} {v_in : Val} {τ_in : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput ρ' kp (.borrowMut ℓ v_in) (.refMut ρ' τ_in) vals projs) :
+    (h : ProjInput ρ' (.borrowMut ℓ v_in) (.refMut ρ' τ_in) vals projs) :
     Val.borrowMut ℓ (.ignored τ_in) ∈ vals := by
   cases h with
   | ignore hno => simp [Ty.containsRegion] at hno
   | «mut» => exact List.mem_cons_self
-  | mutKeyPres => simp
 
 private theorem mem_collectNestedOuterRegions_refMut_nl {ρ ρ' : RegionVar} {τ_in : Ty}
     (hne : ρ' ≠ ρ) (hbor : τ_in.hasBorrows = Bool.true) (hflat : τ_in.flatMut = Bool.true)
@@ -148,9 +135,9 @@ private theorem mem_collectNestedOuterRegions_refMut_nl {ρ ρ' : RegionVar} {τ
     ρ' ∈ (Ty.refMut ρ' τ_in).collectNestedOuterRegions ρ := by
   simp [Ty.collectNestedOuterRegions, hne, hbor, hflat, hreg]
 
-private theorem ProjInputNested.pipe_pendingProjLoans_only_nl {ρ : RegionVar} {kp : List RegionVar}
+private theorem ProjInputNested.pipe_pendingProjLoans_only_nl {ρ : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested ρ kp allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested ρ allowAny v τ dir nest projs pipe) :
     ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true := by
   induction h with
   | base _ | symProjInner _ _ _ _ => intro _ hp; cases hp
@@ -166,27 +153,26 @@ private theorem ProjInputNested.pipe_pendingProjLoans_only_nl {ρ : RegionVar} {
       · exact ih p htl
     · cases hp
 
-private theorem ProjInputsNested.pipe_pendingProjLoans_only_nl {ρ : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} :
-    ∀ {idx : Nat} {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputsNested ρ paramKP idx vs τs dir nest projs pipe →
+private theorem ProjInputsNested.pipe_pendingProjLoans_only_nl {ρ : RegionVar} :
+    ∀ {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj},
+      ProjInputsNested ρ vs τs dir nest projs pipe →
       ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true
-  | _, _, _, _, _, _, _, .nil _, _, hp => by cases hp
-  | _, _, _, _, _, _, _, .cons hh htl, p, hp => by
+  | _, _, _, _, _, _, .nil, _, hp => by cases hp
+  | _, _, _, _, _, _, .cons hh htl, p, hp => by
     rcases List.mem_append.mp hp with hp₀ | hp₁
     · exact ProjInputNested.pipe_pendingProjLoans_only_nl hh p hp₀
     · exact ProjInputsNested.pipe_pendingProjLoans_only_nl htl p hp₁
 
 private theorem ProjInputNested.pendingProjLoans_outer_nl
-    {ρ : RegionVar} {kpRegions : List RegionVar} :
+    {ρ : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested ρ kpRegions allowAny v τ dir nest projs pipe →
+      ProjInputNested ρ allowAny v τ dir nest projs pipe →
       ∀ {ℓ : Loan} {τ_in : Ty} {R : List RegionVar},
         AbsProj.pendingProjLoans ℓ τ_in R ∈ pipe →
         τ_in.hasBorrows = Bool.true ∧ τ_in.flatMut = Bool.true ∧
         ∃ ρ', τ.containsRegion ρ' = Bool.true ∧ ρ' ∈ τ.collectNestedOuterRegions ρ ∧
           ∀ {allowAny' dir' nest' projs' pipe'},
-            ProjInputNested ρ' kpRegions allowAny' v τ dir' nest' projs' pipe' →
+            ProjInputNested ρ' allowAny' v τ dir' nest' projs' pipe' →
             Val.borrowMut ℓ (.ignored τ_in) ∈ dir' ++ nest' := by
   intro allowAny v τ dir nest projs pipe hpi
   induction hpi with
@@ -270,27 +256,24 @@ private theorem ProjInputNested.pendingProjLoans_outer_nl
             cases hb' with
             | ignore hno => simp [Ty.containsRegion, hcr] at hno
             | «mut» hnb => exact False.elim (projInput_pipe_empty_of_hasNoBorrows_nl hinner hnb _ htl)
-            | mutKeyPres =>
-              cases hinner with
-              | base _ | symProjInner _ _ _ _ => cases htl
           | mutNested _ _ _ hinner' =>
             simp only [beq_false_of_ne hr_ne, Bool.false_eq_true, ↓reduceIte, List.nil_append]
             exact hmem hinner'
     · cases hp
 
 private theorem ProjInputsNested.pendingProjLoans_outer_nl {ρ : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} {vs : List Val} {τs : List Ty}
+    {vs : List Val} {τs : List Ty}
     {dirVals nestVals : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested ρ paramKP idx vs τs dirVals nestVals projs pipe) {ℓ : Loan} {τ_in : Ty}
+    (h : ProjInputsNested ρ vs τs dirVals nestVals projs pipe) {ℓ : Loan} {τ_in : Ty}
     {R : List RegionVar} (hp : AbsProj.pendingProjLoans ℓ τ_in R ∈ pipe) :
     τ_in.hasBorrows = Bool.true ∧ τ_in.flatMut = Bool.true ∧
     ∃ τ ∈ τs, ∃ ρ', ρ' ∈ τ.collectNestedOuterRegions ρ ∧
       ∀ {dirVals' nestVals' projs' pipe'},
-        ProjInputsNested ρ' paramKP idx vs τs dirVals' nestVals' projs' pipe' →
+        ProjInputsNested ρ' vs τs dirVals' nestVals' projs' pipe' →
         Val.borrowMut ℓ (.ignored τ_in) ∈ dirVals' ++ nestVals' := by
   induction h with
-  | nil _ => cases hp
-  | @cons _ _ _ τ₀ _ _ _ _ _ _ _ _ _ hhd _ ih =>
+  | nil => cases hp
+  | @cons _ _ τ₀ _ _ _ _ _ _ _ _ _ hhd _ ih =>
     rcases List.mem_append.mp hp with hp₀ | hp₁
     · obtain ⟨hb, hf, ρ', _, hcol, hmem⟩ := ProjInputNested.pendingProjLoans_outer_nl hhd hp₀
       refine ⟨hb, hf, τ₀, .head _, ρ', hcol, fun h' => ?_⟩
@@ -362,11 +345,11 @@ private theorem ProjOutputNested.pipe_pendingProjBorrows_only_nl {Ω : State} {�
 
 theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionVar}
     {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
-    {paramKP : List (Nat × List RegionVar)} {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω regions paramTys argVals retTy paramKP As v_out)
+    {As : List RegionAbs} {v_out : Val}
+    (hinst : InstSig Ω regions paramTys argVals retTy As v_out)
     (hwf : Ω.PendingProjWF)
     (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions)
-    (hws2 : wellShapedNested2Sig regions paramTys retTy paramKP = Bool.true) :
+    (hws2 : wellShapedNested2Sig regions paramTys retTy = Bool.true) :
     (Ω.pushAbsList As).PendingProjWF := by
   have hkeep_lm : ∀ {ℓ}, Ω.containsLoanMut ℓ → (Ω.pushAbsList As).containsLoanMut ℓ := by
     rintro ℓ (⟨id, z, hid, hz⟩ | ⟨B, hB, hz⟩)
@@ -417,7 +400,7 @@ theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionV
         simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
       · have hnp := ProjOutput.no_pending_nl hout ρ _ h₂
         simp [AbsProj.isPending, AbsProj.isPendingProjBorrows] at hnp
-  | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ _ hndReg hlen _ _ _ _ hin hA_in_vals hout _ _ _ _ _ _ _ pipeChildTys mainChildTys =>
+  | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _ _ _ hndReg hlen _ _ _ _ hin hA_in_vals hout _ _ _ _ _ _ pipeChildTys mainChildTys =>
     let As' := buildNestedAbsList regions (nestedInnerRegionsOf regions paramTys retTy) absIds pipeIds
       (outerRegionsOfInnerTys paramTys retTy) (fun _ => []) (fun ρ => P_in ρ ++ P_out ρ)
       (fun ρ => (A_in ρ).1 ++ (A_out ρ).1) (fun ρ => (A_in ρ).2 ++ (A_out ρ).2)
@@ -454,18 +437,10 @@ theorem InstSig.preserves_pendingProjWF_ws2 {Ω : State} {regions : List RegionV
             have hcol' := hcol_outer τ₀ hτ₀ hcol
             have hρ_ni : ρ ∈ nestedInnerRegionsOf regions paramTys retTy :=
               List.contains_iff_mem.mp hni
-            have hne : (nestedInnerRegionsOf regions paramTys retTy).isEmpty = Bool.false := by
-              cases he : nestedInnerRegionsOf regions paramTys retTy
-              · rw [he] at hρ_ni; cases hρ_ni
-              · rfl
-            have hws' := hws2
-            simp only [wellShapedNested2Sig, hne, Bool.false_eq_true, ↓reduceIte, Bool.and_eq_true] at hws'
-            have hρ_all := List.all_eq_true.mp hws'.1.2 ρ hρ_ni
-            simp only [Bool.and_eq_true] at hρ_all
-            have hρ'_reg : ρ' ∈ regions := by
-              have hc := List.all_eq_true.mp hρ_all.1.1.1.1.1 ρ' hcol'
-              simp only [Bool.and_eq_true] at hc
-              exact List.contains_iff_mem.mp hc.1
+            have hne : nestedInnerRegionsOf regions paramTys retTy ≠ [] :=
+              fun h => by rw [h] at hρ_ni; cases hρ_ni
+            have hρ'_reg : ρ' ∈ regions :=
+              List.contains_iff_mem.mp (wellShapedNested2Sig_outer_closed hne hws2 hρ_ni ρ' hcol').1
             obtain ⟨B, hB, hBid, hBvals⟩ := hmain_mem ρ' hρ'_reg
             obtain ⟨id_m, _, hget_m, heq_m⟩ := lookupRegionAbsId?_mem_getD hndReg hlen hρ'_reg
             refine ⟨⟨hb, hf⟩, B, hB,
@@ -1267,12 +1242,12 @@ private theorem sum_countBorrowMutAt_le_nl {regions : List RegionVar} (hnd : reg
     | _ => simp [countBorrowMutAt, list_map_zero_sum_nl]
   | _ => intro τ; simp [countBorrowMutAt, list_map_zero_sum_nl]
 
-private theorem projInput_listSumCnt_countBorrowMut_le_nl {r : RegionVar} {kp : List RegionVar}
+private theorem projInput_listSumCnt_countBorrowMut_le_nl {r : RegionVar}
     (ℓ : Loan) {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput r kp v τ vals projs) :
+    (h : ProjInput r v τ vals projs) :
     listSumCnt (Val.countBorrowMut ℓ) vals ≤ countBorrowMutAt r ℓ v τ := by
   induction h with
-  | ignore _ | symProj _ _ _ _ =>
+  | ignore _ | symProj _ _ _ _ _ =>
     dsimp only [listSumCnt]; simp [Nat.zero_le]
   | shared _ =>
     simp [listSumCnt, Val.countBorrowMut]
@@ -1285,15 +1260,10 @@ private theorem projInput_listSumCnt_countBorrowMut_le_nl {r : RegionVar} {kp : 
   | @«mut» ℓ₀ _ _ _ =>
     dsimp only [countBorrowMutAt, listSumCnt]
     by_cases hℓ : ℓ == ℓ₀ <;> simp [hℓ, Val.countBorrowMut]
-  | @mutKeyPres ℓ₀ _ _ _ ρ₀ _ _ _ _ _ _ _ _ =>
-    dsimp only [countBorrowMutAt, listSumCnt]
-    by_cases hre : r == ρ₀
-    · by_cases hℓ : ℓ == ℓ₀ <;> simp [hre, hℓ, Val.countBorrowMut]
-    · simp [hre]
 
-private theorem projInputNested_listSumCnt_countBorrowMut_le_nl {r : RegionVar} {kp : List RegionVar}
+private theorem projInputNested_listSumCnt_countBorrowMut_le_nl {r : RegionVar}
     (ℓ : Loan) {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested r kp allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
     listSumCnt (Val.countBorrowMut ℓ) (dir ++ nest) ≤ countBorrowMutAt r ℓ v τ := by
   induction h with
   | base hb => simpa using projInput_listSumCnt_countBorrowMut_le_nl ℓ hb
@@ -1309,9 +1279,9 @@ private theorem projInputNested_listSumCnt_countBorrowMut_le_nl {r : RegionVar} 
     · simp only [hre, Bool.false_eq_true, ↓reduceIte, Bool.false_and, List.nil_append, Nat.zero_add]
       simpa [listSumCnt] using ih
 
-private theorem projInputs_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan) {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs r paramKP idx vs τs vals projs) :
+private theorem projInputs_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan)
+    {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs r vs τs vals projs) :
     listSumCnt (Val.countBorrowMut ℓ) vals ≤ (List.zipWith (countBorrowMutAt r ℓ) vs τs).sum := by
   induction h with
   | nil => simp [listSumCnt]
@@ -1320,9 +1290,9 @@ private theorem projInputs_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan) {paramK
     have hhd := projInput_listSumCnt_countBorrowMut_le_nl ℓ hh
     dsimp only [listSumCnt] at hhd; omega
 
-private theorem projInputsNested_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan) {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested r paramKP idx vs τs dir nest projs pipe) :
+private theorem projInputsNested_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan)
+    {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
+    (h : ProjInputsNested r vs τs dir nest projs pipe) :
     listSumCnt (Val.countBorrowMut ℓ) (dir ++ nest) ≤ (List.zipWith (countBorrowMutAt r ℓ) vs τs).sum := by
   induction h with
   | nil => simp [listSumCnt]
@@ -1332,12 +1302,12 @@ private theorem projInputsNested_listSumCnt_le_nl {r : RegionVar} (ℓ : Loan) {
     omega
 
 private theorem projInputs_sum_countBorrowMut_le_nl {regions : List RegionVar} (hnd : regions.Nodup)
-    (ℓ : Loan) {paramKP : List (Nat × List RegionVar)} :
-    ∀ {idx : Nat} {vs : List Val} {τs : List Ty} {A_v : RegionVar → List Val × List AbsProj},
-      (∀ r ∈ regions, ProjInputs r paramKP idx vs τs (A_v r).1 (A_v r).2) →
+    (ℓ : Loan) :
+    ∀ {vs : List Val} {τs : List Ty} {A_v : RegionVar → List Val × List AbsProj},
+      (∀ r ∈ regions, ProjInputs r vs τs (A_v r).1 (A_v r).2) →
       (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_v r).1).sum ≤
         (vs.map (Val.countBorrowMut ℓ)).sum := by
-  intro idx vs τs A_v hpis
+  intro vs τs A_v hpis
   have h1 : ∀ r ∈ regions, listSumCnt (Val.countBorrowMut ℓ) (A_v r).1 ≤
       (List.zipWith (countBorrowMutAt r ℓ) vs τs).sum :=
     fun r hr => projInputs_listSumCnt_le_nl ℓ (hpis r hr)
@@ -1373,13 +1343,13 @@ private theorem projInputs_sum_countBorrowMut_le_nl {regions : List RegionVar} (
   exact Nat.le_trans hsum_le hswap
 
 private theorem projInputsNested_sum_countBorrowMut_le_nl {regions : List RegionVar} (hnd : regions.Nodup)
-    (ℓ : Loan) {paramKP : List (Nat × List RegionVar)} :
-    ∀ {idx : Nat} {vs : List Val} {τs : List Ty}
+    (ℓ : Loan) :
+    ∀ {vs : List Val} {τs : List Ty}
       {A_dir A_nest : RegionVar → List Val} {P_m P_p : RegionVar → List AbsProj},
-      (∀ r ∈ regions, ProjInputsNested r paramKP idx vs τs (A_dir r) (A_nest r) (P_m r) (P_p r)) →
+      (∀ r ∈ regions, ProjInputsNested r vs τs (A_dir r) (A_nest r) (P_m r) (P_p r)) →
       (regions.map fun r => listSumCnt (Val.countBorrowMut ℓ) (A_dir r ++ A_nest r)).sum ≤
         (vs.map (Val.countBorrowMut ℓ)).sum := by
-  intro idx vs τs A_dir A_nest P_m P_p hpis
+  intro vs τs A_dir A_nest P_m P_p hpis
   have h1 : ∀ r ∈ regions, listSumCnt (Val.countBorrowMut ℓ) (A_dir r ++ A_nest r) ≤
       (List.zipWith (countBorrowMutAt r ℓ) vs τs).sum :=
     fun r hr => projInputsNested_listSumCnt_le_nl ℓ (hpis r hr)
@@ -2029,14 +1999,14 @@ private theorem ProjOutputNested.wfInfo_nl {Ω_n : State} {regions : List Region
       (fun _ => rfl) (fun _ => ⟨rfl, rfl⟩) ⟨rfl, rfl, fun _ _ => rfl⟩
       (fun _ => rfl) (fun _ => rfl) (fun _ => rfl) (fun _ _ => rfl)
 
-private theorem projInput_vals_props_nl {r : RegionVar} {kp : List RegionVar}
+private theorem projInput_vals_props_nl {r : RegionVar}
     {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInput r kp v τ vals projs) :
+    (h : ProjInput r v τ vals projs) :
     (∀ w ∈ vals, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
       (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true)) ∧
     (∀ ℓ τ_ref, v.badBorrowShrResTy ℓ τ_ref = 0 → ∀ w ∈ vals, w.badBorrowShrResTy ℓ τ_ref = 0) := by
   induction h with
-  | ignore _ | symProj _ _ _ _ => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
+  | ignore _ | symProj _ _ _ _ _ => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
   | @shared ℓ' τ' hnoBor =>
     refine ⟨fun w hw => by
       simp only [List.mem_singleton] at hw; subst hw
@@ -2060,14 +2030,6 @@ private theorem projInput_vals_props_nl {r : RegionVar} {kp : List RegionVar}
   | @«mut» ℓ' _ τ' _ =>
     refine ⟨fun w hw => by simp only [List.mem_singleton] at hw; subst hw; exact .inl ⟨ℓ', τ', rfl⟩,
       fun _ _ _ w hw => by simp only [List.mem_singleton] at hw; subst hw; rfl⟩
-  | @mutKeyPres ℓ' _ _ τ_in ρ_b _ _ _ _ _ _ _ _ =>
-    refine ⟨fun w hw => ?_, fun _ _ _ w hw => ?_⟩
-    · split at hw
-      · simp only [List.mem_singleton] at hw; subst hw; exact .inl ⟨ℓ', τ_in, rfl⟩
-      · cases hw
-    · split at hw
-      · simp only [List.mem_singleton] at hw; subst hw; rfl
-      · cases hw
   | pair _ _ ih₀ ih₁ =>
     refine ⟨fun w hw => ?_, fun ℓ τ_ref hv w hw => ?_⟩
     · rcases List.mem_append.mp hw with h0 | h1
@@ -2080,9 +2042,9 @@ private theorem projInput_vals_props_nl {r : RegionVar} {kp : List RegionVar}
   | sumLeft _ _ _ ih | sumRight _ _ _ ih =>
     exact ⟨ih.1, fun ℓ τ_ref hv => ih.2 ℓ τ_ref hv⟩
 
-private theorem projInputNested_vals_props_nl {r : RegionVar} {kp : List RegionVar}
+private theorem projInputNested_vals_props_nl {r : RegionVar}
     {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested r kp allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
     (∀ w ∈ dir ++ nest, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
       (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true)) ∧
     (∀ ℓ τ_ref, v.badBorrowShrResTy ℓ τ_ref = 0 → ∀ w ∈ dir ++ nest, w.badBorrowShrResTy ℓ τ_ref = 0) := by
@@ -2116,14 +2078,14 @@ private theorem projInputNested_vals_props_nl {r : RegionVar} {kp : List RegionV
       · simp only [List.nil_append] at hw
         exact ih.2 ℓ τ_ref (by simpa [Val.badBorrowShrResTy] using hv) w hw
 
-private theorem projInputs_vals_props_nl {r : RegionVar} {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
-    (h : ProjInputs r paramKP idx vs τs vals projs) :
+private theorem projInputs_vals_props_nl {r : RegionVar}
+    {vs : List Val} {τs : List Ty} {vals : List Val} {projs : List AbsProj}
+    (h : ProjInputs r vs τs vals projs) :
     (∀ w ∈ vals, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
       (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true)) ∧
     (∀ ℓ τ_ref, (∀ v ∈ vs, v.badBorrowShrResTy ℓ τ_ref = 0) → ∀ w ∈ vals, w.badBorrowShrResTy ℓ τ_ref = 0) := by
   induction h with
-  | nil _ => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
+  | nil => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
   | cons hh _ ih =>
     have hhd := projInput_vals_props_nl hh
     refine ⟨fun w hw => ?_, fun ℓ τ_ref hvs w hw => ?_⟩
@@ -2134,14 +2096,14 @@ private theorem projInputs_vals_props_nl {r : RegionVar} {paramKP : List (Nat ×
       · exact hhd.2 ℓ τ_ref (hvs _ (.head _)) w h0
       · exact ih.2 ℓ τ_ref (fun v hv => hvs v (.tail _ hv)) w h1
 
-private theorem projInputsNested_vals_props_nl {r : RegionVar} {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested r paramKP idx vs τs dir nest projs pipe) :
+private theorem projInputsNested_vals_props_nl {r : RegionVar}
+    {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
+    (h : ProjInputsNested r vs τs dir nest projs pipe) :
     (∀ w ∈ dir ++ nest, (∃ ℓ τ', w = .borrowMut ℓ (.ignored τ')) ∨
       (∃ ℓ τ', w = .borrowShr ℓ τ' ∧ τ'.flatMut = Bool.true)) ∧
     (∀ ℓ τ_ref, (∀ v ∈ vs, v.badBorrowShrResTy ℓ τ_ref = 0) → ∀ w ∈ dir ++ nest, w.badBorrowShrResTy ℓ τ_ref = 0) := by
   induction h with
-  | nil _ => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
+  | nil => exact ⟨(fun _ hw => by cases hw), (fun _ _ _ _ hw => by cases hw)⟩
   | cons hh _ ih =>
     have hhd := projInputNested_vals_props_nl hh
     refine ⟨fun w hw => ?_, fun ℓ τ_ref hvs w hw => ?_⟩
@@ -2410,9 +2372,9 @@ private theorem zip_map_absId_nl (f : AbsId → RegionVar → RegionAbs)
     simp [hf, zip_map_absId_nl f hf h]
 
 private theorem InstSig.abs_wf_facts_nl {Ω_n : State} {regions : List RegionVar} (hnd : regions.Nodup)
-    {paramTys : List Ty} {argVals : List Val} {retTy : Ty} {paramKP : List (Nat × List RegionVar)}
+    {paramTys : List Ty} {argVals : List Val} {retTy : Ty}
     {As : List RegionAbs} {v_out : Val}
-    (hinst : InstSig Ω_n regions paramTys argVals retTy paramKP As v_out)
+    (hinst : InstSig Ω_n regions paramTys argVals retTy As v_out)
     (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions) :
     CallInstWFInfo Ω_n argVals As v_out := by
   by_cases hni : nestedInnerRegionsOf regions paramTys retTy = []
@@ -2679,7 +2641,7 @@ private theorem pendingProjSlotWF_pushAbsList_no_pending_nl {Ω : State} {As : L
 
 theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     {regions : List RegionVar} {paramTys : List Ty} {args : List Operand} {argVals : List Val}
-    {retTy : Ty} {paramKP : List (Nat × List RegionVar)} {As : List RegionAbs} {v_out v_p : Val}
+    {retTy : Ty} {As : List RegionAbs} {v_out v_p : Val}
     {dest : Place} {h : Hole} {u : Unnamed}
     (hΩ₀ : PartialStateWF Ω₀) (hu₀ : Ω₀.UniqueLoanShr) (hclean₀ : Ω₀.LoanShrClean)
     (hebor₀ : Ω₀.EnvBorrowsHaveLoan) (hsbor₀ : Ω₀.SharedLoansBorrowsHaveLoan)
@@ -2687,9 +2649,9 @@ theorem callSymbolic_base_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     (hslot₀ : Ω₀.PendingProjSlotWF)
     (habs_nr₀ : ∀ A ∈ Ω₀.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
     (hargs : EvalArgs m Ω₀ args argVals Ω_n)
-    (hinst : InstSig Ω_n regions paramTys argVals retTy paramKP As v_out)
+    (hinst : InstSig Ω_n regions paramTys argVals retTy As v_out)
     (hndReg : regions.Nodup) (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions)
-    (hws2 : wellShapedNested2Sig regions paramTys retTy paramKP = Bool.true)
+    (hws2 : wellShapedNested2Sig regions paramTys retTy = Bool.true)
     (hparams_noRef : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
       ∀ τ ∈ paramTys, τ.noRefInRef = Bool.true)
     (habs : Ω_abs = Ω_n.pushAbsList As) (hres : ResolvePlace Ω_abs .mut dest h)
@@ -3222,30 +3184,20 @@ private theorem copyVal_proj_props_nl {m : SymMode} {Ω : State} {v v' : Val}
     (hc : CopyVal m Ω v v') :
     (∀ σ, valCountSymB σ v' = 0) ∧
     (∀ σ τ, valContainsSymBWithTy v' σ τ = Bool.false) ∧
-    (∀ σ τ, valContainsAnySymWithTy v' σ τ = Bool.true →
-      ∀ A ∈ Ω.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs) ∧
     (∀ σ, ¬ Ω.FreshSym σ → v'.containsSym σ = Bool.false) := by
   induction hc with
   | scalar _ | rawPtr _ _ _ | sharedBorrow _ _ =>
-    exact ⟨fun _ => rfl, fun _ _ => rfl, (fun _ _ ht => by cases ht), fun _ _ => rfl⟩
+    exact ⟨fun _ => rfl, fun _ _ => rfl, fun _ _ => rfl⟩
   | sharedLoan _ ih => exact ih
   | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ _ ih₀ ih₁ =>
     refine ⟨fun σ => by simp [valCountSymB, ih₀.1 σ, ih₁.1 σ],
       fun σ τ => by simp [valContainsSymBWithTy, ih₀.2.1 σ τ, ih₁.2.1 σ τ],
-      fun σ τ ht => by
-        simp only [valContainsAnySymWithTy, Bool.or_eq_true] at ht
-        exact ht.elim (ih₀.2.2.1 σ τ) (ih₁.2.2.1 σ τ),
-      fun σ hnfr => by simp [Val.containsSym, ih₀.2.2.2 σ hnfr, ih₁.2.2.2 σ hnfr]⟩
+      fun σ hnfr => by simp [Val.containsSym, ih₀.2.2 σ hnfr, ih₁.2.2 σ hnfr]⟩
   | @sym σ σ' τ _ hfr _ =>
-    refine ⟨fun _ => rfl, fun _ _ => rfl, fun σ₀ τ₀ ht A hA ℓ τ' hkp => ?_, fun s hnfr => ?_⟩
-    · simp only [valContainsAnySymWithTy, Bool.and_eq_true, beq_iff_eq] at ht
-      rcases ht with ⟨rfl, rfl⟩
-      exact hfr (.inr ⟨A, hA, by
-        simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]
-        exact .inr ⟨.keyPres ℓ _ τ', hkp, by simp [AbsProj.containsSym]⟩⟩)
-    · simp only [Val.containsSym, beq_eq_false_iff_ne]
-      exact fun he => hnfr (he.symm ▸ hfr)
+    refine ⟨fun _ => rfl, fun _ _ => rfl, fun s hnfr => ?_⟩
+    simp only [Val.containsSym, beq_eq_false_iff_ne]
+    exact fun he => hnfr (he.symm ▸ hfr)
 
 private theorem val_countSym_holeAdditive_nl (σ : SymId) : ValHoleAdditive (Val.countSym σ) where
   pair_add _ _ := rfl
@@ -3306,10 +3258,6 @@ private theorem evalOp_proj_props_nl {m : SymMode} {Ω Ω' : State} {op : Operan
     (∀ σ, (σ ∈ stateValSymBs Ω' → σ ∈ stateValSymBs Ω) ∧
       (σ ∈ valAllSymBs v → σ ∈ stateValSymBs Ω ∧ σ ∉ stateValSymBs Ω') ∧
       valCountSymB σ v ≤ 1) ∧
-    (∀ σ τ, (stateContainsAnySymWithTy Ω' σ τ →
-        stateContainsAnySymWithTy Ω σ τ ∨ ∀ A ∈ Ω.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs) ∧
-      (valContainsAnySymWithTy v σ τ = Bool.true →
-        stateContainsAnySymWithTy Ω σ τ ∨ ∀ A ∈ Ω.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs)) ∧
     (∀ σ τ, (stateContainsSymBWithTy Ω' σ τ ∨ valContainsSymBWithTy v σ τ = Bool.true) ↔
       stateContainsSymBWithTy Ω σ τ) ∧
     (∀ σ, ¬ Ω.FreshSym σ → ¬ Ω.containsValsSym σ →
@@ -3320,7 +3268,7 @@ private theorem evalOp_proj_props_nl {m : SymMode} {Ω Ω' : State} {op : Operan
     have huniq_abs := hall.uniqueAbsIn h
     have habs : Ω_c'.abs = Ω_c.abs := State.update_abs_eq_of_not_insideAbs hna hu
     obtain ⟨id₀, v₀, v₀', vh, hid₀, hvl, hvu, rfl⟩ := id_lookup_update_of_insideAbs_false hna hl hu
-    refine ⟨habs, fun σ => ⟨fun hm => ?_, ⟨fun hm => ?_, ?_⟩⟩, fun σ τ => ⟨fun hm => ?_, fun ht => ?_⟩,
+    refine ⟨habs, fun σ => ⟨fun hm => ?_, ⟨fun hm => ?_, ?_⟩⟩,
       fun σ τ => ?_, fun σ _ hnv => ?_⟩
     · apply Classical.byContradiction; intro hnp
       have hz := isZeroOf_valCountSymB_iff_not_mem_nl.mpr hnp
@@ -3344,13 +3292,6 @@ private theorem evalOp_proj_props_nl {m : SymMode} {Ω Ω' : State} {op : Operan
       have h2 := valCountSymB_le_countSym_nl σ u
       have hbot : (Val.bot p.ty).countSym σ = 0 := rfl
       omega
-    · rcases hm with ⟨id', w, hg', hct⟩ | ⟨A, hA, w, hw, hct⟩
-      · by_cases he : id' = id₀
-        · rw [he, State.set_self] at hg'; cases hg'
-          exact .inl (.inl ⟨id₀, v₀, hid₀, val_update_containsAnySymWithTy_imp_nl (w := .bot p.ty) rfl hvu hct⟩)
-        · rw [State.set_ne _ _ he] at hg'; exact .inl (.inl ⟨id', w, hg', hct⟩)
-      · exact .inl (.inr ⟨A, hA, w, hw, hct⟩)
-    · exact .inl (stateContainsAnySymWithTy_of_lookup hl ht)
     · constructor
       · rintro ((⟨id', w, hg', hct⟩ | ⟨A, hA, w, hw, hct⟩) | hcu)
         · by_cases he : id' = id₀
@@ -3382,23 +3323,22 @@ private theorem evalOp_proj_props_nl {m : SymMode} {Ω Ω' : State} {op : Operan
           exfalso; apply hnv
           exact .inl ⟨id₀, v₀, hid₀, Val.containsSym_of_lookup hvl hc⟩
   | @copy Ω_c p v₀ v' hr hc =>
-    obtain ⟨h1, h2, h3, h4⟩ := copyVal_proj_props_nl hc
+    obtain ⟨h1, h2, h4⟩ := copyVal_proj_props_nl hc
     exact ⟨rfl, fun σ => ⟨id, fun hm => absurd (valCountSymB_pos_iff_mem_valAllSymBs_nl.mpr hm) (by simp [h1 σ]),
       by simp [h1 σ]⟩,
-      fun σ τ => ⟨.inl, fun ht => .inr (h3 σ τ ht)⟩,
       fun σ τ => by simp [h2 σ τ],
       fun σ hnfr hnv => ⟨hnv, h4 σ hnfr⟩⟩
   | const _ =>
     exact ⟨rfl, fun _ => ⟨id, fun hm => by simp [valAllSymBs] at hm, Nat.zero_le _⟩,
-      fun _ _ => ⟨.inl, fun ht => by cases ht⟩, fun _ _ => by simp [valContainsSymBWithTy],
+      fun _ _ => by simp [valContainsSymBWithTy],
       fun _ _ hnv => ⟨hnv, rfl⟩⟩
   | sumLeft _ ih | sumRight _ ih => exact ih hall huniq
   | @pair _ _ _ _ _ v₀p v₁p h₀ h₁ _ ih₀ ih₁ =>
     have hΩ₁ := evalOp_preserves_allUnique_uniqueSym_nl hall huniq h₀
-    rcases ih₀ hall huniq with ⟨habs₀, hsb₀, hany₀, hiff₀, hnv₀⟩
-    rcases ih₁ hΩ₁.1 hΩ₁.2 with ⟨habs₁, hsb₁, hany₁, hiff₁, hnv₁⟩
+    rcases ih₀ hall huniq with ⟨habs₀, hsb₀, hiff₀, hnv₀⟩
+    rcases ih₁ hΩ₁.1 hΩ₁.2 with ⟨habs₁, hsb₁, hiff₁, hnv₁⟩
     refine ⟨habs₁.trans habs₀, fun σ => ⟨fun hm => (hsb₀ σ).1 ((hsb₁ σ).1 hm), fun hm => ?_, ?_⟩,
-      fun σ τ => ⟨fun hm => ?_, fun ht => ?_⟩, fun σ τ => ?_, fun σ hnfr hnv => ?_⟩
+      fun σ τ => ?_, fun σ hnfr hnv => ?_⟩
     · simp only [valAllSymBs, List.mem_append] at hm
       rcases hm with hm₀ | hm₁
       · obtain ⟨hm_in, hnot_mid⟩ := (hsb₀ σ).2.1 hm₀
@@ -3414,15 +3354,6 @@ private theorem evalOp_proj_props_nl {m : SymMode} {Ω Ω' : State} {op : Operan
           Classical.byContradiction fun hne => hnot_mid ((hsb₁ σ).2.1 (valCountSymB_pos_iff_mem_valAllSymBs_nl.mp (Nat.pos_of_ne_zero hne))).1
         omega
       · omega
-    · rcases (hany₁ σ τ).1 hm with h₁' | hkp
-      · exact (hany₀ σ τ).1 h₁'
-      · exact .inr (habs₀ ▸ hkp)
-    · simp only [valContainsAnySymWithTy, Bool.or_eq_true] at ht
-      rcases ht with ht₀ | ht₁
-      · exact (hany₀ σ τ).2 ht₀
-      · rcases (hany₁ σ τ).2 ht₁ with h₁' | hkp
-        · exact (hany₀ σ τ).1 h₁'
-        · exact .inr (habs₀ ▸ hkp)
     · simp only [valContainsSymBWithTy, Bool.or_eq_true]
       exact ⟨fun h => by
           rcases h with h | h0 | h1
@@ -3452,24 +3383,19 @@ private theorem evalArgs_proj_props_nl {m : SymMode} :
       (∀ σ, (σ ∈ stateValSymBs Ω_n → σ ∈ stateValSymBs Ω₀) ∧
         (∀ v ∈ argVals, σ ∈ valAllSymBs v → σ ∈ stateValSymBs Ω₀ ∧ σ ∉ stateValSymBs Ω_n) ∧
         (argVals.map (valCountSymB σ)).sum ≤ 1) ∧
-      (∀ σ τ, (stateContainsAnySymWithTy Ω_n σ τ →
-          stateContainsAnySymWithTy Ω₀ σ τ ∨ ∀ A ∈ Ω₀.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs) ∧
-        (∀ v ∈ argVals, valContainsAnySymWithTy v σ τ = Bool.true →
-          stateContainsAnySymWithTy Ω₀ σ τ ∨ ∀ A ∈ Ω₀.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs)) ∧
       (∀ σ τ, Iff (stateContainsSymBWithTy Ω_n σ τ ∨ ∃ v ∈ argVals, valContainsSymBWithTy v σ τ = Bool.true)
         (stateContainsSymBWithTy Ω₀ σ τ)) ∧
       (∀ σ, ¬ Ω₀.FreshSym σ → ¬ Ω₀.containsValsSym σ →
         ¬ Ω_n.containsValsSym σ ∧ ∀ v ∈ argVals, v.containsSym σ = Bool.false)
   | _, _, _, _, hall, huniq, .nil _ =>
     ⟨rfl, hall, huniq, fun _ => ⟨id, ⟨(fun _ hv => by cases hv), by simp⟩⟩,
-     fun _ _ => ⟨.inl, (fun _ hv => by cases hv)⟩,
      fun _ _ => ⟨(by rintro (h | ⟨_, hv, _⟩); exact h; cases hv), .inl⟩,
      fun _ _ hnv => ⟨hnv, (fun _ hv => by cases hv)⟩⟩
   | _, _, _, _, hall, huniq, .cons (Ω₁ := Ω_mid) (v := v₀_a) h₀ hrest => by
     have ⟨hall₁, huniq₁⟩ := evalOp_preserves_allUnique_uniqueSym_nl hall huniq h₀
-    obtain ⟨habs₀, hsb₀, hany₀, hiff₀, hnv₀⟩ := evalOp_proj_props_nl hall huniq h₀
-    obtain ⟨habs₁, hall_n, huniq_n, hsb₁, hany₁, hiff₁, hnv₁⟩ := evalArgs_proj_props_nl hall₁ huniq₁ hrest
-    refine ⟨habs₁.trans habs₀, hall_n, huniq_n, fun σ => ?_, fun σ τ => ?_, fun σ τ => ?_, fun σ hnfr hnv => ?_⟩
+    obtain ⟨habs₀, hsb₀, hiff₀, hnv₀⟩ := evalOp_proj_props_nl hall huniq h₀
+    obtain ⟨habs₁, hall_n, huniq_n, hsb₁, hiff₁, hnv₁⟩ := evalArgs_proj_props_nl hall₁ huniq₁ hrest
+    refine ⟨habs₁.trans habs₀, hall_n, huniq_n, fun σ => ?_, fun σ τ => ?_, fun σ hnfr hnv => ?_⟩
     · refine ⟨fun hm => (hsb₀ σ).1 ((hsb₁ σ).1 hm), fun w hw hm => ?_, ?_⟩
       · rcases List.mem_cons.mp hw with rfl | htl
         · obtain ⟨h0, hn1⟩ := (hsb₀ σ).2.1 hm
@@ -3494,15 +3420,6 @@ private theorem evalArgs_proj_props_nl {m : SymMode} :
           have hzero := hz_tl _ fun x hx hm_x => hnot₁ ((hsb₁ σ).2.1 x hx hm_x).1
           omega
         · omega
-    · refine ⟨fun hm => ?_, fun w hw ht => ?_⟩
-      · rcases (hany₁ σ τ).1 hm with h₁ | hkp
-        · exact (hany₀ σ τ).1 h₁
-        · exact .inr (habs₀ ▸ hkp)
-      · rcases List.mem_cons.mp hw with rfl | htl
-        · exact (hany₀ σ τ).2 ht
-        · rcases (hany₁ σ τ).2 w htl ht with h₁ | hkp
-          · exact (hany₀ σ τ).1 h₁
-          · exact .inr (habs₀ ▸ hkp)
     · constructor
       · rintro (hn | ⟨w, hw, hcw⟩)
         · exact (hiff₀ σ τ).mp (.inl ((hiff₁ σ τ).mp (.inl hn)))
@@ -3536,10 +3453,7 @@ private structure ProjInSymWFInfo (argVals : List Val) (regions : List RegionVar
     valContainsAnySymWithTy w σ τ = Bool.false ∧
     w.containsSym σ = Bool.false ∧ σ ∉ valAllSymBs w
   projs_cases : ∀ r ∈ regions, ∀ p ∈ A_in_projs r,
-    (∃ σ τ, p = .projBorrows σ τ [r] ∧ 1 ≤ (argVals.map (valCountSymB σ)).sum) ∨
-    (∃ ℓ σ τ_in, p = .keyPres ℓ σ τ_in ∧ ∃ v ∈ argVals, ∃ τ_sv,
-      valContainsSymBWithTy v σ τ_sv = Bool.true ∧ EqUpToRegions τ_sv τ_in ∧
-      Ty.eqRefRegions τ_sv τ_in = Bool.true)
+    ∃ σ τ, p = .projBorrows σ τ [r] ∧ 1 ≤ (argVals.map (valCountSymB σ)).sum
   pb_cnt_le : ∀ r ∈ regions, ∀ σ,
     ((A_in_projs r).countP fun p => p.isProjBorrows && (p.symId == σ)) ≤ (argVals.map (valCountSymB σ)).sum
 
@@ -3647,18 +3561,18 @@ private theorem ty_hasBorrows_false_imp_hasMutBorrows_false_nl :
       (fun _ hρ => by simpa [LLBC.AdtSpec.allRegions] using hρ) hargs
   | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ => rfl
 
-private theorem projInput_noMutOrKp_info_nl {r : RegionVar} {kp : List RegionVar}
+private theorem projInput_noMut_info_nl {r : RegionVar}
     {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (hcond : τ.hasMutBorrows = Bool.false ∨ kp = [])
-    (h : ProjInput r kp v τ vals projs) :
+    (hcond : τ.hasMutBorrows = Bool.false)
+    (h : ProjInput r v τ vals projs) :
     (∀ p ∈ projs, ∃ σ τ', p = .projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
     (∀ σ, (projs.countP fun p => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
   induction h with
   | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ =>
     exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
   | pair _ _ ih₀ ih₁ =>
-    have h01 := ih₀ (hcond.imp (fun h => by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h; exact h.1) id)
-    have h23 := ih₁ (hcond.imp (fun h => by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h; exact h.2) id)
+    have h01 := ih₀ (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.1)
+    have h23 := ih₁ (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.2)
     refine ⟨fun p hp => ?_, fun σ => ?_⟩
     · rcases List.mem_append.mp hp with hp₀ | hp₁
       · obtain ⟨σ, τ', rfl, hc⟩ := h01.1 p hp₀
@@ -3667,13 +3581,9 @@ private theorem projInput_noMutOrKp_info_nl {r : RegionVar} {kp : List RegionVar
         exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
     · simp only [List.countP_append, valCountSymB]; have := h01.2 σ; have := h23.2 σ; omega
   | sumLeft _ _ _ ih =>
-    exact ih (hcond.imp (fun h => by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h; exact h.1) id)
+    exact ih (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.1)
   | sumRight _ _ _ ih =>
-    exact ih (hcond.imp (fun h => by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h; exact h.2) id)
-  | mutKeyPres hkp_ne _ _ _ _ _ _ _ =>
-    exfalso; rcases hcond with h | h
-    · cases h
-    · exact hkp_ne h
+    exact ih (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.2)
   | @symProj σ τ_sv τ _ _ =>
     refine ⟨fun p hp => ?_, fun σ' => ?_⟩
     · simp only [List.mem_singleton] at hp; subst hp
@@ -3682,17 +3592,17 @@ private theorem projInput_noMutOrKp_info_nl {r : RegionVar} {kp : List RegionVar
         Bool.true_and, valCountSymB]
       by_cases he : σ = σ' <;> simp [he]
 
-private theorem projInputNested_noMutOrKp_info_nl {r : RegionVar} {kp : List RegionVar} {allowAny : Bool}
+private theorem projInputNested_noMut_info_nl {r : RegionVar} {allowAny : Bool}
     {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (hcond : τ.hasMutBorrows = Bool.false ∨ kp = [])
-    (h : ProjInputNested r kp allowAny v τ dir nest projs pipe) :
+    (hcond : τ.hasMutBorrows = Bool.false)
+    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
     (∀ p ∈ projs, ∃ σ τ', p = .projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
     (∀ σ, (projs.countP fun p => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
   induction h with
-  | base hb => exact projInput_noMutOrKp_info_nl hcond hb
+  | base hb => exact projInput_noMut_info_nl hcond hb
   | pair _ _ ih₀ ih₁ =>
-    have h01 := ih₀ (hcond.imp (fun h => by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h; exact h.1) id)
-    have h23 := ih₁ (hcond.imp (fun h => by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h; exact h.2) id)
+    have h01 := ih₀ (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.1)
+    have h23 := ih₁ (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.2)
     refine ⟨fun p hp => ?_, fun σ => ?_⟩
     · rcases List.mem_append.mp hp with hp₀ | hp₁
       · obtain ⟨σ, τ', rfl, hc⟩ := h01.1 p hp₀
@@ -3701,20 +3611,10 @@ private theorem projInputNested_noMutOrKp_info_nl {r : RegionVar} {kp : List Reg
         exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
     · simp only [List.countP_append, valCountSymB]; have := h01.2 σ; have := h23.2 σ; omega
   | sumLeft _ _ _ ih =>
-    exact ih (hcond.imp (fun h => by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h; exact h.1) id)
+    exact ih (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.1)
   | sumRight _ _ _ ih =>
-    exact ih (hcond.imp (fun h => by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h; exact h.2) id)
-  | @mutNested _ _ _ ρ' _ _ _ _ _ _ _ _ _ ih =>
-    rcases hcond with h | h
-    · cases h
-    · have ⟨h0, h1⟩ := ih (.inr h)
-      by_cases he : (r == ρ') = Bool.true
-      · simp [he]
-      · simp only [he, Bool.false_eq_true, ↓reduceIte]
-        refine ⟨fun p hp => ?_, fun σ => ?_⟩
-        · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp
-          exact ⟨σ, τ', rfl, by simpa [valCountSymB] using hc⟩
-        · simpa [valCountSymB] using h1 σ
+    exact ih (by simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hcond; exact hcond.2)
+  | @mutNested _ _ _ ρ' _ _ _ _ _ _ _ _ _ _ => cases hcond
   | @symProjInner σ τ_sv τ _ _ =>
     refine ⟨fun p hp => ?_, fun σ' => ?_⟩
     · simp only [List.mem_singleton] at hp; subst hp
@@ -3724,35 +3624,29 @@ private theorem projInputNested_noMutOrKp_info_nl {r : RegionVar} {kp : List Reg
       by_cases he : σ = σ' <;> simp [he]
 
 private theorem projInputs_symWFInfo_nl {Ω : State} {regions : List RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} {argVals : List Val} {paramTys : List Ty}
+    {argVals : List Val} {paramTys : List Ty}
     {A_in : RegionVar → List Val × List AbsProj}
-    (hwt : WellTypedArgs Ω regions paramKP idx argVals paramTys)
-    (hin : ∀ r ∈ regions, ProjInputs r paramKP idx argVals paramTys (A_in r).1 (A_in r).2) :
+    (hwt : WellTypedArgs Ω regions argVals paramTys)
+    (hin : ∀ r ∈ regions, ProjInputs r argVals paramTys (A_in r).1 (A_in r).2) :
     ProjInSymWFInfo argVals regions (fun r => (A_in r).1) (fun r => (A_in r).2) := by
-  have aux : ∀ r idx' vs τs vals projs,
-      WellTypedArgs Ω regions paramKP idx' vs τs →
-      ProjInputs r paramKP idx' vs τs vals projs →
+  have aux : ∀ r vs τs vals projs,
+      WellTypedArgs Ω regions vs τs →
+      ProjInputs r vs τs vals projs →
       (∀ (p : AbsProj), p ∈ projs →
-        (∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ (vs.map (valCountSymB σ)).sum) ∨
-        (∃ ℓ σ τ_in, p = AbsProj.keyPres ℓ σ τ_in ∧ ∃ v ∈ vs, ∃ τ_sv,
-          valContainsSymBWithTy v σ τ_sv = Bool.true ∧ EqUpToRegions τ_sv τ_in ∧
-          Ty.eqRefRegions τ_sv τ_in = Bool.true)) ∧
+        ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ (vs.map (valCountSymB σ)).sum) ∧
       (∀ σ, (projs.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ (vs.map (valCountSymB σ)).sum) := by
-    intro r idx' vs τs vals projs hwt' h
+    intro r vs τs vals projs hwt' h
     induction h with
-    | nil _ => exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
+    | nil => exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
     | cons hh _ ih =>
       cases hwt' with
       | cons hw_hd hw_tl =>
-        have aux1 : ∀ {kp' : List RegionVar} {v τ vals' projs'}, WellTypedArg Ω regions kp' v τ →
-            ProjInput r kp' v τ vals' projs' →
+        have aux1 : ∀ {v τ vals' projs'}, WellTypedArg Ω regions v τ →
+            ProjInput r v τ vals' projs' →
             (∀ (p : AbsProj), p ∈ projs' →
-              (∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∨
-              (∃ ℓ σ τ_in, p = AbsProj.keyPres ℓ σ τ_in ∧ ∃ τ_sv,
-                valContainsSymBWithTy v σ τ_sv = Bool.true ∧ EqUpToRegions τ_sv τ_in ∧
-                Ty.eqRefRegions τ_sv τ_in = Bool.true)) ∧
+              ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
             (∀ σ, (projs'.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
-          intro kp' v τ vals' projs' hw hpi
+          intro v τ vals' projs' hw hpi
           induction hpi with
           | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ =>
             exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
@@ -3761,94 +3655,73 @@ private theorem projInputs_symWFInfo_nl {Ω : State} {regions : List RegionVar}
             | symbolic hnb _ _ _ =>
               have hnm := ty_hasBorrows_false_imp_hasMutBorrows_false_nl hnb
               simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm
-              have ⟨h0, h1⟩ := projInput_noMutOrKp_info_nl (.inl hnm.1) h₀
-              have ⟨h2, h3⟩ := projInput_noMutOrKp_info_nl (.inl hnm.2) h₁
+              have ⟨h0, h1⟩ := projInput_noMut_info_nl hnm.1 h₀
+              have ⟨h2, h3⟩ := projInput_noMut_info_nl hnm.2 h₁
               refine ⟨fun p hp => ?_, fun σ => ?_⟩
               · rcases List.mem_append.mp hp with hp₀ | hp₁
                 · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp₀
-                  exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+                  exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
                 · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp₁
-                  exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+                  exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
               · simp only [List.countP_append, valCountSymB]; have := h1 σ; have := h3 σ; omega
             | pair hw₀ hw₁ =>
               have ⟨h0, h1⟩ := ih₀ hw₀; have ⟨h2, h3⟩ := ih₁ hw₁
               refine ⟨fun p hp => ?_, fun σ => ?_⟩
               · rcases List.mem_append.mp hp with hp₀ | hp₁
-                · rcases h0 p hp₀ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-                  · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-                  · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
-                · rcases h2 p hp₁ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-                  · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-                  · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
+                · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp₀
+                  exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+                · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp₁
+                  exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
               · simp only [List.countP_append, valCountSymB]; have := h1 σ; have := h3 σ; omega
           | sumLeft h₀ _ _ ih_s =>
             cases hw with
             | symbolic hnb _ _ _ =>
               have hnm := ty_hasBorrows_false_imp_hasMutBorrows_false_nl hnb
               simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm
-              have ⟨h0, h1⟩ := projInput_noMutOrKp_info_nl (.inl hnm.1) h₀
-              exact ⟨fun p hp => .inl (h0 p hp), h1⟩
+              have ⟨h0, h1⟩ := projInput_noMut_info_nl hnm.1 h₀
+              exact ⟨h0, h1⟩
             | sumLeft hw₀ _ => exact ih_s hw₀
           | sumRight h₁ _ _ ih_s =>
             cases hw with
             | symbolic hnb _ _ _ =>
               have hnm := ty_hasBorrows_false_imp_hasMutBorrows_false_nl hnb
               simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm
-              have ⟨h0, h1⟩ := projInput_noMutOrKp_info_nl (.inl hnm.2) h₁
-              exact ⟨fun p hp => .inl (h0 p hp), h1⟩
+              have ⟨h0, h1⟩ := projInput_noMut_info_nl hnm.2 h₁
+              exact ⟨h0, h1⟩
             | sumRight hw₁ _ => exact ih_s hw₁
-          | @mutKeyPres ℓ σ_old τ_sv τ_in ρ_b _ _ _ hbor _ heq _ _ =>
-            have href : Ty.eqRefRegions τ_sv τ_in = Bool.true := by
-              cases hw with
-              | symbolic hnb _ _ _ => simp [Ty.hasBorrows] at hnb
-              | «mut» _ hnb _ _ _ => simp [hbor] at hnb
-              | mutKeyPres _ _ _ _ _ _ _ hr _ _ _ => exact hr
-            refine ⟨fun p hp => ?_, fun σ => ?_⟩
-            · split at hp
-              · simp only [List.mem_singleton] at hp; subst hp
-                exact .inr ⟨ℓ, σ_old, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy], heq, href⟩
-              · cases hp
-            · split <;> simp [AbsProj.isProjBorrows]
-          | @symProj σ τ_sv τ _ _ =>
+          | @symProj σ τ_sv τ _ _ _ =>
             refine ⟨fun p hp => ?_, fun σ' => ?_⟩
             · simp only [List.mem_singleton] at hp; subst hp
-              exact .inl ⟨σ, τ, rfl, by simp [valCountSymB]⟩
+              exact ⟨σ, τ, rfl, by simp [valCountSymB]⟩
             · simp only [List.countP_cons, List.countP_nil, AbsProj.isProjBorrows, AbsProj.symId,
                 Bool.true_and, valCountSymB]
               by_cases he : σ = σ' <;> simp [he]
         obtain ⟨h2, h3⟩ := aux1 hw_hd hh
         refine ⟨fun p hp => ?_, fun σ => ?_⟩
         · rcases List.mem_append.mp hp with hp1 | hp2
-          · rcases h2 p hp1 with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-            · exact .inl ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
-            · exact .inr ⟨ℓ, σ, τ_in, rfl, _, .head _, τ_sv, hc, heq, href⟩
-          · rcases (ih hw_tl).1 p hp2 with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, v', hv', τ_sv, hc, heq, href⟩
-            · exact .inl ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
-            · exact .inr ⟨ℓ, σ, τ_in, rfl, v', .tail _ hv', τ_sv, hc, heq, href⟩
+          · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp1
+            exact ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
+          · obtain ⟨σ, τ', rfl, hc⟩ := (ih hw_tl).1 p hp2
+            exact ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
         · simp only [List.countP_append, List.map_cons, List.sum_cons]
           have := h3 σ; have := (ih hw_tl).2 σ; omega
   exact ⟨fun r hr => projInput_vals_noSym_nl (projInputs_vals_props_nl (hin r hr)).1,
-    fun r hr => (aux r idx argVals paramTys _ _ hwt (hin r hr)).1,
-    fun r hr => (aux r idx argVals paramTys _ _ hwt (hin r hr)).2⟩
+    fun r hr => (aux r argVals paramTys _ _ hwt (hin r hr)).1,
+    fun r hr => (aux r argVals paramTys _ _ hwt (hin r hr)).2⟩
 
 private theorem projInput_projs_info_nl {Ω : State} {regions : List RegionVar} {r : RegionVar}
-    {kp : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
-    (hkp_nn : (allowAny = Bool.false → τ.hasNestedMut = Bool.true → kp = []) ∧
-      (allowAny = Bool.true → kp = []))
+    {allowAny : Bool} {v : Val} {τ : Ty} {vals : List Val} {projs : List AbsProj}
     (hnsum : τ.noNestedMutInSum = Bool.true)
-    (hwt : WellTypedArgNested Ω regions kp allowAny v τ) (h : ProjInput r kp v τ vals projs) :
+    (hwt : WellTypedArgNested Ω regions allowAny v τ) (h : ProjInput r v τ vals projs) :
     (∀ (p : AbsProj), p ∈ projs →
-      (∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∨
-      (∃ ℓ σ τ_in, p = AbsProj.keyPres ℓ σ τ_in ∧ ∃ τ_sv,
-        valContainsSymBWithTy v σ τ_sv = Bool.true ∧ EqUpToRegions τ_sv τ_in ∧
-        Ty.eqRefRegions τ_sv τ_in = Bool.true)) ∧
+      ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
     (∀ σ, (projs.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
-  revert hkp_nn hnsum hwt
+  revert hnsum hwt
   induction h generalizing Ω with
   | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ =>
-    intro _ _ _; exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
+    intro _ _; exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
   | pair h₀ h₁ ih₀ ih₁ =>
-    intro hkp_nn hnsum hwt
+    intro hnsum hwt
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum
     cases hwt with
     | base hb =>
@@ -3856,97 +3729,68 @@ private theorem projInput_projs_info_nl {Ω : State} {regions : List RegionVar} 
       | symbolic hnb _ _ _ =>
         have hnm := ty_hasBorrows_false_imp_hasMutBorrows_false_nl hnb
         simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm
-        have ⟨h0, h1⟩ := projInput_noMutOrKp_info_nl (.inl hnm.1) h₀
-        have ⟨h2, h3⟩ := projInput_noMutOrKp_info_nl (.inl hnm.2) h₁
+        have ⟨h0, h1⟩ := projInput_noMut_info_nl hnm.1 h₀
+        have ⟨h2, h3⟩ := projInput_noMut_info_nl hnm.2 h₁
         refine ⟨fun p hp => ?_, fun σ => ?_⟩
         · rcases List.mem_append.mp hp with hp₀ | hp₁
           · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp₀
-            exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+            exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
           · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp₁
-            exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+            exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
         · simp only [List.countP_append, valCountSymB]; have := h1 σ; have := h3 σ; omega
       | pair hw₀ hw₁ =>
-        have ⟨h0, h1⟩ := ih₀ ⟨fun hf ht => hkp_nn.1 hf (by simp [Ty.hasNestedMut, ht]), hkp_nn.2⟩ hnsum.1 (.base hw₀)
-        have ⟨h2, h3⟩ := ih₁ ⟨fun hf ht => hkp_nn.1 hf (by simp [Ty.hasNestedMut, ht]), hkp_nn.2⟩ hnsum.2 (.base hw₁)
+        have ⟨h0, h1⟩ := ih₀ hnsum.1 (.base hw₀)
+        have ⟨h2, h3⟩ := ih₁ hnsum.2 (.base hw₁)
         refine ⟨fun p hp => ?_, fun σ => ?_⟩
         · rcases List.mem_append.mp hp with hp₀ | hp₁
-          · rcases h0 p hp₀ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-            · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-            · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
-          · rcases h2 p hp₁ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-            · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-            · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
+          · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp₀
+            exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+          · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp₁
+            exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
         · simp only [List.countP_append, valCountSymB]; have := h1 σ; have := h3 σ; omega
     | pair hw₀ hw₁ =>
-      have ⟨h0, h1⟩ := ih₀ ⟨fun hf ht => hkp_nn.1 hf (by simp [Ty.hasNestedMut, ht]), hkp_nn.2⟩ hnsum.1 hw₀
-      have ⟨h2, h3⟩ := ih₁ ⟨fun hf ht => hkp_nn.1 hf (by simp [Ty.hasNestedMut, ht]), hkp_nn.2⟩ hnsum.2 hw₁
+      have ⟨h0, h1⟩ := ih₀ hnsum.1 hw₀
+      have ⟨h2, h3⟩ := ih₁ hnsum.2 hw₁
       refine ⟨fun p hp => ?_, fun σ => ?_⟩
       · rcases List.mem_append.mp hp with hp₀ | hp₁
-        · rcases h0 p hp₀ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-          · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-          · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
-        · rcases h2 p hp₁ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-          · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-          · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
+        · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp₀
+          exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+        · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp₁
+          exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
       · simp only [List.countP_append, valCountSymB]; have := h1 σ; have := h3 σ; omega
   | sumLeft h₀ _ _ _ =>
-    intro _ hnsum _
+    intro hnsum _
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hnsum
-    have ⟨h0, h1⟩ := projInput_noMutOrKp_info_nl (.inl hnsum.1.2) h₀
-    exact ⟨fun p hp => .inl (h0 p hp), h1⟩
+    have ⟨h0, h1⟩ := projInput_noMut_info_nl hnsum.1.2 h₀
+    exact ⟨h0, h1⟩
   | sumRight h₁ _ _ _ =>
-    intro _ hnsum _
+    intro hnsum _
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hnsum
-    have ⟨h0, h1⟩ := projInput_noMutOrKp_info_nl (.inl hnsum.2) h₁
-    exact ⟨fun p hp => .inl (h0 p hp), h1⟩
-  | @mutKeyPres ℓ σ_old τ_sv τ_in ρ_b hkp_ne _ _ hbor _ heq _ _ =>
-    intro hkp_nn _ hwt
-    have href : Ty.eqRefRegions τ_sv τ_in = Bool.true := by
-      cases hwt with
-      | base hwb =>
-        cases hwb with
-        | symbolic hnb _ _ _ => simp [Ty.hasBorrows] at hnb
-        | «mut» _ hnb _ _ _ => simp [hbor] at hnb
-        | mutKeyPres _ _ _ _ _ _ _ hr _ _ _ => exact hr
-      | mutNested _ hbm hfm _ _ =>
-        exfalso; apply hkp_ne
-        cases hallow : allowAny
-        · exact hkp_nn.1 hallow (by simp [Ty.hasNestedMut, hbm, hfm])
-        · exact hkp_nn.2 hallow
-    refine ⟨fun p hp => ?_, fun σ => ?_⟩
-    · split at hp
-      · simp only [List.mem_singleton] at hp; subst hp
-        exact .inr ⟨ℓ, σ_old, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy], heq, href⟩
-      · cases hp
-    · split <;> simp [AbsProj.isProjBorrows]
-  | @symProj σ τ_sv τ _ _ =>
-    intro _ _ _
+    have ⟨h0, h1⟩ := projInput_noMut_info_nl hnsum.2 h₁
+    exact ⟨h0, h1⟩
+  | @symProj σ τ_sv τ _ _ _ =>
+    intro _ _
     refine ⟨fun p hp => ?_, fun σ' => ?_⟩
     · simp only [List.mem_singleton] at hp; subst hp
-      exact .inl ⟨σ, τ, rfl, by simp [valCountSymB]⟩
+      exact ⟨σ, τ, rfl, by simp [valCountSymB]⟩
     · simp only [List.countP_cons, List.countP_nil, AbsProj.isProjBorrows, AbsProj.symId,
         Bool.true_and, valCountSymB]
       by_cases he : σ = σ' <;> simp [he]
 
 private theorem projInputNested_projs_info_nl {Ω : State} {regions : List RegionVar} {r : RegionVar}
-    {kp : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
+    {allowAny : Bool} {v : Val} {τ : Ty}
     {dir nest : List Val} {projs pipe : List AbsProj}
-    (hkp_nn : (allowAny = Bool.false → τ.hasNestedMut = Bool.true → kp = []) ∧
-      (allowAny = Bool.true → kp = []))
     (hnsum : τ.noNestedMutInSum = Bool.true)
-    (hwt : WellTypedArgNested Ω regions kp allowAny v τ)
-    (h : ProjInputNested r kp allowAny v τ dir nest projs pipe) :
+    (hwt : WellTypedArgNested Ω regions allowAny v τ)
+    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
     (∀ (p : AbsProj), p ∈ projs →
-      (∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∨
-      (∃ ℓ σ τ_in, p = AbsProj.keyPres ℓ σ τ_in ∧ ∃ τ_sv,
-        valContainsSymBWithTy v σ τ_sv = Bool.true ∧ EqUpToRegions τ_sv τ_in ∧
-        Ty.eqRefRegions τ_sv τ_in = Bool.true)) ∧
+      ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ valCountSymB σ v) ∧
     (∀ σ, (projs.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ valCountSymB σ v) := by
-  revert hkp_nn hnsum hwt
+  revert hnsum hwt
   induction h generalizing Ω with
-  | base hb => intro hkp_nn hnsum hwt; exact projInput_projs_info_nl hkp_nn hnsum hwt hb
+  | base hb => intro hnsum hwt; exact projInput_projs_info_nl hnsum hwt hb
   | pair h₀ h₁ ih₀ ih₁ =>
-    intro hkp_nn hnsum hwt
+    intro hnsum hwt
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum
     cases hwt with
     | base hb =>
@@ -3954,136 +3798,108 @@ private theorem projInputNested_projs_info_nl {Ω : State} {regions : List Regio
       | symbolic hnb _ _ _ =>
         have hnm := ty_hasBorrows_false_imp_hasMutBorrows_false_nl hnb
         simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hnm
-        have ⟨h0, h1⟩ := projInputNested_noMutOrKp_info_nl (.inl hnm.1) h₀
-        have ⟨h2, h3⟩ := projInputNested_noMutOrKp_info_nl (.inl hnm.2) h₁
+        have ⟨h0, h1⟩ := projInputNested_noMut_info_nl hnm.1 h₀
+        have ⟨h2, h3⟩ := projInputNested_noMut_info_nl hnm.2 h₁
         refine ⟨fun p hp => ?_, fun σ => ?_⟩
         · rcases List.mem_append.mp hp with hp₀ | hp₁
           · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp₀
-            exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+            exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
           · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp₁
-            exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+            exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
         · simp only [List.countP_append, valCountSymB]; have := h1 σ; have := h3 σ; omega
       | pair hw₀ hw₁ =>
-        have ⟨h0, h1⟩ := ih₀ ⟨fun hf ht => hkp_nn.1 hf (by simp [Ty.hasNestedMut, ht]), hkp_nn.2⟩ hnsum.1 (.base hw₀)
-        have ⟨h2, h3⟩ := ih₁ ⟨fun hf ht => hkp_nn.1 hf (by simp [Ty.hasNestedMut, ht]), hkp_nn.2⟩ hnsum.2 (.base hw₁)
+        have ⟨h0, h1⟩ := ih₀ hnsum.1 (.base hw₀)
+        have ⟨h2, h3⟩ := ih₁ hnsum.2 (.base hw₁)
         refine ⟨fun p hp => ?_, fun σ => ?_⟩
         · rcases List.mem_append.mp hp with hp₀ | hp₁
-          · rcases h0 p hp₀ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-            · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-            · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
-          · rcases h2 p hp₁ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-            · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-            · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
+          · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp₀
+            exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+          · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp₁
+            exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
         · simp only [List.countP_append, valCountSymB]; have := h1 σ; have := h3 σ; omega
     | pair hw₀ hw₁ =>
-      have ⟨h0, h1⟩ := ih₀ ⟨fun hf ht => hkp_nn.1 hf (by simp [Ty.hasNestedMut, ht]), hkp_nn.2⟩ hnsum.1 hw₀
-      have ⟨h2, h3⟩ := ih₁ ⟨fun hf ht => hkp_nn.1 hf (by simp [Ty.hasNestedMut, ht]), hkp_nn.2⟩ hnsum.2 hw₁
+      have ⟨h0, h1⟩ := ih₀ hnsum.1 hw₀
+      have ⟨h2, h3⟩ := ih₁ hnsum.2 hw₁
       refine ⟨fun p hp => ?_, fun σ => ?_⟩
       · rcases List.mem_append.mp hp with hp₀ | hp₁
-        · rcases h0 p hp₀ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-          · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-          · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
-        · rcases h2 p hp₁ with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-          · exact .inl ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
-          · exact .inr ⟨ℓ, σ, τ_in, rfl, τ_sv, by simp [valContainsSymBWithTy, hc], heq, href⟩
+        · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp₀
+          exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
+        · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp₁
+          exact ⟨σ, τ', rfl, by simp [valCountSymB]; omega⟩
       · simp only [List.countP_append, valCountSymB]; have := h1 σ; have := h3 σ; omega
   | sumLeft h₀ _ _ _ =>
-    intro _ hnsum _
+    intro hnsum _
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hnsum
-    have ⟨h0, h1⟩ := projInputNested_noMutOrKp_info_nl (.inl hnsum.1.2) h₀
-    exact ⟨fun p hp => .inl (h0 p hp), h1⟩
+    have ⟨h0, h1⟩ := projInputNested_noMut_info_nl hnsum.1.2 h₀
+    exact ⟨h0, h1⟩
   | sumRight h₁ _ _ _ =>
-    intro _ hnsum _
+    intro hnsum _
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hnsum
-    have ⟨h0, h1⟩ := projInputNested_noMutOrKp_info_nl (.inl hnsum.2) h₁
-    exact ⟨fun p hp => .inl (h0 p hp), h1⟩
+    have ⟨h0, h1⟩ := projInputNested_noMut_info_nl hnsum.2 h₁
+    exact ⟨h0, h1⟩
   | @mutNested allowAny' _ v_in ρ' τ_in _ _ _ _ hbor hflat _ _ ih =>
-    intro hkp_nn hnsum hwt
+    intro hnsum hwt
     have hns_in : τ_in.noNestedMutInSum = Bool.true := by
       simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum; exact hnsum.2
-    have hwt_in : WellTypedArgNested Ω regions kp Bool.true v_in τ_in := by
+    have hwt_in : WellTypedArgNested Ω regions Bool.true v_in τ_in := by
       cases hwt with
       | base hwb =>
         cases hwb with
         | symbolic hnb _ _ _ => simp [Ty.hasBorrows] at hnb
         | «mut» _ hnb _ _ _ => simp [hbor] at hnb
-        | mutKeyPres _ hkp_ne _ _ _ _ _ _ _ hnoInner _ =>
-          exfalso; apply hkp_ne
-          cases hallow : allowAny'
-          · exact hkp_nn.1 hallow (by simp [Ty.hasNestedMut, hbor, hflat])
-          · exact hkp_nn.2 hallow
       | mutNested _ _ _ _ hw_in => exact hw_in
-    have hkp_t : kp = [] := by
-      cases hallow : allowAny'
-      · exact hkp_nn.1 hallow (by simp [Ty.hasNestedMut, hbor, hflat])
-      · exact hkp_nn.2 hallow
-    have ⟨h0, h1⟩ := ih ⟨(fun hc => by cases hc), fun _ => hkp_t⟩ hns_in hwt_in
+    have ⟨h0, h1⟩ := ih hns_in hwt_in
     by_cases he : (r == ρ') = Bool.true
     · simp [he]
     · simp only [he, Bool.false_eq_true, ↓reduceIte]
       refine ⟨fun p hp => ?_, fun σ => ?_⟩
-      · rcases h0 p hp with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ', σ, τ_in', rfl, τ_sv, hc, heq, href⟩
-        · exact .inl ⟨σ, τ', rfl, by simpa [valCountSymB] using hc⟩
-        · exact .inr ⟨ℓ', σ, τ_in', rfl, τ_sv, by simpa [valContainsSymBWithTy] using hc, heq, href⟩
+      · obtain ⟨σ, τ', rfl, hc⟩ := h0 p hp
+        exact ⟨σ, τ', rfl, by simpa [valCountSymB] using hc⟩
       · simpa [valCountSymB] using h1 σ
-  | @symProjInner σ τ_sv τ _ _ =>
-    intro _ _ _
+  | @symProjInner σ τ_sv τ _ _ _ =>
+    intro _ _
     refine ⟨fun p hp => ?_, fun σ' => ?_⟩
     · simp only [List.mem_singleton] at hp; subst hp
-      exact .inl ⟨σ, τ, rfl, by simp [valCountSymB]⟩
+      exact ⟨σ, τ, rfl, by simp [valCountSymB]⟩
     · simp only [List.countP_cons, List.countP_nil, AbsProj.isProjBorrows, AbsProj.symId,
         Bool.true_and, valCountSymB]
       by_cases he : σ = σ' <;> simp [he]
 
 private theorem projInputsNested_symWFInfo_nl {Ω : State} {regions : List RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} {argVals : List Val} {paramTys : List Ty}
+    {argVals : List Val} {paramTys : List Ty}
     {A_in_dir A_in_nest : RegionVar → List Val} {A_in_projs P_in : RegionVar → List AbsProj}
-    (hkp_nn : ∀ (j : Nat) (τ : Ty), paramTys[j]? = some τ → τ.hasNestedMut = Bool.true →
-      keyPresRegionsFor paramKP (idx + j) = [])
     (hnsum : paramTys.all Ty.noNestedMutInSum = Bool.true)
-    (hwt : WellTypedArgsNested Ω regions paramKP idx argVals paramTys)
+    (hwt : WellTypedArgsNested Ω regions argVals paramTys)
     (hin : ∀ r ∈ regions,
-      ProjInputsNested r paramKP idx argVals paramTys (A_in_dir r) (A_in_nest r) (A_in_projs r) (P_in r)) :
+      ProjInputsNested r argVals paramTys (A_in_dir r) (A_in_nest r) (A_in_projs r) (P_in r)) :
     ProjInSymWFInfo argVals regions (fun r => A_in_dir r ++ A_in_nest r) A_in_projs := by
-  have aux : ∀ r idx' vs τs dir nest projs pipe,
-      (∀ (j : Nat) (τ : Ty), τs[j]? = some τ → τ.hasNestedMut = Bool.true →
-        keyPresRegionsFor paramKP (idx' + j) = []) →
+  have aux : ∀ r vs τs dir nest projs pipe,
       τs.all Ty.noNestedMutInSum = Bool.true →
-      WellTypedArgsNested Ω regions paramKP idx' vs τs →
-      ProjInputsNested r paramKP idx' vs τs dir nest projs pipe →
+      WellTypedArgsNested Ω regions vs τs →
+      ProjInputsNested r vs τs dir nest projs pipe →
       (∀ (p : AbsProj), p ∈ projs →
-        (∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ (vs.map (valCountSymB σ)).sum) ∨
-        (∃ ℓ σ τ_in, p = AbsProj.keyPres ℓ σ τ_in ∧ ∃ v ∈ vs, ∃ τ_sv,
-          valContainsSymBWithTy v σ τ_sv = Bool.true ∧ EqUpToRegions τ_sv τ_in ∧
-          Ty.eqRefRegions τ_sv τ_in = Bool.true)) ∧
+        ∃ σ τ', p = AbsProj.projBorrows σ τ' [r] ∧ 1 ≤ (vs.map (valCountSymB σ)).sum) ∧
       (∀ σ, (projs.countP fun (p : AbsProj) => p.isProjBorrows && (p.symId == σ)) ≤ (vs.map (valCountSymB σ)).sum) := by
-    intro r idx' vs τs dir nest projs pipe hkp' hns' hwt' h
+    intro r vs τs dir nest projs pipe hns' hwt' h
     induction h with
-    | nil _ => exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
+    | nil => exact ⟨(fun _ hp => by cases hp), fun _ => Nat.zero_le _⟩
     | cons hh _ ih =>
       cases hwt' with
       | cons hw_hd hw_tl =>
         simp only [List.all_cons, Bool.and_eq_true] at hns'
-        have hkp_hd := hkp' 0 _ rfl
-        simp only [Nat.add_zero] at hkp_hd
-        obtain ⟨h2, h3⟩ := projInputNested_projs_info_nl ⟨fun _ => hkp_hd, fun hc => by cases hc⟩
-          hns'.1 hw_hd hh
-        obtain ⟨h4, h5⟩ := ih (fun j τ hj ht => by
-          have h1 := hkp' (j + 1) τ (by simpa using hj) ht
-          simpa only [Nat.add_assoc, Nat.add_comm 1 j] using h1) hns'.2 hw_tl
+        obtain ⟨h2, h3⟩ := projInputNested_projs_info_nl hns'.1 hw_hd hh
+        obtain ⟨h4, h5⟩ := ih hns'.2 hw_tl
         refine ⟨fun p hp => ?_, fun σ => ?_⟩
         · rcases List.mem_append.mp hp with hp1 | hp2
-          · rcases h2 p hp1 with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, τ_sv, hc, heq, href⟩
-            · exact .inl ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
-            · exact .inr ⟨ℓ, σ, τ_in, rfl, _, .head _, τ_sv, hc, heq, href⟩
-          · rcases h4 p hp2 with ⟨σ, τ', rfl, hc⟩ | ⟨ℓ, σ, τ_in, rfl, v', hv', τ_sv, hc, heq, href⟩
-            · exact .inl ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
-            · exact .inr ⟨ℓ, σ, τ_in, rfl, v', .tail _ hv', τ_sv, hc, heq, href⟩
+          · obtain ⟨σ, τ', rfl, hc⟩ := h2 p hp1
+            exact ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
+          · obtain ⟨σ, τ', rfl, hc⟩ := h4 p hp2
+            exact ⟨σ, τ', rfl, by simp only [List.map_cons, List.sum_cons]; omega⟩
         · simp only [List.countP_append, List.map_cons, List.sum_cons]
           have := h3 σ; have := h5 σ; omega
   exact ⟨fun r hr => projInput_vals_noSym_nl (projInputsNested_vals_props_nl (hin r hr)).1,
-    fun r hr => (aux r idx argVals paramTys _ _ _ _ hkp_nn hnsum hwt (hin r hr)).1,
-    fun r hr => (aux r idx argVals paramTys _ _ _ _ hkp_nn hnsum hwt (hin r hr)).2⟩
+    fun r hr => (aux r argVals paramTys _ _ _ _ hnsum hwt (hin r hr)).1,
+    fun r hr => (aux r argVals paramTys _ _ _ _ hnsum hwt (hin r hr)).2⟩
 
 private structure ProjOutSymWFInfo (Ω : State) (v_out : Val)
     (A_out : RegionVar → List Val × List AbsProj) : Prop where
@@ -4509,9 +4325,9 @@ private theorem projOutputNested_containsSym_fresh_nl {Ω : State} {τ : Ty} {v_
       · rw [hw] at hcw; simp [Val.containsSym] at hcw
       · cases hw
 
-private theorem projInputNested_pending_only_nl {r : RegionVar} {kp : List RegionVar} {allowAny : Bool}
+private theorem projInputNested_pending_only_nl {r : RegionVar} {allowAny : Bool}
     {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputNested r kp allowAny v τ dir nest projs pipe) :
+    (h : ProjInputNested r allowAny v τ dir nest projs pipe) :
     ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true := by
   induction h with
   | base _ | symProjInner _ _ => intro _ hp; cases hp
@@ -4529,12 +4345,12 @@ private theorem projInputNested_pending_only_nl {r : RegionVar} {kp : List Regio
       · exact ih p htl
     · cases hp
 
-private theorem projInputsNested_pending_only_nl {r : RegionVar} {paramKP : List (Nat × List RegionVar)}
-    {idx : Nat} {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
-    (h : ProjInputsNested r paramKP idx vs τs dir nest projs pipe) :
+private theorem projInputsNested_pending_only_nl {r : RegionVar}
+    {vs : List Val} {τs : List Ty} {dir nest : List Val} {projs pipe : List AbsProj}
+    (h : ProjInputsNested r vs τs dir nest projs pipe) :
     ∀ p ∈ pipe, p.isPendingProjLoans = Bool.true := by
   induction h with
-  | nil _ => intro _ hp; cases hp
+  | nil => intro _ hp; cases hp
   | cons hh _ ih =>
     intro p hp; rcases List.mem_append.mp hp with hp0 | hp1
     · exact projInputNested_pending_only_nl hh p hp0
@@ -4563,29 +4379,11 @@ private theorem evalArgs_preserves_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n : St
     (hargs : EvalArgs m Ω₀ args argVals Ω_n) : StateProjWF Ω_n := by
   have hp := evalArgs_proj_props_nl hΩ₀.allUniqueAbs hΩ₀.uniqueSym hargs
   have habs := hp.1
-  have hsym_st : ∀ σ τ, StateSymBType Ω_n σ τ → StateSymBType Ω₀ σ τ := fun σ τ hst => by
-    rcases hst with hsb | ⟨B, hB, ℓ, hkp⟩
-    · exact .inl ((hp.2.2.2.2.2.1 σ τ).mp (.inl hsb))
-    · exact .inr ⟨B, habs ▸ hB, ℓ, hkp⟩
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  have hsym_st : ∀ σ τ, StateSymBType Ω_n σ τ → StateSymBType Ω₀ σ τ := fun σ τ hst =>
+    (hp.2.2.2.2.1 σ τ).mp (.inl hst)
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro A hA; rw [habs] at hA; exact hproj₀.inSlotNodup A hA
   · intro A hA; rw [habs] at hA; exact hproj₀.outSlotNodup A hA
-  · intro A hA ℓ σ τ hkp hmem
-    rw [habs] at hA
-    exact hproj₀.noKeyPresInValSymBs A hA ℓ σ τ hkp ((hp.2.2.2.1 σ).1 hmem)
-  · intro A hA ℓ σ τ hkp ⟨τ', hmem⟩
-    rw [habs] at hA
-    rcases (hp.2.2.2.2.1 σ τ').1 hmem with h0 | hno
-    · exact hproj₀.noKeyPresInValSyms A hA ℓ σ τ hkp ⟨τ', h0⟩
-    · exact hno A hA ℓ τ hkp
-  · intro A₁ hA₁ ℓ₁ σ τ₁ hkp₁ A₂ hA₂ ℓ₂ τ₂ hkp₂
-    rw [habs] at hA₁ hA₂; exact hproj₀.keyPresUnique A₁ hA₁ ℓ₁ σ τ₁ hkp₁ A₂ hA₂ ℓ₂ τ₂ hkp₂
-  · intro A₁ hA₁ ℓ₁ σ τ₁ hkp₁ A₂ hA₂ ℓ₂ τ₂ hkp₂
-    rw [habs] at hA₁ hA₂; exact hproj₀.keyPresUniqueAbs A₁ hA₁ ℓ₁ σ τ₁ hkp₁ A₂ hA₂ ℓ₂ τ₂ hkp₂
-  · intro A hA ℓ σ τ hkp ℓ' τ' hkp'
-    rw [habs] at hA; exact hproj₀.keyPresUniqueLoan A hA ℓ σ τ hkp ℓ' τ' hkp'
-  · intro A hA ℓ σ τ hkp
-    rw [habs] at hA ⊢; exact hproj₀.keyPresHasMoreProjLoans A hA ℓ σ τ hkp
   · intro A hA σ τ R hpb hmem
     rw [habs] at hA
     exact hproj₀.noProjBorrowsInValSymBs A hA σ τ R hpb ((hp.2.2.2.1 σ).1 hmem)
@@ -4597,58 +4395,6 @@ private theorem evalArgs_preserves_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n : St
     exact hproj₀.projLoansRefRegionMatch A hA σ τ (hsym_st σ τ hst) τ' R hpl
   · intro σ τ hst; exact hproj₀.noRefInRef σ τ (hsym_st σ τ hst)
   · intro σ; rw [habs]; exact hproj₀.projLoanRegionsNodup σ
-
-private theorem keyPresOk_props_nl {Ω : State} {inProjs : List AbsProj}
-    (hkpOk : InstSig.keyPresOk Ω inProjs = Bool.true)
-    {ℓ : Loan} {σ : SymId} {τ : Ty} (hm : AbsProj.keyPres ℓ σ τ ∈ inProjs) :
-    (∀ B ∈ Ω.abs, ∀ q ∈ B.projs, ∀ ℓ' τ', q ≠ AbsProj.keyPres ℓ' σ τ') ∧
-    ((inProjs.countP fun q => match q with | .keyPres _ s _ => s == σ | _ => Bool.false) ≤ 1) ∧
-    (¬ Ω.containsValsSym σ) ∧
-    (σ ∉ stateValSymBs Ω) ∧
-    (∀ τ', ¬ stateContainsAnySymWithTy Ω σ τ') ∧
-    ((Ω.abs.map fun B => B.projs.countP fun q => q.isProjBorrows && (q.symId == σ)).sum +
-      (inProjs.countP fun q => q.isProjBorrows && (q.symId == σ)) <
-     (Ω.abs.map fun B => B.projs.countP fun q => q.isProjLoans && (q.symId == σ)).sum) ∧
-    (¬ Ω.FreshSym σ) := by
-  have hall := List.all_eq_true.mp hkpOk (.keyPres ℓ σ τ) hm
-  simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq] at hall
-  rcases hall with ⟨⟨⟨⟨hno_kp, hle1⟩, henv⟩, habsv⟩, hlt⟩
-  have hno_kp' : ∀ B ∈ Ω.abs, ∀ q ∈ B.projs, ∀ ℓ' τ', q ≠ AbsProj.keyPres ℓ' σ τ' := by
-    intro B hB q hq ℓ' τ' heq
-    have := List.all_eq_true.mp (List.all_eq_true.mp hno_kp B hB) q hq
-    rw [heq] at this; simp at this
-  have hno_vals : ¬ Ω.containsValsSym σ := by
-    intro hcv; rcases hcv with ⟨id, v, hg, hcs⟩ | ⟨B, hB, hcs⟩
-    · have hmem : (id, v) ∈ Iris.Std.FiniteMap.toList (M := StateF) Ω.env :=
-        (Iris.Std.LawfulFiniteMap.toList_get (M := StateF) (m := Ω.env) (k := id) (v := v)).mpr hg
-      have hany : ((Iris.Std.FiniteMap.toList (M := StateF) Ω.env).any fun kv => kv.2.containsSym σ) = Bool.true :=
-        List.any_eq_true.mpr ⟨(id, v), hmem, hcs⟩
-      rw [hany] at henv; cases henv
-    · simp only [RegionAbs.containsValsSym] at hcs
-      have hany : (Ω.abs.any fun B => B.vals.any fun v => v.containsSym σ) = Bool.true :=
-        List.any_eq_true.mpr ⟨B, hB, hcs⟩
-      rw [hany] at habsv; cases habsv
-  have hno_sb : σ ∉ stateValSymBs Ω := fun hm_sb => by
-    rw [mem_stateValSymBs_iff] at hm_sb
-    apply hno_vals
-    rcases hm_sb with ⟨id, v, hg, hc⟩ | ⟨B, hB, v, hv, hc⟩
-    · exact .inl ⟨id, v, hg, valContainsSymB_imp_containsSym_nl hc⟩
-    · exact .inr ⟨B, hB, List.any_eq_true.mpr ⟨v, hv, valContainsSymB_imp_containsSym_nl hc⟩⟩
-  have hno_any : ∀ τ', ¬ stateContainsAnySymWithTy Ω σ τ' := fun τ' hst => by
-    apply hno_vals
-    rcases hst with ⟨id, v, hg, hc⟩ | ⟨B, hB, v, hv, hc⟩
-    · exact .inl ⟨id, v, hg, val_containsAnySymWithTy_imp_containsSym_nl hc⟩
-    · exact .inr ⟨B, hB, List.any_eq_true.mpr ⟨v, hv, val_containsAnySymWithTy_imp_containsSym_nl hc⟩⟩
-  have hnfr : ¬ Ω.FreshSym σ := fun hfr => by
-    have hpos : 0 < (Ω.abs.map fun B => B.projs.countP fun q => q.isProjLoans && (q.symId == σ)).sum := by omega
-    obtain ⟨n, hn, hpos_n⟩ := list_sum_pos_mem_nl hpos
-    obtain ⟨B, hB, rfl⟩ := List.mem_map.mp hn
-    obtain ⟨q, hq, hpred⟩ := List.countP_pos_iff.mp hpos_n
-    simp only [Bool.and_eq_true, beq_iff_eq] at hpred
-    cases q <;> simp only [AbsProj.isProjLoans, AbsProj.symId] at hpred <;> try cases hpred.1
-    rw [hpred.2] at hq
-    exact hfr (.inr ⟨B, hB, by simp only [RegionAbs.containsSym, RegionAbs.containsProjsSym, Bool.or_eq_true, List.any_eq_true]; exact .inr ⟨_, hq, by simp [AbsProj.containsSym]⟩⟩)
-  exact ⟨hno_kp', hle1, hno_vals, hno_sb, hno_any, hlt, hnfr⟩
 
 private theorem projPartitionOk_not_fresh_nl {Ω : State} {inProjs : List AbsProj}
     (hpart : InstSig.projPartitionOk Ω inProjs = Bool.true)
@@ -4861,13 +4607,10 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
     {regions : List RegionVar} {argVals : List Val} {As : List RegionAbs}
     {A_in_vals : RegionVar → List Val} {A_in_projs : RegionVar → List AbsProj}
     {A_out : RegionVar → List Val × List AbsProj} {v_out v_p : Val} {h : Hole} {u : Unnamed}
-    (hproj₀ : StateProjWF Ω₀) (hproj_n : StateProjWF Ω_n)
-    (heval_abs : Ω_n.abs = Ω₀.abs)
+    (hproj_n : StateProjWF Ω_n)
     (heval_sb : ∀ σ, (σ ∈ stateValSymBs Ω_n → σ ∈ stateValSymBs Ω₀) ∧
       (∀ v ∈ argVals, σ ∈ valAllSymBs v → σ ∈ stateValSymBs Ω₀ ∧ σ ∉ stateValSymBs Ω_n) ∧
       (argVals.map (valCountSymB σ)).sum ≤ 1)
-    (heval_symB : ∀ σ τ, (stateContainsSymBWithTy Ω_n σ τ ∨
-      ∃ v ∈ argVals, valContainsSymBWithTy v σ τ = Bool.true) ↔ stateContainsSymBWithTy Ω₀ σ τ)
     (hndReg : regions.Nodup)
     (habs : Ω_abs = Ω_n.pushAbsList As)
     (hnotAbs : h.insideAbs = Bool.false)
@@ -4880,15 +4623,12 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
     (hout_sym : (∀ σ, v_out.containsSym σ = Bool.true → Ω_n.FreshSym σ) ∧
       (∀ r w σ, w ∈ (A_out r).1 → w.containsSym σ = Bool.true → Ω_n.FreshSym σ))
     (hpart : InstSig.projPartitionOk Ω_n (regions.flatMap A_in_projs) = Bool.true)
-    (hkpOk : InstSig.keyPresOk Ω_n (regions.flatMap A_in_projs) = Bool.true)
     (hAs_shape : ∀ A ∈ As,
-      (A.vals = [] ∧ ∀ p ∈ A.projs, p.isProjLoans = Bool.false ∧ p.isProjBorrows = Bool.false ∧
-        ∀ ℓ σ τ, p ≠ .keyPres ℓ σ τ) ∨
+      (A.vals = [] ∧ ∀ p ∈ A.projs, p.isProjLoans = Bool.false ∧ p.isProjBorrows = Bool.false) ∨
       (∃ r ∈ regions, A.vals = A_in_vals r ++ (A_out r).1 ∧ A.projs = A_in_projs r ++ (A_out r).2 ∧
         A.regions = [r]))
     (hAs_count : ∀ (p : AbsProj → Bool),
-      (∀ q, q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false ∧ (∀ ℓ σ τ, q ≠ .keyPres ℓ σ τ) →
-        p q = Bool.false) →
+      (∀ q, q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false → p q = Bool.false) →
       (As.map fun A => A.projs.countP p).sum =
         (regions.map fun r => (A_in_projs r ++ (A_out r).2).countP p).sum)
     (hAs_projLoans_regions : ∀ σ,
@@ -4897,7 +4637,7 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
         (regions.flatMap fun r => (((A_out r).2).filter fun p => p.isProjLoans && (p.symId == σ)).flatMap AbsProj.regions)) :
     StateProjWF (Ω'.set (.unnamed u) v_p) := by
   let Ω_fin := Ω'.set (.unnamed u) v_p
-  obtain ⟨habs_fin, hfin_sb, hfin_any, hfin_symB, _⟩ :=
+  obtain ⟨habs_fin, hfin_sb, _, hfin_symB, _⟩ :=
     state_set_update_sym_props_nl hall_fin habs hnotAbs hlook hupd
   have has_val_noSym : ∀ A ∈ As, ∀ w ∈ A.vals, ∀ σ τ,
       (valContainsSymBWithTy w σ τ = Bool.true → Ω_n.FreshSym σ) ∧
@@ -4918,50 +4658,21 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
           fun h => hout_sym.2 r w σ hw_out (valContainsSymB_imp_containsSym_nl h),
           fun h => hout_sym.2 r w σ hw_out h⟩
   have hmem_inProjs : ∀ {A : RegionAbs} {p : AbsProj}, A ∈ As → p ∈ A.projs →
-      (p.isProjBorrows = Bool.true ∨ ∃ ℓ σ τ, p = .keyPres ℓ σ τ) →
+      p.isProjBorrows = Bool.true →
       ∃ r ∈ regions, p ∈ A_in_projs r ∧ p ∈ regions.flatMap A_in_projs := by
-    intro A p hA hp hkind
+    intro A p hA hp hpb
     rcases hAs_shape A hA with ⟨_, hp_no⟩ | ⟨r, hr, _, hprojs, _⟩
-    · obtain ⟨_, hnB, hnK⟩ := hp_no p hp
-      rcases hkind with hpb | ⟨ℓ, σ, τ, rfl⟩
-      · rw [hnB] at hpb; cases hpb
-      · exact False.elim (hnK ℓ σ τ rfl)
+    · rw [(hp_no p hp).2] at hpb; cases hpb
     · rw [hprojs] at hp
       rcases List.mem_append.mp hp with hp_in | hp_out
       · exact ⟨r, hr, hp_in, List.mem_flatMap.mpr ⟨r, hr, hp_in⟩⟩
       · obtain ⟨σ', τ', rfl, _⟩ := hout.projsSpec r p hp_out
-        rcases hkind with hpb | ⟨ℓ, σ, τ, hc⟩
-        · cases hpb
-        · cases hc
-  have hnodup_As_id : (As.map RegionAbs.absId).Nodup := by
-    have hall : (Ω_n.abs.map RegionAbs.absId ++ As.map RegionAbs.absId).Nodup := by
-      have hf' : (Ω_fin.abs.map RegionAbs.absId).Nodup := hall_fin
-      rwa [habs_fin, List.map_append] at hf'
-    exact (List.nodup_append.mp hall).2.1
-  have hkp_sum_As : ∀ σ, (As.map fun A => A.projs.countP
-      (fun q => match q with | .keyPres _ s _ => s == σ | _ => Bool.false)).sum =
-      (regions.flatMap A_in_projs).countP
-        (fun q => match q with | .keyPres _ s _ => s == σ | _ => Bool.false) := by
-    intro σ
-    let p : AbsProj → Bool := fun q => match q with | .keyPres _ s _ => s == σ | _ => Bool.false
-    have heq1 := hAs_count p fun q ⟨_, _, hnK⟩ => by
-      cases q with
-      | keyPres ℓ' σ' τ' => exact False.elim (hnK ℓ' σ' τ' rfl)
-      | _ => rfl
-    rw [heq1]
-    have h_out0 : ∀ r, ((A_out r).2.countP p) = 0 := fun r => by
-      rw [List.countP_eq_zero]
-      intro q hq hq_p
-      obtain ⟨_, _, rfl, _⟩ := hout.projsSpec r q hq
-      simp [p] at hq_p
-    rw [← list_sum_map_countP_eq_countP_flatMap_nl A_in_projs p regions]
-    congr 1; apply List.map_congr_left
-    intro r _; simp only [List.countP_append, h_out0 r, Nat.add_zero]
+        cases hpb
   have hpb_sum_As : ∀ σ, (As.map fun A => A.projs.countP fun q => q.isProjBorrows && (q.symId == σ)).sum =
       (regions.flatMap A_in_projs).countP fun q => q.isProjBorrows && (q.symId == σ) := by
     intro σ
     let p : AbsProj → Bool := fun q => q.isProjBorrows && (q.symId == σ)
-    have heq1 := hAs_count p fun q ⟨_, hnB, _⟩ => by simp [p, hnB]
+    have heq1 := hAs_count p fun q ⟨_, hnB⟩ => by simp [p, hnB]
     rw [heq1]
     have h_out0 : ∀ r, ((A_out r).2.countP p) = 0 := fun r => by
       rw [List.countP_eq_zero]
@@ -4971,23 +4682,7 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
     rw [← list_sum_map_countP_eq_countP_flatMap_nl A_in_projs p regions]
     congr 1; apply List.map_congr_left
     intro r _; simp only [List.countP_append, h_out0 r, Nat.add_zero]
-  have hno_kp_fin_symB : ∀ A ∈ Ω_fin.abs, ∀ ℓ σ τ, AbsProj.keyPres ℓ σ τ ∈ A.projs →
-      σ ∉ stateValSymBs Ω_fin := by
-    intro A hA ℓ σ τ hkp hm_sb
-    rw [habs_fin] at hA
-    rcases List.mem_append.mp hA with hΩ | hAs
-    · have hnfr : ¬ Ω_n.FreshSym σ := state_not_freshSym_of_proj_nl hΩ hkp (by simp [AbsProj.containsSym])
-      rcases hfin_sb σ hm_sb with h_n | h_vo | ⟨B, hB, w, hw, hcw⟩
-      · exact hproj_n.noKeyPresInValSymBs A hΩ ℓ σ τ hkp h_n
-      · exact hnfr (hout_sym.1 σ (valContainsSymB_imp_containsSym_nl (mem_valAllSymBs_iff.mp h_vo)))
-      · exact hnfr ((has_val_noSym B hB w hw σ .bool).2.2.1 hcw)
-    · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hAs hkp (.inr ⟨ℓ, σ, τ, rfl⟩)
-      obtain ⟨_, _, _, hno_sb, _, _, hnfr⟩ := keyPresOk_props_nl hkpOk hinP
-      rcases hfin_sb σ hm_sb with h_n | h_vo | ⟨B, hB, w, hw, hcw⟩
-      · exact hno_sb h_n
-      · exact hnfr (hout_sym.1 σ (valContainsSymB_imp_containsSym_nl (mem_valAllSymBs_iff.mp h_vo)))
-      · exact hnfr ((has_val_noSym B hB w hw σ .bool).2.2.1 hcw)
-  refine ⟨?_, ?_, hno_kp_fin_symB, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_, ?_⟩
   · -- 1. inSlotNodup
     intro A hA
     rw [habs_fin] at hA
@@ -5019,15 +4714,15 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
         rcases hAs_shape A hAs with ⟨_, hp_no⟩ | ⟨r, _, _, hprojs, _⟩
         · have hnil : A.projLoansData = [] := by
             unfold RegionAbs.projLoansData; rw [List.filterMap_eq_nil_iff]
-            intro q hq; obtain ⟨hnL, _, _⟩ := hp_no q hq
+            intro q hq; obtain ⟨hnL, _⟩ := hp_no q hq
             cases q <;> simp [AbsProj.isProjLoans] at hnL <;> simp [AbsProj.projLoansSlotData?]
           rw [hnil]; exact .nil
         · have hle1 : ∀ σ, (A.projs.countP fun q => q.isProjLoans && (q.symId == σ)) ≤ 1 := fun σ => by
             rw [hprojs, List.countP_append]
             have h0 : ((A_in_projs r).countP fun q => q.isProjLoans && (q.symId == σ)) = 0 := by
               rw [List.countP_eq_zero]; intro q hq hqp
-              rcases hin.projs_cases r ‹_› q hq with ⟨_, _, rfl, _⟩ | ⟨_, _, _, rfl, _⟩ <;>
-                simp [AbsProj.isProjLoans] at hqp
+              obtain ⟨_, _, rfl, _⟩ := hin.projs_cases r ‹_› q hq
+              simp [AbsProj.isProjLoans] at hqp
             rw [h0, Nat.zero_add]; exact hout.projsAtMostOne r σ
           unfold RegionAbs.projLoansData
           let xs : List AbsProj := A.projs.filter fun q => q.projLoansSlotData?.isSome
@@ -5123,7 +4818,7 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
         rcases hAs_shape A hAs with ⟨_, hp_no⟩ | ⟨r, hr, _, hprojs, _⟩
         · have hnil : A.projBorrowsData = [] := by
             unfold RegionAbs.projBorrowsData; rw [List.filterMap_eq_nil_iff]
-            intro q hq; obtain ⟨_, hnB, _⟩ := hp_no q hq
+            intro q hq; obtain ⟨_, hnB⟩ := hp_no q hq
             cases q <;> simp [AbsProj.isProjBorrows] at hnB <;> simp [AbsProj.projBorrowsSlotData?]
           rw [hnil]; exact .nil
         · have hle1 : ∀ σ, (A.projs.countP fun q => q.isProjBorrows && (q.symId == σ)) ≤ 1 := fun σ => by
@@ -5197,85 +4892,7 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
         obtain ⟨q, _, hq⟩ := List.mem_filterMap.mp hx₂
         cases q <;> simp [AbsProj.projBorrowsSlotData?] at hq
         obtain ⟨_, _, h2⟩ := hq; rw [← h1] at h2; cases h2⟩
-  · -- 4. noKeyPresInValSyms
-    intro A hA ℓ σ τ hkp ⟨τ', hmem⟩
-    rw [habs_fin] at hA
-    rcases List.mem_append.mp hA with hΩ | hAs
-    · have hnfr : ¬ Ω_n.FreshSym σ := state_not_freshSym_of_proj_nl hΩ hkp (by simp [AbsProj.containsSym])
-      rcases hfin_any σ τ' hmem with h_n | h_vo | ⟨B, hB, w, hw, hcw⟩
-      · exact hproj_n.noKeyPresInValSyms A hΩ ℓ σ τ hkp ⟨τ', h_n⟩
-      · exact hnfr (hout_sym.1 σ (val_containsAnySymWithTy_imp_containsSym_nl h_vo))
-      · exact hnfr ((has_val_noSym B hB w hw σ τ').2.1 hcw)
-    · obtain ⟨r, _, _, hinP⟩ := hmem_inProjs hAs hkp (.inr ⟨ℓ, σ, τ, rfl⟩)
-      obtain ⟨_, _, _, _, hno_any, _, hnfr⟩ := keyPresOk_props_nl hkpOk hinP
-      rcases hfin_any σ τ' hmem with h_n | h_vo | ⟨B, hB, w, hw, hcw⟩
-      · exact hno_any τ' h_n
-      · exact hnfr (hout_sym.1 σ (val_containsAnySymWithTy_imp_containsSym_nl h_vo))
-      · exact hnfr ((has_val_noSym B hB w hw σ τ').2.1 hcw)
-  · -- 5. keyPresUnique
-    intro A₁ hA₁ ℓ₁ σ τ₁ hkp₁ A₂ hA₂ ℓ₂ τ₂ hkp₂
-    rw [habs_fin] at hA₁ hA₂
-    rcases List.mem_append.mp hA₁ with hΩ₁ | hAs₁ <;> rcases List.mem_append.mp hA₂ with hΩ₂ | hAs₂
-    · exact hproj_n.keyPresUnique A₁ hΩ₁ ℓ₁ σ τ₁ hkp₁ A₂ hΩ₂ ℓ₂ τ₂ hkp₂
-    · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hAs₂ hkp₂ (.inr ⟨ℓ₂, σ, τ₂, rfl⟩)
-      exact False.elim ((keyPresOk_props_nl hkpOk hinP).1 A₁ hΩ₁ (.keyPres ℓ₁ σ τ₁) hkp₁ ℓ₁ τ₁ rfl)
-    · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hAs₁ hkp₁ (.inr ⟨ℓ₁, σ, τ₁, rfl⟩)
-      exact False.elim ((keyPresOk_props_nl hkpOk hinP).1 A₂ hΩ₂ (.keyPres ℓ₂ σ τ₂) hkp₂ ℓ₂ τ₂ rfl)
-    · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hAs₁ hkp₁ (.inr ⟨ℓ₁, σ, τ₁, rfl⟩)
-      have hle1 := (keyPresOk_props_nl hkpOk hinP).2.1
-      rw [← hkp_sum_As σ] at hle1
-      have ⟨_, hq⟩ := absList_countP_sum_le_one_eq_nl _ hnodup_As_id hle1 hAs₁ hAs₂ hkp₁ hkp₂
-        (by simp) (by simp)
-      cases hq; rfl
-  · -- 6. keyPresUniqueAbs
-    intro A₁ hA₁ ℓ₁ σ τ₁ hkp₁ A₂ hA₂ ℓ₂ τ₂ hkp₂
-    rw [habs_fin] at hA₁ hA₂
-    rcases List.mem_append.mp hA₁ with hΩ₁ | hAs₁ <;> rcases List.mem_append.mp hA₂ with hΩ₂ | hAs₂
-    · exact hproj_n.keyPresUniqueAbs A₁ hΩ₁ ℓ₁ σ τ₁ hkp₁ A₂ hΩ₂ ℓ₂ τ₂ hkp₂
-    · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hAs₂ hkp₂ (.inr ⟨ℓ₂, σ, τ₂, rfl⟩)
-      exact False.elim ((keyPresOk_props_nl hkpOk hinP).1 A₁ hΩ₁ (.keyPres ℓ₁ σ τ₁) hkp₁ ℓ₁ τ₁ rfl)
-    · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hAs₁ hkp₁ (.inr ⟨ℓ₁, σ, τ₁, rfl⟩)
-      exact False.elim ((keyPresOk_props_nl hkpOk hinP).1 A₂ hΩ₂ (.keyPres ℓ₂ σ τ₂) hkp₂ ℓ₂ τ₂ rfl)
-    · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hAs₁ hkp₁ (.inr ⟨ℓ₁, σ, τ₁, rfl⟩)
-      have hle1 := (keyPresOk_props_nl hkpOk hinP).2.1
-      rw [← hkp_sum_As σ] at hle1
-      exact (absList_countP_sum_le_one_eq_nl _ hnodup_As_id hle1 hAs₁ hAs₂ hkp₁ hkp₂ (by simp) (by simp)).1
-  · -- 7. keyPresUniqueLoan
-    intro A hA ℓ σ τ hkp ℓ' τ' hkp'
-    rw [habs_fin] at hA
-    rcases List.mem_append.mp hA with hΩ | hAs
-    · exact hproj_n.keyPresUniqueLoan A hΩ ℓ σ τ hkp ℓ' τ' hkp'
-    · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hAs hkp (.inr ⟨ℓ, σ, τ, rfl⟩)
-      have hle1 := (keyPresOk_props_nl hkpOk hinP).2.1
-      rw [← hkp_sum_As σ] at hle1
-      have ⟨_, hq⟩ := absList_countP_sum_le_one_eq_nl _ hnodup_As_id hle1 hAs hAs hkp hkp' (by simp) (by simp)
-      cases hq; rfl
-  · -- 8. keyPresHasMoreProjLoans
-    intro A hA ℓ σ τ hkp
-    rw [habs_fin] at hA ⊢
-    simp only [List.map_append, List.sum_append, hpb_sum_As σ]
-    have hle_loans : (Ω_n.abs.map fun B => B.projs.countP fun p => p.isProjLoans && (p.symId == σ)).sum ≤
-        (Ω_n.abs.map fun B => B.projs.countP fun p => p.isProjLoans && (p.symId == σ)).sum +
-        (As.map fun B => B.projs.countP fun p => p.isProjLoans && (p.symId == σ)).sum :=
-      Nat.le_add_right _ _
-    rcases List.mem_append.mp hA with hΩ | hAs
-    · have h0_in : ((regions.flatMap A_in_projs).countP fun p => p.isProjBorrows && (p.symId == σ)) = 0 := by
-        rw [List.countP_eq_zero]; intro q hq hqp
-        obtain ⟨r, hr, hq_in⟩ := List.mem_flatMap.mp hq
-        rcases hin.projs_cases r hr q hq_in with ⟨σ', τ', rfl, hpos⟩ | ⟨_, _, _, rfl, _⟩
-        · simp only [AbsProj.isProjBorrows, AbsProj.symId, Bool.true_and, beq_iff_eq] at hqp
-          subst hqp
-          obtain ⟨v, hv, hpos_v⟩ := list_sum_pos_mem_nl hpos
-          obtain ⟨v', hv', rfl⟩ := List.mem_map.mp hv
-          have hmem_sb := ((heval_sb σ').2.1 v' hv' (valCountSymB_pos_iff_mem_valAllSymBs_nl.mp hpos_v)).1
-          exact hproj₀.noKeyPresInValSymBs A (heval_abs ▸ hΩ) ℓ σ' τ hkp hmem_sb
-        · simp [AbsProj.isProjBorrows] at hqp
-      rw [h0_in, Nat.add_zero]
-      exact Nat.lt_of_lt_of_le (hproj_n.keyPresHasMoreProjLoans A hΩ ℓ σ τ hkp) hle_loans
-    · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hAs hkp (.inr ⟨ℓ, σ, τ, rfl⟩)
-      have hlt := (keyPresOk_props_nl hkpOk hinP).2.2.2.2.2.1
-      exact Nat.lt_of_lt_of_le hlt hle_loans
-  · -- 9. noProjBorrowsInValSymBs
+  · -- 3. noProjBorrowsInValSymBs
     intro A hA σ τ R hpb hm_sb
     rw [habs_fin] at hA
     rcases List.mem_append.mp hA with hΩ | hAs
@@ -5284,36 +4901,25 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
       · exact hproj_n.noProjBorrowsInValSymBs A hΩ σ τ R hpb h_n
       · exact hnfr (hout_sym.1 σ (valContainsSymB_imp_containsSym_nl (mem_valAllSymBs_iff.mp h_vo)))
       · exact hnfr ((has_val_noSym B hB w hw σ .bool).2.2.1 hcw)
-    · obtain ⟨r, hr, hpb_in, hinP⟩ := hmem_inProjs hAs hpb (.inl rfl)
+    · obtain ⟨r, hr, hpb_in, hinP⟩ := hmem_inProjs hAs hpb rfl
       have hnfr : ¬ Ω_n.FreshSym σ := projPartitionOk_not_fresh_nl hpart hinP
       have hnsb_n : σ ∉ stateValSymBs Ω_n := by
-        rcases hin.projs_cases r hr (.projBorrows σ τ R) hpb_in with ⟨σ', τ', heq, hpos⟩ | ⟨_, _, _, hc, _⟩
-        · cases heq
-          obtain ⟨v, hv, hpos_v⟩ := list_sum_pos_mem_nl hpos
-          obtain ⟨v', hv', rfl⟩ := List.mem_map.mp hv
-          exact ((heval_sb σ).2.1 v' hv' (valCountSymB_pos_iff_mem_valAllSymBs_nl.mp hpos_v)).2
-        · cases hc
+        obtain ⟨σ', τ', heq, hpos⟩ := hin.projs_cases r hr (.projBorrows σ τ R) hpb_in
+        cases heq
+        obtain ⟨v, hv, hpos_v⟩ := list_sum_pos_mem_nl hpos
+        obtain ⟨v', hv', rfl⟩ := List.mem_map.mp hv
+        exact ((heval_sb σ).2.1 v' hv' (valCountSymB_pos_iff_mem_valAllSymBs_nl.mp hpos_v)).2
       rcases hfin_sb σ hm_sb with h_n | h_vo | ⟨B, hB, w, hw, hcw⟩
       · exact hnsb_n h_n
       · exact hnfr (hout_sym.1 σ (valContainsSymB_imp_containsSym_nl (mem_valAllSymBs_iff.mp h_vo)))
       · exact hnfr ((has_val_noSym B hB w hw σ .bool).2.2.1 hcw)
-  · -- 10. projLoansEqUpToRegions
+  · -- 4. projLoansEqUpToRegions
     intro A hA σ τ hst τ' R hpl
     rw [habs_fin] at hA
-    have hst_cases : (∃ B ∈ Ω_n.abs, ∃ ℓ, .keyPres ℓ σ τ ∈ B.projs) ∨
-        stateContainsSymBWithTy Ω_n σ τ ∨
-        (∃ B ∈ As, ∃ ℓ, .keyPres ℓ σ τ ∈ B.projs) ∨
+    have hst_cases : stateContainsSymBWithTy Ω_n σ τ ∨
         valContainsSymBWithTy v_out σ τ = Bool.true ∨
-        (∃ B ∈ As, ∃ w ∈ B.vals, valContainsSymBWithTy w σ τ = Bool.true) := by
-      rcases hst with hsb | ⟨B, hB, ℓ, hkp⟩
-      · rcases hfin_symB σ τ hsb with h_n | h_vo | h_as
-        · exact .inr (.inl h_n)
-        · exact .inr (.inr (.inr (.inl h_vo)))
-        · exact .inr (.inr (.inr (.inr h_as)))
-      · rw [habs_fin] at hB
-        rcases List.mem_append.mp hB with hΩ | hAs
-        · exact .inl ⟨B, hΩ, ℓ, hkp⟩
-        · exact .inr (.inr (.inl ⟨B, hAs, ℓ, hkp⟩))
+        (∃ B ∈ As, ∃ w ∈ B.vals, valContainsSymBWithTy w σ τ = Bool.true) :=
+      hfin_symB σ τ hst
     have hpl_cases : (A ∈ Ω_n.abs) ∨ (∃ r ∈ regions, .projLoans σ τ' R ∈ (A_out r).2) := by
       rcases List.mem_append.mp hA with hΩ | hAs
       · exact .inl hΩ
@@ -5322,28 +4928,18 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
         · rw [hprojs] at hpl
           rcases List.mem_append.mp hpl with h_in | h_out
           · exfalso
-            rcases hin.projs_cases r hr _ h_in with ⟨_, _, hc, _⟩ | ⟨_, _, _, hc, _⟩ <;> cases hc
+            obtain ⟨_, _, hc, _⟩ := hin.projs_cases r hr _ h_in; cases hc
           · exact .inr ⟨r, hr, h_out⟩
     rcases hpl_cases with hA_n | ⟨r, _, hpl_out⟩
     · have hnfr : ¬ Ω_n.FreshSym σ := state_not_freshSym_of_proj_nl hA_n hpl (by simp [AbsProj.containsSym])
-      rcases hst_cases with ⟨B, hB, ℓ, hkp⟩ | hsb_n | ⟨B, hB, ℓ, hkp⟩ | hvo | ⟨B, hB, w, hw, hcw⟩
-      · exact hproj_n.projLoansEqUpToRegions A hA_n σ τ (.inr ⟨B, hB, ℓ, hkp⟩) τ' R hpl
-      · exact hproj_n.projLoansEqUpToRegions A hA_n σ τ (.inl hsb_n) τ' R hpl
-      · obtain ⟨r', hr', hm_in, _⟩ := hmem_inProjs hB hkp (.inr ⟨ℓ, σ, τ, rfl⟩)
-        rcases hin.projs_cases r' hr' _ hm_in with ⟨_, _, hc, _⟩ | ⟨_, _, _, heq_kp, v, hv, τ_sv, hcv, heq, _⟩
-        · cases hc
-        · cases heq_kp
-          have hst₀ : StateSymBType Ω₀ σ τ_sv := .inl ((heval_symB σ τ_sv).mp (.inr ⟨v, hv, hcv⟩))
-          exact (hproj₀.projLoansEqUpToRegions A (heval_abs ▸ hA_n) σ τ_sv hst₀ τ' R hpl).trans heq
+      rcases hst_cases with hsb_n | hvo | ⟨B, hB, w, hw, hcw⟩
+      · exact hproj_n.projLoansEqUpToRegions A hA_n σ τ hsb_n τ' R hpl
       · exact False.elim (hnfr (hout_sym.1 σ (valContainsSymBWithTy_imp_containsSym_nl hvo)))
       · exact False.elim (hnfr ((has_val_noSym B hB w hw σ τ).1 hcw))
     · obtain ⟨σ', τ'', heq_pl, hfr, _, hmatch⟩ := hout.projsSpec r (.projLoans σ τ' R) hpl_out
       cases heq_pl
-      rcases hst_cases with ⟨B, hB, ℓ, hkp⟩ | hsb_n | ⟨B, hB, ℓ, hkp⟩ | hvo | ⟨B, hB, w, hw, hcw⟩
-      · exact False.elim (state_not_freshSym_of_proj_nl hB hkp (by simp [AbsProj.containsSym]) hfr)
+      rcases hst_cases with hsb_n | hvo | ⟨B, hB, w, hw, hcw⟩
       · exact False.elim (state_not_freshSym_of_symB_nl hsb_n hfr)
-      · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hB hkp (.inr ⟨ℓ, σ, τ, rfl⟩)
-        exact False.elim ((keyPresOk_props_nl hkpOk hinP).2.2.2.2.2.2 hfr)
       · exact (hmatch τ hvo).1
       · rcases hAs_shape B hB with ⟨hvnil, _⟩ | ⟨r_b, hr_b, hvals_b, _⟩
         · rw [hvnil] at hw; cases hw
@@ -5351,23 +4947,13 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
           rcases List.mem_append.mp hw with hw_in | hw_out
           · have := (hin.vals_noSym r_b hr_b w hw_in σ τ).1; rw [this] at hcw; cases hcw
           · exact False.elim ((hout.absValFresh r_b w σ τ hw_out hcw).2.2 τ |>.2 r _ hpl_out rfl)
-  · -- 11. projLoansRefRegionMatch
+  · -- 5. projLoansRefRegionMatch
     intro A hA σ τ hst τ' R hpl
     rw [habs_fin] at hA
-    have hst_cases : (∃ B ∈ Ω_n.abs, ∃ ℓ, .keyPres ℓ σ τ ∈ B.projs) ∨
-        stateContainsSymBWithTy Ω_n σ τ ∨
-        (∃ B ∈ As, ∃ ℓ, .keyPres ℓ σ τ ∈ B.projs) ∨
+    have hst_cases : stateContainsSymBWithTy Ω_n σ τ ∨
         valContainsSymBWithTy v_out σ τ = Bool.true ∨
-        (∃ B ∈ As, ∃ w ∈ B.vals, valContainsSymBWithTy w σ τ = Bool.true) := by
-      rcases hst with hsb | ⟨B, hB, ℓ, hkp⟩
-      · rcases hfin_symB σ τ hsb with h_n | h_vo | h_as
-        · exact .inr (.inl h_n)
-        · exact .inr (.inr (.inr (.inl h_vo)))
-        · exact .inr (.inr (.inr (.inr h_as)))
-      · rw [habs_fin] at hB
-        rcases List.mem_append.mp hB with hΩ | hAs
-        · exact .inl ⟨B, hΩ, ℓ, hkp⟩
-        · exact .inr (.inr (.inl ⟨B, hAs, ℓ, hkp⟩))
+        (∃ B ∈ As, ∃ w ∈ B.vals, valContainsSymBWithTy w σ τ = Bool.true) :=
+      hfin_symB σ τ hst
     have hpl_cases : (A ∈ Ω_n.abs) ∨ (∃ r ∈ regions, .projLoans σ τ' R ∈ (A_out r).2) := by
       rcases List.mem_append.mp hA with hΩ | hAs
       · exact .inl hΩ
@@ -5376,29 +4962,18 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
         · rw [hprojs] at hpl
           rcases List.mem_append.mp hpl with h_in | h_out
           · exfalso
-            rcases hin.projs_cases r hr _ h_in with ⟨_, _, hc, _⟩ | ⟨_, _, _, hc, _⟩ <;> cases hc
+            obtain ⟨_, _, hc, _⟩ := hin.projs_cases r hr _ h_in; cases hc
           · exact .inr ⟨r, hr, h_out⟩
     rcases hpl_cases with hA_n | ⟨r, _, hpl_out⟩
     · have hnfr : ¬ Ω_n.FreshSym σ := state_not_freshSym_of_proj_nl hA_n hpl (by simp [AbsProj.containsSym])
-      rcases hst_cases with ⟨B, hB, ℓ, hkp⟩ | hsb_n | ⟨B, hB, ℓ, hkp⟩ | hvo | ⟨B, hB, w, hw, hcw⟩
-      · exact hproj_n.projLoansRefRegionMatch A hA_n σ τ (.inr ⟨B, hB, ℓ, hkp⟩) τ' R hpl
-      · exact hproj_n.projLoansRefRegionMatch A hA_n σ τ (.inl hsb_n) τ' R hpl
-      · obtain ⟨r', hr', hm_in, _⟩ := hmem_inProjs hB hkp (.inr ⟨ℓ, σ, τ, rfl⟩)
-        rcases hin.projs_cases r' hr' _ hm_in with ⟨_, _, hc, _⟩ | ⟨_, _, _, heq_kp, v, hv, τ_sv, hcv, heq, href⟩
-        · cases hc
-        · cases heq_kp
-          have hst₀ : StateSymBType Ω₀ σ τ_sv := .inl ((heval_symB σ τ_sv).mp (.inr ⟨v, hv, hcv⟩))
-          exact tyRefRegionsMatch_of_eqRefRegions heq href
-            (hproj₀.projLoansRefRegionMatch A (heval_abs ▸ hA_n) σ τ_sv hst₀ τ' R hpl)
+      rcases hst_cases with hsb_n | hvo | ⟨B, hB, w, hw, hcw⟩
+      · exact hproj_n.projLoansRefRegionMatch A hA_n σ τ hsb_n τ' R hpl
       · exact False.elim (hnfr (hout_sym.1 σ (valContainsSymBWithTy_imp_containsSym_nl hvo)))
       · exact False.elim (hnfr ((has_val_noSym B hB w hw σ τ).1 hcw))
     · obtain ⟨σ', τ'', heq_pl, hfr, _, hmatch⟩ := hout.projsSpec r (.projLoans σ τ' R) hpl_out
       cases heq_pl
-      rcases hst_cases with ⟨B, hB, ℓ, hkp⟩ | hsb_n | ⟨B, hB, ℓ, hkp⟩ | hvo | ⟨B, hB, w, hw, hcw⟩
-      · exact False.elim (state_not_freshSym_of_proj_nl hB hkp (by simp [AbsProj.containsSym]) hfr)
+      rcases hst_cases with hsb_n | hvo | ⟨B, hB, w, hw, hcw⟩
       · exact False.elim (state_not_freshSym_of_symB_nl hsb_n hfr)
-      · obtain ⟨_, _, _, hinP⟩ := hmem_inProjs hB hkp (.inr ⟨ℓ, σ, τ, rfl⟩)
-        exact False.elim ((keyPresOk_props_nl hkpOk hinP).2.2.2.2.2.2 hfr)
       · exact (hmatch τ hvo).2
       · rcases hAs_shape B hB with ⟨hvnil, _⟩ | ⟨r_b, hr_b, hvals_b, _⟩
         · rw [hvnil] at hw; cases hw
@@ -5406,33 +4981,23 @@ private theorem stateProjWF_of_symWFInfo_nl {Ω₀ Ω_n Ω_abs Ω' : State}
           rcases List.mem_append.mp hw with hw_in | hw_out
           · have := (hin.vals_noSym r_b hr_b w hw_in σ τ).1; rw [this] at hcw; cases hcw
           · exact False.elim ((hout.absValFresh r_b w σ τ hw_out hcw).2.2 τ |>.2 r _ hpl_out rfl)
-  · -- 12. noRefInRef
+  · -- 6. noRefInRef
     intro σ τ hst
-    rcases hst with hsb | ⟨B, hB, ℓ, hkp⟩
-    · rcases hfin_symB σ τ hsb with h_n | h_vo | ⟨B, hB, w, hw, hcw⟩
-      · exact hproj_n.noRefInRef σ τ (.inl h_n)
-      · exact hout.inValNoRefInRef σ τ h_vo
-      · rcases hAs_shape B hB with ⟨hvnil, _⟩ | ⟨r, hr, hvals, _⟩
-        · rw [hvnil] at hw; cases hw
-        · rw [hvals] at hw
-          rcases List.mem_append.mp hw with hw_in | hw_out
-          · have := (hin.vals_noSym r hr w hw_in σ τ).1; rw [this] at hcw; cases hcw
-          · exact (hout.absValFresh r w σ τ hw_out hcw).2.1
-    · rw [habs_fin] at hB
-      rcases List.mem_append.mp hB with hΩ | hAs
-      · exact hproj_n.noRefInRef σ τ (.inr ⟨B, hΩ, ℓ, hkp⟩)
-      · obtain ⟨r, hr, hm_in, _⟩ := hmem_inProjs hAs hkp (.inr ⟨ℓ, σ, τ, rfl⟩)
-        rcases hin.projs_cases r hr _ hm_in with ⟨_, _, hc, _⟩ | ⟨_, _, _, heq_kp, v, hv, τ_sv, hcv, heq, _⟩
-        · cases hc
-        · cases heq_kp
-          have hnr_sv := hproj₀.noRefInRef σ τ_sv (.inl ((heval_symB σ τ_sv).mp (.inr ⟨v, hv, hcv⟩)))
-          rw [← tyNoRefInRef_of_eqUpToRegions_nl heq]; exact hnr_sv
-  · -- 13. projLoanRegionsNodup
+    rcases hfin_symB σ τ hst with h_n | h_vo | ⟨B, hB, w, hw, hcw⟩
+    · exact hproj_n.noRefInRef σ τ h_n
+    · exact hout.inValNoRefInRef σ τ h_vo
+    · rcases hAs_shape B hB with ⟨hvnil, _⟩ | ⟨r, hr, hvals, _⟩
+      · rw [hvnil] at hw; cases hw
+      · rw [hvals] at hw
+        rcases List.mem_append.mp hw with hw_in | hw_out
+        · have := (hin.vals_noSym r hr w hw_in σ τ).1; rw [this] at hcw; cases hcw
+        · exact (hout.absValFresh r w σ τ hw_out hcw).2.1
+  · -- 7. projLoanRegionsNodup
     intro σ
     rw [habs_fin, List.flatMap_append]
     refine List.nodup_append.mpr ⟨hproj_n.projLoanRegionsNodup σ, ?_, ?_⟩
     · refine (hAs_projLoans_regions σ).nodup ?_
-      clear hin hAs_shape hAs_count hAs_projLoans_regions hpart hkpOk hmem_inProjs hkp_sum_As hpb_sum_As hno_kp_fin_symB
+      clear hin hAs_shape hAs_count hAs_projLoans_regions hpart hmem_inProjs hpb_sum_As
       induction regions with
       | nil => exact .nil
       | cons r rs ih =>
@@ -5587,17 +5152,14 @@ private theorem buildNestedAbsList_projLoans_sublist_nl
 
 theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     {regions : List RegionVar} {paramTys : List Ty} {args : List Operand} {argVals : List Val}
-    {retTy : Ty} {paramKP : List (Nat × List RegionVar)} {As : List RegionAbs} {v_out v_p : Val}
+    {retTy : Ty} {As : List RegionAbs} {v_out v_p : Val}
     {dest : Place} {h : Hole} {u : Unnamed}
     (hΩ₀ : PartialStateWF Ω₀) (hproj₀ : StateProjWF Ω₀)
     (hargs : EvalArgs m Ω₀ args argVals Ω_n)
-    (hinst : InstSig Ω_n regions paramTys argVals retTy paramKP As v_out)
+    (hinst : InstSig Ω_n regions paramTys argVals retTy As v_out)
     (hndReg : regions.Nodup)
     (hnsum : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
       paramTys.all Ty.noNestedMutInSum = Bool.true)
-    (hkp_nn : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
-      ∀ (j : Nat) (τ : Ty), paramTys[j]? = some τ → τ.hasNestedMut = Bool.true →
-        keyPresRegionsFor paramKP j = [])
     (habs : Ω_abs = Ω_n.pushAbsList As) (hres : ResolvePlace Ω_abs .mut dest h)
     (hlook : Ω_abs.lookup h = some v_p) (hupd : Ω_abs.update h v_out = some Ω')
     (hall_fin : (Ω'.set (.unnamed u) v_p).AllUniqueAbs)
@@ -5608,11 +5170,11 @@ theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State
   have hp := evalArgs_proj_props_nl hΩ₀.allUniqueAbs hΩ₀.uniqueSym hargs
   have hnotAbs : h.insideAbs = Bool.false := ResolvePlace.insideAbs_false_of_ne_imm hres (by decide)
   cases hinst with
-  | @mk A_in A_out absIds _ hlen hnd hf hwt hin hout hshr hdisj hpart hopq hkpOk hnest hself =>
+  | @mk A_in A_out absIds _ hlen hnd hf hwt hin hout hshr hdisj hpart hopq hnest hself =>
     have hin_info := projInputs_symWFInfo_nl hwt hin
-    refine stateProjWF_of_symWFInfo_nl hproj₀ hproj_n hp.1 hp.2.2.2.1 hp.2.2.2.2.2.1 hndReg habs hnotAbs
+    refine stateProjWF_of_symWFInfo_nl hproj_n hp.2.2.2.1 hndReg habs hnotAbs
       hlook hupd hall_fin hlm_fin hbm_fin hin_info
-      (projOutput_symWFInfo_nl hout) (projOutput_containsSym_fresh_nl hout) hpart hkpOk
+      (projOutput_symWFInfo_nl hout) (projOutput_containsSym_fresh_nl hout) hpart
       ?_ ?_ ?_
     · intro A hA
       obtain ⟨⟨id, r⟩, hmem, rfl⟩ := List.mem_map.mp hA
@@ -5623,13 +5185,12 @@ theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State
       have h_in0 : ∀ r ∈ regions, ((A_in r).2.filter f_l).flatMap AbsProj.regions = [] := fun r hr => by
         rw [List.flatMap_eq_nil_iff]; intro q hq
         have hqm := List.mem_filter.mp hq
-        rcases hin_info.projs_cases r hr q hqm.1 with ⟨_, _, rfl, _⟩ | ⟨_, _, _, rfl, _⟩ <;>
-          simp [f_l, AbsProj.isProjLoans] at hqm
+        obtain ⟨_, _, rfl, _⟩ := hin_info.projs_cases r hr q hqm.1
+        simp [f_l, AbsProj.isProjLoans] at hqm
       exact flatZip_projLoans_sublist_nl σ f_l hlen h_in0
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _
-      hnested hself hndR hlen hlenPipe hndAbs hf hwt hin hA_in hout hshr hdisj hpart hopq hkpOk _ _ pipeChildTys mainChildTys =>
-    have hin_info := projInputsNested_symWFInfo_nl
-      (fun j τ hj ht => by simpa only [Nat.zero_add] using hkp_nn hnested j τ hj ht) (hnsum hnested) hwt hin
+      hnested hself hndR hlen hlenPipe hndAbs hf hwt hin hA_in hout hshr hdisj hpart hopq _ _ pipeChildTys mainChildTys =>
+    have hin_info := projInputsNested_symWFInfo_nl (hnsum hnested) hwt hin
     have hin_info' : ProjInSymWFInfo argVals regions (fun r => (A_in r).1) (fun r => (A_in r).2) := by
       refine ⟨fun r hr => ?_, fun r hr => hin_info.projs_cases r hr, fun r hr => hin_info.pb_cnt_le r hr⟩
       rw [hA_in r hr]; exact hin_info.vals_noSym r hr
@@ -5637,9 +5198,9 @@ theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State
       fun r hr => projInputsNested_pending_only_nl (hin r hr)
     have hpipe_out : ∀ r p, p ∈ P_out r → p.isPendingProjBorrows = Bool.true :=
       projOutputNested_pending_only_nl hout
-    refine stateProjWF_of_symWFInfo_nl hproj₀ hproj_n hp.1 hp.2.2.2.1 hp.2.2.2.2.2.1 hndReg habs hnotAbs
+    refine stateProjWF_of_symWFInfo_nl hproj_n hp.2.2.2.1 hndReg habs hnotAbs
       hlook hupd hall_fin hlm_fin hbm_fin hin_info'
-      (projOutputNested_symWFInfo_nl hout) (projOutputNested_containsSym_fresh_nl hout) hpart hkpOk
+      (projOutputNested_symWFInfo_nl hout) (projOutputNested_containsSym_fresh_nl hout) hpart
       ?_ ?_ ?_
     · intro A hA
       unfold buildNestedAbsList at hA
@@ -5663,11 +5224,11 @@ theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State
       rw [List.countP_eq_zero]; intro q hq hqp
       rcases List.mem_append.mp hq with h1 | h2
       · have hpl := hpipe_in r hr q h1
-        have h0 : q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false ∧ ∀ ℓ σ τ, q ≠ .keyPres ℓ σ τ := by
+        have h0 : q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false := by
           cases q <;> simp [AbsProj.isPendingProjLoans] at hpl <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
         rw [hp_pend q h0] at hqp; cases hqp
       · have hpb := hpipe_out r q h2
-        have h0 : q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false ∧ ∀ ℓ σ τ, q ≠ .keyPres ℓ σ τ := by
+        have h0 : q.isProjLoans = Bool.false ∧ q.isProjBorrows = Bool.false := by
           cases q <;> simp [AbsProj.isPendingProjBorrows] at hpb <;> simp [AbsProj.isProjLoans, AbsProj.isProjBorrows]
         rw [hp_pend q h0] at hqp; cases hqp
     · intro σ
@@ -5677,8 +5238,8 @@ theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State
         (fun r hr => by
           rw [List.flatMap_eq_nil_iff]; intro q hq
           have hqm := List.mem_filter.mp hq
-          rcases hin_info'.projs_cases r hr q hqm.1 with ⟨_, _, rfl, _⟩ | ⟨_, _, _, rfl, _⟩ <;>
-            simp [f_l, AbsProj.isProjLoans] at hqm)
+          obtain ⟨_, _, rfl, _⟩ := hin_info'.projs_cases r hr q hqm.1
+          simp [f_l, AbsProj.isProjLoans] at hqm)
         (fun r hr => by
           rw [List.flatMap_eq_nil_iff]; intro q hq
           have hqm := List.mem_filter.mp hq
@@ -5690,16 +5251,13 @@ theorem callSymbolic_stateProjWF_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State
 
 theorem extSymCtxPin_of_callSymbolic_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     {regions : List RegionVar} {paramTys : List Ty} {args : List Operand} {argVals : List Val}
-    {retTy : Ty} {paramKP : List (Nat × List RegionVar)} {As : List RegionAbs} {v_out v_p : Val}
+    {retTy : Ty} {As : List RegionAbs} {v_out v_p : Val}
     {dest : Place} {h : Hole} {u : Unnamed} {S_sym_ext S_sym S_sym' : SymCtx}
     (hΩ₀ : PartialStateWF Ω₀)
     (hargs : EvalArgs m Ω₀ args argVals Ω_n)
-    (hinst : InstSig Ω_n regions paramTys argVals retTy paramKP As v_out)
+    (hinst : InstSig Ω_n regions paramTys argVals retTy As v_out)
     (hnsum : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
       paramTys.all Ty.noNestedMutInSum = Bool.true)
-    (hkp_nn : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
-      ∀ (j : Nat) (τ : Ty), paramTys[j]? = some τ → τ.hasNestedMut = Bool.true →
-        keyPresRegionsFor paramKP j = [])
     (habs : Ω_abs = Ω_n.pushAbsList As) (hres : ResolvePlace Ω_abs .mut dest h)
     (hlook : Ω_abs.lookup h = some v_p) (hupd : Ω_abs.update h v_out = some Ω')
     (hall_fin : (Ω'.set (.unnamed u) v_p).AllUniqueAbs)
@@ -5714,9 +5272,9 @@ theorem extSymCtxPin_of_callSymbolic_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : S
   have hnfr₀ : ¬ Ω₀.FreshSym σ := state_not_freshSym_of_proj_nl hA_pb hmem_pb (by simp [AbsProj.containsSym])
   have hnfr_n : ¬ Ω_n.FreshSym σ :=
     state_not_freshSym_of_proj_nl (hp.1 ▸ hA_pb) hmem_pb (by simp [AbsProj.containsSym])
-  have hno_vals_n : ¬ Ω_n.containsValsSym σ := (hp.2.2.2.2.2.2 σ hnfr₀ hno_vals₀).1
+  have hno_vals_n : ¬ Ω_n.containsValsSym σ := (hp.2.2.2.2.2 σ hnfr₀ hno_vals₀).1
   cases hinst with
-  | @mk A_in A_out absIds _ hlen _ _ hwt hin hout _ _ _ _ _ _ _ =>
+  | @mk A_in A_out absIds _ hlen _ _ hwt hin hout _ _ _ _ _ _ =>
     have hin_info := projInputs_symWFInfo_nl hwt hin
     have hout_sym := projOutput_containsSym_fresh_nl hout
     have hout_info := projOutput_symWFInfo_nl hout
@@ -5729,8 +5287,8 @@ theorem extSymCtxPin_of_callSymbolic_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : S
       · obtain ⟨⟨id, r⟩, hm_z, rfl⟩ := List.mem_map.mp hAs
         have hr := (List.of_mem_zip hm_z).2
         rcases List.mem_append.mp hq with hq_in | hq_out
-        · rcases hin_info.projs_cases r hr q hq_in with ⟨_, _, rfl, _⟩ | ⟨_, _, _, rfl, _⟩ <;>
-            simp [AbsProj.isProjLoans] at hpl
+        · obtain ⟨_, _, rfl, _⟩ := hin_info.projs_cases r hr q hq_in
+          simp [AbsProj.isProjLoans] at hpl
         · obtain ⟨σ', τ', rfl, hfr, _⟩ := hout_info.projsSpec r q hq_out
           simp only [AbsProj.symId] at heq; subst heq
           exact hnfr_n hfr
@@ -5744,9 +5302,8 @@ theorem extSymCtxPin_of_callSymbolic_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : S
         · have := (hin_info.vals_noSym r hr w hw_in σ .bool).2.2.1; rw [this] at hcw; cases hcw
         · exact hnfr_n (hout_sym.2 r w σ hw_out hcw)
   | @mkNested A_in A_out A_in_dir A_in_nest P_in P_out absIds pipeIds _
-      hnested _ _ _ _ _ _ hwt hin hA_in hout _ _ _ _ _ =>
-    have hin_info := projInputsNested_symWFInfo_nl
-      (fun j τ hj ht => by simpa only [Nat.zero_add] using hkp_nn hnested j τ hj ht) (hnsum hnested) hwt hin
+      hnested _ _ _ _ _ _ hwt hin hA_in hout _ _ _ _ _ _ _ _ =>
+    have hin_info := projInputsNested_symWFInfo_nl (hnsum hnested) hwt hin
     have hout_sym := projOutputNested_containsSym_fresh_nl hout
     have hout_info := projOutputNested_symWFInfo_nl hout
     have hpipe_in := fun r hr => projInputsNested_pending_only_nl (hin r hr)
@@ -5768,15 +5325,15 @@ theorem extSymCtxPin_of_callSymbolic_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : S
             · have := hpipe_out r q h2
               cases q <;> simp [AbsProj.isPendingProjBorrows] at this <;> simp [AbsProj.isProjLoans] at hpl
           · rcases List.mem_append.mp hq with hq_in | hq_out
-            · rcases hin_info.projs_cases r hr q hq_in with ⟨_, _, rfl, _⟩ | ⟨_, _, _, rfl, _⟩ <;>
-                simp [AbsProj.isProjLoans] at hpl
+            · obtain ⟨_, _, rfl, _⟩ := hin_info.projs_cases r hr q hq_in
+              simp [AbsProj.isProjLoans] at hpl
             · obtain ⟨σ', τ', rfl, hfr, _⟩ := hout_info.projsSpec r q hq_out
               simp only [AbsProj.symId] at heq; subst heq
               exact hnfr_n hfr
         · subst hAr
           rcases List.mem_append.mp hq with hq_in | hq_out
-          · rcases hin_info.projs_cases r hr q hq_in with ⟨_, _, rfl, _⟩ | ⟨_, _, _, rfl, _⟩ <;>
-              simp [AbsProj.isProjLoans] at hpl
+          · obtain ⟨_, _, rfl, _⟩ := hin_info.projs_cases r hr q hq_in
+            simp [AbsProj.isProjLoans] at hpl
           · obtain ⟨σ', τ', rfl, hfr, _⟩ := hout_info.projsSpec r q hq_out
             simp only [AbsProj.symId] at heq; subst heq
             exact hnfr_n hfr
@@ -5801,7 +5358,7 @@ theorem extSymCtxPin_of_callSymbolic_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : S
 
 theorem callSymbolic_full_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     {regions : List RegionVar} {paramTys : List Ty} {args : List Operand} {argVals : List Val}
-    {retTy : Ty} {paramKP : List (Nat × List RegionVar)} {As : List RegionAbs} {v_out v_p : Val}
+    {retTy : Ty} {As : List RegionAbs} {v_out v_p : Val}
     {dest : Place} {h : Hole} {u : Unnamed}
     (hΩ₀ : PartialStateWF Ω₀) (hu₀ : Ω₀.UniqueLoanShr) (hclean₀ : Ω₀.LoanShrClean)
     (hebor₀ : Ω₀.EnvBorrowsHaveLoan) (hsbor₀ : Ω₀.SharedLoansBorrowsHaveLoan)
@@ -5809,16 +5366,13 @@ theorem callSymbolic_full_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
     (hslot₀ : Ω₀.PendingProjSlotWF)
     (habs_nr₀ : ∀ A ∈ Ω₀.abs, ∀ w ∈ A.vals, absValNoNestedRef w = Bool.true)
     (hargs : EvalArgs m Ω₀ args argVals Ω_n)
-    (hinst : InstSig Ω_n regions paramTys argVals retTy paramKP As v_out)
+    (hinst : InstSig Ω_n regions paramTys argVals retTy As v_out)
     (hndReg : regions.Nodup) (hret_regs : ∀ ρ ∈ retTy.allRegions, ρ ∈ regions)
-    (hws2 : wellShapedNested2Sig regions paramTys retTy paramKP = Bool.true)
+    (hws2 : wellShapedNested2Sig regions paramTys retTy = Bool.true)
     (hparams_noRef : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
       ∀ τ ∈ paramTys, τ.noRefInRef = Bool.true)
     (hnsum : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
       paramTys.all Ty.noNestedMutInSum = Bool.true)
-    (hkp_nn : nestedInnerRegionsOf regions paramTys retTy ≠ [] →
-      ∀ (j : Nat) (τ : Ty), paramTys[j]? = some τ → τ.hasNestedMut = Bool.true →
-        keyPresRegionsFor paramKP j = [])
     (habs : Ω_abs = Ω_n.pushAbsList As) (hres : ResolvePlace Ω_abs .mut dest h)
     (hlook : Ω_abs.lookup h = some v_p) (hupd : Ω_abs.update h v_out = some Ω')
     (hfresh : Ω' (.unnamed u) = none) :
@@ -5833,7 +5387,7 @@ theorem callSymbolic_full_wf_nl {m : SymMode} {Ω₀ Ω_n Ω_abs Ω' : State}
   obtain ⟨hΩ_fin, hu_fin, hclean_fin, hebor_fin, hsbor_fin, hwaits_fin, hpend_fin, hslot_fin, habs_nr_fin, hinfo⟩ :=
     callSymbolic_base_wf_nl hΩ₀ hu₀ hclean₀ hebor₀ hsbor₀ hwaits₀ hpend₀ hslot₀ habs_nr₀ hargs hinst hndReg hret_regs
       hws2 hparams_noRef habs hres hlook hupd hfresh
-  have hproj_fin := callSymbolic_stateProjWF_nl hΩ₀ hproj₀ hargs hinst hndReg hnsum hkp_nn habs hres
+  have hproj_fin := callSymbolic_stateProjWF_nl hΩ₀ hproj₀ hargs hinst hndReg hnsum habs hres
     hlook hupd hΩ_fin.allUniqueAbs hΩ_fin.uniqueLoanMut hΩ_fin.uniqueBorrowMut
   exact ⟨hΩ_fin, hu_fin, hclean_fin, hebor_fin, hsbor_fin, hproj_fin, hwaits_fin, hpend_fin, hslot_fin, habs_nr_fin, hinfo⟩
 

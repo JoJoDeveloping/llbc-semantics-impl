@@ -110,14 +110,14 @@ theorem concreteAbsInterpMainNestedG_normalizeBackIn_ret
       remAbs r hvs ∗ ⌜List.Forall₂ DataValHasTy hvs remTys⌝)
     {inTys : List DataTy}
     (hinTys_eq : inTys = τ_ret.mutBorrowDataTysAt r ++ τ_ret.nestedMutInnerDataTysAt r ++ remTys)
-    {borrowsOutKP : List (LLBC.Loan × Ty × Option (LLBC.Val × ShrList))}
+    {borrowsOut : List (LLBC.Loan × Ty)}
     {projMutOut projShrOut : List (Ty × LLBC.Val)}
     {shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)}
     {v_back : BackClosure Eff} {pureShr : Bool} :
     ConcreteAbsInterpMainNestedG (GF := GF) γt E remAbs r loansIn projMutIn projShrIn remTys.length
-        borrowsOutKP projMutOut projShrOut shrIn shrOut v_back pureShr ⊢
+        borrowsOut projMutOut projShrOut shrIn shrOut v_back pureShr ⊢
       ConcreteAbsInterpMainNestedG γt E remAbs r loansIn projMutIn projShrIn remTys.length
-        borrowsOutKP projMutOut projShrOut shrIn shrOut (normalizeBackIn inTys v_back) pureShr := by
+        borrowsOut projMutOut projShrOut shrIn shrOut (normalizeBackIn inTys v_back) pureShr := by
   subst hloans_eq hproj_eq
   dsimp only [ConcreteAbsInterpMainNestedG]
   iintro H
@@ -389,7 +389,7 @@ theorem concreteAbsInterpOuterNestedG_add_shrSpineOK
     {outerChildEdge : RegionVar → RegionVar → List DataVal → IProp GF}
     {r : RegionVar} {waitingInners : List RegionVar}
     {loansIn : List (LLBC.Loan × Ty)} {projMutIn projShrIn : List (Ty × LLBC.Val)}
-    {borrowsOutKP : List (LLBC.Loan × Ty × Option (LLBC.Val × ShrList))}
+    {borrowsOut : List (LLBC.Loan × Ty)}
     {projMutOut projShrOut : List (Ty × LLBC.Val)}
     {shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val)}
     {childTysLen : Nat} {v_back : BackClosure Eff} {pureShr : Bool}
@@ -397,10 +397,10 @@ theorem concreteAbsInterpOuterNestedG_add_shrSpineOK
     (hnoShr : ∀ p ∈ loansIn, isNestedMutSlot p.2 = Bool.true → p.2.hasShrBorrows = Bool.false)
     (hloans_mem : ∀ p ∈ loansIn, ∃ m ∈ muts_ret, L m.ℓ_ret = p.1 ∧ m.τ = p.2) :
     ConcreteAbsInterpOuterNestedG (GF := GF) γt E resBor (retResLoanPullback ctx₁ L muts_ret)
-        outerChildEdge r waitingInners loansIn projMutIn projShrIn borrowsOutKP
+        outerChildEdge r waitingInners loansIn projMutIn projShrIn borrowsOut
         projMutOut projShrOut shrIn shrOut childTysLen v_back pureShr ⊢
       ConcreteAbsInterpOuterNestedG γt E resBor (retResLoanPullbackSpine ctx₁ L muts_ret)
-        outerChildEdge r waitingInners loansIn projMutIn projShrIn borrowsOutKP
+        outerChildEdge r waitingInners loansIn projMutIn projShrIn borrowsOut
         projMutOut projShrOut shrIn shrOut childTysLen v_back pureShr := by
   dsimp only [ConcreteAbsInterpOuterNestedG]
   iintro H

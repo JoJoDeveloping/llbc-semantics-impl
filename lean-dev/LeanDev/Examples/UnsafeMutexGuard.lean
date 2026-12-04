@@ -25,7 +25,7 @@ Self-contained Stage 1a 3-state `Mutex<T>` / `MutexGuard<'a, T>` verification st
   Supports:
   1. `mutex_new` / `mutex_into_inner` (from both `Unlocked` and `Leaked`),
   2. `mutex_lock` (spin-CAS loop via `PL.Stmt.loop`, returning `MutexGuard<'0, T>`),
-  3. `guard_deref_mut` (`&'1 mut MutexGuard<'0, T> → &'1 mut T` with `paramKeyPreserving := [(0, [0])]`),
+  3. `guard_deref_mut` (`&'1 mut MutexGuard<'0, T> → &'1 mut T`),
   4. `guard_deref` (`&'1 MutexGuard<'0, T> → &'1 T` via `I_T.shr` splitting),
   5. `guard_drop` (`Locked → Unlocked` via release `atomicStore 0`), and
   6. `ToAbs` forgetting (`SemAdtEntry.hForget` + `mutex_lock` region-end: `Locked → Leaked`).
@@ -4375,7 +4375,7 @@ theorem mutex3Lock_externFnBodySound {hlc : HasLC} {st : Stuckness}
     rw [hreg0, List.map_singleton, List.zip_cons_cons, List.zip_nil_left]
     iapply BI.BigSepL.bigSepL_singleton.mpr
     dsimp only [mutexLockSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-      LLBC.FunSig.paramKeyPreserving, LLBC.FunSig.emitBack, Bool.not_false]
+      LLBC.FunSig.emitBack, Bool.not_false]
     have hτ_hb : τ.hasBorrows = Bool.false := by
       simpa [LLBCSharp.toSymbolicTy_hasBorrows] using hnb
     have hgb_τ : LLBCSharp.giveBackDataTyLLBC? [0] τ = none :=
@@ -4391,8 +4391,8 @@ theorem mutex3Lock_externFnBodySound {hlc : HasLC} {st : Stuckness}
     rw [hx_shr, ha_llbcs]
     dsimp only [v_ret_llbc, List.zip, List.zipWith, List.flatMap, List.flatten, List.map]
     simp only [toSymbolicTy, LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcMutProjSlotsAt,
-      LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutKPListAt,
-      LLBCSharp.IrisWP.llbcBorrowsOutKPAt, LLBCSharp.IrisWP.shrTokAt,
+      LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutListAt,
+      LLBCSharp.IrisWP.llbcBorrowsOutAt, LLBCSharp.IrisWP.shrTokAt,
       List.zipWith_cons_cons, List.zipWith_nil_left,
       List.map_cons, List.map_nil, List.append, List.append_nil,
       LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows, LLBC.AdtSpec.containsRegion,
@@ -4420,7 +4420,7 @@ theorem mutex3Lock_externFnBodySound {hlc : HasLC} {st : Stuckness}
       iexists []
       isplitl []; · ipureintro; rfl
       iframe HΨ_u Hbag
-      isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKP; simp only [List.length, List.take]; ipureintro; trivial
+      isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputs; simp only [List.length, List.take]; ipureintro; trivial
       isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut; simp only [List.length, List.drop]; ipureintro; trivial
       · unfold LLBCSharp.IrisWP.concreteProjShr; ipureintro; trivial
 
@@ -4806,7 +4806,7 @@ theorem guardDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         rw [hreg0, List.map_singleton, List.zip_cons_cons, List.zip_nil_left]
         iapply BI.BigSepL.bigSepL_singleton.mpr
         dsimp only [guardDropSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-          LLBC.FunSig.paramKeyPreserving, LLBC.FunSig.emitBack, Bool.not_false]
+          LLBC.FunSig.emitBack, Bool.not_false]
         have heq_s_g : LLBC.AdtSpec.EqUpToRegions (mutexGuardSpec ρ' τ) (mutexGuardSpec 0 τ) :=
           .mk (by rfl) (.cons (.refl τ) .nil)
         ihave Hproj_dropped :
@@ -4843,8 +4843,8 @@ theorem guardDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         rw [hv_g, hshr_nil]
         dsimp only [List.zip, List.zipWith, List.flatMap, List.flatten, List.map]
         simp only [toSymbolicTy, LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcMutProjSlotsAt,
-          LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutKPListAt,
-          LLBCSharp.IrisWP.llbcBorrowsOutKPAt, LLBCSharp.IrisWP.shrTokAt,
+          LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutListAt,
+          LLBCSharp.IrisWP.llbcBorrowsOutAt, LLBCSharp.IrisWP.shrTokAt,
           List.zipWith_cons_cons, List.zipWith_nil_left,
           List.map_nil, List.append, List.append_nil,
           LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows, LLBC.AdtSpec.containsRegion,
@@ -4871,7 +4871,7 @@ theorem guardDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
           iexists []
           isplitl []; · ipureintro; rfl
           iframe HΨ_u Hproj_dropped
-          isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKP; simp only [List.length, List.take]; ipureintro; trivial
+          isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputs; simp only [List.length, List.take]; ipureintro; trivial
           isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut; simp only [List.length, List.drop]; ipureintro; trivial
           · unfold LLBCSharp.IrisWP.rawShrTokBag; ipureintro; trivial
 
@@ -5172,9 +5172,9 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     simpa [hi_fd, guardDerefMutExternOf, ExternFunNested.ofFnLeanNested, guardDerefMutSigOf,
       LLBC.FunSig.toSymbolicStub] using hlen_hvs)
   rw [hi_fd, hv_in_llbc, hhv_in] at htm hshr
-  simp only [guardDerefMutExternOf, ExternFunNested.ofFnLeanNested, guardDerefMutSigOf,
-    LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map, List.zip_cons_cons, List.zip_nil_left,
-    List.flatMap_cons, List.flatMap_nil, List.append_nil] at htm hshr
+  simp only [guardDerefMutExternOf, ExternFunNested.ofFnLeanNested, ExternFunNested.toSymbolicStub,
+    guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy, List.map, List.zip_cons_cons,
+    List.zip_nil_left, List.flatMap_cons, List.flatMap_nil, List.append_nil] at htm hshr
   have htm₀ : TyMatchesLLBC (.refMut 1 (.adt (mutexGuardSpec 0 τ))) v_in_llbc hv_in := by
     cases htm with | cons h1 _ => exact h1
   obtain ⟨x, hx_eq⟩ := tyMatches_guardDerefMut_arg htm₀
@@ -5388,7 +5388,8 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
     rw [hni]; rfl
   unfold LLBCSharp.IrisWP.funSpecPostNested
   rw [hi_fd]
-  dsimp only [guardDerefMutExternOf, ExternFunNested.ofFnLeanNested]
+  rw [show (guardDerefMutExternOf τ hnb name ht_hb ht_cr).toSymbolicStub =
+    (guardDerefMutSigOf τ name).toSymbolicStub from rfl]
   simp only [hne_inner, hmut_sig, Bool.false_eq_true, ↓reduceIte]
   iexists (.borrowMut ℓ_ret v_v), hv_cur, [v_back1, v_back0_pipe, v_back0_main], [],
     resBor, resLoan, remAbs, outerChildEdge
@@ -5458,10 +5459,9 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       simp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
         Bool.not_true, List.map, List.zip_cons_cons, List.zip_nil_left,
         LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcMutProjSlotsAt,
-        LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutKPListAtNested,
-        LLBCSharp.IrisWP.llbcBorrowsOutKPAtNested, LLBCSharp.IrisWP.shrTokAt,
-        LLBCSharp.keyPresRegionsFor, List.isEmpty_nil,
-        Bool.false_and, ↓reduceIte, beq_self_eq_true,
+        LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutListAtNested,
+        LLBCSharp.IrisWP.llbcBorrowsOutAtNested, LLBCSharp.IrisWP.shrTokAt,
+        ↓reduceIte, beq_self_eq_true,
         Bool.false_eq_true, List.flatMap_cons, List.flatMap_nil,
         List.append_nil]
       unfold LLBCSharp.IrisWP.ConcreteAbsInterpOuterNestedG
@@ -5541,7 +5541,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           isplitl []; · ipureintro; rfl
           iframe HΨ_b
           isplitl [Hsl_v_new Hown_v_new Ho_lk_h Ho_m_h Hmod_g Hmg_g' Hrd_g Hpk_g Hag_c]
-          · simp only [LLBCSharp.IrisWP.concreteAbsMutOutputsKPNested,
+          · simp only [LLBCSharp.IrisWP.concreteAbsMutOutputsNested,
               Nat.zero_add, List.take_succ_cons, List.take_zero,
               LLBCSharp.IrisWP.isNestedMutSlot, LLBCSharp.Ty.hasBorrows,
               LLBCSharp.Ty.flatMut, hadt_hb, hadt_fm,
@@ -5696,12 +5696,12 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       · -- `ConcreteAbsInterpMainNestedG` for region `0`
         rw [hrem0, hret_mut0, hret_adtshr0]
         dsimp only [guardDerefMutSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-          LLBC.FunSig.paramKeyPreserving, LLBC.FunSig.emitBack, List.map, List.zip,
+          LLBC.FunSig.emitBack, List.map, List.zip,
           List.flatMap, List.zipWith, List.flatten]
         simp only [Bool.not_true,
           LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcMutProjSlotsAt,
-          LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutKPListAtNested,
-          LLBCSharp.IrisWP.llbcBorrowsOutKPAtNested, LLBCSharp.IrisWP.shrTokAt,
+          LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutListAtNested,
+          LLBCSharp.IrisWP.llbcBorrowsOutAtNested, LLBCSharp.IrisWP.shrTokAt,
           show ((1 : Nat) == 0) = Bool.false by decide, Bool.false_eq_true, ↓reduceIte,
           hpar_nmut0_v, hpar_shr0_v, List.append_nil, List.nil_append]
         unfold LLBCSharp.IrisWP.ConcreteAbsInterpMainNestedG
@@ -5721,7 +5721,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
           iexists []
           isplitl []; · ipureintro; rfl
           iframe HΨ_m
-          isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKP; simp only [List.take_zero]; ipureintro; trivial
+          isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputs; simp only [List.take_zero]; ipureintro; trivial
           isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut; simp only [List.append, List.nil_append, List.drop_zero]; ipureintro; trivial
           isplitl []; · unfold LLBCSharp.IrisWP.rawShrTokBag; simp only [List.filter, List.map]; ipureintro; trivial
           · simp only [List.append]
@@ -6045,11 +6045,11 @@ theorem guardDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
       · -- Region `1`: `shrIn = [(ℓ_ret, F_ret.toShrFrac, u_shr)]`, `shrOut = [(ℓ_s, F_g.toShrFrac, v_g_shr)]`
         rw [hv_in_llbc, hs]
         dsimp only [guardDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-          LLBC.FunSig.paramKeyPreserving, LLBC.FunSig.emitBack, Bool.not_false,
+          LLBC.FunSig.emitBack, Bool.not_false,
           List.map, List.zipWith, List.flatten]
         simp [LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcMutProjSlotsAt,
-          LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutKPListAt,
-          LLBCSharp.IrisWP.llbcBorrowsOutKPAt, LLBCSharp.IrisWP.shrTokAt,
+          LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutListAt,
+          LLBCSharp.IrisWP.llbcBorrowsOutAt, LLBCSharp.IrisWP.shrTokAt,
           mutexGuardSpec]
         unfold LLBCSharp.IrisWP.ConcreteAbsInterpProjG
         isplit
@@ -6070,18 +6070,18 @@ theorem guardDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           imodintro
           iexists []; isplitl []; · ipureintro; rfl
           iframe HΨ_u Hbag_out
-          isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKP; simp only [List.length, List.take]; ipureintro; trivial
+          isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputs; simp only [List.length, List.take]; ipureintro; trivial
           isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut; simp only [List.length, List.drop]; ipureintro; trivial
           · unfold LLBCSharp.IrisWP.concreteProjShr; exact BI.true_intro
       · -- Region `0`: all slot lists `[]`
         iapply BI.BigSepL.bigSepL_singleton.mpr
         rw [hv_in_llbc, hs]
         dsimp only [guardDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
-          LLBC.FunSig.paramKeyPreserving, LLBC.FunSig.emitBack, Bool.not_false,
+          LLBC.FunSig.emitBack, Bool.not_false,
           List.map, List.zipWith, List.flatten]
         simp [LLBCSharp.IrisWP.llbcLoansAt, LLBCSharp.IrisWP.llbcMutProjSlotsAt,
-          LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutKPListAt,
-          LLBCSharp.IrisWP.llbcBorrowsOutKPAt, LLBCSharp.IrisWP.shrTokAt,
+          LLBCSharp.IrisWP.adtShrSlotsAt, LLBCSharp.IrisWP.llbcBorrowsOutListAt,
+          LLBCSharp.IrisWP.llbcBorrowsOutAt, LLBCSharp.IrisWP.shrTokAt,
           mutexGuardSpec]
         unfold LLBCSharp.IrisWP.ConcreteAbsInterpProjG
         isplit
@@ -6098,7 +6098,7 @@ theorem guardDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
           iintro Hfupd_Ψ; imod Hfupd_Ψ with HΨ_u; imodintro
           iexists []; isplitl []; · ipureintro; rfl
           iframe HΨ_u
-          isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsKP; simp only [List.length, List.take]; ipureintro; trivial
+          isplitl []; · unfold LLBCSharp.IrisWP.concreteAbsMutOutputs; simp only [List.length, List.take]; ipureintro; trivial
           isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut; simp only [List.length, List.drop]; ipureintro; trivial
           isplitl []; · unfold LLBCSharp.IrisWP.rawShrTokBag; ipureintro; trivial
           · unfold LLBCSharp.IrisWP.concreteProjShr; exact BI.true_intro
@@ -6242,7 +6242,8 @@ noncomputable def mgClientFnEnv : LLBCSharp.FnEnv SpecE :=
 
 noncomputable def mgLinkedProg : LinkedProgNested SpecE :=
   { externFuns := mgExternFuns
-    safeFuns := [forgetGuardHelperDecl, mutexGuardMainDecl, forgetGuardMainDecl]
+    safeFuns := [forgetGuardHelperDecl, mutexGuardMainDecl, forgetGuardMainDecl].map
+      LLBCSharp.SafeFunDecl.ofDecl
     safeFnEnv := LLBCSharp.buildFnEnv
       [ ("forget_guard",
           LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl forgetGuardHelperDecl) forget_guard),
@@ -6737,17 +6738,19 @@ private theorem mgLinkedProg_externs_sound :
 
 private theorem mgLinkedProg_safeFuns_wf :
     ∀ fd ∈ mgLinkedProg.safeFuns,
-      funDeclNestedSigWF (LLBCSharp.toSymbolicFunDecl fd) = Bool.true := by
+      funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true := by
   intro fd hfd
-  simp only [mgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
+  simp only [mgLinkedProg, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    _root_.or_false] at hfd
   rcases hfd with rfl | rfl | rfl <;> decide
 
 private theorem mgLinkedProg_borrow_checks :
-    ∀ fd ∈ mgLinkedProg.safeFuns, ∃ f_sem, mgLinkedProg.fnEnv fd.name = some f_sem ∧
+    ∀ fd ∈ mgLinkedProg.safeFuns, ∃ f_sem, mgLinkedProg.fnEnv fd.decl.name = some f_sem ∧
       BorrowChecksSafeNested mgLinkedProg.toSymbolicProg mgLinkedProg.fnEnv
-        (LLBCSharp.toSymbolicFunDecl fd) f_sem := by
+        fd.toSymbolicFunDecl f_sem := by
   intro fd hfd
-  simp only [mgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
+  simp only [mgLinkedProg, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    _root_.or_false] at hfd
   rcases hfd with rfl | rfl | rfl
   · exact ⟨_, rfl, .inl forget_guard_borrowChecksSem⟩
   · exact ⟨_, rfl, .inl mutex_guard_main_borrowChecksSem⟩
@@ -8837,7 +8840,7 @@ set_option maxRecDepth 2048 in
 
 noncomputable def amgLinkedProg : LinkedProgNested SpecE :=
   { externFuns := amgExternFuns
-    safeFuns := [amgWorkerDecl, arcMutexGuardSpawnMainDecl]
+    safeFuns := [amgWorkerDecl, arcMutexGuardSpawnMainDecl].map LLBCSharp.SafeFunDecl.ofDecl
     safeFnEnv := LLBCSharp.buildFnEnv
       [ ("amg_worker",
           LLBCSharp.wrapFnToSem (LLBCSharp.toSymbolicFunDecl amgWorkerDecl) amg_worker),
@@ -8862,7 +8865,7 @@ theorem arc_mutex_guard_spawn_main_borrowChecksSem :
   prove_borrow_checks arc_mutex_guard_spawn_main_borrow_checks
 
 private noncomputable def amgFlatSubProg : LinkedProg SpecE :=
-  amgLinkedProg.toFlatSubProg amgFlatExternFuns amgLinkedProg.safeFuns amgLinkedProg.fnEnv
+  amgLinkedProg.toFlatSubProg amgFlatExternFuns amgLinkedProg.safeFuns.toLLBCProg amgLinkedProg.fnEnv
 
 private theorem amgFlatSubProg_fnEnv_eq : amgFlatSubProg.fnEnv = amgLinkedProg.fnEnv := by
   funext nm
@@ -8946,7 +8949,7 @@ theorem amgLinkedProg_externs_sound :
       (by simp [amgLinkedProg, amgExternFuns]) ?_
     exact arcDrop_externFnBodySound (.adt (mutexSpec .int)) rfl hadt_arc hm_arc rfl
   · refine externFnBodySound_toNested_of_sub (lp := amgLinkedProg)
-      (externs := amgFlatExternFuns) (safes := amgLinkedProg.safeFuns)
+      (externs := amgFlatExternFuns) (safes := amgLinkedProg.safeFuns.toLLBCProg)
       (fnEnv := amgLinkedProg.fnEnv)
       (ef := spawnJoinUnitExtern "amg_worker" (.adt (arcSpec (.adt (mutexSpec .int)))) "spawn_worker")
       ?_ ?_ rfl (by simpa [amgFlatSubProg] using congrFun amgFlatSubProg_fnEnv_eq "spawn_worker")
@@ -8963,16 +8966,18 @@ theorem amgLinkedProg_externs_sound :
           simp [amgLinkedProg, amgExternFuns]
     · intro fn fd_s hf
       simp only [LinkedProgNested.toFlatSubProg, LinkedProg.toSymbolicProg] at hf
-      have hfn_eq : (amgLinkedProg.toFlatSubProg amgFlatExternFuns amgLinkedProg.safeFuns amgLinkedProg.fnEnv).fnEnv fn =
+      have hfn_eq : (amgLinkedProg.toFlatSubProg amgFlatExternFuns amgLinkedProg.safeFuns.toLLBCProg amgLinkedProg.fnEnv).fnEnv fn =
           amgLinkedProg.fnEnv fn := congrFun amgFlatSubProg_fnEnv_eq fn
       simp only [LLBCSharp.Prog.findFun?, List.find?_append] at hf
-      cases hsafe : (LLBCSharp.toSymbolicProg amgLinkedProg.safeFuns).find? (fun d => d.name == fn) with
+      cases hsafe : (LLBCSharp.toSymbolicProg amgLinkedProg.safeFuns.toLLBCProg).find? (fun d => d.name == fn) with
       | some fd' =>
         rw [hsafe, Option.some_or] at hf; cases hf
         refine ⟨?_, hfn_eq, ?_⟩
-        · simp [LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?, hsafe]
-        · simp only [LLBCSharp.toSymbolicProg, amgLinkedProg, List.map_cons, List.map_nil,
-            List.find?_cons] at hsafe
+        · have hsp_eq : amgLinkedProg.safeFuns.toSymbolicProg =
+              LLBCSharp.toSymbolicProg amgLinkedProg.safeFuns.toLLBCProg := rfl
+          simp [LinkedProgNested.toSymbolicProg, LLBCSharp.Prog.findFun?, hsp_eq, hsafe]
+        · simp only [LLBCSharp.toSymbolicProg, LLBCSharp.SafeProg.toLLBCProg, amgLinkedProg,
+            List.map_cons, List.map_nil, List.find?_cons] at hsafe
           split at hsafe
           · cases hsafe; rename_i h_eq; rw [beq_iff_eq] at h_eq; subst h_eq; decide
           · split at hsafe
@@ -9569,17 +9574,19 @@ private theorem wp_arc_mutex_guard_spawn_main {hlc : HasLC} {GF : BundledGFuncto
 
 private theorem amgLinkedProg_safeFuns_wf :
     ∀ fd ∈ amgLinkedProg.safeFuns,
-      funDeclNestedSigWF (LLBCSharp.toSymbolicFunDecl fd) = Bool.true := by
+      funDeclNestedSigWF fd.toSymbolicFunDecl = Bool.true := by
   intro fd hfd
-  simp only [amgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
+  simp only [amgLinkedProg, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    _root_.or_false] at hfd
   rcases hfd with rfl | rfl <;> decide
 
 private theorem amgLinkedProg_borrow_checks :
-    ∀ fd ∈ amgLinkedProg.safeFuns, ∃ f_sem, amgLinkedProg.fnEnv fd.name = some f_sem ∧
+    ∀ fd ∈ amgLinkedProg.safeFuns, ∃ f_sem, amgLinkedProg.fnEnv fd.decl.name = some f_sem ∧
       BorrowChecksSafeNested amgLinkedProg.toSymbolicProg amgLinkedProg.fnEnv
-        (LLBCSharp.toSymbolicFunDecl fd) f_sem := by
+        fd.toSymbolicFunDecl f_sem := by
   intro fd hfd
-  simp only [amgLinkedProg, List.mem_cons, List.not_mem_nil, _root_.or_false] at hfd
+  simp only [amgLinkedProg, List.map_cons, List.map_nil, List.mem_cons, List.not_mem_nil,
+    _root_.or_false] at hfd
   rcases hfd with rfl | rfl
   · exact ⟨_, rfl, .inl amg_worker_borrowChecksSem⟩
   · exact ⟨_, rfl, .inl arc_mutex_guard_spawn_main_borrowChecksSem⟩

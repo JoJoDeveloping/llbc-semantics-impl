@@ -101,14 +101,14 @@ theorem AtMostOneOf.of_relocate_seq {cnt : Val → Nat} (hadd : ValStepAdditive 
     obtain ⟨hu1, hz_s⟩ := hamo.zero_of_update_pos hadd hlook_src hupd₁ huniq_src (by omega) hw_src
     exact AtMostOneOf.of_zero_update hadd hz_s hlook_dst₁ hupd₂ huniq_dst₁ (by omega)
 
-theorem ReleaseAbsValsI.not_containsLoanShr {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) {ℓ : Loan} (hno : ¬ Ω.containsLoanShr ℓ) :
+theorem ReleaseAbsValsI.not_containsLoanShr {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {ℓ : Loan} (hno : ¬ Ω.containsLoanShr ℓ) :
     ¬ Ω'.containsLoanShr ℓ := by
   induction hrel with
   | nil => exact hno
   | plain _ _ ih => exact ih hno
-  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ _ hfresh _ ih =>
+  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ hfresh _ ih =>
     apply ih
     rintro (⟨id', w, hid', hcon⟩ | ⟨A, hA, hcon⟩)
     · by_cases hEq : id' = .unnamed u
@@ -116,15 +116,7 @@ theorem ReleaseAbsValsI.not_containsLoanShr {projs : List AbsProj} {Ω Ω' : Sta
         subst hid'; cases hcon
       · rw [State.set_ne _ _ hEq] at hid'; exact hno (Or.inl ⟨id', w, hid', hcon⟩)
     · exact hno (Or.inr ⟨A, hA, hcon⟩)
-  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ _ hfreshAnon _ _ _ _ _ _ _ ih =>
-    apply ih
-    rintro (⟨id', w, hid', hcon⟩ | ⟨A, hA, hcon⟩)
-    · by_cases hEq : id' = .unnamed u
-      · subst hEq; simp only [State.set_apply, beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hid'
-        subst hid'; cases hcon
-      · rw [State.set_ne _ _ hEq] at hid'; exact hno (Or.inl ⟨id', w, hid', hcon⟩)
-    · exact hno (Or.inr ⟨A, hA, hcon⟩)
-  | @mutBorrowKeyPres Ω_i _ ℓ₀ u σ_old σ_new τ rest _ _ _ _ hfreshAnon _ _ _ ih =>
+  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ hfreshAnon _ _ _ _ _ _ ih =>
     apply ih
     rintro (⟨id', w, hid', hcon⟩ | ⟨A, hA, hcon⟩)
     · by_cases hEq : id' = .unnamed u
@@ -133,14 +125,14 @@ theorem ReleaseAbsValsI.not_containsLoanShr {projs : List AbsProj} {Ω Ω' : Sta
       · rw [State.set_ne _ _ hEq] at hid'; exact hno (Or.inl ⟨id', w, hid', hcon⟩)
     · exact hno (Or.inr ⟨A, hA, hcon⟩)
 
-theorem ReleaseAbsValsI.not_containsLoanMut {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) {ℓ : Loan} (hno : ¬ Ω.containsLoanMut ℓ) :
+theorem ReleaseAbsValsI.not_containsLoanMut {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {ℓ : Loan} (hno : ¬ Ω.containsLoanMut ℓ) :
     ¬ Ω'.containsLoanMut ℓ := by
   induction hrel with
   | nil => exact hno
   | plain _ _ ih => exact ih hno
-  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ _ hfresh _ ih =>
+  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ hfresh _ ih =>
     apply ih
     rintro (⟨id', w, hid', hcon⟩ | ⟨A, hA, hcon⟩)
     · by_cases hEq : id' = .unnamed u
@@ -148,15 +140,7 @@ theorem ReleaseAbsValsI.not_containsLoanMut {projs : List AbsProj} {Ω Ω' : Sta
         subst hid'; cases hcon
       · rw [State.set_ne _ _ hEq] at hid'; exact hno (Or.inl ⟨id', w, hid', hcon⟩)
     · exact hno (Or.inr ⟨A, hA, hcon⟩)
-  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ _ hfreshAnon _ _ _ _ _ _ _ ih =>
-    apply ih
-    rintro (⟨id', w, hid', hcon⟩ | ⟨A, hA, hcon⟩)
-    · by_cases hEq : id' = .unnamed u
-      · subst hEq; simp only [State.set_apply, beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hid'
-        subst hid'; cases hcon
-      · rw [State.set_ne _ _ hEq] at hid'; exact hno (Or.inl ⟨id', w, hid', hcon⟩)
-    · exact hno (Or.inr ⟨A, hA, hcon⟩)
-  | @mutBorrowKeyPres Ω_i _ ℓ₀ u σ_old σ_new τ rest _ _ _ _ hfreshAnon _ _ _ ih =>
+  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ hfreshAnon _ _ _ _ _ _ ih =>
     apply ih
     rintro (⟨id', w, hid', hcon⟩ | ⟨A, hA, hcon⟩)
     · by_cases hEq : id' = .unnamed u
@@ -165,16 +149,16 @@ theorem ReleaseAbsValsI.not_containsLoanMut {projs : List AbsProj} {Ω Ω' : Sta
       · rw [State.set_ne _ _ hEq] at hid'; exact hno (Or.inl ⟨id', w, hid', hcon⟩)
     · exact hno (Or.inr ⟨A, hA, hcon⟩)
 
-theorem ReleaseAbsValsI.not_containsBorrowMut {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) {ℓ : Loan} (hno : ¬ Ω.containsBorrowMut ℓ)
+theorem ReleaseAbsValsI.not_containsBorrowMut {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {ℓ : Loan} (hno : ¬ Ω.containsBorrowMut ℓ)
     (hvs : ∀ w ∈ vs, w.containsBorrowMut ℓ = Bool.false) :
     ¬ Ω'.containsBorrowMut ℓ := by
   induction hrel with
   | nil => exact hno
-  | @plain _ _ v rest _ _ _ hplain _ ih =>
+  | @plain _ _ v rest _ _ hplain _ ih =>
     apply ih hno (fun w hw => hvs w (List.mem_cons_of_mem _ hw))
-  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ _ hfresh _ ih =>
+  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ hfresh _ ih =>
     apply ih
     · rintro (⟨id', w, hid', hcon⟩ | ⟨A, hA, hcon⟩)
       · by_cases hEq : id' = .unnamed u
@@ -184,7 +168,7 @@ theorem ReleaseAbsValsI.not_containsBorrowMut {projs : List AbsProj} {Ω Ω' : S
       · exact hno (Or.inr ⟨A, hA, hcon⟩)
     · intro w hw
       exact hvs w (List.mem_cons_of_mem _ hw)
-  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ _ hfreshAnon _ _ _ _ _ _ _ ih =>
+  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ hfreshAnon _ _ _ _ _ _ ih =>
     have hhead : (Val.borrowMut ℓ₀ v').containsBorrowMut ℓ = Bool.false :=
       hvs _ (by simp)
     have hne : ℓ ≠ ℓ₀ := by
@@ -202,51 +186,24 @@ theorem ReleaseAbsValsI.not_containsBorrowMut {projs : List AbsProj} {Ω Ω' : S
       · exact hno (Or.inr ⟨A, hA, hcon⟩)
     · intro w hw
       exact hvs w (List.mem_cons_of_mem _ hw)
-  | @mutBorrowKeyPres Ω_i _ ℓ₀ u σ_old σ_new τ rest _ _ _ _ hfreshAnon _ _ _ ih =>
-    have hhead : (Val.borrowMut ℓ₀ (.ignored τ)).containsBorrowMut ℓ = Bool.false :=
-      hvs _ (by simp)
-    have hne : ℓ ≠ ℓ₀ := by
-      intro heq
-      subst heq
-      simp [Val.containsBorrowMut] at hhead
-    have hbeq : (ℓ == ℓ₀) = Bool.false := beq_false_of_ne hne
-    apply ih
-    · rintro (⟨id', w, hid', hcon⟩ | ⟨A, hA, hcon⟩)
-      · by_cases hEq : id' = .unnamed u
-        · subst hEq; simp only [State.set_apply, beq_self_eq_true, ↓reduceIte, Option.some.injEq] at hid'
-          subst hid'
-          simp [Val.containsBorrowMut, hbeq] at hcon
-        · rw [State.set_ne _ _ hEq] at hid'; exact hno (Or.inl ⟨id', w, hid', hcon⟩)
-      · exact hno (Or.inr ⟨A, hA, hcon⟩)
-    · intro w hw
-      exact hvs w (List.mem_cons_of_mem _ hw)
 
-theorem ReleaseAbsValsI.preserves_atMostOneSym {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) (σ' : SymId) (hamo : AtMostOneOf (Val.countSym σ') Ω) :
+theorem ReleaseAbsValsI.preserves_atMostOneSym {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) (σ' : SymId) (hamo : AtMostOneOf (Val.countSym σ') Ω) :
     AtMostOneOf (Val.countSym σ') Ω' := by
   induction hrel with
   | nil => exact hamo
   | plain _ _ ih => exact ih hamo
-  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ _ hfresh _ ih =>
+  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ hfresh _ ih =>
     apply ih
     exact AtMostOneOf.of_set_zero_general hamo (.unnamed u) (by simp [Val.countSym])
-  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ _ hfreshAnon hfreshSym _ _ _ _ _ _ ih =>
+  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ hfreshAnon hfreshSym _ _ _ _ _ ih =>
     apply ih
     by_cases hEq : σ' = σ
     · subst hEq
       have hz := isZeroOf_countSym_of_freshSym hfreshSym
       exact AtMostOneOf.of_zero_set hz (.unnamed u) (by simp [Val.countSym])
     · have hzero : (Val.borrowMut ℓ₀ (.sym σ τ)).countSym σ' = 0 := by
-        simp [Val.countSym, beq_false_of_ne hEq]
-      exact AtMostOneOf.of_set_zero_general hamo (.unnamed u) hzero
-  | @mutBorrowKeyPres Ω_i _ ℓ₀ u σ_old σ_new τ rest _ _ _ _ hfreshAnon hfreshSym _ _ ih =>
-    apply ih
-    by_cases hEq : σ' = σ_new
-    · subst hEq
-      have hz := isZeroOf_countSym_of_freshSym hfreshSym
-      exact AtMostOneOf.of_zero_set hz (.unnamed u) (by simp [Val.countSym])
-    · have hzero : (Val.borrowMut ℓ₀ (.symB σ_new τ)).countSym σ' = 0 := by
         simp [Val.countSym, beq_false_of_ne hEq]
       exact AtMostOneOf.of_set_zero_general hamo (.unnamed u) hzero
 
@@ -268,24 +225,24 @@ theorem Val.countBorrowMut_of_hasNoLoansOrBorrows {v : Val} (h : v.hasNoLoansOrB
     (Val.containsBorrowMut_eq_false_of_containsLoan_false
       (Val.containsLoan_eq_false_of_hasNoLoansOrBorrows h ℓ))
 
-theorem ReleaseAbsValsI.preserves_atMostOneBorrowMut_of_zero_sum {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) {ℓ : Loan}
+theorem ReleaseAbsValsI.preserves_atMostOneBorrowMut_of_zero_sum {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {ℓ : Loan}
     (hamo : AtMostOneOf (Val.countBorrowMut ℓ) Ω)
     (hzero : listSumCnt (Val.countBorrowMut ℓ) vs = 0) :
     AtMostOneOf (Val.countBorrowMut ℓ) Ω' := by
   induction hrel with
   | nil => exact hamo
-  | @plain _ _ v rest _ _ _ hplain _ ih =>
+  | @plain _ _ v rest _ _ hplain _ ih =>
     have hv_z := Val.countBorrowMut_of_hasNoLoansOrBorrows hplain ℓ
     apply ih hamo
     simp [listSumCnt, hv_z] at hzero ⊢
     exact hzero
-  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ _ hfresh _ ih =>
+  | @sharedBorrow Ω_i _ ℓ₀ _ rest u _ _ hfresh _ ih =>
     apply ih
     · exact AtMostOneOf.of_set_zero_general hamo (.unnamed u) (by simp [Val.countBorrowMut])
     · simpa [listSumCnt, Val.countBorrowMut] using hzero
-  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ _ hfreshAnon _ _ _ _ hv' _ _ ih =>
+  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ hfreshAnon _ _ _ _ hv' _ ih =>
     have hv'_z := Val.countBorrowMut_of_hasNoLoansOrBorrows (Val.hasNoLoansOrBorrows_of_isPlainOrIgnored hv') ℓ
     have hne : ℓ ≠ ℓ₀ := by
       intro heq
@@ -296,30 +253,20 @@ theorem ReleaseAbsValsI.preserves_atMostOneBorrowMut_of_zero_sum {projs : List A
     apply ih
     · exact AtMostOneOf.of_set_zero_general hamo (.unnamed u) hzero_w
     · simpa [listSumCnt, Val.countBorrowMut, beq_false_of_ne hne, hv'_z] using hzero
-  | @mutBorrowKeyPres Ω_i _ ℓ₀ u σ_old σ_new τ rest _ _ _ _ hfreshAnon _ _ _ ih =>
-    have hne : ℓ ≠ ℓ₀ := by
-      intro heq
-      subst heq
-      simp [listSumCnt, Val.countBorrowMut] at hzero
-    have hzero_w : (Val.borrowMut ℓ₀ (.symB σ_new τ)).countBorrowMut ℓ = 0 := by
-      simp [Val.countBorrowMut, beq_false_of_ne hne]
-    apply ih
-    · exact AtMostOneOf.of_set_zero_general hamo (.unnamed u) hzero_w
-    · simpa [listSumCnt, Val.countBorrowMut, beq_false_of_ne hne] using hzero
 
-theorem ReleaseAbsValsI.preserves_atMostOneBorrowMut_of_zero {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) {ℓ : Loan}
+theorem ReleaseAbsValsI.preserves_atMostOneBorrowMut_of_zero {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) {ℓ : Loan}
     (hz : IsZeroOf (Val.countBorrowMut ℓ) Ω)
     (hsum : listSumCnt (Val.countBorrowMut ℓ) vs ≤ 1) :
     AtMostOneOf (Val.countBorrowMut ℓ) Ω' := by
   induction hrel with
   | nil => exact AtMostOneOf.of_zero hz
-  | @plain _ _ v rest _ _ _ hplain _ ih =>
+  | @plain _ _ v rest _ _ hplain _ ih =>
     have hv_z := Val.countBorrowMut_of_hasNoLoansOrBorrows hplain ℓ
     apply ih hz
     simpa [listSumCnt, hv_z] using hsum
-  | @sharedBorrow Ω_i _ ℓ₀ τ₀ rest u _ _ _ hfresh _ ih =>
+  | @sharedBorrow Ω_i _ ℓ₀ τ₀ rest u _ _ hfresh _ ih =>
     have hz_set : IsZeroOf (Val.countBorrowMut ℓ) (Ω_i.set (.unnamed u) (.borrowShr ℓ₀ τ₀)) := by
       refine ⟨fun id v hg => ?_, by simp [State.set_abs, hz.2]⟩
       by_cases heq : id = .unnamed u
@@ -328,7 +275,7 @@ theorem ReleaseAbsValsI.preserves_atMostOneBorrowMut_of_zero {projs : List AbsPr
       · rw [State.set_ne _ _ heq] at hg; exact hz.1 id v hg
     apply ih hz_set
     simpa [listSumCnt, Val.countBorrowMut] using hsum
-  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ _ hfreshAnon _ _ _ _ hv' _ _ ih =>
+  | @mutBorrow Ω_i _ ℓ₀ v' rest u σ τ _ _ hfreshAnon _ _ _ _ hv' _ ih =>
     have hv'_z := Val.countBorrowMut_of_hasNoLoansOrBorrows (Val.hasNoLoansOrBorrows_of_isPlainOrIgnored hv') ℓ
     by_cases hEq : ℓ = ℓ₀
     · subst hEq
@@ -352,33 +299,10 @@ theorem ReleaseAbsValsI.preserves_atMostOneBorrowMut_of_zero {projs : List AbsPr
         simp [listSumCnt, Val.countBorrowMut, hne, hv'_z] at hsum
         exact hsum
       exact ih hz_set hrest_le
-  | @mutBorrowKeyPres Ω_i _ ℓ₀ u σ_old σ_new τ rest _ _ _ _ hfreshAnon _ _ _ ih =>
-    by_cases hEq : ℓ = ℓ₀
-    · subst hEq
-      have hrest_zero : listSumCnt (Val.countBorrowMut ℓ) rest = 0 := by
-        unfold listSumCnt at hsum ⊢
-        simp [Val.countBorrowMut] at hsum
-        omega
-      have hw_le : (Val.borrowMut ℓ (.symB σ_new τ)).countBorrowMut ℓ ≤ 1 := by
-        simp [Val.countBorrowMut]
-      have hamo_set : AtMostOneOf (Val.countBorrowMut ℓ) (Ω_i.set (.unnamed u) (.borrowMut ℓ (.symB σ_new τ))) :=
-        AtMostOneOf.of_zero_set hz (.unnamed u) hw_le
-      exact ReleaseAbsValsI.preserves_atMostOneBorrowMut_of_zero_sum ‹_› hamo_set hrest_zero
-    · have hne : (ℓ == ℓ₀) = Bool.false := beq_false_of_ne hEq
-      have hz_set : IsZeroOf (Val.countBorrowMut ℓ) (Ω_i.set (.unnamed u) (.borrowMut ℓ₀ (.symB σ_new τ))) := by
-        refine ⟨fun id v hg => ?_, by simp [State.set_abs, hz.2]⟩
-        by_cases heq : id = .unnamed u
-        · subst heq; rw [State.set_self] at hg; injection hg with hv; subst hv
-          simp [Val.countBorrowMut, hne]
-        · rw [State.set_ne _ _ heq] at hg; exact hz.1 id v hg
-      have hrest_le : listSumCnt (Val.countBorrowMut ℓ) rest ≤ 1 := by
-        simp [listSumCnt, Val.countBorrowMut, hne] at hsum
-        exact hsum
-      exact ih hz_set hrest_le
 
-theorem ReleaseAbsValsI.preserves_atMostOneLoanMut {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) (ℓ : Loan) (hamo : AtMostOneOf (Val.countLoanMut ℓ) Ω) :
+theorem ReleaseAbsValsI.preserves_atMostOneLoanMut {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) (ℓ : Loan) (hamo : AtMostOneOf (Val.countLoanMut ℓ) Ω) :
     AtMostOneOf (Val.countLoanMut ℓ) Ω' := by
   induction hrel with
   | nil => exact hamo
@@ -386,36 +310,31 @@ theorem ReleaseAbsValsI.preserves_atMostOneLoanMut {projs : List AbsProj} {Ω Ω
   | sharedBorrow _ _ ih =>
     apply ih
     exact AtMostOneOf.of_set_zero_general hamo (.unnamed _) (by simp [Val.countLoanMut])
-  | mutBorrow _ _ _ _ _ _ _ _ ih =>
-    apply ih
-    exact AtMostOneOf.of_set_zero_general hamo (.unnamed _) (by simp [Val.countLoanMut])
-  | mutBorrowKeyPres _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ ih =>
     apply ih
     exact AtMostOneOf.of_set_zero_general hamo (.unnamed _) (by simp [Val.countLoanMut])
 
-theorem ReleaseAbsValsI.preserves_noStackedLoanShr {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) (h : Ω.NoStackedLoanShr) : Ω'.NoStackedLoanShr := by
+theorem ReleaseAbsValsI.preserves_noStackedLoanShr {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) (h : Ω.NoStackedLoanShr) : Ω'.NoStackedLoanShr := by
   induction hrel with
   | nil => exact h
   | plain _ _ ih => exact ih h
   | sharedBorrow _ _ ih => exact ih (h.set (.unnamed _) rfl)
-  | mutBorrow _ _ _ _ _ _ _ _ ih => exact ih (h.set (.unnamed _) rfl)
-  | mutBorrowKeyPres _ _ _ _ _ ih => exact ih (h.set (.unnamed _) rfl)
+  | mutBorrow _ _ _ _ _ _ _ ih => exact ih (h.set (.unnamed _) rfl)
 
-theorem ReleaseAbsValsI.preserves_envIsEnvVal {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) (h : Ω.EnvIsEnvVal) : Ω'.EnvIsEnvVal := by
+theorem ReleaseAbsValsI.preserves_envIsEnvVal {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) (h : Ω.EnvIsEnvVal) : Ω'.EnvIsEnvVal := by
   induction hrel with
   | nil => exact h
   | plain _ _ ih => exact ih h
   | sharedBorrow _ _ ih => exact ih (h.set (.unnamed _) rfl)
-  | mutBorrow _ _ _ _ _ _ _ _ ih => exact ih (h.set (.unnamed _) rfl)
-  | mutBorrowKeyPres _ _ _ _ _ ih => exact ih (h.set (.unnamed _) rfl)
+  | mutBorrow _ _ _ _ _ _ _ ih => exact ih (h.set (.unnamed _) rfl)
 
-theorem ReleaseAbsValsI.preserves_sharedLoansTyped {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
-    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs)
+theorem ReleaseAbsValsI.preserves_sharedLoansTyped {Ω Ω' : State} {vs : List Val}
+    {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsI Ω vs Ω' pairs shrPairs)
     (h : ∀ ℓ : Loan, ∃ τ_ref : Ty,
       IsZeroOf (Val.badLoanShrTy ℓ τ_ref) Ω ∧
       IsZeroOf (Val.badBorrowShrResTy ℓ τ_ref) Ω ∧
@@ -431,11 +350,7 @@ theorem ReleaseAbsValsI.preserves_sharedLoansTyped {projs : List AbsProj} {Ω Ω
     apply ih; intro ℓ; obtain ⟨τ_ref, hl, hb, hvs⟩ := h ℓ
     simp only [listSumCnt_cons] at hvs
     exact ⟨τ_ref, hl.of_set_zero_general _ rfl, hb.of_set_zero_general _ (by omega), by omega⟩
-  | mutBorrow _ _ _ _ _ _ _ _ ih =>
-    apply ih; intro ℓ; obtain ⟨τ_ref, hl, hb, hvs⟩ := h ℓ
-    simp only [listSumCnt_cons] at hvs
-    exact ⟨τ_ref, hl.of_set_zero_general _ rfl, hb.of_set_zero_general _ rfl, by omega⟩
-  | mutBorrowKeyPres _ _ _ _ _ ih =>
+  | mutBorrow _ _ _ _ _ _ _ ih =>
     apply ih; intro ℓ; obtain ⟨τ_ref, hl, hb, hvs⟩ := h ℓ
     simp only [listSumCnt_cons] at hvs
     exact ⟨τ_ref, hl.of_set_zero_general _ rfl, hb.of_set_zero_general _ rfl, by omega⟩
@@ -823,28 +738,26 @@ theorem Val.mkSym_treeSum_fBorMut (σ : SymId) (τ : Ty) (ℓ : Loan) :
   unfold Val.mkSym; split <;> rfl
 
 theorem ReleaseAbsProjsI.env_eq {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (id : Ident) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (id : Ident) :
     Ω' id = Ω id := by
   induction hrel with
   | nil => rfl
-  | keyPres _ _ _ _ _ _ _ _ ih => exact ih.trans (State.updateAbsProjs_apply ..)
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (State.updateAbsProjs_apply ..)
   | projBorrowsEmpty _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (State.updateAbsProjs_apply ..)
 
 theorem ReleaseAbsProjsI.abs_map_absId {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) :
     Ω'.abs.map RegionAbs.absId = Ω.abs.map RegionAbs.absId := by
   induction hrel with
   | nil => rfl
-  | keyPres _ _ _ _ _ _ _ _ ih => exact ih.trans (State.abs_map_absId_updateAbsProjs ..)
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (State.abs_map_absId_updateAbsProjs ..)
   | projBorrowsEmpty _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (State.abs_map_absId_updateAbsProjs ..)
 
 theorem ReleaseAbsProjsI.abs_map_vals {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) :
     Ω'.abs.map RegionAbs.vals = Ω.abs.map RegionAbs.vals := by
   have hupd : ∀ (Ω₀ : State) (a : AbsId) (projs' : List AbsProj),
       (Ω₀.updateAbsProjs a projs').abs.map RegionAbs.vals = Ω₀.abs.map RegionAbs.vals := by
@@ -853,13 +766,12 @@ theorem ReleaseAbsProjsI.abs_map_vals {Ω Ω' : State} {ps : List AbsProj}
     exact List.map_congr_left fun A _ => by split <;> rfl
   induction hrel with
   | nil => rfl
-  | keyPres _ _ _ _ _ _ _ _ ih => exact ih.trans (hupd ..)
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (hupd ..)
   | projBorrowsEmpty _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (hupd ..)
 
 theorem ReleaseAbsProjsI.preserves_allUniqueAbs {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (h : Ω.AllUniqueAbs) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (h : Ω.AllUniqueAbs) :
     Ω'.AllUniqueAbs := by
   unfold State.AllUniqueAbs at h ⊢
   rwa [hrel.abs_map_absId]
@@ -875,132 +787,126 @@ private theorem State.anyValTree_updateAbsProjs_iff (f : Val → Nat) (Ω : Stat
       split <;> exact hv
 
 theorem ReleaseAbsProjsI.anyValTree_iff {f : Val → Nat} {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) :
     Ω'.AnyValTree f ↔ Ω.AnyValTree f := by
   induction hrel with
   | nil => rfl
-  | keyPres _ _ _ _ _ _ _ _ ih => exact ih.trans (State.anyValTree_updateAbsProjs_iff f ..)
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (State.anyValTree_updateAbsProjs_iff f ..)
   | projBorrowsEmpty _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (State.anyValTree_updateAbsProjs_iff f ..)
 
 theorem ReleaseAbsProjsI.containsLoanShr_iff {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (ℓ : Loan) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (ℓ : Loan) :
     Ω'.containsLoanShr ℓ ↔ Ω.containsLoanShr ℓ := by
   simp only [State.containsLoanShr_iff_anyValTree]
   exact hrel.anyValTree_iff
 
 theorem ReleaseAbsProjsI.not_containsLoanShr {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) {ℓ : Loan} (hno : ¬ Ω.containsLoanShr ℓ) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) {ℓ : Loan} (hno : ¬ Ω.containsLoanShr ℓ) :
     ¬ Ω'.containsLoanShr ℓ :=
   fun h => hno ((hrel.containsLoanShr_iff ℓ).mp h)
 
 theorem ReleaseAbsProjsI.containsLoanMut_iff {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (ℓ : Loan) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (ℓ : Loan) :
     Ω'.containsLoanMut ℓ ↔ Ω.containsLoanMut ℓ := by
   simp only [State.containsLoanMut_iff_anyValTree]
   exact hrel.anyValTree_iff
 
 theorem ReleaseAbsProjsI.not_containsLoanMut {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) {ℓ : Loan} (hno : ¬ Ω.containsLoanMut ℓ) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) {ℓ : Loan} (hno : ¬ Ω.containsLoanMut ℓ) :
     ¬ Ω'.containsLoanMut ℓ :=
   fun h => hno ((hrel.containsLoanMut_iff ℓ).mp h)
 
 theorem ReleaseAbsProjsI.containsBorrowMut_iff {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (ℓ : Loan) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (ℓ : Loan) :
     Ω'.containsBorrowMut ℓ ↔ Ω.containsBorrowMut ℓ := by
   simp only [State.containsBorrowMut_iff_anyValTree]
   exact hrel.anyValTree_iff
 
 theorem ReleaseAbsProjsI.not_containsBorrowMut {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) {ℓ : Loan} (hno : ¬ Ω.containsBorrowMut ℓ) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) {ℓ : Loan} (hno : ¬ Ω.containsBorrowMut ℓ) :
     ¬ Ω'.containsBorrowMut ℓ :=
   fun h => hno ((hrel.containsBorrowMut_iff ℓ).mp h)
 
 theorem ReleaseAbsProjsI.preserves_noMixedLoans {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (h : Ω.NoMixedLoans) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (h : Ω.NoMixedLoans) :
     Ω'.NoMixedLoans := fun ℓ hshr => by
   obtain ⟨hlm, hbm⟩ := h ℓ ((hrel.containsLoanShr_iff ℓ).mp hshr)
   exact ⟨hrel.not_containsLoanMut hlm, hrel.not_containsBorrowMut hbm⟩
 
 theorem ReleaseAbsProjsI.absSumCnt_eq {cnt : Val → Nat} {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) :
     absSumCnt cnt Ω'.abs = absSumCnt cnt Ω.abs := by
   induction hrel with
   | nil => rfl
-  | keyPres _ _ _ _ _ _ _ _ ih => exact ih.trans (absSumCnt_state_updateAbsProjs ..)
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (absSumCnt_state_updateAbsProjs ..)
   | projBorrowsEmpty _ _ _ _ _ _ _ _ _ _ ih => exact ih.trans (absSumCnt_state_updateAbsProjs ..)
 
 theorem ReleaseAbsProjsI.preserves_isZeroOf {cnt : Val → Nat} {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (hz : IsZeroOf cnt Ω) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (hz : IsZeroOf cnt Ω) :
     IsZeroOf cnt Ω' := by
   induction hrel with
   | nil => exact hz
-  | keyPres _ _ _ _ _ _ _ _ ih => exact ih (hz.of_updateAbsProjs ..)
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih => exact ih (hz.of_updateAbsProjs ..)
   | projBorrowsEmpty _ _ _ _ _ _ _ _ _ _ ih => exact ih (hz.of_updateAbsProjs ..)
 
 theorem ReleaseAbsProjsI.preserves_atMostOneOf {cnt : Val → Nat} {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (hamo : AtMostOneOf cnt Ω) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (hamo : AtMostOneOf cnt Ω) :
     AtMostOneOf cnt Ω' := by
   induction hrel with
   | nil => exact hamo
-  | keyPres _ _ _ _ _ _ _ _ ih => exact ih (hamo.of_updateAbsProjs ..)
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih => exact ih (hamo.of_updateAbsProjs ..)
   | projBorrowsEmpty _ _ _ _ _ _ _ _ _ _ ih => exact ih (hamo.of_updateAbsProjs ..)
 
 theorem ReleaseAbsProjsI.preserves_uniqueSym {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (h : Ω.UniqueSym) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (h : Ω.UniqueSym) :
     Ω'.UniqueSym := fun σ =>
   atMostOneSym_iff.mpr (hrel.preserves_atMostOneOf (atMostOneSym_iff.mp (h σ)))
 
 theorem ReleaseAbsProjsI.preserves_uniqueLoanMut {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (h : Ω.UniqueLoanMut) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (h : Ω.UniqueLoanMut) :
     Ω'.UniqueLoanMut := fun ℓ =>
   atMostOneLoanMut_iff.mpr (hrel.preserves_atMostOneOf (atMostOneLoanMut_iff.mp (h ℓ)))
 
 theorem ReleaseAbsProjsI.preserves_uniqueBorrowMut {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (h : Ω.UniqueBorrowMut) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (h : Ω.UniqueBorrowMut) :
     Ω'.UniqueBorrowMut := fun ℓ =>
   atMostOneBorrowMut_iff.mpr (hrel.preserves_atMostOneOf (atMostOneBorrowMut_iff.mp (h ℓ)))
 
 theorem ReleaseAbsProjsI.preserves_noStackedLoanShr {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (h : Ω.NoStackedLoanShr) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (h : Ω.NoStackedLoanShr) :
     Ω'.NoStackedLoanShr := by
   induction hrel with
   | nil => exact h
-  | keyPres _ _ _ _ _ _ _ _ ih => exact ih (h.updateAbsProjs _ _)
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih => exact ih (h.updateAbsProjs _ _)
   | projBorrowsEmpty _ _ _ _ _ _ _ _ _ _ ih => exact ih (h.updateAbsProjs _ _)
 
 theorem ReleaseAbsProjsI.preserves_envIsEnvVal {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (h : Ω.EnvIsEnvVal) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (h : Ω.EnvIsEnvVal) :
     Ω'.EnvIsEnvVal := by
   induction hrel with
   | nil => exact h
-  | keyPres _ _ _ _ _ _ _ _ ih => exact ih (h.updateAbsProjs _ _)
   | projBorrows _ _ _ _ _ _ _ _ _ _ ih => exact ih (h.updateAbsProjs _ _)
   | projBorrowsEmpty _ _ _ _ _ _ _ _ _ _ ih => exact ih (h.updateAbsProjs _ _)
 
 theorem ReleaseAbsProjsI.preserves_sharedLoansTyped {Ω Ω' : State} {ps : List AbsProj}
-    {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
-    (hrel : ReleaseAbsProjsI Ω ps kpPairs Ω' links) (h : Ω.SharedLoansTyped) :
+    {links : List ProjReleaseLink}
+    (hrel : ReleaseAbsProjsI Ω ps Ω' links) (h : Ω.SharedLoansTyped) :
     Ω'.SharedLoansTyped := fun ℓ =>
   let ⟨τ_ref, hl, hb⟩ := h ℓ
   ⟨τ_ref, hrel.preserves_isZeroOf hl, hrel.preserves_isZeroOf hb⟩

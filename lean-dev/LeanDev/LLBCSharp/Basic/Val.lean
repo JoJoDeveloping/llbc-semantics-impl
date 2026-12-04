@@ -639,14 +639,12 @@ end Val
 
 /-! ## Symbolic Projectors (`AbsProj`) & Backward-Closure Slot Keys (`SlotKey`) -/
 
-/-- Flat symbolic projector / key-preservation entry inside `RegionAbs.projs` (Stage 1a):
+/-- Symbolic projector / pending nested projector entry inside `RegionAbs.projs`:
     - `projLoans σ τ R`: lender-side symbolic loan projector for `σ : τ` restricted to `R`
-    - `projBorrows σ τ R`: consumer-side symbolic borrow projector for `σ : τ` restricted to `R`
-    - `keyPres ℓ σ_old τ`: extern-only key-preservation link for `borrowMut ℓ (.ignored τ)` -/
+    - `projBorrows σ τ R`: consumer-side symbolic borrow projector for `σ : τ` restricted to `R` -/
 inductive AbsProj where
   | projLoans          (σ : SymId) (τ : Ty) (R : List RegionVar)
   | projBorrows        (σ : SymId) (τ : Ty) (R : List RegionVar)
-  | keyPres            (ℓ : Loan) (σ_old : SymId) (τ : Ty)
   | pendingProjLoans   (ℓ : Loan) (τ : Ty) (R : List RegionVar)
   | pendingProjBorrows (ℓ : Loan) (τ : Ty) (R : List RegionVar)
   deriving DecidableEq, Repr, Inhabited
@@ -664,43 +662,41 @@ namespace AbsProj
 
 /-- Optional symbolic value identifier carried by an `AbsProj` (`none` for `pendingProj*`). -/
 def symId? : AbsProj → Option SymId
-  | .projLoans σ _ _ | .projBorrows σ _ _ | .keyPres _ σ _ => some σ
+  | .projLoans σ _ _ | .projBorrows σ _ _ => some σ
   | .pendingProjLoans _ _ _ | .pendingProjBorrows _ _ _ => none
 
 /-- Symbolic value identifier carried by an `AbsProj` (`0` for `pendingProj*`). -/
 def symId : AbsProj → SymId
-  | .projLoans σ _ _ | .projBorrows σ _ _ | .keyPres _ σ _ => σ
+  | .projLoans σ _ _ | .projBorrows σ _ _ => σ
   | .pendingProjLoans _ _ _ | .pendingProjBorrows _ _ _ => 0
 
-/-- Optional loan identifier carried by an `AbsProj` (`some ℓ` for `keyPres` and `pendingProj*`). -/
+/-- Optional loan identifier carried by an `AbsProj` (`some ℓ` for `pendingProj*`). -/
 def loan? : AbsProj → Option Loan
-  | .keyPres ℓ _ _ | .pendingProjLoans ℓ _ _ | .pendingProjBorrows ℓ _ _ => some ℓ
+  | .pendingProjLoans ℓ _ _ | .pendingProjBorrows ℓ _ _ => some ℓ
   | .projLoans _ _ _ | .projBorrows _ _ _ => none
 
 /-- Type carried by an `AbsProj`. -/
 def ty : AbsProj → Ty
-  | .projLoans _ τ _ | .projBorrows _ τ _ | .keyPres _ _ τ
+  | .projLoans _ τ _ | .projBorrows _ τ _
   | .pendingProjLoans _ τ _ | .pendingProjBorrows _ τ _ => τ
 
-/-- Region filter carried by an `AbsProj` (`[]` for `keyPres`). -/
+/-- Region filter carried by an `AbsProj`. -/
 def regions : AbsProj → List RegionVar
   | .projLoans _ _ R | .projBorrows _ _ R
   | .pendingProjLoans _ _ R | .pendingProjBorrows _ _ R => R
-  | .keyPres _ _ _ => []
 
 /-- Whether symbolic identifier `σ` appears in this projector (`false` for `pendingProj*`). -/
 def containsSym (σ : SymId) : AbsProj → Bool
-  | .projLoans σ' _ _ | .projBorrows σ' _ _ | .keyPres _ σ' _ => σ == σ'
+  | .projLoans σ' _ _ | .projBorrows σ' _ _ => σ == σ'
   | .pendingProjLoans _ _ _ | .pendingProjBorrows _ _ _ => Bool.false
 
-/-- Whether loan identifier `ℓ` appears in this projector (`keyPres.ℓ` or `pendingProj*.ℓ`). -/
+/-- Whether loan identifier `ℓ` appears in this projector (`pendingProj*.ℓ`). -/
 def containsLoan (ℓ : Loan) : AbsProj → Bool
-  | .keyPres ℓ' _ _ | .pendingProjLoans ℓ' _ _ | .pendingProjBorrows ℓ' _ _ => ℓ == ℓ'
+  | .pendingProjLoans ℓ' _ _ | .pendingProjBorrows ℓ' _ _ => ℓ == ℓ'
   | .projLoans _ _ _ | .projBorrows _ _ _ => Bool.false
 
-/-- Substitute loan identifier `ℓ_new` for `ℓ_old` in `keyPres` and `pendingProj*`. -/
+/-- Substitute loan identifier `ℓ_new` for `ℓ_old` in `pendingProj*`. -/
 def substLoan (ℓ_new ℓ_old : Loan) : AbsProj → AbsProj
-  | .keyPres ℓ σ_old τ => .keyPres (if ℓ == ℓ_old then ℓ_new else ℓ) σ_old τ
   | .pendingProjLoans ℓ τ R => .pendingProjLoans (if ℓ == ℓ_old then ℓ_new else ℓ) τ R
   | .pendingProjBorrows ℓ τ R => .pendingProjBorrows (if ℓ == ℓ_old then ℓ_new else ℓ) τ R
   | p => p
@@ -709,7 +705,6 @@ def substLoan (ℓ_new ℓ_old : Loan) : AbsProj → AbsProj
 def substSymB (σ_new σ_old : SymId) : AbsProj → AbsProj
   | .projLoans σ τ R => .projLoans (if σ == σ_old then σ_new else σ) τ R
   | .projBorrows σ τ R => .projBorrows (if σ == σ_old then σ_new else σ) τ R
-  | .keyPres ℓ σ τ => .keyPres ℓ (if σ == σ_old then σ_new else σ) τ
   | .pendingProjLoans ℓ τ R => .pendingProjLoans ℓ τ R
   | .pendingProjBorrows ℓ τ R => .pendingProjBorrows ℓ τ R
 
@@ -721,11 +716,6 @@ def isProjLoans : AbsProj → Bool
 /-- Whether this entry is a `projBorrows`. -/
 def isProjBorrows : AbsProj → Bool
   | .projBorrows _ _ _ => Bool.true
-  | _ => Bool.false
-
-/-- Whether this entry is a `keyPres`. -/
-def isKeyPres : AbsProj → Bool
-  | .keyPres _ _ _ => Bool.true
   | _ => Bool.false
 
 /-- Whether this entry is a `pendingProjLoans`. -/
@@ -781,13 +771,13 @@ namespace RegionAbs
 def containsValsLoan (ℓ : Loan) (A : RegionAbs) : Bool :=
   A.vals.any (fun v => v.containsLoan ℓ)
 
-/-- Whether loan identifier `ℓ` appears in any `keyPres` entry of `A.projs`. -/
-def containsKeyPresLoan (ℓ : Loan) (A : RegionAbs) : Bool :=
+/-- Whether loan identifier `ℓ` appears in any pending projector entry of `A.projs`. -/
+def containsProjsLoan (ℓ : Loan) (A : RegionAbs) : Bool :=
   A.projs.any (fun p => p.containsLoan ℓ)
 
-/-- Whether loan identifier `ℓ` appears in `A` (either in `A.vals` or in `A.projs` via `keyPres`). -/
+/-- Whether loan identifier `ℓ` appears in `A` (either in `A.vals` or in `A.projs`). -/
 def containsLoan (ℓ : Loan) (A : RegionAbs) : Bool :=
-  A.containsValsLoan ℓ || A.containsKeyPresLoan ℓ
+  A.containsValsLoan ℓ || A.containsProjsLoan ℓ
 
 /-- Whether `borrow^{s,r} ℓ` appears in any value of `A`. -/
 def containsBorrowShrRes (ℓ : Loan) (A : RegionAbs) : Bool :=

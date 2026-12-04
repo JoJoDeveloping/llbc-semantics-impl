@@ -972,7 +972,7 @@ private theorem stateRel_nonAbs_val_congr_nested_sound
       (fun ℓ => list_set_any_eq _ hidx (val_containsLoanShr_of_update_lift hvl hvu (hclshr ℓ)))
       (fun ℓ => list_set_any_eq _ hidx (val_containsLoanMut_of_update_lift hvl hvu (hclmut ℓ)))
       (fun ℓ => by
-        simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsKeyPresLoan]
+        simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsProjsLoan]
         rw [list_set_any_eq _ hidx (val_containsLoan_of_update_lift hvl hvu (hloan ℓ))])
       ⟨hcompat.1, hcompat.2.1, fun ℓ v_shr' hf' => hcompat.2.2 ℓ v_shr' hf'⟩
       hagree_step

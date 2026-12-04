@@ -3342,7 +3342,7 @@ theorem stateRel_reborrowSharedLoan_general {γt : LLBC.ThreadId} {E : CoPset} {
         refine ⟨A', ?_, ?_⟩
         · simp [State.pushAbs, hA']
         · have hp_eq : A'.projs = A.projs := (Prod.mk.inj heq).2
-          simpa [RegionAbs.containsKeyPresLoan, hp_eq] using hkp
+          simpa [RegionAbs.containsProjsLoan, hp_eq] using hkp
   have hc_fst : ∀ p ∈ (ℓ₀, ℓ₁) :: splits, Ω_l.containsLoanShr p.1 := fun p hp => by
     rcases List.mem_cons.mp hp with rfl | hp'
     · exact hcs₀

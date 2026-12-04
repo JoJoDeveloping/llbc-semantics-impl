@@ -17,9 +17,7 @@ def FunSig.toSymbolicStub (sig : FunSig) : LLBCSharp.FunDecl :=
     retVar             := "_extern_ret"
     retTy              := LLBCSharp.toSymbolicTy sig.retTy
     body               := .panic
-    emitBack           := sig.emitBack
-    paramKeyPreserving := sig.paramKeyPreserving
-    remSlotTys         := sig.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map LLBCSharp.toSymbolicTy)) }
+    emitBack           := sig.emitBack }
 
 namespace FunSig
 
@@ -44,15 +42,6 @@ theorem toSymbolicStub_emitBack (sig : FunSig) :
     sig.toSymbolicStub.emitBack = sig.emitBack := rfl
 
 @[simp]
-theorem toSymbolicStub_paramKeyPreserving (sig : FunSig) :
-    sig.toSymbolicStub.paramKeyPreserving = sig.paramKeyPreserving := rfl
-
-@[simp]
-theorem toSymbolicStub_remSlotTys (sig : FunSig) :
-    sig.toSymbolicStub.remSlotTys =
-      sig.remSlotTys.map (fun (ρ, tys) => (ρ, tys.map LLBCSharp.toSymbolicTy)) := rfl
-
-@[simp]
 theorem toSymbolicFunDecl_name_eq_stub (fd : FunDecl) :
     (LLBCSharp.toSymbolicFunDecl fd).name = fd.sig.toSymbolicStub.name := rfl
 
@@ -73,11 +62,6 @@ theorem toSymbolicFunDecl_retTy_eq_stub (fd : FunDecl) :
 @[simp]
 theorem toSymbolicFunDecl_emitBack_eq_stub (fd : FunDecl) :
     (LLBCSharp.toSymbolicFunDecl fd).emitBack = fd.sig.toSymbolicStub.emitBack := rfl
-
-@[simp]
-theorem toSymbolicFunDecl_remSlotTys_eq_stub (fd : FunDecl) :
-    (LLBCSharp.toSymbolicFunDecl fd).remSlotTys = fd.sig.toSymbolicStub.remSlotTys := by
-  simp only [LLBCSharp.toSymbolicFunDecl, toSymbolicStub_remSlotTys, FunDecl.sig_remSlotTys]
 
 end FunSig
 

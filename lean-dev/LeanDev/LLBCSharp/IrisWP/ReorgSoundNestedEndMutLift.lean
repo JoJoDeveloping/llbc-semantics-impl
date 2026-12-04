@@ -576,9 +576,9 @@ private theorem endMutBorrow_containsLoan_fwd {Ω Ω₁ Ω' : State} {h_loan h_b
         by_cases hBid : B₀.absId = absId
         · have hBA : B₀ = A := abs_eq_of_nodup_absId hall hB₀ hA (hBid.trans hAid.symm)
           subst B₀; simp only [beq_self_eq_true, ↓reduceIte, hBid]
-          simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsKeyPresLoan,
+          simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsProjsLoan,
             Bool.or_eq_true, List.any_eq_true] at hc ⊢
-          rcases hc with ⟨z, hz, hcz⟩ | hkp
+          rcases hc with ⟨z, hz, hcz⟩ | hprojs
           · refine Or.inl ?_
             obtain ⟨j, hj_lt, hj_eq⟩ := List.mem_iff_getElem.mp hz
             by_cases hj : j = idx
@@ -590,7 +590,7 @@ private theorem endMutBorrow_containsLoan_fwd {Ω Ω₁ Ω' : State} {h_loan h_b
               exact ⟨v_rl', List.mem_iff_getElem.mpr ⟨j, by simpa using hj_lt, by simp⟩,
                 containsLoan_of_val_lookup_update_false hvl_l hvu_l (by simp [Val.containsLoan, hne]) hcz⟩
             · exact ⟨z, List.mem_iff_getElem.mpr ⟨j, by simpa using hj_lt, by simp [List.getElem_set_ne (Ne.symm hj), hj_eq]⟩, hcz⟩
-          · exact Or.inr hkp
+          · exact Or.inr hprojs
         · simp [beq_false_of_ne hBid, hc]
 
 private theorem stateValSymBs_update_env_diff' {Ω Ω' : State} {h : Hole} {u w : Val}
@@ -1901,7 +1901,7 @@ theorem reorg_endMutBorrow_abs_nested_sound
           ⌜allOuts.length = A.allOutSlotData.length + (ctx.childTys A.absId).length ∧
             ls_out.Nodup ∧ (∀ ℓ', (fracsOut A.absId ℓ').isSome = Bool.true → ℓ' ∈ ls_out)⌝ ∗
           Ψ allOuts ∗
-          absMutBorrowOutputsWithKPNested γt L S_sym ctx A.projs (regionAbsBorrowMutTys A)
+          absMutBorrowOutputsNested γt L ctx (regionAbsBorrowMutTys A)
             ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) ∗
           absProjMutOutputs γt S_sym A.projs
             (((allOuts.take A.allOutSlotData.length).take A.numOutSlots).drop A.numBorrowsMut) ∗

@@ -694,78 +694,40 @@ inductive EvalRvalEnvI {E : Effect} (m : SymMode) :
            | some w₀, some w₁ => (evalBinOpData (translateBinOpI bop) w₀ w₁).getD (defaultDataVal .bool)
            | _, _ => defaultDataVal .bool)))
 
-/-- Look up the first `.keyPres ℓ σ_old τ` projector entry for loan `ℓ` in `ps`. -/
-def AbsProj.findKeyPres? (ℓ : Loan) : List AbsProj → Option (SymId × Ty)
-  | [] => none
-  | .keyPres ℓ' σ_old τ :: rest =>
-      if ℓ' == ℓ then some (σ_old, τ) else AbsProj.findKeyPres? ℓ rest
-  | _ :: rest => AbsProj.findKeyPres? ℓ rest
-
-theorem AbsProj.findKeyPres?_mem {ℓ : Loan} {σ_old : SymId} {τ : Ty} :
-    ∀ {ps : List AbsProj}, AbsProj.findKeyPres? ℓ ps = some (σ_old, τ) →
-      AbsProj.keyPres ℓ σ_old τ ∈ ps
-  | [], h => by simp [AbsProj.findKeyPres?] at h
-  | .keyPres ℓ' σ' τ' :: rest, h => by
-    dsimp only [AbsProj.findKeyPres?] at h
-    split at h
-    · rename_i heq
-      have hℓ : ℓ' = ℓ := beq_iff_eq.mp heq
-      cases h; subst hℓ; exact List.mem_cons_self
-    · exact List.mem_cons_of_mem _ (AbsProj.findKeyPres?_mem h)
-  | .projLoans _ _ _ :: rest, h | .projBorrows _ _ _ :: rest, h
-  | .pendingProjLoans _ _ _ :: rest, h | .pendingProjBorrows _ _ _ :: rest, h =>
-    List.mem_cons_of_mem _ (AbsProj.findKeyPres?_mem h)
-
 /-- Releasing abstraction values updates mutable borrows in `Ω` (with fresh symbolic values)
     and records released `(u, σ, τ)` mutable-borrow and `(u, ℓ, τ)` shared-borrow triples. -/
-inductive ReleaseAbsValsI (projs : List AbsProj) :
+inductive ReleaseAbsValsI :
     State → List Val → State →
-    List (Unnamed × SymId × Ty) → List (Unnamed × Loan × Ty) → List (SymId × SymId) → Prop where
+    List (Unnamed × SymId × Ty) → List (Unnamed × Loan × Ty) → Prop where
   | nil (Ω : State) :
-      ReleaseAbsValsI projs Ω [] Ω [] [] []
+      ReleaseAbsValsI Ω [] Ω [] []
   | plain {Ω Ω' : State} {v : Val} {vs : List Val}
       {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-      {kpPairs : List (SymId × SymId)}
       (hplain : v.hasNoLoansOrBorrows = Bool.true)
-      (hrest : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) :
-      ReleaseAbsValsI projs Ω (v :: vs) Ω' pairs shrPairs kpPairs
+      (hrest : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) :
+      ReleaseAbsValsI Ω (v :: vs) Ω' pairs shrPairs
   | sharedBorrow {Ω Ω' : State} {ℓ : Loan} {τ : Ty} {vs : List Val} {u : Unnamed}
       {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-      {kpPairs : List (SymId × SymId)}
       (hfresh : Ω (.unnamed u) = none)
-      (hrest : ReleaseAbsValsI projs (Ω.set (.unnamed u) (.borrowShr ℓ τ)) vs Ω' pairs shrPairs kpPairs) :
-      ReleaseAbsValsI projs Ω (.borrowShr ℓ τ :: vs) Ω' pairs ((u, ℓ, τ) :: shrPairs) kpPairs
+      (hrest : ReleaseAbsValsI (Ω.set (.unnamed u) (.borrowShr ℓ τ)) vs Ω' pairs shrPairs) :
+      ReleaseAbsValsI Ω (.borrowShr ℓ τ :: vs) Ω' pairs ((u, ℓ, τ) :: shrPairs)
   | mutBorrow {Ω Ω' : State} {ℓ : Loan} {v' : Val} {vs : List Val} {u : Unnamed} {σ : SymId} {τ : Ty}
       {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-      {kpPairs : List (SymId × SymId)}
       (hfreshAnon : Ω (.unnamed u) = none)
       (hfreshSym : Ω.FreshSym σ)
-      (hrest : ReleaseAbsValsI projs (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))) vs Ω' pairs shrPairs kpPairs)
+      (hrest : ReleaseAbsValsI (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))) vs Ω' pairs shrPairs)
       (hsize : v'.sizeof = τ.sizeof := by rfl)
       (hty : v'.ty = τ := by first | rfl | assumption)
       (hv' : v'.isPlainOrIgnored = Bool.true := by rfl)
-      (hnoKp : AbsProj.findKeyPres? ℓ projs = none := by rfl)
       (hnonNested : (τ.hasBorrows && τ.flatMut) = Bool.false := by rfl) :
-      ReleaseAbsValsI projs Ω (.borrowMut ℓ v' :: vs) Ω' ((u, σ, τ) :: pairs) shrPairs kpPairs
-  | mutBorrowKeyPres {Ω Ω' : State} {ℓ : Loan} {u : Unnamed} {σ_old σ_new : SymId} {τ : Ty}
-      {vs : List Val} {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-      {kpPairs : List (SymId × SymId)}
-      (hkp : AbsProj.findKeyPres? ℓ projs = some (σ_old, τ))
-      (hfreshAnon : Ω (.unnamed u) = none)
-      (hfreshSym : Ω.FreshSym σ_new)
-      (hrest : ReleaseAbsValsI projs (Ω.set (.unnamed u) (.borrowMut ℓ (.symB σ_new τ))) vs Ω' pairs shrPairs kpPairs)
-      (hnotInProjs : (projs.any fun p => p.symId == σ_new) = Bool.false) :
-      ReleaseAbsValsI projs Ω (.borrowMut ℓ (.ignored τ) :: vs) Ω'
-        ((u, σ_new, τ) :: pairs) shrPairs ((σ_old, σ_new) :: kpPairs)
+      ReleaseAbsValsI Ω (.borrowMut ℓ v' :: vs) Ω' ((u, σ, τ) :: pairs) shrPairs
 
-theorem ReleaseAbsValsI.abs_eq {projs : List AbsProj} {Ω Ω' : State} {vs : List Val}
+theorem ReleaseAbsValsI.abs_eq {Ω Ω' : State} {vs : List Val}
     {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-    {kpPairs : List (SymId × SymId)}
-    (h : ReleaseAbsValsI projs Ω vs Ω' pairs shrPairs kpPairs) : Ω'.abs = Ω.abs := by
+    (h : ReleaseAbsValsI Ω vs Ω' pairs shrPairs) : Ω'.abs = Ω.abs := by
   induction h with
   | nil _ => rfl
-  | plain _ _ ih | sharedBorrow _ _ ih | mutBorrow _ _ _ _ _ _ _ _ ih
-  | mutBorrowKeyPres _ _ _ _ _ ih => exact ih
+  | plain _ _ ih | sharedBorrow _ _ ih | mutBorrow _ _ _ _ _ _ _ ih => exact ih
 
 /-- Argument list evaluation on bundled `EnvStateITree E`s. -/
 inductive EvalArgsEnvI {E : Effect} (m : SymMode) :
@@ -1214,31 +1176,14 @@ structure ProjReleaseLink where
   childSlot : SlotKey
   deriving DecidableEq, Repr
 
-/-- Step 2 of `endAbstraction`: release all `keyPres` and `projBorrows` entries in `A.projs`,
+/-- Step 2 of `endAbstraction`: release all `projBorrows` entries in `A.projs`,
     updating unique ancestor abstractions and recording `ProjReleaseLink`s for give-back threading. -/
 inductive ReleaseAbsProjsI :
-    State → List AbsProj → List (SymId × SymId) → State → List ProjReleaseLink → Prop where
-  | nil (Ω : State) (kpPairs : List (SymId × SymId)) :
-      ReleaseAbsProjsI Ω [] kpPairs Ω []
-  | keyPres {Ω Ω' : State} {ℓ : Loan} {σ_old σ_new : SymId} {τ : Ty}
-      {ps : List AbsProj} {kpPairs : List (SymId × SymId)} {ancId : AbsId}
-      {A_anc : RegionAbs} {links : List ProjReleaseLink}
-      (hkp : (σ_old, σ_new) ∈ kpPairs)
-      (hanc : Ω.findAbs? ancId = some A_anc)
-      (huniq : Ω.UniqueAbsAt ancId := by first | trivial | decide)
-      (hhas : (A_anc.projs.any fun p => p.isProjLoans && (p.symId == σ_old)) = Bool.true)
-      (huniqLender : ∀ B ∈ Ω.abs, B.absId ≠ ancId → ∀ p ∈ B.projs,
-        ¬ (p.isProjLoans = Bool.true ∧ p.symId = σ_old))
-      (heq : ∀ τ' R', AbsProj.projLoans σ_old τ' R' ∈ A_anc.projs → EqUpToRegions τ' τ)
-      (hnr : τ.noRawPtrRegions = Bool.true := by decide)
-      (hrest : ReleaseAbsProjsI
-        (Ω.updateAbsProjs ancId (A_anc.projs.map fun
-          | .projLoans σ' τ' R' => if σ' == σ_old then .projLoans σ_new τ' R' else .projLoans σ' τ' R'
-          | p => p))
-        ps kpPairs Ω' links) :
-      ReleaseAbsProjsI Ω (.keyPres ℓ σ_old τ :: ps) kpPairs Ω' links
+    State → List AbsProj → State → List ProjReleaseLink → Prop where
+  | nil (Ω : State) :
+      ReleaseAbsProjsI Ω [] Ω []
   | projBorrows {Ω Ω' : State} {σ : SymId} {τ τ' : Ty} {R R' : List RegionVar}
-      {ps : List AbsProj} {kpPairs : List (SymId × SymId)} {ancId : AbsId}
+      {ps : List AbsProj} {ancId : AbsId}
       {A_anc : RegionAbs} {pre suf : List AbsProj} {dty : DataTy}
       {links : List ProjReleaseLink}
       (hanc : Ω.findAbs? ancId = some A_anc)
@@ -1251,8 +1196,8 @@ inductive ReleaseAbsProjsI :
       (hnr : τ.noRawPtrRegions = Bool.true := by decide)
       (hdtyChild : giveBackDataTy? R τ = some dty)
       (hdtyAnc : giveBackDataTy? R' τ' = some dty)
-      (hrest : ReleaseAbsProjsI (Ω.updateAbsProjs ancId (pre ++ suf)) ps kpPairs Ω' links) :
-      ReleaseAbsProjsI Ω (.projBorrows σ τ R :: ps) kpPairs Ω'
+      (hrest : ReleaseAbsProjsI (Ω.updateAbsProjs ancId (pre ++ suf)) ps Ω' links) :
+      ReleaseAbsProjsI Ω (.projBorrows σ τ R :: ps) Ω'
         ({ ancId := ancId
            inSlotsBefore := A_anc.inSlotData
            inSlotsAfter := ({ A_anc with projs := pre ++ suf }).inSlotData
@@ -1260,7 +1205,7 @@ inductive ReleaseAbsProjsI :
            dty := dty
            childSlot := .symProj σ R } :: links)
   | projBorrowsEmpty {Ω Ω' : State} {σ : SymId} {τ τ' : Ty} {R R' : List RegionVar}
-      {ps : List AbsProj} {kpPairs : List (SymId × SymId)} {ancId : AbsId}
+      {ps : List AbsProj} {ancId : AbsId}
       {A_anc : RegionAbs} {pre suf : List AbsProj} {links : List ProjReleaseLink}
       (hanc : Ω.findAbs? ancId = some A_anc)
       (huniq : Ω.UniqueAbsAt ancId := by first | trivial | decide)
@@ -1272,8 +1217,8 @@ inductive ReleaseAbsProjsI :
       (hnr : τ.noRawPtrRegions = Bool.true := by decide)
       (hdtyChild : giveBackDataTy? R τ = none)
       (hdtyAnc : giveBackDataTy? R' τ' = none)
-      (hrest : ReleaseAbsProjsI (Ω.updateAbsProjs ancId (pre ++ suf)) ps kpPairs Ω' links) :
-      ReleaseAbsProjsI Ω (.projBorrows σ τ R :: ps) kpPairs Ω' links
+      (hrest : ReleaseAbsProjsI (Ω.updateAbsProjs ancId (pre ++ suf)) ps Ω' links) :
+      ReleaseAbsProjsI Ω (.projBorrows σ τ R :: ps) Ω' links
 
 /-- Wrap an ancestor `BackClosure E` by fixing one released `projLoans` input slot `link.ancSlot`
     to `dv_child`. -/
@@ -1333,62 +1278,47 @@ inductive ReleaseAbsValsNestedI (projs : List AbsProj) :
     State → List Val → State →
     List (Unnamed × SymId × Ty) →
     List (Unnamed × Loan × SymId × Ty) →
-    List (Unnamed × Loan × Ty) →
-    List (SymId × SymId) → Prop where
+    List (Unnamed × Loan × Ty) → Prop where
   | nil (Ω : State) :
-      ReleaseAbsValsNestedI projs Ω [] Ω [] [] [] []
+      ReleaseAbsValsNestedI projs Ω [] Ω [] [] []
   | plain {Ω Ω' : State} {v : Val} {vs : List Val}
       {pairs : List (Unnamed × SymId × Ty)} {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-      {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
+      {shrPairs : List (Unnamed × Loan × Ty)}
       (hplain : v.hasNoLoansOrBorrows = Bool.true)
-      (hrest : ReleaseAbsValsNestedI projs Ω vs Ω' pairs nestedPairs shrPairs kpPairs) :
-      ReleaseAbsValsNestedI projs Ω (v :: vs) Ω' pairs nestedPairs shrPairs kpPairs
+      (hrest : ReleaseAbsValsNestedI projs Ω vs Ω' pairs nestedPairs shrPairs) :
+      ReleaseAbsValsNestedI projs Ω (v :: vs) Ω' pairs nestedPairs shrPairs
   | sharedBorrow {Ω Ω' : State} {ℓ : Loan} {τ : Ty} {vs : List Val} {u : Unnamed}
       {pairs : List (Unnamed × SymId × Ty)} {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-      {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
+      {shrPairs : List (Unnamed × Loan × Ty)}
       (hfresh : Ω (.unnamed u) = none)
       (hrest : ReleaseAbsValsNestedI projs (Ω.set (.unnamed u) (.borrowShr ℓ τ)) vs Ω'
-        pairs nestedPairs shrPairs kpPairs) :
+        pairs nestedPairs shrPairs) :
       ReleaseAbsValsNestedI projs Ω (.borrowShr ℓ τ :: vs) Ω'
-        pairs nestedPairs ((u, ℓ, τ) :: shrPairs) kpPairs
+        pairs nestedPairs ((u, ℓ, τ) :: shrPairs)
   | mutBorrow {Ω Ω' : State} {ℓ : Loan} {v' : Val} {vs : List Val} {u : Unnamed} {σ : SymId} {τ : Ty}
       {pairs : List (Unnamed × SymId × Ty)} {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-      {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
+      {shrPairs : List (Unnamed × Loan × Ty)}
       (hfreshAnon : Ω (.unnamed u) = none) (hfreshSym : Ω.FreshSym σ)
       (hrest : ReleaseAbsValsNestedI projs (Ω.set (.unnamed u) (.borrowMut ℓ (.sym σ τ))) vs Ω'
-        pairs nestedPairs shrPairs kpPairs)
+        pairs nestedPairs shrPairs)
       (hsize : v'.sizeof = τ.sizeof := by rfl) (hty : v'.ty = τ := by first | rfl | assumption)
       (hv' : v'.isPlainOrIgnored = Bool.true := by rfl)
-      (hnoKp : AbsProj.findKeyPres? ℓ projs = none := by rfl)
       (hnonNested : (τ.hasBorrows && τ.flatMut) = Bool.false := by rfl) :
       ReleaseAbsValsNestedI projs Ω (.borrowMut ℓ v' :: vs) Ω'
-        ((u, σ, τ) :: pairs) nestedPairs shrPairs kpPairs
-  | mutBorrowKeyPres {Ω Ω' : State} {ℓ : Loan} {u : Unnamed} {σ_old σ_new : SymId} {τ : Ty}
-      {vs : List Val} {pairs : List (Unnamed × SymId × Ty)}
-      {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-      {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-      (hkp : AbsProj.findKeyPres? ℓ projs = some (σ_old, τ))
-      (hfreshAnon : Ω (.unnamed u) = none) (hfreshSym : Ω.FreshSym σ_new)
-      (hrest : ReleaseAbsValsNestedI projs (Ω.set (.unnamed u) (.borrowMut ℓ (.symB σ_new τ))) vs Ω'
-        pairs nestedPairs shrPairs kpPairs)
-      (hnotInProjs : (projs.any fun p => p.symId == σ_new) = Bool.false)
-      (hnoPendLoan : ∀ C ∈ Ω.abs, ∀ p ∈ C.projs,
-        p.isPendingProjLoans = Bool.true → p.containsLoan ℓ = Bool.false := by decide) :
-      ReleaseAbsValsNestedI projs Ω (.borrowMut ℓ (.ignored τ) :: vs) Ω'
-        ((u, σ_new, τ) :: pairs) nestedPairs shrPairs ((σ_old, σ_new) :: kpPairs)
+        ((u, σ, τ) :: pairs) nestedPairs shrPairs
   | mutBorrowPending {Ω Ω' : State} {ℓ : Loan} {u : Unnamed} {σ_new : SymId} {τ_in : Ty}
       {vs : List Val} {pairs : List (Unnamed × SymId × Ty)}
       {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-      {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
+      {shrPairs : List (Unnamed × Loan × Ty)}
       (hbor : τ_in.hasBorrows = Bool.true) (hflat : τ_in.flatMut = Bool.true)
       (hfreshAnon : Ω (.unnamed u) = none) (hfreshSym : Ω.FreshSym σ_new)
       (hrest : ReleaseAbsValsNestedI projs
         ((Ω.set (.unnamed u) (.borrowMut ℓ (.symB σ_new τ_in))).resolvePendingLoanProjs ℓ σ_new)
-        vs Ω' pairs nestedPairs shrPairs kpPairs)
+        vs Ω' pairs nestedPairs shrPairs)
       (hnotInProjs : (projs.any fun p => p.symId == σ_new) = Bool.false := by decide)
       (hnoRefInRef : τ_in.noRefInRef = Bool.true := by decide) :
       ReleaseAbsValsNestedI projs Ω (.borrowMut ℓ (.ignored τ_in) :: vs) Ω'
-        ((u, σ_new, τ_in) :: pairs) ((u, ℓ, σ_new, τ_in) :: nestedPairs) shrPairs kpPairs
+        ((u, σ_new, τ_in) :: pairs) ((u, ℓ, σ_new, τ_in) :: nestedPairs) shrPairs
 
 /-- Rewire `pipe_ρ`'s `BackClosure` when `.pendingProjLoans ℓ τ R` resolves to `.projLoans σ_new τ R`. -/
 def wrapBackResolvePendingLoan {E : Effect} (ℓ : Loan) (σ_new : SymId)
@@ -1997,28 +1927,28 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
       ReorgCoreI m Ω (Ω₁.expandSymRefProjs ownerId ℓ σ σ₀ r τ₀)
   | endAbstraction {Ω Ω_mid Ω' : State} {A : RegionAbs}
       {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-      {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
+      {links : List ProjReleaseLink}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
       (hA : Ω.findAbs? A.absId = some A)
       (hnoLoans : A.hasNoActiveLoans = Bool.true := by decide)
       (hwaits : A.waitsOn = [] := by decide)
       (hnoWaiter : ∀ C ∈ Ω.abs, A.absId ∉ C.waitsOn := by decide)
-      (hrel : ReleaseAbsValsI A.projs (Ω.removeAbs A.absId) A.vals Ω_mid pairs shrPairs kpPairs)
-      (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs kpPairs Ω' links := by exact .nil _ _)
+      (hrel : ReleaseAbsValsI (Ω.removeAbs A.absId) A.vals Ω_mid pairs shrPairs)
+      (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω' links := by exact .nil _)
       (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
       ReorgCoreI m Ω Ω'
   | endAbstractionNested {Ω Ω_mid Ω_p : State} {A : RegionAbs}
       {pairs : List (Unnamed × SymId × Ty)}
       {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
       {shrPairs : List (Unnamed × Loan × Ty)}
-      {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
+      {links : List ProjReleaseLink}
       (hm : m = .llbcPlus ∨ m = .llbcSharp)
       (hA : Ω.findAbs? A.absId = some A)
       (hnoLoans : A.hasNoActiveLoans = Bool.true := by decide)
       (hwaits : A.waitsOn = [] := by decide)
       (hrel : ReleaseAbsValsNestedI A.projs (Ω.removeAbs A.absId) A.vals Ω_mid
-        pairs nestedPairs shrPairs kpPairs)
-      (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs kpPairs Ω_p links := by exact .nil _ _)
+        pairs nestedPairs shrPairs)
+      (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω_p links := by exact .nil _)
       (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
       ReorgCoreI m Ω (Ω_p.removeWaitsOnAll A.absId)
   | splitPendingMutBorrow {Ω Ω₁ Ω₂ : State} {h_loan h_borrow : Hole}
@@ -2045,9 +1975,6 @@ inductive ReorgCoreI (m : SymMode) : State → State → Prop where
             ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
               p.containsLoan ℓ' = Bool.true)))
       (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true := by decide)
-      (hnoKP_pipe : A_pipe.projs.all (fun p => match p with
-        | .keyPres ℓ_b _ _ => v_gb.countBorrowMut ℓ_b == 0
-        | _ => Bool.true) = Bool.true := by decide)
       (hwaitsPipe : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true := by decide) :
       ReorgCoreI m Ω
         (Ω₂.updateAbs pipeId
@@ -2155,14 +2082,14 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
         (applyReorgExpandSymRefITree Ω h σ σ₀ r τ₀ k)
   | endAbstraction {Ω Ω_mid Ω' : State} {A : RegionAbs}
       {pairs : List (Unnamed × SymId × Ty)} {shrPairs : List (Unnamed × Loan × Ty)}
-      {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
+      {links : List ProjReleaseLink}
       {k k_shr : ContITree E R}
       (hm : m = .llbcPlus ∨ m = .llbcSharp) (hA : Ω.findAbs? A.absId = some A)
       (hnoLoans : A.hasNoActiveLoans = Bool.true := by decide)
       (hwaits : A.waitsOn = [] := by decide)
       (hnoWaiter : ∀ C ∈ Ω.abs, A.absId ∉ C.waitsOn := by decide)
-      (hrel : ReleaseAbsValsI A.projs (Ω.removeAbs A.absId) A.vals Ω_mid pairs shrPairs kpPairs)
-      (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs kpPairs Ω' links := by exact .nil _ _)
+      (hrel : ReleaseAbsValsI (Ω.removeAbs A.absId) A.vals Ω_mid pairs shrPairs)
+      (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω' links := by exact .nil _)
       (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
       (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
       ReorgITreeM m Ω Ω' k (applyReorgEndAbsITree A links pairs k_shr)
@@ -2170,14 +2097,14 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
       {pairs : List (Unnamed × SymId × Ty)}
       {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
       {shrPairs : List (Unnamed × Loan × Ty)}
-      {kpPairs : List (SymId × SymId)} {links : List ProjReleaseLink}
+      {links : List ProjReleaseLink}
       {k k_shr : ContITree E R}
       (hm : m = .llbcPlus ∨ m = .llbcSharp) (hA : Ω.findAbs? A.absId = some A)
       (hnoLoans : A.hasNoActiveLoans = Bool.true := by decide)
       (hwaits : A.waitsOn = [] := by decide)
       (hrel : ReleaseAbsValsNestedI A.projs (Ω.removeAbs A.absId) A.vals Ω_mid
-        pairs nestedPairs shrPairs kpPairs)
-      (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs kpPairs Ω_p links := by exact .nil _ _)
+        pairs nestedPairs shrPairs)
+      (hrelProjs : ReleaseAbsProjsI Ω_mid A.projs Ω_p links := by exact .nil _)
       (hshr : BindShrReleasesITree (Ω.removeAbs A.absId) shrPairs k k_shr)
       (huniq : Ω.UniqueAbsAt A.absId := by first | trivial | decide) :
       ReorgITreeM m Ω (Ω_p.removeWaitsOnAll A.absId) k
@@ -2206,9 +2133,6 @@ inductive ReorgITreeM {E : Effect} {R : Type} (m : SymMode) :
             ∃ ℓ' τ' R', AbsProj.pendingProjBorrows ℓ' τ' R' ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧
               p.containsLoan ℓ' = Bool.true)))
       (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true := by decide)
-      (hnoKP_pipe : A_pipe.projs.all (fun p => match p with
-        | .keyPres ℓ_b _ _ => v_gb.countBorrowMut ℓ_b == 0
-        | _ => Bool.true) = Bool.true := by decide)
       (hwaitsPipe : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true := by decide) :
       ReorgITreeM m Ω
         (Ω₂.updateAbs pipeId
@@ -2252,8 +2176,8 @@ theorem ReorgITreeM.toCoreI {E : Effect} {R : Type} {m : SymMode} {Ω Ω' : Stat
     exact .endAbstraction hm hA hnl hwaits hnowaiter hrel hrelP huniq
   | endAbstractionNested hm hA hnl hwaits hrel hrelP _ huniq =>
     exact .endAbstractionNested hm hA hnl hwaits hrel hrelP huniq
-  | splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hns hnkp hwp =>
-    exact .splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hns hnkp hwp
+  | splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hns hwp =>
+    exact .splitPendingMutBorrow hloan hla hbor hnb hna hbt hv hu₁ hu₂ hp hpend hul hup hsok hnop hns hwp
   | seq _ _ ih₁ ih₂ => exact .seq ih₁ ih₂
   | none => exact .none
   | congr _ _ ih => exact ih
@@ -2676,7 +2600,7 @@ inductive SymEvalStmtITree {E : Effect} (prog : Prog) (fnEnv : FnEnv E) :
   | callSymbolic {Ω₀ Ω_n Ω_abs Ω' : State} {dest : Place} {fnName : FunName} {args : List Operand} {fd : FunDecl}
       {argVals : List Val} {As : List RegionAbs} {v_out v_p : Val} {h : Hole} {u : Unnamed} {R : Type} {k : ContITree E R}
       (hfd : prog.findFun? fnName = some fd) (hargs : EvalArgs .llbcSharp Ω₀ args argVals Ω_n)
-      (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy fd.paramKeyPreserving As v_out)
+      (hinst : InstSig Ω_n fd.regions (fd.params.map Prod.snd) argVals fd.retTy As v_out)
       (habs : Ω_abs = Ω_n.pushAbsList As)
       (hres : ResolvePlace Ω_abs .mut dest h) (hlook : Ω_abs.lookup h = some v_p)
       (hoverwrite : v_p.canOverwriteInAssign = Bool.true) (hupd : Ω_abs.update h v_out = some Ω')

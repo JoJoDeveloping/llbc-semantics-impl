@@ -1906,13 +1906,6 @@ private theorem activateReserved_same_id_nested_sound
     cases ho : valContainsOwnedSymB σ v with
     | true => obtain ⟨_, _, _, _, h2, _⟩ := hrel_sym.1 σ ho; simp [h2]
     | false => rw [hrel_sym.2 σ ho]; exact hs
-  have hkp : ∀ A ∈ Ω.abs, ∀ ℓ' σ' τ', AbsProj.keyPres ℓ' σ' τ' ∈ A.projs → S_sym' σ' = S_sym σ' := by
-    intro A hA ℓ' σ' τ' hkp
-    have hnb : valContainsOwnedSymB σ' v = Bool.false := Bool.eq_false_iff.mpr fun ho =>
-      hwf.projWF.noKeyPresInValSymBs A hA ℓ' σ' τ' hkp
-        (mem_stateValSymBs_iff.mpr (.inl ⟨id₀, v_rb, hget, valContainsSymB_of_val_lookup hvl_l
-          (by simp [valContainsSymB]; exact valContainsOwnedSymB_imp ho)⟩))
-    exact hrel_sym.2 σ' hnb
   have hval_sym : ∀ ℓ' w, ℓ' ≠ ℓ → Ω.findSharedLoanVal? ℓ' = some w →
       ∀ {u_pl hv_s}, ValMatchesLLBCShr L S ρ.vars w u_pl hv_s S_sym →
         ValMatchesLLBCShr L S ρ.vars w u_pl hv_s S_sym' := by
@@ -1936,7 +1929,7 @@ private theorem activateReserved_same_id_nested_sound
       exact nodup_stateValSymBs_disjoint_env_abs hsb_nd hget hB hzm σ hmv hmz
   ihave Habs' : OwnAbsListNested γt M L S S_sym' ρ ctx fracsReq fracsOut Ω.abs
       (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs]
-  · iapply (OwnAbsListNested.of_unshareSymRel hrel_sym hkp) $$ Habs
+  · iapply (OwnAbsListNested.of_unshareSymRel hrel_sym) $$ Habs
   ihave Hsb' : symRawShrBagOf γt S_sym' (stateValSymBs Ω) $$ [Hsb]
   · iapply (symRawShrBagOf_of_unshareSymRel hrel_sym (stateValSymBs Ω) hsb_dom) $$ Hsb
   iapply LLBC.Iris.LUpd_intro
@@ -2271,13 +2264,6 @@ private theorem activateReserved_diff_id_nested_sound
     cases ho : valContainsOwnedSymB σ v with
     | true => obtain ⟨_, _, _, _, h2, _⟩ := hrel_sym.1 σ ho; simp [h2]
     | false => rw [hrel_sym.2 σ ho]; exact hs
-  have hkp : ∀ A ∈ Ω.abs, ∀ ℓ' σ' τ', AbsProj.keyPres ℓ' σ' τ' ∈ A.projs → S_sym' σ' = S_sym σ' := by
-    intro A hA ℓ' σ' τ' hkp
-    have hnb : valContainsOwnedSymB σ' v = Bool.false := Bool.eq_false_iff.mpr fun ho =>
-      hwf.projWF.noKeyPresInValSymBs A hA ℓ' σ' τ' hkp
-        (mem_stateValSymBs_iff.mpr (.inl ⟨id_l, v_rl, hget_l, valContainsSymB_of_val_lookup hvl_l
-          (by simp [valContainsSymB]; exact valContainsOwnedSymB_imp ho)⟩))
-    exact hrel_sym.2 σ' hnb
   have hval_sym : ∀ ℓ' w, ℓ' ≠ ℓ → Ω.findSharedLoanVal? ℓ' = some w →
       ∀ {u_pl hv_s}, ValMatchesLLBCShr L S ρ.vars w u_pl hv_s S_sym →
         ValMatchesLLBCShr L S ρ.vars w u_pl hv_s S_sym' := by
@@ -2301,7 +2287,7 @@ private theorem activateReserved_diff_id_nested_sound
       exact nodup_stateValSymBs_disjoint_env_abs hsb_nd hget_l hB hzm σ hmv hmz
   ihave Habs' : OwnAbsListNested γt M L S S_sym' ρ ctx fracsReq fracsOut Ω.abs
       (edgesExtraOuts edges) (edgesExtraIns edges) $$ [Habs]
-  · iapply (OwnAbsListNested.of_unshareSymRel hrel_sym hkp) $$ Habs
+  · iapply (OwnAbsListNested.of_unshareSymRel hrel_sym) $$ Habs
   ihave Hsb' : symRawShrBagOf γt S_sym' (stateValSymBs Ω) $$ [Hsb]
   · iapply (symRawShrBagOf_of_unshareSymRel hrel_sym (stateValSymBs Ω) hsb_dom) $$ Hsb
   iapply LLBC.Iris.LUpd_intro

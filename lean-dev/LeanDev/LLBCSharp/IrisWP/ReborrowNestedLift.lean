@@ -169,7 +169,7 @@ theorem InterpAbsNested.postcompose_out {γt : LLBC.ThreadId} {M : CoPset}
             ⌜allOuts.length = A.allOutSlotData.length + (ctx.childTys A.absId).length ∧
               ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
             Ψ allOuts ∗
-            absMutBorrowOutputsWithKPNested γt L S_sym ctx A.projs (regionAbsBorrowMutTys A)
+            absMutBorrowOutputsNested γt L ctx (regionAbsBorrowMutTys A)
               ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) ∗
             absProjMutOutputs γt S_sym A.projs
               (((allOuts.take A.allOutSlotData.length).take A.numOutSlots).drop A.numBorrowsMut) ∗
@@ -712,7 +712,7 @@ theorem OwnAbsEntryNested.congr_ctx_fresh {γt : LLBC.ThreadId} {M : CoPset}
             ⌜allOuts.length = A.allOutSlotData.length + (ctx.childTys A.absId).length ∧
               ls_out.Nodup ∧ (∀ ℓ, (f_out ℓ).isSome = Bool.true → ℓ ∈ ls_out)⌝ ∗
             Ψ allOuts ∗
-            absMutBorrowOutputsWithKPNested γt L S_sym ctx A.projs (regionAbsBorrowMutTys A)
+            absMutBorrowOutputsNested γt L ctx (regionAbsBorrowMutTys A)
               ((allOuts.take A.allOutSlotData.length).take A.numBorrowsMut) ∗
             absProjMutOutputs γt S_sym A.projs
               (((allOuts.take A.allOutSlotData.length).take A.numOutSlots).drop A.numBorrowsMut) ∗
@@ -736,8 +736,8 @@ theorem OwnAbsEntryNested.congr_ctx_fresh {γt : LLBC.ThreadId} {M : CoPset}
     · ipureintro
       simpa only [ctx', beq_false_of_ne hne_self, Bool.false_eq_true, ↓reduceIte] using hout_p
     have hbm_eq : ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal},
-        absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx' A.projs slots hvs =
-          absMutBorrowOutputsWithKPNested γt L S_sym ctx A.projs slots hvs := by
+        absMutBorrowOutputsNested (GF := GF) γt L ctx' slots hvs =
+          absMutBorrowOutputsNested γt L ctx slots hvs := by
       have hresBor : ctx'.resBor = ctx.resBor := rfl
       intro slots hvs
       induction slots generalizing hvs with
@@ -747,16 +747,10 @@ theorem OwnAbsEntryNested.congr_ctx_fresh {γt : LLBC.ThreadId} {M : CoPset}
         cases hvs with
         | nil => rfl
         | cons hv hvs' =>
-          dsimp only [absMutBorrowOutputsWithKPNested]
-          cases absProjKeyPresFor? ℓ A.projs with
-          | some pair =>
-            rcases pair with ⟨σ_old, τ_kp⟩
-            dsimp only; rw [ih]
-          | none =>
-            dsimp only
-            by_cases hn : isNestedMutSlot τ = Bool.true
-            · simp only [hn, ↓reduceIte]; rw [hresBor, ih]
-            · simp only [hn, Bool.false_eq_true, ↓reduceIte]; rw [ih]
+          dsimp only [absMutBorrowOutputsNested]
+          by_cases hn : isNestedMutSlot τ = Bool.true
+          · simp only [hn, ↓reduceIte]; rw [hresBor, ih]
+          · simp only [hn, Bool.false_eq_true, ↓reduceIte]; rw [ih]
     have hnlr_eq : ∀ {slots : List (LLBCSharp.Loan × LLBCSharp.Ty)} {hvs : List DataVal}
         {ns : List (LLBC.Val × ShrList)},
         absNestedLoanResiduals ctx' slots hvs ns = absNestedLoanResiduals ctx slots hvs ns := by
@@ -1018,17 +1012,12 @@ theorem rblb_nested_wf {Eff : LeanDev.ITree.Effect} {R : Type}
   have hno_sb := srv_no_symB hpart
   have hmut := srv_activeMutData_nil hpart
   have hty_vk := hpart.ty_eq.1
-  have hany_vk : ∀ σ τ, valContainsAnySymWithTy v_k σ τ = Bool.true →
-      stateContainsAnySymWithTy Ω_l σ τ ∨
-        (∀ A ∈ Ω_l.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs) := fun σ τ hc =>
-    .inl (stateContainsAnySymWithTy_of_lookup hlook
-      (by simpa [valContainsAnySymWithTy] using srv_keep_valContainsAnySymWithTy hpart σ τ hc))
   have hproj₂ : StateProjWF Ω₂ :=
     hst.stateProjWF hwf.wf.allUniqueAbs hwf.projWF hprojs hty_vk
-      hno_sb.1 hno_sb.2.1 hmut.1 hmut.2.2.1 hmut.2.1 hmut.2.2.2.1 hany_vk
+      hno_sb.1 hno_sb.2.1 hmut.1 hmut.2.2.1 hmut.2.1 hmut.2.2.2.1
   let A_new : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₀ v_k.ty, .loanShr ℓ₁ v_f] }
   have hproj_new : StateProjWF (Ω₂.pushAbs A_new) := by
-    refine hproj₂.pushAbs_empty_projs rfl ?_ ?_ ?_ ?_
+    refine hproj₂.pushAbs_empty_projs rfl ?_ ?_ ?_
     · simp [A_new, RegionAbs.inSlotData, RegionAbs.loansMutData, Val.activeLoansMutData, hmut.2.2.2.2.1]
     · simp [A_new, RegionAbs.outSlotData, RegionAbs.borrowsMutData, Val.activeBorrowsMutData, hmut.2.2.2.2.2]
     · intro w hw σ
@@ -1036,20 +1025,6 @@ theorem rblb_nested_wf {Eff : LeanDev.ITree.Effect} {R : Type}
       rcases hw with rfl | rfl
       · rfl
       · simpa [valContainsSymB] using hno_sb.2.2 σ
-    · intro w hw σ τ hc B hB ℓ τ' hkp
-      simp only [A_new, List.mem_cons, List.not_mem_nil, or_false] at hw
-      have hB_orig : ∃ A₀ ∈ Ω_l.abs, A₀.projs = B.projs := by
-        have hmem : (B.absId, B.projs) ∈ Ω_l.abs.map (fun A => (A.absId, A.projs)) := by
-          rw [← hprojs]; exact List.mem_map_of_mem hB
-        obtain ⟨A₀, hA₀, heq⟩ := List.mem_map.mp hmem
-        exact ⟨A₀, hA₀, (Prod.mk.inj heq).2⟩
-      obtain ⟨A₀, hA₀, hp_eq⟩ := hB_orig
-      rcases hw with rfl | rfl
-      · cases hc
-      · rcases srv_fresh_valContainsAnySymWithTy hpart σ τ (by simpa [valContainsAnySymWithTy] using hc) with hv | hfresh
-        · exact hwf.projWF.noKeyPresInValSyms A₀ hA₀ ℓ σ τ' (hp_eq ▸ hkp)
-            ⟨τ, stateContainsAnySymWithTy_of_lookup hlook (by simpa [valContainsAnySymWithTy] using hv)⟩
-        · exact rb_freshSym_not_keyPres hfresh A₀ hA₀ ℓ τ' (hp_eq ▸ hkp)
   refine {
     wf := ⟨hrel.preserves_allUniqueAbs hwf.wf.allUniqueAbs,
       hrel.preserves_noMixedLoans hwf.wf.noMixedLoans,
@@ -1137,19 +1112,12 @@ theorem rblg_nested_wf {Eff : LeanDev.ITree.Effect} {R : Type}
   have hno_sb := srv_no_symB hpart
   have hmut := srv_activeMutData_nil hpart
   have hty_vf := hpart.ty_eq.2
-  have hany_vf : ∀ σ τ, valContainsAnySymWithTy v_f σ τ = Bool.true →
-      stateContainsAnySymWithTy Ω_l σ τ ∨
-        (∀ A ∈ Ω_l.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs) := by
-    intro σ τ hc
-    rcases srv_fresh_valContainsAnySymWithTy hpart σ τ hc with hv | hfresh
-    · exact .inl (stateContainsAnySymWithTy_of_lookup hlook (by simpa [valContainsAnySymWithTy] using hv))
-    · exact .inr (rb_freshSym_not_keyPres hfresh)
   have hproj₂ : StateProjWF Ω₂ :=
     hst.stateProjWF hwf.wf.allUniqueAbs hwf.projWF hprojs hty_vf
-      hno_sb.1 hno_sb.2.2 hmut.1 hmut.2.2.2.2.1 hmut.2.1 hmut.2.2.2.2.2 hany_vf
+      hno_sb.1 hno_sb.2.2 hmut.1 hmut.2.2.2.2.1 hmut.2.1 hmut.2.2.2.2.2
   let A_new : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_f.ty, .loanShr ℓ₀ v_k] }
   have hproj_new : StateProjWF (Ω₂.pushAbs A_new) := by
-    refine hproj₂.pushAbs_empty_projs rfl ?_ ?_ ?_ ?_
+    refine hproj₂.pushAbs_empty_projs rfl ?_ ?_ ?_
     · simp [A_new, RegionAbs.inSlotData, RegionAbs.loansMutData, Val.activeLoansMutData, hmut.2.2.1]
     · simp [A_new, RegionAbs.outSlotData, RegionAbs.borrowsMutData, Val.activeBorrowsMutData, hmut.2.2.2.1]
     · intro w hw σ
@@ -1157,19 +1125,6 @@ theorem rblg_nested_wf {Eff : LeanDev.ITree.Effect} {R : Type}
       rcases hw with rfl | rfl
       · rfl
       · simpa [valContainsSymB] using hno_sb.2.1 σ
-    · intro w hw σ τ hc B hB ℓ τ' hkp
-      simp only [A_new, List.mem_cons, List.not_mem_nil, or_false] at hw
-      have hB_orig : ∃ A₀ ∈ Ω_l.abs, A₀.projs = B.projs := by
-        have hmem : (B.absId, B.projs) ∈ Ω_l.abs.map (fun A => (A.absId, A.projs)) := by
-          rw [← hprojs]; exact List.mem_map_of_mem hB
-        obtain ⟨A₀, hA₀, heq⟩ := List.mem_map.mp hmem
-        exact ⟨A₀, hA₀, (Prod.mk.inj heq).2⟩
-      obtain ⟨A₀, hA₀, hp_eq⟩ := hB_orig
-      rcases hw with rfl | rfl
-      · cases hc
-      · have hkv := srv_keep_valContainsAnySymWithTy hpart σ τ (by simpa [valContainsAnySymWithTy] using hc)
-        exact hwf.projWF.noKeyPresInValSyms A₀ hA₀ ℓ σ τ' (hp_eq ▸ hkp)
-          ⟨τ, stateContainsAnySymWithTy_of_lookup hlook (by simpa [valContainsAnySymWithTy] using hkv)⟩
   refine {
     wf := ⟨hrel.preserves_allUniqueAbs hwf.wf.allUniqueAbs,
       hrel.preserves_noMixedLoans hwf.wf.noMixedLoans,
@@ -2894,7 +2849,7 @@ theorem stateRel_reborrowBorrow_nested_sound {γt : LLBC.ThreadId} {M : CoPset} 
         refine ⟨A', ?_, ?_⟩
         · simp [State.pushAbs, hA']
         · have hp_eq : A'.projs = A.projs := (Prod.mk.inj heq).2
-          simpa [RegionAbs.containsKeyPresLoan, hp_eq] using hkp
+          simpa [RegionAbs.containsProjsLoan, hp_eq] using hkp
   have hc_fst : ∀ p ∈ (ℓ₀, ℓ₁) :: splits, Ω_l.containsLoanShr p.1 := fun p hp => by
     rcases List.mem_cons.mp hp with rfl | hp'
     · exact hcs₀

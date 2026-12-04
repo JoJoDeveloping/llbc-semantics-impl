@@ -178,7 +178,7 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
       if nestedInner.isEmpty then
         match projOutputVal? Ω_n σ₀ ℓ₀ fd.retTy with
         | some v_out =>
-          let A_in := projInputsMap argVals paramTys fd.paramKeyPreserving
+          let A_in := projInputsMap argVals paramTys
           let A_out := projOutputAbs σ₀ ℓ₀ fd.retTy
           let As : List RegionAbs := (absIds.zip fd.regions).map (fun (id, ρ) =>
             { absId := id
@@ -188,15 +188,14 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
           let Ω_abs := Ω_n.pushAbsList As
           if !hasSelfNestedMutTys paramTys fd.retTy &&
              absIds.all (fun id => !Ω_n.hasAbsId id) &&
-             wellTypedArgs? Ω_n fd.regions fd.paramKeyPreserving 0 argVals paramTys &&
-             fd.regions.all (fun ρ => (projInputs? ρ fd.paramKeyPreserving 0 argVals paramTys).isSome) &&
+             wellTypedArgs? Ω_n fd.regions argVals paramTys &&
+             fd.regions.all (fun ρ => (projInputs? ρ argVals paramTys).isSome) &&
              argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
              argVals.all (fun v => v_out.disjointLoans v) &&
              Ω₀.envTypesPreserved Ω_n &&
              fd.retTy.allRegions.all (fun ρ => fd.regions.contains ρ) &&
              InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
-             opaqueSharedRetOk argVals paramTys fd.retTy &&
-             InstSig.keyPresOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) then
+             opaqueSharedRetOk argVals paramTys fd.retTy then
             match resolvePlace? Ω_abs .mut dest with
             | some h =>
               match Ω_abs.lookup h, Ω_abs.update h v_out with
@@ -218,8 +217,8 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
         let pipeIds := List.range' (baseAbsId + fd.regions.length) nestedInner.length
         match projOutputNestedVal? Ω_n σ₀ ℓ₀ fd.retTy with
         | some v_out =>
-          let A_in := projInputsNestedMain fd.paramKeyPreserving argVals paramTys
-          let P_in := projInputsNestedPipe fd.paramKeyPreserving argVals paramTys
+          let A_in := projInputsNestedMain argVals paramTys
+          let P_in := projInputsNestedPipe argVals paramTys
           let A_out := projOutputNestedAbs σ₀ ℓ₀ fd.retTy
           let P_out := projOutputNestedPipe ℓ₀ fd.retTy
           let As : List RegionAbs := buildNestedAbsList fd.regions nestedInner absIds pipeIds
@@ -233,16 +232,15 @@ def stepCallWithChildITree? {E : Effect} {R : Type} (prog : Prog) (fnEnv : FnEnv
              decide fd.regions.Nodup &&
              decide ((absIds ++ pipeIds).Nodup) &&
              (absIds ++ pipeIds).all (fun id => !Ω_n.hasAbsId id) &&
-             wellTypedArgsNested? Ω_n fd.regions fd.paramKeyPreserving 0 argVals paramTys &&
-             fd.regions.all (fun ρ => (projInputsNested? ρ fd.paramKeyPreserving 0 argVals paramTys).isSome) &&
+             wellTypedArgsNested? Ω_n fd.regions argVals paramTys &&
+             fd.regions.all (fun ρ => (projInputsNested? ρ argVals paramTys).isSome) &&
              argVals.all (fun v => v.allBorrowShrResHaveLoan Ω_n) &&
              argVals.all (fun v => v_out.disjointLoans v) &&
              Ω₀.envTypesPreserved Ω_n &&
              fd.retTy.allRegions.all (fun ρ => fd.regions.contains ρ) &&
              InstSig.projPartitionOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
              opaqueSharedRetOk argVals paramTys fd.retTy &&
-             InstSig.keyPresOk Ω_n (fd.regions.flatMap (fun ρ => (A_in ρ).2)) &&
-             wellShapedNested2Sig fd.regions paramTys fd.retTy fd.paramKeyPreserving &&
+             wellShapedNested2Sig fd.regions paramTys fd.retTy &&
              nestedArgMutOrderOk fd.regions argVals paramTys then
             match resolvePlace? Ω_abs .mut dest with
             | some h =>
@@ -287,7 +285,7 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
     split at hstep <;> try contradiction
     rename_i hcond₁
     simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem] at hcond₁
-    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hkpOk⟩
+    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩
     split at hstep <;> try contradiction
     rename_i h_hole hres
     split at hstep <;> try contradiction
@@ -310,11 +308,11 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
       (projOutput_of_projOutputVal? hout)
       (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
       (fun v hv _ hout_l => Val.containsLoan_false_of_disjointLoans (hdisjOut v hv) hout_l)
-      hprojPart hopaqueRet hkpOk (List.isEmpty_iff.mp hEmpty) hself
+      hprojPart hopaqueRet (List.isEmpty_iff.mp hEmpty) hself
     obtain ⟨⟨vals', projs'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
-    change ProjInputs ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
-      ((projInputs? ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)).getD ([], [])).1
-      ((projInputs? ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)).getD ([], [])).2
+    change ProjInputs ρ argVals (fd.params.map Prod.snd)
+      ((projInputs? ρ argVals (fd.params.map Prod.snd)).getD ([], [])).1
+      ((projInputs? ρ argVals (fd.params.map Prod.snd)).getD ([], [])).2
     rw [hvs']
     exact projInputs_of_projInputs? hvs'
   · rename_i hnotEmpty
@@ -326,7 +324,7 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
     rename_i hcond₁
     simp only [Bool.and_eq_true, Bool.not_eq_true', List.all_eq_true, List.contains_eq_mem,
       decide_eq_true_eq] at hcond₁
-    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hkpOk⟩, hws2⟩, hord⟩
+    rcases hcond₁ with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨hself, hnodupReg⟩, hnodupAll⟩, hfAbs⟩, htyped⟩, hinSome⟩, hshrOk⟩, hdisjOut⟩, htys_args⟩, hret_regs⟩, hprojPart⟩, hopaqueRet⟩, hws2⟩, hord⟩
     split at hstep <;> try contradiction
     rename_i h_hole hres
     split at hstep <;> try contradiction
@@ -344,27 +342,27 @@ theorem symEvalStmtITree_call_of_stepCallWithChildITree? {E : Effect} {prog : Pr
       (eqUpToRegions_of_checkAssignTyBor hty_bor)
       nestedCallExpectedChildTys_eq
     refine .mkNested
-      (A_in_dir := projInputsNestedDir fd.paramKeyPreserving argVals (fd.params.map Prod.snd))
-      (A_in_nest := projInputsNestedNest fd.paramKeyPreserving argVals (fd.params.map Prod.snd))
+      (A_in_dir := projInputsNestedDir argVals (fd.params.map Prod.snd))
+      (A_in_nest := projInputsNestedNest argVals (fd.params.map Prod.snd))
       hnested hself hnodupReg List.length_range' List.length_range' hnodupAll
       (fun id hid => State.freshAbsId_of_hasAbsId_false (hfAbs id hid))
       (wellTypedArgsNested_of_wellTypedArgsNested? htyped) (fun ρ hρ => ?_)
       (fun ρ _ => by
         unfold projInputsNestedMain projInputsNestedDir projInputsNestedNest
-        cases projInputsNested? ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd) <;> rfl)
+        cases projInputsNested? ρ argVals (fd.params.map Prod.snd) <;> rfl)
       (projOutputNestedVal?_spec hout).1
       (fun v hv ℓ hbor => Val.lookup_loanShr_of_allBorrowShrResHaveLoan (hshrOk v hv) hbor)
       (fun v hv _ hout_l => Val.containsLoan_false_of_disjointLoans (hdisjOut v hv) hout_l)
-      hprojPart hopaqueRet hkpOk hws2 hord
+      hprojPart hopaqueRet hws2 hord
       fd.remSlotTysFor
       (fun ρ => if nestedInnerRegionsOf fd.regions (fd.params.map Prod.snd) fd.retTy |>.contains ρ then []
                 else fd.outerChildDataTysAt ρ)
     obtain ⟨⟨dir', nest', projs', pipe'⟩, hvs'⟩ := Option.isSome_iff_exists.mp (hinSome ρ hρ)
-    change ProjInputsNested ρ fd.paramKeyPreserving 0 argVals (fd.params.map Prod.snd)
-      (projInputsNestedDir fd.paramKeyPreserving argVals (fd.params.map Prod.snd) ρ)
-      (projInputsNestedNest fd.paramKeyPreserving argVals (fd.params.map Prod.snd) ρ)
-      (projInputsNestedMain fd.paramKeyPreserving argVals (fd.params.map Prod.snd) ρ).2
-      (projInputsNestedPipe fd.paramKeyPreserving argVals (fd.params.map Prod.snd) ρ)
+    change ProjInputsNested ρ argVals (fd.params.map Prod.snd)
+      (projInputsNestedDir argVals (fd.params.map Prod.snd) ρ)
+      (projInputsNestedNest argVals (fd.params.map Prod.snd) ρ)
+      (projInputsNestedMain argVals (fd.params.map Prod.snd) ρ).2
+      (projInputsNestedPipe argVals (fd.params.map Prod.snd) ρ)
     simp only [projInputsNestedDir, projInputsNestedNest, projInputsNestedMain, projInputsNestedPipe, hvs']
     exact projInputsNested_of_projInputsNested? hvs'
 

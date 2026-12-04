@@ -45,7 +45,7 @@ theorem absProjShrInputs_links_intro {hlc : HasLC} {GF : BundledGFunctors} [LLBC
       isplitl []
       · iapply (projShrAtom_intro_noShr hS hno hsp)
       · exact ih htl
-    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       dsimp only [absProjShrInputs]
       exact ih htl
 
@@ -67,7 +67,7 @@ theorem absProjShrOutputs_links_intro {hlc : HasLC} {GF : BundledGFunctors} [LLB
       isplitl []
       · iapply (projShrAtom_intro_noShr hS hno hsp)
       · exact ih htl
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       dsimp only [absProjShrOutputs]
       exact ih htl
 

@@ -365,7 +365,7 @@ private theorem absProjMutInputs_substLoan_lift (γt : LLBC.ThreadId) (S_sym : S
         dsimp only
         rw [absProjMutInputs_substLoan_lift γt S_sym ℓ_new ℓ_old ps hs]
   | .projBorrows _ _ _ :: ps, hvs | .pendingProjLoans _ _ _ :: ps, hvs
-  | .pendingProjBorrows _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjBorrows _ _ _ :: ps, hvs =>
     absProjMutInputs_substLoan_lift γt S_sym ℓ_new ℓ_old ps hvs
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -390,35 +390,8 @@ private theorem absProjMutOutputs_substLoan_lift (γt : LLBC.ThreadId) (S_sym : 
         dsimp only
         rw [absProjMutOutputs_substLoan_lift γt S_sym ℓ_new ℓ_old ps hs]
   | .projLoans _ _ _ :: ps, hvs | .pendingProjLoans _ _ _ :: ps, hvs
-  | .pendingProjBorrows _ _ _ :: ps, hvs | .keyPres _ _ _ :: ps, hvs =>
+  | .pendingProjBorrows _ _ _ :: ps, hvs =>
     absProjMutOutputs_substLoan_lift γt S_sym ℓ_new ℓ_old ps hvs
-
-omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem absProjKeyPresFor?_substLoan_lift {ℓ_new ℓ_old : Loan}
-    (ps : List AbsProj) (hno : ∀ ℓ' σ' τ', .keyPres ℓ' σ' τ' ∈ ps → ℓ' ≠ ℓ_new) :
-    ∀ ℓ, absProjKeyPresFor? (swapLoan_lift ℓ_new ℓ_old ℓ) (ps.map (AbsProj.substLoan ℓ_new ℓ_old)) =
-      absProjKeyPresFor? ℓ ps := by
-  induction ps with
-  | nil => intro _; rfl
-  | cons p ps ih =>
-    intro ℓ
-    cases p with
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-      exact ih (fun a b c hm => hno a b c (List.mem_cons_of_mem _ hm)) ℓ
-    | keyPres ℓ' σ' τ' =>
-      have hne : ℓ' ≠ ℓ_new := hno ℓ' σ' τ' List.mem_cons_self
-      rw [List.map_cons]
-      dsimp only [AbsProj.substLoan]
-      rw [swapLoan_subst_self_lift hne]
-      dsimp only [absProjKeyPresFor?]
-      have hbeq : (swapLoan_lift ℓ_new ℓ_old ℓ' == swapLoan_lift ℓ_new ℓ_old ℓ) = (ℓ' == ℓ) :=
-        Bool.eq_iff_iff.mpr (by
-          simp only [beq_iff_eq]
-          exact ⟨fun h => swapLoan_inj_lift ℓ_new ℓ_old h, fun h => by rw [h]⟩)
-      rw [hbeq]
-      cases ℓ' == ℓ
-      · exact ih (fun a b c hm => hno a b c (List.mem_cons_of_mem _ hm)) ℓ
-      · rfl
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem regionAbs_substLoan_props_lift (ℓ_new ℓ_old : Loan) {A : RegionAbs}
@@ -697,7 +670,7 @@ private theorem pendingProjLoansData_substLoan_lift (ℓ_new ℓ_old : Loan) (A 
   | nil => rfl
   | cons p ps ih =>
     cases p with
-    | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ | pendingProjBorrows _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
       simp only [List.map_cons, AbsProj.substLoan, List.filterMap, AbsProj.pendingProjLoansSlotData?]
       exact ih
     | pendingProjLoans ℓ τ R =>
@@ -720,7 +693,7 @@ private theorem pendingProjBorrowsData_substLoan_lift (ℓ_new ℓ_old : Loan) (
   | nil => rfl
   | cons p ps ih =>
     cases p with
-    | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
       simp only [List.map_cons, AbsProj.substLoan, List.filterMap, AbsProj.pendingProjBorrowsSlotData?]
       exact ih
     | pendingProjBorrows ℓ τ R =>
@@ -763,7 +736,7 @@ private theorem allInSlotData_forall₂_substLoan_lift (childTys : AbsId → Lis
       dsimp only [RegionAbs.pendingProjLoansData] at hx
       rcases List.mem_filterMap.mp hx with ⟨p, _, hp⟩
       cases p with
-      | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ | pendingProjBorrows _ _ _ => cases hp
+      | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ => cases hp
       | pendingProjLoans ℓ τ R =>
         simp only [AbsProj.pendingProjLoansSlotData?] at hp
         cases hgb : giveBackDataTy? R τ with
@@ -853,29 +826,25 @@ private theorem absNestedLoanResiduals_swap_lift (ctx : NestedResCtx GF) (ℓ_ne
         rw [nestedResCtx_swapLoan_resLoan, swapLoan_involutive_lift,
           absNestedLoanResiduals_swap_lift ctx ℓ_new ℓ_old rest hvs tl]
 
-private theorem absMutBorrowOutputsWithKPNested_swap_lift {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan}
-    {S_sym : SymCtx} {ctx : NestedResCtx GF} {ℓ_new ℓ_old : Loan} {ps : List AbsProj}
-    (hno_kp : ∀ ℓ' σ' τ', .keyPres ℓ' σ' τ' ∈ ps → ℓ' ≠ ℓ_new) :
+private theorem absMutBorrowOutputsNested_swap_lift {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan}
+    {ctx : NestedResCtx GF} {ℓ_new ℓ_old : Loan} :
     ∀ (slots : List (Loan × Ty)) (hvs : List DataVal),
-      absMutBorrowOutputsWithKPNested (GF := GF) γt (fun ℓ => L (swapLoan_lift ℓ_new ℓ_old ℓ)) S_sym
-          (ctx.swapLoan ℓ_new ℓ_old) (ps.map (AbsProj.substLoan ℓ_new ℓ_old))
+      absMutBorrowOutputsNested (GF := GF) γt (fun ℓ => L (swapLoan_lift ℓ_new ℓ_old ℓ))
+          (ctx.swapLoan ℓ_new ℓ_old)
           (slots.map (fun p => (swapLoan_lift ℓ_new ℓ_old p.1, p.2))) hvs =
-        absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx ps slots hvs
+        absMutBorrowOutputsNested (GF := GF) γt L ctx slots hvs
   | [], [] => rfl
   | [], _ :: _ => rfl
   | _ :: _, [] => rfl
   | (ℓ, τ) :: rest, hv :: hvs => by
-    have ih := absMutBorrowOutputsWithKPNested_swap_lift (γt := γt) (L := L) (S_sym := S_sym)
-      (ctx := ctx) (ℓ_new := ℓ_new) (ℓ_old := ℓ_old) (ps := ps) hno_kp rest hvs
+    have ih := absMutBorrowOutputsNested_swap_lift (γt := γt) (L := L)
+      (ctx := ctx) (ℓ_new := ℓ_new) (ℓ_old := ℓ_old) rest hvs
     simp only [List.map_cons]
-    dsimp only [absMutBorrowOutputsWithKPNested]
-    rw [absProjKeyPresFor?_substLoan_lift ps hno_kp ℓ, swapLoan_involutive_lift, ih]
-    cases absProjKeyPresFor? ℓ ps with
-    | some _ => rfl
-    | none =>
-      cases isNestedMutSlot τ
-      · rfl
-      · simp only [↓reduceIte, nestedResCtx_swapLoan_resBor, swapLoan_involutive_lift]
+    dsimp only [absMutBorrowOutputsNested]
+    rw [swapLoan_involutive_lift, ih]
+    cases isNestedMutSlot τ
+    · rfl
+    · simp only [↓reduceIte, nestedResCtx_swapLoan_resBor, swapLoan_involutive_lift]
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem absPendingProjShrInputs_substLoan_lift (γt : LLBC.ThreadId) (ctx : NestedResCtx GF)
@@ -889,7 +858,7 @@ private theorem absPendingProjShrInputs_substLoan_lift (γt : LLBC.ThreadId) (ct
   | cons p ps ih =>
     have ih' := ih (fun q hq => hno q (List.mem_cons_of_mem _ hq))
     cases p with
-    | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ | pendingProjBorrows _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
       simp [AbsProj.substLoan, absPendingProjShrInputs, ih']
     | pendingProjLoans ℓ τ R =>
       have hne : ℓ ≠ ℓ_new := fun he => by
@@ -910,7 +879,7 @@ private theorem absPendingProjShrOutputs_substLoan_lift (γt : LLBC.ThreadId) (M
   | cons p ps ih =>
     have ih' := ih (fun q hq => hno q (List.mem_cons_of_mem _ hq))
     cases p with
-    | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
       simp [AbsProj.substLoan, absPendingProjShrOutputs, ih']
     | pendingProjBorrows ℓ τ R =>
       have hne : ℓ ≠ ℓ_new := fun he => by
@@ -935,7 +904,7 @@ private theorem absPendingProjInputs_substLoan_lift (γt : LLBC.ThreadId) (ctx :
       absPendingProjInputs_substLoan_lift γt ctx ℓ_new ℓ_old ps hvs'
         (fun q hq => hno q (List.mem_cons_of_mem _ hq))
     cases p with
-    | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ | pendingProjBorrows _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjBorrows _ _ _ =>
       simp [AbsProj.substLoan, absPendingProjInputs, htail hvs]
     | pendingProjLoans ℓ τ R =>
       have hne : ℓ ≠ ℓ_new := fun he => by
@@ -969,7 +938,7 @@ private theorem absPendingProjOutputs_substLoan_lift (γt : LLBC.ThreadId) (M : 
       absPendingProjOutputs_substLoan_lift γt M ctx inTable' inTable ℓ_new ℓ_old ps hvs'
         (fun q hq => hno q (List.mem_cons_of_mem _ hq)) hin
     cases p with
-    | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ =>
+    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ =>
       simp [AbsProj.substLoan, absPendingProjOutputs, htail hvs]
     | pendingProjBorrows ℓ τ R =>
       have hne : ℓ ≠ ℓ_new := fun he => by
@@ -1028,12 +997,8 @@ private theorem ownAbsEntryNested_substLoan_lift {γt : LLBC.ThreadId} {M : CoPs
   have hno_projs : ∀ p ∈ A.projs, p.containsLoan ℓ_new = Bool.false := fun p hp =>
     Bool.eq_false_iff.mpr fun hc => by
       have ht : A.containsLoan ℓ_new = Bool.true := by
-        simp [RegionAbs.containsLoan, RegionAbs.containsKeyPresLoan]; exact .inr ⟨p, hp, hc⟩
+        simp [RegionAbs.containsLoan, RegionAbs.containsProjsLoan]; exact .inr ⟨p, hp, hc⟩
       rw [ht] at hno; cases hno
-  have hno_kp : ∀ ℓ' σ' τ', .keyPres ℓ' σ' τ' ∈ A.projs → ℓ' ≠ ℓ_new := fun ℓ' σ' τ' hp he => by
-    subst he
-    have hc := hno_projs (.keyPres ℓ' σ' τ') hp
-    simp [AbsProj.containsLoan] at hc
   obtain ⟨hmut, hbor, hbr, hls⟩ := regionAbs_substLoan_props_lift ℓ_new ℓ_old hno_vals
   have hmut_len : (A.substLoan ℓ_new ℓ_old).numLoansMut = A.numLoansMut := by
     rw [← regionAbsLoanMutTys_length, hmut, List.length_map, regionAbsLoanMutTys_length]
@@ -1160,7 +1125,7 @@ private theorem ownAbsEntryNested_substLoan_lift {γt : LLBC.ThreadId} {M : CoPs
     rw [hrem_eq]
     iframe HΨ Hrem Hextra
     isplitl [Hbm]
-    · rw [hbor, absMutBorrowOutputsWithKPNested_swap_lift hno_kp]; iexact Hbm
+    · rw [hbor, absMutBorrowOutputsNested_swap_lift]; iexact Hbm
     isplitl [Hpout]
     · rw [absProjMutOutputs_substLoan_lift]; iexact Hpout
     isplitl [Hpend_out]
@@ -1343,7 +1308,7 @@ theorem stateRel_substLoan_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         rcases List.mem_map.mp hp with ⟨p₀, hp₀, rfl⟩
         have hnp₀ : p₀.isPending = Bool.false := by
           cases p₀ with
-          | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ => rfl
+          | projLoans _ _ _ | projBorrows _ _ _ => rfl
           | pendingProjLoans _ _ _ =>
             simp [AbsProj.substLoan] at hnp; split at hnp <;> simp [AbsProj.isPending, AbsProj.isPendingProjLoans] at hnp
           | pendingProjBorrows _ _ _ =>
@@ -1393,7 +1358,7 @@ theorem stateRel_substLoan_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
         · exact .inl ⟨id, z.substLoan ℓ_new ℓ_old, by simp [State.substLoan_apply, hg₀],
             (val_substLoan_loan_ne_lift hne₁ hne₂ z).1.trans hcz⟩
         · refine .inr ⟨A₀.substLoan ℓ_new ℓ_old, List.mem_map_of_mem hA₀, ?_⟩
-          simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsKeyPresLoan,
+          simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsProjsLoan,
             RegionAbs.substLoan, Bool.or_eq_true, List.any_eq_true, List.mem_map] at hca ⊢
           rcases hca with ⟨z, hz, hcz⟩ | ⟨p, hp, hcp⟩
           · exact .inl ⟨z.substLoan ℓ_new ℓ_old, ⟨z, hz, rfl⟩, (val_substLoan_loan_ne_lift hne₁ hne₂ z).1.trans hcz⟩
@@ -1401,10 +1366,6 @@ theorem stateRel_substLoan_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
             cases p with
             | projLoans _ _ _ | projBorrows _ _ _ => cases hcp
             | pendingProjLoans ℓ' τ' R' | pendingProjBorrows ℓ' τ' R' =>
-              dsimp only [AbsProj.substLoan, AbsProj.containsLoan] at hcp ⊢
-              simp only [beq_iff_eq] at hcp; subst hcp
-              simp [beq_false_of_ne hne₂]
-            | keyPres ℓ' σ' τ' =>
               dsimp only [AbsProj.substLoan, AbsProj.containsLoan] at hcp ⊢
               simp only [beq_iff_eq] at hcp; subst hcp
               simp [beq_false_of_ne hne₂]
@@ -1505,7 +1466,7 @@ private theorem regionAbs_containsLoan_iff_parts_lift (A : RegionAbs) (ℓ : Loa
     A.containsLoan ℓ = Bool.true ↔
       A.containsLoanShr ℓ = Bool.true ∨ A.containsBorrowShrRes ℓ = Bool.true ∨
       A.containsLoanMut ℓ = Bool.true ∨ A.containsBorrowMut ℓ = Bool.true ∨
-      A.containsKeyPresLoan ℓ = Bool.true := by
+      A.containsProjsLoan ℓ = Bool.true := by
   simp only [RegionAbs.containsLoan, RegionAbs.containsValsLoan, RegionAbs.containsLoanShr,
     RegionAbs.containsBorrowShrRes, RegionAbs.containsLoanMut, RegionAbs.containsBorrowMut,
     Bool.or_eq_true, List.any_eq_true]
@@ -1578,7 +1539,7 @@ private theorem interpAbs_of_interpAbsNested_noTail_lift
       cases p with
       | pendingProjLoans _ _ _ => cases hp
       | pendingProjBorrows _ _ _ => cases hp
-      | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ =>
         exact ih (fun q hq => hps q (List.mem_cons_of_mem _ hq))
   have haco_shr_emp : absChildOutShrInputs ctx A.waitsOn = iprop(emp) := by
     rw [hwaits]; rfl
@@ -1593,7 +1554,7 @@ private theorem interpAbs_of_interpAbsNested_noTail_lift
       cases p with
       | pendingProjLoans _ _ _ => cases hp
       | pendingProjBorrows _ _ _ => cases hp
-      | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ =>
+      | projLoans _ _ _ | projBorrows _ _ _ =>
         exact ih (fun q hq => hps q (List.mem_cons_of_mem _ hq))
   dsimp only [InterpAbsNested, InterpAbs]
   iintro ⟨%hfout, Hboth⟩
@@ -1651,7 +1612,7 @@ private theorem interpAbs_of_interpAbsNested_noTail_lift
     isplitl []
     · ipureintro; exact ⟨hallOut_len, hnd_o, hcov_o⟩
     iframe HΨ Hbag_o Hpso
-    rw [htake_allOut, htake_numOut, absMutBorrowOutputsWithKPNested_eq_stage1a hnobm]
+    rw [htake_allOut, htake_numOut, absMutBorrowOutputsNested_eq_stage1a hnobm]
     iframe Hout Hpmo
 
 private theorem ownAbsEntry_of_ownAbsEntryNested_noTail_lift
@@ -1919,34 +1880,20 @@ private theorem absMutLoanInputs_eq_slotListSep_lift
     | cons _ _ => dsimp only [absMutLoanInputs, slotListSep_lift]; rw [ih]
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-private theorem absMutBorrowOutputsWithKP_eq_slotListSep_lift
-    (γt : LLBC.ThreadId) (L : Loan → LLBC.Loan) (S_sym : SymCtx) (projs : List AbsProj)
+private theorem absMutBorrowOutputs_eq_slotListSep_lift
+    (γt : LLBC.ThreadId) (L : Loan → LLBC.Loan)
     (slots : List (Loan × Ty)) (hvs : List DataVal) :
-    absMutBorrowOutputsWithKP (GF := GF) γt L S_sym projs slots hvs =
+    absMutBorrowOutputs (GF := GF) γt L slots hvs =
       slotListSep_lift (fun p hv =>
-        match absProjKeyPresFor? p.1 projs with
-        | some (σ_old, τ_kp) =>
-            iprop(∃ (v_out_llbc : LLBC.Val) (shr_new : ShrList),
-              (L p.1 ↦mut[γt] v_out_llbc) ∗
-              symRawShrTokBag γt shr_new ∗
-              ⌜SymTyMatchesOwn τ_kp v_out_llbc hv ∧
-               SymShrTokMatch shr_new (symShrLeaves τ_kp v_out_llbc hv) ∧
-               (match S_sym σ_old with
-                | some r_old =>
-                    KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-                      τ_kp r_old.lv r_old.shrOrig v_out_llbc shr_new
-                | none => False)⌝)
-        | none =>
-            iprop(∃ (v_out_llbc : LLBC.Val),
-              ((L p.1) ↦mut[γt] v_out_llbc) ∗ ⌜OwnPlainValTy p.2 v_out_llbc hv⌝)) slots hvs := by
+        iprop(∃ (v_out_llbc : LLBC.Val),
+          ((L p.1) ↦mut[γt] v_out_llbc) ∗ ⌜OwnPlainValTy p.2 v_out_llbc hv⌝)) slots hvs := by
   induction slots generalizing hvs with
   | nil => cases hvs <;> rfl
   | cons p ps ih =>
     rcases p with ⟨ℓ, τ⟩; cases hvs with
     | nil => rfl
     | cons _ _ =>
-      dsimp only [absMutBorrowOutputsWithKP, slotListSep_lift]
-      cases absProjKeyPresFor? ℓ projs <;> dsimp only <;> rw [ih] <;> rfl
+      dsimp only [absMutBorrowOutputs, slotListSep_lift]; rw [ih]
 
 private theorem MergeAbs.slot_decomp_lift {A₀ A₁ A : RegionAbs} (hm : MergeAbs A₀ A₁ A) :
     ∃ canc lm₀_rem bm₁_rem : List (Loan × Ty),
@@ -2481,31 +2428,21 @@ private theorem MergeAbs.vals_symBs_perm_lift {A₀ A₁ A : RegionAbs} (hm : Me
     rw [h1]; exact ih
   | projCancel _ _ _ _ _ ih => exact ih
 
-private theorem mrg_containsKeyPresLoan_imp_lift {A₀ A₁ A : RegionAbs} (hm : MergeAbs A₀ A₁ A)
-    (hnp₀ : ∀ p ∈ A₀.projs, p.isPending = Bool.false)
-    (hnp₁ : ∀ p ∈ A₁.projs, p.isPending = Bool.false)
+private theorem mrg_containsProjsLoan_imp_lift {A₀ A₁ A : RegionAbs} (hm : MergeAbs A₀ A₁ A)
     {ℓ : Loan} :
-    A₀.containsKeyPresLoan ℓ = Bool.true ∨ A₁.containsKeyPresLoan ℓ = Bool.true →
-      A.containsKeyPresLoan ℓ = Bool.true := by
-  have hfil := mergeAbs_projs_filter_keyPres hm
-  have hnpA : ∀ p ∈ A.projs, p.isPending = Bool.false := MergeAbs.noPendingProjs_lift hm hnp₀ hnp₁
-  have hiff : ∀ (ps : List AbsProj), (∀ p ∈ ps, p.isPending = Bool.false) →
-      (ps.any (AbsProj.containsLoan ℓ)) =
-      ((ps.filter AbsProj.isKeyPres).any (AbsProj.containsLoan ℓ)) := by
-    intro ps hnp; induction ps with
-    | nil => rfl
-    | cons p ps ih =>
-      have hp := hnp p List.mem_cons_self
-      have ih' := ih fun q hq => hnp q (List.mem_cons_of_mem _ hq)
-      cases p with
-      | projLoans _ _ _ | projBorrows _ _ _ | keyPres _ _ _ =>
-        simp [AbsProj.isKeyPres, AbsProj.containsLoan, ih']
-      | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-        simp [AbsProj.isPending, AbsProj.isPendingProjLoans, AbsProj.isPendingProjBorrows] at hp
-  intro h
-  dsimp only [RegionAbs.containsKeyPresLoan] at h ⊢
-  rw [hiff A.projs hnpA, hfil, List.any_append, ← hiff A₀.projs hnp₀, ← hiff A₁.projs hnp₁, Bool.or_eq_true]
-  exact h
+    A₀.containsProjsLoan ℓ = Bool.true ∨ A₁.containsProjsLoan ℓ = Bool.true →
+      A.containsProjsLoan ℓ = Bool.true := by
+  induction hm with
+  | union _ _ _ =>
+    intro h; simp only [RegionAbs.containsProjsLoan, List.any_append, Bool.or_eq_true]; exact h
+  | mutCancel _ _ _ ih | sharedCancel _ _ _ ih => exact ih
+  | projCancel hp₀ hp₁ _ _ _ ih =>
+    intro h; apply ih
+    rcases h with h0 | h1
+    · left; simpa only [RegionAbs.containsProjsLoan, hp₀, List.any_append,
+        List.any_cons, List.any_nil, AbsProj.containsLoan, Bool.or_false] using h0
+    · right; simpa only [RegionAbs.containsProjsLoan, hp₁, List.any_append,
+        List.any_cons, List.any_nil, AbsProj.containsLoan, Bool.or_false] using h1
 
 private theorem MergeAbs.projs_mem_imp_lift {A₀ A₁ A : RegionAbs} (hm : MergeAbs A₀ A₁ A)
     {p : AbsProj} (hp : p ∈ A.projs) : p ∈ A₀.projs ∨ p ∈ A₁.projs := by
@@ -2605,66 +2542,40 @@ private theorem list_map_of_zip_perm_lift4 {α β : Type _} {f : α → β}
   simpa [List.getElem_map] using mem_zip_map_eq_lift4 hmem'
 
 private def mutBorrowAtom_lift4 (γt : LLBC.ThreadId) (L : Loan → LLBC.Loan)
-    (S_sym : SymCtx) (ctx : NestedResCtx GF) (projs : List AbsProj)
-    (p : Loan × Ty) (hv : DataVal) : IProp GF :=
-  match absProjKeyPresFor? p.1 projs with
-  | some (σ_old, τ_kp) =>
-      iprop(∃ (v_out_llbc : LLBC.Val) (shr_new : ShrList),
-        (L p.1 ↦mut[γt] v_out_llbc) ∗ symRawShrTokBag γt shr_new ∗
-        ⌜SymTyMatchesOwn τ_kp v_out_llbc hv ∧
-         SymShrTokMatch shr_new (symShrLeaves τ_kp v_out_llbc hv) ∧
-         (match S_sym σ_old with
-          | some r_old => KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-              τ_kp r_old.lv r_old.shrOrig v_out_llbc shr_new
-          | none => False)⌝)
-  | none =>
-      if isNestedMutSlot p.2 then
-        iprop(∃ (v_new : LLBC.Val) (shr_new : ShrList),
-          (L p.1 ↦mut[γt] v_new) ∗ symRawShrTokBag γt shr_new ∗ ctx.resBor p.1 v_new shr_new ∗
-          ⌜SymTyMatchesOwn p.2 v_new hv ∧ SymShrTokMatch shr_new (symShrLeaves p.2 v_new hv)⌝)
-      else
-        iprop(∃ (v_out_llbc : LLBC.Val),
-          (L p.1 ↦mut[γt] v_out_llbc) ∗ ⌜OwnPlainValTy p.2 v_out_llbc hv⌝)
+    (ctx : NestedResCtx GF) (p : Loan × Ty) (hv : DataVal) : IProp GF :=
+  if isNestedMutSlot p.2 then
+    iprop(∃ (v_new : LLBC.Val) (shr_new : ShrList),
+      (L p.1 ↦mut[γt] v_new) ∗ symRawShrTokBag γt shr_new ∗ ctx.resBor p.1 v_new shr_new ∗
+      ⌜SymTyMatchesOwn p.2 v_new hv ∧ SymShrTokMatch shr_new (symShrLeaves p.2 v_new hv)⌝)
+  else
+    iprop(∃ (v_out_llbc : LLBC.Val),
+      (L p.1 ↦mut[γt] v_out_llbc) ∗ ⌜OwnPlainValTy p.2 v_out_llbc hv⌝)
 
-private theorem absMutBorrowOutputsWithKPNested_eq_listZipSep_lift4 {γt : LLBC.ThreadId}
-    {L : Loan → LLBC.Loan} {S_sym : SymCtx} {ctx : NestedResCtx GF}
-    {projs : List AbsProj} :
+private theorem absMutBorrowOutputsNested_eq_listZipSep_lift4 {γt : LLBC.ThreadId}
+    {L : Loan → LLBC.Loan} {ctx : NestedResCtx GF} :
     ∀ {slots : List (Loan × Ty)} {hvs : List DataVal},
       hvs.length = slots.length →
-      absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx projs slots hvs =
-        listZipSep_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx projs) slots hvs
+      absMutBorrowOutputsNested (GF := GF) γt L ctx slots hvs =
+        listZipSep_lift4 (mutBorrowAtom_lift4 γt L ctx) slots hvs
   | [], [], _ => rfl
   | (ℓ, τ) :: rest, hv :: hvs, hlen => by
-    dsimp only [absMutBorrowOutputsWithKPNested, listZipSep_lift4, mutBorrowAtom_lift4]
-    rw [absMutBorrowOutputsWithKPNested_eq_listZipSep_lift4 (by simpa using hlen)]
-    cases absProjKeyPresFor? ℓ projs with
-    | none => by_cases hn : isNestedMutSlot τ = Bool.true <;> simp [hn]
-    | some p => rcases p with ⟨_, _⟩; rfl
-
-private theorem mutBorrowAtom_congr_projs_lift4 {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan}
-    {S_sym : SymCtx} {ctx : NestedResCtx GF} {ps₀ ps₁ : List AbsProj}
-    {p : Loan × Ty} {hv : DataVal}
-    (h : absProjKeyPresFor? p.1 ps₁ = absProjKeyPresFor? p.1 ps₀) :
-    mutBorrowAtom_lift4 (GF := GF) γt L S_sym ctx ps₀ p hv =
-      mutBorrowAtom_lift4 γt L S_sym ctx ps₁ p hv := by
-  simp [mutBorrowAtom_lift4, h]
+    dsimp only [absMutBorrowOutputsNested, listZipSep_lift4, mutBorrowAtom_lift4]
+    rw [absMutBorrowOutputsNested_eq_listZipSep_lift4 (by simpa using hlen)]
+    by_cases hn : isNestedMutSlot τ = Bool.true <;> simp [hn]
 
 private theorem mutBorrow_canc_to_loanInputs_lift4 {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan}
-    {S_sym : SymCtx} {ctx : NestedResCtx GF} {projs : List AbsProj} :
+    {ctx : NestedResCtx GF} :
     ∀ {slots : List (Loan × Ty)} {hvs : List DataVal},
       hvs.length = slots.length →
-      (∀ p ∈ slots, absProjKeyPresFor? p.1 projs = none) →
-      listZipSep_lift4 (mutBorrowAtom_lift4 (GF := GF) γt L S_sym ctx projs) slots hvs ⊢
+      listZipSep_lift4 (mutBorrowAtom_lift4 (GF := GF) γt L ctx) slots hvs ⊢
         ∃ nestedIns, absMutLoanInputsNested γt L slots hvs nestedIns
-  | [], [], _, _ => by
+  | [], [], _ => by
     dsimp only [listZipSep_lift4]; iintro _
     iexists []; dsimp only [absMutLoanInputsNested]; ipureintro; trivial
-  | (ℓ, τ) :: rest, hv :: hvs, hlen, hnone => by
+  | (ℓ, τ) :: rest, hv :: hvs, hlen => by
     dsimp only [listZipSep_lift4, mutBorrowAtom_lift4]
-    rw [hnone (ℓ, τ) List.mem_cons_self]
     iintro ⟨Hhd, Htl⟩
-    icases (mutBorrow_canc_to_loanInputs_lift4 (by simpa using hlen)
-      (fun p hp => hnone p (List.mem_cons_of_mem _ hp))) $$ Htl with ⟨%ns', Hns'⟩
+    icases (mutBorrow_canc_to_loanInputs_lift4 (by simpa using hlen)) $$ Htl with ⟨%ns', Hns'⟩
     by_cases hn : isNestedMutSlot τ = Bool.true
     · irevert Hhd; simp only [hn, ↓reduceIte]; iintro Hhd
       icases Hhd with ⟨%v_new, %shr_new, Hpt, Hbag, _, %Hp⟩
@@ -2950,25 +2861,6 @@ private theorem MergeAbs.childOutTys_nil_lift4 {A₀ A₁ A : RegionAbs} (hm : M
   | union => simp [h0, h1]
   | mutCancel _ _ _ ih | sharedCancel _ _ _ ih | projCancel _ _ _ _ _ ih => exact ih h0 h1
 
-private theorem MergeAbs.mutBorrowAtom_congr_left_lift4 {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan}
-    {S_sym : SymCtx} {ctx : NestedResCtx GF} {A₀ A₁ A : RegionAbs}
-    (hm : MergeAbs A₀ A₁ A) (hdisjKP : RegionAbs.disjKeyPres A₀ A₁ = Bool.true) :
-    listZipSep_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A₀.projs) (regionAbsBorrowMutTys A₀) xs ⊢
-      listZipSep_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A.projs) (regionAbsBorrowMutTys A₀) xs := by
-  obtain ⟨_, hkp_bm0, _⟩ := mergeAbs_keyPres_helpers hm hdisjKP
-  rw [listZipSep_congr_elem_lift4 _ _ fun p hp y => mutBorrowAtom_congr_projs_lift4
-    (hkp_bm0 p.1 (mem_regionAbsBorrowMutTys_containsBorrowMut_lift hp)).symm]
-
-private theorem MergeAbs.mutBorrowAtom_congr_right_lift4 {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan}
-    {S_sym : SymCtx} {ctx : NestedResCtx GF} {A₀ A₁ A : RegionAbs}
-    (hm : MergeAbs A₀ A₁ A) (hdisjKP : RegionAbs.disjKeyPres A₀ A₁ = Bool.true)
-    {sub : List (Loan × Ty)} (hsub : ∀ p ∈ sub, p ∈ regionAbsBorrowMutTys A₁) :
-    listZipSep_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A₁.projs) sub xs ⊢
-      listZipSep_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A.projs) sub xs := by
-  obtain ⟨_, _, hkp_bm1⟩ := mergeAbs_keyPres_helpers hm hdisjKP
-  rw [listZipSep_congr_elem_lift4 _ _ fun p hp y => mutBorrowAtom_congr_projs_lift4
-    (hkp_bm1 p.1 (mem_regionAbsBorrowMutTys_containsBorrowMut_lift (hsub p hp))).symm]
-
 private theorem ownAbsEntryNested_mergeAbs_lift
     {γt : LLBC.ThreadId} {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
     {ctx : NestedResCtx GF}
@@ -2982,7 +2874,6 @@ private theorem ownAbsEntryNested_mergeAbs_lift
       AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
       AbsProj.projLoans σ τ₀ R₀ ∉ A.projs ∧ AbsProj.projBorrows σ τ₁ R₁ ∉ A.projs)
     (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1)
-    (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true)
     (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true)
     (hnd_in0 : A₀.projLoansData.Nodup) (hnd_in1 : A₁.projLoansData.Nodup)
     (hnd_out0 : A₀.projBorrowsData.Nodup) (hnd_out1 : A₁.projBorrowsData.Nodup)
@@ -3036,7 +2927,6 @@ private theorem ownAbsEntryNested_mergeAbs_lift
   obtain ⟨U_in0_mut, U_out1_mut, hmut_1, hmut_2, hmut_3⟩ :=
     absProjMut_merge_step (GF := GF) (γt := γt) (S_sym := S_sym) hm hnoUncancProj
       hdisjProjBorrows huniqProjCancel hnd_in0 hnd_in1 hnd_out0 hnd_out1 hdisj_inProj
-  obtain ⟨hkp_nl1, hkp_bm0, hkp_bm1⟩ := mergeAbs_keyPres_helpers hm hdisjKeyPres
   have hnd_lm_c0 : ((canc ++ lm₀_rem).map Prod.fst).Nodup := (hp_lm0.map Prod.fst).nodup_iff.mp hnd_lm₀
   have hnd_lm_A : ((regionAbsLoanMutTys A).map Prod.fst).Nodup := by
     rw [(hp_lmA.map Prod.fst).nodup_iff, List.map_append, List.nodup_append]
@@ -3320,28 +3210,23 @@ private theorem ownAbsEntryNested_mergeAbs_lift
           dsimp only [outTable₁_mut]; rw [mrg_borrowsMutData_eq_map_lift]
           exact list_map_lookupLoanDataVal_eq_lift4 (regionAbsBorrowMutTys A₁) (outHVs₁.take A₁.numBorrowsMut) hnd_bm₁ hlen_b1
         have hlen_canc : hvs_canc.length = canc.length := List.length_map _
-        ihave Hbm1_sl : listZipSep_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A₁.projs)
+        ihave Hbm1_sl : listZipSep_lift4 (mutBorrowAtom_lift4 γt L ctx)
             (regionAbsBorrowMutTys A₁) (outHVs₁.take A₁.numBorrowsMut) $$ [Hbm1_all]
-        · irevert Hbm1_all; rw [absMutBorrowOutputsWithKPNested_eq_listZipSep_lift4 hlen_b1]
+        · irevert Hbm1_all; rw [absMutBorrowOutputsNested_eq_listZipSep_lift4 hlen_b1]
           iintro H; iexact H
-        ihave Hbm1_sp : listZipSep_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A₁.projs)
+        ihave Hbm1_sp : listZipSep_lift4 (mutBorrowAtom_lift4 γt L ctx)
             (canc ++ bm₁_rem) (hvs_canc ++ hvs_bm1) $$ [Hbm1_sl]
         · irevert Hbm1_sl; rw [hbm1_eq]
           have hcb_eq : hvs_canc ++ hvs_bm1 = (canc ++ bm₁_rem).map
               (fun p => lookupLoanDataVal outTable₁_mut (toTypedSlot_lift p)) := (List.map_append).symm
           rw [hcb_eq]
           iintro Hbm1_sl
-          iapply (listZipSep_map_perm_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A₁.projs)
+          iapply (listZipSep_map_perm_lift4 (mutBorrowAtom_lift4 γt L ctx)
             (fun p => lookupLoanDataVal outTable₁_mut (toTypedSlot_lift p)) hp_bm1)
           iexact Hbm1_sl
-        icases (listZipSep_append_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A₁.projs) hlen_canc).1 $$ Hbm1_sp with
-          ⟨Hcanc_kp, Hbm1_kp⟩
-        have hkp_none_c : ∀ p ∈ canc, absProjKeyPresFor? p.1 A₁.projs = none := fun p hp =>
-          hkp_nl1 p.1 (mem_regionAbsLoanMutTys_containsLoanMut_lift (hp_lm0.symm.subset (List.mem_append_left _ hp)))
-        icases (mutBorrow_canc_to_loanInputs_lift4 hlen_canc hkp_none_c) $$ Hcanc_kp with ⟨%ns_canc, Hmut_canc⟩
-        ihave Hbm1 : listZipSep_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A.projs) bm₁_rem hvs_bm1 $$ [Hbm1_kp]
-        · iapply (MergeAbs.mutBorrowAtom_congr_right_lift4 hm hdisjKeyPres fun p hp =>
-            hp_bm1.symm.subset (List.mem_append_right _ hp)); iexact Hbm1_kp
+        icases (listZipSep_append_lift4 (mutBorrowAtom_lift4 γt L ctx) hlen_canc).1 $$ Hbm1_sp with
+          ⟨Hcanc_kp, Hbm1⟩
+        icases (mutBorrow_canc_to_loanInputs_lift4 hlen_canc) $$ Hcanc_kp with ⟨%ns_canc, Hmut_canc⟩
         have hargs0_eq : argsFor₀_mut = (regionAbsLoanMutTys A₀).map (fun p =>
             lookupLoanDataVal (((canc ++ lm₀_rem).map toTypedSlot_lift).zip (hvs_canc ++ hvs_lm0)) (toTypedSlot_lift p)) := by
           simp only [argsFor₀_mut, mrg_loansMutData_eq_map_lift, List.map_map, Function.comp_def]
@@ -3525,17 +3410,16 @@ private theorem ownAbsEntryNested_mergeAbs_lift
           · exact mem_mergeLoans_lift.mpr (.inr (hcov_keep ℓ h))
         iframe HΨ
         isplitl [Hbm0 Hbm1]
-        · ihave Hbm0_sl : listZipSep_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A.projs)
+        · ihave Hbm0_sl : listZipSep_lift4 (mutBorrowAtom_lift4 γt L ctx)
               (regionAbsBorrowMutTys A₀) (outHVs₀.take A₀.numBorrowsMut) $$ [Hbm0]
-          · iapply (MergeAbs.mutBorrowAtom_congr_left_lift4 hm hdisjKeyPres)
-            irevert Hbm0; rw [htake_all0, absMutBorrowOutputsWithKPNested_eq_listZipSep_lift4 hlen_b0]
+          · irevert Hbm0; rw [htake_all0, absMutBorrowOutputsNested_eq_listZipSep_lift4 hlen_b0]
             iintro H; iexact H
           rw [htake_allA, hmout_take,
-            absMutBorrowOutputsWithKPNested_eq_listZipSep_lift4 (by rw [← hmout_take]; exact hlen_mout_bm),
-            show mutBorrowAtom_lift4 γt L S_sym (rbFreshCtx ctx A.absId) A.projs =
-              mutBorrowAtom_lift4 γt L S_sym ctx A.projs from rfl,
+            absMutBorrowOutputsNested_eq_listZipSep_lift4 (by rw [← hmout_take]; exact hlen_mout_bm),
+            show mutBorrowAtom_lift4 γt L (rbFreshCtx ctx A.absId) =
+              mutBorrowAtom_lift4 γt L ctx from rfl,
             hmout_eq]
-          iapply (listZipSep_map_perm_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A.projs)
+          iapply (listZipSep_map_perm_lift4 (mutBorrowAtom_lift4 γt L ctx)
             (fun p => lookupLoanDataVal (((regionAbsBorrowMutTys A₀ ++ bm₁_rem).map toTypedSlot_lift).zip
               (outHVs₀.take A₀.numBorrowsMut ++ hvs_bm1)) (toTypedSlot_lift p)) hp_bmA.symm)
           have hlhs_eq : outHVs₀.take A₀.numBorrowsMut ++ hvs_bm1 =
@@ -3545,7 +3429,7 @@ private theorem ownAbsEntryNested_mergeAbs_lift
             list_map_lookupLoanDataVal_eq_lift4 (regionAbsBorrowMutTys A₀ ++ bm₁_rem)
               (outHVs₀.take A₀.numBorrowsMut ++ hvs_bm1) hnd_bm_comb (by simp [hlen_b0, hvs_bm1])
           rw [← hlhs_eq]
-          iapply (listZipSep_append_lift4 (mutBorrowAtom_lift4 γt L S_sym ctx A.projs) hlen_b0).mpr
+          iapply (listZipSep_append_lift4 (mutBorrowAtom_lift4 γt L ctx) hlen_b0).mpr
           iframe Hbm0_sl Hbm1
         isplitl [Hpout0 HU_out1_mut]
         · rw [htake_allA, htake_noutA]
@@ -3607,7 +3491,6 @@ private theorem ownAbsEntry_mergeAbs_lift
       AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
       AbsProj.projLoans σ τ₀ R₀ ∉ A.projs ∧ AbsProj.projBorrows σ τ₁ R₁ ∉ A.projs)
     (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1)
-    (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true)
     (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true)
     (hnd_in0 : A₀.projLoansData.Nodup) (hnd_in1 : A₁.projLoansData.Nodup)
     (hnd_out0 : A₀.projBorrowsData.Nodup) (hnd_out1 : A₁.projBorrowsData.Nodup)
@@ -3644,7 +3527,6 @@ private theorem ownAbsEntry_mergeAbs_lift
   obtain ⟨U_in0_mut, U_out1_mut, hmut_1, hmut_2, hmut_3⟩ :=
     absProjMut_merge_step (GF := GF) (γt := γt) (S_sym := S_sym) hm hnoUncancProj
       hdisjProjBorrows huniqProjCancel hnd_in0 hnd_in1 hnd_out0 hnd_out1 hdisj_inProj
-  obtain ⟨hkp_nl1, hkp_bm0, hkp_bm1⟩ := mergeAbs_keyPres_helpers hm hdisjKeyPres
   have hnd_lm_c0 : ((canc ++ lm₀_rem).map Prod.fst).Nodup := (hp_lm0.map Prod.fst).nodup_iff.mp hnd_lm₀
   have hnd_lm_A : ((regionAbsLoanMutTys A).map Prod.fst).Nodup := by
     rw [(hp_lmA.map Prod.fst).nodup_iff, List.map_append, List.nodup_append]
@@ -3790,21 +3672,6 @@ private theorem ownAbsEntry_mergeAbs_lift
       icases (hmut_1 inHVs hlen_in) $$ Hpmut with ⟨HU_in0_mut, Hpmut1⟩
       let slotSep : (Loan × Ty) → DataVal → IProp GF := fun p hv => iprop(∃ (v_llbc : LLBC.Val),
         ((L p.1) ↦mut[γt] v_llbc) ∗ ⌜OwnPlainValTy p.2 v_llbc hv⌝)
-      let slotSepKP : List AbsProj → (Loan × Ty) → DataVal → IProp GF := fun ps p hv =>
-        match absProjKeyPresFor? p.1 ps with
-        | some (σ_old, τ_kp) =>
-            iprop(∃ (v_out_llbc : LLBC.Val) (shr_new : ShrList),
-              (L p.1 ↦mut[γt] v_out_llbc) ∗
-              symRawShrTokBag γt shr_new ∗
-              ⌜SymTyMatchesOwn τ_kp v_out_llbc hv ∧
-               SymShrTokMatch shr_new (symShrLeaves τ_kp v_out_llbc hv) ∧
-               (match S_sym σ_old with
-                | some r_old =>
-                    KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-                      τ_kp r_old.lv r_old.shrOrig v_out_llbc shr_new
-                | none => False)⌝)
-        | none =>
-            iprop(∃ (v_llbc : LLBC.Val), ((L p.1) ↦mut[γt] v_llbc) ∗ ⌜OwnPlainValTy p.2 v_llbc hv⌝)
       have hperm_l : slotListSep_lift slotSep (regionAbsLoanMutTys A) (inHVs.take A.numLoansMut) ⊢
           slotListSep_lift slotSep (lm₀_rem ++ regionAbsLoanMutTys A₁) (hvs_lm0 ++ argsFor₁_mut) := by
         have har : argsFor₁_mut = (regionAbsLoanMutTys A₁).map (fun p =>
@@ -3868,32 +3735,20 @@ private theorem ownAbsEntry_mergeAbs_lift
         rw [List.length_take, regionAbsBorrowMutTys_length]
         rw [RegionAbs.numOutSlots_eq] at hlen_o1
         dsimp only [RegionAbs.numBorrowsMut, RegionAbs.projBorrowsData] at hlen_o1 ⊢; omega
-      have hperm_b1 : slotListSep_lift (slotSepKP A₁.projs) (regionAbsBorrowMutTys A₁) (outHVs₁.take A₁.numBorrowsMut) ⊢
-          slotListSep_lift (slotSepKP A₁.projs) (canc ++ bm₁_rem) (hvs_canc ++ hvs_bm1) := by
+      have hperm_b1 : slotListSep_lift slotSep (regionAbsBorrowMutTys A₁) (outHVs₁.take A₁.numBorrowsMut) ⊢
+          slotListSep_lift slotSep (canc ++ bm₁_rem) (hvs_canc ++ hvs_bm1) := by
         have hc_eq : hvs_canc = canc.map (fun p => lookupLoanDataVal ((regionAbsBorrowMutTys A₁).map toTypedSlot_lift |>.zip (outHVs₁.take A₁.numBorrowsMut)) (toTypedSlot_lift p)) := by
           simp [hvs_canc, mrg_borrowsMutData_eq_map_lift, outTable₁_mut]
         have hb_eq : hvs_bm1 = bm₁_rem.map (fun p => lookupLoanDataVal ((regionAbsBorrowMutTys A₁).map toTypedSlot_lift |>.zip (outHVs₁.take A₁.numBorrowsMut)) (toTypedSlot_lift p)) := by
           simp [hvs_bm1, mrg_borrowsMutData_eq_map_lift, outTable₁_mut]
         rw [hc_eq, hb_eq, ← List.map_append]
-        exact slotListSep_perm_lift (slotSepKP A₁.projs) hp_bm1.symm hnd_bm₁ hlen_b1
+        exact slotListSep_perm_lift slotSep hp_bm1.symm hnd_bm₁ hlen_b1
       have hlen_canc : hvs_canc.length = canc.length := List.length_map _
-      ihave Hbm1_sl : slotListSep_lift (slotSepKP A₁.projs) (regionAbsBorrowMutTys A₁) (outHVs₁.take A₁.numBorrowsMut) $$ [Hbm1_all]
-      · rw [← absMutBorrowOutputsWithKP_eq_slotListSep_lift]; iexact Hbm1_all
-      ihave Hbm1_sp : slotListSep_lift (slotSepKP A₁.projs) (canc ++ bm₁_rem) (hvs_canc ++ hvs_bm1) $$ [Hbm1_sl]
+      ihave Hbm1_sl : slotListSep_lift slotSep (regionAbsBorrowMutTys A₁) (outHVs₁.take A₁.numBorrowsMut) $$ [Hbm1_all]
+      · rw [← absMutBorrowOutputs_eq_slotListSep_lift]; iexact Hbm1_all
+      ihave Hbm1_sp : slotListSep_lift slotSep (canc ++ bm₁_rem) (hvs_canc ++ hvs_bm1) $$ [Hbm1_sl]
       · iapply hperm_b1; iexact Hbm1_sl
-      icases (slotListSep_append_lift (slotSepKP A₁.projs) hlen_canc).1 $$ Hbm1_sp with ⟨Hcanc_kp, Hbm1_kp⟩
-      ihave Hcanc : slotListSep_lift slotSep canc hvs_canc $$ [Hcanc_kp]
-      · iapply (slotListSep_congr_lift (P := slotSepKP A₁.projs) (Q := slotSep) fun p hp hv => by
-          have h0 : A₀.containsLoanMut p.1 = Bool.true :=
-            mem_regionAbsLoanMutTys_containsLoanMut_lift (hp_lm0.symm.subset (List.mem_append_left _ hp))
-          dsimp only [slotSepKP, slotSep]; rw [hkp_nl1 p.1 h0])
-        iexact Hcanc_kp
-      ihave Hbm1 : slotListSep_lift (slotSepKP A.projs) bm₁_rem hvs_bm1 $$ [Hbm1_kp]
-      · iapply (slotListSep_congr_lift (P := slotSepKP A₁.projs) (Q := slotSepKP A.projs) fun p hp hv => by
-          have h1 : A₁.containsBorrowMut p.1 = Bool.true :=
-            mem_regionAbsBorrowMutTys_containsBorrowMut_lift (hp_bm1.symm.subset (List.mem_append_right _ hp))
-          dsimp only [slotSepKP]; rw [(hkp_bm1 p.1 h1).symm])
-        iexact Hbm1_kp
+      icases (slotListSep_append_lift slotSep hlen_canc).1 $$ Hbm1_sp with ⟨Hcanc, Hbm1⟩
       have hargs0_eq : argsFor₀_mut = (regionAbsLoanMutTys A₀).map (fun p =>
           lookupLoanDataVal (((canc ++ lm₀_rem).map toTypedSlot_lift).zip (hvs_canc ++ hvs_lm0)) (toTypedSlot_lift p)) := by
         simp only [argsFor₀_mut, mrg_loansMutData_eq_map_lift, List.map_map, Function.comp_def]
@@ -4028,14 +3883,11 @@ private theorem ownAbsEntry_mergeAbs_lift
         · exact mem_mergeLoans_lift.mpr (.inr (hcov_keep ℓ h))
       iframe HΨ
       isplitl [Hbm0 Hbm1]
-      · ihave Hbm0_sl : slotListSep_lift (slotSepKP A.projs) (regionAbsBorrowMutTys A₀) (outHVs₀.take A₀.numBorrowsMut) $$ [Hbm0]
-        · iapply (slotListSep_congr_lift (P := slotSepKP A₀.projs) (Q := slotSepKP A.projs) fun p hp hv => by
-            have h0 : A₀.containsBorrowMut p.1 = Bool.true := mem_regionAbsBorrowMutTys_containsBorrowMut_lift hp
-            dsimp only [slotSepKP]; rw [(hkp_bm0 p.1 h0).symm])
-          rw [← absMutBorrowOutputsWithKP_eq_slotListSep_lift]; iexact Hbm0
-        rw [hmout_take, absMutBorrowOutputsWithKP_eq_slotListSep_lift, hmout_eq]
-        iapply (slotListSep_perm_lift (slotSepKP A.projs) hp_bmA hnd_bm_comb (by simp [hlen_b0, hvs_bm1]))
-        iapply (slotListSep_append_lift (slotSepKP A.projs) hlen_b0).2
+      · ihave Hbm0_sl : slotListSep_lift slotSep (regionAbsBorrowMutTys A₀) (outHVs₀.take A₀.numBorrowsMut) $$ [Hbm0]
+        · rw [← absMutBorrowOutputs_eq_slotListSep_lift]; iexact Hbm0
+        rw [hmout_take, absMutBorrowOutputs_eq_slotListSep_lift, hmout_eq]
+        iapply (slotListSep_perm_lift slotSep hp_bmA hnd_bm_comb (by simp [hlen_b0, hvs_bm1]))
+        iapply (slotListSep_append_lift slotSep hlen_b0).2
         iframe Hbm0_sl Hbm1
       isplitl [Hpout0 HU_out1_mut]
       · dsimp only [mergedOut_vals, RegionAbs.outSlotData]
@@ -4075,7 +3927,6 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
       AbsProj.projLoans σ τ₀ R₀ ∈ A₀.projs → AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
         AbsProj.projLoans σ τ₀ R₀ ∉ A.projs ∧ AbsProj.projBorrows σ τ₁ R₁ ∉ A.projs)
     (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1)
-    (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true)
     (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true)
     (hnoWaiter : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
       A₀.absId ∉ C.waitsOn ∧ A₁.absId ∉ C.waitsOn)
@@ -4147,7 +3998,7 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
   let ρ' := ρ.setBack A.absId back
   have hρ_sym : ∀ σ, ρ'.vars.lookup? (.sym σ) = ρ.vars.lookup? (.sym σ) := fun σ => rfl
   have hwf' := hwf.preserves_mergeAbs hA₀ hA₁ hne hm huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncanc
-    hnoUncancProj hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoWaiter hnoCancelBorrow hnoCancelLoan
+    hnoUncancProj hdisjProjBorrows huniqProjCancel hnoWaiter hnoCancelBorrow hnoCancelLoan
     hwaits₀ hwaits₁ hnoPending₀ hnoPending₁ hchild₀ hchild₁ hρ_sym
   have hm0 := hm.toMergeAbs
   irevert Hwp
@@ -4295,7 +4146,7 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
             (FracMap.add (fun ℓ => optQpSub (fracsReq A₀.absId ℓ) (cF ℓ)) (fracsReq A₁.absId))
             (FracMap.add (fracsOut A₀.absId) keepF) A [] [] $$ [HA₀]
       · iapply (ownAbsEntryNested_mergeAbs_lift hm0 hget₀ hget₁ hnoUncanc hnoUncancProj hdisjProjBorrows
-          hdisjKeyPres huniqProjCancel
+          huniqProjCancel
           (List.nodup_append.mp (hwf.projWF.inSlotNodup A₀ hmem₀)).2.1
           (List.nodup_append.mp (hwf.projWF.inSlotNodup A₁ hmem₁)).2.1
           (List.nodup_append.mp (hwf.projWF.outSlotNodup A₀ hmem₀)).2.1
@@ -4357,7 +4208,7 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
           Bool.eq_false_iff.mpr fun h => hnm (.inr ⟨A₀, hmem₀, h⟩)
         have hpart := (regionAbs_containsLoan_iff_parts_lift B ℓ).mp hc
         have hbor : B.containsBorrowShrRes ℓ = Bool.true ∨ B.containsBorrowMut ℓ = Bool.true ∨
-            B.containsKeyPresLoan ℓ = Bool.true := by
+            B.containsProjsLoan ℓ = Bool.true := by
           rcases hpart with h1 | h2 | h3 | h4 | h5
           · exact absurd (.inr ⟨B, hB, h1⟩) hns
           · exact .inl h2
@@ -4371,16 +4222,14 @@ theorem stateRel_mergeAbs_nested_sound {hlc : HasLC} {GF : BundledGFunctors}
           rcases hbor with h2 | h4 | h5
           · exact .inr (.inl (hext.2.2 (.inl h2)))
           · exact .inr (.inr (.inr (.inl (hext.2.1 (.inl h4)))))
-          · exact .inr (.inr (.inr (.inr (mrg_containsKeyPresLoan_imp_lift hm0
-              hnoPending₀ hnoPending₁ (.inl h5)))))
+          · exact .inr (.inr (.inr (.inr (mrg_containsProjsLoan_imp_lift hm0 (.inl h5)))))
         · by_cases h1 : B.absId = A₁.absId
           · rw [list_mem_abs_eq_of_nodup_s4_lift hnd hB hmem₁ h1] at hbor
             refine .inr ⟨A, hmemR.mpr (.inr rfl), (regionAbs_containsLoan_iff_parts_lift A ℓ).mpr ?_⟩
             rcases hbor with h2 | h4 | h5
             · exact .inr (.inl (hext.2.2 (.inr h2)))
             · exact .inr (.inr (.inr (.inl (hext.2.1 (.inr h4)))))
-            · exact .inr (.inr (.inr (.inr (mrg_containsKeyPresLoan_imp_lift hm0
-                hnoPending₀ hnoPending₁ (.inr h5)))))
+            · exact .inr (.inr (.inr (.inr (mrg_containsProjsLoan_imp_lift hm0 (.inr h5)))))
           · exact .inr ⟨B, hmemR.mpr (.inl (hmem₂.mpr ⟨⟨hB, h0⟩, h1⟩)), hc⟩
     have hsb_perm : (stateValSymBs Ω_r).Perm (stateValSymBs Ω_l) := by
       have hp0 := absValSymBs_removeAbs hmem₀ hnd

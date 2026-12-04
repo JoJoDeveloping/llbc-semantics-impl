@@ -2690,7 +2690,6 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
     (hfind_cb_sem : lp.fnEnv cbName = some cbSem)
     (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false := by decide)
     (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide)
-    (hcb_kp : cbDecl.paramKeyPreserving = [] := by decide)
     {i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := SpecE) lp.toSymbolicProg}
     (hi_fd : i.fd = (refcellWithBorrowSigOf τ τ_env τ_ret rs_env name).toSymbolicStub)
     {env : eraseTy (toSymbolicTy τ_env)}
@@ -2938,7 +2937,7 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
           toSymbolicTy, LLBCSharp.Ty.hasMutBorrows, hτ_nb, hnb_env, hnb_ret]
       have hnoproj_cb : cbDecl.hasProjSig = Bool.false := by
         unfold LLBCSharp.FunDecl.hasProjSig
-        rw [hcb_kp, hcb_params, hcb_retTy]
+        rw [hcb_params, hcb_retTy]
         dsimp only [refcellBorrowCbSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
           LLBCSharp.Ty.hasProjTy, List.isEmpty, List.map, List.any]
         rw [hnp_ret, hτ_borrows, hnp_env]
@@ -3357,8 +3356,7 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hcb_emitBack : cbDecl.emitBack = Bool.false)
     (hfind_cb_sem : lp.fnEnv cbName = some cbSem)
     (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false := by decide)
-    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide)
-    (hcb_kp : cbDecl.paramKeyPreserving = [] := by decide) :
+    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := LLBC.Iris.LLBCGS.ofBase lp.adtEnv lp.adtEnv_wf
     HasRefCellAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasRefcellMagicSpecs MSpecs →
@@ -3725,7 +3723,7 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
               imodintro
               have hcw := wp_refcell_with_borrow_cb_and_exit (st := st) hrc_adt' hm' hsub τ τ_env τ_ret rs_env
                   hnb_τ hnb_env hnb_ret hno0_env hno0_ret hrs_nd hfind_cb_decl hcb_regions hcb_params hcb_retTy hcb_emitBack hfind_cb_sem
-                  hnp_env hnp_ret hcb_kp hi_fd
+                  hnp_env hnp_ret hi_fd
                   hshr_eq hv_arg_eq htm₁ hshr_env' his_env hlen_env rcid aux_r 0
                   γ_rd γ_pk γ_sh_f γ_sh_v γ_na cid_f cid_v rfl haux_eq a_r
                   b_r b_env b_flag b_cond b_ptrv b_nflag retBlock
@@ -3870,7 +3868,7 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
               irevert Hbn'; rw [← hinc_len]; iintro Hbn'
               have hcw := wp_refcell_with_borrow_cb_and_exit (st := st) hrc_adt' hm' hsub τ τ_env τ_ret rs_env
                   hnb_τ hnb_env hnb_ret hno0_env hno0_ret hrs_nd hfind_cb_decl hcb_regions hcb_params hcb_retTy hcb_emitBack hfind_cb_sem
-                  hnp_env hnp_ret hcb_kp hi_fd
+                  hnp_env hnp_ret hi_fd
                   hshr_eq hv_arg_eq htm₁ hshr_env' his_env hlen_env rcid aux_r (d' + 1)
                   γ_rd γ_pk γ_sh_f γ_sh_v γ_na cid_f cid_v rfl haux_eq a_r
                   b_r b_env b_flag b_cond b_ptrv b_nflag retBlock
@@ -4146,7 +4144,6 @@ private theorem wp_refcell_with_borrow_mut_cb_and_exit {hlc : HasLC} {st : Stuck
     (hfind_cb_sem : lp.fnEnv cbName = some cbSem)
     (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false := by decide)
     (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide)
-    (hcb_kp : cbDecl.paramKeyPreserving = [] := by decide)
     {i : FunSpecIdx (hlc := hlc) (GF := GF) (Eff := SpecE) lp.toSymbolicProg}
     (hi_fd : i.fd = (refcellWithBorrowMutSigOf τ τ_env τ_ret rs_env name).toSymbolicStub)
     {env : eraseTy (toSymbolicTy τ_env)}
@@ -4375,7 +4372,7 @@ private theorem wp_refcell_with_borrow_mut_cb_and_exit {hlc : HasLC} {st : Stuck
         toSymbolicTy, LLBCSharp.Ty.hasMutBorrows]
     have hnoproj_cb : cbDecl.hasProjSig = Bool.false := by
       unfold LLBCSharp.FunDecl.hasProjSig
-      rw [hcb_kp, hcb_params, hcb_retTy]
+      rw [hcb_params, hcb_retTy]
       dsimp only [refcellMutCbSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
         LLBCSharp.Ty.hasProjTy, List.isEmpty, List.map, List.any]
       rw [hnp_ret, hnb_τ, hnp_env]
@@ -4619,8 +4616,7 @@ theorem refcellWithBorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
     (hcb_emitBack : cbDecl.emitBack = Bool.false)
     (hfind_cb_sem : lp.fnEnv cbName = some cbSem)
     (hnp_env : (toSymbolicTy τ_env).hasProjTy = Bool.false := by decide)
-    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide)
-    (hcb_kp : cbDecl.paramKeyPreserving = [] := by decide) :
+    (hnp_ret : (toSymbolicTy τ_ret).hasProjTy = Bool.false := by decide) :
     let _ : LLBC.Iris.LLBCGS hlc GF := LLBC.Iris.LLBCGS.ofBase lp.adtEnv lp.adtEnv_wf
     HasRefCellAdtEnv (lp.adtEnv (hlc := hlc) (GF := GF)) →
     HasRefcellMagicSpecs MSpecs →
@@ -4921,7 +4917,7 @@ theorem refcellWithBorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
               imodintro
               have hcw := wp_refcell_with_borrow_mut_cb_and_exit (st := st) hrc_adt' hm' hsub τ τ_env τ_ret rs_env
                   hnb_τ hnb_env hnb_ret hno0_env hno0_ret hrs_nd hfind_cb_decl hcb_regions hcb_params hcb_retTy hcb_emitBack hfind_cb_sem
-                  hnp_env hnp_ret hcb_kp hi_fd
+                  hnp_env hnp_ret hi_fd
                   hshr_eq hv_arg_eq htm₁ hshr_env' his_env hlen_env rcid aux_r
                   γ_rd γ_pk γ_sh_f γ_sh_v γ_na cid_f cid_v rfl haux_eq a_r
                   b_r b_env b_flag b_cond b_ptrv retBlock
@@ -5228,11 +5224,11 @@ theorem linkedProg_extern_sound {hlc : HasLC} {st : Stuckness}
   · exact refcellNew_externFnBodySound .int rfl rfl hrc hm
   · exact refcellIntoInner_externFnBodySound .int rfl rfl hrc hm
   · exact refcellWithBorrowMut_externFnBodySound .int .unit .int []
-      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hrc hm
+      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl hrc hm
   · exact refcellWithBorrow_externFnBodySound .int .int .int []
-      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hrc hm
+      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl hrc hm
   · exact refcellWithBorrow_externFnBodySound .int (.ref 1 refcellIntTy) .int [1]
-      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hrc hm
+      rfl rfl rfl rfl rfl (by decide) rfl rfl rfl rfl rfl rfl rfl rfl rfl hrc hm
 
 /-! ### `ITree` WP Proofs & Closed `PL` Adequacy -/
 

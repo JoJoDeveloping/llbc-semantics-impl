@@ -3171,9 +3171,7 @@ theorem evalRval_shrBorrow_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stucknes
     (henv : EnvMatchesBMap bMap env)
     (hq_env : ∀ id w ℓ', S₀.Ω id = some w → w.containsBorrowShrRes ℓ' = Bool.true →
       qTargets ℓ' = none ∨ S₀.Ω.containsLoanShr ℓ')
-    (hL_ext_dom : ∀ ℓ' ℓ_pl', L_ext ℓ' = some ℓ_pl' → S₀.Ω.containsLoan ℓ')
-    (hno_kp : ∀ A ∈ S₀.Ω.abs, ∀ ℓ_kp σ_old τ_kp,
-      LLBCSharp.AbsProj.keyPres ℓ_kp σ_old τ_kp ∈ A.projs → σ_old ∉ stateValSymBs S₀.Ω) :
+    (hL_ext_dom : ∀ ℓ' ℓ_pl', L_ext ℓ' = some ℓ_pl' → S₀.Ω.containsLoan ℓ') :
     ⊢ OwnIntermNested (GF := GF) γt E L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool FracMap.empty qTargets ls_pool [] L_ext S_ext S₀.Ω S₀.ρ -∗
       EvalRvalContNested γt E uMap bMap ctx qTargets L_ext S_ext L S S_sym S₀.Ω S₀.Ω S₀.ρ
@@ -3337,15 +3335,6 @@ theorem evalRval_shrBorrow_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stucknes
       have hloc_var : idRtLoc? uMap bMap (.var p.rootVar) = some (.block bi) := by simp [idRtLoc?, hb]
       ihave Hopt' : optPointsToLoc γt (idRtLoc? uMap bMap (.var p.rootVar)) v_llbc'' $$ [Hpt'']
       · rw [hloc_var]; dsimp only [optPointsToLoc]; iexact Hpt''
-      have hno_kp_v : ∀ A ∈ S₀.Ω.abs, ∀ ℓ_kp σ_old τ_kp,
-          LLBCSharp.AbsProj.keyPres ℓ_kp σ_old τ_kp ∈ A.projs → σ_old ∉ valAllSymBs v := by
-        intro A hA ℓ_kp σ_old τ_kp hkp hmem
-        apply hno_kp A hA ℓ_kp σ_old τ_kp hkp
-        have hc_root : valContainsSymB σ_old v_root = Bool.true :=
-          valContainsSymB_of_lookup hv_lk (mem_valAllSymBs_iff.mp hmem)
-        dsimp only [stateValSymBs]
-        exact List.mem_append_left _ ((stateEnvSymBs_delete hid).mem_iff.mpr
-          (List.mem_append_left _ (mem_valAllSymBs_iff.mpr hc_root)))
       ihave Hst' := (OwnIntermNested.reassemble_mint_env (γt := γt) (S_sym := S_sym) (S_sym' := S_sym') (inShr := Bool.false)
         hall hpure hchildTys hremAbs hid hv_lk hv_upd hfresh_Ω hvalid huniq huniq'
         hq_v hL_ext_dom hL_ℓ hL_ne hS_ℓ hS_ne
@@ -3354,7 +3343,7 @@ theorem evalRval_shrBorrow_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stucknes
         hfr_r hfl_r hfind_self hm_v_lk
         (fun _ _ => by simp [hloc_var]) (by rw [hloc_var]; intro hh; cases hh)
         (fun _ => hρ_root hv_root_nb)
-        (fun _ _ => OwnAbsListNested.of_shareSymRel hrel_sym hno_kp_v)) $$
+        (fun _ _ => OwnAbsListNested.of_shareSymRel hrel_sym)) $$
         [] Haddr_pl Hshr_δ Hopt' Hv' Hdel [Habs] Hpool Hsb
       · iintro Hsb_in; iapply (symRawShrBagOf_of_shareSymRel_nl hrel_sym) $$ Hsb_in
       · iexists edges; isplitl []; · ipureintro; exact hedge
@@ -3515,9 +3504,7 @@ theorem evalRval_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E : Co
     (hq_bor : ∀ ℓ q, qTargets ℓ = some q → S₀.Ω.containsBorrowShrRes ℓ)
     (hq_env : ∀ id w ℓ', S₀.Ω id = some w → w.containsBorrowShrRes ℓ' = Bool.true →
       qTargets ℓ' = none ∨ S₀.Ω.containsLoanShr ℓ')
-    (hL_ext_dom : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → S₀.Ω.containsLoan ℓ)
-    (hno_kp : ∀ A ∈ S₀.Ω.abs, ∀ ℓ_kp σ_old τ_kp,
-      LLBCSharp.AbsProj.keyPres ℓ_kp σ_old τ_kp ∈ A.projs → σ_old ∉ stateValSymBs S₀.Ω) :
+    (hL_ext_dom : ∀ ℓ ℓ_pl, L_ext ℓ = some ℓ_pl → S₀.Ω.containsLoan ℓ) :
     ⊢ OwnIntermNested (GF := GF) γt E L S S_sym uMap bMap ctx fracsEnv loanFracsEnv fracsAbsReq fracsAbsOut
         f_pool FracMap.empty qTargets ls_pool [] L_ext S_ext S₀.Ω S₀.ρ -∗
       EvalRvalContNested γt E uMap bMap ctx qTargets L_ext S_ext L S S_sym S₀.Ω S₀.Ω S₀.ρ rv v S₁.Ω S₁.ρ Φ -∗
@@ -3525,10 +3512,10 @@ theorem evalRval_nested_sound {γt : LLBC.ThreadId} {s : Iris.Stuckness} {E : Co
   cases heval with
   | sharedBorrow hres hlook hvalid hloan hupd _ =>
     exact evalRval_shrBorrow_nested_sound (isRes := Bool.false) hres hlook hvalid hloan hupd
-      hall huniq hshr_bor henv hq_env hL_ext_dom hno_kp
+      hall huniq hshr_bor henv hq_env hL_ext_dom
   | reservedBorrow hres hlook hvalid hloan hupd =>
     exact evalRval_shrBorrow_nested_sound (isRes := Bool.true) hres hlook hvalid hloan hupd
-      hall huniq hshr_bor henv hq_env hL_ext_dom hno_kp
+      hall huniq hshr_bor henv hq_env hL_ext_dom
   | op h =>
     exact evalRval_ops_nested_sound (.op h) (fun p => ⟨(fun h => by cases h), (fun h => by cases h)⟩)
       hall huniq hclean hshr_bor hwf henv hq_bor hL_ext_dom
@@ -4617,29 +4604,22 @@ private theorem state_abs_map_id_projs_update_nl {Ω Ω' : LLBCSharp.State} {h :
         rw [hm] at hupd; cases p <;> try cases hupd
         exact ih hupd
 
-private theorem pw_copyVal_proj_props_nl {m : LLBCSharp.SymMode} {Ω : LLBCSharp.State} {v v' : LLBCSharp.Val}
+private theorem pw_copyVal_proj_props_nl {m : LLBCSharp.SymMode} {v v' : LLBCSharp.Val}
     (hc : LLBCSharp.CopyVal m Ω v v') :
     (∀ σ, σ ∉ valAllSymBs v') ∧
-    (∀ σ τ, valContainsAnySymWithTy v' σ τ = Bool.true →
-      ∀ A ∈ Ω.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs) ∧
     (∀ σ τ, valContainsSymBWithTy v' σ τ = Bool.false) := by
   induction hc with
-  | scalar _ => exact ⟨(fun σ h => by simp [valAllSymBs] at h), (fun σ τ h => by cases h), (fun _ _ => rfl)⟩
-  | rawPtr _ _ _ => exact ⟨(fun σ h => by simp [valAllSymBs] at h), (fun σ τ h => by cases h), (fun _ _ => rfl)⟩
-  | sharedBorrow _ _ => exact ⟨(fun σ h => by simp [valAllSymBs] at h), (fun σ τ h => by cases h), (fun _ _ => rfl)⟩
+  | scalar _ => exact ⟨(fun σ h => by simp [valAllSymBs] at h), (fun _ _ => rfl)⟩
+  | rawPtr _ _ _ => exact ⟨(fun σ h => by simp [valAllSymBs] at h), (fun _ _ => rfl)⟩
+  | sharedBorrow _ _ => exact ⟨(fun σ h => by simp [valAllSymBs] at h), (fun _ _ => rfl)⟩
   | sharedLoan _ ih | sumLeft _ ih | sumRight _ ih => exact ih
   | pair _ _ _ ih₀ ih₁ =>
-    refine ⟨fun σ h => ?_, fun σ τ h => ?_, fun σ τ => ?_⟩
+    refine ⟨fun σ h => ?_, fun σ τ => ?_⟩
     · simp only [valAllSymBs, List.mem_append] at h
       exact h.elim (fun h0 => ih₀.1 σ h0) (fun h1 => ih₁.1 σ h1)
-    · simp only [valContainsAnySymWithTy, Bool.or_eq_true] at h
-      exact h.elim (fun h0 => ih₀.2.1 σ τ h0) (fun h1 => ih₁.2.1 σ τ h1)
-    · simp [valContainsSymBWithTy, ih₀.2.2 σ τ, ih₁.2.2 σ τ]
-  | sym _ hfr _ =>
-    refine ⟨fun σ h => by simp [valAllSymBs] at h, fun σ τ h A hA ℓ τ' hkp => ?_, fun _ _ => rfl⟩
-    simp only [valContainsAnySymWithTy, Bool.and_eq_true, beq_iff_eq] at h
-    rcases h with ⟨rfl, _⟩
-    exact hfr (.inr ⟨A, hA, by simp [LLBCSharp.RegionAbs.containsSym, LLBCSharp.RegionAbs.containsProjsSym]; exact .inr ⟨.keyPres ℓ _ τ', hkp, rfl⟩⟩)
+    · simp [valContainsSymBWithTy, ih₀.2 σ τ, ih₁.2 σ τ]
+  | sym _ _ _ =>
+    exact ⟨fun σ h => by simp [valAllSymBs] at h, fun _ _ => rfl⟩
 
 private theorem allUniqueAbs_of_abs_eq_nl {Ω₁ Ω₂ : LLBCSharp.State}
     (h : Ω₂.abs = Ω₁.abs) (hall : Ω₁.AllUniqueAbs) : Ω₂.AllUniqueAbs := by
@@ -4663,54 +4643,32 @@ private theorem pw_evalOp_proj_props_nl {m : LLBCSharp.SymMode} {Ω Ω' : LLBCSh
     (hev : LLBCSharp.EvalOp m Ω op v Ω') :
     Ω'.abs = Ω.abs ∧
     (∀ σ, (σ ∈ stateValSymBs Ω' → σ ∈ stateValSymBs Ω) ∧ (σ ∈ valAllSymBs v → σ ∈ stateValSymBs Ω)) ∧
-    (∀ σ τ, (stateContainsAnySymWithTy Ω' σ τ →
-        stateContainsAnySymWithTy Ω σ τ ∨
-          ∀ A ∈ Ω.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs) ∧
-      (valContainsAnySymWithTy v σ τ = Bool.true →
-        stateContainsAnySymWithTy Ω σ τ ∨
-          ∀ A ∈ Ω.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs)) ∧
     (∀ σ τ, (stateContainsSymBWithTy Ω' σ τ ∨ valContainsSymBWithTy v σ τ = Bool.true) ↔
       stateContainsSymBWithTy Ω σ τ) := by
   induction hev with
   | const _ =>
     exact ⟨rfl, fun _ => ⟨id, fun h => by simp [valAllSymBs] at h⟩,
-      fun _ _ => ⟨Or.inl, fun h => by cases h⟩, fun _ _ => by simp [valContainsSymBWithTy]⟩
+      fun _ _ => by simp [valContainsSymBWithTy]⟩
   | copy _ hcopy =>
-    obtain ⟨h1, h2, h3⟩ := pw_copyVal_proj_props_nl hcopy
+    obtain ⟨h1, h3⟩ := pw_copyVal_proj_props_nl (Ω := _) hcopy
     exact ⟨rfl, fun σ => ⟨id, fun hm => False.elim (h1 σ hm)⟩,
-      fun _ _ => ⟨Or.inl, fun ht => .inr (h2 _ _ ht)⟩,
       fun σ τ => by simp [h3 σ τ]⟩
   | @move _ _ p h u hr hl _ hu _ =>
     have hna := ResolvePlace.insideAbs_false_of_ne_imm hr (by decide)
     have habs := State.abs_of_update_insideAbs_false hu hna
     refine ⟨habs, fun σ => ⟨fun hm => ?_, fun hm => mem_stateValSymBs_of_lookup hl (mem_valAllSymBs_iff.mp hm)⟩,
-      fun σ τ => ⟨fun hm => ?_, fun ht => .inl (stateContainsAnySymWithTy_of_lookup hl ht)⟩,
       fun σ τ => ?_⟩
     · rcases mem_stateValSymBs_of_update hall hu hm with h₀ | hb
       · exact h₀
       · simp [valAllSymBs] at hb
-    · rcases stateContainsAnySymWithTy_of_update hall hu hm with h₀ | ht
-      · exact .inl h₀
-      · simp [valContainsAnySymWithTy] at ht
     · simpa [valContainsSymBWithTy] using (pw_stateUpdate_symBWithTy_iff_nl hl hu hna σ τ)
   | sumLeft _ ih | sumRight _ ih => exact ih hall
   | pair h₀ h₁ _ ih₀ ih₁ =>
-    obtain ⟨habs₀, hsb₀, hany₀, hiff₀⟩ := ih₀ hall
-    obtain ⟨habs₁, hsb₁, hany₁, hiff₁⟩ := ih₁ (allUniqueAbs_of_abs_eq_nl habs₀ hall)
+    obtain ⟨habs₀, hsb₀, hiff₀⟩ := ih₀ hall
+    obtain ⟨habs₁, hsb₁, hiff₁⟩ := ih₁ (allUniqueAbs_of_abs_eq_nl habs₀ hall)
     refine ⟨habs₁.trans habs₀, fun σ => ⟨fun hm => (hsb₀ σ).1 ((hsb₁ σ).1 hm), fun hm => by
         simp only [valAllSymBs, List.mem_append] at hm
         exact hm.elim (hsb₀ σ).2 fun h1 => (hsb₀ σ).1 ((hsb₁ σ).2 h1)⟩,
-      fun σ τ => ⟨fun hm => by
-        rcases (hany₁ σ τ).1 hm with h₁' | hkp
-        · exact (hany₀ σ τ).1 h₁'
-        · exact .inr (habs₀ ▸ hkp),
-        fun ht => by
-        simp only [valContainsAnySymWithTy, Bool.or_eq_true] at ht
-        rcases ht with ht₀ | ht₁
-        · exact (hany₀ σ τ).2 ht₀
-        · rcases (hany₁ σ τ).2 ht₁ with h₁' | hkp
-          · exact (hany₀ σ τ).1 h₁'
-          · exact .inr (habs₀ ▸ hkp)⟩,
       fun σ τ => by
         simp only [valContainsSymBWithTy, Bool.or_eq_true]
         have h0 := hiff₀ σ τ; have h1 := hiff₁ σ τ
@@ -4809,11 +4767,8 @@ private theorem pw_stateProjWF_abs_nodup_of_update_loanShr_nl {Ω Ω' : LLBCShar
     (∀ A' ∈ Ω'.abs, A'.inSlotData.Nodup) ∧
     (∀ A' ∈ Ω'.abs, A'.outSlotData.Nodup) ∧
     (∀ σ, σ ∈ stateValSymBs Ω' → σ ∈ stateValSymBs Ω) ∧
-    (∀ σ τ, stateContainsAnySymWithTy Ω' σ τ → stateContainsAnySymWithTy Ω σ τ) ∧
     (∀ σ τ, stateContainsSymBWithTy Ω' σ τ ↔ stateContainsSymBWithTy Ω σ τ) := by
   have hsb_eq : ∀ σ, valContainsSymB σ v' = valContainsSymB σ u := fun σ => by
-    rcases hloan with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
-  have hany_eq : ∀ σ τ, valContainsAnySymWithTy v' σ τ = valContainsAnySymWithTy u σ τ := fun σ τ => by
     rcases hloan with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
   have hty_eq : ∀ σ τ, valContainsSymBWithTy v' σ τ = valContainsSymBWithTy u σ τ := fun σ τ => by
     rcases hloan with ⟨_, _, rfl⟩ | ⟨_, _, rfl⟩ <;> rfl
@@ -4827,10 +4782,6 @@ private theorem pw_stateProjWF_abs_nodup_of_update_loanShr_nl {Ω Ω' : LLBCShar
       rcases mem_stateValSymBs_of_update hall hu hm with h₀ | hv'
       · exact h₀
       · exact mem_stateValSymBs_of_lookup hl (hsb_eq σ ▸ mem_valAllSymBs_iff.mp hv'),
-    fun σ τ hm => by
-      rcases stateContainsAnySymWithTy_of_update hall hu hm with h₀ | hv'
-      · exact h₀
-      · exact stateContainsAnySymWithTy_of_lookup hl (hany_eq σ τ ▸ hv'),
     fun σ τ => ⟨fun hc => ?_, stateContainsSymBWithTy_update_loanShr_mpr_nl hall hl hloan hu σ τ⟩⟩
   rcases stateContainsSymBWithTy_of_update hall hu hc with h₀ | hv'
   · exact h₀
@@ -4843,97 +4794,67 @@ private theorem pw_evalRval_proj_props_nl {m : LLBCSharp.SymMode} {Ω Ω' : LLBC
     (∀ A' ∈ Ω'.abs, A'.inSlotData.Nodup) ∧
     (∀ A' ∈ Ω'.abs, A'.outSlotData.Nodup) ∧
     (∀ σ, (σ ∈ stateValSymBs Ω' → σ ∈ stateValSymBs Ω) ∧ (σ ∈ valAllSymBs v → σ ∈ stateValSymBs Ω)) ∧
-    (∀ σ τ, (stateContainsAnySymWithTy Ω' σ τ →
-        stateContainsAnySymWithTy Ω σ τ ∨
-          ∀ A ∈ Ω.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs) ∧
-      (valContainsAnySymWithTy v σ τ = Bool.true →
-        stateContainsAnySymWithTy Ω σ τ ∨
-          ∀ A ∈ Ω.abs, ∀ ℓ τ', AbsProj.keyPres ℓ σ τ' ∉ A.projs)) ∧
     (∀ σ τ, (stateContainsSymBWithTy Ω' σ τ ∨ valContainsSymBWithTy v σ τ = Bool.true) ↔
       stateContainsSymBWithTy Ω σ τ) := by
   cases hrv with
   | op hev =>
-    obtain ⟨habs, hsb, hany, hiff⟩ := pw_evalOp_proj_props_nl hall hev
+    obtain ⟨habs, hsb, hiff⟩ := pw_evalOp_proj_props_nl hall hev
     exact ⟨by rw [habs], fun A hA => hproj.inSlotNodup A (habs ▸ hA),
-      fun A hA => hproj.outSlotNodup A (habs ▸ hA), hsb, hany, hiff⟩
+      fun A hA => hproj.outSlotNodup A (habs ▸ hA), hsb, hiff⟩
   | mutBorrow hr hl _ _ hu _ _ =>
     have hnotAbs := ResolvePlace.insideAbs_false_of_ne_imm hr (by decide)
     have habs : Ω'.abs = Ω.abs := State.abs_of_update_insideAbs_false hu hnotAbs
     refine ⟨by rw [habs], fun A hA => hproj.inSlotNodup A (habs ▸ hA),
       fun A hA => hproj.outSlotNodup A (habs ▸ hA),
       fun σ => ⟨fun hm => ?_, fun hm => mem_stateValSymBs_of_lookup hl (mem_valAllSymBs_iff.mp hm)⟩,
-      fun σ τ => ⟨fun hm => ?_, fun ht => .inl (stateContainsAnySymWithTy_of_lookup hl ht)⟩,
       fun σ τ => ?_⟩
     · rcases mem_stateValSymBs_of_update hall hu hm with h₀ | hb
       · exact h₀
       · simp [valAllSymBs] at hb
-    · rcases stateContainsAnySymWithTy_of_update hall hu hm with h₀ | ht
-      · exact .inl h₀
-      · simp [valContainsAnySymWithTy] at ht
     · simpa [valContainsSymBWithTy] using (pw_stateUpdate_symBWithTy_iff_nl hl hu hnotAbs σ τ)
   | sharedBorrow _ hl _ hloan hu _ =>
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := pw_stateProjWF_abs_nodup_of_update_loanShr_nl hall hproj hl hloan hu
+    obtain ⟨h1, h2, h3, h4, h6⟩ := pw_stateProjWF_abs_nodup_of_update_loanShr_nl hall hproj hl hloan hu
     exact ⟨h1, h2, h3, fun σ => ⟨h4 σ, fun hm => by simp [valAllSymBs] at hm⟩,
-      fun σ τ => ⟨fun hm => .inl (h5 σ τ hm), fun ht => by cases ht⟩,
       fun σ τ => by simpa [valContainsSymBWithTy] using h6 σ τ⟩
   | reservedBorrow _ hl _ hloan hu =>
-    obtain ⟨h1, h2, h3, h4, h5, h6⟩ := pw_stateProjWF_abs_nodup_of_update_loanShr_nl hall hproj hl hloan hu
+    obtain ⟨h1, h2, h3, h4, h6⟩ := pw_stateProjWF_abs_nodup_of_update_loanShr_nl hall hproj hl hloan hu
     exact ⟨h1, h2, h3, fun σ => ⟨h4 σ, fun hm => by simp [valAllSymBs] at hm⟩,
-      fun σ τ => ⟨fun hm => .inl (h5 σ τ hm), fun ht => by cases ht⟩,
       fun σ τ => by simpa [valContainsSymBWithTy] using h6 σ τ⟩
   | unOpNeg hev | unOpNot hev =>
-    obtain ⟨habs, hsb, hany, hiff⟩ := pw_evalOp_proj_props_nl hall hev
+    obtain ⟨habs, hsb, hiff⟩ := pw_evalOp_proj_props_nl hall hev
     refine ⟨by rw [habs], fun A hA => hproj.inSlotNodup A (habs ▸ hA),
       fun A hA => hproj.outSlotNodup A (habs ▸ hA),
       fun σ => ⟨(hsb σ).1, fun hm => by simp [valAllSymBs] at hm⟩,
-      fun σ τ => ⟨(hany σ τ).1, fun ht => by cases ht⟩,
       fun σ τ => by simpa [valContainsSymBWithTy] using hiff σ τ⟩
-  | unOpNegSym _ hev hfr | unOpNotSym _ hev hfr =>
-    obtain ⟨habs, hsb, hany, hiff⟩ := pw_evalOp_proj_props_nl hall hev
+  | unOpNegSym _ hev _ | unOpNotSym _ hev _ =>
+    obtain ⟨habs, hsb, hiff⟩ := pw_evalOp_proj_props_nl hall hev
     refine ⟨by rw [habs], fun A hA => hproj.inSlotNodup A (habs ▸ hA),
       fun A hA => hproj.outSlotNodup A (habs ▸ hA),
       fun σ => ⟨(hsb σ).1, fun hm => by simp [valAllSymBs] at hm⟩,
-      fun σ τ => ⟨(hany σ τ).1, fun ht => .inr fun A hA ℓ τ' hkp => ?_⟩,
       fun σ τ => by simpa [valContainsSymBWithTy] using hiff σ τ⟩
-    · simp only [valContainsAnySymWithTy, Bool.and_eq_true, beq_iff_eq] at ht
-      rcases ht with ⟨rfl, _⟩
-      exact hfr (.inr ⟨A, habs ▸ hA, by simp [LLBCSharp.RegionAbs.containsSym, LLBCSharp.RegionAbs.containsProjsSym]; exact .inr ⟨.keyPres ℓ _ τ', hkp, rfl⟩⟩)
   | binOpAdd hev₀ hev₁ | binOpSub hev₀ hev₁ | binOpMul hev₀ hev₁
   | binOpLe hev₀ hev₁ | binOpEq hev₀ hev₁ =>
-    obtain ⟨habs₀, hsb₀, hany₀, hiff₀⟩ := pw_evalOp_proj_props_nl hall hev₀
-    obtain ⟨habs₁, hsb₁, hany₁, hiff₁⟩ := pw_evalOp_proj_props_nl (allUniqueAbs_of_abs_eq_nl habs₀ hall) hev₁
+    obtain ⟨habs₀, hsb₀, hiff₀⟩ := pw_evalOp_proj_props_nl hall hev₀
+    obtain ⟨habs₁, hsb₁, hiff₁⟩ := pw_evalOp_proj_props_nl (allUniqueAbs_of_abs_eq_nl habs₀ hall) hev₁
     refine ⟨by rw [habs₁, habs₀], fun A hA => hproj.inSlotNodup A (habs₀ ▸ habs₁ ▸ hA),
       fun A hA => hproj.outSlotNodup A (habs₀ ▸ habs₁ ▸ hA),
       fun σ => ⟨fun hm => (hsb₀ σ).1 ((hsb₁ σ).1 hm), fun hm => by simp [valAllSymBs] at hm⟩,
-      fun σ τ => ⟨fun hm => by
-        rcases (hany₁ σ τ).1 hm with h₁' | hkp
-        · exact (hany₀ σ τ).1 h₁'
-        · exact .inr (habs₀ ▸ hkp),
-        fun ht => by cases ht⟩,
       fun σ τ => by
         have h0 := hiff₀ σ τ; have h1 := hiff₁ σ τ
         simp only [valContainsSymBWithTy, Bool.false_eq_true, _root_.or_false] at h0 h1 ⊢
         exact h1.trans h0⟩
-  | binOpArithSym _ _ hev₀ hev₁ hv₀ hv₁ _ hfr | binOpCmpSym _ _ hev₀ hev₁ hv₀ hv₁ _ hfr =>
-    obtain ⟨habs₀, hsb₀, hany₀, hiff₀⟩ := pw_evalOp_proj_props_nl hall hev₀
-    obtain ⟨habs₁, hsb₁, hany₁, hiff₁⟩ := pw_evalOp_proj_props_nl (allUniqueAbs_of_abs_eq_nl habs₀ hall) hev₁
+  | binOpArithSym _ _ hev₀ hev₁ hv₀ hv₁ _ _ | binOpCmpSym _ _ hev₀ hev₁ hv₀ hv₁ _ _ =>
+    obtain ⟨habs₀, hsb₀, hiff₀⟩ := pw_evalOp_proj_props_nl hall hev₀
+    obtain ⟨habs₁, hsb₁, hiff₁⟩ := pw_evalOp_proj_props_nl (allUniqueAbs_of_abs_eq_nl habs₀ hall) hev₁
     refine ⟨by rw [habs₁, habs₀], fun A hA => hproj.inSlotNodup A (habs₀ ▸ habs₁ ▸ hA),
       fun A hA => hproj.outSlotNodup A (habs₀ ▸ habs₁ ▸ hA),
       fun σ => ⟨fun hm => (hsb₀ σ).1 ((hsb₁ σ).1 hm), fun hm => by simp [valAllSymBs] at hm⟩,
-      fun σ τ => ⟨fun hm => by
-        rcases (hany₁ σ τ).1 hm with h₁' | hkp
-        · exact (hany₀ σ τ).1 h₁'
-        · exact .inr (habs₀ ▸ hkp),
-        fun ht => .inr fun A hA ℓ τ' hkp => ?_⟩,
       fun σ τ => by
         have h0 := hiff₀ σ τ; have h1 := hiff₁ σ τ
         rw [pw_valContainsSymBWithTy_eq_false_of_isIntOrSymInt_nl hv₀] at h0
         rw [pw_valContainsSymBWithTy_eq_false_of_isIntOrSymInt_nl hv₁] at h1
         simp only [valContainsSymBWithTy, Bool.false_eq_true, _root_.or_false] at h0 h1 ⊢
         exact h1.trans h0⟩
-    · simp only [valContainsAnySymWithTy, Bool.and_eq_true, beq_iff_eq] at ht
-      rcases ht with ⟨rfl, _⟩
-      exact hfr (.inr ⟨A, by rw [habs₁, habs₀]; exact hA, by simp [LLBCSharp.RegionAbs.containsSym, LLBCSharp.RegionAbs.containsProjsSym]; exact .inr ⟨.keyPres ℓ _ τ', hkp, rfl⟩⟩)
 
 private theorem pw_stateProjWF_of_assign_nl {m : LLBCSharp.SymMode} {Ω Ω' Ω'' : LLBCSharp.State}
     {rv : LLBCSharp.Rval} {p : LLBCSharp.Place} {h : LLBCSharp.Hole}
@@ -4946,10 +4867,10 @@ private theorem pw_stateProjWF_of_assign_nl {m : LLBCSharp.SymMode} {Ω Ω' Ω''
   have hnotAbs := ResolvePlace.insideAbs_false_of_ne_imm hres (by decide)
   have habs_eq : (Ω''.set (.unnamed u) v_p).abs = Ω'.abs := by
     rw [LLBCSharp.State.set_abs, State.abs_of_update_insideAbs_false hupd hnotAbs]
-  obtain ⟨hmap, hin_nd, hout_nd, hsb_rv, hany_rv, hiff_rv⟩ := pw_evalRval_proj_props_nl hall hproj hrv
+  obtain ⟨hmap, hin_nd, hout_nd, hsb_rv, hiff_rv⟩ := pw_evalRval_proj_props_nl hall hproj hrv
   have hall' : Ω'.AllUniqueAbs := allUniqueAbs_of_abs_map_id_projs_nl hmap hall
   refine StateProjWF.of_projs_preserved hproj (by rw [habs_eq]; exact hmap)
-    (fun A hA => hin_nd A (habs_eq ▸ hA)) (fun A hA => hout_nd A (habs_eq ▸ hA)) ?_ ?_ ?_
+    (fun A hA => hin_nd A (habs_eq ▸ hA)) (fun A hA => hout_nd A (habs_eq ▸ hA)) ?_ ?_
   · intro σ hm
     rcases mem_stateValSymBs_iff.mp hm with ⟨id', u', hg, hc⟩ | ⟨A, hA, u', hu, hc⟩
     · by_cases heq : id' = .unnamed u
@@ -4965,18 +4886,6 @@ private theorem pw_stateProjWF_of_assign_nl {m : LLBCSharp.SymMode} {Ω Ω' Ω''
       rcases mem_stateValSymBs_of_update hall' hupd hgm with h₀ | hv
       · exact (hsb_rv σ).1 h₀
       · exact (hsb_rv σ).2 hv
-  · intro σ τ hc
-    have hcm : stateContainsAnySymWithTy Ω'' σ τ ∨ valContainsAnySymWithTy v_p σ τ = Bool.true := by
-      rcases hc with ⟨id', u', hg, hct⟩ | ⟨A, hA, u', hu, hct⟩
-      · by_cases heq : id' = .unnamed u
-        · subst heq; rw [LLBCSharp.State.set_self] at hg; cases hg; exact .inr hct
-        · exact .inl (.inl ⟨id', u', by simpa [LLBCSharp.State.set_ne _ _ heq] using hg, hct⟩)
-      · exact .inl (.inr ⟨A, by simpa [LLBCSharp.State.set_abs] using hA, u', hu, hct⟩)
-    rcases hcm with h'' | hvp
-    · rcases stateContainsAnySymWithTy_of_update hall' hupd h'' with h' | hv
-      · exact (hany_rv σ τ).1 h'
-      · exact (hany_rv σ τ).2 hv
-    · exact (hany_rv σ τ).1 (stateContainsAnySymWithTy_of_lookup hlook hvp)
   · intro σ τ
     have hset_iff : stateContainsSymBWithTy (Ω''.set (.unnamed u) v_p) σ τ ↔
         (stateContainsSymBWithTy Ω'' σ τ ∨ valContainsSymBWithTy v_p σ τ = Bool.true) := by
@@ -5308,8 +5217,7 @@ theorem evalAssignNestedSoundProp_holds {CtxWF : NestedResCtx GF → Prop} :
       iintro Hint HΦ'
       iapply (evalRval_nested_sound hrv_env hwf.wf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
         hwf.sharedLoansBorrowsHaveLoan hrho henv hq_bor
-        (fun id w ℓ' hid hc => Or.inr (hwf.envBorrowsHaveLoan id w ℓ' hid hc)) hL_ext_dom0
-        hwf.projWF.noKeyPresInValSymBs) $$ Hint HΦ')) $$ Hown
+        (fun id w ℓ' hid hc => Or.inr (hwf.envBorrowsHaveLoan id w ℓ' hid hc)) hL_ext_dom0) $$ Hint HΦ')) $$ Hown
   iintro %L' %S' %S_sym' %uMap' %fracsEnv' %loanFracsEnv' %fracsAbsReq' %fracsAbsOut' %f_pool' %ls_pool' %ρ_final
     ⟨%_, _, %heq_wp, %hS_sym_fin, %habs_projs_eq, %habs_nv_fin⟩ Hown'
   have hpin' : ExtSymCtxPin S_sym_ext S_sym' (Ω''.set (.unnamed u) v_p) := by

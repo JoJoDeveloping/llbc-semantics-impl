@@ -1178,7 +1178,6 @@ private theorem absProjShrOutputs_append' {S_sym : SymCtx} (ps₀ ps₁ : List A
     · exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
     · exact ih
     · exact ih
-    · exact ih
 
 theorem absProjShrOutputs_pipeProjs_emp_of_noShrPipeSymB
     {R : List RegionVar} {S_sym : SymCtx} {v : Val} {τ : Ty} {v_tpl : LLBC.Val} {dv_v : DataVal}
@@ -2100,7 +2099,7 @@ private theorem filterMap_projBorrows_filter_nonPending :
       have hnp : (!AbsProj.isPending (.projBorrows σ τ R)) = Bool.true := rfl
       simp only [List.filter_cons, hnp, ↓reduceIte, List.filterMap_cons, AbsProj.projBorrowsSlotData?]
       cases giveBackDataTy? R τ <;> simp [ih]
-    | projLoans _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ =>
       simp only [List.filter_cons, AbsProj.isPending, AbsProj.isPendingProjLoans,
         AbsProj.isPendingProjBorrows, Bool.or_self, Bool.not_false, ↓reduceIte,
         List.filterMap_cons, AbsProj.projBorrowsSlotData?]
@@ -2244,10 +2243,6 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
             p.containsLoan ℓ' = Bool.true)))
     (hsplitOK : SplitPendingArgOK R_reg v_gb τ_in = Bool.true)
     (hnoShrPipe : noShrPipeSymB R_reg v_gb = Bool.true)
-    (hnoKP_pipe : A_pipe.projs.all (fun p =>
-      match p with
-      | .keyPres ℓ_b _ _ => v_gb.countBorrowMut ℓ_b == 0
-      | _ => Bool.true) = Bool.true)
     (hwaitsPipe : (match h_loan.root with | .abs absId _ => A_pipe.waitsOn.contains absId | _ => Bool.true) = Bool.true)
     (hnoDupPipeProj : ∀ σ τ R, AbsProj.projBorrows σ τ R ∈ (splitPendingByTy R_reg v_gb τ_in).2.2 →
       (SlotKey.symProj σ R) ∉ A_pipe.projBorrowsData.map Prod.fst)
@@ -2331,7 +2326,7 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
   have hreorg_core : ReorgITreeM (E := Eff) (R := PUnit) .llbcSharp Ω Ω_out (fun _ => .panic)
       (applyReorgSplitPendingMutITree Ω h_loan h_borrow pipeId ℓ τ_in R_reg pre_p suf_p (fun _ => .panic)) :=
     .splitPendingMutBorrow hloan hia_loan hbor hnotInBor hnotInAbs hborTy
-      hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hnoKP_pipe hwaitsPipe
+      hvalid hupd₁ hupd₂ hpipe hpending huniqLoan huniqPipe hsplitOK hnoOtherPend hnoShrPipe hwaitsPipe
   obtain ⟨_, hls_out, hclean_out⟩ := ReorgITreeM.preserves_loanShr hreorg_core hwf.allUniqueAbs hwf.uniqueLoanShr hwf.loanShrClean
   have hebl_out := hreorg_core.preserves_envBorrowsHaveLoan hwf.envBorrowsHaveLoan
   have hpp_out := ReorgITreeM.splitPendingMutBorrow_preserves_pendingProjWF (E := Eff) (R := PUnit) (_k := fun _ => .panic)
@@ -2433,19 +2428,6 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
       simp only [List.filterMap_append, List.filterMap_cons, AbsProj.projLoansSlotData?,
         AbsProj.pendingProjLoansSlotData?, List.filterMap_nil, List.append_nil, hp_pl, hp_ppl]
       exact ⟨trivial, trivial⟩
-  have hkp_in : ∀ {A₁ B₀ : RegionAbs} {ℓ' : Loan} {σ' : SymId} {τ' : Ty},
-      (A₁.projs = B₀.projs ∨
-        (B₀ = A_pipe ∧ A₁.projs = pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2 ∧ A₁.absId = pipeId)) →
-      AbsProj.keyPres ℓ' σ' τ' ∈ A₁.projs → AbsProj.keyPres ℓ' σ' τ' ∈ B₀.projs := by
-    intro A₁ B₀ ℓ' σ' τ' hpr hkp
-    rcases hpr with heq | ⟨rfl, hpreq, _⟩
-    · exact heq ▸ hkp
-    · rw [hpreq, List.mem_append] at hkp
-      rcases hkp with h1 | h2
-      · rw [hpending]; rcases List.mem_append.mp h1 with h1 | h1
-        · exact List.mem_append.mpr (.inl (List.mem_append.mpr (.inl h1)))
-        · exact List.mem_append.mpr (.inr h1)
-      · rcases hpipeP _ h2 with ⟨_, _, hEq, _⟩ | ⟨_, _, hEq, _⟩ <;> cases hEq
   refine {
     allUniqueAbs := hall_out
     uniqueSym := huniqSym'
@@ -2568,73 +2550,6 @@ theorem nestedReorgWF_preserves_splitPendingMutBorrow
       obtain ⟨p, _, hp⟩ := hb
       cases p <;> simp only [AbsProj.projBorrowsSlotData?, Option.map_eq_some_iff] at hp <;> try contradiction
       obtain ⟨_, _, hp⟩ := hp; rw [← hp] at h1; cases (Prod.mk.inj h1).1
-    keyPresUnique := fun A₁ hA₁ ℓ₁ σ τ₁ hkp₁ B₁ hB₁ ℓ₂ τ₂ hkp₂ => by
-      obtain ⟨A₀, hA₀, _, _, hprA⟩ := hAbs_cases A₁ hA₁
-      obtain ⟨B₀, hB₀, _, _, hprB⟩ := hAbs_cases B₁ hB₁
-      exact hwf.keyPresUnique A₀ hA₀ ℓ₁ σ τ₁ (hkp_in hprA hkp₁) B₀ hB₀ ℓ₂ τ₂ (hkp_in hprB hkp₂)
-    keyPresUniqueAbs := fun A₁ hA₁ ℓ₁ σ τ₁ hkp₁ B₁ hB₁ ℓ₂ τ₂ hkp₂ => by
-      obtain ⟨A₀, hA₀, hidA, _, hprA⟩ := hAbs_cases A₁ hA₁
-      obtain ⟨B₀, hB₀, hidB, _, hprB⟩ := hAbs_cases B₁ hB₁
-      exact hidA.trans ((hwf.keyPresUniqueAbs A₀ hA₀ ℓ₁ σ τ₁ (hkp_in hprA hkp₁) B₀ hB₀ ℓ₂ τ₂ (hkp_in hprB hkp₂)).trans hidB.symm)
-    keyPresUniqueLoan := fun A₁ hA₁ ℓ₁ σ τ₁ hkp₁ ℓ₂ τ₂ hkp₂ => by
-      obtain ⟨A₀, hA₀, _, _, hprA⟩ := hAbs_cases A₁ hA₁
-      exact hwf.keyPresUniqueLoan A₀ hA₀ ℓ₁ σ τ₁ (hkp_in hprA hkp₁) ℓ₂ τ₂ (hkp_in hprA hkp₂)
-    noKeyPresInValSyms := fun A₁ hA₁ ℓ' σ τ' hkp hc => by
-      obtain ⟨A₀, hA₀, _, _, hprA⟩ := hAbs_cases A₁ hA₁
-      exact hwf.noKeyPresInValSyms A₀ hA₀ ℓ' σ τ' (hkp_in hprA hkp) (hcontains_vals_sym σ hc)
-    keyPresHasMoreProjLoans := fun A₁ hA₁ ℓ' σ τ' hkp => by
-      obtain ⟨A₀, hA₀, _, _, hprA⟩ := hAbs_cases A₁ hA₁
-      have hkp₀ := hkp_in hprA hkp
-      have hnot_v : ¬ Ω.containsValsSym σ := hwf.noKeyPresInValSyms A₀ hA₀ ℓ' σ τ' hkp₀
-      have hno_pp : ∀ p ∈ (splitPendingByTy R_reg v_gb τ_in).2.2, p.isProjBorrows = Bool.true → p.symId ≠ σ := fun p hp hpb heq => by
-        rcases hpipeP p hp with ⟨σ', τ_s, rfl, hc⟩ | ⟨_, _, rfl, _⟩
-        · have hσ : σ' = σ := heq
-          have hv_sym : v_gb.containsSym σ = Bool.true :=
-            valContainsSym_of_nestedValContainsSymWithTy (hσ ▸ hc hsplitOK)
-          have hrb_sym : v_rb.containsSym σ = Bool.true :=
-            valContainsSym_lookup_imp hvl_b hv_sym
-          exact hnot_v (.inl ⟨id_b, v_rb, hget_b, hrb_sym⟩)
-        · simp [AbsProj.isProjBorrows] at hpb
-      have hmore := hwf.keyPresHasMoreProjLoans A₀ hA₀ ℓ' σ τ' hkp₀
-      have hcnt_eq : ∀ (f : AbsProj → Bool), (∀ p ∈ (splitPendingByTy R_reg v_gb τ_in).2.2, f p = Bool.false) →
-          f (.pendingProjBorrows ℓ τ_in R_reg) = Bool.false →
-          (Ω_out.abs.map fun B => B.projs.countP f).sum = (Ω.abs.map fun B => B.projs.countP f).sum := by
-        intro f hf_pp hf_pend
-        have hp_zero : ∀ xs : List AbsProj, (∀ p ∈ xs, f p = Bool.false) → xs.countP f = 0 := fun xs hxs => by
-          induction xs with
-          | nil => rfl
-          | cons x xs ih => simp [hxs x (.head _), ih fun y hy => hxs y (.tail _ hy)]
-        have hstep1 : ((Ω₂.abs.map fun B => B.projs.countP f).sum) = (Ω.abs.map fun B => B.projs.countP f).sum := by
-          rw [hΩ₂, hΩ₁]; dsimp only [State.updateAbsVals, State.set]
-          rw [List.map_map]; congr 1; exact List.map_congr_left fun B _ => by simp only [Function.comp_def]; split <;> rfl
-        let vals' := A_pipe.vals ++ (splitPendingByTy R_reg v_gb τ_in).2.1
-        let projs' := pre_p ++ suf_p ++ (splitPendingByTy R_reg v_gb τ_in).2.2
-        have hstep2 : ∀ xs : List RegionAbs, (∀ B ∈ xs, (B.absId == pipeId) = Bool.true → B = A_pipe) →
-            ((xs.map fun B => if (B.absId == pipeId) = Bool.true then { B with vals := vals', projs := projs' } else B).map fun B => B.projs.countP f).sum =
-            (xs.map fun B => B.projs.countP f).sum := by
-          intro xs hxs; induction xs with
-          | nil => rfl
-          | cons X xs ih =>
-            simp only [List.map_cons, List.sum_cons]
-            rw [ih fun Y hY => hxs Y (.tail _ hY)]
-            congr 1
-            by_cases hX : (X.absId == pipeId) = Bool.true
-            · have hX_eq := hxs X (.head _) hX
-              subst hX_eq; simp only [hX, ↓reduceIte]
-              dsimp only [projs']; rw [hpending]
-              simp only [List.countP_append, List.countP_cons, hf_pend, hp_zero _ hf_pp]; simp
-            · simp [hX]
-        dsimp only [Ω_out, State.updateAbs]
-        rw [hstep2 Ω₂.abs (fun B hB hBeq => abs_eq_of_nodup hall₂ hB hAp_mem ((beq_iff_eq.mp hBeq).trans hAp_id.symm)), hstep1]
-      have hf_l : (fun q : AbsProj => q.isProjLoans && (q.symId == σ)) (.pendingProjBorrows ℓ τ_in R_reg) = Bool.false := rfl
-      have hf_b : (fun q : AbsProj => q.isProjBorrows && (q.symId == σ)) (.pendingProjBorrows ℓ τ_in R_reg) = Bool.false := rfl
-      have hpp_l : ∀ p ∈ (splitPendingByTy R_reg v_gb τ_in).2.2, (p.isProjLoans && (p.symId == σ)) = Bool.false := fun p hp => by
-        rcases hpipeP p hp with ⟨_, _, rfl, _⟩ | ⟨_, _, rfl, _⟩ <;> rfl
-      have hpp_b : ∀ p ∈ (splitPendingByTy R_reg v_gb τ_in).2.2, (p.isProjBorrows && (p.symId == σ)) = Bool.false := fun p hp => by
-        by_cases hpb : p.isProjBorrows = Bool.true
-        · simp [hpb, beq_false_of_ne (hno_pp p hp hpb)]
-        · simp [hpb]
-      rw [hcnt_eq _ hpp_b hf_b, hcnt_eq _ hpp_l hf_l]; exact hmore
     waitsIrrefl := hwo_out.irrefl
     waitsNodup := hwo_out.nodup
     waitsTargetsExist := hwo_out.targets_exist
@@ -3116,38 +3031,21 @@ private theorem splitPending_none_outputs_emp {R : List RegionVar} :
   | bot _ | borrowShr _ _ | borrowRes _ _ | loanShr _ _ | ignored _ =>
     cases τ <;> simp [SplitPendingArgOK] at hsplit
 
-theorem absMutBorrowOutputsWithKPNested_append {γt : LLBC.ThreadId}
-    {L : LLBCSharp.Loan → LLBC.Loan} {S_sym : SymCtx} {ctx : NestedResCtx GF}
-    {projs : List LLBCSharp.AbsProj} :
+theorem absMutBorrowOutputsNested_append {γt : LLBC.ThreadId}
+    {L : LLBCSharp.Loan → LLBC.Loan} {ctx : NestedResCtx GF} :
     ∀ {s₀ s₁ : List (LLBCSharp.Loan × LLBCSharp.Ty)} {h₀ h₁ : List DataVal},
       s₀.length = h₀.length →
-      absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx projs (s₀ ++ s₁) (h₀ ++ h₁) ⊣⊢
-        absMutBorrowOutputsWithKPNested γt L S_sym ctx projs s₀ h₀ ∗
-        absMutBorrowOutputsWithKPNested γt L S_sym ctx projs s₁ h₁
+      absMutBorrowOutputsNested (GF := GF) γt L ctx (s₀ ++ s₁) (h₀ ++ h₁) ⊣⊢
+        absMutBorrowOutputsNested γt L ctx s₀ h₀ ∗
+        absMutBorrowOutputsNested γt L ctx s₁ h₁
   | [], _, [], _, _ => BI.emp_sep.symm
   | [], _, _ :: _, _, h | _ :: _, _, [], _, h => by simp at h
   | (ℓ, τ) :: rest, s₁, hv :: h₀, h₁, hlen => by
-    dsimp only [List.cons_append, absMutBorrowOutputsWithKPNested]
-    have ih := absMutBorrowOutputsWithKPNested_append (γt := γt) (L := L) (S_sym := S_sym)
-      (ctx := ctx) (projs := projs) (s₀ := rest) (s₁ := s₁) (h₀ := h₀) (h₁ := h₁) (Nat.succ.inj hlen)
-    cases absProjKeyPresFor? ℓ projs with
-    | some _ => exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
-    | none => by_cases hn : isNestedMutSlot τ = Bool.true <;> simp only [hn, ↓reduceIte, Bool.false_eq_true] <;>
-        exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
-
-theorem absMutBorrowOutputsWithKPNested_congr_projs {γt : LLBC.ThreadId}
-    {L : LLBCSharp.Loan → LLBC.Loan} {S_sym : SymCtx} {ctx : NestedResCtx GF}
-    {p₀ p₁ : List AbsProj} (hkp : ∀ ℓ, absProjKeyPresFor? ℓ p₁ = absProjKeyPresFor? ℓ p₀) :
-    ∀ {s : List (Loan × Ty)} {h : List DataVal},
-      absMutBorrowOutputsWithKPNested (GF := GF) γt L S_sym ctx p₀ s h =
-        absMutBorrowOutputsWithKPNested γt L S_sym ctx p₁ s h
-  | [], [] | [], _ :: _ | _ :: _, [] => rfl
-  | (ℓ, τ) :: rest, hv :: hvs => by
-    dsimp only [absMutBorrowOutputsWithKPNested]
-    rw [hkp ℓ]
-    cases absProjKeyPresFor? ℓ p₁ with
-    | some _ => rw [absMutBorrowOutputsWithKPNested_congr_projs hkp]
-    | none => by_cases hn : isNestedMutSlot τ = Bool.true <;> simp [hn, absMutBorrowOutputsWithKPNested_congr_projs hkp]
+    dsimp only [List.cons_append, absMutBorrowOutputsNested]
+    have ih := absMutBorrowOutputsNested_append (γt := γt) (L := L)
+      (ctx := ctx) (s₀ := rest) (s₁ := s₁) (h₀ := h₀) (h₁ := h₁) (Nat.succ.inj hlen)
+    by_cases hn : isNestedMutSlot τ = Bool.true <;> simp only [hn, ↓reduceIte, Bool.false_eq_true] <;>
+      exact (BI.sep_congr_right ih).trans BI.sep_assoc.symm
 
 private theorem outerNestedLoanVals_none_eq_nil {R : List RegionVar} {S_sym : SymCtx} :
     ∀ {v : Val} {τ : Ty} {v_tpl v_full : LLBC.Val},
@@ -3619,20 +3517,18 @@ theorem outerNestedLoanPipeOutputs_congr_table {γt : LLBC.ThreadId} {R : List R
         outerNestedLoanPipeOutputs_congr_table (xs := rest) fun a b c d hm => h a b c d (.tail _ hm)]
     | bool | int | unit | rawPtr _ | unsafeCell _ | ref _ _ | adt _ | pair _ _ | sum _ _ => rfl
 
-theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : NestedResCtx GF}
-    {projs : List AbsProj} :
+theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : NestedResCtx GF} :
     ∀ {v : Val} {τ : Ty} {v_tpl v_full : LLBC.Val} {dv_v dv_pending : DataVal} {shr_full : ShrList},
       SplitPendingArgOK R v τ = Bool.true →
       SplitPendingValMatch R L S_sym v τ v_tpl dv_v →
       OuterLoansMatch R L S_sym v τ v_tpl v_full →
       shr_full = valSymShrLeaves R S_sym v τ →
-      (∀ p ∈ (splitPendingByTy R v τ).2.1.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 projs = none) →
       (∀ ℓ_b, v.countBorrowMut ℓ_b ≤ 1) →
       (∀ σ, nestedCountSym σ v ≤ 1) →
       (∀ ℓ_r, v.countLoanMut ℓ_r ≤ 1) →
       ProjResShr (GF := GF) γt R shr_full τ v_full -∗
       projResOpt γt R v_full τ dv_pending -∗
-        absMutBorrowOutputsWithKPNested γt L S_sym ctx projs
+        absMutBorrowOutputsNested γt L ctx
           ((splitPendingByTy R v τ).2.1.flatMap activeBorrowMutTys)
           ((((splitPendingByTy R v τ).2.1.flatMap Val.activeBorrowsMutData).map (fun p => (.loan p.1, p.2))).map
             (lookupSlotDataVal (pipeResolvedOutTable R dv_pending v τ))) ∗
@@ -3642,14 +3538,14 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
         absProjShrOutputs γt S_sym (splitPendingByTy R v τ).2.2 ∗
         outerNestedLoanPipeOutputs γt R (pipeResolvedOutTable R dv_pending v τ)
           (outerNestedLoanVals R v τ v_full) := by
-  intro v τ v_tpl v_full dv_v dv_pending shr_full hsplit hm ho hshr hnokp huniq_b huniq_s huniq_l
+  intro v τ v_tpl v_full dv_v dv_pending shr_full hsplit hm ho hshr huniq_b huniq_s huniq_l
   induction ho generalizing dv_v dv_pending shr_full with
   | bool _ | int _ | unit | rawPtr _ _ _ =>
-    simp [splitPendingByTy, absMutBorrowOutputsWithKPNested, absProjMutOutputs, absProjShrOutputs,
+    simp [splitPendingByTy, absMutBorrowOutputsNested, absProjMutOutputs, absProjShrOutputs,
       outerNestedLoanVals, outerNestedLoanPipeOutputs]
     iintro _ _; ipureintro; trivial
   | sym _ τ_s _ _ _ _ =>
-    simp [splitPendingByTy, absMutBorrowOutputsWithKPNested, absProjMutOutputs, absProjShrOutputs,
+    simp [splitPendingByTy, absMutBorrowOutputsNested, absProjMutOutputs, absProjShrOutputs,
       outerNestedLoanVals, outerNestedLoanPipeOutputs]
     iintro _ _; ipureintro; trivial
   | loanMut ℓ_r τ_r _ v_f _ hok _ _ =>
@@ -3660,14 +3556,14 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
       have hnv : outerNestedLoanVals R (.loanMut ℓ_r τ_r) τ_r v_f = [] := by
         cases τ_r <;> simp [Ty.hasBorrows] at hb0 <;> simp [outerNestedLoanVals]
       rw [hsp, hnv]
-      simp [absMutBorrowOutputsWithKPNested, absProjMutOutputs, absProjShrOutputs, outerNestedLoanPipeOutputs]
+      simp [absMutBorrowOutputsNested, absProjMutOutputs, absProjShrOutputs, outerNestedLoanPipeOutputs]
       iintro _ _; ipureintro; trivial
     · have hreg := refMut_containsAnyRegion_of_mem (τ' := τ') hmem
       have hgb : giveBackDataTy? R (.refMut ρ' τ') = some (eraseTyData τ') := by
         dsimp only [giveBackDataTy?]; rw [hmem]; rfl
       simp only [splitPendingByTy, hmem, hreg, Bool.and_self, ↓reduceIte,
         pipeResolvedOutTable, hgb, projResOpt, outerNestedLoanVals,
-        absMutBorrowOutputsWithKPNested, absProjMutOutputs, absProjShrOutputs,
+        absMutBorrowOutputsNested, absProjMutOutputs, absProjShrOutputs,
         outerNestedLoanPipeOutputs, List.flatMap_nil, List.map_nil, List.filterMap_cons,
         List.filterMap_nil, AbsProj.projBorrowsSlotData?,
         lookupSlotDataVal, List.findSome?_cons, beq_self_eq_true, ↓reduceIte]
@@ -3683,13 +3579,11 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
     simp only [splitPendingByTy, hmem, ↓reduceIte, pipeResolvedOutTable, projResOpt, hgb,
       outerNestedLoanVals, outerNestedLoanPipeOutputs]
     unfold ProjResMut
-    have hkp : absProjKeyPresFor? ℓ_b projs = none :=
-      hnokp (ℓ_b, (Val.ignored τ').ty) (by simp [splitPendingByTy, List.contains_iff_mem.mp hmem, activeBorrowMutTys])
     have hn : isNestedMutSlot τ' = Bool.false := by simp [isNestedMutSlot, hbt]
     simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, List.filterMap_nil, activeBorrowMutTys,
       Val.activeBorrowsMutData, List.map_cons, List.map_nil, lookupSlotDataVal, List.findSome?_cons,
-      beq_self_eq_true, ↓reduceIte, absMutBorrowOutputsWithKPNested, absProjMutOutputs, absProjShrOutputs,
-      hkp, hmem, Val.ty, hn, Bool.false_eq_true]
+      beq_self_eq_true, ↓reduceIte, absMutBorrowOutputsNested, absProjMutOutputs, absProjShrOutputs,
+      hmem, Val.ty, hn, Bool.false_eq_true]
     iintro _ ⟨%v_in_llbc, ⟨_, %hp⟩, Hmut⟩
     isplitl [Hmut]
     · isplitl [Hmut]
@@ -3704,7 +3598,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
     by_cases hcon : τ_s.containsAnyRegion R = Bool.true
     · simp only [hcon, ↓reduceIte, hS] at hshr ⊢
       subst hshr
-      simp only [List.flatMap_nil, List.map_nil, absMutBorrowOutputsWithKPNested,
+      simp only [List.flatMap_nil, List.map_nil, absMutBorrowOutputsNested,
         List.filterMap_cons, AbsProj.projBorrowsSlotData?, absProjShrOutputs, projShrAtom, hS]
       iintro Hshr Hopt
       isplitl []
@@ -3727,7 +3621,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
             · isplitl [Hshr]; iexact Hshr; ipureintro; trivial
             · ipureintro; trivial
     · simp only [hcon, Bool.false_eq_true, ↓reduceIte]
-      simp [absMutBorrowOutputsWithKPNested, absProjMutOutputs, absProjShrOutputs]
+      simp [absMutBorrowOutputsNested, absProjMutOutputs, absProjShrOutputs]
       iintro _ _; ipureintro; trivial
   | left w τ₁_v τ₀ τ₁ w_tpl w_full τ₁_llbc _ ho0 ih =>
     cases hm with
@@ -3735,8 +3629,6 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
       simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
       dsimp only [valSymShrLeaves] at hshr
       dsimp only [splitPendingByTy, pipeResolvedOutTable, outerNestedLoanVals]
-      have hkp0 : ∀ p ∈ (splitPendingByTy R w τ₀).2.1.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 projs = none :=
-        fun p hp => hnokp p (by simpa [splitPendingByTy] using hp)
       have hub0 : ∀ ℓ_b, w.countBorrowMut ℓ_b ≤ 1 := fun ℓ_b => by simpa [Val.countBorrowMut] using huniq_b ℓ_b
       have hus0 : ∀ σ, nestedCountSym σ w ≤ 1 := fun σ => by simpa [nestedCountSym] using huniq_s σ
       have hul0 : ∀ ℓ_r, w.countLoanMut ℓ_r ≤ 1 := fun ℓ_r => by simpa [Val.countLoanMut] using huniq_l ℓ_r
@@ -3748,7 +3640,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
         simp only [splitRegGBsLeft, hg0]
         iintro Hshr _
         ihave Hout :
-          (absMutBorrowOutputsWithKPNested γt L S_sym ctx projs
+          (absMutBorrowOutputsNested γt L ctx
             ((splitPendingByTy R w τ₀).2.1.flatMap activeBorrowMutTys)
             ((((splitPendingByTy R w τ₀).2.1.flatMap Val.activeBorrowsMutData).map (fun p => (.loan p.1, p.2))).map
               (lookupSlotDataVal (pipeResolvedOutTable R (.lit .unit) w τ₀))) ∗
@@ -3758,7 +3650,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
            absProjShrOutputs γt S_sym (splitPendingByTy R w τ₀).2.2 ∗
            outerNestedLoanPipeOutputs γt R (pipeResolvedOutTable R (.lit .unit) w τ₀)
              (outerNestedLoanVals R w τ₀ w_full)) $$ [Hshr]
-        · iapply (wand2_to_sep (ih hsplit.2 hm0 hshr hkp0 hub0 hus0 hul0 (dv_pending := .lit .unit)))
+        · iapply (wand2_to_sep (ih hsplit.2 hm0 hshr hub0 hus0 hul0 (dv_pending := .lit .unit)))
           isplitl [Hshr]
           · iexact Hshr
           · dsimp only [projResOpt]; rw [hg0]; ipureintro; trivial
@@ -3766,7 +3658,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
         ihave Hpm_out' : absProjMutOutputs (GF := GF) γt S_sym (splitPendingByTy R w τ₀).2.2 [] $$ [Hpm_out]
         · rw [hzero.2, List.map_nil]; iexact Hpm_out
         simp only [hzero.1, hzero.2, hnv0, List.flatMap_nil, List.map_nil,
-          absMutBorrowOutputsWithKPNested, outerNestedLoanPipeOutputs]
+          absMutBorrowOutputsNested, outerNestedLoanPipeOutputs]
         isplitl []; · ipureintro; trivial
         isplitl [Hpm_out']; · iexact Hpm_out'
         isplitl [Hshr_out]; · iexact Hshr_out
@@ -3781,7 +3673,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
         | inl dv₀ =>
           dsimp only [splitRegGBsLeft]; rw [hg0]; dsimp only
           iintro Hshr Hopt
-          iapply (wand2_to_sep (ih hsplit.2 hm0 hshr hkp0 hub0 hus0 hul0 (dv_pending := dv₀)))
+          iapply (wand2_to_sep (ih hsplit.2 hm0 hshr hub0 hus0 hul0 (dv_pending := dv₀)))
           isplitl [Hshr]
           · iexact Hshr
           · dsimp only [projResOpt]; rw [hg0]; iexact Hopt
@@ -3793,8 +3685,6 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
       simp only [SplitPendingArgOK, Bool.and_eq_true] at hsplit
       dsimp only [valSymShrLeaves] at hshr
       dsimp only [splitPendingByTy, pipeResolvedOutTable, outerNestedLoanVals]
-      have hkp1 : ∀ p ∈ (splitPendingByTy R w τ₁).2.1.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 projs = none :=
-        fun p hp => hnokp p (by simpa [splitPendingByTy] using hp)
       have hub1 : ∀ ℓ_b, w.countBorrowMut ℓ_b ≤ 1 := fun ℓ_b => by simpa [Val.countBorrowMut] using huniq_b ℓ_b
       have hus1 : ∀ σ, nestedCountSym σ w ≤ 1 := fun σ => by simpa [nestedCountSym] using huniq_s σ
       have hul1 : ∀ ℓ_r, w.countLoanMut ℓ_r ≤ 1 := fun ℓ_r => by simpa [Val.countLoanMut] using huniq_l ℓ_r
@@ -3806,7 +3696,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
         simp only [splitRegGBsRight, hg1]
         iintro Hshr _
         ihave Hout :
-          (absMutBorrowOutputsWithKPNested γt L S_sym ctx projs
+          (absMutBorrowOutputsNested γt L ctx
             ((splitPendingByTy R w τ₁).2.1.flatMap activeBorrowMutTys)
             ((((splitPendingByTy R w τ₁).2.1.flatMap Val.activeBorrowsMutData).map (fun p => (.loan p.1, p.2))).map
               (lookupSlotDataVal (pipeResolvedOutTable R (.lit .unit) w τ₁))) ∗
@@ -3816,7 +3706,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
            absProjShrOutputs γt S_sym (splitPendingByTy R w τ₁).2.2 ∗
            outerNestedLoanPipeOutputs γt R (pipeResolvedOutTable R (.lit .unit) w τ₁)
              (outerNestedLoanVals R w τ₁ w_full)) $$ [Hshr]
-        · iapply (wand2_to_sep (ih hsplit.2 hm1 hshr hkp1 hub1 hus1 hul1 (dv_pending := .lit .unit)))
+        · iapply (wand2_to_sep (ih hsplit.2 hm1 hshr hub1 hus1 hul1 (dv_pending := .lit .unit)))
           isplitl [Hshr]
           · iexact Hshr
           · dsimp only [projResOpt]; rw [hg1]; ipureintro; trivial
@@ -3824,7 +3714,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
         ihave Hpm_out' : absProjMutOutputs (GF := GF) γt S_sym (splitPendingByTy R w τ₁).2.2 [] $$ [Hpm_out]
         · rw [hzero.2, List.map_nil]; iexact Hpm_out
         simp only [hzero.1, hzero.2, hnv1, List.flatMap_nil, List.map_nil,
-          absMutBorrowOutputsWithKPNested, outerNestedLoanPipeOutputs]
+          absMutBorrowOutputsNested, outerNestedLoanPipeOutputs]
         isplitl []; · ipureintro; trivial
         isplitl [Hpm_out']; · iexact Hpm_out'
         isplitl [Hshr_out]; · iexact Hshr_out
@@ -3839,7 +3729,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
         | inr dv₁ =>
           dsimp only [splitRegGBsRight]; rw [hg1]; dsimp only
           iintro Hshr Hopt
-          iapply (wand2_to_sep (ih hsplit.2 hm1 hshr hkp1 hub1 hus1 hul1 (dv_pending := dv₁)))
+          iapply (wand2_to_sep (ih hsplit.2 hm1 hshr hub1 hus1 hul1 (dv_pending := dv₁)))
           isplitl [Hshr]
           · iexact Hshr
           · dsimp only [projResOpt]; rw [hg1]; iexact Hopt
@@ -3855,10 +3745,6 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
         rw [hshr, hlen0, List.take_left]
       have hdrop : shr_full.drop (symShrLeafCount τ₀ v₀_full) = valSymShrLeaves R S_sym v₁ τ₁ := by
         rw [hshr, hlen0, List.drop_left]
-      have hkp0 : ∀ p ∈ (splitPendingByTy R v₀ τ₀).2.1.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 projs = none :=
-        fun p hp => hnokp p (by simp only [splitPendingByTy, List.flatMap_append, List.mem_append]; exact .inl hp)
-      have hkp1 : ∀ p ∈ (splitPendingByTy R v₁ τ₁).2.1.flatMap activeBorrowMutTys, absProjKeyPresFor? p.1 projs = none :=
-        fun p hp => hnokp p (by simp only [splitPendingByTy, List.flatMap_append, List.mem_append]; exact .inr hp)
       have hub01 : ∀ ℓ_b, v₀.countBorrowMut ℓ_b + v₁.countBorrowMut ℓ_b ≤ 1 := fun ℓ_b => by
         simpa [Val.countBorrowMut] using huniq_b ℓ_b
       have hus01 : ∀ σ, nestedCountSym σ v₀ + nestedCountSym σ v₁ ≤ 1 := fun σ => by
@@ -3885,7 +3771,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
             projResOpt γt R v₀_full τ₀ o0) ∗
            (ProjResShr (GF := GF) γt R (valSymShrLeaves R S_sym v₁ τ₁) τ₁ v₁_full ∗
             projResOpt γt R v₁_full τ₁ o1) ⊢
-             absMutBorrowOutputsWithKPNested γt L S_sym ctx projs
+             absMutBorrowOutputsNested γt L ctx
                ((splitPendingByTy R (.pair v₀ v₁) (.pair τ₀ τ₁)).2.1.flatMap activeBorrowMutTys)
                ((((splitPendingByTy R (.pair v₀ v₁) (.pair τ₀ τ₁)).2.1.flatMap Val.activeBorrowsMutData).map
                  (fun p => (.loan p.1, p.2))).map (lookupSlotDataVal t_all)) ∗
@@ -3897,7 +3783,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
                (outerNestedLoanVals R (.pair v₀ v₁) (.pair τ₀ τ₁) (.pair v₀_full v₁_full))) := by
         intro d0 d1 o0 o1 t_all hd0 hd1
         iintro ⟨H0, H1⟩
-        ihave Hres0 : (absMutBorrowOutputsWithKPNested γt L S_sym ctx projs
+        ihave Hres0 : (absMutBorrowOutputsNested γt L ctx
             ((splitPendingByTy R v₀ τ₀).2.1.flatMap activeBorrowMutTys)
             ((((splitPendingByTy R v₀ τ₀).2.1.flatMap Val.activeBorrowsMutData).map (fun p => (.loan p.1, p.2))).map
               (lookupSlotDataVal (pipeResolvedOutTable R o0 v₀ τ₀))) ∗
@@ -3907,8 +3793,8 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
           absProjShrOutputs γt S_sym (splitPendingByTy R v₀ τ₀).2.2 ∗
           outerNestedLoanPipeOutputs γt R (pipeResolvedOutTable R o0 v₀ τ₀)
             (outerNestedLoanVals R v₀ τ₀ v₀_full)) $$ [H0]
-        · iapply (wand2_to_sep (ih0 hsplit.1 hm0 rfl hkp0 hub0 hus0 hul0 (dv_pending := o0))); iexact H0
-        ihave Hres1 : (absMutBorrowOutputsWithKPNested γt L S_sym ctx projs
+        · iapply (wand2_to_sep (ih0 hsplit.1 hm0 rfl hub0 hus0 hul0 (dv_pending := o0))); iexact H0
+        ihave Hres1 : (absMutBorrowOutputsNested γt L ctx
             ((splitPendingByTy R v₁ τ₁).2.1.flatMap activeBorrowMutTys)
             ((((splitPendingByTy R v₁ τ₁).2.1.flatMap Val.activeBorrowsMutData).map (fun p => (.loan p.1, p.2))).map
               (lookupSlotDataVal (pipeResolvedOutTable R o1 v₁ τ₁))) ∗
@@ -3918,7 +3804,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
           absProjShrOutputs γt S_sym (splitPendingByTy R v₁ τ₁).2.2 ∗
           outerNestedLoanPipeOutputs γt R (pipeResolvedOutTable R o1 v₁ τ₁)
             (outerNestedLoanVals R v₁ τ₁ v₁_full)) $$ [H1]
-        · iapply (wand2_to_sep (ih1 hsplit.2 hm1 rfl hkp1 hub1 hus1 hul1 (dv_pending := o1))); iexact H1
+        · iapply (wand2_to_sep (ih1 hsplit.2 hm1 rfl hub1 hus1 hul1 (dv_pending := o1))); iexact H1
         icases Hres0 with ⟨Hbm0, Hpm0, Hps0, Hnl0⟩
         icases Hres1 with ⟨Hbm1, Hpm1, Hps1, Hnl1⟩
         have hdisj01 := pair_pipeResolved_disjoint (o := o1) hsplit.2 hsplit.1
@@ -4031,7 +3917,7 @@ theorem projRes_to_pipeOutputs {S_sym : SymCtx} {R : List RegionVar} {ctx : Nest
         dsimp only [splitPendingByTy, outerNestedLoanVals]
         simp only [List.flatMap_append, List.map_append, List.filterMap_append]
         isplitl [Hbm0 Hbm1]
-        · iapply (absMutBorrowOutputsWithKPNested_append hlen_bm0).2
+        · iapply (absMutBorrowOutputsNested_append hlen_bm0).2
           rw [hbm0_eq, hbm1_eq]
           isplitl [Hbm0]; iexact Hbm0; iexact Hbm1
         · isplitl [Hpm0 Hpm1]

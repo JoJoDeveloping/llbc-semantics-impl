@@ -41,30 +41,21 @@ def llbcShrLeavesNested : LLBCSharp.Ty → LLBC.Val → DataVal →
       if τ_in.hasBorrows && τ_in.flatMut then llbcShrLeaves τ_in v_in hv else []
   | _, _, _ => []
 
-/-- Direct mutable-borrow output slots at `r` with Stage 1b guard (`!τ.hasTopRef && !τ.hasMutBorrows`
-    for `keyPres` metadata so nested `&^r mut (&^a mut T)` / `&^r mut (&^a T)` never emit `keyPres`). -/
-def llbcBorrowsOutKPAtNested (r : RegionVar) (paramKP : List (Nat × List RegionVar)) (idx : Nat) :
-    LLBCSharp.Ty → LLBC.Val → List (LLBC.Loan × LLBCSharp.Ty × Option (LLBC.Val × ShrList))
+/-- Direct mutable-borrow output slots at `r`. -/
+def llbcBorrowsOutAtNested (r : RegionVar) :
+    LLBCSharp.Ty → LLBC.Val → List (LLBC.Loan × LLBCSharp.Ty)
   | .pair τ₀ τ₁, .pair v₀ v₁ =>
-      llbcBorrowsOutKPAtNested r paramKP idx τ₀ v₀ ++ llbcBorrowsOutKPAtNested r paramKP idx τ₁ v₁
-  | .refMut ρ' τ, .borrowMut ℓ_pl v_in_llbc =>
-      if ρ' == r then
-        let kpOpt :=
-          if !(keyPresRegionsFor paramKP idx).isEmpty && τ.hasBorrows &&
-              !τ.hasTopRef && !τ.hasMutBorrows then
-            some (v_in_llbc, [])
-          else none
-        [(ℓ_pl, τ, kpOpt)]
-      else []
+      llbcBorrowsOutAtNested r τ₀ v₀ ++ llbcBorrowsOutAtNested r τ₁ v₁
+  | .refMut ρ' τ, .borrowMut ℓ_pl _ =>
+      if ρ' == r then [(ℓ_pl, τ)] else []
   | _, _ => []
 
-/-- List variant of `llbcBorrowsOutKPAtNested`. -/
-def llbcBorrowsOutKPListAtNested (r : RegionVar) (paramKP : List (Nat × List RegionVar)) :
-    Nat → List (Var × LLBCSharp.Ty) → List LLBC.Val →
-      List (LLBC.Loan × LLBCSharp.Ty × Option (LLBC.Val × ShrList))
-  | idx, (_, τ) :: ps, v :: vs =>
-      llbcBorrowsOutKPAtNested r paramKP idx τ v ++ llbcBorrowsOutKPListAtNested r paramKP (idx + 1) ps vs
-  | _, _, _ => []
+/-- List variant of `llbcBorrowsOutAtNested`. -/
+def llbcBorrowsOutListAtNested (r : RegionVar) :
+    List (Var × LLBCSharp.Ty) → List LLBC.Val → List (LLBC.Loan × LLBCSharp.Ty)
+  | (_, τ) :: ps, v :: vs =>
+      llbcBorrowsOutAtNested r τ v ++ llbcBorrowsOutListAtNested r ps vs
+  | _, _ => []
 
 /-- Extract nested inner concrete mutable-borrow slots `(τ_in, v_in_llbc)` inside `&^ρ' mut τ_in`
     at inner region `r` (`ρ' ≠ r`, `τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion r`)
@@ -144,12 +135,12 @@ variable {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
   {Eff : LeanDev.ITree.Effect} [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
 
 /-- Concrete nested mutable-borrow outputs for outer `main_{ρ'}`, matching
-    `absMutBorrowOutputsWithKPNested` 1-to-1 (`none` with `isNestedMutSlot` emits `resBor`). -/
-def concreteAbsMutOutputsKPNested (γt : LLBC.ThreadId)
+    `absMutBorrowOutputsNested` 1-to-1 (`isNestedMutSlot` emits `resBor`). -/
+def concreteAbsMutOutputsNested (γt : LLBC.ThreadId)
     (resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF) :
-    List (LLBC.Loan × LLBCSharp.Ty × Option (LLBC.Val × ShrList)) → List DataVal → IProp GF
+    List (LLBC.Loan × LLBCSharp.Ty) → List DataVal → IProp GF
   | [], [] => iprop(emp)
-  | (ℓ_pl, τ, none) :: rest, hv :: hvs =>
+  | (ℓ_pl, τ) :: rest, hv :: hvs =>
       if isNestedMutSlot τ then
         iprop((∃ (v_new : LLBC.Val) (shr_new : ShrList),
           (ℓ_pl ↦mut[γt] v_new) ∗
@@ -157,20 +148,11 @@ def concreteAbsMutOutputsKPNested (γt : LLBC.ThreadId)
           resBor ℓ_pl v_new shr_new ∗
           ⌜SymTyMatchesOwn τ v_new hv ∧
             SymShrTokMatch shr_new (symShrLeaves τ v_new hv)⌝) ∗
-          concreteAbsMutOutputsKPNested γt resBor rest hvs)
+          concreteAbsMutOutputsNested γt resBor rest hvs)
       else
         iprop((∃ (v_out_llbc : LLBC.Val),
           (ℓ_pl ↦mut[γt] v_out_llbc) ∗ ⌜OwnPlainValTy τ v_out_llbc hv⌝) ∗
-          concreteAbsMutOutputsKPNested γt resBor rest hvs)
-  | (ℓ_pl, τ, some (v_in_llbc, shr_in)) :: rest, hv :: hvs =>
-      iprop((∃ (v_out_llbc : LLBC.Val) (shr_new : ShrList),
-        (ℓ_pl ↦mut[γt] v_out_llbc) ∗
-        symRawShrTokBag γt shr_new ∗
-        ⌜SymTyMatchesOwn τ v_out_llbc hv ∧
-          SymShrTokMatch shr_new (symShrLeaves τ v_out_llbc hv) ∧
-          KeyPresMatch (LLBC.Iris.LLBCGS.adtEnv (hlc := hlc) (GF := GF))
-            τ v_in_llbc shr_in v_out_llbc shr_new⌝) ∗
-        concreteAbsMutOutputsKPNested γt resBor rest hvs)
+          concreteAbsMutOutputsNested γt resBor rest hvs)
   | _, _ => iprop(False)
 
 /-- Concrete shared-only pending projector inputs for `pipe_r`. -/
@@ -250,7 +232,7 @@ def ConcreteAbsInterpOuterNestedG (γt : LLBC.ThreadId) (E : CoPset)
     (r : RegionVar) (waitingInners : List RegionVar)
     (loansIn : List (LLBC.Loan × LLBCSharp.Ty))
     (projMutIn projShrIn : List (LLBCSharp.Ty × LLBC.Val))
-    (borrowsOutKP : List (LLBC.Loan × LLBCSharp.Ty × Option (LLBC.Val × ShrList)))
+    (borrowsOut : List (LLBC.Loan × LLBCSharp.Ty))
     (projMutOut projShrOut : List (LLBCSharp.Ty × LLBC.Val))
     (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val))
     (childTysLen : Nat)
@@ -270,16 +252,16 @@ def ConcreteAbsInterpOuterNestedG (γt : LLBC.ThreadId) (E : CoPset)
       rawShrTokBag γt shrIn -∗
       concreteProjShr γt r projShrIn ={E}=∗
         ∃ retAllHVs : List DataVal,
-          ⌜retAllHVs.length = (borrowsOutKP.length + projMutOut.length) + childTysLen⌝ ∗
+          ⌜retAllHVs.length = (borrowsOut.length + projMutOut.length) + childTysLen⌝ ∗
           Ψ retAllHVs ∗
-          concreteAbsMutOutputsKPNested γt resBor borrowsOutKP
-            ((retAllHVs.take (borrowsOutKP.length + projMutOut.length)).take borrowsOutKP.length) ∗
+          concreteAbsMutOutputsNested γt resBor borrowsOut
+            ((retAllHVs.take (borrowsOut.length + projMutOut.length)).take borrowsOut.length) ∗
           concreteProjMut γt r projMutOut
-            ((retAllHVs.take (borrowsOutKP.length + projMutOut.length)).drop borrowsOutKP.length) ∗
+            ((retAllHVs.take (borrowsOut.length + projMutOut.length)).drop borrowsOut.length) ∗
           absNestedLoanResiduals (mkConcreteResCtx resBor resLoan)
             loansIn (loanHVs.take loansIn.length) nestedIns ∗
           ([∗list] ρ_in ∈ waitingInners,
-            outerChildEdge r ρ_in (retAllHVs.drop (borrowsOutKP.length + projMutOut.length))) ∗
+            outerChildEdge r ρ_in (retAllHVs.drop (borrowsOut.length + projMutOut.length))) ∗
           rawShrTokBag γt shrOut ∗
           concreteProjShr γt r projShrOut)))
 
@@ -325,7 +307,7 @@ def ConcreteAbsInterpMainNestedG (γt : LLBC.ThreadId) (E : CoPset)
     (loansIn : List (LLBC.Loan × LLBCSharp.Ty))
     (projMutIn projShrIn : List (LLBCSharp.Ty × LLBC.Val))
     (remTysLen : Nat)
-    (borrowsOutKP : List (LLBC.Loan × LLBCSharp.Ty × Option (LLBC.Val × ShrList)))
+    (borrowsOut : List (LLBC.Loan × LLBCSharp.Ty))
     (projMutOut projShrOut : List (LLBCSharp.Ty × LLBC.Val))
     (shrIn shrOut : List (LLBC.Loan × ShrFrac × LLBC.Val))
     (v_back : BackClosure Eff) (pureShr : Bool) : IProp GF :=
@@ -345,10 +327,10 @@ def ConcreteAbsInterpMainNestedG (γt : LLBC.ThreadId) (E : CoPset)
       rawShrTokBag γt shrIn -∗
       concreteProjShr γt r projShrIn ={E}=∗
         ∃ mainOuts : List DataVal,
-          ⌜mainOuts.length = borrowsOutKP.length + projMutOut.length⌝ ∗
+          ⌜mainOuts.length = borrowsOut.length + projMutOut.length⌝ ∗
           Ψ mainOuts ∗
-          concreteAbsMutOutputsKP γt borrowsOutKP (mainOuts.take borrowsOutKP.length) ∗
-          concreteProjMut γt r projMutOut (mainOuts.drop borrowsOutKP.length) ∗
+          concreteAbsMutOutputs γt borrowsOut (mainOuts.take borrowsOut.length) ∗
+          concreteProjMut γt r projMutOut (mainOuts.drop borrowsOut.length) ∗
           rawShrTokBag γt shrOut ∗
           concreteProjShr γt r projShrOut)))
 
@@ -386,7 +368,7 @@ def funSpecPreNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog} (fnEnv : F
     ⌜fnEnv i.fnName = some f_sem ∧
       i.arg_llbcs.length = i.fd.params.length ∧ i.arg_hvs.length = i.fd.params.length ∧
       (isNested = Bool.true →
-        wellShapedNested2Sig i.fd.regions paramTys i.fd.retTy i.fd.paramKeyPreserving = Bool.true) ∧
+        wellShapedNested2Sig i.fd.regions paramTys i.fd.retTy = Bool.true) ∧
       List.Forall₂ (fun p v_hv => TyMatchesLLBC p.2 v_hv.1 v_hv.2)
         i.fd.params (i.arg_llbcs.zip i.arg_hvs) ∧
       ShrTokMatch i.shrArgs ((i.fd.params.zip (i.arg_llbcs.zip i.arg_hvs)).flatMap
@@ -426,7 +408,7 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
               (llbcLoansAt p.1 i.fd.retTy v_ret_llbc)
               (llbcMutProjSlotsAt p.1 i.fd.retTy v_ret_llbc)
               (adtShrSlotsAt p.1 i.fd.retTy v_ret_llbc)
-              (llbcBorrowsOutKPListAt p.1 i.fd.paramKeyPreserving 0 i.fd.params i.arg_llbcs)
+              (llbcBorrowsOutListAt p.1 i.fd.params i.arg_llbcs)
               ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt p.1 q.1.2 q.2)
               ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt p.1 q.1.2 q.2)
               (shrTokAt p.1 shrRets) (shrTokAt p.1 i.shrArgs) p.2 (!i.fd.emitBack)
@@ -477,7 +459,7 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
                   (adtShrSlotsAt r i.fd.retTy v_ret_llbc ++
                     llbcNestedAdtShrSlotsAt r i.fd.retTy v_ret_llbc)
                   (i.fd.remSlotTysFor r).length
-                  (llbcBorrowsOutKPListAtNested r i.fd.paramKeyPreserving 0 i.fd.params i.arg_llbcs)
+                  (llbcBorrowsOutListAtNested r i.fd.params i.arg_llbcs)
                   (((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2) ++
                     ((i.fd.params.zip i.arg_llbcs).flatMap fun q =>
                       llbcNestedParamMutSlotsAt r q.1.2 q.2))
@@ -494,7 +476,7 @@ def funSpecPostNested (γt : LLBC.ThreadId) (E : CoPset) {prog : Prog}
                   (llbcLoansAt r i.fd.retTy v_ret_llbc)
                   (llbcMutProjSlotsAt r i.fd.retTy v_ret_llbc)
                   (adtShrSlotsAt r i.fd.retTy v_ret_llbc)
-                  (llbcBorrowsOutKPListAtNested r i.fd.paramKeyPreserving 0 i.fd.params i.arg_llbcs)
+                  (llbcBorrowsOutListAtNested r i.fd.params i.arg_llbcs)
                   ((i.fd.params.zip i.arg_llbcs).flatMap fun q => llbcMutProjSlotsAt r q.1.2 q.2)
                   ((i.fd.params.zip i.arg_llbcs).flatMap fun q => adtShrSlotsAt r q.1.2 q.2)
                   (shrTokAt r shrRets) (shrTokAt r i.shrArgs)
@@ -882,9 +864,9 @@ theorem valHasShrAt_eq_false_of_hasBorrows_false {r : RegionVar} {ℓ : Loan} :
   | .borrowMut _ _, .unsafeCell _, _ | .borrowMut _ _, .adt _, _ | .borrowMut _ _, .pair _ _, _
   | .borrowMut _ _, .sum _ _, _ | .borrowMut _ _, .ref _ _, _ => rfl
 
-theorem projInput_any_containsBorrowShrRes_eq_valHasShrAt {r : RegionVar} {kpRegions : List RegionVar} :
+theorem projInput_any_containsBorrowShrRes_eq_valHasShrAt {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      ProjInput r kpRegions v τ dir projs → ∀ ℓ,
+      ProjInput r v τ dir projs → ∀ ℓ,
       (dir.flatMap Val.flattenProjInput).any (Val.containsBorrowShrRes ℓ) = valHasShrAt r ℓ v τ
   | _, _, _, _, .ignore hnoReg, ℓ => by
     simp [valHasShrAt_eq_false_of_containsRegion_false hnoReg]
@@ -901,19 +883,15 @@ theorem projInput_any_containsBorrowShrRes_eq_valHasShrAt {r : RegionVar} {kpReg
     · simp [hrb, Val.flattenProjInput, Val.containsBorrowShrRes, valHasShrAt]
     · simp [hrb, valHasShrAt]
   | _, _, _, _, .mut _, _ => by simp [Val.flattenProjInput, Val.containsBorrowShrRes, valHasShrAt]
-  | _, _, _, _, .mutKeyPres (ρ_b := ρ_b) _ _ _ _ _ _ _ _, _ => by
-    by_cases hrb : r == ρ_b
-    · simp [hrb, Val.flattenProjInput, Val.containsBorrowShrRes, valHasShrAt]
-    · simp [hrb, valHasShrAt]
   | _, _, _, _, .symProj _ _ _ _ _, _ => rfl
 
-theorem projInputNested_any_containsBorrowShrRes_eq_valHasShrAt {r : RegionVar} {kpRegions : List RegionVar} :
+theorem projInputNested_any_containsBorrowShrRes_eq_valHasShrAt {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe → ∀ ℓ,
+      ProjInputNested r allowAny v τ dir nest projs pipe → ∀ ℓ,
       ((dir ++ nest).flatMap Val.flattenProjInput).any (Val.containsBorrowShrRes ℓ) = valHasShrAt r ℓ v τ
   | _, _, _, _, _, _, _, .base h, ℓ => by
     simpa using projInput_any_containsBorrowShrRes_eq_valHasShrAt h ℓ
-  | _, _, _, _, _, _, _, @ProjInputNested.pair _ _ _ _ _ _ _ dir₀ dir₁ nest₀ nest₁ _ _ _ _ h₀ h₁, ℓ => by
+  | _, _, _, _, _, _, _, @ProjInputNested.pair _ _ _ _ _ _ dir₀ dir₁ nest₀ nest₁ _ _ _ _ h₀ h₁, ℓ => by
     have ha : (((dir₀ ++ dir₁) ++ (nest₀ ++ nest₁)).flatMap Val.flattenProjInput).any
           (Val.containsBorrowShrRes ℓ) =
         (((dir₀ ++ nest₀).flatMap Val.flattenProjInput).any (Val.containsBorrowShrRes ℓ) ||
@@ -941,10 +919,10 @@ theorem shrTokAt_append_ns (r : RegionVar)
     shrTokAt r (xs ++ ys) = shrTokAt r xs ++ shrTokAt r ys := by
   simp [shrTokAt]
 
-theorem projInput_isPlainVal_eq_nil {r : RegionVar} {kpRegions : List RegionVar} :
+theorem projInput_isPlainVal_eq_nil {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
       τ.hasBorrows = Bool.false → v.isPlainVal = Bool.true →
-      ProjInput r kpRegions v τ dir projs → dir = [] ∧ projs = [] := by
+      ProjInput r v τ dir projs → dir = [] ∧ projs = [] := by
   intro v τ dir projs hnb hp hpi
   induction hpi with
   | ignore _ => exact ⟨rfl, rfl⟩
@@ -960,7 +938,7 @@ theorem projInput_isPlainVal_eq_nil {r : RegionVar} {kpRegions : List RegionVar}
   | sumRight _ _ _ ih =>
     simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
     exact ih hnb.2 hp
-  | shared _ | sharedOpaque _ _ _ _ | «mut» _ | mutKeyPres _ _ _ _ _ _ _ _ =>
+  | shared _ | sharedOpaque _ _ _ _ | «mut» _ =>
     simp [Ty.hasBorrows] at hnb
   | symProj _ _ _ _ _ => simp [Val.isPlainVal] at hp
 
@@ -978,17 +956,17 @@ theorem absProjShrOutputs_noProjBorrows_of_emp {hlc : HasLC} {GF : BundledGFunct
       have hp := hno p List.mem_cons_self
       cases p with
       | projBorrows _ _ _ => simp [AbsProj.isProjBorrows] at hp
-      | projLoans _ _ _ | keyPres _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
+      | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
         exact ih fun q hq => hno q (List.mem_cons_of_mem _ hq)
   rw [hem]; exact BI.Affine.affine
 
 theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
-    {regions kpRegions : List RegionVar}
+    {regions : List RegionVar}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ ρ_s : DataEnv}
     (hval : ∀ ℓ v_shr, Ω.findSharedLoanVal? ℓ = some v_shr →
       ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBCShr L S ρ_s v_shr u_pl hv_s S_sym)
     (hall : Ω.AllUniqueAbs) (huniq : Ω.UniqueLoanShr)
-    {v : Val} {τ : Ty} (hwt : WellTypedArg Ω regions kpRegions v τ) :
+    {v : Val} {τ : Ty} (hwt : WellTypedArg Ω regions v τ) :
     ∀ {f : FracMap} {v_llbc : LLBC.Val} {hv : DataVal},
       OwnValFrac (GF := GF) γt L S ρ f v v_llbc hv S_sym ∗
       symRawShrBagOf γt S_sym (valAllSymBs v) ⊢
@@ -1002,7 +980,7 @@ theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp
               Ω.containsLoanShr x.2.1 ∧ ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
             (∀ x ∈ symShrs, x.1 ∈ regions) ∧
             (∀ r ℓ, valHasShrAt r ℓ v τ = Bool.true ↔ ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
-            (∀ r dir projs, ProjInput r kpRegions v τ dir projs →
+            (∀ r dir projs, ProjInput r v τ dir projs →
               rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
                 concreteProjShr γt r (adtShrSlotsAt r τ v_llbc) ⊢
                 absProjShrOutputs γt S_sym projs)⌝ ∗
@@ -1214,27 +1192,6 @@ theorem ownValFrac_wellTypedArg_extract_ns {γt : LLBC.ThreadId} {Ω : LLBCSharp
       cases hpi with
       | ignore _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
       | «mut» _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-      | mutKeyPres _ _ _ hbor' _ _ _ _ => simp [hnoBor] at hbor'
-    · dsimp only [List.map, rawShrTokBag]; ipureintro; trivial
-  | @mutKeyPres ℓ σ_old τ_sv τ_in ρ_b _ _ _ _ hflat hbor heq _ hnoTopRef _ hnoRawPtr =>
-    intro f v_llbc hv
-    dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
-    iintro ⟨⟨%fl, %v_in_llbc, %hveq, %shrOrig, _, %hS_old, %hm_sv, %htok_sv, _, %hfeq, _⟩, Hsb⟩
-    subst hveq hfeq
-    have hm_in := hm_sv.of_eqUpToRegions_noRawPtr heq hnoRawPtr
-    iexists [], [], []
-    isplitl []
-    · ipureintro; refine ⟨.mutProj hbor hflat hm_in, (by simp [llbcShrLeaves]; exact .nil), .nil, rfl,
-        (fun _ hx => by cases hx), (fun _ hx => by cases hx),
-        (fun r ℓ' => by simp [valHasShrAt]), fun r dir projs hpi => ?_⟩
-      cases hpi with
-      | ignore _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-      | «mut» _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-      | mutKeyPres _ _ _ _ _ _ _ _ =>
-        exact absProjShrOutputs_noProjBorrows_of_emp fun p hp => by
-          split at hp
-          · simp only [List.mem_singleton] at hp; subst hp; rfl
-          · cases hp
     · dsimp only [List.map, rawShrTokBag]; ipureintro; trivial
   | @symProj σ τ_sv τ hbor hflat hregs heq _ _ hnoRawPtr =>
     intro f v_llbc hv
@@ -1346,9 +1303,9 @@ theorem noNestedMutInSum_of_hasNestedMut_false_noMut :
   | .refMut _ _, _, hnm => by simp [Ty.hasMutBorrows] at hnm
 
 theorem wellTypedArg_llbcShrLeavesNested_eq {Ω : LLBCSharp.State}
-    {regions kpRegions : List RegionVar} :
+    {regions : List RegionVar} :
     ∀ {v : Val} {τ : Ty},
-      WellTypedArg Ω regions kpRegions v τ →
+      WellTypedArg Ω regions v τ →
       τ.noNestedMutInSum = Bool.true →
       ∀ {v_llbc : LLBC.Val} {hv : DataVal},
         llbcShrLeavesNested τ v_llbc hv = llbcShrLeaves τ v_llbc hv
@@ -1376,17 +1333,13 @@ theorem wellTypedArg_llbcShrLeavesNested_eq {Ω : LLBCSharp.State}
     cases v_llbc <;> cases hv <;> rfl
   | _, _, .«mut» _ hnoBor _ _ _, _, v_llbc, hv => by
     cases v_llbc <;> simp [llbcShrLeavesNested, llbcShrLeaves, hnoBor]
-  | _, _, .mutKeyPres _ _ _ _ hflat hbor _ _ hnoTop _ _, _, v_llbc, hv => by
-    cases v_llbc <;> try rfl
-    dsimp only [llbcShrLeavesNested, llbcShrLeaves]
-    simp [hbor, hflat, llbcShrLeaves_eq_nil_of_hasTopRef_false hnoTop]
   | _, _, .symProj _ hflat _ _ _ _ _, hns, v_llbc, hv =>
     llbcShrLeavesNested_eq_llbcShrLeaves_of_noNestedMut
       (hasNestedMut_eq_false_of_flatMut_noSum hflat hns) v_llbc hv
 
-theorem projInput_projs_eq_nil_of_containsRegion_false {r : RegionVar} {kpRegions : List RegionVar} :
+theorem projInput_projs_eq_nil_of_containsRegion_false {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      τ.containsRegion r = Bool.false → ProjInput r kpRegions v τ dir projs → projs = [] := by
+      τ.containsRegion r = Bool.false → ProjInput r v τ dir projs → projs = [] := by
   intro v τ dir projs h hpi
   induction hpi with
   | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ => rfl
@@ -1397,15 +1350,11 @@ theorem projInput_projs_eq_nil_of_containsRegion_false {r : RegionVar} {kpRegion
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h; exact ih h.1
   | sumRight _ _ _ ih =>
     simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h; exact ih h.2
-  | @mutKeyPres _ _ _ _ ρ_b _ _ _ _ _ _ _ _ =>
-    have hr : (r == ρ_b) = Bool.false := Bool.eq_false_iff.mpr fun hrb => by
-      have heq := beq_iff_eq.mp hrb; subst heq; simp [Ty.containsRegion] at h
-    simp [hr]
   | symProj hreg _ _ _ _ => rw [h] at hreg; cases hreg
 
-theorem projInputNested_projs_eq_nil_of_containsRegion_false {r : RegionVar} {kpRegions : List RegionVar} :
+theorem projInputNested_projs_eq_nil_of_containsRegion_false {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      τ.containsRegion r = Bool.false → ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      τ.containsRegion r = Bool.false → ProjInputNested r allowAny v τ dir nest projs pipe →
       projs = [] ∧ pipe = [] := by
   intro allowAny v τ dir nest projs pipe h hpi
   induction hpi with
@@ -1445,11 +1394,11 @@ theorem llbcNestedAdtShrSlotsAt_eq_nil_of_hasNestedMut_false {r : RegionVar} :
   | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ | .unsafeCell _, _, _
   | .sum _ _, _, _ | .adt _, _, _ | .ref _ _, _, _ => rfl
 
-theorem projInputNested_isPlainVal_eq_nil {r : RegionVar} {kpRegions : List RegionVar} :
+theorem projInputNested_isPlainVal_eq_nil {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
       τ.hasBorrows = Bool.false → v.isPlainVal = Bool.true →
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
-      dir = [] ∧ nest = [] ∧ projs = [] ∧ pipe = [] ∧ ProjInput r kpRegions v τ dir projs := by
+      ProjInputNested r allowAny v τ dir nest projs pipe →
+      dir = [] ∧ nest = [] ∧ projs = [] ∧ pipe = [] ∧ ProjInput r v τ dir projs := by
   intro allowAny v τ dir nest projs pipe hnb hp hpi
   induction hpi with
   | base h =>
@@ -1473,14 +1422,13 @@ theorem projInputNested_isPlainVal_eq_nil {r : RegionVar} {kpRegions : List Regi
   | symProjInner _ _ _ _ => simp [Val.isPlainVal] at hp
 
 theorem projInputNested_to_projInput_of_wellTypedArg {Ω : LLBCSharp.State}
-    {regions kpRegions : List RegionVar} {r : RegionVar} :
+    {regions : List RegionVar} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {dir nest : List Val} {projs pipe : List AbsProj},
-      WellTypedArg Ω regions kpRegions v τ →
+      WellTypedArg Ω regions v τ →
       τ.noNestedMutInSum = Bool.true →
-      (τ.hasNestedMut = Bool.true → kpRegions = []) →
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
-      nest = [] ∧ pipe = [] ∧ ProjInput r kpRegions v τ dir projs := by
-  intro allowAny v τ dir nest projs pipe hwt hns hkp hpi
+      ProjInputNested r allowAny v τ dir nest projs pipe →
+      nest = [] ∧ pipe = [] ∧ ProjInput r v τ dir projs := by
+  intro allowAny v τ dir nest projs pipe hwt hns hpi
   induction hpi with
   | base h => exact ⟨rfl, rfl, h⟩
   | @pair _ _ _ τ₀ τ₁ _ _ _ _ _ _ _ _ h₀ h₁ ih₀ ih₁ =>
@@ -1490,12 +1438,8 @@ theorem projInputNested_to_projInput_of_wellTypedArg {Ω : LLBCSharp.State}
       obtain ⟨_, h_n, _, h_p, hp⟩ := projInputNested_isPlainVal_eq_nil hnb hp (.pair h₀ h₁)
       exact ⟨h_n, h_p, hp⟩
     | pair hw₀ hw₁ =>
-      have hkp₀ : τ₀.hasNestedMut = Bool.true → kpRegions = [] := fun h0 =>
-        hkp (by simp [Ty.hasNestedMut, h0])
-      have hkp₁ : τ₁.hasNestedMut = Bool.true → kpRegions = [] := fun h1 =>
-        hkp (by simp [Ty.hasNestedMut, h1])
-      obtain ⟨rfl, rfl, hp₀⟩ := ih₀ hw₀ hns.1 hkp₀
-      obtain ⟨rfl, rfl, hp₁⟩ := ih₁ hw₁ hns.2 hkp₁
+      obtain ⟨rfl, rfl, hp₀⟩ := ih₀ hw₀ hns.1
+      obtain ⟨rfl, rfl, hp₁⟩ := ih₁ hw₁ hns.2
       exact ⟨rfl, rfl, .pair hp₀ hp₁⟩
   | sumLeft h₀ heq₁ hnm ih₀ =>
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hns
@@ -1505,7 +1449,7 @@ theorem projInputNested_to_projInput_of_wellTypedArg {Ω : LLBCSharp.State}
       exact ⟨h_n, h_p, hp⟩
     | sumLeft hw₀ _ =>
       have hns0 := noNestedMutInSum_of_hasNestedMut_false_noMut hns.1.1.1 hns.1.2
-      obtain ⟨rfl, rfl, hp₀⟩ := ih₀ hw₀ hns0 (fun h0 => by rw [h0] at hns; cases hns.1.1.1)
+      obtain ⟨rfl, rfl, hp₀⟩ := ih₀ hw₀ hns0
       exact ⟨rfl, rfl, .sumLeft hp₀ heq₁ hnm⟩
   | sumRight h₁ heq₀ hnm ih₁ =>
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hns
@@ -1515,29 +1459,26 @@ theorem projInputNested_to_projInput_of_wellTypedArg {Ω : LLBCSharp.State}
       exact ⟨h_n, h_p, hp⟩
     | sumRight hw₁ _ =>
       have hns1 := noNestedMutInSum_of_hasNestedMut_false_noMut hns.1.1.2 hns.2
-      obtain ⟨rfl, rfl, hp₁⟩ := ih₁ hw₁ hns1 (fun h1 => by rw [h1] at hns; cases hns.1.1.2)
+      obtain ⟨rfl, rfl, hp₁⟩ := ih₁ hw₁ hns1
       exact ⟨rfl, rfl, .sumRight hp₁ heq₀ hnm⟩
-  | mutNested hbor hflat _ _ _ =>
+  | mutNested hbor _ _ _ _ =>
     cases hwt with
     | symbolic _ hplain _ _ => simp [Val.isPlainVal] at hplain
     | «mut» _ hnb _ _ _ => simp [hnb] at hbor
-    | mutKeyPres _ hkpNonEmpty _ _ _ _ _ _ _ _ _ =>
-      exact absurd (hkp (by simp [Ty.hasNestedMut, hbor, hflat])) hkpNonEmpty
   | symProjInner hreg hflat heq hnr =>
     cases hwt with
     | symbolic _ hplain _ _ => simp [Val.isPlainVal] at hplain
     | symProj _ _ _ _ hhead _ _ => exact ⟨rfl, rfl, .symProj hreg hflat heq hhead hnr⟩
 
 theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
-    {regions kpRegions : List RegionVar}
+    {regions : List RegionVar}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ ρ_s : DataEnv}
     (hval : ∀ ℓ v_shr, Ω.findSharedLoanVal? ℓ = some v_shr →
       ∃ u_pl hv_s, S ℓ = some (u_pl, hv_s) ∧ ValMatchesLLBCShr L S ρ_s v_shr u_pl hv_s S_sym)
     (hall : Ω.AllUniqueAbs) (huniq : Ω.UniqueLoanShr)
     {allowAny : Bool} {v : Val} {τ : Ty}
-    (hwt : WellTypedArgNested Ω regions kpRegions allowAny v τ)
-    (hnsum : τ.noNestedMutInSum = Bool.true)
-    (hkp_clean : τ.hasNestedMut = Bool.true → kpRegions = []) :
+    (hwt : WellTypedArgNested Ω regions allowAny v τ)
+    (hnsum : τ.noNestedMutInSum = Bool.true) :
     ∀ {f : FracMap} {v_llbc : LLBC.Val} {hv : DataVal},
       OwnValFrac (GF := GF) γt L S ρ f v v_llbc hv S_sym ∗
       symRawShrBagOf γt S_sym (valAllSymBs v) ⊢
@@ -1552,7 +1493,7 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
               Ω.containsLoanShr x.2.1 ∧ ∃ hv_s, S x.2.1 = some (x.2.2.2, hv_s)) ∧
             (∀ x ∈ symShrs, x.1 ∈ regions) ∧
             (∀ r ℓ, valHasShrAt r ℓ v τ = Bool.true ↔ ∃ x ∈ inShrs, x.1 = r ∧ x.2.1 = ℓ) ∧
-            (∀ r dir nest projs pipe, ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+            (∀ r dir nest projs pipe, ProjInputNested r allowAny v τ dir nest projs pipe →
               rawShrTokBag (GF := GF) γt (shrTokAt r symShrs) ∗
                 concreteProjShr γt r (adtShrSlotsAt r τ v_llbc ++ llbcNestedAdtShrSlotsAt r τ v_llbc) ⊢
                 absProjShrOutputs γt S_sym projs)⌝ ∗
@@ -1568,7 +1509,7 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
     · ipureintro
       refine ⟨hm, ?_, (fun _ => hsm), hp, hf, hin, hsym, hsr, fun r dir nest projs pipe hpi => ?_⟩
       · rw [wellTypedArg_llbcShrLeavesNested_eq h hnsum]; exact hsm
-      · obtain ⟨_, _, hpb⟩ := projInputNested_to_projInput_of_wellTypedArg h hnsum hkp_clean hpi
+      · obtain ⟨_, _, hpb⟩ := projInputNested_to_projInput_of_wellTypedArg h hnsum hpi
         iintro ⟨Hshr, Hcp⟩
         icases (concreteProjShr_append (GF := GF) (γt := γt) (r := r)
           (adtShrSlotsAt r τ v_llbc) (llbcNestedAdtShrSlotsAt r τ v_llbc)).mp $$ Hcp with ⟨Hc1, _⟩
@@ -1577,21 +1518,17 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
   | @pair allowAny v₀ v₁ τ₀ τ₁ h₀ h₁ ih₀ ih₁ =>
     intro f v_llbc hv
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum
-    have hkp₀ : τ₀.hasNestedMut = Bool.true → kpRegions = [] := fun h =>
-      hkp_clean (by simp [Ty.hasNestedMut, h])
-    have hkp₁ : τ₁.hasNestedMut = Bool.true → kpRegions = [] := fun h =>
-      hkp_clean (by simp [Ty.hasNestedMut, h])
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
     iintro ⟨⟨%fl, %v_llbc₀, %v_llbc₁, %hv₀, %hv₁, %fb₀, %fb₁, %fl₀, %fl₁,
       ⟨%hveq, %hheq, %hfeq, _⟩, H₀, H₁⟩, Hsb⟩
     subst hveq hheq hfeq
     icases (symRawShrBagOf_append (GF := GF) (γt := γt) (valAllSymBs v₀) (valAllSymBs v₁)).mp $$ Hsb with
       ⟨Hsb₀, Hsb₁⟩
-    ihave H₀_ex := (ih₀ hnsum.1 hkp₀) $$ [H₀ Hsb₀]
+    ihave H₀_ex := (ih₀ hnsum.1) $$ [H₀ Hsb₀]
     · isplitl [H₀]
       · unfold OwnValFrac; iexists fl₀; iexact H₀
       · iexact Hsb₀
-    ihave H₁_ex := (ih₁ hnsum.2 hkp₁) $$ [H₁ Hsb₁]
+    ihave H₁_ex := (ih₁ hnsum.2) $$ [H₁ Hsb₁]
     · isplitl [H₁]
       · unfold OwnValFrac; iexists fl₁; iexact H₁
       · iexact Hsb₁
@@ -1682,9 +1619,7 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
     subst hveq hheq
     have hns0 : τ₀.noNestedMutInSum = Bool.true :=
       noNestedMutInSum_of_hasNestedMut_false_noMut hnsum.1.1.1 hnsum.1.2
-    have hkp0 : τ₀.hasNestedMut = Bool.true → kpRegions = [] := fun h0 => by
-      rw [h0] at hnsum; cases hnsum.1.1.1
-    ihave Hex := (ih hns0 hkp0) $$ [H Hsb]
+    ihave Hex := (ih hns0) $$ [H Hsb]
     · isplitl [H]
       · unfold OwnValFrac; iexists fl; iexact H
       · iexact Hsb
@@ -1720,9 +1655,7 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
     subst hveq hheq
     have hns1 : τ₁.noNestedMutInSum = Bool.true :=
       noNestedMutInSum_of_hasNestedMut_false_noMut hnsum.1.1.2 hnsum.2
-    have hkp1 : τ₁.hasNestedMut = Bool.true → kpRegions = [] := fun h1 => by
-      rw [h1] at hnsum; cases hnsum.1.1.2
-    ihave Hex := (ih hns1 hkp1) $$ [H Hsb]
+    ihave Hex := (ih hns1) $$ [H Hsb]
     · isplitl [H]
       · unfold OwnValFrac; iexists fl; iexact H
       · iexact Hsb
@@ -1755,12 +1688,10 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum
     have hnn_in : τ_in.hasNestedMut = Bool.false :=
       hasNestedMut_eq_false_of_flatMut_noSum hflat hnsum.2
-    have hkp_in : τ_in.hasNestedMut = Bool.true → kpRegions = [] := fun h => by
-      rw [h] at hnn_in; cases hnn_in
     dsimp only [OwnValFrac, OwnValLoanFrac, valAllSymBs]
     iintro ⟨⟨%fl, %v_in_llbc, %hveq, H⟩, Hsb⟩
     subst hveq
-    ihave Hex := (ih hnsum.2 hkp_in) $$ [H Hsb]
+    ihave Hex := (ih hnsum.2) $$ [H Hsb]
     · isplitl [H]
       · unfold OwnValFrac; iexists fl; iexact H
       · iexact Hsb
@@ -1797,8 +1728,6 @@ theorem ownValFrac_wellTypedArgNested_extract {γt : LLBC.ThreadId} {Ω : LLBCSh
         | base hpb =>
           cases hpb with
           | ignore _ | «mut» _ => exact absProjShrOutputs_noProjBorrows_of_emp (by nofun)
-          | mutKeyPres hkpNonEmpty _ _ _ _ _ _ _ =>
-            exact absurd (hkp_clean (by simp [Ty.hasNestedMut, hbor, hflat])) hkpNonEmpty
         | mutNested _ _ _ hinner_pi =>
           by_cases hrr : r == ρ'
           · simp only [hrr, ↓reduceIte]
@@ -2114,33 +2043,31 @@ theorem symShrTokMatch_eq_nil_of_right_nil :
 theorem symRawShrTokBag_eq_emp_of_nil {γt : LLBC.ThreadId} :
     symRawShrTokBag (GF := GF) γt [] = (emp : IProp GF) := rfl
 
-theorem llbcBorrowsOutKPAtNested_eq_nil_of_hasMutBorrows_false {r : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} :
+theorem llbcBorrowsOutAtNested_eq_nil_of_hasMutBorrows_false {r : RegionVar} :
     ∀ {τ : Ty} {v_llbc : LLBC.Val}, τ.hasMutBorrows = Bool.false →
-      llbcBorrowsOutKPAtNested r paramKP idx τ v_llbc = []
+      llbcBorrowsOutAtNested r τ v_llbc = []
   | .pair τ₀ τ₁, v_llbc, h => by
     cases v_llbc with
     | pair v₀ v₁ =>
       simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at h
-      simp [llbcBorrowsOutKPAtNested,
-        llbcBorrowsOutKPAtNested_eq_nil_of_hasMutBorrows_false h.1,
-        llbcBorrowsOutKPAtNested_eq_nil_of_hasMutBorrows_false h.2]
+      simp [llbcBorrowsOutAtNested,
+        llbcBorrowsOutAtNested_eq_nil_of_hasMutBorrows_false h.1,
+        llbcBorrowsOutAtNested_eq_nil_of_hasMutBorrows_false h.2]
     | _ => rfl
   | .refMut _ _, _, h => by simp [Ty.hasMutBorrows] at h
   | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ | .unsafeCell _, _, _
   | .sum _ _, _, _ | .adt _, _, _ | .ref _ _, _, _ => rfl
 
-theorem llbcBorrowsOutKPAtNested_eq_nil_of_containsRegion_false {r : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} :
+theorem llbcBorrowsOutAtNested_eq_nil_of_containsRegion_false {r : RegionVar} :
     ∀ {τ : Ty} {v_llbc : LLBC.Val}, τ.containsRegion r = Bool.false →
-      llbcBorrowsOutKPAtNested r paramKP idx τ v_llbc = []
+      llbcBorrowsOutAtNested r τ v_llbc = []
   | .pair τ₀ τ₁, v_llbc, h => by
     cases v_llbc with
     | pair v₀ v₁ =>
       simp only [Ty.containsRegion, Bool.or_eq_false_iff] at h
-      simp [llbcBorrowsOutKPAtNested,
-        llbcBorrowsOutKPAtNested_eq_nil_of_containsRegion_false h.1,
-        llbcBorrowsOutKPAtNested_eq_nil_of_containsRegion_false h.2]
+      simp [llbcBorrowsOutAtNested,
+        llbcBorrowsOutAtNested_eq_nil_of_containsRegion_false h.1,
+        llbcBorrowsOutAtNested_eq_nil_of_containsRegion_false h.2]
     | _ => rfl
   | .refMut ρ' τ_in, v_llbc, h => by
     cases v_llbc with
@@ -2150,77 +2077,18 @@ theorem llbcBorrowsOutKPAtNested_eq_nil_of_containsRegion_false {r : RegionVar}
         cases h_eq : (ρ' == r)
         · rfl
         · exact absurd (beq_iff_eq.mp h_eq) (by intro heq; subst heq; simp at h)
-      simp [llbcBorrowsOutKPAtNested, hne]
+      simp [llbcBorrowsOutAtNested, hne]
     | _ => rfl
   | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ | .unsafeCell _, _, _
   | .sum _ _, _, _ | .adt _, _, _ | .ref _ _, _, _ => rfl
 
-theorem llbcBorrowsOutKPAtNested_eq_nil_of_isSymProjHead {r : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} :
+theorem llbcBorrowsOutAtNested_eq_nil_of_isSymProjHead {r : RegionVar} :
     ∀ {τ : Ty} {v_llbc : LLBC.Val}, τ.isSymProjHead = Bool.true →
-      llbcBorrowsOutKPAtNested r paramKP idx τ v_llbc = []
+      llbcBorrowsOutAtNested r τ v_llbc = []
   | .pair _ _, _, h => by simp [Ty.isSymProjHead] at h
   | .refMut _ _, _, h => by simp [Ty.isSymProjHead] at h
   | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ | .unsafeCell _, _, _
   | .sum _ _, _, _ | .adt _, _, _ | .ref _ _, _, _ => rfl
-
-theorem absProjKeyPresFor?_none_of_noKeyPres :
-    ∀ {ℓ : Loan} {ps : List AbsProj},
-      (∀ p ∈ ps, ∀ ℓ' σ' τ', p = .keyPres ℓ' σ' τ' → ℓ' ≠ ℓ) →
-      absProjKeyPresFor? ℓ ps = none
-  | _, [], _ => rfl
-  | ℓ, p :: ps, h => by
-    have htl := absProjKeyPresFor?_none_of_noKeyPres (ℓ := ℓ) (ps := ps)
-      (fun q hq => h q (.tail _ hq))
-    cases p with
-    | keyPres ℓ' σ' τ' =>
-      have hne := h _ (.head _) ℓ' σ' τ' rfl
-      have hbeq : (ℓ' == ℓ) = Bool.false := beq_false_of_ne hne
-      dsimp only [absProjKeyPresFor?]; rw [hbeq]; exact htl
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-      exact htl
-
-theorem absProjKeyPresFor?_append_left_none {ℓ : Loan} :
-    ∀ {ps₀ ps₁ : List AbsProj},
-      absProjKeyPresFor? ℓ ps₀ = none →
-      absProjKeyPresFor? ℓ (ps₀ ++ ps₁) = absProjKeyPresFor? ℓ ps₁ := by
-  intro ps₀ ps₁ h
-  induction ps₀ with
-  | nil => exact rfl
-  | cons p ps₀ ih =>
-    cases p with
-    | keyPres ℓ' σ' τ' =>
-      dsimp only [absProjKeyPresFor?] at h
-      split at h
-      · cases h
-      · next hne =>
-        dsimp only [List.cons_append, absProjKeyPresFor?]
-        simp only [hne, Bool.false_eq_true, ↓reduceIte]
-        exact ih h
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-      exact ih h
-
-theorem absProjKeyPresFor?_append_left_some {ℓ : Loan} {val : SymId × Ty} :
-    ∀ {ps₀ ps₁ : List AbsProj},
-      absProjKeyPresFor? ℓ ps₀ = some val →
-      absProjKeyPresFor? ℓ (ps₀ ++ ps₁) = some val := by
-  intro ps₀ ps₁ h
-  induction ps₀ with
-  | nil => cases h
-  | cons p ps₀ ih =>
-    cases p with
-    | keyPres ℓ' σ' τ' =>
-      dsimp only [absProjKeyPresFor?] at h
-      split at h
-      · next heq =>
-        dsimp only [List.cons_append, absProjKeyPresFor?]
-        simp only [heq, ↓reduceIte]; exact h
-      · next hne =>
-        dsimp only [List.cons_append, absProjKeyPresFor?]
-        simp only [hne, Bool.false_eq_true, ↓reduceIte]
-        exact ih h
-    | projLoans _ _ _ | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
-      exact ih h
 
 theorem list_forall₂_append_ns {α β : Type _} {R : α → β → Prop}
     {xs₀ xs₁ : List α} {ys₀ ys₁ : List β}
@@ -2230,28 +2098,27 @@ theorem list_forall₂_append_ns {α β : Type _} {R : α → β → Prop}
   | nil => exact h₁
   | cons hx _ ih => exact .cons hx ih
 
-theorem llbcBorrowsOutKPAtNested_eq_nil_of_hasBorrows_false {r : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat} :
+theorem llbcBorrowsOutAtNested_eq_nil_of_hasBorrows_false {r : RegionVar} :
     ∀ {τ : Ty} {v_llbc : LLBC.Val}, τ.hasBorrows = Bool.false →
-      llbcBorrowsOutKPAtNested r paramKP idx τ v_llbc = []
+      llbcBorrowsOutAtNested r τ v_llbc = []
   | .pair _ _, v_llbc, h => by
     cases v_llbc with
     | pair v₀ v₁ =>
       simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at h
-      simp [llbcBorrowsOutKPAtNested,
-        llbcBorrowsOutKPAtNested_eq_nil_of_hasBorrows_false h.1,
-        llbcBorrowsOutKPAtNested_eq_nil_of_hasBorrows_false h.2]
+      simp [llbcBorrowsOutAtNested,
+        llbcBorrowsOutAtNested_eq_nil_of_hasBorrows_false h.1,
+        llbcBorrowsOutAtNested_eq_nil_of_hasBorrows_false h.2]
     | _ => rfl
   | .refMut _ _, _, h => by simp [Ty.hasBorrows] at h
   | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _ | .unsafeCell _, _, _
   | .sum _ _, _, _ | .adt _, _, _ | .ref _ _, _, _ => rfl
 
 theorem projInput_dir_eq_nil_of_giveBack_none {r : RegionVar} :
-    ∀ {kpRegions : List RegionVar} {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      ProjInput r kpRegions v τ dir projs →
+    ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
+      ProjInput r v τ dir projs →
       giveBackDataTy? [r] τ = none →
       dir.flatMap activeBorrowMutTys = [] := by
-  intro kpRegions v τ dir projs hpi hg
+  intro v τ dir projs hpi hg
   induction hpi with
   | ignore _ => rfl
   | pair _ _ iha ihb =>
@@ -2275,44 +2142,14 @@ theorem projInput_dir_eq_nil_of_giveBack_none {r : RegionVar} :
     dsimp only [giveBackDataTy?] at hg
     have hc : ([r].contains r) = Bool.true := by simp
     rw [hc] at hg; cases hg
-  | @mutKeyPres _ _ _ _ ρ_b _ _ _ _ _ =>
-    dsimp only [giveBackDataTy?] at hg
-    by_cases hrr : (r == ρ_b) = Bool.true
-    · have hc : ([r].contains ρ_b) = Bool.true := by simp [beq_iff_eq.mp hrr]
-      rw [hc] at hg; cases hg
-    · have hrf : (r == ρ_b) = Bool.false := Bool.eq_false_iff.mpr hrr
-      simp [hrf]
   | symProj _ _ _ _ _ => rfl
 
-theorem projInput_keyPres_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {σ : SymId}
-    {τ_kp : Ty} :
-    ∀ {kpRegions : List RegionVar} {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      ProjInput r kpRegions v τ dir projs →
-      AbsProj.keyPres ℓ σ τ_kp ∈ projs →
-      0 < v.countBorrowMut ℓ := by
-  intro kpRegions v τ dir projs hpi h
-  induction hpi with
-  | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ => cases h
-  | pair _ _ ih₀ ih₁ =>
-    rcases List.mem_append.mp h with h0 | h1
-    · have := ih₀ h0; dsimp only [Val.countBorrowMut]; omega
-    · have := ih₁ h1; dsimp only [Val.countBorrowMut]; omega
-  | sumLeft _ _ _ ih₀ => exact ih₀ h
-  | sumRight _ _ _ ih₁ => exact ih₁ h
-  | mutKeyPres _ _ _ _ _ =>
-    simp only [List.mem_ite_nil_right, List.mem_singleton] at h
-    rcases h with ⟨_, heq⟩
-    injection heq with hℓ _ _
-    subst hℓ
-    simp only [Val.countBorrowMut, beq_self_eq_true, ↓reduceIte]; omega
-  | symProj _ _ _ _ _ => simp at h
-
 theorem projInput_dir_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_s : Ty} :
-    ∀ {kpRegions : List RegionVar} {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      ProjInput r kpRegions v τ dir projs →
+    ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
+      ProjInput r v τ dir projs →
       (ℓ, τ_s) ∈ dir.flatMap activeBorrowMutTys →
       0 < v.countBorrowMut ℓ := by
-  intro kpRegions v τ dir projs hpi h
+  intro v τ dir projs hpi h
   induction hpi with
   | ignore _ | symProj _ _ _ _ _ => cases h
   | pair _ _ ih₀ ih₁ =>
@@ -2329,44 +2166,14 @@ theorem projInput_dir_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_s : Ty
       List.mem_singleton] at h
     obtain ⟨rfl, _⟩ := Prod.mk.inj h
     simp only [Val.countBorrowMut, beq_self_eq_true, ↓reduceIte]; omega
-  | mutKeyPres _ _ _ _ _ =>
-    split at h
-    · simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, activeBorrowMutTys,
-        List.mem_singleton] at h
-      obtain ⟨rfl, _⟩ := Prod.mk.inj h
-      simp only [Val.countBorrowMut, beq_self_eq_true, ↓reduceIte]; omega
-    · simp at h
-
-theorem projInputNested_keyPres_mem_countBorrowMut {r : RegionVar} {ℓ : Loan}
-    {σ : SymId} {τ_kp : Ty} :
-    ∀ {kpRegions : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
-      {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
-      AbsProj.keyPres ℓ σ τ_kp ∈ projs →
-      0 < v.countBorrowMut ℓ := by
-  intro kpRegions allowAny v τ dir nest projs pipe hpi hm
-  induction hpi with
-  | base h => exact projInput_keyPres_mem_countBorrowMut h hm
-  | pair _ _ ih₀ ih₁ =>
-    rcases List.mem_append.mp hm with h0 | h1
-    · have := ih₀ h0; dsimp only [Val.countBorrowMut]; omega
-    · have := ih₁ h1; dsimp only [Val.countBorrowMut]; omega
-  | sumLeft _ _ _ ih₀ => exact ih₀ hm
-  | sumRight _ _ _ ih₁ => exact ih₁ hm
-  | mutNested _ _ _ _ ih =>
-    split at hm
-    · cases hm
-    · have := ih hm; dsimp only [Val.countBorrowMut]; split <;> omega
-  | symProjInner _ _ _ _ =>
-    simp only [List.mem_singleton] at hm; cases hm
 
 theorem projInputNested_dir_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_s : Ty} :
-    ∀ {kpRegions : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      ProjInputNested r allowAny v τ dir nest projs pipe →
       (ℓ, τ_s) ∈ dir.flatMap activeBorrowMutTys →
       0 < v.countBorrowMut ℓ := by
-  intro kpRegions allowAny v τ dir nest projs pipe hpi hm
+  intro allowAny v τ dir nest projs pipe hpi hm
   induction hpi with
   | base h => exact projInput_dir_mem_countBorrowMut h hm
   | pair _ _ ih₀ ih₁ =>
@@ -2386,12 +2193,12 @@ theorem projInputNested_dir_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_
   | symProjInner _ _ _ _ => cases hm
 
 theorem projInputNested_nest_mem_countBorrowMut {r : RegionVar} {ℓ : Loan} {τ_s : Ty} :
-    ∀ {kpRegions : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      ProjInputNested r allowAny v τ dir nest projs pipe →
       (ℓ, τ_s) ∈ nest.flatMap activeBorrowMutTys →
       0 < v.countBorrowMut ℓ := by
-  intro kpRegions allowAny v τ dir nest projs pipe hpi hm
+  intro allowAny v τ dir nest projs pipe hpi hm
   induction hpi with
   | base _ => cases hm
   | pair _ _ ih₀ ih₁ =>
@@ -2418,149 +2225,38 @@ theorem eqUpToRegions_hasTopRef_ns {τ₁ τ₂ : Ty} (h : EqUpToRegions τ₁ �
   | sum _ _ ih₀ ih₁ => simp [Ty.hasTopRef, ih₀, ih₁]
   | _ => rfl
 
-theorem list_forall₂_borrowsKP_weaken_projs {L : Loan → LLBC.Loan} {S_sym : SymCtx}
-    {kps : List (LLBC.Loan × Ty × Option (LLBC.Val × ShrList))}
-    {sls : List (Loan × Ty)} {p₀ p₁ : List AbsProj}
-    (h : List.Forall₂ (fun kp sl =>
-      kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-      match kp.2.2 with
-      | none => absProjKeyPresFor? sl.1 p₀ = none
-      | some (v_in_llbc, shr_in) =>
-          ∃ σ_old r_old, absProjKeyPresFor? sl.1 p₀ = some (σ_old, sl.2) ∧
-            S_sym σ_old = some r_old ∧ r_old.lv = v_in_llbc ∧ r_old.shrOrig = shr_in)
-      kps sls)
-    (hnone : ∀ sl ∈ sls, absProjKeyPresFor? sl.1 p₁ = none) :
-    List.Forall₂ (fun kp sl =>
-      kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-      match kp.2.2 with
-      | none => absProjKeyPresFor? sl.1 (p₀ ++ p₁) = none
-      | some (v_in_llbc, shr_in) =>
-          ∃ σ_old r_old, absProjKeyPresFor? sl.1 (p₀ ++ p₁) = some (σ_old, sl.2) ∧
-            S_sym σ_old = some r_old ∧ r_old.lv = v_in_llbc ∧ r_old.shrOrig = shr_in)
-      kps sls := by
-  induction h with
-  | nil => exact .nil
-  | @cons kp sl kps' sls' hhd _ ih =>
-    refine .cons ?_ (ih fun s hs => hnone s (.tail _ hs))
-    rcases hhd with ⟨h1, h2, hm⟩
-    refine ⟨h1, h2, ?_⟩
-    cases hopt : kp.2.2 with
-    | none =>
-      rw [hopt] at hm
-      exact absProjKeyPresFor?_append_left_none hm |>.trans (hnone sl (.head _))
-    | some vs =>
-      rw [hopt] at hm
-      obtain ⟨σ, r_o, hkp, hs, hlv, hsh⟩ := hm
-      exact ⟨σ, r_o, absProjKeyPresFor?_append_left_some hkp, hs, hlv, hsh⟩
-
-theorem list_forall₂_borrowsKP_weaken_projs_left {L : Loan → LLBC.Loan} {S_sym : SymCtx}
-    {kps : List (LLBC.Loan × Ty × Option (LLBC.Val × ShrList))}
-    {sls : List (Loan × Ty)} {p₀ p₁ : List AbsProj}
-    (h : List.Forall₂ (fun kp sl =>
-      kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-      match kp.2.2 with
-      | none => absProjKeyPresFor? sl.1 p₁ = none
-      | some (v_in_llbc, shr_in) =>
-          ∃ σ_old r_old, absProjKeyPresFor? sl.1 p₁ = some (σ_old, sl.2) ∧
-            S_sym σ_old = some r_old ∧ r_old.lv = v_in_llbc ∧ r_old.shrOrig = shr_in)
-      kps sls)
-    (hnone : ∀ sl ∈ sls, absProjKeyPresFor? sl.1 p₀ = none) :
-    List.Forall₂ (fun kp sl =>
-      kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-      match kp.2.2 with
-      | none => absProjKeyPresFor? sl.1 (p₀ ++ p₁) = none
-      | some (v_in_llbc, shr_in) =>
-          ∃ σ_old r_old, absProjKeyPresFor? sl.1 (p₀ ++ p₁) = some (σ_old, sl.2) ∧
-            S_sym σ_old = some r_old ∧ r_old.lv = v_in_llbc ∧ r_old.shrOrig = shr_in)
-      kps sls := by
-  induction h with
-  | nil => exact .nil
-  | @cons kp sl kps' sls' hhd _ ih =>
-    refine .cons ?_ (ih fun s hs => hnone s (.tail _ hs))
-    rcases hhd with ⟨h1, h2, hm⟩
-    refine ⟨h1, h2, ?_⟩
-    have hn0 := hnone sl (.head _)
-    cases hopt : kp.2.2 with
-    | none =>
-      rw [hopt] at hm
-      exact (absProjKeyPresFor?_append_left_none hn0).trans hm
-    | some vs =>
-      rw [hopt] at hm
-      obtain ⟨σ, r_o, hkp, hs, hlv, hsh⟩ := hm
-      exact ⟨σ, r_o, (absProjKeyPresFor?_append_left_none hn0).trans hkp, hs, hlv, hsh⟩
-
-theorem projInput_borrowsOutKP_match {Ω : LLBCSharp.State} {regions kpRegions : List RegionVar}
-    {L : Loan → LLBC.Loan} {S_sym : SymCtx} {r : RegionVar}
-    {paramKP : List (Nat × List RegionVar)} {idx : Nat}
-    (hkpeq : kpRegions = keyPresRegionsFor paramKP idx) :
+theorem projInput_borrowsOut_match {Ω : LLBCSharp.State} {regions : List RegionVar}
+    {L : Loan → LLBC.Loan} {S_sym : SymCtx} {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {v_llbc : LLBC.Val} {dir : List Val} {projs : List AbsProj},
-      WellTypedArgNested Ω regions kpRegions Bool.false v τ →
+      WellTypedArgNested Ω regions Bool.false v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
-      (τ.hasNestedMut = Bool.true → kpRegions = []) →
-      (∀ ℓ, v.countBorrowMut ℓ ≤ 1) →
-      ProjInput r kpRegions v τ dir projs →
-      List.Forall₂ (fun kp sl =>
-        kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-        match kp.2.2 with
-        | none => absProjKeyPresFor? sl.1 projs = none
-        | some (v_in_llbc, shr_in) =>
-            ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs = some (σ_old, sl.2) ∧
-              S_sym σ_old = some r_old ∧ r_old.lv = v_in_llbc ∧ r_old.shrOrig = shr_in)
-        (llbcBorrowsOutKPAtNested r paramKP idx τ v_llbc)
+      ProjInput r v τ dir projs →
+      List.Forall₂ (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
+        (llbcBorrowsOutAtNested r τ v_llbc)
         (dir.flatMap activeBorrowMutTys) := by
-  intro v τ v_llbc dir projs hwt hfacts hkp_clean huniq hpi
+  intro v τ v_llbc dir projs hwt hfacts hpi
   induction hpi generalizing v_llbc with
   | ignore hnoReg =>
-    rw [llbcBorrowsOutKPAtNested_eq_nil_of_containsRegion_false hnoReg]
+    rw [llbcBorrowsOutAtNested_eq_nil_of_containsRegion_false hnoReg]
     exact .nil
   | @pair v₀ v₁ τ₀ τ₁ dir₀ dir₁ projs₀ projs₁ h₀ h₁ ih₀ ih₁ =>
     have pairComb :
-        ∀ (hw₀ : WellTypedArgNested Ω regions kpRegions Bool.false v₀ τ₀)
-          (hw₁ : WellTypedArgNested Ω regions kpRegions Bool.false v₁ τ₁),
-          List.Forall₂ (fun kp sl =>
-            kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-            match kp.2.2 with
-            | none => absProjKeyPresFor? sl.1 (projs₀ ++ projs₁) = none
-            | some (v_in_llbc, shr_in) =>
-                ∃ σ_old r_old, absProjKeyPresFor? sl.1 (projs₀ ++ projs₁) = some (σ_old, sl.2) ∧
-                  S_sym σ_old = some r_old ∧ r_old.lv = v_in_llbc ∧ r_old.shrOrig = shr_in)
-            (llbcBorrowsOutKPAtNested r paramKP idx (.pair τ₀ τ₁) v_llbc)
+        ∀ (hw₀ : WellTypedArgNested Ω regions Bool.false v₀ τ₀)
+          (hw₁ : WellTypedArgNested Ω regions Bool.false v₁ τ₁),
+          List.Forall₂ (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
+            (llbcBorrowsOutAtNested r (.pair τ₀ τ₁) v_llbc)
             ((dir₀ ++ dir₁).flatMap activeBorrowMutTys) := by
       intro hw₀ hw₁
       obtain ⟨v0, v1, rfl, hf0, hf1⟩ := hfacts
-      dsimp only [llbcBorrowsOutKPAtNested]; rw [List.flatMap_append]
-      have hu0 : ∀ ℓ, v₀.countBorrowMut ℓ ≤ 1 := fun ℓ => by
-        have := huniq ℓ; dsimp only [Val.countBorrowMut] at this; omega
-      have hu1 : ∀ ℓ, v₁.countBorrowMut ℓ ≤ 1 := fun ℓ => by
-        have := huniq ℓ; dsimp only [Val.countBorrowMut] at this; omega
-      have hkp0 : τ₀.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp_clean (by simp [Ty.hasNestedMut, h])
-      have hkp1 : τ₁.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp_clean (by simp [Ty.hasNestedMut, h])
-      have hn1 : ∀ sl ∈ dir₀.flatMap activeBorrowMutTys, absProjKeyPresFor? sl.1 projs₁ = none := by
-        intro sl hsl
-        refine absProjKeyPresFor?_none_of_noKeyPres fun q hq ℓ' σ' τ' heq => ?_
-        subst heq
-        have hc0 := projInput_dir_mem_countBorrowMut h₀ hsl
-        have hc1 := projInput_keyPres_mem_countBorrowMut h₁ hq
-        have := huniq sl.1; dsimp only [Val.countBorrowMut] at this
-        intro h_eq; rw [h_eq] at hc1; omega
-      have hn0 : ∀ sl ∈ dir₁.flatMap activeBorrowMutTys, absProjKeyPresFor? sl.1 projs₀ = none := by
-        intro sl hsl
-        refine absProjKeyPresFor?_none_of_noKeyPres fun q hq ℓ' σ' τ' heq => ?_
-        subst heq
-        have hc1 := projInput_dir_mem_countBorrowMut h₁ hsl
-        have hc0 := projInput_keyPres_mem_countBorrowMut h₀ hq
-        have := huniq sl.1; dsimp only [Val.countBorrowMut] at this
-        intro h_eq; rw [h_eq] at hc0; omega
-      exact list_forall₂_append_ns
-        (list_forall₂_borrowsKP_weaken_projs (ih₀ hw₀ hf0 hkp0 hu0) hn1)
-        (list_forall₂_borrowsKP_weaken_projs_left (ih₁ hw₁ hf1 hkp1 hu1) hn0)
+      dsimp only [llbcBorrowsOutAtNested]; rw [List.flatMap_append]
+      exact list_forall₂_append_ns (ih₀ hw₀ hf0) (ih₁ hw₁ hf1)
     cases hwt with
     | base hb =>
       cases hb with
       | symbolic hnb _ _ _ =>
         have hg := giveBackDataTy?_eq_none_of_hasBorrows_false [r] hnb
         rw [projInput_dir_eq_nil_of_giveBack_none (.pair h₀ h₁) hg,
-          llbcBorrowsOutKPAtNested_eq_nil_of_hasBorrows_false hnb]
+          llbcBorrowsOutAtNested_eq_nil_of_hasBorrows_false hnb]
         exact .nil
       | pair hw₀ hw₁ => exact pairComb (.base hw₀) (.base hw₁)
     | pair hw₀ hw₁ => exact pairComb hw₀ hw₁
@@ -2571,7 +2267,7 @@ theorem projInput_borrowsOutKP_match {Ω : LLBCSharp.State} {regions kpRegions :
         simp [h0g, h1g] at hnm
       rfl
     have hdir0 := projInput_dir_eq_nil_of_giveBack_none h₀ hg0
-    have hll : llbcBorrowsOutKPAtNested r paramKP idx (.sum τ₀ τ₁) v_llbc = [] := by
+    have hll : llbcBorrowsOutAtNested r (.sum τ₀ τ₁) v_llbc = [] := by
       cases v_llbc <;> rfl
     rw [hdir0, hll]; exact .nil
   | @sumRight _ _ τ₀ τ₁ dir₁ _ h₁ _ hnm _ =>
@@ -2581,229 +2277,131 @@ theorem projInput_borrowsOutKP_match {Ω : LLBCSharp.State} {regions kpRegions :
         simp [h0g, h1g] at hnm
       rfl
     have hdir1 := projInput_dir_eq_nil_of_giveBack_none h₁ hg1
-    have hll : llbcBorrowsOutKPAtNested r paramKP idx (.sum τ₀ τ₁) v_llbc = [] := by
+    have hll : llbcBorrowsOutAtNested r (.sum τ₀ τ₁) v_llbc = [] := by
       cases v_llbc <;> rfl
     rw [hdir1, hll]; exact .nil
   | shared _ =>
-    rw [show llbcBorrowsOutKPAtNested r paramKP idx (.ref _ _) v_llbc = [] from by cases v_llbc <;> rfl]
+    rw [show llbcBorrowsOutAtNested r (.ref _ _) v_llbc = [] from by cases v_llbc <;> rfl]
     simp [activeBorrowMutTys]
   | sharedOpaque _ _ _ _ =>
-    rw [show llbcBorrowsOutKPAtNested r paramKP idx (.ref _ _) v_llbc = [] from by cases v_llbc <;> rfl]
+    rw [show llbcBorrowsOutAtNested r (.ref _ _) v_llbc = [] from by cases v_llbc <;> rfl]
     split <;> simp [activeBorrowMutTys]
   | @«mut» ℓ v_in τ_in hnoBor =>
     obtain ⟨vin, rfl, _⟩ := hfacts
-    dsimp only [llbcBorrowsOutKPAtNested]
+    dsimp only [llbcBorrowsOutAtNested]
     simp only [beq_self_eq_true, ↓reduceIte, List.flatMap_cons, List.flatMap_nil,
       List.append_nil, activeBorrowMutTys]
-    have hkp_false :
-        (!(keyPresRegionsFor paramKP idx).isEmpty && τ_in.hasBorrows &&
-          !τ_in.hasTopRef && !τ_in.hasMutBorrows) = Bool.false := by
-      cases hwt with
-      | base hb =>
-        cases hb with
-        | symbolic _ hp _ _ => simp [Val.isPlainVal] at hp
-        | «mut» _ hnb _ _ _ => simp [hnb]
-        | mutKeyPres _ _ _ _ _ _ _ _ _ _ _ => simp [Val.hasNoBorrows] at hnoBor
-      | mutNested _ hbor hflat _ _ =>
-        have hkp_nil : kpRegions = [] := hkp_clean (by simp [Ty.hasNestedMut, hbor, hflat])
-        have hkp_empty : (keyPresRegionsFor paramKP idx).isEmpty = Bool.true := by
-          rw [← hkpeq, hkp_nil]; rfl
-        simp [hkp_empty]
-    rw [hkp_false]; exact .cons ⟨rfl, rfl, rfl⟩ .nil
-  | @mutKeyPres ℓ σ_old τ_sv τ_in ρ' hkpNonEmpty hcov hflat hbor =>
-    cases hwt with
-    | base hb =>
-      cases hb with
-      | symbolic _ hp _ _ => simp [Val.isPlainVal] at hp
-      | «mut» _ hnb _ _ _ => simp [hnb] at hbor
-      | mutKeyPres _ _ _ _ _ _ heq_sv _ hnoTop hnoMut _ =>
-        obtain ⟨vin, rfl, hfin⟩ := hfacts
-        have ⟨shrOrig, hv_sb, hS, htok⟩ : ∃ shrOrig hv_sb,
-            S_sym σ_old = some (.owned vin shrOrig) ∧
-              SymShrTokMatch shrOrig (symShrLeaves τ_sv vin hv_sb) := by
-          cases τ_in <;> exact hfin
-        dsimp only [llbcBorrowsOutKPAtNested]
-        have hkp_ne : (keyPresRegionsFor paramKP idx).isEmpty = Bool.false := by
-          cases h_em : (keyPresRegionsFor paramKP idx).isEmpty
-          · rfl
-          · rw [← hkpeq] at h_em; exact absurd (List.isEmpty_iff.mp h_em) hkpNonEmpty
-        by_cases hr : ρ' == r
-        · have hr' : (r == ρ') = Bool.true := beq_iff_eq.mpr (beq_iff_eq.mp hr).symm
-          simp only [hr, hr', ↓reduceIte, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-            activeBorrowMutTys]
-          have hcond_eq : (!(keyPresRegionsFor paramKP idx).isEmpty && τ_in.hasBorrows &&
-              !τ_in.hasTopRef && !τ_in.hasMutBorrows) = Bool.true := by
-            simp [hkp_ne, hbor, hnoTop, hnoMut]
-          rw [hcond_eq]
-          simp only [↓reduceIte, Val.ty]
-          have htop_sv : (Ty.hasTopRef τ_sv) = Bool.false := by
-            rw [eqUpToRegions_hasTopRef_ns heq_sv]; exact hnoTop
-          have hshr_nil := symShrLeaves_eq_nil_of_hasTopRef_false htop_sv (v_llbc := vin) (hv := hv_sb)
-          rw [hshr_nil] at htok
-          have hshrOrig : shrOrig = [] := symShrTokMatch_eq_nil_of_right_nil htok
-          refine .cons ⟨rfl, rfl, σ_old, .owned vin shrOrig, ?_, hS, rfl, hshrOrig⟩ .nil
-          simp [absProjKeyPresFor?]
-        · have hr' : (r == ρ') = Bool.false := by
-            cases h_eq : (r == ρ')
-            · rfl
-            · exact absurd (beq_iff_eq.mpr (beq_iff_eq.mp h_eq).symm) hr
-          simp [hr, hr']
-    | mutNested _ _ _ _ _ =>
-      exact absurd (hkp_clean (by simp [Ty.hasNestedMut, hbor, hflat])) hkpNonEmpty
+    exact .cons ⟨rfl, rfl⟩ .nil
   | @symProj σ τ_sv τ hreg hflat heq =>
     cases hwt with
     | base hb =>
       cases hb with
       | symbolic _ hp _ _ => simp [Val.isPlainVal] at hp
       | symProj _ _ _ _ hhead _ _ =>
-        rw [llbcBorrowsOutKPAtNested_eq_nil_of_isSymProjHead hhead]
+        rw [llbcBorrowsOutAtNested_eq_nil_of_isSymProjHead hhead]
         exact .nil
 
 theorem projInputNested_dir_eq_nil_of_hasMutBorrows_false {r : RegionVar} :
-    ∀ {kpRegions : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      ProjInputNested r allowAny v τ dir nest projs pipe →
       τ.hasMutBorrows = Bool.false →
       dir.flatMap activeBorrowMutTys = []
-  | _, _, _, _, _, _, _, _, .base h, hm =>
+  | _, _, _, _, _, _, _, .base h, hm =>
     projInput_dir_eq_nil_of_giveBack_none h (giveBackDataTy?_singleton_eq_none_of_hasMutBorrows_false r hm)
-  | _, _, _, _, _, _, _, _, .pair h₀ h₁, hm => by
+  | _, _, _, _, _, _, _, .pair h₀ h₁, hm => by
     simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hm
     simp [List.flatMap_append, projInputNested_dir_eq_nil_of_hasMutBorrows_false h₀ hm.1,
       projInputNested_dir_eq_nil_of_hasMutBorrows_false h₁ hm.2]
-  | _, _, _, _, _, _, _, _, .sumLeft h₀ _ _, hm => by
+  | _, _, _, _, _, _, _, .sumLeft h₀ _ _, hm => by
     simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hm
     exact projInputNested_dir_eq_nil_of_hasMutBorrows_false h₀ hm.1
-  | _, _, _, _, _, _, _, _, .sumRight h₁ _ _, hm => by
+  | _, _, _, _, _, _, _, .sumRight h₁ _ _, hm => by
     simp only [Ty.hasMutBorrows, Bool.or_eq_false_iff] at hm
     exact projInputNested_dir_eq_nil_of_hasMutBorrows_false h₁ hm.2
-  | _, _, _, _, _, _, _, _, .mutNested _ _ _ _, hm => by simp [Ty.hasMutBorrows] at hm
-  | _, _, _, _, _, _, _, _, .symProjInner _ _ _ _, _ => rfl
+  | _, _, _, _, _, _, _, .mutNested _ _ _ _, hm => by simp [Ty.hasMutBorrows] at hm
+  | _, _, _, _, _, _, _, .symProjInner _ _ _ _, _ => rfl
 
 theorem projInputNested_dir_eq_nil_of_hasBorrows_false {r : RegionVar} :
-    ∀ {kpRegions : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      ProjInputNested r allowAny v τ dir nest projs pipe →
       τ.hasBorrows = Bool.false →
       dir.flatMap activeBorrowMutTys = []
-  | _, _, _, _, _, _, _, _, .base h, hb =>
+  | _, _, _, _, _, _, _, .base h, hb =>
     projInput_dir_eq_nil_of_giveBack_none h (giveBackDataTy?_eq_none_of_hasBorrows_false [r] hb)
-  | _, _, _, _, _, _, _, _, .pair h₀ h₁, hb => by
+  | _, _, _, _, _, _, _, .pair h₀ h₁, hb => by
     simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hb
     simp [List.flatMap_append, projInputNested_dir_eq_nil_of_hasBorrows_false h₀ hb.1,
       projInputNested_dir_eq_nil_of_hasBorrows_false h₁ hb.2]
-  | _, _, _, _, _, _, _, _, .sumLeft h₀ _ _, hb => by
+  | _, _, _, _, _, _, _, .sumLeft h₀ _ _, hb => by
     simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hb
     exact projInputNested_dir_eq_nil_of_hasBorrows_false h₀ hb.1
-  | _, _, _, _, _, _, _, _, .sumRight h₁ _ _, hb => by
+  | _, _, _, _, _, _, _, .sumRight h₁ _ _, hb => by
     simp only [Ty.hasBorrows, Bool.or_eq_false_iff] at hb
     exact projInputNested_dir_eq_nil_of_hasBorrows_false h₁ hb.2
-  | _, _, _, _, _, _, _, _, .mutNested _ _ _ _, hb => by simp [Ty.hasBorrows] at hb
-  | _, _, _, _, _, _, _, _, .symProjInner _ _ _ _, hb => rfl
+  | _, _, _, _, _, _, _, .mutNested _ _ _ _, hb => by simp [Ty.hasBorrows] at hb
+  | _, _, _, _, _, _, _, .symProjInner _ _ _ _, hb => rfl
 
-theorem projInputNested_borrowsOutKP_match {Ω : LLBCSharp.State}
-    {regions kpRegions : List RegionVar} {L : Loan → LLBC.Loan} {S_sym : SymCtx}
-    {r : RegionVar} {paramKP : List (Nat × List RegionVar)} {idx : Nat}
-    (hkpeq : kpRegions = keyPresRegionsFor paramKP idx) :
+theorem projInputNested_borrowsOut_match {Ω : LLBCSharp.State}
+    {regions : List RegionVar} {L : Loan → LLBC.Loan} {S_sym : SymCtx}
+    {r : RegionVar} :
     ∀ {v : Val} {τ : Ty} {v_llbc : LLBC.Val} {dir nest : List Val} {projs pipe : List AbsProj},
-      WellTypedArgNested Ω regions kpRegions Bool.false v τ →
+      WellTypedArgNested Ω regions Bool.false v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
       τ.noNestedMutInSum = Bool.true →
-      (τ.hasNestedMut = Bool.true → kpRegions = []) →
-      (∀ ℓ, v.countBorrowMut ℓ ≤ 1) →
-      ProjInputNested r kpRegions Bool.false v τ dir nest projs pipe →
-      List.Forall₂ (fun kp sl =>
-        kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-        match kp.2.2 with
-        | none => absProjKeyPresFor? sl.1 projs = none
-        | some (v_in_llbc, shr_in) =>
-            ∃ σ_old r_old, absProjKeyPresFor? sl.1 projs = some (σ_old, sl.2) ∧
-              S_sym σ_old = some r_old ∧ r_old.lv = v_in_llbc ∧ r_old.shrOrig = shr_in)
-        (llbcBorrowsOutKPAtNested r paramKP idx τ v_llbc)
+      ProjInputNested r Bool.false v τ dir nest projs pipe →
+      List.Forall₂ (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
+        (llbcBorrowsOutAtNested r τ v_llbc)
         (dir.flatMap activeBorrowMutTys) := by
-  intro v τ v_llbc dir nest projs pipe hwt hfacts hnsum hkp_clean huniq hpi
+  intro v τ v_llbc dir nest projs pipe hwt hfacts hnsum hpi
   generalize ha : Bool.false = allowAny at hwt hpi
   induction hpi generalizing v_llbc with
-  | base h => subst ha; exact projInput_borrowsOutKP_match hkpeq hwt hfacts hkp_clean huniq h
+  | base h => subst ha; exact projInput_borrowsOut_match hwt hfacts h
   | @pair _ v₀ v₁ τ₀ τ₁ dir₀ dir₁ _ _ projs₀ projs₁ _ _ h₀ h₁ ih₀ ih₁ =>
     subst ha
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum
     have pairCombine :
-        ∀ (hw₀ : WellTypedArgNested Ω regions kpRegions Bool.false v₀ τ₀)
-          (hw₁ : WellTypedArgNested Ω regions kpRegions Bool.false v₁ τ₁),
-          List.Forall₂ (fun kp sl =>
-            kp.1 = L sl.1 ∧ kp.2.1 = sl.2 ∧
-            match kp.2.2 with
-            | none => absProjKeyPresFor? sl.1 (projs₀ ++ projs₁) = none
-            | some (v_in_llbc, shr_in) =>
-                ∃ σ_old r_old, absProjKeyPresFor? sl.1 (projs₀ ++ projs₁) = some (σ_old, sl.2) ∧
-                  S_sym σ_old = some r_old ∧ r_old.lv = v_in_llbc ∧ r_old.shrOrig = shr_in)
-            (llbcBorrowsOutKPAtNested r paramKP idx (.pair τ₀ τ₁) v_llbc)
+        ∀ (hw₀ : WellTypedArgNested Ω regions Bool.false v₀ τ₀)
+          (hw₁ : WellTypedArgNested Ω regions Bool.false v₁ τ₁),
+          List.Forall₂ (fun kp sl => kp.1 = L sl.1 ∧ kp.2 = sl.2)
+            (llbcBorrowsOutAtNested r (.pair τ₀ τ₁) v_llbc)
             ((dir₀ ++ dir₁).flatMap activeBorrowMutTys) := by
       intro hw₀ hw₁
       obtain ⟨v0, v1, rfl, hf0, hf1⟩ := hfacts
-      dsimp only [llbcBorrowsOutKPAtNested]; rw [List.flatMap_append]
-      have hu0 : ∀ ℓ, v₀.countBorrowMut ℓ ≤ 1 := fun ℓ => by
-        have := huniq ℓ; dsimp only [Val.countBorrowMut] at this; omega
-      have hu1 : ∀ ℓ, v₁.countBorrowMut ℓ ≤ 1 := fun ℓ => by
-        have := huniq ℓ; dsimp only [Val.countBorrowMut] at this; omega
-      have hkp0 : τ₀.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp_clean (by simp [Ty.hasNestedMut, h])
-      have hkp1 : τ₁.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp_clean (by simp [Ty.hasNestedMut, h])
-      have hn1 : ∀ sl ∈ dir₀.flatMap activeBorrowMutTys, absProjKeyPresFor? sl.1 projs₁ = none := by
-        intro sl hsl
-        refine absProjKeyPresFor?_none_of_noKeyPres fun q hq ℓ' σ' τ' heq => ?_
-        subst heq
-        have hc0 := projInputNested_dir_mem_countBorrowMut h₀ hsl
-        have hc1 := projInputNested_keyPres_mem_countBorrowMut h₁ hq
-        have := huniq sl.1; dsimp only [Val.countBorrowMut] at this
-        intro h_eq; rw [h_eq] at hc1; omega
-      have hn0 : ∀ sl ∈ dir₁.flatMap activeBorrowMutTys, absProjKeyPresFor? sl.1 projs₀ = none := by
-        intro sl hsl
-        refine absProjKeyPresFor?_none_of_noKeyPres fun q hq ℓ' σ' τ' heq => ?_
-        subst heq
-        have hc1 := projInputNested_dir_mem_countBorrowMut h₁ hsl
-        have hc0 := projInputNested_keyPres_mem_countBorrowMut h₀ hq
-        have := huniq sl.1; dsimp only [Val.countBorrowMut] at this
-        intro h_eq; rw [h_eq] at hc0; omega
-      exact list_forall₂_append_ns
-        (list_forall₂_borrowsKP_weaken_projs (ih₀ hf0 hnsum.1 hkp0 hu0 rfl hw₀) hn1)
-        (list_forall₂_borrowsKP_weaken_projs_left (ih₁ hf1 hnsum.2 hkp1 hu1 rfl hw₁) hn0)
+      dsimp only [llbcBorrowsOutAtNested]; rw [List.flatMap_append]
+      exact list_forall₂_append_ns (ih₀ hf0 hnsum.1 rfl hw₀) (ih₁ hf1 hnsum.2 rfl hw₁)
     cases hwt with
     | base hb =>
       cases hb with
       | symbolic hnb _ _ _ =>
         rw [projInputNested_dir_eq_nil_of_hasBorrows_false (.pair h₀ h₁) hnb,
-          llbcBorrowsOutKPAtNested_eq_nil_of_hasBorrows_false hnb]
+          llbcBorrowsOutAtNested_eq_nil_of_hasBorrows_false hnb]
         exact .nil
       | pair hw₀ hw₁ => exact pairCombine (.base hw₀) (.base hw₁)
     | pair hw₀ hw₁ => exact pairCombine hw₀ hw₁
   | @sumLeft _ _ _ τ₀ τ₁ _ _ _ _ h₀ _ _ _ =>
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hnsum
     have hdir : _ = [] := projInputNested_dir_eq_nil_of_hasMutBorrows_false h₀ hnsum.1.2
-    have hll : llbcBorrowsOutKPAtNested r paramKP idx (.sum τ₀ τ₁) v_llbc = [] := by
+    have hll : llbcBorrowsOutAtNested r (.sum τ₀ τ₁) v_llbc = [] := by
       cases v_llbc <;> rfl
     rw [hdir, hll]; exact .nil
   | @sumRight _ _ _ τ₀ τ₁ _ _ _ _ h₁ _ _ _ =>
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hnsum
     have hdir : _ = [] := projInputNested_dir_eq_nil_of_hasMutBorrows_false h₁ hnsum.2
-    have hll : llbcBorrowsOutKPAtNested r paramKP idx (.sum τ₀ τ₁) v_llbc = [] := by
+    have hll : llbcBorrowsOutAtNested r (.sum τ₀ τ₁) v_llbc = [] := by
       cases v_llbc <;> rfl
     rw [hdir, hll]; exact .nil
   | @mutNested _ ℓ v_in ρ' τ_in _ _ _ _ hbor hflat _ _ =>
     obtain ⟨vin, rfl, _⟩ := hfacts
-    have hkp_nil : kpRegions = [] := hkp_clean (by simp [Ty.hasNestedMut, hbor, hflat])
-    have hkp_empty : (keyPresRegionsFor paramKP idx).isEmpty = Bool.true := by
-      rw [← hkpeq, hkp_nil]; rfl
-    dsimp only [llbcBorrowsOutKPAtNested]
+    dsimp only [llbcBorrowsOutAtNested]
     by_cases hr : r == ρ'
     · have hr' : (ρ' == r) = Bool.true := beq_iff_eq.mpr (beq_iff_eq.mp hr).symm
       simp only [hr, hr', ↓reduceIte, List.flatMap_cons, List.flatMap_nil, List.append_nil,
-        activeBorrowMutTys, hkp_empty, Bool.not_true, Bool.false_and, Bool.false_eq_true]
-      exact .cons ⟨rfl, rfl, rfl⟩ .nil
-    · have hr' : (ρ' == r) = Bool.false := by
-        cases h_eq : (ρ' == r)
-        · rfl
-        · exact absurd (beq_iff_eq.mpr (beq_iff_eq.mp h_eq).symm) hr
+        activeBorrowMutTys]
+      exact .cons ⟨rfl, rfl⟩ .nil
+    · have hr' : (ρ' == r) = Bool.false :=
+        Bool.eq_false_iff.mpr fun h => hr (beq_iff_eq.mpr (beq_iff_eq.mp h).symm)
       simp [hr, hr']
   | symProjInner _ _ _ _ => cases ha
 
@@ -2839,23 +2437,20 @@ theorem collectNestedOuterRegions_eq_nil_of_containsRegion_false {r : RegionVar}
   | bool | int | unit | rawPtr _ | adt _ => intro _; rfl
 
 theorem wellTypedArgNested_base_pendingLoans_nil {Ω : LLBCSharp.State}
-    {regions kpRegions : List RegionVar} {L : Loan → LLBC.Loan} {S_sym : SymCtx} {r : RegionVar} :
+    {regions : List RegionVar} {L : Loan → LLBC.Loan} {S_sym : SymCtx} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {v_llbc : LLBC.Val} {dir : List Val} {projs : List AbsProj},
-      WellTypedArgNested Ω regions kpRegions allowAny v τ →
+      WellTypedArgNested Ω regions allowAny v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
       τ.noNestedMutInSum = Bool.true →
-      (τ.hasNestedMut = Bool.true → kpRegions = []) →
-      ProjInput r kpRegions v τ dir projs →
+      ProjInput r v τ dir projs →
       llbcNestedPendingLoansAt r τ v_llbc = [] := by
-  intro allowAny v τ v_llbc dir projs hwt hfacts hns hkp hpi
+  intro allowAny v τ v_llbc dir projs hwt hfacts hns hpi
   induction hpi generalizing allowAny v_llbc with
   | ignore hnoReg =>
     exact (llbcNestedSlots_eq_nil_of_outer v_llbc
       (collectNestedOuterRegions_eq_nil_of_containsRegion_false hnoReg)).1
   | @pair v₀ v₁ τ₀ τ₁ _ _ _ _ h₀ h₁ ih₀ ih₁ =>
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hns
-    have hkp0 : τ₀.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp (by simp [Ty.hasNestedMut, h])
-    have hkp1 : τ₁.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp (by simp [Ty.hasNestedMut, h])
     cases hwt with
     | base hb =>
       cases hb with
@@ -2864,13 +2459,13 @@ theorem wellTypedArgNested_base_pendingLoans_nil {Ω : LLBCSharp.State}
       | pair hw₀ hw₁ =>
         obtain ⟨v0, v1, rfl, hf0, hf1⟩ := hfacts
         dsimp only [llbcNestedPendingLoansAt]
-        rw [ih₀ (allowAny := allowAny) (.base hw₀) hf0 hns.1 hkp0,
-          ih₁ (allowAny := allowAny) (.base hw₁) hf1 hns.2 hkp1]; rfl
+        rw [ih₀ (allowAny := allowAny) (.base hw₀) hf0 hns.1,
+          ih₁ (allowAny := allowAny) (.base hw₁) hf1 hns.2]; rfl
     | pair hw₀ hw₁ =>
       obtain ⟨v0, v1, rfl, hf0, hf1⟩ := hfacts
       dsimp only [llbcNestedPendingLoansAt]
-      rw [ih₀ (allowAny := allowAny) hw₀ hf0 hns.1 hkp0,
-        ih₁ (allowAny := allowAny) hw₁ hf1 hns.2 hkp1]; rfl
+      rw [ih₀ (allowAny := allowAny) hw₀ hf0 hns.1,
+        ih₁ (allowAny := allowAny) hw₁ hf1 hns.2]; rfl
   | sumLeft _ _ _ _ | sumRight _ _ _ _ =>
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true, Bool.not_eq_true'] at hns
     exact llbcNestedPendingLoansAt_eq_nil_of_hasNestedMut_false
@@ -2880,19 +2475,17 @@ theorem wellTypedArgNested_base_pendingLoans_nil {Ω : LLBCSharp.State}
     obtain ⟨vin, rfl, _⟩ := hfacts
     dsimp only [llbcNestedPendingLoansAt]
     simp only [bne_self_eq_false, Bool.false_and, Bool.false_eq_true, ↓reduceIte]
-  | mutKeyPres hne _ hflat hbor =>
-    exact absurd (hkp (by simp [Ty.hasNestedMut, hbor, hflat])) hne
   | symProj _ hflat _ =>
     exact llbcNestedPendingLoansAt_eq_nil_of_hasNestedMut_false
       (hasNestedMut_eq_false_of_flatMut_noSum hflat hns)
 
 theorem projInputNested_isNested_eq_nil_of_hasNestedMut_false {r : RegionVar} :
-    ∀ {kpRegions : List RegionVar} {allowAny : Bool} {v : Val} {τ : Ty}
+    ∀ {allowAny : Bool} {v : Val} {τ : Ty}
       {dir nest : List Val} {projs pipe : List AbsProj},
       τ.hasNestedMut = Bool.false →
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      ProjInputNested r allowAny v τ dir nest projs pipe →
       nest = [] ∧ pipe = [] := by
-  intro kpRegions allowAny v τ dir nest projs pipe hnn hpi
+  intro allowAny v τ dir nest projs pipe hnn hpi
   induction hpi with
   | base _ | symProjInner _ _ _ _ => exact ⟨rfl, rfl⟩
   | pair _ _ ih₀ ih₁ =>
@@ -2909,36 +2502,33 @@ theorem projInputNested_isNested_eq_nil_of_hasNestedMut_false {r : RegionVar} :
   | mutNested hbor hflat _ _ _ => simp [Ty.hasNestedMut, hbor, hflat] at hnn
 
 theorem projInputNested_pendingLoans_match {Ω : LLBCSharp.State}
-    {regions kpRegions : List RegionVar} {L : Loan → LLBC.Loan} {S_sym : SymCtx} {r : RegionVar} :
+    {regions : List RegionVar} {L : Loan → LLBC.Loan} {S_sym : SymCtx} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {v_llbc : LLBC.Val}
       {dir nest : List Val} {projs pipe : List AbsProj},
-      WellTypedArgNested Ω regions kpRegions allowAny v τ →
+      WellTypedArgNested Ω regions allowAny v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
       τ.noNestedMutInSum = Bool.true →
-      (τ.hasNestedMut = Bool.true → kpRegions = []) →
-      ProjInputNested r kpRegions allowAny v τ dir nest projs pipe →
+      ProjInputNested r allowAny v τ dir nest projs pipe →
       llbcNestedPendingLoansAt r τ v_llbc =
         pipe.filterMap (fun p => match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
       ∀ p ∈ pipe, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r] := by
-  intro allowAny v τ v_llbc dir nest projs pipe hwt hfacts hnsum hkp_clean hpi
+  intro allowAny v τ v_llbc dir nest projs pipe hwt hfacts hnsum hpi
   induction hpi generalizing v_llbc with
   | base hb =>
-    exact ⟨wellTypedArgNested_base_pendingLoans_nil hwt hfacts hnsum hkp_clean hb, fun _ hp => by cases hp⟩
+    exact ⟨wellTypedArgNested_base_pendingLoans_nil hwt hfacts hnsum hb, fun _ hp => by cases hp⟩
   | @pair allowAny' v₀ v₁ τ₀ τ₁ _ _ _ _ _ _ pipe₀ pipe₁ h₀ h₁ ih₀ ih₁ =>
     simp only [Ty.noNestedMutInSum, Bool.and_eq_true] at hnsum
     have pairComb :
-        ∀ (hw₀ : WellTypedArgNested Ω regions kpRegions allowAny' v₀ τ₀)
-          (hw₁ : WellTypedArgNested Ω regions kpRegions allowAny' v₁ τ₁),
+        ∀ (hw₀ : WellTypedArgNested Ω regions allowAny' v₀ τ₀)
+          (hw₁ : WellTypedArgNested Ω regions allowAny' v₁ τ₁),
           llbcNestedPendingLoansAt r (.pair τ₀ τ₁) v_llbc =
             (pipe₀ ++ pipe₁).filterMap (fun p =>
               match p with | .pendingProjLoans ℓ τ_in _ => some (L ℓ, τ_in) | _ => none) ∧
           ∀ p ∈ pipe₀ ++ pipe₁, ∃ ℓ τ_in, p = .pendingProjLoans ℓ τ_in [r] := by
       intro hw₀ hw₁
       obtain ⟨v0, v1, rfl, hf0, hf1⟩ := hfacts
-      have hkp0 : τ₀.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp_clean (by simp [Ty.hasNestedMut, h])
-      have hkp1 : τ₁.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp_clean (by simp [Ty.hasNestedMut, h])
-      obtain ⟨hl0, hm0⟩ := ih₀ hw₀ hf0 hnsum.1 hkp0
-      obtain ⟨hl1, hm1⟩ := ih₁ hw₁ hf1 hnsum.2 hkp1
+      obtain ⟨hl0, hm0⟩ := ih₀ hw₀ hf0 hnsum.1
+      obtain ⟨hl1, hm1⟩ := ih₁ hw₁ hf1 hnsum.2
       refine ⟨by dsimp only [llbcNestedPendingLoansAt]; rw [List.filterMap_append, hl0, hl1], fun p hp => ?_⟩
       rcases List.mem_append.mp hp with hp0 | hp1
       · exact hm0 p hp0
@@ -2982,12 +2572,12 @@ theorem projInputNested_pendingLoans_match {Ω : LLBCSharp.State}
     exact ⟨llbcNestedPendingLoansAt_eq_nil_of_hasNestedMut_false hnn, fun _ hp => by cases hp⟩
 
 theorem projInput_noMutProjBorrows_of_giveBack_none {r : RegionVar} :
-    ∀ {kpRegions : List RegionVar} {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
-      ProjInput r kpRegions v τ dir projs →
+    ∀ {v : Val} {τ : Ty} {dir : List Val} {projs : List AbsProj},
+      ProjInput r v τ dir projs →
       giveBackDataTy? [r] τ = none →
       ∀ p ∈ projs, p.isProjBorrows = Bool.false ∨
         ∃ σ τ_p R, p = .projBorrows σ τ_p R ∧ giveBackDataTy? R τ_p = none := by
-  intro kpRegions v τ dir projs hpi hg p hp
+  intro v τ dir projs hpi hg p hp
   induction hpi with
   | ignore _ | shared _ | sharedOpaque _ _ _ _ | «mut» _ => cases hp
   | pair _ _ iha ihb =>
@@ -3007,9 +2597,6 @@ theorem projInput_noMutProjBorrows_of_giveBack_none {r : RegionVar} :
     cases hga : giveBackDataTy? [r] _ <;> cases hgb : giveBackDataTy? [r] _ <;>
       rw [hga, hgb] at hg <;> try cases hg
     exact ihb hgb hp
-  | mutKeyPres _ _ _ _ _ =>
-    simp only [List.mem_ite_nil_right, List.mem_singleton] at hp
-    rw [hp.2]; exact .inl rfl
   | symProj _ _ _ _ _ =>
     simp only [List.mem_singleton] at hp; rw [hp]; exact .inr ⟨_, _, _, rfl, hg⟩
 
@@ -3031,21 +2618,20 @@ theorem absProjMutOutputs_of_noMutProjBorrows {hlc : HasLC} {GF : BundledGFuncto
       · injection heq with hs ht hr; subst hs ht hr
         dsimp only [List.filterMap_cons, AbsProj.projBorrowsSlotData?, absProjMutOutputs]
         rw [hg]; exact ⟨hf, hent⟩
-    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ | keyPres _ _ _ =>
+    | projLoans _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ =>
       exact ⟨hf, hent⟩
 
 theorem projInput_mutProj_match {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
-    {regions kpRegions : List RegionVar} {L : Loan → LLBC.Loan} {S_sym : SymCtx} {r : RegionVar} :
+    {regions : List RegionVar} {L : Loan → LLBC.Loan} {S_sym : SymCtx} {r : RegionVar} :
     ∀ {allowAny : Bool} {v : Val} {τ : Ty} {v_llbc : LLBC.Val} {dir : List Val} {projs : List AbsProj},
-      WellTypedArgNested Ω regions kpRegions allowAny v τ →
+      WellTypedArgNested Ω regions allowAny v τ →
       WellTypedArgLLBCFacts L S_sym τ v v_llbc →
-      (τ.hasNestedMut = Bool.true → kpRegions = []) →
-      ProjInput r kpRegions v τ dir projs →
+      ProjInput r v τ dir projs →
       (projs.filterMap AbsProj.projBorrowsSlotData?).length = (llbcMutProjSlotsAt r τ v_llbc).length ∧
       ∀ hvs, hvs.length = (llbcMutProjSlotsAt r τ v_llbc).length →
         concreteProjMut (GF := GF) γt r (llbcMutProjSlotsAt r τ v_llbc) hvs ⊢
           absProjMutOutputs (GF := GF) γt S_sym projs hvs := by
-  intro allowAny v τ v_llbc dir projs hwt hfacts hkp_clean hpi
+  intro allowAny v τ v_llbc dir projs hwt hfacts hpi
   induction hpi generalizing v_llbc with
   | ignore hnoReg =>
     rw [llbcMutProjSlotsAt_eq_nil_of_containsRegion_false hnoReg]
@@ -3053,8 +2639,8 @@ theorem projInput_mutProj_match {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
     cases hvs with | cons => cases hlen | nil => exact BI.Affine.affine
   | @pair v₀ v₁ τ₀ τ₁ _ _ projs₀ projs₁ h₀ h₁ ih₀ ih₁ =>
     have pairComb :
-        ∀ (hw₀ : WellTypedArgNested Ω regions kpRegions allowAny v₀ τ₀)
-          (hw₁ : WellTypedArgNested Ω regions kpRegions allowAny v₁ τ₁),
+        ∀ (hw₀ : WellTypedArgNested Ω regions allowAny v₀ τ₀)
+          (hw₁ : WellTypedArgNested Ω regions allowAny v₁ τ₁),
           ((projs₀ ++ projs₁).filterMap AbsProj.projBorrowsSlotData?).length =
             (llbcMutProjSlotsAt r (.pair τ₀ τ₁) v_llbc).length ∧
           ∀ hvs, hvs.length = (llbcMutProjSlotsAt r (.pair τ₀ τ₁) v_llbc).length →
@@ -3062,10 +2648,8 @@ theorem projInput_mutProj_match {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
               absProjMutOutputs (GF := GF) γt S_sym (projs₀ ++ projs₁) hvs := by
       intro hw₀ hw₁
       obtain ⟨v0, v1, rfl, hf0, hf1⟩ := hfacts
-      have hkp0 : τ₀.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp_clean (by simp [Ty.hasNestedMut, h])
-      have hkp1 : τ₁.hasNestedMut = Bool.true → kpRegions = [] := fun h => hkp_clean (by simp [Ty.hasNestedMut, h])
-      obtain ⟨hl0, he0⟩ := ih₀ hw₀ hf0 hkp0
-      obtain ⟨hl1, he1⟩ := ih₁ hw₁ hf1 hkp1
+      obtain ⟨hl0, he0⟩ := ih₀ hw₀ hf0
+      obtain ⟨hl1, he1⟩ := ih₁ hw₁ hf1
       dsimp only [llbcMutProjSlotsAt]
       refine ⟨by rw [List.filterMap_append, List.length_append, List.length_append, hl0, hl1], ?_⟩
       exact concreteProjMut_append_ent_absProjMutOutputs hl0 he0 he1
@@ -3100,8 +2684,6 @@ theorem projInput_mutProj_match {γt : LLBC.ThreadId} {Ω : LLBCSharp.State}
     dsimp only [llbcMutProjSlotsAt]
     refine ⟨rfl, fun hvs hlen => ?_⟩
     cases hvs with | cons => cases hlen | nil => exact BI.Affine.affine
-  | @mutKeyPres _ _ _ τ_in _ hkpNonEmpty _ hflat hbor =>
-    exact absurd (hkp_clean (by simp [Ty.hasNestedMut, hbor, hflat])) hkpNonEmpty
   | @symProj σ τ_sv τ hreg _ _ =>
     have ⟨shrOrig, _, hS, _⟩ : ∃ shrOrig hv_sb,
         S_sym σ = some (.owned v_llbc shrOrig) ∧

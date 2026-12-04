@@ -369,7 +369,6 @@ structure FunDecl where
   retTy : Ty
   body : Stmt
   emitBack : Bool := Bool.false
-  paramKeyPreserving : List (Nat × List RegionVar) := []
   remSlotTys : List (RegionVar × List Ty) := []
   deriving DecidableEq, Repr, Inhabited
 

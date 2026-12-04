@@ -11,7 +11,7 @@ guards on `.endAbstractionNested` and `.splitPendingMutBorrow`:
    extract `hnotInProjs_nested` and `hnestedNoRefInRef` from the Batch 2.5 fields on
    `ReleaseAbsValsNestedI.mutBorrowPending`.
 3. `releaseAbsValsNested_resolved_of_pendingProjWF`: derives `hresolved` from
-   `Ω.PendingProjWF` + `ReleaseAbsValsNestedI.mutBorrowKeyPres.hnoPendLoan`.
+   `Ω.PendingProjWF`.
 4. `splitPending_noDupPipeProj_of_projWF`: derives `hnoDupPipeProj` from
    `StateProjWF.noProjBorrowsInValSymBs`.
 -/
@@ -61,14 +61,13 @@ theorem splitPendingSymBMatchesTy_of_argOK {R : List RegionVar} {v : Val} {τ : 
 theorem releaseAbsValsNested_notInProjs_nested {projs : List AbsProj} {Ω₀ Ω' : State}
     {vs : List Val} {pairs : List (Unnamed × SymId × Ty)}
     {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-    {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsNestedI projs Ω₀ vs Ω' pairs nestedPairs shrPairs kpPairs) :
+    {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsNestedI projs Ω₀ vs Ω' pairs nestedPairs shrPairs) :
     ∀ u ℓ σ τ, (u, ℓ, σ, τ) ∈ nestedPairs →
       (projs.any fun p => p.symId == σ) = Bool.false := by
   induction hrel with
   | nil => intro _ _ _ _ h; cases h
-  | plain _ _ ih | sharedBorrow _ _ ih | mutBorrow _ _ _ _ _ _ _ _ ih
-  | mutBorrowKeyPres _ _ _ _ _ _ ih => exact ih
+  | plain _ _ ih | sharedBorrow _ _ ih | mutBorrow _ _ _ _ _ _ _ ih => exact ih
   | mutBorrowPending _ _ _ _ _ hnotIn _ ih =>
     intro u ℓ σ τ hm
     rcases List.mem_cons.mp hm with hEq | htl
@@ -80,13 +79,12 @@ theorem releaseAbsValsNested_notInProjs_nested {projs : List AbsProj} {Ω₀ Ω'
 theorem releaseAbsValsNested_nestedNoRefInRef {projs : List AbsProj} {Ω₀ Ω' : State}
     {vs : List Val} {pairs : List (Unnamed × SymId × Ty)}
     {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-    {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsNestedI projs Ω₀ vs Ω' pairs nestedPairs shrPairs kpPairs) :
+    {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsNestedI projs Ω₀ vs Ω' pairs nestedPairs shrPairs) :
     ∀ u ℓ σ τ, (u, ℓ, σ, τ) ∈ nestedPairs → tyNoRefInRef τ = Bool.true := by
   induction hrel with
   | nil => intro _ _ _ _ h; cases h
-  | plain _ _ ih | sharedBorrow _ _ ih | mutBorrow _ _ _ _ _ _ _ _ ih
-  | mutBorrowKeyPres _ _ _ _ _ _ ih => exact ih
+  | plain _ _ ih | sharedBorrow _ _ ih | mutBorrow _ _ _ _ _ _ _ ih => exact ih
   | mutBorrowPending _ _ _ _ _ _ hnoRef ih =>
     intro u ℓ σ τ hm
     rcases List.mem_cons.mp hm with hEq | htl
@@ -96,8 +94,8 @@ theorem releaseAbsValsNested_nestedNoRefInRef {projs : List AbsProj} {Ω₀ Ω' 
 private theorem releaseAbsValsNested_resolved_aux {projs : List AbsProj} {Ω₀ Ω' : State}
     {vs : List Val} {pairs : List (Unnamed × SymId × Ty)}
     {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-    {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
-    (hrel : ReleaseAbsValsNestedI projs Ω₀ vs Ω' pairs nestedPairs shrPairs kpPairs)
+    {shrPairs : List (Unnamed × Loan × Ty)}
+    (hrel : ReleaseAbsValsNestedI projs Ω₀ vs Ω' pairs nestedPairs shrPairs)
     (hpend_ty : ∀ ℓ τ R, (∃ C ∈ Ω₀.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
       τ.hasBorrows = Bool.true ∧ τ.flatMut = Bool.true) :
     ∀ ℓ τ R, (∃ C ∈ Ω₀.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
@@ -115,7 +113,7 @@ private theorem releaseAbsValsNested_resolved_aux {projs : List AbsProj} {Ω₀ 
     rcases List.mem_cons.mp hv with hEq | htl
     · cases hEq
     · exact ih hpend_ty ℓ τ R hpend htl
-  | @mutBorrow _ _ ℓ₀ v' _ _ _ τ₀ _ _ _ _ _ _ _ _ hty _ _ hnn ih =>
+  | @mutBorrow _ _ ℓ₀ v' _ _ _ τ₀ _ _ _ _ _ _ _ hty _ hnn ih =>
     intro ℓ τ R hpend hv
     rcases List.mem_cons.mp hv with hEq | htl
     · cases hEq
@@ -124,15 +122,7 @@ private theorem releaseAbsValsNested_resolved_aux {projs : List AbsProj} {Ω₀ 
       have ⟨hb, hf⟩ := hpend_ty ℓ₀ τ R hpend
       simp [hb, hf] at hnn
     · exact ih hpend_ty ℓ τ R hpend htl
-  | @mutBorrowKeyPres _ _ ℓ₀ _ _ _ τ₀ _ _ _ _ _ _ _ _ _ _ hnoPend ih =>
-    intro ℓ τ R hpend hv
-    rcases List.mem_cons.mp hv with hEq | htl
-    · cases hEq
-      obtain ⟨C, hC, hp⟩ := hpend
-      have hfalse := hnoPend C hC (.pendingProjLoans ℓ₀ τ₀ R) hp rfl
-      simp [AbsProj.containsLoan] at hfalse
-    · exact ih hpend_ty ℓ τ R hpend htl
-  | @mutBorrowPending Ω_s _ ℓ₀ u₀ σ_new τ_in _ _ _ _ _ _ _ _ _ _ _ _ ih =>
+  | @mutBorrowPending Ω_s _ ℓ₀ u₀ σ_new τ_in _ _ _ _ _ _ _ _ _ _ _ ih =>
     intro ℓ τ R hpend hv
     by_cases he : ℓ₀ = ℓ
     · subst he; exact ⟨u₀, σ_new, τ_in, .head _⟩
@@ -166,10 +156,10 @@ private theorem releaseAbsValsNested_resolved_aux {projs : List AbsProj} {Ω₀ 
     `.pendingProjLoans ℓ τ R` is recorded in `nestedPairs`. -/
 theorem releaseAbsValsNested_resolved_of_pendingProjWF {Ω Ω_mid : State} {A : RegionAbs}
     {pairs : List (Unnamed × SymId × Ty)} {nestedPairs : List (Unnamed × Loan × SymId × Ty)}
-    {shrPairs : List (Unnamed × Loan × Ty)} {kpPairs : List (SymId × SymId)}
+    {shrPairs : List (Unnamed × Loan × Ty)}
     (hpwf : Ω.PendingProjWF)
     (hrel : ReleaseAbsValsNestedI A.projs (Ω.removeAbs A.absId) A.vals Ω_mid
-      pairs nestedPairs shrPairs kpPairs) :
+      pairs nestedPairs shrPairs) :
     ∀ ℓ τ R, (∃ C ∈ (Ω.removeAbs A.absId).abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
       Val.borrowMut ℓ (.ignored τ) ∈ A.vals →
       ∃ u σ_new τ', (u, ℓ, σ_new, τ') ∈ nestedPairs :=
