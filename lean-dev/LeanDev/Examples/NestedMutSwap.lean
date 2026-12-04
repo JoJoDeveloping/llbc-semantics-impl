@@ -341,10 +341,9 @@ def mainReborPairSwapDecl : LLBC.FunDecl :=
 
 def reborPairSwapProg : LLBCSharp.SafeProg := [reborPairSwapDecl, LLBCSharp.SafeFunDecl.ofDecl mainReborPairSwapDecl]
 
--- Blocked upstream in `SemanticsITree.lean` (`splitPendingByTy` missing `.loanMut` case for
--- `τ_r.hasBorrows = true`) & `ReorgSoundSplitPending.lean` (`SplitPendingArgOK` assumes
--- `τ_r.hasBorrows == false`): `rebor_pair_swap` returns `&'b mut &'a mut Int` out of
--- `s : &'b mut (&'a mut Int, &'a mut Int)`, leaving `.loanMut ℓ (.refMut rA .int)` in `v_gb`.
+-- Stage 2 target: `rebor_pair_swap` returns `&'b mut &'a mut Int` out of
+-- `s : &'b mut (&'a mut Int, &'a mut Int)`, which triggers multi-loan outer give-back /
+-- `pendingMut` (`hnoOtherPend`) beyond Stage 1b (`rebor_pair_swap_tuple` below covers the tuple-of-refs variant).
 -- #compile_llbc_prog reborPairSwapProg
 
 end ReborPairSwap
@@ -728,10 +727,10 @@ def boxLeakMutSig : LLBC.FunSig :=
     params := [("y", .refMut rA .int)]
     retTy := .refMut rB (.refMut rA .int) }
 
-/-- Test stub matching `wrapFnToSemNested boxLeakMutSig.toSymbolicStub`:
+/-- Verified pure `ITree` semantic model matching `wrapFnToSemNested boxLeakMutSig.toSymbolicStub`:
     `eraseTyData (toSymbolicTy (.refMut rB (.refMut rA .int))) = .unit`.
-    In the full `SpecE` implementation, the forward call allocates a ghost heap cell
-    and `back_b` / `pipe_a` / `main_a` pipe `gb_p` to the caller's `'a` slot. -/
+    In `BoxLeakMut.lean` / `BoxLeakMutNested.lean`, the low-level `PL` forward call allocates
+    a ghost heap cell and `back_b` / `pipe_a` / `main_a` pipe `gb_p` to the caller's `'a` slot. -/
 def boxLeakMutStub :
     Int → ITree (BaseE ⊕ₑ SpecE) (Int × (Int → ITree (BaseE ⊕ₑ SpecE) Int) ×
       (Int → ITree (BaseE ⊕ₑ SpecE) Int) × (Int → ITree (BaseE ⊕ₑ SpecE) Int)) :=

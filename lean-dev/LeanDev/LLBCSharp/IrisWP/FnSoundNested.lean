@@ -139,20 +139,6 @@ theorem nestedInnerRegionsOf_eq (regions : List RegionVar) (params : List (Var �
   congr 1; funext ρ; dsimp only [isNestedInnerRegion]
   rw [← outerRegionsOfInnerTys_eq params retTy ρ]; rfl
 
-theorem ReorgWF.to_nested {Eff : LeanDev.ITree.Effect} {Ω : State} {ρ : SemEnv Eff}
-    (h : ReorgWF Ω ρ) : NestedReorgBaseWF Ω ρ where
-  wf := h.wf
-  uniqueLoanShr := h.uniqueLoanShr
-  loanShrClean := h.loanShrClean
-  envBorrowsHaveLoan := h.envBorrowsHaveLoan
-  sharedLoansBorrowsHaveLoan := h.sharedLoansBorrowsHaveLoan
-  symWT := h.symWT
-  projWF := h.projWF
-  waitsOnWF := State.WaitsOnWF.of_all_nil h.noWaitsOn
-  pendingProjWF := State.PendingProjWF.of_no_pending h.noPendingProjs
-  pendingProjSlotWF := State.PendingProjSlotWF.of_no_pending h.noPendingProjs
-  absNoNestedRef := h.noNestedRef.2
-
 end Stage1bContracts
 
 section SyncSnapshots

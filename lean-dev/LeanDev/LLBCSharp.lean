@@ -41,7 +41,6 @@ import LeanDev.LLBCSharp.IrisWP.ReborrowKeepBase
 import LeanDev.LLBCSharp.IrisWP.StateRelReborrowLoan
 import LeanDev.LLBCSharp.IrisWP.ReborrowNodeKeep
 import LeanDev.LLBCSharp.IrisWP.StateRelReborrowBorrow
-import LeanDev.LLBCSharp.IrisWP.StateRelComplete
 import LeanDev.LLBCSharp.IrisWP.StmtSound
 import LeanDev.LLBCSharp.IrisWP.FnSound
 import LeanDev.LLBCSharp.Extern

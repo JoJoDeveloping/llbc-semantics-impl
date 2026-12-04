@@ -1,4 +1,3 @@
-import LeanDev.LLBCSharp.IrisWP.StateRelComplete
 import LeanDev.LLBCSharp.IrisWP.StmtSound
 
 /-!

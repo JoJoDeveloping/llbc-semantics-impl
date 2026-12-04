@@ -15,8 +15,10 @@ Assembles:
 1. Pure syntactic proof that every flat Stage 1a function signature (`nestedInnerRegions = []`,
    declared regions covering all parameter/return regions, `hasSelfNestedMut = false`) satisfies
    `!τ.hasNestedMut` for every parameter and return type (`hasNestedMut_eq_false_of_flat_regions`).
-2. Unconditional Stage 1b `StmtNestedHooks` / `StateRelNestedInvProp` / `StmtNestedInvProp` /
-   `stage1b_fn_body_sound_sym_{flat,nested}` assembly over `UniversalNestedCtxWF`.
+2. Stage 1b `StmtNestedHooks` / `StateRelNestedInvProp` / `StmtNestedInvProp` /
+   `stage1b_fn_body_sound_sym_{flat,nested}` assembly over `UniversalNestedCtxWF`
+   (carrying no temporary `stage1bExitSigOK` restriction, under the structural `hflat_prog` /
+   `hprog_wf` / `hws2_prog` well-formedness hypotheses).
 -/
 
 namespace LeanDev.LLBCSharp.IrisWP

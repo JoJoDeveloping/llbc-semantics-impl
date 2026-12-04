@@ -232,29 +232,6 @@ theorem OwnStateNestedBaseFrameAt.multiWait_dup_pure
   isplitl []; · ipureintro; exact hpin
   iexact Hown'
 
-/-! ## Section 3: Arbitrary-List Duplication Under `[∗list]` -/
-
-theorem bigSepL_copies_of_dup_gen {α β : Type _}
-    {P : β → IProp GF} (hdup : ∀ vs, P vs ⊢ P vs ∗ P vs) (vs : β) :
-    ∀ l : List α, P vs ⊢ [∗list] _x ∈ l, P vs
-  | [] => by
-    iintro _
-    iapply BI.BigSepL.bigSepL_nil.mpr
-    ipureintro; trivial
-  | _ :: l => by
-    iintro H
-    icases hdup vs $$ H with ⟨H₁, H₂⟩
-    iapply BI.BigSepL.bigSepL_cons.mpr
-    isplitl [H₁]
-    · iexact H₁
-    · iapply bigSepL_copies_of_dup_gen hdup vs l
-      iexact H₂
-
-theorem bigSepL_copies_of_dup {α : Type _}
-    {P : List DataVal → IProp GF} (hdup : ∀ vs, P vs ⊢ P vs ∗ P vs) :
-    ∀ l : List α, P [] ⊢ [∗list] _x ∈ l, P [] :=
-  bigSepL_copies_of_dup_gen hdup []
-
 end MultiWaitIris
 
 end LeanDev.LLBCSharp.IrisWP

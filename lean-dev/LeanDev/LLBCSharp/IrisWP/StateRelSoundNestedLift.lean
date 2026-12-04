@@ -1,5 +1,5 @@
 import LeanDev.LLBCSharp.IrisWP.ReorgSoundNestedLift
-import LeanDev.LLBCSharp.IrisWP.StateRelComplete
+import LeanDev.LLBCSharp.IrisWP.StateRelSound
 
 /-!
 # Stage 1b Nested Lifting of Stage 1a Non-Reborrow `StateRelITree` Rules (`StateRelSoundNestedLift`)

@@ -21,8 +21,6 @@ Stage 1b companion to `LeanDev/LinkedProg.lean` and `LeanDev/Adequacy.lean` over
    (`pl_safe_of_linkedProgNested_wp_gen`, `pl_safe_of_linkedProgNested_wp_plain_gen`,
    `pl_adequate_int_of_linkedProgNested_itree_wp`, `pl_adequate_unit_of_linkedProgNested_itree_wp`,
    `pl_adequate_int_of_borrowChecksNested_itree_wp`, and `EmptyE` pure variants).
-4. `boxLeakMutExternNested`, `boxLeakMutExternNested_wellFormed`, and `boxLeakMutExternNested_sound`
-   discharged directly from `LeanDev.LLBC.BoxLeakMutLib.boxLeakMut_funSpecBodyNested`.
 -/
 
 namespace LeanDev
@@ -787,12 +785,13 @@ private theorem linkedProgNested_progWF_and_ws2 {Eff : LeanDev.ITree.Effect} {lp
   obtain ⟨hnd, hrp, hrr, _, hself, hnr⟩ := helper fn fd_s hf
   exact ⟨hnd, hrp, hrr, flat_hasNestedMut_of_sig hrp hrr hself, hnr⟩
 
-/-- Unconditional Stage 1b discharge of `SafeFnBodySoundNestedProp` via `Stage1bSound`
+/-- Stage 1b discharge of `SafeFnBodySoundNestedProp` via `Stage1bSound`
     (`stage1b_stateRel_inv`, `stage1b_stmt_inv`, `fn_body_sound_sym_flat_in_nested`,
     `stage1b_fn_body_sound_sym_nested`) using per-function `instBody`
     (`pureShr := params.any hasShrBorrows` for flat functions via `BorrowChecksSafeNested.noEmitBackCalls`,
     and `params.any hasShrBorrows || retTy.hasShrBorrows` for nested functions directly from
-    `BorrowChecksSemNested`), with zero extra signature or decidability hypotheses on safe functions. -/
+    `BorrowChecksSemNested`), under `hext_wf`, decidable `hsafe_sig` (`funDeclNestedSigWF`,
+    checked by `decide`), and `hbc` (`BorrowChecksSafeNested`). -/
 theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
     {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF]
     {Eff : LeanDev.ITree.Effect} {lp : LinkedProgNested Eff}

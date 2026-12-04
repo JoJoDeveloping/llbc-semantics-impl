@@ -40,9 +40,6 @@ theorem subOf_step (q : PosFrac) (D : NFrac) (h : ∀ p, (D.fn p).val < (q.val.f
     (q.subOf D h).step δ = (q.step δ).subOf (D.step δ) (fun p => h (δ :: p)) := by
   apply Subtype.ext; ext p; rfl
 
-@[simp] theorem addNFrac_here (q : PosFrac) (G : NFrac) :
-    (q.addNFrac G).here.val = q.here.val + G.here.val := rfl
-
 end PosFrac
 
 namespace NFrac
@@ -637,33 +634,6 @@ theorem ValMatchesLLBCShr.of_valRewrites {L : Loan → LLBC.Loan} {S : ShrCtx} {
   | borrowMut _ _ ih =>
     rcases hm with ⟨u₀, rfl, hm₀⟩; exact ⟨u₀, rfl, ih hm₀⟩
   | loanShr _ _ ih => exact ⟨hm.1, ih hm.2⟩
-  | borrowShr_rew _ hmem =>
-    rcases hm with ⟨u_s, rfl, hS⟩
-    obtain ⟨hL, hS'⟩ := hp _ hmem
-    exact ⟨u_s, by rw [hL], by rw [hS']; exact hS⟩
-  | borrowRes_rew _ hmem =>
-    rcases hm with ⟨u_s, rfl, hS⟩
-    obtain ⟨hL, hS'⟩ := hp _ hmem
-    exact ⟨u_s, by rw [hL], by rw [hS']; exact hS⟩
-
-theorem ValMatchesLLBC.of_valRewrites {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
-    {S_sym : SymCtx} {pairs : List (Loan × Loan)} (hp : ∀ p ∈ pairs, L p.2 = L p.1 ∧ S p.2 = S p.1)
-    {w w' : Val} {u : LLBC.Val} {hv : DataVal} (hr : ValRewrites pairs w w')
-    (hm : ValMatchesLLBCOwn L S ρ w u hv S_sym) : ValMatchesLLBCOwn L S ρ w' u hv S_sym := by
-  induction hr generalizing u hv with
-  | lit _ | rawPtr _ _ _ | sym _ _ | symB _ _ | bot _ | loanMut _ _ | ignored _ | borrowShr_keep _ _ | borrowRes_keep _ _ => exact hm
-  | pair _ _ iha ihb =>
-    rcases hm with ⟨u₀, u₁, hv₀, hv₁, rfl, rfl, hm₀, hm₁⟩
-    exact ⟨u₀, u₁, hv₀, hv₁, rfl, rfl, iha hm₀, ihb hm₁⟩
-  | left _ _ ih =>
-    rcases hm with ⟨u₀, τ', hv₀, rfl, hsz, rfl, hm₀⟩
-    exact ⟨u₀, τ', hv₀, rfl, hsz, rfl, ih hm₀⟩
-  | right _ _ ih =>
-    rcases hm with ⟨u₀, τ', hv₀, rfl, hsz, rfl, hm₀⟩
-    exact ⟨u₀, τ', hv₀, rfl, hsz, rfl, ih hm₀⟩
-  | borrowMut _ _ ih =>
-    rcases hm with ⟨u₀, rfl, hm₀⟩; exact ⟨u₀, rfl, ih hm₀⟩
-  | loanShr _ hw _ => exact ⟨hm.1, ValMatchesLLBCShr.of_valRewrites hp hw hm.2⟩
   | borrowShr_rew _ hmem =>
     rcases hm with ⟨u_s, rfl, hS⟩
     obtain ⟨hL, hS'⟩ := hp _ hmem
@@ -1288,46 +1258,6 @@ inductive rbAcctList : List (Loan × Loan) → FracMap → FracMap → Prop wher
   | nil (T : FracMap) : rbAcctList [] T T
   | cons {ℓ_a ℓ_r : Loan} {rest : List (Loan × Loan)} {T₀ T₁ T₂ : FracMap} :
       rbAcct ℓ_a ℓ_r T₀ T₁ → rbAcctList rest T₁ T₂ → rbAcctList ((ℓ_a, ℓ_r) :: rest) T₀ T₂
-
-theorem rb_rewrite_list_steps {Eff : LeanDev.ITree.Effect} {hlc : HasLC} {GF : BundledGFunctors}
-    [LLBC.Iris.LLBCGS hlc GF] [LeanDev.ITree.Iris.HasMagicSpecs GF Eff]
-    {γt : LLBC.ThreadId} {E : CoPset} {L : Loan → LLBC.Loan} {S : ShrCtx} {S_sym : SymCtx} {ρ : SemEnv Eff}
-    {uMap : Unnamed → Option LLBC.Unnamed} {bMap : Var → Option PL.BlockId}
-    {LE : Ident → FracMap} {FR : AbsId → FracMap}
-    {splits : List (Loan × Loan)} {Ωa Ωb : State}
-    (hrew : RewriteBorrowShrList splits Ωa Ωb)
-    (hpairs : ∀ p ∈ splits, p.2 ≠ p.1 ∧ L p.2 = L p.1 ∧ S p.2 = S p.1) :
-    ∀ (FE : Ident → FracMap) (FO : AbsId → FracMap), (Ωa.abs.map RegionAbs.absId).Nodup →
-      ([∗map] id ↦ v ∈ Ωa.env, OwnIdEntry (GF := GF) γt L S S_sym ρ.vars uMap bMap FE LE id v) ∗
-        OwnAbsList γt E L S S_sym ρ FR FO Ωa.abs ⊢
-      ∃ FE' FO', ⌜Ωb.abs.map RegionAbs.absId = Ωa.abs.map RegionAbs.absId ∧
-          foldEnvFrac Ωb.env LE = foldEnvFrac Ωa.env LE ∧
-          rbAcctList splits (FracMap.add (foldEnvFrac Ωa.env FE) (foldAbsFrac Ωa.abs FO))
-            (FracMap.add (foldEnvFrac Ωb.env FE') (foldAbsFrac Ωb.abs FO'))⌝ ∗
-        ([∗map] id ↦ v ∈ Ωb.env, OwnIdEntry γt L S S_sym ρ.vars uMap bMap FE' LE id v) ∗
-        OwnAbsList γt E L S S_sym ρ FR FO' Ωb.abs := by
-  induction hrew with
-  | nil Ω =>
-    intro FE FO _
-    iintro ⟨Henv, Habs⟩; iexists FE, FO
-    isplitl []; · ipureintro; exact ⟨rfl, rfl, .nil _⟩
-    iframe Henv Habs
-  | @cons ℓ_a ℓ_r rest Ω₀ Ω₁ Ω₂ hstep _ ih =>
-    intro FE FO hnd
-    have hp0 := hpairs (ℓ_a, ℓ_r) List.mem_cons_self
-    have hrew_res := rb_rewriteBorrowShr_toRes hstep
-    iintro H
-    icases (rb_rewrite_steps hp0.1 hp0.2.1 hp0.2.2 hrew_res FE FO hnd) $$ H with
-      ⟨%FE₁, %FO₁, ⟨%hid₁, %hacc₁⟩, Henv₁, Habs₁⟩
-    have hnd₁ : (Ω₁.abs.map RegionAbs.absId).Nodup := hid₁ ▸ hnd
-    have hle₁ : foldEnvFrac Ω₁.env LE = foldEnvFrac Ω₀.env LE := rb_rewrite_foldEnv hrew_res LE
-    icases (ih (fun p hp => hpairs p (List.mem_cons_of_mem _ hp)) FE₁ FO₁ hnd₁) $$ [Henv₁ Habs₁] with
-      ⟨%FE₂, %FO₂, ⟨%hid₂, %hle₂, %hacc₂⟩, Henv₂, Habs₂⟩
-    · iframe Henv₁ Habs₁
-    iexists FE₂, FO₂
-    isplitl []
-    · ipureintro; exact ⟨hid₂.trans hid₁, hle₂.trans hle₁, .cons hacc₁ hacc₂⟩
-    · iframe Henv₂ Habs₂
 
 theorem rbAcctList_disjoint {splits : List (Loan × Loan)} {T₀ T_end : FracMap}
     (hacct : rbAcctList splits T₀ T_end)
@@ -2659,41 +2589,6 @@ theorem srv_valAllSymBs_nil {Ω : State} {v v_k v_f : Val} {splits : List (Loan 
   · have := mem_valAllSymBs_iff.mp hm; rw [hn.2.1 σ] at this; cases this
   · have := mem_valAllSymBs_iff.mp hm; rw [hn.2.2 σ] at this; cases this
 
-theorem srv_fresh_valContainsAnySymWithTy {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
-    (h : SharedReborrowVal Ω v v_k v_f splits) :
-    ∀ σ τ, valContainsAnySymWithTy v_f σ τ = Bool.true →
-      valContainsAnySymWithTy v σ τ = Bool.true ∨ Ω.FreshSym σ := by
-  induction h with
-  | lit _ | rawPtr _ _ _ | borrowShr _ _ => intro _ _ hc; cases hc
-  | sym _ hfresh _ _ =>
-    intro σ τ hc
-    simp only [valContainsAnySymWithTy, Bool.and_eq_true, beq_iff_eq] at hc
-    rcases hc with ⟨rfl, rfl⟩
-    exact .inr hfresh
-  | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
-  | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
-    intro σ τ hc; exact (ih σ τ (by simpa [valContainsAnySymWithTy] using hc)).imp_left
-      (fun h' => by simpa [valContainsAnySymWithTy] using h')
-  | pair _ _ _ iha ihb =>
-    intro σ τ hc
-    simp only [valContainsAnySymWithTy, Bool.or_eq_true] at hc ⊢
-    rcases hc with ha | hb
-    · exact (iha σ τ ha).imp_left Or.inl
-    · exact (ihb σ τ hb).imp_left Or.inr
-
-theorem srv_keep_valContainsAnySymWithTy {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
-    (h : SharedReborrowVal Ω v v_k v_f splits) :
-    ∀ σ τ, valContainsAnySymWithTy v_k σ τ = Bool.true →
-      valContainsAnySymWithTy v σ τ = Bool.true := by
-  induction h with
-  | lit _ | rawPtr _ _ _ | borrowShr _ _ | sym _ _ _ _ => exact fun _ _ => id
-  | left _ _ ih | right _ _ ih | loanShr_keep _ ih | loanShr_fresh _ ih
-  | loanShr_split_keep _ ih | loanShr_split_fresh _ ih =>
-    intro σ τ hc; simpa [valContainsAnySymWithTy] using ih σ τ (by simpa [valContainsAnySymWithTy] using hc)
-  | pair _ _ _ iha ihb =>
-    intro σ τ hc; simp only [valContainsAnySymWithTy, Bool.or_eq_true] at hc ⊢
-    exact hc.imp (iha σ τ) (ihb σ τ)
-
 theorem srv_activeMutData_nil {Ω : State} {v v_k v_f : Val} {splits : List (Loan × Loan)}
     (h : SharedReborrowVal Ω v v_k v_f splits) :
     v.activeLoansMutData = [] ∧ v.activeBorrowsMutData = [] ∧
@@ -2956,83 +2851,6 @@ theorem StateProjWF.pushAbs_empty_projs {Ω : State} {A : RegionAbs}
     simp only [State.pushAbs, List.flatMap_append, List.flatMap_cons, List.flatMap_nil,
       hempty, List.filter_nil, List.append_nil]
     exact hproj.projLoanRegionsNodup σ
-
-/-- `ReorgWF` of the general shared-loan reborrow target state (with nested shared loans). -/
-theorem rblg_wf {Eff : LeanDev.ITree.Effect} {R : Type}
-    {Ω_l Ω₂ : State} {ρ ρ' : SemEnv Eff} {h_loan : Hole} {ℓ₀ ℓ₁ : Loan}
-    {pairs splits : List (Loan × Loan)} {v v_k v_f : Val} {absId : AbsId}
-    {regions : List RegionVar} {k_r k_l : ContITree Eff R} {hv_s : DataVal}
-    (hwf : ReorgWF Ω_l ρ)
-    (hrel : StateRelITree Ω_l
-      (Ω₂.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_f.ty, .loanShr ℓ₀ v_k] }) k_r k_l)
-    (hnonNested : hrel.IsNonNested)
-    (hst : RblgStRen ℓ₀ ℓ₁ pairs v v_f Ω_l Ω₂)
-    (hpart : SharedReborrowVal Ω_l v v_k v_f splits)
-    (hlook : Ω_l.lookup h_loan = some (.loanShr ℓ₀ v))
-    (hev_v : EvalValData Ω_l ρ.vars v (some hv_s)) (hbound : SrvBound ρ'.vars v_f hv_s)
-    (hρ : ∀ σ, ¬ Ω_l.FreshSym σ → ρ'.vars.lookup? (.sym σ) = ρ.vars.lookup? (.sym σ))
-    (hprojs : Ω₂.abs.map (fun A => (A.absId, A.projs)) = Ω_l.abs.map (fun A => (A.absId, A.projs))) :
-    ReorgWF (Ω₂.pushAbs { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_f.ty, .loanShr ℓ₀ v_k] }) ρ' := by
-  have hsymv : ∀ σ' τ', valContainsSymWithTy v σ' τ' = Bool.true →
-      ∃ hv, ρ.vars.lookup? (.sym σ') = some hv ∧ DataValHasTy hv (eraseTyData τ') := fun σ' τ' h =>
-    hwf.symWT σ' τ' (stateContainsSymWithTy_of_lookup hlook (by simpa [valContainsSymWithTy] using h))
-  have hfc := srv_symWT_fresh hpart hsymv hev_v hbound
-  have hno_sb := srv_no_symB hpart
-  have hmut := srv_activeMutData_nil hpart
-  have hty_vf := hpart.ty_eq.2
-  have hproj₂ : StateProjWF Ω₂ :=
-    hst.stateProjWF hwf.wf.allUniqueAbs hwf.projWF hprojs hty_vf
-      hno_sb.1 hno_sb.2.2 hmut.1 hmut.2.2.2.2.1 hmut.2.1 hmut.2.2.2.2.2
-  let A_new : RegionAbs := { absId := absId, regions := regions, vals := [.borrowShr ℓ₁ v_f.ty, .loanShr ℓ₀ v_k] }
-  have hproj_new : StateProjWF (Ω₂.pushAbs A_new) := by
-    refine hproj₂.pushAbs_empty_projs rfl ?_ ?_ ?_
-    · simp [A_new, RegionAbs.inSlotData, RegionAbs.loansMutData, Val.activeLoansMutData, hmut.2.2.1]
-    · simp [A_new, RegionAbs.outSlotData, RegionAbs.borrowsMutData, Val.activeBorrowsMutData, hmut.2.2.2.1]
-    · intro w hw σ
-      simp only [A_new, List.mem_cons, List.not_mem_nil, or_false] at hw
-      rcases hw with rfl | rfl
-      · rfl
-      · simpa [valContainsSymB] using hno_sb.2.1 σ
-  refine reorgWF_of_stateRel hwf hrel hnonNested (fun σ τ hc => ?_) ⟨fun _ _ _ => rfl, fun B hB w hw => ?_⟩ hproj_new
-  · rcases hc with ⟨id, w, hg, hw⟩ | ⟨B, hB, w, hw, hws⟩
-    · obtain ⟨w₀, hg₀, hr⟩ := hst.env_bwd (show Ω₂ id = some w from hg)
-      rcases rblg_ren_valContainsSymWithTy hr σ τ hw with hw₀ | hwf'
-      · have hnf : ¬ Ω_l.FreshSym σ := fun hf => hf (.inl ⟨id, w₀, hg₀, containsSym_of_valContainsSymWithTy hw₀⟩)
-        change ∃ hv, ρ'.vars.lookup? (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ)
-        rw [hρ σ hnf]; exact hwf.symWT σ τ (.inl ⟨id, w₀, hg₀, hw₀⟩)
-      · exact hfc σ τ hwf'
-    · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
-      rcases hB with hB | hB
-      · obtain ⟨B₀, hB₀, _, hvals⟩ := rblg_forall₂_mem_left hst.abs B hB
-        obtain ⟨w₀, hw₀, hr⟩ := rblg_forall₂_val_mem_left hvals w hw
-        rcases rblg_ren_valContainsSymWithTy hr σ τ hws with hws₀ | hwf'
-        · have hnf : ¬ Ω_l.FreshSym σ := fun hf =>
-            hf (.inr ⟨B₀, hB₀, by
-              simp only [RegionAbs.containsSym, RegionAbs.containsValsSym, Bool.or_eq_true, List.any_eq_true]
-              exact .inl ⟨w₀, hw₀, containsSym_of_valContainsSymWithTy hws₀⟩⟩)
-          change ∃ hv, ρ'.vars.lookup? (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ)
-          rw [hρ σ hnf]; exact hwf.symWT σ τ (.inr ⟨B₀, hB₀, w₀, hw₀, hws₀⟩)
-        · exact hfc σ τ hwf'
-      · subst B
-        simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hw
-        rcases hw with rfl | rfl
-        · simp [valContainsSymWithTy] at hws
-        · have hws' : valContainsSymWithTy v σ τ = Bool.true :=
-            srv_keep_valContainsSymWithTy hpart σ τ (by simpa [valContainsSymWithTy] using hws)
-          have hnf : ¬ Ω_l.FreshSym σ := fun hf =>
-            hf (EnvStateITree.containsSym_of_lookup hlook (containsSym_of_valContainsSymWithTy hws'))
-          change ∃ hv, ρ'.vars.lookup? (.sym σ) = some hv ∧ DataValHasTy hv (eraseTyData τ)
-          rw [hρ σ hnf]; exact hsymv σ τ hws'
-  · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
-    rcases hB with hB | hB
-    · obtain ⟨B₀, hB₀, _, hvals⟩ := rblg_forall₂_mem_left hst.abs B hB
-      obtain ⟨w₀, hw₀, hr⟩ := rblg_forall₂_val_mem_left hvals w hw
-      rw [(RblgRen.props hpart hr).2.2.2.2.2.2.1]; exact hwf.noNestedRef.2 B₀ hB₀ w₀ hw₀
-    · subst B
-      simp only [List.mem_cons, List.not_mem_nil, _root_.or_false] at hw
-      rcases hw with rfl | rfl
-      · rfl
-      · exact (SharedReborrowVal.noMut hpart).2.2.2.2.2.2.1
 
 theorem splitPairsOnly_mem_pair {pairs : List (Loan × Loan)} {f : FracMap}
     (hnd_fst : (pairs.map Prod.fst).Nodup) (hnd_snd : (pairs.map Prod.snd).Nodup)
