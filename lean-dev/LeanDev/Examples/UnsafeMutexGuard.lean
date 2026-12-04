@@ -1017,7 +1017,6 @@ def mutex3SemAdtEntry {hlc : HasLC} {GF : BundledGFunctors}
         iframe HrdReg Halk Hpklk Hflk HI Hmod Hlf Hrd Hmg Hpk1
   hSend _ _ _ _ _ _ _ := by unfold mutex3AdtOwn; exact BI.entails_refl
   hSync _ _ _ _ _ _ _ _ := by unfold mutex3AdtShr; exact BI.entails_refl
-  hForget := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
 
 /-! ### Part B: `MutexGuard<'ρ, τ>` (`hForget` unconditional, `isSync := τ.isSync`) -/
 
@@ -7217,7 +7216,6 @@ def joinUnitSemAdtEntry [AmgGpreS GF] : LLBC.Iris.SemAdtEntry hlc GF joinUnitSpe
     | _ => iintro H; iexfalso; iexact H
   hSend _ _ _ _ _ _ _ := BI.entails_refl
   hSync _ _ _ _ _ _ _ _ := BI.entails_refl
-  hForget := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
 
 def HasJoinUnitAdtEnv [AmgGpreS GF] (env : LLBC.Iris.SemAdtEnv hlc GF) : Prop :=
   LLBC.Iris.evalAdtSpecSem env joinUnitSpec = joinUnitSemAdtEntry

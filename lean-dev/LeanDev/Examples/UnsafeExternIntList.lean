@@ -165,7 +165,6 @@ def intListSemAdtEntry {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBase
     cases LLBC.ofModelVal (.list .int) mv <;> cases LLBC.ofModelVal (.list .nat) aux <;> iintro $
   hSync _ mv aux _ _ _ _ _ := by
     cases LLBC.ofModelVal (.list .int) mv <;> cases LLBC.ofModelVal (.list .nat) aux <;> iintro $
-  hForget := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
 
 def intListAdtEnv {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] :
     LLBC.Iris.SemAdtEnv hlc GF :=

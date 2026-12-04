@@ -55,11 +55,11 @@ def boxLeakMutPLDecl (name : String := "box_leak_mut") : PL.FunDecl :=
           (.seq (.assign (.var "ret") (.op (.copy (.var "blk") 1))) .ret)) }
 
 /-- Polymorphic pure `ITree` model for `box_leak_mut` matching `NestedMutSwap.boxLeakMutStub`:
-    forward returns `y`, `back_b` forwards `x`, `pipe_a` forwards `x`, and `main_a` returns `x + y - y`. -/
+    forward returns `y`, and `back_b`, `pipe_a`, and `main_a` each forward `x`. -/
 def boxLeakMutStub {Eff : LeanDev.ITree.Effect} :
     Int → ITree (BaseE ⊕ₑ Eff) (Int × (Int → ITree (BaseE ⊕ₑ Eff) Int) ×
       (Int → ITree (BaseE ⊕ₑ Eff) Int) × (Int → ITree (BaseE ⊕ₑ Eff) Int)) :=
-  fun y => pure (y, (fun x => pure x), (fun x => pure x), (fun x => pure (x + y - y)))
+  fun y => pure (y, (fun x => pure x), (fun x => pure x), (fun x => pure x))
 
 /-- `FnLeanNested` wrapper over `boxLeakMutSig.toSymbolicStub`. -/
 def boxLeakMutCore {Eff : LeanDev.ITree.Effect} :
@@ -424,7 +424,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
       ITree.ret (.lit (.int n_y),
         [wrapBackClosure [.int] [.int] (fun x => pure x),
          wrapBackClosure [.int] [.int] (fun x => pure x),
-         wrapBackClosure [.int] [.int] (fun x => pure (x + n_y - n_y))]) := by
+         wrapBackClosure [.int] [.int] (fun x => pure x)]) := by
     dsimp only [wrapFnToSemNested, boxLeakMutCore, boxLeakMutStub]
     rw [show ofDataTuple (boxLeakMutSig.toSymbolicStub.params.map Prod.snd) [.lit (.int n_y)] =
         some n_y from rfl]
@@ -450,7 +450,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
   simp only [Bool.false_eq_true, ↓reduceIte]
   let b_b_main : BackClosure Eff := wrapBackClosure [.int] [.int] (fun x => pure x)
   let b_a_pipe : BackClosure Eff := wrapBackClosure [.int] [.int] (fun x => pure x)
-  let b_a_main : BackClosure Eff := wrapBackClosure [.int] [.int] (fun x => pure (x + n_y - n_y))
+  let b_a_main : BackClosure Eff := wrapBackClosure [.int] [.int] (fun x => pure x)
   let v_ret_llbc : LLBC.Val := .borrowMut ℓ_b (.borrowMut ℓ_y (.lit (.int n_y)))
   let hv_ret : DataVal := .lit (.int n_y)
   let resBor : LLBC.Loan → LLBC.Val → ShrList → IProp GF := fun _ _ _ => iprop(False)
@@ -656,18 +656,18 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
               | int n_m => exact ⟨n_m, rfl⟩
             obtain ⟨n_m, rfl⟩ := hmv
             have hm_ret :
-                b_a_main [.lit (.int n_m)] = ITree.ret [.lit (.int (n_m + n_y - n_y))] := by
+                b_a_main [.lit (.int n_m)] = ITree.ret [.lit (.int n_m)] := by
               dsimp only [b_a_main]
               rw [show ([DataVal.lit (.int n_m)] : List DataVal) = toDataTupleD [.int] n_m from rfl,
                 wrapBackClosure_toDataTupleD]
-              erw [LeanDev.ITree.bind_ret]; rfl
+              erw [LeanDev.ITree.bind_ret]
             irevert Hwp_m
             dsimp only [wpMWith]
             erw [hm_ret, wpWith_ret]
             iintro HΨ_m
             imod HΨ_m with HΨ_m'
             imodintro
-            iexists [.lit (.int (n_m + n_y - n_y))]
+            iexists [.lit (.int n_m)]
             isplitl []; · ipureintro; rfl
             iframe HΨ_m'
             isplitl [Hmut_y]
@@ -677,7 +677,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
               · iexists v_in_m
                 iframe Hmut_y
                 ipureintro
-                rwa [Int.add_sub_cancel]
+                exact hplain_m
               · ipureintro; trivial
             isplitl []; · simp only [List.drop]; dsimp only [concreteProjMut]; ipureintro; trivial
             isplitl []; · simp only [shrTokAt, List.filter, List.map]; dsimp only [rawShrTokBag]; ipureintro; trivial

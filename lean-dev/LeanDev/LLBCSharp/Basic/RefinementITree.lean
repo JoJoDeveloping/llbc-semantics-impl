@@ -577,6 +577,59 @@ def synthesizeMergeAbsWaitsITree {E : Effect} {R : Type} (Ω_l : State) (A₀ A�
         childTys Ω_l.abs (ρ.setBack A.absId back))
     | _, _ => ITree.panic
 
+/-- Remap waiting parent abstractions' `BackClosure`s when merging `A₀, A₁ ↦ A` via
+    `mergeParentChildWaits` (preserving `childTys A₀.absId` on `A.absId`). -/
+def remapParentWaitingBacks {E : Effect} (a_new a₀ a₁ : AbsId)
+    (childTys : AbsId → List DataTy) :
+    List RegionAbs → SemEnv E → SemEnv E
+  | [], ρ => ρ
+  | C :: rest, ρ =>
+    let childTys' : AbsId → List DataTy := fun id =>
+      if id == a_new then childTys a₀ else childTys id
+    let C_after := C.rewriteWaitsOn a_new a₀
+    let ρ' :=
+      if C.absId != a₀ && C.absId != a₁ && C.waitsOn.contains a₀ then
+        match ρ.getBack C.absId with
+        | some backC =>
+          ρ.setBack C.absId (remapMergedChildOutBack a_new a₀ a₀ 0
+            (C.allInSlotData childTys) (C_after.allInSlotData childTys') backC)
+        | none => ρ
+      else ρ
+    remapParentWaitingBacks a_new a₀ a₁ childTys rest ρ'
+
+/-- Synthesize the `SemEnv E` backward-closure transformer for `mergeParentChildWaits`
+    (`A₀` waits directly on `A₁`): runs `back₁` on `A₁`'s inputs, feeds `A₁`'s cancelled
+    outputs and `childVals₁` into `back₀`, emits `mergedOutVals ++ childVals₀`, and remaps
+    any abstractions waiting on `A₀` to wait on `A`. -/
+def synthesizeMergeParentChildITree {E : Effect} {R : Type} (Ω_l : State) (A₀ A₁ A : RegionAbs)
+    (k : ContITree E R) : ContITree E R :=
+  let childTys := Ω_l.childTysOf
+  let childTys' : AbsId → List DataTy := fun id =>
+    if id == A.absId then A₀.childOutTys else childTys id
+  fun ρ =>
+    match ρ.getBack A₁.absId, ρ.getBack A₀.absId with
+    | some back₁, some back₀ =>
+      let back : BackClosure E := fun allIns =>
+        let inTable := (A.allInSlotData childTys').zip allIns
+        let argsFor₁ := (A₁.allInSlotData childTys).map (lookupSlotDataVal inTable)
+        ITree.bind (back₁ argsFor₁) fun allOuts₁ =>
+          let outVals₁ := allOuts₁.take A₁.allOutSlotData.length
+          let childVals₁ := allOuts₁.drop A₁.allOutSlotData.length
+          let outTable₁ := A₁.allOutSlotData.zip outVals₁
+          let outTable₁_nonPend := A₁.outSlotData.zip (outVals₁.take A₁.outSlotData.length)
+          let childOutSlots₁ := (childTys A₁.absId).mapIdx fun idx dty => (.childOut A₁.absId idx, dty)
+          let childOutTable₁ := childOutSlots₁.zip childVals₁
+          let argsFor₀ := (A₀.allInSlotData childTys).map
+            (lookupSlotDataVal (cancelProjOutTable A₀ A₁ outTable₁ ++ outTable₁_nonPend ++ childOutTable₁ ++ inTable))
+          ITree.bind (back₀ argsFor₀) fun allOuts₀ =>
+            let outVals₀ := allOuts₀.take A₀.allOutSlotData.length
+            let childVals₀ := allOuts₀.drop A₀.allOutSlotData.length
+            let outTable₀ := A₀.allOutSlotData.zip outVals₀
+            let mergedOutVals := A.allOutSlotData.map (lookupSlotDataVal (outTable₀ ++ outTable₁))
+            .ret (mergedOutVals ++ childVals₀)
+      k (remapParentWaitingBacks A.absId A₀.absId A₁.absId childTys Ω_l.abs (ρ.setBack A.absId back))
+    | _, _ => ITree.panic
+
 /-- Synthesize the `SemEnv E` backward-closure wrapper for `StateRelITree.absPerm` when permuting
     `A.vals` to `vals'` (zero `.later`s). -/
 def synthesizeAbsPermITree {E : Effect} {R : Type} (A : RegionAbs) (vals' : List Val)
@@ -1036,6 +1089,36 @@ inductive StateRelCoreI : State → State → Prop where
       StateRelCoreI Ω_l
         (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll
           A.absId A₁.absId).pushAbs A)
+  | mergeParentChildWaits {Ω_l : State} {A₀ A₁ A' : RegionAbs}
+      (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
+      (hne : A₀.absId ≠ A₁.absId) (hchild : A₁.absId ∈ A₀.waitsOn)
+      (huniqW : A₀.waitsOn.Nodup := by decide)
+      (hnoPending₀ : ∀ p ∈ A₀.projs, p.isPending = Bool.false := by decide)
+      (hnoPending₁ : ∀ p ∈ A₁.projs, p.isPending = Bool.false := by decide)
+      (hmerge : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A')
+      (huniq₀ : Ω_l.UniqueAbsAt A₀.absId := by first | trivial | decide)
+      (huniq₁ : Ω_l.UniqueAbsAt A₁.absId := by first | trivial | decide)
+      (hfreshAbs : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshAbsId A'.absId := by decide)
+      (hnoDupShr : ∀ ℓ : Loan, A₁.containsBorrowShrRes ℓ = Bool.true → A'.containsBorrowShrRes ℓ = Bool.false →
+          ¬ ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).containsLoanShr ℓ)
+      (hnoDupMut : ∀ ℓ : Loan, A₀.containsLoanMut ℓ = Bool.true → A'.containsLoanMut ℓ = Bool.false →
+          ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A'.containsLoan ℓ = Bool.false)
+      (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
+      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
+      (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
+      (hnoOtherWaiter₁ : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
+        A₁.absId ∉ C.waitsOn := by decide)
+      (hdisjWaits : ∀ w, w ∈ A₀.waitsOn → w ≠ A₁.absId → w ∉ A₁.waitsOn := by decide)
+      (hnoReach₁₀ : Ω_l.waitsReachable A₁.absId A₀.absId = Bool.false := by decide)
+      (hnoCancelBorrow : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
+        (Val.borrowMut ℓ (.ignored τ) ∈ A₀.vals ∨ Val.borrowMut ℓ (.ignored τ) ∈ A₁.vals) →
+          Val.borrowMut ℓ (.ignored τ) ∈ A'.vals := by decide)
+      (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
+        (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
+          A'.containsLoanMut ℓ = Bool.true := by decide) :
+      StateRelCoreI Ω_l
+        ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
+          { A' with childOutTys := A₀.childOutTys })
   | clearAbs {Ω_l : State} {A : RegionAbs}
       (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [] ∧ A.projs = [])
       (hwaits : A.waitsOn = [] := by decide)
@@ -1368,6 +1451,52 @@ inductive StateRelITree {E : Effect} {R : Type} :
         (((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A.absId A₀.absId).rewriteWaitsOnAll
           A.absId A₁.absId).pushAbs A)
         k_r (synthesizeMergeAbsWaitsITree Ω_l A₀ A₁ A k_r)
+  | mergeParentChildWaits {Ω_l : State} {A₀ A₁ A' : RegionAbs}
+      {k_r : ContITree E R}
+      (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
+      (hne : A₀.absId ≠ A₁.absId) (hchild : A₁.absId ∈ A₀.waitsOn)
+      (huniqW : A₀.waitsOn.Nodup := by decide)
+      (hnoPending₀ : ∀ p ∈ A₀.projs, p.isPending = Bool.false := by decide)
+      (hnoPending₁ : ∀ p ∈ A₁.projs, p.isPending = Bool.false := by decide)
+      (hmerge : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A')
+      (huniq₀ : Ω_l.UniqueAbsAt A₀.absId := by first | trivial | decide)
+      (huniq₁ : Ω_l.UniqueAbsAt A₁.absId := by first | trivial | decide)
+      (hfreshAbs : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshAbsId A'.absId := by decide)
+      (hnoDupShr : ∀ ℓ : Loan,
+        A₁.containsBorrowShrRes ℓ = Bool.true → A'.containsBorrowShrRes ℓ = Bool.false →
+          ¬ ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).containsLoanShr ℓ :=
+        by intro _ h₁ h₂; rw [h₁] at *; cases h₂)
+      (hnoDupMut : ∀ ℓ : Loan,
+        A₀.containsLoanMut ℓ = Bool.true → A'.containsLoanMut ℓ = Bool.false →
+          ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A'.containsLoan ℓ = Bool.false :=
+        by intro _ h₁ h₂; rw [h₁] at *; cases h₂)
+      (hnoUncancMut : ∀ ℓ : Loan,
+        A₀.containsLoanMut ℓ = Bool.true → A₁.containsBorrowMut ℓ = Bool.true →
+          A'.containsLoanMut ℓ = Bool.false :=
+        by intro _ h₀ h₁; rw [h₀] at *; cases h₁)
+      (hnoUncancProj : ∀ (σ : SymId) (τ₀ τ₁ : Ty) (R₀ R₁ : List RegionVar),
+        AbsProj.projLoans σ τ₀ R₀ ∈ A₀.projs →
+        AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
+          AbsProj.projLoans σ τ₀ R₀ ∉ A'.projs ∧
+          AbsProj.projBorrows σ τ₁ R₁ ∉ A'.projs :=
+        by intro _ _ _ _ _ h₀; cases h₀)
+      (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1 := by decide)
+      (hdisjKeyPres : RegionAbs.disjKeyPres A₀ A₁ = Bool.true := by decide)
+      (huniqProjCancel : RegionAbs.uniqProjCancel A₀ A₁ = Bool.true := by decide)
+      (hnoOtherWaiter₁ : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId →
+        A₁.absId ∉ C.waitsOn := by decide)
+      (hdisjWaits : ∀ w, w ∈ A₀.waitsOn → w ≠ A₁.absId → w ∉ A₁.waitsOn := by decide)
+      (hnoReach₁₀ : Ω_l.waitsReachable A₁.absId A₀.absId = Bool.false := by decide)
+      (hnoCancelBorrow : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
+        (Val.borrowMut ℓ (.ignored τ) ∈ A₀.vals ∨ Val.borrowMut ℓ (.ignored τ) ∈ A₁.vals) →
+          Val.borrowMut ℓ (.ignored τ) ∈ A'.vals := by decide)
+      (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
+        (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
+          A'.containsLoanMut ℓ = Bool.true := by decide) :
+      StateRelITree Ω_l
+        ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
+          { A' with childOutTys := A₀.childOutTys })
+        k_r (synthesizeMergeParentChildITree Ω_l A₀ A₁ { A' with childOutTys := A₀.childOutTys } k_r)
   | clearAbs {Ω_l : State} {A : RegionAbs} {k_r : ContITree E R}
       (hA : Ω_l.findAbs? A.absId = some A) (hempty : A.vals = [] ∧ A.projs = [])
       (hwaits : A.waitsOn = [] := by decide)
@@ -1631,6 +1760,8 @@ theorem StateRelITree.toCoreI {E : Effect} {R : Type} {Ω₀ Ω₁ : State} {k�
     exact .mergeAbs hA₀ hA₁ hne hmerge.toMergeAbs huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoWaiter hnoCB hnoCL hw₀ hw₁ hnp₀ hnp₁ hc₀ hc₁
   | mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw =>
     exact .mergeAbsWaits hA₀ hA₁ hne hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCB hnoCL hmw
+  | mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut _ _ hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL =>
+    exact .mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hmerge huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCB hnoCL
   | clearAbs hA hempty hwaits hnoWaiter huniq => exact .clearAbs hA hempty hwaits hnoWaiter huniq
   | freshMutLoan hlook hfreshLoan hupd hfreshAnon _ hsize hnotInShr hnotInAbs hty _ =>
     exact .freshMutLoan hlook hfreshLoan hupd hfreshAnon hsize hnotInShr hnotInAbs hty

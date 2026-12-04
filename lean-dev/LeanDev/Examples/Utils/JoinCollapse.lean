@@ -378,13 +378,19 @@ def joinStateAuto? (Ω_l Ω_r : State) : Option MarkedState :=
   let leftMissingInRight := Ω_l.abs.filter (fun A => !Ω_r.hasAbsId A.absId)
   match pushEmptyAbsList? rightMissingInLeft Ω_l, pushEmptyAbsList? leftMissingInRight Ω_r with
   | some Ω_l', some Ω_r' =>
-    let initMarked := (Ω_l'.abs.zip Ω_r'.abs).map fun (A_l, A_r) =>
-      if A_l == A_r then MarkedRegionAbs.unmarked A_l
-      else if A_r.vals.isEmpty && A_r.projs.isEmpty then MarkedRegionAbs.markLeft A_l
-      else MarkedRegionAbs.markRight A_r
-    let ids := ((Iris.Std.FiniteMap.toList (M := StateF) Ω_l'.env).filter
-      (fun (id, v_l) => !(v_l.hasNoLoansOrBorrows && Ω_r' id == some v_l))).map Prod.fst
-    joinEnvList? ids initMarked Ω_l' Ω_r'
+    let initMarked := Ω_l'.abs.filterMap fun A_l =>
+      match Ω_r'.findAbs? A_l.absId with
+      | some A_r =>
+        if A_l == A_r then some (MarkedRegionAbs.unmarked A_l)
+        else if A_r.vals.isEmpty && A_r.projs.isEmpty then some (MarkedRegionAbs.markLeft A_l)
+        else if A_l.vals.isEmpty && A_l.projs.isEmpty then some (MarkedRegionAbs.markRight A_r)
+        else none
+      | none => none
+    if initMarked.length != Ω_l'.abs.length || initMarked.length != Ω_r'.abs.length then none
+    else
+      let ids := ((Iris.Std.FiniteMap.toList (M := StateF) Ω_l'.env).filter
+        (fun (id, v_l) => !(v_l.hasNoLoansOrBorrows && Ω_r' id == some v_l))).map Prod.fst
+      joinEnvList? ids initMarked Ω_l' Ω_r'
   | _, _ => none
 
 /-! ## Computable State Collapse (`collapseStepAuto?`, `collapseStarAuto?`) -/
@@ -399,9 +405,43 @@ private def oppositeMarksProj (mp₀ mp₁ : MarkedAbsProj) : Bool :=
 
 private def collapseClearEmpty? (Ω : MarkedState) : Option MarkedState :=
   Ω.abs.findSome? fun A =>
-    if Ω.findAbs? A.absId == some A && A.vals == [] && A.projs == [] && decide (Ω.UniqueAbsAt A.absId) then
+    if Ω.findAbs? A.absId == some A && A.vals == [] && A.projs == [] &&
+       A.waitsOn.isEmpty && Ω.abs.all (fun C => !C.waitsOn.contains A.absId) &&
+       decide (Ω.UniqueAbsAt A.absId) then
       some (Ω.removeAbs A.absId)
     else none
+
+private def mergeMarkedAbs (Ω : MarkedState) (A₀ A₁ : MarkedRegionAbs)
+    (vals : List MarkedVal) (projs : List MarkedAbsProj) : Option MarkedState :=
+  if A₁.waitsOn.contains A₀.absId then none
+  else
+    let Ω_rem := (Ω.removeAbs A₀.absId).removeAbs A₁.absId
+    let isParentChild := A₀.waitsOn.contains A₁.absId
+    let waitsOk :=
+      if isParentChild then
+        Ω.abs.all (fun C => C.absId == A₀.absId || C.absId == A₁.absId || !C.waitsOn.contains A₁.absId) &&
+        A₀.waitsOn.all (fun w => w == A₁.absId || !A₁.waitsOn.contains w)
+      else
+        A₀.waitsOn.all (fun w => !A₁.waitsOn.contains w) &&
+        Ω.abs.all (fun C => C.absId == A₀.absId || C.absId == A₁.absId ||
+          !(C.waitsOn.contains A₀.absId && C.waitsOn.contains A₁.absId))
+    if !waitsOk then none
+    else
+      let waits₀ := if isParentChild then A₀.waitsOn.erase A₁.absId else A₀.waitsOn
+      let waitsOn' := dedupAbsIdsAux [] ((waits₀ ++ A₁.waitsOn).filter
+        (fun id => id != A₀.absId && id != A₁.absId))
+      let childOutTys' := if isParentChild then A₀.childOutTys else A₀.childOutTys ++ A₁.childOutTys
+      let A_new : MarkedRegionAbs :=
+        { absId := A₀.absId
+          regions := (A₀.regions ++ A₁.regions).eraseDups
+          vals := vals
+          projs := projs
+          waitsOn := waitsOn'
+          childOutTys := childOutTys' }
+      let Ω_rew : MarkedState :=
+        { Ω_rem with abs := Ω_rem.abs.map fun C =>
+            { C with waitsOn := dedupAbsIdsAux [] (C.waitsOn.map fun w => if w == A₁.absId then A₀.absId else w) } }
+      some (Ω_rew.pushAbs A_new)
 
 private def collapseMergeCancel? (Ω : MarkedState) : Option MarkedState :=
   Ω.abs.findSome? fun A₀ =>
@@ -416,28 +456,27 @@ private def collapseMergeCancel? (Ω : MarkedState) : Option MarkedState :=
           (listSplits A₁.vals).findSome? fun (pre₁, mv₁, suf₁) =>
             match mv₀.val with
             | .loanMut ℓ τ =>
-              let A_new : MarkedRegionAbs :=
-                { absId := A₀.absId, regions := A₀.regions ++ A₁.regions,
-                  vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁),
-                  projs := A₀.projs ++ A₁.projs }
+              let vals' := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
+              let projs' := A₀.projs ++ A₁.projs
+              let A_chk : MarkedRegionAbs :=
+                { absId := A₀.absId, regions := (A₀.regions ++ A₁.regions).eraseDups,
+                  vals := vals', projs := projs' }
               if mv₁ == { mark := mv₀.mark, val := .borrowMut ℓ (.ignored τ) } &&
                  !(((Ω.projMarked .left).removeAbs A₀.absId).removeAbs A₁.absId).hasLoan ℓ &&
                  !(((Ω.projMarked .right).removeAbs A₀.absId).removeAbs A₁.absId).hasLoan ℓ &&
-                 !(A_new.projMarked .left).containsLoan ℓ &&
-                 !(A_new.projMarked .right).containsLoan ℓ then
-                some (Ω_rem.pushAbs A_new)
+                 !(A_chk.projMarked .left).containsLoan ℓ &&
+                 !(A_chk.projMarked .right).containsLoan ℓ then
+                mergeMarkedAbs Ω A₀ A₁ vals' projs'
               else none
             | .loanShr ℓ _ =>
-              let A_new : MarkedRegionAbs :=
-                { absId := A₀.absId, regions := A₀.regions ++ A₁.regions,
-                  vals := A₀.vals ++ (pre₁ ++ suf₁),
-                  projs := A₀.projs ++ A₁.projs }
+              let vals' := A₀.vals ++ (pre₁ ++ suf₁)
+              let projs' := A₀.projs ++ A₁.projs
               match mv₁.val with
               | .borrowShr ℓ' _ =>
                 if ℓ' == ℓ && mv₁.mark == mv₀.mark &&
                    !(((Ω.projMarked .left).removeAbs A₀.absId).removeAbs A₁.absId).hasLoanShr ℓ &&
                    !(((Ω.projMarked .right).removeAbs A₀.absId).removeAbs A₁.absId).hasLoanShr ℓ then
-                  some (Ω_rem.pushAbs A_new)
+                  mergeMarkedAbs Ω A₀ A₁ vals' projs'
                 else none
               | _ => none
             | _ => none
@@ -456,12 +495,7 @@ private def collapseMergeProjCancel? (Ω : MarkedState) : Option MarkedState :=
             match mp₀.proj, mp₁.proj with
             | .projLoans σ τ R, .projBorrows σ' τ' R' =>
               if σ' == σ && mp₁.mark == mp₀.mark && projMaskMatch τ R τ' R' then
-                let A_new : MarkedRegionAbs :=
-                  { absId := A₀.absId
-                    regions := A₀.regions ++ A₁.regions
-                    vals := A₀.vals ++ A₁.vals
-                    projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁) }
-                some (Ω_rem.pushAbs A_new)
+                mergeMarkedAbs Ω A₀ A₁ (A₀.vals ++ A₁.vals) ((pre₀ ++ suf₀) ++ (pre₁ ++ suf₁))
               else none
             | _, _ => none
 
@@ -469,15 +503,12 @@ private def collapseMergeUnion? (Ω : MarkedState) : Option MarkedState :=
   Ω.abs.findSome? fun A₀ =>
     Ω.abs.findSome? fun A₁ =>
       let Ω_rem := (Ω.removeAbs A₀.absId).removeAbs A₁.absId
-      let A : MarkedRegionAbs :=
-        { absId := A₀.absId, regions := A₀.regions ++ A₁.regions,
-          vals := A₀.vals ++ A₁.vals, projs := A₀.projs ++ A₁.projs }
       if !A₀.hasNoMarks && !A₁.hasNoMarks &&
          Ω.findAbs? A₀.absId == some A₀ && Ω.findAbs? A₁.absId == some A₁ &&
          decide (A₀.absId ≠ A₁.absId) &&
          decide (Ω.UniqueAbsAt A₀.absId) && decide (Ω.UniqueAbsAt A₁.absId) &&
          decide (Ω_rem.FreshAbsId A₀.absId) then
-        some (Ω_rem.pushAbs A)
+        mergeMarkedAbs Ω A₀ A₁ (A₀.vals ++ A₁.vals) (A₀.projs ++ A₁.projs)
       else none
 
 private def JoinSide.keepsMark (m : JoinSide) : Option JoinSide → Bool
@@ -602,10 +633,16 @@ private def normalizeAnonsToAbsList? : List Unnamed → State → Option State
     | none => normalizeAnonsToAbsList? rest Ω
 
 /-- Rename region abstraction `oldId` in `Ω` to a fresh `newId` via `le_intro_empty_abs` followed by
-    `StateRelStep.mergeUnion`. -/
+    `StateRelStep.mergeUnionWaits` / `StateRelStep.mergeUnion`. -/
 private def renameAbsId? (Ω : State) (oldId newId : AbsId) : Option State :=
   if !Ω.hasAbsId newId then
-    runStateRelStep? (Ω.pushAbs { absId := newId, regions := [], vals := [], projs := [] }) (.mergeUnion newId oldId newId)
+    let Ω_p := Ω.pushAbs { absId := newId, regions := [], vals := [], projs := [] }
+    if (Ω.findAbs? oldId).any (fun A =>
+        !A.waitsOn.isEmpty || A.projs.any AbsProj.isPending || !A.childOutTys.isEmpty ||
+        Ω.abs.any (fun C => C.waitsOn.contains oldId)) then
+      runStateRelStep? Ω_p (.mergeUnionWaits newId oldId newId)
+    else
+      runStateRelStep? Ω_p (.mergeUnion newId oldId newId)
   else none
 
 /-- Rename any region abstractions in `Ω_r` that are regionless or not identical to an abstraction in `Ω_l.abs`
@@ -702,9 +739,24 @@ private def restoreNestedMutAbs (Ω : State) :
           else A }
     restoreNestedMutAbs ((Ω₁.pushAbs A_outer).pushAbs A_pipe) rest
 
+private def collapsePreJoinWaits? : Nat → State → State
+  | 0, Ω => Ω
+  | fuel + 1, Ω =>
+    let step? := Ω.abs.findSome? fun A₀ =>
+      Ω.abs.findSome? fun A₁ =>
+        if A₀.absId != A₁.absId && A₀.waitsOn.contains A₁.absId &&
+           !A₀.regions.isEmpty && (A₁.regions.isEmpty || A₁.regions.all (A₀.regions.contains ·)) then
+          runStateRelStep? Ω (.mergeParentChild A₀.absId A₁.absId A₀.absId)
+        else none
+    match step? with
+    | some Ω' => collapsePreJoinWaits? fuel Ω'
+    | none => Ω
+
 /-- Normalize, join, and collapse two states `Ω₀` and `Ω₁` into a single unmarked candidate state `Ω_joined`. -/
 def joinAndCollapse? (Ω₀ Ω₁ : State) (collapseFuel : Nat := 60) : Option State :=
-  match prepareStatesForJoin? Ω₀ Ω₁ with
+  let Ω₀_w := collapsePreJoinWaits? 16 Ω₀
+  let Ω₁_w := collapsePreJoinWaits? 16 Ω₁
+  match prepareStatesForJoin? Ω₀_w Ω₁_w with
   | some (Ω₀_pre, Ω₁_pre) =>
     match peelNestedMutJoinVars? 8 Ω₀_pre Ω₁_pre [] with
     | some (Ω₀_peeled, Ω₁_peeled, protectedAbs) =>

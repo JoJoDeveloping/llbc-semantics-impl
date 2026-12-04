@@ -391,14 +391,6 @@ def joinHandleSemAdtEntry (τ : LLBC.Ty) :
     | _ => iintro H; iexfalso; iexact H
   hSend _ _ _ _ _ _ _ := BI.entails_refl
   hSync _ _ _ _ _ _ _ _ := BI.entails_refl
-  hForget := by
-    intro _ _ _ _ _ _
-    iintro _
-    dsimp only [joinHandleSpec, LLBC.AdtSpec.regionArgs]
-    rw [List.length_nil, List.range_zero]
-    imodintro
-    istop
-    exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Combined `SemAdtEnv` supporting `AtomicI32`, `Mutex<T>`, and `JoinHandle<T>`. -/
 def spawnScopeAdtEnv {hlc : HasLC} {GF : BundledGFunctors}

@@ -729,7 +729,7 @@ def boxLeakMutSig : LLBC.FunSig :=
 def boxLeakMutStub :
     Int → ITree (BaseE ⊕ₑ SpecE) (Int × (Int → ITree (BaseE ⊕ₑ SpecE) Int) ×
       (Int → ITree (BaseE ⊕ₑ SpecE) Int) × (Int → ITree (BaseE ⊕ₑ SpecE) Int)) :=
-  fun y => pure (y, (fun x => pure x), (fun x => pure x), (fun x => pure (x + y - y)))
+  fun y => pure (y, (fun x => pure x), (fun x => pure x), (fun x => pure x))
 
 def boxLeakExternEnv : LLBCSharp.FnEnv SpecE :=
   LLBCSharp.buildFnEnv
@@ -805,7 +805,7 @@ theorem wp_main_leak {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
     ⊢@{IProp GF} wpM ⊤ (main_leak ()) (fun r => iprop(⌜r = 11⌝)) := by
   dsimp only [main_leak, boxLeakMutStub]
   wp_step_later
-  simp only [Int.reduceAdd, Int.reduceSub, ↓reduceIte]
+  simp only [Int.reduceAdd, ↓reduceIte]
   dsimp only [wpM]; erw [wp_ret]; ipureintro; rfl
 
 theorem wp_main_leak_direct {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc GF]
@@ -813,7 +813,7 @@ theorem wp_main_leak_direct {hlc : HasLC} {GF : BundledGFunctors} [InvGS_gen hlc
     ⊢@{IProp GF} wpM ⊤ (main_leak_direct ()) (fun r => iprop(⌜r = 10⌝)) := by
   dsimp only [main_leak_direct]
   wp_step_later
-  simp only [Int.reduceAdd, Int.reduceSub, ↓reduceIte]
+  simp only [↓reduceIte]
   dsimp only [wpM]; erw [wp_ret]; ipureintro; rfl
 
 end BoxLeakMutWP

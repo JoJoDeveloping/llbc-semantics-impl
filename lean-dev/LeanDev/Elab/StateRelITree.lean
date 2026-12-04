@@ -1207,7 +1207,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1236,7 +1236,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1268,7 +1268,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
         let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
         let A_new : RegionAbs :=
           { absId := newAbsId
-            regions := A₀.regions ++ A₁.regions
+            regions := (A₀.regions ++ A₁.regions).eraseDups
             vals := A₀.vals ++ (pre₁ ++ suf₁)
             projs := A₀.projs ++ A₁.projs
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1299,7 +1299,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
           projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1330,7 +1330,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1362,7 +1362,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1397,7 +1397,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
         let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
         let A_new : RegionAbs :=
           { absId := newAbsId
-            regions := A₀.regions ++ A₁.regions
+            regions := (A₀.regions ++ A₁.regions).eraseDups
             vals := A₀.vals ++ (pre₁ ++ suf₁)
             projs := A₀.projs ++ A₁.projs
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1431,7 +1431,7 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
           projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1457,6 +1457,37 @@ def runStateRelStepITree? {E : Effect} {R : Type} (Ω : State) (s : StateRelStep
          mergeWaitersBool Ω A₀ A₁ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new,
           fun k => synthesizeMergeAbsWaitsITree Ω A₀ A₁ A_new k)
+      else none
+    | _, _ => none
+  | .mergeParentChild absId₀ absId₁ newAbsId =>
+    match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
+    | some A₀, some A₁ =>
+      let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+      let waits₀ := A₀.waitsOn.erase absId₁
+      let A' : RegionAbs :=
+        { absId := newAbsId
+          regions := (A₀.regions ++ A₁.regions).eraseDups
+          vals := A₀.vals ++ A₁.vals
+          projs := A₀.projs ++ A₁.projs
+          waitsOn := dedupAbsIdsAux [] ((waits₀ ++ A₁.waitsOn).filter
+            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+      let A_res : RegionAbs := { A' with childOutTys := A₀.childOutTys }
+      if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
+         A₀.waitsOn.contains absId₁ && decide A₀.waitsOn.Nodup &&
+         A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
+         !A₁.waitsOn.contains absId₀ &&
+         decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
+         !Ω_rem.hasAbsId newAbsId &&
+         !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A'.containsLoanMut ℓ) &&
+         !hasUncancProjITree A₀ A₁ A' &&
+         A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
+         RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+         (Ω.abs.all fun C => C.absId == absId₀ || C.absId == absId₁ || !C.waitsOn.contains absId₁) &&
+         (A₀.waitsOn.all fun w => w == absId₁ || !A₁.waitsOn.contains w) &&
+         !Ω.waitsReachable absId₁ absId₀ then
+        some ((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).pushAbs A_res,
+          fun k => synthesizeMergeParentChildITree Ω A₀ A₁ A_res k)
       else none
     | _, _ => none
   | .joinNestedMutBor h ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main regions_outer =>
@@ -2263,6 +2294,43 @@ theorem stateRelITree_of_runStateRelStepITree? {E : Effect} {R : Type}
       ⟨hnr₀, hnr₁⟩
       (noCancelBorrow_of_vals_append rfl) (noCancelLoan_of_vals_append rfl)
       (mergeWaiters_of_bool hmw)
+    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
+      exact absurd hc (by simp [List.any_eq_false.mp h₂ w (List.mem_append_right _ hw)])
+    · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
+      exact absurd hc (by simp [List.any_eq_false.mp h₂ w (List.mem_append_left _ hw)])
+  | mergeParentChild absId₀ absId₁ newAbsId =>
+    simp only [runStateRelStepITree?] at h
+    split at h <;> try contradiction
+    rename_i A₀ A₁ hA₀ hA₁
+    split at h <;> try contradiction
+    rename_i hcond
+    simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hcond
+    rcases hcond with ⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hne⟩, hchild⟩, huniqW⟩, hnp₀⟩, hnp₁⟩, hw₁⟩, hu₀⟩, hu₁⟩, hfAbs⟩, hnoUnc⟩, hnoProj⟩, hdisj⟩, hdisjKP⟩, huniqPC⟩, hnoOther⟩, hdisjWaits⟩, hnr₁₀⟩
+    injection h with hEq; injection hEq with hΩ hK; subst hΩ; subst hK
+    have hchild' : A₁.absId ∈ A₀.waitsOn := by simpa using hchild
+    have hwPair : ({ A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } : RegionAbs).absId ∉ A₁.waitsOn ∧
+        A₁.absId ∉ ({ A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } : RegionAbs).waitsOn :=
+      ⟨by simpa using hw₁,
+       huniqW.not_mem_erase⟩
+    refine .mergeParentChildWaits hA₀ hA₁ hne hchild' huniqW
+      (fun p hp => by simpa using List.all_eq_true.mp hnp₀ p hp)
+      (fun p hp => by simpa using List.all_eq_true.mp hnp₁ p hp)
+      (.union _ _ newAbsId hwPair) hu₀ hu₁
+      (State.freshAbsId_of_hasAbsId_false hfAbs) ?_ ?_
+      (noUncancMut_of_loansMut_any_false hnoUnc)
+      (noUncancProj_of_hasUncancProjITree_false hnoProj)
+      (by simpa [List.all_eq_true, bne_iff_ne] using hdisj)
+      hdisjKP huniqPC
+      (fun C hC hne₀ hne₁ hm₁ => by
+        have hC' := List.all_eq_true.mp hnoOther C hC
+        simp [hne₀, hne₁, hm₁] at hC')
+      (fun w hw hne₁ => by
+        have hw' := List.all_eq_true.mp hdisjWaits w hw
+        rcases Bool.or_eq_true_iff.mp hw' with h_eq | h_notin
+        · exact absurd (beq_iff_eq.mp h_eq) hne₁
+        · simpa [Bool.not_eq_true'] using h_notin)
+      hnr₁₀
+      (noCancelBorrow_of_vals_append rfl) (noCancelLoan_of_vals_append rfl)
     · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁
       exact absurd hc (by simp [List.any_eq_false.mp h₂ w (List.mem_append_right _ hw)])
     · intro ℓ' h₁ h₂; obtain ⟨w, hw, hc⟩ := List.any_eq_true.mp h₁

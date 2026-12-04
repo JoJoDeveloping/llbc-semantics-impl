@@ -200,6 +200,8 @@ theorem StateRelCoreI.preserves_loanShrClean {Ω_l Ω_r : State}
     refine ⟨h0.1, ?_⟩
     simp only [State.pushAbs, absSumCnt_append, absSumCnt_state_rewriteWaitsOnAll]
     exact h2
+  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    exact isZeroOf_mergeParentChildWaits hz hA₀ hA₁ hne hmerge
   | clearAbs _ _ _ => exact hz.of_removeAbs _
   | freshMutLoan hlook _ hupd _ _ hnotInShr _ _ =>
     have hv := lookup_badLoanShrClean_zero hz hlook (hall.uniqueAbsIn _)
@@ -404,6 +406,8 @@ theorem StateRelCoreI.preserves_uniqueLoanShr {Ω_l Ω_r : State}
     refine ⟨hc, hp, ?_, fun ⟨he, ha'⟩ => hcr ⟨he, ?_⟩⟩
     · simp only [State.pushAbs, absSumCnt_append, absSumCnt_state_rewriteWaitsOnAll] at ha ⊢; exact ha
     · simp only [State.pushAbs, absSumCnt_append, absSumCnt_state_rewriteWaitsOnAll] at ha' ⊢; exact ha'
+  | mergeParentChildWaits hA₀ hA₁ hne _ _ _ _ hmerge _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    exact fun ℓ => atMostOneOf_mergeParentChildWaits (hu ℓ) hA₀ hA₁ hne hmerge
   | clearAbs _ _ _ => exact fun ℓ => (hu ℓ).of_removeAbs _
   | freshMutLoan hlook _ hupd hfreshAnon _ _ _ _ =>
     exact fun ℓ => (hu ℓ).of_hole_move_to_set (valHoleAdditive_countLoanShr ℓ)
@@ -667,6 +671,49 @@ theorem findSharedLoanVal?_mergeAbs {Ω : State} {A₀ A₁ A : RegionAbs}
           obtain ⟨z', hz', hf'⟩ := (mergeAbs_findSharedLoan_iff hmerge ℓ w).mpr (.inr ⟨z, hz, hf⟩)
           exact .inr ⟨A, List.mem_append_right _ (List.mem_singleton_self _), z', hz', hf'⟩
         · refine .inr ⟨B, List.mem_append_left _ ?_, z, hz, hf⟩
+          simp only [State.removeAbs, List.mem_filter, bne]
+          exact ⟨⟨hB, by simp [Bool.eq_false_iff.mpr he₀]⟩, by simp [Bool.eq_false_iff.mpr he₁]⟩
+
+theorem findSharedLoanVal?_mergeParentChildWaits {Ω : State} {A₀ A₁ A' : RegionAbs}
+    (hall : Ω.AllUniqueAbs) (hu : Ω.UniqueLoanShr)
+    (hA₀ : Ω.findAbs? A₀.absId = some A₀) (hA₁ : Ω.findAbs? A₁.absId = some A₁)
+    (hne : A₀.absId ≠ A₁.absId)
+    (hmerge : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A') (ℓ : Loan) :
+    ((((Ω.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
+      { A' with childOutTys := A₀.childOutTys }).findSharedLoanVal? ℓ =
+      Ω.findSharedLoanVal? ℓ := by
+  have hamo := hu ℓ
+  have hamo' := atMostOneOf_mergeParentChildWaits hamo hA₀ hA₁ hne hmerge
+  apply Option.ext; intro w
+  rw [State.findSharedLoanVal?_eq_some_iff hamo', State.findSharedLoanVal?_eq_some_iff hamo]
+  constructor
+  · rintro (hE | ⟨B, hB, z, hz, hf⟩)
+    · exact .inl hE
+    · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
+      rcases hB with hB_rw | rfl
+      · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter] at hB_rw
+        obtain ⟨B₀, ⟨⟨hB₀, _⟩, _⟩, rfl⟩ := hB_rw
+        exact .inr ⟨B₀, hB₀, z, hz, hf⟩
+      · rcases (mergeAbs_findSharedLoan_iff hmerge ℓ w).mp ⟨z, hz, hf⟩ with
+            ⟨z₀, hz₀, hf₀⟩ | ⟨z₁, hz₁, hf₁⟩
+        · exact .inr ⟨A₀, List.mem_of_find?_eq_some hA₀, z₀, hz₀, hf₀⟩
+        · exact .inr ⟨A₁, List.mem_of_find?_eq_some hA₁, z₁, hz₁, hf₁⟩
+  · rintro (hE | ⟨B, hB, z, hz, hf⟩)
+    · exact .inl hE
+    · by_cases he₀ : (B.absId == A₀.absId) = Bool.true
+      · have hBA₀ := eq_of_find?_of_countP_le_one hA₀ (hall.uniqueAbsAt A₀.absId) hB he₀
+        rw [hBA₀] at hz
+        obtain ⟨z', hz', hf'⟩ := (mergeAbs_findSharedLoan_iff hmerge ℓ w).mpr (.inl ⟨z, hz, hf⟩)
+        exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+          List.mem_append_right _ (List.mem_singleton_self _), z', hz', hf'⟩
+      · by_cases he₁ : (B.absId == A₁.absId) = Bool.true
+        · have hBA₁ := eq_of_find?_of_countP_le_one hA₁ (hall.uniqueAbsAt A₁.absId) hB he₁
+          rw [hBA₁] at hz
+          obtain ⟨z', hz', hf'⟩ := (mergeAbs_findSharedLoan_iff hmerge ℓ w).mpr (.inr ⟨z, hz, hf⟩)
+          exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+            List.mem_append_right _ (List.mem_singleton_self _), z', hz', hf'⟩
+        · refine .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+            List.mem_append_left _ (List.mem_map.mpr ⟨B, ?_, rfl⟩), z, hz, hf⟩
           simp only [State.removeAbs, List.mem_filter, bne]
           exact ⟨⟨hB, by simp [Bool.eq_false_iff.mpr he₀]⟩, by simp [Bool.eq_false_iff.mpr he₁]⟩
 

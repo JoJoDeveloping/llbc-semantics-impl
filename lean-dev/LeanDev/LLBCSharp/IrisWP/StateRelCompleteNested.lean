@@ -3,6 +3,7 @@ Copyright (c) 2026 Aeneas-Unsafe Authors. All rights reserved.
 Released under Apache 2.0 license as described in the file LICENSE.
 -/
 import LeanDev.LLBCSharp.IrisWP.StateRelSoundJoinMutBor
+import LeanDev.LLBCSharp.IrisWP.StateRelSoundMergeParentChild
 import LeanDev.LLBCSharp.IrisWP.StateRelSoundNestedLift6
 import LeanDev.LLBCSharp.IrisWP.ReborrowLoanNestedLift
 import LeanDev.LLBCSharp.IrisWP.StmtSoundNestedDriver
@@ -57,6 +58,21 @@ theorem NestedCtxWF.mergeWaitsCtx {GF : BundledGFunctors} {ctx : NestedResCtx GF
       split
       · exact ⟨_, _, rfl⟩
       · split <;> exact ⟨_, _, rfl⟩
+  hresLoan_indep := hctx.hresLoan_indep
+  hresBor_dup := hctx.hresBor_dup
+
+theorem NestedCtxWF.mergeParentChildCtx {GF : BundledGFunctors} {ctx : NestedResCtx GF}
+    (hctx : NestedCtxWF ctx) (A₀ A₁ A : RegionAbs) :
+    NestedCtxWF (mergeParentChildCtx ctx A₀ A₁ A) where
+  loanChildSlot_isChildOut := by
+    intro ℓ k hk
+    cases h0 : ctx.loanChildSlot? ℓ with
+    | none => simp [IrisWP.mergeParentChildCtx, h0] at hk
+    | some k₀ =>
+      obtain ⟨cid, i, rfl⟩ := hctx.loanChildSlot_isChildOut ℓ k₀ h0
+      simp only [IrisWP.mergeParentChildCtx, h0, Option.map_some, Option.some.injEq] at hk
+      rw [← hk]; dsimp only [remapParentSlotKey]
+      split <;> exact ⟨_, _, rfl⟩
   hresLoan_indep := hctx.hresLoan_indep
   hresBor_dup := hctx.hresBor_dup
 
@@ -562,6 +578,62 @@ private theorem extSymCtxPin_mergeAbsWaits {S_sym_ext S_sym : SymCtx} {Ω_l : St
           mergeAbs_mem_projBorrows hm (hno_pl A₀ hmem₀) (hno_pl A₁ hmem₁) (.inr (hBA₁ ▸ hpb))⟩
       · exact ⟨(B.rewriteWaitsOn A.absId A₀.absId).rewriteWaitsOn A.absId A₁.absId,
           hmem_rw B hB h0 h1, τ, R, hpb⟩
+  · intro C hC p hp hpl
+    rcases hmem_r hC with rfl | ⟨C₀, hC₀, _, hpe⟩
+    · rcases MergeAbs.projs_mem hm hp with hp₀ | hp₁
+      · exact hno_pl A₀ hmem₀ p hp₀ hpl
+      · exact hno_pl A₁ hmem₁ p hp₁ hpl
+    · exact hno_pl C₀ hC₀ p (hpe ▸ hp) hpl
+  · intro hvs
+    apply hno_vs
+    rcases hvs with ⟨id, v, hg, hc⟩ | ⟨C, hC, hc⟩
+    · exact .inl ⟨id, v, hg, hc⟩
+    · rcases hmem_r hC with rfl | ⟨C₀, hC₀, hve, _⟩
+      · obtain ⟨w, hw, hwc⟩ := List.any_eq_true.mp hc
+        rcases MergeAbs.vals_subset hm hw with hw₀ | hw₁
+        · exact .inr ⟨A₀, hmem₀, List.any_eq_true.mpr ⟨w, hw₀, hwc⟩⟩
+        · exact .inr ⟨A₁, hmem₁, List.any_eq_true.mpr ⟨w, hw₁, hwc⟩⟩
+      · exact .inr ⟨C₀, hC₀, by simpa [RegionAbs.containsValsSym, hve] using hc⟩
+
+private theorem extSymCtxPin_mergeParentChildWaits {S_sym_ext S_sym : SymCtx} {Ω_l : State}
+    {A₀ A₁ A' : RegionAbs}
+    (hpin : ExtSymCtxPin S_sym_ext S_sym Ω_l)
+    (hall : Ω_l.AllUniqueAbs)
+    (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
+    (hm : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A') :
+    let A := { A' with childOutTys := A₀.childOutTys }
+    ExtSymCtxPin S_sym_ext S_sym
+      ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs A) := by
+  intro A
+  let Ω_r := ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs A)
+  have hmem₀ := List.mem_of_find?_eq_some hA₀
+  have hmem₁ := List.mem_of_find?_eq_some hA₁
+  have hmem_rw : ∀ B ∈ Ω_l.abs, B.absId ≠ A₀.absId → B.absId ≠ A₁.absId →
+      B.rewriteWaitsOn A'.absId A₀.absId ∈ Ω_r.abs := by
+    intro B hB h0 h1
+    refine List.mem_append_left _ (List.mem_map.mpr ⟨B,
+      List.mem_filter.mpr ⟨List.mem_filter.mpr ⟨hB, by simp [h0]⟩, by simp [h1]⟩, rfl⟩)
+  intro σ sr hs
+  obtain ⟨⟨B, hB, τ, R, hpb⟩, hno_pl, hno_vs, hS⟩ := hpin σ sr hs
+  have hmem_r : ∀ {C : RegionAbs}, C ∈ Ω_r.abs →
+      C = A ∨ ∃ C₀ ∈ Ω_l.abs, C₀.vals = C.vals ∧ C₀.projs = C.projs := by
+    intro C hC
+    rcases List.mem_append.mp hC with hC_rw | hC_A
+    · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hC_rw
+      exact .inr ⟨C₀, (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1, rfl, rfl⟩
+    · exact .inl (List.mem_singleton.mp hC_A)
+  refine ⟨?_, ?_, ?_, hS⟩
+  · by_cases h0 : B.absId = A₀.absId
+    · have hBA₀ := eq_of_find?_of_countP_le_one hA₀ (hall.uniqueAbsAt A₀.absId) hB (beq_iff_eq.mpr h0)
+      exact ⟨A, List.mem_append_right _ List.mem_cons_self, τ, R,
+        show AbsProj.projBorrows σ τ R ∈ A'.projs from
+          mergeAbs_mem_projBorrows hm (hno_pl A₀ hmem₀) (hno_pl A₁ hmem₁) (.inl (hBA₀ ▸ hpb))⟩
+    · by_cases h1 : B.absId = A₁.absId
+      · have hBA₁ := eq_of_find?_of_countP_le_one hA₁ (hall.uniqueAbsAt A₁.absId) hB (beq_iff_eq.mpr h1)
+        exact ⟨A, List.mem_append_right _ List.mem_cons_self, τ, R,
+          show AbsProj.projBorrows σ τ R ∈ A'.projs from
+            mergeAbs_mem_projBorrows hm (hno_pl A₀ hmem₀) (hno_pl A₁ hmem₁) (.inr (hBA₁ ▸ hpb))⟩
+      · exact ⟨B.rewriteWaitsOn A'.absId A₀.absId, hmem_rw B hB h0 h1, τ, R, hpb⟩
   · intro C hC p hp hpl
     rcases hmem_r hC with rfl | ⟨C₀, hC₀, _, hpe⟩
     · rcases MergeAbs.projs_mem hm hp with hp₀ | hp₁
@@ -1659,6 +1731,280 @@ private theorem stateRel_mergeAbsWaits_nested_bridge {γt : LLBC.ThreadId} {E : 
     · iexact Hst'
   · iexact Hwp'
 
+private theorem stateRel_mergeParentChildWaits_nested_bridge {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
+    {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
+    {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
+    {ctx : NestedResCtx GF} (hctx : NestedCtxWF ctx)
+    {Ω_l : State} {ρ : SemEnv Eff} {A₀ A₁ A' : RegionAbs} {k_r : ContITree Eff R}
+    {Φ_panic : IProp GF} {Φ : R → IProp GF}
+    (hwf : NestedReorgBaseWF Ω_l ρ)
+    (hA₀ : Ω_l.findAbs? A₀.absId = some A₀) (hA₁ : Ω_l.findAbs? A₁.absId = some A₁)
+    (hne : A₀.absId ≠ A₁.absId) (hchild : A₁.absId ∈ A₀.waitsOn)
+    (huniqW : A₀.waitsOn.Nodup)
+    (hnoPending₀ : ∀ p ∈ A₀.projs, p.isPending = Bool.false)
+    (hnoPending₁ : ∀ p ∈ A₁.projs, p.isPending = Bool.false)
+    (hm : MergeAbs { A₀ with waitsOn := A₀.waitsOn.erase A₁.absId } A₁ A')
+    (huniq₀ : Ω_l.UniqueAbsAt A₀.absId) (huniq₁ : Ω_l.UniqueAbsAt A₁.absId)
+    (hfreshAbs : ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshAbsId A'.absId)
+    (hnoDupShr : ∀ ℓ, A₁.containsBorrowShrRes ℓ = Bool.true → A'.containsBorrowShrRes ℓ = Bool.false →
+      ¬ ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).containsLoanShr ℓ)
+    (hnoDupMut : ∀ ℓ, A₀.containsLoanMut ℓ = Bool.true → A'.containsLoanMut ℓ = Bool.false →
+      ((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).FreshLoan ℓ ∧ A'.containsLoan ℓ = Bool.false)
+    (hnoUncanc : ∀ ℓ, A₀.containsLoanMut ℓ = Bool.true → A₁.containsBorrowMut ℓ = Bool.true →
+      A'.containsLoanMut ℓ = Bool.false)
+    (hnoUncancProj : ∀ σ τ₀ τ₁ R₀ R₁, AbsProj.projLoans σ τ₀ R₀ ∈ A₀.projs →
+      AbsProj.projBorrows σ τ₁ R₁ ∈ A₁.projs →
+      AbsProj.projLoans σ τ₀ R₀ ∉ A'.projs ∧ AbsProj.projBorrows σ τ₁ R₁ ∉ A'.projs)
+    (hdisjProjBorrows : ∀ p ∈ A₀.projBorrowsData, ∀ q ∈ A₁.projBorrowsData, p.1 ≠ q.1)
+    (hdisjKeyPres : A₀.disjKeyPres A₁ = Bool.true)
+    (huniqProjCancel : A₀.uniqProjCancel A₁ = Bool.true)
+    (hnoOtherWaiter₁ : ∀ C ∈ Ω_l.abs, C.absId ≠ A₀.absId → C.absId ≠ A₁.absId → A₁.absId ∉ C.waitsOn)
+    (hdisjWaits : ∀ w, w ∈ A₀.waitsOn → w ≠ A₁.absId → w ∉ A₁.waitsOn)
+    (hnoReach₁₀ : Ω_l.waitsReachable A₁.absId A₀.absId = Bool.false)
+    (hnoCancelBorrow : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjLoans ℓ τ R ∈ C.projs) →
+      (Val.borrowMut ℓ (.ignored τ) ∈ A₀.vals ∨ Val.borrowMut ℓ (.ignored τ) ∈ A₁.vals) →
+      Val.borrowMut ℓ (.ignored τ) ∈ A'.vals)
+    (hnoCancelLoan : ∀ ℓ τ R, (∃ C ∈ Ω_l.abs, AbsProj.pendingProjBorrows ℓ τ R ∈ C.projs) →
+      (A₀.containsLoanMut ℓ = Bool.true ∨ A₁.containsLoanMut ℓ = Bool.true) →
+      A'.containsLoanMut ℓ = Bool.true) :
+    ⊢ OwnStateNestedBaseFrameAt (GF := GF) γt E bMap qTargets L_ext S_ext ctx Ω_l ρ S_sym_ext -∗
+      LeanDev.ITree.Iris.wpMWith E Φ_panic
+        (synthesizeMergeParentChildITree Ω_l A₀ A₁ { A' with childOutTys := A₀.childOutTys } k_r ρ) Φ -∗
+      LLBC.Iris.LUpd γt E iprop(∃ ρ' ctx',
+        ⌜NestedReorgBaseWF
+          ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
+            { A' with childOutTys := A₀.childOutTys }) ρ' ∧ NestedCtxWF ctx'⌝ ∗
+        OwnStateNestedBaseFrameAt γt E bMap qTargets L_ext S_ext ctx'
+          ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs
+            { A' with childOutTys := A₀.childOutTys }) ρ' S_sym_ext ∗
+        LeanDev.ITree.Iris.wpMWith E Φ_panic (k_r ρ') Φ) := by
+  let A : RegionAbs := { A' with childOutTys := A₀.childOutTys }
+  let Ω_r : State :=
+    ((((Ω_l.removeAbs A₀.absId).removeAbs A₁.absId).rewriteWaitsOnAll A'.absId A₀.absId).pushAbs A)
+  have hrel_step : StateRelITree Ω_l Ω_r k_r (synthesizeMergeParentChildITree Ω_l A₀ A₁ A k_r) :=
+    .mergeParentChildWaits hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hm huniq₀ huniq₁ hfreshAbs
+      hnoDupShr hnoDupMut hnoUncanc hnoUncancProj hdisjProjBorrows hdisjKeyPres huniqProjCancel
+      hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCancelBorrow hnoCancelLoan
+  have hmem₀ := List.mem_of_find?_eq_some hA₀
+  have hmem₁ := List.mem_of_find?_eq_some hA₁
+  have hdisjProjLoans := hwf.projWF.mergeAbs_disj_projLoansData hmem₀ hmem₁ hne
+  iintro Hfr Hwp
+  iapply LLBC.Iris.fupd_LUpd
+  icases OwnStateNestedBaseFrameAt.destr $$ Hfr with
+    ⟨%L, %S, %S_sym, %uMap, %fracsEnv, %loanFracsEnv, %fracsReq, %fracsOut, %f_pool, %ls_pool,
+      %edges, %hpin, %hmeta, Henv, Habs, Hpool, Hsb⟩
+  ihave Hst : OwnStateNested (GF := GF) γt E L S S_sym uMap bMap ctx fracsEnv loanFracsEnv
+      fracsReq fracsOut f_pool qTargets ls_pool L_ext S_ext Ω_l ρ $$ [Henv Habs Hpool Hsb]
+  · unfold OwnStateNested; iexists edges; isplitl []; · ipureintro; exact hmeta
+    · iframe Henv Habs Hpool Hsb
+  have hmw := stateRel_mergeParentChildWaits_sound (GF := GF) (γt := γt) (M := E) (R := R)
+      (L := L) (S := S) (S_sym := S_sym) (uMap := uMap) (bMap := bMap) (ctx := ctx)
+      (fracsEnv := fracsEnv) (loanFracsEnv := loanFracsEnv) (fracsAbsReq := fracsReq)
+      (fracsAbsOut := fracsOut) (f_pool := f_pool) (qTargets := qTargets) (ls_pool := ls_pool)
+      (L_ext := L_ext) (S_ext := S_ext) (Ω_l := Ω_l) (ρ := ρ) (A₀ := A₀) (A₁ := A₁) (A' := A')
+      (k_r := k_r) (Φ_panic := Φ_panic) (Φ := Φ)
+      hwf.uniqueLoanShr hwf.wf.uniqueLoanMut hwf.wf.uniqueBorrowMut
+      hwf.waitsOnWF hwf.pendingProjWF hwf.projWF.inSlotNodup hwf.projWF.outSlotNodup
+      hwf.pendingProjSlotWF.inSlotNodup hwf.pendingProjSlotWF.outSlotNodup
+      hdisjProjLoans hctx.hresLoan_indep hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hm
+      huniq₀ huniq₁ hfreshAbs hnoUncanc hnoUncancProj hdisjProjBorrows hdisjKeyPres huniqProjCancel
+      hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCancelBorrow hnoCancelLoan
+  ihave Hmw := hmw $$ Hst Hwp
+  imod Hmw with
+    ⟨%ctx', %ρ', %fracsReq', %fracsOut', ⟨%hwf_wo', %hwf_pp', %hρ_vars, %hctx_eq⟩, Hst', Hwp'⟩
+  have hsym' : StateSymWT Ω_r ρ' := by
+    intro σ τ hc
+    have hc_l : stateContainsSymWithTy Ω_l σ τ := by
+      rcases hc with ⟨id, w, hg, hc⟩ | ⟨B, hB, w, hw, hc⟩
+      · exact .inl ⟨id, w, hg, hc⟩
+      · rcases List.mem_append.mp hB with hB_rw | hB_A
+        · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+          exact .inr ⟨C₀, (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1, w, hw, hc⟩
+        · rcases List.mem_singleton.mp hB_A with rfl
+          rcases MergeAbs.vals_subset hm hw with hw₀ | hw₁
+          · exact .inr ⟨A₀, hmem₀, w, hw₀, hc⟩
+          · exact .inr ⟨A₁, hmem₁, w, hw₁, hc⟩
+    obtain ⟨hv, hget, hty⟩ := hwf.symWT σ τ hc_l
+    exact ⟨hv, by simpa [SemEnv.getVar, hρ_vars] using hget, hty⟩
+  have hproj' : StateProjWF Ω_r := by
+    let f_er : RegionAbs → RegionAbs := fun B =>
+      if B.absId == A₀.absId then { B with waitsOn := A₀.waitsOn.erase A₁.absId } else B
+    let A₀_er : RegionAbs := f_er A₀
+    let Ω_er : State := { Ω_l with abs := Ω_l.abs.map f_er }
+    have hf_id : ∀ B, (f_er B).absId = B.absId := fun B => by dsimp only [f_er]; split <;> rfl
+    have hf_projs : ∀ B, (f_er B).projs = B.projs := fun B => by dsimp only [f_er]; split <;> rfl
+    have hf_vals : ∀ B, (f_er B).vals = B.vals := fun B => by dsimp only [f_er]; split <;> rfl
+    have hmap_er_projs :
+        Ω_er.abs.map (fun A => (A.absId, A.projs)) = Ω_l.abs.map (fun A => (A.absId, A.projs)) := by
+      simp only [Ω_er, List.map_map, Function.comp_def]
+      congr 1; funext B; rw [hf_id B, hf_projs B]
+    have hmem_er_iff : ∀ σ, σ ∈ stateValSymBs Ω_er ↔ σ ∈ stateValSymBs Ω_l := by
+      intro σ; rw [mem_stateValSymBs_iff, mem_stateValSymBs_iff]; constructor
+      · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
+        · exact .inl ⟨id, w, hg, hcw⟩
+        · obtain ⟨C, hC, rfl⟩ := List.mem_map.mp hB
+          exact .inr ⟨C, hC, w, (hf_vals C ▸ hw), hcw⟩
+      · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
+        · exact .inl ⟨id, w, hg, hcw⟩
+        · exact .inr ⟨f_er B, List.mem_map.mpr ⟨B, hB, rfl⟩, w, (hf_vals B).symm ▸ hw, hcw⟩
+    have hca_er_iff : ∀ σ τ, stateContainsAnySymWithTy Ω_er σ τ ↔ stateContainsAnySymWithTy Ω_l σ τ := by
+      intro σ τ; constructor
+      · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
+        · exact .inl ⟨id, w, hg, hcw⟩
+        · obtain ⟨C, hC, rfl⟩ := List.mem_map.mp hB
+          exact .inr ⟨C, hC, w, (hf_vals C ▸ hw), hcw⟩
+      · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
+        · exact .inl ⟨id, w, hg, hcw⟩
+        · exact .inr ⟨f_er B, List.mem_map.mpr ⟨B, hB, rfl⟩, w, (hf_vals B).symm ▸ hw, hcw⟩
+    have hsb_er_iff : ∀ σ τ, stateContainsSymBWithTy Ω_er σ τ ↔ stateContainsSymBWithTy Ω_l σ τ := by
+      intro σ τ; constructor
+      · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
+        · exact .inl ⟨id, w, hg, hcw⟩
+        · obtain ⟨C, hC, rfl⟩ := List.mem_map.mp hB
+          exact .inr ⟨C, hC, w, (hf_vals C ▸ hw), hcw⟩
+      · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
+        · exact .inl ⟨id, w, hg, hcw⟩
+        · exact .inr ⟨f_er B, List.mem_map.mpr ⟨B, hB, rfl⟩, w, (hf_vals B).symm ▸ hw, hcw⟩
+    have hproj_er : StateProjWF Ω_er :=
+      StateProjWF.of_projs_preserved hwf.projWF hmap_er_projs
+        (fun B hB => by
+          obtain ⟨C, hC, rfl⟩ := List.mem_map.mp hB
+          have hin : (f_er C).inSlotData = C.inSlotData := by
+            simp only [f_er]; split <;> rfl
+          simpa only [hin] using hwf.projWF.inSlotNodup C hC)
+        (fun B hB => by
+          obtain ⟨C, hC, rfl⟩ := List.mem_map.mp hB
+          have hout : (f_er C).outSlotData = C.outSlotData := by
+            simp only [f_er]; split <;> rfl
+          simpa only [hout] using hwf.projWF.outSlotNodup C hC)
+        (fun σ hm => (hmem_er_iff σ).mp hm)
+        (fun σ τ hc => .inl ((hca_er_iff σ τ).mp hc))
+        (fun σ τ => hsb_er_iff σ τ)
+    have hall_er : Ω_er.AllUniqueAbs := by
+      unfold State.AllUniqueAbs
+      have : Ω_er.abs.map RegionAbs.absId = Ω_l.abs.map RegionAbs.absId := by
+        simp only [Ω_er, List.map_map, Function.comp_def]
+        congr 1; funext B; exact hf_id B
+      rw [this]; exact hwf.wf.allUniqueAbs
+    have hA₀_er : Ω_er.findAbs? A₀_er.absId = some A₀_er := by
+      rw [State.findAbs?, show Ω_er.abs = Ω_l.abs.map f_er from rfl, List.find?_map]
+      have hf : ((fun B => B.absId == A₀_er.absId) ∘ f_er) = (fun B => B.absId == A₀.absId) := by
+        funext B; dsimp only [Function.comp_def]; rw [hf_id B, hf_id A₀]
+      rw [hf]
+      simpa [State.findAbs?] using congrArg (Option.map f_er) hA₀
+    have hA₁_er : Ω_er.findAbs? A₁.absId = some A₁ := by
+      rw [State.findAbs?, show Ω_er.abs = Ω_l.abs.map f_er from rfl, List.find?_map]
+      have hf : ((fun B => B.absId == A₁.absId) ∘ f_er) = (fun B => B.absId == A₁.absId) := by
+        funext B; dsimp only [Function.comp_def]; rw [hf_id B]
+      rw [hf, show Ω_l.abs.find? (fun B => B.absId == A₁.absId) = some A₁ from hA₁]
+      simp [f_er, hne.symm]
+    have habsLM_er : ∀ ℓ, Ω_er.absCountLoanMut ℓ = Ω_l.absCountLoanMut ℓ := fun ℓ => by
+      simp only [State.absCountLoanMut, Ω_er, List.map_map, Function.comp_def]
+      congr 2; funext B; dsimp only [f_er]; split <;> rfl
+    have habsBM_er : ∀ ℓ, Ω_er.absCountBorrowMut ℓ = Ω_l.absCountBorrowMut ℓ := fun ℓ => by
+      simp only [State.absCountBorrowMut, Ω_er, List.map_map, Function.comp_def]
+      congr 2; funext B; dsimp only [f_er]; split <;> rfl
+    have hulm_er : Ω_er.UniqueLoanMut := fun ℓ => by
+      obtain ⟨h1, h2, h3, h4⟩ := hwf.wf.uniqueLoanMut ℓ
+      exact ⟨h1, h2, habsLM_er ℓ ▸ h3, habsLM_er ℓ ▸ h4⟩
+    have hubm_er : Ω_er.UniqueBorrowMut := fun ℓ => by
+      obtain ⟨h1, h2, h3, h4⟩ := hwf.wf.uniqueBorrowMut ℓ
+      exact ⟨h1, h2, habsBM_er ℓ ▸ h3, habsBM_er ℓ ▸ h4⟩
+    have hm_er : MergeAbs A₀_er A₁ A' := by simpa [A₀_er, f_er] using hm
+    have hpb_er : A₀_er.projBorrowsData = A₀.projBorrowsData := by
+      dsimp only [A₀_er, f_er]; simp only [beq_self_eq_true, ↓reduceIte]; rfl
+    have hpm := StateProjWF.preserves_mergeAbs hall_er hulm_er hubm_er hproj_er
+      hA₀_er hA₁_er (by rw [hf_id A₀]; exact hne) hm_er (by simpa [hpb_er] using hdisjProjBorrows)
+    have hrem_er : (Ω_er.removeAbs A₀_er.absId).removeAbs A₁.absId =
+        (Ω_l.removeAbs A₀.absId).removeAbs A₁.absId := by
+      simp only [State.removeAbs, Ω_er]
+      have hfil : ∀ l : List RegionAbs,
+          (l.map f_er).filter (fun A => A.absId != A₀_er.absId) =
+            l.filter (fun A => A.absId != A₀.absId) := by
+        intro l; induction l with
+        | nil => rfl
+        | cons x xs ih =>
+          simp only [List.map_cons, List.filter_cons, hf_id x]
+          by_cases hx : (x.absId != A₀_er.absId) = true
+          · have hne0 : (x.absId == A₀.absId) = Bool.false := by
+              rw [hf_id A₀] at hx; simpa [bne] using hx
+            have hfx : f_er x = x := by
+              dsimp only [f_er]; simp only [hne0, Bool.false_eq_true, ↓reduceIte]
+            have hx' : (x.absId != A₀.absId) = true := hf_id A₀ ▸ hx
+            simp only [hx, hx', hfx, ↓reduceIte, ih]
+          · have hx' : (x.absId != A₀.absId) = Bool.false := by
+              rw [← hf_id A₀]; exact Bool.eq_false_iff.mpr hx
+            simp only [hx, hx', Bool.false_eq_true, ↓reduceIte, ih]
+      rw [hfil Ω_l.abs]
+    refine StateProjWF.of_projs_preserved hpm ?_ ?_ ?_ ?_ ?_ ?_
+    · rw [hrem_er]; simp [Ω_r, State.pushAbs, State.rewriteWaitsOnAll, RegionAbs.rewriteWaitsOn,
+        List.map_map, Function.comp_def, A]
+    · intro B hB
+      rcases List.mem_append.mp hB with hB_rw | hB_A
+      · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+        exact hwf.projWF.inSlotNodup C₀ (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1
+      · rw [List.mem_singleton.mp hB_A]
+        exact hpm.inSlotNodup A' (List.mem_append_right _ List.mem_cons_self)
+    · intro B hB
+      rcases List.mem_append.mp hB with hB_rw | hB_A
+      · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+        exact hwf.projWF.outSlotNodup C₀ (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1
+      · rw [List.mem_singleton.mp hB_A]
+        exact hpm.outSlotNodup A' (List.mem_append_right _ List.mem_cons_self)
+    · intro σ hmem
+      rw [mem_stateValSymBs_iff] at hmem ⊢
+      rcases hmem with ⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩
+      · exact .inl ⟨id, w, hg, hcw⟩
+      · rcases List.mem_append.mp hB with hB_rw | hB_A
+        · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+          exact .inr ⟨C₀, List.mem_append_left _ (hrem_er ▸ hC₀), w, hw, hcw⟩
+        · rw [List.mem_singleton.mp hB_A] at hw
+          exact .inr ⟨A', List.mem_append_right _ List.mem_cons_self, w, hw, hcw⟩
+    · intro σ τ hca
+      left
+      rcases hca with ⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩
+      · exact .inl ⟨id, w, hg, hcw⟩
+      · rcases List.mem_append.mp hB with hB_rw | hB_A
+        · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+          exact .inr ⟨C₀, List.mem_append_left _ (hrem_er ▸ hC₀), w, hw, hcw⟩
+        · rw [List.mem_singleton.mp hB_A] at hw
+          exact .inr ⟨A', List.mem_append_right _ List.mem_cons_self, w, hw, hcw⟩
+    · intro σ τ; constructor
+      · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
+        · exact .inl ⟨id, w, hg, hcw⟩
+        · rcases List.mem_append.mp hB with hB_rw | hB_A
+          · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+            exact .inr ⟨C₀, List.mem_append_left _ (hrem_er ▸ hC₀), w, hw, hcw⟩
+          · rw [List.mem_singleton.mp hB_A] at hw
+            exact .inr ⟨A', List.mem_append_right _ List.mem_cons_self, w, hw, hcw⟩
+      · rintro (⟨id, w, hg, hcw⟩ | ⟨B, hB, w, hw, hcw⟩)
+        · exact .inl ⟨id, w, hg, hcw⟩
+        · rcases List.mem_append.mp hB with hB₀ | hB_A
+          · exact .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+              List.mem_append_left _ (List.mem_map.mpr ⟨B, hrem_er ▸ hB₀, rfl⟩), w, hw, hcw⟩
+          · rw [List.mem_singleton.mp hB_A] at hw
+            exact .inr ⟨A, List.mem_append_right _ List.mem_cons_self, w, hw, hcw⟩
+  have hwf' := nestedReorgBaseWF_of_stateRel hwf hrel_step hsym' hproj' hwf_wo' hwf_pp'
+    (fun B hB w hw => by
+      rcases List.mem_append.mp hB with hB_rw | hB_A
+      · obtain ⟨C₀, hC₀, rfl⟩ := List.mem_map.mp hB_rw
+        exact hwf.absNoNestedRef C₀ (List.mem_filter.mp (List.mem_filter.mp hC₀).1).1 w hw
+      · rw [List.mem_singleton.mp hB_A] at hw
+        rcases MergeAbs.vals_subset hm hw with hw₀ | hw₁
+        · exact hwf.absNoNestedRef A₀ hmem₀ w hw₀
+        · exact hwf.absNoNestedRef A₁ hmem₁ w hw₁)
+  have hctx' : NestedCtxWF ctx' := hctx_eq ▸ hctx.mergeParentChildCtx A₀ A₁ A
+  have hpin' := extSymCtxPin_mergeParentChildWaits hpin hwf.wf.allUniqueAbs hA₀ hA₁ hm
+  imodintro
+  iexists ρ', ctx'
+  isplitl []; · ipureintro; exact ⟨hwf', hctx'⟩
+  isplitr [Hwp']
+  · unfold OwnStateNestedBaseFrameAt
+    iexists L, S, S_sym, uMap, fracsEnv, loanFracsEnv, fracsReq', fracsOut', f_pool, ls_pool
+    isplitl []; · ipureintro; exact hpin'
+    · iexact Hst'
+  · iexact Hwp'
+
 private theorem stateRel_joinNestedMutBor_nested_bridge {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
     {L_ext : Loan → Option LLBC.Loan} {S_ext : ShrCtx} {S_sym_ext : SymCtx}
@@ -2063,6 +2409,14 @@ theorem stateRelITree_nested_sound {γt : LLBC.ThreadId} {E : CoPset} {R : Type}
       hnoDupShr hnoDupMut hnoUncanc hnoUncancProj hdisjProjBorrows hdisjKeyPres huniqProjCancel
       hnoBoth hdisjWaits hdisjPendingLoans hdisjPendingBorrows hnoReach hnoCancelBorrow hnoCancelLoan
       hmergeWaiters
+  | @mergeParentChildWaits Ω_l A₀ A₁ A' k_r hA₀ hA₁ hne hchild huniqW hnoPending₀ hnoPending₁ hm
+      huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncanc hnoUncancProj hdisjProjBorrows
+      hdisjKeyPres huniqProjCancel hnoOtherWaiter₁ hdisjWaits hnoReach₁₀ hnoCancelBorrow
+      hnoCancelLoan =>
+    exact stateRel_mergeParentChildWaits_nested_bridge hctx hwf hA₀ hA₁ hne hchild huniqW
+      hnoPending₀ hnoPending₁ hm huniq₀ huniq₁ hfreshAbs hnoDupShr hnoDupMut hnoUncanc
+      hnoUncancProj hdisjProjBorrows hdisjKeyPres huniqProjCancel hnoOtherWaiter₁ hdisjWaits
+      hnoReach₁₀ hnoCancelBorrow hnoCancelLoan
   | @clearAbs Ω_l A k_r hA hempty hwaits hnoWaiter huniq =>
     exact frame_ent_to_wp_nested hctx
       (stateRel_clearAbs_nested_frame_sound hwf hA hempty hwaits hnoWaiter huniq)

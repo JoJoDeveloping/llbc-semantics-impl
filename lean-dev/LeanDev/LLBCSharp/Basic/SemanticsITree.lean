@@ -3019,9 +3019,19 @@ def extractGiveBackDataVal? (R : List RegionVar) : Ty → DataVal → Option Dat
     | some a, none => some a
     | none, some b => some b
     | none, none => none
+  | .sum τ₀ τ₁, dv =>
+    match giveBackDataTy? R τ₀, giveBackDataTy? R τ₁ with
+    | none, none => none
+    | o₀, o₁ =>
+      match dv with
+      | .inl dv₀ =>
+        some (.inl ((extractGiveBackDataVal? R τ₀ dv₀).getD (defaultValOfDataTy (o₀.getD .unit))))
+      | .inr dv₁ =>
+        some (.inr ((extractGiveBackDataVal? R τ₁ dv₁).getD (defaultValOfDataTy (o₁.getD .unit))))
+      | _ => none
   | .refMut ρ' _, dv => if R.contains ρ' then some dv else none
-  | τ@(.adt _), dv | τ@(.sum _ _), dv | τ@(.ref _ _), dv | τ@(.unsafeCell _), dv =>
-    if (giveBackDataTy? R τ).isSome then some dv else none
+  | .adt s, .adt name _ =>
+    if name == s.name then (giveBackDataTy? R (.adt s)).map defaultValOfDataTy else none
   | _, _ => none
 
 /-- Extract `outerChild` `DataVal`s for `(ρ_out, ρ_in)` in lockstep with `τ.directMutDataTysAt ρ_out`.
@@ -3038,7 +3048,8 @@ def extractOuterChildFromDirectVals (ρ_out ρ_in : RegionVar) :
       | [] => ([], [])
       | dv :: rest =>
         if ρ' != ρ_in && τ_in.hasBorrows && τ_in.flatMut && τ_in.containsRegion ρ_in then
-          ([(extractGiveBackDataVal? [ρ_in] τ_in dv).getD (.lit .unit)], rest)
+          ([(extractGiveBackDataVal? [ρ_in] τ_in dv).getD
+            (defaultValOfDataTy (giveBackDataTy [ρ_in] τ_in))], rest)
         else
           ([], rest)
     else ([], dvs)
@@ -3070,7 +3081,11 @@ def permMainNestedIn (fd : FunDecl) (Ω₁ : State) (id_main : AbsId) (r : Regio
   direct ++ rem.take nLinksMut ++ projMut ++ nestedMut ++ rem.drop nLinksMut
 
 /-- Region-list worker adapting raw `FinalSym.mkNested` backward closures onto
-    `fd.nestedBackInDataTysList` / `outerBackOutDataTysAt` / `pipeOutDataTysAt`. -/
+    `fd.nestedBackInDataTysList` / `outerBackOutDataTysAt` / `pipeOutDataTysAt`.
+    Notice that for `pipe_r`, `b_pipe (pipeIns.take (fd.pipeInPendLenAt r))` intentionally
+    drops any inputs beyond the `fd.pipeInPendLenAt r` `inPend` prefix: `FinalSym.mkNested`
+    builds `pipe_r` with `childOutTys = []` (no `childOut` slots), and under `hresLoan_indep`
+    the outer-to-pipe `hv_in` child-out slot is ignored. -/
 def adaptFinalBacksNestedAux {E : Effect} (fd : FunDecl) (Ω₁ : State) :
     List RegionVar → List AbsId → List (BackClosure E) → List (BackClosure E)
   | [], _, _ => []
@@ -3141,7 +3156,7 @@ def BorrowChecksSemNested {E : Effect} (prog : Prog) (fnEnv : FnEnv E) (fd : Fun
         (∃ Ω' Ω₁, S[i]'hi = (.ret, Ω') ∧
           FinalSym fd absIds A_ext Ω₀ Ω' Ω₁ ∧
           StateRelITree Ω' Ω₁ (finalContNestedITree fd (Ω₀.abs.map RegionAbs.absId) Ω₁) (K[i]'(by omega)))) ∧
-      (fd.params.any (fun (_, τ) => τ.hasShrBorrows) = Bool.true →
+      ((fd.params.any (fun (_, τ) => τ.hasShrBorrows) || fd.retTy.hasShrBorrows) = Bool.true →
         Stmt.noEmitBackCalls prog fd.body = Bool.true)
 
 /-- Stage 1b user-facing borrow-checking predicate against `FnLeanNested E fd`. -/

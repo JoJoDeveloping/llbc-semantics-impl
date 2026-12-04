@@ -549,6 +549,10 @@ def regionArgs : AdtSpec → List RegionVar
 def regionBackModels : AdtSpec → List (Option ModelTy)
   | .mk _ _ _ _ _ _ bms => bms
 
+/-- Well-formedness of an `AdtSpec`: each region argument has a corresponding entry in `regionBackModels`. -/
+def WF (s : AdtSpec) : Bool :=
+  s.regionArgs.length == s.regionBackModels.length
+
 end AdtSpec
 
 mutual

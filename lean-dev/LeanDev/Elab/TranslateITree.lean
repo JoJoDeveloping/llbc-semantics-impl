@@ -95,7 +95,7 @@ def callNestedChildTys (fd : FunDecl) (absIds pipeIds : List AbsId)
           (fun ρ_in => Ty.nestedMutInnerDataTysForOuter ρ_out ρ_in fd.retTy)
       | none => prev id
 
-/-- Update `childTys` map across `.merge*Waits` steps. -/
+/-- Update `childTys` map across `.merge*Waits` and `.mergeParentChild` steps. -/
 def stateRelStepsChildTys (steps : List StateRelStep) (prev : AbsId → List DataTy) :
     AbsId → List DataTy :=
   steps.foldl (fun ct s =>
@@ -105,6 +105,8 @@ def stateRelStepsChildTys (steps : List StateRelStep) (prev : AbsId → List Dat
     | .mergeShrCancelWaits a₀ a₁ a_new _
     | .mergeProjCancelWaits a₀ a₁ a_new _ _ _ _ _ =>
       fun id => if id == a_new then ct a₀ ++ ct a₁ else ct id
+    | .mergeParentChild a₀ _ a_new =>
+      fun id => if id == a_new then ct a₀ else ct id
     | _ => ct) prev
 
 /-- Merge two `childTys` maps (`ct₀` takes precedence when non-empty). -/
@@ -1990,7 +1992,8 @@ def synthesizeFunSemNestedITree? {E : Effect}
   | some (paramVals, Ω₀) =>
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
        decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
-       (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
+       (!(fd.params.any (fun (_, τ) => τ.hasShrBorrows) || fd.retTy.hasShrBorrows) ||
+         Stmt.noEmitBackCalls prog fd.body) then
       let allAbsIds := Ω₀.abs.map RegionAbs.absId
       match evalStmtWithPolicyChildITree? policy allAbsIds fuel prog fnEnv Ω₀ fd.body fd.retVar (fun _ => []) with
       | some (S, F, childTys) =>
@@ -3551,7 +3554,8 @@ def synthesizeFunSemWithCertNestedITree? {E : Effect}
   | some (paramVals, Ω₀) =>
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
        decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
-       (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
+       (!(fd.params.any (fun (_, τ) => τ.hasShrBorrows) || fd.retTy.hasShrBorrows) ||
+         Stmt.noEmitBackCalls prog fd.body) then
       let allAbsIds := Ω₀.abs.map RegionAbs.absId
       match evalStmtWithCertChildITree? (lookupJoinOracle joinEntries) policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar (fun _ => []) with
       | some (S, F, childTys) =>
@@ -3883,7 +3887,8 @@ def extractSynthCertsNested? {E : Effect}
   | some (_, Ω₀) =>
     if decide (∀ p ∈ fd.params, ∀ ρ ∈ p.2.allRegions, ρ ∈ fd.regions) &&
        decide (∀ ρ ∈ fd.retTy.allRegions, ρ ∈ fd.regions) &&
-       (!fd.params.any (fun (_, τ) => τ.hasShrBorrows) || Stmt.noEmitBackCalls prog fd.body) then
+       (!(fd.params.any (fun (_, τ) => τ.hasShrBorrows) || fd.retTy.hasShrBorrows) ||
+         Stmt.noEmitBackCalls prog fd.body) then
       let allAbsIds := Ω₀.abs.map RegionAbs.absId
       match evalStmtTraceCertsChild? policy allAbsIds fuel prog fnEnv [] Ω₀ fd.body fd.retVar (fun _ => []) with
       | some (S, ct, joins) => (collectFinalStepsNested? fd Ω₀ ct S).map (fun finals => (joins, finals))

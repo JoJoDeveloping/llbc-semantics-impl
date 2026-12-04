@@ -1281,6 +1281,31 @@ theorem StateRelITree.preserves_envBorrowsHaveLoan {E : LeanDev.ITree.Effect} {R
                 List.mem_map.mpr ⟨B, List.mem_filter.mpr
                   ⟨List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h₀]⟩,
                     by simp [bne, Bool.eq_false_iff.mpr h₁]⟩, rfl⟩, rfl⟩), hc'⟩
+  | @mergeParentChildWaits Ω_l A₀ A₁ A' _ hA₀ hA₁ _ _ _ _ _ hm huniq₀ huniq₁ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    intro id w ℓ hid hb
+    rcases hno id w ℓ hid hb with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · by_cases h₀ : (B.absId == A₀.absId) = Bool.true
+      · have hBA := eq_of_find?_of_countP_le_one hA₀ huniq₀ hB h₀
+        rw [hBA] at hc'
+        obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc'
+        obtain ⟨z', hz', hzc'⟩ := hm.containsLoanShr_mpr (.inl ⟨z, hz, hzc⟩)
+        exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+          List.mem_append_right _ (List.mem_singleton_self _),
+          List.any_eq_true.mpr ⟨z', hz', hzc'⟩⟩
+      · by_cases h₁ : (B.absId == A₁.absId) = Bool.true
+        · have hBA := eq_of_find?_of_countP_le_one hA₁ huniq₁ hB h₁
+          rw [hBA] at hc'
+          obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc'
+          obtain ⟨z', hz', hzc'⟩ := hm.containsLoanShr_mpr (.inr ⟨z, hz, hzc⟩)
+          exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+            List.mem_append_right _ (List.mem_singleton_self _),
+            List.any_eq_true.mpr ⟨z', hz', hzc'⟩⟩
+        · exact .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+            List.mem_append_left _ (List.mem_map.mpr
+              ⟨B, List.mem_filter.mpr
+                ⟨List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h₀]⟩,
+                  by simp [bne, Bool.eq_false_iff.mpr h₁]⟩, rfl⟩), hc'⟩
   | @clearAbs Ω_l A _ hA hempty _ _ huniq =>
     intro id w ℓ hid hb
     rcases hno id w ℓ hid hb with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
@@ -2876,6 +2901,42 @@ private theorem State.allSharedLoansBorrowsHaveLoan_of_stateRel {E : LeanDev.ITr
                 List.mem_map.mpr ⟨B, List.mem_filter.mpr
                   ⟨List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h₀]⟩,
                     by simp [bne, Bool.eq_false_iff.mpr h₁]⟩, rfl⟩, rfl⟩), hc'⟩
+  | @mergeParentChildWaits Ω_l A₀ A₁ A' _ hA₀ hA₁ _ _ _ _ _ hm huniq₀ huniq₁ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
+    intro ℓ hany_r
+    have hany_l : Ω_l.AnyBorInLoanShr ℓ := by
+      rcases hany_r with hE | ⟨B, hB, z, hzm, hzb⟩
+      · exact .inl hE
+      · simp only [State.pushAbs, List.mem_append, List.mem_singleton] at hB
+        rcases hB with hrem | rfl
+        · simp only [State.rewriteWaitsOnAll, State.removeAbs, List.mem_map, List.mem_filter] at hrem
+          obtain ⟨B₀, ⟨⟨hB₀, _⟩, _⟩, rfl⟩ := hrem
+          exact .inr ⟨B₀, hB₀, z, hzm, hzb⟩
+        · rcases hm.mem_vals_imp hzm with hz₀ | hz₁
+          · exact .inr ⟨A₀, List.mem_of_find?_eq_some hA₀, z, hz₀, hzb⟩
+          · exact .inr ⟨A₁, List.mem_of_find?_eq_some hA₁, z, hz₁, hzb⟩
+    rcases hshr ℓ hany_l with ⟨id', v', hg', hc'⟩ | ⟨B, hB, hc'⟩
+    · exact .inl ⟨id', v', hg', hc'⟩
+    · by_cases h₀ : (B.absId == A₀.absId) = Bool.true
+      · have hBA := eq_of_find?_of_countP_le_one hA₀ huniq₀ hB h₀
+        rw [hBA] at hc'
+        obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc'
+        obtain ⟨z', hz', hzc'⟩ := hm.containsLoanShr_mpr (.inl ⟨z, hz, hzc⟩)
+        exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+          List.mem_append_right _ (List.mem_singleton_self _),
+          List.any_eq_true.mpr ⟨z', hz', hzc'⟩⟩
+      · by_cases h₁ : (B.absId == A₁.absId) = Bool.true
+        · have hBA := eq_of_find?_of_countP_le_one hA₁ huniq₁ hB h₁
+          rw [hBA] at hc'
+          obtain ⟨z, hz, hzc⟩ := List.any_eq_true.mp hc'
+          obtain ⟨z', hz', hzc'⟩ := hm.containsLoanShr_mpr (.inr ⟨z, hz, hzc⟩)
+          exact .inr ⟨{ A' with childOutTys := A₀.childOutTys },
+            List.mem_append_right _ (List.mem_singleton_self _),
+            List.any_eq_true.mpr ⟨z', hz', hzc'⟩⟩
+        · exact .inr ⟨B.rewriteWaitsOn A'.absId A₀.absId,
+            List.mem_append_left _ (List.mem_map.mpr
+              ⟨B, List.mem_filter.mpr
+                ⟨List.mem_filter.mpr ⟨hB, by simp [bne, Bool.eq_false_iff.mpr h₀]⟩,
+                  by simp [bne, Bool.eq_false_iff.mpr h₁]⟩, rfl⟩), hc'⟩
   | @clearAbs Ω_l A _ hA hempty _ _ huniq =>
     intro ℓ hany_r
     have hany_l : Ω_l.AnyBorInLoanShr ℓ := by

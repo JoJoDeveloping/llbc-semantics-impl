@@ -215,7 +215,7 @@ inductive MergeAbs : RegionAbs → RegionAbs → RegionAbs → Prop where
       (hwaits : A₀.absId ∉ A₁.waitsOn ∧ A₁.absId ∉ A₀.waitsOn := by decide) :
       MergeAbs A₀ A₁
         { absId := absId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter

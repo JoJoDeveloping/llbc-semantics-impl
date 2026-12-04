@@ -478,7 +478,6 @@ def cellSemAdtEntry {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS 
   hSync hsync_s := by
     dsimp only [cellSpec] at hsync_s
     cases hsync_s
-  hForget := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Standalone open `SemAdtEnv` handling `Cell<T>`. -/
 def cellAdtEnv {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [CellGpreS GF] :

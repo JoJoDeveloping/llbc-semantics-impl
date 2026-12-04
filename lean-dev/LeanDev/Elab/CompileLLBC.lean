@@ -744,6 +744,7 @@ private def semEnvCurriedFns : List (Name × Nat) :=
     (``LeanDev.LLBCSharp.synthesizeJoinNestedMutBorITree, 14),
     (``LeanDev.LLBCSharp.synthesizeMergeAbsITree, 7),
     (``LeanDev.LLBCSharp.synthesizeMergeAbsWaitsITree, 8),
+    (``LeanDev.LLBCSharp.synthesizeMergeParentChildITree, 8),
     (``LeanDev.LLBCSharp.finalContITree, 4),
     (``LeanDev.LLBCSharp.finalContNestedITree, 5) ]
 
@@ -4478,6 +4479,7 @@ private theorem normalizeFinalBacksNested_eq_of_noNested {E : Effect} (fd : FunD
 theorem BorrowChecksSem.to_borrowChecksSemNested {E : Effect} {prog : Prog} {fnEnv : FnEnv E}
     {fd : FunDecl} {fnSem : FnSem E}
     (hno : fd.nestedInnerRegions = [])
+    (hret : (!fd.retTy.hasShrBorrows || Stmt.noEmitBackCalls prog fd.body) = Bool.true)
     (h : BorrowChecksSem prog fnEnv fd fnSem) :
     BorrowChecksSemNested prog fnEnv fd fnSem := by
   rcases h with ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, hfn, hbr, hshr, _hflat⟩
@@ -4512,14 +4514,20 @@ theorem BorrowChecksSem.to_borrowChecksSemNested {E : Effect} {prog : Prog} {fnE
     split <;> try rfl
     split <;> try rfl
     simp [adaptFinalBacksNested, hno, normalizeFinalBacksNested_eq_of_noNested fd hno]
-  refine ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, ?_, ?_, hshr⟩
+  refine ⟨absIds, A_ext, paramVals, Ω₀, S, K, e_body, hinit, heval, hlen, hpr, hrr, ?_, ?_, ?_⟩
   · intro args; rw [habs]; exact hfn args
   · intro i hi
-    rcases hbr i hi with hpan | ⟨Ω', Ω₁, hret, hfin, hrel⟩
+    rcases hbr i hi with hpan | ⟨Ω', Ω₁, hret_ev, hfin, hrel⟩
     · exact Or.inl hpan
-    · refine Or.inr ⟨Ω', Ω₁, hret, hfin, ?_⟩
+    · refine Or.inr ⟨Ω', Ω₁, hret_ev, hfin, ?_⟩
       rw [hcont Ω₁]
       exact hrel
+  · intro hs
+    cases hpar : fd.params.any (fun (_, τ) => τ.hasShrBorrows) with
+    | true => exact hshr hpar
+    | false =>
+      have hrt : fd.retTy.hasShrBorrows = Bool.true := by simpa [hpar] using hs
+      simpa [hrt] using hret
 
 def buildFnEnv {E : Effect} (entries : List (FunName × FnSem E)) (base : FnEnv E) : FnEnv E :=
   fun nm =>
@@ -5106,8 +5114,9 @@ def elabCompileLLBCProg : CommandElab := fun stx => do
             #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some fConsts[i]!, some bcLifted]
           if hasAnyNested then
             let hno ← mkEqRefl (← mkAppM ``LeanDev.LLBCSharp.FunDecl.nestedInnerRegions #[fdExprs[i]!])
+            let hret ← mkEqRefl (mkConst ``Bool.true)
             mkAppOptM ``LeanDev.LLBCSharp.BorrowChecksSem.to_borrowChecksSemNested
-              #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some wrappeds[i]!, some hno, some semBc0]
+              #[some eff, some symProg, some progFnEnvConst, some fdExprs[i]!, some wrappeds[i]!, some hno, some hret, some semBc0]
           else
             pure semBc0
       let pair ← mkAppM ``And.intro #[mkConst lookupName, semBc]

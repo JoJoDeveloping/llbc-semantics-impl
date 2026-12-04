@@ -1515,6 +1515,7 @@ inductive StateRelStep where
   | mergeMutCancelWaits (absId₀ absId₁ newAbsId : AbsId) (ℓ : Loan) (τ : Ty := .int)
   | mergeShrCancelWaits (absId₀ absId₁ newAbsId : AbsId) (ℓ : Loan)
   | mergeProjCancelWaits (absId₀ absId₁ newAbsId : AbsId) (σ : SymId) (τ τ' : Ty) (R R' : List RegionVar)
+  | mergeParentChild (absId₀ absId₁ newAbsId : AbsId)
   | joinNestedMutBor (h : Hole) (ℓ₀ ℓ_pp : Loan) (σ_pp : SymId) (τ_in : Ty)
       (id_outer id_pipe id_main : AbsId) (regions_outer : List RegionVar := [])
   | absEndSharedLoan (h : Hole)
@@ -1884,7 +1885,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1913,7 +1914,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1945,7 +1946,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
         let A_new : RegionAbs :=
           { absId := newAbsId
-            regions := A₀.regions ++ A₁.regions
+            regions := (A₀.regions ++ A₁.regions).eraseDups
             vals := A₀.vals ++ (pre₁ ++ suf₁)
             projs := A₀.projs ++ A₁.projs
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -1976,7 +1977,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
           projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -2007,7 +2008,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -2038,7 +2039,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           projs := A₀.projs ++ A₁.projs
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -2072,7 +2073,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
         let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
         let A_new : RegionAbs :=
           { absId := newAbsId
-            regions := A₀.regions ++ A₁.regions
+            regions := (A₀.regions ++ A₁.regions).eraseDups
             vals := A₀.vals ++ (pre₁ ++ suf₁)
             projs := A₀.projs ++ A₁.projs
             waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -2105,7 +2106,7 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
       let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
       let A_new : RegionAbs :=
         { absId := newAbsId
-          regions := A₀.regions ++ A₁.regions
+          regions := (A₀.regions ++ A₁.regions).eraseDups
           vals := A₀.vals ++ A₁.vals
           projs := (pre₀ ++ suf₀) ++ (pre₁ ++ suf₁)
           waitsOn := dedupAbsIdsAux [] ((A₀.waitsOn ++ A₁.waitsOn).filter
@@ -2130,6 +2131,36 @@ def runStateRelStep? (Ω : State) : StateRelStep → Option State
          !Ω.waitsReachable absId₀ absId₁ && !Ω.waitsReachable absId₁ absId₀ &&
          mergeWaitersBool Ω A₀ A₁ then
         some (((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).rewriteWaitsOnAll newAbsId absId₁).pushAbs A_new)
+      else none
+    | _, _ => none
+  | .mergeParentChild absId₀ absId₁ newAbsId =>
+    match Ω.findAbs? absId₀, Ω.findAbs? absId₁ with
+    | some A₀, some A₁ =>
+      let Ω_rem := (Ω.removeAbs absId₀).removeAbs absId₁
+      let waits₀ := A₀.waitsOn.erase absId₁
+      let A' : RegionAbs :=
+        { absId := newAbsId
+          regions := (A₀.regions ++ A₁.regions).eraseDups
+          vals := A₀.vals ++ A₁.vals
+          projs := A₀.projs ++ A₁.projs
+          waitsOn := dedupAbsIdsAux [] ((waits₀ ++ A₁.waitsOn).filter
+            (fun id => id != absId₀ && id != absId₁ && id != newAbsId))
+          childOutTys := A₀.childOutTys ++ A₁.childOutTys }
+      let A_res : RegionAbs := { A' with childOutTys := A₀.childOutTys }
+      if A₀.absId == absId₀ && A₁.absId == absId₁ && decide (absId₀ ≠ absId₁) &&
+         A₀.waitsOn.contains absId₁ && decide A₀.waitsOn.Nodup &&
+         A₀.projs.all (fun p => !p.isPending) && A₁.projs.all (fun p => !p.isPending) &&
+         !A₁.waitsOn.contains absId₀ &&
+         decide (Ω.UniqueAbsAt absId₀) && decide (Ω.UniqueAbsAt absId₁) &&
+         !Ω_rem.hasAbsId newAbsId &&
+         !(A₀.loansMut.any fun ℓ => A₁.containsBorrowMut ℓ && A'.containsLoanMut ℓ) &&
+         !hasUncancProj A₀ A₁ A' &&
+         A₀.projBorrowsData.all (fun p => A₁.projBorrowsData.all (fun q => p.1 != q.1)) &&
+         RegionAbs.disjKeyPres A₀ A₁ && RegionAbs.uniqProjCancel A₀ A₁ &&
+         (Ω.abs.all fun C => C.absId == absId₀ || C.absId == absId₁ || !C.waitsOn.contains absId₁) &&
+         (A₀.waitsOn.all fun w => w == absId₁ || !A₁.waitsOn.contains w) &&
+         !Ω.waitsReachable absId₁ absId₀ then
+        some ((Ω_rem.rewriteWaitsOnAll newAbsId absId₀).pushAbs A_res)
       else none
     | _, _ => none
   | .joinNestedMutBor h ℓ₀ ℓ_pp σ_pp τ_in id_outer id_pipe id_main regions_outer =>
@@ -2952,6 +2983,28 @@ private def pickUnionSameRegionStep? (Ω Ω_target : State) : Option (StateRelSt
                 tryStep? Ω (.mergeUnion A₀.absId A₁.absId nextId)
         | none => none
 
+private def pickMergeParentChildStep? (Ω Ω_target : State) : Option (StateRelStep × State) :=
+  Ω.abs.findSome? fun A₀ =>
+    Ω.abs.findSome? fun A₁ =>
+      if A₀.absId == A₁.absId || !A₀.waitsOn.contains A₁.absId ||
+         Ω_target.abs.contains A₀ || Ω_target.abs.contains A₁ then none
+      else
+        let sameTarget := Ω_target.abs.find? fun B =>
+          ((!A₀.regions.isEmpty && A₀.regions == B.regions &&
+            (A₁.regions.isEmpty || A₁.regions.all (A₀.regions.contains ·))) ||
+           (A₀.regions.isEmpty && A₁.regions.isEmpty && B.regions.isEmpty &&
+            (A₀.absId == B.absId ||
+             (A₀.vals.all (fun v => B.vals.contains v) && A₁.vals.all (fun v => B.vals.contains v) &&
+              A₀.projs.all (fun p => B.projs.contains p) && A₁.projs.all (fun p => B.projs.contains p))))) &&
+          !B.waitsOn.contains A₁.absId
+        match sameTarget with
+        | some B =>
+          (tryStep? Ω (.mergeParentChild A₀.absId A₁.absId B.absId)).orElse fun _ =>
+            (tryStep? Ω (.mergeParentChild A₀.absId A₁.absId A₀.absId)).orElse fun _ =>
+              withNat Ω.nextAbsId fun nextId =>
+              tryStep? Ω (.mergeParentChild A₀.absId A₁.absId nextId)
+        | none => none
+
 private def pickPermAbsStep? (Ω Ω_target : State) : Option (StateRelStep × State) :=
   let permStep? := Ω.abs.findSome? fun A =>
     match Ω_target.findAbs? A.absId with
@@ -2998,6 +3051,7 @@ def pickOneAbsRelStep? (Ω Ω_target : State) : Option (StateRelStep × State) :
         tryStep? Ω (.pushEmptyAbs nextId B.regions)
     else none
    introMissingRegionAbsStep?).orElse fun _ =>
+  (pickMergeParentChildStep? Ω Ω_target).orElse fun _ =>
   (pickUnionSameRegionStep? Ω Ω_target).orElse fun _ =>
   pickPermAbsStep? Ω Ω_target
 

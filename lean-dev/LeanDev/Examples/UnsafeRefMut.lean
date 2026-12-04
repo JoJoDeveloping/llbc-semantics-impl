@@ -858,14 +858,6 @@ def refCell3SemAdtEntry {hlc : HasLC} {GF : BundledGFunctors}
   hSync hsync_s := by
     dsimp only [refCellSpec] at hsync_s
     cases hsync_s
-  hForget := by
-    intro _ _ _ _ _ _
-    iintro _
-    dsimp only [refCellSpec, LLBC.AdtSpec.regionArgs]
-    rw [List.length_nil, List.range_zero]
-    imodintro
-    istop
-    exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Semantic owned `RefMut<'ρ, τ>` invariant (100% `Timeless`, `!Send`, `!Sync`). Holds `(a_rc.shift 1) ↦slice vs_v ∗ I_T.own γt_orig v_v vs_v`
     plus checkout witnesses and `refCell3Model rcid (1/2) (hv_orig, -1)` +

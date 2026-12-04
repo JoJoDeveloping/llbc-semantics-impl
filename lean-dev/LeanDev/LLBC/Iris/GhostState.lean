@@ -865,7 +865,7 @@ structure SemAdtEntry (hlc : HasLC) (GF : BundledGFunctors) [LLBCBaseGS hlc GF] 
       ⊢ adtOwn γt mv ownAux vs ={E}=∗
         [∗list] idx ∈ List.range s.regionArgs.length,
           adtProj idx γt (projKeyOf mv ownAux) (forgetBackVal idx mv)
-    := by intros; iintro _; imodintro; change iprop(emp) ⊢ _; exact BI.entails_refl
+    := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
   hForgetVal :
     ∀ idx mv, forgetBackVal idx mv = adtForgetBackVal s idx
     := by intros; rfl
