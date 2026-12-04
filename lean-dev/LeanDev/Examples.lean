@@ -146,7 +146,7 @@ def runAllExamples : IO Unit := do
 
 #eval runAllExamples
 
-/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 57 example entry points. -/
+/-- Combined end-to-end Iris `.NotStuck` adequacy theorem for `main()` across all 60 active example entry points (57 Stage 1a + 3 unconditional Stage 1b). -/
 theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "main" [])
       (initPLRtState Example1.prog) (fun v _ => v = .val [.lit .unit]) ∧
@@ -261,7 +261,21 @@ theorem all_examples_main_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "arc_mutex_guard_spawn_main" [])
       (initPLProgRtState UnsafeMutexGuard.amgLinkedProg.toPLProg) (fun v _ => v = .val [.lit (.int 130)]) ∧
     _root_.Iris.ProgramLogic.adequate .NotStuck (PL.Iris.Expr.call "loop_guard_main" [])
-      (initPLProgRtState UnsafeMutexGuardLoop.loopMgLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) :=
+      (initPLProgRtState UnsafeMutexGuardLoop.loopMgLinkedProg.toPLProg) (fun v _ => v = .val [.lit .unit]) ∧
+    (∀ c : Bool,
+      _root_.Iris.ProgramLogic.adequate .NotStuck
+        (PL.Iris.Expr.call NestedMutSwap.mainJoinNestedMutDecl.name
+          [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
+        (initPLProgRtState NestedMutSwap.Adequacy.joinNestedMutLinkedProg.toPLProg)
+        (fun v _ => v = .val [.lit (.int 20)])) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call NestedMutSwap.mainLeakDecl.name [])
+      (initPLProgRtState NestedMutSwap.Adequacy.boxLeakLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 11)]) ∧
+    _root_.Iris.ProgramLogic.adequate .NotStuck
+      (PL.Iris.Expr.call NestedMutSwap.mainLeakDirectDecl.name [])
+      (initPLProgRtState NestedMutSwap.Adequacy.boxLeakLinkedProg.toPLProg)
+      (fun v _ => v = .val [.lit (.int 10)]) :=
   ⟨Example1.main_adequate,
    ExampleNestedBor1.main_adequate,
    ExampleNestedBor2.main_adequate,
@@ -318,7 +332,10 @@ theorem all_examples_main_adequate :
    UnsafeMutexGuard.mutex_guard_main_adequate,
    UnsafeMutexGuard.forget_guard_adequate,
    UnsafeMutexGuard.arc_mutex_guard_spawn_adequate,
-   UnsafeMutexGuardLoop.loop_guard_main_adequate⟩
+   UnsafeMutexGuardLoop.loop_guard_main_adequate,
+   NestedMutSwap.Adequacy.main_join_nested_mut_adequate,
+   NestedMutSwap.Adequacy.main_leak_adequate,
+   NestedMutSwap.Adequacy.main_leak_direct_adequate⟩
 
 #print axioms all_examples_main_adequate
 

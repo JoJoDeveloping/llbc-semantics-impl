@@ -756,6 +756,7 @@ def refCellSemAdtEntry {hlc : HasLC} {GF : BundledGFunctors}
   hSync hsync_s := by
     dsimp only [refCellSpec] at hsync_s
     cases hsync_s
+  hForget := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Standalone open `SemAdtEnv` handling `RefCell<T>`. -/
 def refCellAdtEnv {hlc : HasLC} {GF : BundledGFunctors}

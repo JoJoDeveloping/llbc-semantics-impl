@@ -2,6 +2,7 @@ import LeanDev.LLBC.Extern
 import LeanDev.LLBCSharp.Extern
 import LeanDev.LLBCSharp.IrisWP.Stage1bSound
 import LeanDev.PL.Compilation
+import LeanDev.LinkedProg
 import LeanDev.Examples.Lib.BoxLeakMut
 
 /-!
@@ -294,6 +295,7 @@ def SafeFnBodySoundNestedProp {hlc : HasLC} (st : Stuckness) (GF : BundledGFunct
     (∀ fn fd_s, lp.toSymbolicProg.findFun? fn = some fd_s → fd_s.regions.Nodup) →
     ∀ {fd : LLBC.FunDecl} {f_sem : LLBCSharp.FnSem Eff}
       {i : LLBCSharp.IrisWP.FunSpecIdxNested (hlc := hlc) (GF := GF) (Eff := Eff) lp.toSymbolicProg},
+      fd ∈ lp.safeFuns →
       i.fd = LLBCSharp.toSymbolicFunDecl fd →
       lp.fnEnv i.fnName = some f_sem →
       BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem →
@@ -463,7 +465,7 @@ theorem linkedProgNested_fnSpecs_quant_sound {hlc : HasLC} {st : Stuckness}
       iintro %j Hpre_j; dsimp only [LLBCSharp.IrisWP.funSpecFnNested, LLBCSharp.IrisWP.funSpecArgsNested]
       iapply IH $$ %γt %E [//] %j
       irevert Hpre_j; unfold LLBCSharp.IrisWP.funSpecPreNested; iintro $
-    have hsound := hsafe_sound γt E hsub hregions hi_fd (hnm.symm ▸ hfind_sem_fd) hbc_fd
+    have hsound := hsafe_sound γt E hsub hregions hmem hi_fd (hnm.symm ▸ hfind_sem_fd) hbc_fd
     rw [show LLBC.Iris.toRuntimeStmt calleeEnv fd.body =
         PL.Iris.toRuntimeStmt calleeEnv (PL.compileFunDecl fd).body from rfl]
     iapply hsound $$ IH_γt [Hargs Htoks Hwp] %calleeEnv %paramBlocks %localBlocks' %retBlock
@@ -765,6 +767,7 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
       BorrowChecksSafeNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem)
     (hbatch1 : ∀ (fd : LLBC.FunDecl) (f_sem : LLBCSharp.FnSem Eff),
       let _ : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp;
+      fd ∈ lp.safeFuns →
       (LLBCSharp.toSymbolicFunDecl fd).nestedInnerRegions ≠ [] →
       LLBCSharp.BorrowChecksSemNested lp.toSymbolicProg lp.fnEnv (LLBCSharp.toSymbolicFunDecl fd) f_sem →
       ∀ {absIds : List LLBCSharp.AbsId} {v_out : LLBCSharp.Val}
@@ -798,7 +801,7 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
         (LLBCSharp.toSymbolicFunDecl fd).params.any (fun p => p.2.hasShrBorrows) = Bool.false)) :
     SafeFnBodySoundNestedProp st GF lp MSpecs := by
   letI : LLBC.Iris.LLBCGS hlc GF := lpNestedGS lp
-  intro γt E hsub hregions fd f_sem i hi_fd hfind_sem hbc_fd
+  intro γt E hsub hregions fd f_sem i hmem hi_fd hfind_sem hbc_fd
   obtain ⟨hprog_wf, hws2_prog⟩ := linkedProgNested_progWF_and_ws2 hext_wf hsafe_sig hbc
   let instOrig : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
   let instBody : LeanDev.ITree.Iris.HasMagicSpecs GF Eff :=
@@ -837,7 +840,7 @@ theorem safeFnBodySoundNestedProp_of_stage1b {hlc : HasLC} {st : Stuckness}
       · exact hnest
     exact LLBCSharp.IrisWP.stage1b_fn_body_sound_sym_nested hsub
       hprog_wf hws2_prog hi_fd hfind_sem hflat hbc_nest hnoEmit
-      hpure_or_noshr (hbatch1 fd f_sem hflat hbc_nest)
+      hpure_or_noshr (hbatch1 fd f_sem hmem hflat hbc_nest)
 
 /-! ## 5. Closed Entry-Point Transfer & Plain-Return Specialization -/
 
@@ -1142,9 +1145,6 @@ theorem linkedProgNested_itree_wpWith_to_pl_wp_plain {hlc : HasLC} {γt : LLBC.T
 
 /-! ## 6. End-to-End `PL` `.NotStuck` Adequacy for `LinkedProgNested` -/
 
-abbrev initPLProgRtState (plProg : PL.Prog) : PL.Iris.RtState :=
-  { fns := PL.Iris.Prog.toFnEnv plProg, heap := (∅ : PL.Iris.RtMem) }
-
 abbrev PLCallPostITreeNestedSig {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
     (φ_panic : Prop) (φ : LLBCSharp.FnRetData Eff → Prop) : PL.Iris.RtVal → Prop := fun w =>
   (w = .eff .panic ∧ φ_panic) ∨
@@ -1156,14 +1156,6 @@ abbrev PLCallPostITreeNestedSig {Eff : LeanDev.ITree.Effect} (sig : LLBC.FunSig)
     φ (hv_ret,
       if sig.emitBack || (LLBCSharp.toSymbolicTy sig.retTy).hasMutBorrows
       then backHVs else [])
-
-abbrev PLCallPostITreePlainSig (sig : LLBC.FunSig) (φ : LLBCSharp.DataVal → Prop) :
-    PL.Iris.RtVal → Prop := fun w =>
-  ∃ (vs_ret : PL.PLVal) (v_ret_llbc : LLBC.Val) (hv_ret : LLBCSharp.DataVal),
-    w = .val vs_ret ∧ vs_ret.length = sig.retTy.sizeof ∧
-    LLBCSharp.IrisWP.OwnPlainValTy (LLBCSharp.toSymbolicTy sig.retTy) v_ret_llbc hv_ret ∧
-    LLBC.PlainValConcretizes v_ret_llbc vs_ret ∧
-    φ hv_ret
 
 private theorem adequate_mono {s : _root_.Iris.Stuckness}
     {e₁ : PL.Iris.Expr} {σ₁ : PL.Iris.RtState} {φ ψ : PL.Iris.RtVal → PL.Iris.RtState → Prop}

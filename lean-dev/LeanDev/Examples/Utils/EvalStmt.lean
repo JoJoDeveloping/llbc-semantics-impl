@@ -2317,14 +2317,14 @@ private def stepToClearAbsProjsOrLoan? (fixedAbs : List AbsId) (Ω : State) : Na
       match A.vals.findSome? Val.firstLoan? with
       | some ℓ' => some (.inr ℓ')
       | none =>
-        (A.projs.findSome? fun
+        A.projs.findSome? fun
           | .projLoans σ _ _ =>
             (Ω.abs.findSome? fun B =>
               if B.absId != A.absId && !fixedAbs.contains B.absId &&
                  B.projs.any (fun p => p.isProjBorrows && (p.symId == σ)) then
-                if B.hasNoActiveLoans && B.waitsOn.isEmpty then some (endAbsStepFor Ω B) else none
+                stepToClearAbsProjsOrLoan? fixedAbs Ω fuel B
               else none).orElse fun _ =>
-              Ω.allHoles.findSome? fun h =>
+              (Ω.allHoles.findSome? fun h =>
                 match Ω.lookup h with
                 | some (.symB σ' (.refMut _ _)) =>
                   if σ' == σ && !h.insideAbs then some (.expandSymRefMut h) else none
@@ -2332,8 +2332,8 @@ private def stepToClearAbsProjsOrLoan? (fixedAbs : List AbsId) (Ω : State) : Na
                   if σ' == σ && (!h.insideAbs || h.insideSharedValue) then some (.expandSymRef h) else none
                 | some (.symB σ' (.pair _ _)) =>
                   if σ' == σ && (!h.insideAbs || h.insideSharedValue) then some (.expandSymPair h) else none
-                | _ => none
-          | _ => none).map Sum.inl
+                | _ => none).map Sum.inl
+          | _ => none
 
 /-- Heuristic to find the next `ReorgStep` needed to end loan `ℓ` in `Ω`. -/
 def stepToEndLoan? (fixedAbs : List AbsId) (Ω : State) : Nat → Loan → Option ReorgStep
@@ -2874,7 +2874,8 @@ def pickPostReorgStep? (fixedAbs : List AbsId) (botVars : List Var) (keepLoans :
           Ω.abs.findSome? fun A =>
             if !(fixedAbs.contains A.absId) && A.hasNoActiveLoans && A.waitsOn.isEmpty &&
                (!A.regions.isEmpty || Ω.abs.any (fun C => C.waitsOn.contains A.absId)) then
-              some (endAbsStepFor Ω A)
+              let step := endAbsStepFor Ω A
+              if (runReorgStep? Ω step).isSome then some step else none
             else none
 
 /-- Synthesize `StateRelStep`s that clear or move-to-abs any variable in `Ω₀` that is `.bot τ` in `Ω_target`,

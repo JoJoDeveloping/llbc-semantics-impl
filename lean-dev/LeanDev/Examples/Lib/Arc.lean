@@ -655,6 +655,7 @@ def arcSemAdtEntry {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS h
     iexists arcid, cid, γt_orig, bi, γ_cl, γ_dr, γ_dead, hv_in
     isplitl []; · ipureintro; exact ⟨hmv, haux, .inl hsync_s⟩
     iframe Hcell Hreg Htok
+  hForget := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Standalone open `SemAdtEnv` handling `Arc<T>`. -/
 def arcAdtEnv {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [ArcGpreS GF] :

@@ -668,6 +668,7 @@ def rcSemAdtEntry {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hl
   hSync hsync_s := by
     dsimp only [rcSpec] at hsync_s
     cases hsync_s
+  hForget := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Standalone open `SemAdtEnv` handling `Rc<T>`. -/
 def rcAdtEnv {hlc : HasLC} {GF : BundledGFunctors} [LLBC.Iris.LLBCBaseGS hlc GF] [RcGpreS GF] :

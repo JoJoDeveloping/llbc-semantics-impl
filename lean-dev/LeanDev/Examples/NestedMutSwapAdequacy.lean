@@ -4,8 +4,8 @@ import LeanDev.LinkedProgNested
 /-!
 # End-to-End Stage 1b `PL.Iris` `.NotStuck` Adequacy for `NestedMutSwap`
 
-Links and proves end-to-end `PL.Iris` `.NotStuck` adequacy (checkpoint conditional on
-`SafeFnBodySoundNestedProp`; `hsafe` is discharged in Batch 3A once `hbatch1_guards` is removed)
+Links and proves end-to-end `PL.Iris` `.NotStuck` adequacy (unconditional Stage 1b for
+`main_join_nested_mut`, `main_leak`, `main_leak_direct`; `hsafe` until Batch 3A.0 for `swap_inner`/`rebor_pair_set`)
 for the 5 compiled Stage 1b entry points in `LeanDev/Examples/NestedMutSwap.lean` (`get` deferred to Stage 2):
 1. `main_swap_inner` (`11`)
 2. `main_rebor_pair_set` (`120`)
@@ -278,12 +278,27 @@ def joinNestedMutLinkedProg : LinkedProgNested EmptyE :=
 theorem joinNestedMutLinkedProg_wellFormed : joinNestedMutLinkedProg.WellFormed :=
   ⟨by decide, (fun _ h => nomatch h), by decide⟩
 
-/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_join_nested_mut c` (`20`);
-    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
-theorem main_join_nested_mut_adequate (c : Bool)
-    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+private theorem joinNestedMutLinkedProg_safeFnBodySound :
+    ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
       SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS joinNestedMutLinkedProg
-        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)) := by
+  intro _inst
+  refine safeFnBodySoundNestedProp_of_stage1b _
+    (fun _ h => nomatch h)
+    (by decide)
+    (fun d hd => by
+      have hsym : joinNestedMutLinkedProg.toSymbolicProg = toSymbolicProg joinNestedMutProg := by
+        simp [joinNestedMutLinkedProg, LinkedProgNested.toSymbolicProg]
+      rw [hsym]
+      exact borrowChecksSafe_of_symbolic_sem joinNestedMutProg_borrow_checks d hd)
+    (fun fd _ hfd hne => by
+      have hflat : ∀ d ∈ joinNestedMutLinkedProg.safeFuns,
+          (toSymbolicFunDecl d).nestedInnerRegions = [] := by decide
+      exact False.elim (hne (hflat fd hfd)))
+
+/-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for
+    `main_join_nested_mut c` (`20`). -/
+theorem main_join_nested_mut_adequate (c : Bool) :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call mainJoinNestedMutDecl.name [PL.Iris.Expr.val (.val [PL.Cell.lit (PL.compileLit (.bool c))])])
       (initPLProgRtState joinNestedMutLinkedProg.toPLProg)
@@ -291,7 +306,8 @@ theorem main_join_nested_mut_adequate (c : Bool)
   pl_adequate_int_boolArg_of_borrowChecksNested_itree_wp (fd := mainJoinNestedMutDecl) c 20
     main_join_nested_mut (by decide)
     (borrowChecksSafe_of_symbolic_sem joinNestedMutProg_borrow_checks)
-    hsafe (by simp [joinNestedMutProg]) rfl rfl rfl joinNestedMutProg_fnEnv_main_join_nested_mut
+    joinNestedMutLinkedProg_safeFnBodySound (by simp [joinNestedMutProg]) rfl rfl rfl
+    joinNestedMutProg_fnEnv_main_join_nested_mut
     (by cases c <;> rfl) (fun [_] => wp_main_join_nested_mut c)
 
 /-! ## 5. `get` + `main_get_unchanged` (`20`) & `main_get_replaced` (`12`) -/
@@ -371,12 +387,22 @@ private theorem boxLeakLinkedProg_borrow_checks :
     rw [hsym]
     exact main_leak_direct_borrow_checks.congr_fnEnv_called hcall2
 
-/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_leak` (`11`);
-    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
-theorem main_leak_adequate
-    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
+private theorem boxLeakLinkedProg_safeFnBodySound :
+    ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
       SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS boxLeakLinkedProg
-        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS)) := by
+  intro _inst
+  refine safeFnBodySoundNestedProp_of_stage1b _
+    boxLeakLinkedProg_wellFormed.2.1
+    (by decide)
+    boxLeakLinkedProg_borrow_checks
+    (fun fd _ hfd hne => by
+      have hflat : ∀ d ∈ boxLeakLinkedProg.safeFuns,
+          (toSymbolicFunDecl d).nestedInnerRegions = [] := by decide
+      exact False.elim (hne (hflat fd hfd)))
+
+/-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_leak` (`11`). -/
+theorem main_leak_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call mainLeakDecl.name [])
       (initPLProgRtState boxLeakLinkedProg.toPLProg)
@@ -385,7 +411,7 @@ theorem main_leak_adequate
     boxLeakLinkedProg_wellFormed.1 boxLeakLinkedProg_wellFormed.2.1
     boxLeakLinkedProg_borrow_checks
     (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))
-    hsafe
+    boxLeakLinkedProg_safeFnBodySound
     (fun ef hef => by
       simp only [boxLeakLinkedProg, List.mem_singleton] at hef
       subst hef
@@ -397,12 +423,8 @@ theorem main_leak_adequate
         { mspecs := MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS) }
       wp_main_leak)
 
-/-- End-to-end `PL.Iris` `.NotStuck` adequacy for `main_leak_direct` (`10`);
-    checkpoint conditional on `hsafe` (discharged in Batch 3A once `hbatch1_guards` is removed). -/
-theorem main_leak_direct_adequate
-    (hsafe : ∀ [LLBC.Iris.LLBCBaseGS .hasLC LLBC.Iris.LLBCS],
-      SafeFnBodySoundNestedProp .NotStuck LLBC.Iris.LLBCS boxLeakLinkedProg
-        (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))) :
+/-- Unconditional Stage 1b end-to-end `PL.Iris` `.NotStuck` adequacy for `main_leak_direct` (`10`). -/
+theorem main_leak_direct_adequate :
     _root_.Iris.ProgramLogic.adequate .NotStuck
       (PL.Iris.Expr.call mainLeakDirectDecl.name [])
       (initPLProgRtState boxLeakLinkedProg.toPLProg)
@@ -411,7 +433,7 @@ theorem main_leak_direct_adequate
     boxLeakLinkedProg_wellFormed.1 boxLeakLinkedProg_wellFormed.2.1
     boxLeakLinkedProg_borrow_checks
     (fun _ => MagicSpecs.empty (hlc := .hasLC) (GF := LLBC.Iris.LLBCS))
-    hsafe
+    boxLeakLinkedProg_safeFnBodySound
     (fun ef hef => by
       simp only [boxLeakLinkedProg, List.mem_singleton] at hef
       subst hef

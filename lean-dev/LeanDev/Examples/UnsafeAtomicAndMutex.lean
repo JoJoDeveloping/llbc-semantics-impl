@@ -475,6 +475,7 @@ def atomicSemAdtEntry : LLBC.Iris.SemAdtEntry hlc GF atomicI32Spec where
     | _ => iintro H; iexfalso; iexact H
   hSend _ _ _ _ _ _ _ := BI.entails_refl
   hSync _ _ _ _ _ _ _ _ := BI.entails_refl
+  hForget := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Open `UnsafeCell` cell permission over any `SemTyInterp` using only `[LLBCBaseGS hlc GF]`.
     Definitionally equal to `LLBC.Iris.UnsafeCellPermSem` whenever `[LLBC.Iris.LLBCGS hlc GF]` is in scope. -/
@@ -759,6 +760,7 @@ def mutexSemAdtEntry (τ : LLBC.Ty) (I_T : LLBC.Iris.SemTyInterp hlc GF) :
       | _ => exact BI.entails_refl
     | _ => exact BI.entails_refl
   hSync _ _ _ _ _ _ _ _ := BI.entails_refl
+  hForget := by intros; iintro _; imodintro; istop; exact BI.BigSepL.bigSepL_nil_intro
 
 /-- Combined `SemAdtEnv` for `AtomicI32` and `Mutex<T>`. -/
 def atomicMutexAdtEnv {hlc : HasLC} {GF : BundledGFunctors}
