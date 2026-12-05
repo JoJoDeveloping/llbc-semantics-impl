@@ -694,7 +694,11 @@ theorem asRef_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
     have hshr_match : LLBCSharp.IrisWP.ShrTokMatch [(0, ℓ_fresh, LLBCSharp.IrisWP.PosFrac.const q, v_out)]
         (LLBCSharp.IrisWP.llbcShrLeaves i.fd.retTy (.borrowShr ℓ_fresh)
           (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy τ) x_out)) := by
-      rw [hi_fd]; exact .cons ⟨rfl, rfl, by simpa [hnb] using hpty, hpty.sizeof_eq⟩ .nil
+      rw [hi_fd]
+      exact LLBCSharp.IrisWP.ShrTokMatch.cons_noNested
+        (LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb)
+        ⟨rfl, rfl, by simpa [hnb] using hpty, hpty.sizeof_eq⟩
+        LLBCSharp.IrisWP.ShrTokMatch.nil
     dsimp only [asRefSigOf] at hi_fd
     extern_post_shr_0_auto ℓ_fresh (LLBCSharp.IrisWP.PosFrac.const q) v_out
       (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy τ) x_out)

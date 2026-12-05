@@ -714,6 +714,15 @@ private theorem llbcShrLeavesNested_mem_allRegions :
               intro v d hp'
               cases v <;> simp [llbcShrLeaves] at hp'
               obtain ⟨rfl, _⟩ := Prod.mk.inj hp'; simp [Ty.allRegions]
+            | refMut _ _ ih =>
+              intro v d hp'
+              cases v with
+              | borrowMut _ v_in =>
+                dsimp only [llbcShrLeaves] at hp'
+                split at hp'
+                · exact List.mem_cons_of_mem _ (ih v_in d hp')
+                · cases hp'
+              | _ => cases hp'
             | _ => intro v d hp'; cases v <;> simp [llbcShrLeaves] at hp'
           exact go τ_in v_in hv hp
         exact List.mem_cons_of_mem _ hmem
@@ -722,6 +731,127 @@ private theorem llbcShrLeavesNested_mem_allRegions :
   | .bool, _, _, _, hp | .int, _, _, _, hp | .unit, _, _, _, hp | .rawPtr _, _, _, _, hp
   | .unsafeCell _, _, _, _, hp | .adt _, _, _, _, hp => by
     cases ‹LLBC.Val› <;> cases ‹DataVal› <;> simp [llbcShrLeavesNested] at hp
+
+private theorem llbcShrLeaves_mem_allRegions_ext :
+    ∀ {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
+      {p : RegionVar × LLBC.Loan × Ty × DataVal},
+      p ∈ llbcShrLeaves τ v_llbc hv →
+      p.1 ∈ τ.allRegions ∧ ∀ r', r' ∈ p.2.2.1.allRegions → r' ∈ τ.allRegions
+  | .pair τ₀ τ₁, v_llbc, hv, p, hp => by
+    cases v_llbc <;> cases hv <;> simp only [llbcShrLeaves, List.mem_append, List.not_mem_nil] at hp
+    · exact hp.elim
+        (fun h => let h0 := llbcShrLeaves_mem_allRegions_ext h
+          ⟨List.mem_append_left _ h0.1, fun r' hr' => List.mem_append_left _ (h0.2 r' hr')⟩)
+        (fun h => let h1 := llbcShrLeaves_mem_allRegions_ext h
+          ⟨List.mem_append_right _ h1.1, fun r' hr' => List.mem_append_right _ (h1.2 r' hr')⟩)
+  | .sum τ₀ τ₁, v_llbc, hv, p, hp => by
+    cases v_llbc <;> cases hv <;> simp only [llbcShrLeaves, List.not_mem_nil] at hp
+    · let h0 := llbcShrLeaves_mem_allRegions_ext hp
+      exact ⟨List.mem_append_left _ h0.1, fun r' hr' => List.mem_append_left _ (h0.2 r' hr')⟩
+    · let h1 := llbcShrLeaves_mem_allRegions_ext hp
+      exact ⟨List.mem_append_right _ h1.1, fun r' hr' => List.mem_append_right _ (h1.2 r' hr')⟩
+  | .ref ρ₀ τ₀, v_llbc, hv, p, hp => by
+    cases v_llbc <;> simp only [llbcShrLeaves, List.mem_singleton, List.not_mem_nil] at hp
+    subst hp; exact ⟨by simp [Ty.allRegions], fun r' hr' => by simp [Ty.allRegions, hr']⟩
+  | .refMut ρ₀ τ₀, v_llbc, hv, p, hp => by
+    cases v_llbc <;> simp only [llbcShrLeaves] at hp
+    all_goals first
+      | cases hp
+      | (split at hp
+         · let hi := llbcShrLeaves_mem_allRegions_ext hp
+           exact ⟨List.mem_cons_of_mem _ hi.1, fun r' hr' => List.mem_cons_of_mem _ (hi.2 r' hr')⟩
+         · cases hp)
+  | .bool, v_llbc, hv, _, hp | .int, v_llbc, hv, _, hp | .unit, v_llbc, hv, _, hp
+  | .rawPtr _, v_llbc, hv, _, hp | .unsafeCell _, v_llbc, hv, _, hp | .adt _, v_llbc, hv, _, hp => by
+    cases v_llbc <;> cases hv <;> simp [llbcShrLeaves] at hp
+
+private theorem llbcShrLeavesNested_mem_allRegions_ext :
+    ∀ {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
+      {p : RegionVar × LLBC.Loan × Ty × DataVal},
+      p ∈ llbcShrLeavesNested τ v_llbc hv →
+      p.1 ∈ τ.allRegions ∧ ∀ r', r' ∈ p.2.2.1.allRegions → r' ∈ τ.allRegions
+  | .pair τ₀ τ₁, v_llbc, hv, p, hp => by
+    cases v_llbc <;> cases hv <;> simp only [llbcShrLeavesNested, List.mem_append, List.not_mem_nil] at hp
+    · exact hp.elim
+        (fun h => let h0 := llbcShrLeavesNested_mem_allRegions_ext h
+          ⟨List.mem_append_left _ h0.1, fun r' hr' => List.mem_append_left _ (h0.2 r' hr')⟩)
+        (fun h => let h1 := llbcShrLeavesNested_mem_allRegions_ext h
+          ⟨List.mem_append_right _ h1.1, fun r' hr' => List.mem_append_right _ (h1.2 r' hr')⟩)
+  | .sum τ₀ τ₁, v_llbc, hv, p, hp => by
+    cases v_llbc <;> cases hv <;> simp only [llbcShrLeavesNested, List.not_mem_nil] at hp
+    · let h0 := llbcShrLeavesNested_mem_allRegions_ext hp
+      exact ⟨List.mem_append_left _ h0.1, fun r' hr' => List.mem_append_left _ (h0.2 r' hr')⟩
+    · let h1 := llbcShrLeavesNested_mem_allRegions_ext hp
+      exact ⟨List.mem_append_right _ h1.1, fun r' hr' => List.mem_append_right _ (h1.2 r' hr')⟩
+  | .ref ρ₀ τ₀, v_llbc, hv, p, hp => by
+    cases v_llbc <;> simp only [llbcShrLeavesNested, List.mem_singleton, List.not_mem_nil] at hp
+    subst hp; exact ⟨by simp [Ty.allRegions], fun r' hr' => by simp [Ty.allRegions, hr']⟩
+  | .refMut ρ₀ τ₀, v_llbc, hv, p, hp => by
+    cases v_llbc <;> simp only [llbcShrLeavesNested] at hp
+    all_goals first
+      | cases hp
+      | (split at hp
+         · let hi := llbcShrLeaves_mem_allRegions_ext hp
+           exact ⟨List.mem_cons_of_mem _ hi.1, fun r' hr' => List.mem_cons_of_mem _ (hi.2 r' hr')⟩
+         · cases hp)
+  | .bool, v_llbc, hv, _, hp | .int, v_llbc, hv, _, hp | .unit, v_llbc, hv, _, hp
+  | .rawPtr _, v_llbc, hv, _, hp | .unsafeCell _, v_llbc, hv, _, hp | .adt _, v_llbc, hv, _, hp => by
+    cases v_llbc <;> cases hv <;> simp [llbcShrLeavesNested] at hp
+
+private theorem shrTokMatch_llbcShrLeavesNested_mem_allRegions {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
+    {shrArgs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
+    (hsm : ShrTokMatch shrArgs (llbcShrLeavesNested τ v_llbc hv)) :
+    ∀ x ∈ shrArgs, x.1 ∈ τ.allRegions := by
+  suffices hgen : ∀ (n : Nat) (xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+      (leaves : List (RegionVar × LLBC.Loan × Ty × DataVal)),
+      xs.length ≤ n →
+      ShrTokMatch xs leaves →
+      (∀ l ∈ leaves, l.1 ∈ τ.allRegions ∧ ∀ r', r' ∈ l.2.2.1.allRegions → r' ∈ τ.allRegions) →
+      ∀ x ∈ xs, x.1 ∈ τ.allRegions from
+    hgen shrArgs.length shrArgs (llbcShrLeavesNested τ v_llbc hv) (Nat.le_refl _) hsm
+      (fun _ hl => llbcShrLeavesNested_mem_allRegions_ext hl)
+  intro n
+  refine Nat.strongRecOn n (fun n ih_n => ?_)
+  intro xs leaves hlen hsm hys y hy
+  cases leaves with
+  | nil => rw [ShrTokMatch.nil_iff] at hsm; subst hsm; cases hy
+  | cons l leaves' =>
+    rcases l with ⟨r_l, ℓ_leaf, τ', hv'⟩
+    cases xs with
+    | nil => cases hy
+    | cons x rest =>
+      rcases x with ⟨r_x, ℓ_pl, q, u_pl⟩
+      rw [ShrTokMatch_cons_cons] at hsm
+      rcases hsm with ⟨rfl, _, _, _, htail⟩
+      rcases List.mem_cons.mp hy with rfl | hy'
+      · exact (hys _ (.head _)).1
+      · have htl := fun l' hl' => hys l' (.tail _ hl')
+        cases hhr : τ'.hasRef
+        · simp only [hhr, Bool.false_eq_true, ↓reduceIte] at htail
+          exact ih_n rest.length (by simp at hlen; omega) rest leaves' (Nat.le_refl _) htail htl y hy'
+        · simp only [hhr, ↓reduceIte] at htail
+          cases hsp : splitCallShrFor τ' u_pl rest with
+          | none => rw [hsp] at htail; cases htail
+          | some p =>
+            rcases p with ⟨xs_sub, xs_after⟩
+            rw [hsp] at htail; dsimp only at htail
+            have happ := splitShrListFor_eq_some_append _ hsp
+            have hmem : y ∈ xs_sub ∨ y ∈ xs_after := by
+              rw [← List.mem_append, happ.1]; exact hy'
+            rcases hmem with hy_sub | hy_after
+            · have hsub_hys : ∀ l' ∈ llbcShrLeaves τ' u_pl hv',
+                  l'.1 ∈ τ.allRegions ∧ ∀ r', r' ∈ l'.2.2.1.allRegions → r' ∈ τ.allRegions := by
+                intro l' hl'
+                have hsub' := llbcShrLeaves_mem_allRegions_ext hl'
+                have hpar := (hys _ (.head _)).2
+                exact ⟨hpar _ hsub'.1, fun r' hr' => hpar _ (hsub'.2 r' hr')⟩
+              have hlt : xs_sub.length < n := by
+                have hle : xs_sub.length ≤ rest.length := by rw [← happ.1]; simp
+                simp at hlen; omega
+              exact ih_n xs_sub.length hlt xs_sub (llbcShrLeaves τ' u_pl hv') (Nat.le_refl _)
+                htail.1 hsub_hys y hy_sub
+            · exact ih_n xs_after.length (by simp at hlen; have := happ.2; omega)
+                xs_after leaves' (Nat.le_refl _) htail.2 htl y hy_after
 
 private theorem llbcNestedParamMutSlotsAt_eq_nil_of_collectNestedOuter_nil_main (r : RegionVar) :
     ∀ {τ : Ty} {v : LLBC.Val},
@@ -1538,21 +1668,7 @@ theorem mkNested_regions_extract {hlc : HasLC} {γt : LLBC.ThreadId} {E : CoPset
       have hmem_ret : e_r.ρ ∈ fd_sym.regions := by
         have hmem_perm : (e_r.ρ, e_r.ℓ_pl, e_r.q, e_r.u_pl) ∈ shrRets :=
           hret_b.shrRets_perm.symm.subset (List.mem_append_left _ (List.mem_map.mpr ⟨e_r, her, rfl⟩))
-        have hmem_f2 : ∀ {xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val)}
-            {ys : List (RegionVar × LLBC.Loan × Ty × DataVal)}
-            {p : RegionVar × LLBC.Loan × PosFrac × LLBC.Val}
-            {R : (RegionVar × LLBC.Loan × PosFrac × LLBC.Val) → (RegionVar × LLBC.Loan × Ty × DataVal) → Prop},
-            List.Forall₂ R xs ys → p ∈ xs → ∃ y ∈ ys, R p y := by
-          intro xs ys p R hfa hp; induction hfa with
-          | nil => cases hp
-          | cons hr _ ih =>
-            rcases List.mem_cons.mp hp with rfl | htl
-            · exact ⟨_, .head _, hr⟩
-            · obtain ⟨y, hy, hry⟩ := ih htl; exact ⟨y, .tail _ hy, hry⟩
-        obtain ⟨l, hl, hl_eq⟩ := hmem_f2 hret_b.shr_match hmem_perm
-        have hρ_eq : e_r.ρ = l.1 := hl_eq.1
-        rw [hρ_eq]
-        exact hregs_r l.1 (llbcShrLeavesNested_mem_allRegions hl)
+        exact hregs_r e_r.ρ (shrTokMatch_llbcShrLeavesNested_mem_allRegions hret_b.shr_match _ hmem_perm)
       have hw_m : Val.loanShr e_r.ℓ_ret (Val.mkSym e_r.σ e_r.τ) ∈
           ((A_out_ret_main e_r.ρ).1 ++ (A_ext e_r.ρ).1 ++ (links e_r.ρ).flatMap InternalLink.mainVals) :=
         List.mem_append_left _ (List.mem_append_left _ ((hret_b.out_mem e_r.ρ _).mpr (.inl ⟨e_r, her, rfl, rfl⟩)))
@@ -4189,8 +4305,11 @@ private theorem llbcShrLeaves_eq_nil_of_hasShrBorrows_false_ns :
       llbcShrLeaves_eq_nil_of_hasShrBorrows_false_ns h.1,
       llbcShrLeaves_eq_nil_of_hasShrBorrows_false_ns h.2]
   | .ref _ _, h, _, _ => by simp [Ty.hasShrBorrows] at h
+  | .refMut _ _, h, v, hv => by
+    simp only [Ty.hasShrBorrows] at h
+    cases v <;> cases hv <;> simp [llbcShrLeaves, Ty.hasRef_eq_false_of_hasShrBorrows_false h]
   | .bool, _, v, hv | .int, _, v, hv | .unit, _, v, hv | .rawPtr _, _, v, hv
-  | .refMut _ _, _, v, hv | .unsafeCell _, _, v, hv | .adt _, _, v, hv => by
+  | .unsafeCell _, _, v, hv | .adt _, _, v, hv => by
     cases v <;> cases hv <;> rfl
 
 private theorem llbcShrLeavesNested_eq_nil_of_hasShrBorrows_false :
@@ -4238,7 +4357,7 @@ private theorem shrArgs_nil_of_shrTokMatch_hasShrBorrows_false
       exact Bool.eq_false_iff.mpr ha
     exact llbcShrLeavesNested_eq_nil_of_hasShrBorrows_false hf q.2.1 q.2.2
   rw [hnil] at hsm
-  cases hsm; rfl
+  exact ShrTokMatch.nil_iff.mp hsm
 
 private theorem funSpecPreBodyNested_extract_shrArgs_nil_flat {hlc : HasLC} {γt : LLBC.ThreadId}
     {E : CoPset} {GF : BundledGFunctors} [LLBC.Iris.LLBCGS hlc GF]
@@ -4266,7 +4385,7 @@ private theorem funSpecPreBodyNested_extract_shrArgs_nil_flat {hlc : HasLC} {γt
     rw [hnil] at hsm
     cases h_shr : i.shrArgs with
     | nil => rfl
-    | cons _ _ => rw [h_shr] at hsm; cases hsm
+    | cons _ _ => rw [h_shr, ShrTokMatch.nil_iff] at hsm; cases hsm
   isplitl [Hown Hshr Hwp]
   · iexists f_sem
     isplitl []; · ipureintro; exact ⟨hfn, hll, hlh, hws, htm, hsm⟩

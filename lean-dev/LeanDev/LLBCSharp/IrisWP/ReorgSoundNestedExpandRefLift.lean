@@ -869,6 +869,10 @@ private theorem RefRegionEquiv.hasBorrows_eq {τ₁ τ₂ : Ty} (h : RefRegionEq
     τ₁.hasBorrows = τ₂.hasBorrows := by
   induction h <;> simp [Ty.hasBorrows, *]
 
+private theorem RefRegionEquiv.hasRef_eq {τ₁ τ₂ : Ty} (h : RefRegionEquiv τ₁ τ₂) :
+    τ₁.hasRef = τ₂.hasRef := by
+  induction h <;> simp [Ty.hasRef, *]
+
 private theorem RefRegionEquiv.flatMut_eq {τ₁ τ₂ : Ty} (h : RefRegionEquiv τ₁ τ₂) :
     τ₁.flatMut = τ₂.flatMut := by
   induction h with
@@ -893,7 +897,7 @@ private theorem RefRegionEquiv.symShrLeaves_eq {τ₁ τ₂ : Ty} (h : RefRegion
     | left v₀ _ => cases hv <;> simp [symShrLeaves, ih₀]
     | right v₁ _ => cases hv <;> simp [symShrLeaves, ih₁]
     | _ => rfl
-  | refMut _ _ _ => intro _ _; rfl
+  | refMut _ h' ih => intro v hv; cases v <;> simp [symShrLeaves, h'.hasRef_eq, ih]
 
 private theorem RefRegionEquiv.ownPlainValTy_mp {τ₁ τ₂ : Ty} (h : RefRegionEquiv τ₁ τ₂) :
     ∀ {v : LLBC.Val} {hv : DataVal}, OwnPlainValTy τ₁ v hv → OwnPlainValTy τ₂ v hv := by
@@ -923,11 +927,12 @@ private theorem RefRegionEquiv.symTyMatchesOwn_mp {τ₁ τ₂ : Ty} (h : RefReg
     intro v hv hm; cases hm with
     | left h' hsz => exact .left (ih₀ h') (hsz.trans h₁.sizeof_eq)
     | right h' hsz => exact .right (ih₁ h') (hsz.trans h₀.sizeof_eq)
-  | refMut r h' _ =>
+  | refMut r h' ih =>
     intro v hv hm; cases hm with
-    | refMut his houter hnoshr hsz ht hplain =>
+    | refMut his houter hnoshr hsz ht hplain hshr =>
       exact .refMut his houter hnoshr (hsz.trans h'.sizeof_eq) (h'.eraseTyData_eq ▸ ht)
         (fun hnb => h'.ownPlainValTy_mp (hplain (h'.hasBorrows_eq.trans hnb)))
+        (fun hhs => ih (hshr (h'.hasRef_eq.trans hhs)))
 
 private theorem absMutBorrowOutputsNested_congr_refChange {γt : LLBC.ThreadId}
     {L : Loan → LLBC.Loan} {ctx : NestedResCtx GF} :
@@ -1306,7 +1311,8 @@ private theorem absProjShrInputs_expandSymRef_nonOwner' {γt : LLBC.ThreadId}
     {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty}
     (hS_some : (S_sym σ).isSome = Bool.true)
     (hno_own : ∀ p ∈ ps, p.isProjLoans = Bool.true → p.symId = σ →
-      ∃ ρ₁ τ₁ R₁, p = .projLoans σ (.ref ρ₁ τ₁) R₁ ∧ R₁.contains ρ₁ = Bool.false)
+      ∃ ρ₁ τ₁ R₁, p = .projLoans σ (.ref ρ₁ τ₁) R₁ ∧ R₁.contains ρ₁ = Bool.false ∧
+        τ₁.hasRef = Bool.false)
     (hS_other : ∀ p ∈ ps, p.isPending = Bool.false → p.symId ≠ σ → S_sym' p.symId = S_sym p.symId) :
     absProjShrInputs (GF := GF) γt S_sym' (ps.flatMap (AbsProj.expandSymRef σ σ₀ r τ₀)) ⊢
       absProjShrInputs γt S_sym ps := by
@@ -1326,15 +1332,15 @@ private theorem absProjShrInputs_expandSymRef_nonOwner' {γt : LLBC.ThreadId}
       dsimp only [absProjShrInputs]
       by_cases heq : σ' = σ
       · subst heq
-        obtain ⟨ρ₁, τ₁, R₁, hpeq, hR₁⟩ := hno_own (.projLoans σ' τ' R') List.mem_cons_self rfl rfl
+        obtain ⟨ρ₁, τ₁, R₁, hpeq, hR₁, hns₁⟩ := hno_own (.projLoans σ' τ' R') List.mem_cons_self rfl rfl
         cases hpeq
         isplitl []
         · dsimp only [projShrAtom]
           cases hS : S_sym σ' with
           | none => simp [hS] at hS_some
           | some _ =>
-            dsimp only [ProjResShr]
-            simp only [hR₁, Bool.false_eq_true, ↓reduceIte]; ipureintro; trivial
+            dsimp only; rw [ProjResShr_ref]
+            simp only [hns₁, Bool.false_eq_true, ↓reduceIte, hR₁]; ipureintro; trivial
         · iapply ih' $$ Htl
       · have hstep : AbsProj.expandSymRef σ σ₀ r τ₀ (.projLoans σ' τ' R') = [.projLoans σ' τ' R'] := by
           cases τ' <;> simp [AbsProj.expandSymRef, beq_false_of_ne heq]
@@ -1971,6 +1977,41 @@ private theorem expandSymRef_abs_not_owner_no_loanShr' {Ω Ω₁ : State} {h : H
       · simp only [beq_false_of_ne hid, Bool.false_eq_true, ↓reduceIte] at hcl_B
         rw [hno_B B₀ hB₀] at hcl_B; cases hcl_B
 
+private theorem hasRef_eq_false_of_flatMut_noTopRef :
+    ∀ {τ : Ty}, τ.flatMut = Bool.true → tyHasTopRef τ = Bool.false → τ.hasRef = Bool.false := by
+  intro τ hfl htop
+  induction τ with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ => rfl
+  | ref _ _ => simp [tyHasTopRef] at htop
+  | refMut _ τ_in =>
+    simp only [Ty.flatMut, Bool.not_eq_true'] at hfl
+    simp only [Ty.hasRef]; exact Ty.hasRef_eq_false_of_hasBorrows_false hfl
+  | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+    simp only [Ty.flatMut, Bool.and_eq_true] at hfl
+    simp only [tyHasTopRef, Bool.or_eq_false_iff] at htop
+    simp [Ty.hasRef, ih₀ hfl.1 htop.1, ih₁ hfl.2 htop.2]
+
+private theorem symShrLeaves_eq_nil_of_hasRef_false :
+    ∀ {τ : Ty} {v : LLBC.Val} {hv : DataVal},
+      τ.hasRef = Bool.false → symShrLeaves τ v hv = [] := by
+  intro τ
+  induction τ with
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ =>
+    intro v hv _; cases v <;> cases hv <;> rfl
+  | ref _ _ => intro _ _ h; simp [Ty.hasRef] at h
+  | refMut _ τ_in =>
+    intro v hv h
+    simp only [Ty.hasRef] at h
+    cases v <;> simp [symShrLeaves, h]
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    intro v hv h
+    simp only [Ty.hasRef, Bool.or_eq_false_iff] at h
+    cases v <;> cases hv <;> simp [symShrLeaves, ih₀ h.1, ih₁ h.2]
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    intro v hv h
+    simp only [Ty.hasRef, Bool.or_eq_false_iff] at h
+    cases v <;> cases hv <;> simp [symShrLeaves, ih₀ h.1, ih₁ h.2]
+
 private theorem expandSymRef_val_matches_shr' {Ω Ω₁ : State} {h : Hole} {ownerId : AbsId}
     {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty} {A_owner : RegionAbs}
     {L L' : Loan → LLBC.Loan} {S S' : ShrCtx} {S_sym S_sym' : SymCtx}
@@ -1982,7 +2023,7 @@ private theorem expandSymRef_val_matches_shr' {Ω Ω₁ : State} {h : Hole} {own
     (hlook : Ω.lookup h = some (.symB σ (.ref r τ₀)))
     (hupd : Ω.update h (.borrowShr ℓ τ₀) = some Ω₁)
     (hfreshLoan : Ω.FreshLoan ℓ) (hfresh₀ : Ω.FreshSym σ₀)
-    (htop : tyHasTopRef τ₀ = Bool.false)
+    (hnoRef : τ₀.hasRef = Bool.false)
     (hσ_mem : σ ∈ stateValSymBs Ω) (hne₀_σ : σ₀ ≠ σ)
     (hls_eq : ∀ ℓ', ℓ' ≠ ℓ → ((Ω₁.expandSymRefProjs ownerId ℓ σ σ₀ r τ₀).containsLoanShr ℓ' ↔ Ω.containsLoanShr ℓ'))
     (hval : ∀ ℓ' v_shr, Ω.findSharedLoanVal? ℓ' = some v_shr →
@@ -2010,7 +2051,7 @@ private theorem expandSymRef_val_matches_shr' {Ω Ω₁ : State} {h : Hole} {own
     cases hb : τ₀.hasBorrows <;> simp only [Val.mkSym, hb, ↓reduceIte, Bool.false_eq_true]
     · exact ⟨hρ₀_vars, hmatch_u.shrPlainValTy_of_hasBorrows_false hb, hsz_u⟩
     · refine ⟨[], hρ₀_vars, hS_sym'_self, hmatch_u, ?_, hsz_u⟩
-      rw [symShrLeaves_nil_of_tyHasTopRef_false htop]; exact .nil
+      rw [symShrLeaves_eq_nil_of_hasRef_false hnoRef]; exact SymShrTokMatch_nil_nil ▸ trivial
   · have hf₁ : Ω₁.findSharedLoanVal? ℓ' = some v_shr := by
       dsimp only [Ω'] at hf'; rwa [State.findSharedLoanVal?_expandSymRefProjs_ne hall₁ howner he] at hf'
     have hc_Ω : Ω.containsLoanShr ℓ' := (hls_eq ℓ' he).mp
@@ -2110,6 +2151,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
   have hnr_ref := hwf.projWF.noRefInRef σ (.ref r τ₀) hsymB_τ
   simp only [tyNoRefInRef, Bool.and_eq_true] at hnr_ref
   have htop : tyHasTopRef τ₀ = Bool.false := by cases h : tyHasTopRef τ₀ <;> simp_all
+  have hnoRef : τ₀.hasRef = Bool.false := hasRef_eq_false_of_flatMut_noTopRef hflat htop
   have hgb_τ₀ : ∀ τ' R', EqUpToRegions τ' τ₀ → giveBackDataTy? R' τ' = none :=
     fun _ R' heq => giveBackDataTy?_none_of_not_hasMutBorrowsIn hnoMut heq R'
   have hno_ℓ_env : ∀ id' u', Ω.get? id' = some u' → u'.containsLoan ℓ = Bool.false := fun id' u' hg =>
@@ -2225,17 +2267,15 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
         · iexists shr'; ipureintro; exact hp
       ihave Hraw' : symRawShrTokBag (GF := GF) γt shrOrig $$ [Hraw]
       · rw [hS_σ]; dsimp only [SymReal.shrOrig]; iexact Hraw
-      ihave Hexp : iprop(∃ (ℓ_pl : LLBC.Loan) (q : PosFrac) (u_pl : LLBC.Val),
-          ⌜u_llbc = .borrowShr ℓ_pl ∧ shrOrig = [(ℓ_pl, q, u_pl)] ∧
-            SymTyMatchesShr τ₀ u_pl hu ∧ u_pl.sizeof = τ₀.sizeof ∧
-            fb_u = FracMap.empty ∧ fl_u = FracMap.empty⌝ ∗
-          let L' := fun ℓ' => if ℓ' == ℓ then ℓ_pl else L ℓ'
-          let S' := S.put ℓ (some (u_pl, hu))
-          iprop(optShrTok γt L' S' ℓ (some q.half.toShrFrac) ∗
-            OwnValLoanFrac γt L' S' ρ.vars (FracMap.single ℓ q.half.toShrFrac) FracMap.empty
-              (.borrowShr ℓ τ₀) (.borrowShr ℓ_pl) hu S_sym)) $$ [Hsub Hraw']
-      · iapply (OwnValLoanFrac.expandSymRef_with_raw (ℓ := ℓ) hS_σ); iframe Hsub Hraw'
-      icases Hexp with ⟨%ℓ_pl, %q, %u_pl, ⟨%hu_eq, %hshr_eq, %hmatch_u, %hsz_u, %hfb_u, %hfl_u⟩, Htok_pool, Hbor_vf⟩
+      ihave Hraw_sub : OwnValLoanFrac (GF := GF) γt L S ρ.vars fb_u fl_u (.symB σ (.ref r τ₀)) u_llbc hu S_sym ∗
+          symRawShrTokBag γt shrOrig $$ [Hsub Hraw']
+      · iframe Hsub Hraw'
+      icases (OwnValLoanFrac.expandSymRef_with_raw (ℓ := ℓ) hS_σ) $$ Hraw_sub with
+        ⟨%ℓ_pl, %q, %u_pl, %shr_rest,
+          ⟨%hu_eq, %hshr_eq, %hmatch_u, %hsz_u, %_, %hflat_rest, %hfb_u, %hfl_u⟩,
+          Htok_pool, Hbor_vf, _⟩
+      have hnil_rest := hflat_rest hnoRef
+      subst hnil_rest
       subst hu_eq
       have hwt_hv : DataValHasTy hu (eraseTyData τ₀) := by
         obtain ⟨hv_wt, hget_wt, hty_wt⟩ := hwf.symWT σ (.ref r τ₀) hsy_τ
@@ -2365,13 +2405,13 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
       simp only [symShrLeaves] at htok_u
       have hshr_ex : ∃ q u_pl, shrOrig = [(ℓ_pl, q, u_pl)] ∧ SymTyMatchesShr τ₀ u_pl hu ∧ u_pl.sizeof = τ₀.sizeof := by
         cases shrOrig with
-        | nil => cases htok_u
+        | nil => simp only [SymShrTokMatch_nil_cons] at htok_u
         | cons p rest =>
-          cases rest with
-          | cons _ _ => cases htok_u with | cons _ hrest => cases hrest
-          | nil =>
-            cases htok_u with | cons hhd _ =>
-            rcases hhd with ⟨rfl, hm, hsz⟩; exact ⟨p.2.1, p.2.2, rfl, hm, hsz⟩
+          rcases p with ⟨ℓ_p, q_p, u_p⟩
+          simp only [SymShrTokMatch_cons_cons, hnoRef, Bool.false_eq_true, ↓reduceIte,
+            SymShrTokMatch.nil_iff] at htok_u
+          rcases htok_u with ⟨rfl, hm, hsz, rfl⟩
+          exact ⟨q_p, u_p, rfl, hm, hsz⟩
       obtain ⟨q, u_pl, hshr_eq, hmatch_u, hsz_u⟩ := hshr_ex
       have hwt_hv : DataValHasTy hu (eraseTyData τ₀) := by
         obtain ⟨hv_wt, hget_wt, hty_wt⟩ := hwf.symWT σ (.ref r τ₀) hsy_τ
@@ -2728,23 +2768,24 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     have hr_own_mem : r ∈ (AbsProj.projLoans σ (.ref ρ_p τ₀') R_own).regions :=
       hrm_own.1.mpr (List.contains_iff_mem.mp hmem_ρp)
     have hno_own : ∀ p ∈ B.projs, p.isProjLoans = Bool.true → p.symId = σ →
-        ∃ ρ₁ τ₁ R₁, p = .projLoans σ (.ref ρ₁ τ₁) R₁ ∧ R₁.contains ρ₁ = Bool.false := by
+        ∃ ρ₁ τ₁ R₁, p = .projLoans σ (.ref ρ₁ τ₁) R₁ ∧ R₁.contains ρ₁ = Bool.false ∧
+          τ₁.hasRef = Bool.false := by
       intro p hp hpl hsym
       cases p with
       | projBorrows _ _ _ | pendingProjLoans _ _ _ | pendingProjBorrows _ _ _ => cases hpl
       | projLoans σ₁' τ₁' R₁ =>
         dsimp only [AbsProj.symId] at hsym; subst σ₁'
         have heq_p := hrefs₁ B hB₁ τ₁' R₁ hp
-        cases τ₁' with
-        | ref ρ₁ τ₁ =>
+        cases heq_p with
+        | ref ρ₁ _ heq₁ =>
+          rename_i τ₁
           have hnr : r ∉ R₁ := projLoans_mem_regions_false_of_other_abs hnd_pl₁ habs_nodup₁
             hA_own_mem₁ hB₁ (by rw [hAid]; exact hoid) hp_own_mem rfl rfl hr_own_mem hp hpl rfl
           obtain ⟨B₀, hB₀, hBpeq⟩ := List.mem_map.mp (hprojs₁ ▸ List.mem_map_of_mem hB₁)
           have hrm_B := hwf.projWF.projLoansRefRegionMatch B₀ hB₀ σ (.ref r τ₀) hsymB_τ (.ref ρ₁ τ₁) R₁ (hBpeq ▸ hp)
           dsimp only [tyRefRegionsMatch] at hrm_B
           have hnc : R₁.contains ρ₁ = Bool.false := Bool.eq_false_iff.mpr fun hc => hnr (hrm_B.1.mpr (List.contains_iff_mem.mp hc))
-          exact ⟨ρ₁, τ₁, R₁, rfl, hnc⟩
-        | _ => cases heq_p
+          exact ⟨ρ₁, τ₁, R₁, rfl, hnc, (Ty.hasRef_eq_of_eqUpToRegions heq₁).trans hnoRef⟩
     dsimp only [RegionAbs.expandSymRef]
     exact BI.sep_mono (absProjShrInputs_expandSymRef_nonOwner' (by simp [hS_σ]) hno_own hS_other) .rfl
   have habs_expand_step : ∀ {B₀ B_mid : RegionAbs} {f_outB : FracMap} {L_in : Loan → LLBC.Loan} {S_in : ShrCtx},
@@ -2797,7 +2838,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
         (q_req := fracsReq B_mid.absId) (f_out := f_outB) (A := B_mid)
         (extraOuts := edgesExtraOuts edges B_mid.absId) (extraIn := edgesExtraIns edges B_mid.absId)
         hL'_self hS'_self (fun _ _ => rfl) (fun _ _ => rfl) hS_σ hlv_eq hshr_eq
-        (hBA.symm ▸ hprojs_own) hmem_ρp hno_other_own heq_τ₀' hno_pb hS_other hgb_τ₀
+        (hBA.symm ▸ hprojs_own) hmem_ρp hno_other_own heq_τ₀' hnoRef hno_pb hS_other hgb_τ₀
         (by simpa [hfeq, RegionAbs.expandSymRef] using hwf'.projWF.inSlotNodup _ hA')
         (by rw [hid_eq]; exact hq_req_none B₀ hB₀) (hid_eq ▸ hbk) hbk') $$ Hmid
     · have hfeq : f_absB = B_mid.expandSymRef σ σ₀ r τ₀ := by
@@ -3093,7 +3134,7 @@ theorem reorg_expandSymRef_nested_sound {γt : LLBC.ThreadId} {M : CoPset}
     (L' := L') (S' := S') (S_sym' := S_sym') (vars₂ := ρ₂.vars)
     (u_pl := u_pl) (hv := hv) (ℓ_pl := ℓ_pl) (r_sym := r_sym)
     hwf.wf.allUniqueAbs hwf.uniqueLoanShr hwf'.uniqueLoanShr huniq₁ hall₁ howner hlook hupd
-    hfreshLoan hfresh₀ htop hσ_mem hne₀_σ hls_eq_states.1 hval hmatch_u hsz_u hρ₀_vars hρ_σ
+    hfreshLoan hfresh₀ hnoRef hσ_mem hne₀_σ hls_eq_states.1 hval hmatch_u hsz_u hρ₀_vars hρ_σ
     hρ_old_sym hS_σ hlv_eq hL'_self
     (fun ℓ' hne => by dsimp only [L']; rw [beq_false_of_ne hne]; rfl)
     hS'_self (fun ℓ' hne => ShrCtx.put_ne _ _ hne)

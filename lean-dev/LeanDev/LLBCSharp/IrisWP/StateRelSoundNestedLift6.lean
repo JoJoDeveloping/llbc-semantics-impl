@@ -324,7 +324,7 @@ private theorem symTyMatchesShr_of_eqUpToRegions_tsb {τ₁ τ₂ : Ty} {v : LLB
   | ref ht =>
     cases heq with | ref _ _ heq₀ =>
     exact .ref (eraseTyData_eq_of_eqUpToRegions heq₀ ▸ ht)
-  | refMut his houter hnoshr hsz ht hplain =>
+  | refMut his houter hnoshr hsz ht hplain _ hshr_ih =>
     cases heq with | refMut _ _ heq₀ =>
     simp only [Ty.noRawPtrRegions] at hnr
     exact .refMut his houter hnoshr (hsz.trans (eqUpToRegions_sizeof_eq_tsb heq₀))
@@ -333,6 +333,7 @@ private theorem symTyMatchesShr_of_eqUpToRegions_tsb {τ₁ τ₂ : Ty} {v : LLB
         have hnb₁ : _ := eqUpToRegions_hasBorrows_tsb heq₀ ▸ hnb₂
         have heq' := eq_of_eqUpToRegions_of_hasBorrows_false_tsb hnb₁ hnr heq₀
         subst heq'; exact hplain hnb₁)
+      (fun hhref₂ => hshr_ih ((Ty.hasRef_eq_of_eqUpToRegions heq₀).trans hhref₂) heq₀ hnr)
   | pair _ _ ih₀ ih₁ =>
     cases heq with | pair heq₀ heq₁ =>
     simp only [Ty.noRawPtrRegions, Bool.and_eq_true] at hnr
@@ -458,7 +459,8 @@ private theorem symTyMatchesShr_of_valMatchesLLBCShr_tsb {L : Loan → LLBC.Loan
     obtain ⟨hs_in, hsz_in⟩ := ih (u_pl := u_in) hc htop_in hflat_in hnr heq_in hns_in hm_in
     have hsp := SymTyMatchesShr.to_shrPlainValTy hs_in hflat
     obtain ⟨his, houter⟩ := shrPlainValTy_llbc_props_tsb hsp
-    exact ⟨.refMut his houter hns_in hsz_in hs_in.valHasType (fun _ => hsp), rfl⟩
+    exact ⟨.refMut his houter hns_in hsz_in hs_in.valHasType (fun _ => hsp)
+      (fun hhref => by rw [Ty.hasRef_eq_false_of_hasBorrows_false hflat] at hhref; cases hhref), rfl⟩
 
 /-! ### `canMove`, `ToAbs`, and `State` Helpers -/
 
@@ -888,7 +890,7 @@ private theorem toSymbolicWithBorrows_prep_tsb {γt : LLBC.ThreadId} {L : Loan �
     iexists []
     isplit
     · ipureintro
-      refine ⟨by cases l <;> cases heq <;> constructor, by simp [shrOfEntries_tsb, symShrLeaves, SymShrTokMatch],
+      refine ⟨by cases l <;> cases heq <;> constructor, by simp [shrOfEntries_tsb, symShrLeaves],
         by cases l <;> cases heq <;> rfl, rfl, rfl, trivial, fun _ h => nomatch h⟩
     · simp only [shrOfEntries_tsb, List.map_nil, symRawShrTokBag]; ipureintro; trivial
   | rawPtr bi off τ_p =>
@@ -899,7 +901,7 @@ private theorem toSymbolicWithBorrows_prep_tsb {γt : LLBC.ThreadId} {L : Loan �
     iexists []
     isplit
     · ipureintro
-      refine ⟨.rawPtr bi off _, by simp [shrOfEntries_tsb, symShrLeaves, SymShrTokMatch],
+      refine ⟨.rawPtr bi off _, by simp [shrOfEntries_tsb, symShrLeaves],
         rfl, rfl, rfl, trivial, fun _ h => nomatch h⟩
     · simp only [shrOfEntries_tsb, List.map_nil, symRawShrTokBag]; ipureintro; trivial
   | bot _ | loanMut _ _ | loanShr _ _ | borrowRes _ _ | ignored _ =>
@@ -914,7 +916,7 @@ private theorem toSymbolicWithBorrows_prep_tsb {γt : LLBC.ThreadId} {L : Loan �
     iexists []
     isplit
     · ipureintro
-      refine ⟨hsym, by simp [shrOfEntries_tsb, hleaves, SymShrTokMatch], hsz', rfl, rfl, trivial, fun _ h => nomatch h⟩
+      refine ⟨hsym, by simp [shrOfEntries_tsb, hleaves], hsz', rfl, rfl, trivial, fun _ h => nomatch h⟩
     · simp only [shrOfEntries_tsb, List.map_nil, symRawShrTokBag]; ipureintro; trivial
   | left w τ₁_w ih =>
     intro τ v_llbc hv fb fl hm hn hmp hflat hnr hnoRef heq hshr
@@ -1036,8 +1038,23 @@ private theorem toSymbolicWithBorrows_prep_tsb {γt : LLBC.ThreadId} {L : Loan �
     · ipureintro
       refine ⟨.ref hsym_shr.valHasType, ?_, rfl, by simp [fracOfEntries_tsb, FracMap.add_empty], rfl,
         trivial, fun p hp => ?_⟩
-      · simp only [shrOfEntries_tsb, List.map_cons, List.map_nil, symShrLeaves, SymShrTokMatch]
-        exact .cons ⟨rfl, hsym_shr, hsz_shr⟩ .nil
+      · have hhref : τ_b.hasRef = Bool.false := by
+          have go : ∀ t : Ty, t.hasTopRef = Bool.false → t.flatMut = Bool.true → t.hasRef = Bool.false := by
+            intro t htop hfl; induction t with
+            | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ => rfl
+            | ref _ _ => simp [Ty.hasTopRef] at htop
+            | refMut _ t₀ _ =>
+              simp only [Ty.flatMut, Bool.not_eq_true'] at hfl
+              simp only [Ty.hasRef]
+              exact Ty.hasRef_eq_false_of_hasBorrows_false hfl
+            | pair _ _ ih₀ ih₁ | sum _ _ ih₀ ih₁ =>
+              simp only [Ty.hasTopRef, Bool.or_eq_false_iff] at htop
+              simp only [Ty.flatMut, Bool.and_eq_true] at hfl
+              simp [Ty.hasRef, ih₀ htop.1 hfl.1, ih₁ htop.2 hfl.2]
+          exact go τ_b hnoRef.1 hflat
+        simp only [shrOfEntries_tsb, List.map_cons, List.map_nil, symShrLeaves,
+          SymShrTokMatch_cons_cons, hhref, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch_nil_nil]
+        exact ⟨trivial, hsym_shr, hsz_shr, trivial⟩
       · rcases List.mem_singleton.mp hp with rfl; exact ⟨rfl, hS⟩
     · simp only [shrOfEntries_tsb, List.map_cons, List.map_nil, symRawShrTokBag, symRawShrTok]
       isplitr []; · iexists a_pl; iframe Hshr Haddr
@@ -1115,31 +1132,21 @@ private theorem toSymbolicWithBorrows_prep_tsb {γt : LLBC.ThreadId} {L : Loan �
     have hxs_nil : xs = [] := by
       cases xs with
       | nil => rfl
-      | cons _ _ => cases htok_in
+      | cons _ _ =>
+        simp only [shrOfEntries_tsb, List.map_cons, SymShrTokMatch_cons_nil] at htok_in
     subst hxs_nil
     iexists []
     isplitl []
     · ipureintro
-      refine ⟨.refMut his houter hnoshr hsz_in hm_in.valHasType (fun _ => hplain_in),
-        by simp [shrOfEntries_tsb, symShrLeaves, SymShrTokMatch], rfl, hfb_in, hfl_in, rfl,
-        fun _ h => nomatch h⟩
+      refine ⟨.refMut his houter hnoshr hsz_in hm_in.valHasType (fun _ => hplain_in)
+          (fun hhref => by rw [Ty.hasRef_eq_false_of_hasBorrows_false hflat] at hhref; cases hhref),
+        by
+          have hhref : τ_in.hasRef = Bool.false := Ty.hasRef_eq_false_of_hasBorrows_false hflat
+          simp [shrOfEntries_tsb, symShrLeaves, hhref],
+        rfl, hfb_in, hfl_in, rfl, fun _ h => nomatch h⟩
     · iexact Hbag
 
 /-! ### `ProjResShr`, `ProjResMut`, and Back-Closure Helpers -/
-
-private theorem bigSepL_sep_split_tsb {α : Type} {P Q : α → IProp GF} (xs : List α) :
-    ([∗list] x ∈ xs, P x ∗ Q x) ⊢ ([∗list] x ∈ xs, P x) ∗ ([∗list] x ∈ xs, Q x) := by
-  induction xs with
-  | nil =>
-    iintro _
-    isplitl [] <;> (iapply BI.BigSepL.bigSepL_nil.mpr; ipureintro; trivial)
-  | cons x xs ih =>
-    iintro H
-    icases BI.BigSepL.bigSepL_cons.mp $$ H with ⟨⟨Hx, Hy⟩, Hxs⟩
-    icases ih $$ Hxs with ⟨Hpxs, Hqxs⟩
-    isplitl [Hx Hpxs]
-    · iapply BI.BigSepL.bigSepL_cons.mpr; iframe Hx Hpxs
-    · iapply BI.BigSepL.bigSepL_cons.mpr; iframe Hy Hqxs
 
 private theorem bigSepL_extract_mem_tsb {α : Type} [DecidableEq α] {P : α → IProp GF}
     {xs : List α} {a : α} (_hnd : xs.Nodup) (hmem : a ∈ xs) :
@@ -1150,119 +1157,256 @@ private theorem bigSepL_extract_mem_tsb {α : Type} [DecidableEq α] {P : α →
   icases BI.BigSepL.bigSepL_cons.mp $$ Hperm with ⟨Ha, Hrest⟩
   iframe Ha Hrest
 
-private theorem projResShr_ref_self_tsb {γt : LLBC.ThreadId} {ρ : RegionVar}
+private theorem projResShrCore_ref_self_tsb {allowAdt : Bool} {γt : LLBC.ThreadId} {ρ : RegionVar}
     {p : LLBC.Loan × PosFrac × LLBC.Val} {τ₀ : Ty} {v_llbc : LLBC.Val} :
-    ProjResShr (GF := GF) γt [ρ] [p] (.ref ρ τ₀) v_llbc ⊢ symRawShrTok γt p.1 p.2.1 p.2.2 := by
+    ProjResShrCore (GF := GF) allowAdt γt [ρ] [p] (.ref ρ τ₀) v_llbc ⊢ symRawShrTok γt p.1 p.2.1 p.2.2 := by
   rcases p with ⟨ℓ_pl, q, u_pl⟩
-  have hmem : ([ρ].contains ρ) = Bool.true := by simp
+  rw [ProjResShrCore_ref]
   cases v_llbc with
-  | borrowShr ℓ_pl' =>
-    dsimp only [ProjResShr]; rw [hmem]; simp only [ite_true]
-    iintro ⟨_, Hraw⟩; iexact Hraw
+  | borrowShr _ =>
+    cases τ₀.hasRef
+    · simp only [List.contains_cons, beq_self_eq_true, Bool.true_or, ↓reduceIte, Bool.false_eq_true]
+      iintro ⟨_, Hraw⟩; iexact Hraw
+    · simp only [List.contains_cons, beq_self_eq_true, Bool.true_or, ↓reduceIte]
+      iintro ⟨⟨_, Hraw⟩, _⟩; iexact Hraw
   | _ =>
-    all_goals
-      dsimp only [ProjResShr]; rw [hmem]; simp only [ite_true]
-      iintro %hf; cases hf
+    cases τ₀.hasRef <;> simp <;> (iintro H; iexfalso; iexact H)
 
-private theorem projResShr_distinctRegions_to_symRawShrTokBag_tsb {γt : LLBC.ThreadId} :
-    ∀ {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal} {shr : ShrList} {rs : List RegionVar},
-      rs.Nodup →
-      (∀ ρ ∈ τ.allRegions, ρ ∈ rs) →
-      SymTyMatchesOwn τ v_llbc hv →
-      SymShrTokMatch shr (symShrLeaves τ v_llbc hv) →
-      ([∗list] r ∈ rs, ProjResShr (GF := GF) γt [r] shr τ v_llbc) ⊢ symRawShrTokBag γt shr := by
-  intro τ
-  induction τ with
-  | bool =>
-    intro v_llbc hv shr rs _ _ hmatch htok
-    cases hmatch; simp only [symShrLeaves] at htok
-    cases shr with
-    | nil => dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
-    | cons _ _ => cases htok
-  | int =>
-    intro v_llbc hv shr rs _ _ hmatch htok
-    cases hmatch; simp only [symShrLeaves] at htok
-    cases shr with
-    | nil => dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
-    | cons _ _ => cases htok
-  | unit =>
-    intro v_llbc hv shr rs _ _ hmatch htok
-    cases hmatch; simp only [symShrLeaves] at htok
-    cases shr with
-    | nil => dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
-    | cons _ _ => cases htok
-  | rawPtr _ =>
-    intro v_llbc hv shr rs _ _ hmatch htok
-    cases hmatch; simp only [symShrLeaves] at htok
-    cases shr with
-    | nil => dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
-    | cons _ _ => cases htok
-  | unsafeCell _ =>
-    intro v_llbc hv shr rs _ _ hmatch htok
-    cases hmatch; simp only [symShrLeaves] at htok
-    cases shr with
-    | nil => dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
-    | cons _ _ => cases htok
-  | refMut _ _ =>
-    intro v_llbc hv shr rs _ _ hmatch htok
-    cases hmatch; simp only [symShrLeaves] at htok
-    cases shr with
-    | nil => dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
-    | cons _ _ => cases htok
-  | adt _ =>
-    intro v_llbc hv shr rs _ _ hmatch htok
-    cases hmatch; simp only [symShrLeaves] at htok
-    cases shr with
-    | nil => dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
-    | cons _ _ => cases htok
-  | ref ρ τ₀ =>
-    intro v_llbc hv shr rs hnd hsub hmatch htok
-    cases hmatch with | @ref _ _ ℓ_pl _ _ =>
-    simp only [symShrLeaves] at htok
-    cases shr with
-    | nil => cases htok
-    | cons p rest =>
-      cases rest with
-      | cons _ _ => cases htok with | cons _ hrest => cases hrest
-      | nil =>
-        cases htok with | cons hhd _ =>
-        have hmem : ρ ∈ rs := hsub ρ (by simp [Ty.allRegions])
+private theorem ne_of_mem_erase_tsb {α : Type} [DecidableEq α] {a : α} :
+    ∀ {xs : List α}, xs.Nodup → ∀ {r : α}, r ∈ xs.erase a → r ≠ a
+  | [], _, _, hr => by cases hr
+  | x :: xs, hnd, r, hr => by
+    rw [List.nodup_cons] at hnd
+    by_cases hxa : x == a
+    · have heq := beq_iff_eq.mp hxa; subst heq
+      rw [List.erase_cons_head] at hr
+      exact fun he => hnd.1 (he ▸ hr)
+    · rw [List.erase_cons_tail (by simpa using hxa)] at hr
+      rcases List.mem_cons.mp hr with rfl | htl
+      · exact fun he => hxa (beq_iff_eq.mpr he)
+      · exact ne_of_mem_erase_tsb hnd.2 htl
+
+private theorem projResShrCore_distinctRegions_to_symRawShrTokBag_tsb_aux {γt : LLBC.ThreadId} :
+    ∀ (n : Nat),
+      (∀ {allowAdt : Bool} {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal} {shr : ShrList} {rs : List RegionVar},
+        shr.length ≤ n →
+        rs.Nodup → (∀ ρ ∈ τ.allRegions, ρ ∈ rs) →
+        SymTyMatchesOwn τ v_llbc hv → SymShrTokMatch shr (symShrLeaves τ v_llbc hv) →
+        ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] shr τ v_llbc) ⊢ symRawShrTokBag γt shr) ∧
+      (∀ {allowAdt : Bool} {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal} {shr : ShrList} {rs : List RegionVar},
+        shr.length ≤ n →
+        rs.Nodup → (∀ ρ ∈ τ.allRegions, ρ ∈ rs) →
+        SymTyMatchesShr τ v_llbc hv → SymShrTokMatch shr (symShrLeaves τ v_llbc hv) →
+        ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] shr τ v_llbc) ⊢ symRawShrTokBag γt shr) := by
+  intro n
+  refine Nat.strongRecOn n (fun n ih_n => ?_)
+  have hshr_part : ∀ {allowAdt : Bool} {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal} {shr : ShrList} {rs : List RegionVar},
+      shr.length ≤ n → rs.Nodup → (∀ ρ ∈ τ.allRegions, ρ ∈ rs) →
+      SymTyMatchesShr τ v_llbc hv → SymShrTokMatch shr (symShrLeaves τ v_llbc hv) →
+      ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] shr τ v_llbc) ⊢ symRawShrTokBag γt shr := by
+    intro allowAdt τ v_llbc hv shr rs hlen hnd hsub hm
+    induction hm generalizing allowAdt shr rs with
+    | bool _ | int _ | unit | rawPtr _ _ _ | unsafeCell _ _ | adt _ _ _ =>
+      intro htok
+      simp only [symShrLeaves, SymShrTokMatch.nil_iff] at htok
+      subst htok; dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
+    | @ref ρ τ' ℓ hv' _ =>
+      intro htok
+      cases shr with
+      | nil => simp [symShrLeaves] at htok
+      | cons p rest =>
+        rcases p with ⟨ℓ_pl, q, u_pl⟩
+        simp only [symShrLeaves, SymShrTokMatch_cons_cons] at htok
+        rcases htok with ⟨_, hshr_u, _, htail⟩
         iintro H
-        icases bigSepL_extract_mem_tsb hnd hmem $$ H with ⟨Hρ, _⟩
-        ihave Hraw := projResShr_ref_self_tsb $$ Hρ
-        dsimp only [symRawShrTokBag]
-        isplitl [Hraw]; · iexact Hraw
+        icases bigSepL_extract_mem_tsb hnd (hsub ρ (by simp [Ty.allRegions])) $$ H with ⟨Hρ, Hrest_rs⟩
+        cases hhs : τ'.hasRef
+        · simp only [hhs, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htail
+          subst htail
+          ihave Hraw := projResShrCore_ref_self_tsb $$ Hρ
+          dsimp only [symRawShrTokBag]; isplitl [Hraw]; · iexact Hraw
+          · ipureintro; trivial
+        · simp only [hhs, ↓reduceIte] at htail
+          cases hsp : splitShrFor τ' u_pl rest with
+          | none => rw [hsp] at htail; cases htail
+          | some q_sp =>
+            rcases q_sp with ⟨shr_sub, shr_after⟩
+            rw [hsp] at htail; dsimp only at htail
+            rcases htail with ⟨htok_sub, hafter⟩
+            rw [SymShrTokMatch.nil_iff] at hafter; subst hafter
+            have happ := (splitShrListFor_eq_some_append _ hsp).1
+            rw [List.append_nil] at happ; subst happ
+            have hlt : shr_sub.length < n := by simp at hlen; omega
+            have Hρ' : ProjResShrCore (GF := GF) allowAdt γt [ρ] ((ℓ_pl, q, u_pl) :: shr_sub) (.ref ρ τ') (.borrowShr ℓ) ⊢
+                symRawShrTok γt ℓ_pl q u_pl ∗ ProjResShrCore Bool.false γt [ρ] shr_sub τ' u_pl := by
+              rw [ProjResShrCore_ref]; simp only [hhs, ↓reduceIte, List.contains_cons, beq_self_eq_true, Bool.true_or]
+              iintro ⟨⟨_, Hraw⟩, Hp⟩; iframe Hraw Hp
+            have Hother' : ([∗list] r ∈ rs.erase ρ, ProjResShrCore (GF := GF) allowAdt γt [r] ((ℓ_pl, q, u_pl) :: shr_sub) (.ref ρ τ') (.borrowShr ℓ)) ⊢
+                ([∗list] r ∈ rs.erase ρ, ProjResShrCore Bool.false γt [r] shr_sub τ' u_pl) := by
+              refine BI.BigSepL.bigSepL_mono (fun {_ r} hr => ?_)
+              have hne : r ≠ ρ := ne_of_mem_erase_tsb hnd (List.mem_of_getElem? hr)
+              have hc : ([r].contains ρ) = Bool.false := by simp [Ne.symm hne]
+              rw [ProjResShrCore_ref]; simp only [hhs, ↓reduceIte, hc, Bool.false_eq_true]
+              iintro ⟨_, Hp⟩; iexact Hp
+            icases Hρ' $$ Hρ with ⟨Hraw, Hp_ρ⟩
+            ihave Hp_other := Hother' $$ Hrest_rs
+            ihave Hp_all : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) Bool.false γt [r] shr_sub τ' u_pl) $$ [Hp_ρ Hp_other]
+            · iapply (BI.BigSepL.bigSepL_perm (List.perm_cons_erase (hsub ρ (by simp [Ty.allRegions])))).mpr
+              iapply BI.BigSepL.bigSepL_cons.mpr; iframe Hp_ρ Hp_other
+            ihave Hbag_rest := (ih_n shr_sub.length hlt).2 (Nat.le_refl _) hnd
+              (fun r hr => hsub r (by simp [Ty.allRegions, hr])) hshr_u htok_sub $$ Hp_all
+            dsimp only [symRawShrTokBag]; iframe Hraw Hbag_rest
+    | @refMut ρ τ_in ℓ u_in hv' _ _ _ _ _ _ _ ih_shr =>
+      intro htok
+      cases hhs : τ_in.hasRef
+      · simp only [symShrLeaves, hhs, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htok
+        subst htok; dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
+      · simp only [symShrLeaves, hhs, ↓reduceIte] at htok
+        iintro H
+        have H' : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] shr (.refMut ρ τ_in) (.borrowMut ℓ u_in)) ⊢
+            ([∗list] r ∈ rs, ProjResShrCore Bool.false γt [r] shr τ_in u_in) :=
+          BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_refMut]; simp [hhs])
+        ihave H'' := H' $$ H
+        iapply (ih_shr hhs hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
+    | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
+      intro htok
+      simp only [symShrLeaves, symShrTokMatch_append_iff] at htok
+      obtain ⟨shr₀, shr₁, rfl, htok₀, htok₁⟩ := htok
+      have hsp : splitShrFor τ₀ v₀ (shr₀ ++ shr₁) = some (shr₀, shr₁) :=
+        splitShrListFor_append_right (rem := shr₁) _ (SymShrTokMatch_splitShrFor_eq_some_of_shr hm₀ htok₀)
+      have hlen₀ : shr₀.length ≤ n := by simp at hlen; omega
+      have hlen₁ : shr₁.length ≤ n := by simp at hlen; omega
+      iintro H
+      have hsplit : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] (shr₀ ++ shr₁) (.pair τ₀ τ₁) (.pair v₀ v₁)) ⊢
+          ([∗list] r ∈ rs, ProjResShrCore allowAdt γt [r] shr₀ τ₀ v₀) ∗
+          ([∗list] r ∈ rs, ProjResShrCore allowAdt γt [r] shr₁ τ₁ v₁) := by
+        refine (BI.BigSepL.bigSepL_mono (fun {_ _} _ => ?_)).trans BI.BigSepL.bigSepL_sep_eqv.1
+        rw [ProjResShrCore_pair, hsp]
+      icases hsplit $$ H with ⟨H₀, H₁⟩
+      ihave Hb₀ := ih₀ hlen₀ hnd (fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])) htok₀ $$ H₀
+      ihave Hb₁ := ih₁ hlen₁ hnd (fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])) htok₁ $$ H₁
+      iapply (symRawShrTokBag_append γt shr₀ shr₁).mpr; iframe Hb₀ Hb₁
+    | @left τ₀ τ₁ u τ₁_llbc _ hm₀ _ ih₀ =>
+      intro htok; iintro H
+      have H' : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] shr (.sum τ₀ τ₁) (.left u τ₁_llbc)) ⊢
+          ([∗list] r ∈ rs, ProjResShrCore allowAdt γt [r] shr τ₀ u) :=
+        BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_sum_left])
+      ihave H'' := H' $$ H
+      iapply (ih₀ hlen hnd (fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])) (by simpa [symShrLeaves] using htok)) $$ H''
+    | @right τ₀ τ₁ u τ₀_llbc _ hm₁ _ ih₁ =>
+      intro htok; iintro H
+      have H' : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] shr (.sum τ₀ τ₁) (.right u τ₀_llbc)) ⊢
+          ([∗list] r ∈ rs, ProjResShrCore allowAdt γt [r] shr τ₁ u) :=
+        BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_sum_right])
+      ihave H'' := H' $$ H
+      iapply (ih₁ hlen hnd (fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])) (by simpa [symShrLeaves] using htok)) $$ H''
+  refine ⟨?_, hshr_part⟩
+  intro allowAdt τ v_llbc hv shr rs hlen hnd hsub hm
+  induction hm generalizing allowAdt shr rs with
+  | bool _ | int _ | unit | rawPtr _ _ _ | unsafeCell _ _ _ | adt _ _ _ _ =>
+    intro htok
+    simp only [symShrLeaves, SymShrTokMatch.nil_iff] at htok
+    subst htok; dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
+  | @ref ρ τ' ℓ hv' _ =>
+    intro htok
+    cases shr with
+    | nil => simp [symShrLeaves] at htok
+    | cons p rest =>
+      rcases p with ⟨ℓ_pl, q, u_pl⟩
+      simp only [symShrLeaves, SymShrTokMatch_cons_cons] at htok
+      rcases htok with ⟨_, hshr_u, _, htail⟩
+      iintro H
+      icases bigSepL_extract_mem_tsb hnd (hsub ρ (by simp [Ty.allRegions])) $$ H with ⟨Hρ, Hrest_rs⟩
+      cases hhs : τ'.hasRef
+      · simp only [hhs, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htail
+        subst htail
+        ihave Hraw := projResShrCore_ref_self_tsb $$ Hρ
+        dsimp only [symRawShrTokBag]; isplitl [Hraw]; · iexact Hraw
         · ipureintro; trivial
-  | sum τ₀ τ₁ ih₀ ih₁ =>
-    intro v_llbc hv shr rs hnd hsub hmatch htok
-    cases hmatch with
-    | left hm₀ _ =>
-      have hsub₀ : ∀ ρ ∈ τ₀.allRegions, ρ ∈ rs := fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])
-      exact ih₀ hnd hsub₀ hm₀ (by simpa [symShrLeaves] using htok)
-    | right hm₁ _ =>
-      have hsub₁ : ∀ ρ ∈ τ₁.allRegions, ρ ∈ rs := fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])
-      exact ih₁ hnd hsub₁ hm₁ (by simpa [symShrLeaves] using htok)
-  | pair τ₀ τ₁ ih₀ ih₁ =>
-    intro v_llbc hv shr rs hnd hsub hmatch htok
-    cases hmatch with | @pair _ _ v₀ v₁ hv₀ hv₁ hm₀ hm₁ =>
-    simp only [symShrLeaves, symShrTokMatch_append_iff, symShrLeaves_length_of_own hm₀] at htok
-    have hsub₀ : ∀ ρ ∈ τ₀.allRegions, ρ ∈ rs := fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])
-    have hsub₁ : ∀ ρ ∈ τ₁.allRegions, ρ ∈ rs := fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])
+      · simp only [hhs, ↓reduceIte] at htail
+        cases hsp : splitShrFor τ' u_pl rest with
+        | none => rw [hsp] at htail; cases htail
+        | some q_sp =>
+          rcases q_sp with ⟨shr_sub, shr_after⟩
+          rw [hsp] at htail; dsimp only at htail
+          rcases htail with ⟨htok_sub, hafter⟩
+          rw [SymShrTokMatch.nil_iff] at hafter; subst hafter
+          have happ := (splitShrListFor_eq_some_append _ hsp).1
+          rw [List.append_nil] at happ; subst happ
+          have hlt : shr_sub.length < n := by simp at hlen; omega
+          have Hρ' : ProjResShrCore (GF := GF) allowAdt γt [ρ] ((ℓ_pl, q, u_pl) :: shr_sub) (.ref ρ τ') (.borrowShr ℓ) ⊢
+              symRawShrTok γt ℓ_pl q u_pl ∗ ProjResShrCore Bool.false γt [ρ] shr_sub τ' u_pl := by
+            rw [ProjResShrCore_ref]; simp only [hhs, ↓reduceIte, List.contains_cons, beq_self_eq_true, Bool.true_or]
+            iintro ⟨⟨_, Hraw⟩, Hp⟩; iframe Hraw Hp
+          have Hother' : ([∗list] r ∈ rs.erase ρ, ProjResShrCore (GF := GF) allowAdt γt [r] ((ℓ_pl, q, u_pl) :: shr_sub) (.ref ρ τ') (.borrowShr ℓ)) ⊢
+              ([∗list] r ∈ rs.erase ρ, ProjResShrCore Bool.false γt [r] shr_sub τ' u_pl) := by
+            refine BI.BigSepL.bigSepL_mono (fun {_ r} hr => ?_)
+            have hne : r ≠ ρ := ne_of_mem_erase_tsb hnd (List.mem_of_getElem? hr)
+            have hc : ([r].contains ρ) = Bool.false := by simp [Ne.symm hne]
+            rw [ProjResShrCore_ref]; simp only [hhs, ↓reduceIte, hc, Bool.false_eq_true]
+            iintro ⟨_, Hp⟩; iexact Hp
+          icases Hρ' $$ Hρ with ⟨Hraw, Hp_ρ⟩
+          ihave Hp_other := Hother' $$ Hrest_rs
+          ihave Hp_all : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) Bool.false γt [r] shr_sub τ' u_pl) $$ [Hp_ρ Hp_other]
+          · iapply (BI.BigSepL.bigSepL_perm (List.perm_cons_erase (hsub ρ (by simp [Ty.allRegions])))).mpr
+            iapply BI.BigSepL.bigSepL_cons.mpr; iframe Hp_ρ Hp_other
+          ihave Hbag_rest := (ih_n shr_sub.length hlt).2 (Nat.le_refl _) hnd
+            (fun r hr => hsub r (by simp [Ty.allRegions, hr])) hshr_u htok_sub $$ Hp_all
+          dsimp only [symRawShrTokBag]; iframe Hraw Hbag_rest
+  | @refMut ρ τ_in ℓ v_in hv' _ _ _ _ _ _ _ ih_own =>
+    intro htok
+    cases hhs : τ_in.hasRef
+    · simp only [symShrLeaves, hhs, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htok
+      subst htok; dsimp only [symRawShrTokBag]; iintro _; ipureintro; trivial
+    · simp only [symShrLeaves, hhs, ↓reduceIte] at htok
+      iintro H
+      have H' : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] shr (.refMut ρ τ_in) (.borrowMut ℓ v_in)) ⊢
+          ([∗list] r ∈ rs, ProjResShrCore Bool.false γt [r] shr τ_in v_in) :=
+        BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_refMut]; simp [hhs])
+      ihave H'' := H' $$ H
+      iapply (ih_own hhs hlen hnd (fun r hr => hsub r (by simp [Ty.allRegions, hr])) htok) $$ H''
+  | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ hm₀ hm₁ ih₀ ih₁ =>
+    intro htok
+    simp only [symShrLeaves, symShrTokMatch_append_iff] at htok
+    obtain ⟨shr₀, shr₁, rfl, htok₀, htok₁⟩ := htok
+    have hsp : splitShrFor τ₀ v₀ (shr₀ ++ shr₁) = some (shr₀, shr₁) :=
+      splitShrListFor_append_right (rem := shr₁) _ (SymShrTokMatch_splitShrFor_eq_some hm₀ htok₀)
+    have hlen₀ : shr₀.length ≤ n := by simp at hlen; omega
+    have hlen₁ : shr₁.length ≤ n := by simp at hlen; omega
     iintro H
-    have hsplit : ([∗list] r ∈ rs, ProjResShr (GF := GF) γt [r] shr (.pair τ₀ τ₁) (.pair v₀ v₁)) ⊢
-        ([∗list] r ∈ rs, ProjResShr γt [r] (shr.take (symShrLeafCount τ₀ v₀)) τ₀ v₀) ∗
-        ([∗list] r ∈ rs, ProjResShr γt [r] (shr.drop (symShrLeafCount τ₀ v₀)) τ₁ v₁) := by
-      dsimp only [ProjResShr]; exact bigSepL_sep_split_tsb rs
+    have hsplit : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] (shr₀ ++ shr₁) (.pair τ₀ τ₁) (.pair v₀ v₁)) ⊢
+        ([∗list] r ∈ rs, ProjResShrCore allowAdt γt [r] shr₀ τ₀ v₀) ∗
+        ([∗list] r ∈ rs, ProjResShrCore allowAdt γt [r] shr₁ τ₁ v₁) := by
+      refine (BI.BigSepL.bigSepL_mono (fun {_ _} _ => ?_)).trans BI.BigSepL.bigSepL_sep_eqv.1
+      rw [ProjResShrCore_pair, hsp]
     icases hsplit $$ H with ⟨H₀, H₁⟩
-    ihave Hb₀ := ih₀ hnd hsub₀ hm₀ htok.1 $$ H₀
-    ihave Hb₁ := ih₁ hnd hsub₁ hm₁ htok.2 $$ H₁
-    have hbag_rw : symRawShrTokBag (GF := GF) γt
-        (shr.take (symShrLeafCount τ₀ v₀) ++ shr.drop (symShrLeafCount τ₀ v₀)) ⊢
-        symRawShrTokBag γt shr := by
-      rw [List.take_append_drop]
-    iapply hbag_rw
-    iapply (symRawShrTokBag_append γt _ _).mpr
-    iframe Hb₀ Hb₁
+    ihave Hb₀ := ih₀ hlen₀ hnd (fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])) htok₀ $$ H₀
+    ihave Hb₁ := ih₁ hlen₁ hnd (fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])) htok₁ $$ H₁
+    iapply (symRawShrTokBag_append γt shr₀ shr₁).mpr; iframe Hb₀ Hb₁
+  | @left τ₀ τ₁ v τ₁_llbc _ hm₀ _ ih₀ =>
+    intro htok; iintro H
+    have H' : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] shr (.sum τ₀ τ₁) (.left v τ₁_llbc)) ⊢
+        ([∗list] r ∈ rs, ProjResShrCore allowAdt γt [r] shr τ₀ v) :=
+      BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_sum_left])
+    ihave H'' := H' $$ H
+    iapply (ih₀ hlen hnd (fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])) (by simpa [symShrLeaves] using htok)) $$ H''
+  | @right τ₀ τ₁ v τ₀_llbc _ hm₁ _ ih₁ =>
+    intro htok; iintro H
+    have H' : ([∗list] r ∈ rs, ProjResShrCore (GF := GF) allowAdt γt [r] shr (.sum τ₀ τ₁) (.right v τ₀_llbc)) ⊢
+        ([∗list] r ∈ rs, ProjResShrCore allowAdt γt [r] shr τ₁ v) :=
+      BI.BigSepL.bigSepL_mono (fun {_ _} _ => by rw [ProjResShrCore_sum_right])
+    ihave H'' := H' $$ H
+    iapply (ih₁ hlen hnd (fun ρ hρ => hsub ρ (by simp [Ty.allRegions, hρ])) (by simpa [symShrLeaves] using htok)) $$ H''
+
+private theorem projResShr_distinctRegions_to_symRawShrTokBag_tsb {γt : LLBC.ThreadId}
+    {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal} {shr : ShrList} {rs : List RegionVar}
+    (hnd : rs.Nodup)
+    (hsub : ∀ ρ ∈ τ.allRegions, ρ ∈ rs)
+    (hmatch : SymTyMatchesOwn τ v_llbc hv)
+    (htok : SymShrTokMatch shr (symShrLeaves τ v_llbc hv)) :
+    ([∗list] r ∈ rs, ProjResShr (GF := GF) γt [r] shr τ v_llbc) ⊢ symRawShrTokBag γt shr :=
+  (projResShrCore_distinctRegions_to_symRawShrTokBag_tsb_aux shr.length).1
+    (Nat.le_refl _) hnd hsub hmatch htok
 
 private theorem symRawShrTokBag_to_shrTokBag_tsb {γt : LLBC.ThreadId} {L : Loan → LLBC.Loan} {S : ShrCtx} :
     ∀ {xs : List ShrOrigEntry_tsb},

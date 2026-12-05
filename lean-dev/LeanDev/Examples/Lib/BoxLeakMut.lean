@@ -394,8 +394,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
   have hshr_nil : shrArgs = [] := by
     dsimp only at hshr_match
     rw [boxLeakMut_shrLeaves_nil] at hshr_match
-    cases hshr_match
-    rfl
+    exact ShrTokMatch.nil_iff.mp hshr_match
   subst hshr_nil
   irevert Hargs
   dsimp only [List.zip_cons_cons, List.zip_nil_right, bigSepL_cons, bigSepL_nil]
@@ -468,7 +467,7 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
   isplitl []
   · ipureintro
     refine ⟨rfl, rfl, rfl, rfl, ?_, rfl, .nil, (fun _ _ _ _ _ => .rfl), (fun _ _ _ => BI.false_elim)⟩
-    exact .mutProj rfl rfl (.refMut rfl rfl rfl rfl (.litInt n_y) (fun _ => .int n_y))
+    exact .mutProj rfl rfl (.refMut rfl rfl rfl rfl (.litInt n_y) (fun _ => .int n_y) (fun _ => .int n_y))
   isplitl [Hbi_sl Hcell_y]
   · iapply (ownVal_borrowMut_intro' γt ℓ_b ⟨bi, 0⟩ (.borrowMut ℓ_y (.lit (.int n_y)))) $$ Haddr_b
     dsimp only [LLBC.Iris.ownValCells]
@@ -571,7 +570,9 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
             imodintro
             dsimp only [concretePendingProjShrOutputs, pendingProjBorrowShrAtom, mkConcreteResCtx, resLoan]
             isplitl []
-            · iintro %v_gb %shr_gb %hv_gb _; imodintro; dsimp only [ProjResShr]; ipureintro; trivial
+            · iintro %v_gb %shr_gb %hv_gb _; imodintro
+              dsimp only [ProjResShr]; rw [ProjResShrCore_refMut]; simp [LLBCSharp.Ty.hasRef]
+              ipureintro; trivial
             · ipureintro; trivial
           · iintro %pipeIns %Φ_p %Ψ %hlen_p Hwp_p _Hpin Hchild
             dsimp only [List.filterMap, List.map, List.sum, List.length] at hlen_p
@@ -616,7 +617,8 @@ private theorem boxLeakMut_funSpec_core {hlc : HasLC} (st : Iris.Stuckness) {GF 
                 subst n_gb''
                 imodintro
                 isplitl []
-                · dsimp only [ProjResShr]; ipureintro; trivial
+                · dsimp only [ProjResShr]; rw [ProjResShrCore_refMut]; simp [LLBCSharp.Ty.hasRef]
+                  ipureintro; trivial
                 · icases (LLBC.Iris.mutLoanTok_iff_ownVal (v := .borrowMut ℓ_arb v_in_gb) rfl).mp $$
                     Hmut_b with ⟨%a_b, %vs_b, _Haddr_b, _Hsl_b, Hown_b⟩
                   irevert Hown_b

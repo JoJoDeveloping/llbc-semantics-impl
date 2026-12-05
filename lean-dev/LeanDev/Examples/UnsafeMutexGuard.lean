@@ -3971,9 +3971,10 @@ private theorem mutex3_lock_proj_recover {hlc : HasLC} {GF : BundledGFunctors}
   iintro #Haddr #HrdReg #Hreg #Hc_lk #Hc_m ⟨%hum, %hsend, %hsem, %hsync⟩ Hrem Hproj
   irevert Hproj
   unfold LLBCSharp.IrisWP.concreteProjShr LLBCSharp.IrisWP.ProjResShr
+  rw [LLBCSharp.IrisWP.ProjResShrCore_adt]
   rw [show LLBCSharp.IrisWP.adtShrBackIdxs [0] (mutexGuardSpec 0 τ) = [0] from rfl]
   dsimp only [LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.regionBackModels]
-  simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+  simp only [List.isEmpty_cons, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
   iintro ⟨⟨%_, Hadt_proj⟩, _⟩
   irevert Hadt_proj
   unfold LLBCSharp.IrisWP.adtProjListShr
@@ -4530,10 +4531,7 @@ theorem guardDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     obtain ⟨ρ', ownAux_g, vs_g', hv_g_eq, _⟩ := tyMatches_adt_guard_inv ht_nr htm₀
     subst hv_g_eq
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-    have hshr_nil : i.shrArgs = [] := by
-      cases hs : i.shrArgs with
-      | nil => rfl
-      | cons _ _ => rw [hs] at hshr; cases hshr
+    have hshr_nil : i.shrArgs = [] := LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hshr
     letI := (LLBC.Iris.evalTySem (hlc := hlc) (GF := GF) lp.adtEnv τ).timeless_own
     iintro #Hprog #Hall Hargs _ Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
       %hframe Hret_sz Hret_sl Hblocks
@@ -4818,9 +4816,10 @@ theorem guardDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
                   [.ptr a_m])]
             $$ [Ho_lk_full Ho_m_full]
         · unfold LLBCSharp.IrisWP.concreteProjShr LLBCSharp.IrisWP.ProjResShr
+          rw [LLBCSharp.IrisWP.ProjResShrCore_adt]
           rw [show LLBCSharp.IrisWP.adtShrBackIdxs [0] (mutexGuardSpec 0 τ) = [0] from rfl]
           dsimp only [LLBC.AdtSpec.regionArgs, LLBC.AdtSpec.regionBackModels]
-          simp only [List.isEmpty_cons, Bool.false_eq_true, ↓reduceIte]
+          simp only [List.isEmpty_cons, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
           isplitl [Ho_lk_full Ho_m_full]
           · isplitl []
             · ipureintro; exact heq_s_g
@@ -5203,9 +5202,7 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
       LLBCSharp.Ty.hasBorrows, hadt_hb, LLBCSharp.Ty.flatMut, hadt_fm,
       Bool.and_self, ↓reduceIte, LLBCSharp.IrisWP.llbcShrLeaves,
       mutexGuardSpec] at hshr
-    cases h_args : i.shrArgs with
-    | nil => rfl
-    | cons _ _ => rw [h_args] at hshr; cases hshr
+    exact LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hshr
   let v_g_in : LLBC.Val :=
     .adt (mutexGuardSpec ρ' τ) (.prod (.nat x.1) (.nat x.2)) ownAux_g vs_g'
   letI := (LLBC.Iris.evalTySem (hlc := hlc) (GF := GF) lp.adtEnv τ).timeless_own
@@ -5573,8 +5570,8 @@ theorem guardDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
                 isplitl []; · dsimp only [resBor]; ipureintro; exact ⟨rfl, rfl⟩
                 ipureintro
                 refine ⟨hsym_out, ?_⟩
-                dsimp only [LLBCSharp.IrisWP.symShrLeaves, LLBCSharp.IrisWP.SymShrTokMatch, mutexGuardSpec]
-                exact .nil
+                dsimp only [LLBCSharp.IrisWP.symShrLeaves, mutexGuardSpec]
+                exact LLBCSharp.IrisWP.SymShrTokMatch.nil_iff.mpr rfl
             · ipureintro; trivial
           isplitl []
           · unfold LLBCSharp.IrisWP.concreteProjMut
@@ -5791,18 +5788,16 @@ theorem guardDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
     obtain ⟨ℓ_g, hv_in_eq⟩ := tyMatches_shrProj_guard_inv htm₀
     subst hv_in_eq
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-    have hlen_shr : i.shrArgs.length = 1 := by
+    obtain ⟨⟨ρ_s, ℓ_s, F_g, u_g⟩, hs⟩ : ∃ x, i.shrArgs = [x] := by
       cases hs : i.shrArgs with
-      | nil => rw [hs] at hshr; cases hshr
-      | cons _ tl =>
-        cases tl with
-        | nil => rfl
-        | cons _ _ => rw [hs] at hshr; cases hshr with | cons _ hnil => cases hnil
-    obtain ⟨⟨ρ_s, ℓ_s, F_g, u_g⟩, hs⟩ := UnsafeAutomation.list_exists_1_of_len_eq hlen_shr
-    rw [hs] at hshr
-    obtain ⟨h0, _⟩ := List.forall₂_cons.mp hshr
-    dsimp only at h0
-    rcases h0 with ⟨hρ_eq, hℓ_eq, hsym_branch, _⟩
+      | nil => rw [hs] at hshr; simp at hshr
+      | cons x tl =>
+        rw [hs, LLBCSharp.IrisWP.ShrTokMatch_cons_cons] at hshr
+        simp only [LLBCSharp.Ty.hasRef, Bool.false_eq_true, ↓reduceIte,
+          LLBCSharp.IrisWP.ShrTokMatch.nil_iff] at hshr
+        rw [hshr.2.2.2.2]; exact ⟨x, rfl⟩
+    rw [hs, LLBCSharp.IrisWP.ShrTokMatch_cons_cons] at hshr
+    rcases hshr with ⟨hρ_eq, hℓ_eq, hsym_branch, _, _⟩
     subst hρ_eq hℓ_eq
     have hbor_g : (LLBCSharp.Ty.adt (mutexGuardSpec 0 τ)).hasBorrows = Bool.true := by
       simp [LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows]
@@ -6024,8 +6019,9 @@ theorem guardDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
       refine ⟨by rfl, rfl, rfl, by rfl, htm_ret, rfl, ?_⟩
       simp only [guardDerefSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
         LLBCSharp.IrisWP.llbcShrLeaves]
-      refine .cons ?_ .nil
-      simp [hnb, hshr_sym, hshr_sym.sizeof_eq]
+      rw [LLBCSharp.IrisWP.ShrTokMatch_cons_cons]
+      simp [hnb, LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb,
+        hshr_sym, hshr_sym.sizeof_eq]
     isplitl []
     · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
       isplitl []

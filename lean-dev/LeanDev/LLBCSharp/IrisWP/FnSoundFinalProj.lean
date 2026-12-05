@@ -236,7 +236,9 @@ theorem retProjOutput_extract {hlc : HasLC} {GF : BundledGFunctors}
     iexists [], [⟨ρ₀, ℓ_ret, L ℓ_ret, τ⟩], [], []
     isplitl []
     · ipureintro
-      refine ⟨hfl, hfb, .mut hnb hp, .nil, .nil, (by nofun), (by nofun), fun r => ?_, fun r => ?_,
+      refine ⟨hfl, hfb, .mut hnb hp,
+        (by simp only [llbcShrLeaves, Ty.hasRef_eq_false_of_hasBorrows_false hnb, Bool.false_eq_true, ↓reduceIte]; exact ShrTokMatch.nil),
+        .nil, (by nofun), (by nofun), fun r => ?_, fun r => ?_,
         fun r w => ?_, fun _ _ => by simp, .nil, fun _ => rfl⟩
       · by_cases hr : r == ρ₀
         · have hr' : (ρ₀ == r) = Bool.true := beq_iff_eq.mpr (beq_iff_eq.mp hr).symm
@@ -264,6 +266,24 @@ theorem retProjOutput_extract {hlc : HasLC} {GF : BundledGFunctors}
     subst hveq hheq
     obtain ⟨u', hv', hS', hvm⟩ := hshr_val ρ₀ ℓ_ret σ τ (by simp)
     rw [hS] at hS'; cases hS'
+    have hnr : τ.hasRef = Bool.false := by
+      suffices hgo : ∀ (t : Ty), t.hasTopRef = Bool.false → t.flatMut = Bool.true →
+          t.hasRef = Bool.false from hgo τ hnoTopRef hflat
+      intro t htop hfl
+      induction t with
+      | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ => rfl
+      | ref _ _ => simp [Ty.hasTopRef] at htop
+      | refMut _ _ =>
+        simp only [Ty.flatMut, Bool.not_eq_true'] at hfl
+        simp [Ty.hasRef, Ty.hasRef_eq_false_of_hasBorrows_false hfl]
+      | pair τ₀ τ₁ ih₀ ih₁ =>
+        simp only [Ty.hasTopRef, Bool.or_eq_false_iff] at htop
+        simp only [Ty.flatMut, Bool.and_eq_true] at hfl
+        simp [Ty.hasRef, ih₀ htop.1 hfl.1, ih₁ htop.2 hfl.2]
+      | sum τ₀ τ₁ ih₀ ih₁ =>
+        simp only [Ty.hasTopRef, Bool.or_eq_false_iff] at htop
+        simp only [Ty.flatMut, Bool.and_eq_true] at hfl
+        simp [Ty.hasRef, ih₀ htop.1 hfl.1, ih₁ htop.2 hfl.2]
     have hcase : ∃ symBs : List RetSymBLeaf,
         TyMatchesLLBC (.ref ρ₀ τ) (.borrowShr (L ℓ_ret)) hv_ret ∧
         ShrTokMatch [(ρ₀, L ℓ_ret, q, u_pl)] (llbcShrLeaves (.ref ρ₀ τ) (.borrowShr (L ℓ_ret)) hv_ret) ∧
@@ -273,18 +293,23 @@ theorem retProjOutput_extract {hlc : HasLC} {GF : BundledGFunctors}
       by_cases hbor : τ.hasBorrows = Bool.true
       · rw [Val.mkSym, hbor] at hvm
         obtain ⟨shrOrig, _, hS_sym, hsym_shr, hsm_orig, hsz⟩ := hvm
-        rw [symShrLeaves_eq_nil_of_hasTopRef_false hnoTopRef] at hsm_orig
-        cases hsm_orig
+        rw [symShrLeaves_eq_nil_of_hasTopRef_false_of_flatMut hnoTopRef hflat, SymShrTokMatch.nil_iff] at hsm_orig
+        subst hsm_orig
         refine ⟨[⟨σ, τ, hv_ret, .shared u_pl [], [], false, hnoRefInRef, hflat, hbor,
             ⟨hnoTopRef, rfl, rfl, hsym_shr, hsz, rfl⟩⟩],
-          .shrProj hbor hflat hsym_shr.valHasType, .cons ⟨rfl, rfl, ?_, hsz⟩ .nil, rfl, ?_, ?_⟩
-        · simp [hbor, hsym_shr, hflat]
+          .shrProj hbor hflat hsym_shr.valHasType,
+          ShrTokMatch.cons_noNested (l := (ρ₀, L ℓ_ret, τ, hv_ret)) hnr
+            ⟨rfl, rfl, (by simp [hbor, hsym_shr, hflat]), hsz⟩ ShrTokMatch.nil,
+          rfl, ?_, ?_⟩
         · intro b hb; simp only [List.mem_singleton] at hb; subst hb; exact hS_sym
         · intro b hb; simp only [List.mem_singleton] at hb; subst hb; rfl
       · have hbf : τ.hasBorrows = Bool.false := Bool.eq_false_iff.mpr hbor
         rw [Val.mkSym, hbf] at hvm
         obtain ⟨_, hp_shr, hsz⟩ := hvm
-        exact ⟨[], .shr hbf, .cons ⟨rfl, rfl, (by simp [hbf, hp_shr]), hsz⟩ .nil, rfl, (by nofun), (by nofun)⟩
+        exact ⟨[], .shr hbf,
+          ShrTokMatch.cons_noNested (l := (ρ₀, L ℓ_ret, τ, hv_ret)) hnr
+            ⟨rfl, rfl, (by simp [hbf, hp_shr]), hsz⟩ ShrTokMatch.nil,
+          rfl, (by nofun), (by nofun)⟩
     obtain ⟨symBs, htm_s, hsm_s, hsr_nil, hsb_S, hsb_n_own⟩ := hcase
     iexists [(ρ₀, L ℓ_ret, q, u_pl)], [], [⟨ρ₀, ℓ_ret, L ℓ_ret, q, u_pl, hv_ret, σ, τ⟩], symBs
     isplitl []

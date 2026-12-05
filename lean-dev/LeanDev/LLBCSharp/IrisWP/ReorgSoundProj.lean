@@ -626,17 +626,22 @@ def tyHasTopRef : Ty → Bool
   | _ => Bool.false
 
 theorem symShrLeaves_nil_of_tyHasTopRef_false {τ : Ty} {v : LLBC.Val} {hv : DataVal}
-    (h : tyHasTopRef τ = Bool.false) :
+    (h : tyHasTopRef τ = Bool.false) (hnoShr : noShrInRefMut τ = Bool.true) :
     symShrLeaves τ v hv = [] := by
   induction τ generalizing v hv with
   | pair τ₀ τ₁ ih₀ ih₁ =>
     simp only [tyHasTopRef, Bool.or_eq_false_iff] at h
-    cases v <;> cases hv <;> simp [symShrLeaves, ih₀ h.1, ih₁ h.2]
+    simp only [noShrInRefMut, Bool.and_eq_true] at hnoShr
+    cases v <;> cases hv <;> simp [symShrLeaves, ih₀ h.1 hnoShr.1, ih₁ h.2 hnoShr.2]
   | sum τ₀ τ₁ ih₀ ih₁ =>
     simp only [tyHasTopRef, Bool.or_eq_false_iff] at h
-    cases v <;> cases hv <;> simp [symShrLeaves, ih₀ h.1, ih₁ h.2]
+    simp only [noShrInRefMut, Bool.and_eq_true] at hnoShr
+    cases v <;> cases hv <;> simp [symShrLeaves, ih₀ h.1 hnoShr.1, ih₁ h.2 hnoShr.2]
   | ref _ _ => simp [tyHasTopRef] at h
-  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ | refMut _ _ =>
+  | refMut _ τ_in =>
+    simp only [noShrInRefMut, Bool.not_eq_true'] at hnoShr
+    cases v <;> simp [symShrLeaves, Ty.hasRef_eq_false_of_hasShrBorrows_false hnoShr]
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ =>
     all_goals first
       | (cases v <;> cases hv <;> simp [symShrLeaves])
       | simp [symShrLeaves]
@@ -927,9 +932,11 @@ theorem absProjShrInputs_expandSymRef_owner {hlc : HasLC} {GF : BundledGFunctors
     {σ σ₀ : SymId} {r ρ_p : RegionVar} {τ₀ τ₀' : Ty} {R_own : List RegionVar}
     {ℓ_pl : LLBC.Loan} {q : PosFrac} {u_pl : LLBC.Val}
     (hS_sym_σ : S_sym σ = some (.owned (.borrowShr ℓ_pl) [(ℓ_pl, q, u_pl)]))
+    (hns₀ : τ₀'.hasRef = Bool.false)
     (hmem_ρp : R_own.contains ρ_p = Bool.true)
     (hno_other_own : ∀ p ∈ pre ++ suf, p.isProjLoans = Bool.true → p.symId = σ →
-      ∃ ρ₁ τ₁ R₁, p = AbsProj.projLoans σ (.ref ρ₁ τ₁) R₁ ∧ R₁.contains ρ₁ = Bool.false)
+      ∃ ρ₁ τ₁ R₁, p = AbsProj.projLoans σ (.ref ρ₁ τ₁) R₁ ∧ R₁.contains ρ₁ = Bool.false ∧
+        τ₁.hasRef = Bool.false)
     (hS_other : ∀ p ∈ pre ++ [AbsProj.projLoans σ (.ref ρ_p τ₀') R_own] ++ suf,
       p.symId ≠ σ → S_sym' p.symId = S_sym p.symId) :
     absProjShrInputs (GF := GF) γt S_sym'
@@ -938,7 +945,8 @@ theorem absProjShrInputs_expandSymRef_owner {hlc : HasLC} {GF : BundledGFunctors
       absProjShrInputs γt S_sym (pre ++ [AbsProj.projLoans σ (.ref ρ_p τ₀') R_own] ++ suf) := by
   have hsub : ∀ ps : List AbsProj,
       (∀ p ∈ ps, p.isProjLoans = Bool.true → p.symId = σ →
-        ∃ ρ₁ τ₁ R₁, p = AbsProj.projLoans σ (.ref ρ₁ τ₁) R₁ ∧ R₁.contains ρ₁ = Bool.false) →
+        ∃ ρ₁ τ₁ R₁, p = AbsProj.projLoans σ (.ref ρ₁ τ₁) R₁ ∧ R₁.contains ρ₁ = Bool.false ∧
+          τ₁.hasRef = Bool.false) →
       (∀ p ∈ ps, p.symId ≠ σ → S_sym' p.symId = S_sym p.symId) →
       absProjShrInputs (GF := GF) γt S_sym' (ps.flatMap (AbsProj.expandSymRef σ σ₀ r τ₀)) ⊢
         absProjShrInputs γt S_sym ps := by
@@ -959,11 +967,12 @@ theorem absProjShrInputs_expandSymRef_owner {hlc : HasLC} {GF : BundledGFunctors
         dsimp only [absProjShrInputs]
         by_cases heq : σ' = σ
         · rcases heq with rfl
-          obtain ⟨ρ₁, τ₁, R₁, hpeq, hR₁⟩ := hno (.projLoans σ' τ' R') List.mem_cons_self rfl rfl
+          obtain ⟨ρ₁, τ₁, R₁, hpeq, hR₁, hns₁⟩ := hno (.projLoans σ' τ' R') List.mem_cons_self rfl rfl
           cases hpeq
           isplitl []
-          · dsimp only [projShrAtom]; rw [hS_sym_σ]; dsimp only [SymReal.lv, SymReal.shrOrig, ProjResShr]
-            simp only [hR₁, Bool.false_eq_true, ↓reduceIte]; ipureintro; trivial
+          · dsimp only [projShrAtom]; rw [hS_sym_σ]; dsimp only [SymReal.lv, SymReal.shrOrig]
+            rw [ProjResShr_ref]
+            simp only [hns₁, Bool.false_eq_true, ↓reduceIte, hR₁]; ipureintro; trivial
           · iapply ih' $$ Htl
         · have hstep : AbsProj.expandSymRef σ σ₀ r τ₀ (.projLoans σ' τ' R') = [.projLoans σ' τ' R'] := by
             cases τ' <;> simp [AbsProj.expandSymRef, beq_false_of_ne heq]
@@ -987,8 +996,9 @@ theorem absProjShrInputs_expandSymRef_owner {hlc : HasLC} {GF : BundledGFunctors
         (fun p hp => hS_other p (by simp [hp]))) $$ H0
     · dsimp only [absProjShrInputs]
       isplitl [Htok]
-      · dsimp only [projShrAtom]; rw [hS_sym_σ]; dsimp only [SymReal.lv, SymReal.shrOrig, ProjResShr]
-        simp only [hmem_ρp, ↓reduceIte]
+      · dsimp only [projShrAtom]; rw [hS_sym_σ]; dsimp only [SymReal.lv, SymReal.shrOrig]
+        rw [ProjResShr_ref]
+        simp only [hns₀, Bool.false_eq_true, ↓reduceIte, hmem_ρp]
         isplitl []; · ipureintro; trivial
         · iexact Htok
       · ipureintro; trivial

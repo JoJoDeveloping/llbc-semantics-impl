@@ -454,7 +454,8 @@ inductive WellTypedArg (Ω : State) (regions : List RegionVar) :
       (hloan : Ω.lookup h_loan = some (.loanShr ℓ (.symB σ τ_sv)))
       (heq_b : EqUpToRegions τ_b τ_in)
       (heq_sv : EqUpToRegions τ_sv τ_in)
-      (hnoRawPtr : τ_in.noRawPtrRegions = Bool.true := by decide) :
+      (hnoRawPtr : τ_in.noRawPtrRegions = Bool.true := by decide)
+      (hnoTopRef : τ_in.hasTopRef = Bool.false := by decide) :
       WellTypedArg Ω regions (.borrowShr ℓ τ_b) (.ref ρ_b τ_in)
 
   /-- Mutable borrow argument `borrow^m ℓ v₀` for `&^ρ mut τ` with plain inner value `v₀`. -/

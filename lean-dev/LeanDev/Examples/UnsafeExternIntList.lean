@@ -1594,9 +1594,7 @@ private theorem listIndex_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} {E
   isplitl []
   · ipureintro
     refine ⟨rfl, rfl, rfl, rfl, TyMatchesLLBC.shr rfl, rfl, ?_⟩
-    refine List.Forall₂.cons ⟨rfl, rfl, ?_⟩ .nil
-    dsimp only
-    exact ⟨ShrPlainValTy.int _, rfl⟩
+    exact ShrTokMatch.cons_noNested rfl ⟨rfl, rfl, ShrPlainValTy.int _, rfl⟩ ShrTokMatch.nil
   isplitl []
   · unfold LLBC.Iris.ownVal
     dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]

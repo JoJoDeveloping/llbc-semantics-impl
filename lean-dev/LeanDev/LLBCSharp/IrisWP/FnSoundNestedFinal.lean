@@ -2083,9 +2083,13 @@ private theorem tyMatchesLLBC_dataValHasTy_nested {τ : Ty} {v_llbc : LLBC.Val} 
   | «mut» _ hp => exact hp.valHasType
   | @shr ρ τ₀ ℓ hv₀ hnb =>
     dsimp only [llbcShrLeavesNested] at hsm
-    cases hsm with | cons hx _ =>
-      simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hx
-      exact hx.2.2.1.valHasType
+    cases xs with
+    | nil => simp at hsm
+    | cons x xs' =>
+      rw [ShrTokMatch_cons_cons] at hsm
+      obtain ⟨_, _, hval, _⟩ := hsm
+      simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hval
+      exact hval.valHasType
   | left _ _ ih => exact .inl (ih hsm)
   | right _ _ ih => exact .inr (ih hsm)
   | @adt s s_llbc mv ownAux vs hbor heq hmv hlen =>
@@ -3039,7 +3043,7 @@ theorem retProjOutputNested_extract {hlc : HasLC} {GF : BundledGFunctors}
           rw [hfil_nil r, List.map_nil]
           exact llbcNestedPendingLoansAt_eq_nil_of_hasNestedMut_false hnn,
         hb.out_mem, by simpa using hb.out_projs_mem, hb.shrs_nodup, fun r => ?_⟩
-      · rw [llbcShrLeavesNested_eq_of_hasNestedMut_false hnn]; exact hb.shr_match
+      · rw [llbcShrLeavesNested_eq_of_hasNestedMut_false hnn hb.ty_match]; exact hb.shr_match
       · dsimp only [llbcNestedRetMutProjSlotsAt]
         rw [llbcNestedParamMutSlotsAt_eq_nil_of_hasNestedMut_false hnn, List.append_nil]
         exact hb.projLoans_len r

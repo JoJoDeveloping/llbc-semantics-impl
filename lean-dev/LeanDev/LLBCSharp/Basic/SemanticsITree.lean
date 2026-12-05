@@ -1455,17 +1455,26 @@ def SplitPendingArgOK (R : List RegionVar) : Val → Ty → Bool
       SplitPendingArgOK R v₀ τ₀ && SplitPendingArgOK R v₁ τ₁
   | _, _ => Bool.false
 
+/-- Whether type `τ` contains NO syntactic `.ref ρ _` node with `ρ ∈ R`
+    (stopping at `.adt` and `.unsafeCell` boundaries). -/
+def noShrRefIn (R : List RegionVar) : Ty → Bool
+  | .ref ρ τ => !R.contains ρ && noShrRefIn R τ
+  | .refMut _ τ => noShrRefIn R τ
+  | .pair τ₀ τ₁ | .sum τ₀ τ₁ => noShrRefIn R τ₀ && noShrRefIn R τ₁
+  | .bool | .int | .unit | .rawPtr _ | .unsafeCell _ | .adt _ => Bool.true
+
 /-- Whether type `τ` has NO shared-borrow projection obligations onto regions `R`
-    (no `.ref ρ _` with `ρ ∈ R` and no `.adt s` with shared-kind region args in `R`). -/
+    (no syntactic `.ref ρ _` with `ρ ∈ R` and no top-level `.adt s` with shared-kind region args in `R`). -/
 def noShrProjIn (R : List RegionVar) : Ty → Bool
-  | .ref ρ _ => !R.contains ρ
+  | .ref ρ τ => !R.contains ρ && noShrRefIn R τ
+  | .refMut _ τ => noShrRefIn R τ
   | .adt s =>
     (List.range s.regionArgs.length).all fun idx =>
       match s.regionArgs[idx]?, s.regionBackModels[idx]? with
       | some ρ, some none => !R.contains ρ
       | _, _ => Bool.true
   | .pair τ₀ τ₁ | .sum τ₀ τ₁ => noShrProjIn R τ₀ && noShrProjIn R τ₁
-  | .bool | .int | .unit | .rawPtr _ | .unsafeCell _ | .refMut _ _ => Bool.true
+  | .bool | .int | .unit | .rawPtr _ | .unsafeCell _ => Bool.true
 
 /-- Whether every `.symB σ τ_s` leaf in `v` that intersects `R` also satisfies `noShrProjIn R τ_s`
     (so `pipe_projs` incurs no linear `symRawShrTok` obligation in `A_pipe`'s pure-shared conjunct). -/

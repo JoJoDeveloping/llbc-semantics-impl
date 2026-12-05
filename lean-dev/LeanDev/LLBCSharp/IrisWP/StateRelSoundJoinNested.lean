@@ -147,54 +147,168 @@ theorem shrListSnapEq_of_encodeShrList_eq :
     injection hu with hsnap hu'
     exact .cons ⟨Int.ofNat.inj hℓ'', hu', hsnap⟩ (shrListSnapEq_of_encodeShrList_eq htl)
 
+private abbrev ShrSnapPair :=
+  { p : (LLBC.Loan × PosFrac × LLBC.Val) × (LLBC.Loan × PosFrac × LLBC.Val) //
+    p.1.1 = p.2.1 ∧ p.1.2.2 = p.2.2.2 ∧
+      nfracSnapshot p.1.2.1.val p.1.2.2 = nfracSnapshot p.2.2.1.val p.2.2.2 }
+
+private def zipShrSnapEq : ∀ (xs ys : ShrList), ShrListSnapEq xs ys → List ShrSnapPair
+  | [], [], _ => []
+  | _ :: xs, _ :: ys, h =>
+    have hh := List.forall₂_cons.mp h
+    ⟨(_, _), hh.1⟩ :: zipShrSnapEq xs ys hh.2
+  | [], _ :: _, h | _ :: _, [], h => False.elim (by cases h)
+
+private theorem zipShrSnapEq_map_fst : ∀ {xs ys : ShrList} (h : ShrListSnapEq xs ys),
+    (zipShrSnapEq xs ys h).map (fun a => a.1.1) = xs
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, h =>
+    congrArg (_ :: ·) (zipShrSnapEq_map_fst (List.forall₂_cons.mp h).2)
+  | [], _ :: _, h | _ :: _, [], h => False.elim (by cases h)
+
+private theorem zipShrSnapEq_map_snd : ∀ {xs ys : ShrList} (h : ShrListSnapEq xs ys),
+    (zipShrSnapEq xs ys h).map (fun a => a.1.2) = ys
+  | [], [], _ => rfl
+  | _ :: _, _ :: _, h =>
+    congrArg (_ :: ·) (zipShrSnapEq_map_snd (List.forall₂_cons.mp h).2)
+  | [], _ :: _, h | _ :: _, [], h => False.elim (by cases h)
+
+private theorem shrListSnapEq_of_map : ∀ (zs : List ShrSnapPair),
+    ShrListSnapEq (zs.map (fun a => a.1.1)) (zs.map (fun a => a.1.2))
+  | [] => .nil
+  | z :: zs => .cons z.2 (shrListSnapEq_of_map zs)
+
+private theorem splitShrFor_congr_shrListSnapEq {shr₁ shr₂ : ShrList}
+    (h : ShrListSnapEq shr₁ shr₂) (τ : LLBCSharp.Ty) (v : LLBC.Val) :
+    match splitShrFor τ v shr₁, splitShrFor τ v shr₂ with
+    | none, none => True
+    | some (s₁, r₁), some (s₂, r₂) => ShrListSnapEq s₁ s₂ ∧ ShrListSnapEq r₁ r₂
+    | _, _ => False := by
+  let ps := zipShrSnapEq shr₁ shr₂ h
+  have hf : ps.map (fun a => a.1.1) = shr₁ := zipShrSnapEq_map_fst h
+  have hs : ps.map (fun a => a.1.2) = shr₂ := zipShrSnapEq_map_snd h
+  rw [← hf, ← hs]
+  dsimp only [splitShrFor]
+  rw [splitShrListFor_map (fun a => a.1.1.2.2) (fun x => x.2.2) (fun a => a.1.1) (fun _ => rfl) τ v ps,
+      splitShrListFor_map (fun a => a.1.1.2.2) (fun x => x.2.2) (fun a => a.1.2) (fun a => a.2.2.1.symm) τ v ps]
+  cases splitShrListFor (fun a => a.1.1.2.2) τ v ps with
+  | none => trivial
+  | some p => exact ⟨shrListSnapEq_of_map p.1, shrListSnapEq_of_map p.2⟩
+
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem ProjResShr_congr_shrListSnapEq {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar} :
-    ∀ {τ : LLBCSharp.Ty} {shr₁ shr₂ : ShrList} {v : LLBC.Val},
+theorem ProjResShrCore_congr_shrListSnapEq {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar} :
+    ∀ {allowAdt : Bool} {τ : LLBCSharp.Ty} {shr₁ shr₂ : ShrList} {v : LLBC.Val},
       ShrListSnapEq shr₁ shr₂ →
-      ProjResShr (GF := GF) γt R shr₁ τ v = ProjResShr γt R shr₂ τ v
-  | .ref ρ _, shr₁, shr₂, v, h => by
-    dsimp only [ProjResShr]
-    split
-    · cases h with
-      | nil => cases v <;> rfl
-      | @cons x y xs ys hhd htl =>
-        rcases x with ⟨ℓ₁, q₁, u₁⟩
-        rcases y with ⟨ℓ₂, q₂, u₂⟩
-        rcases hhd with ⟨h1, h2, hsnap⟩
-        dsimp only at h1 h2 hsnap
-        subst h1 h2
-        cases htl with
-        | nil =>
+      ProjResShrCore (GF := GF) allowAdt γt R shr₁ τ v = ProjResShrCore allowAdt γt R shr₂ τ v
+  | allowAdt, τ, shr₁, shr₂, v, h => by
+    match τ, v with
+    | .ref ρ τ', v =>
+      simp only [ProjResShrCore_ref]
+      split
+      · cases h with
+        | nil => cases v <;> rfl
+        | @cons x y xs ys hhd htl =>
+          rcases x with ⟨ℓ₁, q₁, u₁⟩
+          rcases y with ⟨ℓ₂, q₂, u₂⟩
+          rcases hhd with ⟨h1, h2, hsnap⟩
+          dsimp only at h1 h2 hsnap
+          subst h1 h2
           cases v with
           | borrowShr ℓ' =>
             dsimp only [symRawShrTok, shrLoanTokFrac, PosFrac.toShrFrac]
             simp only [shrValCellsN_eq_of_nfracSnapshot_eq hsnap]
+            rw [ProjResShrCore_congr_shrListSnapEq (allowAdt := Bool.false) htl]
           | _ => rfl
-        | cons _ _ => rfl
-    · rfl
-  | .pair τ₀ τ₁, shr₁, shr₂, .pair v₀ v₁, h => by
-    dsimp only [ProjResShr]
-    rw [ProjResShr_congr_shrListSnapEq (h.take _), ProjResShr_congr_shrListSnapEq (h.drop _)]
-  | .pair _ _, _, _, .lit _, _ | .pair _ _, _, _, .rawPtr _ _, _ | .pair _ _, _, _, .bot _, _
-  | .pair _ _, _, _, .left _ _, _ | .pair _ _, _, _, .right _ _, _ | .pair _ _, _, _, .ptr _, _
-  | .pair _ _, _, _, .borrowShr _, _ | .pair _ _, _, _, .borrowRes _, _ | .pair _ _, _, _, .loanMut _ _, _
-  | .pair _ _, _, _, .loanShr _ _, _ | .pair _ _, _, _, .borrowMut _ _, _ | .pair _ _, _, _, .loc _ _, _
-  | .pair _ _, _, _, .unsafeCell _ _ _, _ | .pair _ _, _, _, .adt _ _ _ _, _
-  | .pair _ _, _, _, .unsafeCellShr _ _ _, _ | .pair _ _, _, _, .adtShr _ _ _, _ => rfl
-  | .sum τ₀ _, shr₁, shr₂, .left v₀ _, h => by
-    dsimp only [ProjResShr]
-    exact ProjResShr_congr_shrListSnapEq (τ := τ₀) h
-  | .sum _ τ₁, shr₁, shr₂, .right v₁ _, h => by
-    dsimp only [ProjResShr]
-    exact ProjResShr_congr_shrListSnapEq (τ := τ₁) h
-  | .sum _ _, _, _, .lit _, _ | .sum _ _, _, _, .rawPtr _ _, _ | .sum _ _, _, _, .bot _, _
-  | .sum _ _, _, _, .pair _ _, _ | .sum _ _, _, _, .ptr _, _
-  | .sum _ _, _, _, .borrowShr _, _ | .sum _ _, _, _, .borrowRes _, _ | .sum _ _, _, _, .loanMut _ _, _
-  | .sum _ _, _, _, .loanShr _ _, _ | .sum _ _, _, _, .borrowMut _ _, _ | .sum _ _, _, _, .loc _ _, _
-  | .sum _ _, _, _, .unsafeCell _ _ _, _ | .sum _ _, _, _, .adt _ _ _ _, _
-  | .sum _ _, _, _, .unsafeCellShr _ _ _, _ | .sum _ _, _, _, .adtShr _ _ _, _ => rfl
-  | .adt _, _, _, _, _ | .bool, _, _, _, _ | .int, _, _, _, _ | .unit, _, _, _, _
-  | .rawPtr _, _, _, _, _ | .unsafeCell _, _, _, _, _ | .refMut _ _, _, _, _, _ => rfl
+      · cases h with
+        | nil => cases v <;> simp
+        | @cons x y xs ys hhd htl =>
+          rcases x with ⟨ℓ₁, q₁, u₁⟩
+          rcases y with ⟨ℓ₂, q₂, u₂⟩
+          rcases hhd with ⟨h1, h2, hsnap⟩
+          dsimp only at h1 h2 hsnap
+          subst h1 h2
+          cases htl with
+          | nil =>
+            cases v with
+            | borrowShr ℓ' =>
+              dsimp only [symRawShrTok, shrLoanTokFrac, PosFrac.toShrFrac]
+              simp only [shrValCellsN_eq_of_nfracSnapshot_eq hsnap]
+            | _ => simp
+          | cons _ _ => simp
+    | .pair τ₀ τ₁, .pair v₀ v₁ =>
+      simp only [ProjResShrCore_pair]
+      have hsp := splitShrFor_congr_shrListSnapEq h τ₀ v₀
+      cases h1 : splitShrFor τ₀ v₀ shr₁ with
+      | none =>
+        cases h2 : splitShrFor τ₀ v₀ shr₂ with
+        | none => rfl
+        | some _ => simp [h1, h2] at hsp
+      | some p₁ =>
+        cases h2 : splitShrFor τ₀ v₀ shr₂ with
+        | none => simp [h1, h2] at hsp
+        | some p₂ =>
+          simp only [h1, h2] at hsp
+          rcases p₁ with ⟨s₁, r₁⟩
+          rcases p₂ with ⟨s₂, r₂⟩
+          dsimp only at h1 hsp ⊢
+          have hlen₁ := splitShrListFor_eq_some_append (fun x : LLBC.Loan × PosFrac × LLBC.Val => x.2.2) h1
+          have hl₁ : s₁.length ≤ shr₁.length := by rw [← hlen₁.1]; simp
+          have hl₂ : r₁.length ≤ shr₁.length := hlen₁.2
+          have hih₁ : ProjResShrCore (GF := GF) allowAdt γt R s₁ τ₀ v₀ =
+              ProjResShrCore allowAdt γt R s₂ τ₀ v₀ := by
+            rcases Nat.lt_or_eq_of_le hl₁ with hlt₁ | heq₁
+            · exact ProjResShrCore_congr_shrListSnapEq hsp.1
+            · exact ProjResShrCore_congr_shrListSnapEq hsp.1
+          have hih₂ : ProjResShrCore (GF := GF) allowAdt γt R r₁ τ₁ v₁ =
+              ProjResShrCore allowAdt γt R r₂ τ₁ v₁ := by
+            rcases Nat.lt_or_eq_of_le hl₂ with hlt₂ | heq₂
+            · exact ProjResShrCore_congr_shrListSnapEq hsp.2
+            · exact ProjResShrCore_congr_shrListSnapEq hsp.2
+          rw [hih₁, hih₂]
+    | .pair _ _, .lit _ | .pair _ _, .rawPtr _ _ | .pair _ _, .bot _
+    | .pair _ _, .left _ _ | .pair _ _, .right _ _ | .pair _ _, .ptr _
+    | .pair _ _, .borrowShr _ | .pair _ _, .borrowRes _ | .pair _ _, .loanMut _ _
+    | .pair _ _, .loanShr _ _ | .pair _ _, .borrowMut _ _ | .pair _ _, .loc _ _
+    | .pair _ _, .unsafeCell _ _ _ | .pair _ _, .adt _ _ _ _
+    | .pair _ _, .unsafeCellShr _ _ _ | .pair _ _, .adtShr _ _ _ =>
+      rw [ProjResShrCore, ProjResShrCore] <;> (intros; contradiction)
+    | .sum τ₀ _, .left v₀ _ =>
+      simp only [ProjResShrCore_sum_left]
+      exact ProjResShrCore_congr_shrListSnapEq h
+    | .sum _ τ₁, .right v₁ _ =>
+      simp only [ProjResShrCore_sum_right]
+      exact ProjResShrCore_congr_shrListSnapEq h
+    | .sum _ _, .lit _ | .sum _ _, .rawPtr _ _ | .sum _ _, .bot _
+    | .sum _ _, .pair _ _ | .sum _ _, .ptr _
+    | .sum _ _, .borrowShr _ | .sum _ _, .borrowRes _ | .sum _ _, .loanMut _ _
+    | .sum _ _, .loanShr _ _ | .sum _ _, .borrowMut _ _ | .sum _ _, .loc _ _
+    | .sum _ _, .unsafeCell _ _ _ | .sum _ _, .adt _ _ _ _
+    | .sum _ _, .unsafeCellShr _ _ _ | .sum _ _, .adtShr _ _ _ =>
+      rw [ProjResShrCore, ProjResShrCore] <;> (intros; contradiction)
+    | .refMut ρ τ_in, v =>
+      simp only [ProjResShrCore_refMut]
+      split
+      · cases v with
+        | borrowMut _ v_in => exact ProjResShrCore_congr_shrListSnapEq (allowAdt := Bool.false) h
+        | _ => rfl
+      · rfl
+    | .adt _, _ => simp only [ProjResShrCore_adt]
+    | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .unsafeCell _, _ =>
+      simp
+termination_by _ τ shr₁ _ _ _ => (shr₁.length, sizeOf τ)
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | exact Prod.Lex.left _ _ (by omega)
+    | exact Prod.Lex.right _ (by simp [sizeOf]; omega)
+    | (simp only [*]; exact Prod.Lex.right _ (by simp [sizeOf]; omega))
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem ProjResShr_congr_shrListSnapEq {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar}
+    {τ : LLBCSharp.Ty} {shr₁ shr₂ : ShrList} {v : LLBC.Val}
+    (h : ShrListSnapEq shr₁ shr₂) :
+    ProjResShr (GF := GF) γt R shr₁ τ v = ProjResShr γt R shr₂ τ v :=
+  ProjResShrCore_congr_shrListSnapEq (allowAdt := Bool.true) h
 
 /-! ## Section 2: `stateRel_mergeAbsWaits_sound` -/
 

@@ -578,7 +578,8 @@ theorem OwnIntermNested.pushAbsList_nested {γt : LLBC.ThreadId} {E : CoPset}
           simp only [Val.mkSym, htb, ↓reduceIte, ValMatchesLLBCShr]
           refine ⟨[], hρ_s, ?_, hs_s, ?_, hsz_s⟩
           · rw [← hb_σ, hS_sym_sb b hb, hb_real]
-          · rw [symShrLeaves_eq_nil_of_hasTopRef_false htop_s]; exact .nil
+          · rw [symShrLeaves_eq_nil_of_hasTopRef_false_of_flatMut htop_s (hb_τ ▸ b.flatMut)]
+            exact SymShrTokMatch.nil_iff.mpr rfl
       · change (Ω_n.pushAbsList As).findSharedLoanVal? ℓ = some v_shr at hf
         rw [hfsl_not ℓ hm] at hf
         obtain ⟨u_pl, hv_s, hSℓ, hns, hvm⟩ := hfsl_n ℓ v_shr hf

@@ -2792,15 +2792,57 @@ private theorem shrTokAt_eq_nil_of_shrTokMatch {ρ : LLBCSharp.RegionVar} :
       {ls : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBC.DataVal)},
       LLBCSharp.IrisWP.ShrTokMatch xs ls →
       (∀ l ∈ ls, l.1 ≠ ρ) →
+      (∀ l ∈ ls, l.2.2.1.hasRef = Bool.false) →
       LLBCSharp.IrisWP.shrTokAt ρ xs = []
-  | [], [], _, _ => rfl
-  | x :: xs, l :: ls, .cons h1 hrest, hne => by
+  | [], [], _, _, _ => rfl
+  | [], _ :: _, hsm, _, _ => by simp at hsm
+  | _ :: _, [], hsm, _, _ => by simp at hsm
+  | (r_x, ℓ_pl, q, u_pl) :: xs, (r_l, ℓ_leaf, τ', hv') :: ls, hsm, hne, hno => by
+      have href : τ'.hasRef = Bool.false := hno _ (.head ls)
+      simp only [LLBCSharp.IrisWP.ShrTokMatch_cons_cons, href, Bool.false_eq_true, ↓reduceIte] at hsm
+      rcases hsm with ⟨h1, _, _, _, hrest⟩
       dsimp only [LLBCSharp.IrisWP.shrTokAt, List.filter]
-      have hl : l.1 ≠ ρ := hne l (.head ls)
-      have hbeq : (x.1 == ρ) = false := by
-        rw [h1.1]; exact beq_false_of_ne hl
+      have hl : r_l ≠ ρ := hne _ (.head ls)
+      have hbeq : (r_x == ρ) = false := by
+        rw [h1]; exact beq_false_of_ne hl
       rw [hbeq]
-      exact shrTokAt_eq_nil_of_shrTokMatch hrest (fun l' hl' => hne l' (.tail l hl'))
+      exact shrTokAt_eq_nil_of_shrTokMatch hrest
+        (fun l' hl' => hne l' (.tail _ hl'))
+        (fun l' hl' => hno l' (.tail _ hl'))
+
+private theorem llbcShrLeaves_hasRef_false_of_hasProjTy_false :
+    ∀ {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : LLBC.DataVal},
+      τ.hasProjTy = Bool.false →
+      ∀ l ∈ LLBCSharp.IrisWP.llbcShrLeaves τ v hv, l.2.2.1.hasRef = Bool.false
+  | .bool, _, _, _, _, hl | .int, _, _, _, _, hl | .unit, _, _, _, _, hl
+  | .rawPtr _, _, _, _, _, hl | .unsafeCell _, _, _, _, _, hl | .adt _, _, _, _, _, hl => by
+      simp [LLBCSharp.IrisWP.llbcShrLeaves] at hl
+  | .pair τ₀ τ₁, v, hv, hproj, l, hl => by
+      cases v <;> cases hv <;> simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.mem_append,
+        List.not_mem_nil] at hl
+      rcases hl with hl | hl
+      · simp only [LLBCSharp.Ty.hasProjTy, Bool.or_eq_false_iff] at hproj
+        exact llbcShrLeaves_hasRef_false_of_hasProjTy_false hproj.1 l hl
+      · simp only [LLBCSharp.Ty.hasProjTy, Bool.or_eq_false_iff] at hproj
+        exact llbcShrLeaves_hasRef_false_of_hasProjTy_false hproj.2 l hl
+  | .sum τ₀ τ₁, v, hv, hproj, l, hl => by
+      simp only [LLBCSharp.Ty.hasProjTy, Bool.or_eq_false_iff] at hproj
+      cases v <;> cases hv <;> simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.not_mem_nil] at hl
+      · exact llbcShrLeaves_hasRef_false_of_hasProjTy_false
+          (LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hproj.1) l hl
+      · exact llbcShrLeaves_hasRef_false_of_hasProjTy_false
+          (LLBCSharp.IrisWP.Ty.hasProjTy_eq_false_of_hasBorrows_false hproj.2) l hl
+  | .ref _ τ', v, hv, hproj, l, hl => by
+      dsimp only [LLBCSharp.Ty.hasProjTy] at hproj
+      cases v <;> simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.mem_singleton,
+        List.not_mem_nil] at hl
+      subst hl
+      exact LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hproj
+  | .refMut _ τ_in, v, hv, hproj, l, hl => by
+      dsimp only [LLBCSharp.Ty.hasProjTy] at hproj
+      have href := LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hproj
+      cases v <;> simp only [LLBCSharp.IrisWP.llbcShrLeaves, href, Bool.false_eq_true,
+        ↓reduceIte, List.not_mem_nil] at hl
 
 private theorem shrTokAt_cons_ne {ρ₀ ρ : LLBCSharp.RegionVar} (hne : ρ₀ ≠ ρ)
     (x : LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)
@@ -2875,17 +2917,16 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
         simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
           LLBCSharp.IrisWP.llbcShrLeaves] at hshr
         rcases hx : i.shrArgs with _ | ⟨s_m, shr_env⟩
-        · rw [hx] at hshr; cases hshr
+        · rw [hx] at hshr; simp at hshr
         · rw [hx] at hshr
-          cases hshr with
-          | cons hs_m hshr_env =>
           rcases s_m with ⟨ρ_s, ℓ_s, F, u_m⟩
-          dsimp only at hs_m
           have hnb_m_adt : (LLBCSharp.Ty.adt (mutexSpec τ)).hasBorrows = Bool.false := by
             dsimp only [LLBCSharp.Ty.hasBorrows]
             rw [mutexSpec_hasBorrows_eq, hnb]
-          simp only [hnb_m_adt, Bool.false_eq_true, ↓reduceIte] at hs_m
-          rcases hs_m with ⟨hρ_eq, hℓ_eq, hown_m_shr, hsz_m⟩
+          have href_m_adt : (LLBCSharp.Ty.adt (mutexSpec τ)).hasRef = Bool.false := rfl
+          simp only [List.singleton_append, LLBCSharp.IrisWP.ShrTokMatch_cons_cons,
+            href_m_adt, hnb_m_adt, Bool.false_eq_true, ↓reduceIte] at hshr
+          rcases hshr with ⟨hρ_eq, hℓ_eq, hown_m_shr, hsz_m, hshr_env⟩
           subst hρ_eq; subst ℓ_s
           have hmv_m := hown_m_shr.inv_adt
           rcases hmv_m with ⟨mv_m, shrAux_m, rfl, heq_hv_m, hmv_ty_m⟩
@@ -3061,8 +3102,11 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                 (hasBorrows_toSymbolicTy τ).trans hnb
               have hplain_sym_v := (@LLBCSharp.IrisWP.OwnPlainValTy.to_llbc
                 (LLBCSharp.toSymbolicTy τ) v_v hv_v).mpr (by rwa [toLLBCTy_toSymbolicTy τ])
+              have href_sym : (LLBCSharp.toSymbolicTy τ).hasRef = Bool.false :=
+                LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb_sym
               have hleaves_v : LLBCSharp.IrisWP.llbcShrLeaves
-                  (.refMut 0 (LLBCSharp.toSymbolicTy τ)) (.borrowMut ℓ_v v_v) hv_v = [] := rfl
+                  (.refMut 0 (LLBCSharp.toSymbolicTy τ)) (.borrowMut ℓ_v v_v) hv_v = [] := by
+                simp only [LLBCSharp.IrisWP.llbcShrLeaves, href_sym, Bool.false_eq_true, ↓reduceIte]
               have htm_cb : List.Forall₂
                   (fun p v_hv => LLBCSharp.IrisWP.TyMatchesLLBC p.2 v_hv.1 v_hv.2)
                   idx_cb.fd.params (idx_cb.arg_llbcs.zip idx_cb.arg_hvs) := by
@@ -3183,8 +3227,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
               have hshrRets_nil : shrRets = [] := by
                 have hleaves := llbcShrLeaves_eq_nil_of_hasBorrows hret_nb_sym htm_ret
                 rw [hleaves] at hsm_ret
-                cases hsm_ret
-                rfl
+                exact LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hsm_ret
               subst hshrRets_nil
               have henv_0 := henv_no0 v_env hv_env
               have hcb_in_loans0 :
@@ -3195,6 +3238,7 @@ theorem mutexWithLock_sound {hlc : HasLC} {st : Stuckness} {GF : BundledGFunctor
                   List.append_nil, LLBCSharp.IrisWP.llbcLoansAt, beq_self_eq_true, ↓reduceIte, henv_0.1]
               have hcb_shr0 : LLBCSharp.IrisWP.shrTokAt 0 shr_env = [] :=
                 shrTokAt_eq_nil_of_shrTokMatch hshr_env henv_0.2
+                  (llbcShrLeaves_hasRef_false_of_hasProjTy_false henv_noproj)
               have hshr_nil0 : LLBCSharp.IrisWP.shrTokAt (0 : LLBC.RegionVar) ([] : List _) = [] := rfl
               irevert Hconc_0_b
               dsimp only [List.map, LLBCSharp.toSymbolicTy]

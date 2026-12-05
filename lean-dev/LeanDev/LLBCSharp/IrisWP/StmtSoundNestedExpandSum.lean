@@ -2557,7 +2557,8 @@ private theorem projLoans_shr_none_es {isLeft isOwn : Bool} {γt : LLBC.ThreadId
     {v : LLBC.Val} {hv : DataVal} {shrOrig : ShrList}
     (hpw : StateProjWF Ω) (hsymB : StateSymBType Ω σ (.sum τ₀ τ₁))
     (hm : if isOwn then SymTyMatchesOwn (if isLeft then τ₀ else τ₁) v hv
-      else SymTyMatchesShr (if isLeft then τ₀ else τ₁) v hv) :
+      else SymTyMatchesShr (if isLeft then τ₀ else τ₁) v hv)
+    (htok : SymShrTokMatch shrOrig (symShrLeaves (if isLeft then τ₀ else τ₁) v hv)) :
     ∀ τ₀' τ₁' R_p, AbsProj.projLoans σ (.sum τ₀' τ₁') R_p ∈ Ω.abs.flatMap RegionAbs.projs →
       (if isLeft then τ₀' else τ₁').containsAnyRegion R_p = Bool.false →
       (emp : IProp GF) ⊢ ProjResShr γt R_p shrOrig (if isLeft then τ₀' else τ₁') v := by
@@ -2565,10 +2566,10 @@ private theorem projLoans_shr_none_es {isLeft isOwn : Bool} {γt : LLBC.ThreadId
   cases hpw.projLoansEqUpToRegions A_p hA_p σ (.sum τ₀ τ₁) hsymB (.sum τ₀' τ₁') R_p hp_in with
   | sum heq₀ heq₁ =>
     cases isOwn <;> cases isLeft
-    · exact ProjResShr_of_not_containsAnyRegion_shr hm heq₁ hnc shrOrig
-    · exact ProjResShr_of_not_containsAnyRegion_shr hm heq₀ hnc shrOrig
-    · exact ProjResShr_of_not_containsAnyRegion_own hm heq₁ hnc shrOrig
-    · exact ProjResShr_of_not_containsAnyRegion_own hm heq₀ hnc shrOrig
+    · exact ProjResShr_of_not_containsAnyRegion_shr hm heq₁ hnc shrOrig htok
+    · exact ProjResShr_of_not_containsAnyRegion_shr hm heq₀ hnc shrOrig htok
+    · exact ProjResShr_of_not_containsAnyRegion_own hm heq₁ hnc shrOrig htok
+    · exact ProjResShr_of_not_containsAnyRegion_own hm heq₀ hnc shrOrig htok
 
 theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
     {bMap : Var → Option PL.BlockId} {qTargets : FracMap}
@@ -2678,6 +2679,8 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
       cases hm_own with
       | @left _ _ v₀ τ₁_llbc hv₀ hm₀ hsz₁ =>
         icases OwnValLoanFrac.expandSymSum_left (σ₀ := σ₀) $$ Hsub with ⟨%shrOrig, ⟨%hS_σ, _, _, _, _, _⟩, Hleft_vf⟩
+        have htok₀ : SymShrTokMatch shrOrig (symShrLeaves τ₀ v₀ hv₀) := by
+          rw [hS_σ_e] at hS_σ; cases hS_σ; simpa [symShrLeaves] using htok_e
         icases (symRawShrBagOf_erase_acc (GF := GF) (γt := γt) hσ_mem hsb_nd hS_σ).mp $$ Hsb with ⟨Htok_σ, Hsb_rem⟩
         ihave Htok₀ : symRawShrTokBag γt shrOrig $$ [Htok_σ]; · istop; dsimp only [SymReal.shrOrig]; exact .rfl
         iexists Bool.true, v₀, τ₁_llbc, hv₀, shrOrig, Bool.true
@@ -2688,10 +2691,12 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
           (fracsEnv := fracsEnv) (loanFracsEnv := loanFracsEnv) (fracsReq := fracsReq) (fracsOut := fracsOut) (edges := edges)
           hwf hsymB_τ hσ_mem hne₀_σ hloanChild hbacks hlook hfresh₀ hupd₀ huniq
           hvar hloc hget hvl hvu hΩ₁_0 hρ_r hno_r hfb_e hfl_e hvl_l hhl_l hS_σ hρ_σ hm₀.valHasType
-          (projLoans_shr_none_es (γt := γt) (isLeft := Bool.true) (isOwn := Bool.true) hwf.projWF hsymB_τ hm₀)
+          (projLoans_shr_none_es (γt := γt) (isLeft := Bool.true) (isOwn := Bool.true) hwf.projWF hsymB_τ hm₀ htok₀)
         simp only [↓reduceIte] at h_step; iapply h_step; iframe Hpt Hleft_vf Hclose_vf Hrest Habs Htok₀ Hsb_rem
       | @right _ _ v₁ τ₀_llbc hv₁ hm₁ hsz₀ =>
         icases OwnValLoanFrac.expandSymSum_right (σ₁ := σ₁) $$ Hsub with ⟨%shrOrig, ⟨%hS_σ, _, _, _, _, _⟩, Hright_vf⟩
+        have htok₁ : SymShrTokMatch shrOrig (symShrLeaves τ₁ v₁ hv₁) := by
+          rw [hS_σ_e] at hS_σ; cases hS_σ; simpa [symShrLeaves] using htok_e
         icases (symRawShrBagOf_erase_acc (GF := GF) (γt := γt) hσ_mem hsb_nd hS_σ).mp $$ Hsb with ⟨Htok_σ, Hsb_rem⟩
         ihave Htok₁ : symRawShrTokBag γt shrOrig $$ [Htok_σ]; · istop; dsimp only [SymReal.shrOrig]; exact .rfl
         iexists Bool.false, v₁, τ₀_llbc, hv₁, shrOrig, Bool.true
@@ -2702,7 +2707,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
           (fracsEnv := fracsEnv) (loanFracsEnv := loanFracsEnv) (fracsReq := fracsReq) (fracsOut := fracsOut) (edges := edges)
           hwf hsymB_τ hσ_mem hne₁_σ hloanChild hbacks hlook hfresh₁ hupd₁ huniq
           hvar hloc hget hvl hvu₁ hΩ₁_1 hρ_r hno_r hfb_e hfl_e hvl_l hhl_l hS_σ hρ_σ hm₁.valHasType
-          (projLoans_shr_none_es (γt := γt) (isLeft := Bool.false) (isOwn := Bool.true) hwf.projWF hsymB_τ hm₁)
+          (projLoans_shr_none_es (γt := γt) (isLeft := Bool.false) (isOwn := Bool.true) hwf.projWF hsymB_τ hm₁ htok₁)
         simp only [Bool.false_eq_true, ↓reduceIte] at h_step; iapply h_step; iframe Hpt Hright_vf Hclose_vf Hrest Habs Htok₁ Hsb_rem
     | true =>
       obtain ⟨ℓ_shr, v_shr, vh_sub, hfind, hvl_s⟩ :=
@@ -2723,7 +2728,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
           (M := M) (L := L) (S := S) (uMap := uMap) (bMap := bMap)
           (fracsEnv := fracsEnv) (loanFracsEnv := loanFracsEnv) (fracsReq := fracsReq) (fracsOut := fracsOut) (edges := edges)
           hwf hsymB_τ hσ_mem hne₀_σ hloanChild hbacks hlook h_inShr hfresh₀ hupd₀ huniq
-          hS_σ hρ_σ hm₀ hsz₁ htok₀ (projLoans_shr_none_es (γt := γt) (isLeft := Bool.true) (isOwn := Bool.false) hwf.projWF hsymB_τ hm₀)
+          hS_σ hρ_σ hm₀ hsz₁ htok₀ (projLoans_shr_none_es (γt := γt) (isLeft := Bool.true) (isOwn := Bool.false) hwf.projWF hsymB_τ hm₀ htok₀)
         simp only [↓reduceIte] at h_step; iapply h_step; iframe Henv Habs Htok₀ Hsb_rem
       | @right _ _ v₁ τ₀_llbc hv₁ hm₁ hsz₀ =>
         have htok₁ : SymShrTokMatch shrOrig (symShrLeaves τ₁ v₁ hv₁) := by simpa [symShrLeaves] using htok_shr
@@ -2734,7 +2739,7 @@ theorem ownStateNested_expandSymSum {γt : LLBC.ThreadId} {M : CoPset}
           (M := M) (L := L) (S := S) (uMap := uMap) (bMap := bMap)
           (fracsEnv := fracsEnv) (loanFracsEnv := loanFracsEnv) (fracsReq := fracsReq) (fracsOut := fracsOut) (edges := edges)
           hwf hsymB_τ hσ_mem hne₁_σ hloanChild hbacks hlook h_inShr hfresh₁ hupd₁ huniq
-          hS_σ hρ_σ hm₁ hsz₀ htok₁ (projLoans_shr_none_es (γt := γt) (isLeft := Bool.false) (isOwn := Bool.false) hwf.projWF hsymB_τ hm₁)
+          hS_σ hρ_σ hm₁ hsz₀ htok₁ (projLoans_shr_none_es (γt := γt) (isLeft := Bool.false) (isOwn := Bool.false) hwf.projWF hsymB_τ hm₁ htok₁)
         simp only [Bool.false_eq_true, ↓reduceIte] at h_step; iapply h_step; iframe Henv Habs Htok₀ Hsb_rem
   icases Hprep with ⟨%isLeft, %sub_llbc, %other_llbc_ty, %sub_hv, %shrOrig, %isOwn,
       ⟨%hS_σ, %hρ_σ, %hwt_sub, %hsp_sub, %hshr_shared⟩, Hcont⟩

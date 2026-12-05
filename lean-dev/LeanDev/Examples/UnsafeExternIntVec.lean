@@ -2481,7 +2481,7 @@ private theorem vecIndex_externFnBodySound_ok {hlc : HasLC} {st : Stuckness} {E 
     [(0, ℓ_out, PosFrac.const q.half, .lit (.int (xs[idx.toNat]'hlt)))]
   isplitl []
   · ipureintro; refine ⟨rfl, rfl, rfl, rfl, TyMatchesLLBC.shr rfl, rfl, ?_⟩
-    exact List.Forall₂.cons ⟨rfl, rfl, ShrPlainValTy.int _, rfl⟩ .nil
+    exact ShrTokMatch.cons_noNested rfl ⟨rfl, rfl, ShrPlainValTy.int _, rfl⟩ ShrTokMatch.nil
   isplitl []
   · unfold LLBC.Iris.ownVal
     dsimp only [LLBC.Iris.HasValConcretizes, LLBC.Iris.ownValCellsNoAddr]

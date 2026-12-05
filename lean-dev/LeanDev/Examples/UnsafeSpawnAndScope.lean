@@ -1569,8 +1569,8 @@ private theorem llbcShrLeaves_eq_nil_aux (τ : LLBCSharp.Ty) (v_llbc : LLBC.Val)
   | sum τ₀ τ₁ ih₀ ih₁ =>
     simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
     cases v_llbc <;> cases hv <;> simp [LLBCSharp.IrisWP.llbcShrLeaves, ih₀, ih₁, hnb.1, hnb.2]
-  | ref _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
-  | bool | int | unit | rawPtr _ _ | unsafeCell _ | adt _ | refMut _ _ =>
+  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
+  | bool | int | unit | rawPtr _ _ | unsafeCell _ | adt _ =>
     cases v_llbc <;> cases hv <;> rfl
 
 private theorem llbcShrLeaves_eq_nil_of_hasBorrows
@@ -1580,36 +1580,150 @@ private theorem llbcShrLeaves_eq_nil_of_hasBorrows
     LLBCSharp.IrisWP.llbcShrLeaves τ v hv = [] :=
   llbcShrLeaves_eq_nil_aux τ v hv hnb
 
-private theorem shrTokAt_eq_nil_of_shrTokMatch {ρ : LLBC.RegionVar}
-    {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
-    {leaves : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBC.DataVal)}
-    (hsm : LLBCSharp.IrisWP.ShrTokMatch xs leaves)
-    (hno : ∀ l ∈ leaves, l.1 ≠ ρ) :
-    LLBCSharp.IrisWP.shrTokAt ρ xs = [] := by
-  induction hsm with
-  | nil => rfl
-  | @cons x l xs' ls' hx _ ih =>
-    dsimp only [LLBCSharp.IrisWP.shrTokAt, List.filter, List.map]
-    have hne : x.1 ≠ ρ := by rw [hx.1]; exact hno l (.head _)
-    rw [beq_false_of_ne hne]
-    exact ih (fun l' hl' => hno l' (.tail _ hl'))
+private theorem llbcShrLeaves_isSync_of_isSync_local :
+    ∀ {τ : LLBCSharp.Ty}, τ.isSync = Bool.true →
+      ∀ {v_llbc : LLBC.Val} {hv : LLBC.DataVal}
+        {l : LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBC.DataVal},
+        l ∈ LLBCSharp.IrisWP.llbcShrLeaves τ v_llbc hv → l.2.2.1.isSync = Bool.true := by
+  intro τ
+  induction τ with
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    intro hs v hv l hl
+    simp only [LLBCSharp.Ty.isSync, Bool.and_eq_true] at hs
+    cases v <;> cases hv
+    all_goals first
+      | (simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hl; cases hl)
+      | (simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.mem_append] at hl
+         exact hl.elim (ih₀ hs.1) (ih₁ hs.2))
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    intro hs v hv l hl
+    simp only [LLBCSharp.Ty.isSync, Bool.and_eq_true] at hs
+    cases v <;> cases hv
+    all_goals first
+      | (simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hl; cases hl)
+      | (dsimp only [LLBCSharp.IrisWP.llbcShrLeaves] at hl; exact ih₀ hs.1 hl)
+      | (dsimp only [LLBCSharp.IrisWP.llbcShrLeaves] at hl; exact ih₁ hs.2 hl)
+  | ref ρ τ' =>
+    intro hs v hv l hl
+    simp only [LLBCSharp.Ty.isSync] at hs
+    cases v with
+    | borrowShr _ =>
+      simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.mem_singleton] at hl
+      subst hl; exact hs
+    | _ => simp [LLBCSharp.IrisWP.llbcShrLeaves] at hl
+  | refMut _ τ_in ih =>
+    intro hs v hv l hl
+    simp only [LLBCSharp.Ty.isSync] at hs
+    cases v with
+    | borrowMut _ v_in =>
+      dsimp only [LLBCSharp.IrisWP.llbcShrLeaves] at hl
+      split at hl
+      · exact ih hs hl
+      · cases hl
+    | _ => simp [LLBCSharp.IrisWP.llbcShrLeaves] at hl
+  | bool | int | unit | rawPtr _ _ | unsafeCell _ | adt _ =>
+    intro _ v hv _ hl
+    cases v <;> cases hv <;> simp [LLBCSharp.IrisWP.llbcShrLeaves] at hl
 
-private theorem shrTokMatch_filter {ρ : LLBC.RegionVar}
+private theorem shrTokAt_append_local {ρ : LLBC.RegionVar}
+    (xs ys : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)) :
+    LLBCSharp.IrisWP.shrTokAt ρ (xs ++ ys) =
+      LLBCSharp.IrisWP.shrTokAt ρ xs ++ LLBCSharp.IrisWP.shrTokAt ρ ys := by
+  simp only [LLBCSharp.IrisWP.shrTokAt, List.filter_append, List.map_append]
+
+private theorem shrTokAt_send {hlc : Iris.HasLC} {GF : Iris.BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF]
     {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
     {leaves : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBC.DataVal)}
+    {ρ : LLBC.RegionVar} {γt γt' : LLBC.ThreadId}
+    (hsync : ∀ l ∈ leaves, l.2.2.1.isSync = Bool.true)
     (hsm : LLBCSharp.IrisWP.ShrTokMatch xs leaves) :
-    LLBCSharp.IrisWP.ShrTokMatch
-      (xs.filter fun x => x.1 == ρ) (leaves.filter fun l => l.1 == ρ) := by
-  induction hsm with
-  | nil => exact .nil
-  | @cons x l xs' ls' hx _ ih =>
-    dsimp only [List.filter]
-    rw [hx.1]
-    by_cases heq : l.1 = ρ
-    · simp only [beq_iff_eq.mpr heq]
-      exact .cons hx ih
-    · simp only [beq_false_of_ne heq]
-      exact ih
+    LLBCSharp.IrisWP.rawShrTokBag (GF := GF) γt (LLBCSharp.IrisWP.shrTokAt ρ xs) ⊢
+      LLBCSharp.IrisWP.rawShrTokBag γt' (LLBCSharp.IrisWP.shrTokAt ρ xs) := by
+  suffices hgen : ∀ (n : Nat)
+      (xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val))
+      (leaves : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBC.DataVal)),
+      xs.length ≤ n →
+      (∀ l ∈ leaves, l.2.2.1.isSync = Bool.true) →
+      LLBCSharp.IrisWP.ShrTokMatch xs leaves →
+      LLBCSharp.IrisWP.rawShrTokBag (GF := GF) γt (LLBCSharp.IrisWP.shrTokAt ρ xs) ⊢
+        LLBCSharp.IrisWP.rawShrTokBag γt' (LLBCSharp.IrisWP.shrTokAt ρ xs) from
+    hgen xs.length xs leaves (Nat.le_refl _) hsync hsm
+  intro n
+  refine Nat.strongRecOn n (fun n ih_n => ?_)
+  intro xs leaves hlen hsync hsm
+  cases leaves with
+  | nil =>
+    rw [LLBCSharp.IrisWP.ShrTokMatch.nil_iff] at hsm; subst hsm
+    dsimp only [LLBCSharp.IrisWP.shrTokAt, List.filter, List.map, LLBCSharp.IrisWP.rawShrTokBag]
+    iintro $
+  | cons hd tl =>
+    rcases hd with ⟨r_l, ℓ_leaf, τ', hv'⟩
+    cases xs with
+    | nil => simp at hsm
+    | cons x rest =>
+      rcases x with ⟨r_x, ℓ_pl, q, u_pl⟩
+      rw [LLBCSharp.IrisWP.ShrTokMatch_cons_cons] at hsm
+      rcases hsm with ⟨_, _, hmatch, _, htail⟩
+      have hsync_hd : τ'.isSync = Bool.true := hsync _ (.head _)
+      have hsync_tl : ∀ l ∈ tl, l.2.2.1.isSync = Bool.true := fun l hl => hsync l (.tail _ hl)
+      have hhd_ent : LLBCSharp.IrisWP.rawShrTok (GF := GF) γt ℓ_pl q.toShrFrac u_pl ⊢
+          LLBCSharp.IrisWP.rawShrTok γt' ℓ_pl q.toShrFrac u_pl := by
+        by_cases hb : τ'.hasBorrows = Bool.true
+        · simp only [hb, ↓reduceIte] at hmatch
+          exact LLBCSharp.IrisWP.sym_rawShrTok_sync hsync_hd hmatch.2 hmatch.1
+        · have hbf : τ'.hasBorrows = Bool.false := Bool.eq_false_iff.mpr hb
+          simp only [hbf, Bool.false_eq_true, ↓reduceIte] at hmatch
+          exact LLBCSharp.IrisWP.rawShrTok_sync hsync_hd hmatch
+      have hrest_ent :
+          LLBCSharp.IrisWP.rawShrTokBag (GF := GF) γt (LLBCSharp.IrisWP.shrTokAt ρ rest) ⊢
+            LLBCSharp.IrisWP.rawShrTokBag γt' (LLBCSharp.IrisWP.shrTokAt ρ rest) := by
+        cases hhr : τ'.hasRef
+        · simp only [hhr, Bool.false_eq_true, ↓reduceIte] at htail
+          exact ih_n rest.length (by simp at hlen; omega) rest tl (Nat.le_refl _) hsync_tl htail
+        · simp only [hhr, ↓reduceIte] at htail
+          cases hsp : LLBCSharp.IrisWP.splitCallShrFor τ' u_pl rest with
+          | none => rw [hsp] at htail; cases htail
+          | some p =>
+            rcases p with ⟨xs_sub, xs_after⟩
+            rw [hsp] at htail; dsimp only at htail
+            rcases htail with ⟨hsub, hafter⟩
+            have happ := LLBCSharp.IrisWP.splitShrListFor_eq_some_append _ hsp
+            have hsub_len : xs_sub.length < n := by
+              have : xs_sub.length ≤ rest.length := by rw [← happ.1]; simp
+              simp at hlen; omega
+            have hafter_len : xs_after.length < n := by
+              have := happ.2; simp at hlen; omega
+            have hsync_sub : ∀ l ∈ LLBCSharp.IrisWP.llbcShrLeaves τ' u_pl hv',
+                l.2.2.1.isSync = Bool.true :=
+              fun l hl => llbcShrLeaves_isSync_of_isSync_local hsync_hd hl
+            have hsub_ent := ih_n xs_sub.length hsub_len xs_sub
+              (LLBCSharp.IrisWP.llbcShrLeaves τ' u_pl hv') (Nat.le_refl _) hsync_sub hsub
+            have hafter_ent := ih_n xs_after.length hafter_len xs_after tl
+              (Nat.le_refl _) hsync_tl hafter
+            rw [← happ.1, shrTokAt_append_local]
+            iintro Hrest
+            icases (LLBCSharp.IrisWP.rawShrTokBag_append (γt := γt) _ _).mp $$ Hrest with ⟨Hsub, Hafter⟩
+            iapply (LLBCSharp.IrisWP.rawShrTokBag_append (γt := γt') _ _).mpr
+            isplitl [Hsub]
+            · iapply hsub_ent $$ Hsub
+            · iapply hafter_ent $$ Hafter
+      by_cases hrx : (r_x == ρ) = true
+      · have hflt : LLBCSharp.IrisWP.shrTokAt ρ ((r_x, ℓ_pl, q, u_pl) :: rest) =
+            (ℓ_pl, q.toShrFrac, u_pl) :: LLBCSharp.IrisWP.shrTokAt ρ rest := by
+          simp [LLBCSharp.IrisWP.shrTokAt, hrx]
+        rw [hflt]
+        dsimp only [LLBCSharp.IrisWP.rawShrTokBag]
+        iintro ⟨Hhd, Hrest⟩
+        isplitl [Hhd]
+        · iapply hhd_ent $$ Hhd
+        · iapply hrest_ent $$ Hrest
+      · have hrxf : (r_x == ρ) = false := Bool.eq_false_iff.mpr hrx
+        have hflt : LLBCSharp.IrisWP.shrTokAt ρ ((r_x, ℓ_pl, q, u_pl) :: rest) =
+            LLBCSharp.IrisWP.shrTokAt ρ rest := by
+          simp [LLBCSharp.IrisWP.shrTokAt, hrxf]
+        rw [hflt]
+        exact hrest_ent
 
 private theorem isSend_of_mem_llbcLoansAt {ρ : LLBC.RegionVar} {τ : LLBCSharp.Ty} {v : LLBC.Val}
     (hs : τ.isSend = Bool.true) :
@@ -2201,7 +2315,7 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
       rw [hsig_eq] at htm_ret hsm_ret
       dsimp only [LLBC.FunSig.toSymbolicStub] at htm_ret hsm_ret
       have hleaves := llbcShrLeaves_eq_nil_of_hasBorrows hret_nb_sym htm_ret
-      rw [hleaves] at hsm_ret; cases hsm_ret; rfl
+      rw [hleaves] at hsm_ret; exact LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hsm_ret
     subst hshrRets_nil
     have hpos : 1 ≤ τ_R.sizeof := LLBC.Ty.sizeof_pos τ_R
     have hne_empty : vs_ret.isEmpty = false := by
@@ -2322,13 +2436,8 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
         ihave Hshr_p : LLBCSharp.IrisWP.rawShrTokBag γt_parent (LLBCSharp.IrisWP.shrTokAt r_env shrArgs)
             $$ [Hshr_c]
         · have hsync_all := LLBCSharp.IrisWP.tyMatchesLLBC_shrLeaves_isSync henv_send_sym htm_env
-          have hsm_f := shrTokMatch_filter (ρ := r_env) hsm_env
-          have hsync_f : ∀ l ∈ (LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_Env) v_env hv_env).filter
-              (fun l => l.1 == r_env), l.2.2.1.isSync = Bool.true :=
-            fun l hl => hsync_all l (List.mem_filter.mp hl).1
-          dsimp only [LLBCSharp.IrisWP.shrTokAt]
-          iapply (LLBCSharp.IrisWP.shrTokMatch_send (γt := γt_child) (γt' := γt_parent) hsync_f hsm_f)
-          dsimp only [LLBCSharp.IrisWP.shrTokAt] at *; iexact Hshr_c
+          iapply (shrTokAt_send hsync_all hsm_env)
+          iexact Hshr_c
         have hmut_f : (LLBCSharp.toSymbolicTy τ_Env).hasMutBorrows = Bool.false := hm_eq.symm
         have hloans_nil : LLBCSharp.IrisWP.llbcLoansAt r_env (LLBCSharp.toSymbolicTy τ_Env) v_env = [] :=
           llbcLoansAt_eq_nil_of_hasMutBorrows_false r_env hmut_f
@@ -2404,13 +2513,8 @@ theorem wp_threadRoot_chan_child_with {hlc : HasLC} {st : Iris.Stuckness} {GF : 
         ihave Hshr_p : LLBCSharp.IrisWP.rawShrTokBag γt_parent (LLBCSharp.IrisWP.shrTokAt r_env shrArgs)
             $$ [Hshr_c]
         · have hsync_all := LLBCSharp.IrisWP.tyMatchesLLBC_shrLeaves_isSync henv_send_sym htm_env
-          have hsm_f := shrTokMatch_filter (ρ := r_env) hsm_env
-          have hsync_f : ∀ l ∈ (LLBCSharp.IrisWP.llbcShrLeaves (LLBCSharp.toSymbolicTy τ_Env) v_env hv_env).filter
-              (fun l => l.1 == r_env), l.2.2.1.isSync = Bool.true :=
-            fun l hl => hsync_all l (List.mem_filter.mp hl).1
-          dsimp only [LLBCSharp.IrisWP.shrTokAt]
-          iapply (LLBCSharp.IrisWP.shrTokMatch_send (γt := γt_child) (γt' := γt_parent) hsync_f hsm_f)
-          dsimp only [LLBCSharp.IrisWP.shrTokAt] at *; iexact Hshr_c
+          iapply (shrTokAt_send hsync_all hsm_env)
+          iexact Hshr_c
         imodintro
         ihave HΨ : Ψ_res (some (hv_ret, retHVs)) $$ [Hborr_p Hshr_p HΦ_k]
         · iapply (Hpack_some hv_ret retHVs) $$ [Hborr_p Hshr_p] [HΦ_k]
@@ -5702,8 +5806,9 @@ theorem mutexWithLockInt_lockInv_sound {hlc : HasLC} {st : Iris.Stuckness} {GF :
                   cases hplain_ret with
                   | int n_ret =>
                   have hshrRets_nil : shrRets = [] := by
-                    cases hsm_ret
-                    rfl
+                    dsimp only [mutexCallbackSig, LLBC.FunSig.toSymbolicStub,
+                      LLBCSharp.toSymbolicTy, LLBCSharp.IrisWP.llbcShrLeaves] at hsm_ret
+                    exact LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hsm_ret
                   subst hshrRets_nil
                   iunfold LLBC.Iris.ownVal at Hown_ret
                   irevert Hown_ret

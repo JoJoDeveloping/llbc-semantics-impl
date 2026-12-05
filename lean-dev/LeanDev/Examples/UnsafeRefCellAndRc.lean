@@ -845,62 +845,100 @@ private theorem llbcShrLeaves_plain_nil {σ : LLBCSharp.Ty} (hnb : σ.hasBorrows
     simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
     simp [llbcShrLeaves, ih hnb.2]
 
+private theorem llbcShrLeaves_region_and_ty {r : LLBCSharp.RegionVar}
+    {σ : LLBCSharp.Ty} (hr : symTyHasRegion r σ = Bool.false)
+    (v : LLBC.Val) (hv : LLBCSharp.DataVal) :
+    ∀ l ∈ llbcShrLeaves σ v hv, l.1 ≠ r ∧ symTyHasRegion r l.2.2.1 = Bool.false := by
+  induction σ generalizing v hv with
+  | pair τ₀ τ₁ ih₀ ih₁ =>
+    simp only [symTyHasRegion, Bool.or_eq_false_iff] at hr
+    cases v <;> cases hv <;>
+      simp only [llbcShrLeaves, List.mem_append, List.not_mem_nil, false_implies, implies_true]
+    intro l hl
+    rcases hl with hl₀ | hl₁
+    · exact ih₀ hr.1 _ _ l hl₀
+    · exact ih₁ hr.2 _ _ l hl₁
+  | sum τ₀ τ₁ ih₀ ih₁ =>
+    simp only [symTyHasRegion, Bool.or_eq_false_iff] at hr
+    cases v <;> cases hv <;>
+      simp only [llbcShrLeaves, List.not_mem_nil, false_implies, implies_true]
+    · exact ih₀ hr.1 _ _
+    · exact ih₁ hr.2 _ _
+  | ref ρ τ _ =>
+    simp only [symTyHasRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hr
+    cases v <;>
+      simp only [llbcShrLeaves, List.mem_singleton, List.not_mem_nil, false_implies, implies_true]
+    intro l hl
+    rcases hl with rfl
+    exact hr
+  | refMut ρ τ ih =>
+    simp only [symTyHasRegion, Bool.or_eq_false_iff] at hr
+    cases v <;>
+      simp only [llbcShrLeaves, List.not_mem_nil, false_implies, implies_true]
+    intro l hl
+    by_cases href : τ.hasRef = true
+    · simp only [href, ↓reduceIte] at hl
+      exact ih hr.2 _ _ l hl
+    · simp only [href, Bool.false_eq_true, ↓reduceIte, List.not_mem_nil] at hl
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ =>
+    cases v <;> cases hv <;> simp [llbcShrLeaves]
+
 private theorem llbcShrLeaves_not_region_of_symTyHasRegion_false {r : LLBCSharp.RegionVar}
     {σ : LLBCSharp.Ty} (hr : symTyHasRegion r σ = Bool.false)
-    {v : LLBC.Val} {hv : LLBCSharp.DataVal} (htm : TyMatchesLLBC σ v hv) :
-    ∀ l ∈ llbcShrLeaves σ v hv, l.1 ≠ r := by
-  induction htm with
-  | plain hnb hp =>
-    intro l hl
-    rw [llbcShrLeaves_plain_nil hnb hp] at hl
-    cases hl
-  | pair _ _ ih₀ ih₁ =>
-    simp only [symTyHasRegion, Bool.or_eq_false_iff] at hr
-    intro l hl
-    simp only [llbcShrLeaves, List.mem_append] at hl
-    rcases hl with hl₀ | hl₁
-    · exact ih₀ hr.1 l hl₀
-    · exact ih₁ hr.2 l hl₁
-  | «mut» _ _ => intro l hl; simp only [llbcShrLeaves] at hl; cases hl
-  | @shr ρ τ ℓ hv _ =>
-    simp only [symTyHasRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hr
-    intro l hl
-    simp only [llbcShrLeaves, List.mem_singleton] at hl
-    rcases hl with rfl; exact hr.1
-  | left _ _ ih =>
-    simp only [symTyHasRegion, Bool.or_eq_false_iff] at hr
-    exact ih hr.1
-  | right _ _ ih =>
-    simp only [symTyHasRegion, Bool.or_eq_false_iff] at hr
-    exact ih hr.2
-  | adt _ _ _ _ => intro l hl; simp only [llbcShrLeaves] at hl; cases hl
-  | mutProj _ _ _ => intro l hl; simp only [llbcShrLeaves] at hl; cases hl
-  | @shrProj ρ τ ℓ hv _ _ _ =>
-    simp only [symTyHasRegion, Bool.or_eq_false_iff, beq_eq_false_iff_ne] at hr
-    intro l hl
-    simp only [llbcShrLeaves, List.mem_singleton] at hl
-    rcases hl with rfl; exact hr.1
+    {v : LLBC.Val} {hv : LLBCSharp.DataVal} (_htm : TyMatchesLLBC σ v hv) :
+    ∀ l ∈ llbcShrLeaves σ v hv, l.1 ≠ r :=
+  fun l hl => (llbcShrLeaves_region_and_ty hr v hv l hl).1
 
 private theorem shrTokMatch_not_region_of_symTyHasRegion_false {r : LLBCSharp.RegionVar}
     {σ : LLBCSharp.Ty} (hr : symTyHasRegion r σ = Bool.false)
-    {v : LLBC.Val} {hv : LLBCSharp.DataVal} (htm : TyMatchesLLBC σ v hv)
+    {v : LLBC.Val} {hv : LLBCSharp.DataVal} (_htm : TyMatchesLLBC σ v hv)
     {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
     (hm : ShrTokMatch xs (llbcShrLeaves σ v hv)) :
     ∀ x ∈ xs, x.1 ≠ r := by
-  have hleaves := llbcShrLeaves_not_region_of_symTyHasRegion_false hr htm
-  have aux : ∀ (l : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBCSharp.DataVal))
+  have aux : ∀ (n : Nat)
       (xs' : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)),
-      ShrTokMatch xs' l → (∀ y ∈ l, y.1 ≠ r) →
-      ∀ x ∈ xs', x.1 ≠ r := by
-    intro l xs' hm' hl x hx'
-    dsimp only [ShrTokMatch] at hm'
-    induction hm' generalizing x with
+      xs'.length ≤ n →
+      ∀ (l : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBCSharp.DataVal)),
+        ShrTokMatch xs' l →
+        (∀ y ∈ l, y.1 ≠ r ∧ symTyHasRegion r y.2.2.1 = Bool.false) →
+        ∀ x ∈ xs', x.1 ≠ r := by
+    intro n
+    refine Nat.strongRecOn n (fun n ih xs' hlen l hm' hl x hx' => ?_)
+    cases xs' with
     | nil => cases hx'
-    | @cons a b xs'' l'' hab _ ih =>
-      rcases List.mem_cons.mp hx' with rfl | hx''
-      · rw [hab.1]; exact hl b (List.Mem.head _)
-      · exact ih (fun y hy => hl y (List.Mem.tail _ hy)) x hx''
-  exact aux (llbcShrLeaves σ v hv) xs hm hleaves
+    | cons hd rest =>
+      rcases hd with ⟨r_x, ℓ_pl, q, u_pl⟩
+      cases l with
+      | nil => simp at hm'
+      | cons y leaves =>
+        rcases y with ⟨r_l, ℓ_leaf, τ', hv'⟩
+        simp only [ShrTokMatch_cons_cons] at hm'
+        rcases hm' with ⟨hrx, _, _, _, htail⟩
+        have hy := hl (r_l, ℓ_leaf, τ', hv') (List.Mem.head _)
+        have hleaves : ∀ z ∈ leaves, z.1 ≠ r ∧ symTyHasRegion r z.2.2.1 = Bool.false :=
+          fun z hz => hl z (List.Mem.tail _ hz)
+        rcases List.mem_cons.mp hx' with rfl | hx_rest
+        · rw [hrx]; exact hy.1
+        · have hlt : rest.length < n := by simp at hlen; omega
+          by_cases href : τ'.hasRef = true
+          · simp only [href, ↓reduceIte] at htail
+            cases hsp : splitCallShrFor τ' u_pl rest with
+            | none => rw [hsp] at htail; cases htail
+            | some p =>
+              rcases p with ⟨xs_sub, xs_after⟩
+              rw [hsp] at htail
+              dsimp only at htail
+              have happ := splitShrListFor_eq_some_append _ hsp
+              rw [← happ.1, List.mem_append] at hx_rest
+              rcases hx_rest with hsub | hafter
+              · exact ih rest.length hlt xs_sub (by rw [← happ.1]; simp)
+                  (llbcShrLeaves τ' u_pl hv') htail.1
+                  (llbcShrLeaves_region_and_ty hy.2 u_pl hv') x hsub
+              · exact ih rest.length hlt xs_after happ.2 leaves htail.2 hleaves x hafter
+          · simp only [href, Bool.false_eq_true, ↓reduceIte] at htail
+            exact ih rest.length hlt rest (Nat.le_refl _) leaves htail hleaves x hx_rest
+  exact aux xs.length xs (Nat.le_refl _) (llbcShrLeaves σ v hv) hm
+    (llbcShrLeaves_region_and_ty hr v hv)
 
 /-! #### `LLBC.FunSig` Specifications -/
 
@@ -2411,11 +2449,10 @@ private theorem dataValHasTy_of_tyMatchesLLBC {σ : LLBCSharp.Ty} {v : LLBC.Val}
   | shr hnb =>
     rw [LLBCSharp.eraseTyData_ref]
     dsimp only [llbcShrLeaves] at hshr
-    cases hshr with
-    | cons hx _ =>
-      dsimp only at hx
-      simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hx
-      exact shrPlainValTy_valHasType hx.2.2.1
+    rcases xs with _ | ⟨⟨r_x, ℓ_pl', q, u_pl⟩, xs_rest⟩
+    · simp at hshr
+    · simp only [LLBCSharp.IrisWP.ShrTokMatch_cons_cons, hnb, Bool.false_eq_true, ↓reduceIte] at hshr
+      exact shrPlainValTy_valHasType hshr.2.2.1
   | left _ _ ih =>
     dsimp only [llbcShrLeaves] at hshr
     exact .inl (ih hshr)
@@ -2868,7 +2905,9 @@ private theorem wp_refcell_with_borrow_cb_and_exit {hlc : HasLC} {st : Stuckness
         simp only [refcellBorrowCbSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
           List.map, List.zip_cons_cons, List.zip_nil_left, List.flatMap_cons,
           List.flatMap_nil, List.append_nil, llbcShrLeaves]
-        refine List.Forall₂.cons ⟨rfl, rfl, ?_, hshr_sz⟩ hshr_env
+        refine LLBCSharp.IrisWP.ShrTokMatch.cons_noNested
+          (LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hτ_borrows) ?_ hshr_env
+        refine ⟨rfl, rfl, ?_, hshr_sz⟩
         simp only [hτ_borrows, Bool.false_eq_true, ↓reduceIte]
         exact hshr_sym_z
     isplitl [Hown_env]
@@ -3405,30 +3444,22 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
           (refCellSpec_hasBorrows_eq τ).trans hnb_τ
         simp [toSymbolicTy, hrc_nb] at hnb_ref
       | @shr _ _ ℓ_r _ hnb_ref_f =>
-        dsimp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
-          toSymbolicTy, llbcShrLeaves] at hshr
+        simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
+          toSymbolicTy, LLBCSharp.IrisWP.llbcShrLeaves, List.cons_append] at hshr
         obtain ⟨shr_r, shr_env, hshr_eq⟩ : ∃ x xs, i.shrArgs = x :: xs := by
           rcases hx : i.shrArgs with _ | ⟨x, xs⟩
-          · rw [hx] at hshr; cases hshr
+          · rw [hx] at hshr; simp at hshr
           · exact ⟨x, xs, rfl⟩
         rw [hshr_eq] at hshr
-        cases hshr with
-        | cons hhead hshr_env =>
-          rcases shr_r with ⟨ρ_s, ℓ_s, F_r, u_r⟩
-          dsimp only at hhead
-          rw [show (if (LLBCSharp.Ty.adt (refCellSpec τ)).hasBorrows = true then
-                SymTyMatchesShr (LLBCSharp.Ty.adt (refCellSpec τ)) u_r
-                    (toDataVal (LLBCSharp.Ty.ref 0 (LLBCSharp.Ty.adt (refCellSpec τ))) args.fst) ∧
-                  (LLBCSharp.Ty.adt (refCellSpec τ)).flatMut = true
-              else
-                ShrPlainValTy (LLBCSharp.Ty.adt (refCellSpec τ)) u_r
-                  (toDataVal (LLBCSharp.Ty.ref 0 (LLBCSharp.Ty.adt (refCellSpec τ))) args.fst)) =
-              ShrPlainValTy (LLBCSharp.Ty.adt (refCellSpec τ)) u_r
-                (toDataVal (LLBCSharp.Ty.ref 0 (LLBCSharp.Ty.adt (refCellSpec τ))) args.fst) from by
-            rw [(refCellSpec_hasBorrows_eq τ).trans hnb_τ]; rfl] at hhead
-          rcases hhead with ⟨rfl, hℓ_eq, hplain_r, _⟩
-          subst ℓ_s
-          cases hplain_r with
+        rcases shr_r with ⟨ρ_s, ℓ_s, F_r, u_r⟩
+        have hrc_nb : (LLBCSharp.Ty.adt (refCellSpec τ)).hasBorrows = Bool.false :=
+          (refCellSpec_hasBorrows_eq τ).trans hnb_τ
+        have hrc_nr : (LLBCSharp.Ty.adt (refCellSpec τ)).hasRef = Bool.false := rfl
+        simp only [LLBCSharp.IrisWP.ShrTokMatch_cons_cons, hrc_nb, hrc_nr,
+          Bool.false_eq_true, ↓reduceIte] at hshr
+        rcases hshr with ⟨rfl, hℓ_eq, hplain_r, _, hshr_env⟩
+        subst ℓ_s
+        · cases hplain_r with
           | @adt s_r mv_r aux_r hmv_r =>
             let rcid : Nat := args.1
             let env : eraseTy (toSymbolicTy τ_env) := args.2
@@ -3437,8 +3468,8 @@ theorem refcellWithBorrow_externFnBodySound {hlc : HasLC} {st : Stuckness}
               rw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]; exact hrc_adt
             have hshr_env' :
                 ShrTokMatch shr_env
-                  (llbcShrLeaves (toSymbolicTy τ_env) v_env (toDataVal (toSymbolicTy τ_env) env)) := by
-              simpa [ShrTokMatch] using hshr_env
+                  (llbcShrLeaves (toSymbolicTy τ_env) v_env (toDataVal (toSymbolicTy τ_env) env)) :=
+              hshr_env
             rw [hvs_eq, hv_arg_eq, hshr_eq]
             dsimp only [refcellWithBorrowExternOf, refcellWithBorrowPLDeclOf, ExternFun.ofFnLean]
             iintro #Hprog #Hall Hargs Htoks Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
@@ -4316,7 +4347,9 @@ private theorem wp_refcell_with_borrow_mut_cb_and_exit {hlc : HasLC} {st : Stuck
       · rw [hcb_params]
         simp only [refcellMutCbSigOf, LLBC.FunSig.toSymbolicStub, toSymbolicTy,
           List.map, List.zip_cons_cons, List.zip_nil_left, List.flatMap_cons,
-          List.flatMap_nil, List.append_nil, llbcShrLeaves]
+          List.flatMap_nil, List.append_nil, llbcShrLeaves,
+          LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb_τ,
+          Bool.false_eq_true, ↓reduceIte, List.nil_append]
         exact hshr_env
     isplitl [Hown_cells_old Hown_env]
     · rw [List.zip_cons_cons, List.zip_cons_cons, List.zip_nil_left,
@@ -4661,23 +4694,22 @@ theorem refcellWithBorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
       obtain ⟨ℓ_r, rfl, _⟩ := htm₀.inv_shr_ref
       rcases args with ⟨rcid_arg, env⟩
       change Nat at rcid_arg
-      dsimp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
-        toSymbolicTy, llbcShrLeaves] at hshr
+      simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil,
+        toSymbolicTy, LLBCSharp.IrisWP.llbcShrLeaves, List.cons_append] at hshr
       obtain ⟨x₀, shr_env, hshr_eq⟩ : ∃ x₀ shr_env, i.shrArgs = x₀ :: shr_env := by
         rcases hx : i.shrArgs with _ | ⟨x, xs⟩
-        · rw [hx] at hshr; cases hshr
+        · rw [hx] at hshr; simp at hshr
         · exact ⟨x, xs, rfl⟩
       rw [hshr_eq] at hshr
-      cases hshr with
-      | cons hx₀_rel hshr_env =>
-        rcases x₀ with ⟨ρ_r, ℓ_r', F_r, u_r⟩
-        dsimp only at hx₀_rel
-        have hrc_nb : (LLBCSharp.Ty.adt (refCellSpec τ)).hasBorrows = Bool.false :=
-          (refCellSpec_hasBorrows_eq τ).trans hnb_τ
-        simp only [hrc_nb, Bool.false_eq_true, ↓reduceIte] at hx₀_rel
-        rcases hx₀_rel with ⟨rfl, hℓ_eq, hplain_r, _⟩
-        subst ℓ_r'
-        cases hplain_r with
+      rcases x₀ with ⟨ρ_r, ℓ_r', F_r, u_r⟩
+      have hrc_nb : (LLBCSharp.Ty.adt (refCellSpec τ)).hasBorrows = Bool.false :=
+        (refCellSpec_hasBorrows_eq τ).trans hnb_τ
+      have hrc_nr : (LLBCSharp.Ty.adt (refCellSpec τ)).hasRef = Bool.false := rfl
+      simp only [LLBCSharp.IrisWP.ShrTokMatch_cons_cons, hrc_nb, hrc_nr,
+        Bool.false_eq_true, ↓reduceIte] at hshr
+      rcases hshr with ⟨rfl, hℓ_eq, hplain_r, _, hshr_env⟩
+      subst ℓ_r'
+      · cases hplain_r with
         | @adt s_r mv_r aux_r hmv_r =>
             let rcid : Nat := rcid_arg
             rw [show LLBC.toModelVal (refCellSpec τ).model rcid_arg = .nat rcid from rfl] at hshr_eq
@@ -4685,8 +4717,8 @@ theorem refcellWithBorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
               rw [show LLBC.Iris.LLBCGS.adtEnv = lp.adtEnv from rfl]; exact hrc_adt
             have hshr_env' :
                 ShrTokMatch shr_env
-                  (llbcShrLeaves (toSymbolicTy τ_env) v_env (toDataVal (toSymbolicTy τ_env) env)) := by
-              simpa [ShrTokMatch] using hshr_env
+                  (llbcShrLeaves (toSymbolicTy τ_env) v_env (toDataVal (toSymbolicTy τ_env) env)) :=
+              hshr_env
             rw [hvs_eq, hv_arg_eq, hshr_eq]
             dsimp only [refcellWithBorrowMutExternOf, refcellWithBorrowMutPLDeclOf, ExternFun.ofFnLean]
             iintro #Hprog #Hall Hargs Htoks Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock

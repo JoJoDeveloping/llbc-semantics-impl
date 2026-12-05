@@ -60,10 +60,8 @@ theorem list_exists_4_of_len_eq {α : Type _} {xs : List α} (h : xs.length = 4)
 @[simp]
 theorem shrTokMatch_nil_iff
     {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)} :
-    LLBCSharp.IrisWP.ShrTokMatch xs [] ↔ xs = [] := by
-  constructor
-  · intro h; cases h; rfl
-  · rintro rfl; exact .nil
+    LLBCSharp.IrisWP.ShrTokMatch xs [] ↔ xs = [] :=
+  LLBCSharp.IrisWP.ShrTokMatch.nil_iff
 
 theorem shrTokMatch_singleton_inv
     {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
@@ -74,13 +72,14 @@ theorem shrTokMatch_singleton_inv
       x.1 = p.1 ∧ x.2.1 = p.2.1 ∧
       LLBCSharp.IrisWP.ShrPlainValTy p.2.2.1 x.2.2.2 p.2.2.2 ∧
       x.2.2.2.sizeof = p.2.2.1.sizeof := by
-  cases h with
-  | cons hx hrest =>
-    cases hrest
-    refine ⟨_, rfl, hx.1, hx.2.1, ?_, hx.2.2.2⟩
-    have ht := hx.2.2.1
-    simp only [hnb, Bool.false_eq_true, ↓reduceIte] at ht
-    exact ht
+  rcases p with ⟨r_l, ℓ_leaf, τ', hv'⟩
+  rcases xs with _ | ⟨⟨r_x, ℓ_pl, q, u_pl⟩, rest⟩
+  · rw [LLBCSharp.IrisWP.ShrTokMatch_nil_cons] at h; cases h
+  · have hnr := LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb
+    simp only [LLBCSharp.IrisWP.ShrTokMatch_cons_cons, hnb, hnr,
+      Bool.false_eq_true, ↓reduceIte, LLBCSharp.IrisWP.ShrTokMatch.nil_iff] at h
+    rcases h with ⟨rfl, rfl, h3, h4, rfl⟩
+    exact ⟨_, rfl, rfl, rfl, h3, h4⟩
 
 private def evalNatLit? (e : Expr) : MetaM (Option Nat) := do
   let e ← instantiateMVars e
@@ -2555,8 +2554,8 @@ section EntryCombinators
 private theorem shrTokMatch_nil_eq
     {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
     (hsm : LLBCSharp.IrisWP.ShrTokMatch xs []) :
-    xs = [] := by
-  cases hsm; rfl
+    xs = [] :=
+  LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hsm
 
 private theorem shrTokMatch_of_hasBorrows_false
     {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
@@ -2564,7 +2563,7 @@ private theorem shrTokMatch_of_hasBorrows_false
     (hsm : LLBCSharp.IrisWP.ShrTokMatch xs (LLBCSharp.IrisWP.llbcShrLeaves τ v_llbc hv)) :
     xs = [] := by
   rw [LLBCSharp.IrisWP.llbcShrLeaves_eq_nil_of_hasBorrows_false hnb] at hsm
-  cases hsm; rfl
+  exact LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hsm
 
 private theorem cast_symm_eq {α β : Type} (h : α = β) (a : α) :
     a = cast h.symm (cast h a) := by
@@ -2924,7 +2923,8 @@ theorem externFnBodySound_unary_mut {hlc : HasLC} {st : Stuckness}
   cases htm with
   | cons htm₀ _ =>
     obtain ⟨ℓ_pl, v_in, rfl, hplain_in⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut_plain hnb_in htm₀
-    simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
+    have href_in := LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb_in
+    simp only [LLBCSharp.IrisWP.llbcShrLeaves, href_in, Bool.false_eq_true, ↓reduceIte] at hshr
     have hshr_nil : i.shrArgs = [] := shrTokMatch_nil_eq hshr
     letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
     iintro #Hprog #Hall Hargs _ Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
@@ -3434,7 +3434,9 @@ theorem externFnBodySound_binary_mut_plain {hlc : HasLC} {st : Stuckness}
     | cons htm₁ _ =>
       obtain ⟨ℓ_pl, v₀_in, rfl, hplain₀⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut_plain hnb₀ htm₀
       have hplain₁ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₁ htm₁
-      simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.nil_append] at hshr
+      have href₀ := LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb₀
+      simp only [LLBCSharp.IrisWP.llbcShrLeaves, href₀, Bool.false_eq_true, ↓reduceIte,
+        List.nil_append] at hshr
       have hshr_nil : i.shrArgs = [] := shrTokMatch_of_hasBorrows_false hnb₁ hshr
       letI : LeanDev.ITree.Iris.HasMagicSpecs GF Eff := { mspecs := MSpecs γt }
       iintro #Hprog #Hall Hargs _ Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
@@ -4335,7 +4337,8 @@ theorem externFnBodySound_fSem_unary_mut {hlc : HasLC} {st : Stuckness}
   cases htm with
   | cons htm₀ _ =>
     obtain ⟨ℓ_pl, v_in, rfl, hplain_in⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut_plain hnb_in htm₀
-    simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
+    have href_in := LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb_in
+    simp only [LLBCSharp.IrisWP.llbcShrLeaves, href_in, Bool.false_eq_true, ↓reduceIte] at hshr
     have hshr_nil : i.shrArgs = [] := shrTokMatch_nil_eq hshr
     iintro #Hprog #Hall Hargs _ Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
       %hframe Hret_sz Hret_sl Hblocks
@@ -4547,7 +4550,9 @@ theorem externFnBodySound_fSem_binary_mut_plain {hlc : HasLC} {st : Stuckness}
     | cons htm₁ _ =>
       obtain ⟨ℓ_pl, v₀_in, rfl, hplain₀⟩ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_mut_plain hnb₀ htm₀
       have hplain₁ := LLBCSharp.IrisWP.TyMatchesLLBC.inv_plain hnb₁ htm₁
-      simp only [LLBCSharp.IrisWP.llbcShrLeaves, List.nil_append] at hshr
+      have href₀ := LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb₀
+      simp only [LLBCSharp.IrisWP.llbcShrLeaves, href₀, Bool.false_eq_true, ↓reduceIte,
+        List.nil_append] at hshr
       have hshr_nil : i.shrArgs = [] := shrTokMatch_of_hasBorrows_false hnb₁ hshr
       iintro #Hprog #Hall Hargs _ Hwp %calleeEnv %paramBlocks %localBlocks' %retBlock
         %hframe Hret_sz Hret_sl Hblocks

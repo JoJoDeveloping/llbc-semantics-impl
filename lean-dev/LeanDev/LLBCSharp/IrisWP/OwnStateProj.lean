@@ -463,18 +463,41 @@ private theorem adtShrBackIdxs_isEmpty_of_not_containsAnyRegion {R : List LLBCSh
           rw [hc] at h; cases h
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
-theorem ProjResShr_of_not_containsAnyRegion_own {γt : LLBC.ThreadId}
+theorem ProjResShrCore_of_not_containsAnyRegion_shr {γt : LLBC.ThreadId}
+    (allowAdt : Bool)
     {R : List LLBCSharp.RegionVar} {τ τ' : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal}
-    (hm : SymTyMatchesOwn τ v hv) (heq : LLBCSharp.EqUpToRegions τ' τ)
-    (hnc : τ'.containsAnyRegion R = Bool.false) (shr : ShrList) :
-    (emp : IProp GF) ⊢ ProjResShr γt R shr τ' v := by
-  induction heq generalizing v hv shr with
-  | bool | int | unit | rawPtr _ | unsafeCell _ | refMut _ _ _ =>
-    dsimp only [ProjResShr]; iintro _; ipureintro; trivial
+    (hm : SymTyMatchesShr τ v hv) (heq : LLBCSharp.EqUpToRegions τ' τ)
+    (hnc : τ'.containsAnyRegion R = Bool.false) (shr : ShrList)
+    (htok : SymShrTokMatch shr (symShrLeaves τ v hv)) :
+    (emp : IProp GF) ⊢ ProjResShrCore allowAdt γt R shr τ' v := by
+  induction heq generalizing allowAdt v hv shr with
+  | bool => rw [ProjResShrCore_bool]
+  | int => rw [ProjResShrCore_int]
+  | unit => rw [ProjResShrCore_unit]
+  | rawPtr _ => rw [ProjResShrCore_rawPtr]
+  | unsafeCell _ => rw [ProjResShrCore_unsafeCell]
+  | @refMut ρ_a ρ_b a_in b_in heq_in ih =>
+    have hnc_in : a_in.containsAnyRegion R = Bool.false := by
+      simp only [LLBCSharp.Ty.containsAnyRegion, List.any_eq_false, Bool.not_eq_true] at hnc ⊢
+      intro r hr
+      have h1 := hnc r hr
+      simp only [LLBCSharp.Ty.containsRegion, Bool.or_eq_false_iff] at h1
+      exact h1.2
+    rw [ProjResShrCore_refMut]
+    cases hhs : a_in.hasRef
+    · simp only [Bool.false_eq_true, ↓reduceIte]; exact .rfl
+    · have hhs_b : b_in.hasRef = Bool.true :=
+        (LLBCSharp.Ty.hasRef_eq_of_eqUpToRegions heq_in).symm ▸ hhs
+      cases hm with
+      | @refMut _ _ ℓ u_in _ _ _ _ _ _ _ fshr =>
+        simp only [symShrLeaves, hhs_b, ↓reduceIte] at htok
+        simp only [↓reduceIte]
+        exact ih Bool.false (fshr hhs_b) hnc_in shr htok
   | adt _ =>
-    dsimp only [ProjResShr]; simp only [adtShrBackIdxs_isEmpty_of_not_containsAnyRegion hnc, ↓reduceIte]
-    iintro _; ipureintro; trivial
-  | @ref ρ ρ' τ_a τ_b _ =>
+    rw [ProjResShrCore_adt]
+    simp only [adtShrBackIdxs_isEmpty_of_not_containsAnyRegion hnc, Bool.or_true, ↓reduceIte]
+    exact .rfl
+  | @ref ρ ρ' τ_a τ_b heq_in ih =>
     have hR : R.contains ρ = Bool.false := by
       cases hRc : R.contains ρ with
       | false => rfl
@@ -485,40 +508,118 @@ theorem ProjResShr_of_not_containsAnyRegion_own {γt : LLBC.ThreadId}
           refine ⟨ρ, List.contains_iff_mem.mp hRc, ?_⟩
           simp [LLBCSharp.Ty.containsRegion]
         rw [hc] at hnc; cases hnc
-    dsimp only [ProjResShr]; simp only [hR, Bool.false_eq_true, ↓reduceIte]
-    iintro _; ipureintro; trivial
-  | @pair a₀ a₁ b₀ b₁ _ _ ih₀ ih₁ =>
+    have hnc_in : τ_a.containsAnyRegion R = Bool.false := by
+      simp only [LLBCSharp.Ty.containsAnyRegion, List.any_eq_false, Bool.not_eq_true] at hnc ⊢
+      intro r hr
+      have h1 := hnc r hr
+      simp only [LLBCSharp.Ty.containsRegion, Bool.or_eq_false_iff] at h1
+      exact h1.2
+    cases hm with
+    | @ref _ _ ℓ _ _ =>
+      rw [ProjResShrCore_ref]
+      cases hhs : τ_a.hasRef
+      · simp only [Bool.false_eq_true, ↓reduceIte, hR]; exact .rfl
+      · have hhs_b : τ_b.hasRef = Bool.true :=
+          (LLBCSharp.Ty.hasRef_eq_of_eqUpToRegions heq_in).symm ▸ hhs
+        cases shr with
+        | nil => simp [symShrLeaves] at htok
+        | cons x rest =>
+          rcases x with ⟨ℓ_pl, q, u_pl⟩
+          simp only [symShrLeaves, SymShrTokMatch_cons_cons] at htok
+          rcases htok with ⟨_, hm_u, _, htail⟩
+          simp only [hhs_b, ↓reduceIte] at htail
+          cases hsp : splitShrFor τ_b u_pl rest with
+          | none => rw [hsp] at htail; cases htail
+          | some p =>
+            rcases p with ⟨shr_sub, shr_after⟩
+            rw [hsp] at htail
+            dsimp only at htail
+            rcases htail with ⟨htok_sub, hafter⟩
+            rw [SymShrTokMatch.nil_iff] at hafter
+            subst hafter
+            have happ := (splitShrListFor_eq_some_append _ hsp).1
+            rw [List.append_nil] at happ
+            subst happ
+            simp only [↓reduceIte, hR, Bool.false_eq_true]
+            iintro _; isplitl []
+            · ipureintro; trivial
+            · exact ih Bool.false hm_u hnc_in shr_sub htok_sub
+  | @pair a₀ a₁ b₀ b₁ heq₀ heq₁ ih₀ ih₁ =>
     cases hm with | @pair _ _ v₀ v₁ hv₀ hv₁ hm₀ hm₁ =>
     have hnc01 : a₀.containsAnyRegion R = Bool.false ∧ a₁.containsAnyRegion R = Bool.false := by
       simp only [LLBCSharp.Ty.containsAnyRegion, List.any_eq_false, Bool.not_eq_true] at hnc ⊢
       constructor <;> intro ρ hρ <;> have h1 := hnc ρ hρ <;>
         simp [LLBCSharp.Ty.containsRegion] at h1 <;> simp [h1]
-    dsimp only [ProjResShr]
+    simp only [symShrLeaves] at htok
+    obtain ⟨shr₀, shr₁, rfl, htok₀, htok₁⟩ := symShrTokMatch_append_iff.mp htok
+    have hsp₀ := SymShrTokMatch_splitShrFor_eq_some_of_shr hm₀ htok₀
+    dsimp only [splitShrFor] at hsp₀
+    rw [ProjResShrCore_pair]
+    dsimp only [splitShrFor]
+    rw [splitShrListFor_eq_of_eqUpToRegions _ heq₀ v₀ (shr₀ ++ shr₁),
+      splitShrListFor_append_right _ hsp₀]
+    dsimp only
     iintro _; isplitl []
-    · exact (ih₀ hm₀ hnc01.1 _).trans .rfl
-    · exact (ih₁ hm₁ hnc01.2 _).trans .rfl
+    · exact (ih₀ allowAdt hm₀ hnc01.1 shr₀ htok₀).trans .rfl
+    · exact (ih₁ allowAdt hm₁ hnc01.2 shr₁ htok₁).trans .rfl
   | @sum a₀ a₁ b₀ b₁ _ _ ih₀ ih₁ =>
     have hnc01 : a₀.containsAnyRegion R = Bool.false ∧ a₁.containsAnyRegion R = Bool.false := by
       simp only [LLBCSharp.Ty.containsAnyRegion, List.any_eq_false, Bool.not_eq_true] at hnc ⊢
       constructor <;> intro ρ hρ <;> have h1 := hnc ρ hρ <;>
         simp [LLBCSharp.Ty.containsRegion] at h1 <;> simp [h1]
     cases hm with
-    | left hm₀ _ => dsimp only [ProjResShr]; exact ih₀ hm₀ hnc01.1 shr
-    | right hm₁ _ => dsimp only [ProjResShr]; exact ih₁ hm₁ hnc01.2 shr
+    | left hm₀ _ =>
+      rw [ProjResShrCore_sum_left]
+      exact ih₀ allowAdt hm₀ hnc01.1 shr htok
+    | right hm₁ _ =>
+      rw [ProjResShrCore_sum_right]
+      exact ih₁ allowAdt hm₁ hnc01.2 shr htok
 
 omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 theorem ProjResShr_of_not_containsAnyRegion_shr {γt : LLBC.ThreadId}
     {R : List LLBCSharp.RegionVar} {τ τ' : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal}
     (hm : SymTyMatchesShr τ v hv) (heq : LLBCSharp.EqUpToRegions τ' τ)
-    (hnc : τ'.containsAnyRegion R = Bool.false) (shr : ShrList) :
-    (emp : IProp GF) ⊢ ProjResShr γt R shr τ' v := by
-  induction heq generalizing v hv shr with
-  | bool | int | unit | rawPtr _ | unsafeCell _ | refMut _ _ _ =>
-    dsimp only [ProjResShr]; iintro _; ipureintro; trivial
+    (hnc : τ'.containsAnyRegion R = Bool.false) (shr : ShrList)
+    (htok : SymShrTokMatch shr (symShrLeaves τ v hv)) :
+    (emp : IProp GF) ⊢ ProjResShr γt R shr τ' v :=
+  ProjResShrCore_of_not_containsAnyRegion_shr Bool.true hm heq hnc shr htok
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem ProjResShrCore_of_not_containsAnyRegion_own {γt : LLBC.ThreadId}
+    (allowAdt : Bool)
+    {R : List LLBCSharp.RegionVar} {τ τ' : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal}
+    (hm : SymTyMatchesOwn τ v hv) (heq : LLBCSharp.EqUpToRegions τ' τ)
+    (hnc : τ'.containsAnyRegion R = Bool.false) (shr : ShrList)
+    (htok : SymShrTokMatch shr (symShrLeaves τ v hv)) :
+    (emp : IProp GF) ⊢ ProjResShrCore allowAdt γt R shr τ' v := by
+  induction heq generalizing allowAdt v hv shr with
+  | bool => rw [ProjResShrCore_bool]
+  | int => rw [ProjResShrCore_int]
+  | unit => rw [ProjResShrCore_unit]
+  | rawPtr _ => rw [ProjResShrCore_rawPtr]
+  | unsafeCell _ => rw [ProjResShrCore_unsafeCell]
+  | @refMut ρ_a ρ_b a_in b_in heq_in ih =>
+    have hnc_in : a_in.containsAnyRegion R = Bool.false := by
+      simp only [LLBCSharp.Ty.containsAnyRegion, List.any_eq_false, Bool.not_eq_true] at hnc ⊢
+      intro r hr
+      have h1 := hnc r hr
+      simp only [LLBCSharp.Ty.containsRegion, Bool.or_eq_false_iff] at h1
+      exact h1.2
+    rw [ProjResShrCore_refMut]
+    cases hhs : a_in.hasRef
+    · simp only [Bool.false_eq_true, ↓reduceIte]; exact .rfl
+    · have hhs_b : b_in.hasRef = Bool.true :=
+        (LLBCSharp.Ty.hasRef_eq_of_eqUpToRegions heq_in).symm ▸ hhs
+      cases hm with
+      | @refMut _ _ ℓ v_in _ _ _ _ _ _ _ fshr =>
+        simp only [symShrLeaves, hhs_b, ↓reduceIte] at htok
+        simp only [↓reduceIte]
+        exact ih Bool.false (fshr hhs_b) hnc_in shr htok
   | adt _ =>
-    dsimp only [ProjResShr]; simp only [adtShrBackIdxs_isEmpty_of_not_containsAnyRegion hnc, ↓reduceIte]
-    iintro _; ipureintro; trivial
-  | @ref ρ ρ' τ_a τ_b _ =>
+    rw [ProjResShrCore_adt]
+    simp only [adtShrBackIdxs_isEmpty_of_not_containsAnyRegion hnc, Bool.or_true, ↓reduceIte]
+    exact .rfl
+  | @ref ρ ρ' τ_a τ_b heq_in _ =>
     have hR : R.contains ρ = Bool.false := by
       cases hRc : R.contains ρ with
       | false => rfl
@@ -529,26 +630,81 @@ theorem ProjResShr_of_not_containsAnyRegion_shr {γt : LLBC.ThreadId}
           refine ⟨ρ, List.contains_iff_mem.mp hRc, ?_⟩
           simp [LLBCSharp.Ty.containsRegion]
         rw [hc] at hnc; cases hnc
-    dsimp only [ProjResShr]; simp only [hR, Bool.false_eq_true, ↓reduceIte]
-    iintro _; ipureintro; trivial
-  | @pair a₀ a₁ b₀ b₁ _ _ ih₀ ih₁ =>
+    have hnc_in : τ_a.containsAnyRegion R = Bool.false := by
+      simp only [LLBCSharp.Ty.containsAnyRegion, List.any_eq_false, Bool.not_eq_true] at hnc ⊢
+      intro r hr
+      have h1 := hnc r hr
+      simp only [LLBCSharp.Ty.containsRegion, Bool.or_eq_false_iff] at h1
+      exact h1.2
+    cases hm with
+    | @ref _ _ ℓ _ _ =>
+      rw [ProjResShrCore_ref]
+      cases hhs : τ_a.hasRef
+      · simp only [Bool.false_eq_true, ↓reduceIte, hR]; exact .rfl
+      · have hhs_b : τ_b.hasRef = Bool.true :=
+          (LLBCSharp.Ty.hasRef_eq_of_eqUpToRegions heq_in).symm ▸ hhs
+        cases shr with
+        | nil => simp [symShrLeaves] at htok
+        | cons x rest =>
+          rcases x with ⟨ℓ_pl, q, u_pl⟩
+          simp only [symShrLeaves, SymShrTokMatch_cons_cons] at htok
+          rcases htok with ⟨_, hm_u, _, htail⟩
+          simp only [hhs_b, ↓reduceIte] at htail
+          cases hsp : splitShrFor τ_b u_pl rest with
+          | none => rw [hsp] at htail; cases htail
+          | some p =>
+            rcases p with ⟨shr_sub, shr_after⟩
+            rw [hsp] at htail
+            dsimp only at htail
+            rcases htail with ⟨htok_sub, hafter⟩
+            rw [SymShrTokMatch.nil_iff] at hafter
+            subst hafter
+            have happ := (splitShrListFor_eq_some_append _ hsp).1
+            rw [List.append_nil] at happ
+            subst happ
+            simp only [↓reduceIte, hR, Bool.false_eq_true]
+            iintro _; isplitl []
+            · ipureintro; trivial
+            · exact ProjResShrCore_of_not_containsAnyRegion_shr Bool.false hm_u heq_in hnc_in shr_sub htok_sub
+  | @pair a₀ a₁ b₀ b₁ heq₀ heq₁ ih₀ ih₁ =>
     cases hm with | @pair _ _ v₀ v₁ hv₀ hv₁ hm₀ hm₁ =>
     have hnc01 : a₀.containsAnyRegion R = Bool.false ∧ a₁.containsAnyRegion R = Bool.false := by
       simp only [LLBCSharp.Ty.containsAnyRegion, List.any_eq_false, Bool.not_eq_true] at hnc ⊢
       constructor <;> intro ρ hρ <;> have h1 := hnc ρ hρ <;>
         simp [LLBCSharp.Ty.containsRegion] at h1 <;> simp [h1]
-    dsimp only [ProjResShr]
+    simp only [symShrLeaves] at htok
+    obtain ⟨shr₀, shr₁, rfl, htok₀, htok₁⟩ := symShrTokMatch_append_iff.mp htok
+    have hsp₀ := SymShrTokMatch_splitShrFor_eq_some hm₀ htok₀
+    dsimp only [splitShrFor] at hsp₀
+    rw [ProjResShrCore_pair]
+    dsimp only [splitShrFor]
+    rw [splitShrListFor_eq_of_eqUpToRegions _ heq₀ v₀ (shr₀ ++ shr₁),
+      splitShrListFor_append_right _ hsp₀]
+    dsimp only
     iintro _; isplitl []
-    · exact (ih₀ hm₀ hnc01.1 _).trans .rfl
-    · exact (ih₁ hm₁ hnc01.2 _).trans .rfl
+    · exact (ih₀ allowAdt hm₀ hnc01.1 shr₀ htok₀).trans .rfl
+    · exact (ih₁ allowAdt hm₁ hnc01.2 shr₁ htok₁).trans .rfl
   | @sum a₀ a₁ b₀ b₁ _ _ ih₀ ih₁ =>
     have hnc01 : a₀.containsAnyRegion R = Bool.false ∧ a₁.containsAnyRegion R = Bool.false := by
       simp only [LLBCSharp.Ty.containsAnyRegion, List.any_eq_false, Bool.not_eq_true] at hnc ⊢
       constructor <;> intro ρ hρ <;> have h1 := hnc ρ hρ <;>
         simp [LLBCSharp.Ty.containsRegion] at h1 <;> simp [h1]
     cases hm with
-    | left hm₀ _ => dsimp only [ProjResShr]; exact ih₀ hm₀ hnc01.1 shr
-    | right hm₁ _ => dsimp only [ProjResShr]; exact ih₁ hm₁ hnc01.2 shr
+    | left hm₀ _ =>
+      rw [ProjResShrCore_sum_left]
+      exact ih₀ allowAdt hm₀ hnc01.1 shr htok
+    | right hm₁ _ =>
+      rw [ProjResShrCore_sum_right]
+      exact ih₁ allowAdt hm₁ hnc01.2 shr htok
+
+omit Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
+theorem ProjResShr_of_not_containsAnyRegion_own {γt : LLBC.ThreadId}
+    {R : List LLBCSharp.RegionVar} {τ τ' : LLBCSharp.Ty} {v : LLBC.Val} {hv : DataVal}
+    (hm : SymTyMatchesOwn τ v hv) (heq : LLBCSharp.EqUpToRegions τ' τ)
+    (hnc : τ'.containsAnyRegion R = Bool.false) (shr : ShrList)
+    (htok : SymShrTokMatch shr (symShrLeaves τ v hv)) :
+    (emp : IProp GF) ⊢ ProjResShr γt R shr τ' v :=
+  ProjResShrCore_of_not_containsAnyRegion_own Bool.true hm heq hnc shr htok
 
 omit hlc GF [LLBC.Iris.LLBCGS hlc GF] Eff [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
 private theorem combineAdtBackTys_none_of_not_hasMutBorrowsIn (s s' : LLBC.AdtSpec)

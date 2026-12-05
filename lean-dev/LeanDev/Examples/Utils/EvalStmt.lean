@@ -378,7 +378,8 @@ def wellTypedArg? (Ω : State) (regions : List RegionVar) :
       match Ω.lookup h_loan with
       | some (.loanShr ℓ' (.symB _ τ_sv)) =>
         ℓ' == ℓ && decide (ρ ∈ regions) && τ.hasBorrows && τ.flatMut &&
-        decide (EqUpToRegions τ_b τ) && decide (EqUpToRegions τ_sv τ) && τ.noRawPtrRegions
+        decide (EqUpToRegions τ_b τ) && decide (EqUpToRegions τ_sv τ) && τ.noRawPtrRegions &&
+        !τ.hasTopRef
       | some (.loanShr ℓ' v_shr) =>
         ℓ' == ℓ && τ_b == τ && decide (ρ ∈ regions) && !τ.hasBorrows && v_shr.isPlainVal &&
         decide (v_shr.sizeof = τ.sizeof) && decide (v_shr.ty = τ)
@@ -442,9 +443,9 @@ theorem wellTypedArg_of_wellTypedArg? {Ω : State} {regions : List RegionVar}
       rename_i h_loan hfind
       split at h <;> try contradiction
       · rename_i ℓ' σ τ_sv hlook
-        simp only [Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-        rcases h with ⟨⟨⟨⟨⟨⟨rfl, hmem⟩, hbor⟩, hflat⟩, heqb⟩, heqsv⟩, hnoRawPtr⟩
-        exact .sharedOpaque hmem hbor hflat hlook heqb heqsv hnoRawPtr
+        simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
+        rcases h with ⟨⟨⟨⟨⟨⟨⟨rfl, hmem⟩, hbor⟩, hflat⟩, heqb⟩, heqsv⟩, hnoRawPtr⟩, hnoTopRef⟩
+        exact .sharedOpaque hmem hbor hflat hlook heqb heqsv hnoRawPtr hnoTopRef
       · rename_i ℓ' v_shr hlook
         simp only [Bool.and_eq_true, Bool.not_eq_true', decide_eq_true_eq, beq_iff_eq] at h
         rcases h with ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hmem⟩, hnoBor⟩, hplain⟩, hsz⟩, hty⟩

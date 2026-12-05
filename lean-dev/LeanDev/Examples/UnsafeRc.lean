@@ -2210,8 +2210,11 @@ theorem rcDeref_externFnBodySound {hlc : HasLC} {st : Stuckness}
         isplitl []
         · ipureintro
           refine ⟨rfl, rfl, rfl, rfl, .shr hnb, rfl, ?_⟩
-          refine List.Forall₂.cons ⟨rfl, rfl, ?_, hshr_sym.sizeof_eq⟩ .nil
-          simp only [hnb, Bool.false_eq_true, ↓reduceIte]; exact hshr_sym
+          dsimp only [llbcShrLeaves]
+          rw [ShrTokMatch_cons_cons]
+          refine ⟨rfl, rfl, ?_, hshr_sym.sizeof_eq, ?_⟩
+          · simp only [hnb, Bool.false_eq_true, ↓reduceIte]; exact hshr_sym
+          · simp [LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb]
         isplitl []
         · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
           isplitl []

@@ -241,49 +241,168 @@ theorem shrListSnapEqNested_of_encodeShrListNested_eq :
     injection hu with hsnap hu'
     exact .cons ⟨Int.ofNat.inj hℓ'', hu', hsnap⟩ (shrListSnapEqNested_of_encodeShrListNested_eq htl)
 
-theorem ProjResShr_congr_shrListSnapEqNested {hlc : HasLC} {GF : BundledGFunctors}
+private abbrev ShrSnapPairNested :=
+  { p : (LLBC.Loan × PosFrac × LLBC.Val) × (LLBC.Loan × PosFrac × LLBC.Val) //
+    p.1.1 = p.2.1 ∧ p.1.2.2 = p.2.2.2 ∧
+      nfracSnapshotNested p.1.2.1.val p.1.2.2 = nfracSnapshotNested p.2.2.1.val p.2.2.2 }
+
+private def zipShrSnapEqNested : ∀ (xs ys : ShrList), ShrListSnapEqNested xs ys → List ShrSnapPairNested
+  | [], [], _ => []
+  | _ :: xs, _ :: ys, h =>
+    have hh := List.forall₂_cons.mp h
+    ⟨(_, _), hh.1⟩ :: zipShrSnapEqNested xs ys hh.2
+  | [], _ :: _, h | _ :: _, [], h => False.elim (by cases h)
+
+private theorem zipShrSnapEqNested_map_fst : ∀ {xs ys : ShrList} (h : ShrListSnapEqNested xs ys),
+    (zipShrSnapEqNested xs ys h).map (fun a => a.1.1) = xs
+  | [], [], _ => rfl
+  | _ :: xs, _ :: ys, h =>
+    congrArg (_ :: ·) (zipShrSnapEqNested_map_fst (List.forall₂_cons.mp h).2)
+  | [], _ :: _, h | _ :: _, [], h => False.elim (by cases h)
+
+private theorem zipShrSnapEqNested_map_snd : ∀ {xs ys : ShrList} (h : ShrListSnapEqNested xs ys),
+    (zipShrSnapEqNested xs ys h).map (fun a => a.1.2) = ys
+  | [], [], _ => rfl
+  | _ :: xs, _ :: ys, h =>
+    congrArg (_ :: ·) (zipShrSnapEqNested_map_snd (List.forall₂_cons.mp h).2)
+  | [], _ :: _, h | _ :: _, [], h => False.elim (by cases h)
+
+private theorem shrListSnapEqNested_of_map : ∀ (zs : List ShrSnapPairNested),
+    ShrListSnapEqNested (zs.map (fun a => a.1.1)) (zs.map (fun a => a.1.2))
+  | [] => .nil
+  | z :: zs => .cons z.2 (shrListSnapEqNested_of_map zs)
+
+private theorem splitShrFor_congr_shrListSnapEqNested {shr₁ shr₂ : ShrList}
+    (h : ShrListSnapEqNested shr₁ shr₂) (τ : LLBCSharp.Ty) (v : LLBC.Val) :
+    match splitShrFor τ v shr₁, splitShrFor τ v shr₂ with
+    | none, none => True
+    | some (s₁, r₁), some (s₂, r₂) => ShrListSnapEqNested s₁ s₂ ∧ ShrListSnapEqNested r₁ r₂
+    | _, _ => False := by
+  let ps := zipShrSnapEqNested shr₁ shr₂ h
+  have hf : ps.map (fun a => a.1.1) = shr₁ := zipShrSnapEqNested_map_fst h
+  have hs : ps.map (fun a => a.1.2) = shr₂ := zipShrSnapEqNested_map_snd h
+  rw [← hf, ← hs]
+  dsimp only [splitShrFor]
+  rw [splitShrListFor_map (fun a => a.1.1.2.2) (fun x => x.2.2) (fun a => a.1.1) (fun _ => rfl) τ v ps,
+      splitShrListFor_map (fun a => a.1.1.2.2) (fun x => x.2.2) (fun a => a.1.2) (fun a => a.2.2.1.symm) τ v ps]
+  cases splitShrListFor (fun a => a.1.1.2.2) τ v ps with
+  | none => trivial
+  | some p => exact ⟨shrListSnapEqNested_of_map p.1, shrListSnapEqNested_of_map p.2⟩
+
+theorem ProjResShrCore_congr_shrListSnapEqNested {hlc : HasLC} {GF : BundledGFunctors}
     [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar} :
-    ∀ {τ : LLBCSharp.Ty} {shr₁ shr₂ : ShrList} {v : LLBC.Val},
+    ∀ {allowAdt : Bool} {τ : LLBCSharp.Ty} {shr₁ shr₂ : ShrList} {v : LLBC.Val},
       ShrListSnapEqNested shr₁ shr₂ →
-      ProjResShr (GF := GF) γt R shr₁ τ v = ProjResShr γt R shr₂ τ v
-  | .ref _ _, shr₁, shr₂, v, h => by
-    dsimp only [ProjResShr]
-    split
-    · cases h with
-      | nil => cases v <;> rfl
-      | @cons x y xs ys hhd htl =>
-        rcases x with ⟨ℓ₁, q₁, u₁⟩; rcases y with ⟨ℓ₂, q₂, u₂⟩
-        rcases hhd with ⟨h1, h2, hsnap⟩; dsimp only at h1 h2 hsnap; subst h1 h2
-        cases htl with
-        | nil =>
+      ProjResShrCore (GF := GF) allowAdt γt R shr₁ τ v = ProjResShrCore allowAdt γt R shr₂ τ v
+  | allowAdt, τ, shr₁, shr₂, v, h => by
+    match τ, v with
+    | .ref ρ τ', v =>
+      simp only [ProjResShrCore_ref]
+      split
+      · cases h with
+        | nil => cases v <;> rfl
+        | @cons x y xs ys hhd htl =>
+          rcases x with ⟨ℓ₁, q₁, u₁⟩
+          rcases y with ⟨ℓ₂, q₂, u₂⟩
+          rcases hhd with ⟨h1, h2, hsnap⟩
+          dsimp only at h1 h2 hsnap
+          subst h1 h2
           cases v with
           | borrowShr ℓ' =>
             dsimp only [symRawShrTok, shrLoanTokFrac, PosFrac.toShrFrac]
             simp only [shrValCellsN_eq_of_nfracSnapshotNested_eq hsnap]
+            rw [ProjResShrCore_congr_shrListSnapEqNested (allowAdt := Bool.false) htl]
           | _ => rfl
-        | cons _ _ => rfl
-    · rfl
-  | .pair τ₀ τ₁, shr₁, shr₂, .pair v₀ v₁, h => by
-    dsimp only [ProjResShr]
-    rw [ProjResShr_congr_shrListSnapEqNested (h.take _), ProjResShr_congr_shrListSnapEqNested (h.drop _)]
-  | .pair _ _, _, _, .lit _, _ | .pair _ _, _, _, .rawPtr _ _, _ | .pair _ _, _, _, .bot _, _
-  | .pair _ _, _, _, .left _ _, _ | .pair _ _, _, _, .right _ _, _ | .pair _ _, _, _, .ptr _, _
-  | .pair _ _, _, _, .borrowShr _, _ | .pair _ _, _, _, .borrowRes _, _ | .pair _ _, _, _, .loanMut _ _, _
-  | .pair _ _, _, _, .loanShr _ _, _ | .pair _ _, _, _, .borrowMut _ _, _ | .pair _ _, _, _, .loc _ _, _
-  | .pair _ _, _, _, .unsafeCell _ _ _, _ | .pair _ _, _, _, .adt _ _ _ _, _
-  | .pair _ _, _, _, .unsafeCellShr _ _ _, _ | .pair _ _, _, _, .adtShr _ _ _, _ => rfl
-  | .sum τ₀ _, shr₁, shr₂, .left v₀ _, h => by
-    dsimp only [ProjResShr]; exact ProjResShr_congr_shrListSnapEqNested (τ := τ₀) h
-  | .sum _ τ₁, shr₁, shr₂, .right v₁ _, h => by
-    dsimp only [ProjResShr]; exact ProjResShr_congr_shrListSnapEqNested (τ := τ₁) h
-  | .sum _ _, _, _, .lit _, _ | .sum _ _, _, _, .rawPtr _ _, _ | .sum _ _, _, _, .bot _, _
-  | .sum _ _, _, _, .pair _ _, _ | .sum _ _, _, _, .ptr _, _
-  | .sum _ _, _, _, .borrowShr _, _ | .sum _ _, _, _, .borrowRes _, _ | .sum _ _, _, _, .loanMut _ _, _
-  | .sum _ _, _, _, .loanShr _ _, _ | .sum _ _, _, _, .borrowMut _ _, _ | .sum _ _, _, _, .loc _ _, _
-  | .sum _ _, _, _, .unsafeCell _ _ _, _ | .sum _ _, _, _, .adt _ _ _ _, _
-  | .sum _ _, _, _, .unsafeCellShr _ _ _, _ | .sum _ _, _, _, .adtShr _ _ _, _ => rfl
-  | .adt _, _, _, _, _ | .bool, _, _, _, _ | .int, _, _, _, _ | .unit, _, _, _, _
-  | .rawPtr _, _, _, _, _ | .unsafeCell _, _, _, _, _ | .refMut _ _, _, _, _, _ => rfl
+      · cases h with
+        | nil => cases v <;> simp
+        | @cons x y xs ys hhd htl =>
+          rcases x with ⟨ℓ₁, q₁, u₁⟩
+          rcases y with ⟨ℓ₂, q₂, u₂⟩
+          rcases hhd with ⟨h1, h2, hsnap⟩
+          dsimp only at h1 h2 hsnap
+          subst h1 h2
+          cases htl with
+          | nil =>
+            cases v with
+            | borrowShr ℓ' =>
+              dsimp only [symRawShrTok, shrLoanTokFrac, PosFrac.toShrFrac]
+              simp only [shrValCellsN_eq_of_nfracSnapshotNested_eq hsnap]
+            | _ => simp
+          | cons _ _ => simp
+    | .pair τ₀ τ₁, .pair v₀ v₁ =>
+      simp only [ProjResShrCore_pair]
+      have hsp := splitShrFor_congr_shrListSnapEqNested h τ₀ v₀
+      cases h1 : splitShrFor τ₀ v₀ shr₁ with
+      | none =>
+        cases h2 : splitShrFor τ₀ v₀ shr₂ with
+        | none => rfl
+        | some _ => simp [h1, h2] at hsp
+      | some p₁ =>
+        cases h2 : splitShrFor τ₀ v₀ shr₂ with
+        | none => simp [h1, h2] at hsp
+        | some p₂ =>
+          simp only [h1, h2] at hsp
+          rcases p₁ with ⟨s₁, r₁⟩
+          rcases p₂ with ⟨s₂, r₂⟩
+          dsimp only at h1 hsp ⊢
+          have hlen₁ := splitShrListFor_eq_some_append (fun x : LLBC.Loan × PosFrac × LLBC.Val => x.2.2) h1
+          have hl₁ : s₁.length ≤ shr₁.length := by rw [← hlen₁.1]; simp
+          have hl₂ : r₁.length ≤ shr₁.length := hlen₁.2
+          have hih₁ : ProjResShrCore (GF := GF) allowAdt γt R s₁ τ₀ v₀ =
+              ProjResShrCore allowAdt γt R s₂ τ₀ v₀ := by
+            rcases Nat.lt_or_eq_of_le hl₁ with hlt₁ | heq₁
+            · exact ProjResShrCore_congr_shrListSnapEqNested hsp.1
+            · exact ProjResShrCore_congr_shrListSnapEqNested hsp.1
+          have hih₂ : ProjResShrCore (GF := GF) allowAdt γt R r₁ τ₁ v₁ =
+              ProjResShrCore allowAdt γt R r₂ τ₁ v₁ := by
+            rcases Nat.lt_or_eq_of_le hl₂ with hlt₂ | heq₂
+            · exact ProjResShrCore_congr_shrListSnapEqNested hsp.2
+            · exact ProjResShrCore_congr_shrListSnapEqNested hsp.2
+          rw [hih₁, hih₂]
+    | .pair _ _, .lit _ | .pair _ _, .rawPtr _ _ | .pair _ _, .bot _
+    | .pair _ _, .left _ _ | .pair _ _, .right _ _ | .pair _ _, .ptr _
+    | .pair _ _, .borrowShr _ | .pair _ _, .borrowRes _ | .pair _ _, .loanMut _ _
+    | .pair _ _, .loanShr _ _ | .pair _ _, .borrowMut _ _ | .pair _ _, .loc _ _
+    | .pair _ _, .unsafeCell _ _ _ | .pair _ _, .adt _ _ _ _
+    | .pair _ _, .unsafeCellShr _ _ _ | .pair _ _, .adtShr _ _ _ =>
+      rw [ProjResShrCore, ProjResShrCore] <;> (intros; contradiction)
+    | .sum τ₀ _, .left v₀ _ =>
+      simp only [ProjResShrCore_sum_left]
+      exact ProjResShrCore_congr_shrListSnapEqNested h
+    | .sum _ τ₁, .right v₁ _ =>
+      simp only [ProjResShrCore_sum_right]
+      exact ProjResShrCore_congr_shrListSnapEqNested h
+    | .sum _ _, .lit _ | .sum _ _, .rawPtr _ _ | .sum _ _, .bot _
+    | .sum _ _, .pair _ _ | .sum _ _, .ptr _
+    | .sum _ _, .borrowShr _ | .sum _ _, .borrowRes _ | .sum _ _, .loanMut _ _
+    | .sum _ _, .loanShr _ _ | .sum _ _, .borrowMut _ _ | .sum _ _, .loc _ _
+    | .sum _ _, .unsafeCell _ _ _ | .sum _ _, .adt _ _ _ _
+    | .sum _ _, .unsafeCellShr _ _ _ | .sum _ _, .adtShr _ _ _ =>
+      rw [ProjResShrCore, ProjResShrCore] <;> (intros; contradiction)
+    | .refMut ρ τ_in, v =>
+      simp only [ProjResShrCore_refMut]
+      split
+      · cases v with
+        | borrowMut _ v_in => exact ProjResShrCore_congr_shrListSnapEqNested (allowAdt := Bool.false) h
+        | _ => rfl
+      · rfl
+    | .adt _, _ => simp only [ProjResShrCore_adt]
+    | .bool, _ | .int, _ | .unit, _ | .rawPtr _, _ | .unsafeCell _, _ =>
+      simp
+termination_by _ τ shr₁ _ _ _ => (shr₁.length, sizeOf τ)
+decreasing_by
+  all_goals simp_wf
+  all_goals first
+    | exact Prod.Lex.left _ _ (by omega)
+    | exact Prod.Lex.right _ (by simp [sizeOf]; omega)
+    | (simp only [*]; exact Prod.Lex.right _ (by simp [sizeOf]; omega))
+
+theorem ProjResShr_congr_shrListSnapEqNested {hlc : HasLC} {GF : BundledGFunctors}
+    [LLBC.Iris.LLBCGS hlc GF] {γt : LLBC.ThreadId} {R : List LLBCSharp.RegionVar}
+    {τ : LLBCSharp.Ty} {shr₁ shr₂ : ShrList} {v : LLBC.Val}
+    (h : ShrListSnapEqNested shr₁ shr₂) :
+    ProjResShr (GF := GF) γt R shr₁ τ v = ProjResShr γt R shr₂ τ v :=
+  ProjResShrCore_congr_shrListSnapEqNested (allowAdt := Bool.true) h
 
 /-- Allocate one empty `GhostMap` (`RtLoc ↦ LLBC.Val`) per distinct key in `keys`, returning a total
     lookup map `γOf : Loan → GName` and the `[∗list]` of initial `ghost_map_auth` tokens. -/
@@ -826,9 +945,12 @@ theorem tyMatchesLLBC_dataValHasTy_ns {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVa
   | mutProj _ _ hs => exact hs.valHasType
   | @shr ρ τ₀ ℓ hv₀ hnb =>
     dsimp only [llbcShrLeaves] at hsm
-    cases hsm with
-    | cons hx _ =>
-      have hxt := hx.2.2.1
+    cases xs with
+    | nil => simp at hsm
+    | cons x xs_rest =>
+      rcases x with ⟨r_x, ℓ_pl, q, u_pl⟩
+      rw [ShrTokMatch_cons_cons] at hsm
+      have hxt := hsm.2.2.1
       simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hxt
       exact hxt.valHasType
   | shrProj _ _ hty => exact hty
@@ -1290,7 +1412,7 @@ theorem initSym_ownStateNested_from_abs {hlc : HasLC} {GF : BundledGFunctors}
     · intro ℓ v_shr hfv
       rw [hΩp_fsl] at hfv
       obtain ⟨e, he, rfl, rfl⟩ := habs_fsl_inv ℓ v_shr hfv
-      obtain ⟨_, _, hsize, hsym_m, hmatch⟩ := hshr_match e he
+      obtain ⟨hflat_e, _, hsize, hsym_m, hmatch⟩ := hshr_match e he
       obtain ⟨s, hs, hp⟩ := List.mem_map.mp hsym_m
       injection hp with h1 h2; injection h2 with _ h3
       have hρ_s : ρ₀.vars.lookup? (.sym e.σ) = some e.hv := h1.symm ▸ h3.symm ▸ hsym_ρ s hs
@@ -1303,7 +1425,7 @@ theorem initSym_ownStateNested_from_abs {hlc : HasLC} {GF : BundledGFunctors}
         refine ⟨e.u_pl, e.hv, (hmap_s e he).2.2.2.1, hsym_s.hasNoLoanShr, ?_⟩
         rw [Val.mkSym, hbor]
         refine ⟨[], hρ_s, by rw [← hb_σ, hS_param b hb_m, hb_real], hsym_s, ?_, hsize⟩
-        rw [symShrLeaves_eq_nil_of_hasTopRef_false hnotop]; exact .nil
+        rw [symShrLeaves_eq_nil_of_hasTopRef_false_of_flatMut hnotop hflat_e]; simp
     · intro ℓ u_pl hv_s hqt hS
       rw [shrExtFullFold_apply_ns hshrs_ext_nd] at hqt
       have hfe_none : shrs.find? (fun x => x.ℓ_ext == ℓ) = none := by

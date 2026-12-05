@@ -3502,11 +3502,12 @@ theorem refcell3BorrowMut_externFnBodySound {hlc : HasLC} {st : Stuckness}
         irevert Hconc
         unfold LLBCSharp.IrisWP.concreteProjShr
         unfold LLBCSharp.IrisWP.ProjResShr
+        rw [LLBCSharp.IrisWP.ProjResShrCore_adt]
         have hadt_idxs : LLBCSharp.IrisWP.adtShrBackIdxs [0] (refMutSpec 0 τ) = [0] := by
           dsimp only [LLBCSharp.IrisWP.adtShrBackIdxs, refMutSpec]; rfl
         rw [hadt_idxs]
         dsimp only [List.isEmpty, v_ret_llbc]
-        simp only [Bool.false_eq_true, ↓reduceIte]
+        simp only [Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
         iintro ⟨⟨%_, Hadt_proj⟩, _⟩
         irevert Hadt_proj
         unfold LLBCSharp.IrisWP.adtProjListShr
@@ -4021,9 +4022,8 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
         LLBCSharp.Ty.hasBorrows, LLBC.AdtSpec.hasBorrows, LLBC.TyList.hasBorrows,
         LLBCSharp.Ty.flatMut, LLBC.AdtSpec.flatMut, hnb_llbc,
         Bool.not_false, ↓reduceIte] at hshr
-      cases h_sa : i.shrArgs with
-      | nil => rfl
-      | cons _ _ => rw [h_sa] at hshr; cases hshr
+      simp only [ite_self] at hshr
+      exact LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hshr
     unfold LLBCSharp.IrisWP.funSpecPostNested
     rw [hi_fd]
     dsimp only
@@ -4217,8 +4217,8 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
                   isplitl []; · dsimp only [resBor]; ipureintro; exact ⟨rfl, rfl, rfl⟩
                   ipureintro
                   refine ⟨hsym_out, ?_⟩
-                  dsimp only [LLBCSharp.IrisWP.symShrLeaves, LLBCSharp.IrisWP.SymShrTokMatch, refMutSpec]
-                  exact .nil
+                  dsimp only [LLBCSharp.IrisWP.symShrLeaves, refMutSpec]
+                  exact LLBCSharp.IrisWP.SymShrTokMatch.nil_iff.mpr rfl
               · unfold LLBCSharp.IrisWP.concreteAbsMutOutputsNested; ipureintro; trivial
             isplitl []; · unfold LLBCSharp.IrisWP.concreteProjMut
                           simp only [List.take, List.drop]; ipureintro; trivial
@@ -4313,9 +4313,11 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             iintro ⟨⟨%v_new, %shr_new, ⟨%_, %hv_new_eq, %hshr_new_eq⟩, Hproj_res⟩, _⟩
             subst hv_new_eq hshr_new_eq
             irevert Hproj_res
-            dsimp only [LLBCSharp.IrisWP.ProjResShr, LLBCSharp.IrisWP.adtProjListShr]
+            dsimp only [LLBCSharp.IrisWP.ProjResShr]
+            rw [LLBCSharp.IrisWP.ProjResShrCore_adt]
+            dsimp only [LLBCSharp.IrisWP.adtProjListShr]
             erw [show LLBCSharp.IrisWP.adtShrBackIdxs [0] (refMutSpec 0 τ) = [0] from rfl]
-            simp only [List.isEmpty, Bool.false_eq_true, ↓reduceIte]
+            simp only [List.isEmpty, Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
             iintro ⟨%_, Hadt_proj⟩
             ihave Hproj_atom :
                 (LLBC.Iris.evalAdtSpecSem (LLBC.Iris.LLBCGS.adtEnv (GF := GF)) (refMutSpec ρ' τ)).adtProj 0 γt
@@ -4409,9 +4411,12 @@ theorem refmutDerefMut_externFnBodySoundNested {hlc : HasLC} {st : Stuckness}
             isplitl []; · unfold LLBCSharp.IrisWP.rawShrTokBag; ipureintro; trivial
             · dsimp only [LLBCSharp.IrisWP.concreteProjShr]
               isplitr []
-              · dsimp only [LLBCSharp.IrisWP.ProjResShr, LLBCSharp.IrisWP.adtProjListShr]
+              · dsimp only [LLBCSharp.IrisWP.ProjResShr]
+                rw [LLBCSharp.IrisWP.ProjResShrCore_adt]
+                dsimp only [LLBCSharp.IrisWP.adtProjListShr]
                 erw [show LLBCSharp.IrisWP.adtShrBackIdxs [0] (refMutSpec 0 τ) = [0] from rfl]
-                simp only [List.isEmpty, refMutSpec, Bool.false_eq_true, ↓reduceIte]
+                simp only [List.isEmpty, refMutSpec, Bool.not_true, Bool.false_or,
+                  Bool.false_eq_true, ↓reduceIte]
                 isplitl []
                 · ipureintro
                   exact .mk (by rfl) (.cons (.refl τ) .nil)
@@ -4619,10 +4624,7 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
     obtain ⟨ρ', ownAux_rm, vs_rm', hv_rm_eq, _⟩ := tyMatches_adt_refMut_inv ht_nr htm₀
     subst hv_rm_eq
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-    have hshr_nil : i.shrArgs = [] := by
-      generalize hsa : i.shrArgs = sa at hshr ⊢
-      cases hshr
-      rfl
+    have hshr_nil : i.shrArgs = [] := LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hshr
     let v_rm_in : LLBC.Val :=
       .adt (refMutSpec ρ' τ) (.prod (.nat x.1) (.nat x.2)) ownAux_rm vs_rm'
     letI := (LLBC.Iris.evalTySem (GF := GF) lp.adtEnv τ).timeless_own
@@ -4825,9 +4827,10 @@ theorem refmutDrop_externFnBodySound {hlc : HasLC} {st : Stuckness}
         iintro ⟨#Hreg0, Hof0, Hov0, Horc0⟩
         unfold LLBCSharp.IrisWP.concreteProjShr
         unfold LLBCSharp.IrisWP.ProjResShr
+        rw [LLBCSharp.IrisWP.ProjResShrCore_adt]
         rw [hadt_idxs]
         dsimp only [List.isEmpty, v_rm_in]
-        simp only [Bool.false_eq_true, ↓reduceIte]
+        simp only [Bool.not_true, Bool.false_or, Bool.false_eq_true, ↓reduceIte]
         isplitl [Hof0 Hov0 Horc0]
         · isplitl []; · ipureintro; exact ⟨rfl, .cons (LLBC.Ty.EqUpToRegions.refl _) .nil⟩
           unfold LLBCSharp.IrisWP.adtProjListShr

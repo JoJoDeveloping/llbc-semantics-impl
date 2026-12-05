@@ -773,7 +773,7 @@ theorem concreteProjShr_emp_of_hasShrBorrows_false {hlc : HasLC} {GF : BundledGF
   | adt s =>
     dsimp only [adtShrSlotsAt]
     by_cases hc : (s.hasBorrows && s.containsRegion r) = Bool.true
-    · simp only [hc, ↓reduceIte, concreteProjShr, ProjResShr]
+    · simp only [hc, ↓reduceIte, concreteProjShr, ProjResShr_adt]
       have hem : (adtShrBackIdxs [r] s).isEmpty = Bool.true := by
         rw [List.isEmpty_iff]; exact adtShrBackIdxs_eq_nil_of_hasShrBorrows_false h
       simp only [hem, ↓reduceIte]
@@ -851,14 +851,8 @@ theorem list_find?_unique_key {α β : Type} [BEq β] [LawfulBEq β]
 theorem SymShrTokMatch.split_append {shr : ShrList}
     {l₀ l₁ : List (LLBC.Loan × Ty × DataVal)}
     (h : SymShrTokMatch shr (l₀ ++ l₁)) :
-    ∃ s₀ s₁, shr = s₀ ++ s₁ ∧ SymShrTokMatch s₀ l₀ ∧ SymShrTokMatch s₁ l₁ := by
-  induction l₀ generalizing shr with
-  | nil => exact ⟨[], shr, rfl, .nil, h⟩
-  | cons a l₀ ih =>
-    cases h with
-    | @cons x _ shr' _ hx hrest =>
-      obtain ⟨s₀, s₁, rfl, h₀, h₁⟩ := ih hrest
-      exact ⟨x :: s₀, s₁, rfl, .cons hx h₀, h₁⟩
+    ∃ s₀ s₁, shr = s₀ ++ s₁ ∧ SymShrTokMatch s₀ l₀ ∧ SymShrTokMatch s₁ l₁ :=
+  symShrTokMatch_append_iff.mp h
 
 theorem llbcLoansAt_eq_nil_of_isSymProjHead {r : RegionVar} {τ : Ty} (v : LLBC.Val)
     (h : τ.isSymProjHead = Bool.true) : llbcLoansAt r τ v = [] := by
@@ -921,41 +915,201 @@ theorem concreteProjMut_ent_absProjMutInputs_append {hlc : HasLC} {GF : BundledG
   · rw [htl_drop]
     iapply h1 _ (by rw [List.length_drop, hlen_all, List.length_append]; omega) $$ H₁
 
+private theorem hasRef_eq_false_of_hasTopRef_false_of_flatMut : ∀ {t : Ty},
+    t.hasTopRef = Bool.false → t.flatMut = Bool.true → t.hasRef = Bool.false
+  | .bool, _, _ | .int, _, _ | .unit, _, _ | .rawPtr _, _, _
+  | .unsafeCell _, _, _ | .adt _, _, _ => rfl
+  | .ref _ _, htop, _ => by simp [Ty.hasTopRef] at htop
+  | .refMut _ _, _, hflat => by
+    simp only [Ty.flatMut, Bool.not_eq_true'] at hflat
+    simp [Ty.hasRef, Ty.hasRef_eq_false_of_hasBorrows_false hflat]
+  | .pair τ₀ τ₁, htop, hflat => by
+    simp only [Ty.hasTopRef, Bool.or_eq_false_iff] at htop
+    simp only [Ty.flatMut, Bool.and_eq_true] at hflat
+    simp [Ty.hasRef, hasRef_eq_false_of_hasTopRef_false_of_flatMut htop.1 hflat.1,
+      hasRef_eq_false_of_hasTopRef_false_of_flatMut htop.2 hflat.2]
+  | .sum τ₀ τ₁, htop, hflat => by
+    simp only [Ty.hasTopRef, Bool.or_eq_false_iff] at htop
+    simp only [Ty.flatMut, Bool.and_eq_true] at hflat
+    simp [Ty.hasRef, hasRef_eq_false_of_hasTopRef_false_of_flatMut htop.1 hflat.1,
+      hasRef_eq_false_of_hasTopRef_false_of_flatMut htop.2 hflat.2]
+
 theorem symShrLeaves_to_shrTokMatch_refl {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal} {shr : ShrList}
     (hflat : τ.flatMut = Bool.true) (hm : SymTyMatchesOwn τ v_llbc hv)
     (hsm : SymShrTokMatch shr (symShrLeaves τ v_llbc hv)) :
     ∃ xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val),
       ShrTokMatch xs (llbcShrLeaves τ v_llbc hv) ∧
       (xs.map fun x => (x.2.1, x.2.2.1, x.2.2.2)) = shr := by
-  induction hm generalizing shr with
-  | bool _ | int _ | unit | rawPtr _ _ _ | unsafeCell _ _ _ | adt _ _ _ _ | refMut _ _ _ _ _ _ =>
-    dsimp only [symShrLeaves] at hsm; cases hsm
-    exact ⟨[], .nil, rfl⟩
+  suffices hgen : ∀ (n : Nat),
+      (∀ (τ : Ty) (v_llbc : LLBC.Val) (hv : DataVal),
+        SymTyMatchesOwn τ v_llbc hv → ∀ (shr : ShrList),
+        shr.length ≤ n → τ.flatMut = Bool.true →
+        SymShrTokMatch shr (symShrLeaves τ v_llbc hv) →
+        ∃ xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val),
+          ShrTokMatch xs (llbcShrLeaves τ v_llbc hv) ∧
+          (xs.map fun x => (x.2.1, x.2.2.1, x.2.2.2)) = shr) ∧
+      (∀ (τ : Ty) (v_llbc : LLBC.Val) (hv : DataVal),
+        SymTyMatchesShr τ v_llbc hv → ∀ (shr : ShrList),
+        shr.length ≤ n → τ.flatMut = Bool.true →
+        SymShrTokMatch shr (symShrLeaves τ v_llbc hv) →
+        ∃ xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val),
+          ShrTokMatch xs (llbcShrLeaves τ v_llbc hv) ∧
+          (xs.map fun x => (x.2.1, x.2.2.1, x.2.2.2)) = shr) from
+    (hgen shr.length).1 τ v_llbc hv hm shr (Nat.le_refl _) hflat hsm
+  intro n
+  refine Nat.strongRecOn n (fun n ih_n => ?_)
+  have hshr_part : ∀ (τ : Ty) (v_llbc : LLBC.Val) (hv : DataVal),
+      SymTyMatchesShr τ v_llbc hv → ∀ (shr : ShrList),
+      shr.length ≤ n → τ.flatMut = Bool.true →
+      SymShrTokMatch shr (symShrLeaves τ v_llbc hv) →
+      ∃ xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val),
+        ShrTokMatch xs (llbcShrLeaves τ v_llbc hv) ∧
+        (xs.map fun x => (x.2.1, x.2.2.1, x.2.2.2)) = shr := by
+    intro τ v_llbc hv hm
+    induction hm with
+    | bool _ | int _ | unit | rawPtr _ _ _ | unsafeCell _ _ | adt _ _ _ =>
+      intro shr _ _ hsm
+      dsimp only [symShrLeaves, llbcShrLeaves] at hsm ⊢
+      rw [SymShrTokMatch.nil_iff] at hsm; subst hsm
+      exact ⟨[], ShrTokMatch.nil, rfl⟩
+    | refMut _ _ _ _ _ _ _ =>
+      intro shr _ hflat hsm
+      simp only [Ty.flatMut, Bool.not_eq_true'] at hflat
+      have hnr := Ty.hasRef_eq_false_of_hasBorrows_false hflat
+      dsimp only [symShrLeaves, llbcShrLeaves] at hsm ⊢
+      simp only [hnr, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at hsm ⊢
+      subst hsm; exact ⟨[], ShrTokMatch.nil, rfl⟩
+    | @ref ρ τ₀ ℓ hv₀ _ =>
+      intro shr hlen hflat hsm
+      dsimp only [Ty.flatMut] at hflat
+      dsimp only [symShrLeaves, llbcShrLeaves] at hsm ⊢
+      cases shr with
+      | nil => simp at hsm
+      | cons x rest =>
+        rcases x with ⟨ℓ_pl, q, u_pl⟩
+        rw [SymShrTokMatch_cons_cons] at hsm
+        rcases hsm with ⟨rfl, hshr_u, hsz_u, htail⟩
+        have hmatch_pt :
+            (if τ₀.hasBorrows then SymTyMatchesShr τ₀ u_pl hv₀ ∧ τ₀.flatMut = Bool.true
+             else ShrPlainValTy τ₀ u_pl hv₀) := by
+          split
+          · exact ⟨hshr_u, hflat⟩
+          · rename_i hnb; exact hshr_u.to_shrPlainValTy (Bool.eq_false_iff.mpr hnb)
+        cases hhr : τ₀.hasRef
+        · simp only [hhr, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htail
+          subst htail
+          refine ⟨[(ρ, ℓ_pl, q, u_pl)], ?_, rfl⟩
+          rw [ShrTokMatch_cons_cons]
+          exact ⟨rfl, rfl, hmatch_pt, hsz_u, by simp [hhr]⟩
+        · simp only [hhr, ↓reduceIte] at htail
+          cases hsp : splitShrFor τ₀ u_pl rest with
+          | none => rw [hsp] at htail; cases htail
+          | some p =>
+            rcases p with ⟨shr_sub, shr_after⟩
+            rw [hsp] at htail; dsimp only at htail
+            rcases htail with ⟨hsub, hafter⟩
+            rw [SymShrTokMatch.nil_iff] at hafter; subst hafter
+            have happ := (splitShrListFor_eq_some_append _ hsp).1
+            rw [List.append_nil] at happ; subst happ
+            obtain ⟨xs_sub, hxs_sub, hmap_sub⟩ :=
+              (ih_n shr_sub.length (by simp at hlen; omega)).2 τ₀ u_pl hv₀ hshr_u shr_sub
+                (Nat.le_refl _) hflat hsub
+            have hsp_xs : splitCallShrFor τ₀ u_pl xs_sub = some (xs_sub, []) :=
+              ShrTokMatch_splitCallShrFor_eq_some_of_shr hshr_u hxs_sub
+            refine ⟨(ρ, ℓ_pl, q, u_pl) :: xs_sub, ?_, by simp [hmap_sub]⟩
+            rw [ShrTokMatch_cons_cons]
+            refine ⟨rfl, rfl, hmatch_pt, hsz_u, ?_⟩
+            simp only [hhr, ↓reduceIte, hsp_xs]
+            exact ⟨hxs_sub, ShrTokMatch.nil⟩
+    | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ _ _ ih₀ ih₁ =>
+      intro shr hlen hflat hsm
+      simp only [Ty.flatMut, Bool.and_eq_true] at hflat
+      dsimp only [symShrLeaves, llbcShrLeaves] at hsm ⊢
+      obtain ⟨s₀, s₁, rfl, hs₀, hs₁⟩ := SymShrTokMatch.split_append hsm
+      obtain ⟨xs₀, hxs₀, heq₀⟩ := ih₀ s₀ (by simp at hlen; omega) hflat.1 hs₀
+      obtain ⟨xs₁, hxs₁, heq₁⟩ := ih₁ s₁ (by simp at hlen; omega) hflat.2 hs₁
+      exact ⟨xs₀ ++ xs₁, .append hxs₀ hxs₁, by rw [List.map_append, heq₀, heq₁]⟩
+    | left _ _ ih =>
+      intro shr hlen hflat hsm
+      simp only [Ty.flatMut, Bool.and_eq_true] at hflat
+      exact ih shr hlen hflat.1 hsm
+    | right _ _ ih =>
+      intro shr hlen hflat hsm
+      simp only [Ty.flatMut, Bool.and_eq_true] at hflat
+      exact ih shr hlen hflat.2 hsm
+  refine ⟨?_, hshr_part⟩
+  intro τ v_llbc hv hm
+  induction hm with
+  | bool _ | int _ | unit | rawPtr _ _ _ | unsafeCell _ _ _ | adt _ _ _ _ =>
+    intro shr _ _ hsm
+    dsimp only [symShrLeaves, llbcShrLeaves] at hsm ⊢
+    rw [SymShrTokMatch.nil_iff] at hsm; subst hsm
+    exact ⟨[], ShrTokMatch.nil, rfl⟩
+  | refMut _ _ _ _ _ _ _ =>
+    intro shr _ hflat hsm
+    simp only [Ty.flatMut, Bool.not_eq_true'] at hflat
+    have hnr := Ty.hasRef_eq_false_of_hasBorrows_false hflat
+    dsimp only [symShrLeaves, llbcShrLeaves] at hsm ⊢
+    simp only [hnr, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at hsm ⊢
+    subst hsm; exact ⟨[], ShrTokMatch.nil, rfl⟩
   | @ref ρ τ₀ ℓ hv₀ _ =>
-    dsimp only [symShrLeaves] at hsm
-    cases hsm with | @cons x _ _ _ hx hnil =>
-    cases hnil
-    rcases hx with ⟨rfl, hshr_eq, hsz⟩
-    refine ⟨[(ρ, x.1, x.2.1, x.2.2)], .cons ⟨rfl, rfl, ?_, hsz⟩ .nil, rfl⟩
-    dsimp only
-    split
-    · exact ⟨hshr_eq, hflat⟩
-    · rename_i hnb
-      exact hshr_eq.to_shrPlainValTy (Bool.eq_false_iff.mpr hnb)
+    intro shr hlen hflat hsm
+    dsimp only [Ty.flatMut] at hflat
+    dsimp only [symShrLeaves, llbcShrLeaves] at hsm ⊢
+    cases shr with
+    | nil => simp at hsm
+    | cons x rest =>
+      rcases x with ⟨ℓ_pl, q, u_pl⟩
+      rw [SymShrTokMatch_cons_cons] at hsm
+      rcases hsm with ⟨rfl, hshr_u, hsz_u, htail⟩
+      have hmatch_pt :
+          (if τ₀.hasBorrows then SymTyMatchesShr τ₀ u_pl hv₀ ∧ τ₀.flatMut = Bool.true
+           else ShrPlainValTy τ₀ u_pl hv₀) := by
+        split
+        · exact ⟨hshr_u, hflat⟩
+        · rename_i hnb; exact hshr_u.to_shrPlainValTy (Bool.eq_false_iff.mpr hnb)
+      cases hhr : τ₀.hasRef
+      · simp only [hhr, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htail
+        subst htail
+        refine ⟨[(ρ, ℓ_pl, q, u_pl)], ?_, rfl⟩
+        rw [ShrTokMatch_cons_cons]
+        exact ⟨rfl, rfl, hmatch_pt, hsz_u, by simp [hhr]⟩
+      · simp only [hhr, ↓reduceIte] at htail
+        cases hsp : splitShrFor τ₀ u_pl rest with
+        | none => rw [hsp] at htail; cases htail
+        | some p =>
+          rcases p with ⟨shr_sub, shr_after⟩
+          rw [hsp] at htail; dsimp only at htail
+          rcases htail with ⟨hsub, hafter⟩
+          rw [SymShrTokMatch.nil_iff] at hafter; subst hafter
+          have happ := (splitShrListFor_eq_some_append _ hsp).1
+          rw [List.append_nil] at happ; subst happ
+          obtain ⟨xs_sub, hxs_sub, hmap_sub⟩ :=
+            (ih_n shr_sub.length (by simp at hlen; omega)).2 τ₀ u_pl hv₀ hshr_u shr_sub
+              (Nat.le_refl _) hflat hsub
+          have hsp_xs : splitCallShrFor τ₀ u_pl xs_sub = some (xs_sub, []) :=
+            ShrTokMatch_splitCallShrFor_eq_some_of_shr hshr_u hxs_sub
+          refine ⟨(ρ, ℓ_pl, q, u_pl) :: xs_sub, ?_, by simp [hmap_sub]⟩
+          rw [ShrTokMatch_cons_cons]
+          refine ⟨rfl, rfl, hmatch_pt, hsz_u, ?_⟩
+          simp only [hhr, ↓reduceIte, hsp_xs]
+          exact ⟨hxs_sub, ShrTokMatch.nil⟩
   | @pair τ₀ τ₁ v₀ v₁ hv₀ hv₁ _ _ ih₀ ih₁ =>
+    intro shr hlen hflat hsm
     simp only [Ty.flatMut, Bool.and_eq_true] at hflat
-    dsimp only [symShrLeaves] at hsm
+    dsimp only [symShrLeaves, llbcShrLeaves] at hsm ⊢
     obtain ⟨s₀, s₁, rfl, hs₀, hs₁⟩ := SymShrTokMatch.split_append hsm
-    obtain ⟨xs₀, hxs₀, heq₀⟩ := ih₀ hflat.1 hs₀
-    obtain ⟨xs₁, hxs₁, heq₁⟩ := ih₁ hflat.2 hs₁
-    refine ⟨xs₀ ++ xs₁, .append hxs₀ hxs₁, ?_⟩
-    rw [List.map_append, heq₀, heq₁]
+    obtain ⟨xs₀, hxs₀, heq₀⟩ := ih₀ s₀ (by simp at hlen; omega) hflat.1 hs₀
+    obtain ⟨xs₁, hxs₁, heq₁⟩ := ih₁ s₁ (by simp at hlen; omega) hflat.2 hs₁
+    exact ⟨xs₀ ++ xs₁, .append hxs₀ hxs₁, by rw [List.map_append, heq₀, heq₁]⟩
   | left _ _ ih =>
+    intro shr hlen hflat hsm
     simp only [Ty.flatMut, Bool.and_eq_true] at hflat
-    exact ih hflat.1 hsm
+    exact ih shr hlen hflat.1 hsm
   | right _ _ ih =>
+    intro shr hlen hflat hsm
     simp only [Ty.flatMut, Bool.and_eq_true] at hflat
-    exact ih hflat.2 hsm
+    exact ih shr hlen hflat.2 hsm
 
 theorem InitExtern.inv_empty_of_hasBorrows_false {Ω : State} {τ : Ty}
     {A_ext : RegionVar → List Val × List AbsProj}
@@ -1208,7 +1362,7 @@ private theorem InitParamBundle.of_symbolic {Ω_e : State} {τ : Ty} {σ : SymId
     (hsm : ShrTokMatch shrArgs (llbcShrLeaves τ v_llbc hv)) :
     InitParamBundle τ A_ext (.sym σ τ) (fun _ => ([], [])) v_llbc hv shrArgs [] [] [⟨σ, τ, hv⟩] [] := by
   have hp := htm.inv_plain hnb
-  rw [llbcShrLeaves_eq_nil_of_hasBorrows_false hnb] at hsm; cases hsm
+  rw [llbcShrLeaves_eq_nil_of_hasBorrows_false hnb, ShrTokMatch.nil_iff] at hsm; subst hsm
   have hae := InitExtern.inv_empty_of_hasBorrows_false hnb hext
   refine ⟨.nil, (by nofun), ?_, (by nofun), (by nofun), fun _ => rfl,
     fun r => by simp [hae r], fun _ => llbcLoansAt_eq_nil_of_hasBorrows_false hnb,
@@ -1403,7 +1557,10 @@ private theorem InitParamBundle.of_mut {Ω_e : State} {ρ₀ : RegionVar} {τ : 
         [⟨ρ₀, ℓ_out, ℓ_ext, ℓ_pl, τ⟩] [] [⟨σ, τ, hv⟩] [] := by
   obtain ⟨ℓ_ext, _, _, hAe_eq⟩ := InitExtern.inv_mut hext
   obtain ⟨ℓ_pl, v_in, rfl, hp⟩ := htm.inv_mut_plain hnb
-  dsimp only [llbcShrLeaves] at hsm; cases hsm
+  have hnr := Ty.hasRef_eq_false_of_hasBorrows_false hnb
+  dsimp only [llbcShrLeaves] at hsm
+  simp only [hnr, Bool.false_eq_true, ↓reduceIte, ShrTokMatch.nil_iff] at hsm
+  subst hsm
   refine ⟨ℓ_ext, ℓ_pl, v_in, .nil, (by nofun), ?_, (by nofun), ?_, fun r => ?_, fun r => ?_,
     fun r => ?_, fun r w => ?_, fun r w => ?_, fun _ => rfl, fun r => by rw [hAe_eq r]; split <;> rfl,
     fun σ' τ' h => ?_, fun s hs => ?_, by simp, .nil, .nil, by simp,
@@ -1457,13 +1614,17 @@ private theorem InitParamBundle.of_shared_aux {Ω_e : State} {ρ₀ : RegionVar}
         [] [⟨ρ₀, ℓ_out, ℓ_ext, ℓ_pl, q, u_pl, hv, σ, τ⟩] [⟨σ, τ, hv⟩] symBs := by
   obtain ⟨ℓ_ext, _, hAe_eq⟩ := InitExtern.inv_shared hext
   obtain ⟨ℓ_pl, rfl, _⟩ := htm.inv_shr_ref
+  have hnr : τ.hasRef = Bool.false := hasRef_eq_false_of_hasTopRef_false_of_flatMut hnoTopRef hflat
   dsimp only [llbcShrLeaves] at hsm
-  cases hsm with
-  | @cons x _ _ _ hx hrest =>
-    cases hrest
+  cases shrArgs with
+  | nil => simp at hsm
+  | cons x rest =>
     rcases x with ⟨r_x, ℓ_x, q, u_pl⟩
-    rcases hx with ⟨hr_eq, hℓ_eq, hp, hsz⟩
-    cases hr_eq; cases hℓ_eq
+    rw [ShrTokMatch_cons_cons] at hsm
+    rcases hsm with ⟨hr_eq, hℓ_eq, hp, hsz, htail⟩
+    simp only [hnr, Bool.false_eq_true, ↓reduceIte, ShrTokMatch.nil_iff] at htail
+    subst htail
+    subst r_x; subst ℓ_x
     have hval_ty : DataValHasTy hv (eraseTyData τ) := by
       cases hbor : τ.hasBorrows
       · simp only [hbor, Bool.false_eq_true, ↓reduceIte] at hp; exact hp.valHasType
@@ -1554,19 +1715,33 @@ private theorem InitParamBundle.of_shared_aux {Ω_e : State} {ρ₀ : RegionVar}
       dsimp only [Val.expandShrLoans]; rw [hfs]; exact hsb_perm
 
 private theorem llbcShrLeaves_containsRegion {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal} :
-    ∀ x ∈ llbcShrLeaves τ v_llbc hv, τ.containsRegion x.1 = Bool.true := by
+    ∀ x ∈ llbcShrLeaves τ v_llbc hv,
+      τ.containsRegion x.1 = Bool.true ∧
+      (∀ r', x.2.2.1.containsRegion r' = Bool.true → τ.containsRegion r' = Bool.true) := by
   induction τ generalizing v_llbc hv with
   | pair τ₀ τ₁ ih₀ ih₁ =>
     intro x hx; cases v_llbc <;> cases hv <;> simp only [llbcShrLeaves, List.mem_append, List.not_mem_nil] at hx
-    · exact hx.elim (fun h => by simp [Ty.containsRegion, ih₀ x h]) (fun h => by simp [Ty.containsRegion, ih₁ x h])
+    · exact hx.elim
+        (fun h => let h0 := ih₀ x h; ⟨by simp [Ty.containsRegion, h0.1], fun r' hr' => by simp [Ty.containsRegion, h0.2 r' hr']⟩)
+        (fun h => let h1 := ih₁ x h; ⟨by simp [Ty.containsRegion, h1.1], fun r' hr' => by simp [Ty.containsRegion, h1.2 r' hr']⟩)
   | sum τ₀ τ₁ ih₀ ih₁ =>
     intro x hx; cases v_llbc <;> cases hv <;> simp only [llbcShrLeaves, List.not_mem_nil] at hx
-    · simp [Ty.containsRegion, ih₀ x hx]
-    · simp [Ty.containsRegion, ih₁ x hx]
+    · let h0 := ih₀ x hx
+      exact ⟨by simp [Ty.containsRegion, h0.1], fun r' hr' => by simp [Ty.containsRegion, h0.2 r' hr']⟩
+    · let h1 := ih₁ x hx
+      exact ⟨by simp [Ty.containsRegion, h1.1], fun r' hr' => by simp [Ty.containsRegion, h1.2 r' hr']⟩
   | ref ρ₀ τ₀ =>
     intro x hx; cases v_llbc <;> simp only [llbcShrLeaves, List.mem_singleton, List.not_mem_nil] at hx
-    subst hx; simp [Ty.containsRegion]
-  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ | refMut _ _ =>
+    subst hx; exact ⟨by simp [Ty.containsRegion], fun r' hr' => by simp [Ty.containsRegion, hr']⟩
+  | refMut ρ₀ τ₀ ih =>
+    intro x hx; cases v_llbc <;> simp only [llbcShrLeaves] at hx
+    all_goals first
+      | cases hx
+      | (split at hx
+         · let hi := ih x hx
+           exact ⟨by simp [Ty.containsRegion, hi.1], fun r' hr' => by simp [Ty.containsRegion, hi.2 r' hr']⟩
+         · cases hx)
+  | bool | int | unit | rawPtr _ | unsafeCell _ | adt _ =>
     intro x hx; cases v_llbc <;> cases hv <;> simp [llbcShrLeaves] at hx
 
 private theorem shrTokAt_eq_nil_of_containsRegion_false {r : RegionVar} {τ : Ty} {v_llbc : LLBC.Val} {hv : DataVal}
@@ -1578,17 +1753,62 @@ private theorem shrTokAt_eq_nil_of_containsRegion_false {r : RegionVar} {τ : Ty
   intro x hx heq
   have h1 : x.1 = r := beq_iff_eq.mp heq
   have hall : ∀ y ∈ shrArgs, τ.containsRegion y.1 = Bool.true := by
-    have hys : ∀ l ∈ llbcShrLeaves τ v_llbc hv, τ.containsRegion l.1 = Bool.true :=
+    have hys : ∀ l ∈ llbcShrLeaves τ v_llbc hv,
+        τ.containsRegion l.1 = Bool.true ∧
+        (∀ r', l.2.2.1.containsRegion r' = Bool.true → τ.containsRegion r' = Bool.true) :=
       llbcShrLeaves_containsRegion
     clear heq h1 hx
-    generalize llbcShrLeaves τ v_llbc hv = leaves at hsm hys
-    induction hsm with
-    | nil => intro _ h; cases h
-    | @cons x l _ _ hx _ ih =>
-      intro y hy
-      rcases List.mem_cons.mp hy with rfl | hy'
-      · rw [hx.1]; exact hys l (.head _)
-      · exact ih (fun l' hl' => hys l' (.tail _ hl')) y hy'
+    suffices hgen : ∀ (n : Nat) (xs : List (RegionVar × LLBC.Loan × PosFrac × LLBC.Val))
+        (leaves : List (RegionVar × LLBC.Loan × Ty × DataVal)),
+        xs.length ≤ n →
+        ShrTokMatch xs leaves →
+        (∀ l ∈ leaves, τ.containsRegion l.1 = Bool.true ∧
+          (∀ r', l.2.2.1.containsRegion r' = Bool.true → τ.containsRegion r' = Bool.true)) →
+        ∀ y ∈ xs, τ.containsRegion y.1 = Bool.true from
+      hgen shrArgs.length shrArgs (llbcShrLeaves τ v_llbc hv) (Nat.le_refl _) hsm hys
+    intro n
+    refine Nat.strongRecOn n (fun n ih_n => ?_)
+    intro xs leaves hlen hsm hys y hy
+    cases leaves with
+    | nil => rw [ShrTokMatch.nil_iff] at hsm; subst hsm; cases hy
+    | cons l leaves' =>
+      rcases l with ⟨r_l, ℓ_leaf, τ', hv'⟩
+      cases xs with
+      | nil => cases hy
+      | cons x rest =>
+        rcases x with ⟨r_x, ℓ_pl, q, u_pl⟩
+        rw [ShrTokMatch_cons_cons] at hsm
+        rcases hsm with ⟨rfl, _, _, _, htail⟩
+        rcases List.mem_cons.mp hy with rfl | hy'
+        · exact (hys _ (.head _)).1
+        · have htl := fun l' hl' => hys l' (.tail _ hl')
+          cases hhr : τ'.hasRef
+          · simp only [hhr, Bool.false_eq_true, ↓reduceIte] at htail
+            exact ih_n rest.length (by simp at hlen; omega) rest leaves' (Nat.le_refl _) htail htl y hy'
+          · simp only [hhr, ↓reduceIte] at htail
+            cases hsp : splitCallShrFor τ' u_pl rest with
+            | none => rw [hsp] at htail; cases htail
+            | some p =>
+              rcases p with ⟨xs_sub, xs_after⟩
+              rw [hsp] at htail; dsimp only at htail
+              have happ := splitShrListFor_eq_some_append _ hsp
+              have hmem : y ∈ xs_sub ∨ y ∈ xs_after := by
+                rw [← List.mem_append, happ.1]; exact hy'
+              rcases hmem with hy_sub | hy_after
+              · have hsub_hys : ∀ l' ∈ llbcShrLeaves τ' u_pl hv',
+                    τ.containsRegion l'.1 = Bool.true ∧
+                    (∀ r', l'.2.2.1.containsRegion r' = Bool.true → τ.containsRegion r' = Bool.true) := by
+                  intro l' hl'
+                  have hsub' := llbcShrLeaves_containsRegion l' hl'
+                  have hpar := (hys _ (.head _)).2
+                  exact ⟨hpar _ hsub'.1, fun r' hr' => hpar _ (hsub'.2 r' hr')⟩
+                have hlt : xs_sub.length < n := by
+                  have hle : xs_sub.length ≤ rest.length := by rw [← happ.1]; simp
+                  simp at hlen; omega
+                exact ih_n xs_sub.length hlt xs_sub (llbcShrLeaves τ' u_pl hv') (Nat.le_refl _)
+                  htail.1 hsub_hys y hy_sub
+              · exact ih_n xs_after.length (by simp at hlen; have := happ.2; omega)
+                  xs_after leaves' (Nat.le_refl _) htail.2 htl y hy_after
   rw [← h1, hall x hx] at hcf; cases hcf
 
 private theorem InitParamBundle.of_symProj {Ω_e : State} {τ : Ty} {σ : SymId}
@@ -1734,10 +1954,17 @@ theorem InitParamBundle.exists_of_projOutput {hlc : HasLC} {GF : BundledGFunctor
         · simp only [hbor, Bool.false_eq_true, ↓reduceIte] at hspec; obtain ⟨_, _, rfl⟩ := hspec; rfl
         · simp only [hbor, ↓reduceIte] at hspec; obtain ⟨_, _, _, _, rfl⟩ := hspec; rfl
       rw [hsr, List.append_nil] at hperm
+      have hnr := hasRef_eq_false_of_hasTopRef_false_of_flatMut hnoTopRef hflat
       dsimp only [llbcShrLeaves] at hsm
       have hmem : (ρ₀, ℓ_pl, q, u_pl) ∈ shrArgs := hperm.symm.mem_iff.mp (.head _)
-      cases hsm with | cons hx hnil =>
-      cases hnil; rw [List.mem_singleton] at hmem; cases hmem; exact hx.2.1.symm
+      cases shrArgs with
+      | nil => simp at hsm
+      | cons x rest =>
+        rw [ShrTokMatch_cons_cons] at hsm
+        rcases hsm with ⟨_, hℓ_eq, _, _, htail⟩
+        simp only [hnr, Bool.false_eq_true, ↓reduceIte, ShrTokMatch.nil_iff] at htail
+        subst htail
+        rw [List.mem_singleton] at hmem; cases hmem; exact hℓ_eq.symm
     subst hllbc_eq
     obtain ⟨_, _, hAe_eq⟩ := InitExtern.inv_shared hext
     refine ⟨[], [⟨ρ₀, ℓ_out, ℓ_ext, ℓ_pl', q, u_pl, hv, σ, τ₀⟩], [⟨σ, τ₀, hv⟩], symBs, hb,
@@ -2243,7 +2470,8 @@ theorem InitParamsBundle.exists_of_projOutputList {hlc : HasLC} {GF : BundledGFu
     cases hext; cases hout
     simp only [List.length_nil, List.length_eq_zero_iff] at hlen_l hlen_h
     subst hlen_l hlen_h
-    dsimp only [List.zip_nil_left, List.flatMap_nil] at hsm; cases hsm
+    simp only [List.zip_nil_left, List.flatMap_nil, ShrTokMatch.nil_iff] at hsm
+    subst hsm
     refine ⟨[], [], [], [], ?_, fun r S_sym' _ hvs hlen => ?_, fun r S_sym' _ => ?_,
       fun L S S_sym' ρ _ _ _ _ => ?_⟩
     · exact {

@@ -966,8 +966,8 @@ private theorem llbcShrLeaves_eq_nil_aux (τ : LLBCSharp.Ty) (v_llbc : LLBC.Val)
   | sum τ₀ τ₁ ih₀ ih₁ =>
     simp only [LLBCSharp.Ty.hasBorrows, Bool.or_eq_false_iff] at hnb
     cases v_llbc <;> cases hv <;> simp [LLBCSharp.IrisWP.llbcShrLeaves, ih₀, ih₁, hnb.1, hnb.2]
-  | ref _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
-  | bool | int | unit | rawPtr _ _ | unsafeCell _ | adt _ | refMut _ _ =>
+  | ref _ _ | refMut _ _ => simp [LLBCSharp.Ty.hasBorrows] at hnb
+  | bool | int | unit | rawPtr _ _ | unsafeCell _ | adt _ =>
     cases v_llbc <;> cases hv <;> rfl
 
 private theorem llbcShrLeaves_eq_nil_of_hasBorrows {τ : LLBCSharp.Ty} {v : LLBC.Val} {hv : LLBC.DataVal}
@@ -2675,18 +2675,20 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
         simp only [List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_env,
           LLBCSharp.IrisWP.llbcShrLeaves] at hshr
         rcases hx : i.shrArgs with _ | ⟨s_m, shr_env⟩
-        · rw [hx] at hshr; cases hshr
+        · rw [hx] at hshr; simp at hshr
         · rw [hx] at hshr
-          cases hshr with
-          | cons hs_m hshr_env =>
-          have hshr_env_nil : shr_env = [] := by cases hshr_env; rfl
-          subst hshr_env_nil
           rcases s_m with ⟨ρ_s, ℓ_s, F, u_m⟩
           have hm_bor : (LLBCSharp.Ty.adt (mutexSpec τ)).hasBorrows = Bool.false := by
             simpa [LLBCSharp.Ty.hasBorrows, mutexSpec, LLBC.AdtSpec.regionArgs,
               LLBC.AdtSpec.typeArgs, LLBC.TyList.hasBorrows, ← hasBorrows_toSymbolicTy τ] using hnb
-          simp only [hm_bor, Bool.false_eq_true, ↓reduceIte] at hs_m
-          rcases hs_m with ⟨hρ_eq, hℓ_eq, hown_m_shr, hsz_m⟩
+          have hm_noref : (LLBCSharp.Ty.adt (mutexSpec τ)).hasRef = Bool.false :=
+            LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hm_bor
+          rw [LLBCSharp.IrisWP.ShrTokMatch_cons_cons] at hshr
+          rcases hshr with ⟨hρ_eq, hℓ_eq, hown_m_shr, _, hshr_env⟩
+          simp only [hm_noref, Bool.false_eq_true, ↓reduceIte,
+            LLBCSharp.IrisWP.ShrTokMatch.nil_iff] at hshr_env
+          subst hshr_env
+          simp only [hm_bor, Bool.false_eq_true, ↓reduceIte] at hown_m_shr
           subst hρ_eq; subst ℓ_s
           obtain ⟨mv_m, shrAux_m, rfl, heq_hv_m, hmv_ty_m⟩ := hown_m_shr.inv_adt
           subst heq_hv_m
@@ -2874,8 +2876,10 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
                     fun q => LLBCSharp.IrisWP.llbcShrLeaves q.1.2 q.2.1 q.2.2) := by
                 simp only [idx_cb, LLBC.FunSig.toSymbolicStub, List.map,
                   LLBCSharp.toSymbolicTy, List.zip_cons_cons, List.zip_nil_left,
-                  List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_env]
-                exact .nil
+                  List.flatMap_cons, List.flatMap_nil, List.append_nil, hleaves_env,
+                  LLBCSharp.IrisWP.llbcShrLeaves,
+                  LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb_sym,
+                  Bool.false_eq_true, ↓reduceIte, LLBCSharp.IrisWP.ShrTokMatch_nil_nil]
               isplit; · ipureintro; exact ⟨hcb_sem, rfl, rfl, htm_cb, hshr_cb⟩
               isplitl [Hown_T Hsl_v Hc_env Hno_env]
               · dsimp only [idx_cb, List.zip, List.zipWith]
@@ -2976,7 +2980,7 @@ theorem mutexWithLockScope_sound {hlc : HasLC} {st : Iris.Stuckness} {GF : Bundl
               have hshrRets_nil : shrRets = [] := by
                 have hleaves := llbcShrLeaves_eq_nil_of_hasBorrows hret_nb_sym htm_ret
                 rw [hleaves] at hsm_ret
-                cases hsm_ret; rfl
+                exact LLBCSharp.IrisWP.ShrTokMatch.nil_iff.mp hsm_ret
               subst hshrRets_nil
               have henv_loans0 : LLBCSharp.IrisWP.llbcLoansAt 0 (LLBCSharp.toSymbolicTy τ_Env) v_env = [] :=
                 llbcLoansAt_eq_nil_of_hasBorrows 0 henv_nb_sym

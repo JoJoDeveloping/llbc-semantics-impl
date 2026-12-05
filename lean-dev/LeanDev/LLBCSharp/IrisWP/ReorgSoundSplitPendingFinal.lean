@@ -2265,18 +2265,21 @@ private theorem absPendingProjShrOutputs_pipeProjs_emp {γt : LLBC.ThreadId} {M 
     {ctx : NestedResCtx GF} {R : List RegionVar} :
     ∀ {ps : List AbsProj},
       (∀ p ∈ ps, (∃ σ τ_s, p = .projBorrows σ τ_s R) ∨
-        (∃ ℓ_r ρ' τ', p = .pendingProjBorrows ℓ_r (.refMut ρ' τ') R)) →
+        (∃ ℓ_r ρ' τ', p = .pendingProjBorrows ℓ_r (.refMut ρ' τ') R ∧ τ'.hasBorrows = Bool.false)) →
       iprop(emp) ⊢ absPendingProjShrOutputs (GF := GF) γt M ctx ps
   | [], _ => by dsimp only [absPendingProjShrOutputs]; exact .rfl
   | p :: ps, hps => by
     have ih := absPendingProjShrOutputs_pipeProjs_emp (γt := γt) (M := M) (ctx := ctx) (R := R)
       (fun q hq => hps q (.tail _ hq))
-    rcases hps p (.head _) with ⟨σ, τ_s, rfl⟩ | ⟨ℓ_r, ρ', τ', rfl⟩
+    rcases hps p (.head _) with ⟨σ, τ_s, rfl⟩ | ⟨ℓ_r, ρ', τ', rfl, hτ'_nb⟩
     · exact ih
     · dsimp only [absPendingProjShrOutputs, pendingProjBorrowShrAtom]
       iintro _
       isplitl []
-      · iintro %_ %_ %_ _; imodintro; dsimp only [ProjResShr]; ipureintro; trivial
+      · iintro %_ %_ %_ _; imodintro
+        dsimp only [ProjResShr]
+        rw [ProjResShrCore_refMut, LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hτ'_nb]
+        simp only [Bool.false_eq_true, ↓reduceIte]; ipureintro; trivial
       · iapply ih; ipureintro; trivial
 
 omit [LeanDev.ITree.Iris.HasMagicSpecs GF Eff] in
@@ -2312,7 +2315,7 @@ private theorem outerNestedLoanPipeOutputs_to_absPendingProjOutputs
       List.filterMap_nil, List.map_nil, absPendingProjOutputs]
     iintro _ _; ipureintro; trivial
   | loanMut ℓ_r τ_r _ v_f _ hok _ _ =>
-    rcases hok with hb0 | ⟨ρ', τ', rfl, hmemR, _, _, _⟩
+    rcases hok with hb0 | ⟨ρ', τ', rfl, hmemR, _, hflat, _⟩
     · have hnv : outerNestedLoanVals R (.loanMut ℓ_r τ_r) τ_r v_f = [] := by
         cases τ_r <;> simp [Ty.hasBorrows] at hb0 <;> simp [outerNestedLoanVals]
       have hnp : (splitPendingByTy R (.loanMut ℓ_r τ_r) τ_r).2.2 = [] := by
@@ -2320,7 +2323,9 @@ private theorem outerNestedLoanPipeOutputs_to_absPendingProjOutputs
       rw [hnv, hnp]
       simp only [outerNestedLoanPipeOutputs, List.filterMap_nil, List.map_nil, absPendingProjOutputs]
       iintro _ _; ipureintro; trivial
-    · have hreg : (Ty.refMut ρ' τ').containsAnyRegion R = Bool.true := by
+    · have hτ'_nb : τ'.hasBorrows = Bool.false := by
+        simp only [Ty.flatMut, Bool.not_eq_true'] at hflat; exact hflat
+      have hreg : (Ty.refMut ρ' τ').containsAnyRegion R = Bool.true := by
         simp only [Ty.containsAnyRegion, List.any_eq_true]
         exact ⟨ρ', List.contains_iff_mem.mp hmemR, by simp [Ty.containsRegion]⟩
       have hg : giveBackDataTy? R (.refMut ρ' τ') = some (eraseTyData τ') := by
@@ -2351,7 +2356,9 @@ private theorem outerNestedLoanPipeOutputs_to_absPendingProjOutputs
         subst hv_eq
         imodintro
         isplitl []
-        · dsimp only [ProjResShr]; ipureintro; trivial
+        · dsimp only [ProjResShr]
+          rw [ProjResShrCore_refMut, LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hτ'_nb]
+          simp only [Bool.false_eq_true, ↓reduceIte]; ipureintro; trivial
         · iexact Hmut
       · ipureintro; trivial
   | left _ _ _ _ _ _ _ _ _ ih | right _ _ _ _ _ _ _ _ _ ih =>
@@ -2448,11 +2455,12 @@ private theorem splitPendingPipe {M : CoPset} {γt : LLBC.ThreadId} {L : Loan �
       · exact .inr ⟨ℓ_r, τ_r, he⟩
   have hpipe_p_refMut : ∀ p ∈ pipe_projs,
       (∃ σ τ_s, p = .projBorrows σ τ_s R_reg) ∨
-      (∃ ℓ_r ρ' τ', p = .pendingProjBorrows ℓ_r (.refMut ρ' τ') R_reg) :=
+      (∃ ℓ_r ρ' τ', p = .pendingProjBorrows ℓ_r (.refMut ρ' τ') R_reg ∧ τ'.hasBorrows = Bool.false) :=
     fun q hq => by
       rcases hpipeP q hq with ⟨σ, τ_s, he, _⟩ | ⟨ℓ_r, τ_r, he, hsp⟩
       · exact .inl ⟨σ, τ_s, he⟩
-      · obtain ⟨ρ', τ', rfl, _⟩ := hsp hsplit; exact .inr ⟨ℓ_r, ρ', τ', he⟩
+      · obtain ⟨ρ', τ', rfl, _, _, hτ'_nb⟩ := hsp hsplit
+        exact .inr ⟨ℓ_r, ρ', τ', he, hτ'_nb⟩
   obtain ⟨oldBack, hv_back_old, hv_back_new⟩ := hback'
   have hls_A : ∀ ℓ', A_pipe'.containsLoanShr ℓ' = A_pipe.containsLoanShr ℓ' := fun ℓ' => by
     have hnone : (pipe_vals.any (Val.containsLoanShr ℓ')) = Bool.false :=

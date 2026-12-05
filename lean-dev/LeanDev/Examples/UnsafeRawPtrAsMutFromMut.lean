@@ -807,6 +807,8 @@ theorem asMut_externFnBodySound_ty {hlc : HasLC} {st : Stuckness}
     iapply (wp_copy_ptr_pl_body h_p h_ret) $$ Hret_sz Hret_sl Hbp_blocks
     iintro !>
     have his_llbc := hpty_out.to_ownPlainVal.isLLBC
+    have hnoRef : (LLBCSharp.toSymbolicTy τ).hasRef = Bool.false :=
+      LLBCSharp.Ty.hasRef_eq_false_of_hasBorrows_false hnb
     have htm_ret : LLBCSharp.IrisWP.TyMatchesLLBC i.fd.retTy (.borrowMut ℓ_fresh v_out_llbc)
         (LLBCSharp.toDataVal (LLBCSharp.toSymbolicTy τ) x_out) := by
       rw [hi_fd]; exact .«mut» hnb hpty_out

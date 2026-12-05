@@ -2756,7 +2756,7 @@ theorem vecMutRefNew_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bun
   rcases arg_pls with _ | _ <;> try (simp at hlen_pls0; done)
   rcases arg_llbcs with _ | _ <;> try (simp at hlen_llbc0; done)
   rcases arg_hvs with _ | _ <;> try (simp at hlen_hvs0; done)
-  have hshr_nil : shrArgs = [] := by cases hshr_match; rfl
+  have hshr_nil : shrArgs = [] := ShrTokMatch.nil_iff.mp hshr_match
   subst hshr_nil
   rcases paramBlocks with _ | _ <;> try (simp at hlen_p; done)
   rcases localBlocks' with _ | _ <;> try (simp [vecMutRefNewPLDecl] at hlen_l; done)
@@ -2793,7 +2793,7 @@ theorem vecMutRefNew_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bun
   · ipureintro
     refine ⟨rfl, rfl, rfl, rfl, ?_, rfl, ?_⟩
     · exact .adt rfl (.mk rfl .nil) (LLBC.toModelVal_hasTy (.list .int) []) rfl
-    · simp [llbcShrLeaves, vecMutRefNewStub, vecMutRefNewSig, ShrTokMatch]
+    · simp [llbcShrLeaves, vecMutRefNewStub, vecMutRefNewSig]
   isplitl [Hmap]
   · dsimp only [v_ret_llbc, ownAux]
     rw [show ([PL.Cell.lit (.int 0), .lit (.int 0), .lit (.int 0)] : PL.PLVal) =
@@ -2909,7 +2909,7 @@ private theorem vecMutRefFree_post {hlc : HasLC} {GF : BundledGFunctors}
   isplitl []
   · ipureintro
     refine ⟨rfl, rfl, rfl, rfl, .plain rfl .unit, rfl, ?_⟩
-    simp [llbcShrLeaves, vecMutRefFreeStub, vecMutRefFreeSig, ShrTokMatch]
+    simp [llbcShrLeaves, vecMutRefFreeStub, vecMutRefFreeSig]
   isplitl []
   · unfold LLBC.Iris.ownVal LLBC.Iris.HasValConcretizes LLBC.Iris.ownValCellsNoAddr
     isplitl []; · ipureintro; rfl
@@ -2970,9 +2970,8 @@ private theorem vecMutRefFree_post {hlc : HasLC} {GF : BundledGFunctors}
           iframe Hmap Hcells
         · ipureintro; trivial
       isplitl []; · dsimp only [List.map, rawShrTokBag]; ipureintro; trivial
-      · dsimp only [concreteProjShr, ProjResShr]
-        rw [adtShrBackIdxs_vecMutRef]
-        simp only [List.isEmpty_nil, ↓reduceIte]
+      · dsimp only [concreteProjShr]
+        simp only [ProjResShr_adt, adtShrBackIdxs_vecMutRef, List.isEmpty_nil, ↓reduceIte]
         isplitl []; · ipureintro; trivial
         · ipureintro; trivial
 
@@ -3020,8 +3019,8 @@ theorem vecMutRefFree_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
   rcases localBlocks' with _ | ⟨b_cap, _ | ⟨b_buf, _ | _⟩⟩ <;> try (simp [vecMutRefFreePLDecl] at hlen_l; done)
   have htm_v : TyMatchesLLBC (.adt (vecMutRefSpec 0)) v_in_llbc hv_in := by cases htm_args with | cons h _ => exact h
   obtain ⟨ρ_v, xs, ownAux_v, vs_v, rfl, rfl, _⟩ := tyMatchesLLBC_vecMutRef_inv htm_v
-  have hshr_nil : shrArgs = [] := by
-    cases hshr_match; rfl
+  have hshr_nil : shrArgs = [] :=
+    ShrTokMatch.nil_iff.mp hshr_match
   subst hshr_nil
   irevert Hargs
   dsimp only [List.zip, List.zipWith]
@@ -3316,7 +3315,7 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
     cases htm_args with | cons _ htl => cases htl with | cons h _ => exact h
   obtain ⟨ℓ_v, ρ_v, xs, ownAux_v, vs_v, rfl, rfl, _⟩ := tyMatchesLLBC_refMut_vecMutRef_inv htm_v
   obtain ⟨idx, rfl, rfl⟩ := tyMatchesLLBC_int_inv htm_idx
-  have hshr_nil : shrArgs = [] := by cases hshr_match; rfl
+  have hshr_nil : shrArgs = [] := ShrTokMatch.nil_iff.mp hshr_match
   subst hshr_nil
   irevert Hargs; dsimp only [List.zip, List.zipWith]; iintro Hargs
   icases bigSepL_cons.mp $$ Hargs with ⟨⟨%_, Hown_v⟩, Hargs_rest⟩
@@ -3424,7 +3423,7 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
         · ipureintro
           refine ⟨rfl, rfl, rfl, rfl, .mut rfl (.int x_cur), rfl, ?_, ?_, ?_⟩
           · dsimp only [v_ret_llbc, hv_ret]
-            simp [llbcShrLeavesNested, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows, ShrTokMatch]
+            simp [llbcShrLeavesNested, LLBCSharp.toSymbolicTy, LLBCSharp.Ty.hasBorrows]
           · intro _ _ _ _ _; exact .rfl
           · intro ℓ v shr; iintro %h; isplitl [] <;> ipureintro <;> exact h
         isplitl [Ha_elem]
@@ -3521,7 +3520,7 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
                     · ipureintro; refine ⟨?_, ?_⟩
                       · exact .adt (.mk rfl .nil) (LLBC.toModelVal_hasTy _ _) rfl
                           (fun h => False.elim (Bool.false_ne_true (h.symm.trans (show (vecMutRefSpec 0).hasBorrows = true from rfl))))
-                      · simp [symShrLeaves, SymShrTokMatch]
+                      · simp [symShrLeaves]
                   · ipureintro; trivial
                 isplitl []; · dsimp only [List.length_cons, List.length_nil, List.take, List.drop, concreteProjMut]; ipureintro; trivial
                 isplitl []; · simp only [absNestedLoanResiduals, isNestedMutSlot, LLBCSharp.Ty.hasBorrows, Bool.false_and, Bool.false_eq_true, ↓reduceIte]; ipureintro; trivial
@@ -3625,9 +3624,8 @@ theorem vecMutRefGetMut_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : 
                         (mkVecMutRefOwnAux γ_slots [bi, cap])
                         [.ptr ⟨bi, 0⟩, .lit (.int (cap : Int)), .lit (.int (xs.length : Int))])] := rfl
                   rw [hpshr0]
-                  dsimp only [concreteProjShr, ProjResShr]
-                  rw [adtShrBackIdxs_vecMutRef]
-                  simp only [List.isEmpty_nil, ↓reduceIte]; isplitl [] <;> ipureintro <;> trivial
+                  dsimp only [concreteProjShr]
+                  simp only [ProjResShr_adt, adtShrBackIdxs_vecMutRef, List.isEmpty_nil, ↓reduceIte]; isplitl [] <;> ipureintro <;> trivial
       · irevert Hheap; dsimp only [vecMutRefHeap]; iintro Hbad; iexfalso; iexact Hbad
 
 private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
@@ -3690,7 +3688,7 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
   isplitl []
   · ipureintro
     refine ⟨rfl, rfl, rfl, rfl, .plain rfl .unit, rfl, ?_, ?_, ?_⟩
-    · simp [llbcShrLeavesNested, vecMutRefPushSig, ShrTokMatch]
+    · simp [llbcShrLeavesNested, vecMutRefPushSig]
     · intro _ _ _ _ _; exact .rfl
     · intro ℓ v shr; iintro %h; isplitl [] <;> ipureintro <;> exact h
   isplitl []
@@ -3759,7 +3757,7 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
             · ipureintro; refine ⟨?_, ?_⟩
               · exact .adt (.mk rfl .nil) (LLBC.toModelVal_hasTy _ _) rfl
                   (fun h => False.elim (Bool.false_ne_true (h.symm.trans (show (vecMutRefSpec 0).hasBorrows = true from rfl))))
-              · simp [symShrLeaves, SymShrTokMatch]
+              · simp [symShrLeaves]
           · ipureintro; trivial
         isplitl []; · dsimp only [List.length_cons, List.length_nil, List.take, List.drop, concreteProjMut]; ipureintro; trivial
         isplitl []; · dsimp only [List.length_nil, List.take_zero, absNestedLoanResiduals]; ipureintro; trivial
@@ -3870,9 +3868,8 @@ private theorem vecMutRefPush_post {hlc : HasLC} {GF : BundledGFunctors}
             have hpshr_r0 : adtShrSlotsAt 0 vecMutRefPushStub.retTy (.lit .unit) ++
                 llbcNestedAdtShrSlotsAt 0 vecMutRefPushStub.retTy (.lit .unit) = [] := rfl
             rw [hpshr0]
-            dsimp only [concreteProjShr, ProjResShr]
-            rw [adtShrBackIdxs_vecMutRef]
-            simp only [List.isEmpty_nil, ↓reduceIte]
+            dsimp only [concreteProjShr]
+            simp only [ProjResShr_adt, adtShrBackIdxs_vecMutRef, List.isEmpty_nil, ↓reduceIte]
             isplitl [] <;> ipureintro <;> trivial
 
 /-- Stage 1b nested soundness for `vec_mut_ref_push`. -/
@@ -3925,7 +3922,7 @@ theorem vecMutRefPush_funSpecNested {hlc : HasLC} (st : Iris.Stuckness) {GF : Bu
     cases htm_args with | cons _ htl => cases htl with | cons h _ => exact h
   obtain ⟨ℓ_v, ρ_v, xs, ownAux_v, vs_v, rfl, rfl, _⟩ := tyMatchesLLBC_refMut_vecMutRef_inv htm_v
   obtain ⟨ℓ_r, x_init, rfl, rfl⟩ := tyMatchesLLBC_refMut_int_inv htm_r
-  have hshr_nil : shrArgs = [] := by cases hshr_match; rfl
+  have hshr_nil : shrArgs = [] := ShrTokMatch.nil_iff.mp hshr_match
   subst hshr_nil
   irevert Hargs; dsimp only [List.zip, List.zipWith]; iintro Hargs
   icases bigSepL_cons.mp $$ Hargs with ⟨⟨%_, Hown_v⟩, Hargs_rest⟩

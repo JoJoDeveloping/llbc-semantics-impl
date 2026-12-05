@@ -687,14 +687,15 @@ theorem ValMatchesLLBCShr.update_at_hole {L : Loan → LLBC.Loan} {S : ShrCtx} {
 
 theorem ValMatchesLLBCShr.expandSymPair {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
     {S_sym S_sym' : SymCtx} {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty}
-    {v₀ v₁ : LLBC.Val} {hv₀ hv₁ : DataVal} {shrOrig : ShrList}
+    {v₀ v₁ : LLBC.Val} {hv₀ hv₁ : DataVal} {shrOrig shr₀ shr₁ : ShrList}
     (hρ_old : ρ.lookup? (.sym σ) = some (.pair hv₀ hv₁))
     (hS_old : S_sym σ = some (.shared (.pair v₀ v₁) shrOrig))
     (hmatch₀ : SymTyMatchesShr τ₀ v₀ hv₀) (hmatch₁ : SymTyMatchesShr τ₁ v₁ hv₁)
-    (htok : SymShrTokMatch shrOrig (symShrLeaves (.pair τ₀ τ₁) (.pair v₀ v₁) (.pair hv₀ hv₁)))
+    (htok₀ : SymShrTokMatch shr₀ (symShrLeaves τ₀ v₀ hv₀))
+    (htok₁ : SymShrTokMatch shr₁ (symShrLeaves τ₁ v₁ hv₁))
     (hρ₀ : ρ.lookup? (.sym σ₀) = some hv₀) (hρ₁ : ρ.lookup? (.sym σ₁) = some hv₁)
-    (hS₀ : S_sym' σ₀ = some (.shared v₀ (shrOrig.take (symShrLeaves τ₀ v₀ hv₀).length)))
-    (hS₁ : S_sym' σ₁ = some (.shared v₁ (shrOrig.drop (symShrLeaves τ₀ v₀ hv₀).length)))
+    (hS₀ : S_sym' σ₀ = some (.shared v₀ shr₀))
+    (hS₁ : S_sym' σ₁ = some (.shared v₁ shr₁))
     {u_llbc : LLBC.Val} {hu : DataVal}
     (hvm : ValMatchesLLBCShr L S ρ (.symB σ (.pair τ₀ τ₁)) u_llbc hu S_sym) :
     ValMatchesLLBCShr L S ρ (.pair (Val.mkSym σ₀ τ₀) (Val.mkSym σ₁ τ₁)) u_llbc hu S_sym' := by
@@ -702,14 +703,13 @@ theorem ValMatchesLLBCShr.expandSymPair {L : Loan → LLBC.Loan} {S : ShrCtx} {�
   rcases hvm with ⟨shr', hρ', hsym', hm', _, _⟩
   rw [hρ_old] at hρ'; cases hρ'
   rw [hS_old] at hsym'; cases hsym'
-  have hsplit := symShrTokMatch_append_iff.mp (by simpa [symShrLeaves] using htok)
   refine ⟨v₀, v₁, hv₀, hv₁, rfl, rfl, ?_, ?_⟩
   · cases hhb₀ : τ₀.hasBorrows <;> dsimp only [Val.mkSym] <;> simp only [hhb₀, Bool.false_eq_true, ↓reduceIte]
     · exact ⟨hρ₀, hmatch₀.to_shrPlainValTy hhb₀, hmatch₀.sizeof_eq⟩
-    · exact ⟨_, hρ₀, hS₀, hmatch₀, hsplit.1, hmatch₀.sizeof_eq⟩
+    · exact ⟨_, hρ₀, hS₀, hmatch₀, htok₀, hmatch₀.sizeof_eq⟩
   · cases hhb₁ : τ₁.hasBorrows <;> dsimp only [Val.mkSym] <;> simp only [hhb₁, Bool.false_eq_true, ↓reduceIte]
     · exact ⟨hρ₁, hmatch₁.to_shrPlainValTy hhb₁, hmatch₁.sizeof_eq⟩
-    · exact ⟨_, hρ₁, hS₁, hmatch₁, hsplit.2, hmatch₁.sizeof_eq⟩
+    · exact ⟨_, hρ₁, hS₁, hmatch₁, htok₁, hmatch₁.sizeof_eq⟩
 
 theorem ValMatchesLLBCShr.expandSymRefMut {L L' : Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
     {S_sym : SymCtx} {ℓ : Loan} {σ σ₀ : SymId} {r : RegionVar} {τ₀ : Ty}
@@ -750,6 +750,79 @@ theorem OwnValLoanFrac.expandSymRef_with_raw {γt : LLBC.ThreadId}
     (hS_sym : S_sym σ = some (.owned v_llbc shrOrig)) :
     OwnValLoanFrac (GF := GF) γt L S ρ f_bor f_loan (.symB σ (.ref r τ₀)) v_llbc hv S_sym ∗
       symRawShrTokBag γt shrOrig ⊢
+      ∃ (ℓ_pl : LLBC.Loan) (q : PosFrac) (u_pl : LLBC.Val) (shr_rest : ShrList),
+        ⌜v_llbc = .borrowShr ℓ_pl ∧ shrOrig = (ℓ_pl, q, u_pl) :: shr_rest ∧
+          SymTyMatchesShr τ₀ u_pl hv ∧ u_pl.sizeof = τ₀.sizeof ∧
+          (τ₀.hasRef = Bool.true → SymShrTokMatch shr_rest (symShrLeaves τ₀ u_pl hv)) ∧
+          (τ₀.hasRef = Bool.false → shr_rest = []) ∧
+          f_bor = FracMap.empty ∧ f_loan = FracMap.empty⌝ ∗
+        let L' := fun ℓ' => if ℓ' == ℓ then ℓ_pl else L ℓ'
+        let S' := S.put ℓ (some (u_pl, hv))
+        iprop(optShrTok γt L' S' ℓ (some q.half.toShrFrac) ∗
+          OwnValLoanFrac γt L' S' ρ (FracMap.single ℓ q.half.toShrFrac) FracMap.empty
+            (.borrowShr ℓ τ₀) (.borrowShr ℓ_pl) hv S_sym ∗
+          symRawShrTokBag γt shr_rest) := by
+  dsimp only [OwnValLoanFrac]
+  iintro ⟨⟨%shr', %hp⟩, Hraw⟩
+  rcases hp with ⟨_, hsym', hmatch, htok, _, rfl, rfl⟩
+  rw [hS_sym] at hsym'; cases hsym'
+  cases hmatch with | @ref _ _ ℓ_pl _ ht =>
+  cases shrOrig with
+  | nil => simp [symShrLeaves] at htok
+  | cons p rest =>
+    rcases p with ⟨ℓ_p, q_p, u_p⟩
+    simp only [symShrLeaves, SymShrTokMatch_cons_cons] at htok
+    rcases htok with ⟨rfl, hshr_u, hsz_u, htail⟩
+    have hrest_props :
+        (τ₀.hasRef = Bool.true → SymShrTokMatch rest (symShrLeaves τ₀ u_p hv)) ∧
+        (τ₀.hasRef = Bool.false → rest = []) := by
+      constructor
+      · intro hhs
+        simp only [hhs, ↓reduceIte] at htail
+        cases hsp : splitShrFor τ₀ u_p rest with
+        | none => rw [hsp] at htail; cases htail
+        | some pair =>
+          rcases pair with ⟨shr_sub, shr_after⟩
+          rw [hsp] at htail
+          dsimp only at htail
+          rw [SymShrTokMatch.nil_iff] at htail
+          rcases htail with ⟨hsub, rfl⟩
+          have happ := (splitShrListFor_eq_some_append _ hsp).1
+          rw [List.append_nil] at happ
+          exact happ ▸ hsub
+      · intro hhs
+        simp only [hhs, Bool.false_eq_true, ↓reduceIte, SymShrTokMatch.nil_iff] at htail
+        exact htail
+    dsimp only [symRawShrTokBag, symRawShrTok]
+    icases Hraw with ⟨⟨%a_pl, Htok_s, #Haddr⟩, Hrest⟩
+    icases (shrLoanTokFrac_half (GF := GF)).mp $$ Htok_s with ⟨H₁, H₂⟩
+    have hhalf : q_p.toShrFrac.half = q_p.half.toShrFrac := Subtype.ext rfl
+    ihave H₁' : shrLoanTokFrac (GF := GF) γt ℓ_p q_p.half.toShrFrac u_p $$ [H₁]
+    · rw [← hhalf]; iexact H₁
+    ihave H₂' : shrLoanTokFrac (GF := GF) γt ℓ_p q_p.half.toShrFrac u_p $$ [H₂]
+    · rw [← hhalf]; iexact H₂
+    iexists ℓ_p, q_p, u_p, rest
+    isplit; · ipureintro; exact ⟨rfl, rfl, hshr_u, hsz_u, hrest_props.1, hrest_props.2, rfl, rfl⟩
+    have hL_self : (if (ℓ == ℓ) = Bool.true then ℓ_p else L ℓ) = ℓ_p := by simp
+    have hS_self : (S.put ℓ (some (u_p, hv))) ℓ = some (u_p, hv) := ShrCtx.put_self _ _ _
+    isplitl [H₁']
+    · dsimp only [optShrTok]
+      iexists a_pl, u_p, hv
+      rw [hL_self]; iframe H₁' Haddr; ipureintro; exact hS_self
+    · isplitl [H₂']
+      · iexists q_p.half, a_pl, u_p, hv
+        rw [hL_self]; iframe H₂' Haddr; ipureintro; simp
+      · iexact Hrest
+
+theorem OwnValLoanFrac.expandSymRef_with_raw_flat {γt : LLBC.ThreadId}
+    {L : LLBCSharp.Loan → LLBC.Loan} {S : ShrCtx} {ρ : DataEnv}
+    {f_bor f_loan : FracMap} {σ : SymId} {r : RegionVar} {τ₀ : LLBCSharp.Ty}
+    {ℓ : LLBC.Loan} {v_llbc : LLBC.Val} {hv : DataVal}
+    {S_sym : SymCtx} {shrOrig : ShrList}
+    (hnoShr : τ₀.hasShrBorrows = Bool.false)
+    (hS_sym : S_sym σ = some (.owned v_llbc shrOrig)) :
+    OwnValLoanFrac (GF := GF) γt L S ρ f_bor f_loan (.symB σ (.ref r τ₀)) v_llbc hv S_sym ∗
+      symRawShrTokBag γt shrOrig ⊢
       ∃ (ℓ_pl : LLBC.Loan) (q : PosFrac) (u_pl : LLBC.Val),
         ⌜v_llbc = .borrowShr ℓ_pl ∧ shrOrig = [(ℓ_pl, q, u_pl)] ∧
           SymTyMatchesShr τ₀ u_pl hv ∧ u_pl.sizeof = τ₀.sizeof ∧
@@ -759,39 +832,17 @@ theorem OwnValLoanFrac.expandSymRef_with_raw {γt : LLBC.ThreadId}
         iprop(optShrTok γt L' S' ℓ (some q.half.toShrFrac) ∗
           OwnValLoanFrac γt L' S' ρ (FracMap.single ℓ q.half.toShrFrac) FracMap.empty
             (.borrowShr ℓ τ₀) (.borrowShr ℓ_pl) hv S_sym) := by
-  dsimp only [OwnValLoanFrac]
-  iintro ⟨⟨%shr', %hp⟩, Hraw⟩
-  rcases hp with ⟨_, hsym', hmatch, htok, _, rfl, rfl⟩
-  rw [hS_sym] at hsym'; cases hsym'
-  cases hmatch with | @ref _ _ ℓ_pl _ ht =>
-  simp only [symShrLeaves] at htok
-  cases shrOrig with
-  | nil => cases htok
-  | cons p rest =>
-    cases rest with
-    | cons _ _ =>
-      cases htok with | cons _ hrest => cases hrest
-    | nil =>
-      cases htok with | cons hhd _ =>
-      rcases hhd with ⟨rfl, hshr_u, hsz_u⟩
-      dsimp only [symRawShrTokBag, symRawShrTok]
-      icases Hraw with ⟨⟨%a_pl, Htok_s, #Haddr⟩, _⟩
-      icases (shrLoanTokFrac_half (GF := GF)).mp $$ Htok_s with ⟨H₁, H₂⟩
-      have hhalf : p.2.1.toShrFrac.half = p.2.1.half.toShrFrac := Subtype.ext rfl
-      ihave H₁' : shrLoanTokFrac (GF := GF) γt p.1 p.2.1.half.toShrFrac p.2.2 $$ [H₁]
-      · rw [← hhalf]; iexact H₁
-      ihave H₂' : shrLoanTokFrac (GF := GF) γt p.1 p.2.1.half.toShrFrac p.2.2 $$ [H₂]
-      · rw [← hhalf]; iexact H₂
-      iexists p.1, p.2.1, p.2.2
-      isplit; · ipureintro; simp [hshr_u, hsz_u]
-      have hL_self : (if (ℓ == ℓ) = Bool.true then p.1 else L ℓ) = p.1 := by simp
-      have hS_self : (S.put ℓ (some (p.2.2, hv))) ℓ = some (p.2.2, hv) := ShrCtx.put_self _ _ _
-      isplitl [H₁']
-      · dsimp only [optShrTok]
-        iexists a_pl, p.2.2, hv
-        rw [hL_self]; iframe H₁' Haddr; ipureintro; exact hS_self
-      · iexists p.2.1.half, a_pl, p.2.2, hv
-        rw [hL_self]; iframe H₂' Haddr; ipureintro; simp
+  iintro H
+  icases (OwnValLoanFrac.expandSymRef_with_raw (ℓ := ℓ) hS_sym) $$ H with
+    ⟨%ℓ_pl, %q, %u_pl, %shr_rest, ⟨%hv_eq, %hshr_eq, %hshr_u, %hsz_u, _, %hflat_rest, %hfb, %hfl⟩,
+      Hpool, Hbor, _⟩
+  have hnil := hflat_rest (LLBCSharp.Ty.hasRef_eq_false_of_hasShrBorrows_false hnoShr)
+  subst hnil
+  iexists ℓ_pl, q, u_pl
+  isplit; · ipureintro; exact ⟨hv_eq, hshr_eq, hshr_u, hsz_u, hfb, hfl⟩
+  isplitl [Hpool]
+  · iexact Hpool
+  · iexact Hbor
 
 /-! ### 5. `applyAbsBackWrap?` Helpers -/
 
@@ -1197,14 +1248,15 @@ theorem OwnShrPayload.expandSymPair {γt : LLBC.ThreadId}
     {L : Loan → LLBC.Loan} {S : ShrCtx} {ρ ρ' : DataEnv} {S_sym S_sym' : SymCtx}
     {q_amb : PosFrac} {a : PL.Addr} {f_b f_l : FracMap}
     {σ σ₀ σ₁ : SymId} {τ₀ τ₁ : Ty} {u_llbc : LLBC.Val} {hu : DataVal}
-    {v₀ v₁ : LLBC.Val} {hv₀ hv₁ : DataVal} {shrOrig : ShrList}
+    {v₀ v₁ : LLBC.Val} {hv₀ hv₁ : DataVal} {shrOrig shr₀ shr₁ : ShrList}
     (hρ_old : ρ.lookup? (.sym σ) = some (.pair hv₀ hv₁))
     (hS_old : S_sym σ = some (.shared (.pair v₀ v₁) shrOrig))
     (hmatch₀ : SymTyMatchesShr τ₀ v₀ hv₀) (hmatch₁ : SymTyMatchesShr τ₁ v₁ hv₁)
-    (htok : SymShrTokMatch shrOrig (symShrLeaves (.pair τ₀ τ₁) (.pair v₀ v₁) (.pair hv₀ hv₁)))
+    (htok₀ : SymShrTokMatch shr₀ (symShrLeaves τ₀ v₀ hv₀))
+    (htok₁ : SymShrTokMatch shr₁ (symShrLeaves τ₁ v₁ hv₁))
     (hρ₀ : ρ'.lookup? (.sym σ₀) = some hv₀) (hρ₁ : ρ'.lookup? (.sym σ₁) = some hv₁)
-    (hS₀ : S_sym' σ₀ = some (.shared v₀ (shrOrig.take (symShrLeaves τ₀ v₀ hv₀).length)))
-    (hS₁ : S_sym' σ₁ = some (.shared v₁ (shrOrig.drop (symShrLeaves τ₀ v₀ hv₀).length))) :
+    (hS₀ : S_sym' σ₀ = some (.shared v₀ shr₀))
+    (hS₁ : S_sym' σ₁ = some (.shared v₁ shr₁)) :
     OwnShrPayload (GF := GF) γt L S ρ q_amb a f_b f_l (.symB σ (.pair τ₀ τ₁)) u_llbc hu S_sym ⊢
       ⌜f_b = FracMap.empty ∧ f_l = FracMap.empty⌝ ∗
       OwnShrPayload γt L S ρ' q_amb a FracMap.empty FracMap.empty
@@ -1218,7 +1270,6 @@ theorem OwnShrPayload.expandSymPair {γt : LLBC.ThreadId}
   isplitl []; · ipureintro; exact ⟨hfb, hfl⟩
   dsimp only [shrValCellsN]
   icases Hcells with ⟨Hc₀, Hc₁⟩
-  have hsplit := symShrTokMatch_append_iff.mp (by simpa [symShrLeaves] using htok)
   iexists v₀, v₁, hv₀, hv₁, FracMap.empty, FracMap.empty, FracMap.empty, FracMap.empty
   isplitl []; · ipureintro; exact ⟨rfl, rfl, (FracMap.add_empty _).symm, (FracMap.add_empty _).symm⟩
   have hst₀ : q_amb.val.step .fst = (q_amb.step .fst).val := rfl
@@ -1229,14 +1280,14 @@ theorem OwnShrPayload.expandSymPair {γt : LLBC.ThreadId}
       isplitl []; · ipureintro; exact ⟨hρ₀, hmatch₀.to_shrPlainValTy hhb₀, hmatch₀.sizeof_eq, rfl, rfl⟩
       · rw [← hst₀]; iexact Hc₀
     · dsimp only [OwnShrPayload]; iexists _
-      isplitl []; · ipureintro; exact ⟨hρ₀, hS₀, hmatch₀, hsplit.1, hmatch₀.sizeof_eq, rfl, rfl⟩
+      isplitl []; · ipureintro; exact ⟨hρ₀, hS₀, hmatch₀, htok₀, hmatch₀.sizeof_eq, rfl, rfl⟩
       · rw [← hst₀]; iexact Hc₀
   · cases hhb₁ : τ₁.hasBorrows <;> dsimp only [Val.mkSym] <;> simp only [hhb₁, Bool.false_eq_true, ↓reduceIte]
     · dsimp only [OwnShrPayload]
       isplitl []; · ipureintro; exact ⟨hρ₁, hmatch₁.to_shrPlainValTy hhb₁, hmatch₁.sizeof_eq, rfl, rfl⟩
       · rw [← hst₁]; iexact Hc₁
     · dsimp only [OwnShrPayload]; iexists _
-      isplitl []; · ipureintro; exact ⟨hρ₁, hS₁, hmatch₁, hsplit.2, hmatch₁.sizeof_eq, rfl, rfl⟩
+      isplitl []; · ipureintro; exact ⟨hρ₁, hS₁, hmatch₁, htok₁, hmatch₁.sizeof_eq, rfl, rfl⟩
       · rw [← hst₁]; iexact Hc₁
 
 theorem OwnShrPayload.expandSymRefMut {γt : LLBC.ThreadId}

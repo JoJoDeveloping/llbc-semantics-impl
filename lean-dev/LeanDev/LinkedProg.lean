@@ -265,20 +265,6 @@ def ExternFnBodySound {hlc : HasLC} (st : Stuckness) {GF : BundledGFunctors}
             st E (@LLBCSharp.IrisWP.funSpecPost hlc γt E GF _ Eff { mspecs := MSpecs γt }
               lp.toSymbolicProg i)
 
-private theorem shrTokMatch_split_append
-    {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)}
-    {l₀ l₁ : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.Ty × LLBCSharp.DataVal)}
-    (h : LLBCSharp.IrisWP.ShrTokMatch xs (l₀ ++ l₁)) :
-    ∃ xs₀ xs₁, xs = xs₀ ++ xs₁ ∧
-      LLBCSharp.IrisWP.ShrTokMatch xs₀ l₀ ∧ LLBCSharp.IrisWP.ShrTokMatch xs₁ l₁ := by
-  induction l₀ generalizing xs with
-  | nil => exact ⟨[], xs, rfl, .nil, h⟩
-  | cons a l₀ ih =>
-    cases h with
-    | @cons x _ xs' _ hx hrest =>
-      obtain ⟨xs₀, xs₁, rfl, hm₀, hm₁⟩ := ih hrest
-      exact ⟨x :: xs₀, xs₁, rfl, .cons hx hm₀, hm₁⟩
-
 theorem tyMatches_and_shrTokMatch_valHasType :
     ∀ {τ : LLBCSharp.Ty} {v_llbc : LLBC.Val} {hv : LLBCSharp.DataVal}
       {xs : List (LLBCSharp.RegionVar × LLBC.Loan × LLBCSharp.IrisWP.PosFrac × LLBC.Val)},
@@ -288,7 +274,7 @@ theorem tyMatches_and_shrTokMatch_valHasType :
   | _, _, _, _, .plain _ hp, _ => hp.valHasType
   | .pair τ₀ τ₁, .pair v₀ v₁, .pair hv₀ hv₁, xs, .pair htm₀ htm₁, hshr => by
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-    obtain ⟨_, _, _, hshr₀, hshr₁⟩ := shrTokMatch_split_append hshr
+    obtain ⟨_, _, _, hshr₀, hshr₁⟩ := LLBCSharp.IrisWP.ShrTokMatch.split_append hshr
     exact .pair (tyMatches_and_shrTokMatch_valHasType htm₀ hshr₀)
       (tyMatches_and_shrTokMatch_valHasType htm₁ hshr₁)
   | .sum _ _, .left _ _, .inl _, _, .left htm₀ _, hshr =>
@@ -299,13 +285,12 @@ theorem tyMatches_and_shrTokMatch_valHasType :
     cases heq; exact .adt rfl hmv
   | .refMut _ _, .borrowMut _ _, _, _, .mut _ hp, _ => hp.valHasType
   | .refMut _ _, .borrowMut _ _, _, _, .mutProj _ _ hs, _ => hs.valHasType
-  | .ref _ _, .borrowShr _, _, _, .shr hnb, hshr => by
+  | .ref _ _, .borrowShr _, _, xs, .shr hnb, hshr => by
     simp only [LLBCSharp.IrisWP.llbcShrLeaves] at hshr
-    cases hshr with
-    | cons hx _ =>
-      have hxt := hx.2.2.1
-      simp only [hnb, Bool.false_eq_true, ↓reduceIte] at hxt
-      exact hxt.valHasType
+    rcases xs with _ | ⟨⟨r_x, ℓ_pl, q, u_pl⟩, rest⟩
+    · simp at hshr
+    · simp only [LLBCSharp.IrisWP.ShrTokMatch_cons_cons, hnb, Bool.false_eq_true, ↓reduceIte] at hshr
+      exact hshr.2.2.1.valHasType
   | .ref _ _, .borrowShr _, _, _, .shrProj _ _ hty, _ => hty
 
 theorem forall2_tyMatches_and_shrTokMatch_valHasType :
@@ -330,7 +315,7 @@ theorem forall2_tyMatches_and_shrTokMatch_valHasType :
     simp only [List.zip_cons_cons, List.flatMap_cons] at htm hshr
     cases htm with
     | cons hhd htl =>
-      obtain ⟨_, _, _, hshr₀, hshr₁⟩ := shrTokMatch_split_append hshr
+      obtain ⟨_, _, _, hshr₀, hshr₁⟩ := LLBCSharp.IrisWP.ShrTokMatch.split_append hshr
       exact .cons (tyMatches_and_shrTokMatch_valHasType hhd hshr₀)
         (forall2_tyMatches_and_shrTokMatch_valHasType
           (Nat.succ.inj hl₁) (Nat.succ.inj hl₂) htl hshr₁)

@@ -2082,7 +2082,7 @@ theorem finalSym_mk_exit_to_funSpecPostNested_extract {hlc : HasLC} {γt : LLBC.
       have hne_ret : fd_sym.retTy.hasNestedMut = Bool.false := hnn_ret
       have hs := hb_ret.shr_match
       dsimp only [fd_sym] at hne_ret ⊢
-      rw [llbcShrLeavesNested_eq_of_hasNestedMut_false hne_ret] at hs
+      rw [llbcShrLeavesNested_eq_of_hasNestedMut_false hne_ret hb_ret.ty_match] at hs
       exact hs
     iframe Hbvs Hret_pt Hraw_ret Hconcs
 
